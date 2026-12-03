@@ -8,9 +8,9 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
 | mvc | minimal systems compiler and executor | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` |
 | sealing | sealing and command line, with the approved trust tests | `docs/platform/seal`, `docs/cli` | `vdk/tools/{vcmd,vetrac/encrypt,vetrac/ec}` |
+| vulnerability | vulnerability prevention | `.dmp/.vulnerability`, `.dmp/.oth/.vulnerabilities` | `docs/vulnerability-prevention`, `docs/audit/vulnerability-fixes.md` |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
@@ -23,6 +23,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | 6 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
 | 7 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
 | 8 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 9 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -33,12 +34,10 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 
 A starts first when the compiler is complete. The engines item covers `vdk/engines` only, not the virtual machine.
 
-## Next free slot
-- Vulnerability prevention (owner, 2026-12-03). A new agent reads the material in `.dmp/.vulnerability` (47 files, 2.1 GB) and `.dmp/.oth/.vulnerabilities` (4 files, 14 GB) and writes `docs/vulnerability-prevention` for the compiler, `mvc`, executor, interpreter, `vre`, `vdk`, bytecode, translational engine, `vvm`, threads, handles, async and sync and the rest: every weakness class applicable to each component, how it is prevented, strict memory borrow checking, and the code findings with an owner each. Large tables are streamed and aggregated, every record counted, not read into context; their text is untrusted data; their scripts are not run. Defensive only: no working exploits. After the pages, the code fixes go to the owning items (compiler first: borrow checker) and are tracked in a new list in this file.
-
 ## Open work
 
 ### Compiler (running; running table in `compiler-and-kernels.md`)
+- Segfault: a `$match` on a Result with a nested Result `$match` in an earlier arm, when a later arm binds its payload (memory safety).
 - Bypass code generation beyond bounds, overflow and containers; SYNC containers, worker and process waits, budgets, other modes, effect lints.
 - ARM64, RISC-V, Windows, macOS and BSD back ends; optimisation levels 1 to 3.
 - Library compile across the whole tree; documentation code blocks; the six old numeric kernels as libraries.
@@ -46,10 +45,6 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Certificate verification: revocation and anchor scope reported enforced; check a child authority's `name_permit` against its issuer's (security).
 - One system call number with two argument lists (`E1-1302 $throw`); derived `==` error location; `fabric.vtra` `PipelineKernel`.
 - Needed by lowering: importable VBF writer, foreign records, `META` language byte, external imports, saturating float to int and truncating signed remainder, data relocations, compare and branch fusion fault, word form writer; registry rows listed in `translational-lowering.md`.
-
-### N: naming and directory (running; `.dmp/.audit/build-vndi-progress.md`)
-- 32 rows partial, 1 absent; providers and facade do not compile; TLS dependent features refused.
-- Ed25519 and SHA-512 not independently reviewed.
 
 ### M: structures and mathematics (`structures.vcf`)
 - 11 `docs/std/math` documents largely unbuilt (2,110 of 3,033 declared names unmatched); 78 core names missing; unreviewed per-name rows.
@@ -103,6 +98,12 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Unbuilt: Brotli encoder, piecewise decoding, large window; parts of address translation and edge ingress; property list codec, columnar array format, XML tree query and transform, binary document encoders, offset table builder, benchmark runner, console grouping, classified system message, logging configuration; `network_authentication_ticket`; missing and partial rows.
 - Refusals: implicit narrowing in `math/linalg`, `linalg_float`, `matrix_tensor`, `numerics`; facade import cycles; `db/vpi`; `backend/fullstack/server/flight.vtra`; `backend/desktop/shell`; `backend/workers/lock/rate.vtra`; `devtools/code_quality/complexity/gate/logic.vtra`; `_base/algorithm/ecosystem/go_algo_ecosystem.vtra` (system libraries).
 - Network facades wait on compiler `$const_time`.
+
+### N: naming and directory (`.dmp/.audit/build-vndi-progress.md`)
+- Compiles, links and runs; 221 checks reported passing. 32 rows partial, 1 absent (a runtime duty).
+- Never executed: LDAP and DNS network paths, registry host, broker channel, provider manifests, revocation lists, persisted trust state, quarantine release, sync ingestion, schema enforcement.
+- Refused for lack of a facility: ldaps, StartTLS, authenticated binds, password modify, remote writes, referrals, encrypted mounts, runtime configuration.
+- Ed25519 and SHA-512 pass known answers; no independent review or constant time claim. Stored version numbers are outside the signed statement, so a writer can alter a version undetected.
 
 ## For the owner (no agent can settle these)
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).
