@@ -1,0 +1,97 @@
+$lang: 6;
+# exported.vtra : numbers a running program publishes by name, rendered as one JSON object.
+#   ExportedVars_init(&ExportedVars e)
+#   ExportedVars_publish(&ExportedVars e, str name, &uint64 cell) -> int64       the cell is read when rendering; it stays owned by the caller. 0,
+#       ERR_SYSRT_TABLE_FULL when all slots are used, -17 for a name already published, -22 for an empty name or one with a quote, backslash or control byte
+#   ExportedVars_unpublish(&ExportedVars e, str name) -> bool
+#   ExportedVars_render(&ExportedVars e, &[uint8] out, &uint64 n) -> int64      0 or -28
+$import: ./errors;
+$import: ../../sync/primitives/base;
+
+$const: uint64 EXPORTED_SLOTS <- 128;
+$struct:ExportedVar { str name; &uint64 cell; uint64 used; }
+$struct:ExportedVars { Mutex lock; Arr[ExportedVar:128] slots; }
+
+$fn:"ExportedVars_init"(&ExportedVars e) {
+    $var: uint64 i <- 0;
+    e.lock <- Mutex_new();
+    $while (i < EXPORTED_SLOTS) { e.slots[i].used <- 0; i += 1; }
+    $ret;
+}
+
+$fn:"ExportedVars_find"(&ExportedVars e, str name) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $while (i < EXPORTED_SLOTS) {
+        $if (e.slots[i].used == 1 && e.slots[i].name.len == name.len) {
+            k <- 0;
+            $while (k < name.len && e.slots[i].name[k] == name[k]) { k += 1; }
+            $if (k == name.len) { $ret i as int64; }
+        }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"ExportedVars_publish"(&ExportedVars e, str name, &uint64 cell) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 st <- ERR_SYSRT_TABLE_FULL as int64;
+    $if (name.len == 0) { $ret -22; }
+    $while (i < name.len) { $if (name[i] < 32 || name[i] == 34 || name[i] == 92) { $ret -22; } i += 1; }
+    Mutex_lock(&e.lock);
+    $if (ExportedVars_find(e, name) >= 0) { st <- -17; }
+    $else {
+        i <- 0;
+        $while (i < EXPORTED_SLOTS) {
+            $if (e.slots[i].used == 0) { e.slots[i].name <- name; e.slots[i].cell <- cell; e.slots[i].used <- 1; st <- 0; $break; }
+            i += 1;
+        }
+    }
+    Mutex_unlock(&e.lock);
+    $ret st;
+}
+
+$fn:"ExportedVars_unpublish"(&ExportedVars e, str name) -> bool {
+    $var: int64 at <- 0;
+    Mutex_lock(&e.lock);
+    at <- ExportedVars_find(e, name);
+    $if (at >= 0) { e.slots[at as uint64].used <- 0; }
+    Mutex_unlock(&e.lock);
+    $ret at >= 0;
+}
+
+$fn:"exported_put"(&[uint8] out, &uint64 n, str text) -> bool {
+    $var: uint64 i <- 0;
+    $if (*n > out.len || text.len > out.len - *n) { $ret false; }
+    $while (i < text.len) { out[*n] <- text[i]; *n += 1; i += 1; }
+    $ret true;
+}
+
+$fn:"exported_number"(&[uint8] out, &uint64 n, uint64 v) -> bool {
+    $var: Arr[uint8:20] d;
+    $var: uint64 count <- 0;
+    $loop { d[count] <- ('0' + v % 10) as uint8; count += 1; v <- v // 10; $if (v == 0) { $break; } }
+    $while (count > 0) { count -= 1; $if (*n >= out.len) { $ret false; } out[*n] <- d[count]; *n += 1; }
+    $ret true;
+}
+
+$fn:"ExportedVars_render"(&ExportedVars e, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 shown <- 0;
+    $var: bool ok <- true;
+    *n <- 0;
+    Mutex_lock(&e.lock);
+    ok <- exported_put(out, n, "{");
+    $while (i < EXPORTED_SLOTS && ok) {
+        $if (e.slots[i].used == 1) {
+            $if (shown > 0) { ok <- exported_put(out, n, ","); }
+            ok <- ok && exported_put(out, n, "\"") && exported_put(out, n, e.slots[i].name) && exported_put(out, n, "\":") && exported_number(out, n, atomic_load_u64(e.slots[i].cell as &uint8));
+            shown += 1;
+        }
+        i += 1;
+    }
+    ok <- ok && exported_put(out, n, "}");
+    Mutex_unlock(&e.lock);
+    $if (!ok) { $ret -28; }
+    $ret 0;
+}

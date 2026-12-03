@@ -1,0 +1,127 @@
+$lang: 6;
+# cli_args/shell_support.vtra : completion scripts for a parser's options, and option values taken from the environment.
+#   cli_completion_script(&CliParser p, &[CliArg] tbl, uint64 shell, &[uint8] out, &uint64 n) -> status      CLI_SHELL_BASH, CLI_SHELL_ZSH, CLI_SHELL_FISH
+#       completes option names only. The program name and the option strings may hold letters, digits, '-', '_' and '.'; anything else is CLI_E_PARSE, as is a short out.
+#   cli_apply_environment(&CliParser p, &[CliArg] tbl, &[uint8] prefix, &[uint8] env, &[CliSlot] slots, &[CliVal] pool, &CliResult res) -> status
+#       after cli_parse: an option not given on the command line takes the value of the variable prefix plus its dest in capitals ('-' and '.' become '_');
+#       env holds one name=value per line. Flags take a boolean value and are applied when it is true.
+$import: ./errors;
+$import: ./numbers;
+$import: ./consts;
+$import: ./parser;
+$import: ../../os/services/path;
+
+$const: uint64 CLI_SHELL_BASH <- 0;
+$const: uint64 CLI_SHELL_ZSH <- 1;
+$const: uint64 CLI_SHELL_FISH <- 2;
+
+$fn:"cli_script_put"(&[uint8] out, &uint64 n, &[uint8] text) -> bool {
+    $var: uint64 i <- 0;
+    $if (*n > out.len || text.len > out.len - *n) { $ret false; }
+    $while (i < text.len) { out[*n] <- text[i]; *n += 1; i += 1; }
+    $ret true;
+}
+
+$fn:"cli_script_word"(&[uint8] w) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint8 c <- 0;
+    $while (i < w.len) {
+        c <- w[i];
+        $if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.')) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+# the shell function name is the program name with every other byte replaced by '_'
+$fn:"cli_script_function"(&[uint8] out, &uint64 n, &[uint8] prog) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint8 c <- 0;
+    $if (!cli_script_put(out, n, "_complete_")) { $ret false; }
+    $while (i < prog.len) {
+        c <- prog[i];
+        $if (c == '-' || c == '.') { c <- '_'; }
+        $if (*n >= out.len) { $ret false; }
+        out[*n] <- c; *n += 1; i += 1;
+    }
+    $ret true;
+}
+
+$fn:"cli_script_fish"(&CliParser p, &[uint8] flag, &[uint8] out, &uint64 n) -> bool {
+    $if (flag.len < 2 || flag[0] != '-') { $ret true; }
+    $if (!cli_script_put(out, n, "complete -c ") || !cli_script_put(out, n, p.prog)) { $ret false; }
+    $if (flag[1] == '-') { $ret cli_script_put(out, n, " -l ") && cli_script_put(out, n, flag[2:flag.len]) && cli_script_put(out, n, "\n"); }
+    $if (flag.len == 2) { $ret cli_script_put(out, n, " -s ") && cli_script_put(out, n, flag[1:flag.len]) && cli_script_put(out, n, "\n"); }
+    $ret cli_script_put(out, n, " -o ") && cli_script_put(out, n, flag[1:flag.len]) && cli_script_put(out, n, "\n");
+}
+
+$fn:"cli_completion_script"(&CliParser p, &[CliArg] tbl, uint64 shell, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 i <- 0;
+    $var: bool ok <- true;
+    *n <- 0;
+    $if (shell > CLI_SHELL_FISH || p.prog.len == 0 || !cli_script_word(p.prog) || p.count > tbl.len) { $ret CLI_E_PARSE; }
+    $while (i < p.count) {
+        $if (tbl[i].kind == CLI_K_OPT && (!cli_script_word(tbl[i].flag_a) || !cli_script_word(tbl[i].flag_b))) { $ret CLI_E_PARSE; }
+        i += 1;
+    }
+    i <- 0;
+    $if (shell == CLI_SHELL_FISH) {
+        $while (i < p.count && ok) {
+            $if (tbl[i].kind == CLI_K_OPT) { ok <- cli_script_fish(p, tbl[i].flag_a, out, n) && cli_script_fish(p, tbl[i].flag_b, out, n); }
+            i += 1;
+        }
+    } $else {
+        $if (shell == CLI_SHELL_ZSH) { ok <- cli_script_put(out, n, "autoload -U +X bashcompinit && bashcompinit\n"); }
+        ok <- ok && cli_script_function(out, n, p.prog) && cli_script_put(out, n, "() {\n  COMPREPLY=( $(compgen -W \"");
+        $while (i < p.count && ok) {
+            $if (tbl[i].kind == CLI_K_OPT) {
+                $if (tbl[i].flag_a.len > 0) { ok <- cli_script_put(out, n, tbl[i].flag_a) && cli_script_put(out, n, " "); }
+                $if (ok && tbl[i].flag_b.len > 0) { ok <- cli_script_put(out, n, tbl[i].flag_b) && cli_script_put(out, n, " "); }
+            }
+            i += 1;
+        }
+        ok <- ok && cli_script_put(out, n, "\" -- \"${COMP_WORDS[COMP_CWORD]}\") )\n}\ncomplete -o default -F ") && cli_script_function(out, n, p.prog) && cli_script_put(out, n, " ") && cli_script_put(out, n, p.prog) && cli_script_put(out, n, "\n");
+    }
+    $if (!ok) { $ret CLI_E_PARSE; }
+    $ret 0;
+}
+
+$fn:"cli_apply_environment"(&CliParser p, &[CliArg] tbl, &[uint8] prefix, &[uint8] env, &[CliSlot] slots, &[CliVal] pool, &CliResult res) -> int64 {
+    $var: Arr[uint8:128] name;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 vs <- 0;
+    $var: uint64 vl <- 0;
+    $var: uint64 act <- 0;
+    $var: uint8 c <- 0;
+    $var: int64 st <- 0;
+    $var: CliNum flag;
+    $while (i < p.count && i < tbl.len && i < slots.len) {
+        $if (tbl[i].kind != CLI_K_OPT || slots[i].set || tbl[i].dest.len == 0 || prefix.len + tbl[i].dest.len > 128) { i += 1; $continue; }
+        n <- 0; k <- 0;
+        $while (k < prefix.len) { name[n] <- prefix[k]; n += 1; k += 1; }
+        k <- 0;
+        $while (k < tbl[i].dest.len) {
+            c <- tbl[i].dest[k];
+            $if (c >= 'a' && c <= 'z') { c <- c - 32; }
+            $if (c == '-' || c == '.') { c <- '_'; }
+            name[n] <- c; n += 1; k += 1;
+        }
+        $if (os_env_lookup(env, name[0:n], &vs, &vl)) {
+            act <- tbl[i].action;
+            $if (act == CLI_A_STORE || act == CLI_A_APPEND || act == CLI_A_EXTEND) {
+                st <- cli_store(tbl, i, env[vs : vs + vl], slots, pool, res);
+                $if (st != 0) { $ret st; }
+            } $else $if (act == CLI_A_STORE_TRUE || act == CLI_A_STORE_FALSE || act == CLI_A_STORE_CONST || act == CLI_A_BOOLEAN_OPTIONAL) {
+                st <- cli_parse_bool(env[vs : vs + vl], &flag);
+                $if (st != 0) { res.err_arg <- i as int64; $ret st; }
+                $if (flag.v != 0) { st <- cli_apply_flag(tbl, i, false, slots, pool, res); }
+                $else $if (act == CLI_A_BOOLEAN_OPTIONAL) { st <- cli_apply_flag(tbl, i, true, slots, pool, res); }
+                $if (st != 0) { $ret st; }
+            }
+        }
+        i += 1;
+    }
+    $ret 0;
+}

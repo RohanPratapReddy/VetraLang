@@ -1,0 +1,61 @@
+$lang: 6;
+# multipart_write.vtra : writing a multipart body, the counterpart of mp_mime_part_next.
+#   mp_multipart_part(&[uint8] boundary, &[uint8] headers, &[uint8] body, &[uint8] out, &uint64 n) -> int64
+#       appends at *n the delimiter, the header lines (each ending in CR LF, may be empty), a blank line and the body
+#   mp_multipart_close(&[uint8] boundary, &[uint8] out, &uint64 n) -> int64       the closing delimiter
+#   ERR_MAIL_MIME_STRUCTURE for a boundary outside 1..70 allowed characters or one that occurs in the body, ERR_MAIL_SHORT_BUFFER when out is too small
+$import: ./errors;
+
+$fn:"mp_boundary_ok"(&[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint8 c <- 0;
+    $if (b.len == 0 || b.len > 70 || b[b.len - 1] == ' ') { $ret false; }
+    $while (i < b.len) {
+        c <- b[i];
+        $if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == 39 || c == '(' || c == ')' || c == '+' || c == '_' || c == ',' || c == '-' || c == '.' || c == '/' || c == ':' || c == '=' || c == '?')) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"mp_boundary_inside"(&[uint8] body, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $while (i + b.len + 2 <= body.len) {
+        $if (body[i] == '-' && body[i + 1] == '-' && (i == 0 || body[i - 1] == 10)) {
+            k <- 0;
+            $while (k < b.len && body[i + 2 + k] == b[k]) { k += 1; }
+            $if (k == b.len) { $ret true; }
+        }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"mp_emit"(&[uint8] out, &uint64 n, &[uint8] text) -> bool {
+    $var: uint64 i <- 0;
+    $if (*n > out.len || text.len > out.len - *n) { $ret false; }
+    $while (i < text.len) { out[*n] <- text[i]; *n += 1; i += 1; }
+    $ret true;
+}
+
+$fn:"mp_multipart_part"(&[uint8] boundary, &[uint8] headers, &[uint8] body, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 start <- *n;
+    $var: bool ok <- true;
+    $if (!mp_boundary_ok(boundary) || mp_boundary_inside(body, boundary)) { $ret ERR_MAIL_MIME_STRUCTURE; }
+    # the line break in front of a delimiter belongs to the delimiter
+    $if (start > 0) { ok <- mp_emit(out, n, "\r\n"); }
+    ok <- ok && mp_emit(out, n, "--") && mp_emit(out, n, boundary) && mp_emit(out, n, "\r\n") && mp_emit(out, n, headers) && mp_emit(out, n, "\r\n") && mp_emit(out, n, body);
+    $if (!ok) { *n <- start; $ret ERR_MAIL_SHORT_BUFFER; }
+    $ret 0;
+}
+
+$fn:"mp_multipart_close"(&[uint8] boundary, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 start <- *n;
+    $var: bool ok <- true;
+    $if (!mp_boundary_ok(boundary)) { $ret ERR_MAIL_MIME_STRUCTURE; }
+    $if (start > 0) { ok <- mp_emit(out, n, "\r\n"); }
+    ok <- ok && mp_emit(out, n, "--") && mp_emit(out, n, boundary) && mp_emit(out, n, "--\r\n");
+    $if (!ok) { *n <- start; $ret ERR_MAIL_SHORT_BUFFER; }
+    $ret 0;
+}
