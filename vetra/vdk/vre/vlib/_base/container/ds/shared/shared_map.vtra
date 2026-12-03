@@ -69,6 +69,35 @@ $impl: SharedMap[K, V] {
         SpinLock_unlock(&$cslf.guard);
         $ret old;
     }
+    # the value present afterwards and whether it was already there
+    $mtd: get_or_insert(key: K, value: V) -> (V, bool) {
+        shared_enter(&$cslf.guard);
+        $var: bool present <- $cslf.table.contains_key(key);
+        $var: V kept <- $cslf.table.get_or_insert(key, value);
+        SpinLock_unlock(&$cslf.guard);
+        $ret (kept, present);
+    }
+    # replaces the value only while it equals expected
+    $mtd: compare_and_swap(key: K, expected: V, desired: V) -> bool {
+        shared_enter(&$cslf.guard);
+        $var: bool done <- false;
+        $match: $cslf.table.get(key) {
+            Option[V]::Some(v) => { $if (v == expected) { $cslf.table.insert(key, desired); done <- true; } },
+            Option[V]::None => { },
+        }
+        SpinLock_unlock(&$cslf.guard);
+        $ret done;
+    }
+    $mtd: compare_and_remove(key: K, expected: V) -> bool {
+        shared_enter(&$cslf.guard);
+        $var: bool done <- false;
+        $match: $cslf.table.get(key) {
+            Option[V]::Some(v) => { $if (v == expected) { $cslf.table.swap_remove(key); done <- true; } },
+            Option[V]::None => { },
+        }
+        SpinLock_unlock(&$cslf.guard);
+        $ret done;
+    }
     $mtd: clear() -> void {
         shared_enter(&$cslf.guard);
         $cslf.table.clear();

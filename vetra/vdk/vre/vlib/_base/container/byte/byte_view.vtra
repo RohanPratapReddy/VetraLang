@@ -1,0 +1,108 @@
+$lang: 6;
+# A window onto bytes owned elsewhere: bounds checked reading and writing of whole numbers in either byte order,
+# narrowing to sub windows and bulk copies. The window aliases its storage and copies nothing.
+$import: ../../../stdlib/math/numerics/float/scalar/more;
+
+$enum: ViewFault { OutOfRange, BadWidth }
+$enum: ByteOrder { LowFirst, HighFirst }
+
+$struct: ByteView {
+    &[uint8] bytes;
+}
+
+$fn: byte_view_init(view: &mut ByteView, storage: &[uint8]) -> void { view.bytes <- storage; }
+$fn: byte_view_length(view: &ByteView) -> uint64 { $ret view.bytes.len; }
+
+# narrows into the window of bytes from start up to end
+$fn: byte_view_narrow(view: &ByteView, start: uint64, end: uint64, out: &mut ByteView) -> Result[bool, ViewFault] {
+    $if (start > end || end > view.bytes.len) { $ret Result[bool, ViewFault]::Err(ViewFault::OutOfRange); }
+    out.bytes <- view.bytes[start:end];
+    $ret Result[bool, ViewFault]::Ok(true);
+}
+
+$fn: _view_fits(view: &ByteView, at: uint64, width: uint64) -> bool { $ret width <= view.bytes.len && at <= view.bytes.len - width; }
+
+# an unsigned number of one to eight bytes
+$fn: byte_view_read(view: &ByteView, at: uint64, width: uint64, order: ByteOrder) -> Result[uint64, ViewFault] {
+    $if (width == 0 || width > 8) { $ret Result[uint64, ViewFault]::Err(ViewFault::BadWidth); }
+    $if (!_view_fits(view, at, width)) { $ret Result[uint64, ViewFault]::Err(ViewFault::OutOfRange); }
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < width) {
+        $var: uint64 k <- i;
+        $if (order == ByteOrder::LowFirst) { k <- width - 1 - i; }
+        v <- (v << 8) | (view.bytes[at + k] as uint64);
+        i <- i + 1;
+    }
+    $ret Result[uint64, ViewFault]::Ok(v);
+}
+
+# a two's complement number of one to eight bytes
+$fn: byte_view_read_signed(view: &ByteView, at: uint64, width: uint64, order: ByteOrder) -> Result[int64, ViewFault] {
+    $match: byte_view_read(view, at, width, order) {
+        Result[uint64, ViewFault]::Err(e) => { $ret Result[int64, ViewFault]::Err(e); },
+        Result[uint64, ViewFault]::Ok(v) => {
+            $var: uint64 x <- v;
+            $if (width < 8 && ((v >> (width * 8 - 1)) & 1) == 1) { x <- v | (18446744073709551615 << (width * 8)); }
+            $ret Result[int64, ViewFault]::Ok(x as int64);
+        },
+    }
+}
+
+# stores the low bytes of the value
+$fn: byte_view_write(view: &mut ByteView, at: uint64, width: uint64, order: ByteOrder, value: uint64) -> Result[bool, ViewFault] {
+    $if (width == 0 || width > 8) { $ret Result[bool, ViewFault]::Err(ViewFault::BadWidth); }
+    $if (!_view_fits(view, at, width)) { $ret Result[bool, ViewFault]::Err(ViewFault::OutOfRange); }
+    $var: uint64 i <- 0;
+    $while (i < width) {
+        $var: uint64 k <- i;
+        $if (order == ByteOrder::HighFirst) { k <- width - 1 - i; }
+        view.bytes[at + k] <- ((value >> (i * 8)) & 255) as uint8;
+        i <- i + 1;
+    }
+    $ret Result[bool, ViewFault]::Ok(true);
+}
+
+$fn: byte_view_read_double(view: &ByteView, at: uint64, order: ByteOrder) -> Result[float64, ViewFault] {
+    $match: byte_view_read(view, at, 8, order) {
+        Result[uint64, ViewFault]::Err(e) => { $ret Result[float64, ViewFault]::Err(e); },
+        Result[uint64, ViewFault]::Ok(v) => { $ret Result[float64, ViewFault]::Ok(num_from_bits(v)); },
+    }
+}
+
+$fn: byte_view_write_double(view: &mut ByteView, at: uint64, order: ByteOrder, value: float64) -> Result[bool, ViewFault] {
+    $ret byte_view_write(view, at, 8, order, num_bits_of(value));
+}
+
+# overlapping windows copy as if through a temporary
+$fn: byte_view_copy(target: &mut ByteView, at: uint64, source: &ByteView) -> Result[bool, ViewFault] {
+    $if (!_view_fits(target, at, source.bytes.len)) { $ret Result[bool, ViewFault]::Err(ViewFault::OutOfRange); }
+    $var: $list[uint8] held <- [];
+    $var: uint64 i <- 0;
+    $while (i < source.bytes.len) { held.push(source.bytes[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < held.len()) { target.bytes[at + i] <- held[i]; i <- i + 1; }
+    $ret Result[bool, ViewFault]::Ok(true);
+}
+
+$fn: byte_view_fill(view: &mut ByteView, value: uint8) -> void {
+    $var: uint64 i <- 0;
+    $while (i < view.bytes.len) { view.bytes[i] <- value; i <- i + 1; }
+}
+
+$fn: byte_view_equal(a: &ByteView, b: &ByteView) -> bool {
+    $if (a.bytes.len != b.bytes.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.bytes.len) {
+        $if (a.bytes[i] != b.bytes[i]) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: byte_view_to_list(view: &ByteView) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < view.bytes.len) { out.push(view.bytes[i]); i <- i + 1; }
+    $ret out;
+}

@@ -1,0 +1,48 @@
+$lang: 6;
+# A pool of reusable objects shared between threads: taking gives a stored object or makes one, giving back
+# stores it while the pool holds fewer than its limit.
+$import: ./shared_map;
+$import: ../../../sync/primitives/base/primitives;
+
+$struct: ObjectPool[T] {
+    SpinLock guard;
+    $list[T] idle;
+    Fn() -> T make;
+    uint64 limit;
+}
+
+$impl: ObjectPool[T] {
+    # a limit of zero means no bound on the stored objects
+    $fn: new(make: Fn() -> T, limit: uint64) -> ObjectPool[T] {
+        $ret ObjectPool[T] { guard: SpinLock_new(), idle: $list[T]::new(), make: make, limit: limit };
+    }
+    $mtd: idle_count() -> uint64 {
+        shared_enter(&$cslf.guard);
+        $var: uint64 n <- $cslf.idle.len();
+        SpinLock_unlock(&$cslf.guard);
+        $ret n;
+    }
+    # the factory runs outside the lock
+    $mtd: take() -> T {
+        shared_enter(&$cslf.guard);
+        $var: Option[T] found <- $cslf.idle.pop();
+        SpinLock_unlock(&$cslf.guard);
+        $match: found {
+            Option[T]::Some(v) => { $ret v; },
+            Option[T]::None => { $var: Fn() -> T build <- $cslf.make; $ret build(); },
+        }
+    }
+    # false when the pool was full and the object was dropped
+    $mtd: give_back(value: T) -> bool {
+        shared_enter(&$cslf.guard);
+        $var: bool room <- $cslf.limit == 0 || $cslf.idle.len() < $cslf.limit;
+        $if (room) { $cslf.idle.push(value); }
+        SpinLock_unlock(&$cslf.guard);
+        $ret room;
+    }
+    $mtd: discard_idle() -> void {
+        shared_enter(&$cslf.guard);
+        $while ($cslf.idle.len() > 0) { $cslf.idle.pop(); }
+        SpinLock_unlock(&$cslf.guard);
+    }
+}
