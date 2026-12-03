@@ -1,0 +1,721 @@
+$lang: 6;
+# Whole numbers of unbounded size: sign and magnitude, the magnitude as limbs of thirty two bits, lowest first.
+# Zero has no limbs and is never negative. Operations return new values and leave their operands unchanged.
+$import: ../../container/ds/linear/list_ops;
+
+$const: uint64 _BIG_RADIX <- 4294967296;
+$const: uint64 _BIG_MASK <- 4294967295;
+$const: uint64 _BIG_MAX_LIMBS <- 1048576;
+
+$enum: BigFault { DivisionByZero, InvalidText, InvalidBase, TooLarge, NegativeOperand, NotInvertible }
+
+$struct: BigInt {
+    $list[uint64] limbs;
+    bool negative;
+}
+
+$struct: BigDivision {
+    BigInt quotient;
+    BigInt remainder;
+}
+
+$fn: _big_make(limbs: $list[uint64], negative: bool) -> BigInt {
+    $var: uint64 n <- limbs.len();
+    $while (n > 0 && limbs[n - 1] == 0) {
+        limbs.pop();
+        n <- n - 1;
+    }
+    $var: bool sign <- negative;
+    $if (n == 0) { sign <- false; }
+    $ret BigInt { limbs: limbs, negative: sign };
+}
+
+$fn: _big_limbs(a: &BigInt) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < a.limbs.len()) { out.push(a.limbs[i]); i <- i + 1; }
+    $ret out;
+}
+
+$fn: big_zero() -> BigInt {
+    $var: $list[uint64] none <- [];
+    $ret BigInt { limbs: none, negative: false };
+}
+
+$fn: big_from_u64(value: uint64) -> BigInt {
+    $var: $list[uint64] out <- [];
+    $var: uint64 v <- value;
+    $while (v != 0) { out.push(v & _BIG_MASK); v <- v >> 32; }
+    $ret BigInt { limbs: out, negative: false };
+}
+
+$fn: big_from_i64(value: int64) -> BigInt {
+    $if (value >= 0) { $ret big_from_u64(value as uint64); }
+    $var: uint64 magnitude <- ((0 - (value + 1)) as uint64) + 1;
+    $var: BigInt out <- big_from_u64(magnitude);
+    out.negative <- true;
+    $ret out;
+}
+
+$fn: big_copy(a: &BigInt) -> BigInt { $ret BigInt { limbs: _big_limbs(a), negative: a.negative }; }
+$fn: big_is_zero(a: &BigInt) -> bool { $ret a.limbs.len() == 0; }
+$fn: big_is_odd(a: &BigInt) -> bool { $ret a.limbs.len() > 0 && (a.limbs[0] & 1) == 1; }
+$fn: big_sign(a: &BigInt) -> int64 {
+    $if (a.limbs.len() == 0) { $ret 0; }
+    $if (a.negative) { $ret -1; }
+    $ret 1;
+}
+$fn: big_negate(a: &BigInt) -> BigInt { $ret _big_make(_big_limbs(a), !a.negative); }
+$fn: big_abs(a: &BigInt) -> BigInt { $ret _big_make(_big_limbs(a), false); }
+
+$fn: _mag_compare(a: &$list[uint64], b: &$list[uint64]) -> int64 {
+    $if (a.len() != b.len()) {
+        $if (a.len() < b.len()) { $ret -1; }
+        $ret 1;
+    }
+    $var: uint64 i <- a.len();
+    $while (i > 0) {
+        i <- i - 1;
+        $if (a[i] < b[i]) { $ret -1; }
+        $if (a[i] > b[i]) { $ret 1; }
+    }
+    $ret 0;
+}
+
+$fn: big_compare(a: &BigInt, b: &BigInt) -> int64 {
+    $if (a.negative != b.negative) {
+        $if (a.negative) { $ret -1; }
+        $ret 1;
+    }
+    $var: int64 c <- _mag_compare(&a.limbs, &b.limbs);
+    $if (a.negative) { $ret 0 - c; }
+    $ret c;
+}
+
+$fn: big_equal(a: &BigInt, b: &BigInt) -> bool { $ret big_compare(a, b) == 0; }
+
+$fn: _mag_add(a: &$list[uint64], b: &$list[uint64]) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $var: uint64 n <- a.len();
+    $if (b.len() > n) { n <- b.len(); }
+    $var: uint64 carry <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 s <- carry;
+        $if (i < a.len()) { s <- s + a[i]; }
+        $if (i < b.len()) { s <- s + b[i]; }
+        out.push(s & _BIG_MASK);
+        carry <- s >> 32;
+        i <- i + 1;
+    }
+    $if (carry != 0) { out.push(carry); }
+    $ret out;
+}
+
+# requires the magnitude of a to be at least that of b
+$fn: _mag_sub(a: &$list[uint64], b: &$list[uint64]) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $var: uint64 borrow <- 0;
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $var: uint64 take <- borrow;
+        $if (i < b.len()) { take <- take + b[i]; }
+        $if (a[i] >= take) {
+            out.push(a[i] - take);
+            borrow <- 0;
+        } $else {
+            out.push(a[i] + _BIG_RADIX - take);
+            borrow <- 1;
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: _big_signed_sum(a: &BigInt, b: &BigInt, flip: bool) -> BigInt {
+    $var: bool other <- b.negative;
+    $if (flip && b.limbs.len() > 0) { other <- !other; }
+    $if (a.negative == other) { $ret _big_make(_mag_add(&a.limbs, &b.limbs), a.negative); }
+    $if (_mag_compare(&a.limbs, &b.limbs) >= 0) { $ret _big_make(_mag_sub(&a.limbs, &b.limbs), a.negative); }
+    $ret _big_make(_mag_sub(&b.limbs, &a.limbs), other);
+}
+
+$fn: big_add(a: &BigInt, b: &BigInt) -> BigInt { $ret _big_signed_sum(a, b, false); }
+$fn: big_subtract(a: &BigInt, b: &BigInt) -> BigInt { $ret _big_signed_sum(a, b, true); }
+
+$fn: _mag_zeros(n: uint64) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(0); i <- i + 1; }
+    $ret out;
+}
+
+$fn: _mag_mul(a: &$list[uint64], b: &$list[uint64]) -> $list[uint64] {
+    $if (a.len() == 0 || b.len() == 0) { $ret _mag_zeros(0); }
+    $var: $list[uint64] out <- _mag_zeros(a.len() + b.len());
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $var: uint64 carry <- 0;
+        $var: uint64 j <- 0;
+        $while (j < b.len()) {
+            $var: uint64 cur <- out[i + j] + a[i] * b[j] + carry;
+            out[i + j] <- cur & _BIG_MASK;
+            carry <- cur >> 32;
+            j <- j + 1;
+        }
+        out[i + b.len()] <- carry;
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: big_multiply(a: &BigInt, b: &BigInt) -> BigInt {
+    $ret _big_make(_mag_mul(&a.limbs, &b.limbs), a.negative != b.negative);
+}
+
+$fn: _mag_shift_left(a: &$list[uint64], bits: uint64) -> $list[uint64] {
+    $if (a.len() == 0) { $ret _mag_zeros(0); }
+    $var: $list[uint64] out <- _mag_zeros(bits / 32);
+    $var: uint64 s <- bits % 32;
+    $var: uint64 carry <- 0;
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $var: uint64 v <- (a[i] << s) | carry;
+        out.push(v & _BIG_MASK);
+        carry <- v >> 32;
+        i <- i + 1;
+    }
+    $if (carry != 0) { out.push(carry); }
+    $ret out;
+}
+
+$fn: _mag_shift_right(a: &$list[uint64], bits: uint64) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $var: uint64 skip <- bits / 32;
+    $var: uint64 s <- bits % 32;
+    $var: uint64 i <- skip;
+    $while (i < a.len()) {
+        $var: uint64 v <- a[i] >> s;
+        $if (s != 0 && i + 1 < a.len()) { v <- v | ((a[i + 1] << (32 - s)) & _BIG_MASK); }
+        out.push(v);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: big_shift_left(a: &BigInt, bits: uint64) -> Result[BigInt, BigFault] {
+    $if (bits / 32 >= _BIG_MAX_LIMBS) { $ret Result[BigInt, BigFault]::Err(BigFault::TooLarge); }
+    $ret Result[BigInt, BigFault]::Ok(_big_make(_mag_shift_left(&a.limbs, bits), a.negative));
+}
+
+$fn: _mag_any_low_bits(a: &$list[uint64], bits: uint64) -> bool {
+    $var: uint64 whole <- bits / 32;
+    $var: uint64 i <- 0;
+    $while (i < whole && i < a.len()) {
+        $if (a[i] != 0) { $ret true; }
+        i <- i + 1;
+    }
+    $if (bits % 32 != 0 && whole < a.len()) { $ret (a[whole] & ((1 << (bits % 32)) - 1)) != 0; }
+    $ret false;
+}
+
+# arithmetic shift: rounds toward negative infinity
+$fn: big_shift_right(a: &BigInt, bits: uint64) -> BigInt {
+    $var: $list[uint64] out <- _mag_shift_right(&a.limbs, bits);
+    $if (a.negative && _mag_any_low_bits(&a.limbs, bits)) {
+        $var: $list[uint64] one <- [1];
+        out <- _mag_add(&out, &one);
+    }
+    $ret _big_make(out, a.negative);
+}
+
+$fn: _mag_div_limb(a: &$list[uint64], d: uint64, quotient: &mut $list[uint64]) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { quotient.push(0); i <- i + 1; }
+    $var: uint64 rem <- 0;
+    i <- a.len();
+    $while (i > 0) {
+        i <- i - 1;
+        $var: uint64 cur <- (rem << 32) | a[i];
+        quotient[i] <- cur / d;
+        rem <- cur % d;
+    }
+    $ret rem;
+}
+
+$fn: _big_width(limb: uint64) -> uint64 {
+    $var: uint64 v <- limb;
+    $var: uint64 n <- 0;
+    $while (v != 0) { v <- v >> 1; n <- n + 1; }
+    $ret n;
+}
+
+# long division of magnitudes for a divisor of at least two limbs
+$fn: _mag_div_long(a: &$list[uint64], b: &$list[uint64], quotient: &mut $list[uint64]) -> $list[uint64] {
+    $var: uint64 n <- b.len();
+    $var: uint64 shift <- 32 - _big_width(b[n - 1]);
+    $var: $list[uint64] v <- _mag_shift_left(b, shift);
+    $var: $list[uint64] u <- _mag_shift_left(a, shift);
+    $while (u.len() < a.len() + 1) { u.push(0); }
+    $var: uint64 m <- a.len() - n;
+    $var: uint64 i <- 0;
+    $while (i <= m) { quotient.push(0); i <- i + 1; }
+    $var: uint64 j <- m + 1;
+    $while (j > 0) {
+        j <- j - 1;
+        $var: uint64 top <- (u[j + n] << 32) | u[j + n - 1];
+        $var: uint64 guess <- top / v[n - 1];
+        $var: uint64 rest <- top % v[n - 1];
+        $while (guess >= _BIG_RADIX || guess * v[n - 2] > ((rest << 32) | u[j + n - 2])) {
+            guess <- guess - 1;
+            rest <- rest + v[n - 1];
+            $if (rest >= _BIG_RADIX) { $break; }
+        }
+        $var: uint64 carry <- 0;
+        $var: uint64 borrow <- 0;
+        i <- 0;
+        $while (i < n) {
+            $var: uint64 p <- guess * v[i] + carry;
+            carry <- p >> 32;
+            $var: uint64 take <- (p & _BIG_MASK) + borrow;
+            $if (u[i + j] >= take) {
+                u[i + j] <- u[i + j] - take;
+                borrow <- 0;
+            } $else {
+                u[i + j] <- u[i + j] + _BIG_RADIX - take;
+                borrow <- 1;
+            }
+            i <- i + 1;
+        }
+        $var: uint64 need <- carry + borrow;
+        $if (u[j + n] >= need) {
+            u[j + n] <- u[j + n] - need;
+        } $else {
+            # the estimate was one too large: add the divisor back once
+            u[j + n] <- u[j + n] + _BIG_RADIX - need;
+            guess <- guess - 1;
+            $var: uint64 back <- 0;
+            i <- 0;
+            $while (i < n) {
+                $var: uint64 s <- u[i + j] + v[i] + back;
+                u[i + j] <- s & _BIG_MASK;
+                back <- s >> 32;
+                i <- i + 1;
+            }
+            u[j + n] <- (u[j + n] + back) & _BIG_MASK;
+        }
+        quotient[j] <- guess;
+    }
+    $var: $list[uint64] low <- list_copy_range[uint64](&u, 0, n);
+    $ret _mag_shift_right(&low, shift);
+}
+
+# quotient rounded toward zero; the remainder takes the sign of the dividend
+$fn: big_divide(a: &BigInt, b: &BigInt) -> Result[BigDivision, BigFault] {
+    $if (b.limbs.len() == 0) { $ret Result[BigDivision, BigFault]::Err(BigFault::DivisionByZero); }
+    $if (_mag_compare(&a.limbs, &b.limbs) < 0) {
+        $ret Result[BigDivision, BigFault]::Ok(BigDivision { quotient: big_zero(), remainder: big_copy(a) });
+    }
+    $var: $list[uint64] q <- [];
+    $var: $list[uint64] r <- [];
+    $if (b.limbs.len() == 1) {
+        $var: uint64 rem <- _mag_div_limb(&a.limbs, b.limbs[0], &mut q);
+        r.push(rem);
+    } $else {
+        r <- _mag_div_long(&a.limbs, &b.limbs, &mut q);
+    }
+    $ret Result[BigDivision, BigFault]::Ok(BigDivision { quotient: _big_make(q, a.negative != b.negative), remainder: _big_make(r, a.negative) });
+}
+
+# quotient rounded toward negative infinity; the remainder takes the sign of the divisor
+$fn: big_divide_floor(a: &BigInt, b: &BigInt) -> Result[BigDivision, BigFault] {
+    $match: big_divide(a, b) {
+        Result[BigDivision, BigFault]::Err(e) => { $ret Result[BigDivision, BigFault]::Err(e); },
+        Result[BigDivision, BigFault]::Ok(d) => {
+            $if (!big_is_zero(&d.remainder) && d.remainder.negative != b.negative) {
+                $var: BigInt one <- big_from_u64(1);
+                $ret Result[BigDivision, BigFault]::Ok(BigDivision { quotient: big_subtract(&d.quotient, &one), remainder: big_add(&d.remainder, b) });
+            }
+            $ret Result[BigDivision, BigFault]::Ok(d);
+        },
+    }
+}
+
+# floor remainder for a divisor already known to be non zero
+$fn: _big_mod(a: &BigInt, b: &BigInt) -> BigInt {
+    $match: big_divide_floor(a, b) {
+        Result[BigDivision, BigFault]::Ok(d) => { $ret big_copy(&d.remainder); },
+        Result[BigDivision, BigFault]::Err(e) => { $ret big_zero(); },
+    }
+}
+
+$fn: big_power(base: &BigInt, exponent: uint64) -> Result[BigInt, BigFault] {
+    $var: BigInt out <- big_from_u64(1);
+    $var: BigInt square <- big_copy(base);
+    $var: uint64 e <- exponent;
+    $while (e != 0) {
+        $if ((e & 1) == 1) { out <- big_multiply(&out, &square); }
+        e <- e >> 1;
+        $if (e != 0) { square <- big_multiply(&square, &square); }
+        $if (out.limbs.len() > _BIG_MAX_LIMBS || square.limbs.len() > _BIG_MAX_LIMBS) { $ret Result[BigInt, BigFault]::Err(BigFault::TooLarge); }
+    }
+    $ret Result[BigInt, BigFault]::Ok(out);
+}
+
+$fn: big_bit_length(a: &BigInt) -> uint64 {
+    $var: uint64 n <- a.limbs.len();
+    $if (n == 0) { $ret 0; }
+    $ret (n - 1) * 32 + _big_width(a.limbs[n - 1]);
+}
+
+# a bit of the magnitude
+$fn: big_test_bit(a: &BigInt, index: uint64) -> bool {
+    $if (index / 32 >= a.limbs.len()) { $ret false; }
+    $ret ((a.limbs[index / 32] >> (index % 32)) & 1) == 1;
+}
+
+$fn: big_count_ones(a: &BigInt) -> uint64 {
+    $var: uint64 total <- 0;
+    $var: uint64 i <- 0;
+    $while (i < a.limbs.len()) {
+        $var: uint64 v <- a.limbs[i];
+        $while (v != 0) { v <- v & (v - 1); total <- total + 1; }
+        i <- i + 1;
+    }
+    $ret total;
+}
+
+$fn: big_trailing_zeros(a: &BigInt) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < a.limbs.len()) {
+        $var: uint64 v <- a.limbs[i];
+        $if (v != 0) {
+            $var: uint64 n <- 0;
+            $while ((v & 1) == 0) { v <- v >> 1; n <- n + 1; }
+            $ret i * 32 + n;
+        }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+# modular exponentiation with a non negative exponent and a non zero modulus; the result has the sign of the modulus
+$fn: big_power_mod(base: &BigInt, exponent: &BigInt, modulus: &BigInt) -> Result[BigInt, BigFault] {
+    $if (big_is_zero(modulus)) { $ret Result[BigInt, BigFault]::Err(BigFault::DivisionByZero); }
+    $if (exponent.negative) { $ret Result[BigInt, BigFault]::Err(BigFault::NegativeOperand); }
+    $var: BigInt one <- big_from_u64(1);
+    $var: BigInt out <- _big_mod(&one, modulus);
+    $var: BigInt square <- _big_mod(base, modulus);
+    $var: uint64 bits <- big_bit_length(exponent);
+    $var: uint64 i <- 0;
+    $while (i < bits) {
+        $if (big_test_bit(exponent, i)) {
+            $var: BigInt p <- big_multiply(&out, &square);
+            out <- _big_mod(&p, modulus);
+        }
+        i <- i + 1;
+        $if (i < bits) {
+            $var: BigInt s <- big_multiply(&square, &square);
+            square <- _big_mod(&s, modulus);
+        }
+    }
+    $ret Result[BigInt, BigFault]::Ok(out);
+}
+
+$fn: big_gcd(a: &BigInt, b: &BigInt) -> BigInt {
+    $var: BigInt x <- big_abs(a);
+    $var: BigInt y <- big_abs(b);
+    $while (!big_is_zero(&y)) {
+        $var: BigInt r <- _big_mod(&x, &y);
+        x <- y;
+        y <- r;
+    }
+    $ret x;
+}
+
+$fn: big_lcm(a: &BigInt, b: &BigInt) -> BigInt {
+    $if (big_is_zero(a) || big_is_zero(b)) { $ret big_zero(); }
+    $var: BigInt g <- big_gcd(a, b);
+    $match: big_divide(a, &g) {
+        Result[BigDivision, BigFault]::Ok(d) => {
+            $var: BigInt p <- big_multiply(&d.quotient, b);
+            $ret big_abs(&p);
+        },
+        Result[BigDivision, BigFault]::Err(e) => { $ret big_zero(); },
+    }
+}
+
+# the value x below the modulus with a * x congruent to one
+$fn: big_inverse_mod(a: &BigInt, modulus: &BigInt) -> Result[BigInt, BigFault] {
+    $if (big_is_zero(modulus)) { $ret Result[BigInt, BigFault]::Err(BigFault::DivisionByZero); }
+    $var: BigInt m <- big_abs(modulus);
+    $var: BigInt r0 <- big_copy(&m);
+    $var: BigInt r1 <- _big_mod(a, &m);
+    $var: BigInt t0 <- big_zero();
+    $var: BigInt t1 <- big_from_u64(1);
+    $while (!big_is_zero(&r1)) {
+        $match: big_divide(&r0, &r1) {
+            Result[BigDivision, BigFault]::Err(e) => { $ret Result[BigInt, BigFault]::Err(e); },
+            Result[BigDivision, BigFault]::Ok(d) => {
+                $var: BigInt p <- big_multiply(&d.quotient, &t1);
+                $var: BigInt t2 <- big_subtract(&t0, &p);
+                t0 <- t1;
+                t1 <- t2;
+                r0 <- r1;
+                r1 <- big_copy(&d.remainder);
+            },
+        }
+    }
+    $var: BigInt one <- big_from_u64(1);
+    $if (!big_equal(&r0, &one)) { $ret Result[BigInt, BigFault]::Err(BigFault::NotInvertible); }
+    $ret Result[BigInt, BigFault]::Ok(_big_mod(&t0, &m));
+}
+
+# largest value whose square does not exceed the operand
+$fn: big_integer_sqrt(a: &BigInt) -> Result[BigInt, BigFault] {
+    $if (a.negative) { $ret Result[BigInt, BigFault]::Err(BigFault::NegativeOperand); }
+    $if (big_is_zero(a)) { $ret Result[BigInt, BigFault]::Ok(big_zero()); }
+    $var: $list[uint64] seed <- [1];
+    $var: BigInt x <- _big_make(_mag_shift_left(&seed, (big_bit_length(a) + 1) / 2), false);
+    $loop {
+        $match: big_divide(a, &x) {
+            Result[BigDivision, BigFault]::Err(e) => { $ret Result[BigInt, BigFault]::Err(e); },
+            Result[BigDivision, BigFault]::Ok(d) => {
+                $var: BigInt s <- big_add(&x, &d.quotient);
+                $var: BigInt next <- big_shift_right(&s, 1);
+                $if (big_compare(&next, &x) >= 0) { $break; }
+                x <- next;
+            },
+        }
+    }
+    $ret Result[BigInt, BigFault]::Ok(x);
+}
+
+$fn: _big_product_range(low: uint64, high: uint64) -> BigInt {
+    $if (high - low < 8) {
+        $var: BigInt acc <- big_from_u64(low);
+        $var: uint64 k <- low + 1;
+        $while (k <= high) {
+            $var: BigInt f <- big_from_u64(k);
+            acc <- big_multiply(&acc, &f);
+            k <- k + 1;
+        }
+        $ret acc;
+    }
+    $var: uint64 mid <- low + (high - low) / 2;
+    $var: BigInt left <- _big_product_range(low, mid);
+    $var: BigInt right <- _big_product_range(mid + 1, high);
+    $ret big_multiply(&left, &right);
+}
+
+$fn: big_factorial(n: uint64) -> Result[BigInt, BigFault] {
+    $if (n > 100000) { $ret Result[BigInt, BigFault]::Err(BigFault::TooLarge); }
+    $if (n < 2) { $ret Result[BigInt, BigFault]::Ok(big_from_u64(1)); }
+    $ret Result[BigInt, BigFault]::Ok(_big_product_range(2, n));
+}
+
+# limbs of the two's complement form, sign extended to the requested width
+$fn: _big_twos(a: &BigInt, width: uint64) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $var: uint64 carry <- 1;
+    $var: uint64 i <- 0;
+    $while (i < width) {
+        $var: uint64 v <- 0;
+        $if (i < a.limbs.len()) { v <- a.limbs[i]; }
+        $if (a.negative) {
+            $var: uint64 s <- (v ^ _BIG_MASK) + carry;
+            v <- s & _BIG_MASK;
+            carry <- s >> 32;
+        }
+        out.push(v);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# operation codes: zero is and, one is or, two is exclusive or
+$fn: _big_bitwise(a: &BigInt, b: &BigInt, operation: uint64) -> BigInt {
+    $var: uint64 width <- a.limbs.len();
+    $if (b.limbs.len() > width) { width <- b.limbs.len(); }
+    width <- width + 1;
+    $var: $list[uint64] x <- _big_twos(a, width);
+    $var: $list[uint64] y <- _big_twos(b, width);
+    $var: $list[uint64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < width) {
+        $if (operation == 0) { out.push(x[i] & y[i]); }
+        $else {
+            $if (operation == 1) { out.push(x[i] | y[i]); } $else { out.push(x[i] ^ y[i]); }
+        }
+        i <- i + 1;
+    }
+    $var: bool negative <- (out[width - 1] & 2147483648) != 0;
+    $if (negative) {
+        $var: uint64 carry <- 1;
+        i <- 0;
+        $while (i < width) {
+            $var: uint64 s <- (out[i] ^ _BIG_MASK) + carry;
+            out[i] <- s & _BIG_MASK;
+            carry <- s >> 32;
+            i <- i + 1;
+        }
+    }
+    $ret _big_make(out, negative);
+}
+
+$fn: big_bit_and(a: &BigInt, b: &BigInt) -> BigInt { $ret _big_bitwise(a, b, 0); }
+$fn: big_bit_or(a: &BigInt, b: &BigInt) -> BigInt { $ret _big_bitwise(a, b, 1); }
+$fn: big_bit_xor(a: &BigInt, b: &BigInt) -> BigInt { $ret _big_bitwise(a, b, 2); }
+$fn: big_bit_not(a: &BigInt) -> BigInt {
+    $var: BigInt one <- big_from_u64(1);
+    $var: BigInt up <- big_add(a, &one);
+    $ret big_negate(&up);
+}
+
+$fn: big_to_u64(a: &BigInt) -> Option[uint64] {
+    $if (a.negative || a.limbs.len() > 2) { $ret Option[uint64]::None; }
+    $var: uint64 v <- 0;
+    $if (a.limbs.len() > 1) { v <- a.limbs[1] << 32; }
+    $if (a.limbs.len() > 0) { v <- v | a.limbs[0]; }
+    $ret Option[uint64]::Some(v);
+}
+
+$fn: big_to_i64(a: &BigInt) -> Option[int64] {
+    $var: BigInt m <- big_abs(a);
+    $match: big_to_u64(&m) {
+        Option[uint64]::None => { $ret Option[int64]::None; },
+        Option[uint64]::Some(v) => {
+            $if (!a.negative) {
+                $if (v > 9223372036854775807) { $ret Option[int64]::None; }
+                $ret Option[int64]::Some(v as int64);
+            }
+            $if (v > 9223372036854775808) { $ret Option[int64]::None; }
+            $ret Option[int64]::Some((0 - ((v - 1) as int64)) - 1);
+        },
+    }
+}
+
+# nearest binary floating point value, ties to even; magnitudes beyond the format give infinity
+$fn: big_to_f64(a: &BigInt) -> float64 {
+    $var: uint64 bits <- big_bit_length(a);
+    $var: uint64 drop <- 0;
+    $if (bits > 55) { drop <- bits - 55; }
+    $var: $list[uint64] top <- _mag_shift_right(&a.limbs, drop);
+    $var: uint64 v <- 0;
+    $if (top.len() > 1) { v <- top[1] << 32; }
+    $if (top.len() > 0) { v <- v | top[0]; }
+    $if (drop > 0 && _mag_any_low_bits(&a.limbs, drop)) { v <- v | 1; }
+    $var: float64 out <- v as float64;
+    $var: uint64 i <- 0;
+    $while (i < drop && i < 1100) { out <- out * 2.0; i <- i + 1; }
+    $if (a.negative) { out <- 0.0 - out; }
+    $ret out;
+}
+
+$fn: _big_digit_value(c: uint8) -> uint64 {
+    $if (c >= '0' && c <= '9') { $ret (c - '0') as uint64; }
+    $if (c >= 'a' && c <= 'z') { $ret (c - 'a') as uint64 + 10; }
+    $if (c >= 'A' && c <= 'Z') { $ret (c - 'A') as uint64 + 10; }
+    $ret 99;
+}
+
+# optional sign, digits of the base, single underscores between digits
+$fn: big_from_text(text: &$list[uint8], base: uint64) -> Result[BigInt, BigFault] {
+    $if (base < 2 || base > 36) { $ret Result[BigInt, BigFault]::Err(BigFault::InvalidBase); }
+    $var: uint64 n <- text.len();
+    $var: uint64 i <- 0;
+    $var: bool negative <- false;
+    $if (n > 0 && (text[0] == '-' || text[0] == '+')) { negative <- text[0] == '-'; i <- 1; }
+    $var: $list[uint64] acc <- [];
+    $var: bool after_digit <- false;
+    $while (i < n) {
+        $if (text[i] == '_') {
+            $if (!after_digit || i + 1 >= n) { $ret Result[BigInt, BigFault]::Err(BigFault::InvalidText); }
+            after_digit <- false;
+        } $else {
+            $var: uint64 d <- _big_digit_value(text[i]);
+            $if (d >= base) { $ret Result[BigInt, BigFault]::Err(BigFault::InvalidText); }
+            $var: uint64 carry <- d;
+            $var: uint64 k <- 0;
+            $while (k < acc.len()) {
+                $var: uint64 cur <- acc[k] * base + carry;
+                acc[k] <- cur & _BIG_MASK;
+                carry <- cur >> 32;
+                k <- k + 1;
+            }
+            $if (carry != 0) { acc.push(carry); }
+            $if (acc.len() > _BIG_MAX_LIMBS) { $ret Result[BigInt, BigFault]::Err(BigFault::TooLarge); }
+            after_digit <- true;
+        }
+        i <- i + 1;
+    }
+    $if (!after_digit) { $ret Result[BigInt, BigFault]::Err(BigFault::InvalidText); }
+    $ret Result[BigInt, BigFault]::Ok(_big_make(acc, negative));
+}
+
+$fn: big_to_text(a: &BigInt, base: uint64) -> Result[$list[uint8], BigFault] {
+    $if (base < 2 || base > 36) { $ret Result[$list[uint8], BigFault]::Err(BigFault::InvalidBase); }
+    $var: str digits <- "0123456789abcdefghijklmnopqrstuvwxyz";
+    $var: $list[uint8] reversed <- [];
+    $var: $list[uint64] work <- _big_limbs(a);
+    $while (work.len() > 0) {
+        $var: $list[uint64] q <- [];
+        $var: uint64 rem <- _mag_div_limb(&work, base, &mut q);
+        reversed.push(digits[rem]);
+        $var: uint64 n <- q.len();
+        $while (n > 0 && q[n - 1] == 0) { q.pop(); n <- n - 1; }
+        work <- q;
+    }
+    $if (reversed.len() == 0) { reversed.push('0'); }
+    $if (a.negative) { reversed.push('-'); }
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- reversed.len();
+    $while (i > 0) { i <- i - 1; out.push(reversed[i]); }
+    $ret Result[$list[uint8], BigFault]::Ok(out);
+}
+
+$fn: _big_witness(n: &BigInt, d: &BigInt, rounds: uint64, a: uint64) -> bool {
+    $var: BigInt base <- big_from_u64(a);
+    $var: BigInt one <- big_from_u64(1);
+    $var: BigInt last <- big_subtract(n, &one);
+    $match: big_power_mod(&base, d, n) {
+        Result[BigInt, BigFault]::Err(e) => { $ret true; },
+        Result[BigInt, BigFault]::Ok(first) => {
+            $var: BigInt x <- big_copy(&first);
+            $if (big_equal(&x, &one) || big_equal(&x, &last)) { $ret false; }
+            $var: uint64 r <- 1;
+            $while (r < rounds) {
+                $var: BigInt s <- big_multiply(&x, &x);
+                x <- _big_mod(&s, n);
+                $if (big_equal(&x, &last)) { $ret false; }
+                r <- r + 1;
+            }
+            $ret true;
+        },
+    }
+}
+
+# strong probable prime test with the first twenty prime bases: exact below 3.3e24, probabilistic above
+$fn: big_is_probable_prime(n: &BigInt) -> bool {
+    $var: BigInt two <- big_from_u64(2);
+    $if (n.negative || big_compare(n, &two) < 0) { $ret false; }
+    $var: $list[uint64] bases <- [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71];
+    $var: uint64 i <- 0;
+    $while (i < bases.len()) {
+        $var: BigInt p <- big_from_u64(bases[i]);
+        $if (big_equal(n, &p)) { $ret true; }
+        $var: BigInt r <- _big_mod(n, &p);
+        $if (big_is_zero(&r)) { $ret false; }
+        i <- i + 1;
+    }
+    $var: BigInt one <- big_from_u64(1);
+    $var: BigInt less <- big_subtract(n, &one);
+    $var: uint64 rounds <- big_trailing_zeros(&less);
+    $var: BigInt d <- big_shift_right(&less, rounds);
+    i <- 0;
+    $while (i < bases.len()) {
+        $if (_big_witness(n, &d, rounds, bases[i])) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
