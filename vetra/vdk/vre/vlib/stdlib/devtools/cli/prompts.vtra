@@ -1,0 +1,46 @@
+$lang: 6;
+# prompts.vtra : questions answered on the terminal at standard input, with line editing. Without a terminal every
+# entry answers ERR_CLI_NOT_A_TTY: an answer is never assumed.
+
+$import: ./errors;
+$import: ../../../_base/stdio/direct;
+
+$fn:"cli_prompt_status"(int64 st) -> int64 {
+    $if (st == IO_E_INTR) { $ret ERR_CLI_PROMPT_CANCELLED; }
+    $if (st == IO_E_UNEXPECTED_EOF) { $ret ERR_CLI_REPL_EOF; }
+    $if (st == IO_E_NOBUFS) { $ret ERR_CLI_INVALID_VALUE; }
+    $if (st < 0) { $ret ERR_CLI_NOT_A_TTY; }
+    $ret 0;
+}
+
+# reads one edited line into buf; *len is its length
+$fn:"cli_prompt_line"(str prompt, &[uint8] buf, &uint64 len) -> int64 {
+    $var: InputHistory history;
+    InputHistory_init(&history);
+    $ret cli_prompt_status(tty_edit_line(0, prompt, &history, buf, len));
+}
+
+# 1 for y or yes, 0 for n or no, in either letter case; anything else is asked again, three times at most
+$fn:"cli_prompt_confirm"(str question, &uint64 answer) -> int64 {
+    $var: Arr[uint8:32] line;
+    $var: Arr[uint8:4] low;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 tries <- 0;
+    $var: int64 st <- 0;
+    *answer <- 0;
+    $while (tries < 3) {
+        st <- cli_prompt_line(question, line[0:32], &n);
+        $if (st != 0 && st != ERR_CLI_INVALID_VALUE) { $ret st; }
+        $if (st == 0 && n >= 1 && n <= 3) {
+            i <- 0;
+            $while (i < n) { low[i] <- line[i] | 32; i += 1; }
+            $if (low[0] == 'y' && (n == 1 || (n == 3 && low[1] == 'e' && low[2] == 's'))) { *answer <- 1; $ret 0; }
+            $if (low[0] == 'n' && (n == 1 || (n == 2 && low[1] == 'o'))) { $ret 0; }
+        }
+        tries += 1;
+    }
+    $ret ERR_CLI_INVALID_VALUE;
+}
+
+$fn:"cli_repl_read_line"(&[uint8] buf, &uint64 len) -> int64 { $ret cli_prompt_line("> ", buf, len); }

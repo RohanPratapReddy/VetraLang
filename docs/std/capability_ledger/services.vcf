@@ -9,14 +9,14 @@
 [meta]
 format = VCF/1
 owner = services
-rows = 961
+rows = 976
 status_closed = 26
 status_excluded = 7
 status_handed = 86
-status_missing = 184
-status_partial = 356
-status_present = 209
-status_written = 93
+status_missing = 188
+status_partial = 360
+status_present = 212
+status_written = 97
 
 [capabilities]
 # capability | package | name | signature | sources | status | file | notes
@@ -251,7 +251,7 @@ status_written = 93
 @row: assertion_equality | _base/diag/testing | testing_assert_eq_int | (&TestCtx c, str expr, int64 left, int64 right) -> bool | c:assert.h;python:unittest.TestCase.assertEqual | present | _base/diag/testing/assert.vtra | area testing
 @row: approximate_comparison | _base/diag/testing | testing_assert_close | (&TestCtx c, str expr, int64 left, int64 right, uint64 tolerance) -> bool | python:math.isclose;python:pytest.approx | present | _base/diag/testing/assert.vtra | area testing
 @row: test_registry_runner | _base/diag/testing | testing_run | (&TestRunner t) -> uint64 | go:testing.T;python:unittest.TestRunner | present | _base/diag/testing/runner.vtra | body read
-@row: benchmark_timing | stdlib/devtools/testing/benchmark | benchmark_stats | (&[uint64] samples, uint64 n, &[uint64] out) -> int64 | go:testing.B;rust:test::Bencher | partial | stdlib/devtools/testing/benchmark/logic.vtra | statistics over samples; the runner that takes samples was not located
+@row: benchmark_timing | stdlib/devtools/testing/benchmark | benchmark_stats | (&[uint64] samples, uint64 n, &[uint64] out) -> int64 | go:testing.B;rust:test::Bencher | partial | stdlib/devtools/testing/benchmark/logic.vtra | statistics over samples; sampling runner missing (handed by the system owner)
 @row: fuzz_input_mutation | stdlib/devtools/test_support | mutate_input | (seed_bytes: &[uint8], seed: uint64, steps: uint64, limit: uint64) -> Result[$list[uint8], TestSupportError] | go:testing.F | written | stdlib/devtools/test_support/inputs.vtra | never compiled
 @row: property_generation_shrinking | _base/diag/testing | testing_prop_check | [T](uint64 seed, int64 cases, fn(uint64) -> T gen, fn(T) -> bool prop, fn(T) -> T shrink, &T out) -> int64 | python:hypothesis | present | _base/diag/testing/property.vtra | area testing
 @row: mock_call_recording | _base/diag/testing | testing_mock_call | (&TestMock m, fn(int64) -> int64 stub, int64 arg) -> int64 | python:unittest.mock | present | _base/diag/testing/property.vtra | area testing
@@ -488,6 +488,22 @@ status_written = 93
 @row: graphics_device_interface |  |  |  | typescript:lib.dom.WebGL2RenderingContext | closed |  | needs a graphics device
 # area http
 @row: web_server_request_handling | stdlib/backend/service/server | bke_serve | (&BkeServer s, &BkeStack stack, $fn(&BkeCtx) -> int64 handler, uint64 max_conns) -> int64 | go:github.com/go-chi/chi/v5/middleware.AllowContentEncoding;python:http.server.BaseHTTPRequestHandler.MessageClass;go:net/http.DefaultServeMux;go:net/http.Server.Addr | present | stdlib/backend/service/server/connection.vtra | area http
+# area other
+@row: password_hash_verify | stdlib/backend/orm_auth/auth | boa_password_verify | (&[uint8] pw, &[uint8] phc, uint64 want_iter, &uint64 rehash) -> int64 | knowledge:handed_by_system | present | stdlib/backend/orm_auth/auth/password.vtra | handed by the system owner; own record format, not the operating system password file format
+@row: checksum_cyclic_adler | _base/crypto/hash/checksum | hash_adler32_update | (uint64 prev, &[uint8] d) -> uint64 | knowledge:handed_by_system | present | _base/crypto/hash/checksum/crc.vtra | handed by the system owner; also enc_crc32
+@row: columnar_array_format |  |  |  | python:pyarrow | missing |  | handed by the system owner
+@row: binary_document_codec | stdlib/file/external_store_formats | es_bson_read | (&[uint8] b, &uint64 total) -> int64 | python:bson | partial | stdlib/file/external_store_formats/models.vtra | handed by the system owner; reading only
+@row: row_record_codec | stdlib/file/external_store_formats | es_avro_write | (int64 v, &[uint8] out) -> uint64 | java:org.apache.avro | partial | stdlib/file/external_store_formats/models.vtra | handed by the system owner; subset
+@row: offset_table_buffer_codec | stdlib/file/external_store_formats | es_flatbuffers_verify | (&[uint8] b, &[uint8] ident) -> int64 | cpp:flatbuffers | partial | stdlib/file/external_store_formats/models.vtra | handed by the system owner; verification only
+@row: property_list_codec |  |  |  | python:plistlib | missing |  | handed by the system owner
+@row: json_schema_validation |  |  |  | python:jsonschema | missing |  | handed by the system owner; only flat record rules exist
+@row: json_pointer_patch | stdlib/file/json_jsonl | json_patch_apply | (&SerDoc d, &SerDoc patch, &[SerNode] restore, &uint64 failed) -> int64 | python:jsonpatch | written | stdlib/file/json_jsonl/patch.vtra | never compiled
+@row: xml_tree_query | stdlib/file/xml_html | xml_find_all | (&XDoc d, uint64 root, fn(&XDoc, uint64) -> bool pred, &[uint64] out) -> uint64 | java:javax.xml.xpath | partial | stdlib/file/xml_html/walk.vtra | handed by the system owner; no path language
+@row: xml_transform |  |  |  | java:javax.xml.transform | missing |  | handed by the system owner; no stylesheet language engine
+@row: binary_struct_packing | stdlib/file/sqlite_hdf_five_binary | bf_struct_pack | (&[uint8] fmt, &[int64] vals, &[uint8] out) -> uint64 | python:struct;go:encoding/binary | present | stdlib/file/sqlite_hdf_five_binary/models.vtra | handed by the system owner; integer and size codes only
+@row: persistent_key_value_file | stdlib/file/sqlite_hdf_five_binary | bf_dbm_open | (&KvFile s, str path, &[uint8] image, bool create) -> int64 | python:shelve;python:dbm | written | stdlib/file/sqlite_hdf_five_binary/key_value_file.vtra | never compiled
+@row: table_display | stdlib/devtools/terminal_ui/terminal/render | terminal_render_table_render | (&[uint8] spec, &[uint8] out, &uint64 len) -> int64 | python:tabulate | written | stdlib/devtools/terminal_ui/terminal/render/table.vtra | never compiled
+@row: interactive_prompt | stdlib/devtools/cli | cli_prompt_confirm | (str question, &uint64 answer) -> int64 | python:inquirer | written | stdlib/devtools/cli/prompts.vtra | never compiled
 # area design backend
 @row: design_backend_api_api_schema | _base/algorithm/core |  |  | document:std-backend-api-library#1 | partial | _base/algorithm/core/core.vtra | 1 of 17 declared names have a definition somewhere in the library (by name only)
 @row: design_backend_api_api_rest | _base/generics |  |  | document:std-backend-api-library#2 | partial | _base/generics/higher_order_decorators.vtra | 4 of 17 declared names have a definition somewhere in the library (by name only)
@@ -813,7 +829,7 @@ status_written = 93
 @row: design_file_sqlite_hdf_binary_datatypes_filters_links_swmr_vds |  |  |  | document:std-file-sqlite-hdf5-binary-library#6 | missing |  | 0 of 5 declared names have a definition somewhere in the library (by name only)
 @row: design_file_sqlite_hdf_binary_end_to_end_worked_examples |  |  |  | document:std-file-sqlite-hdf5-binary-library#8 | missing |  | 0 of 5 declared names have a definition somewhere in the library (by name only)
 @row: design_file_sqlite_hdf_binary_binarystoreerror |  |  |  | document:std-file-sqlite-hdf5-binary-library#9 | missing |  | 0 of 1 declared names have a definition somewhere in the library (by name only)
-@row: design_file_text_markdown_text_files | _base/container/string |  |  | document:std-file-text-markdown-library#2 | partial | _base/container/string/text_methods.vtra | 13 of 55 declared names have a definition somewhere in the library (by name only)
+@row: design_file_text_markdown_text_files | _base/container/string |  |  | document:std-file-text-markdown-library#2 | partial | _base/container/string/text_methods.vtra | 14 of 55 declared names have a definition somewhere in the library (by name only)
 @row: design_file_text_markdown_log_tailer_log_line_parsers | _base/container/ds/adaptor |  |  | document:std-file-text-markdown-library#3 | partial | _base/container/ds/adaptor/stack_queue.vtra | 1 of 23 declared names have a definition somewhere in the library (by name only)
 @row: design_file_text_markdown_commonmark_gfm_markdown | _base/errors |  |  | document:std-file-text-markdown-library#4 | partial | _base/errors/errors.vtra | 7 of 54 declared names have a definition somewhere in the library (by name only)
 @row: design_file_text_markdown_algorithms_output_formats_patch_merge | _base/container/ds/ecosystem |  |  | document:std-file-text-markdown-library#5 | partial | _base/container/ds/ecosystem/python_ecosystem.vtra | 4 of 43 declared names have a definition somewhere in the library (by name only)

@@ -1,0 +1,90 @@
+$lang: 6;
+# table.vtra : a plain text table. The specification is one row per line with cells separated by tabs; the first row is
+# the header. Columns are padded to the widest cell, counted in encoded characters (wide and combining characters are
+# not measured). Control octets are refused, so cell text cannot drive the terminal.
+
+$import: ./errors;
+
+$const: uint64 TABLE_COLUMNS <- 32;
+
+# the end of the cell starting at at: the offset of the next tab or line feed, or the length
+$fn:"table_cell_end"(&[uint8] spec, uint64 at) -> uint64 {
+    $while (at < spec.len() && spec[at] != 9 && spec[at] != 10) { at += 1; }
+    $ret at;
+}
+
+$fn:"table_cell_width"(&[uint8] spec, uint64 from, uint64 to) -> uint64 {
+    $var: uint64 w <- 0;
+    $while (from < to) { $if ((spec[from] & 0xC0) != 0x80) { w += 1; } from += 1; }
+    $ret w;
+}
+
+$fn:"table_put"(&[uint8] out, &uint64 n, uint8 c) -> bool {
+    $if (*n >= out.len()) { $ret false; }
+    out[*n] <- c;
+    *n <- *n + 1;
+    $ret true;
+}
+
+# renders into out and gives the length in *len
+$fn:"terminal_render_table_render"(&[uint8] spec, &[uint8] out, &uint64 len) -> int64 {
+    $var: Arr[uint64:32] width;
+    $var: uint64 at <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 column <- 0;
+    $var: uint64 columns <- 0;
+    $var: uint64 row <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 n <- 0;
+    $var: bool fits <- true;
+    *len <- 0;
+    $if (spec.len() == 0) { $ret ERR_TERMINAL_RENDER_BAD_STATE; }
+    $while (i < spec.len()) {
+        $if ((spec[i] < 32 && spec[i] != 9 && spec[i] != 10) || spec[i] == 127) { $ret ERR_TERMINAL_RENDER_BAD_STATE; }
+        # the two octet forms of the high control characters
+        $if (spec[i] == 0xC2 && i + 1 < spec.len() && spec[i + 1] < 0xA0) { $ret ERR_TERMINAL_RENDER_BAD_STATE; }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < TABLE_COLUMNS) { width[i] <- 0; i += 1; }
+    $while (at < spec.len()) {
+        end <- table_cell_end(spec, at);
+        $if (column >= TABLE_COLUMNS) { $ret ERR_TERMINAL_RENDER_BAD_STATE; }
+        w <- table_cell_width(spec, at, end);
+        $if (w > width[column]) { width[column] <- w; }
+        column += 1;
+        $if (column > columns) { columns <- column; }
+        $if (end == spec.len() || spec[end] == 10) { column <- 0; }
+        at <- end + 1;
+    }
+    at <- 0; column <- 0;
+    $while (at < spec.len()) {
+        end <- table_cell_end(spec, at);
+        i <- at;
+        $while (i < end) { fits <- fits && table_put(out, &n, spec[i]); i += 1; }
+        w <- table_cell_width(spec, at, end);
+        $if (end < spec.len() && spec[end] == 9) {
+            $while (w < width[column] + 2) { fits <- fits && table_put(out, &n, ' '); w += 1; }
+            column += 1;
+        } $else {
+            fits <- fits && table_put(out, &n, 10);
+            $if (row == 0) {
+                j <- 0;
+                $while (j < columns) {
+                    w <- 0;
+                    $while (w < width[j]) { fits <- fits && table_put(out, &n, '-'); w += 1; }
+                    $if (j + 1 < columns) { fits <- fits && table_put(out, &n, ' ') && table_put(out, &n, ' '); }
+                    j += 1;
+                }
+                fits <- fits && table_put(out, &n, 10);
+            }
+            row += 1; column <- 0;
+        }
+        at <- end + 1;
+    }
+    $if (!fits) { $ret ERR_TERMINAL_RENDER_BUFFER_TOO_SMALL; }
+    *len <- n;
+    $ret 0;
+}

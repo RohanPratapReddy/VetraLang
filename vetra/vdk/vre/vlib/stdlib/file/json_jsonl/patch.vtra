@@ -1,0 +1,308 @@
+$lang: 6;
+# patch.vtra : JSON Patch (RFC 6902) on the tree of json.vtra. The patch is a parsed document of its own; its values are
+# copied into the target. The whole patch applies or the target is left as it was: the caller gives a node buffer at
+# least as large as the target's node count to hold the restore point. Numbers compare equal in a test operation only
+# when both are integers of the same value, the same floating point value, or the same number text.
+
+$import: ./errors_patch;
+$import: ./json;
+$import: ../../../_base/encoding/serialization_marshal;
+
+$fn:"patch_is_text"(uint64 kind) -> bool { $ret kind == SER_STR || kind == SER_BYTES || kind == SER_NUMTEXT; }
+
+$fn:"patch_bytes_equal"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len() != b.len()) { $ret false; }
+    $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+# a copy of node n of source in target; 0 when the node table, the arena or the depth is exhausted
+$fn:"patch_copy"(&SerDoc target, &SerDoc source, uint64 n, uint64 depth) -> uint64 {
+    $var: uint64 kind <- source.nodes[n].kind;
+    $var: uint64 a <- source.nodes[n].a;
+    $var: uint64 b <- source.nodes[n].b;
+    $var: uint64 made <- 0;
+    $var: uint64 child <- 0;
+    $var: uint64 last <- 0;
+    $var: uint64 copy <- 0;
+    $if (depth >= SER_MAX_DEPTH) { $ret 0; }
+    $if (patch_is_text(kind)) {
+        a <- ser_stash(target, ser_text(source, n));
+        $if (a == SER_NO_OFFSET) { $ret 0; }
+    }
+    made <- ser_new(target, kind, a, b);
+    $if (made == 0 || (kind != SER_ARRAY && kind != SER_MAP)) { $ret made; }
+    child <- source.nodes[n].first;
+    $while (child != 0) {
+        copy <- patch_copy(target, source, child, depth + 1);
+        $if (copy == 0) { $ret 0; }
+        last <- ser_attach(target, made, last, copy);
+        child <- source.nodes[child].next;
+    }
+    $ret made;
+}
+
+$fn:"patch_length"(&SerDoc d, uint64 n) -> uint64 {
+    $var: uint64 c <- d.nodes[n].first;
+    $var: uint64 count <- 0;
+    $while (c != 0) { count += 1; c <- d.nodes[c].next; }
+    $ret count;
+}
+
+# the value of the member named key in object n of d, or 0
+$fn:"patch_member"(&SerDoc d, uint64 n, &[uint8] key) -> uint64 {
+    $var: uint64 c <- d.nodes[n].first;
+    $while (c != 0) {
+        $if (patch_bytes_equal(ser_text(d, c), key)) { $ret d.nodes[c].next; }
+        c <- d.nodes[d.nodes[c].next].next;
+    }
+    $ret 0;
+}
+
+$fn:"patch_equal"(&SerDoc x, uint64 m, &SerDoc y, uint64 n, uint64 depth) -> bool {
+    $var: uint64 kind <- x.nodes[m].kind;
+    $var: uint64 other <- y.nodes[n].kind;
+    $var: uint64 c <- 0;
+    $var: uint64 e <- 0;
+    $if (depth >= SER_MAX_DEPTH) { $ret false; }
+    $if ((kind == SER_INT && other == SER_UINT) || (kind == SER_UINT && other == SER_INT)) {
+        $ret x.nodes[m].a == y.nodes[n].a && x.nodes[m].a <= 0x7FFFFFFFFFFFFFFF;
+    }
+    $if (kind != other) { $ret false; }
+    $if (patch_is_text(kind)) { $ret patch_bytes_equal(ser_text(x, m), ser_text(y, n)); }
+    $if (kind == SER_ARRAY) {
+        c <- x.nodes[m].first; e <- y.nodes[n].first;
+        $while (c != 0 && e != 0) {
+            $if (!patch_equal(x, c, y, e, depth + 1)) { $ret false; }
+            c <- x.nodes[c].next; e <- y.nodes[e].next;
+        }
+        $ret c == 0 && e == 0;
+    }
+    $if (kind == SER_MAP) {
+        $if (patch_length(x, m) != patch_length(y, n)) { $ret false; }
+        c <- x.nodes[m].first;
+        $while (c != 0) {
+            e <- patch_member(y, n, ser_text(x, c));
+            $if (e == 0 || !patch_equal(x, x.nodes[c].next, y, e, depth + 1)) { $ret false; }
+            c <- x.nodes[x.nodes[c].next].next;
+        }
+        $ret true;
+    }
+    $if (kind == SER_NULL || kind == SER_FALSE || kind == SER_TRUE) { $ret true; }
+    $ret x.nodes[m].a == y.nodes[n].a;
+}
+
+# decodes the escapes of one reference token into out; false on a bad escape or an over long token
+$fn:"patch_token"(&[uint8] raw, &[uint8] out, &uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $var: uint8 c <- 0;
+    $while (i < raw.len()) {
+        c <- raw[i];
+        $if (c == '~') {
+            $if (i + 1 >= raw.len()) { $ret false; }
+            $if (raw[i + 1] == '0') { c <- '~'; } $else $if (raw[i + 1] == '1') { c <- '/'; } $else { $ret false; }
+            i += 1;
+        }
+        $if (w >= out.len()) { $ret false; }
+        out[w] <- c; w += 1; i += 1;
+    }
+    *n <- w;
+    $ret true;
+}
+
+# splits a non empty pointer at its last separator and finds the container of the last token
+$fn:"patch_parent"(&SerDoc d, &[uint8] path, &uint64 parent, &uint64 cut) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $if (path.len() == 0 || path[0] != '/') { $ret ERR_JSON_PATCH_INVALID; }
+    i <- path.len() - 1;
+    $while (path[i] != '/') { i -= 1; }
+    st <- json_pointer_get(d, d.root, path[0:i], parent);
+    $if (st != JSON_OK) { $ret st; }
+    *cut <- i + 1;
+    $ret 0;
+}
+
+# an array position: digits without a leading zero
+$fn:"patch_position"(&[uint8] token, &uint64 v) -> bool {
+    $var: uint64 i <- 0;
+    *v <- 0;
+    $if (token.len() == 0 || token.len() > 9 || (token.len() > 1 && token[0] == '0')) { $ret false; }
+    $while (i < token.len()) {
+        $if (token[i] < '0' || token[i] > '9') { $ret false; }
+        *v <- *v * 10 + (token[i] - '0') as uint64;
+        i += 1;
+    }
+    $ret true;
+}
+
+# removes the value at path (not the whole document); *removed is its node
+$fn:"patch_remove"(&SerDoc d, &[uint8] path, &uint64 removed) -> int64 {
+    $var: Arr[uint8:512] key;
+    $var: uint64 parent <- 0;
+    $var: uint64 cut <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 last <- 0;
+    $var: uint64 value <- 0;
+    $var: uint64 want <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- patch_parent(d, path, &parent, &cut);
+    $if (st != 0) { $ret st; }
+    $if (!patch_token(path[cut:path.len()], key[0:512], &n)) { $ret ERR_JSON_PATCH_INVALID; }
+    c <- d.nodes[parent].first;
+    $if (d.nodes[parent].kind == SER_MAP) {
+        $while (c != 0) {
+            value <- d.nodes[c].next;
+            $if (patch_bytes_equal(ser_text(d, c), key[0:n])) {
+                $if (last == 0) { d.nodes[parent].first <- d.nodes[value].next; } $else { d.nodes[last].next <- d.nodes[value].next; }
+                d.nodes[value].next <- 0;
+                *removed <- value;
+                $ret 0;
+            }
+            last <- value;
+            c <- d.nodes[value].next;
+        }
+        $ret ERR_JSON_POINTER_NOT_FOUND;
+    }
+    $if (d.nodes[parent].kind != SER_ARRAY || !patch_position(key[0:n], &want)) { $ret ERR_JSON_POINTER_NOT_FOUND; }
+    $while (c != 0 && i < want) { last <- c; c <- d.nodes[c].next; i += 1; }
+    $if (c == 0) { $ret ERR_JSON_POINTER_NOT_FOUND; }
+    $if (last == 0) { d.nodes[parent].first <- d.nodes[c].next; } $else { d.nodes[last].next <- d.nodes[c].next; }
+    d.nodes[c].next <- 0;
+    *removed <- c;
+    $ret 0;
+}
+
+# puts the detached node value at path; replace demands that something is there already
+$fn:"patch_insert"(&SerDoc d, &[uint8] path, uint64 value, bool replace) -> int64 {
+    $var: Arr[uint8:512] key;
+    $var: uint64 parent <- 0;
+    $var: uint64 cut <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 last <- 0;
+    $var: uint64 old <- 0;
+    $var: uint64 name <- 0;
+    $var: uint64 offset <- 0;
+    $var: uint64 want <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $if (path.len() == 0) { d.root <- value; $ret 0; }
+    st <- patch_parent(d, path, &parent, &cut);
+    $if (st != 0) { $ret st; }
+    $if (!patch_token(path[cut:path.len()], key[0:512], &n)) { $ret ERR_JSON_PATCH_INVALID; }
+    c <- d.nodes[parent].first;
+    $if (d.nodes[parent].kind == SER_MAP) {
+        $while (c != 0) {
+            old <- d.nodes[c].next;
+            $if (patch_bytes_equal(ser_text(d, c), key[0:n])) {
+                d.nodes[value].next <- d.nodes[old].next;
+                d.nodes[c].next <- value;
+                $ret 0;
+            }
+            last <- old;
+            c <- d.nodes[old].next;
+        }
+        $if (replace) { $ret ERR_JSON_POINTER_NOT_FOUND; }
+        offset <- ser_stash(d, key[0:n]);
+        $if (offset == SER_NO_OFFSET) { $ret ERR_JSON_SIZE_LIMIT; }
+        name <- ser_new(d, SER_STR, offset, n);
+        $if (name == 0) { $ret ERR_JSON_SIZE_LIMIT; }
+        d.nodes[name].next <- value;
+        ser_attach(d, parent, last, name);
+        $ret 0;
+    }
+    $if (d.nodes[parent].kind != SER_ARRAY) { $ret ERR_JSON_POINTER_NOT_FOUND; }
+    $if (n == 1 && key[0] == '-') {
+        $if (replace) { $ret ERR_JSON_POINTER_NOT_FOUND; }
+        want <- patch_length(d, parent);
+    } $else $if (!patch_position(key[0:n], &want)) { $ret ERR_JSON_PATCH_INVALID; }
+    $while (c != 0 && i < want) { last <- c; c <- d.nodes[c].next; i += 1; }
+    $if (i != want || (replace && c == 0)) { $ret ERR_JSON_POINTER_NOT_FOUND; }
+    $if (replace) { d.nodes[value].next <- d.nodes[c].next; } $else { d.nodes[value].next <- c; }
+    $if (last == 0) { d.nodes[parent].first <- value; } $else { d.nodes[last].next <- value; }
+    $ret 0;
+}
+
+$fn:"patch_one"(&SerDoc d, &SerDoc p, uint64 op) -> int64 {
+    $var: uint64 name <- 0;
+    $var: uint64 path_node <- 0;
+    $var: uint64 from_node <- 0;
+    $var: uint64 value <- 0;
+    $var: uint64 found <- 0;
+    $var: uint64 made <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $if (p.nodes[op].kind != SER_MAP) { $ret ERR_JSON_PATCH_INVALID; }
+    name <- patch_member(p, op, "op");
+    path_node <- patch_member(p, op, "path");
+    $if (name == 0 || path_node == 0 || p.nodes[name].kind != SER_STR || p.nodes[path_node].kind != SER_STR) { $ret ERR_JSON_PATCH_INVALID; }
+    $var: &[uint8] what <- ser_text(p, name);
+    $var: &[uint8] path <- ser_text(p, path_node);
+    $if (path.len() > 0 && path[0] != '/') { $ret ERR_JSON_PATCH_INVALID; }
+    $if (patch_bytes_equal(what, "add") || patch_bytes_equal(what, "replace") || patch_bytes_equal(what, "test")) {
+        value <- patch_member(p, op, "value");
+        $if (value == 0) { $ret ERR_JSON_PATCH_INVALID; }
+        $if (patch_bytes_equal(what, "test")) {
+            st <- json_pointer_get(d, d.root, path, &found);
+            $if (st != JSON_OK) { $ret st; }
+            $if (!patch_equal(d, found, p, value, 0)) { $ret ERR_JSON_PATCH_TEST; }
+            $ret 0;
+        }
+        made <- patch_copy(d, p, value, 0);
+        $if (made == 0) { $ret ERR_JSON_SIZE_LIMIT; }
+        $ret patch_insert(d, path, made, patch_bytes_equal(what, "replace"));
+    }
+    $if (patch_bytes_equal(what, "remove")) {
+        $if (path.len() == 0) { $ret ERR_JSON_PATCH_INVALID; }
+        $ret patch_remove(d, path, &found);
+    }
+    $if (!patch_bytes_equal(what, "move") && !patch_bytes_equal(what, "copy")) { $ret ERR_JSON_PATCH_INVALID; }
+    from_node <- patch_member(p, op, "from");
+    $if (from_node == 0 || p.nodes[from_node].kind != SER_STR) { $ret ERR_JSON_PATCH_INVALID; }
+    $var: &[uint8] from <- ser_text(p, from_node);
+    st <- json_pointer_get(d, d.root, from, &found);
+    $if (st != JSON_OK) { $ret st; }
+    $if (patch_bytes_equal(what, "copy")) {
+        made <- patch_copy(d, d, found, 0);
+        $if (made == 0) { $ret ERR_JSON_SIZE_LIMIT; }
+        $ret patch_insert(d, path, made, false);
+    }
+    $if (patch_bytes_equal(from, path)) { $ret 0; }
+    # a value cannot move into one of its own children
+    $if (path.len() > from.len() && path[from.len()] == '/' && patch_bytes_equal(path[0:from.len()], from)) { $ret ERR_JSON_PATCH_INVALID; }
+    $if (from.len() == 0) { $ret ERR_JSON_PATCH_INVALID; }
+    st <- patch_remove(d, from, &found);
+    $if (st != 0) { $ret st; }
+    $ret patch_insert(d, path, found, false);
+}
+
+# applies the operations of patch in order; *failed is the position of the first operation that did not apply
+$fn:"json_patch_apply"(&SerDoc d, &SerDoc patch, &[SerNode] restore, &uint64 failed) -> int64 {
+    $var: uint64 count <- d.count;
+    $var: uint64 apos <- d.apos;
+    $var: uint64 root <- d.root;
+    $var: uint64 op <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    *failed <- 0;
+    $if (patch.nodes[patch.root].kind != SER_ARRAY) { $ret ERR_JSON_PATCH_INVALID; }
+    $if (restore.len() < count) { $ret ERR_JSON_SIZE_LIMIT; }
+    $while (i < count) { restore[i] <- d.nodes[i]; i += 1; }
+    op <- patch.nodes[patch.root].first;
+    $while (op != 0) {
+        st <- patch_one(d, patch, op);
+        $if (st != 0) {
+            i <- 0;
+            $while (i < count) { d.nodes[i] <- restore[i]; i += 1; }
+            d.count <- count; d.apos <- apos; d.root <- root;
+            $ret st;
+        }
+        *failed <- *failed + 1;
+        op <- patch.nodes[op].next;
+    }
+    $ret 0;
+}

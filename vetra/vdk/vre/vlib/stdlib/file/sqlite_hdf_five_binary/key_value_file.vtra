@@ -1,0 +1,169 @@
+$lang: 6;
+# key_value_file.vtra : a persistent map from byte keys to byte values in one file. The whole file is held in a buffer
+# of the caller and written back atomically (temporary file, flush, rename), so a reader sees the old or the new file.
+# Layout: "VKVF", records of (key length, value length as four octets low first, key, value), then the cyclic
+# checksum of everything before it. Opening rejects a file whose checksum or record lengths do not agree.
+# Keys are unique; no value is interpreted. One writer at a time: concurrent savers replace each other's file.
+
+$import: ./errors;
+$import: ../../../_base/fs/native;
+$import: ../../../_base/encoding/codec/hexcodec;
+
+$const: uint64 KVF_HEADER <- 4;
+
+# image holds the header and the records; the checksum is not kept in used
+$struct:KvFile {
+    &[uint8] image;
+    uint64 used;
+    uint64 count;
+}
+
+$fn:"kvf_number"(&[uint8] b, uint64 at) -> uint64 {
+    $ret (b[at] as uint64) | ((b[at + 1] as uint64) <&s 8) | ((b[at + 2] as uint64) <&s 16) | ((b[at + 3] as uint64) <&s 24);
+}
+
+$fn:"kvf_put_number"(&[uint8] b, uint64 at, uint64 v) {
+    b[at] <- (v & 255) as uint8;
+    b[at + 1] <- ((v >&s 8) & 255) as uint8;
+    b[at + 2] <- ((v >&s 16) & 255) as uint8;
+    b[at + 3] <- ((v >&s 24) & 255) as uint8;
+    $ret;
+}
+
+$fn:"kvf_new"(&KvFile s, &[uint8] image) -> int64 {
+    $if (image.len() < KVF_HEADER + 4) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+    image[0] <- 'V'; image[1] <- 'K'; image[2] <- 'V'; image[3] <- 'F';
+    s.image <- image;
+    s.used <- KVF_HEADER;
+    s.count <- 0;
+    $ret 0;
+}
+
+# opens a file written by kvf_save; the failure of the file system is passed through
+$fn:"kvf_open"(&KvFile s, str path, &[uint8] image) -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 at <- KVF_HEADER;
+    $var: uint64 count <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 v <- 0;
+    $var: int64 st <- fs_read_bytes(path, image, &n);
+    $if (st < 0) { $ret st; }
+    $if (n < KVF_HEADER + 4 || n >= image.len()) { $ret ERR_BIN_DBM_CORRUPT; }
+    $if (image[0] != 'V' || image[1] != 'K' || image[2] != 'V' || image[3] != 'F') { $ret ERR_BIN_DBM_CORRUPT; }
+    end <- n - 4;
+    $if (enc_crc32(image[0:end], 0) != kvf_number(image, end)) { $ret ERR_BIN_DBM_CORRUPT; }
+    $while (at < end) {
+        $if (end - at < 8) { $ret ERR_BIN_DBM_CORRUPT; }
+        k <- kvf_number(image, at);
+        v <- kvf_number(image, at + 4);
+        $if (k > end - at - 8 || v > end - at - 8 - k) { $ret ERR_BIN_DBM_CORRUPT; }
+        at += 8 + k + v;
+        count += 1;
+    }
+    s.image <- image;
+    s.used <- end;
+    s.count <- count;
+    $ret 0;
+}
+
+# the offset of the record with this key, or 0 when there is none (no record starts at offset 0)
+$fn:"kvf_find"(&KvFile s, &[uint8] key) -> uint64 {
+    $var: uint64 at <- KVF_HEADER;
+    $var: uint64 k <- 0;
+    $var: uint64 i <- 0;
+    $var: bool same <- false;
+    $while (at < s.used) {
+        k <- kvf_number(s.image, at);
+        $if (k == key.len()) {
+            same <- true; i <- 0;
+            $while (i < k) { $if (s.image[at + 8 + i] != key[i]) { same <- false; $break; } i += 1; }
+            $if (same) { $ret at; }
+        }
+        at += 8 + k + kvf_number(s.image, at + 4);
+    }
+    $ret 0;
+}
+
+# 0 and the value in out[0:*n]; 1 when the key is absent
+$fn:"kvf_get"(&KvFile s, &[uint8] key, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 at <- kvf_find(s, key);
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    *n <- 0;
+    $if (at == 0) { $ret 1; }
+    v <- kvf_number(s.image, at + 4);
+    $if (v > out.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+    $while (i < v) { out[i] <- s.image[at + 8 + key.len() + i]; i += 1; }
+    *n <- v;
+    $ret 0;
+}
+
+# 0 when removed, 1 when the key was absent
+$fn:"kvf_delete"(&KvFile s, &[uint8] key) -> int64 {
+    $var: uint64 at <- kvf_find(s, key);
+    $var: uint64 size <- 0;
+    $var: uint64 i <- 0;
+    $if (at == 0) { $ret 1; }
+    size <- 8 + key.len() + kvf_number(s.image, at + 4);
+    i <- at;
+    $while (i + size < s.used) { s.image[i] <- s.image[i + size]; i += 1; }
+    s.used -= size;
+    s.count -= 1;
+    $ret 0;
+}
+
+# key and value must not point into the image
+$fn:"kvf_put"(&KvFile s, &[uint8] key, &[uint8] value) -> int64 {
+    $var: uint64 at <- kvf_find(s, key);
+    $var: uint64 old <- 0;
+    $var: uint64 size <- 0;
+    $var: uint64 i <- 0;
+    $if (key.len() > 0xFFFFFFF || value.len() > 0xFFFFFFF) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+    size <- 8 + key.len() + value.len();
+    $if (at != 0) { old <- 8 + key.len() + kvf_number(s.image, at + 4); }
+    $if (s.used - old + size + 4 > s.image.len() - 1) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+    $if (at != 0) { kvf_delete(s, key); }
+    at <- s.used;
+    kvf_put_number(s.image, at, key.len());
+    kvf_put_number(s.image, at + 4, value.len());
+    $while (i < key.len()) { s.image[at + 8 + i] <- key[i]; i += 1; }
+    i <- 0;
+    $while (i < value.len()) { s.image[at + 8 + key.len() + i] <- value[i]; i += 1; }
+    s.used += size;
+    s.count += 1;
+    $ret 0;
+}
+
+# walks the records: start with *cursor 0; true while a key and value are given as ranges of the image
+$fn:"kvf_next"(&KvFile s, &uint64 cursor, &uint64 key_at, &uint64 key_len, &uint64 value_len) -> bool {
+    $if (*cursor == 0) { *cursor <- KVF_HEADER; }
+    $if (*cursor >= s.used) { $ret false; }
+    *key_len <- kvf_number(s.image, *cursor);
+    *value_len <- kvf_number(s.image, *cursor + 4);
+    *key_at <- *cursor + 8;
+    *cursor <- *cursor + 8 + *key_len + *value_len;
+    $ret true;
+}
+
+$fn:"kvf_save"(&KvFile s, str path) -> int64 {
+    $var: FsBackend b;
+    $var: AtomicWriteOptions o;
+    $var: int64 st <- 0;
+    FsBackend_native(&b);
+    AtomicWriteOptions_new(&o);
+    o.fsync_file <- 1;
+    o.fsync_dir <- 1;
+    kvf_put_number(s.image, s.used, enc_crc32(s.image[0:s.used], 0));
+    st <- fs_atomic_write(&b, path, s.image[0:s.used + 4], &o);
+    $if (st < 0) { $ret st; }
+    $ret 0;
+}
+
+# opens the file, or starts an empty map when it does not exist yet and create is set
+$fn:"bf_dbm_open"(&KvFile s, str path, &[uint8] image, bool create) -> int64 {
+    $var: FsBackend b;
+    FsBackend_native(&b);
+    $if (create && fs_try_exists(&b, path) == 0) { $ret kvf_new(s, image); }
+    $ret kvf_open(s, path, image);
+}
