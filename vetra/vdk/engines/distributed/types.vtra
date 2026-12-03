@@ -8,15 +8,9 @@ $enum: DistError : uint16 {
     Ok <- 0,
     QuorumLost <- 7300,
     StaleTerm <- 7301,
-    RateLimited <- 9740
-}
-
-$enum: TransportProto : uint8 {
-    Tcp <- 0,
-    Udp <- 1,
-    Quic <- 2,
-    Sctp <- 3,
-    Vsock <- 4
+    NotLeader <- 7302,
+    UnknownPeer <- 7303,
+    SizeMismatch <- 7304
 }
 
 $enum: RaftRole : uint8 {
@@ -25,10 +19,40 @@ $enum: RaftRole : uint8 {
     Leader <- 2
 }
 
+# Log positions start at 1; the entry of index n is at list position n - 1.
 $struct: RaftLogEntry {
     uint64 term;
     uint64 index;
     int64  cmd;
+}
+
+$struct: VoteRequest {
+    uint64 term;
+    uint32 candidate;
+    uint64 last_index;
+    uint64 last_term;
+}
+
+$struct: VoteReply {
+    uint64 term;
+    uint32 from;
+    bool   granted;
+}
+
+$struct: AppendRequest {
+    uint64              term;
+    uint32              leader;
+    uint64              prev_index;
+    uint64              prev_term;
+    $list[RaftLogEntry] entries;
+    uint64              leader_commit;
+}
+
+$struct: AppendReply {
+    uint64 term;
+    uint32 from;
+    bool   success;
+    uint64 match_index;
 }
 
 $export: $all;

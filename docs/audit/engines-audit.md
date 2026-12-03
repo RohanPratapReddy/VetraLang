@@ -204,3 +204,5 @@ Everything removed is recoverable from f83282bf (paths there start with `vetra/v
 | `engines/compilation/ir_codegen.vtra` | `opt_const_fold` | folded only an add of the two preceding constants | `ir_const_fold` (`ir_passes.vtra`) |
 | `engines/compilation/ir_codegen.vtra` | `emit_target_ret_opcode` | one opcode per target, no code generation | `compile_block` (`x86_emit.vtra`); other targets refused |
 | `engines/compilation/types.vtra` | `TokKind`, engine `LiveInterval`, `IrInstr.alive` | no lexer; duplicate of `LlvmLiveInterval` | `LlvmLiveInterval` |
+| `engines/distributed/consensus_crdt.vtra` | `RaftNode` (old) | elections without a tally or log check, leader by call, no replication | `RaftNode` (`raft.vtra`) |
+| `engines/distributed/types.vtra` | `TransportProto`, `DistError::RateLimited` | unused; the claimed token bucket did not exist | `sd_bucket_take` (`stdlib/loom/sysdgn/components.vtra`) |
