@@ -1,0 +1,80 @@
+$lang: 6;
+# limits.vtra : the real resource limit and usage calls of the process module (doc 5.3): getrlimit, setrlimit, prlimit on another process, getrusage, the name form set_resource_limit.
+# RLIM_INFINITY is u64::MAX. Raising a soft limit above the hard limit, or the hard limit without CAP_SYS_RESOURCE, is ERR_PROC_RESOURCE_LIMIT_DENIED. Results: >= 0 or 0 - ERR_*.
+$import: ../errors;
+$import: ../logic;
+$import: ./base;
+$import: ./sys;
+$import: ./child;
+$import: ../../services;
+
+# resource id of a lowercase RLIMIT_ suffix, or -1
+$fn:"proc_host_rlimit_id"(&[uint8] name) -> int64 {
+    $var: Arr[str:16] names;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: bool same <- false;
+    names[0] <- "cpu"; names[1] <- "fsize"; names[2] <- "data"; names[3] <- "stack"; names[4] <- "core"; names[5] <- "rss"; names[6] <- "nproc"; names[7] <- "nofile";
+    names[8] <- "memlock"; names[9] <- "as"; names[10] <- "locks"; names[11] <- "sigpending"; names[12] <- "msgqueue"; names[13] <- "nice"; names[14] <- "rtprio"; names[15] <- "rttime";
+    $while (i < 16) {
+        $if (names[i].len == name.len) {
+            j <- 0; same <- true;
+            $while (j < name.len) { $if (names[i][j] != name[j]) { same <- false; } j += 1; }
+            $if (same) { $ret i as int64; }
+        }
+        i += 1;
+    }
+    $ret -1;
+}
+$fn:"proc_host_rlimit_status"(int64 r) -> int64 {
+    $if (r == 0 - 1) { $ret 0 - ERR_PROC_RESOURCE_LIMIT_DENIED; }
+    $ret proc_host_status(r);
+}
+$fn:"host_rlimit_get"(uint64 res, &uint64 soft, &uint64 hard) -> int64 {
+    $var: Arr[uint64:2] l;
+    $var: int64 r <- 0;
+    $if (res > 15) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
+    r <- os_sys_getrlimit(res, &l[0]);
+    $if (r < 0) { $ret proc_host_rlimit_status(r); }
+    *soft <- l[0]; *hard <- l[1];
+    $ret 0;
+}
+$fn:"host_rlimit_set"(uint64 res, uint64 soft, uint64 hard) -> int64 {
+    $var: Arr[uint64:2] l;
+    $var: int64 r <- 0;
+    $var: uint64 cs <- 0;
+    $var: uint64 ch <- 0;
+    $if (res > 15) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
+    $if (proc_rlimit_check(soft, hard) != 0) { $ret 0 - ERR_PROC_RESOURCE_LIMIT_DENIED; }
+    l[0] <- soft; l[1] <- hard;
+    r <- os_sys_setrlimit(res, &l[0]);
+    $if (r == 0 - 1) { $ret 0 - ERR_PROC_RESOURCE_LIMIT_DENIED; }
+    $ret proc_host_status(r);
+}
+$fn:"set_resource_limit"(&[uint8] name, uint64 soft, uint64 hard) -> int64 {
+    $var: int64 id <- proc_host_rlimit_id(name);
+    $if (id < 0) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
+    $ret host_rlimit_set(id as uint64, soft, hard);
+}
+# prlimit(2) on pid (0 = this process): the limits of another process need ptrace level access
+$fn:"rlimit_get_for"(uint64 pid, uint64 res, &uint64 soft, &uint64 hard) -> int64 {
+    $var: Arr[uint64:2] l;
+    $var: int64 r <- 0;
+    $if (res > 15 || pid > 0x7FFFFFFF) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
+    r <- os_sys_prlimit(pid as int64, res, 0, &l[0]);
+    $if (r < 0) { $ret proc_host_status(r); }
+    *soft <- l[0]; *hard <- l[1];
+    $ret 0;
+}
+$fn:"proc_host_usage_call"(int64 who, &HostUsage u) -> int64 {
+    $var: Arr[int64:18] w;
+    $var: uint64 i <- 0;
+    $var: int64 r <- 0;
+    $while (i < 18) { w[i] <- 0; i += 1; }
+    r <- os_sys_getrusage(who, &w[0]);
+    $if (r < 0) { $ret proc_host_status(r); }
+    proc_host_usage_of(w[0:18], u);
+    $ret 0;
+}
+$fn:"usage_self"(&HostUsage u) -> int64 { $ret proc_host_usage_call(0, u); }
+$fn:"usage_children"(&HostUsage u) -> int64 { $ret proc_host_usage_call(-1, u); }

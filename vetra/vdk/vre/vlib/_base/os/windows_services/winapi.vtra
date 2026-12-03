@@ -1,0 +1,591 @@
+$lang: 6;
+# winapi.vtra : _winapi (doc 5) and nt (doc 6) over the host call table of host.vtra. Every operation validates its arguments, marshals them in the Windows ABI layout
+# (UTF-16 strings, STARTUPINFOW of 104 bytes, PROCESS_INFORMATION of 24 bytes, REPARSE_DATA_BUFFER) and calls the table once or twice (the size query pattern of the path and
+# string functions). Results: a count, handle or value >= 0, or the negated WinSvcError status; off Windows every operation answers minus ERR_WINSVC_NOT_WINDOWS
+# ("host is not windows") through the native table, a Windows target installs its own table with winhost_use.
+#   handles    close_handle(h), duplicate_handle(src, h, dst, access, inherit, options, &out), get_std_handle(id) (the handle, 0 when the process has none), get_current_process(&h),
+#              open_process(access, inherit, pid)
+#   processes  create_process(app, cmdline, inherit, flags, env_block, cwd, &ProcessSpec s, &ProcessResult r), terminate_process(h, code), exit_code(h, &code), exit_process(code),
+#              module_file_name(h, &[uint8] out, &uint64 n), get_version(&v), get_acp(&v), need_current_directory_for_exe_path(exe, &bool out)
+#   pipes and files  create_pipe(size, &r, &w), create_named_pipe(...), connect_named_pipe(h), peek_named_pipe(h, &[uint8] buf, &read, &avail, &left), set_named_pipe_handle_state(h, mode, max, timeout),
+#              wait_named_pipe(name, ms), create_file(name, access, share, disposition, flags), read_file(h, &[uint8] buf, &n), write_file(h, str data, &n), get_file_type(h)
+#   waiting    wait_for_single_object(h, ms), wait_for_multiple_objects(&[uint64] handles, all, ms) (the wait result code; 0xFFFFFFFF is failure), create_event(manual, initial, name), set_event(h), reset_event(h)
+#   other      create_junction(src, dst) (src absolute), lc_map_string_ex(locale, flags, src, &[uint8] out, &n), long_path_name(path, &[uint8] out, &n), short_path_name(...),
+#              open_file_mapping(access, inherit, name), create_file_mapping(file, protect, size_high, size_low, name), map_view_of_file(h, access, off_high, off_low, size, &addr),
+#              unmap_view_of_file(addr), virtual_query_size(addr, &size), copy_file2(src, dst, flags)
+#   nt         logical_drives(&mask), disk_usage(path, &free, &total), supports_virtual_terminal(&bool)
+#   pure       winapi_op_known(name), std_handle_index(id), wait_result_kind(r, count), wait_result_index(r), nt_name_known(name)
+$import: ./errors;
+$import: ./host;
+
+$const: uint64 WIN_INVALID_HANDLE <- 0xFFFFFFFFFFFFFFFF;
+$const: uint64 WIN_NONE32 <- 0xFFFFFFFF;
+
+$struct:ProcessSpec {
+    uint32 startf;
+    uint32 show;
+    uint64 hin;
+    uint64 hout;
+    uint64 herr;
+}
+
+$struct:ProcessResult {
+    uint64 process;
+    uint64 thread;
+    uint32 pid;
+    uint32 tid;
+}
+
+$fn:"winapi_op_known"(str n) -> bool {
+    $if (n == "close_handle" || n == "duplicate_handle" || n == "get_std_handle" || n == "get_current_process" || n == "open_process") { $ret true; }
+    $if (n == "create_process" || n == "terminate_process" || n == "exit_code" || n == "exit_process" || n == "module_file_name") { $ret true; }
+    $if (n == "get_version" || n == "get_acp" || n == "need_current_directory_for_exe_path") { $ret true; }
+    $if (n == "create_pipe" || n == "create_named_pipe" || n == "connect_named_pipe" || n == "peek_named_pipe" || n == "set_named_pipe_handle_state") { $ret true; }
+    $if (n == "wait_named_pipe" || n == "create_file" || n == "read_file" || n == "write_file" || n == "get_file_type") { $ret true; }
+    $if (n == "wait_for_single_object" || n == "wait_for_multiple_objects" || n == "create_event" || n == "set_event" || n == "reset_event") { $ret true; }
+    $if (n == "create_junction" || n == "lc_map_string_ex" || n == "long_path_name" || n == "short_path_name" || n == "open_file_mapping") { $ret true; }
+    $if (n == "map_view_of_file" || n == "unmap_view_of_file" || n == "virtual_query_size" || n == "create_file_mapping" || n == "copy_file2") { $ret true; }
+    $if (n == "batched_wait_for_multiple_objects") { $ret true; }
+    $ret false;
+}
+
+$fn:"std_handle_index"(uint32 id) -> int64 {
+    $if (id == 0xfffffff6) { $ret 0; }
+    $if (id == 0xfffffff5) { $ret 1; }
+    $if (id == 0xfffffff4) { $ret 2; }
+    $ret 0 - 14727;
+}
+
+$fn:"wait_result_kind"(uint32 r, uint64 count) -> int64 {
+    $if (r == 0xffffffff) { $ret 3; }
+    $if (r == 0x102) { $ret 2; }
+    $if (r < count) { $ret 0; }
+    $if (r >= 0x80 && r - 0x80 < count) { $ret 1; }
+    $ret 0 - 14727;
+}
+
+$fn:"wait_result_index"(uint32 r) -> uint32 {
+    $if (r >= 0x80) { $ret r - 0x80; }
+    $ret r;
+}
+
+$fn:"nt_name_known"(str n) -> bool {
+    $if (n == "_getfullpathname" || n == "_getfinalpathname" || n == "_getvolumepathname" || n == "_path_normpath" || n == "_path_isdir") { $ret true; }
+    $if (n == "_path_isfile" || n == "_path_islink" || n == "_path_isjunction" || n == "_path_exists" || n == "_path_splitroot" || n == "_path_isabs") { $ret true; }
+    $if (n == "_getdiskusage" || n == "_getlogicaldrives" || n == "_findfirstfile" || n == "_findnextfile" || n == "_findclose") { $ret true; }
+    $if (n == "_add_dll_directory" || n == "_remove_dll_directory" || n == "_supports_virtual_terminal" || n == "_create_environ") { $ret true; }
+    $if (n == "_isdevdrive" || n == "_path_isdevdrive" || n == "_exit") { $ret true; }
+    $ret false;
+}
+
+# ---- handles ----
+$fn:"close_handle"(uint64 h) -> int64 { $ret win_bool_result(win_invoke(WA_CLOSE_HANDLE, h, 0, 0, 0, 0, 0, 0, 0)); }
+
+$fn:"duplicate_handle"(uint64 src, uint64 h, uint64 dst, uint32 access, bool inherit, uint32 options, &uint64 out) -> int64 {
+    $var: Arr[uint64:1] target;
+    $var: int64 r <- 0;
+    *out <- 0;
+    target[0] <- 0;
+    r <- win_bool_result(win_invoke(WA_DUPLICATE_HANDLE, src, h, dst, (&target[0]) as uint64, access, inherit as uint64, options, 0));
+    $if (r < 0) { $ret r; }
+    *out <- target[0];
+    $ret 0;
+}
+
+$fn:"get_std_handle"(uint32 id) -> int64 {
+    $var: int64 r <- 0;
+    $if (std_handle_index(id) < 0) { $ret 0 - 14727; }
+    r <- win_invoke(WA_GET_STD_HANDLE, id as uint64 | 0xFFFFFFFF00000000, 0, 0, 0, 0, 0, 0, 0);
+    $if (r < 0) { $ret r; }
+    $if (win_ret() == WIN_INVALID_HANDLE) { $ret win_failed_status(win_last_error()); }
+    $ret win_ret() as int64;
+}
+
+$fn:"get_current_process"(&uint64 h) -> int64 {
+    $var: int64 r <- win_invoke(WA_GET_CURRENT_PROCESS, 0, 0, 0, 0, 0, 0, 0, 0);
+    *h <- 0;
+    $if (r < 0) { $ret r; }
+    *h <- win_ret();
+    $ret 0;
+}
+
+$fn:"open_process"(uint32 access, bool inherit, uint32 pid) -> int64 {
+    $ret win_handle_result(win_invoke(WA_OPEN_PROCESS, access, inherit as uint64, pid, 0, 0, 0, 0, 0), true);
+}
+
+# ---- processes ----
+# env_block: "NAME=value" entries each followed by a NUL, the whole block ended by a second NUL (empty text: inherit the environment); app and cwd may be empty (NULL)
+$fn:"create_process"(str app, str cmdline, bool inherit, uint32 flags, str env_block, str cwd, &ProcessSpec s, &ProcessResult res) -> int64 {
+    $var: Arr[uint8:2048] wapp;
+    $var: Arr[uint8:16384] wcmd;
+    $var: Arr[uint8:16384] wenv;
+    $var: Arr[uint8:2048] wcwd;
+    $var: Arr[uint8:104] si;
+    $var: Arr[uint8:24] pi;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 papp <- 0;
+    $var: uint64 penv <- 0;
+    $var: uint64 pcwd <- 0;
+    $var: int64 r <- 0;
+    res.process <- 0; res.thread <- 0; res.pid <- 0; res.tid <- 0;
+    $if (cmdline.len == 0) { $ret 0 - 14727; }
+    $while (i < 104) { si[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < 24) { pi[i] <- 0; i += 1; }
+    $if (app.len > 0) { r <- win_wide(app, wapp[0:2048], &n); $if (r < 0) { $ret r; } papp <- wapp.ptr as uint64; }
+    r <- win_wide(cmdline, wcmd[0:16384], &n);
+    $if (r < 0) { $ret r; }
+    $if (cwd.len > 0) { r <- win_wide(cwd, wcwd[0:2048], &n); $if (r < 0) { $ret r; } pcwd <- wcwd.ptr as uint64; }
+    $if (env_block.len > 0) { r <- win_wide_block(env_block, wenv[0:16384], &n); $if (r < 0) { $ret r; } penv <- wenv.ptr as uint64; flags |= 0x400; }
+    win_put_word(si[0:104], 0, 104);
+    win_put_word(si[0:104], 60, s.startf);
+    win_put_word(si[0:104], 64, s.show);
+    win_put_quad(si[0:104], 80, s.hin);
+    win_put_quad(si[0:104], 88, s.hout);
+    win_put_quad(si[0:104], 96, s.herr);
+    r <- win_bool_result(win_invoke(WA_CREATE_PROCESS, papp, wcmd.ptr as uint64, inherit as uint64, flags, penv, pcwd, si.ptr as uint64, pi.ptr as uint64));
+    $if (r < 0) { $ret r; }
+    res.process <- win_get_quad(pi[0:24], 0);
+    res.thread <- win_get_quad(pi[0:24], 8);
+    res.pid <- win_get_word(pi[0:24], 16) as uint32;
+    res.tid <- win_get_word(pi[0:24], 20) as uint32;
+    $ret 0;
+}
+
+$fn:"win_put_word"(&[uint8] b, uint64 at, uint64 v) {
+    b[at] <- (v & 255) as uint8; b[at + 1] <- ((v >&s 8) & 255) as uint8; b[at + 2] <- ((v >&s 16) & 255) as uint8; b[at + 3] <- ((v >&s 24) & 255) as uint8;
+    $ret;
+}
+$fn:"win_put_quad"(&[uint8] b, uint64 at, uint64 v) { win_put_word(b, at, v & 0xFFFFFFFF); win_put_word(b, at + 4, v >&s 32); $ret; }
+$fn:"win_get_word"(&[uint8] b, uint64 at) -> uint64 { $ret (b[at] as uint64) | ((b[at + 1] as uint64) <&s 8) | ((b[at + 2] as uint64) <&s 16) | ((b[at + 3] as uint64) <&s 24); }
+$fn:"win_get_quad"(&[uint8] b, uint64 at) -> uint64 { $ret win_get_word(b, at) | (win_get_word(b, at + 4) <&s 32); }
+
+# a block of NUL separated strings (the last one followed by a second NUL) as UTF-16
+$fn:"win_wide_block"(str block, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 got <- 0;
+    $var: int64 r <- 0;
+    *n <- 0;
+    $while (s < block.len) {
+        e <- s;
+        $while (e < block.len && block[e] != 0) { e += 1; }
+        $if (e > s) {
+            r <- win_wide(block[s:e], out[w:out.len], &got);
+            $if (r < 0) { $ret r; }
+            w += got;
+        }
+        s <- e + 1;
+    }
+    $if (w + 2 > out.len) { $ret 0 - 14726; }
+    out[w] <- 0; out[w + 1] <- 0;
+    *n <- w + 2;
+    $ret 0;
+}
+
+$fn:"terminate_process"(uint64 h, uint32 code) -> int64 { $ret win_bool_result(win_invoke(WA_TERMINATE_PROCESS, h, code, 0, 0, 0, 0, 0, 0)); }
+
+$fn:"exit_code"(uint64 h, &uint32 code) -> int64 {
+    $var: Arr[uint32:1] c;
+    $var: int64 r <- 0;
+    c[0] <- 0;
+    r <- win_bool_result(win_invoke(WA_GET_EXIT_CODE_PROCESS, h, (&c[0]) as uint64, 0, 0, 0, 0, 0, 0));
+    *code <- c[0];
+    $ret r;
+}
+
+# ExitProcess does not return on Windows; a table that returns (a scripted one) gets its status back
+$fn:"exit_process"(uint32 code) -> int64 {
+    $var: int64 r <- win_invoke(WA_EXIT_PROCESS, code, 0, 0, 0, 0, 0, 0, 0);
+    $if (r < 0) { $ret r; }
+    $ret 0;
+}
+
+$fn:"module_file_name"(uint64 module, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:2048] wide;
+    $var: int64 r <- win_invoke(WA_GET_MODULE_FILE_NAME, module, wide.ptr as uint64, 1024, 0, 0, 0, 0, 0);
+    *n <- 0;
+    $if (r < 0) { $ret r; }
+    $if (win_ret() == 0) { $ret win_failed_status(win_last_error()); }
+    $if (win_ret() >= 1024) { $ret 0 - 14726; }
+    $ret win_narrow(wide[0:2048], win_ret(), out, n);
+}
+
+$fn:"get_version"(&uint32 v) -> int64 {
+    $var: int64 r <- win_invoke(WA_GET_VERSION, 0, 0, 0, 0, 0, 0, 0, 0);
+    *v <- 0;
+    $if (r < 0) { $ret r; }
+    *v <- (win_ret() & 0xFFFFFFFF) as uint32;
+    $ret 0;
+}
+
+$fn:"get_acp"(&uint32 v) -> int64 {
+    $var: int64 r <- win_invoke(WA_GET_ACP, 0, 0, 0, 0, 0, 0, 0, 0);
+    *v <- 0;
+    $if (r < 0) { $ret r; }
+    *v <- (win_ret() & 0xFFFFFFFF) as uint32;
+    $ret 0;
+}
+
+$fn:"need_current_directory_for_exe_path"(str exe, &bool out) -> int64 {
+    $var: Arr[uint8:2048] w;
+    $var: uint64 n <- 0;
+    $var: int64 r <- win_wide(exe, w[0:2048], &n);
+    *out <- false;
+    $if (r < 0) { $ret r; }
+    r <- win_invoke(WA_NEED_CURRENT_DIRECTORY, w.ptr as uint64, 0, 0, 0, 0, 0, 0, 0);
+    $if (r < 0) { $ret r; }
+    *out <- win_ret() != 0;
+    $ret 0;
+}
+
+# ---- pipes and files ----
+$fn:"create_pipe"(uint32 size, &uint64 rd, &uint64 wr) -> int64 {
+    $var: Arr[uint64:2] h;
+    $var: int64 r <- 0;
+    h[0] <- 0; h[1] <- 0;
+    *rd <- 0; *wr <- 0;
+    r <- win_bool_result(win_invoke(WA_CREATE_PIPE, (&h[0]) as uint64, (&h[1]) as uint64, 0, size, 0, 0, 0, 0));
+    $if (r < 0) { $ret r; }
+    *rd <- h[0]; *wr <- h[1];
+    $ret 0;
+}
+
+$fn:"create_named_pipe"(str name, uint32 open_mode, uint32 pipe_mode, uint32 max, uint32 out_size, uint32 in_size, uint32 timeout) -> int64 {
+    $var: Arr[uint8:2048] w;
+    $var: uint64 n <- 0;
+    $var: int64 r <- win_wide(name, w[0:2048], &n);
+    $if (r < 0) { $ret r; }
+    $ret win_handle_result(win_invoke(WA_CREATE_NAMED_PIPE, w.ptr as uint64, open_mode, pipe_mode, max, out_size, in_size, timeout, 0), false);
+}
+
+# ERROR_PIPE_CONNECTED (a client connected before the call) is success, as the reference treats it
+$fn:"connect_named_pipe"(uint64 h) -> int64 {
+    $var: int64 r <- win_invoke(WA_CONNECT_NAMED_PIPE, h, 0, 0, 0, 0, 0, 0, 0);
+    $if (r < 0) { $ret r; }
+    $if (win_ret() != 0 || win_last_error() == 535) { $ret 0; }
+    $ret win_failed_status(win_last_error());
+}
+
+$fn:"peek_named_pipe"(uint64 h, &[uint8] buf, &uint32 read, &uint32 avail, &uint32 left) -> int64 {
+    $var: Arr[uint32:3] c;
+    $var: int64 r <- 0;
+    c[0] <- 0; c[1] <- 0; c[2] <- 0;
+    r <- win_bool_result(win_invoke(WA_PEEK_NAMED_PIPE, h, buf.ptr as uint64, buf.len, (&c[0]) as uint64, (&c[1]) as uint64, (&c[2]) as uint64, 0, 0));
+    *read <- c[0]; *avail <- c[1]; *left <- c[2];
+    $ret r;
+}
+
+# a value of WIN_NONE32 leaves that setting unchanged (a NULL pointer)
+$fn:"set_named_pipe_handle_state"(uint64 h, uint32 mode, uint32 max, uint32 timeout) -> int64 {
+    $var: Arr[uint32:3] v;
+    $var: uint64 pm <- 0;
+    $var: uint64 pc <- 0;
+    $var: uint64 pt <- 0;
+    v[0] <- mode; v[1] <- max; v[2] <- timeout;
+    $if (mode != 0xFFFFFFFF) { pm <- (&v[0]) as uint64; }
+    $if (max != 0xFFFFFFFF) { pc <- (&v[1]) as uint64; }
+    $if (timeout != 0xFFFFFFFF) { pt <- (&v[2]) as uint64; }
+    $ret win_bool_result(win_invoke(WA_SET_NAMED_PIPE_STATE, h, pm, pc, pt, 0, 0, 0, 0));
+}
+
+$fn:"wait_named_pipe"(str name, uint32 ms) -> int64 {
+    $var: Arr[uint8:2048] w;
+    $var: uint64 n <- 0;
+    $var: int64 r <- win_wide(name, w[0:2048], &n);
+    $if (r < 0) { $ret r; }
+    $ret win_bool_result(win_invoke(WA_WAIT_NAMED_PIPE, w.ptr as uint64, ms, 0, 0, 0, 0, 0, 0));
+}
+
+$fn:"create_file"(str name, uint32 access, uint32 share, uint32 disposition, uint32 flags) -> int64 {
+    $var: Arr[uint8:2048] w;
+    $var: uint64 n <- 0;
+    $var: int64 r <- win_wide(name, w[0:2048], &n);
+    $if (r < 0) { $ret r; }
+    $ret win_handle_result(win_invoke(WA_CREATE_FILE, w.ptr as uint64, access, share, 0, disposition, flags, 0, 0), false);
+}
+
+$fn:"read_file"(uint64 h, &[uint8] buf, &uint32 n) -> int64 {
+    $var: Arr[uint32:1] c;
+    $var: int64 r <- 0;
+    c[0] <- 0;
+    r <- win_bool_result(win_invoke(WA_READ_FILE, h, buf.ptr as uint64, buf.len, (&c[0]) as uint64, 0, 0, 0, 0));
+    *n <- c[0];
+    $ret r;
+}
+
+$fn:"write_file"(uint64 h, str data, &uint32 n) -> int64 {
+    $var: Arr[uint32:1] c;
+    $var: int64 r <- 0;
+    c[0] <- 0;
+    r <- win_bool_result(win_invoke(WA_WRITE_FILE, h, data.ptr as uint64, data.len, (&c[0]) as uint64, 0, 0, 0, 0));
+    *n <- c[0];
+    $ret r;
+}
+
+# the file type (1 disk, 2 char, 3 pipe); FILE_TYPE_UNKNOWN with a last error is a failure
+$fn:"get_file_type"(uint64 h) -> int64 {
+    $var: int64 r <- win_invoke(WA_GET_FILE_TYPE, h, 0, 0, 0, 0, 0, 0, 0);
+    $if (r < 0) { $ret r; }
+    $if (win_ret() == 0 && win_last_error() != 0) { $ret win_failed_status(win_last_error()); }
+    $ret win_ret() as int64;
+}
+
+# ---- waiting ----
+$fn:"wait_for_single_object"(uint64 h, uint32 ms) -> int64 {
+    $var: int64 r <- win_invoke(WA_WAIT_FOR_SINGLE_OBJECT, h, ms, 0, 0, 0, 0, 0, 0);
+    $if (r < 0) { $ret r; }
+    $if ((win_ret() & 0xFFFFFFFF) == 0xFFFFFFFF) { $ret win_failed_status(win_last_error()); }
+    $ret (win_ret() & 0xFFFFFFFF) as int64;
+}
+
+$fn:"wait_for_multiple_objects"(&[uint64] handles, bool all, uint32 ms) -> int64 {
+    $var: int64 r <- 0;
+    $if (handles.len == 0 || handles.len > 64) { $ret 0 - 14727; }
+    r <- win_invoke(WA_WAIT_FOR_MULTIPLE_OBJECTS, handles.len, handles.ptr as uint64, all as uint64, ms, 0, 0, 0, 0);
+    $if (r < 0) { $ret r; }
+    $if ((win_ret() & 0xFFFFFFFF) == 0xFFFFFFFF) { $ret win_failed_status(win_last_error()); }
+    $ret (win_ret() & 0xFFFFFFFF) as int64;
+}
+
+$fn:"create_event"(bool manual, bool initial, str name) -> int64 {
+    $var: Arr[uint8:2048] w;
+    $var: uint64 n <- 0;
+    $var: uint64 pn <- 0;
+    $var: int64 r <- 0;
+    $if (name.len > 0) { r <- win_wide(name, w[0:2048], &n); $if (r < 0) { $ret r; } pn <- w.ptr as uint64; }
+    $ret win_handle_result(win_invoke(WA_CREATE_EVENT, 0, manual as uint64, initial as uint64, pn, 0, 0, 0, 0), true);
+}
+
+$fn:"set_event"(uint64 h) -> int64 { $ret win_bool_result(win_invoke(WA_SET_EVENT, h, 0, 0, 0, 0, 0, 0, 0)); }
+$fn:"reset_event"(uint64 h) -> int64 { $ret win_bool_result(win_invoke(WA_RESET_EVENT, h, 0, 0, 0, 0, 0, 0, 0)); }
+
+# ---- junctions, strings, paths, mappings ----
+# create_junction(src, dst): dst is created as a directory and turned into a mount point (reparse tag 0xA0000003) of the absolute path src; the substitute name is \??\src
+$fn:"create_junction"(str src, str dst) -> int64 {
+    $var: Arr[uint8:2048] wdst;
+    $var: Arr[uint8:2048] wsub;
+    $var: Arr[uint8:2048] wprint;
+    $var: Arr[uint8:4352] buf;
+    $var: Arr[uint8:2048] sub;
+    $var: uint64 n <- 0;
+    $var: uint64 sub_n <- 0;
+    $var: uint64 print_n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 total <- 0;
+    $var: int64 h <- 0;
+    $var: int64 r <- 0;
+    $var: Arr[uint32:1] ret;
+    $if (src.len < 3 || src[1] != ':' || (src[2] != '\\' && src[2] != '/') || 4 + src.len > 2000) { $ret 0 - 14727; }
+    r <- win_wide(dst, wdst[0:2048], &n);
+    $if (r < 0) { $ret r; }
+    sub[0] <- '\\'; sub[1] <- '?'; sub[2] <- '?'; sub[3] <- '\\';
+    $while (i < src.len) { sub[4 + i] <- src[i]; i += 1; }
+    r <- win_wide(sub[0:4 + src.len], wsub[0:2048], &sub_n);
+    $if (r < 0) { $ret r; }
+    r <- win_wide(src, wprint[0:2048], &print_n);
+    $if (r < 0) { $ret r; }
+    sub_n -= 2; print_n -= 2;
+    r <- win_bool_result(win_invoke(WA_CREATE_DIRECTORY, wdst.ptr as uint64, 0, 0, 0, 0, 0, 0, 0));
+    $if (r < 0) { $ret r; }
+    total <- 8 + 8 + sub_n + 2 + print_n + 2;
+    $if (total > 4352) { $ret 0 - 14726; }
+    i <- 0;
+    $while (i < total) { buf[i] <- 0; i += 1; }
+    win_put_word(buf[0:4352], 0, 0xA0000003);
+    buf[4] <- ((total - 8) & 255) as uint8; buf[5] <- (((total - 8) >&s 8) & 255) as uint8;
+    buf[8] <- 0; buf[9] <- 0;
+    buf[10] <- (sub_n & 255) as uint8; buf[11] <- ((sub_n >&s 8) & 255) as uint8;
+    buf[12] <- ((sub_n + 2) & 255) as uint8; buf[13] <- (((sub_n + 2) >&s 8) & 255) as uint8;
+    buf[14] <- (print_n & 255) as uint8; buf[15] <- ((print_n >&s 8) & 255) as uint8;
+    i <- 0;
+    $while (i < sub_n) { buf[16 + i] <- wsub[i]; i += 1; }
+    i <- 0;
+    $while (i < print_n) { buf[16 + sub_n + 2 + i] <- wprint[i]; i += 1; }
+    h <- win_handle_result(win_invoke(WA_CREATE_FILE, wdst.ptr as uint64, 0x40000000, 0, 0, 3, 0x02200000, 0, 0), false);
+    $if (h < 0) { $ret h; }
+    ret[0] <- 0;
+    r <- win_bool_result(win_invoke(WA_DEVICE_IO_CONTROL, h as uint64, 0x900A4, buf.ptr as uint64, total, 0, 0, (&ret[0]) as uint64, 0));
+    win_invoke(WA_CLOSE_HANDLE, h as uint64, 0, 0, 0, 0, 0, 0, 0);
+    $ret r;
+}
+
+# the two call pattern of LCMapStringEx and the path name functions: the first call with no buffer answers the length in characters (zero characters is failure)
+$fn:"win_wide_result"(uint64 api, uint64 a0, uint64 a1, uint64 a2, uint64 a3, uint64 a4, &[uint8] out, &uint64 n, bool buffer_last) -> int64 {
+    $var: Arr[uint8:16384] wide;
+    $var: int64 r <- 0;
+    $var: uint64 chars <- 0;
+    *n <- 0;
+    $if (buffer_last) { r <- win_invoke(api, a0, a1, a2, a3, 0, 0, 0, 0); } $else { r <- win_invoke(api, a0, 0, 0, a1, a2, a3, 0, 0); }
+    $if (r < 0) { $ret r; }
+    chars <- win_ret() & 0xFFFFFFFF;
+    $if (chars == 0) { $ret win_failed_status(win_last_error()); }
+    $if (chars > 8192) { $ret 0 - 14726; }
+    $if (buffer_last) { r <- win_invoke(api, a0, wide.ptr as uint64, chars, 0, 0, 0, 0, 0); } $else { r <- win_invoke(api, a0, 0, 0, a1, wide.ptr as uint64, chars, 0, 0); }
+    $if (r < 0) { $ret r; }
+    chars <- win_ret() & 0xFFFFFFFF;
+    $if (chars == 0) { $ret win_failed_status(win_last_error()); }
+    $ret win_narrow(wide[0:16384], chars, out, n);
+}
+
+$fn:"long_path_name"(str path, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:2048] w;
+    $var: uint64 wn <- 0;
+    $var: int64 r <- win_wide(path, w[0:2048], &wn);
+    *n <- 0;
+    $if (r < 0) { $ret r; }
+    $ret win_path_two_call(WA_GET_LONG_PATH_NAME, w.ptr as uint64, out, n);
+}
+
+$fn:"short_path_name"(str path, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:2048] w;
+    $var: uint64 wn <- 0;
+    $var: int64 r <- win_wide(path, w[0:2048], &wn);
+    *n <- 0;
+    $if (r < 0) { $ret r; }
+    $ret win_path_two_call(WA_GET_SHORT_PATH_NAME, w.ptr as uint64, out, n);
+}
+
+$fn:"win_path_two_call"(uint64 api, uint64 wpath, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:16384] wide;
+    $var: int64 r <- win_invoke(api, wpath, 0, 0, 0, 0, 0, 0, 0);
+    $var: uint64 need <- 0;
+    $if (r < 0) { $ret r; }
+    need <- win_ret() & 0xFFFFFFFF;
+    $if (need == 0) { $ret win_failed_status(win_last_error()); }
+    $if (need > 8192) { $ret 0 - 14726; }
+    r <- win_invoke(api, wpath, wide.ptr as uint64, need, 0, 0, 0, 0, 0);
+    $if (r < 0) { $ret r; }
+    need <- win_ret() & 0xFFFFFFFF;
+    $if (need == 0) { $ret win_failed_status(win_last_error()); }
+    $ret win_narrow(wide[0:16384], need, out, n);
+}
+
+$fn:"lc_map_string_ex"(str locale, uint32 flags, str src, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:512] wloc;
+    $var: Arr[uint8:8192] wsrc;
+    $var: Arr[uint8:16384] wide;
+    $var: uint64 ln <- 0;
+    $var: uint64 sn <- 0;
+    $var: uint64 need <- 0;
+    $var: int64 r <- 0;
+    *n <- 0;
+    r <- win_wide(locale, wloc[0:512], &ln);
+    $if (r < 0) { $ret r; }
+    r <- win_wide(src, wsrc[0:8192], &sn);
+    $if (r < 0) { $ret r; }
+    r <- win_invoke(WA_LC_MAP_STRING_EX, wloc.ptr as uint64, flags, wsrc.ptr as uint64, sn // 2 - 1, 0, 0, 0, 0);
+    $if (r < 0) { $ret r; }
+    need <- win_ret() & 0xFFFFFFFF;
+    $if (need == 0) { $ret win_failed_status(win_last_error()); }
+    $if (need > 8192) { $ret 0 - 14726; }
+    r <- win_invoke(WA_LC_MAP_STRING_EX, wloc.ptr as uint64, flags, wsrc.ptr as uint64, sn // 2 - 1, wide.ptr as uint64, need, 0, 0);
+    $if (r < 0) { $ret r; }
+    need <- win_ret() & 0xFFFFFFFF;
+    $if (need == 0) { $ret win_failed_status(win_last_error()); }
+    $ret win_narrow(wide[0:16384], need, out, n);
+}
+
+$fn:"open_file_mapping"(uint32 access, bool inherit, str name) -> int64 {
+    $var: Arr[uint8:2048] w;
+    $var: uint64 n <- 0;
+    $var: int64 r <- win_wide(name, w[0:2048], &n);
+    $if (r < 0) { $ret r; }
+    $ret win_handle_result(win_invoke(WA_OPEN_FILE_MAPPING, access, inherit as uint64, w.ptr as uint64, 0, 0, 0, 0, 0), true);
+}
+
+$fn:"create_file_mapping"(uint64 file, uint32 protect, uint32 size_high, uint32 size_low, str name) -> int64 {
+    $var: Arr[uint8:2048] w;
+    $var: uint64 n <- 0;
+    $var: uint64 pn <- 0;
+    $var: int64 r <- 0;
+    $if (name.len > 0) { r <- win_wide(name, w[0:2048], &n); $if (r < 0) { $ret r; } pn <- w.ptr as uint64; }
+    $ret win_handle_result(win_invoke(WA_CREATE_FILE_MAPPING, file, 0, protect, size_high, size_low, pn, 0, 0), true);
+}
+
+$fn:"map_view_of_file"(uint64 h, uint32 access, uint32 off_high, uint32 off_low, uint64 size, &uint64 addr) -> int64 {
+    $var: int64 r <- win_invoke(WA_MAP_VIEW_OF_FILE, h, access, off_high, off_low, size, 0, 0, 0);
+    *addr <- 0;
+    $if (r < 0) { $ret r; }
+    $if (win_ret() == 0) { $ret win_failed_status(win_last_error()); }
+    *addr <- win_ret();
+    $ret 0;
+}
+
+$fn:"unmap_view_of_file"(uint64 addr) -> int64 { $ret win_bool_result(win_invoke(WA_UNMAP_VIEW_OF_FILE, addr, 0, 0, 0, 0, 0, 0, 0)); }
+
+# MEMORY_BASIC_INFORMATION of 64 bit Windows: BaseAddress 0, AllocationBase 8, AllocationProtect 16, RegionSize 24, State 32, Protect 36, Type 40 (48 bytes)
+$fn:"virtual_query_size"(uint64 addr, &uint64 size) -> int64 {
+    $var: Arr[uint8:48] mbi;
+    $var: uint64 i <- 0;
+    $var: int64 r <- 0;
+    *size <- 0;
+    $while (i < 48) { mbi[i] <- 0; i += 1; }
+    r <- win_invoke(WA_VIRTUAL_QUERY, addr, mbi.ptr as uint64, 48, 0, 0, 0, 0, 0);
+    $if (r < 0) { $ret r; }
+    $if (win_ret() == 0) { $ret win_failed_status(win_last_error()); }
+    *size <- win_get_quad(mbi[0:48], 24);
+    $ret 0;
+}
+
+# CopyFile2 with COPYFILE2_EXTENDED_PARAMETERS (dwSize 32, dwCopyFlags, pfCancel, progress routine, context); the HRESULT of a Win32 failure carries the error code in its low 16 bits
+$fn:"copy_file2"(str src, str dst, uint32 flags) -> int64 {
+    $var: Arr[uint8:2048] wsrc;
+    $var: Arr[uint8:2048] wdst;
+    $var: Arr[uint8:32] params;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 r <- win_wide(src, wsrc[0:2048], &n);
+    $if (r < 0) { $ret r; }
+    r <- win_wide(dst, wdst[0:2048], &n);
+    $if (r < 0) { $ret r; }
+    $while (i < 32) { params[i] <- 0; i += 1; }
+    win_put_word(params[0:32], 0, 32);
+    win_put_word(params[0:32], 4, flags);
+    r <- win_invoke(WA_COPY_FILE_EXTENDED, wsrc.ptr as uint64, wdst.ptr as uint64, params.ptr as uint64, 0, 0, 0, 0, 0);
+    $if (r < 0) { $ret r; }
+    $if ((win_ret() & 0xFFFFFFFF) == 0) { $ret 0; }
+    $ret win_failed_status(win_ret() & 0xFFFF);
+}
+
+# ---- nt ----
+$fn:"logical_drives"(&uint32 mask) -> int64 {
+    $var: int64 r <- win_invoke(WA_GET_LOGICAL_DRIVES, 0, 0, 0, 0, 0, 0, 0, 0);
+    *mask <- 0;
+    $if (r < 0) { $ret r; }
+    $if (win_ret() == 0) { $ret win_failed_status(win_last_error()); }
+    *mask <- (win_ret() & 0xFFFFFFFF) as uint32;
+    $ret 0;
+}
+
+$fn:"disk_usage"(str path, &uint64 free, &uint64 total) -> int64 {
+    $var: Arr[uint8:2048] w;
+    $var: Arr[uint64:3] sizes;
+    $var: uint64 n <- 0;
+    $var: int64 r <- win_wide(path, w[0:2048], &n);
+    *free <- 0; *total <- 0;
+    $if (r < 0) { $ret r; }
+    sizes[0] <- 0; sizes[1] <- 0; sizes[2] <- 0;
+    r <- win_bool_result(win_invoke(WA_GET_DISK_FREE_SPACE, w.ptr as uint64, (&sizes[0]) as uint64, (&sizes[1]) as uint64, (&sizes[2]) as uint64, 0, 0, 0, 0));
+    $if (r < 0) { $ret r; }
+    *free <- sizes[0]; *total <- sizes[1];
+    $ret 0;
+}
+
+# ENABLE_VIRTUAL_TERMINAL_PROCESSING (0x4) is a console output mode bit: true when stdout is a console that has it set
+$fn:"supports_virtual_terminal"(&bool out) -> int64 {
+    $var: Arr[uint32:1] mode;
+    $var: int64 h <- get_std_handle(0xfffffff5);
+    $var: int64 r <- 0;
+    *out <- false;
+    $if (h < 0) { $ret h; }
+    mode[0] <- 0;
+    r <- win_invoke(WA_GET_CONSOLE_MODE, h as uint64, (&mode[0]) as uint64, 0, 0, 0, 0, 0, 0);
+    $if (r < 0) { $ret r; }
+    $if (win_ret() == 0) { $ret 0; }
+    *out <- (mode[0] & 4) != 0;
+    $ret 0;
+}
+

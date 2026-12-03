@@ -1,0 +1,99 @@
+$lang: 6;
+# text.vtra : text builders of platform_info (doc 3): platform string, system_alias, os-release parser, OS family codes.
+$import: ./errors;
+$const: uint64 OS_LINUX <- 0; $const: uint64 OS_DARWIN <- 1; $const: uint64 OS_WINDOWS <- 2; $const: uint64 OS_BSD <- 3;
+$const: uint64 OS_ANDROID <- 4; $const: uint64 OS_IOS <- 5; $const: uint64 OS_WASI <- 6; $const: uint64 OS_OTHER <- 7;
+
+# append src at out[pos]; returns the new position, or -1 when out is too short
+$fn:"platform_put"(&[uint8] out, uint64 pos, &[uint8] src) -> int64 {
+    $if (pos + src.len > out.len) { $ret -1; }
+    $var: uint64 i <- 0;
+    $while (i < src.len) { out[pos + i] <- src[i]; i += 1; }
+    $ret (pos + src.len) as int64;
+}
+$fn:"platform_equal"(&[uint8] a, &[uint8] b) -> bool {
+    $if (a.len != b.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+# the family of a system name (Linux, Darwin, Windows, FreeBSD, OpenBSD, NetBSD, DragonFly, Android, iOS, wasi)
+$fn:"platform_os_family"(&[uint8] system) -> uint64 {
+    $if (platform_equal(system, "Linux")) { $ret OS_LINUX; }
+    $if (platform_equal(system, "Darwin")) { $ret OS_DARWIN; }
+    $if (platform_equal(system, "Windows")) { $ret OS_WINDOWS; }
+    $if (platform_equal(system, "FreeBSD") || platform_equal(system, "OpenBSD") || platform_equal(system, "NetBSD") || platform_equal(system, "DragonFly")) { $ret OS_BSD; }
+    $if (platform_equal(system, "Android")) { $ret OS_ANDROID; }
+    $if (platform_equal(system, "iOS")) { $ret OS_IOS; }
+    $if (platform_equal(system, "wasi")) { $ret OS_WASI; }
+    $ret OS_OTHER;
+}
+# platform(): "<system>-<release>" when terse, else "<system>-<release>-<machine>"; empty parts are dropped. Returns the length or -1.
+$fn:"platform_string"(&[uint8] system, &[uint8] release, &[uint8] machine, bool terse, &[uint8] out) -> int64 {
+    $var: int64 p <- 0;
+    $if (system.len > 0) { p <- platform_put(out, p as uint64, system); $if (p < 0) { $ret -1; } }
+    $if (release.len > 0) {
+        $if (p > 0) { p <- platform_put(out, p as uint64, "-"); $if (p < 0) { $ret -1; } }
+        p <- platform_put(out, p as uint64, release); $if (p < 0) { $ret -1; }
+    }
+    $if (!terse && machine.len > 0) {
+        $if (p > 0) { p <- platform_put(out, p as uint64, "-"); $if (p < 0) { $ret -1; } }
+        p <- platform_put(out, p as uint64, machine); $if (p < 0) { $ret -1; }
+    }
+    $ret p;
+}
+# system_alias: SunOS 5.x becomes Solaris 2.x, Darwin becomes macOS, IRIX64 becomes IRIX, Rhapsody becomes MacOS X Server.
+# Writes the system into out_system and the release into out_release; returns (system length << 32) | release length, or -1 when a buffer is short.
+$fn:"platform_system_alias"(&[uint8] system, &[uint8] release, &[uint8] out_system, &[uint8] out_release) -> int64 {
+    $var: int64 a <- 0; $var: int64 b <- 0; $var: uint64 major <- 0; $var: uint64 i <- 0;
+    $if (platform_equal(system, "SunOS") && release.len > 0 && release[0] >= '5') {
+        $while (i < release.len && release[i] >= '0' && release[i] <= '9') { major <- major * 10 + (release[i] - '0'); i += 1; }
+        $if (major >= 5) {
+            a <- platform_put(out_system, 0, "Solaris"); $if (a < 0) { $ret -1; }
+            $if (major - 3 >= 10) { $if (out_release.len < 2) { $ret -1; } out_release[0] <- '0' + (major - 3) // 10; out_release[1] <- '0' + (major - 3) % 10; b <- 2; }
+            $else { $if (out_release.len < 1) { $ret -1; } out_release[0] <- '0' + (major - 3); b <- 1; }
+            b <- platform_put(out_release, b as uint64, release[i:release.len]); $if (b < 0) { $ret -1; }
+            $ret (a <&s 32) | b;
+        }
+    }
+    a <- platform_put(out_system, 0, system);
+    $if (platform_equal(system, "Darwin")) { a <- platform_put(out_system, 0, "macOS"); }
+    $if (platform_equal(system, "IRIX64")) { a <- platform_put(out_system, 0, "IRIX"); }
+    $if (platform_equal(system, "Rhapsody")) { a <- platform_put(out_system, 0, "MacOS X Server"); }
+    $if (a < 0) { $ret -1; }
+    b <- platform_put(out_release, 0, release);
+    $if (b < 0) { $ret -1; }
+    $ret (a <&s 32) | b;
+}
+$fn:"platform_endianness"(&[uint8] out) -> int64 { $ret platform_put(out, 0, "little"); }
+$fn:"platform_runtime_implementation"(&[uint8] out) -> int64 { $ret platform_put(out, 0, "vetra"); }
+
+# os-release parsing. Value of key in text (KEY=value lines, optional quotes, comments with #) copied to out; returns length, -1 when the key is absent, -2 when out is short.
+$fn:"platform_os_release_get"(&[uint8] text, &[uint8] key, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 s <- 0; $var: uint64 e <- 0; $var: uint64 n <- 0; $var: uint64 q <- 0;
+    $while (i < text.len) {
+        s <- i;
+        $while (i < text.len && text[i] != 10) { i += 1; }
+        e <- i; i += 1;
+        $if (e > s && text[s] != '#' && e - s > key.len && text[s + key.len] == '=' && platform_equal(text[s:s + key.len], key)) {
+            s <- s + key.len + 1;
+            $var: uint8 quote <- 0;
+            $if (e > s && (text[s] == '"' || text[s] == 39)) { quote <- text[s]; s += 1; }
+            $while (s < e) {
+                $if (quote != 0 && text[s] == quote) { $ret n as int64; }
+                $if (quote == 0 && text[s] == ' ') { $ret n as int64; }
+                $if (quote == '"' && text[s] == 92 && s + 1 < e) { s += 1; }
+                $if (n >= out.len) { $ret -2; }
+                out[n] <- text[s]; n += 1; s += 1;
+            }
+            $ret n as int64;
+        }
+    }
+    $ret -1;
+}
+# search order of the os-release files: 0 = /etc/os-release, 1 = /usr/lib/os-release, minus ERR_PLATFORM_OS_RELEASE_MISSING when neither exists
+$fn:"platform_os_release_pick"(bool etc_exists, bool usr_exists) -> int64 {
+    $if (etc_exists) { $ret 0; }
+    $if (usr_exists) { $ret 1; }
+    $ret 0 - ERR_PLATFORM_OS_RELEASE_MISSING;
+}

@@ -1,0 +1,145 @@
+$lang: 6;
+# child.vtra : the real ChildProcess and ChildProcessExt operations over a HostChild (doc 2 and 11.2): wait, try_wait, wait with timeout, wait with resource usage, signals through the pidfd,
+# process group kill and wait, ownership transfer of the stream descriptors, the pidfd, and the drop rule (kill_on_drop). Results: >= 0 or 0 - ERR_*.
+$import: ../errors;
+$import: ../logic;
+$import: ./base;
+$import: ./sys;
+$import: ./command;
+$import: ./spawn;
+$import: ../../services;
+
+$struct: HostUsage { uint64 user_time_us; uint64 system_time_us; uint64 max_rss_kb; uint64 voluntary_ctx_switches; uint64 involuntary_ctx_switches; uint64 minor_page_faults; uint64 major_page_faults; uint64 block_input_ops; uint64 block_output_ops; uint64 signals_received; }
+
+# the kernel struct rusage as 18 words into the document's ResourceUsage
+$fn:"proc_host_usage_of"(&[int64] w, &HostUsage u) {
+    u.user_time_us <- (w[0] * 1000000 + w[1]) as uint64; u.system_time_us <- (w[2] * 1000000 + w[3]) as uint64;
+    u.max_rss_kb <- w[4] as uint64; u.minor_page_faults <- w[8] as uint64; u.major_page_faults <- w[9] as uint64;
+    u.block_input_ops <- w[11] as uint64; u.block_output_ops <- w[12] as uint64; u.signals_received <- w[15] as uint64;
+    u.voluntary_ctx_switches <- w[16] as uint64; u.involuntary_ctx_switches <- w[17] as uint64;
+}
+$fn:"proc_host_wait_raw"(int64 pid, uint64 options, &int64 st, ptr ru) -> int64 {
+    $var: int64 r <- 0;
+    $loop { r <- proc_sys_wait4(pid, st, options, ru); $if (r == 0 - 4) { $continue; } $break; }
+    $ret r;
+}
+$fn:"child_host_wait"(&HostChild ch, &HostExit e) -> int64 {
+    $var: int64 st <- 0;
+    $var: int64 r <- 0;
+    $if (ch.reaped) { $ret 0 - ERR_PROC_ALREADY_WAITED; }
+    r <- proc_host_wait_raw(ch.pid, 0, &st, 0);
+    $if (r < 0) { $ret proc_host_status(r); }
+    ch.reaped <- true; ch.raw <- (st & 0xFFFF) as uint64;
+    proc_host_exit_of(ch.raw, e);
+    $ret 0;
+}
+# WNOHANG: 1 when the child has exited (status filled), 0 while it runs
+$fn:"child_host_try_wait"(&HostChild ch, &HostExit e) -> int64 {
+    $var: int64 st <- 0;
+    $var: int64 r <- 0;
+    $if (ch.reaped) { $ret 0 - ERR_PROC_ALREADY_WAITED; }
+    r <- proc_host_wait_raw(ch.pid, 1, &st, 0);
+    $if (r < 0) { $ret proc_host_status(r); }
+    $if (r == 0) { $ret 0; }
+    ch.reaped <- true; ch.raw <- (st & 0xFFFF) as uint64;
+    proc_host_exit_of(ch.raw, e);
+    $ret 1;
+}
+# waits up to timeout_ms: 1 exited (status filled), 0 timed out (the child is not killed)
+$fn:"child_process_ext_wait_timeout"(&HostChild ch, uint64 timeout_ms, &HostExit e) -> int64 {
+    $var: Arr[uint8:8] pf;
+    $var: int64 r <- 0;
+    $var: uint64 left <- timeout_ms;
+    $var: uint64 t0 <- 0;
+    $var: uint64 t1 <- 0;
+    $if (ch.reaped) { $ret 0 - ERR_PROC_ALREADY_WAITED; }
+    $if (timeout_ms > 0x7FFFFFFF) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
+    $if (ch.pidfd >= 0) {
+        os_sys_clock_ns(1, &t0);
+        $loop {
+            proc_host_put_u32(pf[0:8], 0, ch.pidfd as uint64); proc_host_put_u16(pf[0:8], 4, 1); proc_host_put_u16(pf[0:8], 6, 0);
+            r <- proc_sys_poll(&pf[0], 1, left as int64);
+            $if (r == 0 - 4) {
+                os_sys_clock_ns(1, &t1);
+                $if ((t1 - t0) // 1000000 >= timeout_ms) { r <- 0; $break; }
+                left <- timeout_ms - (t1 - t0) // 1000000;
+                $continue;
+            }
+            $break;
+        }
+        $if (r < 0) { $ret proc_host_status(r); }
+        $if (r == 0) { $ret 0; }
+        r <- child_host_try_wait(ch, e);
+        $ret r;
+    }
+    # no pidfd (kernel older than 5.3): poll with short sleeps
+    os_sys_clock_ns(1, &t0);
+    $loop {
+        r <- child_host_try_wait(ch, e);
+        $if (r != 0) { $ret r; }
+        os_sys_clock_ns(1, &t1);
+        $if ((t1 - t0) // 1000000 >= timeout_ms) { $ret 0; }
+        os_sys_sleep_ns(1000000);
+    }
+    $ret 0;
+}
+$fn:"child_process_ext_wait_with_rusage"(&HostChild ch, &HostExit e, &HostUsage u) -> int64 {
+    $var: Arr[int64:18] w;
+    $var: int64 st <- 0;
+    $var: int64 r <- 0;
+    $var: uint64 i <- 0;
+    $if (ch.reaped) { $ret 0 - ERR_PROC_ALREADY_WAITED; }
+    $while (i < 18) { w[i] <- 0; i += 1; }
+    r <- proc_host_wait_raw(ch.pid, 0, &st, &w[0]);
+    $if (r < 0) { $ret proc_host_status(r); }
+    ch.reaped <- true; ch.raw <- (st & 0xFFFF) as uint64;
+    proc_host_exit_of(ch.raw, e);
+    proc_host_usage_of(w[0:18], u);
+    $ret 0;
+}
+$fn:"child_process_ext_send_signal"(&HostChild ch, uint64 sig) -> int64 {
+    $var: int64 r <- 0;
+    $if (sig != 0 && !proc_signal_valid(sig)) { $ret 0 - ERR_SYSPROC_SIGNAL_INVALID; }
+    $if (ch.reaped) { $ret 0 - ERR_PROC_NO_SUCH_PROCESS; }
+    $if (ch.pidfd >= 0) { r <- proc_sys_pidfd_send_signal(ch.pidfd, sig); }
+    $else { r <- os_sys_kill(ch.pid, sig); }
+    $ret proc_host_status(r);
+}
+$fn:"child_host_kill"(&HostChild ch) -> int64 { $ret child_process_ext_send_signal(ch, 9); }
+$fn:"child_host_kill_group"(&HostChild ch, uint64 sig) -> int64 {
+    $if (!proc_signal_valid(sig)) { $ret 0 - ERR_SYSPROC_SIGNAL_INVALID; }
+    $if (ch.pgid <= 1) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
+    $ret proc_host_status(os_sys_killpg(ch.pgid, sig));
+}
+# transfers the stream descriptor to the caller: the descriptor, or -1 (None) when it was not piped or already taken
+$fn:"child_process_ext_take_stdin"(&HostChild ch) -> int64 { $var: int64 f <- ch.stdin_fd; ch.stdin_fd <- -1; $ret f; }
+$fn:"child_process_ext_take_stdout"(&HostChild ch) -> int64 { $var: int64 f <- ch.stdout_fd; ch.stdout_fd <- -1; $ret f; }
+$fn:"child_process_ext_take_stderr"(&HostChild ch) -> int64 { $var: int64 f <- ch.stderr_fd; ch.stderr_fd <- -1; $ret f; }
+# waits for every child of the group of ch (the statuses go to raws in reaping order); the number of children reaped
+$fn:"child_process_ext_wait_group"(&HostChild ch, &[uint64] raws) -> int64 {
+    $var: int64 st <- 0;
+    $var: int64 r <- 0;
+    $var: uint64 n <- 0;
+    $if (ch.pgid <= 1) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
+    $loop {
+        st <- 0;
+        r <- proc_host_wait_raw(0 - ch.pgid, 0, &st, 0);
+        $if (r == 0 - 10) { $break; }
+        $if (r < 0) { $ret proc_host_status(r); }
+        $if (r == ch.pid) { ch.reaped <- true; ch.raw <- (st & 0xFFFF) as uint64; }
+        $if (n < raws.len) { raws[n] <- (st & 0xFFFF) as uint64; }
+        n += 1;
+    }
+    $ret n as int64;
+}
+$fn:"child_process_ext_pidfd"(&HostChild ch) -> int64 {
+    $if (ch.pidfd < 0) { $ret 0 - ERR_PROC_NOT_SUPPORTED; }
+    $ret ch.pidfd;
+}
+# the drop rule: kill_on_drop kills and reaps the child; the descriptors the record still owns are closed
+$fn:"child_host_drop"(&HostChild ch) {
+    $var: HostExit e;
+    $if (ch.kill_on_drop && !ch.reaped) { child_host_kill(ch); child_host_wait(ch, &e); }
+    proc_host_close_fd(ch.stdin_fd); proc_host_close_fd(ch.stdout_fd); proc_host_close_fd(ch.stderr_fd); proc_host_close_fd(ch.pidfd);
+    ch.stdin_fd <- -1; ch.stdout_fd <- -1; ch.stderr_fd <- -1; ch.pidfd <- -1;
+}

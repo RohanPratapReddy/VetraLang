@@ -1,0 +1,309 @@
+$lang: 6;
+# registry.vtra : the in-memory registry (MemoryRegistry of doc 8) and the pure parts of winreg. Keys are backslash separated paths compared without case.
+# One process wide store (64 entries, 16384 bytes of text); an entry is a key (marker) or a value of a key. Status convention of errors.vtra.
+#   mreg_reset()
+#   mreg_create_key(str key) -> int64        0; creates the key and its ancestors; 0 - 14726 when the store is full
+#   mreg_key_exists(str key) -> bool, mreg_delete_key(str key) -> int64   (0 - 14722 absent, 0 - 14723 when the key has subkeys)
+#   mreg_set_value(str key, str name, uint32 type, uint64 num, str text) -> int64   Sz/ExpandSz/Link/Binary/MultiSz carry text, Dword/DwordBigEndian/Qword carry num;
+#                                            0 - 14725 for an unknown type or a Dword over 32 bits; creates the key
+#   mreg_query_type(str key, str name) -> int64      the type or 0 - 14722
+#   mreg_query_num(str key, str name, &uint64 v) -> int64, mreg_query_text(str key, str name, &str v) -> int64   0, 0 - 14722, 0 - 14725 (wrong class)
+#   mreg_delete_value(str key, str name) -> int64
+#   mreg_value_count(str key) -> int64, mreg_enum_value(str key, uint64 index, &str name) -> int64 (the type, or 0 - 14721 past the end)
+#   mreg_subkey_count(str key) -> int64, mreg_enum_key(str key, uint64 index, &str name) -> int64 (0, or 0 - 14721)
+#   mreg_query_info(str key, &uint64 subkeys, &uint64 values) -> int64
+#   mreg_check_access(uint32 access, uint32 need) -> bool
+#   expand_environment_strings(str s, &str out) -> int64   %VAR% from the process environment, unknown names kept; length or 0 - 14726
+
+$import: ../clib/system/env;
+
+$const: uint64 MREG_CAP <- 64;
+$const: uint64 MREG_TEXT_CAP <- 16384;
+$buf[uint8:16384] mreg_text;
+$static: uint64 mreg_tlen;
+$buf[uint64:64] mreg_koff;
+$buf[uint64:64] mreg_klen;
+$buf[uint64:64] mreg_noff;
+$buf[uint64:64] mreg_nlen;
+$buf[uint64:64] mreg_type;
+$buf[uint64:64] mreg_num;
+$buf[uint64:64] mreg_toff;
+$buf[uint64:64] mreg_tlens;
+$buf[uint64:64] mreg_live;
+$buf[uint64:64] mreg_marker;
+$static: uint64 mreg_n;
+$buf[uint8:4096] winsvc_expand_out;
+
+$fn:"mreg_reset"() {
+    mreg_tlen <- 0;
+    mreg_n <- 0;
+    $ret;
+}
+
+$fn:"mreg_lower"(uint8 c) -> uint8 {
+    $if (c >= 'A' && c <= 'Z') { $ret c + 32; }
+    $ret c;
+}
+
+$fn:"mreg_eq"(str a, uint64 off, uint64 len) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != len) { $ret false; }
+    $while (i < len) {
+        $if (mreg_lower(a[i]) != mreg_lower(mreg_text[off + i])) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"mreg_store"(str s, &uint64 off) -> bool {
+    $var: uint64 i <- 0;
+    $if (mreg_tlen + s.len > MREG_TEXT_CAP) { $ret false; }
+    *off <- mreg_tlen;
+    $while (i < s.len) { mreg_text[mreg_tlen + i] <- s[i]; i += 1; }
+    mreg_tlen += s.len;
+    $ret true;
+}
+
+$fn:"mreg_find_key"(str key) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < mreg_n) {
+        $if (mreg_live[i] == 1 && mreg_marker[i] == 1 && mreg_eq(key, mreg_koff[i], mreg_klen[i])) { $ret i as int64; }
+        i += 1;
+    }
+    $ret 0 - 1;
+}
+
+$fn:"mreg_find_value"(str key, str name) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < mreg_n) {
+        $if (mreg_live[i] == 1 && mreg_marker[i] == 0 && mreg_eq(key, mreg_koff[i], mreg_klen[i]) && mreg_eq(name, mreg_noff[i], mreg_nlen[i])) { $ret i as int64; }
+        i += 1;
+    }
+    $ret 0 - 1;
+}
+
+$fn:"mreg_key_exists"(str key) -> bool {
+    $ret mreg_find_key(key) >= 0;
+}
+
+$fn:"mreg_add_key"(str key) -> int64 {
+    $var: uint64 o <- 0;
+    $if (mreg_find_key(key) >= 0) { $ret 0; }
+    $if (mreg_n >= MREG_CAP || !mreg_store(key, &o)) { $ret 0 - 14726; }
+    mreg_koff[mreg_n] <- o;
+    mreg_klen[mreg_n] <- key.len;
+    mreg_marker[mreg_n] <- 1;
+    mreg_live[mreg_n] <- 1;
+    mreg_n += 1;
+    $ret 0;
+}
+
+$fn:"mreg_create_key"(str key) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 r <- 0;
+    $while (i < key.len) {
+        $if (key[i] == '\\') {
+            r <- mreg_add_key(key[0:i]);
+            $if (r < 0) { $ret r; }
+        }
+        i += 1;
+    }
+    $if (key.len == 0) { $ret 0 - 14727; }
+    $ret mreg_add_key(key);
+}
+
+$fn:"mreg_set_value"(str key, str name, uint32 type, uint64 num, str text) -> int64 {
+    $var: int64 r <- 0;
+    $var: int64 idx <- 0;
+    $var: uint64 o <- 0;
+    $if (type > 11) { $ret 0 - 14725; }
+    $if ((type == 4 || type == 5) && num > 0xffffffff) { $ret 0 - 14725; }
+    r <- mreg_create_key(key);
+    $if (r < 0) { $ret r; }
+    idx <- mreg_find_value(key, name);
+    $if (idx < 0) {
+        $if (mreg_n >= MREG_CAP) { $ret 0 - 14726; }
+        idx <- mreg_n as int64;
+        $if (!mreg_store(key, &o)) { $ret 0 - 14726; }
+        mreg_koff[mreg_n] <- o;
+        mreg_klen[mreg_n] <- key.len;
+        $if (!mreg_store(name, &o)) { $ret 0 - 14726; }
+        mreg_noff[mreg_n] <- o;
+        mreg_nlen[mreg_n] <- name.len;
+        mreg_marker[mreg_n] <- 0;
+        mreg_live[mreg_n] <- 1;
+        mreg_n += 1;
+    }
+    $if (!mreg_store(text, &o)) { $ret 0 - 14726; }
+    mreg_toff[idx] <- o;
+    mreg_tlens[idx] <- text.len;
+    mreg_type[idx] <- type as uint64;
+    mreg_num[idx] <- num;
+    $ret 0;
+}
+
+$fn:"mreg_query_type"(str key, str name) -> int64 {
+    $var: int64 idx <- mreg_find_value(key, name);
+    $if (idx < 0) { $ret 0 - 14722; }
+    $ret mreg_type[idx] as int64;
+}
+
+$fn:"mreg_is_number"(uint64 t) -> bool {
+    $ret t == 4 || t == 5 || t == 11;
+}
+
+$fn:"mreg_query_num"(str key, str name, &uint64 v) -> int64 {
+    $var: int64 idx <- mreg_find_value(key, name);
+    $if (idx < 0) { $ret 0 - 14722; }
+    $if (!mreg_is_number(mreg_type[idx])) { $ret 0 - 14725; }
+    *v <- mreg_num[idx];
+    $ret 0;
+}
+
+$fn:"mreg_query_text"(str key, str name, &str v) -> int64 {
+    $var: int64 idx <- mreg_find_value(key, name);
+    $if (idx < 0) { $ret 0 - 14722; }
+    $if (mreg_is_number(mreg_type[idx])) { $ret 0 - 14725; }
+    *v <- mreg_text[mreg_toff[idx]:mreg_toff[idx] + mreg_tlens[idx]];
+    $ret 0;
+}
+
+$fn:"mreg_delete_value"(str key, str name) -> int64 {
+    $var: int64 idx <- mreg_find_value(key, name);
+    $if (idx < 0) { $ret 0 - 14722; }
+    mreg_live[idx] <- 0;
+    $ret 0;
+}
+
+$fn:"mreg_is_child"(uint64 off, uint64 len, str key) -> bool {
+    $var: uint64 i <- 0;
+    $if (len <= key.len + 1) { $ret false; }
+    $if (!mreg_eq(key, off, key.len) && true) {
+        $var: uint64 j <- 0;
+        $while (j < key.len) {
+            $if (mreg_lower(key[j]) != mreg_lower(mreg_text[off + j])) { $ret false; }
+            j += 1;
+        }
+    }
+    $if (mreg_text[off + key.len] != '\\') { $ret false; }
+    i <- key.len + 1;
+    $while (i < len) {
+        $if (mreg_text[off + i] == '\\') { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"mreg_subkey_count"(str key) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 n <- 0;
+    $if (mreg_find_key(key) < 0) { $ret 0 - 14722; }
+    $while (i < mreg_n) {
+        $if (mreg_live[i] == 1 && mreg_marker[i] == 1 && mreg_is_child(mreg_koff[i], mreg_klen[i], key)) { n += 1; }
+        i += 1;
+    }
+    $ret n;
+}
+
+$fn:"mreg_enum_key"(str key, uint64 index, &str name) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $if (mreg_find_key(key) < 0) { $ret 0 - 14722; }
+    $while (i < mreg_n) {
+        $if (mreg_live[i] == 1 && mreg_marker[i] == 1 && mreg_is_child(mreg_koff[i], mreg_klen[i], key)) {
+            $if (n == index) {
+                *name <- mreg_text[mreg_koff[i] + key.len + 1:mreg_koff[i] + mreg_klen[i]];
+                $ret 0;
+            }
+            n += 1;
+        }
+        i += 1;
+    }
+    $ret 0 - 14721;
+}
+
+$fn:"mreg_value_count"(str key) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 n <- 0;
+    $if (mreg_find_key(key) < 0) { $ret 0 - 14722; }
+    $while (i < mreg_n) {
+        $if (mreg_live[i] == 1 && mreg_marker[i] == 0 && mreg_eq(key, mreg_koff[i], mreg_klen[i])) { n += 1; }
+        i += 1;
+    }
+    $ret n;
+}
+
+$fn:"mreg_enum_value"(str key, uint64 index, &str name) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $if (mreg_find_key(key) < 0) { $ret 0 - 14722; }
+    $while (i < mreg_n) {
+        $if (mreg_live[i] == 1 && mreg_marker[i] == 0 && mreg_eq(key, mreg_koff[i], mreg_klen[i])) {
+            $if (n == index) {
+                *name <- mreg_text[mreg_noff[i]:mreg_noff[i] + mreg_nlen[i]];
+                $ret mreg_type[i] as int64;
+            }
+            n += 1;
+        }
+        i += 1;
+    }
+    $ret 0 - 14721;
+}
+
+$fn:"mreg_query_info"(str key, &uint64 subkeys, &uint64 values) -> int64 {
+    $var: int64 s <- mreg_subkey_count(key);
+    $if (s < 0) { $ret s; }
+    *subkeys <- s as uint64;
+    *values <- mreg_value_count(key) as uint64;
+    $ret 0;
+}
+
+$fn:"mreg_delete_key"(str key) -> int64 {
+    $var: int64 k <- mreg_find_key(key);
+    $var: uint64 i <- 0;
+    $if (k < 0) { $ret 0 - 14722; }
+    $if (mreg_subkey_count(key) > 0) { $ret 0 - 14723; }
+    $while (i < mreg_n) {
+        $if (mreg_live[i] == 1 && mreg_eq(key, mreg_koff[i], mreg_klen[i])) { mreg_live[i] <- 0; }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"mreg_check_access"(uint32 access, uint32 need) -> bool {
+    $ret (access & need) == need;
+}
+
+$fn:"expand_environment_strings"(str s, &str out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 k <- 0;
+    $var: str val <- "";
+    $var: bool done <- false;
+    $while (i < s.len) {
+        done <- false;
+        $if (s[i] == '%') {
+            j <- i + 1;
+            $while (j < s.len && s[j] != '%') { j += 1; }
+            $if (j < s.len && j > i + 1) {
+                $if (c_getenv(s[i + 1:j], &val)) {
+                    $if (n + val.len > 4096) { $ret 0 - 14726; }
+                    k <- 0;
+                    $while (k < val.len) { winsvc_expand_out[n + k] <- val[k]; k += 1; }
+                    n += val.len;
+                    i <- j + 1;
+                    done <- true;
+                }
+            }
+        }
+        $if (!done) {
+            $if (n >= 4096) { $ret 0 - 14726; }
+            winsvc_expand_out[n] <- s[i];
+            n += 1;
+            i += 1;
+        }
+    }
+    *out <- winsvc_expand_out[0:n];
+    $ret n as int64;
+}

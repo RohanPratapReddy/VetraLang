@@ -1,0 +1,62 @@
+$lang: 6;
+# binary.vtra : architecture() and libc_ver() over file contents held in memory (doc 3). Reading the file is the caller's job.
+$import: ./errors;
+$const: uint64 LINK_UNKNOWN <- 0; $const: uint64 LINK_ELF <- 1; $const: uint64 LINK_MACHO <- 2; $const: uint64 LINK_PE <- 3;
+
+$fn:"platform_u32le"(&[uint8] d, uint64 at) -> uint64 {
+    $ret (d[at] as uint64) | ((d[at + 1] as uint64) <&s 8) | ((d[at + 2] as uint64) <&s 16) | ((d[at + 3] as uint64) <&s 24);
+}
+# header probe: bits (32 or 64, 0 unknown) and linkage code; status 0, or minus ERR_PLATFORM_BINARY_UNREADABLE for a short header
+$fn:"platform_architecture"(&[uint8] h, &uint64 bits, &uint64 linkage) -> int64 {
+    *bits <- 0; *linkage <- LINK_UNKNOWN;
+    $if (h.len < 20) { $ret 0 - ERR_PLATFORM_BINARY_UNREADABLE; }
+    $if (h[0] == 0x7F && h[1] == 'E' && h[2] == 'L' && h[3] == 'F') {
+        *linkage <- LINK_ELF;
+        $if (h[4] == 1) { *bits <- 32; }
+        $if (h[4] == 2) { *bits <- 64; }
+        $ret 0;
+    }
+    $var: uint64 m <- platform_u32le(h, 0);
+    $if (m == 0xFEEDFACE || m == 0xCEFAEDFE) { *linkage <- LINK_MACHO; *bits <- 32; $ret 0; }
+    $if (m == 0xFEEDFACF || m == 0xCFFAEDFE) { *linkage <- LINK_MACHO; *bits <- 64; $ret 0; }
+    $if (h[0] == 'M' && h[1] == 'Z' && h.len >= 0x40) {
+        $var: uint64 pe <- platform_u32le(h, 0x3C);
+        $if (pe + 6 <= h.len && h[pe] == 'P' && h[pe + 1] == 'E' && h[pe + 2] == 0 && h[pe + 3] == 0) {
+            $var: uint64 mach <- (h[pe + 4] as uint64) | ((h[pe + 5] as uint64) <&s 8);
+            *linkage <- LINK_PE;
+            $if (mach == 0x14C) { *bits <- 32; }
+            $if (mach == 0x8664 || mach == 0xAA64) { *bits <- 64; }
+            $ret 0;
+        }
+    }
+    $ret 0;
+}
+$fn:"platform_bits_text"(uint64 bits, &[uint8] out) -> int64 {
+    $if (bits == 64) { $ret platform_put(out, 0, "64bit"); }
+    $if (bits == 32) { $ret platform_put(out, 0, "32bit"); }
+    $ret 0;
+}
+$fn:"platform_linkage_text"(uint64 linkage, &[uint8] out) -> int64 {
+    $if (linkage == LINK_ELF) { $ret platform_put(out, 0, "ELF"); }
+    $if (linkage == LINK_MACHO) { $ret platform_put(out, 0, "Mach-O"); }
+    $if (linkage == LINK_PE) { $ret platform_put(out, 0, "WindowsPE"); }
+    $ret 0;
+}
+# libc_ver: the highest GLIBC_major.minor tag in the bytes. Returns 1 when found (major and minor set), 0 otherwise.
+$fn:"platform_libc_glibc"(&[uint8] d, &uint64 major, &uint64 minor) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: bool found <- false;
+    $while (i + 6 < d.len) {
+        $if (d[i] == 'G' && d[i + 1] == 'L' && d[i + 2] == 'I' && d[i + 3] == 'B' && d[i + 4] == 'C' && d[i + 5] == '_' && d[i + 6] >= '0' && d[i + 6] <= '9') {
+            j <- i + 6; a <- 0; b <- 0;
+            $while (j < d.len && d[j] >= '0' && d[j] <= '9') { a <- a * 10 + (d[j] - '0'); j += 1; }
+            $if (j < d.len && d[j] == '.') {
+                j += 1;
+                $while (j < d.len && d[j] >= '0' && d[j] <= '9') { b <- b * 10 + (d[j] - '0'); j += 1; }
+                $if (!found || a > *major || (a == *major && b > *minor)) { *major <- a; *minor <- b; found <- true; }
+            }
+            i <- j;
+        } $else { i += 1; }
+    }
+    $if (found) { $ret 1; }
+    $ret 0;
+}

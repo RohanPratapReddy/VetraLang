@@ -1,0 +1,30 @@
+$lang: 6;
+# fsm.vtra : lifecycle model of $std::process as data: state ids, event ids, transition function (guards are the caller's).
+# process_fsm_next(state, event) -> next state id, or FSM_NONE (255) when the pair has no transition.
+
+$const: uint64 PROC_ST_PROC_CONFIGURED <- 0;
+$const: uint64 PROC_ST_PROC_SPAWNED <- 1;
+$const: uint64 PROC_ST_PROC_RUNNING <- 2;
+$const: uint64 PROC_ST_PROC_SIGNALED <- 3;
+$const: uint64 PROC_ST_PROC_EXITED <- 4;
+$const: uint64 PROC_ST_PROC_ZOMBIE_REAPED <- 5;
+$const: uint64 PROC_EV_SPAWN_CALLED <- 0;
+$const: uint64 PROC_EV_EXEC_SUCCESS <- 1;
+$const: uint64 PROC_EV_SIGNAL_RECEIVED <- 2;
+$const: uint64 PROC_EV_MAIN_RETURNED <- 3;
+$const: uint64 PROC_EV_TERMINATION_COMPLETE <- 4;
+$const: uint64 PROC_EV_PARENT_WAITED <- 5;
+$const: uint64 PROC_FSM_NONE <- 255;
+$const: uint64 PROC_FSM_STATES <- 6;
+$const: uint64 PROC_FSM_EVENTS <- 6;
+
+$fn:"process_fsm_next"(uint64 state, uint64 event) -> uint64 {
+    $if (state == PROC_ST_PROC_CONFIGURED && event == PROC_EV_SPAWN_CALLED) { $ret PROC_ST_PROC_SPAWNED; }
+    $if (state == PROC_ST_PROC_SPAWNED && event == PROC_EV_EXEC_SUCCESS) { $ret PROC_ST_PROC_RUNNING; }
+    $if (state == PROC_ST_PROC_RUNNING && event == PROC_EV_SIGNAL_RECEIVED) { $ret PROC_ST_PROC_SIGNALED; }
+    $if (state == PROC_ST_PROC_RUNNING && event == PROC_EV_MAIN_RETURNED) { $ret PROC_ST_PROC_EXITED; }
+    $if (state == PROC_ST_PROC_SIGNALED && event == PROC_EV_TERMINATION_COMPLETE) { $ret PROC_ST_PROC_EXITED; }
+    $if (state == PROC_ST_PROC_EXITED && event == PROC_EV_PARENT_WAITED) { $ret PROC_ST_PROC_ZOMBIE_REAPED; }
+    $ret PROC_FSM_NONE;
+}
+$fn:"process_fsm_edges"() -> uint64 { $ret 6; }

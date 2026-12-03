@@ -1,0 +1,431 @@
+$lang: 6;
+# elf.vtra : the run time loader of shared objects (std-native-ffi-library section 3): an ELF64 x86-64 loader written in this language, because the programs of this tool chain are
+# static and have no dynamic linker to ask. It maps the PT_LOAD segments of a shared object (ET_DYN) with mmap, applies the relocations of its .rela.dyn and .rela.plt tables,
+# resolves undefined symbols against the objects loaded before (RTLD_GLOBAL) and the host symbol table (ffi_host_register: functions and data of this program that a loaded
+# object imports), runs DT_INIT and DT_INIT_ARRAY, and looks symbols up through the GNU or SysV hash tables' symbol range.
+#   ffi_host_register(str name, uint64 addr) -> int64        0, ERR_FFI_BUFFER_TOO_SMALL when the table (64 names) or a name (127 bytes) does not fit, ERR_FFI_ARG_TYPE for an empty name
+#   ffi_elf_load(&[uint8] image, uint32 mode, &uint64 handle) -> int64   loads from a memory image; negative codes: ERR_FFI_LIBRARY_LOAD_FAILED (not a shared object of this
+#       machine, a header or table outside the image, unresolved import, thread local storage, unsupported relocation, no free slot), the handle is 0x10000 + slot
+#   ffi_elf_load_raw(uint64 address, uint64 length, uint32 mode, &uint64 handle) -> int64   the same for an image at an address (a mapped file)
+#   ffi_elf_symbol(uint64 handle, str name, &uint64 addr) -> int64      0 or ERR_FFI_SYMBOL_NOT_FOUND (a handle of 1 is the host program: only registered names)
+#   ffi_elf_unload(uint64 handle) -> int64                               runs DT_FINI_ARRAY and DT_FINI, unmaps; ERR_FFI_LIBRARY_LOAD_FAILED for a handle that is not loaded
+#   ffi_elf_count() -> uint64                                            objects loaded now (plus the host program)
+$import: ./errors;
+
+$const: int64 ELF_FAIL <- 0 - 14701;
+$const: int64 ELF_NO_SYMBOL <- 0 - 14702;
+$const: int64 ELF_FULL <- 0 - 14707;
+$const: int64 ELF_BAD_ARG <- 0 - 14704;
+$const: uint64 ELF_MAX_LIBS <- 16;
+$const: uint64 ELF_MAX_HOST <- 64;
+$const: uint64 ELF_HANDLE_BASE <- 0x10000;
+
+$struct:ElfLib {
+    uint64 used;
+    uint64 base;
+    uint64 span;
+    uint64 symtab;
+    uint64 strtab;
+    uint64 nsyms;
+    uint64 fini;
+    uint64 fini_array;
+    uint64 fini_count;
+}
+
+$static: Arr[ElfLib:16] elf_libs;
+$buf[uint8:8192] elf_host_names;
+$static: Arr[uint64:64] elf_host_addr;
+$static: uint64 elf_host_count;
+
+$fn:"elf_u16"(uint64 a) -> uint64 { $ret load_u16(a); }
+$fn:"elf_u32"(uint64 a) -> uint64 { $ret load_u32(a); }
+$fn:"elf_u64"(uint64 a) -> uint64 { $ret load_i64(a) as uint64; }
+
+# a NUL terminated name at address a equals the bytes of s
+$fn:"elf_name_is"(uint64 a, str s) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.len) {
+        $if (load_u8(a + i) != s[i]) { $ret false; }
+        i += 1;
+    }
+    $ret load_u8(a + s.len) == 0;
+}
+
+$fn:"ffi_host_register"(str name, uint64 addr) -> int64 {
+    $var: uint64 i <- 0;
+    $if (name.len == 0) { $ret ELF_BAD_ARG; }
+    $if (name.len > 127 || elf_host_count >= ELF_MAX_HOST) { $ret ELF_FULL; }
+    # re-registering a name replaces its address
+    $while (i < elf_host_count) {
+        $if (elf_name_is((&elf_host_names[0] as uint64) + i * 128, name)) { elf_host_addr[i] <- addr; $ret 0; }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < name.len) { elf_host_names[elf_host_count * 128 + i] <- name[i]; i += 1; }
+    elf_host_names[elf_host_count * 128 + name.len] <- 0;
+    elf_host_addr[elf_host_count] <- addr;
+    elf_host_count += 1;
+    $ret 0;
+}
+
+$fn:"elf_host_lookup"(uint64 nameaddr, &uint64 out) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: bool same <- false;
+    $while (i < elf_host_count) {
+        k <- 0;
+        same <- true;
+        $while (same) {
+            $if (load_u8(nameaddr + k) != elf_host_names[i * 128 + k]) { same <- false; }
+            $else {
+                $if (load_u8(nameaddr + k) == 0) { *out <- elf_host_addr[i]; $ret true; }
+            }
+            k += 1;
+            $if (k > 127) { same <- false; }
+        }
+        i += 1;
+    }
+    $ret false;
+}
+
+# the number of symbols of the dynamic symbol table: DT_HASH has it in nchain, DT_GNU_HASH is walked to its last chain
+$fn:"elf_symbol_count"(uint64 base, uint64 hash, uint64 gnu, uint64 symtab, uint64 strtab) -> uint64 {
+    $var: uint64 nb <- 0;
+    $var: uint64 symoff <- 0;
+    $var: uint64 bloom <- 0;
+    $var: uint64 buckets <- 0;
+    $var: uint64 chain <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 maxs <- 0;
+    $var: uint64 b <- 0;
+    $if (hash != 0) { $ret elf_u32(base + hash + 4); }
+    $if (gnu != 0) {
+        nb <- elf_u32(base + gnu);
+        symoff <- elf_u32(base + gnu + 4);
+        bloom <- elf_u32(base + gnu + 8);
+        buckets <- base + gnu + 16 + bloom * 8;
+        chain <- buckets + nb * 4;
+        $while (i < nb) {
+            b <- elf_u32(buckets + i * 4);
+            $if (b > maxs) { maxs <- b; }
+            i += 1;
+        }
+        $if (maxs < symoff) { $ret symoff; }
+        $while ((elf_u32(chain + (maxs - symoff) * 4) & 1) == 0) { maxs += 1; }
+        $ret maxs + 1;
+    }
+    $if (strtab > symtab) { $ret (strtab - symtab) // 24; }
+    $ret 0;
+}
+
+$fn:"elf_find_slot"() -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < ELF_MAX_LIBS) { $if (elf_libs[i].used == 0) { $ret i as int64; } i += 1; }
+    $ret -1;
+}
+
+# a defined symbol (shndx != 0) of the object in slot k, by the name at nameaddr: its absolute address; 0 when absent
+$fn:"elf_lib_find"(uint64 k, uint64 nameaddr) -> uint64 {
+    $var: uint64 i <- 1;
+    $var: uint64 sym <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 stype <- 0;
+    $while (i < elf_libs[k].nsyms) {
+        sym <- elf_libs[k].symtab + i * 24;
+        $if (elf_u16(sym + 6) != 0) {
+            stype <- load_u8(sym + 4) & 15;
+            $if (stype == 0 || stype == 1 || stype == 2 || stype == 10) {
+                n <- elf_libs[k].strtab + elf_u32(sym);
+                c <- 0;
+                $while (load_u8(n + c) == load_u8(nameaddr + c) && load_u8(n + c) != 0) { c += 1; }
+                $if (load_u8(n + c) == 0 && load_u8(nameaddr + c) == 0) {
+                    $if (stype == 10) { $ret (elf_libs[k].base + elf_u64(sym + 8)); }
+                    $ret elf_libs[k].base + elf_u64(sym + 8);
+                }
+            }
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+# resolve an undefined symbol: the objects loaded before, then the host table
+$fn:"elf_resolve"(uint64 nameaddr, &uint64 out) -> bool {
+    $var: uint64 k <- 0;
+    $var: uint64 a <- 0;
+    $while (k < ELF_MAX_LIBS) {
+        $if (elf_libs[k].used != 0) {
+            a <- elf_lib_find(k, nameaddr);
+            $if (a != 0) { *out <- a; $ret true; }
+        }
+        k += 1;
+    }
+    $ret elf_host_lookup(nameaddr, out);
+}
+
+$buf[uint8:4096] elf_prot;
+
+# one relocation table of n bytes at address tab
+$fn:"elf_relocate"(uint64 base, uint64 span, uint64 tab, uint64 size, uint64 symtab, uint64 strtab, uint64 nsyms) -> int64 {
+    $var: uint64 off <- 0;
+    $var: uint64 where <- 0;
+    $var: uint64 info <- 0;
+    $var: uint64 rtype <- 0;
+    $var: uint64 sidx <- 0;
+    $var: uint64 add <- 0;
+    $var: uint64 val <- 0;
+    $var: uint64 sym <- 0;
+    $var: uint64 shndx <- 0;
+    $var: uint64 bind <- 0;
+    $var: $fn() -> uint64 resolver <- 0;
+    $while (off + 24 <= size) {
+        where <- elf_u64(tab + off);
+        info <- elf_u64(tab + off + 8);
+        add <- elf_u64(tab + off + 16);
+        rtype <- info & 0xFFFFFFFF;
+        sidx <- info >&s 32;
+        $if (where + 8 > span) { $ret ELF_FAIL; }
+        val <- 0;
+        $if (rtype == 8) {
+            val <- base + add;
+        } $else {
+            $if (rtype == 37) {
+                resolver <- (base + add) as $fn() -> uint64;
+                val <- resolver();
+            } $else {
+                $if (rtype == 1 || rtype == 6 || rtype == 7) {
+                    $if (sidx >= nsyms) { $ret ELF_FAIL; }
+                    sym <- symtab + sidx * 24;
+                    shndx <- elf_u16(sym + 6);
+                    bind <- load_u8(sym + 4) >&s 4;
+                    $if (shndx != 0) {
+                        val <- base + elf_u64(sym + 8);
+                    } $else {
+                        $if (!elf_resolve(strtab + elf_u32(sym), &val)) {
+                            $if (bind != 2) { $ret ELF_FAIL; }
+                            val <- 0;
+                        }
+                    }
+                    $if (rtype == 1) { val <- val + add; }
+                } $else {
+                    $ret ELF_FAIL;
+                }
+            }
+        }
+        store_i64(base + where, val as int64);
+        off += 24;
+    }
+    $ret 0;
+}
+
+$fn:"ffi_elf_load"(&[uint8] image, uint32 mode, &uint64 handle) -> int64 {
+    $ret ffi_elf_load_raw(image.ptr as uint64, image.len, mode, handle);
+}
+
+$fn:"ffi_elf_load_raw"(uint64 img, uint64 n, uint32 mode, &uint64 handle) -> int64 {
+    $var: uint64 phoff <- 0;
+    $var: uint64 phnum <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 ptype <- 0;
+    $var: uint64 pflags <- 0;
+    $var: uint64 poff <- 0;
+    $var: uint64 pva <- 0;
+    $var: uint64 pfsz <- 0;
+    $var: uint64 pmsz <- 0;
+    $var: uint64 span <- 0;
+    $var: uint64 dynva <- 0;
+    $var: uint64 dynsz <- 0;
+    $var: int64 slot <- 0;
+    $var: int64 mem <- 0;
+    $var: uint64 base <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 tag <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 hash <- 0;
+    $var: uint64 gnu <- 0;
+    $var: uint64 symtab <- 0;
+    $var: uint64 strtab <- 0;
+    $var: uint64 rela <- 0;
+    $var: uint64 relasz <- 0;
+    $var: uint64 jmprel <- 0;
+    $var: uint64 pltsz <- 0;
+    $var: uint64 initfn <- 0;
+    $var: uint64 finifn <- 0;
+    $var: uint64 initarr <- 0;
+    $var: uint64 initsz <- 0;
+    $var: uint64 finiarr <- 0;
+    $var: uint64 finisz <- 0;
+    $var: uint64 nsyms <- 0;
+    $var: uint64 pg <- 0;
+    $var: uint64 np <- 0;
+    $var: int64 st <- 0;
+    $var: $fn() -> uint64 initf <- 0;
+    *handle <- 0;
+    $if (n < 64 || load_u8(img) != 0x7F || load_u8(img + 1) != 'E' || load_u8(img + 2) != 'L' || load_u8(img + 3) != 'F') { $ret ELF_FAIL; }
+    $if (load_u8(img + 4) != 2 || load_u8(img + 5) != 1) { $ret ELF_FAIL; }
+    $if (elf_u16(img + 16) != 3 || elf_u16(img + 18) != 62) { $ret ELF_FAIL; }
+    phoff <- elf_u64(img + 32);
+    phnum <- elf_u16(img + 56);
+    $if (elf_u16(img + 54) != 56 || phnum == 0 || phnum > 64 || phoff > n || phoff + phnum * 56 > n) { $ret ELF_FAIL; }
+    # the span of the loadable segments, and the checks that every segment lies inside the image and the span
+    i <- 0;
+    $while (i < phnum) {
+        p <- img + phoff + i * 56;
+        ptype <- elf_u32(p);
+        poff <- elf_u64(p + 8); pva <- elf_u64(p + 16); pfsz <- elf_u64(p + 32); pmsz <- elf_u64(p + 40);
+        $if (ptype == 7) { $ret ELF_FAIL; }
+        $if (ptype == 1) {
+            $if (pfsz > pmsz || poff > n || pfsz > n - poff || pva > 0x40000000 || pmsz > 0x40000000) { $ret ELF_FAIL; }
+            $if (pva + pmsz > span) { span <- pva + pmsz; }
+        }
+        $if (ptype == 2) { dynva <- pva; dynsz <- pmsz; }
+        i += 1;
+    }
+    $if (span == 0 || dynva == 0) { $ret ELF_FAIL; }
+    span <- ((span + 4095) // 4096) * 4096;
+    slot <- elf_find_slot();
+    $if (slot < 0) { $ret ELF_FAIL; }
+    mem <- $sys_call(9, 0, span, 3, 0x22, -1, 0);
+    $if (mem < 0 && mem > -4096) { $ret ELF_FAIL; }
+    base <- mem as uint64;
+    i <- 0;
+    $while (i < phnum) {
+        p <- img + phoff + i * 56;
+        $if (elf_u32(p) == 1) {
+            poff <- elf_u64(p + 8); pva <- elf_u64(p + 16); pfsz <- elf_u64(p + 32);
+            d <- 0;
+            $while (d < pfsz) { store_u8(base + pva + d, load_u8(img + poff + d)); d += 1; }
+        }
+        i += 1;
+    }
+    # the dynamic section
+    d <- base + dynva;
+    $while (d + 16 <= base + dynva + dynsz) {
+        tag <- elf_u64(d);
+        v <- elf_u64(d + 8);
+        $if (tag == 0) { $break; }
+        $if (tag == 4) { hash <- v; }
+        $if (tag == 0x6ffffef5) { gnu <- v; }
+        $if (tag == 5) { strtab <- v; }
+        $if (tag == 6) { symtab <- v; }
+        $if (tag == 7) { rela <- v; }
+        $if (tag == 8) { relasz <- v; }
+        $if (tag == 23) { jmprel <- v; }
+        $if (tag == 2) { pltsz <- v; }
+        $if (tag == 12) { initfn <- v; }
+        $if (tag == 13) { finifn <- v; }
+        $if (tag == 25) { initarr <- v; }
+        $if (tag == 27) { initsz <- v; }
+        $if (tag == 26) { finiarr <- v; }
+        $if (tag == 28) { finisz <- v; }
+        $if (tag == 17) { $sys_call(11, mem, span); $ret ELF_FAIL; }
+        d += 16;
+    }
+    $if (symtab == 0 || strtab == 0 || symtab >= span || strtab >= span) { $sys_call(11, mem, span); $ret ELF_FAIL; }
+    nsyms <- elf_symbol_count(base, hash, gnu, symtab, strtab);
+    $if (nsyms == 0 || symtab + nsyms * 24 > span) { $sys_call(11, mem, span); $ret ELF_FAIL; }
+    $if ((rela != 0 && (rela >= span || rela + relasz > span)) || (jmprel != 0 && (jmprel >= span || jmprel + pltsz > span))) { $sys_call(11, mem, span); $ret ELF_FAIL; }
+    elf_libs[slot as uint64].used <- 1;
+    elf_libs[slot as uint64].base <- base; elf_libs[slot as uint64].span <- span;
+    elf_libs[slot as uint64].symtab <- base + symtab; elf_libs[slot as uint64].strtab <- base + strtab; elf_libs[slot as uint64].nsyms <- nsyms;
+    elf_libs[slot as uint64].fini <- 0; elf_libs[slot as uint64].fini_array <- 0; elf_libs[slot as uint64].fini_count <- 0;
+    st <- 0;
+    $if (rela != 0) { st <- elf_relocate(base, span, base + rela, relasz, base + symtab, base + strtab, nsyms); }
+    $if (st == 0 && jmprel != 0) { st <- elf_relocate(base, span, base + jmprel, pltsz, base + symtab, base + strtab, nsyms); }
+    $if (st != 0) {
+        elf_libs[slot as uint64].used <- 0;
+        $sys_call(11, mem, span);
+        $ret st;
+    }
+    # protections: every page gets the union of the flags of the segments that cover it
+    np <- span // 4096;
+    pg <- 0;
+    $while (pg < np) { elf_prot[pg] <- 0; pg += 1; }
+    $if (np > 4096) { elf_libs[slot as uint64].used <- 0; $sys_call(11, mem, span); $ret ELF_FAIL; }
+    i <- 0;
+    $while (i < phnum) {
+        p <- img + phoff + i * 56;
+        $if (elf_u32(p) == 1) {
+            pflags <- elf_u32(p + 4); pva <- elf_u64(p + 16); pmsz <- elf_u64(p + 40);
+            pg <- pva // 4096;
+            $while (pg * 4096 < pva + pmsz) {
+                elf_prot[pg] <- elf_prot[pg] | ((pflags & 4) >&s 2) | (pflags & 2) | ((pflags & 1) <&s 2);
+                pg += 1;
+            }
+        }
+        i += 1;
+    }
+    pg <- 0;
+    $while (pg < np) {
+        $if (elf_prot[pg] == 0) { $sys_call(10, base + pg * 4096, 4096, 0); }
+        $else { $sys_call(10, base + pg * 4096, 4096, elf_prot[pg] as uint64); }
+        pg += 1;
+    }
+    # constructors: DT_INIT, then every function of DT_INIT_ARRAY in order
+    $if (initfn != 0) { initf <- (base + initfn) as $fn() -> uint64; initf(); }
+    i <- 0;
+    $while (i < initsz // 8) {
+        v <- elf_u64(base + initarr + i * 8);
+        $if (v != 0 && v != 0xFFFFFFFFFFFFFFFF) { initf <- v as $fn() -> uint64; initf(); }
+        i += 1;
+    }
+    elf_libs[slot as uint64].fini <- finifn;
+    elf_libs[slot as uint64].fini_array <- finiarr;
+    elf_libs[slot as uint64].fini_count <- finisz // 8;
+    *handle <- ELF_HANDLE_BASE + (slot as uint64);
+    $ret 0;
+}
+
+$fn:"ffi_elf_symbol"(uint64 handle, str name, &uint64 addr) -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 a <- 0;
+    $var: Arr[uint8:132] buf;
+    $var: uint64 i <- 0;
+    *addr <- 0;
+    $if (name.len == 0 || name.len > 127) { $ret ELF_NO_SYMBOL; }
+    $while (i < name.len) { buf[i] <- name[i]; i += 1; }
+    buf[name.len] <- 0;
+    $if (handle == 1) {
+        $if (elf_host_lookup(&buf[0] as uint64, &a)) { *addr <- a; $ret 0; }
+        $ret ELF_NO_SYMBOL;
+    }
+    $if (handle < ELF_HANDLE_BASE || handle >= ELF_HANDLE_BASE + ELF_MAX_LIBS) { $ret ELF_FAIL; }
+    k <- handle - ELF_HANDLE_BASE;
+    $if (elf_libs[k].used == 0) { $ret ELF_FAIL; }
+    a <- elf_lib_find(k, &buf[0] as uint64);
+    $if (a == 0) { $ret ELF_NO_SYMBOL; }
+    *addr <- a;
+    $ret 0;
+}
+
+$fn:"ffi_elf_unload"(uint64 handle) -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 base <- 0;
+    $var: uint64 v <- 0;
+    $var: $fn() -> uint64 f <- 0;
+    $if (handle < ELF_HANDLE_BASE || handle >= ELF_HANDLE_BASE + ELF_MAX_LIBS) { $ret ELF_FAIL; }
+    k <- handle - ELF_HANDLE_BASE;
+    $if (elf_libs[k].used == 0) { $ret ELF_FAIL; }
+    base <- elf_libs[k].base;
+    # destructors in reverse order of the array, then DT_FINI
+    i <- elf_libs[k].fini_count;
+    $while (i > 0) {
+        i -= 1;
+        v <- elf_u64(base + elf_libs[k].fini_array + i * 8);
+        $if (v != 0 && v != 0xFFFFFFFFFFFFFFFF) { f <- v as $fn() -> uint64; f(); }
+    }
+    $if (elf_libs[k].fini != 0) { f <- (base + elf_libs[k].fini) as $fn() -> uint64; f(); }
+    $sys_call(11, base, elf_libs[k].span);
+    elf_libs[k].used <- 0;
+    $ret 0;
+}
+
+$fn:"ffi_elf_count"() -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 1;
+    $while (i < ELF_MAX_LIBS) { $if (elf_libs[i].used != 0) { n += 1; } i += 1; }
+    $ret n;
+}

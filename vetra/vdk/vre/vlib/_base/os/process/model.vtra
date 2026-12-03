@@ -1,0 +1,159 @@
+$lang: 6;
+# model.vtra : simulated process world of $std::process: command builder, process table with closure programs, waits and signals, pipelines, shared memory channel, pipes, doorbell, signal stream, rlimits, affinity and NUMA tables, unix socket pairs.
+$import: ./errors;
+$import: ./logic;
+
+$enum: ProcRes[T] { Ok(T), Err(int64) }
+$fn:"proc_res_or"(ProcRes[uint64] r, uint64 d) -> uint64 { $match: r { ProcRes[uint64]::Ok(v) => { $ret v; }, _ => { $ret d; } } $ret d; }
+$fn:"proc_res_code"(ProcRes[uint64] r) -> int64 { $match: r { ProcRes[uint64]::Err(e) => { $ret e; }, _ => { $ret 0; } } $ret 0; }
+
+# command builder: argument count, environment pairs, stream redirections, flags
+$struct: Command { uint64 argc; Arr[uint64:8] arg; Arr[uint64:4] env_key; Arr[uint64:4] env_val; uint64 envc; uint64 stdin_kind; uint64 stdout_kind; uint64 stderr_kind; uint64 niceness; uint64 uid; uint64 umask; bool env_cleared; uint64 pgid; }
+$fn:"command_new"(&Command c) -> int64 { c.argc <- 0; c.envc <- 0; c.stdin_kind <- 0; c.stdout_kind <- 0; c.stderr_kind <- 0; c.niceness <- 0; c.uid <- 0; c.umask <- 18; c.env_cleared <- false; c.pgid <- 0; $ret 0; }
+$fn:"command_arg"(&Command c, uint64 a) -> int64 { $if (c.argc == 8) { $ret ERR_PROC_LIMIT_EXCEEDED; } c.arg[c.argc] <- a; c.argc += 1; $ret 0; }
+$fn:"command_env"(&Command c, uint64 k, uint64 v) -> int64 {
+    $var: uint64 i <- 0;
+    $if (k == 0) { $ret ERR_PROC_ENV_INVALID; }
+    $while (i < c.envc) { $if (c.env_key[i] == k) { c.env_val[i] <- v; $ret 0; } i += 1; }
+    $if (c.envc == 4) { $ret ERR_PROC_LIMIT_EXCEEDED; }
+    c.env_key[c.envc] <- k; c.env_val[c.envc] <- v; c.envc += 1; $ret 0;
+}
+$fn:"command_ext_env_remove"(&Command c, uint64 k) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < c.envc) { $if (c.env_key[i] == k) { $while (i + 1 < c.envc) { c.env_key[i] <- c.env_key[i + 1]; c.env_val[i] <- c.env_val[i + 1]; i += 1; } c.envc -= 1; $ret 0; } i += 1; }
+    $ret ERR_PROC_ENV_INVALID;
+}
+$fn:"command_ext_env_clear"(&Command c) -> int64 { c.envc <- 0; c.env_cleared <- true; $ret 0; }
+$fn:"command_stdin"(&Command c, uint64 kind) -> int64 { c.stdin_kind <- kind; $ret 0; }
+$fn:"command_stdout"(&Command c, uint64 kind) -> int64 { c.stdout_kind <- kind; $ret 0; }
+$fn:"command_stderr"(&Command c, uint64 kind) -> int64 { c.stderr_kind <- kind; $ret 0; }
+$fn:"command_ext_niceness"(&Command c, int64 n) -> int64 { $if (n < -20 || n > 19) { $ret ERR_PROC_INVALID_ARGUMENT; } c.niceness <- proc_nice_offset(n); $ret 0; }
+$fn:"command_ext_uid"(&Command c, uint64 u) -> int64 { c.uid <- u; $ret 0; }
+$fn:"command_ext_umask"(&Command c, uint64 m) -> int64 { $if (m > 511) { $ret ERR_PROC_INVALID_ARGUMENT; } c.umask <- m; $ret 0; }
+$fn:"command_ext_process_group"(&Command c, uint64 g) -> int64 { c.pgid <- g; $ret 0; }
+
+# process table: a program is a closure over the argument count answering its exit code (or a signal as 256 + n)
+$struct: ProcEntry { uint64 used; uint64 pid; uint64 ppid; uint64 state; uint64 status; uint64 waited; uint64 pgid; uint64 name; uint64 uid; }
+$struct: ProcTable { Arr[ProcEntry:16] p; uint64 next_pid; uint64 current; Arr[uint64:16] pending; }
+$fn:"process_table_init"(&ProcTable t) -> int64 { $var: uint64 i <- 0; $while (i < 16) { t.p[i].used <- 0; t.pending[i] <- 0; i += 1; } t.next_pid <- 100; t.p[0].used <- 1; t.p[0].pid <- 1; t.p[0].ppid <- 0; t.p[0].state <- 0; t.p[0].pgid <- 1; t.current <- 0; $ret 0; }
+$fn:"proc_find"(&ProcTable t, uint64 pid) -> int64 { $var: uint64 i <- 0; $while (i < 16) { $if (t.p[i].used != 0 && t.p[i].pid == pid) { $ret i as int64; } i += 1; } $ret -1; }
+# spawn runs the program to its end; the child is left exited (state 1) or signaled (state 2) awaiting its wait
+$fn:"command_spawn"(&ProcTable t, &Command c, fn(uint64) -> uint64 prog) -> ProcRes[uint64] {
+    $var: uint64 i <- 0; $var: uint64 r <- 0;
+    $while (i < 16 && t.p[i].used != 0) { i += 1; }
+    $if (i == 16) { $ret ProcRes[uint64]::Err(ERR_SYSPROC_SPAWN_FAILED); }
+    r <- prog(c.argc);
+    t.p[i].used <- 1; t.p[i].pid <- t.next_pid; t.p[i].ppid <- t.p[t.current].pid; t.p[i].waited <- 0; t.p[i].uid <- c.uid;
+    $if (c.pgid == 0) { t.p[i].pgid <- t.p[i].pid; } $else { t.p[i].pgid <- c.pgid; }
+    $if (r >= 256) { t.p[i].state <- 2; t.p[i].status <- r - 256; } $else { t.p[i].state <- 1; t.p[i].status <- r <&s 8; }
+    t.next_pid += 1; $ret ProcRes[uint64]::Ok(t.next_pid - 1);
+}
+# the wait status word is the raw status of the document: exit code << 8, or the signal number
+$fn:"child_process_wait"(&ProcTable t, uint64 pid) -> ProcRes[uint64] {
+    $var: int64 i <- proc_find(t, pid);
+    $if (i < 0) { $ret ProcRes[uint64]::Err(ERR_PROC_NO_SUCH_PROCESS); }
+    $if (t.p[i as uint64].waited != 0) { $ret ProcRes[uint64]::Err(ERR_PROC_ALREADY_WAITED); }
+    t.p[i as uint64].waited <- 1; $ret ProcRes[uint64]::Ok(t.p[i as uint64].status);
+}
+$fn:"child_process_try_wait"(&ProcTable t, uint64 pid) -> ProcRes[uint64] { $var: int64 i <- proc_find(t, pid); $if (i >= 0 && t.p[i as uint64].state == 0) { $ret ProcRes[uint64]::Err(ERR_SYSPROC_WAIT_TIMEOUT); } $ret child_process_wait(t, pid); }
+$fn:"child_process_kill"(&ProcTable t, uint64 pid, uint64 sig) -> int64 {
+    $var: int64 i <- proc_find(t, pid);
+    $if (!proc_signal_valid(sig)) { $ret ERR_SYSPROC_SIGNAL_INVALID; }
+    $if (i < 0) { $ret ERR_PROC_NO_SUCH_PROCESS; }
+    $if (t.p[i as uint64].state != 0) { $ret 0; }
+    t.p[i as uint64].state <- 2; t.p[i as uint64].status <- sig; $ret 0;
+}
+$fn:"process_info_api_is_alive"(&ProcTable t, uint64 pid) -> bool { $var: int64 i <- proc_find(t, pid); $ret i >= 0 && t.p[i as uint64].state == 0; }
+$fn:"process_info_api_children"(&ProcTable t, uint64 pid) -> uint64 { $var: uint64 i <- 0; $var: uint64 n <- 0; $while (i < 16) { $if (t.p[i].used != 0 && t.p[i].ppid == pid) { n += 1; } i += 1; } $ret n; }
+$fn:"process_info_api_set_name"(&ProcTable t, uint64 name) -> int64 { t.p[t.current].name <- name; $ret 0; }
+$fn:"process_info_api_setpgid"(&ProcTable t, uint64 pid, uint64 pg) -> int64 { $var: int64 i <- proc_find(t, pid); $if (i < 0) { $ret ERR_PROC_NO_SUCH_PROCESS; } t.p[i as uint64].pgid <- pg; $ret 0; }
+$fn:"child_process_ext_kill_process_group"(&ProcTable t, uint64 pg, uint64 sig) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $while (i < 16) { $if (t.p[i].used != 0 && t.p[i].pgid == pg && t.p[i].state == 0) { t.p[i].state <- 2; t.p[i].status <- sig; n += 1; } i += 1; }
+    $ret n;
+}
+# pipeline: stage statuses in order; wait_all answers the last, pipefail answers the first non zero
+$struct: Pipeline { Arr[uint64:8] code; uint64 n; }
+$fn:"pipeline_new"(&Pipeline p) -> int64 { p.n <- 0; $ret 0; }
+$fn:"pipeline_stage"(&Pipeline p, fn(uint64) -> uint64 prog, uint64 argc) -> int64 { $if (p.n == 8) { $ret ERR_PROC_LIMIT_EXCEEDED; } p.code[p.n] <- prog(argc); p.n += 1; $ret 0; }
+$fn:"pipeline_child_wait_last"(&Pipeline p) -> ProcRes[uint64] { $if (p.n == 0) { $ret ProcRes[uint64]::Err(ERR_PROC_INVALID_ARGUMENT); } $ret ProcRes[uint64]::Ok(p.code[p.n - 1]); }
+$fn:"pipeline_child_wait_pipefail"(&Pipeline p) -> ProcRes[uint64] { $var: uint64 i <- 0; $if (p.n == 0) { $ret ProcRes[uint64]::Err(ERR_PROC_INVALID_ARGUMENT); } $while (i < p.n) { $if (p.code[i] != 0) { $ret ProcRes[uint64]::Ok(p.code[i]); } i += 1; } $ret ProcRes[uint64]::Ok(0); }
+
+# shared memory channel: 8 word ring plus closed flag; names are unique per table
+$struct: ShmChannel { Arr[uint64:8] q; uint64 head; uint64 len; bool closed; uint64 name; bool created; }
+$fn:"shared_memory_channel_create"(&ShmChannel c, uint64 name) -> int64 { $if (c.created && c.name == name) { $ret ERR_PROC_SHM_EXISTS; } c.created <- true; c.name <- name; c.head <- 0; c.len <- 0; c.closed <- false; $ret 0; }
+$fn:"shared_memory_channel_try_send"(&ShmChannel c, uint64 v) -> int64 { $if (c.closed) { $ret ERR_PROC_SHM_CLOSED; } $if (c.len == 8) { $ret ERR_PROC_SHM_FULL; } c.q[(c.head + c.len) % 8] <- v; c.len += 1; $ret 0; }
+$fn:"shared_memory_channel_try_recv"(&ShmChannel c) -> ProcRes[uint64] { $var: uint64 v <- 0; $if (c.len == 0) { $if (c.closed) { $ret ProcRes[uint64]::Err(ERR_PROC_SHM_CLOSED); } $ret ProcRes[uint64]::Err(ERR_SYSPROC_WAIT_TIMEOUT); } v <- c.q[c.head]; c.head <- (c.head + 1) % 8; c.len -= 1; $ret ProcRes[uint64]::Ok(v); }
+$fn:"shared_memory_channel_len"(&ShmChannel c) -> uint64 { $ret c.len; }
+$fn:"shared_memory_channel_unlink"(&ShmChannel c) -> int64 { $if (!c.created) { $ret ERR_PROC_SHM_NOT_FOUND; } c.closed <- true; c.created <- false; $ret 0; }
+
+# anonymous pipe: 32 byte ring with a capacity and writer/reader closure state
+$struct: PipeBuf { Arr[uint8:32] b; uint64 head; uint64 len; uint64 cap; bool reader_open; bool writer_open; }
+$fn:"pipe_anonymous"(&PipeBuf p) -> int64 { p.head <- 0; p.len <- 0; p.cap <- 32; p.reader_open <- true; p.writer_open <- true; $ret 0; }
+$fn:"pipe_set_capacity"(&PipeBuf p, uint64 cap) -> int64 { $if (cap == 0 || cap > 32 || cap < p.len) { $ret ERR_PROC_INVALID_ARGUMENT; } p.cap <- cap; $ret 0; }
+$fn:"pipe_write"(&PipeBuf p, &[uint8] data) -> ProcRes[uint64] {
+    $var: uint64 i <- 0;
+    $if (!p.reader_open) { $ret ProcRes[uint64]::Err(ERR_PROC_PIPE_BROKEN); }
+    $while (i < data.len && p.len < p.cap) { p.b[(p.head + p.len) % 32] <- data[i]; p.len += 1; i += 1; }
+    $ret ProcRes[uint64]::Ok(i);
+}
+$fn:"pipe_read"(&PipeBuf p, &[uint8] out) -> uint64 { $var: uint64 n <- 0; $while (n < out.len && p.len > 0) { out[n] <- p.b[p.head]; p.head <- (p.head + 1) % 32; p.len -= 1; n += 1; } $ret n; }
+
+# event doorbell: counter semantics like eventfd
+$struct: Doorbell { uint64 count; }
+$fn:"event_doorbell_new"(&Doorbell d) -> int64 { d.count <- 0; $ret 0; }
+$fn:"event_doorbell_ring"(&Doorbell d, uint64 n) -> int64 { $if (d.count + n < d.count) { $ret ERR_PROC_LIMIT_EXCEEDED; } d.count += n; $ret 0; }
+$fn:"event_doorbell_wait"(&Doorbell d) -> ProcRes[uint64] { $var: uint64 v <- d.count; $if (v == 0) { $ret ProcRes[uint64]::Err(ERR_SYSPROC_WAIT_TIMEOUT); } d.count <- 0; $ret ProcRes[uint64]::Ok(v); }
+
+# signal sets and stream
+$fn:"signal_set_empty"() -> uint64 { $ret 0; }
+$fn:"signal_set_of"(uint64 sig) -> uint64 { $ret proc_sigset_add(0, sig); }
+$fn:"signal_set_add"(uint64 set, uint64 sig) -> uint64 { $ret proc_sigset_add(set, sig); }
+$fn:"signal_set_remove"(uint64 set, uint64 sig) -> uint64 { $if (!proc_signal_valid(sig)) { $ret set; } $ret set & ((1 <&s sig) ^ 0xFFFFFFFFFFFFFFFF); }
+$fn:"signal_set_contains"(uint64 set, uint64 sig) -> bool { $ret proc_sigset_has(set, sig); }
+$struct: SignalStream { uint64 subscribed; Arr[uint64:8] q; uint64 head; uint64 len; }
+$fn:"signal_stream_subscribe"(&SignalStream s, uint64 set) -> int64 { s.subscribed <- set; s.head <- 0; s.len <- 0; $ret 0; }
+$fn:"signal_stream_deliver"(&SignalStream s, uint64 sig) -> int64 { $if (!proc_sigset_has(s.subscribed, sig)) { $ret 1; } $if (s.len == 8) { $ret ERR_PROC_LIMIT_EXCEEDED; } s.q[(s.head + s.len) % 8] <- sig; s.len += 1; $ret 0; }
+$fn:"signal_stream_next"(&SignalStream s) -> ProcRes[uint64] { $var: uint64 v <- 0; $if (s.len == 0) { $ret ProcRes[uint64]::Err(ERR_SYSPROC_WAIT_TIMEOUT); } v <- s.q[s.head]; s.head <- (s.head + 1) % 8; s.len -= 1; $ret ProcRes[uint64]::Ok(v); }
+$fn:"signal_stream_pending"(&SignalStream s) -> uint64 { $ret s.len; }
+
+# rlimits: eight resources with soft and hard values
+$struct: Rlimits { Arr[uint64:8] soft; Arr[uint64:8] hard; }
+$fn:"rlimit_init"(&Rlimits r) -> int64 { $var: uint64 i <- 0; $while (i < 8) { r.soft[i] <- 0xFFFFFFFFFFFFFFFF; r.hard[i] <- 0xFFFFFFFFFFFFFFFF; i += 1; } $ret 0; }
+$fn:"rlimit_get"(&Rlimits r, uint64 res, &uint64 soft, &uint64 hard) -> int64 { $if (res >= 8) { $ret ERR_PROC_INVALID_ARGUMENT; } *soft <- r.soft[res]; *hard <- r.hard[res]; $ret 0; }
+$fn:"rlimit_set"(&Rlimits r, uint64 res, uint64 soft, uint64 hard, bool privileged) -> int64 {
+    $var: int64 e <- proc_rlimit_check(soft, hard);
+    $if (res >= 8) { $ret ERR_PROC_INVALID_ARGUMENT; }
+    $if (e != 0) { $ret e; }
+    $if (!proc_rlimit_may_raise(r.hard[res], hard, privileged)) { $ret ERR_PROC_RESOURCE_LIMIT_DENIED; }
+    r.soft[res] <- soft; r.hard[res] <- hard; $ret 0;
+}
+
+# CPU topology: cores x threads, NUMA nodes of equal size; affinity as one word
+$struct: CpuTopo { uint64 cores; uint64 threads; uint64 nodes; uint64 affinity; }
+$fn:"cpu_topo_new"(&CpuTopo t, uint64 cores, uint64 threads, uint64 nodes) -> int64 { $if (cores == 0 || threads == 0 || nodes == 0 || cores * threads > 64 || (cores * threads) % nodes != 0) { $ret ERR_PROC_INVALID_ARGUMENT; } t.cores <- cores; t.threads <- threads; t.nodes <- nodes; t.affinity <- 0xFFFFFFFFFFFFFFFF; $ret 0; }
+$fn:"numa_topology_node_of_cpu"(&CpuTopo t, uint64 cpu) -> ProcRes[uint64] { $if (cpu >= t.cores * t.threads) { $ret ProcRes[uint64]::Err(ERR_PROC_INVALID_AFFINITY_MASK); } $ret ProcRes[uint64]::Ok(cpu // ((t.cores * t.threads) // t.nodes)); }
+$fn:"process_affinity_manager_ext_sibling_of"(&CpuTopo t, uint64 cpu) -> ProcRes[uint64] { $if (cpu >= t.cores * t.threads) { $ret ProcRes[uint64]::Err(ERR_PROC_INVALID_AFFINITY_MASK); } $ret ProcRes[uint64]::Ok(proc_smt_sibling(cpu, t.cores, t.threads)); }
+$fn:"process_affinity_manager_pin_to_core"(&CpuTopo t, uint64 cpu) -> int64 { $if (cpu >= t.cores * t.threads) { $ret ERR_PROC_INVALID_AFFINITY_MASK; } t.affinity <- 1 <&s cpu; $ret 0; }
+$fn:"process_affinity_manager_bind_to_numa_node"(&CpuTopo t, uint64 node) -> int64 {
+    $var: uint64 per <- 0; $var: uint64 i <- 0; $var: uint64 m <- 0;
+    $if (node >= t.nodes) { $ret ERR_PROC_NUMA_UNAVAILABLE; }
+    per <- (t.cores * t.threads) // t.nodes; $while (i < per) { m |= 1 <&s (node * per + i); i += 1; }
+    t.affinity <- m; $ret 0;
+}
+$fn:"process_affinity_manager_ext_numa_node_count"(&CpuTopo t) -> uint64 { $ret t.nodes; }
+
+# unix socket pair: two directions of 16 word rings
+$struct: SockPair { Arr[uint64:16] a2b; Arr[uint64:16] b2a; uint64 la; uint64 lb; bool closed_a; bool closed_b; }
+$fn:"unix_domain_socket_pair"(&SockPair s) -> int64 { s.la <- 0; s.lb <- 0; s.closed_a <- false; s.closed_b <- false; $ret 0; }
+$fn:"sock_send"(&SockPair s, bool from_a, uint64 v) -> int64 {
+    $if (from_a) { $if (s.closed_b) { $ret ERR_PROC_SOCKET_PEER_CLOSED; } $if (s.la == 16) { $ret ERR_PROC_LIMIT_EXCEEDED; } s.a2b[s.la] <- v; s.la += 1; $ret 0; }
+    $if (s.closed_a) { $ret ERR_PROC_SOCKET_PEER_CLOSED; } $if (s.lb == 16) { $ret ERR_PROC_LIMIT_EXCEEDED; } s.b2a[s.lb] <- v; s.lb += 1; $ret 0;
+}
+$fn:"sock_recv"(&SockPair s, bool at_a) -> ProcRes[uint64] {
+    $var: uint64 v <- 0; $var: uint64 i <- 0;
+    $if (at_a) { $if (s.lb == 0) { $ret ProcRes[uint64]::Err(ERR_SYSPROC_WAIT_TIMEOUT); } v <- s.b2a[0]; $while (i + 1 < s.lb) { s.b2a[i] <- s.b2a[i + 1]; i += 1; } s.lb -= 1; $ret ProcRes[uint64]::Ok(v); }
+    $if (s.la == 0) { $ret ProcRes[uint64]::Err(ERR_SYSPROC_WAIT_TIMEOUT); }
+    v <- s.a2b[0]; $while (i + 1 < s.la) { s.a2b[i] <- s.a2b[i + 1]; i += 1; } s.la -= 1; $ret ProcRes[uint64]::Ok(v);
+}
+$fn:"unix_domain_socket_shutdown"(&SockPair s, bool side_a) -> int64 { $if (side_a) { s.closed_a <- true; } $else { s.closed_b <- true; } $ret 0; }

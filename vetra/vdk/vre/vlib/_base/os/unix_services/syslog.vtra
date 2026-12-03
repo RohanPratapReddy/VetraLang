@@ -1,0 +1,229 @@
+$lang: 6;
+# syslog.vtra : constants, priority mask macros, option state and message delivery (doc 7). Delivery is the RFC 3164 datagram of the host libc: `<PRI>Mmm dd hh:mm:ss ident[pid]: text`
+# sent over a unix datagram socket to the sink path (default /dev/log; syslog_set_sink changes it, for tests and for relays), UTC time stamp.
+# LOG_PERROR also writes `ident: text` and a line feed to standard error; LOG_CONS writes to /dev/console when the sink cannot be reached.
+$import: ./errors;
+$import: ../services;
+$const: int64 LOG_EMERG <- 0; $const: int64 LOG_ALERT <- 1; $const: int64 LOG_CRIT <- 2; $const: int64 LOG_ERR <- 3;
+$const: int64 LOG_WARNING <- 4; $const: int64 LOG_NOTICE <- 5; $const: int64 LOG_INFO <- 6; $const: int64 LOG_DEBUG <- 7;
+$const: int64 LOG_KERN <- 0; $const: int64 LOG_USER <- 8; $const: int64 LOG_MAIL <- 16; $const: int64 LOG_DAEMON <- 24; $const: int64 LOG_AUTH <- 32;
+$const: int64 LOG_SYSLOG <- 40; $const: int64 LOG_LPR <- 48; $const: int64 LOG_NEWS <- 56; $const: int64 LOG_UUCP <- 64; $const: int64 LOG_CRON <- 72; $const: int64 LOG_AUTHPRIV <- 80;
+$const: int64 LOG_LOCAL0 <- 128; $const: int64 LOG_LOCAL1 <- 136; $const: int64 LOG_LOCAL2 <- 144; $const: int64 LOG_LOCAL3 <- 152;
+$const: int64 LOG_LOCAL4 <- 160; $const: int64 LOG_LOCAL5 <- 168; $const: int64 LOG_LOCAL6 <- 176; $const: int64 LOG_LOCAL7 <- 184;
+$const: int64 LOG_PID <- 1; $const: int64 LOG_CONS <- 2; $const: int64 LOG_ODELAY <- 4; $const: int64 LOG_NDELAY <- 8; $const: int64 LOG_NOWAIT <- 16; $const: int64 LOG_PERROR <- 32;
+$static: int64 syslog_mask <- 255;
+$static: int64 syslog_option <- 0;
+$static: int64 syslog_facility <- 8;
+$static: bool syslog_open <- false;
+$fn:"syslog_bit"(int64 pri) -> int64 { $ret (1 <&s (pri as uint64)) as int64; }
+$fn:"syslog_log_mask"(int64 pri) -> int64 { $ret syslog_bit(pri); }
+$fn:"syslog_log_upto"(int64 pri) -> int64 { $ret syslog_bit(pri + 1) - 1; }
+$fn:"syslog_setlogmask"(int64 mask) -> int64 {
+    $var: int64 old <- syslog_mask;
+    $if (mask != 0) { syslog_mask <- mask; }
+    $ret old;
+}
+$fn:"syslog_openlog"(int64 option, int64 facility) -> int64 {
+    $if (facility < 0 || (facility & 7) != 0 || facility > 184) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    syslog_option <- option; syslog_facility <- facility; syslog_open <- true;
+    $ret 0;
+}
+$fn:"syslog_closelog"() { syslog_open <- false; $ret; }
+$fn:"syslog_is_open"() -> bool { $ret syslog_open; }
+# a message passes when its priority bit is in the mask; a NUL in the text is rejected
+$fn:"syslog_check"(int64 priority, &[uint8] message) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < message.len) { $if (message[i] == 0) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; } i += 1; }
+    $if ((syslog_mask & syslog_bit(priority & 7)) == 0) { $ret 1; }
+    $ret 0;
+}
+$buf[uint8:256] syslog_ident_text;
+$static: uint64 syslog_ident_len <- 0;
+$buf[uint8:256] syslog_sink_text;
+$static: uint64 syslog_sink_len <- 0;
+$static: bool syslog_sink_abstract <- false;
+$buf[uint8:2048] syslog_line_text;
+$const: uint64 SYSLOG_TEXT_MAX <- 1024;
+
+# the identifier put before every message (at most 255 bytes, no NUL); an empty ident selects the program name
+$fn:"syslog_set_ident"(&[uint8] ident) -> int64 {
+    $var: uint64 i <- 0;
+    $if (ident.len > 255) { $ret 0 - ERR_UNIX_OUT_OF_RANGE; }
+    $while (i < ident.len) {
+        $if (ident[i] == 0) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+        syslog_ident_text[i] <- ident[i];
+        i += 1;
+    }
+    syslog_ident_len <- ident.len;
+    $ret 0;
+}
+# the sink socket path (at most 107 bytes; a first byte NUL selects the abstract socket namespace, no other NUL); an empty path restores /dev/log
+$fn:"syslog_set_sink"(&[uint8] path) -> int64 {
+    $var: uint64 i <- 0;
+    $if (path.len > 107) { $ret 0 - ERR_UNIX_OUT_OF_RANGE; }
+    $if (path.len > 0 && path[0] == 0) { syslog_sink_abstract <- true; } $else { syslog_sink_abstract <- false; }
+    $while (i < path.len) {
+        $if (path[i] == 0 && i != 0) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+        syslog_sink_text[i] <- path[i];
+        i += 1;
+    }
+    syslog_sink_len <- path.len;
+    $ret 0;
+}
+# program name: the last component of /proc/self/exe
+$fn:"syslog_program_name"(&[uint8] out) -> uint64 {
+    $var: Arr[uint8:16] path;
+    $var: Arr[uint8:512] target;
+    $var: str p <- "/proc/self/exe";
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 r <- 0;
+    $while (i < p.len) { path[i] <- p[i]; i += 1; }
+    path[i] <- 0;
+    r <- os_sys_readlink(path[0:i + 1], target[0:512]);
+    $if (r <= 0) { $ret 0; }
+    i <- 0;
+    $while (i < r as uint64) { $if (target[i] == '/') { s <- i + 1; } i += 1; }
+    $while (s + n < r as uint64 && n < out.len) { out[n] <- target[s + n]; n += 1; }
+    $ret n;
+}
+$fn:"syslog_put_text"(&[uint8] out, uint64 at, &[uint8] text) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < text.len && at + i < out.len) { out[at + i] <- text[i]; i += 1; }
+    $ret at + i;
+}
+$fn:"syslog_put_number"(&[uint8] out, uint64 at, uint64 v, uint64 width, uint8 pad) -> uint64 {
+    $var: Arr[uint8:20] d;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $if (v == 0) { d[0] <- '0'; n <- 1; }
+    $while (v > 0) { d[n] <- (48 + v % 10) as uint8; v <- v // 10; n += 1; }
+    $while (n < width && at < out.len) { out[at] <- pad; at += 1; width -= 1; }
+    $while (i < n && at < out.len) { out[at] <- d[n - 1 - i]; at += 1; i += 1; }
+    $ret at;
+}
+# `Mmm dd hh:mm:ss` of unix seconds in UTC (civil from days, proleptic Gregorian); day padded with a space
+$fn:"syslog_put_stamp"(&[uint8] out, uint64 at, uint64 secs) -> uint64 {
+    $var: uint64 days <- secs // 86400;
+    $var: uint64 rem <- secs % 86400;
+    $var: uint64 z <- days + 719468;
+    $var: uint64 era <- z // 146097;
+    $var: uint64 doe <- z - era * 146097;
+    $var: uint64 yoe <- (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365;
+    $var: uint64 doy <- doe - (365 * yoe + yoe // 4 - yoe // 100);
+    $var: uint64 mp <- (5 * doy + 2) // 153;
+    $var: uint64 day <- doy - (153 * mp + 2) // 5 + 1;
+    $var: uint64 month <- 0;
+    $var: str names <- "JanFebMarAprMayJunJulAugSepOctNovDec";
+    $if (mp < 10) { month <- mp + 3; } $else { month <- mp - 9; }
+    at <- syslog_put_text(out, at, names[(month - 1) * 3:(month - 1) * 3 + 3]);
+    at <- syslog_put_text(out, at, " ");
+    at <- syslog_put_number(out, at, day, 2, ' ');
+    at <- syslog_put_text(out, at, " ");
+    at <- syslog_put_number(out, at, rem // 3600, 2, '0');
+    at <- syslog_put_text(out, at, ":");
+    at <- syslog_put_number(out, at, (rem % 3600) // 60, 2, '0');
+    at <- syslog_put_text(out, at, ":");
+    at <- syslog_put_number(out, at, rem % 60, 2, '0');
+    $ret at;
+}
+# format one message into out (the datagram text without a trailing line feed); the length
+$fn:"syslog_format"(int64 priority, &[uint8] message, uint64 secs, int64 pid, &[uint8] out, &uint64 body_at) -> uint64 {
+    $var: uint64 at <- 0;
+    $var: uint64 fac <- (priority & 0x3F8) as uint64;
+    $var: Arr[uint8:64] prog;
+    $var: uint64 pl <- 0;
+    $var: uint64 mlen <- message.len;
+    $if (fac == 0) { fac <- syslog_facility as uint64; }
+    $if (mlen > SYSLOG_TEXT_MAX) { mlen <- SYSLOG_TEXT_MAX; }
+    at <- syslog_put_text(out, at, "<");
+    at <- syslog_put_number(out, at, fac | ((priority & 7) as uint64), 1, '0');
+    at <- syslog_put_text(out, at, ">");
+    at <- syslog_put_stamp(out, at, secs);
+    at <- syslog_put_text(out, at, " ");
+    *body_at <- at;
+    $if (syslog_ident_len > 0) { at <- syslog_put_text(out, at, syslog_ident_text[0:syslog_ident_len]); }
+    $else {
+        pl <- syslog_program_name(prog[0:64]);
+        at <- syslog_put_text(out, at, prog[0:pl]);
+    }
+    $if ((syslog_option & LOG_PID) != 0) {
+        at <- syslog_put_text(out, at, "[");
+        at <- syslog_put_number(out, at, pid as uint64, 1, '0');
+        at <- syslog_put_text(out, at, "]");
+    }
+    at <- syslog_put_text(out, at, ": ");
+    at <- syslog_put_text(out, at, message[0:mlen]);
+    $ret at;
+}
+$fn:"syslog_deliver"(&[uint8] text) -> int64 {
+    $var: Arr[uint8:112] addr;
+    $var: str dev <- "/dev/log";
+    $var: uint64 i <- 0;
+    $var: int64 fd <- 0;
+    $var: int64 r <- 0;
+    $while (i < 112) { addr[i] <- 0; i += 1; }
+    addr[0] <- 1;
+    $if (syslog_sink_len > 0) {
+        i <- 0;
+        $while (i < syslog_sink_len) { addr[2 + i] <- syslog_sink_text[i]; i += 1; }
+    } $else {
+        i <- 0;
+        $while (i < dev.len) { addr[2 + i] <- dev[i]; i += 1; }
+    }
+    fd <- os_sys_socket(1, 2 | 0x80000, 0);
+    $if (fd < 0) { $ret fd; }
+    $var: uint64 alen <- 2 + dev.len + 1;
+    $if (syslog_sink_len > 0) { alen <- 2 + syslog_sink_len; $if (!syslog_sink_abstract) { alen += 1; } }
+    r <- os_sys_connect(fd, &addr[0], alen);
+    $if (r < 0) { os_sys_close(fd); $ret r; }
+    r <- os_sys_send(fd, text);
+    os_sys_close(fd);
+    $ret r;
+}
+$fn:"syslog_send"(int64 priority, &[uint8] message) -> int64 {
+    $var: int64 c <- syslog_check(priority, message);
+    $var: uint64 secs <- 0;
+    $var: uint64 ns <- 0;
+    $var: uint64 body <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 r <- 0;
+    $var: int64 pid <- 0;
+    $var: Arr[uint8:2] lf;
+    $var: Arr[uint8:16] con;
+    $var: str condev <- "/dev/console";
+    $var: int64 cfd <- 0;
+    $if (os_sys_gate() != 0) { $ret 0 - ERR_UNIX_UNSUPPORTED_PLATFORM; }
+    $if (c != 0) { $ret c; }
+    $if (priority < 0 || priority > 0x3FF) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    r <- os_sys_clock_gettime(0, &secs, &ns);
+    $if (r < 0) { $ret unix_status_from_sys(r); }
+    pid <- os_sys_getpid();
+    n <- syslog_format(priority, message, secs, pid, syslog_line_text[0:2048], &body);
+    $if ((syslog_option & LOG_PERROR) != 0) {
+        # `ident[pid]: text` on standard error: the datagram text after the stamp
+        $var: uint64 skip <- body;
+        os_sys_write(2, syslog_line_text[skip:n]);
+        lf[0] <- 10;
+        os_sys_write(2, lf[0:1]);
+    }
+    r <- syslog_deliver(syslog_line_text[0:n]);
+    $if (r < 0) {
+        $if ((syslog_option & LOG_CONS) != 0) {
+            $var: uint64 k <- 0;
+            $while (k < condev.len) { con[k] <- condev[k]; k += 1; }
+            con[k] <- 0;
+            cfd <- os_sys_open(con[0:k + 1], 0x101, 0);
+            $if (cfd >= 0) {
+                lf[0] <- 13; lf[1] <- 10;
+                os_sys_write(cfd, syslog_line_text[0:n]);
+                os_sys_write(cfd, lf[0:2]);
+                os_sys_close(cfd);
+                $ret 0;
+            }
+        }
+        $ret unix_status_from_sys(r);
+    }
+    $ret 0;
+}

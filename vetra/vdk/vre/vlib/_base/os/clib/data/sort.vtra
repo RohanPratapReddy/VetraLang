@@ -1,0 +1,159 @@
+$lang: 6;
+# sort.vtra : c_qsort and c_bsearch of doc section 3.2 in the function pointer form (the comparator is `$fn(&uint8, &uint8) -> int32`, a negative, zero or
+# positive result like C). The concrete instances for the integer types are in sort_typed (generated from sort_typed.stamp).
+#   c_qsort(&uint8 base, uint64 nmemb, uint64 size, $fn(&uint8, &uint8) -> int32 cmp)
+#       introsort as the doc states: median of three quicksort, a heap sort fallback when the depth bound 2 * floor(log2 n) is spent, insertion sort for
+#       ranges of at most 16 elements; O(n log n) worst case, not stable. Element moves are byte swaps, so size may be any number; size 0 or nmemb < 2 returns.
+#       A comparator that is not a strict weak order cannot make the sort read or write outside [base, base + nmemb * size) (the detection of the doc
+#   c_bsearch(&uint8 key, &uint8 base, uint64 nmemb, uint64 size, cmp) -> &uint8        the element found (any of several equal ones: the one the midpoint
+#       search of glibc meets first, which this function reproduces exactly) or 0 (null)
+
+$fn:"clib_swap_bytes"(&uint8 a, &uint8 b, uint64 size) {
+    $var: uint64 i <- 0;
+    $var: uint8 t <- 0;
+    $if (a == b) {
+        $ret;
+    }
+    $while (i < size) {
+        t <- *(a + i);
+        *(a + i) <- *(b + i);
+        *(b + i) <- t;
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"clib_isort_range"(&uint8 base, uint64 lo, uint64 hi, uint64 size, $fn(&uint8, &uint8) -> int32 cmp) {
+    $var: uint64 i <- lo + 1;
+    $var: uint64 j <- 0;
+    $while (i < hi) {
+        j <- i;
+        $while (j > lo && cmp(base + (j - 1) * size, base + j * size) > 0) {
+            clib_swap_bytes(base + (j - 1) * size, base + j * size, size);
+            j -= 1;
+        }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"clib_sift_down"(&uint8 base, uint64 lo, uint64 root, uint64 n, uint64 size, $fn(&uint8, &uint8) -> int32 cmp) {
+    $var: uint64 r <- root;
+    $var: uint64 child <- 0;
+    $loop {
+        child <- 2 * r + 1;
+        $if (child >= n) {
+            $ret;
+        }
+        $if (child + 1 < n && cmp(base + (lo + child) * size, base + (lo + child + 1) * size) < 0) {
+            child += 1;
+        }
+        $if (cmp(base + (lo + r) * size, base + (lo + child) * size) >= 0) {
+            $ret;
+        }
+        clib_swap_bytes(base + (lo + r) * size, base + (lo + child) * size, size);
+        r <- child;
+    }
+    $ret;
+}
+
+$fn:"clib_heap_range"(&uint8 base, uint64 lo, uint64 hi, uint64 size, $fn(&uint8, &uint8) -> int32 cmp) {
+    $var: uint64 n <- hi - lo;
+    $var: uint64 i <- n // 2;
+    $while (i > 0) {
+        i -= 1;
+        clib_sift_down(base, lo, i, n, size, cmp);
+    }
+    i <- n;
+    $while (i > 1) {
+        i -= 1;
+        clib_swap_bytes(base + lo * size, base + (lo + i) * size, size);
+        clib_sift_down(base, lo, 0, i, size, cmp);
+    }
+    $ret;
+}
+
+# clib_partition(base, lo, hi, size, cmp) -> the final index of the pivot: median of three moved to hi - 1, Lomuto scan
+$fn:"clib_partition"(&uint8 base, uint64 lo, uint64 hi, uint64 size, $fn(&uint8, &uint8) -> int32 cmp) -> uint64 {
+    $var: uint64 mid <- lo + (hi - lo) // 2;
+    $var: uint64 last <- hi - 1;
+    $var: uint64 i <- lo;
+    $var: uint64 j <- lo;
+    $if (cmp(base + mid * size, base + lo * size) < 0) {
+        clib_swap_bytes(base + mid * size, base + lo * size, size);
+    }
+    $if (cmp(base + last * size, base + lo * size) < 0) {
+        clib_swap_bytes(base + last * size, base + lo * size, size);
+    }
+    $if (cmp(base + last * size, base + mid * size) < 0) {
+        clib_swap_bytes(base + last * size, base + mid * size, size);
+    }
+    clib_swap_bytes(base + mid * size, base + last * size, size);
+    $while (j < last) {
+        $if (cmp(base + j * size, base + last * size) < 0) {
+            clib_swap_bytes(base + i * size, base + j * size, size);
+            i += 1;
+        }
+        j += 1;
+    }
+    clib_swap_bytes(base + i * size, base + last * size, size);
+    $ret i;
+}
+
+$fn:"clib_introsort"(&uint8 base, uint64 lo, uint64 hi, uint64 size, uint64 depth, $fn(&uint8, &uint8) -> int32 cmp) {
+    $var: uint64 l <- lo;
+    $var: uint64 h <- hi;
+    $var: uint64 d <- depth;
+    $var: uint64 p <- 0;
+    $while (h - l > 16) {
+        $if (d == 0) {
+            clib_heap_range(base, l, h, size, cmp);
+            $ret;
+        }
+        d -= 1;
+        p <- clib_partition(base, l, h, size, cmp);
+        clib_introsort(base, l, p, size, d, cmp);
+        l <- p + 1;
+    }
+    clib_isort_range(base, l, h, size, cmp);
+    $ret;
+}
+
+$fn:"clib_depth_bound"(uint64 n) -> uint64 {
+    $var: uint64 d <- 0;
+    $var: uint64 v <- n;
+    $while (v > 1) {
+        v <- v >&s 1;
+        d += 1;
+    }
+    $ret 2 * d;
+}
+
+$fn:"c_qsort"(&uint8 base, uint64 nmemb, uint64 size, $fn(&uint8, &uint8) -> int32 cmp) {
+    $if (nmemb < 2 || size == 0) {
+        $ret;
+    }
+    clib_introsort(base, 0, nmemb, size, clib_depth_bound(nmemb), cmp);
+    $ret;
+}
+
+$fn:"c_bsearch"(&uint8 key, &uint8 base, uint64 nmemb, uint64 size, $fn(&uint8, &uint8) -> int32 cmp) -> &uint8 {
+    $var: uint64 l <- 0;
+    $var: uint64 u <- nmemb;
+    $var: uint64 idx <- 0;
+    $var: int32 c <- 0;
+    $while (l < u) {
+        idx <- (l + u) // 2;
+        c <- cmp(key, base + idx * size);
+        $if (c < 0) {
+            u <- idx;
+        } $else {
+            $if (c > 0) {
+                l <- idx + 1;
+            } $else {
+                $ret base + idx * size;
+            }
+        }
+    }
+    $ret 0;
+}

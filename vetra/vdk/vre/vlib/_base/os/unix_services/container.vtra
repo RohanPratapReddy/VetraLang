@@ -1,0 +1,155 @@
+$lang: 6;
+# container.vtra : adapters of the records and messages of unix_services to the unified value container (docs/conventions/unified-value-container-format.md section 15).
+# Each record is one sequential struct (std/core/value_container/record): child 1 the schema name (text), child 2 the version (uint 1), then the fields in the order of the
+# parameter list; text fields are utf8 text, byte fields are opaque byte runs. Decoding verifies the whole value with the limits of the receiver first; a wrong schema, a
+# wrong field kind, missing or trailing children are refused. Statuses are ERR_VALUE_CONTAINER_* (band E14900 .. E14929). Sealing and encryption of the result:
+# value_container seal_value / envelope functions (crypto facing names in std/crypto/secure_transport/container).
+# encode: (&ValueLimits lim, fields..., &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> status
+# decode: (&ValueLimits lim, &[uint8] buf, uint64 start, outs (a byte or text field gives a slice and <field>_len), &uint64 end) -> status
+#   adapters: passwd, group, rlimit, window_size
+$import: ../../encoding/value_container/base/errors;
+$import: ../../encoding/value_container/base/format/limits;
+$import: ../../encoding/value_container/base/records/record;
+
+$fn:"unix_services_container_schema_put"(&ValueLimits lim, &RecordWriter w, &[uint8] body, &[uint8] name) {
+    value_container_record_put_text(lim, w, body, name);
+    value_container_record_put_uint(lim, w, body, 1);
+    $ret;
+}
+
+$fn:"unix_services_container_schema_check"(&ValueLimits lim, &[uint8] buf, &RecordReader rd, &[uint8] name) -> int64 {
+    $var: Arr[uint8:48] got;
+    $var: uint64 len <- 0;
+    $var: uint64 ver <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 s <- value_container_record_next_text(lim, buf, rd, got[0:48], &len);
+    $if (s != 0) { $ret s; }
+    $if (len != name.len) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+    $while (i < len) {
+        $if (got[i] != name[i]) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+        i += 1;
+    }
+    s <- value_container_record_next_uint(lim, buf, rd, &ver);
+    $if (s != 0) { $ret s; }
+    $if (ver != 1) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+    $ret VALUE_CONTAINER_OK;
+}
+
+$fn:"unix_services_container_passwd_encode"(&ValueLimits lim, &[uint8] name, &[uint8] secret, uint64 uid, uint64 gid, &[uint8] gecos, &[uint8] home, &[uint8] shell, &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    unix_services_container_schema_put(lim, &w, scratch, "unix_services_passwd");
+    value_container_record_put_text(lim, &w, scratch, name);
+    value_container_record_put_text(lim, &w, scratch, secret);
+    value_container_record_put_uint(lim, &w, scratch, uid);
+    value_container_record_put_uint(lim, &w, scratch, gid);
+    value_container_record_put_text(lim, &w, scratch, gecos);
+    value_container_record_put_text(lim, &w, scratch, home);
+    value_container_record_put_text(lim, &w, scratch, shell);
+    $ret value_container_record_finish(lim, &w, scratch, dst, start, end);
+}
+
+$fn:"unix_services_container_passwd_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &[uint8] name, &uint64 name_len, &[uint8] secret, &uint64 secret_len, &uint64 uid, &uint64 gid, &[uint8] gecos, &uint64 gecos_len, &[uint8] home, &uint64 home_len, &[uint8] shell, &uint64 shell_len, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- unix_services_container_schema_check(lim, buf, &rd, "unix_services_passwd");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, name, name_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, secret, secret_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, uid);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, gid);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, gecos, gecos_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, home, home_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, shell, shell_len);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}
+
+$fn:"unix_services_container_group_encode"(&ValueLimits lim, &[uint8] name, &[uint8] secret, uint64 gid, &[uint8] members, &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    unix_services_container_schema_put(lim, &w, scratch, "unix_services_group");
+    value_container_record_put_text(lim, &w, scratch, name);
+    value_container_record_put_text(lim, &w, scratch, secret);
+    value_container_record_put_uint(lim, &w, scratch, gid);
+    value_container_record_put_text(lim, &w, scratch, members);
+    $ret value_container_record_finish(lim, &w, scratch, dst, start, end);
+}
+
+$fn:"unix_services_container_group_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &[uint8] name, &uint64 name_len, &[uint8] secret, &uint64 secret_len, &uint64 gid, &[uint8] members, &uint64 members_len, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- unix_services_container_schema_check(lim, buf, &rd, "unix_services_group");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, name, name_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, secret, secret_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, gid);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, members, members_len);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}
+
+$fn:"unix_services_container_rlimit_encode"(&ValueLimits lim, uint64 resource, int64 soft, int64 hard, &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    unix_services_container_schema_put(lim, &w, scratch, "unix_services_rlimit");
+    value_container_record_put_uint(lim, &w, scratch, resource);
+    value_container_record_put_int(lim, &w, scratch, soft);
+    value_container_record_put_int(lim, &w, scratch, hard);
+    $ret value_container_record_finish(lim, &w, scratch, dst, start, end);
+}
+
+$fn:"unix_services_container_rlimit_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &uint64 resource, &int64 soft, &int64 hard, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- unix_services_container_schema_check(lim, buf, &rd, "unix_services_rlimit");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, resource);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_int(lim, buf, &rd, soft);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_int(lim, buf, &rd, hard);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}
+
+$fn:"unix_services_container_window_size_encode"(&ValueLimits lim, uint64 rows, uint64 cols, uint64 xpixel, uint64 ypixel, &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    unix_services_container_schema_put(lim, &w, scratch, "unix_services_window_size");
+    value_container_record_put_uint(lim, &w, scratch, rows);
+    value_container_record_put_uint(lim, &w, scratch, cols);
+    value_container_record_put_uint(lim, &w, scratch, xpixel);
+    value_container_record_put_uint(lim, &w, scratch, ypixel);
+    $ret value_container_record_finish(lim, &w, scratch, dst, start, end);
+}
+
+$fn:"unix_services_container_window_size_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &uint64 rows, &uint64 cols, &uint64 xpixel, &uint64 ypixel, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- unix_services_container_schema_check(lim, buf, &rd, "unix_services_window_size");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, rows);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, cols);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, xpixel);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, ypixel);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}
+

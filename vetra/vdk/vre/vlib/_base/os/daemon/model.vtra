@@ -1,0 +1,150 @@
+$lang: 6;
+# model.vtra : in-memory daemon plumbing of $std::daemon: pid lock table, systemd notifier messages, watchdog and drain futures (poll protocol), signal bus with closures, child supervisor, log sinks, control socket protocol.
+$import: ./errors;
+$import: ./logic;
+
+$enum: DaemonRes[T] { Ok(T), Err(int64) }
+$fn:"daemon_res_or"(DaemonRes[uint64] r, uint64 d) -> uint64 { $match: r { DaemonRes[uint64]::Ok(v) => { $ret v; }, _ => { $ret d; } } $ret d; }
+$fn:"daemon_res_code"(DaemonRes[uint64] r) -> int64 { $match: r { DaemonRes[uint64]::Err(e) => { $ret e; }, _ => { $ret 0; } } $ret 0; }
+
+# pid lock: lock file id -> owner pid; a stale owner (liveness closure answers false) may be taken over
+$struct: PidLockTable { Arr[uint64:8] owner; Arr[uint64:8] used; }
+$fn:"pid_lock_table_init"(&PidLockTable t) -> int64 { $var: uint64 i <- 0; $while (i < 8) { t.used[i] <- 0; i += 1; } $ret 0; }
+$fn:"pid_lock_acquire"(&PidLockTable t, uint64 lock_id, uint64 pid) -> int64 {
+    $if (lock_id >= 8 || pid == 0) { $ret ERR_DAEMON_INVALID_CONFIG; }
+    $if (t.used[lock_id] != 0) { $ret ERR_DAEMON_PID_LOCK_HELD; }
+    t.used[lock_id] <- 1; t.owner[lock_id] <- pid; $ret 0;
+}
+$fn:"pid_lock_ext_try_acquire_stale_safe"(&PidLockTable t, uint64 lock_id, uint64 pid, fn(uint64) -> bool alive) -> int64 {
+    $if (lock_id >= 8 || pid == 0) { $ret ERR_DAEMON_INVALID_CONFIG; }
+    $if (t.used[lock_id] != 0 && alive(t.owner[lock_id])) { $ret ERR_DAEMON_PID_LOCK_HELD; }
+    t.used[lock_id] <- 1; t.owner[lock_id] <- pid; $ret 0;
+}
+$fn:"pid_lock_release"(&PidLockTable t, uint64 lock_id, uint64 pid) -> int64 {
+    $if (lock_id >= 8 || t.used[lock_id] == 0 || t.owner[lock_id] != pid) { $ret ERR_DAEMON_ILLEGAL_STATE; }
+    t.used[lock_id] <- 0; $ret 0;
+}
+$fn:"pid_lock_read_owner_pid"(&PidLockTable t, uint64 lock_id) -> DaemonRes[uint64] {
+    $if (lock_id >= 8 || t.used[lock_id] == 0) { $ret DaemonRes[uint64]::Err(ERR_DAEMON_PID_FILE_IO); }
+    $ret DaemonRes[uint64]::Ok(t.owner[lock_id]);
+}
+$fn:"pid_lock_ext_is_held"(&PidLockTable t, uint64 lock_id) -> bool { $ret lock_id < 8 && t.used[lock_id] != 0; }
+$fn:"pid_lock_ext_write_pid_atomic"(&PidLockTable t, uint64 lock_id, uint64 pid, &[uint8] out) -> DaemonRes[uint64] {
+    $var: int64 e <- pid_lock_acquire(t, lock_id, pid);
+    $if (e != 0) { $ret DaemonRes[uint64]::Err(e); }
+    $ret DaemonRes[uint64]::Ok(daemon_pid_text(pid, out));
+}
+
+# systemd notifier: the datagrams are appended to a text buffer, newline separated
+$struct: Notifier { bool supported; Arr[uint8:256] buf; uint64 len; uint64 sent; uint64 wd_usec; }
+$fn:"systemd_notifier_new"(&Notifier n, bool supported, uint64 watchdog_usec) -> int64 { n.supported <- supported; n.len <- 0; n.sent <- 0; n.wd_usec <- watchdog_usec; $ret 0; }
+$fn:"systemd_notifier_is_supported"(&Notifier n) -> bool { $ret n.supported; }
+$fn:"systemd_notifier_notify"(&Notifier n, &[uint8] line) -> int64 {
+    $var: uint64 i <- 0;
+    $if (!n.supported) { $ret ERR_DAEMON_NOTIFY_SOCKET_MISSING; }
+    $if (n.len + line.len + 1 > 256) { $ret ERR_DAEMON_NOTIFY_SEND_FAILED; }
+    $while (i < line.len) { n.buf[n.len] <- line[i]; n.len += 1; i += 1; }
+    n.buf[n.len] <- 10; n.len += 1; n.sent += 1; $ret 0;
+}
+$fn:"systemd_notifier_ext_notify_main_pid"(&Notifier n, uint64 pid) -> int64 {
+    $var: Arr[uint8:32] b; $var: uint64 k <- 0; $var: uint64 m <- 0; $var: Arr[uint8:24] d;
+    b[0] <- 77; b[1] <- 65; b[2] <- 73; b[3] <- 78; b[4] <- 80; b[5] <- 73; b[6] <- 68; b[7] <- 61; k <- 8;
+    m <- daemon_pid_text(pid, d[0:24]); $var: uint64 j <- 0;
+    $while (j + 1 < m) { b[k] <- d[j]; k += 1; j += 1; }
+    $ret systemd_notifier_notify(n, b[0:k]);
+}
+$fn:"systemd_notifier_ext_watchdog_interval_ms"(&Notifier n) -> uint64 { $ret daemon_watchdog_interval_us(n.wd_usec) // 1000; }
+# watchdog loop as a future: each poll with the clock at `now` pings when an interval has elapsed; ready after `pings_wanted` pings
+$struct: WatchdogLoop { int64 async_state; uint64 value; uint64 last; uint64 interval_us; uint64 pings; uint64 wanted; bool stopped; }
+$fn:"systemd_notifier_start_watchdog_loop"(&WatchdogLoop w, uint64 watchdog_usec, uint64 wanted) -> int64 {
+    $if (watchdog_usec == 0) { $ret ERR_DAEMON_INVALID_CONFIG; }
+    w.async_state <- 0; w.value <- 0; w.last <- 0; w.interval_us <- daemon_watchdog_interval_us(watchdog_usec); w.pings <- 0; w.wanted <- wanted; w.stopped <- false; $ret 0;
+}
+$fn:"systemd_notifier_ext_stop_watchdog_loop"(&WatchdogLoop w) -> int64 { w.stopped <- true; $ret 0; }
+$fn:"watchdog_loop_advance"(&WatchdogLoop w, uint64 now_us) -> int64 {
+    $if (w.async_state == -1) { $ret 1; }
+    $if (w.stopped) { w.async_state <- -1; w.value <- w.pings; $ret 1; }
+    $if (now_us - w.last >= w.interval_us) { w.last <- now_us; w.pings += 1; }
+    $if (w.pings >= w.wanted) { w.async_state <- -1; w.value <- w.pings; $ret 1; }
+    $ret 0;
+}
+$fn:"poll"(&WatchdogLoop w) -> int64 { $ret watchdog_loop_advance(w, w.last + w.interval_us); }
+$fn:"take"(&WatchdogLoop w) -> uint64 { $ret w.value; }
+
+# signal bus: handler closures per signal slot; reload / terminate / usr1 / usr2
+$struct: SignalBus { Arr[fn(uint64) -> uint64:8] h; uint64 set; uint64 delivered; uint64 blocked; bool terminating; }
+$fn:"signal_bus_init"(&SignalBus b) -> int64 { b.set <- 0; b.delivered <- 0; b.blocked <- 0; b.terminating <- false; $ret 0; }
+$fn:"signal_bus_register"(&SignalBus b, uint64 slot, fn(uint64) -> uint64 f) -> int64 { $if (slot >= 8) { $ret ERR_DAEMON_INVALID_CONFIG; } b.h[slot] <- f; b.set |= 1 <&s slot; $ret 0; }
+$fn:"signal_bus_dispatcher_on_reload"(&SignalBus b, fn(uint64) -> uint64 f) -> int64 { $ret signal_bus_register(b, 0, f); }
+$fn:"signal_bus_dispatcher_on_terminate"(&SignalBus b, fn(uint64) -> uint64 f) -> int64 { $ret signal_bus_register(b, 1, f); }
+$fn:"signal_bus_dispatcher_ext_on_usr1"(&SignalBus b, fn(uint64) -> uint64 f) -> int64 { $ret signal_bus_register(b, 2, f); }
+$fn:"signal_bus_dispatcher_ext_on_usr2"(&SignalBus b, fn(uint64) -> uint64 f) -> int64 { $ret signal_bus_register(b, 3, f); }
+$fn:"signal_bus_dispatcher_ext_block_async_signals"(&SignalBus b, uint64 mask) -> int64 { b.blocked <- mask; $ret 0; }
+# deliver the signal number through daemon_signal_action; the handler of the slot gets the signal and its result is returned
+$fn:"signal_bus_deliver"(&SignalBus b, uint64 sig) -> DaemonRes[uint64] {
+    $var: uint64 act <- daemon_signal_action(sig); $var: uint64 slot <- 7;
+    $if (act == DAEMON_ACT_RELOAD) { slot <- 0; } $if (act == DAEMON_ACT_SHUTDOWN) { slot <- 1; } $if (act == DAEMON_ACT_REOPEN_LOGS) { slot <- 2; } $if (act == DAEMON_ACT_STATUS) { slot <- 3; }
+    $if ((b.blocked & (1 <&s (sig & 63))) != 0) { $ret DaemonRes[uint64]::Err(ERR_DAEMON_SIGNAL_MASK_FAILED); }
+    $if ((b.set & (1 <&s slot)) == 0) { $ret DaemonRes[uint64]::Err(ERR_DAEMON_ILLEGAL_STATE); }
+    $var: fn(uint64) -> uint64 f <- b.h[slot];
+    b.delivered += 1; $if (slot == 1) { b.terminating <- true; }
+    $ret DaemonRes[uint64]::Ok(f(sig));
+}
+
+# child supervisor: restart with backoff budget per window
+$struct: SupChild { uint64 state; uint64 restarts; uint64 window_start; uint64 next_ms; }
+$struct: ChildSup { Arr[SupChild:8] c; uint64 n; uint64 max_restarts; uint64 window_ms; uint64 base_ms; uint64 cap_ms; }
+$fn:"child_supervisor_new"(&ChildSup s, uint64 max_restarts, uint64 window_ms, uint64 base_ms, uint64 cap_ms) -> int64 { s.n <- 0; s.max_restarts <- max_restarts; s.window_ms <- window_ms; s.base_ms <- base_ms; s.cap_ms <- cap_ms; $ret 0; }
+$fn:"child_supervisor_add"(&ChildSup s) -> DaemonRes[uint64] { $if (s.n == 8) { $ret DaemonRes[uint64]::Err(ERR_DAEMON_RESOURCE_LIMIT); } s.c[s.n].state <- 1; s.c[s.n].restarts <- 0; s.c[s.n].window_start <- 0; s.n += 1; $ret DaemonRes[uint64]::Ok(s.n - 1); }
+# a child exit at now_ms: answers the delay before the restart, or the budget error
+$fn:"child_supervisor_restart_child"(&ChildSup s, uint64 id, uint64 now_ms) -> DaemonRes[uint64] {
+    $if (id >= s.n) { $ret DaemonRes[uint64]::Err(ERR_DAEMON_ILLEGAL_STATE); }
+    $if (daemon_window_expired(s.c[id].window_start, now_ms, s.window_ms)) { s.c[id].window_start <- now_ms; s.c[id].restarts <- 0; }
+    $if (!daemon_restart_allowed(s.c[id].restarts, s.max_restarts)) { s.c[id].state <- 3; $ret DaemonRes[uint64]::Err(ERR_DAEMON_RESTART_BUDGET_EXHAUSTED); }
+    $var: uint64 d <- daemon_backoff_ms(s.base_ms, s.cap_ms, s.c[id].restarts);
+    s.c[id].restarts += 1; s.c[id].next_ms <- now_ms + d; s.c[id].state <- 2;
+    $ret DaemonRes[uint64]::Ok(d);
+}
+$fn:"child_supervisor_status"(&ChildSup s, uint64 id) -> uint64 { $if (id >= s.n) { $ret 0; } $ret s.c[id].state; }
+$fn:"child_supervisor_stop_all"(&ChildSup s) -> uint64 { $var: uint64 i <- 0; $while (i < s.n) { s.c[i].state <- 0; i += 1; } $ret s.n; }
+# drain guard as a future: pending until all workers reported done or the timeout elapsed
+$struct: DrainFuture { int64 async_state; uint64 value; uint64 started; uint64 timeout; uint64 workers; uint64 now; }
+$fn:"worker_pool_drain_guard_drain_all_workers"(&DrainFuture d, uint64 started_ms, uint64 timeout_ms, uint64 workers) -> int64 { d.async_state <- 0; d.value <- 0; d.started <- started_ms; d.timeout <- timeout_ms; d.workers <- workers; d.now <- started_ms; $ret 0; }
+$fn:"drain_future_advance"(&DrainFuture d, uint64 now_ms, uint64 finished) -> int64 {
+    $if (d.async_state == -1) { $ret 1; }
+    d.now <- now_ms; $if (finished >= d.workers) { d.async_state <- -1; d.value <- 0; $ret 1; }
+    $if (daemon_drain_expired(d.started, now_ms, d.timeout)) { d.async_state <- -1; d.value <- ERR_DAEMON_DRAIN_TIMEOUT as uint64; $ret 1; }
+    $ret 0;
+}
+$fn:"poll"(&DrainFuture d) -> int64 { $ret drain_future_advance(d, d.now, 0); }
+$fn:"take"(&DrainFuture d) -> uint64 { $ret d.value; }
+
+# log sinks: a bounded ring of lines with a rotating size cap
+$struct: LogSink { Arr[uint64:16] len; uint64 count; uint64 bytes; uint64 cap; uint64 rotations; uint64 flushed; }
+$fn:"journal_sink_new"(&LogSink s, uint64 cap_bytes) -> int64 { s.count <- 0; s.bytes <- 0; s.cap <- cap_bytes; s.rotations <- 0; s.flushed <- 0; $ret 0; }
+$fn:"journal_sink_log"(&LogSink s, &[uint8] line) -> int64 {
+    $if (line.len > s.cap) { $ret ERR_DAEMON_LOG_SINK_FAILED; }
+    $if (s.bytes + line.len > s.cap) { s.rotations += 1; s.bytes <- 0; s.count <- 0; }
+    $if (s.count < 16) { s.len[s.count] <- line.len; }
+    s.count += 1; s.bytes += line.len; $ret 0;
+}
+$fn:"journal_sink_flush"(&LogSink s) -> uint64 { s.flushed += s.count; $ret s.flushed; }
+$fn:"rotating_file_sink_reopen"(&LogSink s) -> int64 { s.rotations += 1; s.bytes <- 0; $ret 0; }
+
+# control socket protocol: "status" / "reload" / "stop" commands with a peer allow list
+$struct: ControlSock { bool bound; Arr[uint64:4] peers; uint64 npeers; uint64 handled; }
+$fn:"daemon_control_socket_bind"(&ControlSock c) -> int64 { $if (c.bound) { $ret ERR_DAEMON_CONTROL_SOCKET_BIND; } c.bound <- true; c.npeers <- 0; c.handled <- 0; $ret 0; }
+$fn:"daemon_control_socket_allow_peers"(&ControlSock c, uint64 uid) -> int64 { $if (c.npeers == 4) { $ret ERR_DAEMON_RESOURCE_LIMIT; } c.peers[c.npeers] <- uid; c.npeers += 1; $ret 0; }
+# command ids: 1 status, 2 reload, 3 stop; handler closure maps command to a status word
+$fn:"daemon_control_socket_accept_command"(&ControlSock c, uint64 uid, &[uint8] text, fn(uint64) -> uint64 handler) -> DaemonRes[uint64] {
+    $var: uint64 i <- 0; $var: bool ok <- false; $var: uint64 cmd <- 0;
+    $if (!c.bound) { $ret DaemonRes[uint64]::Err(ERR_DAEMON_ILLEGAL_STATE); }
+    $while (i < c.npeers) { $if (c.peers[i] == uid) { ok <- true; } i += 1; }
+    $if (!ok) { $ret DaemonRes[uint64]::Err(ERR_DAEMON_CONTROL_AUTH_DENIED); }
+    $if (text.len == 6 && text[0] == 115) { cmd <- 1; }
+    $if (text.len == 6 && text[0] == 114) { cmd <- 2; }
+    $if (text.len == 4 && text[0] == 115) { cmd <- 3; }
+    $if (cmd == 0) { $ret DaemonRes[uint64]::Err(ERR_DAEMON_CONTROL_PROTOCOL); }
+    c.handled += 1; $ret DaemonRes[uint64]::Ok(handler(cmd));
+}
+$fn:"daemon_control_socket_close"(&ControlSock c) -> int64 { c.bound <- false; $ret 0; }

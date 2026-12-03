@@ -1,0 +1,36 @@
+$lang: 6;
+# base.vtra : shared helpers of the daemon host parts. Status convention: a value >= 0 on success, else 0 - ERR_DAEMON_* (../errors).
+$import: ../errors;
+$import: ../../process;
+$import: ../../services;
+
+$buf[uint8:65536] daemon_host_env_store;
+$buf[uint64:1024] daemon_host_env_ptrs;
+
+$fn:"daemon_host_status"(int64 r) -> int64 {
+    $if (r >= 0) { $ret r; }
+    $if (r == 0 - 17 || r == 0 - 11) { $ret 0 - ERR_DAEMON_PID_LOCK_HELD; }
+    $if (r == 0 - 22) { $ret 0 - ERR_DAEMON_INVALID_CONFIG; }
+    $ret 0 - ERR_DAEMON_IO_ERRNO;
+}
+# the value of environment variable `name` of this process into out; its length, or -1 when unset
+$fn:"daemon_host_getenv"(&[uint8] name, &[uint8] out) -> int64 {
+    $var: int64 n <- os_env_build(daemon_host_env_store[0:65536], daemon_host_env_ptrs[0:1024]);
+    $var: uint64 i <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 k <- 0;
+    $if (n < 0) { $ret -1; }
+    $while (i < n as uint64) {
+        at <- daemon_host_env_ptrs[i] - (daemon_host_env_store.ptr as uint64);
+        j <- 0;
+        $while (j < name.len && daemon_host_env_store[at + j] == name[j]) { j += 1; }
+        $if (j == name.len && daemon_host_env_store[at + j] == 61) {
+            at += j + 1; k <- 0;
+            $while (daemon_host_env_store[at + k] != 0 && k < out.len) { out[k] <- daemon_host_env_store[at + k]; k += 1; }
+            $ret k as int64;
+        }
+        i += 1;
+    }
+    $ret -1;
+}

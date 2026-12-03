@@ -1,0 +1,88 @@
+$lang: 6;
+# memory.vtra : the <cstring> memory functions of doc section 3.3 over raw byte pointers (&uint8) and byte counts. Delegation: memmove, memset and the
+# disjoint copy are the functions of memory_ops_casting/bulk. A pointer cannot be turned into a slice at this rung, so memcmp, memchr and memccpy are
+# byte loops here. A count of 0 touches nothing (the pointers may be anything). Results are the destination pointer, as in C.
+#   c_memcpy(&uint8 dst, &uint8 src, uint64 n) -> &uint8        overlapping ranges are the debug panic of the doc; here the result is that of c_memmove
+#   c_memmove(&uint8 dst, &uint8 src, uint64 n) -> &uint8
+#   c_memset(&uint8 dst, int32 ch, uint64 n) -> &uint8          ch is reduced to its low byte (C: unsigned char conversion)
+#   c_memset_explicit(&uint8 dst, int32 ch, uint64 n) -> &uint8 C23: the stores are followed by a read back, so they are never dropped
+#   c_memcmp(&uint8 lhs, &uint8 rhs, uint64 n) -> int32         -1, 0 or 1 by the first differing byte, compared unsigned (not constant time)
+#   c_memchr(&uint8 s, int32 ch, uint64 n) -> &uint8            the first byte equal to the low byte of ch, or 0 (null) when absent
+#   c_memccpy(&uint8 dst, &uint8 src, int32 ch, uint64 n) -> &uint8   copies up to and including the first ch; the pointer past that byte in dst, or 0
+
+$import: ../../../mem/memory/ops_casting/bulk;
+
+$fn:"c_memmove"(&uint8 dst, &uint8 src, uint64 n) -> &uint8 {
+    $if (n > 0) {
+        mem_move(dst, src, n);
+    }
+    $ret dst;
+}
+
+$fn:"c_memcpy"(&uint8 dst, &uint8 src, uint64 n) -> &uint8 {
+    $if (n > 0 && mem_copy(dst, src, n) != 0) {
+        mem_move(dst, src, n);
+    }
+    $ret dst;
+}
+
+$fn:"c_memset"(&uint8 dst, int32 ch, uint64 n) -> &uint8 {
+    $if (n > 0) {
+        mem_set(dst, ((ch as int64) & 0xFF) as uint8, n);
+    }
+    $ret dst;
+}
+
+$fn:"c_memset_explicit"(&uint8 dst, int32 ch, uint64 n) -> &uint8 {
+    $var: uint64 i <- 0;
+    $var: uint64 acc <- 0;
+    $var: uint64 want <- (ch as int64) as uint64 & 0xFF;
+    $if (n > 0) {
+        mem_set(dst, want as uint8, n);
+    }
+    $while (i < n) {
+        acc <- acc + (*(dst + i) as uint64);
+        i += 1;
+    }
+    $assert(acc == want * n, "c_memset_explicit: store dropped");
+    $ret dst;
+}
+
+$fn:"c_memcmp"(&uint8 lhs, &uint8 rhs, uint64 n) -> int32 {
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (*(lhs + i) != *(rhs + i)) {
+            $if (*(lhs + i) < *(rhs + i)) {
+                $ret 0 - 1;
+            }
+            $ret 1;
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"c_memchr"(&uint8 s, int32 ch, uint64 n) -> &uint8 {
+    $var: uint64 i <- 0;
+    $var: uint64 want <- (ch as int64) as uint64 & 0xFF;
+    $while (i < n) {
+        $if ((*(s + i) as uint64) == want) {
+            $ret s + i;
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"c_memccpy"(&uint8 dst, &uint8 src, int32 ch, uint64 n) -> &uint8 {
+    $var: uint64 i <- 0;
+    $var: uint64 want <- (ch as int64) as uint64 & 0xFF;
+    $while (i < n) {
+        *(dst + i) <- *(src + i);
+        $if ((*(src + i) as uint64) == want) {
+            $ret dst + i + 1;
+        }
+        i += 1;
+    }
+    $ret 0;
+}

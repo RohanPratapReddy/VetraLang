@@ -1,0 +1,162 @@
+$lang: 6;
+# shm.vtra : the real SharedMemoryChannel (doc 3): a single producer single consumer ring of fixed size elements in a /dev/shm segment, in the document's stable layout.
+# Layout: header line at 0 (magic 0x56534D43 u32 at 0, version u16 at 4, elem_size u32 at 8, capacity u64 at 16, generation u64 at 24), write_head u64 at 64, read_head u64 at 128,
+# slots from 192; the heads are monotonic counters, slot index = head % capacity. The segment is read and written with pread/pwrite on its descriptor (every process sees one
+# set of pages; each head store follows its slot store): the language has no raw pointer load/store with acquire/release ordering, so the mapped zero system call fast path and the
+$import: ../errors;
+$import: ./base;
+$import: ./sys;
+$import: ../../services;
+
+$const: uint64 PROC_SHM_MAGIC <- 0x56534D43;
+$const: uint64 PROC_SHM_VERSION <- 1;
+$const: uint64 PROC_SHM_HEADER <- 192;
+$struct: HostShm { int64 fd; uint64 elem; uint64 cap; uint64 generation; bool open; Arr[uint8:240] path; }
+
+$fn:"proc_host_pread"(int64 fd, &[uint8] buf, uint64 off) -> int64 { $ret $sys_call(17, fd, buf.ptr, buf.len, off); }
+$fn:"proc_host_pwrite"(int64 fd, &[uint8] buf, uint64 off) -> int64 { $ret $sys_call(18, fd, buf.ptr, buf.len, off); }
+$fn:"proc_host_get_word_at"(int64 fd, uint64 off, &uint64 v) -> int64 {
+    $var: Arr[uint8:8] b;
+    $var: int64 r <- proc_host_pread(fd, b[0:8], off);
+    $if (r != 8) { $ret 0 - ERR_PROC_SHM_SIZE_MISMATCH; }
+    *v <- proc_host_get_u64(b[0:8], 0);
+    $ret 0;
+}
+$fn:"proc_host_put_word_at"(int64 fd, uint64 off, uint64 v) -> int64 {
+    $var: Arr[uint8:8] b;
+    proc_host_put_u64(b[0:8], 0, v);
+    $if (proc_host_pwrite(fd, b[0:8], off) != 8) { $ret 0 - ERR_PROC_IO_ERRNO; }
+    $ret 0;
+}
+# /dev/shm/<name without the leading slash>; the name is "/" then 1..200 bytes without '/' and NUL
+$fn:"proc_host_shm_path"(&[uint8] name, &[uint8] out) -> int64 {
+    $var: str base <- "/dev/shm/";
+    $var: uint64 i <- 0;
+    $if (name.len < 2 || name.len > 201 || name[0] != 47) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
+    $while (i < base.len) { out[i] <- base[i]; i += 1; }
+    i <- 1;
+    $while (i < name.len) {
+        $if (name[i] == 47 || name[i] == 0) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
+        out[base.len + i - 1] <- name[i];
+        i += 1;
+    }
+    out[base.len + name.len - 1] <- 0;
+    $ret (base.len + name.len - 1) as int64;
+}
+# create: capacity_bytes is the segment size (header 192 bytes plus the slots); replace over an existing segment bumps its generation, otherwise an existing name is ERR_PROC_SHM_EXISTS
+$fn:"host_shm_create"(&[uint8] name, uint64 capacity_bytes, uint64 elem, bool replace, &HostShm s) -> int64 {
+    $var: int64 n <- proc_host_shm_path(name, s.path[0:240]);
+    $var: int64 fd <- 0;
+    $var: uint64 gen <- 0;
+    $var: uint64 magic <- 0;
+    $var: uint64 cap <- 0;
+    $var: int64 r <- 0;
+    $var: Arr[uint8:32] h;
+    s.open <- false; s.fd <- -1;
+    $if (n < 0) { $ret n; }
+    $if (elem == 0 || elem > 65536 || capacity_bytes < PROC_SHM_HEADER + elem || capacity_bytes > 0x40000000) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
+    cap <- (capacity_bytes - PROC_SHM_HEADER) // elem;
+    fd <- os_sys_open(s.path[0:240], 0xC2, 0x180);
+    $if (fd == 0 - 17) {
+        $if (!replace) { $ret 0 - ERR_PROC_SHM_EXISTS; }
+        fd <- os_sys_open(s.path[0:240], 2, 0);
+        $if (fd < 0) { $ret proc_host_status(fd); }
+        r <- proc_host_pread(fd, h[0:32], 0);
+        $if (r == 32 && proc_host_get_u32(h[0:32], 0) == PROC_SHM_MAGIC) { gen <- proc_host_get_u64(h[0:32], 24) + 1; }
+    }
+    $if (fd < 0) { $ret proc_host_status(fd); }
+    r <- $sys_call(PROC_NR_FTRUNCATE, fd, 0);
+    $if (r >= 0) { r <- $sys_call(PROC_NR_FTRUNCATE, fd, PROC_SHM_HEADER + cap * elem); }
+    $if (r < 0) { os_sys_close(fd); $ret proc_host_status(r); }
+    proc_host_put_u32(h[0:32], 0, PROC_SHM_MAGIC); proc_host_put_u16(h[0:32], 4, PROC_SHM_VERSION); proc_host_put_u16(h[0:32], 6, 0);
+    proc_host_put_u32(h[0:32], 8, elem); proc_host_put_u32(h[0:32], 12, 0); proc_host_put_u64(h[0:32], 16, cap); proc_host_put_u64(h[0:32], 24, gen);
+    $if (proc_host_pwrite(fd, h[0:32], 0) != 32) { os_sys_close(fd); $ret 0 - ERR_PROC_IO_ERRNO; }
+    proc_host_put_word_at(fd, 64, 0); proc_host_put_word_at(fd, 128, 0);
+    s.fd <- fd; s.elem <- elem; s.cap <- cap; s.generation <- gen; s.open <- true;
+    $ret 0;
+}
+# open an existing segment; the element size must match (ERR_PROC_SHM_SIZE_MISMATCH), a missing one is ERR_PROC_SHM_NOT_FOUND
+$fn:"shared_memory_channel_open"(&[uint8] name, uint64 elem, &HostShm s) -> int64 {
+    $var: int64 n <- proc_host_shm_path(name, s.path[0:240]);
+    $var: int64 fd <- 0;
+    $var: Arr[uint8:32] h;
+    $var: int64 r <- 0;
+    s.open <- false; s.fd <- -1;
+    $if (n < 0) { $ret n; }
+    fd <- os_sys_open(s.path[0:240], 2, 0);
+    $if (fd == 0 - 2) { $ret 0 - ERR_PROC_SHM_NOT_FOUND; }
+    $if (fd < 0) { $ret proc_host_status(fd); }
+    r <- proc_host_pread(fd, h[0:32], 0);
+    $if (r != 32 || proc_host_get_u32(h[0:32], 0) != PROC_SHM_MAGIC || proc_host_get_u16(h[0:32], 4) != PROC_SHM_VERSION || proc_host_get_u32(h[0:32], 8) != elem) {
+        os_sys_close(fd);
+        $ret 0 - ERR_PROC_SHM_SIZE_MISMATCH;
+    }
+    s.fd <- fd; s.elem <- elem; s.cap <- proc_host_get_u64(h[0:32], 16); s.generation <- proc_host_get_u64(h[0:32], 24); s.open <- true;
+    $ret 0;
+}
+$fn:"host_shm_len"(&HostShm s) -> int64 {
+    $var: uint64 w <- 0;
+    $var: uint64 r <- 0;
+    $if (!s.open) { $ret 0 - ERR_PROC_SHM_CLOSED; }
+    $if (proc_host_get_word_at(s.fd, 64, &w) < 0 || proc_host_get_word_at(s.fd, 128, &r) < 0) { $ret 0 - ERR_PROC_IO_ERRNO; }
+    $ret (w - r) as int64;
+}
+# try_send: 0, or ERR_PROC_SHM_FULL when the ring is full; the slot is stored before the write head moves
+$fn:"host_shm_try_send"(&HostShm s, &[uint8] msg) -> int64 {
+    $var: uint64 w <- 0;
+    $var: uint64 r <- 0;
+    $if (!s.open) { $ret 0 - ERR_PROC_SHM_CLOSED; }
+    $if (msg.len != s.elem) { $ret 0 - ERR_PROC_SHM_SIZE_MISMATCH; }
+    $if (proc_host_get_word_at(s.fd, 64, &w) < 0 || proc_host_get_word_at(s.fd, 128, &r) < 0) { $ret 0 - ERR_PROC_IO_ERRNO; }
+    $if (w - r >= s.cap) { $ret 0 - ERR_PROC_SHM_FULL; }
+    $if (proc_host_pwrite(s.fd, msg, PROC_SHM_HEADER + (w % s.cap) * s.elem) != s.elem as int64) { $ret 0 - ERR_PROC_IO_ERRNO; }
+    $ret proc_host_put_word_at(s.fd, 64, w + 1);
+}
+# try_recv: 1 and the message in out, 0 when the ring is empty
+$fn:"host_shm_try_recv"(&HostShm s, &[uint8] out) -> int64 {
+    $var: uint64 w <- 0;
+    $var: uint64 r <- 0;
+    $if (!s.open) { $ret 0 - ERR_PROC_SHM_CLOSED; }
+    $if (out.len != s.elem) { $ret 0 - ERR_PROC_SHM_SIZE_MISMATCH; }
+    $if (proc_host_get_word_at(s.fd, 64, &w) < 0 || proc_host_get_word_at(s.fd, 128, &r) < 0) { $ret 0 - ERR_PROC_IO_ERRNO; }
+    $if (r == w) { $ret 0; }
+    $if (proc_host_pread(s.fd, out, PROC_SHM_HEADER + (r % s.cap) * s.elem) != s.elem as int64) { $ret 0 - ERR_PROC_IO_ERRNO; }
+    proc_host_put_word_at(s.fd, 128, r + 1);
+    $ret 1;
+}
+# send: parks (short sleeps) while the ring is full, up to timeout_ms (-1 forever); ERR_SYSPROC_WAIT_TIMEOUT when the time ran out
+$fn:"shared_memory_channel_send"(&HostShm s, &[uint8] msg, int64 timeout_ms) -> int64 {
+    $var: uint64 t0 <- 0;
+    $var: uint64 t1 <- 0;
+    $var: int64 r <- 0;
+    os_sys_clock_ns(1, &t0);
+    $loop {
+        r <- host_shm_try_send(s, msg);
+        $if (r != 0 - ERR_PROC_SHM_FULL) { $ret r; }
+        os_sys_clock_ns(1, &t1);
+        $if (timeout_ms >= 0 && (t1 - t0) // 1000000 >= timeout_ms as uint64) { $ret 0 - ERR_SYSPROC_WAIT_TIMEOUT; }
+        os_sys_sleep_ns(50000);
+    }
+    $ret 0;
+}
+$fn:"shared_memory_channel_recv"(&HostShm s, &[uint8] out, int64 timeout_ms) -> int64 {
+    $var: uint64 t0 <- 0;
+    $var: uint64 t1 <- 0;
+    $var: int64 r <- 0;
+    os_sys_clock_ns(1, &t0);
+    $loop {
+        r <- host_shm_try_recv(s, out);
+        $if (r != 0) { $ret r; }
+        os_sys_clock_ns(1, &t1);
+        $if (timeout_ms >= 0 && (t1 - t0) // 1000000 >= timeout_ms as uint64) { $ret 0 - ERR_SYSPROC_WAIT_TIMEOUT; }
+        os_sys_sleep_ns(50000);
+    }
+    $ret 0;
+}
+# shm_unlink: ERR_PROC_SHM_NOT_FOUND when the name is gone
+$fn:"host_shm_unlink"(&HostShm s) -> int64 {
+    $var: int64 r <- os_sys_unlink(s.path[0:240]);
+    $if (r == 0 - 2) { $ret 0 - ERR_PROC_SHM_NOT_FOUND; }
+    $ret proc_host_status(r);
+}
+$fn:"host_shm_close"(&HostShm s) { $if (s.open) { os_sys_close(s.fd); } s.open <- false; s.fd <- -1; }

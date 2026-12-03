@@ -1,0 +1,150 @@
+$lang: 6;
+# types.vtra : simple C data types of ctypes (doc 2.1): kind codes, size and alignment per data model, pointer arrays, buffer helpers (doc 2.2).
+#   CKind_* constants (the kind code of every simple type); abi: FFI_ABI_LP64 = 0 (Linux, Darwin), FFI_ABI_LLP64 = 1 (Windows)
+#   ffi_kind_by_name(str name) -> int64          kind code of "c_int", "c_ulong", "c_void_p" ... or 0 - 1
+#   sizeof(kind, abi) -> uint64, alignment(kind, abi) -> uint64 (sizeof_kind, alignment_kind), 0 for an unknown kind
+#   ffi_kind_is_signed(kind) -> bool, ffi_kind_is_float(kind) -> bool (value conversion is behind the float gate, layout only)
+#   array_size(elem_size, length) -> int64       checked product, 0 - 14707 on overflow; array_index_ok(length, index) -> bool
+#   create_string_buffer_size(init_len, size) -> int64   total bytes with the NUL (ERR_FFI_BUFFER_TOO_SMALL when size < init_len + 1 is not required: size must hold init)
+#   string_at_len(&uint8 p, int64 size) -> uint64        size < 0 scans for the NUL
+
+$const: int64 CKind_bool <- 1;
+$const: int64 CKind_byte <- 2;
+$const: int64 CKind_ubyte <- 3;
+$const: int64 CKind_char <- 4;
+$const: int64 CKind_char_p <- 5;
+$const: int64 CKind_wchar <- 6;
+$const: int64 CKind_wchar_p <- 7;
+$const: int64 CKind_short <- 8;
+$const: int64 CKind_ushort <- 9;
+$const: int64 CKind_int <- 10;
+$const: int64 CKind_uint <- 11;
+$const: int64 CKind_long <- 12;
+$const: int64 CKind_ulong <- 13;
+$const: int64 CKind_longlong <- 14;
+$const: int64 CKind_ulonglong <- 15;
+$const: int64 CKind_size_t <- 16;
+$const: int64 CKind_ssize_t <- 17;
+$const: int64 CKind_time_t <- 18;
+$const: int64 CKind_float <- 19;
+$const: int64 CKind_double <- 20;
+$const: int64 CKind_longdouble <- 21;
+$const: int64 CKind_void_p <- 22;
+$const: int64 CKind_hresult <- 23;
+$const: int64 CKind_int8 <- 24;
+$const: int64 CKind_int16 <- 25;
+$const: int64 CKind_int32 <- 26;
+$const: int64 CKind_int64 <- 27;
+$const: int64 CKind_uint8 <- 28;
+$const: int64 CKind_uint16 <- 29;
+$const: int64 CKind_uint32 <- 30;
+$const: int64 CKind_uint64 <- 31;
+$const: int32 FFI_ABI_LP64 <- 0;
+$const: int32 FFI_ABI_LLP64 <- 1;
+$const: uint64 SIZEOF_TIME_T <- 8;
+
+$fn:"ffi_kind_by_name"(str name) -> int64 {
+    $if (name == "c_bool") { $ret 1; }
+    $if (name == "c_byte") { $ret 2; }
+    $if (name == "c_ubyte") { $ret 3; }
+    $if (name == "c_char") { $ret 4; }
+    $if (name == "c_char_p") { $ret 5; }
+    $if (name == "c_wchar") { $ret 6; }
+    $if (name == "c_wchar_p") { $ret 7; }
+    $if (name == "c_short") { $ret 8; }
+    $if (name == "c_ushort") { $ret 9; }
+    $if (name == "c_int") { $ret 10; }
+    $if (name == "c_uint") { $ret 11; }
+    $if (name == "c_long") { $ret 12; }
+    $if (name == "c_ulong") { $ret 13; }
+    $if (name == "c_longlong") { $ret 14; }
+    $if (name == "c_ulonglong") { $ret 15; }
+    $if (name == "c_size_t") { $ret 16; }
+    $if (name == "c_ssize_t") { $ret 17; }
+    $if (name == "c_time_t") { $ret 18; }
+    $if (name == "c_float") { $ret 19; }
+    $if (name == "c_double") { $ret 20; }
+    $if (name == "c_longdouble") { $ret 21; }
+    $if (name == "c_void_p" || name == "c_voidp") { $ret 22; }
+    $if (name == "HRESULT") { $ret 23; }
+    $if (name == "c_int8") { $ret 24; }
+    $if (name == "c_int16") { $ret 25; }
+    $if (name == "c_int32") { $ret 26; }
+    $if (name == "c_int64") { $ret 27; }
+    $if (name == "c_uint8") { $ret 28; }
+    $if (name == "c_uint16") { $ret 29; }
+    $if (name == "c_uint32") { $ret 30; }
+    $if (name == "c_uint64") { $ret 31; }
+    $ret 0 - 1;
+}
+
+$fn:"sizeof_kind"(int64 kind, int32 abi) -> uint64 {
+    $switch (kind) {
+        $case 1: { $ret 1; }
+        $case 2: { $ret 1; }
+        $case 3: { $ret 1; }
+        $case 4: { $ret 1; }
+        $case 5: { $ret 8; }
+        $case 6: { $if (abi == 1) { $ret 2; } $ret 4; }
+        $case 7: { $ret 8; }
+        $case 8: { $ret 2; }
+        $case 9: { $ret 2; }
+        $case 10: { $ret 4; }
+        $case 11: { $ret 4; }
+        $case 12: { $if (abi == 1) { $ret 4; } $ret 8; }
+        $case 13: { $if (abi == 1) { $ret 4; } $ret 8; }
+        $case 14: { $ret 8; }
+        $case 15: { $ret 8; }
+        $case 16: { $ret 8; }
+        $case 17: { $ret 8; }
+        $case 18: { $ret 8; }
+        $case 19: { $ret 4; }
+        $case 20: { $ret 8; }
+        $case 21: { $if (abi == 1) { $ret 8; } $ret 16; }
+        $case 22: { $ret 8; }
+        $case 23: { $ret 4; }
+        $case 24: { $ret 1; }
+        $case 25: { $ret 2; }
+        $case 26: { $ret 4; }
+        $case 27: { $ret 8; }
+        $case 28: { $ret 1; }
+        $case 29: { $ret 2; }
+        $case 30: { $ret 4; }
+        $case 31: { $ret 8; }
+        else: { }
+    }
+    $ret 0;
+}
+$fn:"alignment_kind"(int64 kind, int32 abi) -> uint64 {
+    $ret sizeof_kind(kind, abi);
+}
+
+$fn:"ffi_kind_is_signed"(int64 kind) -> bool {
+    $ret kind == 2 || kind == 8 || kind == 10 || kind == 12 || kind == 14 || kind == 17 || kind == 18 || kind == 23 || (kind >= 24 && kind <= 27);
+}
+
+$fn:"ffi_kind_is_float"(int64 kind) -> bool {
+    $ret kind >= 19 && kind <= 21;
+}
+
+$fn:"array_size"(uint64 elem_size, uint64 length) -> int64 {
+    $if (elem_size != 0 && length > 0x7fffffffffffffff // elem_size) { $ret 0 - 14707; }
+    $ret (elem_size * length) as int64;
+}
+
+$fn:"array_index_ok"(uint64 length, int64 index) -> bool {
+    $ret index >= 0 && (index as uint64) < length;
+}
+
+$fn:"create_string_buffer_size"(uint64 init_len, int64 size) -> int64 {
+    $if (size < 0) { $ret (init_len + 1) as int64; }
+    $if ((size as uint64) < init_len) { $ret 0 - 14707; }
+    $ret size;
+}
+
+$fn:"string_at_len"(&uint8 p, int64 size) -> uint64 {
+    $var: uint64 n <- 0;
+    $if (size >= 0) { $ret size as uint64; }
+    $while (*(p + n) != 0) { n += 1; }
+    $ret n;
+}

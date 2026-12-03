@@ -1,0 +1,208 @@
+$lang: 6;
+# termios.vtra : terminal attribute record, Linux x86_64 constants (doc 4), the pure tty edits (doc 5) and the real device calls through ioctl.
+# Statuses: 0, ERR_UNIX_NOT_A_TTY (ENOTTY), ERR_UNIX_INVALID_ARGUMENT (bad when/queue/action), or the errno band of errors.vtra. The kernel record has 19 control characters: cc[19..31] read as 0 and are not sent.
+# Speeds: ispeed and ospeed hold the Bxxx codes (cflag CBAUD bits for the output speed, the CIBAUD bits shifted down for the input speed, equal to the output speed when zero), as glibc reports them.
+$import: ./errors;
+$import: ./termios_constants;
+$import: ../services;
+$const: uint64 TCSANOW <- 0; $const: uint64 TCSADRAIN <- 1; $const: uint64 TCSAFLUSH <- 2;
+$const: uint64 TCIFLUSH <- 0; $const: uint64 TCOFLUSH <- 1; $const: uint64 TCIOFLUSH <- 2;
+$const: uint64 TCOOFF <- 0; $const: uint64 TCOON <- 1; $const: uint64 TCIOFF <- 2; $const: uint64 TCION <- 3;
+$const: uint64 IGNBRK <- 0x1; $const: uint64 BRKINT <- 0x2; $const: uint64 IGNPAR <- 0x4; $const: uint64 PARMRK <- 0x8; $const: uint64 INPCK <- 0x10;
+$const: uint64 ISTRIP <- 0x20; $const: uint64 INLCR <- 0x40; $const: uint64 IGNCR <- 0x80; $const: uint64 ICRNL <- 0x100; $const: uint64 IUCLC <- 0x200;
+$const: uint64 IXON <- 0x400; $const: uint64 IXANY <- 0x800; $const: uint64 IXOFF <- 0x1000; $const: uint64 IMAXBEL <- 0x2000; $const: uint64 IUTF8 <- 0x4000;
+$const: uint64 OPOST <- 0x1; $const: uint64 OLCUC <- 0x2; $const: uint64 ONLCR <- 0x4; $const: uint64 OCRNL <- 0x8; $const: uint64 ONOCR <- 0x10;
+$const: uint64 ONLRET <- 0x20; $const: uint64 OFILL <- 0x40; $const: uint64 OFDEL <- 0x80;
+$const: uint64 NLDLY <- 0x100; $const: uint64 CRDLY <- 0x600; $const: uint64 TABDLY <- 0x1800; $const: uint64 BSDLY <- 0x2000; $const: uint64 VTDLY <- 0x4000; $const: uint64 FFDLY <- 0x8000;
+$const: uint64 NL0 <- 0; $const: uint64 NL1 <- 0x100; $const: uint64 CR0 <- 0; $const: uint64 CR1 <- 0x200; $const: uint64 CR2 <- 0x400; $const: uint64 CR3 <- 0x600;
+$const: uint64 TAB0 <- 0; $const: uint64 TAB1 <- 0x800; $const: uint64 TAB2 <- 0x1000; $const: uint64 TAB3 <- 0x1800; $const: uint64 XTABS <- 0x1800;
+$const: uint64 BS0 <- 0; $const: uint64 BS1 <- 0x2000; $const: uint64 VT0 <- 0; $const: uint64 VT1 <- 0x4000; $const: uint64 FF0 <- 0; $const: uint64 FF1 <- 0x8000;
+$const: uint64 CSIZE <- 0x30; $const: uint64 CSTOPB <- 0x40; $const: uint64 CREAD <- 0x80; $const: uint64 PARENB <- 0x100; $const: uint64 PARODD <- 0x200;
+$const: uint64 HUPCL <- 0x400; $const: uint64 CLOCAL <- 0x800; $const: uint64 CIBAUD <- 0x100f0000; $const: uint64 CBAUD <- 0x100f; $const: uint64 CBAUDEX <- 0x1000;
+$const: uint64 CRTSCTS <- 0x80000000; $const: uint64 CS5 <- 0; $const: uint64 CS6 <- 0x10; $const: uint64 CS7 <- 0x20; $const: uint64 CS8 <- 0x30;
+$const: uint64 ISIG <- 0x1; $const: uint64 ICANON <- 0x2; $const: uint64 XCASE <- 0x4; $const: uint64 ECHO <- 0x8; $const: uint64 ECHOE <- 0x10; $const: uint64 ECHOK <- 0x20;
+$const: uint64 ECHONL <- 0x40; $const: uint64 NOFLSH <- 0x80; $const: uint64 TOSTOP <- 0x100; $const: uint64 ECHOCTL <- 0x200; $const: uint64 ECHOPRT <- 0x400;
+$const: uint64 ECHOKE <- 0x800; $const: uint64 FLUSHO <- 0x1000; $const: uint64 PENDIN <- 0x4000; $const: uint64 IEXTEN <- 0x8000; $const: uint64 EXTPROC <- 0x10000;
+$const: uint64 VINTR <- 0; $const: uint64 VQUIT <- 1; $const: uint64 VERASE <- 2; $const: uint64 VKILL <- 3; $const: uint64 VEOF <- 4; $const: uint64 VTIME <- 5;
+$const: uint64 VMIN <- 6; $const: uint64 VSWTC <- 7; $const: uint64 VSTART <- 8; $const: uint64 VSTOP <- 9; $const: uint64 VSUSP <- 10; $const: uint64 VEOL <- 11;
+$const: uint64 VREPRINT <- 12; $const: uint64 VDISCARD <- 13; $const: uint64 VWERASE <- 14; $const: uint64 VLNEXT <- 15; $const: uint64 VEOL2 <- 16; $const: uint64 NCCS <- 32;
+$const: uint64 B0 <- 0; $const: uint64 B50 <- 1; $const: uint64 B75 <- 2; $const: uint64 B110 <- 3; $const: uint64 B134 <- 4; $const: uint64 B150 <- 5;
+$const: uint64 B200 <- 6; $const: uint64 B300 <- 7; $const: uint64 B600 <- 8; $const: uint64 B1200 <- 9; $const: uint64 B1800 <- 10; $const: uint64 B2400 <- 11;
+$const: uint64 B4800 <- 12; $const: uint64 B9600 <- 13; $const: uint64 B19200 <- 14; $const: uint64 B38400 <- 15; $const: uint64 B57600 <- 0x1001;
+$const: uint64 B115200 <- 0x1002; $const: uint64 B230400 <- 0x1003; $const: uint64 B460800 <- 0x1004; $const: uint64 B500000 <- 0x1005; $const: uint64 B576000 <- 0x1006;
+$const: uint64 B921600 <- 0x1007; $const: uint64 B1000000 <- 0x1008; $const: uint64 B1152000 <- 0x1009; $const: uint64 B1500000 <- 0x100a;
+$const: uint64 B2000000 <- 0x100b; $const: uint64 B2500000 <- 0x100c; $const: uint64 B3000000 <- 0x100d; $const: uint64 B3500000 <- 0x100e; $const: uint64 B4000000 <- 0x100f;
+$const: uint64 TIOCGWINSZ <- 0x5413; $const: uint64 TIOCSWINSZ <- 0x5414; $const: uint64 TIOCGPGRP <- 0x540F; $const: uint64 TIOCSPGRP <- 0x5410;
+$const: uint64 TIOCSCTTY <- 0x540E; $const: uint64 TIOCNOTTY <- 0x5422; $const: uint64 TIOCOUTQ <- 0x5411; $const: uint64 TIOCINQ <- 0x541B;
+$const: uint64 TIOCEXCL <- 0x540C; $const: uint64 TIOCNXCL <- 0x540D; $const: uint64 TIOCSTI <- 0x5412; $const: uint64 TIOCMGET <- 0x5415;
+$const: uint64 TIOCMBIS <- 0x5416; $const: uint64 TIOCMBIC <- 0x5417; $const: uint64 TIOCMSET <- 0x5418;
+$const: uint64 TIOCM_LE <- 0x1; $const: uint64 TIOCM_DTR <- 0x2; $const: uint64 TIOCM_RTS <- 0x4; $const: uint64 TIOCM_ST <- 0x8; $const: uint64 TIOCM_SR <- 0x10;
+$const: uint64 TIOCM_CTS <- 0x20; $const: uint64 TIOCM_CAR <- 0x40; $const: uint64 TIOCM_RNG <- 0x80; $const: uint64 TIOCM_DSR <- 0x100;
+$const: uint64 FIONREAD <- 0x541B; $const: uint64 FIONBIO <- 0x5421; $const: uint64 FIOASYNC <- 0x5452; $const: uint64 FIOCLEX <- 0x5451;
+$const: uint64 FIONCLEX <- 0x5450; $const: uint64 FIOQSIZE <- 0x5460;
+$const: uint64 N_TTY <- 0; $const: uint64 N_SLIP <- 1; $const: uint64 N_MOUSE <- 2; $const: uint64 N_PPP <- 3; $const: uint64 N_STRIP <- 4; $const: uint64 N_AX25 <- 5;
+$const: uint64 N_X25 <- 6; $const: uint64 N_6PACK <- 7; $const: uint64 N_MASC <- 8; $const: uint64 N_R3964 <- 9; $const: uint64 N_PROFIBUS_FDL <- 10;
+$const: uint64 N_IRDA <- 11; $const: uint64 N_SMSBLOCK <- 12; $const: uint64 N_HDLC <- 13; $const: uint64 N_SYNC_PPP <- 14; $const: uint64 N_HCI <- 15;
+# tty list indices
+$const: uint64 IFLAG <- 0; $const: uint64 OFLAG <- 1; $const: uint64 CFLAG <- 2; $const: uint64 LFLAG <- 3; $const: uint64 ISPEED <- 4; $const: uint64 OSPEED <- 5; $const: uint64 CC <- 6;
+
+$struct:TermiosAttrs { uint64 iflag; uint64 oflag; uint64 cflag; uint64 lflag; uint64 ispeed; uint64 ospeed; Arr[uint8:32] cc; }
+$struct:WinSize { uint64 rows; uint64 cols; uint64 xpixel; uint64 ypixel; }
+
+$fn:"termios_mask_off"(uint64 v, uint64 bits) -> uint64 { $ret v & (bits ^ 0xFFFFFFFF); }
+# the seven element list view: field by index 0..five (cc is element six and is read with termios_cc_get)
+$fn:"termios_attrs_field"(&TermiosAttrs a, uint64 i, &uint64 out) -> bool {
+    $if (i == 0) { *out <- a.iflag; $ret true; }
+    $if (i == 1) { *out <- a.oflag; $ret true; }
+    $if (i == 2) { *out <- a.cflag; $ret true; }
+    $if (i == 3) { *out <- a.lflag; $ret true; }
+    $if (i == 4) { *out <- a.ispeed; $ret true; }
+    $if (i == 5) { *out <- a.ospeed; $ret true; }
+    $ret false;
+}
+$fn:"termios_cc_get"(&TermiosAttrs a, uint64 i) -> uint64 { $if (i >= 32) { $ret 0; } $ret a.cc[i] as uint64; }
+$fn:"termios_cc_set"(&TermiosAttrs a, uint64 i, uint64 v) -> int64 {
+    $if (i >= 32) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    a.cc[i] <- v as uint8;
+    $ret 0;
+}
+$fn:"termios_attrs_init"(&TermiosAttrs a) {
+    $var: uint64 i <- 0;
+    a.iflag <- 0; a.oflag <- 0; a.cflag <- 0; a.lflag <- 0; a.ispeed <- 0; a.ospeed <- 0;
+    $while (i < 32) { a.cc[i] <- 0; i += 1; }
+    $ret;
+}
+# tty.cfmakeraw / tty.cfmakecbreak : pure attribute edits
+$fn:"tty_cfmakeraw"(&TermiosAttrs a) {
+    a.iflag <- termios_mask_off(a.iflag, BRKINT | ICRNL | INPCK | ISTRIP | IXON);
+    a.oflag <- termios_mask_off(a.oflag, OPOST);
+    a.cflag <- termios_mask_off(a.cflag, CSIZE | PARENB) | CS8;
+    a.lflag <- termios_mask_off(a.lflag, ECHO | ICANON | IEXTEN | ISIG);
+    a.cc[VMIN] <- 1; a.cc[VTIME] <- 0;
+    $ret;
+}
+$fn:"tty_cfmakecbreak"(&TermiosAttrs a) {
+    a.lflag <- termios_mask_off(a.lflag, ECHO | ICANON);
+    a.cc[VMIN] <- 1; a.cc[VTIME] <- 0;
+    $ret;
+}
+$const: uint64 TERMIOS_KERNEL_SIZE <- 36;
+$const: uint64 TERMIOS_KERNEL_CC <- 19;
+$fn:"termios_put_half"(&[uint8] b, uint64 at, uint64 v) {
+    b[at] <- (v & 0xFF) as uint8; b[at + 1] <- ((v >&s 8) & 0xFF) as uint8; b[at + 2] <- ((v >&s 16) & 0xFF) as uint8; b[at + 3] <- ((v >&s 24) & 0xFF) as uint8;
+    $ret;
+}
+$fn:"termios_get_half"(&[uint8] b, uint64 at) -> uint64 {
+    $ret (b[at] as uint64) | ((b[at + 1] as uint64) <&s 8) | ((b[at + 2] as uint64) <&s 16) | ((b[at + 3] as uint64) <&s 24);
+}
+# kernel record <-> TermiosAttrs
+$fn:"termios_unpack"(&[uint8] b, &TermiosAttrs a) {
+    $var: uint64 i <- 0;
+    $var: uint64 out_speed <- 0;
+    $var: uint64 in_speed <- 0;
+    a.iflag <- termios_get_half(b, 0); a.oflag <- termios_get_half(b, 4); a.cflag <- termios_get_half(b, 8); a.lflag <- termios_get_half(b, 12);
+    out_speed <- a.cflag & (CBAUD | CBAUDEX);
+    in_speed <- (a.cflag >&s 16) & (CBAUD | CBAUDEX);
+    $if (in_speed == 0) { in_speed <- out_speed; }
+    a.ispeed <- in_speed; a.ospeed <- out_speed;
+    $while (i < 32) {
+        $if (i < TERMIOS_KERNEL_CC) { a.cc[i] <- b[17 + i]; } $else { a.cc[i] <- 0; }
+        i += 1;
+    }
+    $ret;
+}
+$fn:"termios_pack"(&TermiosAttrs a, &[uint8] b) {
+    $var: uint64 i <- 0;
+    $var: uint64 cf <- a.cflag;
+    $while (i < 64) { $if (i < b.len) { b[i] <- 0; } i += 1; }
+    # speeds go back into the cflag fields: output speed in CBAUD|CBAUDEX, input speed (when it differs) in CIBAUD
+    cf <- termios_mask_off(cf, CBAUD | CBAUDEX | CIBAUD);
+    cf <- cf | (a.ospeed & (CBAUD | CBAUDEX));
+    $if (a.ispeed != a.ospeed && a.ispeed != 0) { cf <- cf | ((a.ispeed & (CBAUD | CBAUDEX)) <&s 16); }
+    termios_put_half(b, 0, a.iflag); termios_put_half(b, 4, a.oflag); termios_put_half(b, 8, cf); termios_put_half(b, 12, a.lflag);
+    i <- 0;
+    $while (i < TERMIOS_KERNEL_CC) { b[17 + i] <- a.cc[i]; i += 1; }
+    $ret;
+}
+$fn:"termios_tcgetattr"(int64 fd, &TermiosAttrs out) -> int64 {
+    $var: Arr[uint8:64] b;
+    $var: uint64 i <- 0;
+    $var: int64 r <- 0;
+    $if (os_sys_gate() != 0) { $ret 0 - ERR_UNIX_UNSUPPORTED_PLATFORM; }
+    $while (i < 64) { b[i] <- 0; i += 1; }
+    r <- os_sys_ioctl_ptr(fd, TCGETS as uint64, &b[0]);
+    $if (r < 0) { $ret unix_status_from_tty(r); }
+    termios_unpack(b[0:64], out);
+    $ret 0;
+}
+$fn:"termios_tcsetattr"(int64 fd, uint64 when, &TermiosAttrs a) -> int64 {
+    $var: Arr[uint8:64] b;
+    $if (os_sys_gate() != 0) { $ret 0 - ERR_UNIX_UNSUPPORTED_PLATFORM; }
+    $if (when > TCSAFLUSH) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    termios_pack(a, b[0:64]);
+    $ret unix_status_from_tty(os_sys_ioctl_ptr(fd, TCSETS as uint64 + when, &b[0]));
+}
+# duration <= 0: a break of 0.25 to 0.5 seconds; a positive duration is milliseconds, sent in deciseconds rounded up (the glibc rule)
+$fn:"termios_tcsendbreak"(int64 fd, int64 duration) -> int64 {
+    $if (os_sys_gate() != 0) { $ret 0 - ERR_UNIX_UNSUPPORTED_PLATFORM; }
+    $if (duration <= 0) { $ret unix_status_from_tty(os_sys_ioctl(fd, TCSBRK as uint64, 0)); }
+    $ret unix_status_from_tty(os_sys_ioctl(fd, TCSBRKP as uint64, ((duration + 99) // 100) as uint64));
+}
+$fn:"termios_tcdrain"(int64 fd) -> int64 {
+    $if (os_sys_gate() != 0) { $ret 0 - ERR_UNIX_UNSUPPORTED_PLATFORM; }
+    $ret unix_status_from_tty(os_sys_ioctl(fd, TCSBRK as uint64, 1));
+}
+$fn:"termios_tcflush"(int64 fd, uint64 queue) -> int64 {
+    $if (os_sys_gate() != 0) { $ret 0 - ERR_UNIX_UNSUPPORTED_PLATFORM; }
+    $if (queue > TCIOFLUSH) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    $ret unix_status_from_tty(os_sys_ioctl(fd, TCFLSH as uint64, queue));
+}
+$fn:"termios_tcflow"(int64 fd, uint64 action) -> int64 {
+    $if (os_sys_gate() != 0) { $ret 0 - ERR_UNIX_UNSUPPORTED_PLATFORM; }
+    $if (action > TCION) { $ret 0 - ERR_UNIX_INVALID_ARGUMENT; }
+    $ret unix_status_from_tty(os_sys_ioctl(fd, TCXONC as uint64, action));
+}
+# struct winsize: four little endian 16 bit fields (rows, cols, xpixel, ypixel)
+$fn:"termios_tcgetwinsize"(int64 fd, &WinSize out) -> int64 {
+    $var: Arr[uint8:8] b;
+    $var: uint64 i <- 0;
+    $var: int64 r <- 0;
+    $if (os_sys_gate() != 0) { $ret 0 - ERR_UNIX_UNSUPPORTED_PLATFORM; }
+    $while (i < 8) { b[i] <- 0; i += 1; }
+    r <- os_sys_ioctl_ptr(fd, TIOCGWINSZ, &b[0]);
+    $if (r < 0) { $ret unix_status_from_tty(r); }
+    out.rows <- (b[0] as uint64) | ((b[1] as uint64) <&s 8); out.cols <- (b[2] as uint64) | ((b[3] as uint64) <&s 8);
+    out.xpixel <- (b[4] as uint64) | ((b[5] as uint64) <&s 8); out.ypixel <- (b[6] as uint64) | ((b[7] as uint64) <&s 8);
+    $ret 0;
+}
+$fn:"termios_tcsetwinsize"(int64 fd, &WinSize w) -> int64 {
+    $var: Arr[uint8:8] b;
+    $if (os_sys_gate() != 0) { $ret 0 - ERR_UNIX_UNSUPPORTED_PLATFORM; }
+    $if (w.rows > 0xFFFF || w.cols > 0xFFFF || w.xpixel > 0xFFFF || w.ypixel > 0xFFFF) { $ret 0 - ERR_UNIX_OUT_OF_RANGE; }
+    b[0] <- (w.rows & 0xFF) as uint8; b[1] <- (w.rows >&s 8) as uint8; b[2] <- (w.cols & 0xFF) as uint8; b[3] <- (w.cols >&s 8) as uint8;
+    b[4] <- (w.xpixel & 0xFF) as uint8; b[5] <- (w.xpixel >&s 8) as uint8; b[6] <- (w.ypixel & 0xFF) as uint8; b[7] <- (w.ypixel >&s 8) as uint8;
+    $ret unix_status_from_tty(os_sys_ioctl_ptr(fd, TIOCSWINSZ, &b[0]));
+}
+# tty.setraw / tty.setcbreak : read the attributes into previous, apply the edit, write them with `when` (TCSAFLUSH is the usual choice)
+$fn:"tty_setraw"(int64 fd, uint64 when, &TermiosAttrs previous) -> int64 {
+    $var: TermiosAttrs n;
+    $var: int64 r <- termios_tcgetattr(fd, previous);
+    $if (r != 0) { $ret r; }
+    termios_copy(previous, &n);
+    tty_cfmakeraw(&n);
+    $ret termios_tcsetattr(fd, when, &n);
+}
+$fn:"tty_setcbreak"(int64 fd, uint64 when, &TermiosAttrs previous) -> int64 {
+    $var: TermiosAttrs n;
+    $var: int64 r <- termios_tcgetattr(fd, previous);
+    $if (r != 0) { $ret r; }
+    termios_copy(previous, &n);
+    tty_cfmakecbreak(&n);
+    $ret termios_tcsetattr(fd, when, &n);
+}
+$fn:"termios_copy"(&TermiosAttrs from, &TermiosAttrs to) {
+    $var: uint64 i <- 0;
+    to.iflag <- from.iflag; to.oflag <- from.oflag; to.cflag <- from.cflag; to.lflag <- from.lflag; to.ispeed <- from.ispeed; to.ospeed <- from.ospeed;
+    $while (i < 32) { to.cc[i] <- from.cc[i]; i += 1; }
+    $ret;
+}

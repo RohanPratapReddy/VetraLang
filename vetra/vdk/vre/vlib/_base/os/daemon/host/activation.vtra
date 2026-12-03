@@ -1,0 +1,87 @@
+$lang: 6;
+# activation.vtra : sd_is_socket_unix and sd_is_socket_inet (doc 3.2) over fstat, SO_TYPE, SO_DOMAIN, SO_ACCEPTCONN and getsockname. Kinds follow SocketKind: 0 any stream or
+# datagram socket check is by type: 1 Stream, 2 Datagram, 3 SeqPacket, 4 Listening (a stream or seqpacket socket in the listening state); 0 matches any type. Result: 1 matches, 0 does not,
+# 0 - ERR_DAEMON_INVALID_CONFIG for a bad kind.
+$import: ../errors;
+$import: ./base;
+$import: ../../process;
+$import: ../../services;
+
+$const: uint64 DAEMON_SOCK_ANY <- 0;
+$const: uint64 DAEMON_SOCK_STREAM <- 1;
+$const: uint64 DAEMON_SOCK_DATAGRAM <- 2;
+$const: uint64 DAEMON_SOCK_SEQPACKET <- 3;
+$const: uint64 DAEMON_SOCK_LISTENING <- 4;
+
+# getsockopt int
+$fn:"daemon_host_sockopt"(int64 fd, uint64 level, uint64 name) -> int64 {
+    $var: Arr[uint8:8] v;
+    $var: Arr[uint8:4] l;
+    $var: int64 r <- 0;
+    proc_host_put_u32(v[0:8], 0, 0); proc_host_put_u32(l[0:4], 0, 4);
+    r <- $sys_call(55, fd, level, name, &v[0], &l[0]);
+    $if (r < 0) { $ret r; }
+    $ret proc_host_get_u32(v[0:8], 0) as int64;
+}
+# 1 when fd is a socket of the domain with the kind (and, for listening, in the listening state)
+$fn:"daemon_host_sock_match"(int64 fd, uint64 domain, uint64 kind) -> int64 {
+    $var: StatResult st;
+    $var: int64 t <- 0;
+    $var: int64 d <- 0;
+    $var: int64 acc <- 0;
+    $if (kind > DAEMON_SOCK_LISTENING) { $ret 0 - ERR_DAEMON_INVALID_CONFIG; }
+    $if (fd < 0 || os_sys_fstat(fd, &st) < 0 || (st.st_mode & 0xF000) != 0xC000) { $ret 0; }
+    d <- daemon_host_sockopt(fd, 1, 39);
+    $if (d != domain as int64) { $ret 0; }
+    t <- daemon_host_sockopt(fd, 1, 3);
+    $if (kind == DAEMON_SOCK_STREAM && t != 1) { $ret 0; }
+    $if (kind == DAEMON_SOCK_DATAGRAM && t != 2) { $ret 0; }
+    $if (kind == DAEMON_SOCK_SEQPACKET && t != 5) { $ret 0; }
+    $if (kind == DAEMON_SOCK_LISTENING) {
+        $if (t != 1 && t != 5) { $ret 0; }
+        acc <- daemon_host_sockopt(fd, 1, 30);
+        $if (acc != 1) { $ret 0; }
+    }
+    $ret 1;
+}
+# sd_is_socket_unix: path empty matches any address; an abstract name starts with '@'
+$fn:"is_socket_unix"(int64 fd, uint64 kind, &[uint8] path) -> int64 {
+    $var: Arr[uint8:112] sa;
+    $var: Arr[uint8:4] l;
+    $var: int64 m <- daemon_host_sock_match(fd, 1, kind);
+    $var: uint64 alen <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $if (m != 1) { $ret m; }
+    $if (path.len == 0) { $ret 1; }
+    proc_host_put_u32(l[0:4], 0, 110);
+    $if ($sys_call(51, fd, &sa[0], &l[0]) < 0) { $ret 0; }
+    alen <- proc_host_get_u32(l[0:4], 0);
+    $if (alen <= 2) { $ret 0; }
+    $if (path[0] == 64) {
+        $if (sa[2] != 0 || alen - 2 != path.len) { $ret 0; }
+        i <- 1;
+        $while (i < path.len) { $if (sa[2 + i] != path[i]) { $ret 0; } i += 1; }
+        $ret 1;
+    }
+    n <- alen - 2;
+    $while (n > 0 && sa[2 + n - 1] == 0) { n -= 1; }
+    $if (n != path.len) { $ret 0; }
+    i <- 0;
+    $while (i < path.len) { $if (sa[2 + i] != path[i]) { $ret 0; } i += 1; }
+    $ret 1;
+}
+# sd_is_socket_inet: port 0 matches any port; family AF_INET or AF_INET6
+$fn:"is_socket_inet"(int64 fd, uint64 kind, uint64 port) -> int64 {
+    $var: Arr[uint8:32] sa;
+    $var: Arr[uint8:4] l;
+    $var: int64 m <- daemon_host_sock_match(fd, 2, kind);
+    $if (m != 1) { m <- daemon_host_sock_match(fd, 10, kind); }
+    $if (m != 1) { $ret m; }
+    $if (port > 65535) { $ret 0 - ERR_DAEMON_INVALID_CONFIG; }
+    $if (port == 0) { $ret 1; }
+    proc_host_put_u32(l[0:4], 0, 32);
+    $if ($sys_call(51, fd, &sa[0], &l[0]) < 0) { $ret 0; }
+    $if ((((sa[2] as uint64) <&s 8) | (sa[3] as uint64)) == port) { $ret 1; }
+    $ret 0;
+}
