@@ -1,0 +1,171 @@
+$lang: 6;
+# config.vtra : the configuration of a container and its checks. Capabilities are the set type of $lib::virt::sandbox, path checks come from there too, and the
+# namespace flag values are those of the system libraries.
+$import: ./errors;
+$import: ../sandbox/policy;
+$import: ../common/text;
+$import: ../../../vdk/vre/vlib/_base/os/services/os_flag_constants;
+
+$const: uint64 CONTAINER_MAX_MAPPINGS <- 340;
+$const: uint64 CONTAINER_MAX_ARGUMENTS <- 4096;
+
+$struct: NamespaceMask {
+    bool new_pid;
+    bool new_net;
+    bool new_mount;
+    bool new_user;
+    bool new_ipc;
+    bool new_uts;
+    bool new_cgroup;
+    bool new_time;
+}
+
+$struct: UidMapping {
+    uint64 container_id;
+    uint64 host_id;
+    uint64 range_length;
+}
+
+$struct: MountEntry {
+    str source;
+    str target;
+    str fstype;
+    uint64 flags;
+}
+
+$struct: ContainerConfig {
+    str container_name;
+    str rootfs_path;
+    str hostname;
+    str entrypoint_cmd;
+    $list[str] entrypoint_args;
+    $list[str] environment_vars;
+    NamespaceMask namespaces;
+    $list[UidMapping] uid_maps;
+    $list[UidMapping] gid_maps;
+    $list[MountEntry] mounts;
+    CapabilityBitmask capabilities_keep;
+    str workdir;
+    uint64 uid;
+    uint64 gid;
+}
+
+$fn: NamespaceMask_to_clone_flags(m: &NamespaceMask) -> uint64 {
+    $var: uint64 f <- 0;
+    $if (m.new_pid) { f <- f | (CLONE_NEWPID as uint64); }
+    $if (m.new_net) { f <- f | (CLONE_NEWNET as uint64); }
+    $if (m.new_mount) { f <- f | (CLONE_NEWNS as uint64); }
+    $if (m.new_user) { f <- f | (CLONE_NEWUSER as uint64); }
+    $if (m.new_ipc) { f <- f | (CLONE_NEWIPC as uint64); }
+    $if (m.new_uts) { f <- f | (CLONE_NEWUTS as uint64); }
+    $if (m.new_cgroup) { f <- f | (CLONE_NEWCGROUP as uint64); }
+    $if (m.new_time) { f <- f | (CLONE_NEWTIME as uint64); }
+    $ret f;
+}
+
+$fn: container_invalid(detail: str) -> Result[bool, ContainerFault] {
+    $ret Result[bool, ContainerFault]::Err(container_fault(ContainerError::ERR_CONTAINER_INVALID_CONFIG, detail));
+}
+
+# ranges are non empty, stay below 2^32 - 1 and overlap on neither side
+$fn: container_check_mappings(maps: &$list[UidMapping], name: str) -> Result[bool, ContainerFault] {
+    $if (maps.len() > CONTAINER_MAX_MAPPINGS) { $ret container_invalid(name); }
+    $var: uint64 i <- 0;
+    $while (i < maps.len()) {
+        $var: UidMapping a <- maps[i];
+        $if (a.range_length == 0 || a.range_length > 0xFFFFFFFF || a.container_id > 0xFFFFFFFF - a.range_length || a.host_id > 0xFFFFFFFF - a.range_length) { $ret container_invalid(name); }
+        $var: uint64 k <- 0;
+        $while (k < i) {
+            $var: UidMapping b <- maps[k];
+            $if ((a.container_id < b.container_id + b.range_length && b.container_id < a.container_id + a.range_length) ||
+                 (a.host_id < b.host_id + b.range_length && b.host_id < a.host_id + a.range_length)) { $ret container_invalid(name); }
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+    $ret Result[bool, ContainerFault]::Ok(true);
+}
+
+# the host id of a container id, None when unmapped
+$fn: container_map_id(maps: &$list[UidMapping], id: uint64) -> Option[uint64] {
+    $var: uint64 i <- 0;
+    $while (i < maps.len()) {
+        $if (id >= maps[i].container_id && id - maps[i].container_id < maps[i].range_length) {
+            $ret Option[uint64]::Some(maps[i].host_id + (id - maps[i].container_id));
+        }
+        i <- i + 1;
+    }
+    $ret Option[uint64]::None;
+}
+
+# the text of a uid_map or gid_map file
+$fn: container_mapping_text(maps: &$list[UidMapping]) -> str {
+    $var: str out <- "";
+    $var: uint64 i <- 0;
+    $while (i < maps.len()) {
+        out <- out + (maps[i].container_id as str) + " " + (maps[i].host_id as str) + " " + (maps[i].range_length as str) + "\n";
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: container_valid_id(name: str) -> bool {
+    $if (name.length == 0 || name.length > 64) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < name.length) {
+        $var: uint8 c <- name.byte_at(i);
+        $var: bool alnum <- (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+        $if (!(alnum || (i > 0 && (c == 45 || c == 46 || c == 95)))) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: container_has_nul(s: str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.length) { $if (s.byte_at(i) == 0) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+
+$fn: container_check_process(c: &ContainerConfig) -> Result[bool, ContainerFault] {
+    $if (c.entrypoint_cmd.length == 0 || container_has_nul(c.entrypoint_cmd)) { $ret container_invalid("entrypoint_cmd"); }
+    $if (c.entrypoint_args.len() > CONTAINER_MAX_ARGUMENTS) { $ret container_invalid("entrypoint_args"); }
+    $var: uint64 i <- 0;
+    $while (i < c.entrypoint_args.len()) { $if (container_has_nul(c.entrypoint_args[i])) { $ret container_invalid("entrypoint_args"); } i <- i + 1; }
+    i <- 0;
+    $while (i < c.environment_vars.len()) {
+        $var: str v <- c.environment_vars[i];
+        $if (v.find("=") <= 0 || container_has_nul(v)) { $ret container_invalid("environment_vars"); }
+        i <- i + 1;
+    }
+    $if (c.workdir.length != 0 && !virt_clean_absolute_path(c.workdir)) { $ret container_invalid("workdir"); }
+    $ret Result[bool, ContainerFault]::Ok(true);
+}
+
+# a mount target is a clean absolute path inside the container; a proc mount needs its own process namespace. Symbolic links inside the root filesystem are
+# not resolved here: whoever mounts must resolve inside the root.
+$fn: container_check_mounts(c: &ContainerConfig) -> Result[bool, ContainerFault] {
+    $var: uint64 i <- 0;
+    $while (i < c.mounts.len()) {
+        $var: MountEntry m <- c.mounts[i];
+        $if (!virt_clean_absolute_path(m.target) || m.target == "/") { $ret Result[bool, ContainerFault]::Err(container_fault(ContainerError::ERR_CONTAINER_MOUNT_DENIED, m.target)); }
+        $if (m.fstype == "proc" && !c.namespaces.new_pid) { $ret Result[bool, ContainerFault]::Err(container_fault(ContainerError::ERR_CONTAINER_MOUNT_DENIED, m.target)); }
+        i <- i + 1;
+    }
+    $ret Result[bool, ContainerFault]::Ok(true);
+}
+
+$fn: ContainerConfig_validate(c: &ContainerConfig) -> Result[bool, ContainerFault] {
+    $if (!container_valid_id(c.container_name)) { $ret container_invalid("container_name"); }
+    $if (!virt_clean_absolute_path(c.rootfs_path) || c.rootfs_path == "/") { $ret container_invalid("rootfs_path"); }
+    $if (c.hostname.length > 64 || (c.hostname.length != 0 && !c.namespaces.new_uts)) { $ret container_invalid("hostname"); }
+    container_check_process(c)?;
+    container_check_mappings(&c.uid_maps, "uid_maps")?;
+    container_check_mappings(&c.gid_maps, "gid_maps")?;
+    $if (c.namespaces.new_user) {
+        $if (container_map_id(&c.uid_maps, c.uid).is_none() || container_map_id(&c.gid_maps, c.gid).is_none()) { $ret container_invalid("uid"); }
+    } $else {
+        $if (c.uid_maps.len() != 0 || c.gid_maps.len() != 0) { $ret container_invalid("uid_maps"); }
+    }
+    $ret container_check_mounts(c);
+}

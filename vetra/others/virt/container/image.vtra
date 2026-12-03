@@ -1,0 +1,175 @@
+$lang: 6;
+# image.vtra : image references ("[registry/]repository[:tag][@sha256:hex]"), digests, the names of layer archive entries with their whiteout meaning and the
+# mount data of an overlay. Reading and checking layer archives against their digests is not built here.
+$import: ./errors;
+$import: ../sandbox/policy;
+$import: ../common/text;
+
+$const: uint64 OVERLAY_DATA_LIMIT <- 4096;
+
+$struct: ImageReference {
+    str registry;
+    str repository;
+    str tag;
+    str digest;
+}
+
+$enum: LayerEntryKind : uint8 { Plain = 0, Whiteout = 1, Opaque = 2 }
+
+# the effect of one archive entry: for a whiteout `path` names what is removed, for an opaque marker the directory
+$struct: LayerEntry {
+    LayerEntryKind kind;
+    str path;
+}
+
+$fn: image_fault(detail: str) -> ContainerFault {
+    $ret container_fault(ContainerError::ERR_CONTAINER_IMAGE_INVALID, detail);
+}
+
+# "sha256:" and 64 lower case hexadecimal digits
+$fn: container_valid_digest(d: str) -> bool {
+    $if (d.length != 71 || !d.starts_with("sha256:")) { $ret false; }
+    $var: uint64 i <- 7;
+    $while (i < d.length) {
+        $var: uint8 c <- d.byte_at(i);
+        $if (!((c >= 48 && c <= 57) || (c >= 97 && c <= 102))) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# repository components: lower case letters and digits, with ".", "_" or "-" between them
+$fn: image_valid_component(s: str) -> bool {
+    $if (s.length == 0) { $ret false; }
+    $var: uint64 i <- 0;
+    $var: bool separated <- true;
+    $while (i < s.length) {
+        $var: uint8 c <- s.byte_at(i);
+        $if ((c >= 97 && c <= 122) || (c >= 48 && c <= 57)) { separated <- false; }
+        $else if ((c == 46 || c == 95 || c == 45) && !separated) { separated <- true; }
+        $else { $ret false; }
+        i <- i + 1;
+    }
+    $ret !separated;
+}
+
+$fn: image_valid_tag(s: str) -> bool {
+    $if (s.length == 0 || s.length > 128) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint8 c <- s.byte_at(i);
+        $var: bool word <- (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
+        $if (!(word || (i > 0 && (c == 46 || c == 45)))) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# a registry host with an optional port
+$fn: image_valid_registry(s: str) -> bool {
+    $var: $list[str] p <- virt_split(s, 58);
+    $if (p.len() > 2 || p[0].length == 0) { $ret false; }
+    $if (p.len() == 2) {
+        $var: Option[uint64] port <- virt_parse_u64(p[1]);
+        $if (port.is_none()) { $ret false; }
+        $if (port.unwrap() == 0 || port.unwrap() > 65535) { $ret false; }
+    }
+    $var: $list[str] labels <- virt_split(p[0], 46);
+    $var: uint64 i <- 0;
+    $while (i < labels.len()) { $if (!image_valid_tag(labels[i])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+# the first component is a registry when it has a dot or a colon or is "localhost"; without a tag or digest the tag is "latest"
+$fn: ImageReference_parse(text: str) -> Result[ImageReference, ContainerFault] {
+    $var: Result[ImageReference, ContainerFault] bad <- Result[ImageReference, ContainerFault]::Err(image_fault(text));
+    $if (text.length == 0 || text.length > 512) { $ret bad; }
+    $var: ImageReference r <- ImageReference { registry: "", repository: "", tag: "", digest: "" };
+    $var: str rest <- text;
+    $var: int64 at <- rest.find("@");
+    $if (at >= 0) {
+        r.digest <- rest.slice((at + 1) as uint64, rest.length);
+        rest <- rest.slice(0, at as uint64);
+        $if (!container_valid_digest(r.digest)) { $ret bad; }
+    }
+    $var: $list[str] parts <- virt_split(rest, 47);
+    $var: uint64 first <- 0;
+    $if (parts.len() > 1 && (parts[0].contains(".") || parts[0].contains(":") || parts[0] == "localhost")) {
+        r.registry <- parts[0];
+        first <- 1;
+        $if (!image_valid_registry(r.registry)) { $ret bad; }
+    }
+    $var: str last <- parts[parts.len() - 1];
+    $var: int64 colon <- last.find(":");
+    $if (colon >= 0) {
+        r.tag <- last.slice((colon + 1) as uint64, last.length);
+        parts[parts.len() - 1] <- last.slice(0, colon as uint64);
+        $if (!image_valid_tag(r.tag)) { $ret bad; }
+    }
+    $var: uint64 i <- first;
+    $while (i < parts.len()) {
+        $if (!image_valid_component(parts[i])) { $ret bad; }
+        $if (i > first) { r.repository <- r.repository + "/"; }
+        r.repository <- r.repository + parts[i];
+        i <- i + 1;
+    }
+    $if (r.repository.length == 0) { $ret bad; }
+    $if (r.tag.length == 0 && r.digest.length == 0) { r.tag <- "latest"; }
+    $ret Result[ImageReference, ContainerFault]::Ok(r);
+}
+
+$fn: image_join(dir: str, name: str) -> str {
+    $if (dir.length == 0) { $ret name; }
+    $ret dir + "/" + name;
+}
+
+# checks one entry name of a layer archive (relative, no ".." and no empty component) and reads its whiteout meaning. Link targets need their own check against
+# the entries already extracted.
+$fn: container_layer_entry(name: str) -> Result[LayerEntry, ContainerFault] {
+    $var: Result[LayerEntry, ContainerFault] bad <- Result[LayerEntry, ContainerFault]::Err(image_fault(name));
+    $var: str n <- name;
+    $if (n.starts_with("./")) { n <- n.slice(2, n.length); }
+    $if (n.ends_with("/")) { n <- n.slice(0, n.length - 1); }
+    $if (n.length == 0 || n.length > 4096) { $ret bad; }
+    $var: $list[str] parts <- virt_split(n, 47);
+    $var: str dir <- "";
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $if (parts[i].length == 0 || parts[i] == "." || parts[i] == "..") { $ret bad; }
+        $if (i + 1 < parts.len()) {
+            $if (parts[i].starts_with(".wh.")) { $ret bad; }
+            dir <- image_join(dir, parts[i]);
+        }
+        i <- i + 1;
+    }
+    $var: str leaf <- parts[parts.len() - 1];
+    $if (leaf == ".wh..wh..opq") { $ret Result[LayerEntry, ContainerFault]::Ok(LayerEntry { kind: LayerEntryKind::Opaque, path: dir }); }
+    $if (leaf.starts_with(".wh.")) {
+        $var: str gone <- leaf.slice(4, leaf.length);
+        $if (gone.length == 0 || gone == "." || gone == ".." || gone.starts_with(".wh.")) { $ret bad; }
+        $ret Result[LayerEntry, ContainerFault]::Ok(LayerEntry { kind: LayerEntryKind::Whiteout, path: image_join(dir, gone) });
+    }
+    $ret Result[LayerEntry, ContainerFault]::Ok(LayerEntry { kind: LayerEntryKind::Plain, path: n });
+}
+
+# a directory usable in overlay mount data: clean, absolute and free of the separators of that data
+$fn: image_overlay_directory(p: str) -> bool {
+    $ret virt_clean_absolute_path(p) && !p.contains(":") && !p.contains(",") && !p.contains("\\");
+}
+
+# "lowerdir=top:...:bottom,upperdir=u,workdir=w"; lower is given top layer first
+$fn: container_overlay_data(lower: &$list[str], upper: str, work: str) -> Result[str, ContainerFault] {
+    $var: Result[str, ContainerFault] bad <- Result[str, ContainerFault]::Err(container_fault(ContainerError::ERR_CONTAINER_OVERLAY_MOUNT_FAILED, "overlay directories"));
+    $if (lower.len() == 0 || !image_overlay_directory(upper) || !image_overlay_directory(work) || upper == work) { $ret bad; }
+    $var: str out <- "lowerdir=";
+    $var: uint64 i <- 0;
+    $while (i < lower.len()) {
+        $if (!image_overlay_directory(lower[i])) { $ret bad; }
+        $if (i > 0) { out <- out + ":"; }
+        out <- out + lower[i];
+        i <- i + 1;
+    }
+    out <- out + ",upperdir=" + upper + ",workdir=" + work;
+    $if (out.length >= OVERLAY_DATA_LIMIT) { $ret bad; }
+    $ret Result[str, ContainerFault]::Ok(out);
+}

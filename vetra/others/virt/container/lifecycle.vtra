@@ -1,0 +1,19 @@
+$lang: 6;
+# lifecycle.vtra : the namespace lifecycle state machine of section 3 as a transition function.
+
+$enum: ContainerPhase : uint8 { Configuring = 0, NamespacesUnshared = 1, RootPivoted = 2, InitRunning = 3, Paused = 4, Stopping = 5, Reaped = 6 }
+$enum: ContainerSignal : uint8 {
+    UnshareOk = 0, RootfsReady = 1, ExecOk = 2, FreezeRequested = 3, ThawRequested = 4, StopRequested = 5, InitExited = 6, SetupFailed = 7
+}
+
+$fn: container_phase_next(s: ContainerPhase, e: ContainerSignal) -> Option[ContainerPhase] {
+    $if (s == ContainerPhase::Configuring && e == ContainerSignal::UnshareOk) { $ret Option[ContainerPhase]::Some(ContainerPhase::NamespacesUnshared); }
+    $if (s == ContainerPhase::NamespacesUnshared && e == ContainerSignal::RootfsReady) { $ret Option[ContainerPhase]::Some(ContainerPhase::RootPivoted); }
+    $if (s == ContainerPhase::RootPivoted && e == ContainerSignal::ExecOk) { $ret Option[ContainerPhase]::Some(ContainerPhase::InitRunning); }
+    $if (s == ContainerPhase::InitRunning && e == ContainerSignal::FreezeRequested) { $ret Option[ContainerPhase]::Some(ContainerPhase::Paused); }
+    $if (s == ContainerPhase::Paused && e == ContainerSignal::ThawRequested) { $ret Option[ContainerPhase]::Some(ContainerPhase::InitRunning); }
+    $if ((s == ContainerPhase::InitRunning || s == ContainerPhase::Paused) && e == ContainerSignal::StopRequested) { $ret Option[ContainerPhase]::Some(ContainerPhase::Stopping); }
+    $if ((s == ContainerPhase::Stopping || s == ContainerPhase::InitRunning) && e == ContainerSignal::InitExited) { $ret Option[ContainerPhase]::Some(ContainerPhase::Reaped); }
+    $if ((s == ContainerPhase::NamespacesUnshared || s == ContainerPhase::RootPivoted) && e == ContainerSignal::SetupFailed) { $ret Option[ContainerPhase]::Some(ContainerPhase::Reaped); }
+    $ret Option[ContainerPhase]::None;
+}
