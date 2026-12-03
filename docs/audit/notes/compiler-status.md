@@ -25,3 +25,4 @@ dbf0e29c 2026-12-03 compl_stable = fixpoint: certificate trust fails closed, mod
 9adcc38b 2026-12-03 compl_stable = fixpoint: addresses in global initial values, callable function globals, constant-argument crash; lang 251/251 ssa python green fuzz 500/0
 22756501 2026-12-03 compl_stable = fixpoint: crash on defer before a returning match fixed; lang 252/252 ssa python green fuzz 500/0
 b36189b2 2026-12-03 compl_stable = fixpoint: stmac guards, fn types, sqrt/fabs, top-bit literals; lang 255/255 ssa python green fuzz 500/0
+0be768fc 2026-12-03 compl_stable = fixpoint: facade children, text with byte slices; lang 257/257 ssa python green fuzz 500/0
