@@ -1,0 +1,116 @@
+$lang: 6;
+# cpu.vtra : processor state rules of section 7. Capability register values are given by the caller; nothing is read from the processor.
+$import: ./errors;
+
+$struct: SegmentReg {
+    uint16 selector;
+    uint64 base;
+    uint32 limit;
+    uint32 access_rights;
+}
+
+# the architectural reset values of the registers a monitor sets first
+$struct: ResetState {
+    uint64 rip;
+    uint64 rflags;
+    uint64 rdx;
+    uint64 cr0;
+    uint64 cr4;
+    uint64 dr7;
+    SegmentReg cs;
+}
+
+# signature is the value of CPUID leaf 1 register EAX
+$fn: virt_reset_state(signature: uint64) -> ResetState {
+    $ret ResetState { rip: 0xFFF0, rflags: 0x2, rdx: signature, cr0: 0x60000010, cr4: 0, dr7: 0x400,
+                      cs: SegmentReg { selector: 0xF000, base: 0xFFFF0000, limit: 0xFFFF, access_rights: 0x9B } };
+}
+
+$fn: SegmentReg_type(s: &SegmentReg) -> uint64 { $ret (s.access_rights as uint64) & 0xF; }
+$fn: SegmentReg_privilege(s: &SegmentReg) -> uint64 { $ret ((s.access_rights as uint64) >&s 5) & 3; }
+$fn: SegmentReg_present(s: &SegmentReg) -> bool { $ret ((s.access_rights as uint64) & 0x80) != 0; }
+$fn: SegmentReg_long_mode(s: &SegmentReg) -> bool { $ret ((s.access_rights as uint64) & 0x2000) != 0; }
+$fn: SegmentReg_unusable(s: &SegmentReg) -> bool { $ret ((s.access_rights as uint64) & 0x10000) != 0; }
+
+# a VMX control field from the wanted bits and its capability register: low half lists bits that must be one, high half bits that may be one. A wanted bit that
+# may not be one is an error, never dropped.
+$fn: vmx_adjust_controls(wanted: uint64, capability: uint64) -> Result[uint64, HypervisorFault] {
+    $var: uint64 must <- capability & 0xFFFFFFFF;
+    $var: uint64 may <- capability >&s 32;
+    $if (wanted > 0xFFFFFFFF || (wanted & ~may) != 0) {
+        $ret Result[uint64, HypervisorFault]::Err(hypervisor_fault(HypervisorError::ERR_HYPERVISOR_VM_ENTRY_INVALID_STATE, wanted & ~may));
+    }
+    $ret Result[uint64, HypervisorFault]::Ok((wanted | must) & may);
+}
+
+# control register 0 or 4 against its two fixed bit registers; with an unrestricted guest the protection and paging bits of CR0 (relaxed) may be clear
+$fn: vmx_check_fixed_bits(value: uint64, fixed_zero: uint64, fixed_one: uint64, relaxed: uint64) -> Result[bool, HypervisorFault] {
+    $var: uint64 must <- fixed_zero & ~relaxed;
+    $if ((value & must) != must || (value & ~fixed_one) != 0) {
+        $ret Result[bool, HypervisorFault]::Err(hypervisor_fault(HypervisorError::ERR_HYPERVISOR_VM_ENTRY_INVALID_STATE, value));
+    }
+    $ret Result[bool, HypervisorFault]::Ok(true);
+}
+
+# a VMXON or VMCS region: 4 KiB aligned and starting with the revision identifier, whose bit 31 is zero
+$fn: vmx_check_region(physical: uint64, first_word: uint64, revision: uint64) -> Result[bool, HypervisorFault] {
+    $if (physical == 0 || (physical & 0xFFF) != 0 || (revision & 0x80000000) != 0 || first_word != revision) {
+        $ret Result[bool, HypervisorFault]::Err(hypervisor_fault(HypervisorError::ERR_HYPERVISOR_VMCS_INVALID_POINTER, physical));
+    }
+    $ret Result[bool, HypervisorFault]::Ok(true);
+}
+
+$const: uint64 INJECT_EXTERNAL_INTERRUPT <- 0;
+$const: uint64 INJECT_NMI <- 2;
+$const: uint64 INJECT_HARDWARE_EXCEPTION <- 3;
+$const: uint64 INJECT_SOFTWARE_INTERRUPT <- 4;
+$const: uint64 INJECT_SOFTWARE_EXCEPTION <- 6;
+
+$struct: InjectedEvent {
+    uint8 vector;
+    uint8 kind;
+    bool has_error_code;
+    uint32 error_code;
+    uint32 instruction_length;
+}
+
+$fn: vmx_exception_has_error_code(vector: uint64) -> bool {
+    $ret vector == 8 || (vector >= 10 && vector <= 14) || vector == 17 || vector == 21;
+}
+
+# the VM entry interruption information word
+$fn: vmx_event_word(e: &InjectedEvent) -> Result[uint64, HypervisorFault] {
+    $var: uint64 v <- e.vector as uint64;
+    $var: uint64 k <- e.kind as uint64;
+    $var: Result[uint64, HypervisorFault] bad <- Result[uint64, HypervisorFault]::Err(hypervisor_fault(HypervisorError::ERR_HYPERVISOR_VM_ENTRY_INVALID_STATE, v));
+    $if (k == 1 || k > 6) { $ret bad; }
+    $if (k == INJECT_NMI && v != 2) { $ret bad; }
+    $if (k == INJECT_HARDWARE_EXCEPTION && (v > 31 || e.has_error_code != vmx_exception_has_error_code(v))) { $ret bad; }
+    $if (k != INJECT_HARDWARE_EXCEPTION && e.has_error_code) { $ret bad; }
+    $if (k >= INJECT_SOFTWARE_INTERRUPT && (e.instruction_length == 0 || e.instruction_length > 15)) { $ret bad; }
+    $var: uint64 w <- 0x80000000 | (k <&s 8) | v;
+    $if (e.has_error_code) { w <- w | 0x800; }
+    $ret Result[uint64, HypervisorFault]::Ok(w);
+}
+
+# ---- virtual processor state machine ------------------------------------------------------------------------
+$enum: VcpuState : uint8 { Created = 0, VmcsLoaded = 1, GuestExecuting = 2, VmExited = 3, EmulatingTrap = 4, Halted = 5, Destroyed = 6 }
+$enum: VcpuSignal : uint8 {
+    Configured = 0, EntryOk = 1, ExitTaken = 2, NeedsEmulation = 3, EmulationDone = 4, ResumeDirectly = 5, HaltExit = 6, InterruptPending = 7,
+    FatalExit = 8, DestroyRequested = 9, EntryFailed = 10
+}
+
+$fn: vcpu_state_next(s: VcpuState, e: VcpuSignal) -> Option[VcpuState] {
+    $if (s == VcpuState::Created && e == VcpuSignal::Configured) { $ret Option[VcpuState]::Some(VcpuState::VmcsLoaded); }
+    $if (s == VcpuState::VmcsLoaded && e == VcpuSignal::EntryOk) { $ret Option[VcpuState]::Some(VcpuState::GuestExecuting); }
+    $if (s == VcpuState::GuestExecuting && e == VcpuSignal::ExitTaken) { $ret Option[VcpuState]::Some(VcpuState::VmExited); }
+    $if (s == VcpuState::VmExited && e == VcpuSignal::NeedsEmulation) { $ret Option[VcpuState]::Some(VcpuState::EmulatingTrap); }
+    $if (s == VcpuState::EmulatingTrap && e == VcpuSignal::EmulationDone) { $ret Option[VcpuState]::Some(VcpuState::GuestExecuting); }
+    $if (s == VcpuState::VmExited && e == VcpuSignal::ResumeDirectly) { $ret Option[VcpuState]::Some(VcpuState::GuestExecuting); }
+    $if (s == VcpuState::VmExited && e == VcpuSignal::HaltExit) { $ret Option[VcpuState]::Some(VcpuState::Halted); }
+    $if (s == VcpuState::Halted && e == VcpuSignal::InterruptPending) { $ret Option[VcpuState]::Some(VcpuState::GuestExecuting); }
+    $if (s == VcpuState::VmExited && (e == VcpuSignal::FatalExit || e == VcpuSignal::DestroyRequested)) { $ret Option[VcpuState]::Some(VcpuState::Destroyed); }
+    $if (s == VcpuState::Halted && e == VcpuSignal::DestroyRequested) { $ret Option[VcpuState]::Some(VcpuState::Destroyed); }
+    $if (s == VcpuState::VmcsLoaded && (e == VcpuSignal::DestroyRequested || e == VcpuSignal::EntryFailed)) { $ret Option[VcpuState]::Some(VcpuState::Destroyed); }
+    $ret Option[VcpuState]::None;
+}

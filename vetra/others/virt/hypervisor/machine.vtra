@@ -1,0 +1,114 @@
+$lang: 6;
+# machine.vtra : the tables a monitor keeps about a machine, and the byte form of the one KVM structure needed to register memory. Slot rules are those of
+# $lib::virt::memory; the regions here only describe, they hold no bytes.
+$import: ./errors;
+$import: ../memory/errors;
+$import: ../memory/guest;
+$import: ../common/bytes;
+
+$struct: GuestMemoryRegion {
+    uint32 slot;
+    uint64 guest_phys_addr;
+    uint64 size_bytes;
+    uint64 host_virt_addr;
+    bool read_only;
+    bool log_dirty;
+}
+
+$struct: DeviceRange {
+    str device_id;
+    bool is_mmio;
+    uint64 base;
+    uint64 length;
+}
+
+$struct: MachineLayout {
+    GuestMemoryMap memory;
+    $list[DeviceRange] devices;
+}
+
+$fn: MachineLayout_new() -> MachineLayout {
+    $ret MachineLayout { memory: GuestMemoryMap_new(), devices: [] };
+}
+
+$fn: machine_overlaps(a: uint64, an: uint64, b: uint64, bn: uint64) -> bool {
+    $ret a < b + bn && b < a + an;
+}
+
+# true when [base, base+length) meets a memory region; the end must not wrap
+$fn: machine_meets_memory(m: &MachineLayout, base: uint64, length: uint64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < m.memory.regions.len()) {
+        $var: MemSlot s <- m.memory.regions[i].slot;
+        $if (machine_overlaps(base, length, s.guest_phys_start, s.size)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: MachineLayout_set_memory_region(m: &mut MachineLayout, r: &GuestMemoryRegion) -> Result[bool, HypervisorFault] {
+    $var: MemSlot s <- MemSlot { slot_id: r.slot, guest_phys_start: r.guest_phys_addr, size: r.size_bytes, host_addr: r.host_virt_addr, read_only: r.read_only };
+    $var: Result[bool, HypervisorFault] overlap <- Result[bool, HypervisorFault]::Err(hypervisor_fault(HypervisorError::ERR_HYPERVISOR_MEMORY_REGION_OVERLAP, r.guest_phys_addr));
+    $match: guest_check_slot(&m.memory, &s, 0xFFFFFFFFFFFFFFFF) {
+        Result::Err(f) => { $ret overlap; }
+        Result::Ok(b) => { }
+    }
+    $var: uint64 i <- 0;
+    $while (i < m.devices.len()) {
+        $if (m.devices[i].is_mmio && machine_overlaps(r.guest_phys_addr, r.size_bytes, m.devices[i].base, m.devices[i].length)) { $ret overlap; }
+        i <- i + 1;
+    }
+    guest_insert(&mut m.memory, GuestRegion { slot: s, data: [] });
+    $ret Result[bool, HypervisorFault]::Ok(true);
+}
+
+$fn: MachineLayout_attach_device(m: &mut MachineLayout, d: DeviceRange) -> Result[bool, HypervisorFault] {
+    $var: Result[bool, HypervisorFault] conflict <- Result[bool, HypervisorFault]::Err(hypervisor_fault(HypervisorError::ERR_HYPERVISOR_DEVICE_CONFLICT, d.base));
+    $var: uint64 limit <- 0x10000;
+    $if (d.is_mmio) { limit <- (1 as uint64) <&s 48; }
+    $if (d.length == 0 || d.base >= limit || d.length > limit - d.base) { $ret conflict; }
+    $if (d.is_mmio && machine_meets_memory(m, d.base, d.length)) { $ret conflict; }
+    $var: uint64 i <- 0;
+    $while (i < m.devices.len()) {
+        $var: DeviceRange o <- m.devices[i];
+        $if (o.device_id == d.device_id || (o.is_mmio == d.is_mmio && machine_overlaps(d.base, d.length, o.base, o.length))) { $ret conflict; }
+        i <- i + 1;
+    }
+    m.devices.push(d);
+    $ret Result[bool, HypervisorFault]::Ok(true);
+}
+
+# the device that owns a whole access; an access that only partly falls in a range has no owner
+$fn: MachineLayout_route(m: &MachineLayout, is_mmio: bool, at: uint64, size: uint64) -> Option[str] {
+    $var: uint64 i <- 0;
+    $while (i < m.devices.len()) {
+        $var: DeviceRange d <- m.devices[i];
+        $if (d.is_mmio == is_mmio && at >= d.base && at - d.base < d.length && size <= d.length - (at - d.base)) { $ret Option[str]::Some(d.device_id); }
+        i <- i + 1;
+    }
+    $ret Option[str]::None;
+}
+
+# ---- KVM request numbers (the ioctl encoding: direction, size, type 0xAE, number) ---------------------------
+$fn: kvm_request(direction: uint64, number: uint64, size: uint64) -> uint64 {
+    $ret (direction <&s 30) | (size <&s 16) | (0xAE <&s 8) | number;
+}
+$fn: kvm_get_api_version_request() -> uint64 { $ret kvm_request(0, 0x00, 0); }
+$fn: kvm_create_vm_request() -> uint64 { $ret kvm_request(0, 0x01, 0); }
+$fn: kvm_create_vcpu_request() -> uint64 { $ret kvm_request(0, 0x41, 0); }
+$fn: kvm_run_request() -> uint64 { $ret kvm_request(0, 0x80, 0); }
+$fn: kvm_set_user_memory_region_request() -> uint64 { $ret kvm_request(1, 0x46, 32); }
+
+# struct kvm_userspace_memory_region
+$fn: kvm_memory_region_bytes(r: &GuestMemoryRegion) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 flags <- 0;
+    $if (r.log_dirty) { flags <- flags | 1; }
+    $if (r.read_only) { flags <- flags | 2; }
+    virt_push_le(&mut out, 4, r.slot as uint64);
+    virt_push_le(&mut out, 4, flags);
+    virt_push_le(&mut out, 8, r.guest_phys_addr);
+    virt_push_le(&mut out, 8, r.size_bytes);
+    virt_push_le(&mut out, 8, r.host_virt_addr);
+    $ret out;
+}

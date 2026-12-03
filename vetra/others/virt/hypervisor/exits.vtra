@@ -1,0 +1,89 @@
+$lang: 6;
+# exits.vtra : decoding of Intel VM exit information. Every value comes from the guest side of the boundary and is checked.
+$import: ./errors;
+
+$const: uint64 EXIT_REASON_EXCEPTION_OR_NMI <- 0;
+$const: uint64 EXIT_REASON_EXTERNAL_INTERRUPT <- 1;
+$const: uint64 EXIT_REASON_TRIPLE_FAULT <- 2;
+$const: uint64 EXIT_REASON_CPUID <- 10;
+$const: uint64 EXIT_REASON_HLT <- 12;
+$const: uint64 EXIT_REASON_VMCALL <- 18;
+$const: uint64 EXIT_REASON_VMXON <- 27;
+$const: uint64 EXIT_REASON_CR_ACCESS <- 28;
+$const: uint64 EXIT_REASON_IO_INSTRUCTION <- 30;
+$const: uint64 EXIT_REASON_RDMSR <- 31;
+$const: uint64 EXIT_REASON_WRMSR <- 32;
+$const: uint64 EXIT_REASON_EPT_VIOLATION <- 48;
+
+$struct: VmExitInformation {
+    uint32 exit_reason;
+    uint64 exit_qualification;
+    uint64 guest_linear_address;
+    uint64 guest_physical_address;
+    uint32 instruction_length;
+}
+
+$struct: IoExit {
+    uint64 port;
+    uint64 size;
+    bool is_write;
+    bool string_operation;
+    bool repeated;
+}
+
+$struct: EptExit {
+    bool read;
+    bool write;
+    bool fetch;
+    uint64 permitted;
+    bool linear_address_valid;
+}
+
+$enum: ExitAction : uint8 {
+    EmulateAndAdvance = 0, MapAndRetry = 1, HaltVcpu = 2, HandleInterrupt = 3, InjectUndefined = 4, StopMachine = 5, EntryFailure = 6
+}
+
+$fn: vm_exit_basic_reason(info: &VmExitInformation) -> uint64 { $ret (info.exit_reason as uint64) & 0xFFFF; }
+$fn: vm_exit_is_entry_failure(info: &VmExitInformation) -> bool { $ret ((info.exit_reason as uint64) & 0x80000000) != 0; }
+
+# bits 2..0 hold the size minus one (only 1, 2 and 4 byte accesses exist), bit 3 is set for input, the port is in bits 31..16
+$fn: vm_exit_decode_io(qualification: uint64) -> Result[IoExit, HypervisorFault] {
+    $var: uint64 code <- qualification & 7;
+    $if (code != 0 && code != 1 && code != 3) { $ret Result[IoExit, HypervisorFault]::Err(hypervisor_fault(HypervisorError::ERR_HYPERVISOR_EMULATION_FAILED, qualification)); }
+    $ret Result[IoExit, HypervisorFault]::Ok(IoExit { port: (qualification >&s 16) & 0xFFFF, size: code + 1, is_write: (qualification & 8) == 0,
+                                                       string_operation: (qualification & 16) != 0, repeated: (qualification & 32) != 0 });
+}
+
+$fn: vm_exit_decode_ept(qualification: uint64) -> EptExit {
+    $ret EptExit { read: (qualification & 1) != 0, write: (qualification & 2) != 0, fetch: (qualification & 4) != 0,
+                   permitted: (qualification >&s 3) & 7, linear_address_valid: (qualification & 0x80) != 0 };
+}
+
+# what the handler must do; the instruction pointer is advanced only for EmulateAndAdvance
+$fn: vm_exit_classify(info: &VmExitInformation) -> Result[ExitAction, HypervisorFault] {
+    $if (vm_exit_is_entry_failure(info)) { $ret Result[ExitAction, HypervisorFault]::Ok(ExitAction::EntryFailure); }
+    $var: uint64 r <- vm_exit_basic_reason(info);
+    $if (r == EXIT_REASON_CPUID || r == EXIT_REASON_IO_INSTRUCTION || r == EXIT_REASON_VMCALL || r == EXIT_REASON_CR_ACCESS || r == EXIT_REASON_RDMSR || r == EXIT_REASON_WRMSR) {
+        $ret Result[ExitAction, HypervisorFault]::Ok(ExitAction::EmulateAndAdvance);
+    }
+    $if (r == EXIT_REASON_EPT_VIOLATION) { $ret Result[ExitAction, HypervisorFault]::Ok(ExitAction::MapAndRetry); }
+    $if (r == EXIT_REASON_HLT) { $ret Result[ExitAction, HypervisorFault]::Ok(ExitAction::HaltVcpu); }
+    $if (r == EXIT_REASON_EXTERNAL_INTERRUPT || r == EXIT_REASON_EXCEPTION_OR_NMI) { $ret Result[ExitAction, HypervisorFault]::Ok(ExitAction::HandleInterrupt); }
+    $if (r == EXIT_REASON_VMXON) { $ret Result[ExitAction, HypervisorFault]::Ok(ExitAction::InjectUndefined); }
+    $if (r == EXIT_REASON_TRIPLE_FAULT) { $ret Result[ExitAction, HypervisorFault]::Ok(ExitAction::StopMachine); }
+    $ret Result[ExitAction, HypervisorFault]::Err(hypervisor_fault(HypervisorError::ERR_HYPERVISOR_UNHANDLED_VM_EXIT, r));
+}
+
+# the instruction pointer after the handler; instructions are 1 to 15 bytes long
+$fn: vm_exit_next_rip(info: &VmExitInformation, rip: uint64) -> Result[uint64, HypervisorFault] {
+    $var: ExitAction a <- vm_exit_classify(info)?;
+    $if (a != ExitAction::EmulateAndAdvance && a != ExitAction::HaltVcpu) { $ret Result[uint64, HypervisorFault]::Ok(rip); }
+    $var: uint64 n <- info.instruction_length as uint64;
+    $if (n == 0 || n > 15) { $ret Result[uint64, HypervisorFault]::Err(hypervisor_fault(HypervisorError::ERR_HYPERVISOR_EMULATION_FAILED, n)); }
+    $ret Result[uint64, HypervisorFault]::Ok(wrapping_add(rip, n));
+}
+
+$fn: hypervisor_error_is_fatal_for_vm(code: HypervisorError) -> bool {
+    $ret code == HypervisorError::ERR_HYPERVISOR_TRIPLE_FAULT || code == HypervisorError::ERR_HYPERVISOR_VM_ENTRY_INVALID_STATE
+        || code == HypervisorError::ERR_HYPERVISOR_VMCB_INVALID || code == HypervisorError::ERR_HYPERVISOR_UNHANDLED_VM_EXIT;
+}
