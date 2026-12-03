@@ -457,7 +457,7 @@ def lower_ast(text, bd_registry):
             break
 
     # Constants mapped directly
-    const_map = {"pi": "MATH_PI", "PI": "MATH_PI", "e": "MATH_E", "inf": "MATH_HUGE_F64", "infty": "MATH_HUGE_F64"}
+    const_map = {"pi": "MATH_PI", "PI": "MATH_PI", "e": "MATH_E", "inf": "math_inf_f64()", "infty": "math_inf_f64()"}
 
     # Scalar parameter list
     p_names = []
@@ -481,6 +481,27 @@ def lower_ast(text, bd_registry):
                 f_names.append(slot_name)
     f_idx = {name: i for i, name in enumerate(f_names)}
 
+    def natural_log_argument(node):
+        if node[0] != "call" or len(node[2]) != 1:
+            return None
+        low = node[1].lower()
+        canon = re.sub(r"[^a-z0-9_]", "_", FUNC_ALIASES.get(low, low))
+        if CORE_FUNCS.get(canon, ("", 0))[0] != "math_ln_f64":
+            return None
+        return node[2][0]
+
+    def emit_product(l, r):
+        """u * ln(u) has the limit zero at u = 0, where the plain product is not a number."""
+        for factor, log in ((l, r), (r, l)):
+            u = natural_log_argument(log)
+            if u is None:
+                continue
+            if factor == u:
+                return f"gx_xlogx({emit(u)})"
+            if factor[0] == "bin" and factor[1] == "*" and factor[3] == u:
+                return f"({emit(factor[2])} * gx_xlogx({emit(u)}))"
+        return None
+
     def emit(node):
         k = node[0]
         if k == "num":
@@ -501,6 +522,10 @@ def lower_ast(text, bd_registry):
             return f"(0.0 - {emit(node[1])})"
         if k == "bin":
             _, op, l, r = node
+            if op == "*":
+                product = emit_product(l, r)
+                if product is not None:
+                    return product
             return f"({emit(l)} {op} {emit(r)})"
         if k == "pow":
             _, b, e = node
@@ -733,6 +758,8 @@ $fn: gx_atanh(a: float64) -> float64 {{ $ret 0.5 * math_ln_f64((1.0 + a) / (1.0 
 $fn: gx_cbrt(a: float64) -> float64 {{ $if (a < 0.0) {{ $ret 0.0 - math_pow_f64(0.0 - a, 1.0 / 3.0); }} $ret math_pow_f64(a, 1.0 / 3.0); }}
 $fn: gx_sign(a: float64) -> float64 {{ $if (a > 0.0) {{ $ret 1.0; }} $if (a < 0.0) {{ $ret -1.0; }} $ret 0.0; }}
 $fn: gx_relu(a: float64) -> float64 {{ $if (a > 0.0) {{ $ret a; }} $ret 0.0; }}
+# a times its natural logarithm, taking the limit from the right at zero (zero approached from below)
+$fn: gx_xlogx(a: float64) -> float64 {{ $if (a == 0.0) {{ $ret 0.0 * -1.0; }} $ret a * math_ln_f64(a); }}
 $fn: gx_sigmoid(a: float64) -> float64 {{ $ret 1.0 / (1.0 + math_exp_f64(0.0 - a)); }}
 $fn: gx_asec(a: float64) -> float64 {{ $ret math_acos_f64(1.0 / a); }}
 $fn: gx_acsc(a: float64) -> float64 {{ $ret math_asin_f64(1.0 / a); }}
