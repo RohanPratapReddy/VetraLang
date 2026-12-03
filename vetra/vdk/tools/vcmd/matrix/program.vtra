@@ -93,7 +93,7 @@ $fn: dispatch(c: &mut Ctx, word: str, rest: &$list[str]) -> int64 {
     $if (word == "run" || word == "exec" || word == "debug" || word == "profile" || word == "load_from" || word == "checkpoint") {
         $ret execution_command(c, word, rest);
     }
-    $if (word == "vre" || word == "vvm") {
+    $if (word == "vre" || word == "vvm" || word == "mvc") {
         $ret product_command(c, word, rest);
     }
     $if (word == "runtime") {
@@ -283,7 +283,7 @@ $fn: run_line(c: &mut Ctx, args: &$list[str]) -> int64 {
         $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "vetrac " + word + ": vetrac has the compiler commands only; use vetra");
     }
     $var: bool known <- find_command(word).length > 0;
-    $var: bool forwards <- word == "seal" || word == "keys" || word == "vre" || word == "vvm";
+    $var: bool forwards <- word == "seal" || word == "keys" || word == "vre" || word == "vvm" || word == "mvc";
     $if (known && !forwards && (c.help == 1 || asks(&rest, "--help", "-h"))) {
         c.passthrough <- 1;
         h_out(help_text(word));
