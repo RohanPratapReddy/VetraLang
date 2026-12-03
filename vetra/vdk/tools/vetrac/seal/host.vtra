@@ -262,6 +262,164 @@ $fn:"seal_mark_folder"(&SealRecord r, &[uint8] out, str folder) -> bool {
 # creation time of the folder itself (a copy is another folder) and, inside a container that announces itself, the host name. Only marks
 # every user can read are taken, so that the answer does not depend on who asks; device numbers are left out because they can change at a
 # restart. An exact clone or snapshot of a whole disk keeps all of these.
+# ---- marks that a copy of a whole virtual machine changes -------------------------------------------------------
+# A virtual machine clone keeps the machine identifier and the disk, folder numbers included. What cloning tools and cloud launches do
+# change, and any user may read, is the hardware address of the virtual network cards and the cloud instance identifier. Physical cards
+# are not used: plugging a dock or an adapter would replace the key. The generation identifier that some hypervisors offer is not readable
+# from a program on Linux.
+$const: uint64 SEAL_CARD_LENGTH <- 17;
+$const: uint64 SEAL_CARD_LIMIT <- 16;
+
+$struct:SealCards { uint64 count; Arr[uint8:272] text; }
+
+# whether the text at data[0..length) holds word
+$fn:"seal_holds"(&[uint8] data, uint64 length, str word) -> bool {
+    $var: uint64 at <- 0;
+    $var: uint64 i <- 0;
+    $while (at + word.len() <= length) {
+        i <- 0;
+        $while (i < word.len() && data[at + i] == word.byte_at(i) as uint8) { i += 1; }
+        $if (i == word.len()) { $ret true; }
+        at += 1;
+    }
+    $ret false;
+}
+
+# a kernel release of the Windows subsystem: its virtual cards get a new address at every start
+$fn:"seal_windows_subsystem"(&[uint8] release, uint64 length) -> bool {
+    $ret seal_holds(release, length, "icrosoft") || seal_holds(release, length, "WSL");
+}
+
+$fn:"seal_card_prefix"(&[uint8] address, str prefix) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < prefix.len()) {
+        $if (address[i] != prefix.byte_at(i) as uint8) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+# whether a card counts: it has a device behind it, its address is the permanent one (assignment type '0') and it belongs to a virtual
+# machine: a virtio device, or an address in a range of a hypervisor
+$fn:"seal_card_counts"(&[uint8] address, uint8 assignment, bool virtio) -> bool {
+    $if (address.len() < SEAL_CARD_LENGTH || assignment != 48) { $ret false; }
+    $if (virtio) { $ret true; }
+    $ret seal_card_prefix(address, "52:54:00") || seal_card_prefix(address, "00:16:3e") || seal_card_prefix(address, "00:15:5d")
+        || seal_card_prefix(address, "08:00:27") || seal_card_prefix(address, "00:50:56") || seal_card_prefix(address, "00:0c:29")
+        || seal_card_prefix(address, "00:05:69") || seal_card_prefix(address, "00:1c:14");
+}
+
+# keeps the addresses in ascending order, so the order in which the system lists the cards does not matter; the largest fall off a full list
+$fn:"seal_card_add"(&SealCards cards, &[uint8] address) {
+    $var: uint64 at <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: bool less <- false;
+    $while (at < cards.count) {
+        i <- 0;
+        $while (i < SEAL_CARD_LENGTH && cards.text[at * SEAL_CARD_LENGTH + i] == address[i]) { i += 1; }
+        less <- i < SEAL_CARD_LENGTH && address[i] < cards.text[at * SEAL_CARD_LENGTH + i];
+        $if (less) { $break; }
+        at += 1;
+    }
+    $if (at == SEAL_CARD_LIMIT) { $ret; }
+    $if (cards.count < SEAL_CARD_LIMIT) { cards.count <- cards.count + 1; }
+    k <- cards.count - 1;
+    $while (k > at) {
+        i <- 0;
+        $while (i < SEAL_CARD_LENGTH) {
+            cards.text[k * SEAL_CARD_LENGTH + i] <- cards.text[(k - 1) * SEAL_CARD_LENGTH + i];
+            i += 1;
+        }
+        k -= 1;
+    }
+    i <- 0;
+    $while (i < SEAL_CARD_LENGTH) {
+        cards.text[at * SEAL_CARD_LENGTH + i] <- address[i];
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"seal_card_file"(&[uint8] out, &[uint8] name, uint64 length, str leaf) -> bool {
+    $var: SealRecord r;
+    $var: uint64 i <- 0;
+    r.used <- 0;
+    r.full <- false;
+    seal_record_text(&r, out, "/sys/class/net/");
+    $while (i < length) { seal_record_byte(&r, out, name[i]); i += 1; }
+    seal_record_text(&r, out, leaf);
+    seal_record_byte(&r, out, 0);
+    $ret !r.full;
+}
+
+$fn:"seal_card_look"(&SealCards cards, &[uint8] name, uint64 length) {
+    $var: Arr[uint8:512] path;
+    $var: Arr[uint8:64] address;
+    $var: Arr[uint8:16] assignment;
+    $var: Arr[uint8:144] state;
+    $var: bool virtio <- false;
+    $if (!seal_card_file(path[0:512], name, length, "/device")) { $ret; }
+    $if ($sys_call(4, (&path) as ptr, (&state) as ptr, 0) != 0) { $ret; }
+    $if (!seal_card_file(path[0:512], name, length, "/device/features")) { $ret; }
+    virtio <- $sys_call(4, (&path) as ptr, (&state) as ptr, 0) == 0;
+    $if (!seal_card_file(path[0:512], name, length, "/addr_assign_type")) { $ret; }
+    $if (seal_load(path[0:512], assignment[0:16]) < 1) { $ret; }
+    $if (!seal_card_file(path[0:512], name, length, "/address")) { $ret; }
+    $if (seal_load(path[0:512], address[0:64]) < SEAL_CARD_LENGTH as int64) { $ret; }
+    $if (seal_card_counts(address[0:SEAL_CARD_LENGTH], assignment[0], virtio)) { seal_card_add(cards, address[0:SEAL_CARD_LENGTH]); }
+    $ret;
+}
+
+$fn:"seal_cards_find"(&SealCards cards) {
+    $var: Arr[uint8:512] path;
+    $var: Arr[uint8:4096] entries;
+    $var: uint64 at <- 0;
+    $var: uint64 size <- 0;
+    $var: uint64 length <- 0;
+    $var: int64 n <- 0;
+    $if (!seal_path(path[0:512], "/sys/class/net", "")) { $ret; }
+    $var: int64 fd <- seal_open_read(path[0:512]);
+    $if (fd < 0) { $ret; }
+    $while (true) {
+        # getdents64: record length at 16, name at 19
+        n <- $sys_call(217, fd, (&entries) as ptr, 4096, 0);
+        $if (n <= 0) { $break; }
+        at <- 0;
+        $while (at + 19 < n as uint64) {
+            size <- seal_little(entries[0:4096], at + 16, 2);
+            $if (size < 20 || at + size > n as uint64) { $break; }
+            length <- 0;
+            $while (19 + length < size && entries[at + 19 + length] != 0) { length += 1; }
+            $if (length > 0 && entries[at + 19] != 46) { seal_card_look(cards, entries[(at + 19):(at + 19 + length)], length); }
+            at += size;
+        }
+    }
+    seal_close(fd);
+    $ret;
+}
+
+$fn:"seal_mark_clone"(&SealRecord r, &[uint8] out) {
+    $var: SealCards cards;
+    $var: Arr[uint8:256] path;
+    $var: Arr[uint8:256] release;
+    $var: uint64 i <- 0;
+    $var: int64 n <- 0;
+    seal_mark_file(r, out, "instance", "/var/lib/cloud/data/instance-id");
+    $if (!seal_path(path[0:256], "/proc/sys/kernel/osrelease", "")) { $ret; }
+    n <- seal_load(path[0:256], release[0:256]);
+    $if (n > 0) { $if (seal_windows_subsystem(release[0:256], n as uint64)) { $ret; } }
+    cards.count <- 0;
+    seal_cards_find(&cards);
+    $while (i < cards.count * SEAL_CARD_LENGTH) {
+        $if (i % SEAL_CARD_LENGTH == 0) { seal_record_text(r, out, "card="); }
+        seal_record_byte(r, out, cards.text[i]);
+        i += 1;
+        $if (i % SEAL_CARD_LENGTH == 0) { seal_record_text(r, out, "\n"); }
+    }
+    $ret;
+}
+
 $fn:"seal_environment"(str folder, &[uint8] digest) -> bool {
     $var: Arr[uint8:2048] marks;
     $var: SealRecord r;
@@ -270,6 +428,7 @@ $fn:"seal_environment"(str folder, &[uint8] digest) -> bool {
     seal_mark_file(&r, marks[0:2048], "machine", "/etc/machine-id");
     seal_mark_file(&r, marks[0:2048], "maker", "/sys/class/dmi/id/sys_vendor");
     seal_mark_file(&r, marks[0:2048], "model", "/sys/class/dmi/id/product_name");
+    seal_mark_clone(&r, marks[0:2048]);
     $if (!seal_mark_folder(&r, marks[0:2048], folder)) { $ret false; }
     $if (seal_exists("/.dockerenv") || seal_exists("/run/.containerenv")) { seal_system_field(&r, marks[0:2048], "host", 1); }
     $if (r.full) { $ret false; }

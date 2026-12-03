@@ -1,14 +1,23 @@
 $lang: 6;
 # prime.vtra : the prime nearest to a 256 bit number, for the installation key recipe.
-# Numbers are four little endian 64 bit limbs. The test is trial division followed by strong probable prime rounds to fixed small prime bases.
+# Numbers are four little endian 64 bit limbs. Candidates are first sieved by every small prime (the remainders of the starting number are
+# computed once), then put to strong probable prime rounds with fixed small prime bases, in Montgomery form.
 $import: ../../../vre/vlib/stdlib/crypto/primitives/number;
+$import: ../../../vre/vlib/_base/crypto/hash/bytes;
 
 $const: uint64 SEAL_PRIME_LIMBS <- 4;
 $const: uint64 SEAL_PRIME_TRIAL_BOUND <- 2000;
+$const: uint64 SEAL_PRIME_SIEVE <- 320;
 $const: uint64 SEAL_PRIME_ROUNDS <- 40;
 $const: uint64 SEAL_PRIME_REACH <- 100000;
 $const: int64 SEAL_PRIME_OK <- 0;
 $const: int64 SEAL_PRIME_EXHAUSTED <- 1;
+
+# the odd primes below the trial bound and the remainders of one number by them
+$struct:SealSieve { uint64 count; Arr[uint64:320] prime; Arr[uint64:320] rest; }
+
+# an odd modulus with what Montgomery multiplication needs: -1/n mod 2^64, R mod n (one), R^2 mod n and n - one
+$struct:SealModulus { Arr[uint64:4] n; uint64 inverse; Arr[uint64:4] one; Arr[uint64:4] square; Arr[uint64:4] minus; }
 
 $fn:"seal_prime_small"(uint64 n) -> bool {
     $var: uint64 d <- 3;
@@ -24,15 +33,51 @@ $fn:"seal_prime_small"(uint64 n) -> bool {
 
 $fn:"seal_prime_fits_word"(&[uint64] n) -> bool { $ret n[1] == 0 && n[2] == 0 && n[3] == 0; }
 
-# the remainder of n by one word
+# numbers below this are decided by trial division alone
+$fn:"seal_prime_tiny"(&[uint64] n) -> bool { $ret seal_prime_fits_word(n) && n[0] < SEAL_PRIME_TRIAL_BOUND * SEAL_PRIME_TRIAL_BOUND; }
+
+# the remainder of n by d (below 2^32), half a limb at a time
 $fn:"seal_prime_remainder"(&[uint64] n, uint64 d) -> uint64 {
-    $var: Arr[uint64:4] q;
-    $var: Arr[uint64:1] divisor;
-    $var: Arr[uint64:1] rest;
-    divisor[0] <- d;
-    $var: int64 st <- bn_div_rem_vartime(q[0:4], rest[0:1], n, divisor[0:1]);
-    $if (st != 0) { $ret 0; }
-    $ret rest[0];
+    $var: uint64 rest <- 0;
+    $var: uint64 i <- 4;
+    $while (i > 0) {
+        i -= 1;
+        rest <- ((rest <&s 32) | (n[i] >&s 32)) % d;
+        rest <- ((rest <&s 32) | (n[i] & 0xFFFFFFFF)) % d;
+    }
+    $ret rest;
+}
+
+$fn:"seal_sieve_start"(&SealSieve s, &[uint64] n) {
+    $var: uint64 d <- 3;
+    s.count <- 0;
+    $while (d < SEAL_PRIME_TRIAL_BOUND && s.count < SEAL_PRIME_SIEVE) {
+        $if (seal_prime_small(d)) {
+            s.prime[s.count] <- d;
+            s.rest[s.count] <- seal_prime_remainder(n, d);
+            s.count <- s.count + 1;
+        }
+        d += 2;
+    }
+    $ret;
+}
+
+# whether a small prime divides start - distance (down) or start + distance
+$fn:"seal_sieve_divides"(&SealSieve s, uint64 distance, bool down) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 step <- 0;
+    $while (i < s.count) {
+        p <- s.prime[i];
+        step <- distance % p;
+        $if (down) {
+            $if (step == s.rest[i]) { $ret true; }
+        } $else {
+            $if ((s.rest[i] + step) % p == 0) { $ret true; }
+        }
+        i += 1;
+    }
+    $ret false;
 }
 
 # out <- n - small (borrow) or n + small (carry)
@@ -43,42 +88,128 @@ $fn:"seal_prime_shift"(&[uint64] out, &[uint64] n, uint64 small, bool down) -> u
     $ret bn_adc(out, n, step[0:4]);
 }
 
+# out <- a * b / R mod n (coarsely integrated operand scanning); a and b below n
+$fn:"seal_mont_mul"(&SealModulus m, &[uint64] out, &[uint64] a, &[uint64] b) {
+    $var: Arr[uint64:6] t;
+    $var: Arr[uint64:4] reduced;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 lo <- 0;
+    $var: uint64 sum <- 0;
+    $var: uint64 carry <- 0;
+    $var: uint64 factor <- 0;
+    $while (i < 6) { t[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < 4) {
+        carry <- 0;
+        j <- 0;
+        $while (j < 4) {
+            lo <- hash_mul128(a[j], b[i], &hi);
+            sum <- wrapping_add(lo, t[j]);
+            $if (sum < lo) { hi <- hi + 1; }
+            lo <- wrapping_add(sum, carry);
+            $if (lo < sum) { hi <- hi + 1; }
+            t[j] <- lo;
+            carry <- hi;
+            j += 1;
+        }
+        sum <- wrapping_add(t[4], carry);
+        $if (sum < carry) { t[5] <- 1; } $else { t[5] <- 0; }
+        t[4] <- sum;
+        factor <- wrapping_mul(t[0], m.inverse);
+        lo <- hash_mul128(factor, m.n[0], &hi);
+        sum <- wrapping_add(lo, t[0]);
+        $if (sum < lo) { hi <- hi + 1; }
+        carry <- hi;
+        j <- 1;
+        $while (j < 4) {
+            lo <- hash_mul128(factor, m.n[j], &hi);
+            sum <- wrapping_add(lo, t[j]);
+            $if (sum < lo) { hi <- hi + 1; }
+            lo <- wrapping_add(sum, carry);
+            $if (lo < sum) { hi <- hi + 1; }
+            t[j - 1] <- lo;
+            carry <- hi;
+            j += 1;
+        }
+        sum <- wrapping_add(t[4], carry);
+        t[3] <- sum;
+        $if (sum < carry) { t[4] <- t[5] + 1; } $else { t[4] <- t[5]; }
+        i += 1;
+    }
+    $var: uint64 borrow <- bn_sbb(reduced[0:4], t[0:4], m.n[0:4]);
+    $if (t[4] != 0 || borrow == 0) { bn_copy(out, reduced[0:4]); } $else { bn_copy(out, t[0:4]); }
+    $ret;
+}
+
+# x <- 2 x mod n
+$fn:"seal_mont_double"(&SealModulus m, &[uint64] x) {
+    $var: Arr[uint64:4] twice;
+    $var: Arr[uint64:4] reduced;
+    $var: uint64 carry <- bn_adc(twice[0:4], x, x);
+    $var: uint64 borrow <- bn_sbb(reduced[0:4], twice[0:4], m.n[0:4]);
+    $if (carry != 0 || borrow == 0) { bn_copy(x, reduced[0:4]); } $else { bn_copy(x, twice[0:4]); }
+    $ret;
+}
+
+# n odd and above one
+$fn:"seal_modulus_start"(&SealModulus m, &[uint64] n) {
+    $var: Arr[uint64:4] x;
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 1;
+    bn_copy(m.n[0:4], n);
+    # Newton: each step doubles the number of correct bits of 1/n
+    $while (i < 6) {
+        v <- wrapping_mul(v, wrapping_sub(2, wrapping_mul(n[0], v)));
+        i += 1;
+    }
+    m.inverse <- wrapping_sub(0, v);
+    bn_set_u64(x[0:4], 1);
+    i <- 0;
+    $while (i < 256) { seal_mont_double(m, x[0:4]); i += 1; }
+    bn_copy(m.one[0:4], x[0:4]);
+    i <- 0;
+    $while (i < 256) { seal_mont_double(m, x[0:4]); i += 1; }
+    bn_copy(m.square[0:4], x[0:4]);
+    $var: uint64 borrow <- bn_sbb(m.minus[0:4], n, m.one[0:4]);
+    $ret;
+}
+
 # one strong probable prime round: n - 1 = odd * 2^twos
-$fn:"seal_prime_round"(&[uint64] n, &[uint64] minus_one, &[uint64] odd, uint64 twos, uint64 base) -> bool {
+$fn:"seal_prime_round"(&SealModulus m, &[uint64] odd, uint64 twos, uint64 base) -> bool {
     $var: Arr[uint64:4] b;
     $var: Arr[uint64:4] x;
-    $var: Arr[uint64:4] one;
+    $var: uint64 bit <- 256;
     $var: uint64 i <- 1;
     bn_set_u64(b[0:4], base);
-    bn_set_u64(one[0:4], 1);
-    bn_mod_pow(x[0:4], b[0:4], odd, n);
-    $if (bn_cmp_vartime(x[0:4], one[0:4]) == 0) { $ret true; }
-    $if (bn_cmp_vartime(x[0:4], minus_one) == 0) { $ret true; }
+    seal_mont_mul(m, b[0:4], b[0:4], m.square[0:4]);
+    bn_copy(x[0:4], m.one[0:4]);
+    $while (bit > 0) {
+        bit -= 1;
+        seal_mont_mul(m, x[0:4], x[0:4], x[0:4]);
+        $if (((odd[bit // 64] >&s (bit % 64)) & 1) == 1) { seal_mont_mul(m, x[0:4], x[0:4], b[0:4]); }
+    }
+    $if (bn_cmp_vartime(x[0:4], m.one[0:4]) == 0) { $ret true; }
+    $if (bn_cmp_vartime(x[0:4], m.minus[0:4]) == 0) { $ret true; }
     $while (i < twos) {
-        bn_mod_mul(x[0:4], x[0:4], x[0:4], n);
-        $if (bn_cmp_vartime(x[0:4], minus_one) == 0) { $ret true; }
+        seal_mont_mul(m, x[0:4], x[0:4], x[0:4]);
+        $if (bn_cmp_vartime(x[0:4], m.minus[0:4]) == 0) { $ret true; }
         i += 1;
     }
     $ret false;
 }
 
-$fn:"seal_prime_test"(&[uint64] n) -> bool {
-    $var: Arr[uint64:4] minus_one;
+# the rounds, for an odd n that trial division cannot decide
+$fn:"seal_prime_rounds"(&[uint64] n) -> bool {
+    $var: SealModulus m;
     $var: Arr[uint64:4] odd;
-    $var: uint64 d <- 3;
     $var: uint64 twos <- 0;
     $var: uint64 rounds <- 0;
     $var: uint64 base <- 2;
     $var: uint64 i <- 0;
-    $if (seal_prime_fits_word(n) && n[0] < SEAL_PRIME_TRIAL_BOUND * SEAL_PRIME_TRIAL_BOUND) { $ret seal_prime_small(n[0]); }
-    $if ((n[0] & 1) == 0) { $ret false; }
-    $while (d < SEAL_PRIME_TRIAL_BOUND) {
-        $if (seal_prime_small(d) && seal_prime_remainder(n, d) == 0) { $ret false; }
-        d += 2;
-    }
-    $var: uint64 borrow <- seal_prime_shift(minus_one[0:4], n, 1, true);
+    $var: uint64 borrow <- seal_prime_shift(odd[0:4], n, 1, true);
     $if (borrow != 0) { $ret false; }
-    bn_copy(odd[0:4], minus_one[0:4]);
     $while ((odd[0] & 1) == 0) {
         i <- 0;
         $while (i < 3) {
@@ -88,9 +219,10 @@ $fn:"seal_prime_test"(&[uint64] n) -> bool {
         odd[3] <- odd[3] >&s 1;
         twos += 1;
     }
+    seal_modulus_start(&m, n);
     $while (rounds < SEAL_PRIME_ROUNDS) {
         $if (seal_prime_small(base)) {
-            $if (!seal_prime_round(n, minus_one[0:4], odd[0:4], twos, base)) { $ret false; }
+            $if (!seal_prime_round(&m, odd[0:4], twos, base)) { $ret false; }
             rounds += 1;
         }
         base += 1;
@@ -98,19 +230,36 @@ $fn:"seal_prime_test"(&[uint64] n) -> bool {
     $ret true;
 }
 
+$fn:"seal_prime_test"(&[uint64] n) -> bool {
+    $var: SealSieve s;
+    $if (seal_prime_tiny(n)) { $ret seal_prime_small(n[0]); }
+    $if ((n[0] & 1) == 0) { $ret false; }
+    seal_sieve_start(&s, n);
+    $if (seal_sieve_divides(&s, 0, true)) { $ret false; }
+    $ret seal_prime_rounds(n);
+}
+
+# whether start - distance or start + distance is prime; candidate receives the number
+$fn:"seal_prime_candidate"(&SealSieve s, &[uint64] candidate, &[uint64] start, uint64 distance, bool down) -> bool {
+    $var: uint64 over <- seal_prime_shift(candidate, start, distance, down);
+    $if (over != 0) { $ret false; }
+    $if (seal_prime_tiny(candidate)) { $ret seal_prime_small(candidate[0]); }
+    $if ((candidate[0] & 1) == 0 || seal_sieve_divides(s, distance, down)) { $ret false; }
+    $ret seal_prime_rounds(candidate);
+}
+
 # out <- the prime closest to n; of two equally close ones the smaller
 $fn:"seal_prime_nearest"(&[uint64] out, &[uint64] n) -> int64 {
+    $var: SealSieve s;
     $var: Arr[uint64:4] candidate;
     $var: uint64 distance <- 0;
-    $var: uint64 over <- 0;
+    seal_sieve_start(&s, n);
     $while (distance <= SEAL_PRIME_REACH) {
-        over <- seal_prime_shift(candidate[0:4], n, distance, true);
-        $if (over == 0 && seal_prime_test(candidate[0:4])) {
+        $if (seal_prime_candidate(&s, candidate[0:4], n, distance, true)) {
             bn_copy(out, candidate[0:4]);
             $ret SEAL_PRIME_OK;
         }
-        over <- seal_prime_shift(candidate[0:4], n, distance, false);
-        $if (over == 0 && seal_prime_test(candidate[0:4])) {
+        $if (seal_prime_candidate(&s, candidate[0:4], n, distance, false)) {
             bn_copy(out, candidate[0:4]);
             $ret SEAL_PRIME_OK;
         }
