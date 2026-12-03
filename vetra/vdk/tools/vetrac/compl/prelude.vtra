@@ -616,3 +616,72 @@ $fn: fmt_double(bits: uint64, narrow: int64, flags: int64, width: int64, precisi
 }
 $fn: fmt_float64(v: float64, flags: int64, width: int64, prec: int64) -> str { $ret fmt_double(__bitcast_i64__(v) as uint64, 0, flags, width, prec); }
 $fn: fmt_float32(v: float32, flags: int64, width: int64, prec: int64) -> str { $ret fmt_double(__bitcast_i64__(v as float64) as uint64, 1, flags, width, prec); }
+
+# a borrowed view of consecutive elements ("&[T]"): a pointer and a count; it owns nothing
+$struct: $slice[T] { ptr data; uint64 count; }
+
+$impl: $slice[T] {
+    $mtd: len() -> uint64 { $ret $cslf.count; }
+    $mtd: is_empty() -> bool { $ret $cslf.count == 0; }
+    $mtd: as_ptr() -> ptr { $ret $cslf.data; }
+    $mtd: index(i: uint64) -> &mut T {
+        $if (i >= $cslf.count) { panic("index out of bounds", 19); $unreachable; }
+        $ret (($cslf.data as uint64) + i * $sizeof[T]) as ptr as &mut T;
+    }
+    $mtd: get(i: uint64) -> Option[T] {
+        $if (i >= $cslf.count) { $ret Option[T]::None; }
+        $var: &mut T slot <- (($cslf.data as uint64) + i * $sizeof[T]) as ptr as &mut T;
+        $ret Option[T]::Some(*slot);
+    }
+    $mtd: first() -> Option[T] { $ret $cslf.get(0); }
+    $mtd: last() -> Option[T] {
+        $if ($cslf.count == 0) { $ret Option[T]::None; }
+        $ret $cslf.get($cslf.count - 1);
+    }
+    $mtd: fill(v: T) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.count) {
+            $var: &mut T slot <- (($cslf.data as uint64) + i * $sizeof[T]) as ptr as &mut T;
+            *slot <- v;
+            i <- i + 1;
+        }
+    }
+    $mtd: swap(i: uint64, j: uint64) -> void {
+        $var: &mut T a <- $cslf.index(i);
+        $var: &mut T b <- $cslf.index(j);
+        $var: T x <- *a;
+        *a <- *b;
+        *b <- x;
+    }
+    $mtd: reverse() -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.count / 2) { $cslf.swap(i, $cslf.count - 1 - i); i <- i + 1; }
+    }
+    $mtd: copy_from(src: $slice[T]) -> void {
+        $if (src.count != $cslf.count) { panic("copy_from needs slices of equal length", 38); $unreachable; }
+        $var: uint64 es <- $sizeof[T];
+        $if (($cslf.data as uint64) <= (src.data as uint64)) { raw_copy($cslf.data, src.data, src.count * es); $ret; }
+        $var: uint64 i <- src.count * es;
+        $while (i > 0) { i <- i - 1; store_u8($cslf.data + i, load_u8(src.data + i)); }
+    }
+    $mtd: to_list() -> $list[T] {
+        $var: $list[T] l;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.count) {
+            $var: &mut T slot <- (($cslf.data as uint64) + i * $sizeof[T]) as ptr as &mut T;
+            l.push(*slot);
+            i <- i + 1;
+        }
+        $ret l;
+    }
+}
+
+# "s[a..b]" of text: byte positions, which must fall between characters
+$fn: str_range(s: &str, from: uint64, to: uint64) -> str {
+    $if (from > to || to > s.length) { panic("string slice out of bounds", 26); $unreachable; }
+    $if (from < s.length) { $if ((load_u8(s.data + from) & 192) == 128) { panic("string slice inside a character", 31); $unreachable; } }
+    $if (to < s.length) { $if ((load_u8(s.data + to) & 192) == 128) { panic("string slice inside a character", 31); $unreachable; } }
+    $var: str r;
+    r.data <- s.data + from; r.length <- to - from; r.capacity <- 0; r.encoding <- s.encoding;
+    $ret r;
+}

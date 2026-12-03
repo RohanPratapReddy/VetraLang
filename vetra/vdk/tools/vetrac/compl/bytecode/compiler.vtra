@@ -3246,6 +3246,7 @@ $fn: const_int(ptr cx) -> int64 {
 
 # parses a type: primitive names, &T, &mut T, Arr[T:N], and the names of structs and enums
 $fn: parse_type(ptr cx) -> int64 {
+    $if (tok_is_op(cx, op1(91))) { $ret parse_bracket_type(cx, 0, 0); }
     $if (tok_is_op(cx, op1(38))) {
         lex_next(cx);
         $var: int64 m <- 0;
@@ -3259,6 +3260,7 @@ $fn: parse_type(ptr cx) -> int64 {
             lex_next(cx);
             $ret ty_dyn(cx, dtr);
         }
+        $if (tok_is_op(cx, op1(91))) { $ret parse_bracket_type(cx, 1, m); }
         $var: int64 inner <- parse_type(cx);
         $if (inner == T_ERR) { $ret T_ERR; }
         $ret ty_ref(cx, inner, m);
@@ -3957,6 +3959,7 @@ $fn: coerce(ptr cx, int64 want) -> bool {
         p_set(cx, 2, want, daddr);
         $ret true;
     }
+    $if (want >= T_USER && t >= T_USER && ty_is_slice(cx, want) && coerce_slice(cx, want)) { $ret true; }
     $if (t == T_SLIT) {
         $if (want == T_PTR) { mat(cx); $ret true; }
         $if (want == str_type(cx) && want >= T_USER) {
@@ -4719,6 +4722,8 @@ $fn: parse_unary(ptr cx) -> void {
         parse_unary(cx);
         $var: int64 t0 <- rd(cx, P_T);
         $if (t0 == T_ERR) { $ret; }
+        # a slice is already a borrowed view
+        $if (ty_is_slice(cx, t0)) { $ret; }
         $var: int64 addr <- 0;
         $if (rd(cx, P_K) == 2) { addr <- rd(cx, P_V); }
         $else $if (rd(cx, P_LKIND) == 1) { addr <- rd(cx, P_LADDR); }
@@ -4879,6 +4884,12 @@ $fn: parse_member(ptr cx) -> void {
     $if (!base_address(cx)) { $ret; }
     $var: int64 t <- rd(cx, P_T);
     $var: int64 addr <- rd(cx, P_V);
+    $if (ty_is_array(cx, t) && tok_is_op(cx, op1(40)) && name_is(np, nl, "len")) {
+        lex_next(cx);
+        expect_op(cx, op1(41), ")");
+        p_const(cx, T_U64, rd(ty_rec(cx, t), 48));
+        $ret;
+    }
     $if (tok_is_op(cx, op1(40)) && ty_kind(cx, t) >= TK_STRUCT && t >= T_USER && !(ty_is_struct(cx, t) && ty_field_find(cx, t, np, nl) >= 0)) {
         $var: int64 mfi <- find_method(cx, t, np, nl);
         $if (mfi < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "method"); skip_group(cx); p_err(cx); $ret; }
@@ -4900,6 +4911,7 @@ $fn: parse_index(ptr cx) -> void {
     $if (!base_address(cx)) { parse_expr(cx); expect_op(cx, op1(93), "]"); p_err(cx); $ret; }
     $var: int64 t <- rd(cx, P_T);
     $var: int64 addr <- rd(cx, P_V);
+    $if (is_slice_ahead(cx)) { parse_slice(cx, t, addr, at); $ret; }
     $if (ty_is_struct(cx, t)) {
         $var: int64 mfi <- find_method(cx, t, "index", 5);
         $if (mfi >= 0) { index_by_method(cx, t, addr, mfi, at); $ret; }

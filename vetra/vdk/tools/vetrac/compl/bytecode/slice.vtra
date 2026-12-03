@@ -1,0 +1,171 @@
+# SECTION: slices
+# "&[T]" is the prelude's $slice[T], a pointer and a count passed by value. "a[from..to]", "a[from..=to]" and "a[from:to]" of an array, a list or a
+# slice borrow a part without copying; the same on text gives text. A reference to an array or a list converts to the slice of all of it.
+
+$fn: ty_instance_of(ptr cx, int64 t, ptr name) -> bool {
+    $if (t < T_USER) { $ret false; }
+    $var: ptr r <- ty_rec(cx, t);
+    $var: int64 g <- rd(r, 104);
+    $if (rd(r, 96) != 2 || g < T_USER) { $ret false; }
+    $ret name_is(rd(ty_rec(cx, g), 24) as ptr, rd(ty_rec(cx, g), 32), name);
+}
+$fn: ty_is_slice(ptr cx, int64 t) -> bool { $ret ty_instance_of(cx, t, "$slice"); }
+$fn: ty_first_arg(ptr cx, int64 t) -> int64 { $ret rd(rd(ty_rec(cx, t), 112) as ptr, 0); }
+
+$fn: ty_slice(ptr cx, int64 elem, int64 at) -> int64 {
+    $var: int64 g <- ty_find_named(cx, "$slice", 6);
+    $if (g < 0 || elem == T_ERR) { $ret T_ERR; }
+    $var: ptr args <- arena_alloc(cx, 64);
+    wr(args, 0, elem);
+    $ret ty_instantiate(cx, g, args, 1, at);
+}
+
+# after "[" in a type: "T]" is a slice of T, "T; n]" an array. behind is 1 after "&"
+$fn: parse_bracket_type(ptr cx, int64 behind, int64 is_mut) -> int64 {
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    $var: int64 elem <- parse_type(cx);
+    $if (elem == T_ERR) { $ret T_ERR; }
+    $if (rd(cx, L_KIND) == K_SEMI) {
+        lex_next(cx);
+        $var: int64 count <- const_int(cx);
+        $if (!expect_op(cx, op1(93), "]") || count < 0) { $ret T_ERR; }
+        $if (!ty_need(cx, elem, at)) { $ret T_ERR; }
+        $var: int64 arr <- ty_array(cx, elem, count);
+        $if (behind == 1) { $ret ty_ref(cx, arr, is_mut); }
+        $ret arr;
+    }
+    $if (!expect_op(cx, op1(93), "]")) { $ret T_ERR; }
+    $ret ty_slice(cx, elem, at);
+}
+
+# the current token follows "[": is there a "..", "..=" or ":" before the matching "]"
+$fn: is_slice_ahead(ptr cx) -> bool {
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: int64 depth <- 0;
+    $var: bool found <- false;
+    $loop {
+        $var: int64 k <- rd(cx, L_KIND);
+        $if (k == K_EOF) { $break; }
+        $if (tok_is_op(cx, op1(91)) || tok_is_op(cx, op1(40)) || tok_is_op(cx, op1(123))) { depth <- depth + 1; }
+        $if (tok_is_op(cx, op1(93)) || tok_is_op(cx, op1(41)) || tok_is_op(cx, op1(125))) {
+            $if (depth == 0) { $break; }
+            depth <- depth - 1;
+        }
+        $if (depth == 0 && (tok_is_op(cx, op2(46, 46)) || tok_is_op(cx, op3(46, 46, 61)) || tok_is_op(cx, op1(58)))) { found <- true; $break; }
+        lex_next(cx);
+    }
+    lex_restore(cx, sv);
+    $ret found;
+}
+
+# a bound of a slice as a 64-bit unsigned value; -1 after a diagnostic
+$fn: slice_bound(ptr cx) -> int64 {
+    parse_expr(cx);
+    $if (rd(cx, P_T) == T_ERR) { $ret 0 - 1; }
+    $if (!(ty_is_int(rd(cx, P_T)) || rd(cx, P_T) == T_ILIT)) { p_fail(cx, E_BAD_OPERAND, "a slice bound must be an integer"); $ret 0 - 1; }
+    $if (rd(cx, P_T) == T_ILIT) { coerce(cx, T_I64); }
+    $if (!cast_to(cx, T_U64)) { $ret 0 - 1; }
+    $ret mat(cx);
+}
+$fn: slice_check(ptr cx, int64 cond) -> void {
+    $var: int64 ok <- vir_new_label(cx);
+    vir_emit(cx, VO_BRNZ | (T_BOOL <&s 8), 0, cond, 0, ok);
+    vir_emit(cx, VO_TRAP, 0, 0, 0, TRAP_BOUNDS);
+    vir_emit(cx, VO_LABEL, 0, 0, 0, ok);
+}
+
+# the current value becomes the slice value {data, count}
+$fn: slice_value(ptr cx, int64 st, int64 data, int64 count) -> void {
+    $var: int64 addr <- new_region_addr(cx, st);
+    vir_emit(cx, VO_STORE | (T_PTR <&s 8), 0, addr, data, 0);
+    vir_emit(cx, VO_STORE | (T_U64 <&s 8), 0, ptr_plus(cx, addr, 8), count, 0);
+    p_set(cx, 2, st, addr);
+}
+
+# the data pointer, the element count and the element type of an array, list, slice or text at addr; false for other types
+$fn: slice_source(ptr cx, int64 t, int64 addr, ptr out) -> bool {
+    $if (ty_is_array(cx, t)) {
+        wr(out, 0, addr);
+        wr(out, 8, vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, rd(ty_rec(cx, t), 48)));
+        wr(out, 16, ty_pointee(cx, t));
+        $ret true;
+    }
+    $var: int64 elem <- 0 - 1;
+    $if (t == str_type(cx)) { elem <- T_U8; }
+    $else $if (ty_is_slice(cx, t) || ty_instance_of(cx, t, "$list")) { elem <- ty_first_arg(cx, t); }
+    $if (elem < 0) { $ret false; }
+    wr(out, 0, vir_def(cx, VO_LOAD | (T_PTR <&s 8), T_PTR, addr, 0, 0));
+    wr(out, 8, vir_def(cx, VO_LOAD | (T_U64 <&s 8), T_U64, ptr_plus(cx, addr, 8), 0, 0));
+    wr(out, 16, elem);
+    $ret true;
+}
+
+# the current token follows "[" of a slicing expression on a value of type t at addr
+$fn: parse_slice(ptr cx, int64 t, int64 addr, int64 at) -> void {
+    $var: ptr src <- arena_alloc(cx, 32);
+    $if (!slice_source(cx, t, addr, src)) { p_fail(cx, E_BAD_OPERAND, "this type cannot be sliced"); skip_to_bracket(cx); $ret; }
+    $var: int64 from <- 0 - 1;
+    $if (tok_is_op(cx, op2(46, 46)) || tok_is_op(cx, op3(46, 46, 61)) || tok_is_op(cx, op1(58))) { from <- vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, 0); }
+    $else { from <- slice_bound(cx); }
+    $if (from < 0) { skip_to_bracket(cx); p_err(cx); $ret; }
+    $var: bool inclusive <- tok_is_op(cx, op3(46, 46, 61));
+    $if (!(inclusive || tok_is_op(cx, op2(46, 46)) || tok_is_op(cx, op1(58)))) { p_fail(cx, E_EXPECTED, ".. in a slice"); skip_to_bracket(cx); $ret; }
+    lex_next(cx);
+    $var: int64 to <- 0 - 1;
+    $if (tok_is_op(cx, op1(93))) { to <- rd(src, 8); }
+    $else {
+        to <- slice_bound(cx);
+        $if (to < 0) { skip_to_bracket(cx); p_err(cx); $ret; }
+        $if (inclusive) {
+            # an inclusive end must itself be inside
+            slice_check(cx, vir_def(cx, VO_LT | (T_U64 <&s 8), T_BOOL, to, rd(src, 8), 0));
+            to <- vir_def(cx, VO_ADD | (T_U64 <&s 8), T_U64, to, vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, 1), 0);
+        }
+    }
+    expect_op(cx, op1(93), "]");
+    wr(cx, V_SRCOFF, at);
+    $if (t == str_type(cx)) {
+        $var: ptr regs <- arena_alloc(cx, 32);
+        wr(regs, 0, addr); wr(regs, 8, from); wr(regs, 16, to);
+        call_helper(cx, "str_range", 9, regs, at);
+        $ret;
+    }
+    slice_check(cx, vir_def(cx, VO_LE | (T_U64 <&s 8), T_BOOL, from, to, 0));
+    slice_check(cx, vir_def(cx, VO_LE | (T_U64 <&s 8), T_BOOL, to, rd(src, 8), 0));
+    $var: int64 elem <- rd(src, 16);
+    $var: int64 st <- ty_slice(cx, elem, at);
+    $if (st == T_ERR) { p_err(cx); $ret; }
+    $var: int64 es <- vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, ty_size_of(cx, elem));
+    $var: int64 off <- vir_def(cx, VO_MUL | (T_U64 <&s 8), T_U64, from, es, 0);
+    $var: int64 offp <- vir_def(cx, VO_CAST | (T_PTR <&s 8), T_PTR, off, 0, T_U64);
+    $var: int64 data <- vir_def(cx, VO_ADD | (T_PTR <&s 8), T_PTR, rd(src, 0), offp, 0);
+    slice_value(cx, st, data, vir_def(cx, VO_SUB | (T_U64 <&s 8), T_U64, to, from, 0));
+}
+$fn: skip_to_bracket(ptr cx) -> void {
+    $var: int64 depth <- 0;
+    $while (rd(cx, L_KIND) != K_EOF && rd(cx, L_KIND) != K_SEMI) {
+        $if (tok_is_op(cx, op1(91))) { depth <- depth + 1; }
+        $if (tok_is_op(cx, op1(93))) { $if (depth == 0) { lex_next(cx); $ret; } depth <- depth - 1; }
+        lex_next(cx);
+    }
+}
+
+# the current value is a reference to (or a value of) an array or a list whose element type is that of the slice type want: convert it
+$fn: coerce_slice(ptr cx, int64 want) -> bool {
+    $var: int64 t <- rd(cx, P_T);
+    $var: int64 inner <- t;
+    $if (ty_is_ref(cx, t)) { inner <- ty_pointee(cx, t); }
+    $if (!(ty_is_array(cx, inner) || ty_instance_of(cx, inner, "$list"))) { $ret false; }
+    $var: int64 elem <- 0;
+    $if (ty_is_array(cx, inner)) { elem <- ty_pointee(cx, inner); } $else { elem <- ty_first_arg(cx, inner); }
+    $if (elem != ty_first_arg(cx, want)) { $ret false; }
+    $if (!ty_is_ref(cx, t) && rd(cx, P_K) != 2) { $ret false; }
+    $var: int64 addr <- mat(cx);
+    $var: ptr src <- arena_alloc(cx, 32);
+    slice_source(cx, inner, addr, src);
+    slice_value(cx, want, rd(src, 0), rd(src, 8));
+    $ret true;
+}
+
