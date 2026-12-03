@@ -685,4 +685,206 @@ $fn: decimal_vbf_word64() -> uint64 {
     $ret DEC_VBF_DTYPE_WORD64;
 }
 
+# ============================================================================
+# Neighbouring values, digit wise logic, nearest remainder and the total order
+# ============================================================================
+
+$const: uint64 _DEC_SPAN_LIMIT <- 100000;
+
+$fn: _dec_digits(x: &DecimalVal) -> $list[uint8] { $ret _nib_trim_leading(&x.mantissa); }
+
+# the smallest value of the context greater than x
+$fn: decimal_next_up(x: DecimalVal, ctx: DecimalContext) -> DecimalVal {
+    $if (x.kind == DecimalKind::QNaN || x.kind == DecimalKind::SNaN) { $ret DecimalVal::qnan(); }
+    $var: uint64 p <- ctx.precision as uint64;
+    $var: int64 lowest <- ctx.emin - (ctx.precision as int64) + 1;
+    $if (x.kind == DecimalKind::Inf) {
+        $if (!x.sign) { $ret x; }
+        $var: $list[uint8] nines <- [];
+        $var: uint64 i <- 0;
+        $while (i < p) { nines.push(9); i <- i + 1; }
+        $ret DecimalVal::from_parts(true, ctx.emax - (ctx.precision as int64) + 1, nines, x.esize, ctx.precision);
+    }
+    $if (x.kind == DecimalKind::Zero) { $ret DecimalVal::from_parts(false, lowest, [1], x.esize, ctx.precision); }
+    $var: DecimalVal start <- x;
+    $if ((_dec_digits(&x).len() as uint64) > p) {
+        start <- x.round_to_precision(ctx.precision, DecimalRounding::RoundCeiling);
+        $if (start.compare(x) == DecimalOrdering::Greater) { $ret start; }
+    }
+    $var: $list[uint8] c <- _dec_digits(&start);
+    $var: int64 e <- start.exp;
+    $var: uint64 room <- 0;
+    $if (c.len() < p) { room <- p - c.len(); }
+    $if (e > lowest && ((e - lowest) as uint64) < room) { room <- (e - lowest) as uint64; }
+    $if (e <= lowest) { room <- 0; }
+    c <- _nib_shift_left(&c, room);
+    e <- e - (room as int64);
+    $var: $list[uint8] one <- [1];
+    $if (!start.sign) {
+        c <- _nib_add(&c, &one);
+        $if (c.len() > p) {
+            $var: $list[uint8] shorter <- [];
+            $var: uint64 i <- 1;
+            $while (i < c.len()) { shorter.push(c[i]); i <- i + 1; }
+            c <- shorter;
+            e <- e + 1;
+        }
+        $if (e + (c.len() as int64) - 1 > ctx.emax) { $ret DecimalVal::inf(false); }
+        $ret DecimalVal::from_parts(false, e, c, x.esize, ctx.precision);
+    }
+    $var: $list[uint8] less <- _nib_sub(&c, &one);
+    # stepping below a power of ten opens one more digit position
+    $if ((less.len() as uint64) < p && e > lowest) {
+        $var: $list[uint8] wider <- _nib_shift_left(&c, 1);
+        less <- _nib_sub(&wider, &one);
+        e <- e - 1;
+    }
+    $ret DecimalVal::from_parts(true, e, less, x.esize, ctx.precision);
+}
+
+$fn: decimal_next_down(x: DecimalVal, ctx: DecimalContext) -> DecimalVal {
+    $var: DecimalVal up <- decimal_next_up(x.neg(), ctx);
+    $if (up.kind == DecimalKind::QNaN) { $ret up; }
+    $ret up.neg();
+}
+
+# one step from x in the direction of target; equal values give x with the sign of target
+$fn: decimal_next_toward(x: DecimalVal, target: DecimalVal, ctx: DecimalContext) -> DecimalVal {
+    $if (x.kind == DecimalKind::QNaN || x.kind == DecimalKind::SNaN || target.kind == DecimalKind::QNaN || target.kind == DecimalKind::SNaN) {
+        $ret DecimalVal::qnan();
+    }
+    $var: DecimalOrdering o <- x.compare(target);
+    $if (o == DecimalOrdering::Less) { $ret decimal_next_up(x, ctx); }
+    $if (o == DecimalOrdering::Greater) { $ret decimal_next_down(x, ctx); }
+    $var: DecimalVal out <- x;
+    out.sign <- target.sign;
+    $ret out;
+}
+
+$fn: _dec_logical_operand(x: &DecimalVal) -> bool {
+    $if (x.kind != DecimalKind::Finite && x.kind != DecimalKind::Zero) { $ret false; }
+    $if (x.sign || x.exp != 0) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < x.mantissa.len()) {
+        $if (x.mantissa[i] > 1) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# table holds the results for the digit pairs 00, 01, 10 and 11
+$fn: _dec_logical(a: &DecimalVal, b: &DecimalVal, table: &$list[uint8], ctx: DecimalContext) -> Option[DecimalVal] {
+    $if (!_dec_logical_operand(a) || !_dec_logical_operand(b)) { $ret Option[DecimalVal]::None; }
+    $var: uint64 n <- a.mantissa.len();
+    $if (b.mantissa.len() > n) { n <- b.mantissa.len(); }
+    $if (n > (ctx.precision as uint64)) { n <- ctx.precision as uint64; }
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint8 x <- 0;
+        $var: uint8 y <- 0;
+        $if (i < a.mantissa.len()) { x <- a.mantissa[i]; }
+        $if (i < b.mantissa.len()) { y <- b.mantissa[i]; }
+        out.push(table[(x as uint64) * 2 + (y as uint64)]);
+        i <- i + 1;
+    }
+    $ret Option[DecimalVal]::Some(DecimalVal::from_parts(false, 0, out, a.esize, ctx.precision));
+}
+
+# operands are non negative integers written with the digits zero and one only; anything else gives None
+$fn: decimal_digit_and(a: DecimalVal, b: DecimalVal, ctx: DecimalContext) -> Option[DecimalVal] {
+    $var: $list[uint8] table <- [0, 0, 0, 1];
+    $ret _dec_logical(&a, &b, &table, ctx);
+}
+
+$fn: decimal_digit_or(a: DecimalVal, b: DecimalVal, ctx: DecimalContext) -> Option[DecimalVal] {
+    $var: $list[uint8] table <- [0, 1, 1, 1];
+    $ret _dec_logical(&a, &b, &table, ctx);
+}
+
+$fn: decimal_digit_xor(a: DecimalVal, b: DecimalVal, ctx: DecimalContext) -> Option[DecimalVal] {
+    $var: $list[uint8] table <- [0, 1, 1, 0];
+    $ret _dec_logical(&a, &b, &table, ctx);
+}
+
+# a minus n times b, where n is the integer nearest to a over b with ties going to the even one. None for an
+# infinite or not a number a, a zero or not a number b, a quotient longer than the precision, or exponents too
+# far apart to align.
+$fn: decimal_remainder_nearest(a: DecimalVal, b: DecimalVal, ctx: DecimalContext) -> Option[DecimalVal] {
+    $if (!a.is_finite() || b.is_nan() || b.kind == DecimalKind::Zero) { $ret Option[DecimalVal]::None; }
+    $if (b.kind == DecimalKind::Inf) { $ret Option[DecimalVal]::Some(a); }
+    $var: int64 base <- a.exp;
+    $if (b.exp < base) { base <- b.exp; }
+    $var: uint64 up_a <- (a.exp - base) as uint64;
+    $var: uint64 up_b <- (b.exp - base) as uint64;
+    $if (up_a > _DEC_SPAN_LIMIT || up_b > _DEC_SPAN_LIMIT) { $ret Option[DecimalVal]::None; }
+    $var: $list[uint8] raw_a <- _dec_digits(&a);
+    $var: $list[uint8] raw_b <- _dec_digits(&b);
+    $var: $list[uint8] num <- _nib_shift_left(&raw_a, up_a);
+    $var: $list[uint8] den <- _nib_shift_left(&raw_b, up_b);
+    $var: $list[uint8] rest <- [0];
+    $var: uint64 quotient_digits <- 0;
+    $var: uint8 last <- 0;
+    $var: uint64 i <- num.len();
+    $while (i > 0) {
+        i <- i - 1;
+        $var: $list[uint8] shifted <- _nib_shift_left(&rest, 1);
+        shifted[0] <- num[i];
+        rest <- _nib_trim_leading(&shifted);
+        last <- 0;
+        $while (_nib_cmp(&rest, &den) != DecimalOrdering::Less) { rest <- _nib_sub(&rest, &den); last <- last + 1; }
+        $if (quotient_digits > 0 || last != 0) { quotient_digits <- quotient_digits + 1; }
+    }
+    $var: bool sign <- a.sign;
+    $var: $list[uint8] twice <- _nib_add(&rest, &rest);
+    $var: DecimalOrdering side <- _nib_cmp(&twice, &den);
+    $if (side == DecimalOrdering::Greater || (side == DecimalOrdering::Equal && (last & 1) == 1)) {
+        rest <- _nib_sub(&den, &rest);
+        sign <- !sign;
+    }
+    $if (quotient_digits > (ctx.precision as uint64)) { $ret Option[DecimalVal]::None; }
+    $var: DecimalVal out <- DecimalVal::from_parts(sign, base, rest, a.esize, ctx.precision);
+    $if (out.kind == DecimalKind::Zero) { out.sign <- a.sign; }
+    $ret Option[DecimalVal]::Some(out.round_to_precision(ctx.precision, ctx.rounding));
+}
+
+$fn: _dec_class(x: &DecimalVal) -> uint64 {
+    $if (x.kind == DecimalKind::Inf) { $ret 1; }
+    $if (x.kind == DecimalKind::SNaN) { $ret 2; }
+    $if (x.kind == DecimalKind::QNaN) { $ret 3; }
+    $ret 0;
+}
+
+# a total order over all values: negative before positive, then finite, infinite, signalling and quiet not a
+# number; equal numbers are told apart by exponent. Payloads are not stored, so equal kinds of not a number tie.
+$fn: decimal_compare_total(a: DecimalVal, b: DecimalVal) -> DecimalOrdering {
+    $if (a.sign != b.sign) {
+        $if (a.sign) { $ret DecimalOrdering::Less; }
+        $ret DecimalOrdering::Greater;
+    }
+    $var: int64 rank <- 0;
+    $var: uint64 ca <- _dec_class(&a);
+    $var: uint64 cb <- _dec_class(&b);
+    $if (ca != cb) {
+        $if (ca < cb) { rank <- -1; } $else { rank <- 1; }
+    } $else $if (ca == 0) {
+        $var: DecimalVal pa <- a;
+        $var: DecimalVal pb <- b;
+        pa.sign <- false;
+        pb.sign <- false;
+        $var: DecimalOrdering o <- DecimalOrdering::Equal;
+        $if (pa.kind == DecimalKind::Zero && pb.kind != DecimalKind::Zero) { o <- DecimalOrdering::Less; }
+        $else $if (pb.kind == DecimalKind::Zero && pa.kind != DecimalKind::Zero) { o <- DecimalOrdering::Greater; }
+        $else { o <- pa.compare(pb); }
+        $if (o == DecimalOrdering::Less) { rank <- -1; }
+        $else $if (o == DecimalOrdering::Greater) { rank <- 1; }
+        $else $if (a.exp < b.exp) { rank <- -1; }
+        $else $if (a.exp > b.exp) { rank <- 1; }
+    }
+    $if (a.sign) { rank <- 0 - rank; }
+    $if (rank < 0) { $ret DecimalOrdering::Less; }
+    $if (rank > 0) { $ret DecimalOrdering::Greater; }
+    $ret DecimalOrdering::Equal;
+}
+
 $export:$all
