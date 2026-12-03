@@ -9,18 +9,18 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | translation | lowering of other languages | `docs/platform/vdk/translational`, `docs/engines/translational-engine.md` | `vdk/tools/vetrac/translational` |
 | structures | structures and math follow ups | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
-| naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
+| sealing | sealing and command line | `docs/platform/seal`, `docs/cli` | `vdk/tools/{vcmd,vetrac/encrypt,vetrac/ec}` |
 
 ## Queued, in order
 | Order | Item | Design | Code | Note |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | sealing and command line | `docs/platform/seal`, `docs/cli` (build, seal) | `vdk/tools/{vcmd,vetrac/encrypt,vetrac/ec}` | cryptography needs known answer tests |
-| 2 | development tools | `docs/platform/vdk` tool pages (assembler, linker, build files, package manager, format, lint, test) | `vdk/tools` except compl | |
-| 3 | runtime environment | `docs/platform/vre` | `vdk/vre` | |
-| 4 | virtualization | `docs/non-std/virt`, `docs/non-std` remainder | to be placed | host is itself a guest: no virtualization installs |
-| 5 | bootstrap | `docs/vetra` | `vdk/tools/vetrac/seed` | after the compiler |
-| 6 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | second pass done, far from done; waits behind items not yet started |
-| 7 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` | second pass done, far from done |
+| 1 | development tools | `docs/platform/vdk` tool pages (assembler, linker, build files, package manager, format, lint, test) | `vdk/tools` except compl | |
+| 2 | runtime environment | `docs/platform/vre` | `vdk/vre` | |
+| 3 | virtualization | `docs/non-std/virt`, `docs/non-std` remainder | to be placed | host is itself a guest: no virtualization installs |
+| 4 | bootstrap | `docs/vetra` | `vdk/tools/vetrac/seed` | after the compiler |
+| 5 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | second pass done, far from done; waits behind items not yet started |
+| 6 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` | second pass done, far from done |
+| 8 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | second pass done: 111 written, 32 partial, 1 absent; needs compiling |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
