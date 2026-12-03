@@ -1,5 +1,5 @@
 $lang: 6;
-# numeric.vtra : locale aware number text: atof, locale.str, format_string and currency of the document, over the exact conversions of decimal_float. Only the C locale exists in the
+# numeric.vtra : locale aware number text: atof, locale.str, format_string and currency of the document, over the exact conversions of binary_float. Only the C locale exists in the
 # process (loc_set_locale), whose decimal point is '.' and which has no grouping; a MonetaryConv record carries the monetary conventions of any locale to loc_currency_with.
 #   loc_atof(&[uint8] s, &float64 out) -> int64     the number in s (blanks around it allowed; sign, digits with single underscores between them, a point, an exponent, inf, infinity, nan
 #       in any case) correctly rounded; 0, or minus ERR_I18N_PARSE_NUMBER
@@ -14,7 +14,7 @@ $lang: 6;
 #       ("Currency formatting is not possible using the 'C' locale")
 $import: ./errors;
 $import: ./locale;
-$import: ../../math/decimal_float;
+$import: ../strings_format/binary_float;
 
 $struct:MonetaryConv {
     int64 frac_digits;
@@ -40,7 +40,7 @@ $struct:MonetaryConv {
 
 
 $fn:"loc_atof"(&[uint8] s, &float64 out) -> int64 {
-    $if (df_parse_float(s, out) != 0) { $ret 0 - ERR_I18N_PARSE_NUMBER; }
+    $if (float64_parse(s, out) != 0) { $ret 0 - ERR_I18N_PARSE_NUMBER; }
     $ret 0;
 }
 
@@ -77,7 +77,7 @@ $fn:"loc_locale_str"(float64 x, &[uint8] out) -> int64 {
         out[w] <- 'i'; out[w + 1] <- 'n'; out[w + 2] <- 'f';
         $ret (w + 3) as int64;
     }
-    n <- df_format_general(a, 12, false, false, body[0:64]);
+    n <- float64_format_general(a, 12, false, false, body[0:64]);
     $if (n == 0) { $ret 0 - ERR_I18N_BUFFER_SHORT; }
     $if (neg) { $if (!loc_put(out, &w, '-')) { $ret 0 - ERR_I18N_BUFFER_SHORT; } }
     i <- 0;
@@ -185,9 +185,9 @@ $fn:"loc_format_float"(&FormatSpec sp, float64 x, &[uint8] out, &uint64 n) -> bo
         $ret loc_emit(sp, prefix[0:pl], body[0:3], false, out, n);
     }
     $if (prec > 400) { $ret false; }
-    $if (sp.conv == 'f' || sp.conv == 'F') { bl <- df_format_fixed(a, prec, body[0:1500]); }
-    $if (sp.conv == 'e' || sp.conv == 'E') { bl <- df_format_exp(a, prec, upper, body[0:1500]); }
-    $if (sp.conv == 'g' || sp.conv == 'G') { bl <- df_format_general(a, prec, upper, sp.alt, body[0:1500]); }
+    $if (sp.conv == 'f' || sp.conv == 'F') { bl <- float64_format_fixed(a, prec, body[0:1500]); }
+    $if (sp.conv == 'e' || sp.conv == 'E') { bl <- float64_format_exp(a, prec, upper, body[0:1500]); }
+    $if (sp.conv == 'g' || sp.conv == 'G') { bl <- float64_format_general(a, prec, upper, sp.alt, body[0:1500]); }
     $if (bl == 0) { $ret false; }
     $if (sp.alt && (sp.conv == 'f' || sp.conv == 'F' || sp.conv == 'e' || sp.conv == 'E')) {
         i <- 0;
@@ -273,7 +273,7 @@ $fn:"loc_currency_with"(&MonetaryConv m, float64 val, bool symbol, bool internat
     $if (international) { digits <- m.int_frac_digits; }
     $if (digits == 127 || digits < 0 || digits > 100) { $ret 0 - ERR_I18N_FORMAT; }
     $if (neg) { a <- -val; }
-    nl <- df_format_fixed(a, digits as uint64, num[0:1500]);
+    nl <- float64_format_fixed(a, digits as uint64, num[0:1500]);
     $if (nl == 0) { $ret 0 - ERR_I18N_BUFFER_SHORT; }
     $if (neg) { precedes <- m.n_cs_precedes; separated <- m.n_sep_by_space; posn <- m.n_sign_posn; gl <- m.negative_sign_len; i <- 0; $while (i < gl) { sign[i] <- m.negative_sign[i]; i += 1; } }
     $else { precedes <- m.p_cs_precedes; separated <- m.p_sep_by_space; posn <- m.p_sign_posn; gl <- m.positive_sign_len; i <- 0; $while (i < gl) { sign[i] <- m.positive_sign[i]; i += 1; } }

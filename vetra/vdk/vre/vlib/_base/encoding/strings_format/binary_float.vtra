@@ -1,0 +1,88 @@
+$lang: 6;
+# binary_float.vtra : binary64 values over the exact decimal conversions of floatparse and floatconv, for callers that hold a float64 and a byte slice.
+#   float64_infinity() -> float64
+#   float64_parse(&[uint8] text, &float64 out) -> int64            the whole text: optional sign, digits, point, exponent, inf, infinity, nan; 0, or 1 when it is not a number
+#   float64_from_digits(&[uint8] digits, int64 exp10, &float64 out) -> int64   the integer written by the ascii digits, times ten to exp10, rounded half to even;
+#                                                                  overflow gives infinity, underflow zero; 0, or 1 when a byte is not a digit
+#   float64_format_fixed(float64 x, uint64 frac, &[uint8] out) -> uint64       the number of bytes written, 0 when they do not fit
+#   float64_format_exp(float64 x, uint64 prec, bool upper, &[uint8] out) -> uint64
+#   float64_format_general(float64 x, uint64 prec, bool upper, bool alt, &[uint8] out) -> uint64
+
+$import: ./floatconv;
+$import: ./floatparse;
+$import: ./charconv;
+
+$fn:"float64_infinity"() -> float64 { $ret __bitcast_f64__(0x7FF0000000000000); }
+
+$fn:"float64_parse"(&[uint8] text, &float64 out) -> int64 {
+    $var: uint64 from <- 0;
+    $var: bool minus <- false;
+    $var: FromCharsResult r;
+    $var: uint64 bits <- 0;
+    $if (text.len == 0) { $ret 1; }
+    $if (text[0] == '+') { from <- 1; }
+    $if (text[0] == '-') { from <- 1; minus <- true; }
+    $if (from == text.len || text[from] == '+' || text[from] == '-') { $ret 1; }
+    $var: str body <- text[from:text.len].to_string();
+    fc_from_chars_float(body, 64, FC_GENERAL, &bits, &r);
+    # out of range keeps the whole text consumed: the nearest representable answer is infinity or zero
+    $if (r.consumed != body.len) { $ret 1; }
+    $if (r.ok == 0) {
+        $var: Arr[uint8:820] d;
+        $var: uint64 nd <- 0;
+        $var: int64 pt <- 0;
+        $var: uint64 neg <- 0;
+        $var: uint64 end <- 0;
+        $if (!fc_parse_decimal(body, 0, true, false, d[0:820], &nd, &pt, &neg, &end)) { $ret 1; }
+        bits <- 0;
+        $if (pt > 0) { bits <- 0x7FF0000000000000; }
+    }
+    $if (minus) { bits <- bits | 0x8000000000000000; }
+    *out <- __bitcast_f64__(bits);
+    $ret 0;
+}
+
+$fn:"float64_from_digits"(&[uint8] digits, int64 exp10, &float64 out) -> int64 {
+    $var: Arr[uint8:820] d;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 pt <- 0;
+    $var: bool sticky <- false;
+    $var: uint64 bits <- 0;
+    $var: uint64 st <- 0;
+    $while (i < digits.len) {
+        $if (digits[i] < '0' || digits[i] > '9') { $ret 1; }
+        $if (n > 0 || digits[i] != '0') {
+            pt += 1;
+            $if (n < 800) { d[n] <- digits[i]; n += 1; }
+            $else { $if (digits[i] != '0') { sticky <- true; } }
+        }
+        i += 1;
+    }
+    $if (n == 0) { *out <- __bitcast_f64__(0); $ret 0; }
+    $if (sticky) { d[n] <- '1'; n += 1; }
+    $while (n > 0 && d[n - 1] == '0') { n -= 1; }
+    $if (exp10 > 1000000) { exp10 <- 1000000; }
+    $if (exp10 < -1000000) { exp10 <- -1000000; }
+    st <- fc_round_decimal(d[0:820], n, pt + exp10, 64, &bits);
+    $if (st == 1) { bits <- 0x7FF0000000000000; }
+    $if (st == 2) { bits <- 0; }
+    *out <- __bitcast_f64__(bits);
+    $ret 0;
+}
+
+$fn:"float64_format_fixed"(float64 x, uint64 frac, &[uint8] out) -> uint64 {
+    $ret fc_format_float(__bitcast_i64__(x) as uint64, 64, 'f' as uint64, frac as int64, false, out);
+}
+
+$fn:"float64_format_exp"(float64 x, uint64 prec, bool upper, &[uint8] out) -> uint64 {
+    $var: uint64 conv <- 'e' as uint64;
+    $if (upper) { conv <- 'E' as uint64; }
+    $ret fc_format_float(__bitcast_i64__(x) as uint64, 64, conv, prec as int64, false, out);
+}
+
+$fn:"float64_format_general"(float64 x, uint64 prec, bool upper, bool alt, &[uint8] out) -> uint64 {
+    $var: uint64 conv <- 'g' as uint64;
+    $if (upper) { conv <- 'G' as uint64; }
+    $ret fc_format_float(__bitcast_i64__(x) as uint64, 64, conv, prec as int64, alt, out);
+}

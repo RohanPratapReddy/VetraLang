@@ -1,13 +1,13 @@
 $lang: 6;
 # numbers.vtra : TOML integers and floats. Integers: decimal with an optional sign, 0x 0o 0b forms (no sign), single underscores between digits, no leading zeros in decimal,
 # the value must fit 64 bits (TOML_READER_ERR_RANGE). Floats: sign, integer part, fraction and/or exponent (each side of the point needs a digit), underscores between digits,
-# and inf, nan with an optional sign. A float is converted exactly (decimal_float: round half to even, any number of digits, overflow to infinity, underflow to zero);
+# and inf, nan with an optional sign. A float is converted exactly (binary_float: round half to even, any number of digits, overflow to infinity, underflow to zero);
 # the exact decimal text stays available too (toml_float_text).
 #   tm_number(d, node) -> int64      parses the integer or float at the cursor into the node (kind TOML_INTEGER or TOML_FLOAT); the cursor ends after the token
 $import: ./errors;
 $import: ./tree;
 $import: ./scan;
-$import: ../../../math/decimal_float;
+$import: ../../strings_format/binary_float;
 
 $fn:"tm_is_digit"(int64 c) -> bool { $ret c >= '0' && c <= '9'; }
 
@@ -110,7 +110,7 @@ $fn:"tm_number"(&TomlDoc d, uint64 node) -> int64 {
     # inf and nan
     $if (tok.len - i == 3 && ((tok[i] == 'i' && tok[i + 1] == 'n' && tok[i + 2] == 'f') || (tok[i] == 'n' && tok[i + 1] == 'a' && tok[i + 2] == 'n'))) {
         d.nodes[node].kind <- TOML_FLOAT;
-        f <- df_infinity();
+        f <- float64_infinity();
         $if (tok[i] == 'i') { $if (neg) { f <- -f; } } $else { f <- f - f; }
         d.nodes[node].fval <- f;
         $if (d.pool_used + tok.len > TOML_POOL_MAX) { $ret tm_fail(d, TOML_READER_ERR_TOO_LARGE); }
@@ -164,7 +164,7 @@ $fn:"tm_number"(&TomlDoc d, uint64 node) -> int64 {
     }
     e10 <- 0 - (fraclen as int64);
     $if (exp_neg) { e10 <- e10 - (exp_mant as int64); } $else { e10 <- e10 + (exp_mant as int64); }
-    st <- df_from_decimal(d.pool[scratch:scratch + nd], e10, &f);
+    st <- float64_from_digits(d.pool[scratch:scratch + nd], e10, &f);
     $if (st != 0) { $ret tm_fail(d, TOML_READER_ERR_SYNTAX); }
     $if (neg) { f <- -f; }
     d.nodes[node].kind <- TOML_FLOAT;

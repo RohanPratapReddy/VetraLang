@@ -11,7 +11,7 @@ $lang: 6;
 #       (a reference to an option that does not exist), _SYNTAX (a lone % or $, an unclosed or empty reference), else the errors of cfg_get
 #   statuses: CFG_ERR_INTERPOLATION_DEPTH 18, CFG_ERR_INTERPOLATION_MISSING_OPTION 19, CFG_ERR_INTERPOLATION_SYNTAX 20
 $import: ./ini_parser;
-$import: ../../math/decimal_float;
+$import: ../strings_format/binary_float;
 
 $const: int64 CFG_ERR_INTERPOLATION_DEPTH <- 18;
 $const: int64 CFG_ERR_INTERPOLATION_MISSING_OPTION <- 19;
@@ -24,7 +24,7 @@ $fn:"cfg_getfloat"(&ConfigParser c, &[uint8] section, &[uint8] key, &float64 out
     $var: uint64 n <- 0;
     $var: int64 st <- cfg_get(c, section, key, cfg_scratch[0:4096], &n);
     $if (st != 0) { $ret st; }
-    $if (df_parse_float(cfg_scratch[0:n], out) != 0) { $ret CFG_ERR_VALUE; }
+    $if (float64_parse(cfg_scratch[0:n], out) != 0) { $ret CFG_ERR_VALUE; }
     $ret CFG_OK;
 }
 
