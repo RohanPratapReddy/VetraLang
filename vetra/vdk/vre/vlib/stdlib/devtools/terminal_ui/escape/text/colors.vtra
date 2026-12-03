@@ -1,0 +1,112 @@
+$lang: 6;
+# escape_text_colors.vtra : escape_text tables (COLORS, HIGHLIGHTS, ATTRIBUTES, version 2.4 table) and the colored() builder with the _can_do_colour decision.
+$import: ./errors;
+
+$const: uint64 ESCAPE_TEXT_RESET_CODE <- 0;
+
+$fn:"escape_text_eq"(&[uint8] a, str b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len() != b.len()) { $ret false; }
+    $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+# COLORS[name]: SGR foreground code, -1 when unknown
+$fn:"escape_text_color_code"(&[uint8] n) -> int64 {
+    $if (escape_text_eq(n, "black") || escape_text_eq(n, "grey")) { $ret 30; }
+    $if (escape_text_eq(n, "red")) { $ret 31; }
+    $if (escape_text_eq(n, "green")) { $ret 32; }
+    $if (escape_text_eq(n, "yellow")) { $ret 33; }
+    $if (escape_text_eq(n, "blue")) { $ret 34; }
+    $if (escape_text_eq(n, "magenta")) { $ret 35; }
+    $if (escape_text_eq(n, "cyan")) { $ret 36; }
+    $if (escape_text_eq(n, "light_grey")) { $ret 37; }
+    $if (escape_text_eq(n, "dark_grey")) { $ret 90; }
+    $if (escape_text_eq(n, "light_red")) { $ret 91; }
+    $if (escape_text_eq(n, "light_green")) { $ret 92; }
+    $if (escape_text_eq(n, "light_yellow")) { $ret 93; }
+    $if (escape_text_eq(n, "light_blue")) { $ret 94; }
+    $if (escape_text_eq(n, "light_magenta")) { $ret 95; }
+    $if (escape_text_eq(n, "light_cyan")) { $ret 96; }
+    $if (escape_text_eq(n, "white")) { $ret 97; }
+    $ret -1;
+}
+
+# HIGHLIGHTS["on_" + name]: the colour code plus 10; n is the full key including the "on_" prefix
+$fn:"escape_text_highlight_code"(&[uint8] n) -> int64 {
+    $var: int64 c <- 0;
+    $if (n.len() < 4 || n[0] != 'o' || n[1] != 'n' || n[2] != '_') { $ret -1; }
+    c <- escape_text_color_code(n[3:n.len()]);
+    $if (c < 0) { $ret -1; }
+    $ret c + 10;
+}
+
+# ATTRIBUTES[name]: bold 1, dark 2, italic 3, underline 4, blink 5, reverse 7, concealed 8, strike 9; -1 when unknown
+$fn:"escape_text_attribute_code"(&[uint8] n) -> int64 {
+    $if (escape_text_eq(n, "bold")) { $ret 1; }
+    $if (escape_text_eq(n, "dark")) { $ret 2; }
+    $if (escape_text_eq(n, "italic")) { $ret 3; }
+    $if (escape_text_eq(n, "underline")) { $ret 4; }
+    $if (escape_text_eq(n, "blink")) { $ret 5; }
+    $if (escape_text_eq(n, "reverse")) { $ret 7; }
+    $if (escape_text_eq(n, "concealed")) { $ret 8; }
+    $if (escape_text_eq(n, "strike")) { $ret 9; }
+    $ret -1;
+}
+
+# _can_do_colour: arguments 0/1 (no_color, force_color) first, then the environment flags (present in the environment), TERM=dumb, isatty of stdout
+$fn:"escape_text_can_do_colour"(uint64 no_color_arg, uint64 force_color_arg, uint64 escape_disabled_env, uint64 no_color_env, uint64 force_color_env, uint64 term_dumb, uint64 is_tty) -> bool {
+    $if (no_color_arg != 0) { $ret false; }
+    $if (force_color_arg != 0) { $ret true; }
+    $if (escape_disabled_env != 0 || no_color_env != 0) { $ret false; }
+    $if (force_color_env != 0) { $ret true; }
+    $if (term_dumb != 0) { $ret false; }
+    $ret is_tty != 0;
+}
+
+$struct:EscapeTextOut {
+    &[uint8] out;
+    uint64 pos;
+    uint64 failed;
+}
+
+$fn:"escape_text_put"(&EscapeTextOut w, uint64 b) {
+    $if (w.pos < w.out.len()) { w.out[w.pos] <- b as uint8; w.pos += 1; } $else { w.failed <- 1; }
+    $ret;
+}
+
+$fn:"escape_text_dec"(&EscapeTextOut w, uint64 v) {
+    $var: Arr[uint8:24] t;
+    $var: uint64 n <- 0;
+    $var: uint64 u <- v;
+    $if (u == 0) { escape_text_put(w, '0'); $ret; }
+    $while (u > 0) { t[n] <- ('0' + u % 10) as uint8; u <- u // 10; n += 1; }
+    $while (n > 0) { n -= 1; escape_text_put(w, t[n] as uint64); }
+    $ret;
+}
+
+$fn:"escape_text_prefix"(&EscapeTextOut w, uint64 code) {
+    escape_text_put(w, 27); escape_text_put(w, '['); escape_text_dec(w, code); escape_text_put(w, 'm');
+    $ret;
+}
+
+# colored(text, color, on_color, attrs): color and on_color are SGR codes (0 = None), attrs the SGR codes in call order. The layers wrap the text as the
+# source code does: color innermost, then on_color, then each attribute in order, so the last attribute comes first; then ESC [ 0 m. When colour is
+# disabled the text is copied unchanged.
+$fn:"escape_text_colored"(&[uint8] text, uint64 color, uint64 on_color, &[uint64] attrs, uint64 attr_count, uint64 enabled, &[uint8] out, &uint64 wrote) -> int64 {
+    $var: EscapeTextOut w;
+    $var: uint64 i <- 0;
+    w.out <- out; w.pos <- 0; w.failed <- 0;
+    $if (enabled != 0) {
+        i <- attr_count;
+        $while (i > 0) { i -= 1; escape_text_prefix(&w, attrs[i]); }
+        $if (on_color != 0) { escape_text_prefix(&w, on_color); }
+        $if (color != 0) { escape_text_prefix(&w, color); }
+    }
+    i <- 0;
+    $while (i < text.len()) { escape_text_put(&w, text[i] as uint64); i += 1; }
+    $if (enabled != 0) { escape_text_prefix(&w, ESCAPE_TEXT_RESET_CODE); }
+    *wrote <- w.pos;
+    $if (w.failed != 0) { $ret ERR_ESCAPE_TEXT_BUFFER_TOO_SMALL; }
+    $ret 0;
+}

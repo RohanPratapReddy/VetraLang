@@ -1,0 +1,100 @@
+$lang: 6;
+# disposable_container_logic.vtra : docker port binding text ("0.0.0.0:49153->5432/tcp"), image reference split, wait backoff and timeout, Ryuk reaper protocol lines.
+$import: ./errors;
+
+$fn:"disposable_container_same_at"(&[uint8] s, uint64 at, str p) -> bool {
+    $var: uint64 i <- 0;
+    $if (at + p.len() != s.len()) { $ret false; }
+    $while (i < p.len()) { $if (s[at + i] != p[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+# disposable_container_parse_port_binding(text, &host_port, &container_port, &proto) -> status : "<address>:<host>-><container>[/<proto>]" as printed by `docker port` / `docker ps`
+# (proto tcp when omitted; tcp, udp, sctp). Ports are 1..65535 digits; ranges and empty parts are ERR_DISPOSABLE_CONTAINER_BAD_PORT_BINDING.
+$fn:"disposable_container_parse_port_binding"(&[uint8] s, &uint64 host_port, &uint64 container_port, &uint64 proto) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 arrow <- s.len(); $var: uint64 hs <- 0; $var: uint64 hp <- 0; $var: uint64 cp <- 0; $var: uint64 pr <- 0; $var: uint64 mul <- 1; $var: uint64 ds <- 0;
+    $while (i + 1 < s.len()) { $if (s[i] == '-' && s[i + 1] == '>') { arrow <- i; $break; } i += 1; }
+    $if (arrow == s.len() || arrow == 0) { $ret ERR_DISPOSABLE_CONTAINER_BAD_PORT_BINDING; }
+    hs <- arrow;
+    $while (hs > 0 && s[hs - 1] >= 48 && s[hs - 1] <= 57) { hs -= 1; }
+    $if (hs == arrow || arrow - hs > 5) { $ret ERR_DISPOSABLE_CONTAINER_BAD_PORT_BINDING; }
+    $if (hs > 0 && s[hs - 1] != ':') { $ret ERR_DISPOSABLE_CONTAINER_BAD_PORT_BINDING; }
+    i <- hs;
+    $while (i < arrow) { hp <- hp * 10 + (s[i] - 48) as uint64; i += 1; }
+    ds <- arrow + 2; i <- ds;
+    $while (i < s.len() && s[i] >= 48 && s[i] <= 57) { cp <- cp * 10 + (s[i] - 48) as uint64; i += 1; }
+    $if (i == ds || i - ds > 5) { $ret ERR_DISPOSABLE_CONTAINER_BAD_PORT_BINDING; }
+    $if (hp == 0 || hp > 65535 || cp == 0 || cp > 65535) { $ret ERR_DISPOSABLE_CONTAINER_BAD_PORT_BINDING; }
+    $if (i < s.len()) {
+        $if (s[i] != '/') { $ret ERR_DISPOSABLE_CONTAINER_BAD_PORT_BINDING; }
+        $if (disposable_container_same_at(s, i + 1, "tcp")) { pr <- DISPOSABLE_CONTAINER_PROTO_TCP; }
+        $else { $if (disposable_container_same_at(s, i + 1, "udp")) { pr <- DISPOSABLE_CONTAINER_PROTO_UDP; }
+        $else { $if (disposable_container_same_at(s, i + 1, "sctp")) { pr <- DISPOSABLE_CONTAINER_PROTO_SCTP; }
+        $else { $ret ERR_DISPOSABLE_CONTAINER_BAD_PORT_BINDING; } } }
+    }
+    *host_port <- hp; *container_port <- cp; *proto <- pr;
+    $ret 0;
+}
+
+# disposable_container_image_split(image, &tag_at, &digest_at) -> status : "registry:5000/repo/name:tag@sha256:..." ; tag_at is the offset after the tag colon (the colon must come after the last "/"),
+# digest_at the offset after "@"; each is image.len() when absent. An empty image, a space, an empty tag or an empty digest is ERR_DISPOSABLE_CONTAINER_BAD_IMAGE.
+$fn:"disposable_container_image_split"(&[uint8] img, &uint64 tag_at, &uint64 digest_at) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 slash <- 0; $var: uint64 at <- img.len(); $var: uint64 colon <- img.len(); $var: bool have_slash <- false;
+    $if (img.len() == 0) { $ret ERR_DISPOSABLE_CONTAINER_BAD_IMAGE; }
+    $while (i < img.len()) {
+        $if (img[i] == ' ') { $ret ERR_DISPOSABLE_CONTAINER_BAD_IMAGE; }
+        $if (img[i] == '@' && at == img.len()) { at <- i; }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < at) { $if (img[i] == '/') { slash <- i; have_slash <- true; } i += 1; }
+    i <- 0;
+    $if (have_slash) { i <- slash + 1; }
+    $while (i < at) { $if (img[i] == ':') { colon <- i; $break; } i += 1; }
+    $if (colon != img.len() && colon + 1 == at) { $ret ERR_DISPOSABLE_CONTAINER_BAD_IMAGE; }
+    $if (at != img.len() && at + 1 == img.len()) { $ret ERR_DISPOSABLE_CONTAINER_BAD_IMAGE; }
+    $if (colon == img.len()) { *tag_at <- img.len(); } $else { *tag_at <- colon + 1; }
+    $if (at == img.len()) { *digest_at <- img.len(); } $else { *digest_at <- at + 1; }
+    $ret 0;
+}
+
+# disposable_container_backoff_ms(attempt, base_ms, cap_ms) -> wait before the next readiness poll: base doubled `attempt` times, never above cap
+$fn:"disposable_container_backoff_ms"(uint64 attempt, uint64 base_ms, uint64 cap_ms) -> uint64 {
+    $var: uint64 v <- base_ms; $var: uint64 k <- 0;
+    $while (k < attempt && v < cap_ms) { v *= 2; k += 1; }
+    $if (v > cap_ms) { $ret cap_ms; }
+    $ret v;
+}
+
+# disposable_container_timeout_check(elapsed_s, timeout_s) -> 0 or ERR_DISPOSABLE_CONTAINER_TIMEOUT (wait_for_logs and wait_container_is_ready give up after the timeout, 120 s by default)
+$fn:"disposable_container_timeout_check"(uint64 elapsed_s, uint64 timeout_s) -> int64 {
+    $if (elapsed_s > timeout_s) { $ret ERR_DISPOSABLE_CONTAINER_TIMEOUT; }
+    $ret 0;
+}
+
+$fn:"disposable_container_put_str"(&[uint8] out, &uint64 pos, str s) -> bool {
+    $var: uint64 i <- 0;
+    $if (*pos + s.len() > out.len()) { $ret false; }
+    $while (i < s.len()) { out[*pos + i] <- s[i]; i += 1; }
+    *pos <- *pos + s.len();
+    $ret true;
+}
+
+# disposable_container_reaper_filter(session_id, out, &len) -> status : the line sent to the Ryuk reaper to register a session, "label=org.disposable_container.session-id=<id>\n";
+# an empty id or a buffer that is too small is ERR_DISPOSABLE_CONTAINER_BAD_IMAGE / ERR_DISPOSABLE_CONTAINER_BUFFER_TOO_SMALL
+$fn:"disposable_container_reaper_filter"(&[uint8] id, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 pos <- 0; $var: uint64 i <- 0;
+    $if (id.len() == 0) { $ret ERR_DISPOSABLE_CONTAINER_BAD_IMAGE; }
+    $if (!disposable_container_put_str(out, &pos, "label=org.testcontainers.session-id=")) { $ret ERR_DISPOSABLE_CONTAINER_BUFFER_TOO_SMALL; }
+    $if (pos + id.len() + 1 > out.len()) { $ret ERR_DISPOSABLE_CONTAINER_BUFFER_TOO_SMALL; }
+    $while (i < id.len()) { out[pos + i] <- id[i]; i += 1; }
+    pos <- pos + id.len();
+    out[pos] <- 10;
+    *len <- pos + 1;
+    $ret 0;
+}
+
+# disposable_container_reaper_is_ack(reply) -> bool : Ryuk answers "ACK\n" to an accepted filter
+$fn:"disposable_container_reaper_is_ack"(&[uint8] reply) -> bool {
+    $ret reply.len() == 4 && reply[0] == 'A' && reply[1] == 'C' && reply[2] == 'K' && reply[3] == 10;
+}

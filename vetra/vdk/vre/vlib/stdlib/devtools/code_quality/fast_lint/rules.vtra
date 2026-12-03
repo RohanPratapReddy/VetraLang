@@ -1,0 +1,177 @@
+$lang: 6;
+# fast_lint_rules.vtra : rule codes, selector specificity, noqa comments (exact code match), E501 width, exit status (doc sections 3, 4, 5, 6).
+$import: ./errors;
+$const: uint64 FAST_LINT_SUPPRESS_NONE <- 0;
+$const: uint64 FAST_LINT_SUPPRESS_BLANKET <- 1;
+$const: uint64 FAST_LINT_SUPPRESS_CODED <- 2;
+$const: uint64 FAST_LINT_DEFAULT_LINE_LENGTH <- 88;
+$const: uint64 FAST_LINT_DEFAULT_TAB_SIZE <- 4;
+
+$fn:"fast_lint_upper"(uint64 c) -> uint64 {
+    $if (c >= 97 && c <= 122) { $ret c - 32; }
+    $ret c;
+}
+
+$fn:"fast_lint_is_alpha"(uint64 c) -> bool {
+    $if (c >= 65 && c <= 90) { $ret true; }
+    $if (c >= 97 && c <= 122) { $ret true; }
+    $ret false;
+}
+
+$fn:"fast_lint_is_digit"(uint64 c) -> bool {
+    $ret c >= 48 && c <= 57;
+}
+
+# number of leading letters of a rule code (E501 -> 1, RUF100 -> 3, PLR0912 -> 3)
+$fn:"fast_lint_code_letters"(&[uint8] code) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < code.len() && fast_lint_is_alpha(code[i] as uint64)) { i += 1; }
+    $ret i;
+}
+
+# a full rule code: 1 to 3 letters then 3 digits (the pre-2024 two digit forms are not codes), or 4 digits for PLR0912 style
+$fn:"fast_lint_code_valid"(&[uint8] code) -> bool {
+    $var: uint64 l <- fast_lint_code_letters(code);
+    $var: uint64 i <- l;
+    $if (l == 0 || l > 3) { $ret false; }
+    $if (code.len() - l < 3 || code.len() - l > 4) { $ret false; }
+    $while (i < code.len()) { $if (!fast_lint_is_digit(code[i] as uint64)) { $ret false; } i += 1; }
+    $ret true;
+}
+
+# does the selector (a code prefix, or ALL) select the code? returns 0 for no, 1 for ALL, 1 + prefix length for a prefix (more specific is larger)
+$fn:"fast_lint_selector_match"(&[uint8] code, &[uint8] sel) -> uint64 {
+    $var: uint64 k <- 0;
+    $if (sel.len() == 3 && sel[0] == 65 && sel[1] == 76 && sel[2] == 76) { $ret 1; }
+    $if (sel.len() == 0 || sel.len() > code.len()) { $ret 0; }
+    $while (k < sel.len()) {
+        $if (fast_lint_upper(sel[k] as uint64) != fast_lint_upper(code[k] as uint64)) { $ret 0; }
+        k += 1;
+    }
+    $ret sel.len() + 1;
+}
+
+# best specificity of a comma separated selector list
+$fn:"fast_lint_list_best"(&[uint8] code, &[uint8] list) -> uint64 {
+    $var: uint64 s <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 best <- 0;
+    $var: uint64 m <- 0;
+    $while (p <= list.len()) {
+        $if (p == list.len() || list[p] == 44) {
+            m <- fast_lint_selector_match(code, list[s:p]);
+            $if (m > best) { best <- m; }
+            s <- p + 1;
+        }
+        p += 1;
+    }
+    $ret best;
+}
+
+# select/ignore resolution: the more specific selector wins, a tie goes to ignore; no match is off
+$fn:"fast_lint_rule_enabled"(&[uint8] code, &[uint8] select, &[uint8] ignore) -> bool {
+    $var: uint64 s <- fast_lint_list_best(code, select);
+    $var: uint64 i <- fast_lint_list_best(code, ignore);
+    $if (s == 0) { $ret false; }
+    $ret s > i;
+}
+
+# finds `#`, blanks, `noqa` (any case); kind none/blanket/coded; after = index after the keyword (after the colon when coded)
+$fn:"fast_lint_suppress_scan"(&[uint8] line, &uint64 kind, &uint64 after) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    *kind <- 0;
+    *after <- 0;
+    $while (i < line.len()) {
+        $if (line[i] == 35) {
+            j <- i + 1;
+            $while (j < line.len() && (line[j] == 32 || line[j] == 9)) { j += 1; }
+            $if (j + 4 <= line.len() && fast_lint_upper(line[j] as uint64) == 78 && fast_lint_upper(line[j + 1] as uint64) == 79
+                && fast_lint_upper(line[j + 2] as uint64) == 81 && fast_lint_upper(line[j + 3] as uint64) == 65) {
+                j += 4;
+                *kind <- 1;
+                *after <- j;
+                $while (j < line.len() && (line[j] == 32 || line[j] == 9)) { j += 1; }
+                $if (j < line.len() && line[j] == 58) { *kind <- 2; *after <- j + 1; }
+                $ret 0;
+            }
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+# is the code suppressed by the noqa comment of the line? coded lists need an EXACT code (fast_lint has no prefix match), separators comma or blank
+$fn:"fast_lint_suppress_covers"(&[uint8] line, &[uint8] code, &uint64 covered) -> int64 {
+    $var: uint64 kind <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 k <- 0;
+    $var: bool ok <- true;
+    *covered <- 0;
+    fast_lint_suppress_scan(line, &kind, &p);
+    $if (kind == 0) { $ret 0; }
+    $if (kind == 1) { *covered <- 1; $ret 0; }
+    $while (p < line.len()) {
+        $while (p < line.len() && (line[p] == 32 || line[p] == 9 || line[p] == 44)) { p += 1; }
+        s <- p;
+        $while (p < line.len() && (fast_lint_is_alpha(line[p] as uint64) || fast_lint_is_digit(line[p] as uint64))) { p += 1; }
+        $if (p == s) { p <- line.len(); }
+        $else {
+            ok <- (p - s) == code.len();
+            k <- 0;
+            $while (ok && k < code.len()) {
+                $if (fast_lint_upper(line[s + k] as uint64) != fast_lint_upper(code[k] as uint64)) { ok <- false; }
+                k += 1;
+            }
+            $if (ok) { *covered <- 1; }
+        }
+    }
+    $ret 0;
+}
+
+# E501 width: tabs advance to the next multiple of tab_size, UTF-8 continuation bytes count 0 (wide characters are not modelled)
+$fn:"fast_lint_line_width"(&[uint8] line, uint64 tab_size) -> uint64 {
+    $var: uint64 n <- line.len();
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $while (n > 0 && (line[n - 1] == 10 || line[n - 1] == 13)) { n -= 1; }
+    $while (i < n) {
+        $if (line[i] == 9 && tab_size > 0) { w <- w + tab_size - (w % tab_size); }
+        $else $if ((line[i] & 192) != 128) { w += 1; }
+        i += 1;
+    }
+    $ret w;
+}
+
+# E501: wider than the limit, except a line with a single chunk (a URL), or `# chunk`
+$fn:"fast_lint_line_too_long"(&[uint8] line, uint64 limit, uint64 tab_size) -> bool {
+    $var: uint64 n <- line.len();
+    $var: uint64 i <- 0;
+    $var: uint64 chunks <- 0;
+    $var: bool inchunk <- false;
+    $var: bool hash_first <- false;
+    $if (fast_lint_line_width(line, tab_size) <= limit) { $ret false; }
+    $while (n > 0 && (line[n - 1] == 10 || line[n - 1] == 13)) { n -= 1; }
+    $while (i < n) {
+        $if (line[i] == 32 || line[i] == 9) { inchunk <- false; }
+        $else $if (!inchunk) {
+            inchunk <- true;
+            chunks += 1;
+            $if (chunks == 1 && line[i] == 35 && (i + 1 == n || line[i + 1] == 32 || line[i + 1] == 9)) { hash_first <- true; }
+        }
+        i += 1;
+    }
+    $if (chunks <= 1) { $ret false; }
+    $if (chunks == 2 && hash_first) { $ret false; }
+    $ret true;
+}
+
+# process status of `fast_lint check`: 0 clean (or --exit-zero), 1 violations remain, 2 abnormal failure; fixed-and-clean returns 0 unless --exit-non-zero-on-fix
+$fn:"fast_lint_exit_code"(uint64 remaining, uint64 fixed, bool failed, bool exit_zero, bool nonzero_on_fix) -> int64 {
+    $if (failed) { $ret 2; }
+    $if (exit_zero) { $ret 0; }
+    $if (remaining > 0) { $ret 1; }
+    $if (nonzero_on_fix && fixed > 0) { $ret 1; }
+    $ret 0;
+}

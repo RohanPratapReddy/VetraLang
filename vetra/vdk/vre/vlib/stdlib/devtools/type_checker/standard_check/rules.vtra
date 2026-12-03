@@ -1,0 +1,172 @@
+$lang: 6;
+# standard_check_rules.vtra : type checking modes, per rule levels, comment directives (`# standard_check: strict`, `# standard_check: ignore[...]`, `# type: ignore`), exit status (doc sections 4, 5, 6).
+$import: ./errors;
+$const: uint64 STANDARD_CHECK_MODE_OFF <- 0;
+$const: uint64 STANDARD_CHECK_MODE_BASIC <- 1;
+$const: uint64 STANDARD_CHECK_MODE_STANDARD <- 2;
+$const: uint64 STANDARD_CHECK_MODE_STRICT <- 3;
+$const: uint64 STANDARD_CHECK_LEVEL_NONE <- 0;
+$const: uint64 STANDARD_CHECK_LEVEL_INFORMATION <- 1;
+$const: uint64 STANDARD_CHECK_LEVEL_WARNING <- 2;
+$const: uint64 STANDARD_CHECK_LEVEL_ERROR <- 3;
+
+$fn:"standard_check_same"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len() != b.len()) { $ret false; }
+    $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"standard_check_at"(&[uint8] h, uint64 pos, &[uint8] n) -> bool {
+    $var: uint64 j <- 0;
+    $if (pos + n.len() > h.len()) { $ret false; }
+    $while (j < n.len()) { $if (h[pos + j] != n[j]) { $ret false; } j += 1; }
+    $ret true;
+}
+
+# the level of a diagnostic rule in a mode (basic, standard, strict; off is none for every rule); unknown rules return 4
+$fn:"standard_check_rule_level"(&[uint8] r, uint64 mode) -> uint64 {
+    $var: uint64 b <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 t <- 0;
+    $if (standard_check_same(r, "reportMissingImports") || standard_check_same(r, "reportUndefinedVariable") || standard_check_same(r, "reportAttributeAccessIssue")
+        || standard_check_same(r, "reportGeneralTypeIssues") || standard_check_same(r, "reportArgumentType") || standard_check_same(r, "reportAssignmentType")
+        || standard_check_same(r, "reportCallIssue") || standard_check_same(r, "reportIndexIssue") || standard_check_same(r, "reportReturnType")
+        || standard_check_same(r, "reportOptionalMemberAccess") || standard_check_same(r, "reportOptionalSubscript") || standard_check_same(r, "reportOptionalCall")
+        || standard_check_same(r, "reportUnusedCoroutine") || standard_check_same(r, "reportSelfClsParameterName") || standard_check_same(r, "reportTypedDictNotRequiredAccess")) {
+        b <- 3; s <- 3; t <- 3;
+    }
+    $else $if (standard_check_same(r, "reportMissingModuleSource") || standard_check_same(r, "reportPossiblyUnbound") || standard_check_same(r, "reportUnsupportedDunderAll")
+        || standard_check_same(r, "reportInvalidStringEscapeSequence")) {
+        b <- 2; s <- 2; t <- 2;
+    }
+    $else $if (standard_check_same(r, "reportIncompatibleMethodOverride") || standard_check_same(r, "reportIncompatibleVariableOverride") || standard_check_same(r, "reportOverlappingOverload")) {
+        b <- 0; s <- 3; t <- 3;
+    }
+    $else $if (standard_check_same(r, "reportUnusedExpression")) {
+        b <- 2; s <- 2; t <- 3;
+    }
+    $else $if (standard_check_same(r, "reportUnusedImport") || standard_check_same(r, "reportUnusedClass") || standard_check_same(r, "reportUnusedFunction")
+        || standard_check_same(r, "reportUnusedVariable") || standard_check_same(r, "reportPrivateUsage") || standard_check_same(r, "reportConstantRedefinition")
+        || standard_check_same(r, "reportMissingTypeStubs") || standard_check_same(r, "reportUnknownParameterType") || standard_check_same(r, "reportUnknownArgumentType")
+        || standard_check_same(r, "reportUnknownVariableType") || standard_check_same(r, "reportUnknownMemberType") || standard_check_same(r, "reportMissingParameterType")
+        || standard_check_same(r, "reportMissingTypeArgument") || standard_check_same(r, "reportUnnecessaryIsInstance") || standard_check_same(r, "reportUnnecessaryCast")
+        || standard_check_same(r, "reportUnnecessaryComparison") || standard_check_same(r, "reportUnnecessaryContains") || standard_check_same(r, "reportMatchNotExhaustive")
+        || standard_check_same(r, "reportUntypedFunctionDecorator")) {
+        b <- 0; s <- 0; t <- 3;
+    }
+    $else $if (standard_check_same(r, "reportTypeCommentUsage") || standard_check_same(r, "reportImplicitOverride") || standard_check_same(r, "reportShadowedImports")
+        || standard_check_same(r, "reportImportCycles") || standard_check_same(r, "reportPropertyTypeMismatch") || standard_check_same(r, "reportCallInDefaultInitializer")
+        || standard_check_same(r, "reportImplicitStringConcatenation") || standard_check_same(r, "reportUninitializedInstanceVariable") || standard_check_same(r, "reportUnusedCallResult")) {
+        b <- 0; s <- 0; t <- 0;
+    }
+    $else { $ret 4; }
+    $if (mode == 1) { $ret b; }
+    $if (mode == 2) { $ret s; }
+    $if (mode == 3) { $ret t; }
+    $ret 0;
+}
+
+# level word of a rule override (`# standard_check: reportFoo=warning`): false and none are 0, information 1, warning 2, true and error 3; else ERR_STANDARD_CHECK_BAD_LEVEL
+$fn:"standard_check_parse_level"(&[uint8] v, &uint64 level) -> int64 {
+    *level <- 0;
+    $if (standard_check_same(v, "false") || standard_check_same(v, "none")) { $ret 0; }
+    $if (standard_check_same(v, "information")) { *level <- 1; $ret 0; }
+    $if (standard_check_same(v, "warning")) { *level <- 2; $ret 0; }
+    $if (standard_check_same(v, "true") || standard_check_same(v, "error")) { *level <- 3; $ret 0; }
+    $ret ERR_STANDARD_CHECK_BAD_LEVEL;
+}
+
+# the mode named by a `# standard_check: basic|standard|strict` comment (0 when the line has none; the word must end the comment or be followed by a blank or comma)
+$fn:"standard_check_comment_mode"(&[uint8] line, &uint64 mode) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 m <- 0;
+    $var: uint64 n <- 0;
+    *mode <- 0;
+    $while (i < line.len()) {
+        $if (line[i] == 35) {
+            j <- i + 1;
+            $while (j < line.len() && line[j] == 32) { j += 1; }
+            $if (standard_check_at(line, j, "pyright:")) {
+                j += 8;
+                $while (j < line.len() && line[j] == 32) { j += 1; }
+                m <- 0; n <- 0;
+                $if (standard_check_at(line, j, "basic")) { m <- 1; n <- 5; }
+                $else $if (standard_check_at(line, j, "standard")) { m <- 2; n <- 8; }
+                $else $if (standard_check_at(line, j, "strict")) { m <- 3; n <- 6; }
+                $if (m != 0 && (j + n == line.len() || line[j + n] == 32 || line[j + n] == 44)) { *mode <- m; $ret 0; }
+            }
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+# `#`, blanks, `standard_check:` or `type:`, blanks, `ignore`; kind blanket or coded (`[` follows; after = index after it)
+$fn:"standard_check_ignore_scan"(&[uint8] line, &uint64 tool, &uint64 kind, &uint64 after) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 t <- 0;
+    *tool <- 0;
+    *kind <- 0;
+    *after <- 0;
+    $while (i < line.len()) {
+        $if (line[i] == 35) {
+            j <- i + 1;
+            $while (j < line.len() && line[j] == 32) { j += 1; }
+            t <- 0;
+            $if (standard_check_at(line, j, "pyright:")) { t <- 1; j += 8; }
+            $else $if (standard_check_at(line, j, "type:")) { t <- 2; j += 5; }
+            $if (t != 0) {
+                $while (j < line.len() && line[j] == 32) { j += 1; }
+                $if (standard_check_at(line, j, "ignore")) {
+                    j += 6;
+                    *tool <- t;
+                    *kind <- 1;
+                    *after <- j;
+                    $if (j < line.len() && line[j] == 91) { *kind <- 2; *after <- j + 1; }
+                    $ret 0;
+                }
+            }
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+# suppressed? `type: ignore` (enableTypeIgnoreComments) and a blanket `standard_check: ignore` cover every rule; `standard_check: ignore[a, b]` needs the exact rule
+$fn:"standard_check_ignore_covers"(&[uint8] line, &[uint8] rule, bool enable_type_ignore, &uint64 covered) -> int64 {
+    $var: uint64 tool <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 s <- 0;
+    *covered <- 0;
+    standard_check_ignore_scan(line, &tool, &kind, &p);
+    $if (tool == 0) { $ret 0; }
+    $if (tool == 2) { $if (enable_type_ignore) { *covered <- 1; } $ret 0; }
+    $if (kind == 1) { *covered <- 1; $ret 0; }
+    s <- p;
+    $while (p < line.len() && line[p] != 93) {
+        $if (line[p] == 44) {
+            $if (standard_check_same(line[s:p], rule)) { *covered <- 1; }
+            p += 1;
+            $while (p < line.len() && line[p] == 32) { p += 1; }
+            s <- p;
+        }
+        $else { p += 1; }
+    }
+    $if (p == line.len()) { $ret ERR_STANDARD_CHECK_BAD_COMMENT; }
+    $if (standard_check_same(line[s:p], rule)) { *covered <- 1; }
+    $ret 0;
+}
+
+# process status: 0 no errors, 1 errors reported, 2 fatal error, 3 config file error, 4 illegal command line (warnings do not count unless --warnings)
+$fn:"standard_check_exit_code"(uint64 errors, uint64 warnings, bool count_warnings, bool fatal, bool config_error, bool bad_args) -> int64 {
+    $if (bad_args) { $ret 4; }
+    $if (config_error) { $ret 3; }
+    $if (fatal) { $ret 2; }
+    $if (errors > 0) { $ret 1; }
+    $if (count_warnings && warnings > 0) { $ret 1; }
+    $ret 0;
+}

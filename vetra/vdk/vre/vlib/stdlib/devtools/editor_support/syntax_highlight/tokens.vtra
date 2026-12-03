@@ -1,0 +1,154 @@
+$lang: 6;
+# syntax_highlight_tokens.vtra : the token type tree (syntax_highlight.token), CSS short names (STANDARD_TYPES), is_token_subtype.
+#   SYNTAX_HIGHLIGHT_T_* are the ids of the 53 standard token types; id 0 is the root `Token`.
+$import: ./errors;
+
+$const: uint64 SYNTAX_HIGHLIGHT_T_TOKEN <- 0;
+$const: uint64 SYNTAX_HIGHLIGHT_T_TEXT <- 1;
+$const: uint64 SYNTAX_HIGHLIGHT_T_WHITESPACE <- 2;
+$const: uint64 SYNTAX_HIGHLIGHT_T_ESCAPE <- 3;
+$const: uint64 SYNTAX_HIGHLIGHT_T_ERROR <- 4;
+$const: uint64 SYNTAX_HIGHLIGHT_T_OTHER <- 5;
+$const: uint64 SYNTAX_HIGHLIGHT_T_KEYWORD <- 6;
+$const: uint64 SYNTAX_HIGHLIGHT_T_KEYWORD_CONSTANT <- 7;
+$const: uint64 SYNTAX_HIGHLIGHT_T_KEYWORD_DECLARATION <- 8;
+$const: uint64 SYNTAX_HIGHLIGHT_T_KEYWORD_NAMESPACE <- 9;
+$const: uint64 SYNTAX_HIGHLIGHT_T_KEYWORD_RESERVED <- 10;
+$const: uint64 SYNTAX_HIGHLIGHT_T_KEYWORD_TYPE <- 11;
+$const: uint64 SYNTAX_HIGHLIGHT_T_NAME <- 12;
+$const: uint64 SYNTAX_HIGHLIGHT_T_NAME_BUILTIN <- 13;
+$const: uint64 SYNTAX_HIGHLIGHT_T_NAME_CLASS <- 14;
+$const: uint64 SYNTAX_HIGHLIGHT_T_NAME_CONSTANT <- 15;
+$const: uint64 SYNTAX_HIGHLIGHT_T_NAME_DECORATOR <- 16;
+$const: uint64 SYNTAX_HIGHLIGHT_T_NAME_EXCEPTION <- 17;
+$const: uint64 SYNTAX_HIGHLIGHT_T_NAME_FUNCTION <- 18;
+$const: uint64 SYNTAX_HIGHLIGHT_T_NAME_NAMESPACE <- 19;
+$const: uint64 SYNTAX_HIGHLIGHT_T_NAME_TAG <- 20;
+$const: uint64 SYNTAX_HIGHLIGHT_T_NAME_VARIABLE <- 21;
+$const: uint64 SYNTAX_HIGHLIGHT_T_LITERAL <- 22;
+$const: uint64 SYNTAX_HIGHLIGHT_T_STRING <- 23;
+$const: uint64 SYNTAX_HIGHLIGHT_T_STRING_DOC <- 24;
+$const: uint64 SYNTAX_HIGHLIGHT_T_STRING_ESCAPE <- 25;
+$const: uint64 SYNTAX_HIGHLIGHT_T_STRING_INTERPOL <- 26;
+$const: uint64 SYNTAX_HIGHLIGHT_T_STRING_SINGLE <- 27;
+$const: uint64 SYNTAX_HIGHLIGHT_T_STRING_DOUBLE <- 28;
+$const: uint64 SYNTAX_HIGHLIGHT_T_NUMBER <- 29;
+$const: uint64 SYNTAX_HIGHLIGHT_T_NUMBER_FLOAT <- 30;
+$const: uint64 SYNTAX_HIGHLIGHT_T_NUMBER_HEX <- 31;
+$const: uint64 SYNTAX_HIGHLIGHT_T_NUMBER_INTEGER <- 32;
+$const: uint64 SYNTAX_HIGHLIGHT_T_OPERATOR <- 33;
+$const: uint64 SYNTAX_HIGHLIGHT_T_OPERATOR_WORD <- 34;
+$const: uint64 SYNTAX_HIGHLIGHT_T_PUNCTUATION <- 35;
+$const: uint64 SYNTAX_HIGHLIGHT_T_COMMENT <- 36;
+$const: uint64 SYNTAX_HIGHLIGHT_T_COMMENT_HASHBANG <- 37;
+$const: uint64 SYNTAX_HIGHLIGHT_T_COMMENT_MULTILINE <- 38;
+$const: uint64 SYNTAX_HIGHLIGHT_T_COMMENT_PREPROC <- 39;
+$const: uint64 SYNTAX_HIGHLIGHT_T_COMMENT_SINGLE <- 40;
+$const: uint64 SYNTAX_HIGHLIGHT_T_COMMENT_SPECIAL <- 41;
+$const: uint64 SYNTAX_HIGHLIGHT_T_GENERIC <- 42;
+$const: uint64 SYNTAX_HIGHLIGHT_T_GENERIC_DELETED <- 43;
+$const: uint64 SYNTAX_HIGHLIGHT_T_GENERIC_EMPH <- 44;
+$const: uint64 SYNTAX_HIGHLIGHT_T_GENERIC_ERROR <- 45;
+$const: uint64 SYNTAX_HIGHLIGHT_T_GENERIC_HEADING <- 46;
+$const: uint64 SYNTAX_HIGHLIGHT_T_GENERIC_INSERTED <- 47;
+$const: uint64 SYNTAX_HIGHLIGHT_T_GENERIC_OUTPUT <- 48;
+$const: uint64 SYNTAX_HIGHLIGHT_T_GENERIC_PROMPT <- 49;
+$const: uint64 SYNTAX_HIGHLIGHT_T_GENERIC_STRONG <- 50;
+$const: uint64 SYNTAX_HIGHLIGHT_T_GENERIC_SUBHEADING <- 51;
+$const: uint64 SYNTAX_HIGHLIGHT_T_GENERIC_TRACEBACK <- 52;
+
+# parent type id (the root is its own parent)
+$fn:"syntax_highlight_token_parent"(uint64 t) -> uint64 {
+    $if (t >= 7 && t <= 11) { $ret 6; }
+    $if (t >= 13 && t <= 21) { $ret 12; }
+    $if (t == 23) { $ret 22; }
+    $if (t >= 24 && t <= 28) { $ret 23; }
+    $if (t == 29) { $ret 22; }
+    $if (t >= 30 && t <= 32) { $ret 29; }
+    $if (t == 34) { $ret 33; }
+    $if (t >= 37 && t <= 41) { $ret 36; }
+    $if (t >= 43 && t <= 52) { $ret 42; }
+    $ret 0;
+}
+
+# syntax_highlight.token.is_token_subtype(ttype, other): other is ttype or one of its ancestors
+$fn:"syntax_highlight_token_is_subtype"(uint64 t, uint64 other) -> bool {
+    $var: uint64 cur <- t;
+    $var: uint64 guard <- 0;
+    $while (guard < 4) {
+        $if (cur == other) { $ret true; }
+        $if (cur == 0) { $ret false; }
+        cur <- syntax_highlight_token_parent(cur);
+        guard += 1;
+    }
+    $ret false;
+}
+
+# STANDARD_TYPES short name written to out; len receives the byte count (0 for Token and Text)
+$fn:"syntax_highlight_token_short"(uint64 t, &[uint8] out, &uint64 wrote) -> int64 {
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 n <- 0;
+    $if (t > 52) { *wrote <-0; $ret ERR_SYNTAX_HIGHLIGHT_UNKNOWN_TOKEN; }
+    $switch (t) {
+        $case 2: { a <- 'w'; n <- 1; }
+        $case 3: { a <- 'e'; b <- 's'; c <- 'c'; n <- 3; }
+        $case 4: { a <- 'e'; b <- 'r'; c <- 'r'; n <- 3; }
+        $case 5: { a <- 'x'; n <- 1; }
+        $case 6: { a <- 'k'; n <- 1; }
+        $case 7: { a <- 'k'; b <- 'c'; n <- 2; }
+        $case 8: { a <- 'k'; b <- 'd'; n <- 2; }
+        $case 9: { a <- 'k'; b <- 'n'; n <- 2; }
+        $case 10: { a <- 'k'; b <- 'r'; n <- 2; }
+        $case 11: { a <- 'k'; b <- 't'; n <- 2; }
+        $case 12: { a <- 'n'; n <- 1; }
+        $case 13: { a <- 'n'; b <- 'b'; n <- 2; }
+        $case 14: { a <- 'n'; b <- 'c'; n <- 2; }
+        $case 15: { a <- 'n'; b <- 'o'; n <- 2; }
+        $case 16: { a <- 'n'; b <- 'd'; n <- 2; }
+        $case 17: { a <- 'n'; b <- 'e'; n <- 2; }
+        $case 18: { a <- 'n'; b <- 'f'; n <- 2; }
+        $case 19: { a <- 'n'; b <- 'n'; n <- 2; }
+        $case 20: { a <- 'n'; b <- 't'; n <- 2; }
+        $case 21: { a <- 'n'; b <- 'v'; n <- 2; }
+        $case 22: { a <- 'l'; n <- 1; }
+        $case 23: { a <- 's'; n <- 1; }
+        $case 24: { a <- 's'; b <- 'd'; n <- 2; }
+        $case 25: { a <- 's'; b <- 'e'; n <- 2; }
+        $case 26: { a <- 's'; b <- 'i'; n <- 2; }
+        $case 27: { a <- 's'; b <- '1'; n <- 2; }
+        $case 28: { a <- 's'; b <- '2'; n <- 2; }
+        $case 29: { a <- 'm'; n <- 1; }
+        $case 30: { a <- 'm'; b <- 'f'; n <- 2; }
+        $case 31: { a <- 'm'; b <- 'h'; n <- 2; }
+        $case 32: { a <- 'm'; b <- 'i'; n <- 2; }
+        $case 33: { a <- 'o'; n <- 1; }
+        $case 34: { a <- 'o'; b <- 'w'; n <- 2; }
+        $case 35: { a <- 'p'; n <- 1; }
+        $case 36: { a <- 'c'; n <- 1; }
+        $case 37: { a <- 'c'; b <- 'h'; n <- 2; }
+        $case 38: { a <- 'c'; b <- 'm'; n <- 2; }
+        $case 39: { a <- 'c'; b <- 'p'; n <- 2; }
+        $case 40: { a <- 'c'; b <- '1'; n <- 2; }
+        $case 41: { a <- 'c'; b <- 's'; n <- 2; }
+        $case 42: { a <- 'g'; n <- 1; }
+        $case 43: { a <- 'g'; b <- 'd'; n <- 2; }
+        $case 44: { a <- 'g'; b <- 'e'; n <- 2; }
+        $case 45: { a <- 'g'; b <- 'r'; n <- 2; }
+        $case 46: { a <- 'g'; b <- 'h'; n <- 2; }
+        $case 47: { a <- 'g'; b <- 'i'; n <- 2; }
+        $case 48: { a <- 'g'; b <- 'o'; n <- 2; }
+        $case 49: { a <- 'g'; b <- 'p'; n <- 2; }
+        $case 50: { a <- 'g'; b <- 's'; n <- 2; }
+        $case 51: { a <- 'g'; b <- 'u'; n <- 2; }
+        $case 52: { a <- 'g'; b <- 't'; n <- 2; }
+        else: { }
+    }
+    $if (out.len() < 3) { *wrote <-0; $ret ERR_SYNTAX_HIGHLIGHT_BUFFER_TOO_SMALL; }
+    $if (n >= 1) { out[0] <- a as uint8; }
+    $if (n >= 2) { out[1] <- b as uint8; }
+    $if (n >= 3) { out[2] <- c as uint8; }
+    *wrote <-n;
+    $ret 0;
+}

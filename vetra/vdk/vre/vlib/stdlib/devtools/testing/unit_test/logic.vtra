@@ -1,0 +1,63 @@
+$lang: 6;
+# unit_test_logic.vtra : discovery pattern match (fnmatch subset), test method prefix, dotted test id, assertAlmostEqual on fixed point values, exit code.
+$import: ./errors;
+
+# unit_test_fnmatch(pattern, name) -> bool : "*" any run of bytes, "?" one byte (the "[seq]" class of fnmatch is a gap); used for discover -p "test*.py"
+$fn:"unit_test_fnmatch"(&[uint8] pat, &[uint8] name) -> bool {
+    $var: uint64 p <- 0; $var: uint64 n <- 0; $var: uint64 star <- 0; $var: uint64 mark <- 0; $var: bool has_star <- false;
+    $while (n < name.len()) {
+        $if (p < pat.len() && pat[p] == '*') {
+            star <- p; has_star <- true; mark <- n; p += 1;
+        } $else {
+            $if (p < pat.len() && (pat[p] == '?' || pat[p] == name[n])) {
+                p += 1; n += 1;
+            } $else {
+                $if (!has_star) { $ret false; }
+                p <- star + 1; mark += 1; n <- mark;
+            }
+        }
+    }
+    $while (p < pat.len() && pat[p] == '*') { p += 1; }
+    $ret p == pat.len();
+}
+
+# unit_test_is_test_method(name, prefix) -> bool : TestLoader.testMethodPrefix rule ("test" by default)
+$fn:"unit_test_is_test_method"(&[uint8] name, &[uint8] prefix) -> bool {
+    $var: uint64 i <- 0;
+    $if (name.len() < prefix.len()) { $ret false; }
+    $while (i < prefix.len()) { $if (name[i] != prefix[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+# unit_test_test_id_parts(id, &parts) -> status : number of dotted components of "pkg.mod.Class.method"; empty, leading, trailing or doubled dot is ERR_UNIT_TEST_BAD_TEST_ID
+$fn:"unit_test_test_id_parts"(&[uint8] id, &uint64 parts) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 1;
+    $if (id.len() == 0 || id[0] == '.' || id[id.len() - 1] == '.') { $ret ERR_UNIT_TEST_BAD_TEST_ID; }
+    $while (i < id.len()) {
+        $if (id[i] == '.') {
+            $if (id[i - 1] == '.') { $ret ERR_UNIT_TEST_BAD_TEST_ID; }
+            n += 1;
+        }
+        i += 1;
+    }
+    *parts <- n;
+    $ret 0;
+}
+
+# unit_test_almost_equal(a, b, value_digits, places) -> bool : assertAlmostEqual(a, b, places) = round(a - b, places) == 0 for values stored as integers scaled by 10^value_digits
+# (round half to even: a difference of exactly half a unit still rounds to zero). places >= value_digits needs exact equality; value_digits - places > 18 is false.
+$fn:"unit_test_almost_equal"(int64 a, int64 b, uint64 value_digits, uint64 places) -> bool {
+    $var: uint64 d <- 0; $var: uint64 unit <- 1; $var: uint64 k <- 0;
+    $if (a >= b) { d <- (a - b) as uint64; } $else { d <- (b - a) as uint64; }
+    $if (places >= value_digits) { $ret d == 0; }
+    $if (value_digits - places > 18) { $ret false; }
+    k <- value_digits - places;
+    $while (k > 0) { unit *= 10; k -= 1; }
+    $ret d <= unit // 2;
+}
+
+# unit_test_exit_code(failures, errors, unexpected_successes) -> 0 when TestResult.wasSuccessful() else 1
+$fn:"unit_test_exit_code"(uint64 failures, uint64 errors, uint64 unexpected_successes) -> int64 {
+    $if (failures == 0 && errors == 0 && unexpected_successes == 0) { $ret 0; }
+    $ret 1;
+}

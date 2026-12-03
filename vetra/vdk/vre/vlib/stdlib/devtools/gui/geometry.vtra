@@ -1,0 +1,46 @@
+$lang: 6;
+# geometry.vtra : rectangles, overdraw accounting, snapshot pixel diff, hotkey conflicts (doc sections 2.1, 5, 6).
+$import: ./errors;
+
+# area of the intersection of two rects (x y w h)
+$fn:"gui_rect_overlap"(uint64 ax, uint64 ay, uint64 aw, uint64 ah, uint64 bx, uint64 by, uint64 bw, uint64 bh) -> uint64 {
+    $var: uint64 x0 <- ax; $var: uint64 y0 <- ay; $var: uint64 w <- 0; $var: uint64 h <- 0; $var: uint64 w2 <- 0; $var: uint64 h2 <- 0;
+    $if (bx > x0) { x0 <- bx; }
+    $if (by > y0) { y0 <- by; }
+    $if (x0 - ax >= aw || x0 - bx >= bw || y0 - ay >= ah || y0 - by >= bh) { $ret 0; }
+    w <- aw - (x0 - ax); w2 <- bw - (x0 - bx); $if (w2 < w) { w <- w2; }
+    h <- ah - (y0 - ay); h2 <- bh - (y0 - by); $if (h2 < h) { h <- h2; }
+    $ret w * h;
+}
+
+$fn:"gui_overdraw_percent"(&[uint64] rects, uint64 screen_w, uint64 screen_h) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 sum <- 0;
+    $if (screen_w == 0 || screen_h == 0) { $ret 0; }
+    $while (i + 3 < rects.len()) { sum += rects[i + 2] * rects[i + 3]; i += 4; }
+    $ret sum * 100 // (screen_w * screen_h);
+}
+
+# ERR_GUI_SNAPSHOT_MISMATCH when more than allowed bytes differ by more than tolerance, 0 otherwise
+$fn:"gui_snapshot_compare"(&[uint8] a, &[uint8] b, uint64 tolerance, uint64 allowed) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 bad <- 0;
+    $if (a.len() != b.len()) { $ret ERR_GUI_SNAPSHOT_MISMATCH; }
+    $while (i < a.len()) {
+        $var: uint64 x <- a[i] as uint64; $var: uint64 y <- b[i] as uint64; $var: uint64 d <- x - y;
+        $if (y > x) { d <- y - x; }
+        $if (d > tolerance) { bad += 1; }
+        i += 1;
+    }
+    $if (bad > allowed) { $ret ERR_GUI_SNAPSHOT_MISMATCH; }
+    $ret 0;
+}
+
+# hotkeys as packed chords (modifier mask * 65536 + key): ERR_GUI_HOTKEY_CONFLICT when two entries are equal
+$fn:"gui_hotkey_check"(&[uint64] chords) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 j <- 0;
+    $while (i < chords.len()) {
+        j <- i + 1;
+        $while (j < chords.len()) { $if (chords[i] == chords[j]) { $ret ERR_GUI_HOTKEY_CONFLICT; } j += 1; }
+        i += 1;
+    }
+    $ret 0;
+}

@@ -1,0 +1,91 @@
+$lang: 6;
+# web_request_mock_logic.vtra : method and path lookups of a route pattern, query parameter lookup, first matching route, assert_all_called over a bit mask of routes.
+$import: ./errors;
+
+$fn:"web_request_mock_lower"(uint8 c) -> uint8 {
+    $if (c >= 65 && c <= 90) { $ret c + 32; }
+    $ret c;
+}
+
+# web_request_mock_method_match(pattern, method) -> bool : case insensitive equality; "*" or an empty pattern is web_request_mock.ALL and matches any method
+$fn:"web_request_mock_method_match"(&[uint8] pat, &[uint8] m) -> bool {
+    $var: uint64 i <- 0;
+    $if (pat.len() == 0 || (pat.len() == 1 && pat[0] == '*')) { $ret true; }
+    $if (pat.len() != m.len()) { $ret false; }
+    $while (i < pat.len()) { $if (web_request_mock_lower(pat[i]) != web_request_mock_lower(m[i])) { $ret false; } i += 1; }
+    $ret true;
+}
+
+# web_request_mock_path_match(op, pattern, path) -> bool : the eq, startswith, endswith and contains lookups (the regex and in lookups are gaps); an unknown op is false
+$fn:"web_request_mock_path_match"(uint64 op, &[uint8] pat, &[uint8] path) -> bool {
+    $var: uint64 i <- 0; $var: uint64 j <- 0;
+    $switch (op) {
+        $case 0: {
+            $if (pat.len() != path.len()) { $ret false; }
+            $while (i < pat.len()) { $if (pat[i] != path[i]) { $ret false; } i += 1; }
+            $ret true;
+        }
+        $case 1: {
+            $if (pat.len() > path.len()) { $ret false; }
+            $while (i < pat.len()) { $if (pat[i] != path[i]) { $ret false; } i += 1; }
+            $ret true;
+        }
+        $case 2: {
+            $if (pat.len() > path.len()) { $ret false; }
+            $while (i < pat.len()) { $if (pat[i] != path[path.len() - pat.len() + i]) { $ret false; } i += 1; }
+            $ret true;
+        }
+        $case 3: {
+            $while (i + pat.len() <= path.len()) {
+                j <- 0;
+                $while (j < pat.len() && path[i + j] == pat[j]) { j += 1; }
+                $if (j == pat.len()) { $ret true; }
+                i += 1;
+            }
+            $ret false;
+        }
+        else: { $ret false; }
+    }
+    $ret false;
+}
+
+# web_request_mock_query_get(query, key, &start, &len) -> status : first value of `key` in "a=1&b=2" (no leading "?"); a key without "=" has an empty value; absent is ERR_WEB_REQUEST_MOCK_NO_MATCH
+$fn:"web_request_mock_query_get"(&[uint8] qs, &[uint8] key, &uint64 start, &uint64 len) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 s <- 0; $var: uint64 j <- 0; $var: uint64 e <- 0;
+    $while (i <= qs.len()) {
+        $if (i == qs.len() || qs[i] == '&') {
+            e <- s;
+            $while (e < i && qs[e] != '=') { e += 1; }
+            $if (e - s == key.len()) {
+                j <- 0;
+                $while (j < key.len() && qs[s + j] == key[j]) { j += 1; }
+                $if (j == key.len()) {
+                    $if (e < i) { *start <- e + 1; *len <- i - e - 1; } $else { *start <- i; *len <- 0; }
+                    $ret 0;
+                }
+            }
+            s <- i + 1;
+        }
+        i += 1;
+    }
+    $ret ERR_WEB_REQUEST_MOCK_NO_MATCH;
+}
+
+# web_request_mock_first_match(match_mask, &index) -> status : routes are tried in registration order and the first one wins (lowest set bit); no bit is ERR_WEB_REQUEST_MOCK_NO_MATCH (AllMockedAssertionError)
+$fn:"web_request_mock_first_match"(uint64 mask, &uint64 index) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 64) {
+        $if (((mask >&s i) & 1) == 1) { *index <- i; $ret 0; }
+        i += 1;
+    }
+    $ret ERR_WEB_REQUEST_MOCK_NO_MATCH;
+}
+
+# web_request_mock_assert_all_called(called_mask, routes) -> status : assert_all_called=True needs every one of `routes` (at most 64) called at least once; otherwise ERR_WEB_REQUEST_MOCK_NOT_CALLED
+$fn:"web_request_mock_assert_all_called"(uint64 called, uint64 routes) -> int64 {
+    $var: uint64 full <- 0;
+    $if (routes > 64) { $ret ERR_WEB_REQUEST_MOCK_BAD_PATTERN; }
+    $if (routes == 64) { full <- 0xFFFFFFFFFFFFFFFF; } $else { full <- ((1 as uint64) <&s routes) - 1; }
+    $if ((called & full) != full) { $ret ERR_WEB_REQUEST_MOCK_NOT_CALLED; }
+    $ret 0;
+}

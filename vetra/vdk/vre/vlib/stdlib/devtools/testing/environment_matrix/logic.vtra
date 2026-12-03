@@ -1,0 +1,79 @@
+$lang: 6;
+# environment_matrix_logic.vtra : envlist brace expansion count, factor membership, factor conditions ("py39,!win-django4" in environment_matrix.ini setting prefixes).
+$import: ./errors;
+
+# environment_matrix_envlist_count(spec, &count) -> status : number of environments named by an envlist such as "py{38,39}-django{3,4},lint"
+# (top level commas separate items, each brace group multiplies the item by its alternatives; empty items are skipped).
+# Nested braces are ERR_ENVIRONMENT_MATRIX_BAD_ENVLIST, a missing or extra brace is ERR_ENVIRONMENT_MATRIX_UNBALANCED_BRACES.
+$fn:"environment_matrix_envlist_count"(&[uint8] spec, &uint64 count) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 total <- 0; $var: uint64 prod <- 1; $var: uint64 group <- 0; $var: uint64 item_len <- 0; $var: bool open <- false;
+    $while (i < spec.len()) {
+        $var: uint8 c <- spec[i];
+        $if (c == '{') {
+            $if (open) { $ret ERR_ENVIRONMENT_MATRIX_BAD_ENVLIST; }
+            open <- true; group <- 1; item_len += 1;
+        } $else { $if (c == '}') {
+            $if (!open) { $ret ERR_ENVIRONMENT_MATRIX_UNBALANCED_BRACES; }
+            open <- false; prod *= group;
+        } $else { $if (c == ',') {
+            $if (open) { group += 1; }
+            $else {
+                $if (item_len > 0) { total += prod; }
+                prod <- 1; item_len <- 0;
+            }
+        } $else { item_len += 1; } } }
+        i += 1;
+    }
+    $if (open) { $ret ERR_ENVIRONMENT_MATRIX_UNBALANCED_BRACES; }
+    $if (item_len > 0) { total += prod; }
+    $if (total == 0) { $ret ERR_ENVIRONMENT_MATRIX_BAD_ENVLIST; }
+    *count <- total;
+    $ret 0;
+}
+
+# environment_matrix_has_factor(env, factor) -> bool : the dash separated factors of an environment name ("py39-django4" has py39 and django4)
+$fn:"environment_matrix_has_factor"(&[uint8] env, &[uint8] factor) -> bool {
+    $var: uint64 i <- 0; $var: uint64 s <- 0; $var: uint64 j <- 0;
+    $if (factor.len() == 0) { $ret false; }
+    $while (i <= env.len()) {
+        $if (i == env.len() || env[i] == '-') {
+            $if (i - s == factor.len()) {
+                j <- 0;
+                $while (j < factor.len() && env[s + j] == factor[j]) { j += 1; }
+                $if (j == factor.len()) { $ret true; }
+            }
+            s <- i + 1;
+        }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"environment_matrix_group_match"(&[uint8] env, &[uint8] g) -> bool {
+    $var: uint64 j <- 0; $var: uint64 ts <- 0; $var: bool neg <- false; $var: bool has <- false;
+    $while (j <= g.len()) {
+        $if (j == g.len() || g[j] == '-') {
+            $if (j == ts) { $ret false; }
+            neg <- g[ts] == '!';
+            $if (neg) { has <- environment_matrix_has_factor(env, g[ts + 1:j]); } $else { has <- environment_matrix_has_factor(env, g[ts:j]); }
+            $if (has == neg) { $ret false; }
+            ts <- j + 1;
+        }
+        j += 1;
+    }
+    $ret true;
+}
+
+# environment_matrix_condition_match(env, cond) -> bool : a settings line prefix "a-b,c:" applies when ANY comma group has ALL its dash factors present; "!f" negates one factor.
+# An empty condition or an empty factor never matches.
+$fn:"environment_matrix_condition_match"(&[uint8] env, &[uint8] cond) -> bool {
+    $var: uint64 i <- 0; $var: uint64 gs <- 0;
+    $while (i <= cond.len()) {
+        $if (i == cond.len() || cond[i] == ',') {
+            $if (environment_matrix_group_match(env, cond[gs:i])) { $ret true; }
+            gs <- i + 1;
+        }
+        i += 1;
+    }
+    $ret false;
+}

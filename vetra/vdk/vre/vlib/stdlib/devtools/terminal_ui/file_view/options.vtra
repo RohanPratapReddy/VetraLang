@@ -1,0 +1,200 @@
+$lang: 6;
+# file_view_options.vtra : bat command line value parsers: --style components, --line-range, --tabs expansion, choice flags, line number cell.
+$import: ./errors;
+
+$const: uint64 FILE_VIEW_STYLE_CHANGES <- 1;
+$const: uint64 FILE_VIEW_STYLE_GRID <- 2;
+$const: uint64 FILE_VIEW_STYLE_HEADER_FILENAME <- 4;
+$const: uint64 FILE_VIEW_STYLE_HEADER_FILESIZE <- 8;
+$const: uint64 FILE_VIEW_STYLE_NUMBERS <- 16;
+$const: uint64 FILE_VIEW_STYLE_RULE <- 32;
+$const: uint64 FILE_VIEW_STYLE_SNIP <- 64;
+$const: uint64 FILE_VIEW_STYLE_DEFAULT <- 87;
+$const: uint64 FILE_VIEW_STYLE_FULL <- 127;
+$const: uint64 FILE_VIEW_LINE_OPEN_END <- 0xFFFFFFFFFFFFFFFF;
+
+$fn:"file_view_eq"(&[uint8] a, str b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len() != b.len()) { $ret false; }
+    $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+# bits of one style component name, -1 when unknown. header is the file name header, full is every component, plain none, auto/default the default set
+$fn:"file_view_style_component"(&[uint8] n) -> int64 {
+    $if (file_view_eq(n, "changes")) { $ret 1; }
+    $if (file_view_eq(n, "grid")) { $ret 2; }
+    $if (file_view_eq(n, "header") || file_view_eq(n, "header-filename")) { $ret 4; }
+    $if (file_view_eq(n, "header-filesize")) { $ret 8; }
+    $if (file_view_eq(n, "numbers")) { $ret 16; }
+    $if (file_view_eq(n, "rule")) { $ret 32; }
+    $if (file_view_eq(n, "snip")) { $ret 64; }
+    $if (file_view_eq(n, "full")) { $ret 127; }
+    $if (file_view_eq(n, "plain")) { $ret 0; }
+    $if (file_view_eq(n, "default")) { $ret 87; }
+    $if (file_view_eq(n, "auto")) { $ret 87; }
+    $ret -1;
+}
+
+# --style=a,b,+c,-d : a list in which every item has a +/- prefix edits the default set; one unprefixed item starts from the empty set. auto is plain when
+# the output is not a terminal (is_tty 0)
+$fn:"file_view_style_parse"(&[uint8] spec, uint64 is_tty, &uint64 mask) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 prefixed_all <- 1;
+    $var: uint64 m <- 0;
+    $var: uint64 pass <- 0;
+    $var: int64 c <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 sign <- 0;
+    $if (spec.len() == 0) { $ret ERR_FILE_VIEW_INVALID_STYLE; }
+    $while (pass < 2) {
+        i <- 0; start <- 0;
+        $if (pass == 1) { $if (prefixed_all != 0) { m <- 87; } $else { m <- 0; } }
+        $while (i <= spec.len()) {
+            $if (i == spec.len() || spec[i] == ',') {
+                j <- start; sign <- 0;
+                $if (j < i && (spec[j] == '+' || spec[j] == '-')) { $if (spec[j] == '+') { sign <- 1; } $else { sign <- 2; } j += 1; }
+                $if (j >= i) { $ret ERR_FILE_VIEW_INVALID_STYLE; }
+                c <- file_view_style_component(spec[j:i]);
+                $if (c < 0) { $ret ERR_FILE_VIEW_INVALID_STYLE; }
+                $if (pass == 0) { $if (sign == 0) { prefixed_all <- 0; } }
+                $else {
+                    $if (sign == 2) { m <- m & (127 - (c as uint64)); }
+                    $else $if (sign == 1) { m <- m | (c as uint64); }
+                    $else {
+                        $if (file_view_eq(spec[j:i], "auto") && is_tty == 0) { } $else { m <- m | (c as uint64); }
+                    }
+                }
+                start <- i + 1;
+            }
+            i += 1;
+        }
+        pass += 1;
+    }
+    *mask <- m;
+    $ret 0;
+}
+
+$fn:"file_view_parse_number"(&[uint8] s, &uint64 v) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 a <- 0;
+    $if (s.len() == 0 || s.len() > 18) { $ret false; }
+    $while (i < s.len()) {
+        $if (s[i] < '0' || s[i] > '9') { $ret false; }
+        a <- a * 10 + (s[i] - '0') as uint64;
+        i += 1;
+    }
+    *v <- a;
+    $ret true;
+}
+
+# --line-range forms: "N", "N:M", "N:", ":M", "N:+K" (N .. N+K), "N::C" (N-C .. N+C). Lines are 1 based; hi is FILE_VIEW_LINE_OPEN_END for "N:". Start after end is invalid
+$fn:"file_view_parse_line_range"(&[uint8] s, &uint64 lo, &uint64 hi) -> int64 {
+    $var: uint64 colon <- 0;
+    $var: uint64 found <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 i <- 0;
+    $if (s.len() == 0) { $ret ERR_FILE_VIEW_INVALID_LINE_RANGE; }
+    $while (i < s.len()) { $if (s[i] == ':' && found == 0) { colon <- i; found <- 1; } i += 1; }
+    $if (found == 0) {
+        $if (!file_view_parse_number(s, &a)) { $ret ERR_FILE_VIEW_INVALID_LINE_RANGE; }
+        *lo <- a; *hi <- a; $ret 0;
+    }
+    $if (colon == 0) { a <- 1; }
+    $else $if (!file_view_parse_number(s[0:colon], &a)) { $ret ERR_FILE_VIEW_INVALID_LINE_RANGE; }
+    $if (colon + 1 < s.len() && s[colon + 1] == ':') {
+        $if (!file_view_parse_number(s[colon + 2:s.len()], &b)) { $ret ERR_FILE_VIEW_INVALID_LINE_RANGE; }
+        $if (b >= a) { *lo <- 1; } $else { *lo <- a - b; }
+        *hi <- a + b;
+        $ret 0;
+    }
+    $if (colon + 1 == s.len()) {
+        $if (colon == 0) { $ret ERR_FILE_VIEW_INVALID_LINE_RANGE; }
+        *lo <- a; *hi <- FILE_VIEW_LINE_OPEN_END; $ret 0;
+    }
+    $if (s[colon + 1] == '+') {
+        $if (!file_view_parse_number(s[colon + 2:s.len()], &b)) { $ret ERR_FILE_VIEW_INVALID_LINE_RANGE; }
+        *lo <- a; *hi <- a + b; $ret 0;
+    }
+    $if (!file_view_parse_number(s[colon + 1:s.len()], &b)) { $ret ERR_FILE_VIEW_INVALID_LINE_RANGE; }
+    $if (a > b) { $ret ERR_FILE_VIEW_INVALID_LINE_RANGE; }
+    *lo <- a; *hi <- b;
+    $ret 0;
+}
+
+# --tabs=N: every tab becomes spaces up to the next multiple of N columns (columns count code points, reset at a line feed); N = 0 copies tabs
+$fn:"file_view_expand_tabs"(&[uint8] src, uint64 tabs, &[uint8] out, &uint64 wrote) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 col <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 sp <- 0;
+    $while (i < src.len()) {
+        $if (src[i] == 9 && tabs > 0) {
+            sp <- tabs - col % tabs;
+            k <- 0;
+            $while (k < sp) {
+                $if (n >= out.len()) { *wrote <- n; $ret ERR_FILE_VIEW_BUFFER_TOO_SMALL; }
+                out[n] <- 32 as uint8; n += 1; k += 1;
+            }
+            col += sp;
+        } $else {
+            $if (n >= out.len()) { *wrote <- n; $ret ERR_FILE_VIEW_BUFFER_TOO_SMALL; }
+            out[n] <- src[i]; n += 1;
+            $if (src[i] == 10) { col <- 0; }
+            $else $if ((src[i] & 192) != 128) { col += 1; }
+        }
+        i += 1;
+    }
+    *wrote <- n;
+    $ret 0;
+}
+
+# choice flags: kind 0 --color/--decorations/--paging (auto never always), 1 --wrap (auto never character), 2 --binary (no-printing as-text),
+# 3 --strip-ansi (auto always never). idx is the position in the listed order
+$fn:"file_view_parse_choice"(uint64 kind, &[uint8] v, &uint64 idx) -> int64 {
+    $if (kind == 0) {
+        $if (file_view_eq(v, "auto")) { *idx <- 0; $ret 0; }
+        $if (file_view_eq(v, "never")) { *idx <- 1; $ret 0; }
+        $if (file_view_eq(v, "always")) { *idx <- 2; $ret 0; }
+    }
+    $if (kind == 1) {
+        $if (file_view_eq(v, "auto")) { *idx <- 0; $ret 0; }
+        $if (file_view_eq(v, "never")) { *idx <- 1; $ret 0; }
+        $if (file_view_eq(v, "character")) { *idx <- 2; $ret 0; }
+    }
+    $if (kind == 2) {
+        $if (file_view_eq(v, "no-printing")) { *idx <- 0; $ret 0; }
+        $if (file_view_eq(v, "as-text")) { *idx <- 1; $ret 0; }
+    }
+    $if (kind == 3) {
+        $if (file_view_eq(v, "auto")) { *idx <- 0; $ret 0; }
+        $if (file_view_eq(v, "always")) { *idx <- 1; $ret 0; }
+        $if (file_view_eq(v, "never")) { *idx <- 2; $ret 0; }
+    }
+    $ret ERR_FILE_VIEW_INVALID_CHOICE;
+}
+
+# the line number gutter cell: the number right aligned in max(4, digits(total)) columns (bat uses a width of 4 at least), no separator
+$fn:"file_view_line_number_cell"(uint64 n, uint64 total, &[uint8] out, &uint64 wrote) -> int64 {
+    $var: uint64 d <- 1;
+    $var: uint64 t <- total;
+    $var: uint64 w <- 4;
+    $var: uint64 nd <- 1;
+    $var: uint64 u <- n;
+    $var: uint64 i <- 0;
+    $while (t >= 10) { t <- t // 10; d += 1; }
+    $if (d > w) { w <- d; }
+    $while (u >= 10) { u <- u // 10; nd += 1; }
+    $if (nd > w) { w <- nd; }
+    $if (out.len() < w) { *wrote <- 0; $ret ERR_FILE_VIEW_BUFFER_TOO_SMALL; }
+    i <- 0;
+    $while (i < w) { out[i] <- 32 as uint8; i += 1; }
+    u <- n;
+    i <- w;
+    $while (i > w - nd) { i -= 1; out[i] <- ('0' + u % 10) as uint8; u <- u // 10; }
+    *wrote <- w;
+    $ret 0;
+}

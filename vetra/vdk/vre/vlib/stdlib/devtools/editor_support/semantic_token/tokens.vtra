@@ -1,0 +1,201 @@
+$lang: 6;
+# semantic_token_tokens.vtra : LSP 3.17 textDocument/semanticTokens: the standard legend, the relative integer encoding, validation, edits (delta) and range filtering.
+# Tokens are flat quintuples of uint64: line, start character, length, token type index, modifier bit set (absolute positions).
+# Wire data is the LSP uint32 array: deltaLine, deltaStartChar (relative to the previous token start when on the same line, else absolute), length,
+# tokenType, tokenModifiers. The syntax_highlighting semantic part is not imported: its encode/decode/delta functions are not in the facade exports.
+$import: ./errors;
+
+$const: uint64 SEMANTIC_TOKEN_ST_TYPE_COUNT <- 24;
+$const: uint64 SEMANTIC_TOKEN_ST_MODIFIER_COUNT <- 10;
+$const: uint64 SEMANTIC_TOKEN_ST_NAMESPACE <- 0;
+$const: uint64 SEMANTIC_TOKEN_ST_CLASS <- 2;
+$const: uint64 SEMANTIC_TOKEN_ST_FUNCTION <- 12;
+$const: uint64 SEMANTIC_TOKEN_ST_KEYWORD <- 15;
+$const: uint64 SEMANTIC_TOKEN_ST_STRING <- 18;
+$const: uint64 SEMANTIC_TOKEN_ST_DECORATOR <- 22;
+$const: uint64 SEMANTIC_TOKEN_ST_MOD_DECLARATION <- 1;
+$const: uint64 SEMANTIC_TOKEN_ST_MOD_DEFINITION <- 2;
+$const: uint64 SEMANTIC_TOKEN_ST_MOD_READONLY <- 4;
+
+$fn:"semantic_token_eq"(&[uint8] a, str b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len() != b.len()) { $ret false; }
+    $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+# index of a standard token type name in the legend order: namespace type class enum interface struct typeParameter parameter variable property enumMember
+# event function method macro keyword modifier comment string number regexp operator decorator label (label is LSP 3.18); -1 when unknown
+$fn:"semantic_token_st_type_index"(&[uint8] n) -> int64 {
+    $if (semantic_token_eq(n, "namespace")) { $ret 0; }
+    $if (semantic_token_eq(n, "type")) { $ret 1; }
+    $if (semantic_token_eq(n, "class")) { $ret 2; }
+    $if (semantic_token_eq(n, "enum")) { $ret 3; }
+    $if (semantic_token_eq(n, "interface")) { $ret 4; }
+    $if (semantic_token_eq(n, "struct")) { $ret 5; }
+    $if (semantic_token_eq(n, "typeParameter")) { $ret 6; }
+    $if (semantic_token_eq(n, "parameter")) { $ret 7; }
+    $if (semantic_token_eq(n, "variable")) { $ret 8; }
+    $if (semantic_token_eq(n, "property")) { $ret 9; }
+    $if (semantic_token_eq(n, "enumMember")) { $ret 10; }
+    $if (semantic_token_eq(n, "event")) { $ret 11; }
+    $if (semantic_token_eq(n, "function")) { $ret 12; }
+    $if (semantic_token_eq(n, "method")) { $ret 13; }
+    $if (semantic_token_eq(n, "macro")) { $ret 14; }
+    $if (semantic_token_eq(n, "keyword")) { $ret 15; }
+    $if (semantic_token_eq(n, "modifier")) { $ret 16; }
+    $if (semantic_token_eq(n, "comment")) { $ret 17; }
+    $if (semantic_token_eq(n, "string")) { $ret 18; }
+    $if (semantic_token_eq(n, "number")) { $ret 19; }
+    $if (semantic_token_eq(n, "regexp")) { $ret 20; }
+    $if (semantic_token_eq(n, "operator")) { $ret 21; }
+    $if (semantic_token_eq(n, "decorator")) { $ret 22; }
+    $if (semantic_token_eq(n, "label")) { $ret 23; }
+    $ret -1;
+}
+
+# bit of a standard modifier name (the bit set value, 1 shifted by the legend index): declaration definition readonly static deprecated abstract async
+# modification documentation defaultLibrary; 0 when unknown
+$fn:"semantic_token_st_modifier_bit"(&[uint8] n) -> uint64 {
+    $if (semantic_token_eq(n, "declaration")) { $ret 1; }
+    $if (semantic_token_eq(n, "definition")) { $ret 2; }
+    $if (semantic_token_eq(n, "readonly")) { $ret 4; }
+    $if (semantic_token_eq(n, "static")) { $ret 8; }
+    $if (semantic_token_eq(n, "deprecated")) { $ret 16; }
+    $if (semantic_token_eq(n, "abstract")) { $ret 32; }
+    $if (semantic_token_eq(n, "async")) { $ret 64; }
+    $if (semantic_token_eq(n, "modification")) { $ret 128; }
+    $if (semantic_token_eq(n, "documentation")) { $ret 256; }
+    $if (semantic_token_eq(n, "defaultLibrary")) { $ret 512; }
+    $ret 0;
+}
+
+# absolute quintuples to LSP data. Tokens must be sorted by (line, start) and must not overlap on a line; data needs 5 * n integers; count receives 5 * n
+$fn:"semantic_token_st_encode"(&[uint64] toks, uint64 n, &[uint64] data, &uint64 count) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 pl <- 0;
+    $var: uint64 ps <- 0;
+    $var: uint64 pe <- 0;
+    $var: uint64 l <- 0;
+    $var: uint64 s <- 0;
+    $if (data.len() < 5 * n || toks.len() < 5 * n) { *count <- 0; $ret ERR_SEMANTIC_TOKEN_ST_BUFFER_TOO_SMALL; }
+    $while (i < n) {
+        l <- toks[5 * i]; s <- toks[5 * i + 1];
+        $if (i > 0) {
+            $if (l < pl || (l == pl && s < pe)) { *count <- 0; $ret ERR_SEMANTIC_TOKEN_ST_BAD_TOKENS; }
+        }
+        data[5 * i] <- l - pl;
+        $if (i > 0 && l == pl) { data[5 * i + 1] <- s - ps; } $else { data[5 * i + 1] <- s; }
+        data[5 * i + 2] <- toks[5 * i + 2];
+        data[5 * i + 3] <- toks[5 * i + 3];
+        data[5 * i + 4] <- toks[5 * i + 4];
+        pl <- l; ps <- s; pe <- s + toks[5 * i + 2];
+        i += 1;
+    }
+    *count <- 5 * n;
+    $ret 0;
+}
+
+# LSP data to absolute quintuples; len must be a multiple of 5; count receives the token count
+$fn:"semantic_token_st_decode"(&[uint64] data, uint64 len, &[uint64] toks, &uint64 count) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 line <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 n <- 0;
+    $if (len % 5 != 0 || data.len() < len) { *count <- 0; $ret ERR_SEMANTIC_TOKEN_ST_BAD_DATA; }
+    n <- len // 5;
+    $if (toks.len() < len) { *count <- 0; $ret ERR_SEMANTIC_TOKEN_ST_BUFFER_TOO_SMALL; }
+    $while (i < n) {
+        $if (data[5 * i] != 0) { line += data[5 * i]; start <- data[5 * i + 1]; }
+        $else { start += data[5 * i + 1]; }
+        toks[5 * i] <- line; toks[5 * i + 1] <- start;
+        toks[5 * i + 2] <- data[5 * i + 2]; toks[5 * i + 3] <- data[5 * i + 3]; toks[5 * i + 4] <- data[5 * i + 4];
+        i += 1;
+    }
+    *count <- n;
+    $ret 0;
+}
+
+# validate a data array against a legend of type_count types and modifier_count modifiers: length multiple of 5, type index below type_count, no modifier
+# bit at or above modifier_count, length at least 1, and a token starting inside the previous one on the same line (deltaStart 0 with deltaLine 0 after the first) is allowed
+# only when overlapping is not forbidden (overlapping tokens are rejected here when overlap_ok is 0)
+$fn:"semantic_token_st_validate"(&[uint64] data, uint64 len, uint64 type_count, uint64 modifier_count, uint64 overlap_ok) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 pe <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 line <- 0;
+    $var: uint64 limit <- 1;
+    $var: uint64 k <- 0;
+    $if (len % 5 != 0 || data.len() < len) { $ret ERR_SEMANTIC_TOKEN_ST_BAD_DATA; }
+    n <- len // 5;
+    $while (k < modifier_count && k < 63) { limit *= 2; k += 1; }
+    $while (i < n) {
+        $if (data[5 * i + 3] >= type_count || data[5 * i + 2] == 0) { $ret ERR_SEMANTIC_TOKEN_ST_BAD_DATA; }
+        $if (modifier_count < 64 && data[5 * i + 4] >= limit) { $ret ERR_SEMANTIC_TOKEN_ST_BAD_DATA; }
+        $if (data[5 * i] != 0) { line += data[5 * i]; start <- data[5 * i + 1]; }
+        $else {
+            $if (i > 0 && overlap_ok == 0 && data[5 * i + 1] < pe) { $ret ERR_SEMANTIC_TOKEN_ST_BAD_DATA; }
+            start += data[5 * i + 1];
+        }
+        pe <- data[5 * i + 2];
+        i += 1;
+    }
+    $ret 0;
+}
+
+# SemanticTokensEdit between two data arrays: the longest common prefix and suffix; start, delete_count and insert_count (the inserted integers are new[start .. start + insert_count])
+$fn:"semantic_token_st_delta"(&[uint64] old, uint64 old_len, &[uint64] new, uint64 new_len, &uint64 start, &uint64 delete_count, &uint64 insert_count) -> int64 {
+    $var: uint64 p <- 0;
+    $var: uint64 s <- 0;
+    $if (old.len() < old_len || new.len() < new_len) { $ret ERR_SEMANTIC_TOKEN_ST_BAD_EDIT; }
+    $while (p < old_len && p < new_len && old[p] == new[p]) { p += 1; }
+    $while (s < old_len - p && s < new_len - p && old[old_len - 1 - s] == new[new_len - 1 - s]) { s += 1; }
+    *start <- p; *delete_count <- old_len - p - s; *insert_count <- new_len - p - s;
+    $ret 0;
+}
+
+# apply an edit: out = old[0..start] + ins[0..ins_len] + old[start + delete_count ..]; count receives the new length
+$fn:"semantic_token_st_apply"(&[uint64] old, uint64 old_len, uint64 start, uint64 delete_count, &[uint64] ins, uint64 ins_len, &[uint64] out, &uint64 count) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $if (start + delete_count > old_len || ins.len() < ins_len) { $ret ERR_SEMANTIC_TOKEN_ST_BAD_EDIT; }
+    $if (out.len() < old_len - delete_count + ins_len) { $ret ERR_SEMANTIC_TOKEN_ST_BUFFER_TOO_SMALL; }
+    $while (i < start) { out[n] <- old[i]; n += 1; i += 1; }
+    i <- 0;
+    $while (i < ins_len) { out[n] <- ins[i]; n += 1; i += 1; }
+    i <- start + delete_count;
+    $while (i < old_len) { out[n] <- old[i]; n += 1; i += 1; }
+    *count <- n;
+    $ret 0;
+}
+
+# textDocument/semanticTokens/range: the tokens of a data array whose start lies in [(sl, sc), (el, ec)), re-encoded relative to the first token returned
+$fn:"semantic_token_st_range"(&[uint64] data, uint64 len, uint64 sl, uint64 sc, uint64 el, uint64 ec, &[uint64] out, &uint64 count) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 line <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 pl <- 0;
+    $var: uint64 ps <- 0;
+    $var: uint64 taken <- 0;
+    $var: uint64 inside <- 0;
+    $if (len % 5 != 0 || data.len() < len) { *count <- 0; $ret ERR_SEMANTIC_TOKEN_ST_BAD_DATA; }
+    $while (i < len // 5) {
+        $if (data[5 * i] != 0) { line += data[5 * i]; start <- data[5 * i + 1]; } $else { start += data[5 * i + 1]; }
+        inside <- 1;
+        $if (line < sl || (line == sl && start < sc)) { inside <- 0; }
+        $if (line > el || (line == el && start >= ec)) { inside <- 0; }
+        $if (inside != 0) {
+            $if (out.len() < 5 * (taken + 1)) { *count <- 5 * taken; $ret ERR_SEMANTIC_TOKEN_ST_BUFFER_TOO_SMALL; }
+            $if (taken == 0) { out[0] <- line; out[1] <- start; }
+            $else { out[5 * taken] <- line - pl; $if (line == pl) { out[5 * taken + 1] <- start - ps; } $else { out[5 * taken + 1] <- start; } }
+            out[5 * taken + 2] <- data[5 * i + 2]; out[5 * taken + 3] <- data[5 * i + 3]; out[5 * taken + 4] <- data[5 * i + 4];
+            pl <- line; ps <- start; taken += 1;
+        }
+        i += 1;
+    }
+    *count <- 5 * taken;
+    n <- 0;
+    $ret 0;
+}

@@ -1,0 +1,65 @@
+$lang: 6;
+# allocation_profile_records.vtra : record stream arithmetic of the capture file (doc sections 3 and 4): zigzag, LEB128 varint, high water mark, size histogram bucket.
+$import: ./errors;
+
+$fn:"allocation_profile_zigzag_encode"(int64 v) -> uint64 {
+    $if (v >= 0) { $ret (v as uint64) * 2; }
+    $ret ((0 - v) as uint64) * 2 - 1;
+}
+
+$fn:"allocation_profile_zigzag_decode"(uint64 z) -> int64 {
+    $if ((z & 1) == 0) { $ret (z // 2) as int64; }
+    $ret 0 - (((z + 1) // 2) as int64);
+}
+
+# appends v as a little endian base 128 varint at out[*pos]; advances *pos; ERR_ALLOCATION_PROFILE_BUFFER_TOO_SMALL when it does not fit
+$fn:"allocation_profile_varint_put"(uint64 v, &[uint8] out, &uint64 pos) -> int64 {
+    $var: uint64 rest <- v; $var: uint64 p <- *pos;
+    $while (rest >= 128) {
+        $if (p >= out.len()) { $ret ERR_ALLOCATION_PROFILE_BUFFER_TOO_SMALL; }
+        out[p] <- ((rest & 127) | 128) as uint8; p += 1; rest <- rest // 128;
+    }
+    $if (p >= out.len()) { $ret ERR_ALLOCATION_PROFILE_BUFFER_TOO_SMALL; }
+    out[p] <- rest as uint8; p += 1;
+    *pos <- p;
+    $ret 0;
+}
+
+# reads one varint at s[*pos]; advances *pos; truncation is ERR_ALLOCATION_PROFILE_INVALID_ARGUMENT, more than ten bytes ERR_ALLOCATION_PROFILE_VARINT_OVERFLOW
+$fn:"allocation_profile_varint_get"(&[uint8] s, &uint64 pos, &uint64 out) -> int64 {
+    $var: uint64 acc <- 0; $var: uint64 m <- 1; $var: uint64 n <- 0; $var: uint64 p <- *pos;
+    $while (p < s.len()) {
+        $var: uint64 b <- s[p] as uint64;
+        $if (n >= 10) { $ret ERR_ALLOCATION_PROFILE_VARINT_OVERFLOW; }
+        acc += (b & 127) * m; p += 1; n += 1;
+        $if ((b & 128) == 0) { *pos <- p; *out <- acc; $ret 0; }
+        m *= 128;
+    }
+    $ret ERR_ALLOCATION_PROFILE_INVALID_ARGUMENT;
+}
+
+# high water mark of live bytes over an event list: sizes[i] bytes, is_free[i] 1 for a free, 0 for an allocation.
+# peak is the maximum live total, peak_index the first event that reaches it; a free of more than is live is ERR_ALLOCATION_PROFILE_INCONSISTENT_STREAM
+$fn:"allocation_profile_high_water"(&[uint64] sizes, &[uint64] is_free, &uint64 peak, &uint64 peak_index) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 live <- 0;
+    $if (sizes.len() != is_free.len()) { $ret ERR_ALLOCATION_PROFILE_INVALID_ARGUMENT; }
+    *peak <- 0; *peak_index <- 0;
+    $while (i < sizes.len()) {
+        $if (is_free[i] == 1) {
+            $if (sizes[i] > live) { $ret ERR_ALLOCATION_PROFILE_INCONSISTENT_STREAM; }
+            live -= sizes[i];
+        } $else {
+            live += sizes[i];
+            $if (live > *peak) { *peak <- live; *peak_index <- i; }
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+# size histogram bucket: floor(log2(size)), size 0 is bucket 0
+$fn:"allocation_profile_size_bucket"(uint64 size) -> uint64 {
+    $var: uint64 b <- 0; $var: uint64 s <- size;
+    $while (s >= 2) { s <- s // 2; b += 1; }
+    $ret b;
+}

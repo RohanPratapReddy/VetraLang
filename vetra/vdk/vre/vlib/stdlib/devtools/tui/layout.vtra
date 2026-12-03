@@ -1,0 +1,35 @@
+$lang: 6;
+# layout.vtra : linear constraint solver (doc section 5.1). kinds: 0 length(v), 1 percentage(v), 2 min(v), 3 fill(weight).
+$const: int64 TUI_CON_LENGTH <- 0;
+$const: int64 TUI_CON_PERCENT <- 1;
+$const: int64 TUI_CON_MIN <- 2;
+$const: int64 TUI_CON_FILL <- 3;
+
+# fixed sizes first (truncated to the space left), min next, the rest split by fill weight (rounding remainder to the last fill); without fill the rest goes to the last min.
+# Returns the sum written to out, 0 when the slices differ in length.
+$fn:"tui_layout_split"(uint64 total, &[uint64] kinds, &[uint64] vals, &[uint64] out) -> uint64 {
+    $var: uint64 n <- kinds.len(); $var: uint64 i <- 0; $var: uint64 left <- total; $var: uint64 wsum <- 0; $var: uint64 lastfill <- 99; $var: uint64 lastmin <- 99; $var: uint64 s <- 0;
+    $if (vals.len() != n || out.len() != n) { $ret 0; }
+    $while (i < n) {
+        $var: uint64 w <- 0;
+        $if (kinds[i] == 0) { w <- vals[i]; }
+        $if (kinds[i] == 1) { w <- total * vals[i] // 100; }
+        $if (kinds[i] == 2) { w <- vals[i]; lastmin <- i; }
+        $if (kinds[i] == 3) { w <- 0; wsum += vals[i]; lastfill <- i; }
+        $if (w > left) { w <- left; }
+        out[i] <- w; left -= w; i += 1;
+    }
+    $if (left > 0 && wsum > 0) {
+        $var: uint64 pool <- left;
+        i <- 0;
+        $while (i < n) {
+            $if (kinds[i] == 3) { $var: uint64 share <- pool * vals[i] // wsum; out[i] <- share; left -= share; }
+            i += 1;
+        }
+        out[lastfill] += left;
+    }
+    $if (left > 0 && wsum == 0 && lastmin != 99) { out[lastmin] += left; }
+    i <- 0;
+    $while (i < n) { s += out[i]; i += 1; }
+    $ret s;
+}
