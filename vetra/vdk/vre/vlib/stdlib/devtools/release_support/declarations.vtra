@@ -1,0 +1,89 @@
+$lang: 6;
+# declarations.vtra : entry point declaration files ("[group]" headers followed by "name = target" lines) and the
+# per file sections of an archive manifest. Declarations are data: nothing here loads or runs what they name.
+
+$import: ./versions::{ReleaseError};
+$import: ./metadata::{MetadataField, metadata_parse};
+
+$struct: EntryPoint {
+    $list[uint8] group;
+    $list[uint8] name;
+    $list[uint8] target;
+}
+
+$struct: ManifestSection {
+    $list[MetadataField] fields;
+}
+
+$fn: declaration_trimmed(text: &[uint8], from: uint64, to: uint64) -> $list[uint8] {
+    $var: uint64 a <- from;
+    $var: uint64 b <- to;
+    $while (a < b && (text[a] == 32 || text[a] == 9)) { a <- a + 1; }
+    $while (b > a && (text[b - 1] == 32 || text[b - 1] == 9 || text[b - 1] == 13)) { b <- b - 1; }
+    $var: $list[uint8] out <- [];
+    $while (a < b) { out.push(text[a]); a <- a + 1; }
+    $ret out;
+}
+
+$fn: entry_points_parse(text: &[uint8], limit: uint64) -> Result[$list[EntryPoint], ReleaseError] {
+    $var: $list[EntryPoint] out <- [];
+    $var: uint64 group_start <- 0;
+    $var: uint64 group_end <- 0;
+    $var: uint64 at <- 0;
+    $while (at < text.len()) {
+        $var: uint64 end <- at;
+        $while (end < text.len() && text[end] != 10) { end <- end + 1; }
+        $var: uint64 a <- at;
+        $var: uint64 b <- end;
+        $while (a < b && (text[a] == 32 || text[a] == 9)) { a <- a + 1; }
+        $while (b > a && (text[b - 1] == 32 || text[b - 1] == 9 || text[b - 1] == 13)) { b <- b - 1; }
+        at <- end + 1;
+        $if (a == b || text[a] == 35 || text[a] == 59) { $continue; }
+        $if (text[a] == 91) {
+            $if (b - a < 3 || text[b - 1] != 93) { $ret Err(ReleaseError::ERR_RELEASE_SYNTAX); }
+            group_start <- a + 1;
+            group_end <- b - 1;
+            $continue;
+        }
+        $var: uint64 mark <- a;
+        $while (mark < b && text[mark] != 61) { mark <- mark + 1; }
+        $if (group_end == group_start || mark == a || mark + 1 >= b) { $ret Err(ReleaseError::ERR_RELEASE_SYNTAX); }
+        $if (out.len() >= limit) { $ret Err(ReleaseError::ERR_RELEASE_RANGE); }
+        out.push(EntryPoint { group: declaration_trimmed(text, group_start, group_end), name: declaration_trimmed(text, a, mark), target: declaration_trimmed(text, mark + 1, b) });
+    }
+    $ret Ok(out);
+}
+
+# an archive manifest: sections of header lines separated by empty lines; continuation lines start with one space and
+# join without a line break
+$fn: manifest_sections_parse(text: &[uint8], limit: uint64) -> Result[$list[ManifestSection], ReleaseError] {
+    $var: $list[ManifestSection] out <- [];
+    $var: $list[uint8] joined <- [];
+    $var: uint64 at <- 0;
+    $while (at <= text.len()) {
+        $var: uint64 end <- at;
+        $while (end < text.len() && text[end] != 10) { end <- end + 1; }
+        $var: uint64 stop <- end;
+        $if (stop > at && text[stop - 1] == 13) { stop <- stop - 1; }
+        $if (stop == at) {
+            $if (joined.len() > 0) {
+                $if (out.len() >= limit) { $ret Err(ReleaseError::ERR_RELEASE_RANGE); }
+                $var: $list[MetadataField] fields <- metadata_parse(joined[0:joined.len()], 4096)?;
+                out.push(ManifestSection { fields: fields });
+                $var: $list[uint8] empty <- [];
+                joined <- empty;
+            }
+        } $else {
+            $var: uint64 i <- at;
+            $if (text[at] == 32) {
+                $if (joined.len() == 0) { $ret Err(ReleaseError::ERR_RELEASE_SYNTAX); }
+                joined.pop();
+                i <- at + 1;
+            }
+            $while (i < stop) { joined.push(text[i]); i <- i + 1; }
+            joined.push(10);
+        }
+        at <- end + 1;
+    }
+    $ret Ok(out);
+}

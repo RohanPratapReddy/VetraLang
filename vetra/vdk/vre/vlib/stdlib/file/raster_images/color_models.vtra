@@ -1,0 +1,60 @@
+$lang: 6;
+# color_models.vtra : integer conversions between red green blue, the full range luma and chroma model of still
+# pictures (weights of ITU-R BT.601) and the four ink model (without a color profile).
+
+$struct: ModelColor {
+    uint8 first;
+    uint8 second;
+    uint8 third;
+    uint8 fourth;
+}
+
+$fn: model_clamp(v: int64) -> uint8 {
+    $if (v < 0) { $ret 0; }
+    $if (v > 255) { $ret 255; }
+    $ret v as uint8;
+}
+
+# first luma, second blue difference, third red difference
+$fn: model_to_luma_chroma(red: uint8, green: uint8, blue: uint8) -> ModelColor {
+    $var: int64 r <- red as int64;
+    $var: int64 g <- green as int64;
+    $var: int64 b <- blue as int64;
+    $ret ModelColor {
+        first: model_clamp((19595 * r + 38470 * g + 7471 * b + 32768) / 65536),
+        second: model_clamp((8421376 - 11059 * r - 21709 * g + 32768 * b + 32767) / 65536),
+        third: model_clamp((8421376 + 32768 * r - 27439 * g - 5329 * b + 32767) / 65536),
+        fourth: 0
+    };
+}
+
+$fn: model_from_luma_chroma(luma: uint8, blue_difference: uint8, red_difference: uint8) -> ModelColor {
+    $var: int64 y <- (luma as int64) * 65536 + 32768;
+    $var: int64 u <- (blue_difference as int64) - 128;
+    $var: int64 v <- (red_difference as int64) - 128;
+    $ret ModelColor { first: model_clamp((y + 91881 * v) / 65536), second: model_clamp((y - 22554 * u - 46802 * v) / 65536), third: model_clamp((y + 116130 * u) / 65536), fourth: 0 };
+}
+
+# first cyan, second magenta, third yellow, fourth black
+$fn: model_to_four_ink(red: uint8, green: uint8, blue: uint8) -> ModelColor {
+    $var: uint64 top <- red as uint64;
+    $if ((green as uint64) > top) { top <- green as uint64; }
+    $if ((blue as uint64) > top) { top <- blue as uint64; }
+    $if (top == 0) { $ret ModelColor { first: 0, second: 0, third: 0, fourth: 255 }; }
+    $ret ModelColor {
+        first: (((top - (red as uint64)) * 255 + top / 2) / top) as uint8,
+        second: (((top - (green as uint64)) * 255 + top / 2) / top) as uint8,
+        third: (((top - (blue as uint64)) * 255 + top / 2) / top) as uint8,
+        fourth: (255 - top) as uint8
+    };
+}
+
+$fn: model_from_four_ink(cyan: uint8, magenta: uint8, yellow: uint8, black: uint8) -> ModelColor {
+    $var: uint64 keep <- 255 - (black as uint64);
+    $ret ModelColor {
+        first: (((255 - (cyan as uint64)) * keep + 127) / 255) as uint8,
+        second: (((255 - (magenta as uint64)) * keep + 127) / 255) as uint8,
+        third: (((255 - (yellow as uint64)) * keep + 127) / 255) as uint8,
+        fourth: 0
+    };
+}

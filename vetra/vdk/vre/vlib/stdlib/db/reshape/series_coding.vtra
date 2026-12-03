@@ -21,7 +21,7 @@ $fn: series_encode_times(times: &$list[uint64]) -> $list[uint8] {
         $var: uint64 second <- now -% delta;
         $var: uint64 sign <- 0;
         $if ((second >&s 63) != 0) { sign <- 0xFFFFFFFFFFFFFFFF; }
-        series_push_varint(&mut out, (second << 1) ^ sign);
+        series_push_varint(&mut out, (second <&s 1) ^ sign);
         delta <- now;
         previous <- times[i];
         i <- i + 1;
@@ -36,7 +36,7 @@ $fn: series_read_varint(data: &[uint8], at: &mut uint64) -> Result[uint64, Resha
         $var: uint64 octet <- data[*at] as uint64;
         *at <- *at + 1;
         $if (shift == 63 && octet > 1) { $ret Err(ReshapeError::ERR_RESHAPE_CORRUPT); }
-        value <- value | ((octet & 127) << shift);
+        value <- value | ((octet & 127) <&s shift);
         $if (octet < 128) { $ret Ok(value); }
         shift <- shift + 7;
     }

@@ -1,0 +1,213 @@
+$lang: 6;
+# challenge_response.vtra : the client side of salted challenge response authentication over SHA-256 (RFC 5802 and 7677,
+# without channel binding) and of digest access authentication with SHA-256 (RFC 7616, quality "auth").
+# Every failure is a status and writes nothing usable. Passwords must be printable ASCII: no string preparation is done.
+#   auth_scram_first(user, nonce, out, &len)                                          the client first message
+#   auth_scram_final(password, first_message, server_first, minimum_rounds, out, &len, verifier[32])
+#   auth_scram_check_server(server_final, verifier[32])                               0 only when the server proved itself
+#   auth_digest_response(user, realm, password, method, uri, nonce, count_hex[8], client_nonce, out_hex[64])
+
+$import: ../core/ct;
+$import: ../core/codec;
+$import: ../core/secret;
+$import: ../primitives/hash/alg;
+$import: ../primitives/hash/hmac;
+$import: ../primitives/hash/kdf;
+
+$const: int64 ERR_AUTH_MESSAGE <- 7900;
+$const: int64 ERR_AUTH_NONCE <- 7901;
+$const: int64 ERR_AUTH_ROUNDS <- 7902;
+$const: int64 ERR_AUTH_SPACE <- 7903;
+$const: int64 ERR_AUTH_VERIFY <- 7904;
+$const: int64 ERR_AUTH_INPUT <- 7905;
+
+$const: uint64 AUTH_MESSAGE_LIMIT <- 1024;
+
+$fn:"auth_copy"(&[uint8] src, &[uint8] out, &uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $if (*n > out.len() || src.len() > out.len() - *n) { $ret false; }
+    $while (i < src.len()) { out[*n + i] <- src[i]; i += 1; }
+    *n <- *n + src.len();
+    $ret true;
+}
+
+$fn:"auth_printable"(&[uint8] s, uint64 limit, bool comma) -> bool {
+    $var: uint64 i <- 0;
+    $if (s.len() == 0 || s.len() > limit) { $ret false; }
+    $while (i < s.len()) {
+        $if (s[i] < 32 || s[i] > 126 || (!comma && s[i] == 44)) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"auth_scram_first"(&[uint8] user, &[uint8] nonce, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: bool ok <- true;
+    $if (!auth_printable(user, 255, true) || !auth_printable(nonce, 255, false) || nonce.len() < 16) { $ret ERR_AUTH_INPUT; }
+    ok <- auth_copy("n,,n=", out, &n);
+    $while (i < user.len() && ok) {
+        $if (user[i] == 61) { ok <- auth_copy("=3D", out, &n); }
+        $else $if (user[i] == 44) { ok <- auth_copy("=2C", out, &n); }
+        $else { ok <- auth_copy(user[i:i + 1], out, &n); }
+        i += 1;
+    }
+    $if (ok) { ok <- auth_copy(",r=", out, &n); }
+    $if (ok) { ok <- auth_copy(nonce, out, &n); }
+    $if (!ok) { $ret ERR_AUTH_SPACE; }
+    *len <- n;
+    $ret 0;
+}
+
+# the value of attribute "name=" starting at *at, up to the next comma; *at moves past the comma
+$fn:"auth_attribute"(&[uint8] s, &uint64 at, uint8 name, &uint64 a, &uint64 b) -> bool {
+    $var: uint64 e <- 0;
+    $if (*at + 2 > s.len() || s[*at] != name || s[*at + 1] != 61) { $ret false; }
+    e <- *at + 2;
+    $while (e < s.len() && s[e] != 44) { e += 1; }
+    *a <- *at + 2;
+    *b <- e;
+    *at <- e + 1;
+    $ret e > *a;
+}
+
+$fn:"auth_scram_final"($secret &[uint8] password, &[uint8] first_message, &[uint8] server_first, uint64 minimum_rounds, &[uint8] out, &uint64 len, &[uint8] verifier) -> int64 {
+    $var: Arr[uint8:32] salted;
+    $var: Arr[uint8:32] client_key;
+    $var: Arr[uint8:32] stored_key;
+    $var: Arr[uint8:32] signature;
+    $var: Arr[uint8:32] server_key;
+    $var: Arr[uint8:32] proof;
+    $var: Arr[uint8:128] salt;
+    $var: Arr[uint8:4096] joined;
+    $var: uint64 at <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 na <- 0;
+    $var: uint64 nb <- 0;
+    $var: uint64 salt_len <- 0;
+    $var: uint64 rounds <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 own <- 0;
+    $var: uint64 m <- 0;
+    $var: uint64 bare <- 0;
+    $var: uint64 final_end <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 encoded <- 0;
+    $var: int64 st <- 0;
+    $var: bool ok <- true;
+    $if (verifier.len() != 32 || !auth_printable(password, 1024, true) || !auth_printable(first_message, AUTH_MESSAGE_LIMIT, true) || !auth_printable(server_first, AUTH_MESSAGE_LIMIT, true)) { $ret ERR_AUTH_INPUT; }
+    $if (first_message.len() < 8 || first_message[0] != 110 || first_message[1] != 44 || first_message[2] != 44) { $ret ERR_AUTH_INPUT; }
+    bare <- 3;
+    # position of the client nonce inside the first message
+    i <- bare;
+    $while (i + 2 < first_message.len()) {
+        $if (first_message[i] == 44 && first_message[i + 1] == 114 && first_message[i + 2] == 61) { own <- i + 3; }
+        i += 1;
+    }
+    $if (own == 0) { $ret ERR_AUTH_INPUT; }
+    $if (!auth_attribute(server_first, &at, 114, &na, &nb)) { $ret ERR_AUTH_MESSAGE; }
+    $if (nb - na <= first_message.len() - own) { $ret ERR_AUTH_NONCE; }
+    i <- 0;
+    $while (i < first_message.len() - own) {
+        $if (server_first[na + i] != first_message[own + i]) { $ret ERR_AUTH_NONCE; }
+        i += 1;
+    }
+    $if (!auth_attribute(server_first, &at, 115, &a, &b)) { $ret ERR_AUTH_MESSAGE; }
+    $if (b - a > 160) { $ret ERR_AUTH_MESSAGE; }
+    $if (ct_base64_decode(server_first[a:b], BASE64_ORIGINAL, salt[0:128], &salt_len) != 0 || salt_len == 0) { $ret ERR_AUTH_MESSAGE; }
+    $if (!auth_attribute(server_first, &at, 105, &a, &b) || b - a > 8) { $ret ERR_AUTH_MESSAGE; }
+    i <- a;
+    $while (i < b) {
+        $if (server_first[i] < 48 || server_first[i] > 57) { $ret ERR_AUTH_MESSAGE; }
+        rounds <- rounds * 10 + (server_first[i] - 48) as uint64;
+        i += 1;
+    }
+    $if (rounds < 4096 || rounds < minimum_rounds || rounds > 10000000) { $ret ERR_AUTH_ROUNDS; }
+    # the authentication message: first message without its header, server first, final message without proof
+    ok <- auth_copy(first_message[bare:first_message.len()], joined[0:4096], &m);
+    ok <- ok && auth_copy(",", joined[0:4096], &m);
+    ok <- ok && auth_copy(server_first, joined[0:4096], &m);
+    ok <- ok && auth_copy(",", joined[0:4096], &m);
+    final_end <- m;
+    ok <- ok && auth_copy("c=biws,r=", joined[0:4096], &m);
+    ok <- ok && auth_copy(server_first[na:nb], joined[0:4096], &m);
+    $if (!ok) { $ret ERR_AUTH_SPACE; }
+    st <- pbkdf2(HashAlg::Sha256, password, salt[0:salt_len], rounds, salted[0:32]);
+    $if (st == 0) { st <- hmac(HashAlg::Sha256, salted[0:32], "Client Key", client_key[0:32]); }
+    $if (st == 0) { st <- hash_oneshot(HashAlg::Sha256, client_key[0:32], stored_key[0:32]); }
+    $if (st == 0) { st <- hmac(HashAlg::Sha256, stored_key[0:32], joined[0:m], signature[0:32]); }
+    $if (st == 0) { st <- hmac(HashAlg::Sha256, salted[0:32], "Server Key", server_key[0:32]); }
+    $if (st == 0) { st <- hmac(HashAlg::Sha256, server_key[0:32], joined[0:m], verifier); }
+    $if (st == 0) {
+        j <- 0;
+        $while (j < 32) { proof[j] <- client_key[j] ^ signature[j]; j += 1; }
+        ok <- auth_copy(joined[final_end:m], out, &n);
+        ok <- ok && auth_copy(",p=", out, &n);
+        $if (!ok || out.len() - n < 44) { st <- ERR_AUTH_SPACE; }
+    }
+    $if (st == 0) {
+        st <- ct_base64_encode(proof[0:32], BASE64_ORIGINAL, out[n:out.len()], &encoded);
+        $if (st == 0) { *len <- n + encoded; }
+    }
+    secure_zero_u8(salted[0:32]);
+    secure_zero_u8(client_key[0:32]);
+    secure_zero_u8(stored_key[0:32]);
+    secure_zero_u8(server_key[0:32]);
+    secure_zero_u8(proof[0:32]);
+    $if (st != 0) { secure_zero_u8(verifier); }
+    $ret st;
+}
+
+$fn:"auth_scram_check_server"(&[uint8] server_final, &[uint8] verifier) -> int64 {
+    $var: Arr[uint8:64] given;
+    $var: uint64 at <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 n <- 0;
+    $if (verifier.len() != 32 || server_final.len() > AUTH_MESSAGE_LIMIT) { $ret ERR_AUTH_INPUT; }
+    $if (!auth_attribute(server_final, &at, 118, &a, &b) || b - a != 44) { $ret ERR_AUTH_VERIFY; }
+    $if (ct_base64_decode(server_final[a:b], BASE64_ORIGINAL, given[0:64], &n) != 0 || n != 32) { $ret ERR_AUTH_VERIFY; }
+    $if (!constant_time_compare(given[0:32], verifier)) { $ret ERR_AUTH_VERIFY; }
+    $ret 0;
+}
+
+$fn:"auth_hash_hex"(&[uint8] data, &[uint8] out_hex) -> int64 {
+    $var: Arr[uint8:32] digest;
+    $var: int64 st <- 0;
+    st <- hash_oneshot(HashAlg::Sha256, data, digest[0:32]);
+    $if (st != 0) { $ret st; }
+    st <- ct_hex_encode(digest[0:32], out_hex);
+    secure_zero_u8(digest[0:32]);
+    $ret st;
+}
+
+$fn:"auth_digest_response"(&[uint8] user, &[uint8] realm, $secret &[uint8] password, &[uint8] method, &[uint8] uri, &[uint8] nonce, &[uint8] count_hex, &[uint8] client_nonce, &[uint8] out_hex) -> int64 {
+    $var: Arr[uint8:4096] buf;
+    $var: Arr[uint8:64] first;
+    $var: Arr[uint8:64] second;
+    $var: uint64 n <- 0;
+    $var: int64 st <- 0;
+    $var: bool ok <- true;
+    $if (out_hex.len() != 64 || count_hex.len() != 8) { $ret ERR_AUTH_INPUT; }
+    $if (!auth_printable(user, 255, true) || !auth_printable(realm, 255, true) || !auth_printable(password, 1024, true) || !auth_printable(method, 32, false) || !auth_printable(uri, 2048, true) || !auth_printable(nonce, 255, true) || !auth_printable(client_nonce, 255, true)) { $ret ERR_AUTH_INPUT; }
+    ok <- auth_copy(user, buf[0:4096], &n) && auth_copy(":", buf[0:4096], &n) && auth_copy(realm, buf[0:4096], &n) && auth_copy(":", buf[0:4096], &n) && auth_copy(password, buf[0:4096], &n);
+    $if (!ok) { secure_zero_u8(buf[0:4096]); $ret ERR_AUTH_SPACE; }
+    st <- auth_hash_hex(buf[0:n], first[0:64]);
+    secure_zero_u8(buf[0:4096]);
+    $if (st != 0) { $ret st; }
+    n <- 0;
+    ok <- auth_copy(method, buf[0:4096], &n) && auth_copy(":", buf[0:4096], &n) && auth_copy(uri, buf[0:4096], &n);
+    $if (!ok) { $ret ERR_AUTH_SPACE; }
+    st <- auth_hash_hex(buf[0:n], second[0:64]);
+    $if (st != 0) { $ret st; }
+    n <- 0;
+    ok <- auth_copy(first[0:64], buf[0:4096], &n) && auth_copy(":", buf[0:4096], &n) && auth_copy(nonce, buf[0:4096], &n) && auth_copy(":", buf[0:4096], &n)
+        && auth_copy(count_hex, buf[0:4096], &n) && auth_copy(":", buf[0:4096], &n) && auth_copy(client_nonce, buf[0:4096], &n) && auth_copy(":auth:", buf[0:4096], &n) && auth_copy(second[0:64], buf[0:4096], &n);
+    $if (ok) { st <- auth_hash_hex(buf[0:n], out_hex); } $else { st <- ERR_AUTH_SPACE; }
+    secure_zero_u8(buf[0:4096]);
+    secure_zero_u8(first[0:64]);
+    $ret st;
+}

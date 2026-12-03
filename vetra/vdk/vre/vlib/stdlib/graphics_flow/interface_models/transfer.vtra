@@ -1,0 +1,39 @@
+$lang: 6;
+# transfer.vtra : negotiation of a drag and drop gesture: the effect is chosen from what the source allows, what the
+# target accepts and what the held modifier asks for, and the data type from the source's list in its order.
+
+$import: ./layout::{InterfaceError};
+
+$const: uint8 TRANSFER_COPY <- 1;
+$const: uint8 TRANSFER_MOVE <- 2;
+$const: uint8 TRANSFER_LINK <- 4;
+
+$struct: TransferChoice {
+    uint8 effect;
+    uint64 offered_index;
+}
+
+# requested zero means no modifier: move is preferred, then copy, then link. A request that either side refuses fails.
+$fn: transfer_negotiate(allowed: uint8, accepted: uint8, requested: uint8, offered: &$list[str], wanted: &$list[str]) -> Result[TransferChoice, InterfaceError] {
+    $var: uint8 both <- allowed & accepted & 7;
+    $var: uint8 effect <- 0;
+    $if (requested != 0) {
+        $if (requested != TRANSFER_COPY && requested != TRANSFER_MOVE && requested != TRANSFER_LINK) { $ret Err(InterfaceError::ERR_INTERFACE_ARGUMENT); }
+        effect <- both & requested;
+    } $else {
+        $if ((both & TRANSFER_MOVE) != 0) { effect <- TRANSFER_MOVE; }
+        $else $if ((both & TRANSFER_COPY) != 0) { effect <- TRANSFER_COPY; }
+        $else { effect <- both & TRANSFER_LINK; }
+    }
+    $if (effect == 0) { $ret Err(InterfaceError::ERR_INTERFACE_EMPTY); }
+    $var: uint64 i <- 0;
+    $while (i < offered.len()) {
+        $var: uint64 k <- 0;
+        $while (k < wanted.len()) {
+            $if (offered[i] == wanted[k]) { $ret Ok(TransferChoice { effect: effect, offered_index: i }); }
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+    $ret Err(InterfaceError::ERR_INTERFACE_EMPTY);
+}

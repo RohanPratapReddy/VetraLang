@@ -180,7 +180,7 @@ owner = services
 @row: bitmap_file_codec | stdlib/file/media_formats/image/bmp | bmp_mask_shift | (uint64 m) -> uint64 | java:javax.imageio | present | stdlib/file/media_formats/image/bmp/decode.vtra | matched by name and non empty body
 @row: portable_network_graphics_codec | stdlib/file/media_formats/image/png | png_read_header | (&[uint8] b, &PngInfo p) -> int64 | go:image/png | present | stdlib/file/media_formats/image/png/decode.vtra | matched by name and non empty body
 @row: joint_photographic_codec | stdlib/file/media_formats/image/jpeg | mf_jpeg_decode | (&[uint8] src, &[uint8] work, &[uint8] dst, uint64 max_bytes, &uint64 w, &uint64 h) -> int64 | go:image/jpeg | present | stdlib/file/media_formats/image/jpeg/decode.vtra | matched by name and non empty body
-@row: animated_indexed_codec | stdlib/file/media_formats/image/gif | mf_gif_decode | (&[uint8] src, &[uint8] work, &[uint8] dst, uint64 max_bytes, &[uint64] delay_cs, &uint64 w, &uint64 h, &uint64 frames) -> int64 | go:image/gif | partial | stdlib/file/media_formats/image/gif/decode.vtra | decode only
+@row: animated_indexed_codec | stdlib/file/media_formats/image/gif | mf_gif_decode | (&[uint8] src, &[uint8] work, &[uint8] dst, uint64 max_bytes, &[uint64] delay_cs, &uint64 w, &uint64 h, &uint64 frames) -> int64 | go:image/gif | present | stdlib/file/media_formats/image/gif/decode.vtra | decode; writer in animated_indexed_encode
 @row: tagged_image_codec | stdlib/file/media_formats/image/tiff | mf_tiff_decode | (&[uint8] src, &[uint8] work, &[uint8] dst, uint64 max_bytes, &uint64 w, &uint64 h) -> int64 | python:PIL | present | stdlib/file/media_formats/image/tiff/decode.vtra | decode only
 @row: web_picture_codec | stdlib/file/media_formats | mf_webp_decode | () -> int64 | go:golang.org/x/image/webp | closed | stdlib/file/media_formats/stubs.vtra | area image
 @row: file_type_sniffing | stdlib/file/raster_images | detect_content_kind | (data: &[uint8]) -> ContentKind | python:imghdr.what;go:net/http.DetectContentType | written | stdlib/file/raster_images/detect.vtra | never compiled
@@ -322,3 +322,55 @@ owner = services
 @row: seasonal_decomposition | stdlib/ml_dl/statistics | stat_seasonal_decompose | (series: &$list[float64], period: uint64) -> Result[StatSeasonalParts, AlgoError] | r:stats.decompose;r:stats.stl | written | stdlib/ml_dl/statistics/resampling.vtra | never compiled
 @row: locally_weighted_smoothing | stdlib/ml_dl/statistics | stat_local_smooth | (xs: &$list[float64], ys: &$list[float64], share: float64) -> Result[$list[float64], AlgoError] | r:stats.lowess;r:stats.loess | written | stdlib/ml_dl/statistics/regression.vtra | never compiled
 @row: association_rule_mining | stdlib/ml_dl/statistics | stat_association_rules | (transactions: &$list[uint64], sets: &$list[StatItemSet], threshold: float64) -> Result[$list[StatRule], AlgoError] | r:arules.apriori | written | stdlib/ml_dl/statistics/association.vtra | never compiled
+# area net
+@row: quoted_printable_coding | _base/encoding/codec | enc_qp_encode | (&[uint8] data, bool quotetabs, &[uint8] out, &EncError e) -> int64 | python:quopri;go:mime/quotedprintable | present | _base/encoding/codec/hexcodec.vtra | area net
+@row: encoded_header_words | stdlib/net/protocol_text | header_word_decode | (word: &[uint8]) -> Result[$list[uint8], ProtocolTextError] | python:email.header;go:mime.WordDecoder | written | stdlib/net/protocol_text/messages.vtra | never compiled
+@row: internet_packet_header_parse | stdlib/net/wire_headers | wire_internet_header | (data: &[uint8]) -> Result[InternetHeader, WireError] | c:netinet/ip.h | written | stdlib/net/wire_headers/packets.vtra | never compiled
+@row: transport_segment_header_parse | stdlib/net/wire_headers | wire_stream_header | (data: &[uint8]) -> Result[StreamHeader, WireError] | c:netinet/tcp.h;c:netinet/udp.h | written | stdlib/net/wire_headers/packets.vtra | never compiled
+@row: control_message_header_parse | stdlib/net/wire_headers | wire_control_header | (data: &[uint8]) -> Result[ControlHeader, WireError] | c:netinet/ip_icmp.h | written | stdlib/net/wire_headers/packets.vtra | never compiled
+@row: link_frame_header_parse | stdlib/net/wire_headers | wire_link_header | (data: &[uint8]) -> Result[LinkHeader, WireError] | c:net/ethernet.h | written | stdlib/net/wire_headers/packets.vtra | never compiled
+@row: service_port_names | stdlib/net/protocol_text | service_port | (name: str) -> Result[uint16, ProtocolTextError] | c:netdb.h.getservbyname | written | stdlib/net/protocol_text/messages.vtra | never compiled
+@row: gateway_request_environment | stdlib/net/protocol_text | gateway_header_variable | (name: &[uint8], value: &[uint8]) -> Result[GatewayVariable, ProtocolTextError] | go:net/http/cgi;python:wsgiref | written | stdlib/net/protocol_text/messages.vtra | never compiled
+@row: login_credential_file | _base/os/user_credentials | cred_netrc_parse | (&[uint8] text, &[CredEntry] ents, &CredNetrc out) -> int64 | python:netrc | present | _base/os/user_credentials/netrc.vtra | area net
+@row: shell_word_splitting | _base/encoding/string/methods | sm_shlex_split | (str s, &[uint8] out, &uint64 used, &uint64 count) -> int64 | python:shlex.split | present | _base/encoding/string/methods/shlex.vtra | area net
+@row: remote_procedure_text_encoding | stdlib/net/protocol_text | call_request | (method: &[uint8], parameters: &[uint8], identifier: uint64) -> Result[$list[uint8], ProtocolTextError] | python:xmlrpc.client;go:net/rpc/jsonrpc | written | stdlib/net/protocol_text/messages.vtra | never compiled
+@row: url_pattern_matching | stdlib/backend/api | bapi_route_match | (&[uint8] pat, &[uint8] path) -> bool | javascript:URLPattern | present | stdlib/backend/api/core.vtra | path patterns only
+@row: mail_store_formats | _base/vetra_net/mail_protocols | mp_mailbox_open | (&MpMailbox b, &[uint8] path, uint64 format) -> int64 | python:mailbox | present | _base/vetra_net/mail_protocols/mailbox.vtra | area net
+# area http
+@row: digest_access_authentication | stdlib/crypto/authentication | auth_digest_response | (&[uint8] user, &[uint8] realm, $secret &[uint8] password, &[uint8] method, &[uint8] uri, &[uint8] nonce, &[uint8] count_hex, &[uint8] client_nonce, &[uint8] ou | python:urllib.request.HTTPDigestAuthHandler | written | stdlib/crypto/authentication/challenge_response.vtra | never compiled
+@row: binary_framing_version_two | stdlib/net/wire_headers | frame_parse | (data: &[uint8], limit: uint64) -> Result[WebFrame, WireError] | javascript:node:http2 | written | stdlib/net/wire_headers/web_frames.vtra | never compiled
+@row: header_compression_tables |  |  |  | javascript:node:http2 | missing |  | header block compression of the version two web protocol is not built
+@row: header_field_validation | stdlib/net/protocol_text | header_name_valid | (name: &[uint8]) -> bool | javascript:node:http.validateHeaderName | written | stdlib/net/protocol_text/messages.vtra | never compiled
+# area crypto
+@row: salted_challenge_response_authentication | stdlib/crypto/authentication | auth_scram_final | ($secret &[uint8] password, &[uint8] first_message, &[uint8] server_first, uint64 minimum_rounds, &[uint8] out, &uint64 len, &[uint8] verifier) -> int64 | java:javax.security.sasl;python:hashlib | written | stdlib/crypto/authentication/challenge_response.vtra | never compiled
+@row: distinguished_name_text |  |  |  | go:crypto/x509/pkix.Name | missing |  | area crypto
+@row: trust_anchor_pool | stdlib/crypto/secure_transport/session | ssl_trust_store_load | (&[uint8] pem, &[uint8] der_out, &uint64 n, &uint64 loaded, &uint64 skipped) -> int64 | go:crypto/x509.CertPool | present | stdlib/crypto/secure_transport/session/api.vtra | area crypto
+@row: legacy_broken_primitives |  |  |  | go:crypto/des;go:crypto/rc4;go:crypto/dsa | excluded |  | broken or retired ciphers and signatures are not provided
+# area image
+@row: luma_chroma_conversion | stdlib/file/raster_images | model_to_luma_chroma | (red: uint8, green: uint8, blue: uint8) -> ModelColor | go:image/color.YCbCr | written | stdlib/file/raster_images/color_models.vtra | never compiled
+@row: subtractive_color_conversion | stdlib/file/raster_images | model_to_four_ink | (red: uint8, green: uint8, blue: uint8) -> ModelColor | go:image/color.CMYK | written | stdlib/file/raster_images/color_models.vtra | never compiled
+@row: animated_indexed_encode | stdlib/file/raster_images | indexed_animation_encode | (width: uint64, height: uint64, colors: &$list[uint8], frames: &$list[IndexedFrame]) -> Result[$list[uint8], RasterError] | go:image/gif.EncodeAll | written | stdlib/file/raster_images/indexed_animation.vtra | never compiled
+@row: color_profile_transform | stdlib/file/media_formats/image/icc | mf_icc_profile_read | (&[uint8] src, &MfIccInfo info, &[uint64] sigs, &[uint64] offs, &[uint64] sizes) -> int64 | java:java.awt.color.ICC_Profile | partial | stdlib/file/media_formats/image/icc/read.vtra | profile reading only
+# area logging
+@row: buffered_flush_on_severity | _base/diag/logging_lib | log_buffer_should_flush | (&LogHandler h, uint64 level) -> bool | python:logging.handlers.MemoryHandler | present | _base/diag/logging_lib/logger.vtra | area logging
+@row: timed_rotation | _base/diag/logging_lib | log_when_is_midnight | (&[uint8] w) -> bool | python:logging.handlers.TimedRotatingFileHandler | present | _base/diag/logging_lib/rotation.vtra | area logging
+@row: warning_filter_rules | _base/errors | set_warning_filter | (WarningAction action, Option[WarningCategory] cat, Option[str] message_regex) -> void | python:warnings | present | _base/errors/errors.vtra | area logging
+# area testing
+@row: expected_failure_and_skip | _base/diag/testing | testing_skip | (&TestCtx c, str reason) | python:unittest.skip | present | _base/diag/testing/assert.vtra | area testing
+@row: table_driven_subtests | _base/diag/testing | testing_register_cases | (&TestRegistry r, str module, str base, uint64 kind, $fn(&TestCtx) -> int64 body, &[str] ids, &[int64] params, uint64 n, &uint64 first) -> int64 | go:testing.T.Run | present | _base/diag/testing/registry.vtra | area testing
+# area graphics
+@row: drag_and_drop_negotiation | stdlib/graphics_flow/interface_models | transfer_negotiate | (allowed: uint8, accepted: uint8, requested: uint8, offered: &$list[str], wanted: &$list[str]) -> Result[TransferChoice, InterfaceError] | java:java.awt.dnd | written | stdlib/graphics_flow/interface_models/transfer.vtra | never compiled
+@row: rich_text_format_extraction | stdlib/file/rich_text | rich_extract_text | (data: &[uint8], limit: uint64) -> Result[$list[uint8], RichTextError] | java:javax.swing.text.rtf | written | stdlib/file/rich_text/extraction.vtra | never compiled
+@row: file_chooser_filter |  |  |  | java:javax.swing.filechooser | missing |  | area graphics
+@row: look_and_feel_skinning |  |  |  | java:javax.swing.plaf | excluded |  | toolkit skinning is specific to one widget library
+# area audio
+@row: instrument_sequence_track_reading | stdlib/file/sound_samples | instrument_track_events | (data: &[uint8], limit: uint64) -> Result[$list[InstrumentEvent], SoundError] | java:javax.sound.midi.Sequence | written | stdlib/file/sound_samples/instrument_tracks.vtra | never compiled
+# area build
+@row: entry_point_declarations | stdlib/devtools/release_support | entry_points_parse | (text: &[uint8], limit: uint64) -> Result[$list[EntryPoint], ReleaseError] | python:importlib.metadata.entry_points | written | stdlib/devtools/release_support/declarations.vtra | never compiled
+@row: archive_manifest_sections | stdlib/devtools/release_support | manifest_sections_parse | (text: &[uint8], limit: uint64) -> Result[$list[ManifestSection], ReleaseError] | java:java.util.jar.Manifest | written | stdlib/devtools/release_support/declarations.vtra | never compiled
+@row: packaged_resource_lookup | _base/sys/import_system | imp_resource_path | (str pkg_dir, str resource, &[uint8] out, &uint64 n) -> int64 | python:importlib.resources | present | _base/sys/import_system/package_files.vtra | area build
+@row: code_loading_from_archives |  |  |  | python:zipimport;python:zipapp | excluded |  | executing code taken from data is forbidden by the platform rules
+# area ffi
+@row: foreign_platform_type_aliases | _base/os |  |  | python:ctypes.wintypes | handed | _base/os/native_ffi.vtra | system owner
+# area sql
+@row: pool_statistics | stdlib/db/core | db_pool_acquire | (&DbPool p) -> int64 | go:database/sql.DBStats | present | stdlib/db/core/txn.vtra | counters are fields of the pool record

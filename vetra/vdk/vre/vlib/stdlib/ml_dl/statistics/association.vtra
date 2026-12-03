@@ -32,7 +32,7 @@ $fn: stat_frequent_item_sets(transactions: &$list[uint64], minimum: uint64, limi
     $var: $list[uint64] singles <- [];
     $var: uint64 bit <- 0;
     $while (bit < 64) {
-        $var: uint64 mask <- 1 << bit;
+        $var: uint64 mask <- 1 <&s bit;
         $var: uint64 support <- stat_item_support(transactions, mask);
         $if (support >= minimum) {
             $if (found.len() >= limit) { $ret Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS); }
@@ -71,7 +71,7 @@ $fn: stat_association_rules(transactions: &$list[uint64], sets: &$list[StatItemS
         $var: uint64 items <- sets[i].items;
         $var: uint64 bit <- 0;
         $while (bit < 64) {
-            $var: uint64 mask <- 1 << bit;
+            $var: uint64 mask <- 1 <&s bit;
             $if ((items & mask) != 0 && items != mask) {
                 $var: uint64 given <- items ^ mask;
                 $var: uint64 base <- stat_item_support(transactions, given);

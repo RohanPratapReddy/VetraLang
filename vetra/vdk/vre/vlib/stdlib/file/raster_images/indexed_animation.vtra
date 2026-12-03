@@ -1,0 +1,130 @@
+$lang: 6;
+# indexed_animation.vtra : writer of the animated indexed color picture format (89a): one global table of 256 colors,
+# whole picture frames with a delay, variable width dictionary coding.
+
+$import: ./pixels::{RasterError};
+
+$struct: IndexedFrame {
+    $list[uint8] indices;
+    uint16 delay;
+}
+
+$struct: CodeStream {
+    $list[uint8] octets;
+    uint64 bits;
+    uint64 held;
+}
+
+$fn: code_put(s: &mut CodeStream, code: uint64, width: uint64) -> void {
+    s.bits <- s.bits | (code <&s s.held);
+    s.held <- s.held + width;
+    $while (s.held >= 8) { s.octets.push((s.bits & 255) as uint8); s.bits <- s.bits >&s 8; s.held <- s.held - 8; }
+}
+
+# dictionary coding with minimum code size eight: clear 256, end 257, new entries from 258 up to 4095
+$fn: indexed_compress(indices: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] octets <- [];
+    $var: CodeStream s <- CodeStream { octets: octets, bits: 0, held: 0 };
+    $var: $dict[uint64, uint64] table <- $dict[uint64, uint64]::new();
+    $var: uint64 next <- 258;
+    $var: uint64 width <- 9;
+    code_put(&mut s, 256, width);
+    $var: uint64 prefix <- indices[0] as uint64;
+    $var: uint64 i <- 1;
+    $while (i < indices.len()) {
+        $var: uint64 symbol <- indices[i] as uint64;
+        $var: uint64 key <- prefix * 256 + symbol;
+        $var: uint64 found <- 0;
+        $match: table.get(key) {
+            Some(code) => { found <- code; },
+            None => { }
+        }
+        $if (found != 0) { prefix <- found; }
+        $else {
+            code_put(&mut s, prefix, width);
+            $if (next < 4096) {
+                table.insert(key, next);
+                # the reader adds its entry one code later, so the width grows only after the code that no longer fits
+                $if (next == (1 <&s width)) { width <- width + 1; }
+                next <- next + 1;
+            } $else {
+                code_put(&mut s, 256, width);
+                table <- $dict[uint64, uint64]::new();
+                next <- 258;
+                width <- 9;
+            }
+            prefix <- symbol;
+        }
+        i <- i + 1;
+    }
+    code_put(&mut s, prefix, width);
+    $if (next < 4096 && next == (1 <&s width)) { width <- width + 1; }
+    code_put(&mut s, 257, width);
+    $if (s.held > 0) { s.octets.push((s.bits & 255) as uint8); }
+    $ret s.octets;
+}
+
+$fn: indexed_push_short(out: &mut $list[uint8], value: uint64) -> void {
+    out.push((value & 255) as uint8);
+    out.push(((value >&s 8) & 255) as uint8);
+}
+
+# colors holds up to 256 red green blue triples; delays are in hundredths of a second; the animation repeats forever
+# when there is more than one frame
+$fn: indexed_animation_encode(width: uint64, height: uint64, colors: &$list[uint8], frames: &$list[IndexedFrame]) -> Result[$list[uint8], RasterError] {
+    $if (width == 0 || height == 0 || width > 65535 || height > 65535 || width * height > 67108864) { $ret Err(RasterError::ERR_RASTER_SIZE); }
+    $if (colors.len() == 0 || colors.len() % 3 != 0 || colors.len() > 768 || frames.len() == 0) { $ret Err(RasterError::ERR_RASTER_ARGUMENT); }
+    $var: uint64 f <- 0;
+    $while (f < frames.len()) {
+        $if (frames[f].indices.len() != width * height) { $ret Err(RasterError::ERR_RASTER_SIZE); }
+        $var: uint64 i <- 0;
+        $while (i < frames[f].indices.len()) {
+            $if ((frames[f].indices[i] as uint64) >= colors.len() / 3) { $ret Err(RasterError::ERR_RASTER_ARGUMENT); }
+            i <- i + 1;
+        }
+        f <- f + 1;
+    }
+    $var: $list[uint8] out <- [71, 73, 70, 56, 57, 97];
+    indexed_push_short(&mut out, width);
+    indexed_push_short(&mut out, height);
+    out.push(0xF7);
+    out.push(0);
+    out.push(0);
+    $var: uint64 i <- 0;
+    $while (i < 768) {
+        $if (i < colors.len()) { out.push(colors[i]); } $else { out.push(0); }
+        i <- i + 1;
+    }
+    $if (frames.len() > 1) {
+        $var: $list[uint8] loop_block <- [0x21, 0xFF, 11, 78, 69, 84, 83, 67, 65, 80, 69, 50, 46, 48, 3, 1, 0, 0, 0];
+        i <- 0;
+        $while (i < loop_block.len()) { out.push(loop_block[i]); i <- i + 1; }
+    }
+    f <- 0;
+    $while (f < frames.len()) {
+        out.push(0x21); out.push(0xF9); out.push(4); out.push(0);
+        indexed_push_short(&mut out, frames[f].delay as uint64);
+        out.push(0); out.push(0);
+        out.push(0x2C);
+        indexed_push_short(&mut out, 0);
+        indexed_push_short(&mut out, 0);
+        indexed_push_short(&mut out, width);
+        indexed_push_short(&mut out, height);
+        out.push(0);
+        out.push(8);
+        $var: $list[uint8] coded <- indexed_compress(&frames[f].indices);
+        i <- 0;
+        $while (i < coded.len()) {
+            $var: uint64 size <- coded.len() - i;
+            $if (size > 255) { size <- 255; }
+            out.push(size as uint8);
+            $var: uint64 k <- 0;
+            $while (k < size) { out.push(coded[i + k]); k <- k + 1; }
+            i <- i + size;
+        }
+        out.push(0);
+        f <- f + 1;
+    }
+    out.push(0x3B);
+    $ret Ok(out);
+}

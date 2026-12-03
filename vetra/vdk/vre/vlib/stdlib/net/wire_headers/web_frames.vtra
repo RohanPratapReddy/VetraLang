@@ -1,0 +1,41 @@
+$lang: 6;
+# web_frames.vtra : the nine octet frame header of the version two web protocol (RFC 9113) with its length and stream
+# rules. Header block compression is not part of this module and is not built.
+
+$import: ./packets::{WireError, wire_big};
+
+$const: uint64 FRAME_DEFAULT_LIMIT <- 16384;
+$const: uint64 FRAME_LARGEST_LIMIT <- 16777215;
+
+$struct: WebFrame {
+    uint64 length;
+    uint8 kind;
+    uint8 flags;
+    uint32 stream;
+}
+
+$fn: frame_check(f: &WebFrame, limit: uint64) -> Result[bool, WireError] {
+    $if (limit < FRAME_DEFAULT_LIMIT || limit > FRAME_LARGEST_LIMIT || f.length > limit || f.stream > 0x7FFFFFFF) { $ret Err(WireError::ERR_WIRE_FORMAT); }
+    # data, headers, priority, reset, push promise and continuation belong to a stream; settings, ping and goaway do not
+    $if ((f.kind <= 3 || f.kind == 5 || f.kind == 9) && f.stream == 0) { $ret Err(WireError::ERR_WIRE_FORMAT); }
+    $if ((f.kind == 4 || f.kind == 6 || f.kind == 7) && f.stream != 0) { $ret Err(WireError::ERR_WIRE_FORMAT); }
+    $if ((f.kind == 2 && f.length != 5) || (f.kind == 3 && f.length != 4) || (f.kind == 6 && f.length != 8) || (f.kind == 8 && f.length != 4)) { $ret Err(WireError::ERR_WIRE_FORMAT); }
+    $if (f.kind == 4 && (f.length % 6 != 0 || ((f.flags & 1) != 0 && f.length != 0))) { $ret Err(WireError::ERR_WIRE_FORMAT); }
+    $if (f.kind == 7 && f.length < 8) { $ret Err(WireError::ERR_WIRE_FORMAT); }
+    $ret Ok(true);
+}
+
+$fn: frame_parse(data: &[uint8], limit: uint64) -> Result[WebFrame, WireError] {
+    $if (data.len() < 9) { $ret Err(WireError::ERR_WIRE_TRUNCATED); }
+    $var: WebFrame f <- WebFrame { length: wire_big(data, 0, 3), kind: data[3], flags: data[4], stream: (wire_big(data, 5, 4) & 0x7FFFFFFF) as uint32 };
+    frame_check(&f, limit)?;
+    $ret Ok(f);
+}
+
+$fn: frame_header(f: &WebFrame, limit: uint64) -> Result[$list[uint8], WireError] {
+    frame_check(f, limit)?;
+    $var: uint64 s <- f.stream as uint64;
+    $var: $list[uint8] out <- [((f.length >&s 16) & 255) as uint8, ((f.length >&s 8) & 255) as uint8, (f.length & 255) as uint8, f.kind, f.flags,
+        ((s >&s 24) & 255) as uint8, ((s >&s 16) & 255) as uint8, ((s >&s 8) & 255) as uint8, (s & 255) as uint8];
+    $ret Ok(out);
+}

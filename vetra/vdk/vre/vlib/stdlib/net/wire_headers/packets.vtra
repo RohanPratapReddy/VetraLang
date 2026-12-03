@@ -1,0 +1,135 @@
+$lang: 6;
+# packets.vtra : bounds checked parsing of link frames, internet protocol headers, datagram, stream and control headers.
+# Lengths claimed by a header are never trusted beyond the bytes actually present.
+
+$enum: WireError : uint16 {
+    ERR_WIRE_TRUNCATED = 1,
+    ERR_WIRE_FORMAT = 2,
+    ERR_WIRE_CHECKSUM = 3
+}
+
+$struct: LinkHeader {
+    uint64 destination;
+    uint64 source;
+    uint16 kind;
+    uint16 tag;
+    bool tagged;
+    uint64 payload_start;
+}
+
+$struct: InternetHeader {
+    uint8 version;
+    uint8 protocol;
+    uint8 hop_limit;
+    uint64 source_high;
+    uint64 source_low;
+    uint64 destination_high;
+    uint64 destination_low;
+    uint64 payload_start;
+    uint64 payload_end;
+    bool fragment;
+}
+
+$struct: DatagramHeader {
+    uint16 source_port;
+    uint16 destination_port;
+    uint16 length;
+    uint16 checksum;
+}
+
+$struct: StreamHeader {
+    uint16 source_port;
+    uint16 destination_port;
+    uint32 sequence;
+    uint32 acknowledgement;
+    uint16 flags;
+    uint16 window;
+    uint64 payload_start;
+}
+
+$struct: ControlHeader {
+    uint8 kind;
+    uint8 code;
+    uint16 identifier;
+    uint16 sequence;
+}
+
+$fn: wire_big(data: &[uint8], at: uint64, count: uint64) -> uint64 {
+    $var: uint64 value <- 0;
+    $var: uint64 i <- 0;
+    $while (i < count) { value <- (value <&s 8) | (data[at + i] as uint64); i <- i + 1; }
+    $ret value;
+}
+
+# the ones complement sum used by internet headers; a block that includes its own checksum yields zero
+$fn: wire_checksum(data: &[uint8], from: uint64, to: uint64) -> uint16 {
+    $var: uint64 sum <- 0;
+    $var: uint64 i <- from;
+    $while (i + 1 < to) { sum <- sum + wire_big(data, i, 2); i <- i + 2; }
+    $if (i < to) { sum <- sum + ((data[i] as uint64) <&s 8); }
+    $while ((sum >&s 16) != 0) { sum <- (sum & 0xFFFF) + (sum >&s 16); }
+    $ret ((sum ^ 0xFFFF) & 0xFFFF) as uint16;
+}
+
+$fn: wire_link_header(data: &[uint8]) -> Result[LinkHeader, WireError] {
+    $if (data.len() < 14) { $ret Err(WireError::ERR_WIRE_TRUNCATED); }
+    $var: uint64 kind <- wire_big(data, 12, 2);
+    $var: uint64 tag <- 0;
+    $var: uint64 start <- 14;
+    $var: bool tagged <- kind == 0x8100;
+    $if (tagged) {
+        $if (data.len() < 18) { $ret Err(WireError::ERR_WIRE_TRUNCATED); }
+        tag <- wire_big(data, 14, 2);
+        kind <- wire_big(data, 16, 2);
+        start <- 18;
+    }
+    $ret Ok(LinkHeader { destination: wire_big(data, 0, 6), source: wire_big(data, 6, 6), kind: kind as uint16, tag: tag as uint16, tagged: tagged, payload_start: start });
+}
+
+# version four or the fixed header of version six (extension headers are not walked: protocol is the first next header)
+$fn: wire_internet_header(data: &[uint8]) -> Result[InternetHeader, WireError] {
+    $if (data.len() < 1) { $ret Err(WireError::ERR_WIRE_TRUNCATED); }
+    $var: uint8 version <- data[0] >&s 4;
+    $if (version == 4) {
+        $if (data.len() < 20) { $ret Err(WireError::ERR_WIRE_TRUNCATED); }
+        $var: uint64 header <- ((data[0] & 15) as uint64) * 4;
+        $var: uint64 total <- wire_big(data, 2, 2);
+        $if (header < 20 || total < header) { $ret Err(WireError::ERR_WIRE_FORMAT); }
+        $if (total > data.len()) { $ret Err(WireError::ERR_WIRE_TRUNCATED); }
+        $if (wire_checksum(data, 0, header) != 0) { $ret Err(WireError::ERR_WIRE_CHECKSUM); }
+        $ret Ok(InternetHeader { version: 4, protocol: data[9], hop_limit: data[8], source_high: 0, source_low: wire_big(data, 12, 4),
+            destination_high: 0, destination_low: wire_big(data, 16, 4), payload_start: header, payload_end: total,
+            fragment: (wire_big(data, 6, 2) & 0x3FFF) != 0 });
+    }
+    $if (version == 6) {
+        $if (data.len() < 40) { $ret Err(WireError::ERR_WIRE_TRUNCATED); }
+        $var: uint64 payload <- wire_big(data, 4, 2);
+        $if (payload > data.len() - 40) { $ret Err(WireError::ERR_WIRE_TRUNCATED); }
+        $ret Ok(InternetHeader { version: 6, protocol: data[6], hop_limit: data[7], source_high: wire_big(data, 8, 8), source_low: wire_big(data, 16, 8),
+            destination_high: wire_big(data, 24, 8), destination_low: wire_big(data, 32, 8), payload_start: 40, payload_end: 40 + payload,
+            fragment: data[6] == 44 });
+    }
+    $ret Err(WireError::ERR_WIRE_FORMAT);
+}
+
+$fn: wire_datagram_header(data: &[uint8]) -> Result[DatagramHeader, WireError] {
+    $if (data.len() < 8) { $ret Err(WireError::ERR_WIRE_TRUNCATED); }
+    $var: uint64 length <- wire_big(data, 4, 2);
+    $if (length < 8 || length > data.len()) { $ret Err(WireError::ERR_WIRE_FORMAT); }
+    $ret Ok(DatagramHeader { source_port: wire_big(data, 0, 2) as uint16, destination_port: wire_big(data, 2, 2) as uint16, length: length as uint16, checksum: wire_big(data, 6, 2) as uint16 });
+}
+
+$fn: wire_stream_header(data: &[uint8]) -> Result[StreamHeader, WireError] {
+    $if (data.len() < 20) { $ret Err(WireError::ERR_WIRE_TRUNCATED); }
+    $var: uint64 header <- ((data[12] >&s 4) as uint64) * 4;
+    $if (header < 20 || header > data.len()) { $ret Err(WireError::ERR_WIRE_FORMAT); }
+    $ret Ok(StreamHeader { source_port: wire_big(data, 0, 2) as uint16, destination_port: wire_big(data, 2, 2) as uint16, sequence: wire_big(data, 4, 4) as uint32,
+        acknowledgement: wire_big(data, 8, 4) as uint32, flags: (wire_big(data, 12, 2) & 0x1FF) as uint16, window: wire_big(data, 14, 2) as uint16, payload_start: header });
+}
+
+# a control message of version four; the checksum covers the whole message
+$fn: wire_control_header(data: &[uint8]) -> Result[ControlHeader, WireError] {
+    $if (data.len() < 8) { $ret Err(WireError::ERR_WIRE_TRUNCATED); }
+    $if (wire_checksum(data, 0, data.len()) != 0) { $ret Err(WireError::ERR_WIRE_CHECKSUM); }
+    $ret Ok(ControlHeader { kind: data[0], code: data[1], identifier: wire_big(data, 4, 2) as uint16, sequence: wire_big(data, 6, 2) as uint16 });
+}

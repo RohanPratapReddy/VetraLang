@@ -54,7 +54,7 @@ $fn: sound_expand(code: uint8, law: CompandingLaw) -> int16 {
     $match: law {
         CompandingLaw::MuLaw => {
             $var: int32 u <- (code as int32) ^ 0xFF;
-            $var: int32 t <- ((u & 15) * 8 + 132) << ((u >&s 4) & 7);
+            $var: int32 t <- ((u & 15) * 8 + 132) <&s ((u >&s 4) & 7);
             $if ((u & 0x80) != 0) { $ret (132 - t) as int16; }
             $ret (t - 132) as int16;
         },
@@ -62,7 +62,7 @@ $fn: sound_expand(code: uint8, law: CompandingLaw) -> int16 {
             $var: int32 a <- (code as int32) ^ 0x55;
             $var: int32 segment <- (a >&s 4) & 7;
             $var: int32 t <- (a & 15) * 16 + 8;
-            $if (segment > 0) { t <- (t + 256) << (segment - 1); }
+            $if (segment > 0) { t <- (t + 256) <&s (segment - 1); }
             $if ((a & 0x80) != 0) { $ret t as int16; }
             $ret (-t) as int16;
         }
