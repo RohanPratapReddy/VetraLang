@@ -2,7 +2,8 @@
 # certificate never authorizes itself: it must chain to the organization key that the operator pinned, within what the operator says that
 # key may certify. Parsing, signatures, validity, narrowing and revocation are the certificate checker of the compiler (vc_validate,
 # used as it is). This unit adds only refusals in front of it: constraints that the checker does not enforce for a container signature,
-# name constraints of every supplied certificate authority, and the keys that the operator or a trust file revoked.
+# name constraints of every supplied certificate authority, name and product lists that widen those above them, and the keys that the
+# operator or a trust file revoked.
 
 # the operator's name for the certificate checker's refusals
 $fn: seal_chain_error(int64 code) -> int64 {
@@ -52,6 +53,88 @@ $fn: seal_chain_screen(ptr cx, ptr t, ptr vc, ptr why) -> int64 {
     $if (seal_chain_key_revoked(cx, t, rd(vc, 40) as ptr)) { $ret seal_fail(why, SEAL_SIGNER_REVOKED, "a key of the certificate chain is revoked"); }
     $ret SEAL_OK;
 }
+# every item of a string list (shape checked) starts with an item of the permitting list
+$fn: seal_chain_covered(ptr permit, int64 pn, ptr list) -> bool {
+    $var: int64 count <- vc_u16(list);
+    $var: int64 at <- 2;
+    $var: int64 i <- 0;
+    $while (i < count) {
+        $var: int64 l <- load_u8(list + at) as int64;
+        $if (!vc_str_list_has(permit, pn, list + at + 1, l, 1)) { $ret false; }
+        at <- at + 1 + l;
+        i <- i + 1;
+    }
+    $ret true;
+}
+# what one certificate authority states holds for every certificate below it: the names, also those that a lower authority permits, and
+# the product prefixes. A lower authority that states no list of its own inherits.
+$fn: seal_chain_under(ptr cx, ptr lower, ptr above, ptr why) -> int64 {
+    $var: ptr lp <- arena_alloc(cx, 16);
+    $var: ptr names <- vc_constraint(above, 2, lp);
+    $if (names as int64 != 0) {
+        $if (!vc_str_list_has(names, load_i64(lp), rd(lower, 48) as ptr, rd(lower, 56), 1)) { $ret seal_chain_refused(why, "a name constraint of a higher authority does not cover a certificate of the chain"); }
+        $var: ptr own <- vc_constraint(lower, 2, lp + 8);
+        $if (own as int64 != 0) {
+            $if (!seal_chain_covered(names, load_i64(lp), own)) { $ret seal_chain_refused(why, "a certificate permits names that a higher authority does not"); }
+        }
+    }
+    $var: ptr products <- vc_constraint(above, 1, lp);
+    $if (products as int64 != 0) {
+        $var: ptr stated <- vc_constraint(lower, 1, lp + 8);
+        $if (stated as int64 != 0) {
+            $if (!seal_chain_covered(products, load_i64(lp), stated)) { $ret seal_chain_refused(why, "a certificate allows products that a higher authority does not"); }
+        }
+    }
+    $ret SEAL_OK;
+}
+# all: count parsed certificates (the attached one and the supplied ones, at most nine), VC_SIZE each. Every supplied certificate whose
+# subject key issued another one, directly or through others, constrains it; a certificate never constrains one of the same subject key.
+$fn: seal_chain_narrowing(ptr cx, ptr all, int64 count, ptr why) -> int64 {
+    $var: ptr above <- arena_alloc(cx, count * 8);
+    $var: int64 i <- 0;
+    $while (i < count) {
+        $var: ptr lower <- all + i * VC_SIZE;
+        $var: int64 mask <- 0;
+        $var: int64 j <- 0;
+        $while (j < count) {
+            $var: ptr other <- all + j * VC_SIZE;
+            $if (mem_eq(rd(lower, 64) as ptr, rd(other, 40) as ptr, 32)) { mask <- mask | (1 <&s j); }
+            j <- j + 1;
+        }
+        store_i64(above + i * 8, mask);
+        i <- i + 1;
+    }
+    $var: int64 round <- 0;
+    $while (round < count) {
+        i <- 0;
+        $while (i < count) {
+            $var: int64 mask <- load_i64(above + i * 8);
+            $var: int64 j <- 0;
+            $while (j < count) {
+                $if ((mask & (1 <&s j)) != 0) { mask <- mask | load_i64(above + j * 8); }
+                j <- j + 1;
+            }
+            store_i64(above + i * 8, mask);
+            i <- i + 1;
+        }
+        round <- round + 1;
+    }
+    i <- 0;
+    $while (i < count) {
+        $var: ptr lower <- all + i * VC_SIZE;
+        $var: int64 j <- 0;
+        $while (j < count) {
+            $var: ptr higher <- all + j * VC_SIZE;
+            $if ((load_i64(above + i * 8) & (1 <&s j)) != 0 && !mem_eq(rd(lower, 40) as ptr, rd(higher, 40) as ptr, 32)) {
+                $var: int64 r <- seal_chain_under(cx, lower, higher, why);
+                $if (r != SEAL_OK) { $ret r; }
+            }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret SEAL_OK;
+}
 # fills the settings of the certificate checker from the operator's trust: what the anchor may certify, the mode and the list files
 $fn: seal_chain_settings(ptr cx, ptr t, int64 may) -> void {
     $var: ptr vt <- vc_trust(cx);
@@ -76,18 +159,19 @@ $fn: seal_check_chain(ptr cx, ptr box, ptr t, ptr why) -> int64 {
     $if (store as int64 != 0) { may <- may & store_may_certify(store, anchor); }
     $if (may == 0) { $ret seal_chain_refused(why, "nothing states what the organization key may certify"); }
     $if (seal_chain_key_revoked(cx, t, anchor)) { $ret seal_fail(why, SEAL_SIGNER_REVOKED, "the organization key is revoked"); }
-    $var: ptr leaf <- arena_alloc(cx, VC_SIZE);
+    $var: int64 count <- load_i64(t + TRUST_CHAIN_COUNT);
+    $var: ptr all <- arena_alloc(cx, (count + 1) * VC_SIZE);
+    $var: ptr leaf <- all;
     $var: int64 leaf_len <- seal_le16(publisher + 104);
     $var: int64 e <- vc_parse(cx, publisher + 112, leaf_len, leaf);
     $if (e != 0) { $ret seal_chain_refused(why, "the attached certificate is malformed"); }
     $if (!mem_eq(rd(leaf, 40) as ptr, publisher + 8, 32)) { $ret seal_chain_refused(why, "the attached certificate is not for the signing key"); }
     $var: int64 r <- seal_chain_screen(cx, t, leaf, why);
     $if (r != SEAL_OK) { $ret r; }
-    $var: int64 count <- load_i64(t + TRUST_CHAIN_COUNT);
-    $var: ptr one <- arena_alloc(cx, VC_SIZE);
     $var: ptr lp <- arena_alloc(cx, 16);
     $var: int64 i <- 0;
     $while (i < count) {
+        $var: ptr one <- all + (i + 1) * VC_SIZE;
         $var: ptr file <- t + TRUST_CHAIN + i * 16;
         e <- vc_parse(cx, load_i64(file) as ptr, load_i64(file + 8), one);
         $if (e != 0) { $ret seal_chain_refused(why, "a chain certificate is malformed"); }
@@ -104,6 +188,8 @@ $fn: seal_check_chain(ptr cx, ptr box, ptr t, ptr why) -> int64 {
         }
         i <- i + 1;
     }
+    r <- seal_chain_narrowing(cx, all, count + 1, why);
+    $if (r != SEAL_OK) { $ret r; }
     $var: int64 plen <- load_i64(box + BOX_PRODUCT_LEN);
     $var: ptr product <- arena_alloc(cx, plen + 8);
     mem_zero(product, plen + 8);

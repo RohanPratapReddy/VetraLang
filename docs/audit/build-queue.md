@@ -128,11 +128,11 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Ed25519 and SHA-512 pass known answers; no independent review or constant time claim. Stored version numbers are outside the signed statement, so a writer can alter a version undetected.
 
 ### S: sealing (running; `seal-and-cli.md`)
-- Certificate chains and the trust file are tested and connected to `vetra seal verify` (710287492; 96 library answers and 79 command checks reported passing).
-- Key store, signing, decryption, rewrap, `keys init` wait on library Argon2 (`$const_time`).
-- Stored release counters, list epochs, installation trust file need the installation key; V9, V14 (negative vector 11), V15; rematerialisation and cache. Command line work is in list C.
+- Certificate chains and the trust file are tested and connected to `vetra seal verify`; lists that widen those of a higher authority are refused. Last run: 58 library, 103 certificate and trust file, 79 command checks passed.
+- Key store, signing, decryption, rewrap, `keys init` wait on a decision on moving sealing to the full language (library cryptography compiles; unreviewed) and on a key store the design accepts. Library: `argon2_gb` traps in development builds.
+- Stored release counters, list epochs, installation trust file need the installation key and a byte format for the signed digest; V9 (runtime version and lowering feature source), V14 (negative vector 11), V15; rematerialisation and cache. Command line work is in list C.
 - `--org-anchor`, `--may-certify`, `--chain` are not flags in `docs/cli`.
-- Compiler: a child authority's `name_permit` is not compared with its issuer's in `vc_narrowing` (security, reading only).
+- Compiler: `vc_narrowing` does not hold a child authority's `name_permit` or `product_prefixes` to its issuer's (VF-11, still open for the compiler's certificate commands).
 
 ### C: `vetra` command line (resume list in `command-line.md`) (`docs/cli`, owner 2026-12-03)
 - Build the whole documented command matrix of `vetra` on the front end in `vcmd/front` (today: `compile`, `seal verify`, `seal inspect`, `keys fingerprint`; every other command refuses).

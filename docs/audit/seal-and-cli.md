@@ -20,19 +20,24 @@ Queue item "sealing and command line" of [build-queue.md](build-queue.md). Desig
 Build: `sh vetra/vdk/tools/vcmd/build_front.sh <compl binary> <output> <work directory>`.
 Tests (kept in `tests/vdk/tools/seal`, not committed): `sh tests/vdk/tools/seal/run_seal_tests.sh <compl binary> <work directory>`.
 
-The units are in the seed dialect and are concatenated after the compiler's parts, because the compiler's cryptography
-(`vetrac/compl/bytecode/dcvbf.vtra`) is the only one that compiles today. That file says it is **unaudited**.
-`vre/vlib/stdlib/crypto` and `vre/vlib/_base/crypto` do not compile with the current compiler (`$static` tables, `$const_time`, type errors).
+The seal units are in the seed dialect and are concatenated after the compiler's parts, whose cryptography
+(`vetrac/compl/bytecode/dcvbf.vtra`) they use. That file says it is **unaudited**.
+The library cryptography now compiles (`_base/crypto` and the `curve`, `cipher` and `hash` packages of `stdlib/crypto/primitives` pass
+`--lib --check`), and [`installation-key.md`](installation-key.md) uses it from the full language, including Argon2id, ML-DSA-87 and the
+suite 2 signature records. Seed dialect units cannot call it, and it has not had a review that would let it replace the unit above.
+The commands of the front end other than `seal` and `keys` are described in [`command-line.md`](command-line.md).
 
-## Verified (2026-12-03, private copy of `compl_stable`, one process at a time)
+## Verified (2026-12-03, private copy of `compl_stable` of 21:21, one process at a time)
 
-- The front end unit (compiler parts plus the seal and front units) builds with `build_front.sh`.
+- The front end unit (compiler parts plus the seal and front units) builds with `build_front.sh`. The test runner builds the whole
+  installation; after the certificate change it was run with `VETRA_FRONT_SKIP="vre mvc"`.
 - Library tests: 58 passed, 0 failed. They reproduce the design's worked example byte for byte (1104 bytes, file digest `c41310fa...110d`), the
   key ids, the Ed25519 to X25519 conversions, one Ed25519 signature, the key commitment and section key, negative vectors 1 to 10 of the test
   vectors document, truncation at every length, one flipped bit in every byte (all bits of header and trailer), strict signature refusals,
   revocation lists, sign only, multi segment and two recipient round trips.
 - Command line tests: 79 passed, 0 failed.
-- Certificate chain, trust file and published answer tests (`seal_trust_answers.vtra`, its own program): 96 passed, 0 failed. They cover the
+- Certificate chain, trust file and published answer tests (`seal_trust_answers.vtra`, its own program): 103 passed, 0 failed. They cover
+  name and product lists that widen, or fall outside, those of a higher authority, the
   HChaCha20, XChaCha20-Poly1305, HKDF and X25519 published answers, the three certificate files of document 20 (identifiers, signatures,
   flipped bytes), one and two level chains with revocation, expiry, scope and constraint refusals, and accepted and refused trust files.
 - `vetrac/ec` compiles and `engine_controls_smoke_test` returns true (two shifts were written `<<`, which is not the shift operator).
@@ -56,8 +61,10 @@ The units are in the seed dialect and are concatenated after the compiler's part
   checked (they need the installation key). A file that names a `revocation-feed` anchor is refused at use: feeds are not fetched or aged.
   Intermediate certificates must be given with `--chain`; they are not taken from the trust file.
 - The certificate checker is the compiler's `vc_validate`. This unit refuses every constraint except `product_prefixes`, `name_permit` and
-  `enc_key`, and requires the signer's name under every supplied `name_permit`. Reading the checker, a child authority's `name_permit` is not
-  compared with its issuer's.
+  `enc_key`, and requires the signer's name under every supplied `name_permit`. The checker compares a certificate's name only with its direct
+  issuer's `name_permit` and does not compare a lower authority's `name_permit` or `product_prefixes` with those above it (VF-11).
+  `seal verify` now refuses such a chain itself (`seal_chain_narrowing`): every supplied authority above a certificate, directly or through
+  others, must cover its name, its permitted names and its product prefixes. The compiler's own certificate commands still lack this.
 - No stored state: release counters are compared with `--min-counter` and a trust file's `max_release_counter` but never written; an older
   revocation list of the same issuer is not recognised.
 - `--anchor`, `--org-anchor`, `--may-certify`, `--chain`, `--revoked-key`, `--vrl` and `--min-counter` are not flags of `docs/cli`.
@@ -66,7 +73,8 @@ The units are in the seed dialect and are concatenated after the compiler's part
 
 | Item | Behavior now |
 | :--- | :--- |
-| key stores (operating system, TPM, HSM, file vault with Argon2) | every `vetra keys` subcommand except `fingerprint` refuses (`ERR_SEAL_KEYSTORE_UNAVAILABLE`) |
+| key stores (operating system, TPM, HSM, file vault with a passphrase held in the operating system store) | every `vetra keys` subcommand except `fingerprint` refuses (`ERR_SEAL_KEYSTORE_UNAVAILABLE`). The installation key tool keeps its own key files and is not one of the design's stores; sealing does not use it |
+| suite 2 in the writer, parser, trust store and commands; certificates for hybrid signers | refused as an unsupported suite; only the records in `vetrac/seal/hybrid.vtra` exist |
 | sealing, rewrap, build time sealing | refuse; `vetra compile` refuses when `--seal` or `VETRA_SEAL` asks for sealed output |
 | rematerialization (document 7), cache, audit log | `materialize` refuses (`ERR_SEAL_REBUILD_FAILED`); `cache` and `audit` exit 2 |
 | grants, export, debug policy | `export` and grant-required sections refuse (`ERR_SEAL_GRANT_REQUIRED`) |
@@ -98,9 +106,16 @@ None of the removed files compiled with the current compiler, and no file outsid
 
 ## Resume order
 
-1. A key store the design accepts (needs Argon2 in a compilable library, or an operating system store), then `vetra seal`, `rewrap`, `keys init`.
-2. Stored release counters, list epochs, the installation trust file and its signed digest (all need the installation key).
-3. V14 inner verification (negative vector 11 of document 9), V9 and V15.
-4. Rematerialization (document 7) and the cache.
-5. Move the seal units to the full language and use the library cryptography once it compiles and is reviewed.
-6. The make system and the remaining command matrix of `docs/cli`.
+1. Decide how sealing reaches the library cryptography: move the seal units to the full language (needs a review of that cryptography,
+   including VF-10, and a new build of the front end), or keep suite 1 in the seed dialect. Suite 2, password protection and the
+   installation key are reachable only from the full language.
+2. A key store the design accepts (an operating system store, or the file vault with its passphrase held there), then `vetra seal`,
+   `rewrap`, `keys init`. The library's Argon2id still traps in development builds: `argon2_gb` in
+   `stdlib/crypto/primitives/hash/argon_kdf.vtra` needs wrapping addition and multiplication (`lock_test` passes in release, exits 133 in
+   development).
+3. Stored release counters, list epochs, the installation trust file and its signed digest. The documents do not give the byte format of
+   the signed digest, and the verifier is in the seed dialect, which cannot check an installation key signature.
+4. V9 (needs one authoritative source of the runtime version and of the bytecode features the local lowering implements), V14 inner
+   verification (negative vector 11 of document 9; needs a verifier for untrusted modules, see VF-12) and V15.
+5. Rematerialization (document 7) and the cache.
+6. The command words of `docs/cli` that need these (list in `command-line.md`).
