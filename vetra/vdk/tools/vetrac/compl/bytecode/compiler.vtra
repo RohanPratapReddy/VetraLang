@@ -356,7 +356,7 @@ $fn: lex_op_len(ptr cx) -> int64 {
     $if ((a == 60 && b == 45 && c == 45) || (a == 45 && b == 45 && c == 62) || (a == 124 && b == 124 && c == 62)) { $ret 3; }
     $if (b == 37 && c == 61 && (a == 43 || a == 45 || a == 42)) { $ret 3; }
     $if ((a == 46 && b == 46 && c == 61) || (a == 46 && b == 46 && c == 46) || (a == 43 && b == 43 && c == 43) || (a == 45 && b == 45 && c == 45)) { $ret 3; }
-    $if ((a == 60 || a == 62) && b == 38 && (c == 115 || c == 114)) { $ret 3; }
+    $if ((a == 60 || a == 62) && b == 38 && (c == 115 || c == 114)) { $if (lex_at(cx, 3) == 61) { $ret 4; } $ret 3; }
     $if ((a == 60 && b == 60 && c == 60) || (a == 62 && b == 62 && c == 62)) { $ret 3; }
     $if ((a == 42 && b == 42 && c == 61) || (a == 60 && b == 60 && c == 61) || (a == 62 && b == 62 && c == 61)) { $ret 3; }
     $if (b == 61 && (a == 61 || a == 33 || a == 60 || a == 62 || a == 43 || a == 45 || a == 42 || a == 47 || a == 37 || a == 38 || a == 124 || a == 94)) { $ret 2; }
@@ -824,6 +824,7 @@ $fn: lex_next(ptr cx) -> void {
         $var: int64 v <- c0;
         $if (ol >= 2) { v <- v | (c1 <&s 8); }
         $if (ol >= 3) { v <- v | (c2 <&s 16); }
+        $if (ol >= 4) { v <- v | (lex_at(cx, 3) <&s 24); }
         wr(cx, L_POS, start + ol);
         $if (v == op1(40) || v == op1(91)) { wr(cx, L_DEPTH, rd(cx, L_DEPTH) + 1); }
         $if ((v == op1(41) || v == op1(93)) && rd(cx, L_DEPTH) > 0) { wr(cx, L_DEPTH, rd(cx, L_DEPTH) - 1); }
@@ -3404,8 +3405,78 @@ $fn: module_open(ptr cx, ptr file, int64 len) -> int64 {
 # compl: type syntax and declarations (attributes, references, arrays, structs, enums).
 
 # skips attributes: @name, @name(args), @a.b(args)
+# attributes whose effect on layout or code is not implemented are refused by name: skipping them would silently build something else
+$fn: attr_check(ptr cx) -> void {
+    $var: ptr p <- tok_ptr(cx);
+    $var: int64 n <- tok_len(cx);
+    $if (name_is(p, n, "@align") || name_is(p, n, "@naked") || name_is(p, n, "@interrupt") || name_is(p, n, "@section") || name_is(p, n, "@used") || name_is(p, n, "@weak")) {
+        diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "the attributes @align, @naked, @interrupt, @section, @used and @weak (the layout or code would differ without them)");
+        $ret;
+    }
+    $if (!name_is(p, n, "@repr")) { $ret; }
+    $var: int64 at <- rd(cx, L_START);
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $if (tok_is_op(cx, op1(40))) {
+        lex_next(cx);
+        $var: int64 d <- 1;
+        $while (d > 0 && rd(cx, L_KIND) != K_EOF) {
+            $if (tok_is_op(cx, op1(40))) { d <- d + 1; }
+            $if (tok_is_op(cx, op1(41))) { d <- d - 1; }
+            $if (rd(cx, L_KIND) == K_IDENT && (name_is(tok_ptr(cx), tok_len(cx), "packed") || name_is(tok_ptr(cx), tok_len(cx), "align"))) {
+                diag_emit(cx, E_UNSUPPORTED, at, "@repr(packed) and @repr(align(n)) (fields have their natural layout here)");
+                $break;
+            }
+            lex_next(cx);
+        }
+    }
+    lex_restore(cx, sv);
+}
+# "$sizeof(T)", "$sizeof[T]", "$alignof(T)", "$alignof[T]"
+$fn: parse_size_query(ptr cx, bool align, int64 at) -> void {
+    lex_next(cx);
+    $var: int64 close <- op1(93);
+    $if (tok_is_op(cx, op1(40))) { close <- op1(41); lex_next(cx); }
+    $else $if (!expect_op(cx, op1(91), "[ or (")) { p_err(cx); $ret; }
+    $var: int64 sty <- parse_type(cx);
+    $if (!expect_op(cx, close, "the closing bracket")) { p_err(cx); $ret; }
+    $if (sty == T_ERR) { p_err(cx); $ret; }
+    $if (!ty_need(cx, sty, at)) { p_err(cx); $ret; }
+    $if (align) { p_const(cx, T_U64, ty_align_of(cx, sty)); } $else { p_const(cx, T_U64, ty_size_of(cx, sty)); }
+}
+# offset_of(S, field): the byte offset of a field
+$fn: parse_offset_of(ptr cx, int64 at) -> void {
+    lex_next(cx);
+    $if (!expect_op(cx, op1(40), "(")) { p_err(cx); $ret; }
+    $var: int64 sty <- parse_type(cx);
+    $if (!expect_op(cx, op1(44), ",")) { p_err(cx); $ret; }
+    $if (sty == T_ERR || !ty_need(cx, sty, at) || !ty_is_struct(cx, sty) || rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_BAD_OPERAND, at, "offset_of takes a struct type and a field name"); skip_to_paren(cx); p_err(cx); $ret; }
+    $var: int64 fi <- ty_field_find(cx, sty, tok_ptr(cx), tok_len(cx));
+    $if (fi < 0) { diag_emit(cx, E_UNKNOWN_FIELD, rd(cx, L_START), 0); skip_to_paren(cx); p_err(cx); $ret; }
+    lex_next(cx);
+    $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+    p_const(cx, T_U64, rd((rd(ty_rec(cx, sty), 40) + fi * 48) as ptr, 24));
+}
+# the rest of "[value; count]": element 0 of the array at addr holds the value; it is copied into all count elements
+$fn: array_repeat(ptr cx, int64 addr, int64 et, int64 cnt, int64 at) -> void {
+    lex_next(cx);
+    $var: int64 n <- const_int(cx);
+    expect_op(cx, op1(93), "]");
+    $if (n != cnt) { diag_emit(cx, E_ARG_COUNT, at, "the repeat count differs from the number of elements of the array"); p_err(cx); $ret; }
+    $if (own_holds_container(cx, et, 0)) { diag_emit(cx, E_BORROW, at, "an element that owns storage cannot be repeated (every slot needs its own value)"); p_err(cx); $ret; }
+    $var: int64 esz <- ty_size_of(cx, et);
+    $var: int64 done <- 1;
+    $while (done < cnt) {
+        $var: int64 k <- done;
+        $if (k > cnt - done) { k <- cnt - done; }
+        vir_emit(cx, VO_MEMCPY, 0, ptr_plus(cx, addr, done * esz), addr, k * esz);
+        done <- done + k;
+    }
+}
 $fn: skip_attrs(ptr cx) -> void {
     $while (rd(cx, L_KIND) == K_ATTR) {
+        attr_check(cx);
         lex_next(cx);
         $if (tok_is_op(cx, op1(40))) { skip_group(cx); }
         skip_semis(cx);
@@ -6245,6 +6316,7 @@ $fn: parse_array_lit(ptr cx, int64 w, int64 at) -> void {
                     }
                 }
                 i <- i + 1;
+                $if (i == 1 && rd(cx, L_KIND) == K_SEMI && load_u8(tok_ptr(cx)) == 59) { array_repeat(cx, addr, et, cnt, at); p_set(cx, 2, w, addr); $ret; }
                 $if (!accept_op(cx, op1(44))) { $break; }
                 $if (tok_is_op(cx, op1(93))) { $break; }
             }
@@ -6581,14 +6653,12 @@ $fn: parse_primary(ptr cx) -> void {
         $if (tok_is_op(cx, op1(40))) { unsafe_need(cx, at, "a slice is made from a pointer inside $unsafe only"); parse_slice_of(cx, want, at); $ret; }
         lex_restore(cx, ssv);
     }
-    $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$sizeof")) {
-        lex_next(cx);
-        $if (!expect_op(cx, op1(91), "[")) { p_err(cx); $ret; }
-        $var: int64 sty <- parse_type(cx);
-        $if (!expect_op(cx, op1(93), "]")) { p_err(cx); $ret; }
-        $if (sty == T_ERR) { p_err(cx); $ret; }
-        $if (!ty_need(cx, sty, at)) { p_err(cx); $ret; }
-        p_const(cx, T_U64, ty_size_of(cx, sty));
+    $if (k == K_DOLLAR && (name_is(tok_ptr(cx), tok_len(cx), "$sizeof") || name_is(tok_ptr(cx), tok_len(cx), "$alignof"))) {
+        parse_size_query(cx, name_is(tok_ptr(cx), tok_len(cx), "$alignof"), at);
+        $ret;
+    }
+    $if (k == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "offset_of") && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0 && fn_find(cx, tok_ptr(cx), tok_len(cx)) < 0 && peek_is_paren(cx)) {
+        parse_offset_of(cx, at);
         $ret;
     }
     $if (k == K_DOLLAR && ty_find_named(cx, tok_ptr(cx), tok_len(cx)) >= 0 && intrinsic_kind(tok_ptr(cx), tok_len(cx)) == 0) {
@@ -9561,6 +9631,10 @@ $fn: compound_op(ptr cx) -> int64 {
     $if (tok_is_op(cx, op2(38, 61))) { $ret VO_AND; }
     $if (tok_is_op(cx, op2(124, 61))) { $ret VO_OR; }
     $if (tok_is_op(cx, op2(94, 61))) { $ret VO_XOR; }
+    $if (tok_is_op(cx, op3(60, 38, 115) | (61 <&s 24))) { $ret VO_SHL; }
+    $if (tok_is_op(cx, op3(62, 38, 115) | (61 <&s 24))) { $ret VO_SHR; }
+    $if (tok_is_op(cx, op3(60, 38, 114) | (61 <&s 24))) { $ret VO_ROL; }
+    $if (tok_is_op(cx, op3(62, 38, 114) | (61 <&s 24))) { $ret VO_ROR; }
     $ret 0;
 }
 
@@ -9868,6 +9942,8 @@ $fn: stmt_main(ptr cx) -> void {
 # an integer result: then a function of that form is added that calls it and gives its result (0 without one) as the exit status. Returns the function
 # to enter, or fi unchanged when it already has the form.
 $fn: gen_main_entry(ptr cx, int64 fi, int64 root) -> int64 {
+    # a main that is only declared has nothing to enter
+    $if (rd(fn_rec(cx, fi), 32) != 2) { diag_emit(cx, E_ENTRY_MISSING, 0, 0); $ret fi; }
     $var: ptr user <- fn_rec(cx, fi);
     $var: int64 np <- rd(user, 24);
     $var: int64 rt <- rd(user, 16);

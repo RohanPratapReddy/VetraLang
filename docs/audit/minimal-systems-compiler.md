@@ -162,15 +162,15 @@ Probed on 2026-12-03 with one small program per form against compl built by the 
 
 | Form mvc accepts | compl | What a file that must build with both does |
 | :--- | :--- | :--- |
-| `@repr(packed)`, `@repr(C, align(N))` | **accepted and ignored**: sizes are those of the plain structure, with no message | must not depend on them |
-| `$sizeof(T)`, `$alignof(T)` (the documented spelling) | refused; compl spells `$sizeof[T]`, which mvc refuses | no common spelling |
-| `offset_of(S, field)` | refused | write the offset as a constant |
+| `@repr(packed)`, `@repr(C, align(N))` | refused by name (they were accepted and ignored; `@repr(C)` is the natural layout and is accepted) | must not depend on them |
+| `$sizeof(T)`, `$alignof(T)` (the documented spelling) | accepted, as are `$sizeof[T]` and `$alignof[T]` | write the documented spelling |
+| `offset_of(S, field)` | accepted | none |
 | `$union` | refused | overlay by explicit loads and stores |
 | field access through `*S` (`p.field`, `(*p).field`) | refused (compl reaches fields through references only) | use references |
 | `read_volatile`, `write_volatile`, `atomic_*` | refused | keep in files only mvc builds |
 | `float80` | refused | `float64` |
-| `[value; count]` | refused | write the list, or fill in a loop |
-| `<&s=` and the other compound shift | refused | `x <- x <&s n` |
+| `[value; count]` | accepted for arrays; the count must equal the length | none |
+| `<&s=` and the other compound shifts | accepted | none |
 | `$import: user`, `core`, `kernel` | refused (the libraries are mvc's) | none |
 | `$asm` with AT&T instructions | refused (compl assembles its own instruction set) | keep in files only mvc builds |
 | `--profile=firmware` or `kernel` | no such option | |
@@ -178,7 +178,7 @@ Probed on 2026-12-03 with one small program per form against compl built by the 
 Accepted by both: structures and arrays of structures, nested arrays, enums with an underlying type, `* *T`, `char8`, short type names, function
 pointers and arrays of them, `$match`, wrapping operators, compound arithmetic, `$extern` functions and variables, `$unsafe`, sync tags.
 
-The first row is a fault of compl worth fixing: a layout silently differs.
+The silent layout difference of the first row was fixed on 2026-12-03 together with the size query spellings, `offset_of`, repeats and compound shifts.
 
 ## Verification
 
