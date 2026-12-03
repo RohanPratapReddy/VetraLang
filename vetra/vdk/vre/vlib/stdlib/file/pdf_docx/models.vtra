@@ -65,8 +65,9 @@ $fn:"pd_pdf_render"(uint64 paper, float64 dpi, &uint64 wpx, &uint64 hpx) -> int6
     $if (dpi < 1.0 || dpi > 2400.0) { $ret ERR_DOC_RESOURCE_LIMIT_EXCEEDED; }
     w <- (pd_paper_width(paper) as float64) * sc; h <- (pd_paper_height(paper) as float64) * sc;
     *wpx <- w as uint64; *hpx <- h as uint64;
-    $if ((*wpx as float64) < w) { *wpx <- *wpx + 1; }
-    $if ((*hpx as float64) < h) { *hpx <- *hpx + 1; }
+    $var: uint64 wide <- *wpx; $var: uint64 high <- *hpx;
+    $if ((wide as float64) < w) { *wpx <- wide + 1; }
+    $if ((high as float64) < h) { *hpx <- high + 1; }
     $ret 0;
 }
 # part k (zero based) of a split into chunks of `chunk` pages: first page and page count

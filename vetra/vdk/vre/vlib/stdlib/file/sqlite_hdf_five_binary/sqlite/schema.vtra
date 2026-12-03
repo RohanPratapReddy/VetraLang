@@ -53,7 +53,7 @@ $fn:"bfs_parse_columns"(&[uint8] sql, &BfSqTable t) -> int64 {
 # finds the table by name (case insensitive) in the schema; 0 and t filled, ERR_BIN_SQLITE_MISUSE when absent
 $fn:"bfs_table_find"(&BfSqDb db, &[uint8] name, &BfSqTable t) -> int64 {
     $var: uint64 found <- 0; $var: int64 st <- 0; $var: int64 pst <- 0;
-    st <- bfs_scan(db, 1, |&BfSqRow r| -> int64 bfs_table_visit(r, name, t, &found, &pst));
+    st <- bfs_scan(db, 1, $lambda(r: &BfSqRow) -> int64: bfs_table_visit(r, name, t, &found, &pst));
     $if (st != 0) { $ret st; }
     $if (pst != 0) { $ret pst; }
     $if (found == 0) { $ret ERR_BIN_SQLITE_MISUSE; }
@@ -61,10 +61,10 @@ $fn:"bfs_table_find"(&BfSqDb db, &[uint8] name, &BfSqTable t) -> int64 {
 }
 $fn:"bfs_table_visit"(&BfSqRow r, &[uint8] name, &BfSqTable t, &uint64 found, &int64 pst) -> int64 {
     $if (*found != 0 || r.n < 5 || r.kind[0] != BFS_TEXT || r.kind[1] != BFS_TEXT || r.kind[3] != BFS_INT || r.kind[4] != BFS_TEXT) { $ret 0; }
-    $if (!bfs_same_nocase(r.heap[r.off[0]:r.off[0] + r.len()[0]], "table")) { $ret 0; }
-    $if (!bfs_same_nocase(r.heap[r.off[1]:r.off[1] + r.len()[1]], name)) { $ret 0; }
+    $if (!bfs_same_nocase(r.heap[r.off[0]:r.off[0] + r.len[0]], "table")) { $ret 0; }
+    $if (!bfs_same_nocase(r.heap[r.off[1]:r.off[1] + r.len[1]], name)) { $ret 0; }
     t.root <- r.iv[3] as uint64;
-    *pst <- bfs_parse_columns(r.heap[r.off[4]:r.off[4] + r.len()[4]], t);
+    *pst <- bfs_parse_columns(r.heap[r.off[4]:r.off[4] + r.len[4]], t);
     *found <- 1;
     $ret 0;
 }
@@ -96,7 +96,7 @@ $fn:"bfs_integrity"(&BfSqDb db) -> int64 {
     $if (db.pages > 2048) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
     $while (i < db.pages) { seen[i] <- 0; i += 1; }
     bfs_ovf_seen <- 0; bfs_walked <- 0;
-    st <- bfs_scan(db, 1, |&BfSqRow r| -> int64 bfs_integrity_visit(db, r, &cnt, seen[0:2048], &bad));
+    st <- bfs_scan(db, 1, $lambda(r: &BfSqRow) -> int64: bfs_integrity_visit(db, r, &cnt, seen[0:2048], &bad));
     $if (st != 0) { $ret st; }
     $if (bad != 0) { $ret ERR_BIN_SQLITE_CORRUPT; }
     $if (bfs_walked + bfs_ovf_seen + fl != db.pages) { $ret ERR_BIN_SQLITE_CORRUPT; }
@@ -104,7 +104,7 @@ $fn:"bfs_integrity"(&BfSqDb db) -> int64 {
 }
 $fn:"bfs_integrity_visit"(&BfSqDb db, &BfSqRow r, &uint64 cnt, &[uint8] seen, &uint64 bad) -> int64 {
     $var: int64 st <- 0; $var: uint64 sv <- bfs_budget;
-    $if (r.n >= 4 && r.kind[3] == BFS_INT && r.kind[0] == BFS_TEXT && bfs_same_nocase(r.heap[r.off[0]:r.off[0] + r.len()[0]], "index")) {
+    $if (r.n >= 4 && r.kind[3] == BFS_INT && r.kind[0] == BFS_TEXT && bfs_same_nocase(r.heap[r.off[0]:r.off[0] + r.len[0]], "index")) {
         $if (r.iv[3] <= 0 || (r.iv[3] as uint64) > db.pages) { *bad <- 1; $ret 0; }
         bfs_budget <- 4 * db.pages + 16;
         st <- bfs_index_walk(db, r.iv[3] as uint64, 0);
@@ -112,11 +112,11 @@ $fn:"bfs_integrity_visit"(&BfSqDb db, &BfSqRow r, &uint64 cnt, &[uint8] seen, &u
         $if (st != 0) { *bad <- 1; }
         $ret 0;
     }
-    $if (r.n >= 4 && r.kind[3] == BFS_INT && r.kind[0] == BFS_TEXT && bfs_same_nocase(r.heap[r.off[0]:r.off[0] + r.len()[0]], "table")) {
+    $if (r.n >= 4 && r.kind[3] == BFS_INT && r.kind[0] == BFS_TEXT && bfs_same_nocase(r.heap[r.off[0]:r.off[0] + r.len[0]], "table")) {
         $if (r.iv[3] <= 0 || (r.iv[3] as uint64) > db.pages) { *bad <- 1; $ret 0; }
         $if (seen[(r.iv[3] as uint64) - 1] != 0) { *bad <- 1; $ret 0; }
         seen[(r.iv[3] as uint64) - 1] <- 1;
-        st <- bfs_scan(db, r.iv[3] as uint64, |&BfSqRow x| -> int64 0);
+        st <- bfs_scan(db, r.iv[3] as uint64, $lambda(x: &BfSqRow) -> int64: 0);
         $if (st != 0) { *bad <- 1; }
         *cnt <- *cnt + 1;
     }

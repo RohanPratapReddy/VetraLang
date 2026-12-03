@@ -139,7 +139,7 @@ $fn:"bfs_cell_payload"(&BfSqDb db, &[uint8] pg, uint64 off, &[uint8] out, &uint6
     $ret 0;
 }
 # ordered scan of the table b-tree at pno: f(row) per row with the row id in row.rowid, nonzero result stops and is returned
-$fn:"bfs_scan_walk"(&BfSqDb db, uint64 pno, uint64 depth, fn(&BfSqRow) -> int64 f) -> int64 {
+$fn:"bfs_scan_walk"(&BfSqDb db, uint64 pno, uint64 depth, Fn(&BfSqRow) -> int64 f) -> int64 {
     $var: uint64 ty <- 0; $var: uint64 n <- 0; $var: int64 st <- bfs_page_info(db, pno, &ty, &n); $var: uint64 i <- 0; $var: uint64 h <- bfs_hoff(pno); $var: uint64 ptr <- 0;
     $var: &[uint8] pg <- db.img; $var: uint64 plen <- 0; $var: int64 rid <- 0; $var: uint64 cl <- 0;
     $if (st != 0) { $ret st; }
@@ -171,7 +171,7 @@ $fn:"bfs_scan_walk"(&BfSqDb db, uint64 pno, uint64 depth, fn(&BfSqRow) -> int64 
     }
     $ret bfs_scan_walk(db, bfs_rd(pg, h + 8, 4), depth + 1, f);
 }
-$fn:"bfs_scan"(&BfSqDb db, uint64 root, fn(&BfSqRow) -> int64 f) -> int64 {
+$fn:"bfs_scan"(&BfSqDb db, uint64 root, Fn(&BfSqRow) -> int64 f) -> int64 {
     $var: uint64 saved <- bfs_budget; $var: int64 st <- 0;
     bfs_budget <- 4 * db.pages + 16;
     st <- bfs_scan_walk(db, root, 0, f);

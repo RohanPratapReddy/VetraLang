@@ -30,7 +30,7 @@ $fn:"pd_pdf_save"(&PdfWriter w, &CompDeflate ws, &PdfPages p, &[uint8] title, &u
     $var: uint64 first <- w.nobj; $var: uint64 i <- 0; $var: int64 st <- 0; $var: uint64 pn <- 0; $var: uint64 cn <- 0; $var: uint64 k <- 0;
     $if (p.npages == 0 || p.npages > 128 || p.width == 0 || p.height == 0 || p.nxfont > 4) { $ret ERR_DOC_PAGE_OUT_OF_RANGE; }
     i <- 0;
-    $while (i < p.npages) { $if (p.off[i] + p.len()[i] > p.content.len()) { $ret ERR_DOC_RESOURCE_LIMIT_EXCEEDED; } i += 1; }
+    $while (i < p.npages) { $if (p.off[i] > p.content.len() || p.len[i] > p.content.len() - p.off[i]) { $ret ERR_DOC_RESOURCE_LIMIT_EXCEEDED; } i += 1; }
     pdfw_obj_open(w, cat); pdfw_put(w, "<< /Type /Catalog /Pages "); pdfw_put_u64(w, pgs); pdfw_put(w, " 0 R >>"); pdfw_obj_close(w);
     pdf_font_object(w, f1, "Helvetica"); pdf_font_object(w, f2, "Helvetica-Bold"); pdf_font_object(w, f3, "Times-Roman"); pdf_font_object(w, f4, "Courier");
     pdfw_obj_open(w, info); pdfw_put(w, "<< /Producer (vetra pdf_docx) /Title "); pdfw_put_literal(w, title); pdfw_put(w, " >>"); pdfw_obj_close(w);
@@ -47,7 +47,7 @@ $fn:"pd_pdf_save"(&PdfWriter w, &CompDeflate ws, &PdfPages p, &[uint8] title, &u
         pdfw_put(w, " 0 R /F3 "); pdfw_put_u64(w, f3); pdfw_put(w, " 0 R /F4 "); pdfw_put_u64(w, f4); pdfw_put(w, " 0 R");
         $while (k < p.nxfont) { pdfw_put(w, " /F"); pdfw_put_u64(w, 5 + k); pdfw_put_byte(w, 32); pdfw_put_u64(w, p.xfont[k]); pdfw_put(w, " 0 R"); k += 1; }
         pdfw_put(w, " >> >> >>"); pdfw_obj_close(w);
-        st <- pdfw_stream_object(w, ws, cn, "", p.content[p.off[i]:p.off[i] + p.len()[i]], p.flate != 0);
+        st <- pdfw_stream_object(w, ws, cn, "", p.content[p.off[i]:p.off[i] + p.len[i]], p.flate != 0);
         $if (st != 0) { $ret st; }
         i += 1;
     }

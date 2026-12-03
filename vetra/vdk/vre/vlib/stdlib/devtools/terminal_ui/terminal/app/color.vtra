@@ -50,9 +50,9 @@ $fn:"terminal_app_blend_channel"(uint64 a, uint64 b, uint64 pct) -> uint64 {
 $fn:"terminal_app_color_blend"(uint64 a, uint64 b, uint64 pct) -> uint64 {
     $var: uint64 p <- pct;
     $if (p > 100) { p <- 100; }
-    $ret terminal_app_blend_channel((a >&s 16) & 255, (b >&s 16) & 255, p) * 65536
-        + terminal_app_blend_channel((a >&s 8) & 255, (b >&s 8) & 255, p) * 256
-        + terminal_app_blend_channel(a & 255, b & 255, p);
+    $var: uint64 red <- terminal_app_blend_channel((a >&s 16) & 255, (b >&s 16) & 255, p);
+    $var: uint64 green <- terminal_app_blend_channel((a >&s 8) & 255, (b >&s 8) & 255, p);
+    $ret red * 65536 + green * 256 + terminal_app_blend_channel(a & 255, b & 255, p);
 }
 
 # Color.brightness scaled by 1000: (299 r + 587 g + 114 b) / 255 (0..1000)

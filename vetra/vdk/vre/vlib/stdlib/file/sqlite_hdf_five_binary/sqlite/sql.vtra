@@ -67,7 +67,7 @@ $fn:"bfs_literal"(&BfSqP p, &BfSqRow r) -> int64 {
             $if (r.hp >= 4096) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
             r.heap[r.hp] <- p.s[p.pos]; r.hp += 1; p.pos += 1;
         }
-        r.kind[r.n] <- BFS_TEXT; r.iv[r.n] <- 0; r.off[r.n] <- a; r.len()[r.n] <- r.hp - a; r.n += 1;
+        r.kind[r.n] <- BFS_TEXT; r.iv[r.n] <- 0; r.off[r.n] <- a; r.len[r.n] <- r.hp - a; r.n += 1;
         $ret 0;
     }
     $if (c == '-' || c == '+') { neg <- (c == '-'); p.pos += 1; }
@@ -86,7 +86,7 @@ $fn:"bfs_literal"(&BfSqP p, &BfSqRow r) -> int64 {
 }
 # -1, 0, 1; 2 when either side is null (no comparison holds). Order of kinds: numbers, text, blob.
 $fn:"bfs_cmp"(&BfSqRow a, uint64 i, &BfSqRow b, uint64 j) -> int64 {
-    $var: uint64 ka <- a.kind[i]; $var: uint64 kb <- b.kind[j]; $var: float64 x <- 0.0; $var: float64 y <- 0.0; $var: uint64 k <- 0; $var: uint64 la <- a.len()[i]; $var: uint64 lb <- b.len()[j]; $var: uint64 ca <- 0; $var: uint64 cb <- 0;
+    $var: uint64 ka <- a.kind[i]; $var: uint64 kb <- b.kind[j]; $var: float64 x <- 0.0; $var: float64 y <- 0.0; $var: uint64 k <- 0; $var: uint64 la <- a.len[i]; $var: uint64 lb <- b.len[j]; $var: uint64 ca <- 0; $var: uint64 cb <- 0;
     $if (ka == BFS_NULL || kb == BFS_NULL) { $ret 2; }
     $if (ka <= BFS_REAL && kb <= BFS_REAL) {
         $if (ka == BFS_INT && kb == BFS_INT) { $if (a.iv[i] < b.iv[j]) { $ret -1; } $if (a.iv[i] > b.iv[j]) { $ret 1; } $ret 0; }
@@ -190,7 +190,7 @@ $fn:"bfs_exec_insert"(&BfSqDb db, &BfSqP p, &uint64 changes) -> int64 {
     }
     $ret 0;
 }
-$fn:"bfs_exec_select"(&BfSqDb db, &BfSqP p, fn(&BfSqRow) -> int64 f) -> int64 {
+$fn:"bfs_exec_select"(&BfSqDb db, &BfSqP p, Fn(&BfSqRow) -> int64 f) -> int64 {
     $var: Arr[uint64:16] sel; $var: Arr[uint64:16] seln; $var: Arr[uint64:16] sell; $var: uint64 ns <- 0; $var: bool star <- false; $var: uint64 s <- 0; $var: uint64 l <- 0; $var: int64 st <- 0; $var: int64 c <- 0; $var: uint64 i <- 0;
     $if (bfs_sym(p, '*')) { star <- true; }
     $else {
@@ -246,9 +246,9 @@ $fn:"bfs_exec_select"(&BfSqDb db, &BfSqP p, fn(&BfSqRow) -> int64 f) -> int64 {
             $break;
         }
     }
-    $ret bfs_scan(db, bfs_tab.root, |&BfSqRow r| -> int64 bfs_select_row(r, sel[0:16], ns, f));
+    $ret bfs_scan(db, bfs_tab.root, $lambda(r: &BfSqRow) -> int64: bfs_select_row(r, sel[0:16], ns, f));
 }
-$fn:"bfs_select_row"(&BfSqRow r, &[uint64] sel, uint64 ns, fn(&BfSqRow) -> int64 f) -> int64 {
+$fn:"bfs_select_row"(&BfSqRow r, &[uint64] sel, uint64 ns, Fn(&BfSqRow) -> int64 f) -> int64 {
     $var: uint64 i <- 0; $var: uint64 c <- 0; $var: uint64 k <- 0;
     bfs_normalize(r, &bfs_tab);
     $if (!bfs_cond_ok(r, &bfs_cond)) { $ret 0; }
@@ -256,19 +256,19 @@ $fn:"bfs_select_row"(&BfSqRow r, &[uint64] sel, uint64 ns, fn(&BfSqRow) -> int64
     $while (i < ns) {
         c <- sel[i];
         $if (bfs_selfn[i] != 0) {
-            bfs_out_row.len()[i] <- 0; bfs_out_row.off[i] <- bfs_out_row.hp;
+            bfs_out_row.len[i] <- 0; bfs_out_row.off[i] <- bfs_out_row.hp;
             $if (r.kind[c] == BFS_INT) { bfs_out_row.kind[i] <- BFS_INT; bfs_out_row.iv[i] <- bfs_func_call(bfs_selfn[i] - 1, r.iv[c]); } $else { bfs_out_row.kind[i] <- BFS_NULL; bfs_out_row.iv[i] <- 0; }
             i += 1; $continue;
         }
-        bfs_out_row.kind[i] <- r.kind[c]; bfs_out_row.iv[i] <- r.iv[c]; bfs_out_row.len()[i] <- r.len()[c]; bfs_out_row.off[i] <- bfs_out_row.hp;
-        k <- 0; $while (k < r.len()[c]) { bfs_out_row.heap[bfs_out_row.hp + k] <- r.heap[r.off[c] + k]; k += 1; }
-        bfs_out_row.hp += r.len()[c]; i += 1;
+        bfs_out_row.kind[i] <- r.kind[c]; bfs_out_row.iv[i] <- r.iv[c]; bfs_out_row.len[i] <- r.len[c]; bfs_out_row.off[i] <- bfs_out_row.hp;
+        k <- 0; $while (k < r.len[c]) { bfs_out_row.heap[bfs_out_row.hp + k] <- r.heap[r.off[c] + k]; k += 1; }
+        bfs_out_row.hp += r.len[c]; i += 1;
     }
     bfs_out_row.n <- ns;
     $ret f(&bfs_out_row);
 }
 # runs the statements of sql; rows of SELECT go to f; *changes counts inserted rows
-$fn:"bfs_execute"(&BfSqDb db, &[uint8] sql, fn(&BfSqRow) -> int64 f, &uint64 changes) -> int64 {
+$fn:"bfs_execute"(&BfSqDb db, &[uint8] sql, Fn(&BfSqRow) -> int64 f, &uint64 changes) -> int64 {
     $var: BfSqP p; $var: int64 st <- 0; $var: uint64 did <- 0;
     p.s <- sql; p.pos <- 0; *changes <- 0;
     $while (true) {
