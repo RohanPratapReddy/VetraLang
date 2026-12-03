@@ -1,0 +1,103 @@
+$lang: 6;
+# curves.vtra : Bezier and NURBS curves over float64 slices; points are dim wide rows (dim <= 4).
+#   gfx_bezier_eval(p, dim, t, out) -> int64         cubic de Casteljau over four rows of p (p has 4 * dim entries)
+#   gfx_bezier_flatten(p, tol, out, max) -> int64     planar cubic (8 entries) to a polyline of x, y pairs; point count (ERR_GFX_LIMIT_EXCEEDED past max pairs)
+#   gfx_nurbs_find_span(n, deg, u, knots) -> int64    span index of u in the knot vector of n + 1 control points
+#   gfx_nurbs_eval(deg, nctrl, knots, ctrl, dim, u, out) -> int64    ctrl rows hold dim coordinates then the weight; de Boor in homogeneous space; at most degree 5, dim 3
+$import: ./errors;
+
+$buf[float64:64] gfx_cv;
+
+$fn:"gfx_bezier_eval"(&[float64] p, int64 dim, float64 t, &[float64] out) -> int64 {
+    $var: int64 lvl <- 0;
+    $var: int64 i <- 0;
+    $var: int64 k <- 0;
+    $if (dim < 1 || dim > 4 || (p.len() as int64) < 4 * dim) { $ret ERR_GFX_INVALID_PARAMETER; }
+    i <- 0; $while (i < 4 * dim) { gfx_cv[i as uint64] <- p[i as uint64]; i += 1; }
+    lvl <- 1;
+    $while (lvl < 4) {
+        i <- 0;
+        $while (i < 4 - lvl) {
+            k <- 0;
+            $while (k < dim) { gfx_cv[(i * dim + k) as uint64] <- (1.0 - t) * gfx_cv[(i * dim + k) as uint64] + t * gfx_cv[((i + 1) * dim + k) as uint64]; k += 1; }
+            i += 1;
+        }
+        lvl += 1;
+    }
+    k <- 0; $while (k < dim) { out[k as uint64] <- gfx_cv[k as uint64]; k += 1; }
+    $ret 0;
+}
+
+$fn:"gfx_bezier_flatten"(&[float64] p, float64 tol, &[float64] out, int64 max) -> int64 {
+    $var: float64 d1 <- 0.0;
+    $var: float64 d2 <- 0.0;
+    $var: float64 dd <- 0.0;
+    $var: float64 t <- 0.0;
+    $var: int64 n <- 1;
+    $var: int64 i <- 0;
+    $var: float64 q <- 0.0;
+    $if (tol <= 0.0) { $ret ERR_GFX_INVALID_PARAMETER; }
+    d1 <- sqrt((p[0] - 2.0 * p[2] + p[4]) * (p[0] - 2.0 * p[2] + p[4]) + (p[1] - 2.0 * p[3] + p[5]) * (p[1] - 2.0 * p[3] + p[5]));
+    d2 <- sqrt((p[2] - 2.0 * p[4] + p[6]) * (p[2] - 2.0 * p[4] + p[6]) + (p[3] - 2.0 * p[5] + p[7]) * (p[3] - 2.0 * p[5] + p[7]));
+    dd <- d1; $if (d2 > dd) { dd <- d2; }
+    q <- sqrt(0.75 * dd / tol);
+    n <- (q as int64) + 1;
+    $if (q == ((q as int64) as float64)) { n <- q as int64; }
+    $if (n < 1) { n <- 1; }
+    $if ((n + 1) * 2 > max) { $ret ERR_GFX_LIMIT_EXCEEDED; }
+    i <- 0;
+    $while (i <= n) {
+        t <- (i as float64) / (n as float64);
+        gfx_bezier_eval(p, 2, t, out[(i * 2) as uint64 : (i * 2 + 2) as uint64]);
+        i += 1;
+    }
+    $ret n + 1;
+}
+
+$fn:"gfx_nurbs_find_span"(int64 n, int64 deg, float64 u, &[float64] knots) -> int64 {
+    $var: int64 lo <- deg;
+    $var: int64 hi <- n + 1;
+    $var: int64 mid <- 0;
+    $if (u >= knots[(n + 1) as uint64]) { $ret n; }
+    $if (u <= knots[deg as uint64]) { $ret deg; }
+    $while (lo < hi) {
+        mid <- (lo + hi) // 2;
+        $if (u < knots[mid as uint64]) { hi <- mid; } $else { lo <- mid + 1; }
+    }
+    $ret lo - 1;
+}
+
+$fn:"gfx_nurbs_eval"(int64 deg, int64 nctrl, &[float64] knots, &[float64] ctrl, int64 dim, float64 u, &[float64] out) -> int64 {
+    $var: int64 span <- 0;
+    $var: int64 j <- 0;
+    $var: int64 r <- 0;
+    $var: int64 k <- 0;
+    $var: int64 w <- dim + 1;
+    $var: float64 a <- 0.0;
+    $var: float64 den <- 0.0;
+    $if (deg < 1 || deg > 5 || dim < 1 || dim > 3 || nctrl < deg + 1 || (knots.len() as int64) < nctrl + deg + 1 || (ctrl.len() as int64) < nctrl * w) { $ret ERR_GFX_INVALID_PARAMETER; }
+    $if (u < knots[deg as uint64] || u > knots[nctrl as uint64]) { $ret ERR_GFX_INVALID_PARAMETER; }
+    span <- gfx_nurbs_find_span(nctrl - 1, deg, u, knots);
+    j <- 0;
+    $while (j <= deg) {
+        k <- 0;
+        $while (k < dim) { gfx_cv[(j * w + k) as uint64] <- ctrl[((span - deg + j) * w + k) as uint64] * ctrl[((span - deg + j) * w + dim) as uint64]; k += 1; }
+        gfx_cv[(j * w + dim) as uint64] <- ctrl[((span - deg + j) * w + dim) as uint64];
+        j += 1;
+    }
+    r <- 1;
+    $while (r <= deg) {
+        j <- deg;
+        $while (j >= r) {
+            den <- knots[(span + 1 + j - r) as uint64] - knots[(span - deg + j) as uint64];
+            $if (den == 0.0) { a <- 0.0; } $else { a <- (u - knots[(span - deg + j) as uint64]) / den; }
+            k <- 0;
+            $while (k <= dim) { gfx_cv[(j * w + k) as uint64] <- (1.0 - a) * gfx_cv[((j - 1) * w + k) as uint64] + a * gfx_cv[(j * w + k) as uint64]; k += 1; }
+            j -= 1;
+        }
+        r += 1;
+    }
+    k <- 0;
+    $while (k < dim) { out[k as uint64] <- gfx_cv[(deg * w + k) as uint64] / gfx_cv[(deg * w + dim) as uint64]; k += 1; }
+    $ret 0;
+}

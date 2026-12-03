@@ -1,0 +1,153 @@
+$lang: 6;
+# anim.vtra : float64 easings, springs, inverse kinematics, noise and skinning.
+#   gfx_ease(kind, t) -> float64      0 linear 1 in_quad 2 out_quad 3 in_out_quad 4 in_cubic 5 out_cubic 6 in_out_cubic 7 in_sine 8 out_sine 9 in_out_sine 10 in_expo 11 out_expo 12 out_back 13 out_elastic 14 out_bounce; t clamped to 0 .. 1
+#   gfx_spring_step(pos, vel, target, stiffness, damping, dt, out) -> int64    semi implicit Euler; out = pos, vel
+#   gfx_ik_fabrik(joints, lengths, n, tx, ty, iters, tol) -> int64             planar chain of n joints (x, y pairs) with root fixed; iterations used
+#   gfx_noise_perlin(x, y) -> float64     2D gradient noise in about -1 .. 1, hash lattice (no tables)
+#   gfx_skeleton_skin(mats, bones, weights, p, out)       linear blend skinning of one point by four bones (mats rows of 16)
+$import: ./errors;
+$import: ./fmath;
+$import: ./vecmath;
+
+$fn:"gfx_bounce_out"(float64 t) -> float64 {
+    $if (t < 1.0 / 2.75) { $ret 7.5625 * t * t; }
+    $if (t < 2.0 / 2.75) { $var: float64 a <- t - 1.5 / 2.75; $ret 7.5625 * a * a + 0.75; }
+    $if (t < 2.5 / 2.75) { $var: float64 b <- t - 2.25 / 2.75; $ret 7.5625 * b * b + 0.9375; }
+    $var: float64 c <- t - 2.625 / 2.75;
+    $ret 7.5625 * c * c + 0.984375;
+}
+
+$fn:"gfx_ease"(int64 kind, float64 t0) -> float64 {
+    $var: float64 t <- t0;
+    $var: float64 u <- 0.0;
+    $var: float64 pi <- gfx_pi();
+    $if (t < 0.0) { t <- 0.0; }
+    $if (t > 1.0) { t <- 1.0; }
+    u <- 1.0 - t;
+    $if (kind == 1) { $ret t * t; }
+    $if (kind == 2) { $ret 1.0 - u * u; }
+    $if (kind == 3) { $if (t < 0.5) { $ret 2.0 * t * t; } $ret 1.0 - 2.0 * u * u; }
+    $if (kind == 4) { $ret t * t * t; }
+    $if (kind == 5) { $ret 1.0 - u * u * u; }
+    $if (kind == 6) { $if (t < 0.5) { $ret 4.0 * t * t * t; } $ret 1.0 - 4.0 * u * u * u; }
+    $if (kind == 7) { $ret 1.0 - gfx_cos(t * pi * 0.5); }
+    $if (kind == 8) { $ret gfx_sin(t * pi * 0.5); }
+    $if (kind == 9) { $ret 0.5 * (1.0 - gfx_cos(pi * t)); }
+    $if (kind == 10) { $if (t == 0.0) { $ret 0.0; } $ret gfx_exp((10.0 * t - 10.0) * 0.6931471805599453); }
+    $if (kind == 11) { $if (t == 1.0) { $ret 1.0; } $ret 1.0 - gfx_exp(-10.0 * t * 0.6931471805599453); }
+    $if (kind == 12) { $var: float64 s <- t - 1.0; $ret 1.0 + 2.70158 * s * s * s + 1.70158 * s * s; }
+    $if (kind == 13) {
+        $if (t == 0.0) { $ret 0.0; }
+        $if (t == 1.0) { $ret 1.0; }
+        $ret gfx_exp(-10.0 * t * 0.6931471805599453) * gfx_sin((t * 10.0 - 0.75) * (2.0 * pi / 3.0)) + 1.0;
+    }
+    $if (kind == 14) { $ret gfx_bounce_out(t); }
+    $ret t;
+}
+
+$fn:"gfx_spring_step"(float64 pos, float64 vel, float64 target, float64 stiffness, float64 damping, float64 dt, &[float64] out) -> int64 {
+    $var: float64 acc <- 0.0;
+    $var: float64 v <- 0.0;
+    $if (dt <= 0.0 || stiffness < 0.0 || damping < 0.0) { $ret ERR_GFX_INVALID_PARAMETER; }
+    acc <- stiffness * (target - pos) - damping * vel;
+    v <- vel + acc * dt;
+    out[0] <- pos + v * dt; out[1] <- v;
+    $ret 0;
+}
+
+# forward and backward reaching passes; joints holds x, y per joint and is updated in place
+$fn:"gfx_ik_fabrik"(&[float64] joints, &[float64] lengths, int64 n, float64 tx, float64 ty, int64 iters, float64 tol) -> int64 {
+    $var: int64 it <- 0;
+    $var: int64 i <- 0;
+    $var: float64 rx <- joints[0];
+    $var: float64 ry <- joints[1];
+    $var: float64 total <- 0.0;
+    $var: float64 dx <- 0.0;
+    $var: float64 dy <- 0.0;
+    $var: float64 d <- 0.0;
+    $var: float64 k <- 0.0;
+    $if (n < 2 || (joints.len() as int64) < n * 2 || (lengths.len() as int64) < n - 1) { $ret ERR_GFX_INVALID_PARAMETER; }
+    i <- 0; $while (i < n - 1) { total <- total + lengths[i as uint64]; i += 1; }
+    dx <- tx - rx; dy <- ty - ry;
+    $if (sqrt(dx * dx + dy * dy) > total) {
+        d <- sqrt(dx * dx + dy * dy);
+        i <- 1;
+        $while (i < n) { joints[(i * 2) as uint64] <- joints[((i - 1) * 2) as uint64] + dx / d * lengths[(i - 1) as uint64]; joints[(i * 2 + 1) as uint64] <- joints[((i - 1) * 2 + 1) as uint64] + dy / d * lengths[(i - 1) as uint64]; i += 1; }
+        $ret 1;
+    }
+    $while (it < iters) {
+        dx <- joints[((n - 1) * 2) as uint64] - tx; dy <- joints[((n - 1) * 2 + 1) as uint64] - ty;
+        $if (sqrt(dx * dx + dy * dy) <= tol) { $ret it; }
+        joints[((n - 1) * 2) as uint64] <- tx; joints[((n - 1) * 2 + 1) as uint64] <- ty;
+        i <- n - 2;
+        $while (i >= 0) {
+            dx <- joints[(i * 2) as uint64] - joints[((i + 1) * 2) as uint64]; dy <- joints[(i * 2 + 1) as uint64] - joints[((i + 1) * 2 + 1) as uint64];
+            d <- sqrt(dx * dx + dy * dy); k <- lengths[i as uint64] / d;
+            joints[(i * 2) as uint64] <- joints[((i + 1) * 2) as uint64] + dx * k; joints[(i * 2 + 1) as uint64] <- joints[((i + 1) * 2 + 1) as uint64] + dy * k;
+            i -= 1;
+        }
+        joints[0] <- rx; joints[1] <- ry;
+        i <- 1;
+        $while (i < n) {
+            dx <- joints[(i * 2) as uint64] - joints[((i - 1) * 2) as uint64]; dy <- joints[(i * 2 + 1) as uint64] - joints[((i - 1) * 2 + 1) as uint64];
+            d <- sqrt(dx * dx + dy * dy); k <- lengths[(i - 1) as uint64] / d;
+            joints[(i * 2) as uint64] <- joints[((i - 1) * 2) as uint64] + dx * k; joints[(i * 2 + 1) as uint64] <- joints[((i - 1) * 2 + 1) as uint64] + dy * k;
+            i += 1;
+        }
+        it += 1;
+    }
+    $ret it;
+}
+
+$fn:"gfx_hash_lattice"(int64 x, int64 y) -> uint64 {
+    $var: uint64 h <- (x as uint64) * 374761393 + (y as uint64) * 668265263;
+    h <- (h ^ (h >&s 13)) * 1274126177;
+    $ret h ^ (h >&s 16);
+}
+
+$fn:"gfx_grad_dot"(int64 ix, int64 iy, float64 x, float64 y) -> float64 {
+    $var: uint64 h <- gfx_hash_lattice(ix, iy) & 7;
+    $var: float64 dx <- x - (ix as float64);
+    $var: float64 dy <- y - (iy as float64);
+    $if (h == 0) { $ret dx + dy; }
+    $if (h == 1) { $ret dx - dy; }
+    $if (h == 2) { $ret 0.0 - dx + dy; }
+    $if (h == 3) { $ret 0.0 - dx - dy; }
+    $if (h == 4) { $ret dx; }
+    $if (h == 5) { $ret 0.0 - dx; }
+    $if (h == 6) { $ret dy; }
+    $ret 0.0 - dy;
+}
+
+$fn:"gfx_noise_perlin"(float64 x, float64 y) -> float64 {
+    $var: float64 fx <- gfx_floor(x);
+    $var: float64 fy <- gfx_floor(y);
+    $var: int64 ix <- fx as int64;
+    $var: int64 iy <- fy as int64;
+    $var: float64 u <- x - fx;
+    $var: float64 v <- y - fy;
+    $var: float64 su <- u * u * u * (u * (u * 6.0 - 15.0) + 10.0);
+    $var: float64 sv <- v * v * v * (v * (v * 6.0 - 15.0) + 10.0);
+    $var: float64 a <- gfx_grad_dot(ix, iy, x, y);
+    $var: float64 b <- gfx_grad_dot(ix + 1, iy, x, y);
+    $var: float64 c <- gfx_grad_dot(ix, iy + 1, x, y);
+    $var: float64 d <- gfx_grad_dot(ix + 1, iy + 1, x, y);
+    $ret (a + su * (b - a)) + sv * ((c + su * (d - c)) - (a + su * (b - a)));
+}
+
+$buf[float64:3] gfx_skin_p;
+$fn:"gfx_skeleton_skin"(&[float64] mats, &[int64] bones, &[float64] weights, &[float64] p, &[float64] out) {
+    $var: uint64 i <- 0;
+    $var: float64 ax <- 0.0; $var: float64 ay <- 0.0; $var: float64 az <- 0.0;
+    $var: float64 w <- 0.0;
+    $while (i < 4) {
+        w <- weights[i];
+        $if (w != 0.0) {
+            gfx_mat_transform_point(mats[(bones[i] * 16) as uint64 : (bones[i] * 16 + 16) as uint64], p, gfx_skin_p[0:3]);
+            ax <- ax + w * gfx_skin_p[0]; ay <- ay + w * gfx_skin_p[1]; az <- az + w * gfx_skin_p[2];
+        }
+        i += 1;
+    }
+    out[0] <- ax; out[1] <- ay; out[2] <- az;
+    $ret;
+}

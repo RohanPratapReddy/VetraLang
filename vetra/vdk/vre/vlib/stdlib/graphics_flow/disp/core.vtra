@@ -1,0 +1,65 @@
+$lang: 6;
+# core.vtra : pure logic and tables of the disp module (doc: formats, present modes, rectangles, damage); see docs/.vetra/std/graphics_flow/disp/INTERFACES.md.
+$import: ./errors;
+
+# color format sizes, present modes, frame interval, rectangles and damage (doc 3.1, 3.3, 6).
+# ColorFormat ids: 0 Rgba8Unorm 1 Bgra8Unorm 2 Rgb10A2Unorm 3 Rgba16Float. PresentMode ids: 0 Immediate 1 Mailbox 2 Fifo 3 FifoRelaxed 4 VrrAdaptive.
+$fn:"disp_bytes_per_pixel"(uint64 fmt) -> uint64 { $if (fmt <= 2) { $ret 4; } $if (fmt == 3) { $ret 8; } $ret 0; }
+$fn:"disp_format_check"(uint64 fmt, uint64 hdr_ok) -> int64 {
+    $if (fmt > 3) { $ret ERR_DISP_UNSUPPORTED_COLOR_FORMAT; }
+    $if ((fmt == 2 || fmt == 3) && hdr_ok == 0) { $ret ERR_DISP_HDR_UNSUPPORTED; }
+    $ret 0;
+}
+$fn:"disp_present_check"(uint64 mode, uint64 vrr_ok) -> int64 {
+    $if (mode > 4) { $ret ERR_DISP_UNSUPPORTED_PRESENT_MODE; }
+    $if (mode == 4 && vrr_ok == 0) { $ret ERR_DISP_VRR_UNSUPPORTED; }
+    $ret 0;
+}
+# 1 when the mode can tear (Immediate; FifoRelaxed when late)
+$fn:"disp_mode_may_tear"(uint64 mode) -> bool { $ret mode == 0 || mode == 3; }
+# frame interval in nanoseconds from a refresh rate in millihertz (60000 mHz -> 16666666 ns)
+$fn:"disp_frame_interval_ns"(uint64 millihz) -> uint64 { $if (millihz == 0) { $ret 0; } $ret 1000000000000 // millihz; }
+# swapchain image count: 2 for Fifo, 3 for Mailbox and VRR, clamp to the surface [min, max]
+$fn:"disp_image_count"(uint64 mode, uint64 min_n, uint64 max_n) -> uint64 {
+    $var: uint64 n <- 2;
+    $if (mode == 1 || mode == 4) { n <- 3; }
+    $if (n < min_n) { n <- min_n; }
+    $if (max_n != 0 && n > max_n) { n <- max_n; }
+    $ret n;
+}
+$struct:DispRect { int64 x; int64 y; int64 w; int64 h; }
+$fn:"disp_rect_valid"(&DispRect r) -> bool { $ret r.w > 0 && r.h > 0; }
+$fn:"disp_rect_contains"(&DispRect r, int64 px, int64 py) -> bool { $ret px >= r.x && py >= r.y && px < r.x + r.w && py < r.y + r.h; }
+# intersection into out; returns 0 empty, 1 non-empty
+$fn:"disp_rect_intersect"(&DispRect a, &DispRect b, &DispRect out) -> bool {
+    $var: int64 x0 <- a.x; $var: int64 y0 <- a.y; $var: int64 x1 <- a.x + a.w; $var: int64 y1 <- a.y + a.h;
+    $if (b.x > x0) { x0 <- b.x; } $if (b.y > y0) { y0 <- b.y; }
+    $if (b.x + b.w < x1) { x1 <- b.x + b.w; } $if (b.y + b.h < y1) { y1 <- b.y + b.h; }
+    out.x <- x0; out.y <- y0; out.w <- 0; out.h <- 0;
+    $if (x1 <= x0 || y1 <= y0) { $ret false; }
+    out.w <- x1 - x0; out.h <- y1 - y0;
+    $ret true;
+}
+# bounding union of two valid rectangles (damage merge)
+$fn:"disp_rect_union"(&DispRect a, &DispRect b, &DispRect out) {
+    $var: int64 x0 <- a.x; $var: int64 y0 <- a.y; $var: int64 x1 <- a.x + a.w; $var: int64 y1 <- a.y + a.h;
+    $if (b.x < x0) { x0 <- b.x; } $if (b.y < y0) { y0 <- b.y; }
+    $if (b.x + b.w > x1) { x1 <- b.x + b.w; } $if (b.y + b.h > y1) { y1 <- b.y + b.h; }
+    out.x <- x0; out.y <- y0; out.w <- x1 - x0; out.h <- y1 - y0;
+    $ret;
+}
+# damage rectangle must be valid and inside the surface (0 or ERR_DISP_DAMAGE_RECT_INVALID)
+$fn:"disp_damage_check"(&DispRect r, int64 sw, int64 sh) -> int64 {
+    $if (r.w <= 0 || r.h <= 0 || r.x < 0 || r.y < 0 || r.x + r.w > sw || r.y + r.h > sh) { $ret ERR_DISP_DAMAGE_RECT_INVALID; }
+    $ret 0;
+}
+# frame lifecycle: 0 idle 1 acquired 2 presented; ops 0 acquire 1 present
+$fn:"disp_frame_next"(uint64 st, uint64 op, &int64 err) -> uint64 {
+    *err <- 0;
+    $if (op == 0 && st != 1) { $ret 1; }
+    $if (op == 1 && st == 1) { $ret 2; }
+    $if (op == 1 && st == 0) { *err <- ERR_DISP_FRAME_NOT_ACQUIRED; $ret st; }
+    $if (op == 1 && st == 2) { *err <- ERR_DISP_FRAME_ALREADY_PRESENTED; $ret st; }
+    *err <- ERR_DISP_INVALID_STATE;
+    $ret st;
+}
