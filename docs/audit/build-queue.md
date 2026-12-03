@@ -57,8 +57,11 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Scale on 2026-12-03: engines 342 files, 43,987 lines; lookups 531 files, 560,596 lines. In engines 175 files use lists, 230 strings, 98 `Result` or `Option`, 161 `$impl`: none of these exist in `mvc`, so they are rewritten with its types, structures, arrays and library.
 - Lookups: change the generators under `tools/` and regenerate where a file is generated; never modify `derivatives.xlsx`, add no workbooks or sheets.
-- 128 files outside these folders import them and are built by `compl`: list each, and keep it working or say what breaks.
-- Real backends only: no stubs or imitations; what cannot be implemented fails closed and is listed. `mvc` language stays minimal; report features it lacks instead of adding them.
+- Importers: only 5 tracked files outside these folders import them by path (`engines-importers.md`; an earlier count of 128 was wrong): `_base/pipe` (2), `_base/re` (2), the math self test. Keep each working under `compl`: write engine code in the part of Vetra both compilers accept, adapt these 5 where interfaces change, and say what breaks.
+- Real backends only: no stubs or imitations; what cannot be implemented fails closed and is listed.
+- `mvc` language stays minimal: each missing feature is written down in `minimal-systems-compiler.md` under engine gaps, with the files that need it, for the owner to decide.
+- Run as a rotation of passes: after each pass the item returns to the queue until nothing in it is open.
+- Pass order: gap report and lookup generators; `pipe` and `re` with their importers; math with its lookups; the other engines; the large unbuilt designs.
 - Unbuilt designs: networking and TLS, database SQL and storage, parts of Raft, neural compression, parallel execution, most compiler targets; key exchange in `engines/security` needs a security review.
 
 ### V: virtualization (`virtualization.md`)
