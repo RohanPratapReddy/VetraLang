@@ -54,11 +54,17 @@ $fn:"sys_quota_append"(&[uint8] out, uint64 at, &[uint8] text) -> uint64 {
     $ret at + text.len;
 }
 
-# <root>/p<id>[/file] ; the length. file may be empty (the group directory). process_id 0 addresses the root itself.
-$fn:"sys_quota_path"(&QuotaController c, uint64 process_id, str file, &[uint8] out) -> uint64 {
-    $var: uint64 n <- sys_quota_append(out, 0, c.root[0:c.root_len]);
+# <root>/p<id>[/file] followed by a zero byte; the length without it. file may be empty (the group directory). process_id 0 addresses the root itself.
+# SYS_PROC_E_POLICY_INVALID when the name does not fit out or file holds a zero byte; nothing is cut.
+$fn:"sys_quota_path"(&QuotaController c, uint64 process_id, str file, &[uint8] out) -> int64 {
     $var: str group <- "/p";
     $var: str slash <- "/";
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    # the longest form: root, "/p", twenty digits, "/", file, zero
+    $if (out.len < c.root_len + 24 || file.len > out.len - c.root_len - 24) { $ret SYS_PROC_E_POLICY_INVALID; }
+    $while (i < file.len) { $if (file[i] == 0) { $ret SYS_PROC_E_POLICY_INVALID; } i += 1; }
+    n <- sys_quota_append(out, 0, c.root[0:c.root_len]);
     $if (process_id != 0) {
         n <- sys_quota_append(out, n, group);
         n <- proc_host_put_dec(out, n, process_id);
@@ -68,27 +74,51 @@ $fn:"sys_quota_path"(&QuotaController c, uint64 process_id, str file, &[uint8] o
         n <- sys_quota_append(out, n, file);
     }
     out[n] <- 0;
-    $ret n;
+    $ret n as int64;
+}
+
+# a failed call on a control group file: SYS_PROC_E_NOT_FOUND for a missing file or directory, SYS_PROC_E_CAPABILITY_DENIED when the host refuses the access
+# (EPERM, EACCES, EROFS), SYS_PROC_E_CGROUP_SETUP_FAILED for anything else
+$fn:"sys_quota_status"(int64 error) -> int64 {
+    $if (error == 0 - 2 || error == 0 - 20) { $ret SYS_PROC_E_NOT_FOUND; }
+    $if (error == 0 - 1 || error == 0 - 13 || error == 0 - 30) { $ret SYS_PROC_E_CAPABILITY_DENIED; }
+    $ret SYS_PROC_E_CGROUP_SETUP_FAILED;
 }
 
 $fn:"sys_quota_write"(&QuotaController c, uint64 process_id, str file, &[uint8] value) -> int64 {
     $var: Arr[uint8:300] path;
-    $var: uint64 n <- sys_quota_path(c, process_id, file, path[0:300]);
-    $var: int64 fd <- os_sys_open(path[0:n + 1], 0x80001, 0);
+    $var: int64 n <- sys_quota_path(c, process_id, file, path[0:300]);
+    $var: int64 fd <- 0;
     $var: int64 r <- 0;
-    $if (fd < 0) { $ret SYS_PROC_E_CGROUP_SETUP_FAILED; }
+    $if (n < 0) { $ret n; }
+    fd <- os_sys_open(path[0:n as uint64 + 1], 0x80001, 0);
+    $if (fd < 0) { $ret sys_quota_status(fd); }
     r <- os_sys_write(fd, value);
     os_sys_close(fd);
+    $if (r < 0) { $ret sys_quota_status(r); }
     $if (r != value.len as int64) { $ret SYS_PROC_E_CGROUP_SETUP_FAILED; }
     $ret 0;
 }
 
+# reads at most out.len bytes; the count, or the status of sys_quota_status
 $fn:"sys_quota_read"(&QuotaController c, uint64 process_id, str file, &[uint8] out) -> int64 {
     $var: Arr[uint8:300] path;
-    $var: uint64 n <- sys_quota_path(c, process_id, file, path[0:300]);
-    $var: int64 r <- proc_host_read_file(path[0:n], out);
-    $if (r < 0) { $ret SYS_PROC_E_CGROUP_SETUP_FAILED; }
-    $ret r;
+    $var: int64 n <- sys_quota_path(c, process_id, file, path[0:300]);
+    $var: int64 fd <- 0;
+    $var: int64 r <- 0;
+    $var: uint64 total <- 0;
+    $if (n < 0) { $ret n; }
+    fd <- os_sys_open(path[0:n as uint64 + 1], 0x80000, 0);
+    $if (fd < 0) { $ret sys_quota_status(fd); }
+    $while (total < out.len) {
+        r <- os_sys_read(fd, out[total:out.len]);
+        $if (r == 0 - 4) { $continue; }
+        $if (r <= 0) { $break; }
+        total <- total + r as uint64;
+    }
+    os_sys_close(fd);
+    $if (r < 0) { $ret sys_quota_status(r); }
+    $ret total as int64;
 }
 
 # writes a limit, "max" for 0
@@ -201,7 +231,7 @@ $fn:"QuotaController_remove"(&QuotaController c, uint64 process_id, uint32 timeo
     $var: str one <- "1";
     $var: uint64 deadline <- sync_deadline(timeout_ms as uint64 * 1000000);
     $var: uint64 populated <- 1;
-    $var: uint64 n <- 0;
+    $var: int64 n <- 0;
     $var: int64 r <- 0;
     $if (process_id == 0) { $ret SYS_PROC_E_POLICY_INVALID; }
     r <- sys_quota_write(c, process_id, "cgroup.kill", one);
@@ -214,7 +244,9 @@ $fn:"QuotaController_remove"(&QuotaController c, uint64 process_id, uint32 timeo
         os_sys_sleep_ns(2000000);
     }
     n <- sys_quota_path(c, process_id, "", path[0:300]);
-    $if (os_sys_rmdir(path[0:n + 1]) < 0) { $ret SYS_PROC_E_CGROUP_SETUP_FAILED; }
+    $if (n < 0) { $ret n; }
+    r <- os_sys_rmdir(path[0:n as uint64 + 1]);
+    $if (r < 0) { $ret sys_quota_status(r); }
     $ret 0;
 }
 
@@ -222,15 +254,17 @@ $fn:"QuotaController_remove"(&QuotaController c, uint64 process_id, uint32 timeo
 $fn:"QuotaController_apply"(&QuotaController c, uint64 process_id, &ExtendedQuota q) -> int64 {
     $var: Arr[uint8:300] path;
     $var: str controllers <- "+cpu +memory +io +pids";
-    $var: uint64 n <- 0;
+    $var: int64 n <- 0;
     $var: int64 r <- 0;
     $if (process_id == 0) { $ret SYS_PROC_E_POLICY_INVALID; }
     # delegation may already be in place; the limit writes below report a missing controller
     sys_quota_write(c, 0, "cgroup.subtree_control", controllers);
     n <- sys_quota_path(c, process_id, "", path[0:300]);
-    $if (os_sys_mkdir(path[0:n + 1], 0x1ED) < 0) { $ret SYS_PROC_E_CGROUP_SETUP_FAILED; }
+    $if (n < 0) { $ret n; }
+    r <- os_sys_mkdir(path[0:n as uint64 + 1], 0x1ED);
+    $if (r < 0) { $ret sys_quota_status(r); }
     r <- QuotaController_update(c, process_id, q);
-    $if (r < 0) { os_sys_rmdir(path[0:n + 1]); $ret r; }
+    $if (r < 0) { os_sys_rmdir(path[0:n as uint64 + 1]); $ret r; }
     $ret 0;
 }
 
