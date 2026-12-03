@@ -360,7 +360,7 @@ $fn: lex_op_len(ptr cx) -> int64 {
     $if (b == 61 && (a == 61 || a == 33 || a == 60 || a == 62 || a == 43 || a == 45 || a == 42 || a == 47 || a == 37 || a == 38 || a == 124 || a == 94)) { $ret 2; }
     $if ((a == 60 && b == 45) || (a == 45 && b == 62) || (a == 61 && b == 62) || (a == 58 && b == 58) || (a == 46 && b == 46)) { $ret 2; }
     $if ((a == 38 && b == 38) || (a == 124 && b == 124) || (a == 124 && b == 62) || (a == 47 && b == 47) || (a == 47 && b == 42) || (a == 42 && b == 47)) { $ret 2; }
-    $if ((a == 42 && b == 42) || (a == 94 && b == 94) || (a == 60 && b == 60) || (a == 62 && b == 62) || (a == 64 && b == 42) || (a == 64 && b == 64)) { $ret 2; }
+    $if ((a == 42 && b == 42) || (a == 94 && b == 94) || (a == 60 && b == 60) || (a == 62 && b == 62) || (a == 64 && b == 42) || (a == 64 && b == 64) || (a == 126 && b == 62)) { $ret 2; }
     $if ((a == 42 && b == 64) || (a == 37 && b == 42)) { $ret 2; }
     $if (a == 43 || a == 45 || a == 42 || a == 47 || a == 37 || a == 38 || a == 124 || a == 94 || a == 126 || a == 33 || a == 60 || a == 62 || a == 61) { $ret 1; }
     $if (a == 63 || a == 46 || a == 44 || a == 58 || a == 92 || a == 64) { $ret 1; }
@@ -1269,7 +1269,7 @@ $const: int64 MAX_FNS <- 65536;
 $const: int64 MAX_CONSTS <- 1048576;
 $const: int64 MAX_LOCALS <- 4096;
 $const: int64 MAX_SLOTS <- 8192;
-$const: int64 FN_REC <- 264;
+$const: int64 FN_REC <- 272;
 $const: int64 MAX_PARAMS <- 24;
 $const: int64 CONST_REC <- 64;
 $const: int64 Y_GSIZE <- 1704;
@@ -1331,7 +1331,7 @@ $fn: fn_add(ptr cx, ptr name, int64 len, int64 off) -> int64 {
     $if (n >= MAX_FNS) { fatal(cx, "too many functions", 18); }
     $var: ptr r <- fn_rec(cx, n);
     wr(r, 0, name as int64); wr(r, 8, len); wr(r, 16, T_VOID); wr(r, 24, 0); wr(r, 32, 1); wr(r, 40, -1);
-    wr(r, 48, hash_bytes(name, len)); wr(r, 104, off); wr(r, 216, rd(cx, P_ORG)); wr(r, 224, rd(cx, P_ORGMOD)); wr(r, 232, 0); wr(r, 128, rd(cx, P_MOD)); wr(r, 112, 0); wr(r, 120, 0); wr(r, 136, 0); wr(r, 144, 0); wr(r, 152, 0); wr(r, 160, 0); wr(r, 168, 0); wr(r, 176, 0);
+    wr(r, 48, hash_bytes(name, len)); wr(r, 104, off); wr(r, 216, rd(cx, P_ORG)); wr(r, 224, rd(cx, P_ORGMOD)); wr(r, 232, 0); wr(r, 128, rd(cx, P_MOD)); wr(r, 112, 0); wr(r, 120, 0); wr(r, 136, 0); wr(r, 144, 0); wr(r, 152, 0); wr(r, 160, 0); wr(r, 168, 0); wr(r, 176, 0); wr(r, 264, 0);
     wr(cx, Y_FN_COUNT, n + 1);
     $ret n;
 }
@@ -2580,6 +2580,20 @@ $const: int64 C_UNSAFE <- 3400;
 $const: int64 C_CVAR <- 3408;
 $const: int64 C_INEXT <- 3416;
 $const: int64 C_DYNFIX <- 3424;
+$const: int64 C_ASYNCW <- 3432;
+$const: int64 C_SPAWN <- 3440;
+$const: int64 C_SPAWNTY <- 3448;
+$const: int64 C_TASKCELL <- 3456;
+$const: int64 C_CHANCAP <- 3464;
+$const: int64 C_PBASE <- 3472;
+$const: int64 C_ASYNCLF <- 3480;
+# not a system call: the machine back end exchanges the first of the two cells of the exception handling
+$const: int64 SYS_EXC_SWAP <- 1000;
+$const: int64 ASYNC_TASK <- 1;      # the declared result of an "$async" function is the value
+$const: int64 ASYNC_CHAIN <- 2;     # the declared result is already a handle
+$const: int64 ASYNC_VOID <- 3;
+$const: int64 ASYNC_GENERIC <- 255; # a template that was declared $async
+$const: uint64 CHAN_DEFAULT_CAP <- 64;
 $const: int64 EXT_MAX <- 65536;
 $const: int64 EXT_MARK_A <- 0x7E1D5A93C4B02F6D;
 $const: int64 EXT_MARK_B <- 0x3B96E0D1752CA84F;
@@ -3328,6 +3342,7 @@ $fn: parse_type_raw(ptr cx) -> int64 {
         $ret ty_tuple(cx, tys, tn);
     }
     $if (rd(cx, L_KIND) != K_IDENT && rd(cx, L_KIND) != K_DOLLAR) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a type"); $ret T_ERR; }
+    $if (at_word(cx, "$chan")) { $ret parse_chan_type(cx); }
     $if (at_vec_type(cx)) { $ret parse_vec_type(cx); }
     $if (at_word(cx, "$fn")) { $ret parse_fn_type(cx); }
     $if (rd(cx, L_KIND) == K_IDENT && (name_is(tok_ptr(cx), tok_len(cx), "Fn") || name_is(tok_ptr(cx), tok_len(cx), "FnMut") || name_is(tok_ptr(cx), tok_len(cx), "FnOnce")) && bind_lookup(cx, tok_ptr(cx), tok_len(cx)) < 0) {
@@ -4709,22 +4724,10 @@ $fn: parse_expr(ptr cx) -> void {
 $fn: parse_unary(ptr cx) -> void {
     $if (at_word(cx, "$move")) { parse_move(cx, rd(cx, P_WANT)); $ret; }
     $var: int64 at <- rd(cx, L_START);
-    $if (at_word(cx, "$await")) {
-        lex_next(cx);
-        parse_unary(cx);
-        $var: int64 ht <- rd(cx, P_T);
-        $if (ht == T_ERR) { $ret; }
-        $if (!ty_is_struct(cx, ht) || rd(ty_rec(cx, ht), 96) != 2) { p_fail(cx, E_BAD_OPERAND, "$await needs a $handle"); $ret; }
-        $var: ptr gnm <- rd(ty_rec(cx, rd(ty_rec(cx, ht), 104)), 24) as ptr;
-        $if (!name_is(gnm, rd(ty_rec(cx, rd(ty_rec(cx, ht), 104)), 32), "$handle")) { p_fail(cx, E_BAD_OPERAND, "$await needs a $handle"); $ret; }
-        $var: int64 tk <- find_method(cx, ht, "take", 4);
-        $if (tk < 0 || rd(cx, P_K) != 2) { p_fail(cx, E_BAD_OPERAND, "$await needs a $handle value"); $ret; }
-        $var: ptr aregs <- arena_alloc(cx, 32);
-        wr(aregs, 0, rd(cx, P_V));
-        wr(fn_rec(cx, tk), 184, 1);
-        emit_call(cx, tk, aregs, at);
-        $ret;
-    }
+    $if (at_await(cx)) { parse_await(cx); $ret; }
+    $if (at_word(cx, "$spawn") || tok_is_op(cx, op2(126, 62))) { lex_next(cx); spawn_expr(cx); $ret; }
+    $if (at_word(cx, "$routine") || at_word(cx, "$micro_routine") || at_word(cx, "$nano_routine")) { spawn_expr(cx); $ret; }
+    $if (at_word(cx, "$chan")) { parse_chan_expr(cx); $ret; }
     $if (tok_is_op(cx, op1(45))) {
         lex_next(cx); parse_unary(cx);
         $var: int64 t <- rd(cx, P_T);
@@ -5046,6 +5049,11 @@ $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
     $if (name_is(p, n, "__atomic_cas128_old__")) { $ret 1301; }
     $if (name_is(p, n, "__atomic_load128__")) { $ret 1302; }
     $if (name_is(p, n, "__atomic_store128__")) { $ret 1303; }
+    $if (name_is(p, n, "__task_cell__")) { $ret 1400; }
+    $if (name_is(p, n, "__sys_nanosleep__")) { $ret 1401; }
+    $if (name_is(p, n, "__sys_clock_ns__")) { $ret 1402; }
+    $if (name_is(p, n, "__sched_yield__")) { $ret 1403; }
+    $if (name_is(p, n, "__exc_chain_swap__")) { $ret 1404; }
     $if (name_is(p, n, "__bitcast_f64__")) { $ret 415; }
     $if (name_is(p, n, "__bitcast_i64__")) { $ret 416; }
     $if (name_is(p, n, "__fsqrt64__")) { $ret 417; }
@@ -5487,6 +5495,7 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
         $else { vir_emit(cx, VO_SIMD | (T_U8 <&s 8), 0, 0, sn, oc); p_set(cx, 1, T_VOID, 0); }
         $ret;
     }
+    $if (kind >= 1400 && kind <= 1404) { task_intrinsic(cx, kind, at); $ret; }
     $if (kind >= 1300 && kind <= 1303) {
         # 128-bit atomics (lock cmpxchg16b; the pointer must be 16-byte aligned, otherwise the program traps):
         #   __atomic_cas128__(p, exp_lo, exp_hi, new_lo, new_hi) -> bool          1300  (processor service 3)
@@ -6154,7 +6163,7 @@ $fn: parse_primary(ptr cx) -> void {
                 $if (na2 < 0) { p_err(cx); $ret; }
                 $var: int64 inst <- fn_instantiate(cx, gf, targs2, na2, 0 - 1, at);
                 $if (inst < 0) { p_err(cx); $ret; }
-                $if (!tok_is_op(cx, op1(40))) { p_fail(cx, E_EXPECTED, "("); $ret; }
+                $if (!tok_is_op(cx, op1(40))) { wr(fn_rec(cx, inst), 184, 1); fn_address(cx, inst); $ret; }
                 parse_call(cx, inst, at); $ret;
             }
         }
@@ -6193,12 +6202,12 @@ $fn: parse_primary(ptr cx) -> void {
             wr(cx, P_LKIND, 2); wr(cx, P_LADDR, rd(lr, 24)); wr(cx, P_LOCSLOT, rd(lr, 24) + 1);
             $ret;
         }
-        $if (li < 0 && rd(cx, P_LAMDEPTH) == 1 && rd(cx, P_CAPS) != 0) {
+        $if (li < 0 && rd(cx, P_LAMDEPTH) >= 1 && rd(cx, P_CAPS) != 0) {
             # an outer variable read inside a closure: its value comes from the closure object
             $var: int64 envi <- loc_find(cx, "$env", 4);
             $var: int64 oi <- rd(cx, Y_LOC_BASE) - 1;
             $while (oi >= 0 && !(rd(loc_rec(cx, oi), 8) == nl && mem_eq(rd(loc_rec(cx, oi), 0) as ptr, np, nl))) { oi <- oi - 1; }
-            $if (envi >= 0 && oi >= 0) {
+            $if (envi >= 0 && oi >= rd(cx, C_PBASE)) {
                 $var: ptr orr <- loc_rec(cx, oi);
                 $var: int64 oty <- rd(orr, 16);
                 $var: ptr caps <- rd(cx, P_CAPS) as ptr;
@@ -6310,6 +6319,8 @@ $fn: parse_path_tid(ptr cx, int64 tid, int64 at) -> void {
     }
     $if (fi < 0) { diag_emit(cx, E_UNKNOWN_NAME, mat_, "associated function"); p_err(cx); $ret; }
     $if (!tok_is_op(cx, op1(40))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "("); p_err(cx); $ret; }
+    # a function of the prelude with empty brackets is compiled when a program calls it
+    $if (rd(fn_rec(cx, fi), 136) == 1 && rd(fn_rec(cx, fi), 152) == 0) { fi <- fn_instantiate(cx, fi, arena_alloc(cx, 8), 0, 0 - 1, mat_); $if (fi < 0) { p_err(cx); $ret; } }
     parse_call(cx, fi, mat_);
 }
 
@@ -7387,6 +7398,7 @@ $fn: fn_instantiate(ptr cx, int64 tf, ptr args, int64 nargs, int64 impl_t, int64
     wr(cx, P_MOD, saved_mod);
     $var: ptr fr <- fn_rec(cx, fi);
     wr(fr, 136, 2); wr(fr, 144, keep as int64); wr(fr, 152, nargs); wr(fr, 160, tf); wr(fr, 168, impl_t); wr(fr, 176, rd(tr, 176));
+    wr(fr, 264, rd(tr, 264));
     wr(tab, n * 40, tf); wr(tab, n * 40 + 8, keep as int64); wr(tab, n * 40 + 16, nargs); wr(tab, n * 40 + 24, impl_t); wr(tab, n * 40 + 32, fi);
     wr(cx, G_NINST, n + 1);
     run_instance(cx, fi, 1);
@@ -8379,6 +8391,7 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
             $if (is_const == 1) { diag_emit(cx, E_EXPECTED, at, "an initial value for a constant"); }
             vir_emit(cx, VO_MEMZERO, 0, raddr, 0, ty_size_of(cx, ty));
             $if (ty_is_struct(cx, ty)) { init_object(cx, ty, raddr); }
+            $if (rd(cx, P_MOD) != rd(cx, P_PRELUDE) && ty_instance_of(cx, ty, "$chan") && chan_create(cx, ty, chan_cap_value(cx, rd(cx, C_CHANCAP)), at)) { vir_emit(cx, VO_MEMCPY, 0, raddr, mat(cx), ty_size_of(cx, ty)); }
         }
     } $else $if (accept_op(cx, op2(60, 45)) || (owned != 0 && accept_op(cx, op1(61)))) {
         parse_expr_want(cx, ty);
@@ -8411,11 +8424,11 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
 # an outer variable used inside a lambda: records it in the capture list and returns its type (or -1 when it is not an outer variable); the register that holds the address of
 # its storage (the closure object field, or the variable itself for a by-reference capture) goes to C_CAPADDR
 $fn: cap_addr(ptr cx, ptr np, int64 nl) -> int64 {
-    $if (rd(cx, P_LAMDEPTH) != 1 || rd(cx, P_CAPS) == 0) { $ret 0 - 1; }
+    $if (rd(cx, P_LAMDEPTH) < 1 || rd(cx, P_CAPS) == 0) { $ret 0 - 1; }
     $var: int64 envi <- loc_find(cx, "$env", 4);
     $var: int64 oi <- rd(cx, Y_LOC_BASE) - 1;
     $while (oi >= 0 && !(rd(loc_rec(cx, oi), 8) == nl && mem_eq(rd(loc_rec(cx, oi), 0) as ptr, np, nl))) { oi <- oi - 1; }
-    $if (envi < 0 || oi < 0) { $ret 0 - 1; }
+    $if (envi < 0 || oi < rd(cx, C_PBASE)) { $ret 0 - 1; }
     $var: ptr orr <- loc_rec(cx, oi);
     $var: int64 oty <- rd(orr, 16);
     $var: ptr caps <- rd(cx, P_CAPS) as ptr;
@@ -8766,6 +8779,9 @@ $fn: parse_stmt(ptr cx) -> void {
         $if (name_is(p, n, "$assert") || name_is(p, n, "$debug_assert")) { stmt_panic(cx, 1, "assertion failed", 16); $ret; }
         $if (name_is(p, n, "$todo")) { stmt_panic(cx, 0, "not yet implemented", 19); $ret; }
         $if (name_is(p, n, "$unimplemented")) { stmt_panic(cx, 0, "not implemented", 15); $ret; }
+        $if (name_is(p, n, "$spawn") || name_is(p, n, "$await") || name_is(p, n, "$routine") || name_is(p, n, "$micro_routine") || name_is(p, n, "$nano_routine")) { parse_expr(cx); end_stmt(cx); $ret; }
+        $if (name_is(p, n, "$async")) { stmt_async(cx); $ret; }
+        $if (name_is(p, n, "$yield") && cur_level(cx) != 2) { lex_next(cx); $if (yield_point(cx, at)) { end_stmt(cx); $ret; } $var: int64 sy <- sys_sched_yield(cx); end_stmt(cx); $ret; }
         $if (name_is(p, n, "$unsafe")) { stmt_unsafe(cx); $ret; }
         $if (name_is(p, n, "$asm")) { stmt_asm(cx); $ret; }
         $if (name_is(p, n, "$error")) { stmt_error(cx); $ret; }
@@ -8777,14 +8793,6 @@ $fn: parse_stmt(ptr cx) -> void {
             end_stmt(cx); $ret;
         }
         $if (name_is(p, n, "$yld")) { stmt_yield_value(cx); $ret; }
-        $if (name_is(p, n, "$yield")) {
-            # a cooperative yield point: the thread offers its time slice to the system (sched_yield)
-            lex_next(cx);
-            $if (cur_level(cx) == 2) { diag_emit(cx, E_PRIV_SYSCALL, at, 0); end_stmt(cx); $ret; }
-            vir_emit(cx, VO_ARG | (T_I64 <&s 8), 0, vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, 0), 0, 0);
-            vir_def(cx, VO_SYSCALL | (T_I64 <&s 8), T_I64, 0, 1, 24);
-            end_stmt(cx); $ret;
-        }
         $if (name_is(p, n, "$break")) { stmt_jump(cx, 1); $ret; }
         $if (name_is(p, n, "$continue")) { stmt_jump(cx, 0); $ret; }
         $if (intrinsic_kind(p, n) != 0) { parse_expr(cx); end_stmt(cx); $ret; }
@@ -8810,6 +8818,8 @@ $fn: parse_stmt(ptr cx) -> void {
     }
     $if (k == K_IDENT && stmt_keyword(cx)) { $ret; }
     $if (k == K_IDENT) {
+        $if (at_await(cx) || tok_is_op(cx, op2(126, 62))) { parse_expr(cx); end_stmt(cx); $ret; }
+        $if (name_is(tok_ptr(cx), tok_len(cx), "ack") && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0 && fn_find(cx, tok_ptr(cx), tok_len(cx)) < 0 && stmt_ack(cx)) { $ret; }
         $var: ptr np <- tok_ptr(cx);
         $var: int64 nl <- tok_len(cx);
         $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
@@ -8941,7 +8951,7 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
         $if (gcount < 0) { gcount <- 0; }
     }
     $if (impl_t >= 0 && forced < 0 && fill == 0) { np <- mangle_member(cx, impl_t, np, nl); nl <- rd(cx, P_MANGLED_LEN); }
-    $if (forced < 0 && fill == 0 && (gcount > 0 || rd(cx, P_IMPLNP) > 0)) {
+    $if (forced < 0 && fill == 0 && (gcount > 0 || (gcount == 0 && rd(cx, P_MOD) == rd(cx, P_PRELUDE)) || rd(cx, P_IMPLNP) > 0)) {
         # a template: remember where it is and skip the rest of the declaration
         $var: int64 total <- rd(cx, P_IMPLNP);
         $var: ptr allnames <- arena_alloc(cx, 24 * 16);
@@ -8955,6 +8965,7 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
                 $var: ptr tr <- fn_rec(cx, tf);
                 wr(tr, 136, 1); wr(tr, 144, allnames as int64); wr(tr, 152, total); wr(tr, 176, rd(cx, P_MTD));
                 $if (rd(cx, P_IMPLNP) > 0) { wr(tr, 136, 3); }
+                $if (rd(cx, C_ASYNCW) == 1) { wr(tr, 264, ASYNC_GENERIC); }
             }
         }
         $var: int64 pd <- 0;
@@ -8965,6 +8976,7 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
             $if (pd == 0 && (tok_is_op(cx, op1(123)) || rd(cx, L_KIND) == K_SEMI)) { $break; }
             lex_next(cx);
         }
+        wr(cx, C_ASYNCW, 0);
         $ret 0 - 2;
     }
     $var: ptr types <- rd(cx, P_PTYPES) as ptr;
@@ -9031,6 +9043,11 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
     wr(cx, C_SAWLT, 0);
     $if (accept_op(cx, op2(45, 62))) { rty <- parse_type(cx); }
     elision_check(cx, rty, types, n, has_recv, at);
+    $var: ptr ainfo <- arena_alloc(cx, 8);
+    $if (rd(cx, P_LAMBDA) == 0 && (rd(cx, C_ASYNCW) == 1 || (fill == 1 && rd(fn_rec(cx, forced), 264) != 0))) {
+        wr(cx, C_ASYNCW, 0);
+        rty <- async_signature(cx, rty, ainfo);
+    }
     # where T: Bound, U: Bound ... : the bounds are read and not enforced
     $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "where")) {
         $var: int64 wd <- 0;
@@ -9051,6 +9068,7 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
     $if (fill == 1) {
         $var: ptr ir <- fn_rec(cx, forced);
         wr(ir, 16, rty); wr(ir, 24, n); wr(ir, 112, sret); wr(ir, 120, has_recv);
+        $if (rd(ir, 264) != 0) { wr(ir, 264, rd(ainfo, 0)); }
         $var: int64 q <- 0;
         $while (q < n) { fn_set_ptype(cx, ir, q, rd(types, q * 8)); fn_set_pdef(cx, ir, q, rd(pdefs, q * 8)); q <- q + 1; }
         fn_set_pnames(cx, ir, n);
@@ -9062,6 +9080,7 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
         fi <- fn_add(cx, np, nl, at);
         $var: ptr fr <- fn_rec(cx, fi);
         wr(fr, 16, rty); wr(fr, 24, n); wr(fr, 112, sret); wr(fr, 120, has_recv);
+        wr(fr, 264, rd(ainfo, 0));
         $var: int64 k <- 0;
         $while (k < n) { fn_set_ptype(cx, fr, k, rd(types, k * 8)); fn_set_pdef(cx, fr, k, rd(pdefs, k * 8)); k <- k + 1; }
         fn_set_pnames(cx, fr, n);
@@ -9214,6 +9233,7 @@ $fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
         wr(fn_rec(cx, fi), 232, rd(wde, 16) + 1);
         dec_wrapper_body(cx, wde, body_at);
     }
+    $else $if (kind == 0 && rd(fr, 264) != 0 && tok_is_op(cx, op1(123))) { async_body(cx, fi); }
     $else $if (gen_wanted(cx, fr)) { generator_body(cx, fi); }
     $else { parse_block(cx); }
     $var: int64 end_at <- rd(cx, V_SRCOFF);
@@ -9238,6 +9258,8 @@ $fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
 
 # the body of a lambda after its ':' : a braced block, a lone expression (its value is returned) or the statements of one line
 $fn: lambda_body(ptr cx, int64 fi) -> void {
+    $if (rd(cx, C_SPAWN) == fi + 1) { spawn_body(cx); $ret; }
+    $if (rd(cx, C_ASYNCLF) == fi + 1) { preload_params(cx); }
     $var: int64 rty <- rd(fn_rec(cx, fi), 16);
     $if (tok_is_op(cx, op1(123))) { parse_block(cx); $ret; }
     $if (rd(cx, L_KIND) == K_DOLLAR) {
@@ -9358,6 +9380,8 @@ $fn: parse_lambda(ptr cx, int64 want) -> void {
     $var: int64 s_impl <- rd(cx, P_IMPL);
     $var: int64 err0 <- rd(cx, C_ERRORS);
     $var: ptr caps <- arena_alloc(cx, 32 * 16);
+    $var: int64 s_pbase <- rd(cx, C_PBASE);
+    wr(cx, C_PBASE, s_base);
     wr(cx, Y_LOC_BASE, s_cnt);
     wr(cx, P_CAPS, caps as int64); wr(cx, P_NCAPS, 0); wr(cx, P_LAMDEPTH, rd(cx, P_LAMDEPTH) + 1); wr(cx, C_CAPREF, byref);
     wr(cx, P_MTD, 0); wr(cx, P_IMPL, 0 - 1); wr(cx, P_FORCEFN, fi); wr(cx, P_FILL, 1); wr(cx, P_LAMBDA, 1 + is_cl);
@@ -9370,6 +9394,7 @@ $fn: parse_lambda(ptr cx, int64 want) -> void {
     $var: int64 ncaps <- rd(cx, P_NCAPS);
     wr(cx, C_CAPREF, s_capref);
     outer_restore(cx, save1, save2);
+    wr(cx, C_PBASE, s_pbase);
     wr(cx, Y_LOC_BASE, s_base); wr(cx, Y_LOC_COUNT, s_cnt); wr(cx, P_FILL, s_fill); wr(cx, P_FORCEFN, s_force); wr(cx, P_MTD, s_mtd); wr(cx, P_IMPL, s_impl);
     $if (ok == 0) { p_err(cx); $ret; }
     $if (is_cl == 0) {
@@ -9750,6 +9775,8 @@ $fn: prescan_sigs(ptr cx) -> void {
             $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
             $continue;
         }
+        $if (depth == 0 && at_word(cx, "$async")) { async_mark(cx); $continue; }
+        $if (depth == 0 && at_routine_decl(cx)) { lex_next(cx); accept_op(cx, op1(58)); parse_signature(cx, 1); skip_semis(cx); $if (tok_is_op(cx, op1(123))) { skip_body(cx); } $continue; }
         $if (depth == 0 && at_word(cx, "$extern")) { decl_extern(cx, 1); $continue; }
         $if (depth == 0 && at_word(cx, "$unsafe")) { top_unsafe(cx, 1); $continue; }
         $if (depth == 0 && at_word(cx, "$impl")) { parse_impl(cx, 1); $continue; }
@@ -9775,7 +9802,7 @@ $fn: parse_top_level(ptr cx) -> void {
         $if (!at_word(cx, "$privilege") && !at_word(cx, "$lang")) { wr(cx, P_SEEN_DECL, 1); }
         $if (at_word(cx, "$@") && skip_derive(cx)) { $continue; }
         $if (at_word(cx, "$@")) { decorated_function(cx, 0); $continue; }
-        $if (at_word(cx, "$fn")) { lex_next(cx); accept_op(cx, op1(58)); parse_function(cx); $continue; }
+        $if (at_word(cx, "$fn") || at_routine_decl(cx)) { lex_next(cx); accept_op(cx, op1(58)); parse_function(cx); $continue; }
         $if (at_word(cx, "$extern")) { decl_extern(cx, 0); $continue; }
         $if (at_word(cx, "$atomic")) { top_atomic(cx); $continue; }
         $if (at_word(cx, "$unsafe")) { top_unsafe(cx, 0); $continue; }
@@ -9802,7 +9829,7 @@ $fn: parse_top_level(ptr cx) -> void {
             end_stmt(cx);
             $continue;
         }
-        $if (at_word(cx, "$async") || at_word(cx, "$comptime")) { lex_next(cx); $continue; }
+        $if (at_word(cx, "$async") || at_word(cx, "$comptime")) { async_mark(cx); $continue; }
         $if (at_word(cx, "$dec")) { decl_decorator(cx); $continue; }
         $if (at_word(cx, "$module")) { $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); } $continue; }
         $if (at_word(cx, "$stmac")) { decl_stmac(cx); $continue; }
@@ -9924,7 +9951,7 @@ $fn: impl_body(ptr cx, int64 tid, int64 prescan_mode, int64 in_struct) -> void {
         $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
         $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $break; }
         $if (at_word(cx, "$@")) { decorated_function(cx, prescan_mode); $continue; }
-        $if (at_word(cx, "$async") || at_word(cx, "$comptime")) { lex_next(cx); $continue; }
+        $if (at_word(cx, "$async") || at_word(cx, "$comptime")) { async_mark(cx); $continue; }
         $if (at_word(cx, "$const")) {
             # an associated constant: "$const NAME: Type = value;" is the constant "Type::NAME"
             lex_next(cx);
@@ -10292,7 +10319,7 @@ $fn: dec_find(ptr cx, ptr name, int64 len) -> int64 {
 $fn: dec_specs(ptr cx, ptr specs) -> int64 {
     $var: int64 n <- 0;
     $while (at_word(cx, "$@") || at_word(cx, "$async")) {
-        $if (at_word(cx, "$async") || at_word(cx, "$comptime")) { lex_next(cx); $continue; }
+        $if (at_word(cx, "$async") || at_word(cx, "$comptime")) { async_mark(cx); $continue; }
         $var: int64 at <- rd(cx, L_START);
         lex_next(cx);
         $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a decorator name"); $ret 0 - 1; }

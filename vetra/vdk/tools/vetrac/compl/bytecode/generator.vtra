@@ -2,7 +2,7 @@
 # A function whose result is $iter[T] and whose body uses $yld is compiled in two parts: the body becomes a closure over the parameters that runs on a
 # stack of its own (prelude coro_*), the function itself makes that coroutine and returns it. "$yld e" stores e behind the frame header and switches back.
 
-$const: int64 CORO_ITEM <- 48;
+$const: int64 CORO_ITEM <- 64;
 
 # the current token opens the body: does it use $yld
 $fn: body_yields(ptr cx) -> bool {
@@ -45,6 +45,8 @@ $fn: generator_body(ptr cx, int64 fi) -> void {
     $var: int64 s_impl <- rd(cx, P_IMPL);
     $var: int64 err0 <- rd(cx, C_ERRORS);
     $var: ptr caps <- arena_alloc(cx, 32 * 16);
+    $var: int64 s_pbase <- rd(cx, C_PBASE);
+    wr(cx, C_PBASE, s_base);
     wr(cx, Y_LOC_BASE, s_cnt);
     wr(cx, P_CAPS, caps as int64); wr(cx, P_NCAPS, 0); wr(cx, P_LAMDEPTH, rd(cx, P_LAMDEPTH) + 1); wr(cx, C_CAPREF, 0);
     wr(cx, P_MTD, 0); wr(cx, P_IMPL, 0 - 1);
@@ -61,18 +63,15 @@ $fn: generator_body(ptr cx, int64 fi) -> void {
     $var: int64 ncaps <- rd(cx, P_NCAPS);
     wr(cx, C_CAPREF, s_capref);
     outer_restore(cx, save1, save2);
+    wr(cx, C_PBASE, s_pbase);
     wr(cx, Y_LOC_BASE, s_base); wr(cx, Y_LOC_COUNT, s_cnt); wr(cx, P_MTD, s_mtd); wr(cx, P_IMPL, s_impl);
     wr(fn_rec(cx, lf), 184, 1);
     wr(cx, V_SRCOFF, at);
     $var: int64 env <- closure_object(cx, lf, caps, ncaps, 0, 1);
-    $var: ptr regs <- arena_alloc(cx, 32);
-    wr(regs, 0, vir_def(cx, VO_FNADDR | (T_PTR <&s 8), T_PTR, 0, 0, lf));
-    wr(regs, 8, env);
-    wr(regs, 16, vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, ty_size_of(cx, item)));
-    $if (!call_helper(cx, "coro_new", 8, regs, at)) { $ret; }
-    $var: int64 frame <- mat(cx);
+    $if (!task_launch(cx, rty, "make", 4, lf, env, at)) { $ret; }
+    $var: int64 made <- mat(cx);
     $var: int64 out <- vir_def(cx, VO_LDLOC | (T_PTR <&s 8), T_PTR, 0, 0, 0);
-    vir_emit(cx, VO_STORE | (T_PTR <&s 8), 0, out, frame, 0);
+    vir_emit(cx, VO_MEMCPY, 0, out, made, ty_size_of(cx, rty));
     vir_emit(cx, VO_RET | (T_PTR <&s 8), 0, out, 0, 0);
     wr(cx, P_REACH, 0);
 }

@@ -510,6 +510,18 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
     }
     $if (op == VO_SYSCALL) {
         $var: ptr args <- rd(cx, X_ARGS) as ptr;
+        $if (imm == SYS_EXC_SWAP) {
+            # rdx = the new head; lea rax, [cells]; mov rcx, [rax]; mov [rax], rdx; mov rax, rcx
+            mov_load(cx, 2, temp_off(cx, rd(args, 0)));
+            ebytes3(cx, 0x48, 0x8D, 0x05);
+            $var: int64 g1 <- rd(cx, X_NGFIX);
+            $if (g1 >= FIX_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "globals"); $sys_exit(1); }
+            wr(rd(cx, X_GFIX) as ptr, g1 * 16, x_pos(cx)); wr(rd(cx, X_GFIX) as ptr, g1 * 16 + 8, rd(cx, Y_GSIZE) - 16);
+            wr(cx, X_NGFIX, g1 + 1);
+            e32(cx, 0);
+            ebytes3(cx, 0x48, 0x8B, 0x08); ebytes3(cx, 0x48, 0x89, 0x10); ebytes3(cx, 0x48, 0x89, 0xC8);
+            st_d(cx, dst); $ret;
+        }
         $if (imm == 109) {
             # mmap at a fixed address: rdi address, rsi length, rdx protection; anonymous private fixed
             $var: int64 mk <- 0;

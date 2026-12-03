@@ -205,15 +205,399 @@ $fn: str_cmp(a: str, b: str) -> int64 {
     $ret 1;
 }
 
-# the result of an asynchronous function: the work is scheduled eagerly, so a handle is already resolved when the call returns
-$struct: $handle[T] { T value; uint64 done; }
+# ---- routines: cooperative tasks on stacks of their own -----------------------------------------------------------
+# A task is a coroutine (see below): the frame header of 64 bytes is followed by 64 next ready, 72 parked, 80 done, 88 completion wait queue (16 bytes),
+# 104 failed, 112 kind of the exception, 120 its payload, 128 wait epoch, 136 wake time, 144 code of the body, 160 the result.
+# The state of the scheduler lives in a mapping named by a cell that only programs with routines have: 0 running task (0 in main), 8 first and 16 last
+# ready task, 24 free wait nodes, 32 sleeping tasks (wait queue). A wait node is: 0 task, 8 its wait epoch, 16 next.
+$const: uint64 TASK_HEAD <- 96;
+
+$fn: task_alloc(n: uint64) -> ptr {
+    $var: int64 m <- $sys_mmap(n as int64);
+    $if (m < 0) { panic("out of memory", 13); $unreachable; }
+    $ret m as ptr;
+}
+$fn: task_word(p: ptr, o: uint64) -> uint64 { $ret load_i64(p + o) as uint64; }
+$fn: task_set(p: ptr, o: uint64, v: uint64) -> void { store_i64(p + o, v as int64); }
+$fn: task_state(cell: ptr) -> ptr {
+    $if (load_i64(cell) == 0) { store_i64(cell, task_alloc(4096) as int64); }
+    $ret load_i64(cell) as ptr;
+}
+$fn: task_rt[U]() -> ptr { $ret task_state(__task_cell__()); }
+$fn: task_now() -> uint64 {
+    $var: Arr[int64:2] ts;
+    $var: int64 r <- __sys_clock_ns__((&ts) as ptr);
+    $ret (ts[0] * 1000000000 + ts[1]) as uint64;
+}
+$fn: task_idle(ns: uint64) -> void {
+    $var: Arr[int64:2] ts;
+    ts[0] <- (ns / 1000000000) as int64;
+    ts[1] <- (ns % 1000000000) as int64;
+    $var: int64 r <- __sys_nanosleep__((&ts) as ptr);
+}
+$fn: task_current(s: ptr) -> ptr { $ret task_word(s, 0) as ptr; }
+$fn: task_is_done(t: ptr) -> bool { $ret task_word(t, 80) == 1; }
+# a wait queue is two words: first and last node
+$fn: waitq_push(s: ptr, q: ptr, t: ptr) -> void {
+    $if (task_word(s, 24) == 0) {
+        $var: ptr block <- task_alloc(4096);
+        $var: uint64 i <- 0;
+        $while (i + 24 <= 4096) {
+            task_set(block + i, 16, task_word(s, 24));
+            task_set(s, 24, (block + i) as uint64);
+            i <- i + 24;
+        }
+    }
+    $var: ptr n <- task_word(s, 24) as ptr;
+    task_set(s, 24, task_word(n, 16));
+    task_set(n, 0, t as uint64);
+    task_set(n, 8, task_word(t, 128));
+    task_set(n, 16, 0);
+    $if (task_word(q, 0) == 0) { task_set(q, 0, n as uint64); }
+    $else { task_set(task_word(q, 8) as ptr, 16, n as uint64); }
+    task_set(q, 8, n as uint64);
+}
+# takes the first node; returns its task when the node is still the current wait of that task, else 0
+$fn: waitq_pop(s: ptr, q: ptr) -> ptr {
+    $var: ptr n <- task_word(q, 0) as ptr;
+    task_set(q, 0, task_word(n, 16));
+    $var: ptr t <- task_word(n, 0) as ptr;
+    $var: uint64 epoch <- task_word(n, 8);
+    task_set(n, 16, task_word(s, 24));
+    task_set(s, 24, n as uint64);
+    $if (task_word(t, 128) != epoch || task_word(t, 72) == 0) { $ret 0 as ptr; }
+    $ret t;
+}
+$fn: task_ready(s: ptr, t: ptr) -> void {
+    task_set(t, 72, 0);
+    task_set(t, 128, task_word(t, 128) + 1);
+    task_set(t, 64, 0);
+    $if (task_word(s, 8) == 0) { task_set(s, 8, t as uint64); }
+    $else { task_set(task_word(s, 16) as ptr, 64, t as uint64); }
+    task_set(s, 16, t as uint64);
+}
+$fn: waitq_wake_one(s: ptr, q: ptr) -> void {
+    $while (task_word(q, 0) != 0) {
+        $var: ptr t <- waitq_pop(s, q);
+        $if (t as uint64 != 0) { task_ready(s, t); $ret; }
+    }
+}
+$fn: waitq_wake_all(s: ptr, q: ptr) -> void {
+    $while (task_word(q, 0) != 0) {
+        $var: ptr t <- waitq_pop(s, q);
+        $if (t as uint64 != 0) { task_ready(s, t); }
+    }
+}
+$fn: waitq_waiting(q: ptr) -> bool { $ret task_word(q, 0) != 0; }
+$fn: task_resume(s: ptr, t: ptr) -> void {
+    $var: uint64 before <- task_word(s, 0);
+    task_set(s, 0, t as uint64);
+    $var: bool more <- coro_resume(t);
+    task_set(s, 0, before);
+}
+# the running task sleeps until somebody makes it ready
+$fn: task_park(s: ptr) -> void {
+    $var: ptr t <- task_current(s);
+    task_set(t, 72, 1);
+    $var: bool closing <- coro_suspend(t);
+}
+# wakes the sleepers whose time has come; the result is the time left until the next one (0 when there is none)
+$fn: task_timers(s: ptr) -> uint64 {
+    $if (task_word(s, 32) == 0) { $ret 0; }
+    $var: uint64 now <- task_now();
+    $var: uint64 next <- 0;
+    $var: Arr[uint64:2] keep;
+    $var: ptr kq <- (&keep) as ptr;
+    $while (task_word(s + 32, 0) != 0) {
+        $var: ptr t <- waitq_pop(s, s + 32);
+        $if (t as uint64 == 0) { $continue; }
+        $var: uint64 at <- task_word(t, 136);
+        $if (at <= now) { task_ready(s, t); }
+        $else {
+            waitq_push(s, kq, t);
+            $if (next == 0 || at - now < next) { next <- at - now; }
+        }
+    }
+    task_set(s, 32, keep[0]);
+    task_set(s, 40, keep[1]);
+    $ret next;
+}
+# from main: runs one ready task; with nothing ready it waits for the next timer
+$fn: task_step(s: ptr) -> void {
+    $var: uint64 next <- task_timers(s);
+    $var: ptr t <- task_word(s, 8) as ptr;
+    $if (t as uint64 == 0) {
+        $if (next == 0) { panic("deadlock: every routine is blocked", 34); $unreachable; }
+        task_idle(next);
+        $ret;
+    }
+    task_set(s, 8, task_word(t, 64));
+    task_resume(s, t);
+}
+# blocks on a wait queue: a task parks, main runs other tasks; the caller checks its condition again
+$fn: task_wait(s: ptr, q: ptr) -> void {
+    $var: ptr t <- task_current(s);
+    $if (t as uint64 != 0) { waitq_push(s, q, t); task_park(s); }
+    $else { task_step(s); }
+}
+$fn: task_cancelled_in(s: ptr) -> bool {
+    $var: ptr t <- task_current(s);
+    $ret t as uint64 != 0 && task_word(t, 40) == 1;
+}
+$fn: task_join(s: ptr, t: ptr) -> void {
+    $while (!task_is_done(t)) { task_wait(s, t + 88); }
+}
+$fn: task_complete(s: ptr, t: ptr) -> void {
+    task_set(t, 80, 1);
+    waitq_wake_all(s, t + 88);
+}
+$fn: task_cancel(s: ptr, t: ptr) -> void {
+    $if (task_is_done(t)) { $ret; }
+    task_set(t, 40, 1);
+    $if (task_word(t, 72) == 1) { task_ready(s, t); }
+}
+$fn: task_yield(s: ptr) -> void {
+    $var: ptr t <- task_current(s);
+    $if (t as uint64 != 0) {
+        task_set(t, 72, 1);
+        task_ready(s, t);
+        $var: bool closing <- coro_suspend(t);
+        $ret;
+    }
+    $if (task_word(s, 8) != 0 || task_word(s, 32) != 0) { task_step(s); } $else { $var: int64 y <- __sched_yield__(); }
+}
+$fn: task_sleep(s: ptr, ns: uint64) -> void {
+    $var: uint64 until <- task_now() + ns;
+    $var: ptr t <- task_current(s);
+    $if (t as uint64 != 0) {
+        $while (task_now() < until && task_word(t, 40) == 0) {
+            task_set(t, 136, until);
+            waitq_push(s, s + 32, t);
+            task_park(s);
+        }
+        $ret;
+    }
+    $while (task_now() < until) {
+        $if (task_word(s, 8) != 0 || task_word(s, 32) != 0) { task_step(s); }
+        $else { task_idle(until - task_now()); }
+    }
+}
+# "[]": compiled only when a program calls it, so that only programs with routines carry the scheduler's word
+$fn: sleep_ns[](ns: uint64) -> void { task_sleep(task_rt[uint8](), ns); }
+
+# the first frame of a task: runs the body, keeps its result or the exception it threw, wakes the waiters
+$fn: task_entry[T](env: ptr, g: ptr) -> void {
+    $var: $fn(ptr) -> T body <- (task_word(g, 144) as ptr) as $fn(ptr) -> T;
+    $try {
+        $var: T v <- body(env);
+        $var: &mut T slot <- (g + 160) as &mut T;
+        *slot <- v;
+    } $catch (payload, kind) {
+        task_set(g, 104, 1); task_set(g, 112, kind as uint64); task_set(g, 120, payload as uint64);
+    }
+    task_complete(task_rt[T](), g);
+}
+$fn: task_entry_chain[T](env: ptr, g: ptr) -> void {
+    $var: $fn(ptr) -> $handle[T] body <- (task_word(g, 144) as ptr) as $fn(ptr) -> $handle[T];
+    $try {
+        $var: $handle[T] h <- body(env);
+        $var: T v <- h.take();
+        $var: &mut T slot <- (g + 160) as &mut T;
+        *slot <- v;
+    } $catch (payload, kind) {
+        task_set(g, 104, 1); task_set(g, 112, kind as uint64); task_set(g, 120, payload as uint64);
+    }
+    task_complete(task_rt[T](), g);
+}
+$fn: task_entry_void[U](env: ptr, g: ptr) -> void {
+    $var: $fn(ptr) -> void body <- (task_word(g, 144) as ptr) as $fn(ptr) -> void;
+    $try {
+        body(env);
+        store_u8(g + 160, 1);
+    } $catch (payload, kind) {
+        task_set(g, 104, 1); task_set(g, 112, kind as uint64); task_set(g, 120, payload as uint64);
+    }
+    task_complete(task_rt[U](), g);
+}
+
+$fn: task_entry_into[T](env: ptr, g: ptr) -> void {
+    $var: $fn(ptr, ptr) -> void body <- (task_word(g, 144) as ptr) as $fn(ptr, ptr) -> void;
+    $try {
+        body(env, g + 160);
+    } $catch (payload, kind) {
+        task_set(g, 104, 1); task_set(g, 112, kind as uint64); task_set(g, 120, payload as uint64);
+    }
+    task_complete(task_rt[T](), g);
+}
+
+# the result of an asynchronous function or a spawned routine. A task starts running at once; when it never has to wait the handle holds the value.
+$struct: $handle[T] { T value; uint64 done; ptr task; }
 $impl: $handle[T] {
     $fn: ready(v: T) -> $handle[T] { $var: $handle[T] h; h.value <- v; h.done <- 1; $ret h; }
-    $mtd: is_ready() -> bool { $ret $cslf.done == 1; }
-    $mtd: take() -> T {
-        $if ($cslf.done == 0) { panic("awaited a handle that never resolves", 36); $unreachable; }
-        $ret $cslf.value;
+    $fn: launch(entry: ptr, code: ptr, env: ptr) -> $handle[T] {
+        $var: ptr s <- task_rt[T]();
+        $var: ptr g <- coro_new(entry, env, TASK_HEAD + $sizeof[T]);
+        task_set(g, 144, code as uint64);
+        $var: $fn(uint64) -> uint64 w <- coro_swapper[T];
+        store_i64(g + 56, w as ptr as int64);
+        task_resume(s, g);
+        $var: $handle[T] h;
+        h.task <- g;
+        $if (task_is_done(g) && task_word(g, 104) == 0) {
+            $var: &mut T slot <- (g + 160) as &mut T;
+            h.value <- *slot;
+            h.done <- 1;
+            h.task <- 0 as ptr;
+            $sys_munmap(g, (64 + TASK_HEAD + $sizeof[T] + 8) as int64);
+        }
+        $ret h;
     }
+    $fn: start(code: ptr, env: ptr) -> $handle[T] {
+        $var: $fn(ptr, ptr) -> void e <- task_entry[T];
+        $ret $handle[T]::launch(e as ptr, code, env);
+    }
+    $fn: chain(code: ptr, env: ptr) -> $handle[T] {
+        $var: $fn(ptr, ptr) -> void e <- task_entry_chain[T];
+        $ret $handle[T]::launch(e as ptr, code, env);
+    }
+    $fn: run(code: ptr, env: ptr) -> $handle[T] {
+        $var: $fn(ptr, ptr) -> void e <- task_entry_void[T];
+        $ret $handle[T]::launch(e as ptr, code, env);
+    }
+    $fn: pause() -> void { task_yield(task_rt[T]()); }
+    $fn: into(code: ptr, env: ptr) -> $handle[T] {
+        $var: $fn(ptr, ptr) -> void e <- task_entry_into[T];
+        $ret $handle[T]::launch(e as ptr, code, env);
+    }
+    $mtd: is_ready() -> bool { $ret $cslf.done == 1 || ($cslf.task as uint64 != 0 && task_is_done($cslf.task)); }
+    $mtd: is_done() -> bool { $ret $cslf.is_ready(); }
+    $mtd: take() -> T {
+        $if ($cslf.done == 1) { $ret $cslf.value; }
+        $if ($cslf.task as uint64 == 0) { panic("awaited a handle that never resolves", 36); $unreachable; }
+        task_join(task_rt[T](), $cslf.task);
+        $if (task_word($cslf.task, 104) == 1) {
+            $var: int64 kind <- task_word($cslf.task, 112) as int64;
+            $var: int64 payload <- task_word($cslf.task, 120) as int64;
+            $throw kind, payload;
+        }
+        $var: &mut T slot <- ($cslf.task + 160) as &mut T;
+        $ret *slot;
+    }
+    # asks a task to stop: its waits return early and task_cancelled() is true inside it
+    $mtd: cancel() -> void { $if ($cslf.done == 0 && $cslf.task as uint64 != 0) { task_cancel(task_rt[T](), $cslf.task); } }
+}
+$fn: task_cancelled[]() -> bool { $ret task_cancelled_in(task_rt[uint8]()); }
+
+# ---- $chan[T]: a bounded channel between routines; capacity 0 hands each value over directly ------------------------
+# state: 0 capacity, 8 count, 16 head, 24 closed, 32 waiting receivers, 48 waiting senders, 64 values taken, 72 ring slots; the ring starts at 96
+$enum: ChannelError { Closed, Full, Empty, Disconnected, Poisoned }
+
+$fn: chan_make(cap: uint64, size: uint64) -> ptr {
+    $var: uint64 slots <- cap;
+    $if (slots == 0) { slots <- 1; }
+    $var: ptr c <- task_alloc(96 + slots * size + 8);
+    task_set(c, 0, cap);
+    task_set(c, 72, slots);
+    $ret c;
+}
+$fn: chan_check(c: ptr) -> void { $if (c as uint64 == 0) { panic("the channel was never created", 29); $unreachable; } }
+$fn: chan_can_send(c: ptr) -> bool {
+    $if (task_word(c, 24) == 1 || task_word(c, 8) >= task_word(c, 72)) { $ret false; }
+    $ret task_word(c, 0) != 0 || waitq_waiting(c + 32);
+}
+
+$struct: $chan[T] { ptr st; }
+$impl: $chan[T] {
+    $fn: new(cap: uint64) -> $chan[T] { $var: $chan[T] c; c.st <- chan_make(cap, $sizeof[T]); $ret c; }
+    $mtd: len() -> uint64 { chan_check($cslf.st); $ret task_word($cslf.st, 8); }
+    $mtd: capacity() -> uint64 { chan_check($cslf.st); $ret task_word($cslf.st, 0); }
+    $mtd: is_closed() -> bool { chan_check($cslf.st); $ret task_word($cslf.st, 24) == 1; }
+    $mtd: slot(i: uint64) -> &mut T { $ret ($cslf.st + 96 + (i % task_word($cslf.st, 72)) * $sizeof[T]) as &mut T; }
+    $mtd: put(v: T) -> void {
+        $var: ptr c <- $cslf.st;
+        $var: &mut T dst <- $cslf.slot(task_word(c, 16) + task_word(c, 8));
+        *dst <- v;
+        task_set(c, 8, task_word(c, 8) + 1);
+        waitq_wake_one(task_rt[T](), c + 32);
+    }
+    $mtd: pull() -> T {
+        $var: ptr c <- $cslf.st;
+        $var: &mut T src <- $cslf.slot(task_word(c, 16));
+        $var: T v <- *src;
+        task_set(c, 16, (task_word(c, 16) + 1) % task_word(c, 72));
+        task_set(c, 8, task_word(c, 8) - 1);
+        task_set(c, 64, task_word(c, 64) + 1);
+        $var: ptr s <- task_rt[T]();
+        waitq_wake_all(s, c + 48);
+        $if (task_word(c, 8) > 0) { waitq_wake_one(s, c + 32); }
+        $ret v;
+    }
+    $mtd: try_send(v: T) -> bool {
+        chan_check($cslf.st);
+        $if (!chan_can_send($cslf.st)) { $ret false; }
+        $cslf.put(v);
+        $ret true;
+    }
+    $mtd: send(v: T) -> Result[bool, ChannelError] {
+        $var: ptr c <- $cslf.st;
+        chan_check(c);
+        $var: ptr s <- task_rt[T]();
+        $while (true) {
+            $if (task_word(c, 24) == 1 || task_cancelled_in(s)) { $ret Result[bool, ChannelError]::Err(ChannelError::Closed); }
+            $if (task_word(c, 8) < task_word(c, 72)) { $break; }
+            task_wait(s, c + 48);
+        }
+        $var: uint64 ticket <- task_word(c, 64) + task_word(c, 8);
+        $cslf.put(v);
+        # without a buffer the sender waits until its value was taken
+        $if (task_word(c, 0) == 0) {
+            $while (task_word(c, 64) <= ticket && task_word(c, 24) == 0 && !task_cancelled_in(s)) { task_wait(s, c + 48); }
+        }
+        $ret Result[bool, ChannelError]::Ok(true);
+    }
+    $mtd: try_recv() -> Option[T] {
+        chan_check($cslf.st);
+        $if (task_word($cslf.st, 8) == 0) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.pull());
+    }
+    # None when the channel is closed and drained
+    $mtd: recv() -> Option[T] {
+        $var: ptr c <- $cslf.st;
+        chan_check(c);
+        $var: ptr s <- task_rt[T]();
+        $while (task_word(c, 8) == 0) {
+            $if (task_word(c, 24) == 1 || task_cancelled_in(s)) { $ret Option[T]::None; }
+            waitq_wake_all(s, c + 48);
+            task_wait(s, c + 32);
+        }
+        $ret Option[T]::Some($cslf.pull());
+    }
+    $mtd: close() -> void {
+        chan_check($cslf.st);
+        $if (task_word($cslf.st, 24) == 1) { $ret; }
+        task_set($cslf.st, 24, 1);
+        $var: ptr s <- task_rt[T]();
+        waitq_wake_all(s, $cslf.st + 32);
+        waitq_wake_all(s, $cslf.st + 48);
+    }
+    # what $select uses: is an arm ready, receiving or sending
+    $mtd: sel_ready_recv() -> bool { chan_check($cslf.st); $ret task_word($cslf.st, 8) > 0 || task_word($cslf.st, 24) == 1; }
+    $mtd: sel_ready_send() -> bool { chan_check($cslf.st); $ret chan_can_send($cslf.st); }
+    $mtd: sel_watch_recv() -> void { $var: ptr s <- task_rt[T](); $var: ptr t <- task_current(s); $if (t as uint64 != 0) { waitq_push(s, $cslf.st + 32, t); waitq_wake_all(s, $cslf.st + 48); } }
+    $mtd: sel_watch_send() -> void { $var: ptr s <- task_rt[T](); $var: ptr t <- task_current(s); $if (t as uint64 != 0) { waitq_push(s, $cslf.st + 48, t); } }
+}
+
+# counts outstanding work; wait() returns when the count is back at zero. state: 0 count, 8 waiters, 24 the scheduler
+$struct: RoutineWaitGroup { ptr st; }
+$impl: RoutineWaitGroup {
+    $fn: new[]() -> RoutineWaitGroup { $var: RoutineWaitGroup w; w.st <- task_alloc(32); task_set(w.st, 24, task_rt[uint8]() as uint64); $ret w; }
+    $mtd: add(n: int64) -> void { store_i64($cslf.st, load_i64($cslf.st) + n); }
+    $mtd: done() -> void {
+        store_i64($cslf.st, load_i64($cslf.st) - 1);
+        $if (load_i64($cslf.st) < 0) { panic("more done() than add()", 22); $unreachable; }
+        $if (load_i64($cslf.st) == 0) { waitq_wake_all(task_word($cslf.st, 24) as ptr, $cslf.st + 8); }
+    }
+    $mtd: wait() -> void { $var: ptr s <- task_word($cslf.st, 24) as ptr; $while (load_i64($cslf.st) != 0) { task_wait(s, $cslf.st + 8); } }
 }
 
 # ---- formatted strings: the runtime behind f"..." ------------------------------------------------
@@ -687,8 +1071,9 @@ $fn: str_range(s: &str, from: uint64, to: uint64) -> str {
 }
 
 # ---- coroutines: a body that runs on its own stack and hands values back ($yld) ------------------------------
-# frame header (48 bytes): own stack pointer, resumer's stack pointer, stack mapping, mapping size, state (0 new, 1 suspended, 2 running, 3 finished), cancel flag;
-# the item handed over follows at offset 48. The stack switch is a few bytes of machine code placed in a page of its own.
+# frame header (64 bytes): own stack pointer, resumer's stack pointer, stack mapping, mapping size, state (0 new, 1 suspended, 2 running, 3 finished), cancel flag,
+# the coroutine's chain of exception handlers while it is away, the function that exchanges the chain; the item handed over follows at offset 64.
+# The stack switch is a few bytes of machine code placed in a page of its own.
 
 $fn: coro_hex(p: ptr, h: str) -> void {
     $var: uint64 i <- 0;
@@ -728,7 +1113,7 @@ $fn: coro_exit(g: ptr) -> void {
 $fn: coro_new(entry: ptr, env: ptr, item: uint64) -> ptr {
     $var: uint64 size <- 270336;
     $var: int64 st <- coro_map(size);
-    $var: int64 fm <- $sys_mmap((48 + item + 8) as int64);
+    $var: int64 fm <- $sys_mmap((64 + item + 8) as int64);
     $if (fm < 0) { panic("out of memory", 13); $unreachable; }
     $var: ptr g <- fm as ptr;
     $var: ptr sp <- (st + size as int64 - 64) as ptr;
@@ -753,13 +1138,23 @@ $fn: coro_release(g: ptr) -> void {
         store_i64(g + 16, 0);
     }
 }
+# each stack has its own chain of active exception handlers: a handler of one stack is never entered by a throw on another
+$fn: coro_chain(swap: int64, head: uint64) -> uint64 {
+    $var: $fn(uint64) -> uint64 f <- (swap as ptr) as $fn(uint64) -> uint64;
+    $ret f(head);
+}
+$fn: coro_swapper[U](head: uint64) -> uint64 { $ret __exc_chain_swap__(head); }
 # runs the coroutine until it hands over a value (true) or finishes (false)
 $fn: coro_resume(g: ptr) -> bool {
     $var: int64 s <- load_i64(g + 32);
     $if (s == 3) { $ret false; }
     $if (s == 2) { panic("a generator was resumed while it runs", 37); $unreachable; }
     store_i64(g + 32, 2);
+    $var: int64 swap <- load_i64(g + 56);
+    $var: uint64 outer <- 0;
+    $if (swap != 0) { outer <- coro_chain(swap, load_i64(g + 48) as uint64); }
     coro_switch(load_i64(g + 16), g + 8, load_i64(g) as ptr);
+    $if (swap != 0) { store_i64(g + 48, coro_chain(swap, outer) as int64); }
     $if (load_i64(g + 32) == 3) { coro_release(g); $ret false; }
     $ret true;
 }
@@ -776,15 +1171,42 @@ $fn: coro_close(g: ptr) -> void {
     $if (s == 1) { store_i64(g + 40, 1); $var: bool more <- coro_resume(g); }
 }
 
-# the value of a function that hands out items with $yld
+# the value of a function that hands out items with $yld. Behind the item the frame keeps: the code of the body, whether it threw, the kind and the payload
+$fn: iter_extra(g: ptr, size: uint64) -> ptr { $ret g + 64 + (size + 7) / 8 * 8; }
+$fn: iter_entry[T](env: ptr, g: ptr) -> void {
+    $var: ptr x <- iter_extra(g, $sizeof[T]);
+    $var: $fn(ptr, ptr) -> void body <- (load_i64(x) as ptr) as $fn(ptr, ptr) -> void;
+    $try { body(env, g); }
+    $catch (payload, kind) { store_i64(x + 8, 1); store_i64(x + 16, kind); store_i64(x + 24, payload); }
+}
 $struct: $iter[T] { ptr frame; }
 $impl: $iter[T] {
+    $fn: make(code: ptr, env: ptr) -> $iter[T] {
+        $var: $fn(ptr, ptr) -> void e <- iter_entry[T];
+        $var: $fn(uint64) -> uint64 w <- coro_swapper[T];
+        $var: ptr g <- coro_new(e as ptr, env, ($sizeof[T] + 7) / 8 * 8 + 32);
+        store_i64(iter_extra(g, $sizeof[T]), code as int64);
+        store_i64(g + 56, w as ptr as int64);
+        $var: $iter[T] it;
+        it.frame <- g;
+        $ret it;
+    }
+    # an exception that left the body is thrown on in the consumer
+    $mtd: check() -> void {
+        $var: ptr x <- iter_extra($cslf.frame, $sizeof[T]);
+        $if (load_i64(x + 8) == 1) {
+            store_i64(x + 8, 0);
+            $var: int64 kind <- load_i64(x + 16);
+            $var: int64 payload <- load_i64(x + 24);
+            $throw kind, payload;
+        }
+    }
     $mtd: next() -> Option[T] {
-        $if (!coro_resume($cslf.frame)) { $ret Option[T]::None; }
-        $var: &mut T slot <- ($cslf.frame + 48) as &mut T;
+        $if (!coro_resume($cslf.frame)) { $cslf.check(); $ret Option[T]::None; }
+        $var: &mut T slot <- ($cslf.frame + 64) as &mut T;
         $ret Option[T]::Some(*slot);
     }
-    $mtd: close() -> void { coro_close($cslf.frame); }
+    $mtd: close() -> void { coro_close($cslf.frame); $cslf.check(); }
 }
 
 # ---- $atomic[T]: sequentially consistent operations on a value of at most 8 bytes ---------------------------------

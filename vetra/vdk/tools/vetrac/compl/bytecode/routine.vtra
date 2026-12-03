@@ -1,0 +1,391 @@
+# SECTION: routines
+# An "$async $fn" and a spawned expression ("$spawn e", "~> $routine:"f"(args)") run as tasks on stacks of their own (prelude: routines). The body becomes a
+# closure over the parameters (a spawned expression: over the variables it names, evaluated before the task first waits) and a handle is returned.
+
+
+# the signature of an "$async" function: the callers receive a handle. Returns the result type the callers see.
+$fn: async_signature(ptr cx, int64 rty, ptr info) -> int64 {
+    wr(info, 0, 0);
+    $if (rty == T_ERR) { $ret rty; }
+    $var: int64 base <- ty_find_named(cx, "$handle", 7);
+    $if (base < 0) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "this operation needs the prelude"); $ret rty; }
+    $if (ty_instance_of(cx, rty, "$handle")) { wr(info, 0, ASYNC_CHAIN + rty * 256); $ret rty; }
+    $var: int64 mode <- ASYNC_TASK;
+    $var: int64 inner <- rty;
+    $if (rty == T_VOID) { mode <- ASYNC_VOID; inner <- T_BOOL; }
+    wr(info, 0, mode + rty * 256);
+    $ret handle_type(cx, inner, rd(cx, L_START));
+}
+$fn: handle_type(ptr cx, int64 inner, int64 at) -> int64 {
+    $var: ptr args <- arena_alloc(cx, 8);
+    wr(args, 0, inner);
+    $ret ty_instantiate(cx, ty_find_named(cx, "$handle", 7), args, 1, at);
+}
+# calls the starting function `how` of handle type ht with the code of function lf and the closure object env; the handle is left as the current value
+$fn: task_launch(ptr cx, int64 ht, ptr how, int64 hl, int64 lf, int64 env, int64 at) -> bool {
+    $if (!ty_need(cx, ht, at)) { p_err(cx); $ret false; }
+    $var: int64 m <- find_method(cx, ht, how, hl);
+    $if (m < 0) { p_fail(cx, E_UNSUPPORTED, "this operation needs the prelude"); $ret false; }
+    wr(cx, V_SRCOFF, at);
+    $var: ptr regs <- arena_alloc(cx, 32);
+    wr(regs, 0, vir_def(cx, VO_FNADDR | (T_PTR <&s 8), T_PTR, 0, 0, lf));
+    wr(regs, 8, env);
+    wr(fn_rec(cx, m), 184, 1);
+    emit_call(cx, m, regs, at);
+    $ret true;
+}
+
+# the body of an "$async" function fi: compiled as a closure that returns the declared result, the function itself starts it as a task
+$fn: async_body(ptr cx, int64 fi) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    $var: int64 info <- rd(fn_rec(cx, fi), 264);
+    $var: int64 mode <- info & 255;
+    $var: int64 inner <- info >&s 8;
+    $var: int64 outer <- rd(fn_rec(cx, fi), 16);
+    $var: int64 lf <- fn_add(cx, "$lambda", 7, at);
+    wr(fn_rec(cx, lf), 128, rd(cx, P_MOD));
+    wr(fn_rec(cx, lf), 216, at + 1); wr(fn_rec(cx, lf), 224, rd(cx, P_MOD));
+    $var: ptr save1 <- arena_alloc(cx, 1300 - 768);
+    $var: ptr save2 <- arena_alloc(cx, 1920 - 1792);
+    mem_copy(save1, cx + 768, 1300 - 768);
+    mem_copy(save2, cx + 1792, 1920 - 1792);
+    $var: int64 s_base <- rd(cx, Y_LOC_BASE);
+    $var: int64 s_cnt <- rd(cx, Y_LOC_COUNT);
+    $var: int64 s_capref <- rd(cx, C_CAPREF);
+    $var: int64 s_mtd <- rd(cx, P_MTD);
+    $var: int64 s_impl <- rd(cx, P_IMPL);
+    $var: int64 err0 <- rd(cx, C_ERRORS);
+    $var: ptr caps <- arena_alloc(cx, 32 * 16);
+    $var: int64 s_pbase <- rd(cx, C_PBASE);
+    wr(cx, C_PBASE, s_base);
+    wr(cx, Y_LOC_BASE, s_cnt);
+    wr(cx, P_CAPS, caps as int64); wr(cx, P_NCAPS, 0); wr(cx, P_LAMDEPTH, rd(cx, P_LAMDEPTH) + 1); wr(cx, C_CAPREF, 0);
+    wr(cx, P_MTD, 0); wr(cx, P_IMPL, 0 - 1);
+    $var: ptr fr <- fn_rec(cx, lf);
+    $var: int64 sret <- 0;
+    $if (ty_is_aggr(cx, inner)) { sret <- 1; ty_need(cx, inner, at); }
+    wr(fr, 16, inner); wr(fr, 24, 1); wr(fr, 112, sret); wr(fr, 120, 0);
+    $var: ptr types <- rd(cx, P_PTYPES) as ptr;
+    $var: ptr names <- rd(cx, P_PNAMES) as ptr;
+    wr(types, 0, T_PTR); wr(names, 0, "$env" as int64); wr(names, 8, 4);
+    fn_set_ptype(cx, fr, 0, T_PTR);
+    wr(cx, P_NPARAM, 1); wr(cx, P_SRET, sret);
+    $var: int64 s_alf <- rd(cx, C_ASYNCLF);
+    wr(cx, C_ASYNCLF, lf + 1);
+    function_rest(cx, lf, err0, 1);
+    wr(cx, C_ASYNCLF, s_alf);
+    $var: int64 ncaps <- rd(cx, P_NCAPS);
+    wr(cx, C_CAPREF, s_capref);
+    outer_restore(cx, save1, save2);
+    wr(cx, C_PBASE, s_pbase);
+    wr(cx, Y_LOC_BASE, s_base); wr(cx, Y_LOC_COUNT, s_cnt); wr(cx, P_MTD, s_mtd); wr(cx, P_IMPL, s_impl);
+    wr(fn_rec(cx, lf), 184, 1);
+    wr(cx, V_SRCOFF, at);
+    $var: int64 env <- closure_object(cx, lf, caps, ncaps, 0, 1);
+    $var: ptr how <- "start" as ptr;
+    $var: int64 hl <- 5;
+    $if (mode == ASYNC_CHAIN) { how <- "chain" as ptr; }
+    $if (mode == ASYNC_VOID) { how <- "run" as ptr; hl <- 3; }
+    $if (!task_launch(cx, outer, how, hl, lf, env, at)) { $ret; }
+    $var: int64 src <- mat(cx);
+    $var: int64 out <- vir_def(cx, VO_LDLOC | (T_PTR <&s 8), T_PTR, 0, 0, 0);
+    vir_emit(cx, VO_MEMCPY, 0, out, src, ty_size_of(cx, outer));
+    vir_emit(cx, VO_RET | (T_PTR <&s 8), 0, out, 0, 0);
+    wr(cx, P_REACH, 0);
+}
+
+# "$spawn e" / "~> e": the lexer is at the expression. Its body is "($env, $dst) -> void": it evaluates the expression, waits for it when it is a handle and
+# stores the value at $dst
+$fn: spawn_expr(ptr cx) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    $var: int64 lf <- fn_add(cx, "$lambda", 7, at);
+    wr(fn_rec(cx, lf), 128, rd(cx, P_MOD));
+    wr(fn_rec(cx, lf), 216, at + 1); wr(fn_rec(cx, lf), 224, rd(cx, P_MOD));
+    $var: ptr save1 <- arena_alloc(cx, 1300 - 768);
+    $var: ptr save2 <- arena_alloc(cx, 1920 - 1792);
+    mem_copy(save1, cx + 768, 1300 - 768);
+    mem_copy(save2, cx + 1792, 1920 - 1792);
+    $var: int64 s_base <- rd(cx, Y_LOC_BASE);
+    $var: int64 s_cnt <- rd(cx, Y_LOC_COUNT);
+    $var: int64 s_capref <- rd(cx, C_CAPREF);
+    $var: int64 s_mtd <- rd(cx, P_MTD);
+    $var: int64 s_impl <- rd(cx, P_IMPL);
+    $var: int64 s_spawn <- rd(cx, C_SPAWN);
+    $var: int64 err0 <- rd(cx, C_ERRORS);
+    $var: ptr caps <- arena_alloc(cx, 32 * 16);
+    $var: int64 s_pbase <- rd(cx, C_PBASE);
+    wr(cx, C_PBASE, s_base);
+    wr(cx, Y_LOC_BASE, s_cnt);
+    wr(cx, P_CAPS, caps as int64); wr(cx, P_NCAPS, 0); wr(cx, P_LAMDEPTH, rd(cx, P_LAMDEPTH) + 1); wr(cx, C_CAPREF, 1);
+    wr(cx, P_MTD, 0); wr(cx, P_IMPL, 0 - 1);
+    $var: ptr fr <- fn_rec(cx, lf);
+    wr(fr, 16, T_VOID); wr(fr, 24, 2); wr(fr, 112, 0); wr(fr, 120, 0);
+    $var: ptr types <- rd(cx, P_PTYPES) as ptr;
+    $var: ptr names <- rd(cx, P_PNAMES) as ptr;
+    wr(types, 0, T_PTR); wr(names, 0, "$env" as int64); wr(names, 8, 4);
+    wr(types, 8, T_PTR); wr(names, 16, "$dst" as int64); wr(names, 24, 4);
+    fn_set_ptype(cx, fr, 0, T_PTR); fn_set_ptype(cx, fr, 1, T_PTR);
+    wr(cx, P_NPARAM, 2); wr(cx, P_SRET, 0);
+    wr(cx, C_SPAWN, lf + 1); wr(cx, C_SPAWNTY, T_ERR);
+    function_rest(cx, lf, err0, 1);
+    $var: int64 ncaps <- rd(cx, P_NCAPS);
+    $var: int64 result <- rd(cx, C_SPAWNTY);
+    wr(cx, C_SPAWN, s_spawn);
+    wr(cx, C_CAPREF, s_capref);
+    # the lexer is now behind the expression: outer_restore keeps it
+    outer_restore(cx, save1, save2);
+    wr(cx, C_PBASE, s_pbase);
+    wr(cx, Y_LOC_BASE, s_base); wr(cx, Y_LOC_COUNT, s_cnt); wr(cx, P_MTD, s_mtd); wr(cx, P_IMPL, s_impl);
+    $if (result == T_ERR) { p_err(cx); $ret; }
+    wr(fn_rec(cx, lf), 184, 1);
+    wr(cx, V_SRCOFF, at);
+    $var: int64 env <- closure_object(cx, lf, caps, ncaps, 1, 0);
+    $var: bool ok <- task_launch(cx, handle_type(cx, result, at), "into", 4, lf, env, at);
+}
+# the body of a spawned expression
+$fn: spawn_body(ptr cx) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    $var: bool group <- accept_op(cx, op1(40));
+    $if (at_word(cx, "$routine") || at_word(cx, "$micro_routine") || at_word(cx, "$nano_routine") || at_word(cx, "$pico_routine")) {
+        # $routine:"name"(args)
+        lex_next(cx); accept_op(cx, op1(58));
+        $var: int64 fi <- 0 - 1;
+        $if (rd(cx, L_KIND) == K_STR) { fi <- fn_find(cx, rd(cx, L_VAL) as ptr, rd(cx, L_SFX)); }
+        $else $if (rd(cx, L_KIND) == K_IDENT) { fi <- fn_find(cx, tok_ptr(cx), tok_len(cx)); }
+        $if (fi < 0 || rd(fn_rec(cx, fi), 136) == 1) { diag_emit(cx, E_UNKNOWN_NAME, rd(cx, L_START), "routine (a function that is not generic)"); sync_stmt(cx); wr(cx, P_REACH, 0); $ret; }
+        lex_next(cx);
+        wr(fn_rec(cx, fi), 184, 1);
+        parse_call(cx, fi, at);
+    } $else { parse_unary(cx); }
+    $if (group) { expect_op(cx, op1(41), ")"); }
+    $var: int64 t <- rd(cx, P_T);
+    $if (t != T_ERR && ty_instance_of(cx, t, "$handle")) { await_value(cx, t, at); t <- rd(cx, P_T); }
+    $if (t == T_ERR) { vir_emit(cx, VO_RET, 0, 0, 0, 0); wr(cx, P_REACH, 0); $ret; }
+    $var: int64 dst <- vir_def(cx, VO_LDLOC | (T_PTR <&s 8), T_PTR, 0, 0, 1);
+    $if (t == T_VOID) {
+        t <- T_BOOL;
+        vir_emit(cx, VO_STORE | (T_U8 <&s 8), 0, dst, vir_def(cx, VO_CONST | (T_U8 <&s 8), T_U8, 0, 0, 1), 0);
+    } $else {
+        $if (t == T_ILIT) { t <- T_I64; }
+        $if (t == T_FLIT) { t <- T_F64; }
+        $if (t == T_SLIT) { t <- str_type(cx); }
+        $if (!coerce(cx, t)) { vir_emit(cx, VO_RET, 0, 0, 0, 0); wr(cx, P_REACH, 0); $ret; }
+        $if (ty_is_aggr(cx, t)) { vir_emit(cx, VO_MEMCPY, 0, dst, mat(cx), ty_size_of(cx, t)); }
+        $else { vir_emit(cx, VO_STORE | (ty_mach(cx, t) <&s 8), 0, dst, mat(cx), 0); }
+    }
+    wr(cx, C_SPAWNTY, t);
+    vir_emit(cx, VO_RET, 0, 0, 0, 0);
+    wr(cx, P_REACH, 0);
+}
+
+# the current value is a handle of type ht: wait for it, the current value becomes the result
+$fn: await_value(ptr cx, int64 ht, int64 at) -> void {
+    $var: int64 tk <- find_method(cx, ht, "take", 4);
+    $if (tk < 0 || rd(cx, P_K) != 2) { p_fail(cx, E_BAD_OPERAND, "$await needs a $handle value"); $ret; }
+    $var: ptr aregs <- arena_alloc(cx, 32);
+    wr(aregs, 0, rd(cx, P_V));
+    wr(fn_rec(cx, tk), 184, 1);
+    emit_call(cx, tk, aregs, at);
+}
+# "$await e": a handle is waited for; the results of channel operations (which wait by themselves) pass through
+$fn: parse_await(ptr cx) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    parse_unary(cx);
+    $var: int64 ht <- rd(cx, P_T);
+    $if (ht == T_ERR) { $ret; }
+    $if (ht == T_VOID || ty_instance_of(cx, ht, "Option") || ty_instance_of(cx, ht, "Result")) { $ret; }
+    $if (ty_instance_of(cx, ht, "$handle")) { await_value(cx, ht, at); $ret; }
+    p_fail(cx, E_BAD_OPERAND, "$await needs a $handle");
+}
+$fn: at_await(ptr cx) -> bool {
+    $if (at_word(cx, "$await")) { $ret true; }
+    $ret rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "await") && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0 && fn_find(cx, tok_ptr(cx), tok_len(cx)) < 0;
+}
+
+# "$yield;" gives other tasks (or the system) a turn
+$fn: yield_point(ptr cx, int64 at) -> bool {
+    $if (rd(cx, P_PRELUDE) < 0 || ty_find_named(cx, "$handle", 7) < 0) { $ret false; }
+    $var: int64 ht <- handle_type(cx, T_BOOL, at);
+    $if (!ty_need(cx, ht, at)) { $ret false; }
+    $var: int64 m <- find_method(cx, ht, "pause", 5);
+    $if (m < 0) { $ret false; }
+    wr(cx, V_SRCOFF, at);
+    wr(fn_rec(cx, m), 184, 1);
+    emit_call(cx, m, arena_alloc(cx, 16), at);
+    $ret true;
+}
+
+# ---- $chan[T] and $chan[T, cap: N] -------------------------------------------------------------------------------
+# at "$chan": the channel type; a capacity written in the type is kept for the declaration or the "::new" that follows
+$fn: parse_chan_type(ptr cx) -> int64 {
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    $if (!expect_op(cx, op1(91), "[")) { $ret T_ERR; }
+    $var: int64 elem <- parse_type(cx);
+    $if (elem == T_ERR) { $ret T_ERR; }
+    $var: int64 cap <- 0 - 1;
+    $if (accept_op(cx, op1(44))) {
+        $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "cap")) { lex_next(cx); expect_op(cx, op1(58), ":"); }
+        cap <- const_int(cx);
+        $if (cap < 0) { diag_emit(cx, E_UNSUPPORTED, at, "the capacity of a channel is not negative"); $ret T_ERR; }
+    }
+    $if (!expect_op(cx, op1(93), "]")) { $ret T_ERR; }
+    $var: int64 base <- ty_find_named(cx, "$chan", 5);
+    $if (base < 0) { diag_emit(cx, E_UNSUPPORTED, at, "this operation needs the prelude"); $ret T_ERR; }
+    $var: ptr args <- arena_alloc(cx, 8);
+    wr(args, 0, elem);
+    wr(cx, C_CHANCAP, cap + 1);
+    $ret ty_instantiate(cx, base, args, 1, at);
+}
+# a channel of type ct with the given capacity (value register cap) becomes the current value
+$fn: chan_create(ptr cx, int64 ct, int64 cap, int64 at) -> bool {
+    $if (!ty_need(cx, ct, at)) { p_err(cx); $ret false; }
+    $var: int64 m <- find_method(cx, ct, "new", 3);
+    $if (m < 0) { p_fail(cx, E_UNSUPPORTED, "this operation needs the prelude"); $ret false; }
+    wr(cx, V_SRCOFF, at);
+    $var: ptr regs <- arena_alloc(cx, 16);
+    wr(regs, 0, cap);
+    wr(fn_rec(cx, m), 184, 1);
+    emit_call(cx, m, regs, at);
+    $ret true;
+}
+$fn: chan_cap_value(ptr cx, int64 noted) -> int64 {
+    $var: uint64 cap <- CHAN_DEFAULT_CAP;
+    $if (noted > 0) { cap <- (noted - 1) as uint64; }
+    $ret vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, cap as int64);
+}
+# the expression "$chan[T, cap: N]::new()" (an argument overrides the capacity of the type)
+$fn: parse_chan_expr(ptr cx) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    $var: int64 ct <- parse_chan_type(cx);
+    $if (ct == T_ERR) { p_err(cx); $ret; }
+    $var: int64 noted <- rd(cx, C_CHANCAP);
+    $if (!accept_op(cx, op2(58, 58)) || rd(cx, L_KIND) != K_IDENT || !name_is(tok_ptr(cx), tok_len(cx), "new")) { p_fail(cx, E_EXPECTED, "::new( ) after a channel type"); $ret; }
+    lex_next(cx);
+    $if (!expect_op(cx, op1(40), "(")) { p_err(cx); $ret; }
+    $var: int64 cap <- 0 - 1;
+    $if (!tok_is_op(cx, op1(41))) {
+        $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "cap") && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0) { lex_next(cx); expect_op(cx, op1(58), ":"); }
+        parse_expr_want(cx, T_U64);
+        $if (rd(cx, P_T) == T_ERR || !coerce(cx, T_U64)) { p_err(cx); $ret; }
+        cap <- mat(cx);
+    }
+    $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+    $if (cap < 0) { cap <- chan_cap_value(cx, noted); }
+    $var: bool ok <- chan_create(cx, ct, cap, at);
+}
+
+# "$async" or "$comptime" before a declaration
+$fn: async_mark(ptr cx) -> void {
+    $if (at_word(cx, "$async")) { wr(cx, C_ASYNCW, 1); }
+    lex_next(cx);
+}
+# a top-level "$routine: name(...) { }" declares a function that is meant to be spawned
+$fn: at_routine_decl(ptr cx) -> bool {
+    $ret at_word(cx, "$routine") || at_word(cx, "$micro_routine") || at_word(cx, "$nano_routine") || at_word(cx, "$pico_routine");
+}
+# "ack name;" or "ack "name";": completion is signalled by the handle itself
+$fn: stmt_ack(ptr cx) -> bool {
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $if (rd(cx, L_NL) == 0 && (rd(cx, L_KIND) == K_IDENT || rd(cx, L_KIND) == K_STR)) { lex_next(cx); end_stmt(cx); $ret true; }
+    lex_restore(cx, sv);
+    $ret false;
+}
+# "$async name = expr;" declares name with the type of the expression (a handle)
+$fn: stmt_async(ptr cx) -> void {
+    lex_next(cx);
+    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a name for the handle"); sync_stmt(cx); end_stmt(cx); $ret; }
+    $var: ptr np <- tok_ptr(cx);
+    $var: int64 nl <- tok_len(cx);
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    $if (!accept_op(cx, op1(61)) && !accept_op(cx, op2(60, 45))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "="); sync_stmt(cx); end_stmt(cx); $ret; }
+    parse_expr(cx);
+    $var: int64 t <- rd(cx, P_T);
+    $if (t == T_ERR) { sync_stmt(cx); end_stmt(cx); $ret; }
+    $if (!ty_instance_of(cx, t, "$handle")) { diag_emit(cx, E_TYPE_MISMATCH, at, "$async starts an asynchronous function or a spawned routine"); sync_stmt(cx); end_stmt(cx); $ret; }
+    $var: int64 nsl <- (ty_size_of(cx, t) + 7) / 8;
+    $var: int64 region <- vir_new_region(cx, nsl);
+    $var: int64 raddr <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, region);
+    vir_emit(cx, VO_MEMCPY, 0, raddr, mat(cx), ty_size_of(cx, t));
+    $var: int64 li <- loc_add(cx, np, nl, t, 0, rd(cx, P_DEPTH));
+    $if (li < 0) { diag_emit(cx, E_TOO_MANY_LOCALS, at, 0); } $else { wr(loc_rec(cx, li), 24, region); }
+    end_stmt(cx);
+}
+$fn: sys_sched_yield(ptr cx) -> int64 {
+    vir_emit(cx, VO_ARG | (T_I64 <&s 8), 0, vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, 0), 0, 0);
+    $ret vir_def(cx, VO_SYSCALL | (T_I64 <&s 8), T_I64, 0, 1, 24);
+}
+# __task_cell__() the address of the scheduler's word; __sys_nanosleep__(timespec); __sys_clock_ns__(timespec) reads the monotonic clock; __sched_yield__()
+$fn: task_intrinsic(ptr cx, int64 kind, int64 at) -> void {
+    $var: ptr types <- arena_alloc(cx, 16);
+    $var: ptr regs <- arena_alloc(cx, 16);
+    $var: int64 n <- 0;
+    $if (kind == 1401 || kind == 1402) { n <- 1; wr(types, 0, T_PTR); }
+    $if (kind == 1404) { n <- 1; wr(types, 0, T_U64); }
+    $if (parse_args(cx, n, types, regs) < 0) { p_err(cx); $ret; }
+    wr(cx, V_SRCOFF, at);
+    $if (kind == 1400) {
+        $if (rd(cx, C_TASKCELL) == 0) {
+            global_add(cx, "$task_cell", 10, T_I64, 0, 0);
+            wr(cx, C_TASKCELL, rd(const_rec(cx, rd(cx, Y_CONST_COUNT) - 1), 24) + 1);
+        }
+        p_set(cx, 1, T_PTR, vir_def(cx, VO_GADDR | (T_PTR <&s 8), T_PTR, 0, 0, rd(cx, C_TASKCELL) - 1));
+        $ret;
+    }
+    $if (kind == 1403) { p_set(cx, 1, T_I64, sys_sched_yield(cx)); $ret; }
+    $if (kind == 1404) {
+        # exchanges the head of the chain of exception handlers (the machine back end carries it out; without handlers in the program it gives 0)
+        wr(cx, C_EXC, 1);
+        exc_payload(cx);
+        vir_emit(cx, VO_ARG | (T_U64 <&s 8), 0, rd(regs, 0), 0, 0);
+        p_set(cx, 1, T_U64, vir_def(cx, VO_SYSCALL | (T_U64 <&s 8), T_U64, 0, 1, SYS_EXC_SWAP));
+        $ret;
+    }
+    $if (cur_level(cx) == 2) { diag_emit(cx, E_PRIV_SYSCALL, at, 0); p_err(cx); $ret; }
+    $var: int64 clock <- vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, 1);
+    $if (kind == 1401) {
+        $var: int64 zero <- vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, 0);
+        vir_emit(cx, VO_ARG | (T_I64 <&s 8), 0, rd(regs, 0), 0, 0);
+        vir_emit(cx, VO_ARG | (T_I64 <&s 8), 0, zero, 0, 1);
+        p_set(cx, 1, T_I64, vir_def(cx, VO_SYSCALL | (T_I64 <&s 8), T_I64, 0, 2, 35));
+        $ret;
+    }
+    vir_emit(cx, VO_ARG | (T_I64 <&s 8), 0, clock, 0, 0);
+    vir_emit(cx, VO_ARG | (T_I64 <&s 8), 0, rd(regs, 0), 0, 1);
+    p_set(cx, 1, T_I64, vir_def(cx, VO_SYSCALL | (T_I64 <&s 8), T_I64, 0, 2, 228));
+}
+
+# the parameters of an "$async" function become variables of its body at the start, so that closures and spawned expressions inside the body see them
+$fn: preload_params(ptr cx) -> void {
+    $var: int64 envi <- loc_find(cx, "$env", 4);
+    $var: int64 base <- rd(cx, Y_LOC_BASE);
+    $var: int64 oi <- rd(cx, C_PBASE);
+    $while (oi < base && envi >= 0) {
+        $var: ptr orr <- loc_rec(cx, oi);
+        $var: ptr np <- rd(orr, 0) as ptr;
+        $var: int64 nl <- rd(orr, 8);
+        $var: int64 ty <- rd(orr, 16);
+        $if (ty != T_ERR && cap_addr(cx, np, nl) >= 0) {
+            $var: int64 src <- rd(cx, C_CAPADDR);
+            $var: int64 slot <- 0;
+            $if (ty_is_aggr(cx, ty)) {
+                $var: int64 nsl <- (ty_size_of(cx, ty) + 7) / 8;
+                $if (nsl < 1) { nsl <- 1; }
+                slot <- vir_new_region(cx, nsl);
+                $var: int64 dst <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, slot);
+                vir_emit(cx, VO_MEMCPY, 0, dst, src, ty_size_of(cx, ty));
+            } $else {
+                slot <- vir_new_slot(cx, ty_mach(cx, ty));
+                $var: int64 v <- vir_def(cx, VO_LOAD | (ty_mach(cx, ty) <&s 8), ty_mach(cx, ty), src, 0, 0);
+                vir_emit(cx, VO_STLOC | (ty_mach(cx, ty) <&s 8), 0, v, 0, slot);
+            }
+            $var: int64 li <- loc_add(cx, np, nl, ty, 0, 0);
+            $if (li >= 0) { wr(loc_rec(cx, li), 24, slot); }
+        }
+        oi <- oi + 1;
+    }
+}
