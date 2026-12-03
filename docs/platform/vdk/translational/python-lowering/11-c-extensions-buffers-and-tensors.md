@@ -29,7 +29,7 @@ The interpreter and the extension behave exactly as in the reference. Lowered co
 | exceptions | converted to `Err(ForeignError::Python{...})` at the block boundary |
 | callbacks into Vetra | through a handle to an exported function; depth 64; foreign threads attach (TE 6) |
 
-Words: every distribution is named by a `0x82` word; entry into the payload is the pair `frt.enter` (`0x20_22E040_0C0001F0`, sync gate) and `frt.leave` (`…0C0001F1`) around `pay.run` (`0x20_12E040_0C0001F2`).
+Words: every distribution is named by a `0x82` word; entry into the payload is the pair `frt.enter` (`0x20_22E040_010C01F0`, sync gate) and `frt.leave` (`…010C01F1`) around `pay.run` (`0x20_12E040_010C01F2`).
 
 ## 3. Buffer protocol
 

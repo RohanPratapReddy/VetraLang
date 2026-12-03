@@ -146,15 +146,17 @@ Language-level registry words (`$cls`, `$yld`, `$await`, `$try`, `$match` and so
 Every other VBF operation takes a word of the **proposed Python sub-domain**:
 
 ```text
-classifier 0x20, sub-domain 0x0C00      (0x0C = lang_id 12)
-payload    = 0x0C000000 | vbf_opcode    (opcode 0x000 .. 0x1FFF, the number of vbf/6; 0x1xx are the FE-extended operations)
-record ids = 0x0C002000 .. 0x0C0020FF   (Section 7)
-reserved   = 0x0C002100 .. 0x0C00FFFF
+classifier 0x20, sub-domain 0x010C      (0x01 page for polyglot languages, 0x0C = lang_id 12)
+payload    = 0x010C0000 | vbf_opcode    (opcode 0x000 .. 0x1FFF, the number of vbf/6; 0x1xx are the FE-extended operations)
+record ids = 0x010C2000 .. 0x010C20FF   (Section 7)
+reserved   = 0x010C2100 .. 0x010CFFFF
 ```
 
-Collision check (2026-12-03): the registry has 5005 words; classifier `0x20` uses sub-domains `0x0000` to `0x0003` only; no word of the registry, the `.vcf` or the workbook lies in `0x20…0C00xxxx`; `0xFFFFFFFE` and `0xFFFFFFFF` are outside the range.
+The sub-domain number follows the same pattern as the sibling language sets (`0x0100 + lang_id`: `0x0101`/`0x0102` C and C++, `0x0104` Java, `0x0107`/`0x0108` JavaScript and TypeScript), so the proposals cannot collide with each other.
 
-Examples: `add.ovf.s` `0x20_02E040_0C000021`, `sdiv.fl` `0x20_02E040_0C00003C`, `srem.fl` `0x20_02E040_0C00003D`, `call` `0x20_02E040_0C0000C0`, `br` `0x20_02E040_0C000001`, `brif` `0x20_02E040_0C000002`, `trap` `0x20_02E040_0C000009`, `pay.run` `0x20_12E040_0C0001F2`, `exc.class` `0x20_02E040_0C0001F3`.
+Collision check (2026-12-03): the registry has 5005 words; classifier `0x20` uses sub-domains `0x0000` to `0x0003` only; no word of the registry, the `.vcf` or the workbook lies in `0x20…010Cxxxx`; `0xFFFFFFFE` and `0xFFFFFFFF` are outside the range.
+
+Examples: `add.ovf.s` `0x20_02E040_010C0021`, `sdiv.fl` `0x20_02E040_010C003C`, `srem.fl` `0x20_02E040_010C003D`, `call` `0x20_02E040_010C00C0`, `br` `0x20_02E040_010C0001`, `brif` `0x20_02E040_010C0002`, `trap` `0x20_02E040_010C0009`, `pay.run` `0x20_12E040_010C01F2`, `exc.class` `0x20_02E040_010C01F3`.
 
 The mirror is a property of VBF, not of Python. The recommendation is that the owner allocate **one** shared sub-domain for the VBF operation set and that this and the sibling sets be renumbered to it by masking the sub-domain (Q-PY-03).
 
@@ -186,7 +188,7 @@ Operand fields follow the template letters of vbf/6, in order. The result needs 
 `%3 = add.ovf.s %1, %2` on `int64`:
 
 ```text
-0x20_03E040_0C000021      lead: add.ovf.s, continuation
+0x20_03E040_010C0021      lead: add.ovf.s, continuation
 0x20_03E040_00000001      value %1
 0x20_02E040_00000002      value %2, last
 ```
@@ -194,7 +196,7 @@ Operand fields follow the template letters of vbf/6, in order. The result needs 
 `%4 = iconst int64 5` (`iconst.64`, opcode 0x1B):
 
 ```text
-0x20_03E040_0C00001B      lead
+0x20_03E040_010C001B      lead
 0x20_03E040_00000005      low word
 0x20_02E040_00000000      high word
 ```
@@ -202,7 +204,7 @@ Operand fields follow the template letters of vbf/6, in order. The result needs 
 `brif %5, bb1(%1), bb2()`:
 
 ```text
-0x20_03E040_0C000002      lead: brif
+0x20_03E040_010C0002      lead: brif
 0x20_03E040_00000005      condition
 0x20_03E040_00000001      edge 1: block 1
 0x20_03E040_00000001      edge 1: one argument
@@ -269,7 +271,7 @@ A VBF `trap k` is an instruction record of the mirror; the error word appears in
 
 ### 6.4 `$vmem` words
 
-An allocation that Python lowering places explicitly is the pair: `0x02` control word (tier, operation, extent id), then the `vmem.alloc` (`0x20_…_0C0000DE`) or `vmem.free` (`…DF`) record with its operands. The `0x02` header has no continuation bit, so it cannot carry operands itself.
+An allocation that Python lowering places explicitly is the pair: `0x02` control word (tier, operation, extent id), then the `vmem.alloc` (`0x20_…_010C00DE`) or `vmem.free` (`…DF`) record with its operands. The `0x02` header has no continuation bit, so it cannot carry operands itself.
 
 ## 7. DCVBF records
 
@@ -294,10 +296,10 @@ A `0x81` word references a row and has no continuation bit. The row's fields fol
 
 | Record id (payload of lead word) | Row | Extension fields (one word each unless said) |
 | :--- | :--- | :--- |
-| `0x0C002000` | `RFBL` | lang_id, form, file, start byte, end byte, line base, `text_sha256` (8 words), pinned line count, flags |
-| `0x0C002001` | `RFMP` function span | function uid, block row, function start byte, function end byte, span count, then per span: instruction index, start byte offset from function start, length |
-| `0x0C002002` | `RFNM` | lang_id, role, visibility, scope, flags, two `S9` string indexes |
-| `0x0C002003` | `RFRC` | function uid, code (`lang_id<<8 \| item`), index, argument count, arguments, `S13` text index |
+| `0x010C2000` | `RFBL` | lang_id, form, file, start byte, end byte, line base, `text_sha256` (8 words), pinned line count, flags |
+| `0x010C2001` | `RFMP` function span | function uid, block row, function start byte, function end byte, span count, then per span: instruction index, start byte offset from function start, length |
+| `0x010C2002` | `RFNM` | lang_id, role, visibility, scope, flags, two `S9` string indexes |
+| `0x010C2003` | `RFRC` | function uid, code (`lang_id<<8 \| item`), index, argument count, arguments, `S13` text index |
 
 Word run values are absolute; the deltas of the section bytes are a property of those bytes only.
 

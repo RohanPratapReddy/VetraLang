@@ -23,8 +23,8 @@ Explicit placements lower to the pair of doc 18 Section 6.4: `0x02` control word
 
 | Python-visible event | Words |
 | :--- | :--- |
-| allocate extent `e` | `0x02_002000_<e>`, `0x20_…_0C0000DE …` |
-| free extent `e` | `0x02_022000_<e>`, `0x20_…_0C0000DF …` |
+| allocate extent `e` | `0x02_002000_<e>`, `0x20_…_010C00DE …` |
+| free extent `e` | `0x02_022000_<e>`, `0x20_…_010C00DF …` |
 
 ## 2. Managed objects and roots
 

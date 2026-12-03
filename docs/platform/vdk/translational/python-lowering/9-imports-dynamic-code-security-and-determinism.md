@@ -83,7 +83,7 @@ A missing capability is `ERR_TRANSLATE_CAPABILITY_MISSING` at build time.
 | PY-S1 | the front end executes no code of the translated program (parse only) |
 | PY-S2 | the provider runs with `-I -S`, argument vectors, minimal environment, resource limits, no network |
 | PY-S3 | all provider output is untrusted and revalidated |
-| PY-S4 | payload code objects are produced at build time from pinned source, hashed in `FPAY`, loaded only by index (`pay.run`, `0x20_12E040_0C0001F2`); the payload loader verifies the hash before `marshal` decoding; no payload bytes come from outside the module |
+| PY-S4 | payload code objects are produced at build time from pinned source, hashed in `FPAY`, loaded only by index (`pay.run`, `0x20_12E040_010C01F2`); the payload loader verifies the hash before `marshal` decoding; no payload bytes come from outside the module |
 | PY-S5 | a payload runs in the isolation level of its block (`vm_runtime` or `process`); `in_domain` is forbidden for payloads |
 | PY-S6 | no Python value crosses the boundary without a marshaling row (`FTYP`) and checks |
 | PY-S7 | integer overflow, bounds and null conditions are errors, never wrap or undefined |

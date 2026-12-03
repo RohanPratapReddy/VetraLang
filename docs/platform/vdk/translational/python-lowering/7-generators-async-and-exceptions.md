@@ -48,8 +48,8 @@ State struct as above with an `async` resume function: it may suspend for an `aw
 | Python | Lowering |
 | :--- | :--- |
 | `await coro()` (direct) | `call` of the coroutine entity inside the same task: no spawn |
-| `await task`, `await future` | `async.await` (`0x20_12E040_0C0000DB`) on the handle |
-| `asyncio.create_task(c)`, `tg.create_task(c)` | `async.spawn` (`0x20_12E040_0C0000DA`) onto the event loop lane |
+| `await task`, `await future` | `async.await` (`0x20_12E040_010C00DB`) on the handle |
+| `asyncio.create_task(c)`, `tg.create_task(c)` | `async.spawn` (`0x20_12E040_010C00DA`) onto the event loop lane |
 | storing a coroutine object and awaiting later | a one-shot closure value; awaiting twice raises `RuntimeError("cannot reuse already awaited coroutine")` |
 | never awaited | translation error where provable, else `RuntimeWarning` text at drop |
 | `__await__` custom awaitables | only delegating forms |
@@ -116,7 +116,7 @@ Host cancellation of a translated region arrives at `frt.poll` and suspension po
  bb_final_raise: finally body, then resume %ex
 ```
 
-Operations: `invoke` `…0C000006`, `exc.class` `0x20_02E040_0C0001F3`, `resume` `…0C000008`. The common recovery item `0x02` (error shape) records the written structure.
+Operations: `invoke` `…010C0006`, `exc.class` `0x20_02E040_010C01F3`, `resume` `…010C0008`. The common recovery item `0x02` (error shape) records the written structure.
 
 `finally` containing `return`, `break` or `continue` discards the pending exception, as in the reference (lint).
 

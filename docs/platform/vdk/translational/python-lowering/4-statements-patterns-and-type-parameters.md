@@ -37,7 +37,7 @@ bb_else:  ...        -> br bb_exit          (else clause: only on normal exhaust
 bb_exit:                                    (break -> bb_exit)
 ```
 
-Every back edge carries a cancellation and fuel point: `frt.poll` (`0x20_12E040_0C0001F4`) inside translated regions that may run long, so that host cancellation (`KeyboardInterrupt` equivalent) works.
+Every back edge carries a cancellation and fuel point: `frt.poll` (`0x20_12E040_010C01F4`) inside translated regions that may run long, so that host cancellation (`KeyboardInterrupt` equivalent) works.
 
 ### 2.3 `for`
 
@@ -88,7 +88,7 @@ A conditional or repeated definition of the same name creates distinct entities;
 
 ### 3.1 Compilation
 
-The subject is evaluated once. Cases are tried in order. The patterns are compiled into a decision tree that preserves the observable order of user-visible operations (`__eq__`, `__len__`, `__getitem__`, `keys`/`get`, attribute loads, guards); tests on builtin types may be merged into `switch` (`…0C000003`) on tags, class ids or integer literals. Bindings happen only when the whole pattern succeeded, before the guard; a failed guard leaves them bound (as in the reference).
+The subject is evaluated once. Cases are tried in order. The patterns are compiled into a decision tree that preserves the observable order of user-visible operations (`__eq__`, `__len__`, `__getitem__`, `keys`/`get`, attribute loads, guards); tests on builtin types may be merged into `switch` (`…010C0003`) on tags, class ids or integer literals. Bindings happen only when the whole pattern succeeded, before the guard; a failed guard leaves them bound (as in the reference).
 
 ### 3.2 Patterns
 

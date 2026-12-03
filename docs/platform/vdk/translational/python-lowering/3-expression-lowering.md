@@ -1,7 +1,7 @@
 # EXPRESSION LOWERING
 
 - **NOTE**: Status **DESIGN**. Index: [`0-index.md`](0-index.md). Words: [`18-sixty-four-bit-word-binding.md`](18-sixty-four-bit-word-binding.md). Reference: language reference chapter 6.
-- **NOTE (notation)**: operations are named as in vbf/6. The lead word of an operation `op` with opcode `n` is `0x20_hhhhhh_0C000000 + n` (mirror, P-PY-20) unless a registry word is named. `frt_py_*` names are runtime imports (a `call` of a `FRIT` entity, preceded in the function run by its `0x83` word). **New** runtime names introduced by this set are marked (+) and listed in doc 13 Section 6.
+- **NOTE (notation)**: operations are named as in vbf/6. The lead word of an operation `op` with opcode `n` is `0x20_hhhhhh_010C0000 + n` (mirror, P-PY-20) unless a registry word is named. `frt_py_*` names are runtime imports (a `call` of a `FRIT` entity, preceded in the function run by its `0x83` word). **New** runtime names introduced by this set are marked (+) and listed in doc 13 Section 6.
 
 ## 1. Universal rules
 
@@ -19,8 +19,8 @@
 | :--- | :--- |
 | `Constant` `None` | unit in result position; in a typed slot the `None` tag of `foption` |
 | `Constant` bool | `iconst` `i1`, or `0x24` words `…2E`/`…2F` in operand position |
-| `Constant` int | `iconst.8/16/32/64` (`0x20_…_0C000018`..`1B`); wider than 64 bits: `cref` of a `WIDEINT` constant (`…0C000014`), only where the static type is `int1k` or `big`; an `int64` context with an out-of-range literal is `ERR_PYL_CONSTANT_RANGE` |
-| `Constant` float | `fconst` (`…0C000012`) with the exact bits |
+| `Constant` int | `iconst.8/16/32/64` (`0x20_…_010C0018`..`1B`); wider than 64 bits: `cref` of a `WIDEINT` constant (`…010C0014`), only where the static type is `int1k` or `big`; an `int64` context with an out-of-range literal is `ERR_PYL_CONSTANT_RANGE` |
+| `Constant` float | `fconst` (`…010C0012`) with the exact bits |
 | `Constant` complex | two `fconst`, `vec.build` |
 | `Constant` str, bytes | `DATA` blob (UTF-8 or raw); `gaddr`/`cref` gives `(ptr, len)`; `str` constants also carry the code point count and, if not ASCII, the index table (doc 6 Section 5) |
 | `Constant` `...` | singleton of its own type; only identity and `repr` |
@@ -58,8 +58,8 @@
 | Python | Static type | Lowering | Word identity |
 | :--- | :--- | :--- | :--- |
 | `+x` | numbers | value (bool becomes int by `zext`) | |
-| `-x` | `int` | `neg` checked: `sub.ovf.s 0, x` | `…0C000026` |
-| `-x` | `float` | `fneg` | `…0C00006E` |
+| `-x` | `int` | `neg` checked: `sub.ovf.s 0, x` | `…010C0026` |
+| `-x` | `float` | `fneg` | `…010C006E` |
 | `~x` | `int` | `not` | `0x20_…_00010000` (`$bnot`, E) |
 | `not x` | any | truth test (Section 5.2), `xor 1` | `$bxor` |
 | user class | | static call of the special method found by doc 5 | `call` |
@@ -184,7 +184,7 @@ Binding is done **at translation time** whenever the callee is statically known:
 | :--- | :--- |
 | module function | `call @fn` |
 | bound method, final or no override | `call` with the receiver first |
-| virtual method | load class id or table pointer, `call.ind` (`…0C0000C1`) with a bounds test on the slot |
+| virtual method | load class id or table pointer, `call.ind` (`…010C00C1`) with a bounds test on the slot |
 | closure or function value | `call.ind` with environment first |
 | class (constructor) | allocation plus `__init__` (doc 5 Section 6) |
 | instance with `__call__` | `call` of that method |
@@ -192,7 +192,7 @@ Binding is done **at translation time** whenever the callee is statically known:
 | C symbol imported from a C block of the same unit | marshal, call the `IMP_NATIVE` symbol (doc 11) |
 | unknown (`Any`) | refused at L1/L2; under `vm_bridge` the whole function is L3 |
 
-A call that can raise and has cleanup or a handler in scope uses `invoke` (`…0C000006`), otherwise `call`. A call in return position is **not** turned into `tailcall`: tracebacks and recursion depth are observable.
+A call that can raise and has cleanup or a handler in scope uses `invoke` (`…010C0006`), otherwise `call`. A call in return position is **not** turned into `tailcall`: tracebacks and recursion depth are observable.
 
 ### 8.3 `super()`
 
@@ -220,7 +220,7 @@ Zero-argument `super().m(...)` inside a method is resolved statically from the M
 | Node | Lowering |
 | :--- | :--- |
 | `Lambda` | an anonymous function (doc 2 Section 3) |
-| `Await` | doc 7 Section 3 (`async.await`, `…0C0000DB`, async header) |
+| `Await` | doc 7 Section 3 (`async.await`, `…010C00DB`, async header) |
 | `Yield`, `YieldFrom` | doc 7 Section 1 |
 
 ## 11. Formatted and template strings
