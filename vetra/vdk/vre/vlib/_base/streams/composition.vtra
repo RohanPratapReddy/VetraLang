@@ -1,0 +1,95 @@
+$lang: 6;
+# composition.vtra : streams built from processing steps and joined ends.
+#   $struct:Transform { ctx, step }      step(ctx, input, final, output, &used, &made) -> int64 consumes input and produces output; with final true no further input comes
+#                                        and the step flushes what it holds; negative is a failure
+#   TransformReader_init(&TransformReader t, &Reader source, &Transform step, &[uint8] storage), Reader_of_transform(&TransformReader t, &Reader out)
+#   Duplex_init(&Duplex d, &Reader incoming, &Writer outgoing), Duplex_read(&Duplex d, &[uint8] dst) -> int64, Duplex_write(&Duplex d, str data) -> int64,
+#   duplex_pair(&MemPipe first, &MemPipe second, &Duplex left, &Duplex right)        two ends: what one writes the other reads
+#   stream_pipeline(&Reader source, &[Transform] steps, &Writer sink, &[uint8] work, &uint64 copied) -> int64
+#       at most PIPELINE_STEPS steps; work is shared evenly between them; the sink is flushed at the end
+$import: ../stdio/direct/errors;
+$import: ../stdio/direct/stream;
+$import: ../stdio/direct/adaptors;
+$import: ../stdio/composed;
+
+$struct:Transform { ptr ctx; $fn(ptr, &[uint8], bool, &[uint8], &uint64, &uint64) -> int64 step; }
+$struct:TransformReader { Reader source; Transform stage; &[uint8] store; uint64 pos; uint64 end; uint64 ended; }
+
+$fn:"TransformReader_init"(&TransformReader t, &Reader source, &Transform stage, &[uint8] storage) {
+    t.source <- *source; t.stage <- *stage; t.store <- storage; t.pos <- 0; t.end <- 0; t.ended <- 0;
+    $ret;
+}
+
+$fn:"io_transform_read_hook"(ptr ctx, &[uint8] dst) -> int64 {
+    $var: &TransformReader t <- ctx as &TransformReader;
+    $var: uint64 used <- 0;
+    $var: uint64 made <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $if (dst.len == 0) { $ret 0; }
+    $loop {
+        used <- 0; made <- 0;
+        st <- t.stage.step(t.stage.ctx, t.store[t.pos:t.end], t.ended == 1, dst, &used, &made);
+        $if (st < 0) { $ret st; }
+        $if (used > t.end - t.pos || made > dst.len) { $ret IO_E_INVAL; }
+        t.pos += used;
+        $if (made > 0) { $ret made as int64; }
+        $if (used > 0) { $continue; }
+        $if (t.ended == 1) {
+            # a step that can neither take what is left nor produce needs more room than the caller gave
+            $if (t.pos < t.end) { $ret IO_E_NOBUFS; }
+            $ret 0;
+        }
+        i <- 0;
+        $while (t.pos + i < t.end) { t.store[i] <- t.store[t.pos + i]; i += 1; }
+        t.end -= t.pos; t.pos <- 0;
+        $if (t.end == t.store.len) { $ret IO_E_NOBUFS; }
+        st <- Reader_read(&t.source, t.store[t.end:t.store.len]);
+        $if (st == IO_E_INTR) { $continue; }
+        $if (st < 0) { $ret st; }
+        $if (st == 0) { t.ended <- 1; }
+        t.end += st as uint64;
+    }
+    $ret 0;
+}
+
+$fn:"Reader_of_transform"(&TransformReader t, &Reader out) { out.ctx <- t as ptr; out.read <- &io_transform_read_hook; $ret; }
+
+$struct:Duplex { Reader incoming; Writer outgoing; }
+
+$fn:"Duplex_init"(&Duplex d, &Reader incoming, &Writer outgoing) { d.incoming <- *incoming; d.outgoing <- *outgoing; $ret; }
+$fn:"Duplex_read"(&Duplex d, &[uint8] dst) -> int64 { $ret Reader_read(&d.incoming, dst); }
+$fn:"Duplex_write"(&Duplex d, str data) -> int64 { $ret Writer_write_all(&d.outgoing, data); }
+
+$fn:"duplex_pair"(&MemPipe first, &MemPipe second, &Duplex left, &Duplex right) {
+    Reader_of_mem_pipe(second, &left.incoming);
+    Writer_of_mem_pipe(first, &left.outgoing);
+    Reader_of_mem_pipe(first, &right.incoming);
+    Writer_of_mem_pipe(second, &right.outgoing);
+    $ret;
+}
+
+$const: uint64 PIPELINE_STEPS <- 8;
+
+$fn:"stream_pipeline"(&Reader source, &[Transform] steps, &Writer sink, &[uint8] work, &uint64 copied) -> int64 {
+    $var: Arr[TransformReader:8] stages;
+    $var: Reader current <- *source;
+    $var: Reader next;
+    $var: uint64 share <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    *copied <- 0;
+    $if (steps.len > PIPELINE_STEPS) { $ret IO_E_INVAL; }
+    $if (steps.len > 0) { share <- work.len // steps.len; $if (share < 16) { $ret IO_E_NOBUFS; } }
+    $while (i < steps.len) {
+        TransformReader_init(&stages[i], &current, &steps[i], work[i * share : (i + 1) * share]);
+        Reader_of_transform(&stages[i], &next);
+        current <- next;
+        i += 1;
+    }
+    st <- io_copy(&current, sink, copied);
+    $if (st < 0) { $ret st; }
+    st <- Writer_flush(sink);
+    $if (st < 0) { $ret st; }
+    $ret 0;
+}

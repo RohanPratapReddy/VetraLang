@@ -1,0 +1,41 @@
+$lang: 6;
+# text_reader.vtra : a byte stream of any supported charset read as UTF-8.
+#   TextReader_init(&TextReader t, &Reader source, uint64 charset, uint64 policy) -> int64     0, or -1 for an unknown charset id
+#   Reader_of_text(&TextReader t, &Reader out)
+#   TextReader_read(&TextReader t, &[uint8] dst) -> int64      UTF-8 bytes (a code point may be split between calls), 0 at the end, a negated errno from the source,
+#       or IO_E_INVAL for input the policy rejects (t.fault holds the cause)
+$import: ./codec;
+$import: ./failures;
+$import: ../../stdio/direct/errors;
+$import: ../../stdio/direct/stream;
+
+$struct:TextReader { Reader source; IncDec decoder; EncError fault; Arr[uint8:256] raw; Arr[uint8:2048] text; uint64 pos; uint64 end; uint64 ended; uint64 failed; }
+
+$fn:"TextReader_init"(&TextReader t, &Reader source, uint64 charset, uint64 policy) -> int64 {
+    t.source <- *source; t.pos <- 0; t.end <- 0; t.ended <- 0; t.failed <- 0;
+    enc_error_clear(&t.fault);
+    $ret enc_incdec_init(&t.decoder, charset, policy);
+}
+
+$fn:"TextReader_read"(&TextReader t, &[uint8] dst) -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 written <- 0;
+    $var: int64 got <- 0;
+    $if (dst.len == 0) { $ret 0; }
+    $while (t.pos == t.end) {
+        $if (t.failed == 1) { $ret IO_E_INVAL; }
+        $if (t.ended == 1) { $ret 0; }
+        got <- Reader_read(&t.source, t.raw[0:256]);
+        $if (got == IO_E_INTR) { $continue; }
+        $if (got < 0) { $ret got; }
+        $if (got == 0) { t.ended <- 1; }
+        written <- 0;
+        $if (enc_incdec_decode(&t.decoder, t.raw[0:got as uint64], got == 0, t.text[0:2048], &written, &t.fault) != 0) { t.failed <- 1; }
+        t.pos <- 0; t.end <- written;
+    }
+    $while (n < dst.len && t.pos < t.end) { dst[n] <- t.text[t.pos]; n += 1; t.pos += 1; }
+    $ret n as int64;
+}
+
+$fn:"io_text_read_hook"(ptr ctx, &[uint8] dst) -> int64 { $ret TextReader_read(ctx as &TextReader, dst); }
+$fn:"Reader_of_text"(&TextReader t, &Reader out) { out.ctx <- t as ptr; out.read <- &io_text_read_hook; $ret; }
