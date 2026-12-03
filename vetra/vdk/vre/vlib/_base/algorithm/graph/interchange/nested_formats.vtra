@@ -1,0 +1,346 @@
+$lang: 6;
+# The bracketed key and value graph format and the markup graph format. The markup format is read from an
+# already parsed markup tree and written as text.
+$import: ./document;
+$import: ../../../../stdlib/file/xml_html/common;
+$import: ../../../../stdlib/file/xml_html/write;
+
+$enum: _KeyKind { End, Word, Quoted, Open, Close }
+
+$struct: _KeyToken { _KeyKind kind; $list[uint8] text; }
+
+$fn: _key_tokens(text: &$list[uint8]) -> Result[$list[_KeyToken], GraphTextFault] {
+    $var: $list[_KeyToken] out <- [];
+    $var: uint64 n <- text.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint8 c <- text[i];
+        $if (markup_blank(c)) { i <- i + 1; }
+        $else $if (c == '#') {
+            $while (i < n && text[i] != '\n') { i <- i + 1; }
+        } $else $if (c == '[') { out.push(_KeyToken { kind: _KeyKind::Open, text: [] }); i <- i + 1; }
+        $else $if (c == ']') { out.push(_KeyToken { kind: _KeyKind::Close, text: [] }); i <- i + 1; }
+        $else $if (c == '"') {
+            $var: uint64 j <- i + 1;
+            $while (j < n && text[j] != '"') { j <- j + 1; }
+            $if (j >= n) { $ret Result[$list[_KeyToken], GraphTextFault]::Err(GraphTextFault::Malformed); }
+            out.push(_KeyToken { kind: _KeyKind::Quoted, text: markup_copy(text, i + 1, j) });
+            i <- j + 1;
+        } $else {
+            $var: uint64 j <- i;
+            $while (j < n && !markup_blank(text[j]) && text[j] != '[' && text[j] != ']') { j <- j + 1; }
+            out.push(_KeyToken { kind: _KeyKind::Word, text: markup_copy(text, i, j) });
+            i <- j;
+        }
+    }
+    out.push(_KeyToken { kind: _KeyKind::End, text: [] });
+    $ret Result[$list[_KeyToken], GraphTextFault]::Ok(out);
+}
+
+# position after the value that starts at at, whether a single token or a bracketed list
+$fn: _key_skip(t: &$list[_KeyToken], at: uint64) -> Option[uint64] {
+    $if (t[at].kind == _KeyKind::Word || t[at].kind == _KeyKind::Quoted) { $ret Option[uint64]::Some(at + 1); }
+    $if (t[at].kind != _KeyKind::Open) { $ret Option[uint64]::None; }
+    $var: uint64 depth <- 0;
+    $var: uint64 i <- at;
+    $while (t[i].kind != _KeyKind::End) {
+        $if (t[i].kind == _KeyKind::Open) { depth <- depth + 1; }
+        $if (t[i].kind == _KeyKind::Close) {
+            depth <- depth - 1;
+            $if (depth == 0) { $ret Option[uint64]::Some(i + 1); }
+        }
+        i <- i + 1;
+    }
+    $ret Option[uint64]::None;
+}
+
+# position of the value of key inside the list that opens at open
+$fn: _key_find(t: &$list[_KeyToken], open: uint64, key: str) -> Option[uint64] {
+    $var: uint64 i <- open + 1;
+    $while (t[i].kind == _KeyKind::Word) {
+        $if (markup_is(&t[i].text, key)) { $ret Option[uint64]::Some(i + 1); }
+        $match: _key_skip(t, i + 1) {
+            Option[uint64]::Some(next) => { i <- next; },
+            Option[uint64]::None => { $ret Option[uint64]::None; },
+        }
+    }
+    $ret Option[uint64]::None;
+}
+
+# every list must be a sequence of key and value pairs closed by a bracket
+$fn: _key_well_formed(t: &$list[_KeyToken]) -> bool {
+    $var: uint64 depth <- 0;
+    $var: bool want_key <- true;
+    $var: uint64 i <- 0;
+    $while (t[i].kind != _KeyKind::End) {
+        $var: _KeyKind k <- t[i].kind;
+        $if (want_key) {
+            $if (k == _KeyKind::Close) { $if (depth == 0) { $ret false; } depth <- depth - 1; }
+            $else $if (k == _KeyKind::Word) { want_key <- false; }
+            $else { $ret false; }
+        } $else {
+            $if (k == _KeyKind::Close) { $ret false; }
+            $if (k == _KeyKind::Open) { depth <- depth + 1; }
+            want_key <- true;
+        }
+        i <- i + 1;
+    }
+    $ret depth == 0 && want_key;
+}
+
+$fn: _key_scalar(t: &$list[_KeyToken], at: Option[uint64]) -> $list[uint8] {
+    $match: at {
+        Option[uint64]::Some(i) => {
+            $if (t[i].kind == _KeyKind::Word || t[i].kind == _KeyKind::Quoted) { $ret markup_copy(&t[i].text, 0, t[i].text.len()); }
+            $ret [];
+        },
+        Option[uint64]::None => { $ret []; },
+    }
+}
+
+# nodes are identified by their id and named by their label, or by the id when unlabelled
+$fn: graph_read_keyed(text: &$list[uint8]) -> Result[GraphDocument, GraphTextFault] {
+    $var: $list[_KeyToken] t <- [];
+    $match: _key_tokens(text) {
+        Result[$list[_KeyToken], GraphTextFault]::Ok(v) => { t <- v; },
+        Result[$list[_KeyToken], GraphTextFault]::Err(e) => { $ret Result[GraphDocument, GraphTextFault]::Err(e); },
+    }
+    $if (!_key_well_formed(&t)) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Malformed); }
+    $var: uint64 i <- 0;
+    $while (t[i].kind == _KeyKind::Word && !markup_is(&t[i].text, "graph")) {
+        $match: _key_skip(&t, i + 1) {
+            Option[uint64]::Some(next) => { i <- next; },
+            Option[uint64]::None => { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Malformed); },
+        }
+    }
+    $if (t[i].kind != _KeyKind::Word || t[i + 1].kind != _KeyKind::Open) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Malformed); }
+    $var: uint64 open <- i + 1;
+    $var: $list[uint8] flag <- _key_scalar(&t, _key_find(&t, open, "directed"));
+    $var: GraphDocument doc <- graph_document_new(markup_is(&flag, "1"));
+    # ids are interned in their own document so that labels may repeat
+    $var: GraphDocument ids <- graph_document_new(false);
+    $var: uint64 pass <- 0;
+    $while (pass < 2) {
+        i <- open + 1;
+        $while (t[i].kind == _KeyKind::Word) {
+            $var: bool node <- markup_is(&t[i].text, "node");
+            $var: bool edge <- markup_is(&t[i].text, "edge");
+            $if ((node && pass == 0) || (edge && pass == 1)) {
+                $if (t[i + 1].kind != _KeyKind::Open) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Malformed); }
+                $if (node) {
+                    $var: $list[uint8] id <- _key_scalar(&t, _key_find(&t, i + 1, "id"));
+                    $if (id.len() == 0 || graph_document_find(&ids, &id).is_some()) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Malformed); }
+                    graph_document_add_node(&mut ids, &id);
+                    $var: $list[uint8] label <- _key_scalar(&t, _key_find(&t, i + 1, "label"));
+                    $if (label.len() == 0) { graph_document_add_node(&mut doc, &id); }
+                    $else { graph_document_add_node(&mut doc, &label); }
+                } $else {
+                    $var: $list[uint8] source <- _key_scalar(&t, _key_find(&t, i + 1, "source"));
+                    $var: $list[uint8] target <- _key_scalar(&t, _key_find(&t, i + 1, "target"));
+                    $var: Option[uint64] a <- graph_document_find(&ids, &source);
+                    $var: Option[uint64] b <- graph_document_find(&ids, &target);
+                    $if (a.is_none() || b.is_none()) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::MissingNode); }
+                    $var: $list[uint8] weight <- _key_scalar(&t, _key_find(&t, i + 1, "weight"));
+                    $if (weight.len() == 0) { weight <- _key_scalar(&t, _key_find(&t, i + 1, "value")); }
+                    graph_document_edge(&mut doc, a.unwrap(), b.unwrap(), &weight);
+                }
+            }
+            $match: _key_skip(&t, i + 1) {
+                Option[uint64]::Some(next) => { i <- next; },
+                Option[uint64]::None => { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Malformed); },
+            }
+        }
+        pass <- pass + 1;
+    }
+    $ret Result[GraphDocument, GraphTextFault]::Ok(doc);
+}
+
+# labels holding quotes or ampersands are refused
+$fn: graph_write_keyed(doc: &GraphDocument) -> Result[$list[uint8], GraphTextFault] {
+    $var: $list[uint8] out <- [];
+    markup_push(&mut out, "graph [\n  directed ");
+    $if (doc.directed) { out.push('1'); } $else { out.push('0'); }
+    out.push('\n');
+    $var: uint64 i <- 0;
+    $while (i < doc.names.len()) {
+        $if (markup_has(&doc.names[i], "\"&")) { $ret Result[$list[uint8], GraphTextFault]::Err(GraphTextFault::Unsupported); }
+        markup_push(&mut out, "  node [ id ");
+        markup_number(&mut out, i);
+        markup_push(&mut out, " label \"");
+        markup_append(&mut out, &doc.names[i]);
+        markup_push(&mut out, "\" ]\n");
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < doc.from.len()) {
+        markup_push(&mut out, "  edge [ source ");
+        markup_number(&mut out, doc.from[i]);
+        markup_push(&mut out, " target ");
+        markup_number(&mut out, doc.to[i]);
+        $if (doc.weights[i].len() > 0) {
+            $if (markup_has(&doc.weights[i], " \t\r\n[]\"")) { $ret Result[$list[uint8], GraphTextFault]::Err(GraphTextFault::Unsupported); }
+            markup_push(&mut out, " weight ");
+            markup_append(&mut out, &doc.weights[i]);
+        }
+        markup_push(&mut out, " ]\n");
+        i <- i + 1;
+    }
+    markup_push(&mut out, "]\n");
+    $ret Result[$list[uint8], GraphTextFault]::Ok(out);
+}
+
+$fn: _tree_is(bytes: &[uint8], word: str) -> bool {
+    $if (bytes.len != word.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < word.len()) {
+        $if (bytes[i] != word[i]) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: _tree_copy(bytes: &[uint8]) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < bytes.len) { out.push(bytes[i]); i <- i + 1; }
+    $ret out;
+}
+
+$fn: _tree_attribute(d: &XDoc, node: uint64, name: str) -> $list[uint8] {
+    $var: uint64 a <- d.nodes[node].attrs;
+    $while (a != 0) {
+        $if (_tree_is(d.arena[d.attrs[a].name_off:d.attrs[a].name_off + d.attrs[a].name_len], name)) { $ret _tree_copy(xml_attr_value(d, a)); }
+        a <- d.attrs[a].next;
+    }
+    $ret [];
+}
+
+# the text of the first "data" child whose key attribute is key
+$fn: _tree_data(d: &XDoc, node: uint64, key: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $if (key.len() == 0) { $ret out; }
+    $var: uint64 c <- d.nodes[node].first;
+    $while (c != 0) {
+        $if (d.nodes[c].kind == XML_ELEMENT && _tree_is(xml_name(d, c), "data")) {
+            $var: $list[uint8] found <- _tree_attribute(d, c, "key");
+            $if (markup_equal(&found, key)) {
+                $var: uint64 s <- d.nodes[c].first;
+                $while (s != 0) {
+                    $if (d.nodes[s].kind == XML_TEXT || d.nodes[s].kind == XML_CDATA) {
+                        $var: $list[uint8] part <- _tree_copy(xml_text_of(d, s));
+                        markup_append(&mut out, &part);
+                    }
+                    s <- d.nodes[s].next;
+                }
+                $ret out;
+            }
+        }
+        c <- d.nodes[c].next;
+    }
+    $ret out;
+}
+
+$fn: _tree_child(d: &XDoc, node: uint64, name: str) -> uint64 {
+    $var: uint64 c <- d.nodes[node].first;
+    $while (c != 0) {
+        $if (d.nodes[c].kind == XML_ELEMENT && _tree_is(xml_name(d, c), name)) { $ret c; }
+        c <- d.nodes[c].next;
+    }
+    $ret 0;
+}
+
+# the first graph of a parsed markup graph document; keys named "name" or "label" name nodes, "weight" weighs edges
+$fn: graph_read_markup_tree(d: &XDoc) -> Result[GraphDocument, GraphTextFault] {
+    $var: uint64 top <- _tree_child(d, 1, "graphml");
+    $if (top == 0) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Malformed); }
+    $var: $list[uint8] name_key <- [];
+    $var: $list[uint8] weight_key <- [];
+    $var: uint64 c <- d.nodes[top].first;
+    $while (c != 0) {
+        $if (d.nodes[c].kind == XML_ELEMENT && _tree_is(xml_name(d, c), "key")) {
+            $var: $list[uint8] label <- _tree_attribute(d, c, "attr.name");
+            $var: $list[uint8] scope <- _tree_attribute(d, c, "for");
+            $if (markup_is(&scope, "node") && (markup_is(&label, "name") || markup_is(&label, "label"))) { name_key <- _tree_attribute(d, c, "id"); }
+            $if (markup_is(&scope, "edge") && markup_is(&label, "weight")) { weight_key <- _tree_attribute(d, c, "id"); }
+        }
+        c <- d.nodes[c].next;
+    }
+    $var: uint64 g <- _tree_child(d, top, "graph");
+    $if (g == 0) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Malformed); }
+    $var: $list[uint8] kind <- _tree_attribute(d, g, "edgedefault");
+    $var: GraphDocument doc <- graph_document_new(markup_is(&kind, "directed"));
+    $var: GraphDocument ids <- graph_document_new(false);
+    c <- d.nodes[g].first;
+    $while (c != 0) {
+        $if (d.nodes[c].kind == XML_ELEMENT && _tree_is(xml_name(d, c), "node")) {
+            $var: $list[uint8] id <- _tree_attribute(d, c, "id");
+            $if (id.len() == 0 || graph_document_find(&ids, &id).is_some()) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Malformed); }
+            graph_document_add_node(&mut ids, &id);
+            $var: $list[uint8] label <- _tree_data(d, c, &name_key);
+            $if (label.len() == 0) { graph_document_add_node(&mut doc, &id); }
+            $else { graph_document_add_node(&mut doc, &label); }
+        }
+        c <- d.nodes[c].next;
+    }
+    c <- d.nodes[g].first;
+    $while (c != 0) {
+        $if (d.nodes[c].kind == XML_ELEMENT && _tree_is(xml_name(d, c), "edge")) {
+            $var: $list[uint8] source <- _tree_attribute(d, c, "source");
+            $var: $list[uint8] target <- _tree_attribute(d, c, "target");
+            $var: Option[uint64] a <- graph_document_find(&ids, &source);
+            $var: Option[uint64] b <- graph_document_find(&ids, &target);
+            $if (a.is_none() || b.is_none()) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::MissingNode); }
+            $var: $list[uint8] weight <- _tree_data(d, c, &weight_key);
+            graph_document_edge(&mut doc, a.unwrap(), b.unwrap(), &weight);
+        }
+        c <- d.nodes[c].next;
+    }
+    $ret Result[GraphDocument, GraphTextFault]::Ok(doc);
+}
+
+$fn: _markup_escaped(out: &mut $list[uint8], s: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len()) {
+        $var: uint8 c <- s[i];
+        $if (c == '&') { markup_push(out, "&amp;"); }
+        $else $if (c == '<') { markup_push(out, "&lt;"); }
+        $else $if (c == '>') { markup_push(out, "&gt;"); }
+        $else $if (c == '"') { markup_push(out, "&quot;"); }
+        $else { out.push(c); }
+        i <- i + 1;
+    }
+}
+
+$fn: graph_write_markup(doc: &GraphDocument) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    markup_push(&mut out, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<graphml xmlns=\"http://graphml.graphdrawing.org/xmlns\">\n");
+    markup_push(&mut out, "  <key id=\"n\" for=\"node\" attr.name=\"name\" attr.type=\"string\"/>\n");
+    markup_push(&mut out, "  <key id=\"w\" for=\"edge\" attr.name=\"weight\" attr.type=\"double\"/>\n  <graph edgedefault=\"");
+    $if (doc.directed) { markup_push(&mut out, "directed"); } $else { markup_push(&mut out, "undirected"); }
+    markup_push(&mut out, "\">\n");
+    $var: uint64 i <- 0;
+    $while (i < doc.names.len()) {
+        markup_push(&mut out, "    <node id=\"n");
+        markup_number(&mut out, i);
+        markup_push(&mut out, "\"><data key=\"n\">");
+        _markup_escaped(&mut out, &doc.names[i]);
+        markup_push(&mut out, "</data></node>\n");
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < doc.from.len()) {
+        markup_push(&mut out, "    <edge source=\"n");
+        markup_number(&mut out, doc.from[i]);
+        markup_push(&mut out, "\" target=\"n");
+        markup_number(&mut out, doc.to[i]);
+        $if (doc.weights[i].len() == 0) { markup_push(&mut out, "\"/>\n"); }
+        $else {
+            markup_push(&mut out, "\"><data key=\"w\">");
+            _markup_escaped(&mut out, &doc.weights[i]);
+            markup_push(&mut out, "</data></edge>\n");
+        }
+        i <- i + 1;
+    }
+    markup_push(&mut out, "  </graph>\n</graphml>\n");
+    $ret out;
+}

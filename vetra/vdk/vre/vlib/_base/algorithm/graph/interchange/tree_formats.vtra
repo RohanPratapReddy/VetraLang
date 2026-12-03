@@ -1,0 +1,276 @@
+$lang: 6;
+# Rooted trees with ordered children, read and written as parenthesized trees with branch lengths or as indented
+# outlines. A parent entry holds the parent position plus one, zero for a root; parents come before children.
+$import: ./document;
+
+$struct: TreeDocument {
+    $list[$list[uint8]] names;
+    $list[$list[uint8]] lengths;
+    $list[uint64] parents;
+}
+
+$fn: tree_document_new() -> TreeDocument {
+    $ret TreeDocument { names: $list[$list[uint8]]::new(), lengths: $list[$list[uint8]]::new(), parents: $list[uint64]::new() };
+}
+
+# parent is a position plus one, or zero for a root
+$fn: tree_document_add(tree: &mut TreeDocument, parent: uint64, name: &$list[uint8]) -> uint64 {
+    $var: $list[uint8] none <- [];
+    tree.names.push(markup_copy(name, 0, name.len()));
+    tree.lengths.push(none);
+    tree.parents.push(parent);
+    $ret tree.names.len() - 1;
+}
+
+# edges from each parent to its children, as a directed graph document
+$fn: tree_document_to_graph_document(tree: &TreeDocument) -> GraphDocument {
+    $var: GraphDocument doc <- graph_document_new(true);
+    $var: uint64 i <- 0;
+    $while (i < tree.names.len()) { graph_document_add_node(&mut doc, &tree.names[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < tree.names.len()) {
+        $if (tree.parents[i] != 0) { graph_document_edge(&mut doc, tree.parents[i] - 1, i, &tree.lengths[i]); }
+        i <- i + 1;
+    }
+    $ret doc;
+}
+
+# blanks and bracketed comments
+$fn: _paren_skip(text: &$list[uint8], at: uint64) -> uint64 {
+    $var: uint64 i <- at;
+    $while (i < text.len()) {
+        $if (markup_blank(text[i])) { i <- i + 1; }
+        $else $if (text[i] == '[') {
+            $while (i < text.len() && text[i] != ']') { i <- i + 1; }
+            $if (i < text.len()) { i <- i + 1; }
+        } $else { $ret i; }
+    }
+    $ret i;
+}
+
+$fn: _paren_delimiter(c: uint8) -> bool { $ret c == '(' || c == ')' || c == ',' || c == ':' || c == ';' || c == '[' || c == '\''; }
+
+# a name and an optional length; unquoted underscores stand for blanks
+$fn: _paren_label(text: &$list[uint8], at: uint64, tree: &mut TreeDocument, node: uint64) -> Result[uint64, GraphTextFault] {
+    $var: uint64 i <- _paren_skip(text, at);
+    $var: $list[uint8] name <- [];
+    $if (i < text.len() && text[i] == '\'') {
+        i <- i + 1;
+        $var: bool closed <- false;
+        $while (i < text.len() && !closed) {
+            $if (text[i] != '\'') { name.push(text[i]); i <- i + 1; }
+            $else $if (i + 1 < text.len() && text[i + 1] == '\'') { name.push('\''); i <- i + 2; }
+            $else { closed <- true; i <- i + 1; }
+        }
+        $if (!closed) { $ret Result[uint64, GraphTextFault]::Err(GraphTextFault::Malformed); }
+    } $else {
+        $while (i < text.len() && !markup_blank(text[i]) && !_paren_delimiter(text[i])) {
+            $if (text[i] == '_') { name.push(' '); } $else { name.push(text[i]); }
+            i <- i + 1;
+        }
+    }
+    tree.names[node] <- name;
+    i <- _paren_skip(text, i);
+    $if (i < text.len() && text[i] == ':') {
+        i <- _paren_skip(text, i + 1);
+        $var: uint64 j <- i;
+        $while (j < text.len() && !markup_blank(text[j]) && !_paren_delimiter(text[j])) { j <- j + 1; }
+        $if (j == i) { $ret Result[uint64, GraphTextFault]::Err(GraphTextFault::Malformed); }
+        tree.lengths[node] <- markup_copy(text, i, j);
+        i <- _paren_skip(text, j);
+    }
+    $ret Result[uint64, GraphTextFault]::Ok(i);
+}
+
+# one tree ended by ";"
+$fn: tree_read_parenthesized(text: &$list[uint8]) -> Result[TreeDocument, GraphTextFault] {
+    $var: TreeDocument tree <- tree_document_new();
+    $var: $list[uint8] none <- [];
+    $var: uint64 node <- tree_document_add(&mut tree, 0, &none);
+    $var: uint64 i <- 0;
+    $var: bool opening <- true;
+    $loop {
+        i <- _paren_skip(text, i);
+        $if (opening && i < text.len() && text[i] == '(') {
+            node <- tree_document_add(&mut tree, node + 1, &none);
+            i <- i + 1;
+            $continue;
+        }
+        $if (opening) {
+            $match: _paren_label(text, i, &mut tree, node) {
+                Result[uint64, GraphTextFault]::Ok(next) => { i <- next; },
+                Result[uint64, GraphTextFault]::Err(e) => { $ret Result[TreeDocument, GraphTextFault]::Err(e); },
+            }
+        }
+        $if (i >= text.len()) { $ret Result[TreeDocument, GraphTextFault]::Err(GraphTextFault::Malformed); }
+        $var: uint8 c <- text[i];
+        i <- i + 1;
+        $if (c == ';') { $break; }
+        $if (tree.parents[node] == 0) { $ret Result[TreeDocument, GraphTextFault]::Err(GraphTextFault::Malformed); }
+        $if (c == ',') {
+            node <- tree_document_add(&mut tree, tree.parents[node], &none);
+            opening <- true;
+        } $else $if (c == ')') {
+            node <- tree.parents[node] - 1;
+            $match: _paren_label(text, i, &mut tree, node) {
+                Result[uint64, GraphTextFault]::Ok(next) => { i <- next; },
+                Result[uint64, GraphTextFault]::Err(e) => { $ret Result[TreeDocument, GraphTextFault]::Err(e); },
+            }
+            opening <- false;
+        } $else {
+            $ret Result[TreeDocument, GraphTextFault]::Err(GraphTextFault::Malformed);
+        }
+    }
+    $if (node != 0 || _paren_skip(text, i) != text.len()) { $ret Result[TreeDocument, GraphTextFault]::Err(GraphTextFault::Malformed); }
+    $ret Result[TreeDocument, GraphTextFault]::Ok(tree);
+}
+
+# first child and next sibling links, as positions plus one; roots form the list that starts at the returned entry
+$struct: _TreeLinks {
+    $list[uint64] first;
+    $list[uint64] next;
+    uint64 root;
+}
+
+$fn: _tree_links(tree: &TreeDocument) -> Result[_TreeLinks, GraphTextFault] {
+    $var: _TreeLinks links <- _TreeLinks { first: $list[uint64]::new(), next: $list[uint64]::new(), root: 0 };
+    $var: uint64 n <- tree.names.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (tree.parents[i] > i) { $ret Result[_TreeLinks, GraphTextFault]::Err(GraphTextFault::Malformed); }
+        links.first.push(0);
+        links.next.push(0);
+        i <- i + 1;
+    }
+    i <- n;
+    $while (i > 0) {
+        i <- i - 1;
+        $var: uint64 p <- tree.parents[i];
+        $if (p == 0) { links.next[i] <- links.root; links.root <- i + 1; }
+        $else { links.next[i] <- links.first[p - 1]; links.first[p - 1] <- i + 1; }
+    }
+    $ret Result[_TreeLinks, GraphTextFault]::Ok(links);
+}
+
+$fn: _paren_write_label(out: &mut $list[uint8], tree: &TreeDocument, node: uint64) -> void {
+    $if (markup_has(&tree.names[node], "()[]':;,_\t\r\n")) {
+        out.push('\'');
+        $var: uint64 i <- 0;
+        $while (i < tree.names[node].len()) {
+            $if (tree.names[node][i] == '\'') { out.push('\''); }
+            out.push(tree.names[node][i]);
+            i <- i + 1;
+        }
+        out.push('\'');
+    } $else {
+        $var: uint64 i <- 0;
+        $while (i < tree.names[node].len()) {
+            $if (tree.names[node][i] == ' ') { out.push('_'); } $else { out.push(tree.names[node][i]); }
+            i <- i + 1;
+        }
+    }
+    $if (tree.lengths[node].len() > 0) { out.push(':'); markup_append(out, &tree.lengths[node]); }
+}
+
+# the document must have exactly one root
+$fn: tree_write_parenthesized(tree: &TreeDocument) -> Result[$list[uint8], GraphTextFault] {
+    $var: _TreeLinks links <- _TreeLinks { first: $list[uint64]::new(), next: $list[uint64]::new(), root: 0 };
+    $match: _tree_links(tree) {
+        Result[_TreeLinks, GraphTextFault]::Ok(v) => { links <- v; },
+        Result[_TreeLinks, GraphTextFault]::Err(e) => { $ret Result[$list[uint8], GraphTextFault]::Err(e); },
+    }
+    $if (links.root == 0 || links.next[links.root - 1] != 0) { $ret Result[$list[uint8], GraphTextFault]::Err(GraphTextFault::Unsupported); }
+    $var: $list[uint8] out <- [];
+    $var: uint64 node <- links.root - 1;
+    $var: bool down <- true;
+    $loop {
+        $if (down && links.first[node] != 0) {
+            out.push('(');
+            node <- links.first[node] - 1;
+            $continue;
+        }
+        _paren_write_label(&mut out, tree, node);
+        $if (tree.parents[node] == 0) { $break; }
+        $if (links.next[node] != 0) {
+            out.push(',');
+            node <- links.next[node] - 1;
+            down <- true;
+        } $else {
+            out.push(')');
+            node <- tree.parents[node] - 1;
+            down <- false;
+        }
+    }
+    out.push(';');
+    $ret Result[$list[uint8], GraphTextFault]::Ok(out);
+}
+
+# one node per line, deeper indentation making a child; several roots are allowed and blank lines are skipped
+$fn: tree_read_outline(text: &$list[uint8]) -> Result[TreeDocument, GraphTextFault] {
+    $var: TreeDocument tree <- tree_document_new();
+    $var: $list[$list[uint8]] lines <- markup_lines(text);
+    # open ancestors and their indentation
+    $var: $list[uint64] nodes <- [];
+    $var: $list[uint64] depths <- [];
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: uint64 pad <- 0;
+        $while (pad < lines[i].len() && lines[i][pad] == ' ') { pad <- pad + 1; }
+        $if (pad < lines[i].len()) {
+            $if (lines[i][pad] == '\t') { $ret Result[TreeDocument, GraphTextFault]::Err(GraphTextFault::Unsupported); }
+            $var: bool popped <- false;
+            $var: uint64 last <- 0;
+            $while (depths.len() > 0 && depths[depths.len() - 1] >= pad) {
+                last <- depths.pop().unwrap();
+                nodes.pop();
+                popped <- true;
+            }
+            # returning to a shallower level must land on a level already used
+            $if (popped && last != pad) { $ret Result[TreeDocument, GraphTextFault]::Err(GraphTextFault::Malformed); }
+            $var: uint64 parent <- 0;
+            $if (nodes.len() > 0) { parent <- nodes[nodes.len() - 1] + 1; }
+            $var: $list[uint8] name <- markup_copy(&lines[i], pad, lines[i].len());
+            nodes.push(tree_document_add(&mut tree, parent, &name));
+            depths.push(pad);
+        }
+        i <- i + 1;
+    }
+    $ret Result[TreeDocument, GraphTextFault]::Ok(tree);
+}
+
+# children are indented by two blanks; lengths are not part of this format
+$fn: tree_write_outline(tree: &TreeDocument) -> Result[$list[uint8], GraphTextFault] {
+    $var: _TreeLinks links <- _TreeLinks { first: $list[uint64]::new(), next: $list[uint64]::new(), root: 0 };
+    $match: _tree_links(tree) {
+        Result[_TreeLinks, GraphTextFault]::Ok(v) => { links <- v; },
+        Result[_TreeLinks, GraphTextFault]::Err(e) => { $ret Result[$list[uint8], GraphTextFault]::Err(e); },
+    }
+    $var: uint64 i <- 0;
+    $while (i < tree.names.len()) {
+        $if (tree.lengths[i].len() > 0 || tree.names[i].len() == 0 || markup_blank(tree.names[i][0]) || markup_has(&tree.names[i], "\r\n")) {
+            $ret Result[$list[uint8], GraphTextFault]::Err(GraphTextFault::Unsupported);
+        }
+        i <- i + 1;
+    }
+    $var: $list[uint8] out <- [];
+    $var: uint64 next <- links.root;
+    $var: uint64 depth <- 0;
+    $while (next != 0) {
+        $var: uint64 node <- next - 1;
+        $var: uint64 k <- 0;
+        $while (k < depth) { markup_push(&mut out, "  "); k <- k + 1; }
+        markup_append(&mut out, &tree.names[node]);
+        out.push('\n');
+        $if (links.first[node] != 0) {
+            next <- links.first[node];
+            depth <- depth + 1;
+        } $else {
+            $while (links.next[node] == 0 && tree.parents[node] != 0) {
+                node <- tree.parents[node] - 1;
+                depth <- depth - 1;
+            }
+            next <- links.next[node];
+        }
+    }
+    $ret Result[$list[uint8], GraphTextFault]::Ok(out);
+}

@@ -1,0 +1,187 @@
+$lang: 6;
+# Line based graph files: edge lists, adjacency lists and the numbered problem format with "p", "e" and "a" lines.
+$import: ./document;
+
+# lines "first second [weight]"; a single word names a node without edges; "#" starts a comment line
+$fn: graph_read_edge_list(text: &$list[uint8], directed: bool) -> Result[GraphDocument, GraphTextFault] {
+    $var: GraphDocument doc <- graph_document_new(directed);
+    $var: $list[$list[uint8]] lines <- markup_lines(text);
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: $list[$list[uint8]] w <- markup_words(&lines[i]);
+        $if (w.len() > 0 && w[0][0] != '#') {
+            $if (w.len() > 3) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Malformed); }
+            $var: uint64 a <- graph_document_node(&mut doc, &w[0]);
+            $if (w.len() > 1) {
+                $var: uint64 b <- graph_document_node(&mut doc, &w[1]);
+                $var: $list[uint8] weight <- [];
+                $if (w.len() == 3) { weight <- markup_copy(&w[2], 0, w[2].len()); }
+                graph_document_edge(&mut doc, a, b, &weight);
+            }
+        }
+        i <- i + 1;
+    }
+    $ret Result[GraphDocument, GraphTextFault]::Ok(doc);
+}
+
+$fn: _line_word_safe(name: &$list[uint8]) -> bool { $ret name.len() > 0 && name[0] != '#' && !markup_has(name, " \t\r\n"); }
+
+$fn: _line_names_safe(doc: &GraphDocument) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < doc.names.len()) {
+        $if (!_line_word_safe(&doc.names[i])) { $ret false; }
+        $match: graph_document_find(doc, &doc.names[i]) {
+            Option[uint64]::Some(k) => { $if (k != i) { $ret false; } },
+            Option[uint64]::None => { $ret false; },
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# names with blanks, leading "#" or duplicates cannot be written
+$fn: graph_write_edge_list(doc: &GraphDocument) -> Result[$list[uint8], GraphTextFault] {
+    $if (!_line_names_safe(doc)) { $ret Result[$list[uint8], GraphTextFault]::Err(GraphTextFault::Unsupported); }
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] linked <- [];
+    $var: uint64 i <- 0;
+    $while (i < doc.names.len()) { linked.push(0); i <- i + 1; }
+    i <- 0;
+    $while (i < doc.from.len()) {
+        $if (doc.weights[i].len() > 0 && markup_has(&doc.weights[i], " \t\r\n")) { $ret Result[$list[uint8], GraphTextFault]::Err(GraphTextFault::Unsupported); }
+        linked[doc.from[i]] <- 1;
+        linked[doc.to[i]] <- 1;
+        i <- i + 1;
+    }
+    # lone nodes come first so that reading keeps them
+    i <- 0;
+    $while (i < doc.names.len()) {
+        $if (linked[i] == 0) { markup_append(&mut out, &doc.names[i]); out.push('\n'); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < doc.from.len()) {
+        markup_append(&mut out, &doc.names[doc.from[i]]);
+        out.push(' ');
+        markup_append(&mut out, &doc.names[doc.to[i]]);
+        $if (doc.weights[i].len() > 0) { out.push(' '); markup_append(&mut out, &doc.weights[i]); }
+        out.push('\n');
+        i <- i + 1;
+    }
+    $ret Result[$list[uint8], GraphTextFault]::Ok(out);
+}
+
+# lines "node neighbour neighbour ..."; the format carries no weights
+$fn: graph_read_adjacency_list(text: &$list[uint8], directed: bool) -> Result[GraphDocument, GraphTextFault] {
+    $var: GraphDocument doc <- graph_document_new(directed);
+    $var: $list[$list[uint8]] lines <- markup_lines(text);
+    $var: $list[uint8] none <- [];
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: $list[$list[uint8]] w <- markup_words(&lines[i]);
+        $if (w.len() > 0 && w[0][0] != '#') {
+            $var: uint64 a <- graph_document_node(&mut doc, &w[0]);
+            $var: uint64 k <- 1;
+            $while (k < w.len()) {
+                $var: uint64 b <- graph_document_node(&mut doc, &w[k]);
+                graph_document_edge(&mut doc, a, b, &none);
+                k <- k + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret Result[GraphDocument, GraphTextFault]::Ok(doc);
+}
+
+# fails for weighted documents rather than dropping the weights
+$fn: graph_write_adjacency_list(doc: &GraphDocument) -> Result[$list[uint8], GraphTextFault] {
+    $if (!_line_names_safe(doc)) { $ret Result[$list[uint8], GraphTextFault]::Err(GraphTextFault::Unsupported); }
+    $var: $list[$list[uint64]] next <- [];
+    $var: uint64 i <- 0;
+    $while (i < doc.names.len()) { next.push($list[uint64]::new()); i <- i + 1; }
+    i <- 0;
+    $while (i < doc.from.len()) {
+        $if (doc.weights[i].len() > 0) { $ret Result[$list[uint8], GraphTextFault]::Err(GraphTextFault::Unsupported); }
+        next[doc.from[i]].push(doc.to[i]);
+        i <- i + 1;
+    }
+    $var: $list[uint8] out <- [];
+    i <- 0;
+    $while (i < doc.names.len()) {
+        markup_append(&mut out, &doc.names[i]);
+        $var: uint64 k <- 0;
+        $while (k < next[i].len()) { out.push(' '); markup_append(&mut out, &doc.names[next[i][k]]); k <- k + 1; }
+        out.push('\n');
+        i <- i + 1;
+    }
+    $ret Result[$list[uint8], GraphTextFault]::Ok(out);
+}
+
+# nodes are numbered from one; "e" lines are undirected edges, "a" lines directed arcs with a weight
+$fn: graph_read_numbered(text: &$list[uint8]) -> Result[GraphDocument, GraphTextFault] {
+    $var: GraphDocument doc <- graph_document_new(false);
+    $var: $list[$list[uint8]] lines <- markup_lines(text);
+    $var: bool declared <- false;
+    $var: uint64 expected <- 0;
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: $list[$list[uint8]] w <- markup_words(&lines[i]);
+        $if (w.len() > 0 && !markup_is(&w[0], "c")) {
+            $if (markup_is(&w[0], "p")) {
+                $if (declared || w.len() != 4) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Malformed); }
+                $var: Option[uint64] n <- markup_parse_number(&w[2]);
+                $var: Option[uint64] m <- markup_parse_number(&w[3]);
+                $if (n.is_none() || m.is_none()) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Malformed); }
+                $var: uint64 k <- 1;
+                $while (k <= n.unwrap()) {
+                    $var: $list[uint8] name <- [];
+                    markup_number(&mut name, k);
+                    graph_document_add_node(&mut doc, &name);
+                    k <- k + 1;
+                }
+                expected <- m.unwrap();
+                declared <- true;
+            } $else {
+                $var: bool arc <- markup_is(&w[0], "a");
+                $if (!declared || (!arc && !markup_is(&w[0], "e")) || w.len() < 3 || w.len() > 4 || (arc && w.len() != 4)) {
+                    $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Malformed);
+                }
+                $if (doc.from.len() > 0 && doc.directed != arc) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Malformed); }
+                doc.directed <- arc;
+                $var: Option[uint64] a <- markup_parse_number(&w[1]);
+                $var: Option[uint64] b <- markup_parse_number(&w[2]);
+                $if (a.is_none() || b.is_none() || a.unwrap() == 0 || b.unwrap() == 0) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Malformed); }
+                $var: $list[uint8] weight <- [];
+                $if (w.len() == 4) { weight <- markup_copy(&w[3], 0, w[3].len()); }
+                $var: Result[bool, GraphTextFault] r <- graph_document_edge(&mut doc, a.unwrap() - 1, b.unwrap() - 1, &weight);
+                $if (r.is_err()) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::MissingNode); }
+            }
+        }
+        i <- i + 1;
+    }
+    $if (!declared || doc.from.len() != expected) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Malformed); }
+    $ret Result[GraphDocument, GraphTextFault]::Ok(doc);
+}
+
+# node names are replaced by their numbers; a directed document needs a weight on every edge
+$fn: graph_write_numbered(doc: &GraphDocument) -> Result[$list[uint8], GraphTextFault] {
+    $var: $list[uint8] out <- [];
+    $if (doc.directed) { markup_push(&mut out, "p sp "); } $else { markup_push(&mut out, "p edge "); }
+    markup_number(&mut out, doc.names.len());
+    out.push(' ');
+    markup_number(&mut out, doc.from.len());
+    out.push('\n');
+    $var: uint64 i <- 0;
+    $while (i < doc.from.len()) {
+        $if (doc.directed && doc.weights[i].len() == 0) { $ret Result[$list[uint8], GraphTextFault]::Err(GraphTextFault::Unsupported); }
+        $if (markup_has(&doc.weights[i], " \t\r\n")) { $ret Result[$list[uint8], GraphTextFault]::Err(GraphTextFault::Unsupported); }
+        $if (doc.directed) { markup_push(&mut out, "a "); } $else { markup_push(&mut out, "e "); }
+        markup_number(&mut out, doc.from[i] + 1);
+        out.push(' ');
+        markup_number(&mut out, doc.to[i] + 1);
+        $if (doc.weights[i].len() > 0) { out.push(' '); markup_append(&mut out, &doc.weights[i]); }
+        out.push('\n');
+        i <- i + 1;
+    }
+    $ret Result[$list[uint8], GraphTextFault]::Ok(out);
+}

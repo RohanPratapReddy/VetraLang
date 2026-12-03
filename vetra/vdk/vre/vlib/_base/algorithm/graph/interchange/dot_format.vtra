@@ -1,0 +1,180 @@
+$lang: 6;
+# The drawing language of graph layout tools. Writing covers nodes, edges and weights. Reading covers one graph
+# with node statements, edge chains and attribute lists; subgraphs, ports and markup identifiers are refused.
+$import: ./document;
+
+$enum: _DotKind { End, Word, Quoted, Punct, Arrow, Line }
+
+$struct: _DotToken { _DotKind kind; $list[uint8] text; }
+
+$fn: _dot_word_byte(c: uint8) -> bool {
+    $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c >= 128;
+}
+
+$fn: _dot_tokens(text: &$list[uint8]) -> Result[$list[_DotToken], GraphTextFault] {
+    $var: $list[_DotToken] out <- [];
+    $var: uint64 n <- text.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint8 c <- text[i];
+        $var: uint8 d <- 0;
+        $if (i + 1 < n) { d <- text[i + 1]; }
+        $if (markup_blank(c)) { i <- i + 1; }
+        $else $if (c == '#' || (c == '/' && d == '/')) {
+            $while (i < n && text[i] != '\n') { i <- i + 1; }
+        } $else $if (c == '/' && d == '*') {
+            i <- i + 2;
+            $while (i + 1 < n && !(text[i] == '*' && text[i + 1] == '/')) { i <- i + 1; }
+            $if (i + 1 >= n) { $ret Result[$list[_DotToken], GraphTextFault]::Err(GraphTextFault::Malformed); }
+            i <- i + 2;
+        } $else $if (c == '-' && (d == '>' || d == '-')) {
+            $if (d == '>') { out.push(_DotToken { kind: _DotKind::Arrow, text: [] }); }
+            $else { out.push(_DotToken { kind: _DotKind::Line, text: [] }); }
+            i <- i + 2;
+        } $else $if (c == '{' || c == '}' || c == '[' || c == ']' || c == ';' || c == ',' || c == '=') {
+            out.push(_DotToken { kind: _DotKind::Punct, text: [c] });
+            i <- i + 1;
+        } $else $if (c == '"') {
+            $var: $list[uint8] s <- [];
+            i <- i + 1;
+            $while (i < n && text[i] != '"') {
+                $if (text[i] == '\\' && i + 1 < n && text[i + 1] == '"') { i <- i + 1; }
+                s.push(text[i]);
+                i <- i + 1;
+            }
+            $if (i >= n) { $ret Result[$list[_DotToken], GraphTextFault]::Err(GraphTextFault::Malformed); }
+            i <- i + 1;
+            out.push(_DotToken { kind: _DotKind::Quoted, text: s });
+        } $else $if (_dot_word_byte(c) || c == '-') {
+            $var: uint64 j <- i + 1;
+            $while (j < n && _dot_word_byte(text[j])) { j <- j + 1; }
+            out.push(_DotToken { kind: _DotKind::Word, text: markup_copy(text, i, j) });
+            i <- j;
+        } $else {
+            $ret Result[$list[_DotToken], GraphTextFault]::Err(GraphTextFault::Unsupported);
+        }
+    }
+    out.push(_DotToken { kind: _DotKind::End, text: [] });
+    $ret Result[$list[_DotToken], GraphTextFault]::Ok(out);
+}
+
+$fn: _dot_punct(t: &$list[_DotToken], at: uint64, c: uint8) -> bool {
+    $ret at < t.len() && t[at].kind == _DotKind::Punct && t[at].text[0] == c;
+}
+
+$fn: _dot_name(t: &$list[_DotToken], at: uint64) -> bool {
+    $ret at < t.len() && (t[at].kind == _DotKind::Word || t[at].kind == _DotKind::Quoted);
+}
+
+# attribute lists starting at at; keeps the value of "weight" and returns the position after them
+$fn: _dot_attributes(t: &$list[_DotToken], at: uint64, weight: &mut $list[uint8]) -> Result[uint64, GraphTextFault] {
+    $var: uint64 i <- at;
+    $while (_dot_punct(t, i, '[')) {
+        i <- i + 1;
+        $while (!_dot_punct(t, i, ']')) {
+            $if (!_dot_name(t, i) || !_dot_punct(t, i + 1, '=') || !_dot_name(t, i + 2)) { $ret Result[uint64, GraphTextFault]::Err(GraphTextFault::Malformed); }
+            $if (markup_is(&t[i].text, "weight")) { *weight <- markup_copy(&t[i + 2].text, 0, t[i + 2].text.len()); }
+            i <- i + 3;
+            $if (_dot_punct(t, i, ',') || _dot_punct(t, i, ';')) { i <- i + 1; }
+        }
+        i <- i + 1;
+    }
+    $ret Result[uint64, GraphTextFault]::Ok(i);
+}
+
+$fn: graph_read_dot(text: &$list[uint8]) -> Result[GraphDocument, GraphTextFault] {
+    $var: $list[_DotToken] t <- [];
+    $match: _dot_tokens(text) {
+        Result[$list[_DotToken], GraphTextFault]::Ok(v) => { t <- v; },
+        Result[$list[_DotToken], GraphTextFault]::Err(e) => { $ret Result[GraphDocument, GraphTextFault]::Err(e); },
+    }
+    $var: uint64 i <- 0;
+    $if (t[i].kind == _DotKind::Word && markup_is(&t[i].text, "strict")) { i <- i + 1; }
+    $var: bool directed <- false;
+    $if (t[i].kind == _DotKind::Word && markup_is(&t[i].text, "digraph")) { directed <- true; }
+    $else $if (!(t[i].kind == _DotKind::Word && markup_is(&t[i].text, "graph"))) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Malformed); }
+    i <- i + 1;
+    $if (_dot_name(&t, i)) { i <- i + 1; }
+    $if (!_dot_punct(&t, i, '{')) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Malformed); }
+    i <- i + 1;
+    $var: GraphDocument doc <- graph_document_new(directed);
+    $while (!_dot_punct(&t, i, '}')) {
+        $if (_dot_punct(&t, i, ';')) { i <- i + 1; $continue; }
+        $if (_dot_punct(&t, i, '{')) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Unsupported); }
+        $if (!_dot_name(&t, i)) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Malformed); }
+        $var: bool bare <- t[i].kind == _DotKind::Word;
+        $if (bare && markup_is(&t[i].text, "subgraph")) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Unsupported); }
+        $var: $list[uint8] weight <- [];
+        $if (bare && (markup_is(&t[i].text, "graph") || markup_is(&t[i].text, "node") || markup_is(&t[i].text, "edge")) && _dot_punct(&t, i + 1, '[')) {
+            $match: _dot_attributes(&t, i + 1, &mut weight) {
+                Result[uint64, GraphTextFault]::Ok(next) => { i <- next; },
+                Result[uint64, GraphTextFault]::Err(e) => { $ret Result[GraphDocument, GraphTextFault]::Err(e); },
+            }
+            $continue;
+        }
+        $if (_dot_punct(&t, i + 1, '=')) {
+            $if (!_dot_name(&t, i + 2)) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Malformed); }
+            i <- i + 3;
+            $continue;
+        }
+        $var: $list[uint64] chain <- [];
+        chain.push(graph_document_node(&mut doc, &t[i].text));
+        i <- i + 1;
+        $while (t[i].kind == _DotKind::Arrow || t[i].kind == _DotKind::Line) {
+            $if ((t[i].kind == _DotKind::Arrow) != directed) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Malformed); }
+            $if (!_dot_name(&t, i + 1)) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Unsupported); }
+            chain.push(graph_document_node(&mut doc, &t[i + 1].text));
+            i <- i + 2;
+        }
+        $match: _dot_attributes(&t, i, &mut weight) {
+            Result[uint64, GraphTextFault]::Ok(next) => { i <- next; },
+            Result[uint64, GraphTextFault]::Err(e) => { $ret Result[GraphDocument, GraphTextFault]::Err(e); },
+        }
+        $var: uint64 k <- 1;
+        $while (k < chain.len()) { graph_document_edge(&mut doc, chain[k - 1], chain[k], &weight); k <- k + 1; }
+    }
+    $if (t[i + 1].kind != _DotKind::End) { $ret Result[GraphDocument, GraphTextFault]::Err(GraphTextFault::Unsupported); }
+    $ret Result[GraphDocument, GraphTextFault]::Ok(doc);
+}
+
+# a quoted string can hold a quote but cannot end in a backslash
+$fn: _dot_quote(out: &mut $list[uint8], s: &$list[uint8]) -> bool {
+    $if (s.len() > 0 && s[s.len() - 1] == '\\') { $ret false; }
+    out.push('"');
+    $var: uint64 i <- 0;
+    $while (i < s.len()) {
+        $if (s[i] == '"') { out.push('\\'); }
+        out.push(s[i]);
+        i <- i + 1;
+    }
+    out.push('"');
+    $ret true;
+}
+
+$fn: graph_write_dot(doc: &GraphDocument) -> Result[$list[uint8], GraphTextFault] {
+    $var: $list[uint8] out <- [];
+    $if (doc.directed) { markup_push(&mut out, "digraph {\n"); } $else { markup_push(&mut out, "graph {\n"); }
+    $var: uint64 i <- 0;
+    $while (i < doc.names.len()) {
+        markup_push(&mut out, "  ");
+        $if (!_dot_quote(&mut out, &doc.names[i])) { $ret Result[$list[uint8], GraphTextFault]::Err(GraphTextFault::Unsupported); }
+        markup_push(&mut out, ";\n");
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < doc.from.len()) {
+        markup_push(&mut out, "  ");
+        _dot_quote(&mut out, &doc.names[doc.from[i]]);
+        $if (doc.directed) { markup_push(&mut out, " -> "); } $else { markup_push(&mut out, " -- "); }
+        _dot_quote(&mut out, &doc.names[doc.to[i]]);
+        $if (doc.weights[i].len() > 0) {
+            markup_push(&mut out, " [weight=");
+            $if (!_dot_quote(&mut out, &doc.weights[i])) { $ret Result[$list[uint8], GraphTextFault]::Err(GraphTextFault::Unsupported); }
+            out.push(']');
+        }
+        markup_push(&mut out, ";\n");
+        i <- i + 1;
+    }
+    markup_push(&mut out, "}\n");
+    $ret Result[$list[uint8], GraphTextFault]::Ok(out);
+}

@@ -1,0 +1,209 @@
+$lang: 6;
+# A graph as read from or written to a file: named nodes, edges between node positions and the weight of each
+# edge kept as the text the file held, so no precision is lost. Also the byte helpers the format readers share.
+$import: ../routing_graph;
+$import: ../../core/core;
+
+$enum: GraphTextFault { Malformed, Unsupported, MissingNode }
+
+$struct: GraphDocument {
+    $list[$list[uint8]] names;
+    $list[uint64] same_hash;
+    $dict[uint64, uint64] heads;
+    $list[uint64] from;
+    $list[uint64] to;
+    $list[$list[uint8]] weights;
+    bool directed;
+}
+
+$fn: graph_document_new(directed: bool) -> GraphDocument {
+    $ret GraphDocument {
+        names: $list[$list[uint8]]::new(), same_hash: $list[uint64]::new(), heads: $dict[uint64, uint64]::new(),
+        from: $list[uint64]::new(), to: $list[uint64]::new(), weights: $list[$list[uint8]]::new(), directed: directed
+    };
+}
+
+$fn: markup_push(out: &mut $list[uint8], text: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < text.len()) { out.push(text[i]); i <- i + 1; }
+}
+
+$fn: markup_append(out: &mut $list[uint8], bytes: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < bytes.len()) { out.push(bytes[i]); i <- i + 1; }
+}
+
+$fn: markup_copy(text: &$list[uint8], start: uint64, end: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- start;
+    $while (i < end) { out.push(text[i]); i <- i + 1; }
+    $ret out;
+}
+
+$fn: markup_is(bytes: &$list[uint8], word: str) -> bool {
+    $if (bytes.len() != word.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < word.len()) {
+        $if (bytes[i] != word[i]) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: markup_equal(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $if (a[i] != b[i]) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: markup_blank(c: uint8) -> bool { $ret c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+
+$fn: markup_has(bytes: &$list[uint8], members: str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < bytes.len()) {
+        $var: uint64 k <- 0;
+        $while (k < members.len()) {
+            $if (bytes[i] == members[k]) { $ret true; }
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: markup_number(out: &mut $list[uint8], value: uint64) -> void {
+    $var: $list[uint8] reversed <- [];
+    $var: uint64 v <- value;
+    $loop {
+        reversed.push('0' + ((v % 10) as uint8));
+        v <- v / 10;
+        $if (v == 0) { $break; }
+    }
+    $while (reversed.len() > 0) { out.push(reversed.pop().unwrap()); }
+}
+
+# plain decimal digits only
+$fn: markup_parse_number(bytes: &$list[uint8]) -> Option[uint64] {
+    $if (bytes.len() == 0 || bytes.len() > 18) { $ret Option[uint64]::None; }
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < bytes.len()) {
+        $if (bytes[i] < '0' || bytes[i] > '9') { $ret Option[uint64]::None; }
+        v <- v * 10 + (bytes[i] - '0') as uint64;
+        i <- i + 1;
+    }
+    $ret Option[uint64]::Some(v);
+}
+
+# the lines of a text without their line ends
+$fn: markup_lines(text: &$list[uint8]) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] out <- [];
+    $var: uint64 start <- 0;
+    $var: uint64 i <- 0;
+    $while (i <= text.len()) {
+        $if (i == text.len() || text[i] == '\n') {
+            $var: uint64 end <- i;
+            $if (end > start && text[end - 1] == '\r') { end <- end - 1; }
+            $if (!(i == text.len() && start == i)) { out.push(markup_copy(text, start, end)); }
+            start <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: markup_words(line: &$list[uint8]) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < line.len()) {
+        $if (markup_blank(line[i])) { i <- i + 1; }
+        $else {
+            $var: uint64 j <- i;
+            $while (j < line.len() && !markup_blank(line[j])) { j <- j + 1; }
+            out.push(markup_copy(line, i, j));
+            i <- j;
+        }
+    }
+    $ret out;
+}
+
+$fn: _document_hash(name: &$list[uint8]) -> uint64 {
+    $var: uint64 h <- 14695981039346656037;
+    $var: uint64 i <- 0;
+    $while (i < name.len()) { h <- (h ^ (name[i] as uint64)) * 1099511628211; i <- i + 1; }
+    $ret h;
+}
+
+# always makes a new node, even when the name is already present
+$fn: graph_document_add_node(doc: &mut GraphDocument, name: &$list[uint8]) -> uint64 {
+    $var: uint64 at <- doc.names.len();
+    $var: uint64 h <- _document_hash(name);
+    $var: uint64 older <- 0;
+    $match: doc.heads.get(h) {
+        Option[uint64]::Some(i) => { older <- i + 1; },
+        Option[uint64]::None => { },
+    }
+    doc.names.push(markup_copy(name, 0, name.len()));
+    doc.same_hash.push(older);
+    doc.heads.put(h, at);
+    $ret at;
+}
+
+$fn: graph_document_find(doc: &GraphDocument, name: &$list[uint8]) -> Option[uint64] {
+    $match: doc.heads.get(_document_hash(name)) {
+        Option[uint64]::None => { $ret Option[uint64]::None; },
+        Option[uint64]::Some(first) => {
+            $var: uint64 next <- first + 1;
+            $while (next != 0) {
+                $if (markup_equal(&doc.names[next - 1], name)) { $ret Option[uint64]::Some(next - 1); }
+                next <- doc.same_hash[next - 1];
+            }
+            $ret Option[uint64]::None;
+        },
+    }
+}
+
+# the node of that name, made when absent
+$fn: graph_document_node(doc: &mut GraphDocument, name: &$list[uint8]) -> uint64 {
+    $match: graph_document_find(doc, name) {
+        Option[uint64]::Some(i) => { $ret i; },
+        Option[uint64]::None => { $ret graph_document_add_node(doc, name); },
+    }
+}
+
+# an empty weight means the edge has none
+$fn: graph_document_edge(doc: &mut GraphDocument, from: uint64, to: uint64, weight: &$list[uint8]) -> Result[bool, GraphTextFault] {
+    $if (from >= doc.names.len() || to >= doc.names.len()) { $ret Result[bool, GraphTextFault]::Err(GraphTextFault::MissingNode); }
+    doc.from.push(from);
+    doc.to.push(to);
+    doc.weights.push(markup_copy(weight, 0, weight.len()));
+    $ret Result[bool, GraphTextFault]::Ok(true);
+}
+
+# a graph over node positions; edges without a weight count one, and weight_of turns weight text into a number
+$fn: graph_document_to_graph(doc: &GraphDocument, weight_of: Fn(&$list[uint8]) -> Option[float64]) -> Result[Graph[uint64], GraphTextFault] {
+    $var: Fn(&$list[uint8]) -> Option[float64] convert <- weight_of;
+    $var: Graph[uint64] g <- Graph[uint64]::new();
+    $var: uint64 i <- 0;
+    $while (i < doc.names.len()) { g.add_node(i); i <- i + 1; }
+    i <- 0;
+    $while (i < doc.from.len()) {
+        $var: float64 w <- 1.0;
+        $if (doc.weights[i].len() > 0) {
+            $match: convert(&doc.weights[i]) {
+                Option[float64]::Some(v) => { w <- v; },
+                Option[float64]::None => { $ret Result[Graph[uint64], GraphTextFault]::Err(GraphTextFault::Malformed); },
+            }
+        }
+        $var: Result[bool, AlgoError] added <- Result[bool, AlgoError]::Ok(true);
+        $if (doc.directed) { added <- g.add_edge(doc.from[i], doc.to[i], w); }
+        $else { added <- g.add_undirected_edge(doc.from[i], doc.to[i], w); }
+        $if (added.is_err()) { $ret Result[Graph[uint64], GraphTextFault]::Err(GraphTextFault::Malformed); }
+        i <- i + 1;
+    }
+    $ret Result[Graph[uint64], GraphTextFault]::Ok(g);
+}
