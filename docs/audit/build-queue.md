@@ -7,20 +7,20 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| sealing | sealing and command line | `docs/platform/seal`, `docs/cli` | `vdk/tools/{vcmd,vetrac/encrypt,vetrac/ec}` |
 | tools | development tools | `docs/platform/vdk` tool pages except the debugger | `vdk/tools/{vfmt,vpackage,var,vetradoc,vetrap}` |
 | runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
+| virtualization | virtualization libraries | `docs/non-std/virt` | library packages as the documents name them; no host changes |
 
 ## Queued, in order
 | Order | Item | Design | Code | Note |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | virtualization | `docs/non-std/virt`, `docs/non-std` remainder | to be placed | host is itself a guest: no virtualization installs |
-| 2 | bootstrap | `docs/vetra` | `vdk/tools/vetrac/seed` | after the compiler |
-| 3 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | second pass done, far from done; waits behind items not yet started |
-| 4 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` | second pass done, far from done |
-| 5 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | second pass done: 111 written, 32 partial, 1 absent; needs compiling |
-| 6 | structures | `structures.vcf`, `docs/std/math` outside adv-math-calc (11 documents largely unbuilt) | `vlib/_base/{algorithm,container,math}` | second pass done |
-| 7 | translation | C beyond the subset, C++, Rust, Go, Java, JavaScript, TypeScript, Python, Ruby, `_to` | `vdk/tools/vetrac/translational` | llvm and C subset done; resume list in `docs/audit/translational-lowering.md` |
+| 1 | bootstrap | `docs/vetra` | `vdk/tools/vetrac/seed` | after the compiler |
+| 2 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | second pass done, far from done; waits behind items not yet started |
+| 3 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` | second pass done, far from done |
+| 4 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | second pass done: 111 written, 32 partial, 1 absent; needs compiling |
+| 5 | structures | `structures.vcf`, `docs/std/math` outside adv-math-calc (11 documents largely unbuilt) | `vlib/_base/{algorithm,container,math}` | second pass done |
+| 6 | translation | C beyond the subset, C++, Rust, Go, Java, JavaScript, TypeScript, Python, Ruby, `_to` | `vdk/tools/vetrac/translational` | llvm and C subset done; resume list in `docs/audit/translational-lowering.md` |
+| 7 | sealing and command line | `docs/platform/seal`, `docs/cli` | `vdk/tools/{vcmd,vetrac/encrypt}` | verify and inspect done; resume list in `docs/audit/seal-and-cli.md` |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
