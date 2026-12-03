@@ -20,6 +20,7 @@
 | Crash when a deferred statement is followed by a `$match` whose arms all return (`vndi` providers, session and package) | fixed | `lang/defer_closed_match` |
 | Children of a package facade declared with a plain `$module: name;` were unreachable (the whole `os/services` facade among them) | fixed | `lang/facade_children_use` |
 | Text compared with or added to a byte slice | fixed | `lang/text_beside_bytes` |
+| The complement of a literal in an unsigned type (`~0x7F` in `uint32`); bit operations on literals with the top bit | fixed | `lang/literal_complement`, `lang/err_literal_complement` |
 | Function types written `fn(T) -> U`; `sqrt(x)` and `fabs(x)` of binary64; `__bitcast_f64__` of an unsigned word | fixed | `lang/float_roots`; hardware models of `vlib` compile |
 | A literal shifted into the top bit in an unsigned context (`1 <&s 63`) | fixed | `lang/literal_top_bit` |
 | State machine guards comparing two names, or a name with `Enum::Variant` | fixed | `lang/stmac_guard_names`; `algorithm/core` compiles |

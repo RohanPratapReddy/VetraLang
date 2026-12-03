@@ -4203,7 +4203,8 @@ $fn: coerce(ptr cx, int64 want) -> bool {
         }
         $if (want == T_BOOL) { p_fail(cx, E_TYPE_MISMATCH, "an integer is not a bool"); $ret false; }
         $if (ty_is_int(want)) {
-            $if (!(rd(cx, P_BIG) == 2 && ty_bits(want) == 64) && !ty_fits(want, rd(cx, P_V), rd(cx, P_BIG))) {
+            $if (rd(cx, P_BIG) == 4 && ty_is_unsigned(want) && ty_fits(want, ~rd(cx, P_V), 0)) { wr(cx, P_V, ty_normalize(want, rd(cx, P_V))); }
+            $else $if (!(rd(cx, P_BIG) == 2 && ty_bits(want) == 64) && !ty_fits(want, rd(cx, P_V), rd(cx, P_BIG) & 1)) {
                 # the first stage dialect takes a literal of 64 bits as its bit pattern
                 $if ((rd(cx, C_FLAGS) & F_SEED) == 0 || ty_bits(want) != 64) { p_fail(cx, E_CONST_RANGE, ty_name(want)); $ret false; }
             }
@@ -4350,7 +4351,7 @@ $fn: fold(ptr cx, int64 op, int64 t) -> void {
     $var: int64 b <- rd(cx, P_V);
     $var: int64 big <- rd(cx, P_L_BIG) | rd(cx, P_BIG);
     $var: int64 uns <- 0;
-    $if (ty_is_unsigned(t) || t == T_PTR || big != 0) { uns <- 1; }
+    $if (ty_is_unsigned(t) || t == T_PTR || (big & 3) != 0) { uns <- 1; }
     $var: int64 r <- 0;
     $var: int64 ovf <- 0;
     $var: int64 rt <- t;
@@ -4447,6 +4448,9 @@ $fn: fold(ptr cx, int64 op, int64 t) -> void {
         p_set(cx, 0, T_ILIT, r);
         # a literal shifted into the top bit is a bit pattern: it fits either 64 bit integer type
         $if (op == VO_SHL && a > 0 && r < 0) { wr(cx, P_BIG, 2); }
+        $if ((op == VO_AND || op == VO_OR || op == VO_XOR) && r < 0) {
+            $if ((big & 4) != 0) { wr(cx, P_BIG, 4); } $else $if ((big & 3) != 0) { wr(cx, P_BIG, 2); }
+        }
     } $else { p_const(cx, t, ty_normalize(t, r)); }
 }
 $fn: ty_mask(int64 bits) -> int64 { $if (bits >= 64) { $ret -1; } $ret (1 <&s bits) - 1; }
@@ -5076,7 +5080,14 @@ $fn: parse_unary(ptr cx) -> void {
         $var: int64 t2 <- rd(cx, P_T);
         $if (t2 == T_ERR) { $ret; }
         $if (!(ty_is_int(t2) || t2 == T_ILIT)) { p_fail(cx, E_BAD_OPERAND, "~ needs an integer"); $ret; }
-        $if (rd(cx, P_K) == 0) { p_set(cx, 0, t2, ty_normalize(t2, ~rd(cx, P_V))); $ret; }
+        $if (rd(cx, P_K) == 0) {
+            $var: int64 plain <- rd(cx, P_V);
+            $var: int64 pat <- rd(cx, P_BIG);
+            p_set(cx, 0, t2, ty_normalize(t2, ~plain));
+            # the complement of a literal fits an unsigned type that holds the literal
+            $if (t2 == T_ILIT && pat == 0 && plain >= 0) { wr(cx, P_BIG, 4); }
+            $ret;
+        }
         $var: int64 v2 <- mat(cx);
         p_set(cx, 1, t2, vir_def(cx, VO_NOT | ((t2) <&s 8), t2, v2, 0, 0));
         $ret;
