@@ -613,7 +613,7 @@ $const: int64 CP_FREE_T0 <- 272;
 $const: int64 CP_TOTAL_T1 <- 280;
 $const: int64 CP_TOTAL_T3 <- 288;
 $const: int64 CP_TOTAL_T5 <- 296;
-$const: int64 CP_SIZE <- 320;
+$const: int64 CP_SIZE <- 512;
 
 # reads a small file into buf (at most max - 1 bytes, terminated); returns the byte count or minus one
 $fn: vm_read_file(ptr path, ptr buf, int64 max) -> int64 {
@@ -668,16 +668,134 @@ $fn: vm_count_list(ptr text, int64 n) -> int64 {
     }
     $ret count;
 }
-# fills the capability record from what the operating system exposes: the exposed topology is the topology
-$fn: vm_cap_probe(ptr rec) -> int64 {
-    vm_mem_zero(rec, CP_SIZE);
-    $var: ptr buf <- vm_map(65536);
+
+# ---------------------------------------------------------------------------
+# the rest of the capability record: what the host adds as optional layers, the backends of the tiers, and the probe under another root (so that a described host can be read the same way)
+# ---------------------------------------------------------------------------
+$const: int64 CP_DENIED_MASK <- 320;
+$const: int64 CP_TIER_MASK <- 328;
+# six words, one latency class per tier
+$const: int64 CP_LAT_CLASS <- 336;
+$const: int64 CP_MADVISE_MASK <- 384;
+$const: int64 CP_UFFD <- 392;
+$const: int64 CP_MEMFD <- 400;
+$const: int64 CP_DAX <- 408;
+$const: int64 CP_MPK <- 416;
+$const: int64 CP_MTE <- 424;
+$const: int64 CP_CHERI <- 432;
+
+# dst = root followed by rel (both ended by a zero byte); dst holds 4096 bytes
+$fn: vm_path_join(ptr dst, ptr root, ptr rel) -> void {
+    $var: int64 n <- 0;
+    $var: int64 i <- 0;
+    $while (n < 4000 && vm_u8(root + i) != 0) { store_u8(dst + n, load_u8(root + i)); n <- n + 1; i <- i + 1; }
+    i <- 0;
+    $while (n < 4095 && vm_u8(rel + i) != 0) { store_u8(dst + n, load_u8(rel + i)); n <- n + 1; i <- i + 1; }
+    store_u8(dst + n, 0 as uint8);
+}
+$fn: vm_read_under(ptr root, ptr rel, ptr path, ptr buf, int64 max) -> int64 { vm_path_join(path, root, rel); $ret vm_read_file(path, buf, max); }
+# the position of a word of the text that is bounded by blanks or the ends of lines, or minus one
+$fn: vm_find_word(ptr text, int64 n, ptr key, int64 klen) -> int64 {
+    $var: int64 i <- 0;
+    $while (i + klen <= n) {
+        $var: int64 k <- 0;
+        $while (k < klen && vm_u8(text + i + k) == vm_u8(key + k)) { k <- k + 1; }
+        $if (k == klen) {
+            $var: int64 left <- 1;
+            $if (i > 0) { left <- 0; $var: int64 a <- vm_u8(text + i - 1); $if (a == 32 || a == 9 || a == 10) { left <- 1; } }
+            $var: int64 right <- 1;
+            $if (i + klen < n) { right <- 0; $var: int64 b <- vm_u8(text + i + klen); $if (b == 32 || b == 9 || b == 10) { right <- 1; } }
+            $if (left == 1 && right == 1) { $ret i; }
+        }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+# the page size that the loader was told (pairs of words in the auxiliary vector, type six)
+$fn: vm_parse_auxv_page(ptr buf, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $while (i + 16 <= n) {
+        $var: int64 t <- vm_rd(buf, i);
+        $if (t == 6) { $ret vm_rd(buf, i + 8); }
+        $if (t == 0) { $break; }
+        i <- i + 16;
+    }
+    $ret 0;
+}
+# the layers and devices that are optional: each probe is one read, and a read that fails is a recorded absence
+$fn: vm_cap_probe_extra(ptr rec, ptr root) -> int64 {
+    $var: ptr buf <- vm_map(131072);
     $if (buf as int64 == 0) { $ret vm_fail(VM_E_CAPABILITY_INVALID); }
-    vm_wr(rec, CP_PAGE_SIZE, 4096);
-    vm_wr(rec, CP_NUMA_NODES, 1);
-    vm_wr(rec, CP_CPU_COUNT, 1);
-    vm_wr(rec, CP_ARCH, 1);
-    $var: int64 n <- vm_read_file("/proc/meminfo", buf, 65536);
+    $var: ptr path <- buf + 126976;
+    $var: int64 n <- vm_read_under(root, "/proc/self/auxv", path, buf, 4096);
+    $if (n >= 16) { $var: int64 pg <- vm_parse_auxv_page(buf, n); $if (pg >= 512 && vm_is_pow2(pg)) { vm_wr(rec, CP_PAGE_SIZE, pg); } }
+    n <- vm_read_under(root, "/proc/cpuinfo", path, buf, 65536);
+    $if (n > 0) {
+        $if (vm_find_word(buf, n, "pku", 3) >= 0 && vm_find_word(buf, n, "ospke", 5) >= 0) { vm_wr(rec, CP_MPK, 1); }
+        $if (vm_find_word(buf, n, "mte", 3) >= 0) { vm_wr(rec, CP_MTE, 1); }
+    }
+    n <- vm_read_under(root, "/sys/block/nvme0n1/size", path, buf, 64);
+    $if (n > 0) { vm_wr(rec, CP_HAS_NVME_DIRECT, 1); }
+    n <- vm_read_under(root, "/proc/mounts", path, buf, 65536);
+    $if (n > 0 && (vm_find_word(buf, n, "dax", 3) >= 0 || vm_find_after(buf, n, ",dax,", 5) >= 0 || vm_find_after(buf, n, ",dax=", 5) >= 0 || vm_find_after(buf, n, ",dax ", 5) >= 0)) { vm_wr(rec, CP_DAX, 1); }
+    # a region of the expander shows as a device of the bus or as a node that has memory and no processor
+    n <- vm_read_under(root, "/sys/bus/cxl/devices/mem0/numa_node", path, buf, 64);
+    $if (n > 0) { vm_wr(rec, CP_HAS_CXL, 1); }
+    $var: int64 k <- 1;
+    $while (k < 8) {
+        $var: Arr[uint8:64] rel;
+        $var: ptr r <- (&rel) as ptr;
+        vm_mem_copy(r, "/sys/devices/system/node/node0/meminfo", 39);
+        store_u8(r + 29, (48 + k) as uint8);
+        n <- vm_read_under(root, r, path, buf, 8192);
+        $if (n > 0) {
+            $var: int64 mt <- vm_find_after(buf, n, "MemTotal:", 9);
+            $var: int64 kb <- 0;
+            $if (mt >= 0) { kb <- vm_parse_dec(buf, n, mt); }
+            vm_mem_copy(r + 31, "cpulist", 8);
+            $var: int64 cn <- vm_read_under(root, r, path, buf, 4096);
+            $if (kb > 0 && cn >= 0 && (cn == 0 || vm_u8(buf) < 48 || vm_u8(buf) > 57)) { vm_wr(rec, CP_HAS_CXL, 1); vm_wr(rec, CP_CXL_BYTES, vm_rd(rec, CP_CXL_BYTES) + kb * 1024); }
+        }
+        k <- k + 1;
+    }
+    $if (vm_rd(rec, CP_HAS_CXL) != 0 && vm_rd(rec, CP_CXL_BYTES) <= 0) { vm_wr(rec, CP_CXL_BYTES, vm_rd(rec, CP_MEM_TOTAL_KB) * 256); }
+    $if (vm_rd(rec, CP_CGROUP_LIMIT) == 0) {
+        # the first version of the control groups: a huge value means no limit
+        n <- vm_read_under(root, "/sys/fs/cgroup/memory/memory.limit_in_bytes", path, buf, 64);
+        $if (n > 0 && n < 19) { $var: int64 lv <- vm_parse_dec(buf, n, 0); $if (lv > 0) { vm_wr(rec, CP_CGROUP_LIMIT, lv); } }
+    }
+    # advice, user faults and anonymous files need calls that this host table does not offer: they are recorded as absent and nothing depends on them
+    vm_wr(rec, CP_MADVISE_MASK, 0); vm_wr(rec, CP_UFFD, 0); vm_wr(rec, CP_MEMFD, 0); vm_wr(rec, CP_CHERI, 0);
+    $sys_munmap(buf, 131072);
+    $ret 0;
+}
+# the derived words: calls that are denied, the tiers with a real device behind them, the latency class of every tier
+$fn: vm_cap_derive(ptr rec) -> void {
+    vm_wr(rec, CP_DENIED_MASK, vm_deny_mask);
+    $var: int64 m <- 0;
+    $if (vm_rd(rec, CP_HAS_GPU) != 0) { m <- m | 2; }
+    $if (vm_rd(rec, CP_NUMA_NODES) > 1 || vm_rd(rec, CP_HUGE_SIZE) != 0) { m <- m | 4; }
+    $if (vm_rd(rec, CP_HAS_CXL) != 0) { m <- m | 8; }
+    $if (vm_rd(rec, CP_HAS_NVME_DIRECT) != 0 || vm_rd(rec, CP_DAX) != 0) { m <- m | 32; }
+    vm_wr(rec, CP_TIER_MASK, m);
+    $var: int64 t <- 0;
+    $while (t < VM_TIER_COUNT) {
+        $var: int64 lat <- vm_default_latency(t);
+        $if (t == 1 && vm_rd(rec, CP_LAT_T1) > 0) { lat <- vm_rd(rec, CP_LAT_T1); }
+        $if (t == 3 && vm_rd(rec, CP_LAT_T3) > 0) { lat <- vm_rd(rec, CP_LAT_T3); }
+        $if (t == 5 && vm_rd(rec, CP_LAT_T5) > 0) { lat <- vm_rd(rec, CP_LAT_T5); }
+        vm_wr(rec, CP_LAT_CLASS + t * 8, lat);
+        t <- t + 1;
+    }
+}
+# the probe of a host that is described by a tree of files under root (the empty root is this host); never faults
+$fn: vm_cap_probe_at(ptr rec, ptr root) -> int64 {
+    $var: ptr buf <- vm_map(131072);
+    $if (buf as int64 == 0) { $ret vm_fail(VM_E_CAPABILITY_INVALID); }
+    $var: ptr path <- buf + 126976;
+    vm_mem_zero(rec, CP_SIZE);
+    vm_wr(rec, CP_PAGE_SIZE, 4096); vm_wr(rec, CP_NUMA_NODES, 1); vm_wr(rec, CP_CPU_COUNT, 1); vm_wr(rec, CP_ARCH, 1);
+    $var: int64 n <- vm_read_under(root, "/proc/meminfo", path, buf, 65536);
     $if (n > 0) {
         $var: int64 p <- vm_find_after(buf, n, "MemTotal:", 9);
         $if (p >= 0) { vm_wr(rec, CP_MEM_TOTAL_KB, vm_parse_dec(buf, n, p)); }
@@ -686,31 +804,32 @@ $fn: vm_cap_probe(ptr rec) -> int64 {
         p <- vm_find_after(buf, n, "SwapTotal:", 10);
         $if (p >= 0) { vm_wr(rec, CP_SWAP_TOTAL_KB, vm_parse_dec(buf, n, p)); }
         p <- vm_find_after(buf, n, "Hugepagesize:", 13);
-        $if (p >= 0) { $var: int64 hk <- vm_parse_dec(buf, n, p); $if (hk > 0) { vm_wr(rec, CP_HUGE_SIZE, hk * 1024); } }
+        $if (p >= 0) { $var: int64 hk <- vm_parse_dec(buf, n, p); $if (hk > 0 && vm_is_pow2(hk * 1024)) { vm_wr(rec, CP_HUGE_SIZE, hk * 1024); } }
     }
-    n <- vm_read_file("/sys/devices/system/node/online", buf, 4096);
+    n <- vm_read_under(root, "/sys/devices/system/node/online", path, buf, 4096);
     $if (n > 0) { $var: int64 nn <- vm_count_list(buf, n); $if (nn >= 1) { vm_wr(rec, CP_NUMA_NODES, nn); } }
-    n <- vm_read_file("/sys/devices/system/cpu/online", buf, 4096);
+    n <- vm_read_under(root, "/sys/devices/system/cpu/online", path, buf, 4096);
     $if (n > 0) { $var: int64 cn <- vm_count_list(buf, n); $if (cn >= 1) { vm_wr(rec, CP_CPU_COUNT, cn); } }
-    n <- vm_read_file("/proc/self/limits", buf, 65536);
+    n <- vm_read_under(root, "/proc/self/limits", path, buf, 65536);
     $if (n > 0) {
         $var: int64 q <- vm_find_after(buf, n, "Max locked memory", 17);
-        $if (q >= 0) {
-            $var: int64 lv <- vm_parse_dec(buf, n, q);
-            $if (lv >= 0) { vm_wr(rec, CP_MLOCK_LIMIT, lv); } $else { vm_wr(rec, CP_MLOCK_LIMIT, 0 - 1); }
-        }
+        $if (q >= 0) { $var: int64 lv <- vm_parse_dec(buf, n, q); $if (lv >= 0) { vm_wr(rec, CP_MLOCK_LIMIT, lv); } $else { vm_wr(rec, CP_MLOCK_LIMIT, 0 - 1); } }
     }
-    n <- vm_read_file("/sys/fs/cgroup/memory.max", buf, 4096);
+    n <- vm_read_under(root, "/sys/fs/cgroup/memory.max", path, buf, 4096);
     $if (n > 0 && vm_u8(buf) >= 48 && vm_u8(buf) <= 57) { vm_wr(rec, CP_CGROUP_LIMIT, vm_parse_dec(buf, n, 0)); }
-    n <- vm_read_file("/proc/swaps", buf, 65536);
+    n <- vm_read_under(root, "/proc/swaps", path, buf, 65536);
     $if (n > 0 && vm_find_after(buf, n, "zram", 4) >= 0) { vm_wr(rec, CP_ZRAM_PRESENT, 1); }
-    $if (vm_rd(rec, CP_CACHE_BYTES) == 0) { vm_wr(rec, CP_CACHE_BYTES, 1048576); vm_wr(rec, CP_FREE_T0, 1048576); }
+    vm_wr(rec, CP_CACHE_BYTES, 1048576); vm_wr(rec, CP_FREE_T0, 1048576);
     vm_wr(rec, CP_STORAGE_RESERVE_PCT, 10);
     vm_wr(rec, CP_SOURCE, 0);
     vm_wr(rec, CP_VALID, 1);
-    $sys_munmap(buf, 65536);
+    $sys_munmap(buf, 131072);
+    vm_cap_probe_extra(rec, root);
+    vm_cap_derive(rec);
     $ret 0;
 }
+# fills the capability record from what the operating system exposes: the exposed topology is the topology
+$fn: vm_cap_probe(ptr rec) -> int64 { $ret vm_cap_probe_at(rec, ""); }
 # the record must be consistent: a power of two page, huge page a multiple of it, at least one node, tiers that are present have a size
 $fn: vm_cap_validate(ptr rec) -> int64 {
     $if (!vm_is_pow2(vm_rd(rec, CP_PAGE_SIZE)) || vm_rd(rec, CP_PAGE_SIZE) < 512) { $ret vm_fail(VM_E_CAPABILITY_INVALID); }
@@ -779,6 +898,7 @@ $fn: vm_tier_setup(int64 t, int64 bytes, int64 kind, int64 latency_ns, int64 ban
     vm_wr(d, TD_LATENCY, latency_ns);
     vm_wr(d, TD_SLAB_HEADS, heads as int64);
     vm_wr(d, TD_KIND, kind);
+    vm_backend_note(t);
     $ret 0;
 }
 $fn: vm_tier_pm(int64 t, int64 page) -> int64 { $ret vm_u8(vm_p(vm_rd(vm_tier(t), TD_PAGE_META)) + page); }
@@ -1024,6 +1144,147 @@ $fn: vm_protect_call(int64 addr, int64 len, int64 prot) -> int64 {
     $if ((vm_deny_mask & VM_DENY_PROTECT) != 0) { $ret 0 - 1; }
     $ret $sys_mprotect(addr, len, prot);
 }
+
+# ---------------------------------------------------------------------------
+# which backend serves a tier: the accelerated one when the record shows a device, else the portable one, else the static arena of the caller; the choice is reported with an allocation
+# ---------------------------------------------------------------------------
+$const: int64 TD_BK_FLAGS <- 448;
+$const: int64 TD_BK_ERR <- 456;
+$const: int64 TD_FILE_FD <- 464;
+$const: int64 TD_FILE_BYTES <- 472;
+$const: int64 VM_BKF_NOT_DURABLE <- 1;
+# secrets are zeroed and never dumped by the engine; the pages are not locked by the system
+$const: int64 VM_BKF_SOFT_LOCK <- 2;
+$const: int64 VM_BKF_FILE <- 4;
+$const: int64 VM_BKF_PLACEMENT <- 8;
+$const: int64 VM_BKF_STATIC <- 16;
+$const: int64 VM_BKF_MEMORY_FS <- 32;
+# unnamed file in a directory, read and write
+$const: int64 VM_O_UNNAMED <- 4259842;
+$const: int64 VM_HOST_EROFS <- 30;
+
+$fn: vm_backend_note(int64 t) -> void {
+    $var: ptr d <- vm_tier(t);
+    $var: int64 f <- VM_BKF_SOFT_LOCK;
+    $var: int64 base <- vm_rd(d, TD_BASE);
+    $if (vm_static_base != 0 && base >= vm_static_base && base < vm_static_base + vm_static_len) { f <- f | VM_BKF_STATIC; vm_wr(d, TD_KIND, VM_BK_STATIC); }
+    $if (vm_rd(d, TD_KIND) == VM_BK_ACCEL) { f <- f | VM_BKF_PLACEMENT; }
+    $if (t == VM_T5_STORAGE) { f <- f | VM_BKF_NOT_DURABLE; }
+    vm_wr(d, TD_BK_FLAGS, f);
+    vm_wr(d, TD_FILE_FD, 0 - 1);
+}
+$fn: vm_backend_of(int64 t) -> int64 { $if (!vm_tier_present(t)) { $ret vm_fail(VM_E_TIER_UNAVAILABLE); } $ret vm_rd(vm_tier(t), TD_KIND); }
+$fn: vm_backend_flags(int64 t) -> int64 { $if (!vm_tier_present(t)) { $ret vm_fail(VM_E_TIER_UNAVAILABLE); } $ret vm_rd(vm_tier(t), TD_BK_FLAGS); }
+$fn: vm_backend_error(int64 t) -> int64 { $ret vm_rd(vm_tier(t), TD_BK_ERR); }
+# the backend that serves one allocation
+$fn: vm_backend_of_handle(int64 id) -> int64 {
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0 || vm_row_has(tr, VM_F_FREED)) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $ret vm_backend_of(vm_rd(tr, TR_TIER));
+}
+# is the directory on a file system that lives in memory: one means yes, zero means no, minus one means the system does not say
+$fn: vm_fs_is_memory(ptr dir) -> int64 {
+    $var: ptr buf <- vm_map(65536);
+    $if (buf as int64 == 0) { $ret 0 - 1; }
+    $var: int64 n <- vm_read_file("/proc/mounts", buf, 65536);
+    $var: int64 best <- 0 - 1;
+    $var: int64 mem <- 0 - 1;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        # a line is: device, mount point, type
+        $while (i < n && vm_u8(buf + i) != 32 && vm_u8(buf + i) != 10) { i <- i + 1; }
+        $if (i < n && vm_u8(buf + i) == 32) {
+            i <- i + 1;
+            $var: int64 ms <- i;
+            $while (i < n && vm_u8(buf + i) != 32 && vm_u8(buf + i) != 10) { i <- i + 1; }
+            $var: int64 ml <- i - ms;
+            $var: int64 k <- 0;
+            $while (k < ml && vm_u8(dir + k) == vm_u8(buf + ms + k)) { k <- k + 1; }
+            $var: int64 fits <- 0;
+            $if (k == ml) { $if (ml == 1 || vm_u8(dir + k) == 0 || vm_u8(dir + k) == 47) { fits <- 1; } }
+            $if (fits == 1 && ml >= best && i < n && vm_u8(buf + i) == 32) {
+                best <- ml;
+                $var: int64 ts <- i + 1;
+                $var: int64 te <- ts;
+                $while (te < n && vm_u8(buf + te) != 32 && vm_u8(buf + te) != 10) { te <- te + 1; }
+                mem <- 0;
+                $if (te - ts == 5 && vm_find_after(buf + ts, 5, "tmpfs", 5) == 5) { mem <- 1; }
+                $if (te - ts == 5 && vm_find_after(buf + ts, 5, "ramfs", 5) == 5) { mem <- 1; }
+            }
+        }
+        $while (i < n && vm_u8(buf + i) != 10) { i <- i + 1; }
+        i <- i + 1;
+    }
+    $sys_munmap(buf, 65536);
+    $ret mem;
+}
+# can a file be created in the directory: the descriptor of an unnamed file (it vanishes when closed, nothing is left behind), or the negative error of the host
+$fn: vm_scratch_open(ptr dir) -> int64 {
+    $if ((vm_deny_mask & VM_DENY_FILE) != 0) { $ret 0 - VM_HOST_EROFS; }
+    $ret $sys_open(dir, VM_O_UNNAMED, 384);
+}
+$fn: cap_probe_scratch(ptr dir) -> int64 {
+    $var: int64 fd <- vm_scratch_open(dir);
+    $if (fd < 0) { $ret 0; }
+    $sys_close(fd);
+    $ret 1;
+}
+# the chain of the storage tier: a file in the named directory, else memory that is marked not durable. returns one when a file backs the tier
+$fn: vm_storage_attach(ptr dir) -> int64 {
+    $if (!vm_tier_present(VM_T5_STORAGE)) { $ret vm_fail(VM_E_TIER_UNAVAILABLE); }
+    $var: ptr d <- vm_tier(VM_T5_STORAGE);
+    $var: int64 fd <- vm_scratch_open(dir);
+    $if (fd < 0) {
+        vm_wr(d, TD_BK_ERR, 0 - fd);
+        $if ((vm_rd(d, TD_BK_FLAGS) & VM_BKF_FILE) != 0) { $ret 1; }
+        vm_wr(d, TD_BK_FLAGS, vm_rd(d, TD_BK_FLAGS) | VM_BKF_NOT_DURABLE);
+        $ret 0;
+    }
+    $if (vm_rd(d, TD_FILE_FD) >= 0) { $sys_close(vm_rd(d, TD_FILE_FD)); }
+    vm_wr(d, TD_FILE_FD, fd);
+    vm_wr(d, TD_FILE_BYTES, 0);
+    vm_wr(d, TD_BK_ERR, 0);
+    $var: int64 f <- vm_rd(d, TD_BK_FLAGS) | VM_BKF_FILE;
+    f <- f & (0 - 1 - (VM_BKF_NOT_DURABLE | VM_BKF_MEMORY_FS));
+    $if (vm_fs_is_memory(dir) == 1) { f <- f | VM_BKF_NOT_DURABLE | VM_BKF_MEMORY_FS; }
+    vm_wr(d, TD_BK_FLAGS, f);
+    $ret 1;
+}
+# of several directories the first on a disk is taken, else the first in which a file can be made; dirs is an array of pointers
+$fn: vm_storage_attach_best(ptr dirs, int64 count) -> int64 {
+    $var: int64 pass <- 0;
+    $while (pass < 2) {
+        $var: int64 i <- 0;
+        $while (i < count) {
+            $var: ptr dir <- vm_p(vm_rd(dirs, i * 8));
+            $if ((pass == 1 || vm_fs_is_memory(dir) != 1) && cap_probe_scratch(dir) == 1) { $ret vm_storage_attach(dir); }
+            i <- i + 1;
+        }
+        pass <- pass + 1;
+    }
+    $if (count > 0) { $ret vm_storage_attach(vm_p(vm_rd(dirs, 0))); }
+    $ret 0;
+}
+# appends bytes to the file behind the storage tier; returns the count written (zero when memory backs the tier)
+$fn: vm_storage_persist(ptr data, int64 n) -> int64 {
+    $if (!vm_tier_present(VM_T5_STORAGE)) { $ret vm_fail(VM_E_TIER_UNAVAILABLE); }
+    $var: ptr d <- vm_tier(VM_T5_STORAGE);
+    $if ((vm_rd(d, TD_BK_FLAGS) & VM_BKF_FILE) == 0) { $ret 0; }
+    $var: int64 done <- 0;
+    $while (done < n) {
+        $var: int64 r <- $sys_write(vm_rd(d, TD_FILE_FD), data + done, vm_min(n - done, 1048576));
+        $if (r <= 0) {
+            # a backend that stops answering is given up: the tier is memory again and says so
+            vm_wr(d, TD_BK_ERR, 0 - r);
+            vm_wr(d, TD_BK_FLAGS, (vm_rd(d, TD_BK_FLAGS) & (0 - 1 - VM_BKF_FILE)) | VM_BKF_NOT_DURABLE);
+            $ret vm_fail(VM_E_BACKEND_CALL_FAILED);
+        }
+        done <- done + r;
+    }
+    vm_wr(d, TD_FILE_BYTES, vm_rd(d, TD_FILE_BYTES) + done);
+    $ret done;
+}
+$fn: vm_storage_persisted() -> int64 { $ret vm_rd(vm_tier(VM_T5_STORAGE), TD_FILE_BYTES); }
 
 # ---------------------------------------------------------------------------
 # the sealed offset table: physical locations are never stored in the clear
@@ -1549,7 +1810,7 @@ $fn: vm_boot(int64 policy, int64 mode, int64 width, ptr caps) -> int64 {
     # the capability record
     $var: ptr rec <- vm_map_chain(CP_SIZE);
     vm_wr(c, VC_CAP_RECORD, rec as int64);
-    $if (caps as int64 != 0) { vm_mem_copy(rec, caps, CP_SIZE); vm_wr(rec, CP_SOURCE, 1); } $else { vm_cap_probe(rec); }
+    $if (caps as int64 != 0) { vm_mem_copy(rec, caps, CP_SIZE); vm_wr(rec, CP_SOURCE, 1); vm_cap_derive(rec); } $else { vm_cap_probe(rec); }
     $if (vm_cap_validate(rec) < 0) { vm_ctl_ptr <- 0; $ret 0 - VM_E_CAPABILITY_INVALID; }
     # the dynamic fields (free memory, pressure, limits) are read now; the budget of each tier is a part of what is free at this moment
     vm_ext_probe(rec);
@@ -1570,6 +1831,8 @@ $fn: vm_boot(int64 policy, int64 mode, int64 width, ptr caps) -> int64 {
         $if (reserve < 33554432) { reserve <- 33554432; }
         $if (reserve > 17179869184) { reserve <- 17179869184; }
         $if (t == 0) { reserve <- vm_max(vm_min(vm_rd(rec, CP_CACHE_BYTES) * 25 / 100, 33554432), 1048576); }
+        # on the static arena of the caller every tier takes a small part, so that the tables of the controller fit as well
+        $if ((vm_deny_mask & VM_DENY_MAP) != 0 && vm_static_len > 0) { reserve <- vm_min(reserve, vm_max(vm_static_len / 16, 2097152)); }
         $var: int64 got <- 0 - 1;
         $while (got < 0 && reserve >= 1048576) {
             got <- vm_tier_setup(t, reserve, kind, lat, vm_default_bandwidth(t));

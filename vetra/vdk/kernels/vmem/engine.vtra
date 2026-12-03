@@ -1372,16 +1372,90 @@ $fn: vmem_map_file(int64 tenant, ptr path, int64 offset, int64 len, int64 mode) 
     $if (mode == MAP_READ) { vm_row_flag_clear(tr, VM_F_PERM_W); }
     vm_wr(tr, TR_AUX, mode);
     vm_row_commit(tr);
+    $var: int64 mr <- vm_map_remember(h, path, offset, len, mode);
+    $if (mr < 0) { vm_free(0, h); $ret mr; }
     $ret h;
 }
-# durability: none is nothing, async queues the write, strict writes the bytes of a mapped file back and fences
+# the mappings of files: handle, offset, length, mode and the path, so that a strict sync can write the window back
+$const: int64 VM_MAP_SLOTS <- 64;
+$const: int64 VM_MAP_STRIDE <- 288;
+$fn: vm_map_table() -> ptr {
+    $var: ptr c <- vm_ctl();
+    $var: int64 b <- vm_rd(c, VC_AUX + 560);
+    $if (b == 0) { b <- vm_map_chain(VM_MAP_SLOTS * VM_MAP_STRIDE) as int64; vm_wr(c, VC_AUX + 560, b); }
+    $ret vm_p(b);
+}
+$fn: vm_map_slot(int64 id) -> ptr {
+    $var: ptr t <- vm_map_table();
+    $var: int64 i <- 0;
+    $while (i < VM_MAP_SLOTS) { $if (vm_rd(t + i * VM_MAP_STRIDE, 0) == id) { $ret t + i * VM_MAP_STRIDE; } i <- i + 1; }
+    $ret 0 as ptr;
+}
+$fn: vm_map_remember(int64 id, ptr path, int64 offset, int64 len, int64 mode) -> int64 {
+    $var: int64 n <- 0;
+    $while (n < 256 && vm_u8(path + n) != 0) { n <- n + 1; }
+    $if (n >= 255) { $ret vm_fail(VM_E_MAP_FAILED); }
+    $var: ptr t <- vm_map_table();
+    $var: int64 i <- 0;
+    $while (i < VM_MAP_SLOTS) {
+        $var: ptr s <- t + i * VM_MAP_STRIDE;
+        $var: int64 h <- vm_rd(s, 0);
+        $var: int64 stale <- 0;
+        $if (h != 0) { $var: ptr tr <- vm_tt_find(h); $if (tr as int64 == 0 || vm_row_has(tr, VM_F_FREED)) { stale <- 1; } }
+        $if (h == 0 || stale == 1) {
+            vm_wr(s, 0, id); vm_wr(s, 8, offset); vm_wr(s, 16, len); vm_wr(s, 24, mode);
+            vm_mem_zero(s + 32, 256); vm_mem_copy(s + 32, path, n);
+            $ret 0;
+        }
+        i <- i + 1;
+    }
+    $ret vm_fail(VM_E_MAP_FAILED);
+}
+# the whole file is read, the window of the handle is laid over it and the file is written again (the portable backend has no positioned write)
+$fn: vm_map_write_back(int64 id) -> int64 {
+    $var: ptr s <- vm_map_slot(id);
+    $if (s as int64 == 0) { $ret 0; }
+    $if (vm_rd(s, 24) != MAP_SHARED_WRITE) { $ret 0; }
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0 || vm_row_has(tr, VM_F_FREED)) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $var: ptr path <- s + 32;
+    $var: int64 fd <- $sys_open(path, 0, 0);
+    $if (fd < 0) { $ret vm_fail(VM_E_MAP_FAILED); }
+    $var: ptr chunk <- st_tmp(65536);
+    $var: int64 size <- 0;
+    $loop { $var: int64 r <- $sys_read(fd, chunk, 65536); $if (r <= 0) { $break; } size <- size + r; $if (size > 268435456) { $break; } }
+    $sys_close(fd);
+    st_tmp_free(chunk, 65536);
+    $if (size > 268435456) { $ret vm_fail(VM_E_MAP_FAILED); }
+    $var: int64 end <- vm_rd(s, 8) + vm_rd(s, 16);
+    $var: int64 total <- vm_max(size, end);
+    $var: ptr all <- st_tmp(total + 64);
+    $if (size > 0 && vm_read_file_all(path, all, size) != size) { st_tmp_free(all, total + 64); $ret vm_fail(VM_E_MAP_FAILED); }
+    $var: int64 a <- vm_touch(vm_ptr_of(id), vm_rd(s, 16), 0);
+    $if (a < 0) { st_tmp_free(all, total + 64); $ret a; }
+    vm_mem_copy(all + vm_rd(s, 8), vm_p(a), vm_rd(s, 16));
+    $var: int64 w <- vm_write_file(path, all, total);
+    st_tmp_free(all, total + 64);
+    $if (w < 0) { $ret w; }
+    $ret vm_rd(s, 16);
+}
+# durability: none is nothing, async queues the write, strict writes the window of a mapped file back (or appends the bytes of a storage handle to the file behind the tier) and fences
 $fn: vmem_sync(int64 tenant, int64 id, int64 mode) -> int64 {
     $var: ptr tr <- vm_tt_find(id);
-    $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $if (tr as int64 == 0 || vm_row_has(tr, VM_F_FREED)) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
     $if (tenant != 0 && vm_rd(tr, TR_TENANT) != tenant) { $ret vm_fail(VM_E_NOT_OWNER); }
     $if (mode == 0) { $ret 0; }
     $if (mode == 1) { $ret vm_async_submit(AQ_SYNC, tenant, id, 2, 0, 0); }
     $if (mode != 2) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $if (vm_row_has(tr, VM_F_MAPPED_FILE)) {
+        $var: int64 w <- vm_map_write_back(id);
+        $if (w < 0) { $ret w; }
+    } $else {
+        $if (vm_rd(tr, TR_TIER) == VM_T5_STORAGE && !vm_row_has(tr, VM_F_COMPRESSED)) {
+            $var: int64 p <- vm_storage_persist(vm_p(vm_row_phys(tr)), vm_rd(tr, TR_LEN));
+            $if (p < 0) { $ret p; }
+        }
+    }
     __atomic_fence__();
     $ret 0;
 }
