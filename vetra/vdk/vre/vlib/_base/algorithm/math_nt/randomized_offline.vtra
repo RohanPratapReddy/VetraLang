@@ -2095,7 +2095,7 @@ $fn: floyd_distinct_sample(population: uint64, k: uint64, rng: &mut AlgoRng) -> 
     $var: uint64 j <- population - k;
     $while (j < population) {
         $var: uint64 t <- _ro_unbiased_u64(rng, j + 1);
-        $var: uint64 pos <- (t * 0x9E3779B97F4A7C15) & mask;
+        $var: uint64 pos <- (t *% 0x9E3779B97F4A7C15) & mask;
         $var: bool found <- false;
         $while (table[pos].occupied) {
             $if (table[pos].key == t) {
@@ -2106,7 +2106,7 @@ $fn: floyd_distinct_sample(population: uint64, k: uint64, rng: &mut AlgoRng) -> 
         }
         $var: uint64 chosen <- t;
         $if (found) { chosen <- j; }
-        $var: uint64 pos2 <- (chosen * 0x9E3779B97F4A7C15) & mask;
+        $var: uint64 pos2 <- (chosen *% 0x9E3779B97F4A7C15) & mask;
         $while (table[pos2].occupied) { pos2 <- (pos2 + 1) & mask; }
         table[pos2] <- _U64SetSlot { key: chosen, occupied: true };
         out.push(chosen);

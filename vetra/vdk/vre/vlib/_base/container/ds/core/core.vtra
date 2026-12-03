@@ -302,17 +302,17 @@ $impl: SplitMix64Hasher {
     }
 
     $mtd: next_u64() -> uint64 {
-        $cslf.state <- $cslf.state + 0x9E3779B97F4A7C15;
+        $cslf.state <- $cslf.state +% 0x9E3779B97F4A7C15;
         $var: uint64 z <- $cslf.state;
-        z <- (z ^ (z >&s 30)) * 0xBF58476D1CE4E5B9;
-        z <- (z ^ (z >&s 27)) * 0x94D049BB133111EB;
+        z <- (z ^ (z >&s 30)) *% 0xBF58476D1CE4E5B9;
+        z <- (z ^ (z >&s 27)) *% 0x94D049BB133111EB;
         $ret z ^ (z >&s 31);
     }
 
     $mtd: hash_u64(x: uint64) -> uint64 {
-        $var: uint64 z <- x + $cslf.state + 0x9E3779B97F4A7C15;
-        z <- (z ^ (z >&s 30)) * 0xBF58476D1CE4E5B9;
-        z <- (z ^ (z >&s 27)) * 0x94D049BB133111EB;
+        $var: uint64 z <- x +% $cslf.state +% 0x9E3779B97F4A7C15;
+        z <- (z ^ (z >&s 30)) *% 0xBF58476D1CE4E5B9;
+        z <- (z ^ (z >&s 27)) *% 0x94D049BB133111EB;
         $ret z ^ (z >&s 31);
     }
 
@@ -326,7 +326,7 @@ $impl: SplitMix64Hasher {
         $var: uint64 i <- 0;
         $while (i < s.len()) {
             h <- h ^ (s.byte_at(i) as uint64);
-            h <- h * 0x100000001B3;
+            h <- h *% 0x100000001B3;
             i <- i + 1;
         }
         $ret $cslf.hash_u64(h);
