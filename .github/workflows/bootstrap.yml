@@ -1,21 +1,22 @@
 # Builds and releases the two compilers: compl (the main compiler) and mvc (the minimal systems compiler).
-# Branch model: dev -> main (CI and tests) -> v0.0.0 (releases). This workflow runs when main is merged into v0.0.0.
-# A manual run on v0.0.0 does the same. release.yml releases the rest of Vetra after this workflow succeeds.
+# Branch model: dev -> main (CI and tests) -> v* (releases). This workflow runs when main is merged into any version branch
+# (v followed by a digit, such as v0.0.0 or v1.2.0). A manual run on such a branch does the same. release.yml releases the rest of Vetra
+# after this workflow succeeds.
 #
 # Both compilers record the folder of their sources (prelude, libraries) in the binary, so they are built in, and installed to, /opt/vetra.
 # Install: verify with `sha256sum -c SHA256SUMS`, then `sudo tar -C /opt -xzf vetra-toolchain-*.tar.gz`.
-name: bootstrap_compl
+name: bootstrap
 
 on:
   push:
-    branches: [v0.0.0]
+    branches: ["v[0-9]*"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: bootstrap-compl
+  group: bootstrap-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -33,16 +34,21 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Releases come from main merged into v0.0.0
+      - name: Releases come from main merged into a version branch
         id: ver
         run: |
-          test "$GITHUB_REF" = "refs/heads/v0.0.0" || { echo "run this on the branch v0.0.0 (ref: $GITHUB_REF)"; exit 1; }
+          case "$GITHUB_REF" in
+            refs/heads/v[0-9]*) ;;
+            *) echo "run this on a version branch such as v0.0.0 (ref: $GITHUB_REF)"; exit 1 ;;
+          esac
+          version=${GITHUB_REF#refs/heads/v}
+          case "$version" in *[!0-9A-Za-z._-]*) echo "unsupported version branch name"; exit 1 ;; esac
           git fetch -q origin main
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
             second=$(git rev-parse -q --verify "$GITHUB_SHA^2") || { echo "this commit did not come from main"; exit 1; }
             git merge-base --is-ancestor "$second" origin/main || { echo "the merged commit is not on main"; exit 1; }
           fi
-          echo "tag=toolchain-0.0.0-$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+          echo "tag=toolchain-$version-$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Prepare the install root
         run: |

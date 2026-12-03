@@ -1,20 +1,21 @@
 # Releases the rest of Vetra (command line, development tools, translation, runtime programs, sources and documents).
-# It starts when bootstrap_compl.yml has succeeded for a merge of main into v0.0.0, and builds with the compiler that run produced.
+# It starts when bootstrap.yml has succeeded for a merge of main into any version branch (v followed by a digit), and builds with the
+# compiler that run produced.
 # GitHub runs this trigger from the copy of this file on the default branch (main).
-# Install: verify with `sha256sum -c SHA256SUMS`, then `sudo tar -C /opt -xzf vetra-0.0.0-*.tar.gz`.
+# Install: verify with `sha256sum -c SHA256SUMS`, then `sudo tar -C /opt -xzf vetra-<version>-*.tar.gz`.
 name: release
 
 on:
   workflow_run:
-    workflows: [bootstrap_compl]
+    workflows: [bootstrap]
     types: [completed]
-    branches: [v0.0.0]
+    branches: ["v[0-9]*"]
 
 permissions:
   contents: read
 
 concurrency:
-  group: vetra-release
+  group: vetra-release-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: false
 
 env:
@@ -23,7 +24,7 @@ env:
 jobs:
   build:
     name: build and package Vetra
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'v0.0.0' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request'
+    if: github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v') && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -37,7 +38,13 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha }}
 
       - id: ver
-        run: echo "tag=vetra-0.0.0-$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+        env:
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          case "$BRANCH" in v[0-9]*) ;; *) echo "not a version branch: $BRANCH"; exit 1 ;; esac
+          version=${BRANCH#v}
+          case "$version" in *[!0-9A-Za-z._-]*) echo "unsupported version branch name"; exit 1 ;; esac
+          echo "tag=vetra-$version-$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@v4
         with:
@@ -134,6 +141,6 @@ jobs:
             'Vetra for x86-64 Linux: the compilers, the vetra command, development tools, the translation program, the runtime programs, library sources and documents.' \
             'The library sources are shipped as source: not all of them compile yet, and the virtual machine is not built.' \
             '' \
-            'Install: sha256sum -c SHA256SUMS, then sudo tar -C /opt -xzf vetra-0.0.0-*.tar.gz (the binaries expect /opt/vetra).' \
+            'Install: sha256sum -c SHA256SUMS, then sudo tar -C /opt -xzf vetra-*.tar.gz (the binaries expect /opt/vetra).' \
             'Pre-release: not complete or security reviewed; see docs/audit in the repository.' > notes.md
           gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --target "$TARGET" --title "$TAG" --notes-file notes.md --prerelease
