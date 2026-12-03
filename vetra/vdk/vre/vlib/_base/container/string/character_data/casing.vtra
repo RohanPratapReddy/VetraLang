@@ -1,0 +1,107 @@
+$lang: 6;
+# Full case conversion and case folding over code sequences, without language specific rules.
+$import: ./database;
+
+$enum: CaseTarget { Upper, Lower, Title, Folded }
+
+$fn: _case_simple(db: &UnicodeDatabase, code: uint64, target: CaseTarget) -> uint64 {
+    $match: unicode_record(db, code) {
+        Option[CharRecord]::None => { $ret code; },
+        Option[CharRecord]::Some(r) => {
+            $var: uint64 mapped <- 0;
+            $match: target {
+                CaseTarget::Upper => { mapped <- r.upper; },
+                CaseTarget::Lower => { mapped <- r.lower; },
+                CaseTarget::Title => { mapped <- r.title; $if (mapped == 0) { mapped <- r.upper; } },
+                CaseTarget::Folded => { },
+            }
+            $if (mapped == 0) { $ret code; }
+            $ret mapped;
+        },
+    }
+}
+
+$fn: _case_emit(db: &UnicodeDatabase, entry: uint64, out: &mut $list[uint64]) -> void {
+    $var: uint64 first <- entry >> 8;
+    $var: uint64 i <- 0;
+    $while (i < (entry & 255)) { out.push(db.pool[first + i]); i <- i + 1; }
+}
+
+$fn: _case_one(db: &UnicodeDatabase, code: uint64, target: CaseTarget, out: &mut $list[uint64]) -> void {
+    $var: Option[uint64] entry <- Option[uint64]::None;
+    $match: target {
+        CaseTarget::Upper => { entry <- db.special_upper.get(code); },
+        CaseTarget::Lower => { entry <- db.special_lower.get(code); },
+        CaseTarget::Title => { entry <- db.special_title.get(code); },
+        CaseTarget::Folded => { entry <- db.folding.get(code); },
+    }
+    $match: entry {
+        Option[uint64]::Some(e) => { _case_emit(db, e, out); },
+        Option[uint64]::None => { out.push(_case_simple(db, code, target)); },
+    }
+}
+
+$fn: _case_ready(db: &UnicodeDatabase, target: CaseTarget) -> bool {
+    $match: target {
+        CaseTarget::Folded => { $ret db.has_folding; },
+        _ => { $ret db.has_records && db.has_special; },
+    }
+}
+
+# a capital sigma ends a word when a cased letter comes before it and none after it, skipping ignorable codes
+$fn: _case_final_sigma(db: &UnicodeDatabase, codes: &$list[uint64], at: uint64, cased: uint64, ignorable: uint64) -> bool {
+    $var: uint64 i <- at;
+    $var: bool before <- false;
+    $while (i > 0) {
+        i <- i - 1;
+        $if (!unicode_in_property(db, ignorable, codes[i])) { before <- unicode_in_property(db, cased, codes[i]); $break; }
+    }
+    $if (!before) { $ret false; }
+    i <- at + 1;
+    $while (i < codes.len()) {
+        $if (!unicode_in_property(db, ignorable, codes[i])) { $ret !unicode_in_property(db, cased, codes[i]); }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# lower casing a text that holds a capital sigma also needs the Cased and Case_Ignorable properties of family core
+$fn: unicode_convert_case(db: &UnicodeDatabase, codes: &$list[uint64], target: CaseTarget) -> Result[$list[uint64], UnicodeFault] {
+    $if (!_case_ready(db, target)) { $ret Result[$list[uint64], UnicodeFault]::Err(UnicodeFault::NotLoaded); }
+    $var: $list[uint64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < codes.len()) {
+        $var: bool sigma <- codes[i] == 931 && target == CaseTarget::Lower;
+        $if (sigma) {
+            $var: Option[uint64] cased <- unicode_property_id(db, "core:Cased");
+            $var: Option[uint64] ignorable <- unicode_property_id(db, "core:Case_Ignorable");
+            $if (cased.is_none() || ignorable.is_none()) { $ret Result[$list[uint64], UnicodeFault]::Err(UnicodeFault::NotLoaded); }
+            $if (_case_final_sigma(db, codes, i, cased.unwrap(), ignorable.unwrap())) { out.push(962); } $else { out.push(963); }
+        } $else {
+            _case_one(db, codes[i], target, &mut out);
+        }
+        i <- i + 1;
+    }
+    $ret Result[$list[uint64], UnicodeFault]::Ok(out);
+}
+
+# equality that ignores case, by full folding of both sides
+$fn: unicode_equal_folded(db: &UnicodeDatabase, a: &$list[uint64], b: &$list[uint64]) -> Result[bool, UnicodeFault] {
+    $match: unicode_convert_case(db, a, CaseTarget::Folded) {
+        Result[$list[uint64], UnicodeFault]::Err(e) => { $ret Result[bool, UnicodeFault]::Err(e); },
+        Result[$list[uint64], UnicodeFault]::Ok(x) => {
+            $match: unicode_convert_case(db, b, CaseTarget::Folded) {
+                Result[$list[uint64], UnicodeFault]::Err(e) => { $ret Result[bool, UnicodeFault]::Err(e); },
+                Result[$list[uint64], UnicodeFault]::Ok(y) => {
+                    $if (x.len() != y.len()) { $ret Result[bool, UnicodeFault]::Ok(false); }
+                    $var: uint64 i <- 0;
+                    $while (i < x.len()) {
+                        $if (x[i] != y[i]) { $ret Result[bool, UnicodeFault]::Ok(false); }
+                        i <- i + 1;
+                    }
+                    $ret Result[bool, UnicodeFault]::Ok(true);
+                },
+            }
+        },
+    }
+}

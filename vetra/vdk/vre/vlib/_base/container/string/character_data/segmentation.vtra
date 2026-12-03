@@ -1,0 +1,253 @@
+$lang: 6;
+# Boundaries of grapheme clusters, words and sentences by the standard break rules. Each function returns the
+# positions, in code units of the input sequence, at which the text may be cut, including zero and the length.
+# The break properties of the matching family must be loaded; grapheme and word rules also use emoji:Extended_Pictographic.
+$import: ./database;
+
+$enum: _Grapheme { Other, CarriageReturn, LineFeed, Control, Extend, Joiner, Indicator, Prepend, Spacing, Lead, Vowel, Trail, LeadVowel, LeadVowelTrail }
+
+$fn: _seg_ready(db: &UnicodeDatabase, name: str) -> bool { $ret unicode_property_id(db, name).is_some(); }
+
+$fn: _grapheme_of(db: &UnicodeDatabase, c: uint64) -> _Grapheme {
+    $if (unicode_has_property(db, "grapheme:CR", c)) { $ret _Grapheme::CarriageReturn; }
+    $if (unicode_has_property(db, "grapheme:LF", c)) { $ret _Grapheme::LineFeed; }
+    $if (unicode_has_property(db, "grapheme:Control", c)) { $ret _Grapheme::Control; }
+    $if (unicode_has_property(db, "grapheme:Extend", c)) { $ret _Grapheme::Extend; }
+    $if (unicode_has_property(db, "grapheme:ZWJ", c)) { $ret _Grapheme::Joiner; }
+    $if (unicode_has_property(db, "grapheme:Regional_Indicator", c)) { $ret _Grapheme::Indicator; }
+    $if (unicode_has_property(db, "grapheme:Prepend", c)) { $ret _Grapheme::Prepend; }
+    $if (unicode_has_property(db, "grapheme:SpacingMark", c)) { $ret _Grapheme::Spacing; }
+    $if (unicode_has_property(db, "grapheme:L", c)) { $ret _Grapheme::Lead; }
+    $if (unicode_has_property(db, "grapheme:V", c)) { $ret _Grapheme::Vowel; }
+    $if (unicode_has_property(db, "grapheme:T", c)) { $ret _Grapheme::Trail; }
+    $if (unicode_has_property(db, "grapheme:LV", c)) { $ret _Grapheme::LeadVowel; }
+    $if (unicode_has_property(db, "grapheme:LVT", c)) { $ret _Grapheme::LeadVowelTrail; }
+    $ret _Grapheme::Other;
+}
+
+# consonant, then marks including at least one linker, then the consonant at position at
+$fn: _grapheme_conjunct(db: &UnicodeDatabase, codes: &$list[uint64], at: uint64) -> bool {
+    $if (!unicode_has_property(db, "core:InCB=Consonant", codes[at])) { $ret false; }
+    $var: uint64 i <- at;
+    $var: bool linked <- false;
+    $while (i > 0) {
+        i <- i - 1;
+        $if (unicode_has_property(db, "core:InCB=Linker", codes[i])) { linked <- true; }
+        $else {
+            $if (!unicode_has_property(db, "core:InCB=Extend", codes[i])) { $ret linked && unicode_has_property(db, "core:InCB=Consonant", codes[i]); }
+        }
+    }
+    $ret false;
+}
+
+$fn: unicode_grapheme_boundaries(db: &UnicodeDatabase, codes: &$list[uint64]) -> Result[$list[uint64], UnicodeFault] {
+    $if (!_seg_ready(db, "grapheme:Extend") || !_seg_ready(db, "emoji:Extended_Pictographic")) { $ret Result[$list[uint64], UnicodeFault]::Err(UnicodeFault::NotLoaded); }
+    $var: $list[uint64] out <- [0];
+    $var: uint64 n <- codes.len();
+    $if (n == 0) { $ret Result[$list[uint64], UnicodeFault]::Ok(out); }
+    $var: _Grapheme previous <- _grapheme_of(db, codes[0]);
+    # indicators in a row ending at the previous code, and whether a pictograph followed only by extenders is open
+    $var: uint64 indicators <- 0;
+    $if (previous == _Grapheme::Indicator) { indicators <- 1; }
+    $var: bool pictograph <- unicode_has_property(db, "emoji:Extended_Pictographic", codes[0]);
+    $var: bool joinable <- false;
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $var: _Grapheme here <- _grapheme_of(db, codes[i]);
+        $var: bool picture <- unicode_has_property(db, "emoji:Extended_Pictographic", codes[i]);
+        $var: bool cut <- true;
+        $var: bool hard_previous <- previous == _Grapheme::CarriageReturn || previous == _Grapheme::LineFeed || previous == _Grapheme::Control;
+        $var: bool hard_here <- here == _Grapheme::CarriageReturn || here == _Grapheme::LineFeed || here == _Grapheme::Control;
+        $if (previous == _Grapheme::CarriageReturn && here == _Grapheme::LineFeed) { cut <- false; }
+        $else $if (hard_previous || hard_here) { cut <- true; }
+        $else $if (previous == _Grapheme::Lead && (here == _Grapheme::Lead || here == _Grapheme::Vowel || here == _Grapheme::LeadVowel || here == _Grapheme::LeadVowelTrail)) { cut <- false; }
+        $else $if ((previous == _Grapheme::LeadVowel || previous == _Grapheme::Vowel) && (here == _Grapheme::Vowel || here == _Grapheme::Trail)) { cut <- false; }
+        $else $if ((previous == _Grapheme::LeadVowelTrail || previous == _Grapheme::Trail) && here == _Grapheme::Trail) { cut <- false; }
+        $else $if (here == _Grapheme::Extend || here == _Grapheme::Joiner || here == _Grapheme::Spacing || previous == _Grapheme::Prepend) { cut <- false; }
+        $else $if (_grapheme_conjunct(db, codes, i)) { cut <- false; }
+        $else $if (previous == _Grapheme::Joiner && joinable && picture) { cut <- false; }
+        $else $if (previous == _Grapheme::Indicator && here == _Grapheme::Indicator && indicators % 2 == 1) { cut <- false; }
+        $if (cut) { out.push(i); }
+        joinable <- here == _Grapheme::Joiner && pictograph;
+        $if (picture) { pictograph <- true; }
+        $else {
+            $if (here != _Grapheme::Extend) { pictograph <- false; }
+        }
+        $if (here == _Grapheme::Indicator) { indicators <- indicators + 1; } $else { indicators <- 0; }
+        previous <- here;
+        i <- i + 1;
+    }
+    out.push(n);
+    $ret Result[$list[uint64], UnicodeFault]::Ok(out);
+}
+
+$enum: _Word { Other, CarriageReturn, LineFeed, Newline, Extend, Joiner, Indicator, Format, Katakana, Hebrew, Alphabetic, SingleQuote, DoubleQuote, MidNumberLetter, MidLetter, MidNumber, Numeric, Connector, Space }
+
+$fn: _word_of(db: &UnicodeDatabase, c: uint64) -> _Word {
+    $if (unicode_has_property(db, "word:CR", c)) { $ret _Word::CarriageReturn; }
+    $if (unicode_has_property(db, "word:LF", c)) { $ret _Word::LineFeed; }
+    $if (unicode_has_property(db, "word:Newline", c)) { $ret _Word::Newline; }
+    $if (unicode_has_property(db, "word:Extend", c)) { $ret _Word::Extend; }
+    $if (unicode_has_property(db, "word:ZWJ", c)) { $ret _Word::Joiner; }
+    $if (unicode_has_property(db, "word:Regional_Indicator", c)) { $ret _Word::Indicator; }
+    $if (unicode_has_property(db, "word:Format", c)) { $ret _Word::Format; }
+    $if (unicode_has_property(db, "word:Katakana", c)) { $ret _Word::Katakana; }
+    $if (unicode_has_property(db, "word:Hebrew_Letter", c)) { $ret _Word::Hebrew; }
+    $if (unicode_has_property(db, "word:ALetter", c)) { $ret _Word::Alphabetic; }
+    $if (unicode_has_property(db, "word:Single_Quote", c)) { $ret _Word::SingleQuote; }
+    $if (unicode_has_property(db, "word:Double_Quote", c)) { $ret _Word::DoubleQuote; }
+    $if (unicode_has_property(db, "word:MidNumLet", c)) { $ret _Word::MidNumberLetter; }
+    $if (unicode_has_property(db, "word:MidLetter", c)) { $ret _Word::MidLetter; }
+    $if (unicode_has_property(db, "word:MidNum", c)) { $ret _Word::MidNumber; }
+    $if (unicode_has_property(db, "word:Numeric", c)) { $ret _Word::Numeric; }
+    $if (unicode_has_property(db, "word:ExtendNumLet", c)) { $ret _Word::Connector; }
+    $if (unicode_has_property(db, "word:WSegSpace", c)) { $ret _Word::Space; }
+    $ret _Word::Other;
+}
+
+$fn: _word_letter(w: _Word) -> bool { $ret w == _Word::Alphabetic || w == _Word::Hebrew; }
+$fn: _word_break(w: _Word) -> bool { $ret w == _Word::CarriageReturn || w == _Word::LineFeed || w == _Word::Newline; }
+$fn: _word_quote(w: _Word) -> bool { $ret w == _Word::MidNumberLetter || w == _Word::SingleQuote; }
+$fn: _word_ignored(w: _Word) -> bool { $ret w == _Word::Extend || w == _Word::Format || w == _Word::Joiner; }
+
+# whether the rules from the fifth onward join the significant codes at k - 1 and k
+$fn: _word_joins(kinds: &$list[_Word], k: uint64) -> bool {
+    $var: _Word a <- kinds[k - 1];
+    $var: _Word b <- kinds[k];
+    $var: _Word before <- _Word::Other;
+    $var: _Word after <- _Word::Other;
+    $if (k >= 2) { before <- kinds[k - 2]; }
+    $if (k + 1 < kinds.len()) { after <- kinds[k + 1]; }
+    $if (_word_letter(a) && _word_letter(b)) { $ret true; }
+    $if (_word_letter(a) && (b == _Word::MidLetter || _word_quote(b)) && _word_letter(after)) { $ret true; }
+    $if (_word_letter(before) && (a == _Word::MidLetter || _word_quote(a)) && _word_letter(b)) { $ret true; }
+    $if (a == _Word::Hebrew && b == _Word::SingleQuote) { $ret true; }
+    $if (a == _Word::Hebrew && b == _Word::DoubleQuote && after == _Word::Hebrew) { $ret true; }
+    $if (before == _Word::Hebrew && a == _Word::DoubleQuote && b == _Word::Hebrew) { $ret true; }
+    $if ((a == _Word::Numeric || _word_letter(a)) && b == _Word::Numeric) { $ret true; }
+    $if (a == _Word::Numeric && _word_letter(b)) { $ret true; }
+    $if (before == _Word::Numeric && (a == _Word::MidNumber || _word_quote(a)) && b == _Word::Numeric) { $ret true; }
+    $if (a == _Word::Numeric && (b == _Word::MidNumber || _word_quote(b)) && after == _Word::Numeric) { $ret true; }
+    $if (a == _Word::Katakana && b == _Word::Katakana) { $ret true; }
+    $if ((_word_letter(a) || a == _Word::Numeric || a == _Word::Katakana || a == _Word::Connector) && b == _Word::Connector) { $ret true; }
+    $if (a == _Word::Connector && (_word_letter(b) || b == _Word::Numeric || b == _Word::Katakana)) { $ret true; }
+    $if (a == _Word::Indicator && b == _Word::Indicator) {
+        $var: uint64 run <- 0;
+        $var: uint64 i <- k;
+        $while (i > 0 && kinds[i - 1] == _Word::Indicator) { run <- run + 1; i <- i - 1; }
+        $ret run % 2 == 1;
+    }
+    $ret false;
+}
+
+$fn: unicode_word_boundaries(db: &UnicodeDatabase, codes: &$list[uint64]) -> Result[$list[uint64], UnicodeFault] {
+    $if (!_seg_ready(db, "word:ALetter") || !_seg_ready(db, "emoji:Extended_Pictographic")) { $ret Result[$list[uint64], UnicodeFault]::Err(UnicodeFault::NotLoaded); }
+    $var: uint64 n <- codes.len();
+    $var: $list[uint64] out <- [0];
+    $if (n == 0) { $ret Result[$list[uint64], UnicodeFault]::Ok(out); }
+    $var: $list[_Word] raw <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { raw.push(_word_of(db, codes[i])); i <- i + 1; }
+    # the significant codes: extenders, formats and joiners attach to the code before them unless that ends a line
+    $var: $list[_Word] kinds <- [];
+    $var: $list[uint64] places <- [];
+    i <- 0;
+    $while (i < n) {
+        $if (!(i > 0 && _word_ignored(raw[i]) && !_word_break(raw[i - 1]))) { kinds.push(raw[i]); places.push(i); }
+        i <- i + 1;
+    }
+    $var: uint64 k <- 1;
+    $while (k < kinds.len()) {
+        $var: uint64 at <- places[k];
+        $var: _Word left <- raw[at - 1];
+        $var: _Word right <- raw[at];
+        $var: bool cut <- true;
+        $if (left == _Word::CarriageReturn && right == _Word::LineFeed) { cut <- false; }
+        $else $if (_word_break(left) || _word_break(right)) { cut <- true; }
+        $else $if (left == _Word::Joiner && unicode_has_property(db, "emoji:Extended_Pictographic", codes[at])) { cut <- false; }
+        $else $if (left == _Word::Space && right == _Word::Space) { cut <- false; }
+        $else $if (_word_joins(&kinds, k)) { cut <- false; }
+        $if (cut) { out.push(at); }
+        k <- k + 1;
+    }
+    out.push(n);
+    $ret Result[$list[uint64], UnicodeFault]::Ok(out);
+}
+
+$enum: _Sentence { Other, CarriageReturn, LineFeed, Separator, Extend, Space, Lower, Upper, OtherLetter, Numeric, FullStop, Terminal, Close, Continue }
+
+$fn: _sentence_of(db: &UnicodeDatabase, c: uint64) -> _Sentence {
+    $if (unicode_has_property(db, "sentence:CR", c)) { $ret _Sentence::CarriageReturn; }
+    $if (unicode_has_property(db, "sentence:LF", c)) { $ret _Sentence::LineFeed; }
+    $if (unicode_has_property(db, "sentence:Sep", c)) { $ret _Sentence::Separator; }
+    $if (unicode_has_property(db, "sentence:Extend", c) || unicode_has_property(db, "sentence:Format", c)) { $ret _Sentence::Extend; }
+    $if (unicode_has_property(db, "sentence:Sp", c)) { $ret _Sentence::Space; }
+    $if (unicode_has_property(db, "sentence:Lower", c)) { $ret _Sentence::Lower; }
+    $if (unicode_has_property(db, "sentence:Upper", c)) { $ret _Sentence::Upper; }
+    $if (unicode_has_property(db, "sentence:OLetter", c)) { $ret _Sentence::OtherLetter; }
+    $if (unicode_has_property(db, "sentence:Numeric", c)) { $ret _Sentence::Numeric; }
+    $if (unicode_has_property(db, "sentence:ATerm", c)) { $ret _Sentence::FullStop; }
+    $if (unicode_has_property(db, "sentence:STerm", c)) { $ret _Sentence::Terminal; }
+    $if (unicode_has_property(db, "sentence:Close", c)) { $ret _Sentence::Close; }
+    $if (unicode_has_property(db, "sentence:SContinue", c)) { $ret _Sentence::Continue; }
+    $ret _Sentence::Other;
+}
+
+$fn: _sentence_paragraph(s: _Sentence) -> bool { $ret s == _Sentence::Separator || s == _Sentence::CarriageReturn || s == _Sentence::LineFeed; }
+$fn: _sentence_ender(s: _Sentence) -> bool { $ret s == _Sentence::FullStop || s == _Sentence::Terminal; }
+
+# whether the significant codes at k - 1 and k stay in one sentence
+$fn: _sentence_joins(kinds: &$list[_Sentence], k: uint64) -> bool {
+    $var: _Sentence a <- kinds[k - 1];
+    $var: _Sentence b <- kinds[k];
+    $if (a == _Sentence::FullStop && b == _Sentence::Numeric) { $ret true; }
+    $if (k >= 2 && a == _Sentence::FullStop && b == _Sentence::Upper && (kinds[k - 2] == _Sentence::Upper || kinds[k - 2] == _Sentence::Lower)) { $ret true; }
+    # look back over trailing spaces, then closing marks, for the terminator
+    $var: uint64 i <- k;
+    $var: bool spaced <- false;
+    $while (i > 0 && kinds[i - 1] == _Sentence::Space) { i <- i - 1; spaced <- true; }
+    $while (i > 0 && kinds[i - 1] == _Sentence::Close) { i <- i - 1; }
+    $if (i == 0 || !_sentence_ender(kinds[i - 1])) { $ret true; }
+    $if (kinds[i - 1] == _Sentence::FullStop) {
+        $var: uint64 j <- k;
+        $while (j < kinds.len()) {
+            $var: _Sentence s <- kinds[j];
+            $if (s == _Sentence::Lower) { $ret true; }
+            $if (s == _Sentence::OtherLetter || s == _Sentence::Upper || _sentence_paragraph(s) || _sentence_ender(s)) { $break; }
+            j <- j + 1;
+        }
+    }
+    $if (b == _Sentence::Continue || _sentence_ender(b)) { $ret true; }
+    $if (!spaced && b == _Sentence::Close) { $ret true; }
+    $if (b == _Sentence::Space || _sentence_paragraph(b)) { $ret true; }
+    $ret false;
+}
+
+$fn: unicode_sentence_boundaries(db: &UnicodeDatabase, codes: &$list[uint64]) -> Result[$list[uint64], UnicodeFault] {
+    $if (!_seg_ready(db, "sentence:ATerm")) { $ret Result[$list[uint64], UnicodeFault]::Err(UnicodeFault::NotLoaded); }
+    $var: uint64 n <- codes.len();
+    $var: $list[uint64] out <- [0];
+    $if (n == 0) { $ret Result[$list[uint64], UnicodeFault]::Ok(out); }
+    $var: $list[_Sentence] kinds <- [];
+    $var: $list[uint64] places <- [];
+    $var: _Sentence last <- _Sentence::Other;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: _Sentence s <- _sentence_of(db, codes[i]);
+        $if (!(i > 0 && s == _Sentence::Extend && !_sentence_paragraph(last))) { kinds.push(s); places.push(i); }
+        last <- s;
+        i <- i + 1;
+    }
+    $var: uint64 k <- 1;
+    $while (k < kinds.len()) {
+        $var: _Sentence a <- kinds[k - 1];
+        $var: bool cut <- false;
+        $if (a == _Sentence::CarriageReturn && kinds[k] == _Sentence::LineFeed) { cut <- false; }
+        $else $if (_sentence_paragraph(a)) { cut <- true; }
+        $else { cut <- !_sentence_joins(&kinds, k); }
+        $if (cut) { out.push(places[k]); }
+        k <- k + 1;
+    }
+    out.push(n);
+    $ret Result[$list[uint64], UnicodeFault]::Ok(out);
+}

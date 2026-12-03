@@ -1,0 +1,417 @@
+$lang: 6;
+# A character database built from the standard text files of the character set, whose contents the caller supplies.
+# Nothing is built in: until a file has been loaded, every question that depends on it answers NotLoaded.
+#   character records       UnicodeData.txt layout: code;name;category;combining;bidirectional;decomposition;...;upper;lower;title
+#   special casing          code; lower; title; upper; [conditions]
+#   case folding            code; status; mapping
+#   composition exclusions  one code per line
+#   properties              code or first..last ; name [; value]      stored as family:name or family:name=value
+$import: ../../ds/linear/list_ops;
+
+$enum: UnicodeFault { NotLoaded, Malformed, Unordered }
+
+$struct: _CharSpan { uint64 start; uint64 end; }
+
+$struct: CharRecord {
+    uint64 first;
+    uint64 last;
+    uint64 category;
+    uint64 combining;
+    uint64 bidi;
+    uint64 upper;
+    uint64 lower;
+    uint64 title;
+    uint64 decomposition_at;
+    uint64 decomposition_length;
+    bool compatibility;
+}
+
+$struct: CharRange { uint64 first; uint64 last; }
+
+$struct: CharProperty {
+    $list[uint8] name;
+    $list[CharRange] ranges;
+}
+
+$struct: UnicodeDatabase {
+    $list[CharRecord] records;
+    $list[uint64] pool;
+    $dict[uint64, uint64] compositions;
+    $set[uint64] exclusions;
+    $dict[uint64, uint64] special_upper;
+    $dict[uint64, uint64] special_lower;
+    $dict[uint64, uint64] special_title;
+    $dict[uint64, uint64] folding;
+    $list[CharProperty] properties;
+    bool has_records;
+    bool has_special;
+    bool has_folding;
+    bool has_exclusions;
+}
+
+$fn: unicode_database_new() -> UnicodeDatabase {
+    $ret UnicodeDatabase {
+        records: $list[CharRecord]::new(), pool: $list[uint64]::new(), compositions: $dict[uint64, uint64]::new(),
+        exclusions: $set[uint64]::new(), special_upper: $dict[uint64, uint64]::new(), special_lower: $dict[uint64, uint64]::new(),
+        special_title: $dict[uint64, uint64]::new(), folding: $dict[uint64, uint64]::new(), properties: $list[CharProperty]::new(),
+        has_records: false, has_special: false, has_folding: false, has_exclusions: false
+    };
+}
+
+# the next line without its comment; returns the position after the line break
+$fn: _ucd_line(text: &$list[uint8], at: uint64, line: &mut _CharSpan) -> uint64 {
+    $var: uint64 i <- at;
+    $var: uint64 stop <- 0;
+    $var: bool commented <- false;
+    $while (i < text.len() && text[i] != '\n') {
+        $if (text[i] == '#' && !commented) { commented <- true; stop <- i; }
+        i <- i + 1;
+    }
+    $if (!commented) { stop <- i; }
+    *line <- _CharSpan { start: at, end: stop };
+    $if (i < text.len()) { i <- i + 1; }
+    $ret i;
+}
+
+$fn: _ucd_space(c: uint8) -> bool { $ret c == ' ' || c == '\t' || c == '\r'; }
+
+$fn: _ucd_trim(text: &$list[uint8], start: uint64, end: uint64) -> _CharSpan {
+    $var: uint64 a <- start;
+    $var: uint64 b <- end;
+    $while (a < b && _ucd_space(text[a])) { a <- a + 1; }
+    $while (b > a && _ucd_space(text[b - 1])) { b <- b - 1; }
+    $ret _CharSpan { start: a, end: b };
+}
+
+# fields separated by semicolons, each trimmed; a blank line has none
+$fn: _ucd_fields(text: &$list[uint8], line: _CharSpan) -> $list[_CharSpan] {
+    $var: $list[_CharSpan] out <- [];
+    $var: _CharSpan whole <- _ucd_trim(text, line.start, line.end);
+    $if (whole.start == whole.end) { $ret out; }
+    $var: uint64 begin <- whole.start;
+    $var: uint64 i <- whole.start;
+    $while (i <= whole.end) {
+        $if (i == whole.end || text[i] == ';') {
+            out.push(_ucd_trim(text, begin, i));
+            begin <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: _ucd_hex_digit(c: uint8) -> uint64 {
+    $if (c >= '0' && c <= '9') { $ret (c - '0') as uint64; }
+    $if (c >= 'A' && c <= 'F') { $ret (c - 'A') as uint64 + 10; }
+    $if (c >= 'a' && c <= 'f') { $ret (c - 'a') as uint64 + 10; }
+    $ret 16;
+}
+
+$fn: _ucd_code(text: &$list[uint8], start: uint64, end: uint64) -> Option[uint64] {
+    $if (start >= end || end - start > 6) { $ret Option[uint64]::None; }
+    $var: uint64 v <- 0;
+    $var: uint64 i <- start;
+    $while (i < end) {
+        $var: uint64 d <- _ucd_hex_digit(text[i]);
+        $if (d > 15) { $ret Option[uint64]::None; }
+        v <- v * 16 + d;
+        i <- i + 1;
+    }
+    $if (v > 1114111) { $ret Option[uint64]::None; }
+    $ret Option[uint64]::Some(v);
+}
+
+# space separated codes appended to out; false on a malformed code
+$fn: _ucd_codes(text: &$list[uint8], span: _CharSpan, out: &mut $list[uint64]) -> bool {
+    $var: uint64 i <- span.start;
+    $while (i < span.end) {
+        $if (_ucd_space(text[i])) { i <- i + 1; }
+        $else {
+            $var: uint64 j <- i;
+            $while (j < span.end && !_ucd_space(text[j])) { j <- j + 1; }
+            $match: _ucd_code(text, i, j) {
+                Option[uint64]::Some(v) => { out.push(v); },
+                Option[uint64]::None => { $ret false; },
+            }
+            i <- j;
+        }
+    }
+    $ret true;
+}
+
+$fn: _ucd_decimal(text: &$list[uint8], span: _CharSpan) -> Option[uint64] {
+    $if (span.start >= span.end) { $ret Option[uint64]::None; }
+    $var: uint64 v <- 0;
+    $var: uint64 i <- span.start;
+    $while (i < span.end) {
+        $if (text[i] < '0' || text[i] > '9' || v > 1000) { $ret Option[uint64]::None; }
+        v <- v * 10 + (text[i] - '0') as uint64;
+        i <- i + 1;
+    }
+    $ret Option[uint64]::Some(v);
+}
+
+$fn: _ucd_pack(text: &$list[uint8], span: _CharSpan) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- span.start;
+    $while (i < span.end && i < span.start + 8) { v <- (v << 8) | (text[i] as uint64); i <- i + 1; }
+    $ret v;
+}
+
+$fn: _ucd_ends_with(text: &$list[uint8], span: _CharSpan, tail: str) -> bool {
+    $if (span.end - span.start < tail.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < tail.len()) {
+        $if (text[span.end - tail.len() + i] != tail[i]) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: _ucd_optional_code(text: &$list[uint8], span: _CharSpan) -> uint64 {
+    $match: _ucd_code(text, span.start, span.end) {
+        Option[uint64]::Some(v) => { $ret v; },
+        Option[uint64]::None => { $ret 0; },
+    }
+}
+
+$fn: unicode_load_records(db: &mut UnicodeDatabase, text: &$list[uint8]) -> Result[uint64, UnicodeFault] {
+    $var: uint64 at <- 0;
+    $var: uint64 loaded <- 0;
+    $var: bool open_range <- false;
+    $while (at < text.len()) {
+        $var: _CharSpan line <- _CharSpan { start: 0, end: 0 };
+        # names contain no comment marker in this file, so the line is taken whole
+        at <- _ucd_line(text, at, &mut line);
+        $var: $list[_CharSpan] f <- _ucd_fields(text, line);
+        $if (f.len() > 0) {
+            $if (f.len() < 15) { $ret Result[uint64, UnicodeFault]::Err(UnicodeFault::Malformed); }
+            $var: uint64 code <- 0;
+            $match: _ucd_code(text, f[0].start, f[0].end) {
+                Option[uint64]::Some(v) => { code <- v; },
+                Option[uint64]::None => { $ret Result[uint64, UnicodeFault]::Err(UnicodeFault::Malformed); },
+            }
+            $if (open_range) {
+                $if (!_ucd_ends_with(text, f[1], "Last>")) { $ret Result[uint64, UnicodeFault]::Err(UnicodeFault::Malformed); }
+                db.records[db.records.len() - 1].last <- code;
+                open_range <- false;
+            } $else {
+                $if (db.records.len() > 0 && code <= db.records[db.records.len() - 1].last) { $ret Result[uint64, UnicodeFault]::Err(UnicodeFault::Unordered); }
+                $var: uint64 combining <- 0;
+                $match: _ucd_decimal(text, f[3]) {
+                    Option[uint64]::Some(v) => { combining <- v; },
+                    Option[uint64]::None => { $ret Result[uint64, UnicodeFault]::Err(UnicodeFault::Malformed); },
+                }
+                $var: bool compatibility <- false;
+                $var: _CharSpan parts <- f[5];
+                $if (parts.start < parts.end && text[parts.start] == '<') {
+                    compatibility <- true;
+                    $while (parts.start < parts.end && text[parts.start] != '>') { parts.start <- parts.start + 1; }
+                    $if (parts.start < parts.end) { parts.start <- parts.start + 1; }
+                }
+                $var: uint64 first_part <- db.pool.len();
+                $if (!_ucd_codes(text, parts, &mut db.pool)) { $ret Result[uint64, UnicodeFault]::Err(UnicodeFault::Malformed); }
+                $var: uint64 parts_count <- db.pool.len() - first_part;
+                db.records.push(CharRecord {
+                    first: code, last: code, category: _ucd_pack(text, f[2]), combining: combining, bidi: _ucd_pack(text, f[4]),
+                    upper: _ucd_optional_code(text, f[12]), lower: _ucd_optional_code(text, f[13]), title: _ucd_optional_code(text, f[14]),
+                    decomposition_at: first_part, decomposition_length: parts_count, compatibility: compatibility
+                });
+                open_range <- _ucd_ends_with(text, f[1], "First>");
+                loaded <- loaded + 1;
+            }
+        }
+    }
+    $if (open_range) { $ret Result[uint64, UnicodeFault]::Err(UnicodeFault::Malformed); }
+    db.has_records <- db.records.len() > 0;
+    # primary composites: canonical two part decompositions, looked up by the pair
+    $var: uint64 i <- 0;
+    $while (i < db.records.len()) {
+        $var: CharRecord r <- db.records[i];
+        $if (!r.compatibility && r.decomposition_length == 2) {
+            db.compositions.put((db.pool[r.decomposition_at] << 32) | db.pool[r.decomposition_at + 1], r.first);
+        }
+        i <- i + 1;
+    }
+    $ret Result[uint64, UnicodeFault]::Ok(loaded);
+}
+
+# a mapping is stored as its position and length in the pool
+$fn: _ucd_store(db: &mut UnicodeDatabase, text: &$list[uint8], span: _CharSpan) -> Option[uint64] {
+    $var: uint64 first <- db.pool.len();
+    $if (!_ucd_codes(text, span, &mut db.pool)) { $ret Option[uint64]::None; }
+    $ret Option[uint64]::Some((first << 8) | (db.pool.len() - first));
+}
+
+# conditional entries are skipped: they depend on language or context
+$fn: unicode_load_special_casing(db: &mut UnicodeDatabase, text: &$list[uint8]) -> Result[uint64, UnicodeFault] {
+    $var: uint64 at <- 0;
+    $var: uint64 loaded <- 0;
+    $while (at < text.len()) {
+        $var: _CharSpan line <- _CharSpan { start: 0, end: 0 };
+        at <- _ucd_line(text, at, &mut line);
+        $var: $list[_CharSpan] f <- _ucd_fields(text, line);
+        $if (f.len() > 0) {
+            $if (f.len() < 4) { $ret Result[uint64, UnicodeFault]::Err(UnicodeFault::Malformed); }
+            $if (f.len() < 5 || f[4].start == f[4].end) {
+                $var: uint64 code <- _ucd_optional_code(text, f[0]);
+                $var: Option[uint64] lower <- _ucd_store(db, text, f[1]);
+                $var: Option[uint64] title <- _ucd_store(db, text, f[2]);
+                $var: Option[uint64] upper <- _ucd_store(db, text, f[3]);
+                $if (lower.is_none() || title.is_none() || upper.is_none()) { $ret Result[uint64, UnicodeFault]::Err(UnicodeFault::Malformed); }
+                db.special_lower.put(code, lower.unwrap());
+                db.special_title.put(code, title.unwrap());
+                db.special_upper.put(code, upper.unwrap());
+                loaded <- loaded + 1;
+            }
+        }
+    }
+    db.has_special <- true;
+    $ret Result[uint64, UnicodeFault]::Ok(loaded);
+}
+
+# common and full foldings are kept; simple and language specific ones are not
+$fn: unicode_load_case_folding(db: &mut UnicodeDatabase, text: &$list[uint8]) -> Result[uint64, UnicodeFault] {
+    $var: uint64 at <- 0;
+    $var: uint64 loaded <- 0;
+    $while (at < text.len()) {
+        $var: _CharSpan line <- _CharSpan { start: 0, end: 0 };
+        at <- _ucd_line(text, at, &mut line);
+        $var: $list[_CharSpan] f <- _ucd_fields(text, line);
+        $if (f.len() > 0) {
+            $if (f.len() < 3 || f[1].end - f[1].start != 1) { $ret Result[uint64, UnicodeFault]::Err(UnicodeFault::Malformed); }
+            $var: uint8 status <- text[f[1].start];
+            $if (status == 'C' || status == 'F') {
+                $var: Option[uint64] mapping <- _ucd_store(db, text, f[2]);
+                $if (mapping.is_none()) { $ret Result[uint64, UnicodeFault]::Err(UnicodeFault::Malformed); }
+                db.folding.put(_ucd_optional_code(text, f[0]), mapping.unwrap());
+                loaded <- loaded + 1;
+            }
+        }
+    }
+    db.has_folding <- true;
+    $ret Result[uint64, UnicodeFault]::Ok(loaded);
+}
+
+$fn: unicode_load_exclusions(db: &mut UnicodeDatabase, text: &$list[uint8]) -> Result[uint64, UnicodeFault] {
+    $var: uint64 at <- 0;
+    $var: uint64 loaded <- 0;
+    $while (at < text.len()) {
+        $var: _CharSpan line <- _CharSpan { start: 0, end: 0 };
+        at <- _ucd_line(text, at, &mut line);
+        $var: $list[_CharSpan] f <- _ucd_fields(text, line);
+        $if (f.len() > 0) {
+            $match: _ucd_code(text, f[0].start, f[0].end) {
+                Option[uint64]::Some(v) => { db.exclusions.insert(v); loaded <- loaded + 1; },
+                Option[uint64]::None => { $ret Result[uint64, UnicodeFault]::Err(UnicodeFault::Malformed); },
+            }
+        }
+    }
+    db.has_exclusions <- true;
+    $ret Result[uint64, UnicodeFault]::Ok(loaded);
+}
+
+$fn: _ucd_append(out: &mut $list[uint8], text: &$list[uint8], span: _CharSpan) -> void {
+    $var: uint64 i <- span.start;
+    $while (i < span.end) { out.push(text[i]); i <- i + 1; }
+}
+
+$fn: _ucd_name_is(name: &$list[uint8], wanted: str) -> bool {
+    $if (name.len() != wanted.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < wanted.len()) {
+        $if (name[i] != wanted[i]) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: _ucd_property_slot(db: &mut UnicodeDatabase, name: &$list[uint8]) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < db.properties.len()) {
+        $if (db.properties[i].name.len() == name.len()) {
+            $var: uint64 k <- 0;
+            $while (k < name.len() && db.properties[i].name[k] == name[k]) { k <- k + 1; }
+            $if (k == name.len()) { $ret i; }
+        }
+        i <- i + 1;
+    }
+    db.properties.push(CharProperty { name: list_duplicate[uint8](name), ranges: $list[CharRange]::new() });
+    $ret db.properties.len() - 1;
+}
+
+# family keeps equal names of different files apart, for example grapheme, word, sentence, core and emoji
+$fn: unicode_load_properties(db: &mut UnicodeDatabase, text: &$list[uint8], family: str) -> Result[uint64, UnicodeFault] {
+    $var: uint64 at <- 0;
+    $var: uint64 loaded <- 0;
+    $while (at < text.len()) {
+        $var: _CharSpan line <- _CharSpan { start: 0, end: 0 };
+        at <- _ucd_line(text, at, &mut line);
+        $var: $list[_CharSpan] f <- _ucd_fields(text, line);
+        $if (f.len() > 0) {
+            $if (f.len() < 2) { $ret Result[uint64, UnicodeFault]::Err(UnicodeFault::Malformed); }
+            $var: uint64 dots <- f[0].start;
+            $while (dots < f[0].end && text[dots] != '.') { dots <- dots + 1; }
+            $var: Option[uint64] first <- _ucd_code(text, f[0].start, dots);
+            $var: Option[uint64] last <- first;
+            $if (dots < f[0].end) { last <- _ucd_code(text, dots + 2, f[0].end); }
+            $if (first.is_none() || last.is_none()) { $ret Result[uint64, UnicodeFault]::Err(UnicodeFault::Malformed); }
+            $var: $list[uint8] name <- [];
+            $var: uint64 k <- 0;
+            $while (k < family.len()) { name.push(family[k]); k <- k + 1; }
+            name.push(':');
+            _ucd_append(&mut name, text, f[1]);
+            $if (f.len() > 2) { name.push('='); _ucd_append(&mut name, text, f[2]); }
+            $var: uint64 slot <- _ucd_property_slot(db, &name);
+            db.properties[slot].ranges.push(CharRange { first: first.unwrap(), last: last.unwrap() });
+            loaded <- loaded + 1;
+        }
+    }
+    $var: uint64 p <- 0;
+    $while (p < db.properties.len()) {
+        list_sort_by[CharRange](&mut db.properties[p].ranges, $lambda(a: CharRange, b: CharRange) -> bool: a.first < b.first);
+        p <- p + 1;
+    }
+    $ret Result[uint64, UnicodeFault]::Ok(loaded);
+}
+
+# position of a loaded property by its family:name
+$fn: unicode_property_id(db: &UnicodeDatabase, name: str) -> Option[uint64] {
+    $var: uint64 i <- 0;
+    $while (i < db.properties.len()) {
+        $if (_ucd_name_is(&db.properties[i].name, name)) { $ret Option[uint64]::Some(i); }
+        i <- i + 1;
+    }
+    $ret Option[uint64]::None;
+}
+
+$fn: unicode_in_property(db: &UnicodeDatabase, id: uint64, code: uint64) -> bool {
+    $if (id >= db.properties.len()) { $ret false; }
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- db.properties[id].ranges.len();
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + (hi - lo) / 2;
+        $if (db.properties[id].ranges[mid].last < code) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $ret lo < db.properties[id].ranges.len() && db.properties[id].ranges[lo].first <= code;
+}
+
+# a property that was never loaded is false for every code; use unicode_property_id to tell the two apart
+$fn: unicode_has_property(db: &UnicodeDatabase, name: str, code: uint64) -> bool {
+    $match: unicode_property_id(db, name) {
+        Option[uint64]::Some(id) => { $ret unicode_in_property(db, id, code); },
+        Option[uint64]::None => { $ret false; },
+    }
+}
+
+# None for unassigned codes
+$fn: unicode_record(db: &UnicodeDatabase, code: uint64) -> Option[CharRecord] {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- db.records.len();
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + (hi - lo) / 2;
+        $if (db.records[mid].last < code) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $if (lo >= db.records.len() || db.records[lo].first > code) { $ret Option[CharRecord]::None; }
+    $ret Option[CharRecord]::Some(db.records[lo]);
+}

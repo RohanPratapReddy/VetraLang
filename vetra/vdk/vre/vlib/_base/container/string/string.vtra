@@ -222,6 +222,8 @@ $fn: char32_eq_ignore_ascii_case(uint32 a, uint32 b) -> bool {
     $ret char32_to_ascii_lowercase(a) == char32_to_ascii_lowercase(b);
 }
 
+# The char32 predicates and case mappings below cover ASCII and the first supplement block only; for the whole
+# character set use the character_data package with a loaded database.
 $fn: char32_is_whitespace(uint32 c) -> bool {
     $ret c == 9 || c == 10 || c == 11 || c == 12 || c == 13 || c == 32
         || c == 133 || c == 160 || c == 5760 || (c >= 8192 && c <= 8202)
@@ -234,7 +236,7 @@ $fn: char32_is_uppercase(uint32 c) -> bool {
     $ret char32_is_ascii_uppercase(c) || (c >= 192 && c <= 214) || (c >= 216 && c <= 222);
 }
 $fn: char32_is_lowercase(uint32 c) -> bool {
-    $ret char32_is_ascii_lowercase(c) || (c >= 223 && c <= 246) || (c >= 248 && c <= 255);
+    $ret char32_is_ascii_lowercase(c) || c == 181 || (c >= 223 && c <= 246) || (c >= 248 && c <= 255);
 }
 $fn: char32_is_alphabetic(uint32 c) -> bool {
     $ret char32_is_uppercase(c) || char32_is_lowercase(c) || (c >= 256 && c <= 687);
@@ -255,13 +257,15 @@ $fn: char32_is_mark(uint32 c) -> bool {
     $ret (c >= 768 && c <= 879) || (c >= 65024 && c <= 65039);
 }
 $fn: char32_is_bidi_control(uint32 c) -> bool {
-    $ret (c >= 8234 && c <= 8238) || (c >= 8294 && c <= 8297);
+    $ret (c >= 8234 && c <= 8238) || (c >= 8294 && c <= 8297) || c == 8206 || c == 8207 || c == 1564;
 }
 
 $fn: char32_to_uppercase_full(uint32 c) -> $list[uint32] {
     $if (c == 223) { $ret [83, 83]; }           # 'ß' -> "SS" (SpecialCasing)
     $if (char32_is_ascii_lowercase(c)) { $ret [c - 32]; }
     $if ((c >= 224 && c <= 246) || (c >= 248 && c <= 254)) { $ret [c - 32]; }
+    $if (c == 255) { $ret [376]; }
+    $if (c == 181) { $ret [924]; }
     $ret [c];
 }
 
@@ -333,11 +337,6 @@ $fn: char32_display_width(uint32 c) -> uint8 {
     $ret 1;
 }
 
-$fn: char32_canonical_combining_class(uint32 c) -> uint8 {
-    $if (c >= 768 && c <= 788) { $ret 230; }
-    $if (c >= 790 && c <= 819) { $ret 220; }
-    $ret 0;
-}
 
 # ============================================================================
 # SECTION 3: RFC 3629 UTF-8 VALIDATION, TRANSCODING, STREAMING DECODER & BOM
@@ -1443,83 +1442,8 @@ $cls: ($name <- "StringInterner") {
 }
 
 # ============================================================================
-# SECTION 5: UNICODE MODEL (UAX #15/#29/#14/#11, UTS #10/#39 — §10)
+# SECTION 5: BIDIRECTIONAL CONTROL DETECTION (normalization, casing and segmentation live in character_data)
 # ============================================================================
-
-$fn: is_nfc(VetraStr s) -> bool {
-    $var: $list[uint32] cps <- s.chars();
-    $var: uint64 i <- 0;
-    $while (i < cps.len()) {
-        $if (cps[i] >= 768 && cps[i] <= 879) { $ret false; }
-        i += 1;
-    }
-    $ret true;
-}
-
-$fn: nfc(VetraStr s) -> VetraStr {
-    # Canonical composition for common Latin combining acute (e + U+0301 -> U+00E9)
-    $var: $list[uint32] cps <- s.chars();
-    $var: $list[uint8] out <- [];
-    $var: uint64 i <- 0;
-    $while (i < cps.len()) {
-        $if (cps[i] == 101 && i + 1 < cps.len() && cps[i + 1] == 769) {
-            $var: $list[uint8] enc <- char32_encode_utf8(233);
-            $var: uint64 j <- 0;
-            $while (j < enc.len()) { out.push(enc[j]); j += 1; }
-            i += 2;
-        } $else {
-            $var: $list[uint8] enc <- char32_encode_utf8(cps[i]);
-            $var: uint64 j <- 0;
-            $while (j < enc.len()) { out.push(enc[j]); j += 1; }
-            i += 1;
-        }
-    }
-    $ret VetraStr::from_validated_bytes(out, true);
-}
-
-$fn: nfd(VetraStr s) -> VetraStr {
-    $var: $list[uint32] cps <- s.chars();
-    $var: $list[uint8] out <- [];
-    $var: uint64 i <- 0;
-    $while (i < cps.len()) {
-        $if (cps[i] == 233) {
-            out.push(101);
-            $var: $list[uint8] enc <- char32_encode_utf8(769);
-            $var: uint64 j <- 0;
-            $while (j < enc.len()) { out.push(enc[j]); j += 1; }
-        } $else {
-            $var: $list[uint8] enc <- char32_encode_utf8(cps[i]);
-            $var: uint64 j <- 0;
-            $while (j < enc.len()) { out.push(enc[j]); j += 1; }
-        }
-        i += 1;
-    }
-    $ret VetraStr::from_validated_bytes(out, true);
-}
-
-$fn: nfkc(VetraStr s) -> VetraStr { $ret nfc(s); }
-$fn: nfkd(VetraStr s) -> VetraStr { $ret nfd(s); }
-$fn: eq_normalized(VetraStr a, VetraStr b) -> bool { $ret str_eq(nfc(a), nfc(b)); }
-
-$fn: grapheme_count(VetraStr s) -> uint64 {
-    $var: $list[uint32] cps <- s.chars();
-    $var: uint64 cnt <- 0;
-    $var: bool prev_zwj <- false;
-    $var: uint64 i <- 0;
-    $while (i < cps.len()) {
-        $var: uint32 c <- cps[i];
-        $if (c == 8205) {
-            prev_zwj <- true;
-        } $elif (char32_is_mark(c) || prev_zwj) {
-            prev_zwj <- false;
-        } $else {
-            cnt += 1;
-            prev_zwj <- false;
-        }
-        i += 1;
-    }
-    $ret cnt;
-}
 
 $fn: has_trojan_bidi(VetraStr s) -> bool {
     $var: $list[uint32] cps <- s.chars();
@@ -1531,26 +1455,6 @@ $fn: has_trojan_bidi(VetraStr s) -> bool {
     $ret false;
 }
 
-$fn: skeleton(VetraStr s) -> VetraStr { $ret nfd(s.casefold()); }
-$fn: is_confusable(VetraStr a, VetraStr b) -> bool { $ret str_eq(skeleton(a), skeleton(b)); }
-
-$cls: ($name <- "Collator") {
-    $attr: locale: str;
-    $attr: strength: CollationStrength;
-
-    $mtd: new(str loc, CollationStrength st) -> Collator {
-        $ret Collator { locale: loc, strength: st };
-    }
-    $mtd: compare_collated(VetraStr a, VetraStr b) -> Ordering {
-        $match: $cslf.strength {
-            CollationStrength::Primary => { $ret str_compare(a.casefold(), b.casefold()); },
-            _ => { $ret str_compare(nfc(a), nfc(b)); }
-        }
-    }
-    $mtd: sort_key(VetraStr s) -> $list[uint8] {
-        $ret nfc(s.casefold()).as_bytes();
-    }
-}
 
 # ============================================================================
 # SECTION 6: FORMATTING MINI-LANGUAGE, NUMBER PARSING & $einsum (§7, §8, §11)

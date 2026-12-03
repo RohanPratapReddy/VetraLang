@@ -1,0 +1,141 @@
+$lang: 6;
+# The four normalization forms over code sequences. Hangul syllables are handled arithmetically; everything else
+# comes from the loaded database. Composing forms also need the composition exclusion list.
+$import: ./database;
+$import: ../../ds/linear/list_ops;
+
+$const: uint64 _HANGUL_SYLLABLE <- 44032;
+$const: uint64 _HANGUL_LEAD <- 4352;
+$const: uint64 _HANGUL_VOWEL <- 4449;
+$const: uint64 _HANGUL_TRAIL <- 4519;
+
+$enum: NormalForm { CanonicalDecomposed, CanonicalComposed, CompatibilityDecomposed, CompatibilityComposed }
+
+$fn: _norm_class(db: &UnicodeDatabase, code: uint64) -> uint64 {
+    $match: unicode_record(db, code) {
+        Option[CharRecord]::Some(r) => { $ret r.combining; },
+        Option[CharRecord]::None => { $ret 0; },
+    }
+}
+
+$fn: _norm_expand(db: &UnicodeDatabase, code: uint64, compatibility: bool, depth: uint64, out: &mut $list[uint64]) -> bool {
+    $if (depth > 32) { $ret false; }
+    $if (code >= _HANGUL_SYLLABLE && code < _HANGUL_SYLLABLE + 11172) {
+        $var: uint64 s <- code - _HANGUL_SYLLABLE;
+        out.push(_HANGUL_LEAD + s / 588);
+        out.push(_HANGUL_VOWEL + (s % 588) / 28);
+        $if (s % 28 != 0) { out.push(_HANGUL_TRAIL + s % 28); }
+        $ret true;
+    }
+    $match: unicode_record(db, code) {
+        Option[CharRecord]::Some(r) => {
+            $if (r.decomposition_length > 0 && (compatibility || !r.compatibility)) {
+                $var: uint64 i <- 0;
+                $while (i < r.decomposition_length) {
+                    $if (!_norm_expand(db, db.pool[r.decomposition_at + i], compatibility, depth + 1, out)) { $ret false; }
+                    i <- i + 1;
+                }
+                $ret true;
+            }
+        },
+        Option[CharRecord]::None => { },
+    }
+    out.push(code);
+    $ret true;
+}
+
+# marks are put in ascending combining class, equal classes keeping their order
+$fn: _norm_reorder(db: &UnicodeDatabase, codes: &mut $list[uint64]) -> void {
+    $var: uint64 i <- 1;
+    $while (i < codes.len()) {
+        $var: uint64 k <- i;
+        $while (k > 0) {
+            $var: uint64 here <- _norm_class(db, codes[k]);
+            $if (here == 0 || _norm_class(db, codes[k - 1]) <= here) { $break; }
+            $var: uint64 t <- codes[k];
+            codes[k] <- codes[k - 1];
+            codes[k - 1] <- t;
+            k <- k - 1;
+        }
+        i <- i + 1;
+    }
+}
+
+$fn: _norm_pair(db: &UnicodeDatabase, a: uint64, b: uint64) -> Option[uint64] {
+    $if (a >= _HANGUL_LEAD && a < _HANGUL_LEAD + 19 && b >= _HANGUL_VOWEL && b < _HANGUL_VOWEL + 21) {
+        $ret Option[uint64]::Some(_HANGUL_SYLLABLE + (a - _HANGUL_LEAD) * 588 + (b - _HANGUL_VOWEL) * 28);
+    }
+    $if (a >= _HANGUL_SYLLABLE && a < _HANGUL_SYLLABLE + 11172 && (a - _HANGUL_SYLLABLE) % 28 == 0 && b > _HANGUL_TRAIL && b < _HANGUL_TRAIL + 28) {
+        $ret Option[uint64]::Some(a + (b - _HANGUL_TRAIL));
+    }
+    $match: db.compositions.get((a << 32) | b) {
+        Option[uint64]::Some(c) => {
+            # excluded composites and decompositions that begin with a mark never recompose
+            $if (db.exclusions.contains(c) || _norm_class(db, a) != 0 || _norm_class(db, c) != 0) { $ret Option[uint64]::None; }
+            $ret Option[uint64]::Some(c);
+        },
+        Option[uint64]::None => { $ret Option[uint64]::None; },
+    }
+}
+
+$fn: _norm_compose(db: &UnicodeDatabase, codes: &$list[uint64]) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $var: uint64 starter <- 0;
+    $var: bool has_starter <- false;
+    $var: uint64 last_class <- 0;
+    $var: uint64 i <- 0;
+    $while (i < codes.len()) {
+        $var: uint64 c <- codes[i];
+        $var: uint64 class_of <- _norm_class(db, c);
+        $var: bool joined <- false;
+        $if (has_starter && (out.len() - 1 == starter || last_class < class_of)) {
+            $match: _norm_pair(db, out[starter], c) {
+                Option[uint64]::Some(p) => { out[starter] <- p; joined <- true; },
+                Option[uint64]::None => { },
+            }
+        }
+        $if (!joined) {
+            $if (class_of == 0) { starter <- out.len(); has_starter <- true; }
+            last_class <- class_of;
+            out.push(c);
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: unicode_normalize(db: &UnicodeDatabase, codes: &$list[uint64], form: NormalForm) -> Result[$list[uint64], UnicodeFault] {
+    $var: bool compatibility <- false;
+    $var: bool composing <- false;
+    $match: form {
+        NormalForm::CanonicalDecomposed => { },
+        NormalForm::CanonicalComposed => { composing <- true; },
+        NormalForm::CompatibilityDecomposed => { compatibility <- true; },
+        NormalForm::CompatibilityComposed => { compatibility <- true; composing <- true; },
+    }
+    $if (!db.has_records || (composing && !db.has_exclusions)) { $ret Result[$list[uint64], UnicodeFault]::Err(UnicodeFault::NotLoaded); }
+    $var: $list[uint64] expanded <- [];
+    $var: uint64 i <- 0;
+    $while (i < codes.len()) {
+        $if (!_norm_expand(db, codes[i], compatibility, 0, &mut expanded)) { $ret Result[$list[uint64], UnicodeFault]::Err(UnicodeFault::Malformed); }
+        i <- i + 1;
+    }
+    _norm_reorder(db, &mut expanded);
+    $if (composing) { $ret Result[$list[uint64], UnicodeFault]::Ok(_norm_compose(db, &expanded)); }
+    $ret Result[$list[uint64], UnicodeFault]::Ok(expanded);
+}
+
+$fn: unicode_is_normalized(db: &UnicodeDatabase, codes: &$list[uint64], form: NormalForm) -> Result[bool, UnicodeFault] {
+    $match: unicode_normalize(db, codes, form) {
+        Result[$list[uint64], UnicodeFault]::Err(e) => { $ret Result[bool, UnicodeFault]::Err(e); },
+        Result[$list[uint64], UnicodeFault]::Ok(out) => {
+            $if (out.len() != codes.len()) { $ret Result[bool, UnicodeFault]::Ok(false); }
+            $var: uint64 i <- 0;
+            $while (i < out.len()) {
+                $if (out[i] != codes[i]) { $ret Result[bool, UnicodeFault]::Ok(false); }
+                i <- i + 1;
+            }
+            $ret Result[bool, UnicodeFault]::Ok(true);
+        },
+    }
+}

@@ -1,0 +1,114 @@
+$lang: 6;
+# General category, class predicates, combining class and bidirectional class from a loaded database.
+$import: ./database;
+
+# two letter general category packed as first * 256 + second; unassigned codes are "Cn"
+$fn: unicode_category(db: &UnicodeDatabase, code: uint64) -> Result[uint64, UnicodeFault] {
+    $if (!db.has_records) { $ret Result[uint64, UnicodeFault]::Err(UnicodeFault::NotLoaded); }
+    $match: unicode_record(db, code) {
+        Option[CharRecord]::Some(r) => { $ret Result[uint64, UnicodeFault]::Ok(r.category); },
+        Option[CharRecord]::None => { $ret Result[uint64, UnicodeFault]::Ok(('C' as uint64) * 256 + ('n' as uint64)); },
+    }
+}
+
+$enum: CharClass { Letter, Uppercase, Lowercase, Titlecase, Mark, Number, DecimalDigit, Punctuation, Symbol, Separator, Control, Whitespace, Alphabetic, Alphanumeric, Printable, Assigned }
+
+$fn: unicode_is(db: &UnicodeDatabase, code: uint64, wanted: CharClass) -> Result[bool, UnicodeFault] {
+    $match: unicode_category(db, code) {
+        Result[uint64, UnicodeFault]::Err(e) => { $ret Result[bool, UnicodeFault]::Err(e); },
+        Result[uint64, UnicodeFault]::Ok(category) => {
+            $var: uint64 major <- category >> 8;
+            $var: uint64 minor <- category & 255;
+            $var: bool unassigned <- major == 'C' && minor == 'n';
+            $var: bool letter <- major == 'L';
+            $var: bool alphabetic <- letter || (major == 'N' && minor == 'l') || unicode_has_property(db, "core:Alphabetic", code);
+            $var: bool out <- false;
+            $match: wanted {
+                CharClass::Letter => { out <- letter; },
+                CharClass::Uppercase => { out <- (letter && minor == 'u') || unicode_has_property(db, "core:Uppercase", code); },
+                CharClass::Lowercase => { out <- (letter && minor == 'l') || unicode_has_property(db, "core:Lowercase", code); },
+                CharClass::Titlecase => { out <- letter && minor == 't'; },
+                CharClass::Mark => { out <- major == 'M'; },
+                CharClass::Number => { out <- major == 'N'; },
+                CharClass::DecimalDigit => { out <- major == 'N' && minor == 'd'; },
+                CharClass::Punctuation => { out <- major == 'P'; },
+                CharClass::Symbol => { out <- major == 'S'; },
+                CharClass::Separator => { out <- major == 'Z'; },
+                CharClass::Control => { out <- major == 'C' && minor == 'c'; },
+                CharClass::Whitespace => {
+                    out <- major == 'Z' && minor == 's';
+                    $match: unicode_record(db, code) {
+                        Option[CharRecord]::Some(r) => { out <- out || r.bidi == ('W' as uint64) * 256 + ('S' as uint64) || r.bidi == ('B' as uint64) || r.bidi == ('S' as uint64); },
+                        Option[CharRecord]::None => { },
+                    }
+                },
+                CharClass::Alphabetic => { out <- alphabetic; },
+                CharClass::Alphanumeric => { out <- alphabetic || major == 'N'; },
+                CharClass::Printable => { out <- code == 32 || (major != 'C' && major != 'Z'); },
+                CharClass::Assigned => { out <- !unassigned; },
+            }
+            $ret Result[bool, UnicodeFault]::Ok(out);
+        },
+    }
+}
+
+# canonical combining class; zero for starters and unassigned codes
+$fn: unicode_combining_class(db: &UnicodeDatabase, code: uint64) -> Result[uint64, UnicodeFault] {
+    $if (!db.has_records) { $ret Result[uint64, UnicodeFault]::Err(UnicodeFault::NotLoaded); }
+    $match: unicode_record(db, code) {
+        Option[CharRecord]::Some(r) => { $ret Result[uint64, UnicodeFault]::Ok(r.combining); },
+        Option[CharRecord]::None => { $ret Result[uint64, UnicodeFault]::Ok(0); },
+    }
+}
+
+$enum: BidiClass {
+    LeftToRight, RightToLeft, ArabicLetter, EuropeanNumber, EuropeanSeparator, EuropeanTerminator, ArabicNumber,
+    CommonSeparator, NonSpacingMark, BoundaryNeutral, ParagraphSeparator, SegmentSeparator, WhiteSpace, OtherNeutral,
+    LeftToRightEmbedding, LeftToRightOverride, RightToLeftEmbedding, RightToLeftOverride, PopDirectionalFormat,
+    LeftToRightIsolate, RightToLeftIsolate, FirstStrongIsolate, PopDirectionalIsolate
+}
+
+$fn: _bidi_pack(name: str) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < name.len()) { v <- (v << 8) | (name[i] as uint64); i <- i + 1; }
+    $ret v;
+}
+
+# None for codes the database does not list
+$fn: unicode_bidi_class(db: &UnicodeDatabase, code: uint64) -> Result[Option[BidiClass], UnicodeFault] {
+    $if (!db.has_records) { $ret Result[Option[BidiClass], UnicodeFault]::Err(UnicodeFault::NotLoaded); }
+    $match: unicode_record(db, code) {
+        Option[CharRecord]::None => { $ret Result[Option[BidiClass], UnicodeFault]::Ok(Option[BidiClass]::None); },
+        Option[CharRecord]::Some(r) => {
+            $var: BidiClass c <- BidiClass::OtherNeutral;
+            $var: bool known <- true;
+            $if (r.bidi == _bidi_pack("L")) { c <- BidiClass::LeftToRight; }
+            $else $if (r.bidi == _bidi_pack("R")) { c <- BidiClass::RightToLeft; }
+            $else $if (r.bidi == _bidi_pack("AL")) { c <- BidiClass::ArabicLetter; }
+            $else $if (r.bidi == _bidi_pack("EN")) { c <- BidiClass::EuropeanNumber; }
+            $else $if (r.bidi == _bidi_pack("ES")) { c <- BidiClass::EuropeanSeparator; }
+            $else $if (r.bidi == _bidi_pack("ET")) { c <- BidiClass::EuropeanTerminator; }
+            $else $if (r.bidi == _bidi_pack("AN")) { c <- BidiClass::ArabicNumber; }
+            $else $if (r.bidi == _bidi_pack("CS")) { c <- BidiClass::CommonSeparator; }
+            $else $if (r.bidi == _bidi_pack("NSM")) { c <- BidiClass::NonSpacingMark; }
+            $else $if (r.bidi == _bidi_pack("BN")) { c <- BidiClass::BoundaryNeutral; }
+            $else $if (r.bidi == _bidi_pack("B")) { c <- BidiClass::ParagraphSeparator; }
+            $else $if (r.bidi == _bidi_pack("S")) { c <- BidiClass::SegmentSeparator; }
+            $else $if (r.bidi == _bidi_pack("WS")) { c <- BidiClass::WhiteSpace; }
+            $else $if (r.bidi == _bidi_pack("ON")) { c <- BidiClass::OtherNeutral; }
+            $else $if (r.bidi == _bidi_pack("LRE")) { c <- BidiClass::LeftToRightEmbedding; }
+            $else $if (r.bidi == _bidi_pack("LRO")) { c <- BidiClass::LeftToRightOverride; }
+            $else $if (r.bidi == _bidi_pack("RLE")) { c <- BidiClass::RightToLeftEmbedding; }
+            $else $if (r.bidi == _bidi_pack("RLO")) { c <- BidiClass::RightToLeftOverride; }
+            $else $if (r.bidi == _bidi_pack("PDF")) { c <- BidiClass::PopDirectionalFormat; }
+            $else $if (r.bidi == _bidi_pack("LRI")) { c <- BidiClass::LeftToRightIsolate; }
+            $else $if (r.bidi == _bidi_pack("RLI")) { c <- BidiClass::RightToLeftIsolate; }
+            $else $if (r.bidi == _bidi_pack("FSI")) { c <- BidiClass::FirstStrongIsolate; }
+            $else $if (r.bidi == _bidi_pack("PDI")) { c <- BidiClass::PopDirectionalIsolate; }
+            $else { known <- false; }
+            $if (!known) { $ret Result[Option[BidiClass], UnicodeFault]::Err(UnicodeFault::Malformed); }
+            $ret Result[Option[BidiClass], UnicodeFault]::Ok(Option[BidiClass]::Some(c));
+        },
+    }
+}
