@@ -1633,3 +1633,7 @@ Decided by the owner on 2026-11-21. The "Open question for the owner" paragraph 
 ## ADDENDUM (add-only): ONE SEMANTICALLY ACTIVE COMMENT (DESIGN)
 
 The bypass tag `# <BYPASS::...>` / `# </BYPASS::...>` / `# <[BYPASS]::...>` is an exception to Section 9.1: it is recognized by the lexer and changes code generation. Rules: [`bare-metal-bypass.md`](bare-metal-bypass.md).
+
+## ADDENDUM (add-only): A SECOND SEMANTICALLY ACTIVE COMMENT (DESIGN)
+
+The sync tag `# <SYNC::...>` / `# </SYNC::...>` / `# <[SYNC]::...>` is a further exception to Section 9.1. It is not the `$sync` operator word (`<->`), whose meaning is unchanged. Its waits are requested in the source, so no operator gains a hidden synchronous wait. Rules: [`sync-regions.md`](sync-regions.md).

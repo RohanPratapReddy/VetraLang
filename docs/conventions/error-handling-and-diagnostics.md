@@ -2081,3 +2081,7 @@ Reasoning (registry Sections 8.1, 8.5.5, 8.5.6): the engines block `E9700`-`E989
 ## ADDENDUM (add-only): PROPOSED SLOT `E1-2400`..`E1-2439` (`BareError`, PENDING)
 
 Diagnostics of the bare metal bypass tag; codes `E1-2400`..`E1-2425` listed in [`bare-metal-bypass.md`](bare-metal-bypass.md) Section 12, 64-bit words in [`../platform/vbf/35-bare-metal-bypass-lowering.md`](../platform/vbf/35-bare-metal-bypass-lowering.md) Section 7.4. Status DESIGN: no registry rows yet.
+
+## ADDENDUM (add-only): PROPOSED SLOT `E1-2440`..`E1-2479` (`SyncRegionError`, PENDING)
+
+Diagnostics of the sync tag; codes `E1-2440`..`E1-2471` listed in [`sync-regions.md`](sync-regions.md) Section 16, 64-bit words in [`../platform/vbf/36-sync-region-lowering.md`](../platform/vbf/36-sync-region-lowering.md) Section 7.4. Status DESIGN: no registry rows yet.

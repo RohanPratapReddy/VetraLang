@@ -497,3 +497,7 @@ Summarized here; the full table is in [`vvm/1-architecture-and-goals.md`](vvm/1-
 ## ADDENDUM (add-only): BARE METAL BYPASS (DESIGN)
 
 [`../conventions/bare-metal-bypass.md`](../conventions/bare-metal-bypass.md) language rules · [`vdk/22-bare-metal-bypass-compilation.md`](vdk/22-bare-metal-bypass-compilation.md) compilation · [`vbf/35-bare-metal-bypass-lowering.md`](vbf/35-bare-metal-bypass-lowering.md) VBF lowering and 64-bit words · [`dcvbf/27-bare-metal-bypass-recovery.md`](dcvbf/27-bare-metal-bypass-recovery.md) DCVBF lowering and recovery. PENDING `R22-BARE-01`.
+
+## ADDENDUM (add-only): SYNC REGIONS (DESIGN)
+
+[`../conventions/sync-regions.md`](../conventions/sync-regions.md) language rules · [`vdk/23-sync-region-compilation.md`](vdk/23-sync-region-compilation.md) compilation · [`vbf/36-sync-region-lowering.md`](vbf/36-sync-region-lowering.md) VBF lowering and 64-bit words · [`dcvbf/28-sync-region-recovery.md`](dcvbf/28-sync-region-recovery.md) DCVBF lowering and recovery. PENDING `R23-SYNC-01`.

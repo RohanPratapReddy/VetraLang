@@ -1104,3 +1104,7 @@ $fuzz: "varint_roundtrip_and_garbage"(max_len: 16) { |Slice[uint8] data|
 ## ADDENDUM (add-only): BARE METAL BYPASS (DESIGN)
 
 Build gate `--bypass=refuse|report|check|shadow|permit` (default `refuse`), level and manifest flags; `$hardened` refuses. No directive, profile or `@cfg` enables it: [`bare-metal-bypass.md`](bare-metal-bypass.md) Section 11, [`../platform/vdk/22-bare-metal-bypass-compilation.md`](../platform/vdk/22-bare-metal-bypass-compilation.md).
+
+## ADDENDUM (add-only): SYNC REGIONS (DESIGN)
+
+Build gate `--sync=honor|report|check|refuse` (default `honor`), ceiling `--sync-max-wait=task|worker|process` (default `task`), `--sync-manifest=` and `--sync-report=`. No directive, profile or `@cfg` sets them: [`sync-regions.md`](sync-regions.md) Section 15, [`../platform/vdk/23-sync-region-compilation.md`](../platform/vdk/23-sync-region-compilation.md).

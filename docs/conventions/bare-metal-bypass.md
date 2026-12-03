@@ -568,3 +568,7 @@ Each default is in force until the owner decides otherwise.
 ## 16. Cross-Links
 
 [`directives-and-build-profiles.md`](directives-and-build-profiles.md) · [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md) · [`imports-and-exports.md`](imports-and-exports.md) · [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md) · [`../engines/memory-safety.md`](../engines/memory-safety.md) · [`../engines/execution-engine.md`](../engines/execution-engine.md) · [`../engines/process-and-hardware-control.md`](../engines/process-and-hardware-control.md) · [`../engines/compilation-engine.md`](../engines/compilation-engine.md) · [`../engines/translational-engine.md`](../engines/translational-engine.md) · [`../vetra/vetra-bootstrap-arch-gpu-ptx-cdna-xe.md`](../vetra/vetra-bootstrap-arch-gpu-ptx-cdna-xe.md)
+
+## ADDENDUM (add-only): CLASSIFIER SHARED WITH THE SYNC TAG (DESIGN)
+
+Amends Section 2.2: a comment that matches the sync tag grammar exactly is **not** a bypass candidate, although its bracket contains `$kernels`. A near miss that contains `$kernels` stays an error. "Tag items" and "candidates" in the bypass recovery rules count bypass tags only. Combined use: [`sync-regions.md`](sync-regions.md) Sections 2.2 and 13.
