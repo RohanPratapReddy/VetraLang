@@ -1,0 +1,296 @@
+$lang: 6;
+# ============================================================================
+# Slot-based containers: generational slab, fixed-capacity vector, vector with
+# a spill threshold and an insertion-ordered dictionary over a linked arena.
+# ============================================================================
+$import: ../core/core;
+$import: ../linear/list_ops;
+
+# ---------------------------------------------------------------- generational slab
+$struct: SlabKey {
+    uint32 index;
+    uint32 generation;
+}
+$struct: SlabEntry[T] {
+    Option[T] value;
+    uint32 generation;
+    uint32 next_free;
+}
+$const: uint32 _SLAB_END <- 4294967295;
+$struct: Slab[T] {
+    $list[SlabEntry[T]] entries;
+    uint32 free_head;
+    uint64 live;
+}
+$impl: Slab[T] {
+    $fn: new() -> Slab[T] { $ret Slab[T] { entries: $list[SlabEntry[T]]::new(), free_head: _SLAB_END, live: 0 }; }
+    $mtd: len() -> uint64 { $ret $cslf.live; }
+    $mtd: insert(value: T) -> SlabKey {
+        $cslf.live <- $cslf.live + 1;
+        $if ($cslf.free_head != _SLAB_END) {
+            $var: uint32 i <- $cslf.free_head;
+            $cslf.free_head <- $cslf.entries[i as uint64].next_free;
+            $cslf.entries[i as uint64].value <- Option[T]::Some(value);
+            $ret SlabKey { index: i, generation: $cslf.entries[i as uint64].generation };
+        }
+        $var: uint32 at <- $cslf.entries.len() as uint32;
+        $cslf.entries.push(SlabEntry[T] { value: Option[T]::Some(value), generation: 0, next_free: _SLAB_END });
+        $ret SlabKey { index: at, generation: 0 };
+    }
+    $mtd: contains(key: SlabKey) -> bool {
+        $var: uint64 i <- key.index as uint64;
+        $ret i < $cslf.entries.len() && $cslf.entries[i].generation == key.generation && $cslf.entries[i].value.is_some();
+    }
+    # none for a stale or unknown key
+    $mtd: get(key: SlabKey) -> Option[T] {
+        $if (!$cslf.contains(key)) { $ret Option[T]::None; }
+        $ret $cslf.entries[key.index as uint64].value;
+    }
+    $mtd: put(key: SlabKey, value: T) -> bool {
+        $if (!$cslf.contains(key)) { $ret false; }
+        $cslf.entries[key.index as uint64].value <- Option[T]::Some(value);
+        $ret true;
+    }
+    $mtd: remove(key: SlabKey) -> Option[T] {
+        $if (!$cslf.contains(key)) { $ret Option[T]::None; }
+        $var: uint64 i <- key.index as uint64;
+        $var: Option[T] out <- $cslf.entries[i].value;
+        $cslf.entries[i].value <- Option[T]::None;
+        $cslf.live <- $cslf.live - 1;
+        # a slot whose generation is exhausted is retired and never handed out again
+        $if ($cslf.entries[i].generation < _SLAB_END) {
+            $cslf.entries[i].generation <- $cslf.entries[i].generation + 1;
+            $cslf.entries[i].next_free <- $cslf.free_head;
+            $cslf.free_head <- key.index;
+        }
+        $ret out;
+    }
+    $mtd: iter() -> $list[(SlabKey, T)] {
+        $var: $list[(SlabKey, T)] out <- $list[(SlabKey, T)]::new();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $match: $cslf.entries[i].value {
+                Option::Some(v) => { out.push((SlabKey { index: i as uint32, generation: $cslf.entries[i].generation }, v)); }
+                _ => {}
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+# ---------------------------------------------------------------- fixed capacity vector
+# the capacity is chosen at construction and never grows
+$struct: ArrayVec[T] {
+    $list[T] storage;
+    uint64 limit;
+}
+$impl: ArrayVec[T] {
+    $fn: with_capacity(limit: uint64) -> ArrayVec[T] { $ret ArrayVec[T] { storage: $list[T]::new(), limit: limit }; }
+    $mtd: len() -> uint64 { $ret $cslf.storage.len(); }
+    $mtd: capacity() -> uint64 { $ret $cslf.limit; }
+    $mtd: is_full() -> bool { $ret $cslf.storage.len() == $cslf.limit; }
+    $mtd: try_push(item: T) -> Result[bool, CollectionError] {
+        $if ($cslf.is_full()) { $ret Result[bool, CollectionError]::Err(CollectionError::ERR_COLL_FULL); }
+        $cslf.storage.push(item);
+        $ret Result[bool, CollectionError]::Ok(true);
+    }
+    $mtd: push(item: T) -> void {
+        $if ($cslf.is_full()) { panic("fixed capacity vector is full", 29); $unreachable; }
+        $cslf.storage.push(item);
+    }
+    $mtd: pop() -> Option[T] { $ret $cslf.storage.pop(); }
+    $mtd: get(index: uint64) -> Option[T] { $if (index >= $cslf.storage.len()) { $ret Option[T]::None; } $ret Option[T]::Some($cslf.storage[index]); }
+    $mtd: as_slice() -> $list[T] { $ret list_copy_range[T](&$cslf.storage, 0, $cslf.storage.len()); }
+    $mtd: remove(index: uint64) -> Option[T] { $ret list_remove_at[T](&mut $cslf.storage, index); }
+    $mtd: swap_remove(index: uint64) -> Option[T] { $ret list_swap_remove[T](&mut $cslf.storage, index); }
+    $mtd: clear() -> void { list_clear[T](&mut $cslf.storage); }
+}
+
+# ---------------------------------------------------------------- vector with spill threshold
+# behaves as a list and records whether it has outgrown the threshold; the
+# storage itself is a list, so no separate in-object buffer exists yet
+$struct: SmallVec[T] {
+    $list[T] items;
+    uint64 threshold;
+    bool spill;
+}
+$impl: SmallVec[T] {
+    $fn: new(threshold: uint64) -> SmallVec[T] { $ret SmallVec[T] { items: $list[T]::new(), threshold: threshold, spill: false }; }
+    $fn: from_list(threshold: uint64, source: &$list[T]) -> SmallVec[T] {
+        $var: SmallVec[T] v <- SmallVec[T]::new(threshold);
+        v.extend(source);
+        $ret v;
+    }
+    $mtd: _note() -> void { $if ($cslf.items.len() > $cslf.threshold) { $cslf.spill <- true; } }
+    $mtd: len() -> uint64 { $ret $cslf.items.len(); }
+    $mtd: is_empty() -> bool { $ret $cslf.items.len() == 0; }
+    $mtd: inline_size() -> uint64 { $ret $cslf.threshold; }
+    $mtd: spilled() -> bool { $ret $cslf.spill; }
+    $mtd: push(item: T) -> void { $cslf.items.push(item); $cslf._note(); }
+    $mtd: pop() -> Option[T] { $ret $cslf.items.pop(); }
+    $mtd: get(index: uint64) -> Option[T] { $if (index >= $cslf.items.len()) { $ret Option[T]::None; } $ret Option[T]::Some($cslf.items[index]); }
+    $mtd: first() -> Option[T] { $ret $cslf.get(0); }
+    $mtd: last() -> Option[T] { $if ($cslf.items.len() == 0) { $ret Option[T]::None; } $ret $cslf.get($cslf.items.len() - 1); }
+    $mtd: as_slice() -> $list[T] { $ret list_copy_range[T](&$cslf.items, 0, $cslf.items.len()); }
+    $mtd: insert(index: uint64, item: T) -> bool { $var: bool ok <- list_insert_at[T](&mut $cslf.items, index, item).is_ok(); $cslf._note(); $ret ok; }
+    $mtd: extend(source: &$list[T]) -> void { list_extend[T](&mut $cslf.items, source); $cslf._note(); }
+    $mtd: insert_many(index: uint64, source: &$list[T]) -> bool {
+        $var: bool ok <- list_splice[T](&mut $cslf.items, index, index, source).is_ok();
+        $cslf._note();
+        $ret ok;
+    }
+    $mtd: remove(index: uint64) -> Option[T] { $ret list_remove_at[T](&mut $cslf.items, index); }
+    $mtd: swap_remove(index: uint64) -> Option[T] { $ret list_swap_remove[T](&mut $cslf.items, index); }
+    $mtd: truncate(count: uint64) -> void { list_truncate[T](&mut $cslf.items, count); }
+    $mtd: clear() -> void { list_clear[T](&mut $cslf.items); }
+    $mtd: drain(from: uint64, to: uint64) -> Result[$list[T], ListFault] { $ret list_drain[T](&mut $cslf.items, from, to); }
+    $mtd: retain(keep: Fn(T) -> bool) -> void { list_retain[T](&mut $cslf.items, keep); }
+    $mtd: dedup() -> void { list_dedup_by[T](&mut $cslf.items, $lambda(a: T, b: T) -> bool: a == b); }
+    $mtd: shrink_to_fit() -> void { $if ($cslf.items.len() <= $cslf.threshold) { $cslf.spill <- false; } }
+}
+
+# ---------------------------------------------------------------- ordered dictionary
+$struct: _OrderNode[K, V] {
+    K key;
+    V value;
+    uint64 prev;
+    uint64 next;
+}
+# constant time reordering; slot zero closes the ring
+$struct: OrderedDict[K, V] {
+    $list[_OrderNode[K, V]] nodes;
+    $list[uint64] spare;
+    $dict[K, uint64] slots;
+    uint64 count;
+}
+$impl: OrderedDict[K, V] {
+    $fn: new() -> OrderedDict[K, V] {
+        $var: OrderedDict[K, V] d;
+        d.nodes <- $list[_OrderNode[K, V]]::new();
+        d.spare <- $list[uint64]::new();
+        d.slots <- $dict[K, uint64]::new();
+        $var: _OrderNode[K, V] ring;
+        ring.prev <- 0;
+        ring.next <- 0;
+        d.nodes.push(ring);
+        d.count <- 0;
+        $ret d;
+    }
+    $fn: from_pairs(pairs: &$list[(K, V)]) -> OrderedDict[K, V] {
+        $var: OrderedDict[K, V] d <- OrderedDict[K, V]::new();
+        $var: uint64 i <- 0;
+        $while (i < pairs.len()) { $var: (K, V) p <- pairs[i]; d.set_item(p.0, p.1); i <- i + 1; }
+        $ret d;
+    }
+    $mtd: len() -> uint64 { $ret $cslf.count; }
+    $mtd: contains_key(key: K) -> bool { $ret $cslf.slots.get(key).is_some(); }
+    $mtd: get(key: K) -> Option[V] {
+        $match: $cslf.slots.get(key) { Option::Some(s) => { $ret Option[V]::Some($cslf.nodes[s].value); } _ => { $ret Option[V]::None; } }
+    }
+    $mtd: _detach(s: uint64) -> void {
+        $var: uint64 p <- $cslf.nodes[s].prev;
+        $var: uint64 n <- $cslf.nodes[s].next;
+        $cslf.nodes[p].next <- n;
+        $cslf.nodes[n].prev <- p;
+    }
+    $mtd: _attach_before(s: uint64, anchor: uint64) -> void {
+        $var: uint64 p <- $cslf.nodes[anchor].prev;
+        $cslf.nodes[s].prev <- p;
+        $cslf.nodes[s].next <- anchor;
+        $cslf.nodes[p].next <- s;
+        $cslf.nodes[anchor].prev <- s;
+    }
+    $mtd: _create(key: K, value: V) -> uint64 {
+        $var: _OrderNode[K, V] node <- _OrderNode[K, V] { key: key, value: value, prev: 0, next: 0 };
+        $var: uint64 s <- 0;
+        $match: $cslf.spare.pop() {
+            Option::Some(free) => { s <- free; $cslf.nodes[s] <- node; }
+            _ => { s <- $cslf.nodes.len(); $cslf.nodes.push(node); }
+        }
+        $cslf.slots.put(key, s);
+        $cslf.count <- $cslf.count + 1;
+        $ret s;
+    }
+    # an existing key keeps its place
+    $mtd: set_item(key: K, value: V) -> void {
+        $match: $cslf.slots.get(key) {
+            Option::Some(s) => { $cslf.nodes[s].value <- value; }
+            _ => { $cslf._attach_before($cslf._create(key, value), 0); }
+        }
+    }
+    $mtd: del_item(key: K) -> Option[V] {
+        $match: $cslf.slots.get(key) {
+            Option::Some(s) => {
+                $var: V v <- $cslf.nodes[s].value;
+                $cslf._detach(s);
+                $cslf.slots.remove(key);
+                $cslf.spare.push(s);
+                $cslf.count <- $cslf.count - 1;
+                $ret Option[V]::Some(v);
+            }
+            _ => { $ret Option[V]::None; }
+        }
+    }
+    $mtd: move_to_end(key: K, last: bool) -> Result[bool, CollectionError] {
+        $match: $cslf.slots.get(key) {
+            Option::Some(s) => {
+                $cslf._detach(s);
+                $if (last) { $cslf._attach_before(s, 0); } $else { $cslf._attach_before(s, $cslf.nodes[0].next); }
+                $ret Result[bool, CollectionError]::Ok(true);
+            }
+            _ => { $ret Result[bool, CollectionError]::Err(CollectionError::ERR_COLL_KEY_MISSING); }
+        }
+    }
+    $mtd: _pair(s: uint64) -> Option[(K, V)] {
+        $if (s == 0) { $ret Option[(K, V)]::None; }
+        $ret Option[(K, V)]::Some(($cslf.nodes[s].key, $cslf.nodes[s].value));
+    }
+    $mtd: first() -> Option[(K, V)] { $ret $cslf._pair($cslf.nodes[0].next); }
+    $mtd: last() -> Option[(K, V)] { $ret $cslf._pair($cslf.nodes[0].prev); }
+    $mtd: popitem(last: bool) -> Result[(K, V), CollectionError] {
+        $var: uint64 s <- $cslf.nodes[0].next;
+        $if (last) { s <- $cslf.nodes[0].prev; }
+        $if (s == 0) { $ret Result[(K, V), CollectionError]::Err(CollectionError::ERR_COLL_EMPTY); }
+        $var: K k <- $cslf.nodes[s].key;
+        $var: V v <- $cslf.nodes[s].value;
+        $cslf.del_item(k);
+        $ret Result[(K, V), CollectionError]::Ok((k, v));
+    }
+    $mtd: put_first(key: K, value: V) -> void { $cslf.set_item(key, value); $cslf.move_to_end(key, false); }
+    $mtd: put_last(key: K, value: V) -> void { $cslf.set_item(key, value); $cslf.move_to_end(key, true); }
+    $mtd: entries() -> $list[(K, V)] {
+        $var: $list[(K, V)] out <- $list[(K, V)]::new();
+        $var: uint64 s <- $cslf.nodes[0].next;
+        $while (s != 0) { out.push(($cslf.nodes[s].key, $cslf.nodes[s].value)); s <- $cslf.nodes[s].next; }
+        $ret out;
+    }
+    $mtd: reversed() -> $list[K] {
+        $var: $list[K] out <- $list[K]::new();
+        $var: uint64 s <- $cslf.nodes[0].prev;
+        $while (s != 0) { out.push($cslf.nodes[s].key); s <- $cslf.nodes[s].prev; }
+        $ret out;
+    }
+    # equal keys and values in the same order
+    $mtd: eq_ordered(other: &OrderedDict[K, V]) -> bool {
+        $if ($cslf.count != other.count) { $ret false; }
+        $var: uint64 a <- $cslf.nodes[0].next;
+        $var: uint64 b <- other.nodes[0].next;
+        $while (a != 0) {
+            $if (!($cslf.nodes[a].key == other.nodes[b].key) || !($cslf.nodes[a].value == other.nodes[b].value)) { $ret false; }
+            a <- $cslf.nodes[a].next;
+            b <- other.nodes[b].next;
+        }
+        $ret true;
+    }
+    $mtd: merge(other: &OrderedDict[K, V]) -> OrderedDict[K, V] {
+        $var: $list[(K, V)] mine <- $cslf.entries();
+        $var: OrderedDict[K, V] out <- OrderedDict[K, V]::from_pairs(&mine);
+        $var: $list[(K, V)] theirs <- other.entries();
+        $var: uint64 i <- 0;
+        $while (i < theirs.len()) { $var: (K, V) p <- theirs[i]; out.set_item(p.0, p.1); i <- i + 1; }
+        $ret out;
+    }
+}
+
+$export: $all;

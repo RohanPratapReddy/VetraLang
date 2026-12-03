@@ -1,0 +1,517 @@
+$lang: 6;
+# ============================================================================
+# Hash map and set with an entry interface, and ordered map and set over a
+# height-balanced tree with rank access and bounded ranges.
+# ============================================================================
+$import: ../core/core;
+$import: ../assoc_flat/index_map;
+$import: ../linear/list_ops;
+
+# ---------------------------------------------------------------- hash map
+$struct: OccupiedError[K, V] {
+    K key;
+    V current;
+}
+# iteration order follows the internal slots and is changed by removal
+$struct: HashMap[K, V] {
+    IndexedMap[K, V] table;
+}
+$impl: HashMap[K, V] {
+    $fn: new() -> HashMap[K, V] { $ret HashMap[K, V] { table: IndexedMap[K, V]::new() }; }
+    $fn: from_pairs(pairs: &$list[(K, V)]) -> HashMap[K, V] {
+        $var: HashMap[K, V] m <- HashMap[K, V]::new();
+        m.extend(pairs);
+        $ret m;
+    }
+    $mtd: len() -> uint64 { $ret $cslf.table.len(); }
+    $mtd: is_empty() -> bool { $ret $cslf.table.is_empty(); }
+    $mtd: get(key: K) -> Option[V] { $ret $cslf.table.get(key); }
+    $mtd: get_key_value(key: K) -> Option[(K, V)] { $ret $cslf.table.get_key_value(key); }
+    $mtd: contains_key(key: K) -> bool { $ret $cslf.table.contains_key(key); }
+    $mtd: insert(key: K, value: V) -> Option[V] { $var: (uint64, Option[V]) r <- $cslf.table.insert(key, value); $ret r.1; }
+    $mtd: try_insert(key: K, value: V) -> Result[bool, OccupiedError[K, V]] {
+        $match: $cslf.table.get(key) {
+            Option::Some(v) => { $ret Result[bool, OccupiedError[K, V]]::Err(OccupiedError[K, V] { key: key, current: v }); }
+            _ => { $cslf.table.insert(key, value); $ret Result[bool, OccupiedError[K, V]]::Ok(true); }
+        }
+    }
+    $mtd: remove(key: K) -> Option[V] { $ret $cslf.table.swap_remove(key); }
+    $mtd: remove_entry(key: K) -> Option[(K, V)] {
+        $var: Option[(K, V)] found <- $cslf.table.get_key_value(key);
+        $if (found.is_some()) { $cslf.table.swap_remove(key); }
+        $ret found;
+    }
+    $mtd: modify(key: K, change: Fn(V) -> V) -> bool { $ret $cslf.table.modify(key, change); }
+    $mtd: retain(keep: Fn(K, V) -> bool) -> void { $cslf.table.retain(keep); }
+    $mtd: clear() -> void { $cslf.table.clear(); }
+    $mtd: drain() -> $list[(K, V)] {
+        $var: $list[(K, V)] out <- $cslf.table.entries();
+        $cslf.table.clear();
+        $ret out;
+    }
+    $mtd: extend(pairs: &$list[(K, V)]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < pairs.len()) { $var: (K, V) p <- pairs[i]; $cslf.table.insert(p.0, p.1); i <- i + 1; }
+    }
+    $mtd: entries() -> $list[(K, V)] { $ret $cslf.table.entries(); }
+    $mtd: keys() -> $list[K] { $ret $cslf.table.keys_list(); }
+    $mtd: values() -> $list[V] { $ret $cslf.table.values_list(); }
+    $mtd: entry(key: K) -> IndexedEntry[K, V] { $ret $cslf.table.entry(key); }
+    # values of several different present keys; none when one is missing or repeated
+    $mtd: get_many(wanted: &$list[K]) -> Option[$list[V]] {
+        $var: $list[V] out <- $list[V]::new();
+        $var: $set[K] seen <- $set[K]::new();
+        $var: uint64 i <- 0;
+        $while (i < wanted.len()) {
+            $if (seen.contains(wanted[i])) { $ret Option[$list[V]]::None; }
+            seen.insert(wanted[i]);
+            $match: $cslf.table.get(wanted[i]) { Option::Some(v) => { out.push(v); } _ => { $ret Option[$list[V]]::None; } }
+            i <- i + 1;
+        }
+        $ret Option[$list[V]]::Some(out);
+    }
+    # same keys with equal values, whatever the order
+    $mtd: equals(other: &HashMap[K, V]) -> bool {
+        $if ($cslf.len() != other.len()) { $ret false; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.table.keys.len()) {
+            $match: other.get($cslf.table.keys[i]) {
+                Option::Some(v) => { $if (!(v == $cslf.table.values[i])) { $ret false; } }
+                _ => { $ret false; }
+            }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+}
+
+# ---------------------------------------------------------------- hash set
+$struct: HashSet[T] {
+    IndexedSet[T] items;
+}
+$impl: HashSet[T] {
+    $fn: new() -> HashSet[T] { $ret HashSet[T] { items: IndexedSet[T]::new() }; }
+    $fn: from_list(source: &$list[T]) -> HashSet[T] {
+        $var: HashSet[T] s <- HashSet[T]::new();
+        s.extend(source);
+        $ret s;
+    }
+    $mtd: len() -> uint64 { $ret $cslf.items.len(); }
+    $mtd: is_empty() -> bool { $ret $cslf.items.len() == 0; }
+    $mtd: insert(value: T) -> bool { $ret $cslf.items.insert(value); }
+    $mtd: contains(value: T) -> bool { $ret $cslf.items.contains(value); }
+    $mtd: get(value: T) -> Option[T] {
+        $match: $cslf.items.index_of(value) { Option::Some(i) => { $ret $cslf.items.at(i); } _ => { $ret Option[T]::None; } }
+    }
+    $mtd: remove(value: T) -> bool { $ret $cslf.items.swap_remove(value); }
+    $mtd: take(value: T) -> Option[T] {
+        $var: Option[T] found <- $cslf.get(value);
+        $if (found.is_some()) { $cslf.items.swap_remove(value); }
+        $ret found;
+    }
+    # stores the new instance and returns the one it replaced
+    $mtd: replace(value: T) -> Option[T] {
+        $match: $cslf.items.index_of(value) {
+            Option::Some(i) => {
+                $var: Option[T] old <- $cslf.items.at(i);
+                $cslf.items.map.replace_key_at(i, value);
+                $ret old;
+            }
+            _ => { $cslf.items.insert(value); $ret Option[T]::None; }
+        }
+    }
+    $mtd: extend(source: &$list[T]) -> void { $var: uint64 i <- 0; $while (i < source.len()) { $cslf.items.insert(source[i]); i <- i + 1; } }
+    $mtd: retain(keep: Fn(T) -> bool) -> void {
+        $var: $list[T] all <- $cslf.items.to_list();
+        $var: uint64 i <- 0;
+        $while (i < all.len()) { $if (!keep(all[i])) { $cslf.items.swap_remove(all[i]); } i <- i + 1; }
+    }
+    $mtd: clear() -> void { $cslf.items <- IndexedSet[T]::new(); }
+    $mtd: drain() -> $list[T] { $var: $list[T] out <- $cslf.items.to_list(); $cslf.clear(); $ret out; }
+    $mtd: to_list() -> $list[T] { $ret $cslf.items.to_list(); }
+    $mtd: is_subset(other: &HashSet[T]) -> bool { $ret $cslf.items.is_subset_of(&other.items); }
+    $mtd: is_superset(other: &HashSet[T]) -> bool { $ret $cslf.items.is_superset_of(&other.items); }
+    $mtd: is_disjoint(other: &HashSet[T]) -> bool { $ret $cslf.items.is_disjoint_from(&other.items); }
+    $mtd: union(other: &HashSet[T]) -> HashSet[T] { $ret HashSet[T] { items: $cslf.items.union_with(&other.items) }; }
+    $mtd: intersection(other: &HashSet[T]) -> HashSet[T] { $ret HashSet[T] { items: $cslf.items.intersection_with(&other.items) }; }
+    $mtd: difference(other: &HashSet[T]) -> HashSet[T] { $ret HashSet[T] { items: $cslf.items.difference_with(&other.items) }; }
+    $mtd: symmetric_difference(other: &HashSet[T]) -> HashSet[T] { $ret HashSet[T] { items: $cslf.items.symmetric_difference_with(&other.items) }; }
+}
+
+# ---------------------------------------------------------------- ordered map
+$enum: Bound[K] { Included(K), Excluded(K), Unbounded }
+
+$struct: _AvlSlot[K, V] {
+    K key;
+    V value;
+    uint64 left;
+    uint64 right;
+    uint64 height;
+    uint64 size;
+}
+# slot zero is the empty tree; freed slots are reused
+$struct: BTreeMap[K, V] {
+    $list[_AvlSlot[K, V]] slots;
+    $list[uint64] spare;
+    uint64 root;
+}
+$impl: BTreeMap[K, V] {
+    $fn: new() -> BTreeMap[K, V] {
+        $var: BTreeMap[K, V] m;
+        m.slots <- $list[_AvlSlot[K, V]]::new();
+        m.spare <- $list[uint64]::new();
+        $var: _AvlSlot[K, V] none;
+        none.left <- 0;
+        none.right <- 0;
+        none.height <- 0;
+        none.size <- 0;
+        m.slots.push(none);
+        m.root <- 0;
+        $ret m;
+    }
+    # fails unless the keys are strictly increasing
+    $fn: from_sorted(pairs: &$list[(K, V)]) -> Result[BTreeMap[K, V], CollectionError] {
+        $var: BTreeMap[K, V] m <- BTreeMap[K, V]::new();
+        $var: uint64 i <- 0;
+        $while (i < pairs.len()) {
+            $var: (K, V) p <- pairs[i];
+            $if (i > 0) { $var: (K, V) q <- pairs[i - 1]; $if (!(q.0 < p.0)) { $ret Result[BTreeMap[K, V], CollectionError]::Err(CollectionError::ERR_COLL_INVALID_MARK); } }
+            m.insert(p.0, p.1);
+            i <- i + 1;
+        }
+        $ret Result[BTreeMap[K, V], CollectionError]::Ok(m);
+    }
+    $mtd: len() -> uint64 { $ret $cslf.slots[$cslf.root].size; }
+    $mtd: is_empty() -> bool { $ret $cslf.root == 0; }
+    $mtd: _refresh(n: uint64) -> void {
+        $var: uint64 l <- $cslf.slots[n].left;
+        $var: uint64 r <- $cslf.slots[n].right;
+        $var: uint64 h <- $cslf.slots[l].height;
+        $if ($cslf.slots[r].height > h) { h <- $cslf.slots[r].height; }
+        $cslf.slots[n].height <- h + 1;
+        $cslf.slots[n].size <- $cslf.slots[l].size + $cslf.slots[r].size + 1;
+    }
+    $mtd: _turn_right(n: uint64) -> uint64 {
+        $var: uint64 l <- $cslf.slots[n].left;
+        $cslf.slots[n].left <- $cslf.slots[l].right;
+        $cslf.slots[l].right <- n;
+        $cslf._refresh(n);
+        $cslf._refresh(l);
+        $ret l;
+    }
+    $mtd: _turn_left(n: uint64) -> uint64 {
+        $var: uint64 r <- $cslf.slots[n].right;
+        $cslf.slots[n].right <- $cslf.slots[r].left;
+        $cslf.slots[r].left <- n;
+        $cslf._refresh(n);
+        $cslf._refresh(r);
+        $ret r;
+    }
+    $mtd: _balance(n: uint64) -> uint64 {
+        $cslf._refresh(n);
+        $var: uint64 l <- $cslf.slots[n].left;
+        $var: uint64 r <- $cslf.slots[n].right;
+        $if ($cslf.slots[l].height > $cslf.slots[r].height + 1) {
+            $if ($cslf.slots[$cslf.slots[l].left].height < $cslf.slots[$cslf.slots[l].right].height) { $cslf.slots[n].left <- $cslf._turn_left(l); }
+            $ret $cslf._turn_right(n);
+        }
+        $if ($cslf.slots[r].height > $cslf.slots[l].height + 1) {
+            $if ($cslf.slots[$cslf.slots[r].right].height < $cslf.slots[$cslf.slots[r].left].height) { $cslf.slots[n].right <- $cslf._turn_right(r); }
+            $ret $cslf._turn_left(n);
+        }
+        $ret n;
+    }
+    $mtd: _create(key: K, value: V) -> uint64 {
+        $var: _AvlSlot[K, V] s <- _AvlSlot[K, V] { key: key, value: value, left: 0, right: 0, height: 1, size: 1 };
+        $match: $cslf.spare.pop() {
+            Option::Some(free) => { $cslf.slots[free] <- s; $ret free; }
+            _ => { $cslf.slots.push(s); $ret $cslf.slots.len() - 1; }
+        }
+    }
+    $mtd: _insert_at(n: uint64, key: K, value: V) -> uint64 {
+        $if (n == 0) { $ret $cslf._create(key, value); }
+        $if (key < $cslf.slots[n].key) {
+            $var: uint64 child <- $cslf._insert_at($cslf.slots[n].left, key, value);
+            $cslf.slots[n].left <- child;
+        } $else {
+            $var: uint64 child <- $cslf._insert_at($cslf.slots[n].right, key, value);
+            $cslf.slots[n].right <- child;
+        }
+        $ret $cslf._balance(n);
+    }
+    $mtd: _find(key: K) -> uint64 {
+        $var: uint64 n <- $cslf.root;
+        $while (n != 0) {
+            $if (key < $cslf.slots[n].key) { n <- $cslf.slots[n].left; }
+            $else $if ($cslf.slots[n].key < key) { n <- $cslf.slots[n].right; }
+            $else { $ret n; }
+        }
+        $ret 0;
+    }
+    $mtd: insert(key: K, value: V) -> Option[V] {
+        $var: uint64 n <- $cslf._find(key);
+        $if (n != 0) {
+            $var: V old <- $cslf.slots[n].value;
+            $cslf.slots[n].value <- value;
+            $ret Option[V]::Some(old);
+        }
+        $var: uint64 top <- $cslf._insert_at($cslf.root, key, value);
+        $cslf.root <- top;
+        $ret Option[V]::None;
+    }
+    # detaches the smallest slot of the subtree and returns the new subtree root
+    $mtd: _unlink_min(n: uint64, taken: &mut uint64) -> uint64 {
+        $if ($cslf.slots[n].left == 0) { *taken <- n; $ret $cslf.slots[n].right; }
+        $var: uint64 child <- $cslf._unlink_min($cslf.slots[n].left, taken);
+        $cslf.slots[n].left <- child;
+        $ret $cslf._balance(n);
+    }
+    $mtd: _remove_at(n: uint64, key: K) -> uint64 {
+        $if (key < $cslf.slots[n].key) {
+            $var: uint64 child <- $cslf._remove_at($cslf.slots[n].left, key);
+            $cslf.slots[n].left <- child;
+        } $else $if ($cslf.slots[n].key < key) {
+            $var: uint64 child <- $cslf._remove_at($cslf.slots[n].right, key);
+            $cslf.slots[n].right <- child;
+        } $else {
+            $var: uint64 l <- $cslf.slots[n].left;
+            $var: uint64 r <- $cslf.slots[n].right;
+            $cslf.spare.push(n);
+            $if (r == 0) { $ret l; }
+            $var: uint64 next <- 0;
+            $var: uint64 rest <- $cslf._unlink_min(r, &mut next);
+            $cslf.slots[next].left <- l;
+            $cslf.slots[next].right <- rest;
+            $ret $cslf._balance(next);
+        }
+        $ret $cslf._balance(n);
+    }
+    $mtd: remove(key: K) -> Option[V] {
+        $var: uint64 n <- $cslf._find(key);
+        $if (n == 0) { $ret Option[V]::None; }
+        $var: V old <- $cslf.slots[n].value;
+        $var: uint64 top <- $cslf._remove_at($cslf.root, key);
+        $cslf.root <- top;
+        $ret Option[V]::Some(old);
+    }
+    $mtd: _pair(n: uint64) -> Option[(K, V)] {
+        $if (n == 0) { $ret Option[(K, V)]::None; }
+        $ret Option[(K, V)]::Some(($cslf.slots[n].key, $cslf.slots[n].value));
+    }
+    $mtd: get(key: K) -> Option[V] {
+        $var: uint64 n <- $cslf._find(key);
+        $if (n == 0) { $ret Option[V]::None; }
+        $ret Option[V]::Some($cslf.slots[n].value);
+    }
+    $mtd: get_key_value(key: K) -> Option[(K, V)] { $ret $cslf._pair($cslf._find(key)); }
+    $mtd: contains_key(key: K) -> bool { $ret $cslf._find(key) != 0; }
+    $mtd: modify(key: K, change: Fn(V) -> V) -> bool {
+        $var: uint64 n <- $cslf._find(key);
+        $if (n == 0) { $ret false; }
+        $cslf.slots[n].value <- change($cslf.slots[n].value);
+        $ret true;
+    }
+    # the entry at a position in key order
+    $mtd: at_rank(rank: uint64) -> Option[(K, V)] {
+        $var: uint64 n <- $cslf.root;
+        $var: uint64 want <- rank;
+        $while (n != 0) {
+            $var: uint64 below <- $cslf.slots[$cslf.slots[n].left].size;
+            $if (want < below) { n <- $cslf.slots[n].left; }
+            $else $if (want == below) { $ret $cslf._pair(n); }
+            $else { want <- want - below - 1; n <- $cslf.slots[n].right; }
+        }
+        $ret Option[(K, V)]::None;
+    }
+    # number of keys below the key, or up to and including it
+    $mtd: _count_before(key: K, inclusive: bool) -> uint64 {
+        $var: uint64 n <- $cslf.root;
+        $var: uint64 total <- 0;
+        $while (n != 0) {
+            $var: bool take <- $cslf.slots[n].key < key;
+            $if (inclusive) { take <- !(key < $cslf.slots[n].key); }
+            $if (take) { total <- total + $cslf.slots[$cslf.slots[n].left].size + 1; n <- $cslf.slots[n].right; }
+            $else { n <- $cslf.slots[n].left; }
+        }
+        $ret total;
+    }
+    $mtd: rank_of(key: K) -> uint64 { $ret $cslf._count_before(key, false); }
+    # rank of the first entry inside a lower bound
+    $mtd: lower_rank(low: Bound[K]) -> uint64 {
+        $match: low {
+            Bound::Included(k) => { $ret $cslf._count_before(k, false); }
+            Bound::Excluded(k) => { $ret $cslf._count_before(k, true); }
+            _ => { $ret 0; }
+        }
+    }
+    # rank just past the last entry inside an upper bound
+    $mtd: upper_rank(high: Bound[K]) -> uint64 {
+        $match: high {
+            Bound::Included(k) => { $ret $cslf._count_before(k, true); }
+            Bound::Excluded(k) => { $ret $cslf._count_before(k, false); }
+            _ => { $ret $cslf.len(); }
+        }
+    }
+    $mtd: first_key_value() -> Option[(K, V)] { $ret $cslf.at_rank(0); }
+    $mtd: last_key_value() -> Option[(K, V)] { $if ($cslf.root == 0) { $ret Option[(K, V)]::None; } $ret $cslf.at_rank($cslf.len() - 1); }
+    $mtd: pop_first() -> Option[(K, V)] {
+        $var: Option[(K, V)] e <- $cslf.first_key_value();
+        $match: e { Option::Some(p) => { $cslf.remove(p.0); } _ => {} }
+        $ret e;
+    }
+    $mtd: pop_last() -> Option[(K, V)] {
+        $var: Option[(K, V)] e <- $cslf.last_key_value();
+        $match: e { Option::Some(p) => { $cslf.remove(p.0); } _ => {} }
+        $ret e;
+    }
+    $mtd: remove_entry(key: K) -> Option[(K, V)] {
+        $var: Option[(K, V)] e <- $cslf.get_key_value(key);
+        $if (e.is_some()) { $cslf.remove(key); }
+        $ret e;
+    }
+    $mtd: _walk(n: uint64, from: uint64, to: uint64, base: uint64, out: &mut $list[(K, V)]) -> void {
+        $if (n == 0 || base >= to || base + $cslf.slots[n].size <= from) { $ret; }
+        $var: uint64 mine <- base + $cslf.slots[$cslf.slots[n].left].size;
+        $cslf._walk($cslf.slots[n].left, from, to, base, out);
+        $if (mine >= from && mine < to) { out.push(($cslf.slots[n].key, $cslf.slots[n].value)); }
+        $cslf._walk($cslf.slots[n].right, from, to, mine + 1, out);
+    }
+    # entries with positions in [from, to) in key order
+    $mtd: ranks(from: uint64, to: uint64) -> $list[(K, V)] {
+        $var: $list[(K, V)] out <- $list[(K, V)]::new();
+        $cslf._walk($cslf.root, from, to, 0, &mut out);
+        $ret out;
+    }
+    # fails when the bounds cross
+    $mtd: try_range(low: Bound[K], high: Bound[K]) -> Result[$list[(K, V)], StdCollectionError] {
+        $var: uint64 a <- $cslf.lower_rank(low);
+        $var: uint64 b <- $cslf.upper_rank(high);
+        $if (b < a) { $ret Result[$list[(K, V)], StdCollectionError]::Err(StdCollectionError::ERR_STDCOL_INVALID_RANGE); }
+        $ret Result[$list[(K, V)], StdCollectionError]::Ok($cslf.ranks(a, b));
+    }
+    $mtd: range(low: Bound[K], high: Bound[K]) -> $list[(K, V)] { $ret $cslf.ranks($cslf.lower_rank(low), $cslf.upper_rank(high)); }
+    $mtd: entries() -> $list[(K, V)] { $ret $cslf.ranks(0, $cslf.len()); }
+    $mtd: keys() -> $list[K] {
+        $var: $list[(K, V)] all <- $cslf.entries();
+        $var: $list[K] out <- $list[K]::new();
+        $var: uint64 i <- 0;
+        $while (i < all.len()) { $var: (K, V) p <- all[i]; out.push(p.0); i <- i + 1; }
+        $ret out;
+    }
+    $mtd: values() -> $list[V] {
+        $var: $list[(K, V)] all <- $cslf.entries();
+        $var: $list[V] out <- $list[V]::new();
+        $var: uint64 i <- 0;
+        $while (i < all.len()) { $var: (K, V) p <- all[i]; out.push(p.1); i <- i + 1; }
+        $ret out;
+    }
+    $mtd: clear() -> void {
+        $var: BTreeMap[K, V] fresh <- BTreeMap[K, V]::new();
+        $cslf.slots <- fresh.slots;
+        $cslf.spare <- fresh.spare;
+        $cslf.root <- 0;
+    }
+    $mtd: retain(keep: Fn(K, V) -> bool) -> void {
+        $var: $list[(K, V)] all <- $cslf.entries();
+        $var: uint64 i <- 0;
+        $while (i < all.len()) { $var: (K, V) p <- all[i]; $if (!keep(p.0, p.1)) { $cslf.remove(p.0); } i <- i + 1; }
+    }
+    $mtd: extend(pairs: &$list[(K, V)]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < pairs.len()) { $var: (K, V) p <- pairs[i]; $cslf.insert(p.0, p.1); i <- i + 1; }
+    }
+    # moves every entry of the other map in; its values win and it ends up empty
+    $mtd: append(other: &mut BTreeMap[K, V]) -> void {
+        $var: $list[(K, V)] all <- other.entries();
+        $cslf.extend(&all);
+        other.clear();
+    }
+    # detaches the entries whose keys are at or above the key
+    $mtd: split_off(key: K) -> BTreeMap[K, V] {
+        $var: $list[(K, V)] high <- $cslf.ranks($cslf.rank_of(key), $cslf.len());
+        $var: BTreeMap[K, V] out <- BTreeMap[K, V]::new();
+        $var: uint64 i <- 0;
+        $while (i < high.len()) { $var: (K, V) p <- high[i]; $cslf.remove(p.0); out.insert(p.0, p.1); i <- i + 1; }
+        $ret out;
+    }
+}
+
+# ---------------------------------------------------------------- ordered set
+$struct: BTreeSet[T] {
+    BTreeMap[T, bool] map;
+}
+$impl: BTreeSet[T] {
+    $fn: new() -> BTreeSet[T] { $ret BTreeSet[T] { map: BTreeMap[T, bool]::new() }; }
+    $fn: from_list(source: &$list[T]) -> BTreeSet[T] {
+        $var: BTreeSet[T] s <- BTreeSet[T]::new();
+        s.extend(source);
+        $ret s;
+    }
+    $mtd: len() -> uint64 { $ret $cslf.map.len(); }
+    $mtd: is_empty() -> bool { $ret $cslf.map.is_empty(); }
+    $mtd: insert(value: T) -> bool { $ret $cslf.map.insert(value, true).is_none(); }
+    $mtd: contains(value: T) -> bool { $ret $cslf.map.contains_key(value); }
+    $mtd: get(value: T) -> Option[T] {
+        $match: $cslf.map.get_key_value(value) { Option::Some(p) => { $ret Option[T]::Some(p.0); } _ => { $ret Option[T]::None; } }
+    }
+    $mtd: remove(value: T) -> bool { $ret $cslf.map.remove(value).is_some(); }
+    $mtd: take(value: T) -> Option[T] {
+        $var: Option[T] found <- $cslf.get(value);
+        $if (found.is_some()) { $cslf.map.remove(value); }
+        $ret found;
+    }
+    $mtd: replace(value: T) -> Option[T] {
+        $var: Option[T] old <- $cslf.take(value);
+        $cslf.map.insert(value, true);
+        $ret old;
+    }
+    $mtd: extend(source: &$list[T]) -> void { $var: uint64 i <- 0; $while (i < source.len()) { $cslf.insert(source[i]); i <- i + 1; } }
+    $mtd: to_list() -> $list[T] { $ret $cslf.map.keys(); }
+    $mtd: retain(keep: Fn(T) -> bool) -> void {
+        $var: $list[T] all <- $cslf.to_list();
+        $var: uint64 i <- 0;
+        $while (i < all.len()) { $if (!keep(all[i])) { $cslf.remove(all[i]); } i <- i + 1; }
+    }
+    $mtd: clear() -> void { $cslf.map.clear(); }
+    $mtd: drain() -> $list[T] { $var: $list[T] out <- $cslf.to_list(); $cslf.clear(); $ret out; }
+    $mtd: first() -> Option[T] {
+        $match: $cslf.map.first_key_value() { Option::Some(p) => { $ret Option[T]::Some(p.0); } _ => { $ret Option[T]::None; } }
+    }
+    $mtd: last() -> Option[T] {
+        $match: $cslf.map.last_key_value() { Option::Some(p) => { $ret Option[T]::Some(p.0); } _ => { $ret Option[T]::None; } }
+    }
+    $mtd: pop_first() -> Option[T] { $var: Option[T] v <- $cslf.first(); $match: v { Option::Some(x) => { $cslf.remove(x); } _ => {} } $ret v; }
+    $mtd: pop_last() -> Option[T] { $var: Option[T] v <- $cslf.last(); $match: v { Option::Some(x) => { $cslf.remove(x); } _ => {} } $ret v; }
+    $mtd: range(low: Bound[T], high: Bound[T]) -> $list[T] {
+        $var: $list[(T, bool)] found <- $cslf.map.range(low, high);
+        $var: $list[T] out <- $list[T]::new();
+        $var: uint64 i <- 0;
+        $while (i < found.len()) { $var: (T, bool) p <- found[i]; out.push(p.0); i <- i + 1; }
+        $ret out;
+    }
+    $mtd: split_off(value: T) -> BTreeSet[T] { $ret BTreeSet[T] { map: $cslf.map.split_off(value) }; }
+    $mtd: append(other: &mut BTreeSet[T]) -> void { $cslf.map.append(&mut other.map); }
+    # one merge pass over both orders; each flag selects a class of values
+    $mtd: _combine(other: &BTreeSet[T], only_here: bool, both: bool, only_there: bool) -> BTreeSet[T] {
+        $var: $list[T] a <- $cslf.to_list();
+        $var: $list[T] b <- other.to_list();
+        $var: BTreeSet[T] out <- BTreeSet[T]::new();
+        $var: uint64 i <- 0;
+        $var: uint64 j <- 0;
+        $while (i < a.len() || j < b.len()) {
+            $if (j >= b.len() || (i < a.len() && a[i] < b[j])) { $if (only_here) { out.insert(a[i]); } i <- i + 1; }
+            $else $if (i >= a.len() || b[j] < a[i]) { $if (only_there) { out.insert(b[j]); } j <- j + 1; }
+            $else { $if (both) { out.insert(a[i]); } i <- i + 1; j <- j + 1; }
+        }
+        $ret out;
+    }
+    $mtd: union(other: &BTreeSet[T]) -> BTreeSet[T] { $ret $cslf._combine(other, true, true, true); }
+    $mtd: intersection(other: &BTreeSet[T]) -> BTreeSet[T] { $ret $cslf._combine(other, false, true, false); }
+    $mtd: difference(other: &BTreeSet[T]) -> BTreeSet[T] { $ret $cslf._combine(other, true, false, false); }
+    $mtd: symmetric_difference(other: &BTreeSet[T]) -> BTreeSet[T] { $ret $cslf._combine(other, true, false, true); }
+    $mtd: is_subset(other: &BTreeSet[T]) -> bool { $var: BTreeSet[T] d <- $cslf.difference(other); $ret d.is_empty(); }
+    $mtd: is_superset(other: &BTreeSet[T]) -> bool { $ret other.is_subset($cslf); }
+    $mtd: is_disjoint(other: &BTreeSet[T]) -> bool { $var: BTreeSet[T] i <- $cslf.intersection(other); $ret i.is_empty(); }
+}
+
+$export: $all;

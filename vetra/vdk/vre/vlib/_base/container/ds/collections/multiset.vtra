@@ -1,0 +1,294 @@
+$lang: 6;
+# ============================================================================
+# Counter, layered map, defaulting map and bounded double-ended queue.
+# ============================================================================
+$import: ../core/core;
+$import: ../assoc_flat/index_map;
+$import: ../adaptor/ring_deque;
+$import: ../linear/list_ops;
+$import: ../linear/list_query;
+
+$const: int64 _COUNT_MAX <- 9223372036854775807;
+$fn: _count_add(a: int64, b: int64) -> int64 {
+    $if (b > 0 && a > _COUNT_MAX - b) { $ret _COUNT_MAX; }
+    $if (b < 0 && a < (0 - _COUNT_MAX - 1) - b) { $ret 0 - _COUNT_MAX - 1; }
+    $ret a + b;
+}
+
+# ---------------------------------------------------------------- counter
+$struct: Counter[K] {
+    IndexedMap[K, int64] counts;
+}
+$impl: Counter[K] {
+    $fn: new() -> Counter[K] { $ret Counter[K] { counts: IndexedMap[K, int64]::new() }; }
+    $fn: from_list(items: &$list[K]) -> Counter[K] {
+        $var: Counter[K] c <- Counter[K]::new();
+        c.update(items);
+        $ret c;
+    }
+    $mtd: len() -> uint64 { $ret $cslf.counts.len(); }
+    # a missing key counts zero and is not inserted
+    $mtd: get_item(key: K) -> int64 {
+        $match: $cslf.counts.get(key) { Option::Some(n) => { $ret n; } _ => { $ret 0; } }
+    }
+    $mtd: set_item(key: K, count: int64) -> void { $cslf.counts.insert(key, count); }
+    $mtd: del_item(key: K) -> void { $cslf.counts.shift_remove(key); }
+    $mtd: add(key: K, amount: int64) -> void { $cslf.counts.insert(key, _count_add($cslf.get_item(key), amount)); }
+    $mtd: update(items: &$list[K]) -> void { $var: uint64 i <- 0; $while (i < items.len()) { $cslf.add(items[i], 1); i <- i + 1; } }
+    $mtd: update_counts(other: &Counter[K]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < other.counts.len()) { $cslf.add(other.counts.keys[i], other.counts.values[i]); i <- i + 1; }
+    }
+    $mtd: subtract(items: &$list[K]) -> void { $var: uint64 i <- 0; $while (i < items.len()) { $cslf.add(items[i], -1); i <- i + 1; } }
+    $mtd: subtract_counts(other: &Counter[K]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < other.counts.len()) {
+            $var: int64 v <- other.counts.values[i];
+            $if (v == 0 - _COUNT_MAX - 1) { v <- 0 - _COUNT_MAX; }
+            $cslf.add(other.counts.keys[i], 0 - v);
+            i <- i + 1;
+        }
+    }
+    # each key repeated count times, in first insertion order; counts below one are skipped
+    $mtd: elements() -> $list[K] {
+        $var: $list[K] out <- $list[K]::new();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.counts.len()) {
+            $var: int64 n <- 0;
+            $while (n < $cslf.counts.values[i]) { out.push($cslf.counts.keys[i]); n <- n + 1; }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+    # entries by falling count, ties in first insertion order
+    $mtd: most_common_all() -> $list[(K, int64)] {
+        $var: $list[(K, int64)] out <- $cslf.counts.entries();
+        list_sort_by[(K, int64)](&mut out, $lambda(a: (K, int64), b: (K, int64)) -> bool: a.1 > b.1);
+        $ret out;
+    }
+    $mtd: most_common(n: int64) -> $list[(K, int64)] {
+        $var: $list[(K, int64)] out <- $cslf.most_common_all();
+        $var: uint64 keep <- 0;
+        $if (n > 0) { keep <- n as uint64; }
+        list_truncate[(K, int64)](&mut out, keep);
+        $ret out;
+    }
+    $mtd: least_common(n: int64) -> $list[(K, int64)] {
+        $var: $list[(K, int64)] out <- $cslf.counts.entries();
+        list_sort_by[(K, int64)](&mut out, $lambda(a: (K, int64), b: (K, int64)) -> bool: a.1 < b.1);
+        $var: uint64 keep <- 0;
+        $if (n > 0) { keep <- n as uint64; }
+        list_truncate[(K, int64)](&mut out, keep);
+        $ret out;
+    }
+    $mtd: total() -> int64 {
+        $var: int64 s <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.counts.len()) { s <- _count_add(s, $cslf.counts.values[i]); i <- i + 1; }
+        $ret s;
+    }
+    $mtd: positive() -> Counter[K] {
+        $var: Counter[K] out <- Counter[K]::new();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.counts.len()) {
+            $if ($cslf.counts.values[i] > 0) { out.set_item($cslf.counts.keys[i], $cslf.counts.values[i]); }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+    # the magnitudes of the entries that are below zero
+    $mtd: negated_nonpositive() -> Counter[K] {
+        $var: Counter[K] out <- Counter[K]::new();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.counts.len()) {
+            $var: int64 v <- $cslf.counts.values[i];
+            $if (v < 0) {
+                $if (v == 0 - _COUNT_MAX - 1) { v <- 0 - _COUNT_MAX; }
+                out.set_item($cslf.counts.keys[i], 0 - v);
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+    $mtd: copy() -> Counter[K] {
+        $var: Counter[K] out <- Counter[K]::new();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.counts.len()) { out.set_item($cslf.counts.keys[i], $cslf.counts.values[i]); i <- i + 1; }
+        $ret out;
+    }
+    $mtd: clear() -> void { $cslf.counts.clear(); }
+}
+
+# ---------------------------------------------------------------- defaulting map
+$struct: defaultdict[K, V] {
+    IndexedMap[K, V] data;
+    Fn() -> V factory;
+    bool has_factory;
+}
+$impl: defaultdict[K, V] {
+    $fn: new(factory: Fn() -> V) -> defaultdict[K, V] { $ret defaultdict[K, V] { data: IndexedMap[K, V]::new(), factory: factory, has_factory: true }; }
+    $fn: without_factory() -> defaultdict[K, V] {
+        $var: defaultdict[K, V] d;
+        d.data <- IndexedMap[K, V]::new();
+        d.has_factory <- false;
+        $ret d;
+    }
+    $mtd: len() -> uint64 { $ret $cslf.data.len(); }
+    $mtd: contains_key(key: K) -> bool { $ret $cslf.data.contains_key(key); }
+    # a missing key is filled from the factory
+    $mtd: get_item(key: K) -> Result[V, CollectionError] {
+        $match: $cslf.data.get(key) { Option::Some(v) => { $ret Result[V, CollectionError]::Ok(v); } _ => { $ret $cslf.missing(key); } }
+    }
+    $mtd: missing(key: K) -> Result[V, CollectionError] {
+        $if (!$cslf.has_factory) { $ret Result[V, CollectionError]::Err(CollectionError::ERR_COLL_KEY_MISSING); }
+        $var: Fn() -> V make <- $cslf.factory;
+        $var: V v <- make();
+        $cslf.data.insert(key, v);
+        $ret Result[V, CollectionError]::Ok(v);
+    }
+    $mtd: set_item(key: K, value: V) -> void { $cslf.data.insert(key, value); }
+    $mtd: del_item(key: K) -> Option[V] { $ret $cslf.data.shift_remove(key); }
+    $mtd: copy() -> defaultdict[K, V] {
+        $var: defaultdict[K, V] out <- defaultdict[K, V]::without_factory();
+        out.factory <- $cslf.factory;
+        out.has_factory <- $cslf.has_factory;
+        out.data.extend(&$cslf.data);
+        $ret out;
+    }
+}
+
+# ---------------------------------------------------------------- layered map
+# lookups search the layers front to back; writes touch the front layer only
+$struct: ChainMap[K, V] {
+    $list[IndexedMap[K, V]] maps;
+}
+$impl: ChainMap[K, V] {
+    $fn: new(layers: $list[IndexedMap[K, V]]) -> ChainMap[K, V] { $ret ChainMap[K, V] { maps: layers }; }
+    $mtd: new_child(layer: IndexedMap[K, V]) -> ChainMap[K, V] {
+        $var: $list[IndexedMap[K, V]] out <- $list[IndexedMap[K, V]]::new();
+        out.push(layer);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.maps.len()) { out.push($cslf.maps[i]); i <- i + 1; }
+        $ret ChainMap[K, V] { maps: out };
+    }
+    $mtd: parents() -> ChainMap[K, V] { $ret ChainMap[K, V] { maps: list_copy_range[IndexedMap[K, V]](&$cslf.maps, 1, $cslf.maps.len()) }; }
+    $mtd: get_item(key: K) -> Result[V, CollectionError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.maps.len()) {
+            $match: $cslf.maps[i].get(key) { Option::Some(v) => { $ret Result[V, CollectionError]::Ok(v); } _ => {} }
+            i <- i + 1;
+        }
+        $ret Result[V, CollectionError]::Err(CollectionError::ERR_COLL_KEY_MISSING);
+    }
+    $mtd: contains_key(key: K) -> bool { $ret $cslf.get_item(key).is_ok(); }
+    $mtd: set_item(key: K, value: V) -> Result[bool, CollectionError] {
+        $if ($cslf.maps.len() == 0) { $ret Result[bool, CollectionError]::Err(CollectionError::ERR_COLL_EMPTY); }
+        $cslf.maps[0].insert(key, value);
+        $ret Result[bool, CollectionError]::Ok(true);
+    }
+    $mtd: del_item(key: K) -> Result[bool, CollectionError] {
+        $if ($cslf.maps.len() == 0) { $ret Result[bool, CollectionError]::Err(CollectionError::ERR_COLL_EMPTY); }
+        $if ($cslf.maps[0].shift_remove(key).is_none()) { $ret Result[bool, CollectionError]::Err(CollectionError::ERR_COLL_KEY_MISSING); }
+        $ret Result[bool, CollectionError]::Ok(true);
+    }
+    # one materialised map; front layers win and key order follows the back layers first
+    $mtd: flatten() -> IndexedMap[K, V] {
+        $var: IndexedMap[K, V] out <- IndexedMap[K, V]::new();
+        $var: uint64 i <- $cslf.maps.len();
+        $while (i > 0) { i <- i - 1; out.extend(&$cslf.maps[i]); }
+        $ret out;
+    }
+    $mtd: len() -> uint64 { $var: IndexedMap[K, V] all <- $cslf.flatten(); $ret all.len(); }
+}
+
+# ---------------------------------------------------------------- bounded deque
+# a full queue drops from the end opposite to the one being appended to
+$struct: BoundedDeque[T] {
+    RingDeque[T] ring;
+    uint64 limit;
+    bool bounded;
+}
+$impl: BoundedDeque[T] {
+    $fn: new() -> BoundedDeque[T] { $ret BoundedDeque[T] { ring: RingDeque[T]::new(), limit: 0, bounded: false }; }
+    $fn: with_limit(limit: int64) -> Result[BoundedDeque[T], CollectionError] {
+        $if (limit < 0) { $ret Result[BoundedDeque[T], CollectionError]::Err(CollectionError::ERR_COLL_CAPACITY_OVERFLOW); }
+        $ret Result[BoundedDeque[T], CollectionError]::Ok(BoundedDeque[T] { ring: RingDeque[T]::new(), limit: limit as uint64, bounded: true });
+    }
+    $mtd: len() -> uint64 { $ret $cslf.ring.len(); }
+    $mtd: maxlen() -> Option[int64] { $if (!$cslf.bounded) { $ret Option[int64]::None; } $ret Option[int64]::Some($cslf.limit as int64); }
+    $mtd: append(x: T) -> void {
+        $if ($cslf.bounded && $cslf.limit == 0) { $ret; }
+        $if ($cslf.bounded && $cslf.ring.len() == $cslf.limit) { $cslf.ring.pop_front(); }
+        $cslf.ring.push_back(x);
+    }
+    $mtd: appendleft(x: T) -> void {
+        $if ($cslf.bounded && $cslf.limit == 0) { $ret; }
+        $if ($cslf.bounded && $cslf.ring.len() == $cslf.limit) { $cslf.ring.pop_back(); }
+        $cslf.ring.push_front(x);
+    }
+    $mtd: pop() -> Result[T, CollectionError] {
+        $match: $cslf.ring.pop_back() { Option::Some(v) => { $ret Result[T, CollectionError]::Ok(v); } _ => { $ret Result[T, CollectionError]::Err(CollectionError::ERR_COLL_EMPTY); } }
+    }
+    $mtd: popleft() -> Result[T, CollectionError] {
+        $match: $cslf.ring.pop_front() { Option::Some(v) => { $ret Result[T, CollectionError]::Ok(v); } _ => { $ret Result[T, CollectionError]::Err(CollectionError::ERR_COLL_EMPTY); } }
+    }
+    $mtd: extend(items: &$list[T]) -> void { $var: uint64 i <- 0; $while (i < items.len()) { $cslf.append(items[i]); i <- i + 1; } }
+    # each item goes to the front in turn, so the list ends up reversed
+    $mtd: extendleft(items: &$list[T]) -> void { $var: uint64 i <- 0; $while (i < items.len()) { $cslf.appendleft(items[i]); i <- i + 1; } }
+    $mtd: rotate(n: int64) -> void {
+        $if ($cslf.ring.len() < 2) { $ret; }
+        $var: int64 k <- n % ($cslf.ring.len() as int64);
+        $if (k < 0) { k <- k + ($cslf.ring.len() as int64); }
+        $cslf.ring.rotate_right(k as uint64);
+    }
+    $mtd: insert(index: int64, x: T) -> Result[bool, CollectionError] {
+        $if ($cslf.bounded && $cslf.ring.len() == $cslf.limit) { $ret Result[bool, CollectionError]::Err(CollectionError::ERR_COLL_FULL); }
+        $var: int64 n <- $cslf.ring.len() as int64;
+        $var: int64 i <- index;
+        $if (i < 0) { i <- i + n; }
+        $if (i < 0) { i <- 0; }
+        $if (i > n) { i <- n; }
+        $cslf.ring.insert(i as uint64, x);
+        $ret Result[bool, CollectionError]::Ok(true);
+    }
+    # position of the first equal item in [start, stop) with negative bounds counted from the end
+    $mtd: index(value: T, start: int64, stop: int64) -> Result[int64, CollectionError] {
+        $var: int64 n <- $cslf.ring.len() as int64;
+        $var: int64 a <- start;
+        $var: int64 b <- stop;
+        $if (a < 0) { a <- a + n; }
+        $if (b < 0) { b <- b + n; }
+        $if (a < 0) { a <- 0; }
+        $if (b > n) { b <- n; }
+        $var: int64 i <- a;
+        $while (i < b) {
+            $if ($cslf.ring.get(i as uint64).unwrap() == value) { $ret Result[int64, CollectionError]::Ok(i); }
+            i <- i + 1;
+        }
+        $ret Result[int64, CollectionError]::Err(CollectionError::ERR_COLL_KEY_MISSING);
+    }
+    $mtd: remove(value: T) -> Result[bool, CollectionError] {
+        $match: $cslf.index(value, 0, $cslf.ring.len() as int64) {
+            Result::Ok(i) => { $cslf.ring.remove(i as uint64); $ret Result[bool, CollectionError]::Ok(true); }
+            Result::Err(e) => { $ret Result[bool, CollectionError]::Err(e); }
+        }
+    }
+    $mtd: count(value: T) -> int64 {
+        $var: int64 c <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.ring.len()) { $if ($cslf.ring.get(i).unwrap() == value) { c <- c + 1; } i <- i + 1; }
+        $ret c;
+    }
+    $mtd: reverse() -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.ring.len() / 2) { $cslf.ring.swap(i, $cslf.ring.len() - 1 - i); i <- i + 1; }
+    }
+    $mtd: copy() -> BoundedDeque[T] {
+        $var: $list[T] items <- $cslf.ring.to_list();
+        $ret BoundedDeque[T] { ring: RingDeque[T]::from_list(&items), limit: $cslf.limit, bounded: $cslf.bounded };
+    }
+    $mtd: as_slices() -> ($list[T], $list[T]) { $ret $cslf.ring.as_runs(); }
+    $mtd: make_contiguous() -> $list[T] { $ret $cslf.ring.make_contiguous(); }
+}
+
+$export: $all;
