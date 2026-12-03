@@ -3,29 +3,68 @@ $lang: 6;
 # cn
 # ============================================================================
 # Canonical name: the same normalisation the catalog was built with (alias, prefix, suffix, arc-forms, Bessel).
-$fn: grad_strip_prefix(n: str) -> str {
-    $var: str r <- n;
-    $for (p in ["math_", "std_", "np_", "gx_", "gs_", "math::", "std::", "numpy.", "np.", "scipy.", "torch.", "f."]) {
-        $if (r.starts_with(p)) { r <- r.slice(p.len(), r.len()); }
-    }
-    $ret r;
+$fn: grad_cut_prefix(n: str, p: str) -> str {
+    $if (n.starts_with(p)) { $ret n.slice(p.length, n.length); }
+    $ret n;
 }
 
+# each prefix once, in this order
+$fn: grad_strip_prefix(n: str) -> str {
+    $var: str r <- grad_cut_prefix(n, "math_");
+    r <- grad_cut_prefix(r, "std_");
+    r <- grad_cut_prefix(r, "np_");
+    r <- grad_cut_prefix(r, "gx_");
+    r <- grad_cut_prefix(r, "gs_");
+    r <- grad_cut_prefix(r, "math::");
+    r <- grad_cut_prefix(r, "std::");
+    r <- grad_cut_prefix(r, "numpy.");
+    r <- grad_cut_prefix(r, "np.");
+    r <- grad_cut_prefix(r, "scipy.");
+    r <- grad_cut_prefix(r, "torch.");
+    $ret grad_cut_prefix(r, "f.");
+}
+
+# the first suffix that fits
 $fn: grad_strip_suffix(n: str) -> str {
-    $for (s in ["_f64", "_f32", "_f"]) {
-        $if (n.ends_with(s)) { $ret n.slice(0, n.len() - s.len()); }
-    }
+    $if (n.ends_with("_f64") || n.ends_with("_f32")) { $ret n.slice(0, n.length - 4); }
+    $if (n.ends_with("_f")) { $ret n.slice(0, n.length - 2); }
     $ret n;
+}
+
+$fn: grad_is_trig(t: str) -> bool {
+    $if (t == "sin" || t == "cos" || t == "tan" || t == "sec" || t == "csc" || t == "cot") { $ret true; }
+    $ret t == "sinh" || t == "cosh" || t == "tanh" || t == "sech" || t == "csch" || t == "coth";
 }
 
 $fn: grad_arc_form(n: str) -> str {
     $if (n.starts_with("arc")) {
-        $var: str rest <- n.slice(3, n.len());
-        $for (t in ["sin", "cos", "tan", "sec", "csc", "cot", "sinh", "cosh", "tanh", "sech", "csch", "coth"]) {
-            $if (rest == t) { $ret "a" + t; }
-        }
+        $var: str rest <- n.slice(3, n.length);
+        $if (grad_is_trig(rest)) { $ret "a" + rest; }
     }
     $ret n;
+}
+
+# ASCII letters to lower case; other bytes stay as they are, so a name with an upper case letter outside ASCII finds
+# nothing in the catalog
+$fn: grad_lower(n: str) -> str {
+    $var: bool upper <- false;
+    $var: uint64 i <- 0;
+    $while (i < n.length) {
+        $var: uint8 b <- n.byte_at(i);
+        $if (b >= 65 && b <= 90) { upper <- true; }
+        i <- i + 1;
+    }
+    $if (!upper) { $ret n; }
+    $var: str out <- str_alloc(n.length);
+    i <- 0;
+    $while (i < n.length) {
+        $var: uint8 b <- n.byte_at(i);
+        $if (b >= 65 && b <= 90) { b <- b + 32; }
+        store_u8(out.as_ptr() + i, b);
+        i <- i + 1;
+    }
+    out.length <- n.length;
+    $ret out;
 }
 
 $fn: grad_bessel_form(n: str) -> str {
@@ -54,9 +93,9 @@ $fn: grad_alias(n: str) -> str {
 }
 
 $fn: grad_canon(name: str) -> str {
-    $var: str n <- name.lower();
-    $while (n.ends_with("'")) { n <- n.slice(0, n.len() - 1); }
-    $if (n.starts_with("$")) { n <- n.slice(1, n.len()); }
+    $var: str n <- grad_lower(name);
+    $while (n.ends_with("'")) { n <- n.slice(0, n.length - 1); }
+    $if (n.starts_with("$")) { n <- n.slice(1, n.length); }
     n <- grad_strip_prefix(n);
     n <- grad_strip_suffix(n);
     n <- grad_arc_form(n);
