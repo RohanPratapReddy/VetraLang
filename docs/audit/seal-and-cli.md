@@ -103,4 +103,4 @@ None of the removed files compiled with the current compiler, and no file outsid
 3. V14 inner verification (negative vector 11 of document 9), V9 and V15.
 4. Rematerialization (document 7) and the cache.
 5. Move the seal units to the full language and use the library cryptography once it compiles and is reviewed.
-6. The make system and the remaining command matrix of `docs/cli`; audit or remove `vcmd/cli`.
+6. The make system and the remaining command matrix of `docs/cli`.
