@@ -1,0 +1,137 @@
+$lang: 6;
+# tokens.vtra : cutting a stream into pieces, and reading a file's lines from its end.
+#   TokenScanner_init(&TokenScanner s, &Reader source, &[uint8] storage, uint64 mode)      TOKEN_LINES, TOKEN_WORDS, TOKEN_BYTES, TOKEN_DELIMITED
+#   TokenScanner_delimiter(&TokenScanner s, uint8 delimiter)                               the byte of TOKEN_DELIMITED
+#   TokenScanner_next(&TokenScanner s, &str token) -> int64       1 with the token (valid until the next call), 0 at the end, IO_E_NOBUFS when a token does not fit
+#       the storage, else the status of the source. A line loses its line feed and a carriage return before it; words are separated by ASCII white space.
+#   ReverseLines_init(&ReverseLines r, &IoFile file, &[uint8] storage) -> int64
+#   ReverseLines_next(&ReverseLines r, &str line) -> int64        the lines from the last to the first: 1, 0 when done, IO_E_NOBUFS for a line longer than the storage
+$import: ./direct/errors;
+$import: ./direct/stream;
+
+$const: uint64 TOKEN_LINES <- 0;
+$const: uint64 TOKEN_WORDS <- 1;
+$const: uint64 TOKEN_BYTES <- 2;
+$const: uint64 TOKEN_DELIMITED <- 3;
+
+$struct:TokenScanner { Reader source; &[uint8] store; uint64 start; uint64 end; uint64 mode; uint64 delimiter; uint64 ended; }
+
+$fn:"TokenScanner_init"(&TokenScanner s, &Reader source, &[uint8] storage, uint64 mode) {
+    s.source <- *source; s.store <- storage; s.start <- 0; s.end <- 0; s.mode <- mode; s.delimiter <- 10; s.ended <- 0;
+    $ret;
+}
+
+$fn:"TokenScanner_delimiter"(&TokenScanner s, uint8 delimiter) { s.delimiter <- delimiter as uint64; $ret; }
+
+$fn:"TokenScanner_separates"(&TokenScanner s, uint8 c) -> bool {
+    $if (s.mode == TOKEN_WORDS) { $ret c == 32 || (c >= 9 && c <= 13); }
+    $if (s.mode == TOKEN_DELIMITED) { $ret c as uint64 == s.delimiter; }
+    $ret c == 10;
+}
+
+# moves the unread bytes to the front and reads behind them
+$fn:"TokenScanner_fill"(&TokenScanner s) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 n <- 0;
+    $if (s.start > 0) {
+        $while (s.start + i < s.end) { s.store[i] <- s.store[s.start + i]; i += 1; }
+        s.end -= s.start; s.start <- 0;
+    }
+    $if (s.end == s.store.len) { $ret IO_E_NOBUFS; }
+    $loop {
+        n <- Reader_read(&s.source, s.store[s.end:s.store.len]);
+        $if (n != IO_E_INTR) { $break; }
+    }
+    $if (n < 0) { $ret n; }
+    $if (n == 0) { s.ended <- 1; }
+    s.end += n as uint64;
+    $ret 0;
+}
+
+$fn:"TokenScanner_next"(&TokenScanner s, &str token) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 stop <- 0;
+    $var: int64 r <- 0;
+    $loop {
+        $if (s.mode == TOKEN_WORDS) { $while (s.start < s.end && TokenScanner_separates(s, s.store[s.start])) { s.start += 1; } }
+        $if (s.mode == TOKEN_BYTES) {
+            $if (s.start < s.end) { *token <- s.store[s.start:s.start + 1]; s.start += 1; $ret 1; }
+        } $else {
+            at <- s.start;
+            $while (at < s.end && !TokenScanner_separates(s, s.store[at])) { at += 1; }
+            $if (at < s.end || (s.ended == 1 && s.start < s.end)) {
+                stop <- at;
+                $if (s.mode == TOKEN_LINES && stop > s.start && s.store[stop - 1] == 13) { stop -= 1; }
+                *token <- s.store[s.start:stop];
+                s.start <- at;
+                $if (at < s.end) { s.start <- at + 1; }
+                $ret 1;
+            }
+        }
+        $if (s.ended == 1) { $ret 0; }
+        r <- TokenScanner_fill(s);
+        $if (r < 0) { $ret r; }
+    }
+    $ret 0;
+}
+
+# unread: the file offset below which nothing was loaded; have: the bytes at the front of the storage, which follow that offset
+$struct:ReverseLines { &IoFile file; &[uint8] store; uint64 unread; uint64 have; uint64 first; uint64 done; }
+
+$fn:"ReverseLines_init"(&ReverseLines r, &IoFile file, &[uint8] storage) -> int64 {
+    $var: uint64 len <- 0;
+    $var: int64 st <- IoFile_stream_len(file, &len);
+    $if (st < 0) { $ret st; }
+    r.file <- file; r.store <- storage; r.unread <- len; r.have <- 0; r.first <- 1; r.done <- 0;
+    $if (len == 0) { r.done <- 1; }
+    $ret 0;
+}
+
+# shifts the held bytes up and reads the block of the file that precedes them
+$fn:"ReverseLines_load"(&ReverseLines r) -> int64 {
+    $var: uint64 room <- r.store.len - r.have;
+    $var: uint64 i <- r.have;
+    $var: uint64 got <- 0;
+    $var: int64 n <- 0;
+    $if (room == 0) { $ret IO_E_NOBUFS; }
+    $if (room > r.unread) { room <- r.unread; }
+    $while (i > 0) { i -= 1; r.store[i + room] <- r.store[i]; }
+    $while (got < room) {
+        n <- IoFile_read_at(r.file, r.unread - room + got, r.store[got:room]);
+        $if (n == IO_E_INTR) { $continue; }
+        $if (n < 0) { $ret n; }
+        $if (n == 0) { $ret IO_E_UNEXPECTED_EOF; }
+        got += n as uint64;
+    }
+    r.unread -= room; r.have += room;
+    $ret 0;
+}
+
+# after a failure the reader is no longer usable
+$fn:"ReverseLines_next"(&ReverseLines r, &str line) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 end <- 0;
+    $var: int64 st <- 0;
+    $if (r.done == 1) { $ret 0; }
+    # the line feed that ends the file does not start an empty line
+    $if (r.first == 1) {
+        st <- ReverseLines_load(r);
+        $if (st < 0) { $ret st; }
+        r.first <- 0;
+        $if (r.store[r.have - 1] == 10) { r.have -= 1; }
+    }
+    $loop {
+        at <- r.have;
+        $while (at > 0 && r.store[at - 1] != 10) { at -= 1; }
+        $if (at > 0 || r.unread == 0) { $break; }
+        st <- ReverseLines_load(r);
+        $if (st < 0) { $ret st; }
+    }
+    end <- r.have;
+    $if (end > at && r.store[end - 1] == 13) { end -= 1; }
+    *line <- r.store[at:end];
+    # a line feed before this line means at least one more line, possibly empty, is owed
+    $if (at == 0) { r.done <- 1; r.have <- 0; }
+    $else { r.have <- at - 1; }
+    $ret 1;
+}

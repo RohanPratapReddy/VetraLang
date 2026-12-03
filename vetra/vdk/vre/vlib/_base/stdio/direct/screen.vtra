@@ -1,0 +1,321 @@
+$lang: 6;
+# screen.vtra : line speed, a grid of character cells redrawn with the least output, key sequences turned into keys, input history and progress bars.
+#   tty_set_speed(int64 fd, uint64 baud) -> int64, tty_get_speed(int64 fd, &uint64 baud) -> int64       the standard rates from 50 to 4000000
+#   CellScreen_init(&CellScreen s, uint64 rows, uint64 cols, &[uint64] shown, &[uint64] drawn) -> int64   each holds rows * cols cells
+#   CellScreen_put(&CellScreen s, uint64 row, uint64 col, uint64 code_point, uint64 style) -> int64, CellScreen_clear(&CellScreen s),
+#   CellScreen_refresh(&CellScreen s, &[uint8] out, &uint64 n) -> int64      the escape sequences that turn the shown grid into the drawn one; style is one SGR code, 0 plain
+#   key_decode(&[uint8] input, &KeyPress key) -> uint64      the bytes the first key used, 0 when the input ends inside a sequence (read more, or take escape alone)
+#   InputHistory_init(&InputHistory h), InputHistory_add(&InputHistory h, str line) -> bool, InputHistory_count(&InputHistory h) -> uint64,
+#   InputHistory_get(&InputHistory h, uint64 back, &str line) -> bool (back 0 the newest), InputHistory_save(&InputHistory h, str path) -> int64, InputHistory_load(&InputHistory h, str path) -> int64
+#   progress_render(uint64 done, uint64 total, uint64 width, &[uint8] out) -> uint64      "[####....] 50%": bytes written, 0 when it does not fit
+$import: ./errors;
+$import: ./raw;
+$import: ./terminal;
+
+$fn:"tty_speed_code"(uint64 baud) -> int64 {
+    $var: Arr[uint64:31] rates <- [0, 50, 75, 110, 134, 150, 200, 300, 600, 1200, 1800, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 500000, 576000, 921600, 1000000, 1152000, 1500000, 2000000, 2500000, 3000000, 3500000, 4000000];
+    $var: uint64 i <- 1;
+    $while (i < 31) {
+        $if (rates[i] == baud) { $if (i <= 15) { $ret i as int64; } $ret (0x1000 + i - 15) as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"tty_set_speed"(int64 fd, uint64 baud) -> int64 {
+    $var: Arr[uint8:36] t;
+    $var: int64 code <- tty_speed_code(baud);
+    $var: int64 r <- 0;
+    $if (code < 0) { $ret IO_E_INVAL; }
+    r <- tty_get_attr(fd, t[0:36]);
+    $if (r < 0) { $ret r; }
+    tty_put_word(t[0:36], 8, (tty_word(t[0:36], 8) & 0xFFFFEFF0) | (code as uint64));
+    $ret tty_set_attr(fd, 1, t[0:36]);
+}
+
+$fn:"tty_get_speed"(int64 fd, &uint64 baud) -> int64 {
+    $var: Arr[uint8:36] t;
+    $var: int64 r <- tty_get_attr(fd, t[0:36]);
+    $var: uint64 code <- 0;
+    $var: Arr[uint64:31] rates <- [0, 50, 75, 110, 134, 150, 200, 300, 600, 1200, 1800, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 500000, 576000, 921600, 1000000, 1152000, 1500000, 2000000, 2500000, 3000000, 3500000, 4000000];
+    $if (r < 0) { $ret r; }
+    code <- tty_word(t[0:36], 8) & 0x100F;
+    $if (code >= 0x1000) { code <- code - 0x1000 + 15; }
+    $if (code > 30) { $ret IO_E_INVAL; }
+    *baud <- rates[code];
+    $ret 0;
+}
+
+# a cell: the code point in the low 32 bits, the style above; shown holds what the terminal displays
+$struct:CellScreen { uint64 rows; uint64 cols; &[uint64] shown; &[uint64] drawn; uint64 dirty_all; }
+
+$fn:"CellScreen_clear"(&CellScreen s) {
+    $var: uint64 i <- 0;
+    $while (i < s.rows * s.cols) { s.drawn[i] <- 32; i += 1; }
+    $ret;
+}
+
+$fn:"CellScreen_init"(&CellScreen s, uint64 rows, uint64 cols, &[uint64] shown, &[uint64] drawn) -> int64 {
+    $if (rows == 0 || cols == 0 || rows > 4096 || cols > 4096 || rows * cols > shown.len || rows * cols > drawn.len) { $ret IO_E_INVAL; }
+    s.rows <- rows; s.cols <- cols; s.shown <- shown; s.drawn <- drawn; s.dirty_all <- 1;
+    CellScreen_clear(s);
+    $ret 0;
+}
+
+$fn:"CellScreen_put"(&CellScreen s, uint64 row, uint64 col, uint64 code_point, uint64 style) -> int64 {
+    $if (row >= s.rows || col >= s.cols || code_point < 32 || code_point == 127 || code_point > 0x10FFFF || style > 255) { $ret IO_E_INVAL; }
+    s.drawn[row * s.cols + col] <- code_point | (style <&s 32);
+    $ret 0;
+}
+
+$fn:"screen_put_code"(&[uint8] out, uint64 at, uint64 c) -> uint64 {
+    $if (c < 0x80) { out[at] <- c as uint8; $ret at + 1; }
+    $if (c < 0x800) { out[at] <- (0xC0 | (c >&s 6)) as uint8; out[at + 1] <- (0x80 | (c & 63)) as uint8; $ret at + 2; }
+    $if (c < 0x10000) { out[at] <- (0xE0 | (c >&s 12)) as uint8; out[at + 1] <- (0x80 | ((c >&s 6) & 63)) as uint8; out[at + 2] <- (0x80 | (c & 63)) as uint8; $ret at + 3; }
+    out[at] <- (0xF0 | (c >&s 18)) as uint8; out[at + 1] <- (0x80 | ((c >&s 12) & 63)) as uint8; out[at + 2] <- (0x80 | ((c >&s 6) & 63)) as uint8; out[at + 3] <- (0x80 | (c & 63)) as uint8;
+    $ret at + 4;
+}
+
+# IO_E_NOBUFS when out is too small; the cells already emitted count as shown, so another call continues
+$fn:"CellScreen_refresh"(&CellScreen s, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 row <- 0;
+    $var: uint64 col <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 cell <- 0;
+    $var: uint64 style <- 0;
+    $var: uint64 active <- 0;
+    $var: bool placed <- false;
+    *n <- 0;
+    $if (out.len < 64) { $ret IO_E_NOBUFS; }
+    $while (row < s.rows) {
+        col <- 0; placed <- false;
+        $while (col < s.cols) {
+            at <- row * s.cols + col;
+            cell <- s.drawn[at];
+            $if (s.dirty_all == 0 && cell == s.shown[at]) { placed <- false; col += 1; $continue; }
+            $if (w + 48 > out.len) { *n <- w; s.dirty_all <- 0; $ret IO_E_NOBUFS; }
+            $if (!placed) { w += ansi_cursor_to(out[w:out.len], row + 1, col + 1); placed <- true; }
+            style <- cell >&s 32;
+            $if (style != active) {
+                w += ansi_reset(out[w:out.len]);
+                $if (style != 0) { w += ansi_sgr(out[w:out.len], style); }
+                active <- style;
+            }
+            w <- screen_put_code(out, w, cell & 0xFFFFFFFF);
+            s.shown[at] <- cell;
+            col += 1;
+        }
+        row += 1;
+    }
+    $if (active != 0) { $if (w + 8 > out.len) { *n <- w; $ret IO_E_NOBUFS; } w += ansi_reset(out[w:out.len]); }
+    s.dirty_all <- 0;
+    *n <- w;
+    $ret 0;
+}
+
+$const: uint64 KEY_CHARACTER <- 0;
+$const: uint64 KEY_ENTER <- 1;
+$const: uint64 KEY_TAB <- 2;
+$const: uint64 KEY_BACKSPACE <- 3;
+$const: uint64 KEY_ESCAPE <- 4;
+$const: uint64 KEY_UP <- 5;
+$const: uint64 KEY_DOWN <- 6;
+$const: uint64 KEY_RIGHT <- 7;
+$const: uint64 KEY_LEFT <- 8;
+$const: uint64 KEY_HOME <- 9;
+$const: uint64 KEY_END <- 10;
+$const: uint64 KEY_INSERT <- 11;
+$const: uint64 KEY_DELETE <- 12;
+$const: uint64 KEY_PAGE_UP <- 13;
+$const: uint64 KEY_PAGE_DOWN <- 14;
+$const: uint64 KEY_FUNCTION <- 15;
+$const: uint64 KEY_UNKNOWN <- 16;
+$const: uint64 KEY_MOD_SHIFT <- 1;
+$const: uint64 KEY_MOD_ALT <- 2;
+$const: uint64 KEY_MOD_CONTROL <- 4;
+
+# code: the code point of a character, the number of a function key; modifiers: KEY_MOD_*
+$struct:KeyPress { uint64 kind; uint64 code; uint64 modifiers; }
+
+$fn:"key_from_final"(uint8 c, &KeyPress key) -> bool {
+    $if (c == 'A') { key.kind <- KEY_UP; $ret true; }
+    $if (c == 'B') { key.kind <- KEY_DOWN; $ret true; }
+    $if (c == 'C') { key.kind <- KEY_RIGHT; $ret true; }
+    $if (c == 'D') { key.kind <- KEY_LEFT; $ret true; }
+    $if (c == 'H') { key.kind <- KEY_HOME; $ret true; }
+    $if (c == 'F') { key.kind <- KEY_END; $ret true; }
+    $if (c >= 'P' && c <= 'S') { key.kind <- KEY_FUNCTION; key.code <- (c - 'P') as uint64 + 1; $ret true; }
+    $ret false;
+}
+
+$fn:"key_from_number"(uint64 v, &KeyPress key) {
+    $if (v == 1 || v == 7) { key.kind <- KEY_HOME; $ret; }
+    $if (v == 2) { key.kind <- KEY_INSERT; $ret; }
+    $if (v == 3) { key.kind <- KEY_DELETE; $ret; }
+    $if (v == 4 || v == 8) { key.kind <- KEY_END; $ret; }
+    $if (v == 5) { key.kind <- KEY_PAGE_UP; $ret; }
+    $if (v == 6) { key.kind <- KEY_PAGE_DOWN; $ret; }
+    key.kind <- KEY_FUNCTION;
+    $if (v >= 11 && v <= 15) { key.code <- v - 10; $ret; }
+    $if (v >= 17 && v <= 21) { key.code <- v - 11; $ret; }
+    $if (v >= 23 && v <= 24) { key.code <- v - 12; $ret; }
+    key.kind <- KEY_UNKNOWN; key.code <- v;
+    $ret;
+}
+
+$fn:"key_decode"(&[uint8] input, &KeyPress key) -> uint64 {
+    $var: uint8 c <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 cp <- 0;
+    $var: Arr[uint64:2] num;
+    $var: uint64 k <- 0;
+    key.kind <- KEY_CHARACTER; key.code <- 0; key.modifiers <- 0;
+    $if (input.len == 0) { $ret 0; }
+    c <- input[0];
+    $if (c == 13 || c == 10) { key.kind <- KEY_ENTER; $ret 1; }
+    $if (c == 9) { key.kind <- KEY_TAB; $ret 1; }
+    $if (c == 127 || c == 8) { key.kind <- KEY_BACKSPACE; $ret 1; }
+    $if (c == 27) {
+        $if (input.len < 2) { $ret 0; }
+        $if (input[1] == 27) { key.kind <- KEY_ESCAPE; $ret 1; }
+        $if (input[1] == 'O') {
+            $if (input.len < 3) { $ret 0; }
+            $if (!key_from_final(input[2], key)) { key.kind <- KEY_UNKNOWN; }
+            $ret 3;
+        }
+        $if (input[1] != '[') {
+            # alt held with the key that follows
+            len <- key_decode(input[1:input.len], key);
+            $if (len == 0) { $ret 0; }
+            key.modifiers <- key.modifiers | KEY_MOD_ALT;
+            $ret len + 1;
+        }
+        i <- 2; num[0] <- 0; num[1] <- 0;
+        $while (i < input.len && ((input[i] >= '0' && input[i] <= '9') || input[i] == ';')) {
+            $if (input[i] == ';') { k <- 1; } $else $if (num[k] < 10000) { num[k] <- num[k] * 10 + (input[i] - '0') as uint64; }
+            i += 1;
+        }
+        $if (i >= input.len) { $ret 0; }
+        $if (num[1] >= 2 && num[1] <= 8) { key.modifiers <- num[1] - 1; }
+        $if (input[i] == '~') { key_from_number(num[0], key); }
+        $else $if (input[i] == 'Z') { key.kind <- KEY_TAB; key.modifiers <- KEY_MOD_SHIFT; }
+        $else $if (!key_from_final(input[i], key)) { key.kind <- KEY_UNKNOWN; }
+        $ret i + 1;
+    }
+    $if (c < 32) { key.code <- c as uint64 + 96; key.modifiers <- KEY_MOD_CONTROL; $ret 1; }
+    $if (c < 0x80) { key.code <- c as uint64; $ret 1; }
+    $if ((c & 0xE0) == 0xC0) { len <- 2; cp <- (c & 31) as uint64; }
+    $else $if ((c & 0xF0) == 0xE0) { len <- 3; cp <- (c & 15) as uint64; }
+    $else $if ((c & 0xF8) == 0xF0) { len <- 4; cp <- (c & 7) as uint64; }
+    $else { key.kind <- KEY_UNKNOWN; key.code <- c as uint64; $ret 1; }
+    $if (input.len < len) { $ret 0; }
+    i <- 1;
+    $while (i < len) {
+        $if ((input[i] & 0xC0) != 0x80) { key.kind <- KEY_UNKNOWN; key.code <- c as uint64; $ret 1; }
+        cp <- (cp <&s 6) | (input[i] & 63) as uint64;
+        i += 1;
+    }
+    key.code <- cp;
+    $ret len;
+}
+
+$const: uint64 HISTORY_LINES <- 64;
+$const: uint64 HISTORY_WIDTH <- 512;
+$struct:InputHistory { Arr[uint8:32768] text; Arr[uint64:64] len; uint64 next; uint64 count; }
+
+$fn:"InputHistory_init"(&InputHistory h) { h.next <- 0; h.count <- 0; $ret; }
+$fn:"InputHistory_count"(&InputHistory h) -> uint64 { $ret h.count; }
+
+$fn:"InputHistory_get"(&InputHistory h, uint64 back, &str line) -> bool {
+    $var: uint64 slot <- 0;
+    $if (back >= h.count) { $ret false; }
+    slot <- (h.next + HISTORY_LINES - 1 - back) % HISTORY_LINES;
+    *line <- h.text[slot * HISTORY_WIDTH : slot * HISTORY_WIDTH + h.len[slot]];
+    $ret true;
+}
+
+# false for an empty line, one longer than a slot, one holding a line break, and a repeat of the newest
+$fn:"InputHistory_add"(&InputHistory h, str line) -> bool {
+    $var: uint64 i <- 0;
+    $var: str last;
+    $if (line.len == 0 || line.len > HISTORY_WIDTH) { $ret false; }
+    $while (i < line.len) { $if (line[i] == 10) { $ret false; } i += 1; }
+    $if (InputHistory_get(h, 0, &last) && last.len == line.len) {
+        i <- 0;
+        $while (i < line.len && last[i] == line[i]) { i += 1; }
+        $if (i == line.len) { $ret false; }
+    }
+    i <- 0;
+    $while (i < line.len) { h.text[h.next * HISTORY_WIDTH + i] <- line[i]; i += 1; }
+    h.len[h.next] <- line.len;
+    h.next <- (h.next + 1) % HISTORY_LINES;
+    $if (h.count < HISTORY_LINES) { h.count += 1; }
+    $ret true;
+}
+
+# one line per entry, oldest first; the file is private to its owner
+$fn:"InputHistory_save"(&InputHistory h, str path) -> int64 {
+    $var: int64 fd <- io_open(path, IO_O_WRONLY | IO_O_CREAT | IO_O_TRUNC | IO_O_CLOEXEC, 0x180);
+    $var: uint64 back <- h.count;
+    $var: str line;
+    $var: int64 st <- 0;
+    $if (fd < 0) { $ret fd; }
+    $while (back > 0 && st >= 0) {
+        back -= 1;
+        InputHistory_get(h, back, &line);
+        st <- io_write_all(fd, line);
+        $if (st >= 0) { st <- io_write_all(fd, "\n"); }
+    }
+    io_close(fd);
+    $if (st < 0) { $ret st; }
+    $ret 0;
+}
+
+$fn:"InputHistory_load"(&InputHistory h, str path) -> int64 {
+    $var: int64 fd <- io_open(path, IO_O_RDONLY | IO_O_CLOEXEC, 0);
+    $var: Arr[uint8:4096] block;
+    $var: Arr[uint8:512] line;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 got <- 0;
+    $var: bool long <- false;
+    $if (fd < 0) { $ret fd; }
+    $loop {
+        got <- io_read(fd, block[0:4096]);
+        $if (got == IO_E_INTR) { $continue; }
+        $if (got <= 0) { $break; }
+        i <- 0;
+        $while (i < got as uint64) {
+            $if (block[i] == 10) { $if (!long) { InputHistory_add(h, line[0:n]); } n <- 0; long <- false; }
+            $else $if (n < HISTORY_WIDTH) { line[n] <- block[i]; n += 1; }
+            $else { long <- true; }
+            i += 1;
+        }
+    }
+    $if (got == 0 && n > 0 && !long) { InputHistory_add(h, line[0:n]); }
+    io_close(fd);
+    $ret got;
+}
+
+$fn:"progress_render"(uint64 done, uint64 total, uint64 width, &[uint8] out) -> uint64 {
+    $var: uint64 percent <- 0;
+    $var: uint64 filled <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $if (total == 0 || width == 0 || width > 1024 || out.len < width + 7) { $ret 0; }
+    $if (done > total) { done <- total; }
+    # divide first when the product could leave the word
+    $if (total <= 0x1000000000000) { percent <- done * 100 // total; filled <- done * width // total; }
+    $else { percent <- done // (total // 100); filled <- done // (total // width); }
+    $if (percent > 100) { percent <- 100; }
+    $if (filled > width) { filled <- width; }
+    out[0] <- '['; w <- 1;
+    $while (i < width) { $if (i < filled) { out[w] <- '#'; } $else { out[w] <- '.'; } w += 1; i += 1; }
+    out[w] <- ']'; out[w + 1] <- ' '; w += 2;
+    $if (percent >= 100) { out[w] <- '1'; w += 1; }
+    $if (percent >= 10) { out[w] <- ('0' + (percent // 10) % 10) as uint8; w += 1; }
+    out[w] <- ('0' + percent % 10) as uint8; out[w + 1] <- '%';
+    $ret w + 2;
+}

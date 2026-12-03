@@ -1,0 +1,152 @@
+$lang: 6;
+# composed.vtra : streams made of other streams.
+#   FanOut_init(&FanOut f), FanOut_add(&FanOut f, &Writer w) -> int64, Writer_of_fan_out(&FanOut f, &Writer out)
+#       every write goes completely to each writer in order of adding; the first failure is the result
+#   SectionReader_init(&SectionReader s, &IoFile file, uint64 start, uint64 len), SectionReader_read(&SectionReader s, &[uint8] dst) -> int64,
+#   SectionReader_seek(&SectionReader s, uint64 position) -> int64, Reader_of_section(&SectionReader s, &Reader out)      a window of a file read by position
+#   OffsetWriter_init(&OffsetWriter o, &IoFile file, uint64 base), Writer_of_offset(&OffsetWriter o, &Writer out)        writes land at base plus what was written
+#   MemPipe_init(&MemPipe p, &[uint8] storage) -> int64, MemPipe_write(&MemPipe p, str data, uint64 timeout_ns) -> int64, MemPipe_read(&MemPipe p, &[uint8] dst, uint64 timeout_ns) -> int64,
+#   MemPipe_close_write(&MemPipe p), MemPipe_close_read(&MemPipe p), Reader_of_mem_pipe(&MemPipe p, &Reader out), Writer_of_mem_pipe(&MemPipe p, &Writer out)
+#       a byte pipe between threads: a read waits for data (0 after the write side closed and the data is gone); a write waits for room and answers IO_E_PIPE once nobody reads
+$import: ./direct/errors;
+$import: ./direct/stream;
+$import: ../sync/primitives/base;
+
+$const: uint64 FAN_OUT_MAX <- 16;
+$struct:FanOut { uint64 count; Arr[Writer:16] writers; }
+
+$fn:"FanOut_init"(&FanOut f) { f.count <- 0; $ret; }
+
+$fn:"FanOut_add"(&FanOut f, &Writer w) -> int64 {
+    $if (f.count == FAN_OUT_MAX) { $ret IO_E_NOSPC; }
+    f.writers[f.count] <- *w;
+    f.count += 1;
+    $ret 0;
+}
+
+$fn:"io_fan_out_write_hook"(ptr ctx, str data) -> int64 {
+    $var: &FanOut f <- ctx as &FanOut;
+    $var: uint64 i <- 0;
+    $var: int64 r <- 0;
+    $while (i < f.count) {
+        r <- Writer_write_all(&f.writers[i], data);
+        $if (r < 0) { $ret r; }
+        i += 1;
+    }
+    $ret data.len as int64;
+}
+
+$fn:"io_fan_out_flush_hook"(ptr ctx) -> int64 {
+    $var: &FanOut f <- ctx as &FanOut;
+    $var: uint64 i <- 0;
+    $var: int64 r <- 0;
+    $var: int64 first <- 0;
+    $while (i < f.count) {
+        r <- Writer_flush(&f.writers[i]);
+        $if (r < 0 && first == 0) { first <- r; }
+        i += 1;
+    }
+    $ret first;
+}
+
+$fn:"Writer_of_fan_out"(&FanOut f, &Writer out) { out.ctx <- f as ptr; out.write <- &io_fan_out_write_hook; out.flush <- &io_fan_out_flush_hook; $ret; }
+
+$struct:SectionReader { &IoFile file; uint64 start; uint64 len; uint64 pos; }
+
+$fn:"SectionReader_init"(&SectionReader s, &IoFile file, uint64 start, uint64 len) { s.file <- file; s.start <- start; s.len <- len; s.pos <- 0; $ret; }
+
+$fn:"SectionReader_seek"(&SectionReader s, uint64 position) -> int64 {
+    $if (position > s.len) { $ret IO_E_INVAL; }
+    s.pos <- position;
+    $ret 0;
+}
+
+$fn:"SectionReader_read"(&SectionReader s, &[uint8] dst) -> int64 {
+    $var: uint64 want <- dst.len;
+    $var: int64 n <- 0;
+    $if (want > s.len - s.pos) { want <- s.len - s.pos; }
+    $if (want == 0) { $ret 0; }
+    n <- IoFile_read_at(s.file, s.start + s.pos, dst[0:want]);
+    $if (n > 0) { s.pos += n as uint64; }
+    $ret n;
+}
+
+$fn:"io_section_read_hook"(ptr ctx, &[uint8] dst) -> int64 { $ret SectionReader_read(ctx as &SectionReader, dst); }
+$fn:"Reader_of_section"(&SectionReader s, &Reader out) { out.ctx <- s as ptr; out.read <- &io_section_read_hook; $ret; }
+
+$struct:OffsetWriter { &IoFile file; uint64 base; uint64 pos; }
+
+$fn:"OffsetWriter_init"(&OffsetWriter o, &IoFile file, uint64 base) { o.file <- file; o.base <- base; o.pos <- 0; $ret; }
+
+$fn:"io_offset_write_hook"(ptr ctx, str data) -> int64 {
+    $var: &OffsetWriter o <- ctx as &OffsetWriter;
+    $var: int64 n <- IoFile_write_at(o.file, o.base + o.pos, data);
+    $if (n > 0) { o.pos += n as uint64; }
+    $ret n;
+}
+
+$fn:"io_offset_flush_hook"(ptr ctx) -> int64 { $ret 0; }
+$fn:"Writer_of_offset"(&OffsetWriter o, &Writer out) { out.ctx <- o as ptr; out.write <- &io_offset_write_hook; out.flush <- &io_offset_flush_hook; $ret; }
+
+$struct:MemPipe { Mutex lock; Condvar readable; Condvar writable; &uint8 data; uint64 capacity; uint64 head; uint64 count; uint64 write_closed; uint64 read_closed; }
+
+$fn:"MemPipe_init"(&MemPipe p, &[uint8] storage) -> int64 {
+    $if (storage.len == 0) { $ret IO_E_INVAL; }
+    p.lock <- Mutex_new(); p.readable <- Condvar_new(); p.writable <- Condvar_new();
+    p.data <- storage.ptr as &uint8; p.capacity <- storage.len; p.head <- 0; p.count <- 0; p.write_closed <- 0; p.read_closed <- 0;
+    $ret 0;
+}
+
+# the result is the bytes accepted: all of them unless the time ran out or the reader left after some were taken
+$fn:"MemPipe_write"(&MemPipe p, str data, uint64 timeout_ns) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    $var: uint64 done <- 0;
+    $var: int64 st <- 0;
+    Mutex_lock(&p.lock);
+    $while (done < data.len) {
+        $if (p.read_closed == 1 || p.write_closed == 1) { st <- IO_E_PIPE; $break; }
+        $if (p.count == p.capacity) {
+            $if (sync_expired(deadline)) { st <- IO_E_TIMEDOUT; $break; }
+            Condvar_wait(&p.writable, &p.lock, sync_remaining_ns(deadline));
+            $continue;
+        }
+        $while (done < data.len && p.count < p.capacity) {
+            *(p.data + (p.head + p.count) % p.capacity) <- data[done];
+            p.count += 1; done += 1;
+        }
+        Condvar_notify_all(&p.readable);
+    }
+    Mutex_unlock(&p.lock);
+    $if (done > 0) { $ret done as int64; }
+    $ret st;
+}
+
+$fn:"MemPipe_read"(&MemPipe p, &[uint8] dst, uint64 timeout_ns) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    $var: uint64 got <- 0;
+    $var: int64 st <- 0;
+    $if (dst.len == 0) { $ret 0; }
+    Mutex_lock(&p.lock);
+    $while (p.count == 0 && p.write_closed == 0) {
+        $if (sync_expired(deadline)) { st <- IO_E_TIMEDOUT; $break; }
+        Condvar_wait(&p.readable, &p.lock, sync_remaining_ns(deadline));
+    }
+    $while (got < dst.len && p.count > 0) {
+        dst[got] <- *(p.data + p.head);
+        p.head <- (p.head + 1) % p.capacity;
+        p.count -= 1; got += 1;
+    }
+    $if (got > 0) { Condvar_notify_all(&p.writable); }
+    Mutex_unlock(&p.lock);
+    $if (got > 0) { $ret got as int64; }
+    $ret st;
+}
+
+$fn:"MemPipe_close_write"(&MemPipe p) { Mutex_lock(&p.lock); p.write_closed <- 1; Condvar_notify_all(&p.readable); Mutex_unlock(&p.lock); $ret; }
+$fn:"MemPipe_close_read"(&MemPipe p) { Mutex_lock(&p.lock); p.read_closed <- 1; Condvar_notify_all(&p.writable); Mutex_unlock(&p.lock); $ret; }
+
+$fn:"io_mem_pipe_read_hook"(ptr ctx, &[uint8] dst) -> int64 { $ret MemPipe_read(ctx as &MemPipe, dst, 0); }
+$fn:"io_mem_pipe_write_hook"(ptr ctx, str data) -> int64 { $ret MemPipe_write(ctx as &MemPipe, data, 0); }
+$fn:"io_mem_pipe_flush_hook"(ptr ctx) -> int64 { $ret 0; }
+$fn:"Reader_of_mem_pipe"(&MemPipe p, &Reader out) { out.ctx <- p as ptr; out.read <- &io_mem_pipe_read_hook; $ret; }
+$fn:"Writer_of_mem_pipe"(&MemPipe p, &Writer out) { out.ctx <- p as ptr; out.write <- &io_mem_pipe_write_hook; out.flush <- &io_mem_pipe_flush_hook; $ret; }
