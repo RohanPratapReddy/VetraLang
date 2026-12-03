@@ -1,0 +1,127 @@
+$lang: 6;
+# Mapping and reducing words on the threads of a pool. The input is cut into at most sixty four parts, each one
+# task; the call returns when every part has run. The change and combine functions run concurrently and must
+# be safe to call so. Do not call from a task of the same pool: its workers could all be waiting.
+$import: ../../concurrency/execution/errors;
+$import: ../../concurrency/execution/threads;
+$import: ../../concurrency/execution/exec;
+$import: ../../sync/primitives/base;
+
+$const: uint64 _WORD_PARTS <- 64;
+
+$struct:_WordPart {
+    $fn(uint64) -> uint64 change;
+    $fn(uint64, uint64) -> uint64 combine;
+    uint64 source;
+    uint64 target;
+    uint64 count;
+    uint64 total;
+    uint64 latch;
+}
+
+$fn:"_word_part_done"(uint64 latch) {
+    $if (atomic_fetch_sub_u64(latch as &uint8, 1) == 1) { sync_futex_wake(latch as &uint8, 0x7FFFFFFF); }
+    $ret;
+}
+
+$fn:"_word_map_task"(uint64 record) -> int64 {
+    $var: &_WordPart p <- record as &_WordPart;
+    $var: &uint64 from <- p.source as &uint64;
+    $var: &uint64 to <- p.target as &uint64;
+    $var: uint64 i <- 0;
+    $while (i < p.count) { to[i] <- p.change(from[i]); i += 1; }
+    _word_part_done(p.latch);
+    $ret 0;
+}
+
+$fn:"_word_reduce_task"(uint64 record) -> int64 {
+    $var: &_WordPart p <- record as &_WordPart;
+    $var: &uint64 from <- p.source as &uint64;
+    $var: uint64 acc <- from[0];
+    $var: uint64 i <- 1;
+    $while (i < p.count) { acc <- p.combine(acc, from[i]); i += 1; }
+    p.total <- acc;
+    _word_part_done(p.latch);
+    $ret 0;
+}
+
+$fn:"_word_part_size"(uint64 n, uint64 grain) -> uint64 {
+    $var: uint64 size <- (n + _WORD_PARTS - 1) // _WORD_PARTS;
+    $if (grain > size) { size <- grain; }
+    $ret size;
+}
+
+$fn:"_word_wait"(&uint64 latch) {
+    $while (atomic_load_acquire_u64(latch as &uint8) != 0) { sync_futex_wait(latch as &uint8, atomic_load_u64(latch as &uint8) & 0xFFFFFFFF, 0); }
+    $ret;
+}
+
+# submits the prepared parts and waits for those that were accepted
+$fn:"_word_run"(&ConcPool pool, &_WordPart parts, uint64 used, &uint64 latch, $fn(uint64) -> int64 task) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $while (i < used) {
+        st <- conc_pool_submit_wait(pool, task, (&parts[i]) as uint64, 0);
+        $if (st != 0) {
+            atomic_fetch_sub_u64(latch as &uint8, used - i);
+            $break;
+        }
+        i += 1;
+    }
+    _word_wait(latch);
+    $ret st;
+}
+
+# output[i] <- change(input[i]) for every i; the output must be at least as long as the input
+$fn:"parallel_map_words"(&ConcPool pool, &[uint64] input, $fn(uint64) -> uint64 change, &[uint64] output, uint64 grain) -> int64 {
+    $var: Arr[_WordPart:64] parts;
+    $var: Arr[uint64:1] latch;
+    $var: uint64 size <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 used <- 0;
+    $if (change == 0 || output.len < input.len) { $ret CONC_E_INVALID_ARGUMENT; }
+    $if (input.len == 0) { $ret CONC_OK; }
+    size <- _word_part_size(input.len, grain);
+    $while (at < input.len) {
+        parts[used].change <- change;
+        parts[used].source <- (&input[at]) as uint64;
+        parts[used].target <- (&output[at]) as uint64;
+        parts[used].count <- size;
+        $if (input.len - at < size) { parts[used].count <- input.len - at; }
+        parts[used].latch <- (&latch[0]) as uint64;
+        at += parts[used].count;
+        used += 1;
+    }
+    latch[0] <- used;
+    $ret _word_run(pool, &parts[0], used, &latch[0], &_word_map_task);
+}
+
+# combines all input words with an associative function, keeping their order; initial is combined first
+$fn:"parallel_reduce_words"(&ConcPool pool, &[uint64] input, uint64 initial, $fn(uint64, uint64) -> uint64 combine, uint64 grain, &uint64 out) -> int64 {
+    $var: Arr[_WordPart:64] parts;
+    $var: Arr[uint64:1] latch;
+    $var: uint64 size <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 used <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 acc <- initial;
+    $var: int64 st <- 0;
+    $if (combine == 0) { $ret CONC_E_INVALID_ARGUMENT; }
+    $if (input.len == 0) { *out <- initial; $ret CONC_OK; }
+    size <- _word_part_size(input.len, grain);
+    $while (at < input.len) {
+        parts[used].combine <- combine;
+        parts[used].source <- (&input[at]) as uint64;
+        parts[used].count <- size;
+        $if (input.len - at < size) { parts[used].count <- input.len - at; }
+        parts[used].latch <- (&latch[0]) as uint64;
+        at += parts[used].count;
+        used += 1;
+    }
+    latch[0] <- used;
+    st <- _word_run(pool, &parts[0], used, &latch[0], &_word_reduce_task);
+    $if (st != 0) { $ret st; }
+    $while (i < used) { acc <- combine(acc, parts[i].total); i += 1; }
+    *out <- acc;
+    $ret CONC_OK;
+}
