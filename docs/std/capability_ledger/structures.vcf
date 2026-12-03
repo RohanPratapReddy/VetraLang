@@ -1,14 +1,53 @@
 # Capability ledger: containers, algorithms, iterators, functional, types, reflection, strings, text, formatting, numbers, math, random, hashing.
-# One row per function. The list is not yet exhaustive: rows were curated by function and matched against docs/std/ledger by name pattern;
-# ledger names that match no row are still unclassified. Present rows: the start of the named body, or for a type a sample method, was read
-# and found real; whole units were not audited line by line. Nothing was compiled.
+# One row per function. The list is not exhaustive: rows were curated by function and matched against docs/std/ledger by name pattern.
+# Present rows: the start of the named body, or for a type a sample method, was read and found real; whole units were not audited
+# line by line. Written rows are new and nothing was compiled.
+# [classification] sorts every ledger row of these areas by script, on names and units only. name_candidate and type_name_found say
+# that something of the same name exists, not that the function is covered; unreviewed and type_unreviewed are still open.
+# [core_leaf_names] disposes the function leaf names of core units that no definition name contained: present_under_another_name
+# means a providing definition was identified by name, its body not read again for this count.
 
 [meta]
 format = VCF/1
 owner = _base/{algorithm,container,math}
-rows = 243
+rows = 284
 ledger_rows_in_owned_areas = 83915
-ledger_rows_matched_by_a_capability = 7253
+ledger_rows_matched_by_a_capability = 7436
+ledger_rows_not_matched = 76479
+
+[classification]
+# rows | class | reason
+@class: 31963 | handed | hardware owner: processor intrinsics
+@class: 10450 | excluded | declaration without behaviour of its own
+@class: 9636 | excluded | third party or catalogue source, outside the standard libraries compared
+@class: 7576 | name_candidate | a same named definition exists in vlib, behaviour not compared
+@class: 7436 | covered_by_row | matches the name pattern of a ledger row
+@class: 4177 | unreviewed | no same named definition found
+@class: 2596 | handed | devtools owner: program images and language tooling
+@class: 1654 | variant | width variant of the sixty four bit operation
+@class: 1652 | excluded | object protocol or operator form of the host language
+@class: 1095 | excluded | host language runtime reflection and foreign access mechanics
+@class: 1025 | type_unreviewed | type with no same named definition
+@class: 782 | variant | precision variant of a function the library has
+@class: 724 | type_name_found | a type of that name exists in vlib, behaviour not compared
+@class: 721 | variant | byte string form of slice and text operations
+@class: 699 | handed | devtools owner: debugger, syntax trees and module loading
+@class: 579 | excluded | compile time type machinery of the host language
+@class: 484 | excluded | trapping or unchecked form of a checked operation
+@class: 212 | excluded | integer conversion form of the host language
+@class: 146 | handed | services or system owner by library family
+@class: 133 | handed | system owner: error types
+@class: 110 | handed | services owner: graphics, audio and desktop toolkit
+@class: 65 | variant | width variant of the bit functions in mem
+
+[core_leaf_names]
+# names | disposition
+@leaf: 293 | excluded
+@leaf: 232 | math
+@leaf: 153 | present_under_another_name
+@leaf: 103 | missing
+@leaf: 56 | handed
+@leaf: 6 | closed
 
 [capabilities]
 # capability | package | name | signature | sources | status | file | notes
@@ -255,3 +294,44 @@ ledger_rows_matched_by_a_capability = 7253
 @row: boxed_primitive_wrappers |  |  |  | java:java.lang.Boolean.valueOf | excluded |  | no boxing in the language
 @row: cryptographic_names_filed_under_algorithms |  |  |  | docs/std/ledger rows of area crypto whose vetra_module is under _base/algorithm | handed |  | owner services: 2520 per name rows
 @row: testing_names_filed_under_algorithms |  |  |  | docs/std/ledger rows of area testing whose vetra_module is under _base/algorithm | handed |  | owner services: 360 per name rows
+@row: object_pool | _base/container/ds/shared | ObjectPool | $struct: ObjectPool[T] | go:sync.Pool | written | vetra/vdk/vre/vlib/_base/container/ds/shared/object_pool.vtra | taken from the system owner
+@row: concurrent_map | _base/container/ds/shared | SharedMap | $struct: SharedMap[K, V] | java:java.util.concurrent.ConcurrentMap | written | vetra/vdk/vre/vlib/_base/container/ds/shared/shared_map.vtra | taken from the system owner; the locked map gained compare and swap and compare and remove
+@row: byte_view | _base/container/byte | ByteView | $struct: ByteView | javascript:DataView.prototype.[Symbol.toStringTag], python:builtins.memoryview, typescript:lib.es2015.symbol.wellknown.DataView | written | vetra/vdk/vre/vlib/_base/container/byte/byte_view.vtra | taken from the system owner; whole numbers and doubles in either byte order over borrowed bytes
+@row: parallel_map | _base/algorithm/parallel | parallel_map_words | $fn:"parallel_map_words"(&ConcPool pool, &[uint64] input, $fn(uint64) -> uint64 change, &[uint64] output, uint64 grain) -> int64 | java:java.util.stream.Stream.parallel, rust:rayon, java:java.util.stream.BaseStream.parallel | partial | vetra/vdk/vre/vlib/_base/algorithm/parallel/word_map.vtra | taken from the system owner; words only, no generic element type
+@row: normalization_forms | _base/container/string/character_data | unicode_normalize | $fn: unicode_normalize(db: &UnicodeDatabase, codes: &$list[uint64], form: NormalForm) -> Result[$list[uint64], UnicodeFault] | java:java.text.Normalizer, python:unicodedata.decomposition | written | vetra/vdk/vre/vlib/_base/container/string/character_data/normalization.vtra | taken from the system owner; needs caller loaded standard data files, NotLoaded without them
+@row: character_class_predicates | _base/container/string/character_data | unicode_is | $fn: unicode_is(db: &UnicodeDatabase, code: uint64, wanted: CharClass) -> Result[bool, UnicodeFault] | go:unicode.IsControl, python:unicodedata.category | written | vetra/vdk/vre/vlib/_base/container/string/character_data/classes.vtra | taken from the system owner; needs caller loaded data; the char32 predicates in string cover only the first two blocks
+@row: case_folding | _base/container/string/character_data | unicode_convert_case | $fn: unicode_convert_case(db: &UnicodeDatabase, codes: &$list[uint64], target: CaseTarget) -> Result[$list[uint64], UnicodeFault] | c:fnmatch.h.FNM_CASEFOLD, java:java.util.Locale.caseFoldLanguageTag, python:builtins.str.casefold, rust:alloc::string::String.to_casefold_unnormalized | written | vetra/vdk/vre/vlib/_base/container/string/character_data/casing.vtra | taken from the system owner; needs the case folding file
+@row: case_conversion_full | _base/container/string/character_data | unicode_convert_case | $fn: unicode_convert_case(db: &UnicodeDatabase, codes: &$list[uint64], target: CaseTarget) -> Result[$list[uint64], UnicodeFault] | go:unicode.ToLower | written | vetra/vdk/vre/vlib/_base/container/string/character_data/casing.vtra | taken from the system owner; no language specific rules
+@row: combining_class | _base/container/string/character_data | unicode_combining_class | $fn: unicode_combining_class(db: &UnicodeDatabase, code: uint64) -> Result[uint64, UnicodeFault] | python:unicodedata.combining | written | vetra/vdk/vre/vlib/_base/container/string/character_data/classes.vtra | taken from the system owner
+@row: bidirectional_class | _base/container/string/character_data | unicode_bidi_class | $fn: unicode_bidi_class(db: &UnicodeDatabase, code: uint64) -> Result[Option[BidiClass], UnicodeFault] | java:java.lang.Character.getDirectionality, python:unicodedata.bidirectional | written | vetra/vdk/vre/vlib/_base/container/string/character_data/classes.vtra | taken from the system owner; class lookup only, no reordering algorithm
+@row: segmentation | _base/container/string/character_data | unicode_word_boundaries | $fn: unicode_word_boundaries(db: &UnicodeDatabase, codes: &$list[uint64]) -> Result[$list[uint64], UnicodeFault] | java:java.text.BreakIterator, javascript:Intl.Segmenter, typescript:lib.es2020.intl.Segmenter | written | vetra/vdk/vre/vlib/_base/container/string/character_data/segmentation.vtra | taken from the system owner; default grapheme, word and sentence rules; no line breaking, no dictionary based scripts
+@row: collation |  |  |  | java:java.text.Collator, python:locale.strcoll | closed |  | the earlier imitation was removed; needs collation element data
+@row: confusable_skeleton |  |  |  |  | closed |  | the earlier imitation was removed; needs confusable data
+@row: locale_case_conversion |  |  |  | go:bytes.ToLowerSpecial, javascript:String.prototype.toLocaleLowerCase | closed |  | no locale data
+@row: graph_document | _base/algorithm/graph/interchange | GraphDocument | $struct: GraphDocument |  | written | vetra/vdk/vre/vlib/_base/algorithm/graph/interchange/document.vtra | named graph shared by the file readers and writers
+@row: edge_list_file | _base/algorithm/graph/interchange | graph_read_edge_list | $fn: graph_read_edge_list(text: &$list[uint8], directed: bool) -> Result[GraphDocument, GraphTextFault] | python:networkx.read_edgelist | written | vetra/vdk/vre/vlib/_base/algorithm/graph/interchange/line_formats.vtra | reading and writing
+@row: adjacency_list_file | _base/algorithm/graph/interchange | graph_read_adjacency_list | $fn: graph_read_adjacency_list(text: &$list[uint8], directed: bool) -> Result[GraphDocument, GraphTextFault] | python:networkx.read_adjlist | written | vetra/vdk/vre/vlib/_base/algorithm/graph/interchange/line_formats.vtra | reading and writing; single line form
+@row: numbered_graph_file | _base/algorithm/graph/interchange | graph_read_numbered | $fn: graph_read_numbered(text: &$list[uint8]) -> Result[GraphDocument, GraphTextFault] |  | written | vetra/vdk/vre/vlib/_base/algorithm/graph/interchange/line_formats.vtra | reading and writing of problem, edge and arc lines
+@row: drawing_language_file | _base/algorithm/graph/interchange | graph_read_dot | $fn: graph_read_dot(text: &$list[uint8]) -> Result[GraphDocument, GraphTextFault] | python:networkx.drawing.nx_pydot.read_dot | written | vetra/vdk/vre/vlib/_base/algorithm/graph/interchange/dot_format.vtra | writing; reading of flat graphs, subgraphs and ports refused
+@row: keyed_graph_file | _base/algorithm/graph/interchange | graph_read_keyed | $fn: graph_read_keyed(text: &$list[uint8]) -> Result[GraphDocument, GraphTextFault] | python:networkx.read_gml | written | vetra/vdk/vre/vlib/_base/algorithm/graph/interchange/nested_formats.vtra | reading and writing
+@row: markup_graph_file | _base/algorithm/graph/interchange | graph_read_markup_tree | $fn: graph_read_markup_tree(d: &XDoc) -> Result[GraphDocument, GraphTextFault] | python:networkx.read_graphml | written | vetra/vdk/vre/vlib/_base/algorithm/graph/interchange/nested_formats.vtra | writing text; reading from a parsed markup tree
+@row: parenthesized_tree_file | _base/algorithm/graph/interchange | tree_read_parenthesized | $fn: tree_read_parenthesized(text: &$list[uint8]) -> Result[TreeDocument, GraphTextFault] |  | written | vetra/vdk/vre/vlib/_base/algorithm/graph/interchange/tree_formats.vtra | reading and writing with branch lengths
+@row: indented_tree_file | _base/algorithm/graph/interchange | tree_read_outline | $fn: tree_read_outline(text: &$list[uint8]) -> Result[TreeDocument, GraphTextFault] |  | written | vetra/vdk/vre/vlib/_base/algorithm/graph/interchange/tree_formats.vtra | indented outline reading and writing
+@row: last_character_of_byte_text | _base/container/string | utf8_decode_last | $fn: utf8_decode_last(raw: &$list[uint8], end: uint64) -> Option[TailScalar] | go:unicode/utf8.DecodeLastRune, go:unicode/utf8.DecodeLastRune | written | vetra/vdk/vre/vlib/_base/container/string/code_units.vtra | 
+@row: sixteen_bit_halves | _base/container/string | utf16_combine_halves | $fn: utf16_combine_halves(high: uint16, low: uint16) -> Option[uint32] | go:unicode/utf16.IsSurrogate, go:unicode/utf16.DecodeRune, javascript:String.prototype.isWellFormed | written | vetra/vdk/vre/vlib/_base/container/string/code_units.vtra | 
+@row: byte_ordered_sixteen_bit_text | _base/container/string | utf16_units_from_bytes | $fn: utf16_units_from_bytes(raw: &$list[uint8], high_first: bool) -> Result[$list[uint16], ByteOrderFault] | rust:alloc::string::String.from_utf16le, rust:alloc::string::String.from_utf16be | written | vetra/vdk/vre/vlib/_base/container/string/code_units.vtra | strict form only; the lossy form is the existing repair applied after loading
+@row: value_test_combinators | _base/algorithm/functional | fallible_is_value_and | $fn: fallible_is_value_and[T, E](value: Result[T, E], test: Fn(T) -> bool) -> bool | rust:core::result::Result.is_ok_and, rust:core::option::Option.take_if | written | vetra/vdk/vre/vlib/_base/algorithm/functional/optional_ops.vtra | 
+@row: width_limited_shortening | _base/container/string | text_shorten | $fn: text_shorten(s: &VetraStr, width: uint64, placeholder: &VetraStr) -> Option[VetraStr] | python:textwrap.shorten, python:textwrap.shorten | written | vetra/vdk/vre/vlib/_base/container/string/text_methods.vtra | 
+@row: parallel_iterator_adapters | _base/algorithm/parallel |  |  | rust:rayon, rust:rayon::iter.Either | missing |  | only word mapping and reducing exist
+@row: comparator_composition | _base/algorithm/functional |  |  | java:java.util.Comparator, java:java.util.Comparator.comparing | missing |  | 
+@row: quoting_variants | _base/container/string |  |  | go:strconv, go:strconv.CanBackquote | missing |  | quoting and unquoting of whole texts exist
+@row: line_difference_reports | _base/container/string |  |  | python:difflib, python:difflib.context_diff | missing |  | 
+@row: simple_fold_orbit | _base/container/string/character_data |  |  | go:unicode.SimpleFold, go:unicode.SimpleFold | missing |  | 
+@row: elliptic_integrals | _base/math |  |  | c++:std.comp_ellint_1, c:pdf-referenced.comp_ellint_1, cpp:bits/specfun.h.std::comp_ellint_1 | missing |  | math gap: row only, math tree closed to this builder
+@row: wide_linear_congruential_generators | _base/math |  |  | c:stdlib.h.drand48, c:stdlib.h.drand48 | missing |  | math gap: row only
+@row: jumpable_generators | _base/math |  |  | java:java.util.random, java:java.util.random.RandomGenerator.ArbitrarilyJumpableGenerator | missing |  | math gap: row only
+@row: second_kind_cylinder_functions_integer_order | _base/math |  |  | go:math.Y0, go:math.Y0 | missing |  | math gap: row only; check the real order form in stdlib numerics first
+@row: big_integer_export_and_modular_root | _base/math |  |  | go:math/big, go:math/big.Int.CmpAbs | missing |  | math gap: row only
+@row: decimal_neighbour_and_logical_operations | _base/math |  |  | python:decimal, python:decimal.Context.compare_total | missing |  | math gap: row only
+@row: integer_and_float_method_forms | _base/math |  |  | docs/std/ledger primitive and math unit names | missing |  | math gap: row only; 231 core leaf names not compared
+@row: small_unplaced_forms | _base/container/string |  |  | go:maps.EqualFunc, rust:alloc::bstr::ByteStr.strip_circumfix | missing |  | four core names with no definition found
