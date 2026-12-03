@@ -1,0 +1,187 @@
+$lang: 6;
+# Counting laws: probability of a count, cumulative probability, the smallest count reaching a probability, mean and variance.
+# Invalid parameters give not-a-number; an unreachable inverse gives None.
+$import: ../special/special;
+$import: ../../../stdlib/math/numerics/float/scalar/core;
+
+$fn: _count_target(p: float64) -> float64 { $ret p * (1.0 - 3.552713678800501e-15); }
+
+$struct: BinomialLaw { uint64 trials; float64 chance; }
+$impl: BinomialLaw {
+    $fn: new(trials: uint64, chance: float64) -> BinomialLaw { $ret BinomialLaw { trials: trials, chance: chance }; }
+    $mtd: valid() -> bool { $ret $cslf.chance >= 0.0 && $cslf.chance <= 1.0; }
+    $mtd: mass(k: uint64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $if (k > $cslf.trials) { $ret 0.0; }
+        $if ($cslf.chance == 0.0) { $if (k == 0) { $ret 1.0; } $ret 0.0; }
+        $if ($cslf.chance == 1.0) { $if (k == $cslf.trials) { $ret 1.0; } $ret 0.0; }
+        $var: float64 n <- $cslf.trials as float64;
+        $var: float64 x <- k as float64;
+        $ret num_exp(special_log_binomial(n, x) + x * num_log($cslf.chance) + (n - x) * special_log_one_plus(0.0 - $cslf.chance));
+    }
+    $mtd: cumulative(k: uint64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $if (k >= $cslf.trials || $cslf.chance == 0.0) { $ret 1.0; }
+        $if ($cslf.chance == 1.0) { $ret 0.0; }
+        $ret special_beta_regularized(($cslf.trials - k) as float64, (k + 1) as float64, 1.0 - $cslf.chance);
+    }
+    $mtd: quantile(p: float64) -> Option[uint64] {
+        $if (!$cslf.valid() || !(p >= 0.0 && p <= 1.0)) { $ret Option[uint64]::None; }
+        $if (p == 1.0) { $ret Option[uint64]::Some($cslf.trials); }
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.trials;
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + (hi - lo) / 2;
+            $if ($cslf.cumulative(mid) >= _count_target(p)) { hi <- mid; } $else { lo <- mid + 1; }
+        }
+        $ret Option[uint64]::Some(lo);
+    }
+    $mtd: mean() -> float64 { $ret ($cslf.trials as float64) * $cslf.chance; }
+    $mtd: variance() -> float64 { $ret ($cslf.trials as float64) * $cslf.chance * (1.0 - $cslf.chance); }
+}
+
+$struct: PoissonLaw { float64 rate; }
+$impl: PoissonLaw {
+    $fn: new(rate: float64) -> PoissonLaw { $ret PoissonLaw { rate: rate }; }
+    $mtd: valid() -> bool { $ret $cslf.rate >= 0.0 && $cslf.rate - $cslf.rate == 0.0; }
+    $mtd: mass(k: uint64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $if ($cslf.rate == 0.0) { $if (k == 0) { $ret 1.0; } $ret 0.0; }
+        $var: float64 x <- k as float64;
+        $ret num_exp(x * num_log($cslf.rate) - $cslf.rate - num_lgamma(x + 1.0));
+    }
+    $mtd: cumulative(k: uint64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $if ($cslf.rate == 0.0) { $ret 1.0; }
+        $ret 1.0 - special_gamma_lower((k as float64) + 1.0, $cslf.rate);
+    }
+    $mtd: quantile(p: float64) -> Option[uint64] {
+        $if (!$cslf.valid() || !(p >= 0.0 && p < 1.0) || $cslf.rate > 1.0e15) { $ret Option[uint64]::None; }
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- ($cslf.rate as uint64) + 1;
+        $var: uint64 i <- 0;
+        $while ($cslf.cumulative(hi) < _count_target(p)) {
+            lo <- hi + 1;
+            hi <- hi * 2 + 1;
+            i <- i + 1;
+            $if (i > 60) { $ret Option[uint64]::None; }
+        }
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + (hi - lo) / 2;
+            $if ($cslf.cumulative(mid) >= _count_target(p)) { hi <- mid; } $else { lo <- mid + 1; }
+        }
+        $ret Option[uint64]::Some(lo);
+    }
+    $mtd: mean() -> float64 { $ret $cslf.rate; }
+    $mtd: variance() -> float64 { $ret $cslf.rate; }
+}
+
+# failures seen before the first success
+$struct: GeometricLaw { float64 chance; }
+$impl: GeometricLaw {
+    $fn: new(chance: float64) -> GeometricLaw { $ret GeometricLaw { chance: chance }; }
+    $mtd: valid() -> bool { $ret $cslf.chance > 0.0 && $cslf.chance <= 1.0; }
+    $mtd: mass(k: uint64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $if ($cslf.chance == 1.0) { $if (k == 0) { $ret 1.0; } $ret 0.0; }
+        $ret $cslf.chance * num_exp((k as float64) * special_log_one_plus(0.0 - $cslf.chance));
+    }
+    $mtd: cumulative(k: uint64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $if ($cslf.chance == 1.0) { $ret 1.0; }
+        $ret 0.0 - special_exp_minus_one(((k as float64) + 1.0) * special_log_one_plus(0.0 - $cslf.chance));
+    }
+    $mtd: quantile(p: float64) -> Option[uint64] {
+        $if (!$cslf.valid() || !(p >= 0.0 && p <= 1.0)) { $ret Option[uint64]::None; }
+        $if ($cslf.chance == 1.0 || p == 0.0) { $ret Option[uint64]::Some(0); }
+        $if (p == 1.0) { $ret Option[uint64]::None; }
+        $var: float64 k <- num_ceil(special_log_one_plus(0.0 - _count_target(p)) / special_log_one_plus(0.0 - $cslf.chance)) - 1.0;
+        $if (k < 0.0) { k <- 0.0; }
+        $if (k > 1.8e19) { $ret Option[uint64]::None; }
+        $ret Option[uint64]::Some(k as uint64);
+    }
+    $mtd: mean() -> float64 { $ret (1.0 - $cslf.chance) / $cslf.chance; }
+    $mtd: variance() -> float64 { $ret (1.0 - $cslf.chance) / ($cslf.chance * $cslf.chance); }
+}
+
+# failures seen before the given number of successes, which need not be whole
+$struct: NegativeBinomialLaw { float64 successes; float64 chance; }
+$impl: NegativeBinomialLaw {
+    $fn: new(successes: float64, chance: float64) -> NegativeBinomialLaw { $ret NegativeBinomialLaw { successes: successes, chance: chance }; }
+    $mtd: valid() -> bool { $ret $cslf.successes > 0.0 && $cslf.chance > 0.0 && $cslf.chance <= 1.0; }
+    $mtd: mass(k: uint64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $if ($cslf.chance == 1.0) { $if (k == 0) { $ret 1.0; } $ret 0.0; }
+        $var: float64 x <- k as float64;
+        $var: float64 r <- $cslf.successes;
+        $ret num_exp(num_lgamma(x + r) - num_lgamma(r) - num_lgamma(x + 1.0) + r * num_log($cslf.chance) + x * special_log_one_plus(0.0 - $cslf.chance));
+    }
+    $mtd: cumulative(k: uint64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $if ($cslf.chance == 1.0) { $ret 1.0; }
+        $ret special_beta_regularized($cslf.successes, (k as float64) + 1.0, $cslf.chance);
+    }
+    $mtd: quantile(p: float64) -> Option[uint64] {
+        $if (!$cslf.valid() || !(p >= 0.0 && p < 1.0)) { $ret Option[uint64]::None; }
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- 1;
+        $var: uint64 i <- 0;
+        $while ($cslf.cumulative(hi) < _count_target(p)) {
+            lo <- hi + 1;
+            hi <- hi * 2 + 1;
+            i <- i + 1;
+            $if (i > 60) { $ret Option[uint64]::None; }
+        }
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + (hi - lo) / 2;
+            $if ($cslf.cumulative(mid) >= _count_target(p)) { hi <- mid; } $else { lo <- mid + 1; }
+        }
+        $ret Option[uint64]::Some(lo);
+    }
+    $mtd: mean() -> float64 { $ret $cslf.successes * (1.0 - $cslf.chance) / $cslf.chance; }
+    $mtd: variance() -> float64 { $ret $cslf.successes * (1.0 - $cslf.chance) / ($cslf.chance * $cslf.chance); }
+}
+
+# marked items found in a draw without replacement
+$struct: HypergeometricLaw { uint64 marked; uint64 unmarked; uint64 draws; }
+$impl: HypergeometricLaw {
+    $fn: new(marked: uint64, unmarked: uint64, draws: uint64) -> HypergeometricLaw { $ret HypergeometricLaw { marked: marked, unmarked: unmarked, draws: draws }; }
+    $mtd: valid() -> bool { $ret $cslf.draws <= $cslf.marked + $cslf.unmarked; }
+    $mtd: lowest() -> uint64 { $if ($cslf.draws > $cslf.unmarked) { $ret $cslf.draws - $cslf.unmarked; } $ret 0; }
+    $mtd: highest() -> uint64 { $if ($cslf.draws < $cslf.marked) { $ret $cslf.draws; } $ret $cslf.marked; }
+    $mtd: mass(k: uint64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $if (k < $cslf.lowest() || k > $cslf.highest()) { $ret 0.0; }
+        $ret num_exp(special_log_binomial($cslf.marked as float64, k as float64)
+            + special_log_binomial($cslf.unmarked as float64, ($cslf.draws - k) as float64)
+            - special_log_binomial(($cslf.marked + $cslf.unmarked) as float64, $cslf.draws as float64));
+    }
+    $mtd: cumulative(k: uint64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $if (k >= $cslf.highest()) { $ret 1.0; }
+        $var: float64 acc <- 0.0;
+        $var: uint64 i <- $cslf.lowest();
+        $while (i <= k) { acc <- acc + $cslf.mass(i); i <- i + 1; }
+        $if (acc > 1.0) { $ret 1.0; }
+        $ret acc;
+    }
+    $mtd: quantile(p: float64) -> Option[uint64] {
+        $if (!$cslf.valid() || !(p >= 0.0 && p <= 1.0)) { $ret Option[uint64]::None; }
+        $var: uint64 i <- $cslf.lowest();
+        $var: float64 acc <- 0.0;
+        $while (i < $cslf.highest()) {
+            acc <- acc + $cslf.mass(i);
+            $if (acc >= _count_target(p)) { $break; }
+            i <- i + 1;
+        }
+        $ret Option[uint64]::Some(i);
+    }
+    $mtd: mean() -> float64 { $ret ($cslf.draws as float64) * ($cslf.marked as float64) / (($cslf.marked + $cslf.unmarked) as float64); }
+    $mtd: variance() -> float64 {
+        $var: float64 n <- ($cslf.marked + $cslf.unmarked) as float64;
+        $if (!(n > 1.0)) { $ret 0.0; }
+        $var: float64 d <- $cslf.draws as float64;
+        $var: float64 f <- ($cslf.marked as float64) / n;
+        $ret d * f * (1.0 - f) * (n - d) / (n - 1.0);
+    }
+}

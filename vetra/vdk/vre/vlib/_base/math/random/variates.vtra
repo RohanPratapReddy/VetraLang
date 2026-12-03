@@ -1,0 +1,142 @@
+$lang: 6;
+# Random variables built on a caller supplied source of independent uniform values in zero (included) to one (excluded).
+# No bit generator lives here; any of the library generators can be wrapped as the source. Invalid parameters give not-a-number or None.
+$import: ../special/special;
+$import: ../distribution/discrete;
+$import: ../../../stdlib/math/numerics/float/scalar/core;
+
+$fn: variate_uniform(source: Fn() -> float64, low: float64, high: float64) -> float64 { $ret low + (high - low) * source(); }
+
+# polar method; one of the pair is discarded so that no state is held
+$fn: variate_normal(source: Fn() -> float64, mean: float64, deviation: float64) -> float64 {
+    $if (!(deviation >= 0.0)) { $ret num_f_nan(); }
+    $loop {
+        $var: float64 u <- 2.0 * source() - 1.0;
+        $var: float64 v <- 2.0 * source() - 1.0;
+        $var: float64 s <- u * u + v * v;
+        $if (s > 0.0 && s < 1.0) { $ret mean + deviation * u * __fsqrt64__(-2.0 * num_log(s) / s); }
+    }
+    $ret num_f_nan();
+}
+
+$fn: variate_exponential(source: Fn() -> float64, rate: float64) -> float64 {
+    $if (!(rate > 0.0)) { $ret num_f_nan(); }
+    $ret (0.0 - special_log_one_plus(0.0 - source())) / rate;
+}
+
+# squeeze and reject method of Marsaglia and Tsang, with the power boost for shapes below one
+$fn: variate_gamma(source: Fn() -> float64, shape: float64, scale: float64) -> float64 {
+    $if (!(shape > 0.0 && scale > 0.0)) { $ret num_f_nan(); }
+    $var: float64 boost <- 1.0;
+    $var: float64 a <- shape;
+    $if (a < 1.0) {
+        boost <- num_pow(1.0 - source(), 1.0 / a);
+        a <- a + 1.0;
+    }
+    $var: float64 d <- a - 0.3333333333333333;
+    $var: float64 c <- 1.0 / __fsqrt64__(9.0 * d);
+    $loop {
+        $var: float64 x <- variate_normal(source, 0.0, 1.0);
+        $var: float64 t <- 1.0 + c * x;
+        $if (t > 0.0) {
+            $var: float64 v <- t * t * t;
+            $var: float64 u <- 1.0 - source();
+            $if (num_log(u) < 0.5 * x * x + d * (1.0 - v + num_log(v))) { $ret boost * d * v * scale; }
+        }
+    }
+    $ret num_f_nan();
+}
+
+$fn: variate_beta(source: Fn() -> float64, first: float64, second: float64) -> float64 {
+    $if (!(first > 0.0 && second > 0.0)) { $ret num_f_nan(); }
+    $var: float64 a <- variate_gamma(source, first, 1.0);
+    $var: float64 b <- variate_gamma(source, second, 1.0);
+    $if (a + b == 0.0) {
+        # both shapes are tiny: the mass sits at the two ends
+        $if (source() * (first + second) < first) { $ret 1.0; }
+        $ret 0.0;
+    }
+    $ret a / (a + b);
+}
+
+$fn: variate_log_normal(source: Fn() -> float64, log_mean: float64, log_deviation: float64) -> float64 {
+    $var: float64 z <- variate_normal(source, log_mean, log_deviation);
+    $if (z != z) { $ret z; }
+    $ret num_exp(z);
+}
+
+$fn: variate_triangular(source: Fn() -> float64, low: float64, high: float64, peak: float64) -> float64 {
+    $if (!(low <= peak && peak <= high)) { $ret num_f_nan(); }
+    $if (low == high) { $ret low; }
+    $var: float64 u <- source();
+    $var: float64 split <- (peak - low) / (high - low);
+    $if (u <= split) { $ret low + __fsqrt64__(u * (high - low) * (peak - low)); }
+    $ret high - __fsqrt64__((1.0 - u) * (high - low) * (high - peak));
+}
+
+# angle from the circular normal law of Best and Fisher, in zero to a full turn
+$fn: variate_circular_normal(source: Fn() -> float64, mean_angle: float64, concentration: float64) -> float64 {
+    $if (!(concentration >= 0.0)) { $ret num_f_nan(); }
+    $var: float64 turn <- 6.283185307179586;
+    $if (concentration <= 1.0e-6) { $ret turn * source(); }
+    $var: float64 s <- 0.5 / concentration;
+    $var: float64 r <- s + __fsqrt64__(1.0 + s * s);
+    $var: float64 z <- 0.0;
+    $loop {
+        z <- num_cospi(source());
+        $var: float64 d <- z / (r + z);
+        $var: float64 u <- source();
+        $if (u < 1.0 - d * d || u <= (1.0 - d) * num_exp(d)) { $break; }
+    }
+    $var: float64 q <- 1.0 / r;
+    $var: float64 f <- (q + z) / (1.0 + q * z);
+    $if (f > 1.0) { f <- 1.0; }
+    $if (f < -1.0) { f <- -1.0; }
+    $var: float64 angle <- mean_angle - num_acos(f);
+    $if (source() > 0.5) { angle <- mean_angle + num_acos(f); }
+    angle <- angle - turn * num_floor(angle / turn);
+    $ret angle;
+}
+
+$fn: variate_pareto(source: Fn() -> float64, exponent: float64) -> float64 {
+    $if (!(exponent > 0.0)) { $ret num_f_nan(); }
+    $ret num_pow(1.0 - source(), -1.0 / exponent);
+}
+
+$fn: variate_weibull(source: Fn() -> float64, shape: float64, scale: float64) -> float64 {
+    $if (!(shape > 0.0 && scale > 0.0)) { $ret num_f_nan(); }
+    $ret scale * num_pow(0.0 - special_log_one_plus(0.0 - source()), 1.0 / shape);
+}
+
+# single trials for small counts, inversion of the cumulative law otherwise
+$fn: variate_binomial(source: Fn() -> float64, trials: uint64, chance: float64) -> Option[uint64] {
+    $if (!(chance >= 0.0 && chance <= 1.0)) { $ret Option[uint64]::None; }
+    $if (trials <= 64) {
+        $var: uint64 hits <- 0;
+        $var: uint64 i <- 0;
+        $while (i < trials) {
+            $if (source() < chance) { hits <- hits + 1; }
+            i <- i + 1;
+        }
+        $ret Option[uint64]::Some(hits);
+    }
+    $var: BinomialLaw law <- BinomialLaw::new(trials, chance);
+    $ret law.quantile(source());
+}
+
+# multiplication of uniforms for small rates, inversion of the cumulative law otherwise
+$fn: variate_poisson(source: Fn() -> float64, rate: float64) -> Option[uint64] {
+    $if (!(rate >= 0.0)) { $ret Option[uint64]::None; }
+    $if (rate < 30.0) {
+        $var: float64 floor_value <- num_exp(0.0 - rate);
+        $var: float64 acc <- 1.0 - source();
+        $var: uint64 k <- 0;
+        $while (acc > floor_value) {
+            acc <- acc * (1.0 - source());
+            k <- k + 1;
+        }
+        $ret Option[uint64]::Some(k);
+    }
+    $var: PoissonLaw law <- PoissonLaw::new(rate);
+    $ret law.quantile(source());
+}

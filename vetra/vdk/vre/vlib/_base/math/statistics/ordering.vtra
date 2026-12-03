@@ -1,0 +1,159 @@
+$lang: 6;
+# Order based summaries: cut points under the nine usual sample definitions, ranks and sort order.
+$import: ./faults;
+$import: ../../../stdlib/math/numerics/float/scalar/core;
+$import: ../../container/ds/linear/list_ops;
+
+# the first three pick or average observed values; the rest interpolate between neighbours
+$enum: QuantileRule {
+    InverseStep,
+    AveragedStep,
+    NearestEven,
+    LinearStep,
+    HalfPosition,
+    CountPlusOne,
+    Linear,
+    MedianUnbiased,
+    NormalUnbiased
+}
+
+$enum: TieRule { Average, Minimum, Maximum, Dense, Ordinal }
+
+$struct: _StatKeyed {
+    float64 value;
+    uint64 index;
+}
+
+$fn: _stats_sorted(values: &$list[float64]) -> Result[$list[float64], StatFault] {
+    $if (values.len() == 0) { $ret Result[$list[float64], StatFault]::Err(StatFault::Empty); }
+    $var: uint64 i <- 0;
+    $while (i < values.len()) {
+        $if (values[i] != values[i]) { $ret Result[$list[float64], StatFault]::Err(StatFault::NotFinite); }
+        i <- i + 1;
+    }
+    $var: $list[float64] s <- list_duplicate[float64](values);
+    list_sort[float64](&mut s);
+    $ret Result[$list[float64], StatFault]::Ok(s);
+}
+
+$fn: _stats_cut(sorted: &$list[float64], p: float64, rule: QuantileRule) -> float64 {
+    $var: uint64 n <- sorted.len();
+    $var: float64 count <- n as float64;
+    $var: float64 shift <- 0.0;
+    $var: bool step <- false;
+    $match: rule {
+        QuantileRule::InverseStep => { step <- true; },
+        QuantileRule::AveragedStep => { step <- true; },
+        QuantileRule::NearestEven => { step <- true; shift <- -0.5; },
+        QuantileRule::LinearStep => { },
+        QuantileRule::HalfPosition => { shift <- 0.5; },
+        QuantileRule::CountPlusOne => { shift <- p; },
+        QuantileRule::Linear => { shift <- 1.0 - p; },
+        QuantileRule::MedianUnbiased => { shift <- (p + 1.0) / 3.0; },
+        QuantileRule::NormalUnbiased => { shift <- p * 0.25 + 0.375; },
+    }
+    $var: float64 position <- count * p + shift;
+    $var: float64 fuzz <- 8.881784197001252e-16 * (fabs(position) + 1.0);
+    $var: float64 whole <- num_floor(position + fuzz);
+    $var: float64 part <- position - whole;
+    $if (fabs(part) < fuzz) { part <- 0.0; }
+    $if (step) {
+        $match: rule {
+            QuantileRule::InverseStep => { $if (part > 0.0) { part <- 1.0; } },
+            QuantileRule::AveragedStep => { $if (part > 0.0) { part <- 1.0; } $else { part <- 0.5; } },
+            _ => { $if (part > 0.0 || num_floor(whole / 2.0) * 2.0 != whole) { part <- 1.0; } },
+        }
+    }
+    # positions count from one and are held inside the sample
+    $var: int64 j <- whole as int64;
+    $var: uint64 lower <- 0;
+    $var: uint64 upper <- 0;
+    $if (j >= 1) { lower <- (j - 1) as uint64; }
+    $if (j >= 0) { upper <- j as uint64; }
+    $if (lower > n - 1) { lower <- n - 1; }
+    $if (upper > n - 1) { upper <- n - 1; }
+    $if (part == 0.0) { $ret sorted[lower]; }
+    $if (part == 1.0) { $ret sorted[upper]; }
+    $ret sorted[lower] * (1.0 - part) + sorted[upper] * part;
+}
+
+$fn: stats_quantiles(values: &$list[float64], probabilities: &$list[float64], rule: QuantileRule) -> Result[$list[float64], StatFault] {
+    $match: _stats_sorted(values) {
+        Result[$list[float64], StatFault]::Err(e) => { $ret Result[$list[float64], StatFault]::Err(e); },
+        Result[$list[float64], StatFault]::Ok(sorted) => {
+            $var: $list[float64] out <- [];
+            $var: uint64 i <- 0;
+            $while (i < probabilities.len()) {
+                $if (!(probabilities[i] >= 0.0 && probabilities[i] <= 1.0)) { $ret Result[$list[float64], StatFault]::Err(StatFault::InvalidArgument); }
+                out.push(_stats_cut(&sorted, probabilities[i], rule));
+                i <- i + 1;
+            }
+            $ret Result[$list[float64], StatFault]::Ok(out);
+        },
+    }
+}
+
+$fn: stats_quantile(values: &$list[float64], p: float64, rule: QuantileRule) -> Result[float64, StatFault] {
+    $var: $list[float64] one <- [p];
+    $match: stats_quantiles(values, &one, rule) {
+        Result[$list[float64], StatFault]::Ok(out) => { $ret Result[float64, StatFault]::Ok(out[0]); },
+        Result[$list[float64], StatFault]::Err(e) => { $ret Result[float64, StatFault]::Err(e); },
+    }
+}
+
+$fn: _stats_keyed(values: &$list[float64]) -> Result[$list[_StatKeyed], StatFault] {
+    $var: $list[_StatKeyed] keyed <- [];
+    $var: uint64 i <- 0;
+    $while (i < values.len()) {
+        $if (values[i] != values[i]) { $ret Result[$list[_StatKeyed], StatFault]::Err(StatFault::NotFinite); }
+        keyed.push(_StatKeyed { value: values[i], index: i });
+        i <- i + 1;
+    }
+    list_sort_by[_StatKeyed](&mut keyed, $lambda(a: _StatKeyed, b: _StatKeyed) -> bool: a.value < b.value);
+    $ret Result[$list[_StatKeyed], StatFault]::Ok(keyed);
+}
+
+# positions that would put the values in ascending order, equal values keeping their order
+$fn: stats_sort_order(values: &$list[float64]) -> Result[$list[uint64], StatFault] {
+    $match: _stats_keyed(values) {
+        Result[$list[_StatKeyed], StatFault]::Err(e) => { $ret Result[$list[uint64], StatFault]::Err(e); },
+        Result[$list[_StatKeyed], StatFault]::Ok(keyed) => {
+            $var: $list[uint64] out <- [];
+            $var: uint64 i <- 0;
+            $while (i < keyed.len()) { out.push(keyed[i].index); i <- i + 1; }
+            $ret Result[$list[uint64], StatFault]::Ok(out);
+        },
+    }
+}
+
+# ranks from one
+$fn: stats_ranks(values: &$list[float64], ties: TieRule) -> Result[$list[float64], StatFault] {
+    $match: _stats_keyed(values) {
+        Result[$list[_StatKeyed], StatFault]::Err(e) => { $ret Result[$list[float64], StatFault]::Err(e); },
+        Result[$list[_StatKeyed], StatFault]::Ok(keyed) => {
+            $var: $list[float64] out <- list_duplicate[float64](values);
+            $var: uint64 i <- 0;
+            $var: uint64 group <- 0;
+            $while (i < keyed.len()) {
+                $var: uint64 end <- i + 1;
+                $while (end < keyed.len() && keyed[end].value == keyed[i].value) { end <- end + 1; }
+                group <- group + 1;
+                $var: uint64 k <- i;
+                $while (k < end) {
+                    $var: float64 rank <- 0.0;
+                    $match: ties {
+                        TieRule::Average => { rank <- ((i + 1 + end) as float64) * 0.5; },
+                        TieRule::Minimum => { rank <- (i + 1) as float64; },
+                        TieRule::Maximum => { rank <- end as float64; },
+                        TieRule::Dense => { rank <- group as float64; },
+                        TieRule::Ordinal => { rank <- (k + 1) as float64; },
+                    }
+                    out[keyed[k].index] <- rank;
+                    k <- k + 1;
+                }
+                i <- end;
+            }
+            $ret Result[$list[float64], StatFault]::Ok(out);
+        },
+    }
+}

@@ -1,0 +1,301 @@
+$lang: 6;
+# Hypothesis tests. Each returns the statistic, the degrees of freedom where they exist and the probability under the null.
+$import: ../statistics/faults;
+$import: ../statistics/moments;
+$import: ../statistics/ordering;
+$import: ../distribution/continuous;
+$import: ../distribution/discrete;
+$import: ../special/special;
+$import: ../../../stdlib/math/numerics/float/scalar/core;
+$import: ../../algorithm/ecosystem/python_algo_ecosystem_ext;
+$import: ../../algorithm/core/core;
+$import: ../../container/ds/linear/list_ops;
+
+$struct: TestOutcome {
+    float64 statistic;
+    float64 freedom;
+    float64 second_freedom;
+    float64 probability;
+}
+
+$enum: AdjustRule { Bonferroni, Holm, Hochberg, FalseDiscovery, DependentFalseDiscovery }
+
+$fn: _test_outcome(statistic: float64, freedom: float64, second_freedom: float64, probability: float64) -> Result[TestOutcome, StatFault] {
+    $var: float64 p <- probability;
+    $if (p > 1.0) { p <- 1.0; }
+    $ret Result[TestOutcome, StatFault]::Ok(TestOutcome { statistic: statistic, freedom: freedom, second_freedom: second_freedom, probability: p });
+}
+
+# whether the mean of one sample equals the expected value, two sided
+$fn: test_mean(values: &$list[float64], expected: float64) -> Result[TestOutcome, StatFault] {
+    $if (values.len() < 2) { $ret Result[TestOutcome, StatFault]::Err(StatFault::TooFew); }
+    $var: RunningMoments m <- RunningMoments::from_list(values);
+    $var: float64 error <- __fsqrt64__(m.variance(1) / (m.count as float64));
+    $if (!(error > 0.0)) { $ret Result[TestOutcome, StatFault]::Err(StatFault::InvalidArgument); }
+    $var: float64 t <- (m.mean - expected) / error;
+    $var: float64 freedom <- (m.count - 1) as float64;
+    $var: StudentLaw law <- StudentLaw::new(freedom);
+    $ret _test_outcome(t, freedom, 0.0, law.two_sided(t));
+}
+
+$fn: test_paired_means(a: &$list[float64], b: &$list[float64]) -> Result[TestOutcome, StatFault] {
+    $if (a.len() != b.len()) { $ret Result[TestOutcome, StatFault]::Err(StatFault::LengthMismatch); }
+    $var: $list[float64] gaps <- [];
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { gaps.push(a[i] - b[i]); i <- i + 1; }
+    $ret test_mean(&gaps, 0.0);
+}
+
+# two independent samples; pooled assumes equal variances, otherwise the freedom is estimated
+$fn: test_two_means(a: &$list[float64], b: &$list[float64], pooled: bool) -> Result[TestOutcome, StatFault] {
+    $if (a.len() < 2 || b.len() < 2) { $ret Result[TestOutcome, StatFault]::Err(StatFault::TooFew); }
+    $var: RunningMoments x <- RunningMoments::from_list(a);
+    $var: RunningMoments y <- RunningMoments::from_list(b);
+    $var: float64 n <- x.count as float64;
+    $var: float64 k <- y.count as float64;
+    $var: float64 freedom <- n + k - 2.0;
+    $var: float64 error <- 0.0;
+    $if (pooled) {
+        error <- __fsqrt64__((x.second + y.second) / freedom * (1.0 / n + 1.0 / k));
+    } $else {
+        $var: float64 u <- x.variance(1) / n;
+        $var: float64 v <- y.variance(1) / k;
+        error <- __fsqrt64__(u + v);
+        $if (error > 0.0) { freedom <- (u + v) * (u + v) / (u * u / (n - 1.0) + v * v / (k - 1.0)); }
+    }
+    $if (!(error > 0.0)) { $ret Result[TestOutcome, StatFault]::Err(StatFault::InvalidArgument); }
+    $var: float64 t <- (x.mean - y.mean) / error;
+    $var: StudentLaw law <- StudentLaw::new(freedom);
+    $ret _test_outcome(t, freedom, 0.0, law.two_sided(t));
+}
+
+# observed counts against expected counts; constraints is the number of parameters estimated from the data
+$fn: test_goodness_of_fit(observed: &$list[float64], expected: &$list[float64], constraints: uint64) -> Result[TestOutcome, StatFault] {
+    $if (observed.len() != expected.len()) { $ret Result[TestOutcome, StatFault]::Err(StatFault::LengthMismatch); }
+    $if (observed.len() < constraints + 2) { $ret Result[TestOutcome, StatFault]::Err(StatFault::TooFew); }
+    $var: float64 acc <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < observed.len()) {
+        $if (!(expected[i] > 0.0) || !(observed[i] >= 0.0)) { $ret Result[TestOutcome, StatFault]::Err(StatFault::InvalidArgument); }
+        $var: float64 d <- observed[i] - expected[i];
+        acc <- acc + d * d / expected[i];
+        i <- i + 1;
+    }
+    $var: float64 freedom <- (observed.len() - 1 - constraints) as float64;
+    $ret _test_outcome(acc, freedom, 0.0, 1.0 - special_gamma_lower(0.5 * freedom, 0.5 * acc));
+}
+
+# independence of the two directions of a table of counts given row by row, without continuity correction
+$fn: test_independence(table: &$list[float64], rows: uint64, columns: uint64) -> Result[TestOutcome, StatFault] {
+    $if (rows < 2 || columns < 2) { $ret Result[TestOutcome, StatFault]::Err(StatFault::TooFew); }
+    $if (table.len() != rows * columns) { $ret Result[TestOutcome, StatFault]::Err(StatFault::LengthMismatch); }
+    $var: $list[float64] row_total <- [];
+    $var: $list[float64] column_total <- [];
+    $var: uint64 i <- 0;
+    $while (i < rows) { row_total.push(0.0); i <- i + 1; }
+    i <- 0;
+    $while (i < columns) { column_total.push(0.0); i <- i + 1; }
+    $var: float64 total <- 0.0;
+    i <- 0;
+    $while (i < table.len()) {
+        $if (!(table[i] >= 0.0)) { $ret Result[TestOutcome, StatFault]::Err(StatFault::InvalidArgument); }
+        row_total[i / columns] <- row_total[i / columns] + table[i];
+        column_total[i % columns] <- column_total[i % columns] + table[i];
+        total <- total + table[i];
+        i <- i + 1;
+    }
+    $var: float64 acc <- 0.0;
+    i <- 0;
+    $while (i < table.len()) {
+        $var: float64 e <- row_total[i / columns] * column_total[i % columns] / total;
+        $if (!(e > 0.0)) { $ret Result[TestOutcome, StatFault]::Err(StatFault::InvalidArgument); }
+        acc <- acc + (table[i] - e) * (table[i] - e) / e;
+        i <- i + 1;
+    }
+    $var: float64 freedom <- ((rows - 1) * (columns - 1)) as float64;
+    $ret _test_outcome(acc, freedom, 0.0, 1.0 - special_gamma_lower(0.5 * freedom, 0.5 * acc));
+}
+
+# whether several groups share one mean
+$fn: test_group_means(groups: &$list[$list[float64]]) -> Result[TestOutcome, StatFault] {
+    $if (groups.len() < 2) { $ret Result[TestOutcome, StatFault]::Err(StatFault::TooFew); }
+    $var: RunningMoments all <- RunningMoments::new();
+    $var: float64 within <- 0.0;
+    $var: uint64 g <- 0;
+    $while (g < groups.len()) {
+        $if (groups[g].len() == 0) { $ret Result[TestOutcome, StatFault]::Err(StatFault::Empty); }
+        $var: RunningMoments m <- RunningMoments::from_list(&groups[g]);
+        within <- within + m.second;
+        all.merge(&m);
+        g <- g + 1;
+    }
+    $if (all.count <= groups.len()) { $ret Result[TestOutcome, StatFault]::Err(StatFault::TooFew); }
+    $if (!(within > 0.0)) { $ret Result[TestOutcome, StatFault]::Err(StatFault::InvalidArgument); }
+    $var: float64 upper <- (groups.len() - 1) as float64;
+    $var: float64 lower <- (all.count - groups.len()) as float64;
+    $var: float64 ratio <- ((all.second - within) / upper) / (within / lower);
+    $var: VarianceRatioLaw law <- VarianceRatioLaw::new(upper, lower);
+    $ret _test_outcome(ratio, upper, lower, law.survival(ratio));
+}
+
+# two sample comparison of whole distributions by the largest gap between their step functions, asymptotic probability
+$fn: test_two_distributions(a: &$list[float64], b: &$list[float64]) -> Result[TestOutcome, StatFault] {
+    $if (a.len() == 0 || b.len() == 0) { $ret Result[TestOutcome, StatFault]::Err(StatFault::Empty); }
+    $var: $list[float64] x <- list_duplicate[float64](a);
+    $var: $list[float64] y <- list_duplicate[float64](b);
+    list_sort[float64](&mut x);
+    list_sort[float64](&mut y);
+    $var: float64 n <- x.len() as float64;
+    $var: float64 m <- y.len() as float64;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: float64 gap <- 0.0;
+    $while (i < x.len() && j < y.len()) {
+        $var: float64 v <- x[i];
+        $if (y[j] < v) { v <- y[j]; }
+        $while (i < x.len() && x[i] <= v) { i <- i + 1; }
+        $while (j < y.len() && y[j] <= v) { j <- j + 1; }
+        $var: float64 d <- fabs((i as float64) / n - (j as float64) / m);
+        $if (d > gap) { gap <- d; }
+    }
+    $var: float64 root <- __fsqrt64__(n * m / (n + m));
+    $var: float64 lambda_value <- (root + 0.12 + 0.11 / root) * gap;
+    $var: float64 p <- 1.0;
+    $if (lambda_value > 0.2) {
+        $var: float64 acc <- 0.0;
+        $var: float64 sign <- 1.0;
+        $var: uint64 k <- 1;
+        $while (k <= 100) {
+            $var: float64 term <- num_exp(-2.0 * (k as float64) * (k as float64) * lambda_value * lambda_value);
+            acc <- acc + sign * term;
+            $if (term < 1.0e-18) { $break; }
+            sign <- 0.0 - sign;
+            k <- k + 1;
+        }
+        p <- 2.0 * acc;
+    }
+    $ret _test_outcome(gap, 0.0, 0.0, p);
+}
+
+# location shift between two samples by rank sums; normal approximation with tie and continuity corrections, two sided
+$fn: test_rank_sum(a: &$list[float64], b: &$list[float64]) -> Result[TestOutcome, StatFault] {
+    $if (a.len() == 0 || b.len() == 0) { $ret Result[TestOutcome, StatFault]::Err(StatFault::Empty); }
+    $var: $list[float64] both <- list_duplicate[float64](a);
+    $var: uint64 i <- 0;
+    $while (i < b.len()) { both.push(b[i]); i <- i + 1; }
+    $match: stats_ranks(&both, TieRule::Average) {
+        Result[$list[float64], StatFault]::Err(e) => { $ret Result[TestOutcome, StatFault]::Err(e); },
+        Result[$list[float64], StatFault]::Ok(ranks) => {
+            $var: float64 n <- a.len() as float64;
+            $var: float64 m <- b.len() as float64;
+            $var: float64 sum <- 0.0;
+            i <- 0;
+            $while (i < a.len()) { sum <- sum + ranks[i]; i <- i + 1; }
+            $var: float64 u <- sum - n * (n + 1.0) * 0.5;
+            $var: $list[float64] ordered <- list_duplicate[float64](&both);
+            list_sort[float64](&mut ordered);
+            $var: float64 ties <- 0.0;
+            i <- 0;
+            $while (i < ordered.len()) {
+                $var: uint64 end <- i + 1;
+                $while (end < ordered.len() && ordered[end] == ordered[i]) { end <- end + 1; }
+                $var: float64 t <- (end - i) as float64;
+                ties <- ties + t * t * t - t;
+                i <- end;
+            }
+            $var: float64 total <- n + m;
+            $var: float64 spread <- n * m / 12.0 * (total + 1.0 - ties / (total * (total - 1.0)));
+            $if (!(spread > 0.0)) { $ret Result[TestOutcome, StatFault]::Err(StatFault::InvalidArgument); }
+            $var: float64 distance <- fabs(u - n * m * 0.5) - 0.5;
+            $if (distance < 0.0) { distance <- 0.0; }
+            $var: float64 z <- distance / __fsqrt64__(spread);
+            $ret _test_outcome(u, 0.0, 0.0, num_erfc(z * 0.7071067811865476));
+        },
+    }
+}
+
+# exact two sided test of a success chance: sums every count no more likely than the one seen
+$fn: test_success_chance(successes: uint64, trials: uint64, chance: float64) -> Result[TestOutcome, StatFault] {
+    $if (successes > trials || !(chance >= 0.0 && chance <= 1.0)) { $ret Result[TestOutcome, StatFault]::Err(StatFault::InvalidArgument); }
+    $if (trials == 0) { $ret Result[TestOutcome, StatFault]::Err(StatFault::Empty); }
+    $if (trials > 10000000) { $ret Result[TestOutcome, StatFault]::Err(StatFault::InvalidArgument); }
+    $var: BinomialLaw law <- BinomialLaw::new(trials, chance);
+    $var: float64 limit <- law.mass(successes) * 1.0000001;
+    $var: float64 acc <- 0.0;
+    $var: uint64 k <- 0;
+    $while (k <= trials) {
+        $var: float64 q <- law.mass(k);
+        $if (q <= limit) { acc <- acc + q; }
+        k <- k + 1;
+    }
+    $ret _test_outcome((successes as float64) / (trials as float64), 0.0, 0.0, acc);
+}
+
+# whether the linear correlation of paired samples differs from zero
+$fn: test_correlation(x: &$list[float64], y: &$list[float64]) -> Result[TestOutcome, StatFault] {
+    $if (x.len() != y.len()) { $ret Result[TestOutcome, StatFault]::Err(StatFault::LengthMismatch); }
+    $if (x.len() < 3) { $ret Result[TestOutcome, StatFault]::Err(StatFault::TooFew); }
+    $match: scipy_stats_pearsonr(x, y) {
+        Result[float64, AlgoError]::Err(e) => { $ret Result[TestOutcome, StatFault]::Err(StatFault::InvalidArgument); },
+        Result[float64, AlgoError]::Ok(r) => {
+            $var: float64 freedom <- (x.len() - 2) as float64;
+            $if (r * r >= 1.0) { $ret _test_outcome(r, freedom, 0.0, 0.0); }
+            $var: float64 t <- r * __fsqrt64__(freedom / (1.0 - r * r));
+            $var: StudentLaw law <- StudentLaw::new(freedom);
+            $ret _test_outcome(r, freedom, 0.0, law.two_sided(t));
+        },
+    }
+}
+
+# probabilities corrected for testing many hypotheses at once, returned in the input order
+$fn: test_adjust(probabilities: &$list[float64], rule: AdjustRule) -> Result[$list[float64], StatFault] {
+    $var: uint64 n <- probabilities.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (!(probabilities[i] >= 0.0 && probabilities[i] <= 1.0)) { $ret Result[$list[float64], StatFault]::Err(StatFault::InvalidArgument); }
+        i <- i + 1;
+    }
+    $match: stats_sort_order(probabilities) {
+        Result[$list[uint64], StatFault]::Err(e) => { $ret Result[$list[float64], StatFault]::Err(e); },
+        Result[$list[uint64], StatFault]::Ok(order) => {
+            $var: $list[float64] out <- list_duplicate[float64](probabilities);
+            $var: float64 count <- n as float64;
+            $var: float64 harmonic <- 0.0;
+            i <- 1;
+            $while (i <= n) { harmonic <- harmonic + 1.0 / (i as float64); i <- i + 1; }
+            $var: float64 running <- 0.0;
+            $var: bool upward <- false;
+            $match: rule {
+                AdjustRule::Bonferroni => { upward <- true; },
+                AdjustRule::Holm => { upward <- true; },
+                _ => { running <- 1.0; },
+            }
+            i <- 0;
+            $while (i < n) {
+                # step down rules walk from the smallest value, step up rules from the largest
+                $var: uint64 place <- i;
+                $if (!upward) { place <- n - 1 - i; }
+                $var: float64 p <- probabilities[order[place]];
+                $var: float64 rank <- (place + 1) as float64;
+                $var: float64 v <- 0.0;
+                $match: rule {
+                    AdjustRule::Bonferroni => { v <- p * count; },
+                    AdjustRule::Holm => { v <- p * (count - rank + 1.0); },
+                    AdjustRule::Hochberg => { v <- p * (count - rank + 1.0); },
+                    AdjustRule::FalseDiscovery => { v <- p * count / rank; },
+                    AdjustRule::DependentFalseDiscovery => { v <- p * count * harmonic / rank; },
+                }
+                $match: rule {
+                    AdjustRule::Bonferroni => { running <- v; },
+                    AdjustRule::Holm => { $if (v > running) { running <- v; } },
+                    _ => { $if (v < running) { running <- v; } },
+                }
+                $var: float64 capped <- running;
+                $if (capped > 1.0) { capped <- 1.0; }
+                out[order[place]] <- capped;
+                i <- i + 1;
+            }
+            $ret Result[$list[float64], StatFault]::Ok(out);
+        },
+    }
+}

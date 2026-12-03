@@ -1,0 +1,357 @@
+$lang: 6;
+# Continuous probability laws: density, cumulative probability, its inverse, mean and variance.
+# Parameters outside their range, and probabilities outside zero to one, give not-a-number.
+$import: ../special/special;
+$import: ../../../stdlib/math/numerics/float/scalar/core;
+$import: ../../algorithm/ecosystem/java_systems_algo;
+$import: ../../algorithm/core/core;
+
+$fn: _law_probability(p: float64) -> bool { $ret p >= 0.0 && p <= 1.0; }
+
+$struct: NormalLaw { float64 mean_value; float64 deviation; }
+$impl: NormalLaw {
+    $fn: new(mean_value: float64, deviation: float64) -> NormalLaw { $ret NormalLaw { mean_value: mean_value, deviation: deviation }; }
+    $mtd: valid() -> bool { $ret $cslf.deviation > 0.0; }
+    $mtd: density(x: float64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $var: float64 z <- (x - $cslf.mean_value) / $cslf.deviation;
+        $ret num_exp(-0.5 * z * z) * 0.3989422804014327 / $cslf.deviation;
+    }
+    $mtd: cumulative(x: float64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $ret 0.5 * num_erfc(($cslf.mean_value - x) / ($cslf.deviation * 1.4142135623730951));
+    }
+    $mtd: quantile(p: float64) -> float64 {
+        $if (!$cslf.valid() || !_law_probability(p)) { $ret num_f_nan(); }
+        $ret $cslf.mean_value + $cslf.deviation * law_standard_normal_quantile(p);
+    }
+    $mtd: mean() -> float64 { $ret $cslf.mean_value; }
+    $mtd: variance() -> float64 { $ret $cslf.deviation * $cslf.deviation; }
+}
+
+# an initial rational estimate polished by two Halley steps against the complementary error function
+$fn: law_standard_normal_quantile(p: float64) -> float64 {
+    $if (!_law_probability(p)) { $ret num_f_nan(); }
+    $if (p == 0.0) { $ret 0.0 - num_f_inf(); }
+    $if (p == 1.0) { $ret num_f_inf(); }
+    $if (p > 0.5) { $ret 0.0 - law_standard_normal_quantile(1.0 - p); }
+    $var: float64 z <- 0.0;
+    $match: colt_normal_inv_cdf(p) {
+        Result[float64, AlgoError]::Ok(v) => { z <- v; },
+        Result[float64, AlgoError]::Err(e) => { $ret num_f_nan(); },
+    }
+    $var: uint64 i <- 0;
+    $while (i < 2 && z > -37.0) {
+        $var: float64 gap <- 0.5 * num_erfc((0.0 - z) * 0.7071067811865476) - p;
+        $var: float64 u <- gap * 2.5066282746310007 * num_exp(0.5 * z * z);
+        z <- z - u / (1.0 + 0.5 * z * u);
+        i <- i + 1;
+    }
+    $ret z;
+}
+
+$struct: UniformLaw { float64 low; float64 high; }
+$impl: UniformLaw {
+    $fn: new(low: float64, high: float64) -> UniformLaw { $ret UniformLaw { low: low, high: high }; }
+    $mtd: valid() -> bool { $ret $cslf.high > $cslf.low; }
+    $mtd: density(x: float64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $if (x < $cslf.low || x > $cslf.high) { $ret 0.0; }
+        $ret 1.0 / ($cslf.high - $cslf.low);
+    }
+    $mtd: cumulative(x: float64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $if (x <= $cslf.low) { $ret 0.0; }
+        $if (x >= $cslf.high) { $ret 1.0; }
+        $ret (x - $cslf.low) / ($cslf.high - $cslf.low);
+    }
+    $mtd: quantile(p: float64) -> float64 {
+        $if (!$cslf.valid() || !_law_probability(p)) { $ret num_f_nan(); }
+        $ret $cslf.low + p * ($cslf.high - $cslf.low);
+    }
+    $mtd: mean() -> float64 { $ret 0.5 * ($cslf.low + $cslf.high); }
+    $mtd: variance() -> float64 { $var: float64 w <- $cslf.high - $cslf.low; $ret w * w / 12.0; }
+}
+
+$struct: ExponentialLaw { float64 rate; }
+$impl: ExponentialLaw {
+    $fn: new(rate: float64) -> ExponentialLaw { $ret ExponentialLaw { rate: rate }; }
+    $mtd: density(x: float64) -> float64 {
+        $if (!($cslf.rate > 0.0)) { $ret num_f_nan(); }
+        $if (x < 0.0) { $ret 0.0; }
+        $ret $cslf.rate * num_exp(0.0 - $cslf.rate * x);
+    }
+    $mtd: cumulative(x: float64) -> float64 {
+        $if (!($cslf.rate > 0.0)) { $ret num_f_nan(); }
+        $if (x <= 0.0) { $ret 0.0; }
+        $ret 0.0 - special_exp_minus_one(0.0 - $cslf.rate * x);
+    }
+    $mtd: quantile(p: float64) -> float64 {
+        $if (!($cslf.rate > 0.0) || !_law_probability(p)) { $ret num_f_nan(); }
+        $if (p == 1.0) { $ret num_f_inf(); }
+        $ret (0.0 - special_log_one_plus(0.0 - p)) / $cslf.rate;
+    }
+    $mtd: mean() -> float64 { $ret 1.0 / $cslf.rate; }
+    $mtd: variance() -> float64 { $ret 1.0 / ($cslf.rate * $cslf.rate); }
+}
+
+$struct: GammaLaw { float64 shape; float64 scale; }
+$impl: GammaLaw {
+    $fn: new(shape: float64, scale: float64) -> GammaLaw { $ret GammaLaw { shape: shape, scale: scale }; }
+    $mtd: valid() -> bool { $ret $cslf.shape > 0.0 && $cslf.scale > 0.0; }
+    $mtd: density(x: float64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $if (x < 0.0) { $ret 0.0; }
+        $if (x == 0.0) {
+            $if ($cslf.shape < 1.0) { $ret num_f_inf(); }
+            $if ($cslf.shape == 1.0) { $ret 1.0 / $cslf.scale; }
+            $ret 0.0;
+        }
+        $var: float64 z <- x / $cslf.scale;
+        $ret num_exp(($cslf.shape - 1.0) * num_log(z) - z - num_lgamma($cslf.shape)) / $cslf.scale;
+    }
+    $mtd: cumulative(x: float64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $if (x <= 0.0) { $ret 0.0; }
+        $ret special_gamma_lower($cslf.shape, x / $cslf.scale);
+    }
+    $mtd: quantile(p: float64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $ret $cslf.scale * special_gamma_lower_inverse($cslf.shape, p);
+    }
+    $mtd: mean() -> float64 { $ret $cslf.shape * $cslf.scale; }
+    $mtd: variance() -> float64 { $ret $cslf.shape * $cslf.scale * $cslf.scale; }
+}
+
+$fn: law_chi_square(freedom: float64) -> GammaLaw { $ret GammaLaw::new(0.5 * freedom, 2.0); }
+
+$struct: BetaLaw { float64 first; float64 second; }
+$impl: BetaLaw {
+    $fn: new(first: float64, second: float64) -> BetaLaw { $ret BetaLaw { first: first, second: second }; }
+    $mtd: valid() -> bool { $ret $cslf.first > 0.0 && $cslf.second > 0.0; }
+    $mtd: density(x: float64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $if (x < 0.0 || x > 1.0) { $ret 0.0; }
+        $if (x == 0.0) {
+            $if ($cslf.first < 1.0) { $ret num_f_inf(); }
+            $if ($cslf.first == 1.0) { $ret $cslf.second; }
+            $ret 0.0;
+        }
+        $if (x == 1.0) {
+            $if ($cslf.second < 1.0) { $ret num_f_inf(); }
+            $if ($cslf.second == 1.0) { $ret $cslf.first; }
+            $ret 0.0;
+        }
+        $ret num_exp(($cslf.first - 1.0) * num_log(x) + ($cslf.second - 1.0) * special_log_one_plus(0.0 - x) - special_log_beta($cslf.first, $cslf.second));
+    }
+    $mtd: cumulative(x: float64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $if (x <= 0.0) { $ret 0.0; }
+        $if (x >= 1.0) { $ret 1.0; }
+        $ret special_beta_regularized($cslf.first, $cslf.second, x);
+    }
+    $mtd: quantile(p: float64) -> float64 { $ret special_beta_regularized_inverse($cslf.first, $cslf.second, p); }
+    $mtd: mean() -> float64 { $ret $cslf.first / ($cslf.first + $cslf.second); }
+    $mtd: variance() -> float64 {
+        $var: float64 s <- $cslf.first + $cslf.second;
+        $ret $cslf.first * $cslf.second / (s * s * (s + 1.0));
+    }
+}
+
+$struct: StudentLaw { float64 freedom; }
+$impl: StudentLaw {
+    $fn: new(freedom: float64) -> StudentLaw { $ret StudentLaw { freedom: freedom }; }
+    $mtd: density(x: float64) -> float64 {
+        $var: float64 v <- $cslf.freedom;
+        $if (!(v > 0.0)) { $ret num_f_nan(); }
+        $ret num_exp(num_lgamma(0.5 * (v + 1.0)) - num_lgamma(0.5 * v) - 0.5 * num_log(v * 3.141592653589793) - 0.5 * (v + 1.0) * special_log_one_plus(x * x / v));
+    }
+    # probability of a magnitude at least that of x
+    $mtd: two_sided(x: float64) -> float64 {
+        $if (!($cslf.freedom > 0.0)) { $ret num_f_nan(); }
+        $if (x - x != 0.0) { $if (x != x) { $ret x; } $ret 0.0; }
+        $ret special_beta_regularized(0.5 * $cslf.freedom, 0.5, $cslf.freedom / ($cslf.freedom + x * x));
+    }
+    $mtd: cumulative(x: float64) -> float64 {
+        $var: float64 tail <- 0.5 * $cslf.two_sided(x);
+        $if (x > 0.0) { $ret 1.0 - tail; }
+        $ret tail;
+    }
+    $mtd: quantile(p: float64) -> float64 {
+        $if (!($cslf.freedom > 0.0) || !_law_probability(p)) { $ret num_f_nan(); }
+        $if (p == 0.5) { $ret 0.0; }
+        $var: float64 q <- p;
+        $if (p > 0.5) { q <- 1.0 - p; }
+        $var: float64 x <- special_beta_regularized_inverse(0.5 * $cslf.freedom, 0.5, 2.0 * q);
+        $var: float64 t <- num_f_inf();
+        $if (x > 0.0) { t <- __fsqrt64__($cslf.freedom * (1.0 - x) / x); }
+        $if (p < 0.5) { $ret 0.0 - t; }
+        $ret t;
+    }
+    $mtd: mean() -> float64 { $if ($cslf.freedom > 1.0) { $ret 0.0; } $ret num_f_nan(); }
+    $mtd: variance() -> float64 {
+        $if ($cslf.freedom > 2.0) { $ret $cslf.freedom / ($cslf.freedom - 2.0); }
+        $if ($cslf.freedom > 1.0) { $ret num_f_inf(); }
+        $ret num_f_nan();
+    }
+}
+
+# ratio of two independent chi square variables each divided by its freedom
+$struct: VarianceRatioLaw { float64 upper_freedom; float64 lower_freedom; }
+$impl: VarianceRatioLaw {
+    $fn: new(upper_freedom: float64, lower_freedom: float64) -> VarianceRatioLaw { $ret VarianceRatioLaw { upper_freedom: upper_freedom, lower_freedom: lower_freedom }; }
+    $mtd: valid() -> bool { $ret $cslf.upper_freedom > 0.0 && $cslf.lower_freedom > 0.0; }
+    $mtd: density(x: float64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $var: float64 a <- 0.5 * $cslf.upper_freedom;
+        $var: float64 b <- 0.5 * $cslf.lower_freedom;
+        $if (x < 0.0) { $ret 0.0; }
+        $if (x == 0.0) {
+            $if (a < 1.0) { $ret num_f_inf(); }
+            $if (a == 1.0) { $ret 1.0; }
+            $ret 0.0;
+        }
+        $var: float64 r <- $cslf.upper_freedom / $cslf.lower_freedom;
+        $ret num_exp(a * num_log(r) + (a - 1.0) * num_log(x) - (a + b) * special_log_one_plus(r * x) - special_log_beta(a, b));
+    }
+    $mtd: cumulative(x: float64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $if (x <= 0.0) { $ret 0.0; }
+        $if (x - x != 0.0) { $ret 1.0; }
+        $var: float64 s <- $cslf.upper_freedom * x;
+        $ret special_beta_regularized(0.5 * $cslf.upper_freedom, 0.5 * $cslf.lower_freedom, s / (s + $cslf.lower_freedom));
+    }
+    # probability above x, kept accurate when it is small
+    $mtd: survival(x: float64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $if (x <= 0.0) { $ret 1.0; }
+        $if (x - x != 0.0) { $ret 0.0; }
+        $ret special_beta_regularized(0.5 * $cslf.lower_freedom, 0.5 * $cslf.upper_freedom, $cslf.lower_freedom / ($cslf.lower_freedom + $cslf.upper_freedom * x));
+    }
+    $mtd: quantile(p: float64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $var: float64 y <- special_beta_regularized_inverse(0.5 * $cslf.upper_freedom, 0.5 * $cslf.lower_freedom, p);
+        $if (y == 1.0) { $ret num_f_inf(); }
+        $ret $cslf.lower_freedom * y / ($cslf.upper_freedom * (1.0 - y));
+    }
+    $mtd: mean() -> float64 {
+        $if ($cslf.lower_freedom > 2.0) { $ret $cslf.lower_freedom / ($cslf.lower_freedom - 2.0); }
+        $ret num_f_nan();
+    }
+    $mtd: variance() -> float64 {
+        $var: float64 u <- $cslf.upper_freedom;
+        $var: float64 l <- $cslf.lower_freedom;
+        $if (!(l > 4.0)) { $ret num_f_nan(); }
+        $ret 2.0 * l * l * (u + l - 2.0) / (u * (l - 2.0) * (l - 2.0) * (l - 4.0));
+    }
+}
+
+$struct: LogNormalLaw { float64 log_mean; float64 log_deviation; }
+$impl: LogNormalLaw {
+    $fn: new(log_mean: float64, log_deviation: float64) -> LogNormalLaw { $ret LogNormalLaw { log_mean: log_mean, log_deviation: log_deviation }; }
+    $mtd: density(x: float64) -> float64 {
+        $if (!($cslf.log_deviation > 0.0)) { $ret num_f_nan(); }
+        $if (x <= 0.0) { $ret 0.0; }
+        $var: NormalLaw base <- NormalLaw::new($cslf.log_mean, $cslf.log_deviation);
+        $ret base.density(num_log(x)) / x;
+    }
+    $mtd: cumulative(x: float64) -> float64 {
+        $if (!($cslf.log_deviation > 0.0)) { $ret num_f_nan(); }
+        $if (x <= 0.0) { $ret 0.0; }
+        $var: NormalLaw base <- NormalLaw::new($cslf.log_mean, $cslf.log_deviation);
+        $ret base.cumulative(num_log(x));
+    }
+    $mtd: quantile(p: float64) -> float64 {
+        $var: NormalLaw base <- NormalLaw::new($cslf.log_mean, $cslf.log_deviation);
+        $var: float64 q <- base.quantile(p);
+        $if (q != q) { $ret q; }
+        $ret num_exp(q);
+    }
+    $mtd: mean() -> float64 { $ret num_exp($cslf.log_mean + 0.5 * $cslf.log_deviation * $cslf.log_deviation); }
+    $mtd: variance() -> float64 {
+        $var: float64 s <- $cslf.log_deviation * $cslf.log_deviation;
+        $ret special_exp_minus_one(s) * num_exp(2.0 * $cslf.log_mean + s);
+    }
+}
+
+$struct: WeibullLaw { float64 shape; float64 scale; }
+$impl: WeibullLaw {
+    $fn: new(shape: float64, scale: float64) -> WeibullLaw { $ret WeibullLaw { shape: shape, scale: scale }; }
+    $mtd: valid() -> bool { $ret $cslf.shape > 0.0 && $cslf.scale > 0.0; }
+    $mtd: density(x: float64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $if (x < 0.0) { $ret 0.0; }
+        $if (x == 0.0) {
+            $if ($cslf.shape < 1.0) { $ret num_f_inf(); }
+            $if ($cslf.shape == 1.0) { $ret 1.0 / $cslf.scale; }
+            $ret 0.0;
+        }
+        $var: float64 z <- x / $cslf.scale;
+        $var: float64 w <- num_pow(z, $cslf.shape);
+        $ret $cslf.shape / x * w * num_exp(0.0 - w);
+    }
+    $mtd: cumulative(x: float64) -> float64 {
+        $if (!$cslf.valid()) { $ret num_f_nan(); }
+        $if (x <= 0.0) { $ret 0.0; }
+        $ret 0.0 - special_exp_minus_one(0.0 - num_pow(x / $cslf.scale, $cslf.shape));
+    }
+    $mtd: quantile(p: float64) -> float64 {
+        $if (!$cslf.valid() || !_law_probability(p)) { $ret num_f_nan(); }
+        $if (p == 1.0) { $ret num_f_inf(); }
+        $if (p == 0.0) { $ret 0.0; }
+        $ret $cslf.scale * num_pow(0.0 - special_log_one_plus(0.0 - p), 1.0 / $cslf.shape);
+    }
+    $mtd: mean() -> float64 { $ret $cslf.scale * num_tgamma(1.0 + 1.0 / $cslf.shape); }
+    $mtd: variance() -> float64 {
+        $var: float64 a <- num_tgamma(1.0 + 2.0 / $cslf.shape);
+        $var: float64 b <- num_tgamma(1.0 + 1.0 / $cslf.shape);
+        $ret $cslf.scale * $cslf.scale * (a - b * b);
+    }
+}
+
+$struct: LogisticLaw { float64 location; float64 scale; }
+$impl: LogisticLaw {
+    $fn: new(location: float64, scale: float64) -> LogisticLaw { $ret LogisticLaw { location: location, scale: scale }; }
+    $mtd: density(x: float64) -> float64 {
+        $if (!($cslf.scale > 0.0)) { $ret num_f_nan(); }
+        $var: float64 e <- num_exp(0.0 - fabs((x - $cslf.location) / $cslf.scale));
+        $ret e / ($cslf.scale * (1.0 + e) * (1.0 + e));
+    }
+    $mtd: cumulative(x: float64) -> float64 {
+        $if (!($cslf.scale > 0.0)) { $ret num_f_nan(); }
+        $ret 1.0 / (1.0 + num_exp(($cslf.location - x) / $cslf.scale));
+    }
+    $mtd: quantile(p: float64) -> float64 {
+        $if (!($cslf.scale > 0.0) || !_law_probability(p)) { $ret num_f_nan(); }
+        $if (p == 0.0) { $ret 0.0 - num_f_inf(); }
+        $if (p == 1.0) { $ret num_f_inf(); }
+        $ret $cslf.location + $cslf.scale * (num_log(p) - special_log_one_plus(0.0 - p));
+    }
+    $mtd: mean() -> float64 { $ret $cslf.location; }
+    $mtd: variance() -> float64 { $ret $cslf.scale * $cslf.scale * 3.289868133696453; }
+}
+
+$struct: CauchyLaw { float64 location; float64 scale; }
+$impl: CauchyLaw {
+    $fn: new(location: float64, scale: float64) -> CauchyLaw { $ret CauchyLaw { location: location, scale: scale }; }
+    $mtd: density(x: float64) -> float64 {
+        $if (!($cslf.scale > 0.0)) { $ret num_f_nan(); }
+        $var: float64 z <- (x - $cslf.location) / $cslf.scale;
+        $ret 0.3183098861837907 / ($cslf.scale * (1.0 + z * z));
+    }
+    $mtd: cumulative(x: float64) -> float64 {
+        $if (!($cslf.scale > 0.0)) { $ret num_f_nan(); }
+        $var: float64 z <- (x - $cslf.location) / $cslf.scale;
+        $if (z < -1.0) { $ret num_atan(-1.0 / z) * 0.3183098861837907; }
+        $ret 0.5 + num_atan(z) * 0.3183098861837907;
+    }
+    $mtd: quantile(p: float64) -> float64 {
+        $if (!($cslf.scale > 0.0) || !_law_probability(p)) { $ret num_f_nan(); }
+        $if (p == 0.0) { $ret 0.0 - num_f_inf(); }
+        $if (p == 1.0) { $ret num_f_inf(); }
+        $ret $cslf.location - $cslf.scale * num_cospi(p) / num_sinpi(p);
+    }
+    # a Cauchy variable has neither
+    $mtd: mean() -> float64 { $ret num_f_nan(); }
+    $mtd: variance() -> float64 { $ret num_f_nan(); }
+}

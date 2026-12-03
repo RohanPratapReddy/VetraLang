@@ -1,0 +1,182 @@
+$lang: 6;
+# Totals and central values of binary floating point samples.
+$import: ./faults;
+$import: ../../../stdlib/math/numerics/float/scalar/core;
+$import: ../../container/ds/assoc_flat/index_map;
+$import: ../../container/ds/linear/list_ops;
+
+# sum rounded once: non overlapping partial sums are carried exactly and rounded half to even at the end
+$fn: stats_exact_sum(values: &$list[float64]) -> float64 {
+    $var: $list[float64] partials <- [];
+    $var: float64 special <- 0.0;
+    $var: bool has_special <- false;
+    $var: uint64 k <- 0;
+    $while (k < values.len()) {
+        $var: float64 x <- values[k];
+        k <- k + 1;
+        $if (x - x != 0.0) { special <- special + x; has_special <- true; }
+        $else {
+            $var: uint64 kept <- 0;
+            $var: uint64 j <- 0;
+            $while (j < partials.len()) {
+                $var: float64 y <- partials[j];
+                $if (fabs(x) < fabs(y)) { $var: float64 t <- x; x <- y; y <- t; }
+                $var: float64 high <- x + y;
+                $var: float64 low <- y - (high - x);
+                $if (low != 0.0) { partials[kept] <- low; kept <- kept + 1; }
+                x <- high;
+                j <- j + 1;
+            }
+            $while (partials.len() > kept) { partials.pop(); }
+            # an overflow of finite terms is reported as the signed infinity it reached
+            $if (x - x != 0.0) { $ret x; }
+            $if (x != 0.0) { partials.push(x); }
+        }
+    }
+    $if (has_special) { $ret special; }
+    $var: uint64 n <- partials.len();
+    $if (n == 0) { $ret 0.0; }
+    n <- n - 1;
+    $var: float64 high <- partials[n];
+    $var: float64 low <- 0.0;
+    $while (n > 0) {
+        $var: float64 x <- high;
+        n <- n - 1;
+        $var: float64 y <- partials[n];
+        high <- x + y;
+        low <- y - (high - x);
+        $if (low != 0.0) { $break; }
+    }
+    $if (n > 0 && ((low < 0.0 && partials[n - 1] < 0.0) || (low > 0.0 && partials[n - 1] > 0.0))) {
+        $var: float64 twice <- low * 2.0;
+        $var: float64 x <- high + twice;
+        $if (twice == x - high) { high <- x; }
+    }
+    $ret high;
+}
+
+# product of two values as a rounded part and its exact error, by splitting each operand in halves
+$fn: _stats_product_error(a: float64, b: float64, product: float64) -> float64 {
+    $var: float64 ca <- 134217729.0 * a;
+    $var: float64 ah <- ca - (ca - a);
+    $var: float64 al <- a - ah;
+    $var: float64 cb <- 134217729.0 * b;
+    $var: float64 bh <- cb - (cb - b);
+    $var: float64 bl <- b - bh;
+    $ret ((ah * bh - product) + ah * bl + al * bh) + al * bl;
+}
+
+# sum of pairwise products with a single final rounding for operands below 1e150 in magnitude
+$fn: stats_sum_products(a: &$list[float64], b: &$list[float64]) -> Result[float64, StatFault] {
+    $if (a.len() != b.len()) { $ret Result[float64, StatFault]::Err(StatFault::LengthMismatch); }
+    $var: $list[float64] terms <- [];
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $var: float64 p <- a[i] * b[i];
+        terms.push(p);
+        $if (p - p == 0.0 && fabs(a[i]) < 1.0e150 && fabs(b[i]) < 1.0e150) { terms.push(_stats_product_error(a[i], b[i], p)); }
+        i <- i + 1;
+    }
+    $ret Result[float64, StatFault]::Ok(stats_exact_sum(&terms));
+}
+
+$fn: stats_product(values: &$list[float64]) -> float64 {
+    $var: float64 out <- 1.0;
+    $var: uint64 i <- 0;
+    $while (i < values.len()) { out <- out * values[i]; i <- i + 1; }
+    $ret out;
+}
+
+$fn: stats_geometric_mean(values: &$list[float64]) -> Result[float64, StatFault] {
+    $if (values.len() == 0) { $ret Result[float64, StatFault]::Err(StatFault::Empty); }
+    $var: $list[float64] logs <- [];
+    $var: bool zero <- false;
+    $var: uint64 i <- 0;
+    $while (i < values.len()) {
+        $if (!(values[i] >= 0.0)) { $ret Result[float64, StatFault]::Err(StatFault::InvalidArgument); }
+        $if (values[i] == 0.0) { zero <- true; } $else { logs.push(num_log(values[i])); }
+        i <- i + 1;
+    }
+    $if (zero) { $ret Result[float64, StatFault]::Ok(0.0); }
+    $ret Result[float64, StatFault]::Ok(num_exp(stats_exact_sum(&logs) / (values.len() as float64)));
+}
+
+$fn: stats_harmonic_mean(values: &$list[float64]) -> Result[float64, StatFault] {
+    $if (values.len() == 0) { $ret Result[float64, StatFault]::Err(StatFault::Empty); }
+    $var: $list[float64] inverses <- [];
+    $var: bool zero <- false;
+    $var: uint64 i <- 0;
+    $while (i < values.len()) {
+        $if (!(values[i] >= 0.0)) { $ret Result[float64, StatFault]::Err(StatFault::InvalidArgument); }
+        $if (values[i] == 0.0) { zero <- true; } $else { inverses.push(1.0 / values[i]); }
+        i <- i + 1;
+    }
+    $if (zero) { $ret Result[float64, StatFault]::Ok(0.0); }
+    $ret Result[float64, StatFault]::Ok((values.len() as float64) / stats_exact_sum(&inverses));
+}
+
+# weights must be non negative with a positive total
+$fn: stats_weighted_mean(values: &$list[float64], weights: &$list[float64]) -> Result[float64, StatFault] {
+    $if (values.len() != weights.len()) { $ret Result[float64, StatFault]::Err(StatFault::LengthMismatch); }
+    $var: uint64 i <- 0;
+    $while (i < weights.len()) {
+        $if (!(weights[i] >= 0.0)) { $ret Result[float64, StatFault]::Err(StatFault::InvalidArgument); }
+        i <- i + 1;
+    }
+    $var: float64 total <- stats_exact_sum(weights);
+    $if (!(total > 0.0)) { $ret Result[float64, StatFault]::Err(StatFault::InvalidArgument); }
+    $match: stats_sum_products(values, weights) {
+        Result[float64, StatFault]::Ok(s) => { $ret Result[float64, StatFault]::Ok(s / total); },
+        Result[float64, StatFault]::Err(e) => { $ret Result[float64, StatFault]::Err(e); },
+    }
+}
+
+# mean after removing the given fraction of values from each end
+$fn: stats_trimmed_mean(values: &$list[float64], fraction: float64) -> Result[float64, StatFault] {
+    $if (values.len() == 0) { $ret Result[float64, StatFault]::Err(StatFault::Empty); }
+    $if (!(fraction >= 0.0 && fraction < 0.5)) { $ret Result[float64, StatFault]::Err(StatFault::InvalidArgument); }
+    $var: $list[float64] sorted <- list_duplicate[float64](values);
+    $var: uint64 i <- 0;
+    $while (i < sorted.len()) {
+        $if (sorted[i] != sorted[i]) { $ret Result[float64, StatFault]::Err(StatFault::NotFinite); }
+        i <- i + 1;
+    }
+    list_sort[float64](&mut sorted);
+    $var: uint64 cut <- ((sorted.len() as float64) * fraction) as uint64;
+    $var: $list[float64] kept <- list_copy_range[float64](&sorted, cut, sorted.len() - cut);
+    $ret Result[float64, StatFault]::Ok(stats_exact_sum(&kept) / (kept.len() as float64));
+}
+
+# every value of highest frequency, in the order first seen
+$fn: stats_modes[T](values: &$list[T]) -> $list[T] {
+    $var: IndexedMap[T, uint64] seen <- IndexedMap[T, uint64]::new();
+    $var: uint64 best <- 0;
+    $var: uint64 i <- 0;
+    $while (i < values.len()) {
+        $var: uint64 count <- 1;
+        $match: seen.get(values[i]) {
+            Option[uint64]::Some(c) => { count <- c + 1; },
+            Option[uint64]::None => { },
+        }
+        seen.insert(values[i], count);
+        $if (count > best) { best <- count; }
+        i <- i + 1;
+    }
+    $var: $list[T] out <- [];
+    i <- 0;
+    $while (i < seen.len()) {
+        $match: seen.value_at(i) {
+            Option[uint64]::Some(c) => {
+                $if (c == best) {
+                    $match: seen.key_at(i) {
+                        Option[T]::Some(key) => { out.push(key); },
+                        Option[T]::None => { },
+                    }
+                }
+            },
+            Option[uint64]::None => { },
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}

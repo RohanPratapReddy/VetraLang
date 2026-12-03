@@ -1,0 +1,150 @@
+$lang: 6;
+# Spread and shape of samples, updated one value at a time and mergeable across parts.
+$import: ./faults;
+$import: ../../../stdlib/math/numerics/float/scalar/core;
+$import: ../../container/ds/linear/list_ops;
+
+$struct: RunningMoments {
+    uint64 count;
+    float64 mean;
+    float64 second;
+    float64 third;
+    float64 fourth;
+    float64 low;
+    float64 high;
+}
+
+$impl: RunningMoments {
+    $fn: new() -> RunningMoments {
+        $ret RunningMoments { count: 0, mean: 0.0, second: 0.0, third: 0.0, fourth: 0.0, low: num_f_inf(), high: 0.0 - num_f_inf() };
+    }
+
+    $fn: from_list(values: &$list[float64]) -> RunningMoments {
+        $var: RunningMoments m <- RunningMoments::new();
+        $var: uint64 i <- 0;
+        $while (i < values.len()) { m.push(values[i]); i <- i + 1; }
+        $ret m;
+    }
+
+    $mtd: push(x: float64) -> void {
+        $var: float64 before <- $cslf.count as float64;
+        $cslf.count <- $cslf.count + 1;
+        $var: float64 n <- $cslf.count as float64;
+        $var: float64 delta <- x - $cslf.mean;
+        $var: float64 step <- delta / n;
+        $var: float64 step_squared <- step * step;
+        $var: float64 term <- delta * step * before;
+        $cslf.mean <- $cslf.mean + step;
+        $cslf.fourth <- $cslf.fourth + term * step_squared * (n * n - 3.0 * n + 3.0) + 6.0 * step_squared * $cslf.second - 4.0 * step * $cslf.third;
+        $cslf.third <- $cslf.third + term * step * (n - 2.0) - 3.0 * step * $cslf.second;
+        $cslf.second <- $cslf.second + term;
+        $if (x < $cslf.low || x != x) { $cslf.low <- x; }
+        $if (x > $cslf.high || x != x) { $cslf.high <- x; }
+    }
+
+    $mtd: merge(other: &RunningMoments) -> void {
+        $if (other.count == 0) { $ret; }
+        $if ($cslf.count == 0) {
+            $cslf.count <- other.count; $cslf.mean <- other.mean; $cslf.second <- other.second;
+            $cslf.third <- other.third; $cslf.fourth <- other.fourth; $cslf.low <- other.low; $cslf.high <- other.high;
+            $ret;
+        }
+        $var: float64 a <- $cslf.count as float64;
+        $var: float64 b <- other.count as float64;
+        $var: float64 n <- a + b;
+        $var: float64 d <- other.mean - $cslf.mean;
+        $var: float64 d2 <- d * d;
+        $var: float64 fourth <- $cslf.fourth + other.fourth + d2 * d2 * a * b * (a * a - a * b + b * b) / (n * n * n)
+            + 6.0 * d2 * (a * a * other.second + b * b * $cslf.second) / (n * n) + 4.0 * d * (a * other.third - b * $cslf.third) / n;
+        $var: float64 third <- $cslf.third + other.third + d2 * d * a * b * (a - b) / (n * n) + 3.0 * d * (a * other.second - b * $cslf.second) / n;
+        $cslf.second <- $cslf.second + other.second + d2 * a * b / n;
+        $cslf.third <- third;
+        $cslf.fourth <- fourth;
+        $cslf.mean <- $cslf.mean + d * b / n;
+        $cslf.count <- $cslf.count + other.count;
+        $if (other.low < $cslf.low || other.low != other.low) { $cslf.low <- other.low; }
+        $if (other.high > $cslf.high || other.high != other.high) { $cslf.high <- other.high; }
+    }
+
+    # variance with the given reduction of the divisor; not-a-number when too few values
+    $mtd: variance(reduction: uint64) -> float64 {
+        $if ($cslf.count <= reduction) { $ret num_f_nan(); }
+        $ret $cslf.second / (($cslf.count - reduction) as float64);
+    }
+
+    $mtd: deviation(reduction: uint64) -> float64 { $ret __fsqrt64__($cslf.variance(reduction)); }
+
+    $mtd: skewness() -> float64 {
+        $if ($cslf.count == 0 || $cslf.second == 0.0) { $ret num_f_nan(); }
+        $var: float64 n <- $cslf.count as float64;
+        $ret __fsqrt64__(n) * $cslf.third / ($cslf.second * __fsqrt64__($cslf.second));
+    }
+
+    # zero for a normal population
+    $mtd: excess_kurtosis() -> float64 {
+        $if ($cslf.count == 0 || $cslf.second == 0.0) { $ret num_f_nan(); }
+        $ret ($cslf.count as float64) * $cslf.fourth / ($cslf.second * $cslf.second) - 3.0;
+    }
+}
+
+$fn: stats_covariance(a: &$list[float64], b: &$list[float64], reduction: uint64) -> Result[float64, StatFault] {
+    $if (a.len() != b.len()) { $ret Result[float64, StatFault]::Err(StatFault::LengthMismatch); }
+    $if (a.len() <= reduction) { $ret Result[float64, StatFault]::Err(StatFault::TooFew); }
+    $var: float64 ma <- 0.0;
+    $var: float64 mb <- 0.0;
+    $var: float64 joint <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $var: float64 n <- (i + 1) as float64;
+        $var: float64 da <- a[i] - ma;
+        ma <- ma + da / n;
+        mb <- mb + (b[i] - mb) / n;
+        joint <- joint + da * (b[i] - mb);
+        i <- i + 1;
+    }
+    $ret Result[float64, StatFault]::Ok(joint / ((a.len() - reduction) as float64));
+}
+
+# correlation of a series with itself for lags zero to max_lag
+$fn: stats_autocorrelation(values: &$list[float64], max_lag: uint64) -> Result[$list[float64], StatFault] {
+    $if (values.len() < 2) { $ret Result[$list[float64], StatFault]::Err(StatFault::TooFew); }
+    $if (max_lag >= values.len()) { $ret Result[$list[float64], StatFault]::Err(StatFault::InvalidArgument); }
+    $var: RunningMoments m <- RunningMoments::from_list(values);
+    $if (!(m.second > 0.0)) { $ret Result[$list[float64], StatFault]::Err(StatFault::InvalidArgument); }
+    $var: $list[float64] out <- [];
+    $var: uint64 lag <- 0;
+    $while (lag <= max_lag) {
+        $var: float64 acc <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i + lag < values.len()) {
+            acc <- acc + (values[i] - m.mean) * (values[i + lag] - m.mean);
+            i <- i + 1;
+        }
+        out.push(acc / m.second);
+        lag <- lag + 1;
+    }
+    $ret Result[$list[float64], StatFault]::Ok(out);
+}
+
+$fn: _stats_middle(values: &$list[float64]) -> float64 {
+    $var: $list[float64] s <- list_duplicate[float64](values);
+    list_sort[float64](&mut s);
+    $var: uint64 n <- s.len();
+    $if (n % 2 == 1) { $ret s[n / 2]; }
+    $ret s[n / 2 - 1] * 0.5 + s[n / 2] * 0.5;
+}
+
+# median distance from the median, multiplied by scale (1.4826 makes it estimate a normal deviation)
+$fn: stats_median_deviation(values: &$list[float64], scale: float64) -> Result[float64, StatFault] {
+    $if (values.len() == 0) { $ret Result[float64, StatFault]::Err(StatFault::Empty); }
+    $var: uint64 i <- 0;
+    $while (i < values.len()) {
+        $if (values[i] != values[i]) { $ret Result[float64, StatFault]::Err(StatFault::NotFinite); }
+        i <- i + 1;
+    }
+    $var: float64 centre <- _stats_middle(values);
+    $var: $list[float64] spread <- [];
+    i <- 0;
+    $while (i < values.len()) { spread.push(fabs(values[i] - centre)); i <- i + 1; }
+    $ret Result[float64, StatFault]::Ok(_stats_middle(&spread) * scale);
+}
