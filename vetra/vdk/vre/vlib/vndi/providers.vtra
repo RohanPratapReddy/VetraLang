@@ -80,6 +80,9 @@ $fn: vndi_describe(uint32 number) -> provider_descriptor {
         d.features.atomic_modify <- true;
         d.features.atomic_rename <- true;
         d.features.authoritative <- true;
+        d.features.watch <- true;
+        d.features.watch_absent <- true;
+        d.features.schema <- true;
     } $else $if (number == vndi_provider_dns) {
         d.provider_name <- "dns";
         d.syntax <- dns_syntax();
@@ -92,9 +95,13 @@ $fn: vndi_describe(uint32 number) -> provider_descriptor {
         d.syntax <- distinguished_syntax();
         d.features.attributes <- true;
         d.features.search <- true;
+        d.features.controls <- true;
+        d.features.extended <- true;
         d.enumeration <- enumeration_promise::server_defined;
     } $else $if (number == vndi_provider_registry) {
         d.provider_name <- "registry";
+        d.features.bind <- true;
+        d.features.authoritative <- true;
     }
     $ret d;
 }
@@ -1633,6 +1640,7 @@ $struct: provider_connection {
     Option[file_connection] files <- None;
     Option[dns_connection] names <- None;
     Option[ldap_connection] directory <- None;
+    Option[ptr] broker <- None;
     bool closed;
 }
 
@@ -1690,6 +1698,7 @@ $async $fn: vndi_provider_lookup(&provider_connection c, &composite_name name, b
     vndi_connection_open(c)?;
     budget.check()?;
     $if (vndi_is_memory(c.number)) { $ret vndi_memory_lookup(vndi_store_of(c), name, follow_terminal); }
+    $match (c.broker) { Some(b) => { $ret $await vndi_broker_lookup(b, name, budget); } None => { } }
     $match (c.files) { Some(f) => { $ret vndi_file_lookup(&f, name, follow_terminal); } None => { } }
     $match (c.directory) { Some(x) => { $ret $await vndi_ldap_lookup(&x, name, budget); } None => { } }
     $match (c.names) {
@@ -1712,6 +1721,7 @@ $async $fn: vndi_provider_mutate(&provider_connection c, &mutation m, &call_budg
     vndi_connection_open(c)?;
     budget.check()?;
     $if (vndi_is_memory(c.number)) { $ret vndi_memory_mutate(vndi_store_of(c), m); }
+    $match (c.broker) { Some(b) => { $ret $await vndi_broker_mutate(b, m, budget); } None => { } }
     $match (c.files) { Some(f) => { $ret $await vndi_file_mutate(&f, m, budget); } None => { } }
     $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED));
 }
@@ -1720,6 +1730,7 @@ $async $fn: vndi_provider_list(&provider_connection c, &composite_name name, uin
     vndi_connection_open(c)?;
     budget.check()?;
     $if (vndi_is_memory(c.number)) { $ret vndi_memory_list(vndi_store_of(c), name, size, after); }
+    $match (c.broker) { Some(b) => { $ret $await vndi_broker_list(b, name, size, after, budget); } None => { } }
     $match (c.files) { Some(f) => { $ret vndi_file_list(&f, name, size, after); } None => { } }
     $match (c.directory) { Some(x) => { $ret $await vndi_ldap_list(&x, name, size, after, budget); } None => { } }
     $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED));
@@ -1736,7 +1747,7 @@ $async $fn: vndi_provider_attributes(&provider_connection c, &composite_name nam
 $async $fn: vndi_provider_search(&provider_connection c, &composite_name base, &search_request request, &$list[uint8] after, &call_budget budget) -> Result[provider_page, naming_fault] {
     vndi_connection_open(c)?;
     budget.check()?;
-    $if (budget.controls.len() > 0) {
+    $if (c.directory.is_none() && budget.controls.len() > 0) {
         # C1: controls exist only for the directory protocol; a critical one fails, others are reported as dropped
         $var: uint64 i <- 0;
         $while (i < budget.controls.len()) { $if (budget.controls[i].critical) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_CONTROL_UNSUPPORTED)); } i <- i + 1; }
@@ -1749,7 +1760,10 @@ $async $fn: vndi_provider_search(&provider_connection c, &composite_name base, &
         Ok(p) => {
             $var: provider_page out <- p;
             $var: uint64 i <- 0;
-            $while (i < budget.controls.len()) { out.dropped_controls.push(budget.controls[i].kind as uint32); i <- i + 1; }
+            $while (i < budget.controls.len()) {
+                $if (c.directory.is_none() || !vndi_ldap_control_offered(budget.controls[i].kind)) { out.dropped_controls.push(budget.controls[i].kind as uint32); }
+                i <- i + 1;
+            }
             $ret Ok(out);
         }
         Err(f) => { $ret Err(f); }
@@ -1759,6 +1773,7 @@ $async $fn: vndi_provider_search(&provider_connection c, &composite_name base, &
 $fn: vndi_provider_close(&mut provider_connection c) -> void {
     $if (c.closed) { $ret; }
     c.closed <- true;
+    $match (c.broker) { Some(b) => { vndi_broker_shut(vndi_broker_link_of(b)); } None => { } }
     $match (c.files) { Some(f) => { vndi_close_descriptor(f.root); } None => { } }
     $match (c.directory) { Some(x) => { vndi_ldap_drop_link(vndi_ldap_link_of(&x)); } None => { } }
 }
@@ -1941,7 +1956,7 @@ $fn: vndi_ldap_filter(&filter query) -> Result[$list[uint8], naming_fault] {
     $ret Ok(vndi_bytes_copy(&done[done.len() - 1]));
 }
 
-$fn: vndi_ldap_search_message(uint64 id, str base, uint64 scope, uint64 size_limit, uint64 seconds, &$list[uint8] encoded_filter, &$list[str] wanted, uint32 page, &$list[uint8] cookie) -> $list[uint8] {
+$fn: vndi_ldap_search_message(uint64 id, str base, uint64 scope, uint64 size_limit, uint64 seconds, &$list[uint8] encoded_filter, &$list[str] wanted, uint32 page, &$list[uint8] cookie, &$list[uint8] extra) -> $list[uint8] {
     $var: $list[uint8] op;
     vndi_ber_put_text(&mut op, 4, base);
     vndi_ber_put_number(&mut op, 10, scope);
@@ -1960,6 +1975,7 @@ $fn: vndi_ldap_search_message(uint64 id, str base, uint64 scope, uint64 size_lim
     $var: $list[uint8] message;
     vndi_ber_put_number(&mut message, 2, id);
     vndi_ber_put(&mut message, 99, &op);
+    $var: $list[uint8] controls;
     $if (page > 0) {
         $var: $list[uint8] fields;
         vndi_ber_put_number(&mut fields, 2, page as uint64);
@@ -1972,10 +1988,11 @@ $fn: vndi_ldap_search_message(uint64 id, str base, uint64 scope, uint64 size_lim
         yes.push(255);
         vndi_ber_put(&mut control, 1, &yes);
         vndi_ber_put(&mut control, 4, &value);
-        $var: $list[uint8] controls;
         vndi_ber_put(&mut controls, 48, &control);
-        vndi_ber_put(&mut message, 160, &controls);
+
     }
+    vndi_bytes_append(&mut controls, extra);
+    $if (controls.len() > 0) { vndi_ber_put(&mut message, 160, &controls); }
     $var: $list[uint8] out;
     vndi_ber_put(&mut out, 48, &message);
     $ret out;
@@ -1984,7 +2001,7 @@ $fn: vndi_ldap_search_message(uint64 id, str base, uint64 scope, uint64 size_lim
 # ------------------------------- replies --------------------------------------
 
 $struct: ldap_found { str dn; attribute_set attributes; }
-$struct: ldap_answer { $list[ldap_found] entries; $list[uint8] cookie; uint32 result; bool referred; bool cut; }
+$struct: ldap_answer { $list[ldap_found] entries; $list[uint8] cookie; uint32 result; bool referred; bool cut; $list[untrusted_url] places; }
 
 # the length of the first complete message in the buffer, zero when more bytes are needed
 $fn: vndi_ldap_frame(&$list[uint8] b, uint64 ceiling) -> Result[uint64, naming_fault] {
@@ -2048,7 +2065,9 @@ $fn: vndi_ldap_controls(&$list[uint8] m, &ber_item controls, &mut $list[uint8] c
             $else $if (next.tag == 4) { value <- Some(next); }
             $else { $ret Err(vndi_ber_refuse()); }
         }
-        $if (vndi_ber_text(m, &oid)? != vndi_ldap_paged_control) {
+        $var: str named <- vndi_ber_text(m, &oid)?;
+        $if (named == vndi_ldap_sort_reply) { $continue; }
+        $if (named != vndi_ldap_paged_control) {
             $if (critical) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_CONTROL_UNSUPPORTED)); }
             $continue;
         }
@@ -2097,7 +2116,17 @@ $fn: vndi_ldap_consume(&mut ldap_link l, &$list[uint8] m, uint64 id, uint64 limi
         $ret Ok(false);
     }
     # continuation references are untrusted urls; they are not followed
-    $if (op.tag == 115) { answer.referred <- true; $ret Ok(false); }
+    $if (op.tag == 115) {
+        answer.referred <- true;
+        $var: uint64 u <- op.first;
+        $while (u < op.past) {
+            $var: ber_item one <- vndi_ber_expect(m, &mut u, op.past, 4)?;
+            $if (answer.places.len() >= 32 || one.past - one.first > vndi_limit_name_bytes) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+            $var: $list[uint8] raw <- vndi_ber_content(m, &one);
+            answer.places.push(untrusted_url::of_bytes(&raw));
+        }
+        $ret Ok(false);
+    }
     $if (op.tag != 101) { $ret Err(vndi_ber_refuse()); }
     $var: uint64 r <- op.first;
     $var: ber_item code <- vndi_ber_expect(m, &mut r, op.past, 10)?;
@@ -2173,7 +2202,9 @@ $async $fn: vndi_ldap_search_once(&ldap_connection c, str base, uint64 scope, &$
             $var: uint64 id <- l.next_id;
             l.next_id <- l.next_id + 1;
             $var: uint64 seconds <- budget.remaining_ns() / vndi_ns_per_second + 1;
-            $var: $list[uint8] request <- vndi_ldap_search_message(id, base, scope, budget.count_limit as uint64, seconds, encoded_filter, wanted, page, cookie);
+            $var: $list[uint8] extra;
+            $match (vndi_ldap_extra(budget)) { Ok(x) => { extra <- x; } Err(f) => { l.busy <- false; $ret Err(f); } }
+            $var: $list[uint8] request <- vndi_ldap_search_message(id, base, scope, budget.count_limit as uint64, seconds, encoded_filter, wanted, page, cookie, &extra);
             $if (vndi_write_descriptor(l.descriptor, &request)) { result <- $await vndi_ldap_receive(l, id, budget.count_limit as uint64, budget); }
         }
         Err(f) => { result <- Err(f); }
@@ -2296,7 +2327,15 @@ $async $fn: vndi_ldap_page(&ldap_connection c, &composite_name base, uint64 scop
     }
     $if (got.cookie.len() > 0) { out.next <- vndi_bytes_copy(&got.cookie); out.state <- completeness::more; }
     $if (got.cut) { out.state <- completeness::partial; out.cause <- Some(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
-    $if (got.referred) { out.state <- completeness::partial; out.cause <- Some(vndi_fail(vndi_error::ERR_VNDI_REFERRAL)); }
+    $if (got.referred) {
+        out.state <- completeness::partial;
+        out.cause <- Some(vndi_fail(vndi_error::ERR_VNDI_REFERRAL));
+        $var: referral seen;
+        seen.at_name <- base.copy();
+        $var: uint64 k <- 0;
+        $while (k < got.places.len()) { seen.urls.push(got.places[k]); k <- k + 1; }
+        out.referrals.push(seen);
+    }
     $ret Ok(out);
 }
 
@@ -2480,4 +2519,539 @@ $fn: vndi_manifest_accept(&naming_policy policy, &$list[uint8] content, uint64 n
         i <- i + 1;
     }
     $ret Err(refused);
+}
+
+# ----------------------------------------------------------------------------
+# brokered channel (document ten, section five). The program's runtime supplies the channel; it also reports the
+# peer image digest, which this library cannot learn by itself. Without a channel every brokered mount fails closed.
+# Messages are value containers; a broker never sees the grant and every reply is untrusted.
+# ----------------------------------------------------------------------------
+
+$const: uint8 vndi_channel_message <- 1;
+$const: uint8 vndi_channel_pending <- 0;
+$const: uint8 vndi_channel_closed <- 2;
+
+$const: uint64 vndi_broker_op_lookup <- 1;
+$const: uint64 vndi_broker_op_list <- 2;
+$const: uint64 vndi_broker_op_bind <- 3;
+$const: uint64 vndi_broker_op_rebind <- 4;
+$const: uint64 vndi_broker_op_unbind <- 5;
+$const: uint64 vndi_broker_message_bytes <- 1048576;
+
+$struct: broker_channel {
+    $fn(&mut $list[uint8]) -> bool identify;
+    $fn(&$list[uint8]) -> bool send;
+    $fn(&mut $list[uint8]) -> uint8 receive;
+    $fn() -> bool shut;
+}
+
+$struct: broker_link { broker_channel channel; uint64 next_number; bool greeted; bool busy; bool closed; }
+
+# status numbers outside this list become a provider fault (rule BK3)
+$fn: vndi_status_of_number(uint64 n) -> vndi_error {
+    $if (n == (vndi_error::ERR_VNDI_NAME_INVALID as uint64)) { $ret vndi_error::ERR_VNDI_NAME_INVALID; }
+    $if (n == (vndi_error::ERR_VNDI_NAME_NOT_FOUND as uint64)) { $ret vndi_error::ERR_VNDI_NAME_NOT_FOUND; }
+    $if (n == (vndi_error::ERR_VNDI_ALREADY_BOUND as uint64)) { $ret vndi_error::ERR_VNDI_ALREADY_BOUND; }
+    $if (n == (vndi_error::ERR_VNDI_NOT_CONTEXT as uint64)) { $ret vndi_error::ERR_VNDI_NOT_CONTEXT; }
+    $if (n == (vndi_error::ERR_VNDI_VERSION_CONFLICT as uint64)) { $ret vndi_error::ERR_VNDI_VERSION_CONFLICT; }
+    $if (n == (vndi_error::ERR_VNDI_PERMISSION_DENIED as uint64)) { $ret vndi_error::ERR_VNDI_PERMISSION_DENIED; }
+    $if (n == (vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED as uint64)) { $ret vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED; }
+    $if (n == (vndi_error::ERR_VNDI_SIZE_LIMIT as uint64)) { $ret vndi_error::ERR_VNDI_SIZE_LIMIT; }
+    $if (n == (vndi_error::ERR_VNDI_RESOURCE_EXHAUSTED as uint64)) { $ret vndi_error::ERR_VNDI_RESOURCE_EXHAUSTED; }
+    $if (n == (vndi_error::ERR_VNDI_LEASE_EXPIRED as uint64)) { $ret vndi_error::ERR_VNDI_LEASE_EXPIRED; }
+    $if (n == (vndi_error::ERR_VNDI_INTEGRITY_REQUIRED as uint64)) { $ret vndi_error::ERR_VNDI_INTEGRITY_REQUIRED; }
+    $if (n == (vndi_error::ERR_VNDI_SERVICE_UNAVAILABLE as uint64)) { $ret vndi_error::ERR_VNDI_SERVICE_UNAVAILABLE; }
+    $ret vndi_error::ERR_VNDI_PROVIDER_FAULT;
+}
+
+$fn: vndi_broker_fault() -> naming_fault { $ret vndi_fail(vndi_error::ERR_VNDI_PROVIDER_FAULT); }
+
+$fn: vndi_broker_link_of(ptr cell) -> &mut broker_link {
+    $var: &mut broker_link l;
+    $unsafe { l <- cell as &mut broker_link; }
+    $ret l;
+}
+
+$fn: vndi_broker_shut(&mut broker_link l) -> void {
+    $if (l.closed) { $ret; }
+    l.closed <- true;
+    $drop l.channel.shut();
+}
+
+# rule PM3: the peer is verified before the first byte is sent; a mismatch closes the channel
+$fn: vndi_broker_open(&provider_manifest manifest, &broker_channel channel) -> Result[ptr, naming_fault] {
+    $var: $list[uint8] image;
+    $if (!channel.identify(&mut image) || !vndi_bytes_equal_constant_time(&image, &manifest.image_digest)) {
+        $drop channel.shut();
+        $ret Err(vndi_fail(vndi_error::ERR_VNDI_PROVIDER_UNTRUSTED));
+    }
+    $var: ptr cell <- vndi_heap_cell($sizeof[broker_link]);
+    $var: &mut broker_link l <- vndi_broker_link_of(cell);
+    $var: broker_link blank;
+    blank.channel <- *channel;
+    blank.next_number <- 1;
+    *l <- blank;
+    $ret Ok(cell);
+}
+
+$async $fn: vndi_broker_wait(&mut broker_link l, &call_budget budget) -> Result[$list[uint8], naming_fault] {
+    $while (true) {
+        $var: $list[uint8] message;
+        $var: uint8 got <- l.channel.receive(&mut message);
+        $if (got == vndi_channel_message) {
+            $if (message.len() > vndi_broker_message_bytes || message.len() as uint64 > budget.max_response_bytes) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+            $ret Ok(message);
+        }
+        $if (got != vndi_channel_pending) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_COMMUNICATION_FAILED)); }
+        budget.check()?;
+        sleep_ns(vndi_poll_pause_ns);
+    }
+    $ret Err(vndi_fail(vndi_error::ERR_VNDI_COMMUNICATION_FAILED));
+}
+
+# rule BK4: a different major version refuses the connection
+$async $fn: vndi_broker_greet(&mut broker_link l, &call_budget budget) -> Result[bool, naming_fault] {
+    $if (l.greeted) { $ret Ok(true); }
+    $var: $list[uint8] body;
+    vndi_pack_text(&mut body, "vndi_broker_hello");
+    vndi_pack_number(&mut body, vndi_interface_major as uint64);
+    vndi_pack_number(&mut body, vndi_interface_minor as uint64);
+    vndi_pack_number(&mut body, budget.max_response_bytes);
+    $var: $list[uint8] hello;
+    vndi_pack_struct(&mut hello, &body);
+    $if (!l.channel.send(&hello)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_COMMUNICATION_FAILED)); }
+    $var: $list[uint8] answer <- $await vndi_broker_wait(l, budget)?;
+    $var: pack_reader outer <- vndi_pack_open(&answer);
+    $var: pack_reader b <- outer.group()?;
+    outer.require_finished()?;
+    $var: str tag <- b.text(64)?;
+    $var: uint64 major <- b.number()?;
+    $drop b.number()?;
+    b.require_finished()?;
+    $if (tag != "vndi_broker_hello" || major != vndi_interface_major as uint64) { $ret Err(vndi_broker_fault()); }
+    l.greeted <- true;
+    $ret Ok(true);
+}
+
+$fn: vndi_broker_pack_name(&mut $list[uint8] out, &composite_name name) -> void {
+    $var: $list[uint8] parts;
+    $var: uint64 i <- 0;
+    $while (i < name.parts.len()) { vndi_pack_text(&mut parts, name.parts[i]); i <- i + 1; }
+    vndi_pack_struct(out, &parts);
+}
+
+$fn: vndi_broker_read_name(&mut pack_reader r) -> Result[composite_name, naming_fault] {
+    $var: pack_reader parts <- r.group()?;
+    $var: $list[str] out;
+    $while (!parts.finished()) {
+        $if (out.len() as uint64 >= vndi_limit_components) { $ret Err(vndi_broker_fault()); }
+        $var: str one <- parts.text(vndi_limit_name_bytes)?;
+        vndi_check_component_bytes(one, identifier_profile::single_script)?;
+        out.push(one);
+    }
+    $var: composite_name n <- vndi_name_of_parts_unchecked(&out);
+    vndi_name_check_size(&n)?;
+    $ret Ok(n);
+}
+
+$fn: vndi_broker_pack_entry(&mut $list[uint8] out, &provider_entry e) -> void {
+    $var: $list[uint8] body;
+    vndi_broker_pack_name(&mut body, &e.name);
+    vndi_pack_flag(&mut body, e.value.kind == value_kind::record_kind);
+    vndi_pack_number(&mut body, e.value.record.schema_number as uint64);
+    vndi_pack_number(&mut body, e.value.record.schema_version as uint64);
+    vndi_pack_blob(&mut body, &e.value.record.encoded);
+    vndi_pack_blob(&mut body, &e.envelope.statement);
+    vndi_pack_blob(&mut body, &e.envelope.signature);
+    vndi_pack_number(&mut body, e.version.generation);
+    vndi_pack_number(&mut body, e.version.incarnation);
+    vndi_pack_struct(out, &body);
+}
+
+$fn: vndi_broker_read_entry(&mut pack_reader r) -> Result[provider_entry, naming_fault] {
+    $var: pack_reader b <- r.group()?;
+    $var: provider_entry e;
+    e.name <- vndi_broker_read_name(&mut b)?;
+    $var: bool recorded <- b.flag()?;
+    $var: uint64 number <- b.number()?;
+    $var: uint64 version <- b.number()?;
+    $var: record_value record;
+    record.schema_number <- number as uint32;
+    record.schema_version <- version as uint32;
+    record.encoded <- b.blob(vndi_limit_record_bytes)?;
+    e.envelope.statement <- b.blob(4096)?;
+    e.envelope.signature <- b.blob(64)?;
+    e.version.generation <- b.number()?;
+    e.version.incarnation <- b.number()?;
+    b.require_finished()?;
+    $if (number > 4294967295 || version > 4294967295) { $ret Err(vndi_broker_fault()); }
+    e.value <- vndi_value_of_context();
+    $if (recorded) { e.value <- vndi_value_of_record(&record); }
+    $ret Ok(e);
+}
+
+# one request and its reply on the single channel; any irregularity closes the channel
+$async $fn: vndi_broker_call(ptr cell, uint64 operation, &composite_name name, &$list[uint8] argument, &call_budget budget) -> Result[$list[uint8], naming_fault] {
+    $var: &mut broker_link l <- vndi_broker_link_of(cell);
+    $while (l.busy) { budget.check()?; sleep_ns(vndi_poll_pause_ns); }
+    $if (l.closed) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SERVICE_UNAVAILABLE)); }
+    l.busy <- true;
+    $var: Result[$list[uint8], naming_fault] result <- $await vndi_broker_exchange(l, operation, name, argument, budget);
+    $match (result) {
+        Ok(_) => { }
+        Err(f) => { $if (f.provider_status.is_none()) { vndi_broker_shut(l); } }
+    }
+    l.busy <- false;
+    $ret result;
+}
+
+$async $fn: vndi_broker_exchange(&mut broker_link l, uint64 operation, &composite_name name, &$list[uint8] argument, &call_budget budget) -> Result[$list[uint8], naming_fault] {
+    $drop $await vndi_broker_greet(l, budget)?;
+    $var: uint64 number <- l.next_number;
+    l.next_number <- l.next_number + 1;
+    $var: $list[uint8] body;
+    vndi_pack_text(&mut body, "vndi_broker_request");
+    vndi_pack_number(&mut body, number);
+    vndi_pack_number(&mut body, operation);
+    vndi_broker_pack_name(&mut body, name);
+    vndi_pack_blob(&mut body, argument);
+    vndi_pack_number(&mut body, budget.remaining_ns());
+    $var: $list[uint8] request;
+    vndi_pack_struct(&mut request, &body);
+    $if (!l.channel.send(&request)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_COMMUNICATION_FAILED)); }
+    $var: Result[$list[uint8], naming_fault] waited <- $await vndi_broker_wait(l, budget);
+    $var: $list[uint8] answer;
+    $match (waited) {
+        Ok(a) => { answer <- a; }
+        Err(f) => {
+            $var: $list[uint8] stop;
+            vndi_pack_text(&mut stop, "vndi_broker_cancel");
+            vndi_pack_number(&mut stop, number);
+            $var: $list[uint8] cancel;
+            vndi_pack_struct(&mut cancel, &stop);
+            $drop l.channel.send(&cancel);
+            $ret Err(f);
+        }
+    }
+    $var: pack_reader outer <- vndi_pack_open(&answer);
+    $var: pack_reader b <- outer.group()?;
+    outer.require_finished()?;
+    $var: str tag <- b.text(64)?;
+    $var: uint64 echoed <- b.number()?;
+    $var: uint64 status <- b.number()?;
+    $var: $list[uint8] payload <- b.blob(vndi_broker_message_bytes)?;
+    b.require_finished()?;
+    $if (tag != "vndi_broker_reply" || echoed != number) { $ret Err(vndi_broker_fault()); }
+    $if (status != 0) {
+        $var: naming_fault f <- vndi_fail(vndi_status_of_number(status));
+        f.provider_status <- Some(status as uint32);
+        $ret Err(f);
+    }
+    $ret Ok(payload);
+}
+
+$async $fn: vndi_broker_lookup(ptr cell, &composite_name name, &call_budget budget) -> Result[provider_answer, naming_fault] {
+    $var: $list[uint8] none;
+    $var: $list[uint8] payload <- $await vndi_broker_call(cell, vndi_broker_op_lookup, name, &none, budget)?;
+    $var: pack_reader r <- vndi_pack_open(&payload);
+    $var: provider_answer a;
+    a.status <- vndi_answer_found;
+    a.entry <- vndi_broker_read_entry(&mut r)?;
+    r.require_finished()?;
+    # rule BK2: a reply names exactly what was asked
+    $if (!a.entry.name.equals(name)) { $ret Err(vndi_broker_fault()); }
+    $ret Ok(a);
+}
+
+$async $fn: vndi_broker_list(ptr cell, &composite_name name, uint32 size, &$list[uint8] after, &call_budget budget) -> Result[provider_page, naming_fault] {
+    $var: $list[uint8] argument;
+    vndi_pack_number(&mut argument, size as uint64);
+    vndi_pack_blob(&mut argument, after);
+    $var: $list[uint8] payload <- $await vndi_broker_call(cell, vndi_broker_op_list, name, &argument, budget)?;
+    $var: pack_reader r <- vndi_pack_open(&payload);
+    $var: bool more <- r.flag()?;
+    $var: $list[uint8] next <- r.blob(vndi_limit_name_bytes)?;
+    $var: pack_reader rows <- r.group()?;
+    r.require_finished()?;
+    $var: provider_page page;
+    $while (!rows.finished()) {
+        $if (page.entries.len() >= size as uint64) { $ret Err(vndi_broker_fault()); }
+        $var: provider_entry e <- vndi_broker_read_entry(&mut rows)?;
+        $if (e.name.parts.len() != 1) { $ret Err(vndi_broker_fault()); }
+        page.entries.push(e);
+    }
+    $if (more) { page.state <- completeness::more; page.next <- next; }
+    $ret Ok(page);
+}
+
+# writes are sent once; a lost reply leaves the outcome unknown
+$async $fn: vndi_broker_mutate(ptr cell, &mutation m, &call_budget budget) -> Result[mutation_result, naming_fault] {
+    $var: uint64 operation <- 0;
+    $if (m.operation == vndi_mutate_bind) { operation <- vndi_broker_op_bind; }
+    $if (m.operation == vndi_mutate_rebind) { operation <- vndi_broker_op_rebind; }
+    $if (m.operation == vndi_mutate_unbind) { operation <- vndi_broker_op_unbind; }
+    $if (operation == 0 || m.attributes.is_some() || m.expect.kind == vndi_expect_version) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
+    $var: $list[uint8] argument;
+    $match (m.record) {
+        Some(v) => {
+            $var: provider_entry e;
+            e.name <- m.name.copy();
+            e.value <- vndi_value_of_record(&v);
+            e.envelope <- m.envelope;
+            vndi_broker_pack_entry(&mut argument, &e);
+        }
+        None => { }
+    }
+    $var: Result[$list[uint8], naming_fault] r <- $await vndi_broker_call(cell, operation, &m.name, &argument, budget);
+    $match (r) {
+        Ok(payload) => {
+            $var: pack_reader p <- vndi_pack_open(&payload);
+            $var: mutation_result out;
+            out.existed <- p.flag()?;
+            out.version.generation <- p.number()?;
+            out.version.incarnation <- p.number()?;
+            p.require_finished()?;
+            $ret Ok(out);
+        }
+        Err(f) => {
+            $if (f.provider_status.is_none()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OUTCOME_UNKNOWN)); }
+            $ret Err(f);
+        }
+    }
+}
+
+# ------------------------------ registry host ---------------------------------
+
+# one request of a connected program. The caller's identity and level come from the host's channel; the request
+# carries none. Writes are authorised here again, whatever the client's grant allowed.
+$fn: vndi_registry_answer(&mut registry_table t, &registry_caller who, uint64 operation, &composite_name name, &$list[uint8] argument, uint64 now_ns) -> Result[$list[uint8], naming_fault] {
+    $var: $list[uint8] out;
+    $if (operation == vndi_broker_op_lookup) {
+        $match (vndi_registry_lookup(t, name, now_ns)) {
+            Ok(e) => { vndi_broker_pack_entry(&mut out, &e); $ret Ok(out); }
+            Err(f) => {
+                # a prefix of bound names is a context
+                $var: uint64 i <- 0;
+                $while (i < t.rows.len()) {
+                    $if (t.rows[i].name.starts_with(name)) {
+                        $var: provider_entry c;
+                        c.name <- name.copy();
+                        c.value <- vndi_value_of_context();
+                        vndi_broker_pack_entry(&mut out, &c);
+                        $ret Ok(out);
+                    }
+                    i <- i + 1;
+                }
+                $ret Err(f);
+            }
+        }
+    }
+    $if (operation == vndi_broker_op_list) {
+        $drop vndi_registry_expire(t, now_ns);
+        $var: pack_reader a <- vndi_pack_open(argument);
+        $var: uint64 size <- a.number()?;
+        $var: $list[uint8] after <- a.blob(vndi_limit_name_bytes)?;
+        a.require_finished()?;
+        $if (size == 0 || size > vndi_limit_page_size) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+        $var: $list[str] labels;
+        $var: uint64 i <- 0;
+        $while (i < t.rows.len()) {
+            $if (t.rows[i].name.starts_with(name) && t.rows[i].name.parts.len() > name.parts.len()) {
+                $var: str label <- t.rows[i].name.parts[name.parts.len()];
+                $if (!vndi_strings_contain(&labels, label)) { labels.push(label); }
+            }
+            i <- i + 1;
+        }
+        # the cursor is the number of labels already given
+        $var: uint64 first <- 0;
+        $if (after.len() == 8) { first <- vndi_read_u64(&after, 0); }
+        $var: $list[uint8] rows;
+        i <- first;
+        $while (i < labels.len() && i - first < size) {
+            $var: composite_name child <- name.copy();
+            child.parts.push(labels[i]);
+            $var: provider_entry e;
+            $match (vndi_registry_find(t, &child)) {
+                Some(at) => { e.value <- vndi_value_of_record(&t.rows[at].record); e.envelope <- t.rows[at].envelope; e.version <- t.rows[at].version; }
+                None => { e.value <- vndi_value_of_context(); }
+            }
+            $var: $list[str] one;
+            one.push(labels[i]);
+            e.name <- vndi_name_of_parts_unchecked(&one);
+            vndi_broker_pack_entry(&mut rows, &e);
+            i <- i + 1;
+        }
+        $var: $list[uint8] next;
+        $if (i < labels.len()) { vndi_push_u64(&mut next, i); }
+        vndi_pack_flag(&mut out, i < labels.len());
+        vndi_pack_blob(&mut out, &next);
+        vndi_pack_struct(&mut out, &rows);
+        $ret Ok(out);
+    }
+    $ret vndi_registry_write(t, who, operation, name, argument, now_ns);
+}
+
+$fn: vndi_registry_write(&mut registry_table t, &registry_caller who, uint64 operation, &composite_name name, &$list[uint8] argument, uint64 now_ns) -> Result[$list[uint8], naming_fault] {
+    $var: bool existed <- true;
+    $var: binding_version version;
+    $if (operation == vndi_broker_op_unbind) {
+        $if (vndi_registry_find(t, name).is_none()) { existed <- false; }
+        $else { $drop vndi_registry_unbind(t, who, name, now_ns)?; }
+    } $else $if (operation == vndi_broker_op_bind || operation == vndi_broker_op_rebind) {
+        $var: pack_reader a <- vndi_pack_open(argument);
+        $var: provider_entry e <- vndi_broker_read_entry(&mut a)?;
+        a.require_finished()?;
+        $if (e.value.kind != value_kind::record_kind || !e.name.equals(name)) { $ret Err(vndi_broker_fault()); }
+        $if (operation == vndi_broker_op_rebind && vndi_registry_find(t, name).is_some()) { $drop vndi_registry_unbind(t, who, name, now_ns)?; }
+        version <- vndi_registry_bind(t, who, name, &e.value.record, &e.envelope, 0, now_ns)?;
+        existed <- operation == vndi_broker_op_rebind;
+    } $else { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
+    $var: $list[uint8] out;
+    vndi_pack_flag(&mut out, existed);
+    vndi_pack_number(&mut out, version.generation);
+    vndi_pack_number(&mut out, version.incarnation);
+    $ret Ok(out);
+}
+
+# the whole reply message of one request message
+$fn: vndi_registry_serve(&mut registry_table t, &registry_caller who, &$list[uint8] request, uint64 now_ns) -> Result[$list[uint8], naming_fault] {
+    $if (request.len() > vndi_broker_message_bytes) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+    $var: pack_reader outer <- vndi_pack_open(request);
+    $var: pack_reader b <- outer.group()?;
+    outer.require_finished()?;
+    $var: str tag <- b.text(64)?;
+    $if (tag == "vndi_broker_hello") {
+        $var: $list[uint8] body;
+        vndi_pack_text(&mut body, "vndi_broker_hello");
+        vndi_pack_number(&mut body, vndi_interface_major as uint64);
+        vndi_pack_number(&mut body, vndi_interface_minor as uint64);
+        $var: $list[uint8] hello;
+        vndi_pack_struct(&mut hello, &body);
+        $ret Ok(hello);
+    }
+    $if (tag != "vndi_broker_request") { $ret Err(vndi_broker_fault()); }
+    $var: uint64 number <- b.number()?;
+    $var: uint64 operation <- b.number()?;
+    $var: composite_name name <- vndi_broker_read_name(&mut b)?;
+    $var: $list[uint8] argument <- b.blob(vndi_broker_message_bytes)?;
+    $drop b.number()?;
+    b.require_finished()?;
+    $var: uint64 status <- 0;
+    $var: $list[uint8] payload;
+    $match (vndi_registry_answer(t, who, operation, &name, &argument, now_ns)) {
+        Ok(p) => { payload <- p; }
+        Err(f) => { status <- f.code as uint64; }
+    }
+    $var: $list[uint8] body;
+    vndi_pack_text(&mut body, "vndi_broker_reply");
+    vndi_pack_number(&mut body, number);
+    vndi_pack_number(&mut body, status);
+    vndi_pack_blob(&mut body, &payload);
+    $var: $list[uint8] reply;
+    vndi_pack_struct(&mut reply, &body);
+    $ret Ok(reply);
+}
+
+# ------------------- directory protocol controls and identity -----------------
+
+$const: str vndi_ldap_sort_control <- "1.2.840.113556.1.4.473";
+$const: str vndi_ldap_sort_reply <- "1.2.840.113556.1.4.474";
+$const: str vndi_ldap_manage_referral_control <- "2.16.840.1.113730.3.4.2";
+$const: str vndi_ldap_who_am_i <- "1.3.6.1.4.1.4203.1.11.3";
+
+$fn: vndi_ldap_control_offered(uint8 kind) -> bool { $ret kind == vndi_control_paged || kind == vndi_control_sort || kind == vndi_control_manage_referral; }
+
+# the typed controls of one call as encoded control items; there is no way to pass raw control bytes (rule C3)
+$fn: vndi_ldap_extra(&call_budget budget) -> Result[$list[uint8], naming_fault] {
+    $var: $list[uint8] out;
+    $var: uint64 i <- 0;
+    $while (i < budget.controls.len()) {
+        $var: uint8 kind <- budget.controls[i].kind;
+        $if (!vndi_ldap_control_offered(kind)) {
+            $if (budget.controls[i].critical) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_CONTROL_UNSUPPORTED)); }
+        } $else $if (kind != vndi_control_paged) {
+            $var: $list[uint8] control;
+            $var: $list[uint8] value;
+            $if (kind == vndi_control_sort) {
+                vndi_ber_put_text(&mut control, 4, vndi_ldap_sort_control);
+                $var: $list[uint8] keys;
+                $var: uint64 k <- 0;
+                $if (budget.controls[i].keys.len() == 0 || budget.controls[i].keys.len() > 8) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SEARCH_CONTROLS_INVALID)); }
+                $while (k < budget.controls[i].keys.len()) {
+                    $var: sort_key key <- budget.controls[i].keys[k];
+                    $if (!vndi_description_valid(key.attribute_id)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SEARCH_CONTROLS_INVALID)); }
+                    $var: $list[uint8] one;
+                    vndi_ber_put_text(&mut one, 4, key.attribute_id);
+                    $if (key.ordering_rule.len() > 0) { vndi_ber_put_text(&mut one, 128, key.ordering_rule); }
+                    $if (key.descending) { $var: $list[uint8] yes; yes.push(255); vndi_ber_put(&mut one, 129, &yes); }
+                    vndi_ber_put(&mut keys, 48, &one);
+                    k <- k + 1;
+                }
+                vndi_ber_put(&mut value, 48, &keys);
+            } $else { vndi_ber_put_text(&mut control, 4, vndi_ldap_manage_referral_control); }
+            $if (budget.controls[i].critical) { $var: $list[uint8] yes; yes.push(255); vndi_ber_put(&mut control, 1, &yes); }
+            $if (value.len() > 0) { vndi_ber_put(&mut control, 4, &value); }
+            vndi_ber_put(&mut out, 48, &control);
+        }
+        i <- i + 1;
+    }
+    $ret Ok(out);
+}
+
+# the authorization identity the server holds for this connection (RFC 4532); the answer is untrusted text
+$async $fn: vndi_ldap_identity(&ldap_connection c, &call_budget budget) -> Result[untrusted_text, naming_fault] {
+    $var: &mut ldap_link l <- vndi_ldap_link_of(c);
+    $while (l.busy) { budget.check()?; sleep_ns(vndi_poll_pause_ns); }
+    l.busy <- true;
+    $var: Result[untrusted_text, naming_fault] result <- $await vndi_ldap_identity_once(c, l, budget);
+    $match (result) { Ok(_) => { } Err(f) => { $if (f.provider_status.is_none()) { vndi_ldap_drop_link(l); } } }
+    l.busy <- false;
+    $ret result;
+}
+
+$async $fn: vndi_ldap_identity_once(&ldap_connection c, &mut ldap_link l, &call_budget budget) -> Result[untrusted_text, naming_fault] {
+    $drop $await vndi_ldap_open(c, l, budget)?;
+    $var: uint64 id <- l.next_id;
+    l.next_id <- l.next_id + 1;
+    $var: $list[uint8] op;
+    vndi_ber_put_text(&mut op, 128, vndi_ldap_who_am_i);
+    $var: $list[uint8] message;
+    vndi_ber_put_number(&mut message, 2, id);
+    vndi_ber_put(&mut message, 119, &op);
+    $var: $list[uint8] request;
+    vndi_ber_put(&mut request, 48, &message);
+    $if (!vndi_write_descriptor(l.descriptor, &request)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_COMMUNICATION_FAILED)); }
+    $var: uint64 size <- 0;
+    $while (size == 0) {
+        size <- vndi_ldap_frame(&l.buffered, 8192)?;
+        $if (size == 0) {
+            $var: bool ready <- $await vndi_wait_ready(l.descriptor, vndi_poll_readable, budget.deadline_at_ns, budget)?;
+            $if (!ready) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_TIME_LIMIT)); }
+            $var: Arr[uint8:4096] chunk;
+            $var: int64 got <- vndi_os_call(vndi_os_read, l.descriptor, (&chunk) as ptr as int64, 4096, 0, 0);
+            $if (got <= 0 || l.buffered.len() > 8192) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_COMMUNICATION_FAILED)); }
+            $var: uint64 i <- 0;
+            $while (i < got as uint64) { l.buffered.push(chunk[i]); i <- i + 1; }
+        }
+    }
+    $var: $list[uint8] m <- vndi_bytes_slice(&l.buffered, 0, size);
+    l.buffered <- vndi_bytes_slice(&l.buffered, size, l.buffered.len() - size);
+    $var: uint64 p <- 0;
+    $var: ber_item outer <- vndi_ber_expect(&m, &mut p, m.len(), 48)?;
+    $var: uint64 q <- outer.first;
+    $var: ber_item number <- vndi_ber_expect(&m, &mut q, outer.past, 2)?;
+    $if (vndi_ber_number(&m, &number)? != id) { $ret Err(vndi_ber_refuse()); }
+    $var: ber_item reply <- vndi_ber_expect(&m, &mut q, outer.past, 120)?;
+    $var: uint64 r <- reply.first;
+    $var: ber_item code <- vndi_ber_expect(&m, &mut r, reply.past, 10)?;
+    $var: uint64 status <- vndi_ber_number(&m, &code)?;
+    $if (status != 0) { $ret Err(vndi_from_protocol_result(status as uint32)); }
+    $drop vndi_ber_expect(&m, &mut r, reply.past, 4)?;
+    $drop vndi_ber_expect(&m, &mut r, reply.past, 4)?;
+    $var: $list[uint8] who;
+    $while (r < reply.past) {
+        $var: ber_item field <- vndi_ber_next(&m, &mut r, reply.past)?;
+        $if (field.tag == 139) { who <- vndi_ber_content(&m, &field); }
+    }
+    $ret Ok(untrusted_text::of_bytes(&who, vndi_limit_name_bytes));
 }
