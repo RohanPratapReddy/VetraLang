@@ -1,20 +1,13 @@
 # Capability ledger of the _base system packages (format VCF/1). Rules and columns: README.md in this folder.
 # One row per capability. Status present: a body was found and read in part; nothing here is built or tested.
-# Resume list for the build queue item "system" (docs/audit/build-queue.md). All new code is uncompiled.
-# Done: the three defects (run_in_trap_guard fails closed; one at_exit and panic state, in errors/runtime/handling; cache controls honest);
-#   docs/non-std/sys ipc library in _base/sys/ipc (asynchronous operations are blocking calls with deadlines; no connection pool; one request at a time
-#   per connection); proc-sandbox sections 2, 3 and 5 in _base/sys/process_sandbox (table, cgroup quota, signals).
-# 1. proc-sandbox section 4 (sandbox cells): reuse os_syscall_filter, os_sys_unshare, QuotaController, UniversalProcessTable; microVM and wasm levels fail closed.
-# 2. docs/non-std/sys observability-security, storage-distrib, mq-streaming, cluster: nothing written. Search stdlib/net/message_queue and
-#    stdlib/loom/{messaging,consensus} first; reuse _base/sys/ipc for transport and tickets.
-# 3. docs/std/systems: declared names not matched in vlib (rough name census): driver 62, process 46, bus 41, firmware 40, simd 36, daemon 35, engine 34,
-#    ring0-synchronizers 32, interrupts 29, kernel 26 (code under _base/hw, _base/os, _base/sync).
-# 4. docs/std/core, largest censuses (data-structures and algorithms mostly belong to the structures owner): memory-ops-and-casting 119, concurrency 109,
-#    utilities 102, testing 96, hooks 95, lint-and-analysis 86, streams 86, compress 84, clib 81, fs 81, profiler 81, routines 80, generic-programming 79,
-#    hash 78, encoding 77, sync 75, debug 73. Counts include names that exist under a Vetra spelling: read the bodies before writing.
-# 5. Still unread present rows: types ScopeGuard, Pattern, PatternSet. _base/errors/errors.vtra still duplicates types of errors/runtime (PanicInfo,
-#    PanicPayload, ExitCode among them): merge the old unit into runtime.
-# 6. Open partial rows: general_category, scripts_and_blocks, locale_conventions, locale_collation, foreign_memory_calls, local_zone.
+# Resume list for the build queue item "system" (compile state checked 2026-12-03 with a private copy of compl_stable, --lib, one file at a time).
+# Compiles: _base facades crypto, fs, routines, vetra_io_nio; sys/process_sandbox; vndi; stdlib graphs/vgr, toml, yaml. Listed digest and registry name faults fixed.
+# 1. Compiler requests: $const_time, $secret, $declassify, intrinsics ct_select ct_mask_eq ct_mask_lt ct_mask_nonzero secure_zero (blocks stdlib/crypto, ucf, _base facades encoding, vetra_net, sys/ipc; with those supplied in a scratch copy stdlib/crypto and sys/ipc compile); $cls $build constructors (ucf UcfEngine; also re, uda).
+# 2. _base facades still failing: algorithm concurrency container diag errors generics hw mem os pipe re stdio streams sync sys time uda vetra_lang vetra_util. Frequent causes: reference fields or results compared with or set to 0 (errors/runtime/core), pointer arithmetic on &uint8, imports of engines modules that do not exist (pipe, re, uda).
+# 3. ucf compression frame adapters refuse (the frame reader is unwritten).
+# 4. proc-sandbox section 4 (sandbox cells); docs/non-std/sys observability-security, storage-distrib, mq-streaming, cluster: unwritten.
+# 5. docs/std/systems and docs/std/core declared names not matched (counts in the earlier census); unread present rows ScopeGuard, Pattern, PatternSet; merge errors/errors duplicates of errors/runtime; partial rows general_category, scripts_and_blocks, locale_conventions, locale_collation, foreign_memory_calls, local_zone.
+# 6. Ticket logic in sys/ipc and sys/process_sandbox unreviewed; no runtime test of either.
 
 [meta]
 format = VCF/1
