@@ -175,6 +175,16 @@ $fn:"Epoll_close"(&Epoll e) -> int64 {
     $ret io_close(e.epfd);
 }
 
+# the registration record of a selector: the descriptor, the requested events and the tag of the caller
+$struct:SelectorKey { int64 fd; uint64 events; uint64 data; }
+
+$fn:"selector_ready_key"(&[uint8] records, uint64 i, &SelectorKey key) {
+    key.fd <- selector_ready_fd(records, i);
+    key.events <- selector_ready_events(records, i);
+    key.data <- selector_ready_tag(records, i);
+    $ret;
+}
+
 # ---- selector --------------------------------------------------------------------------------------------------
 # the selector of section 8.6.2: EVENT_READ and EVENT_WRITE over epoll, the most efficient mechanism of Linux; the user data of a key is the descriptor in the
 # low word and the caller's tag in the high word

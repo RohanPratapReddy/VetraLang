@@ -1,0 +1,74 @@
+$lang: 6;
+# stdio/vectored : scatter and gather input and output (std-io-library section 3, IoSlice), descriptor duplication and control, in memory files.
+# A slice vector is a byte buffer of 16 byte records: address and length. Every function answers a count or 0 on success and the negated errno on failure.
+
+$import: ./byte_words;
+$import: ./direct/errors;
+$import: ./direct/raw;
+
+$struct:IoVector { &[uint8] records; uint64 count; }
+
+$fn:"IoVector_new"(&IoVector v, &[uint8] storage) { v.records <- storage; v.count <- 0; $ret; }
+
+$fn:"IoVector_push"(&IoVector v, str slice) -> int64 {
+    $if ((v.count + 1) * 16 > v.records.len || v.count >= 1024) { $ret IO_E_NOSPC; }
+    io_store_u64(v.records, v.count * 16, slice.ptr as uint64);
+    io_store_u64(v.records, v.count * 16 + 8, slice.len);
+    v.count += 1;
+    $ret 0;
+}
+
+$fn:"IoVector_push_mut"(&IoVector v, &[uint8] slice) -> int64 {
+    $if ((v.count + 1) * 16 > v.records.len || v.count >= 1024) { $ret IO_E_NOSPC; }
+    io_store_u64(v.records, v.count * 16, slice.ptr as uint64);
+    io_store_u64(v.records, v.count * 16 + 8, slice.len);
+    v.count += 1;
+    $ret 0;
+}
+
+$fn:"io_read_vectored"(int64 fd, &IoVector v) -> int64 { $ret $sys_call(19, fd, v.records.ptr, v.count); }
+$fn:"io_write_vectored"(int64 fd, &IoVector v) -> int64 { $ret $sys_call(20, fd, v.records.ptr, v.count); }
+$fn:"io_read_vectored_at"(int64 fd, &IoVector v, uint64 offset) -> int64 { $ret $sys_call(295, fd, v.records.ptr, v.count, offset, 0); }
+$fn:"io_write_vectored_at"(int64 fd, &IoVector v, uint64 offset) -> int64 { $ret $sys_call(296, fd, v.records.ptr, v.count, offset, 0); }
+
+$fn:"io_dup"(int64 fd) -> int64 { $ret $sys_call(32, fd); }
+$fn:"io_dup_onto"(int64 fd, int64 target) -> int64 { $ret $sys_call(33, fd, target); }
+$fn:"io_fcntl"(int64 fd, uint64 command, uint64 argument) -> int64 { $ret $sys_call(72, fd, command, argument); }
+
+$fn:"io_set_nonblocking"(int64 fd, bool enable) -> int64 {
+    $var: int64 flags <- io_fcntl(fd, 3, 0);
+    $if (flags < 0) { $ret flags; }
+    $var: uint64 f <- (flags as uint64) | 0x800;
+    $if (!enable) { f <- f ^ 0x800; }
+    $ret io_fcntl(fd, 4, f);
+}
+
+$fn:"io_set_close_on_exec"(int64 fd, bool enable) -> int64 {
+    $var: uint64 v <- 0;
+    $if (enable) { v <- 1; }
+    $ret io_fcntl(fd, 2, v);
+}
+
+# redirects target (for example 1 for standard output) to the file at path, as freopen does
+$fn:"io_reopen_onto"(int64 target, str path, uint64 flags, uint64 mode) -> int64 {
+    $var: int64 fd <- io_open(path, flags, mode);
+    $if (fd < 0) { $ret fd; }
+    $if (fd == target) { $ret 0; }
+    $var: int64 r <- io_dup_onto(fd, target);
+    io_close(fd);
+    $if (r < 0) { $ret r; }
+    $ret 0;
+}
+
+# an anonymous file in memory (memfd_create), the growing stream behind open_memstream and fmemopen
+$fn:"io_memory_file"(str name) -> int64 {
+    $var: Arr[uint8:250] frame;
+    $var: int64 r <- io_cstr(frame[0:250], name);
+    $if (r != 0) { $ret r; }
+    $ret $sys_call(319, frame.ptr, 1);
+}
+
+# moves bytes from a file descriptor to another inside the kernel (sendfile)
+$fn:"io_send_file"(int64 out_fd, int64 in_fd, uint64 count) -> int64 { $ret $sys_call(40, out_fd, in_fd, 0, count); }
+
+$export: $all;
