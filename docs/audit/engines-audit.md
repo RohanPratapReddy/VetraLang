@@ -214,3 +214,6 @@ Everything removed is recoverable from f83282bf (paths there start with `vetra/v
 | `engines/agent_orch/orchestrators.vtra` | `rewoo_assign_waves` | one dependency per task, read past the list on forward dependencies, no cycle check | `RewooPlan.assign_waves` |
 | `engines/agent_orch/orchestrators.vtra` | `run_rewoo_cycle`, `OrchMode` | counted two model calls and reached Done without calling anything | `HybridSkeletonBrainOrchestratorFSM.fire`, `note_model_call` |
 | `engines/agent_orch/orchestrators.vtra` | `CodeActSandbox` | named a sandbox; only a mask test | `CodeActGuard`, with a step budget |
+| `engines/pipe/parser.vtra` | `register_flowchart_parser_pass_hook`, `ParserPassHookHandle`, `FlowchartParserPassHookPoint` | returned an active handle without registering anything; no caller | none (parser pass hooks are missing) |
+| `engines/pipe/parser.vtra` | `on_fork_branch_done`, `flow_fork_rate_tick` | returned an xor and its argument; no caller | none (fork join and rate limiting are missing) |
+| `engines/re/parser.vtra` | clone counts in `rgx_plan_parallel` | reported clones that were never created | serial counts, `DegradeReason::SpawnDenied`; `ParallelMode::Require` fails with `ERR_RGX_CLONE_SPAWN_FAILED` |

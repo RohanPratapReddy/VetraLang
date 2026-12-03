@@ -694,10 +694,6 @@ $struct: ReparseReport {
     uint64 new_doc_version;
 }
 
-$struct: FlowchartParserPassHookPoint {
-    str pass_name;
-}
-
 $struct: FlowchartGraphData {
     str name;
     FlowDirection direction;
@@ -1902,6 +1898,7 @@ $fn: fpe_compute_target_clones(depth: uint32, pol: ParallelPolicy, workers: uint
     $ret target;
 }
 
+# The fpe_*_parallel entry points validate the policy and run serially; nothing runs concurrently yet.
 # ASYNC: $handle[Result[FlowchartGraphData, FlowchartError]] in spec
 $fn: fpe_parse_parallel(src: str, mode: DialectMode, pol: ParallelPolicy) -> Result[FlowchartGraphData, FlowchartError] {
     $if: !parallel_policy_is_valid(pol) {
@@ -1921,30 +1918,6 @@ $fn: fpe_validate_parallel(g: FlowchartGraphData, pol: ParallelPolicy) -> Result
 # ASYNC: $handle[LaidOutGraph] in spec
 $fn: fpe_layout_parallel(g: FlowchartGraphData, opt: LayoutOptions, pol: ParallelPolicy) -> LaidOutGraph {
     $ret fpe_layout_graph(g, opt);
-}
-
-# Parser-pass hook registration (§10)
-$struct: ParserPassHookHandle {
-    uint64 handle_id;
-    str pass_name;
-    bool active;
-}
-
-$fn: register_flowchart_parser_pass_hook(point: FlowchartParserPassHookPoint) -> ParserPassHookHandle {
-    $ret ParserPassHookHandle {
-        handle_id: 1,
-        pass_name: point.pass_name,
-        active: true
-    };
-}
-
-# Hyper-Async interrupt & admission routines (§11.7)
-$fn: on_fork_branch_done(join_node_id: uint32, branch_mask: uint32) -> uint32 {
-    $ret join_node_id ^ branch_mask;
-}
-
-$fn: flow_fork_rate_tick(tick_ns: uint64) -> uint64 {
-    $ret tick_ns;
 }
 
 # ASYNC: $handle[FlowchartIR] in spec

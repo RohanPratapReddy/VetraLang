@@ -2756,15 +2756,15 @@ $fn: rgx_plan_parallel(re: &CompiledRegex, text_len: uint64, policy: &ParallelPo
     }
     $var: uint32 ccap <- rgx_compute_clone_cap(text_len, re.program.w_pat, policy, re.limits.compute_profile.cores);
     st.clone_cap <- ccap;
-    st.clones_spawned <- ccap;
-    st.clones_peak <- ccap;
-    $var: uint64 cb <- rgx_compute_chunk_bytes(text_len, ccap, policy);
-    $var: uint64 nchunks <- (text_len + cb - 1) // cb;
-    $if (nchunks == 0) { nchunks <- 1; }
-    st.chunks <- nchunks;
+    # there is no clone runtime: the match runs serially, and a policy that requires parallel execution fails
+    $if (policy.mode == ParallelMode::Require) {
+        $ret Result[ParallelStats, RegexEngineError]::Err(RegexEngineError::ERR_RGX_CLONE_SPAWN_FAILED);
+    }
+    st.degraded_reason <- DegradeReason::SpawnDenied;
     $ret Result[ParallelStats, RegexEngineError]::Ok(st);
 }
 
+# The *_parallel entry points give the results of their serial forms; nothing runs concurrently yet.
 # ASYNC: $handle[Result[$list[MatchSpan], RegexEngineError]] in spec
 $fn: regex_find_all_parallel(re: &CompiledRegex, text: str, policy: ParallelPolicy) -> Result[$list[MatchSpan], RegexEngineError] {
     $var: Result[ParallelStats, RegexEngineError] plan <- rgx_plan_parallel(re, text.len, &policy);
