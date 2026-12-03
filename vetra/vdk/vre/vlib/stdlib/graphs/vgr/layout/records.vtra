@@ -1,0 +1,43 @@
+$lang: 6;
+# records.vtra : the logical inode record of a node (doc section 1): id, value, pos, parent_id.
+#   id         stable node id (the original id; ORDR holds the id per position, INDX the position per id)
+#   value      the node struct of SCHM (any struct or dtype); field fd of the node is vgr_rec_value
+#   pos        dense storage position 0 .. n-1 (preorder or level order)
+#   parent_id  id of the parent, VGR_NONE for a root (a graph: the parent in the spanning forest; arcs stay in the CSR links)
+# parent, first_child, next_sibling, subtree_end are derived accelerators over pos; they are not part of the record.
+$import: ./header;
+$import: ../graph/model;
+$import: ../errors;
+
+$fn:"vgr_rec_id"(&VgrMem mm, &[uint64] pool, uint64 p) -> uint64 { $ret pool[mm.o_ord + p]; }
+$fn:"vgr_rec_pos"(&VgrMem mm, &[uint64] pool, uint64 id) -> uint64 { $ret pool[mm.o_pos + id]; }
+$fn:"vgr_rec_value"(&VgrMem mm, &[uint64] pool, uint64 p, uint64 fd) -> uint64 { $ret pool[mm.o_col + fd * mm.n + p]; }
+$fn:"vgr_rec_parent_id"(&VgrMem mm, &[uint64] pool, uint64 p) -> uint64 {
+    $var: uint64 q <- pool[mm.o_par + p];
+    $if (q == VGR_NONE) { $ret VGR_NONE; }
+    $ret pool[mm.o_ord + q];
+}
+# true when id equals pos for every node (the id to pos map is then not needed)
+$fn:"vgr_rec_identity"(&VgrMem mm, &[uint64] pool) -> bool {
+    $var: uint64 p <- 0;
+    $while (p < mm.n) { $if (pool[mm.o_ord + p] != p) { $ret false; } p += 1; }
+    $ret true;
+}
+# record rules: ids unique, pos dense and unique (pos is the inverse of id), parent_id exists and precedes the child
+$fn:"vgr_records_check"(&VgrMem mm, &[uint64] pool) -> int64 {
+    $var: uint64 p <- 0;
+    $var: uint64 id <- 0;
+    $var: uint64 q <- 0;
+    $while (p < mm.n) {
+        id <- pool[mm.o_ord + p];
+        $if (id >= mm.n) { $ret ERR_VGR_ID_DUPLICATE; }
+        $if (pool[mm.o_pos + id] != p) { $ret ERR_VGR_POS_RANGE; }
+        q <- pool[mm.o_par + p];
+        $if (q != VGR_NONE) {
+            $if (q >= mm.n) { $ret ERR_VGR_PARENT_MISSING; }
+            $if (q >= p) { $ret ERR_VGR_PARENT_ORDER; }
+        }
+        p += 1;
+    }
+    $ret VGR_OK;
+}

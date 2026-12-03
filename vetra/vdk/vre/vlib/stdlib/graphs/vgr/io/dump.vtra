@@ -1,0 +1,48 @@
+$lang: 6;
+# dump.vtra : text view of a .vgr file on demand (the file itself is binary only). vgr_dump(f, out, len) -> status writes lines of header fields and section tags.
+$import: ../layout/header;
+$import: ../errors;
+
+$fn:"vgr_put_text"(&[uint8] o, &uint64 pos, str s) -> bool {
+    $var: uint64 i <- 0;
+    $var: &[uint8] b <- s;
+    $if (*pos + b.len() > o.len()) { $ret false; }
+    $while (i < b.len()) { o[*pos + i] <- b[i]; i += 1; }
+    *pos <- *pos + b.len();
+    $ret true;
+}
+$fn:"vgr_put_dec"(&[uint8] o, &uint64 pos, uint64 v) -> bool {
+    $var: uint64 d <- 1;
+    $var: uint64 t <- v;
+    $var: uint64 k <- 0;
+    $while (t >= 10) { t //= 10; d += 1; }
+    $if (*pos + d > o.len()) { $ret false; }
+    t <- v; k <- d;
+    $while (k > 0) { o[*pos + k - 1] <- (48 + t % 10) as uint8; t //= 10; k -= 1; }
+    *pos <- *pos + d;
+    $ret true;
+}
+$fn:"vgr_dump"(&[uint8] f, &[uint8] out, &uint64 len) -> int64 {
+    $var: VgrView v;
+    $var: uint64 pos <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 r <- vgr_view_open(f, &v);
+    $if (r != 0) { $ret r; }
+    $if ((v.flags & VGR_F_TREE) != 0) { vgr_put_text(out, &pos, "vgr tree"); } $else { vgr_put_text(out, &pos, "vgr graph"); }
+    vgr_put_text(out, &pos, " nodes "); vgr_put_dec(out, &pos, v.n);
+    vgr_put_text(out, &pos, " edges "); vgr_put_dec(out, &pos, v.m);
+    vgr_put_text(out, &pos, " flags "); vgr_put_dec(out, &pos, v.flags);
+    vgr_put_text(out, &pos, " sections "); vgr_put_dec(out, &pos, v.count);
+    vgr_put_text(out, &pos, "\n");
+    i <- 0;
+    $while (i < v.count) {
+        k <- 0;
+        $while (k < 4) { $if (pos < out.len()) { out[pos] <- ((v.tag[i] >&s (8 * k)) & 255) as uint8; pos += 1; } k += 1; }
+        vgr_put_text(out, &pos, " "); vgr_put_dec(out, &pos, v.len()[i]);
+        vgr_put_text(out, &pos, "\n");
+        i += 1;
+    }
+    *len <- pos;
+    $ret VGR_OK;
+}

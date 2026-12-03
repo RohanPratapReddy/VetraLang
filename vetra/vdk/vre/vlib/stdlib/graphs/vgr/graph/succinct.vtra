@@ -1,0 +1,370 @@
+$lang: 6;
+# succinct.vtra : bit vectors with rank and select directories, Elias-Fano sequences, ULEB128, the delta coded CSR block, LOUDS and balanced parentheses
+# topologies (doc sections 11 and 12). These are storage encodings: the loader decodes them into the explicit inode form (random access through rank and select is for tools, not for queries).
+#   bit vector block at `at`: nbits u32, minflag u32, words u64[ceil(nbits/64)], dir u32[nb + 1] (ones before each 256 bit block), min u32[nb] when minflag (block minimum prefix excess plus 256), pad to 8
+#   Elias-Fano block: count u32, l u8, 3 zero, universe u64, low bits packed (count * l bits, padded to 8), high bit vector (unary gaps)
+#   csr block: rows u32, arcs u32, varlen u32, zero u32, EF(arc offsets), EF(byte offsets of rows in the stream), ULEB stream (zigzag first target relative to the row id, then gaps), pad to 8
+$import: ../layout/header;
+$import: ../layout/columns;
+$import: ../errors;
+
+$fn:"vgr_bv_nb"(uint64 nbits) -> uint64 { $ret (nbits + 255) >&s 8; }
+$fn:"vgr_bv_len"(uint64 nbits, uint64 mf) -> uint64 {
+    $var: uint64 nb <- vgr_bv_nb(nbits);
+    $var: uint64 l <- 8 + ((nbits + 63) >&s 6) * 8 + (nb + 1) * 4;
+    $if (mf != 0) { l <- l + nb * 4; }
+    $ret vgr_align8(l);
+}
+$fn:"vgr_bv_init"(&[uint8] o, uint64 at, uint64 nbits, uint64 mf) -> uint64 {
+    $var: uint64 l <- vgr_bv_len(nbits, mf);
+    vgr_zero(o, at, l);
+    vgr_put32(o, at, nbits); vgr_put32(o, at + 4, mf);
+    $ret l;
+}
+$fn:"vgr_bv_set"(&[uint8] o, uint64 at, uint64 i) {
+    o[at + 8 + (i >&s 3)] <- ((o[at + 8 + (i >&s 3)] as uint64) | (1 <&s (i & 7))) as uint8;
+    $ret;
+}
+$fn:"vgr_bv_get"(&[uint8] b, uint64 at, uint64 i) -> uint64 { $ret ((b[at + 8 + (i >&s 3)] as uint64) >&s (i & 7)) & 1; }
+$fn:"vgr_pop8"(uint64 x) -> uint64 {
+    $var: uint64 c <- 0;
+    $var: uint64 y <- x;
+    $while (y != 0) { y <- y & (y - 1); c += 1; }
+    $ret c;
+}
+$fn:"vgr_bv_finish"(&[uint8] o, uint64 at) {
+    $var: uint64 nbits <- vgr_get32(o, at);
+    $var: uint64 mf <- vgr_get32(o, at + 4);
+    $var: uint64 nb <- vgr_bv_nb(nbits);
+    $var: uint64 dir <- at + 8 + ((nbits + 63) >&s 6) * 8;
+    $var: uint64 k <- 0;
+    $var: uint64 ones <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 mn <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 up <- 0;
+    $var: uint64 dn <- 0;
+    $while (k < nb) {
+        vgr_put32(o, dir + k * 4, ones);
+        i <- k * 256; end <- i + 256;
+        $if (end > nbits) { end <- nbits; }
+        e <- 256; mn <- 1000;
+        up <- 0; dn <- 0;
+        $while (i < end) {
+            $if (vgr_bv_get(o, at, i) == 1) { e += 1; ones += 1; } $else { e -= 1; }
+            $if (e < mn) { mn <- e; }
+            i += 1;
+        }
+        $if (mf != 0) { vgr_put32(o, dir + (nb + 1) * 4 + k * 4, mn); }
+        k += 1;
+    }
+    vgr_put32(o, dir + nb * 4, ones);
+    $ret;
+}
+$fn:"vgr_bv_ones"(&[uint8] b, uint64 at) -> uint64 {
+    $var: uint64 nbits <- vgr_get32(b, at);
+    $ret vgr_get32(b, at + 8 + ((nbits + 63) >&s 6) * 8 + vgr_bv_nb(nbits) * 4);
+}
+$fn:"vgr_bv_dir"(&[uint8] b, uint64 at, uint64 k) -> uint64 {
+    $var: uint64 nbits <- vgr_get32(b, at);
+    $ret vgr_get32(b, at + 8 + ((nbits + 63) >&s 6) * 8 + k * 4);
+}
+# ones in [0, pos)
+$fn:"vgr_bv_rank1"(&[uint8] b, uint64 at, uint64 pos) -> uint64 {
+    $var: uint64 k <- pos >&s 8;
+    $var: uint64 r <- vgr_bv_dir(b, at, k);
+    $var: uint64 i <- k * 256;
+    $while (i + 8 <= pos) { r <- r + vgr_pop8(b[at + 8 + (i >&s 3)] as uint64); i += 8; }
+    $while (i < pos) { r <- r + vgr_bv_get(b, at, i); i += 1; }
+    $ret r;
+}
+$fn:"vgr_bv_rank0"(&[uint8] b, uint64 at, uint64 pos) -> uint64 { $ret pos - vgr_bv_rank1(b, at, pos); }
+# position of the j-th (zero based) bit equal to bit
+$fn:"vgr_bv_select"(&[uint8] b, uint64 at, uint64 j, uint64 bit) -> uint64 {
+    $var: uint64 nbits <- vgr_get32(b, at);
+    $var: uint64 nb <- vgr_bv_nb(nbits);
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- nb;
+    $var: uint64 mid <- 0;
+    $var: uint64 before <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $while (hi - lo > 1) {
+        mid <- (lo + hi) >&s 1;
+        before <- vgr_bv_dir(b, at, mid);
+        $if (bit == 0) { before <- mid * 256 - before; }
+        $if (before <= j) { lo <- mid; } $else { hi <- mid; }
+    }
+    before <- vgr_bv_dir(b, at, lo);
+    $if (bit == 0) { before <- lo * 256 - before; }
+    c <- j - before;
+    i <- lo * 256;
+    $while (i < nbits) {
+        $if (vgr_bv_get(b, at, i) == bit) { $if (c == 0) { $ret i; } c -= 1; }
+        i += 1;
+    }
+    $ret VGR_ALL;
+}
+
+# ---- ULEB128
+$fn:"vgr_uleb_put"(&[uint8] b, uint64 pos, uint64 v) -> uint64 {
+    $var: uint64 x <- v;
+    $var: uint64 p <- pos;
+    $while (x >= 128) { b[p] <- ((x & 127) | 128) as uint8; p += 1; x <- x >&s 7; }
+    b[p] <- x as uint8;
+    $ret p + 1;
+}
+$fn:"vgr_uleb_get"(&[uint8] b, &uint64 pos) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 sh <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 p <- *pos;
+    $while (p < b.len()) {
+        c <- b[p] as uint64; p += 1;
+        v <- v | ((c & 127) <&s sh);
+        sh += 7;
+        $if ((c & 128) == 0) { *pos <- p; $ret v; }
+        $if (sh > 63) { *pos <- p; $ret v; }
+    }
+    *pos <- p;
+    $ret v;
+}
+$fn:"vgr_uleb_len"(uint64 v) -> uint64 {
+    $var: uint64 l <- 1;
+    $var: uint64 x <- v;
+    $while (x >= 128) { l += 1; x <- x >&s 7; }
+    $ret l;
+}
+
+# ---- Elias-Fano
+$fn:"vgr_ef_l"(uint64 count, uint64 u) -> uint64 {
+    $if (count == 0 || u < count) { $ret 0; }
+    $ret vgr_bits_for(u // count) - 1;
+}
+$fn:"vgr_ef_len"(uint64 count, uint64 u) -> uint64 {
+    $var: uint64 l <- vgr_ef_l(count, u);
+    $ret 16 + vgr_align8(vgr_pack_len(count, l)) + vgr_bv_len(count + (u >&s l) + 1, 0);
+}
+$fn:"vgr_ef_total"(&[uint8] b, uint64 at) -> uint64 { $ret vgr_ef_len(vgr_get32(b, at), vgr_get64(b, at + 8)); }
+# vals non decreasing; returns the block length
+$fn:"vgr_ef_build"(&[uint64] vals, uint64 count, &[uint8] o, uint64 at) -> uint64 {
+    $var: uint64 u <- 0;
+    $var: uint64 l <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 lowlen <- 0;
+    $var: uint64 bv <- 0;
+    $var: uint64 len <- 0;
+    $if (count > 0) { u <- vals[count - 1]; }
+    l <- vgr_ef_l(count, u);
+    len <- vgr_ef_len(count, u);
+    vgr_zero(o, at, len);
+    vgr_put32(o, at, count); o[at + 4] <- l as uint8; vgr_put64(o, at + 8, u);
+    lowlen <- vgr_align8(vgr_pack_len(count, l));
+    bv <- at + 16 + lowlen;
+    vgr_put32(o, bv, count + (u >&s l) + 1);
+    i <- 0;
+    $while (i < count) {
+        vgr_pack_put(o, at + 16, i, l, vals[i] & ((1 <&s l) - 1));
+        vgr_bv_set(o, bv, (vals[i] >&s l) + i);
+        i += 1;
+    }
+    vgr_bv_finish(o, bv);
+    $ret len;
+}
+$fn:"vgr_ef_get"(&[uint8] b, uint64 at, uint64 i) -> uint64 {
+    $var: uint64 count <- vgr_get32(b, at);
+    $var: uint64 l <- b[at + 4] as uint64;
+    $var: uint64 lowlen <- vgr_align8(vgr_pack_len(count, l));
+    $var: uint64 hi <- vgr_bv_select(b, at + 16 + lowlen, i, 1) - i;
+    $ret (hi <&s l) | vgr_pack_get(b, at + 16, i, l);
+}
+
+# ---- delta coded CSR block
+# vgr_csr_pack(n, off, tgt, o, at, scratch) -> length, or VGR_ALL when a row is not sorted or a target is out of range; scratch holds n + 1 words
+$fn:"vgr_csr_pack"(uint64 n, &[uint64] off, &[uint64] tgt, &[uint8] o, uint64 at, &[uint64] scratch) -> uint64 {
+    $var: uint64 arcs <- off[n];
+    $var: uint64 u <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 vl <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 prev <- 0;
+    $var: uint64 l1 <- vgr_ef_len(n + 1, arcs);
+    $var: uint64 s <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 pos <- 0;
+    u <- 0;
+    $while (u < n) {
+        scratch[u] <- vl;
+        a <- off[u];
+        $while (a < off[u + 1]) {
+            $if (tgt[a] >= n) { $ret VGR_ALL; }
+            $if (a == off[u]) { vl <- vl + vgr_uleb_len(vgr_zig(tgt[a] - u)); }
+            $else { $if (tgt[a] < tgt[a - 1]) { $ret VGR_ALL; } vl <- vl + vgr_uleb_len(tgt[a] - tgt[a - 1]); }
+            a += 1;
+        }
+        u += 1;
+    }
+    scratch[n] <- vl;
+    vgr_zero(o, at, 16);
+    vgr_put32(o, at, n); vgr_put32(o, at + 4, arcs); vgr_put32(o, at + 8, vl);
+    pos <- at + 16;
+    pos <- pos + vgr_ef_build(off[0:n + 1], n + 1, o, pos);
+    pos <- pos + vgr_ef_build(scratch[0:n + 1], n + 1, o, pos);
+    s <- pos;
+    vgr_zero(o, s, vgr_align8(vl));
+    u <- 0;
+    $while (u < n) {
+        a <- off[u];
+        $while (a < off[u + 1]) {
+            $if (a == off[u]) { pos <- vgr_uleb_put(o, pos, vgr_zig(tgt[a] - u)); }
+            $else { pos <- vgr_uleb_put(o, pos, tgt[a] - tgt[a - 1]); }
+            a += 1;
+        }
+        u += 1;
+    }
+    $ret pos - at + (vgr_align8(vl) - vl);
+}
+$fn:"vgr_csr_total"(&[uint8] b, uint64 at) -> uint64 {
+    $var: uint64 n <- vgr_get32(b, at);
+    $var: uint64 arcs <- vgr_get32(b, at + 4);
+    $var: uint64 vl <- vgr_get32(b, at + 8);
+    $var: uint64 l1 <- vgr_ef_total(b, at + 16);
+    $var: uint64 l2 <- vgr_ef_total(b, at + 16 + l1);
+    $ret 16 + l1 + l2 + vgr_align8(vl);
+}
+$fn:"vgr_csr_off"(&[uint8] b, uint64 at, uint64 u) -> uint64 { $ret vgr_ef_get(b, at + 16, u); }
+$fn:"vgr_csr_degree"(&[uint8] b, uint64 at, uint64 u) -> uint64 { $ret vgr_ef_get(b, at + 16, u + 1) - vgr_ef_get(b, at + 16, u); }
+# k-th neighbor of u (k below the degree)
+$fn:"vgr_csr_neighbor"(&[uint8] b, uint64 at, uint64 u, uint64 k) -> uint64 {
+    $var: uint64 l1 <- vgr_ef_total(b, at + 16);
+    $var: uint64 l2 <- vgr_ef_total(b, at + 16 + l1);
+    $var: uint64 pos <- at + 16 + l1 + l2 + vgr_ef_get(b, at + 16 + l1, u);
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 x <- 0;
+    $while (i <= k) {
+        x <- vgr_uleb_get(b, &pos);
+        $if (i == 0) { v <- u + vgr_unzig(x); } $else { v <- v + x; }
+        i += 1;
+    }
+    $ret v;
+}
+
+# sequential decoders used by the loader (doc section 13): one pass over the stored bytes, no rank or select
+$fn:"vgr_ef_unpack"(&[uint8] b, uint64 at, &[uint64] out) {
+    $var: uint64 count <- vgr_get32(b, at);
+    $var: uint64 l <- b[at + 4] as uint64;
+    $var: uint64 bv <- at + 16 + vgr_align8(vgr_pack_len(count, l));
+    $var: uint64 nbits <- vgr_get32(b, bv);
+    $var: uint64 i <- 0;
+    $var: uint64 p <- 0;
+    $while (p < nbits && i < count && i < out.len()) {
+        $if (vgr_bv_get(b, bv, p) == 1) { out[i] <- ((p - i) <&s l) | vgr_pack_get(b, at + 16, i, l); i += 1; }
+        p += 1;
+    }
+    $ret;
+}
+# off needs rows + 1 words, tgt needs arcs words
+$fn:"vgr_csr_unpack"(&[uint8] b, uint64 at, &[uint64] off, &[uint64] tgt) {
+    $var: uint64 n <- vgr_get32(b, at);
+    $var: uint64 l1 <- vgr_ef_total(b, at + 16);
+    $var: uint64 l2 <- vgr_ef_total(b, at + 16 + l1);
+    $var: uint64 pos <- at + 16 + l1 + l2;
+    $var: uint64 u <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 v <- 0;
+    vgr_ef_unpack(b, at + 16, off);
+    u <- 0;
+    $while (u < n) {
+        a <- off[u];
+        $while (a < off[u + 1] && a < tgt.len()) {
+            $if (a == off[u]) { v <- u + vgr_unzig(vgr_uleb_get(b, &pos)); } $else { v <- v + vgr_uleb_get(b, &pos); }
+            tgt[a] <- v;
+            a += 1;
+        }
+        u += 1;
+    }
+    $ret;
+}
+
+# ---- LOUDS (breadth first trees): bits 1 0 once at the start of the first chunk, then 1^c 0 for each node in level order.
+# A chunk is a node range [from, to) and a stand alone bit vector block; the concatenation of the chunks is the whole LOUDS string.
+$fn:"vgr_louds_chunk_bits"(&[uint64] cc, uint64 from, uint64 to, uint64 first) -> uint64 {
+    $var: uint64 b <- 2 * first + (to - from);
+    $var: uint64 i <- from;
+    $while (i < to) { b <- b + cc[i]; i += 1; }
+    $ret b;
+}
+$fn:"vgr_louds_chunk"(&[uint64] cc, uint64 from, uint64 to, uint64 first, &[uint8] o, uint64 at) -> uint64 {
+    $var: uint64 len <- vgr_bv_init(o, at, vgr_louds_chunk_bits(cc, from, to, first), 0);
+    $var: uint64 p <- 0;
+    $var: uint64 i <- from;
+    $var: uint64 c <- 0;
+    $if (first != 0) { vgr_bv_set(o, at, 0); p <- 2; }
+    $while (i < to) {
+        c <- 0;
+        $while (c < cc[i]) { vgr_bv_set(o, at, p); p += 1; c += 1; }
+        p += 1;
+        i += 1;
+    }
+    vgr_bv_finish(o, at);
+    $ret len;
+}
+# decode one chunk into cc[from .. to); returns status
+$fn:"vgr_louds_chunk_decode"(&[uint8] b, uint64 at, uint64 from, uint64 to, uint64 first, &[uint64] cc) -> int64 {
+    $var: uint64 nbits <- vgr_get32(b, at);
+    $var: uint64 p <- 0;
+    $var: uint64 i <- from;
+    $var: uint64 c <- 0;
+    $if (first != 0) {
+        $if (nbits < 2 || vgr_bv_get(b, at, 0) != 1 || vgr_bv_get(b, at, 1) != 0) { $ret ERR_VGR_TOPOLOGY; }
+        p <- 2;
+    }
+    $while (i < to) {
+        c <- 0;
+        $while (p < nbits && vgr_bv_get(b, at, p) == 1) { c += 1; p += 1; }
+        $if (p >= nbits) { $ret ERR_VGR_TOPOLOGY; }
+        cc[i] <- c; p += 1; i += 1;
+    }
+    $if (p != nbits) { $ret ERR_VGR_TOPOLOGY; }
+    $ret VGR_OK;
+}
+
+# ---- balanced parentheses (depth first trees): preorder, 1 opens, 0 closes
+$fn:"vgr_bp_build"(&[uint64] sz, uint64 n, &[uint8] o, uint64 at, &[uint64] stack) -> uint64 {
+    $var: uint64 len <- vgr_bv_init(o, at, 2 * n, 0);
+    $var: uint64 top <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $while (top > 0 && stack[top - 1] <= i) { top -= 1; p += 1; }
+        vgr_bv_set(o, at, p); p += 1;
+        stack[top] <- i + sz[i]; top += 1;
+        i += 1;
+    }
+    vgr_bv_finish(o, at);
+    $ret len;
+}
+
+# decode subtree sizes of a balanced parentheses block; stack holds n words
+$fn:"vgr_bp_decode"(&[uint8] b, uint64 at, uint64 n, &[uint64] sz, &[uint64] stack) -> int64 {
+    $var: uint64 nbits <- vgr_get32(b, at);
+    $var: uint64 p <- 0;
+    $var: uint64 top <- 0;
+    $var: uint64 idx <- 0;
+    $var: uint64 s <- 0;
+    $if (nbits != 2 * n) { $ret ERR_VGR_TOPOLOGY; }
+    $while (p < nbits) {
+        $if (vgr_bv_get(b, at, p) == 1) {
+            $if (idx >= n) { $ret ERR_VGR_TOPOLOGY; }
+            stack[top] <- idx; top += 1; idx += 1;
+        } $else {
+            $if (top == 0) { $ret ERR_VGR_TOPOLOGY; }
+            top -= 1; s <- stack[top]; sz[s] <- idx - s;
+        }
+        p += 1;
+    }
+    $if (top != 0 || idx != n) { $ret ERR_VGR_TOPOLOGY; }
+    $ret VGR_OK;
+}

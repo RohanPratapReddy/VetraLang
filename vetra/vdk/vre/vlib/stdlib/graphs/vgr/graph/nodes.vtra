@@ -1,0 +1,100 @@
+$lang: 6;
+# nodes.vtra : the NODE section, the node struct table (doc section 7).
+# header: count u32, stride u32 (raw layout) or zero (column layout). Raw: array of structs, natural layout, zero padding. Compressed: one column per field (columns.vtra).
+# Records are in storage order (pos); the id of a node is its ORDR entry (records.vtra), equal to pos when the order is the identity.
+$import: ../layout/header;
+$import: ../layout/columns;
+$import: ../layout/schema;
+$import: ./model;
+$import: ../errors;
+
+# scratch: count + 8 words
+$fn:"vgr_nodes_write"(&VgrView v, &VgrMem mm, &[uint64] pool, uint64 count, &[uint8] o, uint64 at, &[uint64] scratch) -> uint64 {
+    $var: uint64 p <- at + 8;
+    $var: uint64 i <- 0;
+    $var: uint64 f <- 0;
+    $var: uint64 comp <- v.flags & VGR_F_COMPRESSED;
+    vgr_zero(o, at, 8);
+    vgr_put32(o, at, count);
+    $if (comp == 0) {
+        vgr_put32(o, at + 4, v.node_stride);
+        vgr_zero(o, p, vgr_align8(count * v.node_stride));
+        i <- 0;
+        $while (i < count) {
+            f <- 0;
+            $while (f < v.node_fields) {
+                vgr_put_val(o, p + i * v.node_stride + vgr_layout_off(v.ntag[0:8], 0, v.node_fields, f), vgr_tag_width(v.ntag[f]), pool[mm.o_col + f * mm.n + i]);
+                f += 1;
+            }
+            i += 1;
+        }
+        p <- vgr_align8(p + count * v.node_stride);
+    } $else {
+        f <- 0;
+        $while (f < v.node_fields) {
+            p <- p + vgr_col_encode(pool[mm.o_col + f * mm.n:mm.o_col + f * mm.n + count], count, vgr_tag_width(v.ntag[f]), 255, scratch, o, p);
+            f += 1;
+        }
+        p <- vgr_pad(o, p);
+    }
+    $ret p - at;
+}
+
+$fn:"vgr_nodes_read"(&[uint8] f, uint64 at, uint64 len, &VgrView v, &VgrMem mm, &[uint64] pool, uint64 count) -> int64 {
+    $var: uint64 p <- at + 8;
+    $var: uint64 end <- at + len;
+    $var: uint64 i <- 0;
+    $var: uint64 fd <- 0;
+    $var: int64 r <- 0;
+    $var: uint64 comp <- v.flags & VGR_F_COMPRESSED;
+    $var: uint64 w <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 o <- 0;
+    $if (len < 8 || len % 8 != 0 || vgr_get32(f, at) != count) { $ret ERR_VGR_NODE_TABLE; }
+    $if (comp == 0) {
+        $if (vgr_get32(f, at + 4) != v.node_stride || len != 8 + vgr_align8(count * v.node_stride)) { $ret ERR_VGR_NODE_TABLE; }
+        i <- 0;
+        $while (i < count) {
+            fd <- 0; k <- 0;
+            $while (fd < v.node_fields) {
+                w <- vgr_tag_width(v.ntag[fd]);
+                o <- p + i * v.node_stride + vgr_layout_off(v.ntag[0:8], 0, v.node_fields, fd);
+                pool[mm.o_col + fd * mm.n + i] <- vgr_get_val(f, o, w);
+                fd += 1;
+            }
+            i += 1;
+        }
+        # padding bytes are zero
+        fd <- 0;
+        i <- 0;
+        $while (i < count) {
+            fd <- 0; k <- 0;
+            $while (k < v.node_stride) {
+                w <- 0;
+                fd <- 0;
+                $while (fd < v.node_fields) {
+                    $if (k >= vgr_layout_off(v.ntag[0:8], 0, v.node_fields, fd) && k < vgr_layout_off(v.ntag[0:8], 0, v.node_fields, fd) + vgr_tag_width(v.ntag[fd])) { w <- 1; }
+                    fd += 1;
+                }
+                $if (w == 0 && f[p + i * v.node_stride + k] != 0) { $ret ERR_VGR_NODE_TABLE; }
+                k += 1;
+            }
+            i += 1;
+        }
+        k <- p + count * v.node_stride;
+        $while (k < end) { $if (f[k] != 0) { $ret ERR_VGR_NODE_TABLE; } k += 1; }
+    } $else {
+        $if (vgr_get32(f, at + 4) != 0) { $ret ERR_VGR_NODE_TABLE; }
+        fd <- 0;
+        $while (fd < v.node_fields) {
+            r <- vgr_col_check(f, p, end, count); $if (r != 0) { $ret r; }
+            $if ((f[p + 1] as uint64) != vgr_tag_width(v.ntag[fd])) { $ret ERR_VGR_CODEC; }
+            i <- 0; $while (i < count) { pool[mm.o_col + fd * mm.n + i] <- vgr_col_get(f, p, i); i += 1; }
+            p <- p + vgr_col_total(f, p);
+            fd += 1;
+        }
+        $if (vgr_align8(p) != end) { $ret ERR_VGR_NODE_TABLE; }
+        k <- p; $while (k < end) { $if (f[k] != 0) { $ret ERR_VGR_NODE_TABLE; } k += 1; }
+    }
+    $ret VGR_OK;
+}
