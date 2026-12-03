@@ -12,19 +12,19 @@ $struct:StripedCounter { Arr[uint64:128] cells; }
 
 $fn:"StripedCounter_reset"(&StripedCounter c) {
     $var: uint64 i <- 0;
-    $while (i < STRIPES) { atomic_store_u64(&c.cells[i * 8] as &uint8, 0); i += 1; }
+    $while (i < STRIPES) { atomic_store_u64((&c.cells[i * 8]) as ptr as &uint8, 0); i += 1; }
     $ret;
 }
 
 $fn:"StripedCounter_add"(&StripedCounter c, uint64 delta) {
-    atomic_fetch_add_u64(&c.cells[(sync_gettid() % STRIPES) * 8] as &uint8, delta);
+    atomic_fetch_add_u64((&c.cells[(sync_gettid() % STRIPES) * 8]) as ptr as &uint8, delta);
     $ret;
 }
 
 $fn:"StripedCounter_sum"(&StripedCounter c) -> uint64 {
     $var: uint64 i <- 0;
     $var: uint64 total <- 0;
-    $while (i < STRIPES) { total <- total + atomic_load_u64(&c.cells[i * 8] as &uint8); i += 1; }
+    $while (i < STRIPES) { total <- total + atomic_load_u64((&c.cells[i * 8]) as ptr as &uint8); i += 1; }
     $ret total;
 }
 
