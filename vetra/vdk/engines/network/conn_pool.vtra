@@ -1,0 +1,100 @@
+$lang: 6;
+# ============================================================================
+# engines/network/conn_pool
+# ============================================================================
+# Idle connection reuse by host key, with a per host limit and an idle time to live. Records only: the caller opens
+# and closes the descriptors. Lookups scan the list.
+$import: ./types;
+
+$struct: ConnPool {
+    $list[PooledConn] conns;
+    uint32            max_idle_per_host;
+    uint64            idle_ttl_ms;
+    uint64            hits;
+    uint64            misses;
+}
+
+$impl: ConnPool {
+    $fn: new(max_idle_per_host: uint32, idle_ttl_ms: uint64) -> ConnPool {
+        $ret ConnPool { conns: [], max_idle_per_host: max_idle_per_host, idle_ttl_ms: idle_ttl_ms, hits: 0, misses: 0 };
+    }
+
+    $mtd: find_fd(conn_fd: uint64) -> uint64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.conns.len()) {
+            $if ($cslf.conns[i].conn_fd == conn_fd) { $ret i; }
+            i <- i + 1;
+        }
+        $ret $cslf.conns.len();
+    }
+
+    $mtd: remove_at(at: uint64) -> void {
+        $cslf.conns[at] <- $cslf.conns[$cslf.conns.len() - 1];
+        $cslf.conns.pop();
+    }
+
+    # Records a freshly opened connection as in use.
+    $mtd: adopt(host_key: uint64, conn_fd: uint64) -> NetError {
+        $if ($cslf.find_fd(conn_fd) < $cslf.conns.len()) { $ret NetError::InvalidArgument; }
+        $cslf.conns.push(PooledConn { host_key: host_key, conn_fd: conn_fd, idle_since_ms: 0, leased: true });
+        $ret NetError::Ok;
+    }
+
+    # The most recently used idle connection of the host that has not outlived its time to live.
+    $mtd: acquire(host_key: uint64, now_ms: uint64) -> Option[uint64] {
+        $var: uint64 best <- $cslf.conns.len();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.conns.len()) {
+            $var: PooledConn c <- $cslf.conns[i];
+            $if (!c.leased && c.host_key == host_key && now_ms >= c.idle_since_ms && now_ms - c.idle_since_ms < $cslf.idle_ttl_ms) {
+                $if (best == $cslf.conns.len() || c.idle_since_ms > $cslf.conns[best].idle_since_ms) { best <- i; }
+            }
+            i <- i + 1;
+        }
+        $if (best == $cslf.conns.len()) { $cslf.misses <- $cslf.misses + 1; $ret Option[uint64]::None; }
+        $cslf.conns[best].leased <- true;
+        $cslf.hits <- $cslf.hits + 1;
+        $ret Option[uint64]::Some($cslf.conns[best].conn_fd);
+    }
+
+    # Returns a leased connection. PoolExhausted means the host already has its limit of idle connections: the record
+    # is dropped and the caller must close the descriptor.
+    $mtd: release(conn_fd: uint64, now_ms: uint64) -> NetError {
+        $var: uint64 at <- $cslf.find_fd(conn_fd);
+        $if (at == $cslf.conns.len() || !$cslf.conns[at].leased) { $ret NetError::NotLeased; }
+        $var: uint64 host <- $cslf.conns[at].host_key;
+        $var: uint32 idle <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.conns.len()) {
+            $if (!$cslf.conns[i].leased && $cslf.conns[i].host_key == host) { idle <- idle + 1; }
+            i <- i + 1;
+        }
+        $if (idle >= $cslf.max_idle_per_host) { $cslf.remove_at(at); $ret NetError::PoolExhausted; }
+        $cslf.conns[at].leased <- false;
+        $cslf.conns[at].idle_since_ms <- now_ms;
+        $ret NetError::Ok;
+    }
+
+    $mtd: discard(conn_fd: uint64) -> NetError {
+        $var: uint64 at <- $cslf.find_fd(conn_fd);
+        $if (at == $cslf.conns.len()) { $ret NetError::NotLeased; }
+        $cslf.remove_at(at);
+        $ret NetError::Ok;
+    }
+
+    # Descriptors whose idle time is over; their records are removed and the caller closes them.
+    $mtd: evict_expired(now_ms: uint64) -> $list[uint64] {
+        $var: $list[uint64] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.conns.len()) {
+            $var: PooledConn c <- $cslf.conns[i];
+            $if (!c.leased && now_ms >= c.idle_since_ms && now_ms - c.idle_since_ms >= $cslf.idle_ttl_ms) {
+                out.push(c.conn_fd);
+                $cslf.remove_at(i);
+            } $else { i <- i + 1; }
+        }
+        $ret out;
+    }
+}
+
+$export: $all;

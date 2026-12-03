@@ -1,0 +1,85 @@
+$lang: 6;
+# ============================================================================
+# engines/network/crawl_frontier
+# ============================================================================
+# Crawler frontier of docs/engines/network-engine.md Section 14: duplicate detection with a cuckoo filter over the
+# hash of the canonical URL (the caller canonicalizes and hashes), a token bucket per host and ordering by depth. A
+# filter false positive skips a new URL. Selection scans the queue.
+$import: ./types;
+$import: ../../vre/vlib/_base/container/ds/core::{ DataStructureError };
+$import: ../../vre/vlib/_base/container/ds/hash/probabilistic::{ CuckooFilter };
+
+$struct: HostBudget {
+    float64 tokens;
+    float64 burst;
+    float64 per_second;
+    uint64  refilled_ms;
+}
+
+$fn: _net_url_identity(h: uint64) -> uint64 { $ret h; }
+
+$struct: CrawlFrontier {
+    CuckooFilter[uint64] seen;
+    $list[HostBudget]    hosts;
+    $list[FrontierItem]  queue;
+    bool                 filter_full;
+}
+
+$impl: CrawlFrontier {
+    $fn: new(expected_urls: uint64) -> CrawlFrontier {
+        $ret CrawlFrontier { seen: CuckooFilter[uint64]::new(expected_urls, _net_url_identity), hosts: [], queue: [], filter_full: false };
+    }
+
+    # Defaults of the document: one request per second with a burst of two.
+    $mtd: add_host(per_second: float64, burst: float64, now_ms: uint64) -> Result[uint32, NetError] {
+        $if (!(per_second > 0.0 && burst >= 1.0)) { $ret Result[uint32, NetError]::Err(NetError::InvalidArgument); }
+        $cslf.hosts.push(HostBudget { tokens: burst, burst: burst, per_second: per_second, refilled_ms: now_ms });
+        $ret Result[uint32, NetError]::Ok(($cslf.hosts.len() - 1) as uint32);
+    }
+
+    $mtd: offer(url_hash: uint64, host: uint32, depth: uint32) -> NetError {
+        $if ((host as uint64) >= $cslf.hosts.len()) { $ret NetError::InvalidArgument; }
+        # a failed insert loses one fingerprint of the filter, so nothing more is accepted afterwards
+        $if ($cslf.filter_full) { $ret NetError::FrontierFull; }
+        $if ($cslf.seen.might_contain(url_hash)) { $ret NetError::FrontierDuplicate; }
+        $match: $cslf.seen.insert(url_hash) {
+            Result[void, DataStructureError]::Ok(_) => {},
+            Result[void, DataStructureError]::Err(_) => { $cslf.filter_full <- true; $ret NetError::FrontierFull; }
+        }
+        $cslf.queue.push(FrontierItem { url_hash: url_hash, host: host, depth: depth });
+        $ret NetError::Ok;
+    }
+
+    $mtd: refill(host: uint64, now_ms: uint64) -> void {
+        $var: HostBudget b <- $cslf.hosts[host];
+        $if (now_ms <= b.refilled_ms) { $ret; }
+        $var: float64 t <- b.tokens + ((now_ms - b.refilled_ms) as float64) * b.per_second / 1000.0;
+        $if (t > b.burst) { t <- b.burst; }
+        $cslf.hosts[host].tokens <- t;
+        $cslf.hosts[host].refilled_ms <- now_ms;
+    }
+
+    # The shallowest queued URL (oldest first among equals) whose host has a token; the token is spent.
+    $mtd: next(now_ms: uint64) -> Result[FrontierItem, NetError] {
+        $if ($cslf.queue.len() == 0) { $ret Result[FrontierItem, NetError]::Err(NetError::FrontierEmpty); }
+        $var: uint64 h <- 0;
+        $while (h < $cslf.hosts.len()) { $cslf.refill(h, now_ms); h <- h + 1; }
+        $var: uint64 best <- $cslf.queue.len();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.queue.len()) {
+            $if ($cslf.hosts[$cslf.queue[i].host as uint64].tokens >= 1.0) {
+                $if (best == $cslf.queue.len() || $cslf.queue[i].depth < $cslf.queue[best].depth) { best <- i; }
+            }
+            i <- i + 1;
+        }
+        $if (best == $cslf.queue.len()) { $ret Result[FrontierItem, NetError]::Err(NetError::PolitenessWait); }
+        $var: FrontierItem item <- $cslf.queue[best];
+        i <- best;
+        $while (i + 1 < $cslf.queue.len()) { $cslf.queue[i] <- $cslf.queue[i + 1]; i <- i + 1; }
+        $cslf.queue.pop();
+        $cslf.hosts[item.host as uint64].tokens <- $cslf.hosts[item.host as uint64].tokens - 1.0;
+        $ret Result[FrontierItem, NetError]::Ok(item);
+    }
+}
+
+$export: $all;

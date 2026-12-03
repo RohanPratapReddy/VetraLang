@@ -185,3 +185,6 @@ Everything removed is recoverable from f83282bf (paths there start with `vetra/v
 | `engines/swarm_dcompute/types.vtra` | `DComputeMsgType` (old values) | codes did not match the document | same name with the 14 documented codes |
 | `engines/system_mesh/mesh_fleet.vtra` | `CircuitBreaker`, `CircuitState` | duplicate without half open state | `CircuitBreaker` in `_base/errors/runtime/resilience.vtra` |
 | `engines/system_mesh/mesh_fleet.vtra` | `SwarmNodeLifecycleFSM` (old), `NodeFsmState` | unconditional transitions | `node_lifecycle.vtra` over `sd_node_next` with the documented guards |
+| `engines/network/core_net.vtra` | `TimingWheel` | lost timers (one id per slot) and wrapped long delays | `HierarchicalTimerWheel` in `_base/time/timers_stopwatch.vtra`, rewritten as a cascading wheel (it was a linear list) |
+| `engines/network/core_net.vtra` | `CuckooFrontier` | silently overwrote earlier entries | `CrawlFrontier` over `CuckooFilter` (`_base/container/ds/hash/probabilistic.vtra`) |
+| `engines/network/types.vtra` | `EventKind`, `ReactorEvent`, `DomNode24` | declared for a reactor and DOM arena that do not exist | none (reactor and DOM arena are missing) |

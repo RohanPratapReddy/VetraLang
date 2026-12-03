@@ -8,30 +8,26 @@ $enum: NetError : uint16 {
     Ok <- 0,
     PoolExhausted <- 7120,
     TimerOverflow <- 7121,
+    NotLeased <- 7122,
+    InvalidArgument <- 7123,
     MalformedHttp <- 7230,
-    FrontierDuplicate <- 7231
+    FrontierDuplicate <- 7231,
+    FrontierFull <- 7232,
+    PolitenessWait <- 7233,
+    FrontierEmpty <- 7234
 }
 
-$enum: EventKind : uint8 {
-    Read <- 0,
-    Write <- 1,
-    Timer <- 2,
-    Close <- 3
+$struct: PooledConn {
+    uint64 host_key;      # hash of host, port and protocol
+    uint64 conn_fd;
+    uint64 idle_since_ms;
+    bool   leased;
 }
 
-$struct: ReactorEvent {
-    uint64    fd;
-    EventKind kind;
-    uint64    token;
-}
-
-$struct: DomNode24 {
-    uint32 tag_id;
-    uint32 parent;
-    uint32 first_child;
-    uint32 next_sib;
-    uint32 text_off;
-    uint32 text_len;
+$struct: FrontierItem {
+    uint64 url_hash;
+    uint32 host;          # index returned by CrawlFrontier::add_host
+    uint32 depth;
 }
 
 $export: $all;
