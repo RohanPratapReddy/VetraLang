@@ -1,0 +1,96 @@
+# options.vtra : the flag grammar of the command line (`--flag value` or `--flag=value`, a flag twice is refused unless it is a list,
+# unknown flags are never ignored, `--` ends flag parsing) and bounded file reading. Exit statuses follow docs/cli.
+
+$const: int64 EXIT_OK <- 0;
+$const: int64 EXIT_FAILURE <- 1;
+$const: int64 EXIT_USAGE <- 2;
+$const: int64 EXIT_REJECTED <- 65;
+$const: int64 EXIT_UNREADABLE <- 66;
+$const: int64 INPUT_LIMIT <- 268435456;
+
+$fn: cmd_is(ptr a, ptr b) -> bool { $ret name_is(a, str_len(a), b); }
+$fn: cmd_arg(ptr argv, int64 i) -> ptr { $ret load_i64(argv + i * 8) as ptr; }
+$fn: cmd_bad_flag(ptr text, ptr what) -> int64 {
+    out_str(2, "[E9230] ERR_CLI_BAD_FLAG "); out_str(2, text); out_str(2, ": "); out_str(2, what); out_str(2, "\n");
+    $ret EXIT_USAGE;
+}
+# the value of flag `name` at argument i: 0 if argument i is not that flag, else the value and *step = arguments consumed;
+# a flag without a value gives *step = 0
+$fn: cmd_value(ptr argv, ptr span, ptr name, ptr step) -> ptr {
+    $var: int64 i <- load_i64(span);
+    $var: int64 argc <- load_i64(span + 8);
+    $var: ptr a <- cmd_arg(argv, i);
+    $var: int64 n <- str_len(name);
+    $if (str_len(a) < n) { $ret 0 as ptr; }
+    $if (!mem_eq(a, name, n)) { $ret 0 as ptr; }
+    $if (load_u8(a + n) == 61) { store_i64(step, 1); $ret a + n + 1; }
+    $if (load_u8(a + n) != 0) { $ret 0 as ptr; }
+    $if (i + 1 >= argc) { store_i64(step, 0); $ret a; }
+    store_i64(step, 2);
+    $ret cmd_arg(argv, i + 1);
+}
+# a decimal number below 2^62; -1 for anything else
+$fn: cmd_number(ptr t) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 i <- 0;
+    $if (load_u8(t) == 0) { $ret 0 - 1; }
+    $while (load_u8(t + i) != 0) {
+        $var: int64 c <- load_u8(t + i) as int64;
+        $if (c < 48 || c > 57 || n > 461168601842738789) { $ret 0 - 1; }
+        n <- n * 10 + (c - 48);
+        i <- i + 1;
+    }
+    $ret n;
+}
+# `off` or a comma list of internal, share, cross: the scope bits, or -1
+$fn: cmd_scopes(ptr t) -> int64 {
+    $if (cmd_is(t, "off")) { $ret 0; }
+    $var: int64 bits <- 0;
+    $var: int64 from <- 0;
+    $var: int64 i <- 0;
+    $loop {
+        $var: int64 c <- load_u8(t + i) as int64;
+        $if (c == 0 || c == 44) {
+            $var: int64 n <- i - from;
+            $if (n == 8 && mem_eq(t + from, "internal", 8)) { bits <- bits | 1; }
+            $else $if (n == 5 && mem_eq(t + from, "share", 5)) { bits <- bits | 2; }
+            $else $if (n == 5 && mem_eq(t + from, "cross", 5)) { bits <- bits | 4; }
+            $else { $ret 0 - 1; }
+            from <- i + 1;
+        }
+        $if (c == 0) { $break; }
+        i <- i + 1;
+    }
+    $ret bits;
+}
+$fn: cmd_environment(ptr argc_argv, ptr name) -> ptr {
+    $var: int64 argc <- load_i64(argc_argv);
+    $var: ptr argv <- load_i64(argc_argv + 8) as ptr;
+    $var: int64 i <- argc + 1;
+    $var: int64 n <- str_len(name);
+    $loop {
+        $var: ptr e <- cmd_arg(argv, i);
+        $if (e as int64 == 0) { $break; }
+        $if (str_len(e) > n) { $if (mem_eq(e, name, n) && load_u8(e + n) == 61) { $ret e + n + 1; } }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+# reads at most INPUT_LIMIT bytes; out: 0 pointer, 8 length. False on any open or read error or if the file is larger.
+$fn: cmd_read(ptr cx, ptr path, ptr out) -> bool {
+    $var: int64 fd <- $sys_open(path, 0, 0);
+    $if (fd < 0) { $ret false; }
+    $var: ptr buf <- arena_alloc(cx, INPUT_LIMIT + 1);
+    $var: int64 n <- 0;
+    $loop {
+        $var: int64 r <- $sys_read(fd, buf + n, INPUT_LIMIT + 1 - n);
+        $if (r < 0) { $sys_close(fd); $ret false; }
+        $if (r == 0) { $break; }
+        n <- n + r;
+        $if (n > INPUT_LIMIT) { $sys_close(fd); $ret false; }
+    }
+    $sys_close(fd);
+    store_i64(out, buf as int64);
+    store_i64(out + 8, n);
+    $ret true;
+}

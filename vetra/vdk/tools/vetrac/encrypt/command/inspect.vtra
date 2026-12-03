@@ -1,0 +1,86 @@
+# inspect.vtra : prints the cleartext fields of a parsed container. Text taken from the file is escaped so that it cannot act on a
+# terminal or break out of the JSON string.
+
+$fn: show_text(int64 fd, ptr p, int64 n) -> void {
+    $var: ptr digits <- "0123456789abcdef";
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 c <- load_u8(p + i) as int64;
+        $if (c >= 32 && c < 127 && c != 34 && c != 92) { $sys_write(fd, p + i, 1); }
+        $else {
+            $sys_write(fd, "\\u00", 4);
+            $sys_write(fd, digits + (c >&s 4), 1);
+            $sys_write(fd, digits + (c & 15), 1);
+        }
+        i <- i + 1;
+    }
+}
+$fn: show_number(ptr cx, ptr label, int64 value) -> void {
+    out_str(1, label);
+    out_dec(cx, 1, value);
+}
+$fn: show_signers(ptr cx, ptr box) -> void {
+    $var: ptr t <- (load_i64(box + BOX_BASE) + load_i64(box + BOX_SIG_OFF)) as ptr;
+    $var: int64 at <- 0;
+    $var: int64 i <- 0;
+    out_str(1, ",\"signers\":[");
+    $while (i < load_i64(box + BOX_SIG_COUNT)) {
+        $var: ptr e <- t + at;
+        $var: ptr id <- arena_alloc(cx, 16);
+        dcv_key_id(cx, e + 8, id);
+        $if (i > 0) { out_str(1, ","); }
+        out_str(1, "{\"key_id\":\""); seal_print_hex(1, id, 16);
+        show_number(cx, "\",\"role\":", load_u8(e + 2) as int64);
+        out_str(1, "}");
+        at <- at + seal_le16(e);
+        i <- i + 1;
+    }
+    out_str(1, "],\"recipients\":[");
+    i <- 0;
+    $while (i < load_i64(box + BOX_WRAP_COUNT)) {
+        $if (i > 0) { out_str(1, ","); }
+        out_str(1, "{\"key_id\":\""); seal_print_hex(1, seal_wrap_record(box, i) + 8, 16); out_str(1, "\"}");
+        i <- i + 1;
+    }
+    out_str(1, "]");
+}
+$fn: show_container(ptr cx, ptr box) -> void {
+    out_str(1, "{\"verified\":false,\"container_id\":\""); seal_print_hex(1, load_i64(box + BOX_ID) as ptr, 16);
+    out_str(1, "\",\"mode\":\"");
+    $if ((load_i64(box + BOX_FLAGS) & SEAL_FLAG_ENCRYPTED) != 0) { out_str(1, "seal"); } $else { out_str(1, "sign"); }
+    out_str(1, "\",\"suite\":1,\"product_id\":\"");
+    show_text(1, load_i64(box + BOX_PRODUCT) as ptr, load_i64(box + BOX_PRODUCT_LEN));
+    out_str(1, "\",\"version\":\"");
+    show_text(1, load_i64(box + BOX_VERSION) as ptr, load_i64(box + BOX_VERSION_LEN));
+    show_number(cx, "\",\"release_counter\":", load_i64(box + BOX_COUNTER));
+    show_number(cx, ",\"signed_at\":", load_i64(box + BOX_SIGNED_AT));
+    show_number(cx, ",\"not_after\":", load_i64(box + BOX_NOT_AFTER));
+    show_number(cx, ",\"intended_scopes\":", load_i64(box + BOX_SCOPES));
+    show_number(cx, ",\"flags\":", load_i64(box + BOX_FLAGS));
+    $var: ptr targets <- load_i64(box + BOX_TARGETS) as ptr;
+    $var: int64 at <- 2;
+    $var: int64 i <- 0;
+    out_str(1, ",\"targets\":[");
+    $while (i < seal_le16(targets)) {
+        $var: int64 n <- load_u8(targets + at + 18) as int64;
+        $if (i > 0) { out_str(1, ","); }
+        out_str(1, "\""); show_text(1, targets + at + 19, n); out_str(1, "\"");
+        at <- at + 19 + n;
+        i <- i + 1;
+    }
+    out_str(1, "],\"sections\":[");
+    i <- 0;
+    $while (i < load_i64(box + BOX_SECTION_COUNT)) {
+        $var: ptr e <- seal_section_entry(box, i);
+        $if (i > 0) { out_str(1, ","); }
+        show_number(cx, "{\"id\":", seal_le16(e));
+        show_number(cx, ",\"kind\":", seal_le16(e + 2));
+        show_number(cx, ",\"flags\":", seal_le16(e + 6));
+        show_number(cx, ",\"length\":", seal_le64(e + 8));
+        out_str(1, "}");
+        i <- i + 1;
+    }
+    out_str(1, "]");
+    show_signers(cx, box);
+    out_str(1, "}\n");
+}

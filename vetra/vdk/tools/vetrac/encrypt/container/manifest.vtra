@@ -1,0 +1,176 @@
+# manifest.vtra : V3, the canonical manifest. One byte string per meaning: tags ascending and unique, fixed widths, unknown critical tags
+# refused, header mirrors equal.
+
+$fn: seal_manifest_missing(ptr why) -> int64 { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "a required manifest field is missing"); }
+
+# stores the value of one known tag; length rules only, cross field rules follow in seal_manifest_cross
+$fn: seal_manifest_field(ptr box, int64 tag, ptr v, int64 len, ptr why) -> int64 {
+    $var: ptr h <- load_i64(box + BOX_BASE) as ptr;
+    $var: bool ok <- true;
+    $if (tag == 1) { ok <- len == 16; store_i64(box + BOX_ID, v as int64); }
+    $else $if (tag == 2) { ok <- len == 2; $if (ok) { ok <- seal_le16(v) == seal_le16(h + 12); } }
+    $else $if (tag == 3) { ok <- len == 2; $if (ok) { ok <- seal_le16(v) == seal_le16(h + 14); } }
+    $else $if (tag == 4) { ok <- len >= 1 && len <= 256; $if (ok) { ok <- seal_utf8_valid(v, len); } store_i64(box + BOX_PRODUCT, v as int64); store_i64(box + BOX_PRODUCT_LEN, len); }
+    $else $if (tag == 5) { ok <- len >= 1 && len <= 64; $if (ok) { ok <- seal_utf8_valid(v, len); } store_i64(box + BOX_VERSION, v as int64); store_i64(box + BOX_VERSION_LEN, len); }
+    $else $if (tag == 6) { ok <- len == 8; $if (ok) { ok <- seal_le64(v) >= 0; store_i64(box + BOX_COUNTER, seal_le64(v)); } }
+    $else $if (tag == 7) { ok <- len == 8; $if (ok) { ok <- seal_le64(v) >= 0; store_i64(box + BOX_SIGNED_AT, seal_le64(v)); } }
+    $else $if (tag == 8) { ok <- len == 8; $if (ok) { ok <- seal_le64(v) >= 0; store_i64(box + BOX_NOT_AFTER, seal_le64(v)); } }
+    $else $if (tag == 9) { ok <- len == 1; $if (ok) { ok <- (load_u8(v) as int64) < 8; store_i64(box + BOX_SCOPES, load_u8(v) as int64); } }
+    $else $if (tag == 10) { ok <- len == 5; $if (ok) { ok <- load_u8(v) == 1 && load_u8(v + 1) == 1 && load_u8(v + 2) == 2 && load_u8(v + 3) == 1 && load_u8(v + 4) == 1; } }
+    $else $if (tag == 11) { ok <- len == 1; $if (ok) { $var: int64 s <- load_u8(v) as int64; ok <- s >= 12 && s <= 24; store_i64(box + BOX_SEG_LOG, s); } }
+    $else $if (tag == 12) { ok <- len == 32; store_i64(box + BOX_COMMIT, v as int64); }
+    $else $if (tag == 13) { ok <- len >= 1 && len <= 1024; $if (ok) { ok <- seal_utf8_valid(v, len); } store_i64(box + BOX_TOOLCHAIN, v as int64); }
+    $else $if (tag == 14) { ok <- len == 32; }
+    $else $if (tag == 15) { ok <- len >= 2; store_i64(box + BOX_TARGETS, v as int64); store_i64(box + BOX_TARGETS_LEN, len); }
+    $else $if (tag == 16) { ok <- len >= 2; $if (ok) { $var: int64 c <- seal_le16(v); ok <- c == load_i64(box + BOX_SECTION_COUNT) && len == 2 + c * 104; } store_i64(box + BOX_SECTIONS, (v + 2) as int64); }
+    $else $if (tag == 17) { ok <- len == 118; store_i64(box + BOX_PORTABLE, v as int64); }
+    $else $if (tag == 18) { ok <- len == 64; }
+    $else $if (tag == 19) { ok <- len >= 2; $if (ok) { ok <- len == 2 + seal_le16(v) * 34; } }
+    $else $if (tag == 20) { ok <- len == 4; store_i64(box + BOX_MIN_RUNTIME, v as int64); }
+    $else $if (tag == 21) { ok <- len == 2; store_i64(box + BOX_INTERFACE, v as int64); }
+    $else $if (tag == 23) { ok <- len == 74; store_i64(box + BOX_RECOVERY_FACTS, v as int64); }
+    $else $if (tag < 32768) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "unknown critical manifest tag"); }
+    $if (!ok) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "malformed manifest field"); }
+    $ret SEAL_OK;
+}
+
+$fn: seal_manifest_targets(ptr box, ptr why) -> int64 {
+    $var: ptr v <- load_i64(box + BOX_TARGETS) as ptr;
+    $var: int64 len <- load_i64(box + BOX_TARGETS_LEN);
+    $var: int64 count <- seal_le16(v);
+    $if (count > 32) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "too many targets"); }
+    $var: int64 at <- 2;
+    $var: int64 i <- 0;
+    $while (i < count) {
+        $if (len - at < 19) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "target entry cut short"); }
+        $var: ptr e <- v + at;
+        $var: int64 tl <- load_u8(e + 18) as int64;
+        $if (tl < 1 || tl > 128 || len - at - 19 < tl) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "target triple out of bounds"); }
+        $var: int64 os <- load_u8(e + 2) as int64;
+        $var: int64 arch <- load_u8(e + 3) as int64;
+        $var: int64 kind <- load_u8(e + 4) as int64;
+        $if (os < 1 || os > 6 || arch < 1 || arch > 4 || kind < 1 || kind > 4 || load_u8(e + 5) != 1 || seal_le16(e + 8) != 0) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "malformed target entry"); }
+        $if (!seal_utf8_valid(e + 19, tl)) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "target triple is not text"); }
+        at <- at + 19 + tl;
+        i <- i + 1;
+    }
+    $if (at != len) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "bytes after the last target"); }
+    $ret SEAL_OK;
+}
+# true if the target index occurs in the (already checked) target list
+$fn: seal_target_known(ptr box, int64 idx) -> bool {
+    $var: ptr v <- load_i64(box + BOX_TARGETS) as ptr;
+    $var: int64 count <- seal_le16(v);
+    $var: int64 at <- 2;
+    $var: int64 i <- 0;
+    $while (i < count) {
+        $if (seal_le16(v + at) == idx) { $ret true; }
+        at <- at + 19 + (load_u8(v + at + 18) as int64);
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: seal_section_entry(ptr box, int64 i) -> ptr { $ret (load_i64(box + BOX_SECTIONS) + i * 104) as ptr; }
+$fn: seal_segment_count(int64 plain_len, int64 seg_log) -> int64 {
+    $if (plain_len == 0) { $ret 1; }
+    $ret (plain_len + (1 <&s seg_log) - 1) >&s seg_log;
+}
+
+$fn: seal_manifest_section(ptr box, int64 i, ptr why) -> int64 {
+    $var: ptr e <- seal_section_entry(box, i);
+    $var: int64 id <- seal_le16(e);
+    $var: int64 kind <- seal_le16(e + 2);
+    $var: int64 target <- seal_le16(e + 4);
+    $var: int64 flags <- seal_le16(e + 6);
+    $var: int64 pt <- seal_le64(e + 8);
+    $var: int64 ct <- seal_le64(e + 16);
+    $if (id == 0 || flags >= 32 || pt < 0 || ct < 0 || pt > 1099511627776 || ct > load_i64(box + BOX_LEN)) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "malformed section entry"); }
+    $if (kind == 8 || (flags & 2) != 0) { $ret seal_fail(why, SEAL_UNSUPPORTED_SUITE, "external sections are not supported"); }
+    $if (kind == 0 || (kind > 9 && kind < 32768) || (kind >= 32768 && (flags & 4) == 0)) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "unknown section kind"); }
+    $if (target != 65535) { $if (!seal_target_known(box, target)) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "section names an unknown target"); } }
+    $var: int64 k <- 0;
+    $while (k < i) {
+        $if (seal_le16(seal_section_entry(box, k)) == id) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "duplicate section id"); }
+        k <- k + 1;
+    }
+    $if ((flags & 1) != 0) {
+        $if (ct != pt || !mem_eq(e + 24, e + 56, 32) || !seal_ct_zero(e + 88, 16)) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "cleartext section entry is inconsistent"); }
+    } $else {
+        $if ((load_i64(box + BOX_FLAGS) & SEAL_FLAG_ENCRYPTED) == 0) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "encrypted section in an unencrypted container"); }
+        $if (pt > ct || ct != pt + 16 * seal_segment_count(pt, load_i64(box + BOX_SEG_LOG))) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "stored length disagrees with the segment framing"); }
+    }
+    $ret SEAL_OK;
+}
+$fn: seal_find_section(ptr box, int64 id) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < load_i64(box + BOX_SECTION_COUNT)) {
+        $if (seal_le16(seal_section_entry(box, i)) == id) { $ret i; }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+
+$fn: seal_manifest_cross(ptr box, ptr why) -> int64 {
+    $var: int64 flags <- load_i64(box + BOX_FLAGS);
+    $var: bool encrypted <- (flags & SEAL_FLAG_ENCRYPTED) != 0;
+    $if (encrypted != (load_i64(box + BOX_COMMIT) != 0)) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "key commitment disagrees with the encryption flag"); }
+    $var: int64 r <- seal_manifest_targets(box, why);
+    $if (r != SEAL_OK) { $ret r; }
+    $var: int64 i <- 0;
+    $while (i < load_i64(box + BOX_SECTION_COUNT)) {
+        r <- seal_manifest_section(box, i, why);
+        $if (r != SEAL_OK) { $ret r; }
+        i <- i + 1;
+    }
+    $var: int64 payload <- 0;
+    $var: ptr p <- load_i64(box + BOX_PORTABLE) as ptr;
+    $if (p as int64 != 0) {
+        payload <- load_u8(p + 10) as int64;
+        $if (payload > 3 || (load_u8(p + 12) as int64) > 2 || (load_u8(p + 13) as int64) > 1) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "malformed portable payload facts"); }
+        $if (payload != 0) {
+            $var: int64 at <- seal_find_section(box, seal_le16(p + 8));
+            $if (at < 0) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "portable payload section is missing"); }
+            $var: int64 want <- 1;
+            $if (payload == 2) { want <- 3; }
+            $if (payload == 3) { want <- 9; }
+            $if (seal_le16(seal_section_entry(box, at) + 2) != want) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "portable payload section has the wrong kind"); }
+        }
+    }
+    $if ((payload == 1 || payload == 3) && load_i64(box + BOX_TOOLCHAIN) == 0) { $ret seal_manifest_missing(why); }
+    $var: ptr facts <- load_i64(box + BOX_RECOVERY_FACTS) as ptr;
+    $if ((payload == 3) != (facts as int64 != 0)) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "source recovery facts disagree with the payload kind"); }
+    $if (facts as int64 != 0) { $if ((load_u8(facts) as int64) > 1 || load_u8(facts + 1) != 0) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "malformed source recovery facts"); } }
+    $if (((flags & SEAL_FLAG_RECOVERY) != 0) != (payload == 3 && encrypted)) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "recovery flag disagrees with the payload"); }
+    $var: ptr iface <- load_i64(box + BOX_INTERFACE) as ptr;
+    $if (iface as int64 != 0) {
+        $var: int64 at2 <- seal_find_section(box, seal_le16(iface));
+        $if (at2 < 0) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "interface reference names no section"); }
+        $var: ptr e <- seal_section_entry(box, at2);
+        $if (seal_le16(e + 2) != 7 || (seal_le16(e + 6) & 1) == 0) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "interface reference is not a cleartext interface section"); }
+    }
+    $ret SEAL_OK;
+}
+
+$fn: seal_parse_manifest(ptr box, ptr why) -> int64 {
+    $var: ptr m <- seal_manifest_ptr(box);
+    $var: int64 n <- load_i64(box + BOX_MANIFEST_LEN);
+    $var: int64 at <- 0;
+    $var: int64 last <- 0;
+    $var: int64 seen <- 0;
+    $while (at < n) {
+        $if (n - at < 6) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "manifest entry cut short"); }
+        $var: int64 tag <- seal_le16(m + at);
+        $var: int64 len <- seal_le32(m + at + 2);
+        $if (len > n - at - 6) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "manifest value out of bounds"); }
+        $if (tag <= last) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "manifest tags not ascending and unique"); }
+        last <- tag;
+        $var: int64 r <- seal_manifest_field(box, tag, m + at + 6, len, why);
+        $if (r != SEAL_OK) { $ret r; }
+        $if (tag < 32) { seen <- seen | (1 <&s tag); }
+        at <- at + 6 + len;
+    }
+    # tags 1 to 11, 15 and 16 are always required
+    $var: int64 need <- 4094 | (1 <&s 15) | (1 <&s 16);
+    $if ((seen & need) != need) { $ret seal_manifest_missing(why); }
+    $ret seal_manifest_cross(box, why);
+}

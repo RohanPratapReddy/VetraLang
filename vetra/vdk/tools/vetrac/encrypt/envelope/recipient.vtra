@@ -1,0 +1,87 @@
+# recipient.vtra : the wrap of the content key to one recipient (X25519, HKDF-SHA256, XChaCha20-Poly1305) and its opening.
+# A recipient is named by its Ed25519 public key P; the wrap uses R = u(P) and key_id(P).
+
+# derives the wrapping key and nonce (56 bytes) from the shared secret; false if the shared secret is all zero
+$fn: seal_wrap_material(ptr cx, ptr shared, ptr salt, ptr context, ptr out) -> bool {
+    $if (seal_ct_zero(shared, 32)) { $ret false; }
+    $var: ptr container_id <- load_i64(context) as ptr;
+    $var: ptr manifest <- load_i64(context + 8) as ptr;
+    $var: ptr digest <- arena_alloc(cx, 32);
+    sha256(cx, manifest, load_i64(context + 16) as uint64, digest);
+    $var: ptr info <- seal_info(cx, 56);
+    seal_put_domain(info, "vetra-seal/v1/wrap");
+    seal_put_le(info, 1, 2);
+    seal_put(info, container_id, 16);
+    seal_put(info, digest, 32);
+    seal_expand(cx, salt, 64, shared, info, out);
+    $ret true;
+}
+$fn: seal_wrap_args(ptr cx, ptr material, ptr key_id) -> ptr {
+    $var: ptr aad <- seal_writer(cx, 64);
+    seal_put_domain(aad, "vetra-seal/v1/wrapaad");
+    seal_put(aad, key_id, 16);
+    $var: ptr a <- arena_alloc(cx, 56);
+    store_i64(a, material as int64);
+    store_i64(a + 8, (material + 32) as int64);
+    store_i64(a + 16, seal_bytes(aad) as int64);
+    store_i64(a + 24, seal_size(aad));
+    $ret a;
+}
+# context: 0 container id, 8 manifest, 16 manifest length. Writes the 104 byte record. ephemeral is 32 fresh random bytes.
+$fn: seal_wrap_create(ptr cx, ptr context, ptr recipient, ptr secrets, ptr record) -> bool {
+    $if (!ed_pub_valid(cx, recipient)) { $ret false; }
+    $var: ptr content_key <- load_i64(secrets) as ptr;
+    $var: ptr ephemeral <- load_i64(secrets + 8) as ptr;
+    $var: ptr marks <- arena_alloc(cx, 16);
+    seal_secret_enter(cx, marks);
+    $var: ptr r <- arena_alloc(cx, 32);
+    ed_to_x25519(cx, recipient, r);
+    $var: ptr salt <- arena_alloc(cx, 64);
+    x25519_base(cx, salt, ephemeral);
+    mem_copy(salt + 32, r, 32);
+    $var: ptr shared <- arena_alloc(cx, 32);
+    x25519(cx, shared, ephemeral, r);
+    $var: ptr material <- arena_alloc(cx, 64);
+    $var: bool good <- seal_wrap_material(cx, shared, salt, context, material);
+    $if (good) {
+        mem_zero(record, 104);
+        store_u8(record, 104);
+        store_u8(record + 2, 1);
+        dcv_key_id(cx, recipient, record + 8);
+        mem_copy(record + 24, salt, 32);
+        $var: ptr a <- seal_wrap_args(cx, material, record + 8);
+        store_i64(a + 32, content_key as int64);
+        store_i64(a + 40, 32);
+        store_i64(a + 48, (record + 56) as int64);
+        aead_seal(cx, a);
+    }
+    seal_secret_leave(cx, marks);
+    $ret good;
+}
+# opens one wrap record with the recipient seed; out receives 32 bytes only on success
+$fn: seal_wrap_open(ptr cx, ptr context, ptr seed, ptr record, ptr out) -> bool {
+    $var: ptr marks <- arena_alloc(cx, 16);
+    seal_secret_enter(cx, marks);
+    $var: ptr public <- arena_alloc(cx, 32);
+    ed25519_pub(cx, seed, public);
+    $var: ptr digest <- arena_alloc(cx, 64);
+    sha512(cx, seed, 32, digest);
+    $var: ptr salt <- arena_alloc(cx, 64);
+    mem_copy(salt, record + 24, 32);
+    ed_to_x25519(cx, public, salt + 32);
+    $var: ptr shared <- arena_alloc(cx, 32);
+    x25519(cx, shared, digest, record + 24);
+    $var: ptr material <- arena_alloc(cx, 64);
+    $var: bool good <- seal_wrap_material(cx, shared, salt, context, material);
+    $if (good) {
+        $var: ptr plain <- arena_alloc(cx, 48);
+        $var: ptr a <- seal_wrap_args(cx, material, record + 8);
+        store_i64(a + 32, (record + 56) as int64);
+        store_i64(a + 40, 48);
+        store_i64(a + 48, plain as int64);
+        good <- aead_open(cx, a) == 1;
+        $if (good) { mem_copy(out, plain, 32); }
+    }
+    seal_secret_leave(cx, marks);
+    $ret good;
+}

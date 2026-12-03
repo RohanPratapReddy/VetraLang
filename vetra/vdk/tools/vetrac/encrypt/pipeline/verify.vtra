@@ -1,0 +1,66 @@
+# verify.vtra : V4 to V10 in the order of the design. The first failing check decides the error. Nothing is decrypted here.
+
+# V5: every signature record must verify strictly; certificate attachments are refused because their chain and revocation cannot be
+# checked completely here
+$fn: seal_check_signatures(ptr cx, ptr box, ptr why) -> int64 {
+    $var: ptr t <- (load_i64(box + BOX_BASE) + load_i64(box + BOX_SIG_OFF)) as ptr;
+    $var: ptr publisher <- load_i64(box + BOX_PUBLISHER) as ptr;
+    $var: ptr m <- seal_manifest_ptr(box);
+    $var: int64 n <- load_i64(box + BOX_MANIFEST_LEN);
+    $var: int64 at <- 0;
+    $var: int64 i <- 0;
+    $while (i < load_i64(box + BOX_SIG_COUNT)) {
+        $var: ptr e <- t + at;
+        $var: int64 role <- load_u8(e + 2) as int64;
+        $var: int64 mark <- arena_mark(cx);
+        $var: ptr msg <- 0 as ptr;
+        $if (role == 1) { msg <- seal_publisher_message(cx, m, n); }
+        $else { msg <- seal_cosign_message(cx, role, m, n, publisher + 40); }
+        $var: bool good <- seal_verify_strict(cx, e + 8, seal_bytes(msg), seal_size(msg), e + 40);
+        arena_release(cx, mark);
+        $if (!good) { $ret seal_fail(why, SEAL_SIGNATURE_INVALID, "a signature record does not verify"); }
+        at <- at + seal_le16(e);
+        i <- i + 1;
+    }
+    $ret SEAL_OK;
+}
+# V6 to V8 for the publisher
+$fn: seal_check_trust(ptr box, ptr t, ptr why) -> int64 {
+    $var: ptr publisher <- load_i64(box + BOX_PUBLISHER) as ptr;
+    $if (seal_le16(publisher + 104) != 0) { $ret seal_fail(why, SEAL_UNTRUSTED_SIGNER, "attached certificate chains are not accepted"); }
+    $if (!seal_is_anchor(t, publisher + 8)) { $ret seal_fail(why, SEAL_UNTRUSTED_SIGNER, "the publisher key is not trusted"); }
+    $if (seal_is_revoked(t, publisher + 8)) { $ret seal_fail(why, SEAL_SIGNER_REVOKED, "the publisher key is revoked"); }
+    $if (load_i64(t + TRUST_STRICT) != 0 && load_i64(t + TRUST_FRESH_LISTS) == 0) { $ret seal_fail(why, SEAL_SIGNER_REVOKED, "revocation data unavailable"); }
+    $if (load_i64(box + BOX_COUNTER) < load_i64(t + TRUST_MIN_COUNTER)) { $ret seal_fail(why, SEAL_ROLLBACK, "release counter below the accepted minimum"); }
+    $var: int64 until <- load_i64(box + BOX_NOT_AFTER);
+    $if (until != 0 && load_i64(t + TRUST_NOW) >= until) { $ret seal_fail(why, SEAL_EXPIRED, "the container has expired"); }
+    $ret SEAL_OK;
+}
+# V10: the digest of every stored section
+$fn: seal_check_stored(ptr cx, ptr box, ptr why) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < load_i64(box + BOX_SECTION_COUNT)) {
+        $var: ptr e <- seal_section_entry(box, i);
+        $var: int64 mark <- arena_mark(cx);
+        $var: ptr digest <- arena_alloc(cx, 32);
+        sha256(cx, seal_section_data(box, i), seal_le64(e + 16) as uint64, digest);
+        $var: bool good <- mem_eq(digest, e + 56, 32);
+        arena_release(cx, mark);
+        $if (!good) { $ret seal_fail(why, SEAL_MANIFEST_MISMATCH, "stored section bytes differ from the signed digest"); }
+        i <- i + 1;
+    }
+    $ret SEAL_OK;
+}
+# V1 to V8 and V10 over a whole file. box receives the parsed view. V9 (rebuild requirements) belongs to rematerialization, which does
+# not exist here.
+$fn: seal_verify(ptr cx, ptr box, ptr file, ptr t, ptr why) -> int64 {
+    $var: int64 r <- seal_parse(box, load_i64(file) as ptr, load_i64(file + 8), why);
+    $if (r != SEAL_OK) { $ret r; }
+    $var: int64 wanted <- load_i64(t + TRUST_SCOPES);
+    $if ((load_i64(box + BOX_SCOPES) & wanted) != wanted) { $ret seal_fail(why, SEAL_SCOPE_DENIED, "the container is not intended for a scope that is switched on"); }
+    r <- seal_check_signatures(cx, box, why);
+    $if (r != SEAL_OK) { $ret r; }
+    r <- seal_check_trust(box, t, why);
+    $if (r != SEAL_OK) { $ret r; }
+    $ret seal_check_stored(cx, box, why);
+}

@@ -1,0 +1,149 @@
+# guard.vtra : the seal error codes, the reason slot, little endian reads, constant time helpers and strict hexadecimal input.
+# The unit is written in the seed dialect so that it can reuse the cryptography of the compiler (vetrac/compl/bytecode/dcvbf.vtra, which is
+# marked unaudited there). It is concatenated after those parts; see vdk/tools/vcmd/build_front.sh.
+
+# SealError (docs/platform/seal, verification pipeline document, error enum)
+$const: int64 SEAL_OK <- 0;
+$const: int64 SEAL_NOT_SEALED <- 7640;
+$const: int64 SEAL_CONTAINER_INVALID <- 7641;
+$const: int64 SEAL_UNSUPPORTED_SUITE <- 7642;
+$const: int64 SEAL_SIGNATURE_INVALID <- 7643;
+$const: int64 SEAL_UNTRUSTED_SIGNER <- 7644;
+$const: int64 SEAL_SIGNER_REVOKED <- 7645;
+$const: int64 SEAL_NO_RECIPIENT <- 7646;
+$const: int64 SEAL_DECRYPT_FAILED <- 7647;
+$const: int64 SEAL_MANIFEST_MISMATCH <- 7648;
+$const: int64 SEAL_EXPIRED <- 7649;
+$const: int64 SEAL_ROLLBACK <- 7650;
+$const: int64 SEAL_SCOPE_DENIED <- 7651;
+$const: int64 SEAL_KEYSTORE_UNAVAILABLE <- 7652;
+$const: int64 SEAL_STAGING_UNPROTECTED <- 7653;
+$const: int64 SEAL_REBUILD_FAILED <- 7654;
+$const: int64 SEAL_GRANT_REQUIRED <- 7657;
+$const: int64 SEAL_INTERNAL <- 7659;
+
+$fn: seal_error_name(int64 code) -> ptr {
+    $if (code == SEAL_OK) { $ret "OK"; }
+    $if (code == SEAL_NOT_SEALED) { $ret "ERR_SEAL_NOT_SEALED"; }
+    $if (code == SEAL_CONTAINER_INVALID) { $ret "ERR_SEAL_CONTAINER_INVALID"; }
+    $if (code == SEAL_UNSUPPORTED_SUITE) { $ret "ERR_SEAL_UNSUPPORTED_SUITE"; }
+    $if (code == SEAL_SIGNATURE_INVALID) { $ret "ERR_SEAL_SIGNATURE_INVALID"; }
+    $if (code == SEAL_UNTRUSTED_SIGNER) { $ret "ERR_SEAL_UNTRUSTED_SIGNER"; }
+    $if (code == SEAL_SIGNER_REVOKED) { $ret "ERR_SEAL_SIGNER_REVOKED"; }
+    $if (code == SEAL_NO_RECIPIENT) { $ret "ERR_SEAL_NO_RECIPIENT"; }
+    $if (code == SEAL_DECRYPT_FAILED) { $ret "ERR_SEAL_DECRYPT_FAILED"; }
+    $if (code == SEAL_MANIFEST_MISMATCH) { $ret "ERR_SEAL_MANIFEST_MISMATCH"; }
+    $if (code == SEAL_EXPIRED) { $ret "ERR_SEAL_EXPIRED"; }
+    $if (code == SEAL_ROLLBACK) { $ret "ERR_SEAL_ROLLBACK"; }
+    $if (code == SEAL_SCOPE_DENIED) { $ret "ERR_SEAL_SCOPE_DENIED"; }
+    $if (code == SEAL_KEYSTORE_UNAVAILABLE) { $ret "ERR_SEAL_KEYSTORE_UNAVAILABLE"; }
+    $if (code == SEAL_STAGING_UNPROTECTED) { $ret "ERR_SEAL_STAGING_UNPROTECTED"; }
+    $if (code == SEAL_REBUILD_FAILED) { $ret "ERR_SEAL_REBUILD_FAILED"; }
+    $if (code == SEAL_GRANT_REQUIRED) { $ret "ERR_SEAL_GRANT_REQUIRED"; }
+    $ret "ERR_SEAL_INTERNAL";
+}
+
+# the reason slot: a fixed sentence about the first failed rule. Sentences are literals only, so no key or plaintext byte can reach them.
+$fn: seal_fail(ptr why, int64 code, ptr reason) -> int64 {
+    $if (why as int64 != 0) { store_i64(why, reason as int64); }
+    $ret code;
+}
+$fn: seal_reason(ptr why) -> ptr {
+    $if (load_i64(why) == 0) { $ret "no detail"; }
+    $ret load_i64(why) as ptr;
+}
+
+$fn: seal_le16(ptr p) -> int64 { $ret (load_u8(p) as int64) | ((load_u8(p + 1) as int64) <&s 8); }
+$fn: seal_le32(ptr p) -> int64 { $ret seal_le16(p) | (seal_le16(p + 2) <&s 16); }
+# a 64 bit value with the top bit set comes out negative; every caller refuses negative values
+$fn: seal_le64(ptr p) -> int64 { $ret seal_le32(p) | (seal_le32(p + 4) <&s 32); }
+$fn: seal_round_up(int64 n, int64 a) -> int64 { $ret (n + a - 1) & (0 - a); }
+
+# equality of two byte strings in time that depends only on n (accumulated difference, no early exit); the compiler offers no
+# constant time primitive of its own and the optimiser is not audited for this
+$fn: seal_ct_equal(ptr a, ptr b, int64 n) -> bool {
+    $var: int64 diff <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) { diff <- diff | ((load_u8(a + i) as int64) ^ (load_u8(b + i) as int64)); i <- i + 1; }
+    $ret diff == 0;
+}
+$fn: seal_ct_zero(ptr a, int64 n) -> bool {
+    $var: int64 acc <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) { acc <- acc | (load_u8(a + i) as int64); i <- i + 1; }
+    $ret acc == 0;
+}
+$fn: seal_all_zero_range(ptr base, int64 from, int64 to) -> bool {
+    $if (to <= from) { $ret true; }
+    $ret seal_ct_zero(base + from, to - from);
+}
+
+# Secret scratch. seal_secret_enter marks the working arena and the persistent area (the hash contexts of the compiler live there);
+# seal_secret_leave zeroes everything allocated since and releases it. The compiler's own context block is not covered.
+$fn: seal_secret_enter(ptr cx, ptr marks) -> void {
+    store_i64(marks, arena_mark(cx));
+    store_i64(marks + 8, rd(cx, C_PERM_NEXT));
+}
+$fn: seal_secret_leave(ptr cx, ptr marks) -> void {
+    $var: int64 from <- load_i64(marks + 8);
+    $var: int64 to <- rd(cx, C_PERM_NEXT);
+    $if (to > from) { mem_zero(from as ptr, to - from); }
+    wr(cx, C_PERM_NEXT, from);
+    arena_release(cx, load_i64(marks));
+}
+
+$fn: seal_hex_value(int64 c) -> int64 {
+    $if (c >= 48 && c <= 57) { $ret c - 48; }
+    $if (c >= 97 && c <= 102) { $ret c - 87; }
+    $if (c >= 65 && c <= 70) { $ret c - 55; }
+    $ret 0 - 1;
+}
+# exactly 2 * n hexadecimal digits followed by the terminating zero; anything else is refused
+$fn: seal_hex_exact(ptr text, ptr out, int64 n) -> bool {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 hi <- seal_hex_value(load_u8(text + 2 * i) as int64);
+        $if (hi < 0) { $ret false; }
+        $var: int64 lo <- seal_hex_value(load_u8(text + 2 * i + 1) as int64);
+        $if (lo < 0) { $ret false; }
+        store_u8(out + i, (hi * 16 + lo) as uint8);
+        i <- i + 1;
+    }
+    $ret load_u8(text + 2 * n) == 0;
+}
+$fn: seal_print_hex(int64 fd, ptr p, int64 n) -> void {
+    $var: ptr digits <- "0123456789abcdef";
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 b <- load_u8(p + i) as int64;
+        $sys_write(fd, digits + (b >&s 4), 1);
+        $sys_write(fd, digits + (b & 15), 1);
+        i <- i + 1;
+    }
+}
+# UTF-8 without a zero byte: shortest forms only, no surrogates, nothing above U+10FFFF
+$fn: seal_utf8_valid(ptr p, int64 n) -> bool {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 c <- load_u8(p + i) as int64;
+        $var: int64 more <- 0;
+        $var: int64 low <- 128;
+        $var: int64 high <- 191;
+        $if (c == 0) { $ret false; }
+        $if (c < 128) { more <- 0; }
+        $else $if (c >= 194 && c <= 223) { more <- 1; }
+        $else $if (c >= 224 && c <= 239) { more <- 2; $if (c == 224) { low <- 160; } $if (c == 237) { high <- 159; } }
+        $else $if (c >= 240 && c <= 244) { more <- 3; $if (c == 240) { low <- 144; } $if (c == 244) { high <- 143; } }
+        $else { $ret false; }
+        $if (more > n - i - 1) { $ret false; }
+        $var: int64 k <- 1;
+        $while (k <= more) {
+            $var: int64 d <- load_u8(p + i + k) as int64;
+            $if (d < low || d > high) { $ret false; }
+            low <- 128; high <- 191;
+            k <- k + 1;
+        }
+        i <- i + 1 + more;
+    }
+    $ret true;
+}

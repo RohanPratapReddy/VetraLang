@@ -1,0 +1,57 @@
+# dispatch.vtra : the `vetra` command words that do real work (compile, seal, keys, version, help). Every other word of the command
+# matrix refuses with a nonzero status. The build script renames the compiler's main to compl_main and defines prelude_path.
+
+$fn: front_usage(int64 fd) -> void {
+    out_str(fd, "vetra compile <compiler arguments>      compile with the main compiler (no sealing)\n");
+    out_str(fd, "vetra seal verify <file> --anchor <public key> [--seal=<list>] [--revoked-key <public key>]\n");
+    out_str(fd, "                  [--vrl <file>] [--seal-revocation=<strict|soft>] [--min-counter <n>] [--json]\n");
+    out_str(fd, "vetra seal inspect <file> [--json]      cleartext fields, not verified\n");
+    out_str(fd, "vetra keys fingerprint <public key>\n");
+    out_str(fd, "vetra --version | --help\n");
+    out_str(fd, "Other commands of docs/cli are not built and exit with status 2.\n");
+}
+$fn: front_command_word(ptr w) -> bool {
+    $if (cmd_is(w, "new") || cmd_is(w, "init") || cmd_is(w, "pkg") || cmd_is(w, "check") || cmd_is(w, "fmt") || cmd_is(w, "lint")) { $ret true; }
+    $if (cmd_is(w, "doc") || cmd_is(w, "test") || cmd_is(w, "bench") || cmd_is(w, "fuzz") || cmd_is(w, "build") || cmd_is(w, "make")) { $ret true; }
+    $if (cmd_is(w, "run") || cmd_is(w, "exec") || cmd_is(w, "debug") || cmd_is(w, "profile") || cmd_is(w, "repl") || cmd_is(w, "translate")) { $ret true; }
+    $if (cmd_is(w, "cache") || cmd_is(w, "bootstrap") || cmd_is(w, "completions") || cmd_is(w, "vbf") || cmd_is(w, "vc") || cmd_is(w, "dcvbf")) { $ret true; }
+    $ret cmd_is(w, "vvm") || cmd_is(w, "vre") || cmd_is(w, "inspect") || cmd_is(w, "explain") || cmd_is(w, "env") || cmd_is(w, "clean");
+}
+# `compile` hands the remaining arguments to the compiler. A request to seal the output is a build time sealing failure: the compiler
+# must never produce an unsealed file where a sealed one was asked for.
+$fn: front_compile(ptr line) -> int64 {
+    $var: int64 argc <- load_i64(line);
+    $var: ptr argv <- load_i64(line + 8) as ptr;
+    $var: int64 i <- 2;
+    # the compiler's own key, certificate and recovery commands are not compile requests
+    $if (argc > 2) {
+        $var: ptr first <- cmd_arg(argv, 2);
+        $if (str_len(first) >= 5) {
+            $if (mem_eq(first, "--vc-", 5) || mem_eq(first, "--dcv", 5) || mem_eq(first, "--cry", 5)) { $ret cmd_bad_flag(first, "not a compile option"); }
+        }
+    }
+    $while (i < argc) {
+        $var: ptr a <- cmd_arg(argv, i);
+        $if (str_len(a) >= 6 && mem_eq(a, "--seal", 6)) { $ret seal_refuse("vetra compile", SEAL_KEYSTORE_UNAVAILABLE, "sealed output was requested and no supported key store can sign it"); }
+        i <- i + 1;
+    }
+    $var: ptr env <- cmd_environment(line, "VETRA_SEAL");
+    $if (env as int64 != 0) { $if (!cmd_is(env, "off")) { $ret seal_refuse("vetra compile", SEAL_KEYSTORE_UNAVAILABLE, "VETRA_SEAL asks for sealed output and no supported key store can sign it"); } }
+    # the compiler sees argument 1 as its program name, which keeps the environment where it expects it
+    $ret compl_main(argc - 1, argv + 8);
+}
+$fn: front_main(ptr cx, int64 argc, ptr argv) -> int64 {
+    $if (argc < 2) { front_usage(2); $ret EXIT_USAGE; }
+    $var: ptr line <- arena_alloc(cx, 16);
+    store_i64(line, argc);
+    store_i64(line + 8, argv as int64);
+    $var: ptr word <- cmd_arg(argv, 1);
+    $if (cmd_is(word, "seal")) { $ret seal_main(cx, line, 2); }
+    $if (cmd_is(word, "keys")) { $ret keys_main(cx, line, 2); }
+    $if (cmd_is(word, "--help") || cmd_is(word, "-h")) { front_usage(1); $ret EXIT_OK; }
+    $if (cmd_is(word, "--version") || cmd_is(word, "-V")) { out_str(1, "vetra front end (unversioned build) x86_64-linux\n"); $ret EXIT_OK; }
+    $if (cmd_is(word, "compile")) { $ret front_compile(line); }
+    $if (front_command_word(word)) { out_str(2, "[E9231] ERR_CLI_UNKNOWN_COMMAND vetra "); out_str(2, word); out_str(2, ": this command is not built; nothing was done\n"); $ret EXIT_USAGE; }
+    out_str(2, "[E9231] ERR_CLI_UNKNOWN_COMMAND unknown command\n");
+    $ret EXIT_USAGE;
+}

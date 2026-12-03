@@ -1,0 +1,71 @@
+# sections.vtra : the section key, the key commitment and the segmented XChaCha20-Poly1305 of one section.
+
+$fn: seal_section_key(ptr cx, ptr container_id, ptr content_key, ptr entry, ptr out) -> void {
+    $var: ptr info <- seal_info(cx, 32);
+    seal_put_text(info, "vetra-seal/v1/section");
+    seal_put(info, entry, 4);
+    seal_expand(cx, container_id, 16, content_key, info, out);
+}
+$fn: seal_key_commitment(ptr cx, ptr container_id, ptr content_key, ptr out) -> void {
+    $var: ptr info <- seal_info(cx, 32);
+    seal_put_text(info, "vetra-seal/v1/commit");
+    seal_expand(cx, container_id, 16, content_key, info, out);
+}
+# the argument block of aead_seal and aead_open for segment i
+$fn: seal_segment_args(ptr cx, ptr container_id, ptr entry, ptr key, int64 i, int64 last) -> ptr {
+    $var: ptr nonce <- seal_writer(cx, 32);
+    seal_put(nonce, entry + 88, 16);
+    seal_put_le(nonce, i, 8);
+    $var: ptr aad <- seal_writer(cx, 64);
+    seal_put_domain(aad, "vetra-seal/v1/seg");
+    seal_put(aad, container_id, 16);
+    seal_put(aad, entry, 2);
+    seal_put_le(aad, i, 8);
+    seal_put_le(aad, last, 1);
+    seal_put(aad, entry + 8, 8);
+    $var: ptr a <- arena_alloc(cx, 56);
+    store_i64(a, key as int64);
+    store_i64(a + 8, seal_bytes(nonce) as int64);
+    store_i64(a + 16, seal_bytes(aad) as int64);
+    store_i64(a + 24, seal_size(aad));
+    $ret a;
+}
+# encrypts or decrypts one section. entry is the 104 byte manifest entry (id, kind, lengths and nonce prefix are read from it); the input
+# is the whole plaintext (open == 0) or the whole stored section (open == 1). Returns false if any tag fails; the output is then zeroed.
+$fn: seal_section_crypt(ptr cx, ptr facts, ptr input, ptr out, int64 open) -> bool {
+    $var: ptr container_id <- load_i64(facts) as ptr;
+    $var: ptr content_key <- load_i64(facts + 8) as ptr;
+    $var: ptr entry <- load_i64(facts + 16) as ptr;
+    $var: int64 seg_log <- load_i64(facts + 24);
+    $var: int64 plain <- seal_le64(entry + 8);
+    $var: int64 size <- 1 <&s seg_log;
+    $var: int64 count <- seal_segment_count(plain, seg_log);
+    $var: ptr key <- arena_alloc(cx, 32);
+    seal_section_key(cx, container_id, content_key, entry, key);
+    $var: int64 i <- 0;
+    $var: bool good <- true;
+    $while (i < count && good) {
+        $var: int64 n <- plain - i * size;
+        $if (n > size) { n <- size; }
+        $var: int64 last <- 0;
+        $if (i == count - 1) { last <- 1; }
+        $var: ptr marks <- arena_alloc(cx, 16);
+        seal_secret_enter(cx, marks);
+        $var: ptr a <- seal_segment_args(cx, container_id, entry, key, i, last);
+        $if (open == 0) {
+            store_i64(a + 32, (input + i * size) as int64);
+            store_i64(a + 40, n);
+            store_i64(a + 48, (out + i * (size + 16)) as int64);
+            aead_seal(cx, a);
+        } $else {
+            store_i64(a + 32, (input + i * (size + 16)) as int64);
+            store_i64(a + 40, n + 16);
+            store_i64(a + 48, (out + i * size) as int64);
+            good <- aead_open(cx, a) == 1;
+        }
+        seal_secret_leave(cx, marks);
+        i <- i + 1;
+    }
+    $if (!good) { mem_zero(out, plain); }
+    $ret good;
+}

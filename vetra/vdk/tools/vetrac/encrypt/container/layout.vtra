@@ -1,0 +1,124 @@
+# layout.vtra : the parsed view of a container, its fixed header and the trailer. Nothing is read before it was range checked and nothing
+# is allocated from a length that the container states; the largest metadata block is 1 MiB.
+
+# slots of the parsed view (8 bytes each)
+$const: int64 BOX_BASE <- 0;                # first byte of the container
+$const: int64 BOX_LEN <- 8;                 # length from there to the start of the trailer
+$const: int64 BOX_FLAGS <- 16;
+$const: int64 BOX_META_LEN <- 24;
+$const: int64 BOX_MANIFEST_LEN <- 32;
+$const: int64 BOX_SIG_OFF <- 40;
+$const: int64 BOX_SIG_LEN <- 48;
+$const: int64 BOX_WRAP_OFF <- 56;
+$const: int64 BOX_WRAP_COUNT <- 64;
+$const: int64 BOX_SECTION_OFF <- 72;
+$const: int64 BOX_SECTION_COUNT <- 80;
+$const: int64 BOX_SIG_COUNT <- 88;
+$const: int64 BOX_RECOVERY_COUNT <- 96;
+$const: int64 BOX_ID <- 104;                # pointers into the manifest from here
+$const: int64 BOX_PRODUCT <- 112;
+$const: int64 BOX_PRODUCT_LEN <- 120;
+$const: int64 BOX_VERSION <- 128;
+$const: int64 BOX_VERSION_LEN <- 136;
+$const: int64 BOX_COUNTER <- 144;
+$const: int64 BOX_SIGNED_AT <- 152;
+$const: int64 BOX_NOT_AFTER <- 160;
+$const: int64 BOX_SCOPES <- 168;
+$const: int64 BOX_SEG_LOG <- 176;
+$const: int64 BOX_COMMIT <- 184;
+$const: int64 BOX_TARGETS <- 192;
+$const: int64 BOX_TARGETS_LEN <- 200;
+$const: int64 BOX_SECTIONS <- 208;          # first 104 byte section entry of the manifest
+$const: int64 BOX_PORTABLE <- 216;
+$const: int64 BOX_MIN_RUNTIME <- 224;
+$const: int64 BOX_RECOVERY_FACTS <- 232;
+$const: int64 BOX_TOOLCHAIN <- 240;
+$const: int64 BOX_INTERFACE <- 248;
+$const: int64 BOX_PUBLISHER <- 256;         # the publisher signature record
+$const: int64 BOX_TABLE_OF <- 264;          # 64 slots: offset of the table entry of manifest section i
+$const: int64 BOX_SIZE <- 776;
+
+$const: int64 SEAL_HEADER_SIZE <- 64;
+$const: int64 SEAL_TRAILER_SIZE <- 32;
+$const: int64 SEAL_META_LIMIT <- 1048576;
+$const: int64 SEAL_FLAG_ENCRYPTED <- 1;
+$const: int64 SEAL_FLAG_DETACHED <- 32;
+$const: int64 SEAL_FLAG_RECOVERY <- 64;
+
+$fn: seal_has_magic(ptr p, int64 n) -> bool {
+    $if (n < 8) { $ret false; }
+    $ret load_u8(p) == 86 && load_u8(p + 1) == 83 && load_u8(p + 2) == 69 && load_u8(p + 3) == 65 && load_u8(p + 4) == 76 && load_u8(p + 5) == 13 && load_u8(p + 6) == 10 && load_u8(p + 7) == 26;
+}
+$fn: seal_has_trailer_magic(ptr p) -> bool { $ret mem_eq(p, "VSEALTRL", 8); }
+
+# V1: frame. data/n is the whole file; the container is found through the trailer at the end of the file (a host wrapper puts bytes before it).
+$fn: seal_parse_frame(ptr box, ptr data, int64 n, ptr why) -> int64 {
+    $if (n < SEAL_HEADER_SIZE + SEAL_TRAILER_SIZE) {
+        $if (seal_has_magic(data, n)) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "shorter than a header and a trailer"); }
+        $ret seal_fail(why, SEAL_NOT_SEALED, "no sealed container");
+    }
+    $var: int64 at <- n - SEAL_TRAILER_SIZE;
+    $var: ptr t <- data + at;
+    $if (!seal_has_trailer_magic(t)) {
+        $if (seal_has_magic(data, n)) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "trailer missing or not at the end"); }
+        $ret seal_fail(why, SEAL_NOT_SEALED, "no sealed container");
+    }
+    $if (seal_crc32c(t, 24) != seal_le32(t + 24) || seal_le32(t + 28) != 0) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "trailer checksum or reserved bytes"); }
+    $var: int64 off <- seal_le64(t + 8);
+    $var: int64 len <- seal_le64(t + 16);
+    $if (off < 0 || len < SEAL_HEADER_SIZE || off > at || len != at - off || (at & 15) != 0) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "trailer locators disagree with the file"); }
+    $if (seal_has_magic(data, n) && off != 0) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "trailer locators disagree with the file"); }
+    $var: ptr h <- data + off;
+    $if (!seal_has_magic(h, len)) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "bad container magic"); }
+    $if (seal_crc32c(h, 60) != seal_le32(h + 60)) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "header checksum"); }
+    store_i64(box + BOX_BASE, h as int64);
+    store_i64(box + BOX_LEN, len);
+    $ret SEAL_OK;
+}
+
+# V2 (format and suite) and the table geometry of V3
+$fn: seal_parse_header(ptr box, ptr why) -> int64 {
+    $var: ptr h <- load_i64(box + BOX_BASE) as ptr;
+    $var: int64 len <- load_i64(box + BOX_LEN);
+    $if (seal_le16(h + 8) != 1) { $ret seal_fail(why, SEAL_UNSUPPORTED_SUITE, "unsupported container format"); }
+    $if (seal_le16(h + 12) != 1) { $ret seal_fail(why, SEAL_UNSUPPORTED_SUITE, "unsupported algorithm suite"); }
+    $var: int64 flags <- seal_le16(h + 14);
+    $if (flags >= 128) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "reserved header flag set"); }
+    $if ((flags & SEAL_FLAG_DETACHED) != 0) { $ret seal_fail(why, SEAL_UNSUPPORTED_SUITE, "detached containers are not supported"); }
+    $var: int64 meta <- seal_le32(h + 16);
+    $var: int64 man_off <- seal_le32(h + 20);
+    $var: int64 man_len <- seal_le32(h + 24);
+    $var: int64 sig_off <- seal_le32(h + 28);
+    $var: int64 sig_len <- seal_le32(h + 32);
+    $var: int64 wrap_off <- seal_le32(h + 36);
+    $var: int64 wrap_len <- seal_le32(h + 40);
+    $var: int64 sect_off <- seal_le32(h + 44);
+    $var: int64 sect_len <- seal_le32(h + 48);
+    $var: int64 sig_count <- seal_le16(h + 52);
+    $var: int64 wraps <- seal_le16(h + 54);
+    $var: int64 sections <- seal_le16(h + 56);
+    $var: int64 recovery <- seal_le16(h + 58);
+    $if (meta < 64 || meta > SEAL_META_LIMIT || (meta & 63) != 0 || meta > len) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "metadata length out of bounds"); }
+    $if (sig_count < 1 || sig_count > 8 || wraps > 4096 || sections > 64 || recovery > 1024) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "record count out of bounds"); }
+    $if (wrap_len != wraps * 104 || sect_len != sections * 32) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "table length disagrees with its count"); }
+    $if (((flags & SEAL_FLAG_ENCRYPTED) != 0) != (wraps != 0)) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "wrap records disagree with the encryption flag"); }
+    $if (recovery != 0 && (flags & SEAL_FLAG_RECOVERY) == 0) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "recovery records without their flag"); }
+    $if (man_off != 64 || man_len > meta || sig_off > meta || sig_len > meta || wrap_off > meta || sect_off > meta) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "table offset out of bounds"); }
+    $if ((sig_off & 63) != 0 || (wrap_off & 63) != 0 || (sect_off & 63) != 0) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "table offset not aligned"); }
+    $var: int64 wraps_end <- wrap_off + wrap_len + recovery * 128;
+    $if (man_off + man_len > sig_off || sig_off + sig_len > wrap_off || wraps_end > sect_off || sect_off + sect_len > meta) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "tables overlap or are out of order"); }
+    $if (!seal_all_zero_range(h, man_off + man_len, sig_off) || !seal_all_zero_range(h, sig_off + sig_len, wrap_off) || !seal_all_zero_range(h, wraps_end, sect_off) || !seal_all_zero_range(h, sect_off + sect_len, meta)) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "nonzero padding in the metadata block"); }
+    store_i64(box + BOX_FLAGS, flags);
+    store_i64(box + BOX_META_LEN, meta);
+    store_i64(box + BOX_MANIFEST_LEN, man_len);
+    store_i64(box + BOX_SIG_OFF, sig_off);
+    store_i64(box + BOX_SIG_LEN, sig_len);
+    store_i64(box + BOX_WRAP_OFF, wrap_off);
+    store_i64(box + BOX_WRAP_COUNT, wraps);
+    store_i64(box + BOX_SECTION_OFF, sect_off);
+    store_i64(box + BOX_SECTION_COUNT, sections);
+    store_i64(box + BOX_SIG_COUNT, sig_count);
+    store_i64(box + BOX_RECOVERY_COUNT, recovery);
+    $ret SEAL_OK;
+}
+$fn: seal_manifest_ptr(ptr box) -> ptr { $ret (load_i64(box + BOX_BASE) + 64) as ptr; }

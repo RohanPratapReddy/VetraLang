@@ -1,0 +1,258 @@
+# assemble.vtra : builds a container from a description held in memory and signs it. The random values (container id, content key,
+# ephemeral secrets, nonce prefixes) come in through the description so that the design's worked example can be reproduced;
+# seal_draw_random fills them from the operating system and refuses on failure. The result is parsed again by the reader before it is
+# returned, so a description that would give an invalid container is refused.
+
+# description slots
+$const: int64 PLAN_PRODUCT <- 0;            # zero terminated text
+$const: int64 PLAN_VERSION <- 8;
+$const: int64 PLAN_COUNTER <- 16;
+$const: int64 PLAN_SIGNED_AT <- 24;
+$const: int64 PLAN_NOT_AFTER <- 32;
+$const: int64 PLAN_SCOPES <- 40;
+$const: int64 PLAN_SEG_LOG <- 48;
+$const: int64 PLAN_TOOLCHAIN <- 56;         # zero terminated text or 0
+$const: int64 PLAN_TARGETS <- 64;           # the encoded target list (tag 15 value)
+$const: int64 PLAN_TARGETS_LEN <- 72;
+$const: int64 PLAN_PORTABLE <- 80;          # the 118 byte portable payload facts or 0
+$const: int64 PLAN_SECTION_COUNT <- 88;
+$const: int64 PLAN_SECTIONS <- 96;          # PLAN_SECTION_SIZE bytes each
+$const: int64 PLAN_PUBLISHER_SEED <- 104;
+$const: int64 PLAN_RECIPIENT_COUNT <- 112;  # 0 = sign only, sections stay in clear
+$const: int64 PLAN_RECIPIENTS <- 120;       # 32 byte Ed25519 public keys
+$const: int64 PLAN_CONTAINER_ID <- 128;     # 16 bytes
+$const: int64 PLAN_CONTENT_KEY <- 136;      # 32 bytes
+$const: int64 PLAN_EPHEMERALS <- 144;       # 32 bytes per recipient
+$const: int64 PLAN_SIZE <- 152;
+$const: int64 PLAN_SECTION_SIZE <- 48;      # 0 id, 8 kind, 16 target, 24 data, 32 length, 40 nonce prefix (16 bytes)
+
+$fn: seal_draw_random(ptr cx, ptr plan, ptr why) -> int64 {
+    $var: int64 n <- load_i64(plan + PLAN_RECIPIENT_COUNT);
+    $var: int64 sections <- load_i64(plan + PLAN_SECTION_COUNT);
+    $if (n < 0 || n > 4096 || sections < 0 || sections > 64) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "record count out of bounds"); }
+    $var: ptr id <- arena_alloc(cx, 16);
+    $var: ptr key <- arena_alloc(cx, 32);
+    $var: ptr ephemerals <- arena_alloc(cx, n * 32 + 32);
+    $var: bool good <- dcv_random(cx, id, 16) == 1 && dcv_random(cx, key, 32) == 1;
+    $var: int64 i <- 0;
+    $while (good && i < n) { good <- dcv_random(cx, ephemerals + i * 32, 32) == 1; i <- i + 1; }
+    i <- 0;
+    $while (good && i < sections) { good <- dcv_random(cx, (load_i64(plan + PLAN_SECTIONS) + i * PLAN_SECTION_SIZE + 40) as ptr, 16) == 1; i <- i + 1; }
+    $if (!good) { $ret seal_fail(why, SEAL_INTERNAL, "the operating system gave no random bytes"); }
+    store_i64(plan + PLAN_CONTAINER_ID, id as int64);
+    store_i64(plan + PLAN_CONTENT_KEY, key as int64);
+    store_i64(plan + PLAN_EPHEMERALS, ephemerals as int64);
+    $ret SEAL_OK;
+}
+$fn: seal_tlv(ptr w, int64 tag, ptr value, int64 len) -> void {
+    seal_put_le(w, tag, 2);
+    seal_put_le(w, len, 4);
+    seal_put(w, value, len);
+}
+$fn: seal_tlv_int(ptr cx, ptr w, int64 tag, int64 value, int64 len) -> void {
+    seal_put_le(w, tag, 2);
+    seal_put_le(w, len, 4);
+    seal_put_le(w, value, len);
+}
+$fn: seal_plan_bounds(ptr plan, ptr why) -> int64 {
+    $var: int64 sections <- load_i64(plan + PLAN_SECTION_COUNT);
+    $var: int64 recipients <- load_i64(plan + PLAN_RECIPIENT_COUNT);
+    $var: int64 seg <- load_i64(plan + PLAN_SEG_LOG);
+    $if (sections < 0 || sections > 64 || recipients < 0 || recipients > 4096 || seg < 12 || seg > 24) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "description out of bounds"); }
+    $if (str_len(load_i64(plan + PLAN_PRODUCT) as ptr) > 256 || str_len(load_i64(plan + PLAN_VERSION) as ptr) > 64) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "product or version too long"); }
+    $if (load_i64(plan + PLAN_TOOLCHAIN) != 0) { $if (str_len(load_i64(plan + PLAN_TOOLCHAIN) as ptr) > 1024) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "toolchain id too long"); } }
+    $if (load_i64(plan + PLAN_TARGETS_LEN) < 2 || load_i64(plan + PLAN_TARGETS_LEN) > 8192) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "target list out of bounds"); }
+    $var: int64 i <- 0;
+    $var: int64 total <- 0;
+    $while (i < sections) {
+        $var: int64 n <- load_i64((load_i64(plan + PLAN_SECTIONS) + i * PLAN_SECTION_SIZE) as ptr + 32);
+        $if (n < 0 || n > 268435456) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "section too large"); }
+        total <- total + n;
+        i <- i + 1;
+    }
+    $if (total > 268435456) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "sections too large"); }
+    $ret SEAL_OK;
+}
+# encrypts or copies the sections; bodies receives 24 bytes per section: stored pointer, stored length, segment count; entries receives
+# the 104 byte manifest entries
+$fn: seal_build_sections(ptr cx, ptr plan, ptr bodies, ptr entries) -> void {
+    $var: int64 encrypted <- 0;
+    $if (load_i64(plan + PLAN_RECIPIENT_COUNT) > 0) { encrypted <- 1; }
+    $var: int64 seg <- load_i64(plan + PLAN_SEG_LOG);
+    $var: int64 i <- 0;
+    $while (i < load_i64(plan + PLAN_SECTION_COUNT)) {
+        $var: ptr s <- (load_i64(plan + PLAN_SECTIONS) + i * PLAN_SECTION_SIZE) as ptr;
+        $var: ptr e <- entries + i * 104;
+        $var: ptr data <- load_i64(s + 24) as ptr;
+        $var: int64 plain <- load_i64(s + 32);
+        $var: int64 segments <- 0;
+        $var: int64 stored <- plain;
+        $if (encrypted != 0) { segments <- seal_segment_count(plain, seg); stored <- plain + 16 * segments; }
+        wr16(e, 0, load_i64(s));
+        wr16(e, 2, load_i64(s + 8));
+        wr16(e, 4, load_i64(s + 16));
+        $var: int64 flags <- 1 - encrypted;
+        # encrypted debug symbols are released only under a grant (container format, section kinds)
+        $if (encrypted != 0 && load_i64(s + 8) == 4) { flags <- 8; }
+        wr16(e, 6, flags);
+        store_i64(e + 8, plain);
+        store_i64(e + 16, stored);
+        sha256(cx, data, plain as uint64, e + 24);
+        $var: ptr body <- arena_alloc(cx, stored + 16);
+        $if (encrypted != 0) {
+            mem_copy(e + 88, s + 40, 16);
+            $var: ptr facts <- arena_alloc(cx, 32);
+            store_i64(facts, load_i64(plan + PLAN_CONTAINER_ID));
+            store_i64(facts + 8, load_i64(plan + PLAN_CONTENT_KEY));
+            store_i64(facts + 16, e as int64);
+            store_i64(facts + 24, seg);
+            $var: ptr marks <- arena_alloc(cx, 16);
+            seal_secret_enter(cx, marks);
+            seal_section_crypt(cx, facts, data, body, 0);
+            seal_secret_leave(cx, marks);
+        } $else { mem_copy(body, data, plain); }
+        sha256(cx, body, stored as uint64, e + 56);
+        store_i64(bodies + i * 24, body as int64);
+        store_i64(bodies + i * 24 + 8, stored);
+        store_i64(bodies + i * 24 + 16, segments);
+        i <- i + 1;
+    }
+}
+$fn: seal_build_manifest(ptr cx, ptr plan, ptr entries, int64 flags) -> ptr {
+    $var: int64 sections <- load_i64(plan + PLAN_SECTION_COUNT);
+    $var: ptr product <- load_i64(plan + PLAN_PRODUCT) as ptr;
+    $var: ptr version <- load_i64(plan + PLAN_VERSION) as ptr;
+    $var: ptr toolchain <- load_i64(plan + PLAN_TOOLCHAIN) as ptr;
+    $var: ptr w <- seal_writer(cx, 4096 + load_i64(plan + PLAN_TARGETS_LEN) + sections * 104);
+    seal_tlv(w, 1, load_i64(plan + PLAN_CONTAINER_ID) as ptr, 16);
+    seal_tlv_int(cx, w, 2, 1, 2);
+    seal_tlv_int(cx, w, 3, flags, 2);
+    seal_tlv(w, 4, product, str_len(product));
+    seal_tlv(w, 5, version, str_len(version));
+    seal_tlv_int(cx, w, 6, load_i64(plan + PLAN_COUNTER), 8);
+    seal_tlv_int(cx, w, 7, load_i64(plan + PLAN_SIGNED_AT), 8);
+    seal_tlv_int(cx, w, 8, load_i64(plan + PLAN_NOT_AFTER), 8);
+    seal_tlv_int(cx, w, 9, load_i64(plan + PLAN_SCOPES), 1);
+    $var: ptr algorithms <- arena_alloc(cx, 8);
+    store_u8(algorithms, 1); store_u8(algorithms + 1, 1); store_u8(algorithms + 2, 2); store_u8(algorithms + 3, 1); store_u8(algorithms + 4, 1);
+    seal_tlv(w, 10, algorithms, 5);
+    seal_tlv_int(cx, w, 11, load_i64(plan + PLAN_SEG_LOG), 1);
+    $if ((flags & SEAL_FLAG_ENCRYPTED) != 0) {
+        $var: ptr commit <- arena_alloc(cx, 32);
+        $var: ptr marks <- arena_alloc(cx, 16);
+        seal_secret_enter(cx, marks);
+        seal_key_commitment(cx, load_i64(plan + PLAN_CONTAINER_ID) as ptr, load_i64(plan + PLAN_CONTENT_KEY) as ptr, commit);
+        seal_secret_leave(cx, marks);
+        seal_tlv(w, 12, commit, 32);
+    }
+    $if (toolchain as int64 != 0) { seal_tlv(w, 13, toolchain, str_len(toolchain)); }
+    seal_tlv(w, 15, load_i64(plan + PLAN_TARGETS) as ptr, load_i64(plan + PLAN_TARGETS_LEN));
+    seal_put_le(w, 16, 2);
+    seal_put_le(w, 2 + sections * 104, 4);
+    seal_put_le(w, sections, 2);
+    seal_put(w, entries, sections * 104);
+    $if (load_i64(plan + PLAN_PORTABLE) != 0) { seal_tlv(w, 17, load_i64(plan + PLAN_PORTABLE) as ptr, 118); }
+    $ret w;
+}
+$fn: seal_write_header(ptr out, ptr layout) -> void {
+    mem_copy(out, "VSEAL", 5);
+    store_u8(out + 5, 13); store_u8(out + 6, 10); store_u8(out + 7, 26);
+    wr16(out, 8, 1);
+    wr16(out, 12, 1);
+    wr16(out, 14, load_i64(layout));
+    wr32(out, 16, load_i64(layout + 8));
+    wr32(out, 20, 64);
+    wr32(out, 24, load_i64(layout + 16));
+    wr32(out, 28, load_i64(layout + 24));
+    wr32(out, 32, 112);
+    wr32(out, 36, load_i64(layout + 32));
+    wr32(out, 40, load_i64(layout + 40) * 104);
+    wr32(out, 44, load_i64(layout + 48));
+    wr32(out, 48, load_i64(layout + 56) * 32);
+    wr16(out, 52, 1);
+    wr16(out, 54, load_i64(layout + 40));
+    wr16(out, 56, load_i64(layout + 56));
+    wr32(out, 60, seal_crc32c(out, 60));
+}
+$fn: seal_write_signature(ptr cx, ptr plan, ptr manifest, ptr record) -> void {
+    $var: ptr marks <- arena_alloc(cx, 16);
+    store_u8(record, 112); store_u8(record + 2, 1); store_u8(record + 3, 1);
+    seal_secret_enter(cx, marks);
+    $var: ptr seed <- load_i64(plan + PLAN_PUBLISHER_SEED) as ptr;
+    ed25519_pub(cx, seed, record + 8);
+    $var: ptr msg <- seal_publisher_message(cx, seal_bytes(manifest), seal_size(manifest));
+    $var: ptr a <- arena_alloc(cx, 32);
+    store_i64(a, seed as int64);
+    store_i64(a + 8, seal_bytes(msg) as int64);
+    store_i64(a + 16, seal_size(msg));
+    store_i64(a + 24, (record + 40) as int64);
+    ed25519_sign(cx, a);
+    seal_secret_leave(cx, marks);
+}
+# result: 0 container pointer, 8 length (container and trailer, a standalone file)
+$fn: seal_assemble(ptr cx, ptr plan, ptr result, ptr why) -> int64 {
+    $var: int64 r <- seal_plan_bounds(plan, why);
+    $if (r != SEAL_OK) { $ret r; }
+    $var: int64 sections <- load_i64(plan + PLAN_SECTION_COUNT);
+    $var: int64 recipients <- load_i64(plan + PLAN_RECIPIENT_COUNT);
+    $var: int64 flags <- 0;
+    $if (recipients > 0) { flags <- SEAL_FLAG_ENCRYPTED; }
+    $var: ptr bodies <- arena_alloc(cx, sections * 24 + 24);
+    $var: ptr entries <- arena_alloc(cx, sections * 104 + 104);
+    seal_build_sections(cx, plan, bodies, entries);
+    $var: ptr manifest <- seal_build_manifest(cx, plan, entries, flags);
+    $var: ptr layout <- arena_alloc(cx, 64);
+    $var: int64 sig_off <- 64 + seal_round_up(seal_size(manifest), 64);
+    $var: int64 wrap_off <- sig_off + 128;
+    $var: int64 sect_off <- wrap_off + seal_round_up(recipients * 104, 64);
+    $var: int64 meta <- sect_off + seal_round_up(sections * 32, 64);
+    $if (meta > SEAL_META_LIMIT) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "metadata block too large"); }
+    store_i64(layout, flags); store_i64(layout + 8, meta); store_i64(layout + 16, seal_size(manifest));
+    store_i64(layout + 24, sig_off); store_i64(layout + 32, wrap_off); store_i64(layout + 40, recipients);
+    store_i64(layout + 48, sect_off); store_i64(layout + 56, sections);
+    $var: int64 end <- meta;
+    $var: int64 i <- 0;
+    $while (i < sections) { end <- seal_round_up(end, 64) + load_i64(bodies + i * 24 + 8); i <- i + 1; }
+    $var: int64 trailer <- seal_round_up(end, 16);
+    $var: ptr out <- arena_alloc(cx, trailer + 32);
+    seal_write_header(out, layout);
+    mem_copy(out + 64, seal_bytes(manifest), seal_size(manifest));
+    seal_write_signature(cx, plan, manifest, out + sig_off);
+    $var: ptr context <- arena_alloc(cx, 24);
+    store_i64(context, load_i64(plan + PLAN_CONTAINER_ID));
+    store_i64(context + 8, (out + 64) as int64);
+    store_i64(context + 16, seal_size(manifest));
+    i <- 0;
+    $while (i < recipients) {
+        $var: ptr secrets <- arena_alloc(cx, 16);
+        store_i64(secrets, load_i64(plan + PLAN_CONTENT_KEY));
+        store_i64(secrets + 8, load_i64(plan + PLAN_EPHEMERALS) + i * 32);
+        $var: ptr who <- (load_i64(plan + PLAN_RECIPIENTS) + i * 32) as ptr;
+        $if (!seal_wrap_create(cx, context, who, secrets, out + wrap_off + i * 104)) { mem_zero(out, trailer + 32); $ret seal_fail(why, SEAL_NO_RECIPIENT, "a recipient public key is not usable"); }
+        i <- i + 1;
+    }
+    end <- meta;
+    i <- 0;
+    $while (i < sections) {
+        $var: int64 off <- seal_round_up(end, 64);
+        $var: int64 stored <- load_i64(bodies + i * 24 + 8);
+        mem_copy(out + off, load_i64(bodies + i * 24) as ptr, stored);
+        $var: ptr t <- out + sect_off + i * 32;
+        mem_copy(t, entries + i * 104, 8);
+        store_i64(t + 8, off);
+        store_i64(t + 16, stored);
+        wr32(t, 24, load_i64(bodies + i * 24 + 16));
+        end <- off + stored;
+        i <- i + 1;
+    }
+    $var: ptr tail <- out + trailer;
+    mem_copy(tail, "VSEALTRL", 8);
+    store_i64(tail + 16, trailer);
+    wr32(tail, 24, seal_crc32c(tail, 24));
+    $var: ptr box <- arena_alloc(cx, BOX_SIZE);
+    r <- seal_parse(box, out, trailer + 32, why);
+    $if (r != SEAL_OK) { mem_zero(out, trailer + 32); $ret r; }
+    store_i64(result, out as int64);
+    store_i64(result + 8, trailer + 32);
+    $ret SEAL_OK;
+}

@@ -1,0 +1,66 @@
+# open.vtra : V11 to V13. Callers must have passed seal_verify on the same bytes. The recipient is given as an Ed25519 seed held in
+# memory; no key store of the design is available (see keystore refusal in the command package), so no command calls this.
+
+# V11 and V12: finds the wrap of this recipient, opens it and checks the key commitment. key receives the content key only on success.
+$fn: seal_content_key(ptr cx, ptr box, ptr seed, ptr key, ptr why) -> int64 {
+    $var: ptr marks <- arena_alloc(cx, 16);
+    $var: ptr opened <- arena_alloc(cx, 32);
+    seal_secret_enter(cx, marks);
+    $var: ptr public <- arena_alloc(cx, 32);
+    ed25519_pub(cx, seed, public);
+    $var: ptr id <- arena_alloc(cx, 16);
+    dcv_key_id(cx, public, id);
+    $var: ptr context <- arena_alloc(cx, 24);
+    store_i64(context, load_i64(box + BOX_ID));
+    store_i64(context + 8, seal_manifest_ptr(box) as int64);
+    store_i64(context + 16, load_i64(box + BOX_MANIFEST_LEN));
+    $var: int64 result <- SEAL_NO_RECIPIENT;
+    $var: int64 i <- 0;
+    $while (i < load_i64(box + BOX_WRAP_COUNT) && result != SEAL_OK) {
+        $var: ptr w <- seal_wrap_record(box, i);
+        $if (mem_eq(w + 8, id, 16)) {
+            result <- SEAL_DECRYPT_FAILED;
+            $var: ptr candidate <- arena_alloc(cx, 32);
+            $if (seal_wrap_open(cx, context, seed, w, candidate)) {
+                $var: ptr commit <- arena_alloc(cx, 32);
+                seal_key_commitment(cx, load_i64(box + BOX_ID) as ptr, candidate, commit);
+                $if (seal_ct_equal(commit, load_i64(box + BOX_COMMIT) as ptr, 32)) { mem_copy(opened, candidate, 32); result <- SEAL_OK; }
+            }
+        }
+        i <- i + 1;
+    }
+    seal_secret_leave(cx, marks);
+    $if (result == SEAL_OK) { mem_copy(key, opened, 32); }
+    mem_zero(opened, 32);
+    $if (result == SEAL_NO_RECIPIENT) { $ret seal_fail(why, result, "no wrap record for this key"); }
+    $if (result != SEAL_OK) { $ret seal_fail(why, result, "the content key could not be opened"); }
+    $ret SEAL_OK;
+}
+# V13 for the section at manifest index i; out has room for pt_len bytes and is zero after any failure
+$fn: seal_open_section(ptr cx, ptr box, ptr request, ptr out, ptr why) -> int64 {
+    $var: int64 i <- load_i64(request);
+    $var: ptr key <- load_i64(request + 8) as ptr;
+    $if (i < 0 || i >= load_i64(box + BOX_SECTION_COUNT)) { $ret seal_fail(why, SEAL_INTERNAL, "no such section"); }
+    $var: ptr e <- seal_section_entry(box, i);
+    $var: int64 flags <- seal_le16(e + 6);
+    $if ((flags & 8) != 0) { $ret seal_fail(why, SEAL_GRANT_REQUIRED, "the section needs a grant and grants are not supported"); }
+    $var: int64 plain <- seal_le64(e + 8);
+    $var: ptr data <- seal_section_data(box, i);
+    $if ((flags & 1) != 0) { mem_copy(out, data, plain); }
+    $else {
+        $var: ptr facts <- arena_alloc(cx, 32);
+        store_i64(facts, load_i64(box + BOX_ID));
+        store_i64(facts + 8, key as int64);
+        store_i64(facts + 16, e as int64);
+        store_i64(facts + 24, load_i64(box + BOX_SEG_LOG));
+        $var: ptr marks <- arena_alloc(cx, 16);
+        seal_secret_enter(cx, marks);
+        $var: bool good <- seal_section_crypt(cx, facts, data, out, 1);
+        seal_secret_leave(cx, marks);
+        $if (!good) { $ret seal_fail(why, SEAL_DECRYPT_FAILED, "a segment tag does not verify"); }
+    }
+    $var: ptr digest <- arena_alloc(cx, 32);
+    sha256(cx, out, plain as uint64, digest);
+    $if (!seal_ct_equal(digest, e + 24, 32)) { mem_zero(out, plain); $ret seal_fail(why, SEAL_MANIFEST_MISMATCH, "plaintext differs from the signed digest"); }
+    $ret SEAL_OK;
+}

@@ -1,0 +1,58 @@
+# derive.vtra : byte strings built for the primitives, HKDF calls and strict Ed25519. Every primitive is the compiler's
+# (sha256, hkdf_sha256, ed25519_verify, ed_pub_valid); nothing cryptographic is implemented here.
+
+# a growing writer over a block whose capacity the caller computed
+$fn: seal_writer(ptr cx, int64 cap) -> ptr {
+    $var: ptr w <- arena_alloc(cx, 16);
+    store_i64(w, arena_alloc(cx, cap + 8) as int64);
+    $ret w;
+}
+$fn: seal_put(ptr w, ptr s, int64 n) -> void { bb_put(w, s, n as uint64); }
+$fn: seal_put_le(ptr w, int64 v, int64 n) -> void { bb_le(w, v as uint64, n as uint64); }
+# a domain string without its zero byte, or with it
+$fn: seal_put_text(ptr w, ptr s) -> void { bb_put(w, s, str_len(s) as uint64); }
+$fn: seal_put_domain(ptr w, ptr s) -> void { bb_tag(w, s); }
+$fn: seal_bytes(ptr w) -> ptr { $ret load_i64(w) as ptr; }
+$fn: seal_size(ptr w) -> int64 { $ret load_i64(w + 8); }
+
+$fn: seal_expand(ptr cx, ptr salt, int64 salt_len, ptr ikm, ptr info, ptr out) -> void {
+    $var: ptr d <- arena_alloc(cx, 32);
+    store_i64(d, seal_bytes(info) as int64);
+    store_i64(d + 8, seal_size(info));
+    store_i64(d + 16, load_i64(info + 16));
+    store_i64(d + 24, out as int64);
+    hkdf_sha256(cx, salt, salt_len as uint64, ikm, 32, d);
+}
+# an info writer that also records the wanted output length
+$fn: seal_info(ptr cx, int64 want) -> ptr {
+    $var: ptr w <- arena_alloc(cx, 24);
+    store_i64(w, arena_alloc(cx, 160) as int64);
+    store_i64(w + 16, want);
+    $ret w;
+}
+
+# strict verification: S below the group order (checked by ed25519_verify), A and R canonical, on the curve and not of small order
+$fn: seal_verify_strict(ptr cx, ptr public, ptr msg, int64 n, ptr sig) -> bool {
+    $if (!ed_pub_valid(cx, public)) { $ret false; }
+    $if (!ed_pub_valid(cx, sig)) { $ret false; }
+    $var: ptr a <- arena_alloc(cx, 32);
+    store_i64(a, public as int64);
+    store_i64(a + 8, msg as int64);
+    store_i64(a + 16, n);
+    store_i64(a + 24, sig as int64);
+    $ret ed25519_verify(cx, a) == 1;
+}
+$fn: seal_publisher_message(ptr cx, ptr manifest, int64 n) -> ptr {
+    $var: ptr w <- seal_writer(cx, n + 64);
+    seal_put_domain(w, "vetra-seal/v1/manifest");
+    seal_put(w, manifest, n);
+    $ret w;
+}
+$fn: seal_cosign_message(ptr cx, int64 role, ptr manifest, int64 n, ptr publisher_sig) -> ptr {
+    $var: ptr w <- seal_writer(cx, n + 128);
+    seal_put_domain(w, "vetra-seal/v1/cosig");
+    seal_put_le(w, role, 1);
+    seal_put(w, manifest, n);
+    seal_put(w, publisher_sig, 64);
+    $ret w;
+}

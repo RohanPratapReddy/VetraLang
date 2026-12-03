@@ -1,0 +1,27 @@
+# keys_command.vtra : `vetra keys`. Only `fingerprint` of a public key works: it needs no key store. The key stores of the design are
+# operating system or hardware stores, or a file vault whose passphrase function (Argon2) is not available to this unit, so every other
+# subcommand refuses. No private key is read, written or printed anywhere in this tool.
+
+$fn: keys_known(ptr w) -> bool {
+    $if (cmd_is(w, "init") || cmd_is(w, "show") || cmd_is(w, "list") || cmd_is(w, "export-public") || cmd_is(w, "import-public")) { $ret true; }
+    $if (cmd_is(w, "trust") || cmd_is(w, "untrust") || cmd_is(w, "revoke") || cmd_is(w, "rotate") || cmd_is(w, "retire")) { $ret true; }
+    $ret cmd_is(w, "enroll") || cmd_is(w, "backup") || cmd_is(w, "restore") || cmd_is(w, "sync-revocations");
+}
+$fn: keys_main(ptr cx, ptr line, int64 from) -> int64 {
+    $var: int64 argc <- load_i64(line);
+    $var: ptr argv <- load_i64(line + 8) as ptr;
+    $if (from >= argc) { $ret cmd_bad_flag("vetra keys", "expected a subcommand"); }
+    $var: ptr word <- cmd_arg(argv, from);
+    $if (cmd_is(word, "fingerprint")) {
+        $if (argc != from + 2) { $ret cmd_bad_flag("vetra keys fingerprint", "expected one public key of 64 hexadecimal digits"); }
+        $var: ptr key <- arena_alloc(cx, 32);
+        $if (!seal_hex_exact(cmd_arg(argv, from + 1), key, 32)) { $ret cmd_bad_flag("vetra keys fingerprint", "expected one public key of 64 hexadecimal digits (.vkey files are not read)"); }
+        $if (!ed_pub_valid(cx, key)) { $ret cmd_bad_flag("vetra keys fingerprint", "not a usable Ed25519 public key"); }
+        $var: ptr id <- arena_alloc(cx, 16);
+        dcv_key_id(cx, key, id);
+        out_str(1, "key_id "); seal_print_hex(1, id, 16); out_str(1, "\n");
+        $ret EXIT_OK;
+    }
+    $if (!keys_known(word)) { out_str(2, "[E9231] ERR_CLI_UNKNOWN_COMMAND vetra keys: unknown subcommand\n"); $ret EXIT_USAGE; }
+    $ret seal_refuse("vetra keys", SEAL_KEYSTORE_UNAVAILABLE, "no supported key store is built; nothing was created or changed");
+}

@@ -1,0 +1,85 @@
+# records.vtra : V3, the signature table, the wrap table and the section table; then the whole V1 to V3 entry point.
+
+$fn: seal_parse_signatures(ptr box, ptr why) -> int64 {
+    $var: ptr t <- (load_i64(box + BOX_BASE) + load_i64(box + BOX_SIG_OFF)) as ptr;
+    $var: int64 len <- load_i64(box + BOX_SIG_LEN);
+    $var: int64 at <- 0;
+    $var: int64 i <- 0;
+    $var: int64 publishers <- 0;
+    $while (i < load_i64(box + BOX_SIG_COUNT)) {
+        $if (len - at < 112) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "signature record cut short"); }
+        $var: ptr e <- t + at;
+        $var: int64 rec <- seal_le16(e);
+        $var: int64 cert <- seal_le16(e + 104);
+        $var: int64 role <- load_u8(e + 2) as int64;
+        $if (rec != 112 + seal_round_up(cert, 8) || rec > len - at) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "signature record length"); }
+        $if (role < 1 || role > 4 || load_u8(e + 3) != 1) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "signature record role or algorithm"); }
+        $if (!seal_ct_zero(e + 4, 4) || !seal_ct_zero(e + 106, 6) || !seal_all_zero_range(e, 112 + cert, rec)) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "reserved bytes of a signature record"); }
+        $if (role == 1) { publishers <- publishers + 1; store_i64(box + BOX_PUBLISHER, e as int64); }
+        at <- at + rec;
+        i <- i + 1;
+    }
+    $if (at != len || publishers != 1) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "signature table needs exactly one publisher record and no other bytes"); }
+    $ret SEAL_OK;
+}
+$fn: seal_wrap_record(ptr box, int64 i) -> ptr { $ret (load_i64(box + BOX_BASE) + load_i64(box + BOX_WRAP_OFF) + i * 104) as ptr; }
+$fn: seal_parse_wraps(ptr box, ptr why) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < load_i64(box + BOX_WRAP_COUNT)) {
+        $var: ptr e <- seal_wrap_record(box, i);
+        $if (seal_le16(e) != 104 || load_u8(e + 2) != 1 || (load_u8(e + 3) as int64) > 1 || !seal_ct_zero(e + 4, 4)) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "malformed wrap record"); }
+        i <- i + 1;
+    }
+    $ret SEAL_OK;
+}
+$fn: seal_table_entry(ptr box, int64 manifest_index) -> ptr {
+    $ret (load_i64(box + BOX_BASE) + load_i64(box + BOX_TABLE_OF + manifest_index * 8)) as ptr;
+}
+$fn: seal_section_data(ptr box, int64 manifest_index) -> ptr {
+    $ret (load_i64(box + BOX_BASE) + seal_le64(seal_table_entry(box, manifest_index) + 8)) as ptr;
+}
+# the section table follows the manifest order of ids in any permutation; locators must agree with the manifest, sections must lie after
+# the metadata block, 64 byte aligned, without overlap, and every byte outside them must be zero
+$fn: seal_parse_sections(ptr box, ptr why) -> int64 {
+    $var: ptr h <- load_i64(box + BOX_BASE) as ptr;
+    $var: int64 count <- load_i64(box + BOX_SECTION_COUNT);
+    $var: int64 len <- load_i64(box + BOX_LEN);
+    $var: int64 end <- load_i64(box + BOX_META_LEN);
+    $var: int64 i <- 0;
+    $while (i < count) {
+        $var: int64 where <- load_i64(box + BOX_SECTION_OFF) + i * 32;
+        $var: ptr t <- h + where;
+        $var: int64 m <- seal_find_section(box, seal_le16(t));
+        $if (m < 0) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "section table names an unknown section"); }
+        $if (load_i64(box + BOX_TABLE_OF + m * 8) != 0) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "section listed twice"); }
+        store_i64(box + BOX_TABLE_OF + m * 8, where);
+        $var: ptr e <- seal_section_entry(box, m);
+        $var: int64 off <- seal_le64(t + 8);
+        $var: int64 stored <- seal_le64(t + 16);
+        $var: int64 segs <- 0;
+        $if ((seal_le16(e + 6) & 1) == 0) { segs <- seal_segment_count(seal_le64(e + 8), load_i64(box + BOX_SEG_LOG)); }
+        $if (!mem_eq(t, e, 8) || stored != seal_le64(e + 16) || seal_le32(t + 24) != segs || seal_le32(t + 28) != 0) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "section table disagrees with the manifest"); }
+        # sections are stored in table order, so one running end proves that none overlap
+        $if (off < end || (off & 63) != 0 || off > len || stored > len - off) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "section out of bounds or overlapping"); }
+        $if (!seal_all_zero_range(h, end, off)) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "nonzero bytes between sections"); }
+        end <- off + stored;
+        i <- i + 1;
+    }
+    $if (!seal_all_zero_range(h, end, len)) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "nonzero bytes before the trailer"); }
+    $ret SEAL_OK;
+}
+
+# V1 to V3. box is a zeroed block of BOX_SIZE bytes; data/n stay owned by the caller and must not change while the view is in use.
+$fn: seal_parse(ptr box, ptr data, int64 n, ptr why) -> int64 {
+    $var: int64 r <- seal_parse_frame(box, data, n, why);
+    $if (r != SEAL_OK) { $ret r; }
+    r <- seal_parse_header(box, why);
+    $if (r != SEAL_OK) { $ret r; }
+    r <- seal_parse_manifest(box, why);
+    $if (r != SEAL_OK) { $ret r; }
+    r <- seal_parse_signatures(box, why);
+    $if (r != SEAL_OK) { $ret r; }
+    r <- seal_parse_wraps(box, why);
+    $if (r != SEAL_OK) { $ret r; }
+    $ret seal_parse_sections(box, why);
+}

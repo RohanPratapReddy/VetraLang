@@ -1,0 +1,19 @@
+# checksum.vtra : CRC-32C (reflected polynomial 0x82F63B78) of the container header and trailer. It is a framing check, not a security
+# check. vre/vlib/_base/crypto/hash/checksum/crc.vtra has the library CRC family, but it takes slices that a seed dialect unit cannot
+# build, so this bit by bit loop exists until this tool is written in the full language.
+$fn: seal_crc32c(ptr p, int64 n) -> int64 {
+    $var: int64 crc <- 0xFFFFFFFF;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        crc <- crc ^ (load_u8(p + i) as int64);
+        $var: int64 k <- 0;
+        $while (k < 8) {
+            $var: int64 low <- crc & 1;
+            crc <- crc >&s 1;
+            $if (low != 0) { crc <- crc ^ 0x82F63B78; }
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+    $ret crc ^ 0xFFFFFFFF;
+}
