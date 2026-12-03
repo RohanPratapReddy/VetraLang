@@ -2987,6 +2987,8 @@ $fn:"sum_sq_rust"(&Arr[int32:5] a) -> int64 {
 
 Base version: Go 1.22 language semantics (per-iteration loop variables, range over integers) as accepted by the pinned `go_tool`. Goroutines lower to `$routine` (or `$micro_routine` when stack depth is bounded), channels to `chan` ops, `select` to `$select`, `defer` to `$defer`, as in Section 11. The Go runtime and scheduler are not embedded; there is no cgo callback path (Section 6.2).
 
+End-to-end lowering of Go to VBF and DCVBF (design, add-only; the base subset below stays normative): [`../platform/vdk/translational/go-lowering/0-index.md`](../platform/vdk/translational/go-lowering/0-index.md).
+
 ### 26.6.1 Base subset
 
 | Construct | Level | Note |
