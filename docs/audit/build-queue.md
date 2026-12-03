@@ -15,16 +15,17 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 2 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
-| 3 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 4 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 5 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 6 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 7 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 8 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 9 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 10 | `mvc` ARM64 and RISC-V back ends, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
+| 1 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` | K list |
+| 2 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 3 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
+| 4 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 5 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 6 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 7 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 8 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 9 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 10 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 11 | `mvc` ARM64 and RISC-V back ends, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -73,6 +74,15 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Tar reader refuses links, devices and extended headers, so most real images; compressed layers and extraction unbuilt; WASI, wasm imports and floats, other virtio devices unbuilt.
 - Confirmed by the owner (2026-12-03): enclave report data encodes the key length as 8 bytes little endian, nonce at least 16 bytes. Next pass records it in `docs/non-std/virt`.
 - Elsewhere: `sys_quota_path` has no length check (system libraries, sent); tar reader treats a zero limit as unlimited (service libraries); lists inside structures are shared (compiler VF-02).
+
+### K: installation key limits (`installation-key.md`; owner queued them 2026-12-03)
+- Development builds: `sign` and `verify` trap in `pq_mldsa_verify` (sent to the running system libraries pass). Done when `keys_test.vtra` passes in both profiles.
+- Clone detection: look for marks that change on a clone or snapshot of a whole machine (virtual machine generation identifier where the hypervisor offers one, others readable without privilege). A byte exact clone with identical marks cannot be detected from inside: keep `strip` and `renew`, and say so.
+- Containers: test in `release-key.yml` with real containers on the GitHub runner (nothing is installed on the development host). Virtual machine moves and WSL need the owner's machines: write the test steps and keep them listed as untested.
+- Password on the private key: Argon2 based encryption of the private file, with `sign` asking for it and an explicit option for unattended use. Fails closed if the library part is not verified against published vectors.
+- `vetra` forwards the key words to `vetra_key` (`vdk/tools/vcmd`).
+- Sealing uses the installation key: hybrid Ed25519 and ML-DSA signatures (R7-SEAL-09, reserved in the design); existing Ed25519 verification must not weaken. Write the format into `docs/platform/seal`, then build. Signing is still blocked in the sealing item on Argon2.
+- Speed: key generation takes about 35 seconds, nearly all in the two prime searches. Faster arithmetic and sieving; the primes and seeds must stay identical (existing known answers).
 
 ### Y: system libraries (running; resume list at the top of `system.vcf`)
 - High: `pq_mldsa_verify` traps in development builds (`vetra_key sign` and `verify` work only in release); sent to the running pass.
