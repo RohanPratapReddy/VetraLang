@@ -859,6 +859,13 @@ $fn: vndi_quarantine_release(&naming_session s, &composite_name name, &$list[uin
 
 $fn: vndi_needs_signature(naming_scheme kind) -> bool { $ret kind != naming_scheme::memory_scheme && kind != naming_scheme::local_scheme; }
 
+# the origin of data that no signature covers
+$fn: vndi_unsigned_origin(&mount_entry m) -> provenance {
+    $if (m.url.kind == naming_scheme::dns_scheme || m.url.kind == naming_scheme::ldap_scheme) { $ret vndi_provenance(vndi_origin_unauthenticated, m.url.authority_text(), 0); }
+    $if (m.url.kind == naming_scheme::file_scheme) { $ret vndi_provenance(vndi_origin_transport, m.identity, 0); }
+    $ret vndi_provenance(vndi_origin_local, "", 0);
+}
+
 # SG1 in its stated order. The record and envelope are the private copy that is later decoded (requirement PI11).
 $fn: vndi_verify_record(&mut session_state st, &mount_entry m, &composite_name name, &record_value record, &signed_envelope envelope) -> Result[provenance, naming_fault] {
     $if (record.encoded.len() > vndi_limit_record_bytes || envelope.statement.len() > 4096) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
@@ -1114,8 +1121,11 @@ $fn: vndi_mount_connection(&mut session_state st, uint64 mount) -> Result[provid
     setup.initial_timeout_ns <- m.initial_timeout_ns;
     setup.retries <- m.retries;
     setup.recursion <- m.recursion;
-    $if (m.url.kind == naming_scheme::ldaps_scheme || m.url.kind == naming_scheme::ldap_scheme || m.url.kind == naming_scheme::registry_scheme) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
-    $if (m.url.kind == naming_scheme::dns_scheme) {
+    setup.base <- m.base;
+    setup.connect_deadline_ns <- m.connect_deadline_ns;
+    $if (m.url.kind == naming_scheme::ldaps_scheme || m.url.kind == naming_scheme::registry_scheme) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
+    $if (m.url.kind == naming_scheme::ldap_scheme && (m.method != authentication_method::anonymous_method || m.credential_id.is_some())) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_TRANSPORT_SECURITY_REQUIRED)); }
+    $if (m.url.kind == naming_scheme::dns_scheme || m.url.kind == naming_scheme::ldap_scheme) {
         $var: Option[uint64] rule <- st.environment.policy.rule_for(m.url.kind, m.url.authority_host, m.url.authority_port);
         $if (rule.is_none()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_POLICY_DENIED)); }
         $if (st.config.tls != tls_mode::cleartext_where_policy_allows || !st.environment.policy.schemes[rule.unwrap()].cleartext) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_POLICY_DENIED)); }
@@ -1259,7 +1269,7 @@ $async $fn: vndi_locate(&context c, uint64 mount, &composite_name start, bool fo
         }
         out.entry <- a.entry;
         $var: naming_scheme kind <- st.mounts[mount].entry.url.kind;
-        $if (kind == naming_scheme::dns_scheme) {
+        $if (kind == naming_scheme::dns_scheme || kind == naming_scheme::ldap_scheme) {
             out.origin <- vndi_provenance(vndi_origin_unauthenticated, st.mounts[mount].entry.url.authority_text(), 0);
             $var: uint64 ttl <- out.entry.ttl_ns;
             $if (ttl > st.config.cache.ttl_max_ns) { ttl <- st.config.cache.ttl_max_ns; }
@@ -1593,7 +1603,7 @@ $async $fn: vndi_list_bindings(&context c, &composite_name name, &page_request p
             row.binding.version <- p.entries[i].version;
             row.binding.record <- vndi_record_copy(&p.entries[i].value.record);
             row.binding.link <- p.entries[i].value.link.copy();
-            row.binding.origin <- vndi_provenance(vndi_origin_local, "", 0);
+            row.binding.origin <- vndi_unsigned_origin(&st.mounts[r.mount].entry);
             $var: bool shown <- true;
             $if (p.entries[i].value.kind == value_kind::record_kind && vndi_needs_signature(st.mounts[r.mount].entry.url.kind)) {
                 $var: composite_name child <- target.copy();
@@ -1770,8 +1780,7 @@ $async $fn: vndi_run_search(&context c, &composite_name base, &search_request re
             $var: search_entry e;
             e.name <- p.entries[i].name.copy();
             e.version <- p.entries[i].version;
-            e.origin <- vndi_provenance(vndi_origin_local, "", 0);
-            $if (vndi_needs_signature(st.mounts[r.mount].entry.url.kind)) { e.origin <- vndi_provenance(vndi_origin_transport, st.mounts[r.mount].entry.identity, 0); }
+            e.origin <- vndi_unsigned_origin(&st.mounts[r.mount].entry);
             $var: $list[str] operational;
             $var: bool secret <- c.session.grant.permits(naming_action::read_secret_action, &t);
             e.attributes <- vndi_select_attributes(&p.entries[i].attributes, &request.controls.pick, &operational, secret);
@@ -2333,4 +2342,56 @@ $async $fn: vndi_import_apply(&context c, &pending_set pending, bool dry_run, &o
 $fn: vndi_exit_code(vndi_error code) -> uint8 {
     $if (code == vndi_error::ERR_VNDI_TIME_LIMIT) { $ret 124; }
     $ret 1;
+}
+
+# ----------------------------------------------------------------------------
+# endpoint discovery (document twelve): an explicit program step over service attributes read through a name system
+# mount. Candidates that policy does not already list are dropped, so discovery never adds authority.
+# ----------------------------------------------------------------------------
+
+$struct: discovered_endpoint { str host; uint16 port; uint32 priority; uint32 weight; }
+
+$fn: vndi_discover_endpoints(&naming_session s, naming_scheme kind, &attribute_set found) -> Result[$list[discovered_endpoint], naming_fault] {
+    vndi_session_alive(s)?;
+    $var: &mut session_state st <- vndi_state(s);
+    $var: $list[discovered_endpoint] out;
+    $match (found.get("SRV")) {
+        Some(a) => {
+            $var: uint64 i <- 0;
+            $while (i < a.values.len()) {
+                # presentation form: priority weight port target
+                $if (vndi_utf8_valid(&a.values[i])) {
+                    $var: $list[str] words <- vndi_split(vndi_list_str(&a.values[i]), 32);
+                    $if (words.len() == 4) {
+                        $var: Option[uint64] priority <- vndi_parse_u64(words[0], 65535);
+                        $var: Option[uint64] weight <- vndi_parse_u64(words[1], 65535);
+                        $var: Option[uint64] port <- vndi_parse_u64(words[2], 65535);
+                        $var: str host <- vndi_lower_str(words[3]);
+                        $if (host.len() > 1 && host.byte_at(host.len() - 1) == 46) { host <- vndi_sub(host, 0, host.len() - 1); }
+                        $if (priority.is_some() && weight.is_some() && port.is_some() && st.environment.policy.rule_for(kind, host, port.unwrap() as uint16).is_some() && s.grant.names_authority(kind, host + ":" + (port.unwrap() as str))) {
+                            $var: discovered_endpoint e;
+                            e.host <- host;
+                            e.port <- port.unwrap() as uint16;
+                            e.priority <- priority.unwrap() as uint32;
+                            e.weight <- weight.unwrap() as uint32;
+                            # lowest priority first, then highest weight
+                            $var: $list[discovered_endpoint] next;
+                            $var: bool placed <- false;
+                            $var: uint64 k <- 0;
+                            $while (k < out.len()) {
+                                $if (!placed && (e.priority < out[k].priority || (e.priority == out[k].priority && e.weight > out[k].weight))) { next.push(e); placed <- true; }
+                                next.push(out[k]);
+                                k <- k + 1;
+                            }
+                            $if (!placed) { next.push(e); }
+                            out <- next;
+                        }
+                    }
+                }
+                i <- i + 1;
+            }
+        }
+        None => { }
+    }
+    $ret Ok(out);
 }
