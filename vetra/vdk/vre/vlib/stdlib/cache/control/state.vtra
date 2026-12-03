@@ -1,0 +1,119 @@
+$lang: 6;
+# cache.vtra : ModelStateCache over four layers of up to four slots (sections 1.2, 3 and 4). A slot keeps a length counter and a state version in place of tensors, so every update rule, crop rule, checkpoint ring, quantization check and tier move is observable. Tensors and DMA are blocked.
+$import: ../errors;
+$import: ./lifecycle;
+$import: ./schema;
+$const: uint64 MS_LAYERS <- 4;
+$const: uint64 MS_SLOTS <- 4;
+$const: uint64 MS_RING <- 4;
+$struct: ModelState {
+    uint64 nlayers; Arr[uint64:4] nslots; Arr[uint64:16] rule; Arr[uint64:16] crop; Arr[uint64:16] pos; Arr[uint64:16] qfmt; Arr[uint64:16] tier; Arr[uint64:16] seq; Arr[uint64:16] cap; Arr[int64:16] state;
+    Arr[int64:64] ring; Arr[uint64:16] ring_n; Arr[uint64:16] ring_len; Arr[uint64:16] written; Arr[uint64:4] stride; uint64 max_cap; Arr[uint64:8] batch_row; uint64 batch; uint64 busy; bool is_static; uint64 sink;
+}
+$fn:"ms_slot"(uint64 layer, uint64 slot) -> uint64 { $ret layer * MS_SLOTS + slot; }
+$fn:"ms_from_specs"(&ModelState m, &[LayerCacheSpec] specs) -> int64 {
+    $var: uint64 l <- 0; $var: uint64 s <- 0; $var: uint64 k <- 0;
+    $if (specs.len() > MS_LAYERS) { $ret ERR_CACHE_STATIC_CAPACITY_EXCEEDED; }
+    m.nlayers <- specs.len(); m.batch <- 1; m.busy <- 0; m.max_cap <- 0; m.is_static <- false; m.sink <- 0;
+    $var: uint64 i <- 0; $while (i < 8) { m.batch_row[i] <- i; i += 1; }
+    $while (l < specs.len()) {
+        m.nslots[l] <- specs[l].nslots; m.stride[l] <- specs[l].checkpoint_stride; s <- 0;
+        $while (s < specs[l].nslots) {
+            k <- ms_slot(l, s);
+            $if (!quant_valid(&specs[l].slots[s].quant)) { $ret ERR_CACHE_QUANT_UNSUPPORTED; }
+            m.rule[k] <- specs[l].slots[s].update_rule; m.crop[k] <- specs[l].slots[s].crop_rule; m.pos[k] <- specs[l].slots[s].pos_encoding;
+            m.qfmt[k] <- specs[l].slots[s].quant.format; m.tier[k] <- specs[l].slots[s].tier;
+            m.seq[k] <- 0; m.cap[k] <- specs[l].max_seq_cap; m.state[k] <- 0; m.ring_n[k] <- 0; m.ring_len[k] <- 0; m.written[k] <- 0;
+            $if (specs[l].max_seq_cap > m.max_cap) { m.max_cap <- specs[l].max_seq_cap; }
+            s += 1;
+        }
+        l += 1;
+    }
+    $ret 0;
+}
+$fn:"ms_checkpoint"(&ModelState m, uint64 k) { $var: uint64 at <- k * MS_RING + m.ring_n[k] % MS_RING; m.ring[at] <- m.state[k]; m.ring_n[k] += 1; $if (m.ring_len[k] < MS_RING) { m.ring_len[k] += 1; } }
+# update: apply the slot rule with n new items; static slots accept one write
+$fn:"ms_update_slot"(&ModelState m, uint64 layer, uint64 slot, uint64 n, int64 delta) -> int64 {
+    $var: uint64 k <- ms_slot(layer, slot); $var: uint64 r <- m.rule[k];
+    $if (layer >= m.nlayers || slot >= m.nslots[layer]) { $ret 14508; }
+    $if (m.busy > 0) { $ret ERR_CACHE_CONCURRENT_MUTATION; }
+    $if (r == RULE_WRITE_ONCE_STATIC) { $if (m.written[k] == 1) { $ret 14508; } m.written[k] <- 1; m.seq[k] <- n; m.state[k] <- delta; $ret 0; }
+    $if (r == RULE_CONCAT_AXIS || r == RULE_LOW_RANK_LATENT_COMPRESS || r == RULE_BLOCK_SPARSE_INDEX) {
+        $if (m.cap[k] > 0 && m.seq[k] + n > m.cap[k]) { $ret ERR_CACHE_STATIC_CAPACITY_EXCEEDED; }
+        m.seq[k] += n; m.state[k] <- m.state[k] + delta; $ret 0;
+    }
+    $if (r == RULE_RING_OVERWRITE) { m.seq[k] += n; $if (m.cap[k] > 0 && m.seq[k] > m.cap[k]) { m.seq[k] <- m.cap[k]; } m.state[k] <- m.state[k] + delta; $ret 0; }
+    m.seq[k] += n; m.state[k] <- m.state[k] * 3 + delta;
+    $if (m.stride[layer] > 0 && m.seq[k] % m.stride[layer] == 0) { ms_checkpoint(m, k); }
+    $ret 0;
+}
+$fn:"ms_update"(&ModelState m, uint64 layer, uint64 n, int64 delta) -> int64 {
+    $var: uint64 s <- 0; $var: int64 st <- 0;
+    $while (s < m.nslots[layer]) { st <- ms_update_slot(m, layer, s, n, delta); $if (st != 0) { $ret st; } s += 1; }
+    $ret 0;
+}
+$fn:"ms_get_seq_length"(&ModelState m, uint64 layer) -> uint64 { $ret m.seq[ms_slot(layer, 0)]; }
+# Some(max) as a flag plus an out value; static, sliding window and sink caches are bounded
+$fn:"ms_get_max_cache_shape"(&ModelState m, &uint64 out) -> bool { $if (m.max_cap == 0) { $ret false; } *out <- m.max_cap; $ret true; }
+# crop to max_length (negative: relative to the current length); sequence slots are cut from the tail only, recurrent slots roll back to a checkpoint
+$fn:"ms_crop"(&ModelState m, int64 max_length) -> int64 {
+    $var: uint64 l <- 0; $var: uint64 s <- 0; $var: uint64 k <- 0; $var: uint64 target <- 0; $var: uint64 cur <- 0;
+    $if (m.busy > 0) { $ret ERR_CACHE_CONCURRENT_MUTATION; }
+    $while (l < m.nlayers) {
+        s <- 0;
+        $while (s < m.nslots[l]) {
+            k <- ms_slot(l, s); cur <- m.seq[k];
+            $if (max_length >= 0) { target <- max_length as uint64; } $else { target <- 0; $if (cur > ((0 - max_length) as uint64)) { target <- cur - ((0 - max_length) as uint64); } }
+            $if (m.crop[k] == CROP_SLICE_AXIS && target < cur) { m.seq[k] <- target; }
+            $if (m.crop[k] == CROP_CHECKPOINT_RING_ROLLBACK && target < cur) {
+                $if (m.ring_len[k] == 0) { $ret ERR_CACHE_ROPE_SLICE_CORRUPTION; }
+                m.ring_n[k] -= 1; m.ring_len[k] -= 1; m.state[k] <- m.ring[k * MS_RING + m.ring_n[k] % MS_RING]; m.seq[k] <- target;
+            }
+            s += 1;
+        }
+        l += 1;
+    }
+    $ret 0;
+}
+# middle slices of a RoPE slot are refused: removing [from, to) with to below the current length corrupts the rotation
+$fn:"ms_remove_range"(&ModelState m, uint64 layer, uint64 slot, uint64 from, uint64 to) -> int64 {
+    $var: uint64 k <- ms_slot(layer, slot);
+    $if (m.pos[k] == POS_ROPE && to < m.seq[k]) { $ret ERR_CACHE_ROPE_SLICE_CORRUPTION; }
+    $if (from > to || to > m.seq[k]) { $ret 14508; }
+    m.seq[k] <- m.seq[k] - (to - from); $ret 0;
+}
+# beam reorder: row i of the batch becomes old row beam_idx[i]
+$fn:"ms_reorder"(&ModelState m, &[uint64] beam_idx) -> int64 {
+    $var: Arr[uint64:8] t; $var: uint64 i <- 0;
+    $if (beam_idx.len() > 8) { $ret 14508; }
+    $while (i < beam_idx.len()) { $if (beam_idx[i] >= m.batch) { $ret 14508; } t[i] <- m.batch_row[beam_idx[i]]; i += 1; }
+    i <- 0; $while (i < beam_idx.len()) { m.batch_row[i] <- t[i]; i += 1; }
+    m.batch <- beam_idx.len(); $ret 0;
+}
+$fn:"ms_batch_repeat_interleave"(&ModelState m, uint64 repeats) -> int64 {
+    $var: Arr[uint64:8] t; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 n <- 0;
+    $if (m.batch * repeats > 8 || repeats == 0) { $ret 14508; }
+    $while (i < m.batch) { j <- 0; $while (j < repeats) { t[n] <- m.batch_row[i]; n += 1; j += 1; } i += 1; }
+    i <- 0; $while (i < n) { m.batch_row[i] <- t[i]; i += 1; }
+    m.batch <- n; $ret 0;
+}
+$fn:"ms_offload_layer"(&ModelState m, uint64 layer, uint64 tier) { $var: uint64 s <- 0; $while (s < m.nslots[layer]) { m.tier[ms_slot(layer, s)] <- tier; s += 1; } }
+$fn:"ms_quantize_slot"(&ModelState m, uint64 layer, uint64 slot, &QuantSpec q) -> int64 {
+    $if (!quant_valid(q)) { $ret ERR_CACHE_QUANT_UNSUPPORTED; }
+    m.qfmt[ms_slot(layer, slot)] <- q.format; $ret 0;
+}
+$fn:"ms_reset"(&ModelState m) {
+    $var: uint64 l <- 0; $var: uint64 s <- 0; $var: uint64 k <- 0;
+    $while (l < m.nlayers) { s <- 0; $while (s < m.nslots[l]) { k <- ms_slot(l, s); m.seq[k] <- 0; m.state[k] <- 0; m.ring_n[k] <- 0; m.ring_len[k] <- 0; m.written[k] <- 0; s += 1; } l += 1; }
+}
+# mutation guard: enter before an in place update from a thread, leave after; a second enter is the shared mutation error
+$fn:"ms_enter"(&ModelState m) -> int64 { $if (m.busy > 0) { $ret ERR_CACHE_CONCURRENT_MUTATION; } m.busy <- 1; $ret 0; }
+$fn:"ms_leave"(&ModelState m) { m.busy <- 0; }
+# clone for prefix caching: copy of the whole state
+$fn:"ms_clone"(&ModelState dst, &ModelState src) { *dst <- *src; dst.busy <- 0; }
+# generic hook dispatch for a CustomHook slot
+$fn:"ms_custom_update"[T: CustomLayerCacheState](&T h, &ModelState m, uint64 layer, uint64 slot, int64 delta) -> int64 {
+    $var: int64 st <- on_update(h, layer, slot, delta);
+    $if (st == 0) { m.state[ms_slot(layer, slot)] <- m.state[ms_slot(layer, slot)] + delta; }
+    $ret st;
+}

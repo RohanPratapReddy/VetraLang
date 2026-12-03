@@ -1,0 +1,9 @@
+$lang: 6;
+# keys.vtra : key builders of section 2.2: hashkey over all arguments, methodkey ignoring the receiver (first argument), typedkey mixing a type tag per value.
+$fn:"key_mix"(uint64 h, uint64 v) -> uint64 { $var: uint64 x <- (h ^ v) * 1099511628211; $ret x ^ (x // 4294967296); }
+$fn:"hashkey"(&[uint64] args) -> uint64 { $var: uint64 h <- 14695981039346656037; $var: uint64 i <- 0; $while (i < args.len()) { h <- key_mix(h, args[i]); i += 1; } $ret h; }
+$fn:"methodkey"(&[uint64] args) -> uint64 { $if (args.len() == 0) { $ret hashkey(args); } $ret hashkey(args[1:args.len()]); }
+$fn:"typedkey"(&[uint64] args, &[uint64] tags) -> uint64 { $var: uint64 h <- 14695981039346656037; $var: uint64 i <- 0; $while (i < args.len()) { h <- key_mix(key_mix(h, tags[i] + 1), args[i]); i += 1; } $ret h; }
+# bytes of a string key become one uint64 key; a list or dict (kind 1) is unhashable
+$fn:"strkey"(&[uint8] s) -> uint64 { $var: uint64 h <- 14695981039346656037; $var: uint64 i <- 0; $while (i < s.len()) { h <- key_mix(h, s[i] as uint64); i += 1; } $ret h; }
+$fn:"check_hashable"(uint64 kind) -> int64 { $if (kind == 1) { $ret 14601; } $ret 0; }

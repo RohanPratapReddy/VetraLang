@@ -1,0 +1,39 @@
+$lang: 6;
+# errors.vtra : CacheError band E14600..E14699 (std-cache-library section 2.2), CacheInfo and CacheParameters.
+$const: int64 ERR_CACHE_MISS <- 14600;
+$const: int64 ERR_CACHE_UNHASHABLE_KEY <- 14601;
+$const: int64 ERR_CACHE_MISS_NETWORK_DISABLED <- 14602;
+$const: int64 ERR_CACHE_EMPTY_POPITEM <- 14603;
+$const: int64 ERR_CACHE_STATIC_CAPACITY_EXCEEDED <- 14604;
+$const: int64 ERR_CACHE_BPE_BOUNDARY_MERGE <- 14605;
+$const: int64 ERR_CACHE_ROPE_SLICE_CORRUPTION <- 14606;
+$const: int64 ERR_CACHE_CONCURRENT_MUTATION <- 14607;
+$const: int64 ERR_CACHE_BACKEND_TIMEOUT <- 14608;
+$const: int64 ERR_CACHE_SERIALIZATION_FAILED <- 14609;
+$const: int64 ERR_CACHE_DISK_INTEGRITY <- 14610;
+$const: int64 ERR_CACHE_QUANT_UNSUPPORTED <- 14611;
+$const: int64 ERR_CACHE_NOT_IMPLEMENTED <- 14699;
+$fn:"cache_error_name"(int64 code) -> &[uint8] {
+    $if (code == 14600) { $ret "ERR_CACHE_MISS"; }
+    $if (code == 14601) { $ret "ERR_CACHE_UNHASHABLE_KEY"; }
+    $if (code == 14602) { $ret "ERR_CACHE_MISS_NETWORK_DISABLED"; }
+    $if (code == 14603) { $ret "ERR_CACHE_EMPTY_POPITEM"; }
+    $if (code == 14604) { $ret "ERR_CACHE_STATIC_CAPACITY_EXCEEDED"; }
+    $if (code == 14605) { $ret "ERR_CACHE_BPE_BOUNDARY_MERGE"; }
+    $if (code == 14606) { $ret "ERR_CACHE_ROPE_SLICE_CORRUPTION"; }
+    $if (code == 14607) { $ret "ERR_CACHE_CONCURRENT_MUTATION"; }
+    $if (code == 14608) { $ret "ERR_CACHE_BACKEND_TIMEOUT"; }
+    $if (code == 14609) { $ret "ERR_CACHE_SERIALIZATION_FAILED"; }
+    $if (code == 14610) { $ret "ERR_CACHE_DISK_INTEGRITY"; }
+    $if (code == 14611) { $ret "ERR_CACHE_QUANT_UNSUPPORTED"; }
+    $if (code == 14699) { $ret "ERR_CACHE_NOT_IMPLEMENTED"; }
+    $ret "";
+}
+# maxsize 0 stands for None (unbounded)
+$struct: CacheInfo { uint64 hits; uint64 misses; uint64 maxsize; uint64 currsize; }
+$struct: CacheParameters { uint64 maxsize; bool typed; }
+$fn:"cache_info_hit_rate"(&CacheInfo i) -> float64 {
+    $var: uint64 total <- i.hits + i.misses;
+    $if (total == 0) { $ret 0.0; }
+    $ret (i.hits as float64) / (total as float64);
+}

@@ -1,0 +1,70 @@
+$lang: 6;
+# policy.vtra : cachetools containers (section 2.1) over one 16 slot table with a kind: LRU, LFU, TTL, TLRU, FIFO, RR. Keys uint64, values int64, time is a float64 passed by the caller (the timer of the document).
+$import: ../errors;
+$import: ./lifecycle;
+$const: uint64 PK_LRU <- 0;
+$const: uint64 PK_LFU <- 1;
+$const: uint64 PK_TTL <- 2;
+$const: uint64 PK_TLRU <- 3;
+$const: uint64 PK_FIFO <- 4;
+$const: uint64 PK_RR <- 5;
+$const: uint64 POL_CAP <- 16;
+$struct: Policy {
+    uint64 kind; uint64 maxsize; float64 ttl; uint64 size; uint64 tick; uint64 rng;
+    Arr[uint64:16] key; Arr[int64:16] val; Arr[uint64:16] freq; Arr[uint64:16] touched; Arr[uint64:16] born; Arr[float64:16] expire;
+}
+$fn:"pol_new"(&Policy p, uint64 kind, uint64 maxsize, float64 ttl) {
+    p.kind <- kind; p.maxsize <- maxsize; p.ttl <- ttl; p.size <- 0; p.tick <- 0; p.rng <- 88172645463325252;
+    $if (p.maxsize == 0 || p.maxsize > POL_CAP) { p.maxsize <- POL_CAP; }
+}
+$fn:"pol_find"(&Policy p, uint64 k) -> uint64 { $var: uint64 i <- 0; $while (i < p.size) { $if (p.key[i] == k) { $ret i; } i += 1; } $ret POL_CAP; }
+$fn:"pol_remove_at"(&Policy p, uint64 i) { p.size -= 1; p.key[i] <- p.key[p.size]; p.val[i] <- p.val[p.size]; p.freq[i] <- p.freq[p.size]; p.touched[i] <- p.touched[p.size]; p.born[i] <- p.born[p.size]; p.expire[i] <- p.expire[p.size]; }
+# index of the entry that leaves next
+$fn:"pol_victim"(&Policy p) -> uint64 {
+    $var: uint64 i <- 1; $var: uint64 v <- 0; $var: uint64 x <- 0;
+    $if (p.kind == PK_RR) { x <- p.rng; x <- x ^ (x <&s 13); x <- x ^ (x >&s 7); x <- x ^ (x <&s 17); p.rng <- x; $ret x % p.size; }
+    $while (i < p.size) {
+        $if (p.kind == PK_FIFO) { $if (p.born[i] < p.born[v]) { v <- i; } }
+        $if (p.kind == PK_LFU) { $if (p.freq[i] < p.freq[v] || (p.freq[i] == p.freq[v] && p.touched[i] < p.touched[v])) { v <- i; } }
+        $if (p.kind == PK_LRU || p.kind == PK_TTL || p.kind == PK_TLRU) { $if (p.touched[i] < p.touched[v]) { v <- i; } }
+        i += 1;
+    }
+    $ret v;
+}
+$fn:"pol_is_timed"(&Policy p) -> bool { $ret p.kind == PK_TTL || p.kind == PK_TLRU; }
+# removes entries whose expiry is at or before now; returns how many
+$fn:"pol_expire"(&Policy p, float64 now) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $if (!pol_is_timed(p)) { $ret 0; }
+    $while (i < p.size) { $if (p.expire[i] <= now) { pol_remove_at(p, i); n += 1; } $else { i += 1; } }
+    $ret n;
+}
+$fn:"pol_get"(&Policy p, uint64 k, float64 now, &int64 out) -> int64 {
+    $var: uint64 i <- pol_find(p, k);
+    $if (i == POL_CAP) { $ret ERR_CACHE_MISS; }
+    $if (pol_is_timed(p) && p.expire[i] <= now) { pol_remove_at(p, i); $ret ERR_CACHE_MISS; }
+    p.tick += 1; p.touched[i] <- p.tick; p.freq[i] += 1; *out <- p.val[i]; $ret 0;
+}
+# ttu is the per item time to use for TLRU (ignored by the other kinds)
+$fn:"pol_set"(&Policy p, uint64 k, int64 v, float64 now, float64 ttu) {
+    $var: uint64 i <- pol_find(p, k); $var: float64 life <- p.ttl;
+    p.tick += 1;
+    $if (p.kind == PK_TLRU) { life <- ttu; }
+    $if (i < POL_CAP) { p.val[i] <- v; p.touched[i] <- p.tick; p.expire[i] <- now + life; $ret; }
+    pol_expire(p, now);
+    $if (p.size >= p.maxsize) { pol_remove_at(p, pol_victim(p)); }
+    i <- p.size; p.size += 1;
+    p.key[i] <- k; p.val[i] <- v; p.freq[i] <- 0; p.touched[i] <- p.tick; p.born[i] <- p.tick; p.expire[i] <- now + life;
+}
+$fn:"pol_pop"(&Policy p, uint64 k, &int64 out) -> int64 {
+    $var: uint64 i <- pol_find(p, k);
+    $if (i == POL_CAP) { $ret ERR_CACHE_MISS; }
+    *out <- p.val[i]; pol_remove_at(p, i); $ret 0;
+}
+$fn:"pol_popitem"(&Policy p, &uint64 k, &int64 out) -> int64 {
+    $if (p.size == 0) { $ret ERR_CACHE_EMPTY_POPITEM; }
+    $var: uint64 v <- pol_victim(p);
+    *k <- p.key[v]; *out <- p.val[v]; pol_remove_at(p, v); $ret 0;
+}
+$fn:"pol_clear"(&Policy p) { p.size <- 0; }
+$fn:"pol_currsize"(&Policy p) -> uint64 { $ret p.size; }
