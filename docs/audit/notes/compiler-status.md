@@ -23,3 +23,4 @@ fa1d209b 2026-12-03 compl_stable = fixpoint: $sys_call, len/ptr, large frames; l
 dbf0e29c 2026-12-03 compl_stable = fixpoint: certificate trust fails closed, module level $static/$buf, library causes, float members; lang 246/246 ssa python green (vc 62/0 dual 59/0) fuzz 500/0
 62c4b12a 2026-12-03 compl_stable = fixpoint: saturating_cast, truncating remainder, uint64 conversion trap, --compiler-library, faster large imports; lang 248/248 ssa python green (library 3/0) fuzz 500/0
 9adcc38b 2026-12-03 compl_stable = fixpoint: addresses in global initial values, callable function globals, constant-argument crash; lang 251/251 ssa python green fuzz 500/0
+22756501 2026-12-03 compl_stable = fixpoint: crash on defer before a returning match fixed; lang 252/252 ssa python green fuzz 500/0
