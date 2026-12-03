@@ -177,12 +177,17 @@ $fn: crypto_list_copy(src: &$list[uint8]) -> $list[uint8] {
     $ret out;
 }
 
+# the wipes go through secure_zero, which no pass of the compiler removes
 $fn: zeroize_bytes(buf: &mut $list[uint8]) -> void {
-    $var: uint64 i <- 0;
-    $while (i < buf.len()) {
-        buf[i] <- 0;
-        i <- i + 1;
-    }
+    $if (buf.len() != 0) { secure_zero(buf.ptr, buf.len()); }
+}
+
+$fn: crypto_wipe_words32(buf: &mut $list[uint32]) -> void {
+    $if (buf.len() != 0) { secure_zero(buf.ptr, buf.len() * 4); }
+}
+
+$fn: crypto_wipe_words64(buf: &mut $list[uint64]) -> void {
+    $if (buf.len() != 0) { secure_zero(buf.ptr, buf.len() * 8); }
 }
 
 $fn: crypto_rotl32(x: uint32, n: uint32) -> uint32 {

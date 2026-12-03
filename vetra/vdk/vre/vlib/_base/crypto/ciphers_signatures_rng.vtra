@@ -10,10 +10,10 @@ $import: ./os_entropy;
 $import: ./crypto_hash_mac_kdf;
 
 $fn: _crycip_chacha_qr(s: &mut $list[uint32], a: uint64, b: uint64, c: uint64, d: uint64) -> void {
-    s[a] <- s[a] + s[b]; s[d] <- crypto_rotl32(s[d] ^ s[a], 16);
-    s[c] <- s[c] + s[d]; s[b] <- crypto_rotl32(s[b] ^ s[c], 12);
-    s[a] <- s[a] + s[b]; s[d] <- crypto_rotl32(s[d] ^ s[a], 8);
-    s[c] <- s[c] + s[d]; s[b] <- crypto_rotl32(s[b] ^ s[c], 7);
+    s[a] <- wrapping_add(s[a], s[b]); s[d] <- crypto_rotl32(s[d] ^ s[a], 16);
+    s[c] <- wrapping_add(s[c], s[d]); s[b] <- crypto_rotl32(s[b] ^ s[c], 12);
+    s[a] <- wrapping_add(s[a], s[b]); s[d] <- crypto_rotl32(s[d] ^ s[a], 8);
+    s[c] <- wrapping_add(s[c], s[d]); s[b] <- crypto_rotl32(s[b] ^ s[c], 7);
 }
 
 $fn: _crycip_chacha_state(key32: &$list[uint8], ctr: uint32, n0: uint32, n1: uint32, n2: uint32) -> $list[uint32] {
@@ -41,7 +41,9 @@ $fn: _crycip_chacha_state(key32: &$list[uint8], ctr: uint32, n0: uint32, n1: uin
         r <- r + 1;
     }
     i <- 0;
-    $while (i < 16) { s[i] <- s[i] + init[i]; i <- i + 1; }
+    $while (i < 16) { s[i] <- wrapping_add(s[i], init[i]); i <- i + 1; }
+    # the starting state holds the key
+    crypto_wipe_words32(&mut init);
     $ret s;
 }
 
@@ -85,6 +87,7 @@ $impl: ChaCha20Cipher {
         crypto_push32_le(&mut subkey, s[2]);  crypto_push32_le(&mut subkey, s[3]);
         crypto_push32_le(&mut subkey, s[12]); crypto_push32_le(&mut subkey, s[13]);
         crypto_push32_le(&mut subkey, s[14]); crypto_push32_le(&mut subkey, s[15]);
+        crypto_wipe_words32(&mut s);
         $ret Result[$list[uint8], CipherError]::Ok(subkey);
     }
     $mtd: block(nonce12: &$list[uint8], counter: uint32) -> Result[$list[uint8], CipherError] {
@@ -101,6 +104,7 @@ $impl: ChaCha20Cipher {
         $var: $list[uint8] out <- [];
         $var: uint64 i <- 0;
         $while (i < 16) { crypto_push32_le(&mut out, ws[i]); i <- i + 1; }
+        crypto_wipe_words32(&mut ws);
         $ret Result[$list[uint8], CipherError]::Ok(out);
     }
     $mtd: xor_stream(nonce12: &$list[uint8], init_counter: uint32, input: &$list[uint8]) -> Result[$list[uint8], CipherError] {
@@ -119,6 +123,7 @@ $impl: ChaCha20Cipher {
                         pos <- pos + 1;
                         j <- j + 1;
                     }
+                    zeroize_bytes(&mut ks);
                     ctr <- ctr + 1;
                 },
                 Result[$list[uint8], CipherError]::Err(e) => {
@@ -1471,15 +1476,18 @@ $impl: ChaCha20Csprng {
         }
         $var: $list[uint8] seed <- [];
         $var: uint64 i <- 0;
-        $while (i < 32) { seed.push(raw[i]); raw[i] <- 0; i <- i + 1; }
-        $ret ChaCha20Csprng::from_seed(seed);
+        $while (i < 32) { seed.push(raw[i]); i <- i + 1; }
+        secure_zero(raw.ptr, 32);
+        $var: Result[ChaCha20Csprng, MathRngError] made <- ChaCha20Csprng::from_seed(seed);
+        zeroize_bytes(&mut seed);
+        $ret made;
     }
     $fn: from_seed(seed32: $list[uint8]) -> Result[ChaCha20Csprng, MathRngError] {
         $if (seed32.len() != 32) {
             $ret Result[ChaCha20Csprng, MathRngError]::Err(MathRngError::ERR_MRNG_INVALID_LENGTH);
         }
         $ret Result[ChaCha20Csprng, MathRngError]::Ok(ChaCha20Csprng {
-            key32: seed32,
+            key32: crypto_list_copy(&seed32),
             nonce12: [0,0,0,0,0,0,0,0,0,0,0,1],
             counter: 0,
             bytes_generated: 0
@@ -1505,13 +1513,21 @@ $impl: ChaCha20Csprng {
                             Result[$list[uint8], CipherError]::Ok(rk_blk) => {
                                 i <- 0;
                                 $while (i < 32) { $cslf.key32[i] <- rk_blk[i]; i <- i + 1; }
+                                zeroize_bytes(&mut rk_blk);
                                 $cslf.counter <- $cslf.counter + 1;
                             },
-                            Result[$list[uint8], CipherError]::Err(_) => {}
+                            Result[$list[uint8], CipherError]::Err(_) => {
+                                # without a new key the old one would stay live: refuse the output
+                                zeroize_bytes(&mut out);
+                                zeroize_bytes(&mut c.key);
+                                $ret Result[$list[uint8], MathRngError]::Err(MathRngError::ERR_MRNG_ENTROPY_UNAVAILABLE);
+                            }
                         }
+                        zeroize_bytes(&mut c.key);
                         $ret Result[$list[uint8], MathRngError]::Ok(out);
                     },
                     Result[$list[uint8], CipherError]::Err(_) => {
+                        zeroize_bytes(&mut c.key);
                         $ret Result[$list[uint8], MathRngError]::Err(MathRngError::ERR_MRNG_ENTROPY_UNAVAILABLE);
                     }
                 }
@@ -1531,7 +1547,7 @@ $impl: ChaCha20Csprng {
         $if (upper_bound == 0) {
             $ret Result[uint64, MathRngError]::Err(MathRngError::ERR_MRNG_BOUND_ZERO);
         }
-        $var: uint64 threshold <- (0 - upper_bound) % upper_bound;
+        $var: uint64 threshold <- wrapping_sub(0, upper_bound) % upper_bound;
         $while (true) {
             $match: $cslf.next_u64() {
                 Result[uint64, MathRngError]::Ok(r) => {
