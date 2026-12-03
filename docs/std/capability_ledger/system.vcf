@@ -462,20 +462,20 @@ column_names = capability | package | name | signature | sources | status | file
 @row: uuencode | _base/encoding/codec | enc_uu_encode | (&[uint8] data, &[uint8] out, &EncError e) -> int64 | python:uu | present | _base/encoding/codec/hexcodec.vtra | 
 @row: percent_encoding | _base/encoding/codec | enc_percent_encode | (&[uint8] s, uint64 set, &[uint8] out, &EncError e) -> int64 | python:urllib.parse.quote, javascript:globalThis.encodeURIComponent | present | _base/encoding/codec/percent.vtra | 
 @row: html_entities | _base/vetra_net/http_servers | hs_html_escape | (&[uint8] s, &[uint8] out, &uint64 len) -> int64 | python:html.escape | present | _base/vetra_net/http_servers/status.vtra | 
-@row: punycode_idna | encoding | idna_encode |  | python:encodings.punycode, python:encodings.idna | missing |  | 
+@row: punycode_idna | _base/encoding/codec | idna_to_ascii | (&[uint8] name, &[uint8] out, &uint64 n) -> int64 | python:encodings.punycode, python:encodings.idna | written | _base/encoding/codec/domain_names.vtra | encoding step only, no compatibility mapping or permitted character check
 @row: utf8_codec | _base/encoding/codec | enc_utf8_encode | (uint64 cp, &[uint8] out, uint64 at) -> uint64 | go:unicode/utf8 | present | _base/encoding/codec/unicode.vtra | 
 @row: utf16_codec | _base/encoding/codec | enc_utf8_to_utf16 | (&[uint8] src, &[uint16] out, &uint64 written, &EncError e) -> int64 | go:unicode/utf16 | present | _base/encoding/codec/unicode.vtra | 
 @row: utf32_codec | _base/container/string | from_utf32 | ($list[uint32] cps) -> Result[VetraStr, Utf32Error] | python:codecs.utf_32 | present | _base/container/string/string.vtra | 
 @row: byte_order_mark | _base/encoding/codec | enc_detect_bom | (&[uint8] b, &uint64 bomlen) -> int64 | python:codecs.BOM | present | _base/encoding/codec/unicode.vtra | 
 @row: latin_codepages | _base/encoding/codec | enc_single_byte_of | (uint64 cs, uint64 cp) -> uint64 | python:encodings.cp437, java:java.nio.charset | present | _base/encoding/codec/codec.vtra | 
-@row: east_asian_encodings | encoding | shift_jis_decode |  | python:encodings.shift_jis, java:java.nio.charset | missing |  | 
+@row: east_asian_encodings | encoding | shift_jis_decode |  | python:encodings.shift_jis, java:java.nio.charset | closed |  | the multi byte mapping tables are not available to be written exactly
 @row: codec_registry | _base/encoding/codec | enc_charset_lookup | (&[uint8] label) -> int64 | python:codecs.lookup, java:java.nio.charset.Charset.forName | present | _base/encoding/codec/codec.vtra | 
 @row: incremental_codec | _base/encoding/codec | enc_incdec_init | (&IncDec d, uint64 charset, uint64 policy) -> int64 | python:codecs.IncrementalDecoder, javascript:TextDecoder | present | _base/encoding/codec/codec.vtra | 
 @row: codec_error_handlers | _base/encoding | CodecErrorPolicy |  | python:codecs.register_error | present | _base/encoding/core.vtra | 
 @row: charset_detection | _base/vetra_lang/lang_services | detect_encoding_bom | (&uint8 p, uint64 len) -> int64 | python:chardet | partial | _base/vetra_lang/lang_services/tokenize.vtra | byte order mark and source header only
 @row: binary_struct_packing | stdlib/file/sqlite_hdf_five_binary | bf_struct_pack | (&[uint8] fmt, &[int64] vals, &[uint8] out) -> uint64 | python:struct.pack, go:encoding/binary | closed | stdlib/file/sqlite_hdf_five_binary/models.vtra | 
 @row: varint_encoding | _base/encoding/codec | enc_pb_encode_varint | (uint64 v, &[uint8] out) -> uint64 | go:encoding/binary.PutUvarint | present | _base/encoding/codec/binary.vtra | 
-@row: bit_stream_coding | encoding | BitWriter |  | go:compress/flate, rust:bitvec | missing |  | 
+@row: bit_stream_coding | _base/encoding/compression/flate | CompBits |  | go:compress/flate, rust:bitvec | present | _base/encoding/compression/flate/bitio.vtra | reader and CompBitOut writer in compression/flate
 @row: checksum_adler_crc | _base/encoding/codec | enc_crc32 | (&[uint8] data, uint64 value) -> uint64 | python:zlib.crc32 | handed | _base/encoding/codec/hexcodec.vtra | hashing owner
 @row: unique_identifiers | _base/encoding/identifiers | UUID_ERR_BAD_HEX |  | python:uuid, java:java.util.UUID | present | _base/encoding/identifiers/uuid_model.vtra | 
 @row: sortable_identifiers | _base/encoding/identifiers | ulid_encode | (uint64 ms, uint64 rand_hi, uint64 rand_lo, &[uint8] out) -> int64 | python:ulid | present | _base/encoding/identifiers/compact_encode.vtra | 
@@ -484,32 +484,32 @@ column_names = capability | package | name | signature | sources | status | file
 @row: json_write | _base/encoding/serialization_marshal | ser_json_write | (&SerDoc d, &[uint8] out, &SerError e) -> int64 | python:json.dumps | present | _base/encoding/serialization_marshal/json_form.vtra | 
 @row: json_streaming | _base/encoding/codec | enc_json_next | (&JsonScanner s, &JsonEvent ev, &EncError e) -> int64 | go:encoding/json.Decoder, java:javax.xml.stream | present | _base/encoding/codec/json.vtra | 
 @row: json_pointer_patch | stdlib/file/json_jsonl | json_pointer_get | (&SerDoc d, uint64 node, &[uint8] ptr, &uint64 found) -> int64 | python:jsonpointer, python:jsonpatch | partial | stdlib/file/json_jsonl/json.vtra | pointer lookup only, no patch
-@row: json_schema_validation | encoding | json_schema_validate |  | python:jsonschema | missing |  | 
+@row: json_schema_validation | encoding | json_schema_validate |  | python:jsonschema | handed |  | services owner: documents live in stdlib/file/json_jsonl
 @row: xml_parse | stdlib/file/xml_html | xml_parse | (&XDoc d, &[uint8] src, &XError e) -> int64 | python:xml.etree.ElementTree, java:org.xml.sax | present | stdlib/file/xml_html/parse.vtra | 
 @row: xml_write | stdlib/file/xml_html | xml_write | (&XDoc d, uint64 node, uint64 mode, &[uint8] out, &uint64 len) -> int64 | python:xml.etree.ElementTree.tostring | present | stdlib/file/xml_html/write.vtra | 
-@row: xml_event_reader | encoding | XmlReader_next |  | java:javax.xml.stream, python:xml.sax | missing |  | 
-@row: xml_tree_query | encoding | xml_xpath |  | java:javax.xml.xpath | missing |  | 
-@row: xml_transform | encoding | xslt_transform |  | java:javax.xml.transform | missing |  | 
-@row: html_parse | encoding | html_parse |  | python:html.parser | missing |  | 
+@row: xml_event_reader | stdlib/file/xml_html | xml_sax_walk | [H: XmlHandler](&XDoc d, uint64 root, &H h) -> int64 | java:javax.xml.stream, python:xml.sax | present | stdlib/file/xml_html/walk.vtra | events over a built tree, not a streaming reader
+@row: xml_tree_query | encoding | xml_xpath |  | java:javax.xml.xpath | handed |  | services owner: stdlib/file/xml_html; predicate search xml_find_all exists, no path language
+@row: xml_transform | encoding | xslt_transform |  | java:javax.xml.transform | handed |  | services owner: stdlib/file/xml_html
+@row: html_parse | stdlib/file/xml_html | xml_parse | (&XDoc d, &[uint8] src, &XError e) -> int64 | python:html.parser | present | stdlib/file/xml_html/parse.vtra | XML_HTML mode
 @row: yaml_codec | vndi | vndi_yaml_parse | (&$list[uint8] source) -> Result[yaml_document, naming_fault] | python:yaml | present | vndi/foundation.vtra | 
 @row: toml_codec | _base/encoding/config_readers/toml_reader | toml_loads | (&[uint8] text, &TomlDoc d) -> int64 | python:tomllib, rust:toml | present | _base/encoding/config_readers/toml_reader/document.vtra | 
 @row: ini_config | stdlib/file/yaml_toml_ini | cfg_ini_parse | (&SerDoc d, &[uint8] src, uint64 strict, &SerError e) -> int64 | python:configparser | present | stdlib/file/yaml_toml_ini/ini.vtra | 
 @row: csv_codec | stdlib/file/csv_tsv | csv_parse_i64 | (&[uint8] t) -> CsvResult[int64] | python:csv, go:encoding/csv | present | stdlib/file/csv_tsv/typed.vtra | 
-@row: property_list_codec | encoding | plist_parse |  | python:plistlib | missing |  | 
+@row: property_list_codec | encoding | plist_parse |  | python:plistlib | handed |  | services owner: file formats
 @row: netrc_file | _base/os/user_credentials | cred_netrc_parse | (&[uint8] text, &[CredEntry] ents, &CredNetrc out) -> int64 | python:netrc | present | _base/os/user_credentials/netrc.vtra | 
 @row: msgpack_codec | _base/encoding/serialization_marshal | ser_mp_parse | (&SerDoc d, &[uint8] src, &SerError e) -> int64 | python:msgpack | present | _base/encoding/serialization_marshal/wire_form.vtra | 
 @row: cbor_codec | _base/encoding/serialization_marshal | ser_cbor_parse | (&SerDoc d, &[uint8] src, &SerError e) -> int64 | python:cbor2 | present | _base/encoding/serialization_marshal/wire_form.vtra | 
 @row: bson_codec | stdlib/file/external_store_formats | es_bson_read | (&[uint8] b, &uint64 total) -> int64 | python:bson | partial | stdlib/file/external_store_formats/models.vtra | 
 @row: protocol_buffers | _base/encoding/codec | enc_pb_next_field | (&PbReader r, &uint64 number, &uint64 wire, &EncError e) -> int64 | go:google.golang.org/protobuf | present | _base/encoding/codec/binary.vtra | 
-@row: asn1_der | encoding | asn1_parse |  | go:encoding/asn1 | missing |  | 
-@row: xdr_codec | encoding | xdr_pack |  | python:xdrlib | missing |  | 
-@row: bencode_codec | encoding | bencode |  | python:bencode | missing |  | 
+@row: asn1_der | stdlib/crypto/secure_transport/certificate | der_next | (&[uint8] buf, uint64 pos, &uint64 next) -> int64 | go:encoding/asn1 | present | stdlib/crypto/secure_transport/certificate/der_codec.vtra | reading and der_put_tlv writing in stdlib/crypto
+@row: xdr_codec | _base/encoding/codec | XdrOut_opaque | (&XdrOut x, str bytes) -> bool | python:xdrlib | written | _base/encoding/codec/interchange.vtra | 
+@row: bencode_codec | _base/encoding/codec | BenScanner_next | (&BenScanner s, &BenEvent ev) -> int64 | python:bencode | written | _base/encoding/codec/interchange.vtra | 
 @row: arrow_columnar | encoding | arrow_array |  | python:pyarrow | handed |  | file formats owner
 @row: avro_codec | stdlib/file/external_store_formats | es_avro_read | (&[uint8] b, uint64 off, &int64 val) -> uint64 | java:org.apache.avro | partial | stdlib/file/external_store_formats/models.vtra | long values only
 @row: flatbuffer_codec | stdlib/file/external_store_formats | es_flatbuffers_verify | (&[uint8] b, &[uint8] ident) -> int64 | cpp:flatbuffers | partial | stdlib/file/external_store_formats/models.vtra | 
 @row: object_graph_serialization | _base/encoding/serialization_marshal | ser_marshal_encode | (&SerDoc d, &[uint8] out, &SerError e) -> int64 | python:pickle, java:java.io.ObjectOutputStream | present | _base/encoding/serialization_marshal/marshal.vtra | 
 @row: persistent_key_value_file | stdlib/file/sqlite_hdf_five_binary | bf_dbm_open | () -> int64 | python:shelve, python:dbm | closed | stdlib/file/sqlite_hdf_five_binary/stubs.vtra | 
-@row: data_binding_derive | encoding | serde_derive |  | rust:serde | missing |  | 
+@row: data_binding_derive | encoding | serde_derive |  | rust:serde | excluded |  | a derive facility of the language, not a library function
 # area terminal
 @row: terminal_detect | _base/stdio/direct | io_is_tty | (int64 fd) -> bool | c:unistd.isatty | present | _base/stdio/direct/console.vtra | 
 @row: terminal_size | _base/stdio/direct | io_terminal_size | (&uint64 cols, &uint64 rows) -> int64 | python:shutil.get_terminal_size | present | _base/stdio/direct/console.vtra | 
