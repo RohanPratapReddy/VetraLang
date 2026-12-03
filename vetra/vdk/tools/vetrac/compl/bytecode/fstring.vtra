@@ -1,0 +1,434 @@
+# SECTION: formatted strings
+# f"text {expression:specification}": the expression is lexed where it stands inside the literal; its value becomes text through the prelude's fmt_ functions
+# and the pieces are joined with str_concat. A specification is [[fill]align][sign]["#"]["0"][width]["." precision][type]; width and precision may name a variable ("name$").
+
+$const: int64 FS_DEPTH_MAX <- 6;
+
+$fn: fs_literal(ptr cx, ptr text, int64 n) -> void {
+    $var: int64 off <- str_pool_add(cx, text, n);
+    p_set(cx, 0, T_SLIT, off);
+    wr(cx, P_BIG, n);
+}
+$fn: fs_word(ptr cx, ptr text) -> void { fs_literal(cx, text, str_len(text)); }
+# appends a constant piece to the text that is the current value
+$fn: fs_append(ptr cx, ptr text, int64 n) -> void {
+    ps_push(cx);
+    fs_literal(cx, text, n);
+    ps_pop_left(cx);
+    combine(cx, VO_ADD);
+}
+$fn: fs_add_word(ptr cx, ptr text) -> void { fs_append(cx, text, str_len(text)); }
+
+# calls a prelude formatter with the current value (already of the parameter's type); width and precision are a constant or a local
+$fn: fs_call(ptr cx, ptr name, int64 flags, ptr spec, int64 at) -> void {
+    $var: ptr regs <- arena_alloc(cx, 32);
+    wr(regs, 0, mat(cx));
+    wr(regs, 8, vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, flags));
+    $var: int64 i <- 0;
+    $while (i < 2) {
+        $var: int64 kind <- rd(spec, i * 16);
+        $var: int64 val <- rd(spec, i * 16 + 8);
+        $var: int64 reg <- 0;
+        $if (kind == 1) {
+            $var: ptr lr <- loc_rec(cx, val);
+            $var: int64 lt <- rd(lr, 16);
+            $var: int64 raw <- vir_def(cx, VO_LDLOC | (ty_mach(cx, lt) <&s 8), ty_mach(cx, lt), 0, 0, rd(lr, 24));
+            reg <- vir_def(cx, VO_CAST | (T_I64 <&s 8), T_I64, raw, 0, ty_mach(cx, lt));
+        } $else { reg <- vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, val); }
+        wr(regs, 16 + i * 8, reg);
+        i <- i + 1;
+    }
+    wr(cx, V_SRCOFF, at);
+    call_helper(cx, name, str_len(name), regs, at);
+}
+
+$fn: fs_plain_spec(ptr cx) -> ptr {
+    $var: ptr s <- arena_alloc(cx, 32);
+    wr(s, 0, 0); wr(s, 8, 0); wr(s, 16, 0); wr(s, 24, 0 - 1);
+    $ret s;
+}
+
+# a text result of a user type or a structural form still honours width, alignment and precision
+$fn: fs_pad_text(ptr cx, int64 flags, ptr spec, int64 at) -> void {
+    $if (rd(cx, P_T) == T_ERR) { $ret; }
+    $if (rd(spec, 0) == 0 && rd(spec, 8) == 0 && rd(spec, 16) == 0 && rd(spec, 24) < 0) { $ret; }
+    $if (!coerce(cx, str_type(cx))) { $ret; }
+    fs_call(cx, "fmt_text", flags & (0 - 1 - (255 <&s 40)), spec, at);
+}
+
+$fn: fs_name_of(ptr cx, int64 t) -> void {
+    $var: ptr r <- ty_rec(cx, t);
+    $var: int64 g <- rd(r, 104);
+    $if (rd(r, 96) == 2 && g >= T_USER) { r <- ty_rec(cx, g); }
+    fs_literal(cx, rd(r, 24) as ptr, rd(r, 32));
+}
+
+# the structural form of a struct: Name { field: value, other: value }
+$fn: fs_struct(ptr cx, int64 t, int64 addr, int64 pretty, int64 depth, int64 at) -> void {
+    $var: ptr r <- ty_rec(cx, t);
+    $var: ptr f <- rd(r, 40) as ptr;
+    $var: int64 n <- rd(r, 48);
+    fs_name_of(cx, t);
+    $if (n == 0) { $ret; }
+    fs_add_word(cx, " {");
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (pretty == 1) {
+            fs_add_word(cx, "\n");
+            $var: int64 k <- 0;
+            $while (k <= depth) { fs_add_word(cx, "    "); k <- k + 1; }
+        } $else { fs_add_word(cx, " "); }
+        fs_append(cx, rd(f, i * 48) as ptr, rd(f, i * 48 + 8));
+        fs_add_word(cx, ": ");
+        ps_push(cx);
+        set_at_address(cx, ptr_plus(cx, addr, rd(f, i * 48 + 24)), rd(f, i * 48 + 16));
+        fs_debug(cx, pretty, depth + 1, at);
+        ps_pop_left(cx);
+        combine(cx, VO_ADD);
+        $if (pretty == 1 || i + 1 < n) { fs_add_word(cx, ","); }
+        i <- i + 1;
+    }
+    $if (pretty == 1) {
+        fs_add_word(cx, "\n");
+        $var: int64 k2 <- 0;
+        $while (k2 < depth) { fs_add_word(cx, "    "); k2 <- k2 + 1; }
+        fs_add_word(cx, "}");
+    } $else { fs_add_word(cx, " }"); }
+}
+
+# the current value is stored into a text region; returns nothing
+$fn: fs_keep(ptr cx, int64 slot) -> void {
+    $if (!coerce(cx, str_type(cx))) { $ret; }
+    dec_store_result(cx, str_type(cx), slot);
+}
+$fn: fs_region(ptr cx) -> int64 {
+    $var: int64 nsl <- (ty_size_of(cx, str_type(cx)) + 7) / 8;
+    $ret vir_new_region(cx, nsl);
+}
+$fn: fs_load_region(ptr cx, int64 slot) -> void {
+    $var: int64 nsl <- (ty_size_of(cx, str_type(cx)) + 7) / 8;
+    p_set(cx, 2, str_type(cx), vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, slot));
+}
+
+# an enum: the variant name, with the payload in parentheses
+$fn: fs_enum(ptr cx, int64 t, int64 value, int64 pretty, int64 depth, int64 at) -> void {
+    $var: ptr r <- ty_rec(cx, t);
+    $var: ptr vars <- rd(r, 48) as ptr;
+    $var: int64 n <- rd(r, 56);
+    $var: bool tagged <- ty_is_tagged(cx, t);
+    $var: int64 tagty <- ty_mach(cx, t);
+    $var: int64 tag <- value;
+    $if (tagged) {
+        tagty <- rd(r, 40);
+        tag <- vir_def(cx, VO_LOAD | (tagty <&s 8), tagty, value, 0, 0);
+    }
+    $var: int64 slot <- fs_region(cx);
+    fs_word(cx, "?");
+    fs_keep(cx, slot);
+    $var: int64 lend <- vir_new_label(cx);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr v <- vars + i * 64;
+        $var: int64 lnext <- vir_new_label(cx);
+        $var: int64 c <- vir_def(cx, VO_CONST | (tagty <&s 8), tagty, 0, 0, rd(v, 16));
+        $var: int64 ne <- vir_def(cx, VO_NE | (tagty <&s 8), T_BOOL, tag, c, 0);
+        vir_emit(cx, VO_BRNZ | (T_BOOL <&s 8), 0, ne, 0, lnext);
+        fs_literal(cx, rd(v, 0) as ptr, rd(v, 8));
+        $if (tagged && rd(v, 32) > 0) {
+            fs_add_word(cx, "(");
+            $var: ptr pf <- rd(v, 24) as ptr;
+            $var: int64 j <- 0;
+            $while (j < rd(v, 32)) {
+                $if (j > 0) { fs_add_word(cx, ", "); }
+                ps_push(cx);
+                set_at_address(cx, ptr_plus(cx, value, rd(v, 40) + rd(pf, j * 48 + 24)), rd(pf, j * 48 + 16));
+                fs_debug(cx, pretty, depth + 1, at);
+                ps_pop_left(cx);
+                combine(cx, VO_ADD);
+                j <- j + 1;
+            }
+            fs_add_word(cx, ")");
+        }
+        fs_keep(cx, slot);
+        vir_emit(cx, VO_JMP, 0, 0, 0, lend);
+        vir_emit(cx, VO_LABEL, 0, 0, 0, lnext);
+        i <- i + 1;
+    }
+    vir_emit(cx, VO_JMP, 0, 0, 0, lend);
+    vir_emit(cx, VO_LABEL, 0, 0, 0, lend);
+    fs_load_region(cx, slot);
+}
+
+# a growable list: [a, b, c], produced by a loop at run time
+$fn: fs_list(ptr cx, int64 t, int64 addr, int64 pretty, int64 depth, int64 at) -> bool {
+    $var: ptr r <- ty_rec(cx, t);
+    $var: int64 g <- rd(r, 104);
+    $if (rd(r, 96) != 2 || g < T_USER) { $ret false; }
+    $if (!name_is(rd(ty_rec(cx, g), 24) as ptr, rd(ty_rec(cx, g), 32), "$list")) { $ret false; }
+    $var: int64 elem <- rd(rd(r, 112) as ptr, 0);
+    $var: int64 slot <- fs_region(cx);
+    fs_word(cx, "[");
+    fs_keep(cx, slot);
+    $var: int64 islot <- vir_new_slot(cx, T_U64);
+    $var: int64 zero <- vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, 0);
+    vir_emit(cx, VO_STLOC | (T_U64 <&s 8), 0, zero, 0, islot);
+    $var: int64 ltop <- vir_new_label(cx);
+    $var: int64 lend <- vir_new_label(cx);
+    $var: int64 lsep <- vir_new_label(cx);
+    vir_emit(cx, VO_JMP, 0, 0, 0, ltop);
+    vir_emit(cx, VO_LABEL, 0, 0, 0, ltop);
+    $var: int64 i <- vir_def(cx, VO_LDLOC | (T_U64 <&s 8), T_U64, 0, 0, islot);
+    $var: int64 count <- vir_def(cx, VO_LOAD | (T_U64 <&s 8), T_U64, ptr_plus(cx, addr, 8), 0, 0);
+    $var: int64 more <- vir_def(cx, VO_LT | (T_U64 <&s 8), T_BOOL, i, count, 0);
+    vir_emit(cx, VO_BRZ | (T_BOOL <&s 8), 0, more, 0, lend);
+    $var: int64 i1 <- vir_def(cx, VO_LDLOC | (T_U64 <&s 8), T_U64, 0, 0, islot);
+    $var: int64 z1 <- vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, 0);
+    $var: int64 first <- vir_def(cx, VO_EQ | (T_U64 <&s 8), T_BOOL, i1, z1, 0);
+    vir_emit(cx, VO_BRNZ | (T_BOOL <&s 8), 0, first, 0, lsep);
+    fs_load_region(cx, slot);
+    fs_add_word(cx, ", ");
+    fs_keep(cx, slot);
+    vir_emit(cx, VO_JMP, 0, 0, 0, lsep);
+    vir_emit(cx, VO_LABEL, 0, 0, 0, lsep);
+    fs_load_region(cx, slot);
+    ps_push(cx);
+    $var: int64 i2 <- vir_def(cx, VO_LDLOC | (T_U64 <&s 8), T_U64, 0, 0, islot);
+    $var: int64 es <- vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, ty_size_of(cx, elem));
+    $var: int64 off <- vir_def(cx, VO_MUL | (T_U64 <&s 8), T_U64, i2, es, 0);
+    $var: int64 offp <- vir_def(cx, VO_CAST | (T_PTR <&s 8), T_PTR, off, 0, T_U64);
+    $var: int64 data <- vir_def(cx, VO_LOAD | (T_PTR <&s 8), T_PTR, addr, 0, 0);
+    set_at_address(cx, vir_def(cx, VO_ADD | (T_PTR <&s 8), T_PTR, data, offp, 0), elem);
+    fs_debug(cx, pretty, depth + 1, at);
+    ps_pop_left(cx);
+    combine(cx, VO_ADD);
+    fs_keep(cx, slot);
+    $var: int64 i3 <- vir_def(cx, VO_LDLOC | (T_U64 <&s 8), T_U64, 0, 0, islot);
+    $var: int64 one <- vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, 1);
+    vir_emit(cx, VO_STLOC | (T_U64 <&s 8), 0, vir_def(cx, VO_ADD | (T_U64 <&s 8), T_U64, i3, one, 0), 0, islot);
+    vir_emit(cx, VO_JMP, 0, 0, 0, ltop);
+    vir_emit(cx, VO_LABEL, 0, 0, 0, lend);
+    fs_load_region(cx, slot);
+    fs_add_word(cx, "]");
+    $ret true;
+}
+
+# the debug form of the current value, with a plain specification
+$fn: fs_debug(ptr cx, int64 pretty, int64 depth, int64 at) -> void {
+    fs_value(cx, 63 <&s 40, fs_plain_spec(cx), pretty, depth, at);
+}
+
+# the current value becomes its text under the flags and the width and precision of spec
+$fn: fs_value(ptr cx, int64 flags, ptr spec, int64 pretty, int64 depth, int64 at) -> void {
+    $var: int64 t <- rd(cx, P_T);
+    $if (t == T_ERR) { $ret; }
+    $var: int64 letter <- (flags >&s 40) & 255;
+    $if (letter == 112) {
+        $if (ty_is_ref(cx, t)) { wr(cx, P_T, T_PTR); }
+        $if (!cast_to(cx, T_PTR)) { $ret; }
+        fs_call(cx, "fmt_pointer", flags, spec, at); $ret;
+    }
+    $if (ty_is_ref(cx, t)) {
+        $if (depth >= FS_DEPTH_MAX) { wr(cx, P_T, T_PTR); fs_call(cx, "fmt_pointer", flags, spec, at); $ret; }
+        $var: int64 rv <- mat(cx);
+        set_at_address(cx, rv, ty_pointee(cx, t));
+        t <- rd(cx, P_T);
+    }
+    $if (t == T_SLIT || t == str_type(cx)) {
+        $if (!coerce(cx, str_type(cx))) { $ret; }
+        fs_call(cx, "fmt_text", flags, spec, at); $ret;
+    }
+    $if (t == T_BOOL) { fs_call(cx, "fmt_bool", flags, spec, at); $ret; }
+    $if (t == T_PTR) { fs_call(cx, "fmt_pointer", flags, spec, at); $ret; }
+    $if (t == T_FLIT) { $if (!coerce(cx, T_F64)) { $ret; } t <- T_F64; }
+    $if (ty_is_float(t)) {
+        $if (t == T_F32) { fs_call(cx, "fmt_float32", flags, spec, at); $ret; }
+        $if (!cast_to(cx, T_F64)) { $ret; }
+        fs_call(cx, "fmt_float64", flags, spec, at); $ret;
+    }
+    $if (t == T_ILIT) { $if (!coerce(cx, T_I64)) { $ret; } t <- T_I64; }
+    $if (ty_is_int(t)) {
+        $if (letter == 99) { $if (!cast_to(cx, T_U32)) { $ret; } fs_call(cx, "fmt_char", flags, spec, at); $ret; }
+        $if (letter == 101 || letter == 69 || letter == 102 || letter == 70 || letter == 103 || letter == 71 || letter == 115) {
+            p_fail(cx, E_TYPE_MISMATCH, "this format type does not apply to an integer"); $ret;
+        }
+        $var: bool signed <- ty_is_signed(t);
+        $if (signed && (letter == 120 || letter == 88 || letter == 111 || letter == 98)) {
+            # a negative number in another base shows the bits of its own width
+            $var: int64 ut <- T_U64;
+            $if (ty_bits(t) == 8) { ut <- T_U8; }
+            $if (ty_bits(t) == 16) { ut <- T_U16; }
+            $if (ty_bits(t) == 32) { ut <- T_U32; }
+            $if (!cast_to(cx, ut)) { $ret; }
+            signed <- false;
+        }
+        $if (signed) { $if (!cast_to(cx, T_I64)) { $ret; } fs_call(cx, "fmt_signed", flags, spec, at); $ret; }
+        $if (!cast_to(cx, T_U64)) { $ret; }
+        fs_call(cx, "fmt_unsigned", flags, spec, at); $ret;
+    }
+    $if (t >= T_USER && ty_kind(cx, t) >= TK_STRUCT && letter != 63) {
+        $var: int64 mfi <- find_method(cx, t, "to_string", 9);
+        $if (mfi >= 0 && rd(cx, P_K) == 2) {
+            $var: ptr regs <- arena_alloc(cx, 32);
+            wr(regs, 0, rd(cx, P_V));
+            wr(fn_rec(cx, mfi), 184, 1);
+            emit_call(cx, mfi, regs, at);
+            fs_pad_text(cx, flags, spec, at); $ret;
+        }
+    }
+    $if (depth >= FS_DEPTH_MAX) { fs_word(cx, ".."); $ret; }
+    $if (t >= T_USER && ty_is_enum(cx, t)) {
+        fs_enum(cx, t, mat(cx), pretty, depth, at);
+        fs_pad_text(cx, flags, spec, at); $ret;
+    }
+    $if (t >= T_USER && ty_is_tagged(cx, t) && rd(cx, P_K) == 2) {
+        fs_enum(cx, t, rd(cx, P_V), pretty, depth, at);
+        fs_pad_text(cx, flags, spec, at); $ret;
+    }
+    $if (letter == 63 && t >= T_USER && rd(cx, P_K) == 2) {
+        $var: int64 addr <- rd(cx, P_V);
+        $if (ty_is_array(cx, t)) {
+            $var: int64 elem <- ty_pointee(cx, t);
+            $var: int64 count <- rd(ty_rec(cx, t), 48);
+            $if (count > 64) { p_fail(cx, E_UNSUPPORTED, "printing an array of more than 64 elements"); $ret; }
+            fs_word(cx, "[");
+            $var: int64 i <- 0;
+            $while (i < count) {
+                $if (i > 0) { fs_add_word(cx, ", "); }
+                ps_push(cx);
+                set_at_address(cx, ptr_plus(cx, addr, i * ty_size_of(cx, elem)), elem);
+                fs_debug(cx, pretty, depth + 1, at);
+                ps_pop_left(cx);
+                combine(cx, VO_ADD);
+                i <- i + 1;
+            }
+            fs_add_word(cx, "]");
+            fs_pad_text(cx, flags, spec, at); $ret;
+        }
+        $if (ty_is_struct(cx, t)) {
+            $if (!fs_list(cx, t, addr, pretty, depth, at)) { fs_struct(cx, t, addr, pretty, depth, at); }
+            fs_pad_text(cx, flags, spec, at); $ret;
+        }
+    }
+    p_fail(cx, E_TYPE_MISMATCH, "this value has no text form: give the type a to_string method or use {value:?}");
+}
+
+# a width or precision at position at_pos of the module: digits, or "name$" naming a variable; stores kind and value, returns the position after it (at_pos when there is none)
+$fn: fs_count(ptr cx, int64 at_pos, int64 end, ptr spec, int64 slot) -> int64 {
+    $var: ptr src <- lex_src(cx);
+    $var: int64 p <- at_pos;
+    $var: int64 c <- load_u8(src + p);
+    $if (c >= 48 && c <= 57) {
+        $var: int64 v <- 0;
+        $while (p < end && load_u8(src + p) >= 48 && load_u8(src + p) <= 57) { $if (v < 100000) { v <- v * 10 + (load_u8(src + p) - 48); } p <- p + 1; }
+        wr(spec, slot * 16, 0); wr(spec, slot * 16 + 8, v);
+        $ret p;
+    }
+    $if (is_idstart(c)) {
+        $var: int64 e <- p + 1;
+        $while (e < end && is_idchar(load_u8(src + e))) { e <- e + 1; }
+        $if (load_u8(src + e) == 36) {
+            $var: int64 li <- loc_find(cx, src + p, e - p);
+            $if (li < 0) { diag_emit(cx, E_UNKNOWN_NAME, p, "width or precision variable"); $ret e + 1; }
+            $if (!ty_is_int(rd(loc_rec(cx, li), 16))) { diag_emit(cx, E_TYPE_MISMATCH, p, "width and precision are integers"); $ret e + 1; }
+            wr(spec, slot * 16, 1); wr(spec, slot * 16 + 8, li);
+            $ret e + 1;
+        }
+    }
+    $ret at_pos;
+}
+
+$fn: fs_align_code(int64 c) -> int64 {
+    $if (c == 60) { $ret 1; }
+    $if (c == 62) { $ret 2; }
+    $if (c == 94) { $ret 3; }
+    $ret 0;
+}
+
+# one "{...}" whose expression starts at pos; the current value is the text so far. Returns the position after the closing brace, -1 after a diagnostic
+$fn: fs_placeholder(ptr cx, int64 pos, int64 end, int64 at) -> int64 {
+    $var: ptr src <- lex_src(cx);
+    wr(cx, L_POS, pos); wr(cx, L_DEPTH, 1); wr(cx, L_LASTK, K_SEMI); wr(cx, L_LASTCONT, 0);
+    lex_next(cx);
+    $if (tok_is_op(cx, op1(125))) { diag_emit(cx, E_EXPECTED, pos, "an expression between the braces"); $ret 0 - 1; }
+    ps_push(cx);
+    parse_expr(cx);
+    $var: int64 p <- rd(cx, L_START);
+    $var: int64 flags <- 0;
+    $var: ptr spec <- fs_plain_spec(cx);
+    $var: int64 pretty <- 0;
+    $if (p < end && load_u8(src + p) == 58) {
+        p <- p + 1;
+        $var: int64 c <- load_u8(src + p);
+        $var: int64 cl <- 1;
+        $var: int64 cp <- c;
+        $if (c >= 240) { cl <- 4; cp <- c & 7; } $else $if (c >= 224) { cl <- 3; cp <- c & 15; } $else $if (c >= 192) { cl <- 2; cp <- c & 31; }
+        $var: int64 k <- 1;
+        $while (k < cl) { cp <- (cp <&s 6) | (load_u8(src + p + k) & 63); k <- k + 1; }
+        $if (p + cl < end && c != 125 && fs_align_code(load_u8(src + p + cl)) != 0) {
+            flags <- cp | (fs_align_code(load_u8(src + p + cl)) <&s 24);
+            p <- p + cl + 1;
+        } $else $if (fs_align_code(c) != 0) { flags <- fs_align_code(c) <&s 24; p <- p + 1; }
+        c <- load_u8(src + p);
+        $if (c == 43) { flags <- flags | (1 <&s 28); p <- p + 1; }
+        $else $if (c == 45) { flags <- flags | (2 <&s 28); p <- p + 1; }
+        $else $if (c == 32) { flags <- flags | (3 <&s 28); p <- p + 1; }
+        $if (load_u8(src + p) == 35) { flags <- flags | (1 <&s 32); pretty <- 1; p <- p + 1; }
+        $if (load_u8(src + p) == 48 && load_u8(src + p + 1) != 36) { flags <- flags | (1 <&s 33); p <- p + 1; }
+        p <- fs_count(cx, p, end, spec, 0);
+        $if (load_u8(src + p) == 46) {
+            $var: int64 np <- fs_count(cx, p + 1, end, spec, 1);
+            $if (np == p + 1) { diag_emit(cx, E_EXPECTED, p, "a precision after the point"); $ret 0 - 1; }
+            p <- np;
+        }
+        c <- load_u8(src + p);
+        $if (c == 63 || c == 120 || c == 88 || c == 111 || c == 98 || c == 101 || c == 69 || c == 103 || c == 71 || c == 102 || c == 70 || c == 115 || c == 99 || c == 100 || c == 117 || c == 112) {
+            flags <- flags | (c <&s 40);
+            p <- p + 1;
+        }
+    }
+    $if (p >= end || load_u8(src + p) != 125) { diag_emit(cx, E_EXPECTED, p, "} to close the placeholder"); ps_pop_left(cx); $ret 0 - 1; }
+    $if (((flags >&s 40) & 255) != 63) { pretty <- 0; }
+    fs_value(cx, flags, spec, pretty, 0, at);
+    ps_pop_left(cx);
+    combine(cx, VO_ADD);
+    $ret p + 1;
+}
+
+# the current token is a formatted string literal
+$fn: parse_fstring(ptr cx) -> void {
+    $var: int64 start <- rd(cx, L_START);
+    $var: int64 len <- rd(cx, L_LEN);
+    $var: int64 q <- 1;
+    $if (rd(cx, L_FIRST) == 1) { q <- 3; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: ptr src <- lex_src(cx);
+    $var: int64 i <- start + 1 + q;
+    $var: int64 end <- start + len - q;
+    $var: ptr buf <- arena_alloc(cx, len + 16);
+    $var: int64 n <- 0;
+    fs_literal(cx, "", 0);
+    $while (i < end && i >= 0) {
+        $var: int64 c <- load_u8(src + i);
+        $if (c == 123 && load_u8(src + i + 1) != 123) {
+            $if (n > 0) { fs_append(cx, buf, n); buf <- arena_alloc(cx, len + 16); n <- 0; }
+            i <- fs_placeholder(cx, i + 1, end, start);
+            $continue;
+        }
+        $if (c == 125 && load_u8(src + i + 1) != 125) { diag_emit(cx, E_EXPECTED, i, "}} for a literal brace"); $break; }
+        $if (c == 123 || c == 125) { store_u8(buf + n, c as uint8); n <- n + 1; i <- i + 2; $continue; }
+        $if (c == 92) {
+            $var: int64 r <- lex_escape(cx, i + 1, buf, n, 0);
+            $if (r == 0) { i <- i + 2; $continue; }
+            n <- n + (r >&s 8); i <- i + 1 + (r & 255);
+            $continue;
+        }
+        $if (c != 13) { store_u8(buf + n, c as uint8); n <- n + 1; }
+        i <- i + 1;
+    }
+    $if (n > 0) { fs_append(cx, buf, n); }
+    lex_restore(cx, sv);
+    lex_next(cx);
+    $if (rd(cx, P_T) != T_ERR) { coerce(cx, str_type(cx)); }
+}
+

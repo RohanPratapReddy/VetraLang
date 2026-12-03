@@ -302,7 +302,10 @@ $fn: vf_scan(f: &mut VfFmt) -> bool {
             }
             end <- i;
         } $else {
-            $if ((c == 34 && next_byte == 34 && third_byte == 34) || (c == 39 && next_byte == 39 && third_byte == 39)) {
+            $if (c == 102 && (next_byte == 34 || next_byte == 39) && third_byte == next_byte && vf_byte_at(f, p + 3) == next_byte) {
+                kind <- VF_K_STR;
+                end <- vf_scan_string(f, p, 1, true, false);
+            } $else $if ((c == 34 && next_byte == 34 && third_byte == 34) || (c == 39 && next_byte == 39 && third_byte == 39)) {
                 kind <- VF_K_STR;
                 end <- vf_scan_string(f, p, 0, true, false);
             } $else {

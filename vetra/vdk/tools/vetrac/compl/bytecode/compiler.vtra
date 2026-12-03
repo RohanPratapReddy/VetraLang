@@ -751,6 +751,7 @@ $fn: lex_next(ptr cx) -> void {
     $if (c0 == 114 && c1 == 34) { lex_string(cx, 1, S_RAW, 0, 1); $ret; }
     $if (c0 == 98 && c1 == 34) { lex_string(cx, 1, S_BYTES, 0, 0); $ret; }
     $if (c0 == 99 && c1 == 34) { lex_string(cx, 1, S_CSTR, 0, 0); $ret; }
+    $if (c0 == 102 && (c1 == 34 || c1 == 39) && c2 == c1 && lex_at(cx, 3) == c1) { lex_string(cx, 1, S_FMT, 1, 0); $ret; }
     $if (c0 == 102 && c1 == 34) { lex_string(cx, 1, S_FMT, 0, 0); $ret; }
     $if (c0 == 98 && c1 == 114 && c2 == 34) { lex_string(cx, 2, S_BYTES, 0, 1); $ret; }
     $if (c0 == 99 && c1 == 114 && c2 == 34) { lex_string(cx, 2, S_CSTR, 0, 1); $ret; }
@@ -5936,7 +5937,7 @@ $fn: parse_primary(ptr cx) -> void {
     }
     $if (k == K_STR) {
         $var: int64 fl <- rd(cx, L_FLAVOR);
-        $if (fl == S_FMT) { lex_next(cx); p_fail(cx, E_UNSUPPORTED, "formatted strings"); $ret; }
+        $if (fl == S_FMT) { parse_fstring(cx); $ret; }
         $var: int64 slen <- rd(cx, L_SFX);
         $var: int64 off <- str_pool_add(cx, rd(cx, L_VAL) as ptr, slen);
         lex_next(cx);
