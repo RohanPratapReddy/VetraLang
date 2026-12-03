@@ -8,9 +8,9 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
 | services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
 | naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
+| mvc | minimal systems compiler and executor | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
@@ -22,6 +22,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | 5 | system libraries and library faults | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` | Y list |
 | 6 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
 | 7 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 8 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -33,8 +34,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 A starts first when the compiler is complete. The engines item covers `vdk/engines` only, not the virtual machine.
 
 ## Next free slot
-- Minimal systems compiler and executor (`vdk/tools/vetrac/mvc`): plan `.dmp/.compl/mvc_plan.md`, approved by the owner 2026-12-03 with its recommendations. Starts ahead of the queue; the runtime environment agent was told to wrap up to free its slot.
-- Sealing and command line, after the compiler above: the owner approved (2026-12-03) writing the certificate and trust file tests with normal file edits (no Python), test runners only added to, no existing check removed or loosened, runner changes shown to the owner; a permission denial stops it.
+- Sealing and command line, ahead of the queue: the owner approved (2026-12-03) writing the certificate and trust file tests with normal file edits (no Python), test runners only added to, no existing check removed or loosened, runner changes shown to the owner; a permission denial stops it.
 
 ## Open work
 
@@ -46,12 +46,6 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Certificate verification: revocation and anchor scope reported enforced; check a child authority's `name_permit` against its issuer's (security).
 - One system call number with two argument lists (`E1-1302 $throw`); derived `==` error location; `fabric.vtra` `PipelineKernel`.
 - Needed by lowering: importable VBF writer, foreign records, `META` language byte, external imports, saturating float to int and truncating signed remainder, data relocations, compare and branch fusion fault, word form writer; registry rows listed in `translational-lowering.md`.
-
-### R: runtime environment (running; `runtime-environment.md`)
-- Registry writer, dump, document tables, extract and assign; rematerialisation, sealed input, seal policy.
-- Distribution archives, package manager forms, `current` link, scope uninstall; host availability table and probes.
-- Native library signatures, anchors, revocation feeds; non-Vetra hosting and value marshalling; old tests not ported.
-- Remove the local work-arounds once the library faults are fixed. Anything needing the virtual machine waits for A.
 
 ### L: service libraries (running; `services.vcf` resume list)
 - 185 rows missing and 360 partial at the last count; Brotli not started.
@@ -100,6 +94,13 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - `vmake`: parallel rules, sandbox, `$mk_pre`, `$mk_post`, `$mk_toolchain`, `$mk_verify`, watch, remote cache and other refused constructs.
 - Package add, remove, update, yank, search, audit, login, network registries; benchmarks, fuzzing, doctests, coverage, HTML documents, typed lints, autofix, front dispatcher, `vetrap`.
 - TOML, YAML, zstd and Ed25519 library units unverified here, so those work-arounds remain.
+
+### R: runtime environment (`runtime-environment.md`)
+- Waits on the virtual machine: run and dry run, image and `.vlib` verification, boot image, instances, agent interface, conformance levels, non-Vetra hosting and value marshalling.
+- Waits on sealing: rematerialisation, sealed input, `.vsig` signatures, revocation feed lists, seal policy floor and ceiling.
+- Not built: package manager forms, Windows `.zip`, add-on and bundle artifacts, `current` link, registry index anchors, executable memory probe, archives over 64 MiB unpacked, two old test families.
+- Library faults: zstandard traps computing a frame content checksum (system or service libraries); `$std::errors` as a package does not compile (`_base/errors/runtime/core.vtra`).
+- Error registry cannot be assembled: `E_BUDGET_EXCEEDED` and `E_SHRINK_BLOCKED` have two numbers each; three codes have two names; scan peaks near 3.7 GB; generated tables differ from conventions 8.16.
 
 ## For the owner (no agent can settle these)
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).
