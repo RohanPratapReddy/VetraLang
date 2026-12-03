@@ -26,7 +26,7 @@ $fn:"slh_xmss_node"(&SlhCtx c, uint64 i, uint64 z, &[uint8] adrs, &[uint8] out) 
 
 # signature: WOTS+ signature (len n bytes) then the authentication path (hp n bytes)
 $fn:"slh_xmss_sign"(&SlhCtx c, &[uint8] msg, uint64 idx, &[uint8] adrs, &[uint8] sig) {
-    $var: uint64 j <- 0; $var: uint64 kk <- 0; $var: uint64 base <- c.len() * c.n;
+    $var: uint64 j <- 0; $var: uint64 kk <- 0; $var: uint64 base <- c.len * c.n;
     $while (j < c.hp) {
         kk <- (idx >&s j) ^ 1;
         slh_xmss_node(c, kk, j, adrs, sig[base + j * c.n:base + (j + 1) * c.n]);
@@ -41,7 +41,7 @@ $fn:"slh_xmss_sign"(&SlhCtx c, &[uint8] msg, uint64 idx, &[uint8] adrs, &[uint8]
 $fn:"slh_xmss_pk_from_sig"(&SlhCtx c, uint64 idx, &[uint8] sig, &[uint8] msg, &[uint8] adrs, &[uint8] out) {
     $var: Arr[uint8:32] node0;
     $var: Arr[uint8:32] node1;
-    $var: uint64 k <- 0; $var: uint64 base <- c.len() * c.n; $var: uint64 ti <- 0;
+    $var: uint64 k <- 0; $var: uint64 base <- c.len * c.n; $var: uint64 ti <- 0;
     sa_set_type_clear(adrs, SA_WOTS_HASH);
     sa_set_keypair(adrs, idx);
     slh_wots_pk_from_sig(c, sig[0:base], msg, adrs, node0[0:c.n]);
@@ -73,7 +73,7 @@ $fn:"slh_ht_mask"(uint64 v, uint64 bits) -> uint64 {
 $fn:"slh_ht_sign"(&SlhCtx c, &[uint8] msg, uint64 idx_tree, uint64 idx_leaf, &[uint8] sig) {
     $var: Arr[uint8:32] adrs;
     $var: Arr[uint8:32] root;
-    $var: uint64 j <- 1; $var: uint64 xl <- (c.len() + c.hp) * c.n; $var: uint64 tr <- idx_tree; $var: uint64 lf <- idx_leaf;
+    $var: uint64 j <- 1; $var: uint64 xl <- (c.len + c.hp) * c.n; $var: uint64 tr <- idx_tree; $var: uint64 lf <- idx_leaf;
     sa_zero(adrs[0:32]);
     sa_set_tree(adrs[0:32], tr);
     slh_xmss_sign(c, msg, lf, adrs[0:32], sig[0:xl]);
@@ -96,7 +96,7 @@ $fn:"slh_ht_sign"(&SlhCtx c, &[uint8] msg, uint64 idx_tree, uint64 idx_leaf, &[u
 $fn:"slh_ht_verify"(&SlhCtx c, &[uint8] msg, &[uint8] sig, uint64 idx_tree, uint64 idx_leaf, &[uint8] pk_root) -> uint64 {
     $var: Arr[uint8:32] adrs;
     $var: Arr[uint8:32] node;
-    $var: uint64 j <- 1; $var: uint64 xl <- (c.len() + c.hp) * c.n; $var: uint64 tr <- idx_tree; $var: uint64 lf <- idx_leaf; $var: uint64 diff <- 0;
+    $var: uint64 j <- 1; $var: uint64 xl <- (c.len + c.hp) * c.n; $var: uint64 tr <- idx_tree; $var: uint64 lf <- idx_leaf; $var: uint64 diff <- 0;
     sa_zero(adrs[0:32]);
     sa_set_tree(adrs[0:32], tr);
     slh_xmss_pk_from_sig(c, lf, sig[0:xl], msg, adrs[0:32], node[0:c.n]);

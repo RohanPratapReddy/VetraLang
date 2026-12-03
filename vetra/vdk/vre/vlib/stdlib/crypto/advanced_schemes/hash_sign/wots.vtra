@@ -54,7 +54,7 @@ $fn:"slh_wots_pk_gen"(&SlhCtx c, &[uint8] adrs, &[uint8] out) {
     sa_copy(skadrs[0:32], adrs);
     sa_set_type_clear(skadrs[0:32], SA_WOTS_PRF);
     sa_set_keypair(skadrs[0:32], sa_get_keypair(adrs));
-    $while (i < c.len()) {
+    $while (i < c.len) {
         sa_set_chain(skadrs[0:32], i);
         slh_prf(c, skadrs[0:32], sk[0:c.n]);
         sa_set_chain(adrs, i);
@@ -64,7 +64,7 @@ $fn:"slh_wots_pk_gen"(&SlhCtx c, &[uint8] adrs, &[uint8] out) {
     sa_copy(wpk[0:32], adrs);
     sa_set_type_clear(wpk[0:32], SA_WOTS_PK);
     sa_set_keypair(wpk[0:32], sa_get_keypair(adrs));
-    slh_t(c, wpk[0:32], tmp[0:c.len() * c.n], out);
+    slh_t(c, wpk[0:32], tmp[0:c.len * c.n], out);
     secure_zero_u8(sk[0:32]);
     $ret;
 }
@@ -78,7 +78,7 @@ $fn:"slh_wots_sign"(&SlhCtx c, &[uint8] msg, &[uint8] adrs, &[uint8] sig) {
     sa_copy(skadrs[0:32], adrs);
     sa_set_type_clear(skadrs[0:32], SA_WOTS_PRF);
     sa_set_keypair(skadrs[0:32], sa_get_keypair(adrs));
-    $while (i < c.len()) {
+    $while (i < c.len) {
         sa_set_chain(skadrs[0:32], i);
         slh_prf(c, skadrs[0:32], sk[0:c.n]);
         sa_set_chain(adrs, i);
@@ -95,7 +95,7 @@ $fn:"slh_wots_pk_from_sig"(&SlhCtx c, &[uint8] sig, &[uint8] msg, &[uint8] adrs,
     $var: Arr[uint64:67] dig;
     $var: uint64 i <- 0;
     slh_wots_digits(c, msg, dig[0:67]);
-    $while (i < c.len()) {
+    $while (i < c.len) {
         sa_set_chain(adrs, i);
         slh_chain(c, sig[i * c.n:(i + 1) * c.n], dig[i], 15 - dig[i], adrs, tmp[i * c.n:(i + 1) * c.n]);
         i += 1;
@@ -103,6 +103,6 @@ $fn:"slh_wots_pk_from_sig"(&SlhCtx c, &[uint8] sig, &[uint8] msg, &[uint8] adrs,
     sa_copy(wpk[0:32], adrs);
     sa_set_type_clear(wpk[0:32], SA_WOTS_PK);
     sa_set_keypair(wpk[0:32], sa_get_keypair(adrs));
-    slh_t(c, wpk[0:32], tmp[0:c.len() * c.n], out);
+    slh_t(c, wpk[0:32], tmp[0:c.len * c.n], out);
     $ret;
 }
