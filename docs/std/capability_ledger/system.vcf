@@ -1,5 +1,18 @@
 # Capability ledger of the _base system packages (format VCF/1). Rules and columns: README.md in this folder.
 # One row per capability. Status present: a body was found and read in part; nothing here is built or tested.
+# Resume list for the build queue item "system" (docs/audit/build-queue.md). Stopped on the agent limit after surveying only: no library code written under this item yet.
+# 1. docs/non-std/sys (six documents: ipc, proc-sandbox, observability-security, storage-distrib, mq-streaming, cluster): their lib.sys types were not found in vlib.
+#    Search stdlib/net/message_queue and stdlib/loom/{messaging,consensus} first. For ipc reuse hash_crc_crc32c_update, _base/os/process/host/{socket,shm}.vtra,
+#    stdlib/crypto ed25519_sign/ed25519_verify and compress_lz4_block/compress_lz4_block_decode. Proposed home: nested modules under _base/sys.
+# 2. docs/std/systems: declared names not matched in vlib (rough name census): driver 62, process 46, bus 41, firmware 40, simd 36, daemon 35, engine 34,
+#    ring0-synchronizers 32, interrupts 29, kernel 26 (code under _base/hw, _base/os, _base/sync).
+# 3. docs/std/core, largest censuses: data-structures 305 and algorithms 97 (mostly the structures owner), memory-ops-and-casting 119, concurrency 109,
+#    utilities 102, testing 96, hooks 95, lint-and-analysis 86, streams 86, compress 84, clib 81, fs 81, profiler 81, routines 80, generic-programming 79,
+#    hash 78, encoding 77, sync 75, debug 73. Counts include names that exist under a Vetra spelling: read the bodies before writing.
+# 4. Body check of present rows: thin wrappers looked real; still unread: types ScopeGuard, Pattern, PatternSet; run_in_trap_guard in _base/errors/errors.vtra only
+#    calls its body (imitation: make it fail closed); errors.vtra also has a second at_exit that fails closed beside the real one in errors/runtime/handling.vtra.
+# 5. Open ledger rows: partial general_category, scripts_and_blocks, locale_conventions, locale_collation, foreign_memory_calls, local_zone (nothing reads the
+#    system local zone); _base/mem barrier.vtra cache_line_prefetch/flush/writeback have empty bodies.
 
 [meta]
 format = VCF/1
@@ -143,7 +156,7 @@ column_names = capability | package | name | signature | sources | status | file
 @row: readiness_select | _base/stdio | select | (uint64 nfds, &[uint8] readable, &[uint8] writable, &[uint8] exceptional, int64 timeout_ns) -> int64 | c:sys/select.select | present | _base/stdio/selectors.vtra | 
 @row: readiness_epoll | _base/stdio | Epoll_poll | (&Epoll e, &[uint8] records, int64 timeout_ms) -> int64 | c:sys/epoll.epoll_wait | present | _base/stdio/selectors.vtra | 
 @row: readiness_selector | _base/stdio | DefaultSelector_select | (&DefaultSelector s, &[uint8] records, int64 timeout_ms) -> int64 | python:selectors.DefaultSelector | present | _base/stdio/selectors.vtra | 
-@row: readiness_kqueue | _base/stdio | kqueue_open | () -> int64 | c:sys/event.kqueue | present | _base/stdio/selectors.vtra | 
+@row: readiness_kqueue | _base/stdio | kqueue_open | () -> int64 | c:sys/event.kqueue | closed | _base/stdio/selectors.vtra | no kqueue on this system: reports not supported
 @row: completion_queue_io | _base/stdio | AsyncIoRing_new | (&AsyncIoRing r, uint64 depth, uint64 flags) -> int64 | c:liburing, java:java.nio.channels.AsynchronousChannel | present | _base/stdio/completion_ring.vtra | 
 @row: vectored_io | _base/stdio | io_read_vectored | (int64 fd, &IoVector v) -> int64 | c:sys/uio.readv | present | _base/stdio/vectored.vtra | 
 @row: descriptor_duplicate | _base/stdio | io_dup | (int64 fd) -> int64 | c:unistd.dup | present | _base/stdio/vectored.vtra | 
@@ -247,7 +260,7 @@ column_names = capability | package | name | signature | sources | status | file
 @row: process_fork_server | _base/os/process/host | ForkServer_start | (&ForkServer s, $fn(uint64) -> int64 entry) -> int64 | python:multiprocessing.forkserver | written | _base/os/process/host/workers.vtra | 
 @row: shell_quoting | _base/encoding/string/methods | sm_shlex_quote | (str s, &[uint8] out) -> int64 | python:shlex.quote | present | _base/encoding/string/methods/shlex.vtra | 
 @row: shell_split | _base/encoding/string/methods | sm_shlex_split | (str s, &[uint8] out, &uint64 used, &uint64 count) -> int64 | python:shlex.split | present | _base/encoding/string/methods/shlex.vtra | 
-@row: exit_hooks | _base/errors | at_exit | (uint64 handler_id) -> Result[void, ErrorsLibError] | c:stdlib.atexit | present | _base/errors/errors.vtra | 
+@row: exit_hooks | _base/errors/runtime | at_exit_run | () -> uint64 | c:stdlib.atexit | present | _base/errors/runtime/handling.vtra | handlers registered with at_exit in errors/runtime/handling and run by at_exit_run
 # area signals
 @row: signal_handler_install | _base/os/process/host | proc_host_sigaction | (uint64 sig, uint64 handler, uint64 flags, uint64 restorer, uint64 mask) -> int64 | c:signal.sigaction | present | _base/os/process/host/signals.vtra | 
 @row: signal_send | _base/errors | raise_signal | (SignalKind kind) -> Result[void, ErrorsLibError] | c:signal.raise | present | _base/errors/errors.vtra | 
@@ -400,7 +413,7 @@ column_names = capability | package | name | signature | sources | status | file
 @row: zoned_date_time | _base/time/clocks | ZonedDateTime_from_local | (&CivilDateTime local, &TimeZone tz, Disambiguation d, &ZonedDateTime out) -> int64 | java:java.time.ZonedDateTime | present | _base/time/clocks/zone.vtra | 
 @row: fixed_offset_zone | _base/time/clocks | TimeZone_fixed | (int64 minutes, &TimeZone tz) -> int64 | python:datetime.timezone | present | _base/time/clocks/zone.vtra | 
 @row: zone_database | _base/time/zone_database | zi_load_bytes | (&[uint8] f, &ZoneInfo z) -> int64 | python:zoneinfo.ZoneInfo, java:java.time.zone | present | _base/time/zone_database/tzif.vtra | 
-@row: local_zone | _base/os/clib/system | c_localtime_r | (int64 t, &CTimeTm out) -> int64 | go:time.Local | present | _base/os/clib/system/time.vtra | 
+@row: local_zone | _base/os/clib/system | c_localtime_r | (int64 t, &CTimeTm out) -> int64 | go:time.Local | partial | _base/os/clib/system/time.vtra | C layer answers in UTC; named zones come from _base/time tzdb; the system local zone is not read
 @row: epoch_conversion | _base/time/clocks | CivilDateTime_from_unix | (int64 secs, uint64 nanos, &CivilDateTime out) -> int64 | c:time.gmtime | present | _base/time/clocks/calendar.vtra | 
 @row: date_arithmetic | _base/time/clocks | Date_add_months | (&Date d, int64 n, &Date out) -> int64 | python:dateutil.relativedelta | present | _base/time/clocks/calendar.vtra | 
 @row: calendar_period | _base/time/clocks | Period_between | (&Date a, &Date b) -> Period | java:java.time.Period | present | _base/time/clocks/calendar.vtra | 
@@ -508,7 +521,7 @@ column_names = capability | package | name | signature | sources | status | file
 @row: avro_codec | encoding | avro_encode |  | java:org.apache.avro | handed |  | services owner: external store formats
 @row: flatbuffer_codec | encoding | flatbuffer |  | cpp:flatbuffers | handed |  | services owner: external store formats
 @row: object_graph_serialization | _base/encoding/serialization_marshal | ser_marshal_encode | (&SerDoc d, &[uint8] out, &SerError e) -> int64 | python:pickle, java:java.io.ObjectOutputStream | present | _base/encoding/serialization_marshal/marshal.vtra | 
-@row: persistent_key_value_file | stdlib/file/sqlite_hdf_five_binary | bf_dbm_open | () -> int64 | python:shelve, python:dbm | handed | stdlib/file/sqlite_hdf_five_binary/stubs.vtra | services owner: the existing stdlib function fails closed
+@row: persistent_key_value_file | stdlib/file/sqlite_hdf_five_binary | bf_dbm_open | (&KvFile s, str path, &[uint8] image, bool create) -> int64 | python:shelve, python:dbm | handed | stdlib/file/sqlite_hdf_five_binary/key_value_file.vtra | services owner: the existing stdlib function fails closed
 @row: data_binding_derive | encoding | serde_derive |  | rust:serde | excluded |  | a derive facility of the language, not a library function
 # area terminal
 @row: terminal_detect | _base/stdio/direct | io_is_tty | (int64 fd) -> bool | c:unistd.isatty | present | _base/stdio/direct/console.vtra | 
@@ -528,8 +541,8 @@ column_names = capability | package | name | signature | sources | status | file
 @row: tab_completion | _base/diag/interactive_shell | sh_set_completer | (&ShHooks h, $fn(&[uint8], uint64) -> int64 f) -> int64 | python:rlcompleter | present | _base/diag/interactive_shell/hooks.vtra | 
 @row: text_attributes_styling | _base/stdio/direct | ansi_sgr | (&[uint8] out, uint64 code) -> uint64 | javascript:node:util.styleText | present | _base/stdio/direct/terminal.vtra | 
 @row: progress_display | _base/stdio/direct | progress_render | (uint64 done, uint64 total, uint64 width, &[uint8] out) -> uint64 | python:tqdm | written | _base/stdio/direct/screen.vtra | 
-@row: table_display | stdlib/devtools/terminal_ui/terminal/render | terminal_render_table_render | (&[uint8] spec, &[uint8] out) -> int64 | python:tabulate | handed | stdlib/devtools/terminal_ui/terminal/render/stubs.vtra | services owner: the existing stdlib function fails closed
-@row: interactive_prompt | stdlib/devtools/cli | cli_prompt_confirm | (&[uint8] question, &uint64 answer) -> int64 | python:inquirer | handed | stdlib/devtools/cli/stubs.vtra | services owner: the existing stdlib function fails closed; tty_edit_line now reads an edited line
+@row: table_display | stdlib/devtools/terminal_ui/terminal/render | terminal_render_table_render | (&[uint8] spec, &[uint8] out, &uint64 len) -> int64 | python:tabulate | handed | stdlib/devtools/terminal_ui/terminal/render/table.vtra | services owner: the existing stdlib function fails closed
+@row: interactive_prompt | stdlib/devtools/cli | cli_prompt_confirm | (str question, &uint64 answer) -> int64 | python:inquirer | handed | stdlib/devtools/cli/prompts.vtra | services owner: the existing stdlib function fails closed; tty_edit_line now reads an edited line
 @row: display_column_width | _base/container/string | char32_display_width | (uint32 c) -> uint8 | c:wchar.wcwidth | present | _base/container/string/string.vtra | 
 # area cli
 @row: option_parsing_simple | _base/sys/cli_args | cli_getopt | (&[uint8] argv, &[uint8] shortopts, &[uint8] longopts, bool gnu, &[CliPair] pairs, &[CliSpan] rest, &CliGetopt out) -> int64 | c:unistd.getopt, python:getopt | present | _base/sys/cli_args/getopt.vtra | 
@@ -564,8 +577,8 @@ column_names = capability | package | name | signature | sources | status | file
 @row: character_class_predicates | _base/container/string | char32_is_alphabetic | (uint32 c) -> bool | c:wctype.iswalpha, go:unicode.IsLetter | handed | _base/container/string/string.vtra | container string: coarse ranges only
 @row: case_conversion_full | encoding/text_locale | unicode_upper |  | go:unicode.ToUpper, javascript:String.prototype.toUpperCase | handed |  | structures owner: container/string
 @row: case_folding | _base/container/string | char32_casefold_full | (uint32 c) -> $list[uint32] | python:builtins.str.casefold | handed | _base/container/string/string.vtra | container string
-@row: normalization_forms | _base/container/string | nfkc | (VetraStr s) -> VetraStr | python:unicodedata.normalize, javascript:String.prototype.normalize | handed | _base/container/string/string.vtra | container string: compatibility form returns the canonical form
-@row: combining_class | _base/container/string | char32_canonical_combining_class | (uint32 c) -> uint8 | python:unicodedata.combining | handed | _base/container/string/string.vtra | container string
+@row: normalization_forms | encoding/text_locale | nfkc |  | python:unicodedata.normalize, javascript:String.prototype.normalize | handed |  | container string: compatibility form returns the canonical form
+@row: combining_class | encoding/text_locale | char32_canonical_combining_class |  | python:unicodedata.combining | handed |  | container string
 @row: bidirectional_class | _base/container/string | char32_is_bidi_control | (uint32 c) -> bool | python:unicodedata.bidirectional, java:java.text.Bidi | handed | _base/container/string/string.vtra | container string: control characters only
 @row: character_names | encoding/text_locale | unicode_name |  | python:unicodedata.name | closed |  | needs the Unicode character database
 @row: numeric_value | encoding/text_locale | unicode_numeric |  | python:unicodedata.numeric | closed |  | needs the Unicode character database
