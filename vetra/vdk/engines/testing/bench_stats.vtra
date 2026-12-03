@@ -1,0 +1,106 @@
+$lang: 6;
+# ============================================================================
+# engines/testing/bench_stats
+# ============================================================================
+# Benchmark statistics of docs/engines/testing-and-benchmarking.md Section 2.3: quartiles, Tukey outlier classes,
+# bootstrap percentile interval of the median, and change detection that needs both a significant Mann-Whitney U test
+# and a relative change above the noise threshold. Samples are times, lower is better.
+$import: ./types;
+$import: ../../vre/vlib/_base/algorithm/core::{ AlgoError };
+$import: ../../vre/vlib/_base/algorithm/sort/efficient::{ pdqsort_f64 };
+$import: ../../vre/vlib/_base/algorithm/ecosystem/java_algo_ecosystem_ext::{ commons_mann_whitney_u, CommonsMannWhitneyResult };
+$import: ../../vre/vlib/_base/container/ds/core::{ SplitMix64Hasher };
+$import: ../../vre/vlib/_base/math/kernel/real::{ r_erfc, r_sqrt };
+
+$const: float64 BENCH_SIGNIFICANCE <- 0.01;
+$const: float64 BENCH_SQRT_TWO <- 1.4142135623730951;
+
+$fn: bench_sorted(samples: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] s <- [];
+    $var: uint64 i <- 0;
+    $while (i < samples.len()) { s.push(samples[i]); i <- i + 1; }
+    pdqsort_f64(&mut s);
+    $ret s;
+}
+
+# Linear interpolation between the closest ranks; `q` in [0, 1]; the list is sorted and not empty.
+$fn: bench_quantile(sorted: &$list[float64], q: float64) -> float64 {
+    $var: float64 pos <- q * ((sorted.len() - 1) as float64);
+    $var: uint64 lo <- pos as uint64;
+    $if (lo + 1 >= sorted.len()) { $ret sorted[sorted.len() - 1]; }
+    $var: float64 frac <- pos - (lo as float64);
+    $ret sorted[lo] + frac * (sorted[lo + 1] - sorted[lo]);
+}
+
+$fn: bench_summarize(samples: &$list[float64]) -> Result[BenchSummary, TestEngineError] {
+    $var: uint64 n <- samples.len();
+    $if (n < 2) { $ret Result[BenchSummary, TestEngineError]::Err(TestEngineError::TooFewSamples); }
+    $var: $list[float64] s <- bench_sorted(samples);
+    $var: float64 sum <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) { sum <- sum + s[i]; i <- i + 1; }
+    $var: float64 mean <- sum / (n as float64);
+    $var: float64 sq <- 0.0;
+    i <- 0;
+    $while (i < n) { sq <- sq + (s[i] - mean) * (s[i] - mean); i <- i + 1; }
+    $var: float64 q_first <- bench_quantile(&s, 0.25);
+    $var: float64 q_third <- bench_quantile(&s, 0.75);
+    $var: float64 iqr <- q_third - q_first;
+    $var: uint64 mild <- 0;
+    $var: uint64 severe <- 0;
+    i <- 0;
+    $while (i < n) {
+        $if (s[i] < q_first - 3.0 * iqr || s[i] > q_third + 3.0 * iqr) { severe <- severe + 1; }
+        $else { $if (s[i] < q_first - 1.5 * iqr || s[i] > q_third + 1.5 * iqr) { mild <- mild + 1; } }
+        i <- i + 1;
+    }
+    $ret Result[BenchSummary, TestEngineError]::Ok(BenchSummary {
+        samples: n, minimum: s[0], maximum: s[n - 1], mean: mean, std_dev: r_sqrt(sq / ((n - 1) as float64)),
+        q_first: q_first, median: bench_quantile(&s, 0.5), q_third: q_third, mild_outliers: mild, severe_outliers: severe });
+}
+
+# Percentile bootstrap interval of the median at confidence 1 - 2 * tail (tail 0.025 gives 95 percent). The same seed
+# gives the same interval.
+$fn: bench_bootstrap_median(samples: &$list[float64], resamples: uint64, tail: float64, seed: uint64) -> Result[ConfidenceInterval, TestEngineError] {
+    $var: uint64 n <- samples.len();
+    $if (n < 2) { $ret Result[ConfidenceInterval, TestEngineError]::Err(TestEngineError::TooFewSamples); }
+    $if (resamples < 100 || !(tail > 0.0 && tail < 0.5)) { $ret Result[ConfidenceInterval, TestEngineError]::Err(TestEngineError::InvalidArgument); }
+    $var: SplitMix64Hasher rng <- SplitMix64Hasher::new(seed);
+    $var: $list[float64] medians <- [];
+    $var: uint64 r <- 0;
+    $while (r < resamples) {
+        $var: $list[float64] draw <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) { draw.push(samples[rng.next_u64() % n]); i <- i + 1; }
+        pdqsort_f64(&mut draw);
+        medians.push(bench_quantile(&draw, 0.5));
+        r <- r + 1;
+    }
+    pdqsort_f64(&mut medians);
+    $ret Result[ConfidenceInterval, TestEngineError]::Ok(ConfidenceInterval { low: bench_quantile(&medians, tail), high: bench_quantile(&medians, 1.0 - tail) });
+}
+
+# At least eight samples on each side are required for the normal approximation of the U statistic.
+$fn: bench_compare(baseline: &$list[float64], current: &$list[float64], noise_threshold: float64) -> Result[BenchComparison, TestEngineError] {
+    $if (baseline.len() < 8 || current.len() < 8) { $ret Result[BenchComparison, TestEngineError]::Err(TestEngineError::TooFewSamples); }
+    $var: $list[float64] b <- bench_sorted(baseline);
+    $var: $list[float64] c <- bench_sorted(current);
+    $var: float64 base <- bench_quantile(&b, 0.5);
+    $if (!(base > 0.0) || noise_threshold < 0.0) { $ret Result[BenchComparison, TestEngineError]::Err(TestEngineError::InvalidArgument); }
+    $var: float64 rel <- (bench_quantile(&c, 0.5) - base) / base;
+    $match: commons_mann_whitney_u(&c, &b) {
+        Result[CommonsMannWhitneyResult, AlgoError]::Ok(u) => {
+            $var: float64 z <- u.z_score;
+            $if (z < 0.0) { z <- -z; }
+            $var: float64 p <- r_erfc(z / BENCH_SQRT_TWO);
+            $var: BenchChange ch <- BenchChange::Unchanged;
+            $if (p < BENCH_SIGNIFICANCE && rel > noise_threshold) { ch <- BenchChange::Regression; }
+            $if (p < BENCH_SIGNIFICANCE && rel < -noise_threshold) { ch <- BenchChange::Improvement; }
+            $ret Result[BenchComparison, TestEngineError]::Ok(BenchComparison { change: ch, relative_change: rel, p_value: p });
+        },
+        Result[CommonsMannWhitneyResult, AlgoError]::Err(_) => {}
+    }
+    $ret Result[BenchComparison, TestEngineError]::Err(TestEngineError::InvalidArgument);
+}
+
+$export: $all;

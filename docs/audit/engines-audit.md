@@ -175,3 +175,8 @@ Everything removed is recoverable from f83282bf (paths there start with `vetra/v
 | `vre/vlib/_base/encoding/encoding_ext.vtra` | `S3FifoCache` (old) | not the policy: no frequency, no ghost queue | `cache_policies.vtra` |
 | `vre/vlib/_base/encoding/encoding_ext.vtra` | `WTinyLfuCache`, `ArcAdaptiveCache` (old) | imitations (eight counters without admission; lists that only grow) | real versions in `cache_policies.vtra` |
 | `vre/vlib/_base/encoding/encoding_ext.vtra` | `ClockProCache` | imitation (never removes, not CLOCK-Pro), no caller | none |
+| `engines/testing/harness.vtra` | `TestRunner` | duplicate | `_base/diag/testing/runner.vtra` |
+| `engines/testing/bench_fuzz.vtra` | `SplitMix64`, `snapshot_fnv64`, `fuzz_mutate_bytes` | duplicates | `SplitMix64Hasher`, `Fnv1a64Hasher`, `FuzzCorpusMutator`, `mutate_input` |
+| `engines/testing/bench_fuzz.vtra` | `compute_bench_stats` | replaced | `bench_summarize` (`testing/bench_stats.vtra`) |
+| `engines/testing/verify.vtra` | `FsmCoverageTracker` | replaced | `StmacModel` (`testing/stmac_check.vtra`) |
+| `engines/testing/types.vtra` | `TestStatus`, `TestCaseResult`, `BenchStats`, `VerifyVerdict` | only used by removed code; nothing verifies | none |

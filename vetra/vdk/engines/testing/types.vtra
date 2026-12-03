@@ -4,32 +4,48 @@ $lang: 6;
 # ============================================================================
 # Error bands E9202..E9229
 
-$enum: TestStatus : uint8 {
-    Pass <- 0,
-    Fail <- 1,
-    Skip <- 2
+$enum: TestEngineError : uint16 {
+    Ok <- 0,
+    TooFewSamples <- 9202,
+    InvalidArgument <- 9203,
+    StateOutOfRange <- 9204,
+    UndeclaredTransition <- 9205
 }
 
-$enum: VerifyVerdict : uint8 {
-    Proven <- 0,
-    Counterexample <- 1,
-    Unknown <- 2
+$enum: BenchChange : uint8 {
+    Unchanged <- 0,
+    Regression <- 1,
+    Improvement <- 2
 }
 
-$struct: TestCaseResult {
-    str        name;
-    TestStatus status;
-    str        message;
+$struct: BenchSummary {
+    uint64  samples;
+    float64 minimum;
+    float64 maximum;
+    float64 mean;
+    float64 std_dev;
+    float64 q_first;
+    float64 median;
+    float64 q_third;
+    uint64  mild_outliers;
+    uint64  severe_outliers;
 }
 
-$struct: BenchStats {
-    uint64 samples;
-    uint64 min_ns;
-    uint64 max_ns;
-    uint64 mean_ns;
-    uint64 p50_ns;
-    uint64 p95_ns;
-    uint64 p99_ns;
+$struct: ConfidenceInterval {
+    float64 low;
+    float64 high;
+}
+
+$struct: BenchComparison {
+    BenchChange change;
+    float64     relative_change;     # (current median - baseline median) / baseline median
+    float64     p_value;             # two sided Mann-Whitney U, normal approximation
+}
+
+$struct: StmacEdge {
+    uint32 from;
+    uint32 to;
+    uint32 event;
 }
 
 $export: $all;
