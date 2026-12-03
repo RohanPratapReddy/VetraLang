@@ -1,0 +1,44 @@
+$lang: 6;
+# pages.vtra : control of mapped pages. Addresses and lengths are in bytes; the address of lock, advise, flush and residency requests must be page aligned.
+# Every function returns 0 or the negated kernel error.
+#   pages_lock(uint64 at, uint64 len), pages_unlock(uint64 at, uint64 len), pages_lock_all(bool current, bool future), pages_unlock_all()
+#   pages_advise(uint64 at, uint64 len, uint64 advice)          PAGES_ADVISE_*
+#   pages_flush(uint64 at, uint64 len, uint64 mode)             PAGES_FLUSH_ASYNC, PAGES_FLUSH_SYNC, with PAGES_FLUSH_INVALIDATE
+#   pages_residency(uint64 at, uint64 len, &[uint8] vector)     one byte per 4096 byte page, bit 0 set when resident
+#   pages_map_huge(uint64 len, uint64 page_shift) -> int64      anonymous read and write memory in huge pages: page_shift 21 (2 MiB) or 30 (1 GiB); the address or the
+#       negated error (-12 when the host reserved no such pages)
+#   pages_unmap(uint64 at, uint64 len)
+
+$const: uint64 PAGES_ADVISE_NORMAL <- 0;
+$const: uint64 PAGES_ADVISE_RANDOM <- 1;
+$const: uint64 PAGES_ADVISE_SEQUENTIAL <- 2;
+$const: uint64 PAGES_ADVISE_WILL_NEED <- 3;
+$const: uint64 PAGES_ADVISE_DONT_NEED <- 4;
+$const: uint64 PAGES_ADVISE_FREE <- 8;
+$const: uint64 PAGES_ADVISE_HUGE <- 14;
+$const: uint64 PAGES_ADVISE_NO_HUGE <- 15;
+$const: uint64 PAGES_FLUSH_ASYNC <- 1;
+$const: uint64 PAGES_FLUSH_INVALIDATE <- 2;
+$const: uint64 PAGES_FLUSH_SYNC <- 4;
+
+$fn:"pages_lock"(uint64 at, uint64 len) -> int64 { $ret $sys_call(149, at, len); }
+$fn:"pages_unlock"(uint64 at, uint64 len) -> int64 { $ret $sys_call(150, at, len); }
+$fn:"pages_lock_all"(bool current, bool future) -> int64 {
+    $var: uint64 flags <- 0;
+    $if (current) { flags <- flags | 1; }
+    $if (future) { flags <- flags | 2; }
+    $ret $sys_call(151, flags);
+}
+$fn:"pages_unlock_all"() -> int64 { $ret $sys_call(152); }
+$fn:"pages_advise"(uint64 at, uint64 len, uint64 advice) -> int64 { $ret $sys_call(28, at, len, advice); }
+$fn:"pages_flush"(uint64 at, uint64 len, uint64 mode) -> int64 { $ret $sys_call(26, at, len, mode); }
+$fn:"pages_residency"(uint64 at, uint64 len, &[uint8] vector) -> int64 {
+    $if ((len + 4095) // 4096 > vector.len) { $ret -22; }
+    $ret $sys_call(27, at, len, vector.ptr);
+}
+$fn:"pages_map_huge"(uint64 len, uint64 page_shift) -> int64 {
+    $if (page_shift != 21 && page_shift != 30) { $ret -22; }
+    # private, anonymous, huge pages, with the size class in the bits from 26 up
+    $ret $sys_call(9, 0, len, 3, 0x40022 | (page_shift <&s 26), -1, 0);
+}
+$fn:"pages_unmap"(uint64 at, uint64 len) -> int64 { $ret $sys_call(11, at, len); }

@@ -1,0 +1,146 @@
+$lang: 6;
+# heap.vtra : the general purpose heap of a process: a two level segregated fit allocator behind one lock, growing by mapping further regions.
+#   heap_allocate(uint64 size, &&uint8 out) -> int64                      16 byte aligned
+#   heap_allocate_aligned(uint64 size, uint64 align, &&uint8 out) -> int64     align a power of two
+#   heap_allocate_zeroed(uint64 size, &&uint8 out) -> int64
+#   heap_reallocate(&uint8 block, uint64 size, &&uint8 out) -> int64      on failure the old block stays valid
+#   heap_free(&uint8 block) -> int64                                      MEM_E_FOREIGN for a pointer the heap does not hold
+#   heap_usable_size(&uint8 block) -> uint64
+#   Tracing: heap_trace_start(), heap_trace_stop(), heap_trace_read(&HeapTrace t)     counts and bytes of the calls made while tracing
+# Statuses: MEM_OK, MEM_E_OOM, MEM_E_ALIGN, MEM_E_FOREIGN. At most TLSF_POOLS regions: after that a request that does not fit is out of memory.
+$import: ./errors;
+$import: ./allocators/tlsf;
+$import: ./composition/support;
+$import: ../../sync/primitives/base;
+
+$const: uint64 HEAP_REGION <- 16777216;
+
+$struct:HeapTrace { uint64 allocations; uint64 frees; uint64 failures; uint64 live_bytes; uint64 peak_bytes; }
+
+$static: TlsfAllocator heap_state;
+$static: Mutex heap_lock;
+$static: uint64 heap_ready;
+$static: HeapTrace heap_counts;
+$static: uint64 heap_tracing;
+
+# the lock is held
+$fn:"heap_prepare"() -> int64 {
+    $var: int64 st <- 0;
+    $if (heap_ready == 1) { $ret MEM_OK; }
+    st <- TlsfAllocator_new(&heap_state, HEAP_REGION);
+    $if (st == MEM_OK) { heap_ready <- 1; }
+    $ret st;
+}
+
+$fn:"heap_grow"(uint64 need) -> bool {
+    $var: uint64 bytes <- HEAP_REGION;
+    $var: &uint8 region <- 0;
+    $if (need > 0x10000000000) { $ret false; }
+    $if (need + 65536 > bytes) { bytes <- ((need + 65536 + 4095) // 4096) * 4096; }
+    region <- memi_map(bytes);
+    $if (region == 0) { $ret false; }
+    $ret TlsfAllocator_add_pool(&heap_state, region, bytes) == MEM_OK;
+}
+
+$fn:"heap_note"(int64 st, uint64 bytes) {
+    $if (heap_tracing == 0) { $ret; }
+    $if (st != MEM_OK) { heap_counts.failures += 1; $ret; }
+    heap_counts.allocations += 1;
+    heap_counts.live_bytes += bytes;
+    $if (heap_counts.live_bytes > heap_counts.peak_bytes) { heap_counts.peak_bytes <- heap_counts.live_bytes; }
+    $ret;
+}
+
+$fn:"heap_note_free"(uint64 bytes) {
+    $if (heap_tracing == 0) { $ret; }
+    heap_counts.frees += 1;
+    # a block allocated before tracing started is not part of the live total
+    $if (heap_counts.live_bytes >= bytes) { heap_counts.live_bytes -= bytes; } $else { heap_counts.live_bytes <- 0; }
+    $ret;
+}
+
+$fn:"heap_allocate_aligned"(uint64 size, uint64 align, &&uint8 out) -> int64 {
+    $var: int64 st <- 0;
+    $var: uint64 a <- align;
+    $if (a < 16) { a <- 16; }
+    Mutex_lock(&heap_lock);
+    st <- heap_prepare();
+    $if (st == MEM_OK) {
+        st <- TlsfAllocator_allocate(&heap_state, size, a, out);
+        $if (st == MEM_E_OOM && size <= 0x10000000000 && a <= 0x10000000000 && heap_grow(size + a)) {
+            st <- TlsfAllocator_allocate(&heap_state, size, a, out);
+        }
+    }
+    $if (st == MEM_OK && size > 0) { heap_note(st, TlsfAllocator_usable_size(&heap_state, *out)); }
+    $else { heap_note(st, 0); }
+    Mutex_unlock(&heap_lock);
+    $ret st;
+}
+
+$fn:"heap_allocate"(uint64 size, &&uint8 out) -> int64 { $ret heap_allocate_aligned(size, 16, out); }
+
+$fn:"heap_allocate_zeroed"(uint64 size, &&uint8 out) -> int64 {
+    $var: int64 st <- heap_allocate_aligned(size, 16, out);
+    $var: uint64 i <- 0;
+    $if (st != MEM_OK) { $ret st; }
+    $while (i < size) { *(*out + i) <- 0; i += 1; }
+    $ret MEM_OK;
+}
+
+$fn:"heap_reallocate"(&uint8 block, uint64 size, &&uint8 out) -> int64 {
+    $var: int64 st <- 0;
+    $var: uint64 before <- 0;
+    Mutex_lock(&heap_lock);
+    st <- heap_prepare();
+    $if (st == MEM_OK) {
+        before <- TlsfAllocator_usable_size(&heap_state, block);
+        st <- TlsfAllocator_reallocate(&heap_state, block, size, out);
+        $if (st == MEM_E_OOM && size <= 0x10000000000 && heap_grow(size)) { st <- TlsfAllocator_reallocate(&heap_state, block, size, out); }
+    }
+    $if (st == MEM_OK) {
+        heap_note_free(before);
+        $if (size > 0) { heap_note(st, TlsfAllocator_usable_size(&heap_state, *out)); }
+    } $else { heap_note(st, 0); }
+    Mutex_unlock(&heap_lock);
+    $ret st;
+}
+
+$fn:"heap_free"(&uint8 block) -> int64 {
+    $var: int64 st <- 0;
+    $var: uint64 bytes <- 0;
+    Mutex_lock(&heap_lock);
+    st <- heap_prepare();
+    $if (st == MEM_OK) {
+        bytes <- TlsfAllocator_usable_size(&heap_state, block);
+        st <- TlsfAllocator_deallocate(&heap_state, block);
+    }
+    $if (st == MEM_OK) { heap_note_free(bytes); }
+    Mutex_unlock(&heap_lock);
+    $ret st;
+}
+
+$fn:"heap_usable_size"(&uint8 block) -> uint64 {
+    $var: uint64 n <- 0;
+    Mutex_lock(&heap_lock);
+    $if (heap_ready == 1) { n <- TlsfAllocator_usable_size(&heap_state, block); }
+    Mutex_unlock(&heap_lock);
+    $ret n;
+}
+
+$fn:"heap_trace_start"() {
+    Mutex_lock(&heap_lock);
+    heap_counts.allocations <- 0; heap_counts.frees <- 0; heap_counts.failures <- 0; heap_counts.live_bytes <- 0; heap_counts.peak_bytes <- 0;
+    heap_tracing <- 1;
+    Mutex_unlock(&heap_lock);
+    $ret;
+}
+
+$fn:"heap_trace_stop"() { Mutex_lock(&heap_lock); heap_tracing <- 0; Mutex_unlock(&heap_lock); $ret; }
+
+$fn:"heap_trace_read"(&HeapTrace t) {
+    Mutex_lock(&heap_lock);
+    t.allocations <- heap_counts.allocations; t.frees <- heap_counts.frees; t.failures <- heap_counts.failures;
+    t.live_bytes <- heap_counts.live_bytes; t.peak_bytes <- heap_counts.peak_bytes;
+    Mutex_unlock(&heap_lock);
+    $ret;
+}

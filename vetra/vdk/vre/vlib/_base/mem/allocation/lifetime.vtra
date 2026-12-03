@@ -1,0 +1,98 @@
+$lang: 6;
+# lifetime.vtra : bytes that are copied only when changed, and actions owed when something is given up.
+#   CowBytes_borrow(&CowBytes c, &[uint8] source)              reads the source until the first change
+#   CowBytes_view(&CowBytes c) -> &[uint8], CowBytes_is_owned(&CowBytes c) -> bool
+#   CowBytes_to_mut(&CowBytes c, &&uint8 out) -> int64         copies into a heap block on the first call; *out is the writable bytes
+#   CowBytes_release(&CowBytes c) -> int64
+#   Finalizers_init(&Finalizers f), Finalizers_register(&Finalizers f, uint64 owner, $fn(uint64) -> int64 action, uint64 arg, &uint64 id) -> int64,
+#   Finalizers_cancel(&Finalizers f, uint64 id) -> bool, Finalizers_release(&Finalizers f, uint64 owner) -> uint64       runs the actions of one owner, newest first
+#   Finalizers_run_all(&Finalizers f) -> uint64                                                                          everything left, newest first
+# Nothing here watches memory: the program says when an owner is given up.
+$import: ./errors;
+$import: ./heap;
+
+$struct:CowBytes { &uint8 data; uint64 len; uint64 owned; }
+
+$fn:"CowBytes_borrow"(&CowBytes c, &[uint8] source) { c.data <- source.ptr as &uint8; c.len <- source.len; c.owned <- 0; $ret; }
+$fn:"CowBytes_view"(&CowBytes c) -> &[uint8] { $ret $slice(c.data, c.len); }
+$fn:"CowBytes_is_owned"(&CowBytes c) -> bool { $ret c.owned == 1; }
+
+$fn:"CowBytes_to_mut"(&CowBytes c, &&uint8 out) -> int64 {
+    $var: &uint8 copy <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 i <- 0;
+    $if (c.owned == 0) {
+        st <- heap_allocate(c.len, &copy);
+        $if (st != MEM_OK) { $ret st; }
+        $while (i < c.len) { *(copy + i) <- *(c.data + i); i += 1; }
+        c.data <- copy; c.owned <- 1;
+    }
+    *out <- c.data;
+    $ret MEM_OK;
+}
+
+$fn:"CowBytes_release"(&CowBytes c) -> int64 {
+    $var: int64 st <- MEM_OK;
+    $if (c.owned == 1 && c.len > 0) { st <- heap_free(c.data); }
+    c.owned <- 0; c.len <- 0; c.data <- 0;
+    $ret st;
+}
+
+$const: uint64 FINALIZER_SLOTS <- 128;
+$struct:Finalizer { uint64 id; uint64 owner; $fn(uint64) -> int64 action; uint64 arg; }
+$struct:Finalizers { Arr[Finalizer:128] slots; uint64 next_id; }
+
+$fn:"Finalizers_init"(&Finalizers f) {
+    $var: uint64 i <- 0;
+    $while (i < FINALIZER_SLOTS) { f.slots[i].id <- 0; i += 1; }
+    f.next_id <- 1;
+    $ret;
+}
+
+$fn:"Finalizers_register"(&Finalizers f, uint64 owner, $fn(uint64) -> int64 action, uint64 arg, &uint64 id) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < FINALIZER_SLOTS) {
+        $if (f.slots[i].id == 0) {
+            f.slots[i].id <- f.next_id; f.slots[i].owner <- owner; f.slots[i].action <- action; f.slots[i].arg <- arg;
+            *id <- f.next_id; f.next_id += 1;
+            $ret MEM_OK;
+        }
+        i += 1;
+    }
+    $ret MEM_E_OOM;
+}
+
+$fn:"Finalizers_cancel"(&Finalizers f, uint64 id) -> bool {
+    $var: uint64 i <- 0;
+    $if (id == 0) { $ret false; }
+    $while (i < FINALIZER_SLOTS) {
+        $if (f.slots[i].id == id) { f.slots[i].id <- 0; $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"Finalizers_drain"(&Finalizers f, uint64 owner, bool every) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 best <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 ran <- 0;
+    $var: uint64 arg <- 0;
+    $var: $fn(uint64) -> int64 action;
+    $loop {
+        best <- 0; i <- 0;
+        $while (i < FINALIZER_SLOTS) {
+            $if (f.slots[i].id > best && (every || f.slots[i].owner == owner)) { best <- f.slots[i].id; at <- i; }
+            i += 1;
+        }
+        $if (best == 0) { $break; }
+        action <- f.slots[at].action; arg <- f.slots[at].arg;
+        f.slots[at].id <- 0;
+        action(arg);
+        ran += 1;
+    }
+    $ret ran;
+}
+
+$fn:"Finalizers_release"(&Finalizers f, uint64 owner) -> uint64 { $ret Finalizers_drain(f, owner, false); }
+$fn:"Finalizers_run_all"(&Finalizers f) -> uint64 { $ret Finalizers_drain(f, 0, true); }
