@@ -1,0 +1,44 @@
+$lang: 6;
+# ============================================================================
+# Key ordered walks of the binary search tree.
+# ============================================================================
+$import: ../core/core;
+$import: ./bst;
+
+$fn: inorder_traversal[K, V](tree: &BinarySearchTree[K, V]) -> $list[(K, V)] {
+    $var: $list[(K, V)] out <- $list[(K, V)]::new();
+    $var: $list[uint64] stack <- $list[uint64]::new();
+    $var: uint64 cur <- tree.root;
+    $while (cur != DSA_NIL_U64 || stack.len() > 0) {
+        $while (cur != DSA_NIL_U64) { stack.push(cur); cur <- tree.nodes[cur].left; }
+        cur <- stack.pop().unwrap();
+        out.push((tree.nodes[cur].key, tree.nodes[cur].val));
+        cur <- tree.nodes[cur].right;
+    }
+    $ret out;
+}
+# threads right links temporarily so the walk needs no stack; the tree is restored before returning
+$fn: morris_inorder_o1_space[K, V](tree: &mut BinarySearchTree[K, V]) -> $list[K] {
+    $var: $list[K] out <- $list[K]::new();
+    $var: uint64 cur <- tree.root;
+    $while (cur != DSA_NIL_U64) {
+        $if (tree.nodes[cur].left == DSA_NIL_U64) {
+            out.push(tree.nodes[cur].key);
+            cur <- tree.nodes[cur].right;
+        } $else {
+            $var: uint64 pred <- tree.nodes[cur].left;
+            $while (tree.nodes[pred].right != DSA_NIL_U64 && tree.nodes[pred].right != cur) { pred <- tree.nodes[pred].right; }
+            $if (tree.nodes[pred].right == DSA_NIL_U64) {
+                tree.nodes[pred].right <- cur;
+                cur <- tree.nodes[cur].left;
+            } $else {
+                tree.nodes[pred].right <- DSA_NIL_U64;
+                out.push(tree.nodes[cur].key);
+                cur <- tree.nodes[cur].right;
+            }
+        }
+    }
+    $ret out;
+}
+
+$export: $all;
