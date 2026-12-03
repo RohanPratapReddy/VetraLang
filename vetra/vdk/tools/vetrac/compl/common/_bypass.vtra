@@ -1,0 +1,938 @@
+# compl: the bare metal bypass tag. A bypass tag is the one comment that changes the meaning of a program:
+#
+#     # <BYPASS::$checks:[$bounds, $overflow]>          block form, opens a region
+#     # </BYPASS::$checks:[$bounds, $overflow]>         closes it, with the same selector text byte for byte
+#     # <[BYPASS]::$kernels:$all>                       line form, to the end of the source file
+#
+# Language rules: docs/conventions/bare-metal-bypass.md. The words of the tag are registered in bytecode/vbf/registry/words.vcf (classifier 0x20,
+# sub-domain 0x0004); the diagnostics are E1-2400 to E1-2425. The sync tag family (docs/conventions/sync-regions.md) shares the recognition and
+# is refused until synchrony is generated (E1-2449).
+#
+# The rules of this part:
+#   - every comment that looks like a tag is either an exact tag or an error: nothing is silently ignored
+#   - the gate refuses every valid tag unless the command line says otherwise; permit needs the flag, the level and the manifest
+#   - a selector without code generation is refused in permit: nothing is compiled as bare that is not bare, and nothing is claimed that is not so
+#
+# Code generation exists for block regions inside function bodies that select $checks:$bounds and $checks:$overflow (with $target and $host) on the
+# hosted x86-64 target. The container section BARE is not written yet, so a build that emits a container refuses such a module.
+
+# ---- gate, level, state -------------------------------------------------------------------------------
+$const: int64 BG_REFUSE <- 0;
+$const: int64 BG_REPORT <- 1;
+$const: int64 BG_CHECK <- 2;
+$const: int64 BG_SHADOW <- 3;
+$const: int64 BG_PERMIT <- 4;
+
+$const: int64 BL_NONE <- 0;
+$const: int64 BL_HOSTED <- 1;
+$const: int64 BL_DRIVER <- 2;
+$const: int64 BL_RING0 <- 3;
+$const: int64 BL_IMAGE <- 4;
+$const: int64 BL_FIRMWARE <- 5;
+$const: int64 BL_DEVICE <- 6;
+
+# state block (cell C_BARE)
+$const: int64 BS_GATE <- 0;
+$const: int64 BS_LEVEL <- 8;
+$const: int64 BS_MANIFEST <- 16;
+$const: int64 BS_REPORT <- 24;
+$const: int64 BS_NFIND <- 32;
+$const: int64 BS_FINDS <- 40;
+$const: int64 BS_NREG <- 48;
+$const: int64 BS_REGS <- 56;
+$const: int64 BS_DEPTH <- 64;
+$const: int64 BS_SERIAL <- 72;
+$const: int64 BS_BLOCKS <- 80;
+$const: int64 BS_GATEARG <- 88;
+
+$const: int64 BARE_MAX_FINDS <- 512;
+$const: int64 BARE_MAX_BLOCKS <- 512;
+$const: int64 BARE_NEST_LIMIT <- 8;
+
+# one finding: a comment that the classifier did not pass as prose
+$const: int64 BF_MOD <- 0;
+$const: int64 BF_POS <- 8;
+$const: int64 BF_END <- 16;
+$const: int64 BF_BLOCK <- 24;
+$const: int64 BF_DEPTH <- 32;
+$const: int64 BF_FLAGS <- 40;
+$const: int64 BF_BYTES <- 48;
+$const: int64 BFF_COMPLETE <- 1;
+$const: int64 BFF_GROUP <- 2;
+
+# one region, and the parsed selectors of one tag
+$const: int64 BR_MOD <- 0;
+$const: int64 BR_START <- 8;
+$const: int64 BR_END <- 16;
+$const: int64 BR_KMASK <- 24;
+$const: int64 BR_AMASK <- 32;
+$const: int64 BR_TMASK <- 40;
+$const: int64 BR_HOST <- 48;
+$const: int64 BR_FORM <- 56;
+$const: int64 BR_FIRST <- 64;
+$const: int64 BR_LAST <- 72;
+$const: int64 BR_SEL <- 80;
+$const: int64 BR_SELLEN <- 88;
+$const: int64 BR_BLOCK <- 96;
+$const: int64 BR_AXES <- 104;
+$const: int64 BR_NONE <- 112;
+$const: int64 BR_BYTES <- 120;
+$const: int64 BARE_MAX_REGIONS <- 512;
+
+$const: int64 BFORM_BLOCK <- 1;
+$const: int64 BFORM_LINE <- 2;
+
+# classes of a comment
+$const: int64 BC_PROSE <- 0;
+$const: int64 BC_OPEN <- 1;
+$const: int64 BC_CLOSE <- 2;
+$const: int64 BC_LINE <- 3;
+$const: int64 BC_MALFORMED <- 4;
+$const: int64 BC_LOOKALIKE <- 5;
+$const: int64 BC_SYNC <- 6;
+$const: int64 BC_SYNC_MALFORMED <- 7;
+$const: int64 BC_SYNC_LOOKALIKE <- 8;
+
+$fn: bare_state(ptr cx) -> ptr {
+    $if (rd(cx, C_BARE) == 0) {
+        $var: ptr s <- perm_alloc(cx, 128);
+        wr(s, BS_FINDS, perm_alloc(cx, BARE_MAX_FINDS * BF_BYTES) as int64);
+        wr(s, BS_REGS, perm_alloc(cx, BARE_MAX_REGIONS * BR_BYTES) as int64);
+        wr(s, BS_BLOCKS, perm_alloc(cx, BARE_MAX_BLOCKS * 8) as int64);
+        wr(cx, C_BARE, s as int64);
+    }
+    $ret rd(cx, C_BARE) as ptr;
+}
+
+# ---- command line -------------------------------------------------------------------------------------
+$fn: bare_level_name(int64 l) -> ptr {
+    $if (l == BL_HOSTED) { $ret "hosted"; } $if (l == BL_DRIVER) { $ret "driver"; } $if (l == BL_RING0) { $ret "ring0"; }
+    $if (l == BL_IMAGE) { $ret "image"; } $if (l == BL_FIRMWARE) { $ret "firmware"; } $if (l == BL_DEVICE) { $ret "device"; }
+    $ret "none";
+}
+$fn: bare_level_of(ptr p, int64 n) -> int64 {
+    $var: int64 l <- BL_HOSTED;
+    $while (l <= BL_DEVICE) { $if (name_is(p, n, bare_level_name(l))) { $ret l; } l <- l + 1; }
+    $ret BL_NONE;
+}
+$fn: bare_gate_name(int64 g) -> ptr {
+    $if (g == BG_REPORT) { $ret "report"; } $if (g == BG_CHECK) { $ret "check"; } $if (g == BG_SHADOW) { $ret "shadow"; }
+    $if (g == BG_PERMIT) { $ret "permit"; }
+    $ret "refuse";
+}
+# a command line argument of the bypass gate: 0 not one of them, 1 taken, 2 a bad value (the message is printed)
+$fn: bare_option(ptr cx, ptr arg) -> int64 {
+    $var: int64 n <- str_len(arg);
+    $if (n >= 9 && mem_eq(arg, "--bypass=", 9)) {
+        $var: ptr v <- arg + 9;
+        $var: int64 g <- BG_REFUSE;
+        $while (g <= BG_PERMIT) {
+            $if (name_is(v, n - 9, bare_gate_name(g))) { wr(bare_state(cx), BS_GATE, g); $ret 1; }
+            g <- g + 1;
+        }
+        out_str(2, "compl: --bypass takes refuse, report, check, shadow or permit\n"); $ret 2;
+    }
+    $if (n >= 15 && mem_eq(arg, "--bypass-level=", 15)) {
+        $var: int64 l <- bare_level_of(arg + 15, n - 15);
+        $if (l == BL_NONE) { out_str(2, "compl: --bypass-level takes hosted, driver, ring0, image, firmware or device\n"); $ret 2; }
+        wr(bare_state(cx), BS_LEVEL, l); $ret 1;
+    }
+    $if (n > 18 && mem_eq(arg, "--bypass-manifest=", 18)) { wr(bare_state(cx), BS_MANIFEST, (arg + 18) as int64); $ret 1; }
+    $if (n > 16 && mem_eq(arg, "--bypass-report=", 16)) { wr(bare_state(cx), BS_REPORT, (arg + 16) as int64); $ret 1; }
+    $ret 0;
+}
+
+# ---- recognition --------------------------------------------------------------------------------------
+$fn: bare_lower(int64 c) -> int64 { $if (c >= 65 && c <= 90) { $ret c + 32; } $ret c; }
+# is the word w (n bytes) within one edit (insert, delete, substitute, swap of neighbours) of lit
+$fn: bare_near(ptr w, int64 n, ptr lit) -> bool {
+    $var: int64 m <- str_len(lit);
+    $var: int64 i <- 0;
+    $while (i < n && i < m && load_u8(w + i) == load_u8(lit + i)) { i <- i + 1; }
+    $if (i == n && i == m) { $ret true; }
+    $if (n == m) {
+        $if (mem_eq(w + i + 1, lit + i + 1, n - i - 1)) { $ret true; }
+        $ret i + 1 < n && load_u8(w + i) == load_u8(lit + i + 1) && load_u8(w + i + 1) == load_u8(lit + i) && mem_eq(w + i + 2, lit + i + 2, n - i - 2);
+    }
+    $if (n == m + 1) { $ret mem_eq(w + i + 1, lit + i, m - i); }
+    $if (n + 1 == m) { $ret mem_eq(w + i, lit + i + 1, n - i); }
+    $ret false;
+}
+$fn: bare_contains(ptr w, int64 n, ptr lit) -> bool {
+    $var: int64 m <- str_len(lit);
+    $var: int64 i <- 0;
+    $while (i + m <= n) { $if (mem_eq(w + i, lit, m)) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+
+# the axis names of a tag: sync selects the list of the sync family; returns the axis number or -1
+$fn: bare_axis_name(int64 a) -> ptr {
+    $if (a == 0) { $ret "kernels"; } $if (a == 1) { $ret "checks"; } $if (a == 2) { $ret "borrow"; } $if (a == 3) { $ret "addr"; }
+    $if (a == 4) { $ret "mem"; } $if (a == 5) { $ret "order"; } $if (a == 6) { $ret "intr"; } $if (a == 7) { $ret "priv"; }
+    $if (a == 8) { $ret "sched"; } $if (a == 9) { $ret "mm"; } $if (a == 10) { $ret "errors"; } $if (a == 11) { $ret "target"; }
+    $if (a == 12) { $ret "host"; } $if (a == 13) { $ret "secret"; }
+    $ret 0 as ptr;
+}
+$fn: bare_axis_of(ptr p, int64 n) -> int64 {
+    $var: int64 a <- 0;
+    $while (a <= 13) { $if (name_is(p, n, bare_axis_name(a))) { $ret a; } a <- a + 1; }
+    $ret 0 - 1;
+}
+$fn: sync_axis_known(ptr p, int64 n) -> bool {
+    $ret name_is(p, n, "kernels") || name_is(p, n, "wait") || name_is(p, n, "yield") || name_is(p, n, "poll") || name_is(p, n, "depth") || name_is(p, n, "spawn") || name_is(p, n, "chan") || name_is(p, n, "select") || name_is(p, n, "order") || name_is(p, n, "io") || name_is(p, n, "device") || name_is(p, n, "preempt") || name_is(p, n, "cancel") || name_is(p, n, "errors") || name_is(p, n, "timeout") || name_is(p, n, "target") || name_is(p, n, "host");
+}
+
+$fn: bare_is_word(int64 c) -> bool { $ret (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95; }
+
+# the shape of the selector text between "::" and ">" (n bytes at p): "$axis:$value" or "$axis:[$a, $b]" joined by "::"; sync also takes "$timeout:5ms"
+$fn: bare_shape(ptr p, int64 n, bool sync) -> bool {
+    $var: int64 i <- 0;
+    $loop {
+        $if (i >= n || load_u8(p + i) != 36) { $ret false; }
+        i <- i + 1;
+        $var: int64 s <- i;
+        $while (i < n && bare_is_word(load_u8(p + i))) { i <- i + 1; }
+        $if (i == s || i >= n || load_u8(p + i) != 58) { $ret false; }
+        $var: bool timeout <- sync && name_is(p + s, i - s, "timeout");
+        $if (sync && !sync_axis_known(p + s, i - s)) { $ret false; }
+        i <- i + 1;
+        $if (timeout) {
+            $var: int64 d <- i;
+            $while (i < n && bare_is_word(load_u8(p + i))) { i <- i + 1; }
+            $if (i == d) { $ret false; }
+        } $else {
+            $var: bool list <- i < n && load_u8(p + i) == 91;
+            $if (list) { i <- i + 1; }
+            $loop {
+                $if (i >= n || load_u8(p + i) != 36) { $ret false; }
+                i <- i + 1;
+                $var: int64 v <- i;
+                $while (i < n && bare_is_word(load_u8(p + i))) { i <- i + 1; }
+                $if (i == v) { $ret false; }
+                $if (!list) { $break; }
+                $if (i < n && load_u8(p + i) == 44) {
+                    i <- i + 1;
+                    $if (i < n && load_u8(p + i) == 32) { i <- i + 1; }
+                    $continue;
+                }
+                $if (i < n && load_u8(p + i) == 93) { i <- i + 1; $break; }
+                $ret false;
+            }
+        }
+        $if (i == n) { $ret true; }
+        $if (i + 2 > n || load_u8(p + i) != 58 || load_u8(p + i + 1) != 58) { $ret false; }
+        i <- i + 2;
+    }
+}
+
+# an exact tag at the "#" (n bytes to the end of the line): family word "BYPASS" or "SYNC". Returns BC_OPEN, BC_CLOSE, BC_LINE or 0; sel gets offset | length << 32
+$fn: bare_exact(ptr p, int64 n, ptr word, bool sync, ptr sel) -> int64 {
+    $var: int64 w <- str_len(word);
+    $var: int64 kind <- 0;
+    $var: int64 i <- 0;
+    $if (n < w + 7 || !mem_eq(p, "# <", 3)) { $ret 0; }
+    i <- 3;
+    $if (load_u8(p + i) == 47) { kind <- BC_CLOSE; i <- i + 1; }
+    $else $if (load_u8(p + i) == 91) { kind <- BC_LINE; i <- i + 1; }
+    $else { kind <- BC_OPEN; }
+    $if (i + w + 3 > n || !mem_eq(p + i, word, w)) { $ret 0; }
+    i <- i + w;
+    $if (kind == BC_LINE) { $if (load_u8(p + i) != 93) { $ret 0; } i <- i + 1; }
+    $if (i + 2 > n || load_u8(p + i) != 58 || load_u8(p + i + 1) != 58) { $ret 0; }
+    i <- i + 2;
+    $var: int64 s <- i;
+    $while (i < n && load_u8(p + i) != 62) { i <- i + 1; }
+    $if (i >= n || !bare_shape(p + s, i - s, sync)) { $ret 0; }
+    $if (i + 1 < n && load_u8(p + i + 1) != 32) { $ret 0; }
+    wr(sel, 0, s); wr(sel, 8, i - s);
+    $ret kind;
+}
+
+# classifies the comment that starts at p ("#", n bytes up to the line end without it)
+$fn: bare_classify(ptr cx, ptr p, int64 n, ptr sel) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < n && load_u8(p + i) == 35) { i <- i + 1; }
+    $while (i < n && (load_u8(p + i) == 32 || load_u8(p + i) == 9)) { i <- i + 1; }
+    $if (i >= n || load_u8(p + i) != 60) { $ret BC_PROSE; }
+    $var: int64 ex <- bare_exact(p, n, "BYPASS", false, sel);
+    $if (ex != 0) { $ret ex; }
+    $if (bare_exact(p, n, "SYNC", true, sel) != 0) { $ret BC_SYNC; }
+    # the bracket word, normalized
+    $var: ptr w <- arena_alloc(cx, 80);
+    $var: int64 wn <- 0;
+    $var: bool high <- false;
+    $var: int64 k <- i + 1;
+    $while (k < n && load_u8(p + k) != 62) {
+        $var: int64 c <- load_u8(p + k);
+        $if (c == 58 && k + 1 < n && load_u8(p + k + 1) == 58) { $break; }
+        $if (c >= 128) { high <- true; }
+        $if (c != 32 && c != 9 && c != 47 && c != 91 && c != 93 && c != 95 && c != 45 && wn < 64) { store_u8(w + wn, bare_lower(c) as uint8); wn <- wn + 1; }
+        k <- k + 1;
+    }
+    # the bracket text: from "<" to ">" or the end of the line
+    $var: int64 e <- i;
+    $while (e < n && load_u8(p + e) != 62) { e <- e + 1; }
+    $var: bool by_word <- bare_contains(w, wn, "bypass") || bare_near(w, wn, "bypass");
+    $var: bool sy <- name_is(w, wn, "sync") || ((bare_contains(w, wn, "sync") || bare_near(w, wn, "sync")) && bare_contains(p + i, e - i, "::$"));
+    $var: bool by <- by_word || bare_contains(p + i, e - i, "$kernels");
+    $if (sy && !by_word) { $if (high) { $ret BC_SYNC_LOOKALIKE; } $ret BC_SYNC_MALFORMED; }
+    $if (high) { $ret BC_LOOKALIKE; }
+    $if (by) { $ret BC_MALFORMED; }
+    $ret BC_PROSE;
+}
+
+# called by the lexer for every "#" comment while the modules are read (pos: the "#")
+$fn: bare_comment(ptr cx, int64 pos) -> void {
+    $var: ptr src <- lex_src(cx);
+    $var: int64 size <- lex_size(cx);
+    $var: int64 e <- pos;
+    $while (e < size && load_u8(src + e) != 10 && load_u8(src + e) != 0) { e <- e + 1; }
+    $var: int64 end <- e;
+    $while (end > pos && load_u8(src + end - 1) == 13) { end <- end - 1; }
+    $var: ptr sel <- arena_alloc(cx, 16);
+    $if (bare_classify(cx, src + pos, end - pos, sel) == BC_PROSE) { $ret; }
+    $var: ptr s <- bare_state(cx);
+    $var: int64 n <- rd(s, BS_NFIND);
+    $var: int64 m <- rd(cx, P_MOD);
+    $var: int64 k <- 0;
+    $while (k < n) {
+        $var: ptr o <- (rd(s, BS_FINDS) + k * BF_BYTES) as ptr;
+        $if (rd(o, BF_MOD) == m && rd(o, BF_POS) == pos) { $ret; }
+        k <- k + 1;
+    }
+    $if (n >= BARE_MAX_FINDS) { fatal(cx, "too many bypass tags", 20); }
+    $var: ptr f <- (rd(s, BS_FINDS) + n * BF_BYTES) as ptr;
+    wr(f, BF_MOD, m); wr(f, BF_POS, pos); wr(f, BF_END, end);
+    $var: int64 d <- rd(s, BS_DEPTH);
+    wr(f, BF_DEPTH, d);
+    $var: int64 block <- 0;
+    $if (d > 0 && d <= BARE_MAX_BLOCKS) { block <- rd(rd(s, BS_BLOCKS) as ptr, (d - 1) * 8); }
+    wr(f, BF_BLOCK, block);
+    $var: int64 flags <- 0;
+    $if (rd(cx, L_LASTK) == K_SEMI || (rd(cx, L_LASTK) == K_OP && (rd(cx, L_VAL) == op1(123) || rd(cx, L_VAL) == op1(125)))) { flags <- flags | BFF_COMPLETE; }
+    $if (rd(cx, L_DEPTH) != 0) { flags <- flags | BFF_GROUP; }
+    wr(f, BF_FLAGS, flags);
+    wr(s, BS_NFIND, n + 1);
+}
+
+# the braces seen while a module is read: dir 1 opens a block, -1 closes one
+$fn: bare_brace(ptr cx, int64 dir) -> void {
+    $var: ptr s <- bare_state(cx);
+    $var: int64 d <- rd(s, BS_DEPTH);
+    $if (dir > 0) {
+        wr(s, BS_SERIAL, rd(s, BS_SERIAL) + 1);
+        $if (d < BARE_MAX_BLOCKS) { wr(rd(s, BS_BLOCKS) as ptr, d * 8, rd(s, BS_SERIAL)); }
+        wr(s, BS_DEPTH, d + 1);
+    } $else $if (d > 0) { wr(s, BS_DEPTH, d - 1); }
+}
+
+# ---- selectors ----------------------------------------------------------------------------------------
+# the values of an axis: bit | code << 8 (the low half of the registry word), or -1; $all and $none are handled by the caller
+$fn: bare_kernel_name(int64 b) -> ptr {
+    $if (b == 0) { $ret "comp"; } $if (b == 1) { $ret "exec"; } $if (b == 2) { $ret "tc"; } $if (b == 3) { $ret "hw"; } $if (b == 4) { $ret "vm"; }
+    $if (b == 5) { $ret "dbg"; } $if (b == 6) { $ret "vmem"; } $if (b == 7) { $ret "autograd"; } $if (b == 8) { $ret "nete"; } $if (b == 9) { $ret "dbe"; }
+    $if (b == 10) { $ret "mk"; } $if (b == 11) { $ret "agce"; } $if (b == 12) { $ret "cachee"; } $if (b == 13) { $ret "dsae"; } $if (b == 14) { $ret "maoe"; }
+    $if (b == 15) { $ret "mesh"; } $if (b == 16) { $ret "pipeline"; } $if (b == 17) { $ret "vctrl"; } $if (b == 18) { $ret "vetragot"; } $if (b == 19) { $ret "vmmu"; }
+    $if (b == 20) { $ret "exec_sched"; } $if (b == 21) { $ret "exec_steal"; } $if (b == 22) { $ret "stackpointer"; } $if (b == 23) { $ret "addr_trans_table"; }
+    $if (b == 24) { $ret "addr_ref_table"; } $if (b == 25) { $ret "vmem_core"; } $if (b == 26) { $ret "vmem_store"; } $if (b == 27) { $ret "vmem_resilience"; }
+    $if (b == 28) { $ret "vmem_engine"; } $if (b == 29) { $ret "vmem_bridge"; }
+    $ret 0 as ptr;
+}
+# the axis mask bits: 0..54 as in the container design
+$fn: bare_bit_name(int64 b) -> ptr {
+    $if (b == 0) { $ret "bounds"; } $if (b == 1) { $ret "div0"; } $if (b == 2) { $ret "overflow"; } $if (b == 3) { $ret "shift"; } $if (b == 4) { $ret "align"; }
+    $if (b == 5) { $ret "null"; } $if (b == 6) { $ret "init"; } $if (b == 7) { $ret "type"; } $if (b == 8) { $ret "assert"; } $if (b == 9) { $ret "stack"; }
+    $if (b == 10) { $ret "unreachable"; }
+    $if (b == 12) { $ret "move"; } $if (b == 13) { $ret "alias"; } $if (b == 14) { $ret "lifetime"; } $if (b == 15) { $ret "send_sync"; }
+    $if (b == 16) { $ret "raw"; } $if (b == 17) { $ret "phys"; } $if (b == 18) { $ret "identity"; } $if (b == 19) { $ret "mmu_off"; } $if (b == 20) { $ret "guard"; }
+    $if (b == 21) { $ret "wx"; } $if (b == 22) { $ret "pkey"; }
+    $if (b == 24) { $ret "dram"; } $if (b == 25) { $ret "reg"; } $if (b == 26) { $ret "mmio"; } $if (b == 27) { $ret "pio"; } $if (b == 28) { $ret "dma"; }
+    $if (b == 29) { $ret "rodata"; } $if (b == 30) { $ret "gpu_global"; } $if (b == 31) { $ret "gpu_shared"; } $if (b == 32) { $ret "gpu_local"; }
+    $if (b == 33) { $ret "gpu_const"; } $if (b == 34) { $ret "gpu_param"; } $if (b == 35) { $ret "gpu_sreg"; } $if (b == 36) { $ret "gds"; }
+    $if (b == 37) { $ret "host_pinned"; } $if (b == 38) { $ret "tpu_sram"; }
+    $if (b == 40) { $ret "relaxed"; } $if (b == 41) { $ret "fenced"; }
+    $if (b == 42) { $ret "mask"; } $if (b == 43) { $ret "handler"; }
+    $if (b == 44) { $ret "sysreg"; } $if (b == 45) { $ret "inst"; } $if (b == 46) { $ret "asm"; }
+    $if (b == 47) { $ret "preempt"; } $if (b == 48) { $ret "hazard"; }
+    $if (b == 49) { $ret "gc"; } $if (b == 50) { $ret "drop"; } $if (b == 51) { $ret "zeroize"; }
+    $if (b == 52) { $ret "unwind"; } $if (b == 53) { $ret "trap"; }
+    $if (b == 54) { $ret "expose"; }
+    $ret 0 as ptr;
+}
+# the first and last axis mask bit of an axis (first | last << 8), or -1
+$fn: bare_axis_bits(int64 a) -> int64 {
+    $if (a == 1) { $ret 0 | (10 <&s 8); } $if (a == 2) { $ret 12 | (15 <&s 8); } $if (a == 3) { $ret 16 | (22 <&s 8); } $if (a == 4) { $ret 24 | (38 <&s 8); }
+    $if (a == 5) { $ret 40 | (41 <&s 8); } $if (a == 6) { $ret 42 | (43 <&s 8); } $if (a == 7) { $ret 44 | (46 <&s 8); } $if (a == 8) { $ret 47 | (48 <&s 8); }
+    $if (a == 9) { $ret 49 | (51 <&s 8); } $if (a == 10) { $ret 52 | (53 <&s 8); } $if (a == 13) { $ret 54 | (54 <&s 8); }
+    $ret 0 - 1;
+}
+# the registry codes of the target selectors (word 0x04xx): the bit of the target mask is code - 0x400
+$fn: bare_target_name(int64 t) -> ptr {
+    $if (t == 0) { $ret "build"; } $if (t == 1) { $ret "cpu"; } $if (t == 2) { $ret "gpu"; } $if (t == 3) { $ret "accel"; }
+    $if (t == 17) { $ret "x86_64"; } $if (t == 18) { $ret "aarch64"; } $if (t == 19) { $ret "riscv64"; } $if (t == 20) { $ret "wasm64"; }
+    $if (t == 21) { $ret "ptx"; } $if (t == 22) { $ret "rocm"; } $if (t == 23) { $ret "xe"; } $if (t == 24) { $ret "metal"; }
+    $if (t == 25) { $ret "tpu"; } $if (t == 26) { $ret "npu"; }
+    $ret 0 as ptr;
+}
+$fn: bare_host_name(int64 h) -> ptr {
+    $if (h == 0) { $ret "any"; } $if (h == 1) { $ret "hosted"; } $if (h == 2) { $ret "driver"; } $if (h == 3) { $ret "ring0"; }
+    $if (h == 4) { $ret "image"; } $if (h == 5) { $ret "firmware"; } $if (h == 6) { $ret "device"; } $if (h == 7) { $ret "device_phys"; }
+    $ret 0 as ptr;
+}
+# the registry word of a selector value (canonical form, header zero); 0 when the value is unknown
+$fn: bare_word(int64 axis, ptr v, int64 n) -> int64 {
+    $var: int64 base <- 0x2000000000040000;
+    $var: bool all <- name_is(v, n, "all");
+    $if (axis == 0) {
+        $if (all) { $ret base | 0x200; } $if (name_is(v, n, "none")) { $ret base | 0x201; }
+        $var: int64 b <- 0;
+        $while (b < 30) {
+            $if (name_is(v, n, bare_kernel_name(b))) { $if (b < 25) { $ret base | (0x210 + b); } $ret base | (0x230 + b - 25); }
+            b <- b + 1;
+        }
+        $ret 0;
+    }
+    $if (axis == 11) {
+        $var: int64 t <- 0;
+        $while (t <= 26) { $var: ptr tn <- bare_target_name(t); $if (tn as int64 != 0 && name_is(v, n, tn)) { $ret base | (0x400 + t); } t <- t + 1; }
+        $ret 0;
+    }
+    $if (axis == 12) {
+        $var: int64 h <- 0;
+        $while (h <= 7) { $if (name_is(v, n, bare_host_name(h))) { $ret base | (0x500 + h); } h <- h + 1; }
+        $ret 0;
+    }
+    $if (axis == 5 && name_is(v, n, "program")) { $ret base | 0x360; }
+    $var: int64 r <- bare_axis_bits(axis);
+    $if (r < 0) { $ret 0; }
+    $var: int64 first <- r & 255;
+    $var: int64 last <- r >&s 8;
+    # the "$all" word of an axis stands one below its first value (order and secret have none)
+    $var: int64 low <- 0;
+    $if (axis == 1) { low <- 0x300; } $if (axis == 2) { low <- 0x320; } $if (axis == 3) { low <- 0x330; } $if (axis == 4) { low <- 0x340; }
+    $if (axis == 5) { low <- 0x360; } $if (axis == 6) { low <- 0x370; } $if (axis == 7) { low <- 0x378; } $if (axis == 8) { low <- 0x380; }
+    $if (axis == 9) { low <- 0x388; } $if (axis == 10) { low <- 0x390; } $if (axis == 13) { low <- 0x397; }
+    $if (all) { $if (axis == 5 || axis == 13) { $ret 0; } $ret base | low; }
+    $var: int64 b <- first;
+    $while (b <= last) { $var: ptr bn <- bare_bit_name(b); $if (bn as int64 != 0 && name_is(v, n, bn)) { $ret base | (low + 1 + b - first); } b <- b + 1; }
+    $ret 0;
+}
+
+$fn: bare_detail(ptr cx, ptr p, int64 n) -> ptr {
+    $var: ptr d <- arena_alloc(cx, n + 1);
+    mem_copy(d, p, n); store_u8(d + n, 0);
+    $ret d;
+}
+# the mask bits that a value sets; false for an unknown value
+$fn: bare_apply(ptr r, int64 axis, ptr v, int64 n) -> bool {
+    $var: int64 word <- bare_word(axis, v, n);
+    $if (word == 0) { $ret false; }
+    $var: int64 code <- word & 0xFFFF;
+    $if (axis == 0) {
+        $if (code == 0x200) { wr(r, BR_KMASK, 0x3FFFFFFF); wr(r, BR_AMASK, rd(r, BR_AMASK) | 0x003FFC7FFF7FF7FF); $ret true; }
+        $if (code == 0x201) { wr(r, BR_NONE, 1); $ret true; }
+        $var: int64 b <- code - 0x210;
+        $if (code >= 0x230) { b <- code - 0x230 + 25; }
+        wr(r, BR_KMASK, rd(r, BR_KMASK) | (1 <&s b));
+        # what a kernel implies
+        $var: int64 a <- rd(r, BR_AMASK);
+        $if (b == 1) { a <- a | (1 <&s 47); }
+        $if (b == 6) { a <- a | (1 <&s 16) | (1 <&s 20) | (1 <&s 22) | (1 <&s 49); }
+        $if (b == 16) { a <- a | (1 <&s 48); }
+        $if (b == 18 || b == 19 || b == 23) { a <- a | (1 <&s 16); }
+        $if (b == 22) { a <- a | (1 <&s 9); }
+        wr(r, BR_AMASK, a);
+        $ret true;
+    }
+    $if (axis == 11) { $if (code != 0x400) { wr(r, BR_TMASK, rd(r, BR_TMASK) | (1 <&s (code - 0x400))); } $ret true; }
+    $if (axis == 12) { wr(r, BR_HOST, code - 0x500); $ret true; }
+    $if (code == 0x360 && axis == 5) { $ret true; }
+    $var: int64 rg <- bare_axis_bits(axis);
+    $var: int64 first <- rg & 255;
+    $var: int64 last <- rg >&s 8;
+    $if (name_is(v, n, "all")) {
+        $var: int64 b <- first;
+        $while (b <= last) { $if (bare_bit_name(b) as int64 != 0) { wr(r, BR_AMASK, rd(r, BR_AMASK) | (1 <&s b)); } b <- b + 1; }
+        $ret true;
+    }
+    $var: int64 b2 <- first;
+    $while (b2 <= last) { $var: ptr bn <- bare_bit_name(b2); $if (bn as int64 != 0 && name_is(v, n, bn)) { wr(r, BR_AMASK, rd(r, BR_AMASK) | (1 <&s b2)); } b2 <- b2 + 1; }
+    $ret true;
+}
+
+# parses the selector text (shape already checked) into the region record r; 0, or the diagnostic code, with the offending name in bad
+$fn: bare_selectors(ptr cx, ptr p, int64 n, ptr r, ptr bad) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        i <- i + 1;
+        $var: int64 s <- i;
+        $while (i < n && load_u8(p + i) != 58) { i <- i + 1; }
+        $var: int64 axis <- bare_axis_of(p + s, i - s);
+        $if (axis < 0) { wr(bad, 0, bare_detail(cx, p + s, i - s) as int64); $ret E_BARE_SELECTOR_UNKNOWN; }
+        $if ((rd(r, BR_AXES) & (1 <&s axis)) != 0) { wr(bad, 0, "the same axis twice" as int64); $ret E_BARE_SELECTOR_CONFLICT; }
+        wr(r, BR_AXES, rd(r, BR_AXES) | (1 <&s axis));
+        i <- i + 1;
+        $var: bool list <- load_u8(p + i) == 91;
+        $if (list) { i <- i + 1; }
+        $var: int64 count <- 0;
+        $var: int64 special <- 0;
+        $var: int64 order <- 0;
+        $var: ptr seen <- arena_alloc(cx, 64 * 8);
+        $loop {
+            i <- i + 1;
+            $var: int64 v <- i;
+            $while (i < n && bare_is_word(load_u8(p + i))) { i <- i + 1; }
+            $var: int64 word <- bare_word(axis, p + v, i - v);
+            $if (word == 0) { wr(bad, 0, bare_detail(cx, p + v, i - v) as int64); $ret E_BARE_SELECTOR_UNKNOWN; }
+            $var: int64 k <- 0;
+            $while (k < count) { $if (rd(seen, k * 8) == word) { wr(bad, 0, "the same value twice" as int64); $ret E_BARE_SELECTOR_CONFLICT; } k <- k + 1; }
+            $if (count < 64) { wr(seen, count * 8, word); count <- count + 1; }
+            $if (axis == 0 && (name_is(p + v, i - v, "all") || name_is(p + v, i - v, "none"))) { special <- 1; }
+            $if (axis == 5 && (name_is(p + v, i - v, "program") || name_is(p + v, i - v, "relaxed"))) { order <- order + 1; }
+            bare_apply(r, axis, p + v, i - v);
+            $if (!list) { $break; }
+            $if (i < n && load_u8(p + i) == 44) { i <- i + 1; $if (i < n && load_u8(p + i) == 32) { i <- i + 1; } $continue; }
+            i <- i + 1;
+            $break;
+        }
+        $if (special == 1 && count > 1) { wr(bad, 0, "$all and $none stand alone" as int64); $ret E_BARE_SELECTOR_CONFLICT; }
+        $if (order == 2) { wr(bad, 0, "$program and $relaxed contradict each other" as int64); $ret E_BARE_SELECTOR_CONFLICT; }
+        i <- i + 2;
+    }
+    $if (rd(r, BR_NONE) == 1 && (rd(r, BR_AXES) & ~(1 | (1 <&s 11) | (1 <&s 12))) == 0) { wr(bad, 0, "the region bypasses nothing" as int64); $ret E_BARE_SELECTOR_CONFLICT; }
+    $ret 0;
+}
+
+# ---- pairing ------------------------------------------------------------------------------------------
+$fn: bare_error(ptr cx, int64 code, int64 pos, ptr detail) -> void {
+    $var: int64 q <- rd(cx, C_QUIET);
+    wr(cx, C_QUIET, 0);
+    diag_emit(cx, code, pos, detail);
+    wr(cx, C_QUIET, q);
+}
+# a byte sequence that changes how the text is shown: zero width and bidirectional controls; returns its offset or -1
+$fn: bare_hidden(ptr src, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $while (i + 2 < n) {
+        $var: int64 a <- load_u8(src + i);
+        $if (a == 0xE2) {
+            $var: int64 b <- load_u8(src + i + 1);
+            $var: int64 c <- load_u8(src + i + 2);
+            $if (b == 0x80 && ((c >= 0x8B && c <= 0x8F) || (c >= 0xAA && c <= 0xAE))) { $ret i; }
+            $if (b == 0x81 && (c == 0xA0 || (c >= 0xA6 && c <= 0xA9))) { $ret i; }
+        }
+        $if (a == 0xEF && i > 0 && load_u8(src + i + 1) == 0xBB && load_u8(src + i + 2) == 0xBF) { $ret i; }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+$fn: bare_alone(ptr src, int64 pos) -> bool {
+    $var: int64 k <- pos;
+    $while (k > 0 && load_u8(src + k - 1) != 10) {
+        # a byte order mark may precede a tag on the first line
+        $if (k == 3 && load_u8(src) == 0xEF) { $ret true; }
+        $var: int64 c <- load_u8(src + k - 1);
+        $if (c != 32 && c != 9) { $ret false; }
+        k <- k - 1;
+    }
+    $ret true;
+}
+$fn: bare_new_region(ptr cx) -> ptr {
+    $var: ptr s <- bare_state(cx);
+    $var: int64 n <- rd(s, BS_NREG);
+    $if (n >= BARE_MAX_REGIONS) { fatal(cx, "too many bypass regions", 23); }
+    wr(s, BS_NREG, n + 1);
+    $ret (rd(s, BS_REGS) + n * BR_BYTES) as ptr;
+}
+
+# pairs the findings of module m into regions; every defect is reported
+$fn: bare_module(ptr cx, int64 m) -> void {
+    $var: ptr s <- bare_state(cx);
+    $var: ptr open <- arena_alloc(cx, BARE_MAX_FINDS * 8);
+    $var: int64 nopen <- 0;
+    $var: bool lined <- false;
+    $var: bool hidden_done <- false;
+    mod_select(cx, m);
+    $var: ptr src <- lex_src(cx);
+    $var: int64 k <- 0;
+    $while (k < rd(s, BS_NFIND)) {
+        $var: ptr f <- (rd(s, BS_FINDS) + k * BF_BYTES) as ptr;
+        k <- k + 1;
+        $if (rd(f, BF_MOD) != m) { $continue; }
+        $var: int64 pos <- rd(f, BF_POS);
+        $var: ptr p <- src + pos;
+        $var: int64 n <- rd(f, BF_END) - pos;
+        $var: ptr text <- bare_detail(cx, p, n);
+        $var: ptr sel <- arena_alloc(cx, 16);
+        $var: int64 cls <- bare_classify(cx, p, n, sel);
+        $if (!hidden_done) {
+            hidden_done <- true;
+            $var: int64 h <- bare_hidden(src, lex_size(cx));
+            $if (h >= 0) {
+                $var: int64 code <- E_BARE_TAG_LOOKALIKE;
+                $if (cls >= BC_SYNC) { code <- E_SYNC_TAG_LOOKALIKE; }
+                bare_error(cx, code, h, "hidden or direction changing character in a file with a tag");
+            }
+        }
+        $if (cls == BC_MALFORMED) { bare_error(cx, E_BARE_TAG_MALFORMED, pos, text); $continue; }
+        $if (cls == BC_LOOKALIKE) { bare_error(cx, E_BARE_TAG_LOOKALIKE, pos, text); $continue; }
+        $if (cls == BC_SYNC) { bare_error(cx, E_SYNC_NOT_IMPLEMENTED, pos, text); $continue; }
+        $if (cls == BC_SYNC_MALFORMED) { bare_error(cx, E_SYNC_TAG_MALFORMED, pos, text); $continue; }
+        $if (cls == BC_SYNC_LOOKALIKE) { bare_error(cx, E_SYNC_TAG_LOOKALIKE, pos, text); $continue; }
+        $if (!bare_alone(src, pos)) { bare_error(cx, E_BARE_TAG_POSITION, pos, "a tag stands alone on its line"); $continue; }
+        $if ((rd(f, BF_FLAGS) & BFF_GROUP) != 0 || (rd(f, BF_FLAGS) & BFF_COMPLETE) == 0) { bare_error(cx, E_BARE_TAG_POSITION, pos, "a tag stands between statements"); $continue; }
+        $var: int64 so <- rd(sel, 0);
+        $var: int64 sl <- rd(sel, 8);
+        $if (cls == BC_CLOSE) {
+            $if (nopen == 0) { bare_error(cx, E_BARE_TAG_STRAY_CLOSE, pos, text); $continue; }
+            $var: ptr o <- rd(open, (nopen - 1) * 8) as ptr;
+            $if (rd(o, BR_SELLEN) != sl || !mem_eq(rd(o, BR_SEL) as ptr, p + so, sl)) { bare_error(cx, E_BARE_TAG_MISMATCH, pos, "the closing tag does not repeat the selectors of the open region"); $continue; }
+            $if (rd(o, BR_BLOCK) != rd(f, BF_BLOCK)) { bare_error(cx, E_BARE_TAG_MISMATCH, pos, "the region crosses a brace"); nopen <- nopen - 1; $continue; }
+            wr(o, BR_END, pos); wr(o, BR_LAST, diag_line(cx, pos));
+            nopen <- nopen - 1;
+            $continue;
+        }
+        $if (cls == BC_LINE && rd(f, BF_DEPTH) != 0) { bare_error(cx, E_BARE_TAG_POSITION, pos, "the line form stands between module level declarations"); $continue; }
+        $var: ptr r <- bare_new_region(cx);
+        wr(r, BR_MOD, m); wr(r, BR_START, pos); wr(r, BR_END, lex_size(cx)); wr(r, BR_FIRST, diag_line(cx, pos));
+        wr(r, BR_LAST, diag_line(cx, lex_size(cx) - 1)); wr(r, BR_SEL, (p + so) as int64); wr(r, BR_SELLEN, sl); wr(r, BR_BLOCK, rd(f, BF_BLOCK));
+        $var: ptr bad <- arena_alloc(cx, 8);
+        $var: int64 e <- bare_selectors(cx, p + so, sl, r, bad);
+        $if (e != 0) { bare_error(cx, e, pos, rd(bad, 0) as ptr); }
+        $if (cls == BC_LINE) {
+            wr(r, BR_FORM, BFORM_LINE);
+            $if (lined) { out_str(2, "compl: warning: bare_line_form: a second line form tag adds selectors\n"); }
+            lined <- true;
+        } $else {
+            wr(r, BR_FORM, BFORM_BLOCK);
+            $if (nopen >= BARE_NEST_LIMIT) { bare_error(cx, E_BARE_NEST_LIMIT, pos, text); }
+            # nested regions with different targets must share one
+            $var: int64 j <- 0;
+            $while (j < nopen) {
+                $var: ptr o2 <- rd(open, j * 8) as ptr;
+                $if (rd(o2, BR_TMASK) != 0 && rd(r, BR_TMASK) != 0 && (rd(o2, BR_TMASK) & rd(r, BR_TMASK)) == 0) { bare_error(cx, E_BARE_TARGET_MISMATCH, pos, "nested regions share no target"); }
+                j <- j + 1;
+            }
+            wr(open, nopen * 8, r as int64); nopen <- nopen + 1;
+        }
+    }
+    $while (nopen > 0) {
+        nopen <- nopen - 1;
+        $var: ptr o3 <- rd(open, nopen * 8) as ptr;
+        bare_error(cx, E_BARE_TAG_UNCLOSED, rd(o3, BR_START), "the region is not closed in its block");
+    }
+}
+
+# ---- report, manifest, gate ---------------------------------------------------------------------------
+$fn: bare_region_target(ptr r) -> ptr {
+    $if (rd(r, BR_TMASK) == 0) { $ret "build"; }
+    $var: int64 t <- 1;
+    $while (t <= 26) { $if ((rd(r, BR_TMASK) & (1 <&s t)) != 0) { $ret bare_target_name(t); } t <- t + 1; }
+    $ret "build";
+}
+$fn: bare_report_line(ptr cx, ptr r) -> void {
+    mod_select(cx, rd(r, BR_MOD));
+    out_str(2, "bare "); out_str(2, rd(cx, C_FILE) as ptr); out_str(2, ":"); out_dec(cx, 2, rd(r, BR_FIRST)); out_str(2, ".."); out_dec(cx, 2, rd(r, BR_LAST));
+    $if (rd(r, BR_FORM) == BFORM_LINE) { out_str(2, " form=line"); } $else { out_str(2, " form=block"); }
+    out_str(2, " kernels="); out_hex(cx, 2, rd(r, BR_KMASK)); out_str(2, " axes="); out_hex(cx, 2, rd(r, BR_AMASK));
+    out_str(2, " target="); out_str(2, bare_region_target(r));
+    $var: int64 h <- rd(r, BR_HOST);
+    $if (h == 0) { h <- BL_HOSTED; }
+    out_str(2, " level="); out_str(2, bare_host_name(h));
+    out_str(2, " gate="); out_str(2, bare_gate_name(rd(bare_state(cx), BS_GATE))); out_str(2, "\n");
+}
+$fn: bare_hex_digit(int64 v) -> int64 { $if (v < 10) { $ret 48 + v; } $ret 87 + v; }
+# SHA-256 of a block of bytes as 64 lower case hex digits
+$fn: bare_sha_hex(ptr cx, ptr p, int64 n) -> ptr {
+    $var: ptr c <- sha_new(cx);
+    sha_update(c, p, n as uint64);
+    $var: ptr raw <- arena_alloc(cx, 40);
+    sha_final(c, raw);
+    $var: ptr out <- arena_alloc(cx, 72);
+    $var: int64 i <- 0;
+    $while (i < 32) {
+        $var: int64 b <- load_u8(raw + i);
+        store_u8(out + i * 2, bare_hex_digit(b >&s 4) as uint8);
+        store_u8(out + i * 2 + 1, bare_hex_digit(b & 15) as uint8);
+        i <- i + 1;
+    }
+    store_u8(out + 64, 0);
+    $ret out;
+}
+# a hexadecimal mask "0x..." of the manifest; -1 when malformed
+$fn: bare_mask(ptr p, int64 n) -> int64 {
+    $if (n < 3 || load_u8(p) != 48 || load_u8(p + 1) != 120 || n > 18) { $ret 0 - 1; }
+    $var: int64 v <- 0;
+    $var: int64 i <- 2;
+    $while (i < n) {
+        $var: int64 c <- bare_lower(load_u8(p + i));
+        $if (c >= 48 && c <= 57) { v <- v * 16 + c - 48; }
+        $else $if (c >= 97 && c <= 102) { v <- v * 16 + c - 87; }
+        $else { $ret 0 - 1; }
+        i <- i + 1;
+    }
+    $ret v;
+}
+# today as year * 10000 + month * 100 + day (civil date of the system clock, UTC)
+$fn: bare_today() -> int64 {
+    $var: int64 days <- $sys_time(0) / 86400 + 719468;
+    $var: int64 era <- days / 146097;
+    $var: int64 doe <- days - era * 146097;
+    $var: int64 yoe <- (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    $var: int64 doy <- doe - (365 * yoe + yoe / 4 - yoe / 100);
+    $var: int64 mp <- (5 * doy + 2) / 153;
+    $var: int64 d <- doy - (153 * mp + 2) / 5 + 1;
+    $var: int64 m <- mp + 3;
+    $if (mp >= 10) { m <- mp - 9; }
+    $var: int64 y <- yoe + era * 400;
+    $if (m <= 2) { y <- y + 1; }
+    $ret y * 10000 + m * 100 + d;
+}
+# "YYYY-MM-DD" as the same number, or -1
+$fn: bare_date(ptr p, int64 n) -> int64 {
+    $if (n != 10 || load_u8(p + 4) != 45 || load_u8(p + 7) != 45) { $ret 0 - 1; }
+    $var: int64 v <- 0;
+    $var: int64 i <- 0;
+    $while (i < 10) {
+        $if (i != 4 && i != 7) { $var: int64 c <- load_u8(p + i); $if (c < 48 || c > 57) { $ret 0 - 1; } v <- v * 10 + c - 48; }
+        i <- i + 1;
+    }
+    $ret v;
+}
+# is name one of the comma separated entries of the list (a leading "$" is ignored)
+$fn: bare_listed(ptr p, int64 n, ptr name) -> bool {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $while (i < n && (load_u8(p + i) == 32 || load_u8(p + i) == 36 || load_u8(p + i) == 44)) { i <- i + 1; }
+        $var: int64 s <- i;
+        $while (i < n && load_u8(p + i) != 44 && load_u8(p + i) != 32) { i <- i + 1; }
+        $if (i > s && name_is(p + s, i - s, name)) { $ret true; }
+    }
+    $ret false;
+}
+# the columns of a manifest row "@row: path | sha256 | origin | forms | kernel_mask | axis_mask | level | targets | reason | expires": starts and lengths into cols
+$fn: bare_row(ptr p, int64 n, ptr cols) -> int64 {
+    $var: int64 c <- 0;
+    $var: int64 i <- 0;
+    $loop {
+        $while (i < n && load_u8(p + i) == 32) { i <- i + 1; }
+        $var: int64 s <- i;
+        $while (i < n && load_u8(p + i) != 124) { i <- i + 1; }
+        $var: int64 e <- i;
+        $while (e > s && (load_u8(p + e - 1) == 32 || load_u8(p + e - 1) == 13)) { e <- e - 1; }
+        $if (c < 10) { wr(cols, c * 16, (p + s) as int64); wr(cols, c * 16 + 8, e - s); }
+        c <- c + 1;
+        $if (i >= n) { $break; }
+        i <- i + 1;
+    }
+    $ret c;
+}
+# checks one region against the manifest text; the file of the region must stand inside the directory of the manifest
+$fn: bare_check_listed(ptr cx, ptr r, ptr man, int64 mlen) -> void {
+    $var: ptr s <- bare_state(cx);
+    mod_select(cx, rd(r, BR_MOD));
+    $var: int64 pos <- rd(r, BR_START);
+    $var: ptr file <- path_canon(cx, rd(mod_rec(cx, rd(r, BR_MOD)), 0) as ptr);
+    $var: ptr mp <- path_canon(cx, rd(s, BS_MANIFEST) as ptr);
+    $var: int64 dl <- str_len(mp);
+    $while (dl > 0 && load_u8(mp + dl - 1) != 47) { dl <- dl - 1; }
+    $var: int64 fl <- str_len(file);
+    $if (fl <= dl || !mem_eq(file, mp, dl)) { bare_error(cx, E_BARE_UNTRUSTED_ORIGIN, pos, "the file is outside the root package of the manifest"); $ret; }
+    $var: ptr rel <- file + dl;
+    $var: int64 rl <- fl - dl;
+    $var: ptr cols <- arena_alloc(cx, 160);
+    $var: int64 i <- 0;
+    $var: bool found <- false;
+    $while (i < mlen) {
+        $var: int64 s0 <- i;
+        $while (i < mlen && load_u8(man + i) != 10) { i <- i + 1; }
+        $var: int64 ll <- i - s0;
+        i <- i + 1;
+        $if (ll < 6 || !mem_eq(man + s0, "@row: ", 6)) { $continue; }
+        $var: int64 nc <- bare_row(man + s0 + 6, ll - 6, cols);
+        $if (nc < 9 || nc > 10) { bare_error(cx, E_BARE_MANIFEST_INVALID, pos, "a manifest row needs path, sha256, origin, forms, kernel_mask, axis_mask, level, targets, reason, expires"); $ret; }
+        $if (rd(cols, 8) != rl || !mem_eq(rd(cols, 0) as ptr, rel, rl)) { $continue; }
+        $if (found) { bare_error(cx, E_BARE_MANIFEST_INVALID, pos, "the file is listed twice"); $ret; }
+        found <- true;
+        $var: ptr want <- bare_sha_hex(cx, lex_src(cx), lex_size(cx));
+        $if (rd(cols, 24) != 64 || !mem_eq(rd(cols, 16) as ptr, want, 64)) { bare_error(cx, E_BARE_MANIFEST_INVALID, pos, "the sha256 of the file differs from the manifest"); }
+        $var: ptr og <- rd(cols, 32) as ptr;
+        $var: int64 ol <- rd(cols, 40);
+        $if (!(name_is(og, ol, "root") || name_is(og, ol, "generated") || name_is(og, ol, "translated"))) { bare_error(cx, E_BARE_MANIFEST_INVALID, pos, "the origin of a file of the root package is root, generated or translated"); }
+        $var: ptr fm <- rd(cols, 48) as ptr;
+        $var: int64 fml <- rd(cols, 56);
+        $var: ptr form <- "block";
+        $if (rd(r, BR_FORM) == BFORM_LINE) { form <- "line"; }
+        $if (!(name_is(fm, fml, "both") || bare_listed(fm, fml, form))) { bare_error(cx, E_BARE_MANIFEST_INVALID, pos, "the manifest does not allow this form"); }
+        $var: int64 km <- bare_mask(rd(cols, 64) as ptr, rd(cols, 72));
+        $var: int64 am <- bare_mask(rd(cols, 80) as ptr, rd(cols, 88));
+        $if (km < 0 || am < 0) { bare_error(cx, E_BARE_MANIFEST_INVALID, pos, "a mask is 0x followed by hex digits"); $ret; }
+        $if ((rd(r, BR_KMASK) & ~km) != 0 || (rd(r, BR_AMASK) & ~am) != 0) { bare_error(cx, E_BARE_MANIFEST_INVALID, pos, "the selectors exceed the ceiling of the manifest"); }
+        $var: int64 lv <- bare_level_of(rd(cols, 96) as ptr, rd(cols, 104));
+        $var: int64 need <- rd(r, BR_HOST);
+        $if (need == 0) { need <- BL_HOSTED; }
+        $if (lv == BL_NONE || need > lv) { bare_error(cx, E_BARE_MANIFEST_INVALID, pos, "the level exceeds the ceiling of the manifest"); }
+        $var: ptr tg <- rd(cols, 112) as ptr;
+        $var: int64 tgl <- rd(cols, 120);
+        $if (!(bare_listed(tg, tgl, "x86_64") || bare_listed(tg, tgl, "cpu") || bare_listed(tg, tgl, "build"))) { bare_error(cx, E_BARE_MANIFEST_INVALID, pos, "the manifest does not allow this target"); }
+        $if (rd(cols, 136) == 0) { bare_error(cx, E_BARE_MANIFEST_INVALID, pos, "a manifest row states a reason"); }
+        $if (nc == 10 && rd(cols, 152) != 0) {
+            $var: int64 ex <- bare_date(rd(cols, 144) as ptr, rd(cols, 152));
+            $if (ex < 0) { bare_error(cx, E_BARE_MANIFEST_INVALID, pos, "expires is a date YYYY-MM-DD or empty"); }
+            $else $if (ex < bare_today()) { bare_error(cx, E_BARE_MANIFEST_INVALID, pos, "the manifest row has expired"); }
+        }
+    }
+    $if (!found) { bare_error(cx, E_BARE_NOT_LISTED, pos, rel); }
+}
+# level and target of one region against the build
+$fn: bare_check_build(ptr cx, ptr r) -> void {
+    mod_select(cx, rd(r, BR_MOD));
+    $var: int64 pos <- rd(r, BR_START);
+    $var: int64 t <- rd(r, BR_TMASK);
+    $if (t != 0 && (t & ((1 <&s 1) | (1 <&s 17))) == 0) { bare_error(cx, E_BARE_TARGET_MISMATCH, pos, "the build target is x86_64"); }
+    $var: int64 h <- rd(r, BR_HOST);
+    $if (h == 7) { bare_error(cx, E_BARE_TARGET_UNSUPPORTED, pos, "physical device memory has no bare mode"); }
+    $else {
+        $var: int64 need <- h;
+        $if (need == 0) { need <- BL_HOSTED; }
+        $if (need > rd(bare_state(cx), BS_LEVEL) || h == BL_DEVICE) { bare_error(cx, E_BARE_LEVEL_EXCEEDED, pos, bare_host_name(need)); }
+    }
+}
+# does the region hold a declaration of a function, type or implementation (a bare function)
+$fn: bare_declares(ptr cx, ptr r) -> bool {
+    mod_select(cx, rd(r, BR_MOD));
+    $var: ptr p <- lex_src(cx) + rd(r, BR_START);
+    $var: int64 n <- rd(r, BR_END) - rd(r, BR_START);
+    $ret bare_contains(p, n, "$fn") || bare_contains(p, n, "$mtd") || bare_contains(p, n, "$cls") || bare_contains(p, n, "$struct") || bare_contains(p, n, "$impl");
+}
+# what has code generation: block regions inside a function body that remove bounds and overflow checks
+$fn: bare_check_generated(ptr cx, ptr r) -> void {
+    mod_select(cx, rd(r, BR_MOD));
+    $var: int64 pos <- rd(r, BR_START);
+    $if (rd(r, BR_KMASK) != 0 || (rd(r, BR_AMASK) & ~5) != 0) { bare_error(cx, E_BARE_FORBIDDEN_CONSTRUCT, pos, "only $checks:$bounds and $checks:$overflow have code generation; this region selects more and is not compiled as bare"); }
+    $if (rd(r, BR_FORM) == BFORM_LINE || rd(r, BR_BLOCK) == 0 || bare_declares(cx, r)) { bare_error(cx, E_BARE_FORBIDDEN_CONSTRUCT, pos, "bare functions have no code generation; put a block region inside a function body"); }
+}
+
+# after every module is read: pair the tags and apply the gate. Returns after reporting; an error stops the build.
+$fn: bare_resolve(ptr cx) -> void {
+    $var: ptr s <- bare_state(cx);
+    $if (rd(s, BS_NFIND) == 0) { $ret; }
+    $var: int64 home <- rd(cx, P_MOD);
+    $var: int64 m <- 0;
+    $while (m < rd(cx, M_COUNT)) { bare_module(cx, m); m <- m + 1; }
+    $var: int64 n <- rd(s, BS_NREG);
+    $var: int64 gate <- rd(s, BS_GATE);
+    $var: int64 k <- 0;
+    $while (k < n) {
+        $var: ptr r <- (rd(s, BS_REGS) + k * BR_BYTES) as ptr;
+        bare_report_line(cx, r);
+        k <- k + 1;
+    }
+    $var: ptr man <- 0 as ptr;
+    $var: int64 mlen <- 0;
+    $if (n > 0 && (gate == BG_CHECK || gate == BG_PERMIT) && rd(s, BS_MANIFEST) != 0) {
+        man <- read_file(cx, rd(s, BS_MANIFEST) as ptr);
+        mlen <- rd(cx, C_TMP_LEN);
+    }
+    k <- 0;
+    $while (k < n) {
+        $var: ptr r2 <- (rd(s, BS_REGS) + k * BR_BYTES) as ptr;
+        k <- k + 1;
+        mod_select(cx, rd(r2, BR_MOD));
+        $var: int64 pos <- rd(r2, BR_START);
+        $if (gate == BG_REFUSE) { bare_error(cx, E_BARE_REFUSED, pos, "--bypass=refuse; enable with --bypass=permit --bypass-level=hosted --bypass-manifest=bypass.vcf"); $continue; }
+        $if (gate == BG_REPORT) { bare_error(cx, E_BARE_REFUSED, pos, "--bypass=report lists the regions and fails"); $continue; }
+        $if (gate == BG_SHADOW) { bare_error(cx, E_BARE_REFUSED, pos, "--bypass=shadow is not implemented"); $continue; }
+        $if (gate == BG_PERMIT && (rd(s, BS_MANIFEST) == 0 || rd(s, BS_LEVEL) == BL_NONE)) { bare_error(cx, E_BARE_REFUSED, pos, "--bypass=permit needs --bypass-level and --bypass-manifest"); $continue; }
+        $if (rd(s, BS_MANIFEST) != 0) {
+            $if (man as int64 == 0) { bare_error(cx, E_BARE_MANIFEST_INVALID, pos, "cannot read the manifest"); $continue; }
+            bare_check_listed(cx, r2, man, mlen);
+        }
+        $if (gate == BG_PERMIT || rd(s, BS_LEVEL) != BL_NONE) { bare_check_build(cx, r2); }
+        $if (gate == BG_PERMIT) {
+            bare_check_generated(cx, r2);
+            $if (rd(cx, C_EMIT_VBF) != 0 || rd(cx, C_DCV) == 1 || (rd(cx, C_FLAGS) & F_LIB) != 0) { mod_select(cx, rd(r2, BR_MOD)); bare_error(cx, E_BARE_VERIFY, pos, "the container section BARE is not written yet, so no container is emitted for a module with a region"); }
+        }
+    }
+    # check analyses and emits nothing
+    $if (gate == BG_CHECK) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_CHECK); wr(cx, C_EMIT_VBF, 0); }
+    mod_select(cx, home);
+}
+
+# ---- lowering interface -------------------------------------------------------------------------------
+# is the check with this axis mask bit removed at the current operation (V_SRCOFF) of the current module
+$fn: bare_off(ptr cx, int64 bit) -> bool {
+    $if (rd(cx, C_BARE) == 0) { $ret false; }
+    $var: ptr s <- rd(cx, C_BARE) as ptr;
+    $if (rd(s, BS_GATE) != BG_PERMIT || rd(cx, C_ERRORS) != 0) { $ret false; }
+    $var: int64 at <- rd(cx, V_SRCOFF);
+    $var: int64 m <- rd(cx, P_MOD);
+    $var: int64 k <- 0;
+    $while (k < rd(s, BS_NREG)) {
+        $var: ptr r <- (rd(s, BS_REGS) + k * BR_BYTES) as ptr;
+        $if (rd(r, BR_MOD) == m && at > rd(r, BR_START) && at < rd(r, BR_END) && (rd(r, BR_AMASK) & (1 <&s bit)) != 0) { $ret true; }
+        k <- k + 1;
+    }
+    $ret false;
+}
+# does the program hold bare code (the image then carries a marker that inspection tools find)
+$fn: bare_active(ptr cx) -> bool {
+    $if (rd(cx, C_BARE) == 0) { $ret false; }
+    $var: ptr s <- rd(cx, C_BARE) as ptr;
+    $ret rd(s, BS_GATE) == BG_PERMIT && rd(s, BS_NREG) > 0;
+}
+
+# ---- audit record -------------------------------------------------------------------------------------
+$fn: bare_put(ptr b, ptr at, ptr text, int64 n) -> void {
+    mem_copy(b + rd(at, 0), text, n);
+    wr(at, 0, rd(at, 0) + n);
+}
+$fn: bare_puts(ptr b, ptr at, ptr text) -> void { bare_put(b, at, text, str_len(text)); }
+$fn: bare_put_num(ptr b, ptr at, int64 v, int64 base) -> void {
+    $var: int64 d <- 1;
+    $while (v / d >= base) { d <- d * base; }
+    $while (d > 0) {
+        store_u8(b + rd(at, 0), bare_hex_digit((v / d) % base) as uint8);
+        wr(at, 0, rd(at, 0) + 1);
+        d <- d / base;
+    }
+}
+# writes "<artifact>.bare-audit.vcf" (or --bypass-report) after the artifact: gate, level, hashes and one row per region
+$fn: bare_audit(ptr cx) -> bool {
+    $if (!bare_active(cx)) { $ret true; }
+    $var: ptr s <- rd(cx, C_BARE) as ptr;
+    $var: ptr out <- rd(cx, C_OUT_PATH) as ptr;
+    $var: ptr path <- rd(s, BS_REPORT) as ptr;
+    $if (path as int64 == 0) {
+        $var: int64 ol <- str_len(out);
+        path <- arena_alloc(cx, ol + 24);
+        mem_copy(path, out, ol); mem_copy(path + ol, ".bare-audit.vcf", 16);
+    }
+    $var: ptr b <- perm_alloc(cx, 1048576);
+    $var: ptr at <- arena_alloc(cx, 8);
+    bare_puts(b, at, "[meta]\nformat = VCF/1\ntable = bare_audit\ngate = permit\ntarget = x86_64\nlevel = ");
+    bare_puts(b, at, bare_level_name(rd(s, BS_LEVEL)));
+    $var: ptr man <- read_file(cx, rd(s, BS_MANIFEST) as ptr);
+    $if (man as int64 == 0) { $ret false; }
+    bare_puts(b, at, "\nmanifest_sha256 = "); bare_put(b, at, bare_sha_hex(cx, man, rd(cx, C_TMP_LEN)), 64);
+    $var: ptr art <- read_file(cx, out);
+    $if (art as int64 == 0) { $ret false; }
+    bare_puts(b, at, "\nartifact_sha256 = "); bare_put(b, at, bare_sha_hex(cx, art, rd(cx, C_TMP_LEN)), 64);
+    bare_puts(b, at, "\n\n[regions]\n# @row: path | sha256 | first_line | last_line | form | kernel_mask | axis_mask | level\n");
+    $var: int64 k <- 0;
+    $while (k < rd(s, BS_NREG)) {
+        $var: ptr r <- (rd(s, BS_REGS) + k * BR_BYTES) as ptr;
+        mod_select(cx, rd(r, BR_MOD));
+        bare_puts(b, at, "@row: "); bare_puts(b, at, rd(cx, C_FILE) as ptr);
+        bare_puts(b, at, " | "); bare_put(b, at, bare_sha_hex(cx, lex_src(cx), lex_size(cx)), 64);
+        bare_puts(b, at, " | "); bare_put_num(b, at, rd(r, BR_FIRST), 10);
+        bare_puts(b, at, " | "); bare_put_num(b, at, rd(r, BR_LAST), 10);
+        bare_puts(b, at, " | block | 0x"); bare_put_num(b, at, rd(r, BR_KMASK), 16);
+        bare_puts(b, at, " | 0x"); bare_put_num(b, at, rd(r, BR_AMASK), 16);
+        $var: int64 h <- rd(r, BR_HOST);
+        $if (h == 0) { h <- BL_HOSTED; }
+        bare_puts(b, at, " | "); bare_puts(b, at, bare_host_name(h)); bare_puts(b, at, "\n");
+        k <- k + 1;
+    }
+    $ret write_file(cx, path, b, rd(at, 0));
+}

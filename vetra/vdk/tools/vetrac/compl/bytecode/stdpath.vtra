@@ -1,0 +1,150 @@
+# compl: "$import: $std::name::...;" (and "$stdlib::"): the standard library by name. A name is looked up as a directory facade or a
+# file under the library roots found from the prelude: vre/vlib/_base, vre/vlib/stdlib and vetrac/kernels. A path whose last part is no
+# module imports that name from the module before it.
+
+# the other spellings the documents use for a directory
+$fn: std_alias(ptr np, int64 nl) -> ptr {
+    $if (name_is(np, nl, "collections") || name_is(np, nl, "containers")) { $ret "container"; }
+    $if (name_is(np, nl, "regex")) { $ret "re"; }
+    $if (name_is(np, nl, "algo") || name_is(np, nl, "dsa") || name_is(np, nl, "algorithms")) { $ret "algorithm"; }
+    $if (name_is(np, nl, "io")) { $ret "stdio"; }
+    $if (name_is(np, nl, "memops")) { $ret "mem"; }
+    $if (name_is(np, nl, "process")) { $ret "os"; }
+    $if (name_is(np, nl, "ml") || name_is(np, nl, "dl")) { $ret "ml_dl"; }
+    $if (name_is(np, nl, "graph")) { $ret "graphs"; }
+    $if (name_is(np, nl, "graphics")) { $ret "graphics_flow"; }
+    $if (name_is(np, nl, "interrupts")) { $ret "hw"; }
+    $ret 0 as ptr;
+}
+$fn: std_try(ptr cx, ptr root, ptr sub, int64 sl, ptr tail) -> int64 {
+    $var: int64 pm <- rd(cx, P_PRELUDE);
+    $if (pm < 0) { $ret 0 - 1; }
+    $var: ptr rel <- arena_alloc(cx, sl + 256);
+    $var: int64 n <- 0;
+    $var: int64 k <- str_len(root);
+    mem_copy(rel, root, k); n <- k;
+    mem_copy(rel + n, sub, sl); n <- n + sl;
+    k <- str_len(tail);
+    mem_copy(rel + n, tail, k); n <- n + k;
+    $ret mod_load(cx, build_import_path(cx, rd(mod_rec(cx, pm), 0) as ptr, rel, n));
+}
+# the module named by the path "a/b/c" of nl bytes, or -1
+$fn: std_module(ptr cx, ptr np, int64 nl) -> int64 {
+    $var: int64 first <- 0;
+    $while (first < nl && load_u8(np + first) != 47) { first <- first + 1; }
+    $var: int64 round <- 0;
+    $var: ptr sub <- np;
+    $var: int64 sl <- nl;
+    $while (round < 2) {
+        $var: int64 r <- std_try(cx, "../../../vre/vlib/_base/", sub, sl, "/vpi");
+        $if (r >= 0) { $ret r; }
+        r <- std_try(cx, "../../../vre/vlib/_base/", sub, sl, "");
+        $if (r >= 0) { $ret r; }
+        r <- std_try(cx, "../../../vre/vlib/stdlib/", sub, sl, "/vpi");
+        $if (r >= 0) { $ret r; }
+        r <- std_try(cx, "../../../vre/vlib/stdlib/", sub, sl, "");
+        $if (r >= 0) { $ret r; }
+        r <- std_try(cx, "../kernels/", sub, sl, "/vpi");
+        $if (r >= 0) { $ret r; }
+        $var: ptr al <- std_alias(np, first);
+        $if (al as int64 == 0) { $break; }
+        $var: int64 al_n <- str_len(al);
+        $var: ptr joined <- arena_alloc(cx, al_n + nl + 8);
+        mem_copy(joined, al, al_n);
+        mem_copy(joined + al_n, np + first, nl - first);
+        sub <- joined; sl <- al_n + nl - first;
+        round <- round + 1;
+    }
+    $ret 0 - 1;
+}
+# is every listed name already visible without an import (the prelude has it)
+$fn: std_names_builtin(ptr cx, ptr list, int64 nn) -> bool {
+    $if (nn == 0) { $ret false; }
+    $var: int64 pm <- rd(cx, P_PRELUDE);
+    $if (pm < 0) { $ret false; }
+    $var: int64 k <- 0;
+    $while (k < nn) {
+        $var: ptr np <- rd(list, k * 16) as ptr;
+        $var: int64 nl <- rd(list, k * 16 + 8);
+        $var: ptr dn <- arena_alloc(cx, nl + 2);
+        store_u8(dn, 36); mem_copy(dn + 1, np, nl);
+        $if (!(prelude_declares(cx, np, nl) || prelude_declares(cx, dn, nl + 1))) { $ret false; }
+        k <- k + 1;
+    }
+    $ret true;
+}
+# does the prelude declare a function or a type of this name (before declarations are read: its text is searched)
+$fn: prelude_declares(ptr cx, ptr np, int64 nl) -> bool {
+    $var: ptr rec <- mod_rec(cx, rd(cx, P_PRELUDE));
+    $var: ptr src <- rd(rec, 8) as ptr;
+    $var: int64 size <- rd(rec, 16);
+    $var: int64 i <- 1;
+    $while (i + nl < size) {
+        $var: int64 before <- load_u8(src + i - 1);
+        $if (before == 32 && mem_eq(src + i, np, nl)) {
+            $var: int64 after <- load_u8(src + i + nl);
+            $if ((after == 91 || after == 40 || after == 32) && i >= 8 && std_after_keyword(src, i)) { $ret true; }
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: std_after_keyword(ptr src, int64 i) -> bool {
+    $if (mem_eq(src + i - 5, "$fn: ", 5)) { $ret true; }
+    $if (i >= 9 && mem_eq(src + i - 9, "$struct: ", 9)) { $ret true; }
+    $ret i >= 7 && mem_eq(src + i - 7, "$enum: ", 7);
+}
+
+# after "$std" (the current token is "::"): reads the rest of the path, loads the module and records the imported names
+$fn: process_std_import(ptr cx, int64 m, int64 start) -> void {
+    $var: ptr path <- arena_alloc(cx, 1024);
+    $var: int64 pl <- 0;
+    $var: ptr last <- 0 as ptr;
+    $var: int64 lastl <- 0;
+    $var: ptr list <- arena_alloc(cx, 1024 * 16);
+    $var: int64 nn <- 0;
+    $var: int64 glob <- 1;
+    $while (tok_is_op(cx, op2(58, 58))) {
+        lex_next(cx);
+        $if (tok_is_op(cx, op1(123))) {
+            glob <- 0;
+            lex_next(cx);
+            $loop {
+                skip_semis(cx);
+                $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
+                $if (rd(cx, L_KIND) == K_EOF) { $break; }
+                $if (rd(cx, L_KIND) == K_IDENT || rd(cx, L_KIND) == K_DOLLAR) {
+                    $if (nn < 1024) { wr(list, nn * 16, tok_ptr(cx) as int64); wr(list, nn * 16 + 8, tok_len(cx)); nn <- nn + 1; }
+                    lex_next(cx);
+                    $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "as")) { lex_next(cx); lex_next(cx); }
+                } $else { lex_next(cx); }
+                accept_op(cx, op1(44));
+            }
+            $break;
+        }
+        $if (tok_is_op(cx, op1(42))) { lex_next(cx); $break; }
+        $if (!(rd(cx, L_KIND) == K_IDENT || rd(cx, L_KIND) == K_DOLLAR)) { $break; }
+        $if (lastl > 0 && pl + lastl + 1 < 1000) {
+            $if (pl > 0) { store_u8(path + pl, 47); pl <- pl + 1; }
+            mem_copy(path + pl, last, lastl); pl <- pl + lastl;
+        }
+        last <- tok_ptr(cx); lastl <- tok_len(cx);
+        lex_next(cx);
+    }
+    $var: int64 dest <- 0 - 1;
+    $if (lastl > 0) {
+        # the whole path as a module; otherwise (without a list) its last part is a name of the module before it
+        $var: ptr full <- arena_alloc(cx, pl + lastl + 8);
+        $var: int64 fl <- 0;
+        $if (pl > 0) { mem_copy(full, path, pl); store_u8(full + pl, 47); fl <- pl + 1; }
+        mem_copy(full + fl, last, lastl); fl <- fl + lastl;
+        dest <- std_module(cx, full, fl);
+        $if (dest < 0 && nn == 0) {
+            wr(list, 0, last as int64); wr(list, 8, lastl); nn <- 1; glob <- 0;
+            $if (pl > 0) { dest <- std_module(cx, path, pl); }
+        }
+    }
+    $if (std_names_builtin(cx, list, nn)) { $ret; }
+    $if (dest < 0) { $var: int64 q <- rd(cx, C_QUIET); wr(cx, C_QUIET, 0); diag_emit(cx, E_IMPORT_FAIL, start, "no module of the standard library has this name"); wr(cx, C_QUIET, q); $ret; }
+    import_finish(cx, m, dest, glob, list, nn, start, "$std");
+}

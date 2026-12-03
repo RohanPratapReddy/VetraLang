@@ -1651,6 +1651,26 @@ $fn: vf_unit_key(f: &mut VfFmt, u: int64) -> $list[uint8] {
     $ret key;
 }
 
+# is there, among the units a to b (the comment lines before a statement), a comment of the tag shape "# <...": such a comment is semantic (bypass and sync
+# regions), so no statement is sorted across it
+$fn: vf_tagged_lead(f: &mut VfFmt, a: int64, b: int64) -> bool {
+    $var: int64 u <- a;
+    $while (u < b) {
+        $var: int64 s <- f.start[u as uint64];
+        $var: int64 q <- f.stop[u as uint64];
+        $if (s < q && vf_byte_at(f, s) == 35) {
+            $while (s < q && (vf_byte_at(f, s) == 35 || vf_byte_at(f, s) == 32 || vf_byte_at(f, s) == 9)) {
+                s <- s + 1;
+            }
+            $if (s < q && vf_byte_at(f, s) == 60) {
+                $ret true;
+            }
+        }
+        u <- u + 1;
+    }
+    $ret false;
+}
+
 # ---- a list of statements ---------------------------------------------------------------------------------
 $fn: vf_fmt_range(f: &mut VfFmt, a: int64, b: int64, level: int64, mode: int64) -> void {
     $var: VfItems it <- VfItems { lead: [], first: [], end: [], blank: [], kind: [] };
@@ -1666,9 +1686,9 @@ $fn: vf_fmt_range(f: &mut VfFmt, a: int64, b: int64, level: int64, mode: int64) 
     $if (mode == VF_M_STMTS && f.no_sort == 0) {
         q <- 0;
         $while (q < n) {
-            $if (it.kind[q as uint64] == VF_I_STMT && vf_word_is(f, it.first[q as uint64], "import")) {
+            $if (it.kind[q as uint64] == VF_I_STMT && vf_word_is(f, it.first[q as uint64], "import") && !vf_tagged_lead(f, it.lead[q as uint64], it.first[q as uint64])) {
                 $var: int64 r <- q + 1;
-                $while (r < n && it.kind[r as uint64] == VF_I_STMT && vf_word_is(f, it.first[r as uint64], "import") && it.blank[r as uint64] == 0) {
+                $while (r < n && it.kind[r as uint64] == VF_I_STMT && vf_word_is(f, it.first[r as uint64], "import") && it.blank[r as uint64] == 0 && !vf_tagged_lead(f, it.lead[r as uint64], it.first[r as uint64])) {
                     r <- r + 1;
                 }
                 $if (r - q >= 2) {

@@ -399,3 +399,27 @@ $fn: preload_params(ptr cx) -> void {
         oi <- oi + 1;
     }
 }
+
+# declares a local of that name with the type and value of the expression that follows
+$fn: declare_from_expr(ptr cx, ptr np, int64 nl, int64 at) -> void {
+    parse_expr(cx);
+    $var: int64 t <- rd(cx, P_T);
+    $if (t == T_ERR) { $ret; }
+    $if (t == T_ILIT) { t <- T_I64; }
+    $if (t == T_FLIT) { t <- T_F64; }
+    $if (t == T_SLIT) { t <- str_type(cx); }
+    $if (t == T_VOID || !coerce(cx, t)) { diag_emit(cx, E_TYPE_MISMATCH, at, "this expression has no value"); $ret; }
+    $var: int64 slot <- 0 - 1;
+    $if (ty_is_aggr(cx, t)) {
+        $var: int64 nsl <- (ty_size_of(cx, t) + 7) / 8;
+        $if (nsl < 1) { nsl <- 1; }
+        slot <- vir_new_region(cx, nsl);
+        $var: int64 raddr <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, slot);
+        vir_emit(cx, VO_MEMCPY, 0, raddr, mat(cx), ty_size_of(cx, t));
+    } $else {
+        slot <- vir_new_slot(cx, t);
+        vir_emit(cx, VO_STLOC | (t <&s 8), 0, mat(cx), 0, slot);
+    }
+    $var: int64 li <- loc_add(cx, np, nl, t, 0, rd(cx, P_DEPTH));
+    $if (li < 0 || slot < 0) { diag_emit(cx, E_TOO_MANY_LOCALS, at, 0); } $else { wr(loc_rec(cx, li), 24, slot); }
+}

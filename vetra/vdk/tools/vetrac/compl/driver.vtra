@@ -45,6 +45,7 @@ $fn: driver_usage() -> void {
     out_str(2, "  --profile=dev|release    checks of the generated code\n  --check                  compile and check, write nothing\n  --ssa                    block parameters from the frame slots\n");
     out_str(2, "  --emit-vbf file          write the VBF container\n  --from-vbf file          back end alone, on a container\n  --emit-dcvbf             write the DCVBF recovery sections\n  --no-tree                no source tree sections\n");
     out_str(2, "  --lib                    a library (no main)\n  --no-prelude             without the prelude\n  --stats                  statistics\n  --help                   this text\n");
+    out_str(2, "  --bypass=gate            bare metal bypass tags: refuse (default), report, check, shadow, permit\n  --bypass-level=level     highest hosting level of permit and check\n  --bypass-manifest=file   the files that may hold tags, with their hashes\n  --bypass-report=file     where the audit record of a permit build goes\n");
 }
 
 # reads a whole file into the arena (zero-terminated); the length goes to C_TMP_LEN; returns 0 when the file cannot be read
@@ -131,6 +132,11 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         $var: ptr arg <- load_i64(argv + i * 8) as ptr;
         $if (name_is(arg, str_len(arg), "-o")) { i <- i + 1; $if (i >= argc) { out_str(2, "compl: -o needs a file name\n"); $ret 2; } wr(cx, C_OUT_PATH, load_i64(argv + i * 8)); }
         $else $if (name_is(arg, str_len(arg), "--seed-dialect")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_SEED); }
+        $else $if (str_len(arg) >= 8 && mem_eq(arg, "--bypass", 8)) {
+            $var: int64 bo <- bare_option(cx, arg);
+            $if (bo == 0) { out_str(2, "compl: unknown option '"); out_str(2, arg); out_str(2, "' (see --help)\n"); $ret 2; }
+            $if (bo == 2) { $ret 2; }
+        }
         $else $if (name_is(arg, str_len(arg), "--stats")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_STATS); }
         $else $if (name_is(arg, str_len(arg), "--lib")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_LIB); }
         $else $if (name_is(arg, str_len(arg), "--legacy-shift")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_LEGACY_SHIFT); }
@@ -225,6 +231,8 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     }
     discover(cx, root);
     gen_stmacs(cx);
+    # the bypass tags of all modules are paired and the gate decides before any code is generated
+    bare_resolve(cx);
     $if (sw >= 0) {
         $var: int64 ik <- 0;
         $while (ik < rd(cx, M_COUNT)) { $if (ik != sw) { imp_add(cx, ik, 0 as ptr, 0, sw, 1); } ik <- ik + 1; }
@@ -239,6 +247,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     vbf_begin(cx);
     # the image was built without the privilege lattice check: a marker string in the data lets a verifier refuse it for sealed or production use
     $if ((rd(cx, C_FLAGS) & F_NOPRIV) != 0) { str_pool_add(cx, "VETRA-PRIVILEGE-CHECK-OFF", 25); }
+    $if (bare_active(cx)) { str_pool_add(cx, "VETRA-BYPASS", 12); }
     k <- 0;
     $while (k < rd(cx, M_NORDER)) { mod_select(cx, rd(rd(cx, M_ORDER) as ptr, k * 8)); parse_top_level(cx); k <- k + 1; }
     compile_instances(cx);
@@ -267,7 +276,10 @@ $fn: main(int64 argc, ptr argv) -> int64 {
                 $if (!write_file(cx, rd(cx, C_EMIT_VBF) as ptr, rd(cx, B_FILE) as ptr, rd(cx, B_FLEN))) { out_str(2, "compl: cannot write the VBF file\n"); $ret 2; }
             }
             $if (rd(cx, C_OUT_PATH) != 0 && (rd(cx, C_FLAGS) & F_CHECK) == 0) {
-                $if (backend_run(cx, rd(cx, B_FILE) as ptr, rd(cx, B_FLEN)) == 0) { elf_write(cx); }
+                $if (backend_run(cx, rd(cx, B_FILE) as ptr, rd(cx, B_FLEN)) == 0) {
+                    elf_write(cx);
+                    $if (rd(cx, C_ERRORS) == 0 && !bare_audit(cx)) { out_str(2, "compl: cannot write the bypass audit record\n"); $ret 2; }
+                }
             }
         }
     }

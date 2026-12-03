@@ -1,6 +1,7 @@
 # DCVBF: LOWERING AND RECOVERY OF BARE METAL BYPASS REGIONS
 
 - **NOTE**: Status **DESIGN** (add-only; nothing is implemented). Language rules: [`../../conventions/bare-metal-bypass.md`](../../conventions/bare-metal-bypass.md). Core lowering: [`../vbf/35-bare-metal-bypass-lowering.md`](../vbf/35-bare-metal-bypass-lowering.md).
+- **NOTE (implementation, add-only, 2026-12-03)**: partly implemented in `vetra/vdk/tools/vetrac/compl/common/_bypass.vtra`: recognition with fail-closed near misses (BM-001 to BM-003, BM-070), tags in strings and block comments inert (BM-004 without the lint), pairing and selectors with their words and masks (BM-010 to BM-012, BM-020, BM-021), the gates refuse, report, check and permit with level, manifest and hashes (BM-050 for hosted x86-64, BM-060, BM-061), a report line per region and an audit record for permit builds. Code generation: permit only for `$checks:$bounds` (inline array and slice checks) and `$checks:$overflow` in block regions inside function bodies; every other selector, the line form, bare functions, the shadow gate and every container output are refused. Section BARE and DCVBF recovery of bare modules are not implemented (no such container is produced; a reader refuses feature bit 20). Sync tags are refused (`E1-2449`). The 188 words are registry rows now.
 - **NOTE (assignment status)**: words are assigned here and pending registry rows. **No new DCVBF section, attribute, recovery feature bit or `DcvbfError` code** is needed.
 
 ## Table of Contents

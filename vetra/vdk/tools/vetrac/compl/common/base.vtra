@@ -298,6 +298,39 @@ $const: int64 E_TOO_MANY_PARAMS <- 11124;
 $const: int64 E_BAD_STATEMENT <- 11125;
 $const: int64 E_IMPORT_FAIL <- 11126;
 $const: int64 E_IMPORT_CYCLE <- 11127;
+# the bypass tags: state block (common/_bypass.vtra) and the switch that makes the lexer hand every comment to the classifier
+$const: int64 C_BARE <- 3496;
+$const: int64 C_BARESCAN <- 3504;
+# bare metal bypass tag (E1-2400..E1-2425) and the sync tags that share its recognition (E1-2440.., not generated yet)
+$const: int64 E_BARE_TAG_MALFORMED <- 12400;
+$const: int64 E_BARE_TAG_LOOKALIKE <- 12401;
+$const: int64 E_BARE_TAG_POSITION <- 12402;
+$const: int64 E_BARE_TAG_UNCLOSED <- 12403;
+$const: int64 E_BARE_TAG_STRAY_CLOSE <- 12404;
+$const: int64 E_BARE_TAG_MISMATCH <- 12405;
+$const: int64 E_BARE_SELECTOR_UNKNOWN <- 12406;
+$const: int64 E_BARE_SELECTOR_CONFLICT <- 12407;
+$const: int64 E_BARE_NEST_LIMIT <- 12408;
+$const: int64 E_BARE_REFUSED <- 12409;
+$const: int64 E_BARE_NOT_LISTED <- 12410;
+$const: int64 E_BARE_MANIFEST_INVALID <- 12411;
+$const: int64 E_BARE_LEVEL_EXCEEDED <- 12412;
+$const: int64 E_BARE_TARGET_MISMATCH <- 12413;
+$const: int64 E_BARE_TARGET_UNSUPPORTED <- 12414;
+$const: int64 E_BARE_UNTRUSTED_ORIGIN <- 12415;
+$const: int64 E_BARE_FORBIDDEN_CONSTRUCT <- 12416;
+$const: int64 E_BARE_CALL_BOUNDARY <- 12417;
+$const: int64 E_BARE_VALUE_ESCAPE <- 12418;
+$const: int64 E_BARE_SECRET <- 12419;
+$const: int64 E_BARE_PRIVILEGED_INSTRUCTION <- 12420;
+$const: int64 E_BARE_PROFILE <- 12421;
+$const: int64 E_BARE_VERIFY <- 12422;
+$const: int64 E_BARE_LOAD_DENIED <- 12423;
+$const: int64 E_BARE_RECOVERY_MISMATCH <- 12424;
+$const: int64 E_BARE_PORTABLE_ASM <- 12425;
+$const: int64 E_SYNC_TAG_MALFORMED <- 12440;
+$const: int64 E_SYNC_TAG_LOOKALIKE <- 12441;
+$const: int64 E_SYNC_NOT_IMPLEMENTED <- 12449;
 $const: int64 E_FILE_LARGE <- 11128;
 $const: int64 E_NESTING <- 11129;
 $const: int64 E_UNKNOWN_NAME <- 11200;
@@ -399,6 +432,35 @@ $fn: diag_text(int64 code) -> ptr {
         11304 => { $ret "undefined symbol"; }
         11305 => { $ret "entry function `main` is missing"; }
         11306 => { $ret "generated code too large"; }
+        12400 => { $ret "a comment looks like a bypass tag and does not match the grammar"; }
+        12401 => { $ret "non-ASCII, confusable or bidirectional characters in or around a tag"; }
+        12402 => { $ret "tag not alone on its line, inside a group, or line form not at module level"; }
+        12403 => { $ret "block form opened and not closed in the same block"; }
+        12404 => { $ret "closing tag with nothing open, or a closing tag for a line form"; }
+        12405 => { $ret "closing selector text differs, wrong order, or crossing a brace"; }
+        12406 => { $ret "unknown axis or value"; }
+        12407 => { $ret "duplicate, redundant or contradictory selectors"; }
+        12408 => { $ret "more than 8 nested regions"; }
+        12409 => { $ret "a valid tag while the gate is refuse or report"; }
+        12410 => { $ret "file not listed in the manifest"; }
+        12411 => { $ret "manifest malformed, hash mismatch, ceiling exceeded or expired"; }
+        12412 => { $ret "operation or $host selector above the build level"; }
+        12413 => { $ret "$target selector does not include the build target"; }
+        12414 => { $ret "target has no bare mode"; }
+        12415 => { $ret "tag in a dependency, translated, generated, evaluated or macro produced text"; }
+        12416 => { $ret "construct that needs a bypassed kernel"; }
+        12417 => { $ret "call not allowed across the boundary"; }
+        12418 => { $ret "raw value used as a safe reference or $vmem object"; }
+        12419 => { $ret "secret typed value enters without $secret:$expose"; }
+        12420 => { $ret "privileged instruction at a hosted level"; }
+        12421 => { $ret "profile forbids bypass"; }
+        12422 => { $ret "section BARE or feature bit 20 inconsistent"; }
+        12423 => { $ret "loader policy refuses the module"; }
+        12424 => { $ret "recovered tags differ from section BARE"; }
+        12425 => { $ret "assembly block cannot be written into portable VBF"; }
+        12440 => { $ret "a comment looks like a sync tag and does not match its grammar"; }
+        12441 => { $ret "non-ASCII, confusable or bidirectional characters in or around a sync tag"; }
+        12449 => { $ret "this compiler cannot generate the synchrony the tag asks for"; }
         _ => { $ret "unknown diagnostic"; }
     }
     $ret "unknown diagnostic";
