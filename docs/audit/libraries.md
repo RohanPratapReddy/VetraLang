@@ -4,10 +4,10 @@ About 2,400 `.vtra` files. Nothing below is behaviour tested.
 
 ## stdlib
 - About 18,869 of 21,174 names declared in the std documents are undefined (per name list: `notes/build-stdlib-missing.tsv`).
-- 728 of about 1,200 files failed the syntax check.
+- A later check of each file with `--lib --check`: 898 accepted, 413 refused (list of resume points: `docs/std/capability_ledger/services.vcf`).
 - 558 entries fail closed (answer "not implemented" or "unsupported"). Imitation security units were removed or made to fail closed.
-- Old imitation units still present, do not rely on them: `math/core`, `math/calculus_diffeq_symbolic`, `graphs/core`, `graphs/rule_tree_containers`, `ml_dl/core`,
-  `ml_dl/deep_learning_layers_autograd`.
+- The older imitation units are dealt with: `graphs/core`, `graphs/rule_tree_containers` and `ml_dl/deep_learning_layers_autograd` are removed, `ml_dl/core`
+  keeps only error bands, `math/calculus_diffeq_symbolic` is rewritten as fixed step kernels, and the domain handling of `math/core` is repaired.
 - Not ported: `math/advanced_math/base`, `math/advanced_math/float`, `math/signals`.
 
 ## _base, system packages

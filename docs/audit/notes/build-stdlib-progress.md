@@ -16,7 +16,7 @@ State after commits up to 94dc730f on branch staging (pushed). Nothing here is t
 
 ## Deferred (owner instruction: docs/adv-math-calc is being rewritten)
 - Not ported: math/advanced_math/base, math/advanced_math/float, math/signals (needs the advanced math integer transforms).
-- Left untouched, old imitation units, do not rely on them: math/core.vtra, math/calculus_diffeq_symbolic.vtra, graphs/core.vtra, graphs/rule_tree_containers.vtra, ml_dl/core.vtra, ml_dl/deep_learning_layers_autograd.vtra.
+- The older imitation units were dealt with later: graphs/core, graphs/rule_tree_containers and ml_dl/deep_learning_layers_autograd removed, ml_dl/core reduced to error bands, math/calculus_diffeq_symbolic rewritten (tests/vdk/stdlib/math_calculus_test.vtra passes), math/core domain handling repaired.
 - The catalog sections of docs/std/math that cite adv-math-calc.
 
 ## Ledger

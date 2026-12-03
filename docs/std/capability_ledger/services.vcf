@@ -1,5 +1,5 @@
 # Capability ledger: services areas (stdlib families). See README.md beside this file.
-# Nothing here has been compiled or run.
+# Only rows whose notes say so (statuses built and tested) have been compiled or run.
 # Two kinds of row: curated capability rows (by area) and design rows (keys starting design_), one per module section of the std documents.
 # Every input row of docs/std/ledger in these areas and every name declared by the std documents is accounted for in services_sources.vcf.
 # A capability that covers an input row means the name is grouped under it; it does not mean each variant of that name is implemented.
@@ -9,8 +9,8 @@
 # The per name crypto and testing rows that the structures owner filed under _base/algorithm are included in services_sources.vcf (all rows of those areas are accounted there).
 #
 # Resume list (build queue item services; in this order):
-# 0. docs/non-std/net: address_translation_engine, what its row notes as missing (error message translation, fragment cache, header translation between the two address versions, mapping server, engine class, permissions, state machine); then edge_ingress_library (audit the existing parts first).
-# 1. brotli_codec, missing: write the stream decoder (RFC 7932: window bits, meta block headers, simple and complex prefix codes, block type and count codes, context modes and maps, distance codes, word transforms). The static dictionary of 122784 octets must be supplied by the caller and checked by length and digest; dictionary references fail closed without it. No encoder.
+# 0. docs/non-std/net: address_translation_engine and edge_ingress_library, what their rows still note as missing.
+# 1. brotli_codec: the decoder is built; the encoder, decoding in pieces and the large window extension are missing.
 # 2. network_authentication_ticket: stays missing until key distribution protocol support exists.
 # 3. Handed by the system owner, not yet built: property_list_codec (text form first), columnar_array_format, xml_tree_query (path language over xml_find_all), xml_transform, encoders for binary_document_codec, offset_table_buffer_codec builder, the sampling runner for benchmark_timing.
 # 4. Small rows still missing: console_grouping_and_tables, classified_system_message, logging_configuration_file, form data parser for multipart_form, parameters for media_type_parse, suffix matching over a caller supplied list for public_suffix_rules.
@@ -18,19 +18,22 @@
 # 6. Design rows (design_*): partial means only that some declared names are defined somewhere; each needs its bodies read and its missing names written. None was audited.
 # 7. Partial curated rows: see their notes.
 # 8. The source accounting groups many names by whole unit; refine catch-all groups (window widgets, key encodings, socket operations, client request flow) into finer capabilities before building from them.
+# 9. Whole stdlib check, one file at a time with --lib --check (before the fixes of this round): 898 accepted, 413 refused. Many refusals are crypto/core/ct.vtra annotations (compiler owner); others are implicit narrowing in math/linalg, linalg_float, matrix_tensor and numerics, and import cycles at some facades.
+# 10. The former imitation units graphs/core, graphs/rule_tree_containers and ml_dl/deep_learning_layers_autograd are removed; ml_dl/core keeps only error bands (recount the design rows that name it); math/calculus_diffeq_symbolic now holds fixed step kernels under method names.
 # Not owned here: _base/math files still use MATH_HUGE_F64 as a stand in for infinity and may expect the former out of range answers of stdlib/math/core.
 
 [meta]
 format = VCF/1
 owner = services
 rows = 979
+status_built = 1
 status_closed = 26
 status_excluded = 7
 status_handed = 86
-status_missing = 185
-status_partial = 360
+status_missing = 186
+status_partial = 359
 status_present = 213
-status_written = 102
+status_written = 101
 
 [capabilities]
 # capability | package | name | signature | sources | status | file | notes
@@ -923,7 +926,7 @@ status_written = 102
 @row: design_deep_learning_dl_containers | _base/errors |  |  | document:std-deep-learning-library#2 | partial | _base/errors/errors.vtra | 23 of 103 declared names have a definition somewhere in the library (by name only)
 @row: design_deep_learning_keras_tfvariable_gradienttape_model_core | _base/errors |  |  | document:std-deep-learning-library#3 | partial | _base/errors/errors.vtra | 22 of 118 declared names have a definition somewhere in the library (by name only)
 @row: design_deep_learning_pl | _base/algorithm/core |  |  | document:std-deep-learning-library#4 | partial | _base/algorithm/core/core.vtra | 1 of 3 declared names have a definition somewhere in the library (by name only)
-@row: design_deep_learning_map_edge_cases_test_guidance | stdlib/ml_dl |  |  | document:std-deep-learning-library#6,17,22,44,50,61 | partial | stdlib/ml_dl/deep_learning_layers_autograd.vtra | 1 of 14 declared names have a definition somewhere in the library (by name only)
+@row: design_deep_learning_map_edge_cases_test_guidance | stdlib/ml_dl |  |  | document:std-deep-learning-library#6,17,22,44,50,61 | missing |  | the unit that named one of 14 declared names was an imitation and is removed
 @row: design_deep_learning_execution_classes_parameter_model_errors |  |  |  | document:std-deep-learning-library#8 | missing |  | 0 of 1 declared names have a definition somewhere in the library (by name only)
 @row: design_deep_learning_convolution_pooling_padding_normalization_layers | _base/mem/memory/resources |  |  | document:std-deep-learning-library#9 | partial | _base/mem/memory/resources/pools.vtra | 2 of 9 declared names have a definition somewhere in the library (by name only)
 @row: design_deep_learning_recurrent_attention_transformers_embeddings_dropout | _base/container/ds/ecosystem |  |  | document:std-deep-learning-library#10 | partial | _base/container/ds/ecosystem/cpp_systems_containers.vtra | 3 of 8 declared names have a definition somewhere in the library (by name only)
@@ -955,7 +958,7 @@ status_written = 102
 @row: design_deep_learning_quant | _base/container/byte |  |  | document:std-deep-learning-library#53 | partial | _base/container/byte/byte.vtra | 7 of 20 declared names have a definition somewhere in the library (by name only)
 @row: design_deep_learning_native_framework_quantization | _base/container/math/fraction |  |  | document:std-deep-learning-library#54 | partial | _base/container/math/fraction/fraction.vtra | 1 of 14 declared names have a definition somewhere in the library (by name only)
 @row: design_deep_learning_llm_low_bit_quantization | _base/pipe |  |  | document:std-deep-learning-library#55 | partial | _base/pipe/pipe.vtra | 4 of 18 declared names have a definition somewhere in the library (by name only)
-@row: design_deep_learning_hugging_face_ecosystem_enterprise_toolkits | stdlib/graphs |  |  | document:std-deep-learning-library#56 | partial | stdlib/graphs/rule_tree_containers.vtra | 3 of 23 declared names have a definition somewhere in the library (by name only)
+@row: design_deep_learning_hugging_face_ecosystem_enterprise_toolkits | stdlib/graphs |  |  | document:std-deep-learning-library#56 | missing |  | the empty containers that carried 3 of 23 declared names are removed
 @row: design_deep_learning_rotations_kv_cache_sparsity_pruning | _base/container/ds/adaptor |  |  | document:std-deep-learning-library#57 | partial | _base/container/ds/adaptor/ring_deque.vtra | 6 of 12 declared names have a definition somewhere in the library (by name only)
 @row: design_deep_learning_errors_export | stdlib/ml_dl |  |  | document:std-deep-learning-library#59 | partial | stdlib/ml_dl/core.vtra | 1 of 1 declared names have a definition somewhere in the library (by name only)
 @row: design_deep_learning_quant_wcodec | _base/container/ds/ecosystem |  |  | document:std-deep-learning-library#60 | partial | _base/container/ds/ecosystem/go_systems_containers.vtra | 1 of 5 declared names have a definition somewhere in the library (by name only)
@@ -1015,7 +1018,7 @@ status_written = 102
 @row: design_machine_learning_machine_ml_dl_bridge_export |  |  |  | document:std-machine-learning-library#24 | missing |  | 0 of 8 declared names have a definition somewhere in the library (by name only)
 @row: design_machine_learning_clustering_biclustering_gaussian_mixture_models | _base/algorithm/core |  |  | document:std-machine-learning-library#28 | partial | _base/algorithm/core/core.vtra | 3 of 41 declared names have a definition somewhere in the library (by name only)
 @row: design_machine_learning_covariance_decomposition_manifold_random_projection | _base/algorithm/core |  |  | document:std-machine-learning-library#29 | partial | _base/algorithm/core/core.vtra | 2 of 38 declared names have a definition somewhere in the library (by name only)
-@row: design_machine_learning_pipelines_composite_transformers_frozen_estimators | stdlib/graphs |  |  | document:std-machine-learning-library#33 | partial | stdlib/graphs/rule_tree_containers.vtra | 3 of 16 declared names have a definition somewhere in the library (by name only)
+@row: design_machine_learning_pipelines_composite_transformers_frozen_estimators | stdlib/graphs |  |  | document:std-machine-learning-library#33 | missing |  | the empty containers that carried 3 of 16 declared names are removed
 @row: design_machine_learning_ml_model_selection | _base/algorithm/core |  |  | document:std-machine-learning-library#34,38 | partial | _base/algorithm/core/core.vtra | 3 of 36 declared names have a definition somewhere in the library (by name only)
 @row: design_machine_learning_metrics_calibration_inspection_datasets | _base/container/ds/ecosystem |  |  | document:std-machine-learning-library#35 | partial | _base/container/ds/ecosystem/java_systems_containers.vtra | 2 of 85 declared names have a definition somewhere in the library (by name only)
 @row: design_machine_learning_conventions_common_to_all_sections | stdlib/ml_dl |  |  | document:std-machine-learning-library#36 | partial | stdlib/ml_dl/core.vtra | 1 of 1 declared names have a definition somewhere in the library (by name only)
