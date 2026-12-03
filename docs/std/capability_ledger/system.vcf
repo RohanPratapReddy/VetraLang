@@ -204,7 +204,7 @@ column_names = capability | package | name | signature | sources | status | file
 @row: random_from_kernel | _base/os/services | os_sys_getrandom | (&[uint8] buf, uint64 flags) -> int64 | c:sys/random.getrandom | present | _base/os/services/sys_linux.vtra | 
 @row: dynamic_library_open | _base/sys/runtime | sysrt_dlopen_set | (bool windows) -> int64 | c:dlfcn.dlopen | closed | _base/sys/runtime/sys.vtra | no dynamic loader without foreign linking
 @row: dynamic_symbol_lookup | os | os_dlsym |  | c:dlfcn.dlsym | closed |  | no dynamic loading in the compiler; native_ffi reads object file symbols only
-@row: foreign_memory_calls | _base/os/native_ffi | ffi_callback_address | ($fn(uint64, uint64, uint64, uint64, uint64, uint64) -> uint64 target) -> uint64 | python:ctypes | partial | _base/os/native_ffi/call.vtra | 
+@row: foreign_memory_calls | _base/os/native_ffi | ffi_callback_address | ($fn(uint64, uint64, uint64, uint64, uint64, uint64) -> uint64 target) -> uint64 | python:ctypes | partial | _base/os/native_ffi/call.vtra | callback addresses only; no general call of a foreign function description
 @row: namespace_isolation | _base/os/services | os_sys_unshare | (uint64 flags) -> int64 | c:sched.unshare | present | _base/os/services/sys_info.vtra | 
 @row: capability_sets | _base/os/services | os_capabilities_get | (int64 pid, &CapabilitySets s) -> int64 | c:sys/capability.capget | written | _base/os/services/identity_security.vtra | 
 @row: process_control_options | _base/os/process/host | proc_sys_prctl | (uint64 option, uint64 a, uint64 b, uint64 c, uint64 d) -> int64 | c:sys/prctl.prctl | present | _base/os/process/host/sys.vtra | 
@@ -473,7 +473,7 @@ column_names = capability | package | name | signature | sources | status | file
 @row: incremental_codec | _base/encoding/codec | enc_incdec_init | (&IncDec d, uint64 charset, uint64 policy) -> int64 | python:codecs.IncrementalDecoder, javascript:TextDecoder | present | _base/encoding/codec/codec.vtra | 
 @row: codec_error_handlers | _base/encoding | CodecErrorPolicy |  | python:codecs.register_error | present | _base/encoding/core.vtra | 
 @row: charset_detection | _base/encoding/codec | enc_detect_charset | (&[uint8] bytes, &uint64 confidence) -> uint64 | python:chardet | written | _base/encoding/codec/detect.vtra | byte patterns only, no language statistics
-@row: binary_struct_packing | stdlib/file/sqlite_hdf_five_binary | bf_struct_pack | (&[uint8] fmt, &[int64] vals, &[uint8] out) -> uint64 | python:struct.pack, go:encoding/binary | closed | stdlib/file/sqlite_hdf_five_binary/models.vtra | 
+@row: binary_struct_packing | stdlib/file/sqlite_hdf_five_binary | bf_struct_pack | (&[uint8] fmt, &[int64] vals, &[uint8] out) -> uint64 | python:struct.pack, go:encoding/binary | handed | stdlib/file/sqlite_hdf_five_binary/models.vtra | services owner: the existing stdlib function fails closed
 @row: varint_encoding | _base/encoding/codec | enc_pb_encode_varint | (uint64 v, &[uint8] out) -> uint64 | go:encoding/binary.PutUvarint | present | _base/encoding/codec/binary.vtra | 
 @row: bit_stream_coding | _base/encoding/compression/flate | CompBits |  | go:compress/flate, rust:bitvec | present | _base/encoding/compression/flate/bitio.vtra | reader and CompBitOut writer in compression/flate
 @row: checksum_adler_crc | _base/encoding/codec | enc_crc32 | (&[uint8] data, uint64 value) -> uint64 | python:zlib.crc32 | handed | _base/encoding/codec/hexcodec.vtra | hashing owner
@@ -508,7 +508,7 @@ column_names = capability | package | name | signature | sources | status | file
 @row: avro_codec | encoding | avro_encode |  | java:org.apache.avro | handed |  | services owner: external store formats
 @row: flatbuffer_codec | encoding | flatbuffer |  | cpp:flatbuffers | handed |  | services owner: external store formats
 @row: object_graph_serialization | _base/encoding/serialization_marshal | ser_marshal_encode | (&SerDoc d, &[uint8] out, &SerError e) -> int64 | python:pickle, java:java.io.ObjectOutputStream | present | _base/encoding/serialization_marshal/marshal.vtra | 
-@row: persistent_key_value_file | stdlib/file/sqlite_hdf_five_binary | bf_dbm_open | () -> int64 | python:shelve, python:dbm | closed | stdlib/file/sqlite_hdf_five_binary/stubs.vtra | 
+@row: persistent_key_value_file | stdlib/file/sqlite_hdf_five_binary | bf_dbm_open | () -> int64 | python:shelve, python:dbm | handed | stdlib/file/sqlite_hdf_five_binary/stubs.vtra | services owner: the existing stdlib function fails closed
 @row: data_binding_derive | encoding | serde_derive |  | rust:serde | excluded |  | a derive facility of the language, not a library function
 # area terminal
 @row: terminal_detect | _base/stdio/direct | io_is_tty | (int64 fd) -> bool | c:unistd.isatty | present | _base/stdio/direct/console.vtra | 
@@ -528,8 +528,8 @@ column_names = capability | package | name | signature | sources | status | file
 @row: tab_completion | _base/diag/interactive_shell | sh_set_completer | (&ShHooks h, $fn(&[uint8], uint64) -> int64 f) -> int64 | python:rlcompleter | present | _base/diag/interactive_shell/hooks.vtra | 
 @row: text_attributes_styling | _base/stdio/direct | ansi_sgr | (&[uint8] out, uint64 code) -> uint64 | javascript:node:util.styleText | present | _base/stdio/direct/terminal.vtra | 
 @row: progress_display | _base/stdio/direct | progress_render | (uint64 done, uint64 total, uint64 width, &[uint8] out) -> uint64 | python:tqdm | written | _base/stdio/direct/screen.vtra | 
-@row: table_display | stdlib/devtools/terminal_ui/terminal/render | terminal_render_table_render | (&[uint8] spec, &[uint8] out) -> int64 | python:tabulate | closed | stdlib/devtools/terminal_ui/terminal/render/stubs.vtra | 
-@row: interactive_prompt | stdlib/devtools/cli | cli_prompt_confirm | (&[uint8] question, &uint64 answer) -> int64 | python:inquirer | closed | stdlib/devtools/cli/stubs.vtra | 
+@row: table_display | stdlib/devtools/terminal_ui/terminal/render | terminal_render_table_render | (&[uint8] spec, &[uint8] out) -> int64 | python:tabulate | handed | stdlib/devtools/terminal_ui/terminal/render/stubs.vtra | services owner: the existing stdlib function fails closed
+@row: interactive_prompt | stdlib/devtools/cli | cli_prompt_confirm | (&[uint8] question, &uint64 answer) -> int64 | python:inquirer | handed | stdlib/devtools/cli/stubs.vtra | services owner: the existing stdlib function fails closed; tty_edit_line now reads an edited line
 @row: display_column_width | _base/container/string | char32_display_width | (uint32 c) -> uint8 | c:wchar.wcwidth | present | _base/container/string/string.vtra | 
 # area cli
 @row: option_parsing_simple | _base/sys/cli_args | cli_getopt | (&[uint8] argv, &[uint8] shortopts, &[uint8] longopts, bool gnu, &[CliPair] pairs, &[CliSpan] rest, &CliGetopt out) -> int64 | c:unistd.getopt, python:getopt | present | _base/sys/cli_args/getopt.vtra | 
@@ -544,10 +544,10 @@ column_names = capability | package | name | signature | sources | status | file
 @row: interactive_command_loop | _base/diag/interactive_shell | sh_cmdloop | (&ShLoop l, &ShReader r, &[uint8] line_buf) -> int64 | python:cmd.Cmd | present | _base/diag/interactive_shell/loops.vtra | 
 # area locale
 @row: locale_identifier | _base/encoding/text_locale | loc_parse_tag | (&[uint8] tag, &LanguageTag t) -> int64 | java:java.util.Locale, javascript:Intl.Locale | written | _base/encoding/text_locale/tags.vtra | form only, no subtag registry
-@row: locale_conventions | _base/encoding/text_locale | loc_locale_conv | (&LocaleConv c) | c:locale.localeconv | partial | _base/encoding/text_locale/locale.vtra | C locale only
+@row: locale_conventions | _base/encoding/text_locale | loc_locale_conv | (&LocaleConv c) | c:locale.localeconv | partial | _base/encoding/text_locale/locale.vtra | C locale only; no locale data in the library
 @row: locale_collation | _base/encoding/text_locale | loc_str_coll | (&[uint8] a, &[uint8] b) -> int64 | java:java.text.Collator, c:string.strcoll | partial | _base/encoding/text_locale/locale.vtra | byte order only, no language tailored collation
 @row: number_formatting | _base/encoding/text_locale | loc_format_grouped | (int64 v, str separator, uint64 first, uint64 further, &[uint8] out) -> int64 | java:java.text.NumberFormat, javascript:Intl.NumberFormat | written | _base/encoding/text_locale/tags.vtra | 
-@row: currency_formatting | _base/encoding/text_locale | loc_currency | (float64 val, bool symbol, bool international, &[uint8] out) -> int64 | c:monetary.strfmon | closed | _base/encoding/text_locale/numeric.vtra | no locale with currency data can be active
+@row: currency_formatting | _base/encoding/text_locale | loc_currency_with | (&MonetaryConv m, float64 val, bool symbol, bool international, &[uint8] out) -> int64 | c:monetary.strfmon | present | _base/encoding/text_locale/numeric.vtra | conventions supplied by the caller; loc_currency fails in the C locale
 @row: percent_compact_formatting | _base/encoding/text_locale | loc_format_compact | (&LocaleStyle s, int64 v, &[uint8] out) -> int64 | javascript:Intl.NumberFormat.compact | written | _base/encoding/text_locale/presentation.vtra | English wording shipped; loc_format_percent
 @row: locale_date_formatting | _base/encoding/text_locale | loc_format_date | (&LocaleStyle s, int64 year, uint64 month, uint64 day, uint64 length, &[uint8] out) -> int64 | java:java.time.format.DateTimeFormatter.ofLocalizedDate, javascript:Intl.DateTimeFormat | written | _base/encoding/text_locale/presentation.vtra | English wording shipped
 @row: relative_time_formatting | _base/encoding/text_locale | loc_format_relative | (&LocaleStyle s, int64 seconds, &[uint8] out) -> int64 | javascript:Intl.RelativeTimeFormat | written | _base/encoding/text_locale/presentation.vtra | English wording shipped
