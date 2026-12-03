@@ -946,3 +946,18 @@ $fn: bare_audit(ptr cx) -> bool {
     }
     $ret write_file(cx, path, b, rd(at, 0));
 }
+# does the current source position stand in an admitted bypass region (it is stronger than "$unsafe")
+$fn: bare_inside(ptr cx) -> bool {
+    $if (rd(cx, C_BARE) == 0) { $ret false; }
+    $var: ptr s <- rd(cx, C_BARE) as ptr;
+    $if (rd(s, BS_GATE) != BG_PERMIT) { $ret false; }
+    $var: int64 at <- rd(cx, V_SRCOFF);
+    $var: int64 m <- rd(cx, P_MOD);
+    $var: int64 k <- 0;
+    $while (k < rd(s, BS_NREG)) {
+        $var: ptr r <- (rd(s, BS_REGS) + k * BR_BYTES) as ptr;
+        $if (rd(r, BR_MOD) == m && at > rd(r, BR_START) && at < rd(r, BR_END)) { $ret true; }
+        k <- k + 1;
+    }
+    $ret false;
+}

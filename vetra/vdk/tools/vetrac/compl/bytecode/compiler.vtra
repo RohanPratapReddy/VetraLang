@@ -1714,6 +1714,30 @@ $fn: path_canon(ptr cx, ptr path) -> ptr {
     }
     $ret out;
 }
+# The sources of the toolchain tree that holds the prelude (the directory "vetra" above "vdk/tools/vetrac/compl/prelude.vtra": library, engines,
+# kernels and tools, which are distributed and sealed with the compiler) use raw memory without writing "$unsafe". C_TRUSTROOT holds the canonical
+# path of that directory, with its final slash, or 0 when the prelude does not stand in such a tree.
+$const: int64 C_TRUSTROOT <- 3808;
+$fn: trust_root_set(ptr cx, ptr prelude) -> void {
+    $var: ptr tail <- "/vdk/tools/vetrac/compl/prelude.vtra";
+    $var: ptr full <- path_canon(cx, prelude);
+    $var: int64 n <- str_len(full);
+    $var: int64 t <- str_len(tail);
+    $if (n <= t || !mem_eq(full + n - t, tail, t)) { $ret; }
+    $var: int64 keep <- n - t + 1;
+    $var: ptr r <- perm_alloc(cx, keep + 8);
+    mem_copy(r, full, keep);
+    store_u8(r + keep, 0);
+    wr(cx, C_TRUSTROOT, r as int64);
+}
+$fn: mod_trusted(ptr cx, int64 m) -> bool {
+    $var: ptr r <- rd(cx, C_TRUSTROOT) as ptr;
+    $if (r as int64 == 0 || m < 0 || m >= rd(cx, M_COUNT) || rd(cx, C_MCAN) == 0) { $ret false; }
+    $var: ptr p <- rd(rd(cx, C_MCAN) as ptr, m * 8) as ptr;
+    $if (p as int64 == 0) { $ret false; }
+    $var: int64 n <- str_len(r);
+    $ret str_len(p) > n && mem_eq(p, r, n);
+}
 $fn: path_find(ptr cx, ptr path) -> int64 {
     $var: int64 n <- rd(cx, M_COUNT);
     $var: int64 i <- 0;
@@ -2723,6 +2747,8 @@ $const: int64 OWN_USE <- 0;
 $const: int64 OWN_MOVE <- 1;
 $const: int64 OWN_DECL <- 2;
 $const: int64 CLOS_MAX <- 4096;
+$const: int64 C_OWNFULL <- 3800;
+$const: int64 OWN_STATE_MAX <- 4194304;
 $const: int64 DFR_MAX <- 64;
 $const: int64 FEAT_ATOMIC <- 512;
 $const: int64 FEAT_EH <- 4;
@@ -4493,6 +4519,12 @@ $fn: bor_conflict(ptr cx, int64 slot, int64 mut) -> bool {
     }
     $ret false;
 }
+# the borrow records of the function being compiled grow as needed; the word before the first record holds the room
+$fn: bor_table(ptr cx, int64 room) -> ptr {
+    $var: ptr t <- perm_alloc(cx, room * 24 + 8);
+    wr(t, 0, room);
+    $ret t + 8;
+}
 $fn: bor_add(ptr cx, int64 refslot, int64 slot, int64 mut) -> void {
     $if (rd(cx, P_BORROWS) == 0) { $ret; }
     $var: ptr b <- rd(cx, P_BORROWS) as ptr;
@@ -4502,7 +4534,12 @@ $fn: bor_add(ptr cx, int64 refslot, int64 slot, int64 mut) -> void {
         $if (rd(b, i * 24) == refslot) { wr(b, i * 24 + 8, slot); wr(b, i * 24 + 16, mut); $ret; }
         i <- i + 1;
     }
-    $if (n >= 256) { $ret; }
+    $if (n >= rd(b - 8, 0)) {
+        $var: ptr more <- bor_table(cx, 2 * n);
+        mem_copy(more, b, n * 24);
+        wr(cx, P_BORROWS, more as int64);
+        b <- more;
+    }
     wr(b, n * 24, refslot); wr(b, n * 24 + 8, slot); wr(b, n * 24 + 16, mut);
     wr(cx, P_NBORROW, n + 1);
 }
@@ -5197,8 +5234,9 @@ $fn: postfix_tail(ptr cx, int64 stop) -> void {
     $loop {
         $if ((rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "as")) || at_word(cx, "$as")) {
             lex_next(cx);
+            $var: int64 cat <- rd(cx, L_START);
             $var: int64 to <- parse_type(cx);
-            $if (rd(cx, P_T) != T_ERR) { cast_to(cx, to); }
+            $if (rd(cx, P_T) != T_ERR) { unsafe_conversion(cx, to, cat); cast_to(cx, to); }
             $continue;
         }
         $if (tok_is_op(cx, op1(40)) && rd(cx, P_T) != T_ERR && ty_is_fnptr(cx, rd(cx, P_T))) { parse_call_indirect(cx); $continue; }
@@ -5743,6 +5781,7 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
     lex_next(cx);
     wr(cx, V_SRCOFF, at);
     $if (kind >= 100 && kind < 300 && cur_level(cx) >= 1) { diag_emit(cx, E_PRIV_RAW, at, 0); skip_group(cx); p_err(cx); $ret; }
+    $if ((kind >= 100 && kind < 300) || (kind >= 400 && kind < 412)) { unsafe_need(cx, at, "a raw load, store or atomic operation is written inside $unsafe only"); }
     $if (kind >= 100 && kind < 200) {
         wr(types, 0, T_PTR);
         $if (parse_args(cx, 1, types, regs) < 0) { p_err(cx); $ret; }
@@ -6517,7 +6556,7 @@ $fn: parse_primary(ptr cx) -> void {
         $var: ptr ssv <- arena_alloc(cx, LEX_SAVE_BYTES);
         lex_save(cx, ssv);
         lex_next(cx);
-        $if (tok_is_op(cx, op1(40))) { parse_slice_of(cx, want, at); $ret; }
+        $if (tok_is_op(cx, op1(40))) { unsafe_need(cx, at, "a slice is made from a pointer inside $unsafe only"); parse_slice_of(cx, want, at); $ret; }
         lex_restore(cx, ssv);
     }
     $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$sizeof")) {
@@ -6876,6 +6915,19 @@ $fn: apply_defaults(ptr cx, int64 tid, int64 addr) -> void {
     }
 }
 
+# a struct value must give every field that would otherwise be a null reference
+$fn: literal_unset_check(ptr cx, int64 tid, ptr given, int64 at) -> void {
+    $if (mod_trusted(cx, rd(cx, P_MOD)) || (rd(cx, C_FLAGS) & F_SEED) != 0 || rd(cx, P_MOD) == rd(cx, P_PRELUDE)) { $ret; }
+    $var: ptr f <- rd(ty_rec(cx, tid), 40) as ptr;
+    $var: int64 n <- rd(ty_rec(cx, tid), 48);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (rd(given, i * 8) == 0 && rd(f, i * 48 + 32) == 0 && ty_zero_holds_ref(cx, rd(f, i * 48 + 16), 0)) {
+            diag_emit(cx, E_BAD_STATEMENT, at, "every reference of a struct value needs a value (a reference is never null)"); $ret;
+        }
+        i <- i + 1;
+    }
+}
 $fn: parse_struct_lit(ptr cx, int64 tid, int64 at) -> void {
     $if (!ty_need(cx, tid, at)) { skip_body(cx); p_err(cx); $ret; }
     $if (rd(cx, P_CTX) == 1) { skip_body(cx); p_fail(cx, E_BAD_OPERAND, "a struct is not a constant integer"); $ret; }
@@ -6883,6 +6935,7 @@ $fn: parse_struct_lit(ptr cx, int64 tid, int64 at) -> void {
     $var: int64 addr <- new_region_addr(cx, tid);
     vir_emit(cx, VO_MEMZERO, 0, addr, 0, ty_size_of(cx, tid));
     init_object(cx, tid, addr);
+    $var: ptr given <- arena_alloc(cx, rd(ty_rec(cx, tid), 48) * 8 + 8);
     $loop {
         skip_semis(cx);
         $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
@@ -6893,6 +6946,7 @@ $fn: parse_struct_lit(ptr cx, int64 tid, int64 at) -> void {
         $var: int64 fat <- rd(cx, L_START);
         lex_next(cx);
         $var: int64 fi <- ty_field_find(cx, tid, np, nl);
+        $if (fi >= 0) { wr(given, fi * 8, 1); }
         expect_op(cx, op1(58), ":");
         $if (fi >= 0) { parse_expr_want(cx, rd((rd(ty_rec(cx, tid), 40) + fi * 48) as ptr, 16)); } $else { parse_expr(cx); }
         $if (fi < 0) { diag_emit(cx, E_UNKNOWN_FIELD, fat, 0); }
@@ -6907,6 +6961,7 @@ $fn: parse_struct_lit(ptr cx, int64 tid, int64 at) -> void {
         }
         $if (!accept_op(cx, op1(44))) { skip_semis(cx); }
     }
+    literal_unset_check(cx, tid, given, at);
     p_set(cx, 2, tid, addr);
 }
 
@@ -8908,6 +8963,27 @@ $fn: stmt_fence(ptr cx) -> void {
     end_stmt(cx);
 }
 
+# would the all zero value of type t hold a reference: a reference itself, or a struct or array that holds one in a field without a default
+$fn: ty_zero_holds_ref(ptr cx, int64 t, int64 depth) -> bool {
+    $if (t < T_USER || depth > 32) { $ret false; }
+    $if (ty_is_ref(cx, t)) { $ret true; }
+    $var: int64 k <- ty_kind(cx, t);
+    $if (k == TK_ARRAY) { $ret rd(ty_rec(cx, t), 48) > 0 && ty_zero_holds_ref(cx, ty_pointee(cx, t), depth + 1); }
+    $if (k != TK_STRUCT || rd(ty_rec(cx, t), 72) != 2) { $ret false; }
+    $var: ptr f <- rd(ty_rec(cx, t), 40) as ptr;
+    $var: int64 n <- rd(ty_rec(cx, t), 48);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (rd(f, i * 48 + 32) == 0 && ty_zero_holds_ref(cx, rd(f, i * 48 + 16), depth + 1)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# a variable declared without a value must not hold a null reference
+$fn: unset_check(ptr cx, int64 t, int64 at) -> void {
+    $if (mod_trusted(cx, rd(cx, P_MOD)) || (rd(cx, C_FLAGS) & F_SEED) != 0 || rd(cx, P_MOD) == rd(cx, P_PRELUDE)) { $ret; }
+    $if (ty_zero_holds_ref(cx, t, 0)) { diag_emit(cx, E_BAD_STATEMENT, at, "a reference needs an initial value (a reference is never null)"); }
+}
 $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     $var: int64 owned <- rd(cx, C_OWNDECL);
     wr(cx, C_OWNDECL, 0);
@@ -8941,6 +9017,7 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
             $if (rd(cx, P_T) != T_ERR && coerce(cx, ty)) { vir_emit(cx, VO_MEMCPY, 0, raddr, mat(cx), ty_size_of(cx, ty)); }
         } $else {
             $if (is_const == 1) { diag_emit(cx, E_EXPECTED, at, "an initial value for a constant"); }
+            unset_check(cx, ty, at);
             vir_emit(cx, VO_MEMZERO, 0, raddr, 0, ty_size_of(cx, ty));
             $if (ty_is_struct(cx, ty)) { init_object(cx, ty, raddr); }
             $if (rd(cx, P_MOD) != rd(cx, P_PRELUDE) && ty_instance_of(cx, ty, "$chan") && chan_create(cx, ty, chan_cap_value(cx, rd(cx, C_CHANCAP)), at)) { vir_emit(cx, VO_MEMCPY, 0, raddr, mat(cx), ty_size_of(cx, ty)); }
@@ -8954,6 +9031,7 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     } $else {
         $if (is_const == 1) { diag_emit(cx, E_EXPECTED, at, "an initial value for a constant"); }
         $if (ty != T_ERR) {
+            unset_check(cx, ty, at);
             $var: int64 zt <- ty;
             val <- vir_def(cx, VO_CONST | ((zt) <&s 8), zt, 0, 0, 0);
         }
@@ -9733,6 +9811,61 @@ $fn: stmt_test(ptr cx) -> void {
     skip_semis(cx);
     function_rest(cx, fi, err0, 0);
 }
+# "$main { ... }": the entry block, a function "main" without parameters and without a result
+$fn: stmt_main(ptr cx) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    $var: int64 err0 <- rd(cx, C_ERRORS);
+    lex_next(cx); accept_op(cx, op1(58));
+    $var: int64 fi <- fn_add(cx, "main", 4, at);
+    $var: ptr fr <- fn_rec(cx, fi);
+    $if (rd(fr, 32) != 2) { wr(fr, 16, T_VOID); wr(fr, 24, 0); }
+    wr(fr, 184, 1);
+    wr(cx, P_NPARAM, 0);
+    skip_semis(cx);
+    function_rest(cx, fi, err0, 0);
+}
+# The image is entered as "main(int64 argc, ptr argv) -> int64". The entry function of a program may also take no parameters and may have no result or
+# an integer result: then a function of that form is added that calls it and gives its result (0 without one) as the exit status. Returns the function
+# to enter, or fi unchanged when it already has the form.
+$fn: gen_main_entry(ptr cx, int64 fi, int64 root) -> int64 {
+    $var: ptr user <- fn_rec(cx, fi);
+    $var: int64 np <- rd(user, 24);
+    $var: int64 rt <- rd(user, 16);
+    $var: bool args <- np == 2 && fn_ptype(user, 0) == T_I64 && fn_ptype(user, 1) == T_PTR;
+    $if (args && rt == T_I64) { $ret fi; }
+    $var: int64 at <- rd(user, 104);
+    $if ((np != 0 && !args) || (rt != T_VOID && !ty_is_int(rt))) {
+        diag_emit(cx, E_MAIN_SIG, at, "main takes no parameters or (int64 argc, ptr argv) and returns nothing or an integer; a Result is not supported yet");
+        $ret fi;
+    }
+    mod_select(cx, root);
+    $var: int64 mi <- fn_add(cx, "$main_entry", 11, at);
+    $var: ptr fr <- fn_rec(cx, mi);
+    wr(fr, 16, T_I64); wr(fr, 24, 2); wr(fr, 32, 2); wr(fr, 184, 1);
+    fn_set_ptype(cx, fr, 0, T_I64); fn_set_ptype(cx, fr, 1, T_PTR);
+    wr(fn_rec(cx, fi), 184, 1);
+    $var: int64 mark <- vir_begin(cx, mi);
+    $var: int64 s0 <- vir_new_slot(cx, T_I64);
+    $var: int64 s1 <- vir_new_slot(cx, T_PTR);
+    $if (args) {
+        $var: int64 a0 <- vir_def(cx, VO_LDLOC | (T_I64 <&s 8), T_I64, 0, 0, s0);
+        $var: int64 a1 <- vir_def(cx, VO_LDLOC | (T_PTR <&s 8), T_PTR, 0, 0, s1);
+        vir_emit(cx, VO_ARG | (T_I64 <&s 8), 0, a0, 0, 0);
+        vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, a1, 0, 1);
+    }
+    $var: int64 v <- 0;
+    $if (rt == T_VOID) {
+        vir_def(cx, VO_CALL | (T_VOID <&s 8), T_VOID, 0, np, fi);
+        v <- vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, 0);
+    } $else {
+        v <- vir_def(cx, VO_CALL | (rt <&s 8), rt, 0, np, fi);
+        $if (rt != T_I64) { v <- vir_def(cx, VO_CAST | (T_I64 <&s 8), T_I64, v, 0, rt); }
+    }
+    vir_emit(cx, VO_RET | (T_I64 <&s 8), 0, v, 0, 0);
+    $if (vir_verify(cx, mi) == 0) { vbf_add_function(cx, mi); }
+    vir_end(cx, mark);
+    $ret mi;
+}
 # the main of a test build
 $fn: gen_test_main(ptr cx, int64 root) -> void {
     $var: int64 nt <- rd(cx, C_NTESTS);
@@ -9783,7 +9916,7 @@ $fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
     wr(cx, C_DFRB, rd(cx, C_NDFR));
     wr(cx, P_FN, fi); wr(cx, P_RETTY, rd(fr, 16)); wr(cx, P_DEPTH, 0); wr(cx, P_LOOPD, 0); wr(cx, P_REACH, 1);
     wr(cx, Y_LOC_COUNT, rd(cx, Y_LOC_BASE)); wr(cx, P_OPSP, 0);
-    wr(cx, P_NBORROW, 0); wr(cx, P_BORROWS, arena_alloc(cx, 256 * 24) as int64);
+    wr(cx, P_NBORROW, 0); wr(cx, P_BORROWS, bor_table(cx, 256) as int64);
     $if (kind == 1) { wr(cx, P_OPSP, keep_ops); wr(cx, P_LOOPD, keep_loops); }
     $var: ptr types <- rd(cx, P_PTYPES) as ptr;
     $var: ptr names <- rd(cx, P_PNAMES) as ptr;
@@ -10618,6 +10751,7 @@ $fn: parse_top_level(ptr cx) -> void {
         $if (at_word(cx, "$atomic")) { top_atomic(cx); $continue; }
         $if (at_word(cx, "$unsafe")) { top_unsafe(cx, 0); $continue; }
         $if (at_word(cx, "$test")) { stmt_test(cx); $continue; }
+        $if (at_word(cx, "$main")) { stmt_main(cx); $continue; }
         $if (at_word(cx, "$const")) { lex_next(cx); accept_op(cx, op1(58)); parse_top_const(cx); $continue; }
         $if (at_word(cx, "$lang")) { lex_next(cx); accept_op(cx, op1(58)); lex_next(cx); end_stmt(cx); $continue; }
         $if (at_word(cx, "$struct")) {

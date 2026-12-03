@@ -69,7 +69,7 @@ $impl: $list[T] {
         $var: uint64 es <- $sizeof[T];
         $var: uint64 ncap <- 8;
         $if ($cslf.cap > 0) { ncap <- $cslf.cap * 2; }
-        $var: int64 r <- $sys_mmap((ncap * es) as int64);
+        $var: int64 r <- $sys_mmap(alloc_bytes(ncap, es, 0) as int64);
         $if (r < 0) { panic("out of memory", 13); $unreachable; }
         $var: ptr np <- r as ptr;
         $if ($cslf.cap > 0) {
@@ -148,6 +148,12 @@ $impl: str {
 }
 
 # string helpers the compiler calls for `+`, `==`, `!=` and `as str`
+# the bytes of n elements of size es after extra bytes of header; a size past the address space stops the program in every profile, so that no
+# allocation is ever smaller than what is written into it
+$fn: alloc_bytes(n: uint64, es: uint64, extra: uint64) -> uint64 {
+    $if (es != 0 && n > (70368744177664 - extra) // es) { panic("allocation size overflow", 24); $unreachable; }
+    $ret n * es + extra;
+}
 $fn: str_alloc(n: uint64) -> str {
     $var: str r;
     r.data <- 0 as ptr; r.length <- 0; r.capacity <- 0; r.encoding <- 0;
@@ -685,7 +691,7 @@ $enum: ChannelError { Closed, Full, Empty, Disconnected, Poisoned }
 $fn: chan_make(cap: uint64, size: uint64) -> ptr {
     $var: uint64 slots <- cap;
     $if (slots == 0) { slots <- 1; }
-    $var: ptr c <- task_alloc(96 + slots * size + 8);
+    $var: ptr c <- task_alloc(alloc_bytes(slots, size, 104));
     task_set(c, 0, cap);
     task_set(c, 72, slots);
     $ret c;
@@ -1561,7 +1567,7 @@ $struct: $dict[K, V] { $list[K] keys_; $list[V] vals_; $list[uint64] hashes_; pt
 $const: uint64 DICT_GONE <- 18446744073709551615;
 $impl: $dict[K, V] {
     $fn: new() -> $dict[K, V] { $var: $dict[K, V] d; $ret d; }
-    $fn: with_capacity(n: uint64) -> $dict[K, V] { $var: $dict[K, V] d; $var: uint64 s <- 16; $while (s < n * 2) { s <- s * 2; } d.rehash(s); $ret d; }
+    $fn: with_capacity(n: uint64) -> $dict[K, V] { $var: $dict[K, V] d; $var: uint64 s <- 16; $var: uint64 want <- alloc_bytes(n, 16, 0) // 8; $while (s < want) { s <- s * 2; } d.rehash(s); $ret d; }
     $mtd: len() -> uint64 { $ret $cslf.keys_.count; }
     $mtd: is_empty() -> bool { $ret $cslf.keys_.count == 0; }
     $mtd: rehash(n: uint64) -> void {
@@ -2157,8 +2163,8 @@ $impl: $tensor[T] {
         t.rank <- rank;
         t.count <- 1;
         $var: uint64 i <- 0;
-        $while (i < 6) { t.dims[i] <- 1; $if (i < rank) { t.dims[i] <- dims[i]; } t.count <- t.count * t.dims[i]; i <- i + 1; }
-        $var: uint64 bytes <- t.count * $sizeof[T];
+        $while (i < 6) { t.dims[i] <- 1; $if (i < rank) { t.dims[i] <- dims[i]; } t.count <- alloc_bytes(t.count, t.dims[i], 0); i <- i + 1; }
+        $var: uint64 bytes <- alloc_bytes(t.count, $sizeof[T], 0);
         $if (bytes == 0) { bytes <- 8; }
         $var: int64 r <- $sys_mmap(bytes as int64);
         $if (r < 0) { panic("out of memory", 13); $unreachable; }

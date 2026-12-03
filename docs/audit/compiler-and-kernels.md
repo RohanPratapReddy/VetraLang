@@ -46,6 +46,11 @@
 | Sync: effect inference and lints | pending | |
 | Optimization passes -O1..-O3 | pending | |
 | Back ends ARM64, RISC-V, Windows PE, macOS Mach-O, BSD | pending | |
+| Entry signatures: `main` with no parameters, with no result or an integer result, and `$main { }` | fixed | a wrapper is added; another signature is named (E1-1307 now has a text). A `Result` result of `main` is pending |
+| Analysis limits (VF-06) | fixed | no limit on moved variables, borrow table grows, a full table or an unsettled secret fixed point is an error |
+| Raw memory and null references (VF-04) | fixed for program sources | `$unsafe` required; a reference needs a value. The toolchain tree holding the prelude (and `--seed-dialect`) is trusted until its sources are annotated. Programs and tests outside it that use `load_*`, `store_*` or integer to pointer casts must now write `$unsafe` |
+| Container size overflow (VF-08) | fixed | channel, list, dictionary and tensor sizes stop the program in both profiles |
+| Moving a borrowed value, two `&mut` of one variable, growth under references, outliving references (VF-05, VF-02, VF-03) | pending | |
 
 Library causes fixed: float members `to_bits()`, `is_nan()`, `is_infinite()`, `is_finite()`, `abs()`; text and byte slices convert both ways (one type in the level one B rules); `$await call()?` waits before it tries; `&function`; `$slice(pointer, count)`; `$buf[T:n]` types; `$fence(...)`; the wrapping operators `+% -% *%` and their compound forms; arguments of the numbered system call builtins take any integer.
 

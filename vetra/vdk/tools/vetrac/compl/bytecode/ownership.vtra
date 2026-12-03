@@ -34,10 +34,17 @@ $fn: elision_check(ptr cx, int64 rty, ptr types, int64 n, int64 has_recv, int64 
 }
 
 # ---- moves ------------------------------------------------------------------------------------------------------
+# a table of the analysis that is full is a refusal: what is not recorded would not be checked
+$fn: own_full(ptr cx, int64 at, ptr why) -> void {
+    $if (rd(cx, C_OWNFULL) == 1) { $ret; }
+    wr(cx, C_OWNFULL, 1);
+    diag_emit(cx, E_BORROW, at, why);
+}
 $fn: own_event(ptr cx, int64 kind, int64 li, int64 at) -> void {
     $if (rd(cx, C_OWN_EV) == 0) { wr(cx, C_OWN_EV, perm_alloc(cx, OWN_EV_MAX * OWN_EV_REC) as int64); }
     $var: int64 n <- rd(cx, C_OWN_NEV);
-    $if (n >= OWN_EV_MAX) { $ret; }
+    # a table that is full is a refusal: an event that is not recorded would not be checked
+    $if (n >= OWN_EV_MAX) { own_full(cx, at, "the function has more moves and uses of owned values than the analysis records"); $ret; }
     $var: ptr e <- (rd(cx, C_OWN_EV) + n * OWN_EV_REC) as ptr;
     $var: ptr lr <- loc_rec(cx, li);
     wr(e, 0, rd(cx, V_COUNT)); wr(e, 8, kind); wr(e, 16, rd(lr, 24)); wr(e, 24, at);
@@ -102,7 +109,7 @@ $fn: own_moved_captures(ptr cx, ptr caps, int64 ncaps, int64 at) -> void {
 $fn: clos_note(ptr cx, int64 temp) -> void {
     $if (rd(cx, C_CLOS) == 0) { wr(cx, C_CLOS, perm_alloc(cx, CLOS_MAX * 8) as int64); }
     $var: int64 n <- rd(cx, C_NCLOS);
-    $if (n >= CLOS_MAX) { $ret; }
+    $if (n >= CLOS_MAX) { own_full(cx, rd(cx, L_START), "the function has more closures that capture by reference than the analysis records"); $ret; }
     wr(rd(cx, C_CLOS) as ptr, n * 8, temp);
     wr(cx, C_NCLOS, n + 1);
 }
@@ -124,14 +131,35 @@ $fn: own_blocks(ptr cx, ptr iblk, ptr bstart) -> int64 {
     wr(bstart, nb * 8, n);
     $ret nb;
 }
-$fn: own_edge(ptr in, ptr seen, int64 to, int64 state) -> int64 {
+# the state of the moves analysis is a set of bits, one for every variable that is moved somewhere; "words" words of 63 bits
+$fn: own_edge(ptr in, ptr seen, int64 to, ptr state, int64 words) -> int64 {
     $if (to < 0) { $ret 0; }
-    $var: int64 merged <- rd(in, to * 8) | state;
-    $if (rd(seen, to * 8) == 1 && merged == rd(in, to * 8)) { $ret 0; }
-    wr(seen, to * 8, 1); wr(in, to * 8, merged);
-    $ret 1;
+    $var: int64 changed <- 0;
+    $if (rd(seen, to * 8) == 0) { changed <- 1; }
+    $var: int64 w <- 0;
+    $while (w < words) {
+        $var: int64 at <- (to * words + w) * 8;
+        $var: int64 merged <- rd(in, at) | rd(state, w * 8);
+        $if (merged != rd(in, at)) { wr(in, at, merged); changed <- 1; }
+        w <- w + 1;
+    }
+    wr(seen, to * 8, 1);
+    $ret changed;
 }
-# use of a moved variable: forward flow over the blocks, a bit for every variable that is moved somewhere (the first 63)
+# set (to 1) or clear the bit of the variable in slot s
+$fn: own_bit(ptr cx, ptr bit, ptr state, int64 s, int64 to) -> void {
+    $if (s < 0 || s >= rd(cx, V_NSLOT) || rd(bit, s * 8) == 0) { $ret; }
+    $var: int64 b <- rd(bit, s * 8) - 1;
+    $var: int64 m <- 1 <&s (b % 63);
+    $var: int64 at <- (b / 63) * 8;
+    $if (to == 1) { wr(state, at, rd(state, at) | m); } $else { wr(state, at, rd(state, at) & ~m); }
+}
+$fn: own_is_set(ptr cx, ptr bit, ptr state, int64 s) -> bool {
+    $if (s < 0 || s >= rd(cx, V_NSLOT) || rd(bit, s * 8) == 0) { $ret false; }
+    $var: int64 b <- rd(bit, s * 8) - 1;
+    $ret (rd(state, (b / 63) * 8) & (1 <&s (b % 63))) != 0;
+}
+# use of a moved variable: forward flow over the blocks, a bit for every variable that is moved somewhere
 $fn: own_moves(ptr cx, int64 ev0) -> void {
     $var: int64 nev <- rd(cx, C_OWN_NEV);
     $var: ptr bit <- arena_alloc(cx, (rd(cx, V_NSLOT) + 1) * 8);
@@ -140,11 +168,12 @@ $fn: own_moves(ptr cx, int64 ev0) -> void {
     $while (e < nev) {
         $var: ptr ev <- (rd(cx, C_OWN_EV) + e * OWN_EV_REC) as ptr;
         $var: int64 s <- rd(ev, 16);
-        $if (rd(ev, 8) == OWN_MOVE && s >= 0 && s < rd(cx, V_NSLOT) && rd(bit, s * 8) == 0 && moved < 63) { moved <- moved + 1; wr(bit, s * 8, moved); }
+        $if (rd(ev, 8) == OWN_MOVE && s >= 0 && s < rd(cx, V_NSLOT) && rd(bit, s * 8) == 0) { moved <- moved + 1; wr(bit, s * 8, moved); }
         e <- e + 1;
     }
     $var: int64 n <- rd(cx, V_COUNT);
     $if (moved == 0 || n == 0) { $ret; }
+    $var: int64 words <- (moved + 62) / 63;
     $var: ptr iblk <- arena_alloc(cx, (n + 1) * 8);
     $var: ptr bstart <- arena_alloc(cx, (n + 2) * 8);
     $var: int64 nb <- own_blocks(cx, iblk, bstart);
@@ -167,8 +196,10 @@ $fn: own_moves(ptr cx, int64 ev0) -> void {
         b <- b + 1;
     }
     wr(first, nb * 8, nev);
-    $var: ptr in <- arena_alloc(cx, (nb + 1) * 8);
+    $if (nb > OWN_STATE_MAX / words) { diag_emit(cx, E_BORROW, rd(vir_rec(cx, 0), 48), "this function is too large for the analysis of moved values"); $ret; }
+    $var: ptr in <- arena_alloc(cx, (nb + 1) * words * 8);
     $var: ptr seen <- arena_alloc(cx, (nb + 1) * 8);
+    $var: ptr state <- arena_alloc(cx, words * 8);
     wr(seen, 0, 1);
     $var: int64 report <- 0;
     $var: int64 changed <- 1;
@@ -178,7 +209,7 @@ $fn: own_moves(ptr cx, int64 ev0) -> void {
         b <- 0;
         $while (b < nb) {
             $if (rd(seen, b * 8) == 1) {
-                $var: int64 state <- rd(in, b * 8);
+                mem_copy(state, in + b * words * 8, words * 8);
                 $var: int64 end <- rd(bstart, (b + 1) * 8);
                 $var: int64 k <- rd(first, b * 8);
                 $var: int64 kend <- rd(first, (b + 1) * 8);
@@ -187,13 +218,11 @@ $fn: own_moves(ptr cx, int64 ev0) -> void {
                     $while (k < kend && (rd((rd(cx, C_OWN_EV) + k * OWN_EV_REC) as ptr, 0) <= i || i == end)) {
                         $var: ptr ev <- (rd(cx, C_OWN_EV) + k * OWN_EV_REC) as ptr;
                         $var: int64 s <- rd(ev, 16);
-                        $var: int64 m <- 0;
-                        $if (s >= 0 && s < rd(cx, V_NSLOT) && rd(bit, s * 8) > 0) { m <- 1 <&s (rd(bit, s * 8) - 1); }
                         $if (rd(ev, 8) == OWN_USE) {
-                            $if (report == 1 && (state & m) != 0) { diag_emit(cx, E_BORROW, rd(ev, 24), "use of a moved value (E0382)"); }
+                            $if (report == 1 && own_is_set(cx, bit, state, s)) { diag_emit(cx, E_BORROW, rd(ev, 24), "use of a moved value (E0382)"); }
                         }
-                        $else $if (rd(ev, 8) == OWN_MOVE) { state <- state | m; }
-                        $else { state <- state & ~m; }
+                        $else $if (rd(ev, 8) == OWN_MOVE) { own_bit(cx, bit, state, s, 1); }
+                        $else { own_bit(cx, bit, state, s, 0); }
                         k <- k + 1;
                     }
                     $if (i < end) {
@@ -202,15 +231,15 @@ $fn: own_moves(ptr cx, int64 ev0) -> void {
                         $var: int64 s <- 0 - 1;
                         $if (op == VO_STLOC) { s <- rd(r, 40); }
                         $if (op == VO_MEMCPY || op == VO_MEMZERO) { s <- rd(region, rd(r, 24) * 8) - 1; }
-                        $if (s >= 0 && s < rd(cx, V_NSLOT) && rd(bit, s * 8) > 0) { state <- state & ~(1 <&s (rd(bit, s * 8) - 1)); }
-                        $if (op == VO_TRY) { changed <- changed | own_edge(in, seen, rd(lblock, rd(r, 40) * 8), state); }
+                        own_bit(cx, bit, state, s, 0);
+                        $if (op == VO_TRY) { changed <- changed | own_edge(in, seen, rd(lblock, rd(r, 40) * 8), state, words); }
                     }
                     i <- i + 1;
                 }
                 $var: ptr lr <- vir_rec(cx, end - 1);
                 $var: int64 lop <- rd(lr, 0);
-                $if (lop == VO_JMP || lop == VO_BRZ || lop == VO_BRNZ) { changed <- changed | own_edge(in, seen, rd(lblock, rd(lr, 40) * 8), state); }
-                $if (lop != VO_JMP && lop != VO_RET && lop != VO_TRAP && b + 1 < nb) { changed <- changed | own_edge(in, seen, b + 1, state); }
+                $if (lop == VO_JMP || lop == VO_BRZ || lop == VO_BRNZ) { changed <- changed | own_edge(in, seen, rd(lblock, rd(lr, 40) * 8), state, words); }
+                $if (lop != VO_JMP && lop != VO_RET && lop != VO_TRAP && b + 1 < nb) { changed <- changed | own_edge(in, seen, b + 1, state, words); }
             }
             b <- b + 1;
         }

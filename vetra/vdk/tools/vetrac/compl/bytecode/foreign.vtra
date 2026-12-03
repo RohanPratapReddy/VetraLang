@@ -13,6 +13,26 @@ $fn: fn_foreign(ptr cx, int64 fi) -> ptr {
     $if (rd(cx, C_EXTMAP) == 0) { $ret 0 as ptr; }
     $ret rd(ext_slot(cx, fi), 8) as ptr;
 }
+# Operations that reach memory the program may not own are written inside "$unsafe": raw loads, stores and atomic operations, a pointer made from an
+# integer, a reference or a slice made from a pointer. The prelude, the seed dialect of the compiler's own sources and admitted bypass regions are
+# outside the rule.
+$fn: unsafe_here(ptr cx) -> bool {
+    $ret rd(cx, C_UNSAFE) > 0 || rd(cx, P_MOD) == rd(cx, P_PRELUDE) || (rd(cx, C_FLAGS) & F_SEED) != 0 || mod_trusted(cx, rd(cx, P_MOD)) || bare_inside(cx);
+}
+$fn: unsafe_need(ptr cx, int64 at, ptr what) -> void {
+    $if (!unsafe_here(cx)) { diag_emit(cx, E_BAD_STATEMENT, at, what); }
+}
+# "value as to": does the conversion make a pointer from a number, or a reference from anything but a reference to the same type
+$fn: unsafe_conversion(ptr cx, int64 to, int64 at) -> void {
+    $var: int64 t <- rd(cx, P_T);
+    $if (t == T_ERR || to == T_ERR) { $ret; }
+    $if (to >= T_USER && ty_is_ref(cx, to)) {
+        $if (t >= T_USER && ty_is_ref(cx, t) && ty_pointee(cx, t) == ty_pointee(cx, to)) { $ret; }
+        unsafe_need(cx, at, "a reference is made from a pointer inside $unsafe only");
+    } $else $if (to == T_PTR && rd(cx, P_K) != 0 && ty_is_int(t)) {
+        unsafe_need(cx, at, "a pointer is made from a number inside $unsafe only");
+    }
+}
 # "$unsafe { ... }"
 $fn: stmt_unsafe(ptr cx) -> void {
     lex_next(cx);
