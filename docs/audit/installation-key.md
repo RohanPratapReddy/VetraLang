@@ -46,6 +46,8 @@ The private file carries a digest of: `/etc/machine-id`, the (virtual) hardware 
 
 Deleting a replaced private key cannot be undone. Signatures made earlier still verify with the earlier public key. Between copying and first use the copy still holds the old private file: use `strip` before handing anything on.
 
+Owner decision (2026-12-03): replacement stays automatic, including on those host changes, because a distributed copy must never keep the same key.
+
 ## 4. Workflows
 
 `release-key.yml` checks the tool with throwaway keys (both key files, signing, verifying, a comparison with OpenSSL where it has ML-DSA-87, copying, stripping) and uploads nothing; `release.yml` calls it. `release.yml` and `bootstrap.yml` build `bin/vetra_key` into their packages, write `VERSION`, and fail packaging if a private key file or a key folder is present. No key is in the repository, an artifact or a release. None of these workflows has run on GitHub.
