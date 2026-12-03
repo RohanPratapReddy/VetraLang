@@ -1,0 +1,70 @@
+$lang: 6;
+# word_ops.vtra : atomic operations on a plain word at an address, and the processor fence and pause hints. Generated shape: one function per operation and width.
+#   atomic_load[_acquire|_relaxed]_u<w>(&uint8 at) -> uint64
+#   atomic_store[_release|_relaxed]_u<w>(&uint8 at, uint64 value)
+#   atomic_exchange_u<w>, atomic_fetch_add_u<w>, _sub, _and, _or, _xor (&uint8 at, uint64 value) -> uint64            the value found before
+#   atomic_compare_exchange_u<w>(&uint8 at, uint64 expected, uint64 desired) -> uint64                               the value found; equal to expected when replaced
+#   fence_full(), fence_store(), fence_load(), cpu_pause()
+# Every ordering is carried out with the strongest form, which is correct for each weaker request. Widths 8 and 16 work on the containing aligned 32 bit word,
+# so such a word must not straddle a 4 byte boundary.
+
+$fn:"fence_full"() { __atomic_fence__(); $ret; }
+$fn:"fence_store"() { __atomic_fence__(); $ret; }
+$fn:"fence_load"() { __atomic_fence__(); $ret; }
+$fn:"cpu_pause"() { __pause__(); $ret; }
+
+$fn:"atomic_load_u8"(&uint8 at) -> uint64 { $ret atom_load[uint8](at as ptr as uint64); }
+$fn:"atomic_load_acquire_u8"(&uint8 at) -> uint64 { $ret atom_load[uint8](at as ptr as uint64); }
+$fn:"atomic_load_relaxed_u8"(&uint8 at) -> uint64 { $ret atom_load[uint8](at as ptr as uint64); }
+$fn:"atomic_store_u8"(&uint8 at, uint64 value) { $var: uint64 old <- atom_rmw[uint8](at as ptr as uint64, 8, value, false); $ret; }
+$fn:"atomic_store_release_u8"(&uint8 at, uint64 value) { $var: uint64 old <- atom_rmw[uint8](at as ptr as uint64, 8, value, false); $ret; }
+$fn:"atomic_store_relaxed_u8"(&uint8 at, uint64 value) { $var: uint64 old <- atom_rmw[uint8](at as ptr as uint64, 8, value, false); $ret; }
+$fn:"atomic_fetch_add_u8"(&uint8 at, uint64 value) -> uint64 { $ret atom_rmw[uint8](at as ptr as uint64, 0, value, false); }
+$fn:"atomic_fetch_sub_u8"(&uint8 at, uint64 value) -> uint64 { $ret atom_rmw[uint8](at as ptr as uint64, 1, value, false); }
+$fn:"atomic_fetch_and_u8"(&uint8 at, uint64 value) -> uint64 { $ret atom_rmw[uint8](at as ptr as uint64, 2, value, false); }
+$fn:"atomic_fetch_or_u8"(&uint8 at, uint64 value) -> uint64 { $ret atom_rmw[uint8](at as ptr as uint64, 3, value, false); }
+$fn:"atomic_fetch_xor_u8"(&uint8 at, uint64 value) -> uint64 { $ret atom_rmw[uint8](at as ptr as uint64, 4, value, false); }
+$fn:"atomic_exchange_u8"(&uint8 at, uint64 value) -> uint64 { $ret atom_rmw[uint8](at as ptr as uint64, 8, value, false); }
+$fn:"atomic_compare_exchange_u8"(&uint8 at, uint64 expected, uint64 desired) -> uint64 { $ret atom_cas[uint8](at as ptr as uint64, expected, desired); }
+
+$fn:"atomic_load_u16"(&uint8 at) -> uint64 { $ret atom_load[uint16](at as ptr as uint64); }
+$fn:"atomic_load_acquire_u16"(&uint8 at) -> uint64 { $ret atom_load[uint16](at as ptr as uint64); }
+$fn:"atomic_load_relaxed_u16"(&uint8 at) -> uint64 { $ret atom_load[uint16](at as ptr as uint64); }
+$fn:"atomic_store_u16"(&uint8 at, uint64 value) { $var: uint64 old <- atom_rmw[uint16](at as ptr as uint64, 8, value, false); $ret; }
+$fn:"atomic_store_release_u16"(&uint8 at, uint64 value) { $var: uint64 old <- atom_rmw[uint16](at as ptr as uint64, 8, value, false); $ret; }
+$fn:"atomic_store_relaxed_u16"(&uint8 at, uint64 value) { $var: uint64 old <- atom_rmw[uint16](at as ptr as uint64, 8, value, false); $ret; }
+$fn:"atomic_fetch_add_u16"(&uint8 at, uint64 value) -> uint64 { $ret atom_rmw[uint16](at as ptr as uint64, 0, value, false); }
+$fn:"atomic_fetch_sub_u16"(&uint8 at, uint64 value) -> uint64 { $ret atom_rmw[uint16](at as ptr as uint64, 1, value, false); }
+$fn:"atomic_fetch_and_u16"(&uint8 at, uint64 value) -> uint64 { $ret atom_rmw[uint16](at as ptr as uint64, 2, value, false); }
+$fn:"atomic_fetch_or_u16"(&uint8 at, uint64 value) -> uint64 { $ret atom_rmw[uint16](at as ptr as uint64, 3, value, false); }
+$fn:"atomic_fetch_xor_u16"(&uint8 at, uint64 value) -> uint64 { $ret atom_rmw[uint16](at as ptr as uint64, 4, value, false); }
+$fn:"atomic_exchange_u16"(&uint8 at, uint64 value) -> uint64 { $ret atom_rmw[uint16](at as ptr as uint64, 8, value, false); }
+$fn:"atomic_compare_exchange_u16"(&uint8 at, uint64 expected, uint64 desired) -> uint64 { $ret atom_cas[uint16](at as ptr as uint64, expected, desired); }
+
+$fn:"atomic_load_u32"(&uint8 at) -> uint64 { $ret atom_load[uint32](at as ptr as uint64); }
+$fn:"atomic_load_acquire_u32"(&uint8 at) -> uint64 { $ret atom_load[uint32](at as ptr as uint64); }
+$fn:"atomic_load_relaxed_u32"(&uint8 at) -> uint64 { $ret atom_load[uint32](at as ptr as uint64); }
+$fn:"atomic_store_u32"(&uint8 at, uint64 value) { $var: uint64 old <- atom_rmw[uint32](at as ptr as uint64, 8, value, false); $ret; }
+$fn:"atomic_store_release_u32"(&uint8 at, uint64 value) { $var: uint64 old <- atom_rmw[uint32](at as ptr as uint64, 8, value, false); $ret; }
+$fn:"atomic_store_relaxed_u32"(&uint8 at, uint64 value) { $var: uint64 old <- atom_rmw[uint32](at as ptr as uint64, 8, value, false); $ret; }
+$fn:"atomic_fetch_add_u32"(&uint8 at, uint64 value) -> uint64 { $ret atom_rmw[uint32](at as ptr as uint64, 0, value, false); }
+$fn:"atomic_fetch_sub_u32"(&uint8 at, uint64 value) -> uint64 { $ret atom_rmw[uint32](at as ptr as uint64, 1, value, false); }
+$fn:"atomic_fetch_and_u32"(&uint8 at, uint64 value) -> uint64 { $ret atom_rmw[uint32](at as ptr as uint64, 2, value, false); }
+$fn:"atomic_fetch_or_u32"(&uint8 at, uint64 value) -> uint64 { $ret atom_rmw[uint32](at as ptr as uint64, 3, value, false); }
+$fn:"atomic_fetch_xor_u32"(&uint8 at, uint64 value) -> uint64 { $ret atom_rmw[uint32](at as ptr as uint64, 4, value, false); }
+$fn:"atomic_exchange_u32"(&uint8 at, uint64 value) -> uint64 { $ret atom_rmw[uint32](at as ptr as uint64, 8, value, false); }
+$fn:"atomic_compare_exchange_u32"(&uint8 at, uint64 expected, uint64 desired) -> uint64 { $ret atom_cas[uint32](at as ptr as uint64, expected, desired); }
+
+$fn:"atomic_load_u64"(&uint8 at) -> uint64 { $ret atom_load[uint64](at as ptr as uint64); }
+$fn:"atomic_load_acquire_u64"(&uint8 at) -> uint64 { $ret atom_load[uint64](at as ptr as uint64); }
+$fn:"atomic_load_relaxed_u64"(&uint8 at) -> uint64 { $ret atom_load[uint64](at as ptr as uint64); }
+$fn:"atomic_store_u64"(&uint8 at, uint64 value) { $var: uint64 old <- atom_rmw[uint64](at as ptr as uint64, 8, value, false); $ret; }
+$fn:"atomic_store_release_u64"(&uint8 at, uint64 value) { $var: uint64 old <- atom_rmw[uint64](at as ptr as uint64, 8, value, false); $ret; }
+$fn:"atomic_store_relaxed_u64"(&uint8 at, uint64 value) { $var: uint64 old <- atom_rmw[uint64](at as ptr as uint64, 8, value, false); $ret; }
+$fn:"atomic_fetch_add_u64"(&uint8 at, uint64 value) -> uint64 { $ret atom_rmw[uint64](at as ptr as uint64, 0, value, false); }
+$fn:"atomic_fetch_sub_u64"(&uint8 at, uint64 value) -> uint64 { $ret atom_rmw[uint64](at as ptr as uint64, 1, value, false); }
+$fn:"atomic_fetch_and_u64"(&uint8 at, uint64 value) -> uint64 { $ret atom_rmw[uint64](at as ptr as uint64, 2, value, false); }
+$fn:"atomic_fetch_or_u64"(&uint8 at, uint64 value) -> uint64 { $ret atom_rmw[uint64](at as ptr as uint64, 3, value, false); }
+$fn:"atomic_fetch_xor_u64"(&uint8 at, uint64 value) -> uint64 { $ret atom_rmw[uint64](at as ptr as uint64, 4, value, false); }
+$fn:"atomic_exchange_u64"(&uint8 at, uint64 value) -> uint64 { $ret atom_rmw[uint64](at as ptr as uint64, 8, value, false); }
+$fn:"atomic_compare_exchange_u64"(&uint8 at, uint64 expected, uint64 desired) -> uint64 { $ret atom_cas[uint64](at as ptr as uint64, expected, desired); }

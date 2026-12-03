@@ -1,0 +1,55 @@
+$lang: 6;
+# thread_slots.vtra : one word per thread for a program chosen purpose.
+#   ThreadSlots_init(&ThreadSlots t)
+#   ThreadSlots_set(&ThreadSlots t, uint64 value) -> int64          SYNC_E_CAPACITY when THREAD_SLOT_COUNT threads already hold a slot
+#   ThreadSlots_get(&ThreadSlots t, &uint64 value) -> bool          false when the calling thread never set one
+#   ThreadSlots_clear(&ThreadSlots t) -> bool                       a thread clears its slot before it ends, so the next thread with the same id starts empty
+$import: ../base;
+
+$const: uint64 THREAD_SLOT_COUNT <- 512;
+$struct:ThreadSlots { Arr[uint64:512] owner; Arr[uint64:512] value; }
+
+$fn:"ThreadSlots_init"(&ThreadSlots t) {
+    $var: uint64 i <- 0;
+    $while (i < THREAD_SLOT_COUNT) { t.owner[i] <- 0; t.value[i] <- 0; i += 1; }
+    $ret;
+}
+
+$fn:"ThreadSlots_find"(&ThreadSlots t, uint64 me) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 at <- 0;
+    $while (i < THREAD_SLOT_COUNT) {
+        at <- (me + i) % THREAD_SLOT_COUNT;
+        $if (atomic_load_u64(&t.owner[at] as &uint8) == me) { $ret at; }
+        i += 1;
+    }
+    $ret THREAD_SLOT_COUNT;
+}
+
+$fn:"ThreadSlots_set"(&ThreadSlots t, uint64 value) -> int64 {
+    $var: uint64 me <- sync_gettid();
+    $var: uint64 at <- ThreadSlots_find(t, me);
+    $var: uint64 i <- 0;
+    $if (at < THREAD_SLOT_COUNT) { t.value[at] <- value; $ret SYNC_OK; }
+    $while (i < THREAD_SLOT_COUNT) {
+        at <- (me + i) % THREAD_SLOT_COUNT;
+        $if (atomic_compare_exchange_u64(&t.owner[at] as &uint8, 0, me) == 0) { t.value[at] <- value; $ret SYNC_OK; }
+        i += 1;
+    }
+    $ret SYNC_E_CAPACITY;
+}
+
+$fn:"ThreadSlots_get"(&ThreadSlots t, &uint64 value) -> bool {
+    $var: uint64 at <- ThreadSlots_find(t, sync_gettid());
+    $if (at == THREAD_SLOT_COUNT) { $ret false; }
+    *value <- t.value[at];
+    $ret true;
+}
+
+$fn:"ThreadSlots_clear"(&ThreadSlots t) -> bool {
+    $var: uint64 at <- ThreadSlots_find(t, sync_gettid());
+    $if (at == THREAD_SLOT_COUNT) { $ret false; }
+    t.value[at] <- 0;
+    atomic_store_release_u64(&t.owner[at] as &uint8, 0);
+    $ret true;
+}

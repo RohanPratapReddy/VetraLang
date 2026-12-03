@@ -1,0 +1,77 @@
+$lang: 6;
+# signalling.vtra : waiting for a condition another thread announces.
+#   WaitGroup_new() -> WaitGroup, WaitGroup_add(&WaitGroup g, uint64 n) -> int64, WaitGroup_done(&WaitGroup g) -> int64,
+#   WaitGroup_wait(&WaitGroup g, uint64 timeout_ns) -> int64            returns once the count is zero
+#   Event_new() -> Event (clear), Event_set(&Event e), Event_clear(&Event e), Event_is_set(&Event e) -> bool, Event_wait(&Event e, uint64 timeout_ns) -> int64
+#   Parker_new() -> Parker, Parker_park(&Parker p, uint64 timeout_ns) -> int64     the owning thread sleeps until a token is available and takes it
+#   Parker_unpark(&Parker p)                                                       makes one token available (tokens do not accumulate)
+# timeout_ns 0 waits for ever.
+$import: ../base;
+
+$struct:WaitGroup { uint32 count; uint32 pad; }
+$fn:"WaitGroup_new"() -> WaitGroup { $var: WaitGroup g; g.count <- 0; g.pad <- 0; $ret g; }
+
+$fn:"WaitGroup_add"(&WaitGroup g, uint64 n) -> int64 {
+    $var: uint64 c <- 0;
+    $loop {
+        c <- atomic_load_u32(g as &uint8);
+        $if (n > 0xFFFFFFFF - c) { $ret SYNC_E_CAPACITY; }
+        $if (atomic_compare_exchange_u32(g as &uint8, c, c + n) == c) { $break; }
+    }
+    $ret SYNC_OK;
+}
+
+$fn:"WaitGroup_done"(&WaitGroup g) -> int64 {
+    $var: uint64 c <- 0;
+    $loop {
+        c <- atomic_load_u32(g as &uint8);
+        $if (c == 0) { $ret SYNC_E_PARTY_COUNT; }
+        $if (atomic_compare_exchange_u32(g as &uint8, c, c - 1) == c) { $break; }
+    }
+    $if (c == 1) { sync_futex_wake(g as &uint8, 0x7FFFFFFF); }
+    $ret SYNC_OK;
+}
+
+$fn:"WaitGroup_wait"(&WaitGroup g, uint64 timeout_ns) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    $var: uint64 c <- 0;
+    $loop {
+        c <- atomic_load_u32(g as &uint8);
+        $if (c == 0) { $break; }
+        $if (sync_expired(deadline)) { $ret SYNC_E_WAIT_TIMEOUT; }
+        sync_futex_wait(g as &uint8, c, sync_remaining_ns(deadline));
+    }
+    $ret SYNC_OK;
+}
+
+$struct:Event { uint32 flag; }
+$fn:"Event_new"() -> Event { $var: Event e; e.flag <- 0; $ret e; }
+$fn:"Event_is_set"(&Event e) -> bool { $ret atomic_load_u32(e as &uint8) == 1; }
+$fn:"Event_set"(&Event e) {
+    $if (atomic_exchange_u32(e as &uint8, 1) == 0) { sync_futex_wake(e as &uint8, 0x7FFFFFFF); }
+    $ret;
+}
+$fn:"Event_clear"(&Event e) { atomic_exchange_u32(e as &uint8, 0); $ret; }
+$fn:"Event_wait"(&Event e, uint64 timeout_ns) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    $while (atomic_load_u32(e as &uint8) == 0) {
+        $if (sync_expired(deadline)) { $ret SYNC_E_WAIT_TIMEOUT; }
+        sync_futex_wait(e as &uint8, 0, sync_remaining_ns(deadline));
+    }
+    $ret SYNC_OK;
+}
+
+$struct:Parker { uint32 token; }
+$fn:"Parker_new"() -> Parker { $var: Parker p; p.token <- 0; $ret p; }
+$fn:"Parker_unpark"(&Parker p) {
+    $if (atomic_exchange_u32(p as &uint8, 1) == 0) { sync_futex_wake(p as &uint8, 1); }
+    $ret;
+}
+$fn:"Parker_park"(&Parker p, uint64 timeout_ns) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    $while (atomic_compare_exchange_u32(p as &uint8, 1, 0) != 1) {
+        $if (sync_expired(deadline)) { $ret SYNC_E_WAIT_TIMEOUT; }
+        sync_futex_wait(p as &uint8, 0, sync_remaining_ns(deadline));
+    }
+    $ret SYNC_OK;
+}

@@ -1,0 +1,206 @@
+$lang: 6;
+# channel.vtra : channels of words between threads (a pointer fits in a word). Many senders and many receivers.
+#   Channel_init(&Channel c, &[uint64] storage)              the capacity is storage.len; an empty storage gives a rendezvous channel: send returns once a receiver took the item
+#   Channel_send(&Channel c, uint64 item, uint64 timeout_ns) -> int64        SYNC_OK, SYNC_E_WAIT_TIMEOUT, SYNC_E_CHANNEL_CLOSED
+#   Channel_try_send(&Channel c, uint64 item) -> int64                       SYNC_E_CHANNEL_FULL instead of waiting (a rendezvous channel needs a waiting receiver)
+#   Channel_recv(&Channel c, &uint64 item, uint64 timeout_ns) -> int64       a closed channel delivers what it still holds, then SYNC_E_CHANNEL_CLOSED
+#   Channel_try_recv(&Channel c, &uint64 item) -> int64                      SYNC_E_CHANNEL_EMPTY instead of waiting
+#   Channel_close(&Channel c) -> int64, Channel_len(&Channel c) -> uint64
+#   Channel_select_recv(&[&Channel] set, &uint64 item, &uint64 which, uint64 timeout_ns) -> int64
+#       takes from the first ready channel, starting at a rotating position so no channel starves; SYNC_E_CHANNEL_CLOSED once every channel is closed and empty
+# timeout_ns 0 waits for ever.
+$import: ../base;
+
+$struct:Channel {
+    Mutex lock;
+    Condvar readable;
+    Condvar writable;
+    &uint64 items;
+    uint64 capacity;
+    uint64 head;
+    uint64 count;
+    uint64 closed;
+    uint64 receivers;
+    uint64 handoff;
+    uint64 handoff_full;
+    uint64 taken;
+}
+
+# bumped on every change that can make a receive possible; selecting threads sleep on it
+$buf[uint8:64] channel_activity;
+$buf[uint8:64] channel_turn;
+
+$fn:"channel_announce"() {
+    atomic_fetch_add_u32(channel_activity, 1);
+    sync_futex_wake(channel_activity, 0x7FFFFFFF);
+    $ret;
+}
+
+$fn:"Channel_init"(&Channel c, &[uint64] storage) {
+    c.lock <- Mutex_new(); c.readable <- Condvar_new(); c.writable <- Condvar_new();
+    c.items <- storage.ptr as &uint64; c.capacity <- storage.len;
+    c.head <- 0; c.count <- 0; c.closed <- 0; c.receivers <- 0; c.handoff <- 0; c.handoff_full <- 0; c.taken <- 0;
+    $ret;
+}
+
+$fn:"Channel_len"(&Channel c) -> uint64 {
+    $var: uint64 n <- 0;
+    Mutex_lock(&c.lock);
+    n <- c.count + c.handoff_full;
+    Mutex_unlock(&c.lock);
+    $ret n;
+}
+
+$fn:"Channel_close"(&Channel c) -> int64 {
+    $var: int64 st <- SYNC_OK;
+    Mutex_lock(&c.lock);
+    $if (c.closed != 0) { st <- SYNC_E_CHANNEL_CLOSED; }
+    c.closed <- 1;
+    Condvar_notify_all(&c.readable);
+    Condvar_notify_all(&c.writable);
+    Mutex_unlock(&c.lock);
+    channel_announce();
+    $ret st;
+}
+
+# the lock is held; the rendezvous form: publish the item in the single hand-off cell and wait until a receiver counted it as taken
+$fn:"channel_hand_over"(&Channel c, uint64 item, uint64 deadline) -> int64 {
+    $var: uint64 ticket <- 0;
+    $while (c.handoff_full != 0 && c.closed == 0) {
+        $if (sync_expired(deadline)) { $ret SYNC_E_WAIT_TIMEOUT; }
+        Condvar_wait(&c.writable, &c.lock, sync_remaining_ns(deadline));
+    }
+    $if (c.closed != 0) { $ret SYNC_E_CHANNEL_CLOSED; }
+    c.handoff <- item; c.handoff_full <- 1; ticket <- c.taken;
+    Condvar_notify_one(&c.readable);
+    channel_announce();
+    $while (c.taken == ticket) {
+        $if (c.closed != 0) { c.handoff_full <- 0; $ret SYNC_E_CHANNEL_CLOSED; }
+        $if (sync_expired(deadline)) {
+            c.handoff_full <- 0;
+            Condvar_notify_all(&c.writable);
+            $ret SYNC_E_WAIT_TIMEOUT;
+        }
+        Condvar_wait(&c.writable, &c.lock, sync_remaining_ns(deadline));
+    }
+    $ret SYNC_OK;
+}
+
+$fn:"channel_put"(&Channel c, uint64 item) {
+    c.items[(c.head + c.count) % c.capacity] <- item;
+    c.count += 1;
+    Condvar_notify_one(&c.readable);
+    $ret;
+}
+
+$fn:"Channel_send"(&Channel c, uint64 item, uint64 timeout_ns) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    $var: int64 st <- SYNC_OK;
+    Mutex_lock(&c.lock);
+    $if (c.capacity == 0) {
+        st <- channel_hand_over(c, item, deadline);
+        Mutex_unlock(&c.lock);
+        $ret st;
+    }
+    $while (c.count == c.capacity && c.closed == 0) {
+        $if (sync_expired(deadline)) { st <- SYNC_E_WAIT_TIMEOUT; $break; }
+        Condvar_wait(&c.writable, &c.lock, sync_remaining_ns(deadline));
+    }
+    $if (c.closed != 0) { st <- SYNC_E_CHANNEL_CLOSED; }
+    $if (st == SYNC_OK) { channel_put(c, item); }
+    Mutex_unlock(&c.lock);
+    $if (st == SYNC_OK) { channel_announce(); }
+    $ret st;
+}
+
+$fn:"Channel_try_send"(&Channel c, uint64 item) -> int64 {
+    $var: int64 st <- SYNC_OK;
+    Mutex_lock(&c.lock);
+    $if (c.closed != 0) { st <- SYNC_E_CHANNEL_CLOSED; }
+    $else $if (c.capacity == 0) {
+        $if (c.receivers == 0 || c.handoff_full != 0) { st <- SYNC_E_CHANNEL_FULL; }
+        $else { st <- channel_hand_over(c, item, 0); }
+    }
+    $else $if (c.count == c.capacity) { st <- SYNC_E_CHANNEL_FULL; }
+    $else { channel_put(c, item); }
+    Mutex_unlock(&c.lock);
+    $if (st == SYNC_OK) { channel_announce(); }
+    $ret st;
+}
+
+# the lock is held
+$fn:"channel_take"(&Channel c, &uint64 item) -> bool {
+    $if (c.count > 0) {
+        *item <- c.items[c.head];
+        c.head <- (c.head + 1) % c.capacity;
+        c.count -= 1;
+        Condvar_notify_one(&c.writable);
+        $ret true;
+    }
+    $if (c.handoff_full != 0) {
+        *item <- c.handoff;
+        c.handoff_full <- 0;
+        c.taken += 1;
+        Condvar_notify_all(&c.writable);
+        $ret true;
+    }
+    $ret false;
+}
+
+$fn:"Channel_recv"(&Channel c, &uint64 item, uint64 timeout_ns) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    $var: int64 st <- SYNC_OK;
+    Mutex_lock(&c.lock);
+    c.receivers += 1;
+    $loop {
+        $if (channel_take(c, item)) { $break; }
+        $if (c.closed != 0) { st <- SYNC_E_CHANNEL_CLOSED; $break; }
+        $if (sync_expired(deadline)) { st <- SYNC_E_WAIT_TIMEOUT; $break; }
+        Condvar_wait(&c.readable, &c.lock, sync_remaining_ns(deadline));
+    }
+    c.receivers -= 1;
+    Mutex_unlock(&c.lock);
+    $ret st;
+}
+
+$fn:"Channel_try_recv"(&Channel c, &uint64 item) -> int64 {
+    $var: int64 st <- SYNC_OK;
+    Mutex_lock(&c.lock);
+    $if (!channel_take(c, item)) {
+        $if (c.closed != 0) { st <- SYNC_E_CHANNEL_CLOSED; } $else { st <- SYNC_E_CHANNEL_EMPTY; }
+    }
+    Mutex_unlock(&c.lock);
+    $ret st;
+}
+
+$fn:"Channel_select_recv"(&[&Channel] set, &uint64 item, &uint64 which, uint64 timeout_ns) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    $var: uint64 start <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 closed <- 0;
+    $var: uint64 seen <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 slice <- 0;
+    $if (set.len == 0) { $ret SYNC_E_PARTY_COUNT; }
+    start <- (atomic_fetch_add_u32(channel_turn, 1) as uint64) % set.len;
+    $loop {
+        seen <- atomic_load_u32(channel_activity);
+        closed <- 0;
+        i <- 0;
+        $while (i < set.len) {
+            at <- (start + i) % set.len;
+            st <- Channel_try_recv(set[at], item);
+            $if (st == SYNC_OK) { *which <- at; $ret SYNC_OK; }
+            $if (st == SYNC_E_CHANNEL_CLOSED) { closed += 1; }
+            i += 1;
+        }
+        $if (closed == set.len) { $ret SYNC_E_CHANNEL_CLOSED; }
+        $if (sync_expired(deadline)) { $ret SYNC_E_WAIT_TIMEOUT; }
+        # a rendezvous sender waits for a receiver it cannot see here, so the sleep is bounded
+        slice <- sync_remaining_ns(deadline);
+        $if (slice == 0 || slice > 1000000) { slice <- 1000000; }
+        sync_futex_wait(channel_activity, seen, slice);
+    }
+    $ret SYNC_OK;
+}

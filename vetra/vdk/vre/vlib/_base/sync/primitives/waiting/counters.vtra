@@ -1,0 +1,51 @@
+$lang: 6;
+# counters.vtra : a counter spread over separate cache lines so threads that add do not contend, and 128 bit atomic words.
+#   StripedCounter_reset(&StripedCounter c), StripedCounter_add(&StripedCounter c, uint64 delta), StripedCounter_sum(&StripedCounter c) -> uint64
+#       the sum is exact once the adding threads are quiet; while they add it is a value between the old and the new total
+#   Wide_load(ptr p, &uint64 lo, &uint64 hi) -> int64, Wide_store(ptr p, uint64 lo, uint64 hi) -> int64
+#   Wide_compare_exchange(ptr p, uint64 &lo, uint64 &hi, uint64 new_lo, uint64 new_hi, &bool done) -> int64
+#       on failure *lo and *hi receive the value found. p must be 16 byte aligned: a misaligned address answers SYNC_E_UNSUPPORTED_WIDTH.
+$import: ../base;
+
+$const: uint64 STRIPES <- 16;
+$struct:StripedCounter { Arr[uint64:128] cells; }
+
+$fn:"StripedCounter_reset"(&StripedCounter c) {
+    $var: uint64 i <- 0;
+    $while (i < STRIPES) { atomic_store_u64(&c.cells[i * 8] as &uint8, 0); i += 1; }
+    $ret;
+}
+
+$fn:"StripedCounter_add"(&StripedCounter c, uint64 delta) {
+    atomic_fetch_add_u64(&c.cells[(sync_gettid() % STRIPES) * 8] as &uint8, delta);
+    $ret;
+}
+
+$fn:"StripedCounter_sum"(&StripedCounter c) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 total <- 0;
+    $while (i < STRIPES) { total <- total + atomic_load_u64(&c.cells[i * 8] as &uint8); i += 1; }
+    $ret total;
+}
+
+$fn:"Wide_load"(ptr p, &uint64 lo, &uint64 hi) -> int64 {
+    $var: Arr[uint64:2] pair;
+    $if ((p as uint64) % 16 != 0) { $ret SYNC_E_UNSUPPORTED_WIDTH; }
+    __atomic_load128__(p, &pair[0] as ptr);
+    *lo <- pair[0]; *hi <- pair[1];
+    $ret SYNC_OK;
+}
+
+$fn:"Wide_store"(ptr p, uint64 lo, uint64 hi) -> int64 {
+    $if ((p as uint64) % 16 != 0) { $ret SYNC_E_UNSUPPORTED_WIDTH; }
+    __atomic_store128__(p, lo, hi);
+    $ret SYNC_OK;
+}
+
+$fn:"Wide_compare_exchange"(ptr p, &uint64 lo, &uint64 hi, uint64 new_lo, uint64 new_hi, &bool done) -> int64 {
+    $var: Arr[uint64:2] found;
+    $if ((p as uint64) % 16 != 0) { $ret SYNC_E_UNSUPPORTED_WIDTH; }
+    *done <- __atomic_cas128_old__(p, *lo, *hi, new_lo, new_hi, &found[0] as ptr);
+    *lo <- found[0]; *hi <- found[1];
+    $ret SYNC_OK;
+}

@@ -1,0 +1,106 @@
+$lang: 6;
+# publish.vtra : one writer side, many reader sides.
+#   Broadcast: every subscriber sees every item; a slow subscriber loses the oldest ones and is told so.
+#     Broadcast_init(&Broadcast b, &[uint64] storage) -> int64 (storage must not be empty), Broadcast_subscribe(&Broadcast b) -> uint64 (the cursor: items sent from now on),
+#     Broadcast_send(&Broadcast b, uint64 item) -> int64, Broadcast_recv(&Broadcast b, &uint64 cursor, &uint64 item, uint64 timeout_ns) -> int64
+#     (SYNC_E_LAGGED: items were lost, the cursor moved to the oldest one still held), Broadcast_close(&Broadcast b)
+#   LatestValue: readers see the newest word only.
+#     LatestValue_init(&LatestValue v, uint64 initial), LatestValue_publish(&LatestValue v, uint64 value) -> int64,
+#     LatestValue_get(&LatestValue v, &uint64 version) -> uint64, LatestValue_wait_changed(&LatestValue v, &uint64 version, &uint64 value, uint64 timeout_ns) -> int64,
+#     LatestValue_close(&LatestValue v)
+$import: ../base;
+
+$struct:Broadcast { Mutex lock; Condvar arrived; &uint64 items; uint64 capacity; uint64 next; uint64 closed; }
+
+$fn:"Broadcast_init"(&Broadcast b, &[uint64] storage) -> int64 {
+    $if (storage.len == 0) { $ret SYNC_E_CAPACITY; }
+    b.lock <- Mutex_new(); b.arrived <- Condvar_new(); b.items <- storage.ptr as &uint64; b.capacity <- storage.len; b.next <- 0; b.closed <- 0;
+    $ret SYNC_OK;
+}
+
+$fn:"Broadcast_subscribe"(&Broadcast b) -> uint64 {
+    $var: uint64 at <- 0;
+    Mutex_lock(&b.lock);
+    at <- b.next;
+    Mutex_unlock(&b.lock);
+    $ret at;
+}
+
+$fn:"Broadcast_send"(&Broadcast b, uint64 item) -> int64 {
+    $var: int64 st <- SYNC_OK;
+    Mutex_lock(&b.lock);
+    $if (b.closed != 0) { st <- SYNC_E_CHANNEL_CLOSED; }
+    $else { b.items[b.next % b.capacity] <- item; b.next += 1; Condvar_notify_all(&b.arrived); }
+    Mutex_unlock(&b.lock);
+    $ret st;
+}
+
+$fn:"Broadcast_recv"(&Broadcast b, &uint64 cursor, &uint64 item, uint64 timeout_ns) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    $var: int64 st <- SYNC_OK;
+    Mutex_lock(&b.lock);
+    $while (*cursor >= b.next && b.closed == 0) {
+        $if (sync_expired(deadline)) { st <- SYNC_E_WAIT_TIMEOUT; $break; }
+        Condvar_wait(&b.arrived, &b.lock, sync_remaining_ns(deadline));
+    }
+    $if (st == SYNC_OK) {
+        $if (*cursor >= b.next) { st <- SYNC_E_CHANNEL_CLOSED; }
+        $else $if (b.next - *cursor > b.capacity) { *cursor <- b.next - b.capacity; st <- SYNC_E_LAGGED; }
+        $else { *item <- b.items[*cursor % b.capacity]; *cursor <- *cursor + 1; }
+    }
+    Mutex_unlock(&b.lock);
+    $ret st;
+}
+
+$fn:"Broadcast_close"(&Broadcast b) {
+    Mutex_lock(&b.lock);
+    b.closed <- 1;
+    Condvar_notify_all(&b.arrived);
+    Mutex_unlock(&b.lock);
+    $ret;
+}
+
+$struct:LatestValue { Mutex lock; Condvar changed; uint64 value; uint64 version; uint64 closed; }
+
+$fn:"LatestValue_init"(&LatestValue v, uint64 initial) { v.lock <- Mutex_new(); v.changed <- Condvar_new(); v.value <- initial; v.version <- 0; v.closed <- 0; $ret; }
+
+$fn:"LatestValue_publish"(&LatestValue v, uint64 value) -> int64 {
+    $var: int64 st <- SYNC_OK;
+    Mutex_lock(&v.lock);
+    $if (v.closed != 0) { st <- SYNC_E_CHANNEL_CLOSED; }
+    $else { v.value <- value; v.version += 1; Condvar_notify_all(&v.changed); }
+    Mutex_unlock(&v.lock);
+    $ret st;
+}
+
+$fn:"LatestValue_get"(&LatestValue v, &uint64 version) -> uint64 {
+    $var: uint64 value <- 0;
+    Mutex_lock(&v.lock);
+    value <- v.value; *version <- v.version;
+    Mutex_unlock(&v.lock);
+    $ret value;
+}
+
+$fn:"LatestValue_wait_changed"(&LatestValue v, &uint64 version, &uint64 value, uint64 timeout_ns) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    $var: int64 st <- SYNC_OK;
+    Mutex_lock(&v.lock);
+    $while (v.version == *version && v.closed == 0) {
+        $if (sync_expired(deadline)) { st <- SYNC_E_WAIT_TIMEOUT; $break; }
+        Condvar_wait(&v.changed, &v.lock, sync_remaining_ns(deadline));
+    }
+    $if (st == SYNC_OK) {
+        $if (v.version == *version) { st <- SYNC_E_CHANNEL_CLOSED; }
+        $else { *version <- v.version; *value <- v.value; }
+    }
+    Mutex_unlock(&v.lock);
+    $ret st;
+}
+
+$fn:"LatestValue_close"(&LatestValue v) {
+    Mutex_lock(&v.lock);
+    v.closed <- 1;
+    Condvar_notify_all(&v.changed);
+    Mutex_unlock(&v.lock);
+    $ret;
+}

@@ -1,0 +1,49 @@
+$lang: 6;
+# reentrant.vtra : a mutex the holding thread may take again; it is free after as many unlocks as locks.
+#   ReentrantMutex_new() -> ReentrantMutex
+#   ReentrantMutex_lock(&ReentrantMutex r, uint64 timeout_ns) -> int64     0, SYNC_E_WAIT_TIMEOUT, SYNC_E_CAPACITY (depth overflow)
+#   ReentrantMutex_try_lock(&ReentrantMutex r) -> bool
+#   ReentrantMutex_unlock(&ReentrantMutex r) -> int64                      SYNC_E_NOT_OWNED when another thread (or none) holds it
+#   ReentrantMutex_depth(&ReentrantMutex r) -> uint64                      the calling thread's hold count
+$import: ../base;
+
+$struct:ReentrantMutex { Mutex inner; uint64 owner; uint64 depth; }
+
+$fn:"ReentrantMutex_new"() -> ReentrantMutex { $var: ReentrantMutex r; r.inner <- Mutex_new(); r.owner <- 0; r.depth <- 0; $ret r; }
+
+$fn:"ReentrantMutex_depth"(&ReentrantMutex r) -> uint64 {
+    $if (atomic_load_u64(&r.owner as &uint8) != sync_gettid()) { $ret 0; }
+    $ret r.depth;
+}
+
+$fn:"ReentrantMutex_enter"(&ReentrantMutex r, uint64 me) { r.depth <- 1; atomic_store_release_u64(&r.owner as &uint8, me); $ret; }
+
+$fn:"ReentrantMutex_try_lock"(&ReentrantMutex r) -> bool {
+    $var: uint64 me <- sync_gettid();
+    $if (atomic_load_u64(&r.owner as &uint8) == me) { r.depth += 1; $ret true; }
+    $if (!Mutex_try_lock(&r.inner)) { $ret false; }
+    ReentrantMutex_enter(r, me);
+    $ret true;
+}
+
+$fn:"ReentrantMutex_lock"(&ReentrantMutex r, uint64 timeout_ns) -> int64 {
+    $var: uint64 me <- sync_gettid();
+    $var: int64 st <- 0;
+    $if (atomic_load_u64(&r.owner as &uint8) == me) {
+        $if (r.depth == 0xFFFFFFFFFFFFFFFF) { $ret SYNC_E_CAPACITY; }
+        r.depth += 1;
+        $ret SYNC_OK;
+    }
+    st <- Mutex_lock_wait(&r.inner, timeout_ns);
+    $if (st != SYNC_OK) { $ret st; }
+    ReentrantMutex_enter(r, me);
+    $ret SYNC_OK;
+}
+
+$fn:"ReentrantMutex_unlock"(&ReentrantMutex r) -> int64 {
+    $if (atomic_load_u64(&r.owner as &uint8) != sync_gettid() || r.depth == 0) { $ret SYNC_E_NOT_OWNED; }
+    r.depth -= 1;
+    $if (r.depth > 0) { $ret SYNC_OK; }
+    atomic_store_release_u64(&r.owner as &uint8, 0);
+    $ret Mutex_unlock(&r.inner);
+}

@@ -1,0 +1,82 @@
+$lang: 6;
+# rwlock.vtra : a sleeping readers-writer lock over the kernel wait queue. Waiting writers hold back new readers, so writers cannot starve.
+#   RwLock { state, writers }   state: the reader count, or RW_WRITER while a writer holds it; writers: writers that are waiting
+#   RwLock_new() -> RwLock
+#   RwLock_try_read(&RwLock l) -> bool, RwLock_read(&RwLock l, uint64 timeout_ns) -> int64, RwLock_read_unlock(&RwLock l) -> int64
+#   RwLock_try_write(&RwLock l) -> bool, RwLock_write(&RwLock l, uint64 timeout_ns) -> int64, RwLock_write_unlock(&RwLock l) -> int64
+#   RwLock_downgrade(&RwLock l) -> int64     the writer becomes the only reader without letting another writer in
+# timeout_ns 0 waits for ever. Status: SYNC_OK, SYNC_E_WAIT_TIMEOUT, SYNC_E_NOT_OWNED, SYNC_E_CAPACITY.
+$import: ../base;
+
+$const: uint64 RW_WRITER <- 0x80000000;
+
+$struct:RwLock { uint32 state; uint32 writers; }
+
+$fn:"RwLock_new"() -> RwLock { $var: RwLock l; l.state <- 0; l.writers <- 0; $ret l; }
+
+$fn:"RwLock_try_read"(&RwLock l) -> bool {
+    $var: uint64 s <- atomic_load_u32(l as &uint8);
+    $if (s >= RW_WRITER - 1 || atomic_load_u32((l as &uint8) + 4) != 0) { $ret false; }
+    $ret atomic_compare_exchange_u32(l as &uint8, s, s + 1) == s;
+}
+
+$fn:"RwLock_read"(&RwLock l, uint64 timeout_ns) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    $var: uint64 s <- 0;
+    $loop {
+        s <- atomic_load_u32(l as &uint8);
+        $if (s < RW_WRITER - 1 && atomic_load_u32((l as &uint8) + 4) == 0) {
+            $if (atomic_compare_exchange_u32(l as &uint8, s, s + 1) == s) { $ret SYNC_OK; }
+        } $else {
+            $if (sync_expired(deadline)) { $ret SYNC_E_WAIT_TIMEOUT; }
+            # a waiting writer does not change the state word: sleep a bounded slice and look again
+            $if (s < RW_WRITER) { sync_futex_wait(l as &uint8, s, 1000000); }
+            $else { sync_futex_wait(l as &uint8, s, sync_remaining_ns(deadline)); }
+        }
+    }
+    $ret SYNC_OK;
+}
+
+$fn:"RwLock_read_unlock"(&RwLock l) -> int64 {
+    $var: uint64 s <- 0;
+    $loop {
+        s <- atomic_load_u32(l as &uint8);
+        $if (s == 0 || s >= RW_WRITER) { $ret SYNC_E_NOT_OWNED; }
+        $if (atomic_compare_exchange_u32(l as &uint8, s, s - 1) == s) { $break; }
+    }
+    $if (s == 1) { sync_futex_wake(l as &uint8, 0x7FFFFFFF); }
+    $ret SYNC_OK;
+}
+
+$fn:"RwLock_try_write"(&RwLock l) -> bool {
+    $ret atomic_compare_exchange_u32(l as &uint8, 0, RW_WRITER) == 0;
+}
+
+$fn:"RwLock_write"(&RwLock l, uint64 timeout_ns) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    $var: uint64 s <- 0;
+    $var: int64 r <- SYNC_OK;
+    $if (RwLock_try_write(l)) { $ret SYNC_OK; }
+    atomic_fetch_add_u32((l as &uint8) + 4, 1);
+    $loop {
+        $if (RwLock_try_write(l)) { $break; }
+        $if (sync_expired(deadline)) { r <- SYNC_E_WAIT_TIMEOUT; $break; }
+        s <- atomic_load_u32(l as &uint8);
+        $if (s != 0) { sync_futex_wait(l as &uint8, s, sync_remaining_ns(deadline)); }
+    }
+    atomic_fetch_add_u32((l as &uint8) + 4, 0xFFFFFFFF);
+    $if (r != SYNC_OK) { sync_futex_wake(l as &uint8, 0x7FFFFFFF); }
+    $ret r;
+}
+
+$fn:"RwLock_write_unlock"(&RwLock l) -> int64 {
+    $if (atomic_compare_exchange_u32(l as &uint8, RW_WRITER, 0) != RW_WRITER) { $ret SYNC_E_NOT_OWNED; }
+    sync_futex_wake(l as &uint8, 0x7FFFFFFF);
+    $ret SYNC_OK;
+}
+
+$fn:"RwLock_downgrade"(&RwLock l) -> int64 {
+    $if (atomic_compare_exchange_u32(l as &uint8, RW_WRITER, 1) != RW_WRITER) { $ret SYNC_E_NOT_OWNED; }
+    sync_futex_wake(l as &uint8, 0x7FFFFFFF);
+    $ret SYNC_OK;
+}

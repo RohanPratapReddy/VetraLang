@@ -1,0 +1,53 @@
+$lang: 6;
+# single_flight.vtra : concurrent callers asking for the same key share one execution of the work.
+#   SingleFlight_init(&SingleFlight s)
+#   SingleFlight_run(&SingleFlight s, uint64 key, $fn(uint64) -> int64 work, uint64 arg, &int64 result, &bool shared) -> int64
+#       the first caller of a key runs work(arg); callers arriving while it runs wait and receive its result with shared true.
+#       SYNC_E_CAPACITY when FLIGHT_SLOTS different keys are already running.
+$import: ../base;
+
+$const: uint64 FLIGHT_SLOTS <- 64;
+
+# state: 0 free, 1 running, 2 finished with followers still reading
+$struct:Flight { uint64 key; uint64 state; uint64 followers; int64 result; }
+$struct:SingleFlight { Mutex lock; Condvar finished; Arr[Flight:64] slots; }
+
+$fn:"SingleFlight_init"(&SingleFlight s) {
+    $var: uint64 i <- 0;
+    s.lock <- Mutex_new(); s.finished <- Condvar_new();
+    $while (i < FLIGHT_SLOTS) { s.slots[i].state <- 0; s.slots[i].followers <- 0; i += 1; }
+    $ret;
+}
+
+$fn:"SingleFlight_run"(&SingleFlight s, uint64 key, $fn(uint64) -> int64 work, uint64 arg, &int64 result, &bool shared) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 free <- FLIGHT_SLOTS;
+    $var: int64 r <- 0;
+    *shared <- false;
+    Mutex_lock(&s.lock);
+    $while (i < FLIGHT_SLOTS) {
+        $if (s.slots[i].state == 1 && s.slots[i].key == key) {
+            s.slots[i].followers += 1;
+            $while (s.slots[i].state == 1) { Condvar_wait(&s.finished, &s.lock, 0); }
+            *result <- s.slots[i].result;
+            *shared <- true;
+            s.slots[i].followers -= 1;
+            $if (s.slots[i].followers == 0) { s.slots[i].state <- 0; }
+            Mutex_unlock(&s.lock);
+            $ret SYNC_OK;
+        }
+        $if (s.slots[i].state == 0 && free == FLIGHT_SLOTS) { free <- i; }
+        i += 1;
+    }
+    $if (free == FLIGHT_SLOTS) { Mutex_unlock(&s.lock); $ret SYNC_E_CAPACITY; }
+    s.slots[free].key <- key; s.slots[free].state <- 1; s.slots[free].followers <- 0;
+    Mutex_unlock(&s.lock);
+    r <- work(arg);
+    Mutex_lock(&s.lock);
+    s.slots[free].result <- r;
+    $if (s.slots[free].followers == 0) { s.slots[free].state <- 0; }
+    $else { s.slots[free].state <- 2; Condvar_notify_all(&s.finished); }
+    Mutex_unlock(&s.lock);
+    *result <- r;
+    $ret SYNC_OK;
+}

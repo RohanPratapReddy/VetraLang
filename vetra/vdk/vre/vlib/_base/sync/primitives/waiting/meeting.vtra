@@ -1,0 +1,111 @@
+$lang: 6;
+# meeting.vtra : threads that meet. A phaser is a barrier whose party count changes while it runs; an exchanger lets two threads swap a word.
+#   Phaser_init(&Phaser p, uint64 parties), Phaser_register(&Phaser p, &uint64 phase) -> int64, Phaser_deregister(&Phaser p) -> int64,
+#   Phaser_arrive(&Phaser p, &uint64 phase) -> int64               arrive without waiting; *phase is the phase arrived at
+#   Phaser_arrive_and_wait(&Phaser p, uint64 timeout_ns, &uint64 next) -> int64
+#   Phaser_wait_phase(&Phaser p, uint64 phase, uint64 timeout_ns) -> int64   until the phaser left that phase
+#   Phaser_terminate(&Phaser p)
+#   Exchanger_init(&Exchanger x), Exchanger_exchange(&Exchanger x, uint64 give, &uint64 take, uint64 timeout_ns) -> int64
+$import: ../base;
+
+$struct:Phaser { Mutex lock; Condvar moved; uint64 parties; uint64 arrived; uint64 phase; uint64 ended; }
+
+$fn:"Phaser_init"(&Phaser p, uint64 parties) {
+    p.lock <- Mutex_new(); p.moved <- Condvar_new(); p.parties <- parties; p.arrived <- 0; p.phase <- 0; p.ended <- 0;
+    $ret;
+}
+
+# the lock is held
+$fn:"Phaser_advance"(&Phaser p) {
+    p.arrived <- 0;
+    p.phase += 1;
+    Condvar_notify_all(&p.moved);
+    $ret;
+}
+
+$fn:"Phaser_register"(&Phaser p, &uint64 phase) -> int64 {
+    $var: int64 st <- SYNC_OK;
+    Mutex_lock(&p.lock);
+    $if (p.ended != 0) { st <- SYNC_E_ROUND_TERMINATED; }
+    $else { p.parties += 1; *phase <- p.phase; }
+    Mutex_unlock(&p.lock);
+    $ret st;
+}
+
+$fn:"Phaser_leave"(&Phaser p, &uint64 phase, bool deregister) -> int64 {
+    $var: int64 st <- SYNC_OK;
+    Mutex_lock(&p.lock);
+    $if (p.ended != 0) { st <- SYNC_E_ROUND_TERMINATED; }
+    $else $if (p.arrived >= p.parties) { st <- SYNC_E_PARTY_COUNT; }
+    $else {
+        *phase <- p.phase;
+        $if (deregister) { p.parties -= 1; } $else { p.arrived += 1; }
+        $if (p.arrived == p.parties) { Phaser_advance(p); }
+    }
+    Mutex_unlock(&p.lock);
+    $ret st;
+}
+
+$fn:"Phaser_arrive"(&Phaser p, &uint64 phase) -> int64 { $ret Phaser_leave(p, phase, false); }
+$fn:"Phaser_deregister"(&Phaser p) -> int64 { $var: uint64 phase <- 0; $ret Phaser_leave(p, &phase, true); }
+
+$fn:"Phaser_wait_phase"(&Phaser p, uint64 phase, uint64 timeout_ns) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    $var: int64 st <- SYNC_OK;
+    Mutex_lock(&p.lock);
+    $while (p.phase == phase && p.ended == 0) {
+        $if (sync_expired(deadline)) { st <- SYNC_E_WAIT_TIMEOUT; $break; }
+        Condvar_wait(&p.moved, &p.lock, sync_remaining_ns(deadline));
+    }
+    $if (st == SYNC_OK && p.phase == phase) { st <- SYNC_E_ROUND_TERMINATED; }
+    Mutex_unlock(&p.lock);
+    $ret st;
+}
+
+$fn:"Phaser_arrive_and_wait"(&Phaser p, uint64 timeout_ns, &uint64 next) -> int64 {
+    $var: uint64 phase <- 0;
+    $var: int64 st <- Phaser_arrive(p, &phase);
+    $if (st != SYNC_OK) { $ret st; }
+    st <- Phaser_wait_phase(p, phase, timeout_ns);
+    $if (st == SYNC_OK) { *next <- phase + 1; }
+    $ret st;
+}
+
+$fn:"Phaser_terminate"(&Phaser p) {
+    Mutex_lock(&p.lock);
+    p.ended <- 1;
+    Condvar_notify_all(&p.moved);
+    Mutex_unlock(&p.lock);
+    $ret;
+}
+
+# slot: 0 empty, 1 an offer waits, 2 the answer waits for the first thread
+$struct:Exchanger { Mutex lock; Condvar changed; uint64 slot; uint64 offer; uint64 answer; }
+
+$fn:"Exchanger_init"(&Exchanger x) { x.lock <- Mutex_new(); x.changed <- Condvar_new(); x.slot <- 0; x.offer <- 0; x.answer <- 0; $ret; }
+
+$fn:"Exchanger_exchange"(&Exchanger x, uint64 give, &uint64 take, uint64 timeout_ns) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    Mutex_lock(&x.lock);
+    # a finished pair still occupies the slot until its first thread collected the answer
+    $while (x.slot == 2) {
+        $if (sync_expired(deadline)) { Mutex_unlock(&x.lock); $ret SYNC_E_WAIT_TIMEOUT; }
+        Condvar_wait(&x.changed, &x.lock, sync_remaining_ns(deadline));
+    }
+    $if (x.slot == 1) {
+        *take <- x.offer; x.answer <- give; x.slot <- 2;
+        Condvar_notify_all(&x.changed);
+        Mutex_unlock(&x.lock);
+        $ret SYNC_OK;
+    }
+    x.offer <- give; x.slot <- 1;
+    Condvar_notify_all(&x.changed);
+    $while (x.slot != 2) {
+        $if (sync_expired(deadline)) { x.slot <- 0; Condvar_notify_all(&x.changed); Mutex_unlock(&x.lock); $ret SYNC_E_WAIT_TIMEOUT; }
+        Condvar_wait(&x.changed, &x.lock, sync_remaining_ns(deadline));
+    }
+    *take <- x.answer; x.slot <- 0;
+    Condvar_notify_all(&x.changed);
+    Mutex_unlock(&x.lock);
+    $ret SYNC_OK;
+}
