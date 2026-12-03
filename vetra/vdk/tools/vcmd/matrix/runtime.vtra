@@ -1,0 +1,199 @@
+$lang: 6;
+# ============================================================================
+# runtime: run, exec, debug, profile, load_from, checkpoint and the runtime front doors. Running, debugging and checkpoints wait on the
+# virtual machine and its supervisor: they check what they can and then refuse with the code of the command line documents. They never start
+# a program. vre is the runtime launcher of this installation, which itself refuses what needs an engine.
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+$import: ./report::*;
+$import: ./install::*;
+$import: ./globals::*;
+
+# flags of the run and debug documents whose values are not examined, because nothing is started
+$fn: execution_command(c: &mut Ctx, word: str, args: &$list[str]) -> int64 {
+    $var: str engine <- "";
+    $var: str folder <- "";
+    $var: $list[str] words <- [];
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: str v <- "";
+        $if (a == "--") {
+            $break;
+        }
+        $var: int64 got <- 0;
+        $if (word == "run" || word == "debug" || word == "exec") {
+            got <- string_flag(c, args, &mut i, "--engine", "--engine", &mut engine);
+        }
+        $if (got == 0 && (word == "run" || word == "exec")) {
+            got <- string_flag(c, args, &mut i, "--cwd", "--child-folder", &mut folder);
+        }
+        $if (got == 0) {
+            got <- global_flag(c, args, &mut i);
+        }
+        $if (got == 1) {
+            $continue;
+        }
+        $if (got == 2) {
+            $ret ST_USAGE;
+        }
+        $if (!a.starts_with("-")) {
+            words.push(a);
+        }
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (word == "load_from") {
+        $if (words.len() < 2 || words[0] != "checkpoint") {
+            $ret fail(c, "ERR_CLI_CKPT_BAD_TARGET", "expected: vetra load_from checkpoint <ckpt_id>");
+        }
+        $ret fail(c, "ERR_CLI_CKPT_QUOTA_EXCEEDED", "no checkpoint zone is provisioned: restoring needs the virtual machine, which is not built; nothing was restored");
+    }
+    $if (word == "checkpoint") {
+        $var: str sub <- "";
+        $if (words.len() > 0) {
+            sub <- words[0];
+        }
+        $if (!(sub == "list" || sub == "inspect" || sub == "verify" || sub == "prune" || sub == "export" || sub == "import")) {
+            $ret fail(c, "ERR_CLI_CKPT_BAD_TARGET", "unknown checkpoint subcommand " + sub);
+        }
+        $ret fail(c, "ERR_CLI_CKPT_QUOTA_EXCEEDED", "no checkpoint zone is provisioned: checkpoints need the virtual machine, which is not built; nothing was done");
+    }
+    $if (word == "exec" && engine.length > 0) {
+        $ret bad_flag(c, "vetra exec is native only and takes no --engine");
+    }
+    $if (!(engine == "" || engine == "auto" || engine == "native" || engine == "vm")) {
+        $ret bad_flag(c, "--engine takes auto, native or vm");
+    }
+    $if (engine.length == 0) {
+        engine <- ctx_env(c, "VETRA_ENGINE");
+        $if (!(engine == "" || engine == "auto" || engine == "native" || engine == "vm")) {
+            $ret bad_flag(c, "VETRA_ENGINE takes auto, native or vm");
+        }
+    }
+    $if (words.len() > 0 && engine == "native" && (words[0].ends_with(".vmar") || words[0].ends_with(".vcnt"))) {
+        $ret bad_flag(c, "--engine=native contradicts a virtual machine image");
+    }
+    $if (c.profile == "baremetal") {
+        $ret fail(c, "ERR_CLI_BAREMETAL_NOT_RUNNABLE", "a baremetal build cannot be run on a hosted system");
+    }
+    $if (folder.length > 0 && h_stat(folder).kind != H_DIR) {
+        $ret fail(c, "ERR_CLI_CWD_INVALID", folder + ": not a folder");
+    }
+    $if (word == "debug") {
+        $ret fail(c, "ERR_CLI_DEBUG_SESSION_DENIED", "no session can be opened: the debugger waits on the virtual machine; nothing was started");
+    }
+    $if (word == "profile") {
+        $ret fail(c, "ERR_CLI_PROFILE_CONFIG_INVALID", "nothing can be collected: profiling waits on the virtual machine; nothing was started");
+    }
+    $if (word == "exec" && words.len() > 0 && (words[0].ends_with(".vmar") || words[0].ends_with(".vcnt"))) {
+        $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", "vetra exec takes native programs; use vetra run or vvm run for an image");
+    }
+    $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", "the supervisor that starts programs is not built (it waits on the virtual machine); nothing was started");
+}
+
+# vetra vre and vetra vvm: every remaining word goes to the product unchanged
+$fn: product_command(c: &mut Ctx, product: str, args: &$list[str]) -> int64 {
+    $if (c.overrides.len() > 0) {
+        $ret bad_flag(c, "--config is not forwarded to " + product);
+    }
+    $if (c.folder.length > 0 && $sys_call(80, h_cstr(c.folder)) != 0) {
+        $ret bad_flag(c, "-C " + c.folder + ": cannot enter the folder");
+    }
+    $if (!tool_present(c, product)) {
+        $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", product + " is not part of this installation (the virtual machine is not built; vre is built by vcmd/build_front.sh)");
+    }
+    # --json goes after the first word: the product reads its flags after its command
+    $var: $list[str] full <- [];
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        full.push(args[i]);
+        $if (i == 0 && c.json == 1) {
+            full.push("--json");
+        }
+        i <- i + 1;
+    }
+    c.passthrough <- 1;
+    $ret run_tool(c, product, &full, false);
+}
+
+$fn: plain_words(c: &mut Ctx, args: &$list[str], words: &mut $list[str]) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: int64 got <- global_flag(c, args, &mut i);
+        $if (got == 1) {
+            $continue;
+        }
+        $if (got == 2 || a.starts_with("-")) {
+            $ret bad_flag(c, a + ": unknown or unbuilt flag");
+        }
+        words.push(a);
+        i <- i + 1;
+    }
+    $ret ctx_finish(c);
+}
+
+# vetra runtime: only verify exists, as vre verify
+$fn: runtime_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: str sub <- "";
+    $if (args.len() > 0) {
+        sub <- args[0];
+    }
+    $if (sub == "verify") {
+        $var: $list[str] full <- ["verify"];
+        $var: uint64 i <- 1;
+        $while (i < args.len()) {
+            full.push(args[i]);
+            i <- i + 1;
+        }
+        $ret product_command(c, "vre", &full);
+    }
+    $if (sub == "install" || sub == "list" || sub == "use" || sub == "remove") {
+        $ret not_built(c, "vetra runtime " + sub);
+    }
+    $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "vetra runtime " + sub);
+}
+
+# vetra image: the digests are the digest tool's; everything that reads an image waits on the virtual machine
+$fn: image_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: $list[str] words <- [];
+    $var: int64 status <- plain_words(c, args, &mut words);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $var: str sub <- "";
+    $if (words.len() > 0) {
+        sub <- words[0];
+    }
+    $if (sub == "verify" || sub == "dis" || sub == "canon" || sub == "finalize" || sub == "fuzz") {
+        $ret not_built(c, "vetra image " + sub);
+    }
+    $if (!(sub == "sha256" || sub == "crc32c")) {
+        $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "vetra image " + sub);
+    }
+    $if (words.len() < 2) {
+        $ret bad_flag(c, "image " + sub + " needs a file");
+    }
+    $var: $list[str] full <- [sub];
+    $var: uint64 i <- 1;
+    $while (i < words.len()) {
+        $if (h_stat(words[i]).kind != H_FILE) {
+            h_err("vetra image: " + words[i] + ": unreadable\n");
+            $ret 66;
+        }
+        full.push(as_path(words[i]));
+        i <- i + 1;
+    }
+    status <- run_tool(c, "vdigest", &full, c.json == 1);
+    $if (status == 1) {
+        $ret 66;
+    }
+    $ret status;
+}
+
+$export: $all;

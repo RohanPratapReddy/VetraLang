@@ -1,0 +1,711 @@
+$lang: 6;
+# ============================================================================
+# globals: the flags every command accepts, the configuration layers and their resolution (docs/cli architecture document, Sections 1.1,
+# 5.1, 6.2 and 6.5). A flag given twice is refused (only -v accumulates, --config and --seal repeat), an unknown flag is never ignored and
+# long names are never abbreviated.
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+$import: ./report::*;
+$import: ./install::*;
+
+$const: uint64 CONFIG_LIMIT <- 65536;
+
+# `--name value` or `--name=value` at args[*at]: 0 that is not the flag, 1 read (and *at moved past it), 2 the value is missing
+$fn: take_value(args: &$list[str], at: &mut uint64, name: str, value: &mut str) -> int64 {
+    $var: str a <- args[*at];
+    $if (a == name) {
+        $if (*at + 1 >= args.len()) {
+            $ret 2;
+        }
+        *value <- args[*at + 1];
+        *at <- *at + 2;
+        $ret 1;
+    }
+    $if (a.length > name.length && a.starts_with(name) && a.byte_at(name.length) == 61) {
+        *value <- a.slice(name.length + 1, a.length);
+        *at <- *at + 1;
+        $ret 1;
+    }
+    $ret 0;
+}
+
+$fn: listed(list: &$list[str], text: str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < list.len()) {
+        $if (list[i] == text) {
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# true when the flag was not given before
+$fn: once(c: &mut Ctx, name: str) -> bool {
+    $if (listed(&c.seen, name)) {
+        bad_flag(c, name + " is given twice");
+        $ret false;
+    }
+    c.seen.push(name);
+    $ret true;
+}
+
+# the scopes of a --seal value as a text in the order internal,share,cross; "off" for off; "" when the value is not understood
+$fn: scope_list(text: str, before: str) -> str {
+    $if (text == "off") {
+        $if (before.length > 0 && before != "off") {
+            $ret "";
+        }
+        $ret "off";
+    }
+    $if (before == "off") {
+        $ret "";
+    }
+    $var: bool internal <- before.contains("internal");
+    $var: bool share <- before.contains("share");
+    $var: bool cross <- before.contains("cross");
+    $var: $list[str] parts <- h_split(text, 44);
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $if (parts[i] == "internal") {
+            internal <- true;
+        } $elif (parts[i] == "share") {
+            share <- true;
+        } $elif (parts[i] == "cross") {
+            cross <- true;
+        } $else {
+            $ret "";
+        }
+        i <- i + 1;
+    }
+    $var: str out <- "";
+    $if (internal) {
+        out <- "internal";
+    }
+    $if (share) {
+        $if (out.length > 0) {
+            out <- out + ",";
+        }
+        out <- out + "share";
+    }
+    $if (cross) {
+        $if (out.length > 0) {
+            out <- out + ",";
+        }
+        out <- out + "cross";
+    }
+    $ret out;
+}
+
+$fn: string_flag(c: &mut Ctx, args: &$list[str], at: &mut uint64, name: str, id: str, slot: &mut str) -> int64 {
+    $var: str value <- "";
+    $var: int64 got <- take_value(args, at, name, &mut value);
+    $if (got == 0) {
+        $ret 0;
+    }
+    $if (got == 2 || value.length == 0) {
+        bad_flag(c, name + " needs a value");
+        $ret 2;
+    }
+    $if (!once(c, id)) {
+        $ret 2;
+    }
+    *slot <- value;
+    $ret 1;
+}
+
+# a global flag at args[*at]: 0 it is none, 1 consumed, 2 refused (and reported)
+$fn: global_flag(c: &mut Ctx, args: &$list[str], at: &mut uint64) -> int64 {
+    $var: str a <- args[*at];
+    $var: int64 got <- 0;
+    $var: str v <- "";
+    $if (a == "--json" || a == "--sarif" || a == "--offline" || a == "--locked" || a == "--frozen" || a == "--no-seal" || a == "-h" || a == "--help" || a == "-q" || a == "--quiet") {
+        $var: str id <- a;
+        $if (a == "-h") {
+            id <- "--help";
+        }
+        $if (a == "-q") {
+            id <- "--quiet";
+        }
+        $if (!once(c, id)) {
+            $ret 2;
+        }
+        $if (id == "--json") {
+            c.json <- 1;
+        } $elif (id == "--sarif") {
+            c.sarif <- 1;
+        } $elif (id == "--offline") {
+            c.offline <- 1;
+        } $elif (id == "--locked") {
+            c.locked <- 1;
+        } $elif (id == "--frozen") {
+            c.frozen <- 1;
+        } $elif (id == "--no-seal") {
+            c.no_seal <- 1;
+        } $elif (id == "--help") {
+            c.help <- 1;
+        } $else {
+            c.quiet <- 1;
+        }
+        *at <- *at + 1;
+        $ret 1;
+    }
+    $if (a == "-v" || a == "--verbose" || a == "-vv") {
+        c.verbose <- c.verbose + 1;
+        $if (a == "-vv") {
+            c.verbose <- c.verbose + 1;
+        }
+        *at <- *at + 1;
+        $ret 1;
+    }
+    got <- take_value(args, at, "--seal", &mut v);
+    $if (got != 0) {
+        $var: str merged <- "";
+        $if (got == 1) {
+            merged <- scope_list(v, c.seal);
+        }
+        $if (merged.length == 0) {
+            bad_flag(c, "--seal takes off, or a comma list of internal, share and cross");
+            $ret 2;
+        }
+        c.seal <- merged;
+        c.seal_given <- 1;
+        $ret 1;
+    }
+    got <- take_value(args, at, "--config", &mut v);
+    $if (got != 0) {
+        $if (got == 2 || v.find("=") <= 0) {
+            bad_flag(c, "--config takes key=value");
+            $ret 2;
+        }
+        c.overrides.push(v);
+        $ret 1;
+    }
+    got <- string_flag(c, args, at, "--workspace", "--workspace", &mut c.workspace);
+    $if (got == 0) {
+        got <- string_flag(c, args, at, "--manifest-path", "--workspace", &mut c.workspace);
+    }
+    $if (got == 0) {
+        got <- string_flag(c, args, at, "--profile", "--profile", &mut c.profile);
+    }
+    $if (got == 0) {
+        got <- string_flag(c, args, at, "--target", "--target", &mut c.target);
+    }
+    $if (got == 0) {
+        got <- string_flag(c, args, at, "--mcpu", "--mcpu", &mut c.mcpu);
+    }
+    $if (got == 0) {
+        got <- string_flag(c, args, at, "--vmem-tier", "--vmem-tier", &mut c.tier);
+    }
+    $if (got == 0) {
+        got <- string_flag(c, args, at, "-j", "--threads", &mut c.threads);
+    }
+    $if (got == 0) {
+        got <- string_flag(c, args, at, "--threads", "--threads", &mut c.threads);
+    }
+    $if (got == 0) {
+        got <- string_flag(c, args, at, "--color", "--color", &mut c.color);
+    }
+    $if (got == 0) {
+        got <- string_flag(c, args, at, "--message-format", "--message-format", &mut c.format);
+    }
+    $if (got == 0) {
+        got <- string_flag(c, args, at, "--error-format", "--error-format", &mut c.error_format);
+    }
+    $if (got == 0) {
+        got <- string_flag(c, args, at, "--diag-format", "--error-format", &mut c.error_format);
+    }
+    $if (got == 0) {
+        got <- string_flag(c, args, at, "-C", "--cwd", &mut c.folder);
+    }
+    $if (got == 0) {
+        got <- string_flag(c, args, at, "--cwd", "--cwd", &mut c.folder);
+    }
+    $ret got;
+}
+
+# the edit distance of two names, for the suggestion of a refusal
+$fn: distance(a: str, b: str) -> uint64 {
+    $if (a.length > 64 || b.length > 64) {
+        $ret 100;
+    }
+    $var: $list[uint64] two <- [];
+    $var: $list[uint64] one <- [];
+    $var: uint64 j <- 0;
+    $while (j <= b.length) {
+        two.push(0);
+        one.push(j);
+        j <- j + 1;
+    }
+    $var: uint64 i <- 1;
+    $while (i <= a.length) {
+        $var: $list[uint64] row <- [i];
+        j <- 1;
+        $while (j <= b.length) {
+            $var: uint64 cost <- 1;
+            $if (a.byte_at(i - 1) == b.byte_at(j - 1)) {
+                cost <- 0;
+            }
+            $var: uint64 best <- one[j - 1] + cost;
+            $if (one[j] + 1 < best) {
+                best <- one[j] + 1;
+            }
+            $if (row[j - 1] + 1 < best) {
+                best <- row[j - 1] + 1;
+            }
+            $if (i > 1 && j > 1 && a.byte_at(i - 1) == b.byte_at(j - 2) && a.byte_at(i - 2) == b.byte_at(j - 1) && two[j - 2] + 1 < best) {
+                best <- two[j - 2] + 1;
+            }
+            row.push(best);
+            j <- j + 1;
+        }
+        two <- one;
+        one <- row;
+        i <- i + 1;
+    }
+    $ret one[b.length];
+}
+$fn: suggestion(name: str, choices: str) -> str {
+    $var: $list[str] all <- h_split(choices, 32);
+    $var: str best <- "";
+    $var: uint64 score <- 4;
+    $var: uint64 i <- 0;
+    $while (i < all.len()) {
+        $var: uint64 d <- distance(name, all[i]);
+        $if (d < score) {
+            score <- d;
+            best <- all[i];
+        }
+        i <- i + 1;
+    }
+    $if (best.length == 0) {
+        $ret "";
+    }
+    $ret " (did you mean " + best + "?)";
+}
+
+# ---- the configuration layers ------------------------------------------------------------------------------------
+$fn: trim(s: str) -> str {
+    $var: uint64 a <- 0;
+    $var: uint64 b <- s.length;
+    $while (a < b && (s.byte_at(a) == 32 || s.byte_at(a) == 9 || s.byte_at(a) == 13)) {
+        a <- a + 1;
+    }
+    $while (b > a && (s.byte_at(b - 1) == 32 || s.byte_at(b - 1) == 9 || s.byte_at(b - 1) == 13)) {
+        b <- b - 1;
+    }
+    $ret s.slice(a, b);
+}
+$fn: unquoted(s: str) -> str {
+    $if (s.length >= 2 && (s.byte_at(0) == 34 || s.byte_at(0) == 39) && s.byte_at(s.length - 1) == s.byte_at(0)) {
+        $ret s.slice(1, s.length - 1);
+    }
+    $ret s;
+}
+$fn: known_key(key: str) -> bool {
+    $if (key == "build.jobs" || key == "build.target_dir" || key == "build.incremental" || key == "net.offline" || key == "net.retries" || key == "net.timeout" || key == "net.http_proxy") {
+        $ret true;
+    }
+    $if (key == "term.color" || key == "term.progress" || key == "fmt.indent" || key == "test.timeout" || key == "cache.max_size" || key == "run.engine") {
+        $ret true;
+    }
+    $if (key == "seal.internal" || key == "seal.share" || key == "seal.cross" || key == "seal.require" || key == "seal.payload" || key == "seal.targets") {
+        $ret true;
+    }
+    $ret key.starts_with("registries.") || key.starts_with("lint.level.") || key.starts_with("alias.");
+}
+$fn: config_add(c: &mut Ctx, key: str, value: str, layer: str) -> void {
+    c.keys.push(key);
+    c.values.push(value);
+    c.layers.push(layer);
+}
+# the value of the highest layer that holds the key; empty when none does
+$fn: config_get(c: &Ctx, key: str) -> str {
+    $var: uint64 i <- c.keys.len();
+    $while (i > 0) {
+        i <- i - 1;
+        $if (c.keys[i] == key) {
+            $ret c.values[i];
+        }
+    }
+    $ret "";
+}
+$fn: config_layer(c: &Ctx, key: str, layer: str) -> str {
+    $var: uint64 i <- c.keys.len();
+    $while (i > 0) {
+        i <- i - 1;
+        $if (c.keys[i] == key && c.layers[i] == layer) {
+            $ret c.values[i];
+        }
+    }
+    $ret "";
+}
+# reads a configuration file: nested maps by indentation with scalar or flow values. Other YAML forms are refused, never guessed.
+$fn: config_file(c: &mut Ctx, path: str, layer: str) -> int64 {
+    $var: int64 kind <- h_stat(path).kind;
+    $if (kind == H_MISSING) {
+        $ret ST_OK;
+    }
+    $var: $list[uint8] data <- [];
+    $if (h_read_file(path, CONFIG_LIMIT, &mut data) != H_READ_OK) {
+        $ret bad_flag(c, path + ": the configuration must be a regular file of at most 65536 bytes");
+    }
+    $var: str text <- h_str_range(&data, 0, data.len());
+    $var: $list[str] lines <- h_split(text, 10);
+    $var: $list[str] names <- [];
+    $var: $list[uint64] depths <- [];
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: str line <- lines[i];
+        i <- i + 1;
+        $var: str body <- trim(line);
+        $if (body.length == 0 || body.starts_with("#") || body == "---") {
+            $continue;
+        }
+        $var: uint64 depth <- 0;
+        $while (depth < line.length && line.byte_at(depth) == 32) {
+            depth <- depth + 1;
+        }
+        $var: int64 colon <- body.find(": ");
+        $if (colon < 0 && body.ends_with(":")) {
+            colon <- (body.length - 1) as int64;
+        }
+        $if (colon <= 0 || body.starts_with("- ") || body.starts_with("&") || body.starts_with("{") || line.byte_at(depth) == 9) {
+            $ret bad_flag(c, path + " line " + str_from_u64(i) + ": only `key: value` maps are read");
+        }
+        $while (depths.len() > 0 && depths[depths.len() - 1] >= depth) {
+            depths.pop();
+            names.pop();
+        }
+        $var: str key <- unquoted(trim(body.slice(0, colon as uint64)));
+        $if (key.starts_with("+")) {
+            key <- key.slice(1, key.length);
+        }
+        $var: str value <- trim(body.slice(colon as uint64 + 1, body.length));
+        $var: str full <- "";
+        $var: uint64 k <- 0;
+        $while (k < names.len()) {
+            full <- full + names[k] + ".";
+            k <- k + 1;
+        }
+        full <- full + key;
+        $if (value.length == 0) {
+            names.push(key);
+            depths.push(depth);
+            $continue;
+        }
+        $if (!(value.starts_with("\"") || value.starts_with("'"))) {
+            $var: int64 hash <- value.find(" #");
+            $if (hash >= 0) {
+                value <- trim(value.slice(0, hash as uint64));
+            }
+        }
+        $if (!known_key(full)) {
+            warn(c, "W_CLI_UNKNOWN_CONFIG", path + ": unknown key " + full);
+            $continue;
+        }
+        config_add(c, full, unquoted(value), layer);
+    }
+    $ret ST_OK;
+}
+
+$fn: home_folder(c: &Ctx) -> str {
+    $var: str h <- ctx_env(c, "VETRA_HOME");
+    $if (h.length > 0) {
+        $ret h;
+    }
+    h <- ctx_env(c, "HOME");
+    $if (h.length > 0) {
+        $ret h_join(h, ".vetra");
+    }
+    $ret "";
+}
+
+# the manifest named by the caller, or the nearest registrar.pkg.yml upward from here that is not beyond a repository root
+$fn: find_workspace(c: &mut Ctx) -> int64 {
+    $var: str named <- c.workspace;
+    $if (named.length == 0) {
+        named <- ctx_env(c, "VETRA_WORKSPACE");
+    }
+    $if (named.length > 0) {
+        $var: str manifest <- named;
+        $if (h_stat(manifest).kind == H_DIR) {
+            manifest <- h_join(manifest, "registrar.pkg.yml");
+        }
+        $if (!(manifest == "registrar.pkg.yml" || manifest.ends_with("/registrar.pkg.yml")) || h_stat(manifest).kind != H_FILE) {
+            $ret fail(c, "ERR_CLI_MANIFEST_INVALID", named + ": no registrar.pkg.yml there");
+        }
+        c.root <- absolute_path(h_parent(manifest));
+        $ret ST_OK;
+    }
+    $var: str at <- current_folder();
+    $var: uint64 steps <- 0;
+    $while (at.length > 0 && steps < 64) {
+        $if (h_stat(h_join(at, "registrar.pkg.yml")).kind == H_FILE) {
+            c.root <- at;
+            $ret ST_OK;
+        }
+        $if (at == "/" || h_stat(h_join(at, ".git")).kind != H_MISSING || h_stat(h_join(at, ".vetra-root")).kind != H_MISSING) {
+            $ret ST_OK;
+        }
+        at <- h_parent(at);
+        steps <- steps + 1;
+    }
+    $ret ST_OK;
+}
+
+$fn: profile_name(text: str) -> str {
+    $var: str n <- text;
+    $if (n.starts_with("$")) {
+        n <- n.slice(1, n.length);
+    }
+    $if (n == "dev" || n == "release" || n == "realtime" || n == "size_opt" || n == "bootstrap" || n == "baremetal" || n == "test") {
+        $ret n;
+    }
+    $ret "";
+}
+$fn: known_target(t: str) -> bool {
+    $if (t == "native" || t == "x86_64" || t == "aarch64" || t == "riscv64" || t == "nvptx64" || t == "spirv64" || t == "vetra-mpu-v1" || t == "vvm") {
+        $ret true;
+    }
+    $if (t == "x86_64-linux" || t == "x86_64-unknown-linux-gnu" || t == "aarch64-linux" || t == "aarch64-unknown-linux-gnu" || t == "riscv64-linux") {
+        $ret true;
+    }
+    $ret t == "x86_64-windows" || t == "aarch64-windows" || t == "x86_64-macos" || t == "aarch64-macos" || t == "x86_64-freebsd" || t == "aarch64-freebsd";
+}
+$fn: thread_value(t: str, zero: bool) -> bool {
+    $if (t == "auto") {
+        $ret true;
+    }
+    $var: int64 n <- h_parse_count(t);
+    $ret n > 0 || (zero && n == 0);
+}
+
+$fn: resolve_scopes(c: &mut Ctx) -> int64 {
+    $if (config_layer(c, "seal.share", "project") == "true" || config_layer(c, "seal.cross", "project") == "true") {
+        $ret bad_flag(c, "a project configuration may not turn the share or cross scope on");
+    }
+    $if (c.no_seal == 1 || c.seal == "off") {
+        $if (c.no_seal == 1 && c.seal_given == 1 && c.seal != "off") {
+            $ret bad_flag(c, "--seal and --no-seal contradict each other");
+        }
+        c.seal <- "";
+        $ret ST_OK;
+    }
+    $if (c.seal_given == 1) {
+        $ret ST_OK;
+    }
+    $var: str env <- ctx_env(c, "VETRA_SEAL");
+    $if (env.length > 0) {
+        $var: str list <- scope_list(env, "");
+        $if (list.length == 0) {
+            $ret bad_flag(c, "VETRA_SEAL takes off, or a comma list of internal, share and cross");
+        }
+        $if (list != "off") {
+            c.seal <- list;
+        }
+        $ret ST_OK;
+    }
+    $var: str out <- "";
+    $if (config_get(c, "seal.internal") == "true") {
+        out <- scope_list("internal", out);
+    }
+    $if (config_get(c, "seal.share") == "true") {
+        out <- scope_list("share", out);
+    }
+    $if (config_get(c, "seal.cross") == "true") {
+        out <- scope_list("cross", out);
+    }
+    c.seal <- out;
+    $ret ST_OK;
+}
+
+$fn: load_layers(c: &mut Ctx) -> int64 {
+    $var: str home <- home_folder(c);
+    $var: int64 status <- ST_OK;
+    $if (home.length > 0) {
+        status <- config_file(c, h_join(home, "config.yml"), "user");
+    }
+    $if (status == ST_OK && c.root.length > 0) {
+        status <- config_file(c, h_join(c.root, ".vetra/config.yml"), "project");
+    }
+    $var: uint64 i <- 0;
+    $while (status == ST_OK && i < c.overrides.len()) {
+        $var: str pair <- c.overrides[i];
+        $var: uint64 eq <- pair.find("=") as uint64;
+        $var: str key <- pair.slice(0, eq);
+        $if (!known_key(key)) {
+            $ret bad_flag(c, "--config: unknown key " + key);
+        }
+        config_add(c, key, unquoted(pair.slice(eq + 1, pair.length)), "flag");
+        i <- i + 1;
+    }
+    $ret status;
+}
+
+# applies -C, finds the workspace, reads the layers and checks every resolved value; 0, or the exit status after a refusal
+$fn: ctx_finish(c: &mut Ctx) -> int64 {
+    $if (c.format.length > 0) {
+        $if (!(c.format == "human" || c.format == "short" || c.format == "json" || c.format == "sarif")) {
+            $ret fail(c, "ERR_CLI_BAD_MESSAGE_FORMAT", "--message-format " + c.format);
+        }
+        $if (c.format == "json") {
+            c.json <- 1;
+        }
+        $if (c.format == "sarif") {
+            c.sarif <- 1;
+        }
+    }
+    $if (c.error_format.length > 0) {
+        $if (!(c.error_format == "human" || c.error_format == "short" || c.error_format == "json" || c.error_format == "sarif")) {
+            $ret fail(c, "ERR_CLI_BAD_MESSAGE_FORMAT", "--error-format " + c.error_format);
+        }
+        $if (c.error_format == "json") {
+            c.json <- 1;
+        }
+        $if (c.error_format == "sarif") {
+            c.sarif <- 1;
+        }
+    }
+    $if (c.sarif == 1) {
+        $ret bad_flag(c, "SARIF output is not built; nothing was done");
+    }
+    $if (c.folder.length > 0 && $sys_call(80, h_cstr(c.folder)) != 0) {
+        $ret bad_flag(c, "-C " + c.folder + ": cannot enter the folder");
+    }
+    $var: int64 status <- find_workspace(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    status <- load_layers(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    # profile
+    $var: str profile <- c.profile;
+    $if (profile.length == 0) {
+        profile <- ctx_env(c, "VETRA_PROFILE");
+    }
+    $if (profile.length > 0) {
+        $var: str n <- profile_name(profile);
+        $if (n.length == 0) {
+            $ret bad_flag(c, "unknown profile " + profile + suggestion(profile, "dev release realtime size_opt bootstrap baremetal") + " (profiles declared in a manifest are not read yet)");
+        }
+        profile <- n;
+    }
+    c.profile <- profile;
+    $var: str target <- c.target;
+    $if (target.length == 0) {
+        target <- ctx_env(c, "VETRA_TARGET");
+    }
+    $if (target.length > 0 && !known_target(target)) {
+        $ret bad_flag(c, "unknown target " + target + suggestion(target, "native x86_64 aarch64 riscv64 nvptx64 spirv64 vetra-mpu-v1 vvm"));
+    }
+    c.target <- target;
+    $if (c.mcpu.length > 0 && !(c.mcpu == "native" || c.mcpu == "znver4" || c.mcpu == "sapphirerapids" || c.mcpu == "neoverse-v2" || c.mcpu == "apple-m3")) {
+        $ret bad_flag(c, "unknown --mcpu " + c.mcpu);
+    }
+    $if (c.tier.length > 0 && !(c.tier == "auto" || (c.tier.length == 1 && c.tier.byte_at(0) >= 48 && c.tier.byte_at(0) <= 53))) {
+        $ret bad_flag(c, "--vmem-tier takes auto or 0 to 5");
+    }
+    $if (c.threads.length > 0) {
+        $if (!thread_value(c.threads, true)) {
+            $ret bad_flag(c, "--threads takes a count or auto");
+        }
+    } $else {
+        $var: str env <- ctx_env(c, "VETRA_THREADS");
+        $if (env.length > 0 && !thread_value(env, false)) {
+            $ret bad_flag(c, "VETRA_THREADS takes a positive count or auto");
+        }
+        c.threads <- env;
+        $if (env.length == 0) {
+            c.threads <- config_get(c, "build.jobs");
+            $if (c.threads.length > 0 && !thread_value(c.threads, true)) {
+                $ret bad_flag(c, "build.jobs takes a count or auto");
+            }
+        }
+    }
+    $if (c.color.length == 0) {
+        $if (ctx_env(c, "NO_COLOR").length > 0) {
+            c.color <- "never";
+        } $elif (ctx_env(c, "CLICOLOR_FORCE").length > 0 && ctx_env(c, "CLICOLOR_FORCE") != "0") {
+            c.color <- "always";
+        } $elif (ctx_env(c, "VETRA_COLOR").length > 0) {
+            c.color <- ctx_env(c, "VETRA_COLOR");
+        } $else {
+            c.color <- config_get(c, "term.color");
+        }
+    }
+    $if (!(c.color == "" || c.color == "auto" || c.color == "always" || c.color == "never")) {
+        $ret bad_flag(c, "color takes auto, always or never");
+    }
+    $var: str offline <- ctx_env(c, "VETRA_OFFLINE");
+    $if (offline == "1" || offline == "true" || config_get(c, "net.offline") == "true") {
+        c.offline <- 1;
+    }
+    $if (c.frozen == 1) {
+        c.locked <- 1;
+        c.offline <- 1;
+    }
+    $var: str engine <- config_get(c, "run.engine");
+    $if (!(engine == "" || engine == "auto" || engine == "native" || engine == "vm")) {
+        $ret bad_flag(c, "run.engine takes auto, native or vm");
+    }
+    $var: str indent <- config_get(c, "fmt.indent");
+    $if (!(indent == "" || indent == "4")) {
+        $ret bad_flag(c, "fmt.indent must stay 4");
+    }
+    $ret resolve_scopes(c);
+}
+
+# the folder of build outputs: --target-dir, VETRA_TARGET_DIR, build.target_dir, else target; relative names are below the workspace
+$fn: target_folder(c: &Ctx, flag: str) -> str {
+    $var: str t <- flag;
+    $if (t.length == 0) {
+        t <- ctx_env(c, "VETRA_TARGET_DIR");
+    }
+    $if (t.length == 0) {
+        t <- config_get(c, "build.target_dir");
+    }
+    $if (t.length == 0) {
+        t <- "target";
+    }
+    $ret t;
+}
+$fn: below_root(c: &Ctx, path: str) -> str {
+    $if (path.starts_with("/") || c.root.length == 0 || c.root == current_folder()) {
+        $ret path;
+    }
+    $ret h_join(c.root, path);
+}
+
+# a duration such as 500ms, 60s, 5m, 2h or 7d in whole seconds, rounded up; -1 for anything else
+$fn: duration_seconds(t: str) -> int64 {
+    $var: uint64 n <- 0;
+    $while (n < t.length && t.byte_at(n) >= 48 && t.byte_at(n) <= 57) {
+        n <- n + 1;
+    }
+    $var: int64 value <- h_parse_count(t.slice(0, n));
+    $if (value < 0 || value > 1000000000) {
+        $ret 0 - 1;
+    }
+    $var: str unit <- t.slice(n, t.length);
+    $if (unit == "ms") {
+        $ret (value + 999) / 1000;
+    }
+    $if (unit == "s" || unit == "") {
+        $ret value;
+    }
+    $if (unit == "m") {
+        $ret value * 60;
+    }
+    $if (unit == "h") {
+        $ret value * 3600;
+    }
+    $if (unit == "d") {
+        $ret value * 86400;
+    }
+    $ret 0 - 1;
+}
+
+$export: $all;

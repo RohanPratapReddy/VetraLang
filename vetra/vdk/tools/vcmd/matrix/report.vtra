@@ -1,0 +1,198 @@
+$lang: 6;
+# ============================================================================
+# report: the invocation record of `vetra`, its diagnostics (human or JSON lines) and the registered command line conditions.
+# Condition names, numbers and statuses are those of docs/cli (architecture document, Sections 1.2 and 6.4; makefile document, Section 5).
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+
+$const: int64 ST_OK <- 0;
+$const: int64 ST_FAILURE <- 1;
+$const: int64 ST_USAGE <- 2;
+
+$struct: Ctx {
+    $list[str] host;
+    str tools;
+    str program;
+    $list[str] seen;
+    $list[str] overrides;
+    str folder;
+    str workspace;
+    str profile;
+    str target;
+    str mcpu;
+    str tier;
+    str threads;
+    str color;
+    str format;
+    str error_format;
+    str seal;
+    uint64 seal_given;
+    uint64 no_seal;
+    uint64 json;
+    uint64 sarif;
+    uint64 verbose;
+    uint64 quiet;
+    uint64 offline;
+    uint64 locked;
+    uint64 frozen;
+    uint64 help;
+    uint64 errors;
+    uint64 warnings;
+    uint64 passthrough;
+    str root;
+    $list[str] keys;
+    $list[str] values;
+    $list[str] layers;
+}
+
+$fn: ctx_new() -> Ctx {
+    $var: $list[str] host <- [];
+    $var: $list[str] seen <- [];
+    $var: $list[str] overrides <- [];
+    $var: $list[str] keys <- [];
+    $var: $list[str] values <- [];
+    $var: $list[str] layers <- [];
+    $ret Ctx { host: host, tools: "", program: "vetra", seen: seen, overrides: overrides, folder: "", workspace: "", profile: "", target: "", mcpu: "", tier: "", threads: "", color: "", format: "", error_format: "", seal: "", seal_given: 0, no_seal: 0, json: 0, sarif: 0, verbose: 0, quiet: 0, offline: 0, locked: 0, frozen: 0, help: 0, errors: 0, warnings: 0, passthrough: 0, root: "", keys: keys, values: values, layers: layers };
+}
+
+# a variable of the environment of the caller; empty when it is not set
+$fn: ctx_env(c: &Ctx, name: str) -> str {
+    $var: uint64 i <- 0;
+    $while (i < c.host.len()) {
+        $var: str e <- c.host[i];
+        $if (e.length > name.length && e.starts_with(name) && e.byte_at(name.length) == 61) {
+            $ret e.slice(name.length + 1, e.length);
+        }
+        i <- i + 1;
+    }
+    $ret "";
+}
+
+$fn: json_text(s: str) -> str {
+    $var: $list[uint8] out <- [34];
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint8 b <- s.byte_at(i);
+        $if (b == 34 || b == 92) {
+            out.push(92);
+            out.push(b);
+        } $elif (b == 10) {
+            out.push(92);
+            out.push(110);
+        } $elif (b == 9) {
+            out.push(92);
+            out.push(116);
+        } $elif (b < 32) {
+            h_push_str(&mut out, "\\u00");
+            h_push_str(&mut out, h_hex(s.data + i, 1));
+        } $else {
+            out.push(b);
+        }
+        i <- i + 1;
+    }
+    out.push(34);
+    $ret h_str_range(&out, 0, out.len());
+}
+
+# "<number> <status>" of a registered condition; an unregistered name is a usage error without a number
+$fn: condition(name: str) -> str {
+    $if (name == "ERR_CLI_BAD_FLAG") { $ret "E9230 2"; }
+    $if (name == "ERR_CLI_UNKNOWN_COMMAND") { $ret "E9231 2"; }
+    $if (name == "ERR_CLI_MANIFEST_INVALID") { $ret "E9232 3"; }
+    $if (name == "ERR_CLI_BUILD_FILE_MISSING") { $ret "E9233 3"; }
+    $if (name == "ERR_CLI_BAD_CODEGEN_OPTION") { $ret "E9234 2"; }
+    $if (name == "ERR_CLI_RULE_FAILED") { $ret "E9237 1"; }
+    $if (name == "ERR_CLI_BAD_TARGET_TRIPLE") { $ret "E9239 2"; }
+    $if (name == "ERR_CLI_BAD_EMIT_KIND") { $ret "E9240 2"; }
+    $if (name == "ERR_CLI_OUTPUT_PATH_INVALID") { $ret "E9241 2"; }
+    $if (name == "ERR_CLI_NONDETERMINISTIC_BUILD") { $ret "E9243 7"; }
+    $if (name == "ERR_CLI_WORKSPACE_MEMBER_MISSING") { $ret "E9244 3"; }
+    $if (name == "ERR_CLI_UNKNOWN_PRINT_KEY") { $ret "E9245 2"; }
+    $if (name == "ERR_CLI_BAD_MESSAGE_FORMAT") { $ret "E9246 2"; }
+    $if (name == "ERR_CLI_CKPT_BAD_TARGET") { $ret "E9248 6"; }
+    $if (name == "ERR_CLI_CKPT_QUOTA_EXCEEDED") { $ret "E9252 6"; }
+    $if (name == "ERR_CLI_EXEC_BINARY_INVALID") { $ret "E9262 2"; }
+    $if (name == "ERR_CLI_BAREMETAL_NOT_RUNNABLE") { $ret "E9264 2"; }
+    $if (name == "ERR_CLI_CWD_INVALID") { $ret "E9266 2"; }
+    $if (name == "ERR_CLI_DEBUG_SESSION_DENIED") { $ret "E1-923000004 1"; }
+    $if (name == "ERR_CLI_PROFILE_CONFIG_INVALID") { $ret "E1-923000005 1"; }
+    $if (name == "ERR_CLI_PACKAGE_NAME_INVALID") { $ret "E1-923000008 2"; }
+    $if (name == "ERR_CLI_NEW_TARGET_EXISTS") { $ret "E1-923000009 2"; }
+    $if (name == "ERR_CLI_PUBLISH_REJECTED") { $ret "E1-923000012 3"; }
+    $if (name == "ERR_CLI_REGISTRY_UNREACHABLE") { $ret "E1-923000015 8"; }
+    # makefile ids are names without numbers
+    $if (name == "ERR_MK_023") { $ret "- 2"; }
+    # seal members are the numbers of the seal set; at build time they exit 1
+    $if (name == "ERR_SEAL_KEYSTORE_UNAVAILABLE") { $ret "E7652 1"; }
+    $ret "- 2";
+}
+
+$fn: diagnostic_line(c: &Ctx, severity: str, name: str, message: str) -> void {
+    $var: str record <- condition(name);
+    $var: uint64 space <- record.find(" ") as uint64;
+    $var: str number <- record.slice(0, space);
+    $if (c.json == 1) {
+        $var: str id <- "null";
+        $if (number != "-") {
+            id <- json_text(number);
+        }
+        h_out("{\"code\":" + json_text(name) + ",\"error_id\":" + id + ",\"severity\":" + json_text(severity) + ",\"message\":" + json_text(message) + ",\"file\":null,\"line\":null,\"col\":null,\"end_line\":null,\"end_col\":null,\"help\":null,\"fixits\":[],\"related\":[],\"rule\":null,\"package\":null,\"target\":null}\n");
+        $ret;
+    }
+    $var: str shown <- name;
+    $if (number != "-") {
+        shown <- "[" + number + "] " + name;
+    } $elif (name.starts_with("ERR_MK_")) {
+        shown <- "[" + name + "]";
+    }
+    $if (severity == "warning") {
+        shown <- "warning: " + shown;
+    }
+    h_err(shown + " " + message + "\n");
+}
+
+# reports a condition and returns its exit status
+$fn: fail(c: &mut Ctx, name: str, message: str) -> int64 {
+    c.errors <- c.errors + 1;
+    diagnostic_line(c, "error", name, message);
+    $var: str record <- condition(name);
+    $var: uint64 space <- record.find(" ") as uint64;
+    $ret h_parse_count(record.slice(space + 1, record.length));
+}
+$fn: bad_flag(c: &mut Ctx, message: str) -> int64 {
+    $ret fail(c, "ERR_CLI_BAD_FLAG", message);
+}
+# a word of the command matrix whose work is not built: nothing is done
+$fn: not_built(c: &mut Ctx, what: str) -> int64 {
+    $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", what + ": not built; nothing was done");
+}
+$fn: unbuilt_flag(c: &mut Ctx, flag: str) -> int64 {
+    $ret bad_flag(c, flag + ": this flag is not built; nothing was done");
+}
+# a seal, signing or key operation without a backend, in the form the seal commands print
+$fn: sealing_refused(c: &mut Ctx, what: str, reason: str) -> int64 {
+    c.errors <- c.errors + 1;
+    $if (c.json == 1) {
+        diagnostic_line(c, "error", "ERR_SEAL_KEYSTORE_UNAVAILABLE", what + ": " + reason);
+    } $else {
+        h_err(what + ": ERR_SEAL_KEYSTORE_UNAVAILABLE (E7652) " + reason + "\n");
+    }
+    $ret ST_FAILURE;
+}
+$fn: warn(c: &mut Ctx, name: str, message: str) -> void {
+    c.warnings <- c.warnings + 1;
+    diagnostic_line(c, "warning", name, message);
+}
+# the last record of a --json stream, so that a consumer can see that nothing was cut off
+$fn: summary(c: &Ctx, status: int64) -> void {
+    $if (c.json == 1 && c.passthrough == 0) {
+        $var: uint64 errors <- c.errors;
+        $if (status != 0 && errors == 0) {
+            errors <- 1;
+        }
+        h_out("{\"event\":\"summary\",\"errors\":" + str_from_u64(errors) + ",\"warnings\":" + str_from_u64(c.warnings) + ",\"exit\":" + str_from_u64(status as uint64) + "}\n");
+    }
+}
+
+$export: $all;

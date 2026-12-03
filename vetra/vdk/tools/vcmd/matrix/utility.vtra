@@ -1,0 +1,604 @@
+$lang: 6;
+# ============================================================================
+# utility: version, help, completions, explain, env and tools, and the words of the matrix that have no backend. The command table here is
+# the one source of the help text and the completion scripts.
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+$import: ./report::*;
+$import: ./install::*;
+$import: ./globals::*;
+
+$const: str GLOBAL_WORDS <- "--workspace --profile --target --mcpu --vmem-tier --threads --json --sarif --color --quiet --verbose --cwd --offline --locked --frozen --config --message-format --error-format --manifest-path --help --version --seal --no-seal";
+
+# "<word> <state> <synopsis>" where state is built, partly or waits (waits: refused until a backend exists)
+$fn: command_table() -> $list[str] {
+    $var: $list[str] t <- [];
+    t.push("make partly [TARGET...] [KEY=VALUE...] [-f F.vtramk] [-j N|auto] [-B] [-n] [-q] [-k] [-s] [--explain-rebuild] [--clean] [--dump-dag=dot|json] [--sandbox=off]");
+    t.push("build partly [INPUT.vtra] [-o OUT] [--emit=bin|vbf] [-O0..-O3] [--profile=dev|release] [--deterministic] [--locked]");
+    t.push("compile partly INPUT.vtra [-o OUT] [--emit=bin|vbf] [-O0..-O3] [-C opt-level=N] [--lto=off] [--check] [--lib] [--deterministic] [--from-vbf M] [--test] [--poison] [--privilege=off]");
+    t.push("check partly [INPUT.vtra] [--all] [--lib]");
+    t.push("emit-vbf partly INPUT.vtra [-o OUT.vbf] [--lib]");
+    t.push("emit-ir waits INPUT.vtra");
+    t.push("emit-asm waits INPUT.vtra");
+    t.push("emit-dcvbf waits INPUT.vtra");
+    t.push("link waits UNIT.vobj...");
+    t.push("print partly target-list | file-names INPUT [--emit=bin|vbf|vmar]");
+    t.push("run waits TARGET [-- APP_ARGS...]");
+    t.push("exec waits PROGRAM [-- APP_ARGS...]");
+    t.push("debug waits TARGET");
+    t.push("profile waits TARGET");
+    t.push("load_from waits checkpoint ID");
+    t.push("checkpoint waits list|inspect|verify|prune|export|import");
+    t.push("new partly NAME [--template=app|lib] [--lib|--bin] [--vcs=git|none] [--edition=2026] [--name=N] [--path=DIR]");
+    t.push("init partly [--template=app|lib] [--lib|--bin] [--edition=2026] [--force]");
+    t.push("pkg partly sync [--frozen-lockfile] | tree | verify [--strict-hashes] | publish --dry-run|--key=HEX --signature=HEX ; [--registry=[NAME=]DIR] [--trust=FILE]");
+    t.push("fmt built [--check] [--write] [--stdin] [--emit=files|stdout|diff] [--config=PATH] [--print-ident] [--ident=ID] [FILE|DIR...]");
+    t.push("lint partly [--deny-warnings] [--allow=R] [--warn=R] [--deny=R] [--forbid=R] [--list-rules] [--explain=R] [FILE|DIR...]");
+    t.push("doc partly --format=md|json [--output=DIR] [--document-private-items] [--no-deps] [FILE|DIR...]");
+    t.push("test partly [FILTER] [--all] [--list] [--exact] [--skip=F] [--include-ignored] [--timeout=DUR] [--fail-fast|--no-fail-fast] [--fail-if-empty] [--nocapture] [FILE|DIR...]");
+    t.push("bench waits [FILTER]");
+    t.push("fuzz waits TARGET");
+    t.push("translate partly INPUT --lang=llvm|c|cpp|java|rust -o OUT.vbf [--tree=TREE.json]");
+    t.push("cache partly --list-translate | --clean-translate | --clean-ckpt-expired [--dry-run] [--older-than=DUR]");
+    t.push("bootstrap waits [--stage=N]");
+    t.push("completions built bash|zsh|fish|powershell|elvish|nushell [--install] [--prefix=DIR]");
+    t.push("seal partly verify FILE --anchor KEY | inspect FILE");
+    t.push("keys partly fingerprint KEY");
+    t.push("vc waits issue|verify|revoke|show|export|csr|import|list|vrl");
+    t.push("dcvbf partly inspect M | verify M | strip-recovery M -o OUT");
+    t.push("vbf partly verify M [--level=safe|canonical] | lower M -o OUT | diff A B --level=bytes [--exit-code]");
+    t.push("inspect partly FILE");
+    t.push("vvm waits SUBCOMMAND...");
+    t.push("vre partly SUBCOMMAND...");
+    t.push("runtime partly verify");
+    t.push("image partly sha256|crc32c FILE...");
+    t.push("asm waits INPUT.vasm");
+    t.push("tools partly list [--group=G] | which TOOL | info TOOL");
+    t.push("clean partly [--target-dir=DIR] [--release|--profile=N] [--cache] [--dry-run]");
+    t.push("explain partly CODE");
+    t.push("env partly [--list | VARIABLE]");
+    t.push("version built [--verbose]");
+    t.push("metadata waits");
+    t.push("repl waits");
+    t.push("install waits NAME");
+    t.push("uninstall waits NAME");
+    $ret t;
+}
+$fn: entry_word(line: str) -> str {
+    $ret line.slice(0, line.find(" ") as uint64);
+}
+$fn: entry_state(line: str) -> str {
+    $var: str rest <- line.slice(line.find(" ") as uint64 + 1, line.length);
+    $var: int64 at <- rest.find(" ");
+    $if (at < 0) {
+        $ret rest;
+    }
+    $ret rest.slice(0, at as uint64);
+}
+$fn: entry_synopsis(line: str) -> str {
+    $var: str rest <- line.slice(line.find(" ") as uint64 + 1, line.length);
+    $var: int64 at <- rest.find(" ");
+    $if (at < 0) {
+        $ret "";
+    }
+    $ret rest.slice(at as uint64 + 1, rest.length);
+}
+$fn: find_command(word: str) -> str {
+    $var: $list[str] t <- command_table();
+    $var: uint64 i <- 0;
+    $while (i < t.len()) {
+        $if (entry_word(t[i]) == word) {
+            $ret t[i];
+        }
+        i <- i + 1;
+    }
+    $ret "";
+}
+$fn: command_words() -> str {
+    $var: $list[str] t <- command_table();
+    $var: str out <- "";
+    $var: uint64 i <- 0;
+    $while (i < t.len()) {
+        $if (i > 0) {
+            out <- out + " ";
+        }
+        out <- out + entry_word(t[i]);
+        i <- i + 1;
+    }
+    $ret out;
+}
+$fn: state_text(state: str) -> str {
+    $if (state == "built") {
+        $ret "built";
+    }
+    $if (state == "partly") {
+        $ret "partly built: other forms are refused";
+    }
+    $ret "not built: refuses and does nothing";
+}
+
+$fn: help_text(word: str) -> str {
+    $if (word.length > 0) {
+        $var: str line <- find_command(word);
+        $if (line.length > 0) {
+            $ret "vetra " + word + " " + entry_synopsis(line) + "\n  " + state_text(entry_state(line)) + "\n  global flags: " + GLOBAL_WORDS + "\n";
+        }
+    }
+    $var: str out <- "usage: vetra [GLOBAL_FLAGS] <COMMAND> [SUBCOMMAND] [COMMAND_FLAGS] [TARGET_OR_FILE...]\n       vetrac [GLOBAL_FLAGS] <build|compile|emit-ir|emit-asm|emit-vbf|emit-dcvbf|check|bootstrap|link|print|explain> ...\n\ncommands (* not built, refused):\n";
+    $var: $list[str] t <- command_table();
+    $var: uint64 i <- 0;
+    $while (i < t.len()) {
+        $var: str mark <- "  ";
+        $if (entry_state(t[i]) == "waits") {
+            mark <- "* ";
+        }
+        out <- out + mark + "vetra " + entry_word(t[i]) + " " + entry_synopsis(t[i]) + "\n";
+        i <- i + 1;
+    }
+    $ret out + "\nglobal flags: " + GLOBAL_WORDS + "\n";
+}
+
+# the next line of the stamp that the build wrote beside the helpers: commit, then date
+$fn: build_stamp(c: &Ctx, line: uint64) -> str {
+    $var: $list[uint8] data <- [];
+    $if (h_read_file(tool_path(c, "build_stamp"), 4096, &mut data) != H_READ_OK) {
+        $ret "unknown";
+    }
+    $var: $list[str] lines <- h_split(h_str_range(&data, 0, data.len()), 10);
+    $if (line >= lines.len() || lines[line].length == 0) {
+        $ret "unknown";
+    }
+    $ret lines[line];
+}
+$fn: print_version(c: &Ctx, verbose: bool) -> int64 {
+    $var: str commit <- build_stamp(c, 0);
+    $var: str date <- build_stamp(c, 1);
+    $if (c.json == 1) {
+        h_out("{\"event\":\"version\",\"tool\":\"vetra\",\"version\":\"unversioned\",\"commit\":" + json_text(commit) + ",\"date\":" + json_text(date) + ",\"host\":\"x86_64-unknown-linux-gnu\"}\n");
+        $ret ST_OK;
+    }
+    h_out("vetra unversioned (" + commit + " " + date + ") x86_64-unknown-linux-gnu\n");
+    $if (verbose) {
+        h_out("commit: " + commit + "\nbuild date: " + date + "\nbackend: compl x86_64-linux\nbootstrap stage: not recorded\nhost: x86_64-unknown-linux-gnu\nisa features: not probed\n");
+    }
+    $ret ST_OK;
+}
+$fn: version_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: bool verbose <- false;
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $if (a == "--verbose" || a == "-v") {
+            verbose <- true;
+            i <- i + 1;
+            $continue;
+        }
+        $var: int64 got <- global_flag(c, args, &mut i);
+        $if (got != 1) {
+            $if (got == 2) {
+                $ret ST_USAGE;
+            }
+            $ret bad_flag(c, a + ": version takes no such argument");
+        }
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $ret print_version(c, verbose || c.verbose > 0);
+}
+
+# ---- completions ----------------------------------------------------------------------------------------------------
+$const: str COMPLETION_MARK <- "# generated by vetra completions";
+$fn: completion_script(shell: str) -> str {
+    $var: str words <- command_words();
+    $var: str flags <- GLOBAL_WORDS;
+    $var: str head <- COMPLETION_MARK + "\n";
+    $if (shell == "bash") {
+        $ret head + "complete -o default -W \"" + words + " " + flags + "\" vetra vetrac\n";
+    }
+    $if (shell == "zsh") {
+        $ret "#compdef vetra vetrac\n" + head + "_arguments '1:command:(" + words + ")' '*:file:_files'\n";
+    }
+    $if (shell == "fish") {
+        $var: str out <- head + "complete -c vetra -n __fish_use_subcommand -a \"" + words + "\"\n";
+        $var: $list[str] all <- h_split(flags, 32);
+        $var: uint64 i <- 0;
+        $while (i < all.len()) {
+            out <- out + "complete -c vetra -l " + all[i].slice(2, all[i].length) + "\n";
+            i <- i + 1;
+        }
+        $ret out;
+    }
+    $var: $list[str] all <- h_split(words + " " + flags, 32);
+    $var: str quoted <- "";
+    $var: str spaced <- "";
+    $var: uint64 i <- 0;
+    $while (i < all.len()) {
+        $if (i > 0) {
+            quoted <- quoted + ", ";
+        }
+        quoted <- quoted + "'" + all[i] + "'";
+        spaced <- spaced + " " + all[i];
+        i <- i + 1;
+    }
+    $if (shell == "powershell") {
+        $ret head + "Register-ArgumentCompleter -Native -CommandName vetra, vetrac -ScriptBlock {\n    param($wordToComplete)\n    @(" + quoted + ") | Where-Object { $_ -like \"$wordToComplete*\" }\n}\n";
+    }
+    $if (shell == "elvish") {
+        $ret head + "set edit:completion:arg-completer[vetra] = {|@args| put" + spaced + " }\n";
+    }
+    $ret head + "def \"nu-complete vetra\" [] { [" + quoted + "] }\nexport extern vetra [command?: string@\"nu-complete vetra\", ...rest: string]\n";
+}
+$fn: completions_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: bool install <- false;
+    $var: str prefix <- "";
+    $var: $list[str] words <- [];
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: int64 got <- string_flag(c, args, &mut i, "--prefix", "--prefix", &mut prefix);
+        $if (got == 1) {
+            $continue;
+        }
+        $if (got == 2) {
+            $ret ST_USAGE;
+        }
+        $if (a == "--install") {
+            install <- true;
+            i <- i + 1;
+            $continue;
+        }
+        got <- global_flag(c, args, &mut i);
+        $if (got == 1) {
+            $continue;
+        }
+        $if (got == 2 || a.starts_with("-")) {
+            $ret bad_flag(c, a + ": unknown flag");
+        }
+        words.push(a);
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (words.len() != 1 || !(words[0] == "bash" || words[0] == "zsh" || words[0] == "fish" || words[0] == "powershell" || words[0] == "elvish" || words[0] == "nushell")) {
+        $ret bad_flag(c, "completions takes one of bash, zsh, fish, powershell, elvish, nushell");
+    }
+    $var: str shell <- words[0];
+    $var: str script <- completion_script(shell);
+    $if (!install) {
+        $if (prefix.length > 0) {
+            $ret bad_flag(c, "--prefix belongs to --install");
+        }
+        c.passthrough <- 1;
+        h_out(script);
+        $ret ST_OK;
+    }
+    $var: str base <- prefix;
+    $if (base.length == 0 && shell == "bash") {
+        base <- ctx_env(c, "XDG_DATA_HOME");
+    }
+    $if (base.length == 0) {
+        base <- ctx_env(c, "HOME");
+        $if (shell == "bash" && base.length > 0) {
+            base <- h_join(base, ".local/share");
+        }
+    }
+    $if (!base.starts_with("/") && prefix.length == 0) {
+        $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", "no home folder to install into; give --prefix");
+    }
+    $var: str file <- "";
+    $if (shell == "bash") {
+        file <- h_join(base, "bash-completion/completions/vetra");
+    } $elif (shell == "zsh") {
+        file <- h_join(base, ".zfunc/_vetra");
+    } $elif (shell == "fish") {
+        file <- h_join(base, ".config/fish/completions/vetra.fish");
+    } $else {
+        $ret bad_flag(c, "--install has no standard folder for " + shell + "; redirect the script instead");
+    }
+    $var: int64 kind <- h_stat(file).kind;
+    $if (kind != H_MISSING) {
+        $var: $list[uint8] old <- [];
+        $if (kind != H_FILE || h_read_file(file, 1048576, &mut old) != H_READ_OK || !h_str_range(&old, 0, old.len()).contains(COMPLETION_MARK)) {
+            $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", file + " exists and was not written by vetra");
+        }
+    }
+    $var: $list[uint8] bytes <- h_bytes(script);
+    $if (!h_mkdir_all(h_parent(file)) || !h_write_atomic(file, &bytes, 420)) {
+        $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", file + " cannot be written");
+    }
+    h_err("installed " + file + "\n");
+    $ret ST_OK;
+}
+
+# ---- explain ----------------------------------------------------------------------------------------------------
+$fn: explain_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: $list[str] words <- [];
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: int64 got <- global_flag(c, args, &mut i);
+        $if (got == 1) {
+            $continue;
+        }
+        $if (got == 2 || a.starts_with("-")) {
+            $ret bad_flag(c, a + ": unknown flag");
+        }
+        words.push(a);
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (words.len() != 1) {
+        $ret bad_flag(c, "explain takes one code");
+    }
+    $var: $list[uint8] data <- [];
+    $if (h_read_file(tool_path(c, "explain_catalogue"), 4194304, &mut data) != H_READ_OK) {
+        $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", "the explanation catalogue is not part of this installation");
+    }
+    $var: $list[str] lines <- h_split(h_str_range(&data, 0, data.len()), 10);
+    $var: bool found <- false;
+    i <- 0;
+    $while (i < lines.len()) {
+        $var: $list[str] f <- h_split(lines[i], 9);
+        i <- i + 1;
+        $if (f.len() != 4 || !(f[0] == words[0] || f[1] == words[0])) {
+            $continue;
+        }
+        found <- true;
+        $if (c.json == 1) {
+            h_out("{\"event\":\"explain\",\"name\":" + json_text(f[0]) + ",\"code\":" + json_text(f[1]) + ",\"exit\":" + json_text(f[2]) + ",\"condition\":" + json_text(f[3]) + "}\n");
+        } $else {
+            $var: str title <- f[0];
+            $if (f[1] != "-") {
+                title <- f[1] + " " + f[0];
+            }
+            h_out(title + "\n  " + f[3] + "\n");
+            $if (f[2] != "-") {
+                h_out("  exit status: " + f[2] + "\n");
+            }
+        }
+    }
+    $if (!found) {
+        $ret bad_flag(c, "no explanation is recorded for " + words[0]);
+    }
+    $ret ST_OK;
+}
+
+# ---- env -----------------------------------------------------------------------------------------------------------
+$fn: env_value(c: &Ctx, name: str) -> str {
+    $if (name == "VETRA_HOME") {
+        $ret home_folder(c);
+    }
+    $if (name == "VETRA_CACHE_DIR") {
+        $var: str v <- ctx_env(c, name);
+        $if (v.length > 0 || home_folder(c).length == 0) {
+            $ret v;
+        }
+        $ret h_join(home_folder(c), "cache");
+    }
+    $if (name == "VETRA_TARGET") {
+        $if (c.target.length > 0) {
+            $ret c.target;
+        }
+        $ret "native";
+    }
+    $if (name == "VETRA_PROFILE") {
+        $if (c.profile.length > 0) {
+            $ret c.profile;
+        }
+        $ret "dev";
+    }
+    $if (name == "VETRA_THREADS") {
+        $if (c.threads.length > 0) {
+            $ret c.threads;
+        }
+        $ret "auto";
+    }
+    $if (name == "VETRA_TARGET_DIR") {
+        $ret target_folder(c, "");
+    }
+    $if (name == "VETRA_WORKSPACE") {
+        $if (c.root.length == 0) {
+            $ret "";
+        }
+        $ret h_join(c.root, "registrar.pkg.yml");
+    }
+    $if (name == "VETRA_ENGINE") {
+        $var: str v <- ctx_env(c, name);
+        $if (v.length == 0) {
+            v <- config_get(c, "run.engine");
+        }
+        $if (v.length == 0) {
+            v <- "native";
+        }
+        $ret v;
+    }
+    $if (name == "VETRA_SEAL") {
+        $if (c.seal.length > 0) {
+            $ret c.seal;
+        }
+        $ret "off";
+    }
+    $if (name == "SEAL_KEY_BACKEND") {
+        $ret "none";
+    }
+    $if (name == "VETRA_TOOLS") {
+        $ret c.tools;
+    }
+    $if (name == "VMEM_TIERS") {
+        $ret "not probed";
+    }
+    $ret "";
+}
+$const: str ENV_NAMES <- "VETRA_HOME VETRA_CACHE_DIR VETRA_TARGET VETRA_PROFILE VETRA_THREADS VETRA_TARGET_DIR VETRA_WORKSPACE VETRA_ENGINE VETRA_SEAL SEAL_KEY_BACKEND VETRA_TOOLS VMEM_TIERS";
+$fn: env_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: bool list <- false;
+    $var: $list[str] words <- [];
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $if (a == "--list") {
+            list <- true;
+            i <- i + 1;
+            $continue;
+        }
+        $var: int64 got <- global_flag(c, args, &mut i);
+        $if (got == 1) {
+            $continue;
+        }
+        $if (got == 2 || a.starts_with("-")) {
+            $ret bad_flag(c, a + ": unknown flag");
+        }
+        words.push(a);
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $var: $list[str] names <- h_split(ENV_NAMES, 32);
+    $if (words.len() > 1 || (words.len() == 1 && (list || !listed(&names, words[0])))) {
+        $ret bad_flag(c, "env takes --list or one of: " + ENV_NAMES);
+    }
+    $if (words.len() == 1) {
+        h_out(env_value(c, words[0]) + "\n");
+        $ret ST_OK;
+    }
+    $if (c.json == 1) {
+        h_out("{\"event\":\"env\"");
+    }
+    i <- 0;
+    $while (i < names.len()) {
+        $if (c.json == 1) {
+            h_out("," + json_text(names[i]) + ":" + json_text(env_value(c, names[i])));
+        } $elif (list) {
+            h_out(names[i] + "\n");
+        } $else {
+            h_out(names[i] + "=" + env_value(c, names[i]) + "\n");
+        }
+        i <- i + 1;
+    }
+    $if (c.json == 1) {
+        h_out("}\n");
+    }
+    $ret ST_OK;
+}
+
+# ---- tools -----------------------------------------------------------------------------------------------------
+# "<name> <group> <role>"
+$fn: tool_table() -> $list[str] {
+    $var: $list[str] t <- [];
+    t.push("compl build the main compiler");
+    t.push("vmake build the build driver (vetra make)");
+    t.push("vpackage build packages in folder registries (vetra pkg)");
+    t.push("vtra_lower build translation of foreign input into VBF");
+    t.push("vfmt doc the formatter");
+    t.push("vlint doc the linter");
+    t.push("vetradoc doc the documentation generator");
+    t.push("vtest test the test runner");
+    t.push("vdigest image digests and byte comparison");
+    t.push("var image archives");
+    t.push("vre run the runtime launcher");
+    t.push("vvm run the virtual machine launcher");
+    t.push("mvc build the minimal compiler");
+    t.push("vetra_core seal verification and inspection of sealed containers");
+    $ret t;
+}
+$fn: tool_status(c: &Ctx, name: str) -> str {
+    $if (tool_present(c, name)) {
+        $ret "IMPLEMENTED";
+    }
+    $ret "ABSENT";
+}
+$fn: tools_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: str group <- "";
+    $var: $list[str] words <- [];
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: int64 got <- string_flag(c, args, &mut i, "--group", "--group", &mut group);
+        $if (got == 0) {
+            got <- global_flag(c, args, &mut i);
+        }
+        $if (got == 1) {
+            $continue;
+        }
+        $if (got == 2 || a.starts_with("-")) {
+            $ret bad_flag(c, a + ": unknown flag");
+        }
+        words.push(a);
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (!(group == "" || group == "build" || group == "run" || group == "debug" || group == "image" || group == "test" || group == "doc" || group == "bootstrap" || group == "seal" || group == "vbf")) {
+        $ret bad_flag(c, "unknown --group " + group);
+    }
+    $if (words.len() == 0 || !(words[0] == "list" || words[0] == "which" || words[0] == "info")) {
+        $ret bad_flag(c, "tools takes list, which or info");
+    }
+    $var: bool list <- words[0] == "list";
+    $if ((list && words.len() != 1) || (!list && words.len() != 2)) {
+        $ret bad_flag(c, "tools " + words[0] + ": wrong number of arguments");
+    }
+    $var: $list[str] t <- tool_table();
+    $var: bool found <- false;
+    i <- 0;
+    $while (i < t.len()) {
+        $var: str name <- entry_word(t[i]);
+        $var: str kind <- entry_state(t[i]);
+        $var: str role <- entry_synopsis(t[i]);
+        i <- i + 1;
+        $if ((list && group.length > 0 && kind != group) || (!list && name != words[1])) {
+            $continue;
+        }
+        found <- true;
+        $if (words[0] == "which") {
+            $if (!tool_present(c, name)) {
+                $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", name + " is not part of this installation");
+            }
+            h_out(tool_path(c, name) + "\n");
+        } $elif (c.json == 1) {
+            h_out("{\"event\":\"tool\",\"name\":" + json_text(name) + ",\"group\":" + json_text(kind) + ",\"role\":" + json_text(role) + ",\"status\":" + json_text(tool_status(c, name)) + "}\n");
+        } $else {
+            h_out(name + "  " + kind + "  " + tool_status(c, name) + "  " + role + "\n");
+        }
+    }
+    $if (!list && !found) {
+        $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "unknown tool " + words[1]);
+    }
+    $ret ST_OK;
+}
+
+# words of the matrix without a backend: the global flags are still checked, then the command refuses
+$fn: waiting_command(c: &mut Ctx, word: str, args: &$list[str]) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < args.len() && args[i] != "--") {
+        $var: int64 got <- global_flag(c, args, &mut i);
+        $if (got == 2) {
+            $ret ST_USAGE;
+        }
+        $if (got == 0) {
+            i <- i + 1;
+        }
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (word == "asm") {
+        $ret not_built(c, "vetra asm (it waits on the virtual machine)");
+    }
+    $ret not_built(c, "vetra " + word);
+}
+
+$export: $all;

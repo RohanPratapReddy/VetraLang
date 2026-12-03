@@ -1,0 +1,169 @@
+$lang: 6;
+# ============================================================================
+# install: where the helper programs are and how they are started. A helper is a regular file in the folder vetra_libexec beside the running
+# `vetra`; PATH, the current folder and environment variables are never searched. Arguments are passed as a vector, no shell is used.
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+$import: ./report::*;
+
+# the folder of the running program, from the kernel's record of it; empty when it cannot be read
+$fn: own_folder() -> str {
+    $var: int64 buf <- $sys_mmap(8192);
+    $var: int64 n <- $sys_call(89, h_cstr("/proc/self/exe"), buf as ptr, 4096);
+    $if (n <= 0 || n >= 4096) {
+        $ret "";
+    }
+    store_u8((buf as ptr) + n, 0);
+    $ret h_parent(h_str(buf as ptr));
+}
+$fn: current_folder() -> str {
+    $var: int64 buf <- $sys_mmap(8192);
+    $var: int64 n <- $sys_call(79, buf as ptr, 4096);
+    $if (n <= 1) {
+        $ret "";
+    }
+    $ret h_str(buf as ptr);
+}
+$fn: absolute_path(path: str) -> str {
+    $if (path.starts_with("/")) {
+        $ret path;
+    }
+    $var: str tail <- path;
+    $while (tail.starts_with("./")) {
+        tail <- tail.slice(2, tail.length);
+    }
+    $if (tail == "" || tail == ".") {
+        $ret current_folder();
+    }
+    $ret h_join(current_folder(), tail);
+}
+# a positional argument that a tool could read as a flag is given as a path
+$fn: as_path(path: str) -> str {
+    $if (path.starts_with("-")) {
+        $ret "./" + path;
+    }
+    $ret path;
+}
+$fn: tool_path(c: &Ctx, name: str) -> str {
+    $ret h_join(c.tools, name);
+}
+$fn: tool_present(c: &Ctx, name: str) -> bool {
+    $ret c.tools.length > 0 && h_stat(tool_path(c, name)).kind == H_FILE;
+}
+
+# the environment of a helper: that of the caller without the variables that steer loaders, interpreters or a signature verifier, without
+# registry credentials, and with PWD naming the folder the helper starts in
+$fn: child_environment(c: &Ctx) -> $list[str] {
+    $var: $list[str] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < c.host.len()) {
+        $var: str e <- c.host[i];
+        i <- i + 1;
+        $if (e.starts_with("LD_") || e.starts_with("DYLD_") || e.starts_with("PYTHON") || e.starts_with("VETRA_VERIFIER=") || e.starts_with("VETRA_REGISTRY_TOKEN") || e.starts_with("PWD=")) {
+            $continue;
+        }
+        out.push(e);
+    }
+    out.push("PWD=" + current_folder());
+    $ret out;
+}
+
+# runs args[0], a full path, and waits. With quiet_output the standard output of the program goes to the standard error, which keeps the
+# standard output of a --json invocation free of other text.
+$fn: spawn(c: &Ctx, args: &$list[str], quiet_output: bool) -> int64 {
+    $var: $list[str] env <- child_environment(c);
+    $var: int64 block <- $sys_mmap(((args.len() + env.len() + 2) * 8) as int64);
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        store_i64((block as ptr) + i * 8, h_cstr(args[i]) as int64);
+        i <- i + 1;
+    }
+    store_i64((block as ptr) + args.len() * 8, 0);
+    $var: ptr environment <- (block as ptr) + (args.len() + 1) * 8;
+    i <- 0;
+    $while (i < env.len()) {
+        store_i64(environment + i * 8, h_cstr(env[i]) as int64);
+        i <- i + 1;
+    }
+    store_i64(environment + env.len() * 8, 0);
+    $var: ptr program <- h_cstr(args[0]);
+    $var: int64 child <- h_fork();
+    $if (child == 0) {
+        $if (quiet_output) {
+            $sys_call(33, 2, 1);
+        }
+        $sys_call(59, program, block as ptr, environment);
+        $sys_exit(127);
+    }
+    $ret h_wait(child);
+}
+
+# starts the helper `name` with the given arguments; a helper that is not part of this installation is a refusal
+$fn: run_tool(c: &mut Ctx, name: str, args: &$list[str], quiet_output: bool) -> int64 {
+    $if (!tool_present(c, name)) {
+        $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", name + " is not part of this installation (looked in " + c.tools + "); build it with vcmd/build_front.sh");
+    }
+    $var: $list[str] full <- [tool_path(c, name)];
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        full.push(args[i]);
+        i <- i + 1;
+    }
+    $if (c.verbose > 1) {
+        h_err("vetra: " + full[0] + "\n");
+    }
+    $var: int64 status <- spawn(c, &full, quiet_output);
+    $if (status < 0 || status == 127) {
+        $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", name + " could not be started");
+    }
+    $ret status;
+}
+
+# true when every step from `base` down the relative path is a real folder (no symbolic link)
+$fn: real_folders(base: str, relative: str) -> bool {
+    $var: $list[str] parts <- h_split(relative, 47);
+    $var: str at <- base;
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $if (parts[i].length > 0 && parts[i] != ".") {
+            at <- h_join(at, parts[i]);
+            $if (h_stat(at).kind != H_DIR) {
+                $ret false;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+# a relative path that cannot leave its base
+$fn: stays_below(path: str) -> bool {
+    $if (path.length == 0 || path.starts_with("/")) {
+        $ret false;
+    }
+    $var: $list[str] parts <- h_split(path, 47);
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $if (parts[i] == "..") {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+# an output may be written when nothing or a regular file is there: never through a symbolic link, never over a source
+$fn: output_allowed(c: &mut Ctx, path: str) -> int64 {
+    $if (path.length == 0 || path.ends_with(".vtra") || path.ends_with(".vtramk") || path.ends_with("registrar.pkg.yml") || path.ends_with("pkg.lock")) {
+        $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", path + ": an output never replaces a source, build file, manifest or lock");
+    }
+    $var: int64 kind <- h_stat(path).kind;
+    $if (kind != H_MISSING && kind != H_FILE) {
+        $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", path + ": not a regular file (a link or folder is there)");
+    }
+    $if (h_stat(h_parent(path)).kind == H_MISSING) {
+        $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", path + ": the folder does not exist");
+    }
+    $ret ST_OK;
+}
+
+$export: $all;

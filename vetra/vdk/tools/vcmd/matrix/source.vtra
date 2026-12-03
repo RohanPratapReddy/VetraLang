@@ -1,0 +1,554 @@
+$lang: 6;
+# ============================================================================
+# source: fmt, lint, doc, test and translate (docs/cli architecture document, Sections 3.3 to 3.5). The work is done by the helpers vfmt,
+# vlint, vetradoc, vtest and vtra_lower. Their unknown flags are not relied upon: every flag is checked here first.
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+$import: ../../tool_support/source_units::*;
+$import: ./report::*;
+$import: ./install::*;
+$import: ./globals::*;
+$import: ./compile::*;
+
+# the sources named on the command line, folders expanded; links are never followed
+$fn: gather(c: &mut Ctx, inputs: &$list[str], files: &mut $list[str]) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < inputs.len()) {
+        $if (!su_sources(inputs[i], 0, files)) {
+            $ret bad_flag(c, inputs[i] + ": not a readable source file or folder");
+        }
+        i <- i + 1;
+    }
+    $ret ST_OK;
+}
+$fn: default_folders(c: &Ctx, with_tests: bool, inputs: &mut $list[str]) -> void {
+    $if (c.root.length == 0) {
+        $ret;
+    }
+    $var: str s <- below_root(c, "src");
+    $if (h_stat(s).kind == H_DIR) {
+        inputs.push(s);
+    }
+    $var: str t <- below_root(c, "tests");
+    $if (with_tests && h_stat(t).kind == H_DIR) {
+        inputs.push(t);
+    }
+}
+$fn: append(to: &mut $list[str], from: &$list[str]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < from.len()) {
+        to.push(from[i]);
+        i <- i + 1;
+    }
+}
+
+$fn: fmt_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: $list[str] pass <- [];
+    $var: $list[str] inputs <- [];
+    $var: bool check <- false;
+    $var: bool write <- false;
+    $var: bool stdin <- false;
+    $var: bool ident <- false;
+    $var: str emit <- "";
+    $var: str config <- "";
+    $var: str identity <- "";
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        # --config=<path> belongs to the formatter; --config key=value stays a configuration override
+        $if (a.starts_with("--config=") && a.slice(9, a.length).find("=") < 0) {
+            config <- a.slice(9, a.length);
+            i <- i + 1;
+            $continue;
+        }
+        $var: int64 got <- string_flag(c, args, &mut i, "--emit", "--emit", &mut emit);
+        $if (got == 0) {
+            got <- string_flag(c, args, &mut i, "--ident", "--ident", &mut identity);
+        }
+        $if (got == 1) {
+            $continue;
+        }
+        $if (got == 2) {
+            $ret ST_USAGE;
+        }
+        $if (a == "--check") {
+            check <- true;
+        } $elif (a == "--write") {
+            write <- true;
+        } $elif (a == "--stdin") {
+            stdin <- true;
+        } $elif (a == "--print-ident") {
+            ident <- true;
+        } $elif (a == "--files" || a.starts_with("--files=")) {
+            $ret unbuilt_flag(c, "--files (name the files or folders)");
+        } $else {
+            got <- global_flag(c, args, &mut i);
+            $if (got == 1) {
+                $continue;
+            }
+            $if (got == 2) {
+                $ret ST_USAGE;
+            }
+            $if (a.starts_with("-")) {
+                $ret bad_flag(c, a + ": unknown flag");
+            }
+            inputs.push(a);
+        }
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (c.seal.length > 0) {
+        warn(c, "W_CLI_SEAL_IGNORED", "vetra fmt has no seal behaviour");
+    }
+    $if (!(emit == "" || emit == "files" || emit == "stdout" || emit == "diff")) {
+        $ret bad_flag(c, "--emit takes files, stdout or diff");
+    }
+    $if (check && (write || emit == "files")) {
+        $ret bad_flag(c, "--check writes nothing");
+    }
+    $if (ident) {
+        $var: $list[str] one <- ["--print-ident"];
+        $ret run_tool(c, "vfmt", &one, c.json == 1);
+    }
+    $if (identity.length > 0) {
+        pass.push("--ident=" + identity);
+    }
+    $if (check) {
+        pass.push("--check");
+    }
+    $if (write) {
+        pass.push("--write");
+    }
+    $if (emit.length > 0) {
+        pass.push("--emit=" + emit);
+    }
+    $if (config.length > 0) {
+        pass.push("--config=" + config);
+    }
+    $if (c.json == 1) {
+        pass.push("--json");
+    }
+    $if (stdin) {
+        $if (inputs.len() > 0 || write) {
+            $ret bad_flag(c, "--stdin takes no file and writes nothing");
+        }
+        pass.push("--stdin");
+        $ret run_tool(c, "vfmt", &pass, false);
+    }
+    $var: bool expanded <- inputs.len() == 0;
+    $var: uint64 k <- 0;
+    $while (k < inputs.len()) {
+        $var: int64 kind <- h_stat(inputs[k]).kind;
+        $if (kind == H_DIR) {
+            expanded <- true;
+        } $elif (kind == H_OTHER && (write || emit == "files")) {
+            $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", inputs[k] + ": a link is never written through");
+        }
+        k <- k + 1;
+    }
+    $if (inputs.len() == 0) {
+        default_folders(c, true, &mut inputs);
+    }
+    $if (inputs.len() == 0) {
+        $ret bad_flag(c, "fmt: no input and no registrar.pkg.yml here");
+    }
+    $if (expanded && !(check || write || emit.length > 0)) {
+        $ret bad_flag(c, "fmt over folders needs --check, --write or --emit");
+    }
+    $var: $list[str] files <- [];
+    k <- 0;
+    $while (k < inputs.len()) {
+        $if (h_stat(inputs[k]).kind == H_DIR) {
+            $if (!su_sources(inputs[k], 0, &mut files)) {
+                $ret bad_flag(c, inputs[k] + ": cannot be read");
+            }
+        } $else {
+            files.push(inputs[k]);
+        }
+        k <- k + 1;
+    }
+    $if (files.len() == 0) {
+        $ret ST_OK;
+    }
+    k <- 0;
+    $while (k < files.len()) {
+        pass.push(as_path(files[k]));
+        k <- k + 1;
+    }
+    $ret run_tool(c, "vfmt", &pass, false);
+}
+
+$fn: lint_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: $list[str] pass <- [];
+    $var: $list[str] inputs <- [];
+    $var: bool info <- false;
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: str v <- "";
+        $var: str level <- "";
+        $var: int64 got <- 0;
+        $if (a == "--allow" || a.starts_with("--allow=")) {
+            level <- "--allow";
+        } $elif (a == "--warn" || a.starts_with("--warn=")) {
+            level <- "--warn";
+        } $elif (a == "--deny" || a.starts_with("--deny=")) {
+            level <- "--deny";
+        } $elif (a == "--forbid" || a.starts_with("--forbid=")) {
+            level <- "--forbid";
+        } $elif (a == "--explain" || a.starts_with("--explain=")) {
+            level <- "--explain";
+            info <- true;
+        }
+        $if (level.length > 0) {
+            got <- take_value(args, &mut i, level, &mut v);
+            $if (got != 1 || v.length == 0) {
+                $ret bad_flag(c, level + " needs a rule");
+            }
+            pass.push(level + "=" + v);
+            $continue;
+        }
+        $if (a == "--deny-warnings") {
+            pass.push(a);
+        } $elif (a == "--list-rules") {
+            pass.push(a);
+            info <- true;
+        } $elif (a == "--fix" || a == "--allow-dirty" || a == "--cap-lints" || a.starts_with("--cap-lints=")) {
+            $ret unbuilt_flag(c, a);
+        } $else {
+            got <- global_flag(c, args, &mut i);
+            $if (got == 1) {
+                $continue;
+            }
+            $if (got == 2) {
+                $ret ST_USAGE;
+            }
+            $if (a.starts_with("-")) {
+                $ret bad_flag(c, a + ": unknown flag");
+            }
+            inputs.push(a);
+        }
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (c.seal.length > 0) {
+        warn(c, "W_CLI_SEAL_IGNORED", "vetra lint has no seal behaviour");
+    }
+    # configured levels first, so that the command line has the last word
+    $var: $list[str] full <- [];
+    $var: uint64 k <- 0;
+    $while (k < c.keys.len()) {
+        $if (c.keys[k].starts_with("lint.level.")) {
+            $var: str value <- c.values[k];
+            $if (!(value == "allow" || value == "warn" || value == "deny" || value == "forbid")) {
+                $ret bad_flag(c, c.keys[k] + " takes allow, warn, deny or forbid");
+            }
+            full.push("--" + value + "=" + c.keys[k].slice(11, c.keys[k].length));
+        }
+        k <- k + 1;
+    }
+    append(&mut full, &pass);
+    $if (c.json == 1) {
+        full.push("--message-format=json");
+        # the linter writes its own summary record
+        c.passthrough <- 1;
+    } $elif (c.format == "short" || c.error_format == "short") {
+        full.push("--message-format=short");
+    }
+    $if (info) {
+        c.passthrough <- 1;
+        $ret run_tool(c, "vlint", &full, false);
+    }
+    $if (inputs.len() == 0) {
+        default_folders(c, true, &mut inputs);
+    }
+    $if (inputs.len() == 0) {
+        c.passthrough <- 0;
+        $ret bad_flag(c, "lint: no input and no registrar.pkg.yml here");
+    }
+    k <- 0;
+    $while (k < inputs.len()) {
+        full.push(as_path(inputs[k]));
+        k <- k + 1;
+    }
+    $ret run_tool(c, "vlint", &full, false);
+}
+
+$fn: doc_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: str format <- "";
+    $var: str output <- "";
+    $var: bool private <- false;
+    $var: $list[str] inputs <- [];
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: int64 got <- string_flag(c, args, &mut i, "--format", "--format", &mut format);
+        $if (got == 0) {
+            got <- string_flag(c, args, &mut i, "--output", "--output", &mut output);
+        }
+        $if (got == 1) {
+            $continue;
+        }
+        $if (got == 2) {
+            $ret ST_USAGE;
+        }
+        $if (a == "--document-private-items") {
+            private <- true;
+        } $elif (a == "--no-deps") {
+            # dependencies are never documented
+            private <- private;
+        } $elif (a == "--open" || a == "--test" || a == "--theme" || a.starts_with("--theme=")) {
+            $ret unbuilt_flag(c, a);
+        } $else {
+            got <- global_flag(c, args, &mut i);
+            $if (got == 1) {
+                $continue;
+            }
+            $if (got == 2) {
+                $ret ST_USAGE;
+            }
+            $if (a.starts_with("-")) {
+                $ret bad_flag(c, a + ": unknown flag");
+            }
+            inputs.push(a);
+        }
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (c.seal.length > 0) {
+        warn(c, "W_CLI_SEAL_IGNORED", "vetra doc has no seal behaviour");
+    }
+    $if (format == "html" || format == "") {
+        $ret bad_flag(c, "HTML documentation is not built: pass --format=md or --format=json");
+    }
+    $if (format != "md" && format != "json") {
+        $ret bad_flag(c, "--format takes html, md or json");
+    }
+    $var: bool packaged <- inputs.len() == 0;
+    $if (packaged) {
+        default_folders(c, false, &mut inputs);
+    }
+    $if (inputs.len() == 0) {
+        $ret bad_flag(c, "doc: no input and no registrar.pkg.yml here");
+    }
+    $var: $list[str] full <- ["--format=" + format];
+    $if (private) {
+        full.push("--document-private-items");
+    }
+    $if (output.length == 0 && packaged) {
+        output <- below_root(c, h_join(target_folder(c, ""), "doc"));
+    }
+    $if (output.length > 0) {
+        status <- ensure_folder(c, output);
+        $if (status != ST_OK) {
+            $ret status;
+        }
+        $var: str file <- h_join(output, "api." + format);
+        status <- output_allowed(c, file);
+        $if (status != ST_OK) {
+            $ret status;
+        }
+        h_unlink(file);
+        full.push("--output=" + file);
+    }
+    $var: uint64 k <- 0;
+    $while (k < inputs.len()) {
+        full.push(as_path(inputs[k]));
+        k <- k + 1;
+    }
+    $var: bool data <- output.length == 0;
+    $if (data) {
+        c.passthrough <- 1;
+    }
+    $ret run_tool(c, "vetradoc", &full, !data && c.json == 1);
+}
+
+$fn: test_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: $list[str] pass <- [];
+    $var: $list[str] words <- [];
+    $var: str timeout <- "";
+    $var: str threads <- "";
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: str v <- "";
+        $var: int64 got <- take_value(args, &mut i, "--skip", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) {
+                $ret bad_flag(c, "--skip needs a filter");
+            }
+            pass.push("--skip=" + v);
+            $continue;
+        }
+        got <- string_flag(c, args, &mut i, "--timeout", "--timeout", &mut timeout);
+        $if (got == 0) {
+            got <- string_flag(c, args, &mut i, "--test-threads", "--test-threads", &mut threads);
+        }
+        $if (got == 1) {
+            $continue;
+        }
+        $if (got == 2) {
+            $ret ST_USAGE;
+        }
+        $if (a == "--list" || a == "--exact" || a == "--fail-fast" || a == "--fail-if-empty" || a == "--nocapture") {
+            pass.push(a);
+        } $elif (a == "--include-ignored") {
+            pass.push("--ignored");
+        } $elif (a == "--no-fail-fast" || a == "--all") {
+            # every test of every source runs by default
+            i <- i;
+        } $elif (a == "--ignored" || a == "--shuffle" || a == "--coverage" || a == "--sarif" || a == "--doc" || a == "--sched-fuzz" || a == "--deadlock-check" || a == "--vmem-ecc-inject" || a == "--ckpt-roundtrip" || a == "--junit" || a.starts_with("--junit=") || a == "--seed" || a.starts_with("--seed=") || a == "--package" || a.starts_with("--package=")) {
+            $ret unbuilt_flag(c, a);
+        } $else {
+            got <- global_flag(c, args, &mut i);
+            $if (got == 1) {
+                $continue;
+            }
+            $if (got == 2) {
+                $ret ST_USAGE;
+            }
+            $if (a.starts_with("-")) {
+                $ret bad_flag(c, a + ": unknown flag");
+            }
+            words.push(a);
+        }
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (c.seal.length > 0) {
+        $ret sealing_refused(c, "vetra test", "a protection scope is on and sources cannot be verified yet");
+    }
+    $if (!(c.profile == "" || c.profile == "test" || c.profile == "dev")) {
+        $ret bad_flag(c, "vtest builds with the test profile of the compiler only");
+    }
+    $if (!(threads == "" || threads == "1")) {
+        $ret bad_flag(c, "tests run one at a time: only --test-threads=1");
+    }
+    $if (timeout.length == 0) {
+        timeout <- config_get(c, "test.timeout");
+    }
+    $if (timeout.length > 0) {
+        $var: int64 seconds <- duration_seconds(timeout);
+        $if (seconds <= 0) {
+            $ret bad_flag(c, "--timeout takes a duration such as 60s or 5m");
+        }
+        pass.push("--timeout=" + str_from_u64(seconds as uint64));
+    }
+    $var: $list[str] inputs <- [];
+    $var: str filter <- "";
+    $var: uint64 k <- 0;
+    $while (k < words.len()) {
+        $var: int64 kind <- h_stat(words[k]).kind;
+        $if (kind == H_FILE || kind == H_DIR) {
+            inputs.push(words[k]);
+        } $elif (filter.length > 0 || words[k].ends_with(".vtra") || words[k].contains("/")) {
+            $ret bad_flag(c, words[k] + ": no such file, or a second filter");
+        } $else {
+            filter <- words[k];
+        }
+        k <- k + 1;
+    }
+    $if (inputs.len() == 0) {
+        default_folders(c, true, &mut inputs);
+    }
+    $if (inputs.len() == 0) {
+        $ret bad_flag(c, "test: no input and no registrar.pkg.yml here");
+    }
+    $var: str base <- target_folder(c, "");
+    $var: str scratch <- absolute_path(below_root(c, h_join(base, "test")));
+    $var: $list[str] full <- ["--compiler=" + tool_path(c, "compl"), "--scratch=" + scratch];
+    $if (!tool_present(c, "compl")) {
+        $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", "the compiler (compl) is not part of this installation");
+    }
+    append(&mut full, &pass);
+    k <- 0;
+    $while (k < inputs.len()) {
+        full.push(as_path(inputs[k]));
+        k <- k + 1;
+    }
+    $if (filter.length > 0) {
+        full.push(filter);
+    }
+    $ret run_tool(c, "vtest", &full, c.json == 1);
+}
+
+# Translation lowers foreign input into a VBF module. The source form (-o name.vtra) of the command line document is not built.
+$fn: translate_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: str language <- "";
+    $var: str output <- "";
+    $var: str tree <- "";
+    $var: $list[str] words <- [];
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: int64 got <- string_flag(c, args, &mut i, "--lang", "--lang", &mut language);
+        $if (got == 0) {
+            got <- string_flag(c, args, &mut i, "-o", "-o", &mut output);
+        }
+        $if (got == 0) {
+            got <- string_flag(c, args, &mut i, "--tree", "--tree", &mut tree);
+        }
+        $if (got == 1) {
+            $continue;
+        }
+        $if (got == 2) {
+            $ret ST_USAGE;
+        }
+        $if (a == "--translate-all" || a == "--strict" || a == "--dry-run" || a == "--report" || a.starts_with("--report=") || a == "--map-types" || a.starts_with("--map-types=")) {
+            $ret unbuilt_flag(c, a);
+        }
+        got <- global_flag(c, args, &mut i);
+        $if (got == 1) {
+            $continue;
+        }
+        $if (got == 2) {
+            $ret ST_USAGE;
+        }
+        $if (a.starts_with("-")) {
+            $ret bad_flag(c, a + ": unknown flag");
+        }
+        words.push(a);
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (words.len() != 1 || language.length == 0) {
+        $ret bad_flag(c, "translate takes one input file and --lang");
+    }
+    $if (!(language == "python" || language == "c" || language == "cpp" || language == "rust" || language == "go" || language == "cuda" || language == "llvm" || language == "java")) {
+        $ret bad_flag(c, "unknown --lang " + language);
+    }
+    $if (language == "cuda") {
+        $ret bad_flag(c, "there is no lowering for cuda");
+    }
+    $if (!output.ends_with(".vbf")) {
+        $ret bad_flag(c, "translation to .vtra source is not built; lowering to a module is: -o <name>.vbf");
+    }
+    status <- output_allowed(c, output);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $var: $list[str] full <- [language, as_path(words[0]), "-o", output];
+    $if (tree.length > 0) {
+        full.push("--tree");
+        full.push(tree);
+    }
+    $ret run_tool(c, "vtra_lower", &full, c.json == 1);
+}
+
+$export: $all;

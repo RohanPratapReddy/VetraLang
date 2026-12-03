@@ -1,0 +1,327 @@
+$lang: 6;
+# ============================================================================
+# protect: seal, keys, vc, dcvbf, vbf and inspect. Sealed containers are verified and inspected by the helper `vetra_core` (the seal units
+# of vetrac/encrypt, which also hold every refusal of vetra seal and vetra keys). Module checks run in the compiler. Nothing here signs,
+# decrypts or handles a private key: those words refuse until their backends are real.
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+$import: ./report::*;
+$import: ./install::*;
+$import: ./globals::*;
+$import: ./compile::*;
+
+$const: uint64 ARTIFACT_LIMIT <- 268435456;
+
+# seal and keys: the remaining words are given to the seal units unchanged. Of the flags before the command word, -C, --json and --seal
+# are honoured; any other one is refused.
+$fn: seal_forward(c: &mut Ctx, word: str, args: &$list[str]) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < c.seen.len()) {
+        $if (!(c.seen[i] == "--cwd" || c.seen[i] == "--json")) {
+            $ret bad_flag(c, c.seen[i] + " before " + word + " is not honoured");
+        }
+        i <- i + 1;
+    }
+    $if (c.overrides.len() > 0) {
+        $ret bad_flag(c, "--config is not honoured by " + word);
+    }
+    $if (c.folder.length > 0 && $sys_call(80, h_cstr(c.folder)) != 0) {
+        $ret bad_flag(c, "-C " + c.folder + ": cannot enter the folder");
+    }
+    $var: $list[str] full <- [word];
+    i <- 0;
+    $while (i < args.len()) {
+        full.push(args[i]);
+        i <- i + 1;
+    }
+    $if (c.json == 1) {
+        full.push("--json");
+    }
+    $if (c.seal_given == 1) {
+        full.push("--seal=" + c.seal);
+    }
+    c.passthrough <- 1;
+    $ret run_tool(c, "vetra_core", &full, false);
+}
+
+$fn: leading_bytes(path: str, out: &mut $list[uint8]) -> bool {
+    $ret h_read_file(path, ARTIFACT_LIMIT, out) == H_READ_OK;
+}
+$fn: is_module(data: &$list[uint8]) -> bool {
+    $ret data.len() >= 8 && data[0] == 137 && data[1] == 86 && data[2] == 66 && data[3] == 70 && data[4] == 13 && data[5] == 10 && data[6] == 26 && data[7] == 10;
+}
+$fn: is_container(data: &$list[uint8]) -> bool {
+    $var: uint64 n <- data.len();
+    $if (n >= 8 && data[0] == 86 && data[1] == 83 && data[2] == 69 && data[3] == 65 && data[4] == 76 && data[5] == 13 && data[6] == 10 && data[7] == 26) {
+        $ret true;
+    }
+    # the trailer of a container inside a host wrapper
+    $if (n < 32) {
+        $ret false;
+    }
+    $var: str mark <- "VSEALTRL";
+    $var: uint64 i <- 0;
+    $while (i < 8) {
+        $if (data[n - 32 + i] != mark.byte_at(i)) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+$fn: module_input(c: &mut Ctx, path: str) -> int64 {
+    $var: $list[uint8] data <- [];
+    $if (!leading_bytes(path, &mut data)) {
+        $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", path + ": not a readable regular file");
+    }
+    $if (!is_module(&data)) {
+        $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", path + ": not a VBF module (bad magic)");
+    }
+    $ret ST_OK;
+}
+
+$struct: Module {
+    str sub;
+    str output;
+    str level;
+    str target;
+    uint64 exit_code;
+    $list[str] files;
+}
+
+# the words of vbf and dcvbf: a subcommand, files and the few flags that the backends honour
+$fn: module_words(c: &mut Ctx, family: str, args: &$list[str], m: &mut Module) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: str v <- "";
+        $var: int64 got <- take_value(args, &mut i, "-o", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || m.output.length > 0) {
+                $ret bad_flag(c, "-o takes one output, once");
+            }
+            m.output <- v;
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--level", &mut v);
+        $if (got != 0) {
+            $if (got == 2) {
+                $ret bad_flag(c, "--level needs a value");
+            }
+            m.level <- v;
+            $continue;
+        }
+        $if (a == "--exit-code") {
+            m.exit_code <- 1;
+            i <- i + 1;
+            $continue;
+        }
+        $if (a == "--seed" || a.starts_with("--seed=") || a == "--key" || a.starts_with("--key=") || a == "--decrypt") {
+            $ret sealing_refused(c, "vetra " + family, "opening recovery sections needs key handling, which is not available");
+        }
+        got <- global_flag(c, args, &mut i);
+        $if (got == 1) {
+            $continue;
+        }
+        $if (got == 2) {
+            $ret ST_USAGE;
+        }
+        $if (a.starts_with("-")) {
+            $ret bad_flag(c, a + ": unknown or unbuilt flag of vetra " + family);
+        }
+        $if (m.sub.length == 0) {
+            m.sub <- a;
+        } $else {
+            m.files.push(a);
+        }
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (m.sub.length == 0) {
+        $ret bad_flag(c, family + " needs a subcommand");
+    }
+    m.target <- c.target;
+    $ret ST_OK;
+}
+$fn: module_new() -> Module {
+    $var: $list[str] files <- [];
+    $ret Module { sub: "", output: "", level: "", target: "", exit_code: 0, files: files };
+}
+
+$fn: compiler_module(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $ret run_tool(c, "compl", args, c.json == 1);
+}
+
+$fn: vbf_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: Module m <- module_new();
+    $var: int64 status <- module_words(c, "vbf", args, &mut m);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $var: str sub <- m.sub;
+    $if (sub == "inspect" || sub == "dis" || sub == "asm" || sub == "canon" || sub == "strip" || sub == "hash" || sub == "link" || sub == "patch" || sub == "upgrade") {
+        $ret not_built(c, "vetra vbf " + sub);
+    }
+    $if (!(sub == "verify" || sub == "lower" || sub == "diff")) {
+        $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "vetra vbf " + sub);
+    }
+    $if (m.exit_code == 1 && sub != "diff") {
+        $ret bad_flag(c, "--exit-code belongs to vbf diff");
+    }
+    $var: uint64 wanted <- 1;
+    $if (sub == "diff") {
+        wanted <- 2;
+    }
+    $if (m.files.len() != wanted) {
+        $ret bad_flag(c, "vbf " + sub + " takes " + str_from_u64(wanted) + " module(s)");
+    }
+    $var: uint64 i <- 0;
+    $while (i < m.files.len()) {
+        status <- module_input(c, m.files[i]);
+        $if (status != ST_OK) {
+            $ret status;
+        }
+        i <- i + 1;
+    }
+    $if (sub == "verify") {
+        $if (m.output.length > 0 || !(m.level == "" || m.level == "safe" || m.level == "canonical")) {
+            $ret bad_flag(c, "vbf verify takes --level=safe or canonical (the hash only level is not built)");
+        }
+        $var: $list[str] full <- ["--verify-core", as_path(m.files[0])];
+        $if (m.level == "canonical") {
+            full.push("--canonical");
+        }
+        $ret compiler_module(c, &full);
+    }
+    $if (sub == "lower") {
+        $if (m.level.length > 0 || m.output.length == 0) {
+            $ret bad_flag(c, "vbf lower takes one module and -o");
+        }
+        $if (!(m.target == "" || m.target == "native" || m.target == "x86_64" || m.target == "x86_64-linux" || m.target == "x86_64-unknown-linux-gnu")) {
+            $ret fail(c, "ERR_CLI_BAD_TARGET_TRIPLE", m.target + ": lowering is built for x86_64-linux only");
+        }
+        status <- output_allowed(c, m.output);
+        $if (status != ST_OK) {
+            $ret status;
+        }
+        $if (absolute_path(m.output) == absolute_path(m.files[0])) {
+            $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", "the output names the input");
+        }
+        $var: $list[str] full <- ["--from-vbf", m.files[0], "-o", m.output];
+        $ret compiler_module(c, &full);
+    }
+    $if (m.level != "bytes" || m.output.length > 0) {
+        $ret bad_flag(c, "only vbf diff --level=bytes is built");
+    }
+    $var: $list[str] full <- ["compare", as_path(m.files[0]), as_path(m.files[1])];
+    status <- run_tool(c, "vdigest", &full, c.json == 1);
+    $if (status == 7) {
+        $if (m.exit_code == 1) {
+            $ret 4;
+        }
+        $ret ST_OK;
+    }
+    $ret status;
+}
+
+$fn: dcvbf_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $if (args.len() > 0 && (args[0] == "emit" || args[0] == "decompile" || args[0] == "rewrap" || args[0] == "approve")) {
+        $ret sealing_refused(c, "vetra dcvbf " + args[0], "this needs certificates, signing or decryption, and key handling is not available");
+    }
+    $var: Module m <- module_new();
+    $var: int64 status <- module_words(c, "dcvbf", args, &mut m);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $var: str sub <- m.sub;
+    $if (sub == "emit" || sub == "decompile" || sub == "rewrap" || sub == "approve") {
+        $ret sealing_refused(c, "vetra dcvbf " + sub, "this needs certificates, signing or decryption, and key handling is not available");
+    }
+    $if (!(sub == "inspect" || sub == "verify" || sub == "strip-recovery")) {
+        $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "vetra dcvbf " + sub);
+    }
+    $if (m.files.len() != 1 || m.level.length > 0 || m.exit_code == 1 || (m.output.length > 0) != (sub == "strip-recovery")) {
+        $ret bad_flag(c, "dcvbf " + sub + " takes one module (strip-recovery also -o)");
+    }
+    status <- module_input(c, m.files[0]);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $var: str word <- "--dcv-inspect";
+    $if (sub == "verify") {
+        word <- "--dcv-verify";
+    } $elif (sub == "strip-recovery") {
+        word <- "--dcv-strip";
+    }
+    $var: $list[str] full <- [word, as_path(m.files[0])];
+    $if (sub == "strip-recovery") {
+        status <- output_allowed(c, m.output);
+        $if (status != ST_OK) {
+            $ret status;
+        }
+        full.push("-o");
+        full.push(m.output);
+    }
+    $ret compiler_module(c, &full);
+}
+
+$fn: vc_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: str sub <- "";
+    $if (args.len() > 0) {
+        sub <- args[0];
+    }
+    $if (sub == "issue" || sub == "revoke" || sub == "csr" || sub == "import" || sub == "vrl") {
+        $ret sealing_refused(c, "vetra vc " + sub, "certificate keys need a key store, which is not available");
+    }
+    $if (sub == "verify" || sub == "show" || sub == "export" || sub == "list") {
+        $ret not_built(c, "vetra vc " + sub);
+    }
+    $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "vetra vc " + sub);
+}
+
+# vetra inspect: the magic of the file decides; only the sealed container reader is built
+$fn: inspect_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: $list[str] words <- [];
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: int64 got <- global_flag(c, args, &mut i);
+        $if (got == 1) {
+            $continue;
+        }
+        $if (got == 2 || a.starts_with("-")) {
+            $ret bad_flag(c, a + ": unknown flag");
+        }
+        words.push(a);
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (words.len() != 1) {
+        $ret bad_flag(c, "inspect takes one file");
+    }
+    $var: $list[uint8] data <- [];
+    $if (!leading_bytes(words[0], &mut data)) {
+        $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", words[0] + ": not a readable regular file");
+    }
+    $if (is_container(&data)) {
+        $var: $list[str] full <- ["seal", "inspect", as_path(words[0])];
+        $if (c.json == 1) {
+            full.push("--json");
+        }
+        c.passthrough <- 1;
+        $ret run_tool(c, "vetra_core", &full, false);
+    }
+    $if (is_module(&data)) {
+        $ret not_built(c, "vetra vbf inspect");
+    }
+    $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", words[0] + ": no known magic");
+}
+
+$export: $all;

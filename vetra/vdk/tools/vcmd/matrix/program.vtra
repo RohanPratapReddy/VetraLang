@@ -1,0 +1,339 @@
+$lang: 6;
+# ============================================================================
+# program: the entry of `vetra` (and of its compiler only alias `vetrac`): the command line, argument files, aliases and the dispatch of the
+# command matrix of docs/cli. Built by ../build_front.sh together with the helpers.
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+$import: ./report::*;
+$import: ./install::*;
+$import: ./globals::*;
+$import: ./compile::*;
+$import: ./make::*;
+$import: ./project::*;
+$import: ./source::*;
+$import: ./protect::*;
+$import: ./runtime::*;
+$import: ./utility::*;
+
+$const: uint64 ARGUMENT_FILE_LIMIT <- 65536;
+$const: uint64 ARGUMENT_LIMIT <- 4096;
+
+$fn: compiler_word(word: str) -> bool {
+    $ret word == "build" || word == "compile" || word == "emit-ir" || word == "emit-asm" || word == "emit-vbf" || word == "emit-dcvbf" || word == "check" || word == "bootstrap" || word == "link" || word == "print" || word == "explain";
+}
+
+$fn: dispatch(c: &mut Ctx, word: str, rest: &$list[str]) -> int64 {
+    $if (word == "compile") {
+        $ret compile_command(c, rest, CM_COMPILE);
+    }
+    $if (word == "build") {
+        $ret compile_command(c, rest, CM_BUILD);
+    }
+    $if (word == "check") {
+        $ret compile_command(c, rest, CM_CHECK);
+    }
+    $if (word == "emit-vbf") {
+        $ret compile_command(c, rest, CM_VBF);
+    }
+    $if (word == "emit-ir" || word == "emit-asm" || word == "emit-dcvbf" || word == "link") {
+        $ret absent_emit(c, word);
+    }
+    $if (word == "print") {
+        $ret print_command(c, rest);
+    }
+    $if (word == "make") {
+        $ret make_command(c, rest);
+    }
+    $if (word == "new") {
+        $ret scaffold_command(c, rest, false);
+    }
+    $if (word == "init") {
+        $ret scaffold_command(c, rest, true);
+    }
+    $if (word == "pkg") {
+        $ret pkg_command(c, rest);
+    }
+    $if (word == "clean") {
+        $ret clean_command(c, rest);
+    }
+    $if (word == "cache") {
+        $ret cache_command(c, rest);
+    }
+    $if (word == "fmt") {
+        $ret fmt_command(c, rest);
+    }
+    $if (word == "lint") {
+        $ret lint_command(c, rest);
+    }
+    $if (word == "doc") {
+        $ret doc_command(c, rest);
+    }
+    $if (word == "test") {
+        $ret test_command(c, rest);
+    }
+    $if (word == "translate") {
+        $ret translate_command(c, rest);
+    }
+    $if (word == "seal" || word == "keys") {
+        $ret seal_forward(c, word, rest);
+    }
+    $if (word == "vbf") {
+        $ret vbf_command(c, rest);
+    }
+    $if (word == "dcvbf") {
+        $ret dcvbf_command(c, rest);
+    }
+    $if (word == "vc") {
+        $ret vc_command(c, rest);
+    }
+    $if (word == "inspect") {
+        $ret inspect_command(c, rest);
+    }
+    $if (word == "run" || word == "exec" || word == "debug" || word == "profile" || word == "load_from" || word == "checkpoint") {
+        $ret execution_command(c, word, rest);
+    }
+    $if (word == "vre" || word == "vvm") {
+        $ret product_command(c, word, rest);
+    }
+    $if (word == "runtime") {
+        $ret runtime_command(c, rest);
+    }
+    $if (word == "image") {
+        $ret image_command(c, rest);
+    }
+    $if (word == "tools") {
+        $ret tools_command(c, rest);
+    }
+    $if (word == "version") {
+        $ret version_command(c, rest);
+    }
+    $if (word == "completions") {
+        $ret completions_command(c, rest);
+    }
+    $if (word == "explain") {
+        $ret explain_command(c, rest);
+    }
+    $if (word == "env") {
+        $ret env_command(c, rest);
+    }
+    $ret waiting_command(c, word, rest);
+}
+
+# `vetra @file` (the only argument): one argument a line, lines that start with # are comments, files are not nested
+$fn: argument_file(c: &mut Ctx, path: str, out: &mut $list[str]) -> int64 {
+    $var: $list[uint8] data <- [];
+    $if (h_read_file(path, ARGUMENT_FILE_LIMIT, &mut data) != H_READ_OK) {
+        $ret bad_flag(c, "@" + path + ": not a regular file of at most 65536 bytes");
+    }
+    $var: $list[str] lines <- h_split(h_str_range(&data, 0, data.len()), 10);
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: str line <- lines[i];
+        i <- i + 1;
+        $if (line.ends_with("\r")) {
+            line <- line.slice(0, line.length - 1);
+        }
+        $if (line.length == 0 || line.starts_with("#")) {
+            $continue;
+        }
+        $if (line.starts_with("@") || out.len() >= ARGUMENT_LIMIT) {
+            $ret bad_flag(c, "@" + path + ": argument files are not nested and hold at most 4096 arguments");
+        }
+        out.push(line);
+    }
+    $ret ST_OK;
+}
+
+# the words before the command are global flags; *at ends at the command word
+$fn: leading_flags(c: &mut Ctx, args: &$list[str], at: &mut uint64, version: &mut bool) -> int64 {
+    $while (*at < args.len() && args[*at].starts_with("-")) {
+        $var: str a <- args[*at];
+        $if (a == "-V" || a == "--version") {
+            *version <- true;
+            *at <- *at + 1;
+            $continue;
+        }
+        $var: int64 got <- global_flag(c, args, at);
+        $if (got == 2) {
+            $ret ST_USAGE;
+        }
+        $if (got == 0) {
+            $ret bad_flag(c, a + ": unknown flag");
+        }
+    }
+    $ret ST_OK;
+}
+
+$fn: fresh(host: &$list[str], tools: str, program: str) -> Ctx {
+    $var: Ctx c <- ctx_new();
+    $var: uint64 i <- 0;
+    $while (i < host.len()) {
+        c.host.push(host[i]);
+        i <- i + 1;
+    }
+    c.tools <- tools;
+    c.program <- program;
+    $ret c;
+}
+
+# the text of alias.<word> in the configuration that the leading flags select; empty when there is none
+$fn: alias_text(host: &$list[str], tools: str, args: &$list[str], word: str) -> str {
+    $var: Ctx probe <- fresh(host, tools, "vetra");
+    $var: uint64 at <- 0;
+    $var: bool version <- false;
+    $if (leading_flags(&mut probe, args, &mut at, &mut version) != ST_OK) {
+        $ret "";
+    }
+    $var: str here <- current_folder();
+    probe.json <- 0;
+    $var: str text <- "";
+    $if (ctx_finish(&mut probe) == ST_OK) {
+        text <- config_get(&probe, "alias." + word);
+    }
+    $sys_call(80, h_cstr(here));
+    $ret text;
+}
+
+$fn: plain_word(word: str) -> bool {
+    $if (word.length == 0 || word.length > 64) {
+        $ret false;
+    }
+    $var: uint64 i <- 0;
+    $while (i < word.length) {
+        $var: uint8 b <- word.byte_at(i);
+        $if (!((b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 45)) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret word.byte_at(0) != 45;
+}
+
+$fn: asks(rest: &$list[str], first: str, second: str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < rest.len() && rest[i] != "--") {
+        $if (rest[i] == first || rest[i] == second) {
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: run_line(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: uint64 at <- 0;
+    $var: bool version <- false;
+    $var: int64 status <- leading_flags(c, args, &mut at, &mut version);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (version) {
+        $ret print_version(c, c.verbose > 0);
+    }
+    $if (at >= args.len()) {
+        $if (c.help == 1) {
+            c.passthrough <- 1;
+            h_out(help_text(""));
+            $ret ST_OK;
+        }
+        h_err(help_text(""));
+        $ret ST_USAGE;
+    }
+    $var: str word <- args[at];
+    $var: $list[str] rest <- [];
+    $var: uint64 i <- at + 1;
+    $while (i < args.len()) {
+        rest.push(args[i]);
+        i <- i + 1;
+    }
+    $if (find_command(word).length == 0 && plain_word(word)) {
+        $var: str alias <- alias_text(&c.host, c.tools, args, word);
+        $if (alias.length > 0) {
+            $var: $list[str] parts <- h_split(alias, 32);
+            $var: $list[str] expanded <- [];
+            $var: str head <- "";
+            i <- 0;
+            $while (i < parts.len()) {
+                $if (parts[i].length > 0) {
+                    $if (parts[i].starts_with("--seal")) {
+                        $ret bad_flag(c, "alias." + word + ": an alias cannot change a protection scope");
+                    }
+                    $if (head.length == 0) {
+                        head <- parts[i];
+                    } $else {
+                        expanded.push(parts[i]);
+                    }
+                }
+                i <- i + 1;
+            }
+            $if (find_command(head).length == 0) {
+                $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "alias." + word + " does not start with a built in command");
+            }
+            i <- 0;
+            $while (i < rest.len()) {
+                expanded.push(rest[i]);
+                i <- i + 1;
+            }
+            word <- head;
+            rest <- expanded;
+        }
+    }
+    $if (c.program == "vetrac" && !compiler_word(word)) {
+        $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "vetrac " + word + ": vetrac has the compiler commands only; use vetra");
+    }
+    $var: bool known <- find_command(word).length > 0;
+    $var: bool forwards <- word == "seal" || word == "keys" || word == "vre" || word == "vvm";
+    $if (known && !forwards && (c.help == 1 || asks(&rest, "--help", "-h"))) {
+        c.passthrough <- 1;
+        h_out(help_text(word));
+        $ret ST_OK;
+    }
+    $if (known && !forwards && word != "pkg" && asks(&rest, "--version", "-V")) {
+        $ret print_version(c, false);
+    }
+    $if (known) {
+        $ret dispatch(c, word, &rest);
+    }
+    # an external subcommand is a program vetra-<word> of this installation; the search path of the caller is not used
+    $if (plain_word(word) && tool_present(c, "vetra-" + word)) {
+        $ret product_command(c, "vetra-" + word, &rest);
+    }
+    $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "unknown command " + word + suggestion(word, command_words()));
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: $list[str] all <- h_args(argc, argv);
+    $var: $list[str] host <- [];
+    $var: int64 i <- argc + 1;
+    $while (load_i64(argv + i * 8) != 0) {
+        host.push(h_str(load_i64(argv + i * 8) as ptr));
+        i <- i + 1;
+    }
+    $var: str program <- "vetra";
+    $if (all.len() > 0 && (all[0] == "vetrac" || all[0].ends_with("/vetrac"))) {
+        program <- "vetrac";
+    }
+    $var: str own <- own_folder();
+    $var: str tools <- "";
+    $if (own.length > 0) {
+        tools <- h_join(own, "vetra_libexec");
+    }
+    $var: Ctx c <- fresh(&host, tools, program);
+    $var: $list[str] args <- [];
+    $var: int64 status <- ST_OK;
+    $if (all.len() == 2 && all[1].starts_with("@")) {
+        status <- argument_file(&mut c, all[1].slice(1, all[1].length), &mut args);
+    } $else {
+        $var: uint64 k <- 1;
+        $while (k < all.len()) {
+            args.push(all[k]);
+            k <- k + 1;
+        }
+    }
+    $if (status == ST_OK) {
+        status <- run_line(&mut c, &args);
+    }
+    summary(&c, status);
+    $ret status;
+}

@@ -1,0 +1,157 @@
+$lang: 6;
+# ============================================================================
+# make: `vetra make` (docs/cli makefile document, Section 2). The build driver is the helper `vmake`; flags it does not have are refused.
+# Running a build file runs the commands it declares: it is trusted like a program (docs/audit/development-tools.md).
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+$import: ./report::*;
+$import: ./install::*;
+$import: ./globals::*;
+
+$fn: unbuilt_make_flag(a: str) -> bool {
+    $var: str n <- a;
+    $var: int64 eq <- a.find("=");
+    $if (eq > 0) {
+        n <- a.slice(0, eq as uint64);
+    }
+    $if (n == "-l" || n == "--load-average" || n == "-t" || n == "--touch" || n == "-W" || n == "--what-if" || n == "-o" || n == "--old-file" || n == "-w" || n == "--watch") {
+        $ret true;
+    }
+    $if (n == "--timings" || n == "--dump-commands" || n == "--remote-cache" || n == "--remote-cache-optional" || n == "--keep-state" || n == "--print-directory") {
+        $ret true;
+    }
+    $ret n == "--verify-seals" || n == "--preset" || n == "--list-vars" || n == "--verify-determinism" || n == "--strict" || n == "--deterministic";
+}
+
+$fn: make_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: $list[str] pass <- [];
+    $var: $list[str] words <- [];
+    $var: str file <- "";
+    $var: str jobs <- "";
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: str v <- "";
+        $var: int64 got <- take_value(args, &mut i, "-f", &mut v);
+        $if (got == 0) {
+            got <- take_value(args, &mut i, "--file", &mut v);
+        }
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0 || file.length > 0) {
+                $ret bad_flag(c, "-f takes one build file, once");
+            }
+            file <- v;
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--directory", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || !once(c, "--cwd")) {
+                $ret bad_flag(c, "--directory takes one folder, once");
+            }
+            c.folder <- v;
+            $continue;
+        }
+        got <- take_value(args, &mut i, "-j", &mut v);
+        $if (got == 0) {
+            got <- take_value(args, &mut i, "--jobs", &mut v);
+        }
+        $if (got != 0) {
+            $if (got == 2 || !(v == "auto" || h_parse_count(v) > 0)) {
+                $ret fail(c, "ERR_MK_023", "-j takes a positive count or auto");
+            }
+            $if (jobs.length > 0) {
+                $ret bad_flag(c, "-j is given twice");
+            }
+            jobs <- v;
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--dump-dag", &mut v);
+        $if (got != 0) {
+            $if (v != "dot" && v != "json") {
+                $ret bad_flag(c, "--dump-dag takes dot or json");
+            }
+            pass.push("--dump-dag=" + v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--sandbox", &mut v);
+        $if (got != 0) {
+            $if (v != "off") {
+                $ret bad_flag(c, "--sandbox=" + v + ": there is no build sandbox yet; only off is accepted");
+            }
+            $continue;
+        }
+        $if (a == "-B" || a == "--always-make") {
+            pass.push("-B");
+        } $elif (a == "-n" || a == "--dry-run") {
+            pass.push("-n");
+        } $elif (a == "-q" || a == "--question") {
+            pass.push("-q");
+        } $elif (a == "-k" || a == "--keep-going") {
+            $if (i + 1 < args.len() && h_parse_count(args[i + 1]) >= 0) {
+                $ret unbuilt_flag(c, "--keep-going with a failure limit");
+            }
+            pass.push("-k");
+        } $elif (a == "-s" || a == "--silent") {
+            pass.push("-s");
+        } $elif (a == "--explain-rebuild") {
+            pass.push(a);
+        } $elif (a == "--clean") {
+            pass.push(a);
+        } $elif (unbuilt_make_flag(a)) {
+            $ret unbuilt_flag(c, a);
+        } $else {
+            got <- global_flag(c, args, &mut i);
+            $if (got == 1) {
+                $continue;
+            }
+            $if (got == 2) {
+                $ret ST_USAGE;
+            }
+            $if (a.starts_with("-")) {
+                $ret bad_flag(c, a + ": unknown flag");
+            }
+            words.push(a);
+        }
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (c.seal.length > 0) {
+        $ret sealing_refused(c, "vetra make", "a protection scope is on and build rules cannot be sealed or verified yet");
+    }
+    $if (listed(&c.seen, "--profile") || listed(&c.seen, "--target")) {
+        $ret bad_flag(c, "--profile and --target are not passed to build files yet; set a variable with KEY=VALUE");
+    }
+    $var: $list[str] full <- [];
+    $if (file.length > 0) {
+        full.push("-f");
+        full.push(file);
+    }
+    $if (jobs.length > 0) {
+        full.push("-j");
+        full.push(jobs);
+    }
+    i <- 0;
+    $while (i < pass.len()) {
+        full.push(pass[i]);
+        i <- i + 1;
+    }
+    $if (c.quiet == 1 && !listed(&pass, "-s")) {
+        full.push("-s");
+    }
+    i <- 0;
+    $while (i < words.len()) {
+        full.push(words[i]);
+        i <- i + 1;
+    }
+    status <- run_tool(c, "vmake", &full, c.json == 1);
+    $if (status != ST_OK) {
+        c.errors <- c.errors + 1;
+    }
+    $ret status;
+}
+
+$export: $all;

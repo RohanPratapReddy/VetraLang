@@ -1,0 +1,576 @@
+$lang: 6;
+# ============================================================================
+# project: new, init, pkg, clean and cache (docs/cli architecture document, Sections 3.1, 3.2, 3.5 and 3.6). Scaffolding and packages are
+# the helper `vpackage`, which uses folder registries only: nothing here opens a network connection or publishes over one. Signatures of
+# packages are always checked with the compiler of this installation; no environment variable or flag selects another verifier.
+# Removal never leaves the workspace and never follows a link.
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+$import: ./report::*;
+$import: ./install::*;
+$import: ./globals::*;
+$import: ./compile::*;
+
+$const: uint64 TREE_LIMIT <- 100000;
+
+$fn: folder_empty(path: str) -> bool {
+    $var: $list[str] names <- [];
+    $ret h_list_dir(path, TREE_LIMIT, &mut names) && names.len() == 0;
+}
+
+# new <name> and init
+$fn: scaffold_command(c: &mut Ctx, args: &$list[str], init: bool) -> int64 {
+    $var: str template <- "";
+    $var: str vcs <- "";
+    $var: str edition <- "";
+    $var: str given <- "";
+    $var: str path <- "";
+    $var: str shorthand <- "";
+    $var: bool force <- false;
+    $var: $list[str] words <- [];
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: int64 got <- 0;
+        $if (init && a == "--workspace") {
+            $ret unbuilt_flag(c, "init --workspace");
+        }
+        got <- string_flag(c, args, &mut i, "--template", "--template", &mut template);
+        $if (got == 0) {
+            got <- string_flag(c, args, &mut i, "--edition", "--edition", &mut edition);
+        }
+        $if (got == 0 && !init) {
+            got <- string_flag(c, args, &mut i, "--vcs", "--vcs", &mut vcs);
+        }
+        $if (got == 0 && !init) {
+            got <- string_flag(c, args, &mut i, "--name", "--name", &mut given);
+        }
+        $if (got == 0 && !init) {
+            got <- string_flag(c, args, &mut i, "--path", "--path", &mut path);
+        }
+        $if (got == 1) {
+            $continue;
+        }
+        $if (got == 2) {
+            $ret ST_USAGE;
+        }
+        $if (a == "--lib" || a == "--bin") {
+            $if (shorthand.length > 0) {
+                $ret bad_flag(c, "--lib and --bin cannot be combined or repeated");
+            }
+            shorthand <- a;
+        } $elif (a == "--force" && init) {
+            force <- true;
+        } $elif (a == "--license" || a.starts_with("--license=")) {
+            $ret unbuilt_flag(c, "--license");
+        } $else {
+            got <- global_flag(c, args, &mut i);
+            $if (got == 1) {
+                $continue;
+            }
+            $if (got == 2) {
+                $ret ST_USAGE;
+            }
+            $if (a.starts_with("-")) {
+                $ret bad_flag(c, a + ": unknown flag");
+            }
+            words.push(a);
+        }
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (shorthand.length > 0) {
+        $if (template.length > 0) {
+            $ret bad_flag(c, shorthand + " is shorthand for --template: give one of them");
+        }
+        template <- "app";
+        $if (shorthand == "--lib") {
+            template <- "lib";
+        }
+    }
+    $if (!(template == "" || template == "app" || template == "lib")) {
+        $if (template == "baremetal" || template == "ml_dl" || template == "server" || template == "workspace" || template == "plugin" || template == "image") {
+            $ret bad_flag(c, "the template " + template + " is not built (built: app, lib)");
+        }
+        $ret bad_flag(c, "unknown template " + template);
+    }
+    $if (!(edition == "" || edition == "2026")) {
+        $ret bad_flag(c, "unknown --edition " + edition);
+    }
+    $if (!(vcs == "" || vcs == "git" || vcs == "none")) {
+        $ret bad_flag(c, "--vcs takes git or none");
+    }
+    $var: str folder <- "";
+    $var: str name <- given;
+    $if (init) {
+        $if (words.len() != 0) {
+            $ret bad_flag(c, "init works in the current folder and takes no argument");
+        }
+        folder <- ".";
+        $var: $list[str] parts <- h_split(current_folder(), 47);
+        name <- parts[parts.len() - 1];
+    } $else {
+        $if (words.len() != 1) {
+            $ret bad_flag(c, "new takes one project name");
+        }
+        $if (!name_valid(words[0])) {
+            $ret fail(c, "ERR_CLI_PACKAGE_NAME_INVALID", words[0] + ": a name matches [a-z][a-z0-9_-]{0,63}");
+        }
+        folder <- path;
+        $if (folder.length == 0) {
+            folder <- words[0];
+        }
+        $if (name.length == 0) {
+            name <- words[0];
+        }
+    }
+    $if (!name_valid(name)) {
+        $ret fail(c, "ERR_CLI_PACKAGE_NAME_INVALID", name + ": a name matches [a-z][a-z0-9_-]{0,63}");
+    }
+    $var: int64 kind <- h_stat(folder).kind;
+    $if (kind != H_MISSING && kind != H_DIR) {
+        $ret fail(c, "ERR_CLI_NEW_TARGET_EXISTS", folder + " exists and is not a folder");
+    }
+    $if (kind == H_DIR && !folder_empty(folder) && !(init && force)) {
+        $var: str hint <- "";
+        $if (init) {
+            hint <- " (init --force allows it)";
+        }
+        $ret fail(c, "ERR_CLI_NEW_TARGET_EXISTS", folder + " is not empty" + hint);
+    }
+    $if (h_stat(h_join(folder, "registrar.pkg.yml")).kind != H_MISSING) {
+        $ret fail(c, "ERR_CLI_NEW_TARGET_EXISTS", folder + " holds a registrar.pkg.yml, which is never overwritten");
+    }
+    $var: bool had_ignore <- h_stat(h_join(folder, ".gitignore")).kind != H_MISSING;
+    $var: $list[str] full <- ["new", as_path(folder), "--name=" + name];
+    $if (template == "lib") {
+        full.push("--lib");
+    }
+    status <- run_tool(c, "vpackage", &full, c.json == 1);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (!had_ignore && !init) {
+        $var: str ignore <- h_join(folder, ".gitignore");
+        $if (vcs == "none") {
+            h_unlink(ignore);
+        } $else {
+            $var: str text <- "/target\n/.cache\n";
+            $if (template == "lib") {
+                text <- text + "pkg.lock\n";
+            }
+            $var: $list[uint8] bytes <- h_bytes(text);
+            h_unlink(ignore);
+            $if (!h_write_new(ignore, bytes.data, bytes.len(), 420)) {
+                $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", ignore + " cannot be written");
+            }
+        }
+    }
+    $ret ST_OK;
+}
+
+$struct: Pkg {
+    str sub;
+    $list[str] pass;
+    str key;
+    str signature;
+    uint64 dry;
+    uint64 frozen_lock;
+}
+
+$fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: str sub <- "";
+    $var: str key <- "";
+    $var: str signature <- "";
+    $var: str trust <- "";
+    $var: str format <- "";
+    $var: bool dry <- false;
+    $var: bool frozen_lock <- false;
+    $var: $list[str] pass <- [];
+    $var: $list[str] words <- [];
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: str v <- "";
+        $var: int64 got <- take_value(args, &mut i, "--registry", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) {
+                $ret bad_flag(c, "--registry needs a folder");
+            }
+            $if (v.contains("://") || v.contains("git@")) {
+                $ret fail(c, "ERR_CLI_REGISTRY_UNREACHABLE", "network registries are not built; only a folder registry is accepted");
+            }
+            pass.push("--registry=" + v);
+            $continue;
+        }
+        $if (a == "--verifier" || a.starts_with("--verifier=")) {
+            $ret bad_flag(c, "the signature verifier is the compiler of this installation and cannot be chosen");
+        }
+        got <- string_flag(c, args, &mut i, "--trust", "--trust", &mut trust);
+        $if (got == 0) {
+            got <- string_flag(c, args, &mut i, "--key", "--key", &mut key);
+        }
+        $if (got == 0) {
+            got <- string_flag(c, args, &mut i, "--signature", "--signature", &mut signature);
+        }
+        $if (got == 0) {
+            got <- string_flag(c, args, &mut i, "--format", "--format", &mut format);
+        }
+        $if (got == 1) {
+            $continue;
+        }
+        $if (got == 2) {
+            $ret ST_USAGE;
+        }
+        $if (a == "--dry-run") {
+            dry <- true;
+        } $elif (a == "--frozen-lockfile") {
+            frozen_lock <- true;
+        } $elif (a == "--strict-hashes") {
+            # every recorded hash is a SHA-256 and is checked
+            words.push(a);
+        } $elif (a == "--no-verify") {
+            $ret bad_flag(c, "--no-verify: verification cannot be skipped");
+        } $else {
+            got <- global_flag(c, args, &mut i);
+            $if (got == 1) {
+                $continue;
+            }
+            $if (got == 2) {
+                $ret ST_USAGE;
+            }
+            $if (a.starts_with("-")) {
+                $if (sub == "login" || sub == "logout") {
+                    $ret not_built(c, "vetra pkg " + sub);
+                }
+                $ret bad_flag(c, a + ": unknown or unbuilt flag of vetra pkg");
+            }
+            $if (sub.length == 0) {
+                sub <- a;
+            } $else {
+                words.push(a);
+            }
+        }
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (sub.length == 0) {
+        $ret bad_flag(c, "pkg needs a subcommand");
+    }
+    $if (sub == "add" || sub == "remove" || sub == "update" || sub == "audit" || sub == "search" || sub == "info" || sub == "why" || sub == "outdated" || sub == "vendor" || sub == "fetch" || sub == "yank" || sub == "owner" || sub == "login" || sub == "logout" || sub == "cache" || sub == "facades") {
+        $ret not_built(c, "vetra pkg " + sub);
+    }
+    $if (!(sub == "sync" || sub == "tree" || sub == "verify" || sub == "publish")) {
+        $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "vetra pkg " + sub + suggestion(sub, "add remove update sync publish tree audit search info why outdated verify vendor fetch"));
+    }
+    $var: bool strict <- listed(&words, "--strict-hashes");
+    $if (words.len() > 0 && !(strict && words.len() == 1 && sub == "verify")) {
+        $ret bad_flag(c, "vetra pkg " + sub + ": unexpected " + words[0]);
+    }
+    $if (frozen_lock && sub != "sync") {
+        $ret bad_flag(c, "--frozen-lockfile belongs to pkg sync");
+    }
+    $if (dry && sub != "publish") {
+        $ret bad_flag(c, "--dry-run is built for pkg publish only");
+    }
+    $if ((key.length > 0 || signature.length > 0) && sub != "publish") {
+        $ret bad_flag(c, "--key and --signature belong to pkg publish");
+    }
+    $if (format.length > 0 && !(sub == "tree" && format == "text")) {
+        $ret bad_flag(c, "only the text form of pkg tree is built");
+    }
+    $if (c.root.length == 0) {
+        $ret fail(c, "ERR_CLI_MANIFEST_INVALID", "no registrar.pkg.yml here or above");
+    }
+    $var: $list[str] full <- [sub, "--project=" + c.root, "--verifier=" + tool_path(c, "compl"), "--cache=" + below_root(c, h_join(target_folder(c, ""), "packages"))];
+    $if (sub == "publish") {
+        $if (c.seal.length > 0) {
+            $ret sealing_refused(c, "vetra pkg publish", "a protection scope is on and nothing can be sealed or signed");
+        }
+        $if (dry) {
+            $if (key.length > 0 || signature.length > 0) {
+                $ret bad_flag(c, "--dry-run takes no key or signature");
+            }
+        } $elif (key.length == 0 || signature.length == 0) {
+            $ret fail(c, "ERR_CLI_PUBLISH_REJECTED", "vetra cannot sign yet: give --key and --signature made elsewhere, or use --dry-run; nothing was published");
+        } $else {
+            full.push("--key=" + key);
+            full.push("--signature=" + signature);
+        }
+    }
+    $if (sub == "sync" && (frozen_lock || c.locked == 1)) {
+        full.push("--locked");
+    }
+    $if (trust.length > 0) {
+        full.push("--trust=" + trust);
+    }
+    i <- 0;
+    $while (i < pass.len()) {
+        full.push(pass[i]);
+        i <- i + 1;
+    }
+    $if (!tool_present(c, "compl")) {
+        $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", "the verifier (compl) is not part of this installation");
+    }
+    $ret run_tool(c, "vpackage", &full, c.json == 1);
+}
+
+# the folder may be removed: it is below the workspace (or here), reached through real folders, and holds nothing that is never removed
+$fn: removable(c: &mut Ctx, base: str, relative: str) -> int64 {
+    $if (!stays_below(relative)) {
+        $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", relative + ": only a folder below the workspace is removed");
+    }
+    $var: $list[str] parts <- h_split(relative, 47);
+    $var: str at <- base;
+    $var: uint64 depth <- 0;
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $if (parts[i].length > 0 && parts[i] != ".") {
+            $if (parts[i] == ".git" || parts[i] == "src") {
+                $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", relative + ": sources and repository data are never removed");
+            }
+            at <- h_join(at, parts[i]);
+            depth <- depth + 1;
+            $var: int64 kind <- h_stat(at).kind;
+            $if (kind == H_MISSING) {
+                $ret ST_OK;
+            }
+            $if (kind != H_DIR) {
+                $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", at + ": not a real folder (links are not followed)");
+            }
+        }
+        i <- i + 1;
+    }
+    $if (depth == 0 || h_stat(h_join(at, "registrar.pkg.yml")).kind != H_MISSING || h_stat(h_join(at, "pkg.lock")).kind != H_MISSING || h_stat(h_join(at, ".git")).kind != H_MISSING || h_stat(h_join(at, "src")).kind != H_MISSING) {
+        $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", relative + ": this folder holds a package or repository and is not removed");
+    }
+    $ret ST_OK;
+}
+$fn: remove_below(c: &mut Ctx, base: str, relative: str, dry: bool) -> int64 {
+    $var: int64 status <- removable(c, base, relative);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $var: str path <- h_join(base, relative);
+    $if (h_stat(path).kind == H_MISSING) {
+        $ret ST_OK;
+    }
+    $if (dry) {
+        $if (c.json == 0) {
+            h_out("would remove " + path + "\n");
+        } $else {
+            h_out("{\"event\":\"remove\",\"path\":" + json_text(path) + ",\"dry_run\":true}\n");
+        }
+        $ret ST_OK;
+    }
+    $if (!h_remove_tree(path, 0)) {
+        $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", path + " could not be removed completely");
+    }
+    $if (c.verbose > 0) {
+        h_err("removed " + path + "\n");
+    }
+    $ret ST_OK;
+}
+
+$fn: clean_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: str folder <- "";
+    $var: bool release <- false;
+    $var: bool cache <- false;
+    $var: bool dry <- false;
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: int64 got <- string_flag(c, args, &mut i, "--target-dir", "--target-dir", &mut folder);
+        $if (got == 1) {
+            $continue;
+        }
+        $if (got == 2) {
+            $ret ST_USAGE;
+        }
+        $if (a == "--release") {
+            release <- true;
+        } $elif (a == "--cache") {
+            cache <- true;
+        } $elif (a == "--dry-run") {
+            dry <- true;
+        } $elif (a == "--package" || a.starts_with("--package=")) {
+            $ret unbuilt_flag(c, "--package");
+        } $else {
+            got <- global_flag(c, args, &mut i);
+            $if (got == 1) {
+                $continue;
+            }
+            $if (got == 2) {
+                $ret ST_USAGE;
+            }
+            $ret bad_flag(c, a + ": clean takes no such argument");
+        }
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (c.root.length == 0) {
+        $ret fail(c, "ERR_CLI_MANIFEST_INVALID", "no registrar.pkg.yml here or above: nothing is removed");
+    }
+    $var: str profile <- "";
+    $if (listed(&c.seen, "--profile")) {
+        profile <- c.profile;
+    }
+    $if (release) {
+        $if (profile.length > 0 && profile != "release") {
+            $ret bad_flag(c, "--release and --profile contradict each other");
+        }
+        profile <- "release";
+    }
+    $var: str t <- target_folder(c, folder);
+    $if (profile.length > 0) {
+        t <- h_join(t, profile);
+    }
+    status <- remove_below(c, c.root, t, dry);
+    $if (status == ST_OK && cache) {
+        status <- remove_below(c, c.root, ".cache/$translate", dry);
+    }
+    $ret status;
+}
+
+$fn: modified_seconds(path: str) -> int64 {
+    $var: int64 buf <- $sys_mmap(4096);
+    $var: int64 r <- $sys_call(262, 0 - 100, h_cstr(path), buf as ptr, 256);
+    $var: int64 t <- 0;
+    $if (r == 0) {
+        t <- load_i64((buf as ptr) + 88);
+    }
+    $sys_munmap(buf as ptr, 4096);
+    $ret t;
+}
+$fn: tree_size(path: str, depth: uint64) -> uint64 {
+    $var: HostStat st <- h_stat(path);
+    $if (st.kind == H_FILE) {
+        $ret st.size;
+    }
+    $var: uint64 total <- 0;
+    $var: $list[str] names <- [];
+    $if (st.kind == H_DIR && depth < 64 && h_list_dir(path, TREE_LIMIT, &mut names)) {
+        $var: uint64 i <- 0;
+        $while (i < names.len()) {
+            total <- total + tree_size(h_join(path, names[i]), depth + 1);
+            i <- i + 1;
+        }
+    }
+    $ret total;
+}
+
+# the translation cache; checkpoints belong to the virtual machine
+$fn: cache_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: str action <- "";
+    $var: str older <- "";
+    $var: bool dry <- false;
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: int64 got <- string_flag(c, args, &mut i, "--older-than", "--older-than", &mut older);
+        $if (got == 1) {
+            $continue;
+        }
+        $if (got == 2) {
+            $ret ST_USAGE;
+        }
+        $if (a == "--list-translate" || a == "--clean-translate" || a == "--clean-ckpt-expired") {
+            $if (action.length > 0) {
+                $ret bad_flag(c, "one cache action per invocation");
+            }
+            action <- a;
+        } $elif (a == "--dry-run") {
+            dry <- true;
+        } $else {
+            got <- global_flag(c, args, &mut i);
+            $if (got == 1) {
+                $continue;
+            }
+            $if (got == 2) {
+                $ret ST_USAGE;
+            }
+            $ret bad_flag(c, a + ": cache takes no such argument");
+        }
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (action.length == 0) {
+        $ret bad_flag(c, "cache needs --list-translate, --clean-translate or --clean-ckpt-expired");
+    }
+    $if (action == "--clean-ckpt-expired") {
+        $ret fail(c, "ERR_CLI_CKPT_QUOTA_EXCEEDED", "no checkpoint zone is provisioned: checkpoints need the virtual machine, which is not built; nothing was reaped");
+    }
+    $var: int64 age <- 0 - 1;
+    $if (older.length > 0) {
+        age <- duration_seconds(older);
+        $if (age < 0) {
+            $ret bad_flag(c, "--older-than takes a duration such as 30m or 7d");
+        }
+    }
+    $var: str base <- c.root;
+    $if (base.length == 0) {
+        base <- current_folder();
+    }
+    $var: str store <- h_join(base, ".cache/$translate");
+    $if (h_stat(store).kind == H_MISSING) {
+        $ret ST_OK;
+    }
+    $if (!real_folders(base, ".cache/$translate")) {
+        $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", store + ": not reached through real folders");
+    }
+    $var: $list[str] names <- [];
+    $if (!h_list_dir(store, TREE_LIMIT, &mut names)) {
+        $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", store + " cannot be listed");
+    }
+    h_sort(&mut names);
+    $var: int64 now <- $sys_call(201, 0);
+    i <- 0;
+    $while (i < names.len()) {
+        $var: str entry <- h_join(store, names[i]);
+        $var: int64 seconds <- now - modified_seconds(entry);
+        $if (seconds < 0) {
+            seconds <- 0;
+        }
+        $var: str name <- names[i];
+        i <- i + 1;
+        $if (h_stat(entry).kind != H_DIR || seconds < age) {
+            $continue;
+        }
+        $var: uint64 size <- tree_size(entry, 0);
+        $var: bool removing <- action == "--clean-translate" && !dry;
+        $if (removing && !h_remove_tree(entry, 0)) {
+            $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", entry + " could not be removed completely");
+        }
+        $if (c.json == 1) {
+            $var: str done <- "false";
+            $if (removing) {
+                done <- "true";
+            }
+            h_out("{\"event\":\"translate_entry\",\"name\":" + json_text(name) + ",\"bytes\":" + str_from_u64(size) + ",\"age_seconds\":" + str_from_u64(seconds as uint64) + ",\"removed\":" + done + "}\n");
+        } $else {
+            $var: str verb <- "";
+            $if (removing) {
+                verb <- "removed ";
+            } $elif (action == "--clean-translate") {
+                verb <- "would remove ";
+            }
+            h_out(verb + name + "  " + str_from_u64(size) + " bytes  " + str_from_u64(seconds as uint64) + " s old\n");
+        }
+    }
+    $ret ST_OK;
+}
+
+$export: $all;

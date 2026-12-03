@@ -1,0 +1,665 @@
+$lang: 6;
+# ============================================================================
+# compile: compile, build, check, the emit commands and print (docs/cli makefile document, Section 3). The compiler is the helper `compl`
+# of this installation. Documented flags that the compiler cannot honour are refused; they are never dropped.
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+$import: ./report::*;
+$import: ./install::*;
+$import: ./globals::*;
+
+$const: uint64 CM_COMPILE <- 0;
+$const: uint64 CM_BUILD <- 1;
+$const: uint64 CM_CHECK <- 2;
+$const: uint64 CM_VBF <- 3;
+$const: uint64 SOURCE_LIMIT <- 67108864;
+
+$struct: Unit {
+    $list[str] inputs;
+    $list[str] pass;
+    str output;
+    str emit;
+    str vbf;
+    str from;
+    str level;
+    uint64 check;
+    uint64 library;
+    uint64 deterministic;
+    uint64 all;
+}
+
+$fn: compiler_pass_flag(a: str) -> bool {
+    $if (a == "--privilege=off" || a == "--no-privilege-check" || a == "--poison" || a == "--test" || a == "--no-prelude" || a == "--stats") {
+        $ret true;
+    }
+    $if (a == "--ssa" || a == "--dump-tokens" || a == "--legacy-shift" || a == "--compiler-library" || a == "--seed-dialect" || a == "--no-tree") {
+        $ret true;
+    }
+    $ret a.starts_with("--prelude=") || a.starts_with("--with=") || a.starts_with("--entry=") || a.starts_with("--source-language=") || a.starts_with("--bypass") || a.starts_with("--sync");
+}
+$fn: unbuilt_compile_flag(a: str) -> bool {
+    $var: str n <- a;
+    $var: int64 eq <- a.find("=");
+    $if (eq > 0) {
+        n <- a.slice(0, eq as uint64);
+    }
+    $if (n == "--dump-pipeline-graph" || n == "--dump-state-machine" || n == "--dump-vmem-map" || n == "--translate-all" || n == "--coverage" || n == "--sanitize") {
+        $ret true;
+    }
+    $if (n == "--cfg" || n == "--check-cfg" || n == "-L" || n == "-l" || n == "--lib-path" || n == "--module-path" || n == "--extern" || n == "--sysroot" || n == "--remap-path-prefix") {
+        $ret true;
+    }
+    $if (n == "--warn" || n == "--allow" || n == "--deny" || n == "--forbid" || n == "--cap-lints" || n == "--diagnostic-width" || n == "--explain" || n == "-fmax-errors" || n == "--max-errors") {
+        $ret true;
+    }
+    $if (n == "--fix" || n == "--fix-dry-run" || n == "--pgo-gen" || n == "--pgo-use" || n == "--sample-profile" || n == "--emit-stack-sizes" || n == "--timings") {
+        $ret true;
+    }
+    $if (n == "--crate-name" || n == "--pkg-name" || n == "--emit-vbf-text" || n.starts_with("--vbf-") || n == "--features" || n == "--no-default-features" || n == "--package") {
+        $ret true;
+    }
+    $ret n == "--async-compile" || n == "--compile-threads" || n == "--jit-tier" || n == "--fn-arena-limit" || n == "--dcvbf";
+}
+
+# the words of VETRAC_FLAGS; single and double quotes keep blanks
+$fn: flag_words(text: str, out: &mut $list[str]) -> bool {
+    $var: $list[uint8] word <- [];
+    $var: uint8 quote <- 0;
+    $var: bool open <- false;
+    $var: uint64 start <- 0;
+    $var: uint64 i <- 0;
+    $while (i < text.length) {
+        $var: uint8 b <- text.byte_at(i);
+        i <- i + 1;
+        $if (quote != 0) {
+            $if (b == quote) {
+                quote <- 0;
+            } $else {
+                word.push(b);
+            }
+        } $elif (b == 34 || b == 39) {
+            quote <- b;
+            open <- true;
+        } $elif (b == 32 || b == 9) {
+            $if (open || word.len() > start) {
+                out.push(h_str_range(&word, start, word.len()));
+                start <- word.len();
+                open <- false;
+            }
+        } $else {
+            word.push(b);
+        }
+    }
+    $if (open || word.len() > start) {
+        out.push(h_str_range(&word, start, word.len()));
+    }
+    $ret quote == 0;
+}
+
+$fn: codegen(c: &mut Ctx, u: &mut Unit, pair: str) -> int64 {
+    $if (pair == "lto=off") {
+        $ret ST_OK;
+    }
+    $if (pair == "opt-level=0" || pair == "opt-level=1" || pair == "opt-level=2" || pair == "opt-level=3") {
+        u.level <- "-O" + pair.slice(10, 11);
+        $ret ST_OK;
+    }
+    $ret fail(c, "ERR_CLI_BAD_CODEGEN_OPTION", "-C " + pair + ": unknown, or not built in this compiler");
+}
+
+$fn: parse_unit(c: &mut Ctx, args: &$list[str], mode: uint64, u: &mut Unit) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: str v <- "";
+        $var: int64 got <- 0;
+        $if (a == "-C" && i + 1 < args.len() && args[i + 1].find("=") > 0) {
+            $var: int64 s <- codegen(c, u, args[i + 1]);
+            $if (s != ST_OK) {
+                $ret s;
+            }
+            i <- i + 2;
+            $continue;
+        }
+        got <- take_value(args, &mut i, "-o", &mut v);
+        $if (got == 0) {
+            got <- take_value(args, &mut i, "--output", &mut v);
+        }
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0 || u.output.length > 0) {
+                $ret bad_flag(c, "-o takes one output path, once");
+            }
+            u.output <- v;
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--emit", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) {
+                $ret bad_flag(c, "--emit needs a value");
+            }
+            $if (u.emit.length > 0) {
+                u.emit <- u.emit + "," + v;
+            } $else {
+                u.emit <- v;
+            }
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--lto", &mut v);
+        $if (got != 0) {
+            $if (v != "off") {
+                $ret fail(c, "ERR_CLI_BAD_CODEGEN_OPTION", "--lto: only off is built");
+            }
+            $continue;
+        }
+        $if (a == "--emit-vbf" || a == "--from-vbf") {
+            $if (i + 1 >= args.len()) {
+                $ret bad_flag(c, a + " needs a file");
+            }
+            $if (a == "--emit-vbf") {
+                u.vbf <- args[i + 1];
+            } $else {
+                u.from <- args[i + 1];
+            }
+            i <- i + 2;
+            $continue;
+        }
+        $if (a == "-O0" || a == "-O1" || a == "-O2" || a == "-O3") {
+            u.level <- a;
+        } $elif (a == "--check") {
+            u.check <- 1;
+        } $elif (a == "--lib") {
+            u.library <- 1;
+        } $elif (a == "--deterministic") {
+            u.deterministic <- 1;
+        } $elif (a == "--all" && mode == CM_CHECK) {
+            u.all <- 1;
+        } $elif (compiler_pass_flag(a)) {
+            u.pass.push(a);
+        } $elif (a == "--emit-dcvbf" || a.starts_with("--recipient") || a.starts_with("--share-recipient")) {
+            $ret sealing_refused(c, "vetra compile", a + ": recoverable bytecode needs certificate holders, and key handling is not available");
+        } $elif (a.starts_with("--seal-")) {
+            $ret sealing_refused(c, "vetra compile", "sealed output was requested and no supported key store can sign it");
+        } $elif (a.starts_with("--vc-") || a.starts_with("--dcv-") || a == "--crypto" || a == "--verify-core" || a == "--tree-check") {
+            $ret bad_flag(c, a + ": not a compile option");
+        } $elif (unbuilt_compile_flag(a) || (mode == CM_CHECK && (a == "--exclude" || a == "--strict-phase0" || a == "--strict-stmac" || a == "--emit-diagnostics" || a.starts_with("--emit-diagnostics=") || a.starts_with("--exclude=") || a == "--allow-dirty"))) {
+            $ret unbuilt_flag(c, a);
+        } $else {
+            got <- global_flag(c, args, &mut i);
+            $if (got == 1) {
+                $continue;
+            }
+            $if (got == 2) {
+                $ret ST_USAGE;
+            }
+            $if (a.starts_with("-")) {
+                $ret bad_flag(c, a + ": unknown flag");
+            }
+            u.inputs.push(a);
+        }
+        i <- i + 1;
+    }
+    $ret ST_OK;
+}
+
+# the settings of the invocation that the compiler can honour, as its arguments
+$fn: common_arguments(c: &mut Ctx, u: &Unit, mode: uint64, out: &mut $list[str]) -> int64 {
+    $if (c.seal.length > 0 || config_get(c, "seal.require").length > 0) {
+        $ret sealing_refused(c, "vetra compile", "a protection scope is on or required, and no supported key store can sign or open sealed code");
+    }
+    $if (!(c.target == "" || c.target == "native" || c.target == "x86_64" || c.target == "x86_64-linux" || c.target == "x86_64-unknown-linux-gnu")) {
+        $ret fail(c, "ERR_CLI_BAD_TARGET_TRIPLE", c.target + ": the back end for this target is not built (built: x86_64-linux)");
+    }
+    $if (!(c.mcpu == "" || c.mcpu == "native")) {
+        $ret bad_flag(c, "--mcpu " + c.mcpu + ": the compiler has no processor selection");
+    }
+    $if (c.profile == "release") {
+        out.push("--profile=release");
+    } $elif (c.profile == "" || c.profile == "dev") {
+        out.push("--profile=dev");
+    } $else {
+        $ret bad_flag(c, "--profile " + c.profile + ": the compiler builds dev and release only (test belongs to vetra test)");
+    }
+    $if (u.level.length > 0) {
+        out.push(u.level);
+    }
+    $var: uint64 i <- 0;
+    $while (i < u.pass.len()) {
+        out.push(u.pass[i]);
+        i <- i + 1;
+    }
+    $ret ST_OK;
+}
+
+# "$name" of the manifest of the workspace; empty when it is not a plain package name
+$fn: package_name(root: str) -> str {
+    $var: $list[uint8] data <- [];
+    $if (h_read_file(h_join(root, "registrar.pkg.yml"), CONFIG_LIMIT * 16, &mut data) != H_READ_OK) {
+        $ret "";
+    }
+    $var: str text <- h_str_range(&data, 0, data.len());
+    $var: int64 at <- text.find("\"$name\"");
+    $if (at < 0) {
+        $ret "";
+    }
+    $var: uint64 i <- at as uint64 + 7;
+    $while (i < text.length && (text.byte_at(i) == 32 || text.byte_at(i) == 58 || text.byte_at(i) == 10 || text.byte_at(i) == 9 || text.byte_at(i) == 13)) {
+        i <- i + 1;
+    }
+    $if (i >= text.length || text.byte_at(i) != 34) {
+        $ret "";
+    }
+    i <- i + 1;
+    $var: uint64 from <- i;
+    $while (i < text.length && text.byte_at(i) != 34) {
+        i <- i + 1;
+    }
+    $var: str name <- text.slice(from, i);
+    $if (!name_valid(name)) {
+        $ret "";
+    }
+    $ret name;
+}
+# [a-z][a-z0-9_-]{0,63} and not shaped like a dunder
+$fn: name_valid(name: str) -> bool {
+    $if (name.length == 0 || name.length > 64 || name.byte_at(0) < 97 || name.byte_at(0) > 122) {
+        $ret false;
+    }
+    $var: uint64 i <- 0;
+    $while (i < name.length) {
+        $var: uint8 b <- name.byte_at(i);
+        $if (!((b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 45)) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret !name.ends_with("__");
+}
+$fn: has_members(root: str) -> bool {
+    $var: $list[uint8] data <- [];
+    $if (h_read_file(h_join(root, "registrar.pkg.yml"), CONFIG_LIMIT * 16, &mut data) != H_READ_OK) {
+        $ret false;
+    }
+    $ret h_str_range(&data, 0, data.len()).contains("\"$members\"");
+}
+
+$fn: stem(path: str) -> str {
+    $var: $list[str] parts <- h_split(path, 47);
+    $var: str last <- parts[parts.len() - 1];
+    $if (last.ends_with(".vtra")) {
+        last <- last.slice(0, last.length - 5);
+    }
+    $ret last;
+}
+
+$fn: same_bytes(a: str, b: str) -> bool {
+    $var: $list[uint8] x <- [];
+    $var: $list[uint8] y <- [];
+    $if (h_read_file(a, SOURCE_LIMIT * 4, &mut x) != H_READ_OK || h_read_file(b, SOURCE_LIMIT * 4, &mut y) != H_READ_OK || x.len() != y.len()) {
+        $ret false;
+    }
+    $var: uint64 i <- 0;
+    $while (i < x.len()) {
+        $if (x[i] != y[i]) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: compiler_status(c: &mut Ctx, status: int64) -> int64 {
+    $if (status > 128) {
+        c.errors <- c.errors + 1;
+        h_err("vetra: the compiler was terminated by a signal\n");
+    }
+    $ret status;
+}
+
+# one run of the compiler producing the program and or the container; an empty name means that output is not asked for
+$fn: produce(c: &mut Ctx, common: &$list[str], input: str, binary: str, vbf: str, library: uint64) -> int64 {
+    $var: $list[str] args <- [];
+    $var: uint64 i <- 0;
+    $while (i < common.len()) {
+        args.push(common[i]);
+        i <- i + 1;
+    }
+    $if (library == 1) {
+        args.push("--lib");
+    }
+    $if (vbf.length > 0) {
+        args.push("--emit-vbf");
+        args.push(vbf);
+    }
+    args.push(as_path(input));
+    $if (binary.length > 0) {
+        args.push("-o");
+        args.push(binary);
+    }
+    $var: int64 status <- run_tool(c, "compl", &args, c.json == 1);
+    $ret compiler_status(c, status);
+}
+
+$fn: deterministic_check(c: &mut Ctx, common: &$list[str], input: str, binary: str, vbf: str, library: uint64) -> int64 {
+    $var: str second <- "";
+    $var: str second_vbf <- "";
+    $if (binary.length > 0) {
+        second <- binary + ".second_build";
+    }
+    $if (vbf.length > 0) {
+        second_vbf <- vbf + ".second_build";
+    }
+    $if ((second.length > 0 && h_stat(second).kind != H_MISSING) || (second_vbf.length > 0 && h_stat(second_vbf).kind != H_MISSING)) {
+        $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", "a file for the second build exists already beside the output");
+    }
+    $var: int64 status <- produce(c, common, input, second, second_vbf, library);
+    $var: bool same <- status == ST_OK;
+    $if (same && binary.length > 0) {
+        same <- same_bytes(binary, second);
+    }
+    $if (same && vbf.length > 0) {
+        same <- same_bytes(vbf, second_vbf);
+    }
+    $if (second.length > 0) {
+        h_unlink(second);
+    }
+    $if (second_vbf.length > 0) {
+        h_unlink(second_vbf);
+    }
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (!same) {
+        $ret fail(c, "ERR_CLI_NONDETERMINISTIC_BUILD", input + ": two builds gave different bytes");
+    }
+    $ret ST_OK;
+}
+
+# which outputs --emit asks for: bit 1 the program, bit 2 the container
+$fn: emit_bits(c: &mut Ctx, list: str, bits: &mut uint64) -> int64 {
+    $var: $list[str] kinds <- h_split(list, 44);
+    $var: uint64 i <- 0;
+    $while (i < kinds.len()) {
+        $var: str k <- kinds[i];
+        i <- i + 1;
+        $if (k == "bin" || k == "elf64") {
+            *bits <- *bits | 1;
+        } $elif (k == "vbf") {
+            *bits <- *bits | 2;
+        } $elif (k == "vmar" && !(c.target == "" || c.target == "vvm")) {
+            $ret fail(c, "ERR_CLI_BAD_EMIT_KIND", "--emit=vmar takes the target vvm only");
+        } $elif (k == "pe32+" || k == "macho" || k == "obj" || k == "lib" || k == "staticlib" || k == "so" || k == "dll" || k == "dylib" || k == "cdylib" || k == "wheel" || k == "ir" || k == "asm" || k == "deps" || k == "metadata" || k == "link" || k == "vmar") {
+            $ret fail(c, "ERR_CLI_BAD_EMIT_KIND", "--emit=" + k + " is not built");
+        } $else {
+            $ret fail(c, "ERR_CLI_BAD_EMIT_KIND", "unknown --emit kind " + k);
+        }
+    }
+    $ret ST_OK;
+}
+
+$fn: sync_package(c: &mut Ctx) -> int64 {
+    $var: $list[str] args <- ["sync", "--project=" + c.root, "--verifier=" + tool_path(c, "compl")];
+    $if (c.locked == 1) {
+        args.push("--locked");
+    }
+    $ret run_tool(c, "vpackage", &args, c.json == 1 || c.quiet == 1);
+}
+
+$fn: ensure_folder(c: &mut Ctx, path: str) -> int64 {
+    $var: int64 kind <- h_stat(path).kind;
+    $if (kind == H_DIR) {
+        $ret ST_OK;
+    }
+    $if (kind != H_MISSING || !h_mkdir_all(path)) {
+        $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", path + ": cannot be made a folder");
+    }
+    $ret ST_OK;
+}
+
+$fn: build_unit(c: &mut Ctx, u: &mut Unit, mode: uint64) -> int64 {
+    $var: $list[str] common <- [];
+    $var: int64 status <- common_arguments(c, u, mode, &mut common);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (u.from.length > 0) {
+        $if (mode != CM_COMPILE || u.inputs.len() > 0 || u.output.length == 0 || u.emit.length > 0) {
+            $ret bad_flag(c, "--from-vbf takes one module and -o");
+        }
+        status <- output_allowed(c, u.output);
+        $if (status != ST_OK) {
+            $ret status;
+        }
+        common.push("--from-vbf");
+        common.push(u.from);
+        common.push("-o");
+        common.push(u.output);
+        $ret compiler_status(c, run_tool(c, "compl", &common, c.json == 1));
+    }
+    $if (u.inputs.len() > 1) {
+        $ret bad_flag(c, "one input per invocation");
+    }
+    $var: str input <- "";
+    $var: str name <- "";
+    $var: uint64 library <- u.library;
+    $var: bool packaged <- u.inputs.len() == 0;
+    $if (!packaged) {
+        input <- u.inputs[0];
+        name <- stem(input);
+    } $else {
+        $if (c.root.length == 0) {
+            $ret fail(c, "ERR_CLI_MANIFEST_INVALID", "no input file and no registrar.pkg.yml here or above");
+        }
+        $if (has_members(c.root)) {
+            $ret bad_flag(c, "workspaces with $members are not built");
+        }
+        input <- below_root(c, "src/main.vtra");
+        $if (h_stat(input).kind != H_FILE) {
+            input <- below_root(c, "src/lib.vtra");
+            library <- 1;
+        }
+        $if (h_stat(input).kind != H_FILE) {
+            $ret fail(c, "ERR_CLI_WORKSPACE_MEMBER_MISSING", "the package holds neither src/main.vtra nor src/lib.vtra");
+        }
+        name <- package_name(c.root);
+        $if (name.length == 0) {
+            $ret fail(c, "ERR_CLI_MANIFEST_INVALID", "the manifest holds no usable $name");
+        }
+    }
+    $if (mode == CM_BUILD && c.root.length > 0 && packaged) {
+        status <- sync_package(c);
+        $if (status != ST_OK) {
+            $ret status;
+        }
+    }
+    $if (mode == CM_CHECK || u.check == 1) {
+        $if (u.output.length > 0 || u.emit.length > 0 || u.vbf.length > 0 || u.deterministic == 1) {
+            $ret bad_flag(c, "a check writes nothing: -o, --emit and --deterministic do not apply");
+        }
+        common.push("--check");
+        $ret produce(c, &common, input, "", "", library);
+    }
+    $var: uint64 bits <- 0;
+    $if (u.emit.length > 0) {
+        status <- emit_bits(c, u.emit, &mut bits);
+        $if (status != ST_OK) {
+            $ret status;
+        }
+    }
+    $if (mode == CM_VBF) {
+        $if (u.emit.length > 0 || u.vbf.length > 0) {
+            $ret bad_flag(c, "emit-vbf writes one module, named by -o");
+        }
+        bits <- 2;
+    }
+    $if (u.vbf.length > 0) {
+        bits <- bits | 2;
+        $if (u.output.length > 0) {
+            bits <- bits | 1;
+        }
+    }
+    $if (bits == 0) {
+        bits <- 1;
+        $if (library == 1) {
+            bits <- 2;
+        }
+    }
+    $if (library == 1 && (bits & 1) != 0) {
+        $ret fail(c, "ERR_CLI_BAD_EMIT_KIND", "a library has no program: ask for --emit=vbf (native libraries are not built)");
+    }
+    $var: str base <- name;
+    $var: str out <- u.output;
+    $if (out.length == 0 && mode == CM_BUILD && packaged) {
+        $var: str profile <- c.profile;
+        $if (profile.length == 0) {
+            profile <- "dev";
+        }
+        $var: str folder <- below_root(c, h_join(target_folder(c, ""), profile));
+        status <- ensure_folder(c, folder);
+        $if (status != ST_OK) {
+            $ret status;
+        }
+        base <- h_join(folder, name);
+    }
+    $var: str binary <- "";
+    $var: str vbf <- u.vbf;
+    $if (bits == 3 && u.emit.length > 0 && out.length > 0) {
+        # several kinds: -o names a folder
+        status <- ensure_folder(c, out);
+        $if (status != ST_OK) {
+            $ret status;
+        }
+        binary <- h_join(out, name);
+        vbf <- h_join(out, name + ".vbf");
+    } $elif (bits == 2) {
+        $if (vbf.length == 0) {
+            vbf <- out;
+        }
+        $if (vbf.length == 0) {
+            vbf <- base + ".vbf";
+        }
+    } $else {
+        binary <- out;
+        $if (binary.length == 0) {
+            binary <- base;
+        }
+        $if (bits == 3 && vbf.length == 0) {
+            vbf <- base + ".vbf";
+        }
+    }
+    $if (binary.length > 0) {
+        status <- output_allowed(c, binary);
+        $if (status != ST_OK) {
+            $ret status;
+        }
+    }
+    $if (vbf.length > 0) {
+        status <- output_allowed(c, vbf);
+        $if (status != ST_OK) {
+            $ret status;
+        }
+    }
+    $if ((binary.length > 0 && absolute_path(binary) == absolute_path(input)) || (vbf.length > 0 && (absolute_path(vbf) == absolute_path(input) || vbf == binary))) {
+        $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", "an output names the input, or both outputs share a name");
+    }
+    status <- produce(c, &common, input, binary, vbf, library);
+    $if (status == ST_OK && u.deterministic == 1) {
+        status <- deterministic_check(c, &common, input, binary, vbf, library);
+    }
+    $ret status;
+}
+
+$fn: unit_new() -> Unit {
+    $var: $list[str] inputs <- [];
+    $var: $list[str] pass <- [];
+    $ret Unit { inputs: inputs, pass: pass, output: "", emit: "", vbf: "", from: "", level: "", check: 0, library: 0, deterministic: 0, all: 0 };
+}
+
+$fn: compile_command(c: &mut Ctx, args: &$list[str], mode: uint64) -> int64 {
+    $var: $list[str] full <- [];
+    $var: str extra <- ctx_env(c, "VETRAC_FLAGS");
+    $if (extra.length > 0 && !flag_words(extra, &mut full)) {
+        $ret bad_flag(c, "VETRAC_FLAGS: an unterminated quote");
+    }
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        full.push(args[i]);
+        i <- i + 1;
+    }
+    $var: Unit u <- unit_new();
+    $var: int64 status <- parse_unit(c, &full, mode, &mut u);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $ret build_unit(c, &mut u, mode);
+}
+
+# emit-ir, emit-asm, emit-dcvbf and link have no backend
+$fn: absent_emit(c: &mut Ctx, word: str) -> int64 {
+    $if (word == "emit-dcvbf") {
+        $ret sealing_refused(c, "vetrac emit-dcvbf", "recoverable bytecode needs certificate holders, and key handling is not available");
+    }
+    $if (word == "link") {
+        $ret not_built(c, "vetrac link");
+    }
+    $ret fail(c, "ERR_CLI_BAD_EMIT_KIND", word + ": this output of the compiler is not built");
+}
+
+$fn: print_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: $list[str] words <- [];
+    $var: str emit <- "bin";
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: int64 got <- take_value(args, &mut i, "--emit", &mut emit);
+        $if (got == 1) {
+            $continue;
+        }
+        got <- global_flag(c, args, &mut i);
+        $if (got == 1) {
+            $continue;
+        }
+        $if (got == 2 || a.starts_with("-")) {
+            $ret bad_flag(c, a + ": unknown flag");
+        }
+        words.push(a);
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (words.len() == 0) {
+        $ret bad_flag(c, "print needs a key");
+    }
+    $var: str key <- words[0];
+    $if (key == "target-list" && words.len() == 1) {
+        h_out("x86_64-linux\n");
+        $ret ST_OK;
+    }
+    $if (key == "file-names" && words.len() == 2) {
+        $if (emit == "bin" || emit == "elf64") {
+            h_out(stem(words[1]) + "\n");
+        } $elif (emit == "vbf") {
+            h_out(stem(words[1]) + ".vbf\n");
+        } $elif (emit == "vmar") {
+            h_out(stem(words[1]) + ".vmar\n");
+        } $else {
+            $ret fail(c, "ERR_CLI_BAD_EMIT_KIND", "--emit=" + emit);
+        }
+        $ret ST_OK;
+    }
+    $if (key == "target-list" || key == "file-names") {
+        $ret bad_flag(c, "print " + key + ": wrong number of arguments");
+    }
+    $if (key == "cfg" || key == "target-features" || key == "target-cpus" || key == "sysroot" || key == "crate-name" || key == "native-static-libs" || key == "diagnostic-codes") {
+        $ret not_built(c, "vetrac print " + key);
+    }
+    $ret fail(c, "ERR_CLI_UNKNOWN_PRINT_KEY", key);
+}
+
+$export: $all;
