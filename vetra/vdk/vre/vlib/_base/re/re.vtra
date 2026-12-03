@@ -3,7 +3,7 @@ $lang: 6;
 # STANDARD REGEX & SYSTEMS GREP LIBRARY (re.vtra — $std::regex / $std::re)
 # Master Spec: /root/projects/Vetra/docs/std/core/std-regex-library.md (§1..§22)
 # Normative Rules: /root/projects/Vetra/docs/others/regex-rules.md
-# Engine Backing: ../../../engine/re (parser.vtra / vpi.vtra)
+# Engine Backing: ../../../engines/re (parser.vtra / vpi.vtra)
 #
 # Python `re` compatibility ($std::regex::pyre, §18) symbol mapping:
 #   pyre.PyFlags   -> PyFlags       | pyre.compile   -> pyre_compile
@@ -16,7 +16,7 @@ $lang: 6;
 #   pyre.sub       -> pyre_sub      | pyre.subn      -> pyre_subn
 #   pyre.escape    -> pyre_escape   | pyre.purge     -> pyre_purge
 #
-# Shared engine-owned types imported from ../../../engine/re (never redeclared):
+# Shared engine-owned types imported from ../../../engines/re (never redeclared):
 #   RegexFlags, ParallelMode, FallbackPolicy, VerifyMode, DegradeReason,
 #   FlushMode, RegexEngineError, RegexLimits, MatchSpan, CostWeights,
 #   ComputeProfile, ParallelPolicy, ParallelStats, SearchTrace, FrozenSetInfo,
@@ -24,7 +24,7 @@ $lang: 6;
 # Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export:$all
 # ============================================================================
 
-$import: ../../../engine/re;
+$import: ../../../engines/re;
 $import: $stdlib::core::fs;
 $import: $stdlib::core::io;
 
@@ -1593,16 +1593,12 @@ $cls: ($name <- "GrepEngine") {
 
     # ASYNC: $handle[Result[$list[GrepLineMatch], RegexError]] in spec
     $mtd: search_directory(dir_path: str, recursive: bool) -> Result[$list[GrepLineMatch], RegexError] {
-        $var: $list[GrepLineMatch] out <- [];
-        $ret Result[$list[GrepLineMatch], RegexError]::Ok(out);
+        $ret Result[$list[GrepLineMatch], RegexError]::Err(RegexError::ERR_RE_UNSUPPORTED_FEATURE);
     }
 
     # ASYNC: $handle[Result[GrepSummary, RegexError]] in spec
     $mtd: search_directory_streaming(dir_path: str, recursive: bool, sink: &GrepSink) -> Result[GrepSummary, RegexError] {
-        $ret Result[GrepSummary, RegexError]::Ok(GrepSummary {
-            files_searched: 0, files_matched: 0, files_skipped_binary: 0,
-            bytes_searched: 0, lines_selected: 0, elapsed_ns: 0
-        });
+        $ret Result[GrepSummary, RegexError]::Err(RegexError::ERR_RE_UNSUPPORTED_FEATURE);
     }
 
     # ASYNC: $handle[Result[uint64, RegexError]] in spec
