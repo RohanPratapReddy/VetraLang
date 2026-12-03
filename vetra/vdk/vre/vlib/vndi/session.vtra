@@ -2086,3 +2086,251 @@ $fn: vndi_health(&naming_session s) -> Result[$list[mount_health], naming_fault]
     }
     $ret Ok(out);
 }
+
+# ----------------------------------------------------------------------------
+# imports (section seven of document twenty one): strict bounded parsers fill a pending set; nothing is written until
+# the whole input validated. Imported data carries attributes only and gains no trust from being imported.
+# ----------------------------------------------------------------------------
+
+$struct: pending_entry { composite_name name; attribute_set attributes; uint64 line; }
+$struct: pending_set { $list[pending_entry] entries; }
+$struct: import_report { uint64 planned; uint64 written; bool dry_run; $list[str] names; }
+
+$fn: vndi_import_refuse(uint64 line) -> naming_fault { $ret vndi_fail_line(vndi_error::ERR_VNDI_CONFIGURATION_INVALID, line); }
+
+$fn: vndi_import_lines(&$list[uint8] source, &mut $list[str] lines) -> Result[bool, naming_fault] {
+    $if (source.len() > vndi_limit_file_bytes || !vndi_utf8_valid(source)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+    # compressed and archive input is recognised by its first bytes and refused
+    $if (source.len() >= 4 && ((source[0] == 31 && source[1] == 139) || (source[0] == 80 && source[1] == 75) || (source[0] == 40 && source[1] == 181) || (source[0] == 253 && source[1] == 55) || (source[0] == 66 && source[1] == 90 && source[2] == 104))) { $ret Err(vndi_import_refuse(1)); }
+    $var: $list[uint8] line;
+    $var: uint64 i <- 0;
+    $while (i <= source.len()) {
+        $if (i == source.len() || source[i] == 10) {
+            $if (line.len() > 0 && line[line.len() - 1] == 13) { $drop line.pop(); }
+            $if (i < source.len() || line.len() > 0) { lines.push(vndi_list_str(&line)); }
+            $var: $list[uint8] fresh;
+            line <- fresh;
+        } $else {
+            $if (source[i] == 0 || line.len() as uint64 >= vndi_limit_import_line_bytes) { $ret Err(vndi_import_refuse(lines.len() + 1)); }
+            line.push(source[i]);
+        }
+        i <- i + 1;
+    }
+    $ret Ok(true);
+}
+
+# a distinguished name becomes one composite component per level, written as escaped type and value
+$fn: vndi_import_name(str text, uint64 line) -> Result[composite_name, naming_fault] {
+    $var: distinguished_name d <- distinguished_name::parse(text)?;
+    $if (d.levels.len() == 0) { $ret Err(vndi_import_refuse(line)); }
+    $var: $list[str] parts;
+    $var: uint64 i <- 0;
+    $while (i < d.levels.len()) {
+        $var: str level <- vndi_relative_text(&d.levels[i]);
+        vndi_check_component_bytes(level, identifier_profile::single_script)?;
+        parts.push(level);
+        i <- i + 1;
+    }
+    $ret Ok(vndi_name_of_parts_unchecked(&parts));
+}
+
+$fn: vndi_parse_ldif(&$list[uint8] source) -> Result[pending_set, naming_fault] {
+    $var: $list[str] raw;
+    vndi_import_lines(source, &mut raw)?;
+    # unfold continuation lines
+    $var: $list[str] lines;
+    $var: $list[uint64] numbers;
+    $var: uint64 i <- 0;
+    $while (i < raw.len()) {
+        $var: str l <- raw[i];
+        $if (l.len() > 0 && l.byte_at(0) == 32) {
+            $if (lines.len() == 0 || lines[lines.len() - 1].len() == 0) { $ret Err(vndi_import_refuse(i + 1)); }
+            $var: str joined <- lines[lines.len() - 1] + vndi_sub(l, 1, l.len());
+            $if (joined.len() as uint64 > vndi_limit_import_line_bytes) { $ret Err(vndi_import_refuse(i + 1)); }
+            lines[lines.len() - 1] <- joined;
+        } $else { lines.push(l); numbers.push(i + 1); }
+        i <- i + 1;
+    }
+    $var: pending_set out;
+    $var: pending_entry current;
+    $var: bool open <- false;
+    i <- 0;
+    $while (i <= lines.len()) {
+        $var: str l <- "";
+        $var: uint64 number <- raw.len();
+        $if (i < lines.len()) { l <- lines[i]; number <- numbers[i]; }
+        i <- i + 1;
+        $if (l.len() == 0) {
+            $if (open) {
+                $if (current.attributes.count() == 0 || out.entries.len() as uint64 >= vndi_limit_import_entries) { $ret Err(vndi_import_refuse(number)); }
+                out.entries.push(current);
+                open <- false;
+            }
+            $continue;
+        }
+        $if (l.byte_at(0) == 35) { $continue; }
+        $var: Option[uint64] colon <- vndi_index_of(l, 58, 0);
+        $if (colon.is_none() || colon.unwrap() == 0) { $ret Err(vndi_import_refuse(number)); }
+        $var: uint64 at <- colon.unwrap();
+        $var: str key <- vndi_sub(l, 0, at);
+        $var: uint64 first <- at + 1;
+        $var: bool encoded <- false;
+        $if (first < l.len() && l.byte_at(first) == 58) { encoded <- true; first <- first + 1; }
+        # the form that takes a value from a url is refused
+        $if (first < l.len() && l.byte_at(first) == 60) { $ret Err(vndi_fail_line(vndi_error::ERR_VNDI_EXECUTION_FORBIDDEN, number)); }
+        $while (first < l.len() && l.byte_at(first) == 32) { first <- first + 1; }
+        $var: str text <- vndi_sub(l, first, l.len());
+        $var: $list[uint8] value;
+        $if (encoded) {
+            $match (vndi_base_sixty_four_decode(text, vndi_limit_value_bytes)) { Some(b) => { value <- b; } None => { $ret Err(vndi_import_refuse(number)); } }
+        } $else { value <- vndi_bytes_of(text); }
+        $if (value.len() as uint64 > vndi_limit_value_bytes) { $ret Err(vndi_import_refuse(number)); }
+        $if (!open) {
+            $if (vndi_equal_fold(key, "version") && out.entries.len() == 0) { $if (text != "1") { $ret Err(vndi_import_refuse(number)); } $continue; }
+            $if (!vndi_equal_fold(key, "dn")) { $ret Err(vndi_import_refuse(number)); }
+            $var: pending_entry fresh;
+            fresh.name <- vndi_import_name(vndi_list_str(&value), number)?;
+            fresh.line <- number;
+            current <- fresh;
+            open <- true;
+            $continue;
+        }
+        $if (vndi_equal_fold(key, "control")) { $ret Err(vndi_import_refuse(number)); }
+        $if (vndi_equal_fold(key, "changetype")) { $if (text != "add" || current.attributes.count() != 0) { $ret Err(vndi_import_refuse(number)); } $continue; }
+        $if (!vndi_description_valid(key)) { $ret Err(vndi_import_refuse(number)); }
+        $var: attribute a;
+        a.id <- key;
+        $match (current.attributes.position(key)) {
+            Some(p) => {
+                a <- vndi_attribute_copy(&current.attributes.entries[p]);
+                a.also(&value)?;
+                current.attributes.entries[p] <- a;
+            }
+            None => { a.values.push(value); current.attributes.put(&a)?; }
+        }
+    }
+    $ret Ok(out);
+}
+
+# a zone file: only the origin and lifetime directives; every owner lies inside the declared origin
+$fn: vndi_parse_zone(&$list[uint8] source, &$list[str] origin) -> Result[pending_set, naming_fault] {
+    $var: $list[str] lines;
+    vndi_import_lines(source, &mut lines)?;
+    $var: str zone <- vndi_lower_str(vndi_join(origin, "."));
+    $var: pending_set out;
+    $var: str previous <- "";
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: uint64 number <- i + 1;
+        $var: str l <- lines[i];
+        i <- i + 1;
+        $var: $list[str] words;
+        $var: $list[uint8] word;
+        $var: bool quoted <- false;
+        $var: uint64 k <- 0;
+        $while (k < l.len()) {
+            $var: uint8 c <- l.byte_at(k);
+            # grouping and escapes are not accepted
+            $if (!quoted && (c == 40 || c == 41 || c == 92)) { $ret Err(vndi_import_refuse(number)); }
+            $if (c == 34) { quoted <- !quoted; }
+            $else $if (!quoted && c == 59) { $break; }
+            $else $if (!quoted && (c == 32 || c == 9)) {
+                $if (word.len() > 0) { words.push(vndi_list_str(&word)); $var: $list[uint8] fresh; word <- fresh; }
+            } $else { word.push(c); }
+            k <- k + 1;
+        }
+        $if (quoted) { $ret Err(vndi_import_refuse(number)); }
+        $if (word.len() > 0) { words.push(vndi_list_str(&word)); }
+        $if (words.len() == 0) { $continue; }
+        $var: str head <- words[0];
+        $if (head.byte_at(0) == 36) {
+            $if (words.len() == 2 && head == "$ORIGIN" && vndi_lower_str(words[1]) == zone + ".") { $continue; }
+            $if (words.len() == 2 && head == "$TTL" && vndi_parse_u64(words[1], 2147483647).is_some()) { $continue; }
+            $ret Err(vndi_import_refuse(number));
+        }
+        $var: uint64 w <- 0;
+        $var: str owner <- previous;
+        $if (l.byte_at(0) != 32 && l.byte_at(0) != 9) {
+            w <- 1;
+            $if (head == "@") { owner <- zone; }
+            $else $if (head.byte_at(head.len() - 1) == 46) { owner <- vndi_lower_str(vndi_sub(head, 0, head.len() - 1)); }
+            $else { owner <- vndi_lower_str(head) + "." + zone; }
+        }
+        $if (owner.len() == 0 || (owner != zone && !owner.ends_with("." + zone))) { $ret Err(vndi_import_refuse(number)); }
+        previous <- owner;
+        $while (w < words.len() && (vndi_parse_u64(words[w], 2147483647).is_some() || vndi_equal_fold(words[w], "in"))) { w <- w + 1; }
+        $if (w + 1 >= words.len()) { $ret Err(vndi_import_refuse(number)); }
+        $var: Option[uint64] t <- vndi_dns_type_of(words[w]);
+        $if (t.is_none()) { $ret Err(vndi_import_refuse(number)); }
+        $var: str data <- words[w + 1];
+        $var: uint64 n <- w + 2;
+        $while (n < words.len()) { data <- data + " " + words[n]; n <- n + 1; }
+        $var: $list[str] labels <- vndi_split(owner, 46);
+        $var: $list[str] parts;
+        n <- labels.len() - origin.len();
+        $while (n > 0) {
+            n <- n - 1;
+            $if (!vndi_label_valid(labels[n])) { $ret Err(vndi_import_refuse(number)); }
+            parts.push(labels[n]);
+        }
+        $if (parts.len() == 0) { parts.push("origin"); }
+        $var: composite_name name <- vndi_name_of_parts_unchecked(&parts);
+        $var: str id <- vndi_dns_type_name(t.unwrap());
+        $var: bool merged <- false;
+        n <- 0;
+        $while (n < out.entries.len()) {
+            $if (out.entries[n].name.equals(&name)) {
+                $var: pending_entry e <- out.entries[n];
+                e.attributes.put_text(id, data)?;
+                out.entries[n] <- e;
+                merged <- true;
+            }
+            n <- n + 1;
+        }
+        $if (!merged) {
+            $if (out.entries.len() as uint64 >= vndi_limit_import_entries) { $ret Err(vndi_import_refuse(number)); }
+            $var: pending_entry e;
+            e.name <- name;
+            e.line <- number;
+            e.attributes.put_text(id, data)?;
+            out.entries.push(e);
+        }
+    }
+    $ret Ok(out);
+}
+
+# parents first; every write expects the name to be unbound and is authorised and audited like any other. A failure
+# stops the run and reports the line; entries already written stay, as no provider offers a multi binding transaction.
+$async $fn: vndi_import_apply(&context c, &pending_set pending, bool dry_run, &operation_options opt) -> Result[import_report, naming_fault] {
+    $var: import_report report;
+    report.dry_run <- dry_run;
+    report.planned <- pending.entries.len();
+    $var: uint32 depth <- 1;
+    $while (depth as uint64 <= vndi_limit_components) {
+        $var: uint64 i <- 0;
+        $while (i < pending.entries.len()) {
+            $if (pending.entries[i].name.size() == depth) {
+                report.names.push(pending.entries[i].name.to_log_text());
+                $if (!dry_run) {
+                    $var: Result[binding_version, naming_fault] r <- $await vndi_bind_entry(c, &pending.entries[i].name, None, &pending.entries[i].attributes, opt);
+                    $match (r) {
+                        Ok(_) => { report.written <- report.written + 1; }
+                        Err(f) => { $var: naming_fault g <- f; g.line <- Some(pending.entries[i].line); $ret Err(g); }
+                    }
+                }
+            }
+            i <- i + 1;
+        }
+        depth <- depth + 1;
+    }
+    $ret Ok(report);
+}
+
+# ----------------------------------------------------------------------------
+# exit codes of the command line tool (document fifteen). The commands themselves are not built.
+# ----------------------------------------------------------------------------
+
+$fn: vndi_exit_code(vndi_error code) -> uint8 {
+    $if (code == vndi_error::ERR_VNDI_TIME_LIMIT) { $ret 124; }
+    $ret 1;
+}
