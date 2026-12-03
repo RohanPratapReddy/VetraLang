@@ -105,3 +105,32 @@ $fn: unicode_equal_folded(db: &UnicodeDatabase, a: &$list[uint64], b: &$list[uin
         },
     }
 }
+
+$fn: _case_simple_folded(db: &UnicodeDatabase, code: uint64) -> uint64 {
+    $match: db.simple_folding.get(code) {
+        Option[uint64]::Some(t) => { $ret t; },
+        Option[uint64]::None => { $ret code; },
+    }
+}
+
+# the next code, in ascending order and wrapping around, among those that fold to the same single code; a code
+# with no others gives itself
+$fn: unicode_simple_fold(db: &UnicodeDatabase, code: uint64) -> Result[uint64, UnicodeFault] {
+    $if (!db.has_folding) { $ret Result[uint64, UnicodeFault]::Err(UnicodeFault::NotLoaded); }
+    $var: uint64 key <- _case_simple_folded(db, code);
+    $var: uint64 smallest <- code;
+    $var: uint64 above <- 1114112;
+    $if (key < smallest) { smallest <- key; }
+    $if (key > code) { above <- key; }
+    $var: uint64 i <- 0;
+    $while (i < db.simple_sources.len()) {
+        $var: uint64 c <- db.simple_sources[i];
+        $if (_case_simple_folded(db, c) == key) {
+            $if (c < smallest) { smallest <- c; }
+            $if (c > code && c < above) { above <- c; }
+        }
+        i <- i + 1;
+    }
+    $if (above <= 1114111) { $ret Result[uint64, UnicodeFault]::Ok(above); }
+    $ret Result[uint64, UnicodeFault]::Ok(smallest);
+}

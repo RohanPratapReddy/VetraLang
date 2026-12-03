@@ -97,3 +97,53 @@ $fn: text_match_positions(text: str, needle: str) -> $list[uint64] {
     }
     $ret out;
 }
+
+# whether the text can be written unescaped between back quotes: no back quote, no control byte except tab
+$fn: text_fits_raw_literal(text: str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < text.len()) {
+        $var: uint8 c <- text[i];
+        $if (c == '`' || c == 127 || (c < 32 && c != '\t')) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$struct: LiteralByte {
+    uint8 value;
+    uint64 next;
+}
+
+# one byte of the body of a quoted literal starting at position at, with its escape resolved
+$fn: text_unquote_one(text: str, at: uint64) -> Result[LiteralByte, QuoteFault] {
+    $var: uint64 n <- text.len();
+    $if (at >= n) { $ret Result[LiteralByte, QuoteFault]::Err(QuoteFault::Unterminated); }
+    $var: uint8 c <- text[at];
+    $if (c == '"') { $ret Result[LiteralByte, QuoteFault]::Err(QuoteFault::NotQuoted); }
+    $if (c != '\\') { $ret Result[LiteralByte, QuoteFault]::Ok(LiteralByte { value: c, next: at + 1 }); }
+    $if (at + 1 >= n) { $ret Result[LiteralByte, QuoteFault]::Err(QuoteFault::Unterminated); }
+    $var: uint8 e <- text[at + 1];
+    $if (e == '"' || e == '\\') { $ret Result[LiteralByte, QuoteFault]::Ok(LiteralByte { value: e, next: at + 2 }); }
+    $if (e == 'n') { $ret Result[LiteralByte, QuoteFault]::Ok(LiteralByte { value: '\n', next: at + 2 }); }
+    $if (e == 'r') { $ret Result[LiteralByte, QuoteFault]::Ok(LiteralByte { value: '\r', next: at + 2 }); }
+    $if (e == 't') { $ret Result[LiteralByte, QuoteFault]::Ok(LiteralByte { value: '\t', next: at + 2 }); }
+    $if (e != 'x' || at + 3 >= n) { $ret Result[LiteralByte, QuoteFault]::Err(QuoteFault::BadEscape); }
+    $var: uint64 h <- _quote_hex(text[at + 2]);
+    $var: uint64 l <- _quote_hex(text[at + 3]);
+    $if (h > 15 || l > 15) { $ret Result[LiteralByte, QuoteFault]::Err(QuoteFault::BadEscape); }
+    $ret Result[LiteralByte, QuoteFault]::Ok(LiteralByte { value: (h * 16 + l) as uint8, next: at + 4 });
+}
+
+# the length of the quoted literal at the start of the text, closing quote included
+$fn: text_quoted_prefix_length(text: str) -> Result[uint64, QuoteFault] {
+    $if (text.len() == 0 || text[0] != '"') { $ret Result[uint64, QuoteFault]::Err(QuoteFault::NotQuoted); }
+    $var: uint64 i <- 1;
+    $while (i < text.len()) {
+        $if (text[i] == '"') { $ret Result[uint64, QuoteFault]::Ok(i + 1); }
+        $match: text_unquote_one(text, i) {
+            Result[LiteralByte, QuoteFault]::Ok(b) => { i <- b.next; },
+            Result[LiteralByte, QuoteFault]::Err(f) => { $ret Result[uint64, QuoteFault]::Err(f); },
+        }
+    }
+    $ret Result[uint64, QuoteFault]::Err(QuoteFault::Unterminated);
+}

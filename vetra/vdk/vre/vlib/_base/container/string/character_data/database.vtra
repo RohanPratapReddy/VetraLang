@@ -42,6 +42,9 @@ $struct: UnicodeDatabase {
     $dict[uint64, uint64] special_lower;
     $dict[uint64, uint64] special_title;
     $dict[uint64, uint64] folding;
+    # one code to one code foldings, and the codes they cover in ascending order
+    $dict[uint64, uint64] simple_folding;
+    $list[uint64] simple_sources;
     $list[CharProperty] properties;
     bool has_records;
     bool has_special;
@@ -53,7 +56,8 @@ $fn: unicode_database_new() -> UnicodeDatabase {
     $ret UnicodeDatabase {
         records: $list[CharRecord]::new(), pool: $list[uint64]::new(), compositions: $dict[uint64, uint64]::new(),
         exclusions: $set[uint64]::new(), special_upper: $dict[uint64, uint64]::new(), special_lower: $dict[uint64, uint64]::new(),
-        special_title: $dict[uint64, uint64]::new(), folding: $dict[uint64, uint64]::new(), properties: $list[CharProperty]::new(),
+        special_title: $dict[uint64, uint64]::new(), folding: $dict[uint64, uint64]::new(), simple_folding: $dict[uint64, uint64]::new(), simple_sources: $list[uint64]::new(),
+        properties: $list[CharProperty]::new(),
         has_records: false, has_special: false, has_folding: false, has_exclusions: false
     };
 }
@@ -270,7 +274,8 @@ $fn: unicode_load_special_casing(db: &mut UnicodeDatabase, text: &$list[uint8]) 
     $ret Result[uint64, UnicodeFault]::Ok(loaded);
 }
 
-# common and full foldings are kept; simple and language specific ones are not
+# common and full foldings serve full folding, common and simple ones the one to one folding; language specific
+# ones are not kept
 $fn: unicode_load_case_folding(db: &mut UnicodeDatabase, text: &$list[uint8]) -> Result[uint64, UnicodeFault] {
     $var: uint64 at <- 0;
     $var: uint64 loaded <- 0;
@@ -286,6 +291,11 @@ $fn: unicode_load_case_folding(db: &mut UnicodeDatabase, text: &$list[uint8]) ->
                 $if (mapping.is_none()) { $ret Result[uint64, UnicodeFault]::Err(UnicodeFault::Malformed); }
                 db.folding.put(_ucd_optional_code(text, f[0]), mapping.unwrap());
                 loaded <- loaded + 1;
+            }
+            $if (status == 'C' || status == 'S') {
+                $var: uint64 source <- _ucd_optional_code(text, f[0]);
+                db.simple_folding.put(source, _ucd_optional_code(text, f[2]));
+                db.simple_sources.push(source);
             }
         }
     }

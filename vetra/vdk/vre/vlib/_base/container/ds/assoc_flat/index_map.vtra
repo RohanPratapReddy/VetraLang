@@ -370,4 +370,18 @@ $impl: IndexedSet[T] {
     }
 }
 
+# equal key sets with values that pass the comparison; insertion order is not considered
+$fn: indexed_map_equal_by[K, A, B](a: &IndexedMap[K, A], b: &IndexedMap[K, B], same: Fn(A, B) -> bool) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $match: b.get(a.key_at(i).unwrap()) {
+            Option[B]::Some(other) => { $if (!same(a.value_at(i).unwrap(), other)) { $ret false; } },
+            Option[B]::None => { $ret false; },
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
 $export: $all;

@@ -326,3 +326,134 @@ $fn: text_ordinal(value: uint64) -> $list[uint8] {
     _text_put(&mut out, suffix);
     $ret out;
 }
+
+$fn: _text_put_span(out: &mut $list[uint8], start: uint64, end: uint64) -> void {
+    $if (end - start <= 1) {
+        $var: uint64 only <- start + 1;
+        $if (end == start) { only <- start; }
+        _text_put_number(out, only);
+    } $else {
+        _text_put_number(out, start + 1);
+        out.push(',');
+        _text_put_number(out, end);
+    }
+}
+
+$fn: _text_span_header(lines: &mut $list[$list[uint8]], lead: str, start: uint64, end: uint64, tail: str) -> void {
+    $var: $list[uint8] line <- [];
+    _text_put(&mut line, lead);
+    _text_put_span(&mut line, start, end);
+    _text_put(&mut line, tail);
+    lines.push(line);
+}
+
+# one side of a context hunk: lines from start to end, where groups first to last tell which of them changed
+$fn: _text_context_side(out: &mut $list[$list[uint8]], source: &$list[str], groups: &$list[DiffGroup], first: uint64, last: uint64, start: uint64, end: uint64, new_side: bool) -> void {
+    $var: uint64 line <- start;
+    $var: uint64 k <- first;
+    $while (line < end) {
+        $var: str mark <- "  ";
+        k <- first;
+        $while (k <= last) {
+            $var: DiffGroup g <- groups[k];
+            $var: uint64 low <- g.a_start;
+            $var: uint64 high <- g.a_end;
+            $if (new_side) { low <- g.b_start; high <- g.b_end; }
+            $if (g.tag != DiffTag::Equal && line >= low && line < high) {
+                $if (g.tag == DiffTag::Replace) { mark <- "! "; }
+                $else $if (new_side) { mark <- "+ "; }
+                $else { mark <- "- "; }
+            }
+            k <- k + 1;
+        }
+        _text_line(out, mark, source[line]);
+        line <- line + 1;
+    }
+}
+
+# context difference between two line lists; equal inputs give no lines
+$fn: text_context_diff(a: &$list[str], b: &$list[str], from_name: str, to_name: str, context: uint64) -> $list[$list[uint8]] {
+    $var: $list[DiffGroup] groups <- text_diff_groups(a, b);
+    $var: $list[$list[uint8]] out <- [];
+    $var: uint64 i <- 0;
+    $var: bool headed <- false;
+    $while (i < groups.len()) {
+        $if (groups[i].tag == DiffTag::Equal) { i <- i + 1; }
+        $else {
+            $var: uint64 last <- i;
+            $var: uint64 k <- i + 1;
+            $while (k < groups.len()) {
+                $if (groups[k].tag != DiffTag::Equal) { last <- k; k <- k + 1; }
+                $else {
+                    $if (groups[k].a_end - groups[k].a_start > context * 2) { $break; }
+                    k <- k + 1;
+                }
+            }
+            $var: uint64 before <- 0;
+            $if (i > 0) { before <- groups[i - 1].a_end - groups[i - 1].a_start; }
+            $if (before > context) { before <- context; }
+            $var: uint64 after <- 0;
+            $if (last + 1 < groups.len()) { after <- groups[last + 1].a_end - groups[last + 1].a_start; }
+            $if (after > context) { after <- context; }
+            $var: uint64 a_start <- groups[i].a_start - before;
+            $var: uint64 b_start <- groups[i].b_start - before;
+            $var: uint64 a_end <- groups[last].a_end + after;
+            $var: uint64 b_end <- groups[last].b_end + after;
+            $var: bool removes <- false;
+            $var: bool adds <- false;
+            k <- i;
+            $while (k <= last) {
+                $if (groups[k].tag == DiffTag::Delete || groups[k].tag == DiffTag::Replace) { removes <- true; }
+                $if (groups[k].tag == DiffTag::Insert || groups[k].tag == DiffTag::Replace) { adds <- true; }
+                k <- k + 1;
+            }
+            $if (!headed) {
+                _text_line(&mut out, "*** ", from_name);
+                _text_line(&mut out, "--- ", to_name);
+                headed <- true;
+            }
+            _text_line(&mut out, "***************", "");
+            _text_span_header(&mut out, "*** ", a_start, a_end, " ****");
+            $if (removes) { _text_context_side(&mut out, a, &groups, i, last, a_start, a_end, false); }
+            _text_span_header(&mut out, "--- ", b_start, b_end, " ----");
+            $if (adds) { _text_context_side(&mut out, b, &groups, i, last, b_start, b_end, true); }
+            i <- last + 1;
+        }
+    }
+    $ret out;
+}
+
+# every line of both inputs marked as kept, removed or added; no marking of changes inside a line
+$fn: text_line_delta(a: &$list[str], b: &$list[str]) -> $list[$list[uint8]] {
+    $var: $list[DiffGroup] groups <- text_diff_groups(a, b);
+    $var: $list[$list[uint8]] out <- [];
+    $var: uint64 k <- 0;
+    $while (k < groups.len()) {
+        $var: DiffGroup g <- groups[k];
+        $var: uint64 line <- g.a_start;
+        $while (line < g.a_end) {
+            $if (g.tag == DiffTag::Equal) { _text_line(&mut out, "  ", a[line]); } $else { _text_line(&mut out, "- ", a[line]); }
+            line <- line + 1;
+        }
+        $if (g.tag != DiffTag::Equal) {
+            line <- g.b_start;
+            $while (line < g.b_end) { _text_line(&mut out, "+ ", b[line]); line <- line + 1; }
+        }
+        k <- k + 1;
+    }
+    $ret out;
+}
+
+# the default ignorable items of line comparison: a blank line or one holding only a hash mark, and a blank or tab
+$fn: text_is_ignorable_line(line: str) -> bool {
+    $var: uint64 marks <- 0;
+    $var: uint64 i <- 0;
+    $while (i < line.len()) {
+        $if (line[i] == '#') { marks <- marks + 1; }
+        $else $if (line[i] != ' ' && line[i] != '\t' && line[i] != '\r' && line[i] != '\n') { $ret false; }
+        i <- i + 1;
+    }
+    $ret marks <= 1;
+}
+
+$fn: text_is_ignorable_character(c: uint8) -> bool { $ret c == ' ' || c == '\t'; }
