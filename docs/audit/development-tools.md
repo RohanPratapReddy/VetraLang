@@ -49,7 +49,7 @@ Build all tools: `sh vetra/vdk/tools/tool_support/build_tools.sh <compiler> <out
 SHA-256 and CRC-32C compile and are used. The TOML, YAML, zstd and Ed25519 units were not verified in this pass, so the manifest, archive and verifier choices above are unchanged.
 
 ## Open points in `vfmt`
-The earlier eight failures are fixed. Sources that put `//` or `/*` comments where a statement begins (the seed tests, the held debugger sources, some of `vre/vlib`, `vcmd/cli/comp_lib.vtra`) are refused. `--write` over the repository has still not been run and stays the owner's decision; the corpus check covered `vdk` only.
+The earlier eight failures are fixed. Sources that put `//` or `/*` comments where a statement begins (the seed tests, the held debugger sources, some of `vre/vlib`) are refused. `--write` over the repository has still not been run and stays the owner's decision; the corpus check covered `vdk` only.
 
 ## Resume list
 1. Package commands on folder registries: add, remove, update, search, yank (needs manifest rewriting); keep network commands refused.

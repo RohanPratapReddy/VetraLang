@@ -39,7 +39,7 @@ The units are in the seed dialect and are concatenated after the compiler's part
   `vetrac/seed/v001.vtra`, which imports it, was not compiled.
 - Not covered by known answers: negative vector 11 of document 9, the revocation list and certificate negative vectors of document 20 as
   bytes (the same cases are tested with lists built in the tests).
-- Not compiled: `vcmd/cli`, `vcmd/build_compl.sh`.
+- Not compiled: `vcmd/build_compl.sh`.
 - One verification takes about 0.2 s with this compiler's Ed25519.
 - Test vectors document, negative vector 1: byte 100 of the file or of the manifest falls on mirrored or tag bytes and fails the canonical form (V3)
   rather than the signature (V5); a flip inside a value reaches V5.
@@ -78,7 +78,7 @@ The units are in the seed dialect and are concatenated after the compiler's part
 | trailer, TLV and list parsers against a second implementation; fuzzing beyond bit flips and truncation | not done |
 | `docs/cli` makefile and build system (`vetra make`, `.vtramk`), workspace, package, test, bench, doc, translate commands, global flags, `--json` diagnostics | exit 2, nothing done |
 | `vetra/vdk/tools/vetrac/ec` | compiles; only its smoke test was run, and no command calls it |
-| `vetra/vdk/tools/vcmd/cli` | older compiler and interpreter command line, left as it was and not audited beyond a scan; its `build.sh` writes to `/tmp` |
+| `vetra/vdk/tools/vcmd/cli` | older second compiler and command line with a tracked binary; removed on the owner's instruction, 2026-12-03 (recover from commit e4c384642) |
 
 Document points to settle: the section table `seg_count` of a cleartext section is not specified (this reader requires 0); the order of table entries
 against manifest entries is not specified (any order accepted, sections must be stored in table order).

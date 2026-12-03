@@ -114,7 +114,6 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Compiler: a child authority's `name_permit` is not compared with its issuer's in `vc_narrowing` (security, reading only).
 
 ## For the owner (no agent can settle these)
-- `vdk/tools/vcmd/cli` holds an older second compiler and command line with a tracked binary; its `build.sh` writes to `/tmp` and its cleanup deletes the tracked `vetra` binary: keep or remove.
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).
 - Mathematics: self test case 10, 4,726 placeholder rows, workbook Rules rows 7 and 14 and Expressions row 30007.
 - `docs/platform/vre` page 4 dependency table breaks its own layering rule and its lazy counts disagree; page 5 section 13.1 `engine: { jit: tiered }` contradicts the boolean key.
