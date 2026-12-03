@@ -10,22 +10,22 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
 | naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
-| vulnerability | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns |
+| structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 2 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 3 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 4 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 5 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 6 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 7 | `mvc` ARM64 and RISC-V back ends, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
-| 8 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 9 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 10 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` | K list |
-| 11 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
+| 1 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 2 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 3 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 4 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 5 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 6 | `mvc` ARM64 and RISC-V back ends, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
+| 7 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 8 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 9 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` | K list |
+| 10 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
+| 11 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -51,7 +51,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - One system call number with two argument lists (`E1-1302 $throw`); derived `==` error location; `fabric.vtra` `PipelineKernel`.
 - Needed by lowering: importable VBF writer, foreign records, `META` language byte, external imports, saturating float to int and truncating signed remainder, data relocations, compare and branch fusion fault, word form writer; registry rows listed in `translational-lowering.md`.
 
-### M: structures and mathematics (`structures.vcf`, `.dmp/.audit/build-base-algorithms-progress.md`)
+### M: structures and mathematics (running; `structures.vcf`, `.dmp/.audit/build-base-algorithms-progress.md`)
 - Two permission denials; the owner approved both actions (2026-12-03). Regenerated catalogs and generator committed (b0656b679) after 73 of 73 files passed `--lib --check` and the `x ln x` helper test passed in dev and release.
 - `threads.vtra` line 38 fixed (uncommitted); E11202 remains at lines 44, 47, 66, 75 and blocks `algorithm/parallel`: handed to the running system libraries item.
 - `_base/algorithm` and `_base/container`: 121 of 199 files pass `--lib --check`; 78 fail.
@@ -149,6 +149,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Not checked yet: virtual machine, executor, interpreter, debugger, most libraries, naming and network clients, kernels, sealing beyond the key tool, curve tools, the rest of the command matrix, cgroup, enclave, sandbox, hypervisor and container configuration code, seed, translation front ends, most engines, lookups, most back ends; no fuzzing.
 
 ## For the owner
+- WebAssembly: the VF-22 fix has not been run against the existing tests; running `tests/vdk/virt/wasm_test.vtra` was refused by the permission check. The compiler regression programs in `tests/vetrac/compl/lang` were likewise refused for the vulnerability pass. Run them, or allow it.
 - Sealing: move `vetrac/encrypt` to the full language (needs a review of the library cryptography and a front end build change in `vcmd`), or keep suite 1 in the seed dialect? Until then hybrid suite 2, password protection and the installation key stay out of its reach.
 - Key words in `vetra`: allow the `vcmd` edits the permission check denied (forwarding in `matrix/protect.vtra`, a build line in `build_front.sh`, help in `utility.vtra`, rows in `command-line.md`, and the matrix test expecting `keys init` to be refused)?
 - Runtime: confirm the release signature label "vetra-seal/v1/release" (zero byte, SHA-256 of `release.sums`), chosen by the agent for VF-18.
