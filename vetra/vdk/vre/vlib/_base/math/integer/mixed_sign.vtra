@@ -11,14 +11,14 @@ $struct: SignedOverflow { int64 value; bool overflowed; }
 $struct: WordOverflow { uint64 value; bool overflowed; }
 
 $fn: int_overflowing_add_signed(a: uint64, b: int64) -> WordOverflow {
-    $var: uint64 sum <- a + (b as uint64);
+    $var: uint64 sum <- a +% (b as uint64);
     $var: bool over <- false;
     $if (b >= 0) { over <- sum < a; } $else { over <- sum > a; }
     $ret WordOverflow { value: sum, overflowed: over };
 }
 
 $fn: int_overflowing_subtract_signed(a: uint64, b: int64) -> WordOverflow {
-    $var: uint64 rest <- a - (b as uint64);
+    $var: uint64 rest <- a -% (b as uint64);
     $var: bool over <- false;
     $if (b >= 0) { over <- rest > a; } $else { over <- rest < a; }
     $ret WordOverflow { value: rest, overflowed: over };
@@ -30,13 +30,13 @@ $fn: _ms_unbias(u: uint64) -> int64 { $ret (u ^ _MS_SIGN) as int64; }
 
 $fn: int_overflowing_add_unsigned(a: int64, b: uint64) -> SignedOverflow {
     $var: uint64 start <- _ms_bias(a);
-    $var: uint64 sum <- start + b;
+    $var: uint64 sum <- start +% b;
     $ret SignedOverflow { value: _ms_unbias(sum), overflowed: sum < start };
 }
 
 $fn: int_overflowing_subtract_unsigned(a: int64, b: uint64) -> SignedOverflow {
     $var: uint64 start <- _ms_bias(a);
-    $ret SignedOverflow { value: _ms_unbias(start - b), overflowed: b > start };
+    $ret SignedOverflow { value: _ms_unbias(start -% b), overflowed: b > start };
 }
 
 $fn: int_checked_add_signed(a: uint64, b: int64) -> Option[uint64] {
@@ -96,10 +96,10 @@ $fn: int_checked_signed_difference(a: uint64, b: uint64) -> Option[int64] {
         $ret Option[int64]::Some((a - b) as int64);
     }
     $if (b - a > _MS_SIGN) { $ret Option[int64]::None; }
-    $ret Option[int64]::Some((a - b) as int64);
+    $ret Option[int64]::Some((a -% b) as int64);
 }
 
-$fn: int_isolate_lowest_bit(x: uint64) -> uint64 { $ret x & (0 - x); }
+$fn: int_isolate_lowest_bit(x: uint64) -> uint64 { $ret x & (0 -% x); }
 
 $fn: int_isolate_highest_bit(x: uint64) -> uint64 {
     $var: uint64 v <- x;
@@ -177,7 +177,7 @@ $fn: int_divide_wide(high: uint64, low: uint64, divisor: uint64) -> Option[WideQ
         rest <- (rest <&s 1) | ((low >&s i) & 1);
         quotient <- quotient <&s 1;
         $if (spill || rest >= divisor) {
-            rest <- rest - divisor;
+            rest <- rest -% divisor;
             quotient <- quotient | 1;
         }
     }
@@ -209,12 +209,12 @@ $fn: int_overflowing_power(base: uint64, exponent: uint64) -> WordOverflow {
     $while (left > 0) {
         $if ((left & 1) != 0) {
             $if (square_over || (square != 0 && out > _MS_WORD / square)) { over <- true; }
-            out <- out * square;
+            out <- out *% square;
         }
         left <- left >&s 1;
         $if (left > 0) {
             $if (square != 0 && square > _MS_WORD / square) { square_over <- true; }
-            square <- square * square;
+            square <- square *% square;
         }
     }
     $ret WordOverflow { value: out, overflowed: over };
@@ -238,7 +238,7 @@ $fn: int_wrapping_shift_right(a: uint64, bits: uint64) -> uint64 { $ret a >&s (b
 # the size of a signed value as an unsigned one, which always fits
 $fn: int_unsigned_size(a: int64) -> uint64 {
     $if (a >= 0) { $ret a as uint64; }
-    $ret 0 - (a as uint64);
+    $ret 0 -% (a as uint64);
 }
 
 $fn: int_wrapping_absolute(a: int64) -> int64 { $ret int_unsigned_size(a) as int64; }
