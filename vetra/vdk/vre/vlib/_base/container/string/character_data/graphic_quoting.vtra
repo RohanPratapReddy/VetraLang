@@ -1,0 +1,68 @@
+$lang: 6;
+# Quoted literal text that keeps every graphic character and escapes all others byte by byte, so that the plain
+# unquoting restores the original bytes. Needs the character records loaded into the database.
+$import: ./database;
+$import: ./classes;
+$import: ../code_units;
+$import: ../text_quote;
+
+# letters, marks, numbers, punctuation, symbols and space separators
+$fn: unicode_is_graphic(db: &UnicodeDatabase, code: uint64) -> Result[bool, UnicodeFault] {
+    $match: unicode_category(db, code) {
+        Result[uint64, UnicodeFault]::Err(f) => { $ret Result[bool, UnicodeFault]::Err(f); },
+        Result[uint64, UnicodeFault]::Ok(category) => {
+            $var: uint64 major <- category >> 8;
+            $var: bool space <- major == 'Z' && (category & 255) == 's';
+            $ret Result[bool, UnicodeFault]::Ok(major == 'L' || major == 'M' || major == 'N' || major == 'P' || major == 'S' || space);
+        },
+    }
+}
+
+
+# the escaped body for one byte, without the surrounding quotes
+$fn: _gq_escape_byte(out: &mut $list[uint8], c: uint8) -> void {
+    $var: str hex <- "0123456789abcdef";
+    out.push('\\');
+    $if (c == '\n') { out.push('n'); }
+    $else $if (c == '\r') { out.push('r'); }
+    $else $if (c == '\t') { out.push('t'); }
+    $else {
+        out.push('x');
+        out.push(hex[(c >> 4) as uint64]);
+        out.push(hex[(c & 15) as uint64]);
+    }
+}
+
+$fn: text_quote_graphic(db: &UnicodeDatabase, raw: &$list[uint8]) -> Result[$list[uint8], UnicodeFault] {
+    $var: $list[uint8] out <- ['"'];
+    $var: uint64 i <- 0;
+    $while (i < raw.len()) {
+        $var: uint64 length <- utf8_sequence_length(raw[i]);
+        $var: bool keep <- false;
+        $if (length > 0 && i + length <= raw.len()) {
+            $var: $list[uint8] part <- [];
+            $var: uint64 k <- 0;
+            $while (k < length) { part.push(raw[i + k]); k <- k + 1; }
+            $match: utf8_decode_last(&part, length) {
+                Option[TailScalar]::Some(t) => {
+                    $match: unicode_is_graphic(db, t.scalar as uint64) {
+                        Result[bool, UnicodeFault]::Err(f) => { $ret Result[$list[uint8], UnicodeFault]::Err(f); },
+                        Result[bool, UnicodeFault]::Ok(g) => { keep <- g; },
+                    }
+                },
+                Option[TailScalar]::None => { length <- 1; },
+            }
+        } $else { length <- 1; }
+        $if (keep) {
+            $if (raw[i] == '"' || raw[i] == '\\') { out.push('\\'); }
+            $var: uint64 j <- 0;
+            $while (j < length) { out.push(raw[i + j]); j <- j + 1; }
+        } $else {
+            $var: uint64 m <- 0;
+            $while (m < length) { _gq_escape_byte(&mut out, raw[i + m]); m <- m + 1; }
+        }
+        i <- i + length;
+    }
+    out.push('"');
+    $ret Result[$list[uint8], UnicodeFault]::Ok(out);
+}
