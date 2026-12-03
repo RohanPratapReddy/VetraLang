@@ -20,7 +20,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | 4 | bootstrap | `docs/vetra` | `vdk/tools/vetrac/seed` | after the compiler |
 | 5 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | second pass done, far from done; waits behind items not yet started |
 | 6 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` | second pass done, far from done |
-| 8 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | second pass done: 111 written, 32 partial, 1 absent; needs compiling |
+| 7 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | second pass done: 111 written, 32 partial, 1 absent; needs compiling |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
