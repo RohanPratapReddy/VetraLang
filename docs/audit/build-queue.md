@@ -9,12 +9,12 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | translation | lowering of other languages | `docs/platform/vdk/translational`, `docs/engines/translational-engine.md` | `vdk/tools/vetrac/translational` |
 | system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except algorithm, container, math |
-| services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
+| structures | structures and math follow ups | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
 
 ## Queued, in order
 | Order | Item | Design | Code | Note |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | structures | `capability_ledger/structures.vcf` unreviewed rows and missing rows; `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container}`; math only after the math item ends | |
+| 1 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | second pass done (24f3644e), still far from done; resume list in the ledger |
 | 2 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | partial and absent ledger rows |
 | 3 | sealing and command line | `docs/platform/seal`, `docs/cli` (build, seal) | `vdk/tools/{vcmd,vetrac/encrypt,vetrac/ec}` | cryptography needs known answer tests |
 | 4 | development tools | `docs/platform/vdk` tool pages (assembler, linker, build files, package manager, format, lint, test) | `vdk/tools` except compl | |
@@ -31,6 +31,6 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 Held item A overlaps the engines item on `docs/engines/{debug,execution,interpreter}-engine.md`: the engines item covers `vdk/engines` only, not the virtual machine.
 
 ## Follow ups found by finished items
-- `vlib/stdlib/math/core`: `math_pow_f64` loses the sign of a negative base; `sqrt`, `ln` and `exp` answer 0, -1e30 and 1e30 out of range and those pass a finiteness test (service libraries item).
+- Fixed `vlib/stdlib/math/core` range and sign faults (4cc31d2b); files under `_base/math` that use `MATH_HUGE_F64` as infinity still need review (structures item).
 - Math: see `docs/engines/math-linking-plan/10-fix-status.md` (self test case 10 fails; roadmap algorithms not built).
 - Engines: package gaps are listed in `docs/audit/engines-audit.md`; the design documents are still largely unbuilt (queue again after the other items). Older `vlib` imitations in `docs/audit/libraries.md` were not worked through. The new key exchange in `engines/security` needs a security review.
