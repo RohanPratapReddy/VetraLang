@@ -8,22 +8,34 @@ $enum: AgentGraphError : uint16 {
     Ok <- 0,
     MaxSuperstepsExceeded <- 14700,
     CheckpointMissing <- 14701,
-    HitlPaused <- 14702
+    HitlPaused <- 14702,
+    UnknownVertex <- 14703,
+    NotRunning <- 14704
 }
 
 $enum: PregelState : uint8 {
-    Idle <- 0,
-    Planning <- 1,
-    Superstep <- 2,
-    Checkpointing <- 3,
-    HitlInterrupt <- 4,
-    Completed <- 5
+    Superstep <- 0,
+    HitlInterrupt <- 1,
+    Completed <- 2
+}
+
+$struct: GraphMessage {
+    uint32 from;
+    uint32 to;
+    int64  value;
+}
+
+$struct: GraphVertex {
+    int64 value;
+    bool  halted;
+    bool  needs_approval;
+    bool  approved;
 }
 
 $struct: PregelCheckpoint {
-    uint64 superstep;
-    int64  state_val;
-    bool   paused_hitl;
+    uint64              superstep;
+    $list[GraphVertex]  vertices;
+    $list[GraphMessage] inbox;
 }
 
 $export: $all;

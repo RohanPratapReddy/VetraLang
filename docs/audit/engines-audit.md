@@ -209,3 +209,8 @@ Everything removed is recoverable from f83282bf (paths there start with `vetra/v
 | `engines/tensor/diag_einsum.vtra` | `tensor_eig_jacobi_sym` | third copy of a Jacobi eigensolver, no convergence report | `tensor_eig_sym` over `jacobi_eigen_symmetric` (`_base/algorithm/math_nt/linalg_numerical.vtra`) |
 | `engines/tensor/diag_einsum.vtra` | `einsum_eval_2d` (old) | five fixed equations; any other returned a zero matrix | general parser and evaluator, unknown equations fail |
 | `engines/tensor/types.vtra` | `DType` | only float64 exists | none |
+| `engines/agent_graph/lcel_pregel.vtra` | `AgentGraphPregelFSM` | added a number and called it a superstep; no vertices or messages | `PregelRun` (`pregel.vtra`) |
+| `engines/agent_graph/lcel_pregel.vtra` | `rrf_score` | moved | `rank_fusion.vtra`, with `rrf_fuse` |
+| `engines/agent_orch/orchestrators.vtra` | `rewoo_assign_waves` | one dependency per task, read past the list on forward dependencies, no cycle check | `RewooPlan.assign_waves` |
+| `engines/agent_orch/orchestrators.vtra` | `run_rewoo_cycle`, `OrchMode` | counted two model calls and reached Done without calling anything | `HybridSkeletonBrainOrchestratorFSM.fire`, `note_model_call` |
+| `engines/agent_orch/orchestrators.vtra` | `CodeActSandbox` | named a sandbox; only a mask test | `CodeActGuard`, with a step budget |

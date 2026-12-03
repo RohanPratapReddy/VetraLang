@@ -3,26 +3,46 @@ $lang: 6;
 # engines/agent_orch/types
 # ============================================================================
 
-$enum: OrchMode : uint8 {
-    ReAct <- 0,
-    StatefulGraph <- 1,
-    RewooDag <- 2,
-    CodeAct <- 3,
-    HybridSkeletonBrain <- 4
-}
-
 $enum: HybridOrchState : uint8 {
     Init <- 0,
     Planning <- 1,
     WaveExecuting <- 2,
     Synthesizing <- 3,
-    Done <- 4
+    Done <- 4,
+    Failed <- 5
+}
+
+$enum: OrchEvent : uint8 {
+    Start <- 0,
+    PlanAccepted <- 1,
+    WavesFinished <- 2,
+    AnswerReady <- 3,
+    Abort <- 4
+}
+
+$enum: TaskStatus : uint8 {
+    Waiting <- 0,
+    Succeeded <- 1,
+    Failed <- 2,
+    Skipped <- 3
+}
+
+$enum: OrchError : uint16 {
+    Ok <- 0,
+    DuplicateTask <- 1,
+    UnknownDependency <- 2,
+    DependencyCycle <- 3,
+    NotReady <- 4,
+    InvalidEvent <- 5,
+    CapabilityDenied <- 6,
+    StepBudgetSpent <- 7
 }
 
 $struct: RewooTask {
-    uint32 task_id;
-    int32  dep_id;
-    uint32 wave;
+    uint32        task_id;
+    $list[uint32] deps;       # task ids
+    uint32        wave;
+    TaskStatus    status;
 }
 
 $export: $all;
