@@ -10,7 +10,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | mvc | minimal systems compiler and executor | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` |
 | command | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` except `build_compl.sh` |
-| system | system libraries and library faults | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math and `threads.vtra` |
+| system | system libraries and library faults | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
@@ -51,11 +51,11 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Needed by lowering: importable VBF writer, foreign records, `META` language byte, external imports, saturating float to int and truncating signed remainder, data relocations, compare and branch fusion fault, word form writer; registry rows listed in `translational-lowering.md`.
 
 ### M: structures and mathematics (`structures.vcf`, `.dmp/.audit/build-base-algorithms-progress.md`)
-- Stopped by two permission denials; waiting for the owner. Uncommitted in the shared tree, not to be staged or reverted: `tools/adv_math_gen/gen_adv_math.py` and 73 regenerated files under `vlib/_base/math` (the new `x ln x` helper never ran).
-- `vlib/_base/concurrency/execution/threads.vtra` line 38: `(conc_hand_mem + 16) as &ConcHand` is refused; blocks `algorithm/parallel`.
+- Two permission denials; the owner approved both actions (2026-12-03). Regenerated catalogs and generator committed (b0656b679) after 73 of 73 files passed `--lib --check` and the `x ln x` helper test passed in dev and release.
+- `threads.vtra` line 38 fixed (uncommitted); E11202 remains at lines 44, 47, 66, 75 and blocks `algorithm/parallel`: handed to the running system libraries item.
 - `_base/algorithm` and `_base/container`: 121 of 199 files pass `--lib --check`; 78 fail.
 - `stdlib/numerics` generators multiply with plain `*` and trap in the dev profile (service libraries).
-- 11 `docs/std/math` documents still largely unbuilt; 187 `calculus/grad` uses of `MATH_HUGE_F64`; unresolved catalog externals (`gs_a_1`); math self test case 10; `structures.vcf` compile status stale.
+- 11 `docs/std/math` documents still largely unbuilt; 187 `calculus/grad` uses of `MATH_HUGE_F64` (grad is not regenerated); unresolved catalog externals (`gs_a_1`); math self test case 10; `structures.vcf` compile status stale.
 
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Scale on 2026-12-03: engines 342 files, 43,987 lines; lookups 531 files, 560,596 lines. In engines 175 files use lists, 230 strings, 98 `Result` or `Option`, 161 `$impl`: none of these exist in `mvc`, so they are rewritten with its types, structures, arrays and library.
@@ -131,7 +131,6 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Not checked yet: virtual machine, executor, interpreter, debugger, most libraries, naming and network clients, kernels, sealing and curve tools, seed, translation front ends, most engines, lookups, virtualization, most back ends; no fuzzing.
 
 ## For the owner (no agent can settle these)
-- Structures: allow the denied `threads.vtra` edit, and the denied test, commit and push of the regenerated catalogs?
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).
 - Mathematics: self test case 10, 4,726 placeholder rows, workbook Rules rows 7 and 14 and Expressions row 30007.
 - `docs/platform/vre` page 4 dependency table breaks its own layering rule and its lazy counts disagree; page 5 section 13.1 `engine: { jit: tiered }` contradicts the boolean key.
