@@ -10,20 +10,20 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | mvc | minimal systems compiler and executor | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` |
 | translation | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
-| tools | development tools | `docs/platform/vdk` tool pages | `vdk/tools` |
+| runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 2 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 3 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 4 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
-| 5 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 6 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 7 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 8 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 9 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 1 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 2 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 3 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
+| 4 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 5 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 6 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 7 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 8 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 9 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -87,13 +87,14 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - C++, Java, Rust (textual MIR of rustc 1.98.1 only) are small subsets; C and LLVM IR still partial; source maps, rest of the C diagnostics, word form decoder.
 - Compiler: pool blob writer fault, foreign records, external imports, word form writer, recovery records for binary inputs.
 
-### T: development tools (running; `development-tools.md`)
+### T: development tools (`development-tools.md`)
 - Assembler, disassembler, image canon, rehash, verify and fuzz, linker: wait on the virtual machine set, a `.vobj` layout and a compiler that writes objects.
 - `vmake`: parallel rules, sandbox, `$mk_pre`, `$mk_post`, `$mk_toolchain`, `$mk_verify`, watch, remote cache and other refused constructs.
 - Package add, remove, update, yank, search, audit, login, network registries; benchmarks, fuzzing, doctests, coverage, HTML documents, typed lints, autofix, front dispatcher, `vetrap`.
 - TOML, YAML, zstd and Ed25519 library units unverified here, so those work-arounds remain.
+- Pass 2 (5ff4dc20b): VF-14 fixed in `vpackage`; VF-13 scopes and opt-in signed index added. Open: unchecked without an index key, no snapshot expiry, `vetra pkg` does not forward `snapshot/yank/unyank/search/info`; old Python checks under `tests/` need porting to Vetra.
 
-### R: runtime environment (`runtime-environment.md`)
+### R: runtime environment (running; `runtime-environment.md`)
 - Waits on the virtual machine: run and dry run, image and `.vlib` verification, boot image, instances, agent interface, conformance levels, non-Vetra hosting and value marshalling.
 - Waits on sealing: rematerialisation, sealed input, `.vsig` signatures, revocation feed lists, seal policy floor and ceiling.
 - Not built: package manager forms, Windows `.zip`, add-on and bundle artifacts, `current` link, registry index anchors, executable memory probe, archives over 64 MiB unpacked, two old test families.
@@ -124,7 +125,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Dispatch to the real tools instead of writing second copies: `compl`, `vfmt`, `vlint`, `vetradoc`, `vtest`, `var`, `vpackage`, `vmake`, `vdigest`, translation, the runtime launcher.
 - `vetra make` and the build system; configuration, flags, exit codes and diagnostics as documented; tests for every command.
 - Debug, execute and checkpoint commands wait on the virtual machine (held item A); signing, decryption and key commands wait on sealing. Each refuses until its backend is real.
-- Dispatcher built (6fa10a9ea): 329 runner checks reported. Open: stand-alone `vpackage` still reads `VETRA_VERIFIER` (VF-14); installation not relocatable; `seal-and-cli.md` outdated statement; policy floor file, manifest profiles, workspaces; no build sandbox.
+- Dispatcher built (6fa10a9ea): 329 runner checks reported. Open: installation not relocatable; `seal-and-cli.md` outdated statement; policy floor file, manifest profiles, workspaces; no build sandbox.
 
 ### P: vulnerability prevention (`vulnerability-fixes.md`, findings VF-01 to VF-18)
 - Each owning item takes its findings on its next pass; compiler findings VF-02 to VF-06 (borrow checking, memory safety) and VF-08 were sent to the running compiler agent first.
@@ -132,7 +133,8 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - VF-01 fixed (aa1b2cd6e), VF-15 partly (eeda89183: a zip limit of zero still means unlimited).
 - Not checked yet: virtual machine, executor, interpreter, debugger, most libraries, naming and network clients, kernels, sealing and curve tools, seed, translation front ends, most engines, lookups, virtualization, most back ends; no fuzzing.
 
-## For the owner (no agent can settle these)
+## For the owner
+- Tests: clean up `tests/` and commit the Vetra tests (only 6 of 553 `.vtra` files are tracked; tracked Python and shell files fail the `testing.yml` folder check)? (no agent can settle these)
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).
 - Mathematics: self test case 10, 4,726 placeholder rows, workbook Rules rows 7 and 14 and Expressions row 30007.
 - `docs/platform/vre` page 4 dependency table breaks its own layering rule and its lazy counts disagree; page 5 section 13.1 `engine: { jit: tiered }` contradicts the boolean key.
