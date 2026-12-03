@@ -1,0 +1,111 @@
+$lang: 6;
+# functional.vtra : function objects of doc section 4.1 for the integer signature `int64 -> int64` and `(int64, int64) -> int64` (function pointer values;
+# closures and the generic `Function[Sig]` need rung 3a and later), the transparent operator functors as plain functions, and hash_combine of this document.
+#
+#   $struct:Function { target bound }              Function over `$fn(int64) -> int64`
+#   util_function_new(&Function f, $fn(int64) -> int64 target)   util_function_clear(&Function f)   util_function_is_bound(&Function f) -> bool
+#   util_function_call(&Function f, int64 arg, &int64 out) -> int64         0, or 0 - 14104 (ERR_UTIL_BAD_FUNCTION_CALL) when unbound
+#   util_function_swap(&Function a, &Function b)
+#   $struct:Binary { target front bound_side }     bind_front and bind_back of a two argument function
+#   util_bind_front(&Binary b, $fn(int64, int64) -> int64 target, int64 front), util_bind_back(&Binary b, $fn(int64, int64) -> int64 target, int64 back)
+#   util_binary_call(&Binary b, int64 arg) -> int64         front: target(front, arg); back: target(arg, back)
+#   util_invoke(`$fn(int64) -> int64` f, int64 arg) -> int64, util_invoke2($fn(int64, int64) -> int64 f, int64 a, int64 b) -> int64
+#   operators on int64: util_plus util_minus util_multiplies util_divides util_modulus (floor division like the language, a zero divisor traps) util_negate
+#     util_equal_to util_not_equal_to util_less util_greater util_less_equal util_greater_equal (bool), util_logical_and util_logical_or util_logical_not (bool),
+#     util_bit_and util_bit_or util_bit_xor util_bit_not (uint64 operands: util_bit_and(uint64 a, uint64 b) ...)
+#   util_hash_combine(uint64 seed, uint64 value) -> uint64     seed ^ (value + 0x9e3779b97f4a7c15 + (seed << 6) + (seed >> 2)), the boost form of this document
+#     (the hash document specifies shifts 12 and 4 for its own hash_combine; both are kept, under different names)
+
+$struct:Function {
+    $fn(int64) -> int64 target;
+    uint64 bound;
+}
+
+$struct:Binary {
+    $fn(int64, int64) -> int64 target;
+    int64 value;
+    uint64 front;
+}
+
+$fn:"util_function_new"(&Function f, $fn(int64) -> int64 target) {
+    f.target <- target;
+    f.bound <- 1;
+    $ret;
+}
+
+$fn:"util_function_clear"(&Function f) {
+    f.bound <- 0;
+    $ret;
+}
+
+$fn:"util_function_is_bound"(&Function f) -> bool {
+    $ret f.bound == 1;
+}
+
+$fn:"util_function_call"(&Function f, int64 arg, &int64 out) -> int64 {
+    $if (f.bound == 0) {
+        $ret 0 - 14104;
+    }
+    *out <- f.target(arg);
+    $ret 0;
+}
+
+$fn:"util_function_swap"(&Function a, &Function b) {
+    $var: Function t <- *a;
+    *a <- *b;
+    *b <- t;
+    $ret;
+}
+
+$fn:"util_bind_front"(&Binary b, $fn(int64, int64) -> int64 target, int64 front) {
+    b.target <- target;
+    b.value <- front;
+    b.front <- 1;
+    $ret;
+}
+
+$fn:"util_bind_back"(&Binary b, $fn(int64, int64) -> int64 target, int64 back) {
+    b.target <- target;
+    b.value <- back;
+    b.front <- 0;
+    $ret;
+}
+
+$fn:"util_binary_call"(&Binary b, int64 arg) -> int64 {
+    $if (b.front == 1) {
+        $ret b.target(b.value, arg);
+    }
+    $ret b.target(arg, b.value);
+}
+
+$fn:"util_invoke"($fn(int64) -> int64 f, int64 arg) -> int64 {
+    $ret f(arg);
+}
+
+$fn:"util_invoke2"($fn(int64, int64) -> int64 f, int64 a, int64 b) -> int64 {
+    $ret f(a, b);
+}
+
+$fn:"util_plus"(int64 a, int64 b) -> int64 { $ret a + b; }
+$fn:"util_minus"(int64 a, int64 b) -> int64 { $ret a - b; }
+$fn:"util_multiplies"(int64 a, int64 b) -> int64 { $ret a * b; }
+$fn:"util_divides"(int64 a, int64 b) -> int64 { $ret a // b; }
+$fn:"util_modulus"(int64 a, int64 b) -> int64 { $ret a % b; }
+$fn:"util_negate"(int64 a) -> int64 { $ret 0 - a; }
+$fn:"util_equal_to"(int64 a, int64 b) -> bool { $ret a == b; }
+$fn:"util_not_equal_to"(int64 a, int64 b) -> bool { $ret a != b; }
+$fn:"util_less"(int64 a, int64 b) -> bool { $ret a < b; }
+$fn:"util_greater"(int64 a, int64 b) -> bool { $ret a > b; }
+$fn:"util_less_equal"(int64 a, int64 b) -> bool { $ret a <= b; }
+$fn:"util_greater_equal"(int64 a, int64 b) -> bool { $ret a >= b; }
+$fn:"util_logical_and"(bool a, bool b) -> bool { $ret a && b; }
+$fn:"util_logical_or"(bool a, bool b) -> bool { $ret a || b; }
+$fn:"util_logical_not"(bool a) -> bool { $ret !a; }
+$fn:"util_bit_and"(uint64 a, uint64 b) -> uint64 { $ret a & b; }
+$fn:"util_bit_or"(uint64 a, uint64 b) -> uint64 { $ret a | b; }
+$fn:"util_bit_xor"(uint64 a, uint64 b) -> uint64 { $ret a ^ b; }
+$fn:"util_bit_not"(uint64 a) -> uint64 { $ret ~a; }
+
+$fn:"util_hash_combine"(uint64 seed, uint64 value) -> uint64 {
+    $ret seed ^ (value + 0x9e3779b97f4a7c15 + (seed <&s 6) + (seed >&s 2));
+}
