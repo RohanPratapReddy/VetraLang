@@ -10,18 +10,18 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | system | system libraries and library faults | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base`, listed faults elsewhere in `vlib` |
 | translation | lowering of other languages | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
-| sealing | sealing and command line | `docs/platform/seal`, `docs/cli` | `vdk/tools/{vcmd,vetrac/encrypt,vetrac/ec}` |
+| runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 2 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 3 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 4 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 5 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 6 | engines | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 7 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 1 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 2 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 3 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 4 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 5 | engines | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 6 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 7 | sealing and command line | `docs/platform/seal`, `docs/cli` | `vdk/tools/{vcmd,vetrac/encrypt,vetrac/ec}` | S list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -39,7 +39,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - ARM64, RISC-V, Windows, macOS and BSD back ends; optimisation levels 1 to 3.
 - Library compile across the whole tree; documentation code blocks; the six old numeric kernels as libraries.
 - Module level `$static` (blocks library SHA-256 and SHA-512, the checksum unit, the runtime signature path).
-- Certificate verification does not enforce revocation and may not check that the anchor may certify (security, first).
+- Certificate verification: revocation and anchor scope reported enforced; check a child authority's `name_permit` against its issuer's (security).
 - One system call number with two argument lists (`E1-1302 $throw`); derived `==` error location; `fabric.vtra` `PipelineKernel`.
 - Needed by lowering: importable VBF writer, foreign records, `META` language byte, external imports, saturating float to int and truncating signed remainder, data relocations, compare and branch fusion fault, word form writer; registry rows listed in `translational-lowering.md`.
 
@@ -53,12 +53,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - C beyond the subset (library calls, `goto`, function pointers, structure parameters and the rest).
 - C++, Rust, Go, Java, JavaScript, TypeScript, Python, Ruby; VBF back to source.
 
-### Sealing and command line (running; resume list in `seal-and-cli.md`)
-- Key store, then signing and decryption; `trust.yml` and stored counters; certificate chains; rematerialisation; move to library cryptography.
-- Build system and most of the command matrix; `vetrac/ec` does not compile; `vcmd/cli` unread and its script writes to `/tmp`.
-- Known answer tests not run: AEAD, HChaCha20, HKDF, X25519, negative vector 11, certificate vectors.
-
-### R: runtime environment (`runtime-environment.md`)
+### R: runtime environment (running; `runtime-environment.md`)
 - Registry writer, dump, document tables, extract and assign; rematerialisation, sealed input, seal policy.
 - Distribution archives, package manager forms, `current` link, scope uninstall; host availability table and probes.
 - Native library signatures, anchors, revocation feeds; non-Vetra hosting and value marshalling; old tests not ported.
@@ -93,7 +88,15 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - `docs/non-std/net` edge library has no implementation; NAT partial.
 - No host changes: nothing needing privileges or hardware is run on this machine.
 
+### S: sealing and command line (`seal-and-cli.md`)
+- Key store waits on library Argon2 (`$const_time` in `stdlib/crypto/core/ct.vtra` does not compile); until then signing, decryption, rewrap and `keys init` refuse.
+- Certificate chain check and `trust.yml` reader written but not connected: their tests are untested after a permission denial (owner decides). Stored counters and revocation epochs unwritten.
+- Known answer tests missing: XChaCha20-Poly1305, HChaCha20, HKDF, X25519, certificate vectors, negative vector 11.
+- Rematerialisation and cache, `vetra make`, rest of the command matrix; `vcmd/cli` unaudited and its script writes to `/tmp`.
+- Compiler: a child authority's `name_permit` is not checked against its issuer's; some constraints are matched only for recovery (reading only).
+
 ## For the owner (no agent can settle these)
+- Sealing: whether to allow the new certificate and trust tests that the permission classifier denied.
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).
 - Mathematics: self test case 10, 4,726 placeholder rows, workbook Rules rows 7 and 14 and Expressions row 30007.
 - `docs/platform/vre` page 4 dependency table breaks its own layering rule and its lazy counts disagree; page 5 section 13.1 `engine: { jit: tiered }` contradicts the boolean key.
