@@ -7,7 +7,6 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| tools | development tools | `docs/platform/vdk` tool pages except the debugger | `vdk/tools/{vfmt,vpackage,var,vetradoc,vetrap}` |
 | runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
 | virtualization | virtualization libraries | `docs/non-std/virt` | library packages as the documents name them; no host changes |
 
@@ -21,6 +20,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | 5 | structures | `structures.vcf`, `docs/std/math` outside adv-math-calc (11 documents largely unbuilt) | `vlib/_base/{algorithm,container,math}` | second pass done |
 | 6 | translation | C beyond the subset, C++, Rust, Go, Java, JavaScript, TypeScript, Python, Ruby, `_to` | `vdk/tools/vetrac/translational` | llvm and C subset done; resume list in `docs/audit/translational-lowering.md` |
 | 7 | sealing and command line | `docs/platform/seal`, `docs/cli` | `vdk/tools/{vcmd,vetrac/encrypt}` | verify and inspect done; resume list in `docs/audit/seal-and-cli.md` |
+| 8 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | archive, package, lint, doc, test tools done; resume list in `docs/audit/development-tools.md` |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -35,3 +35,6 @@ Held item A overlaps the engines item on `docs/engines/{debug,execution,interpre
 - Math: see `docs/engines/math-linking-plan/10-fix-status.md` (self test case 10 fails; roadmap algorithms not built).
 - Engines: package gaps are listed in `docs/audit/engines-audit.md`; the design documents are still largely unbuilt (queue again after the other items). Older `vlib` imitations in `docs/audit/libraries.md` were not worked through. The new key exchange in `engines/security` needs a security review.
 - `vlib/_base/vpi.vtra` lacks `$pub $module: math;` (system libraries item).
+- Do not run `vfmt --write` over the repository: 8 of 238 formatter property checks fail (listed in `docs/audit/development-tools.md`).
+- Library faults blocking tools (system libraries item): top level `$static` unsupported (library SHA-256, SHA-512, checksum unit); type errors in the TOML and YAML readers, `crypto_hash_mac_kdf.vtra`, `os_entropy.vtra`.
+- Second rounds are not started automatically until the owner has compiled locally or says to.
