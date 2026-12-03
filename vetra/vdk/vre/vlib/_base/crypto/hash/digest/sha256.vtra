@@ -138,10 +138,7 @@ $fn:"hash_sha256_finish"(&Sha256 s, &[uint8] out) {
     $var: Arr[uint8:72] pad;
     $var: uint64 padlen <- 0;
     pad[0] <- 0x80;
-    padlen <- 56 - s.buflen;
-    $if (s.buflen >= 56) {
-        padlen <- 120 - s.buflen;
-    }
+    padlen <- ((119 - s.buflen) % 64) + 1;
     hash_store_be64(pad[0:72], padlen, bits);
     hash_sha256_update(s, pad[0:padlen + 8]);
     $while (i < 8) {

@@ -107,11 +107,8 @@ $fn:"sha1_finish"(&Sha1Ctx s, &[uint8] out) {
     $var: uint64 bits <- s.total * 8;
     $var: uint64 i <- 0;
     $var: Arr[uint8:72] pad;
-    $var: uint64 padlen <- 56 - s.buflen;
+    $var: uint64 padlen <- ((119 - s.buflen) % 64) + 1;
     pad[0] <- 0x80;
-    $if (s.buflen >= 56) {
-        padlen <- 120 - s.buflen;
-    }
     hash_store_be64(pad[0:72], padlen, bits);
     sha1_update(s, pad[0:padlen + 8]);
     $while (i < 5) {

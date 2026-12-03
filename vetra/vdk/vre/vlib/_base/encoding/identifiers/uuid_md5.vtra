@@ -194,9 +194,8 @@ $fn:"md5_finish"(&Md5Ctx s, &[uint8] out) {
     $var: uint64 bits <- s.total * 8;
     $var: uint64 i <- 0;
     $var: Arr[uint8:72] pad;
-    $var: uint64 padlen <- 56 - s.buflen;
+    $var: uint64 padlen <- ((119 - s.buflen) % 64) + 1;
     pad[0] <- 0x80;
-    $if (s.buflen >= 56) { padlen <- 120 - s.buflen; }
     hash_store_le64(pad[0:72], padlen, bits);
     md5_update(s, pad[0:padlen + 8]);
     $while (i < 4) { hash_store_le32(out, i * 4, s.state[i]); i += 1; }

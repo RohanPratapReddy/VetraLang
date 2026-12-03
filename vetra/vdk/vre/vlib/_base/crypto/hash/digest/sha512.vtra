@@ -92,33 +92,33 @@ $fn:"hash_sha512_compress"(&Sha512 s, &[uint8] block, uint64 at) {
     $while (t < 80) {
         s0 <- hash_rotr64(w[t - 15], 1) ^ hash_rotr64(w[t - 15], 8) ^ (w[t - 15] >&s 7);
         s1 <- hash_rotr64(w[t - 2], 19) ^ hash_rotr64(w[t - 2], 61) ^ (w[t - 2] >&s 6);
-        w[t] <- w[t - 16] + s0 + w[t - 7] + s1;
+        w[t] <- wrapping_add(wrapping_add(w[t - 16], s0), wrapping_add(w[t - 7], s1));
         t += 1;
     }
     t <- 0;
     $while (t < 80) {
         s1 <- hash_rotr64(e, 14) ^ hash_rotr64(e, 18) ^ hash_rotr64(e, 41);
-        t1 <- h + s1 + ((e & f) ^ ((~e) & g)) + hash_sha512_k[t] + w[t];
+        t1 <- wrapping_add(wrapping_add(h, s1), wrapping_add((e & f) ^ ((~e) & g), wrapping_add(hash_sha512_k[t], w[t])));
         s0 <- hash_rotr64(a, 28) ^ hash_rotr64(a, 34) ^ hash_rotr64(a, 39);
-        t2 <- s0 + ((a & b) ^ (a & c) ^ (b & c));
+        t2 <- wrapping_add(s0, (a & b) ^ (a & c) ^ (b & c));
         h <- g;
         g <- f;
         f <- e;
-        e <- d + t1;
+        e <- wrapping_add(d, t1);
         d <- c;
         c <- b;
         b <- a;
-        a <- t1 + t2;
+        a <- wrapping_add(t1, t2);
         t += 1;
     }
-    s.state[0] <- s.state[0] + a;
-    s.state[1] <- s.state[1] + b;
-    s.state[2] <- s.state[2] + c;
-    s.state[3] <- s.state[3] + d;
-    s.state[4] <- s.state[4] + e;
-    s.state[5] <- s.state[5] + f;
-    s.state[6] <- s.state[6] + g;
-    s.state[7] <- s.state[7] + h;
+    s.state[0] <- wrapping_add(s.state[0], a);
+    s.state[1] <- wrapping_add(s.state[1], b);
+    s.state[2] <- wrapping_add(s.state[2], c);
+    s.state[3] <- wrapping_add(s.state[3], d);
+    s.state[4] <- wrapping_add(s.state[4], e);
+    s.state[5] <- wrapping_add(s.state[5], f);
+    s.state[6] <- wrapping_add(s.state[6], g);
+    s.state[7] <- wrapping_add(s.state[7], h);
     $ret;
 }
 
@@ -155,10 +155,7 @@ $fn:"hash_sha512_finish"(&Sha512 s, &[uint8] out) {
     $var: Arr[uint8:144] pad;
     $var: uint64 padlen <- 0;
     pad[0] <- 0x80;
-    padlen <- 112 - s.buflen;
-    $if (s.buflen >= 112) {
-        padlen <- 240 - s.buflen;
-    }
+    padlen <- ((239 - s.buflen) % 128) + 1;
     hash_store_be64(pad[0:144], padlen + 8, bits);
     hash_sha512_update(s, pad[0:padlen + 16]);
     $while (i < 8) {

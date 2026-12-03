@@ -3031,8 +3031,7 @@ $fn: vrg_fnv($list[uint8] name) -> uint64 {
     $var: uint64 h <- 14695981039346656037;
     $var: uint64 i <- 0;
     $while (i < name.len()) {
-        h <- h ^ (name[i] as uint64);
-        h <- h * 1099511628211;
+        h <- wrapping_mul(h ^ (name[i] as uint64), 1099511628211);
         i += 1;
     }
     $ret h;
@@ -3165,6 +3164,23 @@ $fn: vrg_find_code($list[uint8] img, uint64 target_code) -> int64 {
     $ret -1;
 }
 
+# the row whose packed name equals name_bytes, -1 when absent. Rows of an equal hash are compared name by name.
+$fn: vrg_row_has_name($list[uint8] img, uint64 row, $list[uint8] name_bytes) -> bool {
+    $if (row >= vrg_get(img, VRG_H_ROWS, 4)) { $ret false; }
+    $var: uint64 pool <- vrg_get(img, VRG_H_POOL_OFF, 8);
+    $var: uint64 length <- vrg_get(img, VRG_H_POOL_LEN, 8);
+    $var: uint64 ref <- vrg_get(img, vrg_get(img, VRG_H_ROW_OFF, 8) + row * VRG_ROW_SIZE + 32, 3);
+    $if (ref == 0 || ref >= length) { $ret false; }
+    $var: $list[uint8] have <- vrg_name_unpack(img, pool + ref, pool + length);
+    $if (have.len() != name_bytes.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < have.len()) {
+        $if (have[i] != name_bytes[i]) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
 $fn: vrg_find_name($list[uint8] img, $list[uint8] name_bytes) -> int64 {
     $if (vrg_check_shape(img) != VRG_E_OK) { $ret -1; }
     $var: uint64 target_hash <- vrg_fnv(name_bytes);
@@ -3181,7 +3197,8 @@ $fn: vrg_find_name($list[uint8] img, $list[uint8] name_bytes) -> int64 {
         $var: uint64 h <- vrg_get(img, offi + lo * VRG_INDEX_SIZE, 8);
         $if (h != target_hash) { $break; }
         $var: uint64 row_idx <- vrg_get(img, offi + lo * VRG_INDEX_SIZE + 8, 4);
-        $ret row_idx as int64;
+        $if (vrg_row_has_name(img, row_idx, name_bytes)) { $ret row_idx as int64; }
+        lo += 1;
     }
     $ret -1;
 }
