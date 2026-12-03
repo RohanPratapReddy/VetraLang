@@ -1,0 +1,55 @@
+$lang: 6;
+# port_mapping.vtra : the mapping request and answer of the port control protocol, version two (RFC 6887). Messages
+# only; the caller sends them over datagrams to port 5351 and retries. The nonce must come from a secure source: it is
+# what ties an answer to the request. Addresses are sixteen octets, IPv4 in the mapped form.
+
+$import: ./errors;
+$import: ./checksum;
+
+$const: uint64 NAT_MAPPING_LENGTH <- 60;
+
+$fn:"nat_put_number"(&[uint8] b, uint64 at, uint64 v) {
+    nat_put_word(b, at, (v >&s 16) & 0xFFFF);
+    nat_put_word(b, at + 2, v & 0xFFFF);
+    $ret;
+}
+
+$fn:"nat_number"(&[uint8] b, uint64 at) -> uint64 { $ret (nat_word(b, at) <&s 16) | nat_word(b, at + 2); }
+
+# lifetime zero asks for the mapping to be removed
+$fn:"nat_mapping_request"(&[uint8] client, &[uint8] nonce, uint64 protocol, uint64 internal_port, uint64 suggested_port,
+    &[uint8] suggested, uint64 lifetime, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0;
+    $if (client.len() != 16 || nonce.len() != 12 || suggested.len() != 16 || protocol > 255 || internal_port > 65535
+        || suggested_port > 65535 || lifetime > 0xFFFFFFFF || out.len() < NAT_MAPPING_LENGTH) { $ret ERR_NAT_INVALID_CONFIG; }
+    $while (i < NAT_MAPPING_LENGTH) { out[i] <- 0; i += 1; }
+    out[0] <- 2; out[1] <- 1;
+    nat_put_number(out, 4, lifetime);
+    i <- 0;
+    $while (i < 16) { out[8 + i] <- client[i]; out[44 + i] <- suggested[i]; i += 1; }
+    i <- 0;
+    $while (i < 12) { out[24 + i] <- nonce[i]; i += 1; }
+    out[36] <- protocol as uint8;
+    nat_put_word(out, 40, internal_port);
+    nat_put_word(out, 42, suggested_port);
+    $ret 0;
+}
+
+# checks that data answers the request made with this nonce, protocol and port. *result is the code of the server and
+# any value but zero gives ERR_NAT_PCP_REJECTED; external receives the sixteen octet address.
+$fn:"nat_mapping_answer"(&[uint8] data, &[uint8] nonce, uint64 protocol, uint64 internal_port, &uint64 result,
+    &uint64 lifetime, &uint64 epoch, &uint64 external_port, &[uint8] external) -> int64 {
+    $var: uint64 i <- 0;
+    $if (nonce.len() != 12 || external.len() != 16) { $ret ERR_NAT_INVALID_CONFIG; }
+    $if (data.len() < NAT_MAPPING_LENGTH || data.len() > 1100 || data.len() % 4 != 0 || data[0] != 2 || data[1] != 0x81) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+    $while (i < 12) { $if (data[24 + i] != nonce[i]) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; } i += 1; }
+    $if (data[36] as uint64 != protocol || nat_word(data, 40) != internal_port) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+    *result <- data[3] as uint64;
+    *lifetime <- nat_number(data, 4);
+    *epoch <- nat_number(data, 8);
+    *external_port <- nat_word(data, 42);
+    i <- 0;
+    $while (i < 16) { external[i] <- data[44 + i]; i += 1; }
+    $if (*result != 0) { $ret ERR_NAT_PCP_REJECTED; }
+    $ret 0;
+}

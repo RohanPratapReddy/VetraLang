@@ -1,0 +1,211 @@
+$lang: 6;
+# bindings.vtra : the binding table (design document sections 3 and 7): one entry per flow, found by the forward key
+# (inside endpoint and peer) and by the reverse key (peer and mapped endpoint), with connection tracking and idle
+# timeouts. Entries and both chain heads live in buffers of the caller. Times are seconds of a monotonic clock.
+# Endpoints are IPv4 addresses as numbers. Sequence windows are NOT tracked: a forged reset or finish from a host
+# that knows the addresses and ports shortens the idle timeout of a connection. Not safe for concurrent callers.
+
+$import: ./errors;
+
+$const: uint64 NAT_TCP_NONE <- 0;
+$const: uint64 NAT_TCP_SYN_SENT <- 1;
+$const: uint64 NAT_TCP_SYN_RECV <- 2;
+$const: uint64 NAT_TCP_ESTABLISHED <- 3;
+$const: uint64 NAT_TCP_FIN_WAIT <- 4;
+$const: uint64 NAT_TCP_CLOSE_WAIT <- 5;
+$const: uint64 NAT_TCP_LAST_ACK <- 6;
+$const: uint64 NAT_TCP_TIME_WAIT <- 7;
+$const: uint64 NAT_TCP_CLOSE <- 8;
+
+$const: uint64 NAT_FLAG_FIN <- 1;
+$const: uint64 NAT_FLAG_SYN <- 2;
+$const: uint64 NAT_FLAG_RST <- 4;
+$const: uint64 NAT_FLAG_ACK <- 16;
+
+$const: uint64 NAT_OUTWARD <- 0;
+$const: uint64 NAT_INWARD <- 1;
+
+$struct:NatFlow {
+    uint64 protocol;
+    uint64 inside;
+    uint64 inside_port;
+    uint64 peer;
+    uint64 peer_port;
+}
+
+# links hold slot number plus one, zero ends a chain
+$struct:NatBinding {
+    NatFlow flow;
+    uint64 mapped;
+    uint64 mapped_port;
+    uint64 state;
+    uint64 closer;
+    uint64 seen_inward;
+    uint64 last;
+    uint64 live;
+    uint64 next_forward;
+    uint64 next_reverse;
+}
+
+$struct:NatTable {
+    &[NatBinding] slots;
+    &[uint64] forward;
+    &[uint64] reverse;
+    uint64 count;
+}
+
+$fn:"nat_table_init"(&NatTable t, &[NatBinding] slots, &[uint64] forward, &[uint64] reverse) -> int64 {
+    $var: uint64 i <- 0;
+    $if (slots.len() == 0 || forward.len() == 0 || reverse.len() != forward.len()) { $ret ERR_NAT_INVALID_CONFIG; }
+    $while (i < slots.len()) { slots[i].live <- 0; i += 1; }
+    i <- 0;
+    $while (i < forward.len()) { forward[i] <- 0; reverse[i] <- 0; i += 1; }
+    t.slots <- slots; t.forward <- forward; t.reverse <- reverse; t.count <- 0;
+    $ret 0;
+}
+
+$fn:"nat_hash"(uint64 a, uint64 b, uint64 c, uint64 d, uint64 e) -> uint64 {
+    $var: uint64 h <- 0xcbf29ce484222325;
+    h <- (h ^ a) *% 0x100000001b3;
+    h <- (h ^ b) *% 0x100000001b3;
+    h <- (h ^ c) *% 0x100000001b3;
+    h <- (h ^ d) *% 0x100000001b3;
+    h <- (h ^ e) *% 0x100000001b3;
+    $ret h ^ (h >&s 29);
+}
+
+# the slot plus one of the binding of an outward flow, or zero. A lookup never refreshes a timeout.
+$fn:"nat_find_forward"(&NatTable t, &NatFlow f) -> uint64 {
+    $var: uint64 at <- t.forward[nat_hash(f.protocol, f.inside, f.inside_port, f.peer, f.peer_port) % t.forward.len()];
+    $while (at != 0) {
+        $var: uint64 i <- at - 1;
+        $if (t.slots[i].flow.protocol == f.protocol && t.slots[i].flow.inside == f.inside && t.slots[i].flow.inside_port == f.inside_port
+            && t.slots[i].flow.peer == f.peer && t.slots[i].flow.peer_port == f.peer_port) { $ret at; }
+        at <- t.slots[i].next_forward;
+    }
+    $ret 0;
+}
+
+$fn:"nat_find_reverse"(&NatTable t, uint64 protocol, uint64 peer, uint64 peer_port, uint64 mapped, uint64 mapped_port) -> uint64 {
+    $var: uint64 at <- t.reverse[nat_hash(protocol, peer, peer_port, mapped, mapped_port) % t.reverse.len()];
+    $while (at != 0) {
+        $var: uint64 i <- at - 1;
+        $if (t.slots[i].flow.protocol == protocol && t.slots[i].flow.peer == peer && t.slots[i].flow.peer_port == peer_port
+            && t.slots[i].mapped == mapped && t.slots[i].mapped_port == mapped_port) { $ret at; }
+        at <- t.slots[i].next_reverse;
+    }
+    $ret 0;
+}
+
+$fn:"nat_create"(&NatTable t, &NatFlow f, uint64 mapped, uint64 mapped_port, uint64 now, &uint64 slot) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 h <- 0;
+    $if (f.protocol != 1 && f.protocol != 6 && f.protocol != 17) { $ret ERR_NAT_UNSUPPORTED_PROTOCOL; }
+    $if (nat_find_forward(t, f) != 0 || nat_find_reverse(t, f.protocol, f.peer, f.peer_port, mapped, mapped_port) != 0) { $ret ERR_NAT_BINDING_COLLISION; }
+    $while (i < t.slots.len() && t.slots[i].live != 0) { i += 1; }
+    $if (i == t.slots.len()) { $ret ERR_NAT_TABLE_FULL; }
+    t.slots[i].flow.protocol <- f.protocol;
+    t.slots[i].flow.inside <- f.inside;
+    t.slots[i].flow.inside_port <- f.inside_port;
+    t.slots[i].flow.peer <- f.peer;
+    t.slots[i].flow.peer_port <- f.peer_port;
+    t.slots[i].mapped <- mapped;
+    t.slots[i].mapped_port <- mapped_port;
+    t.slots[i].state <- NAT_TCP_NONE;
+    t.slots[i].closer <- 0;
+    t.slots[i].seen_inward <- 0;
+    t.slots[i].last <- now;
+    t.slots[i].live <- 1;
+    h <- nat_hash(f.protocol, f.inside, f.inside_port, f.peer, f.peer_port) % t.forward.len();
+    t.slots[i].next_forward <- t.forward[h];
+    t.forward[h] <- i + 1;
+    h <- nat_hash(f.protocol, f.peer, f.peer_port, mapped, mapped_port) % t.reverse.len();
+    t.slots[i].next_reverse <- t.reverse[h];
+    t.reverse[h] <- i + 1;
+    t.count += 1;
+    *slot <- i;
+    $ret 0;
+}
+
+$fn:"nat_remove"(&NatTable t, uint64 slot) -> bool {
+    $var: uint64 h <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 last <- 0;
+    $if (slot >= t.slots.len() || t.slots[slot].live == 0) { $ret false; }
+    h <- nat_hash(t.slots[slot].flow.protocol, t.slots[slot].flow.inside, t.slots[slot].flow.inside_port, t.slots[slot].flow.peer, t.slots[slot].flow.peer_port) % t.forward.len();
+    at <- t.forward[h];
+    $while (at != 0 && at != slot + 1) { last <- at; at <- t.slots[at - 1].next_forward; }
+    $if (at != 0) { $if (last == 0) { t.forward[h] <- t.slots[slot].next_forward; } $else { t.slots[last - 1].next_forward <- t.slots[slot].next_forward; } }
+    h <- nat_hash(t.slots[slot].flow.protocol, t.slots[slot].flow.peer, t.slots[slot].flow.peer_port, t.slots[slot].mapped, t.slots[slot].mapped_port) % t.reverse.len();
+    at <- t.reverse[h];
+    last <- 0;
+    $while (at != 0 && at != slot + 1) { last <- at; at <- t.slots[at - 1].next_reverse; }
+    $if (at != 0) { $if (last == 0) { t.reverse[h] <- t.slots[slot].next_reverse; } $else { t.slots[last - 1].next_reverse <- t.slots[slot].next_reverse; } }
+    t.slots[slot].live <- 0;
+    t.count -= 1;
+    $ret true;
+}
+
+# the state after a segment with these flags in this direction; *closer remembers who sent the first finish
+$fn:"nat_tcp_next"(uint64 state, uint64 direction, uint64 flags, &uint64 closer) -> uint64 {
+    $var: bool syn <- (flags & NAT_FLAG_SYN) != 0;
+    $var: bool fin <- (flags & NAT_FLAG_FIN) != 0;
+    $var: bool ack <- (flags & NAT_FLAG_ACK) != 0;
+    $if ((flags & NAT_FLAG_RST) != 0) { $ret NAT_TCP_CLOSE; }
+    $if (syn && !ack && direction == NAT_OUTWARD && (state == NAT_TCP_NONE || state >= NAT_TCP_TIME_WAIT)) { $ret NAT_TCP_SYN_SENT; }
+    # a first segment that does not open a connection keeps the short timeout
+    $if (state == NAT_TCP_NONE) { $ret NAT_TCP_SYN_SENT; }
+    $if (state == NAT_TCP_SYN_SENT && syn && direction == NAT_INWARD) { $ret NAT_TCP_SYN_RECV; }
+    $if (state == NAT_TCP_SYN_RECV && ack && !syn) { $ret NAT_TCP_ESTABLISHED; }
+    $if (state == NAT_TCP_ESTABLISHED && fin) { *closer <- direction; $ret NAT_TCP_FIN_WAIT; }
+    $if ((state == NAT_TCP_FIN_WAIT || state == NAT_TCP_CLOSE_WAIT) && direction != *closer) {
+        $if (fin) { $ret NAT_TCP_LAST_ACK; }
+        $if (ack) { $ret NAT_TCP_CLOSE_WAIT; }
+    }
+    $if (state == NAT_TCP_LAST_ACK && ack && direction == *closer) { $ret NAT_TCP_TIME_WAIT; }
+    $ret state;
+}
+
+# records a translated packet: refreshes the idle timer and advances the connection state
+$fn:"nat_touch"(&NatTable t, uint64 slot, uint64 direction, uint64 flags, uint64 now) -> bool {
+    $var: uint64 closer <- 0;
+    $if (slot >= t.slots.len() || t.slots[slot].live == 0) { $ret false; }
+    t.slots[slot].last <- now;
+    $if (direction == NAT_INWARD) { t.slots[slot].seen_inward <- 1; }
+    $if (t.slots[slot].flow.protocol == 6) {
+        closer <- t.slots[slot].closer;
+        t.slots[slot].state <- nat_tcp_next(t.slots[slot].state, direction, flags, &closer);
+        t.slots[slot].closer <- closer;
+    }
+    $ret true;
+}
+
+# the idle seconds a binding may reach, by protocol and state
+$fn:"nat_timeout"(&NatTable t, uint64 slot) -> uint64 {
+    $var: uint64 state <- t.slots[slot].state;
+    $if (t.slots[slot].flow.protocol == 1) { $ret 60; }
+    $if (t.slots[slot].flow.protocol == 17) {
+        $if (t.slots[slot].flow.peer_port == 53) { $ret 30; }
+        $if (t.slots[slot].seen_inward != 0) { $ret 300; }
+        $ret 120;
+    }
+    $if (state == NAT_TCP_ESTABLISHED) { $ret 7440; }
+    $if (state == NAT_TCP_TIME_WAIT) { $ret 120; }
+    $if (state == NAT_TCP_CLOSE) { $ret 10; }
+    $ret 240;
+}
+
+# removes one binding whose idle time has run out, scanning from *cursor; true with its slot, whose mapped endpoint is
+# still readable until the slot is used again, so the caller can release the port
+$fn:"nat_expire_next"(&NatTable t, uint64 now, &uint64 cursor, &uint64 slot) -> bool {
+    $while (*cursor < t.slots.len()) {
+        $var: uint64 i <- *cursor;
+        *cursor <- i + 1;
+        $if (t.slots[i].live != 0 && now >= t.slots[i].last && now - t.slots[i].last >= nat_timeout(t, i)) {
+            nat_remove(t, i);
+            *slot <- i;
+            $ret true;
+        }
+    }
+    $ret false;
+}
