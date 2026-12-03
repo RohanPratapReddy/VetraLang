@@ -10,22 +10,22 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
 | structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
-| virtualization | virtualization | `docs/non-std/virt` | `vetra/others/virt` |
+| cli | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 2 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 3 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 4 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 5 | `mvc` ARM64 and RISC-V back ends, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
-| 6 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 7 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 8 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` | K list |
-| 9 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
-| 10 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 11 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 1 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 2 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 3 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 4 | `mvc` ARM64 and RISC-V back ends, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
+| 5 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 6 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 7 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` | K list |
+| 8 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
+| 9 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 10 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 11 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -72,7 +72,8 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Pass 1 (61a427f41, c06632b4d): gap report, lookups build with both compilers, linear regex backend `engines/re/linear` (nothing imports it yet). Open: `_base/pipe` and `_base/re` still do not compile; `engines/pipe`, old `engines/re` surface; math engines use `str`; math self test compiles but stops at load (`undefined symbol: gs_abs_2`); `calculus/grad/cn.vtra` fails on `str` methods; `gen_adv_math.py` change not run.
 - For the owner: non-math engines depend on `vlib` units using `str`, lists, `Result` and generics, which `mvc` cannot read; `mvc` needs about 2.6 GB for grad plus one small package.
 
-### V: virtualization (running; `virtualization.md`)
+### V: virtualization (`virtualization.md`)
+- Pass of 2026-12-03 (c68b8c805): cgroup faults follow the new quota statuses, enclave encoding recorded in the design page (the older bullet below asking for it is done), 57 files compile, tests pass except `wasm_test.vtra`, which was not run (waits for the owner). Quote verification blocked: no ECDSA P-256 or P-384 verification under `vlib` (system libraries).
 - Real cgroup hierarchies, kernel seccomp loading, KVM, enclaves untested; evidence parsers never checked against real quotes; quote verification and sealing unbuilt.
 - Tar reader refuses links, devices and extended headers, so most real images; compressed layers and extraction unbuilt; WASI, wasm imports and floats, other virtio devices unbuilt.
 - Confirmed by the owner (2026-12-03): enclave report data encodes the key length as 8 bytes little endian, nonce at least 16 bytes. Next pass records it in `docs/non-std/virt`.
