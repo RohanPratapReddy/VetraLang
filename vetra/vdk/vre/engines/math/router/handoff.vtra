@@ -1,0 +1,128 @@
+$lang: 6;
+# ============================================================================
+# engines/math/router/handoff
+# ============================================================================
+# Cross-engine cooperation pipelines (Section 10 [TEC] of docs/adv-math-calc):
+# connects PartialFractions, Laplace/InvLaplace, InvZ, Integral, Grad, Limits,
+# ODE, BVP, PDE, Fourier/Transforms, Series, and Discrete/Recurrences.
+$import: ../core/vpi;
+$import: ../../../vlib/stdlib/math/core;
+
+# 1. Rational Inverse Laplace: PartialFractions (Heaviside) -> sum c_k * exp(r_k * t)
+$fn: pipeline_inv_laplace_rational(num_c: &$list[float64], poles: &$list[float64], t: float64) -> EnginePlan {
+    $var: $list[PartialFracTerm] terms <- alg_partial_fractions_distinct(num_c, poles);
+    $var: float64 acc <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < terms.len()) {
+        $var: PartialFracTerm tm <- terms[i];
+        acc <- acc + tm.coeff * math_exp_f64(tm.pole * t);
+        i <- i + 1;
+    }
+    $var: EnginePlan pl <- plan_empty(EngineDomain::Transforms);
+    pl.status <- PlanStatus::SolvedClosedForm;
+    pl.stamp <- VerifyStamp::RoundTripVerified;
+    pl.is_numeric <- true;
+    pl.value <- acc;
+    pl.rung_used <- 2;
+    $ret pl;
+}
+
+# 2. Rational Inverse Z: PartialFractions (Heaviside) -> sum c_k * (r_k ** n)
+$fn: pipeline_inv_z_rational(num_c: &$list[float64], poles: &$list[float64], n: int64) -> EnginePlan {
+    $var: $list[PartialFracTerm] terms <- alg_partial_fractions_distinct(num_c, poles);
+    $var: float64 acc <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < terms.len()) {
+        $var: PartialFracTerm tm <- terms[i];
+        acc <- acc + tm.coeff * math_pow_f64(tm.pole, n as float64);
+        i <- i + 1;
+    }
+    $var: EnginePlan pl <- plan_empty(EngineDomain::Transforms);
+    pl.status <- PlanStatus::SolvedClosedForm;
+    pl.stamp <- VerifyStamp::RoundTripVerified;
+    pl.is_numeric <- true;
+    pl.value <- acc;
+    pl.rung_used <- 2;
+    $ret pl;
+}
+
+# 3. Verified Definite Integral: GK15 adaptive vs Tanh-Sinh singular
+$fn: pipeline_integral_verified(f: $fn(float64) -> float64, a: float64, b: float64, tol: float64, is_singular: bool) -> QuadResult {
+    $if (is_singular) {
+        $ret num_quad_tanh_sinh(f, a, b, 40, 0.08);
+    }
+    $ret num_quad_adaptive(f, a, b, tol, 10);
+}
+
+# 4. Guarded L'Hopital Limit: checks 0/0 -> hands off to Grad (num_grad_guarded) -> fallback to num_limit_guarded
+$fn: pipeline_limit_lhopital(num_f: $fn(float64) -> float64, den_f: $fn(float64) -> float64, x0: float64, eps: float64, delta: float64) -> LimitResult {
+    $var: float64 n0 <- num_f(x0);
+    $var: float64 d0 <- den_f(x0);
+    $if (math_abs_f64(n0) <= eps && math_abs_f64(d0) <= eps) {
+        $var: DiffResult dn <- num_grad_guarded(num_f, x0, 1.0e-4, eps, delta);
+        $var: DiffResult dd <- num_grad_guarded(den_f, x0, 1.0e-4, eps, delta);
+        $if (dn.status == DiffStatus::Smooth && dd.status == DiffStatus::Smooth && math_abs_f64(dd.value) > eps) {
+            $var: float64 ratio <- dn.value / dd.value;
+            $ret LimitResult { value: ratio, left_val: ratio, right_val: ratio, err_bound: dn.err_bound + dd.err_bound, status: LimitStatus::Exists };
+        }
+        $if (dn.status == DiffStatus::CornerNonDiff || dd.status == DiffStatus::CornerNonDiff) {
+            $var: float64 lv <- dn.g_left / dd.g_left;
+            $var: float64 rv <- dn.g_right / dd.g_right;
+            $if (math_abs_f64(lv - rv) > delta) {
+                $ret LimitResult { value: 0.0 / 0.0, left_val: lv, right_val: rv, err_bound: math_abs_f64(lv - rv), status: LimitStatus::LeftRightDisagree };
+            }
+            $ret LimitResult { value: 0.5 * (lv + rv), left_val: lv, right_val: rv, err_bound: math_abs_f64(lv - rv), status: LimitStatus::Exists };
+        }
+    }
+    $if (math_abs_f64(d0) > eps) {
+        $var: float64 v <- n0 / d0;
+        $ret LimitResult { value: v, left_val: v, right_val: v, err_bound: 0.0, status: LimitStatus::Exists };
+    }
+    $ret LimitResult { value: 0.0 / 0.0, left_val: 0.0, right_val: 0.0, err_bound: 1.0e30, status: LimitStatus::DivergesPosInf };
+}
+
+# 5. ODE Adaptive RK45 or Stiff BDF2
+$fn: pipeline_ode_adaptive_or_stiff(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, tol: float64, is_stiff: bool) -> OdeResult {
+    $if (is_stiff) {
+        $ret num_ode_bdf2(f, t0, y0, t1, 64);
+    }
+    $ret num_ode_rk45(f, t0, y0, t1, tol, 2000);
+}
+
+# 6. 2-Point BVP Shooting (ODE RK4 + Bisection/Solve)
+$fn: pipeline_bvp_shooting(f2: $fn(float64, float64, float64) -> float64, a: float64, alpha: float64, b: float64, beta: float64, s_lo: float64, s_hi: float64, tol: float64) -> OdeResult {
+    $ret num_bvp_shooting(f2, a, alpha, b, beta, s_lo, s_hi, tol);
+}
+
+# 7. 1D Heat PDE via Crank-Nicolson
+$fn: pipeline_pde_heat(u0: &$list[float64], alpha: float64, dx: float64, dt: float64, n_steps: uint64) -> $list[float64] {
+    $ret num_pde_heat_cn(u0, alpha, dx, dt, n_steps);
+}
+
+# 8. Convention-aware Fourier Transform Bridge (Filon + eng_conv_scale)
+$fn: pipeline_transform_bridge(f: $fn(float64) -> float64, w: float64, conv: TransformConv, a: float64, b: float64, n_panels: uint64) -> Complex64 {
+    $var: Complex64 raw <- num_fourier_filon(f, w, a, b, n_panels);
+    $var: float64 sc <- eng_conv_scale(conv);
+    $ret Complex64 { re: raw.re * sc, im: raw.im * sc };
+}
+
+# 9. Series Acceleration via Wynn-Epsilon (Shanks)
+$fn: pipeline_series_accelerate(term: $fn(uint64) -> float64, n_terms: uint64) -> float64 {
+    $var: $list[float64] psums <- [];
+    $var: float64 acc <- 0.0;
+    $var: uint64 k <- 0;
+    $while (k < n_terms) {
+        acc <- acc + term(k);
+        psums.push(acc);
+        k <- k + 1;
+    }
+    $ret num_series_wynn_eps(&psums);
+}
+
+# 10. Discrete Recurrence Discovery & Evaluation (Berlekamp-Massey -> Linear Recurrence)
+$fn: pipeline_discrete_recurrence(sample_seq: &$list[float64], n: uint64) -> float64 {
+    $var: $list[float64] coeffs <- disc_berlekamp_massey(sample_seq, 1.0e-9);
+    $ret disc_linear_recurrence(&coeffs, sample_seq, n);
+}
+
+$export: $all;

@@ -1,0 +1,73 @@
+$lang: 6;
+# ============================================================================
+# engines/dsa/sort_search
+# ============================================================================
+$import: ./types;
+
+$fn: binary_search_i64(arr: &$list[int64], target: int64) -> int64 {
+    $var: int64 lo <- 0;
+    $var: int64 hi <- (arr.len() as int64) - 1;
+    $while (lo <= hi) {
+        $var: int64 mid <- lo + (hi - lo) / 2;
+        $var: int64 v <- arr[mid as uint64];
+        $if (v == target) { $ret mid; }
+        $if (v < target) { lo <- mid + 1; } $else { hi <- mid - 1; }
+    }
+    $ret -1;
+}
+
+$fn: quicksort_range(arr: &mut $list[int64], lo: int64, hi: int64) -> void {
+    $if (lo >= hi) { $ret; }
+    $var: int64 piv <- arr[((lo + hi) / 2) as uint64];
+    $var: int64 i <- lo;
+    $var: int64 j <- hi;
+    $while (i <= j) {
+        $while (arr[i as uint64] < piv) { i <- i + 1; }
+        $while (arr[j as uint64] > piv) { j <- j - 1; }
+        $if (i <= j) {
+            $var: int64 tmp <- arr[i as uint64];
+            arr[i as uint64] <- arr[j as uint64];
+            arr[j as uint64] <- tmp;
+            i <- i + 1;
+            j <- j - 1;
+        }
+    }
+    $if (lo < j) { quicksort_range(arr, lo, j); }
+    $if (i < hi) { quicksort_range(arr, i, hi); }
+}
+
+$fn: quicksort_i64(arr: &mut $list[int64]) -> void {
+    $if (arr.len() > 1) {
+        quicksort_range(arr, 0, (arr.len() as int64) - 1);
+    }
+}
+
+$fn: quickselect_i64(arr: &mut $list[int64], k: uint64) -> int64 {
+    $var: int64 lo <- 0;
+    $var: int64 hi <- (arr.len() as int64) - 1;
+    $var: int64 kk <- k as int64;
+    $while (lo < hi) {
+        $var: int64 piv <- arr[((lo + hi) / 2) as uint64];
+        $var: int64 i <- lo;
+        $var: int64 j <- hi;
+        $while (i <= j) {
+            $while (arr[i as uint64] < piv) { i <- i + 1; }
+            $while (arr[j as uint64] > piv) { j <- j - 1; }
+            $if (i <= j) {
+                $var: int64 tmp <- arr[i as uint64];
+                arr[i as uint64] <- arr[j as uint64];
+                arr[j as uint64] <- tmp;
+                i <- i + 1;
+                j <- j - 1;
+            }
+        }
+        $if (kk <= j) { hi <- j; }
+        $else {
+            $if (kk >= i) { lo <- i; }
+            $else { $ret arr[k]; }
+        }
+    }
+    $ret arr[k];
+}
+
+$export: $all;

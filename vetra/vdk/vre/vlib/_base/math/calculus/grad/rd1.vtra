@@ -3,8 +3,9 @@ $lang: 6;
 # rd1: derivative catalog (derivatives.xlsx)
 # ============================================================================
 
-$import: ./t::{ GradText, GradRow, GradPipe };
+$import: ./t::{ GradText, GradPipe };
 $import: ./bd;
+$import: ../../../../stdlib/math/core;
 
 $fn: r_1_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 0.0; }
 $fn: r_2_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] * fs[1](x)); }
@@ -12,14 +13,14 @@ $fn: r_3_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) 
 $fn: r_4_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (fs[2](x) - fs[3](x)); }
 $fn: r_5_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((fs[2](x) * fs[1](x)) + (fs[0](x) * fs[3](x))); }
 $fn: r_6_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((fs[2](x) * fs[1](x)) - (fs[0](x) * fs[3](x))) / (fs[1](x) * fs[1](x))); }
-$fn: r_7_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((0.0 - 1.0) * ((1.0 / fs[0](x)) * (1.0 / fs[0](x)))); }
+$fn: r_7_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((0.0 - 1.0) * ((1.0 / fs[0](x)) * (1.0 / fs[0](x)))) * fs[1](x)); }
 $fn: r_8_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (fs[2](fs[0](x)) * fs[3](x)); }
 $fn: r_9_d() -> GradText { $ret GradText { kind: 7, text: "c1*f1'(x) + c2*f2'(x) + … + cn*fn'(x)", var: "x" }; }
 $fn: r_10_d() -> GradText { $ret GradText { kind: 7, text: "f1'(f2(…(fn(x))…)) * f2'(…(fn(x))…) * … fn'(x)", var: "x" }; }
 $fn: r_11_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_exp_1(fs[0](x)) * fs[1](x)); }
 $fn: r_12_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / fs[0](x)) * fs[1](x)); }
 $fn: r_13_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(fs[0](x), fs[1](x)) * (((fs[2](x) / fs[0](x)) * fs[1](x)) + (gs_ln_1(fs[0](x)) * fs[3](x)))); }
-$fn: r_14_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret fs[0]((p[0] + x)); }
+$fn: r_14_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret fs[1]((p[0] + x)); }
 $fn: r_15_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] * fs[1]((p[0] * x))); }
 $fn: r_16_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] * fs[1](x)); }
 $fn: r_19_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((fs[2](x) * fs[1](x)) + (fs[0](x) * fs[3](x))); }
@@ -2117,7 +2118,7 @@ $fn: r_2191_d() -> GradText { $ret GradText { kind: 7, text: "sum_(y <= x) g(y) 
 $fn: r_2192_d() -> GradText { $ret GradText { kind: 7, text: "d/dx[largest_known_idoneal_nu(x)]", var: "x" }; }
 $fn: r_2193_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret fs[0](x); }
 $fn: r_2194_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret fs[0](x); }
-$fn: r_2196_d() -> GradText { $ret GradText { kind: 7, text: "|sum_(x=1..q) e**(2 pi i f(x)/q)| <&s q**(1 - 1/k + eps)", var: "x" }; }
+$fn: r_2196_d() -> GradText { $ret GradText { kind: 7, text: "|sum_(x=1..q) e**(2 pi i f(x)/q)| << q**(1 - 1/k + eps)", var: "x" }; }
 $fn: r_2197_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(p[0], p[1]); }
 $fn: r_2198_d() -> GradText { $ret GradText { kind: 7, text: "d/dx[skolem_mahler_lech(x)]", var: "x" }; }
 $fn: r_2199_d() -> GradText { $ret GradText { kind: 7, text: "d/dx[irrationality_measure_of(x)]", var: "x" }; }
@@ -11203,7 +11204,7 @@ $fn: r_11568_d() -> GradText { $ret GradText { kind: 7, text: "n and theta(Paley
 $fn: r_11569_d() -> GradText { $ret GradText { kind: 7, text: "C(n,2)", var: "x" }; }
 $fn: r_11570_d() -> GradText { $ret GradText { kind: 7, text: "Binomial(n-1,p)", var: "x" }; }
 $fn: r_11571_d() -> GradText { $ret GradText { kind: 7, text: "aut(H)", var: "x" }; }
-$fn: r_11572_d() -> GradText { $ret GradText { kind: 7, text: "0 for p <&s p* and -> 1 for p >&s p*", var: "x" }; }
+$fn: r_11572_d() -> GradText { $ret GradText { kind: 7, text: "0 for p << p* and -> 1 for p >> p*", var: "x" }; }
 $fn: r_11573_d() -> GradText { $ret GradText { kind: 7, text: "m(H)", var: "x" }; }
 $fn: r_11574_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(p[2], MATH_E); }
 $fn: r_11575_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 150.0; }

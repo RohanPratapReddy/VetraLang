@@ -1,0 +1,167 @@
+$lang: 6;
+# ============================================================================
+# rd1 (transforms/fourier)
+# ============================================================================
+$import: ./t::{ FourText, FourPipe };
+$import: ./bd;
+$import: ../../../../stdlib/math/core;
+
+$fn: r_4_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / math_abs_f64(p[0])) * fs[0]((x / p[0]))); }
+$fn: r_6_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] * (0.0 - x)); }
+$fn: r_7_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((2.0 * MATH_PI) * fs[0]((0.0 - x))); }
+$fn: r_13_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (fs[0](x) * fs[1](x)); }
+$fn: r_14_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / (2.0 * MATH_PI)) * (p[0] * p[1])) * x); }
+$fn: r_16_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[0] * x) * fs[0](x)); }
+$fn: r_17_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(math_abs_f64(fs[0](x)), 2.0); }
+$fn: r_19_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / 2.0) * (fs[0]((x - p[0])) + fs[0]((x + p[0])))); }
+$fn: r_33_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_f_nd_1((x * p[0])); }
+$fn: r_44_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[0] * gs_u_1(x)) + (p[1] * gs_v_1(x))); }
+$fn: r_46_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_u_1((x - p[0])); }
+$fn: r_47_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / math_abs_f64(p[0])) * gs_u_1((x / p[0]))); }
+$fn: r_51_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_u_1(x) * gs_v_1(x)); }
+$fn: r_118_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 0.0; }
+$fn: r_2_d() -> FourText { $ret FourText { kind: 7, text: "e**(-i*w*t0) * F(w)", var: "t" }; }
+$fn: r_8_d() -> FourText { $ret FourText { kind: 7, text: "i*w * F(w)", var: "t" }; }
+$fn: r_9_d() -> FourText { $ret FourText { kind: 7, text: "(i*w)**n * F(w)", var: "t" }; }
+$fn: r_10_d() -> FourText { $ret FourText { kind: 7, text: "i * F'(w)", var: "t" }; }
+$fn: r_11_d() -> FourText { $ret FourText { kind: 7, text: "i**n * F^(n)(w)", var: "t" }; }
+$fn: r_12_d() -> FourText { $ret FourText { kind: 7, text: "F(w) / (i*w) + pi * F(0) * delta(w)", var: "x" }; }
+$fn: r_15_d() -> FourText { $ret FourText { kind: 7, text: "(1/(2*pi)) * integral(-inf..inf) |F(w)|**2 dw", var: "x" }; }
+$fn: r_18_d() -> FourText { $ret FourText { kind: 7, text: "(1/T) * sum_(k=-inf..inf) F(2*pi*k/T)", var: "x" }; }
+$fn: r_20_d() -> FourText { $ret FourText { kind: 7, text: "(1/(2*i)) * (F(w - w0) - F(w + w0))", var: "t" }; }
+$fn: r_21_d() -> FourText { $ret FourText { kind: 7, text: "integral_(R**n) f(x) * e**(-i * k . x) d^n x", var: "x" }; }
+$fn: r_22_d() -> FourText { $ret FourText { kind: 7, text: "(1/(2*pi)**n) * integral_(R**n) F(k) * e**(i * k . x) d^n k", var: "x" }; }
+$fn: r_23_d() -> FourText { $ret FourText { kind: 7, text: "|det A|**(-1) * e**(i * k . (A**(-1)*b)) * F(A**(-T) * k)", var: "x" }; }
+$fn: r_24_d() -> FourText { $ret FourText { kind: 7, text: "i * k * F(k)", var: "x" }; }
+$fn: r_25_d() -> FourText { $ret FourText { kind: 7, text: "i * k . V_hat(k)", var: "x" }; }
+$fn: r_26_d() -> FourText { $ret FourText { kind: 7, text: "i * k x V_hat(k)", var: "x" }; }
+$fn: r_27_d() -> FourText { $ret FourText { kind: 7, text: "-||k||**2 * F(k)", var: "x" }; }
+$fn: r_28_d() -> FourText { $ret FourText { kind: 7, text: "||k||**4 * F(k)", var: "x" }; }
+$fn: r_29_d() -> FourText { $ret FourText { kind: 7, text: "||k||**alpha * F(k)", var: "x" }; }
+$fn: r_30_d() -> FourText { $ret FourText { kind: 7, text: "-i * sign(w) * F(w)", var: "x" }; }
+$fn: r_31_d() -> FourText { $ret FourText { kind: 7, text: "-i * (k_j / ||k||) * F(k)", var: "x" }; }
+$fn: r_32_d() -> FourText { $ret FourText { kind: 7, text: "(2*pi)**(n/2) * ||k||**(1-n/2) * integral(0..inf) g(r) * J_(n/2-1)(||k||*r) * r**(n/2) dr", var: "k" }; }
+$fn: r_34_d() -> FourText { $ret FourText { kind: 7, text: "sqrt((1 - i*cot(alpha))/(2*pi)) * e**(i*u**2*cot(alpha)/2) * integral f(t)*e**(i*t**2*cot(alpha)/2 - i*u*t*csc(alpha)) dt", var: "x" }; }
+$fn: r_35_d() -> FourText { $ret FourText { kind: 7, text: "integral(-inf..inf) f(t) * g*(t - tau) * e**(-i*w*t) dt", var: "x" }; }
+$fn: r_36_d() -> FourText { $ret FourText { kind: 7, text: "(1/sqrt(|a|)) * integral f(t) * psi*((t - b)/a) dt", var: "x" }; }
+$fn: r_37_d() -> FourText { $ret FourText { kind: 7, text: "sum_(n=-inf..inf) x[n] * e**(-i*w*n)", var: "x" }; }
+$fn: r_38_d() -> FourText { $ret FourText { kind: 7, text: "sum_(n=0..N-1) x[n] * e**(-2*pi*i*k*n/N)", var: "x" }; }
+$fn: r_39_d() -> FourText { $ret FourText { kind: 7, text: "(1/N) * sum_(k=0..N-1) X[k] * e**(2*pi*i*k*n/N)", var: "x" }; }
+$fn: r_40_d() -> FourText { $ret FourText { kind: 7, text: "X[k] * Y[k]", var: "x" }; }
+$fn: r_41_d() -> FourText { $ret FourText { kind: 7, text: "F{mu}(w) for finite Borel measure mu >= 0", var: "x" }; }
+$fn: r_42_d() -> FourText { $ret FourText { kind: 7, text: "(1/(2*pi)**n) * integral_(R**n) (1 + ||k||**2)**s * |F(k)|**2 d^n k", var: "x" }; }
+$fn: r_43_d() -> FourText { $ret FourText { kind: 7, text: "F{R_XX(tau)}(w) >= 0", var: "w" }; }
+$fn: r_45_d() -> FourText { $ret FourText { kind: 7, text: "e**(-i*w*t0) * U(w)", var: "x" }; }
+$fn: r_48_d() -> FourText { $ret FourText { kind: 7, text: "i*w * U(w)", var: "x" }; }
+$fn: r_49_d() -> FourText { $ret FourText { kind: 7, text: "(i*w)**n * U(w)", var: "x" }; }
+$fn: r_50_d() -> FourText { $ret FourText { kind: 7, text: "i * U'(w)", var: "x" }; }
+$fn: r_53_d() -> FourText { $ret FourText { kind: 7, text: "integral(-inf..inf) f(t)*e**(-i*w*t) dt; inverse f(t) = (1/(2*pi)) * integral F_A(w)*e**(i*w*t) dw", var: "w" }; }
+$fn: r_54_d() -> FourText { $ret FourText { kind: 7, text: "integral f(t)*e**(-2*pi*i*xi*t) dt; inverse f(t) = integral F_B(xi)*e**(2*pi*i*xi*t) dxi; F_B(xi) = F_A(2*pi*xi)", var: "x" }; }
+$fn: r_55_d() -> FourText { $ret FourText { kind: 7, text: "(1/sqrt(2*pi)) * integral f(t)*e**(-i*w*t) dt; inverse f(t) = (1/sqrt(2*pi)) * integral F_C(w)*e**(i*w*t) dw; F_C(w) = F_A(w)/sqrt(2*pi)", var: "w" }; }
+$fn: r_56_d() -> FourText { $ret FourText { kind: 7, text: "integral f(t)*e**(+i*w*t) dt; F_D(w) = F_A(-w); time-reversal of every sign-dependent entry (i*w <-> -i*w, e**(-i*w*t0) <-> e**(+i*w*t0))", var: "w" }; }
+$fn: r_57_d() -> FourText { $ret FourText { kind: 7, text: "sqrt(|b|/(2*pi)**(1-a)) * integral f(t)*e**(i*b*w*t) dt (Mathematica FourierParameters {a,b}); inverse uses sqrt(|b|/(2*pi)**(1+a)) and e**(-i*b*w*t)", var: "w" }; }
+$fn: r_58_d() -> FourText { $ret FourText { kind: 7, text: "F_A(2*pi*xi); to recover A from a B table replace xi by w/(2*pi)", var: "x" }; }
+$fn: r_59_d() -> FourText { $ret FourText { kind: 7, text: "F_A(-w); a pair f(t) <-> F(w) in A reads f(t) <-> F(-w) in D; real-even and real-odd symmetries unchanged for even signals, odd transforms change sign", var: "w" }; }
+$fn: r_60_d() -> FourText { $ret FourText { kind: 7, text: "2*pi*delta(w); B: F{1} = delta(xi); C: F{1} = sqrt(2*pi)*delta(w)", var: "x" }; }
+$fn: r_61_d() -> FourText { $ret FourText { kind: 7, text: "(1/(2*pi)) integral |F|**2 dw; B and C: integral |f|**2 = integral |F|**2 (unitary)", var: "x" }; }
+$fn: r_62_d() -> FourText { $ret FourText { kind: 7, text: "2*pi*f(-w); B: F{F_B(t)} = f(-xi); C: F{F_C(t)} = f(-w)", var: "x" }; }
+$fn: r_63_d() -> FourText { $ret FourText { kind: 7, text: "f(-t), F**4 = identity, spectrum {1, -i, -1, i}, eigenfunctions are the Hermite functions with eigenvalue (-i)**n", var: "t" }; }
+$fn: r_64_d() -> FourText { $ret FourText { kind: 7, text: "H_n(t)*e**(-t**2/2) (physicists' Hermite H_n)", var: "x" }; }
+$fn: r_65_d() -> FourText { $ret FourText { kind: 7, text: "F is bounded, |F(w)| <= ||f||_1, F is uniformly continuous on R", var: "x" }; }
+$fn: r_66_d() -> FourText { $ret FourText { kind: 7, text: "F(w) -> 0 as |w| -> inf (C_0 range; the map L**1 -> C_0 is injective, not surjective)", var: "x" }; }
+$fn: r_67_d() -> FourText { $ret FourText { kind: 7, text: "f = g almost everywhere", var: "x" }; }
+$fn: r_68_d() -> FourText { $ret FourText { kind: 7, text: "f(t) = (1/(2*pi)) integral F(w)*e**(i*w*t) dw at every point of continuity (a.e. in general)", var: "x" }; }
+$fn: r_69_d() -> FourText { $ret FourText { kind: 7, text: "(1/(2*pi)) * PV integral F e**(i*w*t) dw = (f(t+) + f(t-))/2", var: "x" }; }
+$fn: r_70_d() -> FourText { $ret FourText { kind: 7, text: "2*pi*||f||_2**2 in convention A", var: "x" }; }
+$fn: r_71_d() -> FourText { $ret FourText { kind: 7, text: "(1/(2*pi)) * integral F(w)*conj(G(w)) dw", var: "x" }; }
+$fn: r_72_d() -> FourText { $ret FourText { kind: 7, text: "(1/(2*pi)) * integral F(w)*G(-w) dw; also integral f*G dt = integral F*g dw (multiplication formula)", var: "x" }; }
+$fn: r_73_d() -> FourText { $ret FourText { kind: 7, text: "||F{f}||_q <= ||f||_p in convention B (norm 1); no such bound for p > 2", var: "x" }; }
+$fn: r_74_d() -> FourText { $ret FourText { kind: 7, text: "||F_B{f}||_q <= A_p**n * ||f||_p in R**n with A_p = sqrt(p**(1/p)/q**(1/q)) < 1 (convention B), equality for Gaussians; A_1 = A_2 = 1", var: "x" }; }
+$fn: r_75_d() -> FourText { $ret FourText { kind: 7, text: "1 + 1/r, 1 <= p,q,r <= inf (sharp constant by Beckner-Brascamp-Lieb: Gaussian extremizers)", var: "x" }; }
+$fn: r_76_d() -> FourText { $ret FourText { kind: 7, text: "exists a causal (minimum-phase) F_+ with |F_+| = |F| a.e.", var: "x" }; }
+$fn: r_77_d() -> FourText { $ret FourText { kind: 7, text: "X in distribution iff phi_n(w) -> phi(w) pointwise with phi continuous at w = 0", var: "x" }; }
+$fn: r_78_d() -> FourText { $ret FourText { kind: 7, text: "1, convex and decreasing on (0, inf), phi(w) -> 0 as w -> inf, implies phi is a characteristic function (mixture of triangular laws)", var: "x" }; }
+$fn: r_79_d() -> FourText { $ret FourText { kind: 7, text: "{f : sum |c_n| < inf} is a Banach algebra under pointwise product with norm sum |c_n| (Fourier image of l**1 convolution algebra)", var: "x" }; }
+$fn: r_80_d() -> FourText { $ret FourText { kind: 7, text: "sum a_k*F_k for finite sums; extends to absolutely convergent series sum |a_k|*||f_k||_1 < inf and to L**2 limits", var: "x" }; }
+$fn: r_81_d() -> FourText { $ret FourText { kind: 7, text: "F(A**(-T)*k)/|det A|; for A = a*I in R**n: F(k/a)/|a|**n", var: "x" }; }
+$fn: r_83_d() -> FourText { $ret FourText { kind: 7, text: "e**(-i*k.x0)*F(k)", var: "x" }; }
+$fn: r_84_d() -> FourText { $ret FourText { kind: 7, text: "F(-k); radial functions have radial transforms (parity invariant)", var: "x" }; }
+$fn: r_85_d() -> FourText { $ret FourText { kind: 7, text: "conj(F(-w)); so f real iff F(-w) = conj(F(w)) (Hermitian symmetry)", var: "x" }; }
+$fn: r_86_d() -> FourText { $ret FourText { kind: 7, text: "i*w*F{u} holds for every tempered distribution u; F{u**(n)} = (i*w)**n*F{u}", var: "x" }; }
+$fn: r_87_d() -> FourText { $ret FourText { kind: 7, text: "F{f**(n)} = (i*w)**n*F and |F(w)| <= C/(1+|w|)**n (decay rate from smoothness)", var: "x" }; }
+$fn: r_88_d() -> FourText { $ret FourText { kind: 7, text: "F in C**n (and F**(k) = F{(-i*t)**k f}); f in C**n with f**(k) in L**1 -> |F(w)| = o(|w|**(-n))", var: "x" }; }
+$fn: r_89_d() -> FourText { $ret FourText { kind: 7, text: "F(w)/(i*w) + pi*F(0)*delta(w); if F(0) = 0 (zero mean) and f in L**1 the antiderivative F(w)/(i*w) is classical", var: "x" }; }
+$fn: r_90_d() -> FourText { $ret FourText { kind: 7, text: "f * (t_+**(n-1)/(n-1)!) one has F{I**n f}(w) = F(w) * (i*w + 0)**(-n) (boundary value from Im w < 0, delta terms at w = 0)", var: "x" }; }
+$fn: r_91_d() -> FourText { $ret FourText { kind: 7, text: "f*g in L**1 and F{f*g} = F*G pointwise; also valid when f in L**1, g in L**2", var: "x" }; }
+$fn: r_92_d() -> FourText { $ret FourText { kind: 7, text: "F{u*phi} = F{u}*F{phi}; for u in E' (compact support) and v in S': F{u*v} = F{u}*F{v}", var: "x" }; }
+$fn: r_93_d() -> FourText { $ret FourText { kind: 7, text: "(1/(2*pi))*(F conv G) for f, g in L**2 (both in L**2, product in L**1)", var: "x" }; }
+$fn: r_94_d() -> FourText { $ret FourText { kind: 7, text: "conj(F(w))*G(w) with (f star g)(t) = integral conj(f(tau))*g(t + tau) dtau", var: "x" }; }
+$fn: r_95_d() -> FourText { $ret FourText { kind: 7, text: "|F(w)|**2 >= 0; positive-definiteness of autocorrelations", var: "x" }; }
+$fn: r_96_d() -> FourText { $ret FourText { kind: 7, text: "f; f*delta' = f'; f*delta(. - a) = f(. - a); (f*g)' = f'*g = f*g'; supp(f*g) subset supp f + supp g", var: "x" }; }
+$fn: r_97_d() -> FourText { $ret FourText { kind: 7, text: "f in L**p (p < inf)", var: "x" }; }
+$fn: r_98_d() -> FourText { $ret FourText { kind: 7, text: "2*pi*f(-t); any pair f <-> F gives F(t) <-> 2*pi*f(-w); for even f: F(t) <-> 2*pi*f(w)", var: "x" }; }
+$fn: r_99_d() -> FourText { $ret FourText { kind: 7, text: "conj(F(w)); Re F even, Im F odd, |F| even, arg F odd", var: "w" }; }
+$fn: r_100_d() -> FourText { $ret FourText { kind: 7, text: "-conj(F(w)); Re F odd, Im F even", var: "w" }; }
+$fn: r_101_d() -> FourText { $ret FourText { kind: 7, text: "conj(f(t))): F real", var: "t" }; }
+$fn: r_102_d() -> FourText { $ret FourText { kind: 7, text: "-conj(f(t))): F purely imaginary", var: "t" }; }
+$fn: r_103_d() -> FourText { $ret FourText { kind: 7, text: "F = 2*integral(0..inf) f_e cos(w*t) dt - 2*i*integral(0..inf) f_o sin(w*t) dt", var: "x" }; }
+$fn: r_104_d() -> FourText { $ret FourText { kind: 7, text: "(1/pi) * integral(0..inf) [A(w)*cos(w*t) - B(w)*sin(w*t)] dw with F = A + i*B (A = Re F, B = Im F)", var: "t" }; }
+$fn: r_105_d() -> FourText { $ret FourText { kind: 7, text: "i**n * F**(n)(0); in convention B: integral t**n f(t) dt = (i/(2*pi))**n * F_B**(n)(0)", var: "x" }; }
+$fn: r_106_d() -> FourText { $ret FourText { kind: 7, text: "F(0); first moment: integral t f(t) dt = i*F'(0); centroid t_bar = i*F'(0)/F(0)", var: "x" }; }
+$fn: r_107_d() -> FourText { $ret FourText { kind: 7, text: "2*pi * (-i)**n * f**(n)(0) (convention A); integral F(w) dw = 2*pi*f(0)", var: "x" }; }
+$fn: r_108_d() -> FourText { $ret FourText { kind: 7, text: "integral |f|**2 dt = (1/(2*pi)) integral |F|**2 dw; Gaussian pulses give equality of time and frequency spread product", var: "x" }; }
+$fn: r_109_d() -> FourText { $ret FourText { kind: 7, text: "integral (t - t_bar)**2 |f|**2 dt / E; Delta_w**2 = integral (w - w_bar)**2 |F|**2 dw / (2*pi*E)", var: "x" }; }
+$fn: r_110_d() -> FourText { $ret FourText { kind: 7, text: "c*e**(i*w0*t)*e**(-a*(t - t0)**2) with real a > 0 (modulated Gaussian, no chirp)", var: "x" }; }
+$fn: r_111_d() -> FourText { $ret FourText { kind: 7, text: "sigma_t*sigma_w >= 1/2", var: "x" }; }
+$fn: r_112_d() -> FourText { $ret FourText { kind: 7, text: "h(|f|**2) + h(|F_B|**2) >= log(e/2) per dimension (Shannon differential entropies, nats), sharper than Heisenberg", var: "x" }; }
+$fn: r_113_d() -> FourText { $ret FourText { kind: 7, text: "|supp f| * |supp F| >= 2*pi (angular) or >= 1 in convention B (support sizes, no zero-measure exceptions)", var: "x" }; }
+$fn: r_114_d() -> FourText { $ret FourText { kind: 7, text: "|supp x| * |supp X| >= N for the DFT", var: "x" }; }
+$fn: r_115_d() -> FourText { $ret FourText { kind: 7, text: "|supp x| + |supp X| >= N + 1", var: "x" }; }
+$fn: r_116_d() -> FourText { $ret FourText { kind: 7, text: "|a|_0 + |b|_0 >= 2/mu with mu the mutual coherence of the pair of bases (Fourier and spikes: mu = 1/sqrt(N))", var: "x" }; }
+$fn: r_117_d() -> FourText { $ret FourText { kind: 7, text: "0; a*b = 1 gives f = c*e**(-pi*a*t**2); a*b < 1 gives infinitely many solutions", var: "x" }; }
+$fn: r_119_d() -> FourText { $ret FourText { kind: 7, text: "W*T the largest eigenvalue lambda_0(c) -> 1 super-exponentially; number of eigenvalues > 1/2 is floor(2*c/pi) + O(log c)", var: "x" }; }
+$fn: r_120_d() -> FourText { $ret FourText { kind: 7, text: "(f dsigma)^ in L**q(R**n) for q >= 2(n+1)/(n-1)", var: "x" }; }
+$fn: r_121_d() -> FourText { $ret FourText { kind: 7, text: "F**(-1)(m F f) is bounded on L**p(R**n) for 1 < p < inf", var: "x" }; }
+$fn: r_122_d() -> FourText { $ret FourText { kind: 7, text: "H**s(R**n) subset C_0(R**n) because integral |F| dk <= C*||f||_(H**s) (Cauchy-Schwarz with (1+|k|**2)**(-s) integrable)", var: "x" }; }
+$fn: r_123_d() -> FourText { $ret FourText { kind: 7, text: "restriction to hyperplane in H**(s-1/2)(R**(n-1))", var: "x" }; }
+$fn: r_124_d() -> FourText { $ret FourText { kind: 7, text: "e**(i*W*t) in the sup-norm sense", var: "x" }; }
+$fn: r_125_d() -> FourText { $ret FourText { kind: 7, text: "||f||_q <= C*(W)**(1/p - 1/q)*||f||_p for 1 <= p <= q <= inf", var: "x" }; }
+$fn: r_126_d() -> FourText { $ret FourText { kind: 7, text: "-I on L**2(R)", var: "x" }; }
+$fn: r_127_d() -> FourText { $ret FourText { kind: 7, text: "x**(-p) with 0<p<=1 (conditionally convergent, e.g. sin(x)/x) use oscillatory-tail methods (Longman, Ooura-Mori, epsilon); if f is a polynomial/power growth or non-decaying use distributional methods (regularization, Abel summation).", var: "x" }; }
+$fn: r_128_d() -> FourText { $ret FourText { kind: 7, text: "FFT with windowing; non-uniform -> NUFFT, gridding or Lomb-Scargle; noisy -> Wiener, multitaper, regularized deconvolution; compressively sampled -> L1 recovery; analytic f known only through values -> exponential-sum fits (Prony, ESPRIT, AAA).", var: "x" }; }
+$fn: r_129_d() -> FourText { $ret FourText { kind: 7, text: "integral(a..b) f(x)*e**(i*w*x) dx replace f by a piecewise polynomial interpolant (linear: Filon-trapezoid, quadratic: Filon-Simpson) and integrate the product exactly with closed-form moments; error is O(h**2) (linear) or O(h**4) (quadratic) times f'' or f'''' and does not grow with w, whereas Simpson on the full integrand needs h*w << 1; checked: for integral(0..1) e**x*sin(200x), N=10 Filon-linear error 1e-6 versus Simpson error 4e-2.", var: "x" }; }
+$fn: r_130_d() -> FourText { $ret FourText { kind: 7, text: "f(x) so that integral f*e**(i*w*g) = [p*e**(i*w*g)] from a to b; collocate p as a polynomial of degree n-1 at n points (for g(x)=x the linear system is well conditioned for Chebyshev points); error spectral for analytic f and independent of w; cost O(n**3) per panel, n of order 8 to 30; failure mode: a stationary point g'=0 inside the interval makes the system singular and the accuracy collapses (use Olver's GMRES variant or steepest descent).", var: "x" }; }
+$fn: r_131_d() -> FourText { $ret FourText { kind: 7, text: "(pi/(w*h))*phi(t) with phi(t) = t/(1-exp(-2t-alpha*(1-exp(-t))-beta*(exp(t)-1))) (double-exponential decay of nodes onto zeros of the sine); sum h*f(x_k)*sin(w*x_k)*(pi/(w*h))*phi'(k*h) and the nodes cluster toward the zeros so that the tail is decimated; error exp(-c*N/log N); cost N of order 20 to 100 evaluations independent of w; valid when f is analytic and of at most algebraic growth in a sector; fails if f has singularities near the positive real axis.", var: "x" }; }
+$fn: r_132_d() -> FourText { $ret FourText { kind: 7, text: "j_nu(k)/pi (zeros of J_nu) and psi(t) = t*tanh((pi/2)*sinh t); a few dozen nodes give 10 to 15 digits when f is analytic in a sector; h controls the discretization error and the node count is N~ 1/h.", var: "x" }; }
+$fn: r_133_d() -> FourText { $ret FourText { kind: 7, text: "limit of the symmetric exclusion; compute by subtracting the singular part: integral (f(x)-r/(x-x0))*e**(-i*w*x) dx + r*PV integral e**(-i*w*x)/(x-x0) dx and the second integral equals -i*pi*sign(w)*r*e**(-i*w*x0) in the PV sense; the regular remainder is computed by any oscillatory rule.", var: "x" }; }
+$fn: r_134_d() -> FourText { $ret FourText { kind: 7, text: "1/(1+x**2) the error at frequency w is about (1/(w*L**2))*sin(w*L) (checked: w=2, L=10, 40, 160 gives 8.6e-3, 6.2e-4, 1.7e-5, a decay near L**(-2)), so slowly decaying tails need either a tail correction (asymptotic integral) or a much longer window than the main lobe suggests.", var: "x" }; }
+$fn: r_135_d() -> FourText { $ret FourText { kind: 7, text: "e**(-i*w*x0)*h*sum f(x0+k*h)*e**(-i*w*k*h) and apply fftshift/ifftshift consistently; a wrong origin multiplies the spectrum by a linear phase e**(i*w*delta) and is the most frequent bug; verify by checking that the transform of an even function is real.", var: "x" }; }
+$fn: r_136_d() -> FourText { $ret FourText { kind: 7, text: "2*pi*k/(N*h) is approximated by h*e**(-i*w_k*x_0)*FFT(f)[k]; the factor h turns the sum into an integral and forgetting it changes the amplitude by exactly 1/h; Parseval check: sum|F|**2*dw/(2*pi) equals sum|f|**2*h to the aliasing error.", var: "x" }; }
+$fn: r_137_d() -> FourText { $ret FourText { kind: 7, text: "sum -i*sign(k)*sigma(k/N)*f_hat(k)*e**(i*k*x) approximates the jump function [f](x) with error O(1/N)-type at non-edges; the polynomial concentration factors sigma(eta) = pi*eta, trigonometric sin(pi*eta)*pi/Si(pi) or exponential sigma(eta) = C*eta*exp(1/(alpha*eta*(eta-1))) trade resolution against noise.", var: "x" }; }
+$fn: r_138_d() -> FourText { $ret FourText { kind: 7, text: "sqrt((1-i*cot(alpha))/(2*pi)) * integral exp(i*(u**2+x**2)/2*cot(alpha) - i*u*x*csc(alpha)) f(x) dx, F_(pi/2) = Fourier; discrete fast algorithm by chirp multiplication, one convolution via FFT and a second chirp: cost O(N log N) with a 4N-length padded FFT, accuracy limited by the oversampling needed to resolve the chirp (sample count at least twice the time-bandwidth product).", var: "x" }; }
+$fn: r_139_d() -> FourText { $ret FourText { kind: 7, text: "w0 + k*dw with dw independent of the sample spacing using w_k*x_j = (k**2+j**2-(k-j)**2)/2*dw*h; this is the standard zoom transform: cost 3 FFTs of length >= N+K-1; gives K spectral samples of a narrow band with no wasted resolution and no need to zero-pad to N*h*dw/(2*pi) points.", var: "x" }; }
+$fn: r_140_d() -> FourText { $ret FourText { kind: 7, text: "2*N*W - 1 discrete prolate spheroidal sequences as tapers, average the K eigenspectra; variance reduces by about 1/K and bias is controlled by the bandwidth W (resolution 2*W/N); the DPSS are computed as eigenvectors of a symmetric tridiagonal matrix at cost O(N log N) with Lanczos and are robust where the Hann window leaks.", var: "x" }; }
+$fn: r_141_d() -> FourText { $ret FourText { kind: 7, text: "-arctan(c) compacts the chirp to a single frequency (rotation of the time-frequency plane).", var: "x" }; }
+$fn: r_142_d() -> FourText { $ret FourText { kind: 7, text: "sum_j c_j*e**(i*s*k*x_j) evaluated by spreading c_j onto an oversampled fine grid with a compact kernel phi, FFT of the fine grid, and deconvolution by dividing by phi_hat(k); cost O(N log N + M*w**d) with kernel width w = log10(1/eps)+1 for the exponential-of-semicircle (ES) kernel at upsampling sigma = 2 (documented FINUFFT parameters); error eps at w about 7 digits per 8 grid points.", var: "x" }; }
+$fn: r_143_d() -> FourText { $ret FourText { kind: 7, text: "exp(beta*(sqrt(1-z**2)-1)) on |z| <= 1 with beta = 2.30*w, width w grid points, for upsampling sigma = 2; its Fourier transform decays as needed for error about 10**(-w+1) and it has about the same spreading cost as Kaiser-Bessel with a cheaper evaluation (no Bessel function); failure: for sigma = 1.25 the width must rise by about 1.6 times at the same eps and then beta changes (beta = gamma*pi*w*(1-1/(2*sigma)) with gamma about 0.97).", var: "z" }; }
+$fn: r_144_d() -> FourText { $ret FourText { kind: 7, text: "A*(x-x0)_+**a + B*(x-x0)_-**a near x0 (a > -1, non-integer), then F(w) ~ Gamma(a+1)*e**(-i*w*x0) * (A*(i*w)**(-(a+1)) + B*(-i*w)**(-(a+1))) for w -> +inf; logarithmic singularities replace the gamma factor by its derivative; checked on x**a: F(w) = Gamma(a+1)/(i*w)**(a+1) for one-sided; use to predict the asymptotic tail before choosing h.", var: "x" }; }
+$fn: r_145_d() -> FourText { $ret FourText { kind: 7, text: "sum_{x0: g'(x0)=0} f(x0)*sqrt(2*pi/(w*|g''(x0)|))*e**(i*w*g(x0) + i*(pi/4)*sign(g''(x0))) for w -> inf; the first correction is relative O(1/w) with explicit coefficient involving f'', g''', g'''' (Erdelyi); error is the O(1/w) relative correction plus the endpoint terms O(1/w) absolute which dominate when no stationary point exists in the interior.", var: "x" }; }
+$fn: r_146_d() -> FourText { $ret FourText { kind: 7, text: "sum c_k Gamma(a+k)/w**(a+k) for w -> inf (Re a > 0); the Fourier case follows by w -> i*w and a rotation of the contour, valid when f is analytic in a sector containing the rotated ray; this is the method by which the singularity table above is proved.", var: "x" }; }
+$fn: r_147_d() -> FourText { $ret FourText { kind: 7, text: "1/w and L+M+1 terms; for series with Stieltjes structure (moment of a positive measure) convergence is monotone and error bounds follow from Pade bracketing; improves accuracy 2 to 6 digits over plain truncation at moderate w; failure: spurious poles (Froissart doublets) near the evaluation point.", var: "x" }; }
+$fn: r_148_d() -> FourText { $ret FourText { kind: 7, text: "r(x) is stable only when the poles of r stay off the real axis by a margin larger than the sample step.", var: "x" }; }
+$fn: r_149_d() -> FourText { $ret FourText { kind: 7, text: "x**a*e**(-x**b) the Mellin transform is a gamma quotient and the Fourier transform is a Fox H-function; numerical evaluation by the residue series (convergent for 0<b<1 or large w) or by the Mellin-Barnes quadrature on a vertical line with trapezoid in the imaginary direction, which converges exponentially because of the gamma decay.", var: "x" }; }
+$fn: r_150_d() -> FourText { $ret FourText { kind: 7, text: "limit_(eps->0) integral f(x)*e**(-eps*x**2)*e**(-i*w*x) dx (Gauss) or e**(-eps*|x|) (Abel) gives the tempered-distribution transform for polynomially bounded f: 1 -> 2*pi*delta(w), x**n -> 2*pi*i**n*delta**(n)(w), e**(i*a*x) -> 2*pi*delta(w-a); numerically replace delta by a Gaussian of width eps and choose eps about the frequency resolution 2*pi/T.", var: "w" }; }
+$fn: r_151_d() -> FourText { $ret FourText { kind: 7, text: "0 as a limit in the sense of distributions; direct FFT on a finite window reproduces the PV through a Dirichlet kernel and shows Gibbs oscillations.", var: "x" }; }
+$fn: r_152_d() -> FourText { $ret FourText { kind: 7, text: "sum_k F(2*pi*k) for f, F decaying; use it to accelerate slowly convergent series: if F decays much faster than f the right side converges in few terms (Gaussian with sigma large: both sides converge, theta-function identity); the two-sided trapezoid error exp(-2*pi*s/h) above is the same statement.", var: "x" }; }
+$fn: r_153_d() -> FourText { $ret FourText { kind: 7, text: "h*x + n estimate X by X_hat = conj(H)*S_x/(|H|**2*S_x + S_n) * Y; minimizes expected squared error for stationary signal and noise with known power spectral densities; cost O(N log N); failure: when S_x or S_n are misestimated (sensitive when |H| is near zero and S_x/S_n is large), producing ringing; diagnostics: the residual spectrum Y - H*X_hat should look like S_n.", var: "x" }; }
+$fn: r_154_d() -> FourText { $ret FourText { kind: 7, text: "conj(H)*Y/(|H|**2 + lambda) with lambda chosen by the L-curve, the discrepancy principle (|y - h*x| = sigma*sqrt(N)) or generalized cross-validation; the noise amplification per frequency is at most 1/(2*sqrt(lambda)) and the bias in each frequency is the factor lambda/(|H|**2+lambda) times the true spectrum; relation to Wiener: lambda = S_n/S_x.", var: "x" }; }
+$fn: r_155_d() -> FourText { $ret FourText { kind: 7, text: "sigma**2/|1+sum a_k*e**(-i*k*w)|**2 has resolution beyond 1/T for short records; failure: order selection (use AIC/MDL) and line splitting (spurious double peaks) for sinusoids in noise at high SNR; the AR estimate of line height is not proportional to power.", var: "x" }; }
+$fn: r_156_d() -> FourText { $ret FourText { kind: 7, text: "(2*pi)**(d/2) * k**(-(d/2-1)) * integral(0..inf) f(r)*J_(d/2-1)(k*r)*r**(d/2) dr; d=2 gives the Hankel transform of order 0 and d=3 the sine-transform form 4*pi/k * integral f(r)*sin(k*r)*r dr; reduces the d-dimensional cost to a 1D oscillatory integral with Bessel kernel.", var: "x" }; }
+$fn: r_157_d() -> FourText { $ret FourText { kind: 7, text: "4*pi*sum_l i**l*j_l(k*r)*sum_m Y_lm(khat)*conj(Y_lm(xhat)) (3D) reduces the transform of a function with expansion f(r,theta,phi)=sum f_lm(r)*Y_lm to F_lm(k)=4*pi*(-i)**l * integral f_lm(r)*j_l(k*r)*r**2 dr; truncation at l_max about k*R + 10 gives error super-exponentially small for l > e*k*R/2 (Bessel decay); fast spherical harmonic transforms cost O(N**2 log**2 N) for N**2 sample points.", var: "x" }; }
+$fn: r_158_d() -> FourText { $ret FourText { kind: 7, text: "i*w*F(f)(w) holds for the continuous transform and for the discrete one in the periodic case with the same error order as the transform itself; for a non-periodic f it gives a direct measure of the endpoint leakage (the discrepancy equals (f(b)*e**(-i*w*b) - f(a)*e**(-i*w*a))).", var: "x" }; }
+$fn: r_159_d() -> FourText { $ret FourText { kind: 7, text: "sum_k a_k*P_k(x) (Legendre coefficients) F(w) = 2*sum_k a_k*(-i)**k*j_k(w) with spherical Bessel functions j_k; truncating at k about ceil(e*w/2) + log(1/eps) terms gives machine accuracy since j_k(w) decays super-exponentially for k > e*w/2; cost O(n) per frequency using a stable recurrence for j_k (see the caution below).", var: "x" }; }
+$fn: r_160_d() -> FourText { $ret FourText { kind: 7, text: "integral f(x)*e**(-(x-t)**2/(2*s**2))*e**(-i*w*x) dx for many t and w is a convolution of f with a Gaussian chirp family evaluated by the NUFFT-based fast Gauss transform in O((N+K) log) operations; error eps with about log(1/eps) terms per coordinate.", var: "w" }; }
+$fn: r_161_d() -> FourText { $ret FourText { kind: 7, text: "-H[Re F]; use it to reconstruct the missing part from half the data (error from truncation of the Hilbert integral of order tail/(w-w_max)) and as a consistency check on measured spectra (Kramers-Kronig).", var: "x" }; }
+$fn: r_162_d() -> FourText { $ret FourText { kind: 7, text: "integral f is best computed by Gauss rules adapted to f, not as the DC bin of an FFT of a truncated window when the tail is heavy; add the tail integral estimated from a fitted power law c/x**p (error of the fit becomes the residual).", var: "x" }; }
+
+$export: $all;

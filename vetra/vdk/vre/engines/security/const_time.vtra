@@ -1,0 +1,52 @@
+$lang: 6;
+# ============================================================================
+# engines/security/const_time
+# ============================================================================
+# Constant-time comparisons, conditional selects/swaps, and memory sanitization.
+$import: ./types;
+
+$fn: ct_select_u64(cond: bool, a: uint64, b: uint64) -> uint64 {
+    $var: uint64 mask <- 0;
+    $if (cond) { mask <- 18446744073709551615; }
+    $ret (a & mask) | (b & (mask ^ 18446744073709551615));
+}
+
+$fn: ct_select_u8(cond: bool, a: uint8, b: uint8) -> uint8 {
+    $var: uint8 mask <- 0;
+    $if (cond) { mask <- 255; }
+    $ret (a & mask) | (b & (mask ^ 255));
+}
+
+$fn: ct_eq_u8_list(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint8 diff <- 0;
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        diff <- diff | (a[i] ^ b[i]);
+        i <- i + 1;
+    }
+    $ret diff == 0;
+}
+
+$fn: ct_swap_u64(cond: bool, a: &mut uint64, b: &mut uint64) -> void {
+    $var: uint64 mask <- 0;
+    $if (cond) { mask <- 18446744073709551615; }
+    $var: uint64 t <- (*a ^ *b) & mask;
+    *a <- *a ^ t;
+    *b <- *b ^ t;
+}
+
+$fn: secure_zero_u8(buf: &mut $list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < buf.len()) {
+        buf[i] <- 0;
+        i <- i + 1;
+    }
+}
+
+$fn: secure_zero_key(km: &mut KeyMaterial) -> void {
+    secure_zero_u8(&mut km.key);
+    km.zeroized <- true;
+}
+
+$export: $all;

@@ -1,0 +1,122 @@
+$lang: 6;
+# ============================================================================
+# engine (discrete/transformations/graph-signal) — linked to lookups/math/discrete/transformations/graph-signal & vlib/_base/math/discrete/transformations/graph-signal
+# ============================================================================
+$import: ../../../core/vpi;
+$import: ../../../../../lookups/math/discrete/transformations/graph-signal/vpi;
+$import: ../../../../../vlib/_base/math/discrete/transformations/graph-signal/vpi;
+$import: ./config;
+$import: ./shadow;
+
+$struct: GsigEngine {
+    GsigShadowTree tree;
+    uint64 solved_count;
+}
+
+$impl: GsigEngine {
+    $fn: new() -> GsigEngine {
+        $ret GsigEngine { tree: GsigShadowTree::new(), solved_count: 0 };
+    }
+
+    $mtd: lookup_row(expr: str) -> uint32 {
+        $ret lk_find_expr(eng_norm_expr(expr));
+    }
+
+    $mtd: search_head(head: str) -> uint32 {
+        $ret lk_find_head(head);
+    }
+
+    $mtd: search_symbol(canon: str) -> uint32 {
+        $ret lk_find_canon(canon);
+    }
+
+    $mtd: eval_rule(row_id: uint32, x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {
+        $var: EnginePlan pl <- plan_empty(EngineDomain::Discrete);
+        pl.row_id <- row_id;
+        pl.is_expr_sheet <- false;
+        $var: uint64 rid <- row_id as uint64;
+        $var: uint8 kk <- a_rkk(rid);
+        $var: uint32 di <- a_rdi(rid);
+        pl.fn_idx <- di;
+        $if ((kk & 16) == 0) {
+            $var: $fn(float64, &$list[float64], &$list[$fn(float64) -> float64]) -> float64 f <- gsig_fn_r(di as uint64);
+            pl.is_numeric <- true;
+            pl.value <- f(x, p, fs);
+            pl.status <- PlanStatus::SolvedClosedForm;
+            pl.stamp <- VerifyStamp::TableExact;
+            pl.rung_used <- 1;
+        } $else {
+            $var: $fn() -> GsigText tf <- gsig_tx_r(di as uint64);
+            $var: GsigText tx <- tf();
+            pl.is_numeric <- false;
+            pl.text_result <- tx.text;
+            pl.status <- PlanStatus::SymbolicOnly;
+            pl.stamp <- VerifyStamp::TableExact;
+            pl.rung_used <- 1;
+        }
+        $ret pl;
+    }
+
+    $mtd: eval_expr(row_id: uint32, x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {
+        $var: EnginePlan pl <- plan_empty(EngineDomain::Discrete);
+        pl.row_id <- row_id;
+        pl.is_expr_sheet <- true;
+        $var: uint64 rid <- row_id as uint64;
+        $var: uint8 kk <- a_xkk(rid);
+        $var: uint32 di <- a_xdi(rid);
+        pl.fn_idx <- di;
+        $if ((kk & 16) == 0) {
+            $var: $fn(float64, &$list[float64], &$list[$fn(float64) -> float64]) -> float64 f <- gsig_fn_x(di as uint64);
+            pl.is_numeric <- true;
+            pl.value <- f(x, p, fs);
+            pl.status <- PlanStatus::SolvedClosedForm;
+            pl.stamp <- VerifyStamp::TableExact;
+            pl.rung_used <- 1;
+        } $else {
+            $var: $fn() -> GsigText tf <- gsig_tx_x(di as uint64);
+            $var: GsigText tx <- tf();
+            pl.is_numeric <- false;
+            pl.text_result <- tx.text;
+            pl.status <- PlanStatus::SymbolicOnly;
+            pl.stamp <- VerifyStamp::TableExact;
+            pl.rung_used <- 1;
+        }
+        $ret pl;
+    }
+
+    $mtd: solve(req: EngineRequest, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {
+        $var: str norm <- eng_norm_expr(req.norm_expr);
+        $var: uint64 h <- eng_hash64(norm, EK_SEED);
+        $match: $cslf.tree.memo.get(h) {
+            Option[MemoEntry]::Some(me) => {
+                $var: EnginePlan cached <- plan_empty(EngineDomain::Discrete);
+                cached.status <- PlanStatus::SolvedClosedForm;
+                cached.stamp <- VerifyStamp::TableExact;
+                cached.row_id <- me.row_id;
+                cached.is_numeric <- true;
+                cached.value <- me.value;
+                $ret cached;
+            },
+            Option[MemoEntry]::None => {},
+        }
+        $var: uint32 encoded <- lk_find_expr(norm);
+        $if (encoded == 0) {
+            $ret plan_empty(EngineDomain::Discrete);
+        }
+        $var: bool is_expr <- (encoded & 2147483648) != 0;
+        $var: uint32 row <- encoded & 2147483647;
+        $var: EnginePlan pl <- plan_empty(EngineDomain::Discrete);
+        $if (is_expr) {
+            pl <- $cslf.eval_expr(row, req.x, p, fs);
+        } $else {
+            pl <- $cslf.eval_rule(row, req.x, p, fs);
+        }
+        $if (pl.is_numeric) {
+            $cslf.tree.memo.put(h, encoded, pl.value, 1);
+        }
+        $cslf.solved_count <- $cslf.solved_count + 1;
+        $ret pl;
+    }
+}
+
+$export: $all;

@@ -1,0 +1,36 @@
+$lang: 6;
+# ============================================================================
+# t (transforms/inv-z-transform)
+# ============================================================================
+$enum: IztrKind : uint8 {
+    Fn <- 0,
+    Callable <- 1,
+    Piecewise <- 2,
+    Pipeline <- 3,
+    Sym <- 7,
+    Desc <- 8
+}
+
+$struct: IztrText {
+    uint8 kind;
+    str   text;
+    str   var;
+}
+
+$struct: IztrPipe {
+    $list[$fn(float64) -> float64] stages;
+}
+
+$impl: IztrPipe {
+    $mtd: run(x: float64) -> float64 {
+        $var: float64 v <- x;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.stages.len()) { v <- $cslf.stages[i](v); i <- i + 1; }
+        $ret v;
+    }
+}
+
+$fn: iztr_nf(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 0.0; }
+$fn: iztr_nt() -> IztrText { $ret IztrText { kind: 8, text: "", var: "x" }; }
+
+$export: $all;

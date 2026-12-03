@@ -1,0 +1,277 @@
+$lang: 6;
+# ============================================================================
+# engines/math/core/types
+# ============================================================================
+# Shared carrier types for all 61 AST-aligned adv-math shadow-tree engines.
+
+$enum: EngineDomain : uint8 {
+    Calculus <- 0,
+    Discrete <- 1,
+    Math <- 2,
+    Transforms <- 3
+}
+
+$enum: RequestKind : uint8 {
+    Exact <- 0,
+    Symbolic <- 1,
+    Numeric <- 2,
+    Inverse <- 3,
+    Simplify <- 4,
+    Verify <- 5,
+    Transform <- 6,
+    Solve <- 7,
+    Series <- 8,
+    Limit <- 9,
+    DiscreteEval <- 10
+}
+
+$enum: VerifyStamp : uint8 {
+    Unverified <- 0,
+    TableExact <- 1,
+    NumericSpotChecked <- 2,
+    RoundTripVerified <- 3,
+    DerivativeVerified <- 4,
+    FallbackNumeric <- 5
+}
+
+$enum: PlanStatus : uint8 {
+    SolvedClosedForm <- 0,
+    SolvedNumeric <- 1,
+    ReducedSubRequest <- 2,
+    HandOffPeer <- 3,
+    SymbolicOnly <- 4,
+    Unsupported <- 5,
+    BudgetExhausted <- 6
+}
+
+$enum: TransformConv : uint8 {
+    AngularNonUnitary <- 0,
+    AngularUnitary <- 1,
+    OrdinaryFreq <- 2
+}
+
+$enum: DiffStatus : uint8 {
+    Smooth <- 0,
+    CornerNonDiff <- 1,
+    CuspOrJump <- 2,
+    Indeterminate <- 3
+}
+
+$enum: LimitStatus : uint8 {
+    Exists <- 0,
+    LeftRightDisagree <- 1,
+    DivergesPosInf <- 2,
+    DivergesNegInf <- 3,
+    Oscillatory <- 4
+}
+
+$enum: HandoffKind : uint8 {
+    ToGrad <- 0,
+    ToIntegral <- 1,
+    ToPartialFractions <- 2,
+    ToSolve <- 3,
+    ToLimits <- 4,
+    ToSeries <- 5,
+    ToResidues <- 6,
+    ToLaplace <- 7,
+    ToFourier <- 8,
+    ToOde <- 9,
+    ToPde <- 10,
+    ToDiscrete <- 11
+}
+
+$struct: Complex64 {
+    float64 re;
+    float64 im;
+}
+
+$fn: c64(re: float64, im: float64) -> Complex64 {
+    $ret Complex64 { re: re, im: im };
+}
+
+$fn: c_add(a: Complex64, b: Complex64) -> Complex64 {
+    $ret Complex64 { re: a.re + b.re, im: a.im + b.im };
+}
+
+$fn: c_sub(a: Complex64, b: Complex64) -> Complex64 {
+    $ret Complex64 { re: a.re - b.re, im: a.im - b.im };
+}
+
+$fn: c_mul(a: Complex64, b: Complex64) -> Complex64 {
+    $ret Complex64 { re: a.re * b.re - a.im * b.im, im: a.re * b.im + a.im * b.re };
+}
+
+$fn: c_div(a: Complex64, b: Complex64) -> Complex64 {
+    $var: float64 d <- b.re * b.re + b.im * b.im;
+    $if (d == 0.0) { $ret Complex64 { re: 0.0 / 0.0, im: 0.0 / 0.0 }; }
+    $ret Complex64 { re: (a.re * b.re + a.im * b.im) / d, im: (a.im * b.re - a.re * b.im) / d };
+}
+
+$struct: DiffResult {
+    float64    value;
+    float64    g_left;
+    float64    g_right;
+    float64    gap;
+    float64    err_bound;
+    DiffStatus status;
+}
+
+$struct: LimitResult {
+    float64     value;
+    float64     left_val;
+    float64     right_val;
+    float64     err_bound;
+    LimitStatus status;
+}
+
+$struct: QuadResult {
+    float64 value;
+    float64 err_bound;
+    uint64  evals;
+    bool    converged;
+}
+
+$struct: OdeResult {
+    float64 y_final;
+    float64 err_bound;
+    uint64  steps;
+    bool    converged;
+}
+
+$struct: RootResult {
+    float64 root;
+    float64 residual;
+    uint64  iters;
+    bool    converged;
+}
+
+$struct: PartialFracTerm {
+    float64 coeff;
+    float64 pole;
+    uint32  mult;
+}
+
+$struct: HandoffTrace {
+    $list[HandoffKind] steps;
+}
+
+$struct: Interval1D {
+    float64 lo;
+    float64 hi;
+    bool    lo_closed;
+    bool    hi_closed;
+    uint32  singularities;
+}
+
+$struct: ShadowNode {
+    uint32 ast_id;
+    uint32 parent_id;
+    uint64 head_hash;
+    uint32 matched_row;
+    bool   is_expr_sheet;
+    uint8  cost_class;
+    uint8  status;
+}
+
+$struct: MemoEntry {
+    uint64  hash;
+    uint32  row_id;
+    float64 value;
+    uint8   stamp;
+    bool    occupied;
+}
+
+$struct: MemoCache {
+    $list[MemoEntry] entries;
+    uint64 cap;
+    uint64 hits;
+    uint64 misses;
+}
+
+$impl: MemoCache {
+    $fn: new(cap_pow2: uint64) -> MemoCache {
+        $var: $list[MemoEntry] arr <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap_pow2) {
+            arr.push(MemoEntry { hash: 0, row_id: 0, value: 0.0, stamp: 0, occupied: false });
+            i <- i + 1;
+        }
+        $ret MemoCache { entries: arr, cap: cap_pow2, hits: 0, misses: 0 };
+    }
+
+    $mtd: get(h: uint64) -> Option[MemoEntry] {
+        $if ($cslf.cap == 0) { $ret Option[MemoEntry]::None; }
+        $var: uint64 slot <- h & ($cslf.cap - 1);
+        $var: MemoEntry e <- $cslf.entries[slot];
+        $if (e.occupied && e.hash == h) {
+            $cslf.hits <- $cslf.hits + 1;
+            $ret Option[MemoEntry]::Some(e);
+        }
+        $cslf.misses <- $cslf.misses + 1;
+        $ret Option[MemoEntry]::None;
+    }
+
+    $mtd: put(h: uint64, row_id: uint32, value: float64, stamp: uint8) -> void {
+        $if ($cslf.cap == 0) { $ret; }
+        $var: uint64 slot <- h & ($cslf.cap - 1);
+        $cslf.entries[slot] <- MemoEntry { hash: h, row_id: row_id, value: value, stamp: stamp, occupied: true };
+    }
+}
+
+$struct: EngineRequest {
+    str           norm_expr;
+    str           var_name;
+    float64       x;
+    RequestKind   req_kind;
+    TransformConv conv;
+    float64       tol;
+    uint32        max_steps;
+}
+
+$struct: EnginePlan {
+    PlanStatus   status;
+    VerifyStamp  stamp;
+    uint32       row_id;
+    bool         is_expr_sheet;
+    bool         is_numeric;
+    uint32       fn_idx;
+    str          text_result;
+    float64      value;
+    float64      err_bound;
+    uint8        rung_used;
+    EngineDomain domain;
+}
+
+$fn: interval_all() -> Interval1D {
+    $ret Interval1D { lo: -1.0e30, hi: 1.0e30, lo_closed: false, hi_closed: false, singularities: 0 };
+}
+
+$fn: plan_empty(dom: EngineDomain) -> EnginePlan {
+    $ret EnginePlan {
+        status: PlanStatus::Unsupported,
+        stamp: VerifyStamp::Unverified,
+        row_id: 0,
+        is_expr_sheet: false,
+        is_numeric: false,
+        fn_idx: 0,
+        text_result: "",
+        value: 0.0,
+        err_bound: 0.0,
+        rung_used: 0,
+        domain: dom
+    };
+}
+
+$fn: request_default(expr: str, x: float64) -> EngineRequest {
+    $ret EngineRequest {
+        norm_expr: expr,
+        var_name: "x",
+        x: x,
+        req_kind: RequestKind::Exact,
+        conv: TransformConv::AngularNonUnitary,
+        tol: 1.0e-7,
+        max_steps: 64
+    };
+}
+
+$export: $all;

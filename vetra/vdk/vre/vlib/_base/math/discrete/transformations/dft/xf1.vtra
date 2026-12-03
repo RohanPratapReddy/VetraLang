@@ -1,0 +1,352 @@
+$lang: 6;
+# ============================================================================
+# xf1 (discrete/transformations/dft)
+# ============================================================================
+$import: ./t::{ DftText, DftPipe };
+$import: ./bd;
+$import: ../../../../../stdlib/math/core;
+
+$fn: x_1_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret p[0]; }
+$fn: x_2_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(p[1], p[0]); }
+$fn: x_3_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(p[1], (p[0] / 2.0)); }
+$fn: x_4_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(p[1], (p[0] / 4.0)); }
+$fn: x_5_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(p[1], ((3.0 * p[0]) / 4.0)); }
+$fn: x_6_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(p[1], (p[0] / 8.0)); }
+$fn: x_7_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(p[1], (p[2] + p[0])); }
+$fn: x_8_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(p[1], (p[2] + (p[0] / 2.0))); }
+$fn: x_9_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(p[0], (0.0 - p[1])); }
+$fn: x_10_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_abs_f64(math_pow_f64(p[0], p[1])); }
+$fn: x_11_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(p[0], p[1]) * math_pow_f64(p[0], x)); }
+$fn: x_12_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(math_pow_f64(p[0], p[1]), x); }
+$fn: x_14_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(gs_w__1((p[1] * p[0])), (p[1] * p[2])); }
+$fn: x_15_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(p[0], 2.0); }
+$fn: x_16_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(gs_w__1((p[0] / 2.0)), p[1]); }
+$fn: x_18_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(p[1], (p[2] * (p[0] - 1.0))); }
+$fn: x_19_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(p[1], (p[2] * (x + p[0]))); }
+$fn: x_20_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(gs_w__1((p[0] * p[1])), p[1]); }
+$fn: x_21_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(gs_w__1((p[0] * p[1])), p[0]); }
+$fn: x_24_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_re_1(math_pow_f64(p[0], p[1])); }
+$fn: x_25_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_im_1(math_pow_f64(p[0], p[1])); }
+$fn: x_26_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(p[0], p[1]) + math_pow_f64(p[0], (0.0 - p[1]))); }
+$fn: x_27_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(p[0], p[1]) - math_pow_f64(p[0], (0.0 - p[1]))); }
+$fn: x_28_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 - math_pow_f64(p[0], p[1])); }
+$fn: x_29_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 + math_pow_f64(p[0], p[1])); }
+$fn: x_30_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_abs_f64((1.0 - math_pow_f64(p[0], p[1]))); }
+$fn: x_31_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_arg_1((1.0 - math_pow_f64(p[0], p[1]))); }
+$fn: x_94_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_s_2(1.0, p[0]); }
+$fn: x_115_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - p[1]); }
+$fn: x_133_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_real_1(p[0]); }
+$fn: x_134_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_imaginary_1(p[0]); }
+$fn: x_138_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[1] - p[0]); }
+$fn: x_185_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] * math_cos_f64((((((2.0 * MATH_PI) * p[2]) * x) / p[1]) + p[3]))); }
+$fn: x_187_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_cos_f64((p[2] * x)) * p[1]) - p[0]); }
+$fn: x_188_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(math_cos_f64(((((2.0 * MATH_PI) * p[1]) * x) / p[0])), 2.0); }
+$fn: x_189_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(math_sin_f64(((((2.0 * MATH_PI) * p[1]) * x) / p[0])), 2.0); }
+$fn: x_190_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_cos_f64(((((2.0 * MATH_PI) * p[1]) * x) / p[0])) * math_cos_f64(((((2.0 * MATH_PI) * p[2]) * x) / p[0]))); }
+$fn: x_203_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(x, 2.0); }
+$fn: x_282_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(p[0], p[1]); }
+$fn: x_309_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cos_f64(((2.0 * MATH_PI) / 1.0)); }
+$fn: x_310_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cos_f64(((2.0 * MATH_PI) / 2.0)); }
+$fn: x_311_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cos_f64(((2.0 * MATH_PI) / 3.0)); }
+$fn: x_312_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cos_f64(((2.0 * MATH_PI) / 4.0)); }
+$fn: x_313_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cos_f64(((2.0 * MATH_PI) / 5.0)); }
+$fn: x_314_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cos_f64(((2.0 * MATH_PI) / 6.0)); }
+$fn: x_315_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cos_f64(((2.0 * MATH_PI) / 7.0)); }
+$fn: x_316_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cos_f64(((2.0 * MATH_PI) / 8.0)); }
+$fn: x_317_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cos_f64(((2.0 * MATH_PI) / 9.0)); }
+$fn: x_318_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cos_f64(((2.0 * MATH_PI) / 10.0)); }
+$fn: x_319_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cos_f64(((2.0 * MATH_PI) / 11.0)); }
+$fn: x_320_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cos_f64(((2.0 * MATH_PI) / 12.0)); }
+$fn: x_321_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cos_f64(((2.0 * MATH_PI) / 13.0)); }
+$fn: x_322_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cos_f64(((2.0 * MATH_PI) / 14.0)); }
+$fn: x_323_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cos_f64(((2.0 * MATH_PI) / 15.0)); }
+$fn: x_324_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cos_f64(((2.0 * MATH_PI) / 16.0)); }
+$fn: x_325_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cos_f64(((2.0 * MATH_PI) / 32.0)); }
+$fn: x_13_f() -> DftText { $ret DftText { kind: 7, text: "W_N**(m*n) at fixed N", var: "x" }; }
+$fn: x_17_f() -> DftText { $ret DftText { kind: 7, text: "W_N**(m + N/2) for the radix-2 butterfly", var: "x" }; }
+$fn: x_22_f() -> DftText { $ret DftText { kind: 7, text: "W_N**(n**2/2) = e**(-i*pi*n**2/N)", var: "x" }; }
+$fn: x_23_f() -> DftText { $ret DftText { kind: 7, text: "W_N**(n*(n + N)/2) = e**(-i*pi*n*(n + N)/N) = (-1)**n*e**(-i*pi*n**2/N)", var: "x" }; }
+$fn: x_32_f() -> DftText { $ret DftText { kind: 7, text: "Minimal polynomial of W_N over Q", var: "x" }; }
+$fn: x_33_f() -> DftText { $ret DftText { kind: 7, text: "prod_(m=0..N-1) (x - W_N**m)", var: "x" }; }
+$fn: x_34_f() -> DftText { $ret DftText { kind: 7, text: "prod_(m=1..N-1) (x - W_N**m)", var: "x" }; }
+$fn: x_35_f() -> DftText { $ret DftText { kind: 7, text: "prod_(m=1..N-1) (1 - W_N**m)", var: "x" }; }
+$fn: x_36_f() -> DftText { $ret DftText { kind: 7, text: "prod_(m=1..N-1) |1 - W_N**m|", var: "x" }; }
+$fn: x_37_f() -> DftText { $ret DftText { kind: 7, text: "prod_(m=1..N-1) sin(pi*m/N)", var: "x" }; }
+$fn: x_38_f() -> DftText { $ret DftText { kind: 7, text: "prod_(m=0..N-1) (x - a*W_N**m)", var: "x" }; }
+$fn: x_39_f() -> DftText { $ret DftText { kind: 7, text: "prod_(m=0..N-1) (1 + W_N**m)", var: "x" }; }
+$fn: x_40_f() -> DftText { $ret DftText { kind: 7, text: "sum_(m=0..N-1) W_N**m", var: "x" }; }
+$fn: x_41_f() -> DftText { $ret DftText { kind: 7, text: "Field of definition", var: "x" }; }
+$fn: x_42_f() -> DftText { $ret DftText { kind: 7, text: "Entries of F_N for prime N", var: "x" }; }
+$fn: x_43_f() -> DftText { $ret DftText { kind: 7, text: "sum_(n=0..N-1) W_N**(n*k)", var: "x" }; }
+$fn: x_44_f() -> DftText { $ret DftText { kind: 7, text: "sum_(n=0..N-1) W_N**(n*(k - l))", var: "x" }; }
+$fn: x_45_f() -> DftText { $ret DftText { kind: 7, text: "sum_(n=0..N-1) e**(2*pi*i*n*(k - l)/N)", var: "x" }; }
+$fn: x_46_f() -> DftText { $ret DftText { kind: 7, text: "sum_(k=0..N-1) W_N**(k*(n - m))", var: "x" }; }
+$fn: x_47_f() -> DftText { $ret DftText { kind: 7, text: "sum_(n=0..N-1) cos(2*pi*n*k/N)", var: "x" }; }
+$fn: x_48_f() -> DftText { $ret DftText { kind: 7, text: "sum_(n=0..N-1) sin(2*pi*n*k/N)", var: "x" }; }
+$fn: x_49_f() -> DftText { $ret DftText { kind: 7, text: "sum_(n=0..N-1) cos(2*pi*n*k/N)**2", var: "x" }; }
+$fn: x_50_f() -> DftText { $ret DftText { kind: 7, text: "sum_(n=0..N-1) sin(2*pi*n*k/N)**2", var: "x" }; }
+$fn: x_51_f() -> DftText { $ret DftText { kind: 7, text: "sum_(n=0..N-1) cos(2*pi*n*k/N)*cos(2*pi*n*l/N)", var: "x" }; }
+$fn: x_52_f() -> DftText { $ret DftText { kind: 7, text: "sum_(n=0..N-1) sin(2*pi*n*k/N)*sin(2*pi*n*l/N)", var: "x" }; }
+$fn: x_53_f() -> DftText { $ret DftText { kind: 7, text: "sum_(n=0..N-1) cos(2*pi*n*k/N)*sin(2*pi*n*l/N)", var: "x" }; }
+$fn: x_54_f() -> DftText { $ret DftText { kind: 7, text: "sum_(n=0..N-1) n*W_N**(n*k)", var: "x" }; }
+$fn: x_55_f() -> DftText { $ret DftText { kind: 7, text: "sum_(n=0..N-1) n**2*W_N**(n*k)", var: "x" }; }
+$fn: x_56_f() -> DftText { $ret DftText { kind: 7, text: "sum_(n=0..L-1) W_N**(n*k)", var: "x" }; }
+$fn: x_57_f() -> DftText { $ret DftText { kind: 7, text: "sum_(n=0..L-1) W_N**(n*k) in modulus", var: "x" }; }
+$fn: x_58_f() -> DftText { $ret DftText { kind: 7, text: "sum_(n=0..N-1) (-1)**n*W_N**(n*k)", var: "x" }; }
+$fn: x_59_f() -> DftText { $ret DftText { kind: 7, text: "sum_(n=0..N/2-1) W_N**(2*n*k)", var: "x" }; }
+$fn: x_60_f() -> DftText { $ret DftText { kind: 7, text: "sum_(n=0..N-1) W_N**(n*k)*W_N**(-n*l)", var: "x" }; }
+$fn: x_61_f() -> DftText { $ret DftText { kind: 7, text: "sum_(n=0..N-1) W_N**(n**2)", var: "x" }; }
+$fn: x_62_f() -> DftText { $ret DftText { kind: 7, text: "sum_(k=0..N-1) k*W_N**(n*k)", var: "x" }; }
+$fn: x_63_f() -> DftText { $ret DftText { kind: 7, text: "sum_(n=0..N-1) W_N**(n*k)*(1 - W_N**(-n))", var: "x" }; }
+$fn: x_64_f() -> DftText { $ret DftText { kind: 7, text: "Dirichlet kernel identity", var: "x" }; }
+$fn: x_65_f() -> DftText { $ret DftText { kind: 7, text: "Fejer kernel identity", var: "x" }; }
+$fn: x_66_f() -> DftText { $ret DftText { kind: 7, text: "Multiplicity of N-th roots of unity", var: "x" }; }
+$fn: x_67_f() -> DftText { $ret DftText { kind: 7, text: "Power sums of roots", var: "x" }; }
+$fn: x_68_f() -> DftText { $ret DftText { kind: 7, text: "Power sums of roots, d-th powers of primitive", var: "x" }; }
+$fn: x_69_f() -> DftText { $ret DftText { kind: 7, text: "Moebius inversion form", var: "x" }; }
+$fn: x_70_f() -> DftText { $ret DftText { kind: 7, text: "Sum of squared moduli of sums", var: "x" }; }
+$fn: x_71_f() -> DftText { $ret DftText { kind: 7, text: "sum_(k=1..N-1) 1/(1 - W_N**k)", var: "x" }; }
+$fn: x_72_f() -> DftText { $ret DftText { kind: 7, text: "sum_(k=1..N-1) 1/(1 - W_N**k)**2", var: "x" }; }
+$fn: x_73_f() -> DftText { $ret DftText { kind: 7, text: "sum_(k=1..N-1) 1/|1 - W_N**k|**2", var: "x" }; }
+$fn: x_74_f() -> DftText { $ret DftText { kind: 7, text: "sum_(k=1..N-1) W_N**k/(1 - W_N**k)**2", var: "x" }; }
+$fn: x_75_f() -> DftText { $ret DftText { kind: 7, text: "sum_(k=1..N-1) 1/sin(pi*k/N)**2", var: "x" }; }
+$fn: x_76_f() -> DftText { $ret DftText { kind: 7, text: "sum_(k=1..N-1) 1/sin(pi*k/N)**4", var: "x" }; }
+$fn: x_77_f() -> DftText { $ret DftText { kind: 7, text: "sum_(k=1..N-1) cot(pi*k/N)", var: "x" }; }
+$fn: x_78_f() -> DftText { $ret DftText { kind: 7, text: "sum_(k=1..N-1) cot(pi*k/N)**2", var: "x" }; }
+$fn: x_79_f() -> DftText { $ret DftText { kind: 7, text: "sum_(k=1..N-1) sin(pi*k/N)**2", var: "x" }; }
+$fn: x_80_f() -> DftText { $ret DftText { kind: 7, text: "prod_(k=1..N-1) cos(pi*k/N), N odd", var: "x" }; }
+$fn: x_81_f() -> DftText { $ret DftText { kind: 7, text: "prod_(k=0..N-1) (x - 2*cos(2*pi*k/N))", var: "x" }; }
+$fn: x_82_f() -> DftText { $ret DftText { kind: 7, text: "prod_(k=1..N-1) (2 - 2*cos(2*pi*k/N))", var: "x" }; }
+$fn: x_83_f() -> DftText { $ret DftText { kind: 7, text: "sum_(k=0..N-1) cos(pi*k/N)**(2*p), integer 0 <= p < N", var: "x" }; }
+$fn: x_84_f() -> DftText { $ret DftText { kind: 7, text: "sum_(k=0..N-1) cos(2*pi*k/N)**m, integer m >= 0", var: "x" }; }
+$fn: x_85_f() -> DftText { $ret DftText { kind: 7, text: "sum_(k=0..N-1) cos(a + 2*pi*k/N), N >= 2", var: "x" }; }
+$fn: x_86_f() -> DftText { $ret DftText { kind: 7, text: "sum_(k=0..N-1) cos(a + 2*pi*k/N)*cos(b + 2*pi*k/N), N >= 3", var: "x" }; }
+$fn: x_87_f() -> DftText { $ret DftText { kind: 7, text: "sum_(k=0..N-1) 1/(1 - x*W_N**k), |x| < 1", var: "x" }; }
+$fn: x_88_f() -> DftText { $ret DftText { kind: 7, text: "sum_(k=0..N-1) W_N**(j*k)/(1 - x*W_N**k), 0 <= j < N, |x| < 1", var: "x" }; }
+$fn: x_89_f() -> DftText { $ret DftText { kind: 7, text: "sum_(k=0..N-1) 1/(x - W_N**k), x not an N-th root of unity", var: "x" }; }
+$fn: x_90_f() -> DftText { $ret DftText { kind: 7, text: "sum_(k=0..N-1) 1/(1 - 2*r*cos(2*pi*k/N) + r**2), 0 <= r < 1", var: "r" }; }
+$fn: x_91_f() -> DftText { $ret DftText { kind: 7, text: "sum_(k=0..N-1) e**(z*cos(2*pi*k/N))", var: "x" }; }
+$fn: x_92_f() -> DftText { $ret DftText { kind: 7, text: "sum_(k=0..N-1) e**(i*z*cos(2*pi*k/N))", var: "x" }; }
+$fn: x_93_f() -> DftText { $ret DftText { kind: 7, text: "Dedekind sum s(h, N) = sum_(k=1..N-1) ((k/N))*((h*k/N)) with ((x)) = x - floor(x) - 1/2 for non-integer x and 0 otherwise, gcd(h, N) = 1", var: "x" }; }
+$fn: x_95_f() -> DftText { $ret DftText { kind: 7, text: "Dedekind reciprocity, coprime positive h and k", var: "x" }; }
+$fn: x_99_f() -> DftText { $ret DftText { kind: 7, text: "Row and column 0", var: "x" }; }
+$fn: x_100_f() -> DftText { $ret DftText { kind: 7, text: "Row k", var: "x" }; }
+$fn: x_101_f() -> DftText { $ret DftText { kind: 7, text: "Vandermonde form", var: "x" }; }
+$fn: x_102_f() -> DftText { $ret DftText { kind: 7, text: "Determinant of Vandermonde type", var: "x" }; }
+$fn: x_103_f() -> DftText { $ret DftText { kind: 7, text: "Magnitude of the determinant", var: "x" }; }
+$fn: x_104_f() -> DftText { $ret DftText { kind: 7, text: "det of unitary DFT U_N = F_N/sqrt(N)", var: "x" }; }
+$fn: x_105_f() -> DftText { $ret DftText { kind: 7, text: "Trace of F_N", var: "x" }; }
+$fn: x_106_f() -> DftText { $ret DftText { kind: 7, text: "F_N squared", var: "x" }; }
+$fn: x_107_f() -> DftText { $ret DftText { kind: 7, text: "F_N fourth power", var: "x" }; }
+$fn: x_108_f() -> DftText { $ret DftText { kind: 7, text: "F_N inverse", var: "x" }; }
+$fn: x_109_f() -> DftText { $ret DftText { kind: 7, text: "Unitary DFT matrix", var: "x" }; }
+$fn: x_110_f() -> DftText { $ret DftText { kind: 7, text: "Rank and singular values", var: "x" }; }
+$fn: x_111_f() -> DftText { $ret DftText { kind: 7, text: "Spectral norm", var: "x" }; }
+$fn: x_112_f() -> DftText { $ret DftText { kind: 7, text: "Operator norm l1 to l1", var: "x" }; }
+$fn: x_113_f() -> DftText { $ret DftText { kind: 7, text: "Operator norm l1 to l-infinity", var: "x" }; }
+$fn: x_114_f() -> DftText { $ret DftText { kind: 7, text: "Operator norm l-infinity to l-infinity", var: "x" }; }
+$fn: x_116_f() -> DftText { $ret DftText { kind: 7, text: "Matrix coherence", var: "x" }; }
+$fn: x_118_f() -> DftText { $ret DftText { kind: 7, text: "Characteristic polynomial of U_N", var: "x" }; }
+$fn: x_119_f() -> DftText { $ret DftText { kind: 7, text: "Minimal polynomial of U_N", var: "x" }; }
+$fn: x_120_f() -> DftText { $ret DftText { kind: 7, text: "Commutes with", var: "x" }; }
+$fn: x_121_f() -> DftText { $ret DftText { kind: 7, text: "Conjugation by cyclic shift", var: "x" }; }
+$fn: x_123_f() -> DftText { $ret DftText { kind: 7, text: "Bit-reversal factorisation", var: "x" }; }
+$fn: x_124_f() -> DftText { $ret DftText { kind: 7, text: "Kronecker structure for N = N1*N2 coprime", var: "x" }; }
+$fn: x_125_f() -> DftText { $ret DftText { kind: 7, text: "Kronecker relation for general N = N1*N2", var: "x" }; }
+$fn: x_126_f() -> DftText { $ret DftText { kind: 7, text: "Stride permutation", var: "x" }; }
+$fn: x_127_f() -> DftText { $ret DftText { kind: 7, text: "Twiddle diagonal", var: "x" }; }
+$fn: x_129_f() -> DftText { $ret DftText { kind: 7, text: "Non-zero count", var: "x" }; }
+$fn: x_130_f() -> DftText { $ret DftText { kind: 7, text: "Real part matrix", var: "x" }; }
+$fn: x_131_f() -> DftText { $ret DftText { kind: 7, text: "Imaginary part matrix", var: "x" }; }
+$fn: x_132_f() -> DftText { $ret DftText { kind: 7, text: "Hartley relation", var: "x" }; }
+$fn: x_135_f() -> DftText { $ret DftText { kind: 7, text: "even (general complex)", var: "x" }; }
+$fn: x_136_f() -> DftText { $ret DftText { kind: 7, text: "odd (general complex)", var: "x" }; }
+$fn: x_139_f() -> DftText { $ret DftText { kind: 7, text: "imaginary part of x, i*Im(x)", var: "x" }; }
+$fn: x_140_f() -> DftText { $ret DftText { kind: 7, text: "Re(X[k])", var: "x" }; }
+$fn: x_141_f() -> DftText { $ret DftText { kind: 7, text: "Im(X[k])", var: "x" }; }
+$fn: x_142_f() -> DftText { $ret DftText { kind: 7, text: "|X[k]|", var: "x" }; }
+$fn: x_143_f() -> DftText { $ret DftText { kind: 7, text: "arg X[k]", var: "x" }; }
+$fn: x_144_f() -> DftText { $ret DftText { kind: 7, text: "X[0]", var: "x" }; }
+$fn: x_145_f() -> DftText { $ret DftText { kind: 7, text: "X[N/2] (N even)", var: "x" }; }
+$fn: x_146_f() -> DftText { $ret DftText { kind: 7, text: "Independent real parameters of X (N even)", var: "x" }; }
+$fn: x_147_f() -> DftText { $ret DftText { kind: 7, text: "Independent real parameters of X (N odd)", var: "x" }; }
+$fn: x_148_f() -> DftText { $ret DftText { kind: 7, text: "Number of independent complex bins", var: "x" }; }
+$fn: x_149_f() -> DftText { $ret DftText { kind: 7, text: "Redundant bins", var: "x" }; }
+$fn: x_150_f() -> DftText { $ret DftText { kind: 7, text: "x real even", var: "x" }; }
+$fn: x_151_f() -> DftText { $ret DftText { kind: 7, text: "x real even, N odd", var: "x" }; }
+$fn: x_152_f() -> DftText { $ret DftText { kind: 7, text: "x real odd", var: "x" }; }
+$fn: x_153_f() -> DftText { $ret DftText { kind: 7, text: "x real, general", var: "x" }; }
+$fn: x_154_f() -> DftText { $ret DftText { kind: 7, text: "x imaginary, x = i*y with y real", var: "x" }; }
+$fn: x_155_f() -> DftText { $ret DftText { kind: 7, text: "Hartley relation for real x", var: "x" }; }
+$fn: x_156_f() -> DftText { $ret DftText { kind: 7, text: "DFT from DHT (real x)", var: "x" }; }
+$fn: x_157_f() -> DftText { $ret DftText { kind: 7, text: "Power spectrum of real x", var: "x" }; }
+$fn: x_158_f() -> DftText { $ret DftText { kind: 7, text: "Phase of a real even sequence centred at 0", var: "x" }; }
+$fn: x_159_f() -> DftText { $ret DftText { kind: 7, text: "Phase of a real sequence shifted by m", var: "x" }; }
+$fn: x_160_f() -> DftText { $ret DftText { kind: 7, text: "delta[n] (unit impulse at 0)", var: "x" }; }
+$fn: x_161_f() -> DftText { $ret DftText { kind: 7, text: "delta[n - m] (circularly shifted impulse, 0 <= m < N)", var: "x" }; }
+$fn: x_162_f() -> DftText { $ret DftText { kind: 7, text: "delta[n - m1] + delta[n - m2]", var: "x" }; }
+$fn: x_163_f() -> DftText { $ret DftText { kind: 7, text: "a*delta[n - m1] + b*delta[n - m2] with a, b arbitrary", var: "x" }; }
+$fn: x_164_f() -> DftText { $ret DftText { kind: 7, text: "delta[n] + delta[n - m] (two-tap echo)", var: "x" }; }
+$fn: x_165_f() -> DftText { $ret DftText { kind: 7, text: "1 (constant sequence)", var: "x" }; }
+$fn: x_166_f() -> DftText { $ret DftText { kind: 7, text: "c (any constant)", var: "x" }; }
+$fn: x_167_f() -> DftText { $ret DftText { kind: 7, text: "u[n] - u[n - L] with 0 < L <= N (rectangular pulse starting at 0)", var: "x" }; }
+$fn: x_168_f() -> DftText { $ret DftText { kind: 7, text: "centred rectangular pulse, x[n] = 1 for |n| <= M (indices mod N, L = 2*M + 1 <= N)", var: "x" }; }
+$fn: x_169_f() -> DftText { $ret DftText { kind: 7, text: "alternating sequence (-1)**n (N even)", var: "x" }; }
+$fn: x_170_f() -> DftText { $ret DftText { kind: 7, text: "(-1)**n for N odd", var: "x" }; }
+$fn: x_171_f() -> DftText { $ret DftText { kind: 7, text: "delta[n] - delta[n - 1] (circular first difference)", var: "k" }; }
+$fn: x_172_f() -> DftText { $ret DftText { kind: 7, text: "e**(2*pi*i*k0*n/N), k0 integer", var: "x" }; }
+$fn: x_173_f() -> DftText { $ret DftText { kind: 7, text: "W**(k0*n) = e**(-2*pi*i*k0*n/N)", var: "x" }; }
+$fn: x_174_f() -> DftText { $ret DftText { kind: 7, text: "e**(i*theta*n), theta real, off-bin", var: "x" }; }
+$fn: x_175_f() -> DftText { $ret DftText { kind: 7, text: "e**(2*pi*i*f*n/N), f real (fractional bin f)", var: "x" }; }
+$fn: x_176_f() -> DftText { $ret DftText { kind: 7, text: "magnitude for a fractional bin f", var: "x" }; }
+$fn: x_177_f() -> DftText { $ret DftText { kind: 7, text: "peak at the nearest bin, f = k0 + eps, |eps| <= 1/2", var: "x" }; }
+$fn: x_178_f() -> DftText { $ret DftText { kind: 7, text: "worst-case (half-bin) fractional frequency f = k0 + 1/2", var: "x" }; }
+$fn: x_179_f() -> DftText { $ret DftText { kind: 7, text: "half-bin frequency f = 1/2 (theta = pi/N)", var: "x" }; }
+$fn: x_180_f() -> DftText { $ret DftText { kind: 7, text: "complex exponential of frequency exactly at the Nyquist (theta = pi, N even)", var: "x" }; }
+$fn: x_181_f() -> DftText { $ret DftText { kind: 7, text: "zeros of the Dirichlet-kernel spectrum of e**(2*pi*i*f*n/N)", var: "x" }; }
+$fn: x_182_f() -> DftText { $ret DftText { kind: 7, text: "sum of two on-bin tones, e**(2*pi*i*k1*n/N) + e**(2*pi*i*k2*n/N)", var: "x" }; }
+$fn: x_183_f() -> DftText { $ret DftText { kind: 7, text: "cos(2*pi*k0*n/N) with k0 integer", var: "x" }; }
+$fn: x_184_f() -> DftText { $ret DftText { kind: 7, text: "sin(2*pi*k0*n/N) with k0 integer", var: "x" }; }
+$fn: x_186_f() -> DftText { $ret DftText { kind: 7, text: "cos(2*pi*k0*n/N) with 2*k0 = 0 mod N (DC or Nyquist)", var: "x" }; }
+$fn: x_191_f() -> DftText { $ret DftText { kind: 7, text: "cos(2*pi*k0*n/N) + cos(2*pi*k1*n/N) (two on-bin cosines)", var: "x" }; }
+$fn: x_192_f() -> DftText { $ret DftText { kind: 7, text: "cos(pi*n) (N even)", var: "x" }; }
+$fn: x_193_f() -> DftText { $ret DftText { kind: 7, text: "cos(pi*n/2) (N divisible by 4)", var: "x" }; }
+$fn: x_194_f() -> DftText { $ret DftText { kind: 7, text: "sin(pi*n/2) (N divisible by 4)", var: "x" }; }
+$fn: x_195_f() -> DftText { $ret DftText { kind: 7, text: "x[n] = A*cos(theta*n + phi) off-bin, magnitude at the nearest bin for large N", var: "x" }; }
+$fn: x_196_f() -> DftText { $ret DftText { kind: 7, text: "a**n (a complex, a != 0)", var: "x" }; }
+$fn: x_197_f() -> DftText { $ret DftText { kind: 7, text: "a**n with a**N = 1 (a = e**(2*pi*i*p/N))", var: "x" }; }
+$fn: x_198_f() -> DftText { $ret DftText { kind: 7, text: "r**n real, 0 < r < 1", var: "x" }; }
+$fn: x_199_f() -> DftText { $ret DftText { kind: 7, text: "r**n with r > 1 (growing)", var: "k" }; }
+$fn: x_200_f() -> DftText { $ret DftText { kind: 7, text: "periodised two-sided exponential x[n] = sum_(m in Z) r**|n + m*N|, 0 <= r < 1", var: "x" }; }
+$fn: x_201_f() -> DftText { $ret DftText { kind: 7, text: "n (linear ramp, 0 <= n <= N - 1)", var: "x" }; }
+$fn: x_202_f() -> DftText { $ret DftText { kind: 7, text: "n - (N - 1)/2 (zero-mean ramp, sawtooth)", var: "x" }; }
+$fn: x_204_f() -> DftText { $ret DftText { kind: 7, text: "n*a**n (a complex)", var: "x" }; }
+$fn: x_205_f() -> DftText { $ret DftText { kind: 7, text: "N - 1 - n (decreasing ramp)", var: "x" }; }
+$fn: x_206_f() -> DftText { $ret DftText { kind: 7, text: "(-1)**n*n, N even (alternating ramp)", var: "x" }; }
+$fn: x_207_f() -> DftText { $ret DftText { kind: 7, text: "triangle (L - |n|), |n| < L, 2*L - 1 <= N, centred at 0 (indices mod N)", var: "x" }; }
+$fn: x_208_f() -> DftText { $ret DftText { kind: 7, text: "square wave, +1 for n < N/2 and -1 for n >= N/2 (N even)", var: "x" }; }
+$fn: x_209_f() -> DftText { $ret DftText { kind: 7, text: "x[n] = 1 for n >= m, 0 <= m < N (truncated step)", var: "x" }; }
+$fn: x_210_f() -> DftText { $ret DftText { kind: 7, text: "(1 + (-1)**n)/2 (indicator of even n, N even)", var: "x" }; }
+$fn: x_211_f() -> DftText { $ret DftText { kind: 7, text: "(1 - (-1)**n)/2 (indicator of odd n, N even)", var: "x" }; }
+$fn: x_212_f() -> DftText { $ret DftText { kind: 7, text: "periodic extension of y of length d, x[n] = y[n mod d], d divides N", var: "x" }; }
+$fn: x_213_f() -> DftText { $ret DftText { kind: 7, text: "impulse train with spacing d, x[n] = sum_(j=0..N/d-1) delta[n - j*d], d divides N", var: "x" }; }
+$fn: x_214_f() -> DftText { $ret DftText { kind: 7, text: "shifted impulse train, sum_(j) delta[n - m - j*d]", var: "x" }; }
+$fn: x_215_f() -> DftText { $ret DftText { kind: 7, text: "impulse train, all multiples of N/2 (N even)", var: "x" }; }
+$fn: x_216_f() -> DftText { $ret DftText { kind: 7, text: "sparse sequence with support {m1, ..., mr} and values a_j", var: "x" }; }
+$fn: x_217_f() -> DftText { $ret DftText { kind: 7, text: "e**(-i*pi*n**2/N) (N even)", var: "x" }; }
+$fn: x_218_f() -> DftText { $ret DftText { kind: 7, text: "e**(i*pi*n**2/N) (N even)", var: "x" }; }
+$fn: x_219_f() -> DftText { $ret DftText { kind: 7, text: "cos(pi*n**2/N) (N even)", var: "k" }; }
+$fn: x_220_f() -> DftText { $ret DftText { kind: 7, text: "sin(pi*n**2/N) (N even)", var: "k" }; }
+$fn: x_221_f() -> DftText { $ret DftText { kind: 7, text: "e**(2*pi*i*a*n**2/N), N odd, gcd(a, N) = 1", var: "x" }; }
+$fn: x_222_f() -> DftText { $ret DftText { kind: 7, text: "Zadoff-Chu x[n] = exp(-i*pi*u*n*(n + 1)/N), N odd, gcd(u, N) = 1", var: "x" }; }
+$fn: x_223_f() -> DftText { $ret DftText { kind: 7, text: "periodised Gaussian sum_(m in Z) e**(-pi*a*(n + m*N)**2), a > 0", var: "x" }; }
+$fn: x_224_f() -> DftText { $ret DftText { kind: 7, text: "periodised Gaussian with a = 1/N", var: "x" }; }
+$fn: x_225_f() -> DftText { $ret DftText { kind: 7, text: "band-limited impulse, spectrum 1 on bins -M..M (L = 2*M + 1 <= N)", var: "x" }; }
+$fn: x_226_f() -> DftText { $ret DftText { kind: 7, text: "spectral rectangle on bins 0..L-1", var: "x" }; }
+$fn: x_227_f() -> DftText { $ret DftText { kind: 7, text: "Dirichlet kernel D_L[n] = sin(pi*L*n/N)/sin(pi*n/N)", var: "x" }; }
+$fn: x_228_f() -> DftText { $ret DftText { kind: 7, text: "x[n] = a[n mod N1]*b[n mod N2], N = N1*N2 with gcd(N1, N2) = 1", var: "x" }; }
+$fn: x_229_f() -> DftText { $ret DftText { kind: 7, text: "Kronecker product input x = a (kron) b (a length N1, b length N2, index n = n1*N2 + n2), two-dimensional reading", var: "x" }; }
+$fn: x_230_f() -> DftText { $ret DftText { kind: 7, text: "DFT of the DFT, y[n] = X[n]", var: "x" }; }
+$fn: x_231_f() -> DftText { $ret DftText { kind: 7, text: "DFT applied four times", var: "x" }; }
+$fn: x_232_f() -> DftText { $ret DftText { kind: 7, text: "DFT of the reversed sequence x[(-n)_N]", var: "x" }; }
+$fn: x_233_f() -> DftText { $ret DftText { kind: 7, text: "DFT of a circular autocorrelation", var: "x" }; }
+$fn: x_234_f() -> DftText { $ret DftText { kind: 7, text: "x * x (circular convolution square) of a unit-height pulse of length L", var: "x" }; }
+$fn: x_235_f() -> DftText { $ret DftText { kind: 7, text: "m-sequence of period N = 2**m - 1 mapped to +-1 (one more -1 than +1)", var: "x" }; }
+$fn: x_236_f() -> DftText { $ret DftText { kind: 7, text: "Legendre symbol (n/p), p odd prime, with value 0 at n = 0", var: "x" }; }
+$fn: x_237_f() -> DftText { $ret DftText { kind: 7, text: "indicator of integers coprime to N, [gcd(n, N) = 1]", var: "x" }; }
+$fn: x_238_f() -> DftText { $ret DftText { kind: 7, text: "w[n] = 1", var: "x" }; }
+$fn: x_239_f() -> DftText { $ret DftText { kind: 7, text: "rectangular window metrics", var: "x" }; }
+$fn: x_240_f() -> DftText { $ret DftText { kind: 7, text: "w[n] = 0.5 - 0.5*cos(2*pi*n/N) = sin(pi*n/N)**2", var: "x" }; }
+$fn: x_241_f() -> DftText { $ret DftText { kind: 7, text: "Hann DTFT", var: "x" }; }
+$fn: x_242_f() -> DftText { $ret DftText { kind: 7, text: "Hann metrics", var: "x" }; }
+$fn: x_243_f() -> DftText { $ret DftText { kind: 7, text: "w[n] = 0.54 - 0.46*cos(2*pi*n/N)", var: "x" }; }
+$fn: x_244_f() -> DftText { $ret DftText { kind: 7, text: "Hamming metrics", var: "x" }; }
+$fn: x_245_f() -> DftText { $ret DftText { kind: 7, text: "generalised Hamming w[n] = alpha - (1 - alpha)*cos(2*pi*n/N), 0 <= alpha <= 1", var: "x" }; }
+$fn: x_246_f() -> DftText { $ret DftText { kind: 7, text: "Blackman (classic) w[n] = 0.42 - 0.5*cos(2*pi*n/N) + 0.08*cos(4*pi*n/N)", var: "x" }; }
+$fn: x_247_f() -> DftText { $ret DftText { kind: 7, text: "Blackman (exact coefficients) a0 = 7938/18608, a1 = 9240/18608, a2 = 1430/18608", var: "x" }; }
+$fn: x_248_f() -> DftText { $ret DftText { kind: 7, text: "general Blackman alpha, w[n] = (1 - alpha)/2 - 0.5*cos(2*pi*n/N) + (alpha/2)*cos(4*pi*n/N)", var: "x" }; }
+$fn: x_249_f() -> DftText { $ret DftText { kind: 7, text: "Blackman-Harris (4-term minimum) a = (0.35875, 0.48829, 0.14128, 0.01168)", var: "x" }; }
+$fn: x_250_f() -> DftText { $ret DftText { kind: 7, text: "Nuttall (4-term, continuous first derivative) a = (0.355768, 0.487396, 0.144232, 0.012604)", var: "x" }; }
+$fn: x_251_f() -> DftText { $ret DftText { kind: 7, text: "flat-top (5-term, Matlab convention) a = (0.21557895, 0.41663158, 0.277263158, 0.083578947, 0.006947368)", var: "x" }; }
+$fn: x_252_f() -> DftText { $ret DftText { kind: 7, text: "general cosine-sum window", var: "x" }; }
+$fn: x_253_f() -> DftText { $ret DftText { kind: 7, text: "cosine-sum metrics", var: "x" }; }
+$fn: x_254_f() -> DftText { $ret DftText { kind: 7, text: "Bartlett (triangular, zero ends) w[n] = 1 - |2*n/N - 1| (N even)", var: "x" }; }
+$fn: x_255_f() -> DftText { $ret DftText { kind: 7, text: "Bartlett metrics", var: "x" }; }
+$fn: x_256_f() -> DftText { $ret DftText { kind: 7, text: "triangular (Fejer) window of half-width L, w = (1 - |n|/L) for |n| < L", var: "x" }; }
+$fn: x_257_f() -> DftText { $ret DftText { kind: 7, text: "Kaiser w[n] = I0(beta*sqrt(1 - (2*n/(N - 1) - 1)**2))/I0(beta), n = 0..N-1 (symmetric form), beta >= 0", var: "x" }; }
+$fn: x_258_f() -> DftText { $ret DftText { kind: 7, text: "Kaiser parameter from attenuation A dB (Kaiser's empirical formulas)", var: "x" }; }
+$fn: x_259_f() -> DftText { $ret DftText { kind: 7, text: "Kaiser length from attenuation and transition width", var: "x" }; }
+$fn: x_260_f() -> DftText { $ret DftText { kind: 7, text: "Gaussian window w[n] = exp(-(1/2)*(alpha*(n - (N - 1)/2)/((N - 1)/2))**2), alpha > 0", var: "x" }; }
+$fn: x_261_f() -> DftText { $ret DftText { kind: 7, text: "continuous Gaussian pair", var: "x" }; }
+$fn: x_262_f() -> DftText { $ret DftText { kind: 7, text: "Dolph-Chebyshev (equiripple sidelobes) with sidelobe level -A dB, odd N", var: "x" }; }
+$fn: x_263_f() -> DftText { $ret DftText { kind: 7, text: "Dolph-Chebyshev sidelobes", var: "x" }; }
+$fn: x_264_f() -> DftText { $ret DftText { kind: 7, text: "Dolph-Chebyshev end points", var: "x" }; }
+$fn: x_265_f() -> DftText { $ret DftText { kind: 7, text: "Tukey (tapered cosine) with taper fraction r, 0 <= r <= 1, on t = n/N in [0, 1]", var: "x" }; }
+$fn: x_266_f() -> DftText { $ret DftText { kind: 7, text: "Welch (parabolic) w[n] = 1 - ((n - N/2)/(N/2))**2", var: "x" }; }
+$fn: x_267_f() -> DftText { $ret DftText { kind: 7, text: "Parzen (de la Vallee Poussin) cubic B-spline window", var: "x" }; }
+$fn: x_268_f() -> DftText { $ret DftText { kind: 7, text: "cosine (sine) window w[n] = sin(pi*(n + 1/2)/N)", var: "x" }; }
+$fn: x_269_f() -> DftText { $ret DftText { kind: 7, text: "Bohman window", var: "x" }; }
+$fn: x_270_f() -> DftText { $ret DftText { kind: 7, text: "Kaiser beta = 2", var: "x" }; }
+$fn: x_271_f() -> DftText { $ret DftText { kind: 7, text: "Kaiser beta = 4", var: "x" }; }
+$fn: x_272_f() -> DftText { $ret DftText { kind: 7, text: "Kaiser beta = 6", var: "x" }; }
+$fn: x_273_f() -> DftText { $ret DftText { kind: 7, text: "Kaiser beta = 8", var: "x" }; }
+$fn: x_274_f() -> DftText { $ret DftText { kind: 7, text: "Kaiser beta = 10", var: "x" }; }
+$fn: x_275_f() -> DftText { $ret DftText { kind: 7, text: "Tukey r = 0.25", var: "x" }; }
+$fn: x_276_f() -> DftText { $ret DftText { kind: 7, text: "Tukey r = 0.5", var: "x" }; }
+$fn: x_277_f() -> DftText { $ret DftText { kind: 7, text: "Gaussian alpha = 2.5", var: "x" }; }
+$fn: x_278_f() -> DftText { $ret DftText { kind: 7, text: "Gaussian alpha = 3.5", var: "x" }; }
+$fn: x_279_f() -> DftText { $ret DftText { kind: 7, text: "Dolph-Chebyshev 60 dB (N = 1023)", var: "x" }; }
+$fn: x_280_f() -> DftText { $ret DftText { kind: 7, text: "Dolph-Chebyshev 80 dB (N = 1023)", var: "x" }; }
+$fn: x_281_f() -> DftText { $ret DftText { kind: 7, text: "Dolph-Chebyshev 100 dB (N = 1023)", var: "x" }; }
+$fn: x_299_f() -> DftText { $ret DftText { kind: 7, text: "exact W_1", var: "x" }; }
+$fn: x_300_f() -> DftText { $ret DftText { kind: 7, text: "exact W_2", var: "x" }; }
+$fn: x_301_f() -> DftText { $ret DftText { kind: 7, text: "exact W_3", var: "x" }; }
+$fn: x_302_f() -> DftText { $ret DftText { kind: 7, text: "exact W_4", var: "x" }; }
+$fn: x_303_f() -> DftText { $ret DftText { kind: 7, text: "exact W_5", var: "x" }; }
+$fn: x_304_f() -> DftText { $ret DftText { kind: 7, text: "exact W_6", var: "x" }; }
+$fn: x_305_f() -> DftText { $ret DftText { kind: 7, text: "exact W_8", var: "x" }; }
+$fn: x_306_f() -> DftText { $ret DftText { kind: 7, text: "exact W_10", var: "x" }; }
+$fn: x_307_f() -> DftText { $ret DftText { kind: 7, text: "exact W_12", var: "x" }; }
+$fn: x_308_f() -> DftText { $ret DftText { kind: 7, text: "exact W_16", var: "x" }; }
+$fn: x_326_f() -> DftText { $ret DftText { kind: 7, text: "ramp DFT, N = 1", var: "x" }; }
+$fn: x_327_f() -> DftText { $ret DftText { kind: 7, text: "ramp DFT, N = 2", var: "x" }; }
+$fn: x_328_f() -> DftText { $ret DftText { kind: 7, text: "ramp DFT, N = 3", var: "x" }; }
+$fn: x_329_f() -> DftText { $ret DftText { kind: 7, text: "ramp DFT, N = 4", var: "x" }; }
+$fn: x_330_f() -> DftText { $ret DftText { kind: 7, text: "ramp DFT, N = 5", var: "x" }; }
+$fn: x_331_f() -> DftText { $ret DftText { kind: 7, text: "ramp DFT, N = 6", var: "x" }; }
+$fn: x_332_f() -> DftText { $ret DftText { kind: 7, text: "ramp DFT, N = 7", var: "x" }; }
+$fn: x_333_f() -> DftText { $ret DftText { kind: 7, text: "ramp DFT, N = 8", var: "x" }; }
+$fn: x_334_f() -> DftText { $ret DftText { kind: 7, text: "ramp DFT, N = 9", var: "x" }; }
+$fn: x_335_f() -> DftText { $ret DftText { kind: 7, text: "ramp DFT, N = 10", var: "x" }; }
+$fn: x_336_f() -> DftText { $ret DftText { kind: 7, text: "ramp DFT, N = 11", var: "x" }; }
+$fn: x_337_f() -> DftText { $ret DftText { kind: 7, text: "ramp DFT, N = 12", var: "x" }; }
+$fn: x_338_f() -> DftText { $ret DftText { kind: 7, text: "ramp DFT, N = 13", var: "x" }; }
+$fn: x_339_f() -> DftText { $ret DftText { kind: 7, text: "ramp DFT, N = 14", var: "x" }; }
+$fn: x_340_f() -> DftText { $ret DftText { kind: 7, text: "ramp DFT, N = 15", var: "x" }; }
+$fn: x_341_f() -> DftText { $ret DftText { kind: 7, text: "ramp DFT, N = 16", var: "x" }; }
+$fn: x_342_f() -> DftText { $ret DftText { kind: 7, text: "ramp DFT, N = 32", var: "x" }; }
+$fn: x_343_f() -> DftText { $ret DftText { kind: 7, text: "spectrum of U_1", var: "x" }; }
+$fn: x_344_f() -> DftText { $ret DftText { kind: 7, text: "spectrum of U_2", var: "x" }; }
+$fn: x_345_f() -> DftText { $ret DftText { kind: 7, text: "spectrum of U_3", var: "x" }; }
+$fn: x_346_f() -> DftText { $ret DftText { kind: 7, text: "spectrum of U_4", var: "x" }; }
+$fn: x_347_f() -> DftText { $ret DftText { kind: 7, text: "spectrum of U_5", var: "x" }; }
+$fn: x_348_f() -> DftText { $ret DftText { kind: 7, text: "spectrum of U_6", var: "x" }; }
+$fn: x_349_f() -> DftText { $ret DftText { kind: 7, text: "spectrum of U_7", var: "x" }; }
+$fn: x_350_f() -> DftText { $ret DftText { kind: 7, text: "spectrum of U_8", var: "x" }; }
+$fn: x_351_f() -> DftText { $ret DftText { kind: 7, text: "spectrum of U_9", var: "x" }; }
+$fn: x_352_f() -> DftText { $ret DftText { kind: 7, text: "spectrum of U_10", var: "x" }; }
+$fn: x_353_f() -> DftText { $ret DftText { kind: 7, text: "spectrum of U_11", var: "x" }; }
+$fn: x_354_f() -> DftText { $ret DftText { kind: 7, text: "spectrum of U_12", var: "x" }; }
+$fn: x_355_f() -> DftText { $ret DftText { kind: 7, text: "spectrum of U_13", var: "x" }; }
+$fn: x_356_f() -> DftText { $ret DftText { kind: 7, text: "spectrum of U_14", var: "x" }; }
+$fn: x_357_f() -> DftText { $ret DftText { kind: 7, text: "spectrum of U_15", var: "x" }; }
+$fn: x_358_f() -> DftText { $ret DftText { kind: 7, text: "spectrum of U_16", var: "x" }; }
+$fn: x_359_f() -> DftText { $ret DftText { kind: 7, text: "spectrum of U_32", var: "x" }; }
+$fn: x_360_f() -> DftText { $ret DftText { kind: 7, text: "N = 2, any x", var: "x" }; }
+$fn: x_361_f() -> DftText { $ret DftText { kind: 7, text: "N = 3, any x", var: "x" }; }
+$fn: x_362_f() -> DftText { $ret DftText { kind: 7, text: "N = 4, any x", var: "x" }; }
+$fn: x_363_f() -> DftText { $ret DftText { kind: 7, text: "N = 4, x = (1, 2, 3, 4)", var: "x" }; }
+$fn: x_364_f() -> DftText { $ret DftText { kind: 7, text: "N = 4, x = (1, 0, 0, 0), (1, 1, 1, 1), (1, -1, 1, -1), (1, i, -1, -i)", var: "x" }; }
+$fn: x_365_f() -> DftText { $ret DftText { kind: 7, text: "N = 8, x = (1, 1, 1, 1, 0, 0, 0, 0) (pulse of length 4)", var: "x" }; }
+
+$export: $all;

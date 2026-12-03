@@ -1,0 +1,36 @@
+$lang: 6;
+# ============================================================================
+# t (discrete/calculus/discrete-asymptotics)
+# ============================================================================
+$enum: DasymKind : uint8 {
+    Fn <- 0,
+    Callable <- 1,
+    Piecewise <- 2,
+    Pipeline <- 3,
+    Sym <- 7,
+    Desc <- 8
+}
+
+$struct: DasymText {
+    uint8 kind;
+    str   text;
+    str   var;
+}
+
+$struct: DasymPipe {
+    $list[$fn(float64) -> float64] stages;
+}
+
+$impl: DasymPipe {
+    $mtd: run(x: float64) -> float64 {
+        $var: float64 v <- x;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.stages.len()) { v <- $cslf.stages[i](v); i <- i + 1; }
+        $ret v;
+    }
+}
+
+$fn: dasym_nf(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 0.0; }
+$fn: dasym_nt() -> DasymText { $ret DasymText { kind: 8, text: "", var: "x" }; }
+
+$export: $all;

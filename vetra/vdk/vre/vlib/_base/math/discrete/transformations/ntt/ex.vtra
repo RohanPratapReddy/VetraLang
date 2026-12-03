@@ -1,0 +1,123 @@
+$lang: 6;
+# ============================================================================
+# ex (discrete/transformations/ntt)
+# ============================================================================
+$import: ../../../../../stdlib/math/core;
+
+$fn: gx_sec(a: float64) -> float64 { $ret 1.0 / math_cos_f64(a); }
+$fn: gx_csc(a: float64) -> float64 { $ret 1.0 / math_sin_f64(a); }
+$fn: gx_cot(a: float64) -> float64 { $ret math_cos_f64(a) / math_sin_f64(a); }
+$fn: gx_sech(a: float64) -> float64 { $ret 1.0 / math_cosh_f64(a); }
+$fn: gx_csch(a: float64) -> float64 { $ret 1.0 / math_sinh_f64(a); }
+$fn: gx_coth(a: float64) -> float64 { $ret math_cosh_f64(a) / math_sinh_f64(a); }
+$fn: gx_asinh(a: float64) -> float64 { $ret math_ln_f64(a + math_sqrt_f64(a * a + 1.0)); }
+$fn: gx_acosh(a: float64) -> float64 { $ret math_ln_f64(a + math_sqrt_f64(a * a - 1.0)); }
+$fn: gx_atanh(a: float64) -> float64 { $ret 0.5 * math_ln_f64((1.0 + a) / (1.0 - a)); }
+$fn: gx_cbrt(a: float64) -> float64 { $if (a < 0.0) { $ret 0.0 - math_pow_f64(0.0 - a, 1.0 / 3.0); } $ret math_pow_f64(a, 1.0 / 3.0); }
+$fn: gx_sign(a: float64) -> float64 { $if (a > 0.0) { $ret 1.0; } $if (a < 0.0) { $ret -1.0; } $ret 0.0; }
+$fn: gx_relu(a: float64) -> float64 { $if (a > 0.0) { $ret a; } $ret 0.0; }
+$fn: gx_sigmoid(a: float64) -> float64 { $ret 1.0 / (1.0 + math_exp_f64(0.0 - a)); }
+$fn: gx_asec(a: float64) -> float64 { $ret math_acos_f64(1.0 / a); }
+$fn: gx_acsc(a: float64) -> float64 { $ret math_asin_f64(1.0 / a); }
+$fn: gx_acot(a: float64) -> float64 { $ret math_atan_f64(1.0 / a); }
+$fn: gx_square(a: float64) -> float64 { $ret a * a; }
+$fn: gx_round(a: float64) -> float64 { $ret math_floor_f64(a + 0.5); }
+$fn: gx_sinc(a: float64) -> float64 { $if (a == 0.0) { $ret 1.0; } $ret math_sin_f64(a) / a; }
+$fn: gx_heaviside(a: float64) -> float64 { $if (a < 0.0) { $ret 0.0; } $ret 1.0; }
+$fn: gx_rect(a: float64) -> float64 { $if (math_abs_f64(a) < 0.5) { $ret 1.0; } $if (math_abs_f64(a) == 0.5) { $ret 0.5; } $ret 0.0; }
+$fn: gx_tri(a: float64) -> float64 { $var: float64 ax <- math_abs_f64(a); $if (ax < 1.0) { $ret 1.0 - ax; } $ret 0.0; }
+$fn: gx_kronecker(a: float64, b: float64) -> float64 { $if (a == b) { $ret 1.0; } $ret 0.0; }
+
+$fn: gx_lgamma(a: float64) -> float64 {
+    $if (a < 0.5) {
+        $ret math_ln_f64(MATH_PI) - math_ln_f64(math_abs_f64(math_sin_f64(MATH_PI * a))) - gx_lgamma(1.0 - a);
+    }
+    $var: float64 z <- a - 1.0;
+    $var: float64 x <- 0.99999999999980993;
+    x <- x + 676.5203681218851 / (z + 1.0);
+    x <- x - 1259.1392167224028 / (z + 2.0);
+    x <- x + 771.32342877765313 / (z + 3.0);
+    x <- x - 176.61502916214059 / (z + 4.0);
+    x <- x + 12.507343278686905 / (z + 5.0);
+    x <- x - 0.13857109526572012 / (z + 6.0);
+    x <- x + 0.0000099843695780195716 / (z + 7.0);
+    x <- x + 0.00000015056327351493116 / (z + 8.0);
+    $var: float64 t <- z + 7.5;
+    $ret 0.5 * math_ln_f64(2.0 * MATH_PI) + (z + 0.5) * math_ln_f64(t) - t + math_ln_f64(x);
+}
+
+$fn: gx_gamma(a: float64) -> float64 {
+    $if (a < 0.5) { $ret MATH_PI / (math_sin_f64(MATH_PI * a) * math_exp_f64(gx_lgamma(1.0 - a))); }
+    $ret math_exp_f64(gx_lgamma(a));
+}
+
+$fn: gx_erf(a: float64) -> float64 {
+    $var: float64 sgn <- 1.0;
+    $var: float64 x <- a;
+    $if (x < 0.0) { sgn <- -1.0; x <- 0.0 - x; }
+    $var: float64 t <- 1.0 / (1.0 + 0.3275911 * x);
+    $var: float64 y <- 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * math_exp_f64(0.0 - x * x);
+    $ret sgn * y;
+}
+
+$fn: gx_erfc(a: float64) -> float64 { $ret 1.0 - gx_erf(a); }
+
+$fn: gx_binom(n: float64, k: float64) -> float64 {
+    $if (k < 0.0 || k > n) { $ret 0.0; }
+    $ret math_exp_f64(gx_lgamma(n + 1.0) - gx_lgamma(k + 1.0) - gx_lgamma(n - k + 1.0));
+}
+
+$fn: gx_beta(a: float64, b: float64) -> float64 {
+    $ret math_exp_f64(gx_lgamma(a) + gx_lgamma(b) - gx_lgamma(a + b));
+}
+
+$fn: gx_fact(a: float64) -> float64 {
+    $if (a < 0.0) { $ret 0.0 / 0.0; }
+    $ret gx_gamma(a + 1.0);
+}
+
+$fn: gx_falling_fact(n: float64, k: float64) -> float64 {
+    $if (k < 0.0 || k > n) { $ret 0.0; }
+    $ret math_exp_f64(gx_lgamma(n + 1.0) - gx_lgamma(n - k + 1.0));
+}
+
+$fn: gx_rising_fact(n: float64, k: float64) -> float64 {
+    $ret math_exp_f64(gx_lgamma(n + k) - gx_lgamma(n));
+}
+
+$fn: gx_gcd(a: float64, b: float64) -> float64 {
+    $var: uint64 x <- math_abs_f64(a) as uint64;
+    $var: uint64 y <- math_abs_f64(b) as uint64;
+    $while (y != 0) { $var: uint64 t <- x % y; x <- y; y <- t; }
+    $ret x as float64;
+}
+
+$fn: gx_lcm(a: float64, b: float64) -> float64 {
+    $var: float64 g <- gx_gcd(a, b);
+    $if (g == 0.0) { $ret 0.0; }
+    $ret math_abs_f64(a * b) / g;
+}
+
+$fn: gx_fib(n: float64) -> float64 {
+    $var: int64 k <- n as int64;
+    $if (k <= 0) { $ret 0.0; }
+    $var: float64 a <- 0.0;
+    $var: float64 b <- 1.0;
+    $var: int64 i <- 1;
+    $while (i < k) { $var: float64 c <- a + b; a <- b; b <- c; i <- i + 1; }
+    $ret b;
+}
+
+$fn: gx_catalan(n: float64) -> float64 {
+    $ret gx_binom(2.0 * n, n) / (n + 1.0);
+}
+
+$fn: gx_harmonic(n: float64) -> float64 {
+    $var: int64 k <- n as int64;
+    $var: float64 s <- 0.0;
+    $var: int64 i <- 1;
+    $while (i <= k) { s <- s + 1.0 / (i as float64); i <- i + 1; }
+    $ret s;
+}
+
+$export: $all;

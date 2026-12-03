@@ -1,0 +1,36 @@
+$lang: 6;
+# ============================================================================
+# t (math/functional-approx)
+# ============================================================================
+$enum: FappxKind : uint8 {
+    Fn <- 0,
+    Callable <- 1,
+    Piecewise <- 2,
+    Pipeline <- 3,
+    Sym <- 7,
+    Desc <- 8
+}
+
+$struct: FappxText {
+    uint8 kind;
+    str   text;
+    str   var;
+}
+
+$struct: FappxPipe {
+    $list[$fn(float64) -> float64] stages;
+}
+
+$impl: FappxPipe {
+    $mtd: run(x: float64) -> float64 {
+        $var: float64 v <- x;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.stages.len()) { v <- $cslf.stages[i](v); i <- i + 1; }
+        $ret v;
+    }
+}
+
+$fn: fappx_nf(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 0.0; }
+$fn: fappx_nt() -> FappxText { $ret FappxText { kind: 8, text: "", var: "x" }; }
+
+$export: $all;

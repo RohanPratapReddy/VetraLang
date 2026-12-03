@@ -1,0 +1,338 @@
+$lang: 6;
+# ============================================================================
+# xf1 (math/linear-algebra/eigen)
+# ============================================================================
+$import: ./t::{ EigText, EigPipe };
+$import: ./bd;
+$import: ../../../../../stdlib/math/core;
+
+$fn: x_40_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[2] * p[0]) + (p[3] * p[1])); }
+$fn: x_67_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_transposition_1(p[1]) * p[0]); }
+$fn: x_160_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - (p[1] / p[2])); }
+$fn: x_188_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret p[0]; }
+$fn: x_223_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_subspace_1((p[2] / p[1])) * p[0]); }
+$fn: x_225_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_deflation_1((p[0] / p[1])); }
+$fn: x_258_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - gs_schur_1(p[1])); }
+$fn: x_261_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[1] - p[0]); }
+$fn: x_295_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[0] - p[1]) - p[2]); }
+$fn: x_306_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - p[1]); }
+$fn: x_1_f() -> EigText { $ret EigText { kind: 7, text: "2x2 Matrix A = [a, b; c, d]", var: "x" }; }
+$fn: x_2_f() -> EigText { $ret EigText { kind: 7, text: "Triangular / Diagonal matrix", var: "x" }; }
+$fn: x_3_f() -> EigText { $ret EigText { kind: 7, text: "Rank-1 outer product u * v^T", var: "x" }; }
+$fn: x_4_f() -> EigText { $ret EigText { kind: 7, text: "Orthogonal projection P (P**2 = P)", var: "x" }; }
+$fn: x_5_f() -> EigText { $ret EigText { kind: 7, text: "Householder reflector I - 2*u*u^T (norm(u)=1)", var: "x" }; }
+$fn: x_6_f() -> EigText { $ret EigText { kind: 7, text: "2D Rotation matrix [cos t, -sin t; sin t, cos t]", var: "x" }; }
+$fn: x_7_f() -> EigText { $ret EigText { kind: 7, text: "Circulant matrix C(c)", var: "x" }; }
+$fn: x_8_f() -> EigText { $ret EigText { kind: 7, text: "Companion matrix C(p) of monic p(x)", var: "x" }; }
+$fn: x_9_f() -> EigText { $ret EigText { kind: 7, text: "Graph Laplacian L = D - W (undirected)", var: "x" }; }
+$fn: x_10_f() -> EigText { $ret EigText { kind: 7, text: "Stochastic / Markov transition matrix P", var: "x" }; }
+$fn: x_11_f() -> EigText { $ret EigText { kind: 7, text: "Pauli matrices sigma_x, sigma_y, sigma_z", var: "x" }; }
+$fn: x_12_f() -> EigText { $ret EigText { kind: 7, text: "Defective Jordan block J_m(lambda)", var: "x" }; }
+$fn: x_13_f() -> EigText { $ret EigText { kind: 7, text: "Power Iteration", var: "x" }; }
+$fn: x_14_f() -> EigText { $ret EigText { kind: 7, text: "Inverse & Shifted Inverse Iteration", var: "x" }; }
+$fn: x_15_f() -> EigText { $ret EigText { kind: 7, text: "Rayleigh Quotient Iteration (RQI)", var: "x" }; }
+$fn: x_16_f() -> EigText { $ret EigText { kind: 7, text: "QR Algorithm (Francis / Wilkinson shift)", var: "x" }; }
+$fn: x_17_f() -> EigText { $ret EigText { kind: 7, text: "Lanczos (symmetric) & Arnoldi (general)", var: "x" }; }
+$fn: x_18_f() -> EigText { $ret EigText { kind: 7, text: "Generalized Eigenproblem A*x = lambda*B*x", var: "x" }; }
+$fn: x_19_f() -> EigText { $ret EigText { kind: 7, text: "Quadratic Eigenproblem (lambda**2*M + lambda*C + K)*x = 0", var: "x" }; }
+$fn: x_20_f() -> EigText { $ret EigText { kind: 7, text: "diag(d_1, ..., d_n)", var: "x" }; }
+$fn: x_21_f() -> EigText { $ret EigText { kind: 7, text: "Upper or lower triangular T", var: "x" }; }
+$fn: x_22_f() -> EigText { $ret EigText { kind: 7, text: "Block diagonal diag(A_1, ..., A_k)", var: "x" }; }
+$fn: x_23_f() -> EigText { $ret EigText { kind: 7, text: "Block triangular [A, B; 0, D]", var: "x" }; }
+$fn: x_24_f() -> EigText { $ret EigText { kind: 7, text: "Scalar matrix c*I", var: "x" }; }
+$fn: x_25_f() -> EigText { $ret EigText { kind: 7, text: "Zero matrix", var: "x" }; }
+$fn: x_26_f() -> EigText { $ret EigText { kind: 7, text: "Jordan block J_m(lambda) = lambda*I + N (N superdiagonal ones)", var: "x" }; }
+$fn: x_27_f() -> EigText { $ret EigText { kind: 7, text: "Power of Jordan block J_m(lambda)**k", var: "x" }; }
+$fn: x_28_f() -> EigText { $ret EigText { kind: 7, text: "Direct sum of Jordan blocks diag(J_(m_1)(lambda), ..., J_(m_r)(lambda))", var: "x" }; }
+$fn: x_29_f() -> EigText { $ret EigText { kind: 7, text: "Companion matrix C(p), p(t) = t**n + a_(n-1)*t**(n-1) + ... + a_0 (last column -a_i or last row, either convention)", var: "x" }; }
+$fn: x_30_f() -> EigText { $ret EigText { kind: 7, text: "Bidiagonal with diagonal a and superdiagonal b != 0", var: "x" }; }
+$fn: x_31_f() -> EigText { $ret EigText { kind: 7, text: "Rank-one matrix u*v^T", var: "x" }; }
+$fn: x_32_f() -> EigText { $ret EigText { kind: 7, text: "Nilpotent matrix N (N**k = 0)", var: "x" }; }
+$fn: x_33_f() -> EigText { $ret EigText { kind: 7, text: "Idempotent matrix E (E**2 = E)", var: "x" }; }
+$fn: x_34_f() -> EigText { $ret EigText { kind: 7, text: "Involutory matrix S (S**2 = I)", var: "x" }; }
+$fn: x_35_f() -> EigText { $ret EigText { kind: 7, text: "Matrix with A**k = I", var: "x" }; }
+$fn: x_36_f() -> EigText { $ret EigText { kind: 7, text: "Matrix with A**2 = -I", var: "x" }; }
+$fn: x_37_f() -> EigText { $ret EigText { kind: 7, text: "Matrix with all row sums equal to r", var: "x" }; }
+$fn: x_38_f() -> EigText { $ret EigText { kind: 7, text: "Matrix with all column sums equal to c", var: "x" }; }
+$fn: x_39_f() -> EigText { $ret EigText { kind: 7, text: "All-ones matrix J = 1*1^T", var: "x" }; }
+$fn: x_41_f() -> EigText { $ret EigText { kind: 7, text: "Matrix (a - b)*I + b*J (equicorrelation, a on diagonal, b off diagonal)", var: "x" }; }
+$fn: x_42_f() -> EigText { $ret EigText { kind: 7, text: "Symmetric tridiagonal Toeplitz tridiag(b, a, b)", var: "x" }; }
+$fn: x_43_f() -> EigText { $ret EigText { kind: 7, text: "Nonsymmetric tridiagonal Toeplitz (subdiagonal c, diagonal a, superdiagonal b), b*c != 0", var: "x" }; }
+$fn: x_44_f() -> EigText { $ret EigText { kind: 7, text: "1D discrete Laplacian (Dirichlet) tridiag(-1, 2, -1)", var: "x" }; }
+$fn: x_45_f() -> EigText { $ret EigText { kind: 7, text: "Discrete Laplacian with Neumann ends (corner diagonal entries 1)", var: "x" }; }
+$fn: x_46_f() -> EigText { $ret EigText { kind: 7, text: "tridiag(1, 0, 1) with A_(11) = 1 (one modified corner)", var: "x" }; }
+$fn: x_47_f() -> EigText { $ret EigText { kind: 7, text: "tridiag(1, 0, 1) with A_(11) = A_(nn) = 1", var: "x" }; }
+$fn: x_48_f() -> EigText { $ret EigText { kind: 7, text: "Periodic tridiagonal circulant (corners b, entries b, a, b)", var: "x" }; }
+$fn: x_49_f() -> EigText { $ret EigText { kind: 7, text: "Antiperiodic tridiagonal (corner entries -b)", var: "x" }; }
+$fn: x_50_f() -> EigText { $ret EigText { kind: 7, text: "Second-difference with Dirichlet-Neumann ends tridiag(-1, 2, -1) with A_(nn) = 1", var: "x" }; }
+$fn: x_51_f() -> EigText { $ret EigText { kind: 7, text: "2D discrete Laplacian (5-point, Dirichlet, n x n grid, N = n**2)", var: "x" }; }
+$fn: x_52_f() -> EigText { $ret EigText { kind: 7, text: "3D discrete Laplacian (7-point, Dirichlet, n**3 grid)", var: "x" }; }
+$fn: x_53_f() -> EigText { $ret EigText { kind: 7, text: "Circulant C(c_0, ..., c_(n-1)) (C_(jk) = c_((k-j) mod n))", var: "x" }; }
+$fn: x_54_f() -> EigText { $ret EigText { kind: 7, text: "Cyclic shift (forward) S: S*e_j = e_(j+1 mod n)", var: "x" }; }
+$fn: x_55_f() -> EigText { $ret EigText { kind: 7, text: "Symmetric circulant (c_j = c_(n-j))", var: "x" }; }
+$fn: x_56_f() -> EigText { $ret EigText { kind: 7, text: "Anticirculant / negacirculant (corner entries -c)", var: "x" }; }
+$fn: x_57_f() -> EigText { $ret EigText { kind: 7, text: "Block circulant with blocks A_0, ..., A_(m-1)", var: "x" }; }
+$fn: x_58_f() -> EigText { $ret EigText { kind: 7, text: "Circulant matrix of (1, 1, 0, ..., 0) = I + S", var: "x" }; }
+$fn: x_59_f() -> EigText { $ret EigText { kind: 7, text: "Toeplitz matrix T_n(f) with symbol f(theta) = sum_k t_k e**(i*k*theta) real", var: "x" }; }
+$fn: x_60_f() -> EigText { $ret EigText { kind: 7, text: "Hankel matrix H = (h_(i+j)) real symmetric", var: "x" }; }
+$fn: x_61_f() -> EigText { $ret EigText { kind: 7, text: "Exchange (flip) matrix J_n (ones on antidiagonal)", var: "x" }; }
+$fn: x_62_f() -> EigText { $ret EigText { kind: 7, text: "Persymmetric and centrosymmetric matrices", var: "x" }; }
+$fn: x_63_f() -> EigText { $ret EigText { kind: 7, text: "Hadamard matrix (Sylvester construction, symmetric, size n = 2**k, k >= 1)", var: "x" }; }
+$fn: x_64_f() -> EigText { $ret EigText { kind: 7, text: "General real Hadamard matrix H (H*H^T = n*I)", var: "x" }; }
+$fn: x_65_f() -> EigText { $ret EigText { kind: 7, text: "Unitary DFT matrix F_n = (w**(j*k))/sqrt(n), w = e**(-2*pi*i/n)", var: "x" }; }
+$fn: x_66_f() -> EigText { $ret EigText { kind: 7, text: "Permutation matrix with cycle lengths l_1, ..., l_r", var: "x" }; }
+$fn: x_68_f() -> EigText { $ret EigText { kind: 7, text: "Rotation R(theta) in the plane", var: "x" }; }
+$fn: x_69_f() -> EigText { $ret EigText { kind: 7, text: "Rotation in R**3 about unit axis u by angle theta", var: "x" }; }
+$fn: x_70_f() -> EigText { $ret EigText { kind: 7, text: "General orthogonal Q in R**(n x n)", var: "x" }; }
+$fn: x_71_f() -> EigText { $ret EigText { kind: 7, text: "Givens rotation G(i, j, theta)", var: "x" }; }
+$fn: x_72_f() -> EigText { $ret EigText { kind: 7, text: "Householder reflector H = I - 2*v*v^H/(v^H*v)", var: "x" }; }
+$fn: x_73_f() -> EigText { $ret EigText { kind: 7, text: "Generalized Householder I - (1 - tau)*v*v^H/(v^H*v), abs(tau) = 1", var: "x" }; }
+$fn: x_74_f() -> EigText { $ret EigText { kind: 7, text: "Reflection through a subspace (2P - I, P orthogonal projection)", var: "x" }; }
+$fn: x_75_f() -> EigText { $ret EigText { kind: 7, text: "Orthogonal projection P onto subspace of dimension r", var: "x" }; }
+$fn: x_76_f() -> EigText { $ret EigText { kind: 7, text: "Oblique projection E (E**2 = E, E != E^H)", var: "x" }; }
+$fn: x_77_f() -> EigText { $ret EigText { kind: 7, text: "Quaternion left-multiplication matrix of unit quaternion q = a + b*i + c*j + d*k (4x4 real)", var: "x" }; }
+$fn: x_78_f() -> EigText { $ret EigText { kind: 7, text: "Cayley transform (I - S)*(I + S)**(-1) of real skew S", var: "x" }; }
+$fn: x_79_f() -> EigText { $ret EigText { kind: 7, text: "Matrix exponential e**A", var: "x" }; }
+$fn: x_80_f() -> EigText { $ret EigText { kind: 7, text: "Hilbert matrix H_n = (1/(i + j - 1))", var: "x" }; }
+$fn: x_81_f() -> EigText { $ret EigText { kind: 7, text: "Hilbert matrix condition number", var: "x" }; }
+$fn: x_82_f() -> EigText { $ret EigText { kind: 7, text: "Pascal matrix P_n = (C(i + j - 2, i - 1)) symmetric", var: "x" }; }
+$fn: x_83_f() -> EigText { $ret EigText { kind: 7, text: "Lower triangular Pascal matrix L (C(i - 1, j - 1))", var: "x" }; }
+$fn: x_84_f() -> EigText { $ret EigText { kind: 7, text: "Cauchy matrix C_(ij) = 1/(x_i + y_j) with x_i = y_i > 0 distinct", var: "x" }; }
+$fn: x_85_f() -> EigText { $ret EigText { kind: 7, text: "Vandermonde matrix V = (x_i**(j-1))", var: "x" }; }
+$fn: x_86_f() -> EigText { $ret EigText { kind: 7, text: "Kac-Murdock-Szego matrix K_(ij) = rho**abs(i - j), abs(rho) < 1", var: "x" }; }
+$fn: x_87_f() -> EigText { $ret EigText { kind: 7, text: "Min matrix M_(ij) = min(i, j)", var: "x" }; }
+$fn: x_88_f() -> EigText { $ret EigText { kind: 7, text: "Matrix min(i, j) inverse", var: "x" }; }
+$fn: x_89_f() -> EigText { $ret EigText { kind: 7, text: "Brownian bridge covariance C_(ij) = (min(i, j) - i*j/(n+1))/(n+1) (times s_i = i/(n+1))", var: "x" }; }
+$fn: x_90_f() -> EigText { $ret EigText { kind: 7, text: "Frank matrix", var: "x" }; }
+$fn: x_91_f() -> EigText { $ret EigText { kind: 7, text: "Wilkinson W_n^+ (symmetric tridiagonal, off-diagonals 1, diagonal abs(i - (n+1)/2))", var: "x" }; }
+$fn: x_92_f() -> EigText { $ret EigText { kind: 7, text: "Jordan-Wielandt matrix [0, A; A^H, 0]", var: "x" }; }
+$fn: x_93_f() -> EigText { $ret EigText { kind: 7, text: "Gram matrix G = X^H*X", var: "x" }; }
+$fn: x_94_f() -> EigText { $ret EigText { kind: 7, text: "Normal-equation matrix A^T*A", var: "x" }; }
+$fn: x_95_f() -> EigText { $ret EigText { kind: 7, text: "Identity plus rank one I + u*v^H", var: "x" }; }
+$fn: x_96_f() -> EigText { $ret EigText { kind: 7, text: "Diagonal plus rank-one D + rho*z*z^T (rho != 0, d_i distinct, z_i != 0)", var: "x" }; }
+$fn: x_97_f() -> EigText { $ret EigText { kind: 7, text: "Rank-one update A + rho*u*u^T (A symmetric, rho > 0)", var: "x" }; }
+$fn: x_98_f() -> EigText { $ret EigText { kind: 7, text: "Arrowhead matrix [diag(d), z; z^T, alpha] (d_i distinct, z_i != 0)", var: "x" }; }
+$fn: x_99_f() -> EigText { $ret EigText { kind: 7, text: "Bordered matrix [A, b; b^T, c] (A symmetric n x n)", var: "x" }; }
+$fn: x_100_f() -> EigText { $ret EigText { kind: 7, text: "Block matrix [0, B; B^H, 0]", var: "x" }; }
+$fn: x_101_f() -> EigText { $ret EigText { kind: 7, text: "Block matrix [A, B; B, A]", var: "x" }; }
+$fn: x_102_f() -> EigText { $ret EigText { kind: 7, text: "Block matrix [A, B; -B, A] (real A, B)", var: "x" }; }
+$fn: x_103_f() -> EigText { $ret EigText { kind: 7, text: "Schur complement determinant criterion", var: "x" }; }
+$fn: x_104_f() -> EigText { $ret EigText { kind: 7, text: "Matrix I - 2*P with P orthogonal projection", var: "x" }; }
+$fn: x_105_f() -> EigText { $ret EigText { kind: 7, text: "Fixed-rank structure: A = B*C with B in C**(n x r), C in C**(r x n)", var: "x" }; }
+$fn: x_106_f() -> EigText { $ret EigText { kind: 7, text: "Eigenvalues of A + t*I and exponentials", var: "x" }; }
+$fn: x_107_f() -> EigText { $ret EigText { kind: 7, text: "Row-stochastic matrix P (P >= 0, P*1 = 1)", var: "x" }; }
+$fn: x_108_f() -> EigText { $ret EigText { kind: 7, text: "Irreducible stochastic matrix", var: "x" }; }
+$fn: x_109_f() -> EigText { $ret EigText { kind: 7, text: "Primitive stochastic matrix (irreducible, aperiodic)", var: "x" }; }
+$fn: x_110_f() -> EigText { $ret EigText { kind: 7, text: "Reducible stochastic matrix", var: "x" }; }
+$fn: x_111_f() -> EigText { $ret EigText { kind: 7, text: "Doubly stochastic matrix", var: "x" }; }
+$fn: x_112_f() -> EigText { $ret EigText { kind: 7, text: "Reversible Markov chain (pi_i*P_ij = pi_j*P_ji)", var: "x" }; }
+$fn: x_113_f() -> EigText { $ret EigText { kind: 7, text: "Lazy chain (I + P)/2", var: "x" }; }
+$fn: x_114_f() -> EigText { $ret EigText { kind: 7, text: "Random walk on d-regular graph P = A/d", var: "x" }; }
+$fn: x_115_f() -> EigText { $ret EigText { kind: 7, text: "Birth-death chain (tridiagonal P with positive off-diagonals)", var: "x" }; }
+$fn: x_116_f() -> EigText { $ret EigText { kind: 7, text: "Two-state chain [1 - a, a; b, 1 - b]", var: "x" }; }
+$fn: x_117_f() -> EigText { $ret EigText { kind: 7, text: "Random walk on cycle C_n (steps +-1 with prob 1/2)", var: "x" }; }
+$fn: x_118_f() -> EigText { $ret EigText { kind: 7, text: "Ehrenfest urn / random walk on hypercube (d bits)", var: "x" }; }
+$fn: x_119_f() -> EigText { $ret EigText { kind: 7, text: "Top-to-random shuffle chain", var: "x" }; }
+$fn: x_120_f() -> EigText { $ret EigText { kind: 7, text: "Generator (rate) matrix Q of a CTMC (Q*1 = 0, off-diagonal >= 0)", var: "x" }; }
+$fn: x_121_f() -> EigText { $ret EigText { kind: 7, text: "Metzler matrix (off-diagonal >= 0)", var: "x" }; }
+$fn: x_122_f() -> EigText { $ret EigText { kind: 7, text: "Nonnegative irreducible matrix A", var: "x" }; }
+$fn: x_123_f() -> EigText { $ret EigText { kind: 7, text: "Nonnegative matrix with period h", var: "x" }; }
+$fn: x_124_f() -> EigText { $ret EigText { kind: 7, text: "M-matrix A = s*I - B (B >= 0, s >= rho(B))", var: "x" }; }
+$fn: x_125_f() -> EigText { $ret EigText { kind: 7, text: "Path P_n adjacency", var: "x" }; }
+$fn: x_126_f() -> EigText { $ret EigText { kind: 7, text: "Path P_n Laplacian", var: "x" }; }
+$fn: x_127_f() -> EigText { $ret EigText { kind: 7, text: "Cycle C_n adjacency", var: "x" }; }
+$fn: x_128_f() -> EigText { $ret EigText { kind: 7, text: "Cycle C_n Laplacian", var: "x" }; }
+$fn: x_129_f() -> EigText { $ret EigText { kind: 7, text: "Complete graph K_n adjacency", var: "x" }; }
+$fn: x_130_f() -> EigText { $ret EigText { kind: 7, text: "Complete graph K_n Laplacian", var: "x" }; }
+$fn: x_131_f() -> EigText { $ret EigText { kind: 7, text: "Star K_(1, n-1) adjacency", var: "x" }; }
+$fn: x_132_f() -> EigText { $ret EigText { kind: 7, text: "Star K_(1, n-1) Laplacian", var: "x" }; }
+$fn: x_133_f() -> EigText { $ret EigText { kind: 7, text: "Complete bipartite K_(a, b) adjacency", var: "x" }; }
+$fn: x_134_f() -> EigText { $ret EigText { kind: 7, text: "Complete bipartite K_(a, b) Laplacian", var: "x" }; }
+$fn: x_135_f() -> EigText { $ret EigText { kind: 7, text: "Complete multipartite / Turan-type regular K_(m*s) with m parts of size s", var: "x" }; }
+$fn: x_136_f() -> EigText { $ret EigText { kind: 7, text: "Hypercube Q_d adjacency", var: "x" }; }
+$fn: x_137_f() -> EigText { $ret EigText { kind: 7, text: "Hypercube Q_d Laplacian", var: "x" }; }
+$fn: x_138_f() -> EigText { $ret EigText { kind: 7, text: "Petersen graph adjacency", var: "x" }; }
+$fn: x_139_f() -> EigText { $ret EigText { kind: 7, text: "Petersen graph Laplacian", var: "x" }; }
+$fn: x_140_f() -> EigText { $ret EigText { kind: 7, text: "Cartesian product G square H", var: "x" }; }
+$fn: x_141_f() -> EigText { $ret EigText { kind: 7, text: "Grid graph P_m square P_n", var: "x" }; }
+$fn: x_142_f() -> EigText { $ret EigText { kind: 7, text: "Torus graph C_m square C_n", var: "x" }; }
+$fn: x_143_f() -> EigText { $ret EigText { kind: 7, text: "Tensor (categorical) product G x H", var: "x" }; }
+$fn: x_144_f() -> EigText { $ret EigText { kind: 7, text: "Strong product G boxtimes H", var: "x" }; }
+$fn: x_145_f() -> EigText { $ret EigText { kind: 7, text: "Complement of regular graph G (degree k, n vertices)", var: "x" }; }
+$fn: x_146_f() -> EigText { $ret EigText { kind: 7, text: "Line graph of d-regular graph G (n vertices)", var: "x" }; }
+$fn: x_147_f() -> EigText { $ret EigText { kind: 7, text: "Cayley graph of abelian group with generating set S = -S", var: "x" }; }
+$fn: x_148_f() -> EigText { $ret EigText { kind: 7, text: "Strongly regular graph srg(n, k, a, c)", var: "x" }; }
+$fn: x_149_f() -> EigText { $ret EigText { kind: 7, text: "Paley graph on q = 1 mod 4 prime power vertices", var: "x" }; }
+$fn: x_150_f() -> EigText { $ret EigText { kind: 7, text: "Regular graph, Laplacian vs adjacency", var: "x" }; }
+$fn: x_151_f() -> EigText { $ret EigText { kind: 7, text: "Graph Laplacian general facts", var: "x" }; }
+$fn: x_152_f() -> EigText { $ret EigText { kind: 7, text: "Matrix-tree theorem", var: "x" }; }
+$fn: x_153_f() -> EigText { $ret EigText { kind: 7, text: "Normalized Laplacian L_sym = I - D**(-1/2)*A*D**(-1/2)", var: "x" }; }
+$fn: x_154_f() -> EigText { $ret EigText { kind: 7, text: "Bipartite graph adjacency", var: "x" }; }
+$fn: x_155_f() -> EigText { $ret EigText { kind: 7, text: "Largest adjacency eigenvalue bounds", var: "x" }; }
+$fn: x_156_f() -> EigText { $ret EigText { kind: 7, text: "Number of closed walks", var: "x" }; }
+$fn: x_157_f() -> EigText { $ret EigText { kind: 7, text: "Hoffman chromatic bound", var: "x" }; }
+$fn: x_158_f() -> EigText { $ret EigText { kind: 7, text: "Hoffman ratio (independence) bound for d-regular G", var: "x" }; }
+$fn: x_159_f() -> EigText { $ret EigText { kind: 7, text: "Expander mixing lemma (d-regular, lambda = max(abs(lambda_2), abs(lambda_n)))", var: "x" }; }
+$fn: x_161_f() -> EigText { $ret EigText { kind: 7, text: "Kronecker product A kron B", var: "x" }; }
+$fn: x_162_f() -> EigText { $ret EigText { kind: 7, text: "Kronecker sum A kron I_n + I_m kron B", var: "x" }; }
+$fn: x_163_f() -> EigText { $ret EigText { kind: 7, text: "Kronecker product of unitary / Hermitian", var: "x" }; }
+$fn: x_164_f() -> EigText { $ret EigText { kind: 7, text: "Hadamard (entrywise) product A o B, A and B Hermitian PSD", var: "x" }; }
+$fn: x_165_f() -> EigText { $ret EigText { kind: 7, text: "Sylvester operator X -> A*X + X*B", var: "x" }; }
+$fn: x_166_f() -> EigText { $ret EigText { kind: 7, text: "Lyapunov operator X -> A*X + X*A^H", var: "x" }; }
+$fn: x_167_f() -> EigText { $ret EigText { kind: 7, text: "Commutator operator ad_A: X -> A*X - X*A", var: "x" }; }
+$fn: x_168_f() -> EigText { $ret EigText { kind: 7, text: "Symmetric square (second compound / Sym**2)", var: "x" }; }
+$fn: x_169_f() -> EigText { $ret EigText { kind: 7, text: "k-th compound matrix C_k(A)", var: "x" }; }
+$fn: x_170_f() -> EigText { $ret EigText { kind: 7, text: "Adjugate matrix", var: "x" }; }
+$fn: x_171_f() -> EigText { $ret EigText { kind: 7, text: "sigma_x = [0, 1; 1, 0]", var: "x" }; }
+$fn: x_172_f() -> EigText { $ret EigText { kind: 7, text: "sigma_y = [0, -i; i, 0]", var: "x" }; }
+$fn: x_173_f() -> EigText { $ret EigText { kind: 7, text: "sigma_z = [1, 0; 0, -1]", var: "x" }; }
+$fn: x_174_f() -> EigText { $ret EigText { kind: 7, text: "n . sigma = n_x*sigma_x + n_y*sigma_y + n_z*sigma_z (unit n)", var: "x" }; }
+$fn: x_175_f() -> EigText { $ret EigText { kind: 7, text: "Spin-1/2 operators S = (hbar/2)*sigma", var: "x" }; }
+$fn: x_176_f() -> EigText { $ret EigText { kind: 7, text: "Pauli algebra", var: "x" }; }
+$fn: x_177_f() -> EigText { $ret EigText { kind: 7, text: "e**(i*theta*(n . sigma))", var: "x" }; }
+$fn: x_178_f() -> EigText { $ret EigText { kind: 7, text: "Dirac gamma matrices (4x4, (gamma_0)**2 = I, (gamma_k)**2 = -I)", var: "x" }; }
+$fn: x_179_f() -> EigText { $ret EigText { kind: 7, text: "lambda_3 = diag(1, -1, 0)", var: "x" }; }
+$fn: x_180_f() -> EigText { $ret EigText { kind: 7, text: "lambda_8 = diag(1, 1, -2)/sqrt(3)", var: "x" }; }
+$fn: x_181_f() -> EigText { $ret EigText { kind: 7, text: "lambda_1, lambda_2, lambda_4, lambda_5, lambda_6, lambda_7", var: "x" }; }
+$fn: x_182_f() -> EigText { $ret EigText { kind: 7, text: "Gell-Mann normalization", var: "x" }; }
+$fn: x_183_f() -> EigText { $ret EigText { kind: 7, text: "Generalized Gell-Mann / SU(N) generators", var: "x" }; }
+$fn: x_184_f() -> EigText { $ret EigText { kind: 7, text: "J_z in spin j", var: "x" }; }
+$fn: x_185_f() -> EigText { $ret EigText { kind: 7, text: "J_x, J_y in spin j", var: "x" }; }
+$fn: x_186_f() -> EigText { $ret EigText { kind: 7, text: "J**2 = J_x**2 + J_y**2 + J_z**2", var: "x" }; }
+$fn: x_187_f() -> EigText { $ret EigText { kind: 7, text: "Ladder operators J_+- = J_x +- i*J_y", var: "x" }; }
+$fn: x_189_f() -> EigText { $ret EigText { kind: 7, text: "Addition of angular momenta j_1 + j_2", var: "x" }; }
+$fn: x_190_f() -> EigText { $ret EigText { kind: 7, text: "Orbital angular momentum L**2 on sphere", var: "x" }; }
+$fn: x_191_f() -> EigText { $ret EigText { kind: 7, text: "Spherical Laplacian (Laplace-Beltrami on S**2)", var: "x" }; }
+$fn: x_192_f() -> EigText { $ret EigText { kind: 7, text: "Laplace-Beltrami on S**(d-1)", var: "x" }; }
+$fn: x_193_f() -> EigText { $ret EigText { kind: 7, text: "Rigid rotor H = L**2/(2*I)", var: "x" }; }
+$fn: x_194_f() -> EigText { $ret EigText { kind: 7, text: "Number operator N = a^dagger*a", var: "x" }; }
+$fn: x_195_f() -> EigText { $ret EigText { kind: 7, text: "Harmonic oscillator H = hbar*omega*(N + 1/2)", var: "x" }; }
+$fn: x_196_f() -> EigText { $ret EigText { kind: 7, text: "d-dimensional isotropic oscillator", var: "x" }; }
+$fn: x_197_f() -> EigText { $ret EigText { kind: 7, text: "Annihilation operator a", var: "x" }; }
+$fn: x_198_f() -> EigText { $ret EigText { kind: 7, text: "Creation operator a^dagger", var: "x" }; }
+$fn: x_199_f() -> EigText { $ret EigText { kind: 7, text: "Truncated a_N (N x N)", var: "x" }; }
+$fn: x_200_f() -> EigText { $ret EigText { kind: 7, text: "Position operator on tridiagonal Jacobi truncation of Hermite recurrence", var: "x" }; }
+$fn: x_201_f() -> EigText { $ret EigText { kind: 7, text: "Hydrogen atom H = -hbar**2*Laplacian/(2*m) - e**2/(4*pi*eps_0*r)", var: "x" }; }
+$fn: x_202_f() -> EigText { $ret EigText { kind: 7, text: "Hydrogen with Coulomb/Runge-Lenz symmetry", var: "x" }; }
+$fn: x_203_f() -> EigText { $ret EigText { kind: 7, text: "Particle in 1D box [0, L]", var: "x" }; }
+$fn: x_204_f() -> EigText { $ret EigText { kind: 7, text: "Particle in a periodic box of length L", var: "x" }; }
+$fn: x_205_f() -> EigText { $ret EigText { kind: 7, text: "Dirichlet Laplacian on interval (0, L)", var: "x" }; }
+$fn: x_206_f() -> EigText { $ret EigText { kind: 7, text: "Neumann Laplacian on interval (0, L)", var: "x" }; }
+$fn: x_207_f() -> EigText { $ret EigText { kind: 7, text: "Dirichlet Laplacian on rectangle (0, a) x (0, b)", var: "x" }; }
+$fn: x_208_f() -> EigText { $ret EigText { kind: 7, text: "Dirichlet Laplacian on disc of radius R", var: "x" }; }
+$fn: x_209_f() -> EigText { $ret EigText { kind: 7, text: "Dirichlet Laplacian on d-cube", var: "x" }; }
+$fn: x_210_f() -> EigText { $ret EigText { kind: 7, text: "Morse and Poschl-Teller potentials", var: "x" }; }
+$fn: x_211_f() -> EigText { $ret EigText { kind: 7, text: "Dirac delta well", var: "x" }; }
+$fn: x_212_f() -> EigText { $ret EigText { kind: 7, text: "Tight-binding chain (ring of N sites, hopping t)", var: "x" }; }
+$fn: x_213_f() -> EigText { $ret EigText { kind: 7, text: "Two-level system (Hubbard dimer) H = [a, b; b, d]", var: "x" }; }
+$fn: x_214_f() -> EigText { $ret EigText { kind: 7, text: "Landau levels", var: "x" }; }
+$fn: x_215_f() -> EigText { $ret EigText { kind: 7, text: "Density matrix rho", var: "x" }; }
+$fn: x_216_f() -> EigText { $ret EigText { kind: 7, text: "Von Neumann entropy", var: "x" }; }
+$fn: x_217_f() -> EigText { $ret EigText { kind: 7, text: "Schmidt decomposition and reduced density matrix", var: "x" }; }
+$fn: x_218_f() -> EigText { $ret EigText { kind: 7, text: "Power method", var: "x" }; }
+$fn: x_219_f() -> EigText { $ret EigText { kind: 7, text: "Power method eigenvalue error (symmetric)", var: "x" }; }
+$fn: x_220_f() -> EigText { $ret EigText { kind: 7, text: "Power method with shift", var: "x" }; }
+$fn: x_221_f() -> EigText { $ret EigText { kind: 7, text: "Inverse iteration", var: "x" }; }
+$fn: x_222_f() -> EigText { $ret EigText { kind: 7, text: "Rayleigh quotient iteration (RQI)", var: "x" }; }
+$fn: x_224_f() -> EigText { $ret EigText { kind: 7, text: "Block power with Rayleigh-Ritz", var: "x" }; }
+$fn: x_226_f() -> EigText { $ret EigText { kind: 7, text: "Chebyshev-accelerated power / polynomial filtering", var: "x" }; }
+$fn: x_227_f() -> EigText { $ret EigText { kind: 7, text: "Hessenberg reduction", var: "x" }; }
+$fn: x_228_f() -> EigText { $ret EigText { kind: 7, text: "Symmetric tridiagonal reduction", var: "x" }; }
+$fn: x_229_f() -> EigText { $ret EigText { kind: 7, text: "Basic QR algorithm", var: "x" }; }
+$fn: x_230_f() -> EigText { $ret EigText { kind: 7, text: "QR with Rayleigh shift", var: "x" }; }
+$fn: x_231_f() -> EigText { $ret EigText { kind: 7, text: "Wilkinson shift", var: "x" }; }
+$fn: x_232_f() -> EigText { $ret EigText { kind: 7, text: "Francis double-shift step", var: "x" }; }
+$fn: x_233_f() -> EigText { $ret EigText { kind: 7, text: "Multishift / small-bulge QR with aggressive early deflation", var: "x" }; }
+$fn: x_234_f() -> EigText { $ret EigText { kind: 7, text: "Implicit Q theorem", var: "x" }; }
+$fn: x_235_f() -> EigText { $ret EigText { kind: 7, text: "Deflation criterion", var: "x" }; }
+$fn: x_237_f() -> EigText { $ret EigText { kind: 7, text: "Real Schur via QR", var: "x" }; }
+$fn: x_238_f() -> EigText { $ret EigText { kind: 7, text: "Reordering of Schur form", var: "x" }; }
+$fn: x_239_f() -> EigText { $ret EigText { kind: 7, text: "Jacobi eigenvalue algorithm", var: "x" }; }
+$fn: x_240_f() -> EigText { $ret EigText { kind: 7, text: "Jacobi rotation angle", var: "x" }; }
+$fn: x_241_f() -> EigText { $ret EigText { kind: 7, text: "One-sided Jacobi (Hestenes) SVD", var: "x" }; }
+$fn: x_242_f() -> EigText { $ret EigText { kind: 7, text: "Bisection with Sturm sequence", var: "x" }; }
+$fn: x_243_f() -> EigText { $ret EigText { kind: 7, text: "Sturm sequence recurrence", var: "x" }; }
+$fn: x_244_f() -> EigText { $ret EigText { kind: 7, text: "Tridiagonal QL/QR implicit", var: "x" }; }
+$fn: x_245_f() -> EigText { $ret EigText { kind: 7, text: "Divide and conquer (Cuppen)", var: "x" }; }
+$fn: x_246_f() -> EigText { $ret EigText { kind: 7, text: "Gu-Eisenstat stable D&C", var: "x" }; }
+$fn: x_247_f() -> EigText { $ret EigText { kind: 7, text: "MRRR (Multiple Relatively Robust Representations)", var: "x" }; }
+$fn: x_248_f() -> EigText { $ret EigText { kind: 7, text: "dqds algorithm", var: "x" }; }
+$fn: x_249_f() -> EigText { $ret EigText { kind: 7, text: "Twisted factorization eigenvector", var: "x" }; }
+$fn: x_250_f() -> EigText { $ret EigText { kind: 7, text: "Spectrum slicing", var: "x" }; }
+$fn: x_251_f() -> EigText { $ret EigText { kind: 7, text: "Krylov subspace", var: "x" }; }
+$fn: x_252_f() -> EigText { $ret EigText { kind: 7, text: "Arnoldi process", var: "x" }; }
+$fn: x_253_f() -> EigText { $ret EigText { kind: 7, text: "Lanczos process (Hermitian)", var: "x" }; }
+$fn: x_254_f() -> EigText { $ret EigText { kind: 7, text: "Lanczos loss of orthogonality", var: "x" }; }
+$fn: x_255_f() -> EigText { $ret EigText { kind: 7, text: "Lanczos convergence (Kaniel-Paige-Saad)", var: "x" }; }
+$fn: x_256_f() -> EigText { $ret EigText { kind: 7, text: "Lanczos rate", var: "x" }; }
+$fn: x_257_f() -> EigText { $ret EigText { kind: 7, text: "Implicitly restarted Arnoldi (IRAM, ARPACK)", var: "x" }; }
+$fn: x_259_f() -> EigText { $ret EigText { kind: 7, text: "Thick-restart Lanczos", var: "x" }; }
+$fn: x_260_f() -> EigText { $ret EigText { kind: 7, text: "Shift-and-invert Krylov", var: "x" }; }
+$fn: x_262_f() -> EigText { $ret EigText { kind: 7, text: "Davidson method", var: "x" }; }
+$fn: x_264_f() -> EigText { $ret EigText { kind: 7, text: "Subspace iteration with Chebyshev filter (CheFSI)", var: "x" }; }
+$fn: x_265_f() -> EigText { $ret EigText { kind: 7, text: "Lanczos for SVD (Golub-Kahan bidiagonalization)", var: "x" }; }
+$fn: x_266_f() -> EigText { $ret EigText { kind: 7, text: "Randomized range finder (Halko-Martinsson-Tropp)", var: "x" }; }
+$fn: x_267_f() -> EigText { $ret EigText { kind: 7, text: "Randomized SVD spectral-norm bound", var: "x" }; }
+$fn: x_268_f() -> EigText { $ret EigText { kind: 7, text: "Randomized power iteration", var: "x" }; }
+$fn: x_269_f() -> EigText { $ret EigText { kind: 7, text: "Nystrom approximation (PSD)", var: "x" }; }
+$fn: x_270_f() -> EigText { $ret EigText { kind: 7, text: "Hutchinson trace estimator", var: "x" }; }
+$fn: x_271_f() -> EigText { $ret EigText { kind: 7, text: "Stochastic Lanczos quadrature", var: "x" }; }
+$fn: x_272_f() -> EigText { $ret EigText { kind: 7, text: "Kernel polynomial method", var: "x" }; }
+$fn: x_273_f() -> EigText { $ret EigText { kind: 7, text: "FEAST algorithm", var: "x" }; }
+$fn: x_274_f() -> EigText { $ret EigText { kind: 7, text: "Sakurai-Sugiura / contour Hankel methods", var: "x" }; }
+$fn: x_275_f() -> EigText { $ret EigText { kind: 7, text: "Harmonic Ritz values", var: "x" }; }
+$fn: x_276_f() -> EigText { $ret EigText { kind: 7, text: "Refined Ritz vectors", var: "x" }; }
+$fn: x_277_f() -> EigText { $ret EigText { kind: 7, text: "Residual norms in Lanczos", var: "x" }; }
+$fn: x_278_f() -> EigText { $ret EigText { kind: 7, text: "Dense nonsymmetric eigenvalues (QR)", var: "x" }; }
+$fn: x_279_f() -> EigText { $ret EigText { kind: 7, text: "Dense symmetric eigenvalues", var: "x" }; }
+$fn: x_280_f() -> EigText { $ret EigText { kind: 7, text: "Dense SVD (Golub-Kahan-Reinsch, m >= n)", var: "x" }; }
+$fn: x_281_f() -> EigText { $ret EigText { kind: 7, text: "Power iteration vs Lanczos", var: "x" }; }
+$fn: x_282_f() -> EigText { $ret EigText { kind: 7, text: "QZ algorithm", var: "x" }; }
+$fn: x_283_f() -> EigText { $ret EigText { kind: 7, text: "Cost of matrix-vector based eigen solvers", var: "x" }; }
+$fn: x_284_f() -> EigText { $ret EigText { kind: 7, text: "Wigner semicircle law", var: "x" }; }
+$fn: x_285_f() -> EigText { $ret EigText { kind: 7, text: "Semicircle moments", var: "x" }; }
+$fn: x_286_f() -> EigText { $ret EigText { kind: 7, text: "Semicircle Stieltjes transform", var: "x" }; }
+$fn: x_287_f() -> EigText { $ret EigText { kind: 7, text: "Edge of the semicircle", var: "x" }; }
+$fn: x_291_f() -> EigText { $ret EigText { kind: 7, text: "Dyson index beta", var: "x" }; }
+$fn: x_292_f() -> EigText { $ret EigText { kind: 7, text: "Dumitriu-Edelman beta-Hermite model", var: "x" }; }
+$fn: x_293_f() -> EigText { $ret EigText { kind: 7, text: "Wigner surmise (beta = 1, 2, 4)", var: "x" }; }
+$fn: x_294_f() -> EigText { $ret EigText { kind: 7, text: "Poisson spacing", var: "x" }; }
+$fn: x_296_f() -> EigText { $ret EigText { kind: 7, text: "Dyson Brownian motion", var: "x" }; }
+$fn: x_297_f() -> EigText { $ret EigText { kind: 7, text: "Sine kernel (bulk universality, GUE)", var: "x" }; }
+$fn: x_298_f() -> EigText { $ret EigText { kind: 7, text: "Tracy-Widom law", var: "x" }; }
+$fn: x_299_f() -> EigText { $ret EigText { kind: 7, text: "Tracy-Widom F_2 as Fredholm determinant", var: "x" }; }
+$fn: x_300_f() -> EigText { $ret EigText { kind: 7, text: "Tracy-Widom means", var: "x" }; }
+$fn: x_301_f() -> EigText { $ret EigText { kind: 7, text: "Global level density (GUE, finite n)", var: "x" }; }
+$fn: x_302_f() -> EigText { $ret EigText { kind: 7, text: "Eigenvector delocalization", var: "x" }; }
+$fn: x_303_f() -> EigText { $ret EigText { kind: 7, text: "Circular ensembles (CUE/COE/CSE)", var: "x" }; }
+$fn: x_304_f() -> EigText { $ret EigText { kind: 7, text: "CUE spacing and Montgomery-Odlyzko", var: "x" }; }
+$fn: x_305_f() -> EigText { $ret EigText { kind: 7, text: "Haar unitary traces", var: "x" }; }
+$fn: x_307_f() -> EigText { $ret EigText { kind: 7, text: "Marchenko-Pastur law", var: "x" }; }
+$fn: x_308_f() -> EigText { $ret EigText { kind: 7, text: "MP moments", var: "x" }; }
+$fn: x_309_f() -> EigText { $ret EigText { kind: 7, text: "MP Stieltjes transform", var: "x" }; }
+$fn: x_310_f() -> EigText { $ret EigText { kind: 7, text: "Bai-Yin edge", var: "x" }; }
+$fn: x_311_f() -> EigText { $ret EigText { kind: 7, text: "Tracy-Widom for Wishart (Johnstone)", var: "x" }; }
+$fn: x_312_f() -> EigText { $ret EigText { kind: 7, text: "Spiked covariance (BBP transition)", var: "x" }; }
+$fn: x_313_f() -> EigText { $ret EigText { kind: 7, text: "Baik-Ben Arous-Peche transition", var: "x" }; }
+$fn: x_314_f() -> EigText { $ret EigText { kind: 7, text: "Wishart eigenvalue density", var: "x" }; }
+$fn: x_315_f() -> EigText { $ret EigText { kind: 7, text: "Condition number of Gaussian matrices (Edelman)", var: "x" }; }
+$fn: x_316_f() -> EigText { $ret EigText { kind: 7, text: "Smallest singular value of square Gaussian", var: "x" }; }
+$fn: x_317_f() -> EigText { $ret EigText { kind: 7, text: "Free probability: free convolution", var: "x" }; }
+$fn: x_318_f() -> EigText { $ret EigText { kind: 7, text: "Free multiplicative convolution", var: "x" }; }
+$fn: x_319_f() -> EigText { $ret EigText { kind: 7, text: "Circular law (Ginibre)", var: "x" }; }
+$fn: x_320_f() -> EigText { $ret EigText { kind: 7, text: "Ginibre ensemble density", var: "x" }; }
+$fn: x_321_f() -> EigText { $ret EigText { kind: 7, text: "Elliptic law", var: "x" }; }
+$fn: x_322_f() -> EigText { $ret EigText { kind: 7, text: "Single ring theorem (Guionnet-Krishnapur-Zeitouni)", var: "x" }; }
+$fn: x_323_f() -> EigText { $ret EigText { kind: 7, text: "Girko Hermitization / Brown measure", var: "x" }; }
+$fn: x_324_f() -> EigText { $ret EigText { kind: 7, text: "Random walk / sparse graph: Kesten-McKay law", var: "x" }; }
+$fn: x_325_f() -> EigText { $ret EigText { kind: 7, text: "Friedman Theorem", var: "x" }; }
+$fn: x_326_f() -> EigText { $ret EigText { kind: 7, text: "Erdos-Renyi G(n, p)", var: "x" }; }
+$fn: x_327_f() -> EigText { $ret EigText { kind: 7, text: "Band matrices (Anderson-type transition)", var: "x" }; }
+$fn: x_328_f() -> EigText { $ret EigText { kind: 7, text: "Anderson localization (1D)", var: "x" }; }
+$fn: x_329_f() -> EigText { $ret EigText { kind: 7, text: "Matrix concentration (Tropp)", var: "x" }; }
+$fn: x_330_f() -> EigText { $ret EigText { kind: 7, text: "Gaussian matrix norm", var: "x" }; }
+$fn: x_331_f() -> EigText { $ret EigText { kind: 7, text: "Marchenko-Pastur singular values", var: "x" }; }
+$fn: x_332_f() -> EigText { $ret EigText { kind: 7, text: "Random projection (JL) spectrum", var: "x" }; }
+$fn: x_333_f() -> EigText { $ret EigText { kind: 7, text: "Free semicircular / Catalan connection", var: "x" }; }
+
+$export: $all;

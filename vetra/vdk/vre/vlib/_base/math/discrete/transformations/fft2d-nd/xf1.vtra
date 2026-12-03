@@ -1,0 +1,296 @@
+$lang: 6;
+# ============================================================================
+# xf1 (discrete/transformations/fft2d-nd)
+# ============================================================================
+$import: ./t::{ FftndText, FftndPipe };
+$import: ./bd;
+$import: ../../../../../stdlib/math/core;
+
+$fn: x_1_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret p[0]; }
+$fn: x_27_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_decimation_1(p[0]); }
+$fn: x_60_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_autocorrelation_2((p[1] - p[0]), p[2]); }
+$fn: x_98_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cos_f64(((2.0 * MATH_PI) * (((p[3] * p[2]) / p[0]) + ((p[4] * x) / p[1])))); }
+$fn: x_99_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_sin_f64(((2.0 * MATH_PI) * (((p[3] * p[2]) / p[0]) + ((p[4] * x) / p[1])))); }
+$fn: x_100_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_cos_f64(((((2.0 * MATH_PI) * p[3]) * p[2]) / p[0])) * math_cos_f64(((((2.0 * MATH_PI) * p[4]) * x) / p[1]))); }
+$fn: x_220_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - p[1]); }
+$fn: x_2_f() -> FftndText { $ret FftndText { kind: 7, text: "Circular shift", var: "x" }; }
+$fn: x_3_f() -> FftndText { $ret FftndText { kind: 7, text: "Frequency shift (modulation)", var: "x" }; }
+$fn: x_4_f() -> FftndText { $ret FftndText { kind: 7, text: "Modulation by cosine", var: "x" }; }
+$fn: x_5_f() -> FftndText { $ret FftndText { kind: 7, text: "Modulation by (-1)**(m+n)", var: "x" }; }
+$fn: x_6_f() -> FftndText { $ret FftndText { kind: 7, text: "Modulation by (-1)**m only", var: "x" }; }
+$fn: x_7_f() -> FftndText { $ret FftndText { kind: 7, text: "Reflection through the origin", var: "x" }; }
+$fn: x_8_f() -> FftndText { $ret FftndText { kind: 7, text: "Single-axis reflection", var: "x" }; }
+$fn: x_9_f() -> FftndText { $ret FftndText { kind: 7, text: "Complex conjugation", var: "x" }; }
+$fn: x_10_f() -> FftndText { $ret FftndText { kind: 7, text: "Conjugate reflection", var: "x" }; }
+$fn: x_11_f() -> FftndText { $ret FftndText { kind: 7, text: "Transposition (any M, N)", var: "x" }; }
+$fn: x_12_f() -> FftndText { $ret FftndText { kind: 7, text: "Duality (double transform)", var: "x" }; }
+$fn: x_13_f() -> FftndText { $ret FftndText { kind: 7, text: "Fourth power", var: "x" }; }
+$fn: x_14_f() -> FftndText { $ret FftndText { kind: 7, text: "Real part", var: "x" }; }
+$fn: x_15_f() -> FftndText { $ret FftndText { kind: 7, text: "Imaginary part", var: "x" }; }
+$fn: x_16_f() -> FftndText { $ret FftndText { kind: 7, text: "Even part", var: "x" }; }
+$fn: x_17_f() -> FftndText { $ret FftndText { kind: 7, text: "Odd part", var: "x" }; }
+$fn: x_18_f() -> FftndText { $ret FftndText { kind: 7, text: "Real even array", var: "x" }; }
+$fn: x_19_f() -> FftndText { $ret FftndText { kind: 7, text: "Real odd array", var: "x" }; }
+$fn: x_20_f() -> FftndText { $ret FftndText { kind: 7, text: "Real part even part theorem", var: "x" }; }
+$fn: x_22_f() -> FftndText { $ret FftndText { kind: 7, text: "Row sum", var: "x" }; }
+$fn: x_23_f() -> FftndText { $ret FftndText { kind: 7, text: "Column sum", var: "x" }; }
+$fn: x_24_f() -> FftndText { $ret FftndText { kind: 7, text: "Value at the origin", var: "x" }; }
+$fn: x_25_f() -> FftndText { $ret FftndText { kind: 7, text: "Alternating sum", var: "x" }; }
+$fn: x_26_f() -> FftndText { $ret FftndText { kind: 7, text: "Zero-insertion upsampling", var: "x" }; }
+$fn: x_28_f() -> FftndText { $ret FftndText { kind: 7, text: "Row-only decimation", var: "x" }; }
+$fn: x_29_f() -> FftndText { $ret FftndText { kind: 7, text: "Polyphase components", var: "x" }; }
+$fn: x_30_f() -> FftndText { $ret FftndText { kind: 7, text: "Pixel replication", var: "x" }; }
+$fn: x_31_f() -> FftndText { $ret FftndText { kind: 7, text: "Trigonometric interpolation (odd M, N)", var: "x" }; }
+$fn: x_32_f() -> FftndText { $ret FftndText { kind: 7, text: "Trigonometric interpolation (even M or N)", var: "x" }; }
+$fn: x_33_f() -> FftndText { $ret FftndText { kind: 7, text: "Fractional shift", var: "x" }; }
+$fn: x_34_f() -> FftndText { $ret FftndText { kind: 7, text: "Spectrum of repeated array", var: "x" }; }
+$fn: x_35_f() -> FftndText { $ret FftndText { kind: 7, text: "Spectrum of a quincunx-supported array", var: "x" }; }
+$fn: x_36_f() -> FftndText { $ret FftndText { kind: 7, text: "Rotation by 90 degrees (map 1)", var: "x" }; }
+$fn: x_37_f() -> FftndText { $ret FftndText { kind: 7, text: "Rotation by 90 degrees (map 2)", var: "x" }; }
+$fn: x_38_f() -> FftndText { $ret FftndText { kind: 7, text: "Rotation by 180 degrees", var: "x" }; }
+$fn: x_39_f() -> FftndText { $ret FftndText { kind: 7, text: "Rotation by 270 degrees", var: "x" }; }
+$fn: x_40_f() -> FftndText { $ret FftndText { kind: 7, text: "Same-sense rule", var: "x" }; }
+$fn: x_41_f() -> FftndText { $ret FftndText { kind: 7, text: "Transposition and anti-transposition", var: "x" }; }
+$fn: x_42_f() -> FftndText { $ret FftndText { kind: 7, text: "Symmetry group", var: "x" }; }
+$fn: x_43_f() -> FftndText { $ret FftndText { kind: 7, text: "Invariant arrays", var: "x" }; }
+$fn: x_44_f() -> FftndText { $ret FftndText { kind: 7, text: "90-degree rotation is undefined on the lattice", var: "x" }; }
+$fn: x_45_f() -> FftndText { $ret FftndText { kind: 7, text: "Reflection group of the rectangle", var: "x" }; }
+$fn: x_46_f() -> FftndText { $ret FftndText { kind: 7, text: "Continuous case", var: "x" }; }
+$fn: x_47_f() -> FftndText { $ret FftndText { kind: 7, text: "Discrete case", var: "x" }; }
+$fn: x_48_f() -> FftndText { $ret FftndText { kind: 7, text: "Rotation by three shears", var: "x" }; }
+$fn: x_49_f() -> FftndText { $ret FftndText { kind: 7, text: "Spectral shear identity", var: "x" }; }
+$fn: x_50_f() -> FftndText { $ret FftndText { kind: 7, text: "Anisotropic leakage after rotation", var: "x" }; }
+$fn: x_52_f() -> FftndText { $ret FftndText { kind: 7, text: "Generalised Parseval", var: "x" }; }
+$fn: x_53_f() -> FftndText { $ret FftndText { kind: 7, text: "Unitary scaling", var: "x" }; }
+$fn: x_54_f() -> FftndText { $ret FftndText { kind: 7, text: "Mean and variance", var: "x" }; }
+$fn: x_55_f() -> FftndText { $ret FftndText { kind: 7, text: "Circular convolution definition", var: "x" }; }
+$fn: x_56_f() -> FftndText { $ret FftndText { kind: 7, text: "Convolution theorem", var: "x" }; }
+$fn: x_57_f() -> FftndText { $ret FftndText { kind: 7, text: "Product theorem (dual)", var: "x" }; }
+$fn: x_58_f() -> FftndText { $ret FftndText { kind: 7, text: "Circular cross-correlation definition", var: "x" }; }
+$fn: x_59_f() -> FftndText { $ret FftndText { kind: 7, text: "Correlation theorem", var: "x" }; }
+$fn: x_61_f() -> FftndText { $ret FftndText { kind: 7, text: "Convolution with a delta", var: "x" }; }
+$fn: x_62_f() -> FftndText { $ret FftndText { kind: 7, text: "Commutativity, associativity", var: "x" }; }
+$fn: x_63_f() -> FftndText { $ret FftndText { kind: 7, text: "Identity element", var: "x" }; }
+$fn: x_64_f() -> FftndText { $ret FftndText { kind: 7, text: "Spectrum of the convolution inverse", var: "x" }; }
+$fn: x_65_f() -> FftndText { $ret FftndText { kind: 7, text: "Convolution of two real arrays", var: "x" }; }
+$fn: x_66_f() -> FftndText { $ret FftndText { kind: 7, text: "Sum of a convolution", var: "x" }; }
+$fn: x_67_f() -> FftndText { $ret FftndText { kind: 7, text: "Convolution power", var: "x" }; }
+$fn: x_68_f() -> FftndText { $ret FftndText { kind: 7, text: "Linear versus circular", var: "x" }; }
+$fn: x_69_f() -> FftndText { $ret FftndText { kind: 7, text: "Exact padding rule", var: "x" }; }
+$fn: x_70_f() -> FftndText { $ret FftndText { kind: 7, text: "Wrapped region of a short circular convolution", var: "x" }; }
+$fn: x_71_f() -> FftndText { $ret FftndText { kind: 7, text: "Overlap-save in 2D", var: "x" }; }
+$fn: x_72_f() -> FftndText { $ret FftndText { kind: 7, text: "Overlap-add in 2D", var: "x" }; }
+$fn: x_73_f() -> FftndText { $ret FftndText { kind: 7, text: "Cost of FFT convolution", var: "x" }; }
+$fn: x_74_f() -> FftndText { $ret FftndText { kind: 7, text: "Cost of direct convolution", var: "x" }; }
+$fn: x_75_f() -> FftndText { $ret FftndText { kind: 7, text: "Separable kernel direct cost", var: "x" }; }
+$fn: x_76_f() -> FftndText { $ret FftndText { kind: 7, text: "Backward difference along axis 0", var: "x" }; }
+$fn: x_77_f() -> FftndText { $ret FftndText { kind: 7, text: "Backward difference along axis 1", var: "x" }; }
+$fn: x_78_f() -> FftndText { $ret FftndText { kind: 7, text: "Forward difference", var: "x" }; }
+$fn: x_79_f() -> FftndText { $ret FftndText { kind: 7, text: "Central difference along axis 0", var: "x" }; }
+$fn: x_80_f() -> FftndText { $ret FftndText { kind: 7, text: "Second difference along axis 0", var: "x" }; }
+$fn: x_81_f() -> FftndText { $ret FftndText { kind: 7, text: "5-point Laplacian", var: "x" }; }
+$fn: x_82_f() -> FftndText { $ret FftndText { kind: 7, text: "Biharmonic (squared 5-point Laplacian)", var: "x" }; }
+$fn: x_83_f() -> FftndText { $ret FftndText { kind: 7, text: "Mixed difference", var: "x" }; }
+$fn: x_84_f() -> FftndText { $ret FftndText { kind: 7, text: "Image gradient energy", var: "x" }; }
+$fn: x_85_f() -> FftndText { $ret FftndText { kind: 7, text: "Summation operator", var: "x" }; }
+$fn: x_86_f() -> FftndText { $ret FftndText { kind: 7, text: "First derivative (odd M)", var: "x" }; }
+$fn: x_87_f() -> FftndText { $ret FftndText { kind: 7, text: "First derivative (even M)", var: "x" }; }
+$fn: x_88_f() -> FftndText { $ret FftndText { kind: 7, text: "Second derivative", var: "x" }; }
+$fn: x_89_f() -> FftndText { $ret FftndText { kind: 7, text: "Gradient and Laplacian", var: "x" }; }
+$fn: x_90_f() -> FftndText { $ret FftndText { kind: 7, text: "Spectral Poisson solve", var: "x" }; }
+$fn: x_91_f() -> FftndText { $ret FftndText { kind: 7, text: "Finite-difference Poisson solve", var: "x" }; }
+$fn: x_92_f() -> FftndText { $ret FftndText { kind: 7, text: "Divergence-free projection", var: "x" }; }
+$fn: x_93_f() -> FftndText { $ret FftndText { kind: 7, text: "Hilbert-type operators", var: "x" }; }
+$fn: x_94_f() -> FftndText { $ret FftndText { kind: 7, text: "delta[m-a]*delta[n-b] (shifted impulse)", var: "x" }; }
+$fn: x_95_f() -> FftndText { $ret FftndText { kind: 7, text: "delta[m]*delta[n] (origin impulse)", var: "x" }; }
+$fn: x_96_f() -> FftndText { $ret FftndText { kind: 7, text: "constant c", var: "x" }; }
+$fn: x_97_f() -> FftndText { $ret FftndText { kind: 7, text: "e**(2*pi*i*(p*m/M + q*n/N)) (integer p, q)", var: "x" }; }
+$fn: x_101_f() -> FftndText { $ret FftndText { kind: 7, text: "e**(2*pi*i*(f1*m + f2*n)) (non-integer frequencies)", var: "x" }; }
+$fn: x_102_f() -> FftndText { $ret FftndText { kind: 7, text: "Single-axis tone: e**(2*pi*i*p*m/M) (constant in n)", var: "x" }; }
+$fn: x_103_f() -> FftndText { $ret FftndText { kind: 7, text: "(-1)**(m+n) (checkerboard, M and N even)", var: "x" }; }
+$fn: x_104_f() -> FftndText { $ret FftndText { kind: 7, text: "(-1)**m (horizontal stripes, M even)", var: "x" }; }
+$fn: x_105_f() -> FftndText { $ret FftndText { kind: 7, text: "(-1)**n (vertical stripes, N even)", var: "x" }; }
+$fn: x_106_f() -> FftndText { $ret FftndText { kind: 7, text: "Impulse comb: 1 if p divides m and q divides n (p divides M, q divides N)", var: "x" }; }
+$fn: x_107_f() -> FftndText { $ret FftndText { kind: 7, text: "Impulse comb in one axis only", var: "x" }; }
+$fn: x_108_f() -> FftndText { $ret FftndText { kind: 7, text: "delta[m] (horizontal line through the origin, constant in n)", var: "x" }; }
+$fn: x_109_f() -> FftndText { $ret FftndText { kind: 7, text: "delta[n] (vertical line through the origin, constant in m)", var: "x" }; }
+$fn: x_110_f() -> FftndText { $ret FftndText { kind: 7, text: "Cross: 1 if m = 0 or n = 0", var: "x" }; }
+$fn: x_111_f() -> FftndText { $ret FftndText { kind: 7, text: "Main diagonal delta[(m-n) mod N] (M = N)", var: "x" }; }
+$fn: x_112_f() -> FftndText { $ret FftndText { kind: 7, text: "Anti-diagonal delta[(m+n) mod N] (M = N)", var: "x" }; }
+$fn: x_113_f() -> FftndText { $ret FftndText { kind: 7, text: "Discrete line n = s*m mod N (M = N, integer s)", var: "x" }; }
+$fn: x_114_f() -> FftndText { $ret FftndText { kind: 7, text: "Offset discrete line delta[(n - s*m - t) mod N] (M = N)", var: "x" }; }
+$fn: x_115_f() -> FftndText { $ret FftndText { kind: 7, text: "Vertical step edge: 1 if n < N/2, else 0 (N even), constant in m", var: "x" }; }
+$fn: x_116_f() -> FftndText { $ret FftndText { kind: 7, text: "Half-plane step along m: 1 if m < M/2 (M even)", var: "x" }; }
+$fn: x_117_f() -> FftndText { $ret FftndText { kind: 7, text: "Row ramp x[m,n] = m", var: "x" }; }
+$fn: x_118_f() -> FftndText { $ret FftndText { kind: 7, text: "Separable geometric array a**(m+n)", var: "x" }; }
+$fn: x_119_f() -> FftndText { $ret FftndText { kind: 7, text: "Discrete exponential in m only a**m (constant in n)", var: "x" }; }
+$fn: x_120_f() -> FftndText { $ret FftndText { kind: 7, text: "Fine detail edge: delta[m]*delta[n] - delta[m-1]*delta[n]", var: "x" }; }
+$fn: x_121_f() -> FftndText { $ret FftndText { kind: 7, text: "Rectangle: 1 for 0 <= m < a, 0 <= n < b", var: "x" }; }
+$fn: x_122_f() -> FftndText { $ret FftndText { kind: 7, text: "Rectangle centred at the origin (odd widths 2a+1, 2b+1 with circular wrap)", var: "x" }; }
+$fn: x_123_f() -> FftndText { $ret FftndText { kind: 7, text: "3D box: 1 for 0 <= a1 < p, 0 <= b1 < q, 0 <= c1 < r", var: "x" }; }
+$fn: x_124_f() -> FftndText { $ret FftndText { kind: 7, text: "3D plane impulse delta[a] (constant in b, c)", var: "x" }; }
+$fn: x_125_f() -> FftndText { $ret FftndText { kind: 7, text: "3D line impulse delta[a]*delta[b] (constant in c)", var: "x" }; }
+$fn: x_126_f() -> FftndText { $ret FftndText { kind: 7, text: "3D plane wave e**(2*pi*i*(p*a/A + q*b/B + r*c/C))", var: "x" }; }
+$fn: x_127_f() -> FftndText { $ret FftndText { kind: 7, text: "3D constant c", var: "x" }; }
+$fn: x_128_f() -> FftndText { $ret FftndText { kind: 7, text: "3D checkerboard (-1)**(a+b+c) (A, B, C even)", var: "x" }; }
+$fn: x_129_f() -> FftndText { $ret FftndText { kind: 7, text: "Separable triangle: box_a ** box_a in each axis", var: "x" }; }
+$fn: x_130_f() -> FftndText { $ret FftndText { kind: 7, text: "Box of side a convolved r times", var: "x" }; }
+$fn: x_131_f() -> FftndText { $ret FftndText { kind: 7, text: "Ideal rectangular low-pass kernel (spectrum 1 on abs(k~) <= a, abs(l~) <= b)", var: "x" }; }
+$fn: x_132_f() -> FftndText { $ret FftndText { kind: 7, text: "Periodized separable Gaussian g[m,n] = sum_(j1,j2) exp(-((m+j1*M)**2 + (n+j2*N)**2)/(2*s**2))", var: "x" }; }
+$fn: x_133_f() -> FftndText { $ret FftndText { kind: 7, text: "1D factor of the periodized Gaussian (size P, width s)", var: "x" }; }
+$fn: x_134_f() -> FftndText { $ret FftndText { kind: 7, text: "Gaussian is its own transform class", var: "x" }; }
+$fn: x_135_f() -> FftndText { $ret FftndText { kind: 7, text: "Anisotropic Gaussian aligned with the axes", var: "x" }; }
+$fn: x_136_f() -> FftndText { $ret FftndText { kind: 7, text: "Rotated anisotropic Gaussian", var: "x" }; }
+$fn: x_137_f() -> FftndText { $ret FftndText { kind: 7, text: "2D chirp exp(i*pi*(m**2 + n**2)/N), M = N even", var: "x" }; }
+$fn: x_138_f() -> FftndText { $ret FftndText { kind: 7, text: "1D factor of the chirp (size P even)", var: "x" }; }
+$fn: x_139_f() -> FftndText { $ret FftndText { kind: 7, text: "Sampled disc: 1 if m**2 + n**2 <= R**2 (centred indices)", var: "x" }; }
+$fn: x_140_f() -> FftndText { $ret FftndText { kind: 7, text: "Continuous disc transform", var: "x" }; }
+$fn: x_141_f() -> FftndText { $ret FftndText { kind: 7, text: "Sampled ring and annulus", var: "x" }; }
+$fn: x_142_f() -> FftndText { $ret FftndText { kind: 7, text: "Radial spectrum of a radial array", var: "x" }; }
+$fn: x_143_f() -> FftndText { $ret FftndText { kind: 7, text: "2x2 array [[a,b],[c,d]]", var: "x" }; }
+$fn: x_144_f() -> FftndText { $ret FftndText { kind: 7, text: "2x2 array [[1,1],[1,1]]", var: "x" }; }
+$fn: x_145_f() -> FftndText { $ret FftndText { kind: 7, text: "2x2 array [[1,0],[0,0]]", var: "x" }; }
+$fn: x_146_f() -> FftndText { $ret FftndText { kind: 7, text: "2x2 checkerboard [[1,-1],[-1,1]]", var: "x" }; }
+$fn: x_147_f() -> FftndText { $ret FftndText { kind: 7, text: "3x3 box of ones", var: "x" }; }
+$fn: x_148_f() -> FftndText { $ret FftndText { kind: 7, text: "3x3 array [[1,1,1],[1,0,1],[1,1,1]] (ones with a hole at (1,1))", var: "x" }; }
+$fn: x_149_f() -> FftndText { $ret FftndText { kind: 7, text: "1xN row [x_0..x_(N-1)]", var: "x" }; }
+$fn: x_150_f() -> FftndText { $ret FftndText { kind: 7, text: "Kronecker of two 1D arrays a (length M) and b (length N)", var: "x" }; }
+$fn: x_151_f() -> FftndText { $ret FftndText { kind: 7, text: "4x4 array x[m,n] = m + n", var: "x" }; }
+$fn: x_152_f() -> FftndText { $ret FftndText { kind: 7, text: "3x3 box, taps 1/9", var: "x" }; }
+$fn: x_153_f() -> FftndText { $ret FftndText { kind: 7, text: "(2a+1)x(2b+1) box, taps 1/((2a+1)(2b+1))", var: "x" }; }
+$fn: x_154_f() -> FftndText { $ret FftndText { kind: 7, text: "3x3 box at the Nyquist corner (M, N even, k = M/2, l = N/2)", var: "x" }; }
+$fn: x_155_f() -> FftndText { $ret FftndText { kind: 7, text: "Binomial 3x3, taps [1,2,1]x[1,2,1]/16", var: "x" }; }
+$fn: x_156_f() -> FftndText { $ret FftndText { kind: 7, text: "Binomial 5x5, taps [1,4,6,4,1]x[1,4,6,4,1]/256", var: "x" }; }
+$fn: x_157_f() -> FftndText { $ret FftndText { kind: 7, text: "Binomial of even order r (taps C(r,j)/2**r centred) per axis", var: "x" }; }
+$fn: x_158_f() -> FftndText { $ret FftndText { kind: 7, text: "Two-tap average [1,1]/2 per axis (half-pixel shift, bilinear interpolation midpoint)", var: "x" }; }
+$fn: x_159_f() -> FftndText { $ret FftndText { kind: 7, text: "Pillbox/uniform line of L taps along the axis 1 (horizontal motion blur)", var: "x" }; }
+$fn: x_160_f() -> FftndText { $ret FftndText { kind: 7, text: "Diagonal motion blur of L taps (j,j), M = N", var: "x" }; }
+$fn: x_161_f() -> FftndText { $ret FftndText { kind: 7, text: "Periodized Gaussian of standard deviation s per axis", var: "x" }; }
+$fn: x_162_f() -> FftndText { $ret FftndText { kind: 7, text: "Gaussian smoothing in the frequency domain", var: "x" }; }
+$fn: x_163_f() -> FftndText { $ret FftndText { kind: 7, text: "Gaussian OTF as a function of radial frequency", var: "x" }; }
+$fn: x_164_f() -> FftndText { $ret FftndText { kind: 7, text: "Cascade rule", var: "x" }; }
+$fn: x_165_f() -> FftndText { $ret FftndText { kind: 7, text: "Central difference along axis 1: y = (x[m,n+1] - x[m,n-1])/2", var: "x" }; }
+$fn: x_166_f() -> FftndText { $ret FftndText { kind: 7, text: "Forward difference along axis 1: y = x[m,n+1] - x[m,n]", var: "x" }; }
+$fn: x_167_f() -> FftndText { $ret FftndText { kind: 7, text: "Backward difference along axis 1: y = x[m,n] - x[m,n-1]", var: "x" }; }
+$fn: x_168_f() -> FftndText { $ret FftndText { kind: 7, text: "Sobel gradient (axis 1): y = x[m,n+1]-x[m,n-1] smoothed by [1,2,1] along axis 0", var: "x" }; }
+$fn: x_169_f() -> FftndText { $ret FftndText { kind: 7, text: "Sobel mask [[-1,0,1],[-2,0,2],[-1,0,1]] applied as a correlation y[m,n] = sum_(a,b) mask[a,b]*x[m+a,n+b] (rows a, columns b)", var: "x" }; }
+$fn: x_170_f() -> FftndText { $ret FftndText { kind: 7, text: "Prewitt gradient (axis 1): smoothing [1,1,1] along axis 0, taps [1,1,1] x [1,0,-1]", var: "x" }; }
+$fn: x_171_f() -> FftndText { $ret FftndText { kind: 7, text: "Scharr gradient: smoothing [3,10,3] along axis 0, taps [3,10,3] x [1,0,-1]", var: "x" }; }
+$fn: x_172_f() -> FftndText { $ret FftndText { kind: 7, text: "Roberts cross kernel [[1,0],[0,-1]] (taps at (0,0) and (1,1))", var: "x" }; }
+$fn: x_173_f() -> FftndText { $ret FftndText { kind: 7, text: "Roberts cross kernel [[0,1],[-1,0]] (taps at (0,1) and (1,0))", var: "x" }; }
+$fn: x_174_f() -> FftndText { $ret FftndText { kind: 7, text: "Gradient magnitude from the two Sobel masks", var: "x" }; }
+$fn: x_175_f() -> FftndText { $ret FftndText { kind: 7, text: "Sobel smoothing/differentiation split", var: "x" }; }
+$fn: x_176_f() -> FftndText { $ret FftndText { kind: 7, text: "Sobel response at low frequency", var: "x" }; }
+$fn: x_177_f() -> FftndText { $ret FftndText { kind: 7, text: "Second difference along axis 0: x[m+1,n] - 2*x[m,n] + x[m-1,n]", var: "x" }; }
+$fn: x_178_f() -> FftndText { $ret FftndText { kind: 7, text: "4-neighbour Laplacian [[0,1,0],[1,-4,1],[0,1,0]]", var: "x" }; }
+$fn: x_179_f() -> FftndText { $ret FftndText { kind: 7, text: "8-neighbour Laplacian [[1,1,1],[1,-8,1],[1,1,1]]", var: "x" }; }
+$fn: x_180_f() -> FftndText { $ret FftndText { kind: 7, text: "Isotropic 9-point Laplacian (1/6)*[[1,4,1],[4,-20,4],[1,4,1]]", var: "x" }; }
+$fn: x_181_f() -> FftndText { $ret FftndText { kind: 7, text: "Laplacian at Nyquist corner", var: "x" }; }
+$fn: x_182_f() -> FftndText { $ret FftndText { kind: 7, text: "Laplacian at DC", var: "x" }; }
+$fn: x_183_f() -> FftndText { $ret FftndText { kind: 7, text: "Mixed second derivative (central): (x[m+1,n+1]-x[m+1,n-1]-x[m-1,n+1]+x[m-1,n-1])/4", var: "x" }; }
+$fn: x_184_f() -> FftndText { $ret FftndText { kind: 7, text: "Hessian multipliers (central, per sample spacing 1)", var: "x" }; }
+$fn: x_185_f() -> FftndText { $ret FftndText { kind: 7, text: "3D 7-point Laplacian", var: "x" }; }
+$fn: x_186_f() -> FftndText { $ret FftndText { kind: 7, text: "3x3x3 box (taps 1/27)", var: "x" }; }
+$fn: x_187_f() -> FftndText { $ret FftndText { kind: 7, text: "Modified wave number of the 5-point scheme", var: "x" }; }
+$fn: x_188_f() -> FftndText { $ret FftndText { kind: 7, text: "Unsharp masking y = x + a*(x - box3*x)", var: "x" }; }
+$fn: x_189_f() -> FftndText { $ret FftndText { kind: 7, text: "General unsharp mask y = x + a*(x - h_lp*x)", var: "x" }; }
+$fn: x_190_f() -> FftndText { $ret FftndText { kind: 7, text: "Laplacian sharpening y = x - c*Laplacian_4(x)", var: "x" }; }
+$fn: x_191_f() -> FftndText { $ret FftndText { kind: 7, text: "High-boost filtering y = A*x - h_lp*x", var: "x" }; }
+$fn: x_192_f() -> FftndText { $ret FftndText { kind: 7, text: "High-frequency emphasis in the frequency domain", var: "x" }; }
+$fn: x_193_f() -> FftndText { $ret FftndText { kind: 7, text: "Uniform (pillbox) defocus disc of diameter d", var: "x" }; }
+$fn: x_194_f() -> FftndText { $ret FftndText { kind: 7, text: "Gaussian blur of standard deviation s", var: "s" }; }
+$fn: x_195_f() -> FftndText { $ret FftndText { kind: 7, text: "Diffraction-limited incoherent OTF (circular pupil), nu = rho/rho_c with cutoff rho_c = 2*NA/lambda", var: "x" }; }
+$fn: x_196_f() -> FftndText { $ret FftndText { kind: 7, text: "Linear motion blur of length L pixels at angle theta0 (small angles on the grid)", var: "x" }; }
+$fn: x_197_f() -> FftndText { $ret FftndText { kind: 7, text: "Atmospheric turbulence (Hufnagel-Stanley / Gonzalez-Woods model)", var: "x" }; }
+$fn: x_198_f() -> FftndText { $ret FftndText { kind: 7, text: "Sinc-weighted exposure model", var: "x" }; }
+$fn: x_199_f() -> FftndText { $ret FftndText { kind: 7, text: "Ideal low-pass", var: "x" }; }
+$fn: x_200_f() -> FftndText { $ret FftndText { kind: 7, text: "Ideal rectangular low-pass (separable)", var: "x" }; }
+$fn: x_201_f() -> FftndText { $ret FftndText { kind: 7, text: "Butterworth low-pass of order n", var: "x" }; }
+$fn: x_202_f() -> FftndText { $ret FftndText { kind: 7, text: "Butterworth at the cutoff", var: "x" }; }
+$fn: x_203_f() -> FftndText { $ret FftndText { kind: 7, text: "Butterworth order n = 1", var: "x" }; }
+$fn: x_204_f() -> FftndText { $ret FftndText { kind: 7, text: "Gaussian low-pass", var: "x" }; }
+$fn: x_205_f() -> FftndText { $ret FftndText { kind: 7, text: "Gaussian with half-amplitude convention", var: "x" }; }
+$fn: x_206_f() -> FftndText { $ret FftndText { kind: 7, text: "Gaussian low-pass spatial kernel", var: "x" }; }
+$fn: x_207_f() -> FftndText { $ret FftndText { kind: 7, text: "Trapezoidal / raised-cosine low-pass", var: "x" }; }
+$fn: x_208_f() -> FftndText { $ret FftndText { kind: 7, text: "Exponential low-pass", var: "x" }; }
+$fn: x_209_f() -> FftndText { $ret FftndText { kind: 7, text: "Cascade of Gaussians", var: "x" }; }
+$fn: x_210_f() -> FftndText { $ret FftndText { kind: 7, text: "Low-pass in space versus frequency", var: "x" }; }
+$fn: x_211_f() -> FftndText { $ret FftndText { kind: 7, text: "Ideal high-pass", var: "x" }; }
+$fn: x_212_f() -> FftndText { $ret FftndText { kind: 7, text: "Butterworth high-pass of order n", var: "x" }; }
+$fn: x_213_f() -> FftndText { $ret FftndText { kind: 7, text: "Gaussian high-pass", var: "x" }; }
+$fn: x_214_f() -> FftndText { $ret FftndText { kind: 7, text: "High-pass complementarity", var: "x" }; }
+$fn: x_215_f() -> FftndText { $ret FftndText { kind: 7, text: "Laplacian in frequency (continuous)", var: "x" }; }
+$fn: x_216_f() -> FftndText { $ret FftndText { kind: 7, text: "High-frequency emphasis", var: "x" }; }
+$fn: x_217_f() -> FftndText { $ret FftndText { kind: 7, text: "Ideal band-reject", var: "x" }; }
+$fn: x_218_f() -> FftndText { $ret FftndText { kind: 7, text: "Butterworth band-reject of order n", var: "x" }; }
+$fn: x_219_f() -> FftndText { $ret FftndText { kind: 7, text: "Gaussian band-reject", var: "x" }; }
+$fn: x_221_f() -> FftndText { $ret FftndText { kind: 7, text: "Notch reject filter", var: "x" }; }
+$fn: x_222_f() -> FftndText { $ret FftndText { kind: 7, text: "Notch pass", var: "x" }; }
+$fn: x_223_f() -> FftndText { $ret FftndText { kind: 7, text: "Butterworth notch pair", var: "x" }; }
+$fn: x_224_f() -> FftndText { $ret FftndText { kind: 7, text: "Use for periodic noise", var: "x" }; }
+$fn: x_225_f() -> FftndText { $ret FftndText { kind: 7, text: "Directional filters", var: "x" }; }
+$fn: x_226_f() -> FftndText { $ret FftndText { kind: 7, text: "Log-Gabor radial response", var: "x" }; }
+$fn: x_227_f() -> FftndText { $ret FftndText { kind: 7, text: "Gabor filter in the frequency domain", var: "x" }; }
+$fn: x_228_f() -> FftndText { $ret FftndText { kind: 7, text: "Sector and fan filters", var: "x" }; }
+$fn: x_229_f() -> FftndText { $ret FftndText { kind: 7, text: "Observation model", var: "x" }; }
+$fn: x_230_f() -> FftndText { $ret FftndText { kind: 7, text: "Inverse filter", var: "x" }; }
+$fn: x_231_f() -> FftndText { $ret FftndText { kind: 7, text: "Pseudo-inverse (truncated inverse)", var: "x" }; }
+$fn: x_232_f() -> FftndText { $ret FftndText { kind: 7, text: "Wiener filter", var: "x" }; }
+$fn: x_233_f() -> FftndText { $ret FftndText { kind: 7, text: "Wiener with constant noise-to-signal ratio", var: "x" }; }
+$fn: x_234_f() -> FftndText { $ret FftndText { kind: 7, text: "Wiener mean squared error per bin", var: "x" }; }
+$fn: x_235_f() -> FftndText { $ret FftndText { kind: 7, text: "Wiener limits", var: "x" }; }
+$fn: x_236_f() -> FftndText { $ret FftndText { kind: 7, text: "Parametric Wiener", var: "x" }; }
+$fn: x_237_f() -> FftndText { $ret FftndText { kind: 7, text: "Constrained least squares (CLS)", var: "x" }; }
+$fn: x_238_f() -> FftndText { $ret FftndText { kind: 7, text: "Tikhonov regularisation", var: "x" }; }
+$fn: x_239_f() -> FftndText { $ret FftndText { kind: 7, text: "Geometric mean filter", var: "x" }; }
+$fn: x_240_f() -> FftndText { $ret FftndText { kind: 7, text: "Matched filter", var: "x" }; }
+$fn: x_241_f() -> FftndText { $ret FftndText { kind: 7, text: "Power spectrum estimation of the signal", var: "x" }; }
+$fn: x_242_f() -> FftndText { $ret FftndText { kind: 7, text: "Autocorrelation matching", var: "x" }; }
+$fn: x_243_f() -> FftndText { $ret FftndText { kind: 7, text: "Spatial kernel of the Wiener filter", var: "x" }; }
+$fn: x_244_f() -> FftndText { $ret FftndText { kind: 7, text: "Output of a filter bank", var: "x" }; }
+$fn: x_245_f() -> FftndText { $ret FftndText { kind: 7, text: "Type 1 (nonuniform points to uniform modes)", var: "x" }; }
+$fn: x_246_f() -> FftndText { $ret FftndText { kind: 7, text: "Type 2 (uniform modes to nonuniform points)", var: "x" }; }
+$fn: x_247_f() -> FftndText { $ret FftndText { kind: 7, text: "Type 3 (nonuniform to nonuniform)", var: "x" }; }
+$fn: x_248_f() -> FftndText { $ret FftndText { kind: 7, text: "Direct cost", var: "x" }; }
+$fn: x_249_f() -> FftndText { $ret FftndText { kind: 7, text: "Type 1", var: "x" }; }
+$fn: x_250_f() -> FftndText { $ret FftndText { kind: 7, text: "Type 2", var: "x" }; }
+$fn: x_251_f() -> FftndText { $ret FftndText { kind: 7, text: "Type 3", var: "x" }; }
+$fn: x_252_f() -> FftndText { $ret FftndText { kind: 7, text: "Total cost (types 1, 2)", var: "x" }; }
+$fn: x_253_f() -> FftndText { $ret FftndText { kind: 7, text: "Exponential of semicircle (ES) kernel", var: "x" }; }
+$fn: x_254_f() -> FftndText { $ret FftndText { kind: 7, text: "ES parameters for sigma_up = 2", var: "x" }; }
+$fn: x_255_f() -> FftndText { $ret FftndText { kind: 7, text: "Error law of the ES kernel", var: "x" }; }
+$fn: x_256_f() -> FftndText { $ret FftndText { kind: 7, text: "Kaiser-Bessel kernel", var: "x" }; }
+$fn: x_257_f() -> FftndText { $ret FftndText { kind: 7, text: "Gaussian kernel", var: "x" }; }
+$fn: x_258_f() -> FftndText { $ret FftndText { kind: 7, text: "Min-max interpolation", var: "x" }; }
+$fn: x_259_f() -> FftndText { $ret FftndText { kind: 7, text: "Limits of double precision", var: "x" }; }
+$fn: x_260_f() -> FftndText { $ret FftndText { kind: 7, text: "Sorting of sources", var: "x" }; }
+$fn: x_261_f() -> FftndText { $ret FftndText { kind: 7, text: "Parallel and GPU spreading", var: "x" }; }
+$fn: x_262_f() -> FftndText { $ret FftndText { kind: 7, text: "Interpolation versus spreading cost", var: "x" }; }
+$fn: x_263_f() -> FftndText { $ret FftndText { kind: 7, text: "Density compensation", var: "x" }; }
+$fn: x_264_f() -> FftndText { $ret FftndText { kind: 7, text: "Toeplitz embedding of the normal operator", var: "x" }; }
+$fn: x_265_f() -> FftndText { $ret FftndText { kind: 7, text: "Inverse NUFFT", var: "x" }; }
+$fn: x_266_f() -> FftndText { $ret FftndText { kind: 7, text: "Polar and pseudo-polar DFT by NUFFT", var: "x" }; }
+$fn: x_267_f() -> FftndText { $ret FftndText { kind: 7, text: "Accuracy check", var: "x" }; }
+$fn: x_268_f() -> FftndText { $ret FftndText { kind: 7, text: "Failure mode", var: "x" }; }
+$fn: x_269_f() -> FftndText { $ret FftndText { kind: 7, text: "Singular kernels in fast summation", var: "x" }; }
+$fn: x_270_f() -> FftndText { $ret FftndText { kind: 7, text: "Periodic constant-coefficient problems", var: "x" }; }
+$fn: x_271_f() -> FftndText { $ret FftndText { kind: 7, text: "Singular Poisson problem", var: "x" }; }
+$fn: x_272_f() -> FftndText { $ret FftndText { kind: 7, text: "Dirichlet boundary conditions", var: "x" }; }
+$fn: x_273_f() -> FftndText { $ret FftndText { kind: 7, text: "Neumann (cell-centred reflexive) conditions", var: "x" }; }
+$fn: x_274_f() -> FftndText { $ret FftndText { kind: 7, text: "Mixed boundary conditions per axis", var: "x" }; }
+$fn: x_275_f() -> FftndText { $ret FftndText { kind: 7, text: "Cyclic reduction and FACR", var: "x" }; }
+$fn: x_276_f() -> FftndText { $ret FftndText { kind: 7, text: "Spectral differentiation error", var: "x" }; }
+$fn: x_277_f() -> FftndText { $ret FftndText { kind: 7, text: "Hockney free-space Poisson", var: "x" }; }
+$fn: x_278_f() -> FftndText { $ret FftndText { kind: 7, text: "Truncated Green's function (Vico, Greengard and Ferrando 2016)", var: "x" }; }
+$fn: x_279_f() -> FftndText { $ret FftndText { kind: 7, text: "James-Lackner and Fourier-Bessel spectral variants", var: "x" }; }
+$fn: x_280_f() -> FftndText { $ret FftndText { kind: 7, text: "BCCB solves", var: "x" }; }
+$fn: x_281_f() -> FftndText { $ret FftndText { kind: 7, text: "BTTB systems by CG", var: "x" }; }
+$fn: x_282_f() -> FftndText { $ret FftndText { kind: 7, text: "Circulant preconditioners", var: "x" }; }
+$fn: x_283_f() -> FftndText { $ret FftndText { kind: 7, text: "Multilevel preconditioning obstruction", var: "x" }; }
+$fn: x_284_f() -> FftndText { $ret FftndText { kind: 7, text: "Fourier-based preconditioners for variable coefficients", var: "x" }; }
+$fn: x_285_f() -> FftndText { $ret FftndText { kind: 7, text: "Orszag 2/3 dealiasing rule", var: "x" }; }
+$fn: x_286_f() -> FftndText { $ret FftndText { kind: 7, text: "Cubic nonlinearities", var: "x" }; }
+$fn: x_287_f() -> FftndText { $ret FftndText { kind: 7, text: "Exponential time differencing (ETDRK4)", var: "x" }; }
+$fn: x_288_f() -> FftndText { $ret FftndText { kind: 7, text: "Integrating factor and split-step", var: "x" }; }
+
+$export: $all;

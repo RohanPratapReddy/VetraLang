@@ -1,0 +1,95 @@
+$lang: 6;
+# ============================================================================
+# engines/dsa/graph_string
+# ============================================================================
+$import: ./types;
+$import: ./containers;
+
+$fn: kruskal_mst(n: uint32, edges: &$list[GraphEdge]) -> int64 {
+    # Sort edges by weight via simple selection/insertion for small-medium graphs
+    $var: $list[GraphEdge] es <- [];
+    $var: uint64 i <- 0;
+    $while (i < edges.len()) { es.push(edges[i]); i <- i + 1; }
+    i <- 1;
+    $while (i < es.len()) {
+        $var: GraphEdge key <- es[i];
+        $var: int64 j <- (i as int64) - 1;
+        $while (j >= 0 && es[j as uint64].w > key.w) {
+            es[(j + 1) as uint64] <- es[j as uint64];
+            j <- j - 1;
+        }
+        es[(j + 1) as uint64] <- key;
+        i <- i + 1;
+    }
+    $var: DisjointSet dsu <- DisjointSet::new(n);
+    $var: int64 total <- 0;
+    i <- 0;
+    $while (i < es.len()) {
+        $var: GraphEdge e <- es[i];
+        $if (dsu.unite(e.u, e.v)) { total <- total + e.w; }
+        i <- i + 1;
+    }
+    $ret total;
+}
+
+$fn: kmp_search(text: str, pat: str) -> int64 {
+    $if (pat.length == 0) { $ret 0; }
+    $if (pat.length > text.length) { $ret -1; }
+    $var: $list[uint64] lps <- [];
+    $var: uint64 i <- 0;
+    $while (i < pat.length) { lps.push(0); i <- i + 1; }
+    $var: uint64 len <- 0;
+    i <- 1;
+    $while (i < pat.length) {
+        $if (pat.byte_at(i) == pat.byte_at(len)) {
+            len <- len + 1;
+            lps[i] <- len;
+            i <- i + 1;
+        } $else {
+            $if (len != 0) { len <- lps[len - 1]; }
+            $else { lps[i] <- 0; i <- i + 1; }
+        }
+    }
+    i <- 0;
+    $var: uint64 j <- 0;
+    $while (i < text.length) {
+        $if (text.byte_at(i) == pat.byte_at(j)) {
+            i <- i + 1;
+            j <- j + 1;
+            $if (j == pat.length) { $ret (i - j) as int64; }
+        } $else {
+            $if (j != 0) { j <- lps[j - 1]; }
+            $else { i <- i + 1; }
+        }
+    }
+    $ret -1;
+}
+
+$fn: z_algorithm(s: str) -> $list[uint64] {
+    $var: uint64 n <- s.length;
+    $var: $list[uint64] z <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { z.push(0); i <- i + 1; }
+    $if (n == 0) { $ret z; }
+    $var: uint64 l <- 0;
+    $var: uint64 r <- 0;
+    i <- 1;
+    $while (i < n) {
+        $if (i <= r) {
+            $var: uint64 cand <- r - i + 1;
+            $if (z[i - l] < cand) { cand <- z[i - l]; }
+            z[i] <- cand;
+        }
+        $while (i + z[i] < n && s.byte_at(z[i]) == s.byte_at(i + z[i])) {
+            z[i] <- z[i] + 1;
+        }
+        $if (i + z[i] > r + 1) {
+            l <- i;
+            r <- i + z[i] - 1;
+        }
+        i <- i + 1;
+    }
+    $ret z;
+}
+
+$export: $all;

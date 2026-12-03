@@ -1,0 +1,21 @@
+$lang: 6;
+# ============================================================================
+# engines/database/fsm
+# ============================================================================
+$import: ./types;
+
+$struct: DbEngineFSM {
+    TxnState state;
+    uint64   txns_committed;
+}
+
+$impl: DbEngineFSM {
+    $fn: new() -> DbEngineFSM { $ret DbEngineFSM { state: TxnState::Active, txns_committed: 0 }; }
+
+    $mtd: commit() -> void {
+        $cslf.state <- TxnState::Committed;
+        $cslf.txns_committed <- $cslf.txns_committed + 1;
+    }
+}
+
+$export: $all;

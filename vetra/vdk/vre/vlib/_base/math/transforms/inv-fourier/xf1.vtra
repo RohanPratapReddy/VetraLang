@@ -1,0 +1,893 @@
+$lang: 6;
+# ============================================================================
+# xf1 (transforms/inv-fourier)
+# ============================================================================
+$import: ./t::{ IfourText, IfourPipe };
+$import: ./bd;
+$import: ../../../../stdlib/math/core;
+
+$fn: x_25_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((0.0 - MATH_PI) * math_abs_f64(x)); }
+$fn: x_26_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((0.0 - 2.0) / math_pow_f64(x, 2.0)); }
+$fn: x_27_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_sqrt_f64(((2.0 * MATH_PI) / math_abs_f64(x))); }
+$fn: x_28_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[0] * math_sin_f64(((x * p[0]) / 2.0))) / ((x * p[0]) / 2.0)); }
+$fn: x_29_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] * math_pow_f64((math_sin_f64(((x * p[0]) / 2.0)) / ((x * p[0]) / 2.0)), 2.0)); }
+$fn: x_37_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_sqrt_f64((MATH_PI / p[0])) * math_exp_f64(((0.0 - math_pow_f64(x, 2.0)) / (4.0 * p[0])))); }
+$fn: x_38_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_exp_f64(((0.0 - math_pow_f64(x, 2.0)) / 2.0)); }
+$fn: x_42_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((MATH_PI / (2.0 * math_pow_f64(p[0], 3.0))) * (1.0 + (p[0] * math_abs_f64(x)))) * math_exp_f64(((0.0 - p[0]) * math_abs_f64(x)))); }
+$fn: x_47_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((MATH_PI / p[0]) * gs_sech_1(((MATH_PI * x) / (2.0 * p[0])))); }
+$fn: x_48_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((MATH_PI * x) / math_pow_f64(p[0], 2.0)) * gs_csch_1(((MATH_PI * x) / (2.0 * p[0])))); }
+$fn: x_51_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((2.0 * gs_rect_1((x / (2.0 * p[0])))) / math_sqrt_f64((math_pow_f64(p[0], 2.0) - math_pow_f64(x, 2.0)))); }
+$fn: x_52_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (MATH_PI / math_sqrt_f64((math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0)))); }
+$fn: x_57_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(p[0], x) * p[1]); }
+$fn: x_62_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((MATH_PI * x) * gs_csch_1((MATH_PI * x))); }
+$fn: x_64_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((MATH_PI * x) * gs_csch_1(((MATH_PI * x) / 2.0))); }
+$fn: x_73_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_exp_f64((0.0 - math_pow_f64(math_abs_f64((p[1] * x)), p[0]))); }
+$fn: x_101_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((2.0 * p[0]) / (math_pow_f64(p[0], 2.0) + math_pow_f64(x, 2.0))); }
+$fn: x_110_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((MATH_PI / p[0]) * math_exp_f64(((0.0 - p[0]) * math_abs_f64(x)))); }
+$fn: x_112_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((2.0 * MATH_PI) * math_exp_f64((p[0] * x))) * fs[0]((0.0 - x))); }
+$fn: x_113_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((2.0 * MATH_PI) * math_exp_f64(((0.0 - p[0]) * x))) * fs[0](x)); }
+$fn: x_123_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_sqrt_f64((MATH_PI / (2.0 * p[0]))) * (math_cos_f64((math_pow_f64(x, 2.0) / (4.0 * p[0]))) + math_sin_f64((math_pow_f64(x, 2.0) / (4.0 * p[0]))))); }
+$fn: x_124_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_sqrt_f64((MATH_PI / (2.0 * p[0]))) * (math_cos_f64((math_pow_f64(x, 2.0) / (4.0 * p[0]))) - math_sin_f64((math_pow_f64(x, 2.0) / (4.0 * p[0]))))); }
+$fn: x_135_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((2.0 / math_sqrt_f64((math_pow_f64(p[0], 2.0) - math_pow_f64(x, 2.0)))) * gs_rect_1((x / (2.0 * p[0])))); }
+$fn: x_141_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((0.0 - MATH_PI) / math_abs_f64(x)) * (1.0 - gs_rect_1((x / (2.0 * p[0]))))); }
+$fn: x_157_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_sqrt_f64(MATH_PI) * math_exp_f64(((0.0 - math_pow_f64(x, 2.0)) / 4.0))); }
+$fn: x_158_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (MATH_PI * gs_rect_1((x / 2.0))); }
+$fn: x_175_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64((math_sin_f64(((x * p[0]) / 2.0)) / ((x * p[0]) / 2.0)), 2.0); }
+$fn: x_181_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((gs_k__1((p[0] / 2.0)) * (math_sqrt_f64(p[0]) * math_abs_f64(x))) * math_pow_f64((math_sqrt_f64(p[0]) * math_abs_f64(x)), (p[0] / 2.0))) / (gs_gamma_1((p[0] / 2.0)) * math_pow_f64(2.0, ((p[0] / 2.0) - 1.0)))); }
+$fn: x_184_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((MATH_PI / p[0]) * gs_rect_1((x / (2.0 * p[0])))); }
+$fn: x_192_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / 2.0) * math_sqrt_f64((MATH_PI / p[0]))) * (math_exp_f64(((0.0 - math_pow_f64((x - p[1]), 2.0)) / (4.0 * p[0]))) + math_exp_f64(((0.0 - math_pow_f64((x + p[1]), 2.0)) / (4.0 * p[0]))))); }
+$fn: x_211_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (MATH_PI * gs_rect_1((x / (2.0 * p[0])))); }
+$fn: x_212_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((MATH_PI * p[0]) * gs_tri_1((x / (2.0 * p[0])))); }
+$fn: x_225_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (2.0 * gs_k_0_1((p[0] * math_abs_f64(x)))); }
+$fn: x_226_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (MATH_PI * gs_j_0_1((p[0] * x))); }
+$fn: x_592_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_ifft_1((gs_fft_1(p[0]) * gs_fft_1(p[1]))); }
+$fn: x_596_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_ifft_nd_1(p[0]); }
+$fn: x_605_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / math_pow_f64((math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0)), 3.0)); }
+$fn: x_607_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(x, 2.0) / math_pow_f64((math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0)), 2.0)); }
+$fn: x_608_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(x, 2.0) / (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))); }
+$fn: x_609_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_pow_f64(x, 2.0) + math_pow_f64(p[1], 2.0)) / (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))); }
+$fn: x_611_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / (math_pow_f64(x, 4.0) + math_pow_f64(p[0], 4.0))); }
+$fn: x_612_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(x, 2.0) / (math_pow_f64(x, 4.0) + math_pow_f64(p[0], 4.0))); }
+$fn: x_613_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / (math_pow_f64(x, 4.0) + (4.0 * math_pow_f64(p[0], 4.0)))); }
+$fn: x_637_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_exp_f64(((0.0 - math_pow_f64(x, 2.0)) / (2.0 * math_pow_f64(p[0], 2.0)))); }
+$fn: x_638_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(x, 2.0) * math_exp_f64(((0.0 - p[0]) * math_pow_f64(x, 2.0)))); }
+$fn: x_640_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_sign_1(x) * math_exp_f64(((0.0 - p[0]) * math_abs_f64(x)))); }
+$fn: x_641_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_abs_f64(x) * math_exp_f64(((0.0 - p[0]) * math_abs_f64(x)))); }
+$fn: x_642_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64(((0.0 - p[0]) * math_abs_f64(x))) * math_cos_f64((p[1] * x))); }
+$fn: x_643_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (fs[0](x) * math_exp_f64(((0.0 - p[0]) * x))); }
+$fn: x_644_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (fs[0]((0.0 - x)) * math_exp_f64((p[0] * x))); }
+$fn: x_647_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_sech_1(x); }
+$fn: x_648_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_sech_1(((MATH_PI * x) / (2.0 * p[0]))); }
+$fn: x_650_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((MATH_PI * x) / math_sinh_f64((MATH_PI * x))); }
+$fn: x_651_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((MATH_PI * x) / math_pow_f64(p[0], 2.0)) / math_sinh_f64(((MATH_PI * x) / (2.0 * p[0])))); }
+$fn: x_657_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / math_sqrt_f64((math_pow_f64(p[0], 2.0) + math_pow_f64(x, 2.0)))); }
+$fn: x_660_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_j_1_1(x) / x); }
+$fn: x_663_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 - math_cos_f64((p[0] * x))) / math_pow_f64(x, 2.0)); }
+$fn: x_664_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 - math_cos_f64((p[0] * x))) / x); }
+$fn: x_667_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (x * math_exp_f64(((0.0 - math_pow_f64(x, 2.0)) / 2.0))); }
+$fn: x_671_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_atan_f64(x); }
+$fn: x_692_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (fs[0](x) * fs[1](x)); }
+$fn: x_695_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret fs[0]((x - p[0])); }
+$fn: x_701_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(x, 2.0) * fs[0](x)); }
+$fn: x_702_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (fs[0](x) / (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))); }
+$fn: x_706_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((fs[0](x) * math_sin_f64(((x * p[0]) / 2.0))) / ((x * p[0]) / 2.0)); }
+$fn: x_709_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (fs[0](x) * gs_sign_1(x)); }
+$fn: x_711_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (fs[0](x) * math_abs_f64(x)); }
+$fn: x_713_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((fs[0](x) * 2.0) * fs[1](x)); }
+$fn: x_714_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (fs[0](p[0]) * math_pow_f64((1.0 + math_pow_f64(p[0], 2.0)), ((0.0 - x) / 2.0))); }
+$fn: x_717_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret fs[0]((0.0 - x)); }
+$fn: x_718_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_conj_1(fs[0](x)); }
+$fn: x_732_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(p[0], x); }
+$fn: x_837_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_ptychography_2(p[0], p[1]); }
+$fn: x_857_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - (gs_lak_1(p[2]) * p[1])); }
+$fn: x_1_f() -> IfourText { $ret IfourText { kind: 7, text: "Dirichlet kernel D_N(t) = sum_(k=-N..N) e**(i*k*t)", var: "x" }; }
+$fn: x_2_f() -> IfourText { $ret IfourText { kind: 7, text: "Continuous Dirichlet kernel (1/(2*pi)) * integral(-W..W) e**(i*w*t) dw", var: "x" }; }
+$fn: x_3_f() -> IfourText { $ret IfourText { kind: 7, text: "Fejer kernel F_N(t) = (1/N) * sum_(n=0..N-1) D_n(t)", var: "x" }; }
+$fn: x_4_f() -> IfourText { $ret IfourText { kind: 7, text: "Continuous Fejer kernel (1/(2*pi)) * integral(-W..W) (1 - |w|/W)*e**(i*w*t) dw", var: "x" }; }
+$fn: x_5_f() -> IfourText { $ret IfourText { kind: 7, text: "Poisson kernel P_r(t) = sum_(n=-inf..inf) r**|n| * e**(i*n*t) (0 <= r < 1)", var: "t" }; }
+$fn: x_6_f() -> IfourText { $ret IfourText { kind: 7, text: "Lanczos sigma-factor (Gibbs damping): sinc(w / W)", var: "x" }; }
+$fn: x_7_f() -> IfourText { $ret IfourText { kind: 7, text: "Raised-cosine spectrum (roll-off beta)", var: "t" }; }
+$fn: x_8_f() -> IfourText { $ret IfourText { kind: 7, text: "Ideal low-pass filter H_LP(w) = rect(w / (2*W))", var: "t" }; }
+$fn: x_9_f() -> IfourText { $ret IfourText { kind: 7, text: "Ideal high-pass filter H_HP(w) = 1 - rect(w / (2*W))", var: "x" }; }
+$fn: x_10_f() -> IfourText { $ret IfourText { kind: 7, text: "Ideal band-pass filter rect((w-w0)/(2W)) + rect((w+w0)/(2W))", var: "t" }; }
+$fn: x_11_f() -> IfourText { $ret IfourText { kind: 7, text: "Ideal Hilbert transformer -i * sign(w)", var: "x" }; }
+$fn: x_12_f() -> IfourText { $ret IfourText { kind: 7, text: "Analytic signal filter 2 * H(w) (1 + sign(w))", var: "x" }; }
+$fn: x_13_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian window e**(-a*w**2) (a > 0)", var: "t" }; }
+$fn: x_14_f() -> IfourText { $ret IfourText { kind: 7, text: "Blackman / Hann / Hamming spectral window", var: "x" }; }
+$fn: x_15_f() -> IfourText { $ret IfourText { kind: 7, text: "2*pi * delta(w)", var: "x" }; }
+$fn: x_17_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(-i*w*t0)", var: "x" }; }
+$fn: x_18_f() -> IfourText { $ret IfourText { kind: 7, text: "i*w", var: "x" }; }
+$fn: x_19_f() -> IfourText { $ret IfourText { kind: 7, text: "(i*w)**n", var: "x" }; }
+$fn: x_20_f() -> IfourText { $ret IfourText { kind: 7, text: "2*pi*i * delta'(w)", var: "t" }; }
+$fn: x_21_f() -> IfourText { $ret IfourText { kind: 7, text: "2*pi * i**n * delta^(n)(w)", var: "t" }; }
+$fn: x_22_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(i*w) + pi*delta(w)", var: "x" }; }
+$fn: x_23_f() -> IfourText { $ret IfourText { kind: 7, text: "2 / (i*w) (P.V.)", var: "t" }; }
+$fn: x_24_f() -> IfourText { $ret IfourText { kind: 7, text: "-i*pi * sign(w)", var: "x" }; }
+$fn: x_30_f() -> IfourText { $ret IfourText { kind: 7, text: "(2*pi/T) * sum_k delta(w - 2*pi*k/T)", var: "x" }; }
+$fn: x_31_f() -> IfourText { $ret IfourText { kind: 7, text: "2*pi * delta(w - w0)", var: "x" }; }
+$fn: x_32_f() -> IfourText { $ret IfourText { kind: 7, text: "1 / (a + i*w) (Re(a) > 0)", var: "t" }; }
+$fn: x_33_f() -> IfourText { $ret IfourText { kind: 7, text: "1 / (a - i*w) (Re(a) > 0)", var: "t" }; }
+$fn: x_34_f() -> IfourText { $ret IfourText { kind: 7, text: "2*a / (a**2 + w**2) (Re(a) > 0)", var: "t" }; }
+$fn: x_35_f() -> IfourText { $ret IfourText { kind: 7, text: "1 / (a + i*w)**2 (Re(a) > 0)", var: "t" }; }
+$fn: x_36_f() -> IfourText { $ret IfourText { kind: 7, text: "n! / (a + i*w)**(n+1) (Re(a) > 0)", var: "t" }; }
+$fn: x_39_f() -> IfourText { $ret IfourText { kind: 7, text: "(pi / a) * e**(-a*|w|) (a > 0)", var: "t" }; }
+$fn: x_40_f() -> IfourText { $ret IfourText { kind: 7, text: "-i*pi * sign(w) * e**(-a*|w|) (a > 0)", var: "t" }; }
+$fn: x_41_f() -> IfourText { $ret IfourText { kind: 7, text: "2*pi * e**(a*w) * H(-w) (a > 0)", var: "x" }; }
+$fn: x_43_f() -> IfourText { $ret IfourText { kind: 7, text: "pi * (delta(w - w0) + delta(w + w0))", var: "t" }; }
+$fn: x_44_f() -> IfourText { $ret IfourText { kind: 7, text: "-i*pi * (delta(w - w0) - delta(w + w0))", var: "t" }; }
+$fn: x_45_f() -> IfourText { $ret IfourText { kind: 7, text: "pi * rect(w / (2*a)) (a > 0)", var: "t" }; }
+$fn: x_46_f() -> IfourText { $ret IfourText { kind: 7, text: "pi * a * tri(w / (2*a)) (a > 0)", var: "t" }; }
+$fn: x_49_f() -> IfourText { $ret IfourText { kind: 7, text: "-(i*pi / a) * csch(pi*w / (2*a))", var: "t" }; }
+$fn: x_50_f() -> IfourText { $ret IfourText { kind: 7, text: "-(i*pi / a) * tanh(pi*w / (2*a))", var: "t" }; }
+$fn: x_53_f() -> IfourText { $ret IfourText { kind: 7, text: "(2 / (i*w)) * e**(-w**2 / (4*a**2))", var: "t" }; }
+$fn: x_54_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(i * w**3 / 3)", var: "x" }; }
+$fn: x_55_f() -> IfourText { $ret IfourText { kind: 7, text: "-(i*pi / w) * rect(w / (2*a))", var: "t" }; }
+$fn: x_56_f() -> IfourText { $ret IfourText { kind: 7, text: "(i*w)**n * F(w)", var: "t" }; }
+$fn: x_58_f() -> IfourText { $ret IfourText { kind: 7, text: "sqrt(2*pi) * (-i)**n * H_n(w) * e**(-w**2/2)", var: "t" }; }
+$fn: x_59_f() -> IfourText { $ret IfourText { kind: 7, text: "n! / (a + i*w)**(n+1)", var: "t" }; }
+$fn: x_61_f() -> IfourText { $ret IfourText { kind: 7, text: "pi*delta(w) - i*pi*csch(pi*w)", var: "x" }; }
+$fn: x_63_f() -> IfourText { $ret IfourText { kind: 7, text: "-i*pi * csch(pi*w / 2)", var: "x" }; }
+$fn: x_65_f() -> IfourText { $ret IfourText { kind: 7, text: "-1/w**2 + i*pi*delta'(w)", var: "x" }; }
+$fn: x_66_f() -> IfourText { $ret IfourText { kind: 7, text: "-pi/(w*sinh(pi*w)) + i*pi*delta'(w)", var: "x" }; }
+$fn: x_67_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(-i*mu*w - (1/2)*sigma**2*w**2)", var: "x" }; }
+$fn: x_68_f() -> IfourText { $ret IfourText { kind: 7, text: "lambda / (lambda + i*w)", var: "x" }; }
+$fn: x_69_f() -> IfourText { $ret IfourText { kind: 7, text: "(1 + i*w/beta)**(-alpha)", var: "x" }; }
+$fn: x_70_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(-i*x0*w - gamma*|w|)", var: "x" }; }
+$fn: x_71_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(-i*mu*w) / (1 + b**2*w**2)", var: "x" }; }
+$fn: x_72_f() -> IfourText { $ret IfourText { kind: 7, text: "(e**(-i*w*a) - e**(-i*w*b)) / (i*w*(b-a))", var: "x" }; }
+$fn: x_74_f() -> IfourText { $ret IfourText { kind: 7, text: "4*pi / ||k||**2 (3D)", var: "x" }; }
+$fn: x_75_f() -> IfourText { $ret IfourText { kind: 7, text: "4*pi / (||k||**2 + m**2) (3D)", var: "x" }; }
+$fn: x_76_f() -> IfourText { $ret IfourText { kind: 7, text: "(i*w*I - A)**(-1) (Hurwitz A)", var: "x" }; }
+$fn: x_77_f() -> IfourText { $ret IfourText { kind: 7, text: "2 * (-i)**n * j_n(w)", var: "t" }; }
+$fn: x_78_f() -> IfourText { $ret IfourText { kind: 7, text: "pi * (-i)**n * J_n(w)", var: "t" }; }
+$fn: x_79_f() -> IfourText { $ret IfourText { kind: 7, text: "(i*w - 1/2)**n / (i*w + 1/2)**(n+1)", var: "t" }; }
+$fn: x_80_f() -> IfourText { $ret IfourText { kind: 7, text: "Gamma(alpha) * (i*w)**(-alpha)", var: "t" }; }
+$fn: x_82_f() -> IfourText { $ret IfourText { kind: 7, text: "2*pi*C * delta(w)", var: "x" }; }
+$fn: x_88_f() -> IfourText { $ret IfourText { kind: 7, text: "2*pi * i**n * delta^(n)(w)", var: "x" }; }
+$fn: x_90_f() -> IfourText { $ret IfourText { kind: 7, text: "2 / (i*w) = -2*i / w (P.V.)", var: "t" }; }
+$fn: x_93_f() -> IfourText { $ret IfourText { kind: 7, text: "-2 / w**2 (tempered distribution)", var: "t" }; }
+$fn: x_95_f() -> IfourText { $ret IfourText { kind: 7, text: "T * sin(w*T/2) / (w*T/2) = T * sinc_norm(w*T/(2*pi))", var: "x" }; }
+$fn: x_99_f() -> IfourText { $ret IfourText { kind: 7, text: "1 / (a + i*w)", var: "x" }; }
+$fn: x_100_f() -> IfourText { $ret IfourText { kind: 7, text: "1 / (a - i*w)", var: "x" }; }
+$fn: x_102_f() -> IfourText { $ret IfourText { kind: 7, text: "1 / (a + i*w)**2", var: "x" }; }
+$fn: x_103_f() -> IfourText { $ret IfourText { kind: 7, text: "n! / (a + i*w)**(n+1)", var: "x" }; }
+$fn: x_105_f() -> IfourText { $ret IfourText { kind: 7, text: "sqrt(2*pi) * e**(-w**2 / 2) (Gaussian eigenfunction)", var: "t" }; }
+$fn: x_106_f() -> IfourText { $ret IfourText { kind: 7, text: "-i*w*sqrt(pi) / (2*a**(3/2)) * e**(-w**2 / (4*a))", var: "x" }; }
+$fn: x_107_f() -> IfourText { $ret IfourText { kind: 7, text: "sqrt(pi / a) * e**(i*pi/4) * e**(-i*w**2 / (4*a))", var: "x" }; }
+$fn: x_108_f() -> IfourText { $ret IfourText { kind: 7, text: "w0 / ((a + i*w)**2 + w0**2)", var: "t" }; }
+$fn: x_109_f() -> IfourText { $ret IfourText { kind: 7, text: "(a + i*w) / ((a + i*w)**2 + w0**2)", var: "t" }; }
+$fn: x_111_f() -> IfourText { $ret IfourText { kind: 7, text: "-i*pi * sign(w) * e**(-a*|w|)", var: "x" }; }
+$fn: x_115_f() -> IfourText { $ret IfourText { kind: 7, text: "-pi / |w| - 2*pi*gamma_E * delta(w)", var: "t" }; }
+$fn: x_116_f() -> IfourText { $ret IfourText { kind: 7, text: "-2*pi * e**(-a*|w|) / |w| (for w != 0)", var: "x" }; }
+$fn: x_119_f() -> IfourText { $ret IfourText { kind: 7, text: "pi/2*(delta(w-w0)+delta(w+w0)) + i*w / (w0**2 - w**2)", var: "t" }; }
+$fn: x_120_f() -> IfourText { $ret IfourText { kind: 7, text: "pi/(2*i)*(delta(w-w0)-delta(w+w0)) + w0 / (w0**2 - w**2)", var: "t" }; }
+$fn: x_125_f() -> IfourText { $ret IfourText { kind: 7, text: "-i*pi * e**(-|w|/a) / w (P.V.)", var: "x" }; }
+$fn: x_126_f() -> IfourText { $ret IfourText { kind: 7, text: "-i*pi * (1 - e**(-|w|)) / w (P.V.)", var: "t" }; }
+$fn: x_129_f() -> IfourText { $ret IfourText { kind: 7, text: "-(i*pi / a) * tanh(pi*w / (2*a))", var: "x" }; }
+$fn: x_130_f() -> IfourText { $ret IfourText { kind: 7, text: "-(i*pi / a) * csch(pi*w / (2*a))", var: "x" }; }
+$fn: x_131_f() -> IfourText { $ret IfourText { kind: 7, text: "-(i*pi / a) * coth(pi*w / (2*a))", var: "x" }; }
+$fn: x_132_f() -> IfourText { $ret IfourText { kind: 7, text: "2 / (i*w)", var: "t" }; }
+$fn: x_133_f() -> IfourText { $ret IfourText { kind: 7, text: "-sum_(k != 0) (i / k) * delta(w - 2*pi*k)", var: "t" }; }
+$fn: x_134_f() -> IfourText { $ret IfourText { kind: 7, text: "sum_(k != 0) (i / k) * delta(w - 2*pi*k)", var: "t" }; }
+$fn: x_136_f() -> IfourText { $ret IfourText { kind: 7, text: "2*(-i)**n * T_n(w/a) / sqrt(a**2 - w**2) * rect(w / (2*a))", var: "x" }; }
+$fn: x_138_f() -> IfourText { $ret IfourText { kind: 7, text: "(2 / (i*w)) * e**(-w**2 / (4*a**2)) (P.V.)", var: "x" }; }
+$fn: x_139_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(i * w**3 / 3)", var: "t" }; }
+$fn: x_140_f() -> IfourText { $ret IfourText { kind: 7, text: "-(i*pi / w) * rect(w / (2*a))", var: "x" }; }
+$fn: x_143_f() -> IfourText { $ret IfourText { kind: 7, text: "i**n * F^(n)(w)", var: "t" }; }
+$fn: x_147_f() -> IfourText { $ret IfourText { kind: 7, text: "pi*delta(w) - i*pi * csch(pi*w)", var: "x" }; }
+$fn: x_153_f() -> IfourText { $ret IfourText { kind: 7, text: "-(1 - a)/w**2 + (1 + a)*i*pi*delta'(w)", var: "x" }; }
+$fn: x_154_f() -> IfourText { $ret IfourText { kind: 7, text: "-pi / (w * sinh(pi*w)) + i*pi*delta'(w) (distribution)", var: "x" }; }
+$fn: x_155_f() -> IfourText { $ret IfourText { kind: 7, text: "-e**(-w**2/2) * (1 + w**2) / w**2 + i*pi*delta'(w)", var: "x" }; }
+$fn: x_156_f() -> IfourText { $ret IfourText { kind: 7, text: "i*pi*delta'(w) - pi**2 * coth(pi*w)*csch(pi*w)", var: "x" }; }
+$fn: x_159_f() -> IfourText { $ret IfourText { kind: 7, text: "-i*pi * (delta(w - 1) - delta(w + 1))", var: "x" }; }
+$fn: x_160_f() -> IfourText { $ret IfourText { kind: 7, text: "pi * (delta(w - 1) + delta(w + 1))", var: "x" }; }
+$fn: x_162_f() -> IfourText { $ret IfourText { kind: 7, text: "-2*i*sign(w) * (1/|w| - Ci(|w|)*sin(|w|) - (pi/2 - Si(|w|))*cos(w)) (P.V.)", var: "x" }; }
+$fn: x_163_f() -> IfourText { $ret IfourText { kind: 7, text: "(1/(2*pi)) * integral |Y_hat(w) - Y(w)|**2 dw (Parseval)", var: "x" }; }
+$fn: x_164_f() -> IfourText { $ret IfourText { kind: 7, text: "(1/(2*pi)) * integral |w|**(2*s) * |Y_hat(w) - Y(w)|**2 dw", var: "x" }; }
+$fn: x_165_f() -> IfourText { $ret IfourText { kind: 7, text: "|| |Y_hat(w)| - |Y(w)| ||_F / || |Y(w)| ||_F", var: "x" }; }
+$fn: x_166_f() -> IfourText { $ret IfourText { kind: 7, text: "integral |phi_P(w) - phi_Q(w)|**2 * mu(dw)", var: "x" }; }
+$fn: x_167_f() -> IfourText { $ret IfourText { kind: 7, text: "-2*i * sin(w*d) / w**2", var: "x" }; }
+$fn: x_171_f() -> IfourText { $ret IfourText { kind: 7, text: "(1 + 2*i*w)**(-k/2)", var: "k" }; }
+$fn: x_174_f() -> IfourText { $ret IfourText { kind: 7, text: "(e**(-i*w*a) - e**(-i*w*b)) / (i*w*(b - a))", var: "x" }; }
+$fn: x_176_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(lambda * (e**(-i*w) - 1))", var: "x" }; }
+$fn: x_177_f() -> IfourText { $ret IfourText { kind: 7, text: "(1 - p + p*e**(-i*w))**n", var: "n" }; }
+$fn: x_178_f() -> IfourText { $ret IfourText { kind: 7, text: "p / (1 - (1-p)*e**(-i*w))", var: "x" }; }
+$fn: x_180_f() -> IfourText { $ret IfourText { kind: 7, text: "1F1(a; a+b; -i*w)", var: "x" }; }
+$fn: x_183_f() -> IfourText { $ret IfourText { kind: 7, text: "2*(-i)**n * T_n(w/a) * rect(w/(2*a)) / sqrt(a**2 - w**2)", var: "x" }; }
+$fn: x_185_f() -> IfourText { $ret IfourText { kind: 7, text: "(pi / a) * (-i)**n * P_n(w/a) * rect(w / (2*a))", var: "x" }; }
+$fn: x_189_f() -> IfourText { $ret IfourText { kind: 7, text: "(2/(i*w)) * e**(-w**2 / (4*a**2))", var: "t" }; }
+$fn: x_190_f() -> IfourText { $ret IfourText { kind: 7, text: "Gamma(alpha) * (i*w)**(-alpha)", var: "x" }; }
+$fn: x_193_f() -> IfourText { $ret IfourText { kind: 7, text: "i * k * F(k)", var: "x" }; }
+$fn: x_194_f() -> IfourText { $ret IfourText { kind: 7, text: "i * k . V_hat(k)", var: "x" }; }
+$fn: x_195_f() -> IfourText { $ret IfourText { kind: 7, text: "i * k x V_hat(k)", var: "x" }; }
+$fn: x_196_f() -> IfourText { $ret IfourText { kind: 7, text: "-||k||**2 * F(k)", var: "x" }; }
+$fn: x_197_f() -> IfourText { $ret IfourText { kind: 7, text: "4*pi / ||k||**2", var: "x" }; }
+$fn: x_198_f() -> IfourText { $ret IfourText { kind: 7, text: "4*pi / (||k||**2 + m**2)", var: "x" }; }
+$fn: x_199_f() -> IfourText { $ret IfourText { kind: 7, text: "V_hat_long = (k . V_hat)*k / ||k||**2; V_hat_trans = V_hat - V_hat_long", var: "x" }; }
+$fn: x_200_f() -> IfourText { $ret IfourText { kind: 7, text: "(i*w*I - A)**(-1) (for Hurwitz A)", var: "x" }; }
+$fn: x_203_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(i*w) + pi*delta(w)", var: "t" }; }
+$fn: x_207_f() -> IfourText { $ret IfourText { kind: 7, text: "-i*pi * sign(w) * e**(-a*|w|)", var: "t" }; }
+$fn: x_208_f() -> IfourText { $ret IfourText { kind: 7, text: "-i*pi * sign(w)", var: "t" }; }
+$fn: x_209_f() -> IfourText { $ret IfourText { kind: 7, text: "1 / (a + i*w)", var: "t" }; }
+$fn: x_215_f() -> IfourText { $ret IfourText { kind: 7, text: "-i*pi * e**(-|w|/a) / w", var: "t" }; }
+$fn: x_220_f() -> IfourText { $ret IfourText { kind: 7, text: "-(i*pi / a) * coth(pi*w / (2*a))", var: "t" }; }
+$fn: x_221_f() -> IfourText { $ret IfourText { kind: 7, text: "-(2*i / w) * K_0(|w|) (P.V., via derivative 1/sqrt(t**2+1) -> 2*K_0(|w|))", var: "x" }; }
+$fn: x_223_f() -> IfourText { $ret IfourText { kind: 7, text: "2*pi*delta(w) - (2 / (i*w)) * e**(-w**2 / (4*a**2))", var: "t" }; }
+$fn: x_224_f() -> IfourText { $ret IfourText { kind: 7, text: "-i * sqrt(pi/a) * e**(-w**2/(4*a)) * erfi(b*w / (2*sqrt(a*(a+b**2))))", var: "t" }; }
+$fn: x_227_f() -> IfourText { $ret IfourText { kind: 7, text: "(1/|ai|)*e**(i*w*bi/ai) * (-1/(w/ai)**2 + i*pi*delta'(w/ai)) (tempered distribution)", var: "x" }; }
+$fn: x_228_f() -> IfourText { $ret IfourText { kind: 7, text: "(1/|ai|)*e**(i*w*bi/ai) * (-1/(w/ai)**2 + 1/(a*(1 + i*w/ai)) + ...) (tempered distribution)", var: "x" }; }
+$fn: x_229_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SLU)", var: "x" }; }
+$fn: x_230_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for ReSP)", var: "x" }; }
+$fn: x_231_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for PReNU", var: "x" }; }
+$fn: x_232_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for NLReLU", var: "x" }; }
+$fn: x_233_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for SineReLU", var: "x" }; }
+$fn: x_234_f() -> IfourText { $ret IfourText { kind: 7, text: "weighted sum of shifted Dirac impulses delta(w +- k*w0) (or windowed sinc lobes) for MinSin", var: "x" }; }
+$fn: x_235_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for VLU", var: "x" }; }
+$fn: x_236_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution (-i*pi*csch / STFT-windowed FFT for SoftModT)", var: "x" }; }
+$fn: x_237_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution (-i*pi*csch / STFT-windowed FFT for SigLU)", var: "x" }; }
+$fn: x_238_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for SaRa", var: "x" }; }
+$fn: x_239_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for REU", var: "x" }; }
+$fn: x_240_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for ADA", var: "x" }; }
+$fn: x_241_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for LADA", var: "x" }; }
+$fn: x_242_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for OAF)", var: "x" }; }
+$fn: x_243_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for FlattedTSwish)", var: "x" }; }
+$fn: x_244_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for RePU", var: "x" }; }
+$fn: x_245_f() -> IfourText { $ret IfourText { kind: 7, text: "-(2*i / w) * ((pi/2 - Si(|w|))*sin(|w|) - Ci(|w|)*cos(w)) (tempered distribution via LogLU' = 1/(1+|x|))", var: "x" }; }
+$fn: x_246_f() -> IfourText { $ret IfourText { kind: 7, text: "gain * e**(-i*w*alpha) * (pi*delta(w) - i*pi*beta*csch(pi*beta*w))", var: "x" }; }
+$fn: x_247_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for GainSigmoidActivation)", var: "x" }; }
+$fn: x_248_f() -> IfourText { $ret IfourText { kind: 7, text: "(gain/|a|)*e**(i*w*b/a) * (-i*pi*csch(pi*w/(2*a)))", var: "x" }; }
+$fn: x_249_f() -> IfourText { $ret IfourText { kind: 7, text: "(gain/|a|)*e**(i*w*b/a) * (-i*pi*e**(-|w/a|)/(w/a)) (P.V.)", var: "x" }; }
+$fn: x_250_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SigmoidAlgebraic)", var: "x" }; }
+$fn: x_251_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for TripleStateSigmoidActivation)", var: "x" }; }
+$fn: x_252_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for SRSActivation", var: "x" }; }
+$fn: x_253_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SCActivation)", var: "x" }; }
+$fn: x_254_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for HexpoActivation", var: "x" }; }
+$fn: x_255_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SincSigmoid)", var: "x" }; }
+$fn: x_256_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SigmoidGumbelActivation)", var: "x" }; }
+$fn: x_257_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for NewSigmoidActivation)", var: "x" }; }
+$fn: x_258_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for RootASigmoidActivation)", var: "x" }; }
+$fn: x_259_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for LogLogActivation", var: "x" }; }
+$fn: x_260_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for CLogLogActivation", var: "x" }; }
+$fn: x_261_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for CLogLogMActivation", var: "x" }; }
+$fn: x_262_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SechSigActivation)", var: "x" }; }
+$fn: x_263_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for PSechSigActivation)", var: "x" }; }
+$fn: x_264_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for TanhSigActivation)", var: "x" }; }
+$fn: x_265_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for PTanhSigActivation)", var: "x" }; }
+$fn: x_266_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for MSAF)", var: "x" }; }
+$fn: x_267_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for RootSigActivation", var: "x" }; }
+$fn: x_268_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for VariantRootSigActivation", var: "x" }; }
+$fn: x_269_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for StretchedExponential)", var: "x" }; }
+$fn: x_270_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for BetaSoftplus)", var: "x" }; }
+$fn: x_271_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for AlgebraicSigmoid)", var: "x" }; }
+$fn: x_272_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for S3)", var: "x" }; }
+$fn: x_273_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for S4)", var: "x" }; }
+$fn: x_274_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SILU)", var: "x" }; }
+$fn: x_275_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for GainSILUActivation", var: "x" }; }
+$fn: x_276_f() -> IfourText { $ret IfourText { kind: 7, text: "-e**(-w**2/2)*(1 + w**2)/w**2 + i*pi*delta'(w) (tempered distribution)", var: "x" }; }
+$fn: x_277_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution (-i*pi*csch / STFT-windowed FFT for GELUActivation)", var: "x" }; }
+$fn: x_278_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for GELUActivation)", var: "x" }; }
+$fn: x_279_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for SGELUActivation", var: "x" }; }
+$fn: x_280_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for CaLUActivation", var: "x" }; }
+$fn: x_281_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for LaLUActivation", var: "x" }; }
+$fn: x_282_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for CoLUActivation", var: "x" }; }
+$fn: x_283_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for TripleStateSwishActivation)", var: "x" }; }
+$fn: x_284_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for GeneralizedSwishActivation)", var: "x" }; }
+$fn: x_285_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for ExponentialSwishActivation)", var: "x" }; }
+$fn: x_286_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for DerivativeSigmoidActivation)", var: "x" }; }
+$fn: x_287_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for GiSHActivation", var: "x" }; }
+$fn: x_288_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for LogishActivation)", var: "x" }; }
+$fn: x_289_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for LogLogishActivation", var: "x" }; }
+$fn: x_290_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for ExpExpishActivation", var: "x" }; }
+$fn: x_291_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for SelfArctanActivation", var: "x" }; }
+$fn: x_292_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for PLogishActivation)", var: "x" }; }
+$fn: x_293_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution (-i*pi*csch / STFT-windowed FFT for PhishActivation)", var: "x" }; }
+$fn: x_294_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for SuishActivation", var: "x" }; }
+$fn: x_295_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for TSReLUActivation)", var: "x" }; }
+$fn: x_296_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution (-i*pi*csch / STFT-windowed FFT for TBSReLUActivation)", var: "x" }; }
+$fn: x_297_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for LogSigmoidActivation)", var: "x" }; }
+$fn: x_298_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for dSiLUActivation)", var: "x" }; }
+$fn: x_299_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for DoubleSiLUActivation)", var: "x" }; }
+$fn: x_300_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for MSiLUActivation)", var: "x" }; }
+$fn: x_301_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for TSiLUActivation)", var: "x" }; }
+$fn: x_302_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for ASiLUActivation)", var: "x" }; }
+$fn: x_303_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SwATActivation)", var: "x" }; }
+$fn: x_304_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution (-i*pi*csch / STFT-windowed FFT for RSechActivation)", var: "x" }; }
+$fn: x_305_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution (-i*pi*csch / STFT-windowed FFT for LiSHTActivation)", var: "x" }; }
+$fn: x_306_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SoftPlusActivation)", var: "x" }; }
+$fn: x_307_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SmishActivation)", var: "x" }; }
+$fn: x_308_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for MishActivation)", var: "x" }; }
+$fn: x_309_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution (-i*pi*csch / STFT-windowed FFT for TanhExpActivation)", var: "x" }; }
+$fn: x_310_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SerfActivation)", var: "x" }; }
+$fn: x_311_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for EANAFActivation", var: "x" }; }
+$fn: x_312_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SinSigActivation)", var: "x" }; }
+$fn: x_313_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SiELUActivation)", var: "x" }; }
+$fn: x_314_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for MaxSig)", var: "x" }; }
+$fn: x_315_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for ThLU)", var: "x" }; }
+$fn: x_316_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for DiffELU", var: "x" }; }
+$fn: x_317_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for SELU", var: "x" }; }
+$fn: x_318_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for RSigELU)", var: "x" }; }
+$fn: x_319_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for RSigELUD)", var: "x" }; }
+$fn: x_320_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for HardReLUE", var: "x" }; }
+$fn: x_321_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for ELiSH)", var: "x" }; }
+$fn: x_322_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for HardELiSH", var: "x" }; }
+$fn: x_323_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for LSReLU", var: "x" }; }
+$fn: x_324_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution (-i*pi*csch / STFT-windowed FFT for EACU)", var: "x" }; }
+$fn: x_325_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for LReLU", var: "x" }; }
+$fn: x_326_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for IpLU", var: "x" }; }
+$fn: x_327_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for PoLU", var: "x" }; }
+$fn: x_328_f() -> IfourText { $ret IfourText { kind: 7, text: "multidimensional k-space / FFT along feature dim (or characteristic-function spectrum) for SoftmaxActivation", var: "x" }; }
+$fn: x_329_f() -> IfourText { $ret IfourText { kind: 7, text: "multidimensional k-space / FFT along feature dim (or characteristic-function spectrum) for BetaSoftmaxActivation", var: "x" }; }
+$fn: x_330_f() -> IfourText { $ret IfourText { kind: 7, text: "multidimensional k-space / FFT along feature dim (or characteristic-function spectrum) for SoftMax2d", var: "x" }; }
+$fn: x_331_f() -> IfourText { $ret IfourText { kind: 7, text: "multidimensional k-space / FFT along feature dim (or characteristic-function spectrum) for SoftMin", var: "x" }; }
+$fn: x_332_f() -> IfourText { $ret IfourText { kind: 7, text: "multidimensional k-space / FFT along feature dim (or characteristic-function spectrum) for LogSumExp", var: "x" }; }
+$fn: x_333_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for Sparsemax", var: "x" }; }
+$fn: x_334_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for Entmax1_5", var: "x" }; }
+$fn: x_335_f() -> IfourText { $ret IfourText { kind: 7, text: "multidimensional k-space / FFT along feature dim (or characteristic-function spectrum) for EntmaxBisect", var: "x" }; }
+$fn: x_336_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for SQMAX", var: "x" }; }
+$fn: x_337_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SoftPlus)", var: "x" }; }
+$fn: x_338_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for Exponential", var: "x" }; }
+$fn: x_339_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution (-i*pi*csch / STFT-windowed FFT for ETanh)", var: "x" }; }
+$fn: x_340_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for Symexp", var: "x" }; }
+$fn: x_341_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for LAF", var: "x" }; }
+$fn: x_342_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution (-i*pi*csch / STFT-windowed FFT for LogCosh)", var: "x" }; }
+$fn: x_343_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for GudermannianFunction", var: "x" }; }
+$fn: x_344_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for Arctid", var: "x" }; }
+$fn: x_345_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for CombHSine", var: "x" }; }
+$fn: x_346_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for ModifiedArcSinh", var: "x" }; }
+$fn: x_347_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for HyperSinh", var: "x" }; }
+$fn: x_348_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution (-i*pi*csch / STFT-windowed FFT for HcLSH)", var: "x" }; }
+$fn: x_349_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for HybridReLUSigmoid)", var: "x" }; }
+$fn: x_350_f() -> IfourText { $ret IfourText { kind: 7, text: "weighted sum of shifted Dirac impulses delta(w +- k*w0) (or windowed sinc lobes) for Snake", var: "x" }; }
+$fn: x_351_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for SBAF", var: "x" }; }
+$fn: x_352_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for PUAF", var: "x" }; }
+$fn: x_353_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for ArandaOrdaz", var: "x" }; }
+$fn: x_354_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for PMAF", var: "x" }; }
+$fn: x_355_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for PRBF", var: "x" }; }
+$fn: x_356_f() -> IfourText { $ret IfourText { kind: 7, text: "spherical Bessel j_n(w) / Hermite-Gaussian / delta^(n)(w) spectral expansion for Polyexp", var: "x" }; }
+$fn: x_357_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for Wave", var: "x" }; }
+$fn: x_358_f() -> IfourText { $ret IfourText { kind: 7, text: "spherical Bessel j_n(w) / Hermite-Gaussian / delta^(n)(w) spectral expansion for NCU", var: "x" }; }
+$fn: x_359_f() -> IfourText { $ret IfourText { kind: 7, text: "spherical Bessel j_n(w) / Hermite-Gaussian / delta^(n)(w) spectral expansion for SPOCU", var: "x" }; }
+$fn: x_360_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for Probit", var: "x" }; }
+$fn: x_361_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for Logit", var: "x" }; }
+$fn: x_362_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SmoothHardTanh)", var: "x" }; }
+$fn: x_363_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for NIPUNA)", var: "x" }; }
+$fn: x_365_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution (-i*pi*csch / STFT-windowed FFT for MexicanHatTanh)", var: "x" }; }
+$fn: x_366_f() -> IfourText { $ret IfourText { kind: 7, text: "weighted sum of shifted Dirac impulses delta(w +- k*w0) (or windowed sinc lobes) for WaveletActivation", var: "x" }; }
+$fn: x_367_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution (-i*pi*csch / STFT-windowed FFT for UniversalQuantumActivation)", var: "x" }; }
+$fn: x_368_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for MultiQuadratic", var: "x" }; }
+$fn: x_369_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for InverseMultiQuadratic", var: "x" }; }
+$fn: x_370_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for ChaoticActivations)", var: "x" }; }
+$fn: x_371_f() -> IfourText { $ret IfourText { kind: 7, text: "weighted sum of shifted Dirac impulses delta(w +- k*w0) (or windowed sinc lobes) for ChaoticActivations", var: "x" }; }
+$fn: x_373_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution (-i*pi*csch / STFT-windowed FFT for ECTR)", var: "x" }; }
+$fn: x_374_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution (-i*pi*csch / STFT-windowed FFT for KDAC)", var: "x" }; }
+$fn: x_375_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for kWTA", var: "x" }; }
+$fn: x_376_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for VBAF", var: "x" }; }
+$fn: x_377_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for VAFSplineInterpolationAF)", var: "x" }; }
+$fn: x_378_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for DY_ReLU", var: "x" }; }
+$fn: x_379_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for RandNNAcT)", var: "x" }; }
+$fn: x_380_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for KernelAcT", var: "x" }; }
+$fn: x_381_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for EIS_General)", var: "x" }; }
+$fn: x_382_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for EIS1)", var: "x" }; }
+$fn: x_383_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for EIS2)", var: "x" }; }
+$fn: x_384_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for EIS3", var: "x" }; }
+$fn: x_385_f() -> IfourText { $ret IfourText { kind: 7, text: "fractional-order symbol (i*w)**alpha * F_base(w) for FractionalAdaptiveAF", var: "x" }; }
+$fn: x_386_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for FractionalSoftPlus)", var: "x" }; }
+$fn: x_387_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution (-i*pi*csch / STFT-windowed FFT for FractionalTanh)", var: "x" }; }
+$fn: x_388_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for FractionalSILU1)", var: "x" }; }
+$fn: x_389_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for FractionalSILU2)", var: "x" }; }
+$fn: x_390_f() -> IfourText { $ret IfourText { kind: 7, text: "fractional-order symbol (i*w)**alpha * F_base(w) for FractionalGELU1", var: "x" }; }
+$fn: x_391_f() -> IfourText { $ret IfourText { kind: 7, text: "fractional-order symbol (i*w)**alpha * F_base(w) for FractionalGELU2", var: "x" }; }
+$fn: x_392_f() -> IfourText { $ret IfourText { kind: 7, text: "fractional-order symbol (i*w)**alpha * F_base(w) for FractionalELU", var: "x" }; }
+$fn: x_393_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for FractionalALU)", var: "x" }; }
+$fn: x_394_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for FractionalReLU", var: "x" }; }
+$fn: x_395_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for FractionalLReLU", var: "x" }; }
+$fn: x_396_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for FractionalPReLU", var: "x" }; }
+$fn: x_397_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for ApproxFractionalALU)", var: "x" }; }
+$fn: x_398_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for LAAF)", var: "x" }; }
+$fn: x_399_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for NeuronAdaptiveAF)", var: "x" }; }
+$fn: x_400_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SpecialNAF)", var: "x" }; }
+$fn: x_401_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for MTLU", var: "x" }; }
+$fn: x_402_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for CPN)", var: "x" }; }
+$fn: x_403_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for Variant_CPN)", var: "x" }; }
+$fn: x_404_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for LuTU", var: "x" }; }
+$fn: x_405_f() -> IfourText { $ret IfourText { kind: 7, text: "weighted sum of shifted Dirac impulses delta(w +- k*w0) (or windowed sinc lobes) for Variant_LuTU", var: "x" }; }
+$fn: x_406_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for Maxout", var: "x" }; }
+$fn: x_407_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for Maxout_", var: "x" }; }
+$fn: x_408_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for ABU", var: "x" }; }
+$fn: x_409_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for MoGU_", var: "x" }; }
+$fn: x_410_f() -> IfourText { $ret IfourText { kind: 7, text: "multidimensional k-space / FFT along feature dim (or characteristic-function spectrum) for MinMaxABU", var: "x" }; }
+$fn: x_411_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for TCA", var: "x" }; }
+$fn: x_412_f() -> IfourText { $ret IfourText { kind: 7, text: "multidimensional k-space / FFT along feature dim (or characteristic-function spectrum) for TCAv2", var: "x" }; }
+$fn: x_413_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for APAF", var: "x" }; }
+$fn: x_414_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for GABU)", var: "x" }; }
+$fn: x_415_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for DeepKroneckerNN", var: "x" }; }
+$fn: x_416_f() -> IfourText { $ret IfourText { kind: 7, text: "weighted sum of shifted Dirac impulses delta(w +- k*w0) (or windowed sinc lobes) for RowdyAF", var: "x" }; }
+$fn: x_417_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for SLAF", var: "x" }; }
+$fn: x_418_f() -> IfourText { $ret IfourText { kind: 7, text: "spherical Bessel j_n(w) / Hermite-Gaussian / delta^(n)(w) spectral expansion for ChPAF", var: "x" }; }
+$fn: x_419_f() -> IfourText { $ret IfourText { kind: 7, text: "spherical Bessel j_n(w) / Hermite-Gaussian / delta^(n)(w) spectral expansion for LPAF", var: "x" }; }
+$fn: x_420_f() -> IfourText { $ret IfourText { kind: 7, text: "spherical Bessel j_n(w) / Hermite-Gaussian / delta^(n)(w) spectral expansion for HPAF", var: "x" }; }
+$fn: x_421_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for MoGU", var: "x" }; }
+$fn: x_422_f() -> IfourText { $ret IfourText { kind: 7, text: "weighted sum of shifted Dirac impulses delta(w +- k*w0) (or windowed sinc lobes) for FourierSeries", var: "x" }; }
+$fn: x_423_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for PAU", var: "x" }; }
+$fn: x_424_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for SafePAU", var: "x" }; }
+$fn: x_425_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for RPAU", var: "x" }; }
+$fn: x_426_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for ERA", var: "x" }; }
+$fn: x_427_f() -> IfourText { $ret IfourText { kind: 7, text: "spherical Bessel j_n(w) / Hermite-Gaussian / delta^(n)(w) spectral expansion for OPAU", var: "x" }; }
+$fn: x_428_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for SafeOPAU", var: "x" }; }
+$fn: x_429_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for ARBF", var: "x" }; }
+$fn: x_430_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for PGELU", var: "x" }; }
+$fn: x_431_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for GEU", var: "x" }; }
+$fn: x_432_f() -> IfourText { $ret IfourText { kind: 7, text: "fractional-order symbol (i*w)**alpha * F_base(w) for SGT", var: "x" }; }
+$fn: x_433_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for MeLU", var: "x" }; }
+$fn: x_434_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for APLU", var: "x" }; }
+$fn: x_435_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for APALU", var: "x" }; }
+$fn: x_436_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for SPLASH", var: "x" }; }
+$fn: x_437_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for MBA", var: "x" }; }
+$fn: x_438_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for SIAF", var: "x" }; }
+$fn: x_439_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SplineInterpolationAF)", var: "x" }; }
+$fn: x_440_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for TruG)", var: "x" }; }
+$fn: x_441_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for ARiA", var: "x" }; }
+$fn: x_442_f() -> IfourText { $ret IfourText { kind: 7, text: "fractional-order symbol (i*w)**alpha * F_base(w) for MWF", var: "x" }; }
+$fn: x_443_f() -> IfourText { $ret IfourText { kind: 7, text: "weighted sum of shifted Dirac impulses delta(w +- k*w0) (or windowed sinc lobes) for ExpCos", var: "x" }; }
+$fn: x_444_f() -> IfourText { $ret IfourText { kind: 7, text: "weighted sum of shifted Dirac impulses delta(w +- k*w0) (or windowed sinc lobes) for AdaptiveGabor", var: "x" }; }
+$fn: x_445_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for IterativeRefractoryReLU", var: "x" }; }
+$fn: x_446_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for RefractoryReLU", var: "x" }; }
+$fn: x_447_f() -> IfourText { $ret IfourText { kind: 7, text: "multidimensional k-space / FFT along feature dim (or characteristic-function spectrum) for OGAB", var: "x" }; }
+$fn: x_448_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution (-i*pi*csch / STFT-windowed FFT for RationalTanh5_4)", var: "x" }; }
+$fn: x_449_f() -> IfourText { $ret IfourText { kind: 7, text: "multidimensional k-space / FFT along feature dim (or characteristic-function spectrum) for AdACT", var: "x" }; }
+$fn: x_450_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for MetaACON)", var: "x" }; }
+$fn: x_451_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for PReLU", var: "x" }; }
+$fn: x_452_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for FunPReLU", var: "x" }; }
+$fn: x_453_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for SAU", var: "x" }; }
+$fn: x_454_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for SMU", var: "x" }; }
+$fn: x_455_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for ErfReLU", var: "x" }; }
+$fn: x_456_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for RMAF)", var: "x" }; }
+$fn: x_457_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for PVLU", var: "x" }; }
+$fn: x_458_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for HexaReLU", var: "x" }; }
+$fn: x_459_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for NParameterSplineReLU", var: "x" }; }
+$fn: x_460_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for SoftExponential", var: "x" }; }
+$fn: x_461_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for PDELU", var: "x" }; }
+$fn: x_462_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for EDELU", var: "x" }; }
+$fn: x_463_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for PELU", var: "x" }; }
+$fn: x_464_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for AdaptiveCombinationReLU)", var: "x" }; }
+$fn: x_465_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for RePSKU", var: "x" }; }
+$fn: x_466_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for RePSHU", var: "x" }; }
+$fn: x_467_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for RePSU", var: "x" }; }
+$fn: x_468_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for PFPLUS", var: "x" }; }
+$fn: x_469_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution (-i*pi*csch / STFT-windowed FFT for ReLTanh)", var: "x" }; }
+$fn: x_470_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for BLU", var: "x" }; }
+$fn: x_471_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for ReBLU", var: "x" }; }
+$fn: x_472_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for AOAF", var: "x" }; }
+$fn: x_473_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for DReLU", var: "x" }; }
+$fn: x_474_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for ChaoticReLU", var: "x" }; }
+$fn: x_475_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for AELU)", var: "x" }; }
+$fn: x_476_f() -> IfourText { $ret IfourText { kind: 7, text: "weighted sum of shifted Dirac impulses delta(w +- k*w0) (or windowed sinc lobes) for SAVEInspiredSin", var: "x" }; }
+$fn: x_477_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for SAVEInspiredExp", var: "x" }; }
+$fn: x_478_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for SAVEInspiredPow", var: "x" }; }
+$fn: x_479_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for SAVEInspiredPowReLU", var: "x" }; }
+$fn: x_480_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SAVEInspiredExpSig)", var: "x" }; }
+$fn: x_481_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for SAVEInspiredLinDiv", var: "x" }; }
+$fn: x_482_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for SAVEInspiredFuncReLU", var: "x" }; }
+$fn: x_483_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for SAVEInspiredReluFunc", var: "x" }; }
+$fn: x_484_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for AdaptiveSigmoid)", var: "x" }; }
+$fn: x_485_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for ASSF)", var: "x" }; }
+$fn: x_486_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution (-i*pi*csch / STFT-windowed FFT for TanhSoft)", var: "x" }; }
+$fn: x_487_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for TanhSoft1)", var: "x" }; }
+$fn: x_488_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution (-i*pi*csch / STFT-windowed FFT for TanhSoft2)", var: "x" }; }
+$fn: x_489_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution (-i*pi*csch / STFT-windowed FFT for TanhSoft3)", var: "x" }; }
+$fn: x_490_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for PSF)", var: "x" }; }
+$fn: x_491_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for GRA", var: "x" }; }
+$fn: x_492_f() -> IfourText { $ret IfourText { kind: 7, text: "multidimensional k-space / FFT along feature dim (or characteristic-function spectrum) for TunedSoftmax", var: "x" }; }
+$fn: x_493_f() -> IfourText { $ret IfourText { kind: 7, text: "multidimensional k-space / FFT along feature dim (or characteristic-function spectrum) for LNORM", var: "x" }; }
+$fn: x_494_f() -> IfourText { $ret IfourText { kind: 7, text: "multidimensional k-space / FFT along feature dim (or characteristic-function spectrum) for GLSoftmax", var: "x" }; }
+$fn: x_495_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for PNORM", var: "x" }; }
+$fn: x_496_f() -> IfourText { $ret IfourText { kind: 7, text: "multidimensional k-space / FFT along feature dim (or characteristic-function spectrum) for GPSoftmax", var: "x" }; }
+$fn: x_497_f() -> IfourText { $ret IfourText { kind: 7, text: "multidimensional k-space / FFT along feature dim (or characteristic-function spectrum) for FunctionalSoftMax", var: "x" }; }
+$fn: x_498_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for MSRF", var: "x" }; }
+$fn: x_499_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for StepPlus", var: "x" }; }
+$fn: x_500_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for BipolarPlus", var: "x" }; }
+$fn: x_501_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for SReLUPlus", var: "x" }; }
+$fn: x_502_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for TSAFPlus", var: "x" }; }
+$fn: x_503_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for HardShrinkPlus", var: "x" }; }
+$fn: x_504_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for MeLUPlus", var: "x" }; }
+$fn: x_505_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for ELUPlus", var: "x" }; }
+$fn: x_506_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for SignReLU", var: "x" }; }
+$fn: x_507_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for SignReLUPlus", var: "x" }; }
+$fn: x_508_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for MishPlus", var: "x" }; }
+$fn: x_509_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for AdaptiveSwish)", var: "x" }; }
+$fn: x_510_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for ACON_B)", var: "x" }; }
+$fn: x_511_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for ACORN_C)", var: "x" }; }
+$fn: x_512_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for PATS)", var: "x" }; }
+$fn: x_513_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for AQuLU", var: "x" }; }
+$fn: x_514_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SinLU)", var: "x" }; }
+$fn: x_515_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for ErfAct", var: "x" }; }
+$fn: x_516_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for PSerf", var: "x" }; }
+$fn: x_517_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for Swim", var: "x" }; }
+$fn: x_518_f() -> IfourText { $ret IfourText { kind: 7, text: "2D complex-plane / Wirtinger Fourier transform F(k_x, k_y) for ComplexActivation", var: "x" }; }
+$fn: x_519_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for ModReLU", var: "x" }; }
+$fn: x_520_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for zReLU", var: "x" }; }
+$fn: x_521_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for ComplexSigmoid)", var: "x" }; }
+$fn: x_522_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution (-i*pi*csch / STFT-windowed FFT for ComplexTanh)", var: "x" }; }
+$fn: x_523_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for ComplexSiLU)", var: "x" }; }
+$fn: x_524_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for ComplexSoftplus)", var: "x" }; }
+$fn: x_525_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for ComplexMish)", var: "x" }; }
+$fn: x_526_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution (-i*pi*csch / STFT-windowed FFT for ComplexGELU)", var: "x" }; }
+$fn: x_527_f() -> IfourText { $ret IfourText { kind: 7, text: "2D complex-plane / Wirtinger Fourier transform F(k_x, k_y) for ComplexSoftsign", var: "x" }; }
+$fn: x_528_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for ComplexGLU)", var: "x" }; }
+$fn: x_529_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for ComplexLogSigmoid)", var: "x" }; }
+$fn: x_530_f() -> IfourText { $ret IfourText { kind: 7, text: "weighted sum of shifted Dirac impulses delta(w +- k*w0) (or windowed sinc lobes) for ComplexSinc", var: "x" }; }
+$fn: x_531_f() -> IfourText { $ret IfourText { kind: 7, text: "multidimensional k-space / FFT along feature dim (or characteristic-function spectrum) for ComplexSoftmax", var: "x" }; }
+$fn: x_532_f() -> IfourText { $ret IfourText { kind: 7, text: "multidimensional k-space / FFT along feature dim (or characteristic-function spectrum) for ComplexLogSoftmax", var: "x" }; }
+$fn: x_533_f() -> IfourText { $ret IfourText { kind: 7, text: "2D complex-plane / Wirtinger Fourier transform F(k_x, k_y) for ComplexCustomStringActivationLayer", var: "x" }; }
+$fn: x_534_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for ConvolutionActivation", var: "x" }; }
+$fn: x_535_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for GatedLinearUnits", var: "x" }; }
+$fn: x_536_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for GLUActivation", var: "x" }; }
+$fn: x_537_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for GTUActivation)", var: "x" }; }
+$fn: x_538_f() -> IfourText { $ret IfourText { kind: 7, text: "piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for ReGLUActivation", var: "x" }; }
+$fn: x_539_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for GEGLUActivation", var: "x" }; }
+$fn: x_540_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SwiGLUActivation)", var: "x" }; }
+$fn: x_541_f() -> IfourText { $ret IfourText { kind: 7, text: "Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for EGLUActivation", var: "x" }; }
+$fn: x_542_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for LiGLUActivation", var: "x" }; }
+$fn: x_543_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SEGLUActivation)", var: "x" }; }
+$fn: x_544_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for CustomStringActivationLayer", var: "x" }; }
+$fn: x_545_f() -> IfourText { $ret IfourText { kind: 7, text: "2*pi * sum_(k=0..n) a_k * i**k * delta^(k)(w)", var: "x" }; }
+$fn: x_546_f() -> IfourText { $ret IfourText { kind: 7, text: "2 * i**n * d^n/dw^n (sin(w)/w)", var: "t" }; }
+$fn: x_547_f() -> IfourText { $ret IfourText { kind: 7, text: "2 * (-i)**n * j_n(w) (spherical Bessel)", var: "x" }; }
+$fn: x_548_f() -> IfourText { $ret IfourText { kind: 7, text: "pi * (-i)**n * J_n(w)", var: "x" }; }
+$fn: x_549_f() -> IfourText { $ret IfourText { kind: 7, text: "sqrt(2*pi) * (-i)**n * H_n(w) * e**(-w**2 / 2)", var: "x" }; }
+$fn: x_550_f() -> IfourText { $ret IfourText { kind: 7, text: "(i*w - 1/2)**n / (i*w + 1/2)**(n+1)", var: "x" }; }
+$fn: x_551_f() -> IfourText { $ret IfourText { kind: 7, text: "IFFT(FFT(p) * FFT(q)) in O(N log N)", var: "x" }; }
+$fn: x_552_f() -> IfourText { $ret IfourText { kind: 7, text: "U(k) = rho_hat(k) / ||k||**2", var: "x" }; }
+$fn: x_553_f() -> IfourText { $ret IfourText { kind: 7, text: "U(k) = F(k) / (||k||**2 - k0**2)", var: "x" }; }
+$fn: x_554_f() -> IfourText { $ret IfourText { kind: 7, text: "U(t, k) = U(0, k) * e**(-alpha * ||k||**2 * t)", var: "x" }; }
+$fn: x_555_f() -> IfourText { $ret IfourText { kind: 7, text: "U(t, k) = U(0,k)*cos(c*||k||*t) + U_t(0,k)*sin(c*||k||*t)/(c*||k||)", var: "x" }; }
+$fn: x_556_f() -> IfourText { $ret IfourText { kind: 7, text: "U(t, k) = U(0, k) * e**(-i * ||k||**2 * t / 2)", var: "x" }; }
+$fn: x_557_f() -> IfourText { $ret IfourText { kind: 7, text: "F_1D{R f(theta, .)}(w) = F_nD(w * theta)", var: "x" }; }
+$fn: x_558_f() -> IfourText { $ret IfourText { kind: 7, text: "F: S(R**n) -> S(R**n) is a topological isomorphism", var: "x" }; }
+$fn: x_559_f() -> IfourText { $ret IfourText { kind: 7, text: "F: L**2 -> L**2 is unitary up to (2*pi)**(n/2)", var: "n" }; }
+$fn: x_560_f() -> IfourText { $ret IfourText { kind: 7, text: "<F{T}, phi> = <T, F{phi}>", var: "x" }; }
+$fn: x_561_f() -> IfourText { $ret IfourText { kind: 7, text: "f in H**s <=> (1 + ||k||**2)**(s/2) * F(k) in L**2(R**n)", var: "x" }; }
+$fn: x_563_f() -> IfourText { $ret IfourText { kind: 7, text: "c_(n,alpha) * ||k||**(-alpha)", var: "x" }; }
+$fn: x_564_f() -> IfourText { $ret IfourText { kind: 7, text: "X_hat[k_1..k_r] = sum x[n_1..n_r] * prod_m e**(-2*pi*i*k_m*n_m/N_m)", var: "x" }; }
+$fn: x_565_f() -> IfourText { $ret IfourText { kind: 7, text: "commutes with FFT along other modes", var: "x" }; }
+$fn: x_566_f() -> IfourText { $ret IfourText { kind: 7, text: "spectral expansion f = sum_j <f, phi_j> * phi_j, Laplacian phi_j = -lambda_j * phi_j", var: "x" }; }
+$fn: x_567_f() -> IfourText { $ret IfourText { kind: 7, text: "C = F* * diag(FFT(c)) * F (diagonalized by DFT matrix F)", var: "x" }; }
+$fn: x_568_f() -> IfourText { $ret IfourText { kind: 7, text: "diagonalized by 2D DFT", var: "x" }; }
+$fn: x_569_f() -> IfourText { $ret IfourText { kind: 7, text: "embed in 2N circulant -> O(N log N) via FFT", var: "x" }; }
+$fn: x_570_f() -> IfourText { $ret IfourText { kind: 7, text: "(i*w*I - A)**(-1) (resolvent for Hurwitz A)", var: "t" }; }
+$fn: x_571_f() -> IfourText { $ret IfourText { kind: 7, text: "H(i*w) = C * (i*w*I - A)**(-1) * B + D", var: "x" }; }
+$fn: x_572_f() -> IfourText { $ret IfourText { kind: 7, text: "2D DFT I_hat(u, v) = sum_x sum_y I(x,y)*e**(-2*pi*i*(u*x/M + v*y/N))", var: "x" }; }
+$fn: x_573_f() -> IfourText { $ret IfourText { kind: 7, text: "f_hat(k) = sum_(n=0..N-1) f(n) * e**(-2*pi*i*k*n/N)", var: "x" }; }
+$fn: x_574_f() -> IfourText { $ret IfourText { kind: 7, text: "sum_(n=0..p-1) e**(2*pi*i*a*n**2/p)", var: "x" }; }
+$fn: x_575_f() -> IfourText { $ret IfourText { kind: 7, text: "sum_(1<=a<=q, gcd(a,q)=1) e**(2*pi*i*a*n/q)", var: "x" }; }
+$fn: x_576_f() -> IfourText { $ret IfourText { kind: 7, text: "tau(chi) = sum_(a=1..q) chi(a) * e**(2*pi*i*a/q)", var: "x" }; }
+$fn: x_577_f() -> IfourText { $ret IfourText { kind: 7, text: "sum_n e**(-pi*t*n**2) = (1/sqrt(t)) * sum_k e**(-pi*k**2/t)", var: "x" }; }
+$fn: x_578_f() -> IfourText { $ret IfourText { kind: 7, text: "M[f](s) = integral(0..inf) x**(s-1)*f(x) dx = F{f(e**u)}(i*s)", var: "x" }; }
+$fn: x_579_f() -> IfourText { $ret IfourText { kind: 7, text: "X(e**(i*w)) = sum_(n=-inf..inf) x[n] * e**(-i*w*n)", var: "x" }; }
+$fn: x_580_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(-i*w*n0)", var: "x" }; }
+$fn: x_581_f() -> IfourText { $ret IfourText { kind: 7, text: "1 / (1 - a*e**(-i*w))", var: "x" }; }
+$fn: x_582_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(-i*w*(N-1)/2) * sin(w*N/2) / sin(w/2)", var: "x" }; }
+$fn: x_583_f() -> IfourText { $ret IfourText { kind: 7, text: "X(z)|_(z=e**(i*w)) = DTFT{x[n]}(w)", var: "x" }; }
+$fn: x_584_f() -> IfourText { $ret IfourText { kind: 7, text: "f_hat(u) = sum_(x in F_2**n) f(x) * (-1)**(u . x)", var: "x" }; }
+$fn: x_585_f() -> IfourText { $ret IfourText { kind: 7, text: "X_t = integral(-inf..inf) e**(i*w*t) dZ(w), E[|dZ(w)|**2] = dF_X(w)", var: "x" }; }
+$fn: x_586_f() -> IfourText { $ret IfourText { kind: 7, text: "E[e**(i*w*X_t)] = e**(t * psi(w)) (Levy-Khintchine formula)", var: "x" }; }
+$fn: x_587_f() -> IfourText { $ret IfourText { kind: 7, text: "spectral density S(w) ~ |w|**(-(2*H + 1))", var: "x" }; }
+$fn: x_588_f() -> IfourText { $ret IfourText { kind: 7, text: "Tempered spectrum F{ReLU_family}(w)", var: "x" }; }
+$fn: x_589_f() -> IfourText { $ret IfourText { kind: 7, text: "Tempered spectrum F{Sigmoid_family}(w)", var: "x" }; }
+$fn: x_590_f() -> IfourText { $ret IfourText { kind: 7, text: "Bandlimited activation spectrum F(w)*rect(w/(2*W))", var: "x" }; }
+$fn: x_591_f() -> IfourText { $ret IfourText { kind: 7, text: "Windowed STFT/FFT activation spectrum", var: "x" }; }
+$fn: x_593_f() -> IfourText { $ret IfourText { kind: 7, text: "U(k) = rho_hat(k) / ||k||**2 (3D)", var: "x" }; }
+$fn: x_594_f() -> IfourText { $ret IfourText { kind: 7, text: "U(t, k) = U(0, k) * e**(-alpha*||k||**2*t)", var: "x" }; }
+$fn: x_595_f() -> IfourText { $ret IfourText { kind: 7, text: "U(t, k) = U(0, k) * e**(-i*||k||**2*t/2)", var: "x" }; }
+$fn: x_597_f() -> IfourText { $ret IfourText { kind: 7, text: "F* * diag(lambda) * F", var: "x" }; }
+$fn: x_599_f() -> IfourText { $ret IfourText { kind: 7, text: "IDFT on Z/N Z: (1/N) sum f_hat(k)*e**(2*pi*i*k*n/N)", var: "x" }; }
+$fn: x_600_f() -> IfourText { $ret IfourText { kind: 7, text: "IDTFT: (1/(2*pi)) * integral(-pi..pi) X(e**(i*w)) * e**(i*w*n) dw", var: "x" }; }
+$fn: x_601_f() -> IfourText { $ret IfourText { kind: 7, text: "Inverse Walsh-Hadamard on F_2**n", var: "x" }; }
+$fn: x_602_f() -> IfourText { $ret IfourText { kind: 7, text: "Cramer spectral integral", var: "x" }; }
+$fn: x_606_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(w**2 + a**2)**n (n >= 1)", var: "x" }; }
+$fn: x_610_f() -> IfourText { $ret IfourText { kind: 7, text: "1/((w**2 + a**2)*(w**2 + b**2)) (a != b)", var: "t" }; }
+$fn: x_614_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(w**2 + a**2) times cos(a0*w)", var: "t" }; }
+$fn: x_615_f() -> IfourText { $ret IfourText { kind: 7, text: "PV 1/(w0**2 - w**2)", var: "t" }; }
+$fn: x_616_f() -> IfourText { $ret IfourText { kind: 7, text: "w/(w**2 + a**2) (P.V.)", var: "x" }; }
+$fn: x_617_f() -> IfourText { $ret IfourText { kind: 7, text: "w/(w**2 + a**2)**2 (P.V.)", var: "x" }; }
+$fn: x_618_f() -> IfourText { $ret IfourText { kind: 7, text: "1/((a + i*w)*(b + i*w)) (a != b)", var: "t" }; }
+$fn: x_619_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(a + i*w)**n (n >= 1)", var: "x" }; }
+$fn: x_620_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(a - i*w)**n (n >= 1)", var: "x" }; }
+$fn: x_621_f() -> IfourText { $ret IfourText { kind: 7, text: "1/((a + i*w)**2 + b**2)", var: "t" }; }
+$fn: x_622_f() -> IfourText { $ret IfourText { kind: 7, text: "i*w/((a + i*w)**2 + b**2)", var: "t" }; }
+$fn: x_623_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(w0**2 - w**2 + 2*i*zeta*w0*w), 0 < zeta < 1 (damped oscillator)", var: "x" }; }
+$fn: x_624_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(w0**2 - w**2 + 2*i*w0*w) (critical damping, zeta = 1)", var: "t" }; }
+$fn: x_625_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(w0**2 - w**2 + 2*i*zeta*w0*w), zeta > 1 (overdamped)", var: "t" }; }
+$fn: x_626_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(1 + i*w*tau) (Debye relaxation, RC low-pass)", var: "t" }; }
+$fn: x_627_f() -> IfourText { $ret IfourText { kind: 7, text: "1/((i*w)**2/w_c**2 + sqrt(2)*i*w/w_c + 1) (2nd-order Butterworth low-pass)", var: "t" }; }
+$fn: x_628_f() -> IfourText { $ret IfourText { kind: 7, text: "(a - i*w)/(a + i*w) (all-pass)", var: "x" }; }
+$fn: x_629_f() -> IfourText { $ret IfourText { kind: 7, text: "(a + i*w)/(b + i*w)", var: "x" }; }
+$fn: x_630_f() -> IfourText { $ret IfourText { kind: 7, text: "i*w/(a + i*w)", var: "x" }; }
+$fn: x_631_f() -> IfourText { $ret IfourText { kind: 7, text: "1/((i*w + 0)*(a + i*w))", var: "x" }; }
+$fn: x_632_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(i*w + 0)**n", var: "x" }; }
+$fn: x_633_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(i*w + 0)", var: "x" }; }
+$fn: x_634_f() -> IfourText { $ret IfourText { kind: 7, text: "w0/((a + i*w)**2 + w0**2)", var: "t" }; }
+$fn: x_635_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(1 + (i*w)**2) with w replaced by w - i*0 (undamped oscillator, causal prescription)", var: "t" }; }
+$fn: x_636_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(-i*w*T)/(a + i*w)", var: "t" }; }
+$fn: x_645_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(i*a*w**2)", var: "x" }; }
+$fn: x_646_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(-i*a*w**2)", var: "x" }; }
+$fn: x_652_f() -> IfourText { $ret IfourText { kind: 7, text: "1/cosh(w) combined with e**(i*w*T)", var: "t" }; }
+$fn: x_653_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(-|w|**alpha), 0 < alpha <= 2", var: "x" }; }
+$fn: x_654_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(-|w|**alpha) for alpha > 2", var: "x" }; }
+$fn: x_655_f() -> IfourText { $ret IfourText { kind: 7, text: "(1 + w**2)**(-s) (s > 0)", var: "x" }; }
+$fn: x_656_f() -> IfourText { $ret IfourText { kind: 7, text: "(1 + w**2)**(-1) , (1 + w**2)**(-3/2)", var: "x" }; }
+$fn: x_668_f() -> IfourText { $ret IfourText { kind: 7, text: "H_n(w)*e**(-w**2/2) (physicists' Hermite, n >= 0)", var: "x" }; }
+$fn: x_669_f() -> IfourText { $ret IfourText { kind: 7, text: "log: ln(w**2 + a**2) (t != 0)", var: "t" }; }
+$fn: x_670_f() -> IfourText { $ret IfourText { kind: 7, text: "ln|w| (finite part)", var: "x" }; }
+$fn: x_672_f() -> IfourText { $ret IfourText { kind: 7, text: "Voigt spectrum e**(-sigma**2*w**2/2 - gamma*|w|)", var: "x" }; }
+$fn: x_673_f() -> IfourText { $ret IfourText { kind: 7, text: "(i*w + 0)**(-alpha) (alpha > 0)", var: "x" }; }
+$fn: x_674_f() -> IfourText { $ret IfourText { kind: 7, text: "(a + i*w)**(-nu) (Re nu > 0, a > 0)", var: "t" }; }
+$fn: x_675_f() -> IfourText { $ret IfourText { kind: 7, text: "(i*w)**alpha (alpha not a nonnegative integer; fractional derivative)", var: "x" }; }
+$fn: x_676_f() -> IfourText { $ret IfourText { kind: 7, text: "1/sqrt(i*w + 0)", var: "t" }; }
+$fn: x_677_f() -> IfourText { $ret IfourText { kind: 7, text: "sqrt(i*w)", var: "x" }; }
+$fn: x_678_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(-a*sqrt(i*w)) (a > 0)", var: "x" }; }
+$fn: x_679_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(-a*sqrt(i*w))/sqrt(i*w)", var: "t" }; }
+$fn: x_680_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(-a*sqrt(b + i*w))", var: "t" }; }
+$fn: x_681_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(1 + (i*w)**alpha), 0 < alpha <= 1", var: "x" }; }
+$fn: x_682_f() -> IfourText { $ret IfourText { kind: 7, text: "1/((i*w)**alpha + b)", var: "t" }; }
+$fn: x_683_f() -> IfourText { $ret IfourText { kind: 7, text: "(i*w)**(alpha - beta)/((i*w)**alpha + b)", var: "t" }; }
+$fn: x_684_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(1 + (i*w*tau)**alpha) (Cole-Cole relaxation)", var: "t" }; }
+$fn: x_685_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(1 + i*w)**(1/2)", var: "t" }; }
+$fn: x_686_f() -> IfourText { $ret IfourText { kind: 7, text: "(1 - e**(-i*w*T))/(i*w)", var: "x" }; }
+$fn: x_687_f() -> IfourText { $ret IfourText { kind: 7, text: "(1 - e**(-i*w*T))**2/(i*w + 0)**2", var: "x" }; }
+$fn: x_688_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(-i*w*T)*(1 + i*w*tau)**(-1)", var: "x" }; }
+$fn: x_689_f() -> IfourText { $ret IfourText { kind: 7, text: "Bessel low-pass filter H(s) = 3/(s**2 + 3*s + 3) at s = i*w", var: "t" }; }
+$fn: x_690_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(i*w)*E_1(i*w) (E_1 exponential integral, boundary value on Re s = 0 of e**s*E_1(s))", var: "x" }; }
+$fn: x_691_f() -> IfourText { $ret IfourText { kind: 7, text: "ln(1 + i*w)", var: "x" }; }
+$fn: x_693_f() -> IfourText { $ret IfourText { kind: 7, text: "(F conv G)(w) = integral F(u) G(w - u) du", var: "t" }; }
+$fn: x_694_f() -> IfourText { $ret IfourText { kind: 7, text: "F(a*w) (a != 0)", var: "t" }; }
+$fn: x_696_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(-i*w*T) * F(w)", var: "t" }; }
+$fn: x_699_f() -> IfourText { $ret IfourText { kind: 7, text: "i*w*F(w), (i*w)**n * F(w)", var: "x" }; }
+$fn: x_700_f() -> IfourText { $ret IfourText { kind: 7, text: "F(w)/(i*w + 0)", var: "x" }; }
+$fn: x_703_f() -> IfourText { $ret IfourText { kind: 7, text: "F(w)/(a + i*w)", var: "x" }; }
+$fn: x_704_f() -> IfourText { $ret IfourText { kind: 7, text: "F(w) * (1 - e**(-i*w*T))", var: "x" }; }
+$fn: x_705_f() -> IfourText { $ret IfourText { kind: 7, text: "F(w) * (e**(i*w*T) - e**(-i*w*T))/(2*i) = F(w)*sin(w*T)", var: "x" }; }
+$fn: x_707_f() -> IfourText { $ret IfourText { kind: 7, text: "F(w) * e**(-s*w**2) (s > 0)", var: "x" }; }
+$fn: x_708_f() -> IfourText { $ret IfourText { kind: 7, text: "F(w) * e**(-y*|w|) (y > 0)", var: "x" }; }
+$fn: x_710_f() -> IfourText { $ret IfourText { kind: 7, text: "F(w) * (-i*sign(w))", var: "x" }; }
+$fn: x_712_f() -> IfourText { $ret IfourText { kind: 7, text: "F(w) * H(w) (one-sided spectrum)", var: "x" }; }
+$fn: x_715_f() -> IfourText { $ret IfourText { kind: 7, text: "F(w) * |w|**(-alpha) (0 < alpha < 1)", var: "x" }; }
+$fn: x_716_f() -> IfourText { $ret IfourText { kind: 7, text: "F(w) * (a + i*w)**(-nu)", var: "t" }; }
+$fn: x_720_f() -> IfourText { $ret IfourText { kind: 7, text: "F(w) real and even", var: "x" }; }
+$fn: x_721_f() -> IfourText { $ret IfourText { kind: 7, text: "F(w) real and odd", var: "x" }; }
+$fn: x_722_f() -> IfourText { $ret IfourText { kind: 7, text: "F(w) purely imaginary and odd", var: "x" }; }
+$fn: x_723_f() -> IfourText { $ret IfourText { kind: 7, text: "F(w) Hermitian (F(-w) = conj(F(w)))", var: "x" }; }
+$fn: x_724_f() -> IfourText { $ret IfourText { kind: 7, text: "sum_k F(w - k*w0) (periodized spectrum)", var: "x" }; }
+$fn: x_725_f() -> IfourText { $ret IfourText { kind: 7, text: "F(w) * sum_k delta(w - k*w0) (spectrum sampling)", var: "x" }; }
+$fn: x_726_f() -> IfourText { $ret IfourText { kind: 7, text: "mean value and area", var: "x" }; }
+$fn: x_727_f() -> IfourText { $ret IfourText { kind: 7, text: "interpolation property", var: "x" }; }
+$fn: x_728_f() -> IfourText { $ret IfourText { kind: 7, text: "delta(w)", var: "x" }; }
+$fn: x_729_f() -> IfourText { $ret IfourText { kind: 7, text: "delta(w - w0)", var: "x" }; }
+$fn: x_730_f() -> IfourText { $ret IfourText { kind: 7, text: "delta**(n)(w)", var: "x" }; }
+$fn: x_731_f() -> IfourText { $ret IfourText { kind: 7, text: "delta(w**2 - a**2) (a > 0)", var: "t" }; }
+$fn: x_733_f() -> IfourText { $ret IfourText { kind: 7, text: "sum_k delta(w - k*w0) (frequency comb)", var: "x" }; }
+$fn: x_734_f() -> IfourText { $ret IfourText { kind: 7, text: "sum_k c_k * delta(w - k*w0)", var: "x" }; }
+$fn: x_735_f() -> IfourText { $ret IfourText { kind: 7, text: "P.V. 1/w", var: "x" }; }
+$fn: x_736_f() -> IfourText { $ret IfourText { kind: 7, text: "P.V. 1/(w - w0)", var: "x" }; }
+$fn: x_737_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(w - i*0)", var: "x" }; }
+$fn: x_738_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(w + i*0)", var: "x" }; }
+$fn: x_739_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(w - w0 - i*0)", var: "x" }; }
+$fn: x_740_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(w - w0 + i*0)", var: "x" }; }
+$fn: x_741_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(w - i*0)**n", var: "x" }; }
+$fn: x_742_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(w + i*0)**n", var: "x" }; }
+$fn: x_743_f() -> IfourText { $ret IfourText { kind: 7, text: "H(w) (frequency step)", var: "x" }; }
+$fn: x_746_f() -> IfourText { $ret IfourText { kind: 7, text: "|w|**s (s not an even integer, s != -1, -3, ...)", var: "t" }; }
+$fn: x_747_f() -> IfourText { $ret IfourText { kind: 7, text: "|w|**(-a) (0 < a < 1)", var: "t" }; }
+$fn: x_748_f() -> IfourText { $ret IfourText { kind: 7, text: "Pf 1/|w|", var: "t" }; }
+$fn: x_749_f() -> IfourText { $ret IfourText { kind: 7, text: "w_+**lam = w**lam*H(w) (lam != -1, -2, ...)", var: "x" }; }
+$fn: x_750_f() -> IfourText { $ret IfourText { kind: 7, text: "w**n * H(w) (n integer >= 0)", var: "x" }; }
+$fn: x_751_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(w**2 - a**2 - i*0) (outgoing, a > 0)", var: "x" }; }
+$fn: x_752_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(w**2 - a**2 + i*0) (incoming)", var: "x" }; }
+$fn: x_753_f() -> IfourText { $ret IfourText { kind: 7, text: "P.V. 1/(w**2 - a**2) (a > 0)", var: "x" }; }
+$fn: x_754_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(i*a*w) , e**(-i*a*w)", var: "x" }; }
+$fn: x_756_f() -> IfourText { $ret IfourText { kind: 7, text: "sin(a*w)/(pi*w) (a > 0)", var: "t" }; }
+$fn: x_757_f() -> IfourText { $ret IfourText { kind: 7, text: "polynomial P(w)", var: "x" }; }
+$fn: x_758_f() -> IfourText { $ret IfourText { kind: 7, text: "rational R(w) with poles on the real axis", var: "x" }; }
+$fn: x_759_f() -> IfourText { $ret IfourText { kind: 7, text: "bounded measure dmu(w)", var: "x" }; }
+$fn: x_760_f() -> IfourText { $ret IfourText { kind: 7, text: "tempered distribution u in S'", var: "x" }; }
+$fn: x_761_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse DTFT", var: "x" }; }
+$fn: x_762_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse DTFT of the ideal low-pass", var: "x" }; }
+$fn: x_763_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse DTFT of the ideal high-pass", var: "x" }; }
+$fn: x_764_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse DTFT of the ideal band-pass", var: "x" }; }
+$fn: x_765_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse DTFT of the ideal differentiator i*w on (-pi, pi)", var: "x" }; }
+$fn: x_766_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse DTFT of the ideal Hilbert transformer -i*sign(w)", var: "x" }; }
+$fn: x_767_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse DTFT of a rational spectrum", var: "x" }; }
+$fn: x_768_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse z-transform on the unit circle", var: "x" }; }
+$fn: x_769_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse DFT (IDFT)", var: "x" }; }
+$fn: x_770_f() -> IfourText { $ret IfourText { kind: 7, text: "IDFT via the forward DFT (conjugation)", var: "x" }; }
+$fn: x_771_f() -> IfourText { $ret IfourText { kind: 7, text: "IDFT via the forward DFT (swap trick)", var: "x" }; }
+$fn: x_772_f() -> IfourText { $ret IfourText { kind: 7, text: "IDFT via the forward DFT (index reversal)", var: "x" }; }
+$fn: x_773_f() -> IfourText { $ret IfourText { kind: 7, text: "unitary scaling", var: "x" }; }
+$fn: x_774_f() -> IfourText { $ret IfourText { kind: 7, text: "IDFT of a conjugate-symmetric spectrum", var: "x" }; }
+$fn: x_775_f() -> IfourText { $ret IfourText { kind: 7, text: "c2r packing", var: "x" }; }
+$fn: x_776_f() -> IfourText { $ret IfourText { kind: 7, text: "time aliasing from frequency sampling", var: "x" }; }
+$fn: x_777_f() -> IfourText { $ret IfourText { kind: 7, text: "frequency-sampling filter design", var: "x" }; }
+$fn: x_778_f() -> IfourText { $ret IfourText { kind: 7, text: "window method for FIR design", var: "x" }; }
+$fn: x_779_f() -> IfourText { $ret IfourText { kind: 7, text: "zero-padded spectrum and time interpolation", var: "x" }; }
+$fn: x_780_f() -> IfourText { $ret IfourText { kind: 7, text: "IDFT of the DFT of a zero-padded sequence", var: "x" }; }
+$fn: x_782_f() -> IfourText { $ret IfourText { kind: 7, text: "IDST, IDHT, IWHT", var: "x" }; }
+$fn: x_783_f() -> IfourText { $ret IfourText { kind: 7, text: "IMDCT with time-domain aliasing cancellation", var: "x" }; }
+$fn: x_784_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse 2D DFT", var: "x" }; }
+$fn: x_785_f() -> IfourText { $ret IfourText { kind: 7, text: "circulant system C*x = b", var: "x" }; }
+$fn: x_786_f() -> IfourText { $ret IfourText { kind: 7, text: "Toeplitz system via circulant embedding / preconditioning", var: "x" }; }
+$fn: x_787_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse of a Toeplitz matrix", var: "x" }; }
+$fn: x_788_f() -> IfourText { $ret IfourText { kind: 7, text: "numerical error of the IFFT", var: "x" }; }
+$fn: x_789_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse FFT counts", var: "x" }; }
+$fn: x_790_f() -> IfourText { $ret IfourText { kind: 7, text: "conditioning of partial inverse DFT", var: "x" }; }
+$fn: x_791_f() -> IfourText { $ret IfourText { kind: 7, text: "recovery from erased samples (Donoho-Stark)", var: "x" }; }
+$fn: x_792_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse STFT, continuous", var: "x" }; }
+$fn: x_793_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse STFT, discrete overlap-add", var: "x" }; }
+$fn: x_794_f() -> IfourText { $ret IfourText { kind: 7, text: "COLA condition (analysis window only)", var: "x" }; }
+$fn: x_795_f() -> IfourText { $ret IfourText { kind: 7, text: "NOLA (nonzero overlap-add) condition for analysis and synthesis windows", var: "x" }; }
+$fn: x_796_f() -> IfourText { $ret IfourText { kind: 7, text: "Griffin-Lim inverse STFT from magnitude", var: "x" }; }
+$fn: x_797_f() -> IfourText { $ret IfourText { kind: 7, text: "STFT consistency", var: "x" }; }
+$fn: x_798_f() -> IfourText { $ret IfourText { kind: 7, text: "Gabor expansion inversion", var: "x" }; }
+$fn: x_799_f() -> IfourText { $ret IfourText { kind: 7, text: "Zak transform inversion", var: "x" }; }
+$fn: x_800_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse Wigner distribution (up to a phase)", var: "x" }; }
+$fn: x_801_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse ambiguity function", var: "x" }; }
+$fn: x_802_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse Cohen-class distribution", var: "x" }; }
+$fn: x_803_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse CWT (Calderon)", var: "x" }; }
+$fn: x_804_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse discrete wavelet transform", var: "x" }; }
+$fn: x_805_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse fractional Fourier transform", var: "x" }; }
+$fn: x_806_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse linear canonical transform", var: "x" }; }
+$fn: x_807_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse Hilbert transform", var: "x" }; }
+$fn: x_808_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse Hartley transform", var: "x" }; }
+$fn: x_809_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse Mellin transform", var: "x" }; }
+$fn: x_810_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse Hankel transform", var: "x" }; }
+$fn: x_811_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse Fourier-Bessel / Hankel for radial functions in R**n", var: "x" }; }
+$fn: x_812_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse Abel transform", var: "x" }; }
+$fn: x_813_f() -> IfourText { $ret IfourText { kind: 7, text: "Abel-Fourier-Hankel cycle", var: "x" }; }
+$fn: x_814_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse Radon transform (parallel beam, 2D)", var: "x" }; }
+$fn: x_815_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse Radon, Hilbert form (2D)", var: "x" }; }
+$fn: x_816_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse Radon in R**n", var: "x" }; }
+$fn: x_817_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse quantum Fourier transform", var: "x" }; }
+$fn: x_818_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse Fourier transform on a finite abelian group", var: "x" }; }
+$fn: x_819_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse Fourier transform on a nonabelian finite group", var: "x" }; }
+$fn: x_820_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse spherical harmonic transform", var: "x" }; }
+$fn: x_821_f() -> IfourText { $ret IfourText { kind: 7, text: "phase retrieval problem", var: "x" }; }
+$fn: x_822_f() -> IfourText { $ret IfourText { kind: 7, text: "trivial ambiguities", var: "x" }; }
+$fn: x_823_f() -> IfourText { $ret IfourText { kind: 7, text: "one-dimensional non-uniqueness", var: "x" }; }
+$fn: x_824_f() -> IfourText { $ret IfourText { kind: 7, text: "two-dimensional uniqueness (Bruck-Sodin, Hayes)", var: "x" }; }
+$fn: x_825_f() -> IfourText { $ret IfourText { kind: 7, text: "oversampling condition", var: "x" }; }
+$fn: x_826_f() -> IfourText { $ret IfourText { kind: 7, text: "Gerchberg-Saxton algorithm", var: "x" }; }
+$fn: x_827_f() -> IfourText { $ret IfourText { kind: 7, text: "error reduction (Fienup)", var: "x" }; }
+$fn: x_828_f() -> IfourText { $ret IfourText { kind: 7, text: "hybrid input-output (HIO)", var: "x" }; }
+$fn: x_829_f() -> IfourText { $ret IfourText { kind: 7, text: "difference map (Elser)", var: "x" }; }
+$fn: x_830_f() -> IfourText { $ret IfourText { kind: 7, text: "relaxed averaged alternating reflections (RAAR)", var: "x" }; }
+$fn: x_831_f() -> IfourText { $ret IfourText { kind: 7, text: "Douglas-Rachford splitting for phase retrieval", var: "x" }; }
+$fn: x_832_f() -> IfourText { $ret IfourText { kind: 7, text: "charge flipping (Oszlanyi-Suto)", var: "x" }; }
+$fn: x_834_f() -> IfourText { $ret IfourText { kind: 7, text: "Wirtinger flow", var: "x" }; }
+$fn: x_838_f() -> IfourText { $ret IfourText { kind: 7, text: "Fourier ptychography", var: "x" }; }
+$fn: x_839_f() -> IfourText { $ret IfourText { kind: 7, text: "holography and phase from two planes", var: "x" }; }
+$fn: x_840_f() -> IfourText { $ret IfourText { kind: 7, text: "transport-of-intensity equation", var: "x" }; }
+$fn: x_841_f() -> IfourText { $ret IfourText { kind: 7, text: "Hilbert transform relation for minimum phase", var: "x" }; }
+$fn: x_843_f() -> IfourText { $ret IfourText { kind: 7, text: "minimum-phase reconstruction from the magnitude", var: "x" }; }
+$fn: x_844_f() -> IfourText { $ret IfourText { kind: 7, text: "homomorphic deconvolution", var: "x" }; }
+$fn: x_845_f() -> IfourText { $ret IfourText { kind: 7, text: "Fejer-Riesz theorem", var: "x" }; }
+$fn: x_846_f() -> IfourText { $ret IfourText { kind: 7, text: "Kolmogorov-Szego spectral factorization", var: "x" }; }
+$fn: x_847_f() -> IfourText { $ret IfourText { kind: 7, text: "Szego-Kolmogorov prediction error", var: "x" }; }
+$fn: x_848_f() -> IfourText { $ret IfourText { kind: 7, text: "Wiener-Hopf factorization", var: "x" }; }
+$fn: x_849_f() -> IfourText { $ret IfourText { kind: 7, text: "uniqueness of the phase from analyticity", var: "x" }; }
+$fn: x_850_f() -> IfourText { $ret IfourText { kind: 7, text: "Radon transform (2D)", var: "x" }; }
+$fn: x_851_f() -> IfourText { $ret IfourText { kind: 7, text: "central slice theorem", var: "x" }; }
+$fn: x_852_f() -> IfourText { $ret IfourText { kind: 7, text: "direct Fourier reconstruction", var: "x" }; }
+$fn: x_853_f() -> IfourText { $ret IfourText { kind: 7, text: "back-projection operator", var: "x" }; }
+$fn: x_854_f() -> IfourText { $ret IfourText { kind: 7, text: "filtered back-projection (parallel beam)", var: "x" }; }
+$fn: x_855_f() -> IfourText { $ret IfourText { kind: 7, text: "FBP as filtering of projections", var: "x" }; }
+$fn: x_856_f() -> IfourText { $ret IfourText { kind: 7, text: "ramp filter in angular frequency", var: "x" }; }
+$fn: x_858_f() -> IfourText { $ret IfourText { kind: 7, text: "Shepp-Logan filter", var: "x" }; }
+$fn: x_859_f() -> IfourText { $ret IfourText { kind: 7, text: "cosine filter", var: "x" }; }
+$fn: x_860_f() -> IfourText { $ret IfourText { kind: 7, text: "generalized Hamming / Hann filters", var: "x" }; }
+$fn: x_861_f() -> IfourText { $ret IfourText { kind: 7, text: "Butterworth filter", var: "x" }; }
+$fn: x_862_f() -> IfourText { $ret IfourText { kind: 7, text: "effect of the window on resolution and noise", var: "x" }; }
+$fn: x_863_f() -> IfourText { $ret IfourText { kind: 7, text: "sampling requirement", var: "x" }; }
+$fn: x_864_f() -> IfourText { $ret IfourText { kind: 7, text: "fan-beam FBP (equiangular, source distance D)", var: "x" }; }
+$fn: x_865_f() -> IfourText { $ret IfourText { kind: 7, text: "Helgason-Ludwig range conditions", var: "x" }; }
+$fn: x_866_f() -> IfourText { $ret IfourText { kind: 7, text: "ill-posedness of the Radon inversion", var: "x" }; }
+$fn: x_867_f() -> IfourText { $ret IfourText { kind: 7, text: "limited-angle tomography", var: "x" }; }
+$fn: x_868_f() -> IfourText { $ret IfourText { kind: 7, text: "interior and truncated problems", var: "x" }; }
+$fn: x_869_f() -> IfourText { $ret IfourText { kind: 7, text: "Tuy data sufficiency (cone-beam)", var: "x" }; }
+$fn: x_870_f() -> IfourText { $ret IfourText { kind: 7, text: "Radon transform in 3D (plane integrals)", var: "x" }; }
+$fn: x_871_f() -> IfourText { $ret IfourText { kind: 7, text: "iterative tomography", var: "x" }; }
+$fn: x_872_f() -> IfourText { $ret IfourText { kind: 7, text: "attenuated Radon transform (SPECT)", var: "x" }; }
+$fn: x_873_f() -> IfourText { $ret IfourText { kind: 7, text: "diffraction tomography", var: "x" }; }
+$fn: x_874_f() -> IfourText { $ret IfourText { kind: 7, text: "X-ray CT reconstruction quality", var: "x" }; }
+$fn: x_875_f() -> IfourText { $ret IfourText { kind: 7, text: "Prony's method", var: "x" }; }
+$fn: x_876_f() -> IfourText { $ret IfourText { kind: 7, text: "annihilating filter", var: "x" }; }
+$fn: x_877_f() -> IfourText { $ret IfourText { kind: 7, text: "matrix pencil (Hua-Sarkar)", var: "x" }; }
+$fn: x_878_f() -> IfourText { $ret IfourText { kind: 7, text: "ESPRIT for line spectra", var: "x" }; }
+$fn: x_879_f() -> IfourText { $ret IfourText { kind: 7, text: "MUSIC for line spectra", var: "x" }; }
+$fn: x_880_f() -> IfourText { $ret IfourText { kind: 7, text: "Vandermonde conditioning (Moitra 2015)", var: "x" }; }
+$fn: x_881_f() -> IfourText { $ret IfourText { kind: 7, text: "super-resolution factor (SRF)", var: "x" }; }
+$fn: x_882_f() -> IfourText { $ret IfourText { kind: 7, text: "Candes-Fernandez-Granda minimal separation", var: "x" }; }
+$fn: x_883_f() -> IfourText { $ret IfourText { kind: 7, text: "dual certificate and atomic norm", var: "x" }; }
+$fn: x_884_f() -> IfourText { $ret IfourText { kind: 7, text: "Carathéodory-Toeplitz", var: "x" }; }
+$fn: x_885_f() -> IfourText { $ret IfourText { kind: 7, text: "Cadzow denoising", var: "x" }; }
+$fn: x_886_f() -> IfourText { $ret IfourText { kind: 7, text: "sparse spike deconvolution", var: "x" }; }
+$fn: x_887_f() -> IfourText { $ret IfourText { kind: 7, text: "Papoulis-Gerchberg extrapolation", var: "x" }; }
+$fn: x_888_f() -> IfourText { $ret IfourText { kind: 7, text: "analytic continuation and extrapolation instability", var: "x" }; }
+$fn: x_889_f() -> IfourText { $ret IfourText { kind: 7, text: "Slepian prolate expansion", var: "x" }; }
+$fn: x_890_f() -> IfourText { $ret IfourText { kind: 7, text: "missing samples in band-limited signals", var: "x" }; }
+$fn: x_891_f() -> IfourText { $ret IfourText { kind: 7, text: "spectral extrapolation by linear prediction (AR / maximum entropy)", var: "x" }; }
+$fn: x_892_f() -> IfourText { $ret IfourText { kind: 7, text: "Fourier ptychography and synthetic aperture", var: "x" }; }
+$fn: x_893_f() -> IfourText { $ret IfourText { kind: 7, text: "structured illumination microscopy", var: "x" }; }
+$fn: x_894_f() -> IfourText { $ret IfourText { kind: 7, text: "stimulated emission depletion and localization microscopy", var: "x" }; }
+$fn: x_895_f() -> IfourText { $ret IfourText { kind: 7, text: "forward and adjoint NUFFT", var: "x" }; }
+$fn: x_896_f() -> IfourText { $ret IfourText { kind: 7, text: "adjoint is not the inverse", var: "x" }; }
+$fn: x_897_f() -> IfourText { $ret IfourText { kind: 7, text: "density compensation (Jackson, Pipe-Menon, Voronoi)", var: "x" }; }
+$fn: x_898_f() -> IfourText { $ret IfourText { kind: 7, text: "least-squares inverse NUFFT", var: "x" }; }
+$fn: x_899_f() -> IfourText { $ret IfourText { kind: 7, text: "iterative inversion of nonuniform samples (Feichtinger-Groechenig)", var: "x" }; }
+$fn: x_900_f() -> IfourText { $ret IfourText { kind: 7, text: "Kadec and Beurling sampling criteria", var: "x" }; }
+$fn: x_901_f() -> IfourText { $ret IfourText { kind: 7, text: "recovery from polar Fourier samples", var: "x" }; }
+$fn: x_902_f() -> IfourText { $ret IfourText { kind: 7, text: "radial MRI and spiral MRI", var: "x" }; }
+$fn: x_903_f() -> IfourText { $ret IfourText { kind: 7, text: "type 1 and type 2 inverse problems", var: "x" }; }
+$fn: x_904_f() -> IfourText { $ret IfourText { kind: 7, text: "Lagrange interpolation for nonuniform samples", var: "x" }; }
+$fn: x_905_f() -> IfourText { $ret IfourText { kind: 7, text: "sampling with unknown locations", var: "x" }; }
+$fn: x_906_f() -> IfourText { $ret IfourText { kind: 7, text: "trapezoidal inversion of a spectrum", var: "x" }; }
+$fn: x_907_f() -> IfourText { $ret IfourText { kind: 7, text: "FFT grid relations", var: "x" }; }
+$fn: x_908_f() -> IfourText { $ret IfourText { kind: 7, text: "truncation error and windowing of the spectrum", var: "x" }; }
+$fn: x_909_f() -> IfourText { $ret IfourText { kind: 7, text: "Filon-type quadrature for oscillatory inverse integrals", var: "x" }; }
+$fn: x_910_f() -> IfourText { $ret IfourText { kind: 7, text: "characteristic function to density (lattice case)", var: "x" }; }
+$fn: x_911_f() -> IfourText { $ret IfourText { kind: 7, text: "distribution of a sum of independent integer variables", var: "x" }; }
+$fn: x_912_f() -> IfourText { $ret IfourText { kind: 7, text: "Gil-Pelaez with numerical integration", var: "x" }; }
+$fn: x_913_f() -> IfourText { $ret IfourText { kind: 7, text: "Carr-Madan FFT option pricing", var: "x" }; }
+$fn: x_914_f() -> IfourText { $ret IfourText { kind: 7, text: "COS method (Fang-Oosterlee)", var: "x" }; }
+$fn: x_915_f() -> IfourText { $ret IfourText { kind: 7, text: "deconvolution kernel density estimator", var: "x" }; }
+$fn: x_916_f() -> IfourText { $ret IfourText { kind: 7, text: "Durbin / Crump / Dubner-Abate Laplace inversion", var: "x" }; }
+$fn: x_917_f() -> IfourText { $ret IfourText { kind: 7, text: "Talbot contour (numerical Laplace/Fourier-Laplace inversion)", var: "x" }; }
+$fn: x_918_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse FFT for series of distributions with atoms", var: "x" }; }
+$fn: x_919_f() -> IfourText { $ret IfourText { kind: 7, text: "SAR image formation", var: "x" }; }
+$fn: x_920_f() -> IfourText { $ret IfourText { kind: 7, text: "pulse compression (radar)", var: "x" }; }
+$fn: x_921_f() -> IfourText { $ret IfourText { kind: 7, text: "FTIR spectroscopy", var: "x" }; }
+$fn: x_922_f() -> IfourText { $ret IfourText { kind: 7, text: "NMR spectrum from FID", var: "x" }; }
+$fn: x_923_f() -> IfourText { $ret IfourText { kind: 7, text: "MRI image reconstruction", var: "x" }; }
+$fn: x_924_f() -> IfourText { $ret IfourText { kind: 7, text: "compressed-sensing MRI", var: "x" }; }
+$fn: x_925_f() -> IfourText { $ret IfourText { kind: 7, text: "data consistency in learned MRI reconstruction", var: "x" }; }
+$fn: x_926_f() -> IfourText { $ret IfourText { kind: 7, text: "holographic reconstruction", var: "x" }; }
+$fn: x_927_f() -> IfourText { $ret IfourText { kind: 7, text: "vocoders and neural audio inversion", var: "x" }; }
+$fn: x_928_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse FNO / spectral layers", var: "x" }; }
+$fn: x_929_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse of random Fourier features", var: "x" }; }
+$fn: x_930_f() -> IfourText { $ret IfourText { kind: 7, text: "Fourier-domain filtering design: impulse response from frequency response", var: "x" }; }
+$fn: x_931_f() -> IfourText { $ret IfourText { kind: 7, text: "quantum momentum to position representation", var: "x" }; }
+$fn: x_932_f() -> IfourText { $ret IfourText { kind: 7, text: "crystallography: electron density from structure factors", var: "x" }; }
+$fn: x_933_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(-|k|**2/(4*a)) (a > 0)", var: "x" }; }
+$fn: x_934_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(-t*|k|**2) (t > 0, heat semigroup)", var: "x" }; }
+$fn: x_935_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(-t*|k|) (t > 0, Poisson semigroup)", var: "x" }; }
+$fn: x_936_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(-t*|k|**alpha) (0 < alpha <= 2)", var: "x" }; }
+$fn: x_937_f() -> IfourText { $ret IfourText { kind: 7, text: "(1 + |k|**2)**(-alpha/2) (alpha > 0)", var: "x" }; }
+$fn: x_938_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(|k|**2 + m**2) in R**3", var: "r" }; }
+$fn: x_939_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(|k|**2 + m**2) in R**2", var: "r" }; }
+$fn: x_940_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(|k|**2 + m**2) in R**1", var: "x" }; }
+$fn: x_941_f() -> IfourText { $ret IfourText { kind: 7, text: "1/|k|**2 in R**3", var: "x" }; }
+$fn: x_942_f() -> IfourText { $ret IfourText { kind: 7, text: "1/|k|**2 in R**n (n >= 3)", var: "x" }; }
+$fn: x_943_f() -> IfourText { $ret IfourText { kind: 7, text: "1/|k|**alpha (0 < alpha < n)", var: "x" }; }
+$fn: x_944_f() -> IfourText { $ret IfourText { kind: 7, text: "|k|**alpha (alpha > -n, alpha not an even nonnegative integer)", var: "x" }; }
+$fn: x_945_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(|k|**2 - m**2 - i*0) in R**3", var: "x" }; }
+$fn: x_946_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(|k|**2 - m**2 - i*0) in R**2", var: "x" }; }
+$fn: x_947_f() -> IfourText { $ret IfourText { kind: 7, text: "1/(|k|**2 - m**2 - i*0) in R**1", var: "x" }; }
+$fn: x_948_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(-i*t*|k|**2) in R**n (free Schrodinger)", var: "x" }; }
+$fn: x_949_f() -> IfourText { $ret IfourText { kind: 7, text: "sin(c*t*|k|)/(c*|k|) in R**3", var: "x" }; }
+$fn: x_950_f() -> IfourText { $ret IfourText { kind: 7, text: "sin(c*t*|k|)/(c*|k|) in R**2", var: "x" }; }
+$fn: x_951_f() -> IfourText { $ret IfourText { kind: 7, text: "(2*pi*R/kappa)**(n/2) * J_(n/2)(R*kappa) (transform of the ball indicator)", var: "x" }; }
+$fn: x_952_f() -> IfourText { $ret IfourText { kind: 7, text: "sigma_hat(k) = (2*pi)**(n/2) * J_(n/2 - 1)(kappa)/kappa**(n/2 - 1) (transform of the unit-sphere surface measure sigma)", var: "x" }; }
+$fn: x_953_f() -> IfourText { $ret IfourText { kind: 7, text: "e**(-kappa) in R**n", var: "x" }; }
+$fn: x_954_f() -> IfourText { $ret IfourText { kind: 7, text: "polynomial times Gaussian P_l(k) e**(-a*kappa**2) (P_l harmonic homogeneous of degree l)", var: "x" }; }
+$fn: x_955_f() -> IfourText { $ret IfourText { kind: 7, text: "radial F(kappa) (Hankel inversion, n = 3)", var: "x" }; }
+$fn: x_956_f() -> IfourText { $ret IfourText { kind: 7, text: "radial F(kappa) (Hankel inversion, n = 2)", var: "x" }; }
+$fn: x_957_f() -> IfourText { $ret IfourText { kind: 7, text: "radial F(kappa) (Hankel inversion, n = 1)", var: "x" }; }
+$fn: x_958_f() -> IfourText { $ret IfourText { kind: 7, text: "polar-coordinate inversion in R**2", var: "x" }; }
+$fn: x_959_f() -> IfourText { $ret IfourText { kind: 7, text: "Funk-Hecke / spherical harmonic expansion of F(k) in R**3", var: "x" }; }
+$fn: x_960_f() -> IfourText { $ret IfourText { kind: 7, text: "partial Fourier inversion (one variable)", var: "x" }; }
+$fn: x_961_f() -> IfourText { $ret IfourText { kind: 7, text: "separable spectra F(k) = prod_j F_j(k_j)", var: "x" }; }
+$fn: x_962_f() -> IfourText { $ret IfourText { kind: 7, text: "anisotropic scaling F(A**T k) (A invertible)", var: "x" }; }
+$fn: x_963_f() -> IfourText { $ret IfourText { kind: 7, text: "Fourier slice inversion in R**n", var: "x" }; }
+$fn: x_964_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse transform on the torus T**n", var: "x" }; }
+$fn: x_965_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse transform on a lattice L with dual lattice L*", var: "x" }; }
+$fn: x_966_f() -> IfourText { $ret IfourText { kind: 7, text: "inverse transform on the sphere S**(n-1)", var: "x" }; }
+
+$export: $all;

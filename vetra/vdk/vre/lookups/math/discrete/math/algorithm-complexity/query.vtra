@@ -1,0 +1,75 @@
+$lang: 6;
+# query (discrete/math/algorithm-complexity)
+$import: ./ia;
+
+$fn: lk_hash64(s: str, seed: uint64) -> uint64 {
+    $var: uint64 h <- 14695981039346656037 ^ seed;
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        h <- (h ^ (s.byte_at(i) as uint64)) * 1099511628211;
+        i <- i + 1;
+    }
+    $ret h;
+}
+
+$fn: lk_find_expr(norm_expr: str) -> uint32 {
+    $var: uint64 h <- lk_hash64(norm_expr, EK_SEED);
+    $var: uint64 slot <- h & EK_MASK;
+    $var: uint64 step <- 0;
+    $while (step <= EK_MASK) {
+        $var: uint32 v1 <- a_ekr1(slot);
+        $if (v1 == 0) { $ret 0; }
+        $if (a_ekk1(slot) == h) { $ret v1; }
+        $var: uint32 v2 <- a_ekr2(slot);
+        $if (v2 == 0) { $ret 0; }
+        $if (a_ekk2(slot) == h) { $ret v2; }
+        slot <- (slot + 1) & EK_MASK;
+        step <- step + 1;
+    }
+    $ret 0;
+}
+
+$fn: lk_find_head(head: str) -> uint32 {
+    $var: uint64 h <- lk_hash64(head, HK_SEED);
+    $var: uint64 slot <- h & HK_MASK;
+    $var: uint64 step <- 0;
+    $while (step <= HK_MASK) {
+        $var: uint32 v1 <- a_hkr1(slot);
+        $if (v1 == 0) { $ret 0; }
+        $if (a_hkk1(slot) == h) { $ret v1; }
+        $var: uint32 v2 <- a_hkr2(slot);
+        $if (v2 == 0) { $ret 0; }
+        $if (a_hkk2(slot) == h) { $ret v2; }
+        slot <- (slot + 1) & HK_MASK;
+        step <- step + 1;
+    }
+    $ret 0;
+}
+
+$fn: lk_find_canon(canon: str) -> uint32 {
+    $var: uint64 h <- lk_hash64(canon, CK_SEED);
+    $var: uint64 slot <- h & CK_MASK;
+    $var: uint64 step <- 0;
+    $while (step <= CK_MASK) {
+        $var: uint32 v1 <- a_ckr1(slot);
+        $if (v1 == 0) { $ret 0; }
+        $if (a_ckk1(slot) == h) { $ret v1; }
+        $var: uint32 v2 <- a_ckr2(slot);
+        $if (v2 == 0) { $ret 0; }
+        $if (a_ckk2(slot) == h) { $ret v2; }
+        slot <- (slot + 1) & CK_MASK;
+        step <- step + 1;
+    }
+    $ret 0;
+}
+
+$fn: lk_sym_rules_lo(sym_id: uint64) -> uint32 { $ret a_rrvoff(sym_id); }
+$fn: lk_sym_rules_hi(sym_id: uint64) -> uint32 { $ret a_rrvoff(sym_id + 1); }
+$fn: lk_sym_exprs_lo(sym_id: uint64) -> uint32 { $ret a_xrvoff(sym_id); }
+$fn: lk_sym_exprs_hi(sym_id: uint64) -> uint32 { $ret a_xrvoff(sym_id + 1); }
+$fn: lk_head_rows_lo(head_id: uint64) -> uint32 { $ret a_hdoff(head_id); }
+$fn: lk_head_rows_hi(head_id: uint64) -> uint32 { $ret a_hdoff(head_id + 1); }
+$fn: lk_tree_lo(node_id: uint64) -> uint32 { $ret a_tn_lo(node_id); }
+$fn: lk_tree_hi(node_id: uint64) -> uint32 { $ret a_tn_hi(node_id); }
+
+$export: $all;

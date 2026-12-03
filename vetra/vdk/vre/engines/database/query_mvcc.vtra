@@ -1,0 +1,55 @@
+$lang: 6;
+# ============================================================================
+# engines/database/query_mvcc
+# ============================================================================
+$import: ./types;
+
+$struct: MvccManager {
+    $list[MvccVersion] versions;
+    uint64             next_ts;
+}
+
+$impl: MvccManager {
+    $fn: new() -> MvccManager { $ret MvccManager { versions: [], next_ts: 1 }; }
+
+    $mtd: begin_ts() -> uint64 {
+        $var: uint64 ts <- $cslf.next_ts;
+        $cslf.next_ts <- $cslf.next_ts + 1;
+        $ret ts;
+    }
+
+    $mtd: write(k: int64, v: int64, ts: uint64) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.versions.len()) {
+            $if ($cslf.versions[i].key == k && $cslf.versions[i].end_ts == 18446744073709551615) {
+                $cslf.versions[i].end_ts <- ts;
+            }
+            i <- i + 1;
+        }
+        $cslf.versions.push(MvccVersion { key: k, val: v, begin_ts: ts, end_ts: 18446744073709551615 });
+    }
+
+    $mtd: read_at(k: int64, snap_ts: uint64) -> Option[int64] {
+        $var: int64 i <- ($cslf.versions.len() as int64) - 1;
+        $while (i >= 0) {
+            $var: MvccVersion mv <- $cslf.versions[i as uint64];
+            $if (mv.key == k && mv.begin_ts <= snap_ts && snap_ts < mv.end_ts) {
+                $ret Option[int64]::Some(mv.val);
+            }
+            i <- i - 1;
+        }
+        $ret Option[int64]::None;
+    }
+}
+
+$fn: vec_sum_gt_f64(col: &$list[float64], thresh: float64) -> float64 {
+    $var: float64 s <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < col.len()) {
+        $if (col[i] > thresh) { s <- s + col[i]; }
+        i <- i + 1;
+    }
+    $ret s;
+}
+
+$export: $all;

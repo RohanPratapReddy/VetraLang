@@ -1,0 +1,1277 @@
+$lang: 6;
+# ============================================================================
+# xf1 (transforms/fourier)
+# ============================================================================
+$import: ./t::{ FourText, FourPipe };
+$import: ./bd;
+$import: ../../../../stdlib/math/core;
+
+$fn: x_1_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 1.0; }
+$fn: x_2_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret p[0]; }
+$fn: x_7_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret x; }
+$fn: x_10_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_sign_1(x); }
+$fn: x_12_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / math_pow_f64(x, 2.0)); }
+$fn: x_13_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_abs_f64(x); }
+$fn: x_14_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / math_sqrt_f64(math_abs_f64(x))); }
+$fn: x_26_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_exp_f64(((0.0 - math_pow_f64(x, 2.0)) / 2.0)); }
+$fn: x_29_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_exp_f64(((0.0 - p[0]) * x)) * math_sin_f64((p[1] * x))) * fs[0](x)); }
+$fn: x_30_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_exp_f64(((0.0 - p[0]) * x)) * math_cos_f64((p[1] * x))) * fs[0](x)); }
+$fn: x_36_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_ln_f64(math_abs_f64(x)); }
+$fn: x_38_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cos_f64((p[0] * x)); }
+$fn: x_39_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_sin_f64((p[0] * x)); }
+$fn: x_40_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_cos_f64((p[0] * x)) * fs[0](x)); }
+$fn: x_41_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_sin_f64((p[0] * x)) * fs[0](x)); }
+$fn: x_42_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_sin_f64((p[0] * x)) / x); }
+$fn: x_43_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64((math_sin_f64((p[0] * x)) / x), 2.0); }
+$fn: x_47_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_atan_f64((1.0 / x)); }
+$fn: x_55_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_floor_f64(x) - x) + ((1.0 / 2.0) * p[0])); }
+$fn: x_56_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_frac_1(x) - (1.0 / 2.0)); }
+$fn: x_61_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_ai_1(x) * p[0]); }
+$fn: x_64_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(p[0], p[1]) * x); }
+$fn: x_65_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(x, p[0]) * fs[0](x)); }
+$fn: x_67_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((gs_h_n_1(x) * math_exp_f64(((0.0 - math_pow_f64(x, 2.0)) / 2.0))) * (p[1] - p[0])); }
+$fn: x_68_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_pow_f64(x, p[1]) * math_exp_f64(((0.0 - p[0]) * x))) * fs[0](x)); }
+$fn: x_72_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_tanh_f64(x); }
+$fn: x_91_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_normal_2(p[1], p[2]) * p[0]); }
+$fn: x_92_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_exponential_1(p[1]) * p[0]); }
+$fn: x_93_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_gamma_2(p[1], p[2]) * p[0]); }
+$fn: x_94_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - (gs_squared_1(x) * p[1])); }
+$fn: x_95_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_cauchy_2(p[2], p[1]) * p[0]); }
+$fn: x_96_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_laplace_2(p[2], p[1]) * p[0]); }
+$fn: x_97_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_uniform_2(p[1], p[2]) * p[0]); }
+$fn: x_98_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_triangular_2((0.0 - p[1]), p[1]) * p[0]); }
+$fn: x_99_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_poisson_1(p[1]) * p[0]); }
+$fn: x_100_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_binomial_2(x, p[1]) * p[0]); }
+$fn: x_101_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_geometric_1(p[1]) * p[0]); }
+$fn: x_102_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - (gs_stable_2(p[1], p[2]) * p[3])); }
+$fn: x_103_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_beta_2(p[1], p[2]) * p[0]); }
+$fn: x_104_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[1] - (gs_t_1(p[2]) * p[0])); }
+$fn: x_111_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((gs_p_n_1(x) * gs_rect_1((x / 2.0))) * p[0]); }
+$fn: x_112_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((gs_t_n_1(x) / math_sqrt_f64((1.0 - math_pow_f64(x, 2.0)))) * gs_rect_1((x / 2.0))) * p[0]); }
+$fn: x_114_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((gs_l_n_1(x) * math_exp_f64(((0.0 - x) / 2.0))) * fs[0](x)) * p[0]); }
+$fn: x_115_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_erf_1((p[0] * x)); }
+$fn: x_117_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_si_1((p[0] * x)); }
+$fn: x_118_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64(((0.0 - p[0]) * math_pow_f64(x, 2.0))) * math_cos_f64((p[1] * x))); }
+$fn: x_130_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(x, p[0]); }
+$fn: x_131_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret fs[0](x); }
+$fn: x_133_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_rect_1((x / p[0])); }
+$fn: x_134_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_tri_1((x / p[0])); }
+$fn: x_135_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))); }
+$fn: x_136_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (x / (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))); }
+$fn: x_137_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / x); }
+$fn: x_138_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(math_abs_f64(x), ((0.0 - 1.0) / 2.0)); }
+$fn: x_139_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64(((0.0 - p[0]) * x)) * fs[0](x)); }
+$fn: x_140_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_exp_f64(((0.0 - p[0]) * math_abs_f64(x))); }
+$fn: x_142_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_exp_f64(((0.0 - p[0]) * math_pow_f64(x, 2.0))); }
+$fn: x_149_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cos_f64((p[0] * math_pow_f64(x, 2.0))); }
+$fn: x_150_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_sin_f64((p[0] * math_pow_f64(x, 2.0))); }
+$fn: x_151_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_atan_f64((p[0] * x)); }
+$fn: x_152_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_sech_1((p[0] * x)); }
+$fn: x_153_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(gs_sech_1((p[0] * x)), 2.0); }
+$fn: x_154_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_tanh_f64((p[0] * x)); }
+$fn: x_155_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_csch_1((p[0] * x)); }
+$fn: x_156_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_coth_1((p[0] * x)); }
+$fn: x_159_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_erfc_1((p[0] * x)); }
+$fn: x_160_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64(((0.0 - p[0]) * math_pow_f64(x, 2.0))) * gs_erf_1((p[1] * x))); }
+$fn: x_164_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_ci_1((p[0] * math_abs_f64(x))); }
+$fn: x_165_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / math_sqrt_f64((math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0)))); }
+$fn: x_166_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / math_sqrt_f64((math_pow_f64(p[0], 2.0) - math_pow_f64(x, 2.0)))) * gs_rect_1((x / (2.0 * p[0])))); }
+$fn: x_486_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(x, p[0]) * gs_rect_1((x / 2.0))); }
+$fn: x_503_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_pow_f64(p[0], 2.0) * math_pow_f64(p[2], x)) * p[1]); }
+$fn: x_514_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64((x * p[0])) * fs[0](x)); }
+$fn: x_565_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (x / math_sinh_f64(x)); }
+$fn: x_570_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_exp_f64(((0.0 - MATH_PI) * math_pow_f64(x, 2.0))); }
+$fn: x_604_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(math_cos_f64((p[0] * x)), 2.0); }
+$fn: x_605_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(math_sin_f64((p[0] * x)), 2.0); }
+$fn: x_606_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(math_cos_f64((p[0] * x)), 3.0); }
+$fn: x_607_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_cos_f64((p[0] * x)) * math_cos_f64((p[1] * x))); }
+$fn: x_608_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_sin_f64(((p[1] * x) + p[0])); }
+$fn: x_609_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cos_f64(((p[1] * x) + p[0])); }
+$fn: x_612_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_rect_1((x / p[0])) * math_cos_f64((p[1] * x))); }
+$fn: x_667_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_ai_1((0.0 - x)); }
+$fn: x_710_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(p[1], p[0]) * x); }
+$fn: x_721_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_exp_f64(((0.0 - math_pow_f64(math_abs_f64(x), 2.0)) / 2.0)); }
+$fn: x_758_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] * fs[0](x)); }
+$fn: x_779_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / math_sqrt_f64(x)); }
+$fn: x_781_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64(((0.0 - p[0]) * x)) / x); }
+$fn: x_791_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - p[1]); }
+$fn: x_816_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / (1.0 + math_pow_f64(x, 2.0))); }
+$fn: x_820_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_exp_f64((0.0 - math_pow_f64(x, 2.0))); }
+$fn: x_833_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_bernoulli_1(p[0]); }
+$fn: x_835_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_binomial_2(x, p[0]); }
+$fn: x_836_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_poisson_1(p[0]); }
+$fn: x_844_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_uniform_2(p[0], p[1]); }
+$fn: x_845_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_uniform_2((0.0 - p[0]), p[0]); }
+$fn: x_850_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - gs_squared_1(x)); }
+$fn: x_852_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_laplace_2(p[1], p[0]); }
+$fn: x_853_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_cauchy_2(p[1], p[0]); }
+$fn: x_856_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_logistic_2(p[0], x); }
+$fn: x_859_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_rayleigh_1(p[0]); }
+$fn: x_865_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_pareto_2(p[1], p[0]); }
+$fn: x_872_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[4] - gs_gamma_4(p[0], p[2], p[1], p[3])); }
+$fn: x_882_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_inversion_1(p[0]); }
+$fn: x_910_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_parseval_1(p[0]); }
+$fn: x_913_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_convolution_1(p[0]); }
+$fn: x_938_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_sinh_f64((p[0] * x)) * gs_on_2((0.0 - MATH_PI), MATH_PI)); }
+$fn: x_948_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_lnabs_1((2.0 * math_sin_f64((x / 2.0)))); }
+$fn: x_1026_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] * math_sin_f64(((((2.0 * MATH_PI) * p[2]) * x) / p[1]))); }
+$fn: x_1053_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[1] - p[0]); }
+$fn: x_1083_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_fractional_1((p[0] - p[2])) * p[1]); }
+$fn: x_1115_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_quadrature_1((p[0] / p[1])) * p[2]); }
+$fn: x_1171_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[1] / p[0]); }
+$fn: x_1180_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[1] - p[2]) - (gs_nisan_1(p[0]) * p[3])); }
+$fn: x_1182_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[1] - (p[3] / p[0])) - p[2]); }
+$fn: x_1190_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_so_1(3.0); }
+$fn: x_1325_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] / p[1]); }
+$fn: x_3_f() -> FourText { $ret FourText { kind: 7, text: "delta(t)", var: "x" }; }
+$fn: x_4_f() -> FourText { $ret FourText { kind: 7, text: "delta(t - t0)", var: "x" }; }
+$fn: x_5_f() -> FourText { $ret FourText { kind: 7, text: "delta'(t)", var: "x" }; }
+$fn: x_6_f() -> FourText { $ret FourText { kind: 7, text: "delta^(n)(t)", var: "x" }; }
+$fn: x_8_f() -> FourText { $ret FourText { kind: 7, text: "t**n (n >= 0 integer)", var: "x" }; }
+$fn: x_9_f() -> FourText { $ret FourText { kind: 7, text: "H(t) (Heaviside step)", var: "x" }; }
+$fn: x_11_f() -> FourText { $ret FourText { kind: 7, text: "1 / t (P.V.)", var: "x" }; }
+$fn: x_15_f() -> FourText { $ret FourText { kind: 7, text: "|t|**(-a) (0 < a < 1)", var: "w" }; }
+$fn: x_16_f() -> FourText { $ret FourText { kind: 7, text: "rect(t / T) (1 for |t|<T/2, 0 else)", var: "x" }; }
+$fn: x_17_f() -> FourText { $ret FourText { kind: 7, text: "tri(t / T) (1-|t|/T for |t|<T)", var: "w" }; }
+$fn: x_18_f() -> FourText { $ret FourText { kind: 7, text: "III_T(t) = sum_n delta(t - n*T) (Dirac comb)", var: "x" }; }
+$fn: x_19_f() -> FourText { $ret FourText { kind: 7, text: "e**(i*w0*t)", var: "x" }; }
+$fn: x_20_f() -> FourText { $ret FourText { kind: 7, text: "e**(-a*t) * H(t) (Re(a) > 0)", var: "x" }; }
+$fn: x_21_f() -> FourText { $ret FourText { kind: 7, text: "e**(a*t) * H(-t) (Re(a) > 0)", var: "x" }; }
+$fn: x_22_f() -> FourText { $ret FourText { kind: 7, text: "e**(-a*|t|) (Re(a) > 0)", var: "w" }; }
+$fn: x_23_f() -> FourText { $ret FourText { kind: 7, text: "t * e**(-a*t) * H(t) (Re(a) > 0)", var: "x" }; }
+$fn: x_24_f() -> FourText { $ret FourText { kind: 7, text: "t**n * e**(-a*t) * H(t) (Re(a) > 0)", var: "x" }; }
+$fn: x_25_f() -> FourText { $ret FourText { kind: 7, text: "e**(-a*t**2) (Re(a) > 0)", var: "w" }; }
+$fn: x_27_f() -> FourText { $ret FourText { kind: 7, text: "t * e**(-a*t**2) (Re(a) > 0)", var: "x" }; }
+$fn: x_28_f() -> FourText { $ret FourText { kind: 7, text: "e**(i*a*t**2) (chirp, a > 0)", var: "x" }; }
+$fn: x_31_f() -> FourText { $ret FourText { kind: 7, text: "1 / (t**2 + a**2) (a > 0)", var: "w" }; }
+$fn: x_32_f() -> FourText { $ret FourText { kind: 7, text: "t / (t**2 + a**2) (a > 0)", var: "x" }; }
+$fn: x_33_f() -> FourText { $ret FourText { kind: 7, text: "1 / (a + i*t) (a > 0)", var: "w" }; }
+$fn: x_34_f() -> FourText { $ret FourText { kind: 7, text: "1 / (a - i*t) (a > 0)", var: "w" }; }
+$fn: x_35_f() -> FourText { $ret FourText { kind: 7, text: "1 / (t**2 + a**2)**2 (a > 0)", var: "w" }; }
+$fn: x_37_f() -> FourText { $ret FourText { kind: 7, text: "ln(t**2 + a**2) (a > 0)", var: "x" }; }
+$fn: x_44_f() -> FourText { $ret FourText { kind: 7, text: "cos(a*t**2) (a > 0)", var: "w" }; }
+$fn: x_45_f() -> FourText { $ret FourText { kind: 7, text: "sin(a*t**2) (a > 0)", var: "w" }; }
+$fn: x_46_f() -> FourText { $ret FourText { kind: 7, text: "atan(a*t) (a > 0)", var: "x" }; }
+$fn: x_48_f() -> FourText { $ret FourText { kind: 7, text: "sech(a*t) (a > 0)", var: "w" }; }
+$fn: x_49_f() -> FourText { $ret FourText { kind: 7, text: "sech(a*t)**2 (a > 0)", var: "w" }; }
+$fn: x_50_f() -> FourText { $ret FourText { kind: 7, text: "csch(a*t) (a > 0, P.V.)", var: "x" }; }
+$fn: x_51_f() -> FourText { $ret FourText { kind: 7, text: "tanh(a*t) (a > 0, P.V.)", var: "x" }; }
+$fn: x_52_f() -> FourText { $ret FourText { kind: 7, text: "coth(a*t) (a > 0, P.V.)", var: "x" }; }
+$fn: x_57_f() -> FourText { $ret FourText { kind: 7, text: "J_0(a*t) (a > 0)", var: "w" }; }
+$fn: x_58_f() -> FourText { $ret FourText { kind: 7, text: "J_n(a*t) (a > 0, n >= 0)", var: "x" }; }
+$fn: x_59_f() -> FourText { $ret FourText { kind: 7, text: "K_0(a*|t|) (a > 0)", var: "w" }; }
+$fn: x_60_f() -> FourText { $ret FourText { kind: 7, text: "erf(a*t) (a > 0)", var: "x" }; }
+$fn: x_62_f() -> FourText { $ret FourText { kind: 7, text: "Si(a*t) (a > 0)", var: "x" }; }
+$fn: x_63_f() -> FourText { $ret FourText { kind: 7, text: "Ci(a*|t|) (a > 0)", var: "w" }; }
+$fn: x_66_f() -> FourText { $ret FourText { kind: 7, text: "(-i*t)**n * f(t)", var: "n" }; }
+$fn: x_70_f() -> FourText { $ret FourText { kind: 7, text: "sigmoid s(x) = 1/(1+e**(-x))", var: "x" }; }
+$fn: x_71_f() -> FourText { $ret FourText { kind: 7, text: "s(x) * (1 - s(x)) = s'(x)", var: "w" }; }
+$fn: x_73_f() -> FourText { $ret FourText { kind: 7, text: "sech(x)**2 = tanh'(x)", var: "w" }; }
+$fn: x_74_f() -> FourText { $ret FourText { kind: 7, text: "ReLU(x) = max(0, x)", var: "x" }; }
+$fn: x_75_f() -> FourText { $ret FourText { kind: 7, text: "H(x) (Heaviside step, ReLU')", var: "x" }; }
+$fn: x_76_f() -> FourText { $ret FourText { kind: 7, text: "LeakyReLU(x) = x if x>0 else a*x", var: "x" }; }
+$fn: x_77_f() -> FourText { $ret FourText { kind: 7, text: "Softplus(x) = ln(1 + e**x)", var: "x" }; }
+$fn: x_78_f() -> FourText { $ret FourText { kind: 7, text: "GELU(x) = x * Phi(x)", var: "x" }; }
+$fn: x_79_f() -> FourText { $ret FourText { kind: 7, text: "SiLU / Swish(x) = x * s(x)", var: "x" }; }
+$fn: x_80_f() -> FourText { $ret FourText { kind: 7, text: "Gaussian(x) = e**(-x**2)", var: "w" }; }
+$fn: x_81_f() -> FourText { $ret FourText { kind: 7, text: "Sinc(x) = sin(x) / x", var: "w" }; }
+$fn: x_82_f() -> FourText { $ret FourText { kind: 7, text: "Sinusoid(x) = sin(x)", var: "x" }; }
+$fn: x_83_f() -> FourText { $ret FourText { kind: 7, text: "Cosine(x) = cos(x)", var: "x" }; }
+$fn: x_84_f() -> FourText { $ret FourText { kind: 7, text: "Absolute(x) = |x|", var: "w" }; }
+$fn: x_85_f() -> FourText { $ret FourText { kind: 7, text: "Softsign(x) = x / (1 + |x|)", var: "x" }; }
+$fn: x_86_f() -> FourText { $ret FourText { kind: 7, text: "MSE(y_hat, y) = integral |y_hat(t) - y(t)|**2 dt", var: "x" }; }
+$fn: x_87_f() -> FourText { $ret FourText { kind: 7, text: "L2 Sobolev loss ||D**s(y_hat - y)||**2", var: "x" }; }
+$fn: x_88_f() -> FourText { $ret FourText { kind: 7, text: "Spectral Convergence Loss", var: "x" }; }
+$fn: x_89_f() -> FourText { $ret FourText { kind: 7, text: "Characteristic Function MMD Loss", var: "x" }; }
+$fn: x_90_f() -> FourText { $ret FourText { kind: 7, text: "Huber'(x, d) (clipped linear)", var: "x" }; }
+$fn: x_106_f() -> FourText { $ret FourText { kind: 7, text: "J_n(a*t) (a > 0)", var: "x" }; }
+$fn: x_107_f() -> FourText { $ret FourText { kind: 7, text: "j_0(a*t) = sin(a*t)/(a*t)", var: "w" }; }
+$fn: x_108_f() -> FourText { $ret FourText { kind: 7, text: "j_n(a*t) (spherical Bessel)", var: "x" }; }
+$fn: x_116_f() -> FourText { $ret FourText { kind: 7, text: "t**(alpha-1) * H(t) (0 < Re(alpha) < 1)", var: "x" }; }
+$fn: x_119_f() -> FourText { $ret FourText { kind: 7, text: "grad f(x)", var: "x" }; }
+$fn: x_120_f() -> FourText { $ret FourText { kind: 7, text: "div V(x)", var: "x" }; }
+$fn: x_121_f() -> FourText { $ret FourText { kind: 7, text: "curl V(x) (R**3)", var: "x" }; }
+$fn: x_122_f() -> FourText { $ret FourText { kind: 7, text: "Laplacian f(x)", var: "x" }; }
+$fn: x_123_f() -> FourText { $ret FourText { kind: 7, text: "1 / ||x|| (3D Newtonian kernel)", var: "x" }; }
+$fn: x_124_f() -> FourText { $ret FourText { kind: 7, text: "e**(-m*||x||) / ||x|| (3D Yukawa kernel)", var: "x" }; }
+$fn: x_125_f() -> FourText { $ret FourText { kind: 7, text: "Helmholtz decomposition in k-space", var: "x" }; }
+$fn: x_126_f() -> FourText { $ret FourText { kind: 7, text: "e**(t*A) * H(t) (matrix exponential)", var: "x" }; }
+$fn: x_157_f() -> FourText { $ret FourText { kind: 7, text: "asinh(t) (tempered dist.)", var: "x" }; }
+$fn: x_162_f() -> FourText { $ret FourText { kind: 7, text: "|t|**(alpha-1) (0 < Re(alpha) < 1)", var: "w" }; }
+$fn: x_167_f() -> FourText { $ret FourText { kind: 7, text: "ReLU (=ReLUActivation): max(0,z); z=ai*x+bi", var: "x" }; }
+$fn: x_168_f() -> FourText { $ret FourText { kind: 7, text: "ELU: z if z>=0 else (exp(z)-1)/a; z=ai*x+bi", var: "x" }; }
+$fn: x_169_f() -> FourText { $ret FourText { kind: 7, text: "SLU: a*z if z>=0 else b*log(1+exp(z))-c; z=ai*x+bi", var: "x" }; }
+$fn: x_170_f() -> FourText { $ret FourText { kind: 7, text: "ReSP: a*z+log(2) if z>=0 else log(1+exp(z)); z=ai*x+bi", var: "x" }; }
+$fn: x_171_f() -> FourText { $ret FourText { kind: 7, text: "PReNU: z-a*log(z+1) if z>=0 else 0; z=ai*x+bi", var: "x" }; }
+$fn: x_172_f() -> FourText { $ret FourText { kind: 7, text: "NLReLU: log(a*max(0,z)+1); z=ai*x+bi", var: "x" }; }
+$fn: x_173_f() -> FourText { $ret FourText { kind: 7, text: "SineReLU: z if z>=0 else a*(sin(z)-cos(z)); z=ai*x+bi", var: "x" }; }
+$fn: x_174_f() -> FourText { $ret FourText { kind: 7, text: "MinSin: sin(z) if z>=0 else z; z=ai*x+bi", var: "x" }; }
+$fn: x_175_f() -> FourText { $ret FourText { kind: 7, text: "VLU: max(0,z)+a*sin(b*z); z=ai*x+bi", var: "x" }; }
+$fn: x_176_f() -> FourText { $ret FourText { kind: 7, text: "SoftModT: z*tanh(z/a); z=ai*x+bi", var: "x" }; }
+$fn: x_177_f() -> FourText { $ret FourText { kind: 7, text: "SigLU: z if z>=0 else tanh(z); z=ai*x+bi", var: "x" }; }
+$fn: x_178_f() -> FourText { $ret FourText { kind: 7, text: "SaRa: z if z>=0 else z/(1+a*exp(-b*z)); z=ai*x+bi", var: "x" }; }
+$fn: x_179_f() -> FourText { $ret FourText { kind: 7, text: "REU: z if z>=0 else a*z*exp(z); z=ai*x+bi", var: "x" }; }
+$fn: x_180_f() -> FourText { $ret FourText { kind: 7, text: "ADA: exp(-a*z+b) if z>=0 else 0; z=ai*x+bi", var: "x" }; }
+$fn: x_181_f() -> FourText { $ret FourText { kind: 7, text: "LADA: exp(-a*z+b) if z>=0 else c*z; z=ai*x+bi", var: "x" }; }
+$fn: x_182_f() -> FourText { $ret FourText { kind: 7, text: "OAF: max(0,z)+z*sigma(z); z=ai*x+bi", var: "x" }; }
+$fn: x_183_f() -> FourText { $ret FourText { kind: 7, text: "FlattedTSwish: max(0,z)*sigma(z)+T; z=ai*x+bi", var: "x" }; }
+$fn: x_184_f() -> FourText { $ret FourText { kind: 7, text: "RePU: z**p if z>=0 else 0; z=ai*x+bi", var: "x" }; }
+$fn: x_185_f() -> FourText { $ret FourText { kind: 7, text: "LogLU: sign(x)*log(1+abs(x)) (no ai/bi stage)", var: "x" }; }
+$fn: x_186_f() -> FourText { $ret FourText { kind: 7, text: "Sigmoid / SigmoidActivation: gain*sigma((x-alpha)/beta)", var: "x" }; }
+$fn: x_187_f() -> FourText { $ret FourText { kind: 7, text: "GainSigmoidActivation: gain/(1+alpha*exp(-beta*x))", var: "x" }; }
+$fn: x_188_f() -> FourText { $ret FourText { kind: 7, text: "Tanh / TanhActivation: gain*tanh(a*x+b)", var: "x" }; }
+$fn: x_189_f() -> FourText { $ret FourText { kind: 7, text: "ArcTanActivation: gain*atan(a*x+b)", var: "x" }; }
+$fn: x_190_f() -> FourText { $ret FourText { kind: 7, text: "SigmoidAlgebraic: sigma(t)", var: "x" }; }
+$fn: x_191_f() -> FourText { $ret FourText { kind: 7, text: "TripleStateSigmoidActivation: gain*sigma(x)*(sigma(x)+sigma(x-a)+sigma(x-b))", var: "x" }; }
+$fn: x_192_f() -> FourText { $ret FourText { kind: 7, text: "SRSActivation: x/(x/a+exp(-x/b))", var: "x" }; }
+$fn: x_193_f() -> FourText { $ret FourText { kind: 7, text: "SCActivation: (softplus(a*x)-softplus(a*(x-b)))/a", var: "x" }; }
+$fn: x_194_f() -> FourText { $ret FourText { kind: 7, text: "HexpoActivation: c*(exp(-x/d)-1) if x<0 else -a*(exp(-x/b)-1)", var: "x" }; }
+$fn: x_195_f() -> FourText { $ret FourText { kind: 7, text: "SincSigmoid: sin(sigma(x))/sigma(x)", var: "x" }; }
+$fn: x_196_f() -> FourText { $ret FourText { kind: 7, text: "SigmoidGumbelActivation: sigma(x)*exp(-exp(-x))", var: "x" }; }
+$fn: x_197_f() -> FourText { $ret FourText { kind: 7, text: "NewSigmoidActivation: sinh(x)/sqrt(cosh(2*x))", var: "x" }; }
+$fn: x_198_f() -> FourText { $ret FourText { kind: 7, text: "RootASigmoidActivation: sinh(L*x)/(2*sqrt(2)*sqrt(cosh(2*L*x)))", var: "x" }; }
+$fn: x_199_f() -> FourText { $ret FourText { kind: 7, text: "LogLogActivation / Gompertz: exp(-exp(-x))", var: "x" }; }
+$fn: x_200_f() -> FourText { $ret FourText { kind: 7, text: "CLogLogActivation: 1-exp(-exp(-x))", var: "x" }; }
+$fn: x_201_f() -> FourText { $ret FourText { kind: 7, text: "CLogLogMActivation: 1-sc*exp(-pw*exp(-x))", var: "x" }; }
+$fn: x_202_f() -> FourText { $ret FourText { kind: 7, text: "SechSigActivation: (x+1/cosh(x))*sigma(x)", var: "x" }; }
+$fn: x_203_f() -> FourText { $ret FourText { kind: 7, text: "PSechSigActivation: (x+a/cosh(x+a))*sigma(x)", var: "x" }; }
+$fn: x_204_f() -> FourText { $ret FourText { kind: 7, text: "TanhSigActivation: (x+tanh(x))*sigma(x)", var: "x" }; }
+$fn: x_205_f() -> FourText { $ret FourText { kind: 7, text: "PTanhSigActivation: (x+a*tanh(x+a))*sigma(x)", var: "x" }; }
+$fn: x_206_f() -> FourText { $ret FourText { kind: 7, text: "MSAF: a+sigma(x-b1)+sigma(x-b2)+sigma(x-b3)", var: "x" }; }
+$fn: x_207_f() -> FourText { $ret FourText { kind: 7, text: "RootSigActivation: a*x/(1+sqrt(1+(a*x)**2))", var: "x" }; }
+$fn: x_208_f() -> FourText { $ret FourText { kind: 7, text: "VariantRootSigActivation: x/(abs(x)+a)", var: "x" }; }
+$fn: x_209_f() -> FourText { $ret FourText { kind: 7, text: "StretchedExponential: exp(-abs(x)**beta)", var: "x" }; }
+$fn: x_210_f() -> FourText { $ret FourText { kind: 7, text: "BetaSoftplus: log(1+exp(bb*x))/bb", var: "x" }; }
+$fn: x_211_f() -> FourText { $ret FourText { kind: 7, text: "AlgebraicSigmoid: x/sqrt(1+x**2)", var: "x" }; }
+$fn: x_212_f() -> FourText { $ret FourText { kind: 7, text: "S3: sigma(x) if x<0 else x/(1+abs(x))", var: "x" }; }
+$fn: x_213_f() -> FourText { $ret FourText { kind: 7, text: "S4: sigma(x)*(1-sigma(k*x))+x/(1+abs(x))*sigma(k*x)", var: "x" }; }
+$fn: x_214_f() -> FourText { $ret FourText { kind: 7, text: "SILU / SILUActivation / SiLU: x*gain*sigma((x-alpha)/beta)", var: "x" }; }
+$fn: x_215_f() -> FourText { $ret FourText { kind: 7, text: "GainSILUActivation: x*gain/(1+alpha*exp(-beta*x))", var: "x" }; }
+$fn: x_216_f() -> FourText { $ret FourText { kind: 7, text: "GELU / GELUActivation (erf): x*Phi(u)", var: "x" }; }
+$fn: x_217_f() -> FourText { $ret FourText { kind: 7, text: "GELUActivation (tanh approx): x*0.5*(1+tanh(sqrt(2/pi)*(x+0.044715*x**3)))", var: "x" }; }
+$fn: x_218_f() -> FourText { $ret FourText { kind: 7, text: "GELUActivation (sigmoid approx): x*sigma(1.702*x)", var: "x" }; }
+$fn: x_219_f() -> FourText { $ret FourText { kind: 7, text: "SGELUActivation: x*gain*erf((x-mu)/(sg*sqrt(2)))", var: "x" }; }
+$fn: x_220_f() -> FourText { $ret FourText { kind: 7, text: "CaLUActivation: z*(atan(z)/pi+0.5); z=a*x+b", var: "x" }; }
+$fn: x_221_f() -> FourText { $ret FourText { kind: 7, text: "LaLUActivation: z*(1-0.5*exp(-z)) if z>=th else z*0.5*exp(z); z=a*x+b", var: "x" }; }
+$fn: x_222_f() -> FourText { $ret FourText { kind: 7, text: "CoLUActivation (CoLU): z/(1-z*exp(-(z+exp(z)))); z=a*x+b", var: "x" }; }
+$fn: x_223_f() -> FourText { $ret FourText { kind: 7, text: "TripleStateSwishActivation: x*gain*sigma(x)*(sigma(x)+sigma(x-a)+sigma(x-b))", var: "x" }; }
+$fn: x_224_f() -> FourText { $ret FourText { kind: 7, text: "GeneralizedSwishActivation: z*sigma(exp(-z)); z=a*x+b", var: "x" }; }
+$fn: x_225_f() -> FourText { $ret FourText { kind: 7, text: "ExponentialSwishActivation: exp(-z)*sigma(z); z=a*x+b", var: "x" }; }
+$fn: x_226_f() -> FourText { $ret FourText { kind: 7, text: "DerivativeSigmoidActivation: exp(-z)*sigma(z)**2; z=a*x+b", var: "x" }; }
+$fn: x_227_f() -> FourText { $ret FourText { kind: 7, text: "GiSHActivation: z*log(2-exp(-exp(z))); z=a*x+b", var: "x" }; }
+$fn: x_228_f() -> FourText { $ret FourText { kind: 7, text: "LogishActivation: z*log(1+sigma(z)); z=a*x+b", var: "x" }; }
+$fn: x_229_f() -> FourText { $ret FourText { kind: 7, text: "LogLogishActivation: z*(1-exp(-exp(z))); z=a*x+b", var: "x" }; }
+$fn: x_230_f() -> FourText { $ret FourText { kind: 7, text: "ExpExpishActivation: z*exp(-exp(-z)); z=a*x+b", var: "x" }; }
+$fn: x_231_f() -> FourText { $ret FourText { kind: 7, text: "SelfArctanActivation: z*atan(z); z=a*x+b", var: "x" }; }
+$fn: x_232_f() -> FourText { $ret FourText { kind: 7, text: "PLogishActivation: ai*z*log(1+sigma(bi*z)); z=a*x+b", var: "x" }; }
+$fn: x_233_f() -> FourText { $ret FourText { kind: 7, text: "PhishActivation: z*tanh(z*Phi(z)); z=a*x+b", var: "x" }; }
+$fn: x_234_f() -> FourText { $ret FourText { kind: 7, text: "SuishActivation: max(z,z*exp(-abs(z))); z=a*x+b", var: "x" }; }
+$fn: x_235_f() -> FourText { $ret FourText { kind: 7, text: "TSReLUActivation: z*tanh(sigma(z)); z=a*x+b", var: "x" }; }
+$fn: x_236_f() -> FourText { $ret FourText { kind: 7, text: "TBSReLUActivation: z*tanh(tanh(z/2)); z=a*x+b", var: "x" }; }
+$fn: x_237_f() -> FourText { $ret FourText { kind: 7, text: "LogSigmoidActivation: log(sigma(z)); z=a*x+b", var: "x" }; }
+$fn: x_238_f() -> FourText { $ret FourText { kind: 7, text: "dSiLUActivation: sigma(z)*(1+z*(1-sigma(z))); z=a*x+b", var: "x" }; }
+$fn: x_239_f() -> FourText { $ret FourText { kind: 7, text: "DoubleSiLUActivation: z*sigma(z*sigma(z)); z=a*x+b", var: "x" }; }
+$fn: x_240_f() -> FourText { $ret FourText { kind: 7, text: "MSiLUActivation: z*sigma(z)+exp(-z**2-1)/4; z=a*x+b", var: "x" }; }
+$fn: x_241_f() -> FourText { $ret FourText { kind: 7, text: "TSiLUActivation: tanh(z*sigma(z)); z=a*x+b", var: "x" }; }
+$fn: x_242_f() -> FourText { $ret FourText { kind: 7, text: "ASiLUActivation: atan(z*sigma(z)); z=a*x+b", var: "x" }; }
+$fn: x_243_f() -> FourText { $ret FourText { kind: 7, text: "SwATActivation: z*sigma(atan(z)); z=a*x+b", var: "x" }; }
+$fn: x_244_f() -> FourText { $ret FourText { kind: 7, text: "RSechActivation: z/cosh(z); z=a*x+b", var: "x" }; }
+$fn: x_245_f() -> FourText { $ret FourText { kind: 7, text: "LiSHTActivation: z*tanh(z); z=a*x+b", var: "x" }; }
+$fn: x_246_f() -> FourText { $ret FourText { kind: 7, text: "SoftPlusActivation (Softplus): log(1+exp(z)); z=a*x+b", var: "x" }; }
+$fn: x_247_f() -> FourText { $ret FourText { kind: 7, text: "SmishActivation: a*zz*tanh(log(1+sigma(b*zz)))", var: "x" }; }
+$fn: x_248_f() -> FourText { $ret FourText { kind: 7, text: "MishActivation: z*tanh(log(1+exp(z))); z=a*x+b", var: "x" }; }
+$fn: x_249_f() -> FourText { $ret FourText { kind: 7, text: "TanhExpActivation: z*tanh(exp(z)); z=a*x+b", var: "x" }; }
+$fn: x_250_f() -> FourText { $ret FourText { kind: 7, text: "SerfActivation: z*erf(log(1+exp(z))); z=a*x+b", var: "x" }; }
+$fn: x_251_f() -> FourText { $ret FourText { kind: 7, text: "EANAFActivation: z*exp(z)/(exp(z)+2); z=a*x+b", var: "x" }; }
+$fn: x_252_f() -> FourText { $ret FourText { kind: 7, text: "SinSigActivation: z*sin(pi/2*sigma(z)); z=a*x+b", var: "x" }; }
+$fn: x_253_f() -> FourText { $ret FourText { kind: 7, text: "SiELUActivation: z*sigma(2*sqrt(2/pi)*(z+0.044715*z**3)); z=a*x+b", var: "x" }; }
+$fn: x_254_f() -> FourText { $ret FourText { kind: 7, text: "MaxSig: max(x, sigma(x))", var: "x" }; }
+$fn: x_255_f() -> FourText { $ret FourText { kind: 7, text: "ThLU: x if x >= 0 else tanh(x/2)", var: "x" }; }
+$fn: x_256_f() -> FourText { $ret FourText { kind: 7, text: "DiffELU: x if x >= 0 else a*(x*e**x - b*e**(b*x))", var: "x" }; }
+$fn: x_257_f() -> FourText { $ret FourText { kind: 7, text: "SELU: s*x if x > 0 else s*alpha*(e**x - 1), s=1.0507, alpha=1.67326", var: "x" }; }
+$fn: x_258_f() -> FourText { $ret FourText { kind: 7, text: "RSigELU: a/sigma(-x) = a*(1+e**x) for x < 0; x for 0 <= x <= 1; x*(a*sigma(x)+1) for x > 1", var: "x" }; }
+$fn: x_259_f() -> FourText { $ret FourText { kind: 7, text: "RSigELUD: b*(e**x - 1) for x < 0; x for 0 <= x <= 1; x*(1+a*sigma(x)) for x > 1", var: "x" }; }
+$fn: x_260_f() -> FourText { $ret FourText { kind: 7, text: "HardReLUE: a*(e**x - 1) for x < 0; x*(1 + a*(x+1)/2) for 0 <= x < 1; x*(1+a) for x >= 1", var: "x" }; }
+$fn: x_261_f() -> FourText { $ret FourText { kind: 7, text: "ELiSH: x*sigma(x) for x >= 0 else (e**x - 1)*sigma(x)", var: "x" }; }
+$fn: x_262_f() -> FourText { $ret FourText { kind: 7, text: "HardELiSH: x*h for x >= 0 else h*(e**x - 1), h = clamp((x+1)/2, 0, 1)", var: "x" }; }
+$fn: x_263_f() -> FourText { $ret FourText { kind: 7, text: "LSReLU: x/(1+|x|) for x <= 0; x for 0 < x < b; log(a*x+1) + |log(a*b+1) - b| for x >= b", var: "x" }; }
+$fn: x_264_f() -> FourText { $ret FourText { kind: 7, text: "EACU: b*x for x >= 0 else a*x*tanh(ln(1 + |a|**x))", var: "x" }; }
+$fn: x_265_f() -> FourText { $ret FourText { kind: 7, text: "LReLU: cosh(x) for x > 0; -cosh(x) for x <= 0", var: "x" }; }
+$fn: x_266_f() -> FourText { $ret FourText { kind: 7, text: "IpLU: x for x >= 0 else 1/(1+|x|**a)", var: "x" }; }
+$fn: x_267_f() -> FourText { $ret FourText { kind: 7, text: "PoLU: x for x >= 0 else (1-x)**(-a)", var: "x" }; }
+$fn: x_268_f() -> FourText { $ret FourText { kind: 7, text: "SoftmaxActivation: p_i = e**(x_i)/sum_k e**(x_k)", var: "x" }; }
+$fn: x_269_f() -> FourText { $ret FourText { kind: 7, text: "BetaSoftmaxActivation: p_i = e**(beta*x_i)/sum_k e**(beta*x_k)", var: "x" }; }
+$fn: x_270_f() -> FourText { $ret FourText { kind: 7, text: "SoftMax2d: p = softmax(x_flat/T) over the H*W positions of each (n,c) map", var: "x" }; }
+$fn: x_271_f() -> FourText { $ret FourText { kind: 7, text: "SoftMin: p_i = e**(-x_i)/sum_k e**(-x_k)", var: "x" }; }
+$fn: x_272_f() -> FourText { $ret FourText { kind: 7, text: "LogSumExp: m + ln(sum_k e**(x_k - m)), m = max(x)", var: "x" }; }
+$fn: x_273_f() -> FourText { $ret FourText { kind: 7, text: "Sparsemax: max(x - tau, 0), tau = (sum_{i in S} x_i - 1)/|S|, S = {i: 1 + k*x_(k) > sum_{j<=k} x_(j)}", var: "x" }; }
+$fn: x_274_f() -> FourText { $ret FourText { kind: 7, text: "Entmax1_5: p_i = max(x_i/2 - tau, 0)**2 with sum p = 1", var: "x" }; }
+$fn: x_275_f() -> FourText { $ret FourText { kind: 7, text: "EntmaxBisect: p_i = max((alpha-1)*(x_i - tau), 0)**(1/(alpha-1)) with sum p = 1 (tau by 50-step bisection)", var: "x" }; }
+$fn: x_276_f() -> FourText { $ret FourText { kind: 7, text: "SQMAX: y_i = (x_i+shift)**2/(sum_k (x_k+shift)**2 + 1e-10)", var: "x" }; }
+$fn: x_277_f() -> FourText { $ret FourText { kind: 7, text: "SoftPlus: ln(1 + e**x)", var: "x" }; }
+$fn: x_278_f() -> FourText { $ret FourText { kind: 7, text: "Exponential: e**(-x)", var: "x" }; }
+$fn: x_279_f() -> FourText { $ret FourText { kind: 7, text: "ETanh: a*e**x*tanh(x)", var: "x" }; }
+$fn: x_280_f() -> FourText { $ret FourText { kind: 7, text: "Symexp: sign(x)*(e**|x| - 1)", var: "x" }; }
+$fn: x_281_f() -> FourText { $ret FourText { kind: 7, text: "LAF: 1 + sign(x)*ln(|x|)", var: "x" }; }
+$fn: x_282_f() -> FourText { $ret FourText { kind: 7, text: "LogCosh: ln(cosh(x))", var: "x" }; }
+$fn: x_283_f() -> FourText { $ret FourText { kind: 7, text: "GudermannianFunction: (2/pi)*atan(sinh(x))", var: "x" }; }
+$fn: x_284_f() -> FourText { $ret FourText { kind: 7, text: "Arctid: atan(x)**2 - x", var: "x" }; }
+$fn: x_285_f() -> FourText { $ret FourText { kind: 7, text: "CombHSine: sinh(a*x) + asinh(a*x)", var: "x" }; }
+$fn: x_286_f() -> FourText { $ret FourText { kind: 7, text: "ModifiedArcSinh: (1/12)*asinh(x)*sqrt(|x|)", var: "x" }; }
+$fn: x_287_f() -> FourText { $ret FourText { kind: 7, text: "HyperSinh: sinh(x)/3 for x > 0 else x**3/4", var: "x" }; }
+$fn: x_288_f() -> FourText { $ret FourText { kind: 7, text: "HcLSH: ln(cosh(x) + x*cosh(x/2)) for x >= 0 else ln(cosh(x)) + x", var: "x" }; }
+$fn: x_289_f() -> FourText { $ret FourText { kind: 7, text: "HybridReLUSigmoid: relu(x) + x*sigma(x)", var: "x" }; }
+$fn: x_290_f() -> FourText { $ret FourText { kind: 7, text: "Snake: x + (1 - cos(2*alpha*x))/(2*alpha) = x + sin(alpha*x)**2/alpha", var: "x" }; }
+$fn: x_291_f() -> FourText { $ret FourText { kind: 7, text: "SBAF: 1/(1 + k*xc**alpha*(1-xc)**(1-alpha)), xc = clamp(x,0,1)", var: "x" }; }
+$fn: x_292_f() -> FourText { $ret FourText { kind: 7, text: "PUAF: |x|**a for x > c; |x|**a*g(x) for -c <= x <= c, g = (c+x)**b/((c+x)**b + (c-x)**b); 0 for x < -c", var: "x" }; }
+$fn: x_293_f() -> FourText { $ret FourText { kind: 7, text: "ArandaOrdaz: 1 - (1 + a*e**x)**(-1/a)", var: "x" }; }
+$fn: x_294_f() -> FourText { $ret FourText { kind: 7, text: "PMAF: C*(1 - v**2)*e**(-v**2/2), v = x + a*sign(x), C = (2/sqrt(3))*pi**(-1/4)", var: "x" }; }
+$fn: x_295_f() -> FourText { $ret FourText { kind: 7, text: "PRBF: exp(-((x - 2*a*sign(x))/b)**2) for |x| > a else exp(-(x/b)**2)", var: "x" }; }
+$fn: x_296_f() -> FourText { $ret FourText { kind: 7, text: "Polyexp: P(x)*e**(-beta*x**2), P = sum_i a_i*x**i", var: "x" }; }
+$fn: x_297_f() -> FourText { $ret FourText { kind: 7, text: "Wave: (1 - x**2)*e**(-a*x**2)", var: "x" }; }
+$fn: x_298_f() -> FourText { $ret FourText { kind: 7, text: "NCU: x - x**3", var: "x" }; }
+$fn: x_299_f() -> FourText { $ret FourText { kind: 7, text: "SPOCU: a*(h(x/c + b) - h(b)), h(u) = r(clamp(u,0,d)) + min(u,0), r(t) = t**8 - 2*t**7 + 2*t**3", var: "x" }; }
+$fn: x_300_f() -> FourText { $ret FourText { kind: 7, text: "Probit: sqrt(2)*erfinv(clamp(2x-1, -1, 1)) = Phi^{-1}(x)", var: "x" }; }
+$fn: x_301_f() -> FourText { $ret FourText { kind: 7, text: "Logit: ln(x/(1-x))", var: "x" }; }
+$fn: x_302_f() -> FourText { $ret FourText { kind: 7, text: "SmoothHardTanh: softplus_beta(x+1) - softplus_beta(x-1) - 1, softplus_beta(z) = ln(1+e**(beta*z))/beta", var: "x" }; }
+$fn: x_303_f() -> FourText { $ret FourText { kind: 7, text: "NIPUNA: max(x, x*sigma(beta*x)) = x for x >= 0, x*sigma(beta*x) for x < 0", var: "x" }; }
+$fn: x_304_f() -> FourText { $ret FourText { kind: 7, text: "Sinc: sin(pi*x)/(pi*x), f(0)=1", var: "w" }; }
+$fn: x_305_f() -> FourText { $ret FourText { kind: 7, text: "MexicanHatTanh: tanh(x)*cos(omega*x)", var: "x" }; }
+$fn: x_306_f() -> FourText { $ret FourText { kind: 7, text: "WaveletActivation: t=(x-b)/a; shannon: sinc(t) [sin(pi t)/(pi t)]; morlet: cos(5t)*e**(-t**2/2); gabor: e**(-0.5*(t/sigma)**2)*cos(w*t)", var: "x" }; }
+$fn: x_307_f() -> FourText { $ret FourText { kind: 7, text: "UniversalQuantumActivation: alpha*g(u) + delta, u = omega*x + phi; g in {sin, cos, tanh, sigma, e**(-u**2), relu(u)**2, u}", var: "x" }; }
+$fn: x_308_f() -> FourText { $ret FourText { kind: 7, text: "MultiQuadratic: sqrt((x-c)**2 + e**2), point=[c,e]", var: "x" }; }
+$fn: x_309_f() -> FourText { $ret FourText { kind: 7, text: "InverseMultiQuadratic: ((x-c)**2 + e**2)**(-1/2), point=[c,e]", var: "x" }; }
+$fn: x_310_f() -> FourText { $ret FourText { kind: 7, text: "ChaoticActivations (mode hcaf): along dim of size n, a=sigma(x), c_0 = r*a*(1-a), c_{t+1} = r*c_t*(1-c_t), out_t = sum_j c_t[j] (t=0..n-1)", var: "x" }; }
+$fn: x_311_f() -> FourText { $ret FourText { kind: 7, text: "ChaoticActivations (mode fcaf): y = r*x*(1-x) + x + a - (b/(2*pi))*sin(2*pi*x) + e**(-c*x**2) + d, then roll(y, 1, dim)", var: "x" }; }
+$fn: x_312_f() -> FourText { $ret FourText { kind: 7, text: "ChaoticActivations (mode ccaf): y = a*sin(pi*b*sin(pi*x)), then roll(y, 1, dim)", var: "x" }; }
+$fn: x_313_f() -> FourText { $ret FourText { kind: 7, text: "ECTR: mode regular: max(tanh(ln(|x|+eps)), relu(x)) = x for x > 0; (x**2-1)/(x**2+1) for x < -1; 0 for -1 <= x <= 0; mode lstm: a*(tanh(x**2) + relu(x))", var: "x" }; }
+$fn: x_314_f() -> FourText { $ret FourText { kind: 7, text: "KDAC: p=a*x, s=tanh(x), bz=b*x; h_min(u,v)=clamp(0.5+0.5*(u-v)/c,0,1), h_max(u,v)=clamp(0.5-0.5*(u-v)/c,0,1); q=h_min(bz,s); r = p if x > 0 else bz*(1-q) + s*h_max(q,s) + k*q*(1-q); w = h_max(p,r); y = p*(1-w) + r*w + k*w*(1-w)", var: "x" }; }
+$fn: x_315_f() -> FourText { $ret FourText { kind: 7, text: "kWTA: x_i if i in topk(x, k, dim) else 0", var: "x" }; }
+$fn: x_316_f() -> FourText { $ret FourText { kind: 7, text: "VBAF: sqrt(mean((x - mean(x))**2) + 1e-8) along dim (keepdim)", var: "x" }; }
+$fn: x_317_f() -> FourText { $ret FourText { kind: 7, text: "VAFSplineInterpolationAF: y = a0 + sum_{i=1..k} a_i*f(b_i*x + c_i); f frozen base (relu/sigmoid/tanh, complex-aware), per-element a0,a_i,b_i,c_i", var: "x" }; }
+$fn: x_318_f() -> FourText { $ret FourText { kind: 7, text: "DY_ReLU: y = max_{i=0..k-1}(a_i*x + b_i), per-element a_i,b_i", var: "x" }; }
+$fn: x_319_f() -> FourText { $ret FourText { kind: 7, text: "RandNNAcT: mode-dependent, per-element a,b, norm over dim: sigmoid: y = sigma(a*x+b); sin: y = sin(a*x+b); exp: y = exp(-a*r), r = ||x-b||_2 over dim (keepdim); step: y = 1[a*x+b<=0]; mod: y = sqrt(r**2 + b**2), r = ||x-a||_2", var: "x" }; }
+$fn: x_320_f() -> FourText { $ret FourText { kind: 7, text: "KernelAcT: y = sum_{j=1..D} a_j*exp(-gamma*(x-d_j)**2); d_j = linspace(-B,B,D) fixed, gamma = 1/(6*Delta**2), Delta = 2B/(D-1); per-element a_j (Gaussian kernel activation function)", var: "x" }; }
+$fn: x_321_f() -> FourText { $ret FourText { kind: 7, text: "EIS_General: y = x*sp(x)**a / (sqrt(b + c*x**2) + d*exp(-e*x) + 1e-6), sp(x) = ln(1+exp(x)); a clamped [0,1], b,c,d,e clamped >=0, each trainable per-element or fixed", var: "x" }; }
+$fn: x_322_f() -> FourText { $ret FourText { kind: 7, text: "EIS1: EIS_General with a=1, b=0, c=1 fixed, d,e trainable (init 0,1): y = x*sp(x)/(abs(x) + d*exp(-e*x) + 1e-6)", var: "x" }; }
+$fn: x_323_f() -> FourText { $ret FourText { kind: 7, text: "EIS2: EIS_General with a=1, d=0 fixed, b,c trainable (init 1,1): y = x*sp(x)/(sqrt(b + c*x**2) + 1e-6)", var: "x" }; }
+$fn: x_324_f() -> FourText { $ret FourText { kind: 7, text: "EIS3: EIS_General with a=0, b=1 fixed, c,d,e trainable (init 0,0,1): y = x/(sqrt(1 + c*x**2) + d*exp(-e*x) + 1e-6)", var: "x" }; }
+$fn: x_325_f() -> FourText { $ret FourText { kind: 7, text: "FractionalAdaptiveAF: y = (1/(h**a + 1e-8)) * sum_{k=0..M-1} w_k(a)*f(x - k*h); w_0 = 1, w_k = w_{k-1}*(k-1-a)/k (= (-1)**k*binom(a,k)); a in [0,1] (learned, init 0, or fixed), h=0.1, M=10; sequence mode: causal depthwise conv1d over last dim of f(x) with taps w_k", var: "x" }; }
+$fn: x_326_f() -> FourText { $ret FourText { kind: 7, text: "FractionalSoftPlus: FractionalAdaptiveAF with f(z) = ln(1+exp(z))", var: "x" }; }
+$fn: x_327_f() -> FourText { $ret FourText { kind: 7, text: "FractionalTanh: FractionalAdaptiveAF with f(z) = tanh(z)", var: "x" }; }
+$fn: x_328_f() -> FourText { $ret FourText { kind: 7, text: "FractionalSILU1: FractionalAdaptiveAF with f(z) = z (z>=0); z*sigma(z) (z<0)", var: "x" }; }
+$fn: x_329_f() -> FourText { $ret FourText { kind: 7, text: "FractionalSILU2: FractionalAdaptiveAF with f(z) = z*sigma(z)", var: "x" }; }
+$fn: x_330_f() -> FourText { $ret FourText { kind: 7, text: "FractionalGELU1: FractionalAdaptiveAF with f(z) = z (z>=0); z*Phi(z) (z<0), Phi(z) = 0.5*(1+erf(z/sqrt(2)))", var: "x" }; }
+$fn: x_331_f() -> FourText { $ret FourText { kind: 7, text: "FractionalGELU2: FractionalAdaptiveAF with f(z) = z*Phi(z)", var: "x" }; }
+$fn: x_332_f() -> FourText { $ret FourText { kind: 7, text: "FractionalELU: FractionalAdaptiveAF with f(z) = z (z>=0); b*(exp(z)-1) (z<0), b fixed (default 1)", var: "x" }; }
+$fn: x_333_f() -> FourText { $ret FourText { kind: 7, text: "FractionalALU: FractionalAdaptiveAF with f(z) = z*sigma(l*z), l = LASigmoid per-element learned scale", var: "x" }; }
+$fn: x_334_f() -> FourText { $ret FourText { kind: 7, text: "FractionalReLU: y = x**(1-a)/Gamma(2-a) (Caputo-style fractional derivative of ReLU), a in [0,1] per-element", var: "x" }; }
+$fn: x_335_f() -> FourText { $ret FourText { kind: 7, text: "FractionalLReLU: exact mode: y = s(x)*x**(1-a)/Gamma(2-a), s = 1 (x>=0), b (x<0), b learned init 0 (or fixed 0.01); approx mode (default): FractionalAdaptiveAF with f(z) = z (z>=0); 0.1*z (z<0), a fixed 0.5", var: "x" }; }
+$fn: x_336_f() -> FourText { $ret FourText { kind: 7, text: "FractionalPReLU: exact mode: same as FractionalLReLU exact with b learned (init 0); approx mode: FractionalAdaptiveAF with f(z) = z (z>=0); b*z (z<0), b learned per-element, a fixed 0.5", var: "x" }; }
+$fn: x_337_f() -> FourText { $ret FourText { kind: 7, text: "ApproxFractionalALU: g = x*sigma(b*x), hh = g + sigma(x)*(1-g); y = g + a*sigma(b*x)*t, t = 1-g (a<=1); 1-2*hh (a>1); a clamped [0,2], b clamped [1,10], per-element", var: "x" }; }
+$fn: x_338_f() -> FourText { $ret FourText { kind: 7, text: "LAAF: y = f(a*x), f any base activation (sigmoid, tanh, relu, sinh, exp, cos used by LASigmoid/LATanh/LAReLU/SSinH/SExp/LAU/CosLU/PSTanh/LALReLU), a per-element learned (init ~0.01*randn); buffer n unused", var: "x" }; }
+$fn: x_339_f() -> FourText { $ret FourText { kind: 7, text: "NeuronAdaptiveAF: y = a*exp(-b*x**2) + c*sigma(d*x), per-element a,b,c,d", var: "x" }; }
+$fn: x_340_f() -> FourText { $ret FourText { kind: 7, text: "SpecialNAF: y = a*exp(-b*x**2) + c*sigma(d*x) + e*sin(f*x), per-element a..f", var: "x" }; }
+$fn: x_341_f() -> FourText { $ret FourText { kind: 7, text: "MTLU: y = a_i*x + b_i for c_{i-1} <= x < c_i (c_{-1} = -inf, c_K = +inf); K fixed sorted thresholds, K+1 per-element (a_i,b_i)", var: "x" }; }
+$fn: x_342_f() -> FourText { $ret FourText { kind: 7, text: "CPN: segment k (sorted thresholds d_0<...<d_{K-1}, last x>=d_i wins): y = a_k*x + b_k + c_k*g(x); train mode blends smoothly: res_0 = a_0*x+b_0+c_0*g(x), res_{i+1} = (1-m_i)*res_i + m_i*v_{i+1}, m_i = sigma(s*(x-d_i)), v_j = a_j*x+b_j+c_j*g(x), s = 20; d learned scalars (sorted each call)", var: "x" }; }
+$fn: x_343_f() -> FourText { $ret FourText { kind: 7, text: "Variant_CPN: y = max_{k=0..K-1}(a_k*x + b_k*x*sigma(x) + c_k), per-element a_k,b_k,c_k (maxout over linear + SiLU)", var: "x" }; }
+$fn: x_344_f() -> FourText { $ret FourText { kind: 7, text: "LuTU: lookup table with linear interpolation: n segments, anchors a_j = a0 + j*s, learned per-element values b_j; xc = clamp(x, a0, a0+n*s-1e-6), j = floor((xc-a0)/s), y = (b_j*(a_{j+1}-xc) + b_{j+1}*(xc-a_j))/s", var: "x" }; }
+$fn: x_345_f() -> FourText { $ret FourText { kind: 7, text: "Variant_LuTU: y = sum_{j=0..n} y_j*r(x - a_j, tau), a_j = a0 + j*s, tau = t*s, r(u,tau) = (1 + cos(pi*u/tau))/(2*tau) for abs(u)<=tau else 0 (raised-cosine kernels), learned per-element y_j", var: "x" }; }
+$fn: x_346_f() -> FourText { $ret FourText { kind: 7, text: "Maxout: y_o = max_{i=1..k}(W_{o,i}.x + b_{o,i}); Linear(in, out*k) then view(-1,out,k).max(-1)", var: "x" }; }
+$fn: x_347_f() -> FourText { $ret FourText { kind: 7, text: "Maxout_: y = max_{i=0..k-1}(a_i*x + b_i), elementwise per-element a_i (init 1), b_i (init 0)", var: "x" }; }
+$fn: x_348_f() -> FourText { $ret FourText { kind: 7, text: "ABU: y = sum_{i=1..N} a_i*f_i(x), a_i scalar learned (init 1/N)", var: "x" }; }
+$fn: x_349_f() -> FourText { $ret FourText { kind: 7, text: "MoGU_: y = sum_{i=1..N} a_i*f_i(x - b_i), a_i scalar (init 1/N), b_i per-element (init 0)", var: "x" }; }
+$fn: x_350_f() -> FourText { $ret FourText { kind: 7, text: "MinMaxABU: y_i = sum_{j=1..N} softmax(a)_j * h_j(x_i), h_j(x_i) = (g_j(x_i) - m_j)/(M_j - m_j + eps), m_j = min and M_j = max of g_j(x) over batch dim 0; softmax over N, per-element a", var: "x" }; }
+$fn: x_351_f() -> FourText { $ret FourText { kind: 7, text: "TCA: y = (1/N)*sum_{i=1..N} f_i(exp(a_i)*x + b_i), per-element a_i,b_i", var: "x" }; }
+$fn: x_352_f() -> FourText { $ret FourText { kind: 7, text: "TCAv2: y = sum_{i=1..N} s_i*f_i(exp(b_i*x + c_i)), s = softmax(a) over N, per-element b_i,c_i", var: "x" }; }
+$fn: x_353_f() -> FourText { $ret FourText { kind: 7, text: "APAF: y = sum_{i=1..N} (a_i/(S + 1e-6))*f_i(x), S = sum_l a_l (per-element normalization)", var: "x" }; }
+$fn: x_354_f() -> FourText { $ret FourText { kind: 7, text: "GABU: y = sum_{i=1..N} sigma(a_i)*f_i(x), per-element a_i", var: "x" }; }
+$fn: x_355_f() -> FourText { $ret FourText { kind: 7, text: "DeepKroneckerNN: y = sum_{i=1..N} a_i*f_i(b_i*x), per-element a_i,b_i", var: "x" }; }
+$fn: x_356_f() -> FourText { $ret FourText { kind: 7, text: "RowdyAF: y = f(x) + sum_{j=1..n} w_j*c*sin(j*c*x) (mode sin) or sum_j w_j*c*cos(j*c*x) (mode cos); c scalar (default 1), per-element w_j", var: "x" }; }
+$fn: x_357_f() -> FourText { $ret FourText { kind: 7, text: "SLAF: y = sum_{i=0..n-1} a_i*xh**i, xh = (x - mu)/(sigma + eps) normalized over dim (unbiased std, eps=1e-6) when normalize=True (default), per-element a_i", var: "x" }; }
+$fn: x_358_f() -> FourText { $ret FourText { kind: 7, text: "ChPAF: y = sum_{i=0..n-1} a_i*T_i(xh) (Chebyshev 1st kind: T_0=1, T_1=xh, T_i = 2*xh*T_{i-1} - T_{i-2}), xh normalized over dim like SLAF, per-element a_i", var: "x" }; }
+$fn: x_359_f() -> FourText { $ret FourText { kind: 7, text: "LPAF: y = sum_{i=0..n-1} a_i*P_i(xh) (Legendre: P_0=1, P_1=xh, P_i = ((2i-1)*xh*P_{i-1} - (i-1)*P_{i-2})/i), xh normalized over dim, per-element a_i", var: "x" }; }
+$fn: x_360_f() -> FourText { $ret FourText { kind: 7, text: "HPAF: y = sum_{i=0..n-1} a_i*H_i(xh) (physicist Hermite: H_0=1, H_1=2*xh, H_i = 2*xh*H_{i-1} - 2*(i-1)*H_{i-2}), xh normalized over dim, per-element a_i", var: "x" }; }
+$fn: x_361_f() -> FourText { $ret FourText { kind: 7, text: "MoGU: y = sum_{i=1..n} a_i*phi((x-mu_i)/sigma_i)/abs(sigma_i) (Gaussian bumps; code: exp(-0.5*z**2)*rsqrt(2*pi*sigma**2)), per-element a_i,mu_i,sigma_i", var: "x" }; }
+$fn: x_362_f() -> FourText { $ret FourText { kind: 7, text: "FourierSeries: y = a + sum_{i=1..n}(b_i*cos(i*d_i*x) + c_i*sin(i*d_i*x)), per-element a,b_i,c_i,d_i (learned frequency)", var: "x" }; }
+$fn: x_363_f() -> FourText { $ret FourText { kind: 7, text: "PAU: y = (sum_{i=0..m} a_i*x**i)/(1 + sum_{i=1..n} b_i*x**i), m = n (Pade activation unit), per-element a_i,b_i", var: "x" }; }
+$fn: x_364_f() -> FourText { $ret FourText { kind: 7, text: "SafePAU: y = (sum_{i=0..m} a_i*x**i)/(1 + abs(sum_{i=1..n} b_i*x**i))", var: "x" }; }
+$fn: x_365_f() -> FourText { $ret FourText { kind: 7, text: "RPAU: y = (sum_{i=0..m} a_i'*x**i)/(1 + abs(sum_{i=1..n} b_i'*x**i)); training: a_i' = a_i*(1+u), b_i' = b_i*(1+u'), u,u' ~ U(1-alpha,1+alpha) resampled per element each forward; eval: a'=a, b'=b", var: "x" }; }
+$fn: x_366_f() -> FourText { $ret FourText { kind: 7, text: "ERA: y = (sum_{i=0..m} a_i*x**i)/prod_{i=1..n}((x-c_i)**2 + d_i**2), m = n, per-element a_i,c_i,d_i (rational with positive-definite denominator)", var: "x" }; }
+$fn: x_367_f() -> FourText { $ret FourText { kind: 7, text: "OPAU: y = (sum_{i=0..m} a_i*R_i(x))/(1 + sum_{i=1..n} b_i*R_i(x)), m = n; R_i = orthogonal polynomial per mode: chebyshev-first T_i, chebyshev-second U_i, laguerre L_i, legendre P_i, physicist-hermite H_i(x), probabilistic-hermite code form H_i(x/sqrt(2)) (not scaled to He_i)", var: "x" }; }
+$fn: x_368_f() -> FourText { $ret FourText { kind: 7, text: "SafeOPAU: y = (sum_{i=0..m} a_i*R_i(x))/(1 + sum_{i=1..n} abs(b_i)*R_i(x)) (same R_i modes as OPAU)", var: "x" }; }
+$fn: x_369_f() -> FourText { $ret FourText { kind: 7, text: "ARBF: y = f(x)*exp(-(x-a)**2/(2*b**2)), f frozen base, per-element a,b (adaptive RBF gate)", var: "x" }; }
+$fn: x_370_f() -> FourText { $ret FourText { kind: 7, text: "PGELU: y = x*Phi(x/a), per-element a", var: "x" }; }
+$fn: x_371_f() -> FourText { $ret FourText { kind: 7, text: "GEU: y = Phi(x/a), per-element a (Gaussian error unit)", var: "x" }; }
+$fn: x_372_f() -> FourText { $ret FourText { kind: 7, text: "SGT: y = a*x**b (x>=0); c*x**d (x<0); a,c fixed scalars (defaults 1,0), b,d per-element learned exponents", var: "x" }; }
+$fn: x_373_f() -> FourText { $ret FourText { kind: 7, text: "MeLU: y = PReLU(x) + sum_{j=1..K} a_j*relu(c_j - abs(x - b_j)), b_j=0, c_j=1 unless set, per-element a_j", var: "x" }; }
+$fn: x_374_f() -> FourText { $ret FourText { kind: 7, text: "APLU: y = relu(x) + sum_{s=1..S} a_s*relu(-x + b_s) (adaptive piecewise linear unit), S=5 hinges, per-element a_s,b_s", var: "x" }; }
+$fn: x_375_f() -> FourText { $ret FourText { kind: 7, text: "APALU: y = relu(x) + sum_{i=1..H}(a_i*relu(b_i - x) + c_i*relu(x - d_i)), H=5 learned hinges, per-element a_i,b_i,c_i,d_i", var: "x" }; }
+$fn: x_376_f() -> FourText { $ret FourText { kind: 7, text: "SPLASH: y = sum_{s=1..K} a+_s*relu(x - b_s) + sum_{s=1..K} a-_s*relu(-x - b_s), K = (S+1)/2, symmetric hinges, per-element a+_s,a-_s,b_s", var: "x" }; }
+$fn: x_377_f() -> FourText { $ret FourText { kind: 7, text: "MBA: y_{k*C+c} = f(x_c + beta_{k,c}), k=0..K-1, f frozen (default relu); multi-bias activation expands channels C -> K*C (per-element biases)", var: "x" }; }
+$fn: x_378_f() -> FourText { $ret FourText { kind: 7, text: "SIAF: y = sum_{i=0..N-1} a_i*relu(b_i*x + c_i), N=3, per-element a_i,b_i,c_i (one-hidden-layer ReLU net per element)", var: "x" }; }
+$fn: x_379_f() -> FourText { $ret FourText { kind: 7, text: "SplineInterpolationAF: train: y = (1/m)*sum_{j=0..m-1} sigma(beta*(x - q_j)); eval: (1/m)*sum_j 1[x>=q_j]; q_0 = s, q_j = s + sum_{l=1..j} sp(i_l), sp = ln(1+exp(.)), beta = 50, per-element s and i_l (learned monotone staircase / CDF)", var: "x" }; }
+$fn: x_380_f() -> FourText { $ret FourText { kind: 7, text: "TruG: y = x + sigma(N/(D + 1e-8)); N = (phi((e1-x)/s) - phi((e2-x)/s))/s, D = Phi((e1-x)/s) - Phi((e2-x)/s) (truncated-Gaussian mean-style term), e1=-1, e2=1, s=1, per-element learned", var: "x" }; }
+$fn: x_381_f() -> FourText { $ret FourText { kind: 7, text: "ARiA: y = A + (K - A)/((C + Q*exp(-B*x))**(1/(mu + 1e-6)) + 1e-6) (Richards generalized logistic), 6 per-element params", var: "x" }; }
+$fn: x_382_f() -> FourText { $ret FourText { kind: 7, text: "MWF: y = (x/a)**(b-1)*exp(-(x/c)**d) (Weibull-shaped), per-element a,b,c,d", var: "x" }; }
+$fn: x_383_f() -> FourText { $ret FourText { kind: 7, text: "ExpCos: y = exp(-a*x**2)*cos(b*x), per-element a,b (Gabor-like, zero-centered)", var: "x" }; }
+$fn: x_384_f() -> FourText { $ret FourText { kind: 7, text: "AdaptiveGabor: y = exp(-0.5*((x-mu)/sigma)**2)*cos(omega*(x-mu) + phi), sigma = exp(log_sigma), per-element mu,log_sigma,omega,phi", var: "x" }; }
+$fn: x_385_f() -> FourText { $ret FourText { kind: 7, text: "IterativeRefractoryReLU: L unrolled layers, h_0 = 0: u_l = x - beta_l*h_{l-1}, y_l = relu(u_l), h_l = gamma_l*h_{l-1} + y_l; output y_L; per-layer per-element beta_l,gamma_l", var: "x" }; }
+$fn: x_386_f() -> FourText { $ret FourText { kind: 7, text: "RefractoryReLU: stateful over time, input (B,T,C), h_0 = init_state: u_t = x_t - beta*h_{t-1}, y_t = relu(u_t), h_t = decay*h_{t-1} + y_t", var: "x" }; }
+$fn: x_387_f() -> FourText { $ret FourText { kind: 7, text: "OGAB: y = f(W*x + B^T*softmax(G*x + g)), W orthogonal (parametrizations.orthogonal), B = bias bank (num_groups x d), G,g gate Linear", var: "x" }; }
+$fn: x_388_f() -> FourText { $ret FourText { kind: 7, text: "RationalTanh5_4: y = (x + a1*x**3 + a2*x**5)/(1 + b1*x**2 + b2*x**4), a1=0.1333333, a2=0.0053968, b1=0.4666667, b2=0.0206349 (learnable scalars, Pade 5/4 tanh approximant)", var: "x" }; }
+$fn: x_389_f() -> FourText { $ret FourText { kind: 7, text: "AdACT: y = sum_{i=1..N} softmax(w)_i*f_i(x), f_i named base activations (instantiated via Activation), w learned scalars (code: softmax(dim=-0), i.e. dim 0)", var: "x" }; }
+$fn: x_390_f() -> FourText { $ret FourText { kind: 7, text: "MetaACON: y = (p1-p2)*x*sigma(beta*(p1-p2)*x) + p2*x, beta = sigma(fc2(relu(BN(fc1(mean_pool(x)))))), per-feature p1,p2, reduction r=16", var: "x" }; }
+$fn: x_391_f() -> FourText { $ret FourText { kind: 7, text: "PReLU: x if x>=0 else x/(a+1e-8), a per-channel learned (base of AdaptiveCombinationReLU)", var: "x" }; }
+$fn: x_392_f() -> FourText { $ret FourText { kind: 7, text: "FunPReLU: max(x, t), t = depthwise kxk conv of x with learned w (init 1/k**2), t_i = sum_m w_m x_(i+m)", var: "x" }; }
+$fn: x_393_f() -> FourText { $ret FourText { kind: 7, text: "SAU: (1/(2b))*sqrt(2/pi)*e**(-b**2*x**2/2) + ((1+1/a)/2)*x + ((1-1/a)/2)*x*erf(b*x/sqrt(2)), a,b per-channel", var: "x" }; }
+$fn: x_394_f() -> FourText { $ret FourText { kind: 7, text: "SMU: ((1+a)*x + (1-a)*x*erf(b*(1-a)*x))/2", var: "x" }; }
+$fn: x_395_f() -> FourText { $ret FourText { kind: 7, text: "ErfReLU: x if x>=0 else a*erf(x)", var: "x" }; }
+$fn: x_396_f() -> FourText { $ret FourText { kind: 7, text: "RMAF: b*a*x/(0.25/sigma(x)+0.75)**c = b*a*x*(1+0.25*e**(-x))**(-c), a learned, b,c fixed", var: "x" }; }
+$fn: x_397_f() -> FourText { $ret FourText { kind: 7, text: "PVLU: relu(x) + a*sin(b*x)", var: "x" }; }
+$fn: x_398_f() -> FourText { $ret FourText { kind: 7, text: "HexaReLU: sum_(i=1..6) w_i*relu(x - b_i), w_i per-channel, b_i scalar", var: "x" }; }
+$fn: x_399_f() -> FourText { $ret FourText { kind: 7, text: "NParameterSplineReLU: sum_(i=1..N) w_i*relu(x - b_i), w_i per-channel, b_i scalar", var: "x" }; }
+$fn: x_400_f() -> FourText { $ret FourText { kind: 7, text: "SoftExponential: a>0: (e**x-1)/a + a; a<0: -ln(1 - a*(x+a))/a; a=0: x (a shifted by +1e-8 in code)", var: "x" }; }
+$fn: x_401_f() -> FourText { $ret FourText { kind: 7, text: "PDELU: x if x>=0 else a*((1+(1-b)*x)**(1/(1-b)) - 1), b fixed 0.9, a learned", var: "x" }; }
+$fn: x_402_f() -> FourText { $ret FourText { kind: 7, text: "EDELU: x if x>=c else (e**(a*x)-1)/B, B=(e**(a*c)-1)/c, a=max(a,0), a,c learned", var: "x" }; }
+$fn: x_403_f() -> FourText { $ret FourText { kind: 7, text: "PELU: (a/b)*x if x>=0 else a*(e**(x/b)-1), a,b learned", var: "x" }; }
+$fn: x_404_f() -> FourText { $ret FourText { kind: 7, text: "AdaptiveCombinationReLU: mode 1: s*PReLU(x) + (1-s)*PELU(x), s=sigma(a*x); mode 0: a*LeakyReLU(x) + (1-a)*ELU(x)", var: "x" }; }
+$fn: x_405_f() -> FourText { $ret FourText { kind: 7, text: "RePSKU: u=x-b, v=x-c, h=-sign(v)*(v/d)**e, f = u/(1+e**h) if u>=0 else 0 (b,c,d learned, e exponent)", var: "x" }; }
+$fn: x_406_f() -> FourText { $ret FourText { kind: 7, text: "RePSHU: 2*x - RePSKU(x) if x>=b else 0", var: "x" }; }
+$fn: x_407_f() -> FourText { $ret FourText { kind: 7, text: "RePSU: a*RePSKU(x) + (1-a)*RePSHU(x), a learned", var: "x" }; }
+$fn: x_408_f() -> FourText { $ret FourText { kind: 7, text: "PFPLUS: a*x*(1-b*x)**(H(x)-1) = a*x (x>=0), a*x/(1-b*x) (x<0), H = Heaviside", var: "x" }; }
+$fn: x_409_f() -> FourText { $ret FourText { kind: 7, text: "ReLTanh: x<=a: m_a*(x-a)+tanh(a); a<x<b: tanh(x); x>=b: m_b*(x-b)+tanh(b); m_z=4/(e**z+e**(-z))**2=sech(z)**2; a clamped to (-inf,-1.5], b to [0,0.5]", var: "x" }; }
+$fn: x_410_f() -> FourText { $ret FourText { kind: 7, text: "BLU: a*sqrt(x**2+1) + x, a=clamp(a,-1,1)", var: "x" }; }
+$fn: x_411_f() -> FourText { $ret FourText { kind: 7, text: "ReBLU: BLU(x) if x>0 else 0", var: "x" }; }
+$fn: x_412_f() -> FourText { $ret FourText { kind: 7, text: "AOAF: max(0, x - b*m) + c*m, m = mean(x) over dim (N elements), b,c fixed", var: "x" }; }
+$fn: x_413_f() -> FourText { $ret FourText { kind: 7, text: "DReLU: max(x, a), a=(min(x)+max(x))/2 over all elements of x", var: "x" }; }
+$fn: x_414_f() -> FourText { $ret FourText { kind: 7, text: "ChaoticReLU: s_(n+1)=r*s_n*(1-s_n) (logistic map state buffer, one step per forward), additive_input: relu(z+s)", var: "x" }; }
+$fn: x_415_f() -> FourText { $ret FourText { kind: 7, text: "AELU: x if x>0 else alpha(x)*(e**x-1), alpha = s*sigma(W2*relu(W1*c+b1)+b2), c = spatial mean of x (context mode) or per-pixel 1x1-conv net on x (pixel mode), s learned scalar", var: "x" }; }
+$fn: x_416_f() -> FourText { $ret FourText { kind: 7, text: "SAVEInspiredSin: a*sin(b*x+c)", var: "x" }; }
+$fn: x_417_f() -> FourText { $ret FourText { kind: 7, text: "SAVEInspiredExp: a*e**(b*x)", var: "x" }; }
+$fn: x_418_f() -> FourText { $ret FourText { kind: 7, text: "SAVEInspiredPow: a*x**(1-b)", var: "x" }; }
+$fn: x_419_f() -> FourText { $ret FourText { kind: 7, text: "SAVEInspiredPowReLU: a*relu(x)**b", var: "x" }; }
+$fn: x_420_f() -> FourText { $ret FourText { kind: 7, text: "SAVEInspiredExpSig: e**x/(1+e**(-a*x))", var: "x" }; }
+$fn: x_421_f() -> FourText { $ret FourText { kind: 7, text: "SAVEInspiredLinDiv: relu((a*x+b)/(c*x+d))", var: "x" }; }
+$fn: x_422_f() -> FourText { $ret FourText { kind: 7, text: "SAVEInspiredFuncReLU: sum_(i=1..N) a_i*relu(f_i(x)), f_i arbitrary sub-activations", var: "x" }; }
+$fn: x_423_f() -> FourText { $ret FourText { kind: 7, text: "SAVEInspiredReluFunc: relu(f_1(x)*f_2(x))", var: "x" }; }
+$fn: x_424_f() -> FourText { $ret FourText { kind: 7, text: "AdaptiveSigmoid: tanh(p*x)/(p+1e-8), p=max(a,0)/2", var: "x" }; }
+$fn: x_425_f() -> FourText { $ret FourText { kind: 7, text: "ASSF: sigma(a*x)", var: "x" }; }
+$fn: x_426_f() -> FourText { $ret FourText { kind: 7, text: "TanhSoft: tanh(a*x + b*e**(c*x))*ln(d+e**x); a<=1, b>=0, c>=-1e-8, 0<=d<=1 (clamped)", var: "x" }; }
+$fn: x_427_f() -> FourText { $ret FourText { kind: 7, text: "TanhSoft1: tanh(a*x)*ln(1+e**x), a<=1", var: "x" }; }
+$fn: x_428_f() -> FourText { $ret FourText { kind: 7, text: "TanhSoft2: x*tanh(b*e**(c*x)), b>=0, c>=-1e-8", var: "x" }; }
+$fn: x_429_f() -> FourText { $ret FourText { kind: 7, text: "TanhSoft3: ln(1 + e**x*tanh(a*x)), a<=1", var: "x" }; }
+$fn: x_430_f() -> FourText { $ret FourText { kind: 7, text: "PSF: sigma(x)**m", var: "x" }; }
+$fn: x_431_f() -> FourText { $ret FourText { kind: 7, text: "GRA: 1 - a/(a + (1+b*x)**c + 1e-8), b,c>=1e-8", var: "x" }; }
+$fn: x_432_f() -> FourText { $ret FourText { kind: 7, text: "TunedSoftmax: softmax(x)_i + c_i over dim, p=softmax(x)", var: "x" }; }
+$fn: x_433_f() -> FourText { $ret FourText { kind: 7, text: "LNORM: z = x - M_(a,b)(x), y = z/(glm(z;c,d)+1e-8), glm(v;al,be)=ln(sum_k al**((1+be)*v_k)/(sum_k al**(be*v_k)+1e-6))/ln(al+1e-6) over dim", var: "x" }; }
+$fn: x_434_f() -> FourText { $ret FourText { kind: 7, text: "GLSoftmax: softmax(LNORM(x)) over dim", var: "x" }; }
+$fn: x_435_f() -> FourText { $ret FourText { kind: 7, text: "PNORM: z = x - M(x), y = z/(gpm(z;c,d)+1e-8), gpm(v;al,be)=(sum_k al**(be*v_k) - ln(N))/(be*ln(al)+1e-6) over dim", var: "x" }; }
+$fn: x_436_f() -> FourText { $ret FourText { kind: 7, text: "GPSoftmax: softmax(PNORM(x)) over dim", var: "x" }; }
+$fn: x_437_f() -> FourText { $ret FourText { kind: 7, text: "FunctionalSoftMax: y=f(x) elementwise, S=sum_k y_k over dim, out=y/(max(S,0)+1e-8)", var: "x" }; }
+$fn: x_438_f() -> FourText { $ret FourText { kind: 7, text: "MSRF: sqrt(x**2+eps), eps=1e-6 (smooth abs; base of all *Plus)", var: "x" }; }
+$fn: x_439_f() -> FourText { $ret FourText { kind: 7, text: "StepPlus: 0.5*(1 + x/sqrt(x**2+eps)) (base of SwishPlus, LogishPlus)", var: "x" }; }
+$fn: x_440_f() -> FourText { $ret FourText { kind: 7, text: "BipolarPlus: x/sqrt(x**2+eps) (base of MishPlus)", var: "x" }; }
+$fn: x_441_f() -> FourText { $ret FourText { kind: 7, text: "SReLUPlus: 0.5*(a-1)*(A(x-t)-A(x+t)) + a*x, A(z)=sqrt(z**2+eps), a,t learned", var: "x" }; }
+$fn: x_442_f() -> FourText { $ret FourText { kind: 7, text: "TSAFPlus: (A(x-a+c)+A(x-a)+A(x+b-c)-A(x-b))/c, A(z)=sqrt(z**2+eps), a,b,c learned", var: "x" }; }
+$fn: x_443_f() -> FourText { $ret FourText { kind: 7, text: "HardShrinkPlus: x*(1 + 0.5*(B(x-a)-B(x+a))), B(z)=z/sqrt(z**2+eps), a learned", var: "x" }; }
+$fn: x_444_f() -> FourText { $ret FourText { kind: 7, text: "MeLUPlus: t = c - A(x-b), f = 0.5*(t + A(t)), A(z)=sqrt(z**2+eps), b,c learned", var: "x" }; }
+$fn: x_445_f() -> FourText { $ret FourText { kind: 7, text: "ELUPlus: t=a*(e**x-1), f = 0.5*(t + A(t) + x + A(x)), A(z)=sqrt(z**2+eps), a fixed", var: "x" }; }
+$fn: x_446_f() -> FourText { $ret FourText { kind: 7, text: "SignReLU: (x-abs(x))/(2*A(1-x)) + 0.5*(x+abs(x)), A(z)=sqrt(z**2+eps)", var: "x" }; }
+$fn: x_447_f() -> FourText { $ret FourText { kind: 7, text: "SignReLUPlus: (x-A(x))/(2*A(1-x)) + 0.5*(x+A(x)), A(z)=sqrt(z**2+eps)", var: "x" }; }
+$fn: x_448_f() -> FourText { $ret FourText { kind: 7, text: "MishPlus: x*B(B(x)), B(z)=z/sqrt(z**2+eps)", var: "x" }; }
+$fn: x_449_f() -> FourText { $ret FourText { kind: 7, text: "AdaptiveSwish: x*sigma(a*x) (uses ASSF)", var: "x" }; }
+$fn: x_450_f() -> FourText { $ret FourText { kind: 7, text: "ACON_B: t=(1-b)*x, f = t*sigma(a*t) + b*x", var: "x" }; }
+$fn: x_451_f() -> FourText { $ret FourText { kind: 7, text: "ACORN_C: t=(c-b)*x, f = t*sigma(a*t) + b*x", var: "x" }; }
+$fn: x_452_f() -> FourText { $ret FourText { kind: 7, text: "PATS: x*atan(a*pi*sigma(x)), a ~ U(lower,upper) sampled per forward (train), mid-point (eval); not learned", var: "x" }; }
+$fn: x_453_f() -> FourText { $ret FourText { kind: 7, text: "AQuLU: x if x>=(1-b)/a; 0 if x<-b/a; a*x**2+b*x otherwise (a>=1e-6)", var: "x" }; }
+$fn: x_454_f() -> FourText { $ret FourText { kind: 7, text: "SinLU: (x + a*sin(b*x))*sigma(x)", var: "x" }; }
+$fn: x_455_f() -> FourText { $ret FourText { kind: 7, text: "ErfAct: x*erf(a*e**(b*x))", var: "x" }; }
+$fn: x_456_f() -> FourText { $ret FourText { kind: 7, text: "PSerf: forward is x*erf(x) (a,b are created but unused: term=a*ln(1+e**(b*x)) is discarded)", var: "x" }; }
+$fn: x_457_f() -> FourText { $ret FourText { kind: 7, text: "Swim: 0.5*x*(1 + a*x/sqrt(1+x**2))", var: "x" }; }
+$fn: x_458_f() -> FourText { $ret FourText { kind: 7, text: "ComplexActivation: mode sep: a(Re z)+i*a(Im z); mag: e**(i*phi)*A(r); rot: gamma*A(r)*e**(i*(phi+theta)); r=abs(z), phi=arg(z), theta learned phase", var: "x" }; }
+$fn: x_459_f() -> FourText { $ret FourText { kind: 7, text: "ModReLU: relu(r+b)/(r+1e-8)*z, r=abs(z), b fixed or learned", var: "x" }; }
+$fn: x_460_f() -> FourText { $ret FourText { kind: 7, text: "zReLU: z if 0<=arg(z)<=pi/2 else 0", var: "x" }; }
+$fn: x_461_f() -> FourText { $ret FourText { kind: 7, text: "ComplexSigmoid: 1/(1+e**(-z)) (holomorphic)", var: "x" }; }
+$fn: x_462_f() -> FourText { $ret FourText { kind: 7, text: "ComplexTanh: sinh(z)/cosh(z) (holomorphic)", var: "x" }; }
+$fn: x_463_f() -> FourText { $ret FourText { kind: 7, text: "ComplexSiLU: z*sigma(z) (holomorphic)", var: "x" }; }
+$fn: x_464_f() -> FourText { $ret FourText { kind: 7, text: "ComplexSoftplus: e**(i*phi)*softplus_beta(r), softplus_beta(r)=ln(1+e**(beta*r))/beta (linear for beta*r>threshold)", var: "x" }; }
+$fn: x_465_f() -> FourText { $ret FourText { kind: 7, text: "ComplexMish: z*tanh(S), S=e**(i*phi)*softplus(r) (complex tanh of magnitude-softplus)", var: "x" }; }
+$fn: x_466_f() -> FourText { $ret FourText { kind: 7, text: "ComplexGELU: e**(i*phi)*GELU(r) = z*Phi(r), r=abs(z) (exact erf form; tanh approximate option)", var: "x" }; }
+$fn: x_467_f() -> FourText { $ret FourText { kind: 7, text: "ComplexSoftsign: z/(1+abs(z))", var: "x" }; }
+$fn: x_468_f() -> FourText { $ret FourText { kind: 7, text: "ComplexGLU: f = a*sigma(b), z split along dim into complex halves (a,b)", var: "x" }; }
+$fn: x_469_f() -> FourText { $ret FourText { kind: 7, text: "ComplexLogSigmoid: z - ln(e**z + 1) = -ln(1+e**(-z)) (principal complex log)", var: "x" }; }
+$fn: x_470_f() -> FourText { $ret FourText { kind: 7, text: "ComplexSinc: sin(pi*z)/(pi*z) (holomorphic, entire)", var: "x" }; }
+$fn: x_471_f() -> FourText { $ret FourText { kind: 7, text: "ComplexSoftmax: f_k = z_k*p_k/r_k, p=softmax(abs(z)) over dim (magnitude softmax, phase kept)", var: "x" }; }
+$fn: x_472_f() -> FourText { $ret FourText { kind: 7, text: "ComplexLogSoftmax: f_k = log_softmax(abs(z))_k (real-valued, imaginary part 0)", var: "x" }; }
+$fn: x_473_f() -> FourText { $ret FourText { kind: 7, text: "ComplexCustomStringActivationLayer: eval of user expression over complex linear maps x_k = W_k*z + b_k (real/imag Linear pair), activations A_k, parameters w_k,b_k", var: "x" }; }
+$fn: x_474_f() -> FourText { $ret FourText { kind: 7, text: "ConvolutionActivation: u = W_in*x; (x1,x2) = split(u) (alternate or block); g=W_g*x1, v=W_u*x2; a=f1(g); c = central crop (start (n-1)//2, length n) of the linear convolution a*v computed by FFT with pad 2n-1; y = f2(c) (optional W_out)", var: "x" }; }
+$fn: x_475_f() -> FourText { $ret FourText { kind: 7, text: "GatedLinearUnits: x1*f(x2), x1=W1*x+b1, x2=W2*x+b2 (generic f)", var: "x" }; }
+$fn: x_476_f() -> FourText { $ret FourText { kind: 7, text: "GLUActivation: f1(x1)*f2(x2)", var: "x" }; }
+$fn: x_477_f() -> FourText { $ret FourText { kind: 7, text: "GTUActivation: tanh(x1)*sigma(x2)", var: "x" }; }
+$fn: x_478_f() -> FourText { $ret FourText { kind: 7, text: "ReGLUActivation: x1*relu(x2)", var: "x" }; }
+$fn: x_479_f() -> FourText { $ret FourText { kind: 7, text: "GEGLUActivation: x1*GELU(x2) = x1*x2*Phi(x2) (ParametricGELU if gelu_trainable)", var: "x" }; }
+$fn: x_480_f() -> FourText { $ret FourText { kind: 7, text: "SwiGLUActivation: x1*x2*sigma(x2) (ParametricSILU if gelu_trainable)", var: "x" }; }
+$fn: x_481_f() -> FourText { $ret FourText { kind: 7, text: "EGLUActivation: x1*e**(-x2**2)", var: "x" }; }
+$fn: x_482_f() -> FourText { $ret FourText { kind: 7, text: "LiGLUActivation: x1*x2 (bilinear)", var: "x" }; }
+$fn: x_483_f() -> FourText { $ret FourText { kind: 7, text: "SEGLUActivation: sigma(x1)*e**(x2)", var: "x" }; }
+$fn: x_484_f() -> FourText { $ret FourText { kind: 7, text: "CustomStringActivationLayer: eval of user expression over linear maps x_k=W_k*x+b_k, activations A_k(.), params w_k,b_k", var: "x" }; }
+$fn: x_485_f() -> FourText { $ret FourText { kind: 7, text: "sum_(k=0..n) a_k * t**k (on R)", var: "x" }; }
+$fn: x_487_f() -> FourText { $ret FourText { kind: 7, text: "Legendre P_n(t) * rect(t / 2)", var: "x" }; }
+$fn: x_488_f() -> FourText { $ret FourText { kind: 7, text: "Chebyshev T_n(t) / sqrt(1-t**2) * rect(t / 2)", var: "x" }; }
+$fn: x_489_f() -> FourText { $ret FourText { kind: 7, text: "Hermite H_n(t) * e**(-t**2 / 2)", var: "x" }; }
+$fn: x_490_f() -> FourText { $ret FourText { kind: 7, text: "Laguerre L_n(t) * e**(-t/2) * H(t)", var: "x" }; }
+$fn: x_491_f() -> FourText { $ret FourText { kind: 7, text: "Polynomial multiplication p(t)*q(t) via FFT", var: "x" }; }
+$fn: x_496_f() -> FourText { $ret FourText { kind: 7, text: "Poisson equation Laplacian u = -rho", var: "x" }; }
+$fn: x_497_f() -> FourText { $ret FourText { kind: 7, text: "Helmholtz equation (Laplacian + k0**2) u = -f", var: "x" }; }
+$fn: x_498_f() -> FourText { $ret FourText { kind: 7, text: "Heat equation du/dt = alpha * Laplacian u", var: "x" }; }
+$fn: x_499_f() -> FourText { $ret FourText { kind: 7, text: "Wave equation d2u/dt2 = c**2 * Laplacian u", var: "x" }; }
+$fn: x_500_f() -> FourText { $ret FourText { kind: 7, text: "Schrodinger i*du/dt = -(1/2)*Laplacian u", var: "x" }; }
+$fn: x_501_f() -> FourText { $ret FourText { kind: 7, text: "Radon Transform R f(theta, s) (Fourier Slice)", var: "x" }; }
+$fn: x_502_f() -> FourText { $ret FourText { kind: 7, text: "Schwartz space S(R**n)", var: "x" }; }
+$fn: x_504_f() -> FourText { $ret FourText { kind: 7, text: "Tempered distributions S'(R**n)", var: "x" }; }
+$fn: x_505_f() -> FourText { $ret FourText { kind: 7, text: "Sobolev space H**s(R**n)", var: "x" }; }
+$fn: x_506_f() -> FourText { $ret FourText { kind: 7, text: "P.V.(1 / x)", var: "x" }; }
+$fn: x_507_f() -> FourText { $ret FourText { kind: 7, text: "|x|**(alpha - n) (Riesz potential, 0 < alpha < n)", var: "x" }; }
+$fn: x_508_f() -> FourText { $ret FourText { kind: 7, text: "nD Tensor FFT over axes (d_1..d_r)", var: "x" }; }
+$fn: x_509_f() -> FourText { $ret FourText { kind: 7, text: "Mode-m Tensor-Matrix product + FFT", var: "x" }; }
+$fn: x_510_f() -> FourText { $ret FourText { kind: 7, text: "Covariant Laplacian on compact manifold M", var: "x" }; }
+$fn: x_511_f() -> FourText { $ret FourText { kind: 7, text: "Circulant matrix C(c)", var: "x" }; }
+$fn: x_512_f() -> FourText { $ret FourText { kind: 7, text: "Block-circulant BCCB matrix", var: "x" }; }
+$fn: x_513_f() -> FourText { $ret FourText { kind: 7, text: "Toeplitz matrix-vector product T*v", var: "x" }; }
+$fn: x_515_f() -> FourText { $ret FourText { kind: 7, text: "LTI system y = C * e**(t*A) * B * H(t) + D*delta(t)", var: "x" }; }
+$fn: x_516_f() -> FourText { $ret FourText { kind: 7, text: "2D Image / Kernel I(x, y)", var: "x" }; }
+$fn: x_517_f() -> FourText { $ret FourText { kind: 7, text: "Finite Fourier Transform on Z/N Z", var: "x" }; }
+$fn: x_518_f() -> FourText { $ret FourText { kind: 7, text: "Quadratic Gauss sum g(a; p)", var: "x" }; }
+$fn: x_519_f() -> FourText { $ret FourText { kind: 7, text: "Ramanujan sum c_q(n)", var: "x" }; }
+$fn: x_520_f() -> FourText { $ret FourText { kind: 7, text: "Gauss sum of Dirichlet character chi", var: "x" }; }
+$fn: x_521_f() -> FourText { $ret FourText { kind: 7, text: "Theta function modularity (Poisson summation)", var: "x" }; }
+$fn: x_522_f() -> FourText { $ret FourText { kind: 7, text: "Mellin-Fourier transform on R_+^*", var: "x" }; }
+$fn: x_523_f() -> FourText { $ret FourText { kind: 7, text: "DTFT of x[n]", var: "x" }; }
+$fn: x_524_f() -> FourText { $ret FourText { kind: 7, text: "DTFT of delta[n - n0]", var: "x" }; }
+$fn: x_525_f() -> FourText { $ret FourText { kind: 7, text: "DTFT of a**n * u[n] (|a| < 1)", var: "x" }; }
+$fn: x_526_f() -> FourText { $ret FourText { kind: 7, text: "DTFT of rect_N[n] (0 <= n < N)", var: "x" }; }
+$fn: x_527_f() -> FourText { $ret FourText { kind: 7, text: "Z-Transform on unit circle z = e**(i*w)", var: "x" }; }
+$fn: x_528_f() -> FourText { $ret FourText { kind: 7, text: "Walsh-Hadamard Transform on F_2**n", var: "x" }; }
+$fn: x_529_f() -> FourText { $ret FourText { kind: 7, text: "Stationary process X_t (Cramer spectral rep.)", var: "x" }; }
+$fn: x_530_f() -> FourText { $ret FourText { kind: 7, text: "Levy process characteristic exponent", var: "x" }; }
+$fn: x_531_f() -> FourText { $ret FourText { kind: 7, text: "Fractional Brownian Motion H in (0,1)", var: "x" }; }
+$fn: x_532_f() -> FourText { $ret FourText { kind: 7, text: "1 / (a + i*t) (a > 0), correct version of the pair listed in the main table", var: "x" }; }
+$fn: x_533_f() -> FourText { $ret FourText { kind: 7, text: "1 / (a - i*t) (a > 0), correct version of the pair listed in the main table", var: "x" }; }
+$fn: x_534_f() -> FourText { $ret FourText { kind: 7, text: "1 / (a - i*t)**n (a > 0, n >= 1)", var: "x" }; }
+$fn: x_535_f() -> FourText { $ret FourText { kind: 7, text: "1 / (a + i*t)**n (a > 0, n >= 1)", var: "x" }; }
+$fn: x_536_f() -> FourText { $ret FourText { kind: 7, text: "1 / (t + i*0) (boundary value from Im t > 0)", var: "x" }; }
+$fn: x_537_f() -> FourText { $ret FourText { kind: 7, text: "1 / (t - i*0) (boundary value from Im t < 0)", var: "x" }; }
+$fn: x_538_f() -> FourText { $ret FourText { kind: 7, text: "1 / (t + i*a)**n (a > 0, n >= 1)", var: "x" }; }
+$fn: x_539_f() -> FourText { $ret FourText { kind: 7, text: "1 / (t - i*a)**n (a > 0, n >= 1)", var: "x" }; }
+$fn: x_540_f() -> FourText { $ret FourText { kind: 7, text: "|t| * e**(-a*|t|) (a > 0)", var: "w" }; }
+$fn: x_541_f() -> FourText { $ret FourText { kind: 7, text: "t**2 * e**(-a*|t|) (a > 0)", var: "w" }; }
+$fn: x_542_f() -> FourText { $ret FourText { kind: 7, text: "t**n * e**(-a*|t|) (a > 0, n integer >= 0)", var: "x" }; }
+$fn: x_543_f() -> FourText { $ret FourText { kind: 7, text: "sign(t) * e**(-a*|t|) (a > 0)", var: "x" }; }
+$fn: x_544_f() -> FourText { $ret FourText { kind: 7, text: "e**(-a*|t|) * cos(w0*t) (a > 0)", var: "w" }; }
+$fn: x_545_f() -> FourText { $ret FourText { kind: 7, text: "e**(-a*|t|) * sin(w0*t) (a > 0)", var: "x" }; }
+$fn: x_546_f() -> FourText { $ret FourText { kind: 7, text: "e**(-a*|t|) * e**(i*w0*t) (a > 0)", var: "w" }; }
+$fn: x_547_f() -> FourText { $ret FourText { kind: 7, text: "e**(-a*t) * H(t) * H(T - t) (a complex, 0 < t < T window)", var: "x" }; }
+$fn: x_548_f() -> FourText { $ret FourText { kind: 7, text: "(t**2 + a**2)**(-s) (a > 0, s > 0)", var: "s" }; }
+$fn: x_549_f() -> FourText { $ret FourText { kind: 7, text: "1 / (t**2 + a**2)**3 (a > 0)", var: "w" }; }
+$fn: x_550_f() -> FourText { $ret FourText { kind: 7, text: "1 / (t**2 + a**2)**(3/2) (a > 0)", var: "w" }; }
+$fn: x_551_f() -> FourText { $ret FourText { kind: 7, text: "t**2 / (t**2 + a**2)**2 (a > 0)", var: "w" }; }
+$fn: x_552_f() -> FourText { $ret FourText { kind: 7, text: "1 / ((t - b)**2 + a**2) (a > 0, b real)", var: "x" }; }
+$fn: x_553_f() -> FourText { $ret FourText { kind: 7, text: "1 / ((t**2 + a**2)*(t**2 + b**2)) (a, b > 0, a != b)", var: "w" }; }
+$fn: x_554_f() -> FourText { $ret FourText { kind: 7, text: "1 / (t**4 + a**4) (a > 0)", var: "w" }; }
+$fn: x_555_f() -> FourText { $ret FourText { kind: 7, text: "P.V. 1 / (t**2 - a**2) (a > 0)", var: "w" }; }
+$fn: x_556_f() -> FourText { $ret FourText { kind: 7, text: "ln((t**2 + a**2)/(t**2 + b**2)) (a, b > 0)", var: "x" }; }
+$fn: x_557_f() -> FourText { $ret FourText { kind: 7, text: "t**(nu-1) * e**(-a*t) * H(t) (a > 0, Re nu > 0)", var: "x" }; }
+$fn: x_558_f() -> FourText { $ret FourText { kind: 7, text: "|t|**(nu-1) * e**(-a*|t|) (a > 0, nu > 0)", var: "w" }; }
+$fn: x_559_f() -> FourText { $ret FourText { kind: 7, text: "E_1(a*|t|) (exponential integral, a > 0)", var: "w" }; }
+$fn: x_560_f() -> FourText { $ret FourText { kind: 7, text: "K_nu(a*|t|) (a > 0, |nu| < 1)", var: "w" }; }
+$fn: x_561_f() -> FourText { $ret FourText { kind: 7, text: "e**(a*t) / (1 + e**t) (0 < a < 1)", var: "x" }; }
+$fn: x_562_f() -> FourText { $ret FourText { kind: 7, text: "1 / (cosh(t) + cos(alpha)) (|alpha| < pi)", var: "w" }; }
+$fn: x_563_f() -> FourText { $ret FourText { kind: 7, text: "1 / (1 + cosh(t)) = 1/(2*cosh(t/2)**2)", var: "w" }; }
+$fn: x_564_f() -> FourText { $ret FourText { kind: 7, text: "t * sech(a*t) (a > 0)", var: "x" }; }
+$fn: x_566_f() -> FourText { $ret FourText { kind: 7, text: "sin(a*t) / sinh(b*t) (a real, b > 0)", var: "w" }; }
+$fn: x_567_f() -> FourText { $ret FourText { kind: 7, text: "cos(a*t) / cosh(b*t) (a real, b > 0)", var: "w" }; }
+$fn: x_568_f() -> FourText { $ret FourText { kind: 7, text: "e**(-t**2/(2*sigma**2)) (sigma > 0)", var: "w" }; }
+$fn: x_569_f() -> FourText { $ret FourText { kind: 7, text: "e**(-t**2/(2*sigma**2)) / (sigma*sqrt(2*pi)) (normal pdf)", var: "x" }; }
+$fn: x_571_f() -> FourText { $ret FourText { kind: 7, text: "t**2 * e**(-a*t**2) (Re a > 0)", var: "w" }; }
+$fn: x_572_f() -> FourText { $ret FourText { kind: 7, text: "e**(-a*t**2 + b*t) (Re a > 0, b complex)", var: "x" }; }
+$fn: x_573_f() -> FourText { $ret FourText { kind: 7, text: "e**(-(a - i*b)*t**2) (a > 0, b real)", var: "x" }; }
+$fn: x_574_f() -> FourText { $ret FourText { kind: 7, text: "e**(-(t - t0)**2/(2*sigma**2)) * e**(i*w0*t)", var: "x" }; }
+$fn: x_575_f() -> FourText { $ret FourText { kind: 7, text: "e**(-i*a*t**2) (a > 0, chirp, opposite sign)", var: "x" }; }
+$fn: x_576_f() -> FourText { $ret FourText { kind: 7, text: "e**(i*pi*t**2)", var: "x" }; }
+$fn: x_577_f() -> FourText { $ret FourText { kind: 7, text: "rect(t/T) * e**(i*alpha*t**2) (linear FM pulse, alpha > 0)", var: "x" }; }
+$fn: x_578_f() -> FourText { $ret FourText { kind: 7, text: "Gaussian convolution N(mu1, s1**2) * N(mu2, s2**2) densities", var: "x" }; }
+$fn: x_579_f() -> FourText { $ret FourText { kind: 7, text: "H_n(t) * e**(-t**2) (physicists' Hermite)", var: "x" }; }
+$fn: x_580_f() -> FourText { $ret FourText { kind: 7, text: "d**n/dt**n e**(-t**2/2)", var: "x" }; }
+$fn: x_581_f() -> FourText { $ret FourText { kind: 7, text: "(1 - t**2) * e**(-t**2/2) (Mexican hat, Ricker wavelet)", var: "w" }; }
+$fn: x_582_f() -> FourText { $ret FourText { kind: 7, text: "e**(i*w0*t) * e**(-t**2/2) (Morlet wavelet, unnormalized)", var: "w" }; }
+$fn: x_583_f() -> FourText { $ret FourText { kind: 7, text: "He_n(t) * e**(-t**2/2) (probabilists' Hermite, equals (-1)**n d**n/dt**n e**(-t**2/2))", var: "x" }; }
+$fn: x_584_f() -> FourText { $ret FourText { kind: 7, text: "d**n/dt**n e**(-a*t**2)", var: "x" }; }
+$fn: x_585_f() -> FourText { $ret FourText { kind: 7, text: "t * rect(t) (rect = 1 on |t| < 1/2)", var: "x" }; }
+$fn: x_586_f() -> FourText { $ret FourText { kind: 7, text: "cos(pi*t/T) * rect(t/T) (cosine pulse, |t| < T/2)", var: "w" }; }
+$fn: x_587_f() -> FourText { $ret FourText { kind: 7, text: "sin(pi*t/T) on 0 < t < T (half-sine pulse)", var: "x" }; }
+$fn: x_588_f() -> FourText { $ret FourText { kind: 7, text: "cos(pi*t/T)**2 * rect(t/T) (Hann pulse, |t| < T/2)", var: "w" }; }
+$fn: x_589_f() -> FourText { $ret FourText { kind: 7, text: "(1 - t**2) on |t| < 1 (parabolic pulse)", var: "w" }; }
+$fn: x_590_f() -> FourText { $ret FourText { kind: 7, text: "(3/4)*(1 - t**2) on |t| < 1 (Epanechnikov kernel)", var: "w" }; }
+$fn: x_591_f() -> FourText { $ret FourText { kind: 7, text: "(1 - t**2)**(nu - 1/2) on |t| < 1 (nu > -1/2)", var: "w" }; }
+$fn: x_592_f() -> FourText { $ret FourText { kind: 7, text: "sqrt(1 - t**2) on |t| < 1 (Wigner semicircle)", var: "w" }; }
+$fn: x_593_f() -> FourText { $ret FourText { kind: 7, text: "1 / sqrt(1 - t**2) on |t| < 1 (arcsine law)", var: "w" }; }
+$fn: x_594_f() -> FourText { $ret FourText { kind: 7, text: "U_n(t) * sqrt(1 - t**2) on |t| < 1 (Chebyshev 2nd kind)", var: "x" }; }
+$fn: x_595_f() -> FourText { $ret FourText { kind: 7, text: "C_n^(lam)(t) * (1 - t**2)**(lam - 1/2) on |t| < 1 (Gegenbauer, lam > 0)", var: "x" }; }
+$fn: x_596_f() -> FourText { $ret FourText { kind: 7, text: "trapezoid = rect_(T1) * rect_(T2) / T2 (T1 > T2, plateau height 1)", var: "w" }; }
+$fn: x_597_f() -> FourText { $ret FourText { kind: 7, text: "e**(-a*t) on 0 < t < T, 0 elsewhere", var: "x" }; }
+$fn: x_598_f() -> FourText { $ret FourText { kind: 7, text: "cardinal B-spline of order n, B_n = rect conv ... conv rect (n factors, unit width)", var: "x" }; }
+$fn: x_599_f() -> FourText { $ret FourText { kind: 7, text: "rect(t/T) * (a0 + a1*cos(2*pi*t/T)) (generalized cosine window)", var: "x" }; }
+$fn: x_600_f() -> FourText { $ret FourText { kind: 7, text: "t**n * rect(t) (n integer >= 0)", var: "x" }; }
+$fn: x_601_f() -> FourText { $ret FourText { kind: 7, text: "(1 - cos(a*t)) / t**2 (a > 0)", var: "w" }; }
+$fn: x_602_f() -> FourText { $ret FourText { kind: 7, text: "(1 - cos(a*t)) / t (a > 0, P.V.)", var: "x" }; }
+$fn: x_603_f() -> FourText { $ret FourText { kind: 7, text: "delta(t - T) + delta(t + T) - 2*delta(t) (second difference)", var: "x" }; }
+$fn: x_610_f() -> FourText { $ret FourText { kind: 7, text: "|sin(w0*t)| (full-wave rectified, period pi/w0)", var: "x" }; }
+$fn: x_611_f() -> FourText { $ret FourText { kind: 7, text: "|cos(w0*t)| (full-wave rectified)", var: "x" }; }
+$fn: x_613_f() -> FourText { $ret FourText { kind: 7, text: "cos(a*t) / (t**2 + b**2) (a real, b > 0)", var: "w" }; }
+$fn: x_614_f() -> FourText { $ret FourText { kind: 7, text: "sin(a*t) / (t**2 + b**2) (b > 0)", var: "x" }; }
+$fn: x_615_f() -> FourText { $ret FourText { kind: 7, text: "t * sin(a*t) / (t**2 + b**2) (b > 0)", var: "w" }; }
+$fn: x_616_f() -> FourText { $ret FourText { kind: 7, text: "sin(a*t) * cos(b*t) / t (a > 0)", var: "w" }; }
+$fn: x_617_f() -> FourText { $ret FourText { kind: 7, text: "sin(a*t) / (pi*t) (a > 0)", var: "x" }; }
+$fn: x_618_f() -> FourText { $ret FourText { kind: 7, text: "sum_(k=-N..N) e**(i*k*t) = sin((N + 1/2)*t) / sin(t/2) (Dirichlet kernel)", var: "x" }; }
+$fn: x_619_f() -> FourText { $ret FourText { kind: 7, text: "sin(N*t/2)**2 / (N*sin(t/2)**2) (Fejer kernel, N >= 1)", var: "x" }; }
+$fn: x_620_f() -> FourText { $ret FourText { kind: 7, text: "(1 - r**2) / (1 - 2*r*cos(t) + r**2) (Poisson kernel, 0 <= r < 1)", var: "x" }; }
+$fn: x_621_f() -> FourText { $ret FourText { kind: 7, text: "cos(a*sin(t)) (a real)", var: "x" }; }
+$fn: x_622_f() -> FourText { $ret FourText { kind: 7, text: "e**(i*a*cos(t)) (a real)", var: "x" }; }
+$fn: x_623_f() -> FourText { $ret FourText { kind: 7, text: "e**(i*(a*t + b*sin(w_m*t))) (frequency/phase modulation, b real)", var: "x" }; }
+$fn: x_624_f() -> FourText { $ret FourText { kind: 7, text: "rectangular (boxcar): w = 1", var: "x" }; }
+$fn: x_625_f() -> FourText { $ret FourText { kind: 7, text: "Hann (Hanning): 0.5 - 0.5*cos(2*pi*n/N)", var: "x" }; }
+$fn: x_626_f() -> FourText { $ret FourText { kind: 7, text: "Hamming (0.54, 0.46): 0.54 - 0.46*cos(2*pi*n/N)", var: "x" }; }
+$fn: x_627_f() -> FourText { $ret FourText { kind: 7, text: "Hamming a0 = 25/46 = 0.5435 (zero placed at the first sidelobe peak)", var: "x" }; }
+$fn: x_628_f() -> FourText { $ret FourText { kind: 7, text: "Blackman (0.42, 0.50, 0.08): 0.42 - 0.5*cos(2*pi*n/N) + 0.08*cos(4*pi*n/N)", var: "x" }; }
+$fn: x_629_f() -> FourText { $ret FourText { kind: 7, text: "exact Blackman (a0, a1, a2) = (7938, 9240, 1430)/18608", var: "x" }; }
+$fn: x_630_f() -> FourText { $ret FourText { kind: 7, text: "Blackman-Harris 4-term (0.35875, 0.48829, 0.14128, 0.01168)", var: "x" }; }
+$fn: x_631_f() -> FourText { $ret FourText { kind: 7, text: "Nuttall 4-term (0.355768, 0.487396, 0.144232, 0.012604)", var: "x" }; }
+$fn: x_632_f() -> FourText { $ret FourText { kind: 7, text: "flat-top (5-term: 0.21557895, 0.41663158, 0.277263158, 0.083578947, 0.006947368)", var: "x" }; }
+$fn: x_633_f() -> FourText { $ret FourText { kind: 7, text: "general cosine-sum window sum_(k=0..K) (-1)**k * a_k * cos(2*pi*k*n/N)", var: "x" }; }
+$fn: x_634_f() -> FourText { $ret FourText { kind: 7, text: "Bartlett (triangular): 1 - |2*n/N - 1|", var: "x" }; }
+$fn: x_635_f() -> FourText { $ret FourText { kind: 7, text: "Welch (parabolic): 1 - ((n - N/2)/(N/2))**2", var: "x" }; }
+$fn: x_636_f() -> FourText { $ret FourText { kind: 7, text: "sine (cosine) window: sin(pi*n/N)", var: "x" }; }
+$fn: x_637_f() -> FourText { $ret FourText { kind: 7, text: "Kaiser, beta = 6: I_0(beta*sqrt(1 - (2*n/N - 1)**2)) / I_0(beta)", var: "x" }; }
+$fn: x_638_f() -> FourText { $ret FourText { kind: 7, text: "Kaiser, beta = 8", var: "x" }; }
+$fn: x_639_f() -> FourText { $ret FourText { kind: 7, text: "Kaiser, beta = 10", var: "x" }; }
+$fn: x_640_f() -> FourText { $ret FourText { kind: 7, text: "Kaiser continuous window w(t) = I_0(beta*sqrt(1 - (2*t/T)**2))/I_0(beta), |t| < T/2", var: "x" }; }
+$fn: x_641_f() -> FourText { $ret FourText { kind: 7, text: "Kaiser design (stopband attenuation A dB)", var: "x" }; }
+$fn: x_642_f() -> FourText { $ret FourText { kind: 7, text: "Gaussian window exp(-(1/2)*((n - N/2)/(sigma*N/2))**2), sigma = 0.4", var: "x" }; }
+$fn: x_643_f() -> FourText { $ret FourText { kind: 7, text: "Gaussian window, sigma = 0.3", var: "x" }; }
+$fn: x_644_f() -> FourText { $ret FourText { kind: 7, text: "Gaussian window continuous: e**(-t**2/(2*s**2))", var: "x" }; }
+$fn: x_645_f() -> FourText { $ret FourText { kind: 7, text: "Tukey (tapered cosine), alpha = 0.25", var: "x" }; }
+$fn: x_646_f() -> FourText { $ret FourText { kind: 7, text: "Tukey, alpha = 0.5", var: "x" }; }
+$fn: x_647_f() -> FourText { $ret FourText { kind: 7, text: "Tukey definition (0 <= alpha <= 1)", var: "x" }; }
+$fn: x_648_f() -> FourText { $ret FourText { kind: 7, text: "Dolph-Chebyshev, sidelobe level R = 60 dB", var: "x" }; }
+$fn: x_649_f() -> FourText { $ret FourText { kind: 7, text: "Dolph-Chebyshev, R = 80 dB", var: "x" }; }
+$fn: x_650_f() -> FourText { $ret FourText { kind: 7, text: "Dolph-Chebyshev definition (N points, R dB)", var: "x" }; }
+$fn: x_651_f() -> FourText { $ret FourText { kind: 7, text: "Taylor window (nbar, SLL)", var: "x" }; }
+$fn: x_652_f() -> FourText { $ret FourText { kind: 7, text: "Lanczos window sinc(2*n/N - 1) (normalized sinc)", var: "x" }; }
+$fn: x_653_f() -> FourText { $ret FourText { kind: 7, text: "Poisson (exponential) window exp(-|n - N/2|/(N/2) * D/8.69)", var: "x" }; }
+$fn: x_654_f() -> FourText { $ret FourText { kind: 7, text: "Hann-Poisson window = Hann * Poisson", var: "x" }; }
+$fn: x_655_f() -> FourText { $ret FourText { kind: 7, text: "raised-cosine (Hann) continuous window rect(t/T) * cos(pi*t/T)**2", var: "x" }; }
+$fn: x_656_f() -> FourText { $ret FourText { kind: 7, text: "Bohman window (1 - |x|)*cos(pi*x) + sin(pi*|x|)/pi, |x| <= 1", var: "x" }; }
+$fn: x_657_f() -> FourText { $ret FourText { kind: 7, text: "Parzen (de la Vallee-Poussin) window", var: "x" }; }
+$fn: x_658_f() -> FourText { $ret FourText { kind: 7, text: "window overlap-add condition", var: "x" }; }
+$fn: x_659_f() -> FourText { $ret FourText { kind: 7, text: "scalloping loss (worst case, offset 0.5 bin)", var: "x" }; }
+$fn: x_660_f() -> FourText { $ret FourText { kind: 7, text: "window figures of merit", var: "x" }; }
+$fn: x_661_f() -> FourText { $ret FourText { kind: 7, text: "equivalent-noise bandwidth in Hz", var: "x" }; }
+$fn: x_662_f() -> FourText { $ret FourText { kind: 7, text: "J_nu(a*|t|) / |t|**nu (a > 0, nu > -1/2)", var: "x" }; }
+$fn: x_663_f() -> FourText { $ret FourText { kind: 7, text: "J_nu(a*|t|) / |t| (a > 0, nu > 0)", var: "x" }; }
+$fn: x_664_f() -> FourText { $ret FourText { kind: 7, text: "J_1(a*t) / t (a > 0)", var: "w" }; }
+$fn: x_665_f() -> FourText { $ret FourText { kind: 7, text: "Y_0(a*|t|) (a > 0)", var: "x" }; }
+$fn: x_666_f() -> FourText { $ret FourText { kind: 7, text: "Ai(t) * e**(a*t) (a real)", var: "x" }; }
+$fn: x_668_f() -> FourText { $ret FourText { kind: 7, text: "Voigt profile = Gaussian(sigma) * Lorentzian(gamma) (convolution of unit-area pdfs)", var: "w" }; }
+$fn: x_669_f() -> FourText { $ret FourText { kind: 7, text: "Lorentzian L_gamma(t) = (gamma/pi)/(t**2 + gamma**2)", var: "w" }; }
+$fn: x_670_f() -> FourText { $ret FourText { kind: 7, text: "Lorentzian convolution L_g1 * L_g2", var: "x" }; }
+$fn: x_671_f() -> FourText { $ret FourText { kind: 7, text: "pseudo-Voigt eta*L_gamma + (1 - eta)*N(0, sigma**2)", var: "x" }; }
+$fn: x_672_f() -> FourText { $ret FourText { kind: 7, text: "Dawson function D(t) = e**(-t**2) * integral(0..t) e**(s**2) ds", var: "x" }; }
+$fn: x_673_f() -> FourText { $ret FourText { kind: 7, text: "Hilbert transform of the Gaussian H[e**(-t**2)](t)", var: "x" }; }
+$fn: x_674_f() -> FourText { $ret FourText { kind: 7, text: "delta(a*t) (a != 0)", var: "x" }; }
+$fn: x_675_f() -> FourText { $ret FourText { kind: 7, text: "delta(t**2 - a**2) (a != 0)", var: "x" }; }
+$fn: x_676_f() -> FourText { $ret FourText { kind: 7, text: "delta(g(t)) with simple zeros t_k", var: "x" }; }
+$fn: x_677_f() -> FourText { $ret FourText { kind: 7, text: "delta^(n)(t - t0)", var: "x" }; }
+$fn: x_678_f() -> FourText { $ret FourText { kind: 7, text: "f(t) * delta(t - a)", var: "x" }; }
+$fn: x_679_f() -> FourText { $ret FourText { kind: 7, text: "f(t) * delta'(t)", var: "x" }; }
+$fn: x_680_f() -> FourText { $ret FourText { kind: 7, text: "t**n * delta^(m)(t) (n <= m)", var: "x" }; }
+$fn: x_681_f() -> FourText { $ret FourText { kind: 7, text: "delta(t) * e**(i*a*t)", var: "x" }; }
+$fn: x_682_f() -> FourText { $ret FourText { kind: 7, text: "e**(i*a*t) (a real)", var: "x" }; }
+$fn: x_683_f() -> FourText { $ret FourText { kind: 7, text: "sum_(n=0..N-1) delta(t - n*T) (finite comb)", var: "x" }; }
+$fn: x_684_f() -> FourText { $ret FourText { kind: 7, text: "sum_(n=0..inf) delta(t - n*T) (one-sided comb)", var: "x" }; }
+$fn: x_685_f() -> FourText { $ret FourText { kind: 7, text: "sum_n (-1)**n * delta(t - n*T) (alternating comb)", var: "x" }; }
+$fn: x_686_f() -> FourText { $ret FourText { kind: 7, text: "Dirac comb III(t) = sum_n delta(t - n)", var: "x" }; }
+$fn: x_687_f() -> FourText { $ret FourText { kind: 7, text: "III(t/T) = T * III_T(t)", var: "x" }; }
+$fn: x_688_f() -> FourText { $ret FourText { kind: 7, text: "f(t) * III_T(t) (ideal sampling)", var: "x" }; }
+$fn: x_689_f() -> FourText { $ret FourText { kind: 7, text: "f * III_T (periodization of f)", var: "x" }; }
+$fn: x_690_f() -> FourText { $ret FourText { kind: 7, text: "1/(t - i*0) = P.V. 1/t + i*pi*delta(t) (Sokhotski-Plemelj)", var: "x" }; }
+$fn: x_691_f() -> FourText { $ret FourText { kind: 7, text: "1/(t + i*0) = P.V. 1/t - i*pi*delta(t)", var: "x" }; }
+$fn: x_692_f() -> FourText { $ret FourText { kind: 7, text: "(t + i*0)**lam (lam not a nonnegative integer)", var: "x" }; }
+$fn: x_693_f() -> FourText { $ret FourText { kind: 7, text: "(t - i*0)**lam (lam not a nonnegative integer)", var: "x" }; }
+$fn: x_694_f() -> FourText { $ret FourText { kind: 7, text: "t_+**lam = t**lam * H(t) (lam != -1, -2, ...)", var: "x" }; }
+$fn: x_695_f() -> FourText { $ret FourText { kind: 7, text: "t_-**lam = (-t)**lam * H(-t) (lam != -1, -2, ...)", var: "x" }; }
+$fn: x_696_f() -> FourText { $ret FourText { kind: 7, text: "t_+**n / n! (n integer >= 0)", var: "x" }; }
+$fn: x_697_f() -> FourText { $ret FourText { kind: 7, text: "|t|**s (s not an even nonnegative integer, s != -1, -3, ...)", var: "s" }; }
+$fn: x_698_f() -> FourText { $ret FourText { kind: 7, text: "sign(t) * |t|**s (s not an odd integer >= 1, s != -2, -4, ...)", var: "x" }; }
+$fn: x_699_f() -> FourText { $ret FourText { kind: 7, text: "Pf 1/|t| (finite part)", var: "w" }; }
+$fn: x_700_f() -> FourText { $ret FourText { kind: 7, text: "Pf 1/t**2 (Hadamard finite part)", var: "w" }; }
+$fn: x_701_f() -> FourText { $ret FourText { kind: 7, text: "P.V. 1/t", var: "x" }; }
+$fn: x_702_f() -> FourText { $ret FourText { kind: 7, text: "Pf 1/t**3", var: "x" }; }
+$fn: x_704_f() -> FourText { $ret FourText { kind: 7, text: "|t|**(-s) (0 < s < 1)", var: "s" }; }
+$fn: x_705_f() -> FourText { $ret FourText { kind: 7, text: "homogeneous distribution of degree lam in R**n", var: "x" }; }
+$fn: x_706_f() -> FourText { $ret FourText { kind: 7, text: "tempered distribution T (S' dual of S)", var: "x" }; }
+$fn: x_707_f() -> FourText { $ret FourText { kind: 7, text: "compactly supported distribution u in E'", var: "x" }; }
+$fn: x_708_f() -> FourText { $ret FourText { kind: 7, text: "u in S' and phi in S (convolution of a distribution with a Schwartz function)", var: "x" }; }
+$fn: x_711_f() -> FourText { $ret FourText { kind: 7, text: "e**(t) , e**(t**2), e**(|t|)", var: "x" }; }
+$fn: x_712_f() -> FourText { $ret FourText { kind: 7, text: "polynomial * e**(i*a*t)", var: "x" }; }
+$fn: x_713_f() -> FourText { $ret FourText { kind: 7, text: "periodic distribution with Fourier coefficients c_k, period T", var: "x" }; }
+$fn: x_715_f() -> FourText { $ret FourText { kind: 7, text: "C_c-infinity(R**n) subset S(R**n)", var: "x" }; }
+$fn: x_716_f() -> FourText { $ret FourText { kind: 7, text: "Gaussians and Hermite functions", var: "x" }; }
+$fn: x_717_f() -> FourText { $ret FourText { kind: 7, text: "L**1 and L**2 relations", var: "x" }; }
+$fn: x_718_f() -> FourText { $ret FourText { kind: 7, text: "Schwartz kernel / pseudodifferential symbol", var: "x" }; }
+$fn: x_719_f() -> FourText { $ret FourText { kind: 7, text: "e**(-a*|x|**2) (a > 0)", var: "n" }; }
+$fn: x_720_f() -> FourText { $ret FourText { kind: 7, text: "e**(-pi*|x|**2) (convention B, xi in place of k/(2*pi))", var: "x" }; }
+$fn: x_722_f() -> FourText { $ret FourText { kind: 7, text: "e**(-x^T A x / 2), A symmetric positive-definite", var: "x" }; }
+$fn: x_723_f() -> FourText { $ret FourText { kind: 7, text: "e**(-a*|x|) (a > 0)", var: "n" }; }
+$fn: x_724_f() -> FourText { $ret FourText { kind: 7, text: "e**(-|x|) in R**3", var: "x" }; }
+$fn: x_725_f() -> FourText { $ret FourText { kind: 7, text: "e**(-|x|) in R**2", var: "x" }; }
+$fn: x_726_f() -> FourText { $ret FourText { kind: 7, text: "(1 + |x|**2)**(-(n+1)/2) (Cauchy/Poisson kernel profile)", var: "n" }; }
+$fn: x_727_f() -> FourText { $ret FourText { kind: 7, text: "(1 + |x|**2)**(-s) (s > 0)", var: "n" }; }
+$fn: x_728_f() -> FourText { $ret FourText { kind: 7, text: "|x|**(-(n - alpha)) (Riesz potential kernel, 0 < alpha < n)", var: "n" }; }
+$fn: x_729_f() -> FourText { $ret FourText { kind: 7, text: "|x|**(-alpha) (0 < alpha < n)", var: "n" }; }
+$fn: x_730_f() -> FourText { $ret FourText { kind: 7, text: "1/|x| in R**3 (Coulomb)", var: "x" }; }
+$fn: x_731_f() -> FourText { $ret FourText { kind: 7, text: "1/|x|**2 in R**3", var: "x" }; }
+$fn: x_732_f() -> FourText { $ret FourText { kind: 7, text: "1/|x|**(n-2) in R**n (n >= 3, Newtonian kernel)", var: "x" }; }
+$fn: x_733_f() -> FourText { $ret FourText { kind: 7, text: "-(1/(2*pi)) * ln|x| in R**2 (fundamental solution of -Laplacian)", var: "x" }; }
+$fn: x_734_f() -> FourText { $ret FourText { kind: 7, text: "e**(-m*|x|) / (4*pi*|x|) in R**3 (Yukawa)", var: "x" }; }
+$fn: x_735_f() -> FourText { $ret FourText { kind: 7, text: "K_0(m*|x|) / (2*pi) in R**2", var: "x" }; }
+$fn: x_736_f() -> FourText { $ret FourText { kind: 7, text: "e**(-m*|x|) / (2*m) in R**1", var: "k" }; }
+$fn: x_737_f() -> FourText { $ret FourText { kind: 7, text: "e**(i*m*|x|) / (4*pi*|x|) in R**3 (outgoing Helmholtz Green function)", var: "x" }; }
+$fn: x_738_f() -> FourText { $ret FourText { kind: 7, text: "i*H_0**(1)(m*|x|)/4 in R**2 (outgoing Helmholtz Green function)", var: "x" }; }
+$fn: x_739_f() -> FourText { $ret FourText { kind: 7, text: "Bessel kernel G_alpha: (1/Gamma(alpha/2)) * integral(0..inf) t**(alpha/2 - 1) e**(-t) (4*pi*t)**(-n/2) e**(-r**2/(4*t)) dt", var: "x" }; }
+$fn: x_740_f() -> FourText { $ret FourText { kind: 7, text: "heat kernel (4*pi*t)**(-n/2) * e**(-r**2/(4*t))", var: "t" }; }
+$fn: x_741_f() -> FourText { $ret FourText { kind: 7, text: "Schrodinger kernel (4*pi*i*t)**(-n/2) * e**(i*r**2/(4*t))", var: "x" }; }
+$fn: x_742_f() -> FourText { $ret FourText { kind: 7, text: "indicator of ball 1_(r < R)", var: "n" }; }
+$fn: x_743_f() -> FourText { $ret FourText { kind: 7, text: "1_(r < R) in R**1, R**2, R**3", var: "x" }; }
+$fn: x_744_f() -> FourText { $ret FourText { kind: 7, text: "surface measure delta(r - R) on sphere of radius R", var: "n" }; }
+$fn: x_745_f() -> FourText { $ret FourText { kind: 7, text: "unit sphere measure sigma in R**3", var: "x" }; }
+$fn: x_746_f() -> FourText { $ret FourText { kind: 7, text: "unit circle measure in R**2", var: "x" }; }
+$fn: x_747_f() -> FourText { $ret FourText { kind: 7, text: "radial function g(r) in R**n", var: "x" }; }
+$fn: x_748_f() -> FourText { $ret FourText { kind: 7, text: "radial g in R**3", var: "x" }; }
+$fn: x_749_f() -> FourText { $ret FourText { kind: 7, text: "radial g in R**2", var: "x" }; }
+$fn: x_750_f() -> FourText { $ret FourText { kind: 7, text: "Bochner-Hecke: f(x) = P_l(x) * g(r), P_l harmonic homogeneous polynomial of degree l", var: "x" }; }
+$fn: x_751_f() -> FourText { $ret FourText { kind: 7, text: "P_l(x) * e**(-a*|x|**2) (harmonic homogeneous P_l of degree l)", var: "x" }; }
+$fn: x_752_f() -> FourText { $ret FourText { kind: 7, text: "Funk-Hecke: f(x) = g(r)*Y_l(omega) with spherical harmonic Y_l", var: "x" }; }
+$fn: x_753_f() -> FourText { $ret FourText { kind: 7, text: "plane-wave expansion in R**3", var: "x" }; }
+$fn: x_754_f() -> FourText { $ret FourText { kind: 7, text: "plane-wave expansion in R**2 (Jacobi-Anger)", var: "x" }; }
+$fn: x_755_f() -> FourText { $ret FourText { kind: 7, text: "f(x)*g(y) (separable in R**n x R**m)", var: "k" }; }
+$fn: x_756_f() -> FourText { $ret FourText { kind: 7, text: "f(R x), R in O(n)", var: "x" }; }
+$fn: x_757_f() -> FourText { $ret FourText { kind: 7, text: "f(x/s), s > 0", var: "n" }; }
+$fn: x_759_f() -> FourText { $ret FourText { kind: 7, text: "partial_j f", var: "x" }; }
+$fn: x_760_f() -> FourText { $ret FourText { kind: 7, text: "x^alpha * partial^beta f (multi-indices)", var: "x" }; }
+$fn: x_761_f() -> FourText { $ret FourText { kind: 7, text: "P(D) u = f (constant-coefficient differential operator, symbol P(i*k))", var: "x" }; }
+$fn: x_762_f() -> FourText { $ret FourText { kind: 7, text: "Riesz transform R_j f", var: "x" }; }
+$fn: x_763_f() -> FourText { $ret FourText { kind: 7, text: "Riesz potential I_alpha f = (-Laplacian)**(-alpha/2) f", var: "x" }; }
+$fn: x_764_f() -> FourText { $ret FourText { kind: 7, text: "fractional Laplacian (-Laplacian)**(s) f, 0 < s < 1", var: "x" }; }
+$fn: x_765_f() -> FourText { $ret FourText { kind: 7, text: "Helmholtz projection of a vector field", var: "x" }; }
+$fn: x_766_f() -> FourText { $ret FourText { kind: 7, text: "Fourier transform of a homogeneous harmonic polynomial P_l times r**(-n - l + alpha)", var: "x" }; }
+$fn: x_767_f() -> FourText { $ret FourText { kind: 7, text: "Radon transform central slice theorem", var: "x" }; }
+$fn: x_768_f() -> FourText { $ret FourText { kind: 7, text: "Fourier transform of a lattice sum sum_(m in Z**n) delta(x - m)", var: "x" }; }
+$fn: x_769_f() -> FourText { $ret FourText { kind: 7, text: "lattice L with dual lattice L* = {k : k.x in 2*pi*Z for x in L}", var: "x" }; }
+$fn: x_770_f() -> FourText { $ret FourText { kind: 7, text: "inversion of cosine and sine transforms", var: "x" }; }
+$fn: x_771_f() -> FourText { $ret FourText { kind: 7, text: "relation to F", var: "x" }; }
+$fn: x_773_f() -> FourText { $ret FourText { kind: 7, text: "e**(-a*t) (a > 0)", var: "x" }; }
+$fn: x_774_f() -> FourText { $ret FourText { kind: 7, text: "1/(t**2 + a**2) (a > 0)", var: "x" }; }
+$fn: x_775_f() -> FourText { $ret FourText { kind: 7, text: "t/(t**2 + a**2) (a > 0)", var: "x" }; }
+$fn: x_776_f() -> FourText { $ret FourText { kind: 7, text: "e**(-a*t**2) (a > 0)", var: "x" }; }
+$fn: x_777_f() -> FourText { $ret FourText { kind: 7, text: "t * e**(-a*t**2) (a > 0)", var: "x" }; }
+$fn: x_778_f() -> FourText { $ret FourText { kind: 7, text: "t**(s - 1) (0 < s < 1)", var: "x" }; }
+$fn: x_780_f() -> FourText { $ret FourText { kind: 7, text: "sin(a*t)/t (a > 0)", var: "x" }; }
+$fn: x_782_f() -> FourText { $ret FourText { kind: 7, text: "J_0(a*t) (a > 0)", var: "x" }; }
+$fn: x_783_f() -> FourText { $ret FourText { kind: 7, text: "e**(-a*t) * cos(b*t) (a > 0)", var: "x" }; }
+$fn: x_785_f() -> FourText { $ret FourText { kind: 7, text: "relation to Fourier", var: "x" }; }
+$fn: x_786_f() -> FourText { $ret FourText { kind: 7, text: "convolution theorem", var: "x" }; }
+$fn: x_787_f() -> FourText { $ret FourText { kind: 7, text: "shift theorem", var: "x" }; }
+$fn: x_788_f() -> FourText { $ret FourText { kind: 7, text: "even and odd f", var: "x" }; }
+$fn: x_789_f() -> FourText { $ret FourText { kind: 7, text: "discrete Hartley transform (DHT)", var: "x" }; }
+$fn: x_790_f() -> FourText { $ret FourText { kind: 7, text: "Gaussian pair", var: "x" }; }
+$fn: x_792_f() -> FourText { $ret FourText { kind: 7, text: "DCT-II (the standard \"DCT\")", var: "x" }; }
+$fn: x_793_f() -> FourText { $ret FourText { kind: 7, text: "DCT-III (inverse of DCT-II)", var: "x" }; }
+$fn: x_795_f() -> FourText { $ret FourText { kind: 7, text: "DCT-II through the DFT", var: "x" }; }
+$fn: x_797_f() -> FourText { $ret FourText { kind: 7, text: "MDCT (modified DCT, TDAC)", var: "x" }; }
+$fn: x_798_f() -> FourText { $ret FourText { kind: 7, text: "DCT energy compaction (Markov-1 source)", var: "x" }; }
+$fn: x_799_f() -> FourText { $ret FourText { kind: 7, text: "2D DCT (JPEG 8 x 8 block)", var: "x" }; }
+$fn: x_800_f() -> FourText { $ret FourText { kind: 7, text: "Mellin transform", var: "x" }; }
+$fn: x_801_f() -> FourText { $ret FourText { kind: 7, text: "Mellin on a vertical line", var: "x" }; }
+$fn: x_802_f() -> FourText { $ret FourText { kind: 7, text: "Mellin inversion", var: "x" }; }
+$fn: x_803_f() -> FourText { $ret FourText { kind: 7, text: "Mellin of cos and sin", var: "x" }; }
+$fn: x_804_f() -> FourText { $ret FourText { kind: 7, text: "Mellin of cosine transform", var: "x" }; }
+$fn: x_805_f() -> FourText { $ret FourText { kind: 7, text: "Mellin of e**(-x), e**(-x**2), 1/(1 + x)", var: "x" }; }
+$fn: x_806_f() -> FourText { $ret FourText { kind: 7, text: "Mellin convolution", var: "x" }; }
+$fn: x_807_f() -> FourText { $ret FourText { kind: 7, text: "two-sided Laplace and Fourier", var: "x" }; }
+$fn: x_808_f() -> FourText { $ret FourText { kind: 7, text: "one-sided Laplace and Fourier (causal f)", var: "x" }; }
+$fn: x_809_f() -> FourText { $ret FourText { kind: 7, text: "analytic continuation", var: "x" }; }
+$fn: x_810_f() -> FourText { $ret FourText { kind: 7, text: "Fourier transform of an exponentially growing causal signal", var: "x" }; }
+$fn: x_813_f() -> FourText { $ret FourText { kind: 7, text: "cos(a*t) (a > 0)", var: "t" }; }
+$fn: x_814_f() -> FourText { $ret FourText { kind: 7, text: "sin(a*t) (a > 0)", var: "t" }; }
+$fn: x_815_f() -> FourText { $ret FourText { kind: 7, text: "e**(i*a*t) (a > 0)", var: "x" }; }
+$fn: x_817_f() -> FourText { $ret FourText { kind: 7, text: "delta(t)", var: "t" }; }
+$fn: x_818_f() -> FourText { $ret FourText { kind: 7, text: "rect(t) (= 1 for |t| < 1/2)", var: "t" }; }
+$fn: x_819_f() -> FourText { $ret FourText { kind: 7, text: "sin(a*t)/t (a > 0)", var: "t" }; }
+$fn: x_821_f() -> FourText { $ret FourText { kind: 7, text: "sign(t) (defined modulo an additive constant)", var: "x" }; }
+$fn: x_823_f() -> FourText { $ret FourText { kind: 7, text: "derivative commutation", var: "x" }; }
+$fn: x_824_f() -> FourText { $ret FourText { kind: 7, text: "Hilbert transform on the circle (conjugate function)", var: "x" }; }
+$fn: x_825_f() -> FourText { $ret FourText { kind: 7, text: "M. Riesz theorem", var: "x" }; }
+$fn: x_826_f() -> FourText { $ret FourText { kind: 7, text: "Kolmogorov weak type", var: "x" }; }
+$fn: x_827_f() -> FourText { $ret FourText { kind: 7, text: "analytic signal", var: "x" }; }
+$fn: x_828_f() -> FourText { $ret FourText { kind: 7, text: "envelope, instantaneous phase and frequency", var: "x" }; }
+$fn: x_829_f() -> FourText { $ret FourText { kind: 7, text: "Bedrosian theorem", var: "x" }; }
+$fn: x_830_f() -> FourText { $ret FourText { kind: 7, text: "Kramers-Kronig relations (causal f, F analytic in Im w < 0)", var: "x" }; }
+$fn: x_831_f() -> FourText { $ret FourText { kind: 7, text: "Hilbert transform of band-limited signals and the Bedrosian product", var: "x" }; }
+$fn: x_832_f() -> FourText { $ret FourText { kind: 7, text: "degenerate at c", var: "x" }; }
+$fn: x_834_f() -> FourText { $ret FourText { kind: 7, text: "Rademacher (+1 or -1 with probability 1/2)", var: "w" }; }
+$fn: x_837_f() -> FourText { $ret FourText { kind: 7, text: "Geometric(p), support {1, 2, ...} (trials until first success)", var: "x" }; }
+$fn: x_838_f() -> FourText { $ret FourText { kind: 7, text: "Geometric(p), support {0, 1, ...} (failures before first success)", var: "x" }; }
+$fn: x_839_f() -> FourText { $ret FourText { kind: 7, text: "Negative binomial NB(r, p), failures before r-th success", var: "x" }; }
+$fn: x_840_f() -> FourText { $ret FourText { kind: 7, text: "discrete uniform on {a, a+1, ..., b}", var: "x" }; }
+$fn: x_841_f() -> FourText { $ret FourText { kind: 7, text: "logarithmic series (0 < p < 1)", var: "x" }; }
+$fn: x_842_f() -> FourText { $ret FourText { kind: 7, text: "Skellam(mu1, mu2) (difference of independent Poissons)", var: "x" }; }
+$fn: x_843_f() -> FourText { $ret FourText { kind: 7, text: "compound Poisson sum_(j=1..N) Y_j, N ~ Poisson(lambda)", var: "w" }; }
+$fn: x_846_f() -> FourText { $ret FourText { kind: 7, text: "Normal N(mu, sigma**2)", var: "x" }; }
+$fn: x_847_f() -> FourText { $ret FourText { kind: 7, text: "Exponential(rate lambda)", var: "x" }; }
+$fn: x_848_f() -> FourText { $ret FourText { kind: 7, text: "Gamma(shape k, scale theta)", var: "x" }; }
+$fn: x_849_f() -> FourText { $ret FourText { kind: 7, text: "Erlang(k, rate lambda)", var: "x" }; }
+$fn: x_851_f() -> FourText { $ret FourText { kind: 7, text: "Noncentral chi-squared(k, lambda)", var: "x" }; }
+$fn: x_854_f() -> FourText { $ret FourText { kind: 7, text: "symmetric triangular on [-a, a] (width 2a, peak at 0)", var: "w" }; }
+$fn: x_855_f() -> FourText { $ret FourText { kind: 7, text: "triangular(a, b, c) (min a, mode c, max b)", var: "x" }; }
+$fn: x_857_f() -> FourText { $ret FourText { kind: 7, text: "hyperbolic secant distribution f(x) = (1/2)*sech(pi*x/2)", var: "w" }; }
+$fn: x_858_f() -> FourText { $ret FourText { kind: 7, text: "Gumbel (maximum type, location mu, scale beta)", var: "x" }; }
+$fn: x_860_f() -> FourText { $ret FourText { kind: 7, text: "Wigner semicircle on [-R, R]", var: "w" }; }
+$fn: x_861_f() -> FourText { $ret FourText { kind: 7, text: "arcsine distribution on [-1, 1]", var: "w" }; }
+$fn: x_862_f() -> FourText { $ret FourText { kind: 7, text: "Student t(nu)", var: "x" }; }
+$fn: x_863_f() -> FourText { $ret FourText { kind: 7, text: "Beta(alpha, beta) on [0, 1]", var: "x" }; }
+$fn: x_864_f() -> FourText { $ret FourText { kind: 7, text: "Inverse Gaussian(mu, lambda)", var: "x" }; }
+$fn: x_866_f() -> FourText { $ret FourText { kind: 7, text: "Weibull, lognormal", var: "x" }; }
+$fn: x_867_f() -> FourText { $ret FourText { kind: 7, text: "von Mises(mu, kappa) on the circle (integer frequency n)", var: "x" }; }
+$fn: x_868_f() -> FourText { $ret FourText { kind: 7, text: "wrapped normal on the circle", var: "x" }; }
+$fn: x_869_f() -> FourText { $ret FourText { kind: 7, text: "sum of N independent Cauchy(0, gamma) divided by N", var: "x" }; }
+$fn: x_870_f() -> FourText { $ret FourText { kind: 7, text: "stable law S(alpha, beta, c, delta) (alpha != 1)", var: "x" }; }
+$fn: x_871_f() -> FourText { $ret FourText { kind: 7, text: "stable law S(1, beta, c, delta)", var: "x" }; }
+$fn: x_873_f() -> FourText { $ret FourText { kind: 7, text: "normal inverse Gaussian", var: "x" }; }
+$fn: x_874_f() -> FourText { $ret FourText { kind: 7, text: "multivariate normal N(mu, Sigma)", var: "x" }; }
+$fn: x_875_f() -> FourText { $ret FourText { kind: 7, text: "multivariate Student, elliptical laws", var: "x" }; }
+$fn: x_876_f() -> FourText { $ret FourText { kind: 7, text: "independent sum X + Y", var: "x" }; }
+$fn: x_877_f() -> FourText { $ret FourText { kind: 7, text: "affine map a*X + b", var: "x" }; }
+$fn: x_880_f() -> FourText { $ret FourText { kind: 7, text: "basic properties", var: "x" }; }
+$fn: x_881_f() -> FourText { $ret FourText { kind: 7, text: "lattice distribution", var: "x" }; }
+$fn: x_883_f() -> FourText { $ret FourText { kind: 7, text: "Levy inversion (distribution function)", var: "x" }; }
+$fn: x_884_f() -> FourText { $ret FourText { kind: 7, text: "Gil-Pelaez inversion", var: "x" }; }
+$fn: x_886_f() -> FourText { $ret FourText { kind: 7, text: "Wiener theorem on atoms", var: "x" }; }
+$fn: x_887_f() -> FourText { $ret FourText { kind: 7, text: "Cramer-Wold device", var: "x" }; }
+$fn: x_888_f() -> FourText { $ret FourText { kind: 7, text: "Levy continuity theorem", var: "x" }; }
+$fn: x_889_f() -> FourText { $ret FourText { kind: 7, text: "central limit theorem (iid, mean 0, variance sigma**2)", var: "x" }; }
+$fn: x_890_f() -> FourText { $ret FourText { kind: 7, text: "Berry-Esseen bound", var: "x" }; }
+$fn: x_891_f() -> FourText { $ret FourText { kind: 7, text: "Esseen smoothing inequality", var: "x" }; }
+$fn: x_892_f() -> FourText { $ret FourText { kind: 7, text: "Bochner characterization", var: "x" }; }
+$fn: x_893_f() -> FourText { $ret FourText { kind: 7, text: "Polya sufficient condition", var: "x" }; }
+$fn: x_894_f() -> FourText { $ret FourText { kind: 7, text: "non-characteristic example", var: "x" }; }
+$fn: x_895_f() -> FourText { $ret FourText { kind: 7, text: "Marcinkiewicz theorem", var: "x" }; }
+$fn: x_896_f() -> FourText { $ret FourText { kind: 7, text: "Cramer decomposition", var: "x" }; }
+$fn: x_897_f() -> FourText { $ret FourText { kind: 7, text: "Levy-Khintchine formula", var: "x" }; }
+$fn: x_898_f() -> FourText { $ret FourText { kind: 7, text: "Levy-Khintchine, Kolmogorov form (finite variance)", var: "x" }; }
+$fn: x_899_f() -> FourText { $ret FourText { kind: 7, text: "Levy-Khintchine, Levy process", var: "x" }; }
+$fn: x_900_f() -> FourText { $ret FourText { kind: 7, text: "Levy measure of the Gamma(alpha, beta) law", var: "x" }; }
+$fn: x_901_f() -> FourText { $ret FourText { kind: 7, text: "Levy measure of the Cauchy(0, gamma) law", var: "x" }; }
+$fn: x_902_f() -> FourText { $ret FourText { kind: 7, text: "Levy measure of alpha-stable laws", var: "x" }; }
+$fn: x_903_f() -> FourText { $ret FourText { kind: 7, text: "Levy measure of the Poisson(lambda) law", var: "x" }; }
+$fn: x_904_f() -> FourText { $ret FourText { kind: 7, text: "Levy measure of the Laplace(0, b) law (symmetric variance gamma)", var: "x" }; }
+$fn: x_905_f() -> FourText { $ret FourText { kind: 7, text: "self-decomposable laws", var: "x" }; }
+$fn: x_906_f() -> FourText { $ret FourText { kind: 7, text: "Gaussian processes and white noise", var: "x" }; }
+$fn: x_907_f() -> FourText { $ret FourText { kind: 7, text: "real form", var: "x" }; }
+$fn: x_908_f() -> FourText { $ret FourText { kind: 7, text: "general period T", var: "x" }; }
+$fn: x_909_f() -> FourText { $ret FourText { kind: 7, text: "relation to the Fourier transform", var: "x" }; }
+$fn: x_911_f() -> FourText { $ret FourText { kind: 7, text: "Bessel inequality", var: "x" }; }
+$fn: x_912_f() -> FourText { $ret FourText { kind: 7, text: "Riesz-Fischer theorem", var: "x" }; }
+$fn: x_916_f() -> FourText { $ret FourText { kind: 7, text: "translation and modulation", var: "x" }; }
+$fn: x_918_f() -> FourText { $ret FourText { kind: 7, text: "half-wave symmetry f(t + pi) = -f(t)", var: "x" }; }
+$fn: x_919_f() -> FourText { $ret FourText { kind: 7, text: "quarter-wave symmetry (f odd and f(pi - t) = f(t))", var: "x" }; }
+$fn: x_920_f() -> FourText { $ret FourText { kind: 7, text: "f in L**1", var: "x" }; }
+$fn: x_921_f() -> FourText { $ret FourText { kind: 7, text: "f of bounded variation", var: "x" }; }
+$fn: x_922_f() -> FourText { $ret FourText { kind: 7, text: "f in C**m with f**(m) in L**1 (periodic)", var: "x" }; }
+$fn: x_923_f() -> FourText { $ret FourText { kind: 7, text: "f absolutely continuous, f' in L**2", var: "x" }; }
+$fn: x_924_f() -> FourText { $ret FourText { kind: 7, text: "f Holder continuous of order a > 1/2", var: "x" }; }
+$fn: x_925_f() -> FourText { $ret FourText { kind: 7, text: "f analytic in the strip |Im t| < a", var: "x" }; }
+$fn: x_926_f() -> FourText { $ret FourText { kind: 7, text: "Sobolev regularity", var: "x" }; }
+$fn: x_927_f() -> FourText { $ret FourText { kind: 7, text: "square wave sign(sin t)", var: "x" }; }
+$fn: x_928_f() -> FourText { $ret FourText { kind: 7, text: "sawtooth f(t) = t on (-pi, pi)", var: "x" }; }
+$fn: x_929_f() -> FourText { $ret FourText { kind: 7, text: "sawtooth f(t) = (pi - t)/2 on (0, 2*pi)", var: "x" }; }
+$fn: x_930_f() -> FourText { $ret FourText { kind: 7, text: "triangle wave f(t) = |t| on [-pi, pi]", var: "x" }; }
+$fn: x_931_f() -> FourText { $ret FourText { kind: 7, text: "parabola f(t) = t**2 on [-pi, pi]", var: "x" }; }
+$fn: x_932_f() -> FourText { $ret FourText { kind: 7, text: "t**3 - pi**2*t on [-pi, pi]", var: "x" }; }
+$fn: x_933_f() -> FourText { $ret FourText { kind: 7, text: "full-wave rectified |sin t|", var: "x" }; }
+$fn: x_934_f() -> FourText { $ret FourText { kind: 7, text: "full-wave rectified |cos t|", var: "x" }; }
+$fn: x_935_f() -> FourText { $ret FourText { kind: 7, text: "half-wave rectified max(sin t, 0)", var: "x" }; }
+$fn: x_936_f() -> FourText { $ret FourText { kind: 7, text: "e**(a*t) on (-pi, pi) (a real)", var: "x" }; }
+$fn: x_937_f() -> FourText { $ret FourText { kind: 7, text: "cosh(a*t) on [-pi, pi] (a != 0)", var: "x" }; }
+$fn: x_939_f() -> FourText { $ret FourText { kind: 7, text: "cos(a*t) on [-pi, pi] (a not an integer)", var: "x" }; }
+$fn: x_940_f() -> FourText { $ret FourText { kind: 7, text: "pulse train: 1 for |t| < tau/2 in period T", var: "x" }; }
+$fn: x_941_f() -> FourText { $ret FourText { kind: 7, text: "Dirac comb of period 2*pi", var: "x" }; }
+$fn: x_942_f() -> FourText { $ret FourText { kind: 7, text: "Poisson kernel P_r(t) = (1 - r**2)/(1 - 2*r*cos t + r**2)", var: "x" }; }
+$fn: x_943_f() -> FourText { $ret FourText { kind: 7, text: "Dirichlet kernel D_N(t) = sin((N + 1/2) t)/sin(t/2)", var: "x" }; }
+$fn: x_944_f() -> FourText { $ret FourText { kind: 7, text: "Fejer kernel F_N(t) = (1/N) * (sin(N*t/2)/sin(t/2))**2", var: "x" }; }
+$fn: x_945_f() -> FourText { $ret FourText { kind: 7, text: "conjugate Dirichlet kernel", var: "x" }; }
+$fn: x_946_f() -> FourText { $ret FourText { kind: 7, text: "cot(t/2)/2 conjugate Poisson kernel", var: "x" }; }
+$fn: x_947_f() -> FourText { $ret FourText { kind: 7, text: "Weierstrass (Gauss) kernel / heat kernel on circle", var: "x" }; }
+$fn: x_949_f() -> FourText { $ret FourText { kind: 7, text: "-ln(1 - r*e**(i*t))", var: "x" }; }
+$fn: x_950_f() -> FourText { $ret FourText { kind: 7, text: "t**2 at t = pi (Basel problem)", var: "x" }; }
+$fn: x_951_f() -> FourText { $ret FourText { kind: 7, text: "sawtooth at t = pi/2 (Leibniz)", var: "x" }; }
+$fn: x_952_f() -> FourText { $ret FourText { kind: 7, text: "triangle at t = 0", var: "x" }; }
+$fn: x_953_f() -> FourText { $ret FourText { kind: 7, text: "t**2 at t = 0", var: "x" }; }
+$fn: x_954_f() -> FourText { $ret FourText { kind: 7, text: "Parseval for t**2", var: "x" }; }
+$fn: x_955_f() -> FourText { $ret FourText { kind: 7, text: "Parseval for the triangle wave", var: "x" }; }
+$fn: x_956_f() -> FourText { $ret FourText { kind: 7, text: "Parseval for the sawtooth t", var: "x" }; }
+$fn: x_957_f() -> FourText { $ret FourText { kind: 7, text: "cosh(a*t) at t = pi", var: "x" }; }
+$fn: x_958_f() -> FourText { $ret FourText { kind: 7, text: "cos(a*t) at t = pi", var: "x" }; }
+$fn: x_959_f() -> FourText { $ret FourText { kind: 7, text: "parabola t**3 - pi**2*t at t = pi/2", var: "x" }; }
+$fn: x_960_f() -> FourText { $ret FourText { kind: 7, text: "Dirichlet-Jordan theorem", var: "x" }; }
+$fn: x_961_f() -> FourText { $ret FourText { kind: 7, text: "Dini test", var: "x" }; }
+$fn: x_962_f() -> FourText { $ret FourText { kind: 7, text: "Lipschitz / Holder test", var: "x" }; }
+$fn: x_963_f() -> FourText { $ret FourText { kind: 7, text: "du Bois-Reymond", var: "x" }; }
+$fn: x_964_f() -> FourText { $ret FourText { kind: 7, text: "Lebesgue constants", var: "x" }; }
+$fn: x_965_f() -> FourText { $ret FourText { kind: 7, text: "Kolmogorov example", var: "x" }; }
+$fn: x_966_f() -> FourText { $ret FourText { kind: 7, text: "Carleson-Hunt theorem", var: "x" }; }
+$fn: x_967_f() -> FourText { $ret FourText { kind: 7, text: "Riesz theorem (L**p convergence)", var: "x" }; }
+$fn: x_968_f() -> FourText { $ret FourText { kind: 7, text: "Fejer theorem", var: "x" }; }
+$fn: x_969_f() -> FourText { $ret FourText { kind: 7, text: "Cesaro (C,1) mean in coefficients", var: "x" }; }
+$fn: x_970_f() -> FourText { $ret FourText { kind: 7, text: "Abel-Poisson summation", var: "x" }; }
+$fn: x_971_f() -> FourText { $ret FourText { kind: 7, text: "Riesz means (order delta)", var: "x" }; }
+$fn: x_972_f() -> FourText { $ret FourText { kind: 7, text: "de la Vallee-Poussin means", var: "x" }; }
+$fn: x_973_f() -> FourText { $ret FourText { kind: 7, text: "Gibbs phenomenon", var: "x" }; }
+$fn: x_974_f() -> FourText { $ret FourText { kind: 7, text: "Gibbs constant", var: "x" }; }
+$fn: x_975_f() -> FourText { $ret FourText { kind: 7, text: "Lanczos sigma factors", var: "x" }; }
+$fn: x_976_f() -> FourText { $ret FourText { kind: 7, text: "Wirtinger inequality", var: "x" }; }
+$fn: x_977_f() -> FourText { $ret FourText { kind: 7, text: "isoperimetric inequality (Hurwitz proof)", var: "x" }; }
+$fn: x_978_f() -> FourText { $ret FourText { kind: 7, text: "Weyl equidistribution criterion", var: "x" }; }
+$fn: x_979_f() -> FourText { $ret FourText { kind: 7, text: "heat equation on the circle", var: "x" }; }
+$fn: x_980_f() -> FourText { $ret FourText { kind: 7, text: "wave equation on [0, L] (Dirichlet)", var: "x" }; }
+$fn: x_981_f() -> FourText { $ret FourText { kind: 7, text: "Laplace equation in the unit disc", var: "x" }; }
+$fn: x_982_f() -> FourText { $ret FourText { kind: 7, text: "half-range expansions on (0, L)", var: "x" }; }
+$fn: x_983_f() -> FourText { $ret FourText { kind: 7, text: "torus T**n", var: "x" }; }
+$fn: x_984_f() -> FourText { $ret FourText { kind: 7, text: "Fourier series on the circle group", var: "x" }; }
+$fn: x_985_f() -> FourText { $ret FourText { kind: 7, text: "delta[n - n0]", var: "x" }; }
+$fn: x_986_f() -> FourText { $ret FourText { kind: 7, text: "1 (all n)", var: "x" }; }
+$fn: x_987_f() -> FourText { $ret FourText { kind: 7, text: "e**(i*w0*n)", var: "x" }; }
+$fn: x_989_f() -> FourText { $ret FourText { kind: 7, text: "a**n * u[n] (|a| < 1)", var: "x" }; }
+$fn: x_990_f() -> FourText { $ret FourText { kind: 7, text: "-a**n * u[-n-1] (|a| > 1)", var: "x" }; }
+$fn: x_991_f() -> FourText { $ret FourText { kind: 7, text: "a**|n| (|a| < 1)", var: "w" }; }
+$fn: x_992_f() -> FourText { $ret FourText { kind: 7, text: "(n + 1) * a**n * u[n] (|a| < 1)", var: "x" }; }
+$fn: x_993_f() -> FourText { $ret FourText { kind: 7, text: "n * a**n * u[n] (|a| < 1)", var: "x" }; }
+$fn: x_994_f() -> FourText { $ret FourText { kind: 7, text: "r**n * cos(w0*n) * u[n] (|r| < 1)", var: "x" }; }
+$fn: x_995_f() -> FourText { $ret FourText { kind: 7, text: "r**n * sin(w0*n) * u[n] (|r| < 1)", var: "x" }; }
+$fn: x_996_f() -> FourText { $ret FourText { kind: 7, text: "u[n] (unit step)", var: "x" }; }
+$fn: x_997_f() -> FourText { $ret FourText { kind: 7, text: "rect: 1 for |n| <= M", var: "x" }; }
+$fn: x_998_f() -> FourText { $ret FourText { kind: 7, text: "rect: 1 for 0 <= n < N", var: "x" }; }
+$fn: x_999_f() -> FourText { $ret FourText { kind: 7, text: "triangle (Bartlett) 1 - |n|/M for |n| < M", var: "w" }; }
+$fn: x_1000_f() -> FourText { $ret FourText { kind: 7, text: "sin(w_c*n)/(pi*n) (ideal low-pass impulse response, w_c < pi)", var: "x" }; }
+$fn: x_1001_f() -> FourText { $ret FourText { kind: 7, text: "ideal discrete Hilbert transformer h[n] = 2/(pi*n) for odd n, 0 for even n", var: "x" }; }
+$fn: x_1002_f() -> FourText { $ret FourText { kind: 7, text: "Hann window 0.5 - 0.5*cos(2*pi*n/N) on 0 <= n < N", var: "x" }; }
+$fn: x_1003_f() -> FourText { $ret FourText { kind: 7, text: "x[n] = (-1)**n", var: "x" }; }
+$fn: x_1004_f() -> FourText { $ret FourText { kind: 7, text: "time shift", var: "x" }; }
+$fn: x_1005_f() -> FourText { $ret FourText { kind: 7, text: "frequency shift", var: "x" }; }
+$fn: x_1006_f() -> FourText { $ret FourText { kind: 7, text: "time reversal", var: "x" }; }
+$fn: x_1008_f() -> FourText { $ret FourText { kind: 7, text: "differentiation in frequency", var: "x" }; }
+$fn: x_1011_f() -> FourText { $ret FourText { kind: 7, text: "multiplication theorem", var: "x" }; }
+$fn: x_1013_f() -> FourText { $ret FourText { kind: 7, text: "upsampling (zero insertion) by L", var: "x" }; }
+$fn: x_1014_f() -> FourText { $ret FourText { kind: 7, text: "downsampling by M", var: "x" }; }
+$fn: x_1015_f() -> FourText { $ret FourText { kind: 7, text: "symmetry for real x", var: "x" }; }
+$fn: x_1016_f() -> FourText { $ret FourText { kind: 7, text: "group delay", var: "x" }; }
+$fn: x_1017_f() -> FourText { $ret FourText { kind: 7, text: "z-transform on the unit circle", var: "x" }; }
+$fn: x_1018_f() -> FourText { $ret FourText { kind: 7, text: "sampling of a continuous signal x[n] = x_c(n*T)", var: "x" }; }
+$fn: x_1021_f() -> FourText { $ret FourText { kind: 7, text: "linear-phase FIR types (length M + 1)", var: "x" }; }
+$fn: x_1022_f() -> FourText { $ret FourText { kind: 7, text: "delta[n]", var: "x" }; }
+$fn: x_1024_f() -> FourText { $ret FourText { kind: 7, text: "e**(2*pi*i*k0*n/N)", var: "x" }; }
+$fn: x_1025_f() -> FourText { $ret FourText { kind: 7, text: "A*cos(2*pi*k0*n/N) (integer k0, 0 < k0 < N/2)", var: "x" }; }
+$fn: x_1027_f() -> FourText { $ret FourText { kind: 7, text: "a**n (a complex)", var: "k" }; }
+$fn: x_1028_f() -> FourText { $ret FourText { kind: 7, text: "ramp x[n] = n", var: "x" }; }
+$fn: x_1029_f() -> FourText { $ret FourText { kind: 7, text: "rectangular pulse of length L (1 for 0 <= n < L)", var: "x" }; }
+$fn: x_1030_f() -> FourText { $ret FourText { kind: 7, text: "x[n] = (-1)**n (N even)", var: "x" }; }
+$fn: x_1031_f() -> FourText { $ret FourText { kind: 7, text: "periodic Hann w[n] = 0.5 - 0.5*cos(2*pi*n/N)", var: "x" }; }
+$fn: x_1032_f() -> FourText { $ret FourText { kind: 7, text: "periodic Hamming 0.54 - 0.46*cos(2*pi*n/N)", var: "x" }; }
+$fn: x_1033_f() -> FourText { $ret FourText { kind: 7, text: "Zadoff-Chu / quadratic chirp x[n] = e**(i*pi*n**2/N) (N even)", var: "x" }; }
+$fn: x_1034_f() -> FourText { $ret FourText { kind: 7, text: "Zadoff-Chu root u (N odd, gcd(u, N) = 1) x[n] = e**(-i*pi*u*n*(n + 1)/N)", var: "x" }; }
+$fn: x_1035_f() -> FourText { $ret FourText { kind: 7, text: "quadratic Gauss sum sum_(n=0..N-1) e**(2*pi*i*n**2/N) (N >= 1)", var: "x" }; }
+$fn: x_1036_f() -> FourText { $ret FourText { kind: 7, text: "linearity and periodicity", var: "x" }; }
+$fn: x_1037_f() -> FourText { $ret FourText { kind: 7, text: "circular shift", var: "x" }; }
+$fn: x_1039_f() -> FourText { $ret FourText { kind: 7, text: "circular convolution", var: "x" }; }
+$fn: x_1040_f() -> FourText { $ret FourText { kind: 7, text: "circular correlation", var: "x" }; }
+$fn: x_1043_f() -> FourText { $ret FourText { kind: 7, text: "conjugate symmetry (real x)", var: "x" }; }
+$fn: x_1044_f() -> FourText { $ret FourText { kind: 7, text: "even and odd real x", var: "x" }; }
+$fn: x_1047_f() -> FourText { $ret FourText { kind: 7, text: "DFT matrix F[k, n] = W**(k*n)", var: "x" }; }
+$fn: x_1048_f() -> FourText { $ret FourText { kind: 7, text: "spectrum of F/sqrt(N)", var: "x" }; }
+$fn: x_1049_f() -> FourText { $ret FourText { kind: 7, text: "circulant matrix C with first column c", var: "x" }; }
+$fn: x_1050_f() -> FourText { $ret FourText { kind: 7, text: "determinant and inverse of a circulant", var: "x" }; }
+$fn: x_1051_f() -> FourText { $ret FourText { kind: 7, text: "Toeplitz matrix-vector product", var: "x" }; }
+$fn: x_1052_f() -> FourText { $ret FourText { kind: 7, text: "Toeplitz asymptotics (Szego)", var: "x" }; }
+$fn: x_1054_f() -> FourText { $ret FourText { kind: 7, text: "frequency resolution", var: "x" }; }
+$fn: x_1055_f() -> FourText { $ret FourText { kind: 7, text: "spectral leakage", var: "x" }; }
+$fn: x_1056_f() -> FourText { $ret FourText { kind: 7, text: "coherent sampling", var: "x" }; }
+$fn: x_1057_f() -> FourText { $ret FourText { kind: 7, text: "picket-fence effect and scalloping", var: "x" }; }
+$fn: x_1058_f() -> FourText { $ret FourText { kind: 7, text: "frequency interpolation (parabolic / Jacobsen)", var: "x" }; }
+$fn: x_1059_f() -> FourText { $ret FourText { kind: 7, text: "time interpolation by zero-padding spectrum", var: "x" }; }
+$fn: x_1060_f() -> FourText { $ret FourText { kind: 7, text: "2D DFT", var: "x" }; }
+$fn: x_1061_f() -> FourText { $ret FourText { kind: 7, text: "DFT of length N = N1*N2", var: "x" }; }
+$fn: x_1062_f() -> FourText { $ret FourText { kind: 7, text: "direct DFT", var: "x" }; }
+$fn: x_1063_f() -> FourText { $ret FourText { kind: 7, text: "radix-2 decimation in time or frequency (N = 2**m)", var: "x" }; }
+$fn: x_1064_f() -> FourText { $ret FourText { kind: 7, text: "radix-2: nontrivial multiplications", var: "x" }; }
+$fn: x_1065_f() -> FourText { $ret FourText { kind: 7, text: "radix-2 real operation count", var: "x" }; }
+$fn: x_1066_f() -> FourText { $ret FourText { kind: 7, text: "radix-4 (N = 4**m)", var: "x" }; }
+$fn: x_1067_f() -> FourText { $ret FourText { kind: 7, text: "split-radix (N = 2**m)", var: "x" }; }
+$fn: x_1068_f() -> FourText { $ret FourText { kind: 7, text: "Johnson-Frigo modified split-radix (2007)", var: "x" }; }
+$fn: x_1069_f() -> FourText { $ret FourText { kind: 7, text: "radix-2**2, radix-2**3 (single-path delay feedback)", var: "x" }; }
+$fn: x_1070_f() -> FourText { $ret FourText { kind: 7, text: "mixed radix N = N1*N2 (Cooley-Tukey)", var: "x" }; }
+$fn: x_1071_f() -> FourText { $ret FourText { kind: 7, text: "Good-Thomas prime-factor algorithm (gcd(N1, N2) = 1)", var: "x" }; }
+$fn: x_1072_f() -> FourText { $ret FourText { kind: 7, text: "Winograd Fourier transform algorithm (WFTA)", var: "x" }; }
+$fn: x_1073_f() -> FourText { $ret FourText { kind: 7, text: "Rader algorithm (N prime p)", var: "x" }; }
+$fn: x_1074_f() -> FourText { $ret FourText { kind: 7, text: "Bluestein chirp-z algorithm (any N)", var: "x" }; }
+$fn: x_1075_f() -> FourText { $ret FourText { kind: 7, text: "chirp z-transform (CZT)", var: "x" }; }
+$fn: x_1076_f() -> FourText { $ret FourText { kind: 7, text: "real-input FFT (packing)", var: "x" }; }
+$fn: x_1077_f() -> FourText { $ret FourText { kind: 7, text: "two real sequences with one complex FFT", var: "x" }; }
+$fn: x_1078_f() -> FourText { $ret FourText { kind: 7, text: "inverse FFT via forward FFT", var: "x" }; }
+$fn: x_1079_f() -> FourText { $ret FourText { kind: 7, text: "Stockham autosort and bit reversal", var: "x" }; }
+$fn: x_1080_f() -> FourText { $ret FourText { kind: 7, text: "four-step and six-step FFT", var: "x" }; }
+$fn: x_1081_f() -> FourText { $ret FourText { kind: 7, text: "2D and nD FFT", var: "x" }; }
+$fn: x_1082_f() -> FourText { $ret FourText { kind: 7, text: "pruned FFT", var: "x" }; }
+$fn: x_1084_f() -> FourText { $ret FourText { kind: 7, text: "sparse FFT (Hassanieh-Indyk-Katabi-Price, sFFT)", var: "x" }; }
+$fn: x_1085_f() -> FourText { $ret FourText { kind: 7, text: "FFAST / sparse-graph codes", var: "x" }; }
+$fn: x_1086_f() -> FourText { $ret FourText { kind: 7, text: "Type 1 NUFFT (nonuniform points to uniform modes)", var: "x" }; }
+$fn: x_1087_f() -> FourText { $ret FourText { kind: 7, text: "Type 2 NUFFT (uniform modes to nonuniform points)", var: "x" }; }
+$fn: x_1088_f() -> FourText { $ret FourText { kind: 7, text: "Type 3 NUFFT (nonuniform to nonuniform)", var: "x" }; }
+$fn: x_1089_f() -> FourText { $ret FourText { kind: 7, text: "exponential-of-semicircle kernel (FINUFFT)", var: "x" }; }
+$fn: x_1090_f() -> FourText { $ret FourText { kind: 7, text: "FFT rounding error", var: "x" }; }
+$fn: x_1091_f() -> FourText { $ret FourText { kind: 7, text: "FFT lower bounds", var: "x" }; }
+$fn: x_1092_f() -> FourText { $ret FourText { kind: 7, text: "FFT-based linear convolution", var: "x" }; }
+$fn: x_1095_f() -> FourText { $ret FourText { kind: 7, text: "optimal block size", var: "x" }; }
+$fn: x_1096_f() -> FourText { $ret FourText { kind: 7, text: "FFT multiplication of integers (Schonhage-Strassen)", var: "x" }; }
+$fn: x_1097_f() -> FourText { $ret FourText { kind: 7, text: "polynomial multiplication via FFT", var: "x" }; }
+$fn: x_1098_f() -> FourText { $ret FourText { kind: 7, text: "number-theoretic transform (NTT)", var: "x" }; }
+$fn: x_1099_f() -> FourText { $ret FourText { kind: 7, text: "Poisson summation (Schwartz or suitable decay f, f_hat)", var: "x" }; }
+$fn: x_1100_f() -> FourText { $ret FourText { kind: 7, text: "Poisson summation, Gaussian case (theta function)", var: "x" }; }
+$fn: x_1101_f() -> FourText { $ret FourText { kind: 7, text: "Poisson summation, Lorentzian case", var: "x" }; }
+$fn: x_1102_f() -> FourText { $ret FourText { kind: 7, text: "Poisson summation, two-sided exponential", var: "x" }; }
+$fn: x_1103_f() -> FourText { $ret FourText { kind: 7, text: "Poisson summation, triangle", var: "x" }; }
+$fn: x_1104_f() -> FourText { $ret FourText { kind: 7, text: "Shannon-Whittaker-Kotelnikov sampling theorem", var: "x" }; }
+$fn: x_1105_f() -> FourText { $ret FourText { kind: 7, text: "Nyquist rate", var: "x" }; }
+$fn: x_1106_f() -> FourText { $ret FourText { kind: 7, text: "Nyquist-Shannon with a spectral line at the band edge", var: "x" }; }
+$fn: x_1107_f() -> FourText { $ret FourText { kind: 7, text: "aliasing frequency map", var: "x" }; }
+$fn: x_1108_f() -> FourText { $ret FourText { kind: 7, text: "aliasing in the spectrum", var: "x" }; }
+$fn: x_1109_f() -> FourText { $ret FourText { kind: 7, text: "aliasing error bound (Brown / Piranashvili)", var: "x" }; }
+$fn: x_1110_f() -> FourText { $ret FourText { kind: 7, text: "anti-aliasing and reconstruction filter", var: "x" }; }
+$fn: x_1112_f() -> FourText { $ret FourText { kind: 7, text: "ideal quantizer SQNR", var: "x" }; }
+$fn: x_1113_f() -> FourText { $ret FourText { kind: 7, text: "sigma-delta noise shaping of order L", var: "x" }; }
+$fn: x_1114_f() -> FourText { $ret FourText { kind: 7, text: "bandpass sampling", var: "x" }; }
+$fn: x_1116_f() -> FourText { $ret FourText { kind: 7, text: "Landau density theorem", var: "x" }; }
+$fn: x_1117_f() -> FourText { $ret FourText { kind: 7, text: "Kadec 1/4 theorem", var: "x" }; }
+$fn: x_1118_f() -> FourText { $ret FourText { kind: 7, text: "Papoulis generalized sampling", var: "x" }; }
+$fn: x_1119_f() -> FourText { $ret FourText { kind: 7, text: "sampling of time-limited signals", var: "x" }; }
+$fn: x_1120_f() -> FourText { $ret FourText { kind: 7, text: "finite-rate-of-innovation sampling", var: "x" }; }
+$fn: x_1121_f() -> FourText { $ret FourText { kind: 7, text: "sampling jitter", var: "x" }; }
+$fn: x_1122_f() -> FourText { $ret FourText { kind: 7, text: "restricted isometry property (RIP) of order k", var: "x" }; }
+$fn: x_1123_f() -> FourText { $ret FourText { kind: 7, text: "basis pursuit recovery", var: "x" }; }
+$fn: x_1124_f() -> FourText { $ret FourText { kind: 7, text: "mutual coherence condition", var: "x" }; }
+$fn: x_1125_f() -> FourText { $ret FourText { kind: 7, text: "random partial Fourier measurements", var: "x" }; }
+$fn: x_1126_f() -> FourText { $ret FourText { kind: 7, text: "Gaussian measurement bound", var: "x" }; }
+$fn: x_1127_f() -> FourText { $ret FourText { kind: 7, text: "Prony / annihilating filter", var: "x" }; }
+$fn: x_1128_f() -> FourText { $ret FourText { kind: 7, text: "compressive spectral estimation", var: "x" }; }
+$fn: x_1129_f() -> FourText { $ret FourText { kind: 7, text: "Johnson-Lindenstrauss via Fourier", var: "x" }; }
+$fn: x_1130_f() -> FourText { $ret FourText { kind: 7, text: "STFT (window g)", var: "x" }; }
+$fn: x_1131_f() -> FourText { $ret FourText { kind: 7, text: "STFT inversion", var: "x" }; }
+$fn: x_1132_f() -> FourText { $ret FourText { kind: 7, text: "STFT Moyal / orthogonality formula", var: "x" }; }
+$fn: x_1133_f() -> FourText { $ret FourText { kind: 7, text: "STFT of the Gaussian window", var: "x" }; }
+$fn: x_1134_f() -> FourText { $ret FourText { kind: 7, text: "Gabor limit", var: "x" }; }
+$fn: x_1135_f() -> FourText { $ret FourText { kind: 7, text: "Gabor system G(g, a, b)", var: "x" }; }
+$fn: x_1136_f() -> FourText { $ret FourText { kind: 7, text: "frame definition", var: "x" }; }
+$fn: x_1137_f() -> FourText { $ret FourText { kind: 7, text: "Balian-Low theorem", var: "x" }; }
+$fn: x_1138_f() -> FourText { $ret FourText { kind: 7, text: "Wexler-Raz / Ron-Shen duality", var: "x" }; }
+$fn: x_1139_f() -> FourText { $ret FourText { kind: 7, text: "Janssen representation", var: "x" }; }
+$fn: x_1140_f() -> FourText { $ret FourText { kind: 7, text: "Zak transform", var: "x" }; }
+$fn: x_1141_f() -> FourText { $ret FourText { kind: 7, text: "Zak transform isometry", var: "x" }; }
+$fn: x_1142_f() -> FourText { $ret FourText { kind: 7, text: "Wigner-Ville distribution", var: "x" }; }
+$fn: x_1143_f() -> FourText { $ret FourText { kind: 7, text: "WVD marginals (definition above)", var: "x" }; }
+$fn: x_1144_f() -> FourText { $ret FourText { kind: 7, text: "WVD of f(t) = e**(-t**2/(2*sigma**2))", var: "x" }; }
+$fn: x_1145_f() -> FourText { $ret FourText { kind: 7, text: "WVD of a linear chirp e**(i*a*t**2/2)", var: "x" }; }
+$fn: x_1146_f() -> FourText { $ret FourText { kind: 7, text: "WVD cross terms", var: "x" }; }
+$fn: x_1147_f() -> FourText { $ret FourText { kind: 7, text: "Moyal formula (Wigner distribution as defined above)", var: "x" }; }
+$fn: x_1148_f() -> FourText { $ret FourText { kind: 7, text: "ambiguity function", var: "x" }; }
+$fn: x_1149_f() -> FourText { $ret FourText { kind: 7, text: "ambiguity function properties", var: "x" }; }
+$fn: x_1150_f() -> FourText { $ret FourText { kind: 7, text: "Cohen class", var: "x" }; }
+$fn: x_1151_f() -> FourText { $ret FourText { kind: 7, text: "spectrogram as smoothed Wigner", var: "x" }; }
+$fn: x_1152_f() -> FourText { $ret FourText { kind: 7, text: "continuous wavelet transform", var: "x" }; }
+$fn: x_1153_f() -> FourText { $ret FourText { kind: 7, text: "CWT reconstruction", var: "x" }; }
+$fn: x_1154_f() -> FourText { $ret FourText { kind: 7, text: "CWT energy conservation (a in R minus 0)", var: "x" }; }
+$fn: x_1155_f() -> FourText { $ret FourText { kind: 7, text: "Morlet wavelet", var: "x" }; }
+$fn: x_1156_f() -> FourText { $ret FourText { kind: 7, text: "Mexican hat wavelet", var: "x" }; }
+$fn: x_1157_f() -> FourText { $ret FourText { kind: 7, text: "Haar wavelet (+1 on [0, 1/2), -1 on [1/2, 1))", var: "x" }; }
+$fn: x_1158_f() -> FourText { $ret FourText { kind: 7, text: "Shannon wavelet", var: "x" }; }
+$fn: x_1159_f() -> FourText { $ret FourText { kind: 7, text: "multiresolution scaling relation", var: "x" }; }
+$fn: x_1160_f() -> FourText { $ret FourText { kind: 7, text: "fractional Fourier transform (angle alpha)", var: "x" }; }
+$fn: x_1161_f() -> FourText { $ret FourText { kind: 7, text: "fractional Fourier transform properties", var: "x" }; }
+$fn: x_1162_f() -> FourText { $ret FourText { kind: 7, text: "linear canonical transform (LCT) with (a, b; c, d), a*d - b*c = 1, b != 0", var: "x" }; }
+$fn: x_1163_f() -> FourText { $ret FourText { kind: 7, text: "special cases of the LCT", var: "x" }; }
+$fn: x_1164_f() -> FourText { $ret FourText { kind: 7, text: "ambiguity and Wigner under LCT", var: "x" }; }
+$fn: x_1165_f() -> FourText { $ret FourText { kind: 7, text: "Hermite-Gaussian modes in Gaussian optics", var: "x" }; }
+$fn: x_1166_f() -> FourText { $ret FourText { kind: 7, text: "Kohn-Nirenberg and Weyl quantization", var: "x" }; }
+$fn: x_1167_f() -> FourText { $ret FourText { kind: 7, text: "Pontryagin duality", var: "x" }; }
+$fn: x_1168_f() -> FourText { $ret FourText { kind: 7, text: "dual groups", var: "x" }; }
+$fn: x_1169_f() -> FourText { $ret FourText { kind: 7, text: "Plancherel and inversion on G", var: "x" }; }
+$fn: x_1170_f() -> FourText { $ret FourText { kind: 7, text: "convolution theorem on G", var: "x" }; }
+$fn: x_1172_f() -> FourText { $ret FourText { kind: 7, text: "Z/N1 x Z/N2 x ... x Z/Nr", var: "x" }; }
+$fn: x_1173_f() -> FourText { $ret FourText { kind: 7, text: "Walsh-Hadamard transform on F_2**n", var: "x" }; }
+$fn: x_1174_f() -> FourText { $ret FourText { kind: 7, text: "fast Walsh-Hadamard transform", var: "x" }; }
+$fn: x_1175_f() -> FourText { $ret FourText { kind: 7, text: "Walsh functions", var: "x" }; }
+$fn: x_1176_f() -> FourText { $ret FourText { kind: 7, text: "bent functions", var: "x" }; }
+$fn: x_1177_f() -> FourText { $ret FourText { kind: 7, text: "Parseval for Boolean functions", var: "x" }; }
+$fn: x_1179_f() -> FourText { $ret FourText { kind: 7, text: "noise stability", var: "x" }; }
+$fn: x_1181_f() -> FourText { $ret FourText { kind: 7, text: "BLR linearity test", var: "x" }; }
+$fn: x_1183_f() -> FourText { $ret FourText { kind: 7, text: "KKL theorem", var: "x" }; }
+$fn: x_1184_f() -> FourText { $ret FourText { kind: 7, text: "hypercontractive inequality (Bonami-Beckner)", var: "x" }; }
+$fn: x_1185_f() -> FourText { $ret FourText { kind: 7, text: "non-abelian finite group G", var: "x" }; }
+$fn: x_1186_f() -> FourText { $ret FourText { kind: 7, text: "Fourier transform on a finite group", var: "x" }; }
+$fn: x_1187_f() -> FourText { $ret FourText { kind: 7, text: "convolution on a non-abelian group", var: "x" }; }
+$fn: x_1188_f() -> FourText { $ret FourText { kind: 7, text: "symmetric group S_n", var: "x" }; }
+$fn: x_1189_f() -> FourText { $ret FourText { kind: 7, text: "compact group (Peter-Weyl)", var: "x" }; }
+$fn: x_1191_f() -> FourText { $ret FourText { kind: 7, text: "sphere S**2", var: "x" }; }
+$fn: x_1192_f() -> FourText { $ret FourText { kind: 7, text: "Gauss sum over finite fields and Dirichlet characters", var: "x" }; }
+$fn: x_1193_f() -> FourText { $ret FourText { kind: 7, text: "quantum Fourier transform on Z/N (N = 2**n)", var: "x" }; }
+$fn: x_1194_f() -> FourText { $ret FourText { kind: 7, text: "Tate thesis", var: "x" }; }
+$fn: x_1195_f() -> FourText { $ret FourText { kind: 7, text: "ODE y' + a*y = f(t)", var: "x" }; }
+$fn: x_1196_f() -> FourText { $ret FourText { kind: 7, text: "ODE y'' + 2*zeta*w0*y' + w0**2*y = f(t)", var: "x" }; }
+$fn: x_1197_f() -> FourText { $ret FourText { kind: 7, text: "overdamped oscillator (zeta > 1)", var: "x" }; }
+$fn: x_1198_f() -> FourText { $ret FourText { kind: 7, text: "frequency response magnitude of the oscillator", var: "x" }; }
+$fn: x_1199_f() -> FourText { $ret FourText { kind: 7, text: "steady-state driven response y'' + w0**2*y = cos(w*t)", var: "x" }; }
+$fn: x_1200_f() -> FourText { $ret FourText { kind: 7, text: "general linear ODE P(D)y = f with constant coefficients", var: "x" }; }
+$fn: x_1201_f() -> FourText { $ret FourText { kind: 7, text: "Green's function of -d**2/dx**2 + m**2 on R", var: "x" }; }
+$fn: x_1202_f() -> FourText { $ret FourText { kind: 7, text: "heat equation u_t = D*u_xx", var: "x" }; }
+$fn: x_1203_f() -> FourText { $ret FourText { kind: 7, text: "heat equation in R**n", var: "x" }; }
+$fn: x_1204_f() -> FourText { $ret FourText { kind: 7, text: "heat equation with drift u_t + c*u_x = D*u_xx", var: "x" }; }
+$fn: x_1205_f() -> FourText { $ret FourText { kind: 7, text: "heat equation with decay u_t = D*u_xx - lambda*u", var: "x" }; }
+$fn: x_1206_f() -> FourText { $ret FourText { kind: 7, text: "backward heat equation", var: "x" }; }
+$fn: x_1207_f() -> FourText { $ret FourText { kind: 7, text: "fractional diffusion u_t = -(-Laplacian)**(alpha/2) u", var: "x" }; }
+$fn: x_1208_f() -> FourText { $ret FourText { kind: 7, text: "half-plane Laplace problem u_xx + u_yy = 0, y > 0, u(x, 0) = f(x)", var: "x" }; }
+$fn: x_1209_f() -> FourText { $ret FourText { kind: 7, text: "half-space Laplace problem in R**n x (0, inf)", var: "x" }; }
+$fn: x_1210_f() -> FourText { $ret FourText { kind: 7, text: "strip problem u_xx + u_yy = 0, 0 < y < H, u(x, 0) = f, u(x, H) = 0", var: "x" }; }
+$fn: x_1211_f() -> FourText { $ret FourText { kind: 7, text: "wave equation u_tt = c**2*u_xx", var: "x" }; }
+$fn: x_1212_f() -> FourText { $ret FourText { kind: 7, text: "wave equation in R**3", var: "x" }; }
+$fn: x_1213_f() -> FourText { $ret FourText { kind: 7, text: "wave equation in R**2", var: "x" }; }
+$fn: x_1214_f() -> FourText { $ret FourText { kind: 7, text: "Klein-Gordon u_tt = c**2*u_xx - m**2*u", var: "x" }; }
+$fn: x_1215_f() -> FourText { $ret FourText { kind: 7, text: "free Schrodinger i*u_t = -u_xx", var: "x" }; }
+$fn: x_1216_f() -> FourText { $ret FourText { kind: 7, text: "linearized KdV / Airy u_t + u_xxx = 0", var: "x" }; }
+$fn: x_1217_f() -> FourText { $ret FourText { kind: 7, text: "Burgers via Cole-Hopf", var: "x" }; }
+$fn: x_1218_f() -> FourText { $ret FourText { kind: 7, text: "Stokes problem / Navier-Stokes projection", var: "x" }; }
+$fn: x_1219_f() -> FourText { $ret FourText { kind: 7, text: "Poisson equation -Laplacian u = f on R**3", var: "x" }; }
+$fn: x_1220_f() -> FourText { $ret FourText { kind: 7, text: "Poisson equation on the torus (periodic)", var: "x" }; }
+$fn: x_1222_f() -> FourText { $ret FourText { kind: 7, text: "biharmonic equation Laplacian**2 u = f", var: "x" }; }
+$fn: x_1223_f() -> FourText { $ret FourText { kind: 7, text: "Black-Scholes via the heat equation", var: "x" }; }
+$fn: x_1224_f() -> FourText { $ret FourText { kind: 7, text: "pseudo-spectral method", var: "x" }; }
+$fn: x_1225_f() -> FourText { $ret FourText { kind: 7, text: "exponential time differencing (ETD1)", var: "x" }; }
+$fn: x_1226_f() -> FourText { $ret FourText { kind: 7, text: "spectral differentiation matrix", var: "x" }; }
+$fn: x_1227_f() -> FourText { $ret FourText { kind: 7, text: "convergence of spectral methods", var: "x" }; }
+$fn: x_1228_f() -> FourText { $ret FourText { kind: 7, text: "Gaussian filter for image smoothing", var: "x" }; }
+$fn: x_1229_f() -> FourText { $ret FourText { kind: 7, text: "Fraunhofer diffraction", var: "x" }; }
+$fn: x_1230_f() -> FourText { $ret FourText { kind: 7, text: "single slit of width a", var: "x" }; }
+$fn: x_1231_f() -> FourText { $ret FourText { kind: 7, text: "double slit width a, separation d", var: "x" }; }
+$fn: x_1232_f() -> FourText { $ret FourText { kind: 7, text: "N-slit grating of period d", var: "x" }; }
+$fn: x_1233_f() -> FourText { $ret FourText { kind: 7, text: "circular aperture of diameter D", var: "x" }; }
+$fn: x_1234_f() -> FourText { $ret FourText { kind: 7, text: "rectangular aperture a x b", var: "x" }; }
+$fn: x_1235_f() -> FourText { $ret FourText { kind: 7, text: "Gaussian beam focused by a lens (waist w_0 at the lens, focal length f)", var: "x" }; }
+$fn: x_1236_f() -> FourText { $ret FourText { kind: 7, text: "Fresnel diffraction", var: "x" }; }
+$fn: x_1237_f() -> FourText { $ret FourText { kind: 7, text: "Fresnel in Fourier form", var: "x" }; }
+$fn: x_1238_f() -> FourText { $ret FourText { kind: 7, text: "angular spectrum method (exact scalar)", var: "x" }; }
+$fn: x_1239_f() -> FourText { $ret FourText { kind: 7, text: "Fresnel number", var: "x" }; }
+$fn: x_1240_f() -> FourText { $ret FourText { kind: 7, text: "Fourier-transforming property of a thin lens", var: "x" }; }
+$fn: x_1241_f() -> FourText { $ret FourText { kind: 7, text: "4f system (two lenses)", var: "x" }; }
+$fn: x_1242_f() -> FourText { $ret FourText { kind: 7, text: "coherent transfer function", var: "x" }; }
+$fn: x_1243_f() -> FourText { $ret FourText { kind: 7, text: "incoherent imaging", var: "x" }; }
+$fn: x_1244_f() -> FourText { $ret FourText { kind: 7, text: "MTF and cutoff", var: "x" }; }
+$fn: x_1245_f() -> FourText { $ret FourText { kind: 7, text: "Rayleigh and Abbe resolution", var: "x" }; }
+$fn: x_1246_f() -> FourText { $ret FourText { kind: 7, text: "Strehl ratio", var: "x" }; }
+$fn: x_1247_f() -> FourText { $ret FourText { kind: 7, text: "defocus and aberrations", var: "x" }; }
+$fn: x_1248_f() -> FourText { $ret FourText { kind: 7, text: "Talbot effect", var: "x" }; }
+$fn: x_1249_f() -> FourText { $ret FourText { kind: 7, text: "optical hologram and off-axis reconstruction", var: "x" }; }
+$fn: x_1250_f() -> FourText { $ret FourText { kind: 7, text: "space-bandwidth product", var: "x" }; }
+$fn: x_1251_f() -> FourText { $ret FourText { kind: 7, text: "X-ray / electron scattering in the Born approximation", var: "x" }; }
+$fn: x_1252_f() -> FourText { $ret FourText { kind: 7, text: "SAXS: Guinier approximation", var: "x" }; }
+$fn: x_1253_f() -> FourText { $ret FourText { kind: 7, text: "SAXS: Porod law", var: "x" }; }
+$fn: x_1254_f() -> FourText { $ret FourText { kind: 7, text: "SAXS: form factor of a homogeneous sphere radius R", var: "x" }; }
+$fn: x_1255_f() -> FourText { $ret FourText { kind: 7, text: "Debye scattering formula", var: "x" }; }
+$fn: x_1256_f() -> FourText { $ret FourText { kind: 7, text: "crystal structure factor", var: "x" }; }
+$fn: x_1257_f() -> FourText { $ret FourText { kind: 7, text: "electron density from structure factors", var: "x" }; }
+$fn: x_1258_f() -> FourText { $ret FourText { kind: 7, text: "Friedel's law", var: "x" }; }
+$fn: x_1259_f() -> FourText { $ret FourText { kind: 7, text: "Patterson function", var: "x" }; }
+$fn: x_1260_f() -> FourText { $ret FourText { kind: 7, text: "phase problem", var: "x" }; }
+$fn: x_1261_f() -> FourText { $ret FourText { kind: 7, text: "Bragg's law and Laue condition", var: "x" }; }
+$fn: x_1262_f() -> FourText { $ret FourText { kind: 7, text: "fcc / bcc extinction rules", var: "x" }; }
+$fn: x_1263_f() -> FourText { $ret FourText { kind: 7, text: "Debye-Waller factor", var: "x" }; }
+$fn: x_1264_f() -> FourText { $ret FourText { kind: 7, text: "NMR: free induction decay", var: "x" }; }
+$fn: x_1265_f() -> FourText { $ret FourText { kind: 7, text: "NMR: Lorentzian line shapes", var: "x" }; }
+$fn: x_1266_f() -> FourText { $ret FourText { kind: 7, text: "NMR: apodization and zero filling", var: "x" }; }
+$fn: x_1267_f() -> FourText { $ret FourText { kind: 7, text: "2D NMR", var: "x" }; }
+$fn: x_1268_f() -> FourText { $ret FourText { kind: 7, text: "MRI: k-space signal", var: "x" }; }
+$fn: x_1269_f() -> FourText { $ret FourText { kind: 7, text: "MRI: field of view and resolution", var: "x" }; }
+$fn: x_1270_f() -> FourText { $ret FourText { kind: 7, text: "MRI: partial Fourier and Hermitian symmetry", var: "x" }; }
+$fn: x_1271_f() -> FourText { $ret FourText { kind: 7, text: "MRI: parallel imaging", var: "x" }; }
+$fn: x_1272_f() -> FourText { $ret FourText { kind: 7, text: "MRI: Gibbs ringing", var: "x" }; }
+$fn: x_1273_f() -> FourText { $ret FourText { kind: 7, text: "momentum-space wavefunction", var: "x" }; }
+$fn: x_1274_f() -> FourText { $ret FourText { kind: 7, text: "position and momentum eigenstates", var: "x" }; }
+$fn: x_1275_f() -> FourText { $ret FourText { kind: 7, text: "momentum operator", var: "x" }; }
+$fn: x_1276_f() -> FourText { $ret FourText { kind: 7, text: "Heisenberg uncertainty", var: "x" }; }
+$fn: x_1277_f() -> FourText { $ret FourText { kind: 7, text: "free-particle propagation", var: "x" }; }
+$fn: x_1278_f() -> FourText { $ret FourText { kind: 7, text: "Gaussian wave packet spreading", var: "x" }; }
+$fn: x_1279_f() -> FourText { $ret FourText { kind: 7, text: "harmonic oscillator", var: "x" }; }
+$fn: x_1280_f() -> FourText { $ret FourText { kind: 7, text: "hydrogen ground state in momentum space", var: "x" }; }
+$fn: x_1281_f() -> FourText { $ret FourText { kind: 7, text: "Bloch theorem", var: "x" }; }
+$fn: x_1282_f() -> FourText { $ret FourText { kind: 7, text: "Brillouin zone and band structure", var: "x" }; }
+$fn: x_1283_f() -> FourText { $ret FourText { kind: 7, text: "Born approximation scattering amplitude", var: "x" }; }
+$fn: x_1284_f() -> FourText { $ret FourText { kind: 7, text: "Born approximation for the Yukawa potential V = g*e**(-mu*r)/r", var: "x" }; }
+$fn: x_1285_f() -> FourText { $ret FourText { kind: 7, text: "Rutherford scattering (mu -> 0, Gaussian units, charges Z*e and Z'*e)", var: "x" }; }
+$fn: x_1286_f() -> FourText { $ret FourText { kind: 7, text: "partial-wave expansion", var: "x" }; }
+$fn: x_1287_f() -> FourText { $ret FourText { kind: 7, text: "Fermi's golden rule", var: "x" }; }
+$fn: x_1288_f() -> FourText { $ret FourText { kind: 7, text: "Wigner function", var: "x" }; }
+$fn: x_1289_f() -> FourText { $ret FourText { kind: 7, text: "Feynman propagator for a scalar field", var: "x" }; }
+$fn: x_1290_f() -> FourText { $ret FourText { kind: 7, text: "Coulomb potential from the photon propagator", var: "x" }; }
+$fn: x_1291_f() -> FourText { $ret FourText { kind: 7, text: "Yukawa potential from a massive exchange boson", var: "x" }; }
+$fn: x_1292_f() -> FourText { $ret FourText { kind: 7, text: "mode expansion of a free scalar field", var: "x" }; }
+$fn: x_1293_f() -> FourText { $ret FourText { kind: 7, text: "structure factor of a liquid and pair correlation", var: "x" }; }
+$fn: x_1294_f() -> FourText { $ret FourText { kind: 7, text: "quantum Fourier transform and phase estimation", var: "x" }; }
+$fn: x_1295_f() -> FourText { $ret FourText { kind: 7, text: "Bochner and random Fourier features (Rahimi-Recht)", var: "x" }; }
+$fn: x_1296_f() -> FourText { $ret FourText { kind: 7, text: "Gaussian kernel exp(-||x - y||**2/(2*sigma**2))", var: "x" }; }
+$fn: x_1297_f() -> FourText { $ret FourText { kind: 7, text: "Laplace kernel exp(-||x - y||_1/sigma)", var: "x" }; }
+$fn: x_1298_f() -> FourText { $ret FourText { kind: 7, text: "Matern kernel with smoothness nu", var: "x" }; }
+$fn: x_1299_f() -> FourText { $ret FourText { kind: 7, text: "random Fourier feature approximation error", var: "x" }; }
+$fn: x_1300_f() -> FourText { $ret FourText { kind: 7, text: "orthogonal random features and Fastfood", var: "x" }; }
+$fn: x_1301_f() -> FourText { $ret FourText { kind: 7, text: "positive random features (Performer)", var: "x" }; }
+$fn: x_1302_f() -> FourText { $ret FourText { kind: 7, text: "Fourier neural operator (FNO)", var: "x" }; }
+$fn: x_1303_f() -> FourText { $ret FourText { kind: 7, text: "adaptive Fourier neural operator (AFNO) and global filter networks", var: "x" }; }
+$fn: x_1305_f() -> FourText { $ret FourText { kind: 7, text: "sinusoidal positional encoding (Transformer)", var: "x" }; }
+$fn: x_1306_f() -> FourText { $ret FourText { kind: 7, text: "rotary position embedding (RoPE)", var: "x" }; }
+$fn: x_1307_f() -> FourText { $ret FourText { kind: 7, text: "Fourier feature mapping for coordinate networks (Tancik et al.)", var: "x" }; }
+$fn: x_1308_f() -> FourText { $ret FourText { kind: 7, text: "NeRF positional encoding", var: "x" }; }
+$fn: x_1310_f() -> FourText { $ret FourText { kind: 7, text: "spectral bias (frequency principle)", var: "x" }; }
+$fn: x_1311_f() -> FourText { $ret FourText { kind: 7, text: "NTK eigenfunctions on the sphere or torus", var: "x" }; }
+$fn: x_1312_f() -> FourText { $ret FourText { kind: 7, text: "spectral normalization (Miyato et al.)", var: "x" }; }
+$fn: x_1313_f() -> FourText { $ret FourText { kind: 7, text: "singular values of convolution layers (Sedghi-Gupta-Long)", var: "x" }; }
+$fn: x_1314_f() -> FourText { $ret FourText { kind: 7, text: "FFT convolution in CNNs", var: "x" }; }
+$fn: x_1315_f() -> FourText { $ret FourText { kind: 7, text: "long-convolution sequence models (S4, Hyena)", var: "x" }; }
+$fn: x_1316_f() -> FourText { $ret FourText { kind: 7, text: "Hyena operator", var: "x" }; }
+$fn: x_1318_f() -> FourText { $ret FourText { kind: 7, text: "Fourier loss and frequency-aware losses", var: "x" }; }
+$fn: x_1319_f() -> FourText { $ret FourText { kind: 7, text: "upsampling artifacts in generative models", var: "x" }; }
+$fn: x_1320_f() -> FourText { $ret FourText { kind: 7, text: "mel spectrogram and MFCC", var: "x" }; }
+$fn: x_1321_f() -> FourText { $ret FourText { kind: 7, text: "Griffin-Lim phase reconstruction", var: "x" }; }
+$fn: x_1322_f() -> FourText { $ret FourText { kind: 7, text: "JPEG compression", var: "x" }; }
+$fn: x_1323_f() -> FourText { $ret FourText { kind: 7, text: "graph Fourier transform", var: "x" }; }
+$fn: x_1324_f() -> FourText { $ret FourText { kind: 7, text: "grokking of modular addition", var: "x" }; }
+$fn: x_1326_f() -> FourText { $ret FourText { kind: 7, text: "low-degree Fourier concentration in learning", var: "x" }; }
+$fn: x_1327_f() -> FourText { $ret FourText { kind: 7, text: "randomized smoothing and Fourier analysis of certified robustness", var: "x" }; }
+$fn: x_1328_f() -> FourText { $ret FourText { kind: 7, text: "diffusion models in the frequency domain", var: "x" }; }
+$fn: x_1329_f() -> FourText { $ret FourText { kind: 7, text: "power spectrum of natural images", var: "x" }; }
+
+$export: $all;

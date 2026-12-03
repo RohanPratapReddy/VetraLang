@@ -1,0 +1,69 @@
+$lang: 6;
+# ============================================================================
+# rd1 (discrete/transformations/fft)
+# ============================================================================
+$import: ./t::{ FftText, FftPipe };
+$import: ./bd;
+$import: ../../../../../stdlib/math/core;
+
+$fn: r_13_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(8.0, p[0]); }
+$fn: r_14_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(16.0, p[0]); }
+$fn: r_1_d() -> FftText { $ret FftText { kind: 7, text: "sum_(n=0..N-1) x[n]*W_N**(n*k) for all k costs N**2 complex multiplications of which (N-1)**2 are nontrivial (row 0 and column 0 of the DFT matrix are all ones) and N*(N-1) complex additions", var: "x" }; }
+$fn: r_2_d() -> FftText { $ret FftText { kind: 7, text: "(k1 - k3) + i*(k1 + k2) with k1 = c*(a + b), k2 = a*(d - c), k3 = b*(c + d) (3 real multiplications and 3 real additions when the constants d - c and c + d are precomputed, 5 additions otherwise)", var: "x" }; }
+$fn: r_3_d() -> FftText { $ret FftText { kind: 7, text: "N1*N2 write n = n1 + N1*n2 and k = N2*k1 + k2 (0 <= n1,k1 < N1; 0 <= n2,k2 < N2); exponent n*k/N = n1*k1/N1 + n1*k2/N + n2*k2/N2 modulo 1", var: "x" }; }
+$fn: r_4_d() -> FftText { $ret FftText { kind: 7, text: "sum_(n1=0..N1-1) W_N1**(n1*k1) * ( W_N**(n1*k2) * ( sum_(n2=0..N2-1) x[n1 + N1*n2] * W_N2**(n2*k2) ) ) (N1 DFTs of length N2, N-point twiddle multiplication, N2 DFTs of length N1)", var: "x" }; }
+$fn: r_5_d() -> FftText { $ret FftText { kind: 7, text: "N1*T(N2) + N2*T(N1) + (twiddle products), with (N1 - 1)*(N2 - 1) structurally nontrivial twiddle products W_N**(n1*k2)", var: "x" }; }
+$fn: r_6_d() -> FftText { $ret FftText { kind: 7, text: "r*T(M) + (r - 1)*(M - 1) nontrivial twiddle products + M*T_r (M r-point butterflies); unrolling for N = r**m gives structurally nontrivial twiddle products (r - 1)*m*N/r - (N - 1)", var: "r" }; }
+$fn: r_7_d() -> FftText { $ret FftText { kind: 7, text: "2**m the radix-2 DIT has exactly (N/2)*log2(N) - N + 1 structurally nontrivial twiddle products (those W_M**k with k != 0), verified by recursion", var: "x" }; }
+$fn: r_8_d() -> FftText { $ret FftText { kind: 7, text: "2*T(N/2) + Theta(N) gives T(N) = Theta(N*log N); with the radix-2 constants T(N) = (N/2)*log2(N) complex multiplications and N*log2(N) complex additions at most", var: "x" }; }
+$fn: r_9_d() -> FftText { $ret FftText { kind: 7, text: "2**L >= 2 (verified exactly for N = 2..4096)", var: "x" }; }
+$fn: r_10_d() -> FftText { $ret FftText { kind: 7, text: "2**L >= 8 (verified exactly for N = 8..4096)", var: "x" }; }
+$fn: r_11_d() -> FftText { $ret FftText { kind: 7, text: "2**L >= 4 under count-model (verified exactly by instrumented recursion for N = 4..4096; also equal for the conjugate-pair variant)", var: "x" }; }
+$fn: r_12_d() -> FftText { $ret FftText { kind: 7, text: "N*L - 4*N + 8 real operations saved by split-radix (zero at N = 4, 8 equal totals 16 and 56; 8 at N = 16)", var: "x" }; }
+$fn: r_15_d() -> FftText { $ret FftText { kind: 7, text: "r**m (verified for r = 2, 4, 8, 16); the coefficient of N*L is (r - 1)/(r*log2(r)) = 1/2, 3/8, 7/24, 15/64 for r = 2, 4, 8, 16, so a higher radix lowers the twiddle-product count", var: "x" }; }
+$fn: r_16_d() -> FftText { $ret FftText { kind: 7, text: "5 for radix-2, 4.25 for radix-4 (4-point kernel of 16 additions), 49/12 = 4.0833 for radix-8 with the 56-operation 8-point kernel, 4 for split-radix, and 34/9 = 3.78 for the Johnson-Frigo modified split-radix", var: "x" }; }
+$fn: r_17_d() -> FftText { $ret FftText { kind: 7, text: "16 radix-4 equals split-radix 168", var: "x" }; }
+$fn: r_18_d() -> FftText { $ret FftText { kind: 7, text: "r**m; mixed radix N = r1*r2*...*rs has s stages", var: "x" }; }
+$fn: r_19_d() -> FftText { $ret FftText { kind: 7, text: "4**m (instrumented exact for N = 16..16384; N = 1024: 10248)", var: "x" }; }
+$fn: r_20_d() -> FftText { $ret FftText { kind: 7, text: "4**m (instrumented exact for N = 16..16384; N = 1024: 25944)", var: "x" }; }
+$fn: r_21_d() -> FftText { $ret FftText { kind: 7, text: "4**m, leading coefficient 4.25 (N = 1024: 36192)", var: "x" }; }
+$fn: r_22_d() -> FftText { $ret FftText { kind: 7, text: "8**m (instrumented exact for N = 64..262144 with radix-2 8-point kernels)", var: "x" }; }
+$fn: r_23_d() -> FftText { $ret FftText { kind: 7, text: "8**m (instrumented exact for N = 64..262144)", var: "x" }; }
+$fn: r_24_d() -> FftText { $ret FftText { kind: 7, text: "8**m, leading coefficient 49/12 = 4.0833 (matches the recurrence solution)", var: "x" }; }
+$fn: r_25_d() -> FftText { $ret FftText { kind: 7, text: "16**m (instrumented exact for N = 256..1048576 with radix-2 16-point kernels)", var: "x" }; }
+$fn: r_26_d() -> FftText { $ret FftText { kind: 7, text: "16**m (instrumented exact for N = 256..1048576)", var: "x" }; }
+$fn: r_27_d() -> FftText { $ret FftText { kind: 7, text: "133/32 = 4.156 real operations per N*log2(N) (higher than radix-8 because the 16-point radix-2 kernel is not minimal)", var: "x" }; }
+$fn: r_28_d() -> FftText { $ret FftText { kind: 7, text: "r1*r2*...*rs (any order of the factors) the structurally nontrivial twiddle products number N*sum_(i=1..s)(1 - 1/r_i) - (N - 1) (verified for several factor orders; independent of the order)", var: "x" }; }
+$fn: r_29_d() -> FftText { $ret FftText { kind: 7, text: "140 structurally nontrivial twiddle products", var: "x" }; }
+$fn: r_30_d() -> FftText { $ret FftText { kind: 7, text: "N2*n1 + n2 and k = k1 + N1*k2 (the transposed index map) one gets the DIF equation X[k1 + N1*k2] = sum_(n2) W_N2**(n2*k2) * ( W_N**(n2*k1) * sum_(n1) x[N2*n1 + n2]*W_N1**(n1*k1) )", var: "x" }; }
+$fn: r_31_d() -> FftText { $ret FftText { kind: 7, text: "B_N*(I_2 kron F_(N/2))*Pi_N, with Pi_N the even-odd sort permutation and B_N = [[I, Omega], [I, -Omega]], Omega = diag(1, W_N, ..., W_N**(N/2 - 1)) (verified numerically for N = 16)", var: "x" }; }
+$fn: r_32_d() -> FftText { $ret FftText { kind: 7, text: "(F_N1 kron I_N2) * T * (I_N1 kron F_N2) * Pi, with T = diag(W_N**(n1*k2)) and Pi the stride permutation taking x[n1 + N1*n2] to position n1*N2 + n2 (verified numerically for N1 = 3, N2 = 5)", var: "x" }; }
+$fn: r_33_d() -> FftText { $ret FftText { kind: 7, text: "A_L*A_(L-1)*...*A_1*P_bitrev for N = 2**L, each A_s having exactly 2 nonzeros per row (so one stage costs N complex additions and at most N/2 complex products)", var: "x" }; }
+$fn: r_34_d() -> FftText { $ret FftText { kind: 7, text: "N*R with R the index-reversal permutation (R[n,m] = 1 if n + m = 0 mod N), so F_N**4 = N**2*I (verified for N = 12 and by FFT applied four times)", var: "x" }; }
+$fn: r_35_d() -> FftText { $ret FftText { kind: 7, text: "2*T(N/2) + 5*N (N/2 butterflies of 4 additions plus one 6-operation twiddle product) gives the leading term 5*N*log2(N)", var: "x" }; }
+$fn: r_36_d() -> FftText { $ret FftText { kind: 7, text: "4*T(N/4) + (3*6 + 16)*N/4 = 4*T(N/4) + 8.5*N gives 8.5*N*log4(N) = 4.25*N*log2(N)", var: "x" }; }
+$fn: r_37_d() -> FftText { $ret FftText { kind: 7, text: "8*T(N/8) + (7*6 + 56)*N/8 = 8*T(N/8) + 12.25*N gives 12.25*N*log8(N) = 49/12*N*log2(N) = 4.0833*N*log2(N)", var: "x" }; }
+$fn: r_38_d() -> FftText { $ret FftText { kind: 7, text: "S(N/2) + 2*S(N/4) + 6*N (per index n < N/4: 6 complex additions = 12 plus two 6-operation twiddle products = 12, total 24 per index) gives the leading term 4*N*log2(N) (substitute S = a*N*L: a = 4)", var: "x" }; }
+$fn: r_39_d() -> FftText { $ret FftText { kind: 7, text: "r*T(N/r) + (r - 1)*6*N/r + (N/r)*K_r with K_r the kernel cost, so the leading coefficient is (6*(r - 1) + K_r)/(r*log2(r))", var: "x" }; }
+$fn: r_40_d() -> FftText { $ret FftText { kind: 7, text: "4, K_3 = 16, K_4 = 16, K_5 = 44, K_8 = 56 real operations (instrumented radix-2 kernel for 8)", var: "x" }; }
+$fn: r_41_d() -> FftText { $ret FftText { kind: 7, text: "28/(3*1.58496) = 5.889 (powers of three have a larger coefficient per log2 N)", var: "x" }; }
+$fn: r_42_d() -> FftText { $ret FftText { kind: 7, text: "68/(5*2.32193) = 5.857", var: "x" }; }
+$fn: r_43_d() -> FftText { $ret FftText { kind: 7, text: "sum_(j=0..r-1) W_r**(j*q) * W_N**(j*k) * F_j[k] for q = 0..r-1, k = 0..N/r-1 with F_j the DFT of length N/r of x[r*m + j] (verified for r = 3, 5, 6, 7)", var: "x" }; }
+$fn: r_44_d() -> FftText { $ret FftText { kind: 7, text: "DFT_(N/r) of g_q[n] = W_N**(q*n) * sum_(j=0..r-1) W_r**(j*q) * x[n + j*N/r] (verified for r = 3, 5, 8)", var: "x" }; }
+$fn: r_45_d() -> FftText { $ret FftText { kind: 7, text: "exp(-2*pi*i/3) = -1/2 - i*sqrt(3)/2", var: "x" }; }
+$fn: r_46_d() -> FftText { $ret FftText { kind: 7, text: "DFT_(N/2)(x_even)[k mod N/2] + W_N**k * DFT_(N/2)(x_odd)[k mod N/2] for every k = 0..N-1 (Danielson and Lanczos 1942)", var: "x" }; }
+$fn: r_47_d() -> FftText { $ret FftText { kind: 7, text: "W_(N/2)**m (the squares of the N-th roots of unity are the N/2-th roots, each taken twice)", var: "x" }; }
+$fn: r_48_d() -> FftText { $ret FftText { kind: 7, text: "x(W_N**k) with x(z) = sum_n x[n]*z**n: the DFT evaluates a polynomial at the N-th roots of unity, and the DIT split is x(z) = x_even(z**2) + z*x_odd(z**2)", var: "x" }; }
+$fn: r_49_d() -> FftText { $ret FftText { kind: 7, text: "mixed-radix Cooley-Tukey or Stockham with codelets; 2 N = N1*N2 coprime -> Good-Thomas; 3 large prime factor p -> Rader (length p-1 cyclic convolution, itself smooth-padded or smooth-chosen) or Bluestein; 4 anything else -> Bluestein with power-of-two M >= 2N-1 (about 3 FFTs of length M, i.e. 4 to 8 times a smooth transform of length N); 5 input outside memory or device -> out-of-core four-step or distributed slab/pencil; 6 precision demand beyond the format -> compensated or mixed-precision FFT.", var: "x" }; }
+$fn: r_50_d() -> FftText { $ret FftText { kind: 7, text: "13 to 64 (hard-coded Winograd-type or generic O(p**2) with fused butterflies), Rader from p = 17 when p-1 is smooth, Bluestein otherwise; the crossover is hardware dependent and must be measured.", var: "x" }; }
+$fn: r_51_d() -> FftText { $ret FftText { kind: 7, text: "exp(-i*pi*n**2/N) must be computed with n**2 reduced mod 2N in exact integer arithmetic before the trigonometric call; without the reduction the phase error grows like n**2*eps and destroys all digits for N above about 10**4 in double precision.", var: "x" }; }
+$fn: r_52_d() -> FftText { $ret FftText { kind: 7, text: "N1*N2 as N2 FFTs of length N1 on columns, multiplication by W_N**(n2*k1), N1 FFTs of length N2 on rows, one transposition; cost 5N log2 N flops plus two passes over the data, so two passes beyond cache are enough for N up to cache_lines**2 (checked in pure Python: N1=8, N2=16 matches the direct recursive FFT to 4e-14).", var: "x" }; }
+$fn: r_53_d() -> FftText { $ret FftText { kind: 7, text: "4 to 16 so that each pass reads and writes the array once; passes = ceil(log_R N); the autosort ping-pong buffer doubles workspace but avoids bit reversal, whose strided swaps are the dominant cost beyond the last-level cache.", var: "x" }; }
+$fn: r_54_d() -> FftText { $ret FftText { kind: 7, text: "2**k + 1 arising from Chebyshev grids are prime or nearly prime in many cases; do not run a complex FFT of that length, but embed in a DCT-I of length N (even extension to 2N-2 = 2**(k+1), a power of two), which is exactly the Chebyshev-node transform used by spectral methods.", var: "x" }; }
+$fn: r_55_d() -> FftText { $ret FftText { kind: 7, text: "FFT_lo(x) in single or half precision, form the residual x - IFFT_hi(X0) in high precision, apply FFT_lo on the residual and correct; each pass gains about 3 to 4 decimal digits for FP16 and 6 to 7 for FP32, convergence requires the condition number of the (unitary) DFT, which is 1, so two refinement passes reach double accuracy from FP32.", var: "x" }; }
+$fn: r_56_d() -> FftText { $ret FftText { kind: 7, text: "N1*N2 with N1 = 16 to 64 so that the length-N1 DFTs are dense matrix products with the DFT matrix held in registers; reaches 1.5 to 4 times the throughput of FFT on vector cores in FP16 with error about 1e-3 relative to the input norm and requires scaling to avoid FP16 overflow.", var: "x" }; }
+$fn: r_57_d() -> FftText { $ret FftText { kind: 7, text: "1024, K = 16 this is 1056 against 5120 butterflies in the full FFT, 4.8 times less.", var: "x" }; }
+$fn: r_58_d() -> FftText { $ret FftText { kind: 7, text: "N/2 this is the split-radix output-pruned form and saves one stage of N/2 butterflies.", var: "x" }; }
+$fn: r_59_d() -> FftText { $ret FftText { kind: 7, text: "r*N only interpolates the DTFT, it does not add information; use it for peak interpolation (parabolic or three-point on the main-lobe), not for true resolution, whose limit is 1/(N*dt) of the original record.", var: "x" }; }
+
+$export: $all;

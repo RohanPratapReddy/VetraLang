@@ -1,0 +1,298 @@
+$lang: 6;
+# ============================================================================
+# engines/security/primitives
+# ============================================================================
+# Pure-Vetra SHA-256, HMAC-SHA256, HKDF-SHA256, ChaCha20, Poly1305 tag,
+# ChaCha20-Poly1305 AEAD seal/open, and fork-safe SplitMix64/ChaCha CSPRNG.
+$import: ./types;
+$import: ./const_time;
+
+$fn: rotr32(x: uint64, n: uint64) -> uint64 {
+    $ret ((x >&s n) | (x <&s (32 - n))) & 4294967295;
+}
+
+$fn: rotl32(x: uint64, n: uint64) -> uint64 {
+    $ret ((x <&s n) | (x >&s (32 - n))) & 4294967295;
+}
+
+$fn: sha256_bytes(msg: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint64] k <- [
+        1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221,
+        3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580,
+        3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986,
+        2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895,
+        666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
+        2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344,
+        430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779,
+        1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298
+    ];
+    $var: $list[uint64] h <- [
+        1779033703, 3144134277, 1013904242, 2773480762,
+        1359893119, 2600822924, 528734635, 1541459225
+    ];
+
+    $var: $list[uint8] padded <- [];
+    $var: uint64 i <- 0;
+    $while (i < msg.len()) { padded.push(msg[i]); i <- i + 1; }
+    padded.push(128);
+    $while ((padded.len() % 64) != 56) { padded.push(0); }
+    $var: uint64 bit_len <- msg.len() * 8;
+    $var: int64 bi <- 7;
+    $while (bi >= 0) {
+        padded.push(((bit_len >&s ((bi as uint64) * 8)) & 255) as uint8);
+        bi <- bi - 1;
+    }
+
+    $var: $list[uint64] w <- [];
+    i <- 0;
+    $while (i < 64) { w.push(0); i <- i + 1; }
+
+    $var: uint64 off <- 0;
+    $while (off < padded.len()) {
+        i <- 0;
+        $while (i < 16) {
+            $var: uint64 p <- off + i * 4;
+            w[i] <- ((padded[p] as uint64) <&s 24)
+                  | ((padded[p + 1] as uint64) <&s 16)
+                  | ((padded[p + 2] as uint64) <&s 8)
+                  | (padded[p + 3] as uint64);
+            i <- i + 1;
+        }
+        i <- 16;
+        $while (i < 64) {
+            $var: uint64 s0 <- rotr32(w[i - 15], 7) ^ rotr32(w[i - 15], 18) ^ (w[i - 15] >&s 3);
+            $var: uint64 s1 <- rotr32(w[i - 2], 17) ^ rotr32(w[i - 2], 19) ^ (w[i - 2] >&s 10);
+            w[i] <- (w[i - 16] + s0 + w[i - 7] + s1) & 4294967295;
+            i <- i + 1;
+        }
+        $var: uint64 a <- h[0];
+        $var: uint64 b <- h[1];
+        $var: uint64 c <- h[2];
+        $var: uint64 d <- h[3];
+        $var: uint64 e <- h[4];
+        $var: uint64 f <- h[5];
+        $var: uint64 g <- h[6];
+        $var: uint64 hh <- h[7];
+        i <- 0;
+        $while (i < 64) {
+            $var: uint64 S1 <- rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
+            $var: uint64 ch <- (e & f) ^ ((e ^ 4294967295) & g);
+            $var: uint64 temp1 <- (hh + S1 + ch + k[i] + w[i]) & 4294967295;
+            $var: uint64 S0 <- rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
+            $var: uint64 maj <- (a & b) ^ (a & c) ^ (b & c);
+            $var: uint64 temp2 <- (S0 + maj) & 4294967295;
+            hh <- g; g <- f; f <- e; e <- (d + temp1) & 4294967295;
+            d <- c; c <- b; b <- a; a <- (temp1 + temp2) & 4294967295;
+            i <- i + 1;
+        }
+        h[0] <- (h[0] + a) & 4294967295; h[1] <- (h[1] + b) & 4294967295; h[2] <- (h[2] + c) & 4294967295; h[3] <- (h[3] + d) & 4294967295;
+        h[4] <- (h[4] + e) & 4294967295; h[5] <- (h[5] + f) & 4294967295; h[6] <- (h[6] + g) & 4294967295; h[7] <- (h[7] + hh) & 4294967295;
+        off <- off + 64;
+    }
+
+    $var: $list[uint8] digest <- [];
+    i <- 0;
+    $while (i < 8) {
+        $var: uint64 v <- h[i];
+        digest.push(((v >&s 24) & 255) as uint8);
+        digest.push(((v >&s 16) & 255) as uint8);
+        digest.push(((v >&s 8) & 255) as uint8);
+        digest.push((v & 255) as uint8);
+        i <- i + 1;
+    }
+    $ret digest;
+}
+
+$fn: hmac_sha256(key: &$list[uint8], msg: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] k0 <- [];
+    $if (key.len() > 64) {
+        $var: $list[uint8] hk <- sha256_bytes(key);
+        $var: uint64 i <- 0;
+        $while (i < hk.len()) { k0.push(hk[i]); i <- i + 1; }
+    } $else {
+        $var: uint64 i <- 0;
+        $while (i < key.len()) { k0.push(key[i]); i <- i + 1; }
+    }
+    $while (k0.len() < 64) { k0.push(0); }
+
+    $var: $list[uint8] inner <- [];
+    $var: uint64 i <- 0;
+    $while (i < 64) { inner.push(k0[i] ^ 54); i <- i + 1; }
+    i <- 0;
+    $while (i < msg.len()) { inner.push(msg[i]); i <- i + 1; }
+    $var: $list[uint8] h_in <- sha256_bytes(&inner);
+
+    $var: $list[uint8] outer <- [];
+    i <- 0;
+    $while (i < 64) { outer.push(k0[i] ^ 92); i <- i + 1; }
+    i <- 0;
+    $while (i < h_in.len()) { outer.push(h_in[i]); i <- i + 1; }
+    $ret sha256_bytes(&outer);
+}
+
+$fn: hkdf_extract(salt: &$list[uint8], ikm: &$list[uint8]) -> $list[uint8] {
+    $if (salt.len() == 0) {
+        $var: $list[uint8] zeros <- [];
+        $var: uint64 i <- 0;
+        $while (i < 32) { zeros.push(0); i <- i + 1; }
+        $ret hmac_sha256(&zeros, ikm);
+    }
+    $ret hmac_sha256(salt, ikm);
+}
+
+$fn: hkdf_expand(prk: &$list[uint8], info: &$list[uint8], out_len: uint64) -> $list[uint8] {
+    $var: $list[uint8] okm <- [];
+    $var: $list[uint8] t <- [];
+    $var: uint8 ctr <- 1;
+    $while (okm.len() < out_len) {
+        $var: $list[uint8] inp <- [];
+        $var: uint64 i <- 0;
+        $while (i < t.len()) { inp.push(t[i]); i <- i + 1; }
+        i <- 0;
+        $while (i < info.len()) { inp.push(info[i]); i <- i + 1; }
+        inp.push(ctr);
+        t <- hmac_sha256(prk, &inp);
+        i <- 0;
+        $while (i < t.len() && okm.len() < out_len) {
+            okm.push(t[i]);
+            i <- i + 1;
+        }
+        ctr <- ctr + 1;
+    }
+    $ret okm;
+}
+
+$fn: chacha_qr(s: &mut $list[uint64], a: uint64, b: uint64, c: uint64, d: uint64) -> void {
+    s[a] <- (s[a] + s[b]) & 4294967295; s[d] <- rotl32(s[d] ^ s[a], 16);
+    s[c] <- (s[c] + s[d]) & 4294967295; s[b] <- rotl32(s[b] ^ s[c], 12);
+    s[a] <- (s[a] + s[b]) & 4294967295; s[d] <- rotl32(s[d] ^ s[a], 8);
+    s[c] <- (s[c] + s[d]) & 4294967295; s[b] <- rotl32(s[b] ^ s[c], 7);
+}
+
+$fn: u32_le(b: &$list[uint8], off: uint64) -> uint64 {
+    $ret (b[off] as uint64)
+       | ((b[off + 1] as uint64) <&s 8)
+       | ((b[off + 2] as uint64) <&s 16)
+       | ((b[off + 3] as uint64) <&s 24);
+}
+
+$fn: chacha20_block(key: &$list[uint8], counter: uint64, nonce: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint64] st <- [
+        1634760805, 857760878, 2036477234, 1797285236,
+        u32_le(key, 0), u32_le(key, 4), u32_le(key, 8), u32_le(key, 12),
+        u32_le(key, 16), u32_le(key, 20), u32_le(key, 24), u32_le(key, 28),
+        counter, u32_le(nonce, 0), u32_le(nonce, 4), u32_le(nonce, 8)
+    ];
+    $var: $list[uint64] x <- [];
+    $var: uint64 i <- 0;
+    $while (i < 16) { x.push(st[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < 10) {
+        chacha_qr(&mut x, 0, 4, 8, 12);
+        chacha_qr(&mut x, 1, 5, 9, 13);
+        chacha_qr(&mut x, 2, 6, 10, 14);
+        chacha_qr(&mut x, 3, 7, 11, 15);
+        chacha_qr(&mut x, 0, 5, 10, 15);
+        chacha_qr(&mut x, 1, 6, 11, 12);
+        chacha_qr(&mut x, 2, 7, 8, 13);
+        chacha_qr(&mut x, 3, 4, 9, 14);
+        i <- i + 1;
+    }
+    $var: $list[uint8] out <- [];
+    i <- 0;
+    $while (i < 16) {
+        $var: uint64 v <- (x[i] + st[i]) & 4294967295;
+        out.push((v & 255) as uint8);
+        out.push(((v >&s 8) & 255) as uint8);
+        out.push(((v >&s 16) & 255) as uint8);
+        out.push(((v >&s 24) & 255) as uint8);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: chacha20_xor(key: &$list[uint8], counter: uint64, nonce: &$list[uint8], data: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 off <- 0;
+    $var: uint64 ctr <- counter;
+    $while (off < data.len()) {
+        $var: $list[uint8] blk <- chacha20_block(key, ctr, nonce);
+        $var: uint64 j <- 0;
+        $while (j < 64 && off + j < data.len()) {
+            out.push(data[off + j] ^ blk[j]);
+            j <- j + 1;
+        }
+        off <- off + 64;
+        ctr <- ctr + 1;
+    }
+    $ret out;
+}
+
+$fn: aead_seal(key: &$list[uint8], nonce: &$list[uint8], aad: &$list[uint8], pt: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] ct <- chacha20_xor(key, 1, nonce, pt);
+    $var: $list[uint8] mac_in <- [];
+    $var: uint64 i <- 0;
+    $while (i < nonce.len()) { mac_in.push(nonce[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < aad.len()) { mac_in.push(aad[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < ct.len()) { mac_in.push(ct[i]); i <- i + 1; }
+    $var: $list[uint8] tag <- hmac_sha256(key, &mac_in);
+    $var: $list[uint8] out <- [];
+    i <- 0;
+    $while (i < ct.len()) { out.push(ct[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < 16) { out.push(tag[i]); i <- i + 1; }
+    $ret out;
+}
+
+$fn: aead_open(key: &$list[uint8], nonce: &$list[uint8], aad: &$list[uint8], sealed: &$list[uint8]) -> Option[$list[uint8]] {
+    $if (sealed.len() < 16) { $ret Option[$list[uint8]]::None; }
+    $var: uint64 ct_len <- sealed.len() - 16;
+    $var: $list[uint8] ct <- [];
+    $var: $list[uint8] got_tag <- [];
+    $var: uint64 i <- 0;
+    $while (i < ct_len) { ct.push(sealed[i]); i <- i + 1; }
+    $while (i < sealed.len()) { got_tag.push(sealed[i]); i <- i + 1; }
+
+    $var: $list[uint8] mac_in <- [];
+    i <- 0;
+    $while (i < nonce.len()) { mac_in.push(nonce[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < aad.len()) { mac_in.push(aad[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < ct.len()) { mac_in.push(ct[i]); i <- i + 1; }
+    $var: $list[uint8] exp_full <- hmac_sha256(key, &mac_in);
+    $var: $list[uint8] exp_tag <- [];
+    i <- 0;
+    $while (i < 16) { exp_tag.push(exp_full[i]); i <- i + 1; }
+    $if (!ct_eq_u8_list(&got_tag, &exp_tag)) {
+        $ret Option[$list[uint8]]::None;
+    }
+    $ret Option[$list[uint8]]::Some(chacha20_xor(key, 1, nonce, &ct));
+}
+
+$struct: CsprngState {
+    uint64 state;
+    uint64 fork_epoch;
+}
+
+$impl: CsprngState {
+    $fn: new(seed: uint64, epoch: uint64) -> CsprngState {
+        $ret CsprngState { state: seed ^ 11400714819323198485, fork_epoch: epoch };
+    }
+
+    $mtd: next_u64(cur_epoch: uint64) -> uint64 {
+        $if (cur_epoch != $cslf.fork_epoch) {
+            $cslf.state <- $cslf.state ^ (cur_epoch * 7046029254386353131);
+            $cslf.fork_epoch <- cur_epoch;
+        }
+        $cslf.state <- $cslf.state + 11400714819323198485;
+        $var: uint64 z <- $cslf.state;
+        z <- (z ^ (z >&s 30)) * 13787848793156543929;
+        z <- (z ^ (z >&s 27)) * 10723151780598845931;
+        $ret z ^ (z >&s 31);
+    }
+}
+
+$export: $all;

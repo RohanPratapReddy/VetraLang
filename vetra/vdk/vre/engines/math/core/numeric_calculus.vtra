@@ -1,0 +1,534 @@
+$lang: 6;
+# ============================================================================
+# engines/math/core/numeric_calculus
+# ============================================================================
+# Guarded differentiation (corner/cusp detection + Richardson + complex-step),
+# adaptive Gauss-Kronrod G7/K15, Tanh-Sinh, Romberg, Filon oscillatory quadrature,
+# RK4, Dormand-Prince RK45, BDF1/BDF2 stiff ODE, BVP shooting, Crank-Nicolson PDE,
+# guarded limits, Cauchy contour residues, and 3D vector calculus.
+$import: ./types;
+$import: ../../../vlib/stdlib/math/core;
+
+# --- Complex helpers using math_*_f64 ---
+$fn: c_abs(a: Complex64) -> float64 {
+    $ret math_hypot_f64(a.re, a.im);
+}
+
+$fn: c_exp(a: Complex64) -> Complex64 {
+    $var: float64 r <- math_exp_f64(a.re);
+    $ret Complex64 { re: r * math_cos_f64(a.im), im: r * math_sin_f64(a.im) };
+}
+
+$fn: c_sin(a: Complex64) -> Complex64 {
+    $if (math_abs_f64(a.im) < 1.0e-5) {
+        $var: float64 ch <- 1.0 + 0.5 * a.im * a.im;
+        $ret Complex64 { re: math_sin_f64(a.re) * ch, im: math_cos_f64(a.re) * a.im };
+    }
+    $ret Complex64 {
+        re: math_sin_f64(a.re) * math_cosh_f64(a.im),
+        im: math_cos_f64(a.re) * math_sinh_f64(a.im)
+    };
+}
+
+$fn: c_cos(a: Complex64) -> Complex64 {
+    $if (math_abs_f64(a.im) < 1.0e-5) {
+        $var: float64 ch <- 1.0 + 0.5 * a.im * a.im;
+        $ret Complex64 { re: math_cos_f64(a.re) * ch, im: 0.0 - math_sin_f64(a.re) * a.im };
+    }
+    $ret Complex64 {
+        re: math_cos_f64(a.re) * math_cosh_f64(a.im),
+        im: 0.0 - math_sin_f64(a.re) * math_sinh_f64(a.im)
+    };
+}
+
+$fn: c_ln(a: Complex64) -> Complex64 {
+    $ret Complex64 { re: math_ln_f64(c_abs(a)), im: math_atan2_f64(a.im, a.re) };
+}
+
+# --- Guarded Differentiation ---
+$fn: num_grad_guarded(f: $fn(float64) -> float64, x0: float64, h: float64, eps: float64, delta: float64) -> DiffResult {
+    $var: float64 hh <- h;
+    $if (hh <= 0.0) { hh <- 1.0e-5; }
+    $var: float64 fx0 <- f(x0);
+    $var: float64 g1 <- (fx0 - f(x0 - hh)) / hh;
+    $var: float64 g2 <- (f(x0 + hh) - fx0) / hh;
+    $var: float64 gap <- math_abs_f64(g1 - g2);
+
+    $var: float64 h2 <- hh * 0.5;
+    $var: float64 g1_h <- (fx0 - f(x0 - h2)) / h2;
+    $var: float64 g2_h <- (f(x0 + h2) - fx0) / h2;
+    $var: float64 gap_h <- math_abs_f64(g1_h - g2_h);
+
+    $if (fx0 != fx0 || g1 != g1 || g2 != g2) {
+        $ret DiffResult { value: 0.0 / 0.0, g_left: g1, g_right: g2, gap: gap, err_bound: 1.0e30, status: DiffStatus::Indeterminate };
+    }
+    # Cusp or jump discontinuity: one-sided slopes blow up when h halves
+    $if ((math_abs_f64(g1_h) > 10.0 * math_abs_f64(g1) + 1.0e6) || (math_abs_f64(g2_h) > 10.0 * math_abs_f64(g2) + 1.0e6)) {
+        $ret DiffResult { value: 0.0 / 0.0, g_left: g1_h, g_right: g2_h, gap: gap_h, err_bound: gap_h, status: DiffStatus::CuspOrJump };
+    }
+    # Smooth: left & right agree within eps -> Richardson O(h^4) on central differences
+    $if (gap_h <= eps || gap <= eps) {
+        $var: float64 d_full <- 0.5 * (g1 + g2);
+        $var: float64 d_half <- 0.5 * (g1_h + g2_h);
+        $var: float64 rich <- (4.0 * d_half - d_full) / 3.0;
+        $ret DiffResult { value: rich, g_left: g1_h, g_right: g2_h, gap: gap_h, err_bound: math_abs_f64(d_half - d_full) / 3.0, status: DiffStatus::Smooth };
+    }
+    # Corner (non-differentiable): left & right remain separated > delta
+    $if (gap_h > delta) {
+        $ret DiffResult { value: 0.0 / 0.0, g_left: g1_h, g_right: g2_h, gap: gap_h, err_bound: gap_h, status: DiffStatus::CornerNonDiff };
+    }
+    # Borderline: return mean(g1, g2) with explicit gap as error bound
+    $var: float64 mean_g <- 0.5 * (g1_h + g2_h);
+    $ret DiffResult { value: mean_g, g_left: g1_h, g_right: g2_h, gap: gap_h, err_bound: gap_h, status: DiffStatus::Indeterminate };
+}
+
+$fn: num_grad_complex_step(f: $fn(Complex64) -> Complex64, x0: float64) -> float64 {
+    $var: float64 h <- 1.0e-8;
+    $var: Complex64 res <- f(Complex64 { re: x0, im: h });
+    $ret res.im / h;
+}
+
+$fn: num_grad2_guarded(f: $fn(float64) -> float64, x0: float64, h: float64) -> float64 {
+    $var: float64 hh <- h;
+    $if (hh <= 0.0) { hh <- 1.0e-4; }
+    $ret (f(x0 + hh) - 2.0 * f(x0) + f(x0 - hh)) / (hh * hh);
+}
+
+# --- Gauss-Kronrod G7/K15 Quadrature ---
+$fn: num_quad_gk15(f: $fn(float64) -> float64, a: float64, b: float64) -> QuadResult {
+    $var: $list[float64] xgk <- [
+        0.9914553711208126, 0.9491079123427585, 0.8648644233597691, 0.7415311855993944,
+        0.5860872354676911, 0.4058451513773972, 0.2077849550078985, 0.0
+    ];
+    $var: $list[float64] wgk <- [
+        0.02293532201052922, 0.06309209262997855, 0.1047900103222502, 0.1406532597155259,
+        0.1690047266392679, 0.1903505780647854, 0.2044329400752989, 0.2094821410847278
+    ];
+    $var: $list[float64] wg <- [
+        0.0, 0.1294849661688697, 0.0, 0.2797053914892767,
+        0.0, 0.3818300505051189, 0.0, 0.4179591836734694
+    ];
+    $var: float64 center <- 0.5 * (a + b);
+    $var: float64 half_len <- 0.5 * (b - a);
+    $var: float64 f_center <- f(center);
+    $var: float64 res_g <- f_center * wg[7];
+    $var: float64 res_k <- f_center * wgk[7];
+    $var: uint64 j <- 0;
+    $while (j < 7) {
+        $var: float64 dx <- half_len * xgk[j];
+        $var: float64 fsum <- f(center - dx) + f(center + dx);
+        res_k <- res_k + wgk[j] * fsum;
+        $if ((j % 2) == 1) {
+            res_g <- res_g + wg[j] * fsum;
+        }
+        j <- j + 1;
+    }
+    $var: float64 k_val <- res_k * half_len;
+    $var: float64 g_val <- res_g * half_len;
+    $ret QuadResult { value: k_val, err_bound: math_abs_f64(k_val - g_val), evals: 15, converged: true };
+}
+
+$fn: num_quad_adaptive_rec(f: $fn(float64) -> float64, a: float64, b: float64, tol: float64, depth: uint64) -> QuadResult {
+    $var: QuadResult q <- num_quad_gk15(f, a, b);
+    $if (q.err_bound <= tol || depth == 0) {
+        $ret QuadResult { value: q.value, err_bound: q.err_bound, evals: 15, converged: q.err_bound <= tol };
+    }
+    $var: float64 mid <- 0.5 * (a + b);
+    $var: QuadResult ql <- num_quad_adaptive_rec(f, a, mid, tol * 0.5, depth - 1);
+    $var: QuadResult qr <- num_quad_adaptive_rec(f, mid, b, tol * 0.5, depth - 1);
+    $ret QuadResult {
+        value: ql.value + qr.value,
+        err_bound: ql.err_bound + qr.err_bound,
+        evals: 15 + ql.evals + qr.evals,
+        converged: ql.converged && qr.converged
+    };
+}
+
+$fn: num_quad_adaptive(f: $fn(float64) -> float64, a: float64, b: float64, tol: float64, max_depth: uint64) -> QuadResult {
+    $ret num_quad_adaptive_rec(f, a, b, tol, max_depth);
+}
+
+# --- Tanh-Sinh Double-Exponential Quadrature (for endpoint singularities) ---
+$fn: num_quad_tanh_sinh(f: $fn(float64) -> float64, a: float64, b: float64, n_half: uint64, h: float64) -> QuadResult {
+    $var: float64 mid <- 0.5 * (a + b);
+    $var: float64 half <- 0.5 * (b - a);
+    $var: float64 half_pi <- 0.5 * MATH_PI;
+    $var: float64 sum <- f(mid) * half_pi;
+    $var: uint64 evals <- 1;
+    $var: uint64 k <- 1;
+    $while (k <= n_half) {
+        $var: float64 t <- (k as float64) * h;
+        $var: float64 sh <- math_sinh_f64(t);
+        $var: float64 ch <- math_cosh_f64(t);
+        $var: float64 u <- half_pi * sh;
+        $var: float64 cu <- math_cosh_f64(u);
+        $var: float64 xk <- math_tanh_f64(u);
+        $var: float64 wk <- (half_pi * ch) / (cu * cu);
+        $if (xk < 0.999999999999) {
+            $var: float64 f_plus <- f(mid + half * xk);
+            $var: float64 f_minus <- f(mid - half * xk);
+            sum <- sum + wk * (f_plus + f_minus);
+            evals <- evals + 2;
+        }
+        k <- k + 1;
+    }
+    $var: float64 val <- half * h * sum;
+    $ret QuadResult { value: val, err_bound: h * h, evals: evals, converged: true };
+}
+
+# --- Romberg Quadrature ---
+$fn: num_quad_romberg(f: $fn(float64) -> float64, a: float64, b: float64, max_order: uint64, tol: float64) -> QuadResult {
+    $var: uint64 m <- max_order;
+    $if (m < 2) { m <- 2; }
+    $if (m > 12) { m <- 12; }
+    $var: $list[float64] R <- [];
+    $var: uint64 i <- 0;
+    $while (i < m * m) { R.push(0.0); i <- i + 1; }
+    $var: float64 h <- b - a;
+    R[0] <- 0.5 * h * (f(a) + f(b));
+    $var: uint64 evals <- 2;
+    $var: uint64 n_panels <- 1;
+    i <- 1;
+    $while (i < m) {
+        h <- h * 0.5;
+        $var: float64 sum <- 0.0;
+        $var: uint64 k <- 1;
+        $while (k <= n_panels) {
+            sum <- sum + f(a + ((2 * k - 1) as float64) * h);
+            evals <- evals + 1;
+            k <- k + 1;
+        }
+        R[i * m + 0] <- 0.5 * R[(i - 1) * m + 0] + h * sum;
+        $var: float64 fac <- 4.0;
+        $var: uint64 j <- 1;
+        $while (j <= i) {
+            R[i * m + j] <- R[i * m + j - 1] + (R[i * m + j - 1] - R[(i - 1) * m + j - 1]) / (fac - 1.0);
+            fac <- fac * 4.0;
+            j <- j + 1;
+        }
+        $var: float64 err <- math_abs_f64(R[i * m + i] - R[(i - 1) * m + (i - 1)]);
+        $if (err <= tol && i >= 2) {
+            $ret QuadResult { value: R[i * m + i], err_bound: err, evals: evals, converged: true };
+        }
+        n_panels <- n_panels * 2;
+        i <- i + 1;
+    }
+    $ret QuadResult { value: R[(m - 1) * m + (m - 1)], err_bound: math_abs_f64(R[(m - 1) * m + (m - 1)] - R[(m - 2) * m + (m - 2)]), evals: evals, converged: false };
+}
+
+# --- Filon Oscillatory Quadrature ---
+$fn: num_quad_filon_cos(f: $fn(float64) -> float64, a: float64, b: float64, omega: float64, n_panels: uint64) -> float64 {
+    $var: uint64 n <- n_panels;
+    $if ((n % 2) == 1) { n <- n + 1; }
+    $var: float64 h <- (b - a) / (n as float64);
+    $var: float64 th <- omega * h;
+    $if (math_abs_f64(th) < 1.0e-4) {
+        $ret num_quad_gk15(f, a, b).value;
+    }
+    $var: float64 s <- math_sin_f64(th);
+    $var: float64 c <- math_cos_f64(th);
+    $var: float64 th2 <- th * th;
+    $var: float64 th3 <- th2 * th;
+    $var: float64 alpha <- (th2 + th * s * c - 2.0 * s * s) / th3;
+    $var: float64 beta <- (2.0 * (th * (1.0 + c * c) - 2.0 * s * c)) / th3;
+    $var: float64 gamma <- (4.0 * (s - th * c)) / th3;
+
+    $var: float64 c_even <- 0.5 * (f(a) * math_cos_f64(omega * a) + f(b) * math_cos_f64(omega * b));
+    $var: float64 c_odd <- 0.0;
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $var: float64 x <- a + (i as float64) * h;
+        $var: float64 v <- f(x) * math_cos_f64(omega * x);
+        $if ((i % 2) == 0) { c_even <- c_even + v; }
+        $else { c_odd <- c_odd + v; }
+        i <- i + 1;
+    }
+    $var: float64 end_sin <- f(b) * math_sin_f64(omega * b) - f(a) * math_sin_f64(omega * a);
+    $ret h * (alpha * end_sin + beta * c_even + gamma * c_odd);
+}
+
+$fn: num_quad_filon_sin(f: $fn(float64) -> float64, a: float64, b: float64, omega: float64, n_panels: uint64) -> float64 {
+    $var: uint64 n <- n_panels;
+    $if ((n % 2) == 1) { n <- n + 1; }
+    $var: float64 h <- (b - a) / (n as float64);
+    $var: float64 th <- omega * h;
+    $if (math_abs_f64(th) < 1.0e-4) {
+        $ret 0.0;
+    }
+    $var: float64 s <- math_sin_f64(th);
+    $var: float64 c <- math_cos_f64(th);
+    $var: float64 th2 <- th * th;
+    $var: float64 th3 <- th2 * th;
+    $var: float64 alpha <- (th2 + th * s * c - 2.0 * s * s) / th3;
+    $var: float64 beta <- (2.0 * (th * (1.0 + c * c) - 2.0 * s * c)) / th3;
+    $var: float64 gamma <- (4.0 * (s - th * c)) / th3;
+
+    $var: float64 s_even <- 0.5 * (f(a) * math_sin_f64(omega * a) + f(b) * math_sin_f64(omega * b));
+    $var: float64 s_odd <- 0.0;
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $var: float64 x <- a + (i as float64) * h;
+        $var: float64 v <- f(x) * math_sin_f64(omega * x);
+        $if ((i % 2) == 0) { s_even <- s_even + v; }
+        $else { s_odd <- s_odd + v; }
+        i <- i + 1;
+    }
+    $var: float64 end_cos <- f(a) * math_cos_f64(omega * a) - f(b) * math_cos_f64(omega * b);
+    $ret h * (alpha * end_cos + beta * s_even + gamma * s_odd);
+}
+
+# --- ODE Solvers: RK4, Dormand-Prince RK45, Stiff BDF1/BDF2, BVP Shooting ---
+$fn: num_ode_rk4(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, n_steps: uint64) -> OdeResult {
+    $var: float64 h <- (t1 - t0) / (n_steps as float64);
+    $var: float64 t <- t0;
+    $var: float64 y <- y0;
+    $var: uint64 i <- 0;
+    $while (i < n_steps) {
+        $var: float64 k1 <- f(t, y);
+        $var: float64 k2 <- f(t + 0.5 * h, y + 0.5 * h * k1);
+        $var: float64 k3 <- f(t + 0.5 * h, y + 0.5 * h * k2);
+        $var: float64 k4 <- f(t + h, y + h * k3);
+        y <- y + (h / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4);
+        t <- t + h;
+        i <- i + 1;
+    }
+    $ret OdeResult { y_final: y, err_bound: h * h * h * h, steps: n_steps, converged: true };
+}
+
+$fn: num_ode_rk45(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, tol: float64, max_steps: uint64) -> OdeResult {
+    $var: float64 t <- t0;
+    $var: float64 y <- y0;
+    $var: float64 h <- (t1 - t0) * 0.05;
+    $if (h == 0.0) { $ret OdeResult { y_final: y0, err_bound: 0.0, steps: 0, converged: true }; }
+    $var: uint64 steps <- 0;
+    $var: float64 max_err <- 0.0;
+    $while (t < t1 && steps < max_steps) {
+        $if (t + h > t1) { h <- t1 - t; }
+        $var: float64 k1 <- f(t, y);
+        $var: float64 k2 <- f(t + (1.0/5.0)*h, y + (1.0/5.0)*h*k1);
+        $var: float64 k3 <- f(t + (3.0/10.0)*h, y + h*((3.0/40.0)*k1 + (9.0/40.0)*k2));
+        $var: float64 k4 <- f(t + (4.0/5.0)*h, y + h*((44.0/45.0)*k1 - (56.0/15.0)*k2 + (32.0/9.0)*k3));
+        $var: float64 k5 <- f(t + (8.0/9.0)*h, y + h*((19372.0/6561.0)*k1 - (25360.0/2187.0)*k2 + (64448.0/6561.0)*k3 - (212.0/729.0)*k4));
+        $var: float64 k6 <- f(t + h, y + h*((9017.0/3168.0)*k1 - (355.0/33.0)*k2 + (46732.0/5247.0)*k3 + (49.0/176.0)*k4 - (5103.0/18656.0)*k5));
+        $var: float64 y5 <- y + h*((35.0/384.0)*k1 + (500.0/1113.0)*k3 + (125.0/192.0)*k4 - (2187.0/6784.0)*k5 + (11.0/84.0)*k6);
+        $var: float64 k7 <- f(t + h, y5);
+        $var: float64 y4 <- y + h*((5179.0/57600.0)*k1 + (7571.0/16695.0)*k3 + (393.0/640.0)*k4 - (92097.0/339200.0)*k5 + (187.0/2100.0)*k6 + (1.0/40.0)*k7);
+        $var: float64 err <- math_abs_f64(y5 - y4);
+        $var: float64 scale <- tol * (1.0 + math_abs_f64(y5));
+        $if (err <= scale || h <= 1.0e-12) {
+            t <- t + h;
+            y <- y5;
+            $if (err > max_err) { max_err <- err; }
+        }
+        $if (err > 0.0) {
+            $var: float64 fac <- 0.9 * math_pow_f64(scale / err, 0.2);
+            $if (fac < 0.2) { fac <- 0.2; }
+            $if (fac > 4.0) { fac <- 4.0; }
+            h <- h * fac;
+        } $else {
+            h <- h * 2.0;
+        }
+        steps <- steps + 1;
+    }
+    $ret OdeResult { y_final: y, err_bound: max_err, steps: steps, converged: t >= t1 - 1.0e-12 };
+}
+
+$fn: num_ode_bdf1(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, n_steps: uint64) -> OdeResult {
+    $var: float64 h <- (t1 - t0) / (n_steps as float64);
+    $var: float64 t <- t0;
+    $var: float64 y <- y0;
+    $var: uint64 i <- 0;
+    $while (i < n_steps) {
+        $var: float64 tn <- t + h;
+        $var: float64 yn <- y + h * f(t, y);
+        $var: uint64 it <- 0;
+        $while (it < 10) {
+            $var: float64 fn_v <- f(tn, yn);
+            $var: float64 df_dy <- (f(tn, yn + 1.0e-6) - fn_v) / 1.0e-6;
+            $var: float64 g <- yn - y - h * fn_v;
+            $var: float64 dg <- 1.0 - h * df_dy;
+            $if (math_abs_f64(dg) < 1.0e-14) { $break; }
+            $var: float64 step <- g / dg;
+            yn <- yn - step;
+            $if (math_abs_f64(step) < 1.0e-12) { $break; }
+            it <- it + 1;
+        }
+        y <- yn;
+        t <- tn;
+        i <- i + 1;
+    }
+    $ret OdeResult { y_final: y, err_bound: h, steps: n_steps, converged: true };
+}
+
+$fn: num_ode_bdf2(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, n_steps: uint64) -> OdeResult {
+    $if (n_steps < 2) { $ret num_ode_bdf1(f, t0, y0, t1, n_steps); }
+    $var: float64 h <- (t1 - t0) / (n_steps as float64);
+    $var: float64 y_prev <- y0;
+    $var: float64 y_curr <- num_ode_bdf1(f, t0, y0, t0 + h, 1).y_final;
+    $var: float64 t <- t0 + h;
+    $var: uint64 i <- 1;
+    $while (i < n_steps) {
+        $var: float64 tn <- t + h;
+        $var: float64 yn <- y_curr;
+        $var: uint64 it <- 0;
+        $while (it < 10) {
+            $var: float64 fn_v <- f(tn, yn);
+            $var: float64 df_dy <- (f(tn, yn + 1.0e-6) - fn_v) / 1.0e-6;
+            $var: float64 g <- yn - (4.0/3.0)*y_curr + (1.0/3.0)*y_prev - (2.0/3.0)*h*fn_v;
+            $var: float64 dg <- 1.0 - (2.0/3.0)*h*df_dy;
+            $if (math_abs_f64(dg) < 1.0e-14) { $break; }
+            $var: float64 step <- g / dg;
+            yn <- yn - step;
+            $if (math_abs_f64(step) < 1.0e-12) { $break; }
+            it <- it + 1;
+        }
+        y_prev <- y_curr;
+        y_curr <- yn;
+        t <- tn;
+        i <- i + 1;
+    }
+    $ret OdeResult { y_final: y_curr, err_bound: h * h, steps: n_steps, converged: true };
+}
+
+$fn: num_bvp_shoot_eval(f2: $fn(float64, float64, float64) -> float64, a: float64, alpha: float64, b: float64, slope: float64, n_steps: uint64) -> float64 {
+    $var: float64 h <- (b - a) / (n_steps as float64);
+    $var: float64 x <- a;
+    $var: float64 y <- alpha;
+    $var: float64 v <- slope;
+    $var: uint64 i <- 0;
+    $while (i < n_steps) {
+        $var: float64 k1y <- v;
+        $var: float64 k1v <- f2(x, y, v);
+        $var: float64 k2y <- v + 0.5 * h * k1v;
+        $var: float64 k2v <- f2(x + 0.5 * h, y + 0.5 * h * k1y, k2y);
+        $var: float64 k3y <- v + 0.5 * h * k2v;
+        $var: float64 k3v <- f2(x + 0.5 * h, y + 0.5 * h * k2y, k3y);
+        $var: float64 k4y <- v + h * k3v;
+        $var: float64 k4v <- f2(x + h, y + h * k3y, k4y);
+        y <- y + (h / 6.0) * (k1y + 2.0 * k2y + 2.0 * k3y + k4y);
+        v <- v + (h / 6.0) * (k1v + 2.0 * k2v + 2.0 * k3v + k4v);
+        x <- x + h;
+        i <- i + 1;
+    }
+    $ret y;
+}
+
+$fn: num_bvp_shooting(f2: $fn(float64, float64, float64) -> float64, a: float64, alpha: float64, b: float64, beta: float64, s_lo: float64, s_hi: float64, tol: float64) -> OdeResult {
+    $var: float64 lo <- s_lo;
+    $var: float64 hi <- s_hi;
+    $var: float64 flo <- num_bvp_shoot_eval(f2, a, alpha, b, lo, 64) - beta;
+    $var: uint64 it <- 0;
+    $while (it < 50) {
+        $var: float64 mid <- 0.5 * (lo + hi);
+        $var: float64 fmid <- num_bvp_shoot_eval(f2, a, alpha, b, mid, 64) - beta;
+        $if (math_abs_f64(fmid) <= tol) {
+            $ret OdeResult { y_final: mid, err_bound: math_abs_f64(fmid), steps: it + 1, converged: true };
+        }
+        $if ((flo < 0.0 && fmid < 0.0) || (flo > 0.0 && fmid > 0.0)) {
+            lo <- mid;
+            flo <- fmid;
+        } $else {
+            hi <- mid;
+        }
+        it <- it + 1;
+    }
+    $ret OdeResult { y_final: 0.5 * (lo + hi), err_bound: tol, steps: 50, converged: false };
+}
+
+# --- PDE Solvers: Crank-Nicolson 1D Heat + Explicit 1D Wave ---
+$fn: num_pde_heat_cn(u0: &$list[float64], alpha: float64, dx: float64, dt: float64, n_steps: uint64) -> $list[float64] {
+    $var: uint64 n <- u0.len();
+    $var: $list[float64] u <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { u.push(u0[i]); i <- i + 1; }
+    $if (n < 3) { $ret u; }
+    $var: float64 r <- alpha * dt / (2.0 * dx * dx);
+    $var: uint64 m <- n - 2;
+    $var: $list[float64] cp <- [];
+    $var: $list[float64] dp <- [];
+    i <- 0;
+    $while (i < m) { cp.push(0.0); dp.push(0.0); i <- i + 1; }
+
+    $var: uint64 step <- 0;
+    $while (step < n_steps) {
+        $var: float64 diag <- 1.0 + 2.0 * r;
+        $var: float64 sub <- 0.0 - r;
+        $var: float64 sup <- 0.0 - r;
+        $var: float64 rhs0 <- r * u[0] + (1.0 - 2.0 * r) * u[1] + r * u[2] + r * u[0];
+        cp[0] <- sup / diag;
+        dp[0] <- rhs0 / diag;
+        i <- 1;
+        $while (i < m) {
+            $var: uint64 idx <- i + 1;
+            $var: float64 rhs <- r * u[idx - 1] + (1.0 - 2.0 * r) * u[idx] + r * u[idx + 1];
+            $if (i == m - 1) { rhs <- rhs + r * u[n - 1]; }
+            $var: float64 denom <- diag - sub * cp[i - 1];
+            cp[i] <- sup / denom;
+            dp[i] <- (rhs - sub * dp[i - 1]) / denom;
+            i <- i + 1;
+        }
+        u[n - 2] <- dp[m - 1];
+        $var: int64 back <- (m as int64) - 2;
+        $while (back >= 0) {
+            $var: uint64 bi <- back as uint64;
+            u[bi + 1] <- dp[bi] - cp[bi] * u[bi + 2];
+            back <- back - 1;
+        }
+        step <- step + 1;
+    }
+    $ret u;
+}
+
+# --- Guarded Limits ---
+$fn: num_limit_guarded(f: $fn(float64) -> float64, x0: float64, eps: float64) -> LimitResult {
+    $var: float64 h1 <- 1.0e-3;
+    $var: float64 h2 <- 5.0e-4;
+    $var: float64 l1 <- f(x0 - h1);
+    $var: float64 l2 <- f(x0 - h2);
+    $var: float64 r1 <- f(x0 + h1);
+    $var: float64 r2 <- f(x0 + h2);
+    $var: float64 lv <- 2.0 * l2 - l1;
+    $var: float64 rv <- 2.0 * r2 - r1;
+    $if (math_abs_f64(lv) > 1.0e12 && math_abs_f64(rv) > 1.0e12) {
+        $if (lv > 0.0 && rv > 0.0) { $ret LimitResult { value: 1.0e30, left_val: lv, right_val: rv, err_bound: 1.0e30, status: LimitStatus::DivergesPosInf }; }
+        $if (lv < 0.0 && rv < 0.0) { $ret LimitResult { value: -1.0e30, left_val: lv, right_val: rv, err_bound: 1.0e30, status: LimitStatus::DivergesNegInf }; }
+    }
+    $var: float64 gap <- math_abs_f64(lv - rv);
+    $if (gap > eps) {
+        $ret LimitResult { value: 0.0 / 0.0, left_val: lv, right_val: rv, err_bound: gap, status: LimitStatus::LeftRightDisagree };
+    }
+    $ret LimitResult { value: 0.5 * (lv + rv), left_val: lv, right_val: rv, err_bound: gap, status: LimitStatus::Exists };
+}
+
+# --- Cauchy Contour Residue ---
+$fn: num_residue_cauchy(f: $fn(Complex64) -> Complex64, z0: Complex64, r: float64, n_pts: uint64) -> Complex64 {
+    $var: float64 dth <- (2.0 * MATH_PI) / (n_pts as float64);
+    $var: Complex64 sum <- Complex64 { re: 0.0, im: 0.0 };
+    $var: uint64 k <- 0;
+    $while (k < n_pts) {
+        $var: float64 th <- (k as float64) * dth;
+        $var: Complex64 dz <- Complex64 { re: r * math_cos_f64(th), im: r * math_sin_f64(th) };
+        $var: Complex64 fz <- f(c_add(z0, dz));
+        sum <- c_add(sum, c_mul(fz, dz));
+        k <- k + 1;
+    }
+    $var: float64 inv <- 1.0 / (n_pts as float64);
+    $ret Complex64 { re: sum.re * inv, im: sum.im * inv };
+}
+
+# --- 3D Vector Calculus ---
+$fn: num_div_3d(fx: $fn(float64, float64, float64) -> float64, fy: $fn(float64, float64, float64) -> float64, fz: $fn(float64, float64, float64) -> float64, x: float64, y: float64, z: float64, h: float64) -> float64 {
+    $var: float64 dfx <- (fx(x + h, y, z) - fx(x - h, y, z)) / (2.0 * h);
+    $var: float64 dfy <- (fy(x, y + h, z) - fy(x, y - h, z)) / (2.0 * h);
+    $var: float64 dfz <- (fz(x, y, z + h) - fz(x, y, z - h)) / (2.0 * h);
+    $ret dfx + dfy + dfz;
+}
+
+$fn: num_curl_3d(fx: $fn(float64, float64, float64) -> float64, fy: $fn(float64, float64, float64) -> float64, fz: $fn(float64, float64, float64) -> float64, x: float64, y: float64, z: float64, h: float64) -> $list[float64] {
+    $var: float64 cx <- (fz(x, y + h, z) - fz(x, y - h, z)) / (2.0 * h) - (fy(x, y, z + h) - fy(x, y, z - h)) / (2.0 * h);
+    $var: float64 cy <- (fx(x, y, z + h) - fx(x, y, z - h)) / (2.0 * h) - (fz(x + h, y, z) - fz(x - h, y, z)) / (2.0 * h);
+    $var: float64 cz <- (fy(x + h, y, z) - fy(x - h, y, z)) / (2.0 * h) - (fx(x, y + h, z) - fx(x, y - h, z)) / (2.0 * h);
+    $ret [cx, cy, cz];
+}
+
+$export: $all;

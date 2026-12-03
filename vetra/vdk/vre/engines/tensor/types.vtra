@@ -1,0 +1,60 @@
+$lang: 6;
+# ============================================================================
+# engines/tensor/types
+# ============================================================================
+# Error bands E6200..E6225, E9001..E9059
+
+$enum: TensorError : uint16 {
+    Ok <- 0,
+    ShapeMismatch <- 6200,
+    RankMismatch <- 6201,
+    InvalidAxis <- 6202,
+    InvalidEinsum <- 9001,
+    NonSquareEigen <- 9010
+}
+
+$enum: DType : uint8 {
+    Float64 <- 0,
+    Float32 <- 1,
+    Int64 <- 2
+}
+
+$struct: TensorF64 {
+    $list[float64] data;
+    $list[uint64]  shape;
+    $list[uint64]  strides;
+    uint64         offset;
+}
+
+$impl: TensorF64 {
+    $fn: zeros(rows: uint64, cols: uint64) -> TensorF64 {
+        $var: $list[float64] d <- [];
+        $var: uint64 i <- 0;
+        $while (i < rows * cols) { d.push(0.0); i <- i + 1; }
+        $ret TensorF64 { data: d, shape: [rows, cols], strides: [cols, 1], offset: 0 };
+    }
+
+    $fn: from_2d(rows: uint64, cols: uint64, d: $list[float64]) -> TensorF64 {
+        $ret TensorF64 { data: d, shape: [rows, cols], strides: [cols, 1], offset: 0 };
+    }
+
+    $mtd: at2(r: uint64, c: uint64) -> float64 {
+        $ret $cslf.data[$cslf.offset + r * $cslf.strides[0] + c * $cslf.strides[1]];
+    }
+
+    $mtd: set2(r: uint64, c: uint64, v: float64) -> void {
+        $cslf.data[$cslf.offset + r * $cslf.strides[0] + c * $cslf.strides[1]] <- v;
+    }
+
+    # Zero-copy O(1) transpose view
+    $mtd: view_transpose_2d() -> TensorF64 {
+        $ret TensorF64 {
+            data: $cslf.data,
+            shape: [$cslf.shape[1], $cslf.shape[0]],
+            strides: [$cslf.strides[1], $cslf.strides[0]],
+            offset: $cslf.offset
+        };
+    }
+}
+
+$export: $all;

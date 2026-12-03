@@ -25,4 +25,51 @@ $fn: gx_square(a: float64) -> float64 { $ret a * a; }
 $fn: gx_round(a: float64) -> float64 { $ret math_floor_f64(a + 0.5); }
 $fn: gx_sinc(a: float64) -> float64 { $if (a == 0.0) { $ret 1.0; } $ret math_sin_f64(a) / a; }
 
+$fn: gx_lgamma(a: float64) -> float64 {
+    $if (a < 0.5) {
+        $ret math_ln_f64(MATH_PI) - math_ln_f64(math_abs_f64(math_sin_f64(MATH_PI * a))) - gx_lgamma(1.0 - a);
+    }
+    $var: float64 z <- a - 1.0;
+    $var: float64 x <- 0.99999999999980993;
+    x <- x + 676.5203681218851 / (z + 1.0);
+    x <- x - 1259.1392167224028 / (z + 2.0);
+    x <- x + 771.32342877765313 / (z + 3.0);
+    x <- x - 176.61502916214059 / (z + 4.0);
+    x <- x + 12.507343278686905 / (z + 5.0);
+    x <- x - 0.13857109526572012 / (z + 6.0);
+    x <- x + 0.0000099843695780195716 / (z + 7.0);
+    x <- x + 0.00000015056327351493116 / (z + 8.0);
+    $var: float64 t <- z + 7.5;
+    $ret 0.5 * math_ln_f64(2.0 * MATH_PI) + (z + 0.5) * math_ln_f64(t) - t + math_ln_f64(x);
+}
+
+$fn: gx_gamma(a: float64) -> float64 {
+    $if (a < 0.5) {
+        $ret MATH_PI / (math_sin_f64(MATH_PI * a) * math_exp_f64(gx_lgamma(1.0 - a)));
+    }
+    $ret math_exp_f64(gx_lgamma(a));
+}
+
+$fn: gx_erf(a: float64) -> float64 {
+    $var: float64 sgn <- 1.0;
+    $var: float64 x <- a;
+    $if (x < 0.0) { sgn <- -1.0; x <- 0.0 - x; }
+    $var: float64 t <- 1.0 / (1.0 + 0.3275911 * x);
+    $var: float64 y <- 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * math_exp_f64(0.0 - x * x);
+    $ret sgn * y;
+}
+
+$fn: gx_erfc(a: float64) -> float64 {
+    $ret 1.0 - gx_erf(a);
+}
+
+$fn: gx_binom(n: float64, k: float64) -> float64 {
+    $if (k < 0.0 || k > n) { $ret 0.0; }
+    $ret math_exp_f64(gx_lgamma(n + 1.0) - gx_lgamma(k + 1.0) - gx_lgamma(n - k + 1.0));
+}
+
+$fn: gx_beta(a: float64, b: float64) -> float64 {
+    $ret math_exp_f64(gx_lgamma(a) + gx_lgamma(b) - gx_lgamma(a + b));
+}
+
 $export: $all;

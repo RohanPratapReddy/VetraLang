@@ -1,0 +1,226 @@
+$lang: 6;
+# ============================================================================
+# rd1 (discrete/transformations/fft2d-nd)
+# ============================================================================
+$import: ./t::{ FftndText, FftndPipe };
+$import: ./bd;
+$import: ../../../../../stdlib/math/core;
+
+$fn: r_25_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_conj_1(gs_dft2_1(gs_conj_1(p[2]))) / (p[0] * p[1])); }
+$fn: r_42_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((1.0 / (p[2] * p[3])) * gs_conj_1(p[0])) * p[4]) * gs_conj_1(p[1])); }
+$fn: r_50_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(gs_det_1(p[0]), p[3]) * math_pow_f64(gs_det_1(p[1]), p[2])); }
+$fn: r_53_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64((p[1] * p[2]), 2.0) * p[0]); }
+$fn: r_104_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_mean_1(p[0]) * gs_mean_1(p[1])); }
+$fn: r_140_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] + p[1]); }
+$fn: r_192_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(p[2], (math_pow_f64(p[0], (0.0 - p[1])) * x)); }
+$fn: r_201_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - x); }
+$fn: r_1_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(m=0..M-1) sum_(n=0..N-1) x[m,n]*e**(-2*pi*i*(m*k/M + n*l/N)), k = 0..M-1, l = 0..N-1 (x an MxN complex array, M and N >= 1)", var: "x" }; }
+$fn: r_2_d() -> FftndText { $ret FftndText { kind: 7, text: "(1/(M*N))*sum_(k=0..M-1) sum_(l=0..N-1) X[k,l]*e**(2*pi*i*(m*k/M + n*l/N)), m = 0..M-1, n = 0..N-1", var: "x" }; }
+$fn: r_3_d() -> FftndText { $ret FftndText { kind: 7, text: "(1/sqrt(M*N))*sum_(m,n) x[m,n]*e**(-2*pi*i*(m*k/M + n*l/N)) with inverse x[m,n] = (1/sqrt(M*N))*sum_(k,l) X_u[k,l]*e**(2*pi*i*(m*k/M + n*l/N))", var: "x" }; }
+$fn: r_4_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(m,n) x[m,n]*W_M**(m*k)*W_N**(n*l) with W_M = e**(-2*pi*i/M) and W_N = e**(-2*pi*i/N)", var: "x" }; }
+$fn: r_5_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(m,n) x[m,n]*e**(+2*pi*i*(m*k/M + n*l/N)) = X[-k mod M, -l mod N] = M*N*IDFT2(x)[k,l]", var: "x" }; }
+$fn: r_6_d() -> FftndText { $ret FftndText { kind: 7, text: "(2*pi*k/M, 2*pi*l/N) rad/sample, bins k and k - M (and l and l - N) coincide; in cycles per pixel (k/M, l/N)", var: "x" }; }
+$fn: r_7_d() -> FftndText { $ret FftndText { kind: 7, text: "(k/(M*dy), l/(N*dx)) for sample spacings dy along axis 0 and dx along axis 1; bin spacing 1/(M*dy) and 1/(N*dx)", var: "x" }; }
+$fn: r_8_d() -> FftndText { $ret FftndText { kind: 7, text: "1D DFT of length N of that row; a Mx1 array reduces to the 1D DFT of the column; an 1x1 array is its own transform", var: "x" }; }
+$fn: r_9_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(m,n) x[m,n] = M*N*mean(x)", var: "x" }; }
+$fn: r_10_d() -> FftndText { $ret FftndText { kind: 7, text: "M*N*x[0,0], and more generally sum_(k,l) X[k,l]*W_M**(-m0*k)*W_N**(-n0*l) = M*N*x[m0,n0]", var: "x" }; }
+$fn: r_11_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(m=-M/2..M/2-1) sum_(n=-N/2..N/2-1) x[m,n]*e**(-2*pi*i*(m*k/M + n*l/N)) with k in -M/2..M/2-1, l in -N/2..N/2-1 (M and N even), the index set of fftshift", var: "x" }; }
+$fn: r_12_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(m,n) x[m,n]*e**(-2*pi*i*((m+1/2)*k/M + (n+1/2)*l/N)) = e**(-i*pi*(k/M + l/N))*X[k,l]", var: "x" }; }
+$fn: r_13_d() -> FftndText { $ret FftndText { kind: 7, text: "2P+1 and N = 2Q+1 the symmetric index range m in -P..P, n in -Q..Q has DC at the exact centre and fftshift/ifftshift put it at index (P,Q)", var: "x" }; }
+$fn: r_14_d() -> FftndText { $ret FftndText { kind: 7, text: "x[-m mod M, -n mod N]; F_(MxN)**4 = (M*N)**2 * I", var: "x" }; }
+$fn: r_15_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(a=0..A-1) sum_(b=0..B-1) sum_(c=0..C-1) x[a,b,c]*e**(-2*pi*i*(a*k/A + b*l/B + c*j/C)) for an AxBxC array", var: "x" }; }
+$fn: r_16_d() -> FftndText { $ret FftndText { kind: 7, text: "(1/(A*B*C))*sum_(k,l,j) X[k,l,j]*e**(2*pi*i*(a*k/A + b*l/B + c*j/C))", var: "x" }; }
+$fn: r_17_d() -> FftndText { $ret FftndText { kind: 7, text: "sum of all voxels = A*B*C*mean(x)", var: "x" }; }
+$fn: r_18_d() -> FftndText { $ret FftndText { kind: 7, text: "conj(X[-k mod A, -l mod B, -j mod C]); independent real degrees of freedom A*B*C", var: "x" }; }
+$fn: r_19_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(n_1=0..N_1-1) ... sum_(n_d=0..N_d-1) x[n_1..n_d]*exp(-2*pi*i*sum_(r=1..d) n_r*k_r/N_r), shape (N_1,...,N_d), total size N = N_1*...*N_d", var: "x" }; }
+$fn: r_20_d() -> FftndText { $ret FftndText { kind: 7, text: "(1/N)*sum_k X[k]*exp(2*pi*i*sum_(r=1..d) n_r*k_r/N_r) with N = prod_(r) N_r", var: "x" }; }
+$fn: r_21_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_n x[n]*e**(-2*pi*i*<n/N, k>) with the pairing <n/N,k> = sum_r n_r*k_r/N_r (division componentwise)", var: "x" }; }
+$fn: r_22_d() -> FftndText { $ret FftndText { kind: 7, text: "(F_(N_1) kron F_(N_2) kron ... kron F_(N_d)) vec(x) for row-major order (last index fastest)", var: "x" }; }
+$fn: r_23_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_n x[n] and sum_k X[k] = N*x[0..0] for every d", var: "x" }; }
+$fn: r_24_d() -> FftndText { $ret FftndText { kind: 7, text: "conj(X[-k mod N]) (componentwise negation modulo the axis lengths) in every dimension d", var: "x" }; }
+$fn: r_26_d() -> FftndText { $ret FftndText { kind: 7, text: "DFT2(X)[-m mod M, -n mod N]/(M*N), the forward algorithm on index-reversed output", var: "x" }; }
+$fn: r_27_d() -> FftndText { $ret FftndText { kind: 7, text: "swap(DFT2(swap(X)))/(M*N) where swap(z) = i*conj(z) (exchanges real and imaginary parts)", var: "x" }; }
+$fn: r_28_d() -> FftndText { $ret FftndText { kind: 7, text: "(1/(M*N))*(conj(F_M) kron conj(F_N)) = (F_M**(-1)) kron (F_N**(-1))", var: "x" }; }
+$fn: r_29_d() -> FftndText { $ret FftndText { kind: 7, text: "x for every shape; proof by the orthogonality sum_(k=0..N_r-1) e**(2*pi*i*k*(n-n')/N_r) = N_r*delta[n-n' mod N_r] applied on each axis", var: "x" }; }
+$fn: r_30_d() -> FftndText { $ret FftndText { kind: 7, text: "\"backward\" (default), \"ortho\" (1/sqrt(N) both ways, unitary) or \"forward\" (1/N on the forward transform), N the product of the transformed lengths", var: "x" }; }
+$fn: r_31_d() -> FftndText { $ret FftndText { kind: 7, text: "-1, FFTW_BACKWARD = +1; unnormalised", var: "x" }; }
+$fn: r_32_d() -> FftndText { $ret FftndText { kind: 7, text: "e**(-2*pi*i*m*k/M) * e**(-2*pi*i*n*l/N), so the 2D DFT kernel is a product of 1D kernels", var: "x" }; }
+$fn: r_33_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(m=0..M-1) W_M**(m*k) * ( sum_(n=0..N-1) x[m,n]*W_N**(n*l) ), the inner sums are the 1D DFTs of the rows, the outer sums the 1D DFTs of the columns of the intermediate array", var: "x" }; }
+$fn: r_34_d() -> FftndText { $ret FftndText { kind: 7, text: "X[k,l] = A[k]*B[l] with A = DFT_M(a), B = DFT_N(b) (a rank-one array has a rank-one 2D spectrum)", var: "x" }; }
+$fn: r_35_d() -> FftndText { $ret FftndText { kind: 7, text: "X[k] = A_1[k_1]*...*A_d[k_d]", var: "x" }; }
+$fn: r_36_d() -> FftndText { $ret FftndText { kind: 7, text: "X = sum_(r=1..R) A_r (outer) B_r, so an array of rank R has a 2D spectrum of the same rank R", var: "x" }; }
+$fn: r_37_d() -> FftndText { $ret FftndText { kind: 7, text: "rank(x) as matrices because X = F_M x F_N with F_M and F_N invertible", var: "x" }; }
+$fn: r_38_d() -> FftndText { $ret FftndText { kind: 7, text: "sqrt(M*N)*||x||_F (Parseval for the 2D DFT)", var: "x" }; }
+$fn: r_39_d() -> FftndText { $ret FftndText { kind: 7, text: "(1/N)*sum_l Y[m,l]*W_N**(-n*l) inverts the row-only transform", var: "x" }; }
+$fn: r_40_d() -> FftndText { $ret FftndText { kind: 7, text: "p[m]*q[n] equals 1D filtering of all columns with p followed by 1D filtering of all rows with q", var: "x" }; }
+$fn: r_41_d() -> FftndText { $ret FftndText { kind: 7, text: "F_M * x * F_N (F_M the MxM DFT matrix with entries W_M**(k*m), F_N likewise; both symmetric so F_N**T = F_N)", var: "x" }; }
+$fn: r_43_d() -> FftndText { $ret FftndText { kind: 7, text: "(F_M kron F_N) vec_r(x), where vec_r stacks the rows of the array one after another (verified for several shapes)", var: "x" }; }
+$fn: r_44_d() -> FftndText { $ret FftndText { kind: 7, text: "(F_N kron F_M) vec_c(x), the order of the Kronecker factors is reversed because the first index runs fastest", var: "x" }; }
+$fn: r_45_d() -> FftndText { $ret FftndText { kind: 7, text: "(B**T kron A) vec_c(X) for conformable matrices; the 2D DFT is the case A = F_M, B = F_N", var: "x" }; }
+$fn: r_46_d() -> FftndText { $ret FftndText { kind: 7, text: "(A*C) kron (B*D); this gives the factorisation F_M kron F_N = (F_M kron I_N)(I_M kron F_N)", var: "x" }; }
+$fn: r_47_d() -> FftndText { $ret FftndText { kind: 7, text: "P_(M,N) (B kron A) P_(N,M)**T for A of size MxM and B of size NxN with P the stride permutation matrix, relating the two vectorisation orders", var: "x" }; }
+$fn: r_48_d() -> FftndText { $ret FftndText { kind: 7, text: "A**(-1) kron B**(-1)", var: "x" }; }
+$fn: r_49_d() -> FftndText { $ret FftndText { kind: 7, text: "F_M kron F_N and conj(F_M kron F_N) = conj(F_M) kron conj(F_N)", var: "x" }; }
+$fn: r_51_d() -> FftndText { $ret FftndText { kind: 7, text: "tr(F_M)*tr(F_N) with tr(F_N) = sum_(k=0..N-1) e**(-2*pi*i*k**2/N), a quadratic Gauss sum", var: "x" }; }
+$fn: r_52_d() -> FftndText { $ret FftndText { kind: 7, text: "(M*N) times the permutation matrix of the reflection (m,n) -> (-m, -n) (mod M, N)", var: "x" }; }
+$fn: r_54_d() -> FftndText { $ret FftndText { kind: 7, text: "gcd(M,2)*gcd(N,2) bins satisfy 2k = 0 mod M and 2l = 0 mod N (1, 2 or 4 bins, namely DC and the Nyquist bins of even axes)", var: "x" }; }
+$fn: r_55_d() -> FftndText { $ret FftndText { kind: 7, text: "IFFT2(FFT2(b)/FFT2(c)) when no eigenvalue DFT2(c)[k,l] vanishes", var: "x" }; }
+$fn: r_56_d() -> FftndText { $ret FftndText { kind: 7, text: "product_(k,l) DFT2(c)[k,l]", var: "x" }; }
+$fn: r_57_d() -> FftndText { $ret FftndText { kind: 7, text: "M*C(N) + N*C(M) with C(L) the cost of one length-L FFT; for power-of-two sizes C(L) = O(L*log L) so the total is O(M*N*log(M*N))", var: "x" }; }
+$fn: r_58_d() -> FftndText { $ret FftndText { kind: 7, text: "M*N*log2(M*N) for radix-2 lengths", var: "x" }; }
+$fn: r_59_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(a,b in {0,1}) (-1)**(a*i + b*j) * W_M**(a*k) * W_N**(b*l) * F_ab[k,l] with F_ab the DFT2 of the subarray x[2m+a,2n+b] (0 <= k < M/2, 0 <= l < N/2, i,j in {0,1}; verified against the direct 2D DFT)", var: "x" }; }
+$fn: r_60_d() -> FftndText { $ret FftndText { kind: 7, text: "F_00, T_01 = W_N**l * F_01, T_10 = W_M**k * F_10, T_11 = W_M**k * W_N**l * F_11 the four outputs are T_00 + T_01 + T_10 + T_11, T_00 - T_01 + T_10 - T_11, T_00 + T_01 - T_10 - T_11, T_00 - T_01 - T_10 + T_11", var: "x" }; }
+$fn: r_61_d() -> FftndText { $ret FftndText { kind: 7, text: "2: 3/4; d = 3: 7/12; d = 4: 15/32 (d = 2 and d = 3 checked for N = 4 to 32)", var: "x" }; }
+$fn: r_62_d() -> FftndText { $ret FftndText { kind: 7, text: "Z[z]/(z**N + 1) (or Q[z]/(z**N+1)); polynomials of degree < N with the reduction z**N = -1 (negacyclic wrap)", var: "x" }; }
+$fn: r_63_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(m=0..N-1) a_m(z) * z**(2*m*k) mod (z**N + 1), k = 0..N-1 (N a power of two; the DFT of length N over R_N with the root z**2)", var: "x" }; }
+$fn: r_64_d() -> FftndText { $ret FftndText { kind: 7, text: "(1/N)*sum_(k=0..N-1) A_k(z)*z**(-2*m*k) mod (z**N+1) with z**(-1) = -z**(N-1); the factor 1/N is the only division", var: "z" }; }
+$fn: r_65_d() -> FftndText { $ret FftndText { kind: 7, text: "N for j = 0 mod N and 0 otherwise in R_N (holds because 1 - z**(2j) is invertible in the field Q(zeta_(2N)) for j not 0 mod N)", var: "x" }; }
+$fn: r_66_d() -> FftndText { $ret FftndText { kind: 7, text: "(z**p - 1)/(z - 1) the polynomial transform of length p with root z exists as well (Nussbaumer and Quandalle 1978); z**p = 1 and z is a primitive p-th root in that ring", var: "x" }; }
+$fn: r_67_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_n x[m,n]*z**n, a 2D cyclic convolution is a convolution over m of polynomials taken mod z**N - 1", var: "x" }; }
+$fn: r_68_d() -> FftndText { $ret FftndText { kind: 7, text: "(z**(N/2) - 1)*(z**(N/2) + 1) by the Chinese remainder theorem, giving a cyclic problem of half width and a negacyclic problem of half width", var: "z" }; }
+$fn: r_69_d() -> FftndText { $ret FftndText { kind: 7, text: "N1*N2 with gcd(N1, N2) = 1; the cyclic group Z_N is isomorphic to Z_N1 x Z_N2 by the Chinese remainder theorem (the isomorphism n -> (n mod N1, n mod N2))", var: "x" }; }
+$fn: r_70_d() -> FftndText { $ret FftndText { kind: 7, text: "(N2*n1 + N1*n2) mod N for n1 in Z_N1, n2 in Z_N2", var: "n" }; }
+$fn: r_71_d() -> FftndText { $ret FftndText { kind: 7, text: "x[(N2*n1 + N1*n2) mod N] the 1D DFT of length N satisfies X[CRT(k1,k2)] = DFT2(x2)[k1,k2], a pure 2D DFT of size N1xN2 without twiddle factors (verified for 3x4, 4x5, 5x3, 3x8)", var: "x" }; }
+$fn: r_72_d() -> FftndText { $ret FftndText { kind: 7, text: "W_N1**(n1*k)*W_N2**(n2*k) since W_N**(N2) = W_N1 and W_N**(N1) = W_N2, and k mod N1 = k1, k mod N2 = k2", var: "k" }; }
+$fn: r_73_d() -> FftndText { $ret FftndText { kind: 7, text: "N1*...*Nr with pairwise coprime factors gives an r-dimensional DFT without twiddles", var: "x" }; }
+$fn: r_74_d() -> FftndText { $ret FftndText { kind: 7, text: "Q**T*(F_N1 kron F_N2)*P for permutation matrices P (input Ruritanian map) and Q (output CRT map)", var: "x" }; }
+$fn: r_75_d() -> FftndText { $ret FftndText { kind: 7, text: "N2 = 2 the 2x2 array has no equivalent 1D length-4 DFT because Z_4 is not isomorphic to Z_2 x Z_2", var: "x" }; }
+$fn: r_76_d() -> FftndText { $ret FftndText { kind: 7, text: "1 can be computed as a 1D DFT of length MN of the Ruritanian-rearranged data, and vice versa", var: "x" }; }
+$fn: r_77_d() -> FftndText { $ret FftndText { kind: 7, text: "1 the 1D circular convolution of length N1*N2 equals the 2D circular convolution N1xN2 under the same Ruritanian map n -> (n mod N1, n mod N2) (verified for 3x4, 4x5, 5x3, 3x8)", var: "x" }; }
+$fn: r_78_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(a1,a2) x2[a1,a2]*h2[(n1-a1) mod N1, (n2-a2) mod N2] with x2 and h2 the rearranged arrays", var: "x" }; }
+$fn: r_79_d() -> FftndText { $ret FftndText { kind: 7, text: "N2 = 2 and x = [x0,x1,x2,x3], rearranging by n = 2*n1+n2 does not turn the cyclic convolution of length 4 into the 2x2 cyclic convolution (checked on random data)", var: "x" }; }
+$fn: r_80_d() -> FftndText { $ret FftndText { kind: 7, text: "C[x]/(x**N - 1) is isomorphic to C[Z_N1] tensor C[Z_N2] exactly when gcd(N1,N2) = 1, the algebraic reason behind both theorems", var: "x" }; }
+$fn: r_81_d() -> FftndText { $ret FftndText { kind: 7, text: "N2*n1 + n2 and k = k1 + N1*k2 with n1,k1 in 0..N1-1 and n2,k2 in 0..N2-1 (any factorisation N = N1*N2)", var: "n" }; }
+$fn: r_82_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(n2=0..N2-1) W_N2**(n2*k2) * W_N**(n2*k1) * ( sum_(n1=0..N1-1) x[N2*n1 + n2]*W_N1**(n1*k1) ) (verified for coprime and non-coprime factor pairs)", var: "x" }; }
+$fn: r_83_d() -> FftndText { $ret FftndText { kind: 7, text: "n1 + N1*n2 and k = N2*k1 + k2 gives the dual algorithm", var: "n" }; }
+$fn: r_84_d() -> FftndText { $ret FftndText { kind: 7, text: "A*(n1,n2)**T mod N with integer matrix A; the 1D to 2D maps above are the cases A = (N2, N1) (Ruritanian) and A = (N2, 1) (Cooley-Tukey)", var: "n" }; }
+$fn: r_85_d() -> FftndText { $ret FftndText { kind: 7, text: "g > 1 the Good-Thomas isomorphism Z_N = Z_N1 x Z_N2 fails (Z_4 is not Z_2 x Z_2), so twiddle factors or partial-CRT index maps are required (Burrus 1977)", var: "x" }; }
+$fn: r_86_d() -> FftndText { $ret FftndText { kind: 7, text: "n_1*N_2*...*N_d + ... + n_d, frequencies likewise; the nD DFT of the flat array is not the 1D DFT of the flat array", var: "x" }; }
+$fn: r_87_d() -> FftndText { $ret FftndText { kind: 7, text: "e**(-2*pi*i/M), W_N = e**(-2*pi*i/N), all properties verified numerically on 4x4, 4x6, 5x5 (and 3x4x5 in 3D) unless marked as standard.", var: "x" }; }
+$fn: r_88_d() -> FftndText { $ret FftndText { kind: 7, text: "0 mod M and 2l = 0 mod N are self-conjugate and therefore real", var: "x" }; }
+$fn: r_89_d() -> FftndText { $ret FftndText { kind: 7, text: "gcd(M,2)*gcd(N,2) of them", var: "s" }; }
+$fn: r_90_d() -> FftndText { $ret FftndText { kind: 7, text: "gcd(M,2)*gcd(N,2) (for example 4x4: 10, 4x6: 14, 5x5: 13, 3x4: 7, all counted by brute force)", var: "x" }; }
+$fn: r_91_d() -> FftndText { $ret FftndText { kind: 7, text: "x[-m,n] (even about the row axis) has X real and even in k; x[m,n] = x[-m,-n] (centrosymmetric) has X real; these are the 2D analogues of the four symmetry classes of the 1D DFT", var: "x" }; }
+$fn: r_92_d() -> FftndText { $ret FftndText { kind: 7, text: "x[n,-m] (N = M, rotation invariance by 90 degrees) implies X[k,l] = X[l,-k], so X has the same 4-fold symmetry", var: "x" }; }
+$fn: r_93_d() -> FftndText { $ret FftndText { kind: 7, text: "conj(X[(-k) mod M, N-l]) for l = N//2+1..N-1", var: "x" }; }
+$fn: r_94_d() -> FftndText { $ret FftndText { kind: 7, text: "2*M*(N//2+1) reals, equal to M*N + 2*M reals for even N and M*N + M for odd N, a small overhead over the M*N independent real numbers", var: "x" }; }
+$fn: r_95_d() -> FftndText { $ret FftndText { kind: 7, text: "(1/(M*N))*sum_(k=0..M-1) ( abs(X[k,0])**2 + 2*sum_(l=1..(N-1)//2) abs(X[k,l])**2 + [N even] abs(X[k,N/2])**2 )", var: "x" }; }
+$fn: r_96_d() -> FftndText { $ret FftndText { kind: 7, text: "a + i*b (a, b real) one FFT2 yields A[k,l] = (Z[k,l] + conj(Z[-k,-l]))/2 and B[k,l] = (Z[k,l] - conj(Z[-k,-l]))/(2*i) (verified on 4x4, 4x6, 5x5, 3x4, 6x4)", var: "x" }; }
+$fn: r_97_d() -> FftndText { $ret FftndText { kind: 7, text: "x[m,2n] + i*x[m,2n+1] (N even), transform to Z (M x N/2), and with E[k,l] = (Z[k,l] + conj(Z[-k,-l]))/2, O[k,l] = (Z[k,l] - conj(Z[-k,-l]))/(2*i) obtain X[k,l] = E[k,l mod N/2] + W_N**l*O[k,l mod N/2] for l = 0..N/2 (verified for 4x8)", var: "x" }; }
+$fn: r_98_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(m,n) x[m,n]*cos(2*pi*(m*k/M + n*l/N)) and Im X[k,l] = -sum_(m,n) x[m,n]*sin(2*pi*(m*k/M + n*l/N)) (checked on 5x6)", var: "x" }; }
+$fn: r_99_d() -> FftndText { $ret FftndText { kind: 7, text: "x[(m - floor(M/2)) mod M, (n - floor(N/2)) mod N], a circular roll by floor(M/2) and floor(N/2) (moves DC to index (floor(M/2), floor(N/2)))", var: "x" }; }
+$fn: r_100_d() -> FftndText { $ret FftndText { kind: 7, text: "x[(m + floor(M/2)) mod M, (n + floor(N/2)) mod N], the inverse roll by -floor(M/2), -floor(N/2) (verified: fftshift and ifftshift are inverse for all sizes)", var: "x" }; }
+$fn: r_101_d() -> FftndText { $ret FftndText { kind: 7, text: "2*pi*k/M and phi = 2*pi*l/N. All responses below were checked numerically against the direct DFT of the padded kernel.", var: "x" }; }
+$fn: r_102_d() -> FftndText { $ret FftndText { kind: 7, text: "w_M[m]*w_N[n] with 1D windows per axis; the 2D window spectrum is W2[k,l] = W_M[k]*W_N[l]", var: "x" }; }
+$fn: r_103_d() -> FftndText { $ret FftndText { kind: 7, text: "(1/4)*(1 - cos(2*pi*m/M))*(1 - cos(2*pi*n/N)) has exactly nine nonzero DFT bins: M*N/4 at (0,0), -M*N/8 at (+-1,0) and (0,+-1), and M*N/16 at (+-1,+-1) (checked 8x6)", var: "x" }; }
+$fn: r_105_d() -> FftndText { $ret FftndText { kind: 7, text: "M*N*sum(w2**2)/(sum(w2))**2 = ENBW_M*ENBW_N exactly (units bins squared; checked for Hann, Hamming, Blackman)", var: "x" }; }
+$fn: r_106_d() -> FftndText { $ret FftndText { kind: 7, text: "W_M[k]*sum(w_N), so leakage along the frequency axes equals the 1D window leakage; off-axis leakage is the product of the two 1D sidelobe levels", var: "x" }; }
+$fn: r_107_d() -> FftndText { $ret FftndText { kind: 7, text: "w_beta1[m]*w_beta2[n] with I_0 windows; the sidelobe level is set per axis by beta", var: "x" }; }
+$fn: r_108_d() -> FftndText { $ret FftndText { kind: 7, text: "w1(r/R) for r = sqrt(m**2 + n**2) <= R (centred coordinates) and 0 beyond, with w1 a 1D window defined on 0 <= t <= 1", var: "x" }; }
+$fn: r_109_d() -> FftndText { $ret FftndText { kind: 7, text: "cos(pi*r/(2*R))**2 = (1 + cos(pi*r/R))/2 for r <= R", var: "x" }; }
+$fn: r_110_d() -> FftndText { $ret FftndText { kind: 7, text: "I_0(beta*sqrt(1 - (r/R)**2))/I_0(beta) for r <= R", var: "x" }; }
+$fn: r_111_d() -> FftndText { $ret FftndText { kind: 7, text: "w_A[a]*w_B[b]*w_C[c] with spectrum W_A[k]*W_B[l]*W_C[j]; ENBW multiplies over the three axes (Hann: 3.375 bins cubed)", var: "x" }; }
+$fn: r_112_d() -> FftndText { $ret FftndText { kind: 7, text: "w1(r/R) for r = sqrt(a**2 + b**2 + c**2) <= R, isotropic in the continuous limit", var: "x" }; }
+$fn: r_113_d() -> FftndText { $ret FftndText { kind: 7, text: "f(R_alpha x) with R_alpha an orthogonal 2x2 rotation then G(xi) = F(R_alpha xi): the spectrum rotates by the same angle about the origin", var: "x" }; }
+$fn: r_114_d() -> FftndText { $ret FftndText { kind: 7, text: "f(a*x) with a > 0 then G(xi) = F(xi/a)/a**2 in 2D (F(xi/a)/abs(a)**d in d dimensions)", var: "x" }; }
+$fn: r_115_d() -> FftndText { $ret FftndText { kind: 7, text: "abs(X[-k,-l]) for real x, so the magnitude spectrum determines a rotation only modulo 180 degrees", var: "x" }; }
+$fn: r_116_d() -> FftndText { $ret FftndText { kind: 7, text: "f(a*R_alpha*x) with a > 0 then abs(G)(r, theta) = abs(F)(r/a, theta + alpha)/a**2, so in the coordinates (log r, theta) the magnitude spectrum is shifted by (-log a, +alpha) up to the factor 1/a**2", var: "x" }; }
+$fn: r_117_d() -> FftndText { $ret FftndText { kind: 7, text: "(1 - cos(xi)*cos(eta))*(2 - cos(xi)*cos(eta)) with xi, eta in -pi/2..pi/2, applied to the magnitudes before the log-polar resampling to suppress the dominant low-frequency energy", var: "x" }; }
+$fn: r_118_d() -> FftndText { $ret FftndText { kind: 7, text: "r_0*exp(i*d_rho) and theta_j = j*d_theta; a rotation by alpha = q*d_theta is an exactly cyclic shift by q rows, a scaling by exp(p*d_rho) is a shift by p columns", var: "x" }; }
+$fn: r_119_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(m,n) x[m,n]*e**(-2*pi*i*r*(m*cos(theta) + n*sin(theta))/N) evaluated at polar samples (r_j, theta_l); it needs non-uniform frequency sampling and is computed by the type-2 NUFFT in O(N**2*log N + number of samples * w**2)", var: "x" }; }
+$fn: r_120_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(n=0..N-1) x[n]*exp(-2*pi*i*alpha*n*k) for real alpha is computed in O(N*log N) via the identity n*k = (n**2 + k**2 - (k-n)**2)/2, i.e. X_alpha[k] = c_k*sum_n (x[n]*c_n)*conj(c_(k-n)) with c_t = exp(-i*pi*alpha*t**2) (Bailey and Swarztrauber 1991; verified numerically for alpha = 0.37)", var: "x" }; }
+$fn: r_121_d() -> FftndText { $ret FftndText { kind: 7, text: "G_a[k,l]*conj(G_b[k,l])/abs(G_a[k,l]*conj(G_b[k,l])) for nonzero denominators, taken as 0 or regularised where the denominator vanishes", var: "x" }; }
+$fn: r_122_d() -> FftndText { $ret FftndText { kind: 7, text: "IDFT2(R), real part taken for real images", var: "r" }; }
+$fn: r_123_d() -> FftndText { $ret FftndText { kind: 7, text: "g_a[(m-dm) mod M, (n-dn) mod N] and G_a is nowhere zero then R[k,l] = e**(2*pi*i*(dm*k/M + dn*l/N)) and r = delta[m + dm, n + dn], a single unit peak at (-dm mod M, -dn mod N) (verified on 8x8, 6x10, 5x7)", var: "x" }; }
+$fn: r_124_d() -> FftndText { $ret FftndText { kind: 7, text: "G_b*conj(G_a)/abs(...) (second image conjugating the first) the peak is at (+dm, +dn); with R = G_a*conj(G_b)/abs(...) at (-dm, -dn) mod (M, N); both conventions appear in practice", var: "x" }; }
+$fn: r_125_d() -> FftndText { $ret FftndText { kind: 7, text: "0 for some bins the corresponding R entries are undefined; defining them as 0 reduces the peak height to (number of nonzero bins)/(M*N) while the peak stays at the same place", var: "x" }; }
+$fn: r_126_d() -> FftndText { $ret FftndText { kind: 7, text: "0 away from the peak for an exact circular shift and nonvanishing spectrum", var: "x" }; }
+$fn: r_127_d() -> FftndText { $ret FftndText { kind: 7, text: "c*g_a + b0 with c > 0 leaves R unchanged at every non-DC bin (only the DC phase changes), so setting R[0,0] to 0 makes the phase-correlation surface independent of b0 and c", var: "x" }; }
+$fn: r_128_d() -> FftndText { $ret FftndText { kind: 7, text: "G_a*conj(G_b)/(abs(G_a*conj(G_b)) + eps) with eps small compared with the typical spectrum modulus, avoiding division by zero and downweighting noise-dominated bins", var: "x" }; }
+$fn: r_129_d() -> FftndText { $ret FftndText { kind: 7, text: "cross-spectrum divided by its modulus", var: "x" }; }
+$fn: r_130_d() -> FftndText { $ret FftndText { kind: 7, text: "abs(r[1])/abs(r[0]) (peak at m = 0 and true offset delta in (0,1)) the offset is delta = (N/pi)*arctan(rho*sin(pi/N)/(1 + rho*cos(pi/N))), exact for the pure Dirichlet model (verified to 1e-12)", var: "x" }; }
+$fn: r_131_d() -> FftndText { $ret FftndText { kind: 7, text: "2*pi*(dm*k/M + dn*l/N) mod 2*pi; fit dm, dn by unwrapping and linear regression, with weights equal to the cross-power magnitude", var: "x" }; }
+$fn: r_132_d() -> FftndText { $ret FftndText { kind: 7, text: "G_a*conj(G_b)/abs(...) with the 3D DFT, peak at the 3D shift, same exact-peak theorem; cost 3 FFT3 (or 2 with a precomputed template)", var: "x" }; }
+$fn: r_133_d() -> FftndText { $ret FftndText { kind: 7, text: "IDFT2(H .* DFT2(x)) equals the circular convolution of x with h = IDFT2(H); the filtered image is exactly real when H has Hermitian symmetry H[-k,-l] = conj(H[k,l])", var: "x" }; }
+$fn: r_134_d() -> FftndText { $ret FftndText { kind: 7, text: "i(x,y)*r(x,y) with slowly varying illumination i and rapidly varying reflectance r; ln f = ln i + ln r", var: "x" }; }
+$fn: r_135_d() -> FftndText { $ret FftndText { kind: 7, text: "(gamma_H - gamma_L)*(1 - exp(-c*D**2/D0**2)) + gamma_L with gamma_L < 1 (attenuates illumination) and gamma_H > 1 (amplifies reflectance), c controls the transition steepness (Gonzalez and Woods)", var: "x" }; }
+$fn: r_136_d() -> FftndText { $ret FftndText { kind: 7, text: "gamma_L and H(infinity) = gamma_H", var: "x" }; }
+$fn: r_137_d() -> FftndText { $ret FftndText { kind: 7, text: "sum of the kernel taps; unit DC gain preserves the mean", var: "x" }; }
+$fn: r_138_d() -> FftndText { $ret FftndText { kind: 7, text: "H_1[k]*H_2[l] for h = p*q**T", var: "x" }; }
+$fn: r_139_d() -> FftndText { $ret FftndText { kind: 7, text: "H_1*H_2 for the cascade of two filters, order independent", var: "x" }; }
+$fn: r_141_d() -> FftndText { $ret FftndText { kind: 7, text: "exp(-2*pi**2*s1**2*rho**2) - exp(-2*pi**2*s2**2*rho**2), a band-pass with peak at rho = sqrt(ln(s2**2/s1**2)/(2*pi**2*(s2**2 - s1**2))) for s2 > s1", var: "x" }; }
+$fn: r_142_d() -> FftndText { $ret FftndText { kind: 7, text: "-4*pi**2*rho**2*exp(-2*pi**2*s**2*rho**2) (continuous), peak magnitude at rho = 1/(sqrt(2)*pi*s)", var: "x" }; }
+$fn: r_143_d() -> FftndText { $ret FftndText { kind: 7, text: "x_j + tau*h~ ** (y - h ** x_j) with h~[m,n] = h[-m,-n]; in the DFT domain X_j = (1 - (1 - tau*abs(H)**2)**j)*Y/H (exact; checked), convergent for 0 < tau < 2/max abs(H)**2, filter factor phi_j = 1 - (1 - tau*abs(H)**2)**j", var: "x" }; }
+$fn: r_144_d() -> FftndText { $ret FftndText { kind: 7, text: "x_j + (y - h ** x_j), the Landweber iteration with tau = 1 and h~ = delta (convergent in a bin when abs(1 - H) < 1)", var: "x" }; }
+$fn: r_145_d() -> FftndText { $ret FftndText { kind: 7, text: "x_j * (h~ ** (y/(h ** x_j))) with the elementwise product and quotient, all convolutions by FFT2; preserves positivity and the total flux sum(x) when sum(h) = 1 (checked for random positive data); converges to the maximum-likelihood estimate and amplifies noise with iteration count", var: "x" }; }
+$fn: r_146_d() -> FftndText { $ret FftndText { kind: 7, text: "Y/H on that region is stable and exact in the noise-free case (inverse filter restricted to the support, an ideal super-resolution-free limit)", var: "x" }; }
+$fn: r_147_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(a,b) conj(t[a,b])*f[a+u,b+v] over all circular shifts equals IDFT2(conj(T)*F) with T, F the DFT2 of the zero-padded template and image (cost 3 FFT2)", var: "x" }; }
+$fn: r_148_d() -> FftndText { $ret FftndText { kind: 7, text: "E_f[u,v] - 2*Re(c[u,v]) + E_t with E_f[u,v] the local energy sum of f**2 over the window and E_t = sum t**2 (checked on a 7x8 image and 3x3 template)", var: "x" }; }
+$fn: r_149_d() -> FftndText { $ret FftndText { kind: 7, text: "sum (f - f_bar_uv)*(t - t_bar)/sqrt(sum (f - f_bar_uv)**2 * sum (t - t_bar)**2), with value in [-1,1] by Cauchy-Schwarz and +1 exactly when the patch is an affine (positive-gain) function of the template", var: "x" }; }
+$fn: r_150_d() -> FftndText { $ret FftndText { kind: 7, text: "c[u,v] - P*Q*f_bar_uv*t_bar (checked), computed from one FFT correlation and a local-mean map", var: "t" }; }
+$fn: r_151_d() -> FftndText { $ret FftndText { kind: 7, text: "E_f[u,v] - P*Q*f_bar_uv**2 from the tables of f and f**2 (Lewis 1995, fast normalised cross-correlation)", var: "x" }; }
+$fn: r_152_d() -> FftndText { $ret FftndText { kind: 7, text: "t - t_bar the numerator is simply the correlation with t' (f_bar_uv drops out of the numerator), the denominator still needs local energies", var: "x" }; }
+$fn: r_153_d() -> FftndText { $ret FftndText { kind: 7, text: "f(m*dy, n*dx) with X(u,v) = sum x[m,n]*exp(-2*pi*i*(u*m*dy + v*n*dx)) the spectrum is the sum over all translates of the continuous spectrum: X(u,v) = (1/(dx*dy))*sum_(p,q in Z) F(u - p/dy, v - q/dx)", var: "x" }; }
+$fn: r_154_d() -> FftndText { $ret FftndText { kind: 7, text: "V*Z**2 with generator matrix V (columns are the basis vectors); sampling density 1/abs(det V) points per unit area", var: "x" }; }
+$fn: r_155_d() -> FftndText { $ret FftndText { kind: 7, text: "V**(-T)*Z**2 (in cycles per unit length; 2*pi*V**(-T)*Z**2 in radians); the spectrum of a sampled function is periodic with respect to Lambda*", var: "x" }; }
+$fn: r_156_d() -> FftndText { $ret FftndText { kind: 7, text: "(1/abs(det V))*sum_(r in Lambda*) F(xi - r) for the Fourier transform X of the samples f(V*n)", var: "x" }; }
+$fn: r_157_d() -> FftndText { $ret FftndText { kind: 7, text: "diag(dy, dx), Lambda* = diag(1/dy, 1/dx)*Z**2; baseband cell the rectangle abs(u) < 1/(2*dy), abs(v) < 1/(2*dx)", var: "x" }; }
+$fn: r_158_d() -> FftndText { $ret FftndText { kind: 7, text: "[[1,1],[1,-1]] (points with m + n even, density 1/2): its reciprocal lattice has basis (1/2)*(1,1) and (1/2)*(1,-1) in cycles per sample, and a diamond-shaped spectrum abs(w1) + abs(w2) <= pi (area 2*pi**2, half of the square) is alias-free", var: "x" }; }
+$fn: r_159_d() -> FftndText { $ret FftndText { kind: 7, text: "[[1, 1/2],[0, sqrt(3)/2]] (unit spacing, equilateral triangle tiling), det V = sqrt(3)/2, density 2/sqrt(3) = 1.1547 per unit area; the reciprocal lattice is also hexagonal rotated by 30 degrees", var: "x" }; }
+$fn: r_160_d() -> FftndText { $ret FftndText { kind: 7, text: "(X(w1,w2) + X(w1 + pi, w2 + pi))/2 in the DTFT, in the DFT (M = N even) Y[k,l] = (X[k,l] + X[k+N/2,l+N/2])/2 on the retained pattern", var: "x" }; }
+$fn: r_161_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(n in N(L)) x[n]*exp(-2*pi*i*k**T*L**(-1)*n) for k in N(L**T), where N(L) = {n in Z**2 : L**(-1)*n in [0,1)**2} is a set of coset representatives (verified: orthogonal characters for L = [[2,1],[0,3]], order 6)", var: "x" }; }
+$fn: r_162_d() -> FftndText { $ret FftndText { kind: 7, text: "(1/abs(det L))*sum_(k in N(L**T)) X[k]*exp(+2*pi*i*k**T*L**(-1)*n)", var: "x" }; }
+$fn: r_163_d() -> FftndText { $ret FftndText { kind: 7, text: "U*diag(d1, d2)*V with unimodular integer matrices U, V and d1 dividing d2 shows Z**2/L*Z**2 is isomorphic to Z_d1 x Z_d2, so every lattice DFT is a 2D rectangular DFT after an index permutation", var: "x" }; }
+$fn: r_164_d() -> FftndText { $ret FftndText { kind: 7, text: "diag(M, N) gives the 2D DFT of size M x N with N(L) = {0..M-1} x {0..N-1}", var: "x" }; }
+$fn: r_165_d() -> FftndText { $ret FftndText { kind: 7, text: "R*Lambda has the reciprocal lattice rotated by the same rotation, so a rotated image sampled on a rotated lattice has the rotated spectrum exactly; resampling to a rectangular lattice is where errors occur", var: "x" }; }
+$fn: r_166_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(m=0..M-1) x[m, (s*m + t) mod N] for integer s (line sums along n = s*m + t) with M = N; then DFT_N(R_s)[nu] = X[-s*nu mod N, nu]: the slice of the 2D DFT along the line k = -s*nu (verified for N = 5, 6, 7 and all s)", var: "x" }; }
+$fn: r_167_d() -> FftndText { $ret FftndText { kind: 7, text: "0..N-1 plus the vertical direction give all N + 1 lines through the origin of Z_N**2, and the slices cover the whole 2D DFT with the origin counted N + 1 times", var: "x" }; }
+$fn: r_168_d() -> FftndText { $ret FftndText { kind: 7, text: "sum of x over the line of that direction at offset t; p + 1 directions, p lines per direction, every pair of points on exactly one common line", var: "t" }; }
+$fn: r_169_d() -> FftndText { $ret FftndText { kind: 7, text: "(1/p)*(sum over the p + 1 lines through (m,n) of R(line) - sum of all x) (verified for p = 5 and 7)", var: "x" }; }
+$fn: r_170_d() -> FftndText { $ret FftndText { kind: 7, text: "IDFT of the slices weighted by the Jacobian abs(nu) (ramp filter) in polar sampling; discrete versions use the ramp filter in the DFT domain along each projection", var: "x" }; }
+$fn: r_171_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(m,n) x[m,n]*cos(pi*(2m+1)*k/(2M))*cos(pi*(2n+1)*l/(2N)) is separable and is computed by row-column DCTs (definition and fast algorithms in sibling T06)", var: "x" }; }
+$fn: r_172_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(m,n) x[m,n]*cas(2*pi*(m*k/M + n*l/N)) with cas(t) = cos(t) + sin(t) equals Re X[k,l] - Im X[k,l] for real x (checked on 5x6); the separable Hartley transform with kernel cas(2*pi*m*k/M)*cas(2*pi*n*l/N) is H_sep[k,l] = (H[k,l] + H[k,-l] + H[-k,l] - H[-k,-l])/2 (checked)", var: "x" }; }
+$fn: r_173_d() -> FftndText { $ret FftndText { kind: 7, text: "P2 = sqrt(P) minimises the larger communicator and the message-size imbalance when the network is homogeneous; topology-aware choices place one communicator within a node", var: "x" }; }
+$fn: r_174_d() -> FftndText { $ret FftndText { kind: 7, text: "5*N**3*log2(N**3)/(P*F_node) + (number of transposes)*(alpha*P_i + beta*(bytes sent per process)) with F_node the node flop rate, alpha the message latency and beta the inverse bandwidth", var: "x" }; }
+$fn: r_175_d() -> FftndText { $ret FftndText { kind: 7, text: "conj(X[-k mod N]) with the negation applied to every axis for real input", var: "x" }; }
+$fn: r_176_d() -> FftndText { $ret FftndText { kind: 7, text: "N_1*...*N_d, s = prod_r gcd(N_r, 2)", var: "x" }; }
+$fn: r_177_d() -> FftndText { $ret FftndText { kind: 7, text: "67,371,008 complex numbers", var: "x" }; }
+$fn: r_178_d() -> FftndText { $ret FftndText { kind: 7, text: "x[n] (even under the total reflection) has a real even spectrum, and a real array with x[-n] = -x[n] has a purely imaginary odd spectrum (the nD generalisation of the 2D table)", var: "x" }; }
+$fn: r_179_d() -> FftndText { $ret FftndText { kind: 7, text: "-F[k,l,j]/(kappa_1**2 + kappa_2**2 + kappa_3**2) for (k,l,j) != 0, the periodic solution; cost two FFT3 and N pointwise operations", var: "x" }; }
+$fn: r_180_d() -> FftndText { $ret FftndText { kind: 7, text: "F[k,l,j]/((2*cos(2*pi*k/A) + 2*cos(2*pi*l/B) + 2*cos(2*pi*j/C) - 6)/h**2) for (k,l,j) != 0 (symbol verified)", var: "x" }; }
+$fn: r_181_d() -> FftndText { $ret FftndText { kind: 7, text: "mean of abs(X[k])**2 over the shell r <= abs(k~) < r + 1; the number of voxels in a shell of radius r is about 4*pi*r**2 and grows like r**2", var: "r" }; }
+$fn: r_182_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(ring r) F_1*conj(F_2)/sqrt(sum_(ring r) abs(F_1)**2 * sum_(ring r) abs(F_2)**2), the number of bins in a ring of radius r is about 2*pi*r", var: "r" }; }
+$fn: r_183_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(g in G) f(g)*conj(chi(g)); for G = Z_(N_1) x ... x Z_(N_d) this is the nD DFT of this catalog", var: "x" }; }
+$fn: r_184_d() -> FftndText { $ret FftndText { kind: 7, text: "(1/abs(G))*sum_(chi in G^) f^(chi)*chi(g) with abs(G) = N_1*...*N_d", var: "x" }; }
+$fn: r_185_d() -> FftndText { $ret FftndText { kind: 7, text: "abs(G)*[chi = psi] and sum_(chi in G^) chi(g)*conj(chi(h)) = abs(G)*[g = h]", var: "x" }; }
+$fn: r_186_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(a in G) f(a)*h(g - a) has Fourier transform f^*h^ pointwise; the group algebra C[G] is isomorphic to C**abs(G) with pointwise multiplication", var: "x" }; }
+$fn: r_187_d() -> FftndText { $ret FftndText { kind: 7, text: "(1/abs(G))*sum_chi abs(f^(chi))**2", var: "x" }; }
+$fn: r_188_d() -> FftndText { $ret FftndText { kind: 7, text: "Z_N gives the 1D DFT; products give the multidimensional DFT; the Hadamard-Walsh transform is G = Z_2**n (the nD DFT with all N_r = 2, see the Walsh-Hadamard sibling catalog)", var: "x" }; }
+$fn: r_189_d() -> FftndText { $ret FftndText { kind: 7, text: "{chi : chi(h) = 1 for all h in H} is a subgroup of G^ of order abs(G)/abs(H), and (H^perp)^perp = H", var: "x" }; }
+$fn: r_190_d() -> FftndText { $ret FftndText { kind: 7, text: "(abs(H)/abs(G))*sum_(chi in H^perp) f^(chi) for every subgroup H (checked via the decimation and periodicity statements of the 2D property table)", var: "x" }; }
+$fn: r_191_d() -> FftndText { $ret FftndText { kind: 7, text: "Z_M x Z_N and H = (L1*Z_M) x (L2*Z_N) the decimation theorem Y[k,l] = (1/(L1*L2))*sum X[k + a*M/L1, l + b*N/L2] (a, b over the L1 x L2 cosets) holds (verified)", var: "x" }; }
+$fn: r_193_d() -> FftndText { $ret FftndText { kind: 7, text: "X[a**(-1)*k mod N] for a coprime to N (the multiplicative group Z_N* acts); the d-dimensional analogue replaces a by an invertible matrix A over Z_N", var: "x" }; }
+$fn: r_194_d() -> FftndText { $ret FftndText { kind: 7, text: "x[A*n mod N-vector] for a unimodular-compatible integer matrix A the transform is permuted by the inverse transpose: Y[k] = X[A**(-T)*k]; this includes shears (checked for the shear on N x N: Y[k,l] = X[k + s*l, l]) and the 90-degree rotations as special cases", var: "x" }; }
+$fn: r_195_d() -> FftndText { $ret FftndText { kind: 7, text: "abs(G) iff f is a modulated, translated indicator of a subgroup (for example the impulse comb with its comb spectrum in the 2D table)", var: "x" }; }
+$fn: r_196_d() -> FftndText { $ret FftndText { kind: 7, text: "Z_p with p prime, abs(supp f) + abs(supp f^) >= p + 1 (Chebotarev's theorem on minors of the Fourier matrix, Tao 2005); it fails for composite orders, where the subgroup-indicator combs give abs(supp f) + abs(supp f^) smaller than N + 1 (for Z_4 an impulse comb has support sizes 2 and 2)", var: "x" }; }
+$fn: r_197_d() -> FftndText { $ret FftndText { kind: 7, text: "exp(2*pi*i*Tr(a.x)/p) with Tr the trace to the prime field F_p; the transform is the Fourier transform of Z_p**(n*m), q = p**m", var: "x" }; }
+$fn: r_198_d() -> FftndText { $ret FftndText { kind: 7, text: "538,968,064 bytes (about 0.50 GiB) versus 1 GiB for the full complex spectrum", var: "x" }; }
+$fn: r_199_d() -> FftndText { $ret FftndText { kind: 7, text: "p + s with p periodic (no border jumps in the periodic extension) and s smooth, where the spectrum of u is replaced by that of p to remove the cross", var: "x" }; }
+$fn: r_200_d() -> FftndText { $ret FftndText { kind: 7, text: "V[k,l]/(2*cos(2*pi*k/M) + 2*cos(2*pi*l/N) - 4) for (k,l) != (0,0) and S[0,0] = 0, where V = DFT2(v); s = IDFT2(S)", var: "x" }; }
+$fn: r_202_d() -> FftndText { $ret FftndText { kind: 7, text: "sum(u) because S[0,0] = 0 (verified)", var: "x" }; }
+$fn: r_203_d() -> FftndText { $ret FftndText { kind: 7, text: "0 holds because the jumps sum to zero, so the Poisson problem Laplacian(s) = v has a solution", var: "x" }; }
+$fn: r_204_d() -> FftndText { $ret FftndText { kind: 7, text: "P*L, X[j] = sum_(n2=0..L-1) W_N**(n2*j)*Y_n2[j], j = 0..P-1, where Y_n2 is the P-point DFT of the decimated sequence x[L*n1 + n2]; cost L DFTs of length P plus N twiddle multiply-adds, about N*log2(P) (Markel 1971; Sorensen and Burrus 1993; verified N = 24, P = 4)", var: "x" }; }
+$fn: r_205_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(n1=0..P-1) (sum_(l=0..L-1) x[n1 + P*l])*W_P**(n1*j), a P-point DFT of the folded sequence after N additions (verified N = 24, P = 4); the 2D version folds both axes and is the aliasing sum of the decimation theorem", var: "x" }; }
+$fn: r_206_d() -> FftndText { $ret FftndText { kind: 7, text: "y[N] with the second-order recurrence y[n] = x[n] + 2*cos(2*pi*k/N)*y[n-1] - y[n-2], cost N real multiplications per real input per bin, numerically stable for moderate N; a 2D single bin X[k,l] costs M*N + M multiply-adds by the separable sum", var: "x" }; }
+$fn: r_207_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_n x[n]*exp(-2*pi*i*alpha*n*k) for real alpha and any K outputs via the identity n*k = (n**2 + k**2 - (k-n)**2)/2, three FFTs of length at least N + K - 1; arbitrary band and resolution, exact (verified for alpha = 0.37)", var: "x" }; }
+$fn: r_208_d() -> FftndText { $ret FftndText { kind: 7, text: "(X_t[k] - x[t] + x[t+N])*exp(2*pi*i*k/N) updates one bin of the DFT of a window of length N moved by one sample in O(1) (verified); in 2D, moving the window by one column updates all M*N bins in O(M*N) after one length-M DFT per entering and leaving column", var: "x" }; }
+$fn: r_209_d() -> FftndText { $ret FftndText { kind: 7, text: "{(j*z/M) mod 1 : j = 0..M-1} with generating vector z in Z**d; a trigonometric polynomial with frequency set I (finite subset of Z**d) is evaluated on it by f(x_j) = sum_l g_l*exp(2*pi*i*l*j/M), g_l = sum_(k in I, k.z = l mod M) f_hat_k, one 1D FFT of length M plus d*abs(I) operations (verified for a 45-frequency set with M = 64, z = (1,28))", var: "z" }; }
+$fn: r_210_d() -> FftndText { $ret FftndText { kind: 7, text: "{k : prod_r max(1, abs(k_r)) <= N} has about 2*N*(log N)**(d-1)/(d-1)!-type size (up to constants) versus N**d for the full grid, with comparable approximation power for functions of bounded mixed smoothness", var: "x" }; }
+$fn: r_211_d() -> FftndText { $ret FftndText { kind: 7, text: "4, N = 256 that is 64 GiB in complex128; a hyperbolic-cross grid with the same resolution stores a few million", var: "x" }; }
+$fn: r_212_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(i=1..R) a_i b_i^T then X = sum_i DFT(a_i) DFT(b_i)^T exactly; cost R*(M*log M + N*log N) and storage R*(M + N) instead of M*N*log(M*N) and M*N", var: "x" }; }
+$fn: r_213_d() -> FftndText { $ret FftndText { kind: 7, text: "G x_1 U_1 x_2 U_2 ... x_d U_d has the nD DFT G x_1 (F_1*U_1) ... x_d (F_d*U_d), since mode products commute with the Kronecker factors; cost sum_r r_r*N_r*log N_r plus the core, rank unchanged", var: "x" }; }
+$fn: r_214_d() -> FftndText { $ret FftndText { kind: 7, text: "sqrt(n/l)*D*F*S with D a diagonal of random unit-modulus entries, F the DFT, S a random selection of l columns; Y = A*Omega costs O(m*n*log l) with a pruned FFT (O(m*n*log n) with a full FFT) and is used as the sketch in randomised range finders for low-rank approximation of large images (Woolfe, Liberty, Rokhlin and Tygert 2008; Halko, Martinsson and Tropp 2011)", var: "x" }; }
+$fn: r_215_d() -> FftndText { $ret FftndText { kind: 7, text: "E exp(i*w.(x - y)) with w drawn from its spectral density (Bochner), D random features give uniform kernel error O(1/sqrt(D)) with logarithmic factors (Rahimi and Recht 2007); Fastfood replaces the dense Gaussian matrix by products of Hadamard and diagonal matrices to cost O(D*log d) per sample (Le, Sarlos and Smola 2013)", var: "x" }; }
+$fn: r_216_d() -> FftndText { $ret FftndText { kind: 7, text: "sum_(k,l) f(lambda[k,l]) is exact by FFT; for general operators with fast FFT-based matvecs, Hutchinson probing with random sign vectors gives unbiased trace estimates with variance 2*(||A||_F**2 - sum A_ii**2)", var: "x" }; }
+
+$export: $all;

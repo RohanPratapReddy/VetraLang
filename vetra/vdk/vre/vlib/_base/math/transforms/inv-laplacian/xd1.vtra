@@ -1,0 +1,751 @@
+$lang: 6;
+# ============================================================================
+# xd1 (transforms/inv-laplacian)
+# ============================================================================
+$import: ./t::{ IlapText, IlapPipe };
+$import: ./bd;
+$import: ../../../../stdlib/math/core;
+
+$fn: x_5_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret fs[0]((x - p[0])); }
+$fn: x_6_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (x * fs[0](x)); }
+$fn: x_8_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_pow_f64(x, (p[0] - 1.0)) / gs_gamma_1(p[0])) * fs[0](x)); }
+$fn: x_9_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / math_sqrt_f64((MATH_PI * x))) * fs[0](x)); }
+$fn: x_10_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((2.0 * math_sqrt_f64((x / MATH_PI))) * fs[0](x)); }
+$fn: x_13_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64((p[0] * x)) * fs[0](x)); }
+$fn: x_14_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((0.0 - math_exp_f64((p[0] * x))) * fs[0]((0.0 - x))); }
+$fn: x_15_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64(((0.0 - p[0]) * x)) * fs[0](x)); }
+$fn: x_16_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((x * math_exp_f64((p[0] * x))) * fs[0](x)); }
+$fn: x_18_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((math_pow_f64(x, (p[1] - 1.0)) * math_exp_f64(((0.0 - p[0]) * x))) / gs_gamma_1(p[1])) * fs[0](x)); }
+$fn: x_19_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((math_exp_f64((p[0] * x)) - math_exp_f64((p[1] * x))) / (p[0] - p[1])) * fs[0](x)); }
+$fn: x_20_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((p[0] * math_exp_f64((p[0] * x))) - (p[1] * math_exp_f64((p[1] * x)))) / (p[0] - p[1])) * fs[0](x)); }
+$fn: x_21_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_exp_f64(((0.0 - p[0]) * math_abs_f64(x))); }
+$fn: x_22_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_exp_f64(((0.0 - p[0]) * math_pow_f64(x, 2.0))); }
+$fn: x_23_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_ln_f64(x) * fs[0](x)); }
+$fn: x_24_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((math_exp_f64(((0.0 - p[1]) * x)) - math_exp_f64(((0.0 - p[0]) * x))) / x) * fs[0](x)); }
+$fn: x_25_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((2.0 * (1.0 - math_cos_f64((p[0] * x)))) / x) * fs[0](x)); }
+$fn: x_26_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((2.0 * math_sinh_f64((p[0] * x))) / x) * fs[0](x)); }
+$fn: x_27_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_sin_f64((p[0] * x)) / p[0]) * fs[0](x)); }
+$fn: x_28_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_cos_f64((p[0] * x)) * fs[0](x)); }
+$fn: x_29_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((math_exp_f64(((0.0 - p[0]) * x)) * math_sin_f64((p[1] * x))) / p[1]) * fs[0](x)); }
+$fn: x_30_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_exp_f64(((0.0 - p[0]) * x)) * math_cos_f64((p[1] * x))) * fs[0](x)); }
+$fn: x_31_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((x * math_sin_f64((p[0] * x))) * fs[0](x)); }
+$fn: x_32_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((x * math_cos_f64((p[0] * x))) * fs[0](x)); }
+$fn: x_33_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((math_sin_f64((p[0] * x)) - ((p[0] * x) * math_cos_f64((p[0] * x)))) / (2.0 * math_pow_f64(p[0], 3.0))) * fs[0](x)); }
+$fn: x_34_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_sin_f64((p[0] * x)) / x) * fs[0](x)); }
+$fn: x_35_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_sinh_f64((p[0] * x)) / p[0]) * fs[0](x)); }
+$fn: x_36_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_cosh_f64((p[0] * x)) * fs[0](x)); }
+$fn: x_37_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((math_exp_f64(((0.0 - p[1]) * x)) * math_sinh_f64((p[0] * x))) / p[0]) * fs[0](x)); }
+$fn: x_38_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_exp_f64(((0.0 - p[1]) * x)) * math_cosh_f64((p[0] * x))) * fs[0](x)); }
+$fn: x_39_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_j_0_1((p[0] * x)) * fs[0](x)); }
+$fn: x_40_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_pow_f64(p[0], p[1]) * gs_j_n_1((p[0] * x))) * fs[0](x)); }
+$fn: x_41_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_i_0_1((p[0] * x)) * fs[0](x)); }
+$fn: x_42_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((p[0] * math_exp_f64(((0.0 - math_pow_f64(p[0], 2.0)) / (4.0 * x)))) / ((2.0 * math_sqrt_f64(MATH_PI)) * math_pow_f64(x, (3.0 / 2.0)))) * fs[0](x)); }
+$fn: x_43_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_erfc_1((p[0] / (2.0 * math_sqrt_f64(x)))) * fs[0](x)); }
+$fn: x_44_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_exp_f64(((0.0 - math_pow_f64(p[0], 2.0)) / (4.0 * x))) / math_sqrt_f64((MATH_PI * x))) * fs[0](x)); }
+$fn: x_45_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_erf_1((p[0] * x)) * fs[0](x)); }
+$fn: x_46_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((gs_e_alpha_1(((0.0 - p[2]) * math_pow_f64(x, p[3]))) * fs[0](x)) * (p[1] - p[0])); }
+$fn: x_48_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_si_1(x) * fs[0](x)); }
+$fn: x_57_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / math_sqrt_f64(x)); }
+$fn: x_58_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_sqrt_f64(x); }
+$fn: x_62_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_exp_f64((p[0] * x)); }
+$fn: x_63_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_exp_f64(((0.0 - p[0]) * x)); }
+$fn: x_64_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (x * math_exp_f64((p[0] * x))); }
+$fn: x_65_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(x, p[1]) * math_exp_f64((p[0] * x))); }
+$fn: x_70_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_exp_f64((p[0] * x)) - math_exp_f64((p[1] * x))) / (p[0] - p[1])); }
+$fn: x_71_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_ln_f64(x); }
+$fn: x_72_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(math_ln_f64(x), 2.0); }
+$fn: x_73_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(x, p[0]) * math_ln_f64(x)); }
+$fn: x_75_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_sin_f64((p[0] * x)); }
+$fn: x_76_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cos_f64((p[0] * x)); }
+$fn: x_77_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64(((0.0 - p[0]) * x)) * math_sin_f64((p[1] * x))); }
+$fn: x_78_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64(((0.0 - p[0]) * x)) * math_cos_f64((p[1] * x))); }
+$fn: x_79_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (x * math_sin_f64((p[0] * x))); }
+$fn: x_80_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (x * math_cos_f64((p[0] * x))); }
+$fn: x_81_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_sin_f64((p[0] * x)) / x); }
+$fn: x_82_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(math_sin_f64((p[0] * x)), 2.0); }
+$fn: x_83_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(math_cos_f64((p[0] * x)), 2.0); }
+$fn: x_84_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_sinh_f64((p[0] * x)); }
+$fn: x_85_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cosh_f64((p[0] * x)); }
+$fn: x_86_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64(((0.0 - p[1]) * x)) * math_sinh_f64((p[0] * x))); }
+$fn: x_87_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64(((0.0 - p[1]) * x)) * math_cosh_f64((p[0] * x))); }
+$fn: x_88_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_tanh_f64((p[0] * x)); }
+$fn: x_89_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_sech_1((p[0] * x)); }
+$fn: x_92_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_floor_f64(x); }
+$fn: x_93_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_ceil_f64(x); }
+$fn: x_99_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_k_0_1((p[0] * x)); }
+$fn: x_100_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_erf_1((p[0] * x)); }
+$fn: x_101_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_erf_1(math_sqrt_f64((p[0] * x))); }
+$fn: x_103_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_si_1(x); }
+$fn: x_104_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_ci_1(x); }
+$fn: x_107_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_e_alpha_1(((0.0 - p[2]) * math_pow_f64(x, p[3]))) * (p[1] - p[0])); }
+$fn: x_108_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(p[0], p[1]) * x); }
+$fn: x_109_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(x, p[0]) * fs[0](x)); }
+$fn: x_111_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_l_n_1(x); }
+$fn: x_116_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_exponential_1(p[1]) * p[0]); }
+$fn: x_117_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_gamma_2(p[1], p[2]) * p[0]); }
+$fn: x_118_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_normal_2(p[1], p[2]) * gs_pdf_1(p[0])); }
+$fn: x_119_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_poisson_1(p[1]) * gs_pmf_1(p[0])); }
+$fn: x_123_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_cos_f64((x * p[0])) / math_sin_f64((x * p[0]))) * p[1]); }
+$fn: x_124_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / math_sqrt_f64((MATH_PI * x))); }
+$fn: x_125_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (2.0 * math_sqrt_f64((x / MATH_PI))); }
+$fn: x_126_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64(((0.0 - math_pow_f64(p[0], 2.0)) / (4.0 * x))) / math_sqrt_f64((MATH_PI * x))); }
+$fn: x_127_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[0] * math_exp_f64(((0.0 - math_pow_f64(p[0], 2.0)) / (4.0 * x)))) / ((2.0 * math_sqrt_f64(MATH_PI)) * math_pow_f64(x, (3.0 / 2.0)))); }
+$fn: x_128_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_sin_f64((p[0] * math_sqrt_f64(x))); }
+$fn: x_129_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_cos_f64((p[0] * math_sqrt_f64(x))) / math_sqrt_f64((MATH_PI * x))); }
+$fn: x_130_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(x, (p[0] - (1.0 / 2.0))); }
+$fn: x_131_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_sinh_f64((p[0] * x)) / x); }
+$fn: x_132_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_exp_f64((p[0] * x)) - math_exp_f64((p[1] * x))) / x); }
+$fn: x_133_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_cos_f64((p[0] * x)) - math_cos_f64((p[1] * x))) / x); }
+$fn: x_462_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_erfc_1((x / (2.0 * math_sqrt_f64((p[0] * p[1]))))) * fs[0](p[1])); }
+$fn: x_464_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_cos_f64((x * p[0])) * fs[0](x)); }
+$fn: x_465_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_sin_f64((x * p[0])) * fs[0](x)); }
+$fn: x_746_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_uniform_2(0.0, 1.0) * p[0]); }
+$fn: x_747_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_triangular_3(0.0, p[1], (2.0 * p[1])) * p[0]); }
+$fn: x_1_d() -> IlapText { $ret IlapText { kind: 7, text: "delta(t)", var: "x" }; }
+$fn: x_2_d() -> IlapText { $ret IlapText { kind: 7, text: "delta(t - a)", var: "x" }; }
+$fn: x_3_d() -> IlapText { $ret IlapText { kind: 7, text: "delta^(n)(t)", var: "x" }; }
+$fn: x_4_d() -> IlapText { $ret IlapText { kind: 7, text: "1 = H(t)", var: "x" }; }
+$fn: x_7_d() -> IlapText { $ret IlapText { kind: 7, text: "t**n / n! * H(t)", var: "x" }; }
+$fn: x_11_d() -> IlapText { $ret IlapText { kind: 7, text: "rect((t - T/2) / T) (pulse on [0, T])", var: "s" }; }
+$fn: x_12_d() -> IlapText { $ret IlapText { kind: 7, text: "Square wave (period T, +-1)", var: "s" }; }
+$fn: x_17_d() -> IlapText { $ret IlapText { kind: 7, text: "t**n / n! * e**(a*t) * H(t)", var: "x" }; }
+$fn: x_47_d() -> IlapText { $ret IlapText { kind: 7, text: "L_n(t) * H(t) (Laguerre polynomial)", var: "n" }; }
+$fn: x_50_d() -> IlapText { $ret IlapText { kind: 7, text: "delta(t - a) (a >= 0)", var: "x" }; }
+$fn: x_52_d() -> IlapText { $ret IlapText { kind: 7, text: "1 = H(t) (unit step)", var: "x" }; }
+$fn: x_53_d() -> IlapText { $ret IlapText { kind: 7, text: "H(t - a) (a >= 0)", var: "x" }; }
+$fn: x_54_d() -> IlapText { $ret IlapText { kind: 7, text: "t (unit ramp)", var: "x" }; }
+$fn: x_55_d() -> IlapText { $ret IlapText { kind: 7, text: "t**n (n >= 0 integer)", var: "x" }; }
+$fn: x_56_d() -> IlapText { $ret IlapText { kind: 7, text: "t**p (p > -1 real)", var: "x" }; }
+$fn: x_59_d() -> IlapText { $ret IlapText { kind: 7, text: "rect((t - T/2) / T) (pulse on [0, T])", var: "x" }; }
+$fn: x_60_d() -> IlapText { $ret IlapText { kind: 7, text: "Square wave (period T, +-1)", var: "x" }; }
+$fn: x_61_d() -> IlapText { $ret IlapText { kind: 7, text: "Sawtooth wave (period T, t/T mod 1)", var: "x" }; }
+$fn: x_66_d() -> IlapText { $ret IlapText { kind: 7, text: "t**p * e**(-a*t) (p > -1)", var: "x" }; }
+$fn: x_67_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-a*t**2) (causal, a > 0)", var: "x" }; }
+$fn: x_68_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-a*t**2) (bilateral, a > 0)", var: "x" }; }
+$fn: x_69_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-a*|t|) (bilateral, a > 0)", var: "x" }; }
+$fn: x_74_d() -> IlapText { $ret IlapText { kind: 7, text: "ln(1 + t/a) (a > 0)", var: "x" }; }
+$fn: x_90_d() -> IlapText { $ret IlapText { kind: 7, text: "|t| (causal = t)", var: "x" }; }
+$fn: x_91_d() -> IlapText { $ret IlapText { kind: 7, text: "sign(t) (causal = 1)", var: "x" }; }
+$fn: x_94_d() -> IlapText { $ret IlapText { kind: 7, text: "frac(t) = t - floor(t)", var: "x" }; }
+$fn: x_95_d() -> IlapText { $ret IlapText { kind: 7, text: "J_0(a*t) (Bessel 1st kind)", var: "x" }; }
+$fn: x_96_d() -> IlapText { $ret IlapText { kind: 7, text: "J_n(a*t) (n >= 0)", var: "x" }; }
+$fn: x_97_d() -> IlapText { $ret IlapText { kind: 7, text: "I_0(a*t) (Modified Bessel)", var: "x" }; }
+$fn: x_98_d() -> IlapText { $ret IlapText { kind: 7, text: "I_n(a*t) (n >= 0)", var: "x" }; }
+$fn: x_102_d() -> IlapText { $ret IlapText { kind: 7, text: "erfc(a / (2*sqrt(t))) (a >= 0)", var: "x" }; }
+$fn: x_105_d() -> IlapText { $ret IlapText { kind: 7, text: "Ei(-a*t) (a > 0)", var: "x" }; }
+$fn: x_106_d() -> IlapText { $ret IlapText { kind: 7, text: "L_n(t) (Laguerre polynomial)", var: "x" }; }
+$fn: x_112_d() -> IlapText { $ret IlapText { kind: 7, text: "ReLU(t) = max(0, t) (causal)", var: "x" }; }
+$fn: x_113_d() -> IlapText { $ret IlapText { kind: 7, text: "sigmoid s(t) (causal)", var: "x" }; }
+$fn: x_114_d() -> IlapText { $ret IlapText { kind: 7, text: "Softplus(t) = ln(1 + e**t) (causal)", var: "x" }; }
+$fn: x_115_d() -> IlapText { $ret IlapText { kind: 7, text: "ELU(t) (causal = t)", var: "x" }; }
+$fn: x_120_d() -> IlapText { $ret IlapText { kind: 7, text: "Uniform(a, b) PDF (0 <= a < b)", var: "x" }; }
+$fn: x_121_d() -> IlapText { $ret IlapText { kind: 7, text: "Levy subordinator X_t (Laplace exponent Psi)", var: "x" }; }
+$fn: x_122_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(t*A) (matrix exponential)", var: "x" }; }
+$fn: x_134_d() -> IlapText { $ret IlapText { kind: 7, text: "ReLU (=ReLUActivation): max(0,z); z=ai*x+bi", var: "x" }; }
+$fn: x_135_d() -> IlapText { $ret IlapText { kind: 7, text: "ELU: z if z>=0 else (exp(z)-1)/a; z=ai*x+bi", var: "x" }; }
+$fn: x_136_d() -> IlapText { $ret IlapText { kind: 7, text: "SLU: a*z if z>=0 else b*log(1+exp(z))-c; z=ai*x+bi", var: "x" }; }
+$fn: x_137_d() -> IlapText { $ret IlapText { kind: 7, text: "ReSP: a*z+log(2) if z>=0 else log(1+exp(z)); z=ai*x+bi", var: "x" }; }
+$fn: x_138_d() -> IlapText { $ret IlapText { kind: 7, text: "PReNU: z-a*log(z+1) if z>=0 else 0; z=ai*x+bi", var: "x" }; }
+$fn: x_139_d() -> IlapText { $ret IlapText { kind: 7, text: "NLReLU: log(a*max(0,z)+1); z=ai*x+bi", var: "x" }; }
+$fn: x_140_d() -> IlapText { $ret IlapText { kind: 7, text: "SineReLU: z if z>=0 else a*(sin(z)-cos(z)); z=ai*x+bi", var: "x" }; }
+$fn: x_141_d() -> IlapText { $ret IlapText { kind: 7, text: "MinSin: sin(z) if z>=0 else z; z=ai*x+bi", var: "x" }; }
+$fn: x_142_d() -> IlapText { $ret IlapText { kind: 7, text: "VLU: max(0,z)+a*sin(b*z); z=ai*x+bi", var: "x" }; }
+$fn: x_143_d() -> IlapText { $ret IlapText { kind: 7, text: "SoftModT: z*tanh(z/a); z=ai*x+bi", var: "x" }; }
+$fn: x_144_d() -> IlapText { $ret IlapText { kind: 7, text: "SigLU: z if z>=0 else tanh(z); z=ai*x+bi", var: "x" }; }
+$fn: x_145_d() -> IlapText { $ret IlapText { kind: 7, text: "SaRa: z if z>=0 else z/(1+a*exp(-b*z)); z=ai*x+bi", var: "x" }; }
+$fn: x_146_d() -> IlapText { $ret IlapText { kind: 7, text: "REU: z if z>=0 else a*z*exp(z); z=ai*x+bi", var: "x" }; }
+$fn: x_147_d() -> IlapText { $ret IlapText { kind: 7, text: "ADA: exp(-a*z+b) if z>=0 else 0; z=ai*x+bi", var: "x" }; }
+$fn: x_148_d() -> IlapText { $ret IlapText { kind: 7, text: "LADA: exp(-a*z+b) if z>=0 else c*z; z=ai*x+bi", var: "x" }; }
+$fn: x_149_d() -> IlapText { $ret IlapText { kind: 7, text: "OAF: max(0,z)+z*sigma(z); z=ai*x+bi", var: "x" }; }
+$fn: x_150_d() -> IlapText { $ret IlapText { kind: 7, text: "FlattedTSwish: max(0,z)*sigma(z)+T; z=ai*x+bi", var: "x" }; }
+$fn: x_151_d() -> IlapText { $ret IlapText { kind: 7, text: "RePU: z**p if z>=0 else 0; z=ai*x+bi", var: "x" }; }
+$fn: x_152_d() -> IlapText { $ret IlapText { kind: 7, text: "LogLU: sign(x)*log(1+abs(x)) (no ai/bi stage)", var: "x" }; }
+$fn: x_153_d() -> IlapText { $ret IlapText { kind: 7, text: "Sigmoid / SigmoidActivation: gain*sigma((x-alpha)/beta)", var: "x" }; }
+$fn: x_154_d() -> IlapText { $ret IlapText { kind: 7, text: "GainSigmoidActivation: gain/(1+alpha*exp(-beta*x))", var: "x" }; }
+$fn: x_155_d() -> IlapText { $ret IlapText { kind: 7, text: "Tanh / TanhActivation: gain*tanh(a*x+b)", var: "x" }; }
+$fn: x_156_d() -> IlapText { $ret IlapText { kind: 7, text: "ArcTanActivation: gain*atan(a*x+b)", var: "x" }; }
+$fn: x_157_d() -> IlapText { $ret IlapText { kind: 7, text: "SigmoidAlgebraic: sigma(t)", var: "x" }; }
+$fn: x_158_d() -> IlapText { $ret IlapText { kind: 7, text: "TripleStateSigmoidActivation: gain*sigma(x)*(sigma(x)+sigma(x-a)+sigma(x-b))", var: "x" }; }
+$fn: x_159_d() -> IlapText { $ret IlapText { kind: 7, text: "SRSActivation: x/(x/a+exp(-x/b))", var: "x" }; }
+$fn: x_160_d() -> IlapText { $ret IlapText { kind: 7, text: "SCActivation: (softplus(a*x)-softplus(a*(x-b)))/a", var: "x" }; }
+$fn: x_161_d() -> IlapText { $ret IlapText { kind: 7, text: "HexpoActivation: c*(exp(-x/d)-1) if x<0 else -a*(exp(-x/b)-1)", var: "x" }; }
+$fn: x_162_d() -> IlapText { $ret IlapText { kind: 7, text: "SincSigmoid: sin(sigma(x))/sigma(x)", var: "x" }; }
+$fn: x_163_d() -> IlapText { $ret IlapText { kind: 7, text: "SigmoidGumbelActivation: sigma(x)*exp(-exp(-x))", var: "x" }; }
+$fn: x_164_d() -> IlapText { $ret IlapText { kind: 7, text: "NewSigmoidActivation: sinh(x)/sqrt(cosh(2*x))", var: "x" }; }
+$fn: x_165_d() -> IlapText { $ret IlapText { kind: 7, text: "RootASigmoidActivation: sinh(L*x)/(2*sqrt(2)*sqrt(cosh(2*L*x)))", var: "x" }; }
+$fn: x_166_d() -> IlapText { $ret IlapText { kind: 7, text: "LogLogActivation / Gompertz: exp(-exp(-x))", var: "x" }; }
+$fn: x_167_d() -> IlapText { $ret IlapText { kind: 7, text: "CLogLogActivation: 1-exp(-exp(-x))", var: "x" }; }
+$fn: x_168_d() -> IlapText { $ret IlapText { kind: 7, text: "CLogLogMActivation: 1-sc*exp(-pw*exp(-x))", var: "x" }; }
+$fn: x_169_d() -> IlapText { $ret IlapText { kind: 7, text: "SechSigActivation: (x+1/cosh(x))*sigma(x)", var: "x" }; }
+$fn: x_170_d() -> IlapText { $ret IlapText { kind: 7, text: "PSechSigActivation: (x+a/cosh(x+a))*sigma(x)", var: "x" }; }
+$fn: x_171_d() -> IlapText { $ret IlapText { kind: 7, text: "TanhSigActivation: (x+tanh(x))*sigma(x)", var: "x" }; }
+$fn: x_172_d() -> IlapText { $ret IlapText { kind: 7, text: "PTanhSigActivation: (x+a*tanh(x+a))*sigma(x)", var: "x" }; }
+$fn: x_173_d() -> IlapText { $ret IlapText { kind: 7, text: "MSAF: a+sigma(x-b1)+sigma(x-b2)+sigma(x-b3)", var: "x" }; }
+$fn: x_174_d() -> IlapText { $ret IlapText { kind: 7, text: "RootSigActivation: a*x/(1+sqrt(1+(a*x)**2))", var: "x" }; }
+$fn: x_175_d() -> IlapText { $ret IlapText { kind: 7, text: "VariantRootSigActivation: x/(abs(x)+a)", var: "x" }; }
+$fn: x_176_d() -> IlapText { $ret IlapText { kind: 7, text: "StretchedExponential: exp(-abs(x)**beta)", var: "x" }; }
+$fn: x_177_d() -> IlapText { $ret IlapText { kind: 7, text: "BetaSoftplus: log(1+exp(bb*x))/bb", var: "x" }; }
+$fn: x_178_d() -> IlapText { $ret IlapText { kind: 7, text: "AlgebraicSigmoid: x/sqrt(1+x**2)", var: "x" }; }
+$fn: x_179_d() -> IlapText { $ret IlapText { kind: 7, text: "S3: sigma(x) if x<0 else x/(1+abs(x))", var: "x" }; }
+$fn: x_180_d() -> IlapText { $ret IlapText { kind: 7, text: "S4: sigma(x)*(1-sigma(k*x))+x/(1+abs(x))*sigma(k*x)", var: "x" }; }
+$fn: x_181_d() -> IlapText { $ret IlapText { kind: 7, text: "SILU / SILUActivation / SiLU: x*gain*sigma((x-alpha)/beta)", var: "x" }; }
+$fn: x_182_d() -> IlapText { $ret IlapText { kind: 7, text: "GainSILUActivation: x*gain/(1+alpha*exp(-beta*x))", var: "x" }; }
+$fn: x_183_d() -> IlapText { $ret IlapText { kind: 7, text: "GELU / GELUActivation (erf): x*Phi(u)", var: "x" }; }
+$fn: x_184_d() -> IlapText { $ret IlapText { kind: 7, text: "GELUActivation (tanh approx): x*0.5*(1+tanh(sqrt(2/pi)*(x+0.044715*x**3)))", var: "x" }; }
+$fn: x_185_d() -> IlapText { $ret IlapText { kind: 7, text: "GELUActivation (sigmoid approx): x*sigma(1.702*x)", var: "x" }; }
+$fn: x_186_d() -> IlapText { $ret IlapText { kind: 7, text: "SGELUActivation: x*gain*erf((x-mu)/(sg*sqrt(2)))", var: "x" }; }
+$fn: x_187_d() -> IlapText { $ret IlapText { kind: 7, text: "CaLUActivation: z*(atan(z)/pi+0.5); z=a*x+b", var: "x" }; }
+$fn: x_188_d() -> IlapText { $ret IlapText { kind: 7, text: "LaLUActivation: z*(1-0.5*exp(-z)) if z>=th else z*0.5*exp(z); z=a*x+b", var: "x" }; }
+$fn: x_189_d() -> IlapText { $ret IlapText { kind: 7, text: "CoLUActivation (CoLU): z/(1-z*exp(-(z+exp(z)))); z=a*x+b", var: "x" }; }
+$fn: x_190_d() -> IlapText { $ret IlapText { kind: 7, text: "TripleStateSwishActivation: x*gain*sigma(x)*(sigma(x)+sigma(x-a)+sigma(x-b))", var: "x" }; }
+$fn: x_191_d() -> IlapText { $ret IlapText { kind: 7, text: "GeneralizedSwishActivation: z*sigma(exp(-z)); z=a*x+b", var: "x" }; }
+$fn: x_192_d() -> IlapText { $ret IlapText { kind: 7, text: "ExponentialSwishActivation: exp(-z)*sigma(z); z=a*x+b", var: "x" }; }
+$fn: x_193_d() -> IlapText { $ret IlapText { kind: 7, text: "DerivativeSigmoidActivation: exp(-z)*sigma(z)**2; z=a*x+b", var: "x" }; }
+$fn: x_194_d() -> IlapText { $ret IlapText { kind: 7, text: "GiSHActivation: z*log(2-exp(-exp(z))); z=a*x+b", var: "x" }; }
+$fn: x_195_d() -> IlapText { $ret IlapText { kind: 7, text: "LogishActivation: z*log(1+sigma(z)); z=a*x+b", var: "x" }; }
+$fn: x_196_d() -> IlapText { $ret IlapText { kind: 7, text: "LogLogishActivation: z*(1-exp(-exp(z))); z=a*x+b", var: "x" }; }
+$fn: x_197_d() -> IlapText { $ret IlapText { kind: 7, text: "ExpExpishActivation: z*exp(-exp(-z)); z=a*x+b", var: "x" }; }
+$fn: x_198_d() -> IlapText { $ret IlapText { kind: 7, text: "SelfArctanActivation: z*atan(z); z=a*x+b", var: "x" }; }
+$fn: x_199_d() -> IlapText { $ret IlapText { kind: 7, text: "PLogishActivation: ai*z*log(1+sigma(bi*z)); z=a*x+b", var: "x" }; }
+$fn: x_200_d() -> IlapText { $ret IlapText { kind: 7, text: "PhishActivation: z*tanh(z*Phi(z)); z=a*x+b", var: "x" }; }
+$fn: x_201_d() -> IlapText { $ret IlapText { kind: 7, text: "SuishActivation: max(z,z*exp(-abs(z))); z=a*x+b", var: "x" }; }
+$fn: x_202_d() -> IlapText { $ret IlapText { kind: 7, text: "TSReLUActivation: z*tanh(sigma(z)); z=a*x+b", var: "x" }; }
+$fn: x_203_d() -> IlapText { $ret IlapText { kind: 7, text: "TBSReLUActivation: z*tanh(tanh(z/2)); z=a*x+b", var: "x" }; }
+$fn: x_204_d() -> IlapText { $ret IlapText { kind: 7, text: "LogSigmoidActivation: log(sigma(z)); z=a*x+b", var: "x" }; }
+$fn: x_205_d() -> IlapText { $ret IlapText { kind: 7, text: "dSiLUActivation: sigma(z)*(1+z*(1-sigma(z))); z=a*x+b", var: "x" }; }
+$fn: x_206_d() -> IlapText { $ret IlapText { kind: 7, text: "DoubleSiLUActivation: z*sigma(z*sigma(z)); z=a*x+b", var: "x" }; }
+$fn: x_207_d() -> IlapText { $ret IlapText { kind: 7, text: "MSiLUActivation: z*sigma(z)+exp(-z**2-1)/4; z=a*x+b", var: "x" }; }
+$fn: x_208_d() -> IlapText { $ret IlapText { kind: 7, text: "TSiLUActivation: tanh(z*sigma(z)); z=a*x+b", var: "x" }; }
+$fn: x_209_d() -> IlapText { $ret IlapText { kind: 7, text: "ASiLUActivation: atan(z*sigma(z)); z=a*x+b", var: "x" }; }
+$fn: x_210_d() -> IlapText { $ret IlapText { kind: 7, text: "SwATActivation: z*sigma(atan(z)); z=a*x+b", var: "x" }; }
+$fn: x_211_d() -> IlapText { $ret IlapText { kind: 7, text: "RSechActivation: z/cosh(z); z=a*x+b", var: "x" }; }
+$fn: x_212_d() -> IlapText { $ret IlapText { kind: 7, text: "LiSHTActivation: z*tanh(z); z=a*x+b", var: "x" }; }
+$fn: x_213_d() -> IlapText { $ret IlapText { kind: 7, text: "SoftPlusActivation (Softplus): log(1+exp(z)); z=a*x+b", var: "x" }; }
+$fn: x_214_d() -> IlapText { $ret IlapText { kind: 7, text: "SmishActivation: a*zz*tanh(log(1+sigma(b*zz)))", var: "x" }; }
+$fn: x_215_d() -> IlapText { $ret IlapText { kind: 7, text: "MishActivation: z*tanh(log(1+exp(z))); z=a*x+b", var: "x" }; }
+$fn: x_216_d() -> IlapText { $ret IlapText { kind: 7, text: "TanhExpActivation: z*tanh(exp(z)); z=a*x+b", var: "x" }; }
+$fn: x_217_d() -> IlapText { $ret IlapText { kind: 7, text: "SerfActivation: z*erf(log(1+exp(z))); z=a*x+b", var: "x" }; }
+$fn: x_218_d() -> IlapText { $ret IlapText { kind: 7, text: "EANAFActivation: z*exp(z)/(exp(z)+2); z=a*x+b", var: "x" }; }
+$fn: x_219_d() -> IlapText { $ret IlapText { kind: 7, text: "SinSigActivation: z*sin(pi/2*sigma(z)); z=a*x+b", var: "x" }; }
+$fn: x_220_d() -> IlapText { $ret IlapText { kind: 7, text: "SiELUActivation: z*sigma(2*sqrt(2/pi)*(z+0.044715*z**3)); z=a*x+b", var: "x" }; }
+$fn: x_221_d() -> IlapText { $ret IlapText { kind: 7, text: "MaxSig: max(x, sigma(x))", var: "x" }; }
+$fn: x_222_d() -> IlapText { $ret IlapText { kind: 7, text: "ThLU: x if x >= 0 else tanh(x/2)", var: "x" }; }
+$fn: x_223_d() -> IlapText { $ret IlapText { kind: 7, text: "DiffELU: x if x >= 0 else a*(x*e**x - b*e**(b*x))", var: "x" }; }
+$fn: x_224_d() -> IlapText { $ret IlapText { kind: 7, text: "SELU: s*x if x > 0 else s*alpha*(e**x - 1), s=1.0507, alpha=1.67326", var: "x" }; }
+$fn: x_225_d() -> IlapText { $ret IlapText { kind: 7, text: "RSigELU: a/sigma(-x) = a*(1+e**x) for x < 0; x for 0 <= x <= 1; x*(a*sigma(x)+1) for x > 1", var: "x" }; }
+$fn: x_226_d() -> IlapText { $ret IlapText { kind: 7, text: "RSigELUD: b*(e**x - 1) for x < 0; x for 0 <= x <= 1; x*(1+a*sigma(x)) for x > 1", var: "x" }; }
+$fn: x_227_d() -> IlapText { $ret IlapText { kind: 7, text: "HardReLUE: a*(e**x - 1) for x < 0; x*(1 + a*(x+1)/2) for 0 <= x < 1; x*(1+a) for x >= 1", var: "x" }; }
+$fn: x_228_d() -> IlapText { $ret IlapText { kind: 7, text: "ELiSH: x*sigma(x) for x >= 0 else (e**x - 1)*sigma(x)", var: "x" }; }
+$fn: x_229_d() -> IlapText { $ret IlapText { kind: 7, text: "HardELiSH: x*h for x >= 0 else h*(e**x - 1), h = clamp((x+1)/2, 0, 1)", var: "x" }; }
+$fn: x_230_d() -> IlapText { $ret IlapText { kind: 7, text: "LSReLU: x/(1+|x|) for x <= 0; x for 0 < x < b; log(a*x+1) + |log(a*b+1) - b| for x >= b", var: "x" }; }
+$fn: x_231_d() -> IlapText { $ret IlapText { kind: 7, text: "EACU: b*x for x >= 0 else a*x*tanh(ln(1 + |a|**x))", var: "x" }; }
+$fn: x_232_d() -> IlapText { $ret IlapText { kind: 7, text: "LReLU: cosh(x) for x > 0; -cosh(x) for x <= 0", var: "x" }; }
+$fn: x_233_d() -> IlapText { $ret IlapText { kind: 7, text: "IpLU: x for x >= 0 else 1/(1+|x|**a)", var: "x" }; }
+$fn: x_234_d() -> IlapText { $ret IlapText { kind: 7, text: "PoLU: x for x >= 0 else (1-x)**(-a)", var: "x" }; }
+$fn: x_235_d() -> IlapText { $ret IlapText { kind: 7, text: "SoftmaxActivation: p_i = e**(x_i)/sum_k e**(x_k)", var: "x" }; }
+$fn: x_236_d() -> IlapText { $ret IlapText { kind: 7, text: "BetaSoftmaxActivation: p_i = e**(beta*x_i)/sum_k e**(beta*x_k)", var: "x" }; }
+$fn: x_237_d() -> IlapText { $ret IlapText { kind: 7, text: "SoftMax2d: p = softmax(x_flat/T) over the H*W positions of each (n,c) map", var: "x" }; }
+$fn: x_238_d() -> IlapText { $ret IlapText { kind: 7, text: "SoftMin: p_i = e**(-x_i)/sum_k e**(-x_k)", var: "x" }; }
+$fn: x_239_d() -> IlapText { $ret IlapText { kind: 7, text: "LogSumExp: m + ln(sum_k e**(x_k - m)), m = max(x)", var: "x" }; }
+$fn: x_240_d() -> IlapText { $ret IlapText { kind: 7, text: "Sparsemax: max(x - tau, 0), tau = (sum_{i in S} x_i - 1)/|S|, S = {i: 1 + k*x_(k) > sum_{j<=k} x_(j)}", var: "x" }; }
+$fn: x_241_d() -> IlapText { $ret IlapText { kind: 7, text: "Entmax1_5: p_i = max(x_i/2 - tau, 0)**2 with sum p = 1", var: "x" }; }
+$fn: x_242_d() -> IlapText { $ret IlapText { kind: 7, text: "EntmaxBisect: p_i = max((alpha-1)*(x_i - tau), 0)**(1/(alpha-1)) with sum p = 1 (tau by 50-step bisection)", var: "x" }; }
+$fn: x_243_d() -> IlapText { $ret IlapText { kind: 7, text: "SQMAX: y_i = (x_i+shift)**2/(sum_k (x_k+shift)**2 + 1e-10)", var: "x" }; }
+$fn: x_244_d() -> IlapText { $ret IlapText { kind: 7, text: "SoftPlus: ln(1 + e**x)", var: "x" }; }
+$fn: x_245_d() -> IlapText { $ret IlapText { kind: 7, text: "Exponential: e**(-x)", var: "x" }; }
+$fn: x_246_d() -> IlapText { $ret IlapText { kind: 7, text: "ETanh: a*e**x*tanh(x)", var: "x" }; }
+$fn: x_247_d() -> IlapText { $ret IlapText { kind: 7, text: "Symexp: sign(x)*(e**|x| - 1)", var: "x" }; }
+$fn: x_248_d() -> IlapText { $ret IlapText { kind: 7, text: "LAF: 1 + sign(x)*ln(|x|)", var: "x" }; }
+$fn: x_249_d() -> IlapText { $ret IlapText { kind: 7, text: "LogCosh: ln(cosh(x))", var: "x" }; }
+$fn: x_250_d() -> IlapText { $ret IlapText { kind: 7, text: "GudermannianFunction: (2/pi)*atan(sinh(x))", var: "x" }; }
+$fn: x_251_d() -> IlapText { $ret IlapText { kind: 7, text: "Arctid: atan(x)**2 - x", var: "x" }; }
+$fn: x_252_d() -> IlapText { $ret IlapText { kind: 7, text: "CombHSine: sinh(a*x) + asinh(a*x)", var: "x" }; }
+$fn: x_253_d() -> IlapText { $ret IlapText { kind: 7, text: "ModifiedArcSinh: (1/12)*asinh(x)*sqrt(|x|)", var: "x" }; }
+$fn: x_254_d() -> IlapText { $ret IlapText { kind: 7, text: "HyperSinh: sinh(x)/3 for x > 0 else x**3/4", var: "x" }; }
+$fn: x_255_d() -> IlapText { $ret IlapText { kind: 7, text: "HcLSH: ln(cosh(x) + x*cosh(x/2)) for x >= 0 else ln(cosh(x)) + x", var: "x" }; }
+$fn: x_256_d() -> IlapText { $ret IlapText { kind: 7, text: "HybridReLUSigmoid: relu(x) + x*sigma(x)", var: "x" }; }
+$fn: x_257_d() -> IlapText { $ret IlapText { kind: 7, text: "Snake: x + (1 - cos(2*alpha*x))/(2*alpha) = x + sin(alpha*x)**2/alpha", var: "x" }; }
+$fn: x_258_d() -> IlapText { $ret IlapText { kind: 7, text: "SBAF: 1/(1 + k*xc**alpha*(1-xc)**(1-alpha)), xc = clamp(x,0,1)", var: "x" }; }
+$fn: x_259_d() -> IlapText { $ret IlapText { kind: 7, text: "PUAF: |x|**a for x > c; |x|**a*g(x) for -c <= x <= c, g = (c+x)**b/((c+x)**b + (c-x)**b); 0 for x < -c", var: "x" }; }
+$fn: x_260_d() -> IlapText { $ret IlapText { kind: 7, text: "ArandaOrdaz: 1 - (1 + a*e**x)**(-1/a)", var: "x" }; }
+$fn: x_261_d() -> IlapText { $ret IlapText { kind: 7, text: "PMAF: C*(1 - v**2)*e**(-v**2/2), v = x + a*sign(x), C = (2/sqrt(3))*pi**(-1/4)", var: "x" }; }
+$fn: x_262_d() -> IlapText { $ret IlapText { kind: 7, text: "PRBF: exp(-((x - 2*a*sign(x))/b)**2) for |x| > a else exp(-(x/b)**2)", var: "x" }; }
+$fn: x_263_d() -> IlapText { $ret IlapText { kind: 7, text: "Polyexp: P(x)*e**(-beta*x**2), P = sum_i a_i*x**i", var: "x" }; }
+$fn: x_264_d() -> IlapText { $ret IlapText { kind: 7, text: "Wave: (1 - x**2)*e**(-a*x**2)", var: "x" }; }
+$fn: x_265_d() -> IlapText { $ret IlapText { kind: 7, text: "NCU: x - x**3", var: "x" }; }
+$fn: x_266_d() -> IlapText { $ret IlapText { kind: 7, text: "SPOCU: a*(h(x/c + b) - h(b)), h(u) = r(clamp(u,0,d)) + min(u,0), r(t) = t**8 - 2*t**7 + 2*t**3", var: "x" }; }
+$fn: x_267_d() -> IlapText { $ret IlapText { kind: 7, text: "Probit: sqrt(2)*erfinv(clamp(2x-1, -1, 1)) = Phi^{-1}(x)", var: "x" }; }
+$fn: x_268_d() -> IlapText { $ret IlapText { kind: 7, text: "Logit: ln(x/(1-x))", var: "x" }; }
+$fn: x_269_d() -> IlapText { $ret IlapText { kind: 7, text: "SmoothHardTanh: softplus_beta(x+1) - softplus_beta(x-1) - 1, softplus_beta(z) = ln(1+e**(beta*z))/beta", var: "x" }; }
+$fn: x_270_d() -> IlapText { $ret IlapText { kind: 7, text: "NIPUNA: max(x, x*sigma(beta*x)) = x for x >= 0, x*sigma(beta*x) for x < 0", var: "x" }; }
+$fn: x_271_d() -> IlapText { $ret IlapText { kind: 7, text: "Sinc: sin(pi*x)/(pi*x), f(0)=1", var: "x" }; }
+$fn: x_272_d() -> IlapText { $ret IlapText { kind: 7, text: "MexicanHatTanh: tanh(x)*cos(omega*x)", var: "x" }; }
+$fn: x_273_d() -> IlapText { $ret IlapText { kind: 7, text: "WaveletActivation: t=(x-b)/a; shannon: sinc(t) [sin(pi t)/(pi t)]; morlet: cos(5t)*e**(-t**2/2); gabor: e**(-0.5*(t/sigma)**2)*cos(w*t)", var: "x" }; }
+$fn: x_274_d() -> IlapText { $ret IlapText { kind: 7, text: "UniversalQuantumActivation: alpha*g(u) + delta, u = omega*x + phi; g in {sin, cos, tanh, sigma, e**(-u**2), relu(u)**2, u}", var: "x" }; }
+$fn: x_275_d() -> IlapText { $ret IlapText { kind: 7, text: "MultiQuadratic: sqrt((x-c)**2 + e**2), point=[c,e]", var: "x" }; }
+$fn: x_276_d() -> IlapText { $ret IlapText { kind: 7, text: "InverseMultiQuadratic: ((x-c)**2 + e**2)**(-1/2), point=[c,e]", var: "x" }; }
+$fn: x_277_d() -> IlapText { $ret IlapText { kind: 7, text: "ChaoticActivations (mode hcaf): along dim of size n, a=sigma(x), c_0 = r*a*(1-a), c_{t+1} = r*c_t*(1-c_t), out_t = sum_j c_t[j] (t=0..n-1)", var: "x" }; }
+$fn: x_278_d() -> IlapText { $ret IlapText { kind: 7, text: "ChaoticActivations (mode fcaf): y = r*x*(1-x) + x + a - (b/(2*pi))*sin(2*pi*x) + e**(-c*x**2) + d, then roll(y, 1, dim)", var: "x" }; }
+$fn: x_279_d() -> IlapText { $ret IlapText { kind: 7, text: "ChaoticActivations (mode ccaf): y = a*sin(pi*b*sin(pi*x)), then roll(y, 1, dim)", var: "x" }; }
+$fn: x_280_d() -> IlapText { $ret IlapText { kind: 7, text: "ECTR: mode regular: max(tanh(ln(|x|+eps)), relu(x)) = x for x > 0; (x**2-1)/(x**2+1) for x < -1; 0 for -1 <= x <= 0; mode lstm: a*(tanh(x**2) + relu(x))", var: "x" }; }
+$fn: x_281_d() -> IlapText { $ret IlapText { kind: 7, text: "KDAC: p=a*x, s=tanh(x), bz=b*x; h_min(u,v)=clamp(0.5+0.5*(u-v)/c,0,1), h_max(u,v)=clamp(0.5-0.5*(u-v)/c,0,1); q=h_min(bz,s); r = p if x > 0 else bz*(1-q) + s*h_max(q,s) + k*q*(1-q); w = h_max(p,r); y = p*(1-w) + r*w + k*w*(1-w)", var: "x" }; }
+$fn: x_282_d() -> IlapText { $ret IlapText { kind: 7, text: "kWTA: x_i if i in topk(x, k, dim) else 0", var: "x" }; }
+$fn: x_283_d() -> IlapText { $ret IlapText { kind: 7, text: "VBAF: sqrt(mean((x - mean(x))**2) + 1e-8) along dim (keepdim)", var: "x" }; }
+$fn: x_284_d() -> IlapText { $ret IlapText { kind: 7, text: "VAFSplineInterpolationAF: y = a0 + sum_{i=1..k} a_i*f(b_i*x + c_i); f frozen base (relu/sigmoid/tanh, complex-aware), per-element a0,a_i,b_i,c_i", var: "x" }; }
+$fn: x_285_d() -> IlapText { $ret IlapText { kind: 7, text: "DY_ReLU: y = max_{i=0..k-1}(a_i*x + b_i), per-element a_i,b_i", var: "x" }; }
+$fn: x_286_d() -> IlapText { $ret IlapText { kind: 7, text: "RandNNAcT: mode-dependent, per-element a,b, norm over dim: sigmoid: y = sigma(a*x+b); sin: y = sin(a*x+b); exp: y = exp(-a*r), r = ||x-b||_2 over dim (keepdim); step: y = 1[a*x+b<=0]; mod: y = sqrt(r**2 + b**2), r = ||x-a||_2", var: "x" }; }
+$fn: x_287_d() -> IlapText { $ret IlapText { kind: 7, text: "KernelAcT: y = sum_{j=1..D} a_j*exp(-gamma*(x-d_j)**2); d_j = linspace(-B,B,D) fixed, gamma = 1/(6*Delta**2), Delta = 2B/(D-1); per-element a_j (Gaussian kernel activation function)", var: "x" }; }
+$fn: x_288_d() -> IlapText { $ret IlapText { kind: 7, text: "EIS_General: y = x*sp(x)**a / (sqrt(b + c*x**2) + d*exp(-e*x) + 1e-6), sp(x) = ln(1+exp(x)); a clamped [0,1], b,c,d,e clamped >=0, each trainable per-element or fixed", var: "x" }; }
+$fn: x_289_d() -> IlapText { $ret IlapText { kind: 7, text: "EIS1: EIS_General with a=1, b=0, c=1 fixed, d,e trainable (init 0,1): y = x*sp(x)/(abs(x) + d*exp(-e*x) + 1e-6)", var: "x" }; }
+$fn: x_290_d() -> IlapText { $ret IlapText { kind: 7, text: "EIS2: EIS_General with a=1, d=0 fixed, b,c trainable (init 1,1): y = x*sp(x)/(sqrt(b + c*x**2) + 1e-6)", var: "x" }; }
+$fn: x_291_d() -> IlapText { $ret IlapText { kind: 7, text: "EIS3: EIS_General with a=0, b=1 fixed, c,d,e trainable (init 0,0,1): y = x/(sqrt(1 + c*x**2) + d*exp(-e*x) + 1e-6)", var: "x" }; }
+$fn: x_292_d() -> IlapText { $ret IlapText { kind: 7, text: "FractionalAdaptiveAF: y = (1/(h**a + 1e-8)) * sum_{k=0..M-1} w_k(a)*f(x - k*h); w_0 = 1, w_k = w_{k-1}*(k-1-a)/k (= (-1)**k*binom(a,k)); a in [0,1] (learned, init 0, or fixed), h=0.1, M=10; sequence mode: causal depthwise conv1d over last dim of f(x) with taps w_k", var: "x" }; }
+$fn: x_293_d() -> IlapText { $ret IlapText { kind: 7, text: "FractionalSoftPlus: FractionalAdaptiveAF with f(z) = ln(1+exp(z))", var: "x" }; }
+$fn: x_294_d() -> IlapText { $ret IlapText { kind: 7, text: "FractionalTanh: FractionalAdaptiveAF with f(z) = tanh(z)", var: "x" }; }
+$fn: x_295_d() -> IlapText { $ret IlapText { kind: 7, text: "FractionalSILU1: FractionalAdaptiveAF with f(z) = z (z>=0); z*sigma(z) (z<0)", var: "x" }; }
+$fn: x_296_d() -> IlapText { $ret IlapText { kind: 7, text: "FractionalSILU2: FractionalAdaptiveAF with f(z) = z*sigma(z)", var: "x" }; }
+$fn: x_297_d() -> IlapText { $ret IlapText { kind: 7, text: "FractionalGELU1: FractionalAdaptiveAF with f(z) = z (z>=0); z*Phi(z) (z<0), Phi(z) = 0.5*(1+erf(z/sqrt(2)))", var: "x" }; }
+$fn: x_298_d() -> IlapText { $ret IlapText { kind: 7, text: "FractionalGELU2: FractionalAdaptiveAF with f(z) = z*Phi(z)", var: "x" }; }
+$fn: x_299_d() -> IlapText { $ret IlapText { kind: 7, text: "FractionalELU: FractionalAdaptiveAF with f(z) = z (z>=0); b*(exp(z)-1) (z<0), b fixed (default 1)", var: "x" }; }
+$fn: x_300_d() -> IlapText { $ret IlapText { kind: 7, text: "FractionalALU: FractionalAdaptiveAF with f(z) = z*sigma(l*z), l = LASigmoid per-element learned scale", var: "x" }; }
+$fn: x_301_d() -> IlapText { $ret IlapText { kind: 7, text: "FractionalReLU: y = x**(1-a)/Gamma(2-a) (Caputo-style fractional derivative of ReLU), a in [0,1] per-element", var: "x" }; }
+$fn: x_302_d() -> IlapText { $ret IlapText { kind: 7, text: "FractionalLReLU: exact mode: y = s(x)*x**(1-a)/Gamma(2-a), s = 1 (x>=0), b (x<0), b learned init 0 (or fixed 0.01); approx mode (default): FractionalAdaptiveAF with f(z) = z (z>=0); 0.1*z (z<0), a fixed 0.5", var: "x" }; }
+$fn: x_303_d() -> IlapText { $ret IlapText { kind: 7, text: "FractionalPReLU: exact mode: same as FractionalLReLU exact with b learned (init 0); approx mode: FractionalAdaptiveAF with f(z) = z (z>=0); b*z (z<0), b learned per-element, a fixed 0.5", var: "x" }; }
+$fn: x_304_d() -> IlapText { $ret IlapText { kind: 7, text: "ApproxFractionalALU: g = x*sigma(b*x), hh = g + sigma(x)*(1-g); y = g + a*sigma(b*x)*t, t = 1-g (a<=1); 1-2*hh (a>1); a clamped [0,2], b clamped [1,10], per-element", var: "x" }; }
+$fn: x_305_d() -> IlapText { $ret IlapText { kind: 7, text: "LAAF: y = f(a*x), f any base activation (sigmoid, tanh, relu, sinh, exp, cos used by LASigmoid/LATanh/LAReLU/SSinH/SExp/LAU/CosLU/PSTanh/LALReLU), a per-element learned (init ~0.01*randn); buffer n unused", var: "x" }; }
+$fn: x_306_d() -> IlapText { $ret IlapText { kind: 7, text: "NeuronAdaptiveAF: y = a*exp(-b*x**2) + c*sigma(d*x), per-element a,b,c,d", var: "x" }; }
+$fn: x_307_d() -> IlapText { $ret IlapText { kind: 7, text: "SpecialNAF: y = a*exp(-b*x**2) + c*sigma(d*x) + e*sin(f*x), per-element a..f", var: "x" }; }
+$fn: x_308_d() -> IlapText { $ret IlapText { kind: 7, text: "MTLU: y = a_i*x + b_i for c_{i-1} <= x < c_i (c_{-1} = -inf, c_K = +inf); K fixed sorted thresholds, K+1 per-element (a_i,b_i)", var: "x" }; }
+$fn: x_309_d() -> IlapText { $ret IlapText { kind: 7, text: "CPN: segment k (sorted thresholds d_0<...<d_{K-1}, last x>=d_i wins): y = a_k*x + b_k + c_k*g(x); train mode blends smoothly: res_0 = a_0*x+b_0+c_0*g(x), res_{i+1} = (1-m_i)*res_i + m_i*v_{i+1}, m_i = sigma(s*(x-d_i)), v_j = a_j*x+b_j+c_j*g(x), s = 20; d learned scalars (sorted each call)", var: "x" }; }
+$fn: x_310_d() -> IlapText { $ret IlapText { kind: 7, text: "Variant_CPN: y = max_{k=0..K-1}(a_k*x + b_k*x*sigma(x) + c_k), per-element a_k,b_k,c_k (maxout over linear + SiLU)", var: "x" }; }
+$fn: x_311_d() -> IlapText { $ret IlapText { kind: 7, text: "LuTU: lookup table with linear interpolation: n segments, anchors a_j = a0 + j*s, learned per-element values b_j; xc = clamp(x, a0, a0+n*s-1e-6), j = floor((xc-a0)/s), y = (b_j*(a_{j+1}-xc) + b_{j+1}*(xc-a_j))/s", var: "x" }; }
+$fn: x_312_d() -> IlapText { $ret IlapText { kind: 7, text: "Variant_LuTU: y = sum_{j=0..n} y_j*r(x - a_j, tau), a_j = a0 + j*s, tau = t*s, r(u,tau) = (1 + cos(pi*u/tau))/(2*tau) for abs(u)<=tau else 0 (raised-cosine kernels), learned per-element y_j", var: "x" }; }
+$fn: x_313_d() -> IlapText { $ret IlapText { kind: 7, text: "Maxout: y_o = max_{i=1..k}(W_{o,i}.x + b_{o,i}); Linear(in, out*k) then view(-1,out,k).max(-1)", var: "x" }; }
+$fn: x_314_d() -> IlapText { $ret IlapText { kind: 7, text: "Maxout_: y = max_{i=0..k-1}(a_i*x + b_i), elementwise per-element a_i (init 1), b_i (init 0)", var: "x" }; }
+$fn: x_315_d() -> IlapText { $ret IlapText { kind: 7, text: "ABU: y = sum_{i=1..N} a_i*f_i(x), a_i scalar learned (init 1/N)", var: "x" }; }
+$fn: x_316_d() -> IlapText { $ret IlapText { kind: 7, text: "MoGU_: y = sum_{i=1..N} a_i*f_i(x - b_i), a_i scalar (init 1/N), b_i per-element (init 0)", var: "x" }; }
+$fn: x_317_d() -> IlapText { $ret IlapText { kind: 7, text: "MinMaxABU: y_i = sum_{j=1..N} softmax(a)_j * h_j(x_i), h_j(x_i) = (g_j(x_i) - m_j)/(M_j - m_j + eps), m_j = min and M_j = max of g_j(x) over batch dim 0; softmax over N, per-element a", var: "x" }; }
+$fn: x_318_d() -> IlapText { $ret IlapText { kind: 7, text: "TCA: y = (1/N)*sum_{i=1..N} f_i(exp(a_i)*x + b_i), per-element a_i,b_i", var: "x" }; }
+$fn: x_319_d() -> IlapText { $ret IlapText { kind: 7, text: "TCAv2: y = sum_{i=1..N} s_i*f_i(exp(b_i*x + c_i)), s = softmax(a) over N, per-element b_i,c_i", var: "x" }; }
+$fn: x_320_d() -> IlapText { $ret IlapText { kind: 7, text: "APAF: y = sum_{i=1..N} (a_i/(S + 1e-6))*f_i(x), S = sum_l a_l (per-element normalization)", var: "x" }; }
+$fn: x_321_d() -> IlapText { $ret IlapText { kind: 7, text: "GABU: y = sum_{i=1..N} sigma(a_i)*f_i(x), per-element a_i", var: "x" }; }
+$fn: x_322_d() -> IlapText { $ret IlapText { kind: 7, text: "DeepKroneckerNN: y = sum_{i=1..N} a_i*f_i(b_i*x), per-element a_i,b_i", var: "x" }; }
+$fn: x_323_d() -> IlapText { $ret IlapText { kind: 7, text: "RowdyAF: y = f(x) + sum_{j=1..n} w_j*c*sin(j*c*x) (mode sin) or sum_j w_j*c*cos(j*c*x) (mode cos); c scalar (default 1), per-element w_j", var: "x" }; }
+$fn: x_324_d() -> IlapText { $ret IlapText { kind: 7, text: "SLAF: y = sum_{i=0..n-1} a_i*xh**i, xh = (x - mu)/(sigma + eps) normalized over dim (unbiased std, eps=1e-6) when normalize=True (default), per-element a_i", var: "x" }; }
+$fn: x_325_d() -> IlapText { $ret IlapText { kind: 7, text: "ChPAF: y = sum_{i=0..n-1} a_i*T_i(xh) (Chebyshev 1st kind: T_0=1, T_1=xh, T_i = 2*xh*T_{i-1} - T_{i-2}), xh normalized over dim like SLAF, per-element a_i", var: "x" }; }
+$fn: x_326_d() -> IlapText { $ret IlapText { kind: 7, text: "LPAF: y = sum_{i=0..n-1} a_i*P_i(xh) (Legendre: P_0=1, P_1=xh, P_i = ((2i-1)*xh*P_{i-1} - (i-1)*P_{i-2})/i), xh normalized over dim, per-element a_i", var: "x" }; }
+$fn: x_327_d() -> IlapText { $ret IlapText { kind: 7, text: "HPAF: y = sum_{i=0..n-1} a_i*H_i(xh) (physicist Hermite: H_0=1, H_1=2*xh, H_i = 2*xh*H_{i-1} - 2*(i-1)*H_{i-2}), xh normalized over dim, per-element a_i", var: "x" }; }
+$fn: x_328_d() -> IlapText { $ret IlapText { kind: 7, text: "MoGU: y = sum_{i=1..n} a_i*phi((x-mu_i)/sigma_i)/abs(sigma_i) (Gaussian bumps; code: exp(-0.5*z**2)*rsqrt(2*pi*sigma**2)), per-element a_i,mu_i,sigma_i", var: "x" }; }
+$fn: x_329_d() -> IlapText { $ret IlapText { kind: 7, text: "FourierSeries: y = a + sum_{i=1..n}(b_i*cos(i*d_i*x) + c_i*sin(i*d_i*x)), per-element a,b_i,c_i,d_i (learned frequency)", var: "x" }; }
+$fn: x_330_d() -> IlapText { $ret IlapText { kind: 7, text: "PAU: y = (sum_{i=0..m} a_i*x**i)/(1 + sum_{i=1..n} b_i*x**i), m = n (Pade activation unit), per-element a_i,b_i", var: "x" }; }
+$fn: x_331_d() -> IlapText { $ret IlapText { kind: 7, text: "SafePAU: y = (sum_{i=0..m} a_i*x**i)/(1 + abs(sum_{i=1..n} b_i*x**i))", var: "x" }; }
+$fn: x_332_d() -> IlapText { $ret IlapText { kind: 7, text: "RPAU: y = (sum_{i=0..m} a_i'*x**i)/(1 + abs(sum_{i=1..n} b_i'*x**i)); training: a_i' = a_i*(1+u), b_i' = b_i*(1+u'), u,u' ~ U(1-alpha,1+alpha) resampled per element each forward; eval: a'=a, b'=b", var: "x" }; }
+$fn: x_333_d() -> IlapText { $ret IlapText { kind: 7, text: "ERA: y = (sum_{i=0..m} a_i*x**i)/prod_{i=1..n}((x-c_i)**2 + d_i**2), m = n, per-element a_i,c_i,d_i (rational with positive-definite denominator)", var: "x" }; }
+$fn: x_334_d() -> IlapText { $ret IlapText { kind: 7, text: "OPAU: y = (sum_{i=0..m} a_i*R_i(x))/(1 + sum_{i=1..n} b_i*R_i(x)), m = n; R_i = orthogonal polynomial per mode: chebyshev-first T_i, chebyshev-second U_i, laguerre L_i, legendre P_i, physicist-hermite H_i(x), probabilistic-hermite code form H_i(x/sqrt(2)) (not scaled to He_i)", var: "x" }; }
+$fn: x_335_d() -> IlapText { $ret IlapText { kind: 7, text: "SafeOPAU: y = (sum_{i=0..m} a_i*R_i(x))/(1 + sum_{i=1..n} abs(b_i)*R_i(x)) (same R_i modes as OPAU)", var: "x" }; }
+$fn: x_336_d() -> IlapText { $ret IlapText { kind: 7, text: "ARBF: y = f(x)*exp(-(x-a)**2/(2*b**2)), f frozen base, per-element a,b (adaptive RBF gate)", var: "x" }; }
+$fn: x_337_d() -> IlapText { $ret IlapText { kind: 7, text: "PGELU: y = x*Phi(x/a), per-element a", var: "x" }; }
+$fn: x_338_d() -> IlapText { $ret IlapText { kind: 7, text: "GEU: y = Phi(x/a), per-element a (Gaussian error unit)", var: "x" }; }
+$fn: x_339_d() -> IlapText { $ret IlapText { kind: 7, text: "SGT: y = a*x**b (x>=0); c*x**d (x<0); a,c fixed scalars (defaults 1,0), b,d per-element learned exponents", var: "x" }; }
+$fn: x_340_d() -> IlapText { $ret IlapText { kind: 7, text: "MeLU: y = PReLU(x) + sum_{j=1..K} a_j*relu(c_j - abs(x - b_j)), b_j=0, c_j=1 unless set, per-element a_j", var: "x" }; }
+$fn: x_341_d() -> IlapText { $ret IlapText { kind: 7, text: "APLU: y = relu(x) + sum_{s=1..S} a_s*relu(-x + b_s) (adaptive piecewise linear unit), S=5 hinges, per-element a_s,b_s", var: "x" }; }
+$fn: x_342_d() -> IlapText { $ret IlapText { kind: 7, text: "APALU: y = relu(x) + sum_{i=1..H}(a_i*relu(b_i - x) + c_i*relu(x - d_i)), H=5 learned hinges, per-element a_i,b_i,c_i,d_i", var: "x" }; }
+$fn: x_343_d() -> IlapText { $ret IlapText { kind: 7, text: "SPLASH: y = sum_{s=1..K} a+_s*relu(x - b_s) + sum_{s=1..K} a-_s*relu(-x - b_s), K = (S+1)/2, symmetric hinges, per-element a+_s,a-_s,b_s", var: "x" }; }
+$fn: x_344_d() -> IlapText { $ret IlapText { kind: 7, text: "MBA: y_{k*C+c} = f(x_c + beta_{k,c}), k=0..K-1, f frozen (default relu); multi-bias activation expands channels C -> K*C (per-element biases)", var: "x" }; }
+$fn: x_345_d() -> IlapText { $ret IlapText { kind: 7, text: "SIAF: y = sum_{i=0..N-1} a_i*relu(b_i*x + c_i), N=3, per-element a_i,b_i,c_i (one-hidden-layer ReLU net per element)", var: "x" }; }
+$fn: x_346_d() -> IlapText { $ret IlapText { kind: 7, text: "SplineInterpolationAF: train: y = (1/m)*sum_{j=0..m-1} sigma(beta*(x - q_j)); eval: (1/m)*sum_j 1[x>=q_j]; q_0 = s, q_j = s + sum_{l=1..j} sp(i_l), sp = ln(1+exp(.)), beta = 50, per-element s and i_l (learned monotone staircase / CDF)", var: "x" }; }
+$fn: x_347_d() -> IlapText { $ret IlapText { kind: 7, text: "TruG: y = x + sigma(N/(D + 1e-8)); N = (phi((e1-x)/s) - phi((e2-x)/s))/s, D = Phi((e1-x)/s) - Phi((e2-x)/s) (truncated-Gaussian mean-style term), e1=-1, e2=1, s=1, per-element learned", var: "x" }; }
+$fn: x_348_d() -> IlapText { $ret IlapText { kind: 7, text: "ARiA: y = A + (K - A)/((C + Q*exp(-B*x))**(1/(mu + 1e-6)) + 1e-6) (Richards generalized logistic), 6 per-element params", var: "x" }; }
+$fn: x_349_d() -> IlapText { $ret IlapText { kind: 7, text: "MWF: y = (x/a)**(b-1)*exp(-(x/c)**d) (Weibull-shaped), per-element a,b,c,d", var: "x" }; }
+$fn: x_350_d() -> IlapText { $ret IlapText { kind: 7, text: "ExpCos: y = exp(-a*x**2)*cos(b*x), per-element a,b (Gabor-like, zero-centered)", var: "x" }; }
+$fn: x_351_d() -> IlapText { $ret IlapText { kind: 7, text: "AdaptiveGabor: y = exp(-0.5*((x-mu)/sigma)**2)*cos(omega*(x-mu) + phi), sigma = exp(log_sigma), per-element mu,log_sigma,omega,phi", var: "x" }; }
+$fn: x_352_d() -> IlapText { $ret IlapText { kind: 7, text: "IterativeRefractoryReLU: L unrolled layers, h_0 = 0: u_l = x - beta_l*h_{l-1}, y_l = relu(u_l), h_l = gamma_l*h_{l-1} + y_l; output y_L; per-layer per-element beta_l,gamma_l", var: "x" }; }
+$fn: x_353_d() -> IlapText { $ret IlapText { kind: 7, text: "RefractoryReLU: stateful over time, input (B,T,C), h_0 = init_state: u_t = x_t - beta*h_{t-1}, y_t = relu(u_t), h_t = decay*h_{t-1} + y_t", var: "x" }; }
+$fn: x_354_d() -> IlapText { $ret IlapText { kind: 7, text: "OGAB: y = f(W*x + B^T*softmax(G*x + g)), W orthogonal (parametrizations.orthogonal), B = bias bank (num_groups x d), G,g gate Linear", var: "x" }; }
+$fn: x_355_d() -> IlapText { $ret IlapText { kind: 7, text: "RationalTanh5_4: y = (x + a1*x**3 + a2*x**5)/(1 + b1*x**2 + b2*x**4), a1=0.1333333, a2=0.0053968, b1=0.4666667, b2=0.0206349 (learnable scalars, Pade 5/4 tanh approximant)", var: "x" }; }
+$fn: x_356_d() -> IlapText { $ret IlapText { kind: 7, text: "AdACT: y = sum_{i=1..N} softmax(w)_i*f_i(x), f_i named base activations (instantiated via Activation), w learned scalars (code: softmax(dim=-0), i.e. dim 0)", var: "x" }; }
+$fn: x_357_d() -> IlapText { $ret IlapText { kind: 7, text: "MetaACON: y = (p1-p2)*x*sigma(beta*(p1-p2)*x) + p2*x, beta = sigma(fc2(relu(BN(fc1(mean_pool(x)))))), per-feature p1,p2, reduction r=16", var: "x" }; }
+$fn: x_358_d() -> IlapText { $ret IlapText { kind: 7, text: "PReLU: x if x>=0 else x/(a+1e-8), a per-channel learned (base of AdaptiveCombinationReLU)", var: "x" }; }
+$fn: x_359_d() -> IlapText { $ret IlapText { kind: 7, text: "FunPReLU: max(x, t), t = depthwise kxk conv of x with learned w (init 1/k**2), t_i = sum_m w_m x_(i+m)", var: "x" }; }
+$fn: x_360_d() -> IlapText { $ret IlapText { kind: 7, text: "SAU: (1/(2b))*sqrt(2/pi)*e**(-b**2*x**2/2) + ((1+1/a)/2)*x + ((1-1/a)/2)*x*erf(b*x/sqrt(2)), a,b per-channel", var: "x" }; }
+$fn: x_361_d() -> IlapText { $ret IlapText { kind: 7, text: "SMU: ((1+a)*x + (1-a)*x*erf(b*(1-a)*x))/2", var: "x" }; }
+$fn: x_362_d() -> IlapText { $ret IlapText { kind: 7, text: "ErfReLU: x if x>=0 else a*erf(x)", var: "x" }; }
+$fn: x_363_d() -> IlapText { $ret IlapText { kind: 7, text: "RMAF: b*a*x/(0.25/sigma(x)+0.75)**c = b*a*x*(1+0.25*e**(-x))**(-c), a learned, b,c fixed", var: "x" }; }
+$fn: x_364_d() -> IlapText { $ret IlapText { kind: 7, text: "PVLU: relu(x) + a*sin(b*x)", var: "x" }; }
+$fn: x_365_d() -> IlapText { $ret IlapText { kind: 7, text: "HexaReLU: sum_(i=1..6) w_i*relu(x - b_i), w_i per-channel, b_i scalar", var: "x" }; }
+$fn: x_366_d() -> IlapText { $ret IlapText { kind: 7, text: "NParameterSplineReLU: sum_(i=1..N) w_i*relu(x - b_i), w_i per-channel, b_i scalar", var: "x" }; }
+$fn: x_367_d() -> IlapText { $ret IlapText { kind: 7, text: "SoftExponential: a>0: (e**x-1)/a + a; a<0: -ln(1 - a*(x+a))/a; a=0: x (a shifted by +1e-8 in code)", var: "x" }; }
+$fn: x_368_d() -> IlapText { $ret IlapText { kind: 7, text: "PDELU: x if x>=0 else a*((1+(1-b)*x)**(1/(1-b)) - 1), b fixed 0.9, a learned", var: "x" }; }
+$fn: x_369_d() -> IlapText { $ret IlapText { kind: 7, text: "EDELU: x if x>=c else (e**(a*x)-1)/B, B=(e**(a*c)-1)/c, a=max(a,0), a,c learned", var: "x" }; }
+$fn: x_370_d() -> IlapText { $ret IlapText { kind: 7, text: "PELU: (a/b)*x if x>=0 else a*(e**(x/b)-1), a,b learned", var: "x" }; }
+$fn: x_371_d() -> IlapText { $ret IlapText { kind: 7, text: "AdaptiveCombinationReLU: mode 1: s*PReLU(x) + (1-s)*PELU(x), s=sigma(a*x); mode 0: a*LeakyReLU(x) + (1-a)*ELU(x)", var: "x" }; }
+$fn: x_372_d() -> IlapText { $ret IlapText { kind: 7, text: "RePSKU: u=x-b, v=x-c, h=-sign(v)*(v/d)**e, f = u/(1+e**h) if u>=0 else 0 (b,c,d learned, e exponent)", var: "x" }; }
+$fn: x_373_d() -> IlapText { $ret IlapText { kind: 7, text: "RePSHU: 2*x - RePSKU(x) if x>=b else 0", var: "x" }; }
+$fn: x_374_d() -> IlapText { $ret IlapText { kind: 7, text: "RePSU: a*RePSKU(x) + (1-a)*RePSHU(x), a learned", var: "x" }; }
+$fn: x_375_d() -> IlapText { $ret IlapText { kind: 7, text: "PFPLUS: a*x*(1-b*x)**(H(x)-1) = a*x (x>=0), a*x/(1-b*x) (x<0), H = Heaviside", var: "x" }; }
+$fn: x_376_d() -> IlapText { $ret IlapText { kind: 7, text: "ReLTanh: x<=a: m_a*(x-a)+tanh(a); a<x<b: tanh(x); x>=b: m_b*(x-b)+tanh(b); m_z=4/(e**z+e**(-z))**2=sech(z)**2; a clamped to (-inf,-1.5], b to [0,0.5]", var: "x" }; }
+$fn: x_377_d() -> IlapText { $ret IlapText { kind: 7, text: "BLU: a*sqrt(x**2+1) + x, a=clamp(a,-1,1)", var: "x" }; }
+$fn: x_378_d() -> IlapText { $ret IlapText { kind: 7, text: "ReBLU: BLU(x) if x>0 else 0", var: "x" }; }
+$fn: x_379_d() -> IlapText { $ret IlapText { kind: 7, text: "AOAF: max(0, x - b*m) + c*m, m = mean(x) over dim (N elements), b,c fixed", var: "x" }; }
+$fn: x_380_d() -> IlapText { $ret IlapText { kind: 7, text: "DReLU: max(x, a), a=(min(x)+max(x))/2 over all elements of x", var: "x" }; }
+$fn: x_381_d() -> IlapText { $ret IlapText { kind: 7, text: "ChaoticReLU: s_(n+1)=r*s_n*(1-s_n) (logistic map state buffer, one step per forward), additive_input: relu(z+s)", var: "x" }; }
+$fn: x_382_d() -> IlapText { $ret IlapText { kind: 7, text: "AELU: x if x>0 else alpha(x)*(e**x-1), alpha = s*sigma(W2*relu(W1*c+b1)+b2), c = spatial mean of x (context mode) or per-pixel 1x1-conv net on x (pixel mode), s learned scalar", var: "x" }; }
+$fn: x_383_d() -> IlapText { $ret IlapText { kind: 7, text: "SAVEInspiredSin: a*sin(b*x+c)", var: "x" }; }
+$fn: x_384_d() -> IlapText { $ret IlapText { kind: 7, text: "SAVEInspiredExp: a*e**(b*x)", var: "x" }; }
+$fn: x_385_d() -> IlapText { $ret IlapText { kind: 7, text: "SAVEInspiredPow: a*x**(1-b)", var: "x" }; }
+$fn: x_386_d() -> IlapText { $ret IlapText { kind: 7, text: "SAVEInspiredPowReLU: a*relu(x)**b", var: "x" }; }
+$fn: x_387_d() -> IlapText { $ret IlapText { kind: 7, text: "SAVEInspiredExpSig: e**x/(1+e**(-a*x))", var: "x" }; }
+$fn: x_388_d() -> IlapText { $ret IlapText { kind: 7, text: "SAVEInspiredLinDiv: relu((a*x+b)/(c*x+d))", var: "x" }; }
+$fn: x_389_d() -> IlapText { $ret IlapText { kind: 7, text: "SAVEInspiredFuncReLU: sum_(i=1..N) a_i*relu(f_i(x)), f_i arbitrary sub-activations", var: "x" }; }
+$fn: x_390_d() -> IlapText { $ret IlapText { kind: 7, text: "SAVEInspiredReluFunc: relu(f_1(x)*f_2(x))", var: "x" }; }
+$fn: x_391_d() -> IlapText { $ret IlapText { kind: 7, text: "AdaptiveSigmoid: tanh(p*x)/(p+1e-8), p=max(a,0)/2", var: "x" }; }
+$fn: x_392_d() -> IlapText { $ret IlapText { kind: 7, text: "ASSF: sigma(a*x)", var: "x" }; }
+$fn: x_393_d() -> IlapText { $ret IlapText { kind: 7, text: "TanhSoft: tanh(a*x + b*e**(c*x))*ln(d+e**x); a<=1, b>=0, c>=-1e-8, 0<=d<=1 (clamped)", var: "x" }; }
+$fn: x_394_d() -> IlapText { $ret IlapText { kind: 7, text: "TanhSoft1: tanh(a*x)*ln(1+e**x), a<=1", var: "x" }; }
+$fn: x_395_d() -> IlapText { $ret IlapText { kind: 7, text: "TanhSoft2: x*tanh(b*e**(c*x)), b>=0, c>=-1e-8", var: "x" }; }
+$fn: x_396_d() -> IlapText { $ret IlapText { kind: 7, text: "TanhSoft3: ln(1 + e**x*tanh(a*x)), a<=1", var: "x" }; }
+$fn: x_397_d() -> IlapText { $ret IlapText { kind: 7, text: "PSF: sigma(x)**m", var: "x" }; }
+$fn: x_398_d() -> IlapText { $ret IlapText { kind: 7, text: "GRA: 1 - a/(a + (1+b*x)**c + 1e-8), b,c>=1e-8", var: "x" }; }
+$fn: x_399_d() -> IlapText { $ret IlapText { kind: 7, text: "TunedSoftmax: softmax(x)_i + c_i over dim, p=softmax(x)", var: "x" }; }
+$fn: x_400_d() -> IlapText { $ret IlapText { kind: 7, text: "LNORM: z = x - M_(a,b)(x), y = z/(glm(z;c,d)+1e-8), glm(v;al,be)=ln(sum_k al**((1+be)*v_k)/(sum_k al**(be*v_k)+1e-6))/ln(al+1e-6) over dim", var: "x" }; }
+$fn: x_401_d() -> IlapText { $ret IlapText { kind: 7, text: "GLSoftmax: softmax(LNORM(x)) over dim", var: "x" }; }
+$fn: x_402_d() -> IlapText { $ret IlapText { kind: 7, text: "PNORM: z = x - M(x), y = z/(gpm(z;c,d)+1e-8), gpm(v;al,be)=(sum_k al**(be*v_k) - ln(N))/(be*ln(al)+1e-6) over dim", var: "x" }; }
+$fn: x_403_d() -> IlapText { $ret IlapText { kind: 7, text: "GPSoftmax: softmax(PNORM(x)) over dim", var: "x" }; }
+$fn: x_404_d() -> IlapText { $ret IlapText { kind: 7, text: "FunctionalSoftMax: y=f(x) elementwise, S=sum_k y_k over dim, out=y/(max(S,0)+1e-8)", var: "x" }; }
+$fn: x_405_d() -> IlapText { $ret IlapText { kind: 7, text: "MSRF: sqrt(x**2+eps), eps=1e-6 (smooth abs; base of all *Plus)", var: "x" }; }
+$fn: x_406_d() -> IlapText { $ret IlapText { kind: 7, text: "StepPlus: 0.5*(1 + x/sqrt(x**2+eps)) (base of SwishPlus, LogishPlus)", var: "x" }; }
+$fn: x_407_d() -> IlapText { $ret IlapText { kind: 7, text: "BipolarPlus: x/sqrt(x**2+eps) (base of MishPlus)", var: "x" }; }
+$fn: x_408_d() -> IlapText { $ret IlapText { kind: 7, text: "SReLUPlus: 0.5*(a-1)*(A(x-t)-A(x+t)) + a*x, A(z)=sqrt(z**2+eps), a,t learned", var: "x" }; }
+$fn: x_409_d() -> IlapText { $ret IlapText { kind: 7, text: "TSAFPlus: (A(x-a+c)+A(x-a)+A(x+b-c)-A(x-b))/c, A(z)=sqrt(z**2+eps), a,b,c learned", var: "x" }; }
+$fn: x_410_d() -> IlapText { $ret IlapText { kind: 7, text: "HardShrinkPlus: x*(1 + 0.5*(B(x-a)-B(x+a))), B(z)=z/sqrt(z**2+eps), a learned", var: "x" }; }
+$fn: x_411_d() -> IlapText { $ret IlapText { kind: 7, text: "MeLUPlus: t = c - A(x-b), f = 0.5*(t + A(t)), A(z)=sqrt(z**2+eps), b,c learned", var: "x" }; }
+$fn: x_412_d() -> IlapText { $ret IlapText { kind: 7, text: "ELUPlus: t=a*(e**x-1), f = 0.5*(t + A(t) + x + A(x)), A(z)=sqrt(z**2+eps), a fixed", var: "x" }; }
+$fn: x_413_d() -> IlapText { $ret IlapText { kind: 7, text: "SignReLU: (x-abs(x))/(2*A(1-x)) + 0.5*(x+abs(x)), A(z)=sqrt(z**2+eps)", var: "x" }; }
+$fn: x_414_d() -> IlapText { $ret IlapText { kind: 7, text: "SignReLUPlus: (x-A(x))/(2*A(1-x)) + 0.5*(x+A(x)), A(z)=sqrt(z**2+eps)", var: "x" }; }
+$fn: x_415_d() -> IlapText { $ret IlapText { kind: 7, text: "MishPlus: x*B(B(x)), B(z)=z/sqrt(z**2+eps)", var: "x" }; }
+$fn: x_416_d() -> IlapText { $ret IlapText { kind: 7, text: "AdaptiveSwish: x*sigma(a*x) (uses ASSF)", var: "x" }; }
+$fn: x_417_d() -> IlapText { $ret IlapText { kind: 7, text: "ACON_B: t=(1-b)*x, f = t*sigma(a*t) + b*x", var: "x" }; }
+$fn: x_418_d() -> IlapText { $ret IlapText { kind: 7, text: "ACORN_C: t=(c-b)*x, f = t*sigma(a*t) + b*x", var: "x" }; }
+$fn: x_419_d() -> IlapText { $ret IlapText { kind: 7, text: "PATS: x*atan(a*pi*sigma(x)), a ~ U(lower,upper) sampled per forward (train), mid-point (eval); not learned", var: "x" }; }
+$fn: x_420_d() -> IlapText { $ret IlapText { kind: 7, text: "AQuLU: x if x>=(1-b)/a; 0 if x<-b/a; a*x**2+b*x otherwise (a>=1e-6)", var: "x" }; }
+$fn: x_421_d() -> IlapText { $ret IlapText { kind: 7, text: "SinLU: (x + a*sin(b*x))*sigma(x)", var: "x" }; }
+$fn: x_422_d() -> IlapText { $ret IlapText { kind: 7, text: "ErfAct: x*erf(a*e**(b*x))", var: "x" }; }
+$fn: x_423_d() -> IlapText { $ret IlapText { kind: 7, text: "PSerf: forward is x*erf(x) (a,b are created but unused: term=a*ln(1+e**(b*x)) is discarded)", var: "x" }; }
+$fn: x_424_d() -> IlapText { $ret IlapText { kind: 7, text: "Swim: 0.5*x*(1 + a*x/sqrt(1+x**2))", var: "x" }; }
+$fn: x_425_d() -> IlapText { $ret IlapText { kind: 7, text: "ComplexActivation: mode sep: a(Re z)+i*a(Im z); mag: e**(i*phi)*A(r); rot: gamma*A(r)*e**(i*(phi+theta)); r=abs(z), phi=arg(z), theta learned phase", var: "x" }; }
+$fn: x_426_d() -> IlapText { $ret IlapText { kind: 7, text: "ModReLU: relu(r+b)/(r+1e-8)*z, r=abs(z), b fixed or learned", var: "x" }; }
+$fn: x_427_d() -> IlapText { $ret IlapText { kind: 7, text: "zReLU: z if 0<=arg(z)<=pi/2 else 0", var: "x" }; }
+$fn: x_428_d() -> IlapText { $ret IlapText { kind: 7, text: "ComplexSigmoid: 1/(1+e**(-z)) (holomorphic)", var: "x" }; }
+$fn: x_429_d() -> IlapText { $ret IlapText { kind: 7, text: "ComplexTanh: sinh(z)/cosh(z) (holomorphic)", var: "x" }; }
+$fn: x_430_d() -> IlapText { $ret IlapText { kind: 7, text: "ComplexSiLU: z*sigma(z) (holomorphic)", var: "x" }; }
+$fn: x_431_d() -> IlapText { $ret IlapText { kind: 7, text: "ComplexSoftplus: e**(i*phi)*softplus_beta(r), softplus_beta(r)=ln(1+e**(beta*r))/beta (linear for beta*r>threshold)", var: "x" }; }
+$fn: x_432_d() -> IlapText { $ret IlapText { kind: 7, text: "ComplexMish: z*tanh(S), S=e**(i*phi)*softplus(r) (complex tanh of magnitude-softplus)", var: "x" }; }
+$fn: x_433_d() -> IlapText { $ret IlapText { kind: 7, text: "ComplexGELU: e**(i*phi)*GELU(r) = z*Phi(r), r=abs(z) (exact erf form; tanh approximate option)", var: "x" }; }
+$fn: x_434_d() -> IlapText { $ret IlapText { kind: 7, text: "ComplexSoftsign: z/(1+abs(z))", var: "x" }; }
+$fn: x_435_d() -> IlapText { $ret IlapText { kind: 7, text: "ComplexGLU: f = a*sigma(b), z split along dim into complex halves (a,b)", var: "x" }; }
+$fn: x_436_d() -> IlapText { $ret IlapText { kind: 7, text: "ComplexLogSigmoid: z - ln(e**z + 1) = -ln(1+e**(-z)) (principal complex log)", var: "x" }; }
+$fn: x_437_d() -> IlapText { $ret IlapText { kind: 7, text: "ComplexSinc: sin(pi*z)/(pi*z) (holomorphic, entire)", var: "x" }; }
+$fn: x_438_d() -> IlapText { $ret IlapText { kind: 7, text: "ComplexSoftmax: f_k = z_k*p_k/r_k, p=softmax(abs(z)) over dim (magnitude softmax, phase kept)", var: "x" }; }
+$fn: x_439_d() -> IlapText { $ret IlapText { kind: 7, text: "ComplexLogSoftmax: f_k = log_softmax(abs(z))_k (real-valued, imaginary part 0)", var: "x" }; }
+$fn: x_440_d() -> IlapText { $ret IlapText { kind: 7, text: "ComplexCustomStringActivationLayer: eval of user expression over complex linear maps x_k = W_k*z + b_k (real/imag Linear pair), activations A_k, parameters w_k,b_k", var: "x" }; }
+$fn: x_441_d() -> IlapText { $ret IlapText { kind: 7, text: "ConvolutionActivation: u = W_in*x; (x1,x2) = split(u) (alternate or block); g=W_g*x1, v=W_u*x2; a=f1(g); c = central crop (start (n-1)//2, length n) of the linear convolution a*v computed by FFT with pad 2n-1; y = f2(c) (optional W_out)", var: "x" }; }
+$fn: x_442_d() -> IlapText { $ret IlapText { kind: 7, text: "GatedLinearUnits: x1*f(x2), x1=W1*x+b1, x2=W2*x+b2 (generic f)", var: "x" }; }
+$fn: x_443_d() -> IlapText { $ret IlapText { kind: 7, text: "GLUActivation: f1(x1)*f2(x2)", var: "x" }; }
+$fn: x_444_d() -> IlapText { $ret IlapText { kind: 7, text: "GTUActivation: tanh(x1)*sigma(x2)", var: "x" }; }
+$fn: x_445_d() -> IlapText { $ret IlapText { kind: 7, text: "ReGLUActivation: x1*relu(x2)", var: "x" }; }
+$fn: x_446_d() -> IlapText { $ret IlapText { kind: 7, text: "GEGLUActivation: x1*GELU(x2) = x1*x2*Phi(x2) (ParametricGELU if gelu_trainable)", var: "x" }; }
+$fn: x_447_d() -> IlapText { $ret IlapText { kind: 7, text: "SwiGLUActivation: x1*x2*sigma(x2) (ParametricSILU if gelu_trainable)", var: "x" }; }
+$fn: x_448_d() -> IlapText { $ret IlapText { kind: 7, text: "EGLUActivation: x1*e**(-x2**2)", var: "x" }; }
+$fn: x_449_d() -> IlapText { $ret IlapText { kind: 7, text: "LiGLUActivation: x1*x2 (bilinear)", var: "x" }; }
+$fn: x_450_d() -> IlapText { $ret IlapText { kind: 7, text: "SEGLUActivation: sigma(x1)*e**(x2)", var: "x" }; }
+$fn: x_451_d() -> IlapText { $ret IlapText { kind: 7, text: "CustomStringActivationLayer: eval of user expression over linear maps x_k=W_k*x+b_k, activations A_k(.), params w_k,b_k", var: "x" }; }
+$fn: x_452_d() -> IlapText { $ret IlapText { kind: 7, text: "Polynomial sum_(k=0..n) a_k * t**k", var: "x" }; }
+$fn: x_453_d() -> IlapText { $ret IlapText { kind: 7, text: "Laguerre L_n(t)", var: "x" }; }
+$fn: x_454_d() -> IlapText { $ret IlapText { kind: 7, text: "Bessel J_n(a*t)", var: "n" }; }
+$fn: x_455_d() -> IlapText { $ret IlapText { kind: 7, text: "Matrix exponential e**(t*A)", var: "x" }; }
+$fn: x_456_d() -> IlapText { $ret IlapText { kind: 7, text: "LTI system y(t) = integral(0..t) C*e**((t-tau)*A)*B*u(tau) dtau", var: "x" }; }
+$fn: x_457_d() -> IlapText { $ret IlapText { kind: 7, text: "Dirichlet series sum a_n * n**(-s) (t = ln n)", var: "x" }; }
+$fn: x_458_d() -> IlapText { $ret IlapText { kind: 7, text: "Sampled signal sum x[n]*delta(t - n*T)", var: "x" }; }
+$fn: x_459_d() -> IlapText { $ret IlapText { kind: 7, text: "Time-scale Laplace transform L_T{f}(s)", var: "x" }; }
+$fn: x_460_d() -> IlapText { $ret IlapText { kind: 7, text: "Brownian motion W_t (bilateral/MGF)", var: "x" }; }
+$fn: x_461_d() -> IlapText { $ret IlapText { kind: 7, text: "Levy-Khintchine Laplace exponent", var: "x" }; }
+$fn: x_463_d() -> IlapText { $ret IlapText { kind: 7, text: "shifted delta + Bessel I_1 kernel for t > x/c", var: "x" }; }
+$fn: x_467_d() -> IlapText { $ret IlapText { kind: 7, text: "transition density p_t(x) on [0, inf)", var: "x" }; }
+$fn: x_468_d() -> IlapText { $ret IlapText { kind: 7, text: "((c - a)*e**(-a*t) - (c - b)*e**(-b*t))/(b - a) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_469_d() -> IlapText { $ret IlapText { kind: 7, text: "-a*e**(-a*t)/((b - a)*(c - a)) - b*e**(-b*t)/((a - b)*(c - b)) - c*e**(-c*t)/((a - c)*(b - c)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_470_d() -> IlapText { $ret IlapText { kind: 7, text: "a**2*e**(-a*t)/((b - a)*(c - a)) + b**2*e**(-b*t)/((a - b)*(c - b)) + c**2*e**(-c*t)/((a - c)*(b - c)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_471_d() -> IlapText { $ret IlapText { kind: 7, text: "1/(a*b) + e**(-a*t)/(a*(a - b)) + e**(-b*t)/(b*(b - a)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_472_d() -> IlapText { $ret IlapText { kind: 7, text: "1/(a*b*c) - e**(-a*t)/(a*(b - a)*(c - a)) - e**(-b*t)/(b*(a - b)*(c - b)) - e**(-c*t)/(c*(a - c)*(b - c)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_473_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-b*t)/(b - a)**2 + e**(-a*t)*(t/(b - a) - 1/(b - a)**2) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_474_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-a*t)*((1 - a*t)/(b - a) + a/(b - a)**2) - b*e**(-b*t)/(a - b)**2 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_475_d() -> IlapText { $ret IlapText { kind: 7, text: "(a**2*t**2/2 - a*t + 1 - e**(-a*t))/a**3 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_476_d() -> IlapText { $ret IlapText { kind: 7, text: "(1 - e**(-a*t)*(1 + a*t + (a*t)**2/2))/a**3 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_477_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-a*t)*(1 - 2*a*t + (a*t)**2/2) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_478_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-a*t)*(t - a*t**2/2) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_479_d() -> IlapText { $ret IlapText { kind: 7, text: "t**3*e**(-a*t)/6 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_480_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-p*t)*sin(sqrt(q - p**2)*t)/sqrt(q - p**2) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_481_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-p*t)*sinh(sqrt(p**2 - q)*t)/sqrt(p**2 - q) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_482_d() -> IlapText { $ret IlapText { kind: 7, text: "t*e**(-p*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_483_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-p*t)*(2*cos(sqrt(q - p**2)*t) + ((3 - 2*p)/sqrt(q - p**2))*sin(sqrt(q - p**2)*t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_484_d() -> IlapText { $ret IlapText { kind: 7, text: "(e**(-a*t) - cos(w*t) + (a/w)*sin(w*t))/(a**2 + w**2) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_485_d() -> IlapText { $ret IlapText { kind: 7, text: "(-a*e**(-a*t) + a*cos(w*t) + w*sin(w*t))/(a**2 + w**2) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_486_d() -> IlapText { $ret IlapText { kind: 7, text: "(a*sin(a*t) - b*sin(b*t))/(a**2 - b**2) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_487_d() -> IlapText { $ret IlapText { kind: 7, text: "(sin(a*t)/a - sin(b*t)/b)/(b**2 - a**2) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_488_d() -> IlapText { $ret IlapText { kind: 7, text: "(1 - cos(w*t))/w**2 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_489_d() -> IlapText { $ret IlapText { kind: 7, text: "(sin(w*t) - w*t*cos(w*t))/(2*w**3) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_490_d() -> IlapText { $ret IlapText { kind: 7, text: "(3*sin(w*t) - 3*w*t*cos(w*t) - w**2*t**2*sin(w*t))/(8*w**5) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_491_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-a*(t - T))*H(t - T) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_492_d() -> IlapText { $ret IlapText { kind: 7, text: "(1 - e**(-a*(t - T)))/a*H(t - T) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_493_d() -> IlapText { $ret IlapText { kind: 7, text: "sin(w*(t - T))/w*H(t - T) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_494_d() -> IlapText { $ret IlapText { kind: 7, text: "sum_(n=0..floor(t/T)) 1 = floor(t/T) + 1 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_495_d() -> IlapText { $ret IlapText { kind: 7, text: "sum_(n=0..floor(t/T)) e**(-a*(t - n*T)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_496_d() -> IlapText { $ret IlapText { kind: 7, text: "sum_(k=0..floor(t/a)) (-b)**k*(t - k*a)**k/k! (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_497_d() -> IlapText { $ret IlapText { kind: 7, text: "sum_(k=0..floor(t)) (t - k)**k*e**(-(t - k))/k! (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_498_d() -> IlapText { $ret IlapText { kind: 7, text: "J_0(a*(t - T))*H(t - T) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_499_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-a*t)/sqrt(pi*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_500_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-a*t/2)*I_0(a*t/2) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_501_d() -> IlapText { $ret IlapText { kind: 7, text: "(e**(-b*t) - e**(-a*t))/(2*sqrt(pi)*t**(3/2)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_502_d() -> IlapText { $ret IlapText { kind: 7, text: "sqrt(a/t)*J_1(2*sqrt(a*t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_503_d() -> IlapText { $ret IlapText { kind: 7, text: "t**p*E_(1,p + 1)(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_504_d() -> IlapText { $ret IlapText { kind: 7, text: "t*J_1(a*t)/a (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_505_d() -> IlapText { $ret IlapText { kind: 7, text: "1 - (4/pi)*sum_(n=0..inf) ((-1)**n/(2*n + 1))*e**(-(2*n + 1)**2*pi**2*t/(4*a**2)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_506_d() -> IlapText { $ret IlapText { kind: 7, text: "2*sum_(n=0..inf) (-1)**n*erfc((2*n + 1)*a/(2*sqrt(t))) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_507_d() -> IlapText { $ret IlapText { kind: 7, text: "x/a + (2/pi)*sum_(n=1..inf) ((-1)**n/n)*sin(n*pi*x/a)*e**(-n**2*pi**2*t/a**2) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_508_d() -> IlapText { $ret IlapText { kind: 7, text: "1 + (4/pi)*sum_(n=0..inf) ((-1)**(n+1)/(2*n + 1))*cos((2*n + 1)*pi*x/(2*a))*e**(-(2*n + 1)**2*pi**2*t/(4*a**2)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_509_d() -> IlapText { $ret IlapText { kind: 7, text: "1 - e**(-t/tau) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_510_d() -> IlapText { $ret IlapText { kind: 7, text: "t - tau*(1 - e**(-t/tau)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_511_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-t/tau)/tau (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_512_d() -> IlapText { $ret IlapText { kind: 7, text: "t**(n - 1)*e**(-t/tau)/((n - 1)!*tau**n) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_513_d() -> IlapText { $ret IlapText { kind: 7, text: "1 - (tau*e**(-t/tau) - 0.4*e**(-t/0.4))/(tau - 0.4) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_514_d() -> IlapText { $ret IlapText { kind: 7, text: "1 + (a - 1)*e**(-t/T) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_515_d() -> IlapText { $ret IlapText { kind: 7, text: "1 - 2*e**(-t/T) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_516_d() -> IlapText { $ret IlapText { kind: 7, text: "1 - 2*e**(-2*t/T) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_517_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-zeta*wn*t)*(cos(wn*sqrt(1 - zeta**2)*t) - zeta/sqrt(1 - zeta**2)*sin(wn*sqrt(1 - zeta**2)*t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_518_d() -> IlapText { $ret IlapText { kind: 7, text: "(w*e**(-a*t) - w*cos(w*t) + a*sin(w*t))/(a**2 + w**2) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_519_d() -> IlapText { $ret IlapText { kind: 7, text: "K*(1 - e**(-t/tau)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_520_d() -> IlapText { $ret IlapText { kind: 7, text: "I_nu(a*t)/t (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_521_d() -> IlapText { $ret IlapText { kind: 7, text: "a*J_1(a*t)/t (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_522_d() -> IlapText { $ret IlapText { kind: 7, text: "Ein(a*t) = gamma_E + ln(a*t) + E1(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_523_d() -> IlapText { $ret IlapText { kind: 7, text: "2*(cos(b*t) - cos(a*t))/t (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_524_d() -> IlapText { $ret IlapText { kind: 7, text: "2*floor((t/a + 1)/2) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_525_d() -> IlapText { $ret IlapText { kind: 7, text: "2*(floor((t/a + 1)/2) % 2) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_526_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(a*b + b**2*t)*erfc(a/(2*sqrt(t)) + b*sqrt(t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_527_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-a**2/(4*t))/sqrt(pi*t) - b*e**(a*b + b**2*t)*erfc(a/(2*sqrt(t)) + b*sqrt(t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_528_d() -> IlapText { $ret IlapText { kind: 7, text: "t**(mu + nu - 1)*e**(-a*t)*1F1(nu; mu + nu; (a - b)*t)/Gamma(mu + nu) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_529_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-(a + b)*t/2)*I_0((a - b)*t/2) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_530_d() -> IlapText { $ret IlapText { kind: 7, text: "t**2 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_531_d() -> IlapText { $ret IlapText { kind: 7, text: "t**3 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_532_d() -> IlapText { $ret IlapText { kind: 7, text: "t**n / n! (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_533_d() -> IlapText { $ret IlapText { kind: 7, text: "t**(n - 1) / (n - 1)! (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_534_d() -> IlapText { $ret IlapText { kind: 7, text: "t**(p - 1) / Gamma(p) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_535_d() -> IlapText { $ret IlapText { kind: 7, text: "t**(1/3) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_536_d() -> IlapText { $ret IlapText { kind: 7, text: "t**(-1/3) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_537_d() -> IlapText { $ret IlapText { kind: 7, text: "t**(-1/2) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_538_d() -> IlapText { $ret IlapText { kind: 7, text: "t**(3/2) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_539_d() -> IlapText { $ret IlapText { kind: 7, text: "t**(5/2) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_540_d() -> IlapText { $ret IlapText { kind: 7, text: "t**(-1/4) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_541_d() -> IlapText { $ret IlapText { kind: 7, text: "(t + a)**2 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_542_d() -> IlapText { $ret IlapText { kind: 7, text: "(t - a)**2 * H(t - a) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_543_d() -> IlapText { $ret IlapText { kind: 7, text: "(t - a) * H(t - a) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_544_d() -> IlapText { $ret IlapText { kind: 7, text: "(t - a)**n / n! * H(t - a) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_545_d() -> IlapText { $ret IlapText { kind: 7, text: "(t - a)**(p - 1) / Gamma(p) * H(t - a) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_546_d() -> IlapText { $ret IlapText { kind: 7, text: "t * H(t - a) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_547_d() -> IlapText { $ret IlapText { kind: 7, text: "H(t - a) - H(t - b) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_548_d() -> IlapText { $ret IlapText { kind: 7, text: "t**2 + 3*t + 5 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_549_d() -> IlapText { $ret IlapText { kind: 7, text: "(1 + t)**3 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_550_d() -> IlapText { $ret IlapText { kind: 7, text: "t**2 * H(t - a) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_551_d() -> IlapText { $ret IlapText { kind: 7, text: "1 - e**(-a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_552_d() -> IlapText { $ret IlapText { kind: 7, text: "(1 - e**(-a*t))/a (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_553_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(a*t) - 1 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_554_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-a*t) - e**(-b*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_555_d() -> IlapText { $ret IlapText { kind: 7, text: "(e**(-a*t) - e**(-b*t))/(b - a) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_556_d() -> IlapText { $ret IlapText { kind: 7, text: "(b*e**(-b*t) - a*e**(-a*t))/(b - a) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_557_d() -> IlapText { $ret IlapText { kind: 7, text: "t**2 * e**(-a*t) / 2 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_558_d() -> IlapText { $ret IlapText { kind: 7, text: "(1 - e**(-a*t)*(1 + a*t))/a**2 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_559_d() -> IlapText { $ret IlapText { kind: 7, text: "(a*t - 1 + e**(-a*t))/a**2 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_560_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-a*t)*(1 - a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_561_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(a*t)*(1 + a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_562_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-a*t)/((b - a)*(c - a)) + e**(-b*t)/((a - b)*(c - b)) + e**(-c*t)/((a - c)*(b - c)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_563_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(i*w*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_564_d() -> IlapText { $ret IlapText { kind: 7, text: "e**((a + i*w)*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_565_d() -> IlapText { $ret IlapText { kind: 7, text: "t*e**(i*w*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_566_d() -> IlapText { $ret IlapText { kind: 7, text: "t**n * e**(i*w*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_567_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(a*t) * (e**(b*t) - 1)/b (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_568_d() -> IlapText { $ret IlapText { kind: 7, text: "sin(w*t + phi) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_569_d() -> IlapText { $ret IlapText { kind: 7, text: "cos(w*t + phi) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_570_d() -> IlapText { $ret IlapText { kind: 7, text: "sin(w*t)*cos(w*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_571_d() -> IlapText { $ret IlapText { kind: 7, text: "sin(a*t)*sin(b*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_572_d() -> IlapText { $ret IlapText { kind: 7, text: "cos(a*t)*cos(b*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_573_d() -> IlapText { $ret IlapText { kind: 7, text: "sin(a*t)*cos(b*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_574_d() -> IlapText { $ret IlapText { kind: 7, text: "sin(w*t)**3 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_575_d() -> IlapText { $ret IlapText { kind: 7, text: "cos(w*t)**3 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_576_d() -> IlapText { $ret IlapText { kind: 7, text: "sin(w*t)**4 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_577_d() -> IlapText { $ret IlapText { kind: 7, text: "cos(w*t)**4 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_578_d() -> IlapText { $ret IlapText { kind: 7, text: "t**2 * sin(w*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_579_d() -> IlapText { $ret IlapText { kind: 7, text: "t**2 * cos(w*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_580_d() -> IlapText { $ret IlapText { kind: 7, text: "t**3 * sin(w*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_581_d() -> IlapText { $ret IlapText { kind: 7, text: "t**3 * cos(w*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_582_d() -> IlapText { $ret IlapText { kind: 7, text: "t*sin(w*t)/(2*w) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_583_d() -> IlapText { $ret IlapText { kind: 7, text: "(sin(w*t) + w*t*cos(w*t))/(2*w) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_584_d() -> IlapText { $ret IlapText { kind: 7, text: "(cos(a*t) - cos(b*t))/(b**2 - a**2) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_586_d() -> IlapText { $ret IlapText { kind: 7, text: "1 - cos(w*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_588_d() -> IlapText { $ret IlapText { kind: 7, text: "(w*t - sin(w*t))/w**3 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_589_d() -> IlapText { $ret IlapText { kind: 7, text: "sin(w*(t - T)) * H(t - T) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_590_d() -> IlapText { $ret IlapText { kind: 7, text: "sin(w*t) * H(t - T) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_591_d() -> IlapText { $ret IlapText { kind: 7, text: "cos(w*t) * H(t - T) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_592_d() -> IlapText { $ret IlapText { kind: 7, text: "sin(w*t)/sqrt(t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_593_d() -> IlapText { $ret IlapText { kind: 7, text: "cos(w*t)/sqrt(t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_594_d() -> IlapText { $ret IlapText { kind: 7, text: "sin(a*t)*sin(b*t)/t (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_595_d() -> IlapText { $ret IlapText { kind: 7, text: "sin(a*t)*cos(b*t)/t (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_596_d() -> IlapText { $ret IlapText { kind: 7, text: "sin(w*t)**2/t (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_597_d() -> IlapText { $ret IlapText { kind: 7, text: "(1 - cos(w*t))/t (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_598_d() -> IlapText { $ret IlapText { kind: 7, text: "sin(w*t)/(w*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_599_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-a*t)*t*sin(w*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_600_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-a*t)*t*cos(w*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_601_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-a*t)*t**2*sin(w*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_602_d() -> IlapText { $ret IlapText { kind: 7, text: "1 - e**(-a*t)*(cos(w*t) + (a/w)*sin(w*t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_603_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-a*t)*sin(w*t + phi) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_604_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-zeta*wn*t) * sin(wn*sqrt(1 - zeta**2)*t) * wn/sqrt(1 - zeta**2) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_605_d() -> IlapText { $ret IlapText { kind: 7, text: "1 - e**(-zeta*wn*t)*(cos(wn*sqrt(1 - zeta**2)*t) + zeta/sqrt(1 - zeta**2)*sin(wn*sqrt(1 - zeta**2)*t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_606_d() -> IlapText { $ret IlapText { kind: 7, text: "(1 - (1 + wn*t)*e**(-wn*t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_607_d() -> IlapText { $ret IlapText { kind: 7, text: "wn**2*t*e**(-wn*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_608_d() -> IlapText { $ret IlapText { kind: 7, text: "wn/sqrt(zeta**2 - 1) * e**(-zeta*wn*t) * sinh(wn*sqrt(zeta**2 - 1)*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_609_d() -> IlapText { $ret IlapText { kind: 7, text: "sinh(a*t)*sin(w*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_610_d() -> IlapText { $ret IlapText { kind: 7, text: "cosh(a*t)*cos(w*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_611_d() -> IlapText { $ret IlapText { kind: 7, text: "sinh(a*t)*cos(w*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_612_d() -> IlapText { $ret IlapText { kind: 7, text: "cosh(a*t)*sin(w*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_613_d() -> IlapText { $ret IlapText { kind: 7, text: "sin(a*t)*sinh(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_614_d() -> IlapText { $ret IlapText { kind: 7, text: "cos(a*t)*cosh(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_615_d() -> IlapText { $ret IlapText { kind: 7, text: "sin(a*t)*cosh(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_616_d() -> IlapText { $ret IlapText { kind: 7, text: "cos(a*t)*sinh(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_617_d() -> IlapText { $ret IlapText { kind: 7, text: "cosh(a*t)**2 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_618_d() -> IlapText { $ret IlapText { kind: 7, text: "sinh(a*t)**2 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_619_d() -> IlapText { $ret IlapText { kind: 7, text: "t*sinh(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_620_d() -> IlapText { $ret IlapText { kind: 7, text: "t*cosh(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_621_d() -> IlapText { $ret IlapText { kind: 7, text: "(sinh(a*t) - sin(a*t))/2 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_622_d() -> IlapText { $ret IlapText { kind: 7, text: "(sinh(a*t) + sin(a*t))/2 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_623_d() -> IlapText { $ret IlapText { kind: 7, text: "(cosh(a*t) - cos(a*t))/2 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_624_d() -> IlapText { $ret IlapText { kind: 7, text: "(cosh(a*t) + cos(a*t))/2 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_625_d() -> IlapText { $ret IlapText { kind: 7, text: "sinh(a*t)/a - t (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_626_d() -> IlapText { $ret IlapText { kind: 7, text: "(cosh(a*t) - 1)/a**2 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_627_d() -> IlapText { $ret IlapText { kind: 7, text: "(sinh(a*t) - a*t)/a**3 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_628_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-a/t)/sqrt(t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_629_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-a/t)/t**(3/2) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_630_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-a/t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_631_d() -> IlapText { $ret IlapText { kind: 7, text: "sqrt(t)*e**(-a/t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_632_d() -> IlapText { $ret IlapText { kind: 7, text: "erf(a*sqrt(t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_633_d() -> IlapText { $ret IlapText { kind: 7, text: "erfc(a*sqrt(t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_634_d() -> IlapText { $ret IlapText { kind: 7, text: "erf(a/(2*sqrt(t))) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_635_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(a**2*t)*erfc(a*sqrt(t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_636_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(a**2*t)*erf(a*sqrt(t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_637_d() -> IlapText { $ret IlapText { kind: 7, text: "1/sqrt(pi*t) - a*e**(a**2*t)*erfc(a*sqrt(t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_638_d() -> IlapText { $ret IlapText { kind: 7, text: "1/sqrt(pi*t) + a*e**(a**2*t)*erf(a*sqrt(t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_639_d() -> IlapText { $ret IlapText { kind: 7, text: "erfc(a/(2*sqrt(t))) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_640_d() -> IlapText { $ret IlapText { kind: 7, text: "2*sqrt(t/pi)*e**(-a**2/(4*t)) - a*erfc(a/(2*sqrt(t))) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_641_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-a**2/(4*t))/sqrt(pi*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_642_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-t**2/(4*a)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_643_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(a*t) * erf(sqrt(a*t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_644_d() -> IlapText { $ret IlapText { kind: 7, text: "erf(sqrt(a*t))/sqrt(t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_645_d() -> IlapText { $ret IlapText { kind: 7, text: "J_0(2*sqrt(a*t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_646_d() -> IlapText { $ret IlapText { kind: 7, text: "I_0(2*sqrt(a*t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_647_d() -> IlapText { $ret IlapText { kind: 7, text: "J_0(2*sqrt(a*t))/sqrt(t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_648_d() -> IlapText { $ret IlapText { kind: 7, text: "t**(nu/2)*J_nu(2*sqrt(t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_649_d() -> IlapText { $ret IlapText { kind: 7, text: "t**(nu/2)*I_nu(2*sqrt(t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_650_d() -> IlapText { $ret IlapText { kind: 7, text: "J_nu(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_651_d() -> IlapText { $ret IlapText { kind: 7, text: "I_nu(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_652_d() -> IlapText { $ret IlapText { kind: 7, text: "t**nu*J_nu(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_653_d() -> IlapText { $ret IlapText { kind: 7, text: "t**nu*I_nu(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_654_d() -> IlapText { $ret IlapText { kind: 7, text: "t*J_0(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_655_d() -> IlapText { $ret IlapText { kind: 7, text: "t*I_0(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_656_d() -> IlapText { $ret IlapText { kind: 7, text: "J_1(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_657_d() -> IlapText { $ret IlapText { kind: 7, text: "a*J_1(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_658_d() -> IlapText { $ret IlapText { kind: 7, text: "J_1(a*t)/t (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_659_d() -> IlapText { $ret IlapText { kind: 7, text: "J_nu(a*t)/t (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_660_d() -> IlapText { $ret IlapText { kind: 7, text: "(J_0(a*t) - J_0(b*t))/t (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_661_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-b*t)*J_0(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_662_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-b*t)*I_0(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_663_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-b*t)*J_nu(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_664_d() -> IlapText { $ret IlapText { kind: 7, text: "J_0(a*t)**2 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_665_d() -> IlapText { $ret IlapText { kind: 7, text: "J_0(a*sqrt(t**2 + 2*b*t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_666_d() -> IlapText { $ret IlapText { kind: 7, text: "integral(0..t) J_0(a*u) du (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_667_d() -> IlapText { $ret IlapText { kind: 7, text: "a*t*J_1(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_668_d() -> IlapText { $ret IlapText { kind: 7, text: "K_0(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_669_d() -> IlapText { $ret IlapText { kind: 7, text: "Si(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_670_d() -> IlapText { $ret IlapText { kind: 7, text: "Ci(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_671_d() -> IlapText { $ret IlapText { kind: 7, text: "E1(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_672_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(a*t)*E1(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_673_d() -> IlapText { $ret IlapText { kind: 7, text: "Ei(-a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_674_d() -> IlapText { $ret IlapText { kind: 7, text: "sin(t)/t * e**(-a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_675_d() -> IlapText { $ret IlapText { kind: 7, text: "(1 - e**(-a*t))/t (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_676_d() -> IlapText { $ret IlapText { kind: 7, text: "(e**(-a*t) - e**(-b*t))/t (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_677_d() -> IlapText { $ret IlapText { kind: 7, text: "(1 - cosh(a*t))/t (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_678_d() -> IlapText { $ret IlapText { kind: 7, text: "L_0(t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_679_d() -> IlapText { $ret IlapText { kind: 7, text: "L_1(t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_680_d() -> IlapText { $ret IlapText { kind: 7, text: "L_n(t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_681_d() -> IlapText { $ret IlapText { kind: 7, text: "L_n(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_682_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-b*t)*L_n(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_683_d() -> IlapText { $ret IlapText { kind: 7, text: "t**(beta - 1)*E_(alpha,beta)(-a*t**alpha) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_684_d() -> IlapText { $ret IlapText { kind: 7, text: "t**(alpha - 1)*E_(alpha,alpha)(-a*t**alpha) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_685_d() -> IlapText { $ret IlapText { kind: 7, text: "1 - E_(alpha,1)(-a*t**alpha) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_686_d() -> IlapText { $ret IlapText { kind: 7, text: "t**(beta - 1)*E_(alpha,beta)(w*t**alpha) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_687_d() -> IlapText { $ret IlapText { kind: 7, text: "t**(beta - 1)*E^gam_(alpha,beta)(w*t**alpha) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_688_d() -> IlapText { $ret IlapText { kind: 7, text: "t**(nu/2)*J_nu(2*sqrt(a*t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_689_d() -> IlapText { $ret IlapText { kind: 7, text: "t**(nu/2)*I_nu(2*sqrt(a*t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_690_d() -> IlapText { $ret IlapText { kind: 7, text: "t**(beta - 1)*1F1(alpha; beta; k*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_691_d() -> IlapText { $ret IlapText { kind: 7, text: "t**(beta - 1)*0F1(; beta; k*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_692_d() -> IlapText { $ret IlapText { kind: 7, text: "t**(gam - 1)*1F1(alpha; beta; k*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_693_d() -> IlapText { $ret IlapText { kind: 7, text: "sum_(n=-inf..inf) e**(-pi*n**2*t) = theta_3(0; e**(-pi*t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_694_d() -> IlapText { $ret IlapText { kind: 7, text: "sum_(n=1..inf) e**(-n**2*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_695_d() -> IlapText { $ret IlapText { kind: 7, text: "max(sin(w*t), 0) (half-wave rectified sine)", var: "x" }; }
+$fn: x_696_d() -> IlapText { $ret IlapText { kind: 7, text: "abs(sin(w*t)) (full-wave rectified sine)", var: "x" }; }
+$fn: x_697_d() -> IlapText { $ret IlapText { kind: 7, text: "Triangle wave (slope +-1, period 2a, f = t on [0, a], 2*a - t on [a, 2*a])", var: "x" }; }
+$fn: x_698_d() -> IlapText { $ret IlapText { kind: 7, text: "Sawtooth reset ramp f = t mod a (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_699_d() -> IlapText { $ret IlapText { kind: 7, text: "Square wave (+1, -1, half-period a) = (-1)**floor(t/a)", var: "x" }; }
+$fn: x_700_d() -> IlapText { $ret IlapText { kind: 7, text: "Unipolar square wave (1 on [0, a), 0 on [a, 2a), period 2a)", var: "x" }; }
+$fn: x_701_d() -> IlapText { $ret IlapText { kind: 7, text: "Pulse train (height 1, width d, period T, 0 < d < T)", var: "x" }; }
+$fn: x_702_d() -> IlapText { $ret IlapText { kind: 7, text: "Staircase floor(t/a)", var: "x" }; }
+$fn: x_703_d() -> IlapText { $ret IlapText { kind: 7, text: "Staircase ceil(t/a)", var: "x" }; }
+$fn: x_704_d() -> IlapText { $ret IlapText { kind: 7, text: "sum_(n=0..inf) b**n * H(t - n) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_705_d() -> IlapText { $ret IlapText { kind: 7, text: "Gate sine (sin(w*t) on [0, pi/w], 0 elsewhere) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_706_d() -> IlapText { $ret IlapText { kind: 7, text: "Triangular pulse (t on [0, a], 2*a - t on [a, 2*a], 0 after)", var: "x" }; }
+$fn: x_707_d() -> IlapText { $ret IlapText { kind: 7, text: "Saturating ramp min(t, a) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_708_d() -> IlapText { $ret IlapText { kind: 7, text: "Falling ramp pulse (1 - t/a on [0, a], 0 after)", var: "x" }; }
+$fn: x_709_d() -> IlapText { $ret IlapText { kind: 7, text: "Rising ramp pulse (t/a on [0, a], 0 after)", var: "x" }; }
+$fn: x_710_d() -> IlapText { $ret IlapText { kind: 7, text: "Exponential pulse e**(-b*t) on [0, T]", var: "x" }; }
+$fn: x_711_d() -> IlapText { $ret IlapText { kind: 7, text: "Raised-cosine pulse (1 - cos(2*pi*t/T))/2 on [0, T]", var: "x" }; }
+$fn: x_712_d() -> IlapText { $ret IlapText { kind: 7, text: "t**p*ln(t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_713_d() -> IlapText { $ret IlapText { kind: 7, text: "t**(-1/2)*ln(t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_714_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-a*t)*ln(t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_715_d() -> IlapText { $ret IlapText { kind: 7, text: "t*ln(t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_716_d() -> IlapText { $ret IlapText { kind: 7, text: "ln(a*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_717_d() -> IlapText { $ret IlapText { kind: 7, text: "1/(t + a) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_718_d() -> IlapText { $ret IlapText { kind: 7, text: "1/(t + a)**2 (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_719_d() -> IlapText { $ret IlapText { kind: 7, text: "1/sqrt(t + a) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_720_d() -> IlapText { $ret IlapText { kind: 7, text: "1/(t**2 + a**2) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_721_d() -> IlapText { $ret IlapText { kind: 7, text: "t/(t**2 + a**2) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_722_d() -> IlapText { $ret IlapText { kind: 7, text: "ln(t**2 + a**2) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_723_d() -> IlapText { $ret IlapText { kind: 7, text: "1/(1 + e**t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_724_d() -> IlapText { $ret IlapText { kind: 7, text: "1/(1 + e**(-t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_725_d() -> IlapText { $ret IlapText { kind: 7, text: "t/(e**t - 1) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_726_d() -> IlapText { $ret IlapText { kind: 7, text: "cosh(2*sqrt(a*t))/sqrt(pi*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_727_d() -> IlapText { $ret IlapText { kind: 7, text: "cos(2*sqrt(a*t))/sqrt(pi*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_728_d() -> IlapText { $ret IlapText { kind: 7, text: "sinh(2*sqrt(a*t))/sqrt(pi*a) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_729_d() -> IlapText { $ret IlapText { kind: 7, text: "sinh(a*sqrt(t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_730_d() -> IlapText { $ret IlapText { kind: 7, text: "e**(-a*sqrt(t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_731_d() -> IlapText { $ret IlapText { kind: 7, text: "J_0(a*sqrt(t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_732_d() -> IlapText { $ret IlapText { kind: 7, text: "I_0(a*sqrt(t)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_733_d() -> IlapText { $ret IlapText { kind: 7, text: "t*e**(-a*t**2) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_734_d() -> IlapText { $ret IlapText { kind: 7, text: "Erlang(k, lam) PDF lam**k*t**(k-1)*e**(-lam*t)/(k-1)!", var: "x" }; }
+$fn: x_735_d() -> IlapText { $ret IlapText { kind: 7, text: "Hypoexponential (two stages, rates a != b) PDF a*b*(e**(-a*t) - e**(-b*t))/(b - a)", var: "x" }; }
+$fn: x_736_d() -> IlapText { $ret IlapText { kind: 7, text: "Hyperexponential (two phases) PDF q*a*e**(-a*t) + (1 - q)*b*e**(-b*t)", var: "x" }; }
+$fn: x_737_d() -> IlapText { $ret IlapText { kind: 7, text: "Chi-square(k) PDF t**(k/2 - 1)*e**(-t/2)/(2**(k/2)*Gamma(k/2))", var: "x" }; }
+$fn: x_738_d() -> IlapText { $ret IlapText { kind: 7, text: "Inverse Gaussian(mu, lam) PDF sqrt(lam/(2*pi*t**3))*e**(-lam*(t - mu)**2/(2*mu**2*t))", var: "x" }; }
+$fn: x_739_d() -> IlapText { $ret IlapText { kind: 7, text: "Levy(c) PDF sqrt(c/(2*pi))*t**(-3/2)*e**(-c/(2*t))", var: "x" }; }
+$fn: x_740_d() -> IlapText { $ret IlapText { kind: 7, text: "Beta(alpha, beta) PDF t**(alpha - 1)*(1 - t)**(beta - 1)/B(alpha, beta) on (0, 1)", var: "x" }; }
+$fn: x_741_d() -> IlapText { $ret IlapText { kind: 7, text: "M/M/1 busy period density (arrival lam, service mu) e**(-(lam + mu)*t)*I_1(2*sqrt(lam*mu)*t)/(t*sqrt(lam/mu)) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_742_d() -> IlapText { $ret IlapText { kind: 7, text: "M/M/1 sojourn-time density (mu - lam)*e**(-(mu - lam)*t) (t > 0; zero for t < 0)", var: "x" }; }
+$fn: x_743_d() -> IlapText { $ret IlapText { kind: 7, text: "Shifted exponential PDF lam*e**(-lam*(t - d))*H(t - d)", var: "x" }; }
+$fn: x_744_d() -> IlapText { $ret IlapText { kind: 7, text: "Gamma(2, 1/b) PDF t*e**(-t/b)/b**2", var: "x" }; }
+$fn: x_745_d() -> IlapText { $ret IlapText { kind: 7, text: "Mixture of Erlang-1 and Erlang-2 (weights q, 1 - q, rate lam) (t > 0; zero for t < 0)", var: "x" }; }
+
+$export: $all;

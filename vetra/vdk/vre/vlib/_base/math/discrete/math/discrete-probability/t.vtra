@@ -1,0 +1,36 @@
+$lang: 6;
+# ============================================================================
+# t (discrete/math/discrete-probability)
+# ============================================================================
+$enum: DprobKind : uint8 {
+    Fn <- 0,
+    Callable <- 1,
+    Piecewise <- 2,
+    Pipeline <- 3,
+    Sym <- 7,
+    Desc <- 8
+}
+
+$struct: DprobText {
+    uint8 kind;
+    str   text;
+    str   var;
+}
+
+$struct: DprobPipe {
+    $list[$fn(float64) -> float64] stages;
+}
+
+$impl: DprobPipe {
+    $mtd: run(x: float64) -> float64 {
+        $var: float64 v <- x;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.stages.len()) { v <- $cslf.stages[i](v); i <- i + 1; }
+        $ret v;
+    }
+}
+
+$fn: dprob_nf(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 0.0; }
+$fn: dprob_nt() -> DprobText { $ret DprobText { kind: 8, text: "", var: "x" }; }
+
+$export: $all;

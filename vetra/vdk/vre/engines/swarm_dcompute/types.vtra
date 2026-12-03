@@ -1,0 +1,50 @@
+$lang: 6;
+# ============================================================================
+# engines/swarm_dcompute/types
+# ============================================================================
+# Swarm Fabric (0xFB00) & Distributed Compute (0xFB01)
+
+$const: uint8 SWARM_FLAG_ZSTD     <- 1;
+$const: uint8 SWARM_FLAG_LZ4      <- 2;
+$const: uint8 SWARM_FLAG_SIGNED   <- 4;
+$const: uint8 SWARM_FLAG_HIGH_PRI <- 8;
+$const: uint8 SWARM_FLAG_FIN      <- 16;
+$const: uint8 SWARM_FLAG_RST      <- 32;
+$const: uint8 SWARM_FLAG_ACK_REQ  <- 64;
+$const: uint8 SWARM_FLAG_EXT      <- 128;
+
+$enum: DComputeMsgType : uint8 {
+    TaskSubmit <- 1,
+    TaskOffer <- 2,
+    LeaseGrant <- 3,
+    LeaseRenew <- 4,
+    LeaseRevoke <- 5,
+    ChunkFetch <- 6,
+    ChunkPush <- 7,
+    Heartbeat <- 8,
+    HandoffReq <- 9,
+    HandoffAck <- 10,
+    ResultCommit <- 11,
+    ResultAbort <- 12,
+    FenceBarrier <- 13,
+    TelemetryFlush <- 14
+}
+
+$enum: LeaseFsmState : uint8 {
+    Offered <- 0,
+    Leased <- 1,
+    Running <- 2,
+    HandingOff <- 3,
+    Completed <- 4,
+    FencedOut <- 5
+}
+
+$struct: L3FrameHeader {
+    uint16 magic;
+    uint8  version;
+    uint8  flags;
+    uint16 msg_type;
+    uint32 payload_len;
+}
+
+$export: $all;

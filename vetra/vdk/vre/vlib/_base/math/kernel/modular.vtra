@@ -1,0 +1,232 @@
+$lang: 6;
+# ============================================================================
+# Integer and modular arithmetic.
+# ============================================================================
+$import: ./real;
+
+$fn: int_gcd(a: uint64, b: uint64) -> uint64 {
+    $var: uint64 x <- a;
+    $var: uint64 y <- b;
+    $while (y != 0) { $var: uint64 t <- x % y; x <- y; y <- t; }
+    $ret x;
+}
+$fn: int_lcm(a: uint64, b: uint64) -> uint64 {
+    $if (a == 0 || b == 0) { $ret 0; }
+    $ret (a / int_gcd(a, b)) * b;
+}
+$fn: int_abs(a: int64) -> int64 { $if (a < 0) { $ret -a; } $ret a; }
+$fn: int_sqrt_floor(n: uint64) -> uint64 {
+    $var: uint64 r <- r_sqrt(n as float64) as uint64;
+    $if (r > 4294967295) { r <- 4294967295; }
+    $while (r > 0 && r * r > n) { r <- r - 1; }
+    $while (r < 4294967295 && (r + 1) * (r + 1) <= n) { r <- r + 1; }
+    $ret r;
+}
+$fn: mod_add(a: uint64, b: uint64, m: uint64) -> uint64 {
+    $var: uint64 x <- a % m;
+    $var: uint64 y <- b % m;
+    $if (x >= m - y && y != 0) { $ret x - (m - y); }
+    $ret x + y;
+}
+$fn: mod_sub(a: uint64, b: uint64, m: uint64) -> uint64 {
+    $var: uint64 x <- a % m;
+    $var: uint64 y <- b % m;
+    $if (x >= y) { $ret x - y; }
+    $ret m - (y - x);
+}
+$fn: mod_mul(a: uint64, b: uint64, m: uint64) -> uint64 {
+    $var: uint64 x <- a % m;
+    $var: uint64 y <- b % m;
+    $if (m <= 4294967296) { $ret (x * y) % m; }
+    $var: uint64 acc <- 0;
+    $while (y != 0) {
+        $if ((y & 1) == 1) { acc <- mod_add(acc, x, m); }
+        x <- mod_add(x, x, m);
+        y <- y >&s 1;
+    }
+    $ret acc;
+}
+$fn: mod_pow(base: uint64, exponent: uint64, m: uint64) -> uint64 {
+    $if (m == 1) { $ret 0; }
+    $var: uint64 b <- base % m;
+    $var: uint64 e <- exponent;
+    $var: uint64 acc <- 1;
+    $while (e != 0) {
+        $if ((e & 1) == 1) { acc <- mod_mul(acc, b, m); }
+        b <- mod_mul(b, b, m);
+        e <- e >&s 1;
+    }
+    $ret acc;
+}
+$struct: BezoutTriple {
+    int64 gcd;
+    int64 x;
+    int64 y;
+}
+$fn: int_extended_gcd(a: int64, b: int64) -> BezoutTriple {
+    $var: int64 old_r <- a;
+    $var: int64 r <- b;
+    $var: int64 old_s <- 1;
+    $var: int64 s <- 0;
+    $var: int64 old_t <- 0;
+    $var: int64 t <- 1;
+    $while (r != 0) {
+        $var: int64 q <- old_r / r;
+        $var: int64 tmp <- old_r - q * r; old_r <- r; r <- tmp;
+        tmp <- old_s - q * s; old_s <- s; s <- tmp;
+        tmp <- old_t - q * t; old_t <- t; t <- tmp;
+    }
+    $if (old_r < 0) { old_r <- -old_r; old_s <- -old_s; old_t <- -old_t; }
+    $ret BezoutTriple { gcd: old_r, x: old_s, y: old_t };
+}
+$fn: mod_inverse(a: uint64, m: uint64) -> Result[uint64, MathError] {
+    $if (m < 2) { $ret Result[uint64, MathError]::Err(MathError::Domain); }
+    $var: BezoutTriple t <- int_extended_gcd((a % m) as int64, m as int64);
+    $if (t.gcd != 1) { $ret Result[uint64, MathError]::Err(MathError::Singular); }
+    $var: int64 x <- t.x % (m as int64);
+    $if (x < 0) { x <- x + (m as int64); }
+    $ret Result[uint64, MathError]::Ok(x as uint64);
+}
+$fn: _mr_witness(n: uint64, a: uint64, d: uint64, s: uint64) -> bool {
+    $if (a % n == 0) { $ret false; }
+    $var: uint64 x <- mod_pow(a, d, n);
+    $if (x == 1 || x == n - 1) { $ret false; }
+    $var: uint64 i <- 1;
+    $while (i < s) { x <- mod_mul(x, x, n); $if (x == n - 1) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# deterministic Miller-Rabin for the whole unsigned range
+$fn: int_is_prime(n: uint64) -> bool {
+    $if (n < 2) { $ret false; }
+    $var: $arr[uint64, 12] bases <- [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37];
+    $var: uint64 i <- 0;
+    $while (i < 12) { $if (n % bases[i] == 0) { $ret n == bases[i]; } i <- i + 1; }
+    $var: uint64 d <- n - 1;
+    $var: uint64 s <- 0;
+    $while ((d & 1) == 0) { d <- d >&s 1; s <- s + 1; }
+    i <- 0;
+    $while (i < 12) { $if (_mr_witness(n, bases[i], d, s)) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$struct: PrimePower {
+    uint64 prime;
+    uint64 exponent;
+}
+$fn: _rho_factor(n: uint64) -> uint64 {
+    $var: uint64 c <- 1;
+    $while (c < 64) {
+        $var: uint64 x <- 2;
+        $var: uint64 y <- 2;
+        $var: uint64 d <- 1;
+        $var: uint64 steps <- 0;
+        $while (d == 1 && steps < 4000000) {
+            x <- mod_add(mod_mul(x, x, n), c, n);
+            y <- mod_add(mod_mul(y, y, n), c, n);
+            y <- mod_add(mod_mul(y, y, n), c, n);
+            $var: uint64 diff <- x - y;
+            $if (y > x) { diff <- y - x; }
+            d <- int_gcd(diff, n);
+            steps <- steps + 1;
+        }
+        $if (d != 1 && d != n) { $ret d; }
+        c <- c + 1;
+    }
+    $ret 0;
+}
+# prime factorisation in ascending order of primes
+$fn: int_factorize(n: uint64) -> Result[$list[PrimePower], MathError] {
+    $if (n == 0) { $ret Result[$list[PrimePower], MathError]::Err(MathError::Domain); }
+    $var: $list[uint64] primes <- $list[uint64]::new();
+    $var: uint64 m <- n;
+    $var: uint64 p <- 2;
+    $while (p < 1000 && p * p <= m) {
+        $while (m % p == 0) { primes.push(p); m <- m / p; }
+        p <- p + 1;
+    }
+    $var: $list[uint64] work <- $list[uint64]::new();
+    $if (m > 1) { work.push(m); }
+    $while (work.len() > 0) {
+        $var: uint64 v <- work[work.len() - 1];
+        work.pop();
+        $if (int_is_prime(v)) { primes.push(v); }
+        $else {
+            $var: uint64 f <- _rho_factor(v);
+            $if (f == 0) { $ret Result[$list[PrimePower], MathError]::Err(MathError::NoConverge); }
+            work.push(f);
+            work.push(v / f);
+        }
+    }
+    $var: uint64 i <- 1;
+    $while (i < primes.len()) {
+        $var: uint64 key <- primes[i];
+        $var: uint64 j <- i;
+        $while (j > 0 && primes[j - 1] > key) { primes[j] <- primes[j - 1]; j <- j - 1; }
+        primes[j] <- key;
+        i <- i + 1;
+    }
+    $var: $list[PrimePower] out <- $list[PrimePower]::new();
+    i <- 0;
+    $while (i < primes.len()) {
+        $if (out.len() > 0 && out[out.len() - 1].prime == primes[i]) { out[out.len() - 1].exponent <- out[out.len() - 1].exponent + 1; }
+        $else { out.push(PrimePower { prime: primes[i], exponent: 1 }); }
+        i <- i + 1;
+    }
+    $ret Result[$list[PrimePower], MathError]::Ok(out);
+}
+# smallest generator of the multiplicative group modulo a prime
+$fn: mod_primitive_root(p: uint64) -> Result[uint64, MathError] {
+    $if (!int_is_prime(p)) { $ret Result[uint64, MathError]::Err(MathError::Domain); }
+    $if (p == 2) { $ret Result[uint64, MathError]::Ok(1); }
+    $var: Result[$list[PrimePower], MathError] f <- int_factorize(p - 1);
+    $if (f.is_err()) { $ret Result[uint64, MathError]::Err(f.unwrap_err()); }
+    $var: $list[PrimePower] factors <- f.unwrap();
+    $var: uint64 g <- 2;
+    $while (g < p) {
+        $var: bool ok <- true;
+        $var: uint64 i <- 0;
+        $while (i < factors.len()) {
+            $if (mod_pow(g, (p - 1) / factors[i].prime, p) == 1) { ok <- false; $break; }
+            i <- i + 1;
+        }
+        $if (ok) { $ret Result[uint64, MathError]::Ok(g); }
+        g <- g + 1;
+    }
+    $ret Result[uint64, MathError]::Err(MathError::NoConverge);
+}
+
+# exact rational number with a positive denominator
+$struct: Ratio {
+    int64 num;
+    int64 den;
+}
+$fn: ratio_make(num: int64, den: int64) -> Result[Ratio, MathError] {
+    $if (den == 0) { $ret Result[Ratio, MathError]::Err(MathError::Domain); }
+    $var: int64 n <- num;
+    $var: int64 d <- den;
+    $if (d < 0) { n <- -n; d <- -d; }
+    $var: int64 g <- int_gcd(int_abs(n) as uint64, d as uint64) as int64;
+    $if (g > 1) { n <- n / g; d <- d / g; }
+    $ret Result[Ratio, MathError]::Ok(Ratio { num: n, den: d });
+}
+$fn: ratio_int(n: int64) -> Ratio { $ret Ratio { num: n, den: 1 }; }
+$fn: ratio_add(a: Ratio, b: Ratio) -> Ratio {
+    $var: int64 g <- int_gcd(a.den as uint64, b.den as uint64) as int64;
+    $ret ratio_make(a.num * (b.den / g) + b.num * (a.den / g), a.den * (b.den / g)).unwrap();
+}
+$fn: ratio_neg(a: Ratio) -> Ratio { $ret Ratio { num: -a.num, den: a.den }; }
+$fn: ratio_sub(a: Ratio, b: Ratio) -> Ratio { $ret ratio_add(a, ratio_neg(b)); }
+$fn: ratio_mul(a: Ratio, b: Ratio) -> Ratio {
+    $var: int64 g <- int_gcd(int_abs(a.num) as uint64, b.den as uint64) as int64;
+    $var: int64 h <- int_gcd(int_abs(b.num) as uint64, a.den as uint64) as int64;
+    $ret ratio_make((a.num / g) * (b.num / h), (a.den / h) * (b.den / g)).unwrap();
+}
+$fn: ratio_div(a: Ratio, b: Ratio) -> Result[Ratio, MathError] {
+    $if (b.num == 0) { $ret Result[Ratio, MathError]::Err(MathError::Domain); }
+    $ret Result[Ratio, MathError]::Ok(ratio_mul(a, ratio_make(b.den, b.num).unwrap()));
+}
+$fn: ratio_is_zero(a: Ratio) -> bool { $ret a.num == 0; }
+$fn: ratio_equal(a: Ratio, b: Ratio) -> bool { $ret a.num == b.num && a.den == b.den; }
+$fn: ratio_less(a: Ratio, b: Ratio) -> bool { $ret ratio_sub(a, b).num < 0; }
+$fn: ratio_to_float(a: Ratio) -> float64 { $ret (a.num as float64) / (a.den as float64); }
+
+$export: $all;

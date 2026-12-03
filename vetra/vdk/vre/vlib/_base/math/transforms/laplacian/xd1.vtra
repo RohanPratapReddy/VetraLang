@@ -1,0 +1,783 @@
+$lang: 6;
+# ============================================================================
+# xd1 (transforms/laplacian)
+# ============================================================================
+$import: ./t::{ LapText, LapPipe };
+$import: ./bd;
+$import: ../../../../stdlib/math/core;
+
+$fn: x_61_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_pow_f64((0.0 - 1.0), x) * math_pow_f64(p[0], x)) * p[1]); }
+$fn: x_63_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64((p[0] - 1.0), x) / math_pow_f64(p[0], (x + 1.0))); }
+$fn: x_75_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((x * math_pow_f64(((math_pow_f64(x, 2.0) * p[1]) + math_pow_f64(p[0], 2.0)), (0.0 - 1.0))) / p[0]) * math_pow_f64(((math_pow_f64(x, 2.0) * p[1]) + math_pow_f64(p[0], 2.0)), (0.0 - 1.0))); }
+$fn: x_80_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((math_sqrt_f64(MATH_PI) * p[0]) / (2.0 * math_pow_f64(x, (3.0 / 2.0)))) * math_exp_f64(((0.0 - math_pow_f64(p[0], 2.0)) / (4.0 * x)))); }
+$fn: x_81_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64(((0.0 - math_pow_f64(p[0], 2.0)) / (4.0 * x))) / math_sqrt_f64(x)); }
+$fn: x_82_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_gamma_1((x + (1.0 / 2.0))) / math_pow_f64(p[0], (x + (1.0 / 2.0)))); }
+$fn: x_406_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64((math_sqrt_f64((math_pow_f64(p[1], 2.0) + math_pow_f64(p[0], 2.0))) - p[1]), x) / (math_pow_f64(p[0], x) * math_sqrt_f64((math_pow_f64(p[1], 2.0) + math_pow_f64(p[0], 2.0))))); }
+$fn: x_1_d() -> LapText { $ret LapText { kind: 7, text: "1, all s in C", var: "x" }; }
+$fn: x_2_d() -> LapText { $ret LapText { kind: 7, text: "e**(-a*s), all s in C", var: "x" }; }
+$fn: x_3_d() -> LapText { $ret LapText { kind: 7, text: "s**n, all s in C", var: "x" }; }
+$fn: x_4_d() -> LapText { $ret LapText { kind: 7, text: "1 / s, Re(s) > 0", var: "x" }; }
+$fn: x_5_d() -> LapText { $ret LapText { kind: 7, text: "e**(-a*s) / s, Re(s) > 0", var: "x" }; }
+$fn: x_6_d() -> LapText { $ret LapText { kind: 7, text: "1 / s**2, Re(s) > 0", var: "x" }; }
+$fn: x_7_d() -> LapText { $ret LapText { kind: 7, text: "n! / s**(n+1), Re(s) > 0", var: "x" }; }
+$fn: x_8_d() -> LapText { $ret LapText { kind: 7, text: "Gamma(p + 1) / s**(p+1), Re(s) > 0", var: "x" }; }
+$fn: x_9_d() -> LapText { $ret LapText { kind: 7, text: "sqrt(pi / s), Re(s) > 0", var: "t" }; }
+$fn: x_10_d() -> LapText { $ret LapText { kind: 7, text: "sqrt(pi) / (2 * s**(3/2)), Re(s) > 0", var: "t" }; }
+$fn: x_11_d() -> LapText { $ret LapText { kind: 7, text: "(1 - e**(-s*T)) / s, all s", var: "x" }; }
+$fn: x_12_d() -> LapText { $ret LapText { kind: 7, text: "(1 / s) * tanh(s*T / 4), Re(s) > 0", var: "x" }; }
+$fn: x_13_d() -> LapText { $ret LapText { kind: 7, text: "1/(T*s**2) - e**(-s*T)/(s*(1 - e**(-s*T))), Re(s) > 0", var: "x" }; }
+$fn: x_14_d() -> LapText { $ret LapText { kind: 7, text: "1 / (s - a), Re(s) > Re(a)", var: "t" }; }
+$fn: x_15_d() -> LapText { $ret LapText { kind: 7, text: "1 / (s + a), Re(s) > -Re(a)", var: "t" }; }
+$fn: x_16_d() -> LapText { $ret LapText { kind: 7, text: "1 / (s - a)**2, Re(s) > Re(a)", var: "t" }; }
+$fn: x_17_d() -> LapText { $ret LapText { kind: 7, text: "n! / (s - a)**(n+1), Re(s) > Re(a)", var: "t" }; }
+$fn: x_18_d() -> LapText { $ret LapText { kind: 7, text: "Gamma(p + 1) / (s + a)**(p+1), Re(s) > -Re(a)", var: "x" }; }
+$fn: x_19_d() -> LapText { $ret LapText { kind: 7, text: "(1/2)*sqrt(pi/a)*e**(s**2/(4*a))*erfc(s/(2*sqrt(a))), all s", var: "x" }; }
+$fn: x_20_d() -> LapText { $ret LapText { kind: 7, text: "sqrt(pi/a) * e**(s**2 / (4*a)), all s", var: "x" }; }
+$fn: x_21_d() -> LapText { $ret LapText { kind: 7, text: "2*a / (a**2 - s**2), -a < Re(s) < a", var: "x" }; }
+$fn: x_22_d() -> LapText { $ret LapText { kind: 7, text: "1 / ((s - a)*(s - b)), Re(s) > max(Re(a), Re(b))", var: "t" }; }
+$fn: x_23_d() -> LapText { $ret LapText { kind: 7, text: "-(ln(s) + gamma_E) / s, Re(s) > 0", var: "t" }; }
+$fn: x_24_d() -> LapText { $ret LapText { kind: 7, text: "((ln(s) + gamma_E)**2 + pi**2/6) / s, Re(s) > 0", var: "t" }; }
+$fn: x_25_d() -> LapText { $ret LapText { kind: 7, text: "(n! / s**(n+1)) * (H_n - gamma_E - ln(s)), Re(s) > 0", var: "t" }; }
+$fn: x_26_d() -> LapText { $ret LapText { kind: 7, text: "e**(a*s) * E_1(a*s) / s, Re(s) > 0", var: "x" }; }
+$fn: x_27_d() -> LapText { $ret LapText { kind: 7, text: "w / (s**2 + w**2), Re(s) > 0", var: "t" }; }
+$fn: x_28_d() -> LapText { $ret LapText { kind: 7, text: "s / (s**2 + w**2), Re(s) > 0", var: "t" }; }
+$fn: x_29_d() -> LapText { $ret LapText { kind: 7, text: "w / ((s + a)**2 + w**2), Re(s) > -Re(a)", var: "t" }; }
+$fn: x_30_d() -> LapText { $ret LapText { kind: 7, text: "(s + a) / ((s + a)**2 + w**2), Re(s) > -Re(a)", var: "t" }; }
+$fn: x_31_d() -> LapText { $ret LapText { kind: 7, text: "2*w*s / (s**2 + w**2)**2, Re(s) > 0", var: "t" }; }
+$fn: x_32_d() -> LapText { $ret LapText { kind: 7, text: "(s**2 - w**2) / (s**2 + w**2)**2, Re(s) > 0", var: "t" }; }
+$fn: x_33_d() -> LapText { $ret LapText { kind: 7, text: "atan(w / s), Re(s) > 0", var: "t" }; }
+$fn: x_34_d() -> LapText { $ret LapText { kind: 7, text: "2*w**2 / (s * (s**2 + 4*w**2)), Re(s) > 0", var: "t" }; }
+$fn: x_35_d() -> LapText { $ret LapText { kind: 7, text: "(s**2 + 2*w**2) / (s * (s**2 + 4*w**2)), Re(s) > 0", var: "t" }; }
+$fn: x_36_d() -> LapText { $ret LapText { kind: 7, text: "a / (s**2 - a**2), Re(s) > |Re(a)|", var: "t" }; }
+$fn: x_37_d() -> LapText { $ret LapText { kind: 7, text: "s / (s**2 - a**2), Re(s) > |Re(a)|", var: "t" }; }
+$fn: x_38_d() -> LapText { $ret LapText { kind: 7, text: "a / ((s + b)**2 - a**2), Re(s) > |Re(a)| - Re(b)", var: "t" }; }
+$fn: x_39_d() -> LapText { $ret LapText { kind: 7, text: "(s + b) / ((s + b)**2 - a**2), Re(s) > |Re(a)| - Re(b)", var: "t" }; }
+$fn: x_40_d() -> LapText { $ret LapText { kind: 7, text: "(1/(2*a))*(psi((s+2*a)/(4*a)) - psi(s/(4*a))) - 1/s, Re(s) > 0", var: "t" }; }
+$fn: x_41_d() -> LapText { $ret LapText { kind: 7, text: "(1/(2*a))*(psi((s+3*a)/(4*a)) - psi((s+a)/(4*a))), Re(s) > -a", var: "t" }; }
+$fn: x_42_d() -> LapText { $ret LapText { kind: 7, text: "1 / s**2, Re(s) > 0; bilateral: 2 / s**2 does not converge globally (split +-t)", var: "x" }; }
+$fn: x_43_d() -> LapText { $ret LapText { kind: 7, text: "1 / s, Re(s) > 0; bilateral: 2/s on imaginary axis P.V.", var: "x" }; }
+$fn: x_44_d() -> LapText { $ret LapText { kind: 7, text: "e**(-s) / (s * (1 - e**(-s))), Re(s) > 0", var: "t" }; }
+$fn: x_45_d() -> LapText { $ret LapText { kind: 7, text: "1 / (s * (1 - e**(-s))), Re(s) > 0", var: "t" }; }
+$fn: x_46_d() -> LapText { $ret LapText { kind: 7, text: "1/s**2 - e**(-s)/(s*(1 - e**(-s))), Re(s) > 0", var: "x" }; }
+$fn: x_47_d() -> LapText { $ret LapText { kind: 7, text: "1 / sqrt(s**2 + a**2), Re(s) > |Im(a)|", var: "x" }; }
+$fn: x_48_d() -> LapText { $ret LapText { kind: 7, text: "(sqrt(s**2 + a**2) - s)**n / (a**n * sqrt(s**2 + a**2)), Re(s) > |Im(a)|", var: "x" }; }
+$fn: x_49_d() -> LapText { $ret LapText { kind: 7, text: "1 / sqrt(s**2 - a**2), Re(s) > |Re(a)|", var: "x" }; }
+$fn: x_50_d() -> LapText { $ret LapText { kind: 7, text: "(s - sqrt(s**2 - a**2))**n / (a**n * sqrt(s**2 - a**2)), Re(s) > |Re(a)|", var: "x" }; }
+$fn: x_51_d() -> LapText { $ret LapText { kind: 7, text: "acosh(s / a) / sqrt(s**2 - a**2) (s > a > 0)", var: "t" }; }
+$fn: x_52_d() -> LapText { $ret LapText { kind: 7, text: "(1 / s) * e**(s**2 / (4*a**2)) * erfc(s / (2*a)), Re(s) > 0", var: "t" }; }
+$fn: x_53_d() -> LapText { $ret LapText { kind: 7, text: "sqrt(a) / (s * sqrt(s + a)), Re(s) > 0", var: "t" }; }
+$fn: x_54_d() -> LapText { $ret LapText { kind: 7, text: "(1 / s) * e**(-a * sqrt(s)), Re(s) > 0", var: "x" }; }
+$fn: x_55_d() -> LapText { $ret LapText { kind: 7, text: "(1 / s) * atan(1 / s), Re(s) > 0", var: "t" }; }
+$fn: x_56_d() -> LapText { $ret LapText { kind: 7, text: "-ln(1 + s**2) / (2 * s), Re(s) > 0", var: "t" }; }
+$fn: x_57_d() -> LapText { $ret LapText { kind: 7, text: "-ln(1 + s/a) / s, Re(s) > 0", var: "x" }; }
+$fn: x_58_d() -> LapText { $ret LapText { kind: 7, text: "(s - 1)**n / s**(n+1), Re(s) > 0", var: "x" }; }
+$fn: x_59_d() -> LapText { $ret LapText { kind: 7, text: "s**(alpha - 1) / (s**alpha + a), Re(s) > |a|**(1/alpha)", var: "t" }; }
+$fn: x_60_d() -> LapText { $ret LapText { kind: 7, text: "s**n * F(s) - sum_(k=0..n-1) s**(n-1-k) * f^(k)(0-)", var: "t" }; }
+$fn: x_62_d() -> LapText { $ret LapText { kind: 7, text: "n! / (s - a)**(n+1)", var: "t" }; }
+$fn: x_65_d() -> LapText { $ret LapText { kind: 7, text: "sum_(n=0..inf) (-1)**n / (s + n) = (1/(2*s)) + ... (digamma form), Re(s) > 0", var: "x" }; }
+$fn: x_66_d() -> LapText { $ret LapText { kind: 7, text: "1/s**2 + sum_(n=1..inf) (-1)**(n-1) / (n*(s + n)), Re(s) > 0", var: "x" }; }
+$fn: x_68_d() -> LapText { $ret LapText { kind: 7, text: "lambda / (s + lambda), Re(s) > -lambda", var: "x" }; }
+$fn: x_69_d() -> LapText { $ret LapText { kind: 7, text: "(beta / (s + beta))**alpha, Re(s) > -beta", var: "x" }; }
+$fn: x_70_d() -> LapText { $ret LapText { kind: 7, text: "e**(-mu*s + (1/2)*sigma**2*s**2), all s", var: "x" }; }
+$fn: x_71_d() -> LapText { $ret LapText { kind: 7, text: "e**(lambda * (e**(-s) - 1)), all s", var: "x" }; }
+$fn: x_72_d() -> LapText { $ret LapText { kind: 7, text: "(e**(-a*s) - e**(-b*s)) / (s*(b - a)), all s", var: "x" }; }
+$fn: x_73_d() -> LapText { $ret LapText { kind: 7, text: "E[e**(-s*X_t)] = e**(-t * Psi(s)), Re(s) >= 0", var: "x" }; }
+$fn: x_74_d() -> LapText { $ret LapText { kind: 7, text: "(s*I - A)**(-1), Re(s) > alpha(A)", var: "x" }; }
+$fn: x_76_d() -> LapText { $ret LapText { kind: 7, text: "1 / sqrt(s), Re(s) > 0", var: "t" }; }
+$fn: x_77_d() -> LapText { $ret LapText { kind: 7, text: "1 / s**(3/2), Re(s) > 0", var: "t" }; }
+$fn: x_78_d() -> LapText { $ret LapText { kind: 7, text: "e**(-a*sqrt(s)) / sqrt(s), a >= 0", var: "t" }; }
+$fn: x_79_d() -> LapText { $ret LapText { kind: 7, text: "e**(-a*sqrt(s)), a > 0", var: "t" }; }
+$fn: x_83_d() -> LapText { $ret LapText { kind: 7, text: "(1/2) * ln((s + a) / (s - a)), Re(s) > |a|", var: "t" }; }
+$fn: x_84_d() -> LapText { $ret LapText { kind: 7, text: "ln((s - b) / (s - a)), Re(s) > max(a, b)", var: "t" }; }
+$fn: x_85_d() -> LapText { $ret LapText { kind: 7, text: "(1/2) * ln((s**2 + b**2) / (s**2 + a**2)), Re(s) > 0", var: "t" }; }
+$fn: x_86_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for ReLU", var: "x" }; }
+$fn: x_87_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for ELU", var: "x" }; }
+$fn: x_88_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for SLU", var: "x" }; }
+$fn: x_89_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for ReSP", var: "x" }; }
+$fn: x_90_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for PReNU", var: "x" }; }
+$fn: x_91_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for NLReLU", var: "x" }; }
+$fn: x_92_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for SineReLU", var: "x" }; }
+$fn: x_93_d() -> LapText { $ret LapText { kind: 7, text: "rational s/(s**2+w**2) and w/(s**2+w**2) terms, ROC Re(s) > 0 for MinSin", var: "x" }; }
+$fn: x_94_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for VLU", var: "x" }; }
+$fn: x_95_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for SoftModT", var: "x" }; }
+$fn: x_96_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for SigLU", var: "x" }; }
+$fn: x_97_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for SaRa", var: "x" }; }
+$fn: x_98_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for REU", var: "x" }; }
+$fn: x_99_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for ADA", var: "x" }; }
+$fn: x_100_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for LADA", var: "x" }; }
+$fn: x_101_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for OAF", var: "x" }; }
+$fn: x_102_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for FlattedTSwish", var: "x" }; }
+$fn: x_103_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for RePU", var: "x" }; }
+$fn: x_104_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for LogLU", var: "x" }; }
+$fn: x_105_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for Sigmoid", var: "x" }; }
+$fn: x_106_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for GainSigmoidActivation", var: "x" }; }
+$fn: x_107_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for Tanh", var: "x" }; }
+$fn: x_108_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for ArcTanActivation", var: "x" }; }
+$fn: x_109_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for SigmoidAlgebraic", var: "x" }; }
+$fn: x_110_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for TripleStateSigmoidActivation", var: "x" }; }
+$fn: x_111_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for SRSActivation", var: "x" }; }
+$fn: x_112_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for SCActivation", var: "x" }; }
+$fn: x_113_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for HexpoActivation", var: "x" }; }
+$fn: x_114_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for SincSigmoid", var: "x" }; }
+$fn: x_115_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for SigmoidGumbelActivation", var: "x" }; }
+$fn: x_116_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for NewSigmoidActivation", var: "x" }; }
+$fn: x_117_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for RootASigmoidActivation", var: "x" }; }
+$fn: x_118_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for LogLogActivation", var: "x" }; }
+$fn: x_119_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for CLogLogActivation", var: "x" }; }
+$fn: x_120_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for CLogLogMActivation", var: "x" }; }
+$fn: x_121_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for SechSigActivation", var: "x" }; }
+$fn: x_122_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for PSechSigActivation", var: "x" }; }
+$fn: x_123_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for TanhSigActivation", var: "x" }; }
+$fn: x_124_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for PTanhSigActivation", var: "x" }; }
+$fn: x_125_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for MSAF", var: "x" }; }
+$fn: x_126_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for RootSigActivation", var: "x" }; }
+$fn: x_127_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for VariantRootSigActivation", var: "x" }; }
+$fn: x_128_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for StretchedExponential", var: "x" }; }
+$fn: x_129_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for BetaSoftplus", var: "x" }; }
+$fn: x_130_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for AlgebraicSigmoid", var: "x" }; }
+$fn: x_131_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for S3", var: "x" }; }
+$fn: x_132_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for S4", var: "x" }; }
+$fn: x_133_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for SILU", var: "x" }; }
+$fn: x_134_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for GainSILUActivation", var: "x" }; }
+$fn: x_135_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for GELU", var: "x" }; }
+$fn: x_136_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for GELUActivation", var: "x" }; }
+$fn: x_137_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for GELUActivation", var: "x" }; }
+$fn: x_138_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for SGELUActivation", var: "x" }; }
+$fn: x_139_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for CaLUActivation", var: "x" }; }
+$fn: x_140_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for LaLUActivation", var: "x" }; }
+$fn: x_141_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for CoLUActivation", var: "x" }; }
+$fn: x_142_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for TripleStateSwishActivation", var: "x" }; }
+$fn: x_143_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for GeneralizedSwishActivation", var: "x" }; }
+$fn: x_144_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for ExponentialSwishActivation", var: "x" }; }
+$fn: x_145_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for DerivativeSigmoidActivation", var: "x" }; }
+$fn: x_146_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for GiSHActivation", var: "x" }; }
+$fn: x_147_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for LogishActivation", var: "x" }; }
+$fn: x_148_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for LogLogishActivation", var: "x" }; }
+$fn: x_149_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for ExpExpishActivation", var: "x" }; }
+$fn: x_150_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for SelfArctanActivation", var: "x" }; }
+$fn: x_151_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for PLogishActivation", var: "x" }; }
+$fn: x_152_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for PhishActivation", var: "x" }; }
+$fn: x_153_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for SuishActivation", var: "x" }; }
+$fn: x_154_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for TSReLUActivation", var: "x" }; }
+$fn: x_155_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for TBSReLUActivation", var: "x" }; }
+$fn: x_156_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for LogSigmoidActivation", var: "x" }; }
+$fn: x_157_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for dSiLUActivation", var: "x" }; }
+$fn: x_158_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for DoubleSiLUActivation", var: "x" }; }
+$fn: x_159_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for MSiLUActivation", var: "x" }; }
+$fn: x_160_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for TSiLUActivation", var: "x" }; }
+$fn: x_161_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for ASiLUActivation", var: "x" }; }
+$fn: x_162_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for SwATActivation", var: "x" }; }
+$fn: x_163_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for RSechActivation", var: "x" }; }
+$fn: x_164_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for LiSHTActivation", var: "x" }; }
+$fn: x_165_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for SoftPlusActivation", var: "x" }; }
+$fn: x_166_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for SmishActivation", var: "x" }; }
+$fn: x_167_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for MishActivation", var: "x" }; }
+$fn: x_168_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for TanhExpActivation", var: "x" }; }
+$fn: x_169_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for SerfActivation", var: "x" }; }
+$fn: x_170_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for EANAFActivation", var: "x" }; }
+$fn: x_171_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for SinSigActivation", var: "x" }; }
+$fn: x_172_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for SiELUActivation", var: "x" }; }
+$fn: x_173_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for MaxSig", var: "x" }; }
+$fn: x_174_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for ThLU", var: "x" }; }
+$fn: x_175_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for DiffELU", var: "x" }; }
+$fn: x_176_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for SELU", var: "x" }; }
+$fn: x_177_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for RSigELU", var: "x" }; }
+$fn: x_178_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for RSigELUD", var: "x" }; }
+$fn: x_179_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for HardReLUE", var: "x" }; }
+$fn: x_180_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for ELiSH", var: "x" }; }
+$fn: x_181_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for HardELiSH", var: "x" }; }
+$fn: x_182_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for LSReLU", var: "x" }; }
+$fn: x_183_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for EACU", var: "x" }; }
+$fn: x_184_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for LReLU", var: "x" }; }
+$fn: x_185_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for IpLU", var: "x" }; }
+$fn: x_186_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for PoLU", var: "x" }; }
+$fn: x_187_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for SoftmaxActivation", var: "x" }; }
+$fn: x_188_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for BetaSoftmaxActivation", var: "x" }; }
+$fn: x_189_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for SoftMax2d", var: "x" }; }
+$fn: x_190_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for SoftMin", var: "x" }; }
+$fn: x_191_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for LogSumExp", var: "x" }; }
+$fn: x_192_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for Sparsemax", var: "x" }; }
+$fn: x_193_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for Entmax1_5", var: "x" }; }
+$fn: x_194_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for EntmaxBisect", var: "x" }; }
+$fn: x_195_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for SQMAX", var: "x" }; }
+$fn: x_196_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for SoftPlus", var: "x" }; }
+$fn: x_197_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for Exponential", var: "x" }; }
+$fn: x_198_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for ETanh", var: "x" }; }
+$fn: x_199_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for Symexp", var: "x" }; }
+$fn: x_200_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for LAF", var: "x" }; }
+$fn: x_201_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for LogCosh", var: "x" }; }
+$fn: x_202_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for GudermannianFunction", var: "x" }; }
+$fn: x_203_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for Arctid", var: "x" }; }
+$fn: x_204_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for CombHSine", var: "x" }; }
+$fn: x_205_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for ModifiedArcSinh", var: "x" }; }
+$fn: x_206_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for HyperSinh", var: "x" }; }
+$fn: x_207_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for HcLSH", var: "x" }; }
+$fn: x_208_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for HybridReLUSigmoid", var: "x" }; }
+$fn: x_209_d() -> LapText { $ret LapText { kind: 7, text: "rational s/(s**2+w**2) and w/(s**2+w**2) terms, ROC Re(s) > 0 for Snake", var: "x" }; }
+$fn: x_210_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for SBAF", var: "x" }; }
+$fn: x_211_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for PUAF", var: "x" }; }
+$fn: x_212_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for ArandaOrdaz", var: "x" }; }
+$fn: x_213_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for PMAF", var: "x" }; }
+$fn: x_214_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for PRBF", var: "x" }; }
+$fn: x_215_d() -> LapText { $ret LapText { kind: 7, text: "finite rational polynomial in 1/s (sum k!*a_k / s**(k+1)), ROC Re(s) > 0 for Polyexp", var: "x" }; }
+$fn: x_216_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for Wave", var: "x" }; }
+$fn: x_217_d() -> LapText { $ret LapText { kind: 7, text: "finite rational polynomial in 1/s (sum k!*a_k / s**(k+1)), ROC Re(s) > 0 for NCU", var: "x" }; }
+$fn: x_218_d() -> LapText { $ret LapText { kind: 7, text: "finite rational polynomial in 1/s (sum k!*a_k / s**(k+1)), ROC Re(s) > 0 for SPOCU", var: "x" }; }
+$fn: x_219_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for Probit", var: "x" }; }
+$fn: x_220_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for Logit", var: "x" }; }
+$fn: x_221_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for SmoothHardTanh", var: "x" }; }
+$fn: x_222_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for NIPUNA", var: "x" }; }
+$fn: x_223_d() -> LapText { $ret LapText { kind: 7, text: "rational s/(s**2+w**2) and w/(s**2+w**2) terms, ROC Re(s) > 0 for Sinc", var: "x" }; }
+$fn: x_224_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for MexicanHatTanh", var: "x" }; }
+$fn: x_225_d() -> LapText { $ret LapText { kind: 7, text: "rational s/(s**2+w**2) and w/(s**2+w**2) terms, ROC Re(s) > 0 for WaveletActivation", var: "x" }; }
+$fn: x_226_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for UniversalQuantumActivation", var: "x" }; }
+$fn: x_227_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for MultiQuadratic", var: "x" }; }
+$fn: x_228_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for InverseMultiQuadratic", var: "x" }; }
+$fn: x_229_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for ChaoticActivations", var: "x" }; }
+$fn: x_230_d() -> LapText { $ret LapText { kind: 7, text: "rational s/(s**2+w**2) and w/(s**2+w**2) terms, ROC Re(s) > 0 for ChaoticActivations", var: "x" }; }
+$fn: x_232_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for ECTR", var: "x" }; }
+$fn: x_233_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for KDAC", var: "x" }; }
+$fn: x_234_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for kWTA", var: "x" }; }
+$fn: x_235_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for VBAF", var: "x" }; }
+$fn: x_236_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for VAFSplineInterpolationAF", var: "x" }; }
+$fn: x_237_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for DY_ReLU", var: "x" }; }
+$fn: x_238_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for RandNNAcT", var: "x" }; }
+$fn: x_239_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for KernelAcT", var: "x" }; }
+$fn: x_240_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for EIS_General", var: "x" }; }
+$fn: x_241_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for EIS1", var: "x" }; }
+$fn: x_242_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for EIS2", var: "x" }; }
+$fn: x_243_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for EIS3", var: "x" }; }
+$fn: x_244_d() -> LapText { $ret LapText { kind: 7, text: "fractional-order Laplace s**alpha * F_base(s) - initial-value terms, ROC Re(s) > 0 for FractionalAdaptiveAF", var: "x" }; }
+$fn: x_245_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for FractionalSoftPlus", var: "x" }; }
+$fn: x_246_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for FractionalTanh", var: "x" }; }
+$fn: x_247_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for FractionalSILU1", var: "x" }; }
+$fn: x_248_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for FractionalSILU2", var: "x" }; }
+$fn: x_249_d() -> LapText { $ret LapText { kind: 7, text: "fractional-order Laplace s**alpha * F_base(s) - initial-value terms, ROC Re(s) > 0 for FractionalGELU1", var: "x" }; }
+$fn: x_250_d() -> LapText { $ret LapText { kind: 7, text: "fractional-order Laplace s**alpha * F_base(s) - initial-value terms, ROC Re(s) > 0 for FractionalGELU2", var: "x" }; }
+$fn: x_251_d() -> LapText { $ret LapText { kind: 7, text: "fractional-order Laplace s**alpha * F_base(s) - initial-value terms, ROC Re(s) > 0 for FractionalELU", var: "x" }; }
+$fn: x_252_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for FractionalALU", var: "x" }; }
+$fn: x_253_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for FractionalReLU", var: "x" }; }
+$fn: x_254_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for FractionalLReLU", var: "x" }; }
+$fn: x_255_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for FractionalPReLU", var: "x" }; }
+$fn: x_256_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for ApproxFractionalALU", var: "x" }; }
+$fn: x_257_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for LAAF", var: "x" }; }
+$fn: x_258_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for NeuronAdaptiveAF", var: "x" }; }
+$fn: x_259_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for SpecialNAF", var: "x" }; }
+$fn: x_260_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for MTLU", var: "x" }; }
+$fn: x_261_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for CPN", var: "x" }; }
+$fn: x_262_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for Variant_CPN", var: "x" }; }
+$fn: x_263_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for LuTU", var: "x" }; }
+$fn: x_264_d() -> LapText { $ret LapText { kind: 7, text: "rational s/(s**2+w**2) and w/(s**2+w**2) terms, ROC Re(s) > 0 for Variant_LuTU", var: "x" }; }
+$fn: x_265_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for Maxout", var: "x" }; }
+$fn: x_266_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for Maxout_", var: "x" }; }
+$fn: x_267_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for ABU", var: "x" }; }
+$fn: x_268_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for MoGU_", var: "x" }; }
+$fn: x_269_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for MinMaxABU", var: "x" }; }
+$fn: x_270_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for TCA", var: "x" }; }
+$fn: x_271_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for TCAv2", var: "x" }; }
+$fn: x_272_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for APAF", var: "x" }; }
+$fn: x_273_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for GABU", var: "x" }; }
+$fn: x_274_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for DeepKroneckerNN", var: "x" }; }
+$fn: x_275_d() -> LapText { $ret LapText { kind: 7, text: "rational s/(s**2+w**2) and w/(s**2+w**2) terms, ROC Re(s) > 0 for RowdyAF", var: "x" }; }
+$fn: x_276_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for SLAF", var: "x" }; }
+$fn: x_277_d() -> LapText { $ret LapText { kind: 7, text: "finite rational polynomial in 1/s (sum k!*a_k / s**(k+1)), ROC Re(s) > 0 for ChPAF", var: "x" }; }
+$fn: x_278_d() -> LapText { $ret LapText { kind: 7, text: "finite rational polynomial in 1/s (sum k!*a_k / s**(k+1)), ROC Re(s) > 0 for LPAF", var: "x" }; }
+$fn: x_279_d() -> LapText { $ret LapText { kind: 7, text: "finite rational polynomial in 1/s (sum k!*a_k / s**(k+1)), ROC Re(s) > 0 for HPAF", var: "x" }; }
+$fn: x_280_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for MoGU", var: "x" }; }
+$fn: x_281_d() -> LapText { $ret LapText { kind: 7, text: "rational s/(s**2+w**2) and w/(s**2+w**2) terms, ROC Re(s) > 0 for FourierSeries", var: "x" }; }
+$fn: x_282_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for PAU", var: "x" }; }
+$fn: x_283_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for SafePAU", var: "x" }; }
+$fn: x_284_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for RPAU", var: "x" }; }
+$fn: x_285_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for ERA", var: "x" }; }
+$fn: x_286_d() -> LapText { $ret LapText { kind: 7, text: "finite rational polynomial in 1/s (sum k!*a_k / s**(k+1)), ROC Re(s) > 0 for OPAU", var: "x" }; }
+$fn: x_287_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for SafeOPAU", var: "x" }; }
+$fn: x_288_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for ARBF", var: "x" }; }
+$fn: x_289_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for PGELU", var: "x" }; }
+$fn: x_290_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for GEU", var: "x" }; }
+$fn: x_291_d() -> LapText { $ret LapText { kind: 7, text: "fractional-order Laplace s**alpha * F_base(s) - initial-value terms, ROC Re(s) > 0 for SGT", var: "x" }; }
+$fn: x_292_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for MeLU", var: "x" }; }
+$fn: x_293_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for APLU", var: "x" }; }
+$fn: x_294_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for APALU", var: "x" }; }
+$fn: x_295_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for SPLASH", var: "x" }; }
+$fn: x_296_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for MBA", var: "x" }; }
+$fn: x_297_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for SIAF", var: "x" }; }
+$fn: x_298_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for SplineInterpolationAF", var: "x" }; }
+$fn: x_299_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for TruG", var: "x" }; }
+$fn: x_300_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for ARiA", var: "x" }; }
+$fn: x_301_d() -> LapText { $ret LapText { kind: 7, text: "fractional-order Laplace s**alpha * F_base(s) - initial-value terms, ROC Re(s) > 0 for MWF", var: "x" }; }
+$fn: x_302_d() -> LapText { $ret LapText { kind: 7, text: "rational s/(s**2+w**2) and w/(s**2+w**2) terms, ROC Re(s) > 0 for ExpCos", var: "x" }; }
+$fn: x_303_d() -> LapText { $ret LapText { kind: 7, text: "rational s/(s**2+w**2) and w/(s**2+w**2) terms, ROC Re(s) > 0 for AdaptiveGabor", var: "x" }; }
+$fn: x_304_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for IterativeRefractoryReLU", var: "x" }; }
+$fn: x_305_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for RefractoryReLU", var: "x" }; }
+$fn: x_306_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for OGAB", var: "x" }; }
+$fn: x_307_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for RationalTanh5_4", var: "x" }; }
+$fn: x_308_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for AdACT", var: "x" }; }
+$fn: x_309_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for MetaACON", var: "x" }; }
+$fn: x_310_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for PReLU", var: "x" }; }
+$fn: x_311_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for FunPReLU", var: "x" }; }
+$fn: x_312_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for SAU", var: "x" }; }
+$fn: x_313_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for SMU", var: "x" }; }
+$fn: x_314_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for ErfReLU", var: "x" }; }
+$fn: x_315_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for RMAF", var: "x" }; }
+$fn: x_316_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for PVLU", var: "x" }; }
+$fn: x_317_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for HexaReLU", var: "x" }; }
+$fn: x_318_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for NParameterSplineReLU", var: "x" }; }
+$fn: x_319_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for SoftExponential", var: "x" }; }
+$fn: x_320_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for PDELU", var: "x" }; }
+$fn: x_321_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for EDELU", var: "x" }; }
+$fn: x_322_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for PELU", var: "x" }; }
+$fn: x_323_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for AdaptiveCombinationReLU", var: "x" }; }
+$fn: x_324_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for RePSKU", var: "x" }; }
+$fn: x_325_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for RePSHU", var: "x" }; }
+$fn: x_326_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for RePSU", var: "x" }; }
+$fn: x_327_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for PFPLUS", var: "x" }; }
+$fn: x_328_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for ReLTanh", var: "x" }; }
+$fn: x_329_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for BLU", var: "x" }; }
+$fn: x_330_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for ReBLU", var: "x" }; }
+$fn: x_331_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for AOAF", var: "x" }; }
+$fn: x_332_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for DReLU", var: "x" }; }
+$fn: x_333_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for ChaoticReLU", var: "x" }; }
+$fn: x_334_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for AELU", var: "x" }; }
+$fn: x_335_d() -> LapText { $ret LapText { kind: 7, text: "rational s/(s**2+w**2) and w/(s**2+w**2) terms, ROC Re(s) > 0 for SAVEInspiredSin", var: "x" }; }
+$fn: x_336_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for SAVEInspiredExp", var: "x" }; }
+$fn: x_337_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for SAVEInspiredPow", var: "x" }; }
+$fn: x_338_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for SAVEInspiredPowReLU", var: "x" }; }
+$fn: x_339_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for SAVEInspiredExpSig", var: "x" }; }
+$fn: x_340_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for SAVEInspiredLinDiv", var: "x" }; }
+$fn: x_341_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for SAVEInspiredFuncReLU", var: "x" }; }
+$fn: x_342_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for SAVEInspiredReluFunc", var: "x" }; }
+$fn: x_343_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for AdaptiveSigmoid", var: "x" }; }
+$fn: x_344_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for ASSF", var: "x" }; }
+$fn: x_345_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for TanhSoft", var: "x" }; }
+$fn: x_346_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for TanhSoft1", var: "x" }; }
+$fn: x_347_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for TanhSoft2", var: "x" }; }
+$fn: x_348_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for TanhSoft3", var: "x" }; }
+$fn: x_349_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for PSF", var: "x" }; }
+$fn: x_350_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for GRA", var: "x" }; }
+$fn: x_351_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for TunedSoftmax", var: "x" }; }
+$fn: x_352_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for LNORM", var: "x" }; }
+$fn: x_353_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for GLSoftmax", var: "x" }; }
+$fn: x_354_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for PNORM", var: "x" }; }
+$fn: x_355_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for GPSoftmax", var: "x" }; }
+$fn: x_356_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for FunctionalSoftMax", var: "x" }; }
+$fn: x_357_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for MSRF", var: "x" }; }
+$fn: x_358_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for StepPlus", var: "x" }; }
+$fn: x_359_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for BipolarPlus", var: "x" }; }
+$fn: x_360_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for SReLUPlus", var: "x" }; }
+$fn: x_361_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for TSAFPlus", var: "x" }; }
+$fn: x_362_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for HardShrinkPlus", var: "x" }; }
+$fn: x_363_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for MeLUPlus", var: "x" }; }
+$fn: x_364_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for ELUPlus", var: "x" }; }
+$fn: x_365_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for SignReLU", var: "x" }; }
+$fn: x_366_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for SignReLUPlus", var: "x" }; }
+$fn: x_367_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for MishPlus", var: "x" }; }
+$fn: x_368_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for AdaptiveSwish", var: "x" }; }
+$fn: x_369_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for ACON_B", var: "x" }; }
+$fn: x_370_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for ACORN_C", var: "x" }; }
+$fn: x_371_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for PATS", var: "x" }; }
+$fn: x_372_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for AQuLU", var: "x" }; }
+$fn: x_373_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for SinLU", var: "x" }; }
+$fn: x_374_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for ErfAct", var: "x" }; }
+$fn: x_375_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for PSerf", var: "x" }; }
+$fn: x_376_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for Swim", var: "x" }; }
+$fn: x_377_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for ComplexActivation", var: "x" }; }
+$fn: x_378_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for ModReLU", var: "x" }; }
+$fn: x_379_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for zReLU", var: "x" }; }
+$fn: x_380_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for ComplexSigmoid", var: "x" }; }
+$fn: x_381_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for ComplexTanh", var: "x" }; }
+$fn: x_382_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for ComplexSiLU", var: "x" }; }
+$fn: x_383_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for ComplexSoftplus", var: "x" }; }
+$fn: x_384_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for ComplexMish", var: "x" }; }
+$fn: x_385_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for ComplexGELU", var: "x" }; }
+$fn: x_386_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for ComplexSoftsign", var: "x" }; }
+$fn: x_387_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for ComplexGLU", var: "x" }; }
+$fn: x_388_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for ComplexLogSigmoid", var: "x" }; }
+$fn: x_389_d() -> LapText { $ret LapText { kind: 7, text: "rational s/(s**2+w**2) and w/(s**2+w**2) terms, ROC Re(s) > 0 for ComplexSinc", var: "x" }; }
+$fn: x_390_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for ComplexSoftmax", var: "x" }; }
+$fn: x_391_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for ComplexLogSoftmax", var: "x" }; }
+$fn: x_392_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for ComplexCustomStringActivationLayer", var: "x" }; }
+$fn: x_393_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for ConvolutionActivation", var: "x" }; }
+$fn: x_394_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for GatedLinearUnits", var: "x" }; }
+$fn: x_395_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for GLUActivation", var: "x" }; }
+$fn: x_396_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for GTUActivation", var: "x" }; }
+$fn: x_397_d() -> LapText { $ret LapText { kind: 7, text: "causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for ReGLUActivation", var: "x" }; }
+$fn: x_398_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for GEGLUActivation", var: "x" }; }
+$fn: x_399_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for SwiGLUActivation", var: "x" }; }
+$fn: x_400_d() -> LapText { $ret LapText { kind: 7, text: "erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for EGLUActivation", var: "x" }; }
+$fn: x_401_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for LiGLUActivation", var: "x" }; }
+$fn: x_402_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for SEGLUActivation", var: "x" }; }
+$fn: x_403_d() -> LapText { $ret LapText { kind: 7, text: "causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for CustomStringActivationLayer", var: "x" }; }
+$fn: x_404_d() -> LapText { $ret LapText { kind: 7, text: "sum_(k=0..n) a_k * k! / s**(k+1), Re(s) > 0", var: "x" }; }
+$fn: x_407_d() -> LapText { $ret LapText { kind: 7, text: "(s*I - A)**(-1), Re(s) > max Re(lambda(A))", var: "x" }; }
+$fn: x_408_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = C*(s*I - A)**(-1)*B * U(s)", var: "x" }; }
+$fn: x_409_d() -> LapText { $ret LapText { kind: 7, text: "discrete bilateral Laplace-Mellin transform of sum a_n * delta(t - ln n)", var: "x" }; }
+$fn: x_410_d() -> LapText { $ret LapText { kind: 7, text: "Z-transform X(z) evaluated at z = e**(s*T)", var: "x" }; }
+$fn: x_411_d() -> LapText { $ret LapText { kind: 7, text: "integral(0..inf) f(t) * e_(-s)(sigma(t), 0) Delta t", var: "x" }; }
+$fn: x_412_d() -> LapText { $ret LapText { kind: 7, text: "E[e**(-s*W_t)] = e**((1/2)*t*s**2)", var: "x" }; }
+$fn: x_413_d() -> LapText { $ret LapText { kind: 7, text: "E[e**(-s*X_t)] = e**(-t * (a*s + integral(0..inf) (1 - e**(-s*x)) nu(dx)))", var: "x" }; }
+$fn: x_414_d() -> LapText { $ret LapText { kind: 7, text: "2/s**3, Re(s) > 0", var: "t" }; }
+$fn: x_415_d() -> LapText { $ret LapText { kind: 7, text: "6/s**4, Re(s) > 0", var: "t" }; }
+$fn: x_416_d() -> LapText { $ret LapText { kind: 7, text: "1/s**(n+1), Re(s) > 0 (n integer >= 0)", var: "x" }; }
+$fn: x_417_d() -> LapText { $ret LapText { kind: 7, text: "1/s**n, Re(s) > 0 (n integer >= 1)", var: "x" }; }
+$fn: x_418_d() -> LapText { $ret LapText { kind: 7, text: "s**(-p), Re(s) > 0 (p > 0)", var: "t" }; }
+$fn: x_419_d() -> LapText { $ret LapText { kind: 7, text: "Gamma(4/3) / s**(4/3), Re(s) > 0", var: "t" }; }
+$fn: x_420_d() -> LapText { $ret LapText { kind: 7, text: "Gamma(2/3) / s**(2/3), Re(s) > 0", var: "t" }; }
+$fn: x_421_d() -> LapText { $ret LapText { kind: 7, text: "sqrt(pi/s), Re(s) > 0", var: "t" }; }
+$fn: x_422_d() -> LapText { $ret LapText { kind: 7, text: "3*sqrt(pi)/(4*s**(5/2)), Re(s) > 0", var: "t" }; }
+$fn: x_423_d() -> LapText { $ret LapText { kind: 7, text: "15*sqrt(pi)/(8*s**(7/2)), Re(s) > 0", var: "t" }; }
+$fn: x_424_d() -> LapText { $ret LapText { kind: 7, text: "Gamma(3/4) / s**(3/4), Re(s) > 0", var: "t" }; }
+$fn: x_425_d() -> LapText { $ret LapText { kind: 7, text: "2/s**3 + 2*a/s**2 + a**2/s, Re(s) > 0 (a real)", var: "t" }; }
+$fn: x_426_d() -> LapText { $ret LapText { kind: 7, text: "2*e**(-a*s)/s**3, Re(s) > 0 (a >= 0)", var: "t" }; }
+$fn: x_427_d() -> LapText { $ret LapText { kind: 7, text: "e**(-a*s)/s**2, Re(s) > 0 (a >= 0)", var: "t" }; }
+$fn: x_428_d() -> LapText { $ret LapText { kind: 7, text: "e**(-a*s)/s**(n+1), Re(s) > 0 (a >= 0, n integer >= 0)", var: "x" }; }
+$fn: x_429_d() -> LapText { $ret LapText { kind: 7, text: "e**(-a*s) * s**(-p), Re(s) > 0 (a >= 0, p > 0)", var: "t" }; }
+$fn: x_430_d() -> LapText { $ret LapText { kind: 7, text: "e**(-a*s) * (a/s + 1/s**2), Re(s) > 0 (a >= 0)", var: "t" }; }
+$fn: x_431_d() -> LapText { $ret LapText { kind: 7, text: "(e**(-a*s) - e**(-b*s))/s, all s (0 <= a < b)", var: "t" }; }
+$fn: x_432_d() -> LapText { $ret LapText { kind: 7, text: "2/s**3 + 3/s**2 + 5/s, Re(s) > 0", var: "t" }; }
+$fn: x_433_d() -> LapText { $ret LapText { kind: 7, text: "1/s + 3/s**2 + 6/s**3 + 6/s**4, Re(s) > 0", var: "t" }; }
+$fn: x_434_d() -> LapText { $ret LapText { kind: 7, text: "e**(-a*s) * (a**2/s + 2*a/s**2 + 2/s**3), Re(s) > 0 (a >= 0)", var: "t" }; }
+$fn: x_435_d() -> LapText { $ret LapText { kind: 7, text: "a/(s*(s + a)), Re(s) > max(0, -a)", var: "t" }; }
+$fn: x_436_d() -> LapText { $ret LapText { kind: 7, text: "1/(s*(s + a)), Re(s) > max(0, -a)", var: "t" }; }
+$fn: x_437_d() -> LapText { $ret LapText { kind: 7, text: "a/(s*(s - a)), Re(s) > max(0, a)", var: "t" }; }
+$fn: x_438_d() -> LapText { $ret LapText { kind: 7, text: "(b - a)/((s + a)*(s + b)), Re(s) > -min(a, b)", var: "t" }; }
+$fn: x_439_d() -> LapText { $ret LapText { kind: 7, text: "1/((s + a)*(s + b)), Re(s) > -min(a, b) (a != b)", var: "t" }; }
+$fn: x_440_d() -> LapText { $ret LapText { kind: 7, text: "s/((s + a)*(s + b)), Re(s) > -min(a, b) (a != b)", var: "t" }; }
+$fn: x_441_d() -> LapText { $ret LapText { kind: 7, text: "1/(s + a)**3, Re(s) > -a", var: "t" }; }
+$fn: x_442_d() -> LapText { $ret LapText { kind: 7, text: "1/(s*(s + a)**2), Re(s) > max(0, -a)", var: "t" }; }
+$fn: x_443_d() -> LapText { $ret LapText { kind: 7, text: "1/(s**2*(s + a)), Re(s) > max(0, -a)", var: "t" }; }
+$fn: x_444_d() -> LapText { $ret LapText { kind: 7, text: "s/(s + a)**2, Re(s) > -a", var: "t" }; }
+$fn: x_445_d() -> LapText { $ret LapText { kind: 7, text: "s/(s - a)**2, Re(s) > a", var: "t" }; }
+$fn: x_446_d() -> LapText { $ret LapText { kind: 7, text: "1/((s + a)*(s + b)*(s + c)), Re(s) > -min(a, b, c) (a, b, c distinct)", var: "t" }; }
+$fn: x_447_d() -> LapText { $ret LapText { kind: 7, text: "1/(s - i*w), Re(s) > 0 (w real)", var: "x" }; }
+$fn: x_448_d() -> LapText { $ret LapText { kind: 7, text: "1/(s - a - i*w), Re(s) > a", var: "x" }; }
+$fn: x_449_d() -> LapText { $ret LapText { kind: 7, text: "1/(s - i*w)**2, Re(s) > 0", var: "x" }; }
+$fn: x_450_d() -> LapText { $ret LapText { kind: 7, text: "n!/(s - i*w)**(n+1), Re(s) > 0 (n integer >= 0)", var: "x" }; }
+$fn: x_451_d() -> LapText { $ret LapText { kind: 7, text: "1/((s - a)*(s - a - b)), Re(s) > max(a, a + b) (b != 0)", var: "t" }; }
+$fn: x_452_d() -> LapText { $ret LapText { kind: 7, text: "(s*sin(phi) + w*cos(phi))/(s**2 + w**2), Re(s) > 0", var: "t" }; }
+$fn: x_453_d() -> LapText { $ret LapText { kind: 7, text: "(s*cos(phi) - w*sin(phi))/(s**2 + w**2), Re(s) > 0", var: "t" }; }
+$fn: x_454_d() -> LapText { $ret LapText { kind: 7, text: "w/(s**2 + 4*w**2), Re(s) > 0", var: "t" }; }
+$fn: x_455_d() -> LapText { $ret LapText { kind: 7, text: "2*a*b*s/((s**2 + (a + b)**2)*(s**2 + (a - b)**2)), Re(s) > 0", var: "t" }; }
+$fn: x_456_d() -> LapText { $ret LapText { kind: 7, text: "s*(s**2 + a**2 + b**2)/((s**2 + (a + b)**2)*(s**2 + (a - b)**2)), Re(s) > 0", var: "t" }; }
+$fn: x_457_d() -> LapText { $ret LapText { kind: 7, text: "a*(s**2 + a**2 - b**2)/((s**2 + (a + b)**2)*(s**2 + (a - b)**2)), Re(s) > 0", var: "t" }; }
+$fn: x_458_d() -> LapText { $ret LapText { kind: 7, text: "6*w**3/((s**2 + w**2)*(s**2 + 9*w**2)), Re(s) > 0", var: "t" }; }
+$fn: x_459_d() -> LapText { $ret LapText { kind: 7, text: "s*(s**2 + 7*w**2)/((s**2 + w**2)*(s**2 + 9*w**2)), Re(s) > 0", var: "t" }; }
+$fn: x_460_d() -> LapText { $ret LapText { kind: 7, text: "24*w**4/(s*(s**2 + 4*w**2)*(s**2 + 16*w**2)), Re(s) > 0", var: "t" }; }
+$fn: x_461_d() -> LapText { $ret LapText { kind: 7, text: "3/(8*s) + s/(2*(s**2 + 4*w**2)) + s/(8*(s**2 + 16*w**2)), Re(s) > 0", var: "t" }; }
+$fn: x_462_d() -> LapText { $ret LapText { kind: 7, text: "2*w*(3*s**2 - w**2)/(s**2 + w**2)**3, Re(s) > 0", var: "t" }; }
+$fn: x_463_d() -> LapText { $ret LapText { kind: 7, text: "2*s*(s**2 - 3*w**2)/(s**2 + w**2)**3, Re(s) > 0", var: "t" }; }
+$fn: x_464_d() -> LapText { $ret LapText { kind: 7, text: "24*w*s*(s**2 - w**2)/(s**2 + w**2)**4, Re(s) > 0", var: "t" }; }
+$fn: x_465_d() -> LapText { $ret LapText { kind: 7, text: "6*(s**4 - 6*s**2*w**2 + w**4)/(s**2 + w**2)**4, Re(s) > 0", var: "t" }; }
+$fn: x_466_d() -> LapText { $ret LapText { kind: 7, text: "s/(s**2 + w**2)**2, Re(s) > 0", var: "t" }; }
+$fn: x_467_d() -> LapText { $ret LapText { kind: 7, text: "s**2/(s**2 + w**2)**2, Re(s) > 0", var: "t" }; }
+$fn: x_468_d() -> LapText { $ret LapText { kind: 7, text: "s/((s**2 + a**2)*(s**2 + b**2)), Re(s) > 0 (a != b)", var: "t" }; }
+$fn: x_469_d() -> LapText { $ret LapText { kind: 7, text: "1/((s**2 + a**2)*(s**2 + b**2)), Re(s) > 0 (a != b)", var: "t" }; }
+$fn: x_470_d() -> LapText { $ret LapText { kind: 7, text: "w**2/(s*(s**2 + w**2)), Re(s) > 0", var: "t" }; }
+$fn: x_471_d() -> LapText { $ret LapText { kind: 7, text: "1/(s*(s**2 + w**2)), Re(s) > 0", var: "t" }; }
+$fn: x_472_d() -> LapText { $ret LapText { kind: 7, text: "1/(s**2*(s**2 + w**2)), Re(s) > 0", var: "t" }; }
+$fn: x_473_d() -> LapText { $ret LapText { kind: 7, text: "w*e**(-T*s)/(s**2 + w**2), Re(s) > 0 (T >= 0)", var: "t" }; }
+$fn: x_474_d() -> LapText { $ret LapText { kind: 7, text: "e**(-T*s)*(w*cos(w*T) + s*sin(w*T))/(s**2 + w**2), Re(s) > 0 (T >= 0)", var: "t" }; }
+$fn: x_475_d() -> LapText { $ret LapText { kind: 7, text: "e**(-T*s)*(s*cos(w*T) - w*sin(w*T))/(s**2 + w**2), Re(s) > 0 (T >= 0)", var: "t" }; }
+$fn: x_476_d() -> LapText { $ret LapText { kind: 7, text: "sqrt(pi)*sqrt(sqrt(s**2 + w**2) - s)/(sqrt(2)*sqrt(s**2 + w**2)), Re(s) > 0", var: "t" }; }
+$fn: x_477_d() -> LapText { $ret LapText { kind: 7, text: "sqrt(pi)*sqrt(sqrt(s**2 + w**2) + s)/(sqrt(2)*sqrt(s**2 + w**2)), Re(s) > 0", var: "t" }; }
+$fn: x_478_d() -> LapText { $ret LapText { kind: 7, text: "(1/4)*ln(((s**2 + (a + b)**2)/(s**2 + (a - b)**2))), Re(s) > 0", var: "t" }; }
+$fn: x_479_d() -> LapText { $ret LapText { kind: 7, text: "(1/2)*(atan((a + b)/s) + atan((a - b)/s)), Re(s) > 0", var: "t" }; }
+$fn: x_480_d() -> LapText { $ret LapText { kind: 7, text: "(1/4)*ln(1 + 4*w**2/s**2), Re(s) > 0", var: "t" }; }
+$fn: x_481_d() -> LapText { $ret LapText { kind: 7, text: "(1/2)*ln(1 + w**2/s**2), Re(s) > 0", var: "t" }; }
+$fn: x_482_d() -> LapText { $ret LapText { kind: 7, text: "atan(w/s)/w, Re(s) > 0", var: "t" }; }
+$fn: x_483_d() -> LapText { $ret LapText { kind: 7, text: "2*w*(s + a)/((s + a)**2 + w**2)**2, Re(s) > -a", var: "t" }; }
+$fn: x_484_d() -> LapText { $ret LapText { kind: 7, text: "((s + a)**2 - w**2)/((s + a)**2 + w**2)**2, Re(s) > -a", var: "t" }; }
+$fn: x_485_d() -> LapText { $ret LapText { kind: 7, text: "2*w*(3*(s + a)**2 - w**2)/((s + a)**2 + w**2)**3, Re(s) > -a", var: "t" }; }
+$fn: x_486_d() -> LapText { $ret LapText { kind: 7, text: "(a**2 + w**2)/(s*((s + a)**2 + w**2)), Re(s) > max(0, -a)", var: "t" }; }
+$fn: x_487_d() -> LapText { $ret LapText { kind: 7, text: "((s + a)*sin(phi) + w*cos(phi))/((s + a)**2 + w**2), Re(s) > -a", var: "t" }; }
+$fn: x_488_d() -> LapText { $ret LapText { kind: 7, text: "wn**2/(s**2 + 2*zeta*wn*s + wn**2), Re(s) > -zeta*wn (0 < zeta < 1)", var: "t" }; }
+$fn: x_489_d() -> LapText { $ret LapText { kind: 7, text: "wn**2/(s*(s**2 + 2*zeta*wn*s + wn**2)), Re(s) > 0 (0 < zeta < 1; unit-step response of an underdamped 2nd-order system)", var: "t" }; }
+$fn: x_490_d() -> LapText { $ret LapText { kind: 7, text: "wn**2/(s*(s + wn)**2), Re(s) > 0 (critically damped step response)", var: "t" }; }
+$fn: x_491_d() -> LapText { $ret LapText { kind: 7, text: "wn**2/(s + wn)**2, Re(s) > -wn (critically damped impulse response)", var: "t" }; }
+$fn: x_492_d() -> LapText { $ret LapText { kind: 7, text: "wn**2/(s**2 + 2*zeta*wn*s + wn**2), Re(s) > -zeta*wn + wn*sqrt(zeta**2 - 1) (zeta > 1, overdamped)", var: "t" }; }
+$fn: x_493_d() -> LapText { $ret LapText { kind: 7, text: "2*a*w*s/(((s - a)**2 + w**2)*((s + a)**2 + w**2)), Re(s) > a", var: "t" }; }
+$fn: x_494_d() -> LapText { $ret LapText { kind: 7, text: "s*(s**2 - a**2 + w**2)/(((s - a)**2 + w**2)*((s + a)**2 + w**2)), Re(s) > a", var: "t" }; }
+$fn: x_495_d() -> LapText { $ret LapText { kind: 7, text: "a*(s**2 - a**2 - w**2)/(((s - a)**2 + w**2)*((s + a)**2 + w**2)), Re(s) > a", var: "t" }; }
+$fn: x_496_d() -> LapText { $ret LapText { kind: 7, text: "w*(s**2 + a**2 + w**2)/(((s - a)**2 + w**2)*((s + a)**2 + w**2)), Re(s) > a", var: "t" }; }
+$fn: x_497_d() -> LapText { $ret LapText { kind: 7, text: "2*a**2*s/(s**4 + 4*a**4), Re(s) > a", var: "t" }; }
+$fn: x_498_d() -> LapText { $ret LapText { kind: 7, text: "s**3/(s**4 + 4*a**4), Re(s) > a", var: "t" }; }
+$fn: x_499_d() -> LapText { $ret LapText { kind: 7, text: "a*(s**2 + 2*a**2)/(s**4 + 4*a**4), Re(s) > a", var: "t" }; }
+$fn: x_500_d() -> LapText { $ret LapText { kind: 7, text: "a*(s**2 - 2*a**2)/(s**4 + 4*a**4), Re(s) > a", var: "t" }; }
+$fn: x_501_d() -> LapText { $ret LapText { kind: 7, text: "(s**2 - 2*a**2)/(s*(s**2 - 4*a**2)), Re(s) > 2*a (a > 0)", var: "t" }; }
+$fn: x_502_d() -> LapText { $ret LapText { kind: 7, text: "2*a**2/(s*(s**2 - 4*a**2)), Re(s) > 2*a (a > 0)", var: "t" }; }
+$fn: x_503_d() -> LapText { $ret LapText { kind: 7, text: "2*a*s/(s**2 - a**2)**2, Re(s) > a (a > 0)", var: "t" }; }
+$fn: x_504_d() -> LapText { $ret LapText { kind: 7, text: "(s**2 + a**2)/(s**2 - a**2)**2, Re(s) > a (a > 0)", var: "t" }; }
+$fn: x_505_d() -> LapText { $ret LapText { kind: 7, text: "a**3/(s**4 - a**4), Re(s) > a (a > 0)", var: "t" }; }
+$fn: x_506_d() -> LapText { $ret LapText { kind: 7, text: "a*s**2/(s**4 - a**4), Re(s) > a (a > 0)", var: "t" }; }
+$fn: x_507_d() -> LapText { $ret LapText { kind: 7, text: "a**2*s/(s**4 - a**4), Re(s) > a (a > 0)", var: "t" }; }
+$fn: x_508_d() -> LapText { $ret LapText { kind: 7, text: "s**3/(s**4 - a**4), Re(s) > a (a > 0)", var: "t" }; }
+$fn: x_509_d() -> LapText { $ret LapText { kind: 7, text: "a**2/(s**2*(s**2 - a**2)), Re(s) > a (a > 0)", var: "t" }; }
+$fn: x_510_d() -> LapText { $ret LapText { kind: 7, text: "1/(s*(s**2 - a**2)), Re(s) > a (a > 0)", var: "t" }; }
+$fn: x_511_d() -> LapText { $ret LapText { kind: 7, text: "1/(s**2*(s**2 - a**2)), Re(s) > a (a > 0)", var: "t" }; }
+$fn: x_512_d() -> LapText { $ret LapText { kind: 7, text: "sqrt(pi/s)*e**(-2*sqrt(a*s)), Re(s) > 0 (a >= 0)", var: "t" }; }
+$fn: x_513_d() -> LapText { $ret LapText { kind: 7, text: "sqrt(pi/a)*e**(-2*sqrt(a*s)), Re(s) > 0 (a > 0)", var: "t" }; }
+$fn: x_514_d() -> LapText { $ret LapText { kind: 7, text: "2*sqrt(a/s)*K_1(2*sqrt(a*s)), Re(s) > 0 (a > 0; K_1 modified Bessel)", var: "t" }; }
+$fn: x_515_d() -> LapText { $ret LapText { kind: 7, text: "(sqrt(pi)/(2*s**(3/2)))*(1 + 2*sqrt(a*s))*e**(-2*sqrt(a*s)), Re(s) > 0 (a >= 0)", var: "t" }; }
+$fn: x_516_d() -> LapText { $ret LapText { kind: 7, text: "a/(s*sqrt(s + a**2)), Re(s) > 0 (a > 0)", var: "t" }; }
+$fn: x_517_d() -> LapText { $ret LapText { kind: 7, text: "1/s - a/(s*sqrt(s + a**2)), Re(s) > 0 (a > 0)", var: "t" }; }
+$fn: x_518_d() -> LapText { $ret LapText { kind: 7, text: "(1 - e**(-a*sqrt(s)))/s, Re(s) > 0 (a >= 0)", var: "t" }; }
+$fn: x_519_d() -> LapText { $ret LapText { kind: 7, text: "1/(sqrt(s)*(sqrt(s) + a)), Re(s) > 0 (a >= 0)", var: "t" }; }
+$fn: x_520_d() -> LapText { $ret LapText { kind: 7, text: "a/(sqrt(s)*(s - a**2)), Re(s) > a**2 (a > 0)", var: "t" }; }
+$fn: x_521_d() -> LapText { $ret LapText { kind: 7, text: "1/(sqrt(s) + a), Re(s) > 0 (a >= 0)", var: "t" }; }
+$fn: x_522_d() -> LapText { $ret LapText { kind: 7, text: "sqrt(s)/(s - a**2), Re(s) > a**2 (a > 0)", var: "t" }; }
+$fn: x_523_d() -> LapText { $ret LapText { kind: 7, text: "e**(-a*sqrt(s))/s, Re(s) > 0 (a >= 0)", var: "t" }; }
+$fn: x_524_d() -> LapText { $ret LapText { kind: 7, text: "e**(-a*sqrt(s))/s**(3/2), Re(s) > 0 (a >= 0)", var: "t" }; }
+$fn: x_525_d() -> LapText { $ret LapText { kind: 7, text: "e**(-a*sqrt(s))/sqrt(s), Re(s) > 0 (a >= 0)", var: "t" }; }
+$fn: x_526_d() -> LapText { $ret LapText { kind: 7, text: "sqrt(pi*a)*e**(a*s**2)*erfc(s*sqrt(a)), all s (a > 0)", var: "t" }; }
+$fn: x_527_d() -> LapText { $ret LapText { kind: 7, text: "sqrt(a)/(sqrt(s)*(s - a)), Re(s) > a (a > 0)", var: "t" }; }
+$fn: x_528_d() -> LapText { $ret LapText { kind: 7, text: "2*atan(sqrt(a/s))/sqrt(pi*s), Re(s) > 0 (a > 0)", var: "t" }; }
+$fn: x_529_d() -> LapText { $ret LapText { kind: 7, text: "e**(-a/s)/s, Re(s) > 0 (a real)", var: "t" }; }
+$fn: x_530_d() -> LapText { $ret LapText { kind: 7, text: "e**(a/s)/s, Re(s) > 0 (a real)", var: "t" }; }
+$fn: x_531_d() -> LapText { $ret LapText { kind: 7, text: "sqrt(pi/s)*e**(-a/(2*s))*I_0(a/(2*s)), Re(s) > 0", var: "t" }; }
+$fn: x_532_d() -> LapText { $ret LapText { kind: 7, text: "s**(-nu - 1)*e**(-1/s), Re(s) > 0 (nu > -1)", var: "t" }; }
+$fn: x_533_d() -> LapText { $ret LapText { kind: 7, text: "s**(-nu - 1)*e**(1/s), Re(s) > 0 (nu > -1)", var: "t" }; }
+$fn: x_534_d() -> LapText { $ret LapText { kind: 7, text: "a**(-nu)*(sqrt(s**2 + a**2) - s)**nu/sqrt(s**2 + a**2), Re(s) > 0 (nu > -1, a > 0)", var: "t" }; }
+$fn: x_535_d() -> LapText { $ret LapText { kind: 7, text: "a**(-nu)*(s - sqrt(s**2 - a**2))**nu/sqrt(s**2 - a**2), Re(s) > a (nu > -1, a > 0)", var: "t" }; }
+$fn: x_536_d() -> LapText { $ret LapText { kind: 7, text: "2**nu*Gamma(nu + 1/2)*a**nu/(sqrt(pi)*(s**2 + a**2)**(nu + 1/2)), Re(s) > 0 (nu > -1/2, a > 0)", var: "t" }; }
+$fn: x_537_d() -> LapText { $ret LapText { kind: 7, text: "2**nu*Gamma(nu + 1/2)*a**nu/(sqrt(pi)*(s**2 - a**2)**(nu + 1/2)), Re(s) > a (nu > -1/2, a > 0)", var: "t" }; }
+$fn: x_538_d() -> LapText { $ret LapText { kind: 7, text: "s/(s**2 + a**2)**(3/2), Re(s) > 0 (a > 0)", var: "t" }; }
+$fn: x_539_d() -> LapText { $ret LapText { kind: 7, text: "s/(s**2 - a**2)**(3/2), Re(s) > a (a > 0)", var: "t" }; }
+$fn: x_540_d() -> LapText { $ret LapText { kind: 7, text: "(sqrt(s**2 + a**2) - s)/(a*sqrt(s**2 + a**2)), Re(s) > 0 (a > 0)", var: "t" }; }
+$fn: x_541_d() -> LapText { $ret LapText { kind: 7, text: "1 - s/sqrt(s**2 + a**2), Re(s) > 0 (a > 0)", var: "t" }; }
+$fn: x_542_d() -> LapText { $ret LapText { kind: 7, text: "(sqrt(s**2 + a**2) - s)/a, Re(s) > 0 (a > 0)", var: "t" }; }
+$fn: x_543_d() -> LapText { $ret LapText { kind: 7, text: "(sqrt(s**2 + a**2) - s)**nu/(nu*a**nu), Re(s) > 0 (nu > 0, a > 0)", var: "t" }; }
+$fn: x_544_d() -> LapText { $ret LapText { kind: 7, text: "ln(((s + sqrt(s**2 + b**2)))/((s + sqrt(s**2 + a**2)))), Re(s) > 0 (a, b > 0)", var: "t" }; }
+$fn: x_545_d() -> LapText { $ret LapText { kind: 7, text: "1/sqrt((s + b)**2 + a**2), Re(s) > -b (a > 0)", var: "t" }; }
+$fn: x_546_d() -> LapText { $ret LapText { kind: 7, text: "1/sqrt((s + b)**2 - a**2), Re(s) > a - b (a > 0)", var: "t" }; }
+$fn: x_547_d() -> LapText { $ret LapText { kind: 7, text: "a**(-nu)*(sqrt((s + b)**2 + a**2) - (s + b))**nu/sqrt((s + b)**2 + a**2), Re(s) > -b (nu > -1, a > 0)", var: "t" }; }
+$fn: x_548_d() -> LapText { $ret LapText { kind: 7, text: "(2/(pi*sqrt(s**2 + 4*a**2)))*K(2*a/sqrt(s**2 + 4*a**2)), Re(s) > 0 (K complete elliptic integral of the first kind, modulus convention)", var: "t" }; }
+$fn: x_549_d() -> LapText { $ret LapText { kind: 7, text: "e**(b*(s - sqrt(s**2 + a**2)))/sqrt(s**2 + a**2), Re(s) > 0 (a > 0, b >= 0)", var: "t" }; }
+$fn: x_550_d() -> LapText { $ret LapText { kind: 7, text: "1/(s*sqrt(s**2 + a**2)), Re(s) > 0 (a > 0)", var: "x" }; }
+$fn: x_551_d() -> LapText { $ret LapText { kind: 7, text: "a**2/(s**2 + a**2)**(3/2), Re(s) > 0 (a > 0)", var: "t" }; }
+$fn: x_552_d() -> LapText { $ret LapText { kind: 7, text: "acosh(s/a)/sqrt(s**2 - a**2), Re(s) > -a (a > 0; principal branch, equals arccos(s/a)/sqrt(a**2 - s**2) for -a < s < a)", var: "t" }; }
+$fn: x_553_d() -> LapText { $ret LapText { kind: 7, text: "atan(a/s)/s, Re(s) > 0 (a > 0)", var: "t" }; }
+$fn: x_554_d() -> LapText { $ret LapText { kind: 7, text: "-ln(1 + s**2/a**2)/(2*s), Re(s) > 0 (a > 0)", var: "t" }; }
+$fn: x_555_d() -> LapText { $ret LapText { kind: 7, text: "ln(1 + s/a)/s, Re(s) > 0 (a > 0; E1(x) = integral(x..inf) e**(-u)/u du)", var: "t" }; }
+$fn: x_556_d() -> LapText { $ret LapText { kind: 7, text: "ln(s/a)/(s - a), Re(s) > 0 (a > 0)", var: "t" }; }
+$fn: x_557_d() -> LapText { $ret LapText { kind: 7, text: "-ln(1 + s/a)/s, Re(s) > 0 (a > 0)", var: "t" }; }
+$fn: x_558_d() -> LapText { $ret LapText { kind: 7, text: "atan(1/(s + a)), Re(s) > -a", var: "t" }; }
+$fn: x_559_d() -> LapText { $ret LapText { kind: 7, text: "ln(1 + a/s), Re(s) > max(0, -a) (a > -s)", var: "t" }; }
+$fn: x_560_d() -> LapText { $ret LapText { kind: 7, text: "ln((s + b)/(s + a)), Re(s) > -min(a, b)", var: "t" }; }
+$fn: x_561_d() -> LapText { $ret LapText { kind: 7, text: "(1/2)*ln(1 - a**2/s**2), Re(s) > a (a > 0)", var: "t" }; }
+$fn: x_562_d() -> LapText { $ret LapText { kind: 7, text: "1/s, Re(s) > 0", var: "t" }; }
+$fn: x_563_d() -> LapText { $ret LapText { kind: 7, text: "(s - 1)/s**2, Re(s) > 0", var: "t" }; }
+$fn: x_564_d() -> LapText { $ret LapText { kind: 7, text: "(s - 1)**n/s**(n + 1), Re(s) > 0 (Laguerre polynomial, n integer >= 0)", var: "t" }; }
+$fn: x_565_d() -> LapText { $ret LapText { kind: 7, text: "(s - a)**n/s**(n + 1), Re(s) > 0 (a > 0)", var: "t" }; }
+$fn: x_566_d() -> LapText { $ret LapText { kind: 7, text: "(s + b - a)**n/(s + b)**(n + 1), Re(s) > -b", var: "t" }; }
+$fn: x_567_d() -> LapText { $ret LapText { kind: 7, text: "s**(alpha - beta)/(s**alpha + a), Re(s) > a**(1/alpha) (alpha > 0, beta > 0, a > 0; E_(alpha,beta) two-parameter Mittag-Leffler)", var: "t" }; }
+$fn: x_568_d() -> LapText { $ret LapText { kind: 7, text: "1/(s**alpha + a), Re(s) > a**(1/alpha) (alpha > 0, a > 0)", var: "t" }; }
+$fn: x_569_d() -> LapText { $ret LapText { kind: 7, text: "a/(s*(s**alpha + a)), Re(s) > a**(1/alpha) (alpha > 0, a > 0)", var: "t" }; }
+$fn: x_570_d() -> LapText { $ret LapText { kind: 7, text: "s**(alpha - beta)/(s**alpha - w), Re(s) > abs(w)**(1/alpha) (alpha, beta > 0, w real)", var: "t" }; }
+$fn: x_571_d() -> LapText { $ret LapText { kind: 7, text: "s**(alpha*gam - beta)/(s**alpha - w)**gam, Re(s) > abs(w)**(1/alpha) (Prabhakar kernel, alpha, beta, gam > 0; E^gam_(alpha,beta)(z) = sum_(k>=0) (gam)_k z**k/(k! Gamma(alpha*k + beta)))", var: "t" }; }
+$fn: x_572_d() -> LapText { $ret LapText { kind: 7, text: "a**(nu/2)*s**(-nu - 1)*e**(-a/s), Re(s) > 0 (nu > -1, a > 0)", var: "t" }; }
+$fn: x_573_d() -> LapText { $ret LapText { kind: 7, text: "a**(nu/2)*s**(-nu - 1)*e**(a/s), Re(s) > 0 (nu > -1, a > 0)", var: "t" }; }
+$fn: x_574_d() -> LapText { $ret LapText { kind: 7, text: "Gamma(beta)*s**(-beta)*(1 - k/s)**(-alpha), Re(s) > max(0, k) (beta > 0; 1F1 confluent hypergeometric)", var: "x" }; }
+$fn: x_575_d() -> LapText { $ret LapText { kind: 7, text: "Gamma(beta)*s**(-beta)*e**(k/s), Re(s) > 0 (beta > 0; 0F1(;beta;z) = Gamma(beta)*z**((1-beta)/2)*I_(beta-1)(2*sqrt(z)))", var: "x" }; }
+$fn: x_576_d() -> LapText { $ret LapText { kind: 7, text: "Gamma(gam)*s**(-gam)*2F1(alpha, gam; beta; k/s), Re(s) > max(0, k) (gam > 0; 2F1 Gauss hypergeometric, |k/s| < 1)", var: "x" }; }
+$fn: x_577_d() -> LapText { $ret LapText { kind: 7, text: "sqrt(pi/s)*coth(sqrt(pi*s)), Re(s) > 0 (Jacobi theta; uses sum_(n in Z) 1/(n**2 + x**2) = pi*coth(pi*x)/x)", var: "x" }; }
+$fn: x_578_d() -> LapText { $ret LapText { kind: 7, text: "(pi*coth(pi*sqrt(s))/sqrt(s) - 1/s)/2, Re(s) > -1", var: "x" }; }
+$fn: x_579_d() -> LapText { $ret LapText { kind: 7, text: "w/((s**2 + w**2)*(1 - e**(-pi*s/w))), Re(s) > 0 (w > 0)", var: "x" }; }
+$fn: x_580_d() -> LapText { $ret LapText { kind: 7, text: "w*coth(pi*s/(2*w))/(s**2 + w**2), Re(s) > 0 (w > 0)", var: "x" }; }
+$fn: x_581_d() -> LapText { $ret LapText { kind: 7, text: "tanh(a*s/2)/s**2, Re(s) > 0 (a > 0)", var: "x" }; }
+$fn: x_582_d() -> LapText { $ret LapText { kind: 7, text: "1/s**2 - a*e**(-a*s)/(s*(1 - e**(-a*s))), Re(s) > 0 (a > 0)", var: "x" }; }
+$fn: x_583_d() -> LapText { $ret LapText { kind: 7, text: "tanh(a*s/2)/s, Re(s) > 0 (a > 0)", var: "x" }; }
+$fn: x_584_d() -> LapText { $ret LapText { kind: 7, text: "1/(s*(1 + e**(-a*s))), Re(s) > 0 (a > 0)", var: "x" }; }
+$fn: x_585_d() -> LapText { $ret LapText { kind: 7, text: "(1 - e**(-b*s))/(s*(1 - e**(-T*s))), Re(s) > 0 (here d = b = 0.7, T = 1.5)", var: "x" }; }
+$fn: x_586_d() -> LapText { $ret LapText { kind: 7, text: "1/(s*(e**(a*s) - 1)), Re(s) > 0 (a > 0)", var: "x" }; }
+$fn: x_587_d() -> LapText { $ret LapText { kind: 7, text: "1/(s*(1 - e**(-a*s))), Re(s) > 0 (a > 0)", var: "x" }; }
+$fn: x_588_d() -> LapText { $ret LapText { kind: 7, text: "1/(s*(1 - b*e**(-s))), Re(s) > max(0, ln(abs(b))) (geometric staircase)", var: "x" }; }
+$fn: x_589_d() -> LapText { $ret LapText { kind: 7, text: "w*(1 + e**(-pi*s/w))/(s**2 + w**2), all s (w > 0)", var: "x" }; }
+$fn: x_590_d() -> LapText { $ret LapText { kind: 7, text: "(1 - e**(-a*s))**2/s**2, all s (a > 0)", var: "x" }; }
+$fn: x_591_d() -> LapText { $ret LapText { kind: 7, text: "(1 - e**(-a*s))/s**2, Re(s) > 0 (a > 0)", var: "x" }; }
+$fn: x_592_d() -> LapText { $ret LapText { kind: 7, text: "1/s - (1 - e**(-a*s))/(a*s**2), all s (a > 0)", var: "x" }; }
+$fn: x_593_d() -> LapText { $ret LapText { kind: 7, text: "(1 - e**(-a*s))/(a*s**2) - e**(-a*s)/s, all s (a > 0)", var: "x" }; }
+$fn: x_594_d() -> LapText { $ret LapText { kind: 7, text: "(1 - e**(-(s + b)*T))/(s + b), all s (s != -b; T > 0)", var: "x" }; }
+$fn: x_595_d() -> LapText { $ret LapText { kind: 7, text: "(2*pi**2/T**2)*(1 - e**(-s*T))/(s*(s**2 + 4*pi**2/T**2)), all s (T > 0)", var: "x" }; }
+$fn: x_596_d() -> LapText { $ret LapText { kind: 7, text: "Gamma(p + 1)*(psi(p + 1) - ln(s))/s**(p + 1), Re(s) > 0 (p > -1; psi digamma)", var: "t" }; }
+$fn: x_597_d() -> LapText { $ret LapText { kind: 7, text: "-sqrt(pi/s)*(gamma_E + 2*ln(2) + ln(s)), Re(s) > 0", var: "t" }; }
+$fn: x_598_d() -> LapText { $ret LapText { kind: 7, text: "-(gamma_E + ln(s + a))/(s + a), Re(s) > -a", var: "t" }; }
+$fn: x_599_d() -> LapText { $ret LapText { kind: 7, text: "(1 - gamma_E - ln(s))/s**2, Re(s) > 0", var: "t" }; }
+$fn: x_600_d() -> LapText { $ret LapText { kind: 7, text: "-(gamma_E + ln(s/a))/s, Re(s) > 0 (a > 0)", var: "t" }; }
+$fn: x_601_d() -> LapText { $ret LapText { kind: 7, text: "e**(a*s)*E1(a*s), Re(s) > 0 (a > 0)", var: "t" }; }
+$fn: x_602_d() -> LapText { $ret LapText { kind: 7, text: "1/a - s*e**(a*s)*E1(a*s), Re(s) > 0 (a > 0)", var: "t" }; }
+$fn: x_603_d() -> LapText { $ret LapText { kind: 7, text: "sqrt(pi/s)*e**(a*s)*erfc(sqrt(a*s)), Re(s) > 0 (a > 0)", var: "t" }; }
+$fn: x_604_d() -> LapText { $ret LapText { kind: 7, text: "(Ci(a*s)*sin(a*s) - si(a*s)*cos(a*s))/a, Re(s) > 0 (a > 0; si(x) = Si(x) - pi/2)", var: "t" }; }
+$fn: x_605_d() -> LapText { $ret LapText { kind: 7, text: "-Ci(a*s)*cos(a*s) - si(a*s)*sin(a*s), Re(s) > 0 (a > 0; si(x) = Si(x) - pi/2)", var: "t" }; }
+$fn: x_606_d() -> LapText { $ret LapText { kind: 7, text: "(2/s)*(ln(a) - cos(a*s)*Ci(a*s) - sin(a*s)*si(a*s)), Re(s) > 0 (a > 0; si(x) = Si(x) - pi/2)", var: "t" }; }
+$fn: x_607_d() -> LapText { $ret LapText { kind: 7, text: "(psi((s + 2)/2) - psi((s + 1)/2))/2, Re(s) > -1", var: "t" }; }
+$fn: x_608_d() -> LapText { $ret LapText { kind: 7, text: "(psi((s + 1)/2) - psi(s/2))/2, Re(s) > 0", var: "t" }; }
+$fn: x_609_d() -> LapText { $ret LapText { kind: 7, text: "psi_1(s + 1), Re(s) > -1 (psi1 = trigamma function)", var: "t" }; }
+$fn: x_610_d() -> LapText { $ret LapText { kind: 7, text: "e**(a/s)/sqrt(s), Re(s) > 0 (a > 0)", var: "t" }; }
+$fn: x_611_d() -> LapText { $ret LapText { kind: 7, text: "e**(-a/s)/sqrt(s), Re(s) > 0 (a > 0)", var: "t" }; }
+$fn: x_612_d() -> LapText { $ret LapText { kind: 7, text: "e**(a/s)/s**(3/2), Re(s) > 0 (a > 0)", var: "t" }; }
+$fn: x_613_d() -> LapText { $ret LapText { kind: 7, text: "sqrt(pi)*a*e**(a**2/(4*s))/(2*s**(3/2)), Re(s) > 0 (a real)", var: "t" }; }
+$fn: x_614_d() -> LapText { $ret LapText { kind: 7, text: "1/s - a*sqrt(pi)*e**(a**2/(4*s))*erfc(a/(2*sqrt(s)))/(2*s**(3/2)), Re(s) > 0 (a >= 0)", var: "t" }; }
+$fn: x_615_d() -> LapText { $ret LapText { kind: 7, text: "e**(-a**2/(4*s))/s, Re(s) > 0 (a real)", var: "t" }; }
+$fn: x_616_d() -> LapText { $ret LapText { kind: 7, text: "e**(a**2/(4*s))/s, Re(s) > 0 (a real)", var: "t" }; }
+$fn: x_617_d() -> LapText { $ret LapText { kind: 7, text: "1/(2*a) - (s/(4*a))*sqrt(pi/a)*e**(s**2/(4*a))*erfc(s/(2*sqrt(a))), all s (a > 0)", var: "t" }; }
+$fn: x_618_d() -> LapText { $ret LapText { kind: 7, text: "(lam/(s + lam))**k, Re(s) > -lam (k integer >= 1)", var: "x" }; }
+$fn: x_619_d() -> LapText { $ret LapText { kind: 7, text: "a*b/((s + a)*(s + b)), Re(s) > -min(a, b)", var: "x" }; }
+$fn: x_620_d() -> LapText { $ret LapText { kind: 7, text: "q*a/(s + a) + (1 - q)*b/(s + b), Re(s) > -min(a, b) (0 <= q <= 1)", var: "x" }; }
+$fn: x_621_d() -> LapText { $ret LapText { kind: 7, text: "(1 + 2*s)**(-k/2), Re(s) > -1/2 (k > 0)", var: "x" }; }
+$fn: x_622_d() -> LapText { $ret LapText { kind: 7, text: "e**((lam/mu)*(1 - sqrt(1 + 2*mu**2*s/lam))), Re(s) > -lam/(2*mu**2) (mu, lam > 0)", var: "x" }; }
+$fn: x_623_d() -> LapText { $ret LapText { kind: 7, text: "e**(-sqrt(2*c*s)), Re(s) >= 0 (c > 0; stable law of index 1/2)", var: "x" }; }
+$fn: x_624_d() -> LapText { $ret LapText { kind: 7, text: "1F1(alpha; alpha + beta; -s), all s", var: "x" }; }
+$fn: x_625_d() -> LapText { $ret LapText { kind: 7, text: "(s + lam + mu - sqrt((s + lam + mu)**2 - 4*lam*mu))/(2*lam), Re(s) > -(sqrt(lam) - sqrt(mu))**2 (busy-period LST B(s); checked numerically with lam = 0.7, mu = 1.3)", var: "x" }; }
+$fn: x_626_d() -> LapText { $ret LapText { kind: 7, text: "(mu - lam)/(s + mu - lam), Re(s) > -(mu - lam) (lam < mu; checked with mu = 1.3, lam = 0.7)", var: "x" }; }
+$fn: x_627_d() -> LapText { $ret LapText { kind: 7, text: "lam*e**(-d*s)/(s + lam), Re(s) > -lam (shift d >= 0; checked with d = 0.9)", var: "x" }; }
+$fn: x_628_d() -> LapText { $ret LapText { kind: 7, text: "1/(1 + b*s)**2, Re(s) > -1/b", var: "x" }; }
+$fn: x_629_d() -> LapText { $ret LapText { kind: 7, text: "q*lam/(s + lam) + (1 - q)*lam**2/(s + lam)**2, Re(s) > -lam", var: "x" }; }
+$fn: x_630_d() -> LapText { $ret LapText { kind: 7, text: "(1 - e**(-s))/s, all s", var: "x" }; }
+$fn: x_631_d() -> LapText { $ret LapText { kind: 7, text: "((1 - e**(-c*s))/(c*s))**2, all s (c > 0; equals the LST of the sum of two independent Uniform(0, c))", var: "x" }; }
+$fn: x_632_d() -> LapText { $ret LapText { kind: 7, text: "(s - sqrt(s**2 - a**2))**nu/(nu*a**nu), Re(s) > a (nu > 0, a > 0)", var: "t" }; }
+$fn: x_633_d() -> LapText { $ret LapText { kind: 7, text: "sqrt(s**2 + a**2) - s, Re(s) > 0 (a > 0)", var: "t" }; }
+$fn: x_634_d() -> LapText { $ret LapText { kind: 7, text: "ln(1 + a/s)/s, Re(s) > 0 (a > 0; Ein(x) = integral(0..x) (1 - e**(-u))/u du)", var: "x" }; }
+$fn: x_635_d() -> LapText { $ret LapText { kind: 7, text: "ln((s**2 + a**2)/(s**2 + b**2)), Re(s) > 0 (a, b real)", var: "t" }; }
+$fn: x_636_d() -> LapText { $ret LapText { kind: 7, text: "1/(s*sinh(a*s)), Re(s) > 0 (a > 0; 1/sinh(a*s) = 2*sum_(n>=0) e**(-(2*n+1)*a*s))", var: "t" }; }
+$fn: x_637_d() -> LapText { $ret LapText { kind: 7, text: "1/(s*cosh(a*s)), Re(s) > 0 (a > 0; equals 2 on (a, 3*a), 0 on (3*a, 5*a), 2 on (5*a, 7*a), ...)", var: "x" }; }
+$fn: x_638_d() -> LapText { $ret LapText { kind: 7, text: "e**(-a*sqrt(s))/(sqrt(s)*(sqrt(s) + b)), Re(s) > 0 (a >= 0, b >= 0)", var: "t" }; }
+$fn: x_639_d() -> LapText { $ret LapText { kind: 7, text: "e**(-a*sqrt(s))/(sqrt(s) + b), Re(s) > 0 (a >= 0, b >= 0)", var: "t" }; }
+$fn: x_640_d() -> LapText { $ret LapText { kind: 7, text: "(s + a)**(-mu)*(s + b)**(-nu), Re(s) > -min(a, b) (mu, nu > 0)", var: "x" }; }
+$fn: x_641_d() -> LapText { $ret LapText { kind: 7, text: "1/sqrt((s + a)*(s + b)), Re(s) > -min(a, b)", var: "t" }; }
+$fn: x_642_d() -> LapText { $ret LapText { kind: 7, text: "(s + c)/((s + a)*(s + b)), Re(s) > -min(a, b) (a != b)", var: "t" }; }
+$fn: x_643_d() -> LapText { $ret LapText { kind: 7, text: "s/((s + a)*(s + b)*(s + c)), Re(s) > -min(a, b, c) (a, b, c distinct)", var: "t" }; }
+$fn: x_644_d() -> LapText { $ret LapText { kind: 7, text: "s**2/((s + a)*(s + b)*(s + c)), Re(s) > -min(a, b, c) (a, b, c distinct)", var: "t" }; }
+$fn: x_645_d() -> LapText { $ret LapText { kind: 7, text: "1/(s*(s + a)*(s + b)), Re(s) > max(0, -a, -b) (a != b, a, b != 0)", var: "t" }; }
+$fn: x_646_d() -> LapText { $ret LapText { kind: 7, text: "1/(s*(s + a)*(s + b)*(s + c)), Re(s) > 0 (a, b, c distinct and positive)", var: "t" }; }
+$fn: x_647_d() -> LapText { $ret LapText { kind: 7, text: "1/((s + a)**2*(s + b)), Re(s) > -min(a, b) (a != b)", var: "t" }; }
+$fn: x_648_d() -> LapText { $ret LapText { kind: 7, text: "s/((s + a)**2*(s + b)), Re(s) > -min(a, b) (a != b)", var: "t" }; }
+$fn: x_649_d() -> LapText { $ret LapText { kind: 7, text: "1/(s**3*(s + a)), Re(s) > max(0, -a)", var: "t" }; }
+$fn: x_650_d() -> LapText { $ret LapText { kind: 7, text: "1/(s*(s + a)**3), Re(s) > max(0, -a)", var: "t" }; }
+$fn: x_651_d() -> LapText { $ret LapText { kind: 7, text: "s**2/(s + a)**3, Re(s) > -a", var: "t" }; }
+$fn: x_652_d() -> LapText { $ret LapText { kind: 7, text: "s/(s + a)**3, Re(s) > -a", var: "t" }; }
+$fn: x_653_d() -> LapText { $ret LapText { kind: 7, text: "1/(s + a)**4, Re(s) > -a", var: "t" }; }
+$fn: x_654_d() -> LapText { $ret LapText { kind: 7, text: "1/(s**2 + 2*p*s + q), Re(s) > -p (q > p**2; poles -p +- i*sqrt(q - p**2))", var: "t" }; }
+$fn: x_655_d() -> LapText { $ret LapText { kind: 7, text: "1/(s**2 + 2*p*s + q), Re(s) > -p + sqrt(p**2 - q) (p**2 > q, two real poles)", var: "t" }; }
+$fn: x_656_d() -> LapText { $ret LapText { kind: 7, text: "1/(s**2 + 2*p*s + p**2), Re(s) > -p (p**2 = q, double real pole)", var: "t" }; }
+$fn: x_657_d() -> LapText { $ret LapText { kind: 7, text: "(2*s + 3)/(s**2 + 2*p*s + q), Re(s) > -p (A*s + B form with A = 2, B = 3; q > p**2)", var: "t" }; }
+$fn: x_658_d() -> LapText { $ret LapText { kind: 7, text: "1/((s + a)*(s**2 + w**2)), Re(s) > max(0, -a)", var: "t" }; }
+$fn: x_659_d() -> LapText { $ret LapText { kind: 7, text: "s/((s + a)*(s**2 + w**2)), Re(s) > max(0, -a)", var: "t" }; }
+$fn: x_660_d() -> LapText { $ret LapText { kind: 7, text: "s**2/((s**2 + a**2)*(s**2 + b**2)), Re(s) > 0 (a != b)", var: "t" }; }
+$fn: x_661_d() -> LapText { $ret LapText { kind: 7, text: "1/((s**2 + a**2)*(s**2 + b**2)), Re(s) > 0 (a != b, a, b > 0)", var: "t" }; }
+$fn: x_663_d() -> LapText { $ret LapText { kind: 7, text: "1/(s**2 + w**2)**2, Re(s) > 0", var: "t" }; }
+$fn: x_664_d() -> LapText { $ret LapText { kind: 7, text: "1/(s**2 + w**2)**3, Re(s) > 0", var: "t" }; }
+$fn: x_665_d() -> LapText { $ret LapText { kind: 7, text: "e**(-T*s)/(s + a), Re(s) > -a (T >= 0)", var: "t" }; }
+$fn: x_666_d() -> LapText { $ret LapText { kind: 7, text: "e**(-T*s)/(s*(s + a)), Re(s) > max(0, -a) (T >= 0)", var: "t" }; }
+$fn: x_667_d() -> LapText { $ret LapText { kind: 7, text: "e**(-T*s)/(s**2 + w**2), Re(s) > 0 (T >= 0)", var: "t" }; }
+$fn: x_668_d() -> LapText { $ret LapText { kind: 7, text: "1/(s*(1 - e**(-s*T))), Re(s) > 0 (T > 0; staircase)", var: "x" }; }
+$fn: x_669_d() -> LapText { $ret LapText { kind: 7, text: "1/((s + a)*(1 - e**(-s*T))), Re(s) > 0 (T > 0)", var: "x" }; }
+$fn: x_670_d() -> LapText { $ret LapText { kind: 7, text: "1/(s + b*e**(-a*s)), Re(s) > s_0 where s_0 is the largest real part of the roots of s + b*e**(-a*s) = 0 (delay-differential resolvent)", var: "x" }; }
+$fn: x_671_d() -> LapText { $ret LapText { kind: 7, text: "1/(s + 1 - e**(-s)), Re(s) > 0 (resolvent of y' + y = y(t - 1))", var: "x" }; }
+$fn: x_672_d() -> LapText { $ret LapText { kind: 7, text: "e**(-T*s)/sqrt(s**2 + a**2), Re(s) > 0 (T >= 0)", var: "t" }; }
+$fn: x_673_d() -> LapText { $ret LapText { kind: 7, text: "1/sqrt(s + a), Re(s) > -a", var: "t" }; }
+$fn: x_674_d() -> LapText { $ret LapText { kind: 7, text: "1/sqrt(s*(s + a)), Re(s) > 0 (a > 0)", var: "t" }; }
+$fn: x_675_d() -> LapText { $ret LapText { kind: 7, text: "sqrt(s + a) - sqrt(s + b), Re(s) > -min(a, b)", var: "t" }; }
+$fn: x_676_d() -> LapText { $ret LapText { kind: 7, text: "1 - e**(-a/s), Re(s) > 0 (a > 0; so L**(-1){e**(-a/s)} = delta(t) - sqrt(a/t)*J_1(2*sqrt(a*t)))", var: "t" }; }
+$fn: x_677_d() -> LapText { $ret LapText { kind: 7, text: "s**(-p)/(s - a), Re(s) > max(0, a) (p > -1; E_(1,p+1) Mittag-Leffler)", var: "t" }; }
+$fn: x_678_d() -> LapText { $ret LapText { kind: 7, text: "1/(s**2 + a**2)**(3/2), Re(s) > 0 (a > 0)", var: "t" }; }
+$fn: x_679_d() -> LapText { $ret LapText { kind: 7, text: "1/(s*(tau*s + 1)), Re(s) > 0 (tau > 0; first-order step response)", var: "t" }; }
+$fn: x_680_d() -> LapText { $ret LapText { kind: 7, text: "1/(s**2*(tau*s + 1)), Re(s) > 0 (tau > 0; first-order ramp response)", var: "t" }; }
+$fn: x_681_d() -> LapText { $ret LapText { kind: 7, text: "1/(tau*s + 1), Re(s) > -1/tau (tau > 0; first-order impulse response)", var: "t" }; }
+$fn: x_682_d() -> LapText { $ret LapText { kind: 7, text: "1/(tau*s + 1)**n, Re(s) > -1/tau (n identical lags in series, n integer >= 1)", var: "x" }; }
+$fn: x_683_d() -> LapText { $ret LapText { kind: 7, text: "1/(s*(tau*s + 1)*(0.4*s + 1)), Re(s) > 0 (two distinct lags, tau != 0.4; step response)", var: "t" }; }
+$fn: x_684_d() -> LapText { $ret LapText { kind: 7, text: "(1 + a*T*s)/(s*(1 + T*s)), Re(s) > 0 (lead or lag compensator step response; initial value a, final value 1)", var: "t" }; }
+$fn: x_685_d() -> LapText { $ret LapText { kind: 7, text: "(1 - T*s)/(s*(1 + T*s)), Re(s) > 0 (non-minimum-phase step response: starts at -1, ends at +1)", var: "t" }; }
+$fn: x_686_d() -> LapText { $ret LapText { kind: 7, text: "(1 - T*s/2)/(s*(1 + T*s/2)), Re(s) > 0 (step response of the first-order Pade approximation of a delay T; undershoot -1 at t = 0+)", var: "t" }; }
+$fn: x_687_d() -> LapText { $ret LapText { kind: 7, text: "s/(s**2 + 2*zeta*wn*s + wn**2), Re(s) > -zeta*wn (0 < zeta < 1; band-pass numerator s)", var: "t" }; }
+$fn: x_688_d() -> LapText { $ret LapText { kind: 7, text: "w/((s + a)*(s**2 + w**2)), Re(s) > max(0, -a) (first-order system driven by sin(w*t): transient e**(-a*t) plus steady state)", var: "t" }; }
+$fn: x_689_d() -> LapText { $ret LapText { kind: 7, text: "K/(s*(tau*s + 1)), Re(s) > 0 (DC-motor speed step response with gain K)", var: "t" }; }
+$fn: x_690_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = (y_0 + F(s))/(s + a); y(t) = y_0*e**(-a*t) + integral(0..t) e**(-a*(t-u)) f(u) du", var: "x" }; }
+$fn: x_691_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = 1/(s*(s + a)); y(t) = (1 - e**(-a*t))/a", var: "x" }; }
+$fn: x_692_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = 1/((s - a)*(s - b)); y(t) = (e**(a*t) - e**(b*t))/(a - b)", var: "x" }; }
+$fn: x_693_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = (s*y_0 + v_0 + F(s))/(s**2 + w**2); y(t) = y_0*cos(w*t) + (v_0/w)*sin(w*t) + (1/w)*integral(0..t) sin(w*(t-u)) f(u) du", var: "x" }; }
+$fn: x_694_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = (s*y_0 + v_0 + F(s))/(s**2 - a**2); y(t) = y_0*cosh(a*t) + (v_0/a)*sinh(a*t) + (1/a)*integral(0..t) sinh(a*(t-u)) f(u) du", var: "x" }; }
+$fn: x_695_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = ((s + 2*a)*y_0 + v_0)/((s + a)**2 + w**2); y(t) = e**(-a*t)*(y_0*cos(w*t) + ((v_0 + a*y_0)/w)*sin(w*t))", var: "x" }; }
+$fn: x_696_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = s/(s**2 + w**2)**2; y(t) = t*sin(w*t)/(2*w), amplitude grows linearly", var: "x" }; }
+$fn: x_697_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = w/(s**2 + w**2)**2; y(t) = (sin(w*t) - w*t*cos(w*t))/(2*w**2)", var: "x" }; }
+$fn: x_698_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = s/((s**2 + w_0**2)*(s**2 + w**2)); y(t) = (cos(w*t) - cos(w_0*t))/(w_0**2 - w**2)", var: "x" }; }
+$fn: x_699_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = w_n**2/(s*(s**2 + 2*zeta*w_n*s + w_n**2)); y(t) = 1 - e**(-zeta*w_n*t)*(cos(w_d*t) + (zeta*w_n/w_d)*sin(w_d*t)), w_d = w_n*sqrt(1 - zeta**2)", var: "x" }; }
+$fn: x_700_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = s**2/(s**3 - 1); y(t) = (1/3)*(e**t + 2*e**(-t/2)*cos(sqrt(3)*t/2))", var: "x" }; }
+$fn: x_701_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = s**3/(s**4 - 1); y(t) = (cosh(t) + cos(t))/2", var: "x" }; }
+$fn: x_702_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = e**(-a*s)/(s**2 + 1); y(t) = sin(t - a)*H(t - a)", var: "x" }; }
+$fn: x_703_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = (e**(-a*s) - e**(-b*s))/(s*(s**2 + 1)); y(t) = (1 - cos(t - a))*H(t - a) - (1 - cos(t - b))*H(t - b)", var: "x" }; }
+$fn: x_704_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = 1/((s + 1)*(1 - e**(-s))); y(t) = sum_(n=0..floor(t)) e**(-(t - n)) = (1 - e**(-(floor(t) + 1)))/(1 - e**(-1))*e**(-(t - floor(t)))", var: "x" }; }
+$fn: x_705_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = 1/((s + 1)*(s**2 + 1)); y(t) = (e**(-t) + sin(t) - cos(t))/2", var: "x" }; }
+$fn: x_706_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = 1/((s + 1)**2*(s + 2)); y(t) = (t - 1)*e**(-t) + e**(-2*t)", var: "x" }; }
+$fn: x_707_d() -> LapText { $ret LapText { kind: 7, text: "-(s**2 + 1)*Y' - s*Y = 0, Y(s) = 1/sqrt(s**2 + 1); y(t) = J_0(t)", var: "x" }; }
+$fn: x_708_d() -> LapText { $ret LapText { kind: 7, text: "y(t) = L_n(t), Y(s) = (s - 1)**n/s**(n+1), n integer >= 0", var: "x" }; }
+$fn: x_709_d() -> LapText { $ret LapText { kind: 7, text: "-(s**2 + 1)*Y' - y_0 = 0, Y(s) = y_0*atan(1/s); y(t) = y_0*sin(t)/t", var: "x" }; }
+$fn: x_710_d() -> LapText { $ret LapText { kind: 7, text: "s**2*Y(s) - s*y(0) - y'(0) + Y'(s) = 0, first-order in s; Y(s) = e**(-s**3/3)*(C + integral (s*y(0) + y'(0))*e**(s**3/3) ds)", var: "x" }; }
+$fn: x_711_d() -> LapText { $ret LapText { kind: 7, text: "Transform: s**2*Y - s*y(0) - y'(0) - (s*Y)' + Y = 0 (reduces to first order), e.g. y = e**(-t**2/2) solves it", var: "x" }; }
+$fn: x_712_d() -> LapText { $ret LapText { kind: 7, text: "X(s) = (s*I - A)**(-1)*(x_0 + B*U(s)); x(t) = e**(t*A)*x_0 + integral(0..t) e**((t-u)*A) B u(u) du", var: "x" }; }
+$fn: x_713_d() -> LapText { $ret LapText { kind: 7, text: "e**(t*A) = L**(-1){(s*I - A)**(-1)} = [[cos(w*t), sin(w*t)/w], [-w*sin(w*t), cos(w*t)]]", var: "x" }; }
+$fn: x_714_d() -> LapText { $ret LapText { kind: 7, text: "(s*I - A)**(-1) = [[1/(s - a), 1/(s - a)**2], [0, 1/(s - a)]]; e**(t*A) = e**(a*t)*[[1, t], [0, 1]]", var: "x" }; }
+$fn: x_715_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = F(s)/(1 - K(s)); resolvent kernel r with R(s) = K(s)/(1 - K(s)) and y = f + r*f", var: "x" }; }
+$fn: x_716_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = (s**2 + 1)/s**3; y(t) = 1 + t**2/2", var: "x" }; }
+$fn: x_717_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = F(s)/K(s) (ill-posed when K(s) decays at infinity)", var: "x" }; }
+$fn: x_718_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = sqrt(s)*F(s)/sqrt(pi); y(t) = (1/pi) d/dt integral(0..t) f(u)/sqrt(t - u) du", var: "x" }; }
+$fn: x_719_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = s**(1 - alpha)*F(s)/Gamma(1 - alpha); y(t) = (sin(pi*alpha)/pi) d/dt integral(0..t) f(u)/(t - u)**(1-alpha) du", var: "x" }; }
+$fn: x_720_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = s*(y_0 + F(s))/(s**2 + a*s + b)", var: "x" }; }
+$fn: x_721_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = 1/(s + 1 - 1/(s + 2)) = (s + 2)/(s**2 + 3*s + 1)", var: "x" }; }
+$fn: x_722_d() -> LapText { $ret LapText { kind: 7, text: "M*(s) = G*(s)/(1 - G*(s)) (G* = Laplace-Stieltjes transform)", var: "x" }; }
+$fn: x_723_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = 1/(s + sqrt(pi)*sqrt(s))", var: "x" }; }
+$fn: x_724_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = 1/(s + 1 - e**(-s)); y(t) = sum_(k=0..floor(t)) (t - k)**k*e**(-(t - k))/k!", var: "x" }; }
+$fn: x_725_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = (s**(alpha-1)*y_0 + F(s))/(s**alpha + lambda); y = y_0*E_alpha(-lambda*t**alpha) + integral(0..t) (t-u)**(alpha-1)*E_(alpha,alpha)(-lambda*(t-u)**alpha) f(u) du", var: "x" }; }
+$fn: x_726_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = (s**(alpha-1)*y_0 + s**(alpha-2)*v_0)/(s**alpha + lambda); y = y_0*E_alpha(-lambda*t**alpha) + v_0*t*E_(alpha,2)(-lambda*t**alpha)", var: "x" }; }
+$fn: x_727_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = F(s)/(a*s**2 + b*s**(3/2) + c)", var: "x" }; }
+$fn: x_728_d() -> LapText { $ret LapText { kind: 7, text: "s*Y - y_0 = -s**(-beta)*Y; Y(s) = y_0*s**(beta)/(s**(beta + 1) + 1)", var: "x" }; }
+$fn: x_729_d() -> LapText { $ret LapText { kind: 7, text: "U = u_0*e**(-x*sqrt(s/k))/s; u = u_0*erfc(x/(2*sqrt(k*t)))", var: "x" }; }
+$fn: x_730_d() -> LapText { $ret LapText { kind: 7, text: "U = G(s)*e**(-x*sqrt(s/k)); u = integral(0..t) g(tau)*x*e**(-x**2/(4*k*(t - tau)))/(2*sqrt(pi*k)*(t - tau)**(3/2)) dtau", var: "x" }; }
+$fn: x_731_d() -> LapText { $ret LapText { kind: 7, text: "U = q*sqrt(k)*e**(-x*sqrt(s/k))/s**(3/2); u = q*(2*sqrt(k*t/pi)*e**(-x**2/(4*k*t)) - x*erfc(x/(2*sqrt(k*t))))", var: "x" }; }
+$fn: x_732_d() -> LapText { $ret LapText { kind: 7, text: "U = (u_0/s)*(1 - e**(-x*sqrt(s/k))); u = u_0*erf(x/(2*sqrt(k*t)))", var: "x" }; }
+$fn: x_733_d() -> LapText { $ret LapText { kind: 7, text: "U = u_0*e**(-x*sqrt((s + lambda)/k))/s (shift s -> s + lambda in the kernel)", var: "x" }; }
+$fn: x_734_d() -> LapText { $ret LapText { kind: 7, text: "U = (u_0/s)*e**(x*(v - sqrt(v**2 + 4*k*s))/(2*k))", var: "x" }; }
+$fn: x_735_d() -> LapText { $ret LapText { kind: 7, text: "U = (u_0/s)*(1 - (sinh(q*(L - x)) + sinh(q*x))/sinh(q*L)), q = sqrt(s/k); u = (4*u_0/pi)*sum_(n odd) sin(n*pi*x/L)*e**(-k*n**2*pi**2*t/L**2)/n", var: "x" }; }
+$fn: x_736_d() -> LapText { $ret LapText { kind: 7, text: "U = (u_1*sinh(q*(L - x)) + u_2*sinh(q*x))/(s*sinh(q*L)), q = sqrt(s/k)", var: "x" }; }
+$fn: x_737_d() -> LapText { $ret LapText { kind: 7, text: "U = (u_0/s)*(1 - I_0(r*q)/I_0(a*q)), q = sqrt(s/k); u = 2*u_0*sum_(n>=1) J_0(j_n*r/a)*e**(-k*j_n**2*t/a**2)/(j_n*J_1(j_n)), j_n zeros of J_0", var: "x" }; }
+$fn: x_738_d() -> LapText { $ret LapText { kind: 7, text: "U = (u_0/s)*(1 - a*sinh(q*r)/(r*sinh(q*a))), q = sqrt(s/k); u = (2*a*u_0/(pi*r))*sum_(n>=1) ((-1)**(n+1)/n)*sin(n*pi*r/a)*e**(-k*n**2*pi**2*t/a**2)", var: "x" }; }
+$fn: x_739_d() -> LapText { $ret LapText { kind: 7, text: "U = e**(-abs(x)*sqrt(s/k))/(2*sqrt(k*s)); u = e**(-x**2/(4*k*t))/sqrt(4*pi*k*t)", var: "x" }; }
+$fn: x_740_d() -> LapText { $ret LapText { kind: 7, text: "U = s**(alpha/2 - 1)*e**(-abs(x)*s**(alpha/2)/sqrt(D))/(2*sqrt(D)) (Mainardi M-Wright function in x)", var: "x" }; }
+$fn: x_741_d() -> LapText { $ret LapText { kind: 7, text: "U = G(s)*e**(-x*s/c); u = g(t - x/c)*H(t - x/c)", var: "x" }; }
+$fn: x_742_d() -> LapText { $ret LapText { kind: 7, text: "U = G(s)*sinh(s*x/c)/sinh(s*L/c) = G(s)*sum_(k>=0) (e**(-s*((2*k+1)*L - x)/c) - e**(-s*((2*k+1)*L + x)/c))", var: "x" }; }
+$fn: x_743_d() -> LapText { $ret LapText { kind: 7, text: "U = (1/(2*c*s))*integral(-inf..inf) (s*f(xi) + g(xi))*e**(-abs(x - xi)*s/c) d xi; u = (f(x - c*t) + f(x + c*t))/2 + (1/(2*c))*integral(x-c*t..x+c*t) g", var: "x" }; }
+$fn: x_744_d() -> LapText { $ret LapText { kind: 7, text: "U = G(s)*e**(-(s + a)*x/c); u = e**(-a*x/c)*g(t - x/c)*H(t - x/c)", var: "x" }; }
+$fn: x_745_d() -> LapText { $ret LapText { kind: 7, text: "U = e**(-(x/c)*sqrt(s**2 + 2*a*s)); u = e**(-a*t)*(delta(t - x/c) + (a*x/c)*I_1(a*sqrt(t**2 - x**2/c**2))/sqrt(t**2 - x**2/c**2)*H(t - x/c))", var: "x" }; }
+$fn: x_746_d() -> LapText { $ret LapText { kind: 7, text: "e**(-k*sqrt(s**2 - a**2)) - e**(-k*s), Re(s) > a (k > 0)", var: "x" }; }
+$fn: x_747_d() -> LapText { $ret LapText { kind: 7, text: "U = G(s)*e**(-(x/c)*sqrt(s**2 + m**2)); kernel delta(t - x/c) - (m*x/c)*J_1(m*sqrt(t**2 - x**2/c**2))/sqrt(t**2 - x**2/c**2)*H(t - x/c)", var: "x" }; }
+$fn: x_748_d() -> LapText { $ret LapText { kind: 7, text: "U = (c*P/(E*A))*e**(-x*s/c)/s**2; u = (c*P/(E*A))*(t - x/c)*H(t - x/c)", var: "x" }; }
+$fn: x_749_d() -> LapText { $ret LapText { kind: 7, text: "Laplace in t converts u_t to s*U, leaving the Helmholtz equation U_xx - (s/k)*U = -u_0/k; modified Bessel I_nu, K_nu in radial geometry", var: "x" }; }
+$fn: x_750_d() -> LapText { $ret LapText { kind: 7, text: "V(s) = R*I(s), impedance R", var: "x" }; }
+$fn: x_751_d() -> LapText { $ret LapText { kind: 7, text: "V(s) = s*L*I(s) - L*i(0-); impedance s*L in series with a source L*i(0-) opposing the current, or in parallel with a current source i(0-)/s", var: "x" }; }
+$fn: x_752_d() -> LapText { $ret LapText { kind: 7, text: "V(s) = I(s)/(s*C) + v(0-)/s; impedance 1/(s*C) in series with a source v(0-)/s, or in parallel with a current source C*v(0-)", var: "x" }; }
+$fn: x_753_d() -> LapText { $ret LapText { kind: 7, text: "V_1 = s*L_1*I_1 + s*M*I_2 - L_1*i_1(0-) - M*i_2(0-) (and symmetric for V_2)", var: "x" }; }
+$fn: x_754_d() -> LapText { $ret LapText { kind: 7, text: "V_1 = n*V_2, I_1 = -I_2/n, impedance reflected by n**2", var: "x" }; }
+$fn: x_755_d() -> LapText { $ret LapText { kind: 7, text: "Z_th(s) = V_oc(s)/I_sc(s); transfer functions are the same linear algebra as resistive networks with impedances", var: "x" }; }
+$fn: x_756_d() -> LapText { $ret LapText { kind: 7, text: "V_C(s) = V/(s*(1 + R*C*s)); v_C(t) = V*(1 - e**(-t/(R*C)))", var: "x" }; }
+$fn: x_757_d() -> LapText { $ret LapText { kind: 7, text: "I(s) = V/(s*(R + s*L)); i(t) = (V/R)*(1 - e**(-R*t/L))", var: "x" }; }
+$fn: x_758_d() -> LapText { $ret LapText { kind: 7, text: "H(s) = 1/(L*C*s**2 + R*C*s + 1); w_0 = 1/sqrt(L*C), zeta = (R/2)*sqrt(C/L), Q = (1/R)*sqrt(L/C) = 1/(2*zeta)", var: "x" }; }
+$fn: x_759_d() -> LapText { $ret LapText { kind: 7, text: "I(s) = V/(L*(s**2 + (R/L)*s + 1/(L*C))); for R = 0, i(t) = V*sqrt(C/L)*sin(t/sqrt(L*C))", var: "x" }; }
+$fn: x_760_d() -> LapText { $ret LapText { kind: 7, text: "v_C(t) = V*(1 - cos(t/sqrt(L*C)))", var: "x" }; }
+$fn: x_761_d() -> LapText { $ret LapText { kind: 7, text: "R**2 < 4*L/C underdamped (complex poles), R**2 = 4*L/C critical (double pole at -R/(2*L)), R**2 > 4*L/C overdamped (real poles)", var: "x" }; }
+$fn: x_762_d() -> LapText { $ret LapText { kind: 7, text: "Z(s) = s/(C*s**2 + s/R + 1/L); zeta = (1/(2*R))*sqrt(L/C)", var: "x" }; }
+$fn: x_763_d() -> LapText { $ret LapText { kind: 7, text: "V(s) = I_0*s/(C*(s**2 + 1/(L*C))); v(t) = (I_0/C)*cos(t/sqrt(L*C))", var: "x" }; }
+$fn: x_764_d() -> LapText { $ret LapText { kind: 7, text: "H(s) = 1/(1 + s*R*C), corner w_c = 1/(R*C), step response 1 - e**(-t/(R*C))", var: "x" }; }
+$fn: x_765_d() -> LapText { $ret LapText { kind: 7, text: "H(s) = s*R*C/(1 + s*R*C), impulse response delta(t) - e**(-t/(R*C))/(R*C)", var: "x" }; }
+$fn: x_766_d() -> LapText { $ret LapText { kind: 7, text: "Z_in(s) = Z_0*(Z_L + Z_0*tanh(s*tau))/(Z_0 + Z_L*tanh(s*tau)), tau = l/v", var: "x" }; }
+$fn: x_767_d() -> LapText { $ret LapText { kind: 7, text: "I(s) = v_0/(R*(s + 1/(R*C))); i(t) = (v_0/R)*e**(-t/(R*C))", var: "x" }; }
+$fn: x_768_d() -> LapText { $ret LapText { kind: 7, text: "H(s) = -1/(R*C*s)", var: "x" }; }
+$fn: x_769_d() -> LapText { $ret LapText { kind: 7, text: "H(s) = -R*C*s", var: "x" }; }
+$fn: x_770_d() -> LapText { $ret LapText { kind: 7, text: "H(s) = -(R_f/R_i)/(1 + s*R_f*C)", var: "x" }; }
+$fn: x_771_d() -> LapText { $ret LapText { kind: 7, text: "H(s) = 1/(R_1*R_2*C_1*C_2*s**2 + C_2*(R_1 + R_2)*s + 1)", var: "x" }; }
+$fn: x_772_d() -> LapText { $ret LapText { kind: 7, text: "abs(H(i*w))**2 = 1/(1 + w**(2*n)); poles s_k = exp(i*pi*(2*k + n - 1)/(2*n)), k = 1..n", var: "x" }; }
+$fn: x_773_d() -> LapText { $ret LapText { kind: 7, text: "H(s) = 1/(s**2 + sqrt(2)*s + 1)", var: "x" }; }
+$fn: x_774_d() -> LapText { $ret LapText { kind: 7, text: "H(s) = 1/((s + 1)*(s**2 + s + 1))", var: "x" }; }
+$fn: x_775_d() -> LapText { $ret LapText { kind: 7, text: "abs(H(i*w))**2 = 1/(1 + eps**2*T_n(w)**2), T_n Chebyshev polynomial; ripple in the passband", var: "x" }; }
+$fn: x_776_d() -> LapText { $ret LapText { kind: 7, text: "H(s) = 3/(s**2 + 3*s + 3) (normalised to unit low-frequency delay)", var: "x" }; }
+$fn: x_777_d() -> LapText { $ret LapText { kind: 7, text: "H(s) = (s**2 + w_0**2)/(s**2 + (w_0/Q)*s + w_0**2)", var: "x" }; }
+$fn: x_778_d() -> LapText { $ret LapText { kind: 7, text: "H(s) = (w_0/Q)*s/(s**2 + (w_0/Q)*s + w_0**2), peak gain 1 at w_0", var: "x" }; }
+
+$export: $all;

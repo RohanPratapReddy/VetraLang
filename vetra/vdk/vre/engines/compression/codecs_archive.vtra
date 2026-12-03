@@ -1,0 +1,50 @@
+$lang: 6;
+# ============================================================================
+# engines/compression/codecs_archive
+# ============================================================================
+# Block router, K=512 online adaptation, delta/zigzag/wide-unit codecs, tiering.
+$import: ./types;
+$import: ./content_classify;
+
+$fn: route_block(data: &$list[uint8], coded_len: uint64) -> CodecId {
+    $if (coded_len >= data.len()) { $ret CodecId::RawStore; }
+    $var: ContentClass cc <- classify_block(data);
+    $if (cc == ContentClass::AlreadyCompressed) { $ret CodecId::RawStore; }
+    $if (cc == ContentClass::Text) { $ret CodecId::Neural; }
+    $if (cc == ContentClass::Executable) { $ret CodecId::Delta; }
+    $ret CodecId::Zstd;
+}
+
+$fn: delta_encode_u8(data: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint8 prev <- 0;
+    $var: uint64 i <- 0;
+    $while (i < data.len()) {
+        out.push(data[i] - prev);
+        prev <- data[i];
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: delta_decode_u8(enc: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint8 prev <- 0;
+    $var: uint64 i <- 0;
+    $while (i < enc.len()) {
+        prev <- prev + enc[i];
+        out.push(prev);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: zigzag_encode_i32(v: int32) -> uint32 {
+    $ret ((v <&s 1) ^ (v >&s 31)) as uint32;
+}
+
+$fn: zigzag_decode_u32(u: uint32) -> int32 {
+    $ret ((u >&s 1) as int32) ^ (0 - ((u & 1) as int32));
+}
+
+$export: $all;

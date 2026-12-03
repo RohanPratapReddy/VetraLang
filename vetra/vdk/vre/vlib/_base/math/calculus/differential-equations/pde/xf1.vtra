@@ -1,0 +1,417 @@
+$lang: 6;
+# ============================================================================
+# xf1 (calculus/differential-equations/pde)
+# ============================================================================
+$import: ./t::{ PdeText, PdePipe };
+$import: ./bd;
+$import: ../../../../../stdlib/math/core;
+
+$fn: x_57_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_euler_1(p[0]); }
+$fn: x_59_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_elasticity_1((p[1] - p[0])) * p[2]); }
+$fn: x_181_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_ring_1(p[0]); }
+$fn: x_229_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[1] - p[0]); }
+$fn: x_231_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[0] - (p[3] / p[1])) - p[2]); }
+$fn: x_275_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_uniqueness_1(p[0]); }
+$fn: x_292_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - p[1]); }
+$fn: x_297_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(p[1], 4.0) * p[0]); }
+$fn: x_305_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_modulation_1((p[0] - p[1])) * p[2]); }
+$fn: x_313_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[2] - p[1]) - gs_kamenetskii_1(p[0])); }
+$fn: x_408_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_box_1(p[0]) * p[1]); }
+$fn: x_410_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_leapfrog_1(p[0]); }
+$fn: x_1_f() -> PdeText { $ret PdeText { kind: 7, text: "Linear transport u_t + c*u_x = 0", var: "x" }; }
+$fn: x_2_f() -> PdeText { $ret PdeText { kind: 7, text: "Damped / forced transport u_t + c*u_x + a*u = S(x, t)", var: "x" }; }
+$fn: x_3_f() -> PdeText { $ret PdeText { kind: 7, text: "Inviscid Burgers u_t + u*u_x = 0", var: "x" }; }
+$fn: x_4_f() -> PdeText { $ret PdeText { kind: 7, text: "Eikonal equation abs(nabla u)**2 = n(x)**2", var: "x" }; }
+$fn: x_5_f() -> PdeText { $ret PdeText { kind: 7, text: "Hamilton-Jacobi u_t + H(nabla u) = 0 (convex H)", var: "x" }; }
+$fn: x_6_f() -> PdeText { $ret PdeText { kind: 7, text: "Clairaut 1st-order PDE u = x*u_x + y*u_y + f(u_x, u_y)", var: "x" }; }
+$fn: x_7_f() -> PdeText { $ret PdeText { kind: 7, text: "2D Laplace u_xx + u_yy = 0", var: "x" }; }
+$fn: x_8_f() -> PdeText { $ret PdeText { kind: 7, text: "3D / nD Laplace Delta u = 0", var: "x" }; }
+$fn: x_9_f() -> PdeText { $ret PdeText { kind: 7, text: "Poisson Delta u = f on R**n", var: "x" }; }
+$fn: x_10_f() -> PdeText { $ret PdeText { kind: 7, text: "Helmholtz Delta u + k**2 * u = 0", var: "x" }; }
+$fn: x_11_f() -> PdeText { $ret PdeText { kind: 7, text: "Screened Poisson (Modified Helmholtz) Delta u - m**2 * u = 0", var: "x" }; }
+$fn: x_12_f() -> PdeText { $ret PdeText { kind: 7, text: "Biharmonic Delta**2 u = f", var: "x" }; }
+$fn: x_13_f() -> PdeText { $ret PdeText { kind: 7, text: "1D Heat u_t = alpha * u_xx (x in R)", var: "x" }; }
+$fn: x_14_f() -> PdeText { $ret PdeText { kind: 7, text: "nD Heat u_t = alpha * Delta u", var: "x" }; }
+$fn: x_15_f() -> PdeText { $ret PdeText { kind: 7, text: "Bounded rod Heat on [0, L] (Dirichlet u=0)", var: "x" }; }
+$fn: x_16_f() -> PdeText { $ret PdeText { kind: 7, text: "Advection-diffusion u_t + v . nabla u = alpha * Delta u", var: "x" }; }
+$fn: x_17_f() -> PdeText { $ret PdeText { kind: 7, text: "Fisher-KPP reaction-diffusion u_t = D*u_xx + r*u*(1 - u)", var: "x" }; }
+$fn: x_18_f() -> PdeText { $ret PdeText { kind: 7, text: "Black-Scholes V_t + (1/2)*sigma**2*S**2*V_SS + r*S*V_S - r*V = 0", var: "x" }; }
+$fn: x_19_f() -> PdeText { $ret PdeText { kind: 7, text: "Fokker-Planck p_t = -nabla . (mu*p) + (1/2)*sum d_ij(D_ij*p)", var: "x" }; }
+$fn: x_20_f() -> PdeText { $ret PdeText { kind: 7, text: "1D Wave u_tt = c**2 * u_xx", var: "x" }; }
+$fn: x_21_f() -> PdeText { $ret PdeText { kind: 7, text: "2D Wave u_tt = c**2 * Delta u", var: "x" }; }
+$fn: x_22_f() -> PdeText { $ret PdeText { kind: 7, text: "3D Wave u_tt = c**2 * Delta u", var: "x" }; }
+$fn: x_23_f() -> PdeText { $ret PdeText { kind: 7, text: "Klein-Gordon u_tt - c**2 * Delta u + m**2 * u = 0", var: "x" }; }
+$fn: x_24_f() -> PdeText { $ret PdeText { kind: 7, text: "Telegrapher's u_tt + (a+b)*u_t + a*b*u = c**2 * u_xx", var: "x" }; }
+$fn: x_25_f() -> PdeText { $ret PdeText { kind: 7, text: "Tricomi (mixed type) u_yy + y*u_xx = 0", var: "x" }; }
+$fn: x_26_f() -> PdeText { $ret PdeText { kind: 7, text: "Viscous Burgers u_t + u*u_x = nu*u_xx", var: "x" }; }
+$fn: x_27_f() -> PdeText { $ret PdeText { kind: 7, text: "Korteweg-de Vries (KdV) u_t + 6*u*u_x + u_xxx = 0", var: "x" }; }
+$fn: x_28_f() -> PdeText { $ret PdeText { kind: 7, text: "Sine-Gordon u_tt - u_xx + sin(u) = 0", var: "x" }; }
+$fn: x_29_f() -> PdeText { $ret PdeText { kind: 7, text: "Nonlinear Schrodinger (NLS) i*psi_t + psi_xx + 2*k*abs(psi)**2*psi = 0", var: "x" }; }
+$fn: x_30_f() -> PdeText { $ret PdeText { kind: 7, text: "Time-Dependent Schrodinger i*hbar*psi_t = H*psi", var: "x" }; }
+$fn: x_31_f() -> PdeText { $ret PdeText { kind: 7, text: "Incompressible Navier-Stokes u_t + (u.nabla)u = -nabla p/rho + nu*Delta u", var: "x" }; }
+$fn: x_32_f() -> PdeText { $ret PdeText { kind: 7, text: "Compressible Euler conservation laws U_t + F(U)_x = 0", var: "x" }; }
+$fn: x_33_f() -> PdeText { $ret PdeText { kind: 7, text: "Porous medium equation u_t = Delta(u**m) (m > 1)", var: "x" }; }
+$fn: x_34_f() -> PdeText { $ret PdeText { kind: 7, text: "Minimal surface div(nabla u / sqrt(1 + abs(nabla u)**2)) = 0", var: "x" }; }
+$fn: x_35_f() -> PdeText { $ret PdeText { kind: 7, text: "Monge-Ampere det(D**2 u) = f(x)", var: "x" }; }
+$fn: x_36_f() -> PdeText { $ret PdeText { kind: 7, text: "Allen-Cahn & Cahn-Hilliard phase-field PDEs", var: "x" }; }
+$fn: x_37_f() -> PdeText { $ret PdeText { kind: 7, text: "Ricci Flow d_t g = -2 * Ric(g)", var: "x" }; }
+$fn: x_38_f() -> PdeText { $ret PdeText { kind: 7, text: "u_xx + u_yy = 0 (Laplace)", var: "x" }; }
+$fn: x_39_f() -> PdeText { $ret PdeText { kind: 7, text: "u_xx + u_yy = f (Poisson)", var: "x" }; }
+$fn: x_40_f() -> PdeText { $ret PdeText { kind: 7, text: "u_xx + u_yy + k**2*u = 0 (Helmholtz)", var: "x" }; }
+$fn: x_41_f() -> PdeText { $ret PdeText { kind: 7, text: "u_t = u_xx (heat)", var: "x" }; }
+$fn: x_42_f() -> PdeText { $ret PdeText { kind: 7, text: "u_tt = c**2*u_xx (wave)", var: "x" }; }
+$fn: x_43_f() -> PdeText { $ret PdeText { kind: 7, text: "u_xy = 0", var: "x" }; }
+$fn: x_44_f() -> PdeText { $ret PdeText { kind: 7, text: "u_xx + 2*u_xy + u_yy = 0", var: "x" }; }
+$fn: x_45_f() -> PdeText { $ret PdeText { kind: 7, text: "u_xx - 2*u_xy - 3*u_yy = 0", var: "x" }; }
+$fn: x_46_f() -> PdeText { $ret PdeText { kind: 7, text: "u_xx + y*u_yy = 0", var: "x" }; }
+$fn: x_47_f() -> PdeText { $ret PdeText { kind: 7, text: "y*u_xx + u_yy = 0", var: "x" }; }
+$fn: x_48_f() -> PdeText { $ret PdeText { kind: 7, text: "u_xx - x*u_yy = 0", var: "x" }; }
+$fn: x_49_f() -> PdeText { $ret PdeText { kind: 7, text: "u_xx + x*u_yy = 0", var: "x" }; }
+$fn: x_50_f() -> PdeText { $ret PdeText { kind: 7, text: "Keldysh equation x*u_xx + u_yy = 0", var: "x" }; }
+$fn: x_51_f() -> PdeText { $ret PdeText { kind: 7, text: "Euler-Poisson-Darboux u_tt + (k/t)*u_t = c**2*Delta u", var: "x" }; }
+$fn: x_52_f() -> PdeText { $ret PdeText { kind: 7, text: "Schrodinger i*u_t = -Delta u", var: "x" }; }
+$fn: x_53_f() -> PdeText { $ret PdeText { kind: 7, text: "Biharmonic Delta**2 u = 0", var: "x" }; }
+$fn: x_54_f() -> PdeText { $ret PdeText { kind: 7, text: "Beam / plate u_tt + Delta**2 u = 0", var: "x" }; }
+$fn: x_55_f() -> PdeText { $ret PdeText { kind: 7, text: "Kuramoto-Sivashinsky u_t + u*u_x + u_xx + u_xxxx = 0", var: "x" }; }
+$fn: x_56_f() -> PdeText { $ret PdeText { kind: 7, text: "Cahn-Hilliard u_t = Delta(f(u) - eps**2*Delta u)", var: "x" }; }
+$fn: x_58_f() -> PdeText { $ret PdeText { kind: 7, text: "Navier-Stokes incompressible", var: "x" }; }
+$fn: x_60_f() -> PdeText { $ret PdeText { kind: 7, text: "Elastic waves", var: "x" }; }
+$fn: x_61_f() -> PdeText { $ret PdeText { kind: 7, text: "Hamilton-Jacobi u_t + H(grad u) = 0", var: "x" }; }
+$fn: x_62_f() -> PdeText { $ret PdeText { kind: 7, text: "Monge-Ampere det D**2 u = f", var: "x" }; }
+$fn: x_63_f() -> PdeText { $ret PdeText { kind: 7, text: "p-Laplace div(abs(grad u)**(p-2)*grad u) = 0", var: "x" }; }
+$fn: x_64_f() -> PdeText { $ret PdeText { kind: 7, text: "Eikonal abs(grad u) = n", var: "x" }; }
+$fn: x_65_f() -> PdeText { $ret PdeText { kind: 7, text: "Burgers u_t + u*u_x = 0", var: "x" }; }
+$fn: x_66_f() -> PdeText { $ret PdeText { kind: 7, text: "x**2*u_xx - y**2*u_yy = 0", var: "x" }; }
+$fn: x_67_f() -> PdeText { $ret PdeText { kind: 7, text: "u_xx + 2*u_xy + 5*u_yy = 0", var: "x" }; }
+$fn: x_68_f() -> PdeText { $ret PdeText { kind: 7, text: "u_xx + 4*u_xy + 4*u_yy = 0", var: "x" }; }
+$fn: x_69_f() -> PdeText { $ret PdeText { kind: 7, text: "u_xx - u_yy = 0", var: "x" }; }
+$fn: x_70_f() -> PdeText { $ret PdeText { kind: 7, text: "u_xx + 2*u_xy - 3*u_yy = 0", var: "x" }; }
+$fn: x_71_f() -> PdeText { $ret PdeText { kind: 7, text: "u_t + c*u_x = 0, u(x, 0) = g(x)", var: "x" }; }
+$fn: x_72_f() -> PdeText { $ret PdeText { kind: 7, text: "u_t + c*u_x = f(x, t)", var: "x" }; }
+$fn: x_73_f() -> PdeText { $ret PdeText { kind: 7, text: "u_t + c*u_x + a*u = 0", var: "x" }; }
+$fn: x_74_f() -> PdeText { $ret PdeText { kind: 7, text: "u_t + a(x)*u_x = 0", var: "x" }; }
+$fn: x_75_f() -> PdeText { $ret PdeText { kind: 7, text: "u_t + x*u_x = 0", var: "x" }; }
+$fn: x_76_f() -> PdeText { $ret PdeText { kind: 7, text: "u_t + t*u_x = 0", var: "x" }; }
+$fn: x_77_f() -> PdeText { $ret PdeText { kind: 7, text: "x*u_x + y*u_y = n*u", var: "x" }; }
+$fn: x_78_f() -> PdeText { $ret PdeText { kind: 7, text: "y*u_x - x*u_y = 0", var: "x" }; }
+$fn: x_79_f() -> PdeText { $ret PdeText { kind: 7, text: "u_x + u_y = 0", var: "x" }; }
+$fn: x_80_f() -> PdeText { $ret PdeText { kind: 7, text: "a*u_x + b*u_y = 0", var: "x" }; }
+$fn: x_81_f() -> PdeText { $ret PdeText { kind: 7, text: "u_x + u_y = u", var: "x" }; }
+$fn: x_82_f() -> PdeText { $ret PdeText { kind: 7, text: "u_x + 2*x*u_y = 0", var: "x" }; }
+$fn: x_83_f() -> PdeText { $ret PdeText { kind: 7, text: "x*u_x - y*u_y = 0", var: "x" }; }
+$fn: x_84_f() -> PdeText { $ret PdeText { kind: 7, text: "u_t + c*u_x = u**2", var: "x" }; }
+$fn: x_85_f() -> PdeText { $ret PdeText { kind: 7, text: "u*u_x + u_y = 0 (Burgers)", var: "x" }; }
+$fn: x_86_f() -> PdeText { $ret PdeText { kind: 7, text: "u_t + u*u_x = 0, g(x) = x", var: "x" }; }
+$fn: x_87_f() -> PdeText { $ret PdeText { kind: 7, text: "u_t + u*u_x = 0, g = -x", var: "x" }; }
+$fn: x_88_f() -> PdeText { $ret PdeText { kind: 7, text: "u_t + u*u_x = 0, step u_L > u_R", var: "x" }; }
+$fn: x_89_f() -> PdeText { $ret PdeText { kind: 7, text: "u_t + u*u_x = 0, u_L < u_R", var: "x" }; }
+$fn: x_90_f() -> PdeText { $ret PdeText { kind: 7, text: "Eikonal abs(u_x) = 1 on (0, 1), u(0) = u(1) = 0", var: "x" }; }
+$fn: x_91_f() -> PdeText { $ret PdeText { kind: 7, text: "u_x**2 + u_y**2 = 1", var: "x" }; }
+$fn: x_92_f() -> PdeText { $ret PdeText { kind: 7, text: "u_t + u_x**2/2 = 0 (Hamilton-Jacobi)", var: "x" }; }
+$fn: x_93_f() -> PdeText { $ret PdeText { kind: 7, text: "u_t + abs(u_x) = 0", var: "x" }; }
+$fn: x_94_f() -> PdeText { $ret PdeText { kind: 7, text: "u = x*u_x + y*u_y + f(u_x, u_y) (Clairaut)", var: "x" }; }
+$fn: x_95_f() -> PdeText { $ret PdeText { kind: 7, text: "1D: u'' = delta", var: "x" }; }
+$fn: x_96_f() -> PdeText { $ret PdeText { kind: 7, text: "2D: Delta u = delta", var: "x" }; }
+$fn: x_97_f() -> PdeText { $ret PdeText { kind: 7, text: "3D: Delta u = delta", var: "x" }; }
+$fn: x_98_f() -> PdeText { $ret PdeText { kind: 7, text: "nD (n >= 3): Delta u = delta", var: "x" }; }
+$fn: x_99_f() -> PdeText { $ret PdeText { kind: 7, text: "Newtonian potential", var: "x" }; }
+$fn: x_100_f() -> PdeText { $ret PdeText { kind: 7, text: "Surface area of unit sphere", var: "x" }; }
+$fn: x_101_f() -> PdeText { $ret PdeText { kind: 7, text: "Helmholtz (d_x**2 + k**2) 1D outgoing", var: "x" }; }
+$fn: x_102_f() -> PdeText { $ret PdeText { kind: 7, text: "Helmholtz 2D", var: "x" }; }
+$fn: x_103_f() -> PdeText { $ret PdeText { kind: 7, text: "Helmholtz 3D", var: "x" }; }
+$fn: x_104_f() -> PdeText { $ret PdeText { kind: 7, text: "Modified Helmholtz (Delta - m**2) 1D", var: "x" }; }
+$fn: x_105_f() -> PdeText { $ret PdeText { kind: 7, text: "Modified Helmholtz 2D", var: "x" }; }
+$fn: x_106_f() -> PdeText { $ret PdeText { kind: 7, text: "Modified Helmholtz 3D (Yukawa)", var: "x" }; }
+$fn: x_107_f() -> PdeText { $ret PdeText { kind: 7, text: "Biharmonic Delta**2 1D", var: "x" }; }
+$fn: x_108_f() -> PdeText { $ret PdeText { kind: 7, text: "Biharmonic 2D", var: "x" }; }
+$fn: x_109_f() -> PdeText { $ret PdeText { kind: 7, text: "Biharmonic 3D", var: "x" }; }
+$fn: x_110_f() -> PdeText { $ret PdeText { kind: 7, text: "Poly-harmonic Delta**k in R**n (n odd or n > 2k)", var: "x" }; }
+$fn: x_111_f() -> PdeText { $ret PdeText { kind: 7, text: "Cauchy-Riemann operator d/d(zbar)", var: "x" }; }
+$fn: x_112_f() -> PdeText { $ret PdeText { kind: 7, text: "Laplace in half-space Green's function", var: "x" }; }
+$fn: x_113_f() -> PdeText { $ret PdeText { kind: 7, text: "Poisson kernel unit disk", var: "x" }; }
+$fn: x_114_f() -> PdeText { $ret PdeText { kind: 7, text: "Poisson integral on disk radius a", var: "x" }; }
+$fn: x_115_f() -> PdeText { $ret PdeText { kind: 7, text: "Disk series solution", var: "x" }; }
+$fn: x_116_f() -> PdeText { $ret PdeText { kind: 7, text: "Exterior disk", var: "x" }; }
+$fn: x_117_f() -> PdeText { $ret PdeText { kind: 7, text: "Poisson kernel ball in R**n", var: "x" }; }
+$fn: x_118_f() -> PdeText { $ret PdeText { kind: 7, text: "Poisson kernel half-space R**n_+", var: "x" }; }
+$fn: x_119_f() -> PdeText { $ret PdeText { kind: 7, text: "Half-plane Dirichlet", var: "x" }; }
+$fn: x_120_f() -> PdeText { $ret PdeText { kind: 7, text: "Harnack Inequality", var: "x" }; }
+$fn: x_121_f() -> PdeText { $ret PdeText { kind: 7, text: "Liouville Theorem", var: "x" }; }
+$fn: x_122_f() -> PdeText { $ret PdeText { kind: 7, text: "Harmonic gradient estimate", var: "x" }; }
+$fn: x_123_f() -> PdeText { $ret PdeText { kind: 7, text: "Bocher Theorem", var: "x" }; }
+$fn: x_124_f() -> PdeText { $ret PdeText { kind: 7, text: "Kelvin Transform", var: "x" }; }
+$fn: x_125_f() -> PdeText { $ret PdeText { kind: 7, text: "Hopf Lemma", var: "x" }; }
+$fn: x_126_f() -> PdeText { $ret PdeText { kind: 7, text: "Strong Maximum Principle", var: "x" }; }
+$fn: x_127_f() -> PdeText { $ret PdeText { kind: 7, text: "Weak Maximum Principle", var: "x" }; }
+$fn: x_128_f() -> PdeText { $ret PdeText { kind: 7, text: "Comparison Principle", var: "x" }; }
+$fn: x_129_f() -> PdeText { $ret PdeText { kind: 7, text: "Uniqueness for Dirichlet", var: "x" }; }
+$fn: x_130_f() -> PdeText { $ret PdeText { kind: 7, text: "Energy Uniqueness (Neumann)", var: "x" }; }
+$fn: x_131_f() -> PdeText { $ret PdeText { kind: 7, text: "Dirichlet Principle", var: "x" }; }
+$fn: x_132_f() -> PdeText { $ret PdeText { kind: 7, text: "Perron's Method", var: "x" }; }
+$fn: x_133_f() -> PdeText { $ret PdeText { kind: 7, text: "Wiener Criterion", var: "x" }; }
+$fn: x_134_f() -> PdeText { $ret PdeText { kind: 7, text: "Exterior Cone Condition", var: "x" }; }
+$fn: x_135_f() -> PdeText { $ret PdeText { kind: 7, text: "Layer Potentials: single layer", var: "x" }; }
+$fn: x_136_f() -> PdeText { $ret PdeText { kind: 7, text: "Layer Potentials: double layer", var: "x" }; }
+$fn: x_137_f() -> PdeText { $ret PdeText { kind: 7, text: "Dirichlet Problem via Double Layer", var: "x" }; }
+$fn: x_138_f() -> PdeText { $ret PdeText { kind: 7, text: "Neumann Problem via Single Layer", var: "x" }; }
+$fn: x_139_f() -> PdeText { $ret PdeText { kind: 7, text: "Conformal Invariance 2D", var: "x" }; }
+$fn: x_140_f() -> PdeText { $ret PdeText { kind: 7, text: "Dirichlet Problem on Annulus", var: "x" }; }
+$fn: x_141_f() -> PdeText { $ret PdeText { kind: 7, text: "Rectangle Dirichlet problem 0 < x < a, 0 < y < b", var: "x" }; }
+$fn: x_142_f() -> PdeText { $ret PdeText { kind: 7, text: "Strip 0 < y < pi, u(x, 0) = f, u(x, pi) = 0", var: "x" }; }
+$fn: x_143_f() -> PdeText { $ret PdeText { kind: 7, text: "Poisson on Disk with Green's function", var: "x" }; }
+$fn: x_144_f() -> PdeText { $ret PdeText { kind: 7, text: "Torsion Function of Disk", var: "x" }; }
+$fn: x_145_f() -> PdeText { $ret PdeText { kind: 7, text: "Eigenfunction Expansion Solution", var: "x" }; }
+$fn: x_146_f() -> PdeText { $ret PdeText { kind: 7, text: "Harmonic Measure", var: "x" }; }
+$fn: x_147_f() -> PdeText { $ret PdeText { kind: 7, text: "Brownian Motion Representation", var: "x" }; }
+$fn: x_148_f() -> PdeText { $ret PdeText { kind: 7, text: "Pizzetti Formula", var: "x" }; }
+$fn: x_149_f() -> PdeText { $ret PdeText { kind: 7, text: "Spherical Harmonics Decomposition", var: "x" }; }
+$fn: x_150_f() -> PdeText { $ret PdeText { kind: 7, text: "Exterior Laplace in 3D multipole expansion", var: "x" }; }
+$fn: x_151_f() -> PdeText { $ret PdeText { kind: 7, text: "Poisson's Formula (Sphere, 3D)", var: "x" }; }
+$fn: x_152_f() -> PdeText { $ret PdeText { kind: 7, text: "Legendre generating expansion for point source", var: "x" }; }
+$fn: x_153_f() -> PdeText { $ret PdeText { kind: 7, text: "1D heat kernel", var: "x" }; }
+$fn: x_154_f() -> PdeText { $ret PdeText { kind: 7, text: "nD heat kernel", var: "x" }; }
+$fn: x_155_f() -> PdeText { $ret PdeText { kind: 7, text: "Cauchy problem u_t = D*u_xx, u(x, 0) = g", var: "x" }; }
+$fn: x_156_f() -> PdeText { $ret PdeText { kind: 7, text: "Inhomogeneous heat equation", var: "x" }; }
+$fn: x_157_f() -> PdeText { $ret PdeText { kind: 7, text: "Heat equation Fourier solution", var: "x" }; }
+$fn: x_158_f() -> PdeText { $ret PdeText { kind: 7, text: "Heat kernel semigroup", var: "x" }; }
+$fn: x_159_f() -> PdeText { $ret PdeText { kind: 7, text: "Heat kernel moments", var: "x" }; }
+$fn: x_160_f() -> PdeText { $ret PdeText { kind: 7, text: "Step initial data", var: "x" }; }
+$fn: x_161_f() -> PdeText { $ret PdeText { kind: 7, text: "Delta initial data", var: "x" }; }
+$fn: x_162_f() -> PdeText { $ret PdeText { kind: 7, text: "Gaussian initial data u_0 = e**(-x**2/(2*s**2))", var: "x" }; }
+$fn: x_163_f() -> PdeText { $ret PdeText { kind: 7, text: "Initial data cos(k*x)", var: "x" }; }
+$fn: x_164_f() -> PdeText { $ret PdeText { kind: 7, text: "Initial data x**2", var: "x" }; }
+$fn: x_165_f() -> PdeText { $ret PdeText { kind: 7, text: "Polynomial solutions of heat equation", var: "x" }; }
+$fn: x_166_f() -> PdeText { $ret PdeText { kind: 7, text: "Appell transform (D = 1)", var: "x" }; }
+$fn: x_167_f() -> PdeText { $ret PdeText { kind: 7, text: "Similarity solution (error function)", var: "x" }; }
+$fn: x_168_f() -> PdeText { $ret PdeText { kind: 7, text: "Half-line Dirichlet u(0, t) = 0", var: "x" }; }
+$fn: x_169_f() -> PdeText { $ret PdeText { kind: 7, text: "Half-line Neumann u_x(0, t) = 0", var: "x" }; }
+$fn: x_170_f() -> PdeText { $ret PdeText { kind: 7, text: "Half-line constant boundary u(0, t) = T_0, u(x,0) = 0", var: "x" }; }
+$fn: x_171_f() -> PdeText { $ret PdeText { kind: 7, text: "Half-line flux boundary -k*u_x(0, t) = q", var: "x" }; }
+$fn: x_172_f() -> PdeText { $ret PdeText { kind: 7, text: "Stefan problem (one-phase, melting)", var: "x" }; }
+$fn: x_173_f() -> PdeText { $ret PdeText { kind: 7, text: "Heat equation with decay u_t = D*u_xx - a*u", var: "x" }; }
+$fn: x_174_f() -> PdeText { $ret PdeText { kind: 7, text: "Heat with drift u_t = D*u_xx - v*u_x", var: "x" }; }
+$fn: x_175_f() -> PdeText { $ret PdeText { kind: 7, text: "Advection-diffusion with reaction", var: "x" }; }
+$fn: x_176_f() -> PdeText { $ret PdeText { kind: 7, text: "Ornstein-Uhlenbeck PDE p_t = (x*p)_x + D*p_xx", var: "x" }; }
+$fn: x_177_f() -> PdeText { $ret PdeText { kind: 7, text: "Backward heat equation u_t = -u_xx", var: "x" }; }
+$fn: x_178_f() -> PdeText { $ret PdeText { kind: 7, text: "Rod [0, L], u(0) = u(L) = 0", var: "x" }; }
+$fn: x_179_f() -> PdeText { $ret PdeText { kind: 7, text: "Rod, insulated ends u_x = 0", var: "x" }; }
+$fn: x_180_f() -> PdeText { $ret PdeText { kind: 7, text: "Rod, mixed u(0) = 0, u_x(L) = 0", var: "x" }; }
+$fn: x_182_f() -> PdeText { $ret PdeText { kind: 7, text: "Rod with fixed end temperatures u(0) = A, u(L) = B", var: "x" }; }
+$fn: x_183_f() -> PdeText { $ret PdeText { kind: 7, text: "Rod with source f(x) (steady)", var: "x" }; }
+$fn: x_184_f() -> PdeText { $ret PdeText { kind: 7, text: "Long-time asymptotics", var: "x" }; }
+$fn: x_185_f() -> PdeText { $ret PdeText { kind: 7, text: "Disk (radial) u_t = D*(u_rr + u_r/r), u(a) = 0", var: "x" }; }
+$fn: x_186_f() -> PdeText { $ret PdeText { kind: 7, text: "Ball (radial) 3D u_t = D*(u_rr + 2*u_r/r), u(a) = 0", var: "x" }; }
+$fn: x_187_f() -> PdeText { $ret PdeText { kind: 7, text: "Cylinder (radial and axial)", var: "x" }; }
+$fn: x_188_f() -> PdeText { $ret PdeText { kind: 7, text: "Rectangle [0,a]x[0,b] Dirichlet", var: "x" }; }
+$fn: x_189_f() -> PdeText { $ret PdeText { kind: 7, text: "Product Solution", var: "x" }; }
+$fn: x_190_f() -> PdeText { $ret PdeText { kind: 7, text: "Second Law / Entropy", var: "x" }; }
+$fn: x_191_f() -> PdeText { $ret PdeText { kind: 7, text: "Energy Estimate", var: "x" }; }
+$fn: x_192_f() -> PdeText { $ret PdeText { kind: 7, text: "Maximum Principle (Parabolic)", var: "x" }; }
+$fn: x_193_f() -> PdeText { $ret PdeText { kind: 7, text: "Strong Maximum Principle (Parabolic)", var: "x" }; }
+$fn: x_194_f() -> PdeText { $ret PdeText { kind: 7, text: "Li-Yau Inequality", var: "x" }; }
+$fn: x_195_f() -> PdeText { $ret PdeText { kind: 7, text: "Gaussian Bounds", var: "x" }; }
+$fn: x_196_f() -> PdeText { $ret PdeText { kind: 7, text: "Nash Inequality", var: "x" }; }
+$fn: x_197_f() -> PdeText { $ret PdeText { kind: 7, text: "Aronson Estimates", var: "x" }; }
+$fn: x_198_f() -> PdeText { $ret PdeText { kind: 7, text: "De Giorgi-Nash-Moser Theorem", var: "x" }; }
+$fn: x_199_f() -> PdeText { $ret PdeText { kind: 7, text: "Black-Scholes Reduction to Heat", var: "x" }; }
+$fn: x_200_f() -> PdeText { $ret PdeText { kind: 7, text: "Black-Scholes European Call", var: "x" }; }
+$fn: x_201_f() -> PdeText { $ret PdeText { kind: 7, text: "Black-Scholes European Put", var: "x" }; }
+$fn: x_202_f() -> PdeText { $ret PdeText { kind: 7, text: "Black-Scholes Greeks", var: "x" }; }
+$fn: x_203_f() -> PdeText { $ret PdeText { kind: 7, text: "Black-Scholes digital call", var: "x" }; }
+$fn: x_204_f() -> PdeText { $ret PdeText { kind: 7, text: "Fokker-Planck Brownian motion with drift", var: "x" }; }
+$fn: x_205_f() -> PdeText { $ret PdeText { kind: 7, text: "Fokker-Planck Gibbs stationary", var: "x" }; }
+$fn: x_206_f() -> PdeText { $ret PdeText { kind: 7, text: "Fokker-Planck Kramers equation", var: "x" }; }
+$fn: x_207_f() -> PdeText { $ret PdeText { kind: 7, text: "Smoluchowski Equation", var: "x" }; }
+$fn: x_208_f() -> PdeText { $ret PdeText { kind: 7, text: "Kolmogorov Backward Equation", var: "x" }; }
+$fn: x_209_f() -> PdeText { $ret PdeText { kind: 7, text: "Kolmogorov Forward = Fokker-Planck", var: "x" }; }
+$fn: x_210_f() -> PdeText { $ret PdeText { kind: 7, text: "Fisher-KPP Traveling Wave", var: "x" }; }
+$fn: x_211_f() -> PdeText { $ret PdeText { kind: 7, text: "Fisher-KPP Exact Wave (Ablowitz-Zeppetella)", var: "x" }; }
+$fn: x_212_f() -> PdeText { $ret PdeText { kind: 7, text: "Fisher-KPP Bramson Log Correction", var: "x" }; }
+$fn: x_213_f() -> PdeText { $ret PdeText { kind: 7, text: "Allen-Cahn Stationary Interface", var: "x" }; }
+$fn: x_214_f() -> PdeText { $ret PdeText { kind: 7, text: "Allen-Cahn Energy", var: "x" }; }
+$fn: x_215_f() -> PdeText { $ret PdeText { kind: 7, text: "Cahn-Hilliard Linearized Dispersion", var: "x" }; }
+$fn: x_216_f() -> PdeText { $ret PdeText { kind: 7, text: "Cahn-Hilliard Equilibrium Profile", var: "x" }; }
+$fn: x_217_f() -> PdeText { $ret PdeText { kind: 7, text: "Swift-Hohenberg Linearization", var: "x" }; }
+$fn: x_218_f() -> PdeText { $ret PdeText { kind: 7, text: "Ginzburg-Landau Plane Wave", var: "x" }; }
+$fn: x_219_f() -> PdeText { $ret PdeText { kind: 7, text: "Porous Medium Barenblatt Solution", var: "x" }; }
+$fn: x_220_f() -> PdeText { $ret PdeText { kind: 7, text: "Porous Medium Finite Speed", var: "x" }; }
+$fn: x_221_f() -> PdeText { $ret PdeText { kind: 7, text: "Fast Diffusion m < 1", var: "x" }; }
+$fn: x_222_f() -> PdeText { $ret PdeText { kind: 7, text: "p-Laplacian Barenblatt", var: "x" }; }
+$fn: x_223_f() -> PdeText { $ret PdeText { kind: 7, text: "Thin-Film Source-Type", var: "x" }; }
+$fn: x_224_f() -> PdeText { $ret PdeText { kind: 7, text: "Mean Curvature Flow", var: "x" }; }
+$fn: x_225_f() -> PdeText { $ret PdeText { kind: 7, text: "Curve Shortening Flow", var: "x" }; }
+$fn: x_226_f() -> PdeText { $ret PdeText { kind: 7, text: "Ricci Flow", var: "x" }; }
+$fn: x_227_f() -> PdeText { $ret PdeText { kind: 7, text: "Gaussian Curvature / Harmonic Map Heat Flow", var: "x" }; }
+$fn: x_228_f() -> PdeText { $ret PdeText { kind: 7, text: "Total Variation Flow", var: "x" }; }
+$fn: x_230_f() -> PdeText { $ret PdeText { kind: 7, text: "Level-Set Equation", var: "x" }; }
+$fn: x_232_f() -> PdeText { $ret PdeText { kind: 7, text: "Kuramoto-Sivashinsky Linear Growth", var: "x" }; }
+$fn: x_233_f() -> PdeText { $ret PdeText { kind: 7, text: "d'Alembert (1D)", var: "x" }; }
+$fn: x_234_f() -> PdeText { $ret PdeText { kind: 7, text: "Inhomogeneous 1D wave", var: "x" }; }
+$fn: x_235_f() -> PdeText { $ret PdeText { kind: 7, text: "Half-line wave Dirichlet u(0, t) = 0", var: "x" }; }
+$fn: x_236_f() -> PdeText { $ret PdeText { kind: 7, text: "Half-line wave Neumann u_x(0, t) = 0", var: "x" }; }
+$fn: x_237_f() -> PdeText { $ret PdeText { kind: 7, text: "Finite string [0, L] fixed ends", var: "x" }; }
+$fn: x_238_f() -> PdeText { $ret PdeText { kind: 7, text: "Plucked string (triangular initial shape, height h at x = a)", var: "x" }; }
+$fn: x_239_f() -> PdeText { $ret PdeText { kind: 7, text: "Wave frequencies on string", var: "x" }; }
+$fn: x_240_f() -> PdeText { $ret PdeText { kind: 7, text: "Wave on string fixed at x = 0, free at x = L", var: "x" }; }
+$fn: x_241_f() -> PdeText { $ret PdeText { kind: 7, text: "Standing wave", var: "x" }; }
+$fn: x_242_f() -> PdeText { $ret PdeText { kind: 7, text: "Traveling wave", var: "x" }; }
+$fn: x_243_f() -> PdeText { $ret PdeText { kind: 7, text: "Energy of wave", var: "x" }; }
+$fn: x_244_f() -> PdeText { $ret PdeText { kind: 7, text: "Equipartition of energy", var: "x" }; }
+$fn: x_245_f() -> PdeText { $ret PdeText { kind: 7, text: "2D wave (Poisson / method of descent)", var: "x" }; }
+$fn: x_246_f() -> PdeText { $ret PdeText { kind: 7, text: "3D wave (Kirchhoff)", var: "x" }; }
+$fn: x_247_f() -> PdeText { $ret PdeText { kind: 7, text: "Spherical mean form (3D)", var: "x" }; }
+$fn: x_248_f() -> PdeText { $ret PdeText { kind: 7, text: "Euler-Poisson-Darboux Equation", var: "x" }; }
+$fn: x_249_f() -> PdeText { $ret PdeText { kind: 7, text: "Huygens Principle", var: "x" }; }
+$fn: x_250_f() -> PdeText { $ret PdeText { kind: 7, text: "Domain of Dependence", var: "x" }; }
+$fn: x_251_f() -> PdeText { $ret PdeText { kind: 7, text: "Radial 3D Wave", var: "x" }; }
+$fn: x_252_f() -> PdeText { $ret PdeText { kind: 7, text: "Retarded Potential", var: "x" }; }
+$fn: x_253_f() -> PdeText { $ret PdeText { kind: 7, text: "1D fundamental solution", var: "x" }; }
+$fn: x_254_f() -> PdeText { $ret PdeText { kind: 7, text: "2D fundamental solution", var: "x" }; }
+$fn: x_255_f() -> PdeText { $ret PdeText { kind: 7, text: "3D fundamental solution", var: "x" }; }
+$fn: x_256_f() -> PdeText { $ret PdeText { kind: 7, text: "Wave in 1D with moving boundary", var: "x" }; }
+$fn: x_257_f() -> PdeText { $ret PdeText { kind: 7, text: "Reflection and Transmission at Interface", var: "x" }; }
+$fn: x_258_f() -> PdeText { $ret PdeText { kind: 7, text: "Wave on circular membrane radius a (fixed edge)", var: "x" }; }
+$fn: x_259_f() -> PdeText { $ret PdeText { kind: 7, text: "Rectangular membrane", var: "x" }; }
+$fn: x_260_f() -> PdeText { $ret PdeText { kind: 7, text: "Waves in cavity (3D box)", var: "x" }; }
+$fn: x_261_f() -> PdeText { $ret PdeText { kind: 7, text: "Spherical cavity (Dirichlet)", var: "x" }; }
+$fn: x_262_f() -> PdeText { $ret PdeText { kind: 7, text: "Wave equation in Fourier space", var: "x" }; }
+$fn: x_263_f() -> PdeText { $ret PdeText { kind: 7, text: "Klein-Gordon Fourier solution", var: "x" }; }
+$fn: x_264_f() -> PdeText { $ret PdeText { kind: 7, text: "Klein-Gordon fundamental (1D)", var: "x" }; }
+$fn: x_265_f() -> PdeText { $ret PdeText { kind: 7, text: "Dispersion Relations", var: "x" }; }
+$fn: x_266_f() -> PdeText { $ret PdeText { kind: 7, text: "Group vs Phase Velocity", var: "x" }; }
+$fn: x_267_f() -> PdeText { $ret PdeText { kind: 7, text: "Telegraph Equation (1D)", var: "x" }; }
+$fn: x_268_f() -> PdeText { $ret PdeText { kind: 7, text: "Heaviside Distortionless Line", var: "x" }; }
+$fn: x_269_f() -> PdeText { $ret PdeText { kind: 7, text: "Damped Wave", var: "x" }; }
+$fn: x_270_f() -> PdeText { $ret PdeText { kind: 7, text: "Wave Decay", var: "x" }; }
+$fn: x_271_f() -> PdeText { $ret PdeText { kind: 7, text: "Strichartz Estimates (wave)", var: "x" }; }
+$fn: x_272_f() -> PdeText { $ret PdeText { kind: 7, text: "Dispersive Decay Schrodinger", var: "x" }; }
+$fn: x_273_f() -> PdeText { $ret PdeText { kind: 7, text: "Finite Propagation Speed", var: "x" }; }
+$fn: x_274_f() -> PdeText { $ret PdeText { kind: 7, text: "Energy Inequality for Local Domain of Dependence", var: "x" }; }
+$fn: x_276_f() -> PdeText { $ret PdeText { kind: 7, text: "Wave with Source: Duhamel Principle", var: "x" }; }
+$fn: x_277_f() -> PdeText { $ret PdeText { kind: 7, text: "Wave Equation in Moving Medium", var: "x" }; }
+$fn: x_278_f() -> PdeText { $ret PdeText { kind: 7, text: "Nonlinear Wave: Burgers-like", var: "x" }; }
+$fn: x_279_f() -> PdeText { $ret PdeText { kind: 7, text: "John's Blow-Up (nonlinear wave)", var: "x" }; }
+$fn: x_280_f() -> PdeText { $ret PdeText { kind: 7, text: "Sine-Gordon Linear Limit", var: "x" }; }
+$fn: x_281_f() -> PdeText { $ret PdeText { kind: 7, text: "KdV u_t + 6*u*u_x + u_xxx = 0, 1-soliton", var: "x" }; }
+$fn: x_282_f() -> PdeText { $ret PdeText { kind: 7, text: "KdV u_t - 6*u*u_x + u_xxx = 0, 1-soliton", var: "x" }; }
+$fn: x_283_f() -> PdeText { $ret PdeText { kind: 7, text: "KdV 2-soliton", var: "x" }; }
+$fn: x_284_f() -> PdeText { $ret PdeText { kind: 7, text: "KdV rational solution", var: "x" }; }
+$fn: x_285_f() -> PdeText { $ret PdeText { kind: 7, text: "KdV N-soliton asymptotics", var: "x" }; }
+$fn: x_286_f() -> PdeText { $ret PdeText { kind: 7, text: "KdV soliton speed-amplitude", var: "x" }; }
+$fn: x_287_f() -> PdeText { $ret PdeText { kind: 7, text: "mKdV soliton", var: "x" }; }
+$fn: x_288_f() -> PdeText { $ret PdeText { kind: 7, text: "BBM Equation u_t + u_x + u*u_x - u_xxt = 0", var: "x" }; }
+$fn: x_290_f() -> PdeText { $ret PdeText { kind: 7, text: "Benjamin-Ono soliton", var: "x" }; }
+$fn: x_291_f() -> PdeText { $ret PdeText { kind: 7, text: "Camassa-Holm peakon", var: "x" }; }
+$fn: x_293_f() -> PdeText { $ret PdeText { kind: 7, text: "Sine-Gordon kink", var: "x" }; }
+$fn: x_294_f() -> PdeText { $ret PdeText { kind: 7, text: "Sine-Gordon breather", var: "x" }; }
+$fn: x_295_f() -> PdeText { $ret PdeText { kind: 7, text: "Sine-Gordon kink-antikink", var: "x" }; }
+$fn: x_296_f() -> PdeText { $ret PdeText { kind: 7, text: "Sine-Gordon static kink", var: "x" }; }
+$fn: x_299_f() -> PdeText { $ret PdeText { kind: 7, text: "Klein-Gordon plane wave", var: "x" }; }
+$fn: x_300_f() -> PdeText { $ret PdeText { kind: 7, text: "Nonlinear Klein-Gordon: Q-balls and oscillons", var: "x" }; }
+$fn: x_301_f() -> PdeText { $ret PdeText { kind: 7, text: "Focusing NLS bright soliton", var: "x" }; }
+$fn: x_302_f() -> PdeText { $ret PdeText { kind: 7, text: "NLS stationary soliton", var: "x" }; }
+$fn: x_303_f() -> PdeText { $ret PdeText { kind: 7, text: "Defocusing NLS black soliton", var: "x" }; }
+$fn: x_304_f() -> PdeText { $ret PdeText { kind: 7, text: "NLS plane waves", var: "x" }; }
+$fn: x_306_f() -> PdeText { $ret PdeText { kind: 7, text: "Peregrine Soliton", var: "x" }; }
+$fn: x_307_f() -> PdeText { $ret PdeText { kind: 7, text: "Akhmediev Breather and Kuznetsov-Ma", var: "x" }; }
+$fn: x_308_f() -> PdeText { $ret PdeText { kind: 7, text: "NLS 2-soliton", var: "x" }; }
+$fn: x_309_f() -> PdeText { $ret PdeText { kind: 7, text: "Davey-Stewartson, Zakharov-Shabat", var: "x" }; }
+$fn: x_310_f() -> PdeText { $ret PdeText { kind: 7, text: "Gross-Pitaevskii vortex", var: "x" }; }
+$fn: x_311_f() -> PdeText { $ret PdeText { kind: 7, text: "Fisher-KPP Ablowitz-Zeppetella", var: "x" }; }
+$fn: x_312_f() -> PdeText { $ret PdeText { kind: 7, text: "Nagumo equation u_t = u_xx + u*(1 - u)*(u - a)", var: "x" }; }
+$fn: x_314_f() -> PdeText { $ret PdeText { kind: 7, text: "Burgers-Huxley u_t + u*u_x = u_xx + u*(1 - u)*(u - a)", var: "x" }; }
+$fn: x_315_f() -> PdeText { $ret PdeText { kind: 7, text: "Newell-Whitehead-Segel A_t = A_XX + A - A**3", var: "x" }; }
+$fn: x_316_f() -> PdeText { $ret PdeText { kind: 7, text: "Sine-Gordon in Josephson junction", var: "x" }; }
+$fn: x_317_f() -> PdeText { $ret PdeText { kind: 7, text: "Hodgkin-Huxley Cable", var: "x" }; }
+$fn: x_318_f() -> PdeText { $ret PdeText { kind: 7, text: "FitzHugh-Nagumo Wave", var: "x" }; }
+$fn: x_319_f() -> PdeText { $ret PdeText { kind: 7, text: "Belousov-Zhabotinsky Waves", var: "x" }; }
+$fn: x_320_f() -> PdeText { $ret PdeText { kind: 7, text: "Turing Patterns", var: "x" }; }
+$fn: x_322_f() -> PdeText { $ret PdeText { kind: 7, text: "Keller-Segel Chemotaxis", var: "x" }; }
+$fn: x_323_f() -> PdeText { $ret PdeText { kind: 7, text: "Lotka-Volterra Diffusion Systems", var: "x" }; }
+$fn: x_324_f() -> PdeText { $ret PdeText { kind: 7, text: "Interval [0, L]", var: "x" }; }
+$fn: x_325_f() -> PdeText { $ret PdeText { kind: 7, text: "Rectangle [0,a] x [0,b]", var: "x" }; }
+$fn: x_326_f() -> PdeText { $ret PdeText { kind: 7, text: "Box [0,a] x [0,b] x [0,c]", var: "x" }; }
+$fn: x_327_f() -> PdeText { $ret PdeText { kind: 7, text: "Square [0, pi]**2", var: "x" }; }
+$fn: x_328_f() -> PdeText { $ret PdeText { kind: 7, text: "Rectangle Neumann", var: "x" }; }
+$fn: x_329_f() -> PdeText { $ret PdeText { kind: 7, text: "Rectangle periodic (torus)", var: "x" }; }
+$fn: x_330_f() -> PdeText { $ret PdeText { kind: 7, text: "Dirichlet disk", var: "x" }; }
+$fn: x_331_f() -> PdeText { $ret PdeText { kind: 7, text: "Dirichlet disk lowest", var: "x" }; }
+$fn: x_332_f() -> PdeText { $ret PdeText { kind: 7, text: "Neumann disk", var: "x" }; }
+$fn: x_333_f() -> PdeText { $ret PdeText { kind: 7, text: "Zeros of Bessel functions", var: "x" }; }
+$fn: x_334_f() -> PdeText { $ret PdeText { kind: 7, text: "Zeros of J_nu'", var: "x" }; }
+$fn: x_335_f() -> PdeText { $ret PdeText { kind: 7, text: "Annulus a < r < b", var: "x" }; }
+$fn: x_336_f() -> PdeText { $ret PdeText { kind: 7, text: "Sector of angle alpha (radius a)", var: "x" }; }
+$fn: x_338_f() -> PdeText { $ret PdeText { kind: 7, text: "Dirichlet ball radius a (3D)", var: "x" }; }
+$fn: x_339_f() -> PdeText { $ret PdeText { kind: 7, text: "Ball l = 0", var: "x" }; }
+$fn: x_340_f() -> PdeText { $ret PdeText { kind: 7, text: "Lowest Dirichlet eigenvalue ball", var: "x" }; }
+$fn: x_341_f() -> PdeText { $ret PdeText { kind: 7, text: "Sphere S**2", var: "x" }; }
+$fn: x_342_f() -> PdeText { $ret PdeText { kind: 7, text: "Sphere S**n", var: "x" }; }
+$fn: x_343_f() -> PdeText { $ret PdeText { kind: 7, text: "Circle S**1", var: "x" }; }
+$fn: x_344_f() -> PdeText { $ret PdeText { kind: 7, text: "Torus T**2 = R**2/(2*pi*Z)**2", var: "x" }; }
+$fn: x_345_f() -> PdeText { $ret PdeText { kind: 7, text: "Solid cylinder radius a, height L (Dirichlet)", var: "x" }; }
+$fn: x_346_f() -> PdeText { $ret PdeText { kind: 7, text: "Equilateral triangle side s (Dirichlet)", var: "x" }; }
+$fn: x_347_f() -> PdeText { $ret PdeText { kind: 7, text: "Right isosceles triangle legs a", var: "x" }; }
+$fn: x_349_f() -> PdeText { $ret PdeText { kind: 7, text: "Separable coordinate systems in R**3", var: "x" }; }
+$fn: x_350_f() -> PdeText { $ret PdeText { kind: 7, text: "Helmholtz in spherical coordinates", var: "x" }; }
+$fn: x_351_f() -> PdeText { $ret PdeText { kind: 7, text: "Helmholtz in cylindrical coordinates", var: "x" }; }
+$fn: x_352_f() -> PdeText { $ret PdeText { kind: 7, text: "Laplace in spherical coordinates (axisymmetric)", var: "x" }; }
+$fn: x_353_f() -> PdeText { $ret PdeText { kind: 7, text: "Laplace in cylindrical (axisymmetric)", var: "x" }; }
+$fn: x_354_f() -> PdeText { $ret PdeText { kind: 7, text: "Laplace in polar (2D)", var: "x" }; }
+$fn: x_355_f() -> PdeText { $ret PdeText { kind: 7, text: "Laplace in wedge 0 < theta < alpha", var: "x" }; }
+$fn: x_356_f() -> PdeText { $ret PdeText { kind: 7, text: "Heat on sphere (radial)", var: "x" }; }
+$fn: x_357_f() -> PdeText { $ret PdeText { kind: 7, text: "Wave on sphere: vibration of sphere surface (S**2)", var: "x" }; }
+$fn: x_358_f() -> PdeText { $ret PdeText { kind: 7, text: "Charged conducting sphere in uniform field E_0", var: "x" }; }
+$fn: x_359_f() -> PdeText { $ret PdeText { kind: 7, text: "Dielectric sphere in uniform field", var: "x" }; }
+$fn: x_360_f() -> PdeText { $ret PdeText { kind: 7, text: "Point charge near grounded plane", var: "x" }; }
+$fn: x_361_f() -> PdeText { $ret PdeText { kind: 7, text: "Point charge and grounded sphere radius a at distance d from center", var: "x" }; }
+$fn: x_362_f() -> PdeText { $ret PdeText { kind: 7, text: "Conducting sphere capacitance", var: "x" }; }
+$fn: x_363_f() -> PdeText { $ret PdeText { kind: 7, text: "Fourier transform of Gaussian", var: "x" }; }
+$fn: x_364_f() -> PdeText { $ret PdeText { kind: 7, text: "Fourier transform of heat kernel", var: "x" }; }
+$fn: x_365_f() -> PdeText { $ret PdeText { kind: 7, text: "Fourier transform of wave kernel 1D", var: "x" }; }
+$fn: x_366_f() -> PdeText { $ret PdeText { kind: 7, text: "Fourier transform of Poisson kernel half-plane", var: "x" }; }
+$fn: x_367_f() -> PdeText { $ret PdeText { kind: 7, text: "Fourier transform of 1/abs(x) in 3D", var: "k" }; }
+$fn: x_368_f() -> PdeText { $ret PdeText { kind: 7, text: "Fourier transform of e**(-m*r)/(4*pi*r) in 3D", var: "k" }; }
+$fn: x_369_f() -> PdeText { $ret PdeText { kind: 7, text: "Fourier transform of Newtonian kernel in 2D", var: "x" }; }
+$fn: x_370_f() -> PdeText { $ret PdeText { kind: 7, text: "Fourier transform of sech", var: "x" }; }
+$fn: x_371_f() -> PdeText { $ret PdeText { kind: 7, text: "Fourier transform of sech**2", var: "x" }; }
+$fn: x_372_f() -> PdeText { $ret PdeText { kind: 7, text: "Hankel transform of Gaussian (order 0)", var: "x" }; }
+$fn: x_373_f() -> PdeText { $ret PdeText { kind: 7, text: "Hankel transform of e**(-a*r)/r (order 0)", var: "k" }; }
+$fn: x_374_f() -> PdeText { $ret PdeText { kind: 7, text: "Hankel transform of e**(-a*r) (order 0)", var: "k" }; }
+$fn: x_375_f() -> PdeText { $ret PdeText { kind: 7, text: "Hankel transform of a ring delta (order 0)", var: "x" }; }
+$fn: x_376_f() -> PdeText { $ret PdeText { kind: 7, text: "Laplace transform in time of heat kernel", var: "x" }; }
+$fn: x_377_f() -> PdeText { $ret PdeText { kind: 7, text: "Laplace transform of erfc(x/(2*sqrt(D*t)))", var: "x" }; }
+$fn: x_378_f() -> PdeText { $ret PdeText { kind: 7, text: "Laplace transform of 1D wave kernel", var: "x" }; }
+$fn: x_379_f() -> PdeText { $ret PdeText { kind: 7, text: "Laplace transform of 1/sqrt(pi*t)*e**(-a**2/(4*t))", var: "s" }; }
+$fn: x_380_f() -> PdeText { $ret PdeText { kind: 7, text: "Laplace transform of a/(2*sqrt(pi*t**3))*e**(-a**2/(4*t))", var: "s" }; }
+$fn: x_381_f() -> PdeText { $ret PdeText { kind: 7, text: "Mellin transform of e**(-x)", var: "s" }; }
+$fn: x_382_f() -> PdeText { $ret PdeText { kind: 7, text: "Mellin transform of 1/(1 + x)", var: "x" }; }
+$fn: x_383_f() -> PdeText { $ret PdeText { kind: 7, text: "Mellin transform of (1 + x)**(-a)", var: "x" }; }
+$fn: x_384_f() -> PdeText { $ret PdeText { kind: 7, text: "Mellin convolution", var: "x" }; }
+$fn: x_385_f() -> PdeText { $ret PdeText { kind: 7, text: "Dispersion relation from Fourier-Laplace", var: "x" }; }
+$fn: x_386_f() -> PdeText { $ret PdeText { kind: 7, text: "Fourier multiplier solution of u_t = i*P(D)u", var: "x" }; }
+$fn: x_387_f() -> PdeText { $ret PdeText { kind: 7, text: "Airy kernel solution of u_t + u_xxx = 0", var: "x" }; }
+$fn: x_388_f() -> PdeText { $ret PdeText { kind: 7, text: "Poisson summation for periodic heat kernel", var: "x" }; }
+$fn: x_389_f() -> PdeText { $ret PdeText { kind: 7, text: "Jacobi Theta Function", var: "x" }; }
+$fn: x_393_f() -> PdeText { $ret PdeText { kind: 7, text: "FTCS 2D", var: "x" }; }
+$fn: x_394_f() -> PdeText { $ret PdeText { kind: 7, text: "FTCS in nD", var: "x" }; }
+$fn: x_395_f() -> PdeText { $ret PdeText { kind: 7, text: "ADI Peaceman-Rachford", var: "x" }; }
+$fn: x_397_f() -> PdeText { $ret PdeText { kind: 7, text: "Richardson (leapfrog heat)", var: "x" }; }
+$fn: x_398_f() -> PdeText { $ret PdeText { kind: 7, text: "Fourth-order spatial FTCS", var: "x" }; }
+$fn: x_401_f() -> PdeText { $ret PdeText { kind: 7, text: "FTCS advection (central)", var: "x" }; }
+$fn: x_407_f() -> PdeText { $ret PdeText { kind: 7, text: "Implicit upwind", var: "x" }; }
+$fn: x_411_f() -> PdeText { $ret PdeText { kind: 7, text: "Newmark (beta = 1/4, gamma = 1/2)", var: "x" }; }
+$fn: x_412_f() -> PdeText { $ret PdeText { kind: 7, text: "Lax-Wendroff on first-order system", var: "x" }; }
+$fn: x_413_f() -> PdeText { $ret PdeText { kind: 7, text: "Yee scheme (Maxwell 3D)", var: "x" }; }
+$fn: x_414_f() -> PdeText { $ret PdeText { kind: 7, text: "Gibbs overshoot", var: "x" }; }
+$fn: x_415_f() -> PdeText { $ret PdeText { kind: 7, text: "Optimal SOR parameter", var: "x" }; }
+$fn: x_416_f() -> PdeText { $ret PdeText { kind: 7, text: "Discrete Poisson eigenvalues 2D", var: "x" }; }
+$fn: x_417_f() -> PdeText { $ret PdeText { kind: 7, text: "Spectral radius of Jacobi 2D", var: "x" }; }
+$fn: x_419_f() -> PdeText { $ret PdeText { kind: 7, text: "Stencil table: u_x", var: "x" }; }
+$fn: x_420_f() -> PdeText { $ret PdeText { kind: 7, text: "Stencil table: u_xx", var: "x" }; }
+$fn: x_421_f() -> PdeText { $ret PdeText { kind: 7, text: "Stencil table: u_xxx", var: "x" }; }
+$fn: x_422_f() -> PdeText { $ret PdeText { kind: 7, text: "Stencil table: u_xxxx", var: "x" }; }
+$fn: x_423_f() -> PdeText { $ret PdeText { kind: 7, text: "FEM 1D P1 on uniform mesh (Poisson)", var: "x" }; }
+$fn: x_424_f() -> PdeText { $ret PdeText { kind: 7, text: "Courant number for 2D advection", var: "x" }; }
+$fn: x_425_f() -> PdeText { $ret PdeText { kind: 7, text: "Mesh Peclet number", var: "x" }; }
+
+$export: $all;

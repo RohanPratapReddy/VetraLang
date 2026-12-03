@@ -1,0 +1,563 @@
+$lang: 6;
+# ============================================================================
+# xd1 (math/partial-fractions)
+# ============================================================================
+$import: ./t::{ PfracText, PfracPipe };
+$import: ./bd;
+$import: ../../../../stdlib/math/core;
+
+$fn: x_1_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (p[0] - p[1])) * ((1.0 / (x - p[0])) - (1.0 / (x - p[1])))); }
+$fn: x_2_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((p[2] * p[0]) + p[3]) / (p[0] - p[1])) / (x - p[0])) + ((((p[2] * p[1]) + p[3]) / (p[1] - p[0])) / (x - p[1]))); }
+$fn: x_3_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (2.0 * p[0])) * ((1.0 / (x - p[0])) - (1.0 / (x + p[0])))); }
+$fn: x_4_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / 2.0) * ((1.0 / (x - p[0])) + (1.0 / (x + p[0])))); }
+$fn: x_5_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / (((p[0] - p[1]) * (p[0] - p[2])) * (x - p[0]))) + (1.0 / (((p[1] - p[0]) * (p[1] - p[2])) * (x - p[1])))) + (1.0 / (((p[2] - p[0]) * (p[2] - p[1])) * (x - p[2])))); }
+$fn: x_6_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / p[0]) * ((1.0 / x) - (1.0 / (x + p[0])))); }
+$fn: x_7_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((0.0 - 1.0) / (math_pow_f64(p[0], 2.0) * x)) + (1.0 / ((2.0 * math_pow_f64(p[0], 2.0)) * (x - p[0])))) + (1.0 / ((2.0 * math_pow_f64(p[0], 2.0)) * (x + p[0])))); }
+$fn: x_8_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / (math_pow_f64(p[0], 2.0) * x)) - (1.0 / (math_pow_f64(p[0], 2.0) * (x - p[0])))) + (1.0 / (p[0] * math_pow_f64((x - p[0]), 2.0)))); }
+$fn: x_9_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (x - p[0])) + (p[0] / math_pow_f64((x - p[0]), 2.0))); }
+$fn: x_10_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / (x - p[0])) + ((2.0 * p[0]) / math_pow_f64((x - p[0]), 2.0))) + (math_pow_f64(p[0], 2.0) / math_pow_f64((x - p[0]), 3.0))); }
+$fn: x_11_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / math_pow_f64((p[0] - p[1]), 2.0)) * ((1.0 / math_pow_f64((x - p[0]), 2.0)) + (1.0 / math_pow_f64((x - p[1]), 2.0)))) - ((2.0 / math_pow_f64((p[0] - p[1]), 3.0)) * ((1.0 / (x - p[0])) - (1.0 / (x - p[1]))))); }
+$fn: x_12_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((p[0] + p[2]) / (math_pow_f64((p[0] - p[1]), 2.0) * (x - p[0]))) - ((p[0] + p[2]) / (math_pow_f64((p[0] - p[1]), 2.0) * (x - p[1])))) + ((p[1] + p[2]) / ((p[1] - p[0]) * math_pow_f64((x - p[1]), 2.0)))); }
+$fn: x_16_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (math_pow_f64(p[0], 2.0) * x)) - (x / (math_pow_f64(p[0], 2.0) * (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))))); }
+$fn: x_17_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / ((math_pow_f64(p[1], 2.0) + math_pow_f64(p[0], 2.0)) * (x - p[1]))) - ((x + p[1]) / ((math_pow_f64(p[1], 2.0) + math_pow_f64(p[0], 2.0)) * (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))))); }
+$fn: x_18_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (math_pow_f64(p[1], 2.0) - math_pow_f64(p[0], 2.0))) * ((1.0 / (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))) - (1.0 / (math_pow_f64(x, 2.0) + math_pow_f64(p[1], 2.0))))); }
+$fn: x_19_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / ((2.0 * math_sqrt_f64(2.0)) * math_pow_f64(p[0], 3.0))) * (((x + (p[0] * math_sqrt_f64(2.0))) / ((math_pow_f64(x, 2.0) + ((math_sqrt_f64(2.0) * p[0]) * x)) + math_pow_f64(p[0], 2.0))) - ((x - (p[0] * math_sqrt_f64(2.0))) / ((math_pow_f64(x, 2.0) - ((math_sqrt_f64(2.0) * p[0]) * x)) + math_pow_f64(p[0], 2.0))))); }
+$fn: x_20_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / ((3.0 * math_pow_f64(p[0], 2.0)) * (x - p[0]))) - ((x + (2.0 * p[0])) / ((3.0 * math_pow_f64(p[0], 2.0)) * ((math_pow_f64(x, 2.0) + (p[0] * x)) + math_pow_f64(p[0], 2.0))))); }
+$fn: x_21_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / ((3.0 * math_pow_f64(p[0], 2.0)) * (x + p[0]))) - ((x - (2.0 * p[0])) / ((3.0 * math_pow_f64(p[0], 2.0)) * ((math_pow_f64(x, 2.0) - (p[0] * x)) + math_pow_f64(p[0], 2.0))))); }
+$fn: x_22_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / (4.0 * math_pow_f64(p[0], 3.0))) * ((1.0 / (x - p[0])) - (1.0 / (x + p[0])))) - (1.0 / ((2.0 * math_pow_f64(p[0], 2.0)) * (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))))); }
+$fn: x_25_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))) - (math_pow_f64(p[0], 2.0) / math_pow_f64((math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0)), 2.0))); }
+$fn: x_26_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / (math_pow_f64(p[0], 4.0) * x)) - (x / (math_pow_f64(p[0], 4.0) * (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))))) - (x / (math_pow_f64(p[0], 2.0) * math_pow_f64((math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0)), 2.0)))); }
+$fn: x_27_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((x + 1.0) + (2.0 / (x - 1.0))); }
+$fn: x_28_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (x - ((math_pow_f64(p[0], 2.0) * x) / (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0)))); }
+$fn: x_30_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] * math_ln_f64(math_abs_f64((x - p[1])))); }
+$fn: x_31_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((0.0 - p[0]) / ((p[1] - 1.0) * math_pow_f64((x - p[2]), (p[1] - 1.0)))); }
+$fn: x_32_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((p[0] / 2.0) * math_ln_f64((math_pow_f64((x + p[3]), 2.0) + math_pow_f64(p[4], 2.0)))) + (((p[1] - (p[0] * p[3])) / p[4]) * math_atan_f64(((x + p[3]) / p[4])))) + p[2]); }
+$fn: x_34_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_exp_f64(((0.0 - p[2]) * x)) * ((p[0] * math_cos_f64((p[3] * x))) + (((p[1] - (p[0] * p[2])) / p[3]) * math_sin_f64((p[3] * x))))) * fs[0](x)); }
+$fn: x_44_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / x) - (1.0 / (x + 1.0))); }
+$fn: x_51_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / p[0]) * ((1.0 / x) + (1.0 / (p[0] - x)))); }
+$fn: x_53_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (p[1] - p[0])) * ((1.0 / (x + p[0])) - (1.0 / (x + p[1])))); }
+$fn: x_54_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (p[1] - p[0])) * ((1.0 / (x - p[0])) + (1.0 / (p[1] - x)))); }
+$fn: x_55_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((p[0] / (p[0] - p[1])) / (x - p[0])) + ((p[1] / (p[1] - p[0])) / (x - p[1]))); }
+$fn: x_57_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((p[1] * p[0]) + p[2]) / (2.0 * p[0])) / (x - p[0])) + ((((p[1] * p[0]) - p[2]) / (2.0 * p[0])) / (x + p[0]))); }
+$fn: x_60_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (2.0 * p[0])) * ((1.0 / (p[0] - x)) + (1.0 / (p[0] + x)))); }
+$fn: x_61_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / 2.0) * ((1.0 / (p[0] - x)) - (1.0 / (p[0] + x)))); }
+$fn: x_63_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / ((p[0] * p[3]) - (p[1] * p[2]))) * ((p[0] / ((p[0] * x) + p[1])) - (p[2] / ((p[2] * x) + p[3])))); }
+$fn: x_64_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / x) + (1.0 / (1.0 - x))); }
+$fn: x_65_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / x) - (1.0 / (1.0 + x))); }
+$fn: x_66_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / 2.0) * ((1.0 / (x - 1.0)) - (1.0 / (x + 1.0)))); }
+$fn: x_68_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / ((p[0] * p[1]) * x)) + (1.0 / ((p[0] * (p[0] - p[1])) * (x - p[0])))) + (1.0 / ((p[1] * (p[1] - p[0])) * (x - p[1])))); }
+$fn: x_70_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((p[0] / (((p[0] - p[1]) * (p[0] - p[2])) * (x - p[0]))) + (p[1] / (((p[1] - p[0]) * (p[1] - p[2])) * (x - p[1])))) + (p[2] / (((p[2] - p[0]) * (p[2] - p[1])) * (x - p[2])))); }
+$fn: x_71_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((math_pow_f64(p[0], 2.0) / (((p[0] - p[1]) * (p[0] - p[2])) * (x - p[0]))) + (math_pow_f64(p[1], 2.0) / (((p[1] - p[0]) * (p[1] - p[2])) * (x - p[1])))) + (math_pow_f64(p[2], 2.0) / (((p[2] - p[0]) * (p[2] - p[1])) * (x - p[2])))); }
+$fn: x_74_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((1.0 / ((((p[0] - p[1]) * (p[0] - p[2])) * (p[0] - p[3])) * (x - p[0]))) + (1.0 / ((((p[1] - p[0]) * (p[1] - p[2])) * (p[1] - p[3])) * (x - p[1])))) + (1.0 / ((((p[2] - p[0]) * (p[2] - p[1])) * (p[2] - p[3])) * (x - p[2])))) + (1.0 / ((((p[3] - p[0]) * (p[3] - p[1])) * (p[3] - p[2])) * (x - p[3])))); }
+$fn: x_75_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((0.0 - 1.0) / (((p[0] * p[1]) * p[2]) * x)) + (1.0 / (((p[0] * (p[0] - p[1])) * (p[0] - p[2])) * (x - p[0])))) + (1.0 / (((p[1] * (p[1] - p[0])) * (p[1] - p[2])) * (x - p[1])))) + (1.0 / (((p[2] * (p[2] - p[0])) * (p[2] - p[1])) * (x - p[2])))); }
+$fn: x_76_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / ((math_pow_f64(p[0], 2.0) - math_pow_f64(p[1], 2.0)) * (2.0 * p[0]))) * ((1.0 / (x - p[0])) - (1.0 / (x + p[0])))) - ((1.0 / ((math_pow_f64(p[0], 2.0) - math_pow_f64(p[1], 2.0)) * (2.0 * p[1]))) * ((1.0 / (x - p[1])) - (1.0 / (x + p[1]))))); }
+$fn: x_77_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (math_pow_f64(p[0], 2.0) - math_pow_f64(p[1], 2.0))) * ((math_pow_f64(p[0], 2.0) / (math_pow_f64(x, 2.0) - math_pow_f64(p[0], 2.0))) - (math_pow_f64(p[1], 2.0) / (math_pow_f64(x, 2.0) - math_pow_f64(p[1], 2.0))))); }
+$fn: x_78_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / ((math_pow_f64(p[0], 2.0) * math_pow_f64(p[1], 2.0)) * x)) + ((1.0 / ((2.0 * math_pow_f64(p[0], 2.0)) * (math_pow_f64(p[0], 2.0) - math_pow_f64(p[1], 2.0)))) * ((1.0 / (x - p[0])) + (1.0 / (x + p[0]))))) - ((1.0 / ((2.0 * math_pow_f64(p[1], 2.0)) * (math_pow_f64(p[0], 2.0) - math_pow_f64(p[1], 2.0)))) * ((1.0 / (x - p[1])) + (1.0 / (x + p[1]))))); }
+$fn: x_79_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (math_pow_f64(p[0], 2.0) - math_pow_f64(p[1], 2.0))) * ((1.0 / (math_pow_f64(x, 2.0) - math_pow_f64(p[0], 2.0))) - (1.0 / (math_pow_f64(x, 2.0) - math_pow_f64(p[1], 2.0))))); }
+$fn: x_81_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / 2.0) * (((1.0 / x) - (2.0 / (x + 1.0))) + (1.0 / (x + 2.0)))); }
+$fn: x_82_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / 6.0) * ((((1.0 / x) - (3.0 / (x + 1.0))) + (3.0 / (x + 2.0))) - (1.0 / (x + 3.0)))); }
+$fn: x_84_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (2.0 * math_pow_f64(p[0], 2.0))) * (((1.0 / x) - (2.0 / (x + p[0]))) + (1.0 / (x + (2.0 * p[0]))))); }
+$fn: x_85_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / 2.0) * (((1.0 / (x + 1.0)) - (2.0 / (x + 2.0))) + (1.0 / (x + 3.0)))); }
+$fn: x_86_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / 2.0) * (((1.0 / x) - (2.0 / (x - 1.0))) + (1.0 / (x - 2.0)))); }
+$fn: x_87_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / math_pow_f64(x, 2.0)) - (1.0 / math_pow_f64((x + 1.0), 2.0))); }
+$fn: x_88_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / x) + (1.0 / (x + 1.0))); }
+$fn: x_89_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / 4.0) * ((1.0 / (x - 2.0)) - (1.0 / (x + 2.0)))); }
+$fn: x_90_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / 6.0) * ((1.0 / (x - 3.0)) - (1.0 / (x + 3.0)))); }
+$fn: x_91_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (x - 2.0)) - (1.0 / (x - 1.0))); }
+$fn: x_92_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (x - 3.0)) - (1.0 / (x - 2.0))); }
+$fn: x_93_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (x + 1.0)) - (1.0 / (x + 2.0))); }
+$fn: x_94_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((2.0 / (x + 2.0)) - (1.0 / (x + 1.0))); }
+$fn: x_95_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((2.0 / (x + 1.0)) + (1.0 / (x + 2.0))); }
+$fn: x_96_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((5.0 / 3.0) / (x - 2.0)) - ((2.0 / 3.0) / (x + 1.0))); }
+$fn: x_97_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((3.0 / (x - 3.0)) + (2.0 / (x + 1.0))); }
+$fn: x_98_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((0.0 - 1.0) / x) + ((1.0 / 2.0) / (x - 1.0))) + ((1.0 / 2.0) / (x + 1.0))); }
+$fn: x_99_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((0.0 - (1.0 / 4.0)) / x) + ((1.0 / 8.0) / (x - 2.0))) + ((1.0 / 8.0) / (x + 2.0))); }
+$fn: x_100_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((0.0 - 1.0) / x) + (1.0 / (x - 1.0))) + (1.0 / (x + 1.0))); }
+$fn: x_101_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((0.0 - 1.0) / 2.0) / x) + ((5.0 / 2.0) / (x + 2.0))); }
+$fn: x_102_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((1.0 / 2.0) / (x - 1.0)) - (1.0 / (x - 2.0))) + ((1.0 / 2.0) / (x - 3.0))); }
+$fn: x_103_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((1.0 / 2.0) / (x - 1.0)) - (2.0 / (x - 2.0))) + ((3.0 / 2.0) / (x - 3.0))); }
+$fn: x_104_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((3.0 / 2.0) / (x - 1.0)) - (6.0 / (x - 2.0))) + ((11.0 / 2.0) / (x - 3.0))); }
+$fn: x_107_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((1.0 / (x - p[0])) + ((3.0 * p[0]) / math_pow_f64((x - p[0]), 2.0))) + ((3.0 * math_pow_f64(p[0], 2.0)) / math_pow_f64((x - p[0]), 3.0))) + (math_pow_f64(p[0], 3.0) / math_pow_f64((x - p[0]), 4.0))); }
+$fn: x_108_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (x - p[0])) + ((p[0] + p[1]) / math_pow_f64((x - p[0]), 2.0))); }
+$fn: x_109_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / (x - p[0])) + (((2.0 * p[0]) + p[1]) / math_pow_f64((x - p[0]), 2.0))) + (((math_pow_f64(p[0], 2.0) + (p[1] * p[0])) + p[2]) / math_pow_f64((x - p[0]), 3.0))); }
+$fn: x_110_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / (x + p[0])) - ((2.0 * p[0]) / math_pow_f64((x + p[0]), 2.0))) + (math_pow_f64(p[0], 2.0) / math_pow_f64((x + p[0]), 3.0))); }
+$fn: x_111_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (x + p[0])) - (p[0] / math_pow_f64((x + p[0]), 2.0))); }
+$fn: x_112_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((2.0 / (x + 1.0)) + (1.0 / math_pow_f64((x + 1.0), 2.0))); }
+$fn: x_113_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / x) + (1.0 / math_pow_f64(x, 2.0))); }
+$fn: x_114_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / x) + (1.0 / math_pow_f64(x, 2.0))) + (1.0 / math_pow_f64(x, 3.0))); }
+$fn: x_116_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((0.0 - 1.0) / (math_pow_f64(p[0], 2.0) * x)) - (1.0 / (p[0] * math_pow_f64(x, 2.0)))) + (1.0 / (math_pow_f64(p[0], 2.0) * (x - p[0])))); }
+$fn: x_117_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / ((p[0] - p[1]) * math_pow_f64((x - p[0]), 2.0))) - (1.0 / (math_pow_f64((p[0] - p[1]), 2.0) * (x - p[0])))) + (1.0 / (math_pow_f64((p[0] - p[1]), 2.0) * (x - p[1])))); }
+$fn: x_118_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / ((p[1] - p[0]) * math_pow_f64((x - p[1]), 2.0))) - (1.0 / (math_pow_f64((p[0] - p[1]), 2.0) * (x - p[1])))) + (1.0 / (math_pow_f64((p[0] - p[1]), 2.0) * (x - p[0])))); }
+$fn: x_120_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((1.0 / ((p[0] - p[1]) * math_pow_f64((x - p[0]), 3.0))) - (1.0 / (math_pow_f64((p[0] - p[1]), 2.0) * math_pow_f64((x - p[0]), 2.0)))) + (1.0 / (math_pow_f64((p[0] - p[1]), 3.0) * (x - p[0])))) - (1.0 / (math_pow_f64((p[0] - p[1]), 3.0) * (x - p[1])))); }
+$fn: x_121_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((1.0 / ((p[0] - p[1]) * math_pow_f64((x - p[0]), 4.0))) - (1.0 / (math_pow_f64((p[0] - p[1]), 2.0) * math_pow_f64((x - p[0]), 3.0)))) + (1.0 / (math_pow_f64((p[0] - p[1]), 3.0) * math_pow_f64((x - p[0]), 2.0)))) - (1.0 / (math_pow_f64((p[0] - p[1]), 4.0) * (x - p[0])))) + (1.0 / (math_pow_f64((p[0] - p[1]), 4.0) * (x - p[1])))); }
+$fn: x_122_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((1.0 / (math_pow_f64((p[0] - p[1]), 2.0) * math_pow_f64((x - p[0]), 2.0))) + (1.0 / (math_pow_f64((p[0] - p[1]), 2.0) * math_pow_f64((x - p[1]), 2.0)))) - (2.0 / (math_pow_f64((p[0] - p[1]), 3.0) * (x - p[0])))) + (2.0 / (math_pow_f64((p[0] - p[1]), 3.0) * (x - p[1])))); }
+$fn: x_123_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((1.0 / 4.0) / (x - 1.0)) + ((1.0 / 2.0) / math_pow_f64((x - 1.0), 2.0))) - ((1.0 / 4.0) / (x + 1.0))); }
+$fn: x_124_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / x) - (1.0 / (x + 1.0))) - (1.0 / math_pow_f64((x + 1.0), 2.0))); }
+$fn: x_125_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((0.0 - 1.0) / x) + (1.0 / math_pow_f64(x, 2.0))) + (1.0 / (x + 1.0))); }
+$fn: x_126_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((1.0 / math_pow_f64(x, 2.0)) + (1.0 / math_pow_f64((x + 1.0), 2.0))) - (2.0 / x)) + (2.0 / (x + 1.0))); }
+$fn: x_127_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((1.0 / math_pow_f64(x, 3.0)) - (1.0 / math_pow_f64(x, 2.0))) + (1.0 / x)) - (1.0 / (x + 1.0))); }
+$fn: x_128_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((0.0 - 1.0) / x) + (1.0 / (x - 1.0))) - (1.0 / math_pow_f64((x - 1.0), 2.0))) + (1.0 / math_pow_f64((x - 1.0), 3.0))); }
+$fn: x_129_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((1.0 / 4.0) / math_pow_f64((x - 1.0), 2.0)) + ((1.0 / 4.0) / math_pow_f64((x + 1.0), 2.0))) - ((1.0 / 4.0) / (x - 1.0))) + ((1.0 / 4.0) / (x + 1.0))); }
+$fn: x_131_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / 4.0) / math_pow_f64((x - 1.0), 2.0)) - ((1.0 / 4.0) / math_pow_f64((x + 1.0), 2.0))); }
+$fn: x_132_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((1.0 / (math_pow_f64((p[0] - p[1]), 3.0) * math_pow_f64((x - p[0]), 2.0))) - (3.0 / (math_pow_f64((p[0] - p[1]), 4.0) * (x - p[0])))) + (1.0 / (math_pow_f64((p[0] - p[1]), 2.0) * math_pow_f64((x - p[1]), 3.0)))) + (2.0 / (math_pow_f64((p[0] - p[1]), 3.0) * math_pow_f64((x - p[1]), 2.0)))) + (3.0 / (math_pow_f64((p[0] - p[1]), 4.0) * (x - p[1])))); }
+$fn: x_144_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[1] / ((math_pow_f64(p[1], 2.0) + math_pow_f64(p[0], 2.0)) * (x - p[1]))) + ((math_pow_f64(p[0], 2.0) - (p[1] * x)) / ((math_pow_f64(p[1], 2.0) + math_pow_f64(p[0], 2.0)) * (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))))); }
+$fn: x_146_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (math_pow_f64(p[0], 2.0) - math_pow_f64(p[1], 2.0))) * ((math_pow_f64(p[0], 2.0) / (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))) - (math_pow_f64(p[1], 2.0) / (math_pow_f64(x, 2.0) + math_pow_f64(p[1], 2.0))))); }
+$fn: x_147_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (math_pow_f64(p[0], 2.0) + math_pow_f64(p[1], 2.0))) * ((1.0 / (math_pow_f64(x, 2.0) - math_pow_f64(p[1], 2.0))) - (1.0 / (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))))); }
+$fn: x_148_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (math_pow_f64(p[0], 2.0) * math_pow_f64(x, 2.0))) - (1.0 / (math_pow_f64(p[0], 2.0) * (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))))); }
+$fn: x_149_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((0.0 - 1.0) / (math_pow_f64(p[0], 2.0) * math_pow_f64(x, 2.0))) + (1.0 / (math_pow_f64(p[0], 2.0) * (math_pow_f64(x, 2.0) - math_pow_f64(p[0], 2.0))))); }
+$fn: x_150_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / math_pow_f64(x, 2.0)) - (1.0 / (math_pow_f64(x, 2.0) + 1.0))); }
+$fn: x_151_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (math_pow_f64(x, 2.0) - 1.0)) - (1.0 / math_pow_f64(x, 2.0))); }
+$fn: x_152_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (math_pow_f64(x, 2.0) + 1.0)) - (1.0 / (math_pow_f64(x, 2.0) + 2.0))); }
+$fn: x_153_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / 3.0) * ((1.0 / (math_pow_f64(x, 2.0) + 1.0)) - (1.0 / (math_pow_f64(x, 2.0) + 4.0)))); }
+$fn: x_154_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((1.0 / 4.0) / (x - 1.0)) - ((1.0 / 4.0) / (x + 1.0))) - ((1.0 / 2.0) / (math_pow_f64(x, 2.0) + 1.0))); }
+$fn: x_156_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / (4.0 * math_pow_f64(p[0], 2.0))) * ((1.0 / (x - p[0])) + (1.0 / (x + p[0])))) - (x / ((2.0 * math_pow_f64(p[0], 2.0)) * (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))))); }
+$fn: x_157_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / (4.0 * p[0])) * ((1.0 / (x - p[0])) - (1.0 / (x + p[0])))) + (1.0 / (2.0 * (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))))); }
+$fn: x_158_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / 4.0) * ((1.0 / (x - p[0])) + (1.0 / (x + p[0])))) + (x / (2.0 * (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))))); }
+$fn: x_159_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((1.0 / 2.0) / x) - (1.0 / (x - 1.0))) + ((1.0 / 2.0) / (x - 2.0))); }
+$fn: x_161_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((0.0 - (1.0 / 2.0)) / x) + ((1.0 / 2.0) / (x - 2.0))); }
+$fn: x_162_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((0.0 - 1.0) / (x + 1.0)) + (1.0 / (x - 4.0))); }
+$fn: x_163_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((5.0 / 3.0) / (x - 1.0)) + ((4.0 / 3.0) / (x + 2.0))); }
+$fn: x_164_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((1.0 / 2.0) / (x - 1.0)) - (4.0 / (x - 2.0))) + ((9.0 / 2.0) / (x - 3.0))); }
+$fn: x_166_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((0.0 - 3.0) / (x - 2.0)) + (1.0 / (x - 3.0))); }
+$fn: x_167_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / (x - 1.0)); }
+$fn: x_168_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((0.0 - 2.0) / (x - 2.0)) + (3.0 / (x - 3.0))); }
+$fn: x_169_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((3.0 / (x - 1.0)) - (16.0 / (x - 2.0))) + (16.0 / (x - 3.0))); }
+$fn: x_170_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((((1.0 / 24.0) / (x + 2.0)) - ((1.0 / 6.0) / (x + 1.0))) + ((1.0 / 4.0) / x)) - ((1.0 / 6.0) / (x - 1.0))) + ((1.0 / 24.0) / (x - 2.0))); }
+$fn: x_171_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((1.0 / 2.0) / x) - (5.0 / (x - 1.0))) + ((1.0 / 3.0) / (x + 1.0))) + ((49.0 / 6.0) / (x - 2.0))); }
+$fn: x_172_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((1.0 / 6.0) / (x + 2.0)) + ((3.0 / 2.0) / (x - 2.0))) - ((5.0 / 3.0) / (x - 1.0))); }
+$fn: x_173_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((0.0 - (1.0 / 6.0)) / (x - 1.0)) + ((1.0 / 2.0) / (x - 2.0))) - ((1.0 / 2.0) / (x - 3.0))) + ((1.0 / 6.0) / (x - 4.0))); }
+$fn: x_174_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((0.0 - (5.0 / 4.0)) / (x - 1.0)) + ((7.0 / 8.0) / (x + 1.0))) + ((3.0 / 8.0) / (x - 3.0))); }
+$fn: x_175_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((0.0 - (1.0 / 6.0)) / x) + (1.0 / (x - 1.0))) - ((3.0 / 2.0) / (x - 2.0))) + ((2.0 / 3.0) / (x - 3.0))); }
+$fn: x_176_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / x) - (1.0 / (x - 1.0))) + (1.0 / math_pow_f64((x - 1.0), 2.0))); }
+$fn: x_177_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((0.0 - 1.0) / x) - (1.0 / math_pow_f64(x, 2.0))) + (1.0 / (x - 1.0))); }
+$fn: x_178_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((0.0 - 3.0) / (x - 1.0)) - (2.0 / math_pow_f64((x - 1.0), 2.0))) + (3.0 / (x - 2.0))); }
+$fn: x_179_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / math_pow_f64((x - 1.0), 2.0)) + (1.0 / math_pow_f64((x - 1.0), 3.0))); }
+$fn: x_180_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((2.0 / x) + (1.0 / math_pow_f64(x, 2.0))) - (2.0 / (x - 1.0))) + (1.0 / math_pow_f64((x - 1.0), 2.0))); }
+$fn: x_181_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((0.0 - (1.0 / 4.0)) / (x - 1.0)) + ((5.0 / 2.0) / math_pow_f64((x - 1.0), 2.0))) + ((1.0 / 4.0) / (x + 1.0))); }
+$fn: x_182_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((0.0 - 1.0) / x) - (1.0 / math_pow_f64(x, 2.0))) - (1.0 / math_pow_f64(x, 3.0))) + (1.0 / (x - 1.0))); }
+$fn: x_183_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((0.0 - 1.0) / x) + (1.0 / (x - 1.0))) + (3.0 / math_pow_f64((x - 1.0), 3.0))); }
+$fn: x_184_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((0.0 - (1.0 / 9.0)) / (x - 2.0)) + ((1.0 / 9.0) / (x + 1.0))) + ((1.0 / 3.0) / math_pow_f64((x + 1.0), 2.0))); }
+$fn: x_185_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((0.0 - (1.0 / 4.0)) / (x - 1.0)) + ((1.0 / 4.0) / math_pow_f64((x - 1.0), 2.0))) + ((1.0 / 4.0) / (x + 1.0))) + ((1.0 / 4.0) / math_pow_f64((x + 1.0), 2.0))); }
+$fn: x_186_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((4.0 / (x - 1.0)) + (1.0 / math_pow_f64((x - 1.0), 2.0))) - (4.0 / (x - 2.0))) + (4.0 / math_pow_f64((x - 2.0), 2.0))); }
+$fn: x_187_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((0.0 - (8.0 / 9.0)) / x) - ((5.0 / 3.0) / math_pow_f64(x, 2.0))) + ((8.0 / 9.0) / (x - 3.0))); }
+$fn: x_188_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((1.0 / 2.0) / (x - 1.0)) + ((1.0 / 2.0) / (x + 1.0))) - (1.0 / math_pow_f64((x + 1.0), 2.0))); }
+$fn: x_189_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((0.0 - (1.0 / 4.0)) / x) + (1.0 / (x - 1.0))) - ((3.0 / 4.0) / (x - 2.0))) + ((1.0 / 2.0) / math_pow_f64((x - 2.0), 2.0))); }
+$fn: x_190_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((1.0 / 4.0) / (x + 1.0)) - ((1.0 / 4.0) / (x - 1.0))) + ((1.0 / 2.0) / math_pow_f64((x - 1.0), 2.0))); }
+$fn: x_191_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((0.0 - 1.0) / (x - 2.0)) - (1.0 / math_pow_f64((x - 2.0), 2.0))) - (1.0 / math_pow_f64((x - 2.0), 3.0))) + (1.0 / (x - 3.0))); }
+$fn: x_192_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((0.0 - (1.0 / 8.0)) / x) - ((1.0 / 32.0) / (x + 2.0))) - ((3.0 / 8.0) / math_pow_f64((x + 2.0), 2.0))) + ((5.0 / 32.0) / (x - 2.0))); }
+$fn: x_193_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((((0.0 - 1.0) / x) - (1.0 / math_pow_f64(x, 2.0))) - (1.0 / math_pow_f64(x, 3.0))) - (1.0 / math_pow_f64(x, 4.0))) + (1.0 / (x - 1.0))); }
+$fn: x_194_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / math_pow_f64((x - 1.0), 3.0)) + (2.0 / math_pow_f64((x - 1.0), 4.0))); }
+$fn: x_195_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((0.0 - 1.0) / math_pow_f64(x, 2.0)) + ((1.0 / 2.0) / (x - 1.0))) - ((1.0 / 2.0) / (x + 1.0))); }
+$fn: x_196_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / 2.0) / (x - 1.0)) - ((x + 1.0) / (2.0 * (math_pow_f64(x, 2.0) + 1.0)))); }
+$fn: x_197_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / 4.0) / x) - (x / (4.0 * (math_pow_f64(x, 2.0) + 4.0)))); }
+$fn: x_198_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (x - 1.0)) - (x / (math_pow_f64(x, 2.0) + 1.0))); }
+$fn: x_199_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / 2.0) / (x - 1.0)) + ((x + 1.0) / (2.0 * (math_pow_f64(x, 2.0) + 1.0)))); }
+$fn: x_200_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (x + 1.0)) - (x / ((math_pow_f64(x, 2.0) + x) + 1.0))); }
+$fn: x_201_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / 10.0) / (x - 2.0)) - ((x + 4.0) / (10.0 * ((math_pow_f64(x, 2.0) + (2.0 * x)) + 2.0)))); }
+$fn: x_202_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / x) + (((2.0 * x) + 2.0) / (math_pow_f64(x, 2.0) + 1.0))); }
+$fn: x_203_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / 3.0) / (math_pow_f64(x, 2.0) + 1.0)) - ((1.0 / 3.0) / (math_pow_f64(x, 2.0) + 4.0))); }
+$fn: x_204_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((x + 1.0) / (2.0 * ((math_pow_f64(x, 2.0) + x) + 1.0))) - ((x - 1.0) / (2.0 * ((math_pow_f64(x, 2.0) - x) + 1.0)))); }
+$fn: x_206_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((0.0 - (1.0 / 2.0)) / ((math_pow_f64(x, 2.0) + x) + 1.0)) + ((1.0 / 2.0) / ((math_pow_f64(x, 2.0) - x) + 1.0))); }
+$fn: x_207_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / 2.0) / ((math_pow_f64(x, 2.0) + x) + 1.0)) + ((1.0 / 2.0) / ((math_pow_f64(x, 2.0) - x) + 1.0))); }
+$fn: x_208_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((0.0 - (3.0 / 2.0)) / (x - 1.0)) + ((4.0 / 5.0) / (x - 2.0))) + (((7.0 * x) - 1.0) / (10.0 * (math_pow_f64(x, 2.0) + 1.0)))); }
+$fn: x_209_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((0.0 - 1.0) / x) + ((1.0 / 2.0) / (x - 1.0))) + ((x - 1.0) / (2.0 * (math_pow_f64(x, 2.0) + 1.0)))); }
+$fn: x_210_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / 3.0) / (x - 1.0)) - ((x + 2.0) / (3.0 * ((math_pow_f64(x, 2.0) + x) + 1.0)))); }
+$fn: x_211_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / 13.0) / (x + 2.0)) - ((x - 15.0) / (13.0 * (math_pow_f64(x, 2.0) + 9.0)))); }
+$fn: x_212_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((0.0 - (x + 2.0)) / (5.0 * ((math_pow_f64(x, 2.0) + (2.0 * x)) + 5.0))) + ((1.0 / 5.0) / x)); }
+$fn: x_213_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / (x - 1.0)) - (1.0 / (x + 1.0))) - (2.0 / (math_pow_f64(x, 2.0) + 1.0))); }
+$fn: x_214_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / 8.0) / (math_pow_f64(x, 2.0) + 1.0)) - ((1.0 / 8.0) / (math_pow_f64(x, 2.0) + 9.0))); }
+$fn: x_215_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((3.0 / 5.0) / (x - 1.0)) + (((2.0 * x) + 7.0) / (5.0 * (math_pow_f64(x, 2.0) + 4.0)))); }
+$fn: x_216_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((0.0 - (1.0 / 2.0)) / (math_pow_f64(x, 2.0) + 1.0)) + ((1.0 / 4.0) / (x - 1.0))) - ((1.0 / 4.0) / (x + 1.0))); }
+$fn: x_217_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((0.0 - (x - 1.0)) / (3.0 * (math_pow_f64(x, 2.0) + 1.0))) + (((4.0 * x) - 1.0) / (3.0 * (math_pow_f64(x, 2.0) + 4.0)))); }
+$fn: x_219_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / x) - (x / (math_pow_f64(x, 2.0) + 1.0))) - (x / math_pow_f64((math_pow_f64(x, 2.0) + 1.0), 2.0))); }
+$fn: x_221_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (math_pow_f64(x, 2.0) + 1.0)) - (1.0 / math_pow_f64((math_pow_f64(x, 2.0) + 1.0), 2.0))); }
+$fn: x_222_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((1.0 / 4.0) / (x - 1.0)) - ((x + 1.0) / (4.0 * (math_pow_f64(x, 2.0) + 1.0)))) - ((x + 1.0) / (2.0 * math_pow_f64((math_pow_f64(x, 2.0) + 1.0), 2.0)))); }
+$fn: x_224_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((4.0 * x) + 3.0) / (math_pow_f64(x, 2.0) + 1.0)) - (((2.0 * x) + 2.0) / math_pow_f64((math_pow_f64(x, 2.0) + 1.0), 2.0))); }
+$fn: x_227_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / x) - ((x + 1.0) / ((math_pow_f64(x, 2.0) + x) + 1.0))) - ((x + 1.0) / math_pow_f64(((math_pow_f64(x, 2.0) + x) + 1.0), 2.0))); }
+$fn: x_228_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / ((math_pow_f64(x, 2.0) + x) + 1.0)); }
+$fn: x_229_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((0.0 - (1.0 / 9.0)) / (math_pow_f64(x, 2.0) + 1.0)) + ((1.0 / 3.0) / math_pow_f64((math_pow_f64(x, 2.0) + 1.0), 2.0))) + ((1.0 / 9.0) / (math_pow_f64(x, 2.0) + 4.0))); }
+$fn: x_230_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((0.0 - (x + 2.0)) / (25.0 * (math_pow_f64(x, 2.0) + 1.0))) - ((x + 2.0) / (5.0 * math_pow_f64((math_pow_f64(x, 2.0) + 1.0), 2.0)))) + ((1.0 / 25.0) / (x - 2.0))); }
+$fn: x_231_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((0.0 - 2.0) / (math_pow_f64(x, 2.0) + 1.0)) + (1.0 / math_pow_f64((math_pow_f64(x, 2.0) + 1.0), 2.0))) + (2.0 / (math_pow_f64(x, 2.0) + 2.0))) + (1.0 / math_pow_f64((math_pow_f64(x, 2.0) + 2.0), 2.0))); }
+$fn: x_232_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 + ((x - 5.0) / ((math_pow_f64(x, 2.0) + x) + 2.0))) - ((x - 8.0) / math_pow_f64(((math_pow_f64(x, 2.0) + x) + 2.0), 2.0))); }
+$fn: x_233_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / math_pow_f64(x, 2.0)) - (1.0 / (math_pow_f64(x, 2.0) + 1.0))) - (1.0 / math_pow_f64((math_pow_f64(x, 2.0) + 1.0), 2.0))); }
+$fn: x_234_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / (math_pow_f64(x, 2.0) + 1.0)) - (2.0 / math_pow_f64((math_pow_f64(x, 2.0) + 1.0), 2.0))) + (2.0 / math_pow_f64((math_pow_f64(x, 2.0) + 1.0), 3.0))); }
+$fn: x_237_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (x - (x / (math_pow_f64(x, 2.0) + 1.0))); }
+$fn: x_238_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((x + 4.0) - (4.0 / (x - 1.0))) + (15.0 / (x - 2.0))); }
+$fn: x_239_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((math_pow_f64(x, 2.0) + 1.0) + ((1.0 / 2.0) / (x - 1.0))) - ((1.0 / 2.0) / (x + 1.0))); }
+$fn: x_240_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((x + 2.0) - (2.0 / x)) + (7.0 / (x - 1.0))); }
+$fn: x_241_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((math_pow_f64(x, 3.0) + (2.0 * math_pow_f64(x, 2.0))) + (4.0 * x)) + 8.0) + (17.0 / (x - 2.0))); }
+$fn: x_242_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((x + 2.0) + (3.0 / (x - 1.0))) + (1.0 / math_pow_f64((x - 1.0), 2.0))); }
+$fn: x_243_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((math_pow_f64(x, 3.0) + x) + ((1.0 / 2.0) / (x - 1.0))) + ((1.0 / 2.0) / (x + 1.0))); }
+$fn: x_244_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((5.0 * x) + 4.0) + (1.0 / x)) - (((3.0 * x) + 2.0) / (math_pow_f64(x, 2.0) + 1.0))); }
+$fn: x_245_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((x + 1.0) + (1.0 / (x - 1.0))); }
+$fn: x_246_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((x + 3.0) - (1.0 / (x - 1.0))) + (8.0 / (x - 2.0))); }
+$fn: x_247_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 - (1.0 / x)) + (3.0 / (x - 1.0))); }
+$fn: x_248_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 - (2.0 / (math_pow_f64(x, 2.0) + 1.0))) + (1.0 / math_pow_f64((math_pow_f64(x, 2.0) + 1.0), 2.0))); }
+$fn: x_249_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (x + (1.0 / (x - 1.0))); }
+$fn: x_250_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 1.0; }
+$fn: x_251_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((x + 3.0) + ((15.0 / 2.0) / (x - 1.0))) - (((5.0 * x) + 1.0) / (2.0 * (math_pow_f64(x, 2.0) + 1.0)))); }
+$fn: x_252_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((((math_pow_f64(x, 3.0) + (6.0 * math_pow_f64(x, 2.0))) + (25.0 * x)) + 90.0) + ((1.0 / 2.0) / (x - 1.0))) - (64.0 / (x - 2.0))) + ((729.0 / 2.0) / (x - 3.0))); }
+$fn: x_254_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / 3.0) / (x + 1.0)) - ((x - 2.0) / (3.0 * ((math_pow_f64(x, 2.0) - x) + 1.0)))); }
+$fn: x_257_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / 3.0) / (x - 1.0)) - ((x - 1.0) / (3.0 * ((math_pow_f64(x, 2.0) + x) + 1.0)))); }
+$fn: x_258_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / 3.0) * ((1.0 / (x - 1.0)) + (((2.0 * x) + 1.0) / ((math_pow_f64(x, 2.0) + x) + 1.0)))); }
+$fn: x_259_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / 3.0) * ((1.0 / (x + 1.0)) + (((2.0 * x) - 1.0) / ((math_pow_f64(x, 2.0) - x) + 1.0)))); }
+$fn: x_260_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((0.0 - (1.0 / 3.0)) / (x + 1.0)) + ((x + 1.0) / (3.0 * ((math_pow_f64(x, 2.0) - x) + 1.0)))); }
+$fn: x_261_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((x + math_sqrt_f64(2.0)) / ((2.0 * math_sqrt_f64(2.0)) * ((math_pow_f64(x, 2.0) + (math_sqrt_f64(2.0) * x)) + 1.0))) - ((x - math_sqrt_f64(2.0)) / ((2.0 * math_sqrt_f64(2.0)) * ((math_pow_f64(x, 2.0) - (math_sqrt_f64(2.0) * x)) + 1.0)))); }
+$fn: x_262_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (2.0 * math_sqrt_f64(2.0))) * ((1.0 / ((math_pow_f64(x, 2.0) - (math_sqrt_f64(2.0) * x)) + 1.0)) - (1.0 / ((math_pow_f64(x, 2.0) + (math_sqrt_f64(2.0) * x)) + 1.0)))); }
+$fn: x_263_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (2.0 * math_sqrt_f64(2.0))) * ((x / ((math_pow_f64(x, 2.0) - (math_sqrt_f64(2.0) * x)) + 1.0)) - (x / ((math_pow_f64(x, 2.0) + (math_sqrt_f64(2.0) * x)) + 1.0)))); }
+$fn: x_264_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / 4.0) * ((((2.0 * x) - math_sqrt_f64(2.0)) / ((math_pow_f64(x, 2.0) - (math_sqrt_f64(2.0) * x)) + 1.0)) + (((2.0 * x) + math_sqrt_f64(2.0)) / ((math_pow_f64(x, 2.0) + (math_sqrt_f64(2.0) * x)) + 1.0)))); }
+$fn: x_265_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / ((2.0 * math_sqrt_f64(2.0)) * math_pow_f64(p[0], 3.0))) * (((x + (math_sqrt_f64(2.0) * p[0])) / ((math_pow_f64(x, 2.0) + ((math_sqrt_f64(2.0) * p[0]) * x)) + math_pow_f64(p[0], 2.0))) - ((x - (math_sqrt_f64(2.0) * p[0])) / ((math_pow_f64(x, 2.0) - ((math_sqrt_f64(2.0) * p[0]) * x)) + math_pow_f64(p[0], 2.0))))); }
+$fn: x_266_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / 2.0) * (((x + 1.0) / ((math_pow_f64(x, 2.0) + x) + 1.0)) - ((x - 1.0) / ((math_pow_f64(x, 2.0) - x) + 1.0)))); }
+$fn: x_267_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((x + 2.0) / (8.0 * ((math_pow_f64(x, 2.0) + (2.0 * x)) + 2.0))) - ((x - 2.0) / (8.0 * ((math_pow_f64(x, 2.0) - (2.0 * x)) + 2.0)))); }
+$fn: x_268_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((x + (2.0 * p[0])) / ((8.0 * math_pow_f64(p[0], 3.0)) * ((math_pow_f64(x, 2.0) + ((2.0 * p[0]) * x)) + (2.0 * math_pow_f64(p[0], 2.0))))) - ((x - (2.0 * p[0])) / ((8.0 * math_pow_f64(p[0], 3.0)) * ((math_pow_f64(x, 2.0) - ((2.0 * p[0]) * x)) + (2.0 * math_pow_f64(p[0], 2.0)))))); }
+$fn: x_269_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((1.0 / 6.0) * ((1.0 / (x - 1.0)) - (1.0 / (x + 1.0)))) - ((x + 2.0) / (6.0 * ((math_pow_f64(x, 2.0) + x) + 1.0)))) + ((x - 2.0) / (6.0 * ((math_pow_f64(x, 2.0) - x) + 1.0)))); }
+$fn: x_270_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / (3.0 * (math_pow_f64(x, 2.0) + 1.0))) + ((2.0 - (math_sqrt_f64(3.0) * x)) / (6.0 * ((math_pow_f64(x, 2.0) - (math_sqrt_f64(3.0) * x)) + 1.0)))) + ((2.0 + (math_sqrt_f64(3.0) * x)) / (6.0 * ((math_pow_f64(x, 2.0) + (math_sqrt_f64(3.0) * x)) + 1.0)))); }
+$fn: x_271_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((1.0 / (8.0 * (x - 1.0))) - (1.0 / (8.0 * (x + 1.0)))) - (1.0 / (4.0 * (math_pow_f64(x, 2.0) + 1.0)))) + ((x - math_sqrt_f64(2.0)) / ((4.0 * math_sqrt_f64(2.0)) * ((math_pow_f64(x, 2.0) - (math_sqrt_f64(2.0) * x)) + 1.0)))) - ((x + math_sqrt_f64(2.0)) / ((4.0 * math_sqrt_f64(2.0)) * ((math_pow_f64(x, 2.0) + (math_sqrt_f64(2.0) * x)) + 1.0)))); }
+$fn: x_294_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (math_pow_f64(math_sin_f64(x), 2.0) * math_pow_f64(math_cos_f64(x), 2.0))) * (math_pow_f64(p[2], 2.0) + (math_pow_f64(p[0], 2.0) * p[1]))); }
+$fn: x_314_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_ln_f64(math_abs_f64((x - p[0]))); }
+$fn: x_315_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (0.0 - math_ln_f64(math_abs_f64((p[0] - x)))); }
+$fn: x_316_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / p[0]) * math_ln_f64(math_abs_f64(((p[0] * x) + p[1])))); }
+$fn: x_317_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((0.0 - 1.0) / (x - p[0])); }
+$fn: x_318_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((0.0 - 1.0) / (2.0 * math_pow_f64((x - p[0]), 2.0))); }
+$fn: x_319_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[1] * x) + (((p[1] * p[0]) + p[2]) * math_ln_f64(math_abs_f64((x - p[0]))))); }
+$fn: x_320_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_ln_f64(math_abs_f64((x - p[0]))) - (p[0] / (x - p[0]))); }
+$fn: x_321_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((math_pow_f64(x, 2.0) / 2.0) + (p[0] * x)) + (math_pow_f64(p[0], 2.0) * math_ln_f64(math_abs_f64((x - p[0]))))); }
+$fn: x_322_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / p[0]) * math_ln_f64(math_abs_f64((x / (x + p[0]))))); }
+$fn: x_323_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (p[0] - p[1])) * math_ln_f64(math_abs_f64(((x - p[0]) / (x - p[1]))))); }
+$fn: x_324_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((p[0] * math_ln_f64(math_abs_f64((x - p[0])))) - (p[1] * math_ln_f64(math_abs_f64((x - p[1]))))) / (p[0] - p[1])); }
+$fn: x_325_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (2.0 * p[0])) * math_ln_f64(math_abs_f64(((x - p[0]) / (x + p[0]))))); }
+$fn: x_326_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (2.0 * p[0])) * math_ln_f64(math_abs_f64(((p[0] + x) / (p[0] - x))))); }
+$fn: x_327_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / 2.0) * math_ln_f64(math_abs_f64((math_pow_f64(x, 2.0) - math_pow_f64(p[0], 2.0))))); }
+$fn: x_328_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / math_pow_f64(p[0], 2.0)) * math_ln_f64(math_abs_f64((x / (x - p[0]))))) - (1.0 / (p[0] * (x - p[0])))); }
+$fn: x_329_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / math_pow_f64(p[0], 2.0)) * math_ln_f64(math_abs_f64(((x - p[0]) / x)))) + (1.0 / (p[0] * x))); }
+$fn: x_330_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((math_ln_f64(math_abs_f64(x)) / (p[0] * p[1])) + (math_ln_f64(math_abs_f64((x - p[0]))) / (p[0] * (p[0] - p[1])))) + (math_ln_f64(math_abs_f64((x - p[1]))) / (p[1] * (p[1] - p[0])))); }
+$fn: x_331_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / 2.0) * math_ln_f64(math_abs_f64(((math_pow_f64(x, 2.0) - 1.0) / math_pow_f64(x, 2.0))))); }
+$fn: x_332_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (2.0 * math_pow_f64(p[0], 2.0))) * math_ln_f64(math_abs_f64(((math_pow_f64(x, 2.0) - math_pow_f64(p[0], 2.0)) / math_pow_f64(x, 2.0))))); }
+$fn: x_333_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((0.0 - (1.0 / math_pow_f64((p[0] - p[1]), 2.0))) * ((1.0 / (x - p[0])) + (1.0 / (x - p[1])))) - ((2.0 / math_pow_f64((p[0] - p[1]), 3.0)) * math_ln_f64(math_abs_f64(((x - p[0]) / (x - p[1])))))); }
+$fn: x_334_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / p[0]) * math_atan_f64((x / p[0]))); }
+$fn: x_335_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / 2.0) * math_ln_f64((math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0)))); }
+$fn: x_336_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((2.0 / math_sqrt_f64(((4.0 * p[1]) - math_pow_f64(p[0], 2.0)))) * math_atan_f64((((2.0 * x) + p[0]) / math_sqrt_f64(((4.0 * p[1]) - math_pow_f64(p[0], 2.0)))))); }
+$fn: x_337_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((p[2] / 2.0) * math_ln_f64(((math_pow_f64(x, 2.0) + (p[0] * x)) + p[1]))) + ((((2.0 * p[3]) - (p[2] * p[0])) / math_sqrt_f64(((4.0 * p[1]) - math_pow_f64(p[0], 2.0)))) * math_atan_f64((((2.0 * x) + p[0]) / math_sqrt_f64(((4.0 * p[1]) - math_pow_f64(p[0], 2.0))))))); }
+$fn: x_338_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_atan_f64(x); }
+$fn: x_339_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_atan_f64((x + 1.0)); }
+$fn: x_340_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / 2.0) * math_atan_f64((x / 2.0))); }
+$fn: x_341_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / math_sqrt_f64(p[0])) * math_atan_f64((math_sqrt_f64(p[0]) * x))); }
+$fn: x_342_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / 2.0) * math_atan_f64(((x - 1.0) / 2.0))); }
+$fn: x_343_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_ln_f64(((math_pow_f64(x, 2.0) + (3.0 * x)) + 5.0)); }
+$fn: x_344_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / 2.0) * math_ln_f64(((math_pow_f64(x, 2.0) + x) + 1.0))) - ((1.0 / math_sqrt_f64(3.0)) * math_atan_f64((((2.0 * x) + 1.0) / math_sqrt_f64(3.0))))); }
+$fn: x_345_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (x - (p[0] * math_atan_f64((x / p[0])))); }
+$fn: x_346_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (2.0 * math_pow_f64(p[0], 2.0))) * math_ln_f64((math_pow_f64(x, 2.0) / (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))))); }
+$fn: x_347_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((0.0 - 1.0) / (math_pow_f64(p[0], 2.0) * x)) - ((1.0 / math_pow_f64(p[0], 3.0)) * math_atan_f64((x / p[0])))); }
+$fn: x_348_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (math_pow_f64(p[1], 2.0) + math_pow_f64(p[0], 2.0))) * ((math_ln_f64(math_abs_f64((x - p[1]))) - ((1.0 / 2.0) * math_ln_f64((math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))))) - ((p[1] / p[0]) * math_atan_f64((x / p[0]))))); }
+$fn: x_349_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (math_pow_f64(p[1], 2.0) - math_pow_f64(p[0], 2.0))) * (((1.0 / p[0]) * math_atan_f64((x / p[0]))) - ((1.0 / p[1]) * math_atan_f64((x / p[1]))))); }
+$fn: x_350_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (math_pow_f64(p[0], 2.0) - math_pow_f64(p[1], 2.0))) * ((p[0] * math_atan_f64((x / p[0]))) - (p[1] * math_atan_f64((x / p[1]))))); }
+$fn: x_351_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / math_sqrt_f64((math_pow_f64(p[0], 2.0) - (4.0 * p[1])))) * math_ln_f64(math_abs_f64(((((2.0 * x) + p[0]) - math_sqrt_f64((math_pow_f64(p[0], 2.0) - (4.0 * p[1])))) / (((2.0 * x) + p[0]) + math_sqrt_f64((math_pow_f64(p[0], 2.0) - (4.0 * p[1])))))))); }
+$fn: x_352_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((0.0 - 2.0) / ((2.0 * x) + p[0])); }
+$fn: x_353_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((x / ((2.0 * math_pow_f64(p[0], 2.0)) * (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0)))) + ((1.0 / (2.0 * math_pow_f64(p[0], 3.0))) * math_atan_f64((x / p[0])))); }
+$fn: x_354_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((x / ((4.0 * math_pow_f64(p[0], 2.0)) * math_pow_f64((math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0)), 2.0))) + ((3.0 * x) / ((8.0 * math_pow_f64(p[0], 4.0)) * (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))))) + ((3.0 / (8.0 * math_pow_f64(p[0], 5.0))) * math_atan_f64((x / p[0])))); }
+$fn: x_355_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((x / ((6.0 * math_pow_f64(p[0], 2.0)) * math_pow_f64((math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0)), 3.0))) + ((5.0 * x) / ((24.0 * math_pow_f64(p[0], 4.0)) * math_pow_f64((math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0)), 2.0)))) + ((5.0 * x) / ((16.0 * math_pow_f64(p[0], 6.0)) * (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))))) + ((5.0 / (16.0 * math_pow_f64(p[0], 7.0))) * math_atan_f64((x / p[0])))); }
+$fn: x_356_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((0.0 - 1.0) / (2.0 * (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0)))); }
+$fn: x_357_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((0.0 - 1.0) / (4.0 * math_pow_f64((math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0)), 2.0))); }
+$fn: x_358_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((0.0 - x) / (2.0 * (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0)))) + ((1.0 / (2.0 * p[0])) * math_atan_f64((x / p[0])))); }
+$fn: x_359_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((0.0 - x) / (4.0 * math_pow_f64((math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0)), 2.0))) + (x / ((8.0 * math_pow_f64(p[0], 2.0)) * (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))))) + ((1.0 / (8.0 * math_pow_f64(p[0], 3.0))) * math_atan_f64((x / p[0])))); }
+$fn: x_360_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((0.0 - x) / ((2.0 * math_pow_f64(p[0], 2.0)) * (math_pow_f64(x, 2.0) - math_pow_f64(p[0], 2.0)))) - ((1.0 / (4.0 * math_pow_f64(p[0], 3.0))) * math_ln_f64(math_abs_f64(((x - p[0]) / (x + p[0])))))); }
+$fn: x_361_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((0.0 - x) / (2.0 * (math_pow_f64(x, 2.0) - math_pow_f64(p[0], 2.0)))) + ((1.0 / (4.0 * p[0])) * math_ln_f64(math_abs_f64(((x - p[0]) / (x + p[0])))))); }
+$fn: x_362_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((1.0 / math_pow_f64(p[0], 4.0)) * math_ln_f64(math_abs_f64(x))) - ((1.0 / (2.0 * math_pow_f64(p[0], 4.0))) * math_ln_f64((math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))))) + (1.0 / ((2.0 * math_pow_f64(p[0], 2.0)) * (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))))); }
+$fn: x_363_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((x / (2.0 * (math_pow_f64(x, 2.0) + 1.0))) + ((1.0 / 2.0) * math_atan_f64(x))); }
+$fn: x_364_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((x / (4.0 * math_pow_f64((math_pow_f64(x, 2.0) + 1.0), 2.0))) + ((3.0 * x) / (8.0 * (math_pow_f64(x, 2.0) + 1.0)))) + ((3.0 / 8.0) * math_atan_f64(x))); }
+$fn: x_365_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((2.0 * x) + p[0]) / (((4.0 * p[1]) - math_pow_f64(p[0], 2.0)) * ((math_pow_f64(x, 2.0) + (p[0] * x)) + p[1]))) + ((4.0 / math_pow_f64(((4.0 * p[1]) - math_pow_f64(p[0], 2.0)), 1.5)) * math_atan_f64((((2.0 * x) + p[0]) / math_sqrt_f64(((4.0 * p[1]) - math_pow_f64(p[0], 2.0))))))); }
+$fn: x_366_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((1.0 / 3.0) * math_ln_f64(math_abs_f64((x - 1.0)))) - ((1.0 / 6.0) * math_ln_f64(((math_pow_f64(x, 2.0) + x) + 1.0)))) - ((1.0 / math_sqrt_f64(3.0)) * math_atan_f64((((2.0 * x) + 1.0) / math_sqrt_f64(3.0))))); }
+$fn: x_367_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((1.0 / 3.0) * math_ln_f64(math_abs_f64((x + 1.0)))) - ((1.0 / 6.0) * math_ln_f64(((math_pow_f64(x, 2.0) - x) + 1.0)))) + ((1.0 / math_sqrt_f64(3.0)) * math_atan_f64((((2.0 * x) - 1.0) / math_sqrt_f64(3.0))))); }
+$fn: x_368_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((0.0 - (1.0 / 3.0)) * math_ln_f64(math_abs_f64((x + 1.0)))) + ((1.0 / 6.0) * math_ln_f64(((math_pow_f64(x, 2.0) - x) + 1.0)))) + ((1.0 / math_sqrt_f64(3.0)) * math_atan_f64((((2.0 * x) - 1.0) / math_sqrt_f64(3.0))))); }
+$fn: x_369_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / 3.0) * math_ln_f64(math_abs_f64((math_pow_f64(x, 3.0) + math_pow_f64(p[0], 3.0))))); }
+$fn: x_370_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / 5.0) * math_ln_f64(math_abs_f64((math_pow_f64(x, 5.0) + math_pow_f64(p[0], 5.0))))); }
+$fn: x_371_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (6.0 * math_pow_f64(p[0], 2.0))) * (((2.0 * math_ln_f64(math_abs_f64((x + p[0])))) - math_ln_f64(((math_pow_f64(x, 2.0) - (p[0] * x)) + math_pow_f64(p[0], 2.0)))) + ((2.0 * math_sqrt_f64(3.0)) * math_atan_f64((((2.0 * x) - p[0]) / (math_sqrt_f64(3.0) * p[0])))))); }
+$fn: x_372_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (6.0 * math_pow_f64(p[0], 2.0))) * (((2.0 * math_ln_f64(math_abs_f64((x - p[0])))) - math_ln_f64(((math_pow_f64(x, 2.0) + (p[0] * x)) + math_pow_f64(p[0], 2.0)))) - ((2.0 * math_sqrt_f64(3.0)) * math_atan_f64((((2.0 * x) + p[0]) / (math_sqrt_f64(3.0) * p[0])))))); }
+$fn: x_373_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / (4.0 * math_pow_f64(p[0], 3.0))) * math_ln_f64(math_abs_f64(((x - p[0]) / (x + p[0]))))) - ((1.0 / (2.0 * math_pow_f64(p[0], 3.0))) * math_atan_f64((x / p[0])))); }
+$fn: x_374_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / ((4.0 * math_sqrt_f64(2.0)) * math_pow_f64(p[0], 3.0))) * math_ln_f64((((math_pow_f64(x, 2.0) + ((math_sqrt_f64(2.0) * p[0]) * x)) + math_pow_f64(p[0], 2.0)) / ((math_pow_f64(x, 2.0) - ((math_sqrt_f64(2.0) * p[0]) * x)) + math_pow_f64(p[0], 2.0))))) + ((1.0 / ((2.0 * math_sqrt_f64(2.0)) * math_pow_f64(p[0], 3.0))) * (math_atan_f64((((math_sqrt_f64(2.0) * x) / p[0]) + 1.0)) + math_atan_f64((((math_sqrt_f64(2.0) * x) / p[0]) - 1.0))))); }
+$fn: x_375_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / ((4.0 * math_sqrt_f64(2.0)) * p[0])) * math_ln_f64((((math_pow_f64(x, 2.0) - ((math_sqrt_f64(2.0) * p[0]) * x)) + math_pow_f64(p[0], 2.0)) / ((math_pow_f64(x, 2.0) + ((math_sqrt_f64(2.0) * p[0]) * x)) + math_pow_f64(p[0], 2.0))))) + ((1.0 / ((2.0 * math_sqrt_f64(2.0)) * p[0])) * (math_atan_f64((((math_sqrt_f64(2.0) * x) / p[0]) + 1.0)) + math_atan_f64((((math_sqrt_f64(2.0) * x) / p[0]) - 1.0))))); }
+$fn: x_376_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (2.0 * math_pow_f64(p[0], 2.0))) * math_atan_f64((math_pow_f64(x, 2.0) / math_pow_f64(p[0], 2.0)))); }
+$fn: x_377_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / 4.0) * math_ln_f64((math_pow_f64(x, 4.0) + math_pow_f64(p[0], 4.0)))); }
+$fn: x_378_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (4.0 * math_pow_f64(p[0], 2.0))) * math_ln_f64(math_abs_f64(((math_pow_f64(x, 2.0) - math_pow_f64(p[0], 2.0)) / (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0)))))); }
+$fn: x_379_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / 4.0) * math_ln_f64(math_abs_f64((math_pow_f64(x, 4.0) - math_pow_f64(p[0], 4.0))))); }
+$fn: x_380_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / 4.0) * math_ln_f64((((math_pow_f64(x, 2.0) + x) + 1.0) / ((math_pow_f64(x, 2.0) - x) + 1.0)))) + ((1.0 / (2.0 * math_sqrt_f64(3.0))) * (math_atan_f64((((2.0 * x) + 1.0) / math_sqrt_f64(3.0))) + math_atan_f64((((2.0 * x) - 1.0) / math_sqrt_f64(3.0)))))); }
+$fn: x_381_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / (4.0 * math_sqrt_f64(2.0))) * math_ln_f64((((math_pow_f64(x, 2.0) + (math_sqrt_f64(2.0) * x)) + 1.0) / ((math_pow_f64(x, 2.0) - (math_sqrt_f64(2.0) * x)) + 1.0)))) + ((1.0 / (2.0 * math_sqrt_f64(2.0))) * (math_atan_f64(((math_sqrt_f64(2.0) * x) + 1.0)) + math_atan_f64(((math_sqrt_f64(2.0) * x) - 1.0))))); }
+$fn: x_382_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((1.0 / 6.0) * math_ln_f64(math_abs_f64(((x - 1.0) / (x + 1.0))))) + ((1.0 / 12.0) * math_ln_f64((((math_pow_f64(x, 2.0) - x) + 1.0) / ((math_pow_f64(x, 2.0) + x) + 1.0))))) - ((math_sqrt_f64(3.0) / 6.0) * (math_atan_f64((((2.0 * x) + 1.0) / math_sqrt_f64(3.0))) + math_atan_f64((((2.0 * x) - 1.0) / math_sqrt_f64(3.0)))))); }
+$fn: x_383_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (MATH_PI / (2.0 * p[0])); }
+$fn: x_384_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (MATH_PI / p[0]); }
+$fn: x_386_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((3.0 * MATH_PI) / 16.0); }
+$fn: x_387_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((MATH_PI / x) / math_sin_f64((MATH_PI / x))); }
+$fn: x_388_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (MATH_PI / (x * math_sin_f64(((MATH_PI * p[0]) / x)))); }
+$fn: x_389_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (MATH_PI / math_sin_f64((MATH_PI * x))); }
+$fn: x_391_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((MATH_PI * math_pow_f64(p[0], (x - 1.0))) / math_sin_f64((MATH_PI * x))); }
+$fn: x_392_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (MATH_PI / (2.0 * math_sqrt_f64(2.0))); }
+$fn: x_394_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((2.0 * MATH_PI) / (3.0 * math_sqrt_f64(3.0))); }
+$fn: x_396_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (MATH_PI / 3.0); }
+$fn: x_397_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((MATH_PI / 5.0) / math_sin_f64((MATH_PI / 5.0))); }
+$fn: x_398_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((MATH_PI / 5.0) / math_sin_f64(((3.0 * MATH_PI) / 5.0))); }
+$fn: x_399_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (MATH_PI / (((2.0 * p[0]) * p[1]) * (p[0] + p[1]))); }
+$fn: x_400_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (MATH_PI / (2.0 * (p[0] + p[1]))); }
+$fn: x_401_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((2.0 * MATH_PI) / math_sqrt_f64(((4.0 * p[1]) - math_pow_f64(p[0], 2.0)))); }
+$fn: x_402_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (MATH_PI / (math_sqrt_f64(2.0) * math_pow_f64(p[0], 3.0))); }
+$fn: x_403_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (MATH_PI / (math_sqrt_f64(2.0) * p[0])); }
+$fn: x_404_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (MATH_PI / 2.0); }
+$fn: x_405_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((2.0 * MATH_PI) / 3.0); }
+$fn: x_407_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (MATH_PI / 4.0); }
+$fn: x_408_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_ln_f64(2.0); }
+$fn: x_409_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_ln_f64(2.0) / 2.0); }
+$fn: x_410_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (MATH_PI / (3.0 * math_sqrt_f64(3.0))); }
+$fn: x_411_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_ln_f64(2.0) / 3.0) + (MATH_PI / (3.0 * math_sqrt_f64(3.0)))); }
+$fn: x_412_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((MATH_PI + (2.0 * math_ln_f64((1.0 + math_sqrt_f64(2.0))))) / (4.0 * math_sqrt_f64(2.0))); }
+$fn: x_413_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((gs_psi_1(((p[0] + 1.0) / 2.0)) - gs_psi_1((p[0] / 2.0))) / 2.0); }
+$fn: x_414_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((gs_gamma_1(p[0]) * gs_gamma_1(p[1])) / gs_gamma_1((p[0] + p[1]))); }
+$fn: x_415_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((MATH_PI / p[0]) * math_exp_f64(((0.0 - p[0]) * math_abs_f64(x)))); }
+$fn: x_416_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (MATH_PI * math_exp_f64(((0.0 - p[0]) * x))); }
+$fn: x_417_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((MATH_PI / (2.0 * math_pow_f64(p[0], 3.0))) * (1.0 + (p[0] * x))) * math_exp_f64(((0.0 - p[0]) * x))); }
+$fn: x_421_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 0.0; }
+$fn: x_423_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[0] * math_exp_f64((p[1] * x))) * fs[0](x)); }
+$fn: x_424_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64(((0.0 - p[0]) * x)) * fs[0](x)); }
+$fn: x_425_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 - math_exp_f64(((0.0 - p[0]) * x))) / p[0]) * fs[0](x)); }
+$fn: x_426_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((math_exp_f64(((0.0 - p[0]) * x)) - math_exp_f64(((0.0 - p[1]) * x))) / (p[1] - p[0])) * fs[0](x)); }
+$fn: x_427_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((p[1] * math_exp_f64(((0.0 - p[1]) * x))) - (p[0] * math_exp_f64(((0.0 - p[0]) * x)))) / (p[1] - p[0])) * fs[0](x)); }
+$fn: x_428_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((1.0 / (p[0] * p[1])) - (math_exp_f64(((0.0 - p[0]) * x)) / (p[0] * (p[1] - p[0])))) - (math_exp_f64(((0.0 - p[1]) * x)) / (p[1] * (p[0] - p[1])))) * fs[0](x)); }
+$fn: x_429_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((x * math_exp_f64((p[0] * x))) * fs[0](x)); }
+$fn: x_430_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((math_pow_f64(x, 2.0) * math_exp_f64((p[0] * x))) / 2.0) * fs[0](x)); }
+$fn: x_431_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((x * math_exp_f64(((0.0 - p[0]) * x))) * fs[0](x)); }
+$fn: x_432_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 - (p[0] * x)) * math_exp_f64(((0.0 - p[0]) * x))) * fs[0](x)); }
+$fn: x_433_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((p[0] * x) - 1.0) + math_exp_f64(((0.0 - p[0]) * x))) / math_pow_f64(p[0], 2.0)) * fs[0](x)); }
+$fn: x_434_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 - ((1.0 + (p[0] * x)) * math_exp_f64(((0.0 - p[0]) * x)))) / math_pow_f64(p[0], 2.0)) * fs[0](x)); }
+$fn: x_435_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((math_exp_f64(((0.0 - p[1]) * x)) - ((1.0 - ((p[1] - p[0]) * x)) * math_exp_f64(((0.0 - p[0]) * x)))) / math_pow_f64((p[1] - p[0]), 2.0)) * fs[0](x)); }
+$fn: x_436_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (x * fs[0](x)); }
+$fn: x_437_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_pow_f64(x, 2.0) / 2.0) * fs[0](x)); }
+$fn: x_438_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_sinh_f64((p[0] * x)) / p[0]) * fs[0](x)); }
+$fn: x_439_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_cosh_f64((p[0] * x)) * fs[0](x)); }
+$fn: x_441_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((p[2] - p[0]) * math_exp_f64(((0.0 - p[0]) * x))) - ((p[2] - p[1]) * math_exp_f64(((0.0 - p[1]) * x)))) / (p[1] - p[0])) * fs[0](x)); }
+$fn: x_443_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_sin_f64((p[0] * x)) / p[0]) * fs[0](x)); }
+$fn: x_444_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_cos_f64((p[0] * x)) * fs[0](x)); }
+$fn: x_445_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((math_exp_f64(((0.0 - p[0]) * x)) * math_sin_f64((p[1] * x))) / p[1]) * fs[0](x)); }
+$fn: x_446_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_exp_f64(((0.0 - p[0]) * x)) * math_cos_f64((p[1] * x))) * fs[0](x)); }
+$fn: x_447_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_exp_f64(((0.0 - p[0]) * x)) * ((p[1] * math_cos_f64((p[3] * x))) + (((p[2] - (p[1] * p[0])) / p[3]) * math_sin_f64((p[3] * x))))) * fs[0](x)); }
+$fn: x_448_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 - math_cos_f64((p[0] * x))) / math_pow_f64(p[0], 2.0)) * fs[0](x)); }
+$fn: x_449_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((p[0] * x) - math_sin_f64((p[0] * x))) / math_pow_f64(p[0], 3.0)) * fs[0](x)); }
+$fn: x_450_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / (math_pow_f64(p[0], 2.0) + math_pow_f64(p[1], 2.0))) * (1.0 - (math_exp_f64(((0.0 - p[0]) * x)) * (math_cos_f64((p[1] * x)) + ((p[0] / p[1]) * math_sin_f64((p[1] * x))))))) * fs[0](x)); }
+$fn: x_451_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((p[1] * math_sin_f64((p[0] * x))) - (p[0] * math_sin_f64((p[1] * x)))) / ((p[0] * p[1]) * (math_pow_f64(p[1], 2.0) - math_pow_f64(p[0], 2.0)))) * fs[0](x)); }
+$fn: x_452_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((math_cos_f64((p[0] * x)) - math_cos_f64((p[1] * x))) / (math_pow_f64(p[1], 2.0) - math_pow_f64(p[0], 2.0))) * fs[0](x)); }
+$fn: x_453_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((p[1] * math_sin_f64((p[1] * x))) - (p[0] * math_sin_f64((p[0] * x)))) / (math_pow_f64(p[1], 2.0) - math_pow_f64(p[0], 2.0))) * fs[0](x)); }
+$fn: x_454_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((math_sin_f64((p[0] * x)) - ((p[0] * x) * math_cos_f64((p[0] * x)))) / (2.0 * math_pow_f64(p[0], 3.0))) * fs[0](x)); }
+$fn: x_455_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((x * math_sin_f64((p[0] * x))) / (2.0 * p[0])) * fs[0](x)); }
+$fn: x_456_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((math_sin_f64((p[0] * x)) + ((p[0] * x) * math_cos_f64((p[0] * x)))) / (2.0 * p[0])) * fs[0](x)); }
+$fn: x_457_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((x * math_cos_f64((p[0] * x))) * fs[0](x)); }
+$fn: x_458_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((math_exp_f64(((0.0 - p[0]) * x)) * (math_sin_f64((p[1] * x)) - ((p[1] * x) * math_cos_f64((p[1] * x))))) / (2.0 * math_pow_f64(p[1], 3.0))) * fs[0](x)); }
+$fn: x_460_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((math_sin_f64((p[0] * x)) * math_cosh_f64((p[0] * x))) - (math_cos_f64((p[0] * x)) * math_sinh_f64((p[0] * x)))) / (4.0 * math_pow_f64(p[0], 3.0))) * fs[0](x)); }
+$fn: x_461_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((math_sin_f64((p[0] * x)) * math_sinh_f64((p[0] * x))) / (2.0 * math_pow_f64(p[0], 2.0))) * fs[0](x)); }
+$fn: x_462_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((p[0] / math_sqrt_f64((1.0 - math_pow_f64(p[1], 2.0)))) * math_exp_f64((((0.0 - p[1]) * p[0]) * x))) * math_sin_f64(((p[0] * math_sqrt_f64((1.0 - math_pow_f64(p[1], 2.0)))) * x))) * fs[0](x)); }
+$fn: x_463_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 - ((math_exp_f64((((0.0 - p[1]) * p[0]) * x)) / math_sqrt_f64((1.0 - math_pow_f64(p[1], 2.0)))) * math_sin_f64((((p[0] * math_sqrt_f64((1.0 - math_pow_f64(p[1], 2.0)))) * x) + math_acos_f64(p[1]))))) * fs[0](x)); }
+$fn: x_464_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((math_pow_f64(p[0], 2.0) * x) * math_exp_f64(((0.0 - p[0]) * x))) * fs[0](x)); }
+$fn: x_465_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((p[0] / (2.0 * math_sqrt_f64((math_pow_f64(p[1], 2.0) - 1.0)))) * (math_exp_f64(((((0.0 - p[1]) + math_sqrt_f64((math_pow_f64(p[1], 2.0) - 1.0))) * p[0]) * x)) - math_exp_f64(((((0.0 - p[1]) - math_sqrt_f64((math_pow_f64(p[1], 2.0) - 1.0))) * p[0]) * x)))) * fs[0](x)); }
+$fn: x_492_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((x * (1.0 - math_pow_f64(p[0], 2.0))) / ((x - p[0]) * (1.0 - (p[0] * x)))); }
+$fn: x_546_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((0.0 - 1.0) + (4.0 / (2.0 - x))); }
+$fn: x_547_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 + ((12.0 * x) / ((math_pow_f64(x, 2.0) - (6.0 * x)) + 12.0))); }
+$fn: x_548_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (2.0 - (4.0 / (2.0 + x))); }
+$fn: x_549_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((3.0 / 2.0) * ((1.0 / (math_sqrt_f64(3.0) - x)) - (1.0 / (math_sqrt_f64(3.0) + x)))); }
+$fn: x_550_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (3.0 - (8.0 / (4.0 + x))); }
+$fn: x_556_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((6.0 * x) + (3.0 * math_pow_f64(x, 2.0))) / ((6.0 + (6.0 * x)) + math_pow_f64(x, 2.0))); }
+$fn: x_558_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((15.0 * x) - math_pow_f64(x, 3.0)) / (15.0 - (6.0 * math_pow_f64(x, 2.0)))); }
+$fn: x_559_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((60.0 * x) - (7.0 * math_pow_f64(x, 3.0))) / (60.0 + (3.0 * math_pow_f64(x, 2.0)))); }
+$fn: x_560_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((12.0 - (5.0 * math_pow_f64(x, 2.0))) / (12.0 + math_pow_f64(x, 2.0))); }
+$fn: x_561_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((15.0 * x) + (4.0 * math_pow_f64(x, 3.0))) / (15.0 + (9.0 * math_pow_f64(x, 2.0)))); }
+$fn: x_564_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / 2.0) / (x - 1.0)) - ((1.0 / 2.0) / (x + 1.0))); }
+$fn: x_565_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / 2.0) / (x - 1.0)) + ((1.0 / 2.0) / (x + 1.0))); }
+$fn: x_568_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((1.0 / 4.0) / (x - 1.0)) + ((1.0 / 4.0) / math_pow_f64((x - 1.0), 2.0))) - ((1.0 / 4.0) / (x + 1.0))) + ((1.0 / 4.0) / math_pow_f64((x + 1.0), 2.0))); }
+$fn: x_569_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((((3.0 / 16.0) / (x - 1.0)) - ((3.0 / 16.0) / math_pow_f64((x - 1.0), 2.0))) + ((1.0 / 8.0) / math_pow_f64((x - 1.0), 3.0))) - ((3.0 / 16.0) / (x + 1.0))) - ((3.0 / 16.0) / math_pow_f64((x + 1.0), 2.0))) - ((1.0 / 8.0) / math_pow_f64((x + 1.0), 3.0))); }
+$fn: x_570_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((0.0 - (1.0 / 16.0)) / math_pow_f64((x - 1.0), 2.0)) + ((1.0 / 8.0) / math_pow_f64((x - 1.0), 3.0))) + ((1.0 / 16.0) / math_pow_f64((x + 1.0), 2.0))) + ((1.0 / 8.0) / math_pow_f64((x + 1.0), 3.0))); }
+$fn: x_571_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((((0.0 - (1.0 / 16.0)) / (x - 1.0)) + ((1.0 / 16.0) / math_pow_f64((x - 1.0), 2.0))) + ((1.0 / 8.0) / math_pow_f64((x - 1.0), 3.0))) + ((1.0 / 16.0) / (x + 1.0))) + ((1.0 / 16.0) / math_pow_f64((x + 1.0), 2.0))) - ((1.0 / 8.0) / math_pow_f64((x + 1.0), 3.0))); }
+$fn: x_572_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((((((0.0 - (5.0 / 32.0)) / (x - 1.0)) + ((5.0 / 32.0) / math_pow_f64((x - 1.0), 2.0))) - ((1.0 / 8.0) / math_pow_f64((x - 1.0), 3.0))) + ((1.0 / 16.0) / math_pow_f64((x - 1.0), 4.0))) + ((5.0 / 32.0) / (x + 1.0))) + ((5.0 / 32.0) / math_pow_f64((x + 1.0), 2.0))) + ((1.0 / 8.0) / math_pow_f64((x + 1.0), 3.0))) + ((1.0 / 16.0) / math_pow_f64((x + 1.0), 4.0))); }
+$fn: x_573_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((((1.0 / 32.0) / math_pow_f64((x - 1.0), 2.0)) - ((1.0 / 16.0) / math_pow_f64((x - 1.0), 3.0))) + ((1.0 / 16.0) / math_pow_f64((x - 1.0), 4.0))) - ((1.0 / 32.0) / math_pow_f64((x + 1.0), 2.0))) - ((1.0 / 16.0) / math_pow_f64((x + 1.0), 3.0))) - ((1.0 / 16.0) / math_pow_f64((x + 1.0), 4.0))); }
+$fn: x_574_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((((1.0 / 32.0) / (x - 1.0)) - ((1.0 / 32.0) / math_pow_f64((x - 1.0), 2.0))) + ((1.0 / 16.0) / math_pow_f64((x - 1.0), 4.0))) - ((1.0 / 32.0) / (x + 1.0))) - ((1.0 / 32.0) / math_pow_f64((x + 1.0), 2.0))) + ((1.0 / 16.0) / math_pow_f64((x + 1.0), 4.0))); }
+$fn: x_575_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((0.0 - 1.0) / x) + (1.0 / (x - 1.0))); }
+$fn: x_580_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((3.0 / x) + (2.0 / math_pow_f64(x, 2.0))) + (1.0 / math_pow_f64(x, 3.0))) - (3.0 / (x - 1.0))) + (1.0 / math_pow_f64((x - 1.0), 2.0))); }
+$fn: x_581_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((((0.0 - 3.0) / x) - (1.0 / math_pow_f64(x, 2.0))) + (3.0 / (x - 1.0))) - (2.0 / math_pow_f64((x - 1.0), 2.0))) + (1.0 / math_pow_f64((x - 1.0), 3.0))); }
+$fn: x_582_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((((0.0 - 6.0) / x) - (3.0 / math_pow_f64(x, 2.0))) - (1.0 / math_pow_f64(x, 3.0))) + (6.0 / (x - 1.0))) - (3.0 / math_pow_f64((x - 1.0), 2.0))) + (1.0 / math_pow_f64((x - 1.0), 3.0))); }
+$fn: x_583_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((0.0 - (1.0 / 4.0)) / (x - 1.0)) - ((1.0 / 2.0) / math_pow_f64((x - 1.0), 2.0))) + ((1.0 / 4.0) / (x - 3.0))); }
+$fn: x_584_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((0.0 - (1.0 / 8.0)) / (x - 1.0)) + ((1.0 / 8.0) / (x - 3.0))) - ((1.0 / 4.0) / math_pow_f64((x - 3.0), 2.0))) + ((1.0 / 2.0) / math_pow_f64((x - 3.0), 3.0))); }
+$fn: x_585_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((1.0 / 4.0) / (x - 1.0)) + ((1.0 / 4.0) / math_pow_f64((x - 1.0), 2.0))) - ((1.0 / 4.0) / (x - 3.0))) + ((1.0 / 4.0) / math_pow_f64((x - 3.0), 2.0))); }
+$fn: x_586_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((((3.0 / 16.0) / (x - 1.0)) + ((1.0 / 4.0) / math_pow_f64((x - 1.0), 2.0))) + ((1.0 / 4.0) / math_pow_f64((x - 1.0), 3.0))) - ((3.0 / 16.0) / (x - 3.0))) + ((1.0 / 8.0) / math_pow_f64((x - 3.0), 2.0))); }
+$fn: x_588_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 - (1.0 / (math_pow_f64(x, 2.0) + 1.0))); }
+$fn: x_590_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_pow_f64(x, 2.0) - 1.0) + (1.0 / (math_pow_f64(x, 2.0) + 1.0))); }
+$fn: x_594_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((x / (math_pow_f64(x, 2.0) + 1.0)) - (x / math_pow_f64((math_pow_f64(x, 2.0) + 1.0), 2.0))); }
+$fn: x_598_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / math_pow_f64((math_pow_f64(x, 2.0) + 1.0), 2.0)) - (1.0 / math_pow_f64((math_pow_f64(x, 2.0) + 1.0), 3.0))); }
+$fn: x_599_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((x / math_pow_f64((math_pow_f64(x, 2.0) + 1.0), 2.0)) - (x / math_pow_f64((math_pow_f64(x, 2.0) + 1.0), 3.0))); }
+$fn: x_600_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / (math_pow_f64(x, 2.0) + 1.0)) - (2.0 / math_pow_f64((math_pow_f64(x, 2.0) + 1.0), 2.0))) + (1.0 / math_pow_f64((math_pow_f64(x, 2.0) + 1.0), 3.0))); }
+$fn: x_603_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((1.0 / 20.0) / (x - 1.0)) - ((1.0 / 20.0) / (x + 1.0))) - ((1.0 / 6.0) / (math_pow_f64(x, 2.0) + 1.0))) + ((1.0 / 15.0) / (math_pow_f64(x, 2.0) + 4.0))); }
+$fn: x_604_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((((1.0 / 12.0) / (x - 1.0)) - ((1.0 / 12.0) / (x + 1.0))) - ((1.0 / 2.0) / (math_pow_f64(x, 2.0) + 1.0))) - (((2.0 * x) + 1.0) / (6.0 * ((math_pow_f64(x, 2.0) + x) + 1.0)))) + (((2.0 * x) - 1.0) / (6.0 * ((math_pow_f64(x, 2.0) - x) + 1.0)))); }
+$fn: x_608_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / math_pow_f64((x + p[0]), 2.0)) * ((1.0 / x) + (1.0 / p[0]))); }
+$fn: x_609_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / math_pow_f64((x - p[0]), 2.0)) * ((1.0 / p[0]) - (1.0 / x))); }
+$fn: x_610_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (x + p[0])) * ((1.0 / x) + (1.0 / p[0]))); }
+$fn: x_611_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / ((2.0 * math_pow_f64(p[0], 2.0)) * x)) - (1.0 / (math_pow_f64(p[0], 2.0) * (x + p[0])))) + (1.0 / ((2.0 * math_pow_f64(p[0], 2.0)) * (x + (2.0 * p[0]))))); }
+$fn: x_614_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((p[0] * p[1]) * p[2]) * (((math_exp_f64(((0.0 - p[0]) * x)) / ((p[1] - p[0]) * (p[2] - p[0]))) + (math_exp_f64(((0.0 - p[1]) * x)) / ((p[0] - p[1]) * (p[2] - p[1])))) + (math_exp_f64(((0.0 - p[2]) * x)) / ((p[0] - p[2]) * (p[1] - p[2]))))) * fs[0](x)); }
+$fn: x_615_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((math_pow_f64(p[2], 2.0) * x) * math_exp_f64(((0.0 - p[2]) * x))) * fs[0](x)) * (p[0] - (2.0 * p[1]))); }
+$fn: x_616_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((((math_pow_f64(p[2], 3.0) * math_pow_f64(x, 2.0)) * math_exp_f64(((0.0 - p[2]) * x))) / 2.0) * fs[0](x)) * (p[0] - (3.0 * p[1]))); }
+$fn: x_13_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(k=0..deg P) (P^(k)(r) / k!) / (x - r)**(m - k)", var: "x" }; }
+$fn: x_14_d() -> PfracText { $ret PfracText { kind: 7, text: "1/(2*i*a) * (1/(x - i*a) - 1/(x + i*a))", var: "x" }; }
+$fn: x_15_d() -> PfracText { $ret PfracText { kind: 7, text: "(1/2) * (1/(x - i*a) + 1/(x + i*a))", var: "x" }; }
+$fn: x_23_d() -> PfracText { $ret PfracText { kind: 7, text: "(1/n) * sum_(k=0..n-1) omega**k / (x - omega**k)", var: "x" }; }
+$fn: x_24_d() -> PfracText { $ret PfracText { kind: 7, text: "-(1/n) * sum_(k=0..n-1) zeta_k / (x - zeta_k)", var: "x" }; }
+$fn: x_29_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(k=0..n-1) a**k * x**(n-1-k) + a**n / (x - a)", var: "x" }; }
+$fn: x_33_d() -> PfracText { $ret PfracText { kind: 7, text: "A * t**(m - 1) / (m - 1)! * e**(r*t) * H(t)", var: "x" }; }
+$fn: x_35_d() -> PfracText { $ret PfracText { kind: 7, text: "A * C(n + k - 1, k - 1) * p**n * u[n]", var: "x" }; }
+$fn: x_36_d() -> PfracText { $ret PfracText { kind: 7, text: "-A * p**n * u[-n - 1]", var: "x" }; }
+$fn: x_37_d() -> PfracText { $ret PfracText { kind: 7, text: "1/z + sum_(n=1..inf) 2*z / (z**2 - n**2)", var: "z" }; }
+$fn: x_38_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) 2*z / ((n + 1/2)**2 - z**2)", var: "z" }; }
+$fn: x_39_d() -> PfracText { $ret PfracText { kind: 7, text: "1/z + sum_(n=1..inf) (-1)**n * 2*z / (z**2 - n**2)", var: "z" }; }
+$fn: x_40_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (-1)**n * (2*n + 1) / ((n + 1/2)**2 - z**2)", var: "z" }; }
+$fn: x_41_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=-inf..inf) 1 / (z - n)**2", var: "z" }; }
+$fn: x_42_d() -> PfracText { $ret PfracText { kind: 7, text: "1/z + sum_(n=1..inf) 2*z / (z**2 + n**2*pi**2)", var: "z" }; }
+$fn: x_43_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (1/(n + 1) - 1/(z + n))", var: "z" }; }
+$fn: x_45_d() -> PfracText { $ret PfracText { kind: 7, text: "(1/k) * (1/(n*...*(n+k-1)) - 1/((n+1)*...*(n+k)))", var: "x" }; }
+$fn: x_46_d() -> PfracText { $ret PfracText { kind: 7, text: "u/p + v/q (Egyptian / Farey splitting)", var: "x" }; }
+$fn: x_47_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(k=1..n) (v_k * w_k^T) / (s - lambda_k)", var: "x" }; }
+$fn: x_48_d() -> PfracText { $ret PfracText { kind: 7, text: "already Leinartas-reduced (2 independent hyperplanes)", var: "x" }; }
+$fn: x_49_d() -> PfracText { $ret PfracText { kind: 7, text: "requires algebraic identity or Groebner/Leinartas reduction", var: "x" }; }
+$fn: x_133_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(k=1..m) (-1)**(m-k) / ((a - b)**(m-k+1) * (x - a)**k) + (-1)**m / ((a - b)**m * (x - b))", var: "x" }; }
+$fn: x_134_d() -> PfracText { $ret PfracText { kind: 7, text: "-sum_(k=1..m) 1/(a**(m-k+1)*x**k) + 1/(a**m*(x - a))", var: "x" }; }
+$fn: x_135_d() -> PfracText { $ret PfracText { kind: 7, text: "(-1)**m/(a**m*x) + sum_(k=1..m) (-1)**(m-k)/(a**(m-k+1)*(x - a)**k)", var: "x" }; }
+$fn: x_136_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(k=0..n) C(n, k)*a**(n-k) / (x - a)**(m-k)", var: "x" }; }
+$fn: x_137_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(k=m..n) C(n, k)*a**(n-k)*(x - a)**(k-m) + sum_(k=0..m-1) C(n, k)*a**(n-k)/(x - a)**(m-k)", var: "x" }; }
+$fn: x_138_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(k=0..deg P) (P^(k)(r)/k!) * (x - r)**(k-m) (terms with k >= m form the polynomial part)", var: "x" }; }
+$fn: x_139_d() -> PfracText { $ret PfracText { kind: 7, text: "already a single partial fraction term (m >= 1)", var: "x" }; }
+$fn: x_140_d() -> PfracText { $ret PfracText { kind: 7, text: "(1/(2*i*a))*(1/(x - i*a) - 1/(x + i*a))", var: "x" }; }
+$fn: x_141_d() -> PfracText { $ret PfracText { kind: 7, text: "(1/2)*(1/(x - i*a) + 1/(x + i*a))", var: "x" }; }
+$fn: x_272_d() -> PfracText { $ret PfracText { kind: 7, text: "(1/n)*sum_(k=0..n-1) omega**k/(x - omega**k)", var: "x" }; }
+$fn: x_273_d() -> PfracText { $ret PfracText { kind: 7, text: "(1/n)*sum_(k=0..n-1) omega**(k*(m+1))/(x - omega**k)", var: "x" }; }
+$fn: x_274_d() -> PfracText { $ret PfracText { kind: 7, text: "-(1/n)*sum_(k=0..n-1) zeta_k/(x - zeta_k)", var: "x" }; }
+$fn: x_275_d() -> PfracText { $ret PfracText { kind: 7, text: "-(1/n)*sum_(k=0..n-1) zeta_k**(m+1)/(x - zeta_k)", var: "x" }; }
+$fn: x_276_d() -> PfracText { $ret PfracText { kind: 7, text: "(1/(n*a**(n-1)))*sum_(k=0..n-1) omega**k/(x - a*omega**k)", var: "x" }; }
+$fn: x_277_d() -> PfracText { $ret PfracText { kind: 7, text: "(1/n)/(x - 1) + (2/n)*sum_(k=1..(n-1)/2) (cos(2*pi*k/n)*x - 1)/(x**2 - 2*cos(2*pi*k/n)*x + 1)", var: "x" }; }
+$fn: x_278_d() -> PfracText { $ret PfracText { kind: 7, text: "(1/n)/(x - 1) - (1/n)/(x + 1) + (2/n)*sum_(k=1..n/2-1) (cos(2*pi*k/n)*x - 1)/(x**2 - 2*cos(2*pi*k/n)*x + 1)", var: "x" }; }
+$fn: x_279_d() -> PfracText { $ret PfracText { kind: 7, text: "(1/n)/(x + 1) - (2/n)*sum_(k=0..(n-3)/2) (cos(pi*(2k+1)/n)*x - 1)/(x**2 - 2*cos(pi*(2k+1)/n)*x + 1)", var: "x" }; }
+$fn: x_280_d() -> PfracText { $ret PfracText { kind: 7, text: "-(2/n)*sum_(k=0..n/2-1) (cos(pi*(2k+1)/n)*x - 1)/(x**2 - 2*cos(pi*(2k+1)/n)*x + 1)", var: "x" }; }
+$fn: x_281_d() -> PfracText { $ret PfracText { kind: 7, text: "prod_(d|n) Phi_d(x) (cyclotomic polynomials, irreducible over Q); 1/(x**n - 1) over Q has one term per divisor d of n with denominator Phi_d", var: "x" }; }
+$fn: x_282_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(k=0..n-1) 1/(x - omega**k)", var: "x" }; }
+$fn: x_283_d() -> PfracText { $ret PfracText { kind: 7, text: "residue 1/n at x = 1 (Q'(1) = n); residue at omega**k is omega**k/n", var: "x" }; }
+$fn: x_284_d() -> PfracText { $ret PfracText { kind: 7, text: "1/z + sum_(n=1..inf) 2*z/(z**2 - n**2) = lim_(N->inf) sum_(n=-N..N) 1/(z - n), z not in Z", var: "z" }; }
+$fn: x_285_d() -> PfracText { $ret PfracText { kind: 7, text: "1/z + sum_(n=1..inf) (-1)**n * 2*z/(z**2 - n**2) = sum_(n=-inf..inf) (-1)**n/(z - n), z not in Z", var: "z" }; }
+$fn: x_286_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=1..inf) 2*z/((n - 1/2)**2 - z**2), z not in Z + 1/2", var: "z" }; }
+$fn: x_287_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=1..inf) (-1)**(n-1)*(2*n - 1)/((n - 1/2)**2 - z**2), z not in Z + 1/2", var: "z" }; }
+$fn: x_288_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=-inf..inf) 1/(z - n)**2 (absolutely convergent), z not in Z", var: "z" }; }
+$fn: x_289_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=-inf..inf) 1/(z - n - 1/2)**2, z not in Z + 1/2", var: "z" }; }
+$fn: x_290_d() -> PfracText { $ret PfracText { kind: 7, text: "1/z - 2*sum_(k=1..inf) zeta(2k)*z**(2k-1), 0 < |z| < 1", var: "x" }; }
+$fn: x_291_d() -> PfracText { $ret PfracText { kind: 7, text: "1/z + 2*sum_(k=1..inf) (1 - 2**(1-2k))*zeta(2k)*z**(2k-1), 0 < |z| < 1", var: "x" }; }
+$fn: x_292_d() -> PfracText { $ret PfracText { kind: 7, text: "2*sum_(k=1..inf) (2**(2k) - 1)*zeta(2k)*z**(2k-1), |z| < 1/2", var: "x" }; }
+$fn: x_293_d() -> PfracText { $ret PfracText { kind: 7, text: "tan(z) + cot(z) = 2/sin(2*z)", var: "z" }; }
+$fn: x_295_d() -> PfracText { $ret PfracText { kind: 7, text: "1/z + sum_(n=1..inf) 2*z/(z**2 + n**2*pi**2), z not in i*pi*Z", var: "z" }; }
+$fn: x_296_d() -> PfracText { $ret PfracText { kind: 7, text: "1/z + sum_(n=1..inf) (-1)**n * 2*z/(z**2 + n**2*pi**2), z not in i*pi*Z", var: "z" }; }
+$fn: x_297_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=1..inf) 2*z/(z**2 + (n - 1/2)**2*pi**2), z not in i*pi*(Z + 1/2)", var: "z" }; }
+$fn: x_298_d() -> PfracText { $ret PfracText { kind: 7, text: "pi*sum_(n=1..inf) (-1)**(n-1)*(2*n - 1)/(z**2 + (n - 1/2)**2*pi**2), z not in i*pi*(Z + 1/2)", var: "z" }; }
+$fn: x_299_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=-inf..inf) 1/(z + i*n*pi)**2", var: "z" }; }
+$fn: x_300_d() -> PfracText { $ret PfracText { kind: 7, text: "1/z - 1/2 + sum_(n=1..inf) 2*z/(z**2 + 4*n**2*pi**2), z not in 2*pi*i*Z", var: "z" }; }
+$fn: x_301_d() -> PfracText { $ret PfracText { kind: 7, text: "1/2 - sum_(n=1..inf) 2*z/(z**2 + (2*n - 1)**2*pi**2), z not in i*pi*(2Z + 1)", var: "z" }; }
+$fn: x_302_d() -> PfracText { $ret PfracText { kind: 7, text: "1 - z/2 + sum_(n=1..inf) 2*z**2/(z**2 + 4*n**2*pi**2), |z| < 2*pi", var: "x" }; }
+$fn: x_303_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (-1)**n/(n!*(z + n)) + integral(1..inf) t**(z-1)*e**(-t) dt (entire part), poles at z = -n with residue (-1)**n/n!", var: "z" }; }
+$fn: x_304_d() -> PfracText { $ret PfracText { kind: 7, text: "-gamma_E + sum_(n=0..inf) (1/(n + 1) - 1/(z + n)), z not in {0, -1, -2, ...}", var: "z" }; }
+$fn: x_305_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) 1/(z + n)**2, z not in {0, -1, -2, ...}", var: "z" }; }
+$fn: x_306_d() -> PfracText { $ret PfracText { kind: 7, text: "(-1)**(m+1)*m!*sum_(n=0..inf) 1/(z + n)**(m+1), m >= 1", var: "z" }; }
+$fn: x_307_d() -> PfracText { $ret PfracText { kind: 7, text: "pi*cot(pi*z) (reflection, z not in Z)", var: "z" }; }
+$fn: x_308_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (-1)**n*C(y - 1, n)/(x + n), x not in {0, -1, ...}, residue at x = -n is (-1)**n*C(y-1, n)", var: "x" }; }
+$fn: x_309_d() -> PfracText { $ret PfracText { kind: 7, text: "n!/(x*(x + 1)*...*(x + n)) = sum_(k=0..n) (-1)**k*C(n, k)/(x + k)", var: "x" }; }
+$fn: x_310_d() -> PfracText { $ret PfracText { kind: 7, text: "entire; no poles; Weierstrass product z*e**(gamma_E*z)*prod_(n>=1) (1 + z/n)*e**(-z/n)", var: "z" }; }
+$fn: x_311_d() -> PfracText { $ret PfracText { kind: 7, text: "pi/sin(pi*z) = sum_(n=-inf..inf) (-1)**n/(z - n)", var: "z" }; }
+$fn: x_312_d() -> PfracText { $ret PfracText { kind: 7, text: "(psi(b) - psi(a))/(b - a) (a, b not in {0, -1, ...})", var: "x" }; }
+$fn: x_313_d() -> PfracText { $ret PfracText { kind: 7, text: "psi'(a) (a > 0)", var: "x" }; }
+$fn: x_385_d() -> PfracText { $ret PfracText { kind: 7, text: "pi*(2n - 2)!/(2**(2n-2)*((n - 1)!)**2*a**(2n-1))", var: "x" }; }
+$fn: x_418_d() -> PfracText { $ret PfracText { kind: 7, text: "(pi/(b**2 - a**2))*(e**(-a*k)/a - e**(-b*k)/b), k >= 0", var: "x" }; }
+$fn: x_419_d() -> PfracText { $ret PfracText { kind: 7, text: "2*pi*i/(z_1 - z_2)", var: "x" }; }
+$fn: x_420_d() -> PfracText { $ret PfracText { kind: 7, text: "i*pi*e**(i*k*a)", var: "x" }; }
+$fn: x_422_d() -> PfracText { $ret PfracText { kind: 7, text: "2*pi*i*sum_(Im r > 0) Res(P/Q, r)", var: "x" }; }
+$fn: x_466_d() -> PfracText { $ret PfracText { kind: 7, text: "(p**n) * u[n]", var: "x" }; }
+$fn: x_468_d() -> PfracText { $ret PfracText { kind: 7, text: "(1) * u[n]", var: "x" }; }
+$fn: x_469_d() -> PfracText { $ret PfracText { kind: 7, text: "(n*p**(n-1)) * u[n]", var: "x" }; }
+$fn: x_470_d() -> PfracText { $ret PfracText { kind: 7, text: "((n + 1)*p**n) * u[n]", var: "x" }; }
+$fn: x_471_d() -> PfracText { $ret PfracText { kind: 7, text: "(n) * u[n]", var: "x" }; }
+$fn: x_472_d() -> PfracText { $ret PfracText { kind: 7, text: "(n**2) * u[n]", var: "x" }; }
+$fn: x_473_d() -> PfracText { $ret PfracText { kind: 7, text: "(n*(n - 1)/2*p**(n-2)) * u[n]", var: "x" }; }
+$fn: x_474_d() -> PfracText { $ret PfracText { kind: 7, text: "((p**n - q**n)/(p - q)) * u[n]", var: "x" }; }
+$fn: x_475_d() -> PfracText { $ret PfracText { kind: 7, text: "((p**(n+1) - q**(n+1))/(p - q)) * u[n]", var: "x" }; }
+$fn: x_476_d() -> PfracText { $ret PfracText { kind: 7, text: "(cos(w*n)) * u[n]", var: "x" }; }
+$fn: x_477_d() -> PfracText { $ret PfracText { kind: 7, text: "(sin(w*n)) * u[n]", var: "x" }; }
+$fn: x_478_d() -> PfracText { $ret PfracText { kind: 7, text: "(p**n*cos(w*n)) * u[n]", var: "x" }; }
+$fn: x_479_d() -> PfracText { $ret PfracText { kind: 7, text: "(p**n*sin(w*n)) * u[n]", var: "x" }; }
+$fn: x_480_d() -> PfracText { $ret PfracText { kind: 7, text: "(p**n*sin((n + 1)*w)/sin(w)) * u[n]", var: "x" }; }
+$fn: x_481_d() -> PfracText { $ret PfracText { kind: 7, text: "(p**n - q**n) * u[n]", var: "x" }; }
+$fn: x_482_d() -> PfracText { $ret PfracText { kind: 7, text: "((a**n - (-a)**n)/(2*a)) * u[n]", var: "x" }; }
+$fn: x_483_d() -> PfracText { $ret PfracText { kind: 7, text: "((a**n + (-a)**n)/2) * u[n]", var: "x" }; }
+$fn: x_484_d() -> PfracText { $ret PfracText { kind: 7, text: "((1 - p**(n+1))/(1 - p)) * u[n]", var: "x" }; }
+$fn: x_485_d() -> PfracText { $ret PfracText { kind: 7, text: "((-1)**n) * u[n]", var: "x" }; }
+$fn: x_486_d() -> PfracText { $ret PfracText { kind: 7, text: "(n*(n + 1)/2) * u[n]", var: "x" }; }
+$fn: x_487_d() -> PfracText { $ret PfracText { kind: 7, text: "-p**n * u[-n - 1]", var: "x" }; }
+$fn: x_489_d() -> PfracText { $ret PfracText { kind: 7, text: "-n*p**(n-1) * u[-n - 1]", var: "x" }; }
+$fn: x_490_d() -> PfracText { $ret PfracText { kind: 7, text: "q**n*u[n] - p**n*u[-n - 1]", var: "x" }; }
+$fn: x_491_d() -> PfracText { $ret PfracText { kind: 7, text: "p**n*u[n] - q**n*u[-n - 1]", var: "x" }; }
+$fn: x_493_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (1) * x**n", var: "x" }; }
+$fn: x_494_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (a**n) * x**n", var: "x" }; }
+$fn: x_495_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) ((-1)**n) * x**n", var: "x" }; }
+$fn: x_496_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (n) * x**n", var: "x" }; }
+$fn: x_497_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (n*a**n) * x**n", var: "x" }; }
+$fn: x_498_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) ((n + 1)*a**n) * x**n", var: "x" }; }
+$fn: x_499_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (n**2) * x**n", var: "x" }; }
+$fn: x_500_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (n**3) * x**n", var: "x" }; }
+$fn: x_501_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) ((n + 1)*(n + 2)/2) * x**n", var: "x" }; }
+$fn: x_502_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) ((n + 1)**2) * x**n", var: "x" }; }
+$fn: x_503_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) ((1 + (-1)**n)/2) * x**n", var: "x" }; }
+$fn: x_504_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) ((1 - (-1)**n)/2) * x**n", var: "x" }; }
+$fn: x_505_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) ((n + 1)*(n + 2)*(n + 3)/6) * x**n", var: "x" }; }
+$fn: x_506_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) ((a**(n+1) - 1)/(a - 1)) * x**n", var: "x" }; }
+$fn: x_507_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) ((a**(n+1) - b**(n+1))/(a - b)) * x**n", var: "x" }; }
+$fn: x_508_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (2**(n+1) - 1) * x**n", var: "x" }; }
+$fn: x_509_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (cos(n*w)) * x**n", var: "x" }; }
+$fn: x_510_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (sin(n*w)) * x**n", var: "x" }; }
+$fn: x_511_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (sin((n + 1)*w)/sin(w)) * x**n", var: "x" }; }
+$fn: x_512_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (round((n + 3)**2/12)) * x**n", var: "x" }; }
+$fn: x_513_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) ((((1 + sqrt(5))/2)**n - ((1 - sqrt(5))/2)**n)/sqrt(5)) * x**n", var: "x" }; }
+$fn: x_514_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) ((((1 + sqrt(5))/2)**(n+1) - ((1 - sqrt(5))/2)**(n+1))/sqrt(5)) * x**n", var: "x" }; }
+$fn: x_515_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (((1 + sqrt(5))/2)**n + ((1 - sqrt(5))/2)**n) * x**n", var: "x" }; }
+$fn: x_516_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (((1 + sqrt(2))**n - (1 - sqrt(2))**n)/(2*sqrt(2))) * x**n", var: "x" }; }
+$fn: x_517_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) ((1 + sqrt(2))**n + (1 - sqrt(2))**n) * x**n", var: "x" }; }
+$fn: x_518_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) ((2**n - (-1)**n)/3) * x**n", var: "x" }; }
+$fn: x_519_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (2**n + (-1)**n) * x**n", var: "x" }; }
+$fn: x_520_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (((2 + sqrt(3))**n - (2 - sqrt(3))**n)/(2*sqrt(3))) * x**n", var: "x" }; }
+$fn: x_521_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (((((1 + sqrt(5))/2)**n - ((1 - sqrt(5))/2)**n)/sqrt(5))**2) * x**n", var: "x" }; }
+$fn: x_522_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (n*(((1 + sqrt(5))/2)**n - ((1 - sqrt(5))/2)**n)/sqrt(5)) * x**n", var: "x" }; }
+$fn: x_524_d() -> PfracText { $ret PfracText { kind: 7, text: "T_n = sum_(k=1..3) r_k**(n+1)/(3*r_k**2 - 2*r_k - 1), r_k the roots of z**3 = z**2 + z + 1 (T_0 = 0, T_1 = T_2 = 1, dominant root 1.8392867552...)", var: "x" }; }
+$fn: x_526_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (2**n - 1) * x**n", var: "x" }; }
+$fn: x_527_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (3**(n+1) - 2**(n+1)) * x**n", var: "x" }; }
+$fn: x_528_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) ((2/sqrt(3))*sin(2*pi*(n + 1)/3)) * x**n", var: "x" }; }
+$fn: x_529_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) ((2/sqrt(3))*sin(pi*(n + 1)/3)) * x**n", var: "x" }; }
+$fn: x_530_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (cos(pi*n/2)) * x**n", var: "x" }; }
+$fn: x_531_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) ((1 + 2*cos(2*pi*n/3))/3) * x**n", var: "x" }; }
+$fn: x_532_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) ((1 + (-1)**n + 2*cos(pi*n/2))/4) * x**n", var: "x" }; }
+$fn: x_533_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (2**(n+2) - n - 3) * x**n", var: "x" }; }
+$fn: x_534_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) ((2*n + 3 + (-1)**n)/4) * x**n", var: "x" }; }
+$fn: x_535_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) ((7*3**n + 3*(-2)**n)/5) * x**n", var: "x" }; }
+$fn: x_536_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (2*n + 1) * x**n", var: "x" }; }
+$fn: x_537_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n=0..inf) (4*3**n - 2**n) * x**n", var: "x" }; }
+$fn: x_538_d() -> PfracText { $ret PfracText { kind: 7, text: "(-1)**m*r**(-m)*sum_(n>=0) C(n + m - 1, m - 1)*(x/r)**n, |x| < |r|", var: "x" }; }
+$fn: x_539_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n>=0) r**n/x**(n+1)", var: "x" }; }
+$fn: x_540_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n>=0) C(n + m - 1, m - 1)*r**n/x**(n+m)", var: "x" }; }
+$fn: x_541_d() -> PfracText { $ret PfracText { kind: 7, text: "-1/x - sum_(n>=0) x**n", var: "x" }; }
+$fn: x_542_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n>=2) x**(-n)", var: "x" }; }
+$fn: x_543_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n>=0) (1 - 2**(-(n+1)))*x**n", var: "x" }; }
+$fn: x_544_d() -> PfracText { $ret PfracText { kind: 7, text: "-sum_(n>=0) x**(-(n+1)) - sum_(n>=0) x**n/2**(n+1)", var: "x" }; }
+$fn: x_545_d() -> PfracText { $ret PfracText { kind: 7, text: "sum_(n>=1) (2**n - 1)*x**(-(n+1))", var: "x" }; }
+$fn: x_551_d() -> PfracText { $ret PfracText { kind: 7, text: "(2 + x)/(2 - x), error ~ x**3/12", var: "x" }; }
+$fn: x_552_d() -> PfracText { $ret PfracText { kind: 7, text: "(x**2 + 6*x + 12)/(x**2 - 6*x + 12) = 1 + 12*x/(x**2 - 6*x + 12), error ~ x**5/720", var: "x" }; }
+$fn: x_553_d() -> PfracText { $ret PfracText { kind: 7, text: "(x**3 + 12*x**2 + 60*x + 120)/(-x**3 + 12*x**2 - 60*x + 120), error O(x**7)", var: "x" }; }
+$fn: x_554_d() -> PfracText { $ret PfracText { kind: 7, text: "P_(LM)(x)/P_(ML)(-x) with P_(LM)(x) = sum_(k=0..L) (L + M - k)!*L!/((L + M)!*k!*(L - k)!) * x**k", var: "x" }; }
+$fn: x_555_d() -> PfracText { $ret PfracText { kind: 7, text: "2*x/(2 + x) = 2 - 4/(2 + x)", var: "x" }; }
+$fn: x_557_d() -> PfracText { $ret PfracText { kind: 7, text: "3*x/(3 - x**2) = (3/2)*(1/(sqrt(3) - x) - 1/(sqrt(3) + x))", var: "x" }; }
+$fn: x_563_d() -> PfracText { $ret PfracText { kind: 7, text: "1/(1 - x) exactly for M >= 1 (rational function is its own Pade approximant)", var: "x" }; }
+$fn: x_605_d() -> PfracText { $ret PfracText { kind: 7, text: "1/(x - a)**2 (simple poles merge into a double pole)", var: "x" }; }
+$fn: x_606_d() -> PfracText { $ret PfracText { kind: 7, text: "d/db [1/(x - b)] at b = a = 1/(x - a)**2", var: "x" }; }
+$fn: x_607_d() -> PfracText { $ret PfracText { kind: 7, text: "blow up like 1/(a - b)**k and cancel in the sum: the repeated-pole PFE is the confluent limit (Hermite interpolation as a limit of Lagrange interpolation)", var: "x" }; }
+$fn: x_617_d() -> PfracText { $ret PfracText { kind: 7, text: "G(z) = p*z/(1 - (1 - p)*z): P(N = n) = p*(1 - p)**(n-1)", var: "x" }; }
+
+$export: $all;

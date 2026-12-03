@@ -1,0 +1,64 @@
+$lang: 6;
+# ============================================================================
+# xd1 (discrete/calculus/discrete-variational)
+# ============================================================================
+$import: ./t::{ DvarText, DvarPipe };
+$import: ./bd;
+$import: ../../../../../stdlib/math/core;
+
+$fn: x_15_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.1e-5 * p[0]); }
+$fn: x_16_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.1e-8 * p[0]); }
+$fn: x_1_d() -> DvarText { $ret DvarText { kind: 7, text: "p_1 = p_0 - h V'(q_0), q_1 = q_0 + h p_1 (symplectic Euler, order 1; the recursion q_(k+1) - 2 q_k + q_(k-1) = -h**2 V'(q_k) is Stoermer-Verlet; checked to 1e-10 on the pendulum)", var: "x" }; }
+$fn: x_2_d() -> DvarText { $ret DvarText { kind: 7, text: "velocity Verlet: p_0 = (q_1-q_0)/h + h V'(q_0)/2, p_1 = (q_1-q_0)/h - h V'(q_1)/2; order 2, symmetric; checked equal to the kick-drift-kick Verlet step to 1e-11", var: "x" }; }
+$fn: x_3_d() -> DvarText { $ret DvarText { kind: 7, text: "order 2; p_0 = (q_1-q_0)/h + (h/2) V'((q_0+q_1)/2), p_1 = (q_1-q_0)/h - (h/2) V'((q_0+q_1)/2), hence p_1 - p_0 = -h V'(q_mid) and q_1 - q_0 = h (p_0+p_1)/2: exactly the implicit midpoint rule for q' = p, p' = -V'(q) (checked for the pendulum to 1e-10)", var: "x" }; }
+$fn: x_4_d() -> DvarText { $ret DvarText { kind: 7, text: "generates the exact flow of the Hamiltonian system (the discrete Euler-Lagrange equations are then exact); not computable in closed form except for linear/special systems", var: "x" }; }
+$fn: x_5_d() -> DvarText { $ret DvarText { kind: 7, text: "L_d^E(q_0,q_1;h) = w/(2 sin(w h)) * ((q_0**2+q_1**2) cos(w h) - 2 q_0 q_1) (verified against Simpson quadrature of the true action to 1e-16); the equations give q_(k+1) - 2 cos(w h) q_k + q_(k-1) = 0, the exact solution", var: "x" }; }
+$fn: x_6_d() -> DvarText { $ret DvarText { kind: 7, text: "L_d^E = m (q_1-q_0)**2/(2 h) (exact, all h)", var: "x" }; }
+$fn: x_7_d() -> DvarText { $ret DvarText { kind: 7, text: "L_d^E = m (q_1-q_0)**2/(2h) - m g h (q_0+q_1)/2 - m g**2 h**3/24 (exact; the constant term does not affect the equations)", var: "x" }; }
+$fn: x_8_d() -> DvarText { $ret DvarText { kind: 7, text: "same discrete Euler-Lagrange equations and the same discrete flow for any smooth g (discrete null Lagrangian); both momenta shift: p_0 -> p_0 + g'(q_0), p_1 -> p_1 + g'(q_1) (a canonical transformation, also the discrete form of adding a total derivative)", var: "x" }; }
+$fn: x_9_d() -> DvarText { $ret DvarText { kind: 7, text: "48.3 (energy grows exponentially, 10**4 steps)", var: "x" }; }
+$fn: x_10_d() -> DvarText { $ret DvarText { kind: 7, text: "6.0e-2 (bounded, O(h))", var: "x" }; }
+$fn: x_11_d() -> DvarText { $ret DvarText { kind: 7, text: "2.7e-3 (bounded, O(h**2))", var: "x" }; }
+$fn: x_12_d() -> DvarText { $ret DvarText { kind: 7, text: "1.0e-4 at T = 1e3 but growing linearly: dH = -1.0e-3 at T = 1e4 and -2.0e-3 at T = 2e4 (secular drift)", var: "x" }; }
+$fn: x_13_d() -> DvarText { $ret DvarText { kind: 7, text: "8.4e-4 (bounded, O(h**2))", var: "x" }; }
+$fn: x_14_d() -> DvarText { $ret DvarText { kind: 7, text: "2.3e-7 (bounded, O(h**4))", var: "x" }; }
+$fn: x_17_d() -> DvarText { $ret DvarText { kind: 7, text: "energy error -2.1e-3, +5.9e-5, -2.6e-3 (no drift: bounded fluctuation)", var: "x" }; }
+$fn: x_18_d() -> DvarText { $ret DvarText { kind: 7, text: "1.7e-16 at T = 1000, order 3.97 (errors 6.4e-7, 4.0e-8 at h = 0.1, 0.05) versus 3.99 unprojected: projection keeps the order but destroys symplecticity", var: "x" }; }
+$fn: x_19_d() -> DvarText { $ret DvarText { kind: 7, text: "bar-grad H = grad H((x+y)/2) + ( H(y) - H(x) - grad H((x+y)/2) . Delta ) / norm(Delta)**2 * Delta (when Delta != 0); symmetric, second-order (error ratio 4.0 per step halving, order 2.01 measured), requires one gradient and two H evaluations; cost O(n) beyond the nonlinear solve", var: "x" }; }
+$fn: x_20_d() -> DvarText { $ret DvarText { kind: 7, text: "bar-grad H = integral(0..1) grad H(x + xi Delta) d xi; symmetric, second order (measured 2.01), exact (no quadrature) for polynomial H; the scheme (y-x)/h = S integral(0..1) grad H(x + xi (y-x)) d xi preserves H exactly because the integral of a gradient along a segment telescopes", var: "x" }; }
+$fn: x_21_d() -> DvarText { $ret DvarText { kind: 7, text: "component i: ( H(y_1..y_i, x_(i+1)..x_n) - H(y_1..y_(i-1), x_i..x_n) ) / (y_i - x_i); first order only (measured 0.98), not symmetric, needs n+1 H evaluations and no gradients (derivative-free); the scheme preserves H for any skew S", var: "x" }; }
+$fn: x_22_d() -> DvarText { $ret DvarText { kind: 7, text: "for H(x) = x^T A x/2 + b^T x the midpoint discrete gradient, the AVF discrete gradient and the implicit midpoint rule coincide (grad H is linear: AVF = grad H at the midpoint)", var: "x" }; }
+$fn: x_23_d() -> DvarText { $ret DvarText { kind: 7, text: "H(y) - H(x) - bar-grad H . Delta = 0.0 exactly for Gonzalez, AVF and Itoh-Abe (verified on Henon-Heiles at random pairs; identity holds to rounding)", var: "x" }; }
+$fn: x_24_d() -> DvarText { $ret DvarText { kind: 7, text: "bar-grad H(x, x + 1e-9 e_1) agrees with grad H(x) to about 1e-9 for all three", var: "x" }; }
+$fn: x_25_d() -> DvarText { $ret DvarText { kind: 7, text: "nodes -1, 0, 1; weights 1/3, 4/3, 1/3 (Simpson rule); exact to degree 3", var: "x" }; }
+$fn: x_26_d() -> DvarText { $ret DvarText { kind: 7, text: "nodes -1, -1/sqrt(5), 1/sqrt(5), 1; weights 1/6, 5/6, 5/6, 1/6; exact to degree 5", var: "x" }; }
+$fn: x_27_d() -> DvarText { $ret DvarText { kind: 7, text: "nodes -1, -sqrt(3/7), 0, sqrt(3/7), 1 (sqrt(3/7) = 0.6546536707); weights 1/10, 49/90, 32/45, 49/90, 1/10 (checked: 0.1, 0.5444444444, 0.7111111111); exact to degree 7", var: "x" }; }
+$fn: x_28_d() -> DvarText { $ret DvarText { kind: 7, text: "quadrature exact for polynomials of degree <= 2N - 1; the weights sum to 2; the SBP differentiation matrix is exact for degree N; GLL points cluster as 1 - x_j ~ (j pi/N)**2/2 near the ends", var: "x" }; }
+$fn: x_29_d() -> DvarText { $ret DvarText { kind: 7, text: "absolute quadrature error for x**(2N) (value minus 2/(2N+1)): 0.267 (N = 2), 0.061 (N = 3), 0.0145 (N = 4), 3.5e-3 (N = 5), 5.2e-5 (N = 8)", var: "x" }; }
+$fn: x_30_d() -> DvarText { $ret DvarText { kind: 7, text: "nodes 0.2852315165, 0.7650553239, 1; weights 0.5548583770, 0.3784749563, 1/15 = 0.0666666667", var: "x" }; }
+$fn: x_31_d() -> DvarText { $ret DvarText { kind: 7, text: "nodes 0, 0.4688487935, 0.8302238963, 1; weights 256/525 = 0.4876190476, 0.4317453812, 0.2768260474, 1/21 = 0.0476190476", var: "x" }; }
+$fn: x_32_d() -> DvarText { $ret DvarText { kind: 7, text: "rows (-3/2, 2, -1/2), (-1/2, 0, 1/2), (1/2, -2, 3/2) (the second-order SBP operator with Simpson norm diag(1/3, 4/3, 1/3))", var: "x" }; }
+$fn: x_33_d() -> DvarText { $ret DvarText { kind: 7, text: "row 0: (-3, 5(1+sqrt(5))/4, -5(sqrt(5)-1)/4, 1/2) = (-3, 4.0450849719, -1.5450849719, 0.5); row 1: (-(1+sqrt(5))/4, 0, sqrt(5)/2, -(sqrt(5)-1)/4) = (-0.8090169944, 0, 1.1180339887, -0.3090169944); rows 2, 3 by the antisymmetry D_(N-i,N-j) = -D_(ij)", var: "x" }; }
+$fn: x_34_d() -> DvarText { $ret DvarText { kind: 7, text: "D_00 = -N(N+1)/4 and D_NN = N(N+1)/4 for all N (-3 and 3 at N = 3, -3/2 and 3/2 at N = 2)", var: "x" }; }
+$fn: x_35_d() -> DvarText { $ret DvarText { kind: 7, text: "r* = 1, P = 1", var: "x" }; }
+$fn: x_36_d() -> DvarText { $ret DvarText { kind: 7, text: "r* = 1 (tied with r = 2), P = 1/2", var: "x" }; }
+$fn: x_37_d() -> DvarText { $ret DvarText { kind: 7, text: "r* = 2, P = 1/2", var: "x" }; }
+$fn: x_38_d() -> DvarText { $ret DvarText { kind: 7, text: "r* = 2, P = 11/24 = 0.45833", var: "x" }; }
+$fn: x_39_d() -> DvarText { $ret DvarText { kind: 7, text: "r* = 3, P = 13/30 = 0.43333", var: "x" }; }
+$fn: x_40_d() -> DvarText { $ret DvarText { kind: 7, text: "r* = 3, P = 77/180 = 0.42778", var: "x" }; }
+$fn: x_41_d() -> DvarText { $ret DvarText { kind: 7, text: "r* = 3, P = 29/70 = 0.41429", var: "x" }; }
+$fn: x_42_d() -> DvarText { $ret DvarText { kind: 7, text: "r* = 4, P = 459/1120 = 0.40982", var: "x" }; }
+$fn: x_43_d() -> DvarText { $ret DvarText { kind: 7, text: "r* = 4, P = 0.405952", var: "x" }; }
+$fn: x_44_d() -> DvarText { $ret DvarText { kind: 7, text: "r* = 4, P = 0.398690", var: "x" }; }
+$fn: x_45_d() -> DvarText { $ret DvarText { kind: 7, text: "r* = 8, P = 0.384209", var: "x" }; }
+$fn: x_46_d() -> DvarText { $ret DvarText { kind: 7, text: "r* = 19, P = 0.374275", var: "x" }; }
+$fn: x_47_d() -> DvarText { $ret DvarText { kind: 7, text: "r* = 38, P = 0.371043", var: "x" }; }
+$fn: x_48_d() -> DvarText { $ret DvarText { kind: 7, text: "r*/n -> 1/e = 0.367879, P -> 1/e", var: "x" }; }
+$fn: x_49_d() -> DvarText { $ret DvarText { kind: 7, text: "max abs energy error 7.4e-3; angular momentum change 1e-14; Runge-Lenz magnitude change -1.0e-2; pericentre angle drift 1.3e-3 rad", var: "x" }; }
+$fn: x_50_d() -> DvarText { $ret DvarText { kind: 7, text: "max energy error 3.6e-3 (halved: first order); Lz change 5e-15; Runge-Lenz magnitude -2.2e-3; pericentre drift -3.9e-3 rad", var: "x" }; }
+$fn: x_51_d() -> DvarText { $ret DvarText { kind: 7, text: "max energy error 1.4e-4; Lz change 1.6e-14 (exact conservation); Runge-Lenz magnitude change 4.0e-5; pericentre drift -1.96e-2 rad", var: "x" }; }
+$fn: x_52_d() -> DvarText { $ret DvarText { kind: 7, text: "max energy error 3.4e-5 (factor 4: second order); Lz change 1.5e-14; Runge-Lenz change 6.8e-7; pericentre drift -4.9e-3 rad (factor 4)", var: "x" }; }
+$fn: x_53_d() -> DvarText { $ret DvarText { kind: 7, text: "max energy error 8.1e-8; Lz change -2.0e-8 (not conserved); Runge-Lenz change -7.9e-8; pericentre drift 2.6e-6 rad", var: "x" }; }
+$fn: x_54_d() -> DvarText { $ret DvarText { kind: 7, text: "max energy error 2.7e-9 (reduced by a factor 30 from h = 0.01); Lz change -6.3e-10; pericentre drift 1.6e-7 rad", var: "x" }; }
+
+$export: $all;

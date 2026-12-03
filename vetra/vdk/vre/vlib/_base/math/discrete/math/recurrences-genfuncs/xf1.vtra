@@ -1,0 +1,545 @@
+$lang: 6;
+# ============================================================================
+# xf1 (discrete/math/recurrences-genfuncs)
+# ============================================================================
+$import: ./t::{ RecgfText, RecgfPipe };
+$import: ./bd;
+$import: ../../../../../stdlib/math/core;
+
+$fn: x_4_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (x * p[0]); }
+$fn: x_5_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(x, 2.0) * p[0]); }
+$fn: x_8_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] / (x + 1.0)); }
+$fn: x_10_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(p[1], x) * p[0]); }
+$fn: x_11_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64((0.0 - 1.0), x) * p[0]); }
+$fn: x_42_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 1.0; }
+$fn: x_43_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(x, p[0]); }
+$fn: x_44_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_mu_1(x) * p[0]); }
+$fn: x_46_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_lambda_1(x) * p[0]); }
+$fn: x_59_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_chi_1(x) * gs_mu_1(x)); }
+$fn: x_82_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_tribonacci_3(0.0, 0.0, 1.0); }
+$fn: x_180_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret p[0]; }
+$fn: x_214_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_tetranacci_4(0.0, 0.0, 0.0, 1.0); }
+$fn: x_349_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_mset_1(p[0]); }
+$fn: x_350_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_pset_1(p[0]); }
+$fn: x_1_f() -> RecgfText { $ret RecgfText { kind: 7, text: "a_(n+1) (left shift)", var: "x" }; }
+$fn: x_2_f() -> RecgfText { $ret RecgfText { kind: 7, text: "a_(n+k) (k-fold left shift)", var: "x" }; }
+$fn: x_3_f() -> RecgfText { $ret RecgfText { kind: 7, text: "a_(n-k), zero for n < k (right shift)", var: "x" }; }
+$fn: x_6_f() -> RecgfText { $ret RecgfText { kind: 7, text: "n(n-1)...(n-k+1)*a_n (falling factorial weight)", var: "x" }; }
+$fn: x_7_f() -> RecgfText { $ret RecgfText { kind: 7, text: "n**k*a_n via Stirling numbers", var: "x" }; }
+$fn: x_9_f() -> RecgfText { $ret RecgfText { kind: 7, text: "a_(n-1)/n for n >= 1", var: "x" }; }
+$fn: x_12_f() -> RecgfText { $ret RecgfText { kind: 7, text: "partial sums s_n = sum_(k=0..n) a_k", var: "x" }; }
+$fn: x_13_f() -> RecgfText { $ret RecgfText { kind: 7, text: "backward differences a_n - a_(n-1) (a_(-1) = 0)", var: "x" }; }
+$fn: x_14_f() -> RecgfText { $ret RecgfText { kind: 7, text: "k-th backward difference", var: "x" }; }
+$fn: x_15_f() -> RecgfText { $ret RecgfText { kind: 7, text: "alternating partial sums sum_k (-1)**(n-k)*a_k", var: "x" }; }
+$fn: x_16_f() -> RecgfText { $ret RecgfText { kind: 7, text: "geometric smoothing sum_k r**(n-k)*a_k", var: "x" }; }
+$fn: x_17_f() -> RecgfText { $ret RecgfText { kind: 7, text: "weighted sums sum_(k<=n) k*a_k", var: "x" }; }
+$fn: x_18_f() -> RecgfText { $ret RecgfText { kind: 7, text: "convolution c_n = sum_(k=0..n) a_k*b_(n-k)", var: "x" }; }
+$fn: x_19_f() -> RecgfText { $ret RecgfText { kind: 7, text: "convolution power (a*a*...*a)_n with k factors", var: "x" }; }
+$fn: x_20_f() -> RecgfText { $ret RecgfText { kind: 7, text: "even part a_n for n even, 0 for n odd", var: "x" }; }
+$fn: x_21_f() -> RecgfText { $ret RecgfText { kind: 7, text: "a_(n/k) for k | n, else 0 (stretching)", var: "x" }; }
+$fn: x_22_f() -> RecgfText { $ret RecgfText { kind: 7, text: "multisection a_(k*n+r) (here k=3, r=1)", var: "x" }; }
+$fn: x_23_f() -> RecgfText { $ret RecgfText { kind: 7, text: "binomial transform b_n = sum_k C(n,k)*a_k", var: "x" }; }
+$fn: x_24_f() -> RecgfText { $ret RecgfText { kind: 7, text: "alternating binomial transform sum_k (-1)**k*C(n,k)*a_k", var: "x" }; }
+$fn: x_25_f() -> RecgfText { $ret RecgfText { kind: 7, text: "shifted binomial sums sum_k C(n+m,k+m)*a_k (m=2)", var: "x" }; }
+$fn: x_28_f() -> RecgfText { $ret RecgfText { kind: 7, text: "binomial convolution c_n = sum_k C(n,k)*a_k*b_(n-k)", var: "x" }; }
+$fn: x_29_f() -> RecgfText { $ret RecgfText { kind: 7, text: "binomial transform sum_k C(n,k)*a_k", var: "x" }; }
+$fn: x_30_f() -> RecgfText { $ret RecgfText { kind: 7, text: "inverse binomial transform sum_k (-1)**(n-k)*C(n,k)*a_k", var: "x" }; }
+$fn: x_31_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Stirling transform of the second kind sum_k S(n,k)*a_k", var: "x" }; }
+$fn: x_32_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Stirling transform of the first kind (signed) sum_k s(n,k)*a_k", var: "x" }; }
+$fn: x_33_f() -> RecgfText { $ret RecgfText { kind: 7, text: "unsigned Stirling transform of the first kind sum_k c(n,k)*a_k", var: "x" }; }
+$fn: x_34_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Lah transform sum_k L(n,k)*a_k with L(n,k) = C(n-1,k-1)*n!/k!", var: "x" }; }
+$fn: x_35_f() -> RecgfText { $ret RecgfText { kind: 7, text: "exponential of an EGF E = exp(A), a_0 = 0 (e_(n+1) = sum_k C(n,k)*a_(k+1)*e_(n-k))", var: "x" }; }
+$fn: x_36_f() -> RecgfText { $ret RecgfText { kind: 7, text: "reciprocal 1/A with a_0 = 1: sum_k C(n,k)*a_k*r_(n-k) = 0 for n >= 1", var: "x" }; }
+$fn: x_37_f() -> RecgfText { $ret RecgfText { kind: 7, text: "composition A(B(x)) with b_0 = 0 (Faa di Bruno)", var: "x" }; }
+$fn: x_38_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Borel-Laplace relation between OGF and EGF", var: "x" }; }
+$fn: x_39_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Poisson transform e**(-x)*A(x)", var: "x" }; }
+$fn: x_40_f() -> RecgfText { $ret RecgfText { kind: 7, text: "EGF product of the labelled product of classes", var: "x" }; }
+$fn: x_41_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Sequences c_n = sum over k of multinomial(n; k_1..k_m)*a_(k_1)*...*a_(k_m)", var: "x" }; }
+$fn: x_45_f() -> RecgfText { $ret RecgfText { kind: 7, text: "abs(mu(n)) squarefree indicator", var: "x" }; }
+$fn: x_47_f() -> RecgfText { $ret RecgfText { kind: 7, text: "indicator of squares", var: "x" }; }
+$fn: x_48_f() -> RecgfText { $ret RecgfText { kind: 7, text: "2**omega(n), omega = number of distinct primes", var: "x" }; }
+$fn: x_49_f() -> RecgfText { $ret RecgfText { kind: 7, text: "d(n) = tau(n) number of divisors", var: "x" }; }
+$fn: x_50_f() -> RecgfText { $ret RecgfText { kind: 7, text: "sigma_k(n) = sum_(d\\|n) d**k", var: "x" }; }
+$fn: x_51_f() -> RecgfText { $ret RecgfText { kind: 7, text: "phi(n) Euler totient", var: "x" }; }
+$fn: x_52_f() -> RecgfText { $ret RecgfText { kind: 7, text: "J_k(n) Jordan totient", var: "x" }; }
+$fn: x_53_f() -> RecgfText { $ret RecgfText { kind: 7, text: "sum_(d\\|n) mu(d)**2 f(n/d) (squarefree-weighted divisor sum)", var: "x" }; }
+$fn: x_54_f() -> RecgfText { $ret RecgfText { kind: 7, text: "d_m(n) m-fold divisor function", var: "x" }; }
+$fn: x_55_f() -> RecgfText { $ret RecgfText { kind: 7, text: "sum_(d\\|n) f(d)", var: "x" }; }
+$fn: x_56_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Lambda(n) von Mangoldt", var: "x" }; }
+$fn: x_57_f() -> RecgfText { $ret RecgfText { kind: 7, text: "log n", var: "x" }; }
+$fn: x_58_f() -> RecgfText { $ret RecgfText { kind: 7, text: "chi(n) Dirichlet character mod q", var: "x" }; }
+$fn: x_60_f() -> RecgfText { $ret RecgfText { kind: 7, text: "a_n = 1 for n odd, 0 for n even", var: "s" }; }
+$fn: x_61_f() -> RecgfText { $ret RecgfText { kind: 7, text: "eta alternating (-1)**(n-1)", var: "x" }; }
+$fn: x_62_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Constant sequence 1", var: "x" }; }
+$fn: x_63_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Natural numbers n+1", var: "x" }; }
+$fn: x_64_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Binomial coefficients C(n+k,k) (k = 3 shown)", var: "x" }; }
+$fn: x_65_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Triangular numbers n(n+1)/2", var: "x" }; }
+$fn: x_66_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Squares n**2", var: "x" }; }
+$fn: x_67_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Cubes n**3", var: "x" }; }
+$fn: x_68_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Fourth powers n**4", var: "x" }; }
+$fn: x_69_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Eulerian-polynomial form of n**k", var: "x" }; }
+$fn: x_70_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Tetrahedral numbers C(n+2,3)", var: "x" }; }
+$fn: x_71_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Pentagonal numbers n(3n-1)/2", var: "x" }; }
+$fn: x_72_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Geometric sequence a**n (a = 3)", var: "x" }; }
+$fn: x_73_f() -> RecgfText { $ret RecgfText { kind: 7, text: "n*a**n (a = 2)", var: "x" }; }
+$fn: x_74_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Period-4 sequence 1,0,-1,0", var: "x" }; }
+$fn: x_75_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Period-3 block 1,2,3", var: "x" }; }
+$fn: x_76_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Harmonic numbers H_n", var: "x" }; }
+$fn: x_77_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Sums of harmonic numbers sum_(k<=n) H_k = (n+1)*H_n - n", var: "x" }; }
+$fn: x_78_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Fibonacci F_n", var: "x" }; }
+$fn: x_79_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Lucas L_n", var: "x" }; }
+$fn: x_80_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Pell P_n", var: "x" }; }
+$fn: x_81_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Jacobsthal J_n = (2**n - (-1)**n)/3", var: "x" }; }
+$fn: x_83_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Padovan (1,1,1; p_n = p_(n-2) + p_(n-3))", var: "x" }; }
+$fn: x_84_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Perrin (3,0,2; p_n = p_(n-2) + p_(n-3))", var: "x" }; }
+$fn: x_85_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Mersenne numbers 2**n - 1", var: "x" }; }
+$fn: x_86_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Compositions of n into positive parts (1 for n = 0, else 2**(n-1))", var: "x" }; }
+$fn: x_87_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Binary words of length n with no two adjacent 1s (F_(n+2))", var: "x" }; }
+$fn: x_88_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Tilings of a 2 x n strip by dominoes", var: "x" }; }
+$fn: x_89_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Tilings of a 3 x 2n strip by dominoes (1,3,11,41,153,...)", var: "x" }; }
+$fn: x_90_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Number of compositions of n into parts 1 and 2 with part 2 allowed in 2 colours", var: "x" }; }
+$fn: x_91_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Central binomial coefficients C(2n,n)", var: "x" }; }
+$fn: x_92_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Odd central values (2n+1)*C(2n,n)", var: "x" }; }
+$fn: x_93_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Catalan numbers C_n", var: "x" }; }
+$fn: x_94_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Powers of the Catalan GF, [x**n] C**k = k/(2n+k)*C(2n+k,n) (k = 3)", var: "x" }; }
+$fn: x_95_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Binomial middle coefficients C(n,floor(n/2))", var: "x" }; }
+$fn: x_96_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Ternary trees C(3n,n)/(2n+1)", var: "x" }; }
+$fn: x_97_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Fuss-Catalan numbers C(pn,n)/((p-1)n+1) (p = 4 shown)", var: "x" }; }
+$fn: x_98_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Motzkin numbers", var: "x" }; }
+$fn: x_99_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Large Schroeder numbers", var: "x" }; }
+$fn: x_100_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Central Delannoy numbers sum_k C(n,k)*C(n+k,k)", var: "x" }; }
+$fn: x_101_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Central trinomial coefficients", var: "x" }; }
+$fn: x_102_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Fine numbers 1,0,1,2,6,18,57,186,622,2120", var: "x" }; }
+$fn: x_103_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Partitions p(n)", var: "x" }; }
+$fn: x_104_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Partitions into at most m parts (= parts of size at most m), m = 4", var: "x" }; }
+$fn: x_105_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Partitions into distinct parts q(n)", var: "x" }; }
+$fn: x_106_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Partitions into odd parts (equals distinct parts, Euler)", var: "x" }; }
+$fn: x_107_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Partitions with parts in {1,2,5,10} (coin change, 4 denominations)", var: "x" }; }
+$fn: x_108_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Partitions with each part at most twice (3-regular = parts not divisible by 3)", var: "x" }; }
+$fn: x_109_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Partitions into parts of size at least 2", var: "x" }; }
+$fn: x_110_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Plane partitions (MacMahon)", var: "x" }; }
+$fn: x_111_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Self-conjugate partitions equal partitions into distinct odd parts", var: "x" }; }
+$fn: x_112_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Factorials n!", var: "x" }; }
+$fn: x_113_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Cycles (n-1)!", var: "x" }; }
+$fn: x_114_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Derangements D_n", var: "x" }; }
+$fn: x_115_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Involutions (permutations with sigma**2 = id)", var: "x" }; }
+$fn: x_116_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Bell numbers B_n (set partitions)", var: "x" }; }
+$fn: x_117_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Fubini numbers (ordered set partitions)", var: "x" }; }
+$fn: x_118_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Set partitions into blocks of size at least 2", var: "x" }; }
+$fn: x_119_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Rooted labelled trees n**(n-1) (Cayley)", var: "x" }; }
+$fn: x_120_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Unrooted labelled trees n**(n-2) (Cayley)", var: "x" }; }
+$fn: x_121_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Labelled forests of rooted trees (rooted forests) (n+1)**(n-1)", var: "x" }; }
+$fn: x_122_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Idempotent mappings sum_k C(n,k)*k**(n-k)", var: "x" }; }
+$fn: x_123_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Sets of lists, Lah numbers sum_k L(n,k) (A000262)", var: "x" }; }
+$fn: x_124_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Permutations with all cycles of odd length", var: "x" }; }
+$fn: x_125_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Permutations with all cycles of even length", var: "x" }; }
+$fn: x_126_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Permutations with sigma**3 = id", var: "x" }; }
+$fn: x_127_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Alternating permutations, Euler zigzag numbers E_n", var: "x" }; }
+$fn: x_128_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Secant numbers (even-index Euler numbers)", var: "x" }; }
+$fn: x_129_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Tangent numbers", var: "x" }; }
+$fn: x_130_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Bernoulli numbers B_n (B_1 = -1/2)", var: "x" }; }
+$fn: x_131_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Euler numbers (cosh type) 1,0,-1,0,5,0,-61", var: "x" }; }
+$fn: x_132_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Genocchi numbers G_n: 2x/(e**x+1)", var: "x" }; }
+$fn: x_133_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Number of surjections from [n] onto [k] (fixed k = 3): 3!*S(n,3)", var: "x" }; }
+$fn: x_134_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Labelled 2-regular graphs (disjoint unions of cycles of length >= 3)", var: "x" }; }
+$fn: x_135_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Number of mappings [n] -> [n]: n**n", var: "x" }; }
+$fn: x_136_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Stirling numbers S(n,k), fixed k (k = 3), OGF in n", var: "x" }; }
+$fn: x_137_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Stirling numbers S(n,k), fixed k (k = 3), EGF in n", var: "x" }; }
+$fn: x_138_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Unsigned Stirling first kind c(n,k), fixed k (k = 3), EGF in n", var: "x" }; }
+$fn: x_139_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Row GF of unsigned Stirling numbers of the first kind", var: "x" }; }
+$fn: x_140_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Eulerian numbers A(n,k) (permutations with k descents), EGF in n for k = 1: A(n,1) = 2**n - n - 1", var: "x" }; }
+$fn: x_141_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Lah numbers L(n,k), fixed k (k = 2), EGF in n", var: "x" }; }
+$fn: x_142_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Number of permutations of [n] with exactly k fixed points, fixed k (k = 2), EGF in n", var: "x" }; }
+$fn: x_143_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Bell numbers shifted B_(n+1) = sum_k C(n,k)*B_k", var: "x" }; }
+$fn: x_144_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Rooted plane (ordered) trees by nodes: P = Z x SEQ(P)", var: "x" }; }
+$fn: x_145_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Binary trees by internal nodes: B = E + Z x B x B", var: "x" }; }
+$fn: x_146_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Unary-binary (Motzkin) trees: U = Z x (E + U + U x U)", var: "x" }; }
+$fn: x_147_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Rooted unlabelled non-plane trees: T = Z x MSET(T)", var: "x" }; }
+$fn: x_148_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Ternary plane trees: T = E + Z x T**3", var: "x" }; }
+$fn: x_149_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Compositions of n: SEQ(SEQ_(>=1)(Z))", var: "x" }; }
+$fn: x_150_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Compositions with parts in {1,2}: SEQ(Z + Z**2)", var: "x" }; }
+$fn: x_151_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Words over a 3-letter alphabet with no aa (a, b, c)", var: "x" }; }
+$fn: x_152_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Partitions: MSET(SEQ_(>=1)(Z))", var: "x" }; }
+$fn: x_153_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Partitions into distinct parts: PSET(SEQ_(>=1)(Z))", var: "x" }; }
+$fn: x_154_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Binary necklaces: CYC(Z + Z)", var: "x" }; }
+$fn: x_155_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Cycles of atoms CYC(Z)", var: "x" }; }
+$fn: x_156_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Permutations: SET(CYC(Z))", var: "x" }; }
+$fn: x_157_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Derangements: SET(CYC_(>=2)(Z))", var: "x" }; }
+$fn: x_158_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Permutations with exactly k cycles: SET_k(CYC(Z))", var: "x" }; }
+$fn: x_159_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Involutions: SET(CYC_(<=2)(Z))", var: "x" }; }
+$fn: x_160_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Mappings (functional graphs): SET(CYC(T)) with T = Z SET(T)", var: "x" }; }
+$fn: x_161_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Set partitions: SET(SET_(>=1)(Z))", var: "x" }; }
+$fn: x_162_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Ordered set partitions / surjections: SEQ(SET_(>=1)(Z))", var: "x" }; }
+$fn: x_163_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Set partitions into k blocks: SET_k(SET_(>=1)(Z))", var: "x" }; }
+$fn: x_164_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Set partitions with blocks of size >= 2", var: "x" }; }
+$fn: x_165_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Surjections onto exactly k labels: SEQ_k(SET_(>=1)(Z))", var: "x" }; }
+$fn: x_166_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Rooted labelled trees: T = Z * SET(T)", var: "x" }; }
+$fn: x_167_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Rooted forests: SET(T)", var: "x" }; }
+$fn: x_168_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Unrooted labelled trees", var: "x" }; }
+$fn: x_169_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Increasing binary trees (boxed product): B = 1 + Z**box * B * B", var: "x" }; }
+$fn: x_170_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Catalan C_n", var: "x" }; }
+$fn: x_171_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Central binomial C(2n,n)", var: "x" }; }
+$fn: x_172_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Squares of central binomials C(2n,n)**2", var: "x" }; }
+$fn: x_174_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Central Delannoy numbers", var: "x" }; }
+$fn: x_176_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Franel numbers sum_k C(n,k)**3", var: "x" }; }
+$fn: x_177_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Apery numbers for zeta(2): sum_k C(n,k)**2*C(n+k,k)", var: "x" }; }
+$fn: x_178_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Apery numbers for zeta(3): sum_k C(n,k)**2*C(n+k,k)**2", var: "x" }; }
+$fn: x_181_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Fourth-power binomial sums sum_k C(n,k)**4", var: "x" }; }
+$fn: x_182_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Binomial-central sums sum_k C(n,k)*C(2k,k)", var: "x" }; }
+$fn: x_184_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Arrangements sum_k n!/(n-k)!", var: "x" }; }
+$fn: x_185_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Ternary tree numbers C(3n,n)/(2n+1)", var: "x" }; }
+$fn: x_186_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Double factorials (2n-1)!!", var: "x" }; }
+$fn: x_187_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Alternating binomial-central sums sum_k (-1)**k*C(n,k)*C(2k,k)", var: "x" }; }
+$fn: x_188_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Catalan GF C(x)", var: "x" }; }
+$fn: x_189_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Central binomial GF", var: "x" }; }
+$fn: x_190_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Motzkin GF", var: "x" }; }
+$fn: x_191_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Central Delannoy GF", var: "x" }; }
+$fn: x_192_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Squares of central binomials GF", var: "x" }; }
+$fn: x_193_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Apery zeta(2) GF", var: "x" }; }
+$fn: x_195_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Shifted Catalan C_(n+1)", var: "x" }; }
+$fn: x_196_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Twice shifted Catalan C_(n+2)", var: "x" }; }
+$fn: x_199_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Motzkin M_n", var: "x" }; }
+$fn: x_200_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Shifted Motzkin M_(n+1)", var: "x" }; }
+$fn: x_201_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Bell numbers B_n", var: "x" }; }
+$fn: x_207_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Bell B_n", var: "x" }; }
+$fn: x_209_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Large Schroeder", var: "x" }; }
+$fn: x_210_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Pell-Lucas numbers Q_n = 2,2,6,14,34", var: "x" }; }
+$fn: x_211_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Jacobsthal-Lucas numbers j_n = 2**n + (-1)**n", var: "x" }; }
+$fn: x_212_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Narayana's cows sequence a_n = a_(n-1) + a_(n-3)", var: "x" }; }
+$fn: x_213_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Tribonacci with initial values 1,1,2", var: "x" }; }
+$fn: x_215_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Even-index Fibonacci F_(2n)", var: "x" }; }
+$fn: x_216_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Odd-index Fibonacci F_(2n+1)", var: "x" }; }
+$fn: x_217_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Fibonacci F_(3n)", var: "x" }; }
+$fn: x_218_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Fibonacci F_(4n)", var: "x" }; }
+$fn: x_219_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Fibonacci squares F_n**2", var: "x" }; }
+$fn: x_220_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Fibonacci products F_n*F_(n+1)", var: "x" }; }
+$fn: x_221_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Fibonacci partial sums sum_(k<=n) F_k = F_(n+2) - 1", var: "x" }; }
+$fn: x_222_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Lucas squares L_n**2", var: "x" }; }
+$fn: x_223_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Weighted Fibonacci n*F_n", var: "x" }; }
+$fn: x_224_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Fibonacci with alternating sign (-1)**n*F_n", var: "x" }; }
+$fn: x_225_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Fibonacci F_(n+1) shifted-Pell mix a_n = 3*a_(n-1) + a_(n-2)", var: "x" }; }
+$fn: x_226_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Pronic numbers n(n+1)", var: "x" }; }
+$fn: x_227_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Hexagonal numbers n(2n-1)", var: "x" }; }
+$fn: x_228_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Square pyramidal numbers n(n+1)(2n+1)/6", var: "x" }; }
+$fn: x_229_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Octahedral numbers n(2n**2+1)/3", var: "x" }; }
+$fn: x_230_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Centered square numbers 2n(n+1)+1", var: "x" }; }
+$fn: x_231_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Centered hexagonal numbers 3n(n+1)+1", var: "x" }; }
+$fn: x_232_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Star numbers 6n(n-1)+1 for n >= 1 (a_0 = 0)", var: "x" }; }
+$fn: x_233_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Pentatope numbers C(n+3,4)", var: "x" }; }
+$fn: x_234_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Sums of consecutive cubes (sum k**3)", var: "x" }; }
+$fn: x_235_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Squares times 2**n: n**2*2**n", var: "x" }; }
+$fn: x_236_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Binomial-weighted sequence n*C(n,2)... n*3**n", var: "x" }; }
+$fn: x_237_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Alternating-sign geometric (-2)**n", var: "x" }; }
+$fn: x_238_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Odd squares (2n+1)**2", var: "x" }; }
+$fn: x_239_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Floor of n/2", var: "x" }; }
+$fn: x_240_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Floor of n/3 (also ceil((n-2)/3))", var: "x" }; }
+$fn: x_241_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Characteristic of multiples of 3 plus linear term n mod 3", var: "x" }; }
+$fn: x_242_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Parity sequence n mod 2", var: "x" }; }
+$fn: x_243_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Riordan numbers (Motzkin paths without level steps at height 0)", var: "x" }; }
+$fn: x_244_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Little Schroeder (super-Catalan) numbers s_n = S_n/2 (n >= 1)", var: "x" }; }
+$fn: x_245_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Partial sums of Catalan numbers sum_(k<=n) C_k", var: "x" }; }
+$fn: x_246_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Ballot (Catalan triangle) numbers B(n,k) = (n-k+1)/(n+1)*C(n+k,k)", var: "x" }; }
+$fn: x_247_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Overpartitions (first occurrence of each part size may be overlined)", var: "x" }; }
+$fn: x_248_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Bipartitions (2-coloured partitions)", var: "x" }; }
+$fn: x_249_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Tripartitions (3-coloured partitions)", var: "x" }; }
+$fn: x_250_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Partitions into primes", var: "x" }; }
+$fn: x_251_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Partitions into squares", var: "x" }; }
+$fn: x_252_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Partitions into powers of 2 (binary partitions)", var: "x" }; }
+$fn: x_253_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Partitions with all parts at most 4", var: "x" }; }
+$fn: x_254_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Partitions with parts congruent to 1 or 4 mod 5 (Rogers-Ramanujan)", var: "x" }; }
+$fn: x_255_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Partitions with parts congruent to 2 or 3 mod 5", var: "x" }; }
+$fn: x_256_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Partitions into distinct odd parts", var: "x" }; }
+$fn: x_257_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Partitions into parts not divisible by 3 (equals 2-regular-free count: each part at most twice)", var: "x" }; }
+$fn: x_258_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Euler pentagonal product (series with signs)", var: "x" }; }
+$fn: x_259_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Partitions into distinct parts, each part at most 5", var: "x" }; }
+$fn: x_260_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Partitions of n with at most 2 parts (floor(n/2)+1)", var: "x" }; }
+$fn: x_261_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Compositions of n into parts at least 2 (Fibonacci F_(n-1))", var: "x" }; }
+$fn: x_262_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Compositions of n into odd parts (F_n)", var: "x" }; }
+$fn: x_263_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Compositions of n into parts of size at most 3 (tribonacci)", var: "x" }; }
+$fn: x_264_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Compositions of n into parts from {1,3}", var: "x" }; }
+$fn: x_265_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Compositions of n with no part equal to 1 and parts at most 3", var: "x" }; }
+$fn: x_266_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Set partitions with all blocks of size at most 3", var: "x" }; }
+$fn: x_267_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Set partitions with all blocks of size exactly 3", var: "x" }; }
+$fn: x_268_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Set partitions with all blocks of size 1 or 3", var: "x" }; }
+$fn: x_269_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Set partitions with all blocks of odd size", var: "x" }; }
+$fn: x_270_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Set partitions with all blocks of even size", var: "x" }; }
+$fn: x_271_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Set partitions with blocks of size 2 or more and at most 4", var: "x" }; }
+$fn: x_272_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Permutations with all cycles of length at most 3", var: "x" }; }
+$fn: x_273_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Permutations with all cycle lengths dividing 4 (sigma**4 = id)", var: "x" }; }
+$fn: x_274_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Permutations with all cycle lengths dividing 6 (sigma**6 = id)", var: "x" }; }
+$fn: x_275_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Permutations without 2-cycles", var: "x" }; }
+$fn: x_276_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Permutations without fixed points and without 2-cycles", var: "x" }; }
+$fn: x_277_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Permutations with all cycles of length at least 3 and at most 4", var: "x" }; }
+$fn: x_278_f() -> RecgfText { $ret RecgfText { kind: 7, text: "a_n = 1", var: "x" }; }
+$fn: x_279_f() -> RecgfText { $ret RecgfText { kind: 7, text: "a_n = n", var: "x" }; }
+$fn: x_280_f() -> RecgfText { $ret RecgfText { kind: 7, text: "a_n = 2**n", var: "x" }; }
+$fn: x_281_f() -> RecgfText { $ret RecgfText { kind: 7, text: "a_n = (-1)**n", var: "x" }; }
+$fn: x_282_f() -> RecgfText { $ret RecgfText { kind: 7, text: "a_n = F_n (Fibonacci)", var: "x" }; }
+$fn: x_283_f() -> RecgfText { $ret RecgfText { kind: 7, text: "a_n = L_n (Lucas)", var: "x" }; }
+$fn: x_284_f() -> RecgfText { $ret RecgfText { kind: 7, text: "a_n = Catalan C_n", var: "x" }; }
+$fn: x_285_f() -> RecgfText { $ret RecgfText { kind: 7, text: "a_n = C(2n,n)", var: "x" }; }
+$fn: x_286_f() -> RecgfText { $ret RecgfText { kind: 7, text: "b_n = n**2", var: "x" }; }
+$fn: x_287_f() -> RecgfText { $ret RecgfText { kind: 7, text: "b_n = Bell numbers", var: "x" }; }
+$fn: x_288_f() -> RecgfText { $ret RecgfText { kind: 7, text: "b_n = 3**n", var: "x" }; }
+$fn: x_289_f() -> RecgfText { $ret RecgfText { kind: 7, text: "b_n = Fubini numbers", var: "x" }; }
+$fn: x_290_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Euler transform of a_k = 1 (all k >= 1)", var: "x" }; }
+$fn: x_291_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Euler transform of a_k = 1 for k odd, 0 for k even", var: "x" }; }
+$fn: x_292_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Euler transform of a_k = k", var: "x" }; }
+$fn: x_293_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Euler transform of a_k = 2", var: "x" }; }
+$fn: x_294_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Euler transform of a_k = rooted trees A000081 (1,1,2,4,9,20,48,115,286,719,1842,4766,12486 shifted)", var: "x" }; }
+$fn: x_295_f() -> RecgfText { $ret RecgfText { kind: 7, text: "INVERT transform 1/(1-A(x)) of a_n = 1 (n >= 1)", var: "x" }; }
+$fn: x_296_f() -> RecgfText { $ret RecgfText { kind: 7, text: "INVERT transform 1/(1-A(x)) of a_n = n", var: "x" }; }
+$fn: x_297_f() -> RecgfText { $ret RecgfText { kind: 7, text: "INVERT transform 1/(1-A(x)) of a_n = F_n", var: "x" }; }
+$fn: x_298_f() -> RecgfText { $ret RecgfText { kind: 7, text: "INVERT transform 1/(1-A(x)) of a_n = 2**(n-1) (n >= 1)", var: "x" }; }
+$fn: x_299_f() -> RecgfText { $ret RecgfText { kind: 7, text: "INVERT transform 1/(1-A(x)) of a_n = C_(n-1) (Catalan, n >= 1)", var: "x" }; }
+$fn: x_300_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Stirling transform b_n = sum_k S(n,k)*a_k of a_k = 1", var: "x" }; }
+$fn: x_301_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Stirling transform of a_k = k", var: "x" }; }
+$fn: x_302_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Stirling transform of a_k = 2**k", var: "x" }; }
+$fn: x_303_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Inverse Stirling transform with unsigned Stirling numbers of the first kind sign (-1)**(n-k)*c(n,k)", var: "x" }; }
+$fn: x_304_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Boustrophedon transform of 1,0,0,0,...", var: "x" }; }
+$fn: x_305_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Boustrophedon transform of the all-ones sequence", var: "x" }; }
+$fn: x_306_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Boustrophedon transform of a_n = n", var: "x" }; }
+$fn: x_307_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Hadamard product of 1/(1-x) and 1/(1-2*x)", var: "x" }; }
+$fn: x_308_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Hadamard product of Fibonacci and 2**n", var: "x" }; }
+$fn: x_309_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Hadamard square of the Fibonacci GF", var: "x" }; }
+$fn: x_310_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Hadamard product of x**2/(1-x)**3 with itself", var: "x" }; }
+$fn: x_311_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Lambert series sum_(k>=1) x**k/(1-x**k)", var: "x" }; }
+$fn: x_312_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Lambert series sum_(k>=1) k*x**k/(1-x**k)", var: "x" }; }
+$fn: x_313_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Lambert series sum_(k>=1) phi(k)*x**k/(1-x**k)", var: "x" }; }
+$fn: x_314_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Lambert series sum_(k>=1) mu(k)*x**k/(1-x**k)", var: "x" }; }
+$fn: x_315_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Lambert series sum_(k>=1) (-1)**(k-1)*x**k/(1-x**k)", var: "x" }; }
+$fn: x_316_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Lambert series for sum_(k>=1) x**k/(1+x**k)", var: "x" }; }
+$fn: x_317_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Jacobi sum of two squares via Lambert series", var: "x" }; }
+$fn: x_318_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Lambert-type four-square generating function", var: "x" }; }
+$fn: x_319_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Dirichlet generating function of 1", var: "x" }; }
+$fn: x_320_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Dirichlet series of the divisor function", var: "x" }; }
+$fn: x_321_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Dirichlet convolution identities", var: "x" }; }
+$fn: x_322_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Dirichlet series of Liouville and square indicator", var: "x" }; }
+$fn: x_323_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Euler product for a multiplicative function", var: "x" }; }
+$fn: x_324_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Perron inversion formula for Dirichlet series sums", var: "x" }; }
+$fn: x_325_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Abscissa of convergence", var: "x" }; }
+$fn: x_326_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Poisson generating function of a sequence", var: "x" }; }
+$fn: x_327_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Poisson generating function of the all-ones sequence", var: "x" }; }
+$fn: x_328_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Dobinski formula via Poisson transform", var: "x" }; }
+$fn: x_329_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Pascal triangle bivariate GF", var: "x" }; }
+$fn: x_330_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Stirling numbers of the second kind bivariate EGF", var: "x" }; }
+$fn: x_331_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Unsigned Stirling numbers of the first kind bivariate EGF", var: "x" }; }
+$fn: x_332_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Eulerian numbers bivariate EGF", var: "x" }; }
+$fn: x_333_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Narayana numbers bivariate GF", var: "x" }; }
+$fn: x_334_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Delannoy numbers bivariate GF", var: "x" }; }
+$fn: x_335_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Multivariate GF of words by letter counts", var: "x" }; }
+$fn: x_336_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Lattice path GF with catalytic variable", var: "x" }; }
+$fn: x_337_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Pascal array (1/(1-x), x/(1-x))", var: "x" }; }
+$fn: x_338_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Row sums of Pascal array", var: "x" }; }
+$fn: x_339_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Inverse Pascal array (1/(1+x), x/(1+x))", var: "x" }; }
+$fn: x_340_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Row sums of Inverse Pascal array", var: "x" }; }
+$fn: x_341_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Catalan Bell array (C(x), x*C(x))", var: "x" }; }
+$fn: x_342_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Row sums of Catalan Bell array", var: "x" }; }
+$fn: x_343_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Fibonacci-type array (1/(1-x), x/(1-x**2))", var: "x" }; }
+$fn: x_344_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Row sums of Fibonacci-type array", var: "x" }; }
+$fn: x_345_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Delannoy-type array (1/(1-x), x*(1+x)/(1-x))", var: "x" }; }
+$fn: x_346_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Row sums of Delannoy-type array", var: "x" }; }
+$fn: x_347_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Lah-type ordinary array (1/(1-x), x/(1-x)**2)", var: "x" }; }
+$fn: x_348_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Row sums of Lah-type ordinary array", var: "x" }; }
+$fn: x_351_f() -> RecgfText { $ret RecgfText { kind: 7, text: "MSET_(>=1)(Z)", var: "x" }; }
+$fn: x_352_f() -> RecgfText { $ret RecgfText { kind: 7, text: "MSET(Z) x MSET(Z)", var: "x" }; }
+$fn: x_353_f() -> RecgfText { $ret RecgfText { kind: 7, text: "CYC_(= n)(Z-coloured with k colours) (necklaces)", var: "x" }; }
+$fn: x_354_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Lyndon words over k letters", var: "x" }; }
+$fn: x_355_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Bracelets (necklaces up to reflection), k = 2", var: "x" }; }
+$fn: x_356_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Rooted unlabelled (Polya) trees T = Z x MSET(T)", var: "x" }; }
+$fn: x_357_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Unlabelled non-plane binary rooted trees (Wedderburn-Etherington) W = Z + MSET_2(W)", var: "x" }; }
+$fn: x_358_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Free trees by Otter's dissimilarity formula (corrected counts)", var: "x" }; }
+$fn: x_359_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Plane (ordered) rooted trees with n nodes", var: "x" }; }
+$fn: x_360_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Plane trees with node degrees in a set Omega", var: "x" }; }
+$fn: x_361_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Labelled rooted trees T = Z * SET(T)", var: "x" }; }
+$fn: x_362_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Labelled forests of exactly 2 rooted trees SET_2(T)", var: "x" }; }
+$fn: x_363_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Labelled forests of exactly 3 rooted trees SET_3(T)", var: "x" }; }
+$fn: x_364_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Mappings (functional graphs) M = SET(CYC(T))", var: "x" }; }
+$fn: x_365_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Connected components of a random mapping", var: "x" }; }
+$fn: x_366_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Unrooted labelled trees via dissymmetry", var: "x" }; }
+$fn: x_367_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Labelled set partitions with blocks as sets (SET(SET_(>=1)(Z)))", var: "x" }; }
+$fn: x_368_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Surjections onto k blocks SEQ_k(SET_(>=1)(Z))", var: "x" }; }
+$fn: x_369_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Ordered Bell numbers with blocks of size at least 2 SEQ(SET_(>=2)(Z))", var: "x" }; }
+$fn: x_370_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Cyclic arrangements of labelled objects CYC_(>=2)(Z)", var: "x" }; }
+$fn: x_371_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Permutations as sets of cycles SET(CYC(Z))", var: "x" }; }
+$fn: x_372_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Permutations with no cycle of length k (k fixed)", var: "x" }; }
+$fn: x_373_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Boxed product (minimum label in the first component)", var: "x" }; }
+$fn: x_374_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Increasing binary (plane) trees by boxed product I = Z^box x (1 + I)**2", var: "x" }; }
+$fn: x_375_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Alternating permutations via boxed product", var: "x" }; }
+$fn: x_376_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Increasing Cayley trees (recursive trees) I = Z^box x SET(I)", var: "x" }; }
+$fn: x_377_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Increasing unary-binary plane trees I' = 1 + I + I**2", var: "x" }; }
+$fn: x_378_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Binary words avoiding 000", var: "x" }; }
+$fn: x_379_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Binary words avoiding 010 (Guibas-Odlyzko, autocorrelation polynomial c(x))", var: "x" }; }
+$fn: x_380_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Binary words avoiding 001 (Guibas-Odlyzko, autocorrelation polynomial c(x))", var: "x" }; }
+$fn: x_381_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Binary words avoiding 0110 (Guibas-Odlyzko, autocorrelation polynomial c(x))", var: "x" }; }
+$fn: x_382_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Binary words avoiding 0000 (Guibas-Odlyzko, autocorrelation polynomial c(x))", var: "x" }; }
+$fn: x_383_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Binary words avoiding 0101 (Guibas-Odlyzko, autocorrelation polynomial c(x))", var: "x" }; }
+$fn: x_384_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Ternary words avoiding the factor 01", var: "x" }; }
+$fn: x_385_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Smirnov words (no two equal adjacent letters) over k letters", var: "x" }; }
+$fn: x_386_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Carlitz compositions (adjacent parts differ)", var: "x" }; }
+$fn: x_387_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Carlitz compositions (adjacent parts differ) counts", var: "x" }; }
+$fn: x_388_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Compositions of n with exactly k parts", var: "x" }; }
+$fn: x_389_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Compositions with parts at most m", var: "x" }; }
+$fn: x_390_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Palindromic compositions of n (n >= 1)", var: "x" }; }
+$fn: x_391_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Compositions of n into distinct parts", var: "x" }; }
+$fn: x_392_f() -> RecgfText { $ret RecgfText { kind: 7, text: "T(n) = T(floor(n/2)) + 1, T(1) = 1 (binary search worst case, successful or not)", var: "x" }; }
+$fn: x_393_f() -> RecgfText { $ret RecgfText { kind: 7, text: "T(n) = T(ceil(n/2)) + 1, T(1) = 0", var: "x" }; }
+$fn: x_394_f() -> RecgfText { $ret RecgfText { kind: 7, text: "T(n) = 2*T(floor(n/2)) + 1, T(1) = 1", var: "x" }; }
+$fn: x_395_f() -> RecgfText { $ret RecgfText { kind: 7, text: "T(n) = T(floor(n/2)) + T(ceil(n/2)) + n - 1, T(1) = 0 (mergesort worst-case comparisons)", var: "x" }; }
+$fn: x_396_f() -> RecgfText { $ret RecgfText { kind: 7, text: "T(n) = T(floor(n/2)) + T(ceil(n/2)) + n, T(1) = 0", var: "x" }; }
+$fn: x_397_f() -> RecgfText { $ret RecgfText { kind: 7, text: "T(n) = 2*T(floor(n/2)) + n, T(1) = 1", var: "x" }; }
+$fn: x_398_f() -> RecgfText { $ret RecgfText { kind: 7, text: "T(n) = T(floor(n/2)) + floor(n/2), T(1) = 0", var: "x" }; }
+$fn: x_399_f() -> RecgfText { $ret RecgfText { kind: 7, text: "T(n) = T(floor(n/2)) + T(ceil(n/2)) + floor(n/2), T(1) = 0", var: "x" }; }
+$fn: x_400_f() -> RecgfText { $ret RecgfText { kind: 7, text: "T(n) = T(floor(n/2)) + T(ceil(n/2)) + 2, T(1) = 0, T(2) = 1 (simultaneous maximum and minimum by pairing)", var: "x" }; }
+$fn: x_401_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Josephus J(1) = 1, J(2n) = 2*J(n) - 1, J(2n+1) = 2*J(n) + 1", var: "x" }; }
+$fn: x_402_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Towers of Hanoi T(n) = 2*T(n-1) + 1, T(0) = 0", var: "x" }; }
+$fn: x_403_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Frame-Stewart numbers for four pegs (T_4(n), n = 1..10)", var: "x" }; }
+$fn: x_404_f() -> RecgfText { $ret RecgfText { kind: 7, text: "K(n) = 3*K(n/2) + n, K(1) = 1, n = 2**k (Karatsuba multiplication of n-digit numbers)", var: "x" }; }
+$fn: x_405_f() -> RecgfText { $ret RecgfText { kind: 7, text: "S(n) = 7*S(n/2) + (9/2)*n**2, S(1) = 1, n = 2**k (Strassen multiplication with 18 additions of (n/2)-blocks)", var: "x" }; }
+$fn: x_406_f() -> RecgfText { $ret RecgfText { kind: 7, text: "W(n) = 7*W(n/2) + (15/4)*n**2, W(1) = 1 (Strassen-Winograd with 15 block additions)", var: "x" }; }
+$fn: x_407_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Stooge sort T(n) = 3*T(ceil(2*n/3)) + 1", var: "x" }; }
+$fn: x_408_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Odd-even merge: M(2) = 1, M(n) = 2*M(n/2) + n/2 - 1 (Batcher comparators)", var: "x" }; }
+$fn: x_409_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Odd-even mergesort network C(2) = 1, C(n) = 2*C(n/2) + M(n)", var: "x" }; }
+$fn: x_410_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Bitonic sorting network B(2) = 1, B(n) = 2*B(n/2) + n*lg(n)/2", var: "x" }; }
+$fn: x_411_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Successful binary search average (n = 2**k - 1 keys, uniform key)", var: "x" }; }
+$fn: x_412_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Karatsuba on arbitrary n: K(n) = K(floor(n/2)) + 2*K(ceil(n/2)) + n", var: "x" }; }
+$fn: x_413_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Akra-Bazzi T(n) = T(n/3) + T(2*n/3) + n", var: "x" }; }
+$fn: x_414_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Akra-Bazzi T(n) = T(n/5) + T(7*n/10) + n", var: "x" }; }
+$fn: x_415_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Akra-Bazzi T(n) = T(n/2) + T(n/3) + T(n/6) + n", var: "x" }; }
+$fn: x_416_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Akra-Bazzi T(n) = 7*T(n/2) + n**2", var: "x" }; }
+$fn: x_417_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Akra-Bazzi T(n) = 3*T(n/4) + n*lg(n)", var: "x" }; }
+$fn: x_418_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Akra-Bazzi T(n) = 4*T(n/2) + n**2/lg(n)", var: "x" }; }
+$fn: x_419_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Square-root recurrence T(n) = T(sqrt(n)) + 1", var: "x" }; }
+$fn: x_420_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Square-root recurrence T(n) = 2*T(sqrt(n)) + lg(n)", var: "x" }; }
+$fn: x_421_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Van Emde Boas recurrence T(u) = T(sqrt(u)) + O(1)", var: "x" }; }
+$fn: x_422_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Median of medians selection T(n) <= T(ceil(n/5)) + T(7*n/10 + 6) + a*n", var: "x" }; }
+$fn: x_423_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Closest pair / maximum subarray T(n) = 2*T(n/2) + Theta(n)", var: "x" }; }
+$fn: x_424_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Fast Fourier transform radix 2 T(N) = 2*T(N/2) + N/2 butterflies", var: "x" }; }
+$fn: x_425_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Split-radix FFT flop recurrence", var: "x" }; }
+$fn: x_426_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Binary exponentiation T(n) = T(floor(n/2)) + 2", var: "x" }; }
+$fn: x_427_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Euclid gcd with Fibonacci inputs T(F_(k+1), F_k) = k - 1 division steps", var: "x" }; }
+$fn: x_428_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Central binomial a_n = C(2n,n)", var: "x" }; }
+$fn: x_429_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Catalan numbers C_n as a hypergeometric term", var: "x" }; }
+$fn: x_430_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Motzkin M_n = sum_k C(n,2k)*C_k", var: "x" }; }
+$fn: x_431_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Central trinomial T_n = sum_k C(n,2k)*C(2k,k)", var: "x" }; }
+$fn: x_432_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Central Delannoy D_n = sum_k C(n,k)*C(n+k,k)", var: "x" }; }
+$fn: x_433_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Large Schroeder S_n = sum_k C(n,k)*C(n+k,k)/(k+1)", var: "x" }; }
+$fn: x_434_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Riordan numbers R_n", var: "x" }; }
+$fn: x_435_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Franel numbers f_n = sum_k C(n,k)**3", var: "x" }; }
+$fn: x_436_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Apery numbers for zeta(3): b_n = sum_k C(n,k)**2*C(n+k,k)**2", var: "x" }; }
+$fn: x_437_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Apery numbers for zeta(2): a_n = sum_k C(n,k)**2*C(n+k,k)", var: "x" }; }
+$fn: x_438_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Domb numbers D_n = sum_k C(n,k)**2*C(2k,k)*C(2n-2k,n-k)", var: "x" }; }
+$fn: x_439_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Involution numbers I_n recurrence", var: "x" }; }
+$fn: x_440_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Derangement numbers D_n recurrences", var: "x" }; }
+$fn: x_441_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Harmonic numbers H_n as a P-recursive sequence", var: "x" }; }
+$fn: x_442_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Ternary tree numbers as a hypergeometric term", var: "x" }; }
+$fn: x_443_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Hypergeometric term closure: ratio test", var: "x" }; }
+$fn: x_444_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Legendre polynomials P_n(x)", var: "x" }; }
+$fn: x_445_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Probabilists' Hermite polynomials He_n(x)", var: "x" }; }
+$fn: x_446_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Laguerre polynomials L_n(x)", var: "x" }; }
+$fn: x_447_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Chebyshev polynomials T_n(x), U_n(x)", var: "x" }; }
+$fn: x_448_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Bell numbers are not holonomic", var: "x" }; }
+$fn: x_449_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Partition numbers are not holonomic", var: "x" }; }
+$fn: x_450_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Natural-boundary criterion for non-holonomy", var: "x" }; }
+$fn: x_451_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Tree function T = x*exp(T)", var: "x" }; }
+$fn: x_452_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Abel identity from Lagrange", var: "x" }; }
+$fn: x_453_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Reversion of sin: arcsin", var: "x" }; }
+$fn: x_454_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Reversion of tan: arctan", var: "x" }; }
+$fn: x_455_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Catalan from reversion of x - x**2", var: "x" }; }
+$fn: x_456_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Fuss-Catalan by Lagrange", var: "x" }; }
+$fn: x_457_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Number of ordered rooted trees with outdegrees in Omega", var: "x" }; }
+$fn: x_458_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Lagrange-Burmann formula (composite form)", var: "x" }; }
+$fn: x_459_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Multivariate Lagrange-Good", var: "x" }; }
+$fn: x_460_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Quadratic method for algebraic GFs", var: "x" }; }
+$fn: x_461_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Rooted planar maps (Tutte)", var: "x" }; }
+$fn: x_462_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Catalan numbers shifted by two C_(n+2)", var: "x" }; }
+$fn: x_463_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Catalan numbers shifted by one C_(n+1)", var: "x" }; }
+$fn: x_464_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Hankel values of central binomial coefficients", var: "x" }; }
+$fn: x_465_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Central binomial coefficients shifted by one C(2n+2,n+1)", var: "x" }; }
+$fn: x_466_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Large Schroeder numbers S_n", var: "x" }; }
+$fn: x_467_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Little Schroeder numbers (1, 1, 3, 11, 45, ...)", var: "x" }; }
+$fn: x_468_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Large Schroeder numbers shifted by one S_(n+1)", var: "x" }; }
+$fn: x_469_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Hankel values of central trinomial coefficients", var: "x" }; }
+$fn: x_470_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Hankel values of central Delannoy numbers", var: "x" }; }
+$fn: x_471_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Hankel values of involution numbers I_n", var: "x" }; }
+$fn: x_472_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Derangement numbers D_n", var: "x" }; }
+$fn: x_473_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Fubini (ordered Bell) numbers", var: "x" }; }
+$fn: x_474_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Pell numbers P_n", var: "x" }; }
+$fn: x_475_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Powers of two 2**n", var: "x" }; }
+$fn: x_476_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Hankel determinant of a rank-r sequence", var: "x" }; }
+$fn: x_477_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Catalan GF S-fraction", var: "x" }; }
+$fn: x_478_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Central binomial GF S-fraction", var: "x" }; }
+$fn: x_479_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Large Schroeder GF S-fraction", var: "x" }; }
+$fn: x_480_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Factorial series S-fraction", var: "x" }; }
+$fn: x_481_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Bell numbers S-fraction", var: "x" }; }
+$fn: x_482_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Hankel determinants of Bell numbers", var: "x" }; }
+$fn: x_483_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Pade [2/2] of exp(x)", var: "x" }; }
+$fn: x_484_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Pade [3/3] of exp(x)", var: "x" }; }
+$fn: x_485_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Pade [2/2] of log(1+x)", var: "x" }; }
+$fn: x_486_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Pade [1/1] of sqrt(1+x)", var: "x" }; }
+$fn: x_487_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Pade table of exp(x): closed form", var: "x" }; }
+$fn: x_488_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Nuttall-Pommerenke convergence in measure", var: "x" }; }
+$fn: x_489_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Pisano periods pi(m) for m = 2..12", var: "x" }; }
+$fn: x_490_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Pisano periods at primes p = 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37", var: "x" }; }
+$fn: x_491_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Pisano period divisibility by Fibonacci root type", var: "x" }; }
+$fn: x_492_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Pisano period of prime powers (Wall)", var: "x" }; }
+$fn: x_493_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Pisano periods of powers of ten", var: "x" }; }
+$fn: x_494_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Pisano period of a product", var: "x" }; }
+$fn: x_495_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Fibonacci entry point (rank of apparition) alpha(m)", var: "x" }; }
+$fn: x_496_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Ratio pi(m)/alpha(m)", var: "x" }; }
+$fn: x_497_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Lucas number periods modulo m = 2..12", var: "x" }; }
+$fn: x_498_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Pell number periods modulo m = 2..12", var: "x" }; }
+$fn: x_499_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Tribonacci periods modulo m = 2..12", var: "x" }; }
+$fn: x_500_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Period of C-finite sequences over GF(p)", var: "x" }; }
+$fn: x_501_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Pisano period parity", var: "x" }; }
+$fn: x_502_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Domino tilings of a 2 x n strip", var: "x" }; }
+$fn: x_503_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Domino tilings of a 3 x n strip", var: "x" }; }
+$fn: x_504_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Domino tilings of a 4 x n strip", var: "x" }; }
+$fn: x_505_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Domino tilings of a 5 x n strip", var: "x" }; }
+$fn: x_506_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Domino tilings of the m x n rectangle (square boards)", var: "x" }; }
+$fn: x_507_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Kasteleyn product (numerical check of the formula)", var: "x" }; }
+$fn: x_508_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Tilings of a 2 x n strip by dominoes and 2 x 2 squares", var: "x" }; }
+$fn: x_509_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Tilings of a 1 x n strip by squares and dominoes", var: "x" }; }
+$fn: x_510_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Tilings of a 3 x n board by 1 x 3 trominoes", var: "x" }; }
+$fn: x_511_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Independent sets of the path P_n", var: "x" }; }
+$fn: x_512_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Independent sets of the cycle C_n (n >= 3)", var: "x" }; }
+$fn: x_513_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Matchings of the path P_n", var: "x" }; }
+$fn: x_514_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Independent sets of the ladder 2 x n", var: "x" }; }
+$fn: x_515_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Independent sets (hard squares) of the 3 x n grid", var: "x" }; }
+$fn: x_516_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Proper k-colourings of the path P_n and cycle C_n", var: "x" }; }
+$fn: x_517_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Proper 3-colourings of the ladder 2 x n", var: "x" }; }
+$fn: x_518_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Binary words with no run of three equal letters", var: "x" }; }
+$fn: x_519_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Binary words with no run of four equal letters", var: "x" }; }
+$fn: x_520_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Binary words avoiding both 00 and 11", var: "x" }; }
+$fn: x_521_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Goulden-Jackson cluster method", var: "x" }; }
+$fn: x_522_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Permutations avoiding 123 (equivalently any pattern of length 3)", var: "x" }; }
+$fn: x_523_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Permutations avoiding both 123 and 321", var: "x" }; }
+$fn: x_524_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Permutations avoiding 1324", var: "x" }; }
+$fn: x_525_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Permutations avoiding 1342", var: "x" }; }
+$fn: x_526_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Permutations avoiding 1234", var: "x" }; }
+$fn: x_527_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Transfer-matrix principle for strips", var: "x" }; }
+$fn: x_528_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Perron-Frobenius for transfer matrices", var: "x" }; }
+$fn: x_529_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Closed walks and cyclic structures", var: "x" }; }
+$fn: x_530_f() -> RecgfText { $ret RecgfText { kind: 7, text: "s_n = s_(n-1) + n, s_0 = 0", var: "x" }; }
+$fn: x_531_f() -> RecgfText { $ret RecgfText { kind: 7, text: "s_n = s_(n-1) + n**2, s_0 = 0", var: "x" }; }
+$fn: x_532_f() -> RecgfText { $ret RecgfText { kind: 7, text: "s_n = s_(n-1) + n**3, s_0 = 0", var: "x" }; }
+$fn: x_533_f() -> RecgfText { $ret RecgfText { kind: 7, text: "s_n = 2*s_(n-1) + 1, s_0 = 0", var: "x" }; }
+$fn: x_534_f() -> RecgfText { $ret RecgfText { kind: 7, text: "s_n = 2*s_(n-1) + n, s_0 = 1", var: "x" }; }
+$fn: x_535_f() -> RecgfText { $ret RecgfText { kind: 7, text: "s_n = 3*s_(n-1) - 2*s_(n-2), s_0 = 0, s_1 = 1", var: "x" }; }
+$fn: x_536_f() -> RecgfText { $ret RecgfText { kind: 7, text: "s_n = 4*s_(n-1) - 4*s_(n-2), s_0 = 1, s_1 = 4", var: "x" }; }
+$fn: x_537_f() -> RecgfText { $ret RecgfText { kind: 7, text: "s_n = 2*s_(n-1) - 2*s_(n-2), s_0 = 1, s_1 = 1 (complex roots 1+-i)", var: "x" }; }
+$fn: x_538_f() -> RecgfText { $ret RecgfText { kind: 7, text: "s_n = s_(n-1) + 2*s_(n-2), s_0 = 0, s_1 = 1 (Jacobsthal)", var: "x" }; }
+$fn: x_539_f() -> RecgfText { $ret RecgfText { kind: 7, text: "s_n = 5*s_(n-1) - 6*s_(n-2), s_0 = 2, s_1 = 5", var: "x" }; }
+$fn: x_540_f() -> RecgfText { $ret RecgfText { kind: 7, text: "s_n = s_(n-2) + 1 (period-2 drift), s_0 = s_1 = 0", var: "x" }; }
+$fn: x_541_f() -> RecgfText { $ret RecgfText { kind: 7, text: "s_n = s_(n-1) + s_(n-2) + 1, s_0 = 0, s_1 = 0", var: "x" }; }
+$fn: x_542_f() -> RecgfText { $ret RecgfText { kind: 7, text: "s_n = n*s_(n-1), s_0 = 1", var: "x" }; }
+$fn: x_543_f() -> RecgfText { $ret RecgfText { kind: 7, text: "s_n = (2n-1)*s_(n-1), s_0 = 1", var: "x" }; }
+$fn: x_544_f() -> RecgfText { $ret RecgfText { kind: 7, text: "s_n = s_(n-1) + C(n,2), s_1 = 0", var: "x" }; }
+$fn: x_545_f() -> RecgfText { $ret RecgfText { kind: 7, text: "D_n = n*D_(n-1) + (-1)**n, D_0 = 1 (derangements)", var: "x" }; }
+$fn: x_546_f() -> RecgfText { $ret RecgfText { kind: 7, text: "T_n = T_(n-1) + T_(n-2) + T_(n-3), 0,0,1 (Tribonacci)", var: "x" }; }
+$fn: x_547_f() -> RecgfText { $ret RecgfText { kind: 7, text: "s_n = 2*s_(n-1) + 3*s_(n-2), s_0 = 1, s_1 = 3", var: "x" }; }
+$fn: x_548_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Catalan C_(n+1) = sum_(k<=n) C_k*C_(n-k), C_0 = 1", var: "x" }; }
+$fn: x_549_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Bell B_(n+1) = sum_k C(n,k)*B_k, B_0 = 1", var: "x" }; }
+$fn: x_550_f() -> RecgfText { $ret RecgfText { kind: 7, text: "Quicksort average C_n = n - 1 + (2/n)*sum_(k<n) C_k, C_0 = 0", var: "x" }; }
+
+$export: $all;

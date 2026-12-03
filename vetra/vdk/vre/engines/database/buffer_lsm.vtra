@@ -1,0 +1,55 @@
+$lang: 6;
+# ============================================================================
+# engines/database/buffer_lsm
+# ============================================================================
+$import: ./types;
+
+$struct: LsmMemTable {
+    $list[int64] keys;
+    $list[int64] vals;
+    $list[bool]  tombstones;
+}
+
+$impl: LsmMemTable {
+    $fn: new() -> LsmMemTable { $ret LsmMemTable { keys: [], vals: [], tombstones: [] }; }
+
+    $mtd: put(k: int64, v: int64) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.keys.len()) {
+            $if ($cslf.keys[i] == k) {
+                $cslf.vals[i] <- v;
+                $cslf.tombstones[i] <- false;
+                $ret;
+            }
+            i <- i + 1;
+        }
+        $cslf.keys.push(k);
+        $cslf.vals.push(v);
+        $cslf.tombstones.push(false);
+    }
+
+    $mtd: delete(k: int64) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.keys.len()) {
+            $if ($cslf.keys[i] == k) { $cslf.tombstones[i] <- true; $ret; }
+            i <- i + 1;
+        }
+        $cslf.keys.push(k);
+        $cslf.vals.push(0);
+        $cslf.tombstones.push(true);
+    }
+
+    $mtd: get(k: int64) -> Option[int64] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.keys.len()) {
+            $if ($cslf.keys[i] == k) {
+                $if ($cslf.tombstones[i]) { $ret Option[int64]::None; }
+                $ret Option[int64]::Some($cslf.vals[i]);
+            }
+            i <- i + 1;
+        }
+        $ret Option[int64]::None;
+    }
+}
+
+$export: $all;

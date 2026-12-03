@@ -1,0 +1,45 @@
+$lang: 6;
+# ============================================================================
+# engines/agent_graph/lcel_pregel
+# ============================================================================
+# LCEL pipe fusion, Reciprocal Rank Fusion (RRF), and Pregel BSP supersteps.
+$import: ./types;
+
+$fn: rrf_score(rank_bm25: uint64, rank_dense: uint64, k_const: float64) -> float64 {
+    $ret (1.0 / (k_const + (rank_bm25 as float64))) + (1.0 / (k_const + (rank_dense as float64)));
+}
+
+$struct: AgentGraphPregelFSM {
+    PregelState             state;
+    uint64                  superstep;
+    uint64                  max_steps;
+    int64                   acc_state;
+    $list[PregelCheckpoint] checkpoints;
+}
+
+$impl: AgentGraphPregelFSM {
+    $fn: new(max_steps: uint64) -> AgentGraphPregelFSM {
+        $ret AgentGraphPregelFSM {
+            state: PregelState::Idle,
+            superstep: 0,
+            max_steps: max_steps,
+            acc_state: 0,
+            checkpoints: []
+        };
+    }
+
+    $mtd: step_bsp(delta: int64) -> AgentGraphError {
+        $if ($cslf.superstep >= $cslf.max_steps) { $ret AgentGraphError::MaxSuperstepsExceeded; }
+        $cslf.state <- PregelState::Superstep;
+        $cslf.acc_state <- $cslf.acc_state + delta;
+        $cslf.superstep <- $cslf.superstep + 1;
+        $cslf.checkpoints.push(PregelCheckpoint { superstep: $cslf.superstep, state_val: $cslf.acc_state, paused_hitl: false });
+        $ret AgentGraphError::Ok;
+    }
+
+    $mtd: finish() -> void {
+        $cslf.state <- PregelState::Completed;
+    }
+}
+
+$export: $all;

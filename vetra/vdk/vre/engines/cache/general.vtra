@@ -1,0 +1,171 @@
+$lang: 6;
+# ============================================================================
+# engines/cache/general
+# ============================================================================
+# Scan-resistant S3-FIFO cache, Count-Min Sketch (W-TinyLFU), ConsistentHashRing.
+$import: ./types;
+
+$struct: S3FifoEntry {
+    uint64 key;
+    int64  val;
+    uint8  freq;
+    bool   alive;
+}
+
+$struct: S3FifoCache {
+    $list[S3FifoEntry] small_q;
+    $list[S3FifoEntry] main_q;
+    $list[uint64]      ghost_q;
+    uint64             cap_small;
+    uint64             cap_main;
+    CacheStats         stats;
+}
+
+$impl: S3FifoCache {
+    $fn: new(total_cap: uint64) -> S3FifoCache {
+        $var: uint64 sm <- total_cap / 10;
+        $if (sm < 2) { sm <- 2; }
+        $var: uint64 mn <- total_cap - sm;
+        $if (mn < 2) { mn <- 2; }
+        $ret S3FifoCache {
+            small_q: [],
+            main_q: [],
+            ghost_q: [],
+            cap_small: sm,
+            cap_main: mn,
+            stats: CacheStats { hits: 0, misses: 0, evictions: 0 }
+        };
+    }
+
+    $mtd: get(key: uint64) -> Option[int64] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.small_q.len()) {
+            $if ($cslf.small_q[i].alive && $cslf.small_q[i].key == key) {
+                $if ($cslf.small_q[i].freq < 3) { $cslf.small_q[i].freq <- $cslf.small_q[i].freq + 1; }
+                $cslf.stats.hits <- $cslf.stats.hits + 1;
+                $ret Option[int64]::Some($cslf.small_q[i].val);
+            }
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < $cslf.main_q.len()) {
+            $if ($cslf.main_q[i].alive && $cslf.main_q[i].key == key) {
+                $if ($cslf.main_q[i].freq < 3) { $cslf.main_q[i].freq <- $cslf.main_q[i].freq + 1; }
+                $cslf.stats.hits <- $cslf.stats.hits + 1;
+                $ret Option[int64]::Some($cslf.main_q[i].val);
+            }
+            i <- i + 1;
+        }
+        $cslf.stats.misses <- $cslf.stats.misses + 1;
+        $ret Option[int64]::None;
+    }
+
+    $mtd: evict_main_one() -> void {
+        $while ($cslf.main_q.len() > 0) {
+            $var: S3FifoEntry e <- $cslf.main_q[0];
+            # shift left
+            $var: uint64 i <- 0;
+            $while (i + 1 < $cslf.main_q.len()) {
+                $cslf.main_q[i] <- $cslf.main_q[i + 1];
+                i <- i + 1;
+            }
+            $cslf.main_q.pop();
+            $if (e.freq > 0) {
+                e.freq <- e.freq - 1;
+                $cslf.main_q.push(e);
+            } $else {
+                $cslf.stats.evictions <- $cslf.stats.evictions + 1;
+                $ret;
+            }
+        }
+    }
+
+    $mtd: put(key: uint64, val: int64) -> void {
+        # Update if present
+        $var: uint64 i <- 0;
+        $while (i < $cslf.small_q.len()) {
+            $if ($cslf.small_q[i].key == key) { $cslf.small_q[i].val <- val; $ret; }
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < $cslf.main_q.len()) {
+            $if ($cslf.main_q[i].key == key) { $cslf.main_q[i].val <- val; $ret; }
+            i <- i + 1;
+        }
+        # Check ghost
+        $var: bool in_ghost <- false;
+        i <- 0;
+        $while (i < $cslf.ghost_q.len()) {
+            $if ($cslf.ghost_q[i] == key) { in_ghost <- true; $break; }
+            i <- i + 1;
+        }
+        $if (in_ghost) {
+            $if ($cslf.main_q.len() >= $cslf.cap_main) { $cslf.evict_main_one(); }
+            $cslf.main_q.push(S3FifoEntry { key: key, val: val, freq: 0, alive: true });
+            $ret;
+        }
+        # Evict from small_q if full
+        $if ($cslf.small_q.len() >= $cslf.cap_small) {
+            $var: S3FifoEntry e <- $cslf.small_q[0];
+            i <- 0;
+            $while (i + 1 < $cslf.small_q.len()) {
+                $cslf.small_q[i] <- $cslf.small_q[i + 1];
+                i <- i + 1;
+            }
+            $cslf.small_q.pop();
+            $if (e.freq > 1) {
+                $if ($cslf.main_q.len() >= $cslf.cap_main) { $cslf.evict_main_one(); }
+                e.freq <- 0;
+                $cslf.main_q.push(e);
+            } $else {
+                $cslf.ghost_q.push(e.key);
+                $if ($cslf.ghost_q.len() > $cslf.cap_main) {
+                    $var: uint64 g <- 0;
+                    $while (g + 1 < $cslf.ghost_q.len()) { $cslf.ghost_q[g] <- $cslf.ghost_q[g + 1]; g <- g + 1; }
+                    $cslf.ghost_q.pop();
+                }
+                $cslf.stats.evictions <- $cslf.stats.evictions + 1;
+            }
+        }
+        $cslf.small_q.push(S3FifoEntry { key: key, val: val, freq: 0, alive: true });
+    }
+}
+
+$struct: CountMinSketch {
+    $list[uint32] table;
+    uint64 width;
+}
+
+$impl: CountMinSketch {
+    $fn: new(width_pow2: uint64) -> CountMinSketch {
+        $var: $list[uint32] t <- [];
+        $var: uint64 i <- 0;
+        $while (i < 4 * width_pow2) { t.push(0); i <- i + 1; }
+        $ret CountMinSketch { table: t, width: width_pow2 };
+    }
+
+    $mtd: add(key: uint64) -> void {
+        $var: uint64 mask <- $cslf.width - 1;
+        $var: uint64 r <- 0;
+        $while (r < 4) {
+            $var: uint64 col <- ((key ^ (r * 11400714819323198485)) * (r + 1)) & mask;
+            $cslf.table[r * $cslf.width + col] <- $cslf.table[r * $cslf.width + col] + 1;
+            r <- r + 1;
+        }
+    }
+
+    $mtd: estimate(key: uint64) -> uint32 {
+        $var: uint64 mask <- $cslf.width - 1;
+        $var: uint32 best <- 4294967295;
+        $var: uint64 r <- 0;
+        $while (r < 4) {
+            $var: uint64 col <- ((key ^ (r * 11400714819323198485)) * (r + 1)) & mask;
+            $var: uint32 v <- $cslf.table[r * $cslf.width + col];
+            $if (v < best) { best <- v; }
+            r <- r + 1;
+        }
+        $ret best;
+    }
+}
+
+$export: $all;

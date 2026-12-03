@@ -1,0 +1,960 @@
+$lang: 6;
+# ============================================================================
+# xf1 (math/series)
+# ============================================================================
+$import: ./t::{ SerText, SerPipe };
+$import: ./bd;
+$import: ../../../../stdlib/math/core;
+
+$fn: x_1_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / (1.0 - x)); }
+$fn: x_2_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / (1.0 + x)); }
+$fn: x_3_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / math_pow_f64((1.0 - x), 2.0)); }
+$fn: x_4_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / math_pow_f64((1.0 - x), (p[0] + 1.0))); }
+$fn: x_6_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / math_sqrt_f64((1.0 - x))); }
+$fn: x_7_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_sqrt_f64((1.0 + x)); }
+$fn: x_8_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_exp_f64(x); }
+$fn: x_9_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_exp_f64((0.0 - math_pow_f64(x, 2.0))); }
+$fn: x_10_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(p[0], x); }
+$fn: x_11_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_ln_f64((1.0 + x)); }
+$fn: x_12_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (0.0 - math_ln_f64((1.0 - x))); }
+$fn: x_13_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_ln_f64(((1.0 + x) / (1.0 - x))); }
+$fn: x_14_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_sin_f64(x); }
+$fn: x_15_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cos_f64(x); }
+$fn: x_16_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_tan_f64(x); }
+$fn: x_17_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_sec_1(x); }
+$fn: x_18_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_asin_f64(x); }
+$fn: x_19_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_atan_f64(x); }
+$fn: x_20_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_sinh_f64(x); }
+$fn: x_21_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cosh_f64(x); }
+$fn: x_22_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_tanh_f64(x); }
+$fn: x_23_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_asinh_1(x); }
+$fn: x_24_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_atanh_1(x); }
+$fn: x_25_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_erf_1(x); }
+$fn: x_26_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_si_1(x); }
+$fn: x_27_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_li_s_1(x) * p[0]); }
+$fn: x_98_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(gs_sum_1((x / (x + 1.0))), math_pow_f64(x, 2.0)); }
+$fn: x_99_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(gs_sum_1((1.0 + (1.0 / x))), (0.0 - math_pow_f64(x, 2.0))); }
+$fn: x_100_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(gs_sum_1((1.0 - (1.0 / x))), math_pow_f64(x, 2.0)); }
+$fn: x_101_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(gs_sum_1((x / ((2.0 * x) + 1.0))), x); }
+$fn: x_103_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(gs_sum_1((1.0 + (1.0 / x))), x) / math_pow_f64(2.0, x)); }
+$fn: x_105_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(gs_sum_1((math_atan_f64(x) / 2.0)), x); }
+$fn: x_106_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(gs_sum_1((math_pow_f64(x, (1.0 / x)) - 1.0)), x); }
+$fn: x_111_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_sum_1((1.0 - math_cos_f64((1.0 / x)))); }
+$fn: x_112_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_sum_1(((math_exp_f64((1.0 / x)) - 1.0) - (1.0 / x))); }
+$fn: x_113_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_sum_1((math_exp_f64((1.0 / math_pow_f64(x, 2.0))) - 1.0)); }
+$fn: x_114_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_sum_1((math_pow_f64(x, (1.0 / x)) - 1.0)); }
+$fn: x_116_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_sum_1((math_ln_f64((1.0 + (1.0 / x))) - (1.0 / x))); }
+$fn: x_120_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_sum_1((math_sqrt_f64((x + 1.0)) - math_sqrt_f64(x))); }
+$fn: x_121_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_sum_1((math_sqrt_f64((x + 1.0)) - math_sqrt_f64(x))) / x); }
+$fn: x_122_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((gs_sum_1((math_sqrt_f64((x + 1.0)) - math_sqrt_f64(x))) * math_ln_f64(x)) / x); }
+$fn: x_131_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_sum_1((1.0 - (x * math_sin_f64((1.0 / x))))); }
+$fn: x_132_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_sum_1((math_atan_f64((x + 1.0)) - math_atan_f64(x))); }
+$fn: x_134_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_sum_1((math_cosh_f64((1.0 / x)) - 1.0)); }
+$fn: x_137_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(gs_sum_1(((x + 1.0) / x)), x) / math_pow_f64(x, 2.0)); }
+$fn: x_140_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / math_pow_f64((1.0 - x), 3.0)); }
+$fn: x_141_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / math_pow_f64((1.0 - x), p[0])); }
+$fn: x_142_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64((1.0 + x), (1.0 / 3.0)); }
+$fn: x_143_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64((1.0 + x), ((0.0 - 1.0) / 2.0)); }
+$fn: x_144_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64((1.0 - x), ((0.0 - 3.0) / 2.0)); }
+$fn: x_145_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_sqrt_f64((1.0 - x)); }
+$fn: x_146_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / math_sqrt_f64((1.0 - (4.0 * x)))); }
+$fn: x_148_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_sqrt_f64((1.0 - (4.0 * x))); }
+$fn: x_149_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / math_sqrt_f64((1.0 - (4.0 * x)))) * math_pow_f64(((1.0 - math_sqrt_f64((1.0 - (4.0 * x)))) / (2.0 * x)), 2.0)); }
+$fn: x_150_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / ((1.0 - x) - math_pow_f64(x, 2.0))); }
+$fn: x_151_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (x / ((1.0 - x) - math_pow_f64(x, 2.0))); }
+$fn: x_154_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_exp_f64(math_pow_f64(x, 2.0)); }
+$fn: x_155_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_exp_f64(x) - 1.0) / x); }
+$fn: x_156_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((math_exp_f64(x) - 1.0) - x) / math_pow_f64(x, 2.0)); }
+$fn: x_157_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (x * math_exp_f64(x)); }
+$fn: x_158_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64(x) / (1.0 - x)); }
+$fn: x_159_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64(x) * math_sin_f64(x)); }
+$fn: x_160_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64(x) * math_cos_f64(x)); }
+$fn: x_162_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_ln_f64((1.0 - x)); }
+$fn: x_163_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_ln_f64((1.0 + math_pow_f64(x, 2.0))); }
+$fn: x_164_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_ln_f64((1.0 + x)) / x); }
+$fn: x_165_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((0.0 - math_ln_f64((1.0 - x))) / x); }
+$fn: x_166_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_ln_f64((1.0 + x)) / (1.0 + x)); }
+$fn: x_167_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((0.0 - math_ln_f64((1.0 - x))) / (1.0 - x)); }
+$fn: x_168_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(math_ln_f64((1.0 - x)), 2.0); }
+$fn: x_169_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(math_ln_f64((1.0 + x)), 2.0); }
+$fn: x_170_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_ln_f64((1.0 - math_pow_f64(x, 3.0))) - math_ln_f64((1.0 - x))); }
+$fn: x_172_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_ln_f64(math_sqrt_f64(((1.0 + x) / (1.0 - x)))); }
+$fn: x_173_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_ln_f64((1.0 + math_exp_f64(x))) * p[0]); }
+$fn: x_176_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_ln_f64((math_sin_f64(x) / x)); }
+$fn: x_177_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_ln_f64((math_sinh_f64(x) / x)); }
+$fn: x_178_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_sin_f64(x) / gs_x_1(p[0])); }
+$fn: x_180_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(math_sin_f64(x), 2.0); }
+$fn: x_181_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(math_cos_f64(x), 2.0); }
+$fn: x_182_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(math_sin_f64(x), 3.0); }
+$fn: x_183_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(math_cos_f64(x), 3.0); }
+$fn: x_184_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_cos_f64(x) * math_cosh_f64(x)); }
+$fn: x_185_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_sin_f64(x) * math_sinh_f64(x)); }
+$fn: x_187_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_cot_1(x); }
+$fn: x_188_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (x * gs_cot_1(x)); }
+$fn: x_189_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_csc_1(x); }
+$fn: x_190_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (x / math_sin_f64(x)); }
+$fn: x_195_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_coth_1(x); }
+$fn: x_196_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (x * gs_coth_1(x)); }
+$fn: x_197_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_sech_1(x); }
+$fn: x_198_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_csch_1(x); }
+$fn: x_200_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((x * math_exp_f64(x)) / (math_exp_f64(x) - 1.0)); }
+$fn: x_202_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_tanh_f64((x / 2.0)); }
+$fn: x_204_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_atan_f64(x) / x); }
+$fn: x_205_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(math_atan_f64(x), 2.0); }
+$fn: x_206_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_atan_f64(x) / (1.0 + math_pow_f64(x, 2.0))); }
+$fn: x_208_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_acos_f64(x); }
+$fn: x_209_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(math_asin_f64(x), 2.0); }
+$fn: x_210_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_asin_f64(x) / math_sqrt_f64((1.0 - math_pow_f64(x, 2.0)))); }
+$fn: x_212_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(gs_asinh_1(x), 2.0); }
+$fn: x_214_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_sqrt_f64((1.0 + math_pow_f64(x, 2.0))); }
+$fn: x_215_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / math_sqrt_f64((1.0 + math_pow_f64(x, 2.0)))); }
+$fn: x_216_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / (1.0 + math_pow_f64(x, 2.0))); }
+$fn: x_217_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (x / (1.0 + math_pow_f64(x, 2.0))); }
+$fn: x_219_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_erfc_1(x); }
+$fn: x_225_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((gs_ci_1(x) - p[0]) - math_ln_f64(x)); }
+$fn: x_226_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((gs_chi_1(x) - p[0]) - math_ln_f64(x)); }
+$fn: x_227_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((gs_ei_1(x) - p[0]) - gs_lnabs_1(x)); }
+$fn: x_228_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((gs_e1_1(x) + p[0]) + math_ln_f64(x)); }
+$fn: x_232_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / gs_gamma_1(x)); }
+$fn: x_233_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_gamma_1((1.0 + x)); }
+$fn: x_234_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_ln_f64(gs_gamma_1((1.0 + x))); }
+$fn: x_235_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_ln_f64(gs_gamma_1((1.0 + x))) + math_ln_f64(gs_gamma_1((1.0 - x)))); }
+$fn: x_236_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_psi_1((1.0 + x)) * p[0]); }
+$fn: x_237_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (fs[0]((1.0 + x)) * p[0]); }
+$fn: x_238_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_psi_1((1.0 + x)) - gs_psi_1(1.0)); }
+$fn: x_251_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_j_0_1(x); }
+$fn: x_252_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_j_1_1(x); }
+$fn: x_254_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_j__1((3.0 / 2.0)) * x); }
+$fn: x_256_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_y_0_1(x); }
+$fn: x_257_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_y_1_1(x); }
+$fn: x_259_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_y_nu_1(x); }
+$fn: x_260_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_k_0_1(x); }
+$fn: x_261_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_k_nu_1(x); }
+$fn: x_262_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_k_1_1(x); }
+$fn: x_267_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64((x * math_cos_f64(p[1]))) * p[0]); }
+$fn: x_304_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_li_3_1((1.0 / 2.0)); }
+$fn: x_314_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / (1.0 - gs_t_1(x))); }
+$fn: x_315_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_exp_f64((p[0] * gs_t_1(x))); }
+$fn: x_323_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64(x) / math_cos_f64(x)); }
+$fn: x_328_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_sin_f64((x * math_exp_f64(x))); }
+$fn: x_329_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_exp_f64((x * math_exp_f64(x))); }
+$fn: x_332_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / (1.0 - math_ln_f64((1.0 + x)))); }
+$fn: x_333_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_ln_f64((1.0 + math_ln_f64((1.0 + x)))); }
+$fn: x_337_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_sinh_f64(x) / (1.0 - x)); }
+$fn: x_338_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_tan_f64(x) * math_exp_f64(x)); }
+$fn: x_339_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_sec_1(x) * math_tan_f64(x)); }
+$fn: x_340_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(gs_sec_1(x), 2.0); }
+$fn: x_341_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(math_tan_f64(x), 2.0); }
+$fn: x_342_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_tanh_f64(x) / x); }
+$fn: x_343_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_sin_f64(x) / math_cosh_f64(x)); }
+$fn: x_344_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((x / (math_exp_f64(x) - 1.0)) * p[0]); }
+$fn: x_345_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64(x) / (1.0 + x)); }
+$fn: x_350_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / (1.0 - (x * math_exp_f64(x)))); }
+$fn: x_376_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_zeta_1((2.0 * x)) * p[0]); }
+$fn: x_409_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_zeta_1((0.0 - x)) * p[0]); }
+$fn: x_440_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((4.0 * math_atan_f64((1.0 / 5.0))) - (math_atan_f64((1.0 / 239.0)) * p[0])); }
+$fn: x_442_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_atan_f64((1.0 / 2.0)) + (math_atan_f64((1.0 / 3.0)) * p[0])); }
+$fn: x_443_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((12.0 * math_atan_f64((1.0 / 18.0))) + (8.0 * math_atan_f64((1.0 / 57.0)))) - ((5.0 * math_atan_f64((1.0 / 239.0))) * p[0])); }
+$fn: x_444_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((6.0 * math_atan_f64((1.0 / 8.0))) + (2.0 * math_atan_f64((1.0 / 57.0)))) + (math_atan_f64((1.0 / 239.0)) * (p[0] - p[1]))); }
+$fn: x_445_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((44.0 * math_atan_f64((1.0 / 57.0))) + (7.0 * math_atan_f64((1.0 / 239.0)))) - (12.0 * math_atan_f64((1.0 / 682.0)))) + ((24.0 * math_atan_f64((1.0 / 12943.0))) * p[0])); }
+$fn: x_644_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[2] - p[0]) - p[1]); }
+$fn: x_645_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[2] - gs_saalschutz_1((p[0] - p[1]))); }
+$fn: x_646_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[2] - (p[0] / p[2])) - p[1]); }
+$fn: x_663_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[1] - p[0]); }
+$fn: x_703_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_p_0_1(x) * p[0]); }
+$fn: x_704_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_p_1_1(x) * p[0]); }
+$fn: x_705_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_p_2_1(x) * p[0]); }
+$fn: x_706_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_p_3_1(x) * p[0]); }
+$fn: x_707_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_p_4_1(x) * p[0]); }
+$fn: x_708_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_p_5_1(x) * p[0]); }
+$fn: x_709_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_p_6_1(x) * p[0]); }
+$fn: x_737_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_l_0_1(x) * p[0]); }
+$fn: x_738_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_l_1_1(x) * p[0]); }
+$fn: x_739_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_l_2_1(x) * p[0]); }
+$fn: x_740_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_l_3_1(x) * p[0]); }
+$fn: x_741_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_l_4_1(x) * p[0]); }
+$fn: x_742_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_l_5_1(x) * p[0]); }
+$fn: x_751_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_exp_f64((p[0] * x)); }
+$fn: x_752_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_sqrt_f64((1.0 - math_pow_f64(x, 2.0))); }
+$fn: x_753_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_abs_f64(x); }
+$fn: x_770_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / math_pow_f64(math_sin_f64(x), 2.0)); }
+$fn: x_771_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / math_pow_f64(math_sinh_f64(x), 2.0)); }
+$fn: x_772_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / (math_exp_f64(x) - 1.0)); }
+$fn: x_773_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_exp_f64((1.0 / x)); }
+$fn: x_774_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_exp_f64((x + (1.0 / x))); }
+$fn: x_775_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_sin_f64((1.0 / x)); }
+$fn: x_857_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((gs_gamma_1((x + p[2])) / gs_gamma_1((x + p[3]))) * (p[1] - p[0])); }
+$fn: x_936_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_exp_f64(((p[1] * p[0]) - ((math_pow_f64(p[1], 2.0) * x) / 2.0))); }
+$fn: x_937_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(p[0], 2.0); }
+$fn: x_938_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(p[0], 3.0); }
+$fn: x_939_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(p[0], 4.0); }
+$fn: x_5_f() -> SerText { $ret SerText { kind: 7, text: "(1 + x)**alpha (Newton Binomial)", var: "x" }; }
+$fn: x_28_f() -> SerText { $ret SerText { kind: 7, text: "W_0(x) (Lambert W)", var: "x" }; }
+$fn: x_29_f() -> SerText { $ret SerText { kind: 7, text: "J_nu(x) (Bessel 1st kind)", var: "x" }; }
+$fn: x_30_f() -> SerText { $ret SerText { kind: 7, text: "I_nu(x) (Modified Bessel)", var: "x" }; }
+$fn: x_31_f() -> SerText { $ret SerText { kind: 7, text: "e**(1/z) (essential singularity at 0)", var: "x" }; }
+$fn: x_32_f() -> SerText { $ret SerText { kind: 7, text: "1 / (z*(z - 1)) on 0 < |z| < 1", var: "x" }; }
+$fn: x_33_f() -> SerText { $ret SerText { kind: 7, text: "1 / (z*(z - 1)) on |z| > 1", var: "x" }; }
+$fn: x_34_f() -> SerText { $ret SerText { kind: 7, text: "Square wave (odd, period 2*pi, +-1)", var: "x" }; }
+$fn: x_35_f() -> SerText { $ret SerText { kind: 7, text: "Triangle wave (even, period 2*pi)", var: "x" }; }
+$fn: x_36_f() -> SerText { $ret SerText { kind: 7, text: "Sawtooth wave (x on (-pi, pi))", var: "x" }; }
+$fn: x_37_f() -> SerText { $ret SerText { kind: 7, text: "x**2 on [-pi, pi] (Fourier)", var: "x" }; }
+$fn: x_38_f() -> SerText { $ret SerText { kind: 7, text: "erfc(x) asymptotic (x -> +inf)", var: "x" }; }
+$fn: x_39_f() -> SerText { $ret SerText { kind: 7, text: "ln(Gamma(x)) Stirling asymptotic (x -> +inf)", var: "x" }; }
+$fn: x_40_f() -> SerText { $ret SerText { kind: 7, text: "Ei(x) asymptotic (x -> +inf)", var: "x" }; }
+$fn: x_41_f() -> SerText { $ret SerText { kind: 7, text: "Riemann zeta(s) (Dirichlet)", var: "x" }; }
+$fn: x_42_f() -> SerText { $ret SerText { kind: 7, text: "1 / zeta(s) (Mobius Dirichlet)", var: "x" }; }
+$fn: x_43_f() -> SerText { $ret SerText { kind: 7, text: "-zeta'(s) / zeta(s) (Von Mangoldt)", var: "x" }; }
+$fn: x_44_f() -> SerText { $ret SerText { kind: 7, text: "Dirichlet L(s, chi)", var: "x" }; }
+$fn: x_45_f() -> SerText { $ret SerText { kind: 7, text: "Lambert series sum a_n*x**n/(1 - x**n)", var: "x" }; }
+$fn: x_46_f() -> SerText { $ret SerText { kind: 7, text: "Eisenstein series G_(2k)(tau)", var: "x" }; }
+$fn: x_47_f() -> SerText { $ret SerText { kind: 7, text: "Generalized Hypergeometric _pF_q(a; b; z)", var: "x" }; }
+$fn: x_48_f() -> SerText { $ret SerText { kind: 7, text: "Basic q-Hypergeometric _r phi_s", var: "x" }; }
+$fn: x_49_f() -> SerText { $ret SerText { kind: 7, text: "Jacobi Triple Product", var: "x" }; }
+$fn: x_50_f() -> SerText { $ret SerText { kind: 7, text: "Euler Pentagonal Number Theorem", var: "x" }; }
+$fn: x_51_f() -> SerText { $ret SerText { kind: 7, text: "Neumann Operator Series (||T|| < 1)", var: "x" }; }
+$fn: x_52_f() -> SerText { $ret SerText { kind: 7, text: "Matrix Exponential Series", var: "x" }; }
+$fn: x_53_f() -> SerText { $ret SerText { kind: 7, text: "Dyson Time-Ordered Series", var: "x" }; }
+$fn: x_54_f() -> SerText { $ret SerText { kind: 7, text: "Euler's Continued Fraction for Series", var: "x" }; }
+$fn: x_55_f() -> SerText { $ret SerText { kind: 7, text: "Karhunen-Loeve Stochastic Series", var: "x" }; }
+$fn: x_56_f() -> SerText { $ret SerText { kind: 7, text: "Wiener-Ito Chaos Expansion", var: "x" }; }
+$fn: x_57_f() -> SerText { $ret SerText { kind: 7, text: "Volterra Nonlinear System Series", var: "x" }; }
+$fn: x_58_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=0) r**n", var: "x" }; }
+$fn: x_59_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) 1/n", var: "x" }; }
+$fn: x_60_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) 1/n**p", var: "x" }; }
+$fn: x_61_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) (-1)**(n-1)/n**p", var: "x" }; }
+$fn: x_62_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=2) 1/(n*ln(n)**q)", var: "x" }; }
+$fn: x_63_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=3) 1/(n*ln(n)*ln(ln(n))**q)", var: "x" }; }
+$fn: x_64_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=2) 1/(n**p*ln(n)**q)", var: "x" }; }
+$fn: x_65_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) 1/(n*(n + 1))", var: "x" }; }
+$fn: x_66_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) 1/(n*(n + 1)*(n + 2))", var: "x" }; }
+$fn: x_67_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) 1/(n*(n + k))", var: "x" }; }
+$fn: x_68_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) 1/(4*n**2 - 1)", var: "x" }; }
+$fn: x_69_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) 1/(n**2 - a**2)", var: "x" }; }
+$fn: x_70_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) 1/(n**2 + a**2)", var: "x" }; }
+$fn: x_71_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) (-1)**n/(n**2 + a**2)", var: "x" }; }
+$fn: x_72_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) n*x**n", var: "x" }; }
+$fn: x_73_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) n**2*x**n", var: "x" }; }
+$fn: x_74_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) n**3*x**n", var: "x" }; }
+$fn: x_75_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=0) x**n/n!", var: "x" }; }
+$fn: x_76_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) n/2**n", var: "x" }; }
+$fn: x_77_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) n**2/2**n", var: "x" }; }
+$fn: x_78_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) n/3**n", var: "x" }; }
+$fn: x_79_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=0) (n + 1)/2**n", var: "x" }; }
+$fn: x_80_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) n/(n + 1)!", var: "x" }; }
+$fn: x_81_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=0) 1/n!", var: "x" }; }
+$fn: x_82_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=0) (-1)**n/n!", var: "x" }; }
+$fn: x_83_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) 1/(n*2**n)", var: "x" }; }
+$fn: x_84_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) 1/(n*3**n)", var: "x" }; }
+$fn: x_85_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) (-1)**(n+1)/(n*2**n)", var: "x" }; }
+$fn: x_86_f() -> SerText { $ret SerText { kind: 7, text: "sum n!/n**n", var: "x" }; }
+$fn: x_87_f() -> SerText { $ret SerText { kind: 7, text: "sum n**n/n!", var: "x" }; }
+$fn: x_88_f() -> SerText { $ret SerText { kind: 7, text: "sum n**k/a**n (a > 1)", var: "x" }; }
+$fn: x_89_f() -> SerText { $ret SerText { kind: 7, text: "sum x**n/n!", var: "x" }; }
+$fn: x_90_f() -> SerText { $ret SerText { kind: 7, text: "sum n!*x**n", var: "x" }; }
+$fn: x_91_f() -> SerText { $ret SerText { kind: 7, text: "sum C(2n, n)*x**n", var: "x" }; }
+$fn: x_92_f() -> SerText { $ret SerText { kind: 7, text: "sum (n!)**2/(2n)!", var: "x" }; }
+$fn: x_93_f() -> SerText { $ret SerText { kind: 7, text: "sum (n!)**2 * 2**n/(2n)!", var: "x" }; }
+$fn: x_94_f() -> SerText { $ret SerText { kind: 7, text: "sum 2**n*n**2/(n**2 + 1)**n", var: "x" }; }
+$fn: x_95_f() -> SerText { $ret SerText { kind: 7, text: "sum (3n)!/((n!)**3*27**n)", var: "x" }; }
+$fn: x_96_f() -> SerText { $ret SerText { kind: 7, text: "sum 2**n*n!/n**n", var: "x" }; }
+$fn: x_97_f() -> SerText { $ret SerText { kind: 7, text: "sum 3**n*n!/n**n", var: "x" }; }
+$fn: x_102_f() -> SerText { $ret SerText { kind: 7, text: "sum (ln n)**(-n)", var: "x" }; }
+$fn: x_104_f() -> SerText { $ret SerText { kind: 7, text: "sum 2**(-n - (-1)**n)", var: "x" }; }
+$fn: x_107_f() -> SerText { $ret SerText { kind: 7, text: "sum n**n/(2**n*n!)", var: "x" }; }
+$fn: x_108_f() -> SerText { $ret SerText { kind: 7, text: "sum 1/(n**2 + 1)", var: "x" }; }
+$fn: x_109_f() -> SerText { $ret SerText { kind: 7, text: "sum 1/(2n + 1)", var: "x" }; }
+$fn: x_110_f() -> SerText { $ret SerText { kind: 7, text: "sum sin(1/n)", var: "x" }; }
+$fn: x_115_f() -> SerText { $ret SerText { kind: 7, text: "sum ln(1 + 1/n)", var: "x" }; }
+$fn: x_117_f() -> SerText { $ret SerText { kind: 7, text: "sum 1/(ln n)", var: "x" }; }
+$fn: x_118_f() -> SerText { $ret SerText { kind: 7, text: "sum 1/(ln n)**(ln n)", var: "x" }; }
+$fn: x_119_f() -> SerText { $ret SerText { kind: 7, text: "sum 1/n**(1 + 1/n)", var: "x" }; }
+$fn: x_123_f() -> SerText { $ret SerText { kind: 7, text: "sum n/(n**3 + 1)", var: "x" }; }
+$fn: x_124_f() -> SerText { $ret SerText { kind: 7, text: "sum (ln n)/n**2", var: "x" }; }
+$fn: x_125_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=2) 1/(n*ln(n)**2)", var: "x" }; }
+$fn: x_126_f() -> SerText { $ret SerText { kind: 7, text: "sum 1/(n*sqrt(ln n))", var: "x" }; }
+$fn: x_127_f() -> SerText { $ret SerText { kind: 7, text: "sum n*e**(-n**2)", var: "x" }; }
+$fn: x_128_f() -> SerText { $ret SerText { kind: 7, text: "sum e**(-sqrt(n))", var: "x" }; }
+$fn: x_129_f() -> SerText { $ret SerText { kind: 7, text: "sum a**(ln n) (a > 0)", var: "x" }; }
+$fn: x_130_f() -> SerText { $ret SerText { kind: 7, text: "sum 1/(n**p*(ln n)**q)", var: "x" }; }
+$fn: x_133_f() -> SerText { $ret SerText { kind: 7, text: "sum (a**(1/n) - 1) (a > 0, a != 1)", var: "x" }; }
+$fn: x_135_f() -> SerText { $ret SerText { kind: 7, text: "sum tan(1/n**2)", var: "x" }; }
+$fn: x_136_f() -> SerText { $ret SerText { kind: 7, text: "sum 1/(n**2*sin(1/n))", var: "x" }; }
+$fn: x_138_f() -> SerText { $ret SerText { kind: 7, text: "sum 1/p over primes p", var: "x" }; }
+$fn: x_139_f() -> SerText { $ret SerText { kind: 7, text: "sum 1/(n*ln n*ln ln n)", var: "x" }; }
+$fn: x_147_f() -> SerText { $ret SerText { kind: 7, text: "(1 - sqrt(1 - 4*x))/(2*x) (Catalan generating function)", var: "x" }; }
+$fn: x_152_f() -> SerText { $ret SerText { kind: 7, text: "e**(a*x) (a = 3)", var: "x" }; }
+$fn: x_153_f() -> SerText { $ret SerText { kind: 7, text: "a**x (a = 3)", var: "x" }; }
+$fn: x_174_f() -> SerText { $ret SerText { kind: 7, text: "ln(cosh x)", var: "x" }; }
+$fn: x_175_f() -> SerText { $ret SerText { kind: 7, text: "ln(cos x)", var: "x" }; }
+$fn: x_179_f() -> SerText { $ret SerText { kind: 7, text: "(1 - cos x)/x**2", var: "x" }; }
+$fn: x_192_f() -> SerText { $ret SerText { kind: 7, text: "ln(sec(x) + tan(x)) (inverse Gudermannian)", var: "x" }; }
+$fn: x_193_f() -> SerText { $ret SerText { kind: 7, text: "2*atan(tanh(x/2)) (Gudermannian gd(x))", var: "x" }; }
+$fn: x_199_f() -> SerText { $ret SerText { kind: 7, text: "x/(e**x - 1) (Bernoulli generating function)", var: "x" }; }
+$fn: x_201_f() -> SerText { $ret SerText { kind: 7, text: "1/(1 + e**(-x)) (logistic sigmoid)", var: "x" }; }
+$fn: x_220_f() -> SerText { $ret SerText { kind: 7, text: "erfi(x) = -i*erf(i*x)", var: "x" }; }
+$fn: x_221_f() -> SerText { $ret SerText { kind: 7, text: "e**(-x**2)*erfi(x)*sqrt(pi)/2 (Dawson function F(x))", var: "x" }; }
+$fn: x_222_f() -> SerText { $ret SerText { kind: 7, text: "integral(0..x) e**(-t**2) dt", var: "x" }; }
+$fn: x_223_f() -> SerText { $ret SerText { kind: 7, text: "Si(x) = integral(0..x) sin(t)/t dt", var: "x" }; }
+$fn: x_224_f() -> SerText { $ret SerText { kind: 7, text: "Shi(x) = integral(0..x) sinh(t)/t dt", var: "x" }; }
+$fn: x_229_f() -> SerText { $ret SerText { kind: 7, text: "li(x) = Ei(ln x) near x = 1 (u = ln x)", var: "x" }; }
+$fn: x_230_f() -> SerText { $ret SerText { kind: 7, text: "S(x) = integral(0..x) sin(pi*t**2/2) dt (Fresnel)", var: "x" }; }
+$fn: x_231_f() -> SerText { $ret SerText { kind: 7, text: "C(x) = integral(0..x) cos(pi*t**2/2) dt (Fresnel)", var: "x" }; }
+$fn: x_239_f() -> SerText { $ret SerText { kind: 7, text: "psi(z) near z = 0", var: "x" }; }
+$fn: x_240_f() -> SerText { $ret SerText { kind: 7, text: "Gamma(z) near z = 0 (Laurent)", var: "x" }; }
+$fn: x_241_f() -> SerText { $ret SerText { kind: 7, text: "Gamma(z) near z = -n (Laurent)", var: "x" }; }
+$fn: x_242_f() -> SerText { $ret SerText { kind: 7, text: "zeta(s) near s = 1 (Laurent, Stieltjes constants)", var: "x" }; }
+$fn: x_243_f() -> SerText { $ret SerText { kind: 7, text: "zeta(s) at s = 0 (Taylor)", var: "x" }; }
+$fn: x_244_f() -> SerText { $ret SerText { kind: 7, text: "Gamma(z) via Weierstrass product", var: "x" }; }
+$fn: x_245_f() -> SerText { $ret SerText { kind: 7, text: "Gamma(z) via Euler product", var: "x" }; }
+$fn: x_246_f() -> SerText { $ret SerText { kind: 7, text: "Gamma(z) via Gauss limit", var: "x" }; }
+$fn: x_247_f() -> SerText { $ret SerText { kind: 7, text: "J_n(x) (integer n)", var: "x" }; }
+$fn: x_248_f() -> SerText { $ret SerText { kind: 7, text: "I_n(x) (integer n)", var: "x" }; }
+$fn: x_249_f() -> SerText { $ret SerText { kind: 7, text: "J_nu(x) (general order)", var: "x" }; }
+$fn: x_250_f() -> SerText { $ret SerText { kind: 7, text: "I_nu(x) (general order)", var: "x" }; }
+$fn: x_253_f() -> SerText { $ret SerText { kind: 7, text: "J_(1/2)(x) and J_(-1/2)(x)", var: "x" }; }
+$fn: x_255_f() -> SerText { $ret SerText { kind: 7, text: "I_(1/2)(x) and I_(-1/2)(x)", var: "x" }; }
+$fn: x_258_f() -> SerText { $ret SerText { kind: 7, text: "Y_n(x) (integer n >= 0)", var: "x" }; }
+$fn: x_263_f() -> SerText { $ret SerText { kind: 7, text: "Bessel generating function", var: "x" }; }
+$fn: x_264_f() -> SerText { $ret SerText { kind: 7, text: "Jacobi-Anger Expansion", var: "x" }; }
+$fn: x_265_f() -> SerText { $ret SerText { kind: 7, text: "cos(x*sin(theta)) and sin(x*sin(theta))", var: "x" }; }
+$fn: x_266_f() -> SerText { $ret SerText { kind: 7, text: "cos(x*cos(theta)) and sin(x*cos(theta))", var: "x" }; }
+$fn: x_268_f() -> SerText { $ret SerText { kind: 7, text: "Neumann Series of 1", var: "x" }; }
+$fn: x_269_f() -> SerText { $ret SerText { kind: 7, text: "Neumann Series of cos and sin", var: "x" }; }
+$fn: x_270_f() -> SerText { $ret SerText { kind: 7, text: "Neumann Series of x", var: "x" }; }
+$fn: x_271_f() -> SerText { $ret SerText { kind: 7, text: "Bessel Addition Theorem (Graf, integer order)", var: "x" }; }
+$fn: x_272_f() -> SerText { $ret SerText { kind: 7, text: "Sum of Squares", var: "x" }; }
+$fn: x_273_f() -> SerText { $ret SerText { kind: 7, text: "Bessel Parseval / Lommel", var: "x" }; }
+$fn: x_274_f() -> SerText { $ret SerText { kind: 7, text: "Product Series of Bessel Functions", var: "x" }; }
+$fn: x_275_f() -> SerText { $ret SerText { kind: 7, text: "Spherical Bessel j_0, j_1", var: "x" }; }
+$fn: x_276_f() -> SerText { $ret SerText { kind: 7, text: "Spherical Bessel j_n(x) series", var: "x" }; }
+$fn: x_277_f() -> SerText { $ret SerText { kind: 7, text: "Rayleigh Plane Wave Expansion", var: "x" }; }
+$fn: x_278_f() -> SerText { $ret SerText { kind: 7, text: "Bessel Zero Asymptotics (McMahon)", var: "x" }; }
+$fn: x_279_f() -> SerText { $ret SerText { kind: 7, text: "Bessel Large-x (Hankel) Expansion", var: "x" }; }
+$fn: x_280_f() -> SerText { $ret SerText { kind: 7, text: "Modified Bessel Large-x Expansion", var: "x" }; }
+$fn: x_281_f() -> SerText { $ret SerText { kind: 7, text: "Fourier-Bessel Series", var: "x" }; }
+$fn: x_282_f() -> SerText { $ret SerText { kind: 7, text: "Dini Series", var: "x" }; }
+$fn: x_283_f() -> SerText { $ret SerText { kind: 7, text: "Airy Ai(x)", var: "x" }; }
+$fn: x_284_f() -> SerText { $ret SerText { kind: 7, text: "Airy Bi(x)", var: "x" }; }
+$fn: x_285_f() -> SerText { $ret SerText { kind: 7, text: "Airy Ai(x) Integral Form", var: "x" }; }
+$fn: x_286_f() -> SerText { $ret SerText { kind: 7, text: "Airy Ai(x) Large-x Asymptotic", var: "x" }; }
+$fn: x_287_f() -> SerText { $ret SerText { kind: 7, text: "Airy Ai(-x) Oscillatory Asymptotic", var: "x" }; }
+$fn: x_288_f() -> SerText { $ret SerText { kind: 7, text: "Complete Elliptic Integral K(k)", var: "x" }; }
+$fn: x_289_f() -> SerText { $ret SerText { kind: 7, text: "Complete Elliptic Integral E(k)", var: "x" }; }
+$fn: x_290_f() -> SerText { $ret SerText { kind: 7, text: "K(k) via AGM", var: "x" }; }
+$fn: x_291_f() -> SerText { $ret SerText { kind: 7, text: "K(k) near k = 1", var: "x" }; }
+$fn: x_292_f() -> SerText { $ret SerText { kind: 7, text: "Nome and Elliptic Modulus", var: "x" }; }
+$fn: x_293_f() -> SerText { $ret SerText { kind: 7, text: "Elliptic Integral K via Theta", var: "x" }; }
+$fn: x_294_f() -> SerText { $ret SerText { kind: 7, text: "Incomplete Elliptic Integral F(phi, k)", var: "x" }; }
+$fn: x_295_f() -> SerText { $ret SerText { kind: 7, text: "Complete Elliptic Integral Legendre Relation", var: "x" }; }
+$fn: x_296_f() -> SerText { $ret SerText { kind: 7, text: "Polylogarithm Li_s(z)", var: "x" }; }
+$fn: x_297_f() -> SerText { $ret SerText { kind: 7, text: "Li_(-n)(z) (negative integer order)", var: "x" }; }
+$fn: x_298_f() -> SerText { $ret SerText { kind: 7, text: "Li_(-2)(z) and Li_(-3)(z)", var: "x" }; }
+$fn: x_299_f() -> SerText { $ret SerText { kind: 7, text: "Dilogarithm Li_2(x) integral form", var: "x" }; }
+$fn: x_300_f() -> SerText { $ret SerText { kind: 7, text: "Dilogarithm Special Values", var: "x" }; }
+$fn: x_301_f() -> SerText { $ret SerText { kind: 7, text: "Dilogarithm Golden-ratio Values", var: "x" }; }
+$fn: x_302_f() -> SerText { $ret SerText { kind: 7, text: "Dilogarithm Reflection", var: "x" }; }
+$fn: x_303_f() -> SerText { $ret SerText { kind: 7, text: "Dilogarithm Inversion", var: "x" }; }
+$fn: x_305_f() -> SerText { $ret SerText { kind: 7, text: "Li_s(1) and Li_s(-1)", var: "x" }; }
+$fn: x_307_f() -> SerText { $ret SerText { kind: 7, text: "Bose-Einstein / Fermi-Dirac Integrals", var: "x" }; }
+$fn: x_308_f() -> SerText { $ret SerText { kind: 7, text: "Clausen Function", var: "x" }; }
+$fn: x_309_f() -> SerText { $ret SerText { kind: 7, text: "Lerch Transcendent", var: "x" }; }
+$fn: x_310_f() -> SerText { $ret SerText { kind: 7, text: "Hurwitz Zeta", var: "x" }; }
+$fn: x_311_f() -> SerText { $ret SerText { kind: 7, text: "Hurwitz Zeta Sum Rules", var: "x" }; }
+$fn: x_312_f() -> SerText { $ret SerText { kind: 7, text: "Lambert W_0(x) (principal branch)", var: "x" }; }
+$fn: x_313_f() -> SerText { $ret SerText { kind: 7, text: "Tree function T(x) = -W_0(-x)", var: "x" }; }
+$fn: x_316_f() -> SerText { $ret SerText { kind: 7, text: "W_0(x)/x = e**(-W_0(x))", var: "x" }; }
+$fn: x_317_f() -> SerText { $ret SerText { kind: 7, text: "Lambert W Branch Point Expansion", var: "x" }; }
+$fn: x_318_f() -> SerText { $ret SerText { kind: 7, text: "Lambert W Asymptotics", var: "x" }; }
+$fn: x_319_f() -> SerText { $ret SerText { kind: 7, text: "Lambert W Integrals and Derivative", var: "x" }; }
+$fn: x_320_f() -> SerText { $ret SerText { kind: 7, text: "e**(sin x)", var: "x" }; }
+$fn: x_321_f() -> SerText { $ret SerText { kind: 7, text: "e**(cos x)", var: "x" }; }
+$fn: x_322_f() -> SerText { $ret SerText { kind: 7, text: "e**(tan x)", var: "x" }; }
+$fn: x_324_f() -> SerText { $ret SerText { kind: 7, text: "sin(sin x)", var: "x" }; }
+$fn: x_325_f() -> SerText { $ret SerText { kind: 7, text: "cos(sin x)", var: "x" }; }
+$fn: x_326_f() -> SerText { $ret SerText { kind: 7, text: "sin(tan x)", var: "x" }; }
+$fn: x_327_f() -> SerText { $ret SerText { kind: 7, text: "tan(sin x)", var: "x" }; }
+$fn: x_330_f() -> SerText { $ret SerText { kind: 7, text: "e**(e**x - 1) (Bell number generating function)", var: "x" }; }
+$fn: x_331_f() -> SerText { $ret SerText { kind: 7, text: "1/(2 - e**x) (ordered Bell / Fubini numbers)", var: "x" }; }
+$fn: x_334_f() -> SerText { $ret SerText { kind: 7, text: "ln(1 + sin x)", var: "x" }; }
+$fn: x_335_f() -> SerText { $ret SerText { kind: 7, text: "sqrt(1 + sin x)", var: "x" }; }
+$fn: x_336_f() -> SerText { $ret SerText { kind: 7, text: "(x/sin x)**2", var: "x" }; }
+$fn: x_346_f() -> SerText { $ret SerText { kind: 7, text: "exp(-x)/(1 - x) (derangement generating function)", var: "x" }; }
+$fn: x_347_f() -> SerText { $ret SerText { kind: 7, text: "exp(x + x**2/2) (involution generating function)", var: "x" }; }
+$fn: x_348_f() -> SerText { $ret SerText { kind: 7, text: "(e**x - 1)**2/2 (Stirling numbers of the second kind)", var: "x" }; }
+$fn: x_349_f() -> SerText { $ret SerText { kind: 7, text: "ln(1 + x)**2/2 (Stirling numbers of the first kind)", var: "x" }; }
+$fn: x_351_f() -> SerText { $ret SerText { kind: 7, text: "inverse of y = x*e**x: W_0(y)", var: "x" }; }
+$fn: x_352_f() -> SerText { $ret SerText { kind: 7, text: "inverse of y = sin x: asin(y)", var: "x" }; }
+$fn: x_353_f() -> SerText { $ret SerText { kind: 7, text: "inverse of y = tan x: atan(y)", var: "x" }; }
+$fn: x_354_f() -> SerText { $ret SerText { kind: 7, text: "inverse of y = sinh x: asinh(y)", var: "x" }; }
+$fn: x_355_f() -> SerText { $ret SerText { kind: 7, text: "inverse of y = tanh x: atanh(y)", var: "x" }; }
+$fn: x_356_f() -> SerText { $ret SerText { kind: 7, text: "inverse of y = e**x - 1: ln(1 + y)", var: "x" }; }
+$fn: x_357_f() -> SerText { $ret SerText { kind: 7, text: "inverse of y = x - x**2", var: "x" }; }
+$fn: x_358_f() -> SerText { $ret SerText { kind: 7, text: "inverse of y = x + x**2", var: "x" }; }
+$fn: x_359_f() -> SerText { $ret SerText { kind: 7, text: "inverse of y = x/(1 + x)", var: "x" }; }
+$fn: x_360_f() -> SerText { $ret SerText { kind: 7, text: "inverse of y = x*e**(-x): tree function T(y)", var: "x" }; }
+$fn: x_361_f() -> SerText { $ret SerText { kind: 7, text: "inverse of y = x - x**3", var: "x" }; }
+$fn: x_362_f() -> SerText { $ret SerText { kind: 7, text: "inverse of y = x + x**2/2: sqrt(1 + 2y) - 1", var: "x" }; }
+$fn: x_363_f() -> SerText { $ret SerText { kind: 7, text: "inverse of Gudermannian gd(x): ln(sec y + tan y)", var: "x" }; }
+$fn: x_364_f() -> SerText { $ret SerText { kind: 7, text: "zeta(2) = sum_(n>=1) 1/n**2", var: "x" }; }
+$fn: x_365_f() -> SerText { $ret SerText { kind: 7, text: "zeta(4) = sum_(n>=1) 1/n**4", var: "x" }; }
+$fn: x_366_f() -> SerText { $ret SerText { kind: 7, text: "zeta(6) = sum_(n>=1) 1/n**6", var: "x" }; }
+$fn: x_367_f() -> SerText { $ret SerText { kind: 7, text: "zeta(8) = sum_(n>=1) 1/n**8", var: "x" }; }
+$fn: x_368_f() -> SerText { $ret SerText { kind: 7, text: "zeta(10) = sum_(n>=1) 1/n**10", var: "x" }; }
+$fn: x_369_f() -> SerText { $ret SerText { kind: 7, text: "zeta(12) = sum_(n>=1) 1/n**12", var: "x" }; }
+$fn: x_370_f() -> SerText { $ret SerText { kind: 7, text: "zeta(14) = sum_(n>=1) 1/n**14", var: "x" }; }
+$fn: x_371_f() -> SerText { $ret SerText { kind: 7, text: "zeta(16) = sum_(n>=1) 1/n**16", var: "x" }; }
+$fn: x_372_f() -> SerText { $ret SerText { kind: 7, text: "zeta(18) = sum_(n>=1) 1/n**18", var: "x" }; }
+$fn: x_373_f() -> SerText { $ret SerText { kind: 7, text: "zeta(20) = sum_(n>=1) 1/n**20", var: "x" }; }
+$fn: x_374_f() -> SerText { $ret SerText { kind: 7, text: "zeta(22) = sum_(n>=1) 1/n**22", var: "x" }; }
+$fn: x_375_f() -> SerText { $ret SerText { kind: 7, text: "zeta(24) = sum_(n>=1) 1/n**24", var: "x" }; }
+$fn: x_377_f() -> SerText { $ret SerText { kind: 7, text: "zeta(2) (Basel problem)", var: "x" }; }
+$fn: x_378_f() -> SerText { $ret SerText { kind: 7, text: "eta(2) = sum_(n>=1) (-1)**(n+1)/n**2", var: "x" }; }
+$fn: x_379_f() -> SerText { $ret SerText { kind: 7, text: "lambda(2) = sum_(n>=0) 1/(2n + 1)**2", var: "x" }; }
+$fn: x_380_f() -> SerText { $ret SerText { kind: 7, text: "eta(4) = sum_(n>=1) (-1)**(n+1)/n**4", var: "x" }; }
+$fn: x_381_f() -> SerText { $ret SerText { kind: 7, text: "lambda(4) = sum_(n>=0) 1/(2n + 1)**4", var: "x" }; }
+$fn: x_382_f() -> SerText { $ret SerText { kind: 7, text: "eta(6) = sum_(n>=1) (-1)**(n+1)/n**6", var: "x" }; }
+$fn: x_383_f() -> SerText { $ret SerText { kind: 7, text: "lambda(6) = sum_(n>=0) 1/(2n + 1)**6", var: "x" }; }
+$fn: x_384_f() -> SerText { $ret SerText { kind: 7, text: "eta(8) = sum_(n>=1) (-1)**(n+1)/n**8", var: "x" }; }
+$fn: x_385_f() -> SerText { $ret SerText { kind: 7, text: "lambda(8) = sum_(n>=0) 1/(2n + 1)**8", var: "x" }; }
+$fn: x_386_f() -> SerText { $ret SerText { kind: 7, text: "eta(10) = sum_(n>=1) (-1)**(n+1)/n**10", var: "x" }; }
+$fn: x_387_f() -> SerText { $ret SerText { kind: 7, text: "lambda(10) = sum_(n>=0) 1/(2n + 1)**10", var: "x" }; }
+$fn: x_388_f() -> SerText { $ret SerText { kind: 7, text: "beta(1) = sum_(n>=0) (-1)**n/(2n + 1)**1", var: "x" }; }
+$fn: x_389_f() -> SerText { $ret SerText { kind: 7, text: "beta(3) = sum_(n>=0) (-1)**n/(2n + 1)**3", var: "x" }; }
+$fn: x_390_f() -> SerText { $ret SerText { kind: 7, text: "beta(5) = sum_(n>=0) (-1)**n/(2n + 1)**5", var: "x" }; }
+$fn: x_391_f() -> SerText { $ret SerText { kind: 7, text: "beta(7) = sum_(n>=0) (-1)**n/(2n + 1)**7", var: "x" }; }
+$fn: x_392_f() -> SerText { $ret SerText { kind: 7, text: "beta(9) = sum_(n>=0) (-1)**n/(2n + 1)**9", var: "x" }; }
+$fn: x_393_f() -> SerText { $ret SerText { kind: 7, text: "beta(11) = sum_(n>=0) (-1)**n/(2n + 1)**11", var: "x" }; }
+$fn: x_394_f() -> SerText { $ret SerText { kind: 7, text: "beta(13) = sum_(n>=0) (-1)**n/(2n + 1)**13", var: "x" }; }
+$fn: x_395_f() -> SerText { $ret SerText { kind: 7, text: "beta(2) = G (Catalan's constant)", var: "x" }; }
+$fn: x_396_f() -> SerText { $ret SerText { kind: 7, text: "eta(1) = ln 2", var: "x" }; }
+$fn: x_397_f() -> SerText { $ret SerText { kind: 7, text: "eta(s) in terms of zeta", var: "x" }; }
+$fn: x_398_f() -> SerText { $ret SerText { kind: 7, text: "lambda(s) in terms of zeta", var: "x" }; }
+$fn: x_399_f() -> SerText { $ret SerText { kind: 7, text: "eta(3) and lambda(3)", var: "x" }; }
+$fn: x_400_f() -> SerText { $ret SerText { kind: 7, text: "zeta(3) (Apery's constant)", var: "x" }; }
+$fn: x_401_f() -> SerText { $ret SerText { kind: 7, text: "zeta(-0) (analytic continuation)", var: "x" }; }
+$fn: x_402_f() -> SerText { $ret SerText { kind: 7, text: "zeta(-1) (analytic continuation)", var: "x" }; }
+$fn: x_403_f() -> SerText { $ret SerText { kind: 7, text: "zeta(-3) (analytic continuation)", var: "x" }; }
+$fn: x_404_f() -> SerText { $ret SerText { kind: 7, text: "zeta(-5) (analytic continuation)", var: "x" }; }
+$fn: x_405_f() -> SerText { $ret SerText { kind: 7, text: "zeta(-7) (analytic continuation)", var: "x" }; }
+$fn: x_406_f() -> SerText { $ret SerText { kind: 7, text: "zeta(-9) (analytic continuation)", var: "x" }; }
+$fn: x_407_f() -> SerText { $ret SerText { kind: 7, text: "zeta(-11) (analytic continuation)", var: "x" }; }
+$fn: x_408_f() -> SerText { $ret SerText { kind: 7, text: "zeta(-2k) trivial zeros", var: "x" }; }
+$fn: x_410_f() -> SerText { $ret SerText { kind: 7, text: "zeta(1 - 2k) from Bernoulli", var: "x" }; }
+$fn: x_411_f() -> SerText { $ret SerText { kind: 7, text: "Functional Equation of zeta", var: "x" }; }
+$fn: x_412_f() -> SerText { $ret SerText { kind: 7, text: "zeta'(0) and zeta''(0)", var: "x" }; }
+$fn: x_413_f() -> SerText { $ret SerText { kind: 7, text: "Euler Product", var: "x" }; }
+$fn: x_414_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) H_n/n**2", var: "x" }; }
+$fn: x_415_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) H_n/n**3", var: "x" }; }
+$fn: x_416_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) H_n/n**4", var: "x" }; }
+$fn: x_417_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) H_n/n**5", var: "x" }; }
+$fn: x_418_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) H_n/n**q (Euler's formula, q >= 2)", var: "x" }; }
+$fn: x_419_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) (-1)**(n+1)*H_n/n", var: "x" }; }
+$fn: x_420_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) (-1)**(n+1)*H_n/n**2", var: "x" }; }
+$fn: x_421_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) H_n/(n*2**n)", var: "x" }; }
+$fn: x_422_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) H_n/2**n", var: "x" }; }
+$fn: x_423_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) H_n*x**n (x = 1/2)", var: "x" }; }
+$fn: x_424_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) H_n**2/n**2", var: "x" }; }
+$fn: x_425_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) H_n^(2)/n**2 (H_n^(2) = sum_(k<=n) 1/k**2)", var: "x" }; }
+$fn: x_426_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) H_n/(n + 1)**2 (shifted)", var: "x" }; }
+$fn: x_427_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) H_n/(n*(n + 1))", var: "x" }; }
+$fn: x_428_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) H_n**2/(n*(n + 1)) type and Euler-Apery sums", var: "x" }; }
+$fn: x_429_f() -> SerText { $ret SerText { kind: 7, text: "Linear Euler Sum Theorem (Flajolet-Salvy)", var: "x" }; }
+$fn: x_430_f() -> SerText { $ret SerText { kind: 7, text: "Harmonic number asymptotics", var: "x" }; }
+$fn: x_431_f() -> SerText { $ret SerText { kind: 7, text: "H_n generating function", var: "x" }; }
+$fn: x_432_f() -> SerText { $ret SerText { kind: 7, text: "Euler-Mascheroni constant", var: "x" }; }
+$fn: x_433_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k>=0) (-1)**k/(2k + 1) (Leibniz-Gregory-Madhava)", var: "x" }; }
+$fn: x_434_f() -> SerText { $ret SerText { kind: 7, text: "sqrt(12)*sum_(k>=0) (-1)**k/((2k + 1)*3**k) (Madhava)", var: "x" }; }
+$fn: x_435_f() -> SerText { $ret SerText { kind: 7, text: "3 + 4*sum_(k>=1) (-1)**(k+1)/(2k*(2k + 1)*(2k + 2)) (Nilakantha)", var: "x" }; }
+$fn: x_436_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k>=0) 2**(k+1)*(k!)**2/(2k + 1)! (Euler)", var: "x" }; }
+$fn: x_437_f() -> SerText { $ret SerText { kind: 7, text: "2*sum_(k>=0) k!/(2k + 1)!!", var: "x" }; }
+$fn: x_438_f() -> SerText { $ret SerText { kind: 7, text: "6*sum_(k>=0) C(2k, k)/(4**k*(2k + 1)*2**(2k+1)) = 6*asin(1/2) (Newton)", var: "x" }; }
+$fn: x_439_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k>=0) (1/16**k)*(4/(8k + 1) - 2/(8k + 4) - 1/(8k + 5) - 1/(8k + 6)) (BBP)", var: "x" }; }
+$fn: x_441_f() -> SerText { $ret SerText { kind: 7, text: "Machin Series", var: "x" }; }
+$fn: x_446_f() -> SerText { $ret SerText { kind: 7, text: "(2*sqrt(2)/9801)*sum_(k>=0) (4k)!*(1103 + 26390k)/((k!)**4*396**(4k)) (Ramanujan)", var: "x" }; }
+$fn: x_447_f() -> SerText { $ret SerText { kind: 7, text: "Ramanujan Series Digits per Term", var: "x" }; }
+$fn: x_448_f() -> SerText { $ret SerText { kind: 7, text: "12*sum_(k>=0) (-1)**k*(6k)!*(13591409 + 545140134k)/((3k)!*(k!)**3*640320**(3k + 3/2)) (Chudnovsky)", var: "x" }; }
+$fn: x_449_f() -> SerText { $ret SerText { kind: 7, text: "Chudnovsky Series Digits per Term", var: "x" }; }
+$fn: x_450_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k>=0) C(2k, k)**3*(42k + 5)/4096**k (Ramanujan)", var: "x" }; }
+$fn: x_451_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k>=0) (1/2)_k**3*(6k + 1)/(k!**3*4**k) (Ramanujan)", var: "x" }; }
+$fn: x_452_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k>=0) (-1)**k*(4k + 1)*((1/2)_k/k!)**3 (Bauer)", var: "x" }; }
+$fn: x_453_f() -> SerText { $ret SerText { kind: 7, text: "Wallis Product", var: "x" }; }
+$fn: x_454_f() -> SerText { $ret SerText { kind: 7, text: "Viete Product", var: "x" }; }
+$fn: x_455_f() -> SerText { $ret SerText { kind: 7, text: "Euler Sine Product", var: "x" }; }
+$fn: x_456_f() -> SerText { $ret SerText { kind: 7, text: "Euler Product for sinh/cosh", var: "x" }; }
+$fn: x_457_f() -> SerText { $ret SerText { kind: 7, text: "Gamma Reflection (pi)", var: "x" }; }
+$fn: x_458_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) (-1)**(n+1)/n", var: "x" }; }
+$fn: x_460_f() -> SerText { $ret SerText { kind: 7, text: "(2/3)*sum_(k>=0) 1/((2k + 1)*9**k)", var: "x" }; }
+$fn: x_461_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) 1/(n*(2n - 1))", var: "x" }; }
+$fn: x_462_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) 1/(n*(4n**2 - 1))", var: "x" }; }
+$fn: x_464_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) 1/(n*(2n + 1))", var: "x" }; }
+$fn: x_465_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) 1/(2**n - 1) (Erdos-Borwein)", var: "x" }; }
+$fn: x_466_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) 1/F_n (reciprocal Fibonacci constant)", var: "x" }; }
+$fn: x_467_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) n**(-n) (Sophomore's dream)", var: "x" }; }
+$fn: x_468_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) (-1)**(n+1)*n**(-n)", var: "x" }; }
+$fn: x_471_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=0) (2n + 2)/(2n + 1)!", var: "x" }; }
+$fn: x_472_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=0) n**1/n! (Dobinski)", var: "x" }; }
+$fn: x_473_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=0) n**2/n! (Dobinski)", var: "x" }; }
+$fn: x_474_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=0) n**3/n! (Dobinski)", var: "x" }; }
+$fn: x_475_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=0) n**4/n! (Dobinski)", var: "x" }; }
+$fn: x_476_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=0) n**5/n! (Dobinski)", var: "x" }; }
+$fn: x_477_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=0) n**6/n! (Dobinski)", var: "x" }; }
+$fn: x_478_f() -> SerText { $ret SerText { kind: 7, text: "Dobinski's Formula", var: "x" }; }
+$fn: x_479_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=0) 1/(2n)!", var: "x" }; }
+$fn: x_480_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=0) 1/(2n + 1)!", var: "x" }; }
+$fn: x_482_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) 1/(n**2*C(2n, n))", var: "x" }; }
+$fn: x_483_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) 1/C(2n, n)", var: "x" }; }
+$fn: x_484_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=0) 1/C(2n, n)", var: "x" }; }
+$fn: x_485_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) 1/(n*C(2n, n))", var: "x" }; }
+$fn: x_486_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) (-1)**(n+1)/(n**3*C(2n, n))", var: "x" }; }
+$fn: x_487_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) 1/(n**4*C(2n, n))", var: "x" }; }
+$fn: x_488_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=0) C(2n, n)/(4**n*(2n + 1)) = asin(1)", var: "x" }; }
+$fn: x_489_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) C(2n, n)/(n*4**n)*x**n at x = 1/2", var: "x" }; }
+$fn: x_490_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) C(2n, n)*x**n/(n*4**n)", var: "x" }; }
+$fn: x_491_f() -> SerText { $ret SerText { kind: 7, text: "Catalan Numbers Sum", var: "x" }; }
+$fn: x_492_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) (-1)**(n+1)*x**n/n**2 at x = 1", var: "x" }; }
+$fn: x_493_f() -> SerText { $ret SerText { kind: 7, text: "G = sum_(n>=0) (-1)**n/(2n + 1)**2 = (pi/8)*ln(2 + sqrt(3)) + (3/8)*sum_(n>=0) 1/((2n + 1)**2*C(2n, n))", var: "x" }; }
+$fn: x_494_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) sin(n)/n", var: "x" }; }
+$fn: x_495_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) cos(n)/n", var: "x" }; }
+$fn: x_496_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) sin(n*x)/n (0 < x < 2*pi)", var: "x" }; }
+$fn: x_497_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) cos(n*x)/n (0 < x < 2*pi)", var: "x" }; }
+$fn: x_498_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) cos(n*x)/n**2 (0 <= x <= 2*pi)", var: "x" }; }
+$fn: x_499_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) sin(n*x)/n**3 (0 <= x <= 2*pi)", var: "x" }; }
+$fn: x_500_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) cos(n*x)/n**4 (0 <= x <= 2*pi)", var: "x" }; }
+$fn: x_501_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) k**0", var: "n" }; }
+$fn: x_502_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) k**1", var: "n" }; }
+$fn: x_503_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) k**2", var: "n" }; }
+$fn: x_504_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) k**3", var: "n" }; }
+$fn: x_505_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) k**4", var: "n" }; }
+$fn: x_506_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) k**5", var: "n" }; }
+$fn: x_507_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) k**6", var: "n" }; }
+$fn: x_508_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) k**7", var: "n" }; }
+$fn: x_509_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) k**8", var: "n" }; }
+$fn: x_510_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) k**9", var: "n" }; }
+$fn: x_511_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) k**10", var: "n" }; }
+$fn: x_512_f() -> SerText { $ret SerText { kind: 7, text: "Faulhaber's Formula", var: "x" }; }
+$fn: x_513_f() -> SerText { $ret SerText { kind: 7, text: "Bernoulli Polynomial Form", var: "x" }; }
+$fn: x_514_f() -> SerText { $ret SerText { kind: 7, text: "Euler-Maclaurin for Power Sums", var: "x" }; }
+$fn: x_515_f() -> SerText { $ret SerText { kind: 7, text: "Sum of Squares and Cubes Relation", var: "x" }; }
+$fn: x_516_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) (2k - 1)", var: "n" }; }
+$fn: x_517_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) (2k - 1)**2", var: "n" }; }
+$fn: x_518_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) (2k - 1)**3", var: "n" }; }
+$fn: x_519_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) (2k)**2", var: "n" }; }
+$fn: x_520_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) k*(k + 1)", var: "n" }; }
+$fn: x_521_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) k*(k + 1)*(k + 2)", var: "n" }; }
+$fn: x_522_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) 1/(k*(k + 1))", var: "n" }; }
+$fn: x_523_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) 1/(k*(k + 1)*(k + 2))", var: "n" }; }
+$fn: x_524_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) 1/(4k**2 - 1)", var: "n" }; }
+$fn: x_525_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) k*k!", var: "x" }; }
+$fn: x_526_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) k/(k + 1)!", var: "x" }; }
+$fn: x_527_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=0..n) r**k (r != 1)", var: "n" }; }
+$fn: x_528_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=0..n) k*r**k (r != 1)", var: "n" }; }
+$fn: x_529_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=0..n) k**2*r**k (r != 1)", var: "n" }; }
+$fn: x_530_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) H_k", var: "n" }; }
+$fn: x_531_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) k*H_k", var: "n" }; }
+$fn: x_532_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) H_k/k", var: "x" }; }
+$fn: x_533_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) H_k**2", var: "n" }; }
+$fn: x_534_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) F_k (Fibonacci)", var: "n" }; }
+$fn: x_535_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) F_k**2", var: "n" }; }
+$fn: x_536_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) F_(2k)", var: "n" }; }
+$fn: x_537_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) F_(2k-1)", var: "n" }; }
+$fn: x_538_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=0..n) C(n, k)", var: "n" }; }
+$fn: x_539_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=0..n) (-1)**k*C(n, k) (n >= 1)", var: "x" }; }
+$fn: x_540_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=0..n) C(n, k)**2 (Vandermonde)", var: "n" }; }
+$fn: x_541_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=0..n) k*C(n, k)", var: "n" }; }
+$fn: x_542_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=0..n) k**2*C(n, k)", var: "n" }; }
+$fn: x_543_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=0..n) (-1)**k*C(n, k)/(k + 1)", var: "n" }; }
+$fn: x_544_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=0..n) C(n, k)/(k + 1)", var: "n" }; }
+$fn: x_545_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) (-1)**(k+1)*C(n, k)/k", var: "x" }; }
+$fn: x_546_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) (-1)**(k+1)*C(n, k)*H_k", var: "n" }; }
+$fn: x_547_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=0..n) C(n, k)*H_k", var: "x" }; }
+$fn: x_548_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=m..n) C(k, m) (hockey stick, m = 2)", var: "n" }; }
+$fn: x_549_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=0..n) C(m + k, k) (m = 3)", var: "n" }; }
+$fn: x_550_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=0..n) C(n, k)*C(m, r - k) (Vandermonde, m = 4, r = 3)", var: "n" }; }
+$fn: x_551_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=0..n) C(n + k, k)/2**k", var: "n" }; }
+$fn: x_552_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=0..n) C(2k, k)*C(2(n - k), n - k)", var: "n" }; }
+$fn: x_553_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=0..n) C(n, 2k) (even binomials, n >= 1)", var: "n" }; }
+$fn: x_554_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=0..n) (-1)**k*C(2n, k) (n >= 1)", var: "n" }; }
+$fn: x_555_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) sin(k*x) (x = 1.1)", var: "x" }; }
+$fn: x_556_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=1..n) cos(k*x) (x = 1.1)", var: "x" }; }
+$fn: x_557_f() -> SerText { $ret SerText { kind: 7, text: "1 + 2*sum_(k=1..n) cos(k*x) (Dirichlet kernel)", var: "x" }; }
+$fn: x_558_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=-n..n) (1 - |k|/(n + 1))*e**(i*k*x) (Fejer kernel, real)", var: "x" }; }
+$fn: x_559_f() -> SerText { $ret SerText { kind: 7, text: "sum_(k=0..n-1) cos(a + k*d)", var: "n" }; }
+$fn: x_560_f() -> SerText { $ret SerText { kind: 7, text: "prod_(k=1..n) (1 + 1/k)", var: "n" }; }
+$fn: x_561_f() -> SerText { $ret SerText { kind: 7, text: "prod_(k=2..n) (1 - 1/k**2)", var: "n" }; }
+$fn: x_562_f() -> SerText { $ret SerText { kind: 7, text: "prod_(k=1..n) (2k)/(2k - 1)", var: "n" }; }
+$fn: x_563_f() -> SerText { $ret SerText { kind: 7, text: "prod_(k=0..n-1) cos(x/2**(k+1))", var: "x" }; }
+$fn: x_564_f() -> SerText { $ret SerText { kind: 7, text: "2F1(a, b; c; 1) (Gauss) with a = 1/2, b = 1/3, c = 5", var: "x" }; }
+$fn: x_565_f() -> SerText { $ret SerText { kind: 7, text: "Gauss's Summation Theorem", var: "x" }; }
+$fn: x_566_f() -> SerText { $ret SerText { kind: 7, text: "2F1(-n, b; c; 1) (Chu-Vandermonde) with n = 3, b = 0.7, c = 2.2", var: "x" }; }
+$fn: x_567_f() -> SerText { $ret SerText { kind: 7, text: "Chu-Vandermonde Identity", var: "x" }; }
+$fn: x_568_f() -> SerText { $ret SerText { kind: 7, text: "2F1(a, b; 1 + a - b; -1) (Kummer) with a = 0.6, b = 0.1", var: "x" }; }
+$fn: x_569_f() -> SerText { $ret SerText { kind: 7, text: "3F2(-n, a, b; c, 1 + a + b - c - n; 1) (Saalschutz) with n = 3, a = 0.7, b = 0.4, c = 1.9", var: "x" }; }
+$fn: x_570_f() -> SerText { $ret SerText { kind: 7, text: "Pfaff-Saalschutz Theorem (balanced 3F2)", var: "x" }; }
+$fn: x_571_f() -> SerText { $ret SerText { kind: 7, text: "3F2(a, b, c; 1 + a - b, 1 + a - c; 1) (Dixon) with a = 0.3, b = 0.1, c = 0.2", var: "x" }; }
+$fn: x_572_f() -> SerText { $ret SerText { kind: 7, text: "3F2(a, b, c; (a + b + 1)/2, 2c; 1) (Watson) with a = 0.3, b = 0.5, c = 2.5", var: "x" }; }
+$fn: x_573_f() -> SerText { $ret SerText { kind: 7, text: "Dougall's 5F4 Sum (well-poised)", var: "x" }; }
+$fn: x_574_f() -> SerText { $ret SerText { kind: 7, text: "2F1(a, b; c; z) = (1 - z)**(c-a-b)*2F1(c - a, c - b; c; z) (Euler transformation)", var: "x" }; }
+$fn: x_575_f() -> SerText { $ret SerText { kind: 7, text: "2F1(a, b; c; z) = (1 - z)**(-a)*2F1(a, c - b; c; z/(z - 1)) (Pfaff transformation)", var: "x" }; }
+$fn: x_576_f() -> SerText { $ret SerText { kind: 7, text: "1F1(a; c; z) = e**z*1F1(c - a; c; -z) (Kummer)", var: "x" }; }
+$fn: x_577_f() -> SerText { $ret SerText { kind: 7, text: "2F1(a, b; a + b + 1/2; z)**2 = 3F2(2a, 2b, a + b; 2a + 2b, a + b + 1/2; z) (Clausen)", var: "x" }; }
+$fn: x_578_f() -> SerText { $ret SerText { kind: 7, text: "2F1(a, b; 2b; z) = (1 - z/2)**(-a)*2F1(a/2, a/2 + 1/2; b + 1/2; (z/(2 - z))**2) (quadratic)", var: "x" }; }
+$fn: x_579_f() -> SerText { $ret SerText { kind: 7, text: "2F1(1, 1; 2; -z) = ln(1 + z)/z", var: "x" }; }
+$fn: x_580_f() -> SerText { $ret SerText { kind: 7, text: "2F1(a, b; b; z) = (1 - z)**(-a)", var: "x" }; }
+$fn: x_581_f() -> SerText { $ret SerText { kind: 7, text: "2F1(1/2, 1; 3/2; -z**2) = atan(z)/z", var: "x" }; }
+$fn: x_582_f() -> SerText { $ret SerText { kind: 7, text: "2F1(1/2, 1/2; 3/2; z**2) = asin(z)/z", var: "x" }; }
+$fn: x_583_f() -> SerText { $ret SerText { kind: 7, text: "2F1(1, 1; 3/2; z**2) = asin(z)/(z*sqrt(1 - z**2))", var: "x" }; }
+$fn: x_584_f() -> SerText { $ret SerText { kind: 7, text: "2F1(1/2, 1; 3/2; z**2) = atanh(z)/z", var: "x" }; }
+$fn: x_585_f() -> SerText { $ret SerText { kind: 7, text: "2F1(a, -a; 1/2; sin(x)**2) = cos(2*a*x)", var: "x" }; }
+$fn: x_586_f() -> SerText { $ret SerText { kind: 7, text: "2F1(a, 1 - a; 3/2; sin(x)**2) = sin((2a - 1)*x)/((2a - 1)*sin(x))", var: "x" }; }
+$fn: x_587_f() -> SerText { $ret SerText { kind: 7, text: "2F1(a, a + 1/2; 1/2; z**2) = ((1 + z)**(-2a) + (1 - z)**(-2a))/2", var: "x" }; }
+$fn: x_588_f() -> SerText { $ret SerText { kind: 7, text: "2F1(a, a + 1/2; 3/2; z**2) = ((1 + z)**(1-2a) - (1 - z)**(1-2a))/(2*z*(1 - 2a))", var: "x" }; }
+$fn: x_589_f() -> SerText { $ret SerText { kind: 7, text: "2F1(1/2, 1/2; 1; k**2) = 2*K(k)/pi", var: "x" }; }
+$fn: x_590_f() -> SerText { $ret SerText { kind: 7, text: "2F1(-1/2, 1/2; 1; k**2) = 2*E(k)/pi", var: "x" }; }
+$fn: x_591_f() -> SerText { $ret SerText { kind: 7, text: "1F1(1; 2; z) = (e**z - 1)/z", var: "x" }; }
+$fn: x_592_f() -> SerText { $ret SerText { kind: 7, text: "1F1(1/2; 3/2; -x**2) = sqrt(pi)*erf(x)/(2x)", var: "x" }; }
+$fn: x_593_f() -> SerText { $ret SerText { kind: 7, text: "1F1(a; a; z) = e**z", var: "x" }; }
+$fn: x_594_f() -> SerText { $ret SerText { kind: 7, text: "0F1(; 1/2; -x**2/4) = cos(x)", var: "x" }; }
+$fn: x_595_f() -> SerText { $ret SerText { kind: 7, text: "0F1(; 3/2; -x**2/4) = sin(x)/x", var: "x" }; }
+$fn: x_596_f() -> SerText { $ret SerText { kind: 7, text: "0F1(; 1; -x**2/4) = J_0(x)", var: "x" }; }
+$fn: x_597_f() -> SerText { $ret SerText { kind: 7, text: "0F1(; nu + 1; x**2/4) = Gamma(nu + 1)*(x/2)**(-nu)*I_nu(x) (nu = 2)", var: "x" }; }
+$fn: x_598_f() -> SerText { $ret SerText { kind: 7, text: "2F1(1, 1; 2; z) = -ln(1 - z)/z", var: "x" }; }
+$fn: x_599_f() -> SerText { $ret SerText { kind: 7, text: "2F1(2, 1; 1; z) = 1/(1 - z)**2 and 1F0(a; ; z) = (1 - z)**(-a)", var: "x" }; }
+$fn: x_600_f() -> SerText { $ret SerText { kind: 7, text: "Leading terms of well-known pFq", var: "x" }; }
+$fn: x_601_f() -> SerText { $ret SerText { kind: 7, text: "Hermite as 1F1", var: "x" }; }
+$fn: x_602_f() -> SerText { $ret SerText { kind: 7, text: "Laguerre as 1F1", var: "x" }; }
+$fn: x_603_f() -> SerText { $ret SerText { kind: 7, text: "Legendre as 2F1", var: "x" }; }
+$fn: x_604_f() -> SerText { $ret SerText { kind: 7, text: "Chebyshev as 2F1", var: "x" }; }
+$fn: x_605_f() -> SerText { $ret SerText { kind: 7, text: "Gegenbauer as 2F1", var: "x" }; }
+$fn: x_606_f() -> SerText { $ret SerText { kind: 7, text: "Jacobi as 2F1", var: "x" }; }
+$fn: x_607_f() -> SerText { $ret SerText { kind: 7, text: "Incomplete Beta as 2F1", var: "x" }; }
+$fn: x_608_f() -> SerText { $ret SerText { kind: 7, text: "Incomplete Gamma as 1F1", var: "x" }; }
+$fn: x_609_f() -> SerText { $ret SerText { kind: 7, text: "Exponential Integral as 2F2", var: "x" }; }
+$fn: x_610_f() -> SerText { $ret SerText { kind: 7, text: "Dilogarithm as 3F2", var: "x" }; }
+$fn: x_611_f() -> SerText { $ret SerText { kind: 7, text: "Arcsine Squared as 3F2", var: "x" }; }
+$fn: x_612_f() -> SerText { $ret SerText { kind: 7, text: "Legendre Generating Function", var: "x" }; }
+$fn: x_613_f() -> SerText { $ret SerText { kind: 7, text: "Chebyshev T Generating Function", var: "x" }; }
+$fn: x_614_f() -> SerText { $ret SerText { kind: 7, text: "Chebyshev U Generating Function", var: "x" }; }
+$fn: x_615_f() -> SerText { $ret SerText { kind: 7, text: "Chebyshev log Generating Function", var: "x" }; }
+$fn: x_616_f() -> SerText { $ret SerText { kind: 7, text: "Hermite (physicists) Generating Function", var: "x" }; }
+$fn: x_617_f() -> SerText { $ret SerText { kind: 7, text: "Hermite (probabilists) Generating Function", var: "x" }; }
+$fn: x_618_f() -> SerText { $ret SerText { kind: 7, text: "Laguerre Generating Function", var: "x" }; }
+$fn: x_619_f() -> SerText { $ret SerText { kind: 7, text: "Gegenbauer Generating Function", var: "x" }; }
+$fn: x_620_f() -> SerText { $ret SerText { kind: 7, text: "Laplace-type Generating Function for Jacobi", var: "x" }; }
+$fn: x_621_f() -> SerText { $ret SerText { kind: 7, text: "Rodrigues Formulas", var: "x" }; }
+$fn: x_622_f() -> SerText { $ret SerText { kind: 7, text: "Three-Term Recurrences", var: "x" }; }
+$fn: x_623_f() -> SerText { $ret SerText { kind: 7, text: "prod_(n>=1) 1/(1 - q**n)", var: "x" }; }
+$fn: x_624_f() -> SerText { $ret SerText { kind: 7, text: "prod_(n>=1) (1 + q**n)", var: "x" }; }
+$fn: x_625_f() -> SerText { $ret SerText { kind: 7, text: "Euler's Theorem (distinct = odd)", var: "x" }; }
+$fn: x_626_f() -> SerText { $ret SerText { kind: 7, text: "prod_(n>=1) (1 - q**n) (Euler pentagonal number theorem)", var: "x" }; }
+$fn: x_627_f() -> SerText { $ret SerText { kind: 7, text: "Euler's Recurrence for p(n)", var: "x" }; }
+$fn: x_628_f() -> SerText { $ret SerText { kind: 7, text: "Hardy-Ramanujan Asymptotic", var: "x" }; }
+$fn: x_629_f() -> SerText { $ret SerText { kind: 7, text: "Ramanujan's Partition Congruences", var: "x" }; }
+$fn: x_630_f() -> SerText { $ret SerText { kind: 7, text: "Ramanujan's Identity for p(5n + 4)", var: "x" }; }
+$fn: x_631_f() -> SerText { $ret SerText { kind: 7, text: "Rogers-Ramanujan Identity (first)", var: "x" }; }
+$fn: x_632_f() -> SerText { $ret SerText { kind: 7, text: "Rogers-Ramanujan Identity (second)", var: "x" }; }
+$fn: x_633_f() -> SerText { $ret SerText { kind: 7, text: "Gauss's Triangular Number Series", var: "x" }; }
+$fn: x_634_f() -> SerText { $ret SerText { kind: 7, text: "Jacobi's Identity (cube of the Euler function)", var: "x" }; }
+$fn: x_636_f() -> SerText { $ret SerText { kind: 7, text: "Quintuple Product Identity", var: "x" }; }
+$fn: x_637_f() -> SerText { $ret SerText { kind: 7, text: "q-Exponential Series (Euler)", var: "x" }; }
+$fn: x_638_f() -> SerText { $ret SerText { kind: 7, text: "q-Binomial Theorem", var: "x" }; }
+$fn: x_639_f() -> SerText { $ret SerText { kind: 7, text: "q-Pochhammer Symbol", var: "x" }; }
+$fn: x_640_f() -> SerText { $ret SerText { kind: 7, text: "q-Binomial Coefficient", var: "x" }; }
+$fn: x_641_f() -> SerText { $ret SerText { kind: 7, text: "Gaussian Polynomial Limit", var: "x" }; }
+$fn: x_642_f() -> SerText { $ret SerText { kind: 7, text: "Basic Hypergeometric Series", var: "x" }; }
+$fn: x_643_f() -> SerText { $ret SerText { kind: 7, text: "q-Gauss Summation", var: "x" }; }
+$fn: x_647_f() -> SerText { $ret SerText { kind: 7, text: "q-Gamma Function", var: "x" }; }
+$fn: x_648_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) q**n/(1 - q**n)", var: "x" }; }
+$fn: x_649_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) n*q**n/(1 - q**n)", var: "x" }; }
+$fn: x_650_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) n**k*q**n/(1 - q**n)", var: "x" }; }
+$fn: x_651_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) phi(n)*q**n/(1 - q**n)", var: "x" }; }
+$fn: x_652_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) mu(n)*q**n/(1 - q**n)", var: "x" }; }
+$fn: x_653_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) q**n/(1 + q**n)", var: "x" }; }
+$fn: x_654_f() -> SerText { $ret SerText { kind: 7, text: "Lambert Series Rearrangement", var: "x" }; }
+$fn: x_655_f() -> SerText { $ret SerText { kind: 7, text: "Lambert Series at Roots of Unity", var: "x" }; }
+$fn: x_656_f() -> SerText { $ret SerText { kind: 7, text: "E_4(q) = 1 + 240*sum_(n>=1) sigma_3(n)*q**n", var: "x" }; }
+$fn: x_657_f() -> SerText { $ret SerText { kind: 7, text: "E_6(q) = 1 - 504*sum_(n>=1) sigma_5(n)*q**n", var: "x" }; }
+$fn: x_658_f() -> SerText { $ret SerText { kind: 7, text: "E_2(q) = 1 - 24*sum_(n>=1) sigma_1(n)*q**n", var: "x" }; }
+$fn: x_659_f() -> SerText { $ret SerText { kind: 7, text: "General Eisenstein Series E_(2k)", var: "x" }; }
+$fn: x_660_f() -> SerText { $ret SerText { kind: 7, text: "Eisenstein G_(2k) lattice sum", var: "x" }; }
+$fn: x_661_f() -> SerText { $ret SerText { kind: 7, text: "Ramanujan Delta Function", var: "x" }; }
+$fn: x_662_f() -> SerText { $ret SerText { kind: 7, text: "Modular Discriminant Identity", var: "x" }; }
+$fn: x_664_f() -> SerText { $ret SerText { kind: 7, text: "Ramanujan tau Congruences and Multiplicativity", var: "x" }; }
+$fn: x_665_f() -> SerText { $ret SerText { kind: 7, text: "theta_3(q) = sum_(n=-inf..inf) q**(n**2)", var: "x" }; }
+$fn: x_666_f() -> SerText { $ret SerText { kind: 7, text: "Sum of Two Squares Theta Identity", var: "x" }; }
+$fn: x_667_f() -> SerText { $ret SerText { kind: 7, text: "Jacobi's Four-Square Theorem", var: "x" }; }
+$fn: x_668_f() -> SerText { $ret SerText { kind: 7, text: "Jacobi Quartic Identity", var: "x" }; }
+$fn: x_669_f() -> SerText { $ret SerText { kind: 7, text: "theta_2, theta_4 and Dedekind Eta", var: "x" }; }
+$fn: x_670_f() -> SerText { $ret SerText { kind: 7, text: "Theta Transformation (Jacobi inversion)", var: "x" }; }
+$fn: x_671_f() -> SerText { $ret SerText { kind: 7, text: "Partition Function as a Modular Form", var: "x" }; }
+$fn: x_672_f() -> SerText { $ret SerText { kind: 7, text: "Square wave, odd, +1 on (0, pi), -1 on (-pi, 0)", var: "x" }; }
+$fn: x_673_f() -> SerText { $ret SerText { kind: 7, text: "Sawtooth f(x) = x on (-pi, pi)", var: "x" }; }
+$fn: x_674_f() -> SerText { $ret SerText { kind: 7, text: "f(x) = (pi - x)/2 on (0, 2*pi)", var: "x" }; }
+$fn: x_675_f() -> SerText { $ret SerText { kind: 7, text: "Triangle wave f(x) = |x| on (-pi, pi)", var: "x" }; }
+$fn: x_676_f() -> SerText { $ret SerText { kind: 7, text: "Triangle wave, odd, amplitude 1 (period 2*pi)", var: "x" }; }
+$fn: x_677_f() -> SerText { $ret SerText { kind: 7, text: "f(x) = x**2 on [-pi, pi]", var: "x" }; }
+$fn: x_678_f() -> SerText { $ret SerText { kind: 7, text: "f(x) = x**3 on (-pi, pi)", var: "x" }; }
+$fn: x_679_f() -> SerText { $ret SerText { kind: 7, text: "f(x) = x*(pi - x) on [0, pi] (odd extension)", var: "x" }; }
+$fn: x_680_f() -> SerText { $ret SerText { kind: 7, text: "|sin x| (full-wave rectified sine)", var: "x" }; }
+$fn: x_681_f() -> SerText { $ret SerText { kind: 7, text: "max(0, sin x) (half-wave rectified sine)", var: "x" }; }
+$fn: x_682_f() -> SerText { $ret SerText { kind: 7, text: "cos(a*x) on [-pi, pi] (a not an integer, a = 0.7)", var: "x" }; }
+$fn: x_683_f() -> SerText { $ret SerText { kind: 7, text: "sin(a*x) on (-pi, pi) (a = 0.7)", var: "x" }; }
+$fn: x_684_f() -> SerText { $ret SerText { kind: 7, text: "e**(a*x) on (-pi, pi) (a = 0.8)", var: "x" }; }
+$fn: x_685_f() -> SerText { $ret SerText { kind: 7, text: "cosh(a*x) on [-pi, pi] (a = 0.8)", var: "x" }; }
+$fn: x_686_f() -> SerText { $ret SerText { kind: 7, text: "Rectangular pulse f(x) = 1 for |x| < w, 0 for w < |x| < pi (w = 1)", var: "x" }; }
+$fn: x_687_f() -> SerText { $ret SerText { kind: 7, text: "B_1(x/(2*pi)) sawtooth (x in (0, 2*pi))", var: "x" }; }
+$fn: x_688_f() -> SerText { $ret SerText { kind: 7, text: "Bernoulli Polynomial Fourier Series", var: "x" }; }
+$fn: x_689_f() -> SerText { $ret SerText { kind: 7, text: "B_2(x) = x**2 - x + 1/6 (0 <= x <= 1)", var: "x" }; }
+$fn: x_690_f() -> SerText { $ret SerText { kind: 7, text: "1 + 2*sum_(n>=1) r**n*cos(n*x)", var: "x" }; }
+$fn: x_691_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=0) r**n*cos(n*x)", var: "x" }; }
+$fn: x_692_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) r**n*sin(n*x)", var: "x" }; }
+$fn: x_693_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) r**n*cos(n*x)/n", var: "x" }; }
+$fn: x_694_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) r**n*sin(n*x)/n", var: "x" }; }
+$fn: x_695_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) r**(2n-1)*cos((2n - 1)*x)/(2n - 1)", var: "x" }; }
+$fn: x_696_f() -> SerText { $ret SerText { kind: 7, text: "Cauchy-Poisson / Harmonic Extension", var: "x" }; }
+$fn: x_697_f() -> SerText { $ret SerText { kind: 7, text: "Parseval for x on (-pi, pi): sum 1/n**2", var: "x" }; }
+$fn: x_698_f() -> SerText { $ret SerText { kind: 7, text: "Parseval for x**2: sum 1/n**4", var: "x" }; }
+$fn: x_699_f() -> SerText { $ret SerText { kind: 7, text: "Square wave Parseval: sum_(k>=0) 1/(2k + 1)**2", var: "x" }; }
+$fn: x_700_f() -> SerText { $ret SerText { kind: 7, text: "Triangle wave at x = 0: sum_(k>=0) 1/(2k + 1)**2", var: "x" }; }
+$fn: x_701_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) 1/(4n**2 - 1) (from |sin x|)", var: "x" }; }
+$fn: x_702_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) (-1)**(n+1)/(4n**2 - 1) (from |sin x| at x = pi/2)", var: "x" }; }
+$fn: x_710_f() -> SerText { $ret SerText { kind: 7, text: "T_0(x) (Chebyshev, first kind)", var: "x" }; }
+$fn: x_711_f() -> SerText { $ret SerText { kind: 7, text: "T_1(x) (Chebyshev, first kind)", var: "x" }; }
+$fn: x_712_f() -> SerText { $ret SerText { kind: 7, text: "T_2(x) (Chebyshev, first kind)", var: "x" }; }
+$fn: x_713_f() -> SerText { $ret SerText { kind: 7, text: "T_3(x) (Chebyshev, first kind)", var: "x" }; }
+$fn: x_714_f() -> SerText { $ret SerText { kind: 7, text: "T_4(x) (Chebyshev, first kind)", var: "x" }; }
+$fn: x_715_f() -> SerText { $ret SerText { kind: 7, text: "T_5(x) (Chebyshev, first kind)", var: "x" }; }
+$fn: x_716_f() -> SerText { $ret SerText { kind: 7, text: "T_6(x) (Chebyshev, first kind)", var: "x" }; }
+$fn: x_717_f() -> SerText { $ret SerText { kind: 7, text: "U_0(x) (Chebyshev, second kind)", var: "x" }; }
+$fn: x_718_f() -> SerText { $ret SerText { kind: 7, text: "U_1(x) (Chebyshev, second kind)", var: "x" }; }
+$fn: x_719_f() -> SerText { $ret SerText { kind: 7, text: "U_2(x) (Chebyshev, second kind)", var: "x" }; }
+$fn: x_720_f() -> SerText { $ret SerText { kind: 7, text: "U_3(x) (Chebyshev, second kind)", var: "x" }; }
+$fn: x_721_f() -> SerText { $ret SerText { kind: 7, text: "U_4(x) (Chebyshev, second kind)", var: "x" }; }
+$fn: x_722_f() -> SerText { $ret SerText { kind: 7, text: "U_5(x) (Chebyshev, second kind)", var: "x" }; }
+$fn: x_723_f() -> SerText { $ret SerText { kind: 7, text: "H_0(x) (Hermite, physicists)", var: "x" }; }
+$fn: x_724_f() -> SerText { $ret SerText { kind: 7, text: "H_1(x) (Hermite, physicists)", var: "x" }; }
+$fn: x_725_f() -> SerText { $ret SerText { kind: 7, text: "H_2(x) (Hermite, physicists)", var: "x" }; }
+$fn: x_726_f() -> SerText { $ret SerText { kind: 7, text: "H_3(x) (Hermite, physicists)", var: "x" }; }
+$fn: x_727_f() -> SerText { $ret SerText { kind: 7, text: "H_4(x) (Hermite, physicists)", var: "x" }; }
+$fn: x_728_f() -> SerText { $ret SerText { kind: 7, text: "H_5(x) (Hermite, physicists)", var: "x" }; }
+$fn: x_729_f() -> SerText { $ret SerText { kind: 7, text: "H_6(x) (Hermite, physicists)", var: "x" }; }
+$fn: x_730_f() -> SerText { $ret SerText { kind: 7, text: "He_0(x) (Hermite, probabilists)", var: "x" }; }
+$fn: x_731_f() -> SerText { $ret SerText { kind: 7, text: "He_1(x) (Hermite, probabilists)", var: "x" }; }
+$fn: x_732_f() -> SerText { $ret SerText { kind: 7, text: "He_2(x) (Hermite, probabilists)", var: "x" }; }
+$fn: x_733_f() -> SerText { $ret SerText { kind: 7, text: "He_3(x) (Hermite, probabilists)", var: "x" }; }
+$fn: x_734_f() -> SerText { $ret SerText { kind: 7, text: "He_4(x) (Hermite, probabilists)", var: "x" }; }
+$fn: x_735_f() -> SerText { $ret SerText { kind: 7, text: "He_5(x) (Hermite, probabilists)", var: "x" }; }
+$fn: x_736_f() -> SerText { $ret SerText { kind: 7, text: "He_6(x) (Hermite, probabilists)", var: "x" }; }
+$fn: x_743_f() -> SerText { $ret SerText { kind: 7, text: "|x| on [-1, 1]", var: "x" }; }
+$fn: x_744_f() -> SerText { $ret SerText { kind: 7, text: "sign(x) on [-1, 1]", var: "x" }; }
+$fn: x_745_f() -> SerText { $ret SerText { kind: 7, text: "x**2 and x**3", var: "x" }; }
+$fn: x_746_f() -> SerText { $ret SerText { kind: 7, text: "x**n in Legendre polynomials", var: "x" }; }
+$fn: x_747_f() -> SerText { $ret SerText { kind: 7, text: "e**(a*x) in Legendre polynomials", var: "x" }; }
+$fn: x_748_f() -> SerText { $ret SerText { kind: 7, text: "e**(i*k*x) in Legendre polynomials", var: "x" }; }
+$fn: x_749_f() -> SerText { $ret SerText { kind: 7, text: "Dirac Delta / Closure for Legendre", var: "x" }; }
+$fn: x_750_f() -> SerText { $ret SerText { kind: 7, text: "ln(1 - x) and 1/(1 - x) near the endpoint (Legendre)", var: "x" }; }
+$fn: x_755_f() -> SerText { $ret SerText { kind: 7, text: "1/(a - x) (a > 1)", var: "x" }; }
+$fn: x_756_f() -> SerText { $ret SerText { kind: 7, text: "x**n in Hermite polynomials", var: "x" }; }
+$fn: x_757_f() -> SerText { $ret SerText { kind: 7, text: "e**(a*x) in Hermite polynomials", var: "x" }; }
+$fn: x_758_f() -> SerText { $ret SerText { kind: 7, text: "x**n in Laguerre polynomials", var: "x" }; }
+$fn: x_759_f() -> SerText { $ret SerText { kind: 7, text: "e**(-a*x) in Laguerre polynomials", var: "x" }; }
+$fn: x_760_f() -> SerText { $ret SerText { kind: 7, text: "Mehler's Formula", var: "x" }; }
+$fn: x_761_f() -> SerText { $ret SerText { kind: 7, text: "Hardy-Hille Formula (Laguerre)", var: "x" }; }
+$fn: x_762_f() -> SerText { $ret SerText { kind: 7, text: "f(x) = x on [0, 1] in the Haar basis", var: "x" }; }
+$fn: x_763_f() -> SerText { $ret SerText { kind: 7, text: "Haar Parseval for f = x", var: "x" }; }
+$fn: x_764_f() -> SerText { $ret SerText { kind: 7, text: "Daubechies D4 Scaling Filter", var: "x" }; }
+$fn: x_765_f() -> SerText { $ret SerText { kind: 7, text: "1 on (0, 1) in Fourier-Bessel (J_0) series", var: "x" }; }
+$fn: x_766_f() -> SerText { $ret SerText { kind: 7, text: "Sine series for 1 on (0, pi)", var: "x" }; }
+$fn: x_767_f() -> SerText { $ret SerText { kind: 7, text: "Eigenfunctions of the Fixed-String Problem", var: "x" }; }
+$fn: x_768_f() -> SerText { $ret SerText { kind: 7, text: "Eigenfunctions of the Quantum Harmonic Oscillator", var: "x" }; }
+$fn: x_769_f() -> SerText { $ret SerText { kind: 7, text: "Eigenfunctions of the Hydrogen Radial Problem", var: "x" }; }
+$fn: x_776_f() -> SerText { $ret SerText { kind: 7, text: "1/(z - a) for |z| > |a|", var: "x" }; }
+$fn: x_777_f() -> SerText { $ret SerText { kind: 7, text: "1/(1 - z)**2 for |z| > 1", var: "x" }; }
+$fn: x_778_f() -> SerText { $ret SerText { kind: 7, text: "1/(z**2 - 1) on 0 < |z - 1| < 2", var: "x" }; }
+$fn: x_779_f() -> SerText { $ret SerText { kind: 7, text: "1/(z**2 - 1) on |z| > 1", var: "x" }; }
+$fn: x_780_f() -> SerText { $ret SerText { kind: 7, text: "1/(z**2 - 1) on |z| < 1", var: "x" }; }
+$fn: x_781_f() -> SerText { $ret SerText { kind: 7, text: "z/(z**2 + 1) on |z| > 1", var: "x" }; }
+$fn: x_782_f() -> SerText { $ret SerText { kind: 7, text: "pi*cot(pi*z) near z = 0", var: "x" }; }
+$fn: x_783_f() -> SerText { $ret SerText { kind: 7, text: "Weierstrass p-function", var: "x" }; }
+$fn: x_784_f() -> SerText { $ret SerText { kind: 7, text: "p(z) differential equation and coefficients", var: "x" }; }
+$fn: x_785_f() -> SerText { $ret SerText { kind: 7, text: "Gamma(z)*Gamma(1 - z) near integers", var: "x" }; }
+$fn: x_786_f() -> SerText { $ret SerText { kind: 7, text: "Riemann xi/zeta near s = 1 (Laurent)", var: "x" }; }
+$fn: x_787_f() -> SerText { $ret SerText { kind: 7, text: "y**2 = x + x**2", var: "x" }; }
+$fn: x_788_f() -> SerText { $ret SerText { kind: 7, text: "y**2 = x**3 (cusp)", var: "x" }; }
+$fn: x_789_f() -> SerText { $ret SerText { kind: 7, text: "y**3 = x**2", var: "x" }; }
+$fn: x_790_f() -> SerText { $ret SerText { kind: 7, text: "y**2 = x**2*(1 + x) (node)", var: "x" }; }
+$fn: x_791_f() -> SerText { $ret SerText { kind: 7, text: "y**2 - 2*x*y + x**3 = 0", var: "x" }; }
+$fn: x_792_f() -> SerText { $ret SerText { kind: 7, text: "y**2 = x**3 + x**4 (tacnode-type/cusp with correction)", var: "x" }; }
+$fn: x_793_f() -> SerText { $ret SerText { kind: 7, text: "Algebraic Function Branch at a Simple Root (Hensel)", var: "x" }; }
+$fn: x_794_f() -> SerText { $ret SerText { kind: 7, text: "Catalan Series as a Puiseux Branch", var: "x" }; }
+$fn: x_795_f() -> SerText { $ret SerText { kind: 7, text: "Motzkin Numbers", var: "x" }; }
+$fn: x_796_f() -> SerText { $ret SerText { kind: 7, text: "Large Schroder Numbers", var: "x" }; }
+$fn: x_797_f() -> SerText { $ret SerText { kind: 7, text: "Central Delannoy Numbers", var: "x" }; }
+$fn: x_798_f() -> SerText { $ret SerText { kind: 7, text: "Fuss-Catalan Numbers (p = 3)", var: "x" }; }
+$fn: x_799_f() -> SerText { $ret SerText { kind: 7, text: "Fuss-Catalan Generalization (Lagrange)", var: "x" }; }
+$fn: x_800_f() -> SerText { $ret SerText { kind: 7, text: "Euler Zigzag (Up/Down) Numbers", var: "x" }; }
+$fn: x_801_f() -> SerText { $ret SerText { kind: 7, text: "Bell Numbers", var: "x" }; }
+$fn: x_802_f() -> SerText { $ret SerText { kind: 7, text: "Stirling Numbers of the Second Kind", var: "x" }; }
+$fn: x_803_f() -> SerText { $ret SerText { kind: 7, text: "Stirling Numbers of the First Kind (unsigned)", var: "x" }; }
+$fn: x_804_f() -> SerText { $ret SerText { kind: 7, text: "Bernoulli Numbers EGF", var: "x" }; }
+$fn: x_805_f() -> SerText { $ret SerText { kind: 7, text: "Euler Numbers EGF", var: "x" }; }
+$fn: x_806_f() -> SerText { $ret SerText { kind: 7, text: "Tangent Numbers", var: "x" }; }
+$fn: x_807_f() -> SerText { $ret SerText { kind: 7, text: "Genocchi Numbers", var: "x" }; }
+$fn: x_808_f() -> SerText { $ret SerText { kind: 7, text: "Bernoulli Polynomial Generating Function", var: "x" }; }
+$fn: x_809_f() -> SerText { $ret SerText { kind: 7, text: "Euler Polynomial Generating Function", var: "x" }; }
+$fn: x_810_f() -> SerText { $ret SerText { kind: 7, text: "Eulerian Numbers", var: "x" }; }
+$fn: x_811_f() -> SerText { $ret SerText { kind: 7, text: "Partition into at most k Parts / Gaussian Binomial", var: "x" }; }
+$fn: x_812_f() -> SerText { $ret SerText { kind: 7, text: "Compositions and Fibonacci", var: "x" }; }
+$fn: x_813_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) 1/n**s", var: "x" }; }
+$fn: x_814_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) mu(n)*n**(-s)", var: "x" }; }
+$fn: x_815_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) |mu(n)|*n**(-s)", var: "x" }; }
+$fn: x_816_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) lambda(n)*n**(-s) (Liouville)", var: "x" }; }
+$fn: x_817_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) d(n)*n**(-s)", var: "x" }; }
+$fn: x_818_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) sigma(n)*n**(-s)", var: "x" }; }
+$fn: x_819_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) phi(n)*n**(-s)", var: "x" }; }
+$fn: x_820_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) d(n)**2*n**(-s)", var: "x" }; }
+$fn: x_821_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) sigma(n)**2*n**(-s)", var: "x" }; }
+$fn: x_822_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) sigma(n)*d(n)*n**(-s)", var: "x" }; }
+$fn: x_823_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) sigma_a(n)*n**(-s)", var: "x" }; }
+$fn: x_824_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) 2**omega(n)*n**(-s)", var: "x" }; }
+$fn: x_825_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) sigma_a(n)*sigma_b(n)*n**(-s)", var: "x" }; }
+$fn: x_826_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) r_2(n)*n**(-s)", var: "x" }; }
+$fn: x_827_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) gcd-type: sum_(n>=1) (sum_(k=1..n) gcd(k, n))*n**(-s)", var: "x" }; }
+$fn: x_828_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) Lambda(n)*n**(-s)", var: "x" }; }
+$fn: x_829_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) ln(n)*n**(-s)", var: "x" }; }
+$fn: x_830_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) omega(n)*n**(-s)", var: "x" }; }
+$fn: x_831_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) Omega(n)*n**(-s)", var: "x" }; }
+$fn: x_832_f() -> SerText { $ret SerText { kind: 7, text: "Prime Zeta Function", var: "x" }; }
+$fn: x_833_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) 1/n**s over n with fixed residue class", var: "x" }; }
+$fn: x_834_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) chi(n)*n**(-s) with chi = chi_4 (mod 4)", var: "x" }; }
+$fn: x_835_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) (-1)**(n-1)*n**(-s)", var: "x" }; }
+$fn: x_836_f() -> SerText { $ret SerText { kind: 7, text: "Dirichlet Series of the Characteristic Function of Squares", var: "x" }; }
+$fn: x_837_f() -> SerText { $ret SerText { kind: 7, text: "Dirichlet Series of Squarefree Numbers", var: "x" }; }
+$fn: x_838_f() -> SerText { $ret SerText { kind: 7, text: "Dirichlet Series of k-free Numbers", var: "x" }; }
+$fn: x_839_f() -> SerText { $ret SerText { kind: 7, text: "Dirichlet Series of Powerful Numbers", var: "x" }; }
+$fn: x_840_f() -> SerText { $ret SerText { kind: 7, text: "Dirichlet Series of Jordan's Totient", var: "x" }; }
+$fn: x_841_f() -> SerText { $ret SerText { kind: 7, text: "Dirichlet Series of Ramanujan Sum", var: "x" }; }
+$fn: x_842_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n<=x) d(n)", var: "x" }; }
+$fn: x_843_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n<=x) sigma(n)", var: "x" }; }
+$fn: x_844_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n<=x) phi(n)", var: "x" }; }
+$fn: x_845_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n<=x) mu(n)**2", var: "x" }; }
+$fn: x_846_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n<=x) mu(n)", var: "x" }; }
+$fn: x_847_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n<=x) Lambda(n)", var: "x" }; }
+$fn: x_848_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n<=x) r_2(n)", var: "x" }; }
+$fn: x_849_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n<=x) 1/n", var: "x" }; }
+$fn: x_850_f() -> SerText { $ret SerText { kind: 7, text: "sum_(p<=x) 1/p", var: "x" }; }
+$fn: x_851_f() -> SerText { $ret SerText { kind: 7, text: "prod_(p<=x) (1 - 1/p)", var: "x" }; }
+$fn: x_852_f() -> SerText { $ret SerText { kind: 7, text: "Gamma(x) (Stirling series)", var: "x" }; }
+$fn: x_853_f() -> SerText { $ret SerText { kind: 7, text: "n! (Stirling)", var: "x" }; }
+$fn: x_854_f() -> SerText { $ret SerText { kind: 7, text: "ln(Gamma(x)) (Stirling series)", var: "x" }; }
+$fn: x_855_f() -> SerText { $ret SerText { kind: 7, text: "psi(x) (digamma asymptotic)", var: "x" }; }
+$fn: x_856_f() -> SerText { $ret SerText { kind: 7, text: "Beta function / binomial asymptotics", var: "x" }; }
+$fn: x_858_f() -> SerText { $ret SerText { kind: 7, text: "erfc(x) (asymptotic series)", var: "x" }; }
+$fn: x_859_f() -> SerText { $ret SerText { kind: 7, text: "E_1(x) (asymptotic series)", var: "x" }; }
+$fn: x_860_f() -> SerText { $ret SerText { kind: 7, text: "Ei(x) (asymptotic series)", var: "x" }; }
+$fn: x_861_f() -> SerText { $ret SerText { kind: 7, text: "Si(x) and Ci(x) (asymptotic)", var: "x" }; }
+$fn: x_862_f() -> SerText { $ret SerText { kind: 7, text: "Fresnel integrals (asymptotic)", var: "x" }; }
+$fn: x_863_f() -> SerText { $ret SerText { kind: 7, text: "Incomplete Gamma Gamma(a, x) (asymptotic)", var: "x" }; }
+$fn: x_864_f() -> SerText { $ret SerText { kind: 7, text: "Bessel J_nu(x), Y_nu(x) (Hankel)", var: "x" }; }
+$fn: x_865_f() -> SerText { $ret SerText { kind: 7, text: "Bessel K_nu(x) (large x)", var: "x" }; }
+$fn: x_866_f() -> SerText { $ret SerText { kind: 7, text: "Bessel I_nu(x) (large x)", var: "x" }; }
+$fn: x_867_f() -> SerText { $ret SerText { kind: 7, text: "Bessel Transition and Debye Asymptotics", var: "x" }; }
+$fn: x_868_f() -> SerText { $ret SerText { kind: 7, text: "Zeta Function at Large Arguments", var: "x" }; }
+$fn: x_869_f() -> SerText { $ret SerText { kind: 7, text: "Partition Function (Hardy-Ramanujan)", var: "x" }; }
+$fn: x_870_f() -> SerText { $ret SerText { kind: 7, text: "Asymptotics of Bernoulli numbers", var: "x" }; }
+$fn: x_871_f() -> SerText { $ret SerText { kind: 7, text: "Asymptotics of Euler numbers", var: "x" }; }
+$fn: x_872_f() -> SerText { $ret SerText { kind: 7, text: "Central Binomial Coefficient and Catalan Numbers", var: "x" }; }
+$fn: x_873_f() -> SerText { $ret SerText { kind: 7, text: "Fibonacci Numbers", var: "x" }; }
+$fn: x_874_f() -> SerText { $ret SerText { kind: 7, text: "Harmonic Numbers", var: "x" }; }
+$fn: x_875_f() -> SerText { $ret SerText { kind: 7, text: "Number of Primes", var: "x" }; }
+$fn: x_876_f() -> SerText { $ret SerText { kind: 7, text: "Airy and Parabolic Cylinder Asymptotics (WKB)", var: "x" }; }
+$fn: x_877_f() -> SerText { $ret SerText { kind: 7, text: "Laplace Method Example (n!)", var: "x" }; }
+$fn: x_878_f() -> SerText { $ret SerText { kind: 7, text: "Method of Steepest Descent Example (Airy)", var: "x" }; }
+$fn: x_879_f() -> SerText { $ret SerText { kind: 7, text: "Watson's Lemma Example", var: "x" }; }
+$fn: x_880_f() -> SerText { $ret SerText { kind: 7, text: "1 - 1 + 1 - 1 + ... (Grandi)", var: "x" }; }
+$fn: x_881_f() -> SerText { $ret SerText { kind: 7, text: "1 - 2 + 3 - 4 + ...", var: "x" }; }
+$fn: x_882_f() -> SerText { $ret SerText { kind: 7, text: "1 - 1 + 1 - 1 + ... (partial-sum oscillation)", var: "x" }; }
+$fn: x_883_f() -> SerText { $ret SerText { kind: 7, text: "1 - 3 + 5 - 7 + ... (odd numbers alternating)", var: "x" }; }
+$fn: x_884_f() -> SerText { $ret SerText { kind: 7, text: "1 - 4 + 9 - 16 + ...", var: "x" }; }
+$fn: x_885_f() -> SerText { $ret SerText { kind: 7, text: "1 + 2 + 3 + 4 + ... (zeta-regularized / Ramanujan)", var: "x" }; }
+$fn: x_886_f() -> SerText { $ret SerText { kind: 7, text: "1 + 1 + 1 + 1 + ... (zeta-regularized)", var: "x" }; }
+$fn: x_887_f() -> SerText { $ret SerText { kind: 7, text: "1 + 4 + 9 + 16 + ...", var: "x" }; }
+$fn: x_888_f() -> SerText { $ret SerText { kind: 7, text: "1 + 8 + 27 + 64 + ...", var: "x" }; }
+$fn: x_889_f() -> SerText { $ret SerText { kind: 7, text: "1 + 2 + 4 + 8 + ... (geometric, r = 2)", var: "x" }; }
+$fn: x_890_f() -> SerText { $ret SerText { kind: 7, text: "1 + r + r**2 + ... for |r| > 1, r != 1 (Borel/Euler regularization)", var: "x" }; }
+$fn: x_891_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=0) (-1)**n*n!*x**n (Euler's divergent series)", var: "x" }; }
+$fn: x_892_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) (-1)**(n+1)*n**k (k >= 0)", var: "x" }; }
+$fn: x_893_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) sin(n*x) (Abel)", var: "x" }; }
+$fn: x_894_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=0) cos(n*x) (Abel)", var: "x" }; }
+$fn: x_895_f() -> SerText { $ret SerText { kind: 7, text: "sum_(n>=1) n*cos(n*x) (Abel)", var: "x" }; }
+$fn: x_896_f() -> SerText { $ret SerText { kind: 7, text: "1/2 - 1 + 3/2 - ... (power-type) reference: eta(0) = 1/2, eta(-1) = 1/4", var: "x" }; }
+$fn: x_897_f() -> SerText { $ret SerText { kind: 7, text: "prod_(n>=1) n (zeta-regularized product)", var: "x" }; }
+$fn: x_898_f() -> SerText { $ret SerText { kind: 7, text: "Zeta-regularized Product of n + a", var: "x" }; }
+$fn: x_899_f() -> SerText { $ret SerText { kind: 7, text: "Convergent -> (C, 1)", var: "x" }; }
+$fn: x_900_f() -> SerText { $ret SerText { kind: 7, text: "(C, k) -> (C, k + 1)", var: "x" }; }
+$fn: x_901_f() -> SerText { $ret SerText { kind: 7, text: "(C, k) -> Abel", var: "x" }; }
+$fn: x_902_f() -> SerText { $ret SerText { kind: 7, text: "Abel -> Borel?", var: "x" }; }
+$fn: x_903_f() -> SerText { $ret SerText { kind: 7, text: "Consistency of Regular Methods", var: "x" }; }
+$fn: x_904_f() -> SerText { $ret SerText { kind: 7, text: "Non-regular Example (Ramanujan constant)", var: "x" }; }
+$fn: x_905_f() -> SerText { $ret SerText { kind: 7, text: "Cesaro Sum of Fourier Series at a Jump", var: "x" }; }
+$fn: x_906_f() -> SerText { $ret SerText { kind: 7, text: "Euler Transformation Example", var: "x" }; }
+$fn: x_907_f() -> SerText { $ret SerText { kind: 7, text: "(I - T)**(-1) = sum T**k", var: "x" }; }
+$fn: x_908_f() -> SerText { $ret SerText { kind: 7, text: "(lambda*I - A)**(-1) = sum A**k/lambda**(k+1)", var: "x" }; }
+$fn: x_909_f() -> SerText { $ret SerText { kind: 7, text: "exp(log(I + A)) = I + A", var: "x" }; }
+$fn: x_910_f() -> SerText { $ret SerText { kind: 7, text: "(I + A)**(1/2) = sum C(1/2, k)*A**k", var: "x" }; }
+$fn: x_911_f() -> SerText { $ret SerText { kind: 7, text: "det(e**A) = e**(tr A)", var: "x" }; }
+$fn: x_912_f() -> SerText { $ret SerText { kind: 7, text: "e**A*e**(-A) = I", var: "x" }; }
+$fn: x_913_f() -> SerText { $ret SerText { kind: 7, text: "e**(A (x) I + I (x) B) = e**A (x) e**B", var: "x" }; }
+$fn: x_914_f() -> SerText { $ret SerText { kind: 7, text: "e**A for 2 x 2 matrices (closed form)", var: "x" }; }
+$fn: x_915_f() -> SerText { $ret SerText { kind: 7, text: "e**A for 2 x 2 with complex eigenvalues", var: "x" }; }
+$fn: x_916_f() -> SerText { $ret SerText { kind: 7, text: "exp(theta*[u]_x) = I + sin(theta)*[u]_x + (1 - cos(theta))*[u]_x**2", var: "x" }; }
+$fn: x_917_f() -> SerText { $ret SerText { kind: 7, text: "e**(J_3(lambda)) = e**lambda*(I + N + N**2/2)", var: "x" }; }
+$fn: x_918_f() -> SerText { $ret SerText { kind: 7, text: "e**X*Y*e**(-X) = sum ad_X**k(Y)/k!", var: "x" }; }
+$fn: x_919_f() -> SerText { $ret SerText { kind: 7, text: "d/dt e**(X + t*Y) at t = 0", var: "x" }; }
+$fn: x_920_f() -> SerText { $ret SerText { kind: 7, text: "(e**(A/n)*e**(B/n))**n -> e**(A + B)", var: "x" }; }
+$fn: x_921_f() -> SerText { $ret SerText { kind: 7, text: "(e**(A/(2n))*e**(B/n)*e**(A/(2n)))**n -> e**(A + B)", var: "x" }; }
+$fn: x_922_f() -> SerText { $ret SerText { kind: 7, text: "log(e**X*e**Y) = X + Y + [X, Y]/2 + ([X, [X, Y]] + [Y, [Y, X]])/12 - [Y, [X, [X, Y]]]/24 + ...", var: "x" }; }
+$fn: x_923_f() -> SerText { $ret SerText { kind: 7, text: "e**(X + Y) = e**X*e**Y*e**(-[X, Y]/2)*...", var: "x" }; }
+$fn: x_924_f() -> SerText { $ret SerText { kind: 7, text: "Magnus truncation Omega_1 only vs Omega_1 + Omega_2", var: "x" }; }
+$fn: x_925_f() -> SerText { $ret SerText { kind: 7, text: "H**(-1) = alpha*sum_(k>=0) (I - alpha*H)**k", var: "x" }; }
+$fn: x_926_f() -> SerText { $ret SerText { kind: 7, text: "Newton / Richardson iteration", var: "x" }; }
+$fn: x_927_f() -> SerText { $ret SerText { kind: 7, text: "Chebyshev Semi-Iteration", var: "x" }; }
+$fn: x_928_f() -> SerText { $ret SerText { kind: 7, text: "Matrix Geometric Series with a Finite Sum", var: "x" }; }
+$fn: x_929_f() -> SerText { $ret SerText { kind: 7, text: "Von Neumann Series for Bounded Operators", var: "x" }; }
+$fn: x_930_f() -> SerText { $ret SerText { kind: 7, text: "Sherman-Morrison-Woodbury as a Series", var: "x" }; }
+$fn: x_931_f() -> SerText { $ret SerText { kind: 7, text: "Brownian motion on [0, 1]: W(t) = sum_(k>=1) Z_k*sqrt(2)*sin((k - 1/2)*pi*t)/((k - 1/2)*pi)", var: "x" }; }
+$fn: x_932_f() -> SerText { $ret SerText { kind: 7, text: "Brownian bridge on [0, 1]: B(t) = sum_(k>=1) Z_k*sqrt(2)*sin(k*pi*t)/(k*pi)", var: "x" }; }
+$fn: x_933_f() -> SerText { $ret SerText { kind: 7, text: "KL Trace Identity for Brownian Motion", var: "x" }; }
+$fn: x_934_f() -> SerText { $ret SerText { kind: 7, text: "KL Trace Identity for the Brownian Bridge", var: "x" }; }
+$fn: x_935_f() -> SerText { $ret SerText { kind: 7, text: "Ornstein-Uhlenbeck (exponential covariance e**(-c|s - t|)) on [-a, a]", var: "x" }; }
+$fn: x_940_f() -> SerText { $ret SerText { kind: 7, text: "Ito Isometry Series", var: "x" }; }
+$fn: x_941_f() -> SerText { $ret SerText { kind: 7, text: "Hermite Moments of Gaussian", var: "x" }; }
+$fn: x_942_f() -> SerText { $ret SerText { kind: 7, text: "Gram-Charlier / Edgeworth Terms", var: "x" }; }
+$fn: x_943_f() -> SerText { $ret SerText { kind: 7, text: "Phi(x) (Taylor and Mills-type convergent series)", var: "x" }; }
+$fn: x_944_f() -> SerText { $ret SerText { kind: 7, text: "Mills ratio (verified at x = 6)", var: "x" }; }
+$fn: x_945_f() -> SerText { $ret SerText { kind: 7, text: "sigmoid(x) = 1/(1 + e**(-x))", var: "x" }; }
+$fn: x_946_f() -> SerText { $ret SerText { kind: 7, text: "softplus(x) = ln(1 + e**x)", var: "x" }; }
+$fn: x_948_f() -> SerText { $ret SerText { kind: 7, text: "GELU(x) = x*Phi(x)", var: "x" }; }
+$fn: x_949_f() -> SerText { $ret SerText { kind: 7, text: "SiLU/Swish x*sigmoid(x)", var: "x" }; }
+$fn: x_950_f() -> SerText { $ret SerText { kind: 7, text: "ELU for x < 0 (alpha = 1): e**x - 1", var: "x" }; }
+$fn: x_951_f() -> SerText { $ret SerText { kind: 7, text: "Softsign x/(1 + |x|) (x > 0)", var: "x" }; }
+$fn: x_952_f() -> SerText { $ret SerText { kind: 7, text: "log(1 + e**(-z)) logistic loss", var: "x" }; }
+$fn: x_953_f() -> SerText { $ret SerText { kind: 7, text: "Hinge-smoothing: sqrt(1 + x**2) - 1", var: "x" }; }
+$fn: x_954_f() -> SerText { $ret SerText { kind: 7, text: "LogSumExp at the uniform point x = c*1 + d", var: "x" }; }
+$fn: x_955_f() -> SerText { $ret SerText { kind: 7, text: "softmax(x) at x = 0 (n classes)", var: "x" }; }
+$fn: x_956_f() -> SerText { $ret SerText { kind: 7, text: "Central difference f'(x)", var: "x" }; }
+$fn: x_957_f() -> SerText { $ret SerText { kind: 7, text: "Second-derivative stencil", var: "x" }; }
+$fn: x_958_f() -> SerText { $ret SerText { kind: 7, text: "Fourth-order first-derivative stencil", var: "x" }; }
+$fn: x_959_f() -> SerText { $ret SerText { kind: 7, text: "Forward difference (first order)", var: "x" }; }
+$fn: x_960_f() -> SerText { $ret SerText { kind: 7, text: "Complex step", var: "x" }; }
+$fn: x_961_f() -> SerText { $ret SerText { kind: 7, text: "Chebyshev coefficients of e**x on [-1, 1]", var: "x" }; }
+$fn: x_962_f() -> SerText { $ret SerText { kind: 7, text: "Clenshaw evaluation of a Chebyshev series", var: "x" }; }
+$fn: x_963_f() -> SerText { $ret SerText { kind: 7, text: "tanh(x) Pade [3/2]", var: "x" }; }
+$fn: x_964_f() -> SerText { $ret SerText { kind: 7, text: "exp(x) Pade [2/2]", var: "x" }; }
+$fn: x_965_f() -> SerText { $ret SerText { kind: 7, text: "Aitken Delta-squared on Leibniz partial sums", var: "x" }; }
+$fn: x_966_f() -> SerText { $ret SerText { kind: 7, text: "Wynn epsilon algorithm", var: "x" }; }
+$fn: x_967_f() -> SerText { $ret SerText { kind: 7, text: "Euler-Maclaurin tail estimate", var: "x" }; }
+$fn: x_968_f() -> SerText { $ret SerText { kind: 7, text: "Kummer acceleration example", var: "x" }; }
+$fn: x_969_f() -> SerText { $ret SerText { kind: 7, text: "Romberg / Richardson table", var: "x" }; }
+
+$export: $all;

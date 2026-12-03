@@ -1,0 +1,62 @@
+$lang: 6;
+# ============================================================================
+# engines/agent_orch/orchestrators
+# ============================================================================
+# ReWOO DAG wave compiler (4 -> 2 LLM calls), CodeAct capability guard,
+# and 3-layer Skeleton+Brain Hybrid orchestrator FSM.
+$import: ./types;
+
+$fn: rewoo_assign_waves(tasks: &mut $list[RewooTask]) -> uint32 {
+    $var: uint32 max_wave <- 0;
+    $var: uint64 i <- 0;
+    $while (i < tasks.len()) {
+        $var: int32 dep <- tasks[i].dep_id;
+        $if (dep < 0) {
+            tasks[i].wave <- 0;
+        } $else {
+            $var: uint32 w <- tasks[dep as uint64].wave + 1;
+            tasks[i].wave <- w;
+            $if (w > max_wave) { max_wave <- w; }
+        }
+        i <- i + 1;
+    }
+    $ret max_wave + 1;
+}
+
+$struct: CodeActSandbox {
+    uint64 allowed_caps_mask;
+    uint64 max_steps;
+}
+
+$impl: CodeActSandbox {
+    $fn: new(caps: uint64, max_steps: uint64) -> CodeActSandbox {
+        $ret CodeActSandbox { allowed_caps_mask: caps, max_steps: max_steps };
+    }
+
+    $mtd: check_cap(cap_bit: uint64) -> bool {
+        $ret ($cslf.allowed_caps_mask & cap_bit) == cap_bit;
+    }
+}
+
+$struct: HybridSkeletonBrainOrchestratorFSM {
+    HybridOrchState state;
+    OrchMode        active_mode;
+    uint64          llm_calls;
+}
+
+$impl: HybridSkeletonBrainOrchestratorFSM {
+    $fn: new(mode: OrchMode) -> HybridSkeletonBrainOrchestratorFSM {
+        $ret HybridSkeletonBrainOrchestratorFSM { state: HybridOrchState::Init, active_mode: mode, llm_calls: 0 };
+    }
+
+    $mtd: run_rewoo_cycle() -> void {
+        $cslf.state <- HybridOrchState::Planning;
+        $cslf.llm_calls <- $cslf.llm_calls + 1;
+        $cslf.state <- HybridOrchState::WaveExecuting;
+        $cslf.state <- HybridOrchState::Synthesizing;
+        $cslf.llm_calls <- $cslf.llm_calls + 1;
+        $cslf.state <- HybridOrchState::Done;
+    }
+}
+
+$export: $all;

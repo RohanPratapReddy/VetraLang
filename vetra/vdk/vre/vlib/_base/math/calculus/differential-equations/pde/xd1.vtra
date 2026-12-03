@@ -1,0 +1,435 @@
+$lang: 6;
+# ============================================================================
+# xd1 (calculus/differential-equations/pde)
+# ============================================================================
+$import: ./t::{ PdeText, PdePipe };
+$import: ./bd;
+$import: ../../../../../stdlib/math/core;
+
+$fn: x_39_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret p[0]; }
+$fn: x_367_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((4.0 * MATH_PI) / math_pow_f64(math_abs_f64(x), 2.0)); }
+$fn: x_368_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / (math_pow_f64(x, 2.0) + math_pow_f64(p[0], 2.0))); }
+$fn: x_373_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / math_sqrt_f64((math_pow_f64(p[0], 2.0) + math_pow_f64(x, 2.0)))); }
+$fn: x_374_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] / math_pow_f64((math_pow_f64(p[0], 2.0) + math_pow_f64(x, 2.0)), (3.0 / 2.0))); }
+$fn: x_377_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64(((0.0 - x) * math_sqrt_f64((p[1] / p[0])))) / p[1]); }
+$fn: x_378_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 / (2.0 * p[0])) * math_exp_f64((((0.0 - math_abs_f64(x)) * p[1]) / p[0]))) / p[1]); }
+$fn: x_379_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64(((0.0 - p[0]) * math_sqrt_f64(x))) / math_sqrt_f64(x)); }
+$fn: x_380_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_exp_f64(((0.0 - p[0]) * math_sqrt_f64(x))); }
+$fn: x_381_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_gamma_1(x); }
+$fn: x_417_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_cos_f64((MATH_PI * p[0])); }
+$fn: x_1_d() -> PdeText { $ret PdeText { kind: 7, text: "general: u(x, t) = f(x - c*t); IVP u(x,0) = g(x) => g(x - c*t)", var: "x" }; }
+$fn: x_2_d() -> PdeText { $ret PdeText { kind: 7, text: "u(x, t) = g(x - c*t)*e**(-a*t) + int_(0..t) e**(-a*(t-s))*S(x - c*(t-s), s) ds", var: "x" }; }
+$fn: x_3_d() -> PdeText { $ret PdeText { kind: 7, text: "implicit u = g(x - u*t); shock time t_* = -1/min g'(x); rarefaction fan u = x/t (u_L < u_R)", var: "x" }; }
+$fn: x_4_d() -> PdeText { $ret PdeText { kind: 7, text: "ray characteristics dx/ds = nabla u, dp/ds = n*nabla n; viscosity solution for caustics", var: "x" }; }
+$fn: x_5_d() -> PdeText { $ret PdeText { kind: 7, text: "Hopf-Lax formula: u(x, t) = inf_y (g(y) + t * L((x - y)/t)), L = Legendre transform of H", var: "x" }; }
+$fn: x_6_d() -> PdeText { $ret PdeText { kind: 7, text: "complete integral: u = a*x + b*y + f(a, b); singular envelope by eliminating (a, b)", var: "x" }; }
+$fn: x_7_d() -> PdeText { $ret PdeText { kind: 7, text: "general: Re f(z) for holomorphic f; fundamental: -(1/(2*pi))*ln(r); disk Poisson kernel", var: "x" }; }
+$fn: x_8_d() -> PdeText { $ret PdeText { kind: 7, text: "3D fundamental: 1/(4*pi*r); n>=3: 1/((n-2)*area(S**(n-1))*r**(n-2)); spherical harmonics r**l * Y_l^m", var: "x" }; }
+$fn: x_9_d() -> PdeText { $ret PdeText { kind: 7, text: "u(x) = -int G(x, y)*f(y) dy (Newtonian potential + boundary layer potentials)", var: "x" }; }
+$fn: x_10_d() -> PdeText { $ret PdeText { kind: 7, text: "2D outgoing fundamental: -(i/4)*H_0^(1)(k*r); 3D: e**(i*k*r)/(4*pi*r) (Sommerfeld radiation)", var: "x" }; }
+$fn: x_11_d() -> PdeText { $ret PdeText { kind: 7, text: "2D fundamental: K_0(m*r)/(2*pi); 3D Yukawa: e**(-m*r)/(4*pi*r)", var: "x" }; }
+$fn: x_12_d() -> PdeText { $ret PdeText { kind: 7, text: "2D fundamental: (1/(8*pi))*r**2*ln(r); Airy stress function & Kirchhoff plate solutions", var: "x" }; }
+$fn: x_13_d() -> PdeText { $ret PdeText { kind: 7, text: "fundamental: (4*pi*alpha*t)**(-1/2)*e**(-x**2/(4*alpha*t)); step IC => (1/2)*erfc(-x/sqrt(4*alpha*t))", var: "x" }; }
+$fn: x_14_d() -> PdeText { $ret PdeText { kind: 7, text: "u(x,t) = (4*pi*alpha*t)**(-n/2) * int e**(-abs(x-y)**2/(4*alpha*t)) * g(y) dy", var: "x" }; }
+$fn: x_15_d() -> PdeText { $ret PdeText { kind: 7, text: "Fourier series: sum_(n=1..inf) b_n * sin(n*pi*x/L) * e**(-alpha*(n*pi/L)**2*t)", var: "x" }; }
+$fn: x_16_d() -> PdeText { $ret PdeText { kind: 7, text: "moving Gaussian fundamental: (4*pi*alpha*t)**(-n/2) * e**(-abs(x - v*t)**2 / (4*alpha*t))", var: "x" }; }
+$fn: x_17_d() -> PdeText { $ret PdeText { kind: 7, text: "traveling wavefronts u(x - c*t) connecting u=1 to u=0 for all speeds c >= 2*sqrt(r*D)", var: "x" }; }
+$fn: x_18_d() -> PdeText { $ret PdeText { kind: 7, text: "log-transform reduces to heat equation => closed-form European call/put (N(d_1), N(d_2))", var: "x" }; }
+$fn: x_19_d() -> PdeText { $ret PdeText { kind: 7, text: "for mu = -nabla V, D = 2*T*I: stationary Gibbs-Boltzmann special solution p_* ~ e**(-V(x)/T)", var: "x" }; }
+$fn: x_20_d() -> PdeText { $ret PdeText { kind: 7, text: "general d'Alembert: F(x - c*t) + G(x + c*t); IVP: (1/2)*(g(x-ct)+g(x+ct)) + (1/(2c))*int_(x-ct..x+ct) h(s) ds", var: "x" }; }
+$fn: x_21_d() -> PdeText { $ret PdeText { kind: 7, text: "Poisson's method of descent (integral over disk r <= ct; persistent wake, no sharp Huygens)", var: "x" }; }
+$fn: x_22_d() -> PdeText { $ret PdeText { kind: 7, text: "Kirchhoff spherical means: (1/(4*pi*c**2*t)) * iint_(abs(y-x)=ct) h(y) dS + d_t(...) (sharp Huygens)", var: "x" }; }
+$fn: x_23_d() -> PdeText { $ret PdeText { kind: 7, text: "dispersive plane wave e**(i*(k.x - w*t)) with w**2 = c**2*abs(k)**2 + m**2", var: "x" }; }
+$fn: x_24_d() -> PdeText { $ret PdeText { kind: 7, text: "damped finite-speed wave; modified Bessel I_0, I_1 Riemann function", var: "x" }; }
+$fn: x_25_d() -> PdeText { $ret PdeText { kind: 7, text: "elliptic for y > 0, parabolic at y = 0, hyperbolic for y < 0 (transonic flow)", var: "x" }; }
+$fn: x_26_d() -> PdeText { $ret PdeText { kind: 7, text: "Cole-Hopf exact integral; traveling tanh shock profile (u_L+u_R)/2 - ((u_L-u_R)/2)*tanh((u_L-u_R)*(x-ct)/(4*nu))", var: "x" }; }
+$fn: x_27_d() -> PdeText { $ret PdeText { kind: 7, text: "1-soliton: (c/2)*sech**2((sqrt(c)/2)*(x - c*t - x_0)); cnoidal waves & N-soliton Hirota tau-function", var: "x" }; }
+$fn: x_28_d() -> PdeText { $ret PdeText { kind: 7, text: "kink/antikink: 4*atan(exp(+- (x - v*t)/sqrt(1 - v**2))); oscillating breather solution", var: "x" }; }
+$fn: x_29_d() -> PdeText { $ret PdeText { kind: 7, text: "focusing (k>0): bright sech soliton; defocusing (k<0): dark tanh soliton", var: "x" }; }
+$fn: x_30_d() -> PdeText { $ret PdeText { kind: 7, text: "unitary propagator e**(-i*H*t/hbar); stationary eigenstates psi_n(x)*e**(-i*E_n*t/hbar)", var: "x" }; }
+$fn: x_31_d() -> PdeText { $ret PdeText { kind: 7, text: "exact special solutions: Poiseuille parabolic pipe, Couette shear, Taylor-Green decaying vortex, Lamb-Oseen", var: "x" }; }
+$fn: x_32_d() -> PdeText { $ret PdeText { kind: 7, text: "Riemann problem self-similar waves: shocks, contact discontinuities, and rarefaction fans", var: "x" }; }
+$fn: x_33_d() -> PdeText { $ret PdeText { kind: 7, text: "Barenblatt-Pattle compactly supported self-similar solution (finite propagation speed)", var: "x" }; }
+$fn: x_34_d() -> PdeText { $ret PdeText { kind: 7, text: "exact special surfaces: plane, catenoid, helicoid, Scherk doubly periodic surface", var: "x" }; }
+$fn: x_35_d() -> PdeText { $ret PdeText { kind: 7, text: "convex Alexandrov/viscosity solution; quadratic radial & Brenier optimal-transport map", var: "x" }; }
+$fn: x_36_d() -> PdeText { $ret PdeText { kind: 7, text: "tanh diffuse interface profile; Ostwald ripening & spinodal decomposition", var: "x" }; }
+$fn: x_37_d() -> PdeText { $ret PdeText { kind: 7, text: "shrinking round sphere g(t) = (1 - 2*(n-1)*t)*g_0; Bryant & Hamilton cigar solitons", var: "x" }; }
+$fn: x_38_d() -> PdeText { $ret PdeText { kind: 7, text: "elliptic, B**2 - 4*A*C = -4 < 0", var: "x" }; }
+$fn: x_40_d() -> PdeText { $ret PdeText { kind: 7, text: "elliptic; with k**2 > 0 not coercive (resonances)", var: "x" }; }
+$fn: x_41_d() -> PdeText { $ret PdeText { kind: 7, text: "parabolic, B**2 - 4*A*C = 0 (u_t first-order in time)", var: "x" }; }
+$fn: x_42_d() -> PdeText { $ret PdeText { kind: 7, text: "hyperbolic, discriminant 4*c**2 > 0", var: "x" }; }
+$fn: x_43_d() -> PdeText { $ret PdeText { kind: 7, text: "hyperbolic, general solution f(x) + g(y)", var: "x" }; }
+$fn: x_44_d() -> PdeText { $ret PdeText { kind: 7, text: "parabolic; (d/dx + d/dy)**2 u = 0 => u = f(x - y) + x*g(x - y)", var: "x" }; }
+$fn: x_45_d() -> PdeText { $ret PdeText { kind: 7, text: "hyperbolic, (d_x - 3*d_y)(d_x + d_y) u = 0 => u = F(x - y) + G(3*x + y)", var: "x" }; }
+$fn: x_46_d() -> PdeText { $ret PdeText { kind: 7, text: "elliptic for y > 0, hyperbolic y < 0 (Tricomi type, mixed)", var: "x" }; }
+$fn: x_47_d() -> PdeText { $ret PdeText { kind: 7, text: "Tricomi: elliptic y > 0, hyperbolic y < 0, degenerate parabolic y = 0", var: "x" }; }
+$fn: x_48_d() -> PdeText { $ret PdeText { kind: 7, text: "hyperbolic for x > 0, elliptic for x < 0", var: "x" }; }
+$fn: x_49_d() -> PdeText { $ret PdeText { kind: 7, text: "elliptic for x > 0, hyperbolic for x < 0", var: "x" }; }
+$fn: x_50_d() -> PdeText { $ret PdeText { kind: 7, text: "elliptic x > 0, hyperbolic x < 0", var: "x" }; }
+$fn: x_51_d() -> PdeText { $ret PdeText { kind: 7, text: "hyperbolic for t > 0 (singular at t = 0 for k != 0)", var: "x" }; }
+$fn: x_52_d() -> PdeText { $ret PdeText { kind: 7, text: "dispersive (not classified; first order in t and complex)", var: "x" }; }
+$fn: x_53_d() -> PdeText { $ret PdeText { kind: 7, text: "elliptic of order 4", var: "x" }; }
+$fn: x_54_d() -> PdeText { $ret PdeText { kind: 7, text: "dispersive-type (no finite speed)", var: "x" }; }
+$fn: x_55_d() -> PdeText { $ret PdeText { kind: 7, text: "parabolic fourth-order (anti-diffusive at low k)", var: "x" }; }
+$fn: x_56_d() -> PdeText { $ret PdeText { kind: 7, text: "parabolic fourth-order", var: "x" }; }
+$fn: x_57_d() -> PdeText { $ret PdeText { kind: 7, text: "hyperbolic system (subsonic / supersonic: elliptic-hyperbolic mixed for steady flow)", var: "x" }; }
+$fn: x_58_d() -> PdeText { $ret PdeText { kind: 7, text: "parabolic-elliptic (pressure constraint)", var: "x" }; }
+$fn: x_59_d() -> PdeText { $ret PdeText { kind: 7, text: "elliptic system (strongly elliptic if mu > 0, 2*mu + lambda > 0)", var: "x" }; }
+$fn: x_60_d() -> PdeText { $ret PdeText { kind: 7, text: "hyperbolic with P-wave speed sqrt((lambda + 2*mu)/rho), S-wave sqrt(mu/rho)", var: "x" }; }
+$fn: x_61_d() -> PdeText { $ret PdeText { kind: 7, text: "first-order nonlinear, hyperbolic-type (characteristics)", var: "x" }; }
+$fn: x_62_d() -> PdeText { $ret PdeText { kind: 7, text: "elliptic when f > 0 and u convex", var: "x" }; }
+$fn: x_63_d() -> PdeText { $ret PdeText { kind: 7, text: "degenerate (p > 2) or singular (p < 2) elliptic", var: "x" }; }
+$fn: x_64_d() -> PdeText { $ret PdeText { kind: 7, text: "first-order fully nonlinear", var: "x" }; }
+$fn: x_65_d() -> PdeText { $ret PdeText { kind: 7, text: "first-order quasilinear hyperbolic", var: "x" }; }
+$fn: x_66_d() -> PdeText { $ret PdeText { kind: 7, text: "hyperbolic: xi = x*y, eta = x/y gives mixed form u_(xi eta) + ... (x, y > 0)", var: "x" }; }
+$fn: x_67_d() -> PdeText { $ret PdeText { kind: 7, text: "elliptic: characteristic y - (1 +- 2*i)*x = const; xi = y - x, eta = 2*x gives u_(xi xi) + u_(eta eta) = 0", var: "x" }; }
+$fn: x_68_d() -> PdeText { $ret PdeText { kind: 7, text: "parabolic: xi = 2*x - y, eta = x gives u_(eta eta) = 0", var: "x" }; }
+$fn: x_69_d() -> PdeText { $ret PdeText { kind: 7, text: "hyperbolic: xi = x + y, eta = x - y gives u_(xi eta) = 0", var: "x" }; }
+$fn: x_70_d() -> PdeText { $ret PdeText { kind: 7, text: "hyperbolic, (d_x - d_y)(d_x + 3*d_y) u = 0 => u = f(x + y) + g(3*x - y)", var: "x" }; }
+$fn: x_71_d() -> PdeText { $ret PdeText { kind: 7, text: "u = g(x - c*t)", var: "x" }; }
+$fn: x_72_d() -> PdeText { $ret PdeText { kind: 7, text: "u = g(x - c*t) + int_0^t f(x - c*(t - s), s) ds", var: "x" }; }
+$fn: x_73_d() -> PdeText { $ret PdeText { kind: 7, text: "u = g(x - c*t)*e**(-a*t)", var: "x" }; }
+$fn: x_74_d() -> PdeText { $ret PdeText { kind: 7, text: "characteristics dx/dt = a(x); u constant along them", var: "x" }; }
+$fn: x_75_d() -> PdeText { $ret PdeText { kind: 7, text: "u = g(x*e**(-t))", var: "x" }; }
+$fn: x_76_d() -> PdeText { $ret PdeText { kind: 7, text: "u = g(x - t**2/2)", var: "x" }; }
+$fn: x_77_d() -> PdeText { $ret PdeText { kind: 7, text: "u = r**n*f(theta) homogeneous of degree n (Euler's theorem)", var: "x" }; }
+$fn: x_78_d() -> PdeText { $ret PdeText { kind: 7, text: "u = f(x**2 + y**2) (rotation invariants)", var: "x" }; }
+$fn: x_79_d() -> PdeText { $ret PdeText { kind: 7, text: "u = f(x - y)", var: "x" }; }
+$fn: x_80_d() -> PdeText { $ret PdeText { kind: 7, text: "u = f(b*x - a*y)", var: "x" }; }
+$fn: x_81_d() -> PdeText { $ret PdeText { kind: 7, text: "u = e**x*f(x - y)", var: "x" }; }
+$fn: x_82_d() -> PdeText { $ret PdeText { kind: 7, text: "u = f(y - x**2)", var: "x" }; }
+$fn: x_83_d() -> PdeText { $ret PdeText { kind: 7, text: "u = f(x*y)", var: "x" }; }
+$fn: x_84_d() -> PdeText { $ret PdeText { kind: 7, text: "u = g(x - c*t)/(1 - t*g(x - c*t)) (blows up at t = 1/g)", var: "x" }; }
+$fn: x_85_d() -> PdeText { $ret PdeText { kind: 7, text: "implicit u = g(x - u*y)", var: "x" }; }
+$fn: x_86_d() -> PdeText { $ret PdeText { kind: 7, text: "u = x/(1 + t)", var: "x" }; }
+$fn: x_87_d() -> PdeText { $ret PdeText { kind: 7, text: "u = -x/(1 - t), blow-up at t = 1 (gradient catastrophe)", var: "x" }; }
+$fn: x_88_d() -> PdeText { $ret PdeText { kind: 7, text: "shock at x = (u_L + u_R)*t/2", var: "x" }; }
+$fn: x_89_d() -> PdeText { $ret PdeText { kind: 7, text: "rarefaction: u = u_L (x < u_L*t), x/t (u_L*t < x < u_R*t), u_R (x > u_R*t)", var: "x" }; }
+$fn: x_90_d() -> PdeText { $ret PdeText { kind: 7, text: "viscosity solution u = min(x, 1 - x) (distance to boundary)", var: "x" }; }
+$fn: x_91_d() -> PdeText { $ret PdeText { kind: 7, text: "complete integral u = a*x + sqrt(1 - a**2)*y + b; solution u = distance to a curve", var: "x" }; }
+$fn: x_92_d() -> PdeText { $ret PdeText { kind: 7, text: "Hopf-Lax: u = min_y (g(y) + (x - y)**2/(2*t))", var: "x" }; }
+$fn: x_93_d() -> PdeText { $ret PdeText { kind: 7, text: "u(x,t) = min over abs(y - x) <= t of g(y)", var: "x" }; }
+$fn: x_94_d() -> PdeText { $ret PdeText { kind: 7, text: "complete integral u = a*x + b*y + f(a, b)", var: "x" }; }
+$fn: x_95_d() -> PdeText { $ret PdeText { kind: 7, text: "E(x) = abs(x)/2", var: "x" }; }
+$fn: x_96_d() -> PdeText { $ret PdeText { kind: 7, text: "E(x) = (1/(2*pi))*ln(abs(x))", var: "x" }; }
+$fn: x_97_d() -> PdeText { $ret PdeText { kind: 7, text: "E(x) = -1/(4*pi*abs(x))", var: "x" }; }
+$fn: x_98_d() -> PdeText { $ret PdeText { kind: 7, text: "E(x) = -1/(n*(n - 2)*omega_n*abs(x)**(n-2)), omega_n = volume of unit n-ball", var: "x" }; }
+$fn: x_99_d() -> PdeText { $ret PdeText { kind: 7, text: "u = E * f solves Delta u = f for f in C_c**2 (or Holder) on R**n", var: "x" }; }
+$fn: x_100_d() -> PdeText { $ret PdeText { kind: 7, text: "area(S**(n-1)) = 2*pi**(n/2)/Gamma(n/2): S**1: 2*pi, S**2: 4*pi, S**3: 2*pi**2", var: "x" }; }
+$fn: x_101_d() -> PdeText { $ret PdeText { kind: 7, text: "G = -i*e**(i*k*abs(x))/(2*k) solves G'' + k**2*G = delta", var: "x" }; }
+$fn: x_102_d() -> PdeText { $ret PdeText { kind: 7, text: "G = (i/4)*H_0^(1)(k*abs(x)) solves (Delta + k**2)G = -delta", var: "x" }; }
+$fn: x_103_d() -> PdeText { $ret PdeText { kind: 7, text: "G = e**(i*k*abs(x))/(4*pi*abs(x)) solves (Delta + k**2)G = -delta", var: "x" }; }
+$fn: x_104_d() -> PdeText { $ret PdeText { kind: 7, text: "G = -e**(-m*abs(x))/(2*m)", var: "x" }; }
+$fn: x_105_d() -> PdeText { $ret PdeText { kind: 7, text: "G = -K_0(m*abs(x))/(2*pi)", var: "x" }; }
+$fn: x_106_d() -> PdeText { $ret PdeText { kind: 7, text: "G = -e**(-m*abs(x))/(4*pi*abs(x))", var: "x" }; }
+$fn: x_107_d() -> PdeText { $ret PdeText { kind: 7, text: "E = abs(x)**3/12", var: "x" }; }
+$fn: x_108_d() -> PdeText { $ret PdeText { kind: 7, text: "E = abs(x)**2*ln(abs(x))/(8*pi)", var: "x" }; }
+$fn: x_109_d() -> PdeText { $ret PdeText { kind: 7, text: "E = -abs(x)/(8*pi)", var: "x" }; }
+$fn: x_110_d() -> PdeText { $ret PdeText { kind: 7, text: "E proportional to abs(x)**(2*k - n); even n <= 2k: abs(x)**(2*k - n)*ln abs(x)", var: "x" }; }
+$fn: x_111_d() -> PdeText { $ret PdeText { kind: 7, text: "E = 1/(pi*z)", var: "x" }; }
+$fn: x_112_d() -> PdeText { $ret PdeText { kind: 7, text: "G(x, y) = E(x - y) - E(x - y*), y* reflection of y across the boundary plane", var: "x" }; }
+$fn: x_113_d() -> PdeText { $ret PdeText { kind: 7, text: "P(r, theta - phi) = (1 - r**2)/(1 - 2*r*cos(theta - phi) + r**2); u = (1/(2*pi)) int P(r, theta - phi)*g(phi) d phi", var: "x" }; }
+$fn: x_114_d() -> PdeText { $ret PdeText { kind: 7, text: "u(r, theta) = (1/(2*pi)) int_0^(2*pi) (a**2 - r**2)/(a**2 - 2*a*r*cos(theta - phi) + r**2)*g(phi) d phi", var: "x" }; }
+$fn: x_115_d() -> PdeText { $ret PdeText { kind: 7, text: "u = a_0/2 + sum_(n>=1) (r/a)**n*(a_n*cos(n*theta) + b_n*sin(n*theta)), Fourier coefficients of g", var: "x" }; }
+$fn: x_116_d() -> PdeText { $ret PdeText { kind: 7, text: "u = a_0/2 + sum (a/r)**n*(a_n*cos(n*theta) + b_n*sin(n*theta)) bounded as r -> inf", var: "x" }; }
+$fn: x_117_d() -> PdeText { $ret PdeText { kind: 7, text: "K(x, y) = (R**2 - abs(x)**2)/(n*omega_n*R*abs(x - y)**n), u(x) = int_(abs(y)=R) K*g dS", var: "x" }; }
+$fn: x_118_d() -> PdeText { $ret PdeText { kind: 7, text: "K(x, y) = 2*x_n/(n*omega_n*abs(x - y)**n); in 2D half-plane: y/(pi*(x**2 + y**2))", var: "x" }; }
+$fn: x_119_d() -> PdeText { $ret PdeText { kind: 7, text: "u(x, y) = (y/pi) int g(s)/((x - s)**2 + y**2) ds", var: "x" }; }
+$fn: x_120_d() -> PdeText { $ret PdeText { kind: 7, text: "u >= 0 harmonic in B_R(x_0): (R - r)/(R + r)**(n-1)*R**(n-2)*u(x_0) <= u(x) <= R**(n-2)*(R + r)/(R - r)**(n-1)*u(x_0), r = abs(x - x_0) < R; disk: (R - r)/(R + r)*u(0) <= u <= (R + r)/(R - r)*u(0)", var: "x" }; }
+$fn: x_121_d() -> PdeText { $ret PdeText { kind: 7, text: "bounded (or one-sided bounded) harmonic functions on R**n are constant", var: "x" }; }
+$fn: x_122_d() -> PdeText { $ret PdeText { kind: 7, text: "abs(grad u(x_0)) <= (n/R)*sup_(B_R(x_0)) abs(u) for harmonic u (higher derivatives: Cauchy-type bounds)", var: "x" }; }
+$fn: x_123_d() -> PdeText { $ret PdeText { kind: 7, text: "u >= 0 harmonic in a punctured ball: u = a*abs(x)**(2 - n) + h (n >= 3; a*ln(1/abs(x)) + h in 2D), a >= 0, h harmonic in the whole ball", var: "x" }; }
+$fn: x_124_d() -> PdeText { $ret PdeText { kind: 7, text: "u*(x) = abs(x)**(2 - n)*u(x/abs(x)**2) harmonic if u is harmonic (inversion in unit sphere)", var: "x" }; }
+$fn: x_125_d() -> PdeText { $ret PdeText { kind: 7, text: "u subharmonic, attains strict boundary max at x_0 with interior sphere => du/dn(x_0) > 0", var: "x" }; }
+$fn: x_126_d() -> PdeText { $ret PdeText { kind: 7, text: "u harmonic (subharmonic) on connected Omega attaining interior max => constant", var: "x" }; }
+$fn: x_127_d() -> PdeText { $ret PdeText { kind: 7, text: "Delta u >= 0 on bounded Omega => max_closure u = max_boundary u", var: "x" }; }
+$fn: x_128_d() -> PdeText { $ret PdeText { kind: 7, text: "Delta u <= Delta v in Omega, u >= v on boundary => u >= v inside", var: "x" }; }
+$fn: x_129_d() -> PdeText { $ret PdeText { kind: 7, text: "difference of two solutions is harmonic with zero boundary values => zero (maximum principle or energy)", var: "x" }; }
+$fn: x_130_d() -> PdeText { $ret PdeText { kind: 7, text: "Dirichlet/Neumann energy int abs(grad w)**2 = 0 => w constant; Neumann unique up to constants", var: "x" }; }
+$fn: x_131_d() -> PdeText { $ret PdeText { kind: 7, text: "u minimizes (1/2) int abs(grad v)**2 - int f*v over v with v = g on the boundary iff -Delta u = f", var: "x" }; }
+$fn: x_132_d() -> PdeText { $ret PdeText { kind: 7, text: "u(x) = sup of subharmonic functions below boundary data g; harmonic; attains g at regular boundary points", var: "x" }; }
+$fn: x_133_d() -> PdeText { $ret PdeText { kind: 7, text: "boundary point regular iff sum 2**(k*(n-2))*cap(B(x_0, 2**(-k)) minus Omega) diverges", var: "x" }; }
+$fn: x_134_d() -> PdeText { $ret PdeText { kind: 7, text: "boundary point satisfying exterior cone (or sphere) condition is regular for the Dirichlet problem", var: "x" }; }
+$fn: x_135_d() -> PdeText { $ret PdeText { kind: 7, text: "S phi(x) = int_(boundary) E(x - y)*phi(y) dS_y; continuous across the boundary, normal derivative jumps by phi", var: "x" }; }
+$fn: x_136_d() -> PdeText { $ret PdeText { kind: 7, text: "D phi(x) = int_(boundary) dE(x - y)/dn_y*phi(y) dS_y; jumps by phi across the boundary; interior/exterior limits (+-1/2 I + K)phi (sign convention dependent)", var: "x" }; }
+$fn: x_137_d() -> PdeText { $ret PdeText { kind: 7, text: "u = D phi with (1/2 I + K) phi = g (sign convention dependent): Fredholm second kind, uniquely solvable for C**2 boundaries", var: "x" }; }
+$fn: x_138_d() -> PdeText { $ret PdeText { kind: 7, text: "u = S phi with (-1/2 I + K*) phi = h (sign convention dependent); solvable iff int h = 0", var: "x" }; }
+$fn: x_139_d() -> PdeText { $ret PdeText { kind: 7, text: "Dirichlet problem transports under holomorphic maps: u o f harmonic if u harmonic and f holomorphic", var: "x" }; }
+$fn: x_140_d() -> PdeText { $ret PdeText { kind: 7, text: "u = A + B*ln r + sum (c_n*r**n + d_n*r**(-n))*(cos n*theta, sin n*theta)", var: "x" }; }
+$fn: x_141_d() -> PdeText { $ret PdeText { kind: 7, text: "u = sum_n c_n*sin(n*pi*x/a)*sinh(n*pi*y/a), c_n = (2/(a*sinh(n*pi*b/a)))*int_0^a g(x)*sin(n*pi*x/a) dx for u(x, b) = g, others 0", var: "x" }; }
+$fn: x_142_d() -> PdeText { $ret PdeText { kind: 7, text: "Fourier transform: u^(k, y) = f^(k)*sinh(k*(pi - y))/sinh(k*pi); Poisson kernel (1/(2*pi))*sin(y)/(cosh(x) - cos(y))", var: "x" }; }
+$fn: x_143_d() -> PdeText { $ret PdeText { kind: 7, text: "G(x, y) = (1/(2*pi))*(ln abs(x - y) - ln(abs(y)*abs(x - y*))), y* = y/abs(y)**2", var: "x" }; }
+$fn: x_144_d() -> PdeText { $ret PdeText { kind: 7, text: "u = (a**2 - r**2)/4 solves Delta u = -1, u = 0 at r = a", var: "x" }; }
+$fn: x_145_d() -> PdeText { $ret PdeText { kind: 7, text: "-Delta u = f in Omega, u = 0: u = sum <f, phi_n>/lambda_n*phi_n", var: "x" }; }
+$fn: x_146_d() -> PdeText { $ret PdeText { kind: 7, text: "omega(x, A) = int_A K(x, y) dS_y on a ball; probability that Brownian motion from x exits through A", var: "x" }; }
+$fn: x_147_d() -> PdeText { $ret PdeText { kind: 7, text: "u(x) = E_x[g(B_tau)] solves Delta u = 0, u = g on boundary (Kakutani)", var: "x" }; }
+$fn: x_148_d() -> PdeText { $ret PdeText { kind: 7, text: "average of analytic u over the sphere S_r(x) = sum_(k>=0) r**(2*k)/(2**k*k!*n*(n + 2)*...*(n + 2*k - 2))*Delta**k u(x)", var: "x" }; }
+$fn: x_149_d() -> PdeText { $ret PdeText { kind: 7, text: "Delta = d_r**2 + (n-1)/r d_r + Delta_S/r**2; harmonic polynomials homogeneous degree l in R**3: r**l*Y_l^m with eigenvalue -l*(l + 1) of Delta_S", var: "x" }; }
+$fn: x_150_d() -> PdeText { $ret PdeText { kind: 7, text: "u(x) = sum_(l,m) c_lm*Y_l^m(theta,phi)/r**(l+1)", var: "x" }; }
+$fn: x_151_d() -> PdeText { $ret PdeText { kind: 7, text: "u(r,theta,phi) = (R**2 - r**2)/(4*pi*R) int g/(R**2 - 2*R*r*cos(gamma) + r**2)**(3/2) dS", var: "x" }; }
+$fn: x_152_d() -> PdeText { $ret PdeText { kind: 7, text: "1/abs(x - y) = sum_l r_<**l/r_>**(l+1)*P_l(cos gamma)", var: "x" }; }
+$fn: x_153_d() -> PdeText { $ret PdeText { kind: 7, text: "Phi(x, t) = (4*pi*D*t)**(-1/2)*e**(-x**2/(4*D*t)), t > 0; int Phi dx = 1", var: "x" }; }
+$fn: x_154_d() -> PdeText { $ret PdeText { kind: 7, text: "Phi(x, t) = (4*pi*D*t)**(-n/2)*e**(-abs(x)**2/(4*D*t))", var: "x" }; }
+$fn: x_155_d() -> PdeText { $ret PdeText { kind: 7, text: "u = int Phi(x - y, t)*g(y) dy; smooth for t > 0 even for rough g", var: "x" }; }
+$fn: x_156_d() -> PdeText { $ret PdeText { kind: 7, text: "u(x, t) = int_0^t int Phi(x - y, t - s)*f(y, s) dy ds (Duhamel)", var: "x" }; }
+$fn: x_157_d() -> PdeText { $ret PdeText { kind: 7, text: "u^(k, t) = g^(k)*e**(-D*k**2*t)", var: "x" }; }
+$fn: x_158_d() -> PdeText { $ret PdeText { kind: 7, text: "Phi(., t) * Phi(., s) = Phi(., t + s); T(t) = e**(t*D*Delta) contraction on L**p, 1 <= p <= inf", var: "x" }; }
+$fn: x_159_d() -> PdeText { $ret PdeText { kind: 7, text: "int x**2*Phi dx = 2*D*t; int x**4*Phi dx = 12*D**2*t**2", var: "x" }; }
+$fn: x_160_d() -> PdeText { $ret PdeText { kind: 7, text: "u = (1/2)*(u_L + u_R) + ((u_R - u_L)/2)*erf(x/sqrt(4*D*t))", var: "x" }; }
+$fn: x_161_d() -> PdeText { $ret PdeText { kind: 7, text: "u = Phi(x, t)", var: "x" }; }
+$fn: x_162_d() -> PdeText { $ret PdeText { kind: 7, text: "u = s/sqrt(s**2 + 2*D*t)*e**(-x**2/(2*(s**2 + 2*D*t)))", var: "x" }; }
+$fn: x_163_d() -> PdeText { $ret PdeText { kind: 7, text: "u = e**(-D*k**2*t)*cos(k*x)", var: "x" }; }
+$fn: x_164_d() -> PdeText { $ret PdeText { kind: 7, text: "u = x**2 + 2*D*t", var: "x" }; }
+$fn: x_165_d() -> PdeText { $ret PdeText { kind: 7, text: "1, x, x**2 + 2*D*t, x**3 + 6*D*t*x, x**4 + 12*D*t*x**2 + 12*D**2*t**2 (heat polynomials)", var: "x" }; }
+$fn: x_166_d() -> PdeText { $ret PdeText { kind: 7, text: "if u(x, t) solves u_t = u_xx then t**(-1/2)*e**(-x**2/(4*t))*u(x/t, -1/t) solves it too (t > 0)", var: "x" }; }
+$fn: x_167_d() -> PdeText { $ret PdeText { kind: 7, text: "u = F(x/sqrt(4*D*t)), F'' + 2*eta*F' = 0 => F = A + B*erf(eta)", var: "x" }; }
+$fn: x_168_d() -> PdeText { $ret PdeText { kind: 7, text: "u = int_0^inf (Phi(x - y, t) - Phi(x + y, t))*g(y) dy (method of images, odd extension)", var: "x" }; }
+$fn: x_169_d() -> PdeText { $ret PdeText { kind: 7, text: "u = int_0^inf (Phi(x - y, t) + Phi(x + y, t))*g(y) dy (even extension)", var: "x" }; }
+$fn: x_170_d() -> PdeText { $ret PdeText { kind: 7, text: "u = T_0*erfc(x/sqrt(4*D*t))", var: "x" }; }
+$fn: x_171_d() -> PdeText { $ret PdeText { kind: 7, text: "u(0, t) = 2*q*sqrt(D*t/pi)/k; u = (2*q*sqrt(D*t)/k)*(ierfc(x/sqrt(4*D*t)))", var: "x" }; }
+$fn: x_172_d() -> PdeText { $ret PdeText { kind: 7, text: "interface s(t) = 2*lambda*sqrt(D*t) with transcendental equation lambda*e**(lambda**2)*erf(lambda) = St/sqrt(pi)", var: "x" }; }
+$fn: x_173_d() -> PdeText { $ret PdeText { kind: 7, text: "u = e**(-a*t)*(Phi * g)", var: "x" }; }
+$fn: x_174_d() -> PdeText { $ret PdeText { kind: 7, text: "u = (Phi * g)(x - v*t, t) (Galilean shift)", var: "x" }; }
+$fn: x_175_d() -> PdeText { $ret PdeText { kind: 7, text: "u_t + v*u_x = D*u_xx - a*u: u = e**(-a*t)*(Phi * g)(x - v*t, t)", var: "x" }; }
+$fn: x_176_d() -> PdeText { $ret PdeText { kind: 7, text: "stationary p_* = sqrt(1/(2*pi*D))*e**(-x**2/(2*D)); transient Gaussian with mean m*e**(-t), variance D*(1 - e**(-2*t))", var: "x" }; }
+$fn: x_177_d() -> PdeText { $ret PdeText { kind: 7, text: "ill-posed (amplification e**(k**2*t)); needs regularization", var: "x" }; }
+$fn: x_178_d() -> PdeText { $ret PdeText { kind: 7, text: "u = sum_n b_n*sin(n*pi*x/L)*e**(-D*(n*pi/L)**2*t), b_n = (2/L)*int_0^L g*sin(n*pi*x/L) dx", var: "x" }; }
+$fn: x_179_d() -> PdeText { $ret PdeText { kind: 7, text: "u = a_0/2 + sum a_n*cos(n*pi*x/L)*e**(-D*(n*pi/L)**2*t)", var: "x" }; }
+$fn: x_180_d() -> PdeText { $ret PdeText { kind: 7, text: "modes sin((n + 1/2)*pi*x/L), e**(-D*((n + 1/2)*pi/L)**2*t)", var: "x" }; }
+$fn: x_181_d() -> PdeText { $ret PdeText { kind: 7, text: "u = a_0/2 + sum (a_n*cos(2*pi*n*x/L) + b_n*sin(2*pi*n*x/L))*e**(-D*(2*pi*n/L)**2*t)", var: "x" }; }
+$fn: x_182_d() -> PdeText { $ret PdeText { kind: 7, text: "u = A + (B - A)*x/L + transient sum with zero BC", var: "x" }; }
+$fn: x_183_d() -> PdeText { $ret PdeText { kind: 7, text: "u_xx = -f/D, then transient decay with zero BC", var: "x" }; }
+$fn: x_184_d() -> PdeText { $ret PdeText { kind: 7, text: "u ~ b_1*sin(pi*x/L)*e**(-D*(pi/L)**2*t); decay rate = first Dirichlet eigenvalue", var: "x" }; }
+$fn: x_185_d() -> PdeText { $ret PdeText { kind: 7, text: "u = sum c_k*J_0(j_(0,k)*r/a)*e**(-D*(j_(0,k)/a)**2*t), c_k = 2/(a**2*J_1(j_(0,k))**2) int_0^a g*J_0(j_(0,k) r/a) r dr", var: "x" }; }
+$fn: x_186_d() -> PdeText { $ret PdeText { kind: 7, text: "u = (1/r) sum b_n*sin(n*pi*r/a)*e**(-D*(n*pi/a)**2*t)", var: "x" }; }
+$fn: x_187_d() -> PdeText { $ret PdeText { kind: 7, text: "u = J_0(alpha_m*r/a)*sin(n*pi*z/L)*e**(-D*(alpha_m**2/a**2 + n**2*pi**2/L**2)*t)", var: "x" }; }
+$fn: x_188_d() -> PdeText { $ret PdeText { kind: 7, text: "u = sum b_mn*sin(m*pi*x/a)*sin(n*pi*y/b)*e**(-D*pi**2*(m**2/a**2 + n**2/b**2)*t)", var: "x" }; }
+$fn: x_189_d() -> PdeText { $ret PdeText { kind: 7, text: "solutions of separable BC domains are products of 1D solutions: u(x,y,t) = u_1(x,t)*u_2(y,t)", var: "x" }; }
+$fn: x_190_d() -> PdeText { $ret PdeText { kind: 7, text: "d/dt int u*ln u = -int abs(grad u)**2/u <= 0 (u > 0, no flux)", var: "x" }; }
+$fn: x_191_d() -> PdeText { $ret PdeText { kind: 7, text: "d/dt int u**2 = -2*D*int abs(grad u)**2; norm(u(t))_2 <= norm(g)_2*e**(-D*lambda_1*t)", var: "x" }; }
+$fn: x_192_d() -> PdeText { $ret PdeText { kind: 7, text: "u_t - D*Delta u <= 0 in Omega_T => max over closure attained on parabolic boundary (bottom and sides)", var: "x" }; }
+$fn: x_193_d() -> PdeText { $ret PdeText { kind: 7, text: "interior maximum at (x_0, t_0) implies u constant on Omega x [0, t_0] (connected Omega)", var: "x" }; }
+$fn: x_194_d() -> PdeText { $ret PdeText { kind: 7, text: "positive solution of heat equation on complete manifold Ric >= 0: abs(grad u)**2/u**2 - u_t/u <= n/(2*t)", var: "x" }; }
+$fn: x_195_d() -> PdeText { $ret PdeText { kind: 7, text: "heat kernel on manifolds with Ric >= 0: c*V(x, sqrt(t))**(-1)*e**(-C*d**2/t) <= p_t(x, y) <= C*V(x, sqrt(t))**(-1)*e**(-c*d**2/t)", var: "x" }; }
+$fn: x_196_d() -> PdeText { $ret PdeText { kind: 7, text: "norm(u)_2**(2 + 4/n) <= C*norm(grad u)_2**2*norm(u)_1**(4/n) gives L**1 -> L**inf decay t**(-n/2)", var: "x" }; }
+$fn: x_197_d() -> PdeText { $ret PdeText { kind: 7, text: "fundamental solution of divergence-form parabolic equations with bounded measurable coefficients has two-sided Gaussian bounds", var: "x" }; }
+$fn: x_198_d() -> PdeText { $ret PdeText { kind: 7, text: "weak solutions of divergence-form uniformly elliptic/parabolic equations with measurable coefficients are Holder continuous and satisfy Harnack", var: "x" }; }
+$fn: x_199_d() -> PdeText { $ret PdeText { kind: 7, text: "S = K*e**x, tau = (T - t)*sigma**2/2, V = K*e**(alpha*x + beta*tau)*u gives u_tau = u_xx with alpha = -(k - 1)/2, beta = -(k + 1)**2/4, k = 2*r/sigma**2", var: "x" }; }
+$fn: x_200_d() -> PdeText { $ret PdeText { kind: 7, text: "C = S*N(d_1) - K*e**(-r*(T - t))*N(d_2), d_(1,2) = (ln(S/K) + (r +- sigma**2/2)*(T - t))/(sigma*sqrt(T - t))", var: "x" }; }
+$fn: x_201_d() -> PdeText { $ret PdeText { kind: 7, text: "P = K*e**(-r*(T - t))*N(-d_2) - S*N(-d_1); put-call parity C - P = S - K*e**(-r*(T - t))", var: "x" }; }
+$fn: x_202_d() -> PdeText { $ret PdeText { kind: 7, text: "Delta = N(d_1), Gamma = N'(d_1)/(S*sigma*sqrt(T - t)), Vega = S*N'(d_1)*sqrt(T - t), Theta_call = -S*N'(d_1)*sigma/(2*sqrt(T - t)) - r*K*e**(-r*(T - t))*N(d_2)", var: "x" }; }
+$fn: x_203_d() -> PdeText { $ret PdeText { kind: 7, text: "cash-or-nothing C = e**(-r*(T - t))*N(d_2)", var: "x" }; }
+$fn: x_204_d() -> PdeText { $ret PdeText { kind: 7, text: "p_t = -v*p_x + D*p_xx: Gaussian with mean v*t, variance 2*D*t", var: "x" }; }
+$fn: x_205_d() -> PdeText { $ret PdeText { kind: 7, text: "b = -grad V, a = 2*T: p_* = Z**(-1)*e**(-V/T), detailed balance", var: "x" }; }
+$fn: x_206_d() -> PdeText { $ret PdeText { kind: 7, text: "p_t + v*p_x - V'(x)*p_v = gamma*(v*p)_v + gamma*T*p_vv; stationary e**(-(v**2/2 + V)/T)", var: "x" }; }
+$fn: x_207_d() -> PdeText { $ret PdeText { kind: 7, text: "p_t = d/dx(D*(p_x + V'*p/T)): overdamped limit of Kramers; spectral gap controls convergence (Bakry-Emery)", var: "x" }; }
+$fn: x_208_d() -> PdeText { $ret PdeText { kind: 7, text: "u_t = L u, L generator of diffusion; u(x, t) = E_x g(X_t)", var: "x" }; }
+$fn: x_209_d() -> PdeText { $ret PdeText { kind: 7, text: "p_t = L* p, L* adjoint generator", var: "x" }; }
+$fn: x_210_d() -> PdeText { $ret PdeText { kind: 7, text: "u(x - c*t) with u(-inf) = 1, u(+inf) = 0 exists iff c >= c_* = 2*sqrt(r*D); minimal speed selected by compactly supported data", var: "x" }; }
+$fn: x_211_d() -> PdeText { $ret PdeText { kind: 7, text: "c = 5*sqrt(r*D/6): u = (1 + C*exp(z*sqrt(r/(6*D))))**(-2), z = x - c*t, C > 0", var: "x" }; }
+$fn: x_212_d() -> PdeText { $ret PdeText { kind: 7, text: "front position m(t) = c_*t - (3/(2*lambda_*))*ln t + O(1), lambda_* = sqrt(r/D)", var: "x" }; }
+$fn: x_213_d() -> PdeText { $ret PdeText { kind: 7, text: "eps**2*u'' = u**3 - u: u = tanh(x/(sqrt(2)*eps)); as eps -> 0 (suitable time scale) interfaces move by mean curvature", var: "x" }; }
+$fn: x_214_d() -> PdeText { $ret PdeText { kind: 7, text: "E[u] = int (eps/2)*abs(grad u)**2 + W(u)/eps, W = (1 - u**2)**2/4; Gamma-converges to a constant multiple of perimeter (Modica-Mortola)", var: "x" }; }
+$fn: x_215_d() -> PdeText { $ret PdeText { kind: 7, text: "growth rate sigma(k) = k**2*(1 - eps**2*k**2) about u = 0 for f(u) = u**3 - u: unstable for 0 < k < 1/eps (spinodal)", var: "x" }; }
+$fn: x_216_d() -> PdeText { $ret PdeText { kind: 7, text: "u = tanh(x/(sqrt(2)*eps)); interface width ~ eps; conserved total mass", var: "x" }; }
+$fn: x_217_d() -> PdeText { $ret PdeText { kind: 7, text: "sigma(k) = r - (1 - k**2)**2; critical wavenumber k = 1, threshold r = 0; amplitude equation A_T = A + 4*A_XX - 3*abs(A)**2*A", var: "x" }; }
+$fn: x_218_d() -> PdeText { $ret PdeText { kind: 7, text: "A = sqrt(1 - q**2)*e**(i*(q*x - w*t)), w = beta*(1 - q**2) + alpha*q**2; Eckhaus-stable for q**2 < 1/3 (real GL)", var: "x" }; }
+$fn: x_219_d() -> PdeText { $ret PdeText { kind: 7, text: "u(x, t) = t**(-alpha)*(C - (alpha*(m - 1)/(2*m*n))*abs(x)**2/t**(2*alpha/n))_+**(1/(m-1)), alpha = n/(n*(m - 1) + 2)", var: "x" }; }
+$fn: x_220_d() -> PdeText { $ret PdeText { kind: 7, text: "free boundary radius R(t) ~ t**(1/(n*(m - 1) + 2)); Darcy law u_t = div(u*grad p), p = m*u**(m-1)/(m-1)", var: "x" }; }
+$fn: x_221_d() -> PdeText { $ret PdeText { kind: 7, text: "Barenblatt-type with algebraic tails for m_c = (n - 2)/n < m < 1; extinction in finite time for m < m_c", var: "x" }; }
+$fn: x_222_d() -> PdeText { $ret PdeText { kind: 7, text: "u = t**(-alpha)*(C - kappa*(abs(x)/t**beta)**(p/(p-1)))_+**((p-1)/(p-2)), p > 2, alpha = n/(n*(p - 2) + p), beta = alpha/n, kappa = ((p - 2)/p)*beta**(1/(p-1))", var: "x" }; }
+$fn: x_223_d() -> PdeText { $ret PdeText { kind: 7, text: "u_t + (u**n u_xxx)_x = 0: compactly supported self-similar solutions, speed ~ t**(1/(n+4))", var: "x" }; }
+$fn: x_224_d() -> PdeText { $ret PdeText { kind: 7, text: "x_t = -H*nu for hypersurfaces in R**n; round sphere R(t) = sqrt(R_0**2 - 2*(n - 1)*t), extinction time R_0**2/(2*(n - 1))", var: "x" }; }
+$fn: x_225_d() -> PdeText { $ret PdeText { kind: 7, text: "circle shrinks R(t) = sqrt(R_0**2 - 2*t); Gage-Hamilton: convex curves shrink to round points; Grayson: embedded curves become convex", var: "x" }; }
+$fn: x_226_d() -> PdeText { $ret PdeText { kind: 7, text: "g_t = -2*Ric; round sphere S**n: g(t) = (1 - 2*(n - 1)*t/r_0**2)*g_0; Perelman entropy monotonic; Hamilton's theorem for positive Ricci in 3D", var: "x" }; }
+$fn: x_227_d() -> PdeText { $ret PdeText { kind: 7, text: "u_t = Delta u + A(u)(grad u, grad u); Eells-Sampson: converges for nonpositive target curvature", var: "x" }; }
+$fn: x_228_d() -> PdeText { $ret PdeText { kind: 7, text: "u_t = div(grad u/abs(grad u)); finite extinction time; ROF denoising", var: "x" }; }
+$fn: x_229_d() -> PdeText { $ret PdeText { kind: 7, text: "u_t = div(g(abs(grad u))*grad u), g(s) = 1/(1 + s**2/K**2): forward-backward diffusion, edge preserving", var: "x" }; }
+$fn: x_230_d() -> PdeText { $ret PdeText { kind: 7, text: "phi_t + F*abs(grad phi) = 0; curvature flow with F = -kappa", var: "x" }; }
+$fn: x_231_d() -> PdeText { $ret PdeText { kind: 7, text: "free boundary flows; Stefan problem with Gibbs-Thomson law", var: "x" }; }
+$fn: x_232_d() -> PdeText { $ret PdeText { kind: 7, text: "sigma(k) = k**2 - k**4 for u_t + u_xx + u_xxxx = 0: unstable 0 < k < 1, max at k = 1/sqrt(2)", var: "x" }; }
+$fn: x_233_d() -> PdeText { $ret PdeText { kind: 7, text: "u = (1/2)*(g(x - c*t) + g(x + c*t)) + (1/(2*c))*int_(x-c*t..x+c*t) h(s) ds for u(x,0) = g, u_t(x,0) = h", var: "x" }; }
+$fn: x_234_d() -> PdeText { $ret PdeText { kind: 7, text: "add (1/(2*c))*int_0^t int_(x-c*(t-s)..x+c*(t-s)) f(y, s) dy ds (Duhamel)", var: "x" }; }
+$fn: x_235_d() -> PdeText { $ret PdeText { kind: 7, text: "odd extension of data about x = 0 (reflection with sign change)", var: "x" }; }
+$fn: x_236_d() -> PdeText { $ret PdeText { kind: 7, text: "even extension of data (reflection without sign change)", var: "x" }; }
+$fn: x_237_d() -> PdeText { $ret PdeText { kind: 7, text: "u = sum (A_n*cos(n*pi*c*t/L) + B_n*sin(n*pi*c*t/L))*sin(n*pi*x/L); A_n = (2/L) int g sin, B_n = (2/(n*pi*c)) int h sin", var: "x" }; }
+$fn: x_238_d() -> PdeText { $ret PdeText { kind: 7, text: "A_n = 2*h*L**2/(n**2*pi**2*a*(L - a))*sin(n*pi*a/L), B_n = 0", var: "x" }; }
+$fn: x_239_d() -> PdeText { $ret PdeText { kind: 7, text: "w_n = n*pi*c/L, c = sqrt(T/rho); fundamental f_1 = c/(2*L)", var: "x" }; }
+$fn: x_240_d() -> PdeText { $ret PdeText { kind: 7, text: "modes sin((n + 1/2)*pi*x/L), w_n = (n + 1/2)*pi*c/L", var: "x" }; }
+$fn: x_241_d() -> PdeText { $ret PdeText { kind: 7, text: "u = A*sin(k*x)*cos(w*t), w = c*k", var: "x" }; }
+$fn: x_242_d() -> PdeText { $ret PdeText { kind: 7, text: "u = f(k*x - w*t), phase speed c = w/k", var: "x" }; }
+$fn: x_243_d() -> PdeText { $ret PdeText { kind: 7, text: "E = (1/2) int (u_t**2 + c**2*u_x**2) dx conserved; local energy law e_t - div(c**2*u_t*grad u) = 0", var: "x" }; }
+$fn: x_244_d() -> PdeText { $ret PdeText { kind: 7, text: "kinetic and potential energy approach each other for large times on R**n", var: "x" }; }
+$fn: x_245_d() -> PdeText { $ret PdeText { kind: 7, text: "u(x, t) = (1/(2*pi*c))*(d/dt) iint_(abs(y - x) < c*t) g(y)/sqrt(c**2*t**2 - abs(y - x)**2) dy + (1/(2*pi*c)) iint h(y)/sqrt(c**2*t**2 - abs(y - x)**2) dy", var: "x" }; }
+$fn: x_246_d() -> PdeText { $ret PdeText { kind: 7, text: "u(x, t) = (1/(4*pi*c**2*t)) iint_(abs(y - x) = c*t) h(y) dS_y + d/dt[(1/(4*pi*c**2*t)) iint_(abs(y - x) = c*t) g(y) dS_y]", var: "x" }; }
+$fn: x_247_d() -> PdeText { $ret PdeText { kind: 7, text: "u = d/dt(t*M_g(x, c*t)) + t*M_h(x, c*t), M = average over sphere of radius c*t", var: "x" }; }
+$fn: x_248_d() -> PdeText { $ret PdeText { kind: 7, text: "spherical means M(r, t) solve M_tt = c**2*(M_rr + ((n - 1)/r)*M_r)", var: "x" }; }
+$fn: x_249_d() -> PdeText { $ret PdeText { kind: 7, text: "for odd n >= 3 disturbances are supported on the sphere abs(x - y) = c*t (no wake); fails for n = 1, 2", var: "x" }; }
+$fn: x_250_d() -> PdeText { $ret PdeText { kind: 7, text: "u(x, t) depends only on data on abs(y - x) <= c*t (ball), in 3D only on the sphere abs(y - x) = c*t", var: "x" }; }
+$fn: x_251_d() -> PdeText { $ret PdeText { kind: 7, text: "r*u satisfies the 1D wave equation: u = (F(r - c*t) + G(r + c*t))/r", var: "x" }; }
+$fn: x_252_d() -> PdeText { $ret PdeText { kind: 7, text: "u(x, t) = (1/(4*pi)) int f(y, t - abs(x - y)/c)/abs(x - y) dy solves u_tt/c**2 - Delta u = f (3D)", var: "x" }; }
+$fn: x_253_d() -> PdeText { $ret PdeText { kind: 7, text: "E(x, t) = (1/(2*c))*H(c*t - abs(x)) for u_tt - c**2*u_xx = delta(x)*delta(t)", var: "x" }; }
+$fn: x_254_d() -> PdeText { $ret PdeText { kind: 7, text: "E(x, t) = H(c*t - abs(x))/(2*pi*c*sqrt(c**2*t**2 - abs(x)**2))", var: "x" }; }
+$fn: x_255_d() -> PdeText { $ret PdeText { kind: 7, text: "E(x, t) = delta(c*t - abs(x))/(4*pi*c*abs(x)) = delta(t - abs(x)/c)/(4*pi*c**2*abs(x))", var: "x" }; }
+$fn: x_256_d() -> PdeText { $ret PdeText { kind: 7, text: "Doppler reflection: frequency w' = w*(1 - v/c)/(1 + v/c)", var: "x" }; }
+$fn: x_257_d() -> PdeText { $ret PdeText { kind: 7, text: "impedances Z_1, Z_2: R = (Z_1 - Z_2)/(Z_1 + Z_2), T = 2*Z_1/(Z_1 + Z_2) (displacement amplitude conventions vary)", var: "x" }; }
+$fn: x_258_d() -> PdeText { $ret PdeText { kind: 7, text: "u = J_m(j_(m,k)*r/a)*cos(m*theta)*cos(w*t), w = c*j_(m,k)/a; first frequency ratios 1 : 1.594 : 2.136 : 2.295", var: "x" }; }
+$fn: x_259_d() -> PdeText { $ret PdeText { kind: 7, text: "w_mn = c*pi*sqrt(m**2/a**2 + n**2/b**2); u = sin(m*pi*x/a)*sin(n*pi*y/b)*cos(w_mn*t)", var: "x" }; }
+$fn: x_260_d() -> PdeText { $ret PdeText { kind: 7, text: "w = c*pi*sqrt(l**2/a**2 + m**2/b**2 + n**2/c_z**2)", var: "x" }; }
+$fn: x_261_d() -> PdeText { $ret PdeText { kind: 7, text: "w = c*pi*n/R for l = 0: u = sin(n*pi*r/R)/r; general: j_l(k*r)*Y_l^m, k = zeros of j_l divided by R", var: "x" }; }
+$fn: x_262_d() -> PdeText { $ret PdeText { kind: 7, text: "u^(k, t) = g^(k)*cos(c*abs(k)*t) + h^(k)*sin(c*abs(k)*t)/(c*abs(k))", var: "x" }; }
+$fn: x_263_d() -> PdeText { $ret PdeText { kind: 7, text: "u^ = g^*cos(w(k)*t) + h^*sin(w(k)*t)/w(k), w = sqrt(c**2*k**2 + m**2)", var: "x" }; }
+$fn: x_264_d() -> PdeText { $ret PdeText { kind: 7, text: "E(x, t) = (1/(2*c))*H(c*t - abs(x))*J_0((m/c)*sqrt(c**2*t**2 - x**2)) for u_tt - c**2*u_xx + m**2*u = delta delta", var: "x" }; }
+$fn: x_265_d() -> PdeText { $ret PdeText { kind: 7, text: "wave w = c*k; Klein-Gordon w**2 = c**2*k**2 + m**2; Schrodinger w = hbar*k**2/(2*m); KdV linear w = -k**3; water waves w**2 = g*k*tanh(k*h)", var: "x" }; }
+$fn: x_266_d() -> PdeText { $ret PdeText { kind: 7, text: "v_p = w/k, v_g = dw/dk; Klein-Gordon v_p*v_g = c**2", var: "x" }; }
+$fn: x_267_d() -> PdeText { $ret PdeText { kind: 7, text: "u_tt + 2*a*u_t = c**2*u_xx: u = e**(-a*t)*v with v_tt = c**2*v_xx + a**2*v; fundamental solution (1/(2*c))*e**(-a*t)*I_0((a/c)*sqrt(c**2*t**2 - x**2))*H(c*t - abs(x))", var: "x" }; }
+$fn: x_268_d() -> PdeText { $ret PdeText { kind: 7, text: "telegraph equation with R/L = G/C: solutions e**(-a*t)*F(x +- c*t) propagate without distortion", var: "x" }; }
+$fn: x_269_d() -> PdeText { $ret PdeText { kind: 7, text: "u_tt + gamma*u_t = c**2*u_xx: Fourier modes decay like e**(-gamma*t/2) (for c*abs(k) > gamma/2); for gamma -> inf with t scaled, u_t = (c**2/gamma)*u_xx (diffusion limit)", var: "x" }; }
+$fn: x_270_d() -> PdeText { $ret PdeText { kind: 7, text: "compactly supported data in odd n >= 3 give u(x, t) = 0 at fixed x for large t; in general norm(u(t))_inf <= C*t**(-(n-1)/2) (dispersive decay)", var: "x" }; }
+$fn: x_271_d() -> PdeText { $ret PdeText { kind: 7, text: "norm(u)_(L**q_t L**r_x) <= C*(norm(g)_(H**s) + norm(h)_(H**(s-1))) for wave-admissible (q, r): 1/q + (n - 1)/(2*r) <= (n - 1)/4, s = n/2 - n/r - 1/q", var: "x" }; }
+$fn: x_272_d() -> PdeText { $ret PdeText { kind: 7, text: "norm(e**(i*t*Delta) g)_(L**inf) <= (4*pi*abs(t))**(-n/2)*norm(g)_(L**1)", var: "x" }; }
+$fn: x_273_d() -> PdeText { $ret PdeText { kind: 7, text: "support of u(t) contained in supp(data) + B(0, c*t)", var: "x" }; }
+$fn: x_274_d() -> PdeText { $ret PdeText { kind: 7, text: "E(t; B(x_0, R - c*t)) nonincreasing for 0 <= t <= R/c", var: "x" }; }
+$fn: x_275_d() -> PdeText { $ret PdeText { kind: 7, text: "energy method: difference w has E(0) = 0 => E(t) = 0 => w constant => w = 0 (Dirichlet)", var: "x" }; }
+$fn: x_276_d() -> PdeText { $ret PdeText { kind: 7, text: "u(t) = int_0^t S(t - s) f(s) ds where S(t) h solves homogeneous wave with data (0, h)", var: "x" }; }
+$fn: x_277_d() -> PdeText { $ret PdeText { kind: 7, text: "(d_t + v d_x)**2 u = c**2 u_xx; characteristics x = (v +- c)*t", var: "x" }; }
+$fn: x_278_d() -> PdeText { $ret PdeText { kind: 7, text: "u_tt = (c(u)**2 u_x)_x: shock formation in finite time for genuinely nonlinear c'(u) != 0 (Lax, John)", var: "x" }; }
+$fn: x_279_d() -> PdeText { $ret PdeText { kind: 7, text: "u_tt - Delta u = abs(u)**p blows up for 1 < p <= p_S (Strauss exponent); p_S(3) = 1 + sqrt(2), solves (n-1)*p**2 - (n + 1)*p - 2 = 0", var: "x" }; }
+$fn: x_280_d() -> PdeText { $ret PdeText { kind: 7, text: "u_tt - u_xx + u = 0 for small u: Klein-Gordon with m = 1", var: "x" }; }
+$fn: x_281_d() -> PdeText { $ret PdeText { kind: 7, text: "u = (c/2)*sech**2((sqrt(c)/2)*(x - c*t - x_0)), c > 0; amplitude c/2, speed c", var: "x" }; }
+$fn: x_282_d() -> PdeText { $ret PdeText { kind: 7, text: "u = -(c/2)*sech**2((sqrt(c)/2)*(x - c*t - x_0))", var: "x" }; }
+$fn: x_283_d() -> PdeText { $ret PdeText { kind: 7, text: "u = 2*(ln f)_xx, f = 1 + e**(eta_1) + e**(eta_2) + A_12*e**(eta_1 + eta_2), eta_j = k_j*(x - k_j**2*t) - delta_j, A_12 = ((k_1 - k_2)/(k_1 + k_2))**2", var: "x" }; }
+$fn: x_284_d() -> PdeText { $ret PdeText { kind: 7, text: "u = -2/x**2 is a stationary solution of u_t + 6*u*u_x + u_xxx = 0 (limit of 2-soliton as k -> 0)", var: "x" }; }
+$fn: x_285_d() -> PdeText { $ret PdeText { kind: 7, text: "solitons emerge ordered by speed; each acquires a position shift (phase shift) after collisions; no change of shape", var: "x" }; }
+$fn: x_286_d() -> PdeText { $ret PdeText { kind: 7, text: "speed = 2*amplitude = 4*kappa**2 with width 1/kappa (u = 2*kappa**2*sech**2(kappa*(x - 4*kappa**2*t)))", var: "x" }; }
+$fn: x_287_d() -> PdeText { $ret PdeText { kind: 7, text: "u_t + 6*u**2*u_x + u_xxx = 0: u = c**(1/2)*sech(c**(1/2)*(x - c*t))", var: "x" }; }
+$fn: x_288_d() -> PdeText { $ret PdeText { kind: 7, text: "solitary waves u = 3*(c - 1)*sech**2(0.5*sqrt((c - 1)/c)*(x - c*t)) for c > 1", var: "x" }; }
+$fn: x_289_d() -> PdeText { $ret PdeText { kind: 7, text: "traveling wave oscillatory shock for small viscosity; monotone for large viscosity", var: "x" }; }
+$fn: x_290_d() -> PdeText { $ret PdeText { kind: 7, text: "u_t + 2*u*u_x + H(u_xx) = 0 with H f(x) = (1/pi) pv int f(y)/(y - x) dy: u = 2*c/(1 + c**2*(x - c*t)**2) (Lorentzian, algebraic decay)", var: "x" }; }
+$fn: x_291_d() -> PdeText { $ret PdeText { kind: 7, text: "u = c*e**(-abs(x - c*t)); multi-peakons u = sum p_i(t)*e**(-abs(x - q_i(t))) with Hamiltonian dynamics", var: "x" }; }
+$fn: x_292_d() -> PdeText { $ret PdeText { kind: 7, text: "KP-II line soliton u = (c/2)*sech**2((sqrt(c)/2)*(x - c*t)); KP-I admits rational lump solutions decaying like 1/r**2", var: "x" }; }
+$fn: x_293_d() -> PdeText { $ret PdeText { kind: 7, text: "u = 4*atan(exp(+-(x - v*t - x_0)/sqrt(1 - v**2))), abs(v) < 1; energy 8/sqrt(1 - v**2)", var: "x" }; }
+$fn: x_294_d() -> PdeText { $ret PdeText { kind: 7, text: "u = 4*atan((sqrt(1 - w**2)/w)*sin(w*t)/cosh(sqrt(1 - w**2)*x)), 0 < w < 1", var: "x" }; }
+$fn: x_295_d() -> PdeText { $ret PdeText { kind: 7, text: "u = 4*atan(sinh(v*gamma*t)/(v*cosh(gamma*x))), gamma = 1/sqrt(1 - v**2)", var: "x" }; }
+$fn: x_296_d() -> PdeText { $ret PdeText { kind: 7, text: "u'' = sin u: u = 4*atan(e**x); topological charge 1", var: "x" }; }
+$fn: x_297_d() -> PdeText { $ret PdeText { kind: 7, text: "phi_tt - phi_xx - phi + phi**3 = 0: kink phi = tanh(x/sqrt(2)), energy 2*sqrt(2)/3", var: "x" }; }
+$fn: x_298_d() -> PdeText { $ret PdeText { kind: 7, text: "no kinks; u_tt - u_xx + sinh(u) = 0", var: "x" }; }
+$fn: x_299_d() -> PdeText { $ret PdeText { kind: 7, text: "u = A*cos(k*x - w*t), w = sqrt(c**2*k**2 + m**2)", var: "x" }; }
+$fn: x_300_d() -> PdeText { $ret PdeText { kind: 7, text: "long-lived localized lumps for phi**4-type potentials", var: "x" }; }
+$fn: x_301_d() -> PdeText { $ret PdeText { kind: 7, text: "i*psi_t + psi_xx + 2*abs(psi)**2*psi = 0: psi = eta*sech(eta*(x - 2*xi*t - x_0))*e**(i*(xi*x + (eta**2 - xi**2)*t + theta_0))", var: "x" }; }
+$fn: x_302_d() -> PdeText { $ret PdeText { kind: 7, text: "psi = eta*sech(eta*x)*e**(i*eta**2*t)", var: "x" }; }
+$fn: x_303_d() -> PdeText { $ret PdeText { kind: 7, text: "psi = rho*tanh(rho*x)*e**(-2*i*rho**2*t)", var: "x" }; }
+$fn: x_304_d() -> PdeText { $ret PdeText { kind: 7, text: "psi = A*e**(i*(k*x - (k**2 - 2*sigma*A**2)*t)), sigma = +1 focusing: i*psi_t + psi_xx + 2*sigma*abs(psi)**2*psi = 0", var: "x" }; }
+$fn: x_305_d() -> PdeText { $ret PdeText { kind: 7, text: "focusing NLS i*psi_t + psi_xx + 2*abs(psi)**2*psi = 0, plane wave amplitude A: perturbation wavenumber K grows at rate abs(K)*sqrt(4*A**2 - K**2) for abs(K) < 2*A, maximal 2*A**2 at K = sqrt(2)*A", var: "x" }; }
+$fn: x_306_d() -> PdeText { $ret PdeText { kind: 7, text: "psi = (1 - 4*(1 + 4*i*t)/(1 + 4*x**2 + 16*t**2))*e**(2*i*t): rogue wave rational solution of focusing NLS with unit background", var: "x" }; }
+$fn: x_307_d() -> PdeText { $ret PdeText { kind: 7, text: "periodic-in-x (Akhmediev) and periodic-in-t (Kuznetsov-Ma) breathers on the plane-wave background; Peregrine is the limit", var: "x" }; }
+$fn: x_308_d() -> PdeText { $ret PdeText { kind: 7, text: "bound states with breathing period for equal velocities (N-soliton formula, IST)", var: "x" }; }
+$fn: x_309_d() -> PdeText { $ret PdeText { kind: 7, text: "2D generalizations; ZS spectral problem is the Lax operator of NLS", var: "x" }; }
+$fn: x_310_d() -> PdeText { $ret PdeText { kind: 7, text: "2D radial: psi = f(r)*e**(i*theta), f(r) ~ r near 0, f -> 1; no closed form; healing length xi = 1/sqrt(2*g*n)", var: "x" }; }
+$fn: x_311_d() -> PdeText { $ret PdeText { kind: 7, text: "u = (1 + e**(z/sqrt(6)))**(-2), z = x - 5*t/sqrt(6) for u_t = u_xx + u*(1 - u)", var: "x" }; }
+$fn: x_312_d() -> PdeText { $ret PdeText { kind: 7, text: "front u = 1/(1 + e**(-(x - c*t)/sqrt(2))) with c = -sqrt(2)*(1/2 - a) (the stable state u = 1 invades u = 0 when a < 1/2, moving to the left)", var: "x" }; }
+$fn: x_313_d() -> PdeText { $ret PdeText { kind: 7, text: "u_t = u_xx + u**2*(1 - u): exact front u = 1/(1 + e**((x - c*t)/sqrt(2))), speed c = 1/sqrt(2)", var: "x" }; }
+$fn: x_314_d() -> PdeText { $ret PdeText { kind: 7, text: "tanh-type traveling front", var: "x" }; }
+$fn: x_315_d() -> PdeText { $ret PdeText { kind: 7, text: "stationary kink A = tanh(X/sqrt(2))", var: "x" }; }
+$fn: x_316_d() -> PdeText { $ret PdeText { kind: 7, text: "fluxon = kink, current-voltage steps (Fiske)", var: "x" }; }
+$fn: x_317_d() -> PdeText { $ret PdeText { kind: 7, text: "traveling action-potential pulse; conduction speed grows with axon radius a roughly like sqrt(a)", var: "x" }; }
+$fn: x_318_d() -> PdeText { $ret PdeText { kind: 7, text: "u_t = u_xx + f(u) - w, w_t = eps*(u - gamma*w): fast and slow traveling pulses (Hastings, Carpenter)", var: "x" }; }
+$fn: x_319_d() -> PdeText { $ret PdeText { kind: 7, text: "target patterns and spiral waves from excitable kinetics (Oregonator + diffusion)", var: "x" }; }
+$fn: x_320_d() -> PdeText { $ret PdeText { kind: 7, text: "stripes, hexagons from instability of homogeneous state at wavenumber k_c; amplitude equations", var: "x" }; }
+$fn: x_321_d() -> PdeText { $ret PdeText { kind: 7, text: "u_t = D_u*Delta u - u*v**2 + F*(1 - u), v_t = D_v*Delta v + u*v**2 - (F + k)*v: spots, stripes, self-replicating pulses", var: "x" }; }
+$fn: x_322_d() -> PdeText { $ret PdeText { kind: 7, text: "u_t = Delta u - chi*div(u*grad v), -Delta v = u - mean: finite-time blow-up in 2D if mass > 8*pi/chi", var: "x" }; }
+$fn: x_323_d() -> PdeText { $ret PdeText { kind: 7, text: "competition with diffusion: traveling wave invasion speed bound", var: "x" }; }
+$fn: x_324_d() -> PdeText { $ret PdeText { kind: 7, text: "lambda_n = (n*pi/L)**2, phi_n = sin(n*pi*x/L), n >= 1", var: "x" }; }
+$fn: x_325_d() -> PdeText { $ret PdeText { kind: 7, text: "lambda_mn = pi**2*(m**2/a**2 + n**2/b**2), phi_mn = sin(m*pi*x/a)*sin(n*pi*y/b), m, n >= 1", var: "x" }; }
+$fn: x_326_d() -> PdeText { $ret PdeText { kind: 7, text: "lambda = pi**2*(l**2/a**2 + m**2/b**2 + n**2/c**2), product of sines", var: "x" }; }
+$fn: x_327_d() -> PdeText { $ret PdeText { kind: 7, text: "lambda = m**2 + n**2; multiplicities r_2-type: lambda = 5 (m, n) = (1,2), (2,1) double; lambda = 50 has multiplicity 3 ((1,7), (7,1), (5,5))", var: "x" }; }
+$fn: x_328_d() -> PdeText { $ret PdeText { kind: 7, text: "lambda_mn = pi**2*(m**2/a**2 + n**2/b**2), phi = cos(m*pi*x/a)*cos(n*pi*y/b), m, n >= 0, lowest lambda = 0 (constant)", var: "x" }; }
+$fn: x_329_d() -> PdeText { $ret PdeText { kind: 7, text: "lambda = (2*pi)**2*(m**2/a**2 + n**2/b**2), exponentials e**(2*pi*i*(m*x/a + n*y/b)), m, n in Z", var: "x" }; }
+$fn: x_330_d() -> PdeText { $ret PdeText { kind: 7, text: "lambda_(m,k) = (j_(m,k)/a)**2, phi = J_m(j_(m,k)*r/a)*(cos(m*theta), sin(m*theta)); m = 0 simple, m >= 1 double", var: "x" }; }
+$fn: x_331_d() -> PdeText { $ret PdeText { kind: 7, text: "lambda_1 = (2.4048/a)**2 (m = 0), next (3.8317/a)**2 (m = 1, double), (5.1356/a)**2 (m = 2, double), (5.5201/a)**2 (m = 0, k = 2)", var: "x" }; }
+$fn: x_332_d() -> PdeText { $ret PdeText { kind: 7, text: "lambda = (j'_(m,k)/a)**2 with J_m'(j') = 0; lowest nonzero (1.8412/a)**2 (m = 1), then (3.0542/a)**2 (m = 2), (3.8317/a)**2 (m = 0)", var: "x" }; }
+$fn: x_333_d() -> PdeText { $ret PdeText { kind: 7, text: "j_(0,k): 2.4048, 5.5201, 8.6537, 11.7915; j_(1,k): 3.8317, 7.0156, 10.1735; j_(2,k): 5.1356, 8.4172; j_(3,1) = 6.3802", var: "x" }; }
+$fn: x_334_d() -> PdeText { $ret PdeText { kind: 7, text: "j'_(1,1) = 1.8412, j'_(2,1) = 3.0542, j'_(0,1) = 3.8317", var: "x" }; }
+$fn: x_335_d() -> PdeText { $ret PdeText { kind: 7, text: "eigenvalues from J_m(k*a)*Y_m(k*b) - J_m(k*b)*Y_m(k*a) = 0 (Dirichlet)", var: "x" }; }
+$fn: x_336_d() -> PdeText { $ret PdeText { kind: 7, text: "phi = J_(n*pi/alpha)(j*r/a)*sin(n*pi*theta/alpha), eigenvalues (j_(n*pi/alpha,k)/a)**2", var: "x" }; }
+$fn: x_337_d() -> PdeText { $ret PdeText { kind: 7, text: "sector with alpha = pi: orders n = 1, 2, ...", var: "x" }; }
+$fn: x_338_d() -> PdeText { $ret PdeText { kind: 7, text: "lambda = (z_(l,k)/a)**2 with z_(l,k) = zeros of spherical Bessel j_l, i.e. zeros of J_(l + 1/2); phi = j_l(z*r/a)*Y_l^m, degeneracy 2*l + 1", var: "x" }; }
+$fn: x_339_d() -> PdeText { $ret PdeText { kind: 7, text: "lambda = (n*pi/a)**2, phi = sin(n*pi*r/a)/r", var: "x" }; }
+$fn: x_340_d() -> PdeText { $ret PdeText { kind: 7, text: "lambda_1 = (pi/a)**2 in 3D; (2.4048/a)**2 in 2D; Faber-Krahn minimizer", var: "x" }; }
+$fn: x_341_d() -> PdeText { $ret PdeText { kind: 7, text: "-Delta_S Y = l*(l + 1)*Y, l = 0, 1, ...; multiplicity 2*l + 1; Y_l^m", var: "x" }; }
+$fn: x_342_d() -> PdeText { $ret PdeText { kind: 7, text: "eigenvalues l*(l + n - 1), multiplicity (2*l + n - 1)*(l + n - 2)!/(l!*(n - 1)!)", var: "x" }; }
+$fn: x_343_d() -> PdeText { $ret PdeText { kind: 7, text: "eigenvalues m**2, eigenfunctions e**(i*m*theta) (multiplicity 2 for m >= 1)", var: "x" }; }
+$fn: x_344_d() -> PdeText { $ret PdeText { kind: 7, text: "eigenvalues m**2 + n**2, e**(i*(m*x + n*y))", var: "x" }; }
+$fn: x_345_d() -> PdeText { $ret PdeText { kind: 7, text: "lambda = (j_(m,k)/a)**2 + (n*pi/L)**2, phi = J_m(j_(m,k)*r/a)*(cos, sin)(m*theta)*sin(n*pi*z/L)", var: "x" }; }
+$fn: x_346_d() -> PdeText { $ret PdeText { kind: 7, text: "lambda = (16*pi**2/(9*s**2))*(m**2 + m*n + n**2), m, n >= 1; lowest 16*pi**2/(3*s**2)", var: "x" }; }
+$fn: x_347_d() -> PdeText { $ret PdeText { kind: 7, text: "lambda = (pi**2/a**2)*(m**2 + n**2), m > n >= 1 (half of square modes antisymmetric about the diagonal)", var: "x" }; }
+$fn: x_348_d() -> PdeText { $ret PdeText { kind: 7, text: "Mathieu functions in elliptic coordinates (Dirichlet): radial Mathieu equation Ce, Se", var: "x" }; }
+$fn: x_349_d() -> PdeText { $ret PdeText { kind: 7, text: "Helmholtz equation separates in 11 orthogonal coordinate systems (Eisenhart): Cartesian, circular cylindrical, elliptic cylindrical, parabolic cylindrical, spherical, prolate spheroidal, oblate spheroidal, parabolic, conical, ellipsoidal, paraboloidal", var: "x" }; }
+$fn: x_350_d() -> PdeText { $ret PdeText { kind: 7, text: "u = (A*j_l(k*r) + B*y_l(k*r))*Y_l^m(theta, phi)", var: "x" }; }
+$fn: x_351_d() -> PdeText { $ret PdeText { kind: 7, text: "u = (A*J_m(k_r*r) + B*Y_m(k_r*r))*e**(i*m*theta)*e**(i*k_z*z), k_r**2 + k_z**2 = k**2", var: "x" }; }
+$fn: x_352_d() -> PdeText { $ret PdeText { kind: 7, text: "u = sum (A_l*r**l + B_l*r**(-l-1))*P_l(cos theta)", var: "x" }; }
+$fn: x_353_d() -> PdeText { $ret PdeText { kind: 7, text: "u = (A*I_0(k*r) + B*K_0(k*r))*(cos k*z, sin k*z) or J_0(k*r)*(e**(k*z), e**(-k*z))", var: "x" }; }
+$fn: x_354_d() -> PdeText { $ret PdeText { kind: 7, text: "u = (A + B*ln r) + sum (c_n*r**n + d_n*r**(-n))*(cos n*theta, sin n*theta)", var: "x" }; }
+$fn: x_355_d() -> PdeText { $ret PdeText { kind: 7, text: "u = r**(n*pi/alpha)*sin(n*pi*theta/alpha); corner singularity r**(pi/alpha) (alpha > pi: reentrant corner singular gradient)", var: "x" }; }
+$fn: x_356_d() -> PdeText { $ret PdeText { kind: 7, text: "u = (1/r)*sum b_n*sin(n*pi*r/a)*e**(-D*(n*pi/a)**2*t)", var: "x" }; }
+$fn: x_357_d() -> PdeText { $ret PdeText { kind: 7, text: "frequencies w_l = c*sqrt(l*(l + 1))/R", var: "x" }; }
+$fn: x_358_d() -> PdeText { $ret PdeText { kind: 7, text: "phi = -E_0*(r - a**3/r**2)*cos(theta)", var: "x" }; }
+$fn: x_359_d() -> PdeText { $ret PdeText { kind: 7, text: "inside uniform field 3*E_0/(eps_r + 2) (eps_r relative permittivity)", var: "x" }; }
+$fn: x_360_d() -> PdeText { $ret PdeText { kind: 7, text: "phi = (q/(4*pi*eps_0))*(1/abs(x - y) - 1/abs(x - y*))", var: "x" }; }
+$fn: x_361_d() -> PdeText { $ret PdeText { kind: 7, text: "image charge -q*a/d at distance a**2/d from center", var: "x" }; }
+$fn: x_362_d() -> PdeText { $ret PdeText { kind: 7, text: "C = 4*pi*eps_0*a; disk capacitance 8*eps_0*a", var: "x" }; }
+$fn: x_363_d() -> PdeText { $ret PdeText { kind: 7, text: "e**(-a*x**2) <-> sqrt(pi/a)*e**(-k**2/(4*a))", var: "x" }; }
+$fn: x_364_d() -> PdeText { $ret PdeText { kind: 7, text: "Phi(x, t) <-> e**(-D*k**2*t)", var: "x" }; }
+$fn: x_365_d() -> PdeText { $ret PdeText { kind: 7, text: "(1/(2c))*H(c*t - abs(x)) <-> sin(c*k*t)/(c*k)", var: "x" }; }
+$fn: x_366_d() -> PdeText { $ret PdeText { kind: 7, text: "y/(pi*(x**2 + y**2)) <-> e**(-abs(k)*y)", var: "x" }; }
+$fn: x_369_d() -> PdeText { $ret PdeText { kind: 7, text: "-(1/(2*pi))*ln r <-> 1/abs(k)**2 (up to distribution regularization)", var: "x" }; }
+$fn: x_370_d() -> PdeText { $ret PdeText { kind: 7, text: "sech(x) <-> pi*sech(pi*k/2)", var: "x" }; }
+$fn: x_371_d() -> PdeText { $ret PdeText { kind: 7, text: "sech**2(x) <-> pi*k/sinh(pi*k/2)", var: "x" }; }
+$fn: x_372_d() -> PdeText { $ret PdeText { kind: 7, text: "e**(-a*r**2) <-> (1/(2*a))*e**(-k**2/(4*a))", var: "x" }; }
+$fn: x_375_d() -> PdeText { $ret PdeText { kind: 7, text: "delta(r - R)/r <-> J_0(k*R)", var: "x" }; }
+$fn: x_376_d() -> PdeText { $ret PdeText { kind: 7, text: "L{Phi(x, t)} = e**(-abs(x)*sqrt(s/D))/(2*sqrt(D*s))", var: "x" }; }
+$fn: x_382_d() -> PdeText { $ret PdeText { kind: 7, text: "pi/sin(pi*s), 0 < Re(s) < 1", var: "x" }; }
+$fn: x_383_d() -> PdeText { $ret PdeText { kind: 7, text: "Gamma(s)*Gamma(a - s)/Gamma(a), 0 < Re(s) < a", var: "x" }; }
+$fn: x_384_d() -> PdeText { $ret PdeText { kind: 7, text: "M{f * g} = M f * M g for multiplicative convolution (f * g)(x) = int f(x/y) g(y) dy/y", var: "x" }; }
+$fn: x_385_d() -> PdeText { $ret PdeText { kind: 7, text: "plane wave e**(i*(k*x - w*t)): w(k) from symbol; w real iff dispersive-conservative", var: "x" }; }
+$fn: x_386_d() -> PdeText { $ret PdeText { kind: 7, text: "u^(k, t) = e**(i*P(k)*t)*g^(k): Schrodinger P = -k**2, Airy P = k**3 (linear KdV u_t + u_xxx = 0 -> w = -k**3)", var: "x" }; }
+$fn: x_387_d() -> PdeText { $ret PdeText { kind: 7, text: "u(x, t) = (3*t)**(-1/3)*int Ai((x - y)/(3*t)**(1/3))*g(y) dy", var: "x" }; }
+$fn: x_388_d() -> PdeText { $ret PdeText { kind: 7, text: "sum_n Phi(x + n*L, t) = (1/L)*sum_k e**(-D*(2*pi*k/L)**2*t)*e**(2*pi*i*k*x/L) (Jacobi theta identity)", var: "x" }; }
+$fn: x_389_d() -> PdeText { $ret PdeText { kind: 7, text: "theta_3(0, q) = sum q**(n**2); theta_3(0, e**(-pi*s)) = s**(-1/2)*theta_3(0, e**(-pi/s))", var: "x" }; }
+$fn: x_390_d() -> PdeText { $ret PdeText { kind: 7, text: "G = 1 - 4*r*sin**2(k*h/2); stable r <= 1/2; order (1, 2)", var: "x" }; }
+$fn: x_391_d() -> PdeText { $ret PdeText { kind: 7, text: "G = 1/(1 + 4*r*sin**2(k*h/2)); unconditionally stable; order (1, 2)", var: "x" }; }
+$fn: x_392_d() -> PdeText { $ret PdeText { kind: 7, text: "G = (1 - 2*r*sin**2(k*h/2))/(1 + 2*r*sin**2(k*h/2)); unconditionally stable; order (2, 2)", var: "x" }; }
+$fn: x_393_d() -> PdeText { $ret PdeText { kind: 7, text: "stable iff r <= 1/4 (r_x + r_y <= 1/2)", var: "x" }; }
+$fn: x_394_d() -> PdeText { $ret PdeText { kind: 7, text: "stable iff r <= 1/(2*n)", var: "x" }; }
+$fn: x_395_d() -> PdeText { $ret PdeText { kind: 7, text: "unconditionally stable in 2D, second order", var: "x" }; }
+$fn: x_396_d() -> PdeText { $ret PdeText { kind: 7, text: "G roots from (1 + 2*r)*G**2 - 4*r*cos(k*h)*G - (1 - 2*r) = 0; unconditionally stable, inconsistent if dt/h fixed", var: "x" }; }
+$fn: x_397_d() -> PdeText { $ret PdeText { kind: 7, text: "unconditionally unstable", var: "x" }; }
+$fn: x_398_d() -> PdeText { $ret PdeText { kind: 7, text: "stable iff r <= 3/8 (-1/12, 4/3, -5/2 stencil)", var: "x" }; }
+$fn: x_399_d() -> PdeText { $ret PdeText { kind: 7, text: "G = 1 - nu*(1 - e**(-i*theta)); stable 0 <= nu <= 1; order (1, 1)", var: "x" }; }
+$fn: x_400_d() -> PdeText { $ret PdeText { kind: 7, text: "unconditionally unstable for a > 0", var: "x" }; }
+$fn: x_401_d() -> PdeText { $ret PdeText { kind: 7, text: "G = 1 - i*nu*sin(theta); abs(G) > 1 for all nu != 0; unconditionally unstable", var: "x" }; }
+$fn: x_402_d() -> PdeText { $ret PdeText { kind: 7, text: "G = cos(theta) - i*nu*sin(theta); stable abs(nu) <= 1; order 1", var: "x" }; }
+$fn: x_403_d() -> PdeText { $ret PdeText { kind: 7, text: "G = 1 - 2*nu**2*sin**2(theta/2) - i*nu*sin(theta); stable abs(nu) <= 1; order 2", var: "x" }; }
+$fn: x_404_d() -> PdeText { $ret PdeText { kind: 7, text: "G**2 + 2*i*nu*sin(theta)*G - 1 = 0; abs(G) = 1 for abs(nu) <= 1; order 2", var: "x" }; }
+$fn: x_405_d() -> PdeText { $ret PdeText { kind: 7, text: "stable 0 <= nu <= 2; order 2", var: "x" }; }
+$fn: x_406_d() -> PdeText { $ret PdeText { kind: 7, text: "average of Lax-Wendroff and Beam-Warming; stable 0 <= nu <= 1, order 2", var: "x" }; }
+$fn: x_407_d() -> PdeText { $ret PdeText { kind: 7, text: "G = 1/(1 + nu*(1 - e**(-i*theta))); unconditionally stable", var: "x" }; }
+$fn: x_408_d() -> PdeText { $ret PdeText { kind: 7, text: "implicit, unconditionally stable, second order, nondissipative", var: "x" }; }
+$fn: x_409_d() -> PdeText { $ret PdeText { kind: 7, text: "unconditionally stable; trace characteristics back, interpolate; accuracy by interpolation degree", var: "x" }; }
+$fn: x_410_d() -> PdeText { $ret PdeText { kind: 7, text: "stable c*dt/h <= 1; exact on grid for nu = 1 in 1D", var: "x" }; }
+$fn: x_411_d() -> PdeText { $ret PdeText { kind: 7, text: "unconditionally stable, second order, no numerical damping", var: "x" }; }
+$fn: x_412_d() -> PdeText { $ret PdeText { kind: 7, text: "stable abs(nu) <= 1", var: "x" }; }
+$fn: x_413_d() -> PdeText { $ret PdeText { kind: 7, text: "stable c*dt <= 1/sqrt(1/dx**2 + 1/dy**2 + 1/dz**2)", var: "x" }; }
+$fn: x_414_d() -> PdeText { $ret PdeText { kind: 7, text: "approx 8.95% of jump (1.0895 for unit jump partial sums)", var: "x" }; }
+$fn: x_415_d() -> PdeText { $ret PdeText { kind: 7, text: "omega_opt = 2/(1 + sqrt(1 - rho_J**2))", var: "x" }; }
+$fn: x_416_d() -> PdeText { $ret PdeText { kind: 7, text: "lambda_(jk) = (4/h**2)*(sin**2(j*pi*h/2) + sin**2(k*pi*h/2))", var: "x" }; }
+$fn: x_418_d() -> PdeText { $ret PdeText { kind: 7, text: "spectral radius cos**2(pi*h), twice as fast as Jacobi", var: "x" }; }
+$fn: x_419_d() -> PdeText { $ret PdeText { kind: 7, text: "forward (u_1 - u_0)/h order 1; central (u_1 - u_(-1))/(2h) order 2; (-u_2 + 8u_1 - 8u_(-1) + u_(-2))/(12h) order 4", var: "x" }; }
+$fn: x_420_d() -> PdeText { $ret PdeText { kind: 7, text: "(u_1 - 2u_0 + u_(-1))/h**2 order 2; (-u_2 + 16u_1 - 30u_0 + 16u_(-1) - u_(-2))/(12h**2) order 4", var: "x" }; }
+$fn: x_421_d() -> PdeText { $ret PdeText { kind: 7, text: "(u_2 - 2u_1 + 2u_(-1) - u_(-2))/(2h**3) order 2", var: "x" }; }
+$fn: x_422_d() -> PdeText { $ret PdeText { kind: 7, text: "(u_2 - 4u_1 + 6u_0 - 4u_(-1) + u_(-2))/h**4 order 2", var: "x" }; }
+$fn: x_423_d() -> PdeText { $ret PdeText { kind: 7, text: "reproduces the three-point finite-difference stencil for constant f", var: "x" }; }
+$fn: x_424_d() -> PdeText { $ret PdeText { kind: 7, text: "dt <= h/(abs(a) + abs(b)) for upwind-type schemes", var: "x" }; }
+$fn: x_425_d() -> PdeText { $ret PdeText { kind: 7, text: "Pe_h = a*h/(2*D); central scheme for advection-diffusion oscillates for Pe_h > 1", var: "x" }; }
+
+$export: $all;

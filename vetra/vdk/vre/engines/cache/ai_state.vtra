@@ -1,0 +1,59 @@
+$lang: 6;
+# ============================================================================
+# engines/cache/ai_state
+# ============================================================================
+# PagedAttention KV-Cache block table, COW fork, and GeneralizedSlotDescriptor.
+$import: ./types;
+
+$struct: GeneralizedSlotDescriptor {
+    SlotArchKind arch;
+    uint32       num_layers;
+    uint32       num_heads;
+    uint32       head_dim;
+    uint32       block_tokens;
+}
+
+$struct: KvBlockTable {
+    $list[uint32] refcounts;
+    $list[uint32] free_blocks;
+    uint32        total_blocks;
+}
+
+$impl: KvBlockTable {
+    $fn: new(n_blocks: uint32) -> KvBlockTable {
+        $var: $list[uint32] rc <- [];
+        $var: $list[uint32] fb <- [];
+        $var: uint32 i <- 0;
+        $while (i < n_blocks) {
+            rc.push(0);
+            fb.push(n_blocks - 1 - i);
+            i <- i + 1;
+        }
+        $ret KvBlockTable { refcounts: rc, free_blocks: fb, total_blocks: n_blocks };
+    }
+
+    $mtd: alloc_block() -> Option[uint32] {
+        $if ($cslf.free_blocks.len() == 0) { $ret Option[uint32]::None; }
+        $var: uint32 bid <- $cslf.free_blocks[$cslf.free_blocks.len() - 1];
+        $cslf.free_blocks.pop();
+        $cslf.refcounts[bid as uint64] <- 1;
+        $ret Option[uint32]::Some(bid);
+    }
+
+    $mtd: cow_fork_block(bid: uint32) -> void {
+        $if ((bid as uint64) < $cslf.refcounts.len()) {
+            $cslf.refcounts[bid as uint64] <- $cslf.refcounts[bid as uint64] + 1;
+        }
+    }
+
+    $mtd: release_block(bid: uint32) -> void {
+        $if ((bid as uint64) < $cslf.refcounts.len() && $cslf.refcounts[bid as uint64] > 0) {
+            $cslf.refcounts[bid as uint64] <- $cslf.refcounts[bid as uint64] - 1;
+            $if ($cslf.refcounts[bid as uint64] == 0) {
+                $cslf.free_blocks.push(bid);
+            }
+        }
+    }
+}
+
+$export: $all;

@@ -1,0 +1,281 @@
+$lang: 6;
+# ============================================================================
+# rd1 (discrete/transformations/walsh-hadamard)
+# ============================================================================
+$import: ./t::{ WhtText, WhtPipe };
+$import: ./bd;
+$import: ../../../../../stdlib/math/core;
+
+$fn: r_23_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 48.0; }
+$fn: r_86_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[2] * p[0]) + (p[3] * p[1])); }
+$fn: r_109_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 32.0; }
+$fn: r_127_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 16.0; }
+$fn: r_154_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 22.0; }
+$fn: r_161_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 0.0; }
+$fn: r_162_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(2.0, (x - 1.0)) - (gs_w_f_1(0.0) / 2.0)); }
+$fn: r_169_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (4.0 * p[0]); }
+$fn: r_187_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(2.0, (x - 1.0)) - math_pow_f64(2.0, (((x + p[0]) / 2.0) - 1.0))); }
+$fn: r_194_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(gs_w_f_1(0.0), 2.0) * p[0]); }
+$fn: r_1_d() -> WhtText { $ret WhtText { kind: 7, text: "n*I (rows mutually orthogonal over the reals)", var: "x" }; }
+$fn: r_2_d() -> WhtText { $ret WhtText { kind: 7, text: "n*I implies H**T*H = n*I, so H**(-1) = H**T/n and H/sqrt(n) is an orthogonal matrix", var: "x" }; }
+$fn: r_3_d() -> WhtText { $ret WhtText { kind: 7, text: "+-n**(n/2) (every row has Euclidean norm sqrt(n))", var: "x" }; }
+$fn: r_4_d() -> WhtText { $ret WhtText { kind: 7, text: "P*H*Q with P, Q signed permutation matrices (permute and negate rows and columns); equivalence preserves the Hadamard property", var: "x" }; }
+$fn: r_5_d() -> WhtText { $ret WhtText { kind: 7, text: "1, order 4 -> 6, order 8 -> 151200", var: "x" }; }
+$fn: r_6_d() -> WhtText { $ret WhtText { kind: 7, text: "8, order 4 -> 768, order 8 -> 4954521600 (= 151200 * 2**15)", var: "x" }; }
+$fn: r_7_d() -> WhtText { $ret WhtText { kind: 7, text: "[1], H_(2**m) = H_2 kron H_(2**(m-1)) = H_2**(kron m), entry (i,j) = (-1)**popcount(i AND j)", var: "x" }; }
+$fn: r_8_d() -> WhtText { $ret WhtText { kind: 7, text: "(A*C) kron (B*D), so (H_n kron H_m)(H_n kron H_m)**T = (n*I) kron (m*I) = n*m*I", var: "x" }; }
+$fn: r_9_d() -> WhtText { $ret WhtText { kind: 7, text: "-2, and det(H_(2**m)) = +n**(n/2) = 2**(m*2**(m-1)) for m >= 2 (4 -> 16, 8 -> 4096, 16 -> 2**32, 32 -> 2**80, all verified exactly)", var: "x" }; }
+$fn: r_10_d() -> WhtText { $ret WhtText { kind: 7, text: "0 if a = 0, +1 if a is a nonzero square, -1 otherwise (the Legendre symbol when q is prime)", var: "x" }; }
+$fn: r_11_d() -> WhtText { $ret WhtText { kind: 7, text: "q - 1 if x = y and -1 if x != y", var: "x" }; }
+$fn: r_12_d() -> WhtText { $ret WhtText { kind: 7, text: "q*I - J and Q*J = J*Q = 0 (J the all-ones matrix); verified for q = 3, 7, 11, 19, 23, 31", var: "x" }; }
+$fn: r_13_d() -> WhtText { $ret WhtText { kind: 7, text: "chi(-1)*Q = (-1)**((q-1)/2) * Q, so Q is symmetric for q = 1 (mod 4) and skew-symmetric for q = 3 (mod 4)", var: "x" }; }
+$fn: r_14_d() -> WhtText { $ret WhtText { kind: 7, text: "[[0, j**T], [-j, Q]] (skew-symmetric, q = 3 mod 4) and C_+ = [[0, j**T], [j, Q]] (symmetric, q = 1 mod 4), both of order q+1 with C*C**T = q*I", var: "x" }; }
+$fn: r_15_d() -> WhtText { $ret WhtText { kind: 7, text: "1 (mod 4), C_+**2 = q*I", var: "x" }; }
+$fn: r_16_d() -> WhtText { $ret WhtText { kind: 7, text: "3 (mod 4) a prime power, H = I + C_- is a skew Hadamard matrix of order q+1 (H + H**T = 2I, H*H**T = (q+1)*I)", var: "x" }; }
+$fn: r_17_d() -> WhtText { $ret WhtText { kind: 7, text: "1 (mod 4) a prime power, replace each 0 of C_+ by [[1,-1],[-1,-1]] and each +-1 by +-[[1,1],[1,-1]]; the result is a symmetric Hadamard matrix of order 2(q+1)", var: "x" }; }
+$fn: r_18_d() -> WhtText { $ret WhtText { kind: 7, text: "3, 7, 11, 19, 23, 31 and Paley II for q = 5, 9, 13, 17, 25, 29 (GF(9) and GF(25) built as quadratic extensions) all give Hadamard matrices of orders 4, 8, 12, 20, 24, 32 and 12, 20, 28, 36, 52, 60 by exact multiplication", var: "x" }; }
+$fn: r_19_d() -> WhtText { $ret WhtText { kind: 7, text: "3 (mod 4) the nonzero squares form a (q, (q-1)/2, (q-3)/4) difference set in GF(q)+; for q = 7 this is the Fano plane (7, 3, 1)", var: "x" }; }
+$fn: r_20_d() -> WhtText { $ret WhtText { kind: 7, text: "4*599 (arXiv 2610.27175)", var: "x" }; }
+$fn: r_21_d() -> WhtText { $ret WhtText { kind: 7, text: "3 (mod 4) in every case (arXiv 2610.27175, Table 5)", var: "x" }; }
+$fn: r_22_d() -> WhtText { $ret WhtText { kind: 7, text: "1 (mod 4) prime power, for every odd w <= 69 and for 73, 79, 91, 93, 95, 97, 103, 109, 127, 133, 181, 111; smallest open w = 71", var: "x" }; }
+$fn: r_24_d() -> WhtText { $ret WhtText { kind: 7, text: "2**a*10**b*26**c; smallest open n = 44", var: "x" }; }
+$fn: r_25_d() -> WhtText { $ret WhtText { kind: 7, text: "97 (arXiv 2610.27175)", var: "x" }; }
+$fn: r_26_d() -> WhtText { $ret WhtText { kind: 7, text: "1 (mod 4) prime power and for 66 and 86; smallest open order 118 (a matrix was communicated privately; the next open order is 146)", var: "x" }; }
+$fn: r_27_d() -> WhtText { $ret WhtText { kind: 7, text: "(f(g,h))_(g,h in G) with a cocycle f; classified for order at most 36; classification of order 4p in arXiv 1904.11460 (abstract)", var: "x" }; }
+$fn: r_28_d() -> WhtText { $ret WhtText { kind: 7, text: "n*I (mod p); for odd prime p they exist for every even n not divisible by p (Kodama and Kojima, Wikipedia)", var: "x" }; }
+$fn: r_29_d() -> WhtText { $ret WhtText { kind: 7, text: "2 (mod 4) of known symmetric conference matrices are 2, 6, 10, 14, 18, 26, 30, 38, 42, 46, 50, 54, 62, 66, 74, 82 up to 82", var: "x" }; }
+$fn: r_30_d() -> WhtText { $ret WhtText { kind: 7, text: "1; 16 -> 5; 20 -> 3; 24 -> 60; 28 -> 487; 32 -> 13710027", var: "x" }; }
+$fn: r_31_d() -> WhtText { $ret WhtText { kind: 7, text: "1, ..., 13", var: "x" }; }
+$fn: r_32_d() -> WhtText { $ret WhtText { kind: 7, text: "16, n = 8 -> 4096, n = 12 -> 2985984 = 12**6", var: "x" }; }
+$fn: r_33_d() -> WhtText { $ret WhtText { kind: 7, text: "1 (mod 4) the maximal determinant is at most sqrt(2n-1)*(n-1)**((n-1)/2); equality needs 2n-1 to be a perfect square and holds for n = 5 -> 48 and n = 13 -> 14929920 (checked against A003433)", var: "x" }; }
+$fn: r_34_d() -> WhtText { $ret WhtText { kind: 7, text: "2 (mod 4) the maximal determinant is at most (2n-2)*(n-2)**((n-2)/2); equality needs 2n-2 to be a sum of two squares and holds for n = 6 -> 160 and n = 10 -> 73728 (checked against A003433)", var: "x" }; }
+$fn: r_35_d() -> WhtText { $ret WhtText { kind: 7, text: "7 and 327680 at n = 11", var: "x" }; }
+$fn: r_36_d() -> WhtText { $ret WhtText { kind: 7, text: "(-1)**(x_(j+1)) = sign(sin(2**(j+1)*pi*x)) for x in [0,1) with binary digits x = sum_(j>=0) x_(j+1)*2**(-(j+1)); r_j has 2**j sign changes", var: "x" }; }
+$fn: r_37_d() -> WhtText { $ret WhtText { kind: 7, text: "1 the best A_1 is 1/sqrt(2) (Szarek)", var: "x" }; }
+$fn: r_38_d() -> WhtText { $ret WhtText { kind: 7, text: "3*(sum a_j**2)**2 - 2*sum a_j**4 <= 3*(sum a_j**2)**2, the degree-1 case of Bonami hypercontractivity", var: "x" }; }
+$fn: r_39_d() -> WhtText { $ret WhtText { kind: 7, text: "2**m grid points t = 0..N-1 the function r_j is the sign (-1)**((t >> (m-1-j)) AND 1) (most significant bit gives r_0)", var: "x" }; }
+$fn: r_40_d() -> WhtText { $ret WhtText { kind: 7, text: "(-1)**(sum_(j>=0) k_j*x_(j+1)) = prod_(j>=0) r_j(x)**(k_j), k = sum k_j*2**j, k_0 least significant", var: "x" }; }
+$fn: r_41_d() -> WhtText { $ret WhtText { kind: 7, text: "r_0 has one sign change", var: "x" }; }
+$fn: r_42_d() -> WhtText { $ret WhtText { kind: 7, text: "W_(j XOR k)(x) (bitwise exclusive or of indices); the Walsh system is a multiplicative group isomorphic to the direct sum of countably many copies of Z/2", var: "x" }; }
+$fn: r_43_d() -> WhtText { $ret WhtText { kind: 7, text: "prod_j r_j**(k_j) so the Paley index k is the binary mask of the Rademacher functions multiplied together (verified for N = 16)", var: "x" }; }
+$fn: r_44_d() -> WhtText { $ret WhtText { kind: 7, text: "(-1)**popcount(i AND j) for N = 2**m, equal to the m-fold Kronecker power of H_2 (verified m <= 8)", var: "x" }; }
+$fn: r_45_d() -> WhtText { $ret WhtText { kind: 7, text: "H_N[brev_m(gray(s))][j]; row s has exactly s sign changes", var: "x" }; }
+$fn: r_46_d() -> WhtText { $ret WhtText { kind: 7, text: "H_N[brev_m(k)][j] = (-1)**popcount(brev_m(k) AND j), the sampled Walsh-Paley functions", var: "x" }; }
+$fn: r_47_d() -> WhtText { $ret WhtText { kind: 7, text: "1..8", var: "x" }; }
+$fn: r_48_d() -> WhtText { $ret WhtText { kind: 7, text: "igray(brev_m(i)); for N = 16 the sequence is 0, 15, 7, 8, 3, 12, 4, 11, 1, 14, 6, 9, 2, 13, 5, 10 (OEIS A240909)", var: "x" }; }
+$fn: r_49_d() -> WhtText { $ret WhtText { kind: 7, text: "32 the sequence begins 0, 31, 15, 16, 7, 24, 8, 23, 3, 28, 12, 19 (OEIS A240910)", var: "x" }; }
+$fn: r_50_d() -> WhtText { $ret WhtText { kind: 7, text: "brev_m(gray(s)); inverse map sc(i) = igray(brev_m(i)), verified to be mutually inverse for m = 5", var: "s" }; }
+$fn: r_51_d() -> WhtText { $ret WhtText { kind: 7, text: "H_N[i][brev(j)]; verified m <= 8", var: "x" }; }
+$fn: r_52_d() -> WhtText { $ret WhtText { kind: 7, text: "N*I, since P_N = B*H_N with B the bit-reversal permutation and B*H_N = H_N*B", var: "x" }; }
+$fn: r_53_d() -> WhtText { $ret WhtText { kind: 7, text: "N for m even and 0 for m odd, since P_N[i][i] = (-1)**(popcount(brev(i) AND i)) equals +1 for all i when m is even and (-1)**(middle bit of i) when m is odd", var: "x" }; }
+$fn: r_54_d() -> WhtText { $ret WhtText { kind: 7, text: "0 for m <= 8 (checked)", var: "x" }; }
+$fn: r_55_d() -> WhtText { $ret WhtText { kind: 7, text: "i XOR (i >> 1); consecutive codes differ in exactly one bit (verified for i < 4096)", var: "x" }; }
+$fn: r_56_d() -> WhtText { $ret WhtText { kind: 7, text: "g XOR (g >> 1) XOR (g >> 2) XOR ...; computed in log2(w) steps of g ^= g >> 2**s for a w-bit word (verified for 14 bits)", var: "x" }; }
+$fn: r_57_d() -> WhtText { $ret WhtText { kind: 7, text: "2**j + 2**(j-1) for j >= 1 and gray(1) = 1", var: "x" }; }
+$fn: r_58_d() -> WhtText { $ret WhtText { kind: 7, text: "P_N[k][t mod N], P_(2N)[2k+1][t] = (-1)**(t >= N)*P_N[k][t mod N] (rows interleaved), the OVSF tree recursion", var: "x" }; }
+$fn: r_59_d() -> WhtText { $ret WhtText { kind: 7, text: "2 gives the real Walsh-Paley system", var: "x" }; }
+$fn: r_60_d() -> WhtText { $ret WhtText { kind: 7, text: "2**m, X[k] = sum_(n=0..N-1) x[n]*(-1)**popcount(k AND n), i.e. X = H_N*x with the Sylvester matrix H_N", var: "x" }; }
+$fn: r_61_d() -> WhtText { $ret WhtText { kind: 7, text: "H_N*x/sqrt(N), an orthogonal and symmetric involution (X_o)_o = x", var: "x" }; }
+$fn: r_62_d() -> WhtText { $ret WhtText { kind: 7, text: "(1/N)*sum_k X[k]*(-1)**popcount(k AND n), i.e. H_N*H_N = N*I and H_N**(-1) = H_N/N (self-inverse up to the factor 1/N)", var: "x" }; }
+$fn: r_63_d() -> WhtText { $ret WhtText { kind: 7, text: "sum_(n in Z_2**m) x[n]*chi_k(n) with characters chi_k(n) = (-1)**<k,n>, k and n read as m-bit vectors over GF(2)", var: "x" }; }
+$fn: r_64_d() -> WhtText { $ret WhtText { kind: 7, text: "H_2 kron ... kron H_2 (m factors); equivalently H_N = prod_(i=0..m-1) (I_(2**(m-1-i)) kron H_2 kron I_(2**i)), a product of m commuting sparse factors", var: "x" }; }
+$fn: r_65_d() -> WhtText { $ret WhtText { kind: 7, text: "<n,k>, so H_N is symmetric and X[k] counts x on the hyperplane parities of k", var: "x" }; }
+$fn: r_66_d() -> WhtText { $ret WhtText { kind: 7, text: "delta_(n0) has X[k] = (-1)**<k,n0>, so the unit impulse at 0 transforms to the all-ones vector", var: "x" }; }
+$fn: r_67_d() -> WhtText { $ret WhtText { kind: 7, text: "1 has X = N*delta_0 (all energy at k = 0)", var: "x" }; }
+$fn: r_68_d() -> WhtText { $ret WhtText { kind: 7, text: "(-1)**<k0,n> transforms to N*delta_(k,k0)", var: "x" }; }
+$fn: r_69_d() -> WhtText { $ret WhtText { kind: 7, text: "x[0] + x[1], X[1] = x[0] - x[1], the 2-point DFT", var: "x" }; }
+$fn: r_70_d() -> WhtText { $ret WhtText { kind: 7, text: "(x0+x1+x2+x3, x0-x1+x2-x3, x0+x1-x2-x3, x0-x1-x2+x3)", var: "x" }; }
+$fn: r_71_d() -> WhtText { $ret WhtText { kind: 7, text: "sum_n x[n] and sum_k X[k] = N*x[0]", var: "x" }; }
+$fn: r_72_d() -> WhtText { $ret WhtText { kind: 7, text: "x[n XOR a] for all n then X[k] = (-1)**<k,a>*X[k], so X is supported on {k : <k,a> = 0} (follows from the shift rule)", var: "x" }; }
+$fn: r_73_d() -> WhtText { $ret WhtText { kind: 7, text: "integral of f(x)*W_k(x) dx and f = sum_k f_hat(k)*W_k; for the step function with value x[t] on [t/N, (t+1)/N) the Paley-ordered WHT of x equals N*f_hat(k), k = 0..N-1", var: "k" }; }
+$fn: r_74_d() -> WhtText { $ret WhtText { kind: 7, text: "W_N*x with W_N = P_seq*H_N and P_seq the sequency permutation; equivalent to the natural WHT followed by the index map s -> brev(gray(s))", var: "x" }; }
+$fn: r_75_d() -> WhtText { $ret WhtText { kind: 7, text: "B*H_N*x with B the bit-reversal permutation applied to the outputs", var: "x" }; }
+$fn: r_76_d() -> WhtText { $ret WhtText { kind: 7, text: "X[k]**2; dyadic shifts of x leave S unchanged, ordinary cyclic shifts do not", var: "x" }; }
+$fn: r_77_d() -> WhtText { $ret WhtText { kind: 7, text: "[WHT_(N/2)(x_lo + x_hi); WHT_(N/2)(x_lo - x_hi)] where x_lo and x_hi are the two halves (decimation in frequency of the high index bit)", var: "x" }; }
+$fn: r_78_d() -> WhtText { $ret WhtText { kind: 7, text: "x[2n'], x_o[n'] = x[2n'+1] and k = 2k' + k_0, X[2k'+k_0] = X_e[k'] + (-1)**k_0*X_o[k']; both recursions give natural-order output", var: "x" }; }
+$fn: r_79_d() -> WhtText { $ret WhtText { kind: 7, text: "sqrt(N), ||H_N||_(inf->inf) = ||H_N||_(1->1) = N and ||H_N||_(1->inf) = 1, so an l_inf perturbation eta of the input moves each output by at most N*eta", var: "x" }; }
+$fn: r_80_d() -> WhtText { $ret WhtText { kind: 7, text: "H_N*x has independent N(0, N*sigma**2) entries (orthogonality); measured output variances 15.5 to 16.2 times sigma**2 at N = 16 over 20000 draws", var: "x" }; }
+$fn: r_81_d() -> WhtText { $ret WhtText { kind: 7, text: "2**a*h the transform with a Sylvester factor and a dense h x h kernel costs N*(a + h - 1) additions (verified for N = 96, a = 3, h = 12: 1344 against 9120 naive)", var: "x" }; }
+$fn: r_82_d() -> WhtText { $ret WhtText { kind: 7, text: "1024, j = 4 (1072 additions)", var: "x" }; }
+$fn: r_83_d() -> WhtText { $ret WhtText { kind: 7, text: "256 (measured 4.9e-15 against the bound 1.1e-13)", var: "x" }; }
+$fn: r_84_d() -> WhtText { $ret WhtText { kind: 7, text: "sum x, sum_k X[k] = N*x[0] and the parity X[k] = X[0] mod 2 for integer data detect single-error faults at cost O(N)", var: "x" }; }
+$fn: r_85_d() -> WhtText { $ret WhtText { kind: 7, text: "N*sum x[n]**2 and a second application returns N*x exactly", var: "x" }; }
+$fn: r_87_d() -> WhtText { $ret WhtText { kind: 7, text: "x[n XOR a] then Y[k] = (-1)**<k,a>*X[k]; the shift is in the group Z_2**m, not the cyclic shift (verified for N = 32)", var: "x" }; }
+$fn: r_88_d() -> WhtText { $ret WhtText { kind: 7, text: "(-1)**<b,n>*x[n] then Y[k] = X[k XOR b] (verified)", var: "x" }; }
+$fn: r_89_d() -> WhtText { $ret WhtText { kind: 7, text: "sum_j x[j]*y[n XOR j]; WHT(x * y)[k] = X[k]*Y[k] (verified for N = 32)", var: "x" }; }
+$fn: r_90_d() -> WhtText { $ret WhtText { kind: 7, text: "sum_j x[j]*y[j XOR n] equals the dyadic convolution (since XOR is its own inverse and symmetric), so WHT(r_xy) = X[k]*Y[k] and no conjugation arises", var: "x" }; }
+$fn: r_91_d() -> WhtText { $ret WhtText { kind: 7, text: "sum_j x[j]*x[j XOR n] has WHT X[k]**2 (the Walsh power spectrum)", var: "x" }; }
+$fn: r_92_d() -> WhtText { $ret WhtText { kind: 7, text: "(1/N)*sum_j X[j]*Y[k XOR j] (verified for N = 32)", var: "x" }; }
+$fn: r_93_d() -> WhtText { $ret WhtText { kind: 7, text: "(1/N)*sum_k X[k]*Y[k] and sum x**2 = (1/N)*sum X**2 (verified for N up to 1024)", var: "x" }; }
+$fn: r_94_d() -> WhtText { $ret WhtText { kind: 7, text: "(1/|U-perp|)*sum_(a in U-perp) X[a]; verified for |U| = 4, |U-perp| = 16 at N = 64", var: "x" }; }
+$fn: r_95_d() -> WhtText { $ret WhtText { kind: 7, text: "x[A*n] then Y[k] = X[A**(-T)*k]; the WHT is covariant with the general linear group GL(m,2)", var: "x" }; }
+$fn: r_96_d() -> WhtText { $ret WhtText { kind: 7, text: "u kron v of lengths 2**a and 2**b, X = U kron V (the transform of a tensor product is the tensor product of the transforms)", var: "x" }; }
+$fn: r_97_d() -> WhtText { $ret WhtText { kind: 7, text: "g(x) + h(y) over disjoint variables the Boolean spectrum factorises, W_f(a,b) = W_g(a)*W_h(b) (verified, see Boolean-function part)", var: "x" }; }
+$fn: r_98_d() -> WhtText { $ret WhtText { kind: 7, text: "g(popcount(n)) then X[k] = sum_(w=0..m) g(w)*K_w(popcount(k)) with K_w(t) = sum_i (-1)**i*C(t,i)*C(m-t,w-i)", var: "x" }; }
+$fn: r_99_d() -> WhtText { $ret WhtText { kind: 7, text: "2**m*C(m,i)*delta_ij and C(m,j)*K_i(j) = C(m,i)*K_j(i) (verified for m = 6)", var: "x" }; }
+$fn: r_100_d() -> WhtText { $ret WhtText { kind: 7, text: "(x[n XOR j]) is symmetric with eigenvalues X[k] and eigenvectors the Walsh functions, so C_x = (1/N)*H_N*diag(X)*H_N", var: "x" }; }
+$fn: r_101_d() -> WhtText { $ret WhtText { kind: 7, text: "E[(-1)**<k,X>] is the vector of parity biases; the bits are t-wise independent and unbiased iff p_hat[k] = 0 for 1 <= popcount(k) <= t", var: "x" }; }
+$fn: r_102_d() -> WhtText { $ret WhtText { kind: 7, text: "sum x_j*2**(-j-1) and y = sum y_j*2**(-j-1) in [0,1), x XOR y = sum ((x_j + y_j) mod 2)*2**(-j-1); the group ([0,1), XOR) is isomorphic to the Cantor group", var: "x" }; }
+$fn: r_103_d() -> WhtText { $ret WhtText { kind: 7, text: "f(x XOR a); translations commute with the dyadic derivative and are diagonalised by the Walsh functions with multipliers W_k(a)", var: "x" }; }
+$fn: r_104_d() -> WhtText { $ret WhtText { kind: 7, text: "sup over |a| < 2**(-n) of |tau_a f - f|_p", var: "n" }; }
+$fn: r_105_d() -> WhtText { $ret WhtText { kind: 7, text: "lim_(m->inf) sum_(j=0..m-1) 2**(j-1)*(f(x) - f(x XOR 2**(-j-1))) when the limit exists (Butzer and Wagner)", var: "x" }; }
+$fn: r_106_d() -> WhtText { $ret WhtText { kind: 7, text: "(f**[r-1])**[1]", var: "x" }; }
+$fn: r_107_d() -> WhtText { $ret WhtText { kind: 7, text: "2**m points with t = grid index the discretised operator is (Df)[t] = sum_(j=0..m-1) 2**(j-1)*(f[t] - f[t XOR 2**(m-1-j)])", var: "x" }; }
+$fn: r_108_d() -> WhtText { $ret WhtText { kind: 7, text: "k*W_k for the Paley-numbered Walsh functions, and D**r W_k = k**r*W_k; verified exactly for N = 2**m, m <= 7, all k", var: "x" }; }
+$fn: r_110_d() -> WhtText { $ret WhtText { kind: 7, text: "0 iff f is constant (the eigenvalue is 0 only for k = 0)", var: "x" }; }
+$fn: r_111_d() -> WhtText { $ret WhtText { kind: 7, text: "d * f with kernel d[0] = (N-1)/2 and d[2**(m-1-j)] = -2**(j-1) for j = 0..m-1, zero elsewhere (verified: for N = 8, d = (7/2, -2, -1, 0, -1/2, 0, 0, 0))", var: "x" }; }
+$fn: r_112_d() -> WhtText { $ret WhtText { kind: 7, text: "(1/N)*P*diag(0,1,...,N-1)*P with P the Paley-ordered Walsh matrix; it is symmetric, positive semidefinite and depends only on the XOR of its indices (D[a][b] = d[a XOR b])", var: "x" }; }
+$fn: r_113_d() -> WhtText { $ret WhtText { kind: 7, text: "[[3/2, -1, -1/2, 0], [-1, 3/2, 0, -1/2], [-1/2, 0, 3/2, -1], [0, -1/2, -1, 3/2]]", var: "x" }; }
+$fn: r_114_d() -> WhtText { $ret WhtText { kind: 7, text: "3 on [0,1/4) and -1 on [1/4,1), g**[1] = 6 on [0,1/4), -4 on [1/4,1/2), -2 on [1/2,3/4), 0 on [3/4,1) (Wikipedia example, reproduced on the N = 8 grid)", var: "x" }; }
+$fn: r_115_d() -> WhtText { $ret WhtText { kind: 7, text: "1 on the first four points and 0 elsewhere, Df = 1/2 on the first four points and -1/2 on the others", var: "x" }; }
+$fn: r_116_d() -> WhtText { $ret WhtText { kind: 7, text: "t, Df = (-6, -2, -2, 2, -2, 2, 2, 6)", var: "x" }; }
+$fn: r_117_d() -> WhtText { $ret WhtText { kind: 7, text: "tau_a(D f) for every dyadic translation a (verified for N = 32)", var: "x" }; }
+$fn: r_118_d() -> WhtText { $ret WhtText { kind: 7, text: "(1/N)*P*diag(0,1,1/2,...,1/(N-1))*P", var: "x" }; }
+$fn: r_119_d() -> WhtText { $ret WhtText { kind: 7, text: "1 on [0,1/2), -1 on [1/2,1), 0 elsewhere; scaling function phi(t) = 1 on [0,1), 0 elsewhere (Haar 1909)", var: "t" }; }
+$fn: r_120_d() -> WhtText { $ret WhtText { kind: 7, text: "2**(n/2)*psi(2**n*t - k), supported on I_(n,k) = [k*2**(-n), (k+1)*2**(-n)), with integral 0 and L2 norm 1", var: "t" }; }
+$fn: r_121_d() -> WhtText { $ret WhtText { kind: 7, text: "phi(2t) + phi(2t-1) and psi(t) = phi(2t) - phi(2t-1); the scaling filter is h = (1/sqrt(2), 1/sqrt(2)) and the wavelet filter g = (1/sqrt(2), -1/sqrt(2))", var: "t" }; }
+$fn: r_122_d() -> WhtText { $ret WhtText { kind: 7, text: "piecewise constant functions on dyadic intervals of length 2**(-j); the Haar functions of level j span V_(j+1) minus V_j", var: "x" }; }
+$fn: r_123_d() -> WhtText { $ret WhtText { kind: 7, text: "sum_k <f, psi_(j,k)>*psi_(j,k) for the dyadic filtration F_j, so Haar coefficients are the martingale differences of f", var: "x" }; }
+$fn: r_124_d() -> WhtText { $ret WhtText { kind: 7, text: "8 the entries are 1/sqrt(8) (mean and level 0), 1/2 (level 1) and 1/sqrt(2) (level 2)", var: "x" }; }
+$fn: r_125_d() -> WhtText { $ret WhtText { kind: 7, text: "[[H_N kron (1,1)], [sqrt(N)*I_N kron (1,-1)]] for the orthonormal matrices (the first block gives the coarse rows, the second the finest-level rows)", var: "x" }; }
+$fn: r_126_d() -> WhtText { $ret WhtText { kind: 7, text: "a - b, s = b + floor(d/2) (so s = floor((a+b)/2)) is a bijection on pairs of integers with inverse b = s - floor(d/2), a = b + d; verified for |a|, |b| <= 20; used for lossless integer wavelet coding", var: "x" }; }
+$fn: r_128_d() -> WhtText { $ret WhtText { kind: 7, text: "2..128 on random integer vectors (Reitboeck and Brody)", var: "x" }; }
+$fn: r_129_d() -> WhtText { $ret WhtText { kind: 7, text: "x[n XOR a] and under sign flip of x, but not under the cyclic shift (verified)", var: "x" }; }
+$fn: r_130_d() -> WhtText { $ret WhtText { kind: 7, text: "(1/sqrt(2))*M_(2N)*diag(S_N, S_N) where M_(2N) has rows (1, 0 | 1, 0), (a, b, 0 | -a, b, 0), (0, I_(N-2) | 0, I_(N-2)), (0, 1, 0 | 0, -1, 0), (-b, a, 0 | b, a, 0), (0, I_(N-2) | 0, -I_(N-2)) in blocks of width N, and a_(2N) = sqrt(3*N**2/(4*N**2-1)), b_(2N) = sqrt((N**2-1)/(4*N**2-1)), a**2 + b**2 = 1", var: "x" }; }
+$fn: r_131_d() -> WhtText { $ret WhtText { kind: 7, text: "2/sqrt(5), b_4 = 1/sqrt(5); a_(2N) -> sqrt(3)/2 and b_(2N) -> 1/2 as N -> inf", var: "x" }; }
+$fn: r_132_d() -> WhtText { $ret WhtText { kind: 7, text: "exp(2*pi*i*(k_0*x_0 + ... + k_(m-1)*x_(m-1))/p) for k, x with p-ary digits; p = 2 gives (-1)**<k,x>", var: "x" }; }
+$fn: r_133_d() -> WhtText { $ret WhtText { kind: 7, text: "F_p kron ... kron F_p (m factors) with F_p[a][b] = exp(2*pi*i*a*b/p), unitary after division by sqrt(p**m); verified for p = 3, 4, 5 and m = 2", var: "x" }; }
+$fn: r_134_d() -> WhtText { $ret WhtText { kind: 7, text: "3 let w = exp(2*pi*i/3); F_3 = [[1, 1, 1], [1, w, w**2], [1, w**2, w]]", var: "x" }; }
+$fn: r_135_d() -> WhtText { $ret WhtText { kind: 7, text: "sum_(n in Z_p**m) x[n]*exp(-2*pi*i*<k,n>/p) with the DFT sign convention; the inverse is the same sum with the conjugate kernel divided by p**m", var: "x" }; }
+$fn: r_136_d() -> WhtText { $ret WhtText { kind: 7, text: "2 it reduces to the multiplication-free FWHT", var: "x" }; }
+$fn: r_137_d() -> WhtText { $ret WhtText { kind: 7, text: "sum_(i=0..r) C(m,i), minimum distance 2**(m-r), notation [2**m, k, 2**(m-r)]", var: "x" }; }
+$fn: r_138_d() -> WhtText { $ret WhtText { kind: 7, text: "[8,4,4] is the self-dual extended Hamming code", var: "x" }; }
+$fn: r_139_d() -> WhtText { $ret WhtText { kind: 7, text: "{(u, u+v) : u in RM(r,m-1), v in RM(r-1,m-1)}; verified for (r,m) = (1,3), (2,4), (1,4), (2,3)", var: "r" }; }
+$fn: r_140_d() -> WhtText { $ret WhtText { kind: 7, text: "2**r*prod_(i=0..m-r-1)(2**(m-i) - 1)/(2**(m-r-i) - 1) = 2**r * [m choose m-r]_2 (Gaussian binomial); verified against enumeration for seven small codes", var: "r" }; }
+$fn: r_141_d() -> WhtText { $ret WhtText { kind: 7, text: "2**(m+1) - 2 for RM(1,m) (all nonconstant affine functions)", var: "x" }; }
+$fn: r_142_d() -> WhtText { $ret WhtText { kind: 7, text: "6 + 4 + 1 = 11, n = 16, distance 4; the message 1 1010 010101 encodes the polynomial 1 + Z_1 + Z_3 + Z_1*Z_3 + Z_2*Z_3 + Z_3*Z_4 (Wikipedia)", var: "k" }; }
+$fn: r_143_d() -> WhtText { $ret WhtText { kind: 7, text: "H_N*r by the FWHT, choose a* = argmax_a |X[a]|, decode to the affine function a*.x + c with c = 0 if X[a*] > 0 and c = 1 otherwise", var: "x" }; }
+$fn: r_144_d() -> WhtText { $ret WhtText { kind: 7, text: "N - 2*d(r, a.x) is the correlation of r with the codeword a.x, so the largest |X[a]| selects the nearest codeword or its complement; the rule is ML over the AWGN channel when r holds soft values", var: "x" }; }
+$fn: r_145_d() -> WhtText { $ret WhtText { kind: 7, text: "m*2**m additions against 2*N**2 operations for correlating with all 2N codewords", var: "x" }; }
+$fn: r_146_d() -> WhtText { $ret WhtText { kind: 7, text: "2**(m-2) - 1 correctable errors; the WHT decoder corrects every pattern of at most t errors (exhaustively verified for m = 3 and m = 4 over 54 and 7667 test patterns)", var: "x" }; }
+$fn: r_147_d() -> WhtText { $ret WhtText { kind: 7, text: "1, m = 3 -> 2, m = 4 -> 6 (all verified by exhaustive search over all functions)", var: "x" }; }
+$fn: r_148_d() -> WhtText { $ret WhtText { kind: 7, text: "5 (Berlekamp and Welch 1972), 28 for m = 6 and 120 for m = 8 (bent functions give 2**(m-1) - 2**(m/2-1) for even m), 56 for m = 7 (Hou 1996); from memory", var: "x" }; }
+$fn: r_149_d() -> WhtText { $ret WhtText { kind: 7, text: "{+-1} (verified exactly at n = 4)", var: "x" }; }
+$fn: r_150_d() -> WhtText { $ret WhtText { kind: 7, text: "1 - delta where delta is the distance to the nearest linear function, so the rejection probability is at least delta", var: "x" }; }
+$fn: r_151_d() -> WhtText { $ret WhtText { kind: 7, text: "2d the bound A(n,d) <= 4d, i.e. 2n codewords, is attained iff a Hadamard matrix of order n exists (Levenshtein); the rows and complements of H_12 give 24 words of length 12 with minimum distance 6 (verified)", var: "x" }; }
+$fn: r_152_d() -> WhtText { $ret WhtText { kind: 7, text: "2n for all w, hence each |A(w)|**2 <= 2n (from the autocorrelation condition)", var: "w" }; }
+$fn: r_153_d() -> WhtText { $ret WhtText { kind: 7, text: "(-1)**(sum_(i=1..m-1) x_(pi(i))*x_(pi(i+1))) and b(x) = a(x)*(-1)**(x_(pi(1))) form a Golay pair of length 2**m (verified for all permutations of m = 2, 3 and the first 20 of m = 4, 5)", var: "x" }; }
+$fn: r_155_d() -> WhtText { $ret WhtText { kind: 7, text: "64 gives about 18.06 dB", var: "x" }; }
+$fn: r_156_d() -> WhtText { $ret WhtText { kind: 7, text: "GF(2), given by its truth table of length N = 2**n; there are 2**(2**n) of them (2, 4, 16, 256, 65536, 4294967296 for n = 0..5)", var: "x" }; }
+$fn: r_157_d() -> WhtText { $ret WhtText { kind: 7, text: "sum_(x in GF(2)**n) (-1)**(f(x) + a.x) = WHT of the sign vector (-1)**f; it takes integer values in [-2**n, 2**n]", var: "x" }; }
+$fn: r_158_d() -> WhtText { $ret WhtText { kind: 7, text: "2**n - 2*d(f, l_a) with l_a(x) = a.x and d the Hamming distance; equivalently W_f(a) = |S_0(a)| - |S_1(a)| with S_0(a) = {x : f(x) = a.x}", var: "x" }; }
+$fn: r_159_d() -> WhtText { $ret WhtText { kind: 7, text: "+2**n iff f = a.x (linear) and -2**n iff f = a.x + 1 (affine complement)", var: "x" }; }
+$fn: r_160_d() -> WhtText { $ret WhtText { kind: 7, text: "W_f(a)/2**n are the coefficients of the +-1 valued function (-1)**f in the character basis; f_hat(0) = 1 - 2*wt(f)/2**n = E[(-1)**f]", var: "x" }; }
+$fn: r_163_d() -> WhtText { $ret WhtText { kind: 7, text: "2**(2n) (verified for all functions of n = 2, 3, 4)", var: "x" }; }
+$fn: r_164_d() -> WhtText { $ret WhtText { kind: 7, text: "2**n * sum_b r_f(b)**2 with r_f the autocorrelation; equivalently sum_b r_f(b)**2 = 2**(-n)*sum_a W_f(a)**4 (verified)", var: "x" }; }
+$fn: r_165_d() -> WhtText { $ret WhtText { kind: 7, text: "2**(-n)*sum_a W_f(a)*(-1)**(a.x)", var: "x" }; }
+$fn: r_166_d() -> WhtText { $ret WhtText { kind: 7, text: "H_N*(-1)**f with H_N the natural-ordered Walsh matrix (Wikipedia, bent function)", var: "x" }; }
+$fn: r_167_d() -> WhtText { $ret WhtText { kind: 7, text: "2**n - 2*d(f, l_a) is even; its residue modulo 4 equals 2**n - 2*wt(f + l_a) mod 4", var: "x" }; }
+$fn: r_168_d() -> WhtText { $ret WhtText { kind: 7, text: "2, 3, 4 (a Boolean function of degree d is a codeword of RM(d,n))", var: "x" }; }
+$fn: r_170_d() -> WhtText { $ret WhtText { kind: 7, text: "min over affine functions g of d(f, g) = 2**(n-1) - (1/2)*max_a |W_f(a)|", var: "x" }; }
+$fn: r_171_d() -> WhtText { $ret WhtText { kind: 7, text: "3 (verified) and 2**(n-1) - 2**((n-1)/2) for n = 5 and 7 (12 and 56, attained by quadratic functions, from memory), and it exceeds that value for n >= 15 (Patterson-Wiedemann 1983, 16276 for n = 15, from memory)", var: "x" }; }
+$fn: r_172_d() -> WhtText { $ret WhtText { kind: 7, text: "0, n = 2 -> 1, n = 3 -> 2, n = 4 -> 6", var: "x" }; }
+$fn: r_173_d() -> WhtText { $ret WhtText { kind: 7, text: "GF(2) whose Walsh transform has constant absolute value |W_f(a)| = 2**(n/2) for all a (Rothaus, defined in the 1960s, published in 1976; Eliseev and Stepchenkov studied them in the USSR in 1962 as minimal functions)", var: "x" }; }
+$fn: r_174_d() -> WhtText { $ret WhtText { kind: 7, text: "2**(n/2)*(-1)**(g(a)) for a unique Boolean function g, the dual g = f~, which is again bent with dual f", var: "x" }; }
+$fn: r_175_d() -> WhtText { $ret WhtText { kind: 7, text: "2**(n-1) +- 2**(n/2 - 1); a bent function is therefore never balanced", var: "x" }; }
+$fn: r_176_d() -> WhtText { $ret WhtText { kind: 7, text: "2**(n-1) - 2**(n/2 - 1), the maximum possible (6 for n = 4, 28 for n = 6, 120 for n = 8)", var: "x" }; }
+$fn: r_177_d() -> WhtText { $ret WhtText { kind: 7, text: "x.y over GF(2)**m x GF(2)**m is bent", var: "x" }; }
+$fn: r_178_d() -> WhtText { $ret WhtText { kind: 7, text: "2, 896 for n = 4, 5425430528 for n = 6, 99270589265934370305785861242880 for n = 8", var: "x" }; }
+$fn: r_179_d() -> WhtText { $ret WhtText { kind: 7, text: "7/512 of the functions of 4 variables are bent (about 1.37 percent), and 5425430528/2**64 is about 2.9e-10 for 6 variables", var: "x" }; }
+$fn: r_180_d() -> WhtText { $ret WhtText { kind: 7, text: "x.pi(y) + g(y) with x, y in GF(2)**(n/2), pi a permutation of GF(2)**(n/2) and g arbitrary is bent; verified for ten random pairs at n = 6 (degree at most 3)", var: "x" }; }
+$fn: r_181_d() -> WhtText { $ret WhtText { kind: 7, text: "f and f~ = f + 1; for x_1*x_2 + x_3*x_4 the dual equals the function itself", var: "x" }; }
+$fn: r_182_d() -> WhtText { $ret WhtText { kind: 7, text: "f1*f2 + f1*f3 + f2*f3 + (f1+f2)*y1 + (f1+f3)*y2 + y1*y2 is bent on n+2 variables (verified for 200 random admissible triples of 4-variable bent functions)", var: "x" }; }
+$fn: r_183_d() -> WhtText { $ret WhtText { kind: 7, text: "Z_m with |sum_x exp(2*pi*i*(f(x) - a.x)/m)| = m**(n/2) for all a; perfectly nonlinear functions Z_m**n -> Z_m are generalised bent and the converse holds for prime m", var: "x" }; }
+$fn: r_184_d() -> WhtText { $ret WhtText { kind: 7, text: "n, one nonzero coefficient of size 2**n", var: "s" }; }
+$fn: r_185_d() -> WhtText { $ret WhtText { kind: 7, text: "2 (amplitude 2**((n+2)/2)); for n odd, s = 1 (amplitude 2**((n+1)/2)), so the Walsh values lie in {0, +-2**((n+1)/2)}", var: "x" }; }
+$fn: r_186_d() -> WhtText { $ret WhtText { kind: 7, text: "3 has 112 plateaued functions with amplitude 4 (s = 1) and 16 affine; n = 4 has 896 bent, 1120 with amplitude 8 (s = 2) and 32 affine", var: "n" }; }
+$fn: r_188_d() -> WhtText { $ret WhtText { kind: 7, text: "0 for all a with 0 <= wt(a) <= m", var: "x" }; }
+$fn: r_189_d() -> WhtText { $ret WhtText { kind: 7, text: "XOR over u in GF(2)**n of a_u * prod_(i in supp u) x_i; the coefficient vector a is the ANF", var: "x" }; }
+$fn: r_190_d() -> WhtText { $ret WhtText { kind: 7, text: "XOR over x <= u of f(x) (sum over subsets of supp u); the transform matrix is the n-fold Kronecker power of [[1,0],[1,1]] over GF(2)", var: "x" }; }
+$fn: r_191_d() -> WhtText { $ret WhtText { kind: 7, text: "max wt(u) over u with a_u = 1; the zero function has degree -inf (taken as -1 here), constants have degree 0", var: "x" }; }
+$fn: r_192_d() -> WhtText { $ret WhtText { kind: 7, text: "sum_x (-1)**(f(x) + f(x + a)); r_f(0) = 2**n", var: "x" }; }
+$fn: r_193_d() -> WhtText { $ret WhtText { kind: 7, text: "sum_a r_f(a)*(-1)**(a.w), i.e. the WHT of the autocorrelation is the squared spectrum (verified for all functions of n = 2, 3 and a sample at n = 4)", var: "w" }; }
+$fn: r_195_d() -> WhtText { $ret WhtText { kind: 7, text: "sum_a r_f(a)**2 = 2**(-n)*sum_w W_f(w)**4 >= 2**(2n), with equality iff f is bent (r_f(a) = 0 for a != 0)", var: "x" }; }
+$fn: r_196_d() -> WhtText { $ret WhtText { kind: 7, text: "max over a != 0 of |r_f(a)|; it is 0 iff f is bent", var: "x" }; }
+$fn: r_197_d() -> WhtText { $ret WhtText { kind: 7, text: "0 for all a with 1 <= wt(a) <= l; bent functions satisfy PC(n)", var: "x" }; }
+$fn: r_198_d() -> WhtText { $ret WhtText { kind: 7, text: "2**n is a linear structure (f(x) + f(x+a) constant); bent functions have none", var: "x" }; }
+$fn: r_199_d() -> WhtText { $ret WhtText { kind: 7, text: "2**(-n)*WHT(W_f**2), costing two FWHTs, O(n*2**n), instead of O(4**n) directly", var: "x" }; }
+$fn: r_200_d() -> WhtText { $ret WhtText { kind: 7, text: "f(A x + b) + c.x + d; this preserves nonlinearity, the multiset of |W_f| and the degree (for degree at least 2)", var: "x" }; }
+$fn: r_201_d() -> WhtText { $ret WhtText { kind: 7, text: "3, 4 they coincide with the numbers of distinct absolute spectra found by enumeration", var: "x" }; }
+$fn: r_202_d() -> WhtText { $ret WhtText { kind: 7, text: "g(wt(x)) is given by Krawtchouk polynomials, W_f(a) = sum_w (-1)**g(w)*K_w(wt(a)), constant on Hamming-weight shells of a", var: "x" }; }
+$fn: r_203_d() -> WhtText { $ret WhtText { kind: 7, text: "GF(2)**m: W_F(a,b) = sum_x (-1)**(b.F(x) + a.x), b != 0; the component functions are b.F", var: "n" }; }
+$fn: r_204_d() -> WhtText { $ret WhtText { kind: 7, text: "2**(n-1) - (1/2)*max over a, b != 0 of |W_F(a,b)|", var: "x" }; }
+$fn: r_205_d() -> WhtText { $ret WhtText { kind: 7, text: "n, nl(F) <= 2**(n-1) - 2**((n-1)/2), attained exactly by almost bent (AB) functions for odd n", var: "x" }; }
+$fn: r_206_d() -> WhtText { $ret WhtText { kind: 7, text: "8 (the AES S-box core, poly 0x11b) every one of the 255 component functions has nonlinearity 112 = 2**7 - 2**4 and the differential uniformity is 4 (verified)", var: "x" }; }
+$fn: r_207_d() -> WhtText { $ret WhtText { kind: 7, text: "GF(2)**m is bent iff all components b.F, b != 0, are bent; this needs m <= n/2 and n even (Nyberg)", var: "x" }; }
+$fn: r_208_d() -> WhtText { $ret WhtText { kind: 7, text: "R is uniquely f(x) = sum_(S subset [n]) f_hat(S)*chi_S(x) with chi_S(x) = prod_(i in S) x_i, a multilinear polynomial", var: "x" }; }
+$fn: r_209_d() -> WhtText { $ret WhtText { kind: 7, text: "<f, chi_S> = E[f(x)*chi_S(x)] under the uniform measure; f_hat(empty) = E[f]", var: "x" }; }
+$fn: r_210_d() -> WhtText { $ret WhtText { kind: 7, text: "(-1)**(b_i) the coefficient vector is the natural-order WHT of the truth table divided by 2**n", var: "x" }; }
+$fn: r_211_d() -> WhtText { $ret WhtText { kind: 7, text: "sum_S f_hat(S)**2; for Boolean f: {-1,1}**n -> {-1,1} the sum equals 1", var: "x" }; }
+$fn: r_212_d() -> WhtText { $ret WhtText { kind: 7, text: "sum_S f_hat(S)*g_hat(S)", var: "x" }; }
+$fn: r_213_d() -> WhtText { $ret WhtText { kind: 7, text: "sum_(S != empty) f_hat(S)**2", var: "x" }; }
+$fn: r_214_d() -> WhtText { $ret WhtText { kind: 7, text: "max{|S| : f_hat(S) != 0}; the level-d part f**(=d) = sum_(|S| = d) f_hat(S)*chi_S and the weight W**d[f] = sum_(|S| = d) f_hat(S)**2", var: "x" }; }
+$fn: r_215_d() -> WhtText { $ret WhtText { kind: 7, text: "E_y[f(y)*g(x*y)] has coefficients f_hat(S)*g_hat(S) (the group is the product group {-1,1}**n)", var: "x" }; }
+$fn: r_216_d() -> WhtText { $ret WhtText { kind: 7, text: "(x_1 + x_2 + x_3)/2 - x_1*x_2*x_3/2 (spectrum 4, 4, 4, -4 over 8 on the singletons and the triple, verified)", var: "x" }; }
+$fn: r_217_d() -> WhtText { $ret WhtText { kind: 7, text: "sum_S f_hat(S)**2*log2(1/f_hat(S)**2) is the spectral entropy of a Boolean function", var: "x" }; }
+$fn: r_218_d() -> WhtText { $ret WhtText { kind: 7, text: "E[((f(x) - f(x**(+i)))/2)**2] = sum_(S contains i) f_hat(S)**2, where x**(+i) flips coordinate i; for Boolean f it equals Pr[f(x) != f(x**(+i))]", var: "x" }; }
+$fn: r_219_d() -> WhtText { $ret WhtText { kind: 7, text: "sum_i Inf_i[f] = sum_S |S|*f_hat(S)**2 (verified exactly for sampled 4-variable functions)", var: "x" }; }
+$fn: r_220_d() -> WhtText { $ret WhtText { kind: 7, text: "{0,1} with Pr[f = 1] = alpha, I[f] >= 2*alpha*log2(1/alpha); equality for subcubes (verified on all sampled 4-variable functions)", var: "x" }; }
+$fn: r_221_d() -> WhtText { $ret WhtText { kind: 7, text: "1 for every i, so I = n, the maximum; total influence of a dictator is 1", var: "x" }; }
+$fn: r_222_d() -> WhtText { $ret WhtText { kind: 7, text: "C(n-1, (n-1)/2)/2**(n-1) for odd n (1/2, 3/8, 5/16, 35/128, 63/256 for n = 3, 5, 7, 9, 11; verified by exhaustive count), so I[Maj_n] is asymptotically sqrt(2*n/pi)", var: "x" }; }
+$fn: r_223_d() -> WhtText { $ret WhtText { kind: 7, text: "n*(C(n-1,(n-1)/2)/2**(n-1))**2 = 3/4, 0.7031, 0.6836, 0.6729, 0.6662 for n = 3..11, converging to 2/pi = 0.6366", var: "x" }; }
+$fn: r_224_d() -> WhtText { $ret WhtText { kind: 7, text: "2**(1-n) for each i; total influence n*2**(1-n)", var: "x" }; }
+$fn: r_225_d() -> WhtText { $ret WhtText { kind: 7, text: "number of coordinates whose flip changes f(x); s(f) = max_x s(f,x), and I[f] = E_x s(f,x)", var: "x" }; }
+$fn: r_226_d() -> WhtText { $ret WhtText { kind: 7, text: "<f, L f> with L the (normalised) Laplacian of the Hamming graph", var: "x" }; }
+$fn: r_227_d() -> WhtText { $ret WhtText { kind: 7, text: "rho independently per coordinate (y_i = x_i with probability (1+rho)/2)", var: "x" }; }
+$fn: r_228_d() -> WhtText { $ret WhtText { kind: 7, text: "E_(y ~ N_rho(x))[f(y)] = sum_S rho**|S|*f_hat(S)*chi_S(x)", var: "x" }; }
+$fn: r_229_d() -> WhtText { $ret WhtText { kind: 7, text: "E[f(x)*f(y)] = <f, T_rho f> = sum_S rho**|S|*f_hat(S)**2", var: "x" }; }
+$fn: r_230_d() -> WhtText { $ret WhtText { kind: 7, text: "1/2 - (1/2)*Stab_(1-2*delta)[f], the probability that f changes when each input bit is flipped independently with probability delta", var: "x" }; }
+$fn: r_231_d() -> WhtText { $ret WhtText { kind: 7, text: "rho**n; of a dictator Stab_rho = rho", var: "x" }; }
+$fn: r_232_d() -> WhtText { $ret WhtText { kind: 7, text: "(2/pi)*arcsin(rho) and NS_delta[Maj_n] -> (1/pi)*arccos(1 - 2*delta) as n -> inf through odd values; at n = 11 the exact values are 0.1685, 0.351, 0.7836 for rho = 0.25, 0.5, 0.9 against the limits 0.1609, 0.3333, 0.7129", var: "x" }; }
+$fn: r_233_d() -> WhtText { $ret WhtText { kind: 7, text: "min over theta in (0,pi) of 2*theta/(pi*(1 - cos(theta))) = 0.878567 at theta = 2.3311 (minimum found numerically); Majority is Stablest implies, under the Unique Games Conjecture, that this ratio is optimal for Max-Cut (Khot, Kindler, Mossel, O'Donnell; from memory)", var: "x" }; }
+$fn: r_234_d() -> WhtText { $ret WhtText { kind: 7, text: "exp(-t*L) with rho = e**(-t) for the continuous-time chain flipping each bit at rate 1", var: "x" }; }
+$fn: r_235_d() -> WhtText { $ret WhtText { kind: 7, text: "4 the bound is 3**(d/2) (checked for random degree-2 functions at n = 4, worst ratio 1.59 below 3)", var: "x" }; }
+$fn: r_236_d() -> WhtText { $ret WhtText { kind: 7, text: "2*<f, L f>; verified on 2000 random functions at n = 4 (worst ratio Ent/(2*I) = 0.487)", var: "x" }; }
+$fn: r_237_d() -> WhtText { $ret WhtText { kind: 7, text: "{0,1} with mean alpha <= 1/2 and d <= 2*ln(1/alpha), the weight on levels at most d is at most (2*e/d*ln(1/alpha))**d*alpha**2 (O'Donnell; from memory)", var: "x" }; }
+$fn: r_238_d() -> WhtText { $ret WhtText { kind: 7, text: "{-1,1} there is a coordinate i with Inf_i[f] >= c*Var[f]*log(n)/n for an absolute constant c > 0", var: "x" }; }
+$fn: r_239_d() -> WhtText { $ret WhtText { kind: 7, text: "((N+1)/4)*(I + J) (verified for N = 3, 7, 11, 19 from Paley I)", var: "x" }; }
+$fn: r_240_d() -> WhtText { $ret WhtText { kind: 7, text: "(2/(N+1))*(2*S**T - J) (verified exactly)", var: "x" }; }
+$fn: r_241_d() -> WhtText { $ret WhtText { kind: 7, text: "S*x + e, e white with variance sigma**2, each estimated channel has variance 4*N*sigma**2/(N+1)**2 (3/4, 7/16, 11/36, 19/100 times sigma**2 for N = 3, 7, 11, 19, verified exactly)", var: "x" }; }
+$fn: r_242_d() -> WhtText { $ret WhtText { kind: 7, text: "sqrt(n/l)*R*H*D, an l x n matrix with D a diagonal matrix of independent random signs, H the Walsh-Hadamard matrix scaled by n**(-1/2) (orthogonal) and R a random restriction to l coordinates chosen uniformly; n = 2**p", var: "x" }; }
+$fn: r_243_d() -> WhtText { $ret WhtText { kind: 7, text: "|x|**2 for every fixed x; simulated average ratio 1.006 over 4000 draws at n = 256, l = 32", var: "x" }; }
+$fn: r_244_d() -> WhtText { $ret WhtText { kind: 7, text: "512, k = 4, l = 200 the extreme singular values of Phi*V were 0.883 and 1.072 in one draw (the theorem's explicit l bound exceeds n at this size and is vacuous)", var: "x" }; }
+$fn: r_245_d() -> WhtText { $ret WhtText { kind: 7, text: "(1/sqrt(2))*[[1,1],[1,-1]], Hermitian and unitary with H**2 = I; H|0> = |+>, H|1> = |->", var: "x" }; }
+$fn: r_246_d() -> WhtText { $ret WhtText { kind: 7, text: "Z, H*Z*H = X, H*Y*H = -Y", var: "x" }; }
+$fn: r_247_d() -> WhtText { $ret WhtText { kind: 7, text: "2**(-n/2)*sum_y (-1)**(x.y)|y>, the unitary form of the WHT", var: "x" }; }
+$fn: r_248_d() -> WhtText { $ret WhtText { kind: 7, text: "{0,1} promised constant or balanced; one query to the phase oracle and a final H**(kron n) give amplitude 2**(-n)*sum_x (-1)**f(x) on |0**n>, which equals +-1 for constant f and 0 for balanced f (verified exactly at n = 4)", var: "x" }; }
+$fn: r_249_d() -> WhtText { $ret WhtText { kind: 7, text: "s.x one query and H**(kron n) before and after return |s> with probability 1 (verified exactly at n = 4 for s = 1011); classically n queries are needed", var: "x" }; }
+$fn: r_250_d() -> WhtText { $ret WhtText { kind: 7, text: "f(x XOR s); after the Hadamard sampling step the measured y is uniform on {y : y.s = 0} (2**(n-1) values, probability 2/2**n each, verified exactly at n = 4); O(n) rounds give s by linear algebra over GF(2)", var: "x" }; }
+$fn: r_251_d() -> WhtText { $ret WhtText { kind: 7, text: "2|u><u| - I with |u> the uniform state (verified exactly for n = 3)", var: "x" }; }
+$fn: r_252_d() -> WhtText { $ret WhtText { kind: 7, text: "i XOR (i >> 1); inverse by prefix XOR in log2(w) shift-XOR steps for w-bit words (verified for 14 bits)", var: "x" }; }
+$fn: r_253_d() -> WhtText { $ret WhtText { kind: 7, text: "6 pack the truth table in a 64-bit word f and precompute the 64 masks L_a of the linear functions a.x; then W_f(a) = 64 - 2*popcount(f XOR L_a) (verified for 50 random words)", var: "x" }; }
+$fn: r_254_d() -> WhtText { $ret WhtText { kind: 7, text: "(((a AND 0x7f7f7f7f7f7f7f7f) + (b AND 0x7f7f7f7f7f7f7f7f)) XOR ((a XOR b) AND 0x8080808080808080)) adds all lanes modulo 256 without carry across lanes (verified on 1000 random pairs)", var: "x" }; }
+$fn: r_255_d() -> WhtText { $ret WhtText { kind: 7, text: "2**a*h the transform is a sequence of a radix-2 passes and one dense h x h kernel pass with h*(h-1) additions per block (1344 additions for N = 96 against 9120 naive, verified)", var: "x" }; }
+$fn: r_256_d() -> WhtText { $ret WhtText { kind: 7, text: "2**m samples are available and the spectrum is not known to be sparse, the in-place FWHT at N*log2(N) additions is the baseline every other method below must beat", var: "x" }; }
+$fn: r_257_d() -> WhtText { $ret WhtText { kind: 7, text: "G_0(c)*(-1)**(a_i), so the n sign comparisons reveal all bits of the frequency a and the ratio G_0 gives its value, using (n+1)*2**b samples per hash stage", var: "x" }; }
+$fn: r_258_d() -> WhtText { $ret WhtText { kind: 7, text: "12, K = 6 random nonzero integer coefficients, 16 bins, 3 stages, (n+1)*16*3 = 624 samples against N = 4096: exact recovery in 199 of 200 random instances", var: "n" }; }
+$fn: r_259_d() -> WhtText { $ret WhtText { kind: 7, text: "E_(x in {0,1}**(n-k), y, z in {0,1}**k)[f(y,x)*f(z,x)*(-1)**(alpha.(y XOR z))]", var: "x" }; }
+$fn: r_260_d() -> WhtText { $ret WhtText { kind: 7, text: "L*sign(f_hat(S))*chi_S; then E g = f and E||g - f||_2**2 = L**2 - ||f||_2**2", var: "x" }; }
+$fn: r_261_d() -> WhtText { $ret WhtText { kind: 7, text: "O(k*log k) preserves a k-dimensional subspace with constants 0.40 and 1.48 (Tropp, Part 9)", var: "x" }; }
+$fn: r_262_d() -> WhtText { $ret WhtText { kind: 7, text: "2**a*h with a dense Hadamard kernel H_h from a Paley or Williamson matrix, apply a radix-2 stages and one dense kernel pass, N*(a + h - 1) additions; verified for H_8 kron H_12 (order 96, 1344 additions)", var: "x" }; }
+$fn: r_263_d() -> WhtText { $ret WhtText { kind: 7, text: "3, 5, 7 this finds 1728, 120000, 5378240 ordered Goethals-Seidel quadruples with circulant blocks, each giving a verified Hadamard matrix", var: "x" }; }
+$fn: r_264_d() -> WhtText { $ret WhtText { kind: 7, text: "2**(n/2) and R = 3 or similar; the cost is zero exactly when f is bent", var: "x" }; }
+$fn: r_265_d() -> WhtText { $ret WhtText { kind: 7, text: "6 and for the recursion from 4 to 6 variables", var: "x" }; }
+$fn: r_266_d() -> WhtText { $ret WhtText { kind: 7, text: "6 (5425430528 bent) and n = 8 (99270589265934370305785861242880 bent, OEIS A004491) are obtained by classification under the affine group, not enumeration", var: "n" }; }
+$fn: r_267_d() -> WhtText { $ret WhtText { kind: 7, text: "sum x[n] and sum_k X[k] = N*x[0] each cost O(N) and catch single-output faults without a second transform; for integer data every X[k] must have the parity of X[0]", var: "x" }; }
+$fn: r_268_d() -> WhtText { $ret WhtText { kind: 7, text: "n*I over the integers is a proof; for very large n the randomised sign-vector test above reduces the cost to O(n**2) at the price of one-sided error", var: "x" }; }
+$fn: r_269_d() -> WhtText { $ret WhtText { kind: 7, text: "A*F with A the m x N submatrix of H_N, by orthogonal matching pursuit or l1 minimisation; the columns of A have equal norm sqrt(m) and mutual coherence at most the largest off-diagonal correlation of random sign patterns, of order sqrt(log N / m)", var: "x" }; }
+$fn: r_270_d() -> WhtText { $ret WhtText { kind: 7, text: "x + e with e white of variance sigma**2, transform with the orthonormal WHT, zero coefficients below sigma*sqrt(2*ln N) and invert; orthogonality keeps the noise white so the Donoho-Johnstone risk bound applies (from memory)", var: "x" }; }
+$fn: r_271_d() -> WhtText { $ret WhtText { kind: 7, text: "2**n is found from the autocorrelation r_f = 2**(-n)*WHT(W_f**2) in two FWHTs, a cheaper test than scanning all a with 2**n evaluations each", var: "x" }; }
+
+$export: $all;

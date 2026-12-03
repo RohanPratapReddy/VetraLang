@@ -1,0 +1,36 @@
+$lang: 6;
+# ============================================================================
+# t (discrete/transformations/dwt)
+# ============================================================================
+$enum: DwtKind : uint8 {
+    Fn <- 0,
+    Callable <- 1,
+    Piecewise <- 2,
+    Pipeline <- 3,
+    Sym <- 7,
+    Desc <- 8
+}
+
+$struct: DwtText {
+    uint8 kind;
+    str   text;
+    str   var;
+}
+
+$struct: DwtPipe {
+    $list[$fn(float64) -> float64] stages;
+}
+
+$impl: DwtPipe {
+    $mtd: run(x: float64) -> float64 {
+        $var: float64 v <- x;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.stages.len()) { v <- $cslf.stages[i](v); i <- i + 1; }
+        $ret v;
+    }
+}
+
+$fn: dwt_nf(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 0.0; }
+$fn: dwt_nt() -> DwtText { $ret DwtText { kind: 8, text: "", var: "x" }; }
+
+$export: $all;

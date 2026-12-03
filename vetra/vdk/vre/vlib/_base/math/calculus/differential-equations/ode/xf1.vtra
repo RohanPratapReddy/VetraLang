@@ -1,0 +1,538 @@
+$lang: 6;
+# ============================================================================
+# xf1 (calculus/differential-equations/ode)
+# ============================================================================
+$import: ./t::{ OdeText, OdePipe };
+$import: ./bd;
+$import: ../../../../../stdlib/math/core;
+
+$fn: x_458_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret p[0]; }
+$fn: x_508_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[1] - p[0]); }
+$fn: x_519_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] / p[1]); }
+$fn: x_532_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - p[1]); }
+$fn: x_1_f() -> OdeText { $ret OdeText { kind: 7, text: "Separable dy/dx = g(x)*h(y)", var: "x" }; }
+$fn: x_2_f() -> OdeText { $ret OdeText { kind: 7, text: "First-order linear y' + P(x)*y = Q(x)", var: "x" }; }
+$fn: x_3_f() -> OdeText { $ret OdeText { kind: 7, text: "Homogeneous (degree 0) y' = F(y / x)", var: "x" }; }
+$fn: x_4_f() -> OdeText { $ret OdeText { kind: 7, text: "Bernoulli y' + P(x)*y = Q(x)*y**n (n != 0, 1)", var: "x" }; }
+$fn: x_5_f() -> OdeText { $ret OdeText { kind: 7, text: "Riccati y' = q_0(x) + q_1(x)*y + q_2(x)*y**2", var: "x" }; }
+$fn: x_6_f() -> OdeText { $ret OdeText { kind: 7, text: "Exact M(x,y)dx + N(x,y)dy = 0", var: "x" }; }
+$fn: x_7_f() -> OdeText { $ret OdeText { kind: 7, text: "Clairaut y = x*y' + f(y')", var: "x" }; }
+$fn: x_8_f() -> OdeText { $ret OdeText { kind: 7, text: "Lagrange / d'Alembert y = x*f(y') + g(y')", var: "x" }; }
+$fn: x_9_f() -> OdeText { $ret OdeText { kind: 7, text: "Non-Lipschitz Peano ODE y' = 3*y**(2/3), y(0) = 0", var: "x" }; }
+$fn: x_10_f() -> OdeText { $ret OdeText { kind: 7, text: "Abel ODE (1st kind) y' = f_3*y**3 + f_2*y**2 + f_1*y + f_0", var: "x" }; }
+$fn: x_11_f() -> OdeText { $ret OdeText { kind: 7, text: "Constant-coeff a*y'' + b*y' + c*y = 0 (D = b**2 - 4*a*c)", var: "x" }; }
+$fn: x_12_f() -> OdeText { $ret OdeText { kind: 7, text: "Driven oscillator y'' + 2*zeta*w_0*y' + w_0**2*y = F_0*cos(w*t)", var: "x" }; }
+$fn: x_13_f() -> OdeText { $ret OdeText { kind: 7, text: "Cauchy-Euler x**2*y'' + a*x*y' + b*y = 0", var: "x" }; }
+$fn: x_14_f() -> OdeText { $ret OdeText { kind: 7, text: "Missing y: F(x, y', y'') = 0", var: "x" }; }
+$fn: x_15_f() -> OdeText { $ret OdeText { kind: 7, text: "Autonomous missing x: F(y, y', y'') = 0", var: "x" }; }
+$fn: x_16_f() -> OdeText { $ret OdeText { kind: 7, text: "n-th order constant-coeff P(D)y = 0", var: "x" }; }
+$fn: x_17_f() -> OdeText { $ret OdeText { kind: 7, text: "Bessel x**2*y'' + x*y' + (x**2 - nu**2)*y = 0", var: "x" }; }
+$fn: x_18_f() -> OdeText { $ret OdeText { kind: 7, text: "Modified Bessel x**2*y'' + x*y' - (x**2 + nu**2)*y = 0", var: "x" }; }
+$fn: x_19_f() -> OdeText { $ret OdeText { kind: 7, text: "Legendre (1 - x**2)*y'' - 2*x*y' + n*(n + 1)*y = 0", var: "x" }; }
+$fn: x_20_f() -> OdeText { $ret OdeText { kind: 7, text: "Hermite y'' - 2*x*y' + 2*n*y = 0", var: "x" }; }
+$fn: x_21_f() -> OdeText { $ret OdeText { kind: 7, text: "Laguerre x*y'' + (1 - x)*y' + n*y = 0", var: "x" }; }
+$fn: x_22_f() -> OdeText { $ret OdeText { kind: 7, text: "Chebyshev (1 - x**2)*y'' - x*y' + n**2*y = 0", var: "x" }; }
+$fn: x_23_f() -> OdeText { $ret OdeText { kind: 7, text: "Airy y'' - x*y = 0", var: "x" }; }
+$fn: x_24_f() -> OdeText { $ret OdeText { kind: 7, text: "Gauss Hypergeometric x*(1-x)*y'' + (c-(a+b+1)*x)*y' - a*b*y = 0", var: "x" }; }
+$fn: x_25_f() -> OdeText { $ret OdeText { kind: 7, text: "Kummer Confluent Hypergeometric x*y'' + (c - x)*y' - a*y = 0", var: "x" }; }
+$fn: x_26_f() -> OdeText { $ret OdeText { kind: 7, text: "Mathieu y'' + (a - 2*q*cos(2*x))*y = 0", var: "x" }; }
+$fn: x_27_f() -> OdeText { $ret OdeText { kind: 7, text: "Constant matrix system x' = A*x", var: "x" }; }
+$fn: x_28_f() -> OdeText { $ret OdeText { kind: 7, text: "Nonhomogeneous linear system x' = A(t)*x + g(t)", var: "x" }; }
+$fn: x_29_f() -> OdeText { $ret OdeText { kind: 7, text: "Floquet periodic system x' = A(t)*x (A(t+T) = A(t))", var: "x" }; }
+$fn: x_30_f() -> OdeText { $ret OdeText { kind: 7, text: "Logistic (Verhulst) y' = r*y*(1 - y/K)", var: "x" }; }
+$fn: x_31_f() -> OdeText { $ret OdeText { kind: 7, text: "Exact nonlinear pendulum theta'' + (g/L)*sin(theta) = 0", var: "x" }; }
+$fn: x_32_f() -> OdeText { $ret OdeText { kind: 7, text: "Duffing oscillator x'' + delta*x' + alpha*x + beta*x**3 = gamma*cos(w*t)", var: "x" }; }
+$fn: x_33_f() -> OdeText { $ret OdeText { kind: 7, text: "Van der Pol x'' - mu*(1 - x**2)*x' + x = 0", var: "x" }; }
+$fn: x_34_f() -> OdeText { $ret OdeText { kind: 7, text: "Lotka-Volterra x' = a*x - b*x*y, y' = d*x*y - c*y", var: "x" }; }
+$fn: x_35_f() -> OdeText { $ret OdeText { kind: 7, text: "Lorenz system x'=sigma*(y-x), y'=x*(rho-z)-y, z'=x*y-beta*z", var: "x" }; }
+$fn: x_36_f() -> OdeText { $ret OdeText { kind: 7, text: "Lane-Emden y'' + (2/x)*y' + y**n = 0, y(0)=1, y'(0)=0", var: "x" }; }
+$fn: x_37_f() -> OdeText { $ret OdeText { kind: 7, text: "Painleve I & II: y'' = 6*y**2 + t; y'' = 2*y**3 + t*y + alpha", var: "x" }; }
+$fn: x_38_f() -> OdeText { $ret OdeText { kind: 7, text: "Geometric Brownian Motion dS_t = mu*S_t dt + sigma*S_t dW_t", var: "x" }; }
+$fn: x_39_f() -> OdeText { $ret OdeText { kind: 7, text: "Ornstein-Uhlenbeck dX_t = -theta*(X_t - mu)*dt + sigma*dW_t", var: "x" }; }
+$fn: x_40_f() -> OdeText { $ret OdeText { kind: 7, text: "Fractional relaxation ^C D_t^alpha y + lambda*y = 0 (0<alpha<=1)", var: "x" }; }
+$fn: x_41_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = a*y (a constant)", var: "x" }; }
+$fn: x_42_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = a*y + b (a != 0)", var: "x" }; }
+$fn: x_43_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = f(x)", var: "x" }; }
+$fn: x_44_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = f(y) (autonomous)", var: "x" }; }
+$fn: x_45_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = x*y", var: "x" }; }
+$fn: x_46_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = -x/y", var: "x" }; }
+$fn: x_47_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = y**2", var: "x" }; }
+$fn: x_48_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = y**2 + 1", var: "x" }; }
+$fn: x_49_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = 1 - y**2", var: "x" }; }
+$fn: x_50_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = y*(1 - y)", var: "x" }; }
+$fn: x_51_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = sqrt(y) (y >= 0)", var: "x" }; }
+$fn: x_52_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = y**(1/3)", var: "x" }; }
+$fn: x_53_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = abs(y)", var: "x" }; }
+$fn: x_54_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = e**(x + y)", var: "x" }; }
+$fn: x_55_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = sin(x)*cos(y)", var: "x" }; }
+$fn: x_56_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = (1 + y**2)/(1 + x**2)", var: "x" }; }
+$fn: x_57_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = (x + y)**2", var: "x" }; }
+$fn: x_58_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = (x + y + 1)**2", var: "x" }; }
+$fn: x_59_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = f(a*x + b*y + c)", var: "x" }; }
+$fn: x_60_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = (x - y + 1)/(x + y - 3)", var: "x" }; }
+$fn: x_61_f() -> OdeText { $ret OdeText { kind: 7, text: "y' + y/x = g(x)", var: "x" }; }
+$fn: x_62_f() -> OdeText { $ret OdeText { kind: 7, text: "y' + 2*x*y = x", var: "x" }; }
+$fn: x_63_f() -> OdeText { $ret OdeText { kind: 7, text: "y' - y = e**(2*x)", var: "x" }; }
+$fn: x_64_f() -> OdeText { $ret OdeText { kind: 7, text: "y' + y = sin(x)", var: "x" }; }
+$fn: x_65_f() -> OdeText { $ret OdeText { kind: 7, text: "y' + y = x", var: "x" }; }
+$fn: x_66_f() -> OdeText { $ret OdeText { kind: 7, text: "x*y' + y = x**2 (x != 0)", var: "x" }; }
+$fn: x_67_f() -> OdeText { $ret OdeText { kind: 7, text: "y' + a*y = b*e**(c*x) (c != -a)", var: "x" }; }
+$fn: x_68_f() -> OdeText { $ret OdeText { kind: 7, text: "y' + a*y = b*e**(-a*x)", var: "x" }; }
+$fn: x_69_f() -> OdeText { $ret OdeText { kind: 7, text: "y' + a*y = cos(w*x)", var: "x" }; }
+$fn: x_70_f() -> OdeText { $ret OdeText { kind: 7, text: "y' + a*y = sin(w*x)", var: "x" }; }
+$fn: x_71_f() -> OdeText { $ret OdeText { kind: 7, text: "y' + P(x)*y = Q(x), y(x_0) = y_0", var: "x" }; }
+$fn: x_72_f() -> OdeText { $ret OdeText { kind: 7, text: "Linear with delta forcing y' + a*y = delta(x - x_0)", var: "x" }; }
+$fn: x_73_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = y/(x + y**2)", var: "x" }; }
+$fn: x_74_f() -> OdeText { $ret OdeText { kind: 7, text: "(y**2 - x)*y' = 1", var: "x" }; }
+$fn: x_75_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = 1/(x*cos(y) + sin(2*y))", var: "x" }; }
+$fn: x_76_f() -> OdeText { $ret OdeText { kind: 7, text: "y' + y = y**2", var: "x" }; }
+$fn: x_77_f() -> OdeText { $ret OdeText { kind: 7, text: "y' - y = x*y**2", var: "x" }; }
+$fn: x_78_f() -> OdeText { $ret OdeText { kind: 7, text: "y' + y/x = x*y**2", var: "x" }; }
+$fn: x_79_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = y + y**3", var: "x" }; }
+$fn: x_80_f() -> OdeText { $ret OdeText { kind: 7, text: "y' + y = y**(1/2)", var: "x" }; }
+$fn: x_81_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = r*y - s*y**n", var: "x" }; }
+$fn: x_82_f() -> OdeText { $ret OdeText { kind: 7, text: "Verhulst-Gompertz y' = r*y*ln(K/y)", var: "x" }; }
+$fn: x_83_f() -> OdeText { $ret OdeText { kind: 7, text: "Theta-logistic y' = r*y*(1 - (y/K)**theta)", var: "x" }; }
+$fn: x_84_f() -> OdeText { $ret OdeText { kind: 7, text: "Monod-type y' = a*y - b*y**(3/2)", var: "x" }; }
+$fn: x_85_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = y**2 - x**2 + 1", var: "x" }; }
+$fn: x_86_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = y**2 - 2*x*y + x**2 + 1", var: "x" }; }
+$fn: x_87_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = y**2 + a*y + b (constant)", var: "x" }; }
+$fn: x_88_f() -> OdeText { $ret OdeText { kind: 7, text: "x**2*y' + x*y + x**2*y**2 = 1", var: "x" }; }
+$fn: x_89_f() -> OdeText { $ret OdeText { kind: 7, text: "Riccati with constant-ratio cross ratio", var: "x" }; }
+$fn: x_90_f() -> OdeText { $ret OdeText { kind: 7, text: "y' + y**2 = q(x)", var: "x" }; }
+$fn: x_91_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = y**2 + 1/(4*x**2)", var: "x" }; }
+$fn: x_92_f() -> OdeText { $ret OdeText { kind: 7, text: "Riccati to Schrodinger y' = -y**2 + (V(x) - E)", var: "x" }; }
+$fn: x_93_f() -> OdeText { $ret OdeText { kind: 7, text: "Riccati 2nd-order link y' = q_0 + q_1*y + q_2*y**2", var: "x" }; }
+$fn: x_94_f() -> OdeText { $ret OdeText { kind: 7, text: "(2*x*y + 3)dx + (x**2 - 1)dy = 0", var: "x" }; }
+$fn: x_95_f() -> OdeText { $ret OdeText { kind: 7, text: "(y*cos(x) + 2*x*e**y)dx + (sin(x) + x**2*e**y - 1)dy = 0", var: "x" }; }
+$fn: x_96_f() -> OdeText { $ret OdeText { kind: 7, text: "y dx - x dy = 0", var: "x" }; }
+$fn: x_97_f() -> OdeText { $ret OdeText { kind: 7, text: "x dy - y dx: integrating factors", var: "x" }; }
+$fn: x_98_f() -> OdeText { $ret OdeText { kind: 7, text: "x dy + y dx", var: "x" }; }
+$fn: x_99_f() -> OdeText { $ret OdeText { kind: 7, text: "x dx + y dy", var: "x" }; }
+$fn: x_100_f() -> OdeText { $ret OdeText { kind: 7, text: "Integrating factor mu(y)", var: "x" }; }
+$fn: x_101_f() -> OdeText { $ret OdeText { kind: 7, text: "Integrating factor mu(x*y)", var: "x" }; }
+$fn: x_102_f() -> OdeText { $ret OdeText { kind: 7, text: "Integrating factor mu(x + y)", var: "x" }; }
+$fn: x_103_f() -> OdeText { $ret OdeText { kind: 7, text: "Integrating factor mu(x**2 + y**2)", var: "x" }; }
+$fn: x_104_f() -> OdeText { $ret OdeText { kind: 7, text: "Euler Homogeneity Integrating Factor", var: "x" }; }
+$fn: x_105_f() -> OdeText { $ret OdeText { kind: 7, text: "Separable Integrating Factor", var: "x" }; }
+$fn: x_106_f() -> OdeText { $ret OdeText { kind: 7, text: "Exactness via potential", var: "x" }; }
+$fn: x_107_f() -> OdeText { $ret OdeText { kind: 7, text: "Existence of integrating factor", var: "x" }; }
+$fn: x_108_f() -> OdeText { $ret OdeText { kind: 7, text: "(3*x**2*y + y**2)dx + (x**3 + 2*x*y)dy = 0", var: "x" }; }
+$fn: x_109_f() -> OdeText { $ret OdeText { kind: 7, text: "(x**2 + y**2 + x)dx + x*y dy = 0", var: "x" }; }
+$fn: x_110_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = (x + y)/x", var: "x" }; }
+$fn: x_111_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = (x**2 + y**2)/(x*y)", var: "x" }; }
+$fn: x_112_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = (x - y)/(x + y)", var: "x" }; }
+$fn: x_113_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = (x + y)/(x - y)", var: "x" }; }
+$fn: x_114_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = y/x + tan(y/x)", var: "x" }; }
+$fn: x_115_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = y/x + (y/x)**2", var: "x" }; }
+$fn: x_116_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = (a_1*x + b_1*y + c_1)/(a_2*x + b_2*y + c_2), determinant != 0", var: "x" }; }
+$fn: x_117_f() -> OdeText { $ret OdeText { kind: 7, text: "same with a_1*b_2 - a_2*b_1 = 0", var: "x" }; }
+$fn: x_118_f() -> OdeText { $ret OdeText { kind: 7, text: "Isobaric (weighted homogeneous) y' = x**(k-1)*F(y/x**k)", var: "x" }; }
+$fn: x_119_f() -> OdeText { $ret OdeText { kind: 7, text: "Polar form of x dx + y dy = F*(x dy - y dx)", var: "x" }; }
+$fn: x_120_f() -> OdeText { $ret OdeText { kind: 7, text: "Orthogonal trajectory rule", var: "x" }; }
+$fn: x_121_f() -> OdeText { $ret OdeText { kind: 7, text: "Family y = C*x", var: "x" }; }
+$fn: x_122_f() -> OdeText { $ret OdeText { kind: 7, text: "Family x**2 + y**2 = C", var: "x" }; }
+$fn: x_123_f() -> OdeText { $ret OdeText { kind: 7, text: "Family y = C*x**2", var: "x" }; }
+$fn: x_124_f() -> OdeText { $ret OdeText { kind: 7, text: "Family x*y = C", var: "x" }; }
+$fn: x_125_f() -> OdeText { $ret OdeText { kind: 7, text: "Family y**2 = 4*a*x (parabolas)", var: "x" }; }
+$fn: x_126_f() -> OdeText { $ret OdeText { kind: 7, text: "Confocal conics x**2/(a**2 + C) + y**2/(b**2 + C) = 1", var: "x" }; }
+$fn: x_127_f() -> OdeText { $ret OdeText { kind: 7, text: "Isogonal trajectories at angle alpha", var: "x" }; }
+$fn: x_128_f() -> OdeText { $ret OdeText { kind: 7, text: "Logarithmic spirals r = C*e**(k*theta)", var: "x" }; }
+$fn: x_129_f() -> OdeText { $ret OdeText { kind: 7, text: "Polar orthogonal trajectories", var: "x" }; }
+$fn: x_130_f() -> OdeText { $ret OdeText { kind: 7, text: "Cardioid family r = a*(1 + cos(theta))", var: "x" }; }
+$fn: x_131_f() -> OdeText { $ret OdeText { kind: 7, text: "y = x*y' + (y')**2", var: "x" }; }
+$fn: x_132_f() -> OdeText { $ret OdeText { kind: 7, text: "y = x*y' + 1/y'", var: "x" }; }
+$fn: x_133_f() -> OdeText { $ret OdeText { kind: 7, text: "y = x*y' + sqrt(1 + y'**2)", var: "x" }; }
+$fn: x_134_f() -> OdeText { $ret OdeText { kind: 7, text: "y = x*y' - (y')**3", var: "x" }; }
+$fn: x_135_f() -> OdeText { $ret OdeText { kind: 7, text: "Clairaut y = x*y' + f(y') method", var: "x" }; }
+$fn: x_136_f() -> OdeText { $ret OdeText { kind: 7, text: "Clairaut singular solution (is envelope)", var: "x" }; }
+$fn: x_137_f() -> OdeText { $ret OdeText { kind: 7, text: "Generalized Clairaut F(x*y' - y, y') = 0", var: "x" }; }
+$fn: x_138_f() -> OdeText { $ret OdeText { kind: 7, text: "Lagrange y = 2*x*y' + (y')**2", var: "x" }; }
+$fn: x_139_f() -> OdeText { $ret OdeText { kind: 7, text: "Lagrange y = x*(1 + y') + (y')**2", var: "x" }; }
+$fn: x_140_f() -> OdeText { $ret OdeText { kind: 7, text: "y = x*y' + f(y') extended (Legendre)", var: "x" }; }
+$fn: x_141_f() -> OdeText { $ret OdeText { kind: 7, text: "(y')**2 - y**2 = 0", var: "x" }; }
+$fn: x_142_f() -> OdeText { $ret OdeText { kind: 7, text: "(y')**2 - 5*y' + 6 = 0", var: "x" }; }
+$fn: x_143_f() -> OdeText { $ret OdeText { kind: 7, text: "(y')**2 = y", var: "x" }; }
+$fn: x_144_f() -> OdeText { $ret OdeText { kind: 7, text: "y'**2 = 4*y**3", var: "x" }; }
+$fn: x_145_f() -> OdeText { $ret OdeText { kind: 7, text: "y'**2 = 1 - y**2", var: "x" }; }
+$fn: x_146_f() -> OdeText { $ret OdeText { kind: 7, text: "y'**2 = y*(1 - y)", var: "x" }; }
+$fn: x_147_f() -> OdeText { $ret OdeText { kind: 7, text: "Discriminant curve test", var: "x" }; }
+$fn: x_148_f() -> OdeText { $ret OdeText { kind: 7, text: "Singular vs envelope vs cusp/tac locus", var: "x" }; }
+$fn: x_149_f() -> OdeText { $ret OdeText { kind: 7, text: "Method of differentiation for y = f(x, y')", var: "x" }; }
+$fn: x_150_f() -> OdeText { $ret OdeText { kind: 7, text: "Method of differentiation for x = f(y, y')", var: "x" }; }
+$fn: x_151_f() -> OdeText { $ret OdeText { kind: 7, text: "Phase-line stability", var: "x" }; }
+$fn: x_152_f() -> OdeText { $ret OdeText { kind: 7, text: "Saddle-node scalar y' = r + y**2", var: "x" }; }
+$fn: x_153_f() -> OdeText { $ret OdeText { kind: 7, text: "Transcritical scalar y' = r*y - y**2", var: "x" }; }
+$fn: x_154_f() -> OdeText { $ret OdeText { kind: 7, text: "Pitchfork scalar y' = r*y - y**3", var: "x" }; }
+$fn: x_155_f() -> OdeText { $ret OdeText { kind: 7, text: "Time to reach y from y_0", var: "x" }; }
+$fn: x_156_f() -> OdeText { $ret OdeText { kind: 7, text: "Equilibria cannot be reached in finite time", var: "x" }; }
+$fn: x_157_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + y = 0", var: "x" }; }
+$fn: x_158_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' - y = 0", var: "x" }; }
+$fn: x_159_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + k**2*y = 0", var: "x" }; }
+$fn: x_160_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' - k**2*y = 0", var: "x" }; }
+$fn: x_161_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' = 0", var: "x" }; }
+$fn: x_162_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + 2*y' + y = 0", var: "x" }; }
+$fn: x_163_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' - 2*y' + 5*y = 0", var: "x" }; }
+$fn: x_164_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' - 3*y' + 2*y = 0", var: "x" }; }
+$fn: x_165_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + 2*a*y' + b*y = 0", var: "x" }; }
+$fn: x_166_f() -> OdeText { $ret OdeText { kind: 7, text: "y''' - y = 0", var: "x" }; }
+$fn: x_167_f() -> OdeText { $ret OdeText { kind: 7, text: "y''' + y = 0", var: "x" }; }
+$fn: x_168_f() -> OdeText { $ret OdeText { kind: 7, text: "y'''' - y = 0", var: "x" }; }
+$fn: x_169_f() -> OdeText { $ret OdeText { kind: 7, text: "y'''' + y = 0", var: "x" }; }
+$fn: x_170_f() -> OdeText { $ret OdeText { kind: 7, text: "y'''' + 4*y = 0", var: "x" }; }
+$fn: x_171_f() -> OdeText { $ret OdeText { kind: 7, text: "y**(4) + 2*y'' + y = 0", var: "x" }; }
+$fn: x_172_f() -> OdeText { $ret OdeText { kind: 7, text: "y**(n) = 0", var: "x" }; }
+$fn: x_173_f() -> OdeText { $ret OdeText { kind: 7, text: "y**(n) - y = 0", var: "x" }; }
+$fn: x_174_f() -> OdeText { $ret OdeText { kind: 7, text: "(D - a)**m y = 0", var: "x" }; }
+$fn: x_175_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + 2*y' + 5*y = 0", var: "x" }; }
+$fn: x_176_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + 4*y' + 4*y = 0", var: "x" }; }
+$fn: x_177_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + 5*y' + 4*y = 0", var: "x" }; }
+$fn: x_178_f() -> OdeText { $ret OdeText { kind: 7, text: "Forcing g = P_m(x) (polynomial degree m)", var: "x" }; }
+$fn: x_179_f() -> OdeText { $ret OdeText { kind: 7, text: "Forcing g = P_m(x)*e**(a*x)", var: "x" }; }
+$fn: x_180_f() -> OdeText { $ret OdeText { kind: 7, text: "Forcing g = e**(a*x)*(P(x)*cos(b*x) + R(x)*sin(b*x))", var: "x" }; }
+$fn: x_181_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + y = x**2", var: "x" }; }
+$fn: x_182_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' - y = e**x", var: "x" }; }
+$fn: x_183_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + y = sin(x)", var: "x" }; }
+$fn: x_184_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + y = cos(x)", var: "x" }; }
+$fn: x_185_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + 4*y = sin(2*x)", var: "x" }; }
+$fn: x_186_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + 3*y' + 2*y = e**(-x)", var: "x" }; }
+$fn: x_187_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' - 2*y' + y = e**x", var: "x" }; }
+$fn: x_188_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + y' = x", var: "x" }; }
+$fn: x_189_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' - 4*y = x*e**(2*x)", var: "x" }; }
+$fn: x_190_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + 2*y' + 2*y = e**(-x)*cos(x)", var: "x" }; }
+$fn: x_191_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + w**2*y = cos(w*x)", var: "x" }; }
+$fn: x_192_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + w_0**2*y = cos(w*x), w != w_0", var: "x" }; }
+$fn: x_193_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + w_0**2*y = cos(w*x), y(0) = y'(0) = 0 (beats)", var: "x" }; }
+$fn: x_194_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + y = sec(x) (variation of parameters)", var: "x" }; }
+$fn: x_195_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + y = tan(x)", var: "x" }; }
+$fn: x_196_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + y = csc(x)", var: "x" }; }
+$fn: x_197_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' - y = 1/x", var: "x" }; }
+$fn: x_198_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' - 2*y' + y = e**x/x", var: "x" }; }
+$fn: x_199_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + 2*y' + y = e**(-x)*ln(x)", var: "x" }; }
+$fn: x_200_f() -> OdeText { $ret OdeText { kind: 7, text: "x**2*y'' - 2*y = 0", var: "x" }; }
+$fn: x_201_f() -> OdeText { $ret OdeText { kind: 7, text: "x**2*y'' + x*y' + y = 0", var: "x" }; }
+$fn: x_202_f() -> OdeText { $ret OdeText { kind: 7, text: "x**2*y'' - x*y' + y = 0", var: "x" }; }
+$fn: x_203_f() -> OdeText { $ret OdeText { kind: 7, text: "x**2*y'' + x*y' - n**2*y = 0", var: "x" }; }
+$fn: x_204_f() -> OdeText { $ret OdeText { kind: 7, text: "x**2*y'' + 3*x*y' + y = 0", var: "x" }; }
+$fn: x_205_f() -> OdeText { $ret OdeText { kind: 7, text: "x**3*y''' + 3*x**2*y'' + x*y' = 0", var: "x" }; }
+$fn: x_206_f() -> OdeText { $ret OdeText { kind: 7, text: "x**2*y'' + a*x*y' + b*y = x**m (non-resonant)", var: "x" }; }
+$fn: x_207_f() -> OdeText { $ret OdeText { kind: 7, text: "(a*x + b)**2*y'' + A*(a*x + b)*y' + B*y = 0", var: "x" }; }
+$fn: x_208_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' = f(y) (conservative)", var: "x" }; }
+$fn: x_209_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' = f(y') (missing x, y)", var: "x" }; }
+$fn: x_210_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' = f(x)", var: "x" }; }
+$fn: x_211_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' = 2*y**3", var: "x" }; }
+$fn: x_212_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' = e**y", var: "x" }; }
+$fn: x_213_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + y'**2 = 0", var: "x" }; }
+$fn: x_214_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' = y'**2/y", var: "x" }; }
+$fn: x_215_f() -> OdeText { $ret OdeText { kind: 7, text: "x*y'' = y'", var: "x" }; }
+$fn: x_216_f() -> OdeText { $ret OdeText { kind: 7, text: "x*y'' + y' = 0", var: "x" }; }
+$fn: x_217_f() -> OdeText { $ret OdeText { kind: 7, text: "y*y'' = y'**2", var: "x" }; }
+$fn: x_218_f() -> OdeText { $ret OdeText { kind: 7, text: "y*y'' + y'**2 = 0", var: "x" }; }
+$fn: x_219_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' = (1 + y'**2)**(3/2)/R", var: "x" }; }
+$fn: x_220_f() -> OdeText { $ret OdeText { kind: 7, text: "Catenary y'' = (1/a)*sqrt(1 + y'**2)", var: "x" }; }
+$fn: x_221_f() -> OdeText { $ret OdeText { kind: 7, text: "Brachistochrone (1 + y'**2)*y = 2*R", var: "x" }; }
+$fn: x_222_f() -> OdeText { $ret OdeText { kind: 7, text: "Homogeneous in y: F(x, y, y', y'') with F(x, k*y, k*y', k*y'') = k**m*F", var: "x" }; }
+$fn: x_223_f() -> OdeText { $ret OdeText { kind: 7, text: "Equidimensional in x: F(k*x, y, y'/k, y''/k**2) = F", var: "x" }; }
+$fn: x_224_f() -> OdeText { $ret OdeText { kind: 7, text: "Scale-invariant (Emden-Fowler type) y'' = A*x**n*y**m", var: "x" }; }
+$fn: x_225_f() -> OdeText { $ret OdeText { kind: 7, text: "Delta < 0", var: "x" }; }
+$fn: x_226_f() -> OdeText { $ret OdeText { kind: 7, text: "Delta > 0, tau**2 - 4*Delta > 0, tau < 0", var: "x" }; }
+$fn: x_227_f() -> OdeText { $ret OdeText { kind: 7, text: "Delta > 0, tau**2 - 4*Delta > 0, tau > 0", var: "x" }; }
+$fn: x_228_f() -> OdeText { $ret OdeText { kind: 7, text: "Delta > 0, tau**2 - 4*Delta < 0, tau < 0", var: "x" }; }
+$fn: x_229_f() -> OdeText { $ret OdeText { kind: 7, text: "Delta > 0, tau**2 - 4*Delta < 0, tau > 0", var: "x" }; }
+$fn: x_230_f() -> OdeText { $ret OdeText { kind: 7, text: "Delta > 0, tau = 0", var: "x" }; }
+$fn: x_231_f() -> OdeText { $ret OdeText { kind: 7, text: "Delta > 0, tau**2 = 4*Delta", var: "x" }; }
+$fn: x_232_f() -> OdeText { $ret OdeText { kind: 7, text: "Delta = 0, tau != 0", var: "x" }; }
+$fn: x_233_f() -> OdeText { $ret OdeText { kind: 7, text: "Delta = 0, tau = 0, A != 0", var: "x" }; }
+$fn: x_234_f() -> OdeText { $ret OdeText { kind: 7, text: "A = 0", var: "x" }; }
+$fn: x_235_f() -> OdeText { $ret OdeText { kind: 7, text: "Parabola tau**2 = 4*Delta", var: "x" }; }
+$fn: x_236_f() -> OdeText { $ret OdeText { kind: 7, text: "Positive Delta axis (tau = 0)", var: "x" }; }
+$fn: x_237_f() -> OdeText { $ret OdeText { kind: 7, text: "A = [[a, 0], [0, b]]", var: "x" }; }
+$fn: x_238_f() -> OdeText { $ret OdeText { kind: 7, text: "A = [[a, 1], [0, a]]", var: "x" }; }
+$fn: x_239_f() -> OdeText { $ret OdeText { kind: 7, text: "A = [[0, -b], [b, 0]]", var: "x" }; }
+$fn: x_240_f() -> OdeText { $ret OdeText { kind: 7, text: "A = [[a, -b], [b, a]]", var: "x" }; }
+$fn: x_241_f() -> OdeText { $ret OdeText { kind: 7, text: "A = [[0, 1], [-w**2, 0]]", var: "x" }; }
+$fn: x_242_f() -> OdeText { $ret OdeText { kind: 7, text: "A = [[0, 1], [w**2, 0]]", var: "x" }; }
+$fn: x_243_f() -> OdeText { $ret OdeText { kind: 7, text: "A = [[0, 1], [0, 0]]", var: "x" }; }
+$fn: x_244_f() -> OdeText { $ret OdeText { kind: 7, text: "A = [[0, 1], [-1, -2]] (critically damped)", var: "x" }; }
+$fn: x_245_f() -> OdeText { $ret OdeText { kind: 7, text: "General 2x2, A**2 = tau*A - Delta*I", var: "x" }; }
+$fn: x_246_f() -> OdeText { $ret OdeText { kind: 7, text: "2x2 with complex eigenvalues a +- i*b", var: "x" }; }
+$fn: x_247_f() -> OdeText { $ret OdeText { kind: 7, text: "2x2 with repeated eigenvalue lambda", var: "x" }; }
+$fn: x_248_f() -> OdeText { $ret OdeText { kind: 7, text: "Projection form A = lambda_1*P_1 + lambda_2*P_2", var: "x" }; }
+$fn: x_249_f() -> OdeText { $ret OdeText { kind: 7, text: "Rank-one nilpotent N, N**2 = 0", var: "x" }; }
+$fn: x_250_f() -> OdeText { $ret OdeText { kind: 7, text: "Skew-symmetric A", var: "x" }; }
+$fn: x_251_f() -> OdeText { $ret OdeText { kind: 7, text: "Symmetric A", var: "x" }; }
+$fn: x_252_f() -> OdeText { $ret OdeText { kind: 7, text: "Hamiltonian A (J A symmetric)", var: "t" }; }
+$fn: x_253_f() -> OdeText { $ret OdeText { kind: 7, text: "Traceless A", var: "x" }; }
+$fn: x_254_f() -> OdeText { $ret OdeText { kind: 7, text: "Kronecker sum A (+) B", var: "x" }; }
+$fn: x_255_f() -> OdeText { $ret OdeText { kind: 7, text: "Block triangular [[A, C], [0, B]]", var: "x" }; }
+$fn: x_256_f() -> OdeText { $ret OdeText { kind: 7, text: "Augmented matrix for forcing [[A, b], [0, 0]]", var: "x" }; }
+$fn: x_257_f() -> OdeText { $ret OdeText { kind: 7, text: "x' = [[1, 2], [3, 2]]*x", var: "x" }; }
+$fn: x_258_f() -> OdeText { $ret OdeText { kind: 7, text: "x' = [[-1, 0], [0, -2]]*x", var: "x" }; }
+$fn: x_259_f() -> OdeText { $ret OdeText { kind: 7, text: "x' = [[0, 1], [-1, 0]]*x", var: "x" }; }
+$fn: x_260_f() -> OdeText { $ret OdeText { kind: 7, text: "x' = [[-1, 1], [-1, -1]]*x", var: "x" }; }
+$fn: x_261_f() -> OdeText { $ret OdeText { kind: 7, text: "x' = [[2, 1], [0, 2]]*x", var: "x" }; }
+$fn: x_262_f() -> OdeText { $ret OdeText { kind: 7, text: "Damped oscillator as system x' = v, v' = -w_0**2 x - 2*zeta*w_0*v", var: "x" }; }
+$fn: x_263_f() -> OdeText { $ret OdeText { kind: 7, text: "Coupled tanks / compartment model x' = [[-a, b], [a, -b]]*x", var: "x" }; }
+$fn: x_264_f() -> OdeText { $ret OdeText { kind: 7, text: "Two coupled oscillators m x_1'' = -k x_1 - k_c (x_1 - x_2) (identical)", var: "x" }; }
+$fn: x_265_f() -> OdeText { $ret OdeText { kind: 7, text: "Jordan form n = 3 single block", var: "x" }; }
+$fn: x_266_f() -> OdeText { $ret OdeText { kind: 7, text: "Stability criterion (Routh-Hurwitz, n = 2)", var: "x" }; }
+$fn: x_267_f() -> OdeText { $ret OdeText { kind: 7, text: "Routh-Hurwitz (n = 3)", var: "x" }; }
+$fn: x_268_f() -> OdeText { $ret OdeText { kind: 7, text: "Routh-Hurwitz (n = 4)", var: "x" }; }
+$fn: x_269_f() -> OdeText { $ret OdeText { kind: 7, text: "Lienard-Chipart criterion", var: "x" }; }
+$fn: x_270_f() -> OdeText { $ret OdeText { kind: 7, text: "Cohn-Schur (discrete-time) criterion for z**2 + a_1*z + a_0", var: "x" }; }
+$fn: x_271_f() -> OdeText { $ret OdeText { kind: 7, text: "Jury test (n = 2)", var: "x" }; }
+$fn: x_273_f() -> OdeText { $ret OdeText { kind: 7, text: "Bessel order 0", var: "x" }; }
+$fn: x_274_f() -> OdeText { $ret OdeText { kind: 7, text: "Bessel half-integer nu = 1/2", var: "x" }; }
+$fn: x_275_f() -> OdeText { $ret OdeText { kind: 7, text: "Bessel nu = 3/2", var: "x" }; }
+$fn: x_276_f() -> OdeText { $ret OdeText { kind: 7, text: "Bessel Wronskian", var: "x" }; }
+$fn: x_277_f() -> OdeText { $ret OdeText { kind: 7, text: "Bessel recurrences", var: "x" }; }
+$fn: x_278_f() -> OdeText { $ret OdeText { kind: 7, text: "Bessel derivative at zero order", var: "x" }; }
+$fn: x_279_f() -> OdeText { $ret OdeText { kind: 7, text: "Bessel integral representation (integer n)", var: "x" }; }
+$fn: x_280_f() -> OdeText { $ret OdeText { kind: 7, text: "Bessel generating function", var: "x" }; }
+$fn: x_281_f() -> OdeText { $ret OdeText { kind: 7, text: "Jacobi-Anger expansion", var: "x" }; }
+$fn: x_282_f() -> OdeText { $ret OdeText { kind: 7, text: "Bessel addition theorem", var: "x" }; }
+$fn: x_283_f() -> OdeText { $ret OdeText { kind: 7, text: "Bessel zeros", var: "x" }; }
+$fn: x_284_f() -> OdeText { $ret OdeText { kind: 7, text: "Bessel orthogonality", var: "x" }; }
+$fn: x_285_f() -> OdeText { $ret OdeText { kind: 7, text: "Hankel functions", var: "x" }; }
+$fn: x_286_f() -> OdeText { $ret OdeText { kind: 7, text: "Modified Bessel I_nu", var: "x" }; }
+$fn: x_287_f() -> OdeText { $ret OdeText { kind: 7, text: "Modified Bessel K_nu", var: "x" }; }
+$fn: x_288_f() -> OdeText { $ret OdeText { kind: 7, text: "Modified Bessel half-integer", var: "x" }; }
+$fn: x_289_f() -> OdeText { $ret OdeText { kind: 7, text: "Modified Bessel Wronskian", var: "x" }; }
+$fn: x_290_f() -> OdeText { $ret OdeText { kind: 7, text: "Spherical Bessel x**2*y'' + 2*x*y' + (x**2 - l*(l + 1))*y = 0", var: "x" }; }
+$fn: x_291_f() -> OdeText { $ret OdeText { kind: 7, text: "Generalized Bessel x**2*y'' + (1 - 2*a)*x*y' + (b**2*c**2*x**(2*c) + a**2 - nu**2*c**2)*y = 0", var: "x" }; }
+$fn: x_292_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + (a**2 - (nu**2 - 1/4)/x**2)*y = 0", var: "x" }; }
+$fn: x_293_f() -> OdeText { $ret OdeText { kind: 7, text: "y' = x**2 + y**2 (Riccati-Bessel)", var: "x" }; }
+$fn: x_294_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + x**m*y = 0", var: "x" }; }
+$fn: x_295_f() -> OdeText { $ret OdeText { kind: 7, text: "Kelvin functions y'' + y'/x - i*y = 0", var: "x" }; }
+$fn: x_296_f() -> OdeText { $ret OdeText { kind: 7, text: "Struve H_nu: x**2*y'' + x*y' + (x**2 - nu**2)*y = (4*(x/2)**(nu+1))/(sqrt(pi)*Gamma(nu + 1/2))", var: "x" }; }
+$fn: x_298_f() -> OdeText { $ret OdeText { kind: 7, text: "Legendre polynomials", var: "x" }; }
+$fn: x_299_f() -> OdeText { $ret OdeText { kind: 7, text: "Legendre recurrence", var: "x" }; }
+$fn: x_300_f() -> OdeText { $ret OdeText { kind: 7, text: "Legendre derivative relation", var: "x" }; }
+$fn: x_301_f() -> OdeText { $ret OdeText { kind: 7, text: "Legendre generating function", var: "x" }; }
+$fn: x_302_f() -> OdeText { $ret OdeText { kind: 7, text: "Legendre orthogonality", var: "x" }; }
+$fn: x_303_f() -> OdeText { $ret OdeText { kind: 7, text: "Legendre Q_n second kind", var: "x" }; }
+$fn: x_304_f() -> OdeText { $ret OdeText { kind: 7, text: "Legendre Laplace integral", var: "x" }; }
+$fn: x_305_f() -> OdeText { $ret OdeText { kind: 7, text: "Legendre addition theorem", var: "x" }; }
+$fn: x_306_f() -> OdeText { $ret OdeText { kind: 7, text: "Associated Legendre (1 - x**2)*y'' - 2*x*y' + (n*(n + 1) - m**2/(1 - x**2))*y = 0", var: "x" }; }
+$fn: x_307_f() -> OdeText { $ret OdeText { kind: 7, text: "Associated Legendre orthogonality", var: "x" }; }
+$fn: x_308_f() -> OdeText { $ret OdeText { kind: 7, text: "Associated Legendre low order", var: "x" }; }
+$fn: x_309_f() -> OdeText { $ret OdeText { kind: 7, text: "Spherical harmonics", var: "x" }; }
+$fn: x_310_f() -> OdeText { $ret OdeText { kind: 7, text: "Legendre functions of nonintegral degree", var: "x" }; }
+$fn: x_311_f() -> OdeText { $ret OdeText { kind: 7, text: "Hermite physicists' y'' - 2*x*y' + 2*n*y = 0", var: "x" }; }
+$fn: x_312_f() -> OdeText { $ret OdeText { kind: 7, text: "Hermite recurrence", var: "x" }; }
+$fn: x_313_f() -> OdeText { $ret OdeText { kind: 7, text: "Hermite orthogonality", var: "x" }; }
+$fn: x_314_f() -> OdeText { $ret OdeText { kind: 7, text: "Hermite generating function", var: "x" }; }
+$fn: x_315_f() -> OdeText { $ret OdeText { kind: 7, text: "Hermite probabilists' y'' - x*y' + n*y = 0", var: "x" }; }
+$fn: x_316_f() -> OdeText { $ret OdeText { kind: 7, text: "Hermite functions (oscillator)", var: "x" }; }
+$fn: x_317_f() -> OdeText { $ret OdeText { kind: 7, text: "Mehler kernel", var: "x" }; }
+$fn: x_319_f() -> OdeText { $ret OdeText { kind: 7, text: "Laguerre orthogonality", var: "x" }; }
+$fn: x_320_f() -> OdeText { $ret OdeText { kind: 7, text: "Laguerre generating function", var: "x" }; }
+$fn: x_321_f() -> OdeText { $ret OdeText { kind: 7, text: "Laguerre recurrence", var: "x" }; }
+$fn: x_322_f() -> OdeText { $ret OdeText { kind: 7, text: "Associated Laguerre x*y'' + (alpha + 1 - x)*y' + n*y = 0", var: "x" }; }
+$fn: x_323_f() -> OdeText { $ret OdeText { kind: 7, text: "Chebyshev first kind (1 - x**2)*y'' - x*y' + n**2*y = 0", var: "x" }; }
+$fn: x_324_f() -> OdeText { $ret OdeText { kind: 7, text: "Chebyshev recurrence", var: "x" }; }
+$fn: x_325_f() -> OdeText { $ret OdeText { kind: 7, text: "Chebyshev orthogonality", var: "x" }; }
+$fn: x_326_f() -> OdeText { $ret OdeText { kind: 7, text: "Chebyshev second kind (1 - x**2)*y'' - 3*x*y' + n*(n + 2)*y = 0", var: "x" }; }
+$fn: x_327_f() -> OdeText { $ret OdeText { kind: 7, text: "Chebyshev zeros and extrema", var: "x" }; }
+$fn: x_328_f() -> OdeText { $ret OdeText { kind: 7, text: "Chebyshev minimax property", var: "x" }; }
+$fn: x_329_f() -> OdeText { $ret OdeText { kind: 7, text: "Chebyshev product", var: "x" }; }
+$fn: x_330_f() -> OdeText { $ret OdeText { kind: 7, text: "Gegenbauer (1 - x**2)*y'' - (2*lambda + 1)*x*y' + n*(n + 2*lambda)*y = 0", var: "x" }; }
+$fn: x_331_f() -> OdeText { $ret OdeText { kind: 7, text: "Gegenbauer special cases", var: "x" }; }
+$fn: x_332_f() -> OdeText { $ret OdeText { kind: 7, text: "Jacobi (1 - x**2)*y'' + (beta - alpha - (alpha + beta + 2)*x)*y' + n*(n + alpha + beta + 1)*y = 0", var: "x" }; }
+$fn: x_333_f() -> OdeText { $ret OdeText { kind: 7, text: "Jacobi special cases", var: "x" }; }
+$fn: x_334_f() -> OdeText { $ret OdeText { kind: 7, text: "Jacobi orthogonality", var: "x" }; }
+$fn: x_335_f() -> OdeText { $ret OdeText { kind: 7, text: "Three-term recurrence (all classical OPs)", var: "x" }; }
+$fn: x_336_f() -> OdeText { $ret OdeText { kind: 7, text: "Rodrigues formula (classical)", var: "x" }; }
+$fn: x_337_f() -> OdeText { $ret OdeText { kind: 7, text: "Pearson equation", var: "x" }; }
+$fn: x_339_f() -> OdeText { $ret OdeText { kind: 7, text: "Airy Bi", var: "x" }; }
+$fn: x_340_f() -> OdeText { $ret OdeText { kind: 7, text: "Airy Wronskian", var: "x" }; }
+$fn: x_341_f() -> OdeText { $ret OdeText { kind: 7, text: "Airy in terms of Bessel", var: "x" }; }
+$fn: x_342_f() -> OdeText { $ret OdeText { kind: 7, text: "Airy asymptotics x -> +inf", var: "x" }; }
+$fn: x_343_f() -> OdeText { $ret OdeText { kind: 7, text: "Airy asymptotics x -> -inf", var: "x" }; }
+$fn: x_344_f() -> OdeText { $ret OdeText { kind: 7, text: "Airy zeros", var: "x" }; }
+$fn: x_345_f() -> OdeText { $ret OdeText { kind: 7, text: "Airy integral of Ai", var: "x" }; }
+$fn: x_346_f() -> OdeText { $ret OdeText { kind: 7, text: "Scorer function y'' - x*y = 1/pi", var: "x" }; }
+$fn: x_347_f() -> OdeText { $ret OdeText { kind: 7, text: "Weber (parabolic cylinder) y'' + (nu + 1/2 - x**2/4)*y = 0", var: "x" }; }
+$fn: x_348_f() -> OdeText { $ret OdeText { kind: 7, text: "Parabolic cylinder alternative form y'' - (x**2/4 + a)*y = 0", var: "x" }; }
+$fn: x_349_f() -> OdeText { $ret OdeText { kind: 7, text: "Parabolic cylinder Wronskian", var: "x" }; }
+$fn: x_351_f() -> OdeText { $ret OdeText { kind: 7, text: "Mathieu small q", var: "x" }; }
+$fn: x_352_f() -> OdeText { $ret OdeText { kind: 7, text: "Mathieu period", var: "x" }; }
+$fn: x_353_f() -> OdeText { $ret OdeText { kind: 7, text: "Modified Mathieu y'' - (a - 2*q*cosh(2*x))*y = 0", var: "x" }; }
+$fn: x_354_f() -> OdeText { $ret OdeText { kind: 7, text: "Hill (general periodic potential) y'' + (a + sum_k q_k*cos(2*k*x))*y = 0", var: "x" }; }
+$fn: x_355_f() -> OdeText { $ret OdeText { kind: 7, text: "Lame y'' + (h - n*(n + 1)*k**2*sn**2(x, k))*y = 0", var: "x" }; }
+$fn: x_356_f() -> OdeText { $ret OdeText { kind: 7, text: "Whittaker W'' + (-1/4 + kappa/x + (1/4 - mu**2)/x**2)*W = 0", var: "x" }; }
+$fn: x_357_f() -> OdeText { $ret OdeText { kind: 7, text: "Coulomb wave y'' + (1 - 2*eta/rho - L*(L + 1)/rho**2)*y = 0", var: "x" }; }
+$fn: x_358_f() -> OdeText { $ret OdeText { kind: 7, text: "Spheroidal wave ((1 - x**2)*y')' + (lambda - c**2*x**2 - m**2/(1 - x**2))*y = 0", var: "x" }; }
+$fn: x_359_f() -> OdeText { $ret OdeText { kind: 7, text: "Heun equation y'' + (gamma/x + delta/(x - 1) + epsilon/(x - a))*y' + (alpha*beta*x - q)/(x*(x - 1)*(x - a))*y = 0", var: "x" }; }
+$fn: x_360_f() -> OdeText { $ret OdeText { kind: 7, text: "Gauss hypergeometric x*(1 - x)*y'' + (c - (a + b + 1)*x)*y' - a*b*y = 0", var: "x" }; }
+$fn: x_361_f() -> OdeText { $ret OdeText { kind: 7, text: "Gauss summation", var: "x" }; }
+$fn: x_362_f() -> OdeText { $ret OdeText { kind: 7, text: "Euler transformation", var: "x" }; }
+$fn: x_363_f() -> OdeText { $ret OdeText { kind: 7, text: "Pfaff transformation", var: "x" }; }
+$fn: x_364_f() -> OdeText { $ret OdeText { kind: 7, text: "Euler integral", var: "x" }; }
+$fn: x_365_f() -> OdeText { $ret OdeText { kind: 7, text: "Hypergeometric special: 2F1(1,1;2;x)", var: "x" }; }
+$fn: x_366_f() -> OdeText { $ret OdeText { kind: 7, text: "Hypergeometric special: 2F1(a,b;b;x)", var: "x" }; }
+$fn: x_367_f() -> OdeText { $ret OdeText { kind: 7, text: "Hypergeometric special: 2F1(1/2,1/2;3/2;x**2)", var: "x" }; }
+$fn: x_368_f() -> OdeText { $ret OdeText { kind: 7, text: "Hypergeometric special: 2F1(1/2,1;3/2;-x**2)", var: "x" }; }
+$fn: x_369_f() -> OdeText { $ret OdeText { kind: 7, text: "Hypergeometric special: 2F1(-n, b; c; 1)", var: "x" }; }
+$fn: x_370_f() -> OdeText { $ret OdeText { kind: 7, text: "Hypergeometric K and E", var: "x" }; }
+$fn: x_371_f() -> OdeText { $ret OdeText { kind: 7, text: "Hypergeometric Legendre", var: "x" }; }
+$fn: x_372_f() -> OdeText { $ret OdeText { kind: 7, text: "Hypergeometric Chebyshev", var: "x" }; }
+$fn: x_373_f() -> OdeText { $ret OdeText { kind: 7, text: "Hypergeometric exponents", var: "x" }; }
+$fn: x_374_f() -> OdeText { $ret OdeText { kind: 7, text: "Kummer connection", var: "x" }; }
+$fn: x_375_f() -> OdeText { $ret OdeText { kind: 7, text: "Kummer confluent x*y'' + (c - x)*y' - a*y = 0", var: "x" }; }
+$fn: x_376_f() -> OdeText { $ret OdeText { kind: 7, text: "Kummer asymptotics", var: "x" }; }
+$fn: x_377_f() -> OdeText { $ret OdeText { kind: 7, text: "Kummer special", var: "x" }; }
+$fn: x_378_f() -> OdeText { $ret OdeText { kind: 7, text: "Kummer-Bessel link", var: "x" }; }
+$fn: x_379_f() -> OdeText { $ret OdeText { kind: 7, text: "Kummer-Hermite and Laguerre links", var: "x" }; }
+$fn: x_380_f() -> OdeText { $ret OdeText { kind: 7, text: "Tricomi U integral", var: "x" }; }
+$fn: x_381_f() -> OdeText { $ret OdeText { kind: 7, text: "Error function y'' + 2*x*y' = 0", var: "x" }; }
+$fn: x_382_f() -> OdeText { $ret OdeText { kind: 7, text: "Incomplete gamma ODE x*y'' + (1 - a + x)*y' = 0", var: "x" }; }
+$fn: x_383_f() -> OdeText { $ret OdeText { kind: 7, text: "Generalized hypergeometric pFq", var: "x" }; }
+$fn: x_384_f() -> OdeText { $ret OdeText { kind: 7, text: "3F2 Saalschutz (balanced)", var: "x" }; }
+$fn: x_385_f() -> OdeText { $ret OdeText { kind: 7, text: "Barnes integral", var: "x" }; }
+$fn: x_386_f() -> OdeText { $ret OdeText { kind: 7, text: "Meijer G-function", var: "x" }; }
+$fn: x_387_f() -> OdeText { $ret OdeText { kind: 7, text: "y' + a*y = 0, y(0) = y_0", var: "x" }; }
+$fn: x_388_f() -> OdeText { $ret OdeText { kind: 7, text: "y' - y = 1, y(0) = 0", var: "x" }; }
+$fn: x_389_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + y = 0, y(0) = a, y'(0) = b", var: "x" }; }
+$fn: x_390_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' - y = 0, y(0) = a, y'(0) = b", var: "x" }; }
+$fn: x_391_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + 3*y' + 2*y = 0, y(0) = 1, y'(0) = 0", var: "x" }; }
+$fn: x_392_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + 2*y' + y = 0, y(0) = 0, y'(0) = 1", var: "x" }; }
+$fn: x_393_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + 2*y' + 5*y = 0, y(0) = 0, y'(0) = 2", var: "x" }; }
+$fn: x_394_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + 4*y = sin(2*t), y(0) = y'(0) = 0", var: "x" }; }
+$fn: x_395_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + w**2*y = F_0*cos(w*t), y(0) = y'(0) = 0", var: "x" }; }
+$fn: x_396_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + y = H(t - a), y(0) = y'(0) = 0", var: "x" }; }
+$fn: x_397_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + y = delta(t - a), y(0) = y'(0) = 0", var: "x" }; }
+$fn: x_398_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + 3*y' + 2*y = e**(-t), y(0) = y'(0) = 0", var: "x" }; }
+$fn: x_399_f() -> OdeText { $ret OdeText { kind: 7, text: "y' + y = sin t, y(0) = 0", var: "x" }; }
+$fn: x_400_f() -> OdeText { $ret OdeText { kind: 7, text: "y' + 2*y = t*e**(-2*t), y(0) = 0", var: "x" }; }
+$fn: x_401_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' - 2*y' + y = e**t, y(0) = y'(0) = 0", var: "x" }; }
+$fn: x_402_f() -> OdeText { $ret OdeText { kind: 7, text: "y''' = 6, y(0) = y'(0) = y''(0) = 0", var: "x" }; }
+$fn: x_403_f() -> OdeText { $ret OdeText { kind: 7, text: "y'''' = 24*t, y derivatives zero at 0", var: "x" }; }
+$fn: x_404_f() -> OdeText { $ret OdeText { kind: 7, text: "y' + y = f(t) with f periodic square wave", var: "x" }; }
+$fn: x_405_f() -> OdeText { $ret OdeText { kind: 7, text: "t*y'' + y' + t*y = 0, y(0) = 1", var: "x" }; }
+$fn: x_406_f() -> OdeText { $ret OdeText { kind: 7, text: "t*y'' + (1 - t)*y' + n*y = 0, y(0) = 1", var: "x" }; }
+$fn: x_407_f() -> OdeText { $ret OdeText { kind: 7, text: "t*y'' + 2*y' + t*y = 0, y(0) = 1", var: "x" }; }
+$fn: x_408_f() -> OdeText { $ret OdeText { kind: 7, text: "t*y' - y = 0", var: "x" }; }
+$fn: x_409_f() -> OdeText { $ret OdeText { kind: 7, text: "y'' + t*y' - y = 0, y(0) = 0, y'(0) = 1", var: "x" }; }
+$fn: x_410_f() -> OdeText { $ret OdeText { kind: 7, text: "Integral equation y(t) = f(t) + int_0^t k(t - s)*y(s) ds", var: "x" }; }
+$fn: x_411_f() -> OdeText { $ret OdeText { kind: 7, text: "Abel integral equation int_0^t y(s)/sqrt(t - s) ds = f(t)", var: "x" }; }
+$fn: x_412_f() -> OdeText { $ret OdeText { kind: 7, text: "Volterra equation y(t) = 1 + int_0^t (t - s)*y(s) ds", var: "x" }; }
+$fn: x_413_f() -> OdeText { $ret OdeText { kind: 7, text: "Delay equation y'(t) = -y(t - 1), y(t) = 1 for t in [-1, 0]", var: "x" }; }
+$fn: x_414_f() -> OdeText { $ret OdeText { kind: 7, text: "Differential-integral equation y' = 1 - int_0^t y ds, y(0) = 0", var: "x" }; }
+$fn: x_415_f() -> OdeText { $ret OdeText { kind: 7, text: "Dirichlet y(0) = y(L) = 0", var: "x" }; }
+$fn: x_416_f() -> OdeText { $ret OdeText { kind: 7, text: "Neumann y'(0) = y'(L) = 0", var: "x" }; }
+$fn: x_417_f() -> OdeText { $ret OdeText { kind: 7, text: "Mixed y(0) = 0, y'(L) = 0", var: "x" }; }
+$fn: x_418_f() -> OdeText { $ret OdeText { kind: 7, text: "Mixed y'(0) = 0, y(L) = 0", var: "x" }; }
+$fn: x_419_f() -> OdeText { $ret OdeText { kind: 7, text: "Periodic y(0) = y(L), y'(0) = y'(L)", var: "x" }; }
+$fn: x_420_f() -> OdeText { $ret OdeText { kind: 7, text: "Antiperiodic y(0) = -y(L), y'(0) = -y'(L)", var: "x" }; }
+$fn: x_421_f() -> OdeText { $ret OdeText { kind: 7, text: "Robin y(0) = 0, y'(L) + h*y(L) = 0 (h > 0)", var: "x" }; }
+$fn: x_422_f() -> OdeText { $ret OdeText { kind: 7, text: "Robin y'(0) - h*y(0) = 0, y'(L) + h*y(L) = 0 (h > 0)", var: "x" }; }
+$fn: x_423_f() -> OdeText { $ret OdeText { kind: 7, text: "Dirichlet on [a, b]", var: "x" }; }
+$fn: x_424_f() -> OdeText { $ret OdeText { kind: 7, text: "Dirichlet with -y'' + c*y", var: "x" }; }
+$fn: x_425_f() -> OdeText { $ret OdeText { kind: 7, text: "Dirichlet for y'' + lambda*y = 0 on [0, pi]", var: "x" }; }
+$fn: x_426_f() -> OdeText { $ret OdeText { kind: 7, text: "Fourier series on [-pi, pi]", var: "x" }; }
+$fn: x_427_f() -> OdeText { $ret OdeText { kind: 7, text: "(x*y')' + (lambda/x)*y = 0 on [1, e], y(1) = y(e) = 0", var: "x" }; }
+$fn: x_428_f() -> OdeText { $ret OdeText { kind: 7, text: "x**2*y'' + x*y' + lambda*y = 0 on [1, b], Dirichlet", var: "x" }; }
+$fn: x_429_f() -> OdeText { $ret OdeText { kind: 7, text: "x**2*y'' + 2*x*y' + lambda*y = 0, y(1) = y(e) = 0", var: "x" }; }
+$fn: x_430_f() -> OdeText { $ret OdeText { kind: 7, text: "Cauchy-Euler eigenproblem on [1,2]", var: "x" }; }
+$fn: x_431_f() -> OdeText { $ret OdeText { kind: 7, text: "Legendre ((1 - x**2)*y')' + lambda*y = 0 on [-1, 1], y bounded", var: "x" }; }
+$fn: x_432_f() -> OdeText { $ret OdeText { kind: 7, text: "Associated Legendre", var: "x" }; }
+$fn: x_433_f() -> OdeText { $ret OdeText { kind: 7, text: "Bessel (x*y')' + (lambda*x - nu**2/x)*y = 0 on [0, 1], y(1) = 0", var: "x" }; }
+$fn: x_434_f() -> OdeText { $ret OdeText { kind: 7, text: "Bessel with Neumann y'(1) = 0", var: "x" }; }
+$fn: x_435_f() -> OdeText { $ret OdeText { kind: 7, text: "Bessel with Robin y'(1) + h*y(1) = 0", var: "x" }; }
+$fn: x_436_f() -> OdeText { $ret OdeText { kind: 7, text: "Laguerre (x*e**(-x)*y')' + n*e**(-x)*y = 0", var: "x" }; }
+$fn: x_437_f() -> OdeText { $ret OdeText { kind: 7, text: "Hermite (e**(-x**2)*y')' + 2*n*e**(-x**2)*y = 0", var: "x" }; }
+$fn: x_438_f() -> OdeText { $ret OdeText { kind: 7, text: "Chebyshev ((1 - x**2)**(1/2)*y')' + n**2*(1 - x**2)**(-1/2)*y = 0", var: "x" }; }
+$fn: x_439_f() -> OdeText { $ret OdeText { kind: 7, text: "Quantum harmonic oscillator -psi'' + x**2*psi = E*psi on R", var: "x" }; }
+$fn: x_440_f() -> OdeText { $ret OdeText { kind: 7, text: "Radial hydrogen-like (Laguerre)", var: "x" }; }
+$fn: x_441_f() -> OdeText { $ret OdeText { kind: 7, text: "Particle in a box -psi'' = E*psi, psi(0) = psi(L) = 0", var: "x" }; }
+$fn: x_442_f() -> OdeText { $ret OdeText { kind: 7, text: "Finite square well V = -V_0 on abs(x) < a (hbar = 1, 2*m = 1)", var: "x" }; }
+$fn: x_443_f() -> OdeText { $ret OdeText { kind: 7, text: "Delta potential -psi'' - g*delta(x)*psi = E*psi", var: "x" }; }
+$fn: x_444_f() -> OdeText { $ret OdeText { kind: 7, text: "Poschl-Teller -psi'' - l*(l + 1)*sech**2(x)*psi = E*psi", var: "x" }; }
+$fn: x_445_f() -> OdeText { $ret OdeText { kind: 7, text: "Morse potential V = D*(1 - e**(-a*x))**2", var: "x" }; }
+$fn: x_446_f() -> OdeText { $ret OdeText { kind: 7, text: "Airy-type (linear potential) -psi'' + x*psi = E*psi on x > 0, psi(0) = 0", var: "x" }; }
+$fn: x_447_f() -> OdeText { $ret OdeText { kind: 7, text: "Dirichlet eigenvalue on unit disk", var: "x" }; }
+$fn: x_448_f() -> OdeText { $ret OdeText { kind: 7, text: "Mathieu characteristic values", var: "x" }; }
+$fn: x_449_f() -> OdeText { $ret OdeText { kind: 7, text: "Dirichlet on [0,1] with -y'' + q*y, q constant", var: "x" }; }
+$fn: x_450_f() -> OdeText { $ret OdeText { kind: 7, text: "P_I: y'' = 6*y**2 + t", var: "x" }; }
+$fn: x_451_f() -> OdeText { $ret OdeText { kind: 7, text: "P_II: y'' = 2*y**3 + t*y + alpha", var: "x" }; }
+$fn: x_452_f() -> OdeText { $ret OdeText { kind: 7, text: "P_II rational solutions", var: "x" }; }
+$fn: x_453_f() -> OdeText { $ret OdeText { kind: 7, text: "P_II Hastings-McLeod solution", var: "x" }; }
+$fn: x_454_f() -> OdeText { $ret OdeText { kind: 7, text: "P_II Backlund transformation", var: "x" }; }
+$fn: x_455_f() -> OdeText { $ret OdeText { kind: 7, text: "P_III: y'' = y'**2/y - y'/t + (alpha*y**2 + beta)/t + gamma*y**3 + delta/y", var: "x" }; }
+$fn: x_456_f() -> OdeText { $ret OdeText { kind: 7, text: "P_IV: y'' = y'**2/(2*y) + (3/2)*y**3 + 4*t*y**2 + 2*(t**2 - alpha)*y + beta/y", var: "x" }; }
+$fn: x_457_f() -> OdeText { $ret OdeText { kind: 7, text: "P_V: y'' = (1/(2*y) + 1/(y - 1))*y'**2 - y'/t + ((y - 1)**2/t**2)*(alpha*y + beta/y) + gamma*y/t + delta*y*(y + 1)/(y - 1)", var: "x" }; }
+$fn: x_459_f() -> OdeText { $ret OdeText { kind: 7, text: "KdV self-similar reduction", var: "x" }; }
+$fn: x_460_f() -> OdeText { $ret OdeText { kind: 7, text: "Painleve and random matrices", var: "x" }; }
+$fn: x_461_f() -> OdeText { $ret OdeText { kind: 7, text: "Lane-Emden n = 0", var: "x" }; }
+$fn: x_462_f() -> OdeText { $ret OdeText { kind: 7, text: "Lane-Emden n = 1", var: "x" }; }
+$fn: x_463_f() -> OdeText { $ret OdeText { kind: 7, text: "Lane-Emden n = 5", var: "x" }; }
+$fn: x_464_f() -> OdeText { $ret OdeText { kind: 7, text: "Lane-Emden n = 2, 3, 4", var: "x" }; }
+$fn: x_465_f() -> OdeText { $ret OdeText { kind: 7, text: "Lane-Emden n = 3 (Eddington)", var: "x" }; }
+$fn: x_466_f() -> OdeText { $ret OdeText { kind: 7, text: "Lane-Emden series", var: "x" }; }
+$fn: x_467_f() -> OdeText { $ret OdeText { kind: 7, text: "Thomas-Fermi y'' = y**(3/2)/sqrt(x), y(0) = 1, y(inf) = 0", var: "x" }; }
+$fn: x_468_f() -> OdeText { $ret OdeText { kind: 7, text: "Gelfand-Bratu y'' + lambda*e**y = 0, y(0) = y(1) = 0", var: "x" }; }
+$fn: x_469_f() -> OdeText { $ret OdeText { kind: 7, text: "Undamped Duffing x'' + alpha*x + beta*x**3 = 0", var: "x" }; }
+$fn: x_470_f() -> OdeText { $ret OdeText { kind: 7, text: "Hardening Duffing frequency", var: "x" }; }
+$fn: x_471_f() -> OdeText { $ret OdeText { kind: 7, text: "Double-well Duffing x'' = x - x**3", var: "x" }; }
+$fn: x_472_f() -> OdeText { $ret OdeText { kind: 7, text: "Duffing forced harmonic balance", var: "x" }; }
+$fn: x_473_f() -> OdeText { $ret OdeText { kind: 7, text: "Duffing jump phenomenon", var: "x" }; }
+$fn: x_475_f() -> OdeText { $ret OdeText { kind: 7, text: "Rayleigh equation x'' + (x'**2/3 - 1)*x' + x = 0", var: "x" }; }
+$fn: x_476_f() -> OdeText { $ret OdeText { kind: 7, text: "Lienard equation x'' + f(x)*x' + x = 0 with f quadratic", var: "x" }; }
+$fn: x_477_f() -> OdeText { $ret OdeText { kind: 7, text: "Pendulum with torque and damping theta'' + delta*theta' + sin(theta) = I", var: "x" }; }
+$fn: x_478_f() -> OdeText { $ret OdeText { kind: 7, text: "Josephson junction (RCSJ)", var: "x" }; }
+$fn: x_479_f() -> OdeText { $ret OdeText { kind: 7, text: "Mathieu parametric oscillator", var: "x" }; }
+$fn: x_480_f() -> OdeText { $ret OdeText { kind: 7, text: "Inverted pendulum with vibrating pivot (Kapitza)", var: "x" }; }
+$fn: x_481_f() -> OdeText { $ret OdeText { kind: 7, text: "Rayleigh-Plesset (bubble) R*R'' + (3/2)*R'**2 = (p_B - p_inf)/rho", var: "x" }; }
+$fn: x_482_f() -> OdeText { $ret OdeText { kind: 7, text: "Michaelis-Menten-Henri: s' = -V*s/(K + s)", var: "x" }; }
+$fn: x_483_f() -> OdeText { $ret OdeText { kind: 7, text: "Lambert W solution of y' = -y/(1 + y) type", var: "x" }; }
+$fn: x_484_f() -> OdeText { $ret OdeText { kind: 7, text: "Clausius-Clapeyron/Antoine style", var: "x" }; }
+$fn: x_485_f() -> OdeText { $ret OdeText { kind: 7, text: "Chemostat/Monod growth", var: "x" }; }
+$fn: x_486_f() -> OdeText { $ret OdeText { kind: 7, text: "Chua circuit", var: "x" }; }
+$fn: x_487_f() -> OdeText { $ret OdeText { kind: 7, text: "Moore-Spiegel, Chen, Lu and Sprott systems", var: "x" }; }
+$fn: x_488_f() -> OdeText { $ret OdeText { kind: 7, text: "Lane-Emden critical exponent y'' + ((N - 1)/x)*y' + y**p = 0, y(0) = 1, N > 2", var: "x" }; }
+$fn: x_489_f() -> OdeText { $ret OdeText { kind: 7, text: "Lorenz x' = sigma*(y - x), y' = x*(rho - z) - y, z' = x*y - beta*z", var: "x" }; }
+$fn: x_490_f() -> OdeText { $ret OdeText { kind: 7, text: "Lorenz divergence", var: "x" }; }
+$fn: x_491_f() -> OdeText { $ret OdeText { kind: 7, text: "Lorenz origin stability", var: "x" }; }
+$fn: x_492_f() -> OdeText { $ret OdeText { kind: 7, text: "Lorenz Hopf point", var: "x" }; }
+$fn: x_493_f() -> OdeText { $ret OdeText { kind: 7, text: "Lorenz absorbing ellipsoid", var: "x" }; }
+$fn: x_494_f() -> OdeText { $ret OdeText { kind: 7, text: "Lorenz exponents (sigma=10, beta=8/3, rho=28)", var: "x" }; }
+$fn: x_495_f() -> OdeText { $ret OdeText { kind: 7, text: "Lorenz at rho = 28", var: "x" }; }
+$fn: x_496_f() -> OdeText { $ret OdeText { kind: 7, text: "Rossler x' = -y - z, y' = x + a*y, z' = b + z*(x - c)", var: "x" }; }
+$fn: x_497_f() -> OdeText { $ret OdeText { kind: 7, text: "Rossler equilibria", var: "x" }; }
+$fn: x_498_f() -> OdeText { $ret OdeText { kind: 7, text: "Chen system x' = a*(y - x), y' = (c - a)*x - x*z + c*y, z' = x*y - b*z", var: "x" }; }
+$fn: x_499_f() -> OdeText { $ret OdeText { kind: 7, text: "Lu system x' = a*(y - x), y' = -x*z + c*y, z' = x*y - b*z", var: "x" }; }
+$fn: x_500_f() -> OdeText { $ret OdeText { kind: 7, text: "Chua circuit x' = alpha*(y - x - f(x)), y' = x - y + z, z' = -beta*y", var: "x" }; }
+$fn: x_501_f() -> OdeText { $ret OdeText { kind: 7, text: "Jerk equation x''' + 2.017*x'' - x'**2 + x = 0", var: "x" }; }
+$fn: x_502_f() -> OdeText { $ret OdeText { kind: 7, text: "Double pendulum", var: "x" }; }
+$fn: x_503_f() -> OdeText { $ret OdeText { kind: 7, text: "Double pendulum small-angle modes (equal m, l)", var: "x" }; }
+$fn: x_504_f() -> OdeText { $ret OdeText { kind: 7, text: "Kicked rotor", var: "x" }; }
+$fn: x_505_f() -> OdeText { $ret OdeText { kind: 7, text: "Henon-Heiles x'' = -x - 2*x*y, y'' = -y - x**2 + y**2", var: "x" }; }
+$fn: x_506_f() -> OdeText { $ret OdeText { kind: 7, text: "Lotka-Volterra x' = x*(a - b*y), y' = y*(-c + d*x)", var: "x" }; }
+$fn: x_507_f() -> OdeText { $ret OdeText { kind: 7, text: "Lotka-Volterra with logistic prey", var: "x" }; }
+$fn: x_509_f() -> OdeText { $ret OdeText { kind: 7, text: "Competitive Lotka-Volterra x_i' = r_i*x_i*(1 - sum a_ij*x_j/K_i)", var: "x" }; }
+$fn: x_510_f() -> OdeText { $ret OdeText { kind: 7, text: "May-Leonard (cyclic competition)", var: "x" }; }
+$fn: x_511_f() -> OdeText { $ret OdeText { kind: 7, text: "Kermack-McKendrick SIR S' = -beta*S*I/N, I' = beta*S*I/N - gamma*I, R' = gamma*I", var: "x" }; }
+$fn: x_512_f() -> OdeText { $ret OdeText { kind: 7, text: "SIR invariants", var: "x" }; }
+$fn: x_513_f() -> OdeText { $ret OdeText { kind: 7, text: "SIS model I' = beta*I*(1 - I/N) - gamma*I", var: "x" }; }
+$fn: x_514_f() -> OdeText { $ret OdeText { kind: 7, text: "SEIR S' = -beta*S*I, E' = beta*S*I - sigma*E, I' = sigma*E - gamma*I", var: "x" }; }
+$fn: x_515_f() -> OdeText { $ret OdeText { kind: 7, text: "SIR with vital dynamics (births = deaths = mu*N)", var: "x" }; }
+$fn: x_516_f() -> OdeText { $ret OdeText { kind: 7, text: "Gompertz tumor growth N' = r*N*ln(K/N)", var: "x" }; }
+$fn: x_517_f() -> OdeText { $ret OdeText { kind: 7, text: "Von Bertalanffy growth L' = k*(L_inf - L)", var: "x" }; }
+$fn: x_518_f() -> OdeText { $ret OdeText { kind: 7, text: "Allee effect N' = r*N*(N/A - 1)*(1 - N/K)", var: "x" }; }
+$fn: x_520_f() -> OdeText { $ret OdeText { kind: 7, text: "Hodgkin-Huxley C*V' = I - g_Na*m**3*h*(V - E_Na) - g_K*n**4*(V - E_K) - g_L*(V - E_L)", var: "x" }; }
+$fn: x_521_f() -> OdeText { $ret OdeText { kind: 7, text: "FitzHugh-Nagumo v' = v - v**3/3 - w + I, w' = eps*(v + a - b*w)", var: "x" }; }
+$fn: x_522_f() -> OdeText { $ret OdeText { kind: 7, text: "Morris-Lecar and Hindmarsh-Rose", var: "x" }; }
+$fn: x_523_f() -> OdeText { $ret OdeText { kind: 7, text: "Izhikevich neuron v' = 0.04*v**2 + 5*v + 140 - u + I, u' = a*(b*v - u)", var: "x" }; }
+$fn: x_524_f() -> OdeText { $ret OdeText { kind: 7, text: "Brusselator x' = A + x**2*y - (B + 1)*x, y' = B*x - x**2*y", var: "x" }; }
+$fn: x_525_f() -> OdeText { $ret OdeText { kind: 7, text: "Oregonator, Lotka chemical oscillator, Schnakenberg", var: "x" }; }
+$fn: x_526_f() -> OdeText { $ret OdeText { kind: 7, text: "Selkov glycolytic x' = -x + a*y + x**2*y, y' = b - a*y - x**2*y", var: "x" }; }
+$fn: x_527_f() -> OdeText { $ret OdeText { kind: 7, text: "Gierer-Meinhardt / Turing kinetic conditions", var: "x" }; }
+$fn: x_528_f() -> OdeText { $ret OdeText { kind: 7, text: "Goodwin oscillator", var: "x" }; }
+$fn: x_530_f() -> OdeText { $ret OdeText { kind: 7, text: "Toggle switch u' = a/(1 + v**n) - u, v' = a/(1 + u**n) - v", var: "x" }; }
+$fn: x_531_f() -> OdeText { $ret OdeText { kind: 7, text: "Kuramoto model theta_i' = w_i + (K/N)*sum sin(theta_j - theta_i)", var: "x" }; }
+$fn: x_533_f() -> OdeText { $ret OdeText { kind: 7, text: "Pendulum nonlinear period", var: "x" }; }
+$fn: x_534_f() -> OdeText { $ret OdeText { kind: 7, text: "Pendulum energy", var: "x" }; }
+$fn: x_535_f() -> OdeText { $ret OdeText { kind: 7, text: "Pendulum small-angle damped", var: "x" }; }
+
+$export: $all;

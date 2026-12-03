@@ -1,0 +1,68 @@
+$lang: 6;
+# ============================================================================
+# engines/swarm_dcompute/fabric_dcompute
+# ============================================================================
+# L3 10-byte wire frame codec, 9x9 interaction matrix, lease fencing FSM.
+$import: ./types;
+
+$fn: l3_encode_header(h: L3FrameHeader) -> $list[uint8] {
+    $ret [
+        ((h.magic >&s 8) & 255) as uint8,
+        (h.magic & 255) as uint8,
+        h.version,
+        h.flags,
+        ((h.msg_type >&s 8) & 255) as uint8,
+        (h.msg_type & 255) as uint8,
+        ((h.payload_len >&s 24) & 255) as uint8,
+        ((h.payload_len >&s 16) & 255) as uint8,
+        ((h.payload_len >&s 8) & 255) as uint8,
+        (h.payload_len & 255) as uint8
+    ];
+}
+
+$fn: l3_decode_header(buf: &$list[uint8]) -> Option[L3FrameHeader] {
+    $if (buf.len() < 10) { $ret Option[L3FrameHeader]::None; }
+    $var: uint16 mag <- ((buf[0] as uint16) <&s 8) | (buf[1] as uint16);
+    $var: uint16 mty <- ((buf[4] as uint16) <&s 8) | (buf[5] as uint16);
+    $var: uint32 plen <- ((buf[6] as uint32) <&s 24)
+                       | ((buf[7] as uint32) <&s 16)
+                       | ((buf[8] as uint32) <&s 8)
+                       | (buf[9] as uint32);
+    $ret Option[L3FrameHeader]::Some(L3FrameHeader {
+        magic: mag,
+        version: buf[2],
+        flags: buf[3],
+        msg_type: mty,
+        payload_len: plen
+    });
+}
+
+$struct: DComputeTaskLeaseLifecycleFSM {
+    LeaseFsmState state;
+    uint64        fencing_token;
+    uint32        owner_node;
+}
+
+$impl: DComputeTaskLeaseLifecycleFSM {
+    $fn: new() -> DComputeTaskLeaseLifecycleFSM {
+        $ret DComputeTaskLeaseLifecycleFSM { state: LeaseFsmState::Offered, fencing_token: 0, owner_node: 0 };
+    }
+
+    $mtd: grant(node_id: uint32) -> uint64 {
+        $cslf.fencing_token <- $cslf.fencing_token + 1;
+        $cslf.owner_node <- node_id;
+        $cslf.state <- LeaseFsmState::Leased;
+        $ret $cslf.fencing_token;
+    }
+
+    $mtd: accept_commit(token: uint64) -> bool {
+        $if (token != $cslf.fencing_token) {
+            $cslf.state <- LeaseFsmState::FencedOut;
+            $ret false;
+        }
+        $cslf.state <- LeaseFsmState::Completed;
+        $ret true;
+    }
+}
+
+$export: $all;

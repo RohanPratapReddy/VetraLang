@@ -1,0 +1,331 @@
+$lang: 6;
+# ============================================================================
+# xf1 (discrete/transformations/ntt)
+# ============================================================================
+$import: ./t::{ NttText, NttPipe };
+$import: ./bd;
+$import: ../../../../../stdlib/math/core;
+
+$fn: x_1_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 3.0; }
+$fn: x_2_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 5.0; }
+$fn: x_3_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 17.0; }
+$fn: x_4_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 97.0; }
+$fn: x_5_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 193.0; }
+$fn: x_6_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 257.0; }
+$fn: x_7_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 7681.0; }
+$fn: x_8_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 12289.0; }
+$fn: x_9_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 40961.0; }
+$fn: x_10_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 65537.0; }
+$fn: x_11_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 786433.0; }
+$fn: x_12_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 5767169.0; }
+$fn: x_13_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 7340033.0; }
+$fn: x_14_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 23068673.0; }
+$fn: x_15_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 104857601.0; }
+$fn: x_16_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 167772161.0; }
+$fn: x_17_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 469762049.0; }
+$fn: x_18_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 754974721.0; }
+$fn: x_19_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 998244353.0; }
+$fn: x_20_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 1004535809.0; }
+$fn: x_21_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 2013265921.0; }
+$fn: x_22_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 2130706433.0; }
+$fn: x_23_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 2281701377.0; }
+$fn: x_24_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 3221225473.0; }
+$fn: x_25_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 3489660929.0; }
+$fn: x_26_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 3892314113.0; }
+$fn: x_27_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 4179340454199820289.0; }
+$fn: x_28_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 18446744069414584321.0; }
+$fn: x_155_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(2.0, 1.0); }
+$fn: x_156_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(2.0, 2.0); }
+$fn: x_157_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(2.0, 3.0); }
+$fn: x_158_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(2.0, 4.0); }
+$fn: x_159_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(2.0, 5.0); }
+$fn: x_160_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(2.0, 6.0); }
+$fn: x_161_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(2.0, 7.0); }
+$fn: x_162_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(2.0, 8.0); }
+$fn: x_163_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(2.0, 9.0); }
+$fn: x_164_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(2.0, 10.0); }
+$fn: x_165_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(2.0, 11.0); }
+$fn: x_166_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(2.0, 12.0); }
+$fn: x_167_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(2.0, 13.0); }
+$fn: x_168_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(2.0, 14.0); }
+$fn: x_169_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(2.0, 15.0); }
+$fn: x_170_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(2.0, 16.0); }
+$fn: x_171_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(2.0, 17.0); }
+$fn: x_172_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(2.0, 18.0); }
+$fn: x_173_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(2.0, 19.0); }
+$fn: x_174_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(2.0, 20.0); }
+$fn: x_175_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(2.0, 21.0); }
+$fn: x_176_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(2.0, 22.0); }
+$fn: x_177_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(2.0, 23.0); }
+$fn: x_229_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - 2.0); }
+$fn: x_230_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - 3.0); }
+$fn: x_231_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - 4.0); }
+$fn: x_232_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - 5.0); }
+$fn: x_233_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - 6.0); }
+$fn: x_234_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - 7.0); }
+$fn: x_235_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - 8.0); }
+$fn: x_242_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - 9.0); }
+$fn: x_243_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - 10.0); }
+$fn: x_244_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret p[0]; }
+$fn: x_255_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_gf_1(math_pow_f64(2.0, 2.0)); }
+$fn: x_256_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_gf_1(math_pow_f64(2.0, 3.0)); }
+$fn: x_257_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_gf_1(math_pow_f64(2.0, 4.0)); }
+$fn: x_258_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_gf_1(math_pow_f64(2.0, 5.0)); }
+$fn: x_259_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_gf_1(math_pow_f64(2.0, 6.0)); }
+$fn: x_260_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_gf_1(math_pow_f64(2.0, 7.0)); }
+$fn: x_261_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_gf_1(math_pow_f64(2.0, 8.0)); }
+$fn: x_262_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_gf_1(math_pow_f64(2.0, 9.0)); }
+$fn: x_263_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_gf_1(math_pow_f64(2.0, 10.0)); }
+$fn: x_264_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_gf_1(math_pow_f64(2.0, 11.0)); }
+$fn: x_265_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_gf_1(math_pow_f64(2.0, 12.0)); }
+$fn: x_266_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_gf_1(math_pow_f64(2.0, 13.0)); }
+$fn: x_267_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_gf_1(math_pow_f64(2.0, 14.0)); }
+$fn: x_268_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_gf_1(math_pow_f64(2.0, 15.0)); }
+$fn: x_269_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_gf_1(math_pow_f64(2.0, 16.0)); }
+$fn: x_29_f() -> NttText { $ret NttText { kind: 7, text: "n = 1", var: "x" }; }
+$fn: x_30_f() -> NttText { $ret NttText { kind: 7, text: "n = 2", var: "x" }; }
+$fn: x_31_f() -> NttText { $ret NttText { kind: 7, text: "n = 3", var: "x" }; }
+$fn: x_32_f() -> NttText { $ret NttText { kind: 7, text: "n = 4", var: "x" }; }
+$fn: x_33_f() -> NttText { $ret NttText { kind: 7, text: "n = 5", var: "x" }; }
+$fn: x_34_f() -> NttText { $ret NttText { kind: 7, text: "n = 6", var: "x" }; }
+$fn: x_35_f() -> NttText { $ret NttText { kind: 7, text: "n = 7", var: "x" }; }
+$fn: x_36_f() -> NttText { $ret NttText { kind: 7, text: "n = 8", var: "x" }; }
+$fn: x_37_f() -> NttText { $ret NttText { kind: 7, text: "n = 9", var: "x" }; }
+$fn: x_38_f() -> NttText { $ret NttText { kind: 7, text: "n = 10", var: "x" }; }
+$fn: x_39_f() -> NttText { $ret NttText { kind: 7, text: "n = 11", var: "x" }; }
+$fn: x_40_f() -> NttText { $ret NttText { kind: 7, text: "n = 12", var: "x" }; }
+$fn: x_41_f() -> NttText { $ret NttText { kind: 7, text: "n = 13", var: "x" }; }
+$fn: x_42_f() -> NttText { $ret NttText { kind: 7, text: "n = 14", var: "x" }; }
+$fn: x_43_f() -> NttText { $ret NttText { kind: 7, text: "n = 15", var: "x" }; }
+$fn: x_44_f() -> NttText { $ret NttText { kind: 7, text: "n = 16", var: "x" }; }
+$fn: x_45_f() -> NttText { $ret NttText { kind: 7, text: "n = 17", var: "x" }; }
+$fn: x_46_f() -> NttText { $ret NttText { kind: 7, text: "n = 18", var: "x" }; }
+$fn: x_47_f() -> NttText { $ret NttText { kind: 7, text: "n = 19", var: "x" }; }
+$fn: x_48_f() -> NttText { $ret NttText { kind: 7, text: "n = 20", var: "x" }; }
+$fn: x_49_f() -> NttText { $ret NttText { kind: 7, text: "n = 21", var: "x" }; }
+$fn: x_50_f() -> NttText { $ret NttText { kind: 7, text: "n = 22", var: "x" }; }
+$fn: x_51_f() -> NttText { $ret NttText { kind: 7, text: "n = 23", var: "x" }; }
+$fn: x_52_f() -> NttText { $ret NttText { kind: 7, text: "n = 24", var: "x" }; }
+$fn: x_53_f() -> NttText { $ret NttText { kind: 7, text: "n = 25", var: "x" }; }
+$fn: x_54_f() -> NttText { $ret NttText { kind: 7, text: "n = 26", var: "x" }; }
+$fn: x_55_f() -> NttText { $ret NttText { kind: 7, text: "n = 27", var: "x" }; }
+$fn: x_56_f() -> NttText { $ret NttText { kind: 7, text: "n = 28", var: "x" }; }
+$fn: x_57_f() -> NttText { $ret NttText { kind: 7, text: "n = 29", var: "x" }; }
+$fn: x_58_f() -> NttText { $ret NttText { kind: 7, text: "n = 30", var: "x" }; }
+$fn: x_59_f() -> NttText { $ret NttText { kind: 7, text: "n = 31", var: "x" }; }
+$fn: x_60_f() -> NttText { $ret NttText { kind: 7, text: "n = 32", var: "x" }; }
+$fn: x_61_f() -> NttText { $ret NttText { kind: 7, text: "n = 33", var: "x" }; }
+$fn: x_62_f() -> NttText { $ret NttText { kind: 7, text: "n = 34", var: "x" }; }
+$fn: x_63_f() -> NttText { $ret NttText { kind: 7, text: "n = 35", var: "x" }; }
+$fn: x_64_f() -> NttText { $ret NttText { kind: 7, text: "n = 36", var: "x" }; }
+$fn: x_65_f() -> NttText { $ret NttText { kind: 7, text: "n = 37", var: "x" }; }
+$fn: x_66_f() -> NttText { $ret NttText { kind: 7, text: "n = 38", var: "x" }; }
+$fn: x_67_f() -> NttText { $ret NttText { kind: 7, text: "n = 39", var: "x" }; }
+$fn: x_68_f() -> NttText { $ret NttText { kind: 7, text: "n = 40", var: "x" }; }
+$fn: x_69_f() -> NttText { $ret NttText { kind: 7, text: "n = 41", var: "x" }; }
+$fn: x_70_f() -> NttText { $ret NttText { kind: 7, text: "n = 42", var: "x" }; }
+$fn: x_71_f() -> NttText { $ret NttText { kind: 7, text: "n = 43", var: "x" }; }
+$fn: x_72_f() -> NttText { $ret NttText { kind: 7, text: "n = 44", var: "x" }; }
+$fn: x_73_f() -> NttText { $ret NttText { kind: 7, text: "n = 45", var: "x" }; }
+$fn: x_74_f() -> NttText { $ret NttText { kind: 7, text: "n = 46", var: "x" }; }
+$fn: x_75_f() -> NttText { $ret NttText { kind: 7, text: "n = 47", var: "x" }; }
+$fn: x_76_f() -> NttText { $ret NttText { kind: 7, text: "n = 48", var: "x" }; }
+$fn: x_77_f() -> NttText { $ret NttText { kind: 7, text: "n = 49", var: "x" }; }
+$fn: x_78_f() -> NttText { $ret NttText { kind: 7, text: "n = 50", var: "x" }; }
+$fn: x_79_f() -> NttText { $ret NttText { kind: 7, text: "n = 51", var: "x" }; }
+$fn: x_80_f() -> NttText { $ret NttText { kind: 7, text: "n = 52", var: "x" }; }
+$fn: x_81_f() -> NttText { $ret NttText { kind: 7, text: "n = 53", var: "x" }; }
+$fn: x_82_f() -> NttText { $ret NttText { kind: 7, text: "n = 54", var: "x" }; }
+$fn: x_83_f() -> NttText { $ret NttText { kind: 7, text: "n = 55", var: "x" }; }
+$fn: x_84_f() -> NttText { $ret NttText { kind: 7, text: "n = 56", var: "x" }; }
+$fn: x_85_f() -> NttText { $ret NttText { kind: 7, text: "n = 57", var: "x" }; }
+$fn: x_86_f() -> NttText { $ret NttText { kind: 7, text: "n = 58", var: "x" }; }
+$fn: x_87_f() -> NttText { $ret NttText { kind: 7, text: "n = 59", var: "x" }; }
+$fn: x_88_f() -> NttText { $ret NttText { kind: 7, text: "n = 60", var: "x" }; }
+$fn: x_89_f() -> NttText { $ret NttText { kind: 7, text: "n = 61", var: "x" }; }
+$fn: x_90_f() -> NttText { $ret NttText { kind: 7, text: "n = 62", var: "x" }; }
+$fn: x_91_f() -> NttText { $ret NttText { kind: 7, text: "n = 63", var: "x" }; }
+$fn: x_92_f() -> NttText { $ret NttText { kind: 7, text: "n = 64", var: "x" }; }
+$fn: x_189_f() -> NttText { $ret NttText { kind: 7, text: "F0 = 3", var: "x" }; }
+$fn: x_190_f() -> NttText { $ret NttText { kind: 7, text: "F1 = 5", var: "x" }; }
+$fn: x_191_f() -> NttText { $ret NttText { kind: 7, text: "F2 = 17", var: "x" }; }
+$fn: x_192_f() -> NttText { $ret NttText { kind: 7, text: "F3 = 257", var: "x" }; }
+$fn: x_193_f() -> NttText { $ret NttText { kind: 7, text: "F4 = 65537", var: "x" }; }
+$fn: x_194_f() -> NttText { $ret NttText { kind: 7, text: "p = 998244353", var: "x" }; }
+$fn: x_195_f() -> NttText { $ret NttText { kind: 7, text: "p = 2013265921", var: "x" }; }
+$fn: x_196_f() -> NttText { $ret NttText { kind: 7, text: "p = 4179340454199820289", var: "x" }; }
+$fn: x_197_f() -> NttText { $ret NttText { kind: 7, text: "p = 18446744069414584321", var: "x" }; }
+$fn: x_198_f() -> NttText { $ret NttText { kind: 7, text: "N = 2", var: "x" }; }
+$fn: x_199_f() -> NttText { $ret NttText { kind: 7, text: "N = 4", var: "x" }; }
+$fn: x_200_f() -> NttText { $ret NttText { kind: 7, text: "N = 8", var: "x" }; }
+$fn: x_201_f() -> NttText { $ret NttText { kind: 7, text: "N = 16", var: "x" }; }
+$fn: x_202_f() -> NttText { $ret NttText { kind: 7, text: "N = 32", var: "x" }; }
+$fn: x_203_f() -> NttText { $ret NttText { kind: 7, text: "N = 64", var: "x" }; }
+$fn: x_204_f() -> NttText { $ret NttText { kind: 7, text: "N = 128", var: "x" }; }
+$fn: x_205_f() -> NttText { $ret NttText { kind: 7, text: "N = 256", var: "x" }; }
+$fn: x_206_f() -> NttText { $ret NttText { kind: 7, text: "N = 512", var: "x" }; }
+$fn: x_207_f() -> NttText { $ret NttText { kind: 7, text: "N = 1024", var: "x" }; }
+$fn: x_208_f() -> NttText { $ret NttText { kind: 7, text: "N = 2048", var: "x" }; }
+$fn: x_209_f() -> NttText { $ret NttText { kind: 7, text: "N = 4096", var: "x" }; }
+$fn: x_214_f() -> NttText { $ret NttText { kind: 7, text: "N = 2**10 bits", var: "x" }; }
+$fn: x_215_f() -> NttText { $ret NttText { kind: 7, text: "N = 2**12 bits", var: "x" }; }
+$fn: x_216_f() -> NttText { $ret NttText { kind: 7, text: "N = 2**14 bits", var: "x" }; }
+$fn: x_217_f() -> NttText { $ret NttText { kind: 7, text: "N = 2**16 bits", var: "x" }; }
+$fn: x_218_f() -> NttText { $ret NttText { kind: 7, text: "N = 2**18 bits", var: "x" }; }
+$fn: x_219_f() -> NttText { $ret NttText { kind: 7, text: "N = 2**20 bits", var: "x" }; }
+$fn: x_220_f() -> NttText { $ret NttText { kind: 7, text: "L = 4", var: "x" }; }
+$fn: x_221_f() -> NttText { $ret NttText { kind: 7, text: "L = 8", var: "x" }; }
+$fn: x_222_f() -> NttText { $ret NttText { kind: 7, text: "L = 16", var: "x" }; }
+$fn: x_223_f() -> NttText { $ret NttText { kind: 7, text: "L = 32", var: "x" }; }
+$fn: x_224_f() -> NttText { $ret NttText { kind: 7, text: "L = 64", var: "x" }; }
+$fn: x_225_f() -> NttText { $ret NttText { kind: 7, text: "L = 128", var: "x" }; }
+$fn: x_226_f() -> NttText { $ret NttText { kind: 7, text: "L = 256", var: "x" }; }
+$fn: x_227_f() -> NttText { $ret NttText { kind: 7, text: "L = 512", var: "x" }; }
+$fn: x_228_f() -> NttText { $ret NttText { kind: 7, text: "L = 1024", var: "x" }; }
+$fn: x_246_f() -> NttText { $ret NttText { kind: 7, text: "(998244353, 167772161, 469762049)", var: "x" }; }
+$fn: x_247_f() -> NttText { $ret NttText { kind: 7, text: "(998244353, 1004535809, 469762049)", var: "x" }; }
+$fn: x_248_f() -> NttText { $ret NttText { kind: 7, text: "(2013265921, 469762049, 1004535809)", var: "x" }; }
+$fn: x_249_f() -> NttText { $ret NttText { kind: 7, text: "coefficients < 2, min length 16", var: "x" }; }
+$fn: x_250_f() -> NttText { $ret NttText { kind: 7, text: "coefficients < 256, min length 64", var: "x" }; }
+$fn: x_251_f() -> NttText { $ret NttText { kind: 7, text: "coefficients < 65536, min length 1024", var: "x" }; }
+$fn: x_252_f() -> NttText { $ret NttText { kind: 7, text: "coefficients < 4294967296, min length 65536", var: "x" }; }
+$fn: x_253_f() -> NttText { $ret NttText { kind: 7, text: "coefficients < 1073741824, min length 1048576", var: "x" }; }
+$fn: x_254_f() -> NttText { $ret NttText { kind: 7, text: "coefficients < 998244353, min length 1048576", var: "x" }; }
+$fn: x_270_f() -> NttText { $ret NttText { kind: 7, text: "m = 2", var: "x" }; }
+$fn: x_271_f() -> NttText { $ret NttText { kind: 7, text: "m = 3", var: "x" }; }
+$fn: x_272_f() -> NttText { $ret NttText { kind: 7, text: "m = 4", var: "x" }; }
+$fn: x_273_f() -> NttText { $ret NttText { kind: 7, text: "m = 5", var: "x" }; }
+$fn: x_274_f() -> NttText { $ret NttText { kind: 7, text: "m = 6", var: "x" }; }
+$fn: x_275_f() -> NttText { $ret NttText { kind: 7, text: "m = 7", var: "x" }; }
+$fn: x_276_f() -> NttText { $ret NttText { kind: 7, text: "m = 8", var: "x" }; }
+$fn: x_277_f() -> NttText { $ret NttText { kind: 7, text: "q = 2, m = 2", var: "x" }; }
+$fn: x_278_f() -> NttText { $ret NttText { kind: 7, text: "q = 2, m = 3", var: "x" }; }
+$fn: x_279_f() -> NttText { $ret NttText { kind: 7, text: "q = 2, m = 4", var: "x" }; }
+$fn: x_280_f() -> NttText { $ret NttText { kind: 7, text: "q = 2, m = 5", var: "x" }; }
+$fn: x_281_f() -> NttText { $ret NttText { kind: 7, text: "q = 2, m = 6", var: "x" }; }
+$fn: x_282_f() -> NttText { $ret NttText { kind: 7, text: "q = 3, m = 2", var: "x" }; }
+$fn: x_283_f() -> NttText { $ret NttText { kind: 7, text: "q = 3, m = 3", var: "x" }; }
+$fn: x_284_f() -> NttText { $ret NttText { kind: 7, text: "q = 3, m = 4", var: "x" }; }
+$fn: x_285_f() -> NttText { $ret NttText { kind: 7, text: "q = 5, m = 2", var: "x" }; }
+$fn: x_286_f() -> NttText { $ret NttText { kind: 7, text: "q = 5, m = 3", var: "x" }; }
+$fn: x_287_f() -> NttText { $ret NttText { kind: 7, text: "q = 2, n = 3", var: "x" }; }
+$fn: x_288_f() -> NttText { $ret NttText { kind: 7, text: "q = 2, n = 5", var: "x" }; }
+$fn: x_289_f() -> NttText { $ret NttText { kind: 7, text: "q = 2, n = 7", var: "x" }; }
+$fn: x_290_f() -> NttText { $ret NttText { kind: 7, text: "q = 2, n = 9", var: "x" }; }
+$fn: x_291_f() -> NttText { $ret NttText { kind: 7, text: "q = 2, n = 15", var: "x" }; }
+$fn: x_292_f() -> NttText { $ret NttText { kind: 7, text: "q = 2, n = 17", var: "x" }; }
+$fn: x_293_f() -> NttText { $ret NttText { kind: 7, text: "q = 2, n = 21", var: "x" }; }
+$fn: x_294_f() -> NttText { $ret NttText { kind: 7, text: "q = 2, n = 31", var: "x" }; }
+$fn: x_295_f() -> NttText { $ret NttText { kind: 7, text: "q = 2, n = 63", var: "x" }; }
+$fn: x_296_f() -> NttText { $ret NttText { kind: 7, text: "q = 2, n = 73", var: "x" }; }
+$fn: x_297_f() -> NttText { $ret NttText { kind: 7, text: "q = 2, n = 127", var: "x" }; }
+$fn: x_298_f() -> NttText { $ret NttText { kind: 7, text: "q = 2, n = 255", var: "x" }; }
+$fn: x_299_f() -> NttText { $ret NttText { kind: 7, text: "q = 3, n = 4", var: "x" }; }
+$fn: x_300_f() -> NttText { $ret NttText { kind: 7, text: "q = 3, n = 8", var: "x" }; }
+$fn: x_301_f() -> NttText { $ret NttText { kind: 7, text: "q = 3, n = 13", var: "x" }; }
+$fn: x_302_f() -> NttText { $ret NttText { kind: 7, text: "q = 3, n = 26", var: "x" }; }
+$fn: x_303_f() -> NttText { $ret NttText { kind: 7, text: "q = 4, n = 15", var: "x" }; }
+$fn: x_304_f() -> NttText { $ret NttText { kind: 7, text: "q = 4, n = 5", var: "x" }; }
+$fn: x_305_f() -> NttText { $ret NttText { kind: 7, text: "q = 5, n = 24", var: "x" }; }
+$fn: x_306_f() -> NttText { $ret NttText { kind: 7, text: "q = 5, n = 6", var: "x" }; }
+$fn: x_307_f() -> NttText { $ret NttText { kind: 7, text: "q = 2, n = 23", var: "x" }; }
+$fn: x_308_f() -> NttText { $ret NttText { kind: 7, text: "t = 1 errors, 2t = 2 syndromes over GF(2**8)", var: "x" }; }
+$fn: x_309_f() -> NttText { $ret NttText { kind: 7, text: "t = 2 errors, 2t = 4 syndromes over GF(2**8)", var: "x" }; }
+$fn: x_310_f() -> NttText { $ret NttText { kind: 7, text: "t = 3 errors, 2t = 6 syndromes over GF(2**8)", var: "x" }; }
+$fn: x_311_f() -> NttText { $ret NttText { kind: 7, text: "t = 4 errors, 2t = 8 syndromes over GF(2**8)", var: "x" }; }
+$fn: x_312_f() -> NttText { $ret NttText { kind: 7, text: "t = 5 errors, 2t = 10 syndromes over GF(2**8)", var: "x" }; }
+$fn: x_313_f() -> NttText { $ret NttText { kind: 7, text: "t = 6 errors, 2t = 12 syndromes over GF(2**8)", var: "x" }; }
+$fn: x_314_f() -> NttText { $ret NttText { kind: 7, text: "t = 7 errors, 2t = 14 syndromes over GF(2**8)", var: "x" }; }
+$fn: x_315_f() -> NttText { $ret NttText { kind: 7, text: "t = 8 errors, 2t = 16 syndromes over GF(2**8)", var: "x" }; }
+$fn: x_319_f() -> NttText { $ret NttText { kind: 7, text: "n = 127", var: "x" }; }
+$fn: x_320_f() -> NttText { $ret NttText { kind: 7, text: "p = 11, N = 5", var: "x" }; }
+$fn: x_321_f() -> NttText { $ret NttText { kind: 7, text: "p = 31, N = 5", var: "x" }; }
+$fn: x_322_f() -> NttText { $ret NttText { kind: 7, text: "p = 29, N = 7", var: "x" }; }
+$fn: x_323_f() -> NttText { $ret NttText { kind: 7, text: "p = 41, N = 5", var: "x" }; }
+$fn: x_324_f() -> NttText { $ret NttText { kind: 7, text: "p = 3", var: "x" }; }
+$fn: x_325_f() -> NttText { $ret NttText { kind: 7, text: "p = 5", var: "x" }; }
+$fn: x_326_f() -> NttText { $ret NttText { kind: 7, text: "p = 7", var: "x" }; }
+$fn: x_327_f() -> NttText { $ret NttText { kind: 7, text: "p = 11", var: "x" }; }
+$fn: x_328_f() -> NttText { $ret NttText { kind: 7, text: "p = 13", var: "x" }; }
+$fn: x_329_f() -> NttText { $ret NttText { kind: 7, text: "p = 17", var: "x" }; }
+$fn: x_330_f() -> NttText { $ret NttText { kind: 7, text: "p = 19", var: "x" }; }
+$fn: x_331_f() -> NttText { $ret NttText { kind: 7, text: "p = 23", var: "x" }; }
+$fn: x_332_f() -> NttText { $ret NttText { kind: 7, text: "p = 29", var: "x" }; }
+$fn: x_333_f() -> NttText { $ret NttText { kind: 7, text: "p = 31", var: "x" }; }
+$fn: x_334_f() -> NttText { $ret NttText { kind: 7, text: "p = 37", var: "x" }; }
+$fn: x_335_f() -> NttText { $ret NttText { kind: 7, text: "p = 41", var: "x" }; }
+$fn: x_336_f() -> NttText { $ret NttText { kind: 7, text: "p = 43", var: "x" }; }
+$fn: x_337_f() -> NttText { $ret NttText { kind: 7, text: "n = 256", var: "x" }; }
+$fn: x_338_f() -> NttText { $ret NttText { kind: 7, text: "n = 512", var: "x" }; }
+$fn: x_339_f() -> NttText { $ret NttText { kind: 7, text: "n = 1024", var: "x" }; }
+$fn: x_340_f() -> NttText { $ret NttText { kind: 7, text: "n = 2048", var: "x" }; }
+$fn: x_341_f() -> NttText { $ret NttText { kind: 7, text: "n = 4096", var: "x" }; }
+$fn: x_342_f() -> NttText { $ret NttText { kind: 7, text: "n = 8192", var: "x" }; }
+$fn: x_343_f() -> NttText { $ret NttText { kind: 7, text: "n = 16384", var: "x" }; }
+$fn: x_344_f() -> NttText { $ret NttText { kind: 7, text: "n = 32768", var: "x" }; }
+$fn: x_345_f() -> NttText { $ret NttText { kind: 7, text: "n = 256, below 2**30", var: "x" }; }
+$fn: x_346_f() -> NttText { $ret NttText { kind: 7, text: "n = 256, below 2**60", var: "x" }; }
+$fn: x_347_f() -> NttText { $ret NttText { kind: 7, text: "n = 512, below 2**30", var: "x" }; }
+$fn: x_348_f() -> NttText { $ret NttText { kind: 7, text: "n = 512, below 2**60", var: "x" }; }
+$fn: x_349_f() -> NttText { $ret NttText { kind: 7, text: "n = 1024, below 2**30", var: "x" }; }
+$fn: x_350_f() -> NttText { $ret NttText { kind: 7, text: "n = 1024, below 2**60", var: "x" }; }
+$fn: x_351_f() -> NttText { $ret NttText { kind: 7, text: "n = 2048, below 2**30", var: "x" }; }
+$fn: x_352_f() -> NttText { $ret NttText { kind: 7, text: "n = 2048, below 2**60", var: "x" }; }
+$fn: x_353_f() -> NttText { $ret NttText { kind: 7, text: "n = 4096, below 2**30", var: "x" }; }
+$fn: x_354_f() -> NttText { $ret NttText { kind: 7, text: "n = 4096, below 2**60", var: "x" }; }
+$fn: x_355_f() -> NttText { $ret NttText { kind: 7, text: "n = 8192, below 2**30", var: "x" }; }
+$fn: x_356_f() -> NttText { $ret NttText { kind: 7, text: "n = 8192, below 2**60", var: "x" }; }
+$fn: x_357_f() -> NttText { $ret NttText { kind: 7, text: "n = 16384, below 2**30", var: "x" }; }
+$fn: x_358_f() -> NttText { $ret NttText { kind: 7, text: "n = 16384, below 2**60", var: "x" }; }
+$fn: x_359_f() -> NttText { $ret NttText { kind: 7, text: "n = 32768, below 2**30", var: "x" }; }
+$fn: x_360_f() -> NttText { $ret NttText { kind: 7, text: "n = 32768, below 2**60", var: "x" }; }
+$fn: x_361_f() -> NttText { $ret NttText { kind: 7, text: "BN254 scalar field r", var: "x" }; }
+$fn: x_362_f() -> NttText { $ret NttText { kind: 7, text: "BLS12-381 scalar field r", var: "x" }; }
+$fn: x_363_f() -> NttText { $ret NttText { kind: 7, text: "p = 17, N = 8, w = 2, a = [1,2,3,4,0,0,0,0]", var: "x" }; }
+$fn: x_364_f() -> NttText { $ret NttText { kind: 7, text: "p = 5, N = 4, w = 2, a = [1,0,0,0]", var: "x" }; }
+$fn: x_365_f() -> NttText { $ret NttText { kind: 7, text: "p = 5, N = 4, w = 2, a = [1,2,3,4]", var: "x" }; }
+$fn: x_366_f() -> NttText { $ret NttText { kind: 7, text: "p = 998244353, N = 8, w = 372528824, a = [1..8]", var: "x" }; }
+$fn: x_367_f() -> NttText { $ret NttText { kind: 7, text: "p = 17, N = 16, w = 3 (primitive root), a = [1..16]", var: "x" }; }
+$fn: x_368_f() -> NttText { $ret NttText { kind: 7, text: "p = 97, N = 8, w = 64, a = [1,0,0,0,0,0,0,0] shifted by 3", var: "x" }; }
+$fn: x_369_f() -> NttText { $ret NttText { kind: 7, text: "p = 998244353 cyclic convolution of [1,2,3] and [4,5,6] with N = 8", var: "x" }; }
+$fn: x_370_f() -> NttText { $ret NttText { kind: 7, text: "123456789*11111 in base 10 digits by a length-16 NTT mod 998244353", var: "x" }; }
+$fn: x_371_f() -> NttText { $ret NttText { kind: 7, text: "p = 17, N = 4", var: "x" }; }
+$fn: x_372_f() -> NttText { $ret NttText { kind: 7, text: "p = 17, N = 8", var: "x" }; }
+$fn: x_373_f() -> NttText { $ret NttText { kind: 7, text: "p = 17, N = 16", var: "x" }; }
+$fn: x_374_f() -> NttText { $ret NttText { kind: 7, text: "p = 97, N = 4", var: "x" }; }
+$fn: x_375_f() -> NttText { $ret NttText { kind: 7, text: "p = 97, N = 8", var: "x" }; }
+$fn: x_376_f() -> NttText { $ret NttText { kind: 7, text: "p = 97, N = 16", var: "x" }; }
+$fn: x_377_f() -> NttText { $ret NttText { kind: 7, text: "p = 193, N = 4", var: "x" }; }
+$fn: x_378_f() -> NttText { $ret NttText { kind: 7, text: "p = 193, N = 8", var: "x" }; }
+$fn: x_379_f() -> NttText { $ret NttText { kind: 7, text: "p = 193, N = 16", var: "x" }; }
+$fn: x_380_f() -> NttText { $ret NttText { kind: 7, text: "p = 257, N = 4", var: "x" }; }
+$fn: x_381_f() -> NttText { $ret NttText { kind: 7, text: "p = 257, N = 8", var: "x" }; }
+$fn: x_382_f() -> NttText { $ret NttText { kind: 7, text: "p = 257, N = 16", var: "x" }; }
+$fn: x_392_f() -> NttText { $ret NttText { kind: 7, text: "N = 64, nonzero inputs 8", var: "x" }; }
+$fn: x_393_f() -> NttText { $ret NttText { kind: 7, text: "N = 64, nonzero inputs 16", var: "x" }; }
+$fn: x_394_f() -> NttText { $ret NttText { kind: 7, text: "N = 64, nonzero inputs 32", var: "x" }; }
+$fn: x_395_f() -> NttText { $ret NttText { kind: 7, text: "N = 64, nonzero inputs 64", var: "x" }; }
+$fn: x_396_f() -> NttText { $ret NttText { kind: 7, text: "N = 2**4 (operand length 8 limbs)", var: "x" }; }
+$fn: x_397_f() -> NttText { $ret NttText { kind: 7, text: "N = 2**6 (operand length 32 limbs)", var: "x" }; }
+$fn: x_398_f() -> NttText { $ret NttText { kind: 7, text: "N = 2**8 (operand length 128 limbs)", var: "x" }; }
+$fn: x_399_f() -> NttText { $ret NttText { kind: 7, text: "N = 2**10 (operand length 512 limbs)", var: "x" }; }
+$fn: x_400_f() -> NttText { $ret NttText { kind: 7, text: "N = 2**12 (operand length 2048 limbs)", var: "x" }; }
+$fn: x_401_f() -> NttText { $ret NttText { kind: 7, text: "p of 30 bits", var: "x" }; }
+$fn: x_402_f() -> NttText { $ret NttText { kind: 7, text: "p of 45 bits", var: "x" }; }
+$fn: x_403_f() -> NttText { $ret NttText { kind: 7, text: "p of 50 bits", var: "x" }; }
+$fn: x_404_f() -> NttText { $ret NttText { kind: 7, text: "p of 52 bits", var: "x" }; }
+$fn: x_405_f() -> NttText { $ret NttText { kind: 7, text: "N = 1000", var: "x" }; }
+$fn: x_406_f() -> NttText { $ret NttText { kind: 7, text: "N = 1000000", var: "x" }; }
+$fn: x_407_f() -> NttText { $ret NttText { kind: 7, text: "N = 3145728", var: "x" }; }
+$fn: x_408_f() -> NttText { $ret NttText { kind: 7, text: "N = 20971520", var: "x" }; }
+$fn: x_409_f() -> NttText { $ret NttText { kind: 7, text: "N = 117440512", var: "x" }; }
+$fn: x_410_f() -> NttText { $ret NttText { kind: 7, text: "N = 9437184", var: "x" }; }
+$fn: x_411_f() -> NttText { $ret NttText { kind: 7, text: "N = 15728640", var: "x" }; }
+$fn: x_412_f() -> NttText { $ret NttText { kind: 7, text: "N = 1594323", var: "x" }; }
+$fn: x_413_f() -> NttText { $ret NttText { kind: 7, text: "N = 47185920", var: "x" }; }
+$fn: x_421_f() -> NttText { $ret NttText { kind: 7, text: "p = 2**255 - 19", var: "x" }; }
+$fn: x_422_f() -> NttText { $ret NttText { kind: 7, text: "p = 2**127 - 1", var: "x" }; }
+$fn: x_423_f() -> NttText { $ret NttText { kind: 7, text: "p = 2**61 - 1", var: "x" }; }
+$fn: x_424_f() -> NttText { $ret NttText { kind: 7, text: "p = 2**31 - 1", var: "x" }; }
+
+$export: $all;

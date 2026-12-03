@@ -1,0 +1,39 @@
+$lang: 6;
+# ============================================================================
+# engines/testing/harness
+# ============================================================================
+$import: ./types;
+
+$struct: TestRunner {
+    $list[TestCaseResult] results;
+    uint64 passed;
+    uint64 failed;
+}
+
+$impl: TestRunner {
+    $fn: new() -> TestRunner {
+        $ret TestRunner { results: [], passed: 0, failed: 0 };
+    }
+
+    $mtd: record(name: str, ok: bool, msg: str) -> void {
+        $if (ok) {
+            $cslf.passed <- $cslf.passed + 1;
+            $cslf.results.push(TestCaseResult { name: name, status: TestStatus::Pass, message: "" });
+        } $else {
+            $cslf.failed <- $cslf.failed + 1;
+            $cslf.results.push(TestCaseResult { name: name, status: TestStatus::Fail, message: msg });
+        }
+    }
+
+    $mtd: assert_eq_i64(name: str, got: int64, exp: int64) -> void {
+        $cslf.record(name, got == exp, "int64 mismatch");
+    }
+
+    $mtd: assert_approx_f64(name: str, got: float64, exp: float64, tol: float64) -> void {
+        $var: float64 d <- got - exp;
+        $if (d < 0.0) { d <- 0.0 - d; }
+        $cslf.record(name, d <= tol, "float64 mismatch");
+    }
+}
+
+$export: $all;

@@ -1,0 +1,393 @@
+$lang: 6;
+# ============================================================================
+# rd1 (math/sequences)
+# ============================================================================
+$import: ./t::{ SeqText, SeqPipe };
+$import: ./bd;
+$import: ../../../../stdlib/math/core;
+
+$fn: r_60_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 0.0; }
+$fn: r_77_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret MATH_HUGE_F64; }
+$fn: r_91_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_binom_2(((x + p[0]) - 1.0), (p[0] - 1.0)) * math_pow_f64(p[1], x)); }
+$fn: r_353_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 55.0; }
+$fn: r_1_d() -> SeqText { $ret SeqText { kind: 7, text: "converges to sup(a_n) (increasing) or inf(a_n) (decreasing)", var: "x" }; }
+$fn: r_2_d() -> SeqText { $ret SeqText { kind: 7, text: "lim a_n = L", var: "x" }; }
+$fn: r_3_d() -> SeqText { $ret SeqText { kind: 7, text: "lim (a_(n+1) - a_n)/(b_(n+1) - b_n) = L => lim a_n/b_n = L", var: "x" }; }
+$fn: r_4_d() -> SeqText { $ret SeqText { kind: 7, text: "lim (1/n)*sum_(k=1..n) a_k = L", var: "x" }; }
+$fn: r_5_d() -> SeqText { $ret SeqText { kind: 7, text: "sum a_n diverges", var: "x" }; }
+$fn: r_6_d() -> SeqText { $ret SeqText { kind: 7, text: "converges abs. if L < 1, diverges if L > 1", var: "x" }; }
+$fn: r_8_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(n>=N) f(n) converges <=> integral(N..inf) f(x) dx < inf", var: "x" }; }
+$fn: r_9_d() -> SeqText { $ret SeqText { kind: 7, text: "sum (-1)**n * b_n converges; |R_N| <= b_(N+1)", var: "x" }; }
+$fn: r_10_d() -> SeqText { $ret SeqText { kind: 7, text: "0 => sum a_n * b_n converges", var: "x" }; }
+$fn: r_11_d() -> SeqText { $ret SeqText { kind: 7, text: "converges abs. if L > 1, diverges if L < 1", var: "x" }; }
+$fn: r_12_d() -> SeqText { $ret SeqText { kind: 7, text: "sum a_n converges <=> sum 2**n * a_(2**n) converges", var: "x" }; }
+$fn: r_13_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(n>=0) (sum_(k=0..n) a_k*b_(n-k)) = A*B", var: "x" }; }
+$fn: r_14_d() -> SeqText { $ret SeqText { kind: 7, text: "sum f_n(x) converges uniformly & absolutely", var: "x" }; }
+$fn: r_15_d() -> SeqText { $ret SeqText { kind: 7, text: "x_(n+1) = g(x_n) converges linearly to unique fixed point", var: "x" }; }
+$fn: r_16_d() -> SeqText { $ret SeqText { kind: 7, text: "characteristic roots r_i with mult. m_i => a_n = sum P_i(n) * r_i**n", var: "x" }; }
+$fn: r_17_d() -> SeqText { $ret SeqText { kind: 7, text: "v_n = A**n * v_0 (O(k**3 log n) via binary exponentiation)", var: "x" }; }
+$fn: r_18_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(n>=0) a_n * x**n", var: "x" }; }
+$fn: r_19_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(n>=0) a_n * x**n / n!", var: "x" }; }
+$fn: r_20_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(n>=1) a_n / n**s", var: "s" }; }
+$fn: r_21_d() -> SeqText { $ret SeqText { kind: 7, text: "n * ln(n), pi(x) ~ x / ln(x) ~ li(x)", var: "x" }; }
+$fn: r_22_d() -> SeqText { $ret SeqText { kind: 7, text: "equidistributed in [0, 1)", var: "x" }; }
+$fn: r_23_d() -> SeqText { $ret SeqText { kind: 7, text: "X (or Z_(>=k) -> X), written (a_n); the values a_n are terms and n is the index; X = R, C, R**d, a metric space, a function space, or any set", var: "x" }; }
+$fn: r_24_d() -> SeqText { $ret SeqText { kind: 7, text: "f(n) for an explicit expression f (a_n = n**2, a_n = (-1)**n/n)", var: "x" }; }
+$fn: r_25_d() -> SeqText { $ret SeqText { kind: 7, text: "F(n, a_n, ..., a_(n+k-1)) with k initial values a_0, ..., a_(k-1); order k is the number of initial values needed", var: "n" }; }
+$fn: r_26_d() -> SeqText { $ret SeqText { kind: 7, text: "L <=> forall eps>0 exists N: n >= N => |a_n - L| < eps (in a metric space d(a_n, L) < eps)", var: "x" }; }
+$fn: r_27_d() -> SeqText { $ret SeqText { kind: 7, text: "+inf <=> forall K exists N: n >= N => a_n > K; |a_n| -> inf means divergence in modulus without sign", var: "x" }; }
+$fn: r_28_d() -> SeqText { $ret SeqText { kind: 7, text: "A, b_n -> B => a_n +- b_n -> A +- B, a_n b_n -> AB, a_n/b_n -> A/B (B != 0), c a_n -> cA, |a_n| -> |A|, a_n**p -> A**p (A > 0)", var: "x" }; }
+$fn: r_29_d() -> SeqText { $ret SeqText { kind: 7, text: "A, b_n -> B => A <= B (strict inequalities become non-strict)", var: "x" }; }
+$fn: r_30_d() -> SeqText { $ret SeqText { kind: 7, text: "L, c_n -> L => a_n -> L", var: "x" }; }
+$fn: r_31_d() -> SeqText { $ret SeqText { kind: 7, text: "0 and (b_n) bounded => a_n b_n -> 0", var: "x" }; }
+$fn: r_32_d() -> SeqText { $ret SeqText { kind: 7, text: "least upper bound, inf a_n = greatest lower bound (completeness axiom guarantees existence for bounded sequences)", var: "x" }; }
+$fn: r_33_d() -> SeqText { $ret SeqText { kind: 7, text: "1 because |a_n - 1| = 1/(n + 1) < eps for n > 1/eps - 1", var: "x" }; }
+$fn: r_34_d() -> SeqText { $ret SeqText { kind: 7, text: "O(b_n), o(b_n), Theta(b_n) for n -> inf with the same meaning as for functions as x -> inf", var: "x" }; }
+$fn: r_35_d() -> SeqText { $ret SeqText { kind: 7, text: "C in (0, inf) with q = 1 (C < 1: linear), q > 1 (superlinear/quadratic: q = 2/cubic: q = 3)", var: "x" }; }
+$fn: r_36_d() -> SeqText { $ret SeqText { kind: 7, text: "0 for the sequences in its domain of acceleration", var: "x" }; }
+$fn: r_37_d() -> SeqText { $ret SeqText { kind: 7, text: "(sum |a_n|**p)**(1/p), |a|_inf = sup |a_n|", var: "x" }; }
+$fn: r_38_d() -> SeqText { $ret SeqText { kind: 7, text: "lim s_n", var: "x" }; }
+$fn: r_39_d() -> SeqText { $ret SeqText { kind: 7, text: "L <=> a_n -> L for any fixed integer k", var: "n" }; }
+$fn: r_40_d() -> SeqText { $ret SeqText { kind: 7, text: "0 the intersection is a single point", var: "x" }; }
+$fn: r_41_d() -> SeqText { $ret SeqText { kind: 7, text: "inf_n sup_(k>=n) a_k; liminf a_n = sup_n inf_(k>=n) a_k; both exist in [-inf, +inf]", var: "x" }; }
+$fn: r_42_d() -> SeqText { $ret SeqText { kind: 7, text: "L <=> for every eps>0 only finitely many a_n exceed L + eps and infinitely many exceed L - eps", var: "x" }; }
+$fn: r_43_d() -> SeqText { $ret SeqText { kind: 7, text: "L (in extended reals) <=> limsup a_n = liminf a_n = L", var: "x" }; }
+$fn: r_44_d() -> SeqText { $ret SeqText { kind: 7, text: "-liminf a_n", var: "x" }; }
+$fn: r_45_d() -> SeqText { $ret SeqText { kind: 7, text: "L <=> every subsequence has a further subsequence converging to L", var: "x" }; }
+$fn: r_46_d() -> SeqText { $ret SeqText { kind: 7, text: "L and a_(2n+1) -> L => a_n -> L; if a_(2n) -> L_1 != L_2 <- a_(2n+1) then a_n diverges", var: "n" }; }
+$fn: r_47_d() -> SeqText { $ret SeqText { kind: 7, text: "L (finite or +-inf) => lim a_n/b_n = L", var: "x" }; }
+$fn: r_48_d() -> SeqText { $ret SeqText { kind: 7, text: "0, b_n -> 0 strictly decreasing, lim (a_(n+1) - a_n)/(b_(n+1) - b_n) = L => lim a_n/b_n = L", var: "x" }; }
+$fn: r_49_d() -> SeqText { $ret SeqText { kind: 7, text: "1 but (a_(n+1) - a_n)/(b_(n+1) - b_n) = 1 + 2*(-1)**(n+1) oscillates between 3 and -1", var: "x" }; }
+$fn: r_50_d() -> SeqText { $ret SeqText { kind: 7, text: "L => (a_1 + ... + a_n)/n -> L (also for L = +-inf); converse false ((-1)**n has mean -> 0)", var: "x" }; }
+$fn: r_51_d() -> SeqText { $ret SeqText { kind: 7, text: "(-1)**n has (a_1 + ... + a_n)/n equal to -1/n (n odd) or 0 (n even), so the Cesaro mean -> 0 although (a_n) diverges", var: "x" }; }
+$fn: r_52_d() -> SeqText { $ret SeqText { kind: 7, text: "L > 0 => (a_1 a_2 ... a_n)**(1/n) -> L (also L = +inf; L = 0 gives 0)", var: "x" }; }
+$fn: r_53_d() -> SeqText { $ret SeqText { kind: 7, text: "L > 0 => n/(1/a_1 + ... + 1/a_n) -> L", var: "x" }; }
+$fn: r_54_d() -> SeqText { $ret SeqText { kind: 7, text: "d => a_n/n -> d (consequence of Stolz-Cesaro)", var: "n" }; }
+$fn: r_55_d() -> SeqText { $ret SeqText { kind: 7, text: "L => a_n**(1/n) -> L; the root limit may exist when the ratio limit does not (a_n = 2**(-n + (-1)**n))", var: "x" }; }
+$fn: r_56_d() -> SeqText { $ret SeqText { kind: 7, text: "L < 1 => a_n -> 0 geometrically; L > 1 => a_n -> inf; L = 1 inconclusive", var: "n" }; }
+$fn: r_57_d() -> SeqText { $ret SeqText { kind: 7, text: "L < 1 => a_n -> 0; L > 1 => |a_n| -> inf", var: "n" }; }
+$fn: r_58_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(k<=n) t_(nk) a_k maps every convergent sequence to a convergent sequence with the same limit <=> (i) sum_k |t_(nk)| <= M, (ii) t_(nk) -> 0 for each k, (iii) sum_k t_(nk) -> 1", var: "x" }; }
+$fn: r_59_d() -> SeqText { $ret SeqText { kind: 7, text: "inf, a_n -> L => (w_1 a_1 + ... + w_n a_n)/W_n -> L", var: "x" }; }
+$fn: r_61_d() -> SeqText { $ret SeqText { kind: 7, text: "A_n b_n - A_(m-1) b_m - sum_(k=m..n-1) A_k (b_(k+1) - b_k), A_n = a_1 + ... + a_n", var: "x" }; }
+$fn: r_62_d() -> SeqText { $ret SeqText { kind: 7, text: "X with d(g(x), g(y)) <= q d(x, y), q < 1 => unique fixed point x*, iteration x_(n+1) = g(x_n) converges for every x_0 with d(x_n, x*) <= q**n d(x_0, x_1)/(1 - q) (a priori) and <= q d(x_n, x_(n-1))/(1 - q) (a posteriori)", var: "x" }; }
+$fn: r_63_d() -> SeqText { $ret SeqText { kind: 7, text: "x* for x_0 close; |g'(x*)| > 1 => repelling; g'(x*) = 0 and g''(x*) != 0 => quadratic convergence", var: "x" }; }
+$fn: r_64_d() -> SeqText { $ret SeqText { kind: 7, text: "g(x_n) is monotone and bounded, then lim x_n = L solves L = g(L); choose the root in the invariant interval consistent with monotonicity", var: "x" }; }
+$fn: r_65_d() -> SeqText { $ret SeqText { kind: 7, text: "R: R > 1 => sum a_n converges; R < 1 => diverges; a_n ~ C n**(-R) when more precise expansions hold", var: "x" }; }
+$fn: r_66_d() -> SeqText { $ret SeqText { kind: 7, text: "1 + h/n + O(1/n**(1 + delta)) => sum a_n converges iff h > 1", var: "n" }; }
+$fn: r_67_d() -> SeqText { $ret SeqText { kind: 7, text: "lim (c_n a_n/a_(n+1) - c_(n+1)): K > 0 and sum 1/c_n = inf => sum a_n converges; K < 0 and sum 1/c_n = inf => diverges", var: "x" }; }
+$fn: r_68_d() -> SeqText { $ret SeqText { kind: 7, text: "1 + 1/n + B/(n ln n) + o(1/(n ln n)) => converges iff B > 1", var: "n" }; }
+$fn: r_69_d() -> SeqText { $ret SeqText { kind: 7, text: "inf => sum b_n = inf", var: "x" }; }
+$fn: r_70_d() -> SeqText { $ret SeqText { kind: 7, text: "c in (0, inf) => sum a_n and sum b_n converge or diverge together", var: "x" }; }
+$fn: r_71_d() -> SeqText { $ret SeqText { kind: 7, text: "sum a_n; converse needs Tauber's condition", var: "x" }; }
+$fn: r_72_d() -> SeqText { $ret SeqText { kind: 7, text: "0 => sum a_n = S", var: "x" }; }
+$fn: r_73_d() -> SeqText { $ret SeqText { kind: 7, text: "a_0 + ... + a_n, sigma_n = (s_0 + ... + s_n)/(n + 1); (C,1) sum = lim sigma_n; regular (convergent series keep their sum)", var: "x" }; }
+$fn: r_74_d() -> SeqText { $ret SeqText { kind: 7, text: "O(1/n) => convergent to the same sum", var: "x" }; }
+$fn: r_75_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(n>=0) (-1)**n Delta**n a_0/2**(n+1) (Delta forward difference), accelerating alternating series", var: "x" }; }
+$fn: r_76_d() -> SeqText { $ret SeqText { kind: 7, text: "f uniformly on E <=> sup_E |f_n - f| -> 0; implies pointwise convergence, preserves continuity, allows integration under the limit on compact intervals", var: "x" }; }
+$fn: r_78_d() -> SeqText { $ret SeqText { kind: 7, text: "c_1*a_(n+k-1) + ... + c_k*a_n + g(n) (homogeneous when g = 0); order k, characteristic polynomial chi(r) = r**k - c_1*r**(k-1) - ... - c_k", var: "n" }; }
+$fn: r_79_d() -> SeqText { $ret SeqText { kind: 7, text: "rho*e**(+-i*theta) contributes rho**n*(A*cos(n*theta) + B*sin(n*theta)) for real sequences", var: "x" }; }
+$fn: r_80_d() -> SeqText { $ret SeqText { kind: 7, text: "p*a_(n+1) + q*a_n, roots r_1, r_2 = (p +- sqrt(p**2 + 4q))/2; distinct => a_n = A*r_1**n + B*r_2**n; double root r = p/2 => a_n = (A + B*n)*r**n", var: "n" }; }
+$fn: r_81_d() -> SeqText { $ret SeqText { kind: 7, text: "general homogeneous solution + any particular solution; particular solutions by undetermined coefficients or variation of parameters (generating functions)", var: "x" }; }
+$fn: r_82_d() -> SeqText { $ret SeqText { kind: 7, text: "polynomial of degree d and 1 not a root of chi => try a polynomial of degree d; if 1 is a root of multiplicity m multiply the trial by n**m", var: "n" }; }
+$fn: r_83_d() -> SeqText { $ret SeqText { kind: 7, text: "c*s**n and s not a root of chi => particular solution A*s**n; if s is a root of multiplicity m use A*n**m*s**n", var: "n" }; }
+$fn: r_84_d() -> SeqText { $ret SeqText { kind: 7, text: "Theta(n**(m-1)*rho**n) where rho is the largest root modulus and m the multiplicity of the dominant root(s) (if no cancellation by initial values)", var: "x" }; }
+$fn: r_85_d() -> SeqText { $ret SeqText { kind: 7, text: "0 for all initial data <=> all roots satisfy |r_i| < 1 (Schur-Cohn / Jury criteria for polynomials); bounded for all data <=> all |r_i| <= 1 with those on the unit circle simple", var: "x" }; }
+$fn: r_86_d() -> SeqText { $ret SeqText { kind: 7, text: "(a_(n+k-1), ..., a_n)**T satisfies v_(n+1) = C*v_n with the companion matrix C of chi; v_n = C**n*v_0; det(r*I - C) = chi(r)", var: "x" }; }
+$fn: r_87_d() -> SeqText { $ret SeqText { kind: 7, text: "[[F_(n+1), F_n], [F_n, F_(n-1)]]", var: "x" }; }
+$fn: r_88_d() -> SeqText { $ret SeqText { kind: 7, text: "F_n*(2*F_(n+1) - F_n), F_(2n+1) = F_n**2 + F_(n+1)**2 (O(log n) multiplications)", var: "n" }; }
+$fn: r_89_d() -> SeqText { $ret SeqText { kind: 7, text: "sum a_n x**n = P(x)/Q(x) with Q(x) = 1 - c_1*x - ... - c_k*x**k (reciprocal characteristic polynomial) and deg P < k determined by the initial values", var: "x" }; }
+$fn: r_90_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_i sum_j C_(ij)/(1 - r_i*x)**j => a_n = sum_i sum_j C_(ij)*C(n + j - 1, j - 1)*r_i**n", var: "x" }; }
+$fn: r_92_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(n>=0) a_n*z**(-n) (region of convergence |z| > R); the shift property Z{a_(n+1)} = z*A(z) - z*a_0", var: "x" }; }
+$fn: r_93_d() -> SeqText { $ret SeqText { kind: 7, text: "p*a_(n+1) + q*a_n to A(z)*(z**2 - p*z - q) = a_0*z**2 + (a_1 - p*a_0)*z, then invert by partial fractions", var: "x" }; }
+$fn: r_94_d() -> SeqText { $ret SeqText { kind: 7, text: "z/(z - 1); Z{r**n} = z/(z - r); Z{n} = z/(z - 1)**2; Z{n*r**n} = r*z/(z - r)**2; Z{cos(n*w)} = z*(z - cos w)/(z**2 - 2*z*cos(w) + 1); Z{sin(n*w)} = z*sin(w)/(z**2 - 2*z*cos(w) + 1)", var: "x" }; }
+$fn: r_95_d() -> SeqText { $ret SeqText { kind: 7, text: "A(z/r); Z{n*a_n} = -z*A'(z); convolution Z{a * b} = A(z)*B(z); initial value a_0 = lim_(z->inf) A(z); final value lim a_n = lim_(z->1) (z - 1)*A(z) when it exists", var: "n" }; }
+$fn: r_96_d() -> SeqText { $ret SeqText { kind: 7, text: "(1/(2*pi*i)) integral over |z| = R of A(z)*z**(n-1) dz = sum of residues of A(z)*z**(n-1)", var: "x" }; }
+$fn: r_97_d() -> SeqText { $ret SeqText { kind: 7, text: "0 with polynomial p_i; generating function satisfies a linear ODE with polynomial coefficients (D-finite)", var: "x" }; }
+$fn: r_98_d() -> SeqText { $ret SeqText { kind: 7, text: "c_i has roots r_j of lim chi of distinct moduli => a_(n+1)/a_n -> r_j for some root r_j", var: "x" }; }
+$fn: r_99_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_i A_i r_i**n the A_i = -r_i*P(1/r_i)/Q'(1/r_i) in terms of the generating function numerator P and denominator Q (simple roots)", var: "x" }; }
+$fn: r_100_d() -> SeqText { $ret SeqText { kind: 7, text: "a_0 + ... + a_n satisfies a recurrence with characteristic polynomial (r - 1)*chi(r)", var: "x" }; }
+$fn: r_101_d() -> SeqText { $ret SeqText { kind: 7, text: "a*T(n/b) + f(n), a >= 1, b > 1, T(1) = Theta(1); the recursion tree has log_b(n) levels with a**k nodes of cost f(n/b**k)", var: "n" }; }
+$fn: r_102_d() -> SeqText { $ret SeqText { kind: 7, text: "O(n**(log_b(a) - eps)) for some eps > 0 => T(n) = Theta(n**(log_b a))", var: "n" }; }
+$fn: r_103_d() -> SeqText { $ret SeqText { kind: 7, text: "Theta(n**(log_b a)*(log n)**k), k >= 0 => T(n) = Theta(n**(log_b a)*(log n)**(k+1))", var: "n" }; }
+$fn: r_104_d() -> SeqText { $ret SeqText { kind: 7, text: "Omega(n**(log_b(a) + eps)) and a*f(n/b) <= c*f(n) for some c < 1 (regularity) => T(n) = Theta(f(n))", var: "n" }; }
+$fn: r_105_d() -> SeqText { $ret SeqText { kind: 7, text: "n**(log_b a)/log n lies between cases 1 and 2 and is not covered; T(n) = 2*T(n/2) + n/log n has T(n) = Theta(n*log log n)", var: "n" }; }
+$fn: r_106_d() -> SeqText { $ret SeqText { kind: 7, text: "g(x) + sum_(i=1..k) a_i*T(b_i*x + h_i(x)), a_i > 0, 0 < b_i < 1, |h_i(x)| = O(x/(log x)**2), g polynomially bounded => T(x) = Theta(x**p*(1 + integral(1..x) g(u)/u**(p+1) du)) where sum a_i*b_i**p = 1", var: "x" }; }
+$fn: r_107_d() -> SeqText { $ret SeqText { kind: 7, text: "a*T(n/b) + n**c gives p = log_b(a) and recovers the Master Theorem (T = Theta(n**p) if c < p, Theta(n**p*log n) if c = p, Theta(n**c) if c > p)", var: "n" }; }
+$fn: r_108_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(k=0..log_b n) a**k*f(n/b**k) + Theta(n**(log_b a)) (leaves)", var: "n" }; }
+$fn: r_109_d() -> SeqText { $ret SeqText { kind: 7, text: "T(n-1) + f(n) get T(n) = T(0) + sum f(k)", var: "x" }; }
+$fn: r_110_d() -> SeqText { $ret SeqText { kind: 7, text: "O(g(n)) and prove by induction with a strengthened hypothesis (subtract a lower-order term) when the naive hypothesis fails", var: "x" }; }
+$fn: r_111_d() -> SeqText { $ret SeqText { kind: 7, text: "S(m) converts T(n) = 2*T(sqrt n) + log n to S(m) = 2*S(m/2) + m giving T(n) = Theta(log n*log log n)", var: "x" }; }
+$fn: r_112_d() -> SeqText { $ret SeqText { kind: 7, text: "T(n - 1) + f(n) => T(n) = Theta(sum f(k)); T(n) = a*T(n - 1) + f(n) with a > 1 => T(n) = Theta(a**n)", var: "n" }; }
+$fn: r_113_d() -> SeqText { $ret SeqText { kind: 7, text: "T(n-1) + T(n-2) + c grows as phi**n (naive Fibonacci recursion makes 2*F_(n+1) - 1 calls)", var: "n" }; }
+$fn: r_114_d() -> SeqText { $ret SeqText { kind: 7, text: "a*T(n - b) + f(n) with f = Theta(n**d): a < 1 => Theta(n**d), a = 1 => Theta(n**(d+1)), a > 1 => Theta(n**d*a**(n/b))", var: "n" }; }
+$fn: r_115_d() -> SeqText { $ret SeqText { kind: 7, text: "T(floor(n/2)) + T(ceil(n/2)) + n has the same order Theta(n*log n); exact solution sum_(k) ... = n*ceil(log2 n) + n - 2**ceil(log2 n) (merge sort comparisons bound)", var: "n" }; }
+$fn: r_116_d() -> SeqText { $ret SeqText { kind: 7, text: "n + 1 + (2/n)*sum_(k=0..n-1) C_k, C_0 = 0 => C_n = 2(n + 1)*H_n - 2n ~ 2n*ln n - 0.846n", var: "x" }; }
+$fn: r_117_d() -> SeqText { $ret SeqText { kind: 7, text: "O(n) since 1/5 + 7/10 < 1 (Akra-Bazzi p < 1)", var: "x" }; }
+$fn: r_118_d() -> SeqText { $ret SeqText { kind: 7, text: "3*T(n/2) + O(n) => T(n) = Theta(n**(log2 3)) = Theta(n**1.585)", var: "n" }; }
+$fn: r_119_d() -> SeqText { $ret SeqText { kind: 7, text: "7*T(n/2) + O(n**2) => T(n) = Theta(n**(log2 7)) = Theta(n**2.807)", var: "n" }; }
+$fn: r_120_d() -> SeqText { $ret SeqText { kind: 7, text: "2*T(n/2) + Theta(n) => T(n) = Theta(n*log n)", var: "n" }; }
+$fn: r_121_d() -> SeqText { $ret SeqText { kind: 7, text: "a*W(n/b) + f(n) and span S(n) = S(n/b) + g(n) analysed separately; parallelism W/S", var: "x" }; }
+$fn: r_122_d() -> SeqText { $ret SeqText { kind: 7, text: "x*; the sequence x_(n+1) = g(x_n) converging (g continuous) has limit a fixed point", var: "x" }; }
+$fn: r_123_d() -> SeqText { $ret SeqText { kind: 7, text: "1 inconclusive (second-order test)", var: "x" }; }
+$fn: r_124_d() -> SeqText { $ret SeqText { kind: 7, text: "1 and g''(x*) != 0 => semi-stable (attracting on one side); g'(x*) = -1 with Schwarzian derivative S g(x*) < 0 => attracting, > 0 => repelling", var: "x" }; }
+$fn: r_125_d() -> SeqText { $ret SeqText { kind: 7, text: "g(x) and y = x; monotone convergence for 0 < g' < 1, spiral for -1 < g' < 0, divergence for |g'| > 1", var: "x" }; }
+$fn: r_126_d() -> SeqText { $ret SeqText { kind: 7, text: "R with a point of period 3 has points of every period; order 3 > 5 > 7 > ... > 2*3 > 2*5 > ... > 2**2*3 > ... > 2**3 > 2**2 > 2 > 1", var: "x" }; }
+$fn: r_127_d() -> SeqText { $ret SeqText { kind: 7, text: "4.66920160910299..., alpha = 2.50290787509589... (scaling of the width of the bifurcation fork), universal across smooth unimodal maps", var: "x" }; }
+$fn: r_128_d() -> SeqText { $ret SeqText { kind: 7, text: "lim_(n->inf) (1/n)*sum_(k=0..n-1) ln|g'(x_k)|; lambda > 0 indicates sensitive dependence on initial conditions (chaos); lambda < 0 stable periodic behaviour", var: "x" }; }
+$fn: r_129_d() -> SeqText { $ret SeqText { kind: 7, text: "g(x_n) with Lipschitz constant q < 1 converges with |x_n - x*| <= q**n*|x_0 - x*|", var: "n" }; }
+$fn: r_130_d() -> SeqText { $ret SeqText { kind: 7, text: "x_n - f(x_n)/f'(x_n); simple root => e_(n+1) ~ (f''(x*)/(2f'(x*)))*e_n**2 (quadratic); root of multiplicity m => linear with ratio (m - 1)/m; modified Newton x_n - m*f/f' restores quadratic convergence", var: "n" }; }
+$fn: r_131_d() -> SeqText { $ret SeqText { kind: 7, text: "z**n - 1 the Newton map has n basins with a fractal Julia boundary (Cayley's problem)", var: "x" }; }
+$fn: r_132_d() -> SeqText { $ret SeqText { kind: 7, text: "x_n - 2*f*f'/(2*f'**2 - f*f''), cubic convergence; Householder methods of order d + 1 use d derivatives", var: "n" }; }
+$fn: r_133_d() -> SeqText { $ret SeqText { kind: 7, text: "x_n - f(x_n)*(x_n - x_(n-1))/(f(x_n) - f(x_(n-1))); order (1 + sqrt(5))/2 = 1.618...", var: "n" }; }
+$fn: r_134_d() -> SeqText { $ret SeqText { kind: 7, text: "x_n - f(x_n)**2/(f(x_n + f(x_n)) - f(x_n)), derivative-free quadratic convergence (Aitken applied to fixed-point iteration)", var: "n" }; }
+$fn: r_135_d() -> SeqText { $ret SeqText { kind: 7, text: "(x_n + a/x_n)/2 converges quadratically to sqrt(a): e_(n+1) = e_n**2/(2*x_n), monotone decreasing from n = 1", var: "n" }; }
+$fn: r_136_d() -> SeqText { $ret SeqText { kind: 7, text: "x_n*(2 - a*x_n) => 1 - a*x_(n+1) = (1 - a*x_n)**2 (quadratic, division-free)", var: "n" }; }
+$fn: r_137_d() -> SeqText { $ret SeqText { kind: 7, text: "x_n*(3 - a*x_n**2)/2 => converges to 1/sqrt(a) for 0 < x_0 < sqrt(3/a)", var: "n" }; }
+$fn: r_138_d() -> SeqText { $ret SeqText { kind: 7, text: "M(a_0, b_0); a_n - b_n decreases quadratically; M(1, sqrt(2)) = 1.19814023473... (Gauss constant 1/M(1, sqrt 2) = 0.8346268...)", var: "x" }; }
+$fn: r_139_d() -> SeqText { $ret SeqText { kind: 7, text: "(2/pi)*integral(0..pi/2) dtheta/sqrt(a**2*cos**2(theta) + b**2*sin**2(theta)); K(k) = pi/(2*M(1, sqrt(1 - k**2)))", var: "x" }; }
+$fn: r_140_d() -> SeqText { $ret SeqText { kind: 7, text: "1, b_0 = 1/sqrt(2), t_0 = 1/4, p_0 = 1; a_(n+1) = (a_n + b_n)/2, b_(n+1) = sqrt(a_n*b_n), t_(n+1) = t_n - p_n*(a_n - a_(n+1))**2, p_(n+1) = 2*p_n; pi ~ (a_(n+1) + b_(n+1))**2/(4*t_(n+1)); digits double each step", var: "x" }; }
+$fn: r_141_d() -> SeqText { $ret SeqText { kind: 7, text: "a_n*p_(n-1) + p_(n-2), q_n = a_n*q_(n-1) + q_(n-2), p_(-1) = 1, q_(-1) = 0, p_0 = a_0, q_0 = 1; p_n*q_(n-1) - p_(n-1)*q_n = (-1)**(n-1)", var: "x" }; }
+$fn: r_142_d() -> SeqText { $ret SeqText { kind: 7, text: "e**(pi**2/(12*ln 2)) = 3.2758... (Levy constant)", var: "n" }; }
+$fn: r_143_d() -> SeqText { $ret SeqText { kind: 7, text: "2*x_n mod 1 has Lyapunov exponent ln 2, periodic points dense, binary expansion shift", var: "n" }; }
+$fn: r_144_d() -> SeqText { $ret SeqText { kind: 7, text: "x_n + alpha mod 1 is periodic for rational alpha and equidistributed (Weyl) for irrational alpha", var: "n" }; }
+$fn: r_145_d() -> SeqText { $ret SeqText { kind: 7, text: "z_n**2 + c, z_0 = 0; c is in the Mandelbrot set iff the orbit stays bounded iff |z_n| <= 2 for all n; escape radius 2", var: "n" }; }
+$fn: r_146_d() -> SeqText { $ret SeqText { kind: 7, text: "z_n**2 + c escape iff |z_n| > max(2, |c|) at some step", var: "x" }; }
+$fn: r_147_d() -> SeqText { $ret SeqText { kind: 7, text: "n/2 or 3n + 1 has the trivial cycle 4, 2, 1; all tested n < 2**68 reach it (no proof)", var: "n" }; }
+$fn: r_148_d() -> SeqText { $ret SeqText { kind: 7, text: "x**2 + c is conjugate to the logistic map r*x*(1 - x) with c = r/2*(1 - r/2)", var: "x" }; }
+$fn: r_149_d() -> SeqText { $ret SeqText { kind: 7, text: "(1 - a*x**2 + y, b*x) with a = 1.4, b = 0.3 has a strange attractor of fractal dimension about 1.26", var: "x" }; }
+$fn: r_150_d() -> SeqText { $ret SeqText { kind: 7, text: "(t_n); regular if lim s_n = L implies lim t_n = L; accelerates (s_n) if (t_n - L)/(s_n - L) -> 0", var: "x" }; }
+$fn: r_151_d() -> SeqText { $ret SeqText { kind: 7, text: "s_n - (s_(n+1) - s_n)**2/(s_(n+2) - 2*s_(n+1) + s_n) = (s_n*s_(n+2) - s_(n+1)**2)/(s_(n+2) - 2*s_(n+1) + s_n)", var: "x" }; }
+$fn: r_152_d() -> SeqText { $ret SeqText { kind: 7, text: "L for all n if s_n = L + c*r**n (r != 1, c != 0): the process annihilates one geometric error term", var: "s" }; }
+$fn: r_153_d() -> SeqText { $ret SeqText { kind: 7, text: "L linearly with (s_(n+1) - L)/(s_n - L) -> r, |r| < 1 => the Aitken sequence t_n -> L and (t_n - L)/(s_n - L) -> 0", var: "x" }; }
+$fn: r_154_d() -> SeqText { $ret SeqText { kind: 7, text: "det[[s_n, ..., s_(n+k)], [Delta s_n, ..., Delta s_(n+k)], ..., [Delta s_(n+k-1), ..., Delta s_(n+2k-1)]]/det[[Delta**2 s_n, ..., Delta**2 s_(n+k-1)], ..., [Delta**2 s_(n+k-1), ..., Delta**2 s_(n+2k-2)]]; e_1 = Aitken", var: "x" }; }
+$fn: r_155_d() -> SeqText { $ret SeqText { kind: 7, text: "L exactly if s_n = L + sum_(i=1..k) c_i*r_i**n (distinct r_i != 1): e_k annihilates k exponential terms", var: "x" }; }
+$fn: r_156_d() -> SeqText { $ret SeqText { kind: 7, text: "0, epsilon_0**(n) = s_n, epsilon_(k+1)**(n) = epsilon_(k-1)**(n+1) + 1/(epsilon_k**(n+1) - epsilon_k**(n)); then epsilon_(2k)**(n) = e_k(s_n) (Shanks) and odd columns are auxiliary", var: "n" }; }
+$fn: r_157_d() -> SeqText { $ret SeqText { kind: 7, text: "A + a_1*h**p_1 + a_2*h**p_2 + ... (p_1 < p_2) then (2**(p_1)*A(h/2) - A(h))/(2**(p_1) - 1) = A + O(h**(p_2)); iterating removes successive powers", var: "x" }; }
+$fn: r_158_d() -> SeqText { $ret SeqText { kind: 7, text: "L + c/n + O(1/n**2) => 2*s_(2n) - s_n = L + O(1/n**2); s_n = L + c/n**p + ... => (2**p*s_(2n) - s_n)/(2**p - 1)", var: "x" }; }
+$fn: r_159_d() -> SeqText { $ret SeqText { kind: 7, text: "trapezoid with 2**k panels, T_(k,m) = (4**m*T_(k,m-1) - T_(k-1,m-1))/(4**m - 1); T_(k,m) has error O(h**(2m+2)); exact for polynomials up to degree 2m + 1", var: "k" }; }
+$fn: r_160_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(n>=0) (-1)**n*Delta**n a_0/2**(n+1), Delta**n a_0 = sum_(k) (-1)**(n-k)*C(n,k)*a_k; accelerates alternating series with smooth a_n", var: "x" }; }
+$fn: r_161_d() -> SeqText { $ret SeqText { kind: 7, text: "integral x**k dmu, the algorithm d = (3 + sqrt 8)**n, ... gives error O((3 + sqrt 8)**(-n)) = O(5.83**(-n)) with n terms", var: "x" }; }
+$fn: r_162_d() -> SeqText { $ret SeqText { kind: 7, text: "a_n/lambda and sum b_n known (e.g. telescoping), improving the decay of the terms", var: "x" }; }
+$fn: r_163_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(j) (-1)**j*C(k,j)*((beta + n + j)/(beta + n + k))**(k-1)*s_(n+j)/omega_(n+j) / sum_(j) (-1)**j*C(k,j)*((beta + n + j)/(beta + n + k))**(k-1)/omega_(n+j); t: omega_n = a_n, u: omega_n = (beta + n)*a_n, v: omega_n = a_n*a_(n+1)/(a_n - a_(n+1))", var: "x" }; }
+$fn: r_164_d() -> SeqText { $ret SeqText { kind: 7, text: "L + omega_n*(c_0 + c_1/(n + beta) + ... + c_(k-1)/(n + beta)**(k-1)) is annihilated exactly by L_k^(n)", var: "x" }; }
+$fn: r_165_d() -> SeqText { $ret SeqText { kind: 7, text: "theta_(2k-1)**(n+1) + 1/Delta theta_(2k)**(n), theta_(2k+2)**(n) = theta_(2k)**(n+1) + (Delta theta_(2k)**(n+1)*Delta theta_(2k+1)**(n+1))/Delta**2 theta_(2k+1)**(n); good for logarithmic convergence", var: "x" }; }
+$fn: r_166_d() -> SeqText { $ret SeqText { kind: 7, text: "0, rho_0**(n) = s_n, rho_(k+1)**(n) = rho_(k-1)**(n+1) + (k + 1)/(rho_k**(n+1) - rho_k**(n)); accelerates logarithmically convergent sequences with s_n = L + sum c_j/n**j", var: "n" }; }
+$fn: r_167_d() -> SeqText { $ret SeqText { kind: 7, text: "(s_0 + ... + s_n)/(n + 1); (C,k) iterates; regular; Cesaro summability implies Abel summability with the same value", var: "x" }; }
+$fn: r_168_d() -> SeqText { $ret SeqText { kind: 7, text: "Cesaro; H_k = k-fold iterated arithmetic mean; (H,k) summability is equivalent to (C,k) summability", var: "x" }; }
+$fn: r_169_d() -> SeqText { $ret SeqText { kind: 7, text: "lim_(x->1-) sum a_n*x**n when it exists; regular; stronger than all Cesaro methods", var: "x" }; }
+$fn: r_170_d() -> SeqText { $ret SeqText { kind: 7, text: "lim_(t->inf) e**(-t)*sum s_n*t**n/n! (exponential means of partial sums) or integral(0..inf) e**(-t)*sum a_n*t**n/n! dt", var: "x" }; }
+$fn: r_171_d() -> SeqText { $ret SeqText { kind: 7, text: "(1 + q)**(-n)*sum_(k=0..n) C(n,k)*q**(n-k)*s_k; regular; Euler (E,1) mean averages binomially", var: "x" }; }
+$fn: r_172_d() -> SeqText { $ret SeqText { kind: 7, text: "0 except for n = n_k with n_(k+1)/n_k > q > 1 => Abel summable implies convergent (Hardy-Littlewood gap theorem)", var: "x" }; }
+$fn: r_173_d() -> SeqText { $ret SeqText { kind: 7, text: "sum a_k x**k matches the first n + m + 1 coefficients; epsilon algorithm computes the staircase sequence; Stieltjes series have convergent Pade sequences", var: "x" }; }
+$fn: r_174_d() -> SeqText { $ret SeqText { kind: 7, text: "g(x_k) form x_(k+1) = sum_i alpha_i*g(x_(k-m+i)) with alpha minimising the combined residual |sum alpha_i*(g(x_i) - x_i)|, sum alpha_i = 1; equivalent to a multi-secant quasi-Newton method and related to GMRES for linear g", var: "x" }; }
+$fn: r_175_d() -> SeqText { $ret SeqText { kind: 7, text: "y_k - (1/L)*grad f(y_k), y_(k+1) = x_(k+1) + (k/(k + 3))*(x_(k+1) - x_k), y_0 = x_0; f(x_k) - f* = O(L*|x_0 - x*|**2/k**2) for convex L-smooth f (optimal among first-order methods); for mu-strongly convex f with constant momentum (sqrt(L) - sqrt(mu))/(sqrt(L) + sqrt(mu)) the rate is (1 - sqrt(mu/L))**k", var: "k" }; }
+$fn: r_176_d() -> SeqText { $ret SeqText { kind: 7, text: "L - c/n + O(1/n**2); correct by adding c/n (or the Euler-Maclaurin tail integral(n..inf) a(x) dx)", var: "x" }; }
+$fn: r_177_d() -> SeqText { $ret SeqText { kind: 7, text: "integral(n..inf) f - f(n)/2 - sum_(j>=1) B_(2j)*f^(2j-1)(n)/(2j)! (asymptotic)", var: "x" }; }
+$fn: r_178_d() -> SeqText { $ret SeqText { kind: 7, text: "a_(n+1) - a_n (forward), nabla a_n = a_n - a_(n-1) (backward), E a_n = a_(n+1) (shift), delta a_n = a_(n+1/2) - a_(n-1/2) (central), mu a_n = (a_(n+1/2) + a_(n-1/2))/2 (average)", var: "x" }; }
+$fn: r_179_d() -> SeqText { $ret SeqText { kind: 7, text: "1 + Delta = (1 - nabla)**(-1); Delta = E*nabla; delta = E**(1/2) - E**(-1/2); Delta**n = (E - 1)**n = sum_(k) (-1)**(n-k)*C(n,k)*E**k", var: "x" }; }
+$fn: r_180_d() -> SeqText { $ret SeqText { kind: 7, text: "c*Delta a + d*Delta b; Delta commutes with E and with itself; Delta is a bounded operator on l**inf with norm 2", var: "x" }; }
+$fn: r_181_d() -> SeqText { $ret SeqText { kind: 7, text: "d!*(leading coefficient)", var: "x" }; }
+$fn: r_182_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(k>=0) C(n, k)*Delta**k a_0 (finite sum for polynomial sequences; formal otherwise); the coefficients Delta**k a_0 are the binomial transform of a", var: "x" }; }
+$fn: r_183_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(k) C(n,k)*a_k, a_n = sum_(k) (-1)**(n-k)*C(n,k)*b_k; EGF B(x) = e**x*A(x); OGF B(x) = A(x/(1 - x))/(1 - x)", var: "x" }; }
+$fn: r_184_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(k) S(n,k)*a_k with S the Stirling numbers of the second kind (EGF B(x) = A(e**x - 1)); inverse uses signed Stirling numbers of the first kind", var: "x" }; }
+$fn: r_185_d() -> SeqText { $ret SeqText { kind: 7, text: "det[y_j(n + i - 1)]_(i,j=1..k); solutions y_1, ..., y_k are linearly independent iff C(0) != 0; C(n + 1) = (-1)**k*p_0(n)/p_k(n)*C(n)", var: "n" }; }
+$fn: r_186_d() -> SeqText { $ret SeqText { kind: 7, text: "p(n)*a_n + g(n) is a_n = P(n)*(a_0 + sum_(k<n) g(k)/P(k + 1)) with P(n) = product_(j<n) p(j)", var: "x" }; }
+$fn: r_187_d() -> SeqText { $ret SeqText { kind: 7, text: "p*a_n + q has solution a_n = p**n*(a_0 - q/(1 - p)) + q/(1 - p) (p != 1) and a_n = a_0 + n*q (p = 1)", var: "n" }; }
+$fn: r_188_d() -> SeqText { $ret SeqText { kind: 7, text: "a_(n+1)*b_(n+1) - a_m*b_m - sum_(k=m..n) b_(k+1)*Delta a_k; summation by parts for series tests (Dirichlet, Abel)", var: "x" }; }
+$fn: r_189_d() -> SeqText { $ret SeqText { kind: 7, text: "G(n,k+1) - G(n,k) proves identities sum_k F(n,k) = const; example: sum_k C(n,k) = 2**n with F(n,k) = C(n,k)/2**n", var: "n" }; }
+$fn: r_190_d() -> SeqText { $ret SeqText { kind: 7, text: "a_(n+1) - 2*a_n + a_(n-1) = Delta nabla a_n; eigenvectors e**(i*n*theta) with eigenvalue -4*sin**2(theta/2); on a cycle Z/NZ the eigenvalues are -4*sin**2(pi*k/N)", var: "x" }; }
+$fn: r_191_d() -> SeqText { $ret SeqText { kind: 7, text: "u_n + (dt/h**2)*(u_(n+1) - 2*u_n + u_(n-1)) is stable iff dt/h**2 <= 1/2 (von Neumann)", var: "t" }; }
+$fn: r_192_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(n=0..N-1) a_n*e**(-2*pi*i*n*k/N), a_n = (1/N)*sum_k A_k*e**(2*pi*i*n*k/N); circular convolution <-> product; Delta a corresponds to multiplication by (e**(2*pi*i*k/N) - 1)", var: "x" }; }
+$fn: r_193_d() -> SeqText { $ret SeqText { kind: 7, text: "f(n) with f in C**1 => Delta a_n = f'(xi) for some xi in (n, n + 1); Delta**k a_n = f^(k)(xi) for some xi in (n, n + k)", var: "x" }; }
+$fn: r_194_d() -> SeqText { $ret SeqText { kind: 7, text: "f^(m+1)(xi)*h**(m+1)*C(s, m + 1) with s = (x - x_0)/h", var: "x" }; }
+$fn: r_195_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_n f(n*T)*sinc((t - n*T)/T) (Shannon-Whittaker); the sampling sequence determines f uniquely when the bandwidth < 1/(2T)", var: "x" }; }
+$fn: r_196_d() -> SeqText { $ret SeqText { kind: 7, text: "1; a_n = b_n*(1 + o(1)); preserved under products, quotients and powers but not under sums, differences or exponentials", var: "x" }; }
+$fn: r_197_d() -> SeqText { $ret SeqText { kind: 7, text: "o(phi_k) means a_n - sum_(k<K) c_k*phi_k(n) = O(phi_K(n)) for each K; typical scales n**(-k), n**(-k/2), (ln n)**(-k)", var: "x" }; }
+$fn: r_198_d() -> SeqText { $ret SeqText { kind: 7, text: "O(b_n) iff limsup |a_n/b_n| < inf", var: "x" }; }
+$fn: r_199_d() -> SeqText { $ret SeqText { kind: 7, text: "integral(1..n) f + (f(1) + f(n))/2 + C + sum_(j=1..m) B_(2j)/(2j)!*f^(2j-1)(n) + R_m with C a constant determined by f (gamma_E for 1/x, zeta(s) type constants for powers)", var: "x" }; }
+$fn: r_200_d() -> SeqText { $ret SeqText { kind: 7, text: "Gamma(n + 1) = integral(0..inf) t**n*e**(-t) dt ~ sqrt(2*pi*n)*(n/e)**n; the constant sqrt(2*pi) follows from Wallis' product", var: "x" }; }
+$fn: r_201_d() -> SeqText { $ret SeqText { kind: 7, text: "integral e**(n*phi(x)) g(x) dx ~ g(x_0)*sqrt(2*pi/(n*|phi''(x_0)|))*e**(n*phi(x_0)) with a nondegenerate interior maximum x_0", var: "x" }; }
+$fn: r_202_d() -> SeqText { $ret SeqText { kind: 7, text: "(1/(2*pi*i)) contour integral f(z)/z**(n+1) dz; deform through the saddle z = r solving r*f'(r)/f(r) = n", var: "x" }; }
+$fn: r_203_d() -> SeqText { $ret SeqText { kind: 7, text: "(1 - z/rho)**alpha*g(z) with g analytic in a larger disc and alpha not a nonnegative integer then [z**n] f ~ g(rho)*rho**(-n)*n**(-alpha-1)/Gamma(-alpha)", var: "x" }; }
+$fn: r_204_d() -> SeqText { $ret SeqText { kind: 7, text: "1/R with R the radius of convergence (Cauchy-Hadamard); subexponential factors n**beta given by the type of the dominant singularity", var: "x" }; }
+$fn: r_205_d() -> SeqText { $ret SeqText { kind: 7, text: "(1/(2*pi*i)) contour integral F(z)/z**(n+1) dz evaluated on a circle of radius r(n) at the saddle point (r = e**(-pi/sqrt(6n)) for partitions), split into major arcs near roots of unity and minor arcs", var: "x" }; }
+$fn: r_206_d() -> SeqText { $ret SeqText { kind: 7, text: "C*s**(-rho) as s -> 0+ => sum_(k<=n) a_k ~ C*n**rho/Gamma(rho + 1); Wiener-Ikehara for Dirichlet series", var: "x" }; }
+$fn: r_207_d() -> SeqText { $ret SeqText { kind: 7, text: "integral(0..inf) f + f(0)/2 + i*integral(0..inf) (f(i*t) - f(-i*t))/(e**(2*pi*t) - 1) dt for f analytic in the right half-plane with growth conditions", var: "x" }; }
+$fn: r_208_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(k in Z) f^(k) with f^(k) = integral f(x)*e**(-2*pi*i*k*x) dx (f Schwartz); gives exponentially small corrections to Euler-Maclaurin for Gaussians", var: "x" }; }
+$fn: r_209_d() -> SeqText { $ret SeqText { kind: 7, text: "F(n, a_n) assume a_n ~ c*n**alpha and balance the dominant terms; example a_(n+1) = a_n + 1/a_n gives a_n**2 ~ 2n", var: "x" }; }
+$fn: r_210_d() -> SeqText { $ret SeqText { kind: 7, text: "sup_t (t*a - ln E e**(t*X)) (Cramer); exponential rate in a, not polynomial", var: "x" }; }
+$fn: r_211_d() -> SeqText { $ret SeqText { kind: 7, text: "-1/2, zeta(-1) = -1/12, zeta(-3) = 1/120, zeta(-2k) = 0; these are analytic-continuation values, not limits of partial sums", var: "x" }; }
+$fn: r_212_d() -> SeqText { $ret SeqText { kind: 7, text: "C(f) + integral(1..n) f + f(n)/2 + sum B_(2j)*f^(2j-1)(n)/(2j)! with C(f) the Ramanujan-regularised value; for f(k) = k**p it equals zeta(-p) (p != -1)", var: "x" }; }
+$fn: r_213_d() -> SeqText { $ret SeqText { kind: 7, text: "f pointwise on E <=> forall x in E, forall eps>0 exists N(x, eps): n >= N => |f_n(x) - f(x)| < eps", var: "x" }; }
+$fn: r_214_d() -> SeqText { $ret SeqText { kind: 7, text: "f uniformly on E <=> forall eps>0 exists N(eps): n >= N => sup_(x in E) |f_n(x) - f(x)| < eps <=> |f_n - f|_inf -> 0", var: "x" }; }
+$fn: r_215_d() -> SeqText { $ret SeqText { kind: 7, text: "f uniformly => f continuous; pointwise limits of continuous functions need not be continuous (x**n on [0, 1])", var: "x" }; }
+$fn: r_216_d() -> SeqText { $ret SeqText { kind: 7, text: "f uniformly on [a, b] with f_n Riemann integrable => f integrable and lim integral f_n = integral f; (bounded convergence for Riemann integrals needs f Riemann integrable)", var: "x" }; }
+$fn: r_217_d() -> SeqText { $ret SeqText { kind: 7, text: "g uniformly => f_n -> f uniformly and f' = g", var: "x" }; }
+$fn: r_218_d() -> SeqText { $ret SeqText { kind: 7, text: "f pointwise with f continuous => f_n -> f uniformly", var: "x" }; }
+$fn: r_219_d() -> SeqText { $ret SeqText { kind: 7, text: "f locally uniformly => f holomorphic and f_n^(k) -> f^(k) locally uniformly; Hurwitz: zeros converge", var: "x" }; }
+$fn: r_220_d() -> SeqText { $ret SeqText { kind: 7, text: "f(x) uniformly on [0, 1] for continuous f; error O(omega_f(1/sqrt(n))), and B_n f -> f in C**k when f in C**k", var: "x" }; }
+$fn: r_221_d() -> SeqText { $ret SeqText { kind: 7, text: "(f(x+) + f(x-))/2", var: "x" }; }
+$fn: r_222_d() -> SeqText { $ret SeqText { kind: 7, text: "f in L**p iff |f_n - f|_p -> 0; L**p is complete (Riesz-Fischer); convergence in L**p implies a subsequence converging a.e.", var: "x" }; }
+$fn: r_223_d() -> SeqText { $ret SeqText { kind: 7, text: "f in measure iff mu(|f_n - f| > eps) -> 0; a.e. convergence on finite measure spaces implies convergence in measure (Egorov); in measure implies a.e. convergence of a subsequence (Riesz)", var: "x" }; }
+$fn: r_224_d() -> SeqText { $ret SeqText { kind: 7, text: "f a.e. and |f_n| <= g in L**p => f_n -> f in L**p", var: "x" }; }
+$fn: r_225_d() -> SeqText { $ret SeqText { kind: 7, text: "f in measure and (|f_n|**p) uniformly integrable (finite measure) <=> f_n -> f in L**p", var: "x" }; }
+$fn: r_226_d() -> SeqText { $ret SeqText { kind: 7, text: "f weakly iff integral f_n*g -> integral f*g for all g in L**q; bounded sequences in L**p (1 < p < inf) have weakly convergent subsequences (reflexivity); Radon-Riesz: weak convergence plus norm convergence gives strong convergence", var: "x" }; }
+$fn: r_227_d() -> SeqText { $ret SeqText { kind: 7, text: "0 for f in L**1 (oscillation destroys the integral: sin(n x) -> 0 weakly, not strongly)", var: "x" }; }
+$fn: r_228_d() -> SeqText { $ret SeqText { kind: 7, text: "1/2 weak-*, cos(n*x) -> 0, f(n*x) -> mean of f for 1-periodic f; the weak limit of a nonlinear image is not the image of the weak limit", var: "x" }; }
+$fn: r_229_d() -> SeqText { $ret SeqText { kind: 7, text: "f(x) uniformly on |x - a| <= r iff the Taylor remainder R_n -> 0 uniformly (analytic functions with radius > r)", var: "x" }; }
+$fn: r_230_d() -> SeqText { $ret SeqText { kind: 7, text: "R behaviour varies (Abel's theorem on the endpoint)", var: "x" }; }
+$fn: r_231_d() -> SeqText { $ret SeqText { kind: 7, text: "f in L**p (1 <= p < inf) and uniformly for continuous f; S_N f -> f in L**p for 1 < p < inf (M. Riesz)", var: "x" }; }
+$fn: r_232_d() -> SeqText { $ret SeqText { kind: 7, text: "1, mass outside every ball -> 0 => phi_eps * f -> f in L**p (p < inf) and locally uniformly for continuous f", var: "x" }; }
+$fn: r_233_d() -> SeqText { $ret SeqText { kind: 7, text: "L**q(Omega) is compact for q < p* = n*p/(n - p) on bounded Lipschitz Omega", var: "x" }; }
+$fn: r_234_d() -> SeqText { $ret SeqText { kind: 7, text: "f => F(f) <= liminf F_n(f_n) and (recovery) exists f_n -> f with limsup F_n(f_n) <= F(f); minimisers converge to minimisers under equicoercivity", var: "x" }; }
+$fn: r_235_d() -> SeqText { $ret SeqText { kind: 7, text: "0 a.e.; used to extract a.e. convergent subsequences from convergence in measure", var: "x" }; }
+$fn: r_236_d() -> SeqText { $ret SeqText { kind: 7, text: "integral f for equidistributed sequences x_k (Weyl) and f Riemann integrable; for iid samples a.s.", var: "x" }; }
+$fn: r_237_d() -> SeqText { $ret SeqText { kind: 7, text: "X_1 + ... + X_n with iid steps; simple random walk has X_i = +-1 with probability 1/2; E S_n = n*mu, Var S_n = n*sigma**2", var: "x" }; }
+$fn: r_238_d() -> SeqText { $ret SeqText { kind: 7, text: "C(2n, n)/4**n ~ 1/sqrt(pi*n); P(S_n = k) = C(n, (n + k)/2)/2**n; S_n/sqrt(n) -> N(0, 1)", var: "x" }; }
+$fn: r_239_d() -> SeqText { $ret SeqText { kind: 7, text: "1 - p from i, absorbing at 0 and N: P(hit N first) = (1 - (q/p)**i)/(1 - (q/p)**N) (p != q), i/N (p = q = 1/2); expected duration i*(N - i) for p = 1/2", var: "x" }; }
+$fn: r_240_d() -> SeqText { $ret SeqText { kind: 7, text: "2*P(S_n > a) + P(S_n = a) for the simple symmetric walk (a > 0); arcsine laws for the last zero and the time spent positive", var: "x" }; }
+$fn: r_241_d() -> SeqText { $ret SeqText { kind: 7, text: "E X_1 almost surely; for E|X_1| = inf, limsup |S_n|/n = inf a.s.", var: "x" }; }
+$fn: r_242_d() -> SeqText { $ret SeqText { kind: 7, text: "N(0, 1); the path S_(floor(nt))/(sigma*sqrt(n)) -> Brownian motion in C[0, 1]", var: "n" }; }
+$fn: r_243_d() -> SeqText { $ret SeqText { kind: 7, text: "sigma, liminf = -sigma a.s. (Hartman-Wintner); the cluster set of S_n/sqrt(2 n ln ln n) is [-sigma, sigma]", var: "x" }; }
+$fn: r_244_d() -> SeqText { $ret SeqText { kind: 7, text: "C(2n, n)/4**n for symmetric continuous steps (distribution-free); generating function exp(sum_(k) P(S_k > 0) x**k/k)", var: "x" }; }
+$fn: r_245_d() -> SeqText { $ret SeqText { kind: 7, text: "M_n; sub/supermartingales with >= and <=", var: "x" }; }
+$fn: r_246_d() -> SeqText { $ret SeqText { kind: 7, text: "M_n + A_n with M martingale and A predictable nondecreasing (A_0 = 0); unique", var: "x" }; }
+$fn: r_247_d() -> SeqText { $ret SeqText { kind: 7, text: "sum E[(M_k - M_(k-1))**2 | F_(k-1)] makes M**2 - <M> a martingale; M_n/<M>_n -> 0 a.s. on {<M>_inf = inf}", var: "x" }; }
+$fn: r_248_d() -> SeqText { $ret SeqText { kind: 7, text: "0 a.s.", var: "x" }; }
+$fn: r_249_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(i=1..Z_n) xi_i with mean m; Z_n/m**n is a martingale converging a.s.; extinction probability q is the smallest root of f(q) = q (f offspring pgf); extinction a.s. iff m <= 1", var: "n" }; }
+$fn: r_250_d() -> SeqText { $ret SeqText { kind: 7, text: "P_(ij) with transition matrix P; n-step probabilities P**n; Chapman-Kolmogorov P**(m+n) = P**m*P**n", var: "x" }; }
+$fn: r_251_d() -> SeqText { $ret SeqText { kind: 7, text: "1, transient otherwise; positive recurrent if the expected return time is finite; period d(i) = gcd{n : P**n_(ii) > 0}", var: "x" }; }
+$fn: r_252_d() -> SeqText { $ret SeqText { kind: 7, text: "pi*P with sum pi_i = 1; for an irreducible chain it exists iff positive recurrent and then pi_i = 1/E_i[T_i] (unique)", var: "x" }; }
+$fn: r_253_d() -> SeqText { $ret SeqText { kind: 7, text: "0 for every start i; periodic chains converge in Cesaro mean", var: "x" }; }
+$fn: r_254_d() -> SeqText { $ret SeqText { kind: 7, text: "pi_j*P_ji => pi stationary; Metropolis-Hastings chains are constructed this way", var: "x" }; }
+$fn: r_255_d() -> SeqText { $ret SeqText { kind: 7, text: "(I - Q)**(-1), expected steps to absorption t = N*1, absorption probabilities B = N*R", var: "x" }; }
+$fn: r_256_d() -> SeqText { $ret SeqText { kind: 7, text: "2*|E|*R_eff(i, j) (graph with effective resistance R_eff)", var: "x" }; }
+$fn: r_257_d() -> SeqText { $ret SeqText { kind: 7, text: "E[f | I] a.e. and in L**1; for ergodic T the limit is integral f dmu", var: "x" }; }
+$fn: r_258_d() -> SeqText { $ret SeqText { kind: 7, text: "P f in L**2 (P projection onto invariant vectors)", var: "x" }; }
+$fn: r_259_d() -> SeqText { $ret SeqText { kind: 7, text: "integral(0..1) f for Riemann integrable f; discrepancy D_N = O((ln N)**(1 + eps)/N) for almost every alpha, D_N -> 0 for every irrational alpha", var: "x" }; }
+$fn: r_260_d() -> SeqText { $ret SeqText { kind: 7, text: "0 for every integer h != 0", var: "x" }; }
+$fn: r_261_d() -> SeqText { $ret SeqText { kind: 7, text: "radical inverse of n in base b; star discrepancy D_N* <= C*ln N/N (optimal order for one-dimensional sequences); Halton and Sobol sequences have D_N* = O((ln N)**d/N) in d dimensions (low-discrepancy, quasi-Monte Carlo)", var: "x" }; }
+$fn: r_262_d() -> SeqText { $ret SeqText { kind: 7, text: "2**n the leading digit d has asymptotic frequency log10(1 + 1/d) (equidistribution of n*log10 2 mod 1); also for n!, Fibonacci numbers and many geometric-type sequences", var: "x" }; }
+$fn: r_263_d() -> SeqText { $ret SeqText { kind: 7, text: "integral f(x)/(pi*sqrt(x*(1 - x))) dx for almost every x_0", var: "x" }; }
+$fn: r_264_d() -> SeqText { $ret SeqText { kind: 7, text: "phi*X_(n-1) + eps_n with |phi| < 1 has stationary variance sigma**2/(1 - phi**2) and autocorrelation phi**k; unit root phi = 1 is the random walk", var: "x" }; }
+$fn: r_265_d() -> SeqText { $ret SeqText { kind: 7, text: "eps_n + theta*eps_(n-1) has autocorrelation theta/(1 + theta**2) at lag 1 and 0 beyond", var: "x" }; }
+$fn: r_266_d() -> SeqText { $ret SeqText { kind: 7, text: "root of h a.s. under standard conditions; a_n = c/n gives sqrt(n)*(x_n - x*) -> N(0, c**2*sigma**2/(2*c*h'(x*) - 1)) when 2*c*h'(x*) > 1", var: "x" }; }
+$fn: r_267_d() -> SeqText { $ret SeqText { kind: 7, text: "x_k - eta*g(x_k, xi_k) is a time-homogeneous Markov chain; for constant eta the law of x_k converges to a stationary distribution around the minimiser with variance O(eta)", var: "k" }; }
+$fn: r_268_d() -> SeqText { $ret SeqText { kind: 7, text: "(1 - q**n)/(1 - q) = 1 + q + ... + q**(n-1); [n]_q -> n as q -> 1; the symmetric form (q**(n/2) - q**(-n/2))/(q**(1/2) - q**(-1/2)) equals q**(-(n-1)/2)*[n]_q", var: "x" }; }
+$fn: r_269_d() -> SeqText { $ret SeqText { kind: 7, text: "[1]_q [2]_q ... [n]_q = (q; q)_n/(1 - q)**n; [0]_q! = 1; [n]_q! = sum over permutations of n of q**inv(sigma)", var: "x" }; }
+$fn: r_270_d() -> SeqText { $ret SeqText { kind: 7, text: "prod_(k=0..n-1) (1 - a*q**k); (a; q)_infinity = prod_(k>=0) (1 - a*q**k) for |q| < 1; (a; q)_(m+n) = (a; q)_m*(a*q**m; q)_n", var: "x" }; }
+$fn: r_271_d() -> SeqText { $ret SeqText { kind: 7, text: "(q; q)_n/((q; q)_k*(q; q)_(n-k)); a polynomial in q of degree k*(n - k) with nonnegative integer coefficients, palindromic and unimodal", var: "x" }; }
+$fn: r_272_d() -> SeqText { $ret SeqText { kind: 7, text: "1/(q; q)_infinity = prod_(k>=1) 1/(1 - q**k) (|q| < 1)", var: "x" }; }
+$fn: r_273_d() -> SeqText { $ret SeqText { kind: 7, text: "1/(1 - q) for |q| < 1; (a; q)_infinity converges absolutely for |q| < 1 and defines an analytic function of a", var: "x" }; }
+$fn: r_274_d() -> SeqText { $ret SeqText { kind: 7, text: "q**(1/5)/(1 + q/(1 + q**2/(1 + q**3/(1 + ...)))) = q**(1/5)*(q; q**5)_infinity*(q**4; q**5)_infinity/((q**2; q**5)_infinity*(q**3; q**5)_infinity)", var: "x" }; }
+$fn: r_275_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(n>=0) (a_1, ..., a_r; q)_n/((b_1, ..., b_s; q)_n*(q; q)_n)*((-1)**n*q**(n(n-1)/2))**(1 + s - r)*z**n", var: "x" }; }
+$fn: r_276_d() -> SeqText { $ret SeqText { kind: 7, text: "((b; q)_infinity*(a*z; q)_infinity)/((c; q)_infinity*(z; q)_infinity)*2phi1(c/b, z; a*z; q, b)", var: "x" }; }
+$fn: r_277_d() -> SeqText { $ret SeqText { kind: 7, text: "(a*z; q)_infinity/(z; q)_infinity for |z| < 1; a = q**(-N) gives the finite q-binomial theorem", var: "x" }; }
+$fn: r_278_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(k=0..n) q**(k*(k-1)/2)*[n, k]_q*z**k", var: "x" }; }
+$fn: r_279_d() -> SeqText { $ret SeqText { kind: 7, text: "q*(q; q)_infinity**24 = sum tau(n)*q**n; Jacobi: (q; q)_infinity**3 = sum_(n>=0) (-1)**n*(2n + 1)*q**(n(n+1)/2)", var: "x" }; }
+$fn: r_280_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(m>=1) (sum_(d | m) a_d)*q**m; with a_n = 1 gives the divisor function d(m), with a_n = n gives sigma(m), with a_n = mu(n) gives q", var: "x" }; }
+$fn: r_281_d() -> SeqText { $ret SeqText { kind: 7, text: "1 - (2k/B_k)*sum_(n>=1) sigma_(k-1)(n)*q**n (k even >= 4); E_4 = 1 + 240*sum sigma_3(n)*q**n, E_6 = 1 - 504*sum sigma_5(n)*q**n", var: "x" }; }
+$fn: r_282_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(n in Z) q**(n**2) = (q**2; q**2)_infinity*(-q; q**2)_infinity**2; theta_3(q)**2 = 1 + 4*sum_(n>=1) (d_1(n) - d_3(n))*q**n (sums of two squares)", var: "x" }; }
+$fn: r_283_d() -> SeqText { $ret SeqText { kind: 7, text: "A(x)*f(x); the q-exponential e_q(x) solves D_q e_q(x) = e_q(x); linear q-difference equations have meromorphic solutions (Birkhoff-Guenther theory)", var: "x" }; }
+$fn: r_284_d() -> SeqText { $ret SeqText { kind: 7, text: "f'(x) for differentiable f; lim_(q->1-) integral(0..a) f d_q x = integral(0..a) f dx for Riemann integrable f", var: "x" }; }
+$fn: r_285_d() -> SeqText { $ret SeqText { kind: 7, text: "inf and sum_t eta_t**2 < inf guarantee convergence of stochastic approximation; satisfied by eta_t = c/t**alpha for 1/2 < alpha <= 1", var: "x" }; }
+$fn: r_286_d() -> SeqText { $ret SeqText { kind: 7, text: "inf and sum eta_t**2 = c**2*zeta(2) = c**2*pi**2/6 < inf", var: "x" }; }
+$fn: r_287_d() -> SeqText { $ret SeqText { kind: 7, text: "c/t**alpha: sum_(t<=T) t**(-alpha) ~ T**(1-alpha)/(1 - alpha) (alpha < 1), ~ ln T (alpha = 1), converges (alpha > 1); sum of squares converges iff alpha > 1/2", var: "x" }; }
+$fn: r_288_d() -> SeqText { $ret SeqText { kind: 7, text: "eta violates sum eta_t**2 < inf; iterates of SGD hover around the optimum with stationary variance O(eta*sigma**2/mu)", var: "x" }; }
+$fn: r_289_d() -> SeqText { $ret SeqText { kind: 7, text: "eta_0*gamma**floor(t/s); piecewise constant; sum_(t<=T) eta_t = O(eta_0*s/(1 - gamma)) for gamma < 1 (finite total movement)", var: "x" }; }
+$fn: r_290_d() -> SeqText { $ret SeqText { kind: 7, text: "eta_0*gamma**t has sum eta_t = eta_0/(1 - gamma) < inf: the iterates cannot travel further than (G*eta_0)/(1 - gamma) from the start", var: "x" }; }
+$fn: r_291_d() -> SeqText { $ret SeqText { kind: 7, text: "eta_0*min(t/T_w, sqrt(T_w/t)) with warmup length T_w; sum eta_t diverges, sum eta_t**2 ~ eta_0**2*T_w*ln(T/T_w) diverges logarithmically", var: "x" }; }
+$fn: r_292_d() -> SeqText { $ret SeqText { kind: 7, text: "eta_min + (eta_max - eta_min)*(1 + cos(pi*t/T))/2, decreasing from eta_max to eta_min over t in [0, T]; warm restarts reset t every period", var: "x" }; }
+$fn: r_293_d() -> SeqText { $ret SeqText { kind: 7, text: "eta_max*min(1, t/T_w); avoids early instability of adaptive methods (variance of second-moment estimate)", var: "x" }; }
+$fn: r_294_d() -> SeqText { $ret SeqText { kind: 7, text: "beta*m_(t-1) + (1 - beta)*g_t, m_0 = 0; m_t = (1 - beta)*sum_(k=1..t) beta**(t-k)*g_k; effective window 1/(1 - beta); weights sum to 1 - beta**t", var: "x" }; }
+$fn: r_295_d() -> SeqText { $ret SeqText { kind: 7, text: "m_t/(1 - beta**t) makes the weights sum to 1; m_hat_1 = g_1; for constant gradients m_hat_t = g exactly", var: "x" }; }
+$fn: r_296_d() -> SeqText { $ret SeqText { kind: 7, text: "beta*v_t + g_t, x_(t+1) = x_t - eta*v_(t+1) (Polyak); with constant gradient g the velocity converges to g/(1 - beta): effective step eta/(1 - beta)", var: "t" }; }
+$fn: r_297_d() -> SeqText { $ret SeqText { kind: 7, text: "beta*v_t - eta*grad f(x_t + beta*v_t), x_(t+1) = x_t + v_(t+1); optimal O(1/t**2) for convex L-smooth f", var: "t" }; }
+$fn: r_298_d() -> SeqText { $ret SeqText { kind: 7, text: "beta_1*m_(t-1) + (1 - beta_1)*g_t, v_t = beta_2*v_(t-1) + (1 - beta_2)*g_t**2, update x_t = x_(t-1) - eta*m_hat_t/(sqrt(v_hat_t) + eps) with bias corrections m_hat_t = m_t/(1 - beta_1**t), v_hat_t = v_t/(1 - beta_2**t)", var: "x" }; }
+$fn: r_299_d() -> SeqText { $ret SeqText { kind: 7, text: "1 for beta_1 = 0.9, beta_2 = 0.999 and tend to 1 as t -> inf (about 1 + beta**t for large t)", var: "x" }; }
+$fn: r_300_d() -> SeqText { $ret SeqText { kind: 7, text: "max(v_hat_(t-1), v_t) to restore monotone second moments", var: "x" }; }
+$fn: r_301_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(k<=t) g_k**2, step eta*g_t/sqrt(v_t + eps) (effective rate eta/sqrt(t) for iid gradients); RMSprop replaces the sum by an EMA so the effective rate does not vanish", var: "x" }; }
+$fn: r_302_d() -> SeqText { $ret SeqText { kind: 7, text: "(1/T)*sum_(t<=T) x_t with eta_t = c*t**(-alpha), 1/2 < alpha < 1 attains the optimal asymptotic covariance H**(-1)*Sigma*H**(-1)/T", var: "x" }; }
+$fn: r_303_d() -> SeqText { $ret SeqText { kind: 7, text: "O(1/sqrt(T)) with eta ~ 1/sqrt(T); strongly convex: O(1/T) with eta_t ~ 1/(mu*t); constant eta gives linear convergence to a noise ball of radius O(eta)", var: "x" }; }
+$fn: r_304_d() -> SeqText { $ret SeqText { kind: 7, text: "E + A/N**alpha + B/D**beta in parameters N and tokens D", var: "x" }; }
+$fn: r_305_d() -> SeqText { $ret SeqText { kind: 7, text: "inf the loss approaches the irreducible entropy E; compute-optimal allocations N_opt ~ C**a, D_opt ~ C**b with a + b = 1", var: "x" }; }
+$fn: r_306_d() -> SeqText { $ret SeqText { kind: 7, text: "0 concentrates on argmax (greedy decoding); T -> inf gives uniform; top-p / top-k truncations restrict support", var: "x" }; }
+$fn: r_307_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(k>=0) gamma**k*r_(t+k) with 0 <= gamma < 1 is a geometric series bounded by r_max/(1 - gamma); effective horizon 1/(1 - gamma)", var: "x" }; }
+$fn: r_308_d() -> SeqText { $ret SeqText { kind: 7, text: "T V_k with |T V - T W|_inf <= gamma*|V - W|_inf converges linearly to V*; error |V_k - V*|_inf <= gamma**k*|V_0 - V*|_inf", var: "x" }; }
+$fn: r_309_d() -> SeqText { $ret SeqText { kind: 7, text: "inf and sum alpha_t(s, a)**2 < inf for every state-action pair and all pairs are visited infinitely often", var: "x" }; }
+$fn: r_310_d() -> SeqText { $ret SeqText { kind: 7, text: "gamma*lambda*e_(t-1) + grad v; the lambda-return is an exponentially weighted average of n-step returns with weights (1 - lambda)*lambda**(n-1)", var: "x" }; }
+$fn: r_311_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(l>=0) (gamma*lambda)**l*delta_(t+l) with delta_t = r_t + gamma*V(s_(t+1)) - V(s_t); an exponentially weighted sum, effective horizon 1/(1 - gamma*lambda)", var: "x" }; }
+$fn: r_312_d() -> SeqText { $ret SeqText { kind: 7, text: "w_(t, i)*e**(-eta*loss_(t,i)); regret <= ln K/eta + eta*T/8 for losses in [0, 1]; optimal eta = sqrt(8*ln K/T) gives sqrt(T*ln(K)/2)", var: "x" }; }
+$fn: r_313_d() -> SeqText { $ret SeqText { kind: 7, text: "D/(G*sqrt(t)) gives regret <= (3/2)*D*G*sqrt(T) for convex G-Lipschitz losses on a domain of diameter D", var: "x" }; }
+$fn: r_314_d() -> SeqText { $ret SeqText { kind: 7, text: "x_t - eta_t*grad f + sqrt(2*eta_t)*noise with sum eta_t = inf and sum eta_t**2 < inf samples the posterior asymptotically (Welling-Teh)", var: "t" }; }
+$fn: r_315_d() -> SeqText { $ret SeqText { kind: 7, text: "sqrt(abar_t)*x_0 + sqrt(1 - abar_t)*eps with abar_t = prod_(s<=t) (1 - beta_s); linear beta_t from 1e-4 to 0.02 gives abar_T ~ 4e-5 for T = 1000; cosine schedule abar_t = cos**2((t/T + s)/(1 + s)*pi/2)/cos**2(s/(1 + s)*pi/2)", var: "x" }; }
+$fn: r_316_d() -> SeqText { $ret SeqText { kind: 7, text: "abar_t/(1 - abar_t) decreases monotonically from large values to about 0; log-SNR is the natural time variable in continuous-time diffusion", var: "t" }; }
+$fn: r_317_d() -> SeqText { $ret SeqText { kind: 7, text: "(1 - m)*mu_(t-1) + m*mu_batch (EMA with momentum m); converges to the population mean as t -> inf when batches are iid", var: "x" }; }
+$fn: r_318_d() -> SeqText { $ret SeqText { kind: 7, text: "g_t*min(1, c/|g_t|) bounds the step size by eta*c and preserves direction", var: "x" }; }
+$fn: r_319_d() -> SeqText { $ret SeqText { kind: 7, text: "exp(mean negative log-likelihood); bits per character = ln-loss/ln 2; both are monotone transforms of the cross-entropy sequence", var: "x" }; }
+$fn: r_320_d() -> SeqText { $ret SeqText { kind: 7, text: "(coefficient of 1/Q) satisfy the recurrence from Q; cost O(L**2) with Levinson-type recursions; checked numerically in exact fractions for Fibonacci with L = 2", var: "x" }; }
+$fn: r_321_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_ c_j*z_j**n from 2K values: the z_j are roots of the Prony polynomial or eigenvalues of the shifted Hankel pencil; cost O(K**3); condition number grows when roots cluster; with noise use Hankel SVD truncation (ESPRIT, matrix pencil) which achieves near Cramer-Rao accuracy", var: "x" }; }
+$fn: r_322_d() -> SeqText { $ret SeqText { kind: 7, text: "O(x**N), degree d in x and k in F; needs N > (k+1)(d+1) terms; algebraic gf of Catalan numbers (x*C**2 - C + 1 = 0) recovered from 8 terms", var: "x" }; }
+$fn: r_323_d() -> SeqText { $ret SeqText { kind: 7, text: "0 with polynomial q_j; equivalent to P-recursive guess via the transform x**k*d/dx <-> n; use whichever side has smaller degree", var: "x" }; }
+$fn: r_324_d() -> SeqText { $ret SeqText { kind: 7, text: "u*M**n*v, with M an r x r unknown; the Hankel SVD gives a realisation (Ho-Kalman, balanced truncation of the Hankel matrix) with exact minimal order for noise-free data", var: "x" }; }
+$fn: r_325_d() -> SeqText { $ret SeqText { kind: 7, text: "P(n)*c**n + ... exponential-polynomial by BM roots and the Vandermonde solve for coefficient polynomials; leads to closed form without symbolic solvers; check by two extra terms", var: "x" }; }
+$fn: r_326_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_k C(n,k) a_k, Euler transform from the product prod (1 - x**k)**(-a_k); removing them often turns a guess target into a C-finite or algebraic one; each transform costs O(N**2)", var: "x" }; }
+$fn: r_327_d() -> SeqText { $ret SeqText { kind: 7, text: "s_n - (delta s_n)**2/delta2 s_n; exact for s_n = S + c*q**n; error ratio of A_n to s_n tends to 0 for linear convergence q != 1 and tends to 1 for logarithmic convergence (no gain); checked on fixed-point iterations", var: "x" }; }
+$fn: r_328_d() -> SeqText { $ret SeqText { kind: 7, text: "x_n - (g(x_n) - x_n)**2/(g(g(x_n)) - 2*g(x_n) + x_n) turns a linearly convergent fixed-point map into a quadratically convergent iteration with two evaluations of g per step; fails when g'(x*) = 1 (logarithmic) and when the second difference vanishes; checked: cos fixed point 0.7390851332151607 in 4 steps", var: "n" }; }
+$fn: r_329_d() -> SeqText { $ret SeqText { kind: 7, text: "eps_(k-1)^(n+1) + 1/(eps_k^(n+1) - eps_k^(n)); even columns equal Shanks transforms e_k(s_n); exact for sums of k geometric modes; cost O(k**2); checked on ln2 partial sums: eps_10 from 13 terms error 4.4e-9 versus raw 3.7e-2", var: "n" }; }
+$fn: r_330_d() -> SeqText { $ret SeqText { kind: 7, text: "S + sum c_j*q_j**n with complex-conjugate q_j (oscillation) the epsilon algorithm with k = 2 modes is exact; use even columns only; breakdown near equal consecutive entries (apply singular rule)", var: "x" }; }
+$fn: r_331_d() -> SeqText { $ret SeqText { kind: 7, text: "theta_(2k-1)^(n+1) + 1/delta theta_(2k)^(n), theta_(2k+2)^(n) = theta_(2k)^(n+1) + delta theta_(2k)^(n+1)*delta theta_(2k+1)^(n+1)/delta2 theta_(2k+1)^(n); accelerates some logarithmic sequences where epsilon fails", var: "n" }; }
+$fn: r_332_d() -> SeqText { $ret SeqText { kind: 7, text: "rho_(k-1)^(n+1) + (n + k + 1)/(rho_k^(n+1) - rho_k^(n)); exact for sequences with rational tail in n; accelerates logarithmic convergence s_n ~ S + c/n**p; cost O(k**2)", var: "n" }; }
+$fn: r_333_d() -> SeqText { $ret SeqText { kind: 7, text: "(2**k*T_(k-1)(2N) - T_(k-1)(N))/(2**k - 1) removes powers of 1/N one at a time; checked: partial sums of 1/k**2 at N = 10, 20, ..., 160 give error 3.2e-10 after 4 columns versus 9.5e-2 raw", var: "x" }; }
+$fn: r_334_d() -> SeqText { $ret SeqText { kind: 7, text: "1; Levin u on positive data ~ 2**k (digits lost 0.3*k); Richardson ratio 2: below 3; epsilon odd columns: unbounded; reported digits cannot exceed data digits minus log10 amplification", var: "x" }; }
+$fn: r_335_d() -> SeqText { $ret SeqText { kind: 7, text: "10 error 3.4e-10 on ln2", var: "x" }; }
+$fn: r_336_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_(k<=N) f(k) use the Euler-Maclaurin expansion to extract s_infinity - s_N ~ sum of Bernoulli terms at N; error order f**(2m) at N; replaces extrapolation if f analytic", var: "x" }; }
+$fn: r_337_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_ alpha_j g(x_(k-m+j)) with alpha minimising the residual of the last m differences (least squares); equals a quasi-Newton or GMRES-like method; memory m vectors, cost O(m**2 n) per step; for linear g it matches GMRES(m) (Walker-Ni); failure: stagnation at too small m", var: "k" }; }
+$fn: r_338_d() -> SeqText { $ret SeqText { kind: 7, text: "x_(j+1) - x_j solve a least-squares problem of the Krylov subspace of dimension k; MPE exact if k >= degree of minimal polynomial of the iteration matrix; restarts every k+1 steps; for nonlinear fixed point they behave like quasi-Newton", var: "x" }; }
+$fn: r_339_d() -> SeqText { $ret SeqText { kind: 7, text: "a_n/a_(n-1) = mu*(1 + g/n + O(1/n**2)); linear fit in 1/n gives mu and g; checked: a_n = 2.5**n*n**(-1.5): from n = 100 and 200 the fit gives mu = 2.49995, g = -1.4944", var: "x" }; }
+$fn: r_340_d() -> SeqText { $ret SeqText { kind: 7, text: "0 for mu; the slope over mu gives g; use Richardson in 1/n for more digits; with alternating ratios (complex singularity pair) fit with two-step ratio or use Pade", var: "x" }; }
+$fn: r_341_d() -> SeqText { $ret SeqText { kind: 7, text: "ln C + g*ln n + n*ln c solve the three-parameter linear least squares on a window n0..n1; unbiased if corrections O(1/n) are included with extra column 1/n; error in g ~ 1/n0 without correction; failure for oscillating signs (take abs, handle sign pattern separately)", var: "x" }; }
+$fn: r_342_d() -> SeqText { $ret SeqText { kind: 7, text: "c*(1 + g/n); same linear fit; find C by Richardson on a_n/(n!*c**n*n**g)", var: "x" }; }
+$fn: r_343_d() -> SeqText { $ret SeqText { kind: 7, text: "n; for entire-function gf (Bell-type numbers); error O(1/n); fails when saddle merge or oscillating contributions (several saddles)", var: "x" }; }
+$fn: r_344_d() -> SeqText { $ret SeqText { kind: 7, text: "abs(x_n - x*); for unknown x* use d_n = abs(x_(n+1) - x_n); checked: Newton for sqrt(2) estimated order 1.9 to 2.1 over three steps; errors below 1e-12 produce rounding noise, so stop estimating earlier", var: "x" }; }
+$fn: r_345_d() -> SeqText { $ret SeqText { kind: 7, text: "e_(n+1)/e_n**q; for linear convergence C = abs(g'(x*)) and equals the ratio probe limit; for Newton C = abs(f''/(2f')); report both order and constant together", var: "x" }; }
+$fn: r_346_d() -> SeqText { $ret SeqText { kind: 7, text: "ln(abs((x_(n+1) - x*)/(x_n - x*)))/ln(abs((x_n - x*)/(x_(n-1) - x*))) with x* replaced by x_(n+1) from the sequence; biased low by a factor 1 - 1/n-like for fixed truncation", var: "x" }; }
+$fn: r_347_d() -> SeqText { $ret SeqText { kind: 7, text: "q**(1/w) with w evaluations per step (Ostrowski); Newton sqrt(2) = 1.414, Halley 3**(1/3) = 1.442, Steffensen sqrt(2) = 1.414 (derivative-free); choose by the efficiency index; high-order schemes pay only when f evaluation cost dominates", var: "x" }; }
+$fn: r_348_d() -> SeqText { $ret SeqText { kind: 7, text: "1.618, Muller 1.839 (largest root of t**3 = t**2 + t + 1), Steffensen 2; observed order estimator distinguishes them in 5 steps from 1e-2", var: "x" }; }
+$fn: r_349_d() -> SeqText { $ret SeqText { kind: 7, text: "2n*f_n/x - f_(n+1) with N = 40: J_21(1) = 9.2276e-27 (forward recurrence gave -9.7e7 for the same value)", var: "x" }; }
+$fn: r_350_d() -> SeqText { $ret SeqText { kind: 7, text: "b_0 or tiny; C_0 = f_0, D_0 = 0; D_j = 1/(b_j + a_j*D_(j-1)), C_j = b_j + a_j/C_(j-1), f_j = f_(j-1)*C_j*D_j; stop when abs(C_j*D_j - 1) < eps; cost two divisions per term; checked pattern for tan and ratios of Bessel functions", var: "x" }; }
+$fn: r_351_d() -> SeqText { $ret SeqText { kind: 7, text: "a_n*y_n + b_n*y_(n-1) estimate the growth ratio of two independent solutions; if the target solution is the slower one the forward recurrence is unstable (loses digits n*log10 ratio)", var: "x" }; }
+$fn: r_352_d() -> SeqText { $ret SeqText { kind: 7, text: "(partial map) delta_n; amplification product of derivatives; for the logistic map at r = 4 the error doubles each step (Lyapunov exponent ln 2 = 0.693, measured 0.693143); the forward-computed orbit loses all digits after about 52 iterations in double precision", var: "x" }; }
+$fn: r_354_d() -> SeqText { $ret SeqText { kind: 7, text: "100 needs 20 digits; a failure at lower precision gives only spurious 'relations' of large norm", var: "x" }; }
+$fn: r_355_d() -> SeqText { $ret SeqText { kind: 7, text: "1/(2n) - 1/(12n**2) + ...; Richardson in 1/n with subtracted ln n accelerates to 30 digits with n = 2**j*100; then check relation search", var: "x" }; }
+$fn: r_356_d() -> SeqText { $ret SeqText { kind: 7, text: "t(n), t(2n+1) = 1 - t(n) hold for n < 32 (kernel size 2)", var: "x" }; }
+$fn: r_357_d() -> SeqText { $ret SeqText { kind: 7, text: "coding of fixed point of a uniform or non-uniform morphism; detect by factor complexity p(n) (number of distinct length-n factors): automatic sequences have p(n) = O(n); Sturmian have p(n) = n + 1; check by suffix automaton", var: "x" }; }
+$fn: r_358_d() -> SeqText { $ret SeqText { kind: 7, text: "n + 1 for all n means Sturmian (quasi-periodic like Fibonacci word); count factors up to length L = log2(length) to avoid sampling saturation", var: "n" }; }
+$fn: r_359_d() -> SeqText { $ret SeqText { kind: 7, text: "a(n), a(2n+1) = a(n) + a(n+1) for Stern checked pattern", var: "x" }; }
+$fn: r_360_d() -> SeqText { $ret SeqText { kind: 7, text: "lim (1/N) sum ln abs f'(x_n); N = 10**5 gives error ~ 1/sqrt N times variance 0.01 to 0.05; checked: logistic r = 4 gives 0.693143 against ln2 = 0.693147; failure at periodic windows (tiny lambda sign ambiguity)", var: "x" }; }
+$fn: r_361_d() -> SeqText { $ret SeqText { kind: 7, text: "3 to 7; Takens theorem needs m >= 2d + 1", var: "x" }; }
+$fn: r_362_d() -> SeqText { $ret SeqText { kind: 7, text: "fraction of pairs closer than r scales as r**D2; slope in log-log region; needs N > 10**(D2/2) points (Eckmann-Ruelle); noise saturates slopes at small r; fail when D2 estimated above 2*log10 N", var: "r" }; }
+$fn: r_363_d() -> SeqText { $ret SeqText { kind: 7, text: "h; Lempel-Ziv complexity c(n)*log2(n)/n -> h for ergodic sources; ApEn and SampEn with m = 2 and r = 0.2 times standard deviation; sample size at least 10**m to 30**m", var: "x" }; }
+$fn: r_364_d() -> SeqText { $ret SeqText { kind: 7, text: "N(N+2) sum_(k=1..h) r_k**2/(N-k) is chi-squared with h dof under independence; choose h = ln N; false-positive rate controlled by the level", var: "x" }; }
+$fn: r_365_d() -> SeqText { $ret SeqText { kind: 7, text: "(-1)**M*(L - mu) + 2/9 distribution chi-squared over blocks; detects LFSR-based generators with L < N/2; for N = 10**6 detect LFSR of length 10**4 from 2*10**4 bits", var: "x" }; }
+$fn: r_366_d() -> SeqText { $ret SeqText { kind: 7, text: "S + c*n**-0.5*sin(ln n) (log-periodic correction) has no power expansion; Richardson ladders converge to the wrong value up to the log-periodic amplitude; detect by differences with alternating sign of the extrapolated column", var: "x" }; }
+$fn: r_367_d() -> SeqText { $ret SeqText { kind: 7, text: "n**g*c**n*(1 + (-1)**n/2) has two interleaved subsequences; ratio oscillates 3 to 1/3; analyse even and odd terms separately before fitting", var: "x" }; }
+$fn: r_368_d() -> SeqText { $ret SeqText { kind: 7, text: "sum 1/k**2 tail ratio r_n = (n/(n+1))**2 near 1; Aitken error remains O(1/n) not smaller", var: "x" }; }
+$fn: r_369_d() -> SeqText { $ret SeqText { kind: 7, text: "1000 points of a 6-dimensional chaotic attractor yield D2 near 2.5 only; the bound N >= 10**(D2/2) fails at D2 = 6", var: "x" }; }
+$fn: r_370_d() -> SeqText { $ret SeqText { kind: 7, text: "c_j and characteristic roots of distinct moduli, the ratio a_(n+1)/a_n tends to a characteristic root; first test for growth rate of a recurrence without closed form; fails when root moduli coincide (use Birkhoff-Trjitzinsky)", var: "x" }; }
+$fn: r_371_d() -> SeqText { $ret SeqText { kind: 7, text: "sum_k F(n, k) with hypergeometric F, the algorithm returns a recurrence for a_n of minimal order; cost solves a linear system whose size grows like (order*degree); fails when F is not proper hypergeometric", var: "x" }; }
+$fn: r_372_d() -> SeqText { $ret SeqText { kind: 7, text: "(n+1)*a_n/n type", var: "x" }; }
+$fn: r_373_d() -> SeqText { $ret SeqText { kind: 7, text: "N, 2N, ..., take ratio a_n/(n**g*mu**n) and extrapolate in 1/n; successive refinement achieves 8 to 12 digits for the constant C with N = 50 to 100 terms", var: "x" }; }
+$fn: r_374_d() -> SeqText { $ret SeqText { kind: 7, text: "1/2 + sum_(k>=1) rho_k with windowing (Sokal: cut at k > c*tau_int with c = 5 to 6); N_eff = N/(2*tau_int); standard error of the mean sqrt(2*tau_int*var/N); failure for heavy-tailed or non-stationary chains", var: "x" }; }
+$fn: r_375_d() -> SeqText { $ret SeqText { kind: 7, text: "sum (x_i - mean) with maximum of abs(S_k)/(sigma*sqrt n) distributed as Kolmogorov (sup of Brownian bridge); change point at argmax; level 1.36 for 5 percent", var: "x" }; }
+$fn: r_376_d() -> SeqText { $ret SeqText { kind: 7, text: "(1/k)*sum_(i=1..k) ln(x_(i)/x_(k+1)) over top-k order statistics; choose k by plateau in Hill plot (about sqrt N); infinite-variance cases show alpha below 2 (sample variance diverges); bias for slowly varying correction", var: "x" }; }
+$fn: r_377_d() -> SeqText { $ret SeqText { kind: 7, text: "x_n - a_n*g_n with a_n = a/n**gamma, gamma in (1/2, 1); averaging gives asymptotically optimal variance with rate 1/sqrt(n); the rate of the last iterate is n**(-gamma/2)", var: "n" }; }
+$fn: r_378_d() -> SeqText { $ret SeqText { kind: 7, text: "a_n**2 gives ln a_n ~ c*2**n; estimate c from ln a_n/2**n -> c converging with error O(2**-n); example Sylvester: ln a_n/2**n converges quickly because the correction is a_n**-1-sized", var: "n" }; }
+$fn: r_379_d() -> SeqText { $ret SeqText { kind: 7, text: "sqrt(2*pi*n)*(n/e)**n*(1 + 1/(12n) + 1/(288 n**2) - ...); checked n = 10: relative error of leading term 8.37e-3 against 1/(12n) = 8.33e-3; use Gamma ratios Gamma(n+a)/Gamma(n+b) ~ n**(a-b) with Bernoulli-polynomial corrections", var: "x" }; }
+$fn: r_380_d() -> SeqText { $ret SeqText { kind: 7, text: "exp(pi*sqrt(2n/3))/(4*n*sqrt 3) with relative error O(n**-1/2); the improved argument n - 1/24 and Rademacher's convergent series sum_k A_k(n)*(...) give exact values after about sqrt(n) terms; checked n = 100: p = 190569292, leading form 1.99281e8, shifted form 1.98301e8 (both overshoot, convergent series needed for exactness)", var: "n" }; }
+$fn: r_381_d() -> SeqText { $ret SeqText { kind: 7, text: "li(x) with error O(sqrt(x)*ln x) under RH; Riemann R(x) = sum mu(k)/k*li(x**(1/k)) improves it to a few units for x up to 10**10; for exact need sieving or Meissel-Lehmer-Lagarias-Miller-Odlyzko with O(x**(2/3)) cost", var: "x" }; }
+$fn: r_382_d() -> SeqText { $ret SeqText { kind: 7, text: "0.5772156649 the error expansion is 1/(2n) - 1/(12n**2) + ..., so 1/n Richardson applies (digit count not rechecked here)", var: "x" }; }
+$fn: r_383_d() -> SeqText { $ret SeqText { kind: 7, text: "A*x_k/norm gives eigenvector error O(abs(lambda_2/lambda_1)**k) and Rayleigh quotient error O(abs(lambda_2/lambda_1)**(2k)) for symmetric A; Aitken on the Rayleigh sequence gains a further factor; stagnation when lambda_2 is close to lambda_1 (use Lanczos)", var: "k" }; }
+$fn: r_384_d() -> SeqText { $ret SeqText { kind: 7, text: "2; count correct digits d_n and check d_(n+1) = q*d_n; checked: Newton on x**2 = 2 doubles digits per step", var: "x" }; }
+
+$export: $all;

@@ -1,0 +1,270 @@
+$lang: 6;
+# ============================================================================
+# Dense polynomials. A polynomial is a coefficient list in ascending powers.
+# ============================================================================
+$import: ./real;
+$import: ./cplx;
+
+# drops leading coefficients whose magnitude is at most tol; the zero polynomial is the empty list
+$fn: poly_trim(p: &$list[float64], tol: float64) -> $list[float64] {
+    $var: uint64 n <- p.len();
+    $while (n > 0 && r_abs(p[n - 1]) <= tol) { n <- n - 1; }
+    $var: $list[float64] out <- $list[float64]::new();
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(p[i]); i <- i + 1; }
+    $ret out;
+}
+$fn: poly_eval(p: &$list[float64], x: float64) -> float64 {
+    $var: float64 acc <- 0.0;
+    $var: uint64 i <- p.len();
+    $while (i > 0) { i <- i - 1; acc <- acc * x + p[i]; }
+    $ret acc;
+}
+$fn: poly_eval_complex(p: &$list[float64], z: Cplx) -> Cplx {
+    $var: Cplx acc <- cx_zero();
+    $var: uint64 i <- p.len();
+    $while (i > 0) { i <- i - 1; acc <- cx_add(cx_mul(acc, z), cx_real(p[i])); }
+    $ret acc;
+}
+$fn: poly_add(a: &$list[float64], b: &$list[float64]) -> $list[float64] {
+    $var: uint64 n <- a.len();
+    $if (b.len() > n) { n <- b.len(); }
+    $var: $list[float64] out <- r_list_zeros(n);
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { out[i] <- out[i] + a[i]; i <- i + 1; }
+    i <- 0;
+    $while (i < b.len()) { out[i] <- out[i] + b[i]; i <- i + 1; }
+    $ret out;
+}
+$fn: poly_scale(a: &$list[float64], s: float64) -> $list[float64] {
+    $var: $list[float64] out <- r_list_zeros(a.len());
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { out[i] <- a[i] * s; i <- i + 1; }
+    $ret out;
+}
+$fn: poly_sub(a: &$list[float64], b: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] nb <- poly_scale(b, -1.0);
+    $ret poly_add(a, &nb);
+}
+$fn: poly_mul(a: &$list[float64], b: &$list[float64]) -> $list[float64] {
+    $if (a.len() == 0 || b.len() == 0) { $ret $list[float64]::new(); }
+    $var: $list[float64] out <- r_list_zeros(a.len() + b.len() - 1);
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $var: uint64 j <- 0;
+        $while (j < b.len()) { out[i + j] <- out[i + j] + a[i] * b[j]; j <- j + 1; }
+        i <- i + 1;
+    }
+    $ret out;
+}
+$fn: poly_pow(a: &$list[float64], n: uint64) -> $list[float64] {
+    $var: $list[float64] acc <- $list[float64]::new();
+    acc.push(1.0);
+    $var: uint64 i <- 0;
+    $while (i < n) { acc <- poly_mul(&acc, a); i <- i + 1; }
+    $ret acc;
+}
+$struct: PolyDivision {
+    $list[float64] quotient;
+    $list[float64] remainder;
+}
+$fn: poly_div_rem(num: &$list[float64], den: &$list[float64]) -> Result[PolyDivision, MathError] {
+    $var: $list[float64] d <- poly_trim(den, 0.0);
+    $if (d.len() == 0) { $ret Result[PolyDivision, MathError]::Err(MathError::Domain); }
+    $var: $list[float64] rem <- poly_trim(num, 0.0);
+    $var: uint64 qn <- 0;
+    $if (rem.len() >= d.len()) { qn <- rem.len() - d.len() + 1; }
+    $var: $list[float64] quo <- r_list_zeros(qn);
+    $var: uint64 k <- qn;
+    $while (k > 0) {
+        k <- k - 1;
+        $var: float64 f <- rem[k + d.len() - 1] / d[d.len() - 1];
+        quo[k] <- f;
+        $var: uint64 j <- 0;
+        $while (j < d.len()) { rem[k + j] <- rem[k + j] - f * d[j]; j <- j + 1; }
+        rem[k + d.len() - 1] <- 0.0;
+    }
+    $var: $list[float64] low <- $list[float64]::new();
+    $var: uint64 i <- 0;
+    $while (i < rem.len() && i + 1 < d.len()) { low.push(rem[i]); i <- i + 1; }
+    $ret Result[PolyDivision, MathError]::Ok(PolyDivision { quotient: quo, remainder: poly_trim(&low, 0.0) });
+}
+$fn: poly_derivative(p: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] out <- $list[float64]::new();
+    $var: uint64 i <- 1;
+    $while (i < p.len()) { out.push(p[i] * (i as float64)); i <- i + 1; }
+    $ret out;
+}
+$fn: poly_antiderivative(p: &$list[float64], constant: float64) -> $list[float64] {
+    $var: $list[float64] out <- $list[float64]::new();
+    out.push(constant);
+    $var: uint64 i <- 0;
+    $while (i < p.len()) { out.push(p[i] / ((i + 1) as float64)); i <- i + 1; }
+    $ret out;
+}
+$fn: poly_max_abs(p: &$list[float64]) -> float64 {
+    $var: float64 m <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < p.len()) { m <- r_max(m, r_abs(p[i])); i <- i + 1; }
+    $ret m;
+}
+$fn: poly_monic(p: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] t <- poly_trim(p, 0.0);
+    $if (t.len() == 0) { $ret t; }
+    $ret poly_scale(&t, 1.0 / t[t.len() - 1]);
+}
+# monic greatest common divisor by the remainder sequence with a relative tolerance
+$fn: poly_gcd(a: &$list[float64], b: &$list[float64], tol: float64) -> $list[float64] {
+    $var: $list[float64] x <- poly_monic(a);
+    $var: $list[float64] y <- poly_monic(b);
+    $while (y.len() > 0) {
+        $var: PolyDivision d <- poly_div_rem(&x, &y).unwrap();
+        $var: float64 limit <- tol * r_max(1.0, poly_max_abs(&x));
+        $var: $list[float64] rest <- poly_trim(&d.remainder, limit);
+        x <- y;
+        y <- poly_monic(&rest);
+    }
+    $ret x;
+}
+# coefficients of p(x + shift)
+$fn: poly_shift(p: &$list[float64], shift: float64) -> $list[float64] {
+    $var: $list[float64] out <- r_list_copy(p);
+    $var: uint64 i <- 0;
+    $while (i < out.len()) {
+        $var: uint64 j <- out.len() - 1;
+        $while (j > i) { j <- j - 1; out[j] <- out[j] + shift * out[j + 1]; }
+        i <- i + 1;
+    }
+    $ret out;
+}
+$fn: poly_from_complex_roots(roots: &$list[Cplx], lead: float64) -> $list[float64] {
+    $var: $list[Cplx] c <- $list[Cplx]::new();
+    c.push(cx_real(lead));
+    $var: uint64 i <- 0;
+    $while (i < roots.len()) {
+        $var: $list[Cplx] n <- cx_list_zeros(c.len() + 1);
+        $var: uint64 k <- 0;
+        $while (k < c.len()) {
+            n[k] <- cx_sub(n[k], cx_mul(roots[i], c[k]));
+            n[k + 1] <- cx_add(n[k + 1], c[k]);
+            k <- k + 1;
+        }
+        c <- n;
+        i <- i + 1;
+    }
+    $ret cx_list_real_part(&c);
+}
+# all complex roots by the Aberth simultaneous iteration
+$fn: poly_roots(p: &$list[float64]) -> Result[$list[Cplx], MathError] {
+    $var: $list[float64] c <- poly_trim(p, 0.0);
+    $if (c.len() == 0) { $ret Result[$list[Cplx], MathError]::Err(MathError::Domain); }
+    $var: $list[Cplx] zeros <- $list[Cplx]::new();
+    # roots at the origin are exact
+    $var: uint64 low <- 0;
+    $while (low + 1 < c.len() && c[low] == 0.0) { zeros.push(cx_zero()); low <- low + 1; }
+    $var: $list[float64] q <- $list[float64]::new();
+    $var: uint64 i <- low;
+    $while (i < c.len()) { q.push(c[i]); i <- i + 1; }
+    $var: uint64 n <- q.len() - 1;
+    $if (n == 0) { $ret Result[$list[Cplx], MathError]::Ok(zeros); }
+    $var: $list[float64] dq <- poly_derivative(&q);
+    $var: float64 radius <- r_pow(r_abs(q[0] / q[n]), 1.0 / (n as float64));
+    $var: float64 center <- -q[n - 1] / (q[n] * (n as float64));
+    $var: $list[Cplx] z <- $list[Cplx]::new();
+    i <- 0;
+    $while (i < n) {
+        $var: float64 ang <- R_TAU * (i as float64) / (n as float64) + 0.4;
+        z.push(cx(center + radius * r_cos(ang), radius * r_sin(ang)));
+        i <- i + 1;
+    }
+    $var: uint64 iter <- 0;
+    $var: bool done <- false;
+    $while (iter < 500 && !done) {
+        done <- true;
+        i <- 0;
+        $while (i < n) {
+            $var: Cplx v <- poly_eval_complex(&q, z[i]);
+            $var: Cplx dv <- poly_eval_complex(&dq, z[i]);
+            $if (cx_abs(v) > 0.0) {
+                $var: Cplx ratio <- cx_div(v, dv);
+                $var: Cplx repel <- cx_zero();
+                $var: uint64 j <- 0;
+                $while (j < n) {
+                    $if (j != i) { repel <- cx_add(repel, cx_inv(cx_sub(z[i], z[j]))); }
+                    j <- j + 1;
+                }
+                $var: Cplx step <- cx_div(ratio, cx_sub(cx_one(), cx_mul(ratio, repel)));
+                $if (r_is_finite(step.re) && r_is_finite(step.im)) {
+                    z[i] <- cx_sub(z[i], step);
+                    $if (cx_abs(step) > 1.0e-15 * r_max(1.0, cx_abs(z[i]))) { done <- false; }
+                } $else { z[i] <- cx_add(z[i], cx(1.0e-6, 1.0e-6)); done <- false; }
+            }
+            i <- i + 1;
+        }
+        iter <- iter + 1;
+    }
+    # clustered (multiple) roots converge linearly; accept them when the residual is small
+    i <- 0;
+    $while (i < n) {
+        $var: Cplx v <- poly_eval_complex(&q, z[i]);
+        $var: float64 scale <- poly_max_abs(&q) * r_pow(r_max(1.0, cx_abs(z[i])), n as float64);
+        $if (cx_abs(v) > 1.0e-7 * scale) { $ret Result[$list[Cplx], MathError]::Err(MathError::NoConverge); }
+        $var: Cplx r <- z[i];
+        $if (r_abs(r.im) < 1.0e-10 * r_max(1.0, r_abs(r.re))) { r.im <- 0.0; }
+        zeros.push(r);
+        i <- i + 1;
+    }
+    $ret Result[$list[Cplx], MathError]::Ok(zeros);
+}
+
+$struct: RootCluster {
+    Cplx value;
+    uint64 multiplicity;
+}
+# groups numerically coincident roots and refines each centre with the derivative of order multiplicity minus one
+$fn: poly_root_clusters(p: &$list[float64], tol: float64) -> Result[$list[RootCluster], MathError] {
+    $var: Result[$list[Cplx], MathError] res <- poly_roots(p);
+    $if (res.is_err()) { $ret Result[$list[RootCluster], MathError]::Err(res.unwrap_err()); }
+    $var: $list[Cplx] roots <- res.unwrap();
+    $var: $list[uint8] used <- $list[uint8]::new();
+    $var: uint64 i <- 0;
+    $while (i < roots.len()) { used.push(0); i <- i + 1; }
+    $var: $list[RootCluster] out <- $list[RootCluster]::new();
+    i <- 0;
+    $while (i < roots.len()) {
+        $if (used[i] == 0) {
+            $var: Cplx sum <- roots[i];
+            $var: uint64 count <- 1;
+            used[i] <- 1;
+            $var: uint64 j <- i + 1;
+            $while (j < roots.len()) {
+                $if (used[j] == 0 && cx_abs(cx_sub(roots[j], roots[i])) <= tol * r_max(1.0, cx_abs(roots[i]))) {
+                    sum <- cx_add(sum, roots[j]);
+                    count <- count + 1;
+                    used[j] <- 1;
+                }
+                j <- j + 1;
+            }
+            $var: Cplx center <- cx_scale(sum, 1.0 / (count as float64));
+            $var: $list[float64] d <- r_list_copy(p);
+            $var: uint64 k <- 1;
+            $while (k < count) { d <- poly_derivative(&d); k <- k + 1; }
+            $var: $list[float64] dd <- poly_derivative(&d);
+            k <- 0;
+            $while (k < 6) {
+                $var: Cplx slope <- poly_eval_complex(&dd, center);
+                $if (cx_abs(slope) == 0.0) { $break; }
+                $var: Cplx step <- cx_div(poly_eval_complex(&d, center), slope);
+                $if (cx_abs(step) > tol * r_max(1.0, cx_abs(center))) { $break; }
+                center <- cx_sub(center, step);
+                k <- k + 1;
+            }
+            $if (r_abs(center.im) < 1.0e-9 * r_max(1.0, r_abs(center.re))) { center.im <- 0.0; }
+            out.push(RootCluster { value: center, multiplicity: count });
+        }
+        i <- i + 1;
+    }
+    $ret Result[$list[RootCluster], MathError]::Ok(out);
+}
+
+$export: $all;

@@ -1,0 +1,257 @@
+$lang: 6;
+# ============================================================================
+# rd1 (transforms/laplacian)
+# ============================================================================
+$import: ./t::{ LapText, LapPipe };
+$import: ./bd;
+$import: ../../../../stdlib/math/core;
+
+$fn: r_3_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64(((0.0 - p[0]) * x)) * fs[0](x)); }
+$fn: r_9_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (0.0 - fs[0](x)); }
+$fn: r_10_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_pow_f64((0.0 - 1.0), x) * math_pow_f64(p[0], x)) * p[1]); }
+$fn: r_11_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (fs[0](x) / x); }
+$fn: r_13_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (fs[0](x) * fs[1](x)); }
+$fn: r_22_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((p[2] * math_pow_f64(((x * p[4]) - p[0]), (0.0 - 1.0))) * p[1]) + p[3]); }
+$fn: r_25_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(x, (0.0 - p[0])) * fs[0](x)); }
+$fn: r_31_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret fs[0]((x - p[0])); }
+$fn: r_125_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (0.0 - p[0]); }
+$fn: r_141_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (2.0 / p[0]); }
+$fn: r_142_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((1.0 - ((x * p[0]) / 2.0)) + (math_pow_f64((x * p[0]), 2.0) / 12.0)) / ((1.0 + ((x * p[0]) / 2.0)) + (math_pow_f64((x * p[0]), 2.0) / 12.0))); }
+$fn: r_164_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(((1.0 - p[0]) + (p[0] * math_exp_f64((0.0 - p[1])))), x); }
+$fn: r_165_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64((p[0] / (1.0 - ((1.0 - p[0]) * math_exp_f64((0.0 - x))))), p[1]); }
+$fn: r_166_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] / (1.0 - ((1.0 - p[0]) * math_exp_f64((0.0 - x))))); }
+$fn: r_1_d() -> LapText { $ret LapText { kind: 7, text: "a*F(s) + b*G(s), ROC >= ROC(f) intersect ROC(g)", var: "t" }; }
+$fn: r_2_d() -> LapText { $ret LapText { kind: 7, text: "F{f(t)}(w) (when i*w axis lies in ROC)", var: "x" }; }
+$fn: r_4_d() -> LapText { $ret LapText { kind: 7, text: "F(s - a), ROC: Re(s) > sigma_0 + Re(a)", var: "t" }; }
+$fn: r_5_d() -> LapText { $ret LapText { kind: 7, text: "(1 / a) * F(s / a), ROC: Re(s) > a * sigma_0", var: "t" }; }
+$fn: r_6_d() -> LapText { $ret LapText { kind: 7, text: "s * F(s) - f(0-)", var: "t" }; }
+$fn: r_7_d() -> LapText { $ret LapText { kind: 7, text: "s**2 * F(s) - s * f(0-) - f'(0-)", var: "t" }; }
+$fn: r_8_d() -> LapText { $ret LapText { kind: 7, text: "s**n * F(s) - sum_(k=0..n-1) s**(n-1-k) * f^(k)(0-)", var: "t" }; }
+$fn: r_12_d() -> LapText { $ret LapText { kind: 7, text: "integral(s..inf) F(u) du", var: "t" }; }
+$fn: r_14_d() -> LapText { $ret LapText { kind: 7, text: "(1/(2*pi*i)) * integral(c-i*inf..c+i*inf) F(u)*G(s - u) du", var: "t" }; }
+$fn: r_15_d() -> LapText { $ret LapText { kind: 7, text: "(1 / (1 - e**(-s*T))) * integral(0..T) f(t)*e**(-s*t) dt", var: "t" }; }
+$fn: r_16_d() -> LapText { $ret LapText { kind: 7, text: "lim_(s->inf) s * F(s)", var: "x" }; }
+$fn: r_17_d() -> LapText { $ret LapText { kind: 7, text: "lim_(s->0) s * F(s) (poles of s*F(s) in open LHP)", var: "x" }; }
+$fn: r_18_d() -> LapText { $ret LapText { kind: 7, text: "L{f}(s) converges absolutely for Re(s) > sigma_0", var: "x" }; }
+$fn: r_19_d() -> LapText { $ret LapText { kind: 7, text: "integral(-inf..inf) f(t)*e**(-s*t) dt; B{f}(i*w) = F{f}(w)", var: "x" }; }
+$fn: r_20_d() -> LapText { $ret LapText { kind: 7, text: "integral_(R_+**n) f(x) * e**(-s . x) d^n x", var: "x" }; }
+$fn: r_21_d() -> LapText { $ret LapText { kind: 7, text: "(s*I - A)**(-1), Re(s) > max Re(lambda_i(A))", var: "t" }; }
+$fn: r_23_d() -> LapText { $ret LapText { kind: 7, text: "s**alpha * F(s) - sum_(k=0..m-1) s**k * (D**(alpha-1-k) f)(0+)", var: "x" }; }
+$fn: r_24_d() -> LapText { $ret LapText { kind: 7, text: "s**alpha * F(s) - sum_(k=0..m-1) s**(alpha-1-k) * f^(k)(0+)", var: "x" }; }
+$fn: r_26_d() -> LapText { $ret LapText { kind: 7, text: "B{f_X}(-t) = L{f_X}(-t) (for X >= 0)", var: "x" }; }
+$fn: r_27_d() -> LapText { $ret LapText { kind: 7, text: "F(s) = G(s) * s**(1-alpha) / Gamma(1-alpha)", var: "x" }; }
+$fn: r_28_d() -> LapText { $ret LapText { kind: 7, text: "s*U(x, s) - u(x, 0) = k * U_xx(x, s)", var: "x" }; }
+$fn: r_29_d() -> LapText { $ret LapText { kind: 7, text: "s**2*U(x, s) - s*u(x,0) - u_t(x,0) = c**2 * U_xx(x, s)", var: "x" }; }
+$fn: r_30_d() -> LapText { $ret LapText { kind: 7, text: "a*L{f} + b*L{g}", var: "x" }; }
+$fn: r_33_d() -> LapText { $ret LapText { kind: 7, text: "s**n*F(s) - sum s**(n-1-k)*f^(k)(0-)", var: "x" }; }
+$fn: r_35_d() -> LapText { $ret LapText { kind: 7, text: "(-1)**n * d^n/ds^n F(s)", var: "x" }; }
+$fn: r_36_d() -> LapText { $ret LapText { kind: 7, text: "integral(s..inf) F(u) du", var: "x" }; }
+$fn: r_38_d() -> LapText { $ret LapText { kind: 7, text: "integral(0-..inf) f(t)*e**(-s*t) dt = lim_(R->inf) integral(0-..R) f(t)*e**(-s*t) dt, s = sigma + i*w (lower limit 0- keeps impulses at the origin)", var: "x" }; }
+$fn: r_39_d() -> LapText { $ret LapText { kind: 7, text: "integral(-inf..inf) f(t)*e**(-s*t) dt = L{f(t)*H(t)}(s) + L{f(-t)*H(t)}(-s), defined only on a vertical strip sigma_1 < Re(s) < sigma_2 (the strip may be empty)", var: "x" }; }
+$fn: r_40_d() -> LapText { $ret LapText { kind: 7, text: "inf{Re(s): integral(0..inf) f(t)*e**(-s*t) dt converges}; the integral converges for Re(s) > sigma_c and diverges for Re(s) < sigma_c (behaviour on the line Re(s) = sigma_c varies)", var: "x" }; }
+$fn: r_41_d() -> LapText { $ret LapText { kind: 7, text: "inf{Re(s): integral(0..inf) abs(f(t))*e**(-Re(s)*t) dt < inf}; always sigma_c <= sigma_a", var: "x" }; }
+$fn: r_42_d() -> LapText { $ret LapText { kind: 7, text: "sigma_a and F(sigma) is real, positive, decreasing and convex for real sigma > sigma_c", var: "x" }; }
+$fn: r_43_d() -> LapText { $ret LapText { kind: 7, text: "sigma_c is a singular point of F(s) (F cannot be continued analytically to a neighbourhood of sigma_c)", var: "x" }; }
+$fn: r_44_d() -> LapText { $ret LapText { kind: 7, text: "sigma_0 (inf of admissible growth rates); then sigma_a <= sigma_0", var: "x" }; }
+$fn: r_45_d() -> LapText { $ret LapText { kind: 7, text: "sigma > sigma_a, abs(F(sigma + i*w)) <= integral(0..inf) abs(f(t))*e**(-sigma*t) dt = F_abs(sigma)", var: "x" }; }
+$fn: r_46_d() -> LapText { $ret LapText { kind: 7, text: "0 as abs(w) -> inf (no decay in w if f has a delta component)", var: "x" }; }
+$fn: r_47_d() -> LapText { $ret LapText { kind: 7, text: "g everywhere", var: "x" }; }
+$fn: r_48_d() -> LapText { $ret LapText { kind: 7, text: "G on a set with an accumulation point in the half-plane -> F = G on the half-plane, so values on any real interval determine the transform", var: "x" }; }
+$fn: r_49_d() -> LapText { $ret LapText { kind: 7, text: "g almost everywhere (e.g. differing at countably many points) gives the same Laplace transform; uniqueness is only modulo null functions", var: "x" }; }
+$fn: r_50_d() -> LapText { $ret LapText { kind: 7, text: "lim_(s->inf) s*(s*F(s) - f(0+)) provided f' is of exponential order and f'(0+) exists", var: "x" }; }
+$fn: r_51_d() -> LapText { $ret LapText { kind: 7, text: "c*t**p as t -> 0+ (p > -1) then F(s) ~ c*Gamma(p + 1)/s**(p+1) as s -> +inf (Watson/Abelian form of the initial value theorem)", var: "x" }; }
+$fn: r_52_d() -> LapText { $ret LapText { kind: 7, text: "0 as s -> 0 but sin(t) has no limit as t -> inf (poles on the imaginary axis violate the hypothesis)", var: "x" }; }
+$fn: r_53_d() -> LapText { $ret LapText { kind: 7, text: "0 as s -> 0+ yet f(t) -> inf (pole in the right half-plane)", var: "x" }; }
+$fn: r_54_d() -> LapText { $ret LapText { kind: 7, text: "L exists then lim_(s->0+) s*F(s) = L (Abelian direction; the converse needs a Tauberian condition)", var: "x" }; }
+$fn: r_55_d() -> LapText { $ret LapText { kind: 7, text: "L as T -> inf then s*F(s) -> L as s -> 0+ (Abelian theorem for mean values)", var: "x" }; }
+$fn: r_56_d() -> LapText { $ret LapText { kind: 7, text: "integral(0..inf) f(t) dt whenever the improper integral converges (Abel's theorem for Laplace integrals)", var: "x" }; }
+$fn: r_57_d() -> LapText { $ret LapText { kind: 7, text: "(-1)**n * F^(n)(0) when the moment exists and F is n times differentiable at 0 from the right", var: "x" }; }
+$fn: r_58_d() -> LapText { $ret LapText { kind: 7, text: "ROC is a right half-plane Re(s) > sigma_1 (or empty)", var: "x" }; }
+$fn: r_59_d() -> LapText { $ret LapText { kind: 7, text: "ROC is a left half-plane Re(s) < sigma_2 (or empty)", var: "x" }; }
+$fn: r_60_d() -> LapText { $ret LapText { kind: 7, text: "B{f}(s) is entire (ROC = whole plane)", var: "x" }; }
+$fn: r_61_d() -> LapText { $ret LapText { kind: 7, text: "1/(s + 1), with ROC Re(s) > -1 and Re(s) < -1 respectively", var: "x" }; }
+$fn: r_62_d() -> LapText { $ret LapText { kind: 7, text: "1/(1 + s) + 1/(1 - s) = 2/(1 - s**2) for -1 < Re(s) < 1 (right-sided part needs Re(s) > -1, left-sided part needs Re(s) < 1)", var: "x" }; }
+$fn: r_63_d() -> LapText { $ret LapText { kind: 7, text: "0 only a generalised (distributional) Fourier transform exists, e.g. F{H(t)}(w) = pi*delta(w) + 1/(i*w) while L{H}(s) = 1/s", var: "x" }; }
+$fn: r_64_d() -> LapText { $ret LapText { kind: 7, text: "L{f}(s = i*w) exactly when f is causal, absolutely integrable (sigma_a < 0); otherwise one takes the boundary value lim_(sigma->0+) L{f}(sigma + i*w) in the sense of distributions", var: "x" }; }
+$fn: r_65_d() -> LapText { $ret LapText { kind: 7, text: "integral(0..inf) t**(z-1) f(t) dt = B{f(e**(-x))}(z)", var: "x" }; }
+$fn: r_66_d() -> LapText { $ret LapText { kind: 7, text: "integral(0..1) u**(s-1) f(u) du, the Mellin transform restricted to (0, 1)", var: "t" }; }
+$fn: r_67_d() -> LapText { $ret LapText { kind: 7, text: "Gamma(z) * integral(0..inf) t**(-z) f(t) dt = Gamma(z) * M{f}(1 - z), 0 < Re(z) < 1 (when both integrals converge)", var: "x" }; }
+$fn: r_68_d() -> LapText { $ret LapText { kind: 7, text: "integral(0..inf) f(t) G(t) dt for f, g with transforms F, G (Fubini on e**(-s*t))", var: "x" }; }
+$fn: r_69_d() -> LapText { $ret LapText { kind: 7, text: "integral(0..inf) f(t)/(x + t) dt = L{L{f}}(x), because 1/(x + t) = integral(0..inf) e**(-u*(x + t)) du", var: "x" }; }
+$fn: r_70_d() -> LapText { $ret LapText { kind: 7, text: "1/sqrt(s**2 + k**2) and integral(0..inf) e**(-s*r) J_0(k*r) r dr = s/(s**2 + k**2)**(3/2) (Laplace in the radial variable of the Hankel kernel)", var: "x" }; }
+$fn: r_71_d() -> LapText { $ret LapText { kind: 7, text: "sum_(n>=0) x[n]*e**(-n*s*T) = X(z)|_(z = e**(s*T)), mapping the left half s-plane to the unit disc abs(z) < 1", var: "x" }; }
+$fn: r_72_d() -> LapText { $ret LapText { kind: 7, text: "p becomes the discrete pole z = e**(p*T) under impulse-invariant sampling; stability (Re(p) < 0) <-> abs(z) < 1", var: "x" }; }
+$fn: r_73_d() -> LapText { $ret LapText { kind: 7, text: "0 for n = 0, 1, 2, ..., then g == 0 (the uniqueness principle behind continuation of Mellin and Laplace interpolation)", var: "x" }; }
+$fn: r_74_d() -> LapText { $ret LapText { kind: 7, text: "integral(0-..inf) e**(-s*t) dA(t); L-S of a positive measure mu on [0, inf) is the Laplace transform of mu", var: "x" }; }
+$fn: r_75_d() -> LapText { $ret LapText { kind: 7, text: "integral(0..inf) e**(-s*t) mu(dt), finite for Re(s) > sigma_c(mu); L mu determines mu uniquely (the measure version of Lerch's theorem)", var: "x" }; }
+$fn: r_76_d() -> LapText { $ret LapText { kind: 7, text: "mu([0, inf))", var: "x" }; }
+$fn: r_77_d() -> LapText { $ret LapText { kind: 7, text: "integral(0..1) x**n nu(dx) with x = e**(-t) give m_n = (L mu)(n); completely monotone sequences correspond to Laplace transforms of measures at the integers", var: "x" }; }
+$fn: r_78_d() -> LapText { $ret LapText { kind: 7, text: "a + b*s + integral(0..inf) (1 - e**(-s*t)) nu(dt) with a, b >= 0 and a Levy measure nu with integral min(1, t) nu(dt) < inf (Levy-Khintchine form); phi' is completely monotone", var: "s" }; }
+$fn: r_79_d() -> LapText { $ret LapText { kind: 7, text: "a/s + b + integral(0..inf) mu(dt)/(s + t); holomorphic on C minus (-inf, 0], maps the upper half-plane to the lower half-plane, and is completely monotone on (0, inf)", var: "s" }; }
+$fn: r_80_d() -> LapText { $ret LapText { kind: 7, text: "E[e**(u*X)] = L-S{P(X <= t)}(-u); for X >= 0 the Laplace-Stieltjes transform E[e**(-s*X)] is finite for all Re(s) >= 0", var: "x" }; }
+$fn: r_81_d() -> LapText { $ret LapText { kind: 7, text: "ln M_X(u); the n-th cumulant is kappa_n = (-1)**n * d^n/ds^n ln E[e**(-s*X)] at s = 0", var: "x" }; }
+$fn: r_82_d() -> LapText { $ret LapText { kind: 7, text: "(-1)**n * d^n/ds^n E[e**(-s*X)] at s = 0 (when finite); E[X] = -F'(0), Var(X) = (ln F)''(0)", var: "x" }; }
+$fn: r_83_d() -> LapText { $ret LapText { kind: 7, text: "E[e**(-s*X)] * E[e**(-s*Y)] (product of LSTs); the PDF of X + Y is the convolution of the PDFs", var: "x" }; }
+$fn: r_84_d() -> LapText { $ret LapText { kind: 7, text: "X_1 + ... + X_N with N independent of the iid X_i and LST phi(s): E[e**(-s*S)] = G_N(phi(s)), G_N the probability generating function of N", var: "x" }; }
+$fn: r_85_d() -> LapText { $ret LapText { kind: 7, text: "(1/a) * e**(-b*s/a) * F(s/a) (a > 0, b >= 0)", var: "t" }; }
+$fn: r_86_d() -> LapText { $ret LapText { kind: 7, text: "e**(a*s) * (F(s) - integral(0..a) f(t)*e**(-s*t) dt) (a > 0)", var: "t" }; }
+$fn: r_87_d() -> LapText { $ret LapText { kind: 7, text: "F(s + i*w); L{e**((a + i*w)*t) * f(t)}(s) = F(s - a - i*w)", var: "x" }; }
+$fn: r_88_d() -> LapText { $ret LapText { kind: 7, text: "(F(s - i*w) + F(s + i*w))/2", var: "t" }; }
+$fn: r_89_d() -> LapText { $ret LapText { kind: 7, text: "(F(s - i*w) - F(s + i*w))/(2*i)", var: "t" }; }
+$fn: r_90_d() -> LapText { $ret LapText { kind: 7, text: "(F(s - a) + F(s + a))/2 and L{f(t)*sinh(a*t)}(s) = (F(s - a) - F(s + a))/2", var: "t" }; }
+$fn: r_91_d() -> LapText { $ret LapText { kind: 7, text: "s*F(s) - f(0+) - sum_k (f(t_k+) - f(t_k-))*e**(-s*t_k); the distributional derivative adds sum_k (jump_k)*delta(t - t_k) and gives s*F(s) - f(0-)", var: "x" }; }
+$fn: r_92_d() -> LapText { $ret LapText { kind: 7, text: "e**(-a*s) * (s*F(s) - f(0+)) (a >= 0)", var: "t" }; }
+$fn: r_93_d() -> LapText { $ret LapText { kind: 7, text: "s**n * e**(-a*s) (a >= 0, n >= 0)", var: "x" }; }
+$fn: r_94_d() -> LapText { $ret LapText { kind: 7, text: "F(s)/s**n (Cauchy formula for the n-fold integral)", var: "x" }; }
+$fn: r_95_d() -> LapText { $ret LapText { kind: 7, text: "(1/(n-1)!) * integral(s..inf) (u - s)**(n-1) F(u) du when f(t)/t**n is integrable at 0", var: "t" }; }
+$fn: r_96_d() -> LapText { $ret LapText { kind: 7, text: "integral(s..inf) F(u) du requires lim_(t->0+) f(t)/t to be finite (e.g. sin(t)/t); otherwise the integral diverges", var: "t" }; }
+$fn: r_97_d() -> LapText { $ret LapText { kind: 7, text: "d/da L{f(t, a)}(s) (Leibniz rule; e.g. d/da of 1/(s + a) = -1/(s + a)**2 gives L{t*e**(-a*t)} = 1/(s + a)**2)", var: "x" }; }
+$fn: r_98_d() -> LapText { $ret LapText { kind: 7, text: "B(a, b) * t**(a+b-1) (a, b > 0), matching Gamma(a)*Gamma(b)/s**(a+b) = B(a, b)*Gamma(a+b)/s**(a+b)", var: "t" }; }
+$fn: r_99_d() -> LapText { $ret LapText { kind: 7, text: "s*F(s)*G(s); the response to input g of a system with step response f(t) is f(0)*g(t) + integral(0..t) f'(t - u) g(u) du", var: "x" }; }
+$fn: r_100_d() -> LapText { $ret LapText { kind: 7, text: "(1/(2*pi*i)) integral(c-i*inf..c+i*inf) F(u) G(s - u) du with sigma_f < c < Re(s) - sigma_g", var: "x" }; }
+$fn: r_101_d() -> LapText { $ret LapText { kind: 7, text: "(1/(2*pi)) * integral(-inf..inf) abs(F(sigma + i*w))**2 dw (sigma > sigma_c)", var: "x" }; }
+$fn: r_102_d() -> LapText { $ret LapText { kind: 7, text: "L{f}(s) = (1/(1 + e**(-s*T))) * integral(0..T) f(t)*e**(-s*t) dt", var: "x" }; }
+$fn: r_103_d() -> LapText { $ret LapText { kind: 7, text: "sum_(n>=0) g(t - n*T) then L{f}(s) = L{g}(s)/(1 - e**(-s*T))", var: "x" }; }
+$fn: r_104_d() -> LapText { $ret LapText { kind: 7, text: "(1/(1 - e**(-(s+a)*T))) * integral(0..T) f(t)*e**(-(s+a)*t) dt", var: "x" }; }
+$fn: r_105_d() -> LapText { $ret LapText { kind: 7, text: "F(s)/s**alpha for alpha > 0, where I**alpha f(t) = (1/Gamma(alpha)) integral(0..t) (t - u)**(alpha-1) f(u) du", var: "x" }; }
+$fn: r_106_d() -> LapText { $ret LapText { kind: 7, text: "Gamma(p + 1) * t**(p - alpha)/Gamma(p + 1 - alpha) (p > -1, Riemann-Liouville), consistent with s**alpha * Gamma(p + 1)/s**(p+1)", var: "x" }; }
+$fn: r_107_d() -> LapText { $ret LapText { kind: 7, text: "s**alpha * F(s) - (I**(1-alpha) f)(0+); the Caputo form is s**alpha * F(s) - s**(alpha - 1) * f(0+)", var: "x" }; }
+$fn: r_108_d() -> LapText { $ret LapText { kind: 7, text: "Y(s) = y_0 * s**(alpha - 1)/(s**alpha + lambda), y(t) = y_0 * E_alpha(-lambda*t**alpha)", var: "x" }; }
+$fn: r_109_d() -> LapText { $ret LapText { kind: 7, text: "s + b*e**(-a*s) = 0, solved by s_k = W_k(-a*b)/a (Lambert W branches); the DDE has infinitely many roots", var: "x" }; }
+$fn: r_110_d() -> LapText { $ret LapText { kind: 7, text: "-b*y(t - a) with history y = phi on [-a, 0]: Y(s) = (phi(0) - b*e**(-a*s) * integral(-a..0) phi(u)*e**(-s*u) du)/(s + b*e**(-a*s))", var: "x" }; }
+$fn: r_111_d() -> LapText { $ret LapText { kind: 7, text: "-b*y(t - a) (b > 0) is asymptotically stable iff a*b < pi/2 (Hayes), with purely imaginary roots at a*b = pi/2", var: "x" }; }
+$fn: r_112_d() -> LapText { $ret LapText { kind: 7, text: "1/(1 - e**(-s*T)), Re(s) > 0 (T > 0)", var: "x" }; }
+$fn: r_113_d() -> LapText { $ret LapText { kind: 7, text: "1/(1 + e**(-s*T)), Re(s) > 0", var: "x" }; }
+$fn: r_114_d() -> LapText { $ret LapText { kind: 7, text: "1/(1 - c*e**(-s*T)), Re(s) > ln(abs(c))/T", var: "x" }; }
+$fn: r_115_d() -> LapText { $ret LapText { kind: 7, text: "s/(1 - e**(-s*T)), Re(s) > 0", var: "x" }; }
+$fn: r_116_d() -> LapText { $ret LapText { kind: 7, text: "sum_(n in Z) e**(-n*s*T), which converges nowhere in the s-plane; only on s = i*w as the distribution (2*pi/T) sum_k delta(w - 2*pi*k/T)", var: "x" }; }
+$fn: r_117_d() -> LapText { $ret LapText { kind: 7, text: "Gamma(p)/(s + 1)**p, and at s = 0 this is the Euler integral Gamma(p)", var: "t" }; }
+$fn: r_118_d() -> LapText { $ret LapText { kind: 7, text: "Gamma(a)*Gamma(b)/s**(a+b), hence the integral equals B(a, b)*t**(a+b-1)", var: "x" }; }
+$fn: r_119_d() -> LapText { $ret LapText { kind: 7, text: "Gamma(p)*zeta(p, s) for Re(s) > 0, p > 1 (Hurwitz zeta); the Riemann zeta is the case s = 1: zeta(p) = (1/Gamma(p)) integral(0..inf) t**(p-1)/(e**t - 1) dt", var: "t" }; }
+$fn: r_120_d() -> LapText { $ret LapText { kind: 7, text: "ln(s) + integral(0..inf) (1/t - 1/(1 - e**(-t))) e**(-s*t) dt, Re(s) > 0", var: "s" }; }
+$fn: r_121_d() -> LapText { $ret LapText { kind: 7, text: "integral(0..inf) t**(s-1) e**(-t) dt is the Mellin transform of e**(-t) and also the value at u = 1 of the Laplace transform of t**(s-1)", var: "s" }; }
+$fn: r_122_d() -> LapText { $ret LapText { kind: 7, text: "Y(s)/U(s) with zero initial conditions; for x' = A*x + B*u, y = C*x + D*u, G(s) = C*(s*I - A)**(-1)*B + D and the impulse response is g(t) = C*e**(t*A)*B*H(t) + D*delta(t)", var: "s" }; }
+$fn: r_123_d() -> LapText { $ret LapText { kind: 7, text: "A*x is asymptotically stable iff Re(lambda_i(A)) < 0 for all i, equivalently the resolvent (s*I - A)**(-1) is analytic on Re(s) >= 0", var: "x" }; }
+$fn: r_124_d() -> LapText { $ret LapText { kind: 7, text: "a_0*s**n + a_1*s**(n-1) + ... with a_0 > 0 is Hurwitz iff all leading principal minors Delta_1, ..., Delta_n of the Hurwitz matrix are positive", var: "s" }; }
+$fn: r_126_d() -> LapText { $ret LapText { kind: 7, text: "(1/pi) * integral(-inf..inf) (d ln abs(G)/du) * ln(coth(abs(u)/2)) du with u = ln(w/w_0), so the phase is determined by the gain slope (about -90 degrees per -20 dB/decade)", var: "x" }; }
+$fn: r_127_d() -> LapText { $ret LapText { kind: 7, text: "1/abs(L(i*w_pc)) at arg L(i*w_pc) = -pi; phase margin PM = pi + arg L(i*w_gc) at abs(L(i*w_gc)) = 1", var: "x" }; }
+$fn: r_128_d() -> LapText { $ret LapText { kind: 7, text: "1/(1 + L), T = L/(1 + L), S + T = 1 (L = loop transfer function); S is the transfer from reference/disturbance to error", var: "x" }; }
+$fn: r_129_d() -> LapText { $ret LapText { kind: 7, text: "lim_(s->0) s*R(s)/(1 + L(s)); step 1/(1 + K_p), K_p = L(0); ramp 1/K_v, K_v = lim s*L(s); parabola 1/K_a, K_a = lim s**2*L(s)", var: "x" }; }
+$fn: r_130_d() -> LapText { $ret LapText { kind: 7, text: "number of free integrators in L(s); type 0 has finite step error, type 1 zero step and finite ramp error, type 2 zero ramp and finite parabola error", var: "x" }; }
+$fn: r_131_d() -> LapText { $ret LapText { kind: 7, text: "0 (K > 0) iff arg G(s) = (2*k + 1)*pi; breakaway points satisfy dK/ds = 0", var: "x" }; }
+$fn: r_132_d() -> LapText { $ret LapText { kind: 7, text: "K*(1 + a*T*s)/(1 + T*s), a > 1; maximum phase lead phi_m = asin((a - 1)/(a + 1)) at w_m = 1/(T*sqrt(a))", var: "s" }; }
+$fn: r_133_d() -> LapText { $ret LapText { kind: 7, text: "K*(1 + a*T*s)/(1 + T*s), 0 < a < 1; raises low-frequency gain by 1/a with little phase loss near crossover", var: "s" }; }
+$fn: r_134_d() -> LapText { $ret LapText { kind: 7, text: "K_p + K_i/s + K_d*s = K_p*(1 + 1/(T_i*s) + T_d*s); with derivative filter C(s) = K_p + K_i/s + K_d*s/(1 + T_f*s)", var: "s" }; }
+$fn: r_135_d() -> LapText { $ret LapText { kind: 7, text: "0.45*K_u, T_i = P_u/1.2; PID: K_p = 0.6*K_u, T_i = P_u/2, T_d = P_u/8", var: "x" }; }
+$fn: r_136_d() -> LapText { $ret LapText { kind: 7, text: "C*G/(1 + C*G); characteristic equation 1 + C(s)*G(s) = 0", var: "s" }; }
+$fn: r_137_d() -> LapText { $ret LapText { kind: 7, text: "K/(tau*s + 1): y(t) = K*(1 - e**(-t/tau)); 10-90 percent rise time tau*ln(9) = 2.197*tau; 2 percent settling time tau*ln(50) = 3.912*tau", var: "x" }; }
+$fn: r_138_d() -> LapText { $ret LapText { kind: 7, text: "w_n**2/(s**2 + 2*zeta*w_n*s + w_n**2), 0 < zeta < 1: overshoot exp(-pi*zeta/sqrt(1 - zeta**2)), peak time pi/(w_n*sqrt(1 - zeta**2)), 2 percent settling about 4/(zeta*w_n)", var: "x" }; }
+$fn: r_139_d() -> LapText { $ret LapText { kind: 7, text: "1/(2*zeta*sqrt(1 - zeta**2)) at w_r = w_n*sqrt(1 - 2*zeta**2) for zeta < 1/sqrt(2); phase margin of the loop w_n**2/(s*(s + 2*zeta*w_n)) is atan(2*zeta/sqrt(sqrt(1 + 4*zeta**4) - 2*zeta**2)), about 100*zeta degrees for zeta < 0.6", var: "x" }; }
+$fn: r_140_d() -> LapText { $ret LapText { kind: 7, text: "e**(-s*T), abs(G(i*w)) = 1, phase -w*T (linear, unbounded), irrational so not realisable by a finite state-space model", var: "x" }; }
+$fn: r_143_d() -> LapText { $ret LapText { kind: 7, text: "(2*n - k)!*n!/((2*n)!*k!*(n - k)!)", var: "x" }; }
+$fn: r_144_d() -> LapText { $ret LapText { kind: 7, text: "sum_(k>=0) A**k/s**(k+1) for abs(s) > spectral radius of A", var: "s" }; }
+$fn: r_145_d() -> LapText { $ret LapText { kind: 7, text: "D + sum_(k>=0) C*A**k*B/s**(k+1), so C*A**k*B is the k-th Markov parameter (g(t) = sum C*A**k*B*t**k/k!)", var: "s" }; }
+$fn: r_146_d() -> LapText { $ret LapText { kind: 7, text: "s**n + c_(n-1)*s**(n-1) + ... + c_0 with c_(n-1) = -trace(A), c_0 = (-1)**n*det(A)", var: "s" }; }
+$fn: r_147_d() -> LapText { $ret LapText { kind: 7, text: "(sum_(k=0..n-1) s**(n-1-k)*B_k)/det(s*I - A) with B_0 = I and B_k = A*B_(k-1) + c_(n-k)*I", var: "s" }; }
+$fn: r_148_d() -> LapText { $ret LapText { kind: 7, text: "-K*x with K = [0, ..., 0, 1] * [B, A*B, ..., A**(n-1)*B]**(-1) * phi(A) places closed-loop poles at the roots of phi", var: "x" }; }
+$fn: r_149_d() -> LapText { $ret LapText { kind: 7, text: "integral(0..inf) e**(t*A)*B*B^T*e**(t*A^T) dt solves A*W_c + W_c*A^T + B*B^T = 0 for Hurwitz A", var: "x" }; }
+$fn: r_150_d() -> LapText { $ret LapText { kind: 7, text: "(1/(2*pi)) integral(-inf..inf) trace(G(i*w)^H*G(i*w)) dw = trace(C*W_c*C^T) for strictly proper stable G", var: "x" }; }
+$fn: r_151_d() -> LapText { $ret LapText { kind: 7, text: "sup_w sigma_max(G(i*w)); equals the L2 -> L2 induced norm of the system", var: "x" }; }
+$fn: r_152_d() -> LapText { $ret LapText { kind: 7, text: "-K*x with K = R**(-1)*B^T*P and A^T*P + P*A - P*B*R**(-1)*B^T*P + Q = 0", var: "x" }; }
+$fn: r_153_d() -> LapText { $ret LapText { kind: 7, text: "0 with gain L = P*C^T*V**(-1)", var: "x" }; }
+$fn: r_154_d() -> LapText { $ret LapText { kind: 7, text: "sum_(i=1..N_t) X_i with rate lambda, jump LST phi(s): E[e**(-s*S_t)] = exp(lambda*t*(phi(s) - 1)); with Exp(beta) jumps this is exp(-lambda*t*s/(s + beta))", var: "x" }; }
+$fn: r_155_d() -> LapText { $ret LapText { kind: 7, text: "0+ behaviour L{m}(s) ~ 1/(mu*s**2) (mu = mean inter-arrival time) gives m(t) ~ t/mu (elementary renewal theorem)", var: "s" }; }
+$fn: r_156_d() -> LapText { $ret LapText { kind: 7, text: "(1 - rho)*(s + mu)/(s + mu - lambda), rho = lambda/mu < 1; sojourn time T*(s) = (mu - lambda)/(s + mu - lambda), i.e. exponential(mu - lambda)", var: "s" }; }
+$fn: r_157_d() -> LapText { $ret LapText { kind: 7, text: "(s + lambda + mu - sqrt((s + lambda + mu)**2 - 4*lambda*mu))/(2*lambda), satisfying the Takacs fixed point B*(s) = mu/(s + lambda + mu - lambda*B*(s)) for exponential service", var: "s" }; }
+$fn: r_158_d() -> LapText { $ret LapText { kind: 7, text: "S*(s + lambda - lambda*B*(s)) (Takacs), S* the service-time LST; mean busy period E[S]/(1 - rho)", var: "s" }; }
+$fn: r_159_d() -> LapText { $ret LapText { kind: 7, text: "(1 - rho)*(1 - z)*S*(lambda*(1 - z))/(S*(lambda*(1 - z)) - z) (embedded chain at departures)", var: "z" }; }
+$fn: r_160_d() -> LapText { $ret LapText { kind: 7, text: "-S*1, and LST alpha*(s*I - S)**(-1)*s_0 + (1 - alpha*1) (matrix-exponential distribution)", var: "x" }; }
+$fn: r_161_d() -> LapText { $ret LapText { kind: 7, text: "(-1)**n*n!*alpha*S**(-n)*1; the Erlang(k, lambda) case has S = -lambda*I + lambda*superdiagonal, alpha = (1, 0, ..., 0)", var: "x" }; }
+$fn: r_162_d() -> LapText { $ret LapText { kind: 7, text: "sum_i p_i*phi_i(s) for a mixture, and the product of LSTs for a convolution (independent sum)", var: "x" }; }
+$fn: r_163_d() -> LapText { $ret LapText { kind: 7, text: "X_1 + ... + X_N with N ~ Geometric(p) on {1, 2, ...} and X_i ~ Exp(lambda): LST p*lambda/(s + p*lambda), so S ~ Exp(p*lambda)", var: "x" }; }
+$fn: r_167_d() -> LapText { $ret LapText { kind: 7, text: "exp(lambda*(e**(-s) - 1)); mixed Poisson with random rate Lambda has LST L_Lambda(1 - e**(-s))", var: "x" }; }
+$fn: r_168_d() -> LapText { $ret LapText { kind: 7, text: "exp(-c*s**alpha) (c > 0); alpha = 1/2 is the Levy law and alpha = 1 degenerate", var: "x" }; }
+$fn: r_169_d() -> LapText { $ret LapText { kind: 7, text: "c*t**rho as t -> inf (rho > -1) then F(s) ~ c*Gamma(rho + 1)/s**(rho + 1) as s -> 0+", var: "x" }; }
+$fn: r_170_d() -> LapText { $ret LapText { kind: 7, text: "c*t**rho as t -> 0+ (rho > -1) then F(s) ~ c*Gamma(rho + 1)/s**(rho + 1) as s -> +inf", var: "x" }; }
+$fn: r_171_d() -> LapText { $ret LapText { kind: 7, text: "c*s**(-rho) as s -> 0+ with rho > 0, then integral(0..t) f(u) du ~ c*t**rho/Gamma(rho + 1) as t -> inf", var: "x" }; }
+$fn: r_172_d() -> LapText { $ret LapText { kind: 7, text: "A as x -> 1- and n*a_n -> 0 then sum a_n converges to A", var: "x" }; }
+$fn: r_173_d() -> LapText { $ret LapText { kind: 7, text: "c/s**rho as s -> 0+ (rho > 0) implies sum_(n<=N) a_n ~ c*N**rho/Gamma(rho + 1)", var: "x" }; }
+$fn: r_174_d() -> LapText { $ret LapText { kind: 7, text: "A as x -> 1- and n*a_n >= -K then sum a_n converges to A", var: "x" }; }
+$fn: r_175_d() -> LapText { $ret LapText { kind: 7, text: "A as x -> 1- and a_n = O(1/n) then sum a_n converges to A", var: "x" }; }
+$fn: r_176_d() -> LapText { $ret LapText { kind: 7, text: "c*x (implies the prime number theorem)", var: "x" }; }
+$fn: r_177_d() -> LapText { $ret LapText { kind: 7, text: "sum_(n>=0) a_n*t**(lambda_n) as t -> 0+ with -1 < lambda_0 < lambda_1 < ... then F(s) ~ sum_(n>=0) a_n*Gamma(lambda_n + 1)/s**(lambda_n + 1) as s -> +inf (abs(arg(s)) < pi/2)", var: "x" }; }
+$fn: r_178_d() -> LapText { $ret LapText { kind: 7, text: "e**s*E_1(s) ~ sum_(n>=0) (-1)**n*n!/s**(n+1) as s -> +inf (divergent asymptotic series)", var: "x" }; }
+$fn: r_179_d() -> LapText { $ret LapText { kind: 7, text: "1/sqrt(s**2 + 1) ~ 1/s - 1/(2*s**3) + 3/(8*s**5) - ... as s -> inf, matching J_0(t) = 1 - t**2/4 + t**4/64 - ...", var: "t" }; }
+$fn: r_180_d() -> LapText { $ret LapText { kind: 7, text: "g(x_0)*e**(M*phi(x_0))*sqrt(2*pi/(M*abs(phi''(x_0)))) as M -> inf (Laplace's asymptotic method, a different topic from the Laplace transform)", var: "x" }; }
+$fn: r_181_d() -> LapText { $ret LapText { kind: 7, text: "integral(0..inf) f(t)*e**(-s*t) dt = (1/s) integral(0..inf) f(u/s)*e**(-u) du ~ (1/s) sum_(j=1..N) w_j*f(x_j/s) with Gauss-Laguerre nodes x_j and weights w_j", var: "x" }; }
+$fn: r_182_d() -> LapText { $ret LapText { kind: 7, text: "integral(0..inf) (f(t)*e**(-sigma*t))*e**(-i*w*t) dt computed by FFT of the damped function on a uniform grid", var: "x" }; }
+$fn: r_183_d() -> LapText { $ret LapText { kind: 7, text: "e**(s*h) times a zero-order hold factor", var: "x" }; }
+$fn: r_184_d() -> LapText { $ret LapText { kind: 7, text: "(1 - z**(-1))*Z{G(s)/s}", var: "x" }; }
+$fn: r_185_d() -> LapText { $ret LapText { kind: 7, text: "(2/T)*(z - 1)/(z + 1) maps the open left half-plane onto abs(z) < 1; frequency warping w_a = (2/T)*tan(w_d*T/2)", var: "s" }; }
+$fn: r_186_d() -> LapText { $ret LapText { kind: 7, text: "e**(s*T) maps a strip of width 2*pi/T onto the z-plane and preserves stability, but aliases the frequency response", var: "z" }; }
+$fn: r_187_d() -> LapText { $ret LapText { kind: 7, text: "sum_(k>=0) m_k*s**k at s = 0 (moments m_k = (-1)**k*integral t**k g(t) dt/k!) and matching q moments by a [q-1/q] Pade approximant gives a reduced model of order q (Pade via Lanczos/Krylov, PVL)", var: "x" }; }
+$fn: r_188_d() -> LapText { $ret LapText { kind: 7, text: "A*x + B*u, y = C*x has transfer function H(s) = C*(s*I - A)**(-1)*B and convolution kernel K(t) = C*e**(t*A)*B*H(t), so y = K*u (basis of S4, S4D, S5 and related long-convolution models)", var: "x" }; }
+$fn: r_189_d() -> LapText { $ret LapText { kind: 7, text: "diag(lambda_n), K(t) = sum_n C_n*B_n*e**(lambda_n*t), H(s) = sum_n C_n*B_n/(s - lambda_n); stability requires Re(lambda_n) < 0 (S4D / S5 initialisations with Re(lambda_n) = -1/2 and Im(lambda_n) = pi*n)", var: "x" }; }
+$fn: r_190_d() -> LapText { $ret LapText { kind: 7, text: "(I - Delta*A/2)**(-1)*(I + Delta*A/2), B_bar = (I - Delta*A/2)**(-1)*Delta*B (Tustin; the discretisation used in S4)", var: "x" }; }
+$fn: r_191_d() -> LapText { $ret LapText { kind: 7, text: "-sqrt(2*n + 1)*sqrt(2*k + 1) for n > k, A_nn = -(n + 1), A_nk = 0 for n < k, so the state x(t) holds the Legendre coefficients of the input history; the continuous system x' = A*x/t + B*u/t is time-scaled, a Laplace-type scale-invariant ODE", var: "x" }; }
+$fn: r_192_d() -> LapText { $ret LapText { kind: 7, text: "lambda*h_k + B*u_k with lambda = exp(-exp(nu) + i*theta) is the sampled pole z = e**(s*Delta) for s = -exp(nu)/Delta + i*theta/Delta (decay and rotation parameterise s)", var: "k" }; }
+$fn: r_193_d() -> LapText { $ret LapText { kind: 7, text: "e**(s*n) with s = ln(gamma) + i*theta gives relative-position encodings with decay (xPos, RetNet decay); s = i*w recovers the sinusoidal (Fourier) encoding", var: "x" }; }
+$fn: r_194_d() -> LapText { $ret LapText { kind: 7, text: "sin(pos*w_i), PE(pos, 2*i + 1) = cos(pos*w_i) with w_i = 10000**(-2*i/d) are samples of e**(i*w_i*pos), i.e. L-kernel evaluated on the imaginary axis; inner products depend only on position difference", var: "x" }; }
+$fn: r_195_d() -> LapText { $ret LapText { kind: 7, text: "sum_j c_j*e**(-s_j*tau) with c_j >= 0, s_j > 0 is completely monotone (Bernstein); mixtures of exponential features approximate power-law memory k(tau) = tau**(-p) = (1/Gamma(p)) integral(0..inf) s**(p-1)*e**(-s*tau) ds", var: "x" }; }
+$fn: r_196_d() -> LapText { $ret LapText { kind: 7, text: "W*h gives h(t) = e**(t*W)*h(0) and resolvent (s*I - W)**(-1); stability iff Re(lambda_i(W)) < 0; near a fixed point h* the Jacobian J = d f/d h at h* controls local stability the same way", var: "x" }; }
+$fn: r_197_d() -> LapText { $ret LapText { kind: 7, text: "W*h_k + U*x_k has transfer function (z*I - W)**(-1)*U (Z-transform) and is stable iff the spectral radius of W is below 1, the discrete image of the left half-plane condition", var: "k" }; }
+$fn: r_198_d() -> LapText { $ret LapText { kind: 7, text: "(1 - beta)*x_k + beta*y_(k-1) has H(z) = (1 - beta)/(1 - beta*z**(-1)), the discrete counterpart of the first-order lowpass 1/(tau*s + 1) with beta = e**(-h/tau)", var: "x" }; }
+$fn: r_199_d() -> LapText { $ret LapText { kind: 7, text: "one-period integral over (1-e^(-sT)); 3 f given by a differential equation or series -> term-by-term (Watson) or ODE for F; 4 f smooth, nonoscillatory, decaying -> Gauss-Laguerre or double-exponential quadrature; 5 f oscillatory (cos or sin of omega t) -> Filon-type, Levin or Ooura-Mori; 6 f sampled or noisy -> exact piecewise integration, FFT or NUFFT, or exponential fit; 7 only s large or s small needed -> Watson, Laplace method, Tauberian estimates; 8 a rational or low-order surrogate needed -> Pade, Krylov moment matching, sum of exponentials; 9 irrational or fractional symbol -> Oustaloup or CRONE rational fit; 10 certified result -> interval quadrature with a rigorous tail bound.", var: "x" }; }
+$fn: r_200_d() -> LapText { $ret LapText { kind: 7, text: "sum of exact incomplete-gamma-free terms (finite sums k!/(s-b)^(k+1) e^(-(s-b)t) times a degree-k polynomial in t), cost O(K*deg) per piece; no quadrature needed and exact in any precision.", var: "x" }; }
+$fn: r_201_d() -> LapText { $ret LapText { kind: 7, text: "(1/(1-e^(-sT))) integral_0^T e^(-st) f(t) dt, converting the half line to one finite integral; poles at s = 2 pi i k/T explain the slow oscillatory tails and set the abscissa 0.", var: "x" }; }
+$fn: r_202_d() -> LapText { $ret LapText { kind: 7, text: "s^(-b) G^(m,n+1)_(p+1,q)(w/s | 1-b, a ; b_j), valid for Re s large; a Meijer G or Fox H integrand therefore has a Meijer G or Fox H transform, with parameter list shifted by one slot (standard result, not machine-checked here).", var: "x" }; }
+$fn: r_203_d() -> LapText { $ret LapText { kind: 7, text: "sum_k (-1)^k phi(k) t^k / k! then M[f](z) = Gamma(z) phi(-z); chained with the Mellin-Barnes entry it transforms any series whose coefficients extend analytically in k (growth below exp(pi*abs(k)) required).", var: "x" }; }
+$fn: r_204_d() -> LapText { $ret LapText { kind: 7, text: "s^(a-b)/(s^a + lam) for Re s > lam^(1/a), which turns fractional-order relaxation kernels and stretched Cole-Cole responses into exact algebraic symbols even though f(t) itself needs a series.", var: "x" }; }
+$fn: r_205_d() -> LapText { $ret LapText { kind: 7, text: "(1/(2 pi i)) integral over Re z = c of F(z) G(s-z) dz with c in the abscissa strip of F and Re s - c in that of G; evaluate by closing the contour when one factor is rational, otherwise by trapezoid on the vertical line (exponential accuracy for analytic F).", var: "x" }; }
+$fn: r_206_d() -> LapText { $ret LapText { kind: 7, text: "(-1)^n F^(n)(s) lets a product with a power of t be reduced to a derivative of a known simpler transform; for non-integer power use the Riemann-Liouville integral of F (Erdelyi-Kober form).", var: "x" }; }
+$fn: r_207_d() -> LapText { $ret LapText { kind: 7, text: "s t, F(s) = (1/s) integral e^(-x) f(x/s) dx ~ (1/s) sum_(i=1)^n w_i f(x_i/s), nodes x_i the roots of the Laguerre polynomial L_n, w_i = x_i/((n+1)^2 L_(n+1)(x_i)^2); exact for f polynomial of degree 2n-1 and error (n!)^2 f^(2n)(xi)/(2n)! s^(-1) scaling; excellent when f is entire of low order, useless when f has a finite-t singularity or grows like e^(at) with a close to s.", var: "x" }; }
+$fn: r_208_d() -> LapText { $ret LapText { kind: 7, text: "s_real/2 so the effective weight e^(-(s-c)t) matches the decay of the transformed integrand; an n=20 rule then typically reaches 1e-12 for entire f with growth rate below s/2 (unchecked rule of thumb).", var: "x" }; }
+$fn: r_209_d() -> LapText { $ret LapText { kind: 7, text: "exp(u - exp(-u)) for integrands decaying exponentially (Laplace case) and trapezoid in u with step h; error behaves like exp(-c N/ln N) for N nodes if f is analytic in a sector around the positive axis, handling endpoint singularities t^p log t without any special treatment, cost 60 to 150 evaluations for double precision.", var: "x" }; }
+$fn: r_210_d() -> LapText { $ret LapText { kind: 7, text: "(pi/w) u / (1 - exp(-2u - alpha(1-e^(-u)) - beta(e^u - 1))) with alpha, beta of order 1 tied to the decay rate, so nodes cluster near zeros of the oscillation and the trapezoid sum converges like exp(-c N/ln N) independent of w; fails when g has singularities on the positive axis.", var: "x" }; }
+$fn: r_211_d() -> LapText { $ret LapText { kind: 7, text: "exp(u) and apply the trapezoid in u with step h = pi sqrt(2/(a N)) for f analytic in a strip of width a; error is exp(-pi sqrt(2 a N)) (single exponential, slower than double exponential), robust for algebraic endpoint singularities and for integrands with unknown but smooth log-variable behaviour.", var: "x" }; }
+$fn: r_212_d() -> LapText { $ret LapText { kind: 7, text: "x/(1-x) (quadrature of QUADPACK QAGI type) and bisect with a 15-point Kronrod rule, estimating error by the Gauss-Kronrod difference to the power 1.5, and apply the Wynn epsilon algorithm to subinterval sums (QAGS-style) when an endpoint singularity t^p appears; see Gauss-Kronrod rule (NUM).", var: "x" }; }
+$fn: r_213_d() -> LapText { $ret LapText { kind: 7, text: "sum_n a_n e^(-t/2) L_n(t), then F(s) = sum_n a_n (s-1/2)^n/(s+1/2)^(n+1); the coefficients are the Taylor coefficients in w=(s-1/2)/(s+1/2) of F, so a spectrum on a data set is a Cauchy-FFT problem and the map sends the half plane Re s > 1/2 to the unit disc (Weeks setting, see Weeks method in the inverse catalog).", var: "x" }; }
+$fn: r_214_d() -> LapText { $ret LapText { kind: 7, text: "exp(i t^2) this converts a conditionally convergent integral into a Gaussian and removes the failure of direct quadrature.", var: "x" }; }
+$fn: r_215_d() -> LapText { $ret LapText { kind: 7, text: "sum_(j=1)^p c_j z_j^k, solve the Hankel linear prediction system for the polynomial whose roots are z_j (Prony), or the generalized eigenproblem of two shifted Hankel matrices (matrix pencil), and then F(s) = sum_j c_j h/(1 - z_j e^(-sh)) exactly; cost O(p^3 + N p^2); noise makes Prony biased, so use the pencil or total least squares with SVD truncation at the noise floor.", var: "x" }; }
+$fn: r_216_d() -> LapText { $ret LapText { kind: 7, text: "s F - f(0-) from noisy samples, transform the samples first and apply the rule in the s domain, whose noise gain is bounded as shown above, whereas differencing the samples before the transform amplifies noise by 1/h.", var: "x" }; }
+$fn: r_217_d() -> LapText { $ret LapText { kind: 7, text: "sum_(k=0)^K (-s)^k m_k/k! with m_k = integral t^k f dt computed from data by Gauss quadrature; geometric convergence needs s below the Cauchy radius (distance to the nearest singularity of F), and noise in high-order moments grows like T^k, so use K <= radius*T-based cap.", var: "s" }; }
+$fn: r_218_d() -> LapText { $ret LapText { kind: 7, text: "sum_(n>=0) a_n t^((n+lam)/mu - 1) as t -> 0+ and f is of exponential order, then F(s) ~ sum_n a_n Gamma((n+lam)/mu) s^(-(n+lam)/mu) as s -> inf in the sector |arg s| < pi/2; the series is asymptotic, divergent in general, with error of order of the first omitted term when s is large (DLMF 2.3(ii)).", var: "x" }; }
+$fn: r_219_d() -> LapText { $ret LapText { kind: 7, text: "lim_(s->inf) s F(s), and more generally f ~ a t^(p) at 0 gives F ~ a Gamma(p+1) s^(-p-1) (Abelian direction, exact); with only F available, the reverse direction needs a monotonicity or one-sided bound on f (Hardy-Littlewood, Karamata).", var: "x" }; }
+$fn: r_220_d() -> LapText { $ret LapText { kind: 7, text: "lim_(s->0) s F(s) holds only if every pole of sF has Re < 0 (or a simple pole at the origin); for F = 1/(s^2+1) the limit s F -> 0 exists although sin t has no limit, so always inspect the pole set before trusting a final value.", var: "x" }; }
+$fn: r_221_d() -> LapText { $ret LapText { kind: 7, text: "s^(-rho) L(1/s) as s -> 0+ (L slowly varying, rho >= 0), the integral of f up to t is ~ t^rho L(t)/Gamma(rho+1) as t -> inf; with f eventually monotone one may differentiate and get f ~ t^(rho-1) L(t)/Gamma(rho) (the key tool for heavy tails and renewal asymptotics).", var: "x" }; }
+$fn: r_222_d() -> LapText { $ret LapText { kind: 7, text: "sum (-s)^k m_k/k! gives a rational model reproducing the first 2m moments; poles may lie in the right half plane even if the true system is stable, so check stability and remove or reflect unstable poles (AWE failure mode, loss of passivity).", var: "x" }; }
+$fn: r_223_d() -> LapText { $ret LapText { kind: 7, text: "e^x (Beylkin-Monzon) or optimal nodes (Braess-Hackbusch for 1/t, error decays geometrically in p); typical p of 20 to 40 gives 1e-10 over four decades, and p grows only like log(1/eps) log(1/delta).", var: "x" }; }
+$fn: r_224_d() -> LapText { $ret LapText { kind: 7, text: "1/(s+u), the fit yields an immediately usable rational approximation of F with real negative simple poles (a Stieltjes-type structure that guarantees positivity and passivity), and the residue positivity c_j > 0 is a certificate when the fit is by nonnegative least squares.", var: "x" }; }
+$fn: r_225_d() -> LapText { $ret LapText { kind: 7, text: "N(s)/(D(s) + sum e^(-s tau_k) D_k(s)) use root tracking of the quasi-polynomial by Chebyshev interpolation on pseudo-spectral discretization (Breda-Maset-Vermiglio) with spectral accuracy and about 20 to 40 collocation points per delay.", var: "x" }; }
+$fn: r_226_d() -> LapText { $ret LapText { kind: 7, text: "wb (wh/wb)^((k+N+(1-alpha)/2)/(2N+1)), w_k = wb (wh/wb)^((k+N+(1+alpha)/2)/(2N+1)), K = wh^alpha; ripple of the gain error about 1 dB with N=2 per decade for |alpha| < 1; fails outside the band (slope reverts to 0 or integer order) and for alpha near an integer where poles and zeros cancel.", var: "x" }; }
+$fn: r_227_d() -> LapText { $ret LapText { kind: 7, text: "G_i ((q-m) G_i^2 + (q+m) F)/((q+m) G_i^2 + (q-m) F) approximates F^(m/q) with cubic convergence; the sqrt case is the Halley recursion y(y^2+3F)/(3y^2+F); each pass doubles or triples the degree of the rational function, so at most 3 passes before model reduction is needed.", var: "x" }; }
+$fn: r_228_d() -> LapText { $ret LapText { kind: 7, text: "integral_0^inf mu(u)/(s+u) du (for example s^(-1/2) has mu(u) = u^(-1/2)/pi), discretise by Gauss-Jacobi or log-spaced trapezoid in u, giving a sum of first-order lags with positive weights (stable and passive); error exp(-c sqrt n) for sinc spacing, and the low-frequency end needs u down to 1/T.", var: "x" }; }
+$fn: r_229_d() -> LapText { $ret LapText { kind: 7, text: "limsup_(t->inf) ln|integral_0^t f| / t for non-absolutely convergent cases, and sigma_a = limsup ln|f(t)|/t for absolute convergence; estimate from a log-linear fit of the envelope of f on the last decade of the record and report the interval of the two.", var: "x" }; }
+$fn: r_230_d() -> LapText { $ret LapText { kind: 7, text: "prod_k (1/s_k) times the sum over index tuples of the products of weights w_(i_k) times f(x_(i_1)/s_1 through x_(i_d)/s_d); cost n^d evaluations, error stays at the one-dimensional level for functions analytic in each variable, impractical beyond d about 5.", var: "x" }; }
+$fn: r_231_d() -> LapText { $ret LapText { kind: 7, text: "e^(-a sqrt s)/s is tabulated, while L{erf(sqrt t) t^p} for non-integer p requires hypergeometric 2F1 forms; evaluate with series for |s|>1 or by Gauss-Jacobi quadrature in the substituted variable u = sqrt(t).", var: "x" }; }
+$fn: r_232_d() -> LapText { $ret LapText { kind: 7, text: "integral_s^inf F(u) du requires the tail of F to be integrable; if F ~ c/s the integral diverges (f(0) nonzero), a diagnostic of a non-existent transform; compute by integrating F on [s, s+L] and adding the Watson tail.", var: "x" }; }
+$fn: r_233_d() -> LapText { $ret LapText { kind: 7, text: "(Gamma'(p+1) - Gamma(p+1) ln s)/s^(p+1), so any log factors reduce to derivatives of the Gamma function with respect to the exponent; for powers of log use higher derivatives obtained by Taylor jets (complex-step or Faa di Bruno), see derivative catalog jet entries.", var: "x" }; }
+$fn: r_234_d() -> LapText { $ret LapText { kind: 7, text: "integral_0^inf g(u) h(t,u) du the Laplace transform commutes with the subordination, F(s) = integral g(u) H(s,u) du; for Levy subordinators H = e^(-u psi(s)) with psi the Laplace exponent so F(s) = G-hat(psi(s)), a one-line closed form that needs no numerical transform at all.", var: "x" }; }
+$fn: r_235_d() -> LapText { $ret LapText { kind: 7, text: "sF - f(0) numerically to the tolerance for the computed F, which independently tests the integrand evaluation and the quadrature rule, with failure of the identity at a given s revealing endpoint or discontinuity mistakes.", var: "x" }; }
+$fn: r_236_d() -> LapText { $ret LapText { kind: 7, text: "(1-x)/x, 15-point Gauss-Kronrod on panels, Wynn epsilon over panel sums; known failure on oscillatory integrands e^(-st) cos(w t) with w much larger than s, where the epsilon extrapolation gives false confidence; QAWF-type Fourier integrals use integration between zeros plus epsilon.", var: "x" }; }
+$fn: r_237_d() -> LapText { $ret LapText { kind: 7, text: "1/(1+t^2) at s=1 has poles at t = +-i, so the n-point rule converges only algebraically (error well above 1e-6 for n=20, unchecked numerically) while a double-exponential rule reaches 1e-12 near 60 nodes; analyticity on the half line is not enough, f must be entire or of low growth order.", var: "t" }; }
+$fn: r_238_d() -> LapText { $ret LapText { kind: 7, text: "0 as s -> 0 while sin t has no limit, and F=1/(s(s-1)) gives s F -> -1 while f grows like e^t; the theorem needs every pole of sF in the open left half plane, which one pole computation verifies before use.", var: "x" }; }
+$fn: r_239_d() -> LapText { $ret LapText { kind: 7, text: "generalized Gauss-Laguerre or double-exponential; oscillatory -> Filon or Ooura-Mori; data only -> exact piecewise weights or NUFFT; large s only -> Watson; rational surrogate wanted -> Pade or sum-of-exponentials; irrational symbol -> Oustaloup or diffusive representation; high dimension -> sparse grid or QMC; certified -> interval Gauss with tail bound.", var: "x" }; }
+$fn: r_240_d() -> LapText { $ret LapText { kind: 7, text: "e^(-t) to map [0,inf) to (0,1] giving F(s) = integral_0^1 u^(s-1) f(-ln u) du, an integral with algebraic endpoint weight u^(s-1) that Gauss-Jacobi with beta = s-1 integrates exactly for polynomial f(-ln u); good for integer s and f polynomial in t, breaks when f(-ln u) has a logarithmic singularity at u=0 (then converges like n^(-2) only).", var: "x" }; }
+$fn: r_241_d() -> LapText { $ret LapText { kind: 7, text: "e^(-(ln t)^2/(2 v)) type, the natural orthogonal polynomials are Stieltjes-Wigert (indeterminate moment problem), so polynomial quadrature in t is non-convergent; transform in ln t and apply Gauss-Hermite or trapezoid, converging geometrically in the log variable.", var: "x" }; }
+$fn: r_242_d() -> LapText { $ret LapText { kind: 7, text: "e^x the integral becomes integral e^(x) e^(-s e^x) f(e^x) dx whose integrand has double-exponential decay on the right and e^x on the left, so a truncated trapezoid with 70 to 100 nodes at h=0.25 reaches 1e-10 for algebraic endpoint power behaviour (unchecked count).", var: "x" }; }
+$fn: r_243_d() -> LapText { $ret LapText { kind: 7, text: "L (1+y)/(1-y) to the open interval (-1,1) and apply Gauss-Jacobi or Chebyshev on y with map parameter L tuned so the integrand's decay length equals L (Boyd rational Chebyshev TB_n functions), convergence geometric for f analytic in a half plane.", var: "x" }; }
+$fn: r_244_d() -> LapText { $ret LapText { kind: 7, text: "L(1+y)/(1-y), the nested Clenshaw-Curtis points allow reuse of data by doubling n (cost n+1 new evaluations at each doubling) and an integrated error estimate from coefficient decay; its main limitation is the endpoint y=1 where e^(-st) has an essential-singularity-like cutoff.", var: "x" }; }
+$fn: r_245_d() -> LapText { $ret LapText { kind: 7, text: "t^p ln t near 0 the Watson series acquires ln s terms with coefficients from derivatives of the Gamma function; the check is a numeric Richardson estimate of s^(p+1) F(s) against the closed form at s = 10, 20, 40.", var: "x" }; }
+$fn: r_246_d() -> LapText { $ret LapText { kind: 7, text: "A x + g, y = c^T x, the transform is F(s) = c^T (sI - A)^(-1) (x0 + G(s)) and needs no time-domain solve; for nonlinear x' = N(x) augment with the quadrature state q' = e^(-st) f(t), so F(s) = q(infinity) is obtained from one ODE integration to T (with embedded RK pair, FSAL, dense output) at the cost of one solve per s.", var: "x" }; }
+$fn: r_247_d() -> LapText { $ret LapText { kind: 7, text: "(sI - A)^(-1) and L{f(A t)} for entire f is a rational-in-A series; evaluate by Krylov projection of the resolvent (m about 20 to 60) or by contour quadrature of the resolvent on a Hankel contour with 16 to 32 shifted solves, cost m sparse solves, exponential accuracy in the number of nodes.", var: "x" }; }
+$fn: r_248_d() -> LapText { $ret LapText { kind: 7, text: "L u with source, the transform U(s,x) solves the elliptic problem (s - L) U = u0 + S, so one spatial discretisation solve per s replaces time stepping; cost is that of a Helmholtz solve with complex shift, for which multigrid or shifted-Laplacian preconditioners keep iteration count independent of mesh size.", var: "x" }; }
+$fn: r_249_d() -> LapText { $ret LapText { kind: 7, text: "A x(t) + B x(t-tau) the symbol is (sI - A - B e^(-s tau))^(-1); solve through the characteristic matrix with one dense solve per s, and locate the rightmost characteristic root by pseudo-spectral discretisation to read off the abscissa.", var: "x" }; }
+$fn: r_250_d() -> LapText { $ret LapText { kind: 7, text: "sum a_k phi_k(x) e^(-lam_k t) has U(s,x) = sum a_k phi_k(x)/(s+lam_k) with the sum accelerated by the Mittag-Leffler pole-sum rule or by Euler-Maclaurin of the spectral density; truncation at lam_K needs the Weyl-law count K ~ (lam_K)^(d/2).", var: "x" }; }
+
+$export: $all;

@@ -1,0 +1,55 @@
+$lang: 6;
+# ============================================================================
+# engines/security/types
+# ============================================================================
+# Error bands E7020..E7039, E7420..E7439, E9860..E9899
+
+$enum: SecError : uint16 {
+    Ok <- 0,
+    InvalidKeyLen <- 7020,
+    InvalidNonceLen <- 7021,
+    AuthTagMismatch <- 7022,
+    WeakEntropy <- 7420,
+    ForkEpochMismatch <- 7421,
+    EnclaveViolation <- 9860,
+    AttestationFailed <- 9861,
+    InvalidKexTransition <- 9880
+}
+
+$enum: CipherSuite : uint8 {
+    ChaCha20Poly1305 <- 0,
+    Sha256Hmac <- 1,
+    HkdfSha256 <- 2
+}
+
+$enum: EnclaveKind : uint8 {
+    None <- 0,
+    SoftwareSandbox <- 1,
+    SgxTdx <- 2,
+    SevSnp <- 3,
+    ArmCca <- 4
+}
+
+$enum: KexState : uint8 {
+    Init <- 0,
+    HelloSent <- 1,
+    KeyDerived <- 2,
+    Established <- 3,
+    Zeroized <- 4,
+    Faulted <- 5
+}
+
+$struct: AttestationQuote {
+    EnclaveKind kind;
+    $list[uint8] measurement;
+    $list[uint8] signature;
+    uint64 timestamp_epoch;
+}
+
+$struct: KeyMaterial {
+    $list[uint8] key;
+    uint64 epoch;
+    bool zeroized;
+}
+
+$export: $all;

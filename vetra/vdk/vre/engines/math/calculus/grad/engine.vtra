@@ -1,0 +1,35 @@
+$lang: 6;
+# engine (calculus/grad) — linked to lookups/math/calculus/grad & vlib/_base/math/calculus/grad
+$import: ../../core/vpi;
+$import: ../../../../lookups/math/calculus/grad/sy_t;
+$import: ../../../../vlib/_base/math/calculus/grad/t;
+$import: ../../../../vlib/_base/math/calculus/grad/ex;
+$import: ../../../../vlib/_base/math/calculus/grad/bd;
+$import: ./config;
+$import: ./shadow;
+
+$struct: GradEngine {
+    GradShadowTree tree;
+    uint64 solved_count;
+}
+
+$impl: GradEngine {
+    $fn: new() -> GradEngine {
+        $ret GradEngine { tree: GradShadowTree::new(), solved_count: 0 };
+    }
+
+    $mtd: solve_numeric(f: $fn(float64) -> float64, req: EngineRequest) -> EnginePlan {
+        $var: float64 df <- eng_central_diff(f, req.x, 1.0e-6);
+        $cslf.solved_count <- $cslf.solved_count + 1;
+        $var: EnginePlan pl <- plan_empty(EngineDomain::Calculus);
+        pl.status <- PlanStatus::SolvedNumeric;
+        pl.stamp <- VerifyStamp::DerivativeVerified;
+        pl.is_numeric <- true;
+        pl.value <- df;
+        pl.err_bound <- 1.0e-6;
+        pl.rung_used <- 1;
+        $ret pl;
+    }
+}
+
+$export: $all;

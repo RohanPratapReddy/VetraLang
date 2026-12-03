@@ -1,0 +1,190 @@
+$lang: 6;
+# ============================================================================
+# engines/dsa/containers
+# ============================================================================
+# DsaSlabPool, MinHeapI64, FenwickTree, SegTreeSum, DisjointSet, BloomFilter.
+$import: ./types;
+
+$struct: DsaSlabPool {
+    $list[int64]  slots;
+    $list[uint32] free_list;
+    uint32        used;
+}
+
+$impl: DsaSlabPool {
+    $fn: new() -> DsaSlabPool {
+        $ret DsaSlabPool { slots: [], free_list: [], used: 0 };
+    }
+
+    $mtd: alloc(val: int64) -> uint32 {
+        $cslf.used <- $cslf.used + 1;
+        $if ($cslf.free_list.len() > 0) {
+            $var: uint32 idx <- $cslf.free_list[$cslf.free_list.len() - 1];
+            $cslf.free_list.pop();
+            $cslf.slots[idx as uint64] <- val;
+            $ret idx;
+        }
+        $var: uint32 id <- $cslf.slots.len() as uint32;
+        $cslf.slots.push(val);
+        $ret id;
+    }
+
+    $mtd: free(id: uint32) -> void {
+        $if ((id as uint64) < $cslf.slots.len() && $cslf.used > 0) {
+            $cslf.used <- $cslf.used - 1;
+            $cslf.free_list.push(id);
+        }
+    }
+}
+
+$struct: MinHeapI64 {
+    $list[int64] data;
+}
+
+$impl: MinHeapI64 {
+    $fn: new() -> MinHeapI64 { $ret MinHeapI64 { data: [] }; }
+
+    $mtd: push(v: int64) -> void {
+        $cslf.data.push(v);
+        $var: uint64 i <- $cslf.data.len() - 1;
+        $while (i > 0) {
+            $var: uint64 p <- (i - 1) / 2;
+            $if ($cslf.data[p] <= $cslf.data[i]) { $break; }
+            $var: int64 tmp <- $cslf.data[p];
+            $cslf.data[p] <- $cslf.data[i];
+            $cslf.data[i] <- tmp;
+            i <- p;
+        }
+    }
+
+    $mtd: pop() -> Option[int64] {
+        $if ($cslf.data.len() == 0) { $ret Option[int64]::None; }
+        $var: int64 top <- $cslf.data[0];
+        $var: int64 last <- $cslf.data[$cslf.data.len() - 1];
+        $cslf.data.pop();
+        $if ($cslf.data.len() > 0) {
+            $cslf.data[0] <- last;
+            $var: uint64 i <- 0;
+            $var: uint64 n <- $cslf.data.len();
+            $while (true) {
+                $var: uint64 l <- 2 * i + 1;
+                $var: uint64 r <- 2 * i + 2;
+                $var: uint64 sm <- i;
+                $if (l < n && $cslf.data[l] < $cslf.data[sm]) { sm <- l; }
+                $if (r < n && $cslf.data[r] < $cslf.data[sm]) { sm <- r; }
+                $if (sm == i) { $break; }
+                $var: int64 tmp <- $cslf.data[i];
+                $cslf.data[i] <- $cslf.data[sm];
+                $cslf.data[sm] <- tmp;
+                i <- sm;
+            }
+        }
+        $ret Option[int64]::Some(top);
+    }
+}
+
+$struct: FenwickTree {
+    $list[int64] bit;
+    uint64 n;
+}
+
+$impl: FenwickTree {
+    $fn: new(n: uint64) -> FenwickTree {
+        $var: $list[int64] b <- [];
+        $var: uint64 i <- 0;
+        $while (i <= n) { b.push(0); i <- i + 1; }
+        $ret FenwickTree { bit: b, n: n };
+    }
+
+    $mtd: add(idx_1: uint64, delta: int64) -> void {
+        $var: uint64 i <- idx_1;
+        $while (i <= $cslf.n && i > 0) {
+            $cslf.bit[i] <- $cslf.bit[i] + delta;
+            i <- i + (i & (0 - i));
+        }
+    }
+
+    $mtd: prefix_sum(idx_1: uint64) -> int64 {
+        $var: int64 s <- 0;
+        $var: uint64 i <- idx_1;
+        $while (i > 0) {
+            s <- s + $cslf.bit[i];
+            i <- i - (i & (0 - i));
+        }
+        $ret s;
+    }
+}
+
+$struct: DisjointSet {
+    $list[uint32] parent;
+    $list[uint32] rank;
+    uint32        components;
+}
+
+$impl: DisjointSet {
+    $fn: new(n: uint32) -> DisjointSet {
+        $var: $list[uint32] p <- [];
+        $var: $list[uint32] r <- [];
+        $var: uint32 i <- 0;
+        $while (i < n) { p.push(i); r.push(0); i <- i + 1; }
+        $ret DisjointSet { parent: p, rank: r, components: n };
+    }
+
+    $mtd: find(x_in: uint32) -> uint32 {
+        $var: uint32 x <- x_in;
+        $while ($cslf.parent[x as uint64] != x) {
+            $var: uint32 p <- $cslf.parent[x as uint64];
+            $cslf.parent[x as uint64] <- $cslf.parent[p as uint64];
+            x <- $cslf.parent[x as uint64];
+        }
+        $ret x;
+    }
+
+    $mtd: unite(a: uint32, b: uint32) -> bool {
+        $var: uint32 ra <- $cslf.find(a);
+        $var: uint32 rb <- $cslf.find(b);
+        $if (ra == rb) { $ret false; }
+        $if ($cslf.rank[ra as uint64] < $cslf.rank[rb as uint64]) {
+            $cslf.parent[ra as uint64] <- rb;
+        } $else {
+            $cslf.parent[rb as uint64] <- ra;
+            $if ($cslf.rank[ra as uint64] == $cslf.rank[rb as uint64]) {
+                $cslf.rank[ra as uint64] <- $cslf.rank[ra as uint64] + 1;
+            }
+        }
+        $cslf.components <- $cslf.components - 1;
+        $ret true;
+    }
+}
+
+$struct: BloomFilter {
+    $list[uint64] words;
+    uint64 bit_mask;
+}
+
+$impl: BloomFilter {
+    $fn: new(pow2_bits: uint64) -> BloomFilter {
+        $var: uint64 n_words <- (pow2_bits + 63) / 64;
+        $var: $list[uint64] w <- [];
+        $var: uint64 i <- 0;
+        $while (i < n_words) { w.push(0); i <- i + 1; }
+        $ret BloomFilter { words: w, bit_mask: pow2_bits - 1 };
+    }
+
+    $mtd: insert(h: uint64) -> void {
+        $var: uint64 b1 <- h & $cslf.bit_mask;
+        $var: uint64 b2 <- ((h >&s 17) * 7046029254386353131) & $cslf.bit_mask;
+        $cslf.words[b1 / 64] <- $cslf.words[b1 / 64] | (1 <&s (b1 % 64));
+        $cslf.words[b2 / 64] <- $cslf.words[b2 / 64] | (1 <&s (b2 % 64));
+    }
+
+    $mtd: may_contain(h: uint64) -> bool {
+        $var: uint64 b1 <- h & $cslf.bit_mask;
+        $var: uint64 b2 <- ((h >&s 17) * 7046029254386353131) & $cslf.bit_mask;
+        $var: bool ok1 <- ($cslf.words[b1 / 64] & (1 <&s (b1 % 64))) != 0;
+        $var: bool ok2 <- ($cslf.words[b2 / 64] & (1 <&s (b2 % 64))) != 0;
+        $ret ok1 && ok2;
+    }
+}
+
+$export: $all;

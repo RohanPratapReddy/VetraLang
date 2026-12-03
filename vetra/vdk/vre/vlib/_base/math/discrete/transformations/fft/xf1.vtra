@@ -1,0 +1,785 @@
+$lang: 6;
+# ============================================================================
+# xf1 (discrete/transformations/fft)
+# ============================================================================
+$import: ./t::{ FftText, FftPipe };
+$import: ./bd;
+$import: ../../../../../stdlib/math/core;
+
+$fn: x_79_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[1] - (4.0 * p[0])); }
+$fn: x_83_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - (4.0 * p[1])); }
+$fn: x_87_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[1] - (8.0 * p[0])); }
+$fn: x_90_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - (8.0 * p[1])); }
+$fn: x_92_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[1] - (16.0 * p[0])); }
+$fn: x_94_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - (16.0 * p[1])); }
+$fn: x_96_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - math_pow_f64(2.0, 2.0)); }
+$fn: x_97_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - math_pow_f64(2.0, 3.0)); }
+$fn: x_125_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret p[0]; }
+$fn: x_177_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[1] - p[0]); }
+$fn: x_180_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - p[1]); }
+$fn: x_374_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - gs_output_1(p[1])); }
+$fn: x_453_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - (2.0 * p[1])); }
+$fn: x_563_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[0] - p[2]) - p[1]); }
+$fn: x_652_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(p[0], 2.0) * p[1]); }
+$fn: x_679_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[0] - p[1]) - p[2]); }
+$fn: x_681_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((p[0] - p[1]) - p[2]) - p[3]); }
+$fn: x_853_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[1] - (2.0 * gs_dit_1((p[0] - p[2])))); }
+$fn: x_854_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - (2.0 * gs_dif_1((p[1] - p[2])))); }
+$fn: x_855_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] - 4.0); }
+$fn: x_864_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_winograd_1(p[0]); }
+$fn: x_875_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[2] - (gs_multipole_1(p[0]) * p[1])); }
+$fn: x_884_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 1903.0; }
+$fn: x_885_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 1942.0; }
+$fn: x_886_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 1958.0; }
+$fn: x_887_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 1963.0; }
+$fn: x_888_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 1965.0; }
+$fn: x_889_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 1966.0; }
+$fn: x_890_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 1968.0; }
+$fn: x_891_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 1969.0; }
+$fn: x_892_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 1970.0; }
+$fn: x_893_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 1971.0; }
+$fn: x_895_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 1978.0; }
+$fn: x_896_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 1984.0; }
+$fn: x_897_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 1990.0; }
+$fn: x_898_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 1993.0; }
+$fn: x_899_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 1998.0; }
+$fn: x_900_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 1999.0; }
+$fn: x_901_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 2004.0; }
+$fn: x_902_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 2007.0; }
+$fn: x_903_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 2012.0; }
+$fn: x_904_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 2019.0; }
+$fn: x_1_f() -> FftText { $ret FftText { kind: 7, text: "radix-2, N = 4", var: "x" }; }
+$fn: x_2_f() -> FftText { $ret FftText { kind: 7, text: "radix-2, N = 8", var: "x" }; }
+$fn: x_3_f() -> FftText { $ret FftText { kind: 7, text: "radix-2, N = 16", var: "x" }; }
+$fn: x_4_f() -> FftText { $ret FftText { kind: 7, text: "radix-2, N = 32", var: "x" }; }
+$fn: x_5_f() -> FftText { $ret FftText { kind: 7, text: "radix-2, N = 64", var: "x" }; }
+$fn: x_6_f() -> FftText { $ret FftText { kind: 7, text: "radix-2, N = 256", var: "x" }; }
+$fn: x_7_f() -> FftText { $ret FftText { kind: 7, text: "radix-2, N = 1024", var: "x" }; }
+$fn: x_8_f() -> FftText { $ret FftText { kind: 7, text: "radix-2, N = 4096", var: "x" }; }
+$fn: x_9_f() -> FftText { $ret FftText { kind: 7, text: "split-radix, N = 4", var: "x" }; }
+$fn: x_10_f() -> FftText { $ret FftText { kind: 7, text: "split-radix, N = 8", var: "x" }; }
+$fn: x_11_f() -> FftText { $ret FftText { kind: 7, text: "split-radix, N = 16", var: "x" }; }
+$fn: x_12_f() -> FftText { $ret FftText { kind: 7, text: "split-radix, N = 32", var: "x" }; }
+$fn: x_13_f() -> FftText { $ret FftText { kind: 7, text: "split-radix, N = 64", var: "x" }; }
+$fn: x_14_f() -> FftText { $ret FftText { kind: 7, text: "split-radix, N = 256", var: "x" }; }
+$fn: x_15_f() -> FftText { $ret FftText { kind: 7, text: "split-radix, N = 1024", var: "x" }; }
+$fn: x_16_f() -> FftText { $ret FftText { kind: 7, text: "split-radix, N = 4096", var: "x" }; }
+$fn: x_17_f() -> FftText { $ret FftText { kind: 7, text: "radix-4, N = 16", var: "x" }; }
+$fn: x_18_f() -> FftText { $ret FftText { kind: 7, text: "radix-4, N = 64", var: "x" }; }
+$fn: x_19_f() -> FftText { $ret FftText { kind: 7, text: "radix-4, N = 256", var: "x" }; }
+$fn: x_20_f() -> FftText { $ret FftText { kind: 7, text: "radix-4, N = 1024", var: "x" }; }
+$fn: x_21_f() -> FftText { $ret FftText { kind: 7, text: "radix-4, N = 4096", var: "x" }; }
+$fn: x_22_f() -> FftText { $ret FftText { kind: 7, text: "radix-8, N = 64", var: "x" }; }
+$fn: x_23_f() -> FftText { $ret FftText { kind: 7, text: "radix-8, N = 512", var: "x" }; }
+$fn: x_24_f() -> FftText { $ret FftText { kind: 7, text: "radix-8, N = 4096", var: "x" }; }
+$fn: x_25_f() -> FftText { $ret FftText { kind: 7, text: "radix-16, N = 256", var: "x" }; }
+$fn: x_26_f() -> FftText { $ret FftText { kind: 7, text: "radix-16, N = 4096", var: "x" }; }
+$fn: x_27_f() -> FftText { $ret FftText { kind: 7, text: "Cooley-Tukey 3x4, N = 12", var: "x" }; }
+$fn: x_28_f() -> FftText { $ret FftText { kind: 7, text: "Cooley-Tukey 3x5, N = 15", var: "x" }; }
+$fn: x_29_f() -> FftText { $ret FftText { kind: 7, text: "Cooley-Tukey 4x5, N = 20", var: "x" }; }
+$fn: x_30_f() -> FftText { $ret FftText { kind: 7, text: "Cooley-Tukey 3x3, N = 9", var: "x" }; }
+$fn: x_31_f() -> FftText { $ret FftText { kind: 7, text: "Cooley-Tukey 5x5, N = 25", var: "x" }; }
+$fn: x_32_f() -> FftText { $ret FftText { kind: 7, text: "Good-Thomas prime-factor, N = 12 = 3*4 with Winograd kernels", var: "x" }; }
+$fn: x_33_f() -> FftText { $ret FftText { kind: 7, text: "Good-Thomas prime-factor, N = 15 = 3*5 with Winograd kernels", var: "x" }; }
+$fn: x_34_f() -> FftText { $ret FftText { kind: 7, text: "Good-Thomas prime-factor, N = 20 = 4*5 with Winograd kernels", var: "x" }; }
+$fn: x_35_f() -> FftText { $ret FftText { kind: 7, text: "Good-Thomas prime-factor, N = 30 = 2*3*5 with Winograd kernels", var: "x" }; }
+$fn: x_36_f() -> FftText { $ret FftText { kind: 7, text: "Good-Thomas prime-factor, N = 60 = 3*4*5 with Winograd kernels", var: "x" }; }
+$fn: x_37_f() -> FftText { $ret FftText { kind: 7, text: "N = 3", var: "x" }; }
+$fn: x_38_f() -> FftText { $ret FftText { kind: 7, text: "N = 5", var: "x" }; }
+$fn: x_39_f() -> FftText { $ret FftText { kind: 7, text: "N = 6", var: "x" }; }
+$fn: x_40_f() -> FftText { $ret FftText { kind: 7, text: "N = 7", var: "x" }; }
+$fn: x_41_f() -> FftText { $ret FftText { kind: 7, text: "N = 10", var: "x" }; }
+$fn: x_42_f() -> FftText { $ret FftText { kind: 7, text: "N = 12", var: "x" }; }
+$fn: x_43_f() -> FftText { $ret FftText { kind: 7, text: "N = 17", var: "x" }; }
+$fn: x_44_f() -> FftText { $ret FftText { kind: 7, text: "N = 100", var: "x" }; }
+$fn: x_45_f() -> FftText { $ret FftText { kind: 7, text: "N = 127", var: "x" }; }
+$fn: x_46_f() -> FftText { $ret FftText { kind: 7, text: "N = 1000", var: "x" }; }
+$fn: x_47_f() -> FftText { $ret FftText { kind: 7, text: "N = 1009", var: "x" }; }
+$fn: x_48_f() -> FftText { $ret FftText { kind: 7, text: "N = 4097", var: "x" }; }
+$fn: x_49_f() -> FftText { $ret FftText { kind: 7, text: "N = 100003", var: "x" }; }
+$fn: x_50_f() -> FftText { $ret FftText { kind: 7, text: "DIT even-odd split", var: "x" }; }
+$fn: x_51_f() -> FftText { $ret FftText { kind: 7, text: "DIT second half", var: "x" }; }
+$fn: x_52_f() -> FftText { $ret FftText { kind: 7, text: "DIT butterfly", var: "x" }; }
+$fn: x_53_f() -> FftText { $ret FftText { kind: 7, text: "DIT butterfly matrix", var: "x" }; }
+$fn: x_54_f() -> FftText { $ret FftText { kind: 7, text: "DIT recursion", var: "x" }; }
+$fn: x_55_f() -> FftText { $ret FftText { kind: 7, text: "DIT input order", var: "x" }; }
+$fn: x_56_f() -> FftText { $ret FftText { kind: 7, text: "DIT stage s", var: "x" }; }
+$fn: x_57_f() -> FftText { $ret FftText { kind: 7, text: "DIT stage 1", var: "x" }; }
+$fn: x_58_f() -> FftText { $ret FftText { kind: 7, text: "DIT stage 2", var: "x" }; }
+$fn: x_59_f() -> FftText { $ret FftText { kind: 7, text: "DIT first nontrivial stage", var: "x" }; }
+$fn: x_60_f() -> FftText { $ret FftText { kind: 7, text: "DIT distinct twiddles", var: "x" }; }
+$fn: x_61_f() -> FftText { $ret FftText { kind: 7, text: "DIT twiddle stride", var: "x" }; }
+$fn: x_62_f() -> FftText { $ret FftText { kind: 7, text: "DIT butterflies per block", var: "x" }; }
+$fn: x_63_f() -> FftText { $ret FftText { kind: 7, text: "Decimation-in-time with natural input", var: "x" }; }
+$fn: x_64_f() -> FftText { $ret FftText { kind: 7, text: "Constant-geometry DIT", var: "x" }; }
+$fn: x_65_f() -> FftText { $ret FftText { kind: 7, text: "DIT conjugate twiddles", var: "x" }; }
+$fn: x_66_f() -> FftText { $ret FftText { kind: 7, text: "DIF even outputs", var: "x" }; }
+$fn: x_67_f() -> FftText { $ret FftText { kind: 7, text: "DIF odd outputs", var: "x" }; }
+$fn: x_68_f() -> FftText { $ret FftText { kind: 7, text: "DIF butterfly", var: "x" }; }
+$fn: x_69_f() -> FftText { $ret FftText { kind: 7, text: "DIF butterfly matrix", var: "x" }; }
+$fn: x_70_f() -> FftText { $ret FftText { kind: 7, text: "DIF transposition rule", var: "x" }; }
+$fn: x_71_f() -> FftText { $ret FftText { kind: 7, text: "DIF input and output order", var: "x" }; }
+$fn: x_72_f() -> FftText { $ret FftText { kind: 7, text: "DIF stage s", var: "x" }; }
+$fn: x_73_f() -> FftText { $ret FftText { kind: 7, text: "DIF last stage", var: "x" }; }
+$fn: x_74_f() -> FftText { $ret FftText { kind: 7, text: "DIF operation counts", var: "x" }; }
+$fn: x_75_f() -> FftText { $ret FftText { kind: 7, text: "Number of stages", var: "x" }; }
+$fn: x_76_f() -> FftText { $ret FftText { kind: 7, text: "Input permutation", var: "x" }; }
+$fn: x_77_f() -> FftText { $ret FftText { kind: 7, text: "Convolution without reordering", var: "x" }; }
+$fn: x_78_f() -> FftText { $ret FftText { kind: 7, text: "Algorithm names", var: "x" }; }
+$fn: x_81_f() -> FftText { $ret FftText { kind: 7, text: "Radix-4 butterfly matrix", var: "x" }; }
+$fn: x_82_f() -> FftText { $ret FftText { kind: 7, text: "Radix-4 kernel cost", var: "x" }; }
+$fn: x_85_f() -> FftText { $ret FftText { kind: 7, text: "Radix-4 digit reversal", var: "x" }; }
+$fn: x_86_f() -> FftText { $ret FftText { kind: 7, text: "Radix-4 stage count", var: "x" }; }
+$fn: x_88_f() -> FftText { $ret FftText { kind: 7, text: "Radix-8 butterfly entries", var: "x" }; }
+$fn: x_89_f() -> FftText { $ret FftText { kind: 7, text: "Radix-8 kernel cost", var: "x" }; }
+$fn: x_93_f() -> FftText { $ret FftText { kind: 7, text: "Radix-16 kernel cost", var: "x" }; }
+$fn: x_98_f() -> FftText { $ret FftText { kind: 7, text: "Radix-2^k hardware", var: "x" }; }
+$fn: x_99_f() -> FftText { $ret FftText { kind: 7, text: "DIT N = 8, stage 1 (input bit-reversed, output natural)", var: "x" }; }
+$fn: x_100_f() -> FftText { $ret FftText { kind: 7, text: "DIT N = 8, stage 2 (input bit-reversed, output natural)", var: "x" }; }
+$fn: x_101_f() -> FftText { $ret FftText { kind: 7, text: "DIT N = 8, stage 3 (input bit-reversed, output natural)", var: "x" }; }
+$fn: x_102_f() -> FftText { $ret FftText { kind: 7, text: "DIT N = 16, stage 1 (input bit-reversed, output natural)", var: "x" }; }
+$fn: x_103_f() -> FftText { $ret FftText { kind: 7, text: "DIT N = 16, stage 2 (input bit-reversed, output natural)", var: "x" }; }
+$fn: x_104_f() -> FftText { $ret FftText { kind: 7, text: "DIT N = 16, stage 3 (input bit-reversed, output natural)", var: "x" }; }
+$fn: x_105_f() -> FftText { $ret FftText { kind: 7, text: "DIT N = 16, stage 4 (input bit-reversed, output natural)", var: "x" }; }
+$fn: x_106_f() -> FftText { $ret FftText { kind: 7, text: "DIF N = 8, stage 1 (input natural, output bit-reversed)", var: "x" }; }
+$fn: x_107_f() -> FftText { $ret FftText { kind: 7, text: "DIF N = 8, stage 2 (input natural, output bit-reversed)", var: "x" }; }
+$fn: x_108_f() -> FftText { $ret FftText { kind: 7, text: "DIF N = 8, stage 3 (input natural, output bit-reversed)", var: "x" }; }
+$fn: x_109_f() -> FftText { $ret FftText { kind: 7, text: "radix-4 DIT, N = 16: row j = 1, 2, 3 (columns k = 0..3), exponent j*k", var: "x" }; }
+$fn: x_110_f() -> FftText { $ret FftText { kind: 7, text: "split-radix, N = 16: twiddles W_16**n and W_16**(3*n) for n = 0..3", var: "x" }; }
+$fn: x_111_f() -> FftText { $ret FftText { kind: 7, text: "split-radix, N = 32: twiddle exponents n and 3*n for n = 0..7", var: "x" }; }
+$fn: x_112_f() -> FftText { $ret FftText { kind: 7, text: "split-radix W_N**(3n) at the 8th-root index n = N/8", var: "x" }; }
+$fn: x_113_f() -> FftText { $ret FftText { kind: 7, text: "s = 1 (m = 2)", var: "x" }; }
+$fn: x_114_f() -> FftText { $ret FftText { kind: 7, text: "s = 2 (m = 4)", var: "x" }; }
+$fn: x_115_f() -> FftText { $ret FftText { kind: 7, text: "s = 3 (m = 8)", var: "x" }; }
+$fn: x_116_f() -> FftText { $ret FftText { kind: 7, text: "s = 4 (m = 16)", var: "x" }; }
+$fn: x_117_f() -> FftText { $ret FftText { kind: 7, text: "s = 5 (m = 32)", var: "x" }; }
+$fn: x_118_f() -> FftText { $ret FftText { kind: 7, text: "s = 6 (m = 64)", var: "x" }; }
+$fn: x_119_f() -> FftText { $ret FftText { kind: 7, text: "s = 7 (m = 128)", var: "x" }; }
+$fn: x_120_f() -> FftText { $ret FftText { kind: 7, text: "s = 8 (m = 256)", var: "x" }; }
+$fn: x_121_f() -> FftText { $ret FftText { kind: 7, text: "s = 9 (m = 512)", var: "x" }; }
+$fn: x_122_f() -> FftText { $ret FftText { kind: 7, text: "s = 10 (m = 1024)", var: "x" }; }
+$fn: x_123_f() -> FftText { $ret FftText { kind: 7, text: "total over all 10 stages", var: "x" }; }
+$fn: x_124_f() -> FftText { $ret FftText { kind: 7, text: "ordered factorisations H(N) (mixed-radix sequences with any factor sizes)", var: "x" }; }
+$fn: x_126_f() -> FftText { $ret FftText { kind: 7, text: "prime powers", var: "x" }; }
+$fn: x_127_f() -> FftText { $ret FftText { kind: 7, text: "squarefree N with s prime factors", var: "x" }; }
+$fn: x_128_f() -> FftText { $ret FftText { kind: 7, text: "power-of-two plans with radices 2, 4", var: "x" }; }
+$fn: x_129_f() -> FftText { $ret FftText { kind: 7, text: "power-of-two plans with radices 2, 4, 8, 16", var: "x" }; }
+$fn: x_130_f() -> FftText { $ret FftText { kind: 7, text: "Split-radix idea", var: "x" }; }
+$fn: x_131_f() -> FftText { $ret FftText { kind: 7, text: "Even outputs", var: "x" }; }
+$fn: x_132_f() -> FftText { $ret FftText { kind: 7, text: "Output 4k+1", var: "x" }; }
+$fn: x_133_f() -> FftText { $ret FftText { kind: 7, text: "Output 4k+3", var: "x" }; }
+$fn: x_134_f() -> FftText { $ret FftText { kind: 7, text: "L-shaped butterfly", var: "x" }; }
+$fn: x_136_f() -> FftText { $ret FftText { kind: 7, text: "Butterfly work", var: "x" }; }
+$fn: x_137_f() -> FftText { $ret FftText { kind: 7, text: "Total real operations", var: "x" }; }
+$fn: x_138_f() -> FftText { $ret FftText { kind: 7, text: "Total at N = 8", var: "x" }; }
+$fn: x_139_f() -> FftText { $ret FftText { kind: 7, text: "Total at N = 64", var: "x" }; }
+$fn: x_140_f() -> FftText { $ret FftText { kind: 7, text: "Total at N = 1024", var: "x" }; }
+$fn: x_141_f() -> FftText { $ret FftText { kind: 7, text: "Stored twiddles", var: "x" }; }
+$fn: x_143_f() -> FftText { $ret FftText { kind: 7, text: "Odd powers of 2", var: "x" }; }
+$fn: x_146_f() -> FftText { $ret FftText { kind: 7, text: "Conjugate-pair twiddles", var: "x" }; }
+$fn: x_147_f() -> FftText { $ret FftText { kind: 7, text: "Index identity", var: "x" }; }
+$fn: x_148_f() -> FftText { $ret FftText { kind: 7, text: "Conjugate-pair output rule", var: "x" }; }
+$fn: x_149_f() -> FftText { $ret FftText { kind: 7, text: "Operation count", var: "x" }; }
+$fn: x_152_f() -> FftText { $ret FftText { kind: 7, text: "Scaled twiddle idea", var: "x" }; }
+$fn: x_153_f() -> FftText { $ret FftText { kind: 7, text: "Tangent FFT", var: "x" }; }
+$fn: x_154_f() -> FftText { $ret FftText { kind: 7, text: "Van Buskirk", var: "x" }; }
+$fn: x_155_f() -> FftText { $ret FftText { kind: 7, text: "Operation count 34/9", var: "x" }; }
+$fn: x_156_f() -> FftText { $ret FftText { kind: 7, text: "Lowest known coefficient", var: "x" }; }
+$fn: x_158_f() -> FftText { $ret FftText { kind: 7, text: "Stage equations (DIF form)", var: "x" }; }
+$fn: x_159_f() -> FftText { $ret FftText { kind: 7, text: "Stockham initial state", var: "x" }; }
+$fn: x_160_f() -> FftText { $ret FftText { kind: 7, text: "Stockham counts", var: "x" }; }
+$fn: x_161_f() -> FftText { $ret FftText { kind: 7, text: "Stockham memory", var: "x" }; }
+$fn: x_162_f() -> FftText { $ret FftText { kind: 7, text: "Stockham access pattern", var: "x" }; }
+$fn: x_163_f() -> FftText { $ret FftText { kind: 7, text: "Stockham versus in-place", var: "x" }; }
+$fn: x_164_f() -> FftText { $ret FftText { kind: 7, text: "Stockham radix-4 and higher", var: "x" }; }
+$fn: x_165_f() -> FftText { $ret FftText { kind: 7, text: "Pease algorithm", var: "x" }; }
+$fn: x_166_f() -> FftText { $ret FftText { kind: 7, text: "Constant-geometry property", var: "x" }; }
+$fn: x_167_f() -> FftText { $ret FftText { kind: 7, text: "Pease output order", var: "x" }; }
+$fn: x_168_f() -> FftText { $ret FftText { kind: 7, text: "Perfect shuffle", var: "x" }; }
+$fn: x_169_f() -> FftText { $ret FftText { kind: 7, text: "Bruun idea", var: "x" }; }
+$fn: x_170_f() -> FftText { $ret FftText { kind: 7, text: "Bruun factorisation rule", var: "x" }; }
+$fn: x_171_f() -> FftText { $ret FftText { kind: 7, text: "Bruun leaf", var: "x" }; }
+$fn: x_172_f() -> FftText { $ret FftText { kind: 7, text: "Bruun cost", var: "x" }; }
+$fn: x_173_f() -> FftText { $ret FftText { kind: 7, text: "Bruun accuracy", var: "x" }; }
+$fn: x_174_f() -> FftText { $ret FftText { kind: 7, text: "Bruun generalisation", var: "x" }; }
+$fn: x_175_f() -> FftText { $ret FftText { kind: 7, text: "Polynomial view of Cooley-Tukey", var: "x" }; }
+$fn: x_176_f() -> FftText { $ret FftText { kind: 7, text: "CRT dual", var: "x" }; }
+$fn: x_178_f() -> FftText { $ret FftText { kind: 7, text: "Edelman FMM FFT", var: "x" }; }
+$fn: x_179_f() -> FftText { $ret FftText { kind: 7, text: "Approximate FFT purpose", var: "x" }; }
+$fn: x_182_f() -> FftText { $ret FftText { kind: 7, text: "CRT input map", var: "x" }; }
+$fn: x_183_f() -> FftText { $ret FftText { kind: 7, text: "CRT output map", var: "x" }; }
+$fn: x_184_f() -> FftText { $ret FftText { kind: 7, text: "No twiddle factors", var: "x" }; }
+$fn: x_185_f() -> FftText { $ret FftText { kind: 7, text: "Cross-term cancellation", var: "x" }; }
+$fn: x_186_f() -> FftText { $ret FftText { kind: 7, text: "Alternative maps", var: "x" }; }
+$fn: x_187_f() -> FftText { $ret FftText { kind: 7, text: "Row-column algorithm", var: "x" }; }
+$fn: x_189_f() -> FftText { $ret FftText { kind: 7, text: "s coprime factors", var: "x" }; }
+$fn: x_190_f() -> FftText { $ret FftText { kind: 7, text: "Example N = 60", var: "x" }; }
+$fn: x_191_f() -> FftText { $ret FftText { kind: 7, text: "Versus Cooley-Tukey", var: "x" }; }
+$fn: x_192_f() -> FftText { $ret FftText { kind: 7, text: "Versus Cooley-Tukey N = 12", var: "x" }; }
+$fn: x_193_f() -> FftText { $ret FftText { kind: 7, text: "Savings source", var: "x" }; }
+$fn: x_194_f() -> FftText { $ret FftText { kind: 7, text: "Not applicable", var: "x" }; }
+$fn: x_196_f() -> FftText { $ret FftText { kind: 7, text: "Measured accuracy", var: "x" }; }
+$fn: x_197_f() -> FftText { $ret FftText { kind: 7, text: "Group view", var: "x" }; }
+$fn: x_199_f() -> FftText { $ret FftText { kind: 7, text: "Winograd approach", var: "x" }; }
+$fn: x_200_f() -> FftText { $ret FftText { kind: 7, text: "Multiplicative complexity", var: "x" }; }
+$fn: x_201_f() -> FftText { $ret FftText { kind: 7, text: "Cyclotomic factorisation", var: "x" }; }
+$fn: x_202_f() -> FftText { $ret FftText { kind: 7, text: "Nested WFTA", var: "x" }; }
+$fn: x_203_f() -> FftText { $ret FftText { kind: 7, text: "Nested WFTA cost", var: "x" }; }
+$fn: x_204_f() -> FftText { $ret FftText { kind: 7, text: "Number of kernels", var: "x" }; }
+$fn: x_205_f() -> FftText { $ret FftText { kind: 7, text: "N = 2", var: "x" }; }
+$fn: x_207_f() -> FftText { $ret FftText { kind: 7, text: "N = 4", var: "x" }; }
+$fn: x_210_f() -> FftText { $ret FftText { kind: 7, text: "N = 8", var: "x" }; }
+$fn: x_211_f() -> FftText { $ret FftText { kind: 7, text: "N = 9", var: "x" }; }
+$fn: x_212_f() -> FftText { $ret FftText { kind: 7, text: "N = 16", var: "x" }; }
+$fn: x_213_f() -> FftText { $ret FftText { kind: 7, text: "N = 3 sums", var: "x" }; }
+$fn: x_214_f() -> FftText { $ret FftText { kind: 7, text: "N = 3 products", var: "x" }; }
+$fn: x_215_f() -> FftText { $ret FftText { kind: 7, text: "N = 3 outputs", var: "x" }; }
+$fn: x_216_f() -> FftText { $ret FftText { kind: 7, text: "N = 3 cost", var: "x" }; }
+$fn: x_217_f() -> FftText { $ret FftText { kind: 7, text: "N = 5 sums", var: "x" }; }
+$fn: x_218_f() -> FftText { $ret FftText { kind: 7, text: "N = 5 products", var: "x" }; }
+$fn: x_219_f() -> FftText { $ret FftText { kind: 7, text: "N = 5 outputs", var: "x" }; }
+$fn: x_220_f() -> FftText { $ret FftText { kind: 7, text: "N = 5 cost", var: "x" }; }
+$fn: x_223_f() -> FftText { $ret FftText { kind: 7, text: "Index substitution", var: "x" }; }
+$fn: x_224_f() -> FftText { $ret FftText { kind: 7, text: "Rader identity", var: "x" }; }
+$fn: x_225_f() -> FftText { $ret FftText { kind: 7, text: "Cyclic convolution", var: "x" }; }
+$fn: x_226_f() -> FftText { $ret FftText { kind: 7, text: "Zero frequency", var: "x" }; }
+$fn: x_227_f() -> FftText { $ret FftText { kind: 7, text: "Via FFT of length p - 1", var: "x" }; }
+$fn: x_228_f() -> FftText { $ret FftText { kind: 7, text: "Via zero padding", var: "x" }; }
+$fn: x_229_f() -> FftText { $ret FftText { kind: 7, text: "Recursive Rader", var: "x" }; }
+$fn: x_230_f() -> FftText { $ret FftText { kind: 7, text: "Merging the x[0] term", var: "x" }; }
+$fn: x_231_f() -> FftText { $ret FftText { kind: 7, text: "Performance statement", var: "x" }; }
+$fn: x_232_f() -> FftText { $ret FftText { kind: 7, text: "Typical use", var: "x" }; }
+$fn: x_233_f() -> FftText { $ret FftText { kind: 7, text: "Winograd extension", var: "x" }; }
+$fn: x_235_f() -> FftText { $ret FftText { kind: 7, text: "Output mapping", var: "x" }; }
+$fn: x_237_f() -> FftText { $ret FftText { kind: 7, text: "Quadratic exponent identity", var: "x" }; }
+$fn: x_239_f() -> FftText { $ret FftText { kind: 7, text: "Bluestein identity", var: "x" }; }
+$fn: x_240_f() -> FftText { $ret FftText { kind: 7, text: "Three steps", var: "x" }; }
+$fn: x_241_f() -> FftText { $ret FftText { kind: 7, text: "Padding-length rule", var: "x" }; }
+$fn: x_242_f() -> FftText { $ret FftText { kind: 7, text: "Why 2N - 1", var: "x" }; }
+$fn: x_243_f() -> FftText { $ret FftText { kind: 7, text: "Precomputed chirp spectrum", var: "x" }; }
+$fn: x_245_f() -> FftText { $ret FftText { kind: 7, text: "Cost ratio", var: "x" }; }
+$fn: x_246_f() -> FftText { $ret FftText { kind: 7, text: "Chirp argument reduction", var: "x" }; }
+$fn: x_247_f() -> FftText { $ret FftText { kind: 7, text: "Periodicity of the chirp", var: "x" }; }
+$fn: x_248_f() -> FftText { $ret FftText { kind: 7, text: "Inverse by Bluestein", var: "x" }; }
+$fn: x_249_f() -> FftText { $ret FftText { kind: 7, text: "Relation to chirp z-transform", var: "x" }; }
+$fn: x_252_f() -> FftText { $ret FftText { kind: 7, text: "Choice of M", var: "x" }; }
+$fn: x_253_f() -> FftText { $ret FftText { kind: 7, text: "Winograd bound", var: "x" }; }
+$fn: x_255_f() -> FftText { $ret FftText { kind: 7, text: "Consequence for prime DFT kernels", var: "x" }; }
+$fn: x_256_f() -> FftText { $ret FftText { kind: 7, text: "Add-multiply trade", var: "x" }; }
+$fn: x_257_f() -> FftText { $ret FftText { kind: 7, text: "Cyclic unit groups", var: "x" }; }
+$fn: x_258_f() -> FftText { $ret FftText { kind: 7, text: "Prime powers", var: "x" }; }
+$fn: x_259_f() -> FftText { $ret FftText { kind: 7, text: "Not cyclic", var: "x" }; }
+$fn: x_260_f() -> FftText { $ret FftText { kind: 7, text: "Euler totient", var: "x" }; }
+$fn: x_261_f() -> FftText { $ret FftText { kind: 7, text: "Prime factor with Winograd kernels", var: "x" }; }
+$fn: x_262_f() -> FftText { $ret FftText { kind: 7, text: "In-place in-order PFA", var: "x" }; }
+$fn: x_264_f() -> FftText { $ret FftText { kind: 7, text: "Number of coprime splits", var: "x" }; }
+$fn: x_265_f() -> FftText { $ret FftText { kind: 7, text: "Nested Good-Thomas", var: "x" }; }
+$fn: x_266_f() -> FftText { $ret FftText { kind: 7, text: "Stockham N = 8", var: "x" }; }
+$fn: x_267_f() -> FftText { $ret FftText { kind: 7, text: "Autosort property", var: "x" }; }
+$fn: x_268_f() -> FftText { $ret FftText { kind: 7, text: "N = 3*4 = 12", var: "x" }; }
+$fn: x_269_f() -> FftText { $ret FftText { kind: 7, text: "N = 3*5 = 15", var: "x" }; }
+$fn: x_270_f() -> FftText { $ret FftText { kind: 7, text: "N = 4*5 = 20", var: "x" }; }
+$fn: x_271_f() -> FftText { $ret FftText { kind: 7, text: "N = 5*7 = 35", var: "x" }; }
+$fn: x_272_f() -> FftText { $ret FftText { kind: 7, text: "N = 7*9 = 63", var: "x" }; }
+$fn: x_273_f() -> FftText { $ret FftText { kind: 7, text: "N = 8*9 = 72", var: "x" }; }
+$fn: x_274_f() -> FftText { $ret FftText { kind: 7, text: "N = 9*16 = 144", var: "x" }; }
+$fn: x_275_f() -> FftText { $ret FftText { kind: 7, text: "N = 15*16 = 240", var: "x" }; }
+$fn: x_276_f() -> FftText { $ret FftText { kind: 7, text: "p = 3", var: "x" }; }
+$fn: x_277_f() -> FftText { $ret FftText { kind: 7, text: "p = 5", var: "x" }; }
+$fn: x_278_f() -> FftText { $ret FftText { kind: 7, text: "p = 7", var: "x" }; }
+$fn: x_279_f() -> FftText { $ret FftText { kind: 7, text: "p = 11", var: "x" }; }
+$fn: x_280_f() -> FftText { $ret FftText { kind: 7, text: "p = 13", var: "x" }; }
+$fn: x_281_f() -> FftText { $ret FftText { kind: 7, text: "p = 17", var: "x" }; }
+$fn: x_282_f() -> FftText { $ret FftText { kind: 7, text: "p = 19", var: "x" }; }
+$fn: x_283_f() -> FftText { $ret FftText { kind: 7, text: "p = 23", var: "x" }; }
+$fn: x_284_f() -> FftText { $ret FftText { kind: 7, text: "p = 29", var: "x" }; }
+$fn: x_285_f() -> FftText { $ret FftText { kind: 7, text: "p = 31", var: "x" }; }
+$fn: x_286_f() -> FftText { $ret FftText { kind: 7, text: "p = 37", var: "x" }; }
+$fn: x_287_f() -> FftText { $ret FftText { kind: 7, text: "p = 41", var: "x" }; }
+$fn: x_288_f() -> FftText { $ret FftText { kind: 7, text: "p = 43", var: "x" }; }
+$fn: x_289_f() -> FftText { $ret FftText { kind: 7, text: "p = 47", var: "x" }; }
+$fn: x_290_f() -> FftText { $ret FftText { kind: 7, text: "p = 53", var: "x" }; }
+$fn: x_291_f() -> FftText { $ret FftText { kind: 7, text: "p = 59", var: "x" }; }
+$fn: x_292_f() -> FftText { $ret FftText { kind: 7, text: "p = 61", var: "x" }; }
+$fn: x_293_f() -> FftText { $ret FftText { kind: 7, text: "p = 67", var: "x" }; }
+$fn: x_294_f() -> FftText { $ret FftText { kind: 7, text: "p = 71", var: "x" }; }
+$fn: x_295_f() -> FftText { $ret FftText { kind: 7, text: "p = 73", var: "x" }; }
+$fn: x_296_f() -> FftText { $ret FftText { kind: 7, text: "p = 79", var: "x" }; }
+$fn: x_297_f() -> FftText { $ret FftText { kind: 7, text: "p = 83", var: "x" }; }
+$fn: x_298_f() -> FftText { $ret FftText { kind: 7, text: "p = 89", var: "x" }; }
+$fn: x_299_f() -> FftText { $ret FftText { kind: 7, text: "p = 97", var: "x" }; }
+$fn: x_300_f() -> FftText { $ret FftText { kind: 7, text: "p = 101", var: "x" }; }
+$fn: x_301_f() -> FftText { $ret FftText { kind: 7, text: "p = 103", var: "x" }; }
+$fn: x_302_f() -> FftText { $ret FftText { kind: 7, text: "p = 107", var: "x" }; }
+$fn: x_303_f() -> FftText { $ret FftText { kind: 7, text: "p = 109", var: "x" }; }
+$fn: x_304_f() -> FftText { $ret FftText { kind: 7, text: "p = 113", var: "x" }; }
+$fn: x_305_f() -> FftText { $ret FftText { kind: 7, text: "p = 127", var: "x" }; }
+$fn: x_306_f() -> FftText { $ret FftText { kind: 7, text: "p = 131", var: "x" }; }
+$fn: x_307_f() -> FftText { $ret FftText { kind: 7, text: "p = 257", var: "x" }; }
+$fn: x_308_f() -> FftText { $ret FftText { kind: 7, text: "p = 521", var: "x" }; }
+$fn: x_309_f() -> FftText { $ret FftText { kind: 7, text: "p = 1021", var: "x" }; }
+$fn: x_310_f() -> FftText { $ret FftText { kind: 7, text: "p = 65537", var: "x" }; }
+$fn: x_311_f() -> FftText { $ret FftText { kind: 7, text: "N = 100, 2N - 1 = 199", var: "x" }; }
+$fn: x_312_f() -> FftText { $ret FftText { kind: 7, text: "N = 127, 2N - 1 = 253", var: "x" }; }
+$fn: x_313_f() -> FftText { $ret FftText { kind: 7, text: "N = 1000, 2N - 1 = 1999", var: "x" }; }
+$fn: x_314_f() -> FftText { $ret FftText { kind: 7, text: "N = 1009, 2N - 1 = 2017", var: "x" }; }
+$fn: x_315_f() -> FftText { $ret FftText { kind: 7, text: "N = 4097, 2N - 1 = 8193", var: "x" }; }
+$fn: x_316_f() -> FftText { $ret FftText { kind: 7, text: "N = 10007, 2N - 1 = 20013", var: "x" }; }
+$fn: x_317_f() -> FftText { $ret FftText { kind: 7, text: "N = 100003, 2N - 1 = 200005", var: "x" }; }
+$fn: x_321_f() -> FftText { $ret FftText { kind: 7, text: "N = 6 = 3*2", var: "x" }; }
+$fn: x_322_f() -> FftText { $ret FftText { kind: 7, text: "N = 8 = 4*2", var: "x" }; }
+$fn: x_323_f() -> FftText { $ret FftText { kind: 7, text: "N = 9 = 3*3", var: "x" }; }
+$fn: x_324_f() -> FftText { $ret FftText { kind: 7, text: "N = 10 = 5*2", var: "x" }; }
+$fn: x_325_f() -> FftText { $ret FftText { kind: 7, text: "N = 12 = 4*3", var: "x" }; }
+$fn: x_326_f() -> FftText { $ret FftText { kind: 7, text: "N = 15 = 5*3", var: "x" }; }
+$fn: x_327_f() -> FftText { $ret FftText { kind: 7, text: "N = 16 = 4*4", var: "x" }; }
+$fn: x_328_f() -> FftText { $ret FftText { kind: 7, text: "N = 18 = 3*3*2", var: "x" }; }
+$fn: x_329_f() -> FftText { $ret FftText { kind: 7, text: "N = 20 = 5*4", var: "x" }; }
+$fn: x_330_f() -> FftText { $ret FftText { kind: 7, text: "N = 24 = 4*3*2", var: "x" }; }
+$fn: x_331_f() -> FftText { $ret FftText { kind: 7, text: "N = 25 = 5*5", var: "x" }; }
+$fn: x_332_f() -> FftText { $ret FftText { kind: 7, text: "N = 27 = 3*3*3", var: "x" }; }
+$fn: x_333_f() -> FftText { $ret FftText { kind: 7, text: "N = 30 = 5*3*2", var: "x" }; }
+$fn: x_334_f() -> FftText { $ret FftText { kind: 7, text: "N = 32 = 4*4*2", var: "x" }; }
+$fn: x_335_f() -> FftText { $ret FftText { kind: 7, text: "N = 36 = 4*3*3", var: "x" }; }
+$fn: x_336_f() -> FftText { $ret FftText { kind: 7, text: "N = 40 = 5*4*2", var: "x" }; }
+$fn: x_337_f() -> FftText { $ret FftText { kind: 7, text: "N = 45 = 5*3*3", var: "x" }; }
+$fn: x_338_f() -> FftText { $ret FftText { kind: 7, text: "N = 48 = 4*4*3", var: "x" }; }
+$fn: x_339_f() -> FftText { $ret FftText { kind: 7, text: "N = 50 = 5*5*2", var: "x" }; }
+$fn: x_340_f() -> FftText { $ret FftText { kind: 7, text: "N = 54 = 3*3*3*2", var: "x" }; }
+$fn: x_341_f() -> FftText { $ret FftText { kind: 7, text: "N = 60 = 5*4*3", var: "x" }; }
+$fn: x_342_f() -> FftText { $ret FftText { kind: 7, text: "N = 64 = 4*4*4", var: "x" }; }
+$fn: x_343_f() -> FftText { $ret FftText { kind: 7, text: "N = 72 = 4*3*3*2", var: "x" }; }
+$fn: x_344_f() -> FftText { $ret FftText { kind: 7, text: "N = 75 = 5*5*3", var: "x" }; }
+$fn: x_345_f() -> FftText { $ret FftText { kind: 7, text: "N = 80 = 5*4*4", var: "x" }; }
+$fn: x_346_f() -> FftText { $ret FftText { kind: 7, text: "N = 81 = 3*3*3*3", var: "x" }; }
+$fn: x_347_f() -> FftText { $ret FftText { kind: 7, text: "N = 90 = 5*3*3*2", var: "x" }; }
+$fn: x_348_f() -> FftText { $ret FftText { kind: 7, text: "N = 96 = 4*4*3*2", var: "x" }; }
+$fn: x_349_f() -> FftText { $ret FftText { kind: 7, text: "N = 100 = 5*5*4", var: "x" }; }
+$fn: x_350_f() -> FftText { $ret FftText { kind: 7, text: "N = 120 = 5*4*3*2", var: "x" }; }
+$fn: x_351_f() -> FftText { $ret FftText { kind: 7, text: "N = 125 = 5*5*5", var: "x" }; }
+$fn: x_352_f() -> FftText { $ret FftText { kind: 7, text: "N = 128 = 4*4*4*2", var: "x" }; }
+$fn: x_353_f() -> FftText { $ret FftText { kind: 7, text: "N = 144 = 4*4*3*3", var: "x" }; }
+$fn: x_354_f() -> FftText { $ret FftText { kind: 7, text: "N = 150 = 5*5*3*2", var: "x" }; }
+$fn: x_355_f() -> FftText { $ret FftText { kind: 7, text: "N = 180 = 5*4*3*3", var: "x" }; }
+$fn: x_356_f() -> FftText { $ret FftText { kind: 7, text: "N = 243 = 3*3*3*3*3", var: "x" }; }
+$fn: x_357_f() -> FftText { $ret FftText { kind: 7, text: "N = 256 = 4*4*4*4", var: "x" }; }
+$fn: x_358_f() -> FftText { $ret FftText { kind: 7, text: "N = 360 = 5*4*3*3*2", var: "x" }; }
+$fn: x_359_f() -> FftText { $ret FftText { kind: 7, text: "N = 625 = 5*5*5*5", var: "x" }; }
+$fn: x_360_f() -> FftText { $ret FftText { kind: 7, text: "N = 729 = 3*3*3*3*3*3", var: "x" }; }
+$fn: x_365_f() -> FftText { $ret FftText { kind: 7, text: "input row n1 = 0", var: "x" }; }
+$fn: x_366_f() -> FftText { $ret FftText { kind: 7, text: "input row n1 = 1", var: "x" }; }
+$fn: x_367_f() -> FftText { $ret FftText { kind: 7, text: "input row n1 = 2", var: "x" }; }
+$fn: x_368_f() -> FftText { $ret FftText { kind: 7, text: "output row k1 = 0", var: "x" }; }
+$fn: x_369_f() -> FftText { $ret FftText { kind: 7, text: "output row k1 = 1", var: "x" }; }
+$fn: x_370_f() -> FftText { $ret FftText { kind: 7, text: "output row k1 = 2", var: "x" }; }
+$fn: x_371_f() -> FftText { $ret FftText { kind: 7, text: "Hermitian symmetry", var: "x" }; }
+$fn: x_372_f() -> FftText { $ret FftText { kind: 7, text: "Independent real numbers", var: "x" }; }
+$fn: x_373_f() -> FftText { $ret FftText { kind: 7, text: "Storage layouts", var: "x" }; }
+$fn: x_375_f() -> FftText { $ret FftText { kind: 7, text: "Savings target", var: "x" }; }
+$fn: x_377_f() -> FftText { $ret FftText { kind: 7, text: "Unpacking X", var: "x" }; }
+$fn: x_378_f() -> FftText { $ret FftText { kind: 7, text: "Unpacking Y", var: "x" }; }
+$fn: x_379_f() -> FftText { $ret FftText { kind: 7, text: "Cost of two-for-one", var: "x" }; }
+$fn: x_380_f() -> FftText { $ret FftText { kind: 7, text: "Stereo audio", var: "x" }; }
+$fn: x_381_f() -> FftText { $ret FftText { kind: 7, text: "Inverse two-for-one", var: "x" }; }
+$fn: x_382_f() -> FftText { $ret FftText { kind: 7, text: "Two real convolutions", var: "x" }; }
+$fn: x_383_f() -> FftText { $ret FftText { kind: 7, text: "Even-odd packing", var: "x" }; }
+$fn: x_384_f() -> FftText { $ret FftText { kind: 7, text: "Even and odd spectra", var: "x" }; }
+$fn: x_386_f() -> FftText { $ret FftText { kind: 7, text: "Zero and Nyquist", var: "x" }; }
+$fn: x_387_f() -> FftText { $ret FftText { kind: 7, text: "Fold symmetry", var: "x" }; }
+$fn: x_388_f() -> FftText { $ret FftText { kind: 7, text: "Post-processing cost", var: "x" }; }
+$fn: x_389_f() -> FftText { $ret FftText { kind: 7, text: "Total real FFT cost", var: "x" }; }
+$fn: x_390_f() -> FftText { $ret FftText { kind: 7, text: "Comparison with complex", var: "x" }; }
+$fn: x_392_f() -> FftText { $ret FftText { kind: 7, text: "Inverse packing", var: "x" }; }
+$fn: x_393_f() -> FftText { $ret FftText { kind: 7, text: "Inverse of packed transform", var: "x" }; }
+$fn: x_394_f() -> FftText { $ret FftText { kind: 7, text: "Real-output cost", var: "x" }; }
+$fn: x_395_f() -> FftText { $ret FftText { kind: 7, text: "Hermitian input requirement", var: "x" }; }
+$fn: x_396_f() -> FftText { $ret FftText { kind: 7, text: "Round trip", var: "x" }; }
+$fn: x_397_f() -> FftText { $ret FftText { kind: 7, text: "Real split-radix", var: "x" }; }
+$fn: x_398_f() -> FftText { $ret FftText { kind: 7, text: "Discrete Hartley route", var: "x" }; }
+$fn: x_399_f() -> FftText { $ret FftText { kind: 7, text: "DCT-II via FFT", var: "x" }; }
+$fn: x_400_f() -> FftText { $ret FftText { kind: 7, text: "Real even input", var: "x" }; }
+$fn: x_401_f() -> FftText { $ret FftText { kind: 7, text: "Real odd input", var: "x" }; }
+$fn: x_402_f() -> FftText { $ret FftText { kind: 7, text: "Short real kernels", var: "x" }; }
+$fn: x_403_f() -> FftText { $ret FftText { kind: 7, text: "Real multiple sequences", var: "x" }; }
+$fn: x_404_f() -> FftText { $ret FftText { kind: 7, text: "Real FFT of odd length", var: "x" }; }
+$fn: x_405_f() -> FftText { $ret FftText { kind: 7, text: "Bit reversal", var: "x" }; }
+$fn: x_406_f() -> FftText { $ret FftText { kind: 7, text: "Digit reversal base b", var: "x" }; }
+$fn: x_407_f() -> FftText { $ret FftText { kind: 7, text: "Mixed-radix reversal", var: "x" }; }
+$fn: x_408_f() -> FftText { $ret FftText { kind: 7, text: "Where needed", var: "x" }; }
+$fn: x_410_f() -> FftText { $ret FftText { kind: 7, text: "Mixed radix not involution", var: "x" }; }
+$fn: x_411_f() -> FftText { $ret FftText { kind: 7, text: "Matrix form", var: "x" }; }
+$fn: x_412_f() -> FftText { $ret FftText { kind: 7, text: "Recursive table", var: "x" }; }
+$fn: x_413_f() -> FftText { $ret FftText { kind: 7, text: "Bit-reversal fixed points", var: "x" }; }
+$fn: x_414_f() -> FftText { $ret FftText { kind: 7, text: "Number of swaps", var: "x" }; }
+$fn: x_415_f() -> FftText { $ret FftText { kind: 7, text: "Base-b fixed points", var: "x" }; }
+$fn: x_416_f() -> FftText { $ret FftText { kind: 7, text: "Number of 2-cycles", var: "x" }; }
+$fn: x_417_f() -> FftText { $ret FftText { kind: 7, text: "Table size", var: "x" }; }
+$fn: x_418_f() -> FftText { $ret FftText { kind: 7, text: "Permutation cost", var: "x" }; }
+$fn: x_419_f() -> FftText { $ret FftText { kind: 7, text: "Per-index reversal", var: "x" }; }
+$fn: x_420_f() -> FftText { $ret FftText { kind: 7, text: "Reversed counter", var: "x" }; }
+$fn: x_421_f() -> FftText { $ret FftText { kind: 7, text: "Reversed counter cost", var: "x" }; }
+$fn: x_422_f() -> FftText { $ret FftText { kind: 7, text: "Evans digit reversal", var: "x" }; }
+$fn: x_423_f() -> FftText { $ret FftText { kind: 7, text: "Karp survey", var: "x" }; }
+$fn: x_424_f() -> FftText { $ret FftText { kind: 7, text: "Blocked bit reversal (COBRA)", var: "x" }; }
+$fn: x_425_f() -> FftText { $ret FftText { kind: 7, text: "Out-of-place reversal", var: "x" }; }
+$fn: x_426_f() -> FftText { $ret FftText { kind: 7, text: "DIF-DIT pairing", var: "x" }; }
+$fn: x_427_f() -> FftText { $ret FftText { kind: 7, text: "Digit reversal for radix 4", var: "x" }; }
+$fn: x_428_f() -> FftText { $ret FftText { kind: 7, text: "Pairing property", var: "x" }; }
+$fn: x_429_f() -> FftText { $ret FftText { kind: 7, text: "Transposition link", var: "x" }; }
+$fn: x_430_f() -> FftText { $ret FftText { kind: 7, text: "bit reversal, N = 8 (L = 3)", var: "x" }; }
+$fn: x_431_f() -> FftText { $ret FftText { kind: 7, text: "bit reversal, N = 16 (L = 4)", var: "x" }; }
+$fn: x_432_f() -> FftText { $ret FftText { kind: 7, text: "base-4 digit reversal, N = 16", var: "x" }; }
+$fn: x_433_f() -> FftText { $ret FftText { kind: 7, text: "base-3 digit reversal, N = 9", var: "x" }; }
+$fn: x_434_f() -> FftText { $ret FftText { kind: 7, text: "base-3 digit reversal, N = 27", var: "x" }; }
+$fn: x_435_f() -> FftText { $ret FftText { kind: 7, text: "mixed radix (2,3) reversal, N = 6", var: "x" }; }
+$fn: x_436_f() -> FftText { $ret FftText { kind: 7, text: "mixed radix (3,2) reversal, N = 6", var: "x" }; }
+$fn: x_437_f() -> FftText { $ret FftText { kind: 7, text: "mixed radix (2,3,4) reversal, N = 24", var: "x" }; }
+$fn: x_438_f() -> FftText { $ret FftText { kind: 7, text: "N = 2**3 = 8", var: "x" }; }
+$fn: x_439_f() -> FftText { $ret FftText { kind: 7, text: "N = 2**4 = 16", var: "x" }; }
+$fn: x_440_f() -> FftText { $ret FftText { kind: 7, text: "N = 2**6 = 64", var: "x" }; }
+$fn: x_441_f() -> FftText { $ret FftText { kind: 7, text: "N = 2**8 = 256", var: "x" }; }
+$fn: x_442_f() -> FftText { $ret FftText { kind: 7, text: "N = 2**10 = 1024", var: "x" }; }
+$fn: x_443_f() -> FftText { $ret FftText { kind: 7, text: "N = 2**12 = 4096", var: "x" }; }
+$fn: x_444_f() -> FftText { $ret FftText { kind: 7, text: "N = 2**16 = 65536", var: "x" }; }
+$fn: x_445_f() -> FftText { $ret FftText { kind: 7, text: "N = 2**20 = 1048576", var: "x" }; }
+$fn: x_447_f() -> FftText { $ret FftText { kind: 7, text: "Half-period sign", var: "x" }; }
+$fn: x_448_f() -> FftText { $ret FftText { kind: 7, text: "Quarter rotation", var: "x" }; }
+$fn: x_451_f() -> FftText { $ret FftText { kind: 7, text: "Octant reduction", var: "x" }; }
+$fn: x_454_f() -> FftText { $ret FftText { kind: 7, text: "Distinct twiddle count", var: "x" }; }
+$fn: x_455_f() -> FftText { $ret FftText { kind: 7, text: "Trivial twiddles", var: "x" }; }
+$fn: x_456_f() -> FftText { $ret FftText { kind: 7, text: "Matrix twiddles", var: "x" }; }
+$fn: x_457_f() -> FftText { $ret FftText { kind: 7, text: "Twiddle role in Cooley-Tukey", var: "x" }; }
+$fn: x_458_f() -> FftText { $ret FftText { kind: 7, text: "Direct evaluation", var: "x" }; }
+$fn: x_459_f() -> FftText { $ret FftText { kind: 7, text: "Why direct is not exact", var: "x" }; }
+$fn: x_460_f() -> FftText { $ret FftText { kind: 7, text: "Octant table with exact reduction", var: "x" }; }
+$fn: x_461_f() -> FftText { $ret FftText { kind: 7, text: "Naive complex recurrence", var: "x" }; }
+$fn: x_462_f() -> FftText { $ret FftText { kind: 7, text: "Trigonometric recurrence (Singleton)", var: "x" }; }
+$fn: x_463_f() -> FftText { $ret FftText { kind: 7, text: "Repeated subdivision", var: "x" }; }
+$fn: x_464_f() -> FftText { $ret FftText { kind: 7, text: "Buneman recurrence", var: "x" }; }
+$fn: x_465_f() -> FftText { $ret FftText { kind: 7, text: "Effect on FFT accuracy", var: "x" }; }
+$fn: x_467_f() -> FftText { $ret FftText { kind: 7, text: "Twiddle memory", var: "x" }; }
+$fn: x_468_f() -> FftText { $ret FftText { kind: 7, text: "Cache effect", var: "x" }; }
+$fn: x_469_f() -> FftText { $ret FftText { kind: 7, text: "On-the-fly products", var: "x" }; }
+$fn: x_470_f() -> FftText { $ret FftText { kind: 7, text: "Coefficient quantisation", var: "x" }; }
+$fn: x_471_f() -> FftText { $ret FftText { kind: 7, text: "Scaled twiddles", var: "x" }; }
+$fn: x_472_f() -> FftText { $ret FftText { kind: 7, text: "Three-multiplication products", var: "x" }; }
+$fn: x_483_f() -> FftText { $ret FftText { kind: 7, text: "full table", var: "x" }; }
+$fn: x_484_f() -> FftText { $ret FftText { kind: 7, text: "half table (sign symmetry)", var: "x" }; }
+$fn: x_485_f() -> FftText { $ret FftText { kind: 7, text: "quarter table (conjugate and rotation)", var: "x" }; }
+$fn: x_486_f() -> FftText { $ret FftText { kind: 7, text: "quarter-wave cosine table", var: "x" }; }
+$fn: x_487_f() -> FftText { $ret FftText { kind: 7, text: "octant table", var: "x" }; }
+$fn: x_488_f() -> FftText { $ret FftText { kind: 7, text: "octant table in reals", var: "x" }; }
+$fn: x_489_f() -> FftText { $ret FftText { kind: 7, text: "three-multiplication tables", var: "x" }; }
+$fn: x_490_f() -> FftText { $ret FftText { kind: 7, text: "N = 5, k = 0", var: "x" }; }
+$fn: x_491_f() -> FftText { $ret FftText { kind: 7, text: "N = 5, k = 1", var: "x" }; }
+$fn: x_492_f() -> FftText { $ret FftText { kind: 7, text: "N = 5, k = 2", var: "x" }; }
+$fn: x_493_f() -> FftText { $ret FftText { kind: 7, text: "N = 7, k = 0", var: "x" }; }
+$fn: x_494_f() -> FftText { $ret FftText { kind: 7, text: "N = 7, k = 1", var: "x" }; }
+$fn: x_495_f() -> FftText { $ret FftText { kind: 7, text: "N = 7, k = 2", var: "x" }; }
+$fn: x_496_f() -> FftText { $ret FftText { kind: 7, text: "N = 7, k = 3", var: "x" }; }
+$fn: x_497_f() -> FftText { $ret FftText { kind: 7, text: "N = 12, k = 0", var: "x" }; }
+$fn: x_498_f() -> FftText { $ret FftText { kind: 7, text: "N = 12, k = 1", var: "x" }; }
+$fn: x_499_f() -> FftText { $ret FftText { kind: 7, text: "N = 12, k = 2", var: "x" }; }
+$fn: x_500_f() -> FftText { $ret FftText { kind: 7, text: "N = 12, k = 3", var: "x" }; }
+$fn: x_501_f() -> FftText { $ret FftText { kind: 7, text: "N = 12, k = 4", var: "x" }; }
+$fn: x_502_f() -> FftText { $ret FftText { kind: 7, text: "N = 12, k = 5", var: "x" }; }
+$fn: x_503_f() -> FftText { $ret FftText { kind: 7, text: "N = 12, k = 6", var: "x" }; }
+$fn: x_504_f() -> FftText { $ret FftText { kind: 7, text: "N = 16, k = 0", var: "x" }; }
+$fn: x_505_f() -> FftText { $ret FftText { kind: 7, text: "N = 16, k = 1", var: "x" }; }
+$fn: x_506_f() -> FftText { $ret FftText { kind: 7, text: "N = 16, k = 2", var: "x" }; }
+$fn: x_507_f() -> FftText { $ret FftText { kind: 7, text: "N = 16, k = 3", var: "x" }; }
+$fn: x_508_f() -> FftText { $ret FftText { kind: 7, text: "N = 16, k = 4", var: "x" }; }
+$fn: x_509_f() -> FftText { $ret FftText { kind: 7, text: "N = 16, k = 5", var: "x" }; }
+$fn: x_510_f() -> FftText { $ret FftText { kind: 7, text: "N = 16, k = 6", var: "x" }; }
+$fn: x_511_f() -> FftText { $ret FftText { kind: 7, text: "N = 16, k = 7", var: "x" }; }
+$fn: x_512_f() -> FftText { $ret FftText { kind: 7, text: "N = 16, k = 8", var: "x" }; }
+$fn: x_513_f() -> FftText { $ret FftText { kind: 7, text: "Inverse DFT", var: "x" }; }
+$fn: x_514_f() -> FftText { $ret FftText { kind: 7, text: "Inverse FFT algorithm", var: "x" }; }
+$fn: x_515_f() -> FftText { $ret FftText { kind: 7, text: "Cost of the inverse", var: "x" }; }
+$fn: x_516_f() -> FftText { $ret FftText { kind: 7, text: "Scaling convention A", var: "x" }; }
+$fn: x_517_f() -> FftText { $ret FftText { kind: 7, text: "Scaling convention B", var: "x" }; }
+$fn: x_518_f() -> FftText { $ret FftText { kind: 7, text: "Scaling convention C", var: "x" }; }
+$fn: x_519_f() -> FftText { $ret FftText { kind: 7, text: "Scale folding", var: "x" }; }
+$fn: x_520_f() -> FftText { $ret FftText { kind: 7, text: "Power-of-two scaling", var: "x" }; }
+$fn: x_523_f() -> FftText { $ret FftText { kind: 7, text: "Exactness in floating point", var: "x" }; }
+$fn: x_524_f() -> FftText { $ret FftText { kind: 7, text: "Cost of the trick", var: "x" }; }
+$fn: x_525_f() -> FftText { $ret FftText { kind: 7, text: "Non-power-of-two sizes", var: "x" }; }
+$fn: x_526_f() -> FftText { $ret FftText { kind: 7, text: "Identity A", var: "x" }; }
+$fn: x_527_f() -> FftText { $ret FftText { kind: 7, text: "Proof of A", var: "x" }; }
+$fn: x_528_f() -> FftText { $ret FftText { kind: 7, text: "Identity B", var: "x" }; }
+$fn: x_529_f() -> FftText { $ret FftText { kind: 7, text: "Proof of B", var: "x" }; }
+$fn: x_531_f() -> FftText { $ret FftText { kind: 7, text: "Numerical equality", var: "x" }; }
+$fn: x_532_f() -> FftText { $ret FftText { kind: 7, text: "Forward twice", var: "x" }; }
+$fn: x_533_f() -> FftText { $ret FftText { kind: 7, text: "Swap operator", var: "x" }; }
+$fn: x_538_f() -> FftText { $ret FftText { kind: 7, text: "Real and imaginary arrays", var: "x" }; }
+$fn: x_539_f() -> FftText { $ret FftText { kind: 7, text: "Round trip accuracy", var: "x" }; }
+$fn: x_540_f() -> FftText { $ret FftText { kind: 7, text: "Fourth power", var: "x" }; }
+$fn: x_541_f() -> FftText { $ret FftText { kind: 7, text: "Unitary property", var: "x" }; }
+$fn: x_542_f() -> FftText { $ret FftText { kind: 7, text: "Inverse of a DIF forward transform", var: "x" }; }
+$fn: x_543_f() -> FftText { $ret FftText { kind: 7, text: "Inverse real FFT", var: "x" }; }
+$fn: x_544_f() -> FftText { $ret FftText { kind: 7, text: "Two-level I/O model", var: "x" }; }
+$fn: x_545_f() -> FftText { $ret FftText { kind: 7, text: "Ideal-cache model", var: "x" }; }
+$fn: x_546_f() -> FftText { $ret FftText { kind: 7, text: "Tall-cache assumption", var: "x" }; }
+$fn: x_547_f() -> FftText { $ret FftText { kind: 7, text: "Hong-Kung lower bound", var: "x" }; }
+$fn: x_548_f() -> FftText { $ret FftText { kind: 7, text: "Aggarwal-Vitter bound", var: "x" }; }
+$fn: x_549_f() -> FftText { $ret FftText { kind: 7, text: "Cache-oblivious FFT bound", var: "x" }; }
+$fn: x_550_f() -> FftText { $ret FftText { kind: 7, text: "Iterative radix-2", var: "x" }; }
+$fn: x_551_f() -> FftText { $ret FftText { kind: 7, text: "Radix-r passes", var: "x" }; }
+$fn: x_552_f() -> FftText { $ret FftText { kind: 7, text: "Bytes moved per pass", var: "x" }; }
+$fn: x_553_f() -> FftText { $ret FftText { kind: 7, text: "Total traffic of the iterative algorithm", var: "x" }; }
+$fn: x_554_f() -> FftText { $ret FftText { kind: 7, text: "Memory-bound statement", var: "x" }; }
+$fn: x_555_f() -> FftText { $ret FftText { kind: 7, text: "Iterative radix-2, N > M", var: "x" }; }
+$fn: x_556_f() -> FftText { $ret FftText { kind: 7, text: "Recursive in-place DIF", var: "x" }; }
+$fn: x_557_f() -> FftText { $ret FftText { kind: 7, text: "Blocked radix-(M/B) passes", var: "x" }; }
+$fn: x_558_f() -> FftText { $ret FftText { kind: 7, text: "Simulation setting", var: "x" }; }
+$fn: x_559_f() -> FftText { $ret FftText { kind: 7, text: "Reading of the simulation", var: "x" }; }
+$fn: x_560_f() -> FftText { $ret FftText { kind: 7, text: "Power-of-two strides", var: "x" }; }
+$fn: x_561_f() -> FftText { $ret FftText { kind: 7, text: "Interleaved versus split storage", var: "x" }; }
+$fn: x_564_f() -> FftText { $ret FftText { kind: 7, text: "Index maps", var: "x" }; }
+$fn: x_565_f() -> FftText { $ret FftText { kind: 7, text: "Step 1", var: "x" }; }
+$fn: x_566_f() -> FftText { $ret FftText { kind: 7, text: "Step 2", var: "x" }; }
+$fn: x_567_f() -> FftText { $ret FftText { kind: 7, text: "Step 3", var: "x" }; }
+$fn: x_568_f() -> FftText { $ret FftText { kind: 7, text: "Step 4", var: "x" }; }
+$fn: x_569_f() -> FftText { $ret FftText { kind: 7, text: "Four-step verification", var: "x" }; }
+$fn: x_570_f() -> FftText { $ret FftText { kind: 7, text: "Choice of N1 and N2", var: "x" }; }
+$fn: x_573_f() -> FftText { $ret FftText { kind: 7, text: "Strided access", var: "x" }; }
+$fn: x_575_f() -> FftText { $ret FftText { kind: 7, text: "Six-step verification", var: "x" }; }
+$fn: x_576_f() -> FftText { $ret FftText { kind: 7, text: "Number of transposes", var: "x" }; }
+$fn: x_577_f() -> FftText { $ret FftText { kind: 7, text: "Distributed form", var: "x" }; }
+$fn: x_578_f() -> FftText { $ret FftText { kind: 7, text: "Twiddle matrix", var: "x" }; }
+$fn: x_580_f() -> FftText { $ret FftText { kind: 7, text: "Recursive decomposition", var: "x" }; }
+$fn: x_581_f() -> FftText { $ret FftText { kind: 7, text: "Practical hybrid", var: "x" }; }
+$fn: x_582_f() -> FftText { $ret FftText { kind: 7, text: "Miss recurrence", var: "x" }; }
+$fn: x_585_f() -> FftText { $ret FftText { kind: 7, text: "Cooley-Tukey worst case", var: "x" }; }
+$fn: x_586_f() -> FftText { $ret FftText { kind: 7, text: "Naive DFT worst case", var: "x" }; }
+$fn: x_587_f() -> FftText { $ret FftText { kind: 7, text: "rms errors", var: "x" }; }
+$fn: x_588_f() -> FftText { $ret FftText { kind: 7, text: "Higham style bound", var: "x" }; }
+$fn: x_589_f() -> FftText { $ret FftText { kind: 7, text: "Backward stability", var: "x" }; }
+$fn: x_590_f() -> FftText { $ret FftText { kind: 7, text: "Twiddle sensitivity", var: "x" }; }
+$fn: x_591_f() -> FftText { $ret FftText { kind: 7, text: "Less stable algorithms", var: "x" }; }
+$fn: x_592_f() -> FftText { $ret FftText { kind: 7, text: "Fixed point", var: "x" }; }
+$fn: x_593_f() -> FftText { $ret FftText { kind: 7, text: "Verification of an implementation", var: "x" }; }
+$fn: x_594_f() -> FftText { $ret FftText { kind: 7, text: "Stage l2 gain", var: "x" }; }
+$fn: x_595_f() -> FftText { $ret FftText { kind: 7, text: "Stage max gain", var: "x" }; }
+$fn: x_596_f() -> FftText { $ret FftText { kind: 7, text: "Scaling by 1/2 per stage", var: "x" }; }
+$fn: x_597_f() -> FftText { $ret FftText { kind: 7, text: "Scaling by 1/sqrt(2) per stage", var: "x" }; }
+$fn: x_599_f() -> FftText { $ret FftText { kind: 7, text: "N = 64", var: "x" }; }
+$fn: x_600_f() -> FftText { $ret FftText { kind: 7, text: "N = 256", var: "x" }; }
+$fn: x_601_f() -> FftText { $ret FftText { kind: 7, text: "N = 1024", var: "x" }; }
+$fn: x_602_f() -> FftText { $ret FftText { kind: 7, text: "N = 4096", var: "x" }; }
+$fn: x_603_f() -> FftText { $ret FftText { kind: 7, text: "N = 8192", var: "x" }; }
+$fn: x_604_f() -> FftText { $ret FftText { kind: 7, text: "Growth summary", var: "x" }; }
+$fn: x_611_f() -> FftText { $ret FftText { kind: 7, text: "Direct DFT binary64", var: "x" }; }
+$fn: x_612_f() -> FftText { $ret FftText { kind: 7, text: "FFT versus direct at N = 1024", var: "x" }; }
+$fn: x_613_f() -> FftText { $ret FftText { kind: 7, text: "Binary32 FFT", var: "x" }; }
+$fn: x_615_f() -> FftText { $ret FftText { kind: 7, text: "Rader, Good-Thomas", var: "x" }; }
+$fn: x_617_f() -> FftText { $ret FftText { kind: 7, text: "Summation order", var: "x" }; }
+$fn: x_618_f() -> FftText { $ret FftText { kind: 7, text: "Error of Parseval check", var: "x" }; }
+$fn: x_619_f() -> FftText { $ret FftText { kind: 7, text: "Condition number", var: "x" }; }
+$fn: x_621_f() -> FftText { $ret FftText { kind: 7, text: "Local and remote stages", var: "x" }; }
+$fn: x_622_f() -> FftText { $ret FftText { kind: 7, text: "Words exchanged", var: "x" }; }
+$fn: x_625_f() -> FftText { $ret FftText { kind: 7, text: "Hypercube mapping", var: "x" }; }
+$fn: x_629_f() -> FftText { $ret FftText { kind: 7, text: "Compared with binary exchange", var: "x" }; }
+$fn: x_632_f() -> FftText { $ret FftText { kind: 7, text: "Condition for one remap", var: "x" }; }
+$fn: x_633_f() -> FftText { $ret FftText { kind: 7, text: "Remap volume", var: "x" }; }
+$fn: x_634_f() -> FftText { $ret FftText { kind: 7, text: "LogP analysis", var: "x" }; }
+$fn: x_635_f() -> FftText { $ret FftText { kind: 7, text: "Bit-reversal location", var: "x" }; }
+$fn: x_636_f() -> FftText { $ret FftText { kind: 7, text: "Pencil decomposition", var: "x" }; }
+$fn: x_638_f() -> FftText { $ret FftText { kind: 7, text: "Complex multiply with FMA", var: "x" }; }
+$fn: x_639_f() -> FftText { $ret FftText { kind: 7, text: "Twiddle layout", var: "x" }; }
+$fn: x_640_f() -> FftText { $ret FftText { kind: 7, text: "Multiplication by -i", var: "x" }; }
+$fn: x_641_f() -> FftText { $ret FftText { kind: 7, text: "Butterfly width", var: "x" }; }
+$fn: x_642_f() -> FftText { $ret FftText { kind: 7, text: "Batched transforms", var: "x" }; }
+$fn: x_645_f() -> FftText { $ret FftText { kind: 7, text: "Global memory passes", var: "x" }; }
+$fn: x_647_f() -> FftText { $ret FftText { kind: 7, text: "Bank conflicts", var: "x" }; }
+$fn: x_649_f() -> FftText { $ret FftText { kind: 7, text: "Single precision", var: "x" }; }
+$fn: x_650_f() -> FftText { $ret FftText { kind: 7, text: "Pipelined structure", var: "x" }; }
+$fn: x_655_f() -> FftText { $ret FftText { kind: 7, text: "Hardware metric", var: "x" }; }
+$fn: x_656_f() -> FftText { $ret FftText { kind: 7, text: "Fixed-point word growth", var: "x" }; }
+$fn: x_657_f() -> FftText { $ret FftText { kind: 7, text: "Bit-reversal in hardware", var: "x" }; }
+$fn: x_658_f() -> FftText { $ret FftText { kind: 7, text: "Input pruning", var: "x" }; }
+$fn: x_659_f() -> FftText { $ret FftText { kind: 7, text: "Output pruning", var: "x" }; }
+$fn: x_661_f() -> FftText { $ret FftText { kind: 7, text: "Measured saving", var: "x" }; }
+$fn: x_665_f() -> FftText { $ret FftText { kind: 7, text: "Output pruning (contiguous band, exact)", var: "x" }; }
+$fn: x_666_f() -> FftText { $ret FftText { kind: 7, text: "Cost of the band", var: "x" }; }
+$fn: x_667_f() -> FftText { $ret FftText { kind: 7, text: "General band", var: "x" }; }
+$fn: x_668_f() -> FftText { $ret FftText { kind: 7, text: "Subsampled outputs by folding", var: "x" }; }
+$fn: x_669_f() -> FftText { $ret FftText { kind: 7, text: "Aliasing formula", var: "x" }; }
+$fn: x_670_f() -> FftText { $ret FftText { kind: 7, text: "Both prunings", var: "x" }; }
+$fn: x_671_f() -> FftText { $ret FftText { kind: 7, text: "Zoom transform", var: "x" }; }
+$fn: x_672_f() -> FftText { $ret FftText { kind: 7, text: "Goertzel recurrence", var: "x" }; }
+$fn: x_673_f() -> FftText { $ret FftText { kind: 7, text: "Goertzel cost per bin", var: "x" }; }
+$fn: x_674_f() -> FftText { $ret FftText { kind: 7, text: "Goertzel versus FFT", var: "x" }; }
+$fn: x_675_f() -> FftText { $ret FftText { kind: 7, text: "Goertzel use", var: "x" }; }
+$fn: x_676_f() -> FftText { $ret FftText { kind: 7, text: "Sliding DFT", var: "x" }; }
+$fn: x_677_f() -> FftText { $ret FftText { kind: 7, text: "Sparse DFT", var: "x" }; }
+$fn: x_678_f() -> FftText { $ret FftText { kind: 7, text: "Approximate sparsity", var: "x" }; }
+$fn: x_682_f() -> FftText { $ret FftText { kind: 7, text: "Lower bound", var: "x" }; }
+$fn: x_684_f() -> FftText { $ret FftText { kind: 7, text: "Aliasing into buckets", var: "x" }; }
+$fn: x_685_f() -> FftText { $ret FftText { kind: 7, text: "One-sparse bucket", var: "x" }; }
+$fn: x_686_f() -> FftText { $ret FftText { kind: 7, text: "Two-sample recovery", var: "x" }; }
+$fn: x_687_f() -> FftText { $ret FftText { kind: 7, text: "Toy k-sparse recovery", var: "x" }; }
+$fn: x_689_f() -> FftText { $ret FftText { kind: 7, text: "Type 1 (nonuniform to uniform)", var: "x" }; }
+$fn: x_690_f() -> FftText { $ret FftText { kind: 7, text: "Type 2 (uniform to nonuniform)", var: "x" }; }
+$fn: x_691_f() -> FftText { $ret FftText { kind: 7, text: "Type 3 (nonuniform to nonuniform)", var: "x" }; }
+$fn: x_693_f() -> FftText { $ret FftText { kind: 7, text: "Reduction to the DFT", var: "x" }; }
+$fn: x_694_f() -> FftText { $ret FftText { kind: 7, text: "Direct cost", var: "x" }; }
+$fn: x_695_f() -> FftText { $ret FftText { kind: 7, text: "Fast cost", var: "x" }; }
+$fn: x_696_f() -> FftText { $ret FftText { kind: 7, text: "Type 3 cost", var: "x" }; }
+$fn: x_697_f() -> FftText { $ret FftText { kind: 7, text: "Step 1 spreading", var: "x" }; }
+$fn: x_698_f() -> FftText { $ret FftText { kind: 7, text: "Step 2 FFT", var: "x" }; }
+$fn: x_699_f() -> FftText { $ret FftText { kind: 7, text: "Step 3 deconvolution", var: "x" }; }
+$fn: x_700_f() -> FftText { $ret FftText { kind: 7, text: "Type 2 algorithm", var: "x" }; }
+$fn: x_701_f() -> FftText { $ret FftText { kind: 7, text: "Matrix factorisation", var: "x" }; }
+$fn: x_703_f() -> FftText { $ret FftText { kind: 7, text: "Gaussian parameter used here", var: "x" }; }
+$fn: x_704_f() -> FftText { $ret FftText { kind: 7, text: "sigma = 2, m = 2 (width 5)", var: "x" }; }
+$fn: x_705_f() -> FftText { $ret FftText { kind: 7, text: "sigma = 2, m = 4 (width 9)", var: "x" }; }
+$fn: x_706_f() -> FftText { $ret FftText { kind: 7, text: "sigma = 2, m = 6 (width 13)", var: "x" }; }
+$fn: x_707_f() -> FftText { $ret FftText { kind: 7, text: "sigma = 2, m = 8 (width 17)", var: "x" }; }
+$fn: x_708_f() -> FftText { $ret FftText { kind: 7, text: "sigma = 2, m = 10 (width 21)", var: "x" }; }
+$fn: x_709_f() -> FftText { $ret FftText { kind: 7, text: "sigma = 2, m = 12 (width 25)", var: "x" }; }
+$fn: x_710_f() -> FftText { $ret FftText { kind: 7, text: "sigma = 1.5, m = 4", var: "x" }; }
+$fn: x_711_f() -> FftText { $ret FftText { kind: 7, text: "sigma = 1.5, m = 8", var: "x" }; }
+$fn: x_712_f() -> FftText { $ret FftText { kind: 7, text: "sigma = 1.5, m = 12", var: "x" }; }
+$fn: x_713_f() -> FftText { $ret FftText { kind: 7, text: "sigma = 1.25, m = 4", var: "x" }; }
+$fn: x_714_f() -> FftText { $ret FftText { kind: 7, text: "sigma = 1.25, m = 8", var: "x" }; }
+$fn: x_715_f() -> FftText { $ret FftText { kind: 7, text: "sigma = 1.25, m = 12", var: "x" }; }
+$fn: x_716_f() -> FftText { $ret FftText { kind: 7, text: "m = 4", var: "x" }; }
+$fn: x_717_f() -> FftText { $ret FftText { kind: 7, text: "m = 8", var: "x" }; }
+$fn: x_718_f() -> FftText { $ret FftText { kind: 7, text: "m = 12", var: "x" }; }
+$fn: x_719_f() -> FftText { $ret FftText { kind: 7, text: "Reading of the tables", var: "x" }; }
+$fn: x_720_f() -> FftText { $ret FftText { kind: 7, text: "Cost accuracy trade-off", var: "x" }; }
+$fn: x_723_f() -> FftText { $ret FftText { kind: 7, text: "Exponential of semicircle", var: "x" }; }
+$fn: x_724_f() -> FftText { $ret FftText { kind: 7, text: "Min-max interpolation", var: "x" }; }
+$fn: x_725_f() -> FftText { $ret FftText { kind: 7, text: "B-spline and sinc-power windows", var: "x" }; }
+$fn: x_726_f() -> FftText { $ret FftText { kind: 7, text: "Compact support", var: "x" }; }
+$fn: x_727_f() -> FftText { $ret FftText { kind: 7, text: "Normal operator", var: "x" }; }
+$fn: x_728_f() -> FftText { $ret FftText { kind: 7, text: "Density compensation", var: "x" }; }
+$fn: x_729_f() -> FftText { $ret FftText { kind: 7, text: "Conjugate gradients", var: "x" }; }
+$fn: x_730_f() -> FftText { $ret FftText { kind: 7, text: "Large sieve bound", var: "x" }; }
+$fn: x_732_f() -> FftText { $ret FftText { kind: 7, text: "Toeplitz embedding size", var: "x" }; }
+$fn: x_734_f() -> FftText { $ret FftText { kind: 7, text: "Convolution theorem algorithm", var: "x" }; }
+$fn: x_735_f() -> FftText { $ret FftText { kind: 7, text: "Linear convolution", var: "x" }; }
+$fn: x_736_f() -> FftText { $ret FftText { kind: 7, text: "Aliasing when M is too small", var: "x" }; }
+$fn: x_738_f() -> FftText { $ret FftText { kind: 7, text: "Real inputs", var: "x" }; }
+$fn: x_739_f() -> FftText { $ret FftText { kind: 7, text: "Overlap-add and overlap-save", var: "x" }; }
+$fn: x_740_f() -> FftText { $ret FftText { kind: 7, text: "Crossover with direct methods", var: "x" }; }
+$fn: x_741_f() -> FftText { $ret FftText { kind: 7, text: "Negacyclic convolution", var: "x" }; }
+$fn: x_742_f() -> FftText { $ret FftText { kind: 7, text: "Why the twist works", var: "x" }; }
+$fn: x_743_f() -> FftText { $ret FftText { kind: 7, text: "Cyclic with other moduli", var: "x" }; }
+$fn: x_744_f() -> FftText { $ret FftText { kind: 7, text: "Circulant matrices", var: "x" }; }
+$fn: x_745_f() -> FftText { $ret FftText { kind: 7, text: "Circular cross-correlation", var: "x" }; }
+$fn: x_747_f() -> FftText { $ret FftText { kind: 7, text: "Sliding dot product", var: "x" }; }
+$fn: x_748_f() -> FftText { $ret FftText { kind: 7, text: "Pattern matching with wildcards", var: "x" }; }
+$fn: x_749_f() -> FftText { $ret FftText { kind: 7, text: "Cross-correlation lag peak", var: "x" }; }
+$fn: x_750_f() -> FftText { $ret FftText { kind: 7, text: "Evaluation and interpolation", var: "x" }; }
+$fn: x_751_f() -> FftText { $ret FftText { kind: 7, text: "Product by FFT", var: "x" }; }
+$fn: x_753_f() -> FftText { $ret FftText { kind: 7, text: "Binomial convolution", var: "x" }; }
+$fn: x_754_f() -> FftText { $ret FftText { kind: 7, text: "Multipoint evaluation on a geometric progression", var: "x" }; }
+$fn: x_755_f() -> FftText { $ret FftText { kind: 7, text: "Kronecker and limb method", var: "x" }; }
+$fn: x_756_f() -> FftText { $ret FftText { kind: 7, text: "Coefficient size", var: "x" }; }
+$fn: x_757_f() -> FftText { $ret FftText { kind: 7, text: "Safety rule", var: "x" }; }
+$fn: x_758_f() -> FftText { $ret FftText { kind: 7, text: "Measured deviation, base 2**8", var: "x" }; }
+$fn: x_759_f() -> FftText { $ret FftText { kind: 7, text: "Measured deviation, base 2**12", var: "x" }; }
+$fn: x_760_f() -> FftText { $ret FftText { kind: 7, text: "Measured deviation, base 2**16", var: "x" }; }
+$fn: x_761_f() -> FftText { $ret FftText { kind: 7, text: "Measured deviation, base 2**20", var: "x" }; }
+$fn: x_762_f() -> FftText { $ret FftText { kind: 7, text: "Measured deviation, base 2**24", var: "x" }; }
+$fn: x_763_f() -> FftText { $ret FftText { kind: 7, text: "Balanced representation", var: "x" }; }
+$fn: x_764_f() -> FftText { $ret FftText { kind: 7, text: "Complexity history", var: "x" }; }
+$fn: x_765_f() -> FftText { $ret FftText { kind: 7, text: "Number theoretic alternative", var: "x" }; }
+$fn: x_766_f() -> FftText { $ret FftText { kind: 7, text: "Verified small products", var: "x" }; }
+$fn: x_767_f() -> FftText { $ret FftText { kind: 7, text: "Toeplitz product", var: "x" }; }
+$fn: x_769_f() -> FftText { $ret FftText { kind: 7, text: "Hankel product", var: "x" }; }
+$fn: x_770_f() -> FftText { $ret FftText { kind: 7, text: "Toeplitz solves", var: "x" }; }
+$fn: x_771_f() -> FftText { $ret FftText { kind: 7, text: "Spectral derivative", var: "x" }; }
+$fn: x_772_f() -> FftText { $ret FftText { kind: 7, text: "Fractional shift", var: "x" }; }
+$fn: x_773_f() -> FftText { $ret FftText { kind: 7, text: "Spectral interpolation", var: "x" }; }
+$fn: x_774_f() -> FftText { $ret FftText { kind: 7, text: "Poisson solver", var: "x" }; }
+$fn: x_775_f() -> FftText { $ret FftText { kind: 7, text: "Analytic signal", var: "x" }; }
+$fn: x_776_f() -> FftText { $ret FftText { kind: 7, text: "Spectral accuracy", var: "x" }; }
+$fn: x_777_f() -> FftText { $ret FftText { kind: 7, text: "Best case", var: "x" }; }
+$fn: x_778_f() -> FftText { $ret FftText { kind: 7, text: "Odd powers of two", var: "x" }; }
+$fn: x_779_f() -> FftText { $ret FftText { kind: 7, text: "Powers of three", var: "x" }; }
+$fn: x_780_f() -> FftText { $ret FftText { kind: 7, text: "Powers of five", var: "x" }; }
+$fn: x_781_f() -> FftText { $ret FftText { kind: 7, text: "Even composites", var: "x" }; }
+$fn: x_782_f() -> FftText { $ret FftText { kind: 7, text: "Products of small primes", var: "x" }; }
+$fn: x_783_f() -> FftText { $ret FftText { kind: 7, text: "Total operation ratio", var: "x" }; }
+$fn: x_784_f() -> FftText { $ret FftText { kind: 7, text: "Prime N", var: "x" }; }
+$fn: x_785_f() -> FftText { $ret FftText { kind: 7, text: "Primes with N - 1 a power of two", var: "x" }; }
+$fn: x_786_f() -> FftText { $ret FftText { kind: 7, text: "Mersenne primes", var: "x" }; }
+$fn: x_787_f() -> FftText { $ret FftText { kind: 7, text: "Prime plus structure", var: "x" }; }
+$fn: x_788_f() -> FftText { $ret FftText { kind: 7, text: "Model crossovers", var: "x" }; }
+$fn: x_789_f() -> FftText { $ret FftText { kind: 7, text: "Rader at small primes", var: "x" }; }
+$fn: x_790_f() -> FftText { $ret FftText { kind: 7, text: "Pad to a fast size", var: "x" }; }
+$fn: x_791_f() -> FftText { $ret FftText { kind: 7, text: "Padding percentage", var: "x" }; }
+$fn: x_792_f() -> FftText { $ret FftText { kind: 7, text: "Broadcast and radio", var: "x" }; }
+$fn: x_793_f() -> FftText { $ret FftText { kind: 7, text: "Audio and signal processing", var: "x" }; }
+$fn: x_794_f() -> FftText { $ret FftText { kind: 7, text: "Image and volume data", var: "x" }; }
+$fn: x_796_f() -> FftText { $ret FftText { kind: 7, text: "2-point DFT", var: "x" }; }
+$fn: x_797_f() -> FftText { $ret FftText { kind: 7, text: "4-point DFT", var: "x" }; }
+$fn: x_798_f() -> FftText { $ret FftText { kind: 7, text: "4-point count", var: "x" }; }
+$fn: x_799_f() -> FftText { $ret FftText { kind: 7, text: "3-point DFT", var: "x" }; }
+$fn: x_800_f() -> FftText { $ret FftText { kind: 7, text: "3-point count", var: "x" }; }
+$fn: x_801_f() -> FftText { $ret FftText { kind: 7, text: "Good-Thomas 6 = 2*3", var: "x" }; }
+$fn: x_802_f() -> FftText { $ret FftText { kind: 7, text: "Cooley-Tukey 3 x 2", var: "x" }; }
+$fn: x_803_f() -> FftText { $ret FftText { kind: 7, text: "Radix-2 8-point", var: "x" }; }
+$fn: x_804_f() -> FftText { $ret FftText { kind: 7, text: "8-point twiddles", var: "x" }; }
+$fn: x_805_f() -> FftText { $ret FftText { kind: 7, text: "N = 5, 7, 9, 16", var: "x" }; }
+$fn: x_806_f() -> FftText { $ret FftText { kind: 7, text: "Codelet sizes", var: "x" }; }
+$fn: x_807_f() -> FftText { $ret FftText { kind: 7, text: "Hard-coded twiddles", var: "x" }; }
+$fn: x_808_f() -> FftText { $ret FftText { kind: 7, text: "No FFT library installed", var: "x" }; }
+$fn: x_809_f() -> FftText { $ret FftText { kind: 7, text: "Conventions of the verified implementations", var: "x" }; }
+$fn: x_810_f() -> FftText { $ret FftText { kind: 7, text: "Verification tolerance", var: "x" }; }
+$fn: x_811_f() -> FftText { $ret FftText { kind: 7, text: "Counting instrumentation", var: "x" }; }
+$fn: x_812_f() -> FftText { $ret FftText { kind: 7, text: "sizes <= 2**10 = 1024", var: "x" }; }
+$fn: x_813_f() -> FftText { $ret FftText { kind: 7, text: "sizes <= 2**16 = 65536", var: "x" }; }
+$fn: x_814_f() -> FftText { $ret FftText { kind: 7, text: "sizes <= 2**20 = 1048576", var: "x" }; }
+$fn: x_815_f() -> FftText { $ret FftText { kind: 7, text: "sizes <= 2**24 = 16777216", var: "x" }; }
+$fn: x_819_f() -> FftText { $ret FftText { kind: 7, text: "N = 10007", var: "x" }; }
+$fn: x_820_f() -> FftText { $ret FftText { kind: 7, text: "N = 65537", var: "x" }; }
+$fn: x_822_f() -> FftText { $ret FftText { kind: 7, text: "N = 1000003", var: "x" }; }
+$fn: x_823_f() -> FftText { $ret FftText { kind: 7, text: "window 1000..1100", var: "x" }; }
+$fn: x_824_f() -> FftText { $ret FftText { kind: 7, text: "Bluestein against the direct DFT (all N)", var: "x" }; }
+$fn: x_825_f() -> FftText { $ret FftText { kind: 7, text: "Rader with zero padding against the direct DFT (primes)", var: "x" }; }
+$fn: x_828_f() -> FftText { $ret FftText { kind: 7, text: "Single complex tone", var: "x" }; }
+$fn: x_829_f() -> FftText { $ret FftText { kind: 7, text: "Shift theorem test", var: "x" }; }
+$fn: x_830_f() -> FftText { $ret FftText { kind: 7, text: "Linearity test", var: "x" }; }
+$fn: x_831_f() -> FftText { $ret FftText { kind: 7, text: "Parseval test", var: "x" }; }
+$fn: x_832_f() -> FftText { $ret FftText { kind: 7, text: "Hermitian test", var: "x" }; }
+$fn: x_833_f() -> FftText { $ret FftText { kind: 7, text: "Ergun checker", var: "x" }; }
+$fn: x_834_f() -> FftText { $ret FftText { kind: 7, text: "Cross-algorithm test", var: "x" }; }
+$fn: x_835_f() -> FftText { $ret FftText { kind: 7, text: "Round-trip test", var: "x" }; }
+$fn: x_836_f() -> FftText { $ret FftText { kind: 7, text: "Odd-size coverage", var: "x" }; }
+$fn: x_837_f() -> FftText { $ret FftText { kind: 7, text: "Natural order", var: "x" }; }
+$fn: x_838_f() -> FftText { $ret FftText { kind: 7, text: "Even N Nyquist bin", var: "x" }; }
+$fn: x_839_f() -> FftText { $ret FftText { kind: 7, text: "Zero-centred order, N even", var: "x" }; }
+$fn: x_840_f() -> FftText { $ret FftText { kind: 7, text: "Zero-centred order, N odd", var: "x" }; }
+$fn: x_841_f() -> FftText { $ret FftText { kind: 7, text: "fftshift not an involution for odd N", var: "x" }; }
+$fn: x_842_f() -> FftText { $ret FftText { kind: 7, text: "Shifting by a centred origin", var: "x" }; }
+$fn: x_843_f() -> FftText { $ret FftText { kind: 7, text: "Interleaved complex", var: "x" }; }
+$fn: x_844_f() -> FftText { $ret FftText { kind: 7, text: "Split complex", var: "x" }; }
+$fn: x_845_f() -> FftText { $ret FftText { kind: 7, text: "Bit-reversed output", var: "x" }; }
+$fn: x_846_f() -> FftText { $ret FftText { kind: 7, text: "Digit-reversed output", var: "x" }; }
+$fn: x_847_f() -> FftText { $ret FftText { kind: 7, text: "Half-complex real output", var: "x" }; }
+$fn: x_850_f() -> FftText { $ret FftText { kind: 7, text: "N = 65536", var: "x" }; }
+$fn: x_851_f() -> FftText { $ret FftText { kind: 7, text: "N = 2**20", var: "x" }; }
+$fn: x_852_f() -> FftText { $ret FftText { kind: 7, text: "Asymptotic ratio", var: "x" }; }
+$fn: x_856_f() -> FftText { $ret FftText { kind: 7, text: "Radix-8 and radix-16", var: "x" }; }
+$fn: x_858_f() -> FftText { $ret FftText { kind: 7, text: "Conjugate-pair split-radix", var: "x" }; }
+$fn: x_859_f() -> FftText { $ret FftText { kind: 7, text: "Modified split-radix (scaled twiddles)", var: "x" }; }
+$fn: x_860_f() -> FftText { $ret FftText { kind: 7, text: "Stockham autosort", var: "x" }; }
+$fn: x_861_f() -> FftText { $ret FftText { kind: 7, text: "Singleton mixed radix", var: "x" }; }
+$fn: x_862_f() -> FftText { $ret FftText { kind: 7, text: "Mixed-radix Cooley-Tukey", var: "x" }; }
+$fn: x_863_f() -> FftText { $ret FftText { kind: 7, text: "Good-Thomas prime factor", var: "x" }; }
+$fn: x_868_f() -> FftText { $ret FftText { kind: 7, text: "Real-input FFT (half-length packing)", var: "x" }; }
+$fn: x_869_f() -> FftText { $ret FftText { kind: 7, text: "Four-step and six-step", var: "x" }; }
+$fn: x_870_f() -> FftText { $ret FftText { kind: 7, text: "Cache-oblivious recursion", var: "x" }; }
+$fn: x_873_f() -> FftText { $ret FftText { kind: 7, text: "Pruned and transform-decomposed FFT", var: "x" }; }
+$fn: x_874_f() -> FftText { $ret FftText { kind: 7, text: "Sparse FFT", var: "x" }; }
+$fn: x_876_f() -> FftText { $ret FftText { kind: 7, text: "Upper bound", var: "x" }; }
+$fn: x_878_f() -> FftText { $ret FftText { kind: 7, text: "Exact constants", var: "x" }; }
+$fn: x_881_f() -> FftText { $ret FftText { kind: 7, text: "Arithmetic versus data movement", var: "x" }; }
+$fn: x_883_f() -> FftText { $ret FftText { kind: 7, text: "about 1805", var: "x" }; }
+$fn: x_894_f() -> FftText { $ret FftText { kind: 7, text: "1976 to 1978", var: "x" }; }
+
+$export: $all;

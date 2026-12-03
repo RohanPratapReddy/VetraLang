@@ -1,0 +1,46 @@
+$lang: 6;
+# shadow (math/algebra/solve)
+$import: ../../../core/vpi;
+$import: ../../../../../lookups/math/math/algebra/solve/vpi;
+
+$struct: SolveShadowTree {
+    $list[ShadowNode] nodes;
+    MemoCache memo;
+}
+
+$impl: SolveShadowTree {
+    $fn: new() -> SolveShadowTree {
+        $var: $list[ShadowNode] ns <- [];
+        $ret SolveShadowTree { nodes: ns, memo: MemoCache::new(64) };
+    }
+
+    $mtd: add_node(ast_id: uint32, parent_id: uint32, expr: str) -> uint64 {
+        $var: str norm <- eng_norm_expr(expr);
+        $var: uint64 h <- eng_hash64(norm, EK_SEED);
+        $var: uint32 encoded <- lk_find_expr(norm);
+        $var: bool is_expr <- (encoded & 2147483648) != 0;
+        $var: uint32 row <- encoded & 2147483647;
+        $var: uint64 idx <- $cslf.nodes.len();
+        $cslf.nodes.push(ShadowNode {
+            ast_id: ast_id,
+            parent_id: parent_id,
+            head_hash: h,
+            matched_row: row,
+            is_expr_sheet: is_expr,
+            cost_class: 1,
+            status: 0
+        });
+        $ret idx;
+    }
+
+    $mtd: subtree_range(tree_node_id: uint64) -> Interval1D {
+        $var: Interval1D iv <- interval_all();
+        iv.lo <- lk_tree_lo(tree_node_id) as float64;
+        iv.hi <- lk_tree_hi(tree_node_id) as float64;
+        iv.lo_closed <- true;
+        iv.hi_closed <- false;
+        $ret iv;
+    }
+}
+
+$export: $all;

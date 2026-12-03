@@ -1,0 +1,417 @@
+$lang: 6;
+# ============================================================================
+# Real elementary and special functions, written in the language itself.
+# ============================================================================
+
+$const: float64 R_PI          <- 3.141592653589793;
+$const: float64 R_TAU         <- 6.283185307179586;
+$const: float64 R_HALF_PI     <- 1.5707963267948966;
+$const: float64 R_E           <- 2.718281828459045;
+$const: float64 R_LN_TWO      <- 0.6931471805599453;
+$const: float64 R_LN_TEN      <- 2.302585092994046;
+$const: float64 R_SQRT_TWO    <- 1.4142135623730951;
+$const: float64 R_SQRT_PI     <- 1.772453850905516;
+$const: float64 R_EULER_GAMMA <- 0.5772156649015329;
+$const: float64 R_EPS         <- 2.220446049250313e-16;
+$const: float64 R_HUGE        <- 1.7976931348623157e308;
+
+# Shared failure kinds of the math packages.
+$enum: MathError { Domain, Shape, Singular, NoConverge, Overflow, Unsupported, Empty, Parse }
+
+$fn: r_inf() -> float64 { $var: float64 z <- 0.0; $ret 1.0 / z; }
+$fn: r_nan() -> float64 { $var: float64 z <- 0.0; $ret z / z; }
+$fn: r_is_nan(x: float64) -> bool { $ret x != x; }
+$fn: r_is_finite(x: float64) -> bool { $ret x == x && x <= R_HUGE && x >= -R_HUGE; }
+$fn: r_abs(x: float64) -> float64 { $if (x < 0.0) { $ret -x; } $ret x; }
+$fn: r_max(a: float64, b: float64) -> float64 { $if (a > b) { $ret a; } $ret b; }
+$fn: r_min(a: float64, b: float64) -> float64 { $if (a < b) { $ret a; } $ret b; }
+$fn: r_sign(x: float64) -> float64 { $if (x > 0.0) { $ret 1.0; } $if (x < 0.0) { $ret -1.0; } $ret 0.0; }
+$fn: r_close(a: float64, b: float64, tol: float64) -> bool {
+    $var: float64 scale <- r_max(1.0, r_max(r_abs(a), r_abs(b)));
+    $ret r_abs(a - b) <= tol * scale;
+}
+$fn: r_sqrt(x: float64) -> float64 { $ret __fsqrt64__(x); }
+
+$fn: r_trunc(x: float64) -> float64 {
+    $if (!r_is_finite(x) || r_abs(x) >= 4503599627370496.0) { $ret x; }
+    $ret (x as int64) as float64;
+}
+$fn: r_floor(x: float64) -> float64 {
+    $var: float64 t <- r_trunc(x);
+    $if (t > x) { $ret t - 1.0; }
+    $ret t;
+}
+$fn: r_ceil(x: float64) -> float64 {
+    $var: float64 t <- r_trunc(x);
+    $if (t < x) { $ret t + 1.0; }
+    $ret t;
+}
+$fn: r_round(x: float64) -> float64 {
+    $if (x >= 0.0) { $ret r_floor(x + 0.5); }
+    $ret r_ceil(x - 0.5);
+}
+$fn: r_is_integer(x: float64) -> bool { $ret r_is_finite(x) && r_floor(x) == x; }
+
+# x times two to the power k, exact while the result stays normal
+$fn: r_scale_two(x: float64, k: int64) -> float64 {
+    $var: float64 v <- x;
+    $var: int64 n <- k;
+    $while (n > 1000) { v <- v * __bitcast_f64__((2023) <&s 52); n <- n - 1000; }
+    $while (n < -1000) { v <- v * __bitcast_f64__((23) <&s 52); n <- n + 1000; }
+    $ret v * __bitcast_f64__((n + 1023) <&s 52);
+}
+# binary exponent e with x = m * 2^e and m in [1, 2); zero for a zero argument
+$fn: r_exponent_of(x: float64) -> int64 {
+    $if (x == 0.0 || !r_is_finite(x)) { $ret 0; }
+    $var: int64 bits <- __bitcast_i64__(x);
+    $var: int64 e <- (bits >&s 52) & 2047;
+    $if (e == 0) {
+        $var: int64 sub <- __bitcast_i64__(x * 18014398509481984.0);
+        $ret ((sub >&s 52) & 2047) - 1023 - 54;
+    }
+    $ret e - 1023;
+}
+
+$fn: r_exp(x: float64) -> float64 {
+    $if (r_is_nan(x)) { $ret x; }
+    $if (x > 709.782712893384) { $ret r_inf(); }
+    $if (x < -745.1332191019412) { $ret 0.0; }
+    $var: float64 kf <- r_round(x / R_LN_TWO);
+    $var: float64 r <- (x - kf * 0.6931471803691238) - kf * 1.9082149292705877e-10;
+    $var: float64 sum <- 1.0;
+    $var: float64 term <- 1.0;
+    $var: int64 i <- 1;
+    $while (i <= 18) {
+        term <- term * r / (i as float64);
+        sum <- sum + term;
+        i <- i + 1;
+    }
+    $ret r_scale_two(sum, kf as int64);
+}
+
+$fn: r_ln(x: float64) -> float64 {
+    $if (r_is_nan(x) || x < 0.0) { $ret r_nan(); }
+    $if (x == 0.0) { $ret -r_inf(); }
+    $if (!r_is_finite(x)) { $ret x; }
+    $var: int64 e <- r_exponent_of(x);
+    $var: float64 m <- r_scale_two(x, -e);
+    $if (m > R_SQRT_TWO) { m <- m * 0.5; e <- e + 1; }
+    $var: float64 t <- (m - 1.0) / (m + 1.0);
+    $var: float64 t_sq <- t * t;
+    $var: float64 term <- t;
+    $var: float64 sum <- 0.0;
+    $var: int64 n <- 1;
+    $while (n <= 25) {
+        sum <- sum + term / (n as float64);
+        term <- term * t_sq;
+        n <- n + 2;
+    }
+    $var: float64 ef <- e as float64;
+    $ret ef * 0.6931471803691238 + (2.0 * sum + ef * 1.9082149292705877e-10);
+}
+$fn: r_ln_one_plus(x: float64) -> float64 {
+    $if (r_abs(x) > 0.25) { $ret r_ln(1.0 + x); }
+    $var: float64 t <- x / (2.0 + x);
+    $var: float64 t_sq <- t * t;
+    $var: float64 term <- t;
+    $var: float64 sum <- 0.0;
+    $var: int64 n <- 1;
+    $while (n <= 21) { sum <- sum + term / (n as float64); term <- term * t_sq; n <- n + 2; }
+    $ret 2.0 * sum;
+}
+$fn: r_exp_minus_one(x: float64) -> float64 {
+    $if (r_abs(x) > 0.35) { $ret r_exp(x) - 1.0; }
+    $var: float64 sum <- 0.0;
+    $var: float64 term <- 1.0;
+    $var: int64 i <- 1;
+    $while (i <= 18) { term <- term * x / (i as float64); sum <- sum + term; i <- i + 1; }
+    $ret sum;
+}
+$fn: r_log_base(x: float64, base: float64) -> float64 { $ret r_ln(x) / r_ln(base); }
+
+$fn: r_pow_int(x: float64, n: int64) -> float64 {
+    $var: float64 base <- x;
+    $var: int64 k <- n;
+    $if (k < 0) { k <- -k; }
+    $var: float64 acc <- 1.0;
+    $while (k > 0) {
+        $if ((k & 1) == 1) { acc <- acc * base; }
+        base <- base * base;
+        k <- k >&s 1;
+    }
+    $if (n < 0) { $ret 1.0 / acc; }
+    $ret acc;
+}
+$fn: r_pow(x: float64, y: float64) -> float64 {
+    $if (y == 0.0) { $ret 1.0; }
+    $if (r_is_integer(y) && r_abs(y) <= 1024.0) { $ret r_pow_int(x, y as int64); }
+    $if (x == 0.0) { $if (y > 0.0) { $ret 0.0; } $ret r_inf(); }
+    $if (x < 0.0) {
+        $if (!r_is_integer(y)) { $ret r_nan(); }
+        $var: float64 mag <- r_exp(y * r_ln(-x));
+        $if (r_floor(y * 0.5) * 2.0 != y) { $ret -mag; }
+        $ret mag;
+    }
+    $ret r_exp(y * r_ln(x));
+}
+$fn: r_cbrt(x: float64) -> float64 {
+    $if (x == 0.0 || !r_is_finite(x)) { $ret x; }
+    $var: float64 g <- r_exp(r_ln(r_abs(x)) / 3.0);
+    g <- g - (g * g * g - r_abs(x)) / (3.0 * g * g);
+    $if (x < 0.0) { $ret -g; }
+    $ret g;
+}
+$fn: r_hypot(x: float64, y: float64) -> float64 {
+    $var: float64 a <- r_abs(x);
+    $var: float64 b <- r_abs(y);
+    $if (a < b) { $var: float64 t <- a; a <- b; b <- t; }
+    $if (a == 0.0) { $ret 0.0; }
+    $var: float64 q <- b / a;
+    $ret a * r_sqrt(1.0 + q * q);
+}
+
+# sine and cosine on the reduced interval [-pi/4, pi/4]
+$fn: _r_sin_kernel(x: float64) -> float64 {
+    $var: float64 sq <- x * x;
+    $var: float64 term <- x;
+    $var: float64 sum <- x;
+    $var: int64 k <- 1;
+    $while (k <= 9) { term <- -term * sq / (((2 * k) * (2 * k + 1)) as float64); sum <- sum + term; k <- k + 1; }
+    $ret sum;
+}
+$fn: _r_cos_kernel(x: float64) -> float64 {
+    $var: float64 sq <- x * x;
+    $var: float64 term <- 1.0;
+    $var: float64 sum <- 1.0;
+    $var: int64 k <- 1;
+    $while (k <= 10) { term <- -term * sq / (((2 * k - 1) * (2 * k)) as float64); sum <- sum + term; k <- k + 1; }
+    $ret sum;
+}
+# sine of x shifted by shift quarter turns
+$fn: _r_sin_shifted(x: float64, shift: int64) -> float64 {
+    $if (!r_is_finite(x)) { $ret r_nan(); }
+    $var: float64 q <- r_round(x / R_HALF_PI);
+    $var: float64 r <- ((x - q * 1.5707963267341256) - q * 6.077100506303966e-11) - q * 2.0222662487959506e-21;
+    $var: float64 four <- q - r_floor(q * 0.25) * 4.0;
+    $var: int64 quad <- ((four as int64) + shift) & 3;
+    $if (quad == 0) { $ret _r_sin_kernel(r); }
+    $if (quad == 1) { $ret _r_cos_kernel(r); }
+    $if (quad == 2) { $ret -_r_sin_kernel(r); }
+    $ret -_r_cos_kernel(r);
+}
+$fn: r_sin(x: float64) -> float64 { $ret _r_sin_shifted(x, 0); }
+$fn: r_cos(x: float64) -> float64 { $ret _r_sin_shifted(x, 1); }
+$fn: r_tan(x: float64) -> float64 { $ret r_sin(x) / r_cos(x); }
+
+$fn: r_atan(x: float64) -> float64 {
+    $if (r_is_nan(x)) { $ret x; }
+    $var: float64 a <- r_abs(x);
+    $var: bool flip <- a > 1.0;
+    $if (flip) { a <- 1.0 / a; }
+    $var: int64 halvings <- 0;
+    $while (halvings < 3) { a <- a / (1.0 + r_sqrt(1.0 + a * a)); halvings <- halvings + 1; }
+    $var: float64 sq <- a * a;
+    $var: float64 term <- a;
+    $var: float64 sum <- 0.0;
+    $var: int64 n <- 0;
+    $while (n <= 14) {
+        $if ((n & 1) == 0) { sum <- sum + term / ((2 * n + 1) as float64); }
+        $else { sum <- sum - term / ((2 * n + 1) as float64); }
+        term <- term * sq;
+        n <- n + 1;
+    }
+    $var: float64 res <- 8.0 * sum;
+    $if (flip) { res <- R_HALF_PI - res; }
+    $if (x < 0.0) { $ret -res; }
+    $ret res;
+}
+# angle of the point (x, y), in (-pi, pi]
+$fn: r_angle(y: float64, x: float64) -> float64 {
+    $if (x > 0.0) { $ret r_atan(y / x); }
+    $if (x < 0.0) { $if (y >= 0.0) { $ret r_atan(y / x) + R_PI; } $ret r_atan(y / x) - R_PI; }
+    $if (y > 0.0) { $ret R_HALF_PI; }
+    $if (y < 0.0) { $ret -R_HALF_PI; }
+    $ret 0.0;
+}
+$fn: r_asin(x: float64) -> float64 {
+    $if (r_abs(x) > 1.0) { $ret r_nan(); }
+    $ret r_angle(x, r_sqrt((1.0 - x) * (1.0 + x)));
+}
+$fn: r_acos(x: float64) -> float64 {
+    $if (r_abs(x) > 1.0) { $ret r_nan(); }
+    $ret r_angle(r_sqrt((1.0 - x) * (1.0 + x)), x);
+}
+$fn: r_sinh(x: float64) -> float64 {
+    $var: float64 u <- r_exp_minus_one(x);
+    $if (!r_is_finite(u)) { $ret u; }
+    $ret 0.5 * (u + u / (u + 1.0));
+}
+$fn: r_cosh(x: float64) -> float64 { $var: float64 u <- r_exp(r_abs(x)); $ret 0.5 * (u + 1.0 / u); }
+$fn: r_tanh(x: float64) -> float64 {
+    $if (x > 22.0) { $ret 1.0; }
+    $if (x < -22.0) { $ret -1.0; }
+    $var: float64 u <- r_exp_minus_one(2.0 * x);
+    $ret u / (u + 2.0);
+}
+$fn: r_asinh(x: float64) -> float64 {
+    $var: float64 a <- r_abs(x);
+    $var: float64 v <- r_ln_one_plus(a + a * a / (1.0 + r_sqrt(1.0 + a * a)));
+    $if (x < 0.0) { $ret -v; }
+    $ret v;
+}
+$fn: r_acosh(x: float64) -> float64 {
+    $if (x < 1.0) { $ret r_nan(); }
+    $ret r_ln(x + r_sqrt(x - 1.0) * r_sqrt(x + 1.0));
+}
+$fn: r_atanh(x: float64) -> float64 {
+    $if (r_abs(x) >= 1.0) { $if (x == 1.0) { $ret r_inf(); } $if (x == -1.0) { $ret -r_inf(); } $ret r_nan(); }
+    $ret 0.5 * r_ln_one_plus(2.0 * x / (1.0 - x));
+}
+
+# Lanczos approximation, g = 7
+$fn: _r_lanczos_sum(x: float64) -> float64 {
+    $var: float64 s <- 0.9999999999998099;
+    s <- s + 676.5203681218851 / (x + 1.0);
+    s <- s - 1259.1392167224028 / (x + 2.0);
+    s <- s + 771.3234287776531 / (x + 3.0);
+    s <- s - 176.6150291621406 / (x + 4.0);
+    s <- s + 12.507343278686905 / (x + 5.0);
+    s <- s - 0.13857109526572012 / (x + 6.0);
+    s <- s + 9.984369578019572e-6 / (x + 7.0);
+    s <- s + 1.5056327351493116e-7 / (x + 8.0);
+    $ret s;
+}
+$fn: r_gamma(x: float64) -> float64 {
+    $if (r_is_integer(x)) {
+        $if (x <= 0.0) { $ret r_nan(); }
+        $if (x <= 22.0) {
+            $var: float64 acc <- 1.0;
+            $var: float64 k <- 2.0;
+            $while (k < x) { acc <- acc * k; k <- k + 1.0; }
+            $ret acc;
+        }
+    }
+    $if (x < 0.5) { $ret R_PI / (r_sin(R_PI * x) * r_gamma(1.0 - x)); }
+    $if (x > 171.7) { $ret r_inf(); }
+    $var: float64 z <- x - 1.0;
+    $var: float64 t <- z + 7.5;
+    $var: float64 half <- r_pow(t, 0.5 * (z + 0.5));
+    $ret 2.5066282746310007 * half * (half * r_exp(-t)) * _r_lanczos_sum(z);
+}
+# natural logarithm of the absolute value of the gamma function
+$fn: r_ln_gamma(x: float64) -> float64 {
+    $if (r_is_integer(x) && x <= 0.0) { $ret r_inf(); }
+    $if (x < 0.5) { $ret r_ln(R_PI / r_abs(r_sin(R_PI * x))) - r_ln_gamma(1.0 - x); }
+    $var: float64 z <- x - 1.0;
+    $var: float64 t <- z + 7.5;
+    $ret 0.9189385332046727 + (z + 0.5) * r_ln(t) - t + r_ln(_r_lanczos_sum(z));
+}
+$fn: r_beta(a: float64, b: float64) -> float64 { $ret r_exp(r_ln_gamma(a) + r_ln_gamma(b) - r_ln_gamma(a + b)); }
+$fn: r_digamma(x: float64) -> float64 {
+    $if (r_is_integer(x) && x <= 0.0) { $ret r_nan(); }
+    $if (x < 0.0) { $ret r_digamma(1.0 - x) - R_PI / r_tan(R_PI * x); }
+    $var: float64 v <- x;
+    $var: float64 acc <- 0.0;
+    $while (v < 10.0) { acc <- acc - 1.0 / v; v <- v + 1.0; }
+    $var: float64 q <- 1.0 / (v * v);
+    $var: float64 tail <- q * (1.0 / 12.0 - q * (1.0 / 120.0 - q * (1.0 / 252.0 - q * (1.0 / 240.0 - q * (1.0 / 132.0)))));
+    $ret acc + r_ln(v) - 0.5 / v - tail;
+}
+
+# regularised lower incomplete gamma function
+$fn: r_gamma_lower_regular(a: float64, x: float64) -> float64 {
+    $if (a <= 0.0 || x < 0.0) { $ret r_nan(); }
+    $if (x == 0.0) { $ret 0.0; }
+    $var: float64 front <- r_exp(a * r_ln(x) - x - r_ln_gamma(a));
+    $if (x < a + 1.0) {
+        $var: float64 term <- 1.0 / a;
+        $var: float64 sum <- term;
+        $var: float64 d <- a;
+        $var: int64 i <- 0;
+        $while (i < 1000) {
+            d <- d + 1.0;
+            term <- term * x / d;
+            sum <- sum + term;
+            $if (r_abs(term) < r_abs(sum) * R_EPS) { $break; }
+            i <- i + 1;
+        }
+        $ret sum * front;
+    }
+    # continued fraction for the upper function
+    $var: float64 tiny <- 1.0e-300;
+    $var: float64 b <- x + 1.0 - a;
+    $var: float64 c <- 1.0 / tiny;
+    $var: float64 d <- 1.0 / b;
+    $var: float64 h <- d;
+    $var: int64 i <- 1;
+    $while (i < 1000) {
+        $var: float64 an <- -(i as float64) * ((i as float64) - a);
+        b <- b + 2.0;
+        d <- an * d + b;
+        $if (r_abs(d) < tiny) { d <- tiny; }
+        c <- b + an / c;
+        $if (r_abs(c) < tiny) { c <- tiny; }
+        d <- 1.0 / d;
+        $var: float64 del <- d * c;
+        h <- h * del;
+        $if (r_abs(del - 1.0) < R_EPS) { $break; }
+        i <- i + 1;
+    }
+    $ret 1.0 - front * h;
+}
+$fn: r_erf(x: float64) -> float64 {
+    $if (x == 0.0) { $ret 0.0; }
+    $var: float64 p <- r_gamma_lower_regular(0.5, x * x);
+    $if (x < 0.0) { $ret -p; }
+    $ret p;
+}
+$fn: r_erfc(x: float64) -> float64 {
+    $if (x < 0.5) { $ret 1.0 - r_erf(x); }
+    # continued fraction keeps relative accuracy in the tail
+    $var: float64 f <- 0.0;
+    $var: int64 n <- 80;
+    $while (n > 0) { f <- ((n as float64) * 0.5) / (x + f); n <- n - 1; }
+    $if (x < 2.0) { $ret 1.0 - r_erf(x); }
+    $ret r_exp(-x * x) / (R_SQRT_PI * (x + f));
+}
+
+# Bessel function of the first kind, integer order: power series for small x, Miller recurrence otherwise
+$fn: r_bessel_first(order: int64, x: float64) -> float64 {
+    $if (order < 0) { $var: float64 v <- r_bessel_first(-order, x); $if ((order & 1) != 0) { $ret -v; } $ret v; }
+    $if (x < 0.0) { $var: float64 v <- r_bessel_first(order, -x); $if ((order & 1) != 0) { $ret -v; } $ret v; }
+    $if (x == 0.0) { $if (order == 0) { $ret 1.0; } $ret 0.0; }
+    $if (x < 8.0) {
+        $var: float64 term <- 1.0;
+        $var: int64 i <- 1;
+        $while (i <= order) { term <- term * (0.5 * x) / (i as float64); i <- i + 1; }
+        $var: float64 sum <- term;
+        $var: int64 k <- 1;
+        $while (k < 60) {
+            term <- -term * (0.25 * x * x) / ((k * (k + order)) as float64);
+            sum <- sum + term;
+            k <- k + 1;
+        }
+        $ret sum;
+    }
+    $var: int64 base <- order;
+    $if ((x as int64) > base) { base <- x as int64; }
+    $var: int64 start <- 2 * ((base + 30 + (r_sqrt(40.0 * (base as float64)) as int64)) / 2);
+    $var: float64 next <- 0.0;
+    $var: float64 cur <- 1.0e-30;
+    $var: float64 norm <- 0.0;
+    $var: float64 wanted <- 0.0;
+    $var: int64 m <- start;
+    $while (m > 0) {
+        $var: float64 prev <- (2.0 * (m as float64) / x) * cur - next;
+        next <- cur;
+        cur <- prev;
+        $if (r_abs(cur) > 1.0e100) { cur <- cur * 1.0e-100; next <- next * 1.0e-100; norm <- norm * 1.0e-100; wanted <- wanted * 1.0e-100; }
+        $var: int64 idx <- m - 1;
+        $if (idx == order) { wanted <- cur; }
+        $if ((idx & 1) == 0) { $if (idx == 0) { norm <- norm + cur; } $else { norm <- norm + 2.0 * cur; } }
+        m <- m - 1;
+    }
+    $ret wanted / norm;
+}
+
+$export: $all;

@@ -1,0 +1,24 @@
+$lang: 6;
+# ============================================================================
+# engines/dsa/fsm
+# ============================================================================
+$import: ./types;
+
+$struct: DsaEngineExecutionFSM {
+    DsaExecState state;
+    uint64 ops_completed;
+}
+
+$impl: DsaEngineExecutionFSM {
+    $fn: new() -> DsaEngineExecutionFSM {
+        $ret DsaEngineExecutionFSM { state: DsaExecState::Idle, ops_completed: 0 };
+    }
+
+    $mtd: step_exec() -> void {
+        $cslf.state <- DsaExecState::Executing;
+        $cslf.ops_completed <- $cslf.ops_completed + 1;
+        $cslf.state <- DsaExecState::Done;
+    }
+}
+
+$export: $all;

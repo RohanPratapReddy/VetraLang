@@ -1,0 +1,622 @@
+$lang: 6;
+# ============================================================================
+# xd1 (transforms/inv-z-transform)
+# ============================================================================
+$import: ./t::{ IztrText, IztrPipe };
+$import: ./bd;
+$import: ../../../../stdlib/math/core;
+
+$fn: x_13_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(p[0], math_abs_f64(x)); }
+$fn: x_59_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_binomial_2(p[0], p[2]) * p[1]); }
+$fn: x_61_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_negativebinomial_2(x, p[1]) * p[0]); }
+$fn: x_594_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((4.0 / 3.0) * math_pow_f64((1.0 / 2.0), math_abs_f64(x))); }
+$fn: x_1_d() -> IztrText { $ret IztrText { kind: 7, text: "delta[n]", var: "x" }; }
+$fn: x_2_d() -> IztrText { $ret IztrText { kind: 7, text: "delta[n - k]", var: "x" }; }
+$fn: x_3_d() -> IztrText { $ret IztrText { kind: 7, text: "delta[n + k]", var: "x" }; }
+$fn: x_4_d() -> IztrText { $ret IztrText { kind: 7, text: "u[n]", var: "x" }; }
+$fn: x_5_d() -> IztrText { $ret IztrText { kind: 7, text: "-u[-n - 1]", var: "x" }; }
+$fn: x_6_d() -> IztrText { $ret IztrText { kind: 7, text: "u[n] - u[n - N] (rectangular pulse 0..N-1)", var: "z" }; }
+$fn: x_7_d() -> IztrText { $ret IztrText { kind: 7, text: "n * u[n]", var: "x" }; }
+$fn: x_8_d() -> IztrText { $ret IztrText { kind: 7, text: "n**2 * u[n]", var: "x" }; }
+$fn: x_9_d() -> IztrText { $ret IztrText { kind: 7, text: "a**n * u[n]", var: "x" }; }
+$fn: x_10_d() -> IztrText { $ret IztrText { kind: 7, text: "-a**n * u[-n - 1]", var: "x" }; }
+$fn: x_11_d() -> IztrText { $ret IztrText { kind: 7, text: "n * a**n * u[n]", var: "x" }; }
+$fn: x_12_d() -> IztrText { $ret IztrText { kind: 7, text: "C(n + k - 1, k - 1) * a**n * u[n]", var: "x" }; }
+$fn: x_14_d() -> IztrText { $ret IztrText { kind: 7, text: "a**n / n! * u[n]", var: "x" }; }
+$fn: x_15_d() -> IztrText { $ret IztrText { kind: 7, text: "1 / n * u[n - 1]", var: "x" }; }
+$fn: x_16_d() -> IztrText { $ret IztrText { kind: 7, text: "a**n / n * u[n - 1]", var: "x" }; }
+$fn: x_17_d() -> IztrText { $ret IztrText { kind: 7, text: "cos(w0*n) * u[n]", var: "x" }; }
+$fn: x_18_d() -> IztrText { $ret IztrText { kind: 7, text: "sin(w0*n) * u[n]", var: "x" }; }
+$fn: x_19_d() -> IztrText { $ret IztrText { kind: 7, text: "r**n * cos(w0*n) * u[n]", var: "x" }; }
+$fn: x_20_d() -> IztrText { $ret IztrText { kind: 7, text: "r**n * sin(w0*n) * u[n]", var: "x" }; }
+$fn: x_21_d() -> IztrText { $ret IztrText { kind: 7, text: "A**n * u[n] (matrix power)", var: "x" }; }
+$fn: x_22_d() -> IztrText { $ret IztrText { kind: 7, text: "C * A**(n-1) * B * u[n - 1] + D * delta[n] (LTI impulse response)", var: "z" }; }
+$fn: x_23_d() -> IztrText { $ret IztrText { kind: 7, text: "F_n * u[n] (Fibonacci)", var: "x" }; }
+$fn: x_24_d() -> IztrText { $ret IztrText { kind: 7, text: "I_n(a) (Modified Bessel)", var: "x" }; }
+$fn: x_25_d() -> IztrText { $ret IztrText { kind: 7, text: "C(N, n) * u[n]", var: "z" }; }
+$fn: x_27_d() -> IztrText { $ret IztrText { kind: 7, text: "delta[n - k] (k >= 0)", var: "x" }; }
+$fn: x_28_d() -> IztrText { $ret IztrText { kind: 7, text: "delta[n + k] (k > 0)", var: "x" }; }
+$fn: x_29_d() -> IztrText { $ret IztrText { kind: 7, text: "u[n] (unit step, n >= 0)", var: "x" }; }
+$fn: x_30_d() -> IztrText { $ret IztrText { kind: 7, text: "-u[-n - 1] (anti-causal step)", var: "x" }; }
+$fn: x_31_d() -> IztrText { $ret IztrText { kind: 7, text: "u[n] - u[n - N] (rectangular pulse 0..N-1)", var: "x" }; }
+$fn: x_32_d() -> IztrText { $ret IztrText { kind: 7, text: "n * u[n] (unit ramp)", var: "x" }; }
+$fn: x_34_d() -> IztrText { $ret IztrText { kind: 7, text: "n**k * u[n]", var: "x" }; }
+$fn: x_36_d() -> IztrText { $ret IztrText { kind: 7, text: "C(N, n) * u[n]", var: "x" }; }
+$fn: x_40_d() -> IztrText { $ret IztrText { kind: 7, text: "a**|n| (|a| < 1)", var: "x" }; }
+$fn: x_44_d() -> IztrText { $ret IztrText { kind: 7, text: "H_n * u[n - 1] (harmonic numbers)", var: "x" }; }
+$fn: x_49_d() -> IztrText { $ret IztrText { kind: 7, text: "cosh(a*n) * u[n]", var: "x" }; }
+$fn: x_50_d() -> IztrText { $ret IztrText { kind: 7, text: "sinh(a*n) * u[n]", var: "x" }; }
+$fn: x_52_d() -> IztrText { $ret IztrText { kind: 7, text: "C_n * u[n] (Catalan numbers)", var: "x" }; }
+$fn: x_53_d() -> IztrText { $ret IztrText { kind: 7, text: "P_n(x) * u[n] (Legendre)", var: "x" }; }
+$fn: x_54_d() -> IztrText { $ret IztrText { kind: 7, text: "T_n(x) * u[n] (Chebyshev 1st kind)", var: "x" }; }
+$fn: x_55_d() -> IztrText { $ret IztrText { kind: 7, text: "U_n(x) * u[n] (Chebyshev 2nd kind)", var: "x" }; }
+$fn: x_56_d() -> IztrText { $ret IztrText { kind: 7, text: "L_n(x) * u[n] (Laguerre)", var: "x" }; }
+$fn: x_57_d() -> IztrText { $ret IztrText { kind: 7, text: "I_n(a) (Modified Bessel, bilateral)", var: "x" }; }
+$fn: x_58_d() -> IztrText { $ret IztrText { kind: 7, text: "Poisson(lambda) PMF (z -> 1/z for PGF)", var: "x" }; }
+$fn: x_60_d() -> IztrText { $ret IztrText { kind: 7, text: "Geometric(p) PMF (support >= 1)", var: "x" }; }
+$fn: x_62_d() -> IztrText { $ret IztrText { kind: 7, text: "ReLU(n*T) * u[n]", var: "x" }; }
+$fn: x_63_d() -> IztrText { $ret IztrText { kind: 7, text: "A**n * u[n] (matrix)", var: "x" }; }
+$fn: x_64_d() -> IztrText { $ret IztrText { kind: 7, text: "(-1)**n * u[n]", var: "x" }; }
+$fn: x_65_d() -> IztrText { $ret IztrText { kind: 7, text: "n * (-1)**n * u[n]", var: "x" }; }
+$fn: x_66_d() -> IztrText { $ret IztrText { kind: 7, text: "(a**n - b**n) / (a - b) * u[n]", var: "x" }; }
+$fn: x_67_d() -> IztrText { $ret IztrText { kind: 7, text: "cos(pi*n/2) * u[n]", var: "x" }; }
+$fn: x_68_d() -> IztrText { $ret IztrText { kind: 7, text: "sin(pi*n/2) * u[n]", var: "x" }; }
+$fn: x_69_d() -> IztrText { $ret IztrText { kind: 7, text: "ReLU (=ReLUActivation): max(0,z); z=ai*x+bi", var: "x" }; }
+$fn: x_70_d() -> IztrText { $ret IztrText { kind: 7, text: "ELU: z if z>=0 else (exp(z)-1)/a; z=ai*x+bi", var: "x" }; }
+$fn: x_71_d() -> IztrText { $ret IztrText { kind: 7, text: "SLU: a*z if z>=0 else b*log(1+exp(z))-c; z=ai*x+bi", var: "x" }; }
+$fn: x_72_d() -> IztrText { $ret IztrText { kind: 7, text: "ReSP: a*z+log(2) if z>=0 else log(1+exp(z)); z=ai*x+bi", var: "x" }; }
+$fn: x_73_d() -> IztrText { $ret IztrText { kind: 7, text: "PReNU: z-a*log(z+1) if z>=0 else 0; z=ai*x+bi", var: "x" }; }
+$fn: x_74_d() -> IztrText { $ret IztrText { kind: 7, text: "NLReLU: log(a*max(0,z)+1); z=ai*x+bi", var: "x" }; }
+$fn: x_75_d() -> IztrText { $ret IztrText { kind: 7, text: "SineReLU: z if z>=0 else a*(sin(z)-cos(z)); z=ai*x+bi", var: "x" }; }
+$fn: x_76_d() -> IztrText { $ret IztrText { kind: 7, text: "MinSin: sin(z) if z>=0 else z; z=ai*x+bi", var: "x" }; }
+$fn: x_77_d() -> IztrText { $ret IztrText { kind: 7, text: "VLU: max(0,z)+a*sin(b*z); z=ai*x+bi", var: "x" }; }
+$fn: x_78_d() -> IztrText { $ret IztrText { kind: 7, text: "SoftModT: z*tanh(z/a); z=ai*x+bi", var: "x" }; }
+$fn: x_79_d() -> IztrText { $ret IztrText { kind: 7, text: "SigLU: z if z>=0 else tanh(z); z=ai*x+bi", var: "x" }; }
+$fn: x_80_d() -> IztrText { $ret IztrText { kind: 7, text: "SaRa: z if z>=0 else z/(1+a*exp(-b*z)); z=ai*x+bi", var: "x" }; }
+$fn: x_81_d() -> IztrText { $ret IztrText { kind: 7, text: "REU: z if z>=0 else a*z*exp(z); z=ai*x+bi", var: "x" }; }
+$fn: x_82_d() -> IztrText { $ret IztrText { kind: 7, text: "ADA: exp(-a*z+b) if z>=0 else 0; z=ai*x+bi", var: "x" }; }
+$fn: x_83_d() -> IztrText { $ret IztrText { kind: 7, text: "LADA: exp(-a*z+b) if z>=0 else c*z; z=ai*x+bi", var: "x" }; }
+$fn: x_84_d() -> IztrText { $ret IztrText { kind: 7, text: "OAF: max(0,z)+z*sigma(z); z=ai*x+bi", var: "x" }; }
+$fn: x_85_d() -> IztrText { $ret IztrText { kind: 7, text: "FlattedTSwish: max(0,z)*sigma(z)+T; z=ai*x+bi", var: "x" }; }
+$fn: x_86_d() -> IztrText { $ret IztrText { kind: 7, text: "RePU: z**p if z>=0 else 0; z=ai*x+bi", var: "x" }; }
+$fn: x_87_d() -> IztrText { $ret IztrText { kind: 7, text: "LogLU: sign(x)*log(1+abs(x)) (no ai/bi stage)", var: "x" }; }
+$fn: x_88_d() -> IztrText { $ret IztrText { kind: 7, text: "Sigmoid / SigmoidActivation: gain*sigma((x-alpha)/beta)", var: "x" }; }
+$fn: x_89_d() -> IztrText { $ret IztrText { kind: 7, text: "GainSigmoidActivation: gain/(1+alpha*exp(-beta*x))", var: "x" }; }
+$fn: x_90_d() -> IztrText { $ret IztrText { kind: 7, text: "Tanh / TanhActivation: gain*tanh(a*x+b)", var: "x" }; }
+$fn: x_91_d() -> IztrText { $ret IztrText { kind: 7, text: "ArcTanActivation: gain*atan(a*x+b)", var: "x" }; }
+$fn: x_92_d() -> IztrText { $ret IztrText { kind: 7, text: "SigmoidAlgebraic: sigma(t)", var: "x" }; }
+$fn: x_93_d() -> IztrText { $ret IztrText { kind: 7, text: "TripleStateSigmoidActivation: gain*sigma(x)*(sigma(x)+sigma(x-a)+sigma(x-b))", var: "x" }; }
+$fn: x_94_d() -> IztrText { $ret IztrText { kind: 7, text: "SRSActivation: x/(x/a+exp(-x/b))", var: "x" }; }
+$fn: x_95_d() -> IztrText { $ret IztrText { kind: 7, text: "SCActivation: (softplus(a*x)-softplus(a*(x-b)))/a", var: "x" }; }
+$fn: x_96_d() -> IztrText { $ret IztrText { kind: 7, text: "HexpoActivation: c*(exp(-x/d)-1) if x<0 else -a*(exp(-x/b)-1)", var: "x" }; }
+$fn: x_97_d() -> IztrText { $ret IztrText { kind: 7, text: "SincSigmoid: sin(sigma(x))/sigma(x)", var: "x" }; }
+$fn: x_98_d() -> IztrText { $ret IztrText { kind: 7, text: "SigmoidGumbelActivation: sigma(x)*exp(-exp(-x))", var: "x" }; }
+$fn: x_99_d() -> IztrText { $ret IztrText { kind: 7, text: "NewSigmoidActivation: sinh(x)/sqrt(cosh(2*x))", var: "x" }; }
+$fn: x_100_d() -> IztrText { $ret IztrText { kind: 7, text: "RootASigmoidActivation: sinh(L*x)/(2*sqrt(2)*sqrt(cosh(2*L*x)))", var: "x" }; }
+$fn: x_101_d() -> IztrText { $ret IztrText { kind: 7, text: "LogLogActivation / Gompertz: exp(-exp(-x))", var: "x" }; }
+$fn: x_102_d() -> IztrText { $ret IztrText { kind: 7, text: "CLogLogActivation: 1-exp(-exp(-x))", var: "x" }; }
+$fn: x_103_d() -> IztrText { $ret IztrText { kind: 7, text: "CLogLogMActivation: 1-sc*exp(-pw*exp(-x))", var: "x" }; }
+$fn: x_104_d() -> IztrText { $ret IztrText { kind: 7, text: "SechSigActivation: (x+1/cosh(x))*sigma(x)", var: "x" }; }
+$fn: x_105_d() -> IztrText { $ret IztrText { kind: 7, text: "PSechSigActivation: (x+a/cosh(x+a))*sigma(x)", var: "x" }; }
+$fn: x_106_d() -> IztrText { $ret IztrText { kind: 7, text: "TanhSigActivation: (x+tanh(x))*sigma(x)", var: "x" }; }
+$fn: x_107_d() -> IztrText { $ret IztrText { kind: 7, text: "PTanhSigActivation: (x+a*tanh(x+a))*sigma(x)", var: "x" }; }
+$fn: x_108_d() -> IztrText { $ret IztrText { kind: 7, text: "MSAF: a+sigma(x-b1)+sigma(x-b2)+sigma(x-b3)", var: "x" }; }
+$fn: x_109_d() -> IztrText { $ret IztrText { kind: 7, text: "RootSigActivation: a*x/(1+sqrt(1+(a*x)**2))", var: "x" }; }
+$fn: x_110_d() -> IztrText { $ret IztrText { kind: 7, text: "VariantRootSigActivation: x/(abs(x)+a)", var: "x" }; }
+$fn: x_111_d() -> IztrText { $ret IztrText { kind: 7, text: "StretchedExponential: exp(-abs(x)**beta)", var: "x" }; }
+$fn: x_112_d() -> IztrText { $ret IztrText { kind: 7, text: "BetaSoftplus: log(1+exp(bb*x))/bb", var: "x" }; }
+$fn: x_113_d() -> IztrText { $ret IztrText { kind: 7, text: "AlgebraicSigmoid: x/sqrt(1+x**2)", var: "x" }; }
+$fn: x_114_d() -> IztrText { $ret IztrText { kind: 7, text: "S3: sigma(x) if x<0 else x/(1+abs(x))", var: "x" }; }
+$fn: x_115_d() -> IztrText { $ret IztrText { kind: 7, text: "S4: sigma(x)*(1-sigma(k*x))+x/(1+abs(x))*sigma(k*x)", var: "x" }; }
+$fn: x_116_d() -> IztrText { $ret IztrText { kind: 7, text: "SILU / SILUActivation / SiLU: x*gain*sigma((x-alpha)/beta)", var: "x" }; }
+$fn: x_117_d() -> IztrText { $ret IztrText { kind: 7, text: "GainSILUActivation: x*gain/(1+alpha*exp(-beta*x))", var: "x" }; }
+$fn: x_118_d() -> IztrText { $ret IztrText { kind: 7, text: "GELU / GELUActivation (erf): x*Phi(u)", var: "x" }; }
+$fn: x_119_d() -> IztrText { $ret IztrText { kind: 7, text: "GELUActivation (tanh approx): x*0.5*(1+tanh(sqrt(2/pi)*(x+0.044715*x**3)))", var: "x" }; }
+$fn: x_120_d() -> IztrText { $ret IztrText { kind: 7, text: "GELUActivation (sigmoid approx): x*sigma(1.702*x)", var: "x" }; }
+$fn: x_121_d() -> IztrText { $ret IztrText { kind: 7, text: "SGELUActivation: x*gain*erf((x-mu)/(sg*sqrt(2)))", var: "x" }; }
+$fn: x_122_d() -> IztrText { $ret IztrText { kind: 7, text: "CaLUActivation: z*(atan(z)/pi+0.5); z=a*x+b", var: "x" }; }
+$fn: x_123_d() -> IztrText { $ret IztrText { kind: 7, text: "LaLUActivation: z*(1-0.5*exp(-z)) if z>=th else z*0.5*exp(z); z=a*x+b", var: "x" }; }
+$fn: x_124_d() -> IztrText { $ret IztrText { kind: 7, text: "CoLUActivation (CoLU): z/(1-z*exp(-(z+exp(z)))); z=a*x+b", var: "x" }; }
+$fn: x_125_d() -> IztrText { $ret IztrText { kind: 7, text: "TripleStateSwishActivation: x*gain*sigma(x)*(sigma(x)+sigma(x-a)+sigma(x-b))", var: "x" }; }
+$fn: x_126_d() -> IztrText { $ret IztrText { kind: 7, text: "GeneralizedSwishActivation: z*sigma(exp(-z)); z=a*x+b", var: "x" }; }
+$fn: x_127_d() -> IztrText { $ret IztrText { kind: 7, text: "ExponentialSwishActivation: exp(-z)*sigma(z); z=a*x+b", var: "x" }; }
+$fn: x_128_d() -> IztrText { $ret IztrText { kind: 7, text: "DerivativeSigmoidActivation: exp(-z)*sigma(z)**2; z=a*x+b", var: "x" }; }
+$fn: x_129_d() -> IztrText { $ret IztrText { kind: 7, text: "GiSHActivation: z*log(2-exp(-exp(z))); z=a*x+b", var: "x" }; }
+$fn: x_130_d() -> IztrText { $ret IztrText { kind: 7, text: "LogishActivation: z*log(1+sigma(z)); z=a*x+b", var: "x" }; }
+$fn: x_131_d() -> IztrText { $ret IztrText { kind: 7, text: "LogLogishActivation: z*(1-exp(-exp(z))); z=a*x+b", var: "x" }; }
+$fn: x_132_d() -> IztrText { $ret IztrText { kind: 7, text: "ExpExpishActivation: z*exp(-exp(-z)); z=a*x+b", var: "x" }; }
+$fn: x_133_d() -> IztrText { $ret IztrText { kind: 7, text: "SelfArctanActivation: z*atan(z); z=a*x+b", var: "x" }; }
+$fn: x_134_d() -> IztrText { $ret IztrText { kind: 7, text: "PLogishActivation: ai*z*log(1+sigma(bi*z)); z=a*x+b", var: "x" }; }
+$fn: x_135_d() -> IztrText { $ret IztrText { kind: 7, text: "PhishActivation: z*tanh(z*Phi(z)); z=a*x+b", var: "x" }; }
+$fn: x_136_d() -> IztrText { $ret IztrText { kind: 7, text: "SuishActivation: max(z,z*exp(-abs(z))); z=a*x+b", var: "x" }; }
+$fn: x_137_d() -> IztrText { $ret IztrText { kind: 7, text: "TSReLUActivation: z*tanh(sigma(z)); z=a*x+b", var: "x" }; }
+$fn: x_138_d() -> IztrText { $ret IztrText { kind: 7, text: "TBSReLUActivation: z*tanh(tanh(z/2)); z=a*x+b", var: "x" }; }
+$fn: x_139_d() -> IztrText { $ret IztrText { kind: 7, text: "LogSigmoidActivation: log(sigma(z)); z=a*x+b", var: "x" }; }
+$fn: x_140_d() -> IztrText { $ret IztrText { kind: 7, text: "dSiLUActivation: sigma(z)*(1+z*(1-sigma(z))); z=a*x+b", var: "x" }; }
+$fn: x_141_d() -> IztrText { $ret IztrText { kind: 7, text: "DoubleSiLUActivation: z*sigma(z*sigma(z)); z=a*x+b", var: "x" }; }
+$fn: x_142_d() -> IztrText { $ret IztrText { kind: 7, text: "MSiLUActivation: z*sigma(z)+exp(-z**2-1)/4; z=a*x+b", var: "x" }; }
+$fn: x_143_d() -> IztrText { $ret IztrText { kind: 7, text: "TSiLUActivation: tanh(z*sigma(z)); z=a*x+b", var: "x" }; }
+$fn: x_144_d() -> IztrText { $ret IztrText { kind: 7, text: "ASiLUActivation: atan(z*sigma(z)); z=a*x+b", var: "x" }; }
+$fn: x_145_d() -> IztrText { $ret IztrText { kind: 7, text: "SwATActivation: z*sigma(atan(z)); z=a*x+b", var: "x" }; }
+$fn: x_146_d() -> IztrText { $ret IztrText { kind: 7, text: "RSechActivation: z/cosh(z); z=a*x+b", var: "x" }; }
+$fn: x_147_d() -> IztrText { $ret IztrText { kind: 7, text: "LiSHTActivation: z*tanh(z); z=a*x+b", var: "x" }; }
+$fn: x_148_d() -> IztrText { $ret IztrText { kind: 7, text: "SoftPlusActivation (Softplus): log(1+exp(z)); z=a*x+b", var: "x" }; }
+$fn: x_149_d() -> IztrText { $ret IztrText { kind: 7, text: "SmishActivation: a*zz*tanh(log(1+sigma(b*zz)))", var: "x" }; }
+$fn: x_150_d() -> IztrText { $ret IztrText { kind: 7, text: "MishActivation: z*tanh(log(1+exp(z))); z=a*x+b", var: "x" }; }
+$fn: x_151_d() -> IztrText { $ret IztrText { kind: 7, text: "TanhExpActivation: z*tanh(exp(z)); z=a*x+b", var: "x" }; }
+$fn: x_152_d() -> IztrText { $ret IztrText { kind: 7, text: "SerfActivation: z*erf(log(1+exp(z))); z=a*x+b", var: "x" }; }
+$fn: x_153_d() -> IztrText { $ret IztrText { kind: 7, text: "EANAFActivation: z*exp(z)/(exp(z)+2); z=a*x+b", var: "x" }; }
+$fn: x_154_d() -> IztrText { $ret IztrText { kind: 7, text: "SinSigActivation: z*sin(pi/2*sigma(z)); z=a*x+b", var: "x" }; }
+$fn: x_155_d() -> IztrText { $ret IztrText { kind: 7, text: "SiELUActivation: z*sigma(2*sqrt(2/pi)*(z+0.044715*z**3)); z=a*x+b", var: "x" }; }
+$fn: x_156_d() -> IztrText { $ret IztrText { kind: 7, text: "MaxSig: max(x, sigma(x))", var: "x" }; }
+$fn: x_157_d() -> IztrText { $ret IztrText { kind: 7, text: "ThLU: x if x >= 0 else tanh(x/2)", var: "x" }; }
+$fn: x_158_d() -> IztrText { $ret IztrText { kind: 7, text: "DiffELU: x if x >= 0 else a*(x*e**x - b*e**(b*x))", var: "x" }; }
+$fn: x_159_d() -> IztrText { $ret IztrText { kind: 7, text: "SELU: s*x if x > 0 else s*alpha*(e**x - 1), s=1.0507, alpha=1.67326", var: "x" }; }
+$fn: x_160_d() -> IztrText { $ret IztrText { kind: 7, text: "RSigELU: a/sigma(-x) = a*(1+e**x) for x < 0; x for 0 <= x <= 1; x*(a*sigma(x)+1) for x > 1", var: "x" }; }
+$fn: x_161_d() -> IztrText { $ret IztrText { kind: 7, text: "RSigELUD: b*(e**x - 1) for x < 0; x for 0 <= x <= 1; x*(1+a*sigma(x)) for x > 1", var: "x" }; }
+$fn: x_162_d() -> IztrText { $ret IztrText { kind: 7, text: "HardReLUE: a*(e**x - 1) for x < 0; x*(1 + a*(x+1)/2) for 0 <= x < 1; x*(1+a) for x >= 1", var: "x" }; }
+$fn: x_163_d() -> IztrText { $ret IztrText { kind: 7, text: "ELiSH: x*sigma(x) for x >= 0 else (e**x - 1)*sigma(x)", var: "x" }; }
+$fn: x_164_d() -> IztrText { $ret IztrText { kind: 7, text: "HardELiSH: x*h for x >= 0 else h*(e**x - 1), h = clamp((x+1)/2, 0, 1)", var: "x" }; }
+$fn: x_165_d() -> IztrText { $ret IztrText { kind: 7, text: "LSReLU: x/(1+|x|) for x <= 0; x for 0 < x < b; log(a*x+1) + |log(a*b+1) - b| for x >= b", var: "x" }; }
+$fn: x_166_d() -> IztrText { $ret IztrText { kind: 7, text: "EACU: b*x for x >= 0 else a*x*tanh(ln(1 + |a|**x))", var: "x" }; }
+$fn: x_167_d() -> IztrText { $ret IztrText { kind: 7, text: "LReLU: cosh(x) for x > 0; -cosh(x) for x <= 0", var: "x" }; }
+$fn: x_168_d() -> IztrText { $ret IztrText { kind: 7, text: "IpLU: x for x >= 0 else 1/(1+|x|**a)", var: "x" }; }
+$fn: x_169_d() -> IztrText { $ret IztrText { kind: 7, text: "PoLU: x for x >= 0 else (1-x)**(-a)", var: "x" }; }
+$fn: x_170_d() -> IztrText { $ret IztrText { kind: 7, text: "SoftmaxActivation: p_i = e**(x_i)/sum_k e**(x_k)", var: "x" }; }
+$fn: x_171_d() -> IztrText { $ret IztrText { kind: 7, text: "BetaSoftmaxActivation: p_i = e**(beta*x_i)/sum_k e**(beta*x_k)", var: "x" }; }
+$fn: x_172_d() -> IztrText { $ret IztrText { kind: 7, text: "SoftMax2d: p = softmax(x_flat/T) over the H*W positions of each (n,c) map", var: "x" }; }
+$fn: x_173_d() -> IztrText { $ret IztrText { kind: 7, text: "SoftMin: p_i = e**(-x_i)/sum_k e**(-x_k)", var: "x" }; }
+$fn: x_174_d() -> IztrText { $ret IztrText { kind: 7, text: "LogSumExp: m + ln(sum_k e**(x_k - m)), m = max(x)", var: "x" }; }
+$fn: x_175_d() -> IztrText { $ret IztrText { kind: 7, text: "Sparsemax: max(x - tau, 0), tau = (sum_{i in S} x_i - 1)/|S|, S = {i: 1 + k*x_(k) > sum_{j<=k} x_(j)}", var: "x" }; }
+$fn: x_176_d() -> IztrText { $ret IztrText { kind: 7, text: "Entmax1_5: p_i = max(x_i/2 - tau, 0)**2 with sum p = 1", var: "x" }; }
+$fn: x_177_d() -> IztrText { $ret IztrText { kind: 7, text: "EntmaxBisect: p_i = max((alpha-1)*(x_i - tau), 0)**(1/(alpha-1)) with sum p = 1 (tau by 50-step bisection)", var: "x" }; }
+$fn: x_178_d() -> IztrText { $ret IztrText { kind: 7, text: "SQMAX: y_i = (x_i+shift)**2/(sum_k (x_k+shift)**2 + 1e-10)", var: "x" }; }
+$fn: x_179_d() -> IztrText { $ret IztrText { kind: 7, text: "SoftPlus: ln(1 + e**x)", var: "x" }; }
+$fn: x_180_d() -> IztrText { $ret IztrText { kind: 7, text: "Exponential: e**(-x)", var: "x" }; }
+$fn: x_181_d() -> IztrText { $ret IztrText { kind: 7, text: "ETanh: a*e**x*tanh(x)", var: "x" }; }
+$fn: x_182_d() -> IztrText { $ret IztrText { kind: 7, text: "Symexp: sign(x)*(e**|x| - 1)", var: "x" }; }
+$fn: x_183_d() -> IztrText { $ret IztrText { kind: 7, text: "LAF: 1 + sign(x)*ln(|x|)", var: "x" }; }
+$fn: x_184_d() -> IztrText { $ret IztrText { kind: 7, text: "LogCosh: ln(cosh(x))", var: "x" }; }
+$fn: x_185_d() -> IztrText { $ret IztrText { kind: 7, text: "GudermannianFunction: (2/pi)*atan(sinh(x))", var: "x" }; }
+$fn: x_186_d() -> IztrText { $ret IztrText { kind: 7, text: "Arctid: atan(x)**2 - x", var: "x" }; }
+$fn: x_187_d() -> IztrText { $ret IztrText { kind: 7, text: "CombHSine: sinh(a*x) + asinh(a*x)", var: "x" }; }
+$fn: x_188_d() -> IztrText { $ret IztrText { kind: 7, text: "ModifiedArcSinh: (1/12)*asinh(x)*sqrt(|x|)", var: "x" }; }
+$fn: x_189_d() -> IztrText { $ret IztrText { kind: 7, text: "HyperSinh: sinh(x)/3 for x > 0 else x**3/4", var: "x" }; }
+$fn: x_190_d() -> IztrText { $ret IztrText { kind: 7, text: "HcLSH: ln(cosh(x) + x*cosh(x/2)) for x >= 0 else ln(cosh(x)) + x", var: "x" }; }
+$fn: x_191_d() -> IztrText { $ret IztrText { kind: 7, text: "HybridReLUSigmoid: relu(x) + x*sigma(x)", var: "x" }; }
+$fn: x_192_d() -> IztrText { $ret IztrText { kind: 7, text: "Snake: x + (1 - cos(2*alpha*x))/(2*alpha) = x + sin(alpha*x)**2/alpha", var: "x" }; }
+$fn: x_193_d() -> IztrText { $ret IztrText { kind: 7, text: "SBAF: 1/(1 + k*xc**alpha*(1-xc)**(1-alpha)), xc = clamp(x,0,1)", var: "x" }; }
+$fn: x_194_d() -> IztrText { $ret IztrText { kind: 7, text: "PUAF: |x|**a for x > c; |x|**a*g(x) for -c <= x <= c, g = (c+x)**b/((c+x)**b + (c-x)**b); 0 for x < -c", var: "x" }; }
+$fn: x_195_d() -> IztrText { $ret IztrText { kind: 7, text: "ArandaOrdaz: 1 - (1 + a*e**x)**(-1/a)", var: "x" }; }
+$fn: x_196_d() -> IztrText { $ret IztrText { kind: 7, text: "PMAF: C*(1 - v**2)*e**(-v**2/2), v = x + a*sign(x), C = (2/sqrt(3))*pi**(-1/4)", var: "x" }; }
+$fn: x_197_d() -> IztrText { $ret IztrText { kind: 7, text: "PRBF: exp(-((x - 2*a*sign(x))/b)**2) for |x| > a else exp(-(x/b)**2)", var: "x" }; }
+$fn: x_198_d() -> IztrText { $ret IztrText { kind: 7, text: "Polyexp: P(x)*e**(-beta*x**2), P = sum_i a_i*x**i", var: "x" }; }
+$fn: x_199_d() -> IztrText { $ret IztrText { kind: 7, text: "Wave: (1 - x**2)*e**(-a*x**2)", var: "x" }; }
+$fn: x_200_d() -> IztrText { $ret IztrText { kind: 7, text: "NCU: x - x**3", var: "x" }; }
+$fn: x_201_d() -> IztrText { $ret IztrText { kind: 7, text: "SPOCU: a*(h(x/c + b) - h(b)), h(u) = r(clamp(u,0,d)) + min(u,0), r(t) = t**8 - 2*t**7 + 2*t**3", var: "x" }; }
+$fn: x_202_d() -> IztrText { $ret IztrText { kind: 7, text: "Probit: sqrt(2)*erfinv(clamp(2x-1, -1, 1)) = Phi^{-1}(x)", var: "x" }; }
+$fn: x_203_d() -> IztrText { $ret IztrText { kind: 7, text: "Logit: ln(x/(1-x))", var: "x" }; }
+$fn: x_204_d() -> IztrText { $ret IztrText { kind: 7, text: "SmoothHardTanh: softplus_beta(x+1) - softplus_beta(x-1) - 1, softplus_beta(z) = ln(1+e**(beta*z))/beta", var: "x" }; }
+$fn: x_205_d() -> IztrText { $ret IztrText { kind: 7, text: "NIPUNA: max(x, x*sigma(beta*x)) = x for x >= 0, x*sigma(beta*x) for x < 0", var: "x" }; }
+$fn: x_206_d() -> IztrText { $ret IztrText { kind: 7, text: "Sinc: sin(pi*x)/(pi*x), f(0)=1", var: "x" }; }
+$fn: x_207_d() -> IztrText { $ret IztrText { kind: 7, text: "MexicanHatTanh: tanh(x)*cos(omega*x)", var: "x" }; }
+$fn: x_208_d() -> IztrText { $ret IztrText { kind: 7, text: "WaveletActivation: t=(x-b)/a; shannon: sinc(t) [sin(pi t)/(pi t)]; morlet: cos(5t)*e**(-t**2/2); gabor: e**(-0.5*(t/sigma)**2)*cos(w*t)", var: "x" }; }
+$fn: x_209_d() -> IztrText { $ret IztrText { kind: 7, text: "UniversalQuantumActivation: alpha*g(u) + delta, u = omega*x + phi; g in {sin, cos, tanh, sigma, e**(-u**2), relu(u)**2, u}", var: "x" }; }
+$fn: x_210_d() -> IztrText { $ret IztrText { kind: 7, text: "MultiQuadratic: sqrt((x-c)**2 + e**2), point=[c,e]", var: "x" }; }
+$fn: x_211_d() -> IztrText { $ret IztrText { kind: 7, text: "InverseMultiQuadratic: ((x-c)**2 + e**2)**(-1/2), point=[c,e]", var: "x" }; }
+$fn: x_212_d() -> IztrText { $ret IztrText { kind: 7, text: "ChaoticActivations (mode hcaf): along dim of size n, a=sigma(x), c_0 = r*a*(1-a), c_{t+1} = r*c_t*(1-c_t), out_t = sum_j c_t[j] (t=0..n-1)", var: "x" }; }
+$fn: x_213_d() -> IztrText { $ret IztrText { kind: 7, text: "ChaoticActivations (mode fcaf): y = r*x*(1-x) + x + a - (b/(2*pi))*sin(2*pi*x) + e**(-c*x**2) + d, then roll(y, 1, dim)", var: "x" }; }
+$fn: x_214_d() -> IztrText { $ret IztrText { kind: 7, text: "ChaoticActivations (mode ccaf): y = a*sin(pi*b*sin(pi*x)), then roll(y, 1, dim)", var: "x" }; }
+$fn: x_215_d() -> IztrText { $ret IztrText { kind: 7, text: "ECTR: mode regular: max(tanh(ln(|x|+eps)), relu(x)) = x for x > 0; (x**2-1)/(x**2+1) for x < -1; 0 for -1 <= x <= 0; mode lstm: a*(tanh(x**2) + relu(x))", var: "x" }; }
+$fn: x_216_d() -> IztrText { $ret IztrText { kind: 7, text: "KDAC: p=a*x, s=tanh(x), bz=b*x; h_min(u,v)=clamp(0.5+0.5*(u-v)/c,0,1), h_max(u,v)=clamp(0.5-0.5*(u-v)/c,0,1); q=h_min(bz,s); r = p if x > 0 else bz*(1-q) + s*h_max(q,s) + k*q*(1-q); w = h_max(p,r); y = p*(1-w) + r*w + k*w*(1-w)", var: "x" }; }
+$fn: x_217_d() -> IztrText { $ret IztrText { kind: 7, text: "kWTA: x_i if i in topk(x, k, dim) else 0", var: "x" }; }
+$fn: x_218_d() -> IztrText { $ret IztrText { kind: 7, text: "VBAF: sqrt(mean((x - mean(x))**2) + 1e-8) along dim (keepdim)", var: "x" }; }
+$fn: x_219_d() -> IztrText { $ret IztrText { kind: 7, text: "VAFSplineInterpolationAF: y = a0 + sum_{i=1..k} a_i*f(b_i*x + c_i); f frozen base (relu/sigmoid/tanh, complex-aware), per-element a0,a_i,b_i,c_i", var: "x" }; }
+$fn: x_220_d() -> IztrText { $ret IztrText { kind: 7, text: "DY_ReLU: y = max_{i=0..k-1}(a_i*x + b_i), per-element a_i,b_i", var: "x" }; }
+$fn: x_221_d() -> IztrText { $ret IztrText { kind: 7, text: "RandNNAcT: mode-dependent, per-element a,b, norm over dim: sigmoid: y = sigma(a*x+b); sin: y = sin(a*x+b); exp: y = exp(-a*r), r = ||x-b||_2 over dim (keepdim); step: y = 1[a*x+b<=0]; mod: y = sqrt(r**2 + b**2), r = ||x-a||_2", var: "x" }; }
+$fn: x_222_d() -> IztrText { $ret IztrText { kind: 7, text: "KernelAcT: y = sum_{j=1..D} a_j*exp(-gamma*(x-d_j)**2); d_j = linspace(-B,B,D) fixed, gamma = 1/(6*Delta**2), Delta = 2B/(D-1); per-element a_j (Gaussian kernel activation function)", var: "x" }; }
+$fn: x_223_d() -> IztrText { $ret IztrText { kind: 7, text: "EIS_General: y = x*sp(x)**a / (sqrt(b + c*x**2) + d*exp(-e*x) + 1e-6), sp(x) = ln(1+exp(x)); a clamped [0,1], b,c,d,e clamped >=0, each trainable per-element or fixed", var: "x" }; }
+$fn: x_224_d() -> IztrText { $ret IztrText { kind: 7, text: "EIS1: EIS_General with a=1, b=0, c=1 fixed, d,e trainable (init 0,1): y = x*sp(x)/(abs(x) + d*exp(-e*x) + 1e-6)", var: "x" }; }
+$fn: x_225_d() -> IztrText { $ret IztrText { kind: 7, text: "EIS2: EIS_General with a=1, d=0 fixed, b,c trainable (init 1,1): y = x*sp(x)/(sqrt(b + c*x**2) + 1e-6)", var: "x" }; }
+$fn: x_226_d() -> IztrText { $ret IztrText { kind: 7, text: "EIS3: EIS_General with a=0, b=1 fixed, c,d,e trainable (init 0,0,1): y = x/(sqrt(1 + c*x**2) + d*exp(-e*x) + 1e-6)", var: "x" }; }
+$fn: x_227_d() -> IztrText { $ret IztrText { kind: 7, text: "FractionalAdaptiveAF: y = (1/(h**a + 1e-8)) * sum_{k=0..M-1} w_k(a)*f(x - k*h); w_0 = 1, w_k = w_{k-1}*(k-1-a)/k (= (-1)**k*binom(a,k)); a in [0,1] (learned, init 0, or fixed), h=0.1, M=10; sequence mode: causal depthwise conv1d over last dim of f(x) with taps w_k", var: "x" }; }
+$fn: x_228_d() -> IztrText { $ret IztrText { kind: 7, text: "FractionalSoftPlus: FractionalAdaptiveAF with f(z) = ln(1+exp(z))", var: "x" }; }
+$fn: x_229_d() -> IztrText { $ret IztrText { kind: 7, text: "FractionalTanh: FractionalAdaptiveAF with f(z) = tanh(z)", var: "x" }; }
+$fn: x_230_d() -> IztrText { $ret IztrText { kind: 7, text: "FractionalSILU1: FractionalAdaptiveAF with f(z) = z (z>=0); z*sigma(z) (z<0)", var: "x" }; }
+$fn: x_231_d() -> IztrText { $ret IztrText { kind: 7, text: "FractionalSILU2: FractionalAdaptiveAF with f(z) = z*sigma(z)", var: "x" }; }
+$fn: x_232_d() -> IztrText { $ret IztrText { kind: 7, text: "FractionalGELU1: FractionalAdaptiveAF with f(z) = z (z>=0); z*Phi(z) (z<0), Phi(z) = 0.5*(1+erf(z/sqrt(2)))", var: "x" }; }
+$fn: x_233_d() -> IztrText { $ret IztrText { kind: 7, text: "FractionalGELU2: FractionalAdaptiveAF with f(z) = z*Phi(z)", var: "x" }; }
+$fn: x_234_d() -> IztrText { $ret IztrText { kind: 7, text: "FractionalELU: FractionalAdaptiveAF with f(z) = z (z>=0); b*(exp(z)-1) (z<0), b fixed (default 1)", var: "x" }; }
+$fn: x_235_d() -> IztrText { $ret IztrText { kind: 7, text: "FractionalALU: FractionalAdaptiveAF with f(z) = z*sigma(l*z), l = LASigmoid per-element learned scale", var: "x" }; }
+$fn: x_236_d() -> IztrText { $ret IztrText { kind: 7, text: "FractionalReLU: y = x**(1-a)/Gamma(2-a) (Caputo-style fractional derivative of ReLU), a in [0,1] per-element", var: "x" }; }
+$fn: x_237_d() -> IztrText { $ret IztrText { kind: 7, text: "FractionalLReLU: exact mode: y = s(x)*x**(1-a)/Gamma(2-a), s = 1 (x>=0), b (x<0), b learned init 0 (or fixed 0.01); approx mode (default): FractionalAdaptiveAF with f(z) = z (z>=0); 0.1*z (z<0), a fixed 0.5", var: "x" }; }
+$fn: x_238_d() -> IztrText { $ret IztrText { kind: 7, text: "FractionalPReLU: exact mode: same as FractionalLReLU exact with b learned (init 0); approx mode: FractionalAdaptiveAF with f(z) = z (z>=0); b*z (z<0), b learned per-element, a fixed 0.5", var: "x" }; }
+$fn: x_239_d() -> IztrText { $ret IztrText { kind: 7, text: "ApproxFractionalALU: g = x*sigma(b*x), hh = g + sigma(x)*(1-g); y = g + a*sigma(b*x)*t, t = 1-g (a<=1); 1-2*hh (a>1); a clamped [0,2], b clamped [1,10], per-element", var: "x" }; }
+$fn: x_240_d() -> IztrText { $ret IztrText { kind: 7, text: "LAAF: y = f(a*x), f any base activation (sigmoid, tanh, relu, sinh, exp, cos used by LASigmoid/LATanh/LAReLU/SSinH/SExp/LAU/CosLU/PSTanh/LALReLU), a per-element learned (init ~0.01*randn); buffer n unused", var: "x" }; }
+$fn: x_241_d() -> IztrText { $ret IztrText { kind: 7, text: "NeuronAdaptiveAF: y = a*exp(-b*x**2) + c*sigma(d*x), per-element a,b,c,d", var: "x" }; }
+$fn: x_242_d() -> IztrText { $ret IztrText { kind: 7, text: "SpecialNAF: y = a*exp(-b*x**2) + c*sigma(d*x) + e*sin(f*x), per-element a..f", var: "x" }; }
+$fn: x_243_d() -> IztrText { $ret IztrText { kind: 7, text: "MTLU: y = a_i*x + b_i for c_{i-1} <= x < c_i (c_{-1} = -inf, c_K = +inf); K fixed sorted thresholds, K+1 per-element (a_i,b_i)", var: "x" }; }
+$fn: x_244_d() -> IztrText { $ret IztrText { kind: 7, text: "CPN: segment k (sorted thresholds d_0<...<d_{K-1}, last x>=d_i wins): y = a_k*x + b_k + c_k*g(x); train mode blends smoothly: res_0 = a_0*x+b_0+c_0*g(x), res_{i+1} = (1-m_i)*res_i + m_i*v_{i+1}, m_i = sigma(s*(x-d_i)), v_j = a_j*x+b_j+c_j*g(x), s = 20; d learned scalars (sorted each call)", var: "x" }; }
+$fn: x_245_d() -> IztrText { $ret IztrText { kind: 7, text: "Variant_CPN: y = max_{k=0..K-1}(a_k*x + b_k*x*sigma(x) + c_k), per-element a_k,b_k,c_k (maxout over linear + SiLU)", var: "x" }; }
+$fn: x_246_d() -> IztrText { $ret IztrText { kind: 7, text: "LuTU: lookup table with linear interpolation: n segments, anchors a_j = a0 + j*s, learned per-element values b_j; xc = clamp(x, a0, a0+n*s-1e-6), j = floor((xc-a0)/s), y = (b_j*(a_{j+1}-xc) + b_{j+1}*(xc-a_j))/s", var: "x" }; }
+$fn: x_247_d() -> IztrText { $ret IztrText { kind: 7, text: "Variant_LuTU: y = sum_{j=0..n} y_j*r(x - a_j, tau), a_j = a0 + j*s, tau = t*s, r(u,tau) = (1 + cos(pi*u/tau))/(2*tau) for abs(u)<=tau else 0 (raised-cosine kernels), learned per-element y_j", var: "x" }; }
+$fn: x_248_d() -> IztrText { $ret IztrText { kind: 7, text: "Maxout: y_o = max_{i=1..k}(W_{o,i}.x + b_{o,i}); Linear(in, out*k) then view(-1,out,k).max(-1)", var: "x" }; }
+$fn: x_249_d() -> IztrText { $ret IztrText { kind: 7, text: "Maxout_: y = max_{i=0..k-1}(a_i*x + b_i), elementwise per-element a_i (init 1), b_i (init 0)", var: "x" }; }
+$fn: x_250_d() -> IztrText { $ret IztrText { kind: 7, text: "ABU: y = sum_{i=1..N} a_i*f_i(x), a_i scalar learned (init 1/N)", var: "x" }; }
+$fn: x_251_d() -> IztrText { $ret IztrText { kind: 7, text: "MoGU_: y = sum_{i=1..N} a_i*f_i(x - b_i), a_i scalar (init 1/N), b_i per-element (init 0)", var: "x" }; }
+$fn: x_252_d() -> IztrText { $ret IztrText { kind: 7, text: "MinMaxABU: y_i = sum_{j=1..N} softmax(a)_j * h_j(x_i), h_j(x_i) = (g_j(x_i) - m_j)/(M_j - m_j + eps), m_j = min and M_j = max of g_j(x) over batch dim 0; softmax over N, per-element a", var: "x" }; }
+$fn: x_253_d() -> IztrText { $ret IztrText { kind: 7, text: "TCA: y = (1/N)*sum_{i=1..N} f_i(exp(a_i)*x + b_i), per-element a_i,b_i", var: "x" }; }
+$fn: x_254_d() -> IztrText { $ret IztrText { kind: 7, text: "TCAv2: y = sum_{i=1..N} s_i*f_i(exp(b_i*x + c_i)), s = softmax(a) over N, per-element b_i,c_i", var: "x" }; }
+$fn: x_255_d() -> IztrText { $ret IztrText { kind: 7, text: "APAF: y = sum_{i=1..N} (a_i/(S + 1e-6))*f_i(x), S = sum_l a_l (per-element normalization)", var: "x" }; }
+$fn: x_256_d() -> IztrText { $ret IztrText { kind: 7, text: "GABU: y = sum_{i=1..N} sigma(a_i)*f_i(x), per-element a_i", var: "x" }; }
+$fn: x_257_d() -> IztrText { $ret IztrText { kind: 7, text: "DeepKroneckerNN: y = sum_{i=1..N} a_i*f_i(b_i*x), per-element a_i,b_i", var: "x" }; }
+$fn: x_258_d() -> IztrText { $ret IztrText { kind: 7, text: "RowdyAF: y = f(x) + sum_{j=1..n} w_j*c*sin(j*c*x) (mode sin) or sum_j w_j*c*cos(j*c*x) (mode cos); c scalar (default 1), per-element w_j", var: "x" }; }
+$fn: x_259_d() -> IztrText { $ret IztrText { kind: 7, text: "SLAF: y = sum_{i=0..n-1} a_i*xh**i, xh = (x - mu)/(sigma + eps) normalized over dim (unbiased std, eps=1e-6) when normalize=True (default), per-element a_i", var: "x" }; }
+$fn: x_260_d() -> IztrText { $ret IztrText { kind: 7, text: "ChPAF: y = sum_{i=0..n-1} a_i*T_i(xh) (Chebyshev 1st kind: T_0=1, T_1=xh, T_i = 2*xh*T_{i-1} - T_{i-2}), xh normalized over dim like SLAF, per-element a_i", var: "x" }; }
+$fn: x_261_d() -> IztrText { $ret IztrText { kind: 7, text: "LPAF: y = sum_{i=0..n-1} a_i*P_i(xh) (Legendre: P_0=1, P_1=xh, P_i = ((2i-1)*xh*P_{i-1} - (i-1)*P_{i-2})/i), xh normalized over dim, per-element a_i", var: "x" }; }
+$fn: x_262_d() -> IztrText { $ret IztrText { kind: 7, text: "HPAF: y = sum_{i=0..n-1} a_i*H_i(xh) (physicist Hermite: H_0=1, H_1=2*xh, H_i = 2*xh*H_{i-1} - 2*(i-1)*H_{i-2}), xh normalized over dim, per-element a_i", var: "x" }; }
+$fn: x_263_d() -> IztrText { $ret IztrText { kind: 7, text: "MoGU: y = sum_{i=1..n} a_i*phi((x-mu_i)/sigma_i)/abs(sigma_i) (Gaussian bumps; code: exp(-0.5*z**2)*rsqrt(2*pi*sigma**2)), per-element a_i,mu_i,sigma_i", var: "x" }; }
+$fn: x_264_d() -> IztrText { $ret IztrText { kind: 7, text: "FourierSeries: y = a + sum_{i=1..n}(b_i*cos(i*d_i*x) + c_i*sin(i*d_i*x)), per-element a,b_i,c_i,d_i (learned frequency)", var: "x" }; }
+$fn: x_265_d() -> IztrText { $ret IztrText { kind: 7, text: "PAU: y = (sum_{i=0..m} a_i*x**i)/(1 + sum_{i=1..n} b_i*x**i), m = n (Pade activation unit), per-element a_i,b_i", var: "x" }; }
+$fn: x_266_d() -> IztrText { $ret IztrText { kind: 7, text: "SafePAU: y = (sum_{i=0..m} a_i*x**i)/(1 + abs(sum_{i=1..n} b_i*x**i))", var: "x" }; }
+$fn: x_267_d() -> IztrText { $ret IztrText { kind: 7, text: "RPAU: y = (sum_{i=0..m} a_i'*x**i)/(1 + abs(sum_{i=1..n} b_i'*x**i)); training: a_i' = a_i*(1+u), b_i' = b_i*(1+u'), u,u' ~ U(1-alpha,1+alpha) resampled per element each forward; eval: a'=a, b'=b", var: "x" }; }
+$fn: x_268_d() -> IztrText { $ret IztrText { kind: 7, text: "ERA: y = (sum_{i=0..m} a_i*x**i)/prod_{i=1..n}((x-c_i)**2 + d_i**2), m = n, per-element a_i,c_i,d_i (rational with positive-definite denominator)", var: "x" }; }
+$fn: x_269_d() -> IztrText { $ret IztrText { kind: 7, text: "OPAU: y = (sum_{i=0..m} a_i*R_i(x))/(1 + sum_{i=1..n} b_i*R_i(x)), m = n; R_i = orthogonal polynomial per mode: chebyshev-first T_i, chebyshev-second U_i, laguerre L_i, legendre P_i, physicist-hermite H_i(x), probabilistic-hermite code form H_i(x/sqrt(2)) (not scaled to He_i)", var: "x" }; }
+$fn: x_270_d() -> IztrText { $ret IztrText { kind: 7, text: "SafeOPAU: y = (sum_{i=0..m} a_i*R_i(x))/(1 + sum_{i=1..n} abs(b_i)*R_i(x)) (same R_i modes as OPAU)", var: "x" }; }
+$fn: x_271_d() -> IztrText { $ret IztrText { kind: 7, text: "ARBF: y = f(x)*exp(-(x-a)**2/(2*b**2)), f frozen base, per-element a,b (adaptive RBF gate)", var: "x" }; }
+$fn: x_272_d() -> IztrText { $ret IztrText { kind: 7, text: "PGELU: y = x*Phi(x/a), per-element a", var: "x" }; }
+$fn: x_273_d() -> IztrText { $ret IztrText { kind: 7, text: "GEU: y = Phi(x/a), per-element a (Gaussian error unit)", var: "x" }; }
+$fn: x_274_d() -> IztrText { $ret IztrText { kind: 7, text: "SGT: y = a*x**b (x>=0); c*x**d (x<0); a,c fixed scalars (defaults 1,0), b,d per-element learned exponents", var: "x" }; }
+$fn: x_275_d() -> IztrText { $ret IztrText { kind: 7, text: "MeLU: y = PReLU(x) + sum_{j=1..K} a_j*relu(c_j - abs(x - b_j)), b_j=0, c_j=1 unless set, per-element a_j", var: "x" }; }
+$fn: x_276_d() -> IztrText { $ret IztrText { kind: 7, text: "APLU: y = relu(x) + sum_{s=1..S} a_s*relu(-x + b_s) (adaptive piecewise linear unit), S=5 hinges, per-element a_s,b_s", var: "x" }; }
+$fn: x_277_d() -> IztrText { $ret IztrText { kind: 7, text: "APALU: y = relu(x) + sum_{i=1..H}(a_i*relu(b_i - x) + c_i*relu(x - d_i)), H=5 learned hinges, per-element a_i,b_i,c_i,d_i", var: "x" }; }
+$fn: x_278_d() -> IztrText { $ret IztrText { kind: 7, text: "SPLASH: y = sum_{s=1..K} a+_s*relu(x - b_s) + sum_{s=1..K} a-_s*relu(-x - b_s), K = (S+1)/2, symmetric hinges, per-element a+_s,a-_s,b_s", var: "x" }; }
+$fn: x_279_d() -> IztrText { $ret IztrText { kind: 7, text: "MBA: y_{k*C+c} = f(x_c + beta_{k,c}), k=0..K-1, f frozen (default relu); multi-bias activation expands channels C -> K*C (per-element biases)", var: "x" }; }
+$fn: x_280_d() -> IztrText { $ret IztrText { kind: 7, text: "SIAF: y = sum_{i=0..N-1} a_i*relu(b_i*x + c_i), N=3, per-element a_i,b_i,c_i (one-hidden-layer ReLU net per element)", var: "x" }; }
+$fn: x_281_d() -> IztrText { $ret IztrText { kind: 7, text: "SplineInterpolationAF: train: y = (1/m)*sum_{j=0..m-1} sigma(beta*(x - q_j)); eval: (1/m)*sum_j 1[x>=q_j]; q_0 = s, q_j = s + sum_{l=1..j} sp(i_l), sp = ln(1+exp(.)), beta = 50, per-element s and i_l (learned monotone staircase / CDF)", var: "x" }; }
+$fn: x_282_d() -> IztrText { $ret IztrText { kind: 7, text: "TruG: y = x + sigma(N/(D + 1e-8)); N = (phi((e1-x)/s) - phi((e2-x)/s))/s, D = Phi((e1-x)/s) - Phi((e2-x)/s) (truncated-Gaussian mean-style term), e1=-1, e2=1, s=1, per-element learned", var: "x" }; }
+$fn: x_283_d() -> IztrText { $ret IztrText { kind: 7, text: "ARiA: y = A + (K - A)/((C + Q*exp(-B*x))**(1/(mu + 1e-6)) + 1e-6) (Richards generalized logistic), 6 per-element params", var: "x" }; }
+$fn: x_284_d() -> IztrText { $ret IztrText { kind: 7, text: "MWF: y = (x/a)**(b-1)*exp(-(x/c)**d) (Weibull-shaped), per-element a,b,c,d", var: "x" }; }
+$fn: x_285_d() -> IztrText { $ret IztrText { kind: 7, text: "ExpCos: y = exp(-a*x**2)*cos(b*x), per-element a,b (Gabor-like, zero-centered)", var: "x" }; }
+$fn: x_286_d() -> IztrText { $ret IztrText { kind: 7, text: "AdaptiveGabor: y = exp(-0.5*((x-mu)/sigma)**2)*cos(omega*(x-mu) + phi), sigma = exp(log_sigma), per-element mu,log_sigma,omega,phi", var: "x" }; }
+$fn: x_287_d() -> IztrText { $ret IztrText { kind: 7, text: "IterativeRefractoryReLU: L unrolled layers, h_0 = 0: u_l = x - beta_l*h_{l-1}, y_l = relu(u_l), h_l = gamma_l*h_{l-1} + y_l; output y_L; per-layer per-element beta_l,gamma_l", var: "x" }; }
+$fn: x_288_d() -> IztrText { $ret IztrText { kind: 7, text: "RefractoryReLU: stateful over time, input (B,T,C), h_0 = init_state: u_t = x_t - beta*h_{t-1}, y_t = relu(u_t), h_t = decay*h_{t-1} + y_t", var: "x" }; }
+$fn: x_289_d() -> IztrText { $ret IztrText { kind: 7, text: "OGAB: y = f(W*x + B^T*softmax(G*x + g)), W orthogonal (parametrizations.orthogonal), B = bias bank (num_groups x d), G,g gate Linear", var: "x" }; }
+$fn: x_290_d() -> IztrText { $ret IztrText { kind: 7, text: "RationalTanh5_4: y = (x + a1*x**3 + a2*x**5)/(1 + b1*x**2 + b2*x**4), a1=0.1333333, a2=0.0053968, b1=0.4666667, b2=0.0206349 (learnable scalars, Pade 5/4 tanh approximant)", var: "x" }; }
+$fn: x_291_d() -> IztrText { $ret IztrText { kind: 7, text: "AdACT: y = sum_{i=1..N} softmax(w)_i*f_i(x), f_i named base activations (instantiated via Activation), w learned scalars (code: softmax(dim=-0), i.e. dim 0)", var: "x" }; }
+$fn: x_292_d() -> IztrText { $ret IztrText { kind: 7, text: "MetaACON: y = (p1-p2)*x*sigma(beta*(p1-p2)*x) + p2*x, beta = sigma(fc2(relu(BN(fc1(mean_pool(x)))))), per-feature p1,p2, reduction r=16", var: "x" }; }
+$fn: x_293_d() -> IztrText { $ret IztrText { kind: 7, text: "PReLU: x if x>=0 else x/(a+1e-8), a per-channel learned (base of AdaptiveCombinationReLU)", var: "x" }; }
+$fn: x_294_d() -> IztrText { $ret IztrText { kind: 7, text: "FunPReLU: max(x, t), t = depthwise kxk conv of x with learned w (init 1/k**2), t_i = sum_m w_m x_(i+m)", var: "x" }; }
+$fn: x_295_d() -> IztrText { $ret IztrText { kind: 7, text: "SAU: (1/(2b))*sqrt(2/pi)*e**(-b**2*x**2/2) + ((1+1/a)/2)*x + ((1-1/a)/2)*x*erf(b*x/sqrt(2)), a,b per-channel", var: "x" }; }
+$fn: x_296_d() -> IztrText { $ret IztrText { kind: 7, text: "SMU: ((1+a)*x + (1-a)*x*erf(b*(1-a)*x))/2", var: "x" }; }
+$fn: x_297_d() -> IztrText { $ret IztrText { kind: 7, text: "ErfReLU: x if x>=0 else a*erf(x)", var: "x" }; }
+$fn: x_298_d() -> IztrText { $ret IztrText { kind: 7, text: "RMAF: b*a*x/(0.25/sigma(x)+0.75)**c = b*a*x*(1+0.25*e**(-x))**(-c), a learned, b,c fixed", var: "x" }; }
+$fn: x_299_d() -> IztrText { $ret IztrText { kind: 7, text: "PVLU: relu(x) + a*sin(b*x)", var: "x" }; }
+$fn: x_300_d() -> IztrText { $ret IztrText { kind: 7, text: "HexaReLU: sum_(i=1..6) w_i*relu(x - b_i), w_i per-channel, b_i scalar", var: "x" }; }
+$fn: x_301_d() -> IztrText { $ret IztrText { kind: 7, text: "NParameterSplineReLU: sum_(i=1..N) w_i*relu(x - b_i), w_i per-channel, b_i scalar", var: "x" }; }
+$fn: x_302_d() -> IztrText { $ret IztrText { kind: 7, text: "SoftExponential: a>0: (e**x-1)/a + a; a<0: -ln(1 - a*(x+a))/a; a=0: x (a shifted by +1e-8 in code)", var: "x" }; }
+$fn: x_303_d() -> IztrText { $ret IztrText { kind: 7, text: "PDELU: x if x>=0 else a*((1+(1-b)*x)**(1/(1-b)) - 1), b fixed 0.9, a learned", var: "x" }; }
+$fn: x_304_d() -> IztrText { $ret IztrText { kind: 7, text: "EDELU: x if x>=c else (e**(a*x)-1)/B, B=(e**(a*c)-1)/c, a=max(a,0), a,c learned", var: "x" }; }
+$fn: x_305_d() -> IztrText { $ret IztrText { kind: 7, text: "PELU: (a/b)*x if x>=0 else a*(e**(x/b)-1), a,b learned", var: "x" }; }
+$fn: x_306_d() -> IztrText { $ret IztrText { kind: 7, text: "AdaptiveCombinationReLU: mode 1: s*PReLU(x) + (1-s)*PELU(x), s=sigma(a*x); mode 0: a*LeakyReLU(x) + (1-a)*ELU(x)", var: "x" }; }
+$fn: x_307_d() -> IztrText { $ret IztrText { kind: 7, text: "RePSKU: u=x-b, v=x-c, h=-sign(v)*(v/d)**e, f = u/(1+e**h) if u>=0 else 0 (b,c,d learned, e exponent)", var: "x" }; }
+$fn: x_308_d() -> IztrText { $ret IztrText { kind: 7, text: "RePSHU: 2*x - RePSKU(x) if x>=b else 0", var: "x" }; }
+$fn: x_309_d() -> IztrText { $ret IztrText { kind: 7, text: "RePSU: a*RePSKU(x) + (1-a)*RePSHU(x), a learned", var: "x" }; }
+$fn: x_310_d() -> IztrText { $ret IztrText { kind: 7, text: "PFPLUS: a*x*(1-b*x)**(H(x)-1) = a*x (x>=0), a*x/(1-b*x) (x<0), H = Heaviside", var: "x" }; }
+$fn: x_311_d() -> IztrText { $ret IztrText { kind: 7, text: "ReLTanh: x<=a: m_a*(x-a)+tanh(a); a<x<b: tanh(x); x>=b: m_b*(x-b)+tanh(b); m_z=4/(e**z+e**(-z))**2=sech(z)**2; a clamped to (-inf,-1.5], b to [0,0.5]", var: "x" }; }
+$fn: x_312_d() -> IztrText { $ret IztrText { kind: 7, text: "BLU: a*sqrt(x**2+1) + x, a=clamp(a,-1,1)", var: "x" }; }
+$fn: x_313_d() -> IztrText { $ret IztrText { kind: 7, text: "ReBLU: BLU(x) if x>0 else 0", var: "x" }; }
+$fn: x_314_d() -> IztrText { $ret IztrText { kind: 7, text: "AOAF: max(0, x - b*m) + c*m, m = mean(x) over dim (N elements), b,c fixed", var: "x" }; }
+$fn: x_315_d() -> IztrText { $ret IztrText { kind: 7, text: "DReLU: max(x, a), a=(min(x)+max(x))/2 over all elements of x", var: "x" }; }
+$fn: x_316_d() -> IztrText { $ret IztrText { kind: 7, text: "ChaoticReLU: s_(n+1)=r*s_n*(1-s_n) (logistic map state buffer, one step per forward), additive_input: relu(z+s)", var: "x" }; }
+$fn: x_317_d() -> IztrText { $ret IztrText { kind: 7, text: "AELU: x if x>0 else alpha(x)*(e**x-1), alpha = s*sigma(W2*relu(W1*c+b1)+b2), c = spatial mean of x (context mode) or per-pixel 1x1-conv net on x (pixel mode), s learned scalar", var: "x" }; }
+$fn: x_318_d() -> IztrText { $ret IztrText { kind: 7, text: "SAVEInspiredSin: a*sin(b*x+c)", var: "x" }; }
+$fn: x_319_d() -> IztrText { $ret IztrText { kind: 7, text: "SAVEInspiredExp: a*e**(b*x)", var: "x" }; }
+$fn: x_320_d() -> IztrText { $ret IztrText { kind: 7, text: "SAVEInspiredPow: a*x**(1-b)", var: "x" }; }
+$fn: x_321_d() -> IztrText { $ret IztrText { kind: 7, text: "SAVEInspiredPowReLU: a*relu(x)**b", var: "x" }; }
+$fn: x_322_d() -> IztrText { $ret IztrText { kind: 7, text: "SAVEInspiredExpSig: e**x/(1+e**(-a*x))", var: "x" }; }
+$fn: x_323_d() -> IztrText { $ret IztrText { kind: 7, text: "SAVEInspiredLinDiv: relu((a*x+b)/(c*x+d))", var: "x" }; }
+$fn: x_324_d() -> IztrText { $ret IztrText { kind: 7, text: "SAVEInspiredFuncReLU: sum_(i=1..N) a_i*relu(f_i(x)), f_i arbitrary sub-activations", var: "x" }; }
+$fn: x_325_d() -> IztrText { $ret IztrText { kind: 7, text: "SAVEInspiredReluFunc: relu(f_1(x)*f_2(x))", var: "x" }; }
+$fn: x_326_d() -> IztrText { $ret IztrText { kind: 7, text: "AdaptiveSigmoid: tanh(p*x)/(p+1e-8), p=max(a,0)/2", var: "x" }; }
+$fn: x_327_d() -> IztrText { $ret IztrText { kind: 7, text: "ASSF: sigma(a*x)", var: "x" }; }
+$fn: x_328_d() -> IztrText { $ret IztrText { kind: 7, text: "TanhSoft: tanh(a*x + b*e**(c*x))*ln(d+e**x); a<=1, b>=0, c>=-1e-8, 0<=d<=1 (clamped)", var: "x" }; }
+$fn: x_329_d() -> IztrText { $ret IztrText { kind: 7, text: "TanhSoft1: tanh(a*x)*ln(1+e**x), a<=1", var: "x" }; }
+$fn: x_330_d() -> IztrText { $ret IztrText { kind: 7, text: "TanhSoft2: x*tanh(b*e**(c*x)), b>=0, c>=-1e-8", var: "x" }; }
+$fn: x_331_d() -> IztrText { $ret IztrText { kind: 7, text: "TanhSoft3: ln(1 + e**x*tanh(a*x)), a<=1", var: "x" }; }
+$fn: x_332_d() -> IztrText { $ret IztrText { kind: 7, text: "PSF: sigma(x)**m", var: "x" }; }
+$fn: x_333_d() -> IztrText { $ret IztrText { kind: 7, text: "GRA: 1 - a/(a + (1+b*x)**c + 1e-8), b,c>=1e-8", var: "x" }; }
+$fn: x_334_d() -> IztrText { $ret IztrText { kind: 7, text: "TunedSoftmax: softmax(x)_i + c_i over dim, p=softmax(x)", var: "x" }; }
+$fn: x_335_d() -> IztrText { $ret IztrText { kind: 7, text: "LNORM: z = x - M_(a,b)(x), y = z/(glm(z;c,d)+1e-8), glm(v;al,be)=ln(sum_k al**((1+be)*v_k)/(sum_k al**(be*v_k)+1e-6))/ln(al+1e-6) over dim", var: "x" }; }
+$fn: x_336_d() -> IztrText { $ret IztrText { kind: 7, text: "GLSoftmax: softmax(LNORM(x)) over dim", var: "x" }; }
+$fn: x_337_d() -> IztrText { $ret IztrText { kind: 7, text: "PNORM: z = x - M(x), y = z/(gpm(z;c,d)+1e-8), gpm(v;al,be)=(sum_k al**(be*v_k) - ln(N))/(be*ln(al)+1e-6) over dim", var: "x" }; }
+$fn: x_338_d() -> IztrText { $ret IztrText { kind: 7, text: "GPSoftmax: softmax(PNORM(x)) over dim", var: "x" }; }
+$fn: x_339_d() -> IztrText { $ret IztrText { kind: 7, text: "FunctionalSoftMax: y=f(x) elementwise, S=sum_k y_k over dim, out=y/(max(S,0)+1e-8)", var: "x" }; }
+$fn: x_340_d() -> IztrText { $ret IztrText { kind: 7, text: "MSRF: sqrt(x**2+eps), eps=1e-6 (smooth abs; base of all *Plus)", var: "x" }; }
+$fn: x_341_d() -> IztrText { $ret IztrText { kind: 7, text: "StepPlus: 0.5*(1 + x/sqrt(x**2+eps)) (base of SwishPlus, LogishPlus)", var: "x" }; }
+$fn: x_342_d() -> IztrText { $ret IztrText { kind: 7, text: "BipolarPlus: x/sqrt(x**2+eps) (base of MishPlus)", var: "x" }; }
+$fn: x_343_d() -> IztrText { $ret IztrText { kind: 7, text: "SReLUPlus: 0.5*(a-1)*(A(x-t)-A(x+t)) + a*x, A(z)=sqrt(z**2+eps), a,t learned", var: "x" }; }
+$fn: x_344_d() -> IztrText { $ret IztrText { kind: 7, text: "TSAFPlus: (A(x-a+c)+A(x-a)+A(x+b-c)-A(x-b))/c, A(z)=sqrt(z**2+eps), a,b,c learned", var: "x" }; }
+$fn: x_345_d() -> IztrText { $ret IztrText { kind: 7, text: "HardShrinkPlus: x*(1 + 0.5*(B(x-a)-B(x+a))), B(z)=z/sqrt(z**2+eps), a learned", var: "x" }; }
+$fn: x_346_d() -> IztrText { $ret IztrText { kind: 7, text: "MeLUPlus: t = c - A(x-b), f = 0.5*(t + A(t)), A(z)=sqrt(z**2+eps), b,c learned", var: "x" }; }
+$fn: x_347_d() -> IztrText { $ret IztrText { kind: 7, text: "ELUPlus: t=a*(e**x-1), f = 0.5*(t + A(t) + x + A(x)), A(z)=sqrt(z**2+eps), a fixed", var: "x" }; }
+$fn: x_348_d() -> IztrText { $ret IztrText { kind: 7, text: "SignReLU: (x-abs(x))/(2*A(1-x)) + 0.5*(x+abs(x)), A(z)=sqrt(z**2+eps)", var: "x" }; }
+$fn: x_349_d() -> IztrText { $ret IztrText { kind: 7, text: "SignReLUPlus: (x-A(x))/(2*A(1-x)) + 0.5*(x+A(x)), A(z)=sqrt(z**2+eps)", var: "x" }; }
+$fn: x_350_d() -> IztrText { $ret IztrText { kind: 7, text: "MishPlus: x*B(B(x)), B(z)=z/sqrt(z**2+eps)", var: "x" }; }
+$fn: x_351_d() -> IztrText { $ret IztrText { kind: 7, text: "AdaptiveSwish: x*sigma(a*x) (uses ASSF)", var: "x" }; }
+$fn: x_352_d() -> IztrText { $ret IztrText { kind: 7, text: "ACON_B: t=(1-b)*x, f = t*sigma(a*t) + b*x", var: "x" }; }
+$fn: x_353_d() -> IztrText { $ret IztrText { kind: 7, text: "ACORN_C: t=(c-b)*x, f = t*sigma(a*t) + b*x", var: "x" }; }
+$fn: x_354_d() -> IztrText { $ret IztrText { kind: 7, text: "PATS: x*atan(a*pi*sigma(x)), a ~ U(lower,upper) sampled per forward (train), mid-point (eval); not learned", var: "x" }; }
+$fn: x_355_d() -> IztrText { $ret IztrText { kind: 7, text: "AQuLU: x if x>=(1-b)/a; 0 if x<-b/a; a*x**2+b*x otherwise (a>=1e-6)", var: "x" }; }
+$fn: x_356_d() -> IztrText { $ret IztrText { kind: 7, text: "SinLU: (x + a*sin(b*x))*sigma(x)", var: "x" }; }
+$fn: x_357_d() -> IztrText { $ret IztrText { kind: 7, text: "ErfAct: x*erf(a*e**(b*x))", var: "x" }; }
+$fn: x_358_d() -> IztrText { $ret IztrText { kind: 7, text: "PSerf: forward is x*erf(x) (a,b are created but unused: term=a*ln(1+e**(b*x)) is discarded)", var: "x" }; }
+$fn: x_359_d() -> IztrText { $ret IztrText { kind: 7, text: "Swim: 0.5*x*(1 + a*x/sqrt(1+x**2))", var: "x" }; }
+$fn: x_360_d() -> IztrText { $ret IztrText { kind: 7, text: "ComplexActivation: mode sep: a(Re z)+i*a(Im z); mag: e**(i*phi)*A(r); rot: gamma*A(r)*e**(i*(phi+theta)); r=abs(z), phi=arg(z), theta learned phase", var: "x" }; }
+$fn: x_361_d() -> IztrText { $ret IztrText { kind: 7, text: "ModReLU: relu(r+b)/(r+1e-8)*z, r=abs(z), b fixed or learned", var: "x" }; }
+$fn: x_362_d() -> IztrText { $ret IztrText { kind: 7, text: "zReLU: z if 0<=arg(z)<=pi/2 else 0", var: "x" }; }
+$fn: x_363_d() -> IztrText { $ret IztrText { kind: 7, text: "ComplexSigmoid: 1/(1+e**(-z)) (holomorphic)", var: "x" }; }
+$fn: x_364_d() -> IztrText { $ret IztrText { kind: 7, text: "ComplexTanh: sinh(z)/cosh(z) (holomorphic)", var: "x" }; }
+$fn: x_365_d() -> IztrText { $ret IztrText { kind: 7, text: "ComplexSiLU: z*sigma(z) (holomorphic)", var: "x" }; }
+$fn: x_366_d() -> IztrText { $ret IztrText { kind: 7, text: "ComplexSoftplus: e**(i*phi)*softplus_beta(r), softplus_beta(r)=ln(1+e**(beta*r))/beta (linear for beta*r>threshold)", var: "x" }; }
+$fn: x_367_d() -> IztrText { $ret IztrText { kind: 7, text: "ComplexMish: z*tanh(S), S=e**(i*phi)*softplus(r) (complex tanh of magnitude-softplus)", var: "x" }; }
+$fn: x_368_d() -> IztrText { $ret IztrText { kind: 7, text: "ComplexGELU: e**(i*phi)*GELU(r) = z*Phi(r), r=abs(z) (exact erf form; tanh approximate option)", var: "x" }; }
+$fn: x_369_d() -> IztrText { $ret IztrText { kind: 7, text: "ComplexSoftsign: z/(1+abs(z))", var: "x" }; }
+$fn: x_370_d() -> IztrText { $ret IztrText { kind: 7, text: "ComplexGLU: f = a*sigma(b), z split along dim into complex halves (a,b)", var: "x" }; }
+$fn: x_371_d() -> IztrText { $ret IztrText { kind: 7, text: "ComplexLogSigmoid: z - ln(e**z + 1) = -ln(1+e**(-z)) (principal complex log)", var: "x" }; }
+$fn: x_372_d() -> IztrText { $ret IztrText { kind: 7, text: "ComplexSinc: sin(pi*z)/(pi*z) (holomorphic, entire)", var: "x" }; }
+$fn: x_373_d() -> IztrText { $ret IztrText { kind: 7, text: "ComplexSoftmax: f_k = z_k*p_k/r_k, p=softmax(abs(z)) over dim (magnitude softmax, phase kept)", var: "x" }; }
+$fn: x_374_d() -> IztrText { $ret IztrText { kind: 7, text: "ComplexLogSoftmax: f_k = log_softmax(abs(z))_k (real-valued, imaginary part 0)", var: "x" }; }
+$fn: x_375_d() -> IztrText { $ret IztrText { kind: 7, text: "ComplexCustomStringActivationLayer: eval of user expression over complex linear maps x_k = W_k*z + b_k (real/imag Linear pair), activations A_k, parameters w_k,b_k", var: "x" }; }
+$fn: x_376_d() -> IztrText { $ret IztrText { kind: 7, text: "ConvolutionActivation: u = W_in*x; (x1,x2) = split(u) (alternate or block); g=W_g*x1, v=W_u*x2; a=f1(g); c = central crop (start (n-1)//2, length n) of the linear convolution a*v computed by FFT with pad 2n-1; y = f2(c) (optional W_out)", var: "x" }; }
+$fn: x_377_d() -> IztrText { $ret IztrText { kind: 7, text: "GatedLinearUnits: x1*f(x2), x1=W1*x+b1, x2=W2*x+b2 (generic f)", var: "x" }; }
+$fn: x_378_d() -> IztrText { $ret IztrText { kind: 7, text: "GLUActivation: f1(x1)*f2(x2)", var: "x" }; }
+$fn: x_379_d() -> IztrText { $ret IztrText { kind: 7, text: "GTUActivation: tanh(x1)*sigma(x2)", var: "x" }; }
+$fn: x_380_d() -> IztrText { $ret IztrText { kind: 7, text: "ReGLUActivation: x1*relu(x2)", var: "x" }; }
+$fn: x_381_d() -> IztrText { $ret IztrText { kind: 7, text: "GEGLUActivation: x1*GELU(x2) = x1*x2*Phi(x2) (ParametricGELU if gelu_trainable)", var: "x" }; }
+$fn: x_382_d() -> IztrText { $ret IztrText { kind: 7, text: "SwiGLUActivation: x1*x2*sigma(x2) (ParametricSILU if gelu_trainable)", var: "x" }; }
+$fn: x_383_d() -> IztrText { $ret IztrText { kind: 7, text: "EGLUActivation: x1*e**(-x2**2)", var: "x" }; }
+$fn: x_384_d() -> IztrText { $ret IztrText { kind: 7, text: "LiGLUActivation: x1*x2 (bilinear)", var: "x" }; }
+$fn: x_385_d() -> IztrText { $ret IztrText { kind: 7, text: "SEGLUActivation: sigma(x1)*e**(x2)", var: "x" }; }
+$fn: x_386_d() -> IztrText { $ret IztrText { kind: 7, text: "CustomStringActivationLayer: eval of user expression over linear maps x_k=W_k*x+b_k, activations A_k(.), params w_k,b_k", var: "x" }; }
+$fn: x_387_d() -> IztrText { $ret IztrText { kind: 7, text: "FIR polynomial sum_(k=0..M) b_k * delta[n - k]", var: "x" }; }
+$fn: x_388_d() -> IztrText { $ret IztrText { kind: 7, text: "IIR rational filter", var: "x" }; }
+$fn: x_389_d() -> IztrText { $ret IztrText { kind: 7, text: "Discrete-time state-space (A, B, C, D)", var: "z" }; }
+$fn: x_390_d() -> IztrText { $ret IztrText { kind: 7, text: "Toeplitz operator T(a)", var: "x" }; }
+$fn: x_391_d() -> IztrText { $ret IztrText { kind: 7, text: "ARMA(p, q) innovation filter", var: "x" }; }
+$fn: x_392_d() -> IztrText { $ret IztrText { kind: 7, text: "Kalman steady-state spectral factorization", var: "x" }; }
+$fn: x_393_d() -> IztrText { $ret IztrText { kind: 7, text: "u[n - k] (k >= 0, shown for k = 3)", var: "x" }; }
+$fn: x_394_d() -> IztrText { $ret IztrText { kind: 7, text: "u[n + k] (k > 0, shown for k = 2)", var: "x" }; }
+$fn: x_395_d() -> IztrText { $ret IztrText { kind: 7, text: "u[-n] (reflected step, n <= 0)", var: "x" }; }
+$fn: x_396_d() -> IztrText { $ret IztrText { kind: 7, text: "u[-n - 1] (n <= -1)", var: "x" }; }
+$fn: x_397_d() -> IztrText { $ret IztrText { kind: 7, text: "u[n - N1] - u[n - N2] (0 <= N1 < N2, shown N1 = 2, N2 = 7)", var: "x" }; }
+$fn: x_398_d() -> IztrText { $ret IztrText { kind: 7, text: "delta[n - k] + delta[n + k] (shown k = 3)", var: "x" }; }
+$fn: x_399_d() -> IztrText { $ret IztrText { kind: 7, text: "delta[n] - delta[n - 1] (first difference of impulse)", var: "x" }; }
+$fn: x_400_d() -> IztrText { $ret IztrText { kind: 7, text: "x[n] = 1 for |n| <= M (symmetric rectangle, shown M = 3)", var: "x" }; }
+$fn: x_401_d() -> IztrText { $ret IztrText { kind: 7, text: "1 - |n|/N for |n| <= N (Bartlett/triangular, shown N = 4)", var: "x" }; }
+$fn: x_402_d() -> IztrText { $ret IztrText { kind: 7, text: "x[n] = n for 0 <= n <= N-1 (shown N = 5)", var: "x" }; }
+$fn: x_403_d() -> IztrText { $ret IztrText { kind: 7, text: "x[n] = a**n for 0 <= n <= N-1 (shown a = 0.6, N = 6)", var: "x" }; }
+$fn: x_404_d() -> IztrText { $ret IztrText { kind: 7, text: "(-1)**n * (u[n] - u[n - N]) (alternating pulse, shown N = 4)", var: "x" }; }
+$fn: x_405_d() -> IztrText { $ret IztrText { kind: 7, text: "(n + 1) * u[n]", var: "x" }; }
+$fn: x_406_d() -> IztrText { $ret IztrText { kind: 7, text: "n**3 * u[n]", var: "x" }; }
+$fn: x_407_d() -> IztrText { $ret IztrText { kind: 7, text: "n**4 * u[n]", var: "x" }; }
+$fn: x_408_d() -> IztrText { $ret IztrText { kind: 7, text: "n**5 * u[n]", var: "x" }; }
+$fn: x_409_d() -> IztrText { $ret IztrText { kind: 7, text: "n**k * u[n] (Eulerian form, k >= 1; A(k,j) Eulerian numbers, shown k = 6)", var: "x" }; }
+$fn: x_410_d() -> IztrText { $ret IztrText { kind: 7, text: "C(n, k) * u[n] (k = 2: n(n-1)/2)", var: "x" }; }
+$fn: x_411_d() -> IztrText { $ret IztrText { kind: 7, text: "C(n, k) * u[n] (general k >= 0)", var: "x" }; }
+$fn: x_412_d() -> IztrText { $ret IztrText { kind: 7, text: "C(n + 1, 2) * u[n] = n(n + 1)/2 * u[n] (triangular numbers)", var: "x" }; }
+$fn: x_413_d() -> IztrText { $ret IztrText { kind: 7, text: "C(n + 3, 3) * u[n] (tetrahedral numbers)", var: "x" }; }
+$fn: x_414_d() -> IztrText { $ret IztrText { kind: 7, text: "n(n + 1)(2n + 1)/6 * u[n] (sum of squares 0..n)", var: "x" }; }
+$fn: x_415_d() -> IztrText { $ret IztrText { kind: 7, text: "(n(n + 1)/2)**2 * u[n] (sum of cubes 0..n)", var: "x" }; }
+$fn: x_416_d() -> IztrText { $ret IztrText { kind: 7, text: "(2n + 1) * u[n] (odd numbers)", var: "x" }; }
+$fn: x_417_d() -> IztrText { $ret IztrText { kind: 7, text: "(n - 1) * u[n - 1] (delayed ramp)", var: "x" }; }
+$fn: x_418_d() -> IztrText { $ret IztrText { kind: 7, text: "n(n - 1)(n - 2) * u[n]", var: "x" }; }
+$fn: x_419_d() -> IztrText { $ret IztrText { kind: 7, text: "C(n, k) * a**(n - k) * u[n] (shown k = 2, a = 0.6)", var: "x" }; }
+$fn: x_420_d() -> IztrText { $ret IztrText { kind: 7, text: "(-1)**n * n**2 * u[n]", var: "x" }; }
+$fn: x_421_d() -> IztrText { $ret IztrText { kind: 7, text: "Newton basis expansion: p(n) = 3 + 2n + C(n,2) shown for n**2/2 + 3n/2 + 3", var: "x" }; }
+$fn: x_422_d() -> IztrText { $ret IztrText { kind: 7, text: "x[n] = 2**n * u[n]", var: "x" }; }
+$fn: x_423_d() -> IztrText { $ret IztrText { kind: 7, text: "x[n] = (1/2)**n * u[n]", var: "x" }; }
+$fn: x_424_d() -> IztrText { $ret IztrText { kind: 7, text: "x[n] = (-1/2)**n * u[n]", var: "x" }; }
+$fn: x_425_d() -> IztrText { $ret IztrText { kind: 7, text: "x[n] = 3**n * u[n]", var: "x" }; }
+$fn: x_426_d() -> IztrText { $ret IztrText { kind: 7, text: "a**(n - 1) * u[n - 1]", var: "x" }; }
+$fn: x_427_d() -> IztrText { $ret IztrText { kind: 7, text: "a**n * u[n - 1]", var: "x" }; }
+$fn: x_428_d() -> IztrText { $ret IztrText { kind: 7, text: "a**(n + 1) * u[n]", var: "x" }; }
+$fn: x_429_d() -> IztrText { $ret IztrText { kind: 7, text: "a**(n - k) * u[n - k] (shown k = 3)", var: "x" }; }
+$fn: x_430_d() -> IztrText { $ret IztrText { kind: 7, text: "n * a**(n - 1) * u[n]", var: "x" }; }
+$fn: x_431_d() -> IztrText { $ret IztrText { kind: 7, text: "(n + 1) * a**n * u[n]", var: "x" }; }
+$fn: x_432_d() -> IztrText { $ret IztrText { kind: 7, text: "(n + 1)(n + 2)/2 * a**n * u[n]", var: "x" }; }
+$fn: x_433_d() -> IztrText { $ret IztrText { kind: 7, text: "C(n + k, k) * a**n * u[n] (shown k = 4)", var: "x" }; }
+$fn: x_434_d() -> IztrText { $ret IztrText { kind: 7, text: "n**2 * a**n * u[n]", var: "x" }; }
+$fn: x_435_d() -> IztrText { $ret IztrText { kind: 7, text: "n**3 * a**n * u[n]", var: "x" }; }
+$fn: x_436_d() -> IztrText { $ret IztrText { kind: 7, text: "n**4 * a**n * u[n]", var: "x" }; }
+$fn: x_437_d() -> IztrText { $ret IztrText { kind: 7, text: "(a**(n+1) - b**(n+1))/(a - b) * u[n] (a != b)", var: "x" }; }
+$fn: x_438_d() -> IztrText { $ret IztrText { kind: 7, text: "(n + 1)*a**n * u[n] = limit b -> a of the previous entry", var: "x" }; }
+$fn: x_439_d() -> IztrText { $ret IztrText { kind: 7, text: "a**n * u[n] + b**n * u[n] (sum of two causal exponentials)", var: "x" }; }
+$fn: x_440_d() -> IztrText { $ret IztrText { kind: 7, text: "a**n * u[-n] (n <= 0)", var: "x" }; }
+$fn: x_441_d() -> IztrText { $ret IztrText { kind: 7, text: "(1/a)**n * u[n] = a**(-n) * u[n] (a != 0)", var: "x" }; }
+$fn: x_442_d() -> IztrText { $ret IztrText { kind: 7, text: "a**n * u[n] + b**n * u[-n - 1] (|a| < |b|, two-sided; shown a = 0.6, b = -0.8)", var: "x" }; }
+$fn: x_443_d() -> IztrText { $ret IztrText { kind: 7, text: "cos(w0*n + phi) * u[n]", var: "x" }; }
+$fn: x_444_d() -> IztrText { $ret IztrText { kind: 7, text: "sin(w0*n + phi) * u[n]", var: "x" }; }
+$fn: x_445_d() -> IztrText { $ret IztrText { kind: 7, text: "e**(i*w0*n) * u[n] (complex exponential)", var: "x" }; }
+$fn: x_446_d() -> IztrText { $ret IztrText { kind: 7, text: "cos(w0*n) * u[n] (standard form in z)", var: "x" }; }
+$fn: x_447_d() -> IztrText { $ret IztrText { kind: 7, text: "sin(w0*n) * u[n] (standard form in z)", var: "x" }; }
+$fn: x_448_d() -> IztrText { $ret IztrText { kind: 7, text: "cos(w0*n + phi) * u[n] at phi = pi/2 (equals -sin(w0*n)*u[n])", var: "x" }; }
+$fn: x_449_d() -> IztrText { $ret IztrText { kind: 7, text: "cos(pi*n/3) * u[n]", var: "x" }; }
+$fn: x_450_d() -> IztrText { $ret IztrText { kind: 7, text: "sin(pi*n/3) * u[n]", var: "x" }; }
+$fn: x_451_d() -> IztrText { $ret IztrText { kind: 7, text: "cos(pi*n/4) * u[n]", var: "x" }; }
+$fn: x_452_d() -> IztrText { $ret IztrText { kind: 7, text: "sin(pi*n/4) * u[n]", var: "x" }; }
+$fn: x_453_d() -> IztrText { $ret IztrText { kind: 7, text: "cos(pi*n/6) * u[n]", var: "x" }; }
+$fn: x_454_d() -> IztrText { $ret IztrText { kind: 7, text: "sin(pi*n/6) * u[n]", var: "x" }; }
+$fn: x_455_d() -> IztrText { $ret IztrText { kind: 7, text: "cos(2*pi*n/3) * u[n]", var: "x" }; }
+$fn: x_456_d() -> IztrText { $ret IztrText { kind: 7, text: "sin(2*pi*n/3) * u[n]", var: "x" }; }
+$fn: x_457_d() -> IztrText { $ret IztrText { kind: 7, text: "cos(w0*n)**2 * u[n]", var: "x" }; }
+$fn: x_458_d() -> IztrText { $ret IztrText { kind: 7, text: "sin(w0*n)**2 * u[n]", var: "x" }; }
+$fn: x_459_d() -> IztrText { $ret IztrText { kind: 7, text: "sin(w0*n)*cos(w1*n) * u[n] (w1 = 0.5, product-to-sum)", var: "x" }; }
+$fn: x_460_d() -> IztrText { $ret IztrText { kind: 7, text: "n*cos(w0*n) * u[n]", var: "x" }; }
+$fn: x_461_d() -> IztrText { $ret IztrText { kind: 7, text: "n*sin(w0*n) * u[n]", var: "x" }; }
+$fn: x_462_d() -> IztrText { $ret IztrText { kind: 7, text: "r**n * cos(w0*n) * u[n] (standard form in z)", var: "x" }; }
+$fn: x_463_d() -> IztrText { $ret IztrText { kind: 7, text: "r**n * sin(w0*n) * u[n] (standard form in z)", var: "x" }; }
+$fn: x_464_d() -> IztrText { $ret IztrText { kind: 7, text: "r**n * cos(w0*n + phi) * u[n]", var: "x" }; }
+$fn: x_465_d() -> IztrText { $ret IztrText { kind: 7, text: "r**n * sin(w0*n + phi) * u[n]", var: "x" }; }
+$fn: x_466_d() -> IztrText { $ret IztrText { kind: 7, text: "n*r**n*cos(w0*n) * u[n]", var: "x" }; }
+$fn: x_467_d() -> IztrText { $ret IztrText { kind: 7, text: "n*r**n*sin(w0*n) * u[n]", var: "x" }; }
+$fn: x_468_d() -> IztrText { $ret IztrText { kind: 7, text: "cosh(b*n) * u[n] (b real)", var: "x" }; }
+$fn: x_469_d() -> IztrText { $ret IztrText { kind: 7, text: "sinh(b*n) * u[n] (b real)", var: "x" }; }
+$fn: x_470_d() -> IztrText { $ret IztrText { kind: 7, text: "a**n * cosh(b*n) * u[n]", var: "x" }; }
+$fn: x_471_d() -> IztrText { $ret IztrText { kind: 7, text: "a**n * sinh(b*n) * u[n]", var: "x" }; }
+$fn: x_472_d() -> IztrText { $ret IztrText { kind: 7, text: "cos(w0*n) * (-1)**n * u[n] = cos((w0 + pi)*n) * u[n]", var: "x" }; }
+$fn: x_473_d() -> IztrText { $ret IztrText { kind: 7, text: "-r**n * cos(w0*n) * u[-n - 1] (anti-causal)", var: "x" }; }
+$fn: x_474_d() -> IztrText { $ret IztrText { kind: 7, text: "-r**n * sin(w0*n) * u[-n - 1] (anti-causal)", var: "x" }; }
+$fn: x_475_d() -> IztrText { $ret IztrText { kind: 7, text: "-sin(w0*n) * u[-n - 1] (anti-causal sinusoid)", var: "x" }; }
+$fn: x_476_d() -> IztrText { $ret IztrText { kind: 7, text: "-cos(w0*n) * u[-n - 1] (anti-causal cosinusoid)", var: "x" }; }
+$fn: x_477_d() -> IztrText { $ret IztrText { kind: 7, text: "-n*a**n * u[-n - 1] (anti-causal ramp-exponential)", var: "x" }; }
+$fn: x_478_d() -> IztrText { $ret IztrText { kind: 7, text: "-(n + 1)*a**n * u[-n - 1] (anti-causal, double pole)", var: "x" }; }
+$fn: x_479_d() -> IztrText { $ret IztrText { kind: 7, text: "-C(n + 2, 2)*a**n * u[-n - 3] (anti-causal, triple pole)", var: "x" }; }
+$fn: x_480_d() -> IztrText { $ret IztrText { kind: 7, text: "-n * u[-n - 1] (anti-causal ramp)", var: "x" }; }
+$fn: x_481_d() -> IztrText { $ret IztrText { kind: 7, text: "-n**2 * u[-n - 1]", var: "x" }; }
+$fn: x_482_d() -> IztrText { $ret IztrText { kind: 7, text: "-(a**n - b**n)/(a - b) * u[-n - 1] (anti-causal, |z| < min(|a|,|b|))", var: "x" }; }
+$fn: x_483_d() -> IztrText { $ret IztrText { kind: 7, text: "x[n] = a**n for n >= 0 and 0 for n < 0 reflected: a**(-n) * u[-n]", var: "x" }; }
+$fn: x_484_d() -> IztrText { $ret IztrText { kind: 7, text: "a**|n| (two-sided, |a| < 1), alternate form", var: "x" }; }
+$fn: x_485_d() -> IztrText { $ret IztrText { kind: 7, text: "b**|n| * cos(w0*n) (two-sided, |b| < 1)", var: "x" }; }
+$fn: x_486_d() -> IztrText { $ret IztrText { kind: 7, text: "Two-sided sequence: (1/2)**n for n >= 0 and 2**n for n < 0, i.e. 2**(-|n|)", var: "x" }; }
+$fn: x_487_d() -> IztrText { $ret IztrText { kind: 7, text: "F_(n+1) * u[n] (shifted Fibonacci)", var: "x" }; }
+$fn: x_488_d() -> IztrText { $ret IztrText { kind: 7, text: "F_(n-1) * u[n - 1] (delayed Fibonacci)", var: "x" }; }
+$fn: x_489_d() -> IztrText { $ret IztrText { kind: 7, text: "L_n * u[n] (Lucas numbers, L_0 = 2, L_1 = 1)", var: "x" }; }
+$fn: x_490_d() -> IztrText { $ret IztrText { kind: 7, text: "P_n * u[n] (Pell numbers 0, 1, 2, 5, 12, ...)", var: "x" }; }
+$fn: x_491_d() -> IztrText { $ret IztrText { kind: 7, text: "J_n = (2**n - (-1)**n)/3 * u[n] (Jacobsthal numbers)", var: "x" }; }
+$fn: x_492_d() -> IztrText { $ret IztrText { kind: 7, text: "T_n * u[n] (Tribonacci 0, 0, 1, 1, 2, 4, 7, ...)", var: "x" }; }
+$fn: x_493_d() -> IztrText { $ret IztrText { kind: 7, text: "F_n**2 * u[n] (squared Fibonacci)", var: "x" }; }
+$fn: x_494_d() -> IztrText { $ret IztrText { kind: 7, text: "F_n * F_(n+1) * u[n]", var: "x" }; }
+$fn: x_495_d() -> IztrText { $ret IztrText { kind: 7, text: "sum_(k=0..n) F_k * u[n] = (F_(n+2) - 1) * u[n]", var: "x" }; }
+$fn: x_496_d() -> IztrText { $ret IztrText { kind: 7, text: "C_n * u[n] (Catalan numbers) equivalent form", var: "x" }; }
+$fn: x_497_d() -> IztrText { $ret IztrText { kind: 7, text: "comb(2n, n) * u[n] (central binomial coefficients)", var: "x" }; }
+$fn: x_498_d() -> IztrText { $ret IztrText { kind: 7, text: "M_n * u[n] (Motzkin numbers 1, 1, 2, 4, 9, 21, ...)", var: "x" }; }
+$fn: x_499_d() -> IztrText { $ret IztrText { kind: 7, text: "S_n * u[n] (large Schroeder numbers 1, 2, 6, 22, 90, ...)", var: "x" }; }
+$fn: x_500_d() -> IztrText { $ret IztrText { kind: 7, text: "D(n,n) * u[n] (central Delannoy numbers 1, 3, 13, 63, ...)", var: "x" }; }
+$fn: x_501_d() -> IztrText { $ret IztrText { kind: 7, text: "(B_n/n!) * u[n] (Bernoulli numbers, B_1 = -1/2)", var: "x" }; }
+$fn: x_502_d() -> IztrText { $ret IztrText { kind: 7, text: "(D_n/n!) * u[n] (derangements, D_n = subfactorial)", var: "x" }; }
+$fn: x_503_d() -> IztrText { $ret IztrText { kind: 7, text: "p(n) * u[n] (integer partitions 1, 1, 2, 3, 5, 7, 11, ...)", var: "x" }; }
+$fn: x_504_d() -> IztrText { $ret IztrText { kind: 7, text: "d(n) * u[n - 1] (number of divisors, Lambert series)", var: "x" }; }
+$fn: x_505_d() -> IztrText { $ret IztrText { kind: 7, text: "S(n, 2) * u[n] (Stirling numbers of the second kind, fixed k = 2)", var: "x" }; }
+$fn: x_506_d() -> IztrText { $ret IztrText { kind: 7, text: "S(n, 3) * u[n] (Stirling numbers of the second kind, fixed k = 3)", var: "x" }; }
+$fn: x_507_d() -> IztrText { $ret IztrText { kind: 7, text: "S(n, k) * u[n] (general fixed k >= 0)", var: "x" }; }
+$fn: x_508_d() -> IztrText { $ret IztrText { kind: 7, text: "1/(n + 1) * u[n]", var: "x" }; }
+$fn: x_509_d() -> IztrText { $ret IztrText { kind: 7, text: "a**n/(n + 1) * u[n]", var: "x" }; }
+$fn: x_510_d() -> IztrText { $ret IztrText { kind: 7, text: "(-1)**n/(n + 1) * u[n]", var: "x" }; }
+$fn: x_511_d() -> IztrText { $ret IztrText { kind: 7, text: "(-1)**(n + 1)/n * u[n - 1]", var: "x" }; }
+$fn: x_512_d() -> IztrText { $ret IztrText { kind: 7, text: "1/(n*(n + 1)) * u[n - 1]", var: "x" }; }
+$fn: x_513_d() -> IztrText { $ret IztrText { kind: 7, text: "1/(2n + 1) * u[n]", var: "x" }; }
+$fn: x_514_d() -> IztrText { $ret IztrText { kind: 7, text: "1/n**2 * u[n - 1]", var: "x" }; }
+$fn: x_515_d() -> IztrText { $ret IztrText { kind: 7, text: "n**(-s) * u[n - 1] (s a complex constant)", var: "x" }; }
+$fn: x_516_d() -> IztrText { $ret IztrText { kind: 7, text: "a**n/n**s * u[n - 1] (shown s = 2)", var: "x" }; }
+$fn: x_517_d() -> IztrText { $ret IztrText { kind: 7, text: "n * a**n/n! * u[n] = a**n/(n - 1)! * u[n - 1]", var: "x" }; }
+$fn: x_518_d() -> IztrText { $ret IztrText { kind: 7, text: "1/(2n)! * u[n]", var: "x" }; }
+$fn: x_519_d() -> IztrText { $ret IztrText { kind: 7, text: "1/(2n + 1)! * u[n]", var: "x" }; }
+$fn: x_520_d() -> IztrText { $ret IztrText { kind: 7, text: "(-1)**n/(2n)! * u[n]", var: "x" }; }
+$fn: x_521_d() -> IztrText { $ret IztrText { kind: 7, text: "(-1)**n/(2n + 1)! * u[n]", var: "x" }; }
+$fn: x_522_d() -> IztrText { $ret IztrText { kind: 7, text: "sum_(k=0..n) 1/k! * u[n] (partial sums of e)", var: "x" }; }
+$fn: x_523_d() -> IztrText { $ret IztrText { kind: 7, text: "(s)_n/n! * a**n * u[n] (s real, (s)_n = Gamma(s + n)/Gamma(s) rising factorial; shown s = 1.5)", var: "x" }; }
+$fn: x_524_d() -> IztrText { $ret IztrText { kind: 7, text: "C(s, n) * u[n] (generalized binomial coefficients, s real non-integer; shown s = 2.5)", var: "x" }; }
+$fn: x_525_d() -> IztrText { $ret IztrText { kind: 7, text: "q**(n**2) (two-sided Gaussian sequence, |q| < 1; Jacobi theta function)", var: "x" }; }
+$fn: x_526_d() -> IztrText { $ret IztrText { kind: 7, text: "n/(n + 1) * u[n] = u[n] - u[n]/(n + 1)", var: "x" }; }
+$fn: x_527_d() -> IztrText { $ret IztrText { kind: 7, text: "rectangular window w[n] = 1, 0 <= n <= N - 1", var: "x" }; }
+$fn: x_528_d() -> IztrText { $ret IztrText { kind: 7, text: "periodic Hann window w[n] = 0.5 - 0.5*cos(2*pi*n/N), 0 <= n <= N - 1 (shown N = 8)", var: "x" }; }
+$fn: x_529_d() -> IztrText { $ret IztrText { kind: 7, text: "Hamming window w[n] = 0.54 - 0.46*cos(2*pi*n/N), 0 <= n <= N - 1 (periodic form; symmetric form uses N - 1 in the denominator, shown N = 8)", var: "x" }; }
+$fn: x_530_d() -> IztrText { $ret IztrText { kind: 7, text: "Blackman window w[n] = 0.42 - 0.5*cos(2*pi*n/N) + 0.08*cos(4*pi*n/N), 0 <= n <= N - 1 (shown N = 8)", var: "x" }; }
+$fn: x_531_d() -> IztrText { $ret IztrText { kind: 7, text: "general cosine-sum window w[n] = sum_(k=0..K) a_k*cos(2*pi*k*n/N), 0 <= n <= N - 1 (shown K = 3, a = 0.35875, -0.48829, 0.14128, -0.01168: Blackman-Harris 4-term, N = 6)", var: "x" }; }
+$fn: x_532_d() -> IztrText { $ret IztrText { kind: 7, text: "triangular (Bartlett) causal window w[n] = 1 - |n - M|/M for 0 <= n <= 2M (shown M = 3)", var: "x" }; }
+$fn: x_533_d() -> IztrText { $ret IztrText { kind: 7, text: "Hann-windowed exponential w[n]*a**n, w periodic Hann (shown N = 8, a = 0.6)", var: "x" }; }
+$fn: x_534_d() -> IztrText { $ret IztrText { kind: 7, text: "x[n] = x[n + N] for n >= 0 (causal periodic; period 4 with first period (0, 1, 2, 3), i.e. n mod 4)", var: "x" }; }
+$fn: x_535_d() -> IztrText { $ret IztrText { kind: 7, text: "sum_(k=0..inf) delta[n - k*N] (causal Kronecker comb of period N, shown N = 5)", var: "x" }; }
+$fn: x_536_d() -> IztrText { $ret IztrText { kind: 7, text: "square wave: 1 for n mod 2N < N, 0 otherwise, n >= 0 (shown N = 3)", var: "x" }; }
+$fn: x_537_d() -> IztrText { $ret IztrText { kind: 7, text: "(1 + (-1)**n)/2 * u[n] (indicator of even n)", var: "x" }; }
+$fn: x_538_d() -> IztrText { $ret IztrText { kind: 7, text: "(1 - (-1)**n)/2 * u[n] (indicator of odd n)", var: "x" }; }
+$fn: x_539_d() -> IztrText { $ret IztrText { kind: 7, text: "(-1)**n * x[n] (alternating-sign modulation) for x[n] = a**n * u[n]", var: "x" }; }
+$fn: x_540_d() -> IztrText { $ret IztrText { kind: 7, text: "x[n] = 1 if n mod 3 == 1 else 0 (n >= 0)", var: "x" }; }
+$fn: x_541_d() -> IztrText { $ret IztrText { kind: 7, text: "geometric sawtooth x[n] = a**(n mod 3), n >= 0", var: "x" }; }
+$fn: x_542_d() -> IztrText { $ret IztrText { kind: 7, text: "n*a**n*(1 + (-1)**n)/2 * u[n] (n*a**n on even n only)", var: "x" }; }
+$fn: x_543_d() -> IztrText { $ret IztrText { kind: 7, text: "x_c(t) = e**(-a*t)*u(t), x[n] = e**(-a*n*T)*u[n]", var: "x" }; }
+$fn: x_544_d() -> IztrText { $ret IztrText { kind: 7, text: "x_c(t) = t*u(t), x[n] = n*T*u[n]", var: "x" }; }
+$fn: x_545_d() -> IztrText { $ret IztrText { kind: 7, text: "x_c(t) = t**2*u(t)/2, x[n] = (n*T)**2/2 * u[n]", var: "x" }; }
+$fn: x_546_d() -> IztrText { $ret IztrText { kind: 7, text: "x_c(t) = t*e**(-a*t)*u(t)", var: "x" }; }
+$fn: x_547_d() -> IztrText { $ret IztrText { kind: 7, text: "x_c(t) = cos(W*t)*u(t)", var: "x" }; }
+$fn: x_548_d() -> IztrText { $ret IztrText { kind: 7, text: "x_c(t) = sin(W*t)*u(t)", var: "x" }; }
+$fn: x_549_d() -> IztrText { $ret IztrText { kind: 7, text: "x_c(t) = e**(-a*t)*cos(W*t)*u(t)", var: "x" }; }
+$fn: x_550_d() -> IztrText { $ret IztrText { kind: 7, text: "x_c(t) = e**(-a*t)*sin(W*t)*u(t)", var: "x" }; }
+$fn: x_551_d() -> IztrText { $ret IztrText { kind: 7, text: "x_c(t) = cosh(b*t)*u(t) (b real)", var: "x" }; }
+$fn: x_552_d() -> IztrText { $ret IztrText { kind: 7, text: "x_c(t) = (1 - e**(-a*t))*u(t) (step response of a/(s + a))", var: "x" }; }
+$fn: x_553_d() -> IztrText { $ret IztrText { kind: 7, text: "x_c(t) = (1 - cos(W*t))/W**2 (step response of 1/(s**2 + W**2))", var: "x" }; }
+$fn: x_554_d() -> IztrText { $ret IztrText { kind: 7, text: "x_c(t) = t*u(t)/a - (1 - e**(-a*t))/a**2 (step response of 1/(s*(s + a)))", var: "x" }; }
+$fn: x_555_d() -> IztrText { $ret IztrText { kind: 7, text: "H_c(s) = 1/(s + a) (h_c = e**(-a*t))", var: "x" }; }
+$fn: x_556_d() -> IztrText { $ret IztrText { kind: 7, text: "H_c(s) = 1/(s + a)**2 (h_c = t*e**(-a*t))", var: "x" }; }
+$fn: x_557_d() -> IztrText { $ret IztrText { kind: 7, text: "H_c(s) = W/(s**2 + W**2) (h_c = sin(W*t))", var: "x" }; }
+$fn: x_558_d() -> IztrText { $ret IztrText { kind: 7, text: "H_c(s) = s/(s**2 + W**2) (h_c = cos(W*t))", var: "x" }; }
+$fn: x_559_d() -> IztrText { $ret IztrText { kind: 7, text: "H_c(s) = W/((s + a)**2 + W**2) (h_c = e**(-a*t)*sin(W*t))", var: "x" }; }
+$fn: x_560_d() -> IztrText { $ret IztrText { kind: 7, text: "H_c(s) = (s + a)/((s + a)**2 + W**2) (h_c = e**(-a*t)*cos(W*t))", var: "x" }; }
+$fn: x_561_d() -> IztrText { $ret IztrText { kind: 7, text: "H_c(s) = 1/s (h_c = u(t), sampled with h_c(0) = 1)", var: "x" }; }
+$fn: x_562_d() -> IztrText { $ret IztrText { kind: 7, text: "H_c(s) = 1/(s*(s + a)) (h_c = (1 - e**(-a*t))/a)", var: "x" }; }
+$fn: x_563_d() -> IztrText { $ret IztrText { kind: 7, text: "H_c(s) = 1/((s + a)*(s + b)) (h_c = (e**(-a*t) - e**(-b*t))/(b - a), a != b; shown a = 1.2, b = 3.1)", var: "x" }; }
+$fn: x_564_d() -> IztrText { $ret IztrText { kind: 7, text: "Bernoulli(p): p_0 = 1 - p, p_1 = p", var: "x" }; }
+$fn: x_565_d() -> IztrText { $ret IztrText { kind: 7, text: "Binomial(N, p): p_k = C(N,k)*p**k*(1 - p)**(N - k) (shown N = 6)", var: "x" }; }
+$fn: x_566_d() -> IztrText { $ret IztrText { kind: 7, text: "Poisson(lambda): p_k = e**(-lambda)*lambda**k/k!", var: "x" }; }
+$fn: x_567_d() -> IztrText { $ret IztrText { kind: 7, text: "Geometric(p) on {0, 1, 2, ...}: p_k = p*(1 - p)**k", var: "x" }; }
+$fn: x_568_d() -> IztrText { $ret IztrText { kind: 7, text: "Geometric(p) on {1, 2, ...}: p_k = p*(1 - p)**(k - 1)", var: "x" }; }
+$fn: x_569_d() -> IztrText { $ret IztrText { kind: 7, text: "NegativeBinomial(r, p) counting failures: p_k = C(k + r - 1, k)*p**r*(1 - p)**k (shown r = 3)", var: "x" }; }
+$fn: x_570_d() -> IztrText { $ret IztrText { kind: 7, text: "NegativeBinomial(r, p) counting trials: p_k = C(k - 1, r - 1)*p**r*(1 - p)**(k - r), k >= r (shown r = 3)", var: "x" }; }
+$fn: x_571_d() -> IztrText { $ret IztrText { kind: 7, text: "Discrete uniform on {0, ..., N - 1}: p_k = 1/N (shown N = 6)", var: "x" }; }
+$fn: x_572_d() -> IztrText { $ret IztrText { kind: 7, text: "Discrete uniform on {a, ..., b}: p_k = 1/(b - a + 1) (shown a = 2, b = 5)", var: "x" }; }
+$fn: x_573_d() -> IztrText { $ret IztrText { kind: 7, text: "Logarithmic(q): p_k = -q**k/(k*ln(1 - q)), k >= 1 (shown q = 0.3)", var: "x" }; }
+$fn: x_574_d() -> IztrText { $ret IztrText { kind: 7, text: "Zero-truncated Poisson(lambda): p_k = lambda**k*e**(-lambda)/(k!*(1 - e**(-lambda))), k >= 1", var: "x" }; }
+$fn: x_575_d() -> IztrText { $ret IztrText { kind: 7, text: "Shifted Poisson: p_k = e**(-lambda)*lambda**(k - 1)/(k - 1)!, k >= 1", var: "x" }; }
+$fn: x_576_d() -> IztrText { $ret IztrText { kind: 7, text: "AR(1) process x[n] = a*x[n - 1] + e[n] (var e = sigma**2, |a| < 1): R_xx[k] = sigma**2*a**|k|/(1 - a**2)", var: "x" }; }
+$fn: x_577_d() -> IztrText { $ret IztrText { kind: 7, text: "MA(1) process x[n] = e[n] + theta*e[n - 1]: R_xx[0] = (1 + theta**2)*sigma**2, R_xx[+-1] = theta*sigma**2 (theta = 0.6)", var: "x" }; }
+$fn: x_578_d() -> IztrText { $ret IztrText { kind: 7, text: "(2**n - 1)*u[n]", var: "x" }; }
+$fn: x_579_d() -> IztrText { $ret IztrText { kind: 7, text: "-u[n] - 2**n*u[-n - 1]", var: "x" }; }
+$fn: x_580_d() -> IztrText { $ret IztrText { kind: 7, text: "(1 - 2**n)*u[-n - 1]", var: "x" }; }
+$fn: x_581_d() -> IztrText { $ret IztrText { kind: 7, text: "(-(1/3)*(1/2)**n + (4/3)*2**n)*u[n]", var: "x" }; }
+$fn: x_582_d() -> IztrText { $ret IztrText { kind: 7, text: "-(1/3)*(1/2)**n*u[n] - (4/3)*2**n*u[-n - 1]", var: "x" }; }
+$fn: x_583_d() -> IztrText { $ret IztrText { kind: 7, text: "((1/3)*(1/2)**n - (4/3)*2**n)*u[-n - 1]", var: "x" }; }
+$fn: x_584_d() -> IztrText { $ret IztrText { kind: 7, text: "(1 + (-1)**n)/2 * u[n]  (indicator of even n >= 0)", var: "x" }; }
+$fn: x_585_d() -> IztrText { $ret IztrText { kind: 7, text: "-(1 + (-1)**n)/2 * u[-n - 1]  (minus indicator of even n <= -2)", var: "x" }; }
+$fn: x_586_d() -> IztrText { $ret IztrText { kind: 7, text: "(2/sqrt(3))*sin(2*pi*n/3)*u[n]", var: "x" }; }
+$fn: x_587_d() -> IztrText { $ret IztrText { kind: 7, text: "-(2/sqrt(3))*sin(2*pi*n/3)*u[-n - 1]", var: "x" }; }
+$fn: x_588_d() -> IztrText { $ret IztrText { kind: 7, text: "2**(n/2)*sin(pi*n/4)*u[n]", var: "x" }; }
+$fn: x_589_d() -> IztrText { $ret IztrText { kind: 7, text: "-2**(n/2)*sin(pi*n/4)*u[-n - 1]", var: "x" }; }
+$fn: x_590_d() -> IztrText { $ret IztrText { kind: 7, text: "(4**(-n) + n*2**(1 - n))*u[n]", var: "x" }; }
+$fn: x_591_d() -> IztrText { $ret IztrText { kind: 7, text: "delta[n + 1] + (1/2)*delta[n] + (5/4)*(1/2)**(n - 1)*u[n - 1]", var: "x" }; }
+$fn: x_593_d() -> IztrText { $ret IztrText { kind: 7, text: "delta[n] + (1/2)*delta[n - 1] (cancellation of pole at z = 1/2 by a zero)", var: "x" }; }
+$fn: x_595_d() -> IztrText { $ret IztrText { kind: 7, text: "6*((1/2)**(n - 1) - (1/3)**(n - 1))*u[n - 1] (pitfall: 1/(z - a) <-> a**(n - 1)*u[n - 1], NOT a**n*u[n])", var: "x" }; }
+$fn: x_596_d() -> IztrText { $ret IztrText { kind: 7, text: "(3*(1/2)**n - 2*(1/3)**n)*u[n] (expand X(z)/z, then multiply by z)", var: "x" }; }
+$fn: x_597_d() -> IztrText { $ret IztrText { kind: 7, text: "(3*(1/2)**n - 2*(1/3)**n)*u[n] (same sequence from the z**(-1) form)", var: "x" }; }
+$fn: x_598_d() -> IztrText { $ret IztrText { kind: 7, text: "(4 - (4 + 4*n)*(1/2)**n)*u[n] (repeated pole: X(z)/z = 4/(z - 1) - 4/(z - 1/2) - 2/(z - 1/2)**2)", var: "x" }; }
+$fn: x_599_d() -> IztrText { $ret IztrText { kind: 7, text: "(2 - 2**(-n/2)*(cos(pi*n/4) - sin(pi*n/4)))*u[n] (complex-conjugate pair 1/2 +- i/2, radius 1/sqrt(2), angle pi/4)", var: "x" }; }
+$fn: x_600_d() -> IztrText { $ret IztrText { kind: 7, text: "delta[n + 2] + (1/2)*delta[n + 1] + (1/4)*delta[n] + (1/8)*(1/2)**(n - 1)*u[n - 1] (improper: long division by z - 1/2)", var: "x" }; }
+$fn: x_601_d() -> IztrText { $ret IztrText { kind: 7, text: "(1/2)**(n - 3)*u[n - 3] (residues at the pole z = 0 cancel for n = 0, 1, 2)", var: "x" }; }
+$fn: x_602_d() -> IztrText { $ret IztrText { kind: 7, text: "(a**(n + 1) - b**(n + 1))/(a - b)*u[n]", var: "x" }; }
+$fn: x_603_d() -> IztrText { $ret IztrText { kind: 7, text: "a**(n + 1)/(a - b)*u[n] + b**(n + 1)/(a - b)*u[-n - 1]", var: "x" }; }
+$fn: x_604_d() -> IztrText { $ret IztrText { kind: 7, text: "-(a**(n + 1) - b**(n + 1))/(a - b)*u[-n - 1]", var: "x" }; }
+$fn: x_605_d() -> IztrText { $ret IztrText { kind: 7, text: "R**n*sin((n + 1)*w0)/sin(w0)*u[n] (resonator impulse response; shown R = 0.8, w0 = 0.9)", var: "x" }; }
+$fn: x_606_d() -> IztrText { $ret IztrText { kind: 7, text: "delta[n] + (R - 1)*R**(n - 1)*u[n - 1] (DC blocker, shown R = 0.9)", var: "x" }; }
+$fn: x_607_d() -> IztrText { $ret IztrText { kind: 7, text: "-a*delta[n] + (1 - a**2)*a**(n - 1)*u[n - 1] (first-order all-pass, shown a = 0.6)", var: "x" }; }
+$fn: x_608_d() -> IztrText { $ret IztrText { kind: 7, text: "sum_(k>=0) g**k*delta[n - k*D] (feedback comb, shown g = 0.7, D = 3)", var: "x" }; }
+$fn: x_609_d() -> IztrText { $ret IztrText { kind: 7, text: "1, 2, 3, 2, 1 at n = 0..4 (CIC with R*M = 3, N = 2 stages: triangular response)", var: "x" }; }
+$fn: x_610_d() -> IztrText { $ret IztrText { kind: 7, text: "1/M for 0 <= n < M (moving average, shown M = 4)", var: "x" }; }
+$fn: x_611_d() -> IztrText { $ret IztrText { kind: 7, text: "alpha*(1 - alpha)**n*u[n] (exponential smoothing, shown alpha = 0.3)", var: "x" }; }
+$fn: x_612_d() -> IztrText { $ret IztrText { kind: 7, text: "(1/2)**n*u[n] (inverse filter of H(z) = 1 - 0.5*z**(-1), minimum phase, causal stable)", var: "x" }; }
+$fn: x_613_d() -> IztrText { $ret IztrText { kind: 7, text: "-2**n*u[-n - 1] (inverse filter of H(z) = 1 - 2*z**(-1), zero outside the unit circle: stable inverse is anti-causal)", var: "x" }; }
+$fn: x_614_d() -> IztrText { $ret IztrText { kind: 7, text: "C(1/2, n)*(-1)**n = -C(2n, n)/((2n - 1)*4**n) (n >= 0)", var: "x" }; }
+$fn: x_615_d() -> IztrText { $ret IztrText { kind: 7, text: "C(2n, n)*(a/4)**n*u[n] (shown a = 0.6)", var: "x" }; }
+$fn: x_616_d() -> IztrText { $ret IztrText { kind: 7, text: "C(s, n)*a**n (shown s = 3/2, a = 0.6)", var: "x" }; }
+$fn: x_617_d() -> IztrText { $ret IztrText { kind: 7, text: "C(2k, k)/4**k at n = 2k + 1, 0 at even n", var: "x" }; }
+$fn: x_618_d() -> IztrText { $ret IztrText { kind: 7, text: "-1/k at n = 2k (k >= 1), 0 otherwise", var: "x" }; }
+$fn: x_619_d() -> IztrText { $ret IztrText { kind: 7, text: "(-1)**k/(2k + 1) at n = 2k + 1, 0 at even n", var: "x" }; }
+$fn: x_620_d() -> IztrText { $ret IztrText { kind: 7, text: "1/(2k + 1) at n = 2k + 1, 0 at even n", var: "x" }; }
+$fn: x_621_d() -> IztrText { $ret IztrText { kind: 7, text: "sum_(k=0..floor(n/2)) a**(n - 2k)*b**k/((n - 2k)!*k!) (shown a = 0.6, b = 0.5)", var: "x" }; }
+$fn: x_622_d() -> IztrText { $ret IztrText { kind: 7, text: "B_n/n! (Bell numbers divided by n!, B_0 = 1)", var: "x" }; }
+$fn: x_623_d() -> IztrText { $ret IztrText { kind: 7, text: "s_k at n = 2k, where sec(t) = sum s_k*t**(2k) (s_0 = 1, s_1 = 1/2, s_2 = 5/24, s_3 = 61/720), 0 at odd n", var: "x" }; }
+$fn: x_624_d() -> IztrText { $ret IztrText { kind: 7, text: "1/(2k)! at n = 2k, 0 at odd n", var: "x" }; }
+$fn: x_625_d() -> IztrText { $ret IztrText { kind: 7, text: "(-1)**n*a**n*u[n]/(n + 1) (shown a = 0.6)", var: "x" }; }
+$fn: x_626_d() -> IztrText { $ret IztrText { kind: 7, text: "(1/2)**n/(n + 1)*u[n]", var: "x" }; }
+$fn: x_627_d() -> IztrText { $ret IztrText { kind: 7, text: "n*a**n*u[n] (polylogarithm form: n**k*a**n has transform Li_(-k)(a/z))", var: "x" }; }
+
+$export: $all;
