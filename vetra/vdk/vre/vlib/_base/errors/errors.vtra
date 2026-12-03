@@ -2797,8 +2797,8 @@ $fn: inject_stack_overflow() -> void { _err_raise_signal(11); }
 # §10.1 error_propagation_and_unwind_fsm (6 states, 6 transitions)
 $struct: $state_err_normal_exec     { $field: uint8 id; $field: str name; }
 $struct: $state_err_raised          { $field: uint8 id; $field: str name; $field: int32 code_val; }
-$struct: $state_err_phase1_search   { $field: uint8 id; $field: str name; $field: uint32 frames_scanned; }
-$struct: $state_err_phase2_cleanup  { $field: uint8 id; $field: str name; $field: uint32 frames_cleaned; }
+$struct: $state_err_handler_search   { $field: uint8 id; $field: str name; $field: uint32 frames_scanned; }
+$struct: $state_err_frame_cleanup  { $field: uint8 id; $field: str name; $field: uint32 frames_cleaned; }
 $struct: $state_err_caught_handled  { $field: uint8 id; $field: str name; }
 $struct: $state_err_abort_terminate { $field: uint8 id; $field: str name; }
 
@@ -2808,19 +2808,19 @@ $stmac: ($name <- "error_propagation_and_unwind_fsm"; $model <- "finite-state-ma
     $transition: ($from <- &$state_err_normal_exec, $to <- &$state_err_raised, $guard <- (fault_emitted == true)) {
         $current_state <- &$state_err_raised;
     }
-    $transition: ($from <- &$state_err_raised, $to <- &$state_err_phase1_search, $guard <- (panic_strategy_is_unwind == true)) {
-        $current_state <- &$state_err_phase1_search;
+    $transition: ($from <- &$state_err_raised, $to <- &$state_err_handler_search, $guard <- (panic_strategy_is_unwind == true)) {
+        $current_state <- &$state_err_handler_search;
     }
     $transition: ($from <- &$state_err_raised, $to <- &$state_err_abort_terminate, $guard <- (panic_strategy_is_abort == true)) {
         $current_state <- &$state_err_abort_terminate;
     }
-    $transition: ($from <- &$state_err_phase1_search, $to <- &$state_err_phase2_cleanup, $guard <- (landing_pad_found == true)) {
-        $current_state <- &$state_err_phase2_cleanup;
+    $transition: ($from <- &$state_err_handler_search, $to <- &$state_err_frame_cleanup, $guard <- (landing_pad_found == true)) {
+        $current_state <- &$state_err_frame_cleanup;
     }
-    $transition: ($from <- &$state_err_phase1_search, $to <- &$state_err_abort_terminate, $guard <- (landing_pad_found == false)) {
+    $transition: ($from <- &$state_err_handler_search, $to <- &$state_err_abort_terminate, $guard <- (landing_pad_found == false)) {
         $current_state <- &$state_err_abort_terminate;
     }
-    $transition: ($from <- &$state_err_phase2_cleanup, $to <- &$state_err_caught_handled, $guard <- (all_defers_and_drops_complete == true)) {
+    $transition: ($from <- &$state_err_frame_cleanup, $to <- &$state_err_caught_handled, $guard <- (all_defers_and_drops_complete == true)) {
         $current_state <- &$state_err_caught_handled;
     }
 }
