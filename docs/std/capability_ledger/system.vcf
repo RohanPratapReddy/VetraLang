@@ -158,8 +158,8 @@ column_names = capability | package | name | signature | sources | status | file
 @row: byte_buffer | _base/vetra_io_nio | ByteBuffer_wrap | (&ByteBuffer b, &[uint8] storage) | java:java.nio.ByteBuffer | present | _base/vetra_io_nio/byte_buffer.vtra | 
 @row: io_error_kind | _base/stdio/direct | IoError_from_status | (int64 status) -> IoError | rust:std::io::ErrorKind | present | _base/stdio/direct/errors.vtra | 
 @row: io_error_text | _base/stdio/direct | IoError_errno_name | (uint64 e) -> str | c:string.strerror | present | _base/stdio/direct/errors.vtra | 
-@row: event_counter_descriptor | _base/os/services | os_sys_eventfd | (uint64 initial, uint64 flags) -> int64 | c:sys/eventfd.eventfd | partial | _base/os/services/sys_files.vtra | descriptor creation only, no counter type
-@row: timer_descriptor | _base/os/services | os_sys_timerfd_create | (uint64 clock, uint64 flags) -> int64 | c:sys/timerfd.timerfd_create | partial | _base/os/services/sys_files.vtra | creation only, no arm or read
+@row: event_counter_descriptor | _base/os/services | EventCounter_new | (&EventCounter c, uint64 initial, bool semaphore, bool nonblocking) -> int64 | c:sys/eventfd.eventfd | written | _base/os/services/descriptors.vtra | 
+@row: timer_descriptor | _base/os/services | TimerDescriptor_arm | (&TimerDescriptor t, uint64 first_ns, uint64 interval_ns) -> int64 | c:sys/timerfd.timerfd_create | written | _base/os/services/descriptors.vtra | 
 @row: signal_descriptor | _base/hw/interrupts/hostsig | host_signalfd_open | (uint64 set) -> int64 | c:sys/signalfd.signalfd | present | _base/hw/interrupts/hostsig/signals.vtra | 
 @row: event_loop | _base/concurrency/tasking | EventLoop_run | (&EventLoop l) -> int64 | python:asyncio.AbstractEventLoop, javascript:node:events | written | _base/concurrency/tasking/event_loop.vtra | 
 # area streams
@@ -187,7 +187,7 @@ column_names = capability | package | name | signature | sources | status | file
 @row: system_memory_info | _base/os/services | os_memory_info | (&MemoryInfo m) -> int64 | c:sys/sysinfo.sysinfo | written | _base/os/services/identity_security.vtra | 
 @row: load_average | _base/os/services | os_sys_getloadavg | (&[uint64] three) -> int64 | c:stdlib.getloadavg | present | _base/os/services/sys_info.vtra | 
 @row: system_uptime | _base/os/services | os_sys_uptime_s | () -> int64 | c:sys/sysinfo.uptime | present | _base/os/services/sys_info.vtra | 
-@row: page_size | _base/os/services | os_sys_page_size | () -> uint64 | c:unistd.getpagesize | partial | _base/os/services/sys_info.vtra | returns a constant instead of asking the kernel
+@row: page_size | _base/os/services | os_sys_page_size | () -> uint64 | c:unistd.getpagesize | written | _base/os/services/sys_info.vtra | read from the auxiliary vector
 @row: configuration_value | _base/os/services | os_sys_sysconf | (int64 name) -> int64 | c:unistd.sysconf | present | _base/os/services/sys_paths.vtra | 
 @row: user_database | _base/os/unix_services | unix_getpwnam | (&[uint8] name, &[uint8] line, &Passwd p) -> int64 | c:pwd.getpwnam, python:pwd | present | _base/os/unix_services/account.vtra | 
 @row: group_database | _base/os/unix_services | unix_getgrnam | (&[uint8] name, &[uint8] line, &Group g) -> int64 | c:grp.getgrnam | present | _base/os/unix_services/account.vtra | 
@@ -195,7 +195,7 @@ column_names = capability | package | name | signature | sources | status | file
 @row: set_user_ids | _base/os/process/host | proc_sys_setuid | (uint64 u) -> int64 | c:unistd.setuid | present | _base/os/process/host/sys.vtra | 
 @row: supplementary_groups | _base/os/services | os_supplementary_groups | (&[uint32] out) -> int64 | c:unistd.getgroups | written | _base/os/services/identity_security.vtra | 
 @row: password_hash_verify | os | os_crypt |  | c:crypt.crypt | handed |  | password hashing belongs to stdlib crypto
-@row: login_name | _base/os/services | os_sys_getlogin_uid | () -> int64 | c:unistd.getlogin | partial | _base/os/services/sys_paths.vtra | login uid only
+@row: login_name | _base/os/user_credentials | cred_login_name | (&[uint8] out) -> int64 | c:unistd.getlogin | written | _base/os/user_credentials/login_name.vtra | reads /etc/passwd
 @row: login_records | _base/os/services | os_login_record_next | (&[uint8] table, &uint64 at, &LoginRecord r) -> bool | c:utmpx.getutxent | written | _base/os/services/identity_security.vtra | 
 @row: system_log | _base/os/unix_services | syslog_openlog | (int64 option, int64 facility) -> int64 | c:syslog.syslog | present | _base/os/unix_services/syslog.vtra | 
 @row: resource_limit | _base/os/services | os_sys_getrlimit | (uint64 resource, ptr lim) -> int64 | c:sys/resource.getrlimit | present | _base/os/services/sys_linux.vtra | 
@@ -247,7 +247,7 @@ column_names = capability | package | name | signature | sources | status | file
 @row: process_fork_server | _base/os/process/host | ForkServer_start | (&ForkServer s, $fn(uint64) -> int64 entry) -> int64 | python:multiprocessing.forkserver | written | _base/os/process/host/workers.vtra | 
 @row: shell_quoting | _base/encoding/string/methods | sm_shlex_quote | (str s, &[uint8] out) -> int64 | python:shlex.quote | present | _base/encoding/string/methods/shlex.vtra | 
 @row: shell_split | _base/encoding/string/methods | sm_shlex_split | (str s, &[uint8] out, &uint64 used, &uint64 count) -> int64 | python:shlex.split | present | _base/encoding/string/methods/shlex.vtra | 
-@row: exit_hooks | _base/os/clib/system | c_atexit | ($fn() hook) -> int64 | c:stdlib.atexit | partial | _base/os/clib/system/process.vtra | 
+@row: exit_hooks | _base/errors | at_exit | (uint64 handler_id) -> Result[void, ErrorsLibError] | c:stdlib.atexit | present | _base/errors/errors.vtra | 
 # area signals
 @row: signal_handler_install | _base/os/process/host | proc_host_sigaction | (uint64 sig, uint64 handler, uint64 flags, uint64 restorer, uint64 mask) -> int64 | c:signal.sigaction | present | _base/os/process/host/signals.vtra | 
 @row: signal_send | _base/errors | raise_signal | (SignalKind kind) -> Result[void, ErrorsLibError] | c:signal.raise | present | _base/errors/errors.vtra | 
@@ -255,7 +255,7 @@ column_names = capability | package | name | signature | sources | status | file
 @row: signal_wait | _base/hw/interrupts/hostsig | host_signalfd_read | (int64 fd, &uint64 sig) -> int64 | c:signal.sigwait | present | _base/hw/interrupts/hostsig/signals.vtra | 
 @row: signal_names | _base/os/services | os_signal_name | (uint64 number) -> str | python:signal.strsignal | written | _base/os/services/signal_text.vtra | 
 @row: signal_alternate_stack | _base/errors | install_alt_stack | (uint64 bytes) -> Result[void, SystemError] | c:signal.sigaltstack | present | _base/errors/errors.vtra | 
-@row: interval_timer | _base/os/process/host | alarm | (uint64 seconds) -> int64 | c:sys/time.setitimer | partial | _base/os/process/host/signals.vtra | alarm only, no interval timer
+@row: interval_timer | _base/os/services | os_interval_timer_set | (uint64 which, uint64 first_ns, uint64 interval_ns) -> int64 | c:sys/time.setitimer | written | _base/os/services/descriptors.vtra | 
 @row: nonlocal_jump | errors | setjmp |  | c:setjmp.setjmp | excluded |  | language control flow; no jump buffer in the compiler, failures travel as statuses
 # area threads
 @row: thread_spawn | _base/concurrency/execution | conc_thread_spawn | (&ConcThread t, $fn(uint64) -> int64 entry, uint64 arg, uint64 stack_bytes) -> int64 | c:pthread.pthread_create, rust:std::thread.spawn | present | _base/concurrency/execution/threads.vtra | 
@@ -270,7 +270,7 @@ column_names = capability | package | name | signature | sources | status | file
 @row: thread_local_storage | _base/sync/primitives/waiting | ThreadSlots_set | (&ThreadSlots t, uint64 value) -> int64 | c:pthread.pthread_key_create, java:java.lang.ThreadLocal | written | _base/sync/primitives/waiting/thread_slots.vtra | 
 @row: scoped_threads | _base/concurrency/tasking | ThreadScope_close | (&ThreadScope s, &uint64 failed) -> int64 | rust:std::thread.scope | written | _base/concurrency/tasking/tasks.vtra | 
 @row: thread_pool | _base/concurrency/execution | conc_pool_new | (&ConcPool p, uint64 threads, uint64 queue_capacity, bool caller_runs) -> int64 | java:java.util.concurrent.ThreadPoolExecutor, python:concurrent.futures | present | _base/concurrency/execution/exec.vtra | 
-@row: work_stealing_pool | _base/routines | WorkStealingScheduler |  | java:java.util.concurrent.ForkJoinPool | partial | _base/routines/scheduler_tc.vtra | scheduling model, does not run threads
+@row: work_stealing_pool | _base/concurrency/execution | StealPool_submit | (&StealPool p, $fn(uint64) -> int64 task, uint64 arg) -> int64 | java:java.util.concurrent.ForkJoinPool | written | _base/concurrency/execution/stealing.vtra | 
 @row: scheduled_executor | _base/concurrency/tasking | EventLoop_call_every | (&EventLoop l, uint64 interval_ns, $fn(uint64) -> int64 run, uint64 arg, &uint64 id) -> int64 | java:java.util.concurrent.ScheduledExecutorService | written | _base/concurrency/tasking/event_loop.vtra | 
 @row: cooperative_cancellation | _base/sync/primitives/base | CancelToken_child | (&CancelState parent, &CancelState child) | go:context, cpp:stop_token | present | _base/sync/primitives/base/primitives.vtra | 
 # area async
@@ -448,7 +448,7 @@ column_names = capability | package | name | signature | sources | status | file
 @row: regex_bytes_mode | _base/re/regex | regex_compile | (&RegexProg p, str pattern, uint64 flags) -> int64 | rust:regex::bytes | present | _base/re/regex/parse.vtra | RE_FLAG_BYTES
 @row: regex_literal_prefix | _base/re | Pattern |  | go:regexp.Regexp.LiteralPrefix | present | _base/re/re.vtra | literal_prefix attribute
 @row: regex_syntax_tree | _base/re/regex | re_parse_class | (&RegexProg p, uint64 fl) -> int64 | go:regexp/syntax, python:sre_parse | present | _base/re/regex/parse.vtra | 
-@row: regex_posix_semantics | _base/re/regex | re_parse_posix | (&RegexProg p, uint64 fl) -> int64 | c:regex.h, go:regexp.CompilePOSIX | partial | _base/re/regex/parse.vtra | posix classes, no leftmost longest mode
+@row: regex_posix_semantics | _base/re/regex | regex_run | (&RegexProg p, str text, uint64 start, uint64 mode, &[uint64] work, &[uint64] caps) -> int64 | c:regex.h, go:regexp.CompilePOSIX | present | _base/re/regex/exec.vtra | RE_FLAG_LEFTMOST_LONGEST and posix classes
 @row: glob_pattern_match | _base/fs | fnmatch_pattern | (name_bytes: $list[uint8], pat_bytes: $list[uint8], case_sensitive: bool) -> bool | c:fnmatch.fnmatch | present | _base/fs/path_glob.vtra | 
 @row: shell_word_expansion | _base/os/services | os_word_expand | (&[uint8] line, &[uint8] env, &[uint8] out, &uint64 used, &uint64 count) -> int64 | c:wordexp.wordexp | written | _base/os/services/words.vtra | command substitution is refused; file name patterns stay as written
 # area encoding
@@ -472,7 +472,7 @@ column_names = capability | package | name | signature | sources | status | file
 @row: codec_registry | _base/encoding/codec | enc_charset_lookup | (&[uint8] label) -> int64 | python:codecs.lookup, java:java.nio.charset.Charset.forName | present | _base/encoding/codec/codec.vtra | 
 @row: incremental_codec | _base/encoding/codec | enc_incdec_init | (&IncDec d, uint64 charset, uint64 policy) -> int64 | python:codecs.IncrementalDecoder, javascript:TextDecoder | present | _base/encoding/codec/codec.vtra | 
 @row: codec_error_handlers | _base/encoding | CodecErrorPolicy |  | python:codecs.register_error | present | _base/encoding/core.vtra | 
-@row: charset_detection | _base/vetra_lang/lang_services | detect_encoding_bom | (&uint8 p, uint64 len) -> int64 | python:chardet | partial | _base/vetra_lang/lang_services/tokenize.vtra | byte order mark and source header only
+@row: charset_detection | _base/encoding/codec | enc_detect_charset | (&[uint8] bytes, &uint64 confidence) -> uint64 | python:chardet | written | _base/encoding/codec/detect.vtra | byte patterns only, no language statistics
 @row: binary_struct_packing | stdlib/file/sqlite_hdf_five_binary | bf_struct_pack | (&[uint8] fmt, &[int64] vals, &[uint8] out) -> uint64 | python:struct.pack, go:encoding/binary | closed | stdlib/file/sqlite_hdf_five_binary/models.vtra | 
 @row: varint_encoding | _base/encoding/codec | enc_pb_encode_varint | (uint64 v, &[uint8] out) -> uint64 | go:encoding/binary.PutUvarint | present | _base/encoding/codec/binary.vtra | 
 @row: bit_stream_coding | _base/encoding/compression/flate | CompBits |  | go:compress/flate, rust:bitvec | present | _base/encoding/compression/flate/bitio.vtra | reader and CompBitOut writer in compression/flate
@@ -483,7 +483,7 @@ column_names = capability | package | name | signature | sources | status | file
 @row: json_parse | _base/encoding/serialization_marshal | ser_json_parse | (&SerDoc d, &[uint8] src, &SerError e) -> int64 | python:json.loads, javascript:JSON.parse | present | _base/encoding/serialization_marshal/json_form.vtra | 
 @row: json_write | _base/encoding/serialization_marshal | ser_json_write | (&SerDoc d, &[uint8] out, &SerError e) -> int64 | python:json.dumps | present | _base/encoding/serialization_marshal/json_form.vtra | 
 @row: json_streaming | _base/encoding/codec | enc_json_next | (&JsonScanner s, &JsonEvent ev, &EncError e) -> int64 | go:encoding/json.Decoder, java:javax.xml.stream | present | _base/encoding/codec/json.vtra | 
-@row: json_pointer_patch | stdlib/file/json_jsonl | json_pointer_get | (&SerDoc d, uint64 node, &[uint8] ptr, &uint64 found) -> int64 | python:jsonpointer, python:jsonpatch | partial | stdlib/file/json_jsonl/json.vtra | pointer lookup only, no patch
+@row: json_pointer_patch | encoding | json_pointer |  | python:jsonpointer, python:jsonpatch | handed |  | services owner: stdlib/file/json_jsonl has pointer lookup only
 @row: json_schema_validation | encoding | json_schema_validate |  | python:jsonschema | handed |  | services owner: documents live in stdlib/file/json_jsonl
 @row: xml_parse | stdlib/file/xml_html | xml_parse | (&XDoc d, &[uint8] src, &XError e) -> int64 | python:xml.etree.ElementTree, java:org.xml.sax | present | stdlib/file/xml_html/parse.vtra | 
 @row: xml_write | stdlib/file/xml_html | xml_write | (&XDoc d, uint64 node, uint64 mode, &[uint8] out, &uint64 len) -> int64 | python:xml.etree.ElementTree.tostring | present | stdlib/file/xml_html/write.vtra | 
@@ -499,14 +499,14 @@ column_names = capability | package | name | signature | sources | status | file
 @row: netrc_file | _base/os/user_credentials | cred_netrc_parse | (&[uint8] text, &[CredEntry] ents, &CredNetrc out) -> int64 | python:netrc | present | _base/os/user_credentials/netrc.vtra | 
 @row: msgpack_codec | _base/encoding/serialization_marshal | ser_mp_parse | (&SerDoc d, &[uint8] src, &SerError e) -> int64 | python:msgpack | present | _base/encoding/serialization_marshal/wire_form.vtra | 
 @row: cbor_codec | _base/encoding/serialization_marshal | ser_cbor_parse | (&SerDoc d, &[uint8] src, &SerError e) -> int64 | python:cbor2 | present | _base/encoding/serialization_marshal/wire_form.vtra | 
-@row: bson_codec | stdlib/file/external_store_formats | es_bson_read | (&[uint8] b, &uint64 total) -> int64 | python:bson | partial | stdlib/file/external_store_formats/models.vtra | 
+@row: bson_codec | encoding | bson_encode |  | python:bson | handed |  | services owner: external store formats
 @row: protocol_buffers | _base/encoding/codec | enc_pb_next_field | (&PbReader r, &uint64 number, &uint64 wire, &EncError e) -> int64 | go:google.golang.org/protobuf | present | _base/encoding/codec/binary.vtra | 
 @row: asn1_der | stdlib/crypto/secure_transport/certificate | der_next | (&[uint8] buf, uint64 pos, &uint64 next) -> int64 | go:encoding/asn1 | present | stdlib/crypto/secure_transport/certificate/der_codec.vtra | reading and der_put_tlv writing in stdlib/crypto
 @row: xdr_codec | _base/encoding/codec | XdrOut_opaque | (&XdrOut x, str bytes) -> bool | python:xdrlib | written | _base/encoding/codec/interchange.vtra | 
 @row: bencode_codec | _base/encoding/codec | BenScanner_next | (&BenScanner s, &BenEvent ev) -> int64 | python:bencode | written | _base/encoding/codec/interchange.vtra | 
 @row: arrow_columnar | encoding | arrow_array |  | python:pyarrow | handed |  | file formats owner
-@row: avro_codec | stdlib/file/external_store_formats | es_avro_read | (&[uint8] b, uint64 off, &int64 val) -> uint64 | java:org.apache.avro | partial | stdlib/file/external_store_formats/models.vtra | long values only
-@row: flatbuffer_codec | stdlib/file/external_store_formats | es_flatbuffers_verify | (&[uint8] b, &[uint8] ident) -> int64 | cpp:flatbuffers | partial | stdlib/file/external_store_formats/models.vtra | 
+@row: avro_codec | encoding | avro_encode |  | java:org.apache.avro | handed |  | services owner: external store formats
+@row: flatbuffer_codec | encoding | flatbuffer |  | cpp:flatbuffers | handed |  | services owner: external store formats
 @row: object_graph_serialization | _base/encoding/serialization_marshal | ser_marshal_encode | (&SerDoc d, &[uint8] out, &SerError e) -> int64 | python:pickle, java:java.io.ObjectOutputStream | present | _base/encoding/serialization_marshal/marshal.vtra | 
 @row: persistent_key_value_file | stdlib/file/sqlite_hdf_five_binary | bf_dbm_open | () -> int64 | python:shelve, python:dbm | closed | stdlib/file/sqlite_hdf_five_binary/stubs.vtra | 
 @row: data_binding_derive | encoding | serde_derive |  | rust:serde | excluded |  | a derive facility of the language, not a library function
@@ -523,7 +523,7 @@ column_names = capability | package | name | signature | sources | status | file
 @row: color_support_detection | _base/stdio/direct | tty_is_color_supported | (int64 fd) -> bool | python:rich | present | _base/stdio/direct/terminal.vtra | 
 @row: full_screen_cells | _base/stdio/direct | CellScreen_refresh | (&CellScreen s, &[uint8] out, &uint64 n) -> int64 | python:curses | written | _base/stdio/direct/screen.vtra | 
 @row: key_input_decoding | _base/stdio/direct | key_decode | (&[uint8] input, &KeyPress key) -> uint64 | python:curses.getch, go:github.com/gdamore/tcell | written | _base/stdio/direct/screen.vtra | 
-@row: line_editing | stdlib/devtools/terminal_ui/line_editor | line_editor_key_parse | (&[uint8] n, &uint64 key) -> int64 | python:readline, javascript:node:readline | partial | stdlib/devtools/terminal_ui/line_editor/keys.vtra | stdlib devtools key handling only
+@row: line_editing | _base/stdio/direct | tty_edit_line | (int64 fd, str prompt, &InputHistory history, &[uint8] out, &uint64 n) -> int64 | python:readline, javascript:node:readline | written | _base/stdio/direct/line_editor.vtra | 
 @row: command_history | _base/stdio/direct | InputHistory_add | (&InputHistory h, str line) -> bool | c:readline.history | written | _base/stdio/direct/screen.vtra | 
 @row: tab_completion | _base/diag/interactive_shell | sh_set_completer | (&ShHooks h, $fn(&[uint8], uint64) -> int64 f) -> int64 | python:rlcompleter | present | _base/diag/interactive_shell/hooks.vtra | 
 @row: text_attributes_styling | _base/stdio/direct | ansi_sgr | (&[uint8] out, uint64 code) -> uint64 | javascript:node:util.styleText | present | _base/stdio/direct/terminal.vtra | 
@@ -543,10 +543,10 @@ column_names = capability | package | name | signature | sources | status | file
 @row: exported_runtime_variables | _base/sys/runtime | ExportedVars_publish | (&ExportedVars e, str name, &uint64 cell) -> int64 | go:expvar | written | _base/sys/runtime/exported.vtra | 
 @row: interactive_command_loop | _base/diag/interactive_shell | sh_cmdloop | (&ShLoop l, &ShReader r, &[uint8] line_buf) -> int64 | python:cmd.Cmd | present | _base/diag/interactive_shell/loops.vtra | 
 # area locale
-@row: locale_identifier | _base/encoding/text_locale | loc_normalize_locale | (&[uint8] name, &[uint8] out) -> int64 | java:java.util.Locale, javascript:Intl.Locale | partial | _base/encoding/text_locale/locale.vtra | name normalisation only
+@row: locale_identifier | _base/encoding/text_locale | loc_parse_tag | (&[uint8] tag, &LanguageTag t) -> int64 | java:java.util.Locale, javascript:Intl.Locale | written | _base/encoding/text_locale/tags.vtra | form only, no subtag registry
 @row: locale_conventions | _base/encoding/text_locale | loc_locale_conv | (&LocaleConv c) | c:locale.localeconv | partial | _base/encoding/text_locale/locale.vtra | C locale only
 @row: locale_collation | _base/encoding/text_locale | loc_str_coll | (&[uint8] a, &[uint8] b) -> int64 | java:java.text.Collator, c:string.strcoll | partial | _base/encoding/text_locale/locale.vtra | byte order only, no language tailored collation
-@row: number_formatting | _base/encoding/text_locale | loc_format_int | (&FormatSpec sp, int64 v, &[uint8] out, &uint64 n) -> bool | java:java.text.NumberFormat, javascript:Intl.NumberFormat | partial | _base/encoding/text_locale/numeric.vtra | C locale only
+@row: number_formatting | _base/encoding/text_locale | loc_format_grouped | (int64 v, str separator, uint64 first, uint64 further, &[uint8] out) -> int64 | java:java.text.NumberFormat, javascript:Intl.NumberFormat | written | _base/encoding/text_locale/tags.vtra | 
 @row: currency_formatting | _base/encoding/text_locale | loc_currency | (float64 val, bool symbol, bool international, &[uint8] out) -> int64 | c:monetary.strfmon | closed | _base/encoding/text_locale/numeric.vtra | no locale with currency data can be active
 @row: percent_compact_formatting | _base/encoding/text_locale | loc_format_compact | (&LocaleStyle s, int64 v, &[uint8] out) -> int64 | javascript:Intl.NumberFormat.compact | written | _base/encoding/text_locale/presentation.vtra | English wording shipped; loc_format_percent
 @row: locale_date_formatting | _base/encoding/text_locale | loc_format_date | (&LocaleStyle s, int64 year, uint64 month, uint64 day, uint64 length, &[uint8] out) -> int64 | java:java.time.format.DateTimeFormatter.ofLocalizedDate, javascript:Intl.DateTimeFormat | written | _base/encoding/text_locale/presentation.vtra | English wording shipped
@@ -555,7 +555,7 @@ column_names = capability | package | name | signature | sources | status | file
 @row: plural_rules | _base/encoding/text_locale | plural_primary | (&[uint8] e, &uint64 pos, int64 n, int64 depth) -> int64 | javascript:Intl.PluralRules, python:gettext.ngettext | present | _base/encoding/text_locale/plural.vtra | 
 @row: message_catalog | _base/encoding/text_locale | loc_tr_gettext | (&Translations t, &[uint8] msg, &[uint8] out) -> int64 | python:gettext, c:libintl.gettext | present | _base/encoding/text_locale/translations.vtra | 
 @row: message_format | _base/encoding/text_locale | loc_message_format | (&LocaleStyle s, str pattern, &[MessageArg] args, &[uint8] out) -> int64 | java:java.text.MessageFormat | written | _base/encoding/text_locale/presentation.vtra | plural categories follow the English rule
-@row: segmentation | _base/container/string | grapheme_count | (VetraStr s) -> uint64 | javascript:Intl.Segmenter, java:java.text.BreakIterator | partial | _base/container/string/string.vtra | grapheme clusters only
+@row: segmentation | encoding/text_locale | segment_words |  | javascript:Intl.Segmenter, java:java.text.BreakIterator | handed |  | structures owner: container/string has grapheme clusters only
 @row: display_names | encoding/text_locale | display_name |  | javascript:Intl.DisplayNames | closed |  | needs locale name data that is not in the library
 @row: codeset_information | _base/encoding/text_locale | loc_lang_info | (int64 key, &[uint8] out) -> int64 | c:langinfo.nl_langinfo | present | _base/encoding/text_locale/locale.vtra | 
 @row: charset_conversion | _base/ucf | ucf_transcode_segment | ( | c:iconv.iconv | present | _base/ucf/ucf.vtra | 
