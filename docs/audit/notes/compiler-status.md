@@ -17,3 +17,5 @@ d837494c 2026-12-02 compl_stable = fixpoint build (lang 171/171, ssa 167, python
 eda5d016 2026-12-03 compl_stable = fixpoint: $select and channel operators; lang 227/227 ssa python green fuzz 500/0
 75de7526 2026-12-03 compl_stable = fixpoint: numeric and collection dtypes; lang 231/231 ssa python green fuzz 500/0
 ee88eed1 2026-12-03 compl_stable = fixpoint: bypass tags (refuse/report/check/permit checks), $std imports, widening; lang 234/234 ssa python green bypass 110/0 fuzz 500/0 (layers run one at a time)
+fa1d209b 2026-12-03 compl_stable = fixpoint: $sys_call, len/ptr, large frames; lang 238/238 ssa python green bypass 110/0 fuzz 500/0
+3b3b65c8 2026-12-03 compl_stable = fixpoint: sync tags (generated at wait scope task, containers refused); lang 242/242 ssa python green (tree 90/0 dcvbf 177/0 bypass 110/0 sync 99/0) fuzz 500/0
