@@ -10,22 +10,21 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
 | system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
-| key | installation key and release workflows | `docs/platform/seal` | `vdk/tools/vetrac/seal`, `.github/workflows` |
+| services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 2 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 3 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
-| 4 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 5 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 6 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 7 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 8 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 9 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 10 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 11 | `mvc` ARM64 and RISC-V back ends, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
+| 1 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 2 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
+| 3 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 4 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 5 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 6 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 7 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 8 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 9 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 10 | `mvc` ARM64 and RISC-V back ends, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -76,6 +75,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Elsewhere: `sys_quota_path` has no length check (system libraries, sent); tar reader treats a zero limit as unlimited (service libraries); lists inside structures are shared (compiler VF-02).
 
 ### Y: system libraries (running; resume list at the top of `system.vcf`)
+- High: `pq_mldsa_verify` traps in development builds (`vetra_key sign` and `verify` work only in release); sent to the running pass.
 - High, first: `Ed25519Signer.sign` in `_base/crypto/ciphers_signatures_rng.vtra` makes wrong signatures (35 of 40 differed from openssl, 27 failed the strict verifier; reported by the runtime pass). Verification not implicated.
 - `bn_adc` in `stdlib/crypto/primitives/number/bignum.vtra` traps on carry in the development profile (owner permission question open).
 - `stdlib/crypto` fails only the constant time rules (`primitives/cipher/aes/key_wrap.vtra`, `authentication/challenge_response.vtra`: the AES core is not `$const_time`); this also stops `_base/ucf` (which needs `$cls` `$build` too) and `_base` encoding and vetra_net.
@@ -106,7 +106,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Error registry cannot be assembled: `E_BUDGET_EXCEEDED` and `E_SHRINK_BLOCKED` have two numbers each; three codes have two names; scan peaks near 3.7 GB; generated tables differ from conventions 8.16.
 - Pass of 2026-12-03 (VF-18 fixed, `$drop` repairs): first compile and commit `vre/distribution/artifacts.vtra` with the changed `archive.vtra`, `vpi.vtra` and its test (never compiled); rerun the 17 tests on the newer compiler; update `runtime-environment.md`; mark VF-18 fixed in `vulnerability-fixes.md`.
 
-### L: service libraries (resume list at the top of `services.vcf`)
+### L: service libraries (running; resume list at the top of `services.vcf`)
 - At the last whole check, taken before most fixes, 413 `stdlib` files were refused (898 accepted); not re-run.
 - Unbuilt: Brotli encoder, piecewise decoding, large window; parts of address translation and edge ingress; property list codec, columnar array format, XML tree query and transform, binary document encoders, offset table builder, benchmark runner, console grouping, classified system message, logging configuration; `network_authentication_ticket`; missing and partial rows.
 - Refusals: implicit narrowing in `math/linalg`, `linalg_float`, `matrix_tensor`, `numerics`; facade import cycles; `db/vpi`; `backend/fullstack/server/flight.vtra`; `backend/desktop/shell`; `backend/workers/lock/rate.vtra`; `devtools/code_quality/complexity/gate/logic.vtra`; `_base/algorithm/ecosystem/go_algo_ecosystem.vtra` (system libraries).
