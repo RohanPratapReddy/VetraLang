@@ -23,6 +23,8 @@ $fn: trl_read_input(ptr tl, ptr path, int64 max) -> void {
     store_u8(buf + n, 0);
     wr(tl, TL_SRC, buf as int64);
     wr(tl, TL_LEN, n);
+    # LLVM bitcode starts with the bytes B C 0xC0 0xDE: it is named as the wrong input form rather than as bad text
+    $if (n >= 4 && load_u8(buf) == 66 && load_u8(buf + 1) == 67 && load_u8(buf + 2) == 192 && load_u8(buf + 3) == 222) { trl_fail(tl, 0 - 1, LE_FORM, "bitcode is not accepted: print it with llvm-dis first"); }
     trl_check_text(tl);
 }
 
