@@ -8,24 +8,24 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
 | naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
 | structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
+| virtualization | virtualization | `docs/non-std/virt` | `vetra/others/virt` |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 2 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 3 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 4 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 5 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 6 | `mvc` ARM64 and RISC-V back ends, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
-| 7 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 8 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 9 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` | K list |
-| 10 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
-| 11 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 1 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 2 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 3 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 4 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 5 | `mvc` ARM64 and RISC-V back ends, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
+| 6 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 7 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 8 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` | K list |
+| 9 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
+| 10 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 11 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -72,7 +72,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Pass 1 (61a427f41, c06632b4d): gap report, lookups build with both compilers, linear regex backend `engines/re/linear` (nothing imports it yet). Open: `_base/pipe` and `_base/re` still do not compile; `engines/pipe`, old `engines/re` surface; math engines use `str`; math self test compiles but stops at load (`undefined symbol: gs_abs_2`); `calculus/grad/cn.vtra` fails on `str` methods; `gen_adv_math.py` change not run.
 - For the owner: non-math engines depend on `vlib` units using `str`, lists, `Result` and generics, which `mvc` cannot read; `mvc` needs about 2.6 GB for grad plus one small package.
 
-### V: virtualization (`virtualization.md`)
+### V: virtualization (running; `virtualization.md`)
 - Real cgroup hierarchies, kernel seccomp loading, KVM, enclaves untested; evidence parsers never checked against real quotes; quote verification and sealing unbuilt.
 - Tar reader refuses links, devices and extended headers, so most real images; compressed layers and extraction unbuilt; WASI, wasm imports and floats, other virtio devices unbuilt.
 - Confirmed by the owner (2026-12-03): enclave report data encodes the key length as 8 bytes little endian, nonce at least 16 bytes. Next pass records it in `docs/non-std/virt`.
@@ -115,7 +115,8 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Error registry cannot be assembled: `E_BUDGET_EXCEEDED` and `E_SHRINK_BLOCKED` have two numbers each; three codes have two names; scan peaks near 3.7 GB; generated tables differ from conventions 8.16.
 - Pass of 2026-12-03 (VF-18 fixed, `$drop` repairs): first compile and commit `vre/distribution/artifacts.vtra` with the changed `archive.vtra`, `vpi.vtra` and its test (never compiled); rerun the 17 tests on the newer compiler; update `runtime-environment.md`; mark VF-18 fixed in `vulnerability-fixes.md`.
 
-### L: service libraries (running; resume list at the top of `services.vcf`)
+### L: service libraries (resume list at the top of `services.vcf`)
+- Pass of 2026-12-03 (c742824bc, a82fb72be): VF-15 fixed, XML path, property list reader, console and benchmark pieces. Left uncommitted and unverified in the working tree: `net/transport/loopback`, `db/core/value`, `loom/{compilers/config,observability,build_deploy}/common`, `net/message_queue/queue`, `net/directory_services/binding_schema`, `backend/workers/queue/store`, `file/sqlite_hdf_five_binary/sqlite/common` (the first two still fail to compile). Re-run the tests, recheck the `file` and `devtools` facades.
 - At the last whole check, taken before most fixes, 413 `stdlib` files were refused (898 accepted); not re-run.
 - Unbuilt: Brotli encoder, piecewise decoding, large window; parts of address translation and edge ingress; property list codec, columnar array format, XML tree query and transform, binary document encoders, offset table builder, benchmark runner, console grouping, classified system message, logging configuration; `network_authentication_ticket`; missing and partial rows.
 - Refusals: implicit narrowing in `math/linalg`, `linalg_float`, `matrix_tensor`, `numerics`; facade import cycles; `db/vpi`; `backend/fullstack/server/flight.vtra`; `backend/desktop/shell`; `backend/workers/lock/rate.vtra`; `devtools/code_quality/complexity/gate/logic.vtra`; `_base/algorithm/ecosystem/go_algo_ecosystem.vtra` (system libraries).
