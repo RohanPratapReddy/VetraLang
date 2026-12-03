@@ -8,23 +8,23 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| translation | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
 | engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
+| system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
 | key | installation key and release workflows | `docs/platform/seal` | `vdk/tools/vetrac/seal`, `.github/workflows` |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 2 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 3 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 4 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
-| 5 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 6 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 7 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 8 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 9 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 10 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 1 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 2 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 3 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
+| 4 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 5 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 6 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 7 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 8 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 9 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 10 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
 | 11 | `mvc` ARM64 and RISC-V back ends, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
 
 ## Held until the compiler is complete
@@ -75,7 +75,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Confirmed by the owner (2026-12-03): enclave report data encodes the key length as 8 bytes little endian, nonce at least 16 bytes. Next pass records it in `docs/non-std/virt`.
 - Elsewhere: `sys_quota_path` has no length check (system libraries, sent); tar reader treats a zero limit as unlimited (service libraries); lists inside structures are shared (compiler VF-02).
 
-### Y: system libraries (resume list at the top of `system.vcf`)
+### Y: system libraries (running; resume list at the top of `system.vcf`)
 - High, first: `Ed25519Signer.sign` in `_base/crypto/ciphers_signatures_rng.vtra` makes wrong signatures (35 of 40 differed from openssl, 27 failed the strict verifier; reported by the runtime pass). Verification not implicated.
 - `bn_adc` in `stdlib/crypto/primitives/number/bignum.vtra` traps on carry in the development profile (owner permission question open).
 - `stdlib/crypto` fails only the constant time rules (`primitives/cipher/aes/key_wrap.vtra`, `authentication/challenge_response.vtra`: the AES core is not `$const_time`); this also stops `_base/ucf` (which needs `$cls` `$build` too) and `_base` encoding and vetra_net.
@@ -85,10 +85,11 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - `ucf_frame_wrap` and `ucf_frame_unwrap` refuse: the frame reader they imported does not exist.
 - Unwritten: proc sandbox section 4; the `docs/non-std/sys` observability and security, distributed storage, streaming and cluster libraries; unmatched names; partial rows. `sys/ipc` and `sys/process_sandbox` have no runtime test; ticket logic unreviewed.
 
-### X: translation (running; `translational-lowering.md`)
+### X: translation (`translational-lowering.md`)
 - Not started: Go, JavaScript, TypeScript, Python, Ruby (the last four also need a runtime model; `ruby` and `tsc` absent on this host), VBF back to source.
 - C++, Java, Rust (textual MIR of rustc 1.98.1 only) are small subsets; C and LLVM IR still partial; source maps, rest of the C diagnostics, word form decoder.
 - Compiler: pool blob writer fault, foreign records, external imports, word form writer, recovery records for binary inputs.
+- Pass of 2026-12-03 (a376d2f24): VBF back to C built (`vtra_lower emit-c`), pool blob fault fixed. The first bullets above on those two are done. Tests sit in `vetra/tests/vetrac/translational` as shell scripts: move to `tests/` in the Vetra layout. `vulnerability-fixes.md` row for the pool blob still to be marked.
 
 ### T: development tools (`development-tools.md`)
 - Assembler, disassembler, image canon, rehash, verify and fuzz, linker: wait on the virtual machine set, a `.vobj` layout and a compiler that writes objects.
