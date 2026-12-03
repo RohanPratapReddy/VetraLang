@@ -1,21 +1,28 @@
 $privilege: ring0;
-$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/dunder::{ pipeline_boot, pipeline_entry_flat };
-$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/port::{ pipeline_published, pipeline_out };
-$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vctrl__/dunder::{ vctrl_boot, vctrl_entry_flat };
-$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vctrl__/port::{ vctrl_published, vctrl_out };
-# The ring zero part of the fabric boot: both kernels bind at ring zero and publish their entries; one kernel word of each is dispatched through the entry. The user layer
-# half (PriorityKernelFabric::bootstrap_all, one word per subsystem) is priority_kernels_smoke_test in vpi.vtra; the privilege lattice refuses a call between the two
-# layers in one program, so the loader that runs both is outside this test.
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__boot__/kernel::{ boot_boot, boot_entry_flat };
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__boot__/port::{ boot_published, boot_out };
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/dunder::{ pipeline_entry_flat };
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/port::{ pipeline_published };
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vctrl__/dunder::{ vctrl_entry_flat };
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vctrl__/port::{ vctrl_published };
+# The ring zero part of the fabric boot: __boot__ boots both ring zero kernels and publishes their entries; the kernel word of each is dispatched through the entry,
+# a second boot does nothing and words of another kernel, class or operation are refused. The user layer half is boot_fabric.vtra.
 $fn: word(id: uint64, op: uint64) -> uint64 { $ret (3 <&s 56) | (op <&s 50) | id; }
+$fn: ask(op: uint64, want: uint64) -> bool { $ret boot_entry_flat(word(0x0105, op), 0, 0) == 0 && boot_out == want; }
 $fn: main(int64 argc, ptr argv) -> int64 {
-    $if (pipeline_boot() != 0) { $ret 1; }
-    $if (pipeline_published != 1) { $ret 2; }
-    $if (pipeline_entry_flat(word(0x0103, 0), 0, 0) != 0) { $ret 3; }
-    $if (pipeline_entry_flat(word(0x0103, 3), 0, 0) != 0) { $ret 4; }
-    $if (pipeline_entry_flat(word(0x0104, 0), 0, 0) == 0) { $ret 5; }
-    $if (vctrl_boot(0xCAFE_BABE) != 0) { $ret 6; }
-    $if (vctrl_published != 1) { $ret 7; }
-    $if (vctrl_entry_flat(word(0x0104, 0), 0, 0) != 0) { $ret 8; }
-    $if (vctrl_entry_flat(word(0x0103, 0), 0, 0) == 0) { $ret 9; }
+    $if (boot_published != 0 || pipeline_published != 0 || vctrl_published != 0) { $ret 1; }
+    # before the boot the health query says not booted
+    $if (!ask(2, 3) || !ask(0, 0)) { $ret 2; }
+    $if (boot_boot(0xCAFE_BABE) != 0) { $ret 3; }
+    $if (boot_published != 1 || pipeline_published != 1 || vctrl_published != 1) { $ret 4; }
+    $if (!ask(0, 3) || !ask(1, 0) || !ask(2, 0) || !ask(3, 2)) { $ret 5; }
+    $if (boot_boot(0x1234) != 0) { $ret 6; }
+    $if (boot_entry_flat(word(0x0105, 4), 0, 0) == 0) { $ret 7; }
+    $if (boot_entry_flat(word(0x0103, 0), 0, 0) == 0) { $ret 8; }
+    $if (boot_entry_flat((2 <&s 56) | 0x0105, 0, 0) == 0) { $ret 9; }
+    $if (pipeline_entry_flat(word(0x0103, 0), 0, 0) != 0 || pipeline_entry_flat(word(0x0103, 3), 0, 0) != 0) { $ret 10; }
+    $if (pipeline_entry_flat(word(0x0104, 0), 0, 0) == 0) { $ret 11; }
+    $if (vctrl_entry_flat(word(0x0104, 0), 0, 0) != 0) { $ret 12; }
+    $if (vctrl_entry_flat(word(0x0103, 0), 0, 0) == 0) { $ret 13; }
     $ret 0;
 }

@@ -1,0 +1,65 @@
+$lang: 6;
+$privilege: ring0;
+# ============================================================================
+# __boot__ (dunder 0x0105): the ring zero boot of the priority kernels.
+# There is no design document for this kernel. Its whole surface is what the ring zero parts of the tree already need and nothing else:
+#   boot_boot(seed)  boots the ring zero kernels in order, __pipeline__ (the mandatory singleton, first) and then __vctrl__, once (a kernel that has
+#                    published its entry is not booted again). It publishes the
+#                    entries for the fabric only when every step succeeded. A failed step is remembered: later calls return the same status and boot
+#                    nothing.
+#   the kernel word  classifier 0x03, id 0x0105; the lifecycle operation selects the query:
+#                    0 mask of completed steps (bit 0 __pipeline__, bit 1 __vctrl__)   1 status of the failed step (0 when none failed)
+#                    2 health (0 booted, 3 not booted or failed)                        3 number of steps
+#                    every other operation is refused.
+# Not done here, because nothing in the tree specifies it and a hosted process cannot do it: firmware handoff, loading or verifying images, measured or
+# secure boot, memory maps, page tables, interrupt tables, secondary processors and devices. There is no entry point for them.
+# The user layer kernels are not booted from here: the privilege lattice forbids the call. PriorityKernelFabric::bootstrap_all binds them after this ran.
+# ============================================================================
+$import: ../__pipeline__/dunder::{ pipeline_boot };
+$import: ../__pipeline__/port::{ pipeline_published };
+$import: ../__vctrl__/dunder::{ vctrl_boot };
+$import: ./port::{ boot_entry, boot_published, boot_out };
+
+$const: uint64 BOOT_STEP_PIPELINE <- 1;
+$const: uint64 BOOT_STEP_VCTRL <- 2;
+$const: uint64 BOOT_STEPS <- 2;
+
+$var: uint64 boot_done <- 0;
+$var: int64 boot_failure <- 0;
+
+$fn: boot_query(word64: uint64, out: &mut uint64) -> int64 {
+    $var: uint64 cls <- (word64 >&s 56) & 0xFF;
+    $var: uint64 op <- (word64 >&s 50) & 0x07;
+    $var: uint64 id <- word64 & 0xFFFFFFFF;
+    $if (cls != 3 || id != 0x0105) { $ret 1; }
+    $if (op == 0) { *out <- boot_done; $ret 0; }
+    $if (op == 1) { *out <- boot_failure as uint64; $ret 0; }
+    $if (op == 2) { $if (boot_published == 1) { *out <- 0; } $else { *out <- 3; } $ret 0; }
+    $if (op == 3) { *out <- BOOT_STEPS; $ret 0; }
+    $ret 1;
+}
+$fn: boot_entry_flat(word64: uint64, arg0: uint64, arg1: uint64) -> int64 {
+    $var: uint64 v <- 0;
+    $var: int64 st <- boot_query(word64, &mut v);
+    $if (st == 0) { boot_out <- v; }
+    $ret st;
+}
+# one step failed: remember it and publish nothing
+$fn: boot_fail(status: int64) -> int64 { boot_failure <- status; $ret status; }
+$fn: boot_boot(seed: uint64) -> int64 {
+    $if (boot_failure != 0) { $ret boot_failure; }
+    $if (boot_published == 1) { $ret 0; }
+    # the steps run in this order, each complete before the next begins (plain calls of ring zero code: there is nothing asynchronous, so no sync tag; a tag in
+    # this file would also make every program that imports the fabric list it in a sync manifest). No bypass tag: nothing here removes a check.
+    # a waitlist kernel that already booted is live: booting it again would reset its queues
+    $var: int64 r <- 0;
+    $if (pipeline_published == 0) { r <- pipeline_boot(); }
+    $if (r != 0) { $ret boot_fail(r); }
+    boot_done <- boot_done | BOOT_STEP_PIPELINE;
+    r <- vctrl_boot(seed);
+    $if (r != 0) { $ret boot_fail(r); }
+    boot_done <- boot_done | BOOT_STEP_VCTRL;
+    boot_entry <- boot_entry_flat;
+    boot_published <- 1;
+    $ret 0;
+}

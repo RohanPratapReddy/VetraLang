@@ -1,11 +1,9 @@
-$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/dunder::{ pipeline_boot };
-$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vctrl__/dunder::{ vctrl_boot };
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__boot__/kernel::{ boot_boot };
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/vpi::{ priority_kernels_smoke_test };
-# The whole priority fabric in one image (built with --privilege=off, the loader and test mode): the ring zero kernels boot first and publish their entries, then the
-# user layer binds every dunder through the fabric and dispatches one word per subsystem through the published entries.
+# The whole priority fabric in one image (built with --privilege=off, the loader and test mode, see boot_fabric.prof): __boot__ boots the ring zero kernels first, then
+# the user layer binds every dunder through the fabric and dispatches one word per subsystem through the published entries.
 $fn: main(int64 argc, ptr argv) -> int64 {
-    $if (pipeline_boot() != 0) { $ret 1; }
-    $if (vctrl_boot(0xCAFE_BABE) != 0) { $ret 2; }
-    $if (!priority_kernels_smoke_test()) { $ret 3; }
+    $if (boot_boot(0xCAFE_BABE) != 0) { $ret 1; }
+    $if (!priority_kernels_smoke_test()) { $ret 2; }
     $ret 0;
 }

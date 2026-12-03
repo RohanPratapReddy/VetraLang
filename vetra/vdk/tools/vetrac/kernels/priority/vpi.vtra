@@ -5,6 +5,7 @@ $lang: 6;
 # ============================================================================
 
 $pub $module: registry;
+$pub $module: __boot__;
 $pub $module: __pipeline__;
 $pub $module: __vctrl__;
 $pub $module: fabric;
@@ -27,7 +28,7 @@ $pub $module: __maoe__;
 $pub $module: __mesh__;
 
 $const: str PRIORITY_PKG_NAME <- "vdk_kernels_priority";
-$const: uint32 PRIORITY_PKG_REEXPORT_COUNT <- 82;
+$const: uint32 PRIORITY_PKG_REEXPORT_COUNT <- 84;
 
 $import: ./registry::{
     DunderError, dunder_error_to_vbf_word64, VBF_MSB_DUNDER_KERNEL,
@@ -37,6 +38,7 @@ $import: ./registry::{
     Phase0DunderEntry, Phase0DunderRegistry, AstScopeKind,
     audit_dunder_scope, audit_class_anti_dunder, dunder_control_registry_fsm
 };
+$import: ./__boot__/vpi::{ BootKernel, boot_kernel_fsm };
 $import: ./__pipeline__/vpi::{
     PipelinePriority, PipelineHalf, PipelineSlot, PipelineDepEdge,
     PipelineKernel, pipeline_supervisory_fsm
@@ -72,7 +74,7 @@ $import: ./__mesh__/vpi::{ MeshDunderKernel, mesh_kernel_fsm };
 
 $import: ./fabric::{ PriorityKernelFabric, fabric_smoke_test };
 
-# binds every dunder through the fabric (after pipeline_boot and vctrl_boot ran at ring zero, see tests/vdk/kernels/priority), then dispatches one kernel word per subsystem
+# binds every dunder through the fabric (after __boot__ ran boot_boot at ring zero, see tests/vdk/kernels/priority), then dispatches one kernel word per subsystem
 # (the first registered dunder of each of the 16 banks) through the dunder entries and checks that the fabric counted them
 $fn: priority_kernels_smoke_test() -> bool {
     $var: Phase0DunderRegistry probe <- Phase0DunderRegistry::new_closed();
@@ -80,11 +82,11 @@ $fn: priority_kernels_smoke_test() -> bool {
     # a registry that has not bound the mandatory __pipeline__ singleton refuses to seal (E0814)
     $if (probe.verify_and_seal().is_ok()) { $ret false; }
 
-    # the ring zero parts must have been booted by their callers at ring zero (pipeline_boot, vctrl_boot): the user layer cannot call them
+    # the ring zero parts must have been booted by the caller at ring zero (boot_boot): the user layer cannot call them
     $match: PriorityKernelFabric::bootstrap_all(0x1234_5678) {
         Result[PriorityKernelFabric, DunderError]::Err(_) => { $ret false; },
         Result[PriorityKernelFabric, DunderError]::Ok(f) => {
-            $if (f.reg.count() < 108) { $ret false; }
+            $if (f.reg.count() < 109) { $ret false; }
             $var: uint64 sent <- 0;
             $var: uint64 seen_banks <- 0;
             $var: uint64 id <- 1;

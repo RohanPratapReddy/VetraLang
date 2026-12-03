@@ -754,3 +754,10 @@ Set: [`30`](../platform/vvm/30-unified-compute-and-memory-backend-targets.md) ta
 
 
 Registry addendum (no new tokens): `__vctrl__` is the decision part of the unified compute and memory layer (placement steps of `platform/vvm/32` Section 4; entry points `decide`, `route`, `command`, `residency_query`, `report`, `device_event`). Errors reach it through `trigger_targets` bit `2` of `err.vrg` ([`../platform/vre/10-error-registry-vrg-format.md`](../platform/vre/10-error-registry-vrg-format.md)); a row whose bit is clear is ignored by it.
+
+
+---
+
+## ADDENDUM (add-only): `__boot__`
+
+Registry addendum (one new token, added at the owner's request on 2026-12-03; it changes the closed set): `__boot__`, `L = 4`, 128-bit format, executor / Ring-0, id `0x0105` in the priority kernel registry. It is the Ring-0 boot of the priority kernels: it boots `__pipeline__` and then `__vctrl__` once, publishes their entries only when both succeeded, and answers status queries through its kernel word (completed steps, failed status, health, number of steps). Privilege, diagnostics (`E0801`..`E0808`) and the ban on user declaration are those of the other engine dunders; it has an engine default and is not mandatory in the sense of `E0814`. There is no design document beyond this paragraph and the header of `vetra/vdk/tools/vetrac/kernels/priority/__boot__/kernel.vtra`: firmware handoff, image loading and verification, measured or secure boot, memory maps, page and interrupt tables, secondary processors and devices are not specified and not implemented.

@@ -1,0 +1,42 @@
+$lang: 6;
+# ============================================================================
+# __boot__ port for the fabric (user layer side): the handle that the fabric holds. The ring zero boot (kernel.vtra, boot_boot) publishes the entry of
+# the kernel word of dunder 0x0105 here; without it the handle cannot be made, so a fabric cannot be built on ring zero kernels that did not boot.
+# ============================================================================
+$import: ../registry::{ DunderError, Phase0DunderRegistry, Phase0DunderEntry };
+
+$var: $fn(uint64, uint64, uint64) -> int64 boot_entry;
+$var: int64 boot_published <- 0;
+$var: uint64 boot_out <- 0;
+
+$const: str boot_kernel_fsm <- "boot_fsm";
+
+$struct: BootKernel {
+    int64 dispatches;
+    int64 refused;
+}
+
+$impl: BootKernel {
+    $fn: bootstrap_singleton(reg: Phase0DunderRegistry) -> Result[BootKernel, DunderError] {
+        $if (boot_published == 0) { $ret Result[BootKernel, DunderError]::Err(DunderError::E_MISSING_REQUIRED_ENGINE_DUNDER); }
+        $match: reg.bind_singleton("__boot__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => { $ret Result[BootKernel, DunderError]::Err(e); },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+        }
+        $var: BootKernel k;
+        k.dispatches <- 0;
+        k.refused <- 0;
+        $ret Result[BootKernel, DunderError]::Ok(k);
+    }
+    $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $if (boot_published == 0) { $cslf.refused <- $cslf.refused + 1; $ret Result[uint64, DunderError]::Err(DunderError::E_MISSING_REQUIRED_ENGINE_DUNDER); }
+        $var: $fn(uint64, uint64, uint64) -> int64 f <- boot_entry;
+        $var: int64 st <- f(word64, arg0, arg1);
+        $cslf.dispatches <- $cslf.dispatches + 1;
+        $if (st == 0) { $ret Result[uint64, DunderError]::Ok(boot_out); }
+        $cslf.refused <- $cslf.refused + 1;
+        $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+    }
+}
+$export: $all;
+# exports: end

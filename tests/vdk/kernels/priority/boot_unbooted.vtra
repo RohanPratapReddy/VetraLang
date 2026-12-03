@@ -1,0 +1,9 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/vpi::{ PriorityKernelFabric, DunderError };
+# without the ring zero boot no fabric is built: the first singleton (__boot__) refuses
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $match: PriorityKernelFabric::bootstrap_all(1) {
+        Result[PriorityKernelFabric, DunderError]::Ok(_) => { $ret 1; },
+        Result[PriorityKernelFabric, DunderError]::Err(e) => { $if (e != DunderError::E_MISSING_REQUIRED_ENGINE_DUNDER) { $ret 2; } }
+    }
+    $ret 0;
+}

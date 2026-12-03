@@ -1,14 +1,15 @@
 $lang: 6;
 # ============================================================================
-# PRIORITY KERNEL FABRIC (all 108 Phase-0 dunders, 19 kernels)
+# PRIORITY KERNEL FABRIC (all 109 Phase-0 dunders, 20 kernels)
 # Location: vetra/vdk/tools/vetrac/kernels/priority/fabric.vtra
-# Boot order: B2 comp, B4 vctrl, B5 vmem/vetragot/vmmu/nete/dbe/autograd, B7 pipeline/exec/hw, B8 tc, B9 seal
+# Boot order: B1 boot (ring zero, __boot__ ran boot_boot first), B2 comp, B4 vctrl, B5 vmem/vetragot/vmmu/nete/dbe/autograd, B7 pipeline/exec/hw, B8 tc, B9 seal
 # ============================================================================
 
 $import: ./registry::{
     DunderError, Phase0DunderRegistry, Phase0DunderEntry, DunderPrivScope,
     DunderKernelWord64, unpack_dunder_kernel_word64
 };
+$import: ./__boot__/vpi::{ BootKernel };
 $import: ./__comp__/vpi::{ CompDunderKernel };
 $import: ./__exec__/vpi::{ ExecDunderKernel };
 $import: ./__tc__/vpi::{ TcDunderKernel };
@@ -32,6 +33,7 @@ $import: ./__vmmu__/vpi::{ VmmuKernel };
 
 $struct: PriorityKernelFabric {
     Phase0DunderRegistry reg;
+    BootKernel           boot;
     PipelineKernel       pipeline;
     VctrlKernel          vctrl;
     VetraGotKernel       got;
@@ -59,6 +61,11 @@ $struct: PriorityKernelFabric {
 $impl: PriorityKernelFabric {
     $fn: bootstrap_all(csprng_salt: uint64) -> Result[PriorityKernelFabric, DunderError] {
         $var: Phase0DunderRegistry reg <- Phase0DunderRegistry::new_closed();
+        $var: BootKernel boot;
+        $match: BootKernel::bootstrap_singleton(reg) {
+            Result[BootKernel, DunderError]::Err(e) => { $ret Result[PriorityKernelFabric, DunderError]::Err(e); },
+            Result[BootKernel, DunderError]::Ok(k) => { boot <- k; }
+        }
         $var: CompDunderKernel comp;
         $match: CompDunderKernel::bootstrap_singletons(reg) {
             Result[CompDunderKernel, DunderError]::Err(e) => { $ret Result[PriorityKernelFabric, DunderError]::Err(e); },
@@ -164,6 +171,7 @@ $impl: PriorityKernelFabric {
             Result[bool, DunderError]::Ok(_) => {}
         }
         $ret Result[PriorityKernelFabric, DunderError]::Ok(PriorityKernelFabric {
+            boot: boot,
             reg: reg, pipeline: pipeline, vctrl: vctrl, got: got, vmmu: vmmu,
             comp: comp,
             exec: exec,
@@ -200,6 +208,7 @@ $impl: PriorityKernelFabric {
                     }
                 }
                 $cslf.dispatch_count <- $cslf.dispatch_count + 1;
+                $if (id == 0x0105) { $ret $cslf.boot.dispatch_0x03(word64, arg0, arg1); }
                 $if (id == 0x0103) { $ret $cslf.pipeline.dispatch_0x03(word64, arg0, arg1); }
                 $if (id == 0x0104) { $ret $cslf.vctrl.dispatch_0x03(word64, arg0, arg1); }
                 $if (id == 0x0608 || id == 0x0609 || id == 0x060A) { $ret $cslf.vmmu.dispatch_0x03(word64, arg0, arg1); }
@@ -230,7 +239,7 @@ $fn: fabric_smoke_test() -> bool {
     $match: PriorityKernelFabric::bootstrap_all(0x1234_5678) {
         Result[PriorityKernelFabric, DunderError]::Err(_) => { $ret false; },
         Result[PriorityKernelFabric, DunderError]::Ok(f) => {
-            $if (f.reg.count() < 108) { $ret false; }
+            $if (f.reg.count() < 109) { $ret false; }
             $ret true;
         }
     }
