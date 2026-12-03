@@ -178,13 +178,13 @@ column_names = capability | package | name | signature | sources | status | file
 @row: environment_get | _base/fs/native | fs_getenv | (str name, &[uint8] out, &uint64 n) -> int64 | c:stdlib.getenv | present | _base/fs/native/backend.vtra | 
 @row: environment_set | _base/os/clib/system | c_setenv | (str name, str value, bool overwrite) -> int64 | c:stdlib.setenv | present | _base/os/clib/system/env.vtra | 
 @row: environment_unset | _base/os/clib/system | c_unsetenv | (str name) -> int64 | c:stdlib.unsetenv | present | _base/os/clib/system/env.vtra | 
-@row: environment_list | os | os_environ |  | python:os.environ | missing |  | 
-@row: environment_clear | os | os_clearenv |  | c:stdlib.clearenv | missing |  | 
-@row: host_name | os | os_hostname |  | c:unistd.gethostname | missing |  | 
+@row: environment_list | _base/os/services | os_env_build | (&[uint8] store, &[uint64] ptrs) -> int64 | python:os.environ | present | _base/os/services/sys_paths.vtra | 
+@row: environment_clear | _base/os/services | EnvTable_clear | (&EnvTable t) | c:stdlib.clearenv | written | _base/os/services/environment_table.vtra | a table that is handed to new programs; there is no mutable process environment without a C library
+@row: host_name | _base/os/services | os_uname_field | (&[uint8] buf, uint64 i, &uint64 start, &uint64 end) -> bool | c:unistd.gethostname | present | _base/os/services/sys_info.vtra | node name field of os_sys_uname
 @row: kernel_identity | _base/os/services | os_sys_uname | (&[uint8] buf) -> int64 | c:sys/utsname.uname | present | _base/os/services/sys_info.vtra | 
 @row: platform_description | _base/os/platform_info | platform_string | (&[uint8] system, &[uint8] release, &[uint8] machine, bool terse, &[uint8] out) -> int64 | python:platform.platform | present | _base/os/platform_info/text.vtra | 
 @row: processor_count | _base/os/services | os_sys_cpu_count | () -> int64 | python:os.cpu_count, go:runtime.NumCPU | present | _base/os/services/sys_info.vtra | 
-@row: system_memory_info | os | os_sysinfo |  | c:sys/sysinfo.sysinfo | missing |  | 
+@row: system_memory_info | _base/os/services | os_memory_info | (&MemoryInfo m) -> int64 | c:sys/sysinfo.sysinfo | written | _base/os/services/identity_security.vtra | 
 @row: load_average | _base/os/services | os_sys_getloadavg | (&[uint64] three) -> int64 | c:stdlib.getloadavg | present | _base/os/services/sys_info.vtra | 
 @row: system_uptime | _base/os/services | os_sys_uptime_s | () -> int64 | c:sys/sysinfo.uptime | present | _base/os/services/sys_info.vtra | 
 @row: page_size | _base/os/services | os_sys_page_size | () -> uint64 | c:unistd.getpagesize | partial | _base/os/services/sys_info.vtra | returns a constant instead of asking the kernel
@@ -193,37 +193,37 @@ column_names = capability | package | name | signature | sources | status | file
 @row: group_database | _base/os/unix_services | unix_getgrnam | (&[uint8] name, &[uint8] line, &Group g) -> int64 | c:grp.getgrnam | present | _base/os/unix_services/account.vtra | 
 @row: current_user_ids | _base/os/services | os_sys_getuid | () -> int64 | c:unistd.getuid | present | _base/os/services/sys_info.vtra | 
 @row: set_user_ids | _base/os/process/host | proc_sys_setuid | (uint64 u) -> int64 | c:unistd.setuid | present | _base/os/process/host/sys.vtra | 
-@row: supplementary_groups | os | os_getgroups |  | c:unistd.getgroups | missing |  | 
+@row: supplementary_groups | _base/os/services | os_supplementary_groups | (&[uint32] out) -> int64 | c:unistd.getgroups | written | _base/os/services/identity_security.vtra | 
 @row: password_hash_verify | os | os_crypt |  | c:crypt.crypt | handed |  | password hashing belongs to stdlib crypto
 @row: login_name | _base/os/services | os_sys_getlogin_uid | () -> int64 | c:unistd.getlogin | partial | _base/os/services/sys_paths.vtra | login uid only
-@row: login_records | os | os_utmp_next |  | c:utmpx.getutxent | missing |  | 
+@row: login_records | _base/os/services | os_login_record_next | (&[uint8] table, &uint64 at, &LoginRecord r) -> bool | c:utmpx.getutxent | written | _base/os/services/identity_security.vtra | 
 @row: system_log | _base/os/unix_services | syslog_openlog | (int64 option, int64 facility) -> int64 | c:syslog.syslog | present | _base/os/unix_services/syslog.vtra | 
 @row: resource_limit | _base/os/services | os_sys_getrlimit | (uint64 resource, ptr lim) -> int64 | c:sys/resource.getrlimit | present | _base/os/services/sys_linux.vtra | 
 @row: resource_usage | _base/os/services | os_sys_getrusage | (int64 who, ptr buf) -> int64 | c:sys/resource.getrusage | present | _base/os/services/sys_linux.vtra | 
 @row: process_times | _base/os/services | os_sys_times | (&TimesResult t) -> int64 | c:sys/times.times | present | _base/os/services/sys_info.vtra | 
 @row: random_from_kernel | _base/os/services | os_sys_getrandom | (&[uint8] buf, uint64 flags) -> int64 | c:sys/random.getrandom | present | _base/os/services/sys_linux.vtra | 
 @row: dynamic_library_open | _base/sys/runtime | sysrt_dlopen_set | (bool windows) -> int64 | c:dlfcn.dlopen | closed | _base/sys/runtime/sys.vtra | no dynamic loader without foreign linking
-@row: dynamic_symbol_lookup | os | os_dlsym |  | c:dlfcn.dlsym | missing |  | 
+@row: dynamic_symbol_lookup | os | os_dlsym |  | c:dlfcn.dlsym | closed |  | no dynamic loading in the compiler; native_ffi reads object file symbols only
 @row: foreign_memory_calls | _base/os/native_ffi | ffi_callback_address | ($fn(uint64, uint64, uint64, uint64, uint64, uint64) -> uint64 target) -> uint64 | python:ctypes | partial | _base/os/native_ffi/call.vtra | 
 @row: namespace_isolation | _base/os/services | os_sys_unshare | (uint64 flags) -> int64 | c:sched.unshare | present | _base/os/services/sys_info.vtra | 
-@row: capability_sets | os | os_capget |  | c:sys/capability.capget | missing |  | 
+@row: capability_sets | _base/os/services | os_capabilities_get | (int64 pid, &CapabilitySets s) -> int64 | c:sys/capability.capget | written | _base/os/services/identity_security.vtra | 
 @row: process_control_options | _base/os/process/host | proc_sys_prctl | (uint64 option, uint64 a, uint64 b, uint64 c, uint64 d) -> int64 | c:sys/prctl.prctl | present | _base/os/process/host/sys.vtra | 
-@row: syscall_filter | os | os_seccomp |  | c:linux/seccomp | missing |  | 
+@row: syscall_filter | _base/os/services | os_syscall_filter | (&[uint64] numbers, bool deny_listed, uint64 refusal_errno) -> int64 | c:linux/seccomp | written | _base/os/services/identity_security.vtra | 
 @row: device_control | _base/os/services | os_sys_ioctl | (int64 fd, uint64 request, uint64 arg) -> int64 | c:sys/ioctl.ioctl | present | _base/os/services/sys_linux.vtra | 
-@row: kernel_modules | os | os_init_module |  | c:linux.init_module | missing |  | 
-@row: system_reboot | os | os_reboot |  | c:sys/reboot.reboot | missing |  | 
-@row: host_name_set | os | os_sethostname |  | c:unistd.sethostname | missing |  | 
-@row: system_clock_set | os | os_clock_settime |  | c:time.clock_settime | missing |  | 
-@row: swap_control | os | os_swapon |  | c:sys/swap.swapon | missing |  | 
-@row: service_management | os | daemon_service_start |  | python:systemd | missing |  | 
+@row: kernel_modules | _base/os/services | os_module_load | (str path, str parameters) -> int64 | c:linux.init_module | written | _base/os/services/administration.vtra | 
+@row: system_reboot | _base/os/services | os_reboot | (uint64 action) -> int64 | c:sys/reboot.reboot | written | _base/os/services/administration.vtra | 
+@row: host_name_set | _base/os/services | os_set_host_name | (str name) -> int64 | c:unistd.sethostname | written | _base/os/services/administration.vtra | 
+@row: system_clock_set | _base/os/services | os_set_clock_ns | (uint64 unix_ns) -> int64 | c:time.clock_settime | written | _base/os/services/administration.vtra | 
+@row: swap_control | _base/os/services | os_swap_on | (str path, uint64 flags) -> int64 | c:sys/swap.swapon | written | _base/os/services/administration.vtra | 
+@row: service_management | _base/os/services | os_service_control | (uint64 action, str unit) -> int64 | python:systemd | written | _base/os/services/administration.vtra | runs systemctl
 @row: daemonize | _base/os/daemon/host | daemon_supervisor_daemonize | (&HostDaemonConfig c, &HostDaemonRole role) -> int64 | c:unistd.daemon | present | _base/os/daemon/host/supervise.vtra | 
-@row: application_directories | os | app_data_dir |  | python:platformdirs | missing |  | 
-@row: container_image_build | os | ContainerImage |  | python:docker | missing |  | 
+@row: application_directories | _base/os/application_dirs | appdir_path | (&AppDirEnv e, uint64 platform, uint64 kind, &[uint8] app, &[uint8] author, &[uint8] version, bool roaming, uint64 uid, &[uint8] out, &uint64 len) -> int64 | python:platformdirs | present | _base/os/application_dirs/paths.vtra | 
+@row: container_image_build | _base/os/container_images | cont_image_manifest | (str config_digest, uint64 config_size, &[ImageLayer] layers, &[uint8] out, &uint64 n) -> int64 | python:docker | written | _base/os/container_images/layout.vtra | writes image configuration and manifest; build steps need a container runtime
 @row: registry_settings | _base/os/windows_services | expand_environment_strings | (str s, &str out) -> int64 | python:winreg | closed | _base/os/windows_services/registry.vtra | windows only registry
 @row: shared_memory_object | _base/os/process/host | host_shm_create | (&[uint8] name, uint64 capacity_bytes, uint64 elem, bool replace, &HostShm s) -> int64 | c:sys/mman.shm_open | present | _base/os/process/host/shm.vtra | 
-@row: message_queue | os | os_mq_open |  | c:mqueue.mq_open | missing |  | 
-@row: system_v_ipc | os | os_msgget |  | c:sys/msg.msgget | missing |  | 
-@row: semaphore_named | os | os_sem_open |  | c:semaphore.sem_open | missing |  | 
+@row: message_queue | _base/os/services | os_mq_open | (str name, uint64 flags, uint64 mode, uint64 max_messages, uint64 message_size) -> int64 | c:mqueue.mq_open | written | _base/os/services/interprocess.vtra | 
+@row: system_v_ipc | _base/os/services | os_ipc_queue | (uint64 key, uint64 flags) -> int64 | c:sys/msg.msgget | written | _base/os/services/interprocess.vtra | 
+@row: semaphore_named | _base/os/services | NamedSemaphore_open | (&NamedSemaphore s, str name, uint64 initial, bool create) -> int64 | c:semaphore.sem_open | written | _base/os/services/interprocess.vtra | 
 # area processes
 @row: process_spawn | _base/os/process | command_spawn | (&ProcTable t, &Command c, fn(uint64) -> uint64 prog) -> ProcRes[uint64] | rust:std::process::Command, python:subprocess.Popen, go:os/exec | present | _base/os/process/model.vtra | 
 @row: process_run_capture | _base/os/process/host | command_output | (&HostCommand c, &[uint8] outb, &[uint8] errb, &HostOutput o) -> int64 | python:subprocess.run | present | _base/os/process/host/capture.vtra | 
@@ -231,20 +231,20 @@ column_names = capability | package | name | signature | sources | status | file
 @row: process_kill | _base/os/services | os_sys_kill | (int64 pid, uint64 sig) -> int64 | c:signal.kill | present | _base/os/services/sys_linux.vtra | 
 @row: process_pipeline | _base/os/process/host | pipeline_spawn | (&HostPipeline p, &HostPipelineChild pc) -> int64 | python:subprocess.PIPE | present | _base/os/process/host/pipeline.vtra | 
 @row: process_exit | _base/errors | exit_process | (int32 status) -> void | c:stdlib.exit | present | _base/errors/errors.vtra | 
-@row: process_replace_image | os/process | os_execve |  | c:unistd.execve | missing |  | 
+@row: process_replace_image | _base/os/services | os_sys_exec | (&[uint8] path0, ptr argv, ptr envp) -> int64 | c:unistd.execve | present | _base/os/services/sys_linux.vtra | 
 @row: process_fork | _base/os/services | os_sys_fork | () -> int64 | c:unistd.fork | present | _base/os/services/sys_linux.vtra | 
 @row: process_ids | _base/os/services | os_sys_getpid | () -> int64 | c:unistd.getpid | present | _base/os/services/sys_linux.vtra | 
 @row: process_group_session | _base/os/services | os_sys_setsid | () -> int64 | c:unistd.setsid | present | _base/os/services/sys_linux.vtra | 
 @row: process_priority | _base/os/process/host | proc_sys_setpriority | (int64 who, int64 nice) -> int64 | c:unistd.nice, c:sys/resource.setpriority | present | _base/os/process/host/sys.vtra | 
 @row: processor_affinity | _base/os/process/host | proc_sys_sched_setaffinity | (int64 pid, uint64 bytes, ptr mask) -> int64 | c:sched.sched_setaffinity | present | _base/os/process/host/sys.vtra | 
-@row: scheduling_policy | os/process | os_sched_setscheduler |  | c:sched.sched_setscheduler | missing |  | 
+@row: scheduling_policy | _base/os/process/host | proc_set_scheduler | (int64 pid, uint64 policy, uint64 priority) -> int64 | c:sched.sched_setscheduler | written | _base/os/process/host/control.vtra | 
 @row: process_descriptor | _base/os/process/host | proc_sys_pidfd_open | (int64 pid) -> int64 | c:linux.pidfd_open | present | _base/os/process/host/sys.vtra | 
-@row: process_trace | os/process | os_ptrace |  | c:sys/ptrace.ptrace | missing |  | 
-@row: process_listing | os/process | process_list |  | python:psutil.process_iter | missing |  | 
-@row: process_title | os/process | process_set_name |  | c:sys/prctl.PR_SET_NAME | missing |  | 
-@row: worker_process_pool | os/process | ProcessPool_new |  | python:multiprocessing.Pool, python:concurrent.futures.ProcessPoolExecutor | missing |  | 
-@row: process_message_channel | os/process | ProcessChannel_new |  | python:multiprocessing.Pipe, javascript:node:child_process.send | missing |  | 
-@row: process_fork_server | os/process | forkserver |  | python:multiprocessing.forkserver | missing |  | 
+@row: process_trace | _base/os/process/host | proc_trace_attach | (int64 pid) -> int64 | c:sys/ptrace.ptrace | written | _base/os/process/host/control.vtra | 
+@row: process_listing | _base/os/process/host | proc_list | (&[uint64] pids) -> int64 | python:psutil.process_iter | written | _base/os/process/host/control.vtra | 
+@row: process_title | _base/os/process/host | proc_set_thread_name | (str name) -> int64 | c:sys/prctl.PR_SET_NAME | written | _base/os/process/host/control.vtra | thread name only
+@row: worker_process_pool | _base/os/process/host | ProcessPool_start | (&ProcessPool p, uint64 workers, $fn(uint64) -> int64 job) -> int64 | python:multiprocessing.Pool, python:concurrent.futures.ProcessPoolExecutor | written | _base/os/process/host/workers.vtra | 
+@row: process_message_channel | _base/os/process/host | proc_channel_pair | (&ProcessChannel a, &ProcessChannel b) -> int64 | python:multiprocessing.Pipe, javascript:node:child_process.send | written | _base/os/process/host/workers.vtra | 
+@row: process_fork_server | _base/os/process/host | ForkServer_start | (&ForkServer s, $fn(uint64) -> int64 entry) -> int64 | python:multiprocessing.forkserver | written | _base/os/process/host/workers.vtra | 
 @row: shell_quoting | _base/encoding/string/methods | sm_shlex_quote | (str s, &[uint8] out) -> int64 | python:shlex.quote | present | _base/encoding/string/methods/shlex.vtra | 
 @row: shell_split | _base/encoding/string/methods | sm_shlex_split | (str s, &[uint8] out, &uint64 used, &uint64 count) -> int64 | python:shlex.split | present | _base/encoding/string/methods/shlex.vtra | 
 @row: exit_hooks | _base/os/clib/system | c_atexit | ($fn() hook) -> int64 | c:stdlib.atexit | partial | _base/os/clib/system/process.vtra | 
