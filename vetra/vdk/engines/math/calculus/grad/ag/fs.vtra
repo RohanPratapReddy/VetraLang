@@ -11,10 +11,10 @@ $lang: 6;
 # ============================================================================
 
 $import: ./ty::{
-    Tensor, AgFault, AgError, AutogradError, LegacyError, AutogradContext, DeviceAccumQuota, GradientOverflowNanError,
+    Tensor, AgFault, AgError, AutogradError, LegacyError, DeviceAccumQuota, GradientOverflowNanError,
     ClipKind
 };
-$import: ./cx::{ is_finite, validate_quota, AgFsm };
+$import: ./cx::{ is_finite, validate_quota, AgFsm, AutogradContext };
 $import: ./ex::{ LeafBinding, ForwardResult, BackwardResult, BranchTape, GraphHandle, gst_forward, gst_backward, seed_root, grads_for_inputs };
 $import: ./op::{
     ParamGroup, Optimizer, AutogradEngine, AutogradEngineCfg, GradScaler, StepTelemetry, clip_global_norm, clip_value,
@@ -504,7 +504,7 @@ $fn: set_accum_quota(ctx: &AutogradContext, a: SetQuotaArgs) -> Result[uint8, Ag
     }
 }
 
-$fn: set_anomaly_mode(ctx: &AutogradContext, on: bool) -> void { ctx.set_anomaly_mode(on); }
+$fn: set_anomaly_mode(ctx: &mut AutogradContext, on: bool) -> void { ctx.set_anomaly_mode(on); }
 
 # backward(outputs, grad_outputs?, retain_graph, create_graph, inputs?): accumulates into leaf .grad via @grad.acc
 $struct: BackwardOptions {

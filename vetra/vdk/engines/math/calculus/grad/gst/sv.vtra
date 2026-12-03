@@ -159,7 +159,7 @@ $fn: callee_list(arena: &AstArena, f: AstFunction) -> $list[uint64] {
     $var: uint64 i <- 0;
     $while (i < arena.nodes.len()) { seen.push(0); i <- i + 1; }
     $while (stack.len() > 0) {
-        $var: uint32 n <- stack.pop();
+        $var: uint32 n <- stack.pop().unwrap();
         $if (seen[n as uint64] == 1) { $continue; }
         seen[n as uint64] <- 1;
         $var: AstNode node <- arena.node(n);
@@ -237,7 +237,7 @@ $fn: scc_order(arena: &AstArena) -> SccResult {
                 $if (low[v] == index[v]) {
                     $var: $list[uint64] comp <- [];
                     $loop {
-                        $var: uint64 w2 <- tstack.pop();
+                        $var: uint64 w2 <- tstack.pop().unwrap();
                         onstk[w2] <- 0;
                         comp.push(w2);
                         $if (w2 == v) { $break; }
@@ -295,7 +295,7 @@ $fn: check_ppl_static(arena: &AstArena, f: AstFunction) -> Result[bool, GstFault
     $var: uint64 i <- 0;
     $while (i < arena.nodes.len()) { seen.push(0); i <- i + 1; }
     $while (stack.len() > 0) {
-        $var: uint32 n <- stack.pop();
+        $var: uint32 n <- stack.pop().unwrap();
         $if (seen[n as uint64] == 1) { $continue; }
         seen[n as uint64] <- 1;
         $var: AstNode node <- arena.node(n);

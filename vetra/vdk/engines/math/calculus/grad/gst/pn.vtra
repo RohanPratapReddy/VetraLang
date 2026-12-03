@@ -8,7 +8,7 @@ $lang: 6;
 
 $import: ./ty::{
     GstDiffKind, GstFlag, GstNodeHot, GradMode, GstMethod, GradQuality, GradPlan, GradPlanStep, ParamTarget,
-    LoopCheckpointPolicy, FunctionGradSummary, GstConfig, GstStats, GstError, GstFault, JacKind, CostClass, GST_NONE_U32
+    LoopCheckpointPolicy, FunctionGradSummary, GstConfig, GstStats, GstError, GstFault, JacKind, CostClass, GST_NONE_U32, gst_insert
 };
 $import: ./dp::{ AstArena, RuleRef, rule_traits_of, GradientTree };
 $import: ./tr::{ GradShadowTree, StmtRecord, is_active_kind };
@@ -322,7 +322,7 @@ $fn: color_intervals(iv: &$list[SlotInterval]) -> uint32 {
     $while (i < n) {
         $var: uint64 pos <- 0;
         $while (pos < ord.len() && iv[ord[pos] as uint64].start <= iv[i].start) { pos <- pos + 1; }
-        ord.insert(pos, i as uint32);
+        gst_insert(&mut ord, pos, i as uint32);
         i <- i + 1;
     }
     $var: $list[uint32] slot_end <- [];      # end step of the interval currently holding each slot
@@ -761,7 +761,7 @@ $fn: gst_plan(tree: &GradShadowTree, act: &Activity, wrt: &$list[uint32], opt: P
         $if (act.active.get(r) && tree.n_child[r as uint64] == 0 && tree.param_slot[r as uint64] != GST_NONE_U32 && tree.hot[r as uint64].adj_slot != GST_NONE_U32) {
             $var: uint64 pos <- 0;
             $while (pos < pts.len() && pts[pos].param_slot <= tree.param_slot[r as uint64]) { pos <- pos + 1; }
-            pts.insert(pos, ParamTarget { param_slot: tree.param_slot[r as uint64], adj_slot: tree.hot[r as uint64].adj_slot });
+            gst_insert(&mut pts, pos, ParamTarget { param_slot: tree.param_slot[r as uint64], adj_slot: tree.hot[r as uint64].adj_slot });
         }
         r <- r + 1;
     }

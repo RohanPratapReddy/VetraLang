@@ -6,8 +6,8 @@ $lang: 6;
 # Location: vetra/vdk/engines/math/calculus/grad/ag/ex.vtra
 # ============================================================================
 
-$import: ./ty::{ Tensor, AgFault, AgError, AutogradError, LegacyError, AutogradContext };
-$import: ./cx::{ round_f32, is_finite, tensor_all_finite };
+$import: ./ty::{ Tensor, AgFault, AgError, AutogradError, LegacyError };
+$import: ./cx::{ round_f32, is_finite, tensor_all_finite, AutogradContext };
 $import: ../gst/ty::{ GradPlan, GradPlanStep, GstExprKind, GstDiffKind, GST_NONE_U32 };
 $import: ../gst/dp::{ AstArena, AstNode, GstOp };
 $import: ../gst/tr::{ GradShadowTree };
@@ -113,14 +113,14 @@ $fn: out_len(a: &Tensor, b: &Tensor) -> uint64 {
 
 # reduce an adjoint to the shape of the operand it flows to (a scalar operand receives the sum)
 $fn: reduce_to(g: &Tensor, target_numel: uint64, shape: &$list[uint64]) -> Tensor {
-    $if (g.data.len() as uint64 == target_numel) { $ret Tensor { shape: shape, data: g.data }; }
+    $if (g.data.len() as uint64 == target_numel) { $ret Tensor { shape: shape.clone(), data: g.data.clone() }; }
     $if (target_numel == 1) {
         $var: float64 s <- 0.0;
         $var: uint64 i <- 0;
         $while (i < g.data.len()) { s <- s + g.data[i]; i <- i + 1; }
-        $ret Tensor { shape: shape, data: [s] };
+        $ret Tensor { shape: shape.clone(), data: [s] };
     }
-    $ret Tensor { shape: shape, data: g.data };
+    $ret Tensor { shape: shape.clone(), data: g.data.clone() };
 }
 
 $fn: add_adj(adj: &$list[Tensor], node: uint32, g: &Tensor, node_shape: &$list[uint64], node_numel: uint64) -> void {
@@ -208,7 +208,7 @@ $fn: leaf_value(bind: &$list[LeafBinding], slot: uint32) -> Option[Tensor] {
     $ret Option[Tensor]::None;
 }
 
-$fn: bits_to_f64(bits: uint64) -> float64 { $ret float64::from_bits(bits); }
+$fn: bits_to_f64(bits: uint64) -> float64 { $ret __bitcast_f64__(bits $as int64); }
 
 $fn: gst_forward(tree: &GradShadowTree, arena: &AstArena, bind: &$list[LeafBinding]) -> Result[ForwardResult, AgFault] {
     $var: $list[Tensor] vals <- [];

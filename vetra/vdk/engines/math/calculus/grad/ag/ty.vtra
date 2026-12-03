@@ -33,17 +33,8 @@ $struct: MixedMemoryPlacement {
     uint8 compress_mode;      # 0 none, 1 codebook / FoR / sparsity bitmask
 }
 
-$struct: AutogradContext {
-    uint64 ctx_id;
-    uint8  grad_enabled;
-    uint8  create_graph;
-    uint8  retain_graph;
-    uint8  anomaly_detect;
-    uint8  device_mode;
-    uint8  sync_policy;
-    DeviceAccumQuota     quota;
-    MixedMemoryPlacement mem_policy;
-}
+# AutogradContext and GradAccumulator are declared in ./cx beside their methods: a method is only found when its
+# struct is declared in the same module.
 
 # Dense numeric buffer used by the engine (shape + row-major float64 storage; precision tag lives on the owner)
 $struct: Tensor {
@@ -67,21 +58,6 @@ $impl: Tensor {
     $fn: from_vec(v: $list[float64]) -> Tensor { $ret Tensor { shape: [v.len() as uint64], data: v }; }
 
     $mtd: numel() -> uint64 { $ret $cslf.data.len(); }
-}
-
-# parametric slot: a $param / $preg leaf with its gradient accumulators
-$struct: GradAccumulator {
-    uint32 param_slot_id;
-    Tensor cpu_grad;
-    Tensor gpu_grad;
-    uint64 cpu_samples_seen;
-    uint64 gpu_samples_seen;
-    uint32 accum_step_count;
-    uint8  dtype_tag;          # 0 f32 (default) 1 f64 (Phase-0 64-bit env only) 2 bf16 3 f16 4 fp8
-    uint8  needs_reduce;
-    uint8  cpu_dirty;
-    uint8  gpu_dirty;
-    uint8  released;           # set_to_none: slab released
 }
 
 # ---------------------------------------------------------------------------

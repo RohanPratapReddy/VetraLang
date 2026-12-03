@@ -11,9 +11,9 @@ $lang: 6;
 # ============================================================================
 
 $import: ./ty::{
-    Tensor, AgFault, AgError, AutogradError, AutogradContext, CheckpointTierPolicy, BackpropMode
+    Tensor, AgFault, AgError, AutogradError, CheckpointTierPolicy, BackpropMode
 };
-$import: ./cx::{ round_f32, is_finite, kahan_sumsq, sqrt_f64 };
+$import: ./cx::{ round_f32, is_finite, kahan_sumsq, sqrt_f64, AutogradContext };
 $import: ./ex::{ LeafBinding, ForwardResult, BackwardResult, BranchTape, gst_forward, gst_backward, seed_root, grads_for_inputs, GraphHandle };
 $import: ../gst/ty::{ GradMode, GradPlan, GstConfig, GstFault, FunctionGradSummary, LoopCheckpointPolicy, GST_NONE_U32 };
 $import: ../gst/dp::{ AstArena, AstNode, AstFunction, ExprDag, GstOp, ORIGIN_LOCAL, ORIGIN_CONSTANT };
@@ -306,8 +306,8 @@ $fn: central_gradient(f: $fn(&$list[float64]) -> float64, x: &$list[float64], ep
     $var: $list[float64] g <- [];
     $var: uint64 i <- 0;
     $while (i < x.len()) {
-        $var: $list[float64] xp <- x;
-        $var: $list[float64] xm <- x;
+        $var: $list[float64] xp <- x.clone();
+        $var: $list[float64] xm <- x.clone();
         xp[i] <- x[i] + eps;
         xm[i] <- x[i] - eps;
         g.push((f(&xp) - f(&xm)) / (2.0 * eps));
@@ -318,8 +318,8 @@ $fn: central_gradient(f: $fn(&$list[float64]) -> float64, x: &$list[float64], ep
 
 # hvp: H v by central difference of the gradient along v (marked flagged: it is a numeric estimate)
 $fn: hvp_fd(grad: $fn(&$list[float64]) -> $list[float64], x: &$list[float64], v: &$list[float64], eps: float64) -> $list[float64] {
-    $var: $list[float64] xp <- x;
-    $var: $list[float64] xm <- x;
+    $var: $list[float64] xp <- x.clone();
+    $var: $list[float64] xm <- x.clone();
     $var: uint64 i <- 0;
     $while (i < x.len()) { xp[i] <- x[i] + eps * v[i]; xm[i] <- x[i] - eps * v[i]; i <- i + 1; }
     $var: $list[float64] gp <- grad(&xp);
@@ -602,7 +602,7 @@ $fn: checkpointed_value(f: $fn(&Tensor) -> Tensor, x: &Tensor) -> Tensor { $ret 
 
 # determinism switch: fixed-order tree reduction (fan-in 8), no atomics
 $fn: deterministic_sum(vals: &$list[float64]) -> float64 {
-    $var: $list[float64] cur <- vals;
+    $var: $list[float64] cur <- vals.clone();
     $while (cur.len() > 1) {
         $var: $list[float64] nxt <- [];
         $var: uint64 i <- 0;

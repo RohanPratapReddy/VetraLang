@@ -8,7 +8,7 @@ $lang: 6;
 
 $import: ./ty::{
     GstDiffKind, GstMatchSource, GstExprKind, GstFlag, GstNodeHot, GstNodeCold, GstConfig, GstError, GstFault,
-    GstStats, GST_NONE_U32, GST_NONE_U16
+    GstStats, GST_NONE_U32, GST_NONE_U16, gst_insert
 };
 $import: ./dp::{
     AstNode, AstArena, GstOp, RuleRef, GradientTree, AF_STOP_GRAD, AF_USER_RULE, AF_FOREIGN, ORIGIN_PARAM, ORIGIN_INPUT, ORIGIN_CONSTANT
@@ -273,7 +273,7 @@ $impl: GstRuleAutomaton {
             $var: str k <- $cslf.trans[i].head + "/" + u32_str($cslf.trans[i].arity as uint32);
             $var: uint64 pos <- 0;
             $while (pos < keys.len() && keys[pos] < k) { pos <- pos + 1; }
-            $if (pos >= keys.len() || keys[pos] != k) { keys.insert(pos, k); }
+            $if (pos >= keys.len() || keys[pos] != k) { gst_insert(&mut keys, pos, k); }
             i <- i + 1;
         }
         $cslf.head_keys <- keys;
@@ -328,11 +328,11 @@ $impl: GstRuleAutomaton {
                 $while (q < n) {
                     $var: uint32 tid <- $cslf.order[(f + q) as uint64];
                     $var: GstTransition t <- $cslf.trans[tid as uint64];
-                    $if (child_pats_accept(t.kids, kid_classes, eq_flags)) {
+                    $if (child_pats_accept(&t.kids, kid_classes, eq_flags)) {
                         # insertion by priority (descending), stable by id
                         $var: uint64 pos <- 0;
                         $while (pos < out.len() && $cslf.trans[out[pos] as uint64].priority >= t.priority) { pos <- pos + 1; }
-                        out.insert(pos, tid);
+                        gst_insert(&mut out, pos, tid);
                     }
                     q <- q + 1;
                 }

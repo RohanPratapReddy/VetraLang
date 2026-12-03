@@ -119,7 +119,7 @@ $impl: GradShadowTree {
         $var: $list[uint32] stack <- [out];
         $var: Option[uint32] cut <- Option[uint32]::None;
         $while (stack.len() > 0) {
-            $var: uint32 n <- stack.pop();
+            $var: uint32 n <- stack.pop().unwrap();
             $if (seen[n as uint64] == 1) { $continue; }
             seen[n as uint64] <- 1;
             $if ($cslf.param_slot[n as uint64] == param_slot && $cslf.expr_kind[n as uint64] <= 2) { $continue; }
@@ -138,7 +138,7 @@ $impl: GradShadowTree {
         $var: uint32 i <- 0;
         $while (i < $cslf.region_nodes) { seen.push(0); i <- i + 1; }
         $while (stack.len() > 0) {
-            $var: uint32 x <- stack.pop();
+            $var: uint32 x <- stack.pop().unwrap();
             $if (seen[x as uint64] == 1) { $continue; }
             seen[x as uint64] <- 1;
             $if ($cslf.param_slot[x as uint64] == slot && $cslf.expr_kind[x as uint64] <= 2 && slot != GST_NONE_U32) { $ret true; }
@@ -279,7 +279,7 @@ $fn: gst_classify(arena: &AstArena, f: AstFunction, tree: &GradientTree, cfg: Gs
     $var: VersionTable vt <- VersionTable::new(arena.names.len());
     $var: $list[_Frame] stack <- [_Frame { node: f.body_root, state: 0 }];
     $while (stack.len() > 0) {
-        $var: _Frame fr <- stack.pop();
+        $var: _Frame fr <- stack.pop().unwrap();
         $if (fr.state == 0) {
             $if (t.region_idx[fr.node as uint64] != GST_NONE_U32) { $continue; }
             $var: AstNode n <- arena.node(fr.node);
