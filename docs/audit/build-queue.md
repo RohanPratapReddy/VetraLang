@@ -9,19 +9,19 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
-| tools | development tools | `docs/platform/vdk` tool pages | `vdk/tools` |
 | services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
+| naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 2 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 3 | engines | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 4 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 5 | sealing and command line | `docs/platform/seal`, `docs/cli` | `vdk/tools/{vcmd,vetrac/encrypt,vetrac/ec}` | S list |
-| 6 | system libraries and library faults | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` | Y list |
-| 7 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 1 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 2 | engines | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 3 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 4 | sealing and command line | `docs/platform/seal`, `docs/cli` | `vdk/tools/{vcmd,vetrac/encrypt,vetrac/ec}` | S list |
+| 5 | system libraries and library faults | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` | Y list |
+| 6 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 7 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -52,17 +52,11 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Native library signatures, anchors, revocation feeds; non-Vetra hosting and value marshalling; old tests not ported.
 - Remove the local work-arounds once the library faults are fixed. Anything needing the virtual machine waits for A.
 
-### T: development tools (running; `development-tools.md`)
-- Assembler, linker, image tools; build system and `.vtramk`.
-- Package add, remove, update, yank, audit, search, login, network registries; benchmarks, fuzzing, doctests, coverage, test attributes.
-- HTML documents, typed lints, autofix, the front dispatcher, `vetrap`.
-- 8 of 238 formatter property checks fail: do not run `vfmt --write` over the repository.
-
 ### L: service libraries (running; `services.vcf` resume list)
 - 185 rows missing and 360 partial at the last count; Brotli not started.
 - Older imitations listed in `libraries.md`.
 
-### N: naming and directory (`.dmp/.audit/build-vndi-progress.md`)
+### N: naming and directory (running; `.dmp/.audit/build-vndi-progress.md`)
 - 32 rows partial, 1 absent; providers and facade do not compile; TLS dependent features refused.
 - Ed25519 and SHA-512 not independently reviewed.
 
@@ -99,6 +93,12 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Not started: Go, JavaScript, TypeScript, Python, Ruby (the last four also need a runtime model; `ruby` and `tsc` absent on this host), VBF back to source.
 - C++, Java, Rust (textual MIR of rustc 1.98.1 only) are small subsets; C and LLVM IR still partial; source maps, rest of the C diagnostics, word form decoder.
 - Compiler: pool blob writer fault, foreign records, external imports, word form writer, recovery records for binary inputs.
+
+### T: development tools (`development-tools.md`)
+- Assembler, disassembler, image canon, rehash, verify and fuzz, linker: wait on the virtual machine set, a `.vobj` layout and a compiler that writes objects.
+- `vmake`: parallel rules, sandbox, `$mk_pre`, `$mk_post`, `$mk_toolchain`, `$mk_verify`, watch, remote cache and other refused constructs.
+- Package add, remove, update, yank, search, audit, login, network registries; benchmarks, fuzzing, doctests, coverage, HTML documents, typed lints, autofix, front dispatcher, `vetrap`.
+- TOML, YAML, zstd and Ed25519 library units unverified here, so those work-arounds remain.
 
 ## For the owner (no agent can settle these)
 - Sealing: whether to allow the new certificate and trust tests that the permission classifier denied.
