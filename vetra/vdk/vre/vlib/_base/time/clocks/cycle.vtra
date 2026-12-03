@@ -1,0 +1,189 @@
+$lang: 6;
+# time/cycle.vtra : the hardware cycle clock of std-time-library section 2 over the rdtsc and lfence processor operations and the clock_gettime system call.
+#   time_read_tsc() -> uint64                    the raw time stamp counter (not serialised)
+#   time_read_tsc_ordered() -> uint64            lfence, rdtsc, lfence: earlier instructions retire first, later ones start after the read
+#   time_tsc_measure_hz(&uint64 hz) -> int64     ticks per second measured against CLOCK_MONOTONIC_RAW over a 10 ms window, the median of five runs (a single window
+#                                                is accurate to the 1 ns clock step, so the error stays below 50 ppm); no invariance check
+#   time_tsc_is_invariant() -> bool              the cpu flags of /proc/cpuinfo name constant_tsc and nonstop_tsc (the invariant time stamp counter)
+#   time_tsc_frequency_hz(&uint64 hz) -> int64   the cached measured frequency, TIME_E_TSC_NOT_INVARIANT when the counter is not invariant
+#   time_counter_frequency_hz() -> uint64        the frequency of the counter that time_read_tsc reads: the cached measurement (0 when it cannot be measured)
+#   $struct:CpuCycles { count }: CpuCycles_to_nanoseconds(&CpuCycles c, uint64 tsc_hz) -> uint64 (exact, 128 bit safe)
+#   $struct:TscSnapshot { tsc0, ns0, mult, shift }: TscSnapshot_from_hz(uint64 tsc_hz, uint64 tsc0, uint64 ns0) -> TscSnapshot, TscSnapshot_to_nanos(&TscSnapshot s, uint64 tsc) -> uint64
+#       ns = ns0 + ((tsc - tsc0) * mult) >&s shift with shift <= 32 and mult < 2^32; saturates at ns0 when tsc < tsc0 (a migration glitch)
+#   time_steady_to_system_ns(&TimeBackend b, &uint64 steady_ns, &uint64 system_ns) -> int64  the monotonic and the wall clock read back to back (clock bridging of section 9.4)
+$import: ./errors;
+$import: ./clock;
+
+$struct:CpuCycles { uint64 count; }
+$struct:TscSnapshot { uint64 tsc0; uint64 ns0; uint64 mult; uint64 shift; }
+
+$static: uint64 time_tsc_cached_hz;
+
+$fn:"time_read_tsc"() -> uint64 { $ret cpu_rdtsc(); }
+
+$fn:"time_read_tsc_ordered"() -> uint64 {
+    $var: uint64 v <- 0;
+    fence_load();
+    v <- cpu_rdtsc();
+    fence_load();
+    $ret v;
+}
+
+# one window: ticks and nanoseconds between two ordered reads around a spin of at least 10 ms of the raw monotonic clock
+$fn:"time_tsc_window"(&TimeBackend b, &uint64 hz) -> int64 {
+    $var: uint64 n0 <- 0;
+    $var: uint64 n1 <- 0;
+    $var: uint64 t0 <- 0;
+    $var: uint64 t1 <- 0;
+    $var: int64 st <- 0;
+    st <- time_clock_now_ns(b, CLOCK_MONOTONIC_RAW, &n0);
+    $if (st < 0) { $ret st; }
+    t0 <- time_read_tsc_ordered();
+    $loop {
+        st <- time_clock_now_ns(b, CLOCK_MONOTONIC_RAW, &n1);
+        $if (st < 0) { $ret st; }
+        $if (n1 - n0 >= 10000000) { $break; }
+    }
+    t1 <- time_read_tsc_ordered();
+    $if (t1 <= t0) { $ret TIME_E_CLOCK_UNAVAILABLE; }
+    # hz = ticks * 1e9 / ns without overflow: ticks < 2^64 / 1e9 for a 10 ms window at any real frequency (below 1.8e9 GHz)
+    $if (t1 - t0 > 18446744073) { $ret TIME_E_OVERFLOW; }
+    *hz <- (t1 - t0) * 1000000000 // (n1 - n0);
+    $ret 0;
+}
+
+$fn:"time_tsc_measure_hz"(&uint64 hz) -> int64 {
+    $var: TimeBackend b;
+    $var: Arr[uint64:5] w;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 t <- 0;
+    $var: int64 st <- 0;
+    TimeBackend_native(&b);
+    $while (i < 5) {
+        st <- time_tsc_window(&b, &w[i]);
+        $if (st < 0) { $ret st; }
+        i += 1;
+    }
+    i <- 1;
+    $while (i < 5) {
+        t <- w[i];
+        j <- i;
+        $while (j > 0 && w[j - 1] > t) { w[j] <- w[j - 1]; j -= 1; }
+        w[j] <- t;
+        i += 1;
+    }
+    *hz <- w[2];
+    time_tsc_cached_hz <- w[2];
+    $ret 0;
+}
+
+$buf[uint8:8192] time_cpuinfo_buf;
+
+# the first processor block of /proc/cpuinfo: the flags line holds the words constant_tsc and nonstop_tsc
+$fn:"time_tsc_flags_invariant"(str text) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 ls <- 0;
+    $var: uint64 le <- 0;
+    $var: bool a <- false;
+    $var: bool c <- false;
+    $while (ls < text.len) {
+        le <- ls;
+        $while (le < text.len && text[le] != 10) { le += 1; }
+        $if (le - ls > 5 && text[ls] == 'f' && text[ls + 1] == 'l' && text[ls + 2] == 'a' && text[ls + 3] == 'g' && text[ls + 4] == 's') {
+            i <- ls;
+            $while (i < le) {
+                $if (i + 12 <= le && text[i] == 'c' && text[i + 1] == 'o' && text[i + 2] == 'n' && text[i + 3] == 's' && text[i + 4] == 't'
+                    && text[i + 5] == 'a' && text[i + 6] == 'n' && text[i + 7] == 't' && text[i + 8] == '_' && text[i + 9] == 't' && text[i + 10] == 's' && text[i + 11] == 'c'
+                    && (i + 12 == le || text[i + 12] == ' ') && (text[i - 1] == ' ' || text[i - 1] == 9)) { c <- true; }
+                $if (i + 12 <= le && text[i] == 'n' && text[i + 1] == 'o' && text[i + 2] == 'n' && text[i + 3] == 's' && text[i + 4] == 't'
+                    && text[i + 5] == 'o' && text[i + 6] == 'p' && text[i + 7] == '_' && text[i + 8] == 't' && text[i + 9] == 's' && text[i + 10] == 'c'
+                    && (i + 11 == le || text[i + 11] == ' ') && (text[i - 1] == ' ' || text[i - 1] == 9)) { a <- true; }
+                i += 1;
+            }
+            $ret a && c;
+        }
+        ls <- le + 1;
+    }
+    $ret false;
+}
+
+$fn:"time_tsc_is_invariant"() -> bool {
+    $var: int64 fd <- io_open("/proc/cpuinfo", IO_O_RDONLY | IO_O_CLOEXEC, 0);
+    $var: uint64 got <- 0;
+    $var: int64 st <- 0;
+    $if (fd < 0) { $ret false; }
+    st <- io_read_to_end(fd, time_cpuinfo_buf[0:8192], &got);
+    io_close(fd);
+    $if (st < 0 && st != IO_E_FBIG) { $ret false; }
+    $ret time_tsc_flags_invariant(time_cpuinfo_buf[0:got]);
+}
+
+$fn:"time_tsc_frequency_hz"(&uint64 hz) -> int64 {
+    $if (!time_tsc_is_invariant()) { $ret TIME_E_TSC_NOT_INVARIANT; }
+    $if (time_tsc_cached_hz == 0) {
+        $var: int64 st <- time_tsc_measure_hz(hz);
+        $if (st < 0) { $ret st; }
+    }
+    *hz <- time_tsc_cached_hz;
+    $ret 0;
+}
+
+$fn:"time_counter_frequency_hz"() -> uint64 {
+    $var: uint64 hz <- 0;
+    $if (time_tsc_cached_hz == 0) {
+        $if (time_tsc_measure_hz(&hz) < 0) { $ret 0; }
+    }
+    $ret time_tsc_cached_hz;
+}
+
+# ticks * 1e9 / hz without 128 bit arithmetic: whole seconds of ticks, then the remainder (below hz) scaled by 1e9 as nine decimal long division steps; exact floor
+$fn:"CpuCycles_to_nanoseconds"(&CpuCycles c, uint64 tsc_hz) -> uint64 {
+    $var: uint64 rest <- 0;
+    $var: uint64 q <- 0;
+    $var: uint64 i <- 0;
+    $if (tsc_hz == 0) { $ret 0; }
+    rest <- c.count % tsc_hz;
+    $while (i < 9) {
+        rest <- rest * 10;
+        q <- q * 10 + rest // tsc_hz;
+        rest <- rest % tsc_hz;
+        i += 1;
+    }
+    $ret (c.count // tsc_hz) * 1000000000 + q;
+}
+
+$fn:"TscSnapshot_from_hz"(uint64 tsc_hz, uint64 tsc0, uint64 ns0) -> TscSnapshot {
+    $var: TscSnapshot s;
+    $var: uint64 shift <- 32;
+    $var: uint64 mult <- 0;
+    s.tsc0 <- tsc0;
+    s.ns0 <- ns0;
+    $if (tsc_hz == 0) { s.mult <- 0; s.shift <- 0; $ret s; }
+    # mult = round(2^shift * 1e9 / hz), the largest shift (at most 32) that keeps mult below 2^32
+    $loop {
+        mult <- ((1000000000 <&s shift) + tsc_hz // 2) // tsc_hz;
+        $if (mult < 0x100000000 || shift == 0) { $break; }
+        shift -= 1;
+    }
+    s.mult <- mult;
+    s.shift <- shift;
+    $ret s;
+}
+
+$fn:"TscSnapshot_to_nanos"(&TscSnapshot s, uint64 tsc) -> uint64 {
+    $var: uint64 d <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 lo <- 0;
+    $if (tsc < s.tsc0) { $ret s.ns0; }
+    d <- tsc - s.tsc0;
+    hi <- d >&s 32;
+    lo <- d & 0xFFFFFFFF;
+    $ret s.ns0 + ((hi * s.mult) <&s (32 - s.shift)) + ((lo * s.mult) >&s s.shift);
+}
+
+$fn:"time_steady_to_system_ns"(&TimeBackend b, &uint64 steady_ns, &uint64 system_ns) -> int64 {
+    $var: int64 st <- time_clock_now_ns(b, CLOCK_MONOTONIC, steady_ns);
+    $if (st < 0) { $ret st; }
+    $ret time_clock_now_ns(b, CLOCK_REALTIME, system_ns);
+}

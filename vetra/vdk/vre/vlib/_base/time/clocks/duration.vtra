@@ -1,0 +1,385 @@
+$lang: 6;
+# time/duration.vtra : Duration and SignedDuration of std-time-library sections 3, 7.2 (and the exact arithmetic under them).
+# The doc type `Duration` is spelled TimeDuration here because the utilities module (chrono bridge, doc 4.2 of the utilities library) already owns the name Duration for
+# its rational period record; both live in one global name space. TimeDuration { secs, nanos } is the unsigned pair with nanos < 1000000000; SignedDuration { secs, nanos }
+# carries the sign on both fields (they always have the same sign). 128 bit quantities (the doc's u128 and i128 results) travel as a (hi, lo) pair of 64 bit words.
+# Status values are those of errors.vtra: TIME_E_OVERFLOW (0 - 13923) for every overflow, division by zero and negative to unsigned conversion.
+#   TimeDuration_zero() , TimeDuration_max(), TimeDuration_new(uint64 secs, uint64 nanos) -> TimeDuration (normalises the carry; saturates at the maximum)
+#   TimeDuration_from_secs, _from_millis, _from_micros, _from_nanos (uint64) -> TimeDuration, _from_mins, _from_hours, _from_days, _from_weeks (uint64 n, &TimeDuration out) -> int64
+#   TimeDuration_as_secs / _subsec_nanos / _subsec_micros / _subsec_millis (&TimeDuration d) -> uint64, _as_millis / _as_micros / _as_nanos (saturating at 2^64 - 1)
+#   TimeDuration_as_nanos_u128(&TimeDuration d, &uint64 hi, &uint64 lo), _as_micros_u128, _as_millis_u128
+#   TimeDuration_checked_add / _checked_sub (a, b, &out) -> int64, _saturating_add / _saturating_sub (a, b) -> TimeDuration, _mul_u32 / _div_u32 (d, uint64 k, &out) -> int64
+#   TimeDuration_is_zero, _abs_diff(a, b) -> TimeDuration, _compare(a, b) -> int64 (-1 0 1), _floor_to / _ceil_to / _round_to (d, unit, &out) -> int64 (unit zero returns d; round is
+#   nearest with ties to even; a unit above 2^64 - 1 nanoseconds is TIME_E_OVERFLOW)
+#   TimeDuration_to_signed(d, &SignedDuration out) -> int64, SignedDuration_to_unsigned(s, &TimeDuration out) -> int64
+#   SignedDuration_from_secs(int64) -> SignedDuration, _from_nanos_i128(int64 hi, uint64 lo, &out) -> int64, _as_nanos_i128(&s, &int64 hi, &uint64 lo), _abs, _neg, _signum, _checked_add, _checked_sub
+#   time_mul64(uint64 a, uint64 b, &uint64 hi, &uint64 lo), time_div128(uint64 hi, uint64 lo, uint64 d, &uint64 qhi, &uint64 qlo) -> uint64 (the remainder)
+
+$import: ./errors;
+
+$struct:TimeDuration {
+    uint64 secs;
+    uint64 nanos;
+}
+
+$struct:SignedDuration {
+    int64 secs;
+    int64 nanos;
+}
+
+$const: uint64 TIME_NANOS_PER_SEC <- 1000000000;
+
+$fn:"time_mul64"(uint64 a, uint64 b, &uint64 hi, &uint64 lo) {
+    $var: uint64 a0 <- a & 0xFFFFFFFF;
+    $var: uint64 a1 <- a >&s 32;
+    $var: uint64 b0 <- b & 0xFFFFFFFF;
+    $var: uint64 b1 <- b >&s 32;
+    $var: uint64 p00 <- a0 * b0;
+    $var: uint64 p01 <- a0 * b1;
+    $var: uint64 p10 <- a1 * b0;
+    $var: uint64 p11 <- a1 * b1;
+    $var: uint64 mid <- (p00 >&s 32) + (p01 & 0xFFFFFFFF) + (p10 & 0xFFFFFFFF);
+    *lo <- (p00 & 0xFFFFFFFF) | (mid <&s 32);
+    *hi <- p11 + (p01 >&s 32) + (p10 >&s 32) + (mid >&s 32);
+    $ret;
+}
+
+# time_div128(hi, lo, d, &qhi, &qlo) -> remainder: the 128 bit value hi:lo divided by the 64 bit d (d must not be 0), bit by bit
+$fn:"time_div128"(uint64 hi, uint64 lo, uint64 d, &uint64 qhi, &uint64 qlo) -> uint64 {
+    $var: uint64 r <- 0;
+    $var: uint64 qh <- 0;
+    $var: uint64 ql <- 0;
+    $var: uint64 i <- 128;
+    $var: uint64 bit <- 0;
+    $var: uint64 carry <- 0;
+    $while (i > 0) {
+        i -= 1;
+        $if (i >= 64) { bit <- (hi >&s (i - 64)) & 1; } $else { bit <- (lo >&s i) & 1; }
+        carry <- r >&s 63;
+        r <- (r <&s 1) | bit;
+        qh <- (qh <&s 1) | (ql >&s 63);
+        ql <- ql <&s 1;
+        $if (carry == 1 || r >= d) {
+            r <- r - d;
+            ql <- ql | 1;
+        }
+    }
+    *qhi <- qh;
+    *qlo <- ql;
+    $ret r;
+}
+
+$fn:"TimeDuration_new"(uint64 secs, uint64 nanos) -> TimeDuration {
+    $var: TimeDuration d;
+    $var: uint64 carry <- nanos // TIME_NANOS_PER_SEC;
+    d.secs <- secs + carry;
+    d.nanos <- nanos % TIME_NANOS_PER_SEC;
+    $if (d.secs < secs) {
+        d.secs <- 0xFFFFFFFFFFFFFFFF;
+        d.nanos <- 999999999;
+    }
+    $ret d;
+}
+
+$fn:"TimeDuration_zero"() -> TimeDuration { $ret TimeDuration_new(0, 0); }
+$fn:"TimeDuration_max"() -> TimeDuration { $ret TimeDuration_new(0xFFFFFFFFFFFFFFFF, 999999999); }
+$fn:"TimeDuration_from_secs"(uint64 n) -> TimeDuration { $ret TimeDuration_new(n, 0); }
+$fn:"TimeDuration_from_millis"(uint64 n) -> TimeDuration { $ret TimeDuration_new(n // 1000, (n % 1000) * 1000000); }
+$fn:"TimeDuration_from_micros"(uint64 n) -> TimeDuration { $ret TimeDuration_new(n // 1000000, (n % 1000000) * 1000); }
+$fn:"TimeDuration_from_nanos"(uint64 n) -> TimeDuration { $ret TimeDuration_new(n // TIME_NANOS_PER_SEC, n % TIME_NANOS_PER_SEC); }
+
+$fn:"time_from_unit"(uint64 n, uint64 per, &TimeDuration out) -> int64 {
+    $if (n > 0xFFFFFFFFFFFFFFFF // per) { $ret TIME_E_OVERFLOW; }
+    *out <- TimeDuration_new(n * per, 0);
+    $ret 0;
+}
+
+$fn:"TimeDuration_from_mins"(uint64 n, &TimeDuration out) -> int64 { $ret time_from_unit(n, 60, out); }
+$fn:"TimeDuration_from_hours"(uint64 n, &TimeDuration out) -> int64 { $ret time_from_unit(n, 3600, out); }
+$fn:"TimeDuration_from_days"(uint64 n, &TimeDuration out) -> int64 { $ret time_from_unit(n, 86400, out); }
+$fn:"TimeDuration_from_weeks"(uint64 n, &TimeDuration out) -> int64 { $ret time_from_unit(n, 604800, out); }
+
+$fn:"TimeDuration_as_secs"(&TimeDuration d) -> uint64 { $ret d.secs; }
+$fn:"TimeDuration_subsec_nanos"(&TimeDuration d) -> uint64 { $ret d.nanos; }
+$fn:"TimeDuration_subsec_micros"(&TimeDuration d) -> uint64 { $ret d.nanos // 1000; }
+$fn:"TimeDuration_subsec_millis"(&TimeDuration d) -> uint64 { $ret d.nanos // 1000000; }
+
+# time_scaled(d, per, &hi, &lo): d expressed in units of 1/per second as a 128 bit count (per is 1000, 1000000 or 1000000000), truncated
+$fn:"time_scaled"(&TimeDuration d, uint64 per, &uint64 hi, &uint64 lo) {
+    $var: uint64 h <- 0;
+    $var: uint64 l <- 0;
+    $var: uint64 add <- d.nanos // (TIME_NANOS_PER_SEC // per);
+    time_mul64(d.secs, per, &h, &l);
+    l += add;
+    $if (l < add) { h += 1; }
+    *hi <- h;
+    *lo <- l;
+    $ret;
+}
+
+$fn:"TimeDuration_as_nanos_u128"(&TimeDuration d, &uint64 hi, &uint64 lo) { time_scaled(d, 1000000000, hi, lo); $ret; }
+$fn:"TimeDuration_as_micros_u128"(&TimeDuration d, &uint64 hi, &uint64 lo) { time_scaled(d, 1000000, hi, lo); $ret; }
+$fn:"TimeDuration_as_millis_u128"(&TimeDuration d, &uint64 hi, &uint64 lo) { time_scaled(d, 1000, hi, lo); $ret; }
+
+$fn:"time_sat64"(&TimeDuration d, uint64 per) -> uint64 {
+    $var: uint64 hi <- 0;
+    $var: uint64 lo <- 0;
+    time_scaled(d, per, &hi, &lo);
+    $if (hi != 0) { $ret 0xFFFFFFFFFFFFFFFF; }
+    $ret lo;
+}
+
+$fn:"TimeDuration_as_millis"(&TimeDuration d) -> uint64 { $ret time_sat64(d, 1000); }
+$fn:"TimeDuration_as_micros"(&TimeDuration d) -> uint64 { $ret time_sat64(d, 1000000); }
+$fn:"TimeDuration_as_nanos"(&TimeDuration d) -> uint64 { $ret time_sat64(d, 1000000000); }
+
+$fn:"TimeDuration_is_zero"(&TimeDuration d) -> bool { $ret d.secs == 0 && d.nanos == 0; }
+
+$fn:"TimeDuration_compare"(&TimeDuration a, &TimeDuration b) -> int64 {
+    $if (a.secs < b.secs) { $ret -1; }
+    $if (a.secs > b.secs) { $ret 1; }
+    $if (a.nanos < b.nanos) { $ret -1; }
+    $if (a.nanos > b.nanos) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"TimeDuration_checked_add"(&TimeDuration a, &TimeDuration b, &TimeDuration out) -> int64 {
+    $var: uint64 s <- a.secs + b.secs;
+    $var: uint64 n <- a.nanos + b.nanos;
+    $if (s < a.secs) { $ret TIME_E_OVERFLOW; }
+    $if (n >= TIME_NANOS_PER_SEC) {
+        n -= TIME_NANOS_PER_SEC;
+        s += 1;
+        $if (s == 0) { $ret TIME_E_OVERFLOW; }
+    }
+    out.secs <- s;
+    out.nanos <- n;
+    $ret 0;
+}
+
+$fn:"TimeDuration_checked_sub"(&TimeDuration a, &TimeDuration b, &TimeDuration out) -> int64 {
+    $var: uint64 s <- 0;
+    $var: uint64 n <- 0;
+    $if (TimeDuration_compare(a, b) < 0) { $ret TIME_E_OVERFLOW; }
+    s <- a.secs - b.secs;
+    $if (a.nanos >= b.nanos) {
+        n <- a.nanos - b.nanos;
+    } $else {
+        s -= 1;
+        n <- a.nanos + TIME_NANOS_PER_SEC - b.nanos;
+    }
+    out.secs <- s;
+    out.nanos <- n;
+    $ret 0;
+}
+
+$fn:"TimeDuration_saturating_add"(&TimeDuration a, &TimeDuration b) -> TimeDuration {
+    $var: TimeDuration r;
+    $if (TimeDuration_checked_add(a, b, &r) < 0) { $ret TimeDuration_max(); }
+    $ret r;
+}
+
+$fn:"TimeDuration_saturating_sub"(&TimeDuration a, &TimeDuration b) -> TimeDuration {
+    $var: TimeDuration r;
+    $if (TimeDuration_checked_sub(a, b, &r) < 0) { $ret TimeDuration_zero(); }
+    $ret r;
+}
+
+$fn:"TimeDuration_abs_diff"(&TimeDuration a, &TimeDuration b) -> TimeDuration {
+    $var: TimeDuration r;
+    $if (TimeDuration_compare(a, b) >= 0) { TimeDuration_checked_sub(a, b, &r); } $else { TimeDuration_checked_sub(b, a, &r); }
+    $ret r;
+}
+
+$fn:"TimeDuration_mul_u32"(&TimeDuration d, uint64 k, &TimeDuration out) -> int64 {
+    $var: uint64 hi <- 0;
+    $var: uint64 lo <- 0;
+    $var: uint64 nn <- d.nanos * (k & 0xFFFFFFFF);
+    $var: uint64 carry <- nn // TIME_NANOS_PER_SEC;
+    $var: uint64 s <- 0;
+    k <- k & 0xFFFFFFFF;
+    time_mul64(d.secs, k, &hi, &lo);
+    $if (hi != 0) { $ret TIME_E_OVERFLOW; }
+    s <- lo + carry;
+    $if (s < lo) { $ret TIME_E_OVERFLOW; }
+    out.secs <- s;
+    out.nanos <- nn % TIME_NANOS_PER_SEC;
+    $ret 0;
+}
+
+$fn:"TimeDuration_div_u32"(&TimeDuration d, uint64 k, &TimeDuration out) -> int64 {
+    $var: uint64 q <- 0;
+    $var: uint64 rem <- 0;
+    $var: uint64 total <- 0;
+    $var: uint64 qhi <- 0;
+    $var: uint64 qlo <- 0;
+    k <- k & 0xFFFFFFFF;
+    $if (k == 0) { $ret TIME_E_OVERFLOW; }
+    q <- d.secs // k;
+    rem <- d.secs % k;
+    # (rem * 1e9 + nanos) / k, the remainder seconds spread over the nanoseconds
+    time_mul64(rem, TIME_NANOS_PER_SEC, &qhi, &qlo);
+    total <- qlo + d.nanos;
+    $if (total < qlo) { qhi += 1; }
+    time_div128(qhi, total, k, &qhi, &qlo);
+    out.secs <- q + qlo // TIME_NANOS_PER_SEC;
+    out.nanos <- qlo % TIME_NANOS_PER_SEC;
+    $ret 0;
+}
+
+# time_round_unit(d, unit, mode, &out): mode 1 floor, 2 ceil, 3 nearest ties to even
+$fn:"time_round_unit"(&TimeDuration d, &TimeDuration unit, uint64 mode, &TimeDuration out) -> int64 {
+    $var: uint64 uh <- 0;
+    $var: uint64 ul <- 0;
+    $var: uint64 th <- 0;
+    $var: uint64 tl <- 0;
+    $var: uint64 qh <- 0;
+    $var: uint64 ql <- 0;
+    $var: uint64 rem <- 0;
+    $var: uint64 up <- 0;
+    $var: uint64 twice <- 0;
+    $var: uint64 bh <- 0;
+    $var: uint64 bl <- 0;
+    $var: uint64 rh <- 0;
+    $var: uint64 rl <- 0;
+    $var: uint64 secs <- 0;
+    $if (TimeDuration_is_zero(unit)) { *out <- *d; $ret 0; }
+    TimeDuration_as_nanos_u128(unit, &uh, &ul);
+    $if (uh != 0) { $ret TIME_E_OVERFLOW; }
+    TimeDuration_as_nanos_u128(d, &th, &tl);
+    rem <- time_div128(th, tl, ul, &qh, &ql);
+    $if (rem != 0) {
+        $if (mode == 2) { up <- 1; }
+        $if (mode == 3) {
+            twice <- rem * 2;
+            $if (rem >= 0x8000000000000000 || twice > ul || (twice == ul && (ql & 1) == 1)) { up <- 1; }
+        }
+    }
+    $if (up == 1) {
+        ql += 1;
+        $if (ql == 0) { qh += 1; }
+    }
+    # result = q * unit
+    time_mul64(ql, ul, &bh, &bl);
+    bh += qh * ul;
+    rem <- time_div128(bh, bl, TIME_NANOS_PER_SEC, &rh, &rl);
+    $if (rh != 0) { $ret TIME_E_OVERFLOW; }
+    secs <- rl;
+    out.secs <- secs;
+    out.nanos <- rem;
+    $ret 0;
+}
+
+$fn:"TimeDuration_floor_to"(&TimeDuration d, &TimeDuration unit, &TimeDuration out) -> int64 { $ret time_round_unit(d, unit, 1, out); }
+$fn:"TimeDuration_ceil_to"(&TimeDuration d, &TimeDuration unit, &TimeDuration out) -> int64 { $ret time_round_unit(d, unit, 2, out); }
+$fn:"TimeDuration_round_to"(&TimeDuration d, &TimeDuration unit, &TimeDuration out) -> int64 { $ret time_round_unit(d, unit, 3, out); }
+
+$fn:"TimeDuration_to_signed"(&TimeDuration d, &SignedDuration out) -> int64 {
+    $if (d.secs > 0x7FFFFFFFFFFFFFFF) { $ret TIME_E_OVERFLOW; }
+    out.secs <- d.secs as int64;
+    out.nanos <- d.nanos as int64;
+    $ret 0;
+}
+
+$fn:"SignedDuration_to_unsigned"(&SignedDuration s, &TimeDuration out) -> int64 {
+    $if (s.secs < 0 || s.nanos < 0) { $ret TIME_E_OVERFLOW; }
+    out.secs <- s.secs as uint64;
+    out.nanos <- s.nanos as uint64;
+    $ret 0;
+}
+
+$fn:"SignedDuration_from_secs"(int64 s) -> SignedDuration {
+    $var: SignedDuration r;
+    r.secs <- s;
+    r.nanos <- 0;
+    $ret r;
+}
+
+# SignedDuration_from_nanos_i128(hi, lo, &out): the two's complement 128 bit count hi:lo (hi signed) of nanoseconds
+$fn:"SignedDuration_from_nanos_i128"(int64 hi, uint64 lo, &SignedDuration out) -> int64 {
+    $var: uint64 mh <- hi as uint64;
+    $var: uint64 ml <- lo;
+    $var: uint64 qh <- 0;
+    $var: uint64 ql <- 0;
+    $var: uint64 rem <- 0;
+    $var: bool neg <- hi < 0;
+    $if (neg) {
+        ml <- 0 - lo;
+        mh <- ~(hi as uint64);
+        $if (lo == 0) { mh += 1; }
+    }
+    rem <- time_div128(mh, ml, TIME_NANOS_PER_SEC, &qh, &ql);
+    $if (qh != 0 || ql > 0x7FFFFFFFFFFFFFFF) { $ret TIME_E_OVERFLOW; }
+    $if (neg) {
+        out.secs <- 0 - (ql as int64);
+        out.nanos <- 0 - (rem as int64);
+    } $else {
+        out.secs <- ql as int64;
+        out.nanos <- rem as int64;
+    }
+    $ret 0;
+}
+
+$fn:"SignedDuration_as_nanos_i128"(&SignedDuration s, &int64 hi, &uint64 lo) {
+    $var: uint64 mag <- 0;
+    $var: uint64 h <- 0;
+    $var: uint64 l <- 0;
+    $var: uint64 add <- 0;
+    $if (s.secs < 0 || s.nanos < 0) {
+        mag <- (0 - s.secs) as uint64;
+        add <- (0 - s.nanos) as uint64;
+    } $else {
+        mag <- s.secs as uint64;
+        add <- s.nanos as uint64;
+    }
+    time_mul64(mag, TIME_NANOS_PER_SEC, &h, &l);
+    l += add;
+    $if (l < add) { h += 1; }
+    $if (s.secs < 0 || s.nanos < 0) {
+        l <- 0 - l;
+        h <- ~h;
+        $if (l == 0) { h += 1; }
+    }
+    *hi <- h as int64;
+    *lo <- l;
+    $ret;
+}
+
+$fn:"SignedDuration_neg"(&SignedDuration s) -> SignedDuration {
+    $var: SignedDuration r;
+    r.secs <- 0 - s.secs;
+    r.nanos <- 0 - s.nanos;
+    $ret r;
+}
+
+$fn:"SignedDuration_abs"(&SignedDuration s) -> SignedDuration {
+    $if (s.secs < 0 || s.nanos < 0) { $ret SignedDuration_neg(s); }
+    $ret *s;
+}
+
+$fn:"SignedDuration_signum"(&SignedDuration s) -> int64 {
+    $if (s.secs > 0 || s.nanos > 0) { $ret 1; }
+    $if (s.secs < 0 || s.nanos < 0) { $ret -1; }
+    $ret 0;
+}
+
+$fn:"SignedDuration_checked_add"(&SignedDuration a, &SignedDuration b, &SignedDuration out) -> int64 {
+    $var: int64 s <- a.secs + b.secs;
+    $var: int64 n <- a.nanos + b.nanos;
+    $if ((a.secs >= 0 && b.secs >= 0 && s < 0) || (a.secs < 0 && b.secs < 0 && s >= 0)) { $ret TIME_E_OVERFLOW; }
+    $if (n >= 1000000000) { n -= 1000000000; s += 1; }
+    $if (n <= -1000000000) { n += 1000000000; s -= 1; }
+    # a mixed sign pair: bring both fields to one sign
+    $if (s > 0 && n < 0) { s -= 1; n += 1000000000; }
+    $if (s < 0 && n > 0) { s += 1; n -= 1000000000; }
+    out.secs <- s;
+    out.nanos <- n;
+    $ret 0;
+}
+
+$fn:"SignedDuration_checked_sub"(&SignedDuration a, &SignedDuration b, &SignedDuration out) -> int64 {
+    $var: SignedDuration nb;
+    $if (b.secs == -9223372036854775807 - 1) { $ret TIME_E_OVERFLOW; }
+    nb <- SignedDuration_neg(b);
+    $ret SignedDuration_checked_add(a, &nb, out);
+}

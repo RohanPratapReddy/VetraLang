@@ -1,0 +1,290 @@
+$lang: 6;
+# posix_tz.vtra : the POSIX TZ rule string (the footer of a TZif file of version two and later, and the TZ environment form):
+#   std offset [dst [offset] [,start[/time],end[/time]]]       names: three or more letters, or <...> with letters, digits, '+' and '-' (3 to 31 bytes)
+#   offset and time: [+-]hh[:mm[:ss]] with hh up to 167 (the extension of version three: a rule time may be negative and past 24 hours)
+#   rule: Mm.w.d (month 1..12, week 1..5 where 5 is the last, day 0..6 from Sunday), Jn (1..365, February 29 never counted), n (0..365, leap days counted)
+# A dst name without rules takes the default rule M3.2.0,M11.1.0 (the rule of the C library). Offsets are seconds EAST of UTC in the parsed record
+# (the text counts hours west).
+#   ptz_parse(&[uint8] text, &PosixTz p) -> int64      0 or ZONEINFO_ERR_BAD_FOOTER (empty text, a bad field, trailing bytes); p.valid is 1 only on success
+#   ptz_state(&PosixTz p, int64 x, uint64 mode, &uint64 in_dst) -> bool      mode 0: x is a UTC instant; mode 1 and 2: x is a local wall reading, fold 0 and fold 1
+#   ptz_lookup(&PosixTz p, int64 x, uint64 mode, &ZoneLocal out)             fills the offset, dst flag, dst delta and abbreviation of the state at x
+#   zi_days_from_civil(y, m, d), zi_year_of_days(z), zi_leap_year(y), zi_floor_div, zi_floor_mod : the calendar helpers (proleptic Gregorian, days since 1970-01-01)
+$import: ./errors;
+
+$const: uint64 ZI_NAME_MAX <- 31;
+
+$struct:PosixRule {
+    uint64 kind;
+    int64 a;
+    int64 b;
+    int64 c;
+    int64 time;
+}
+
+$struct:PosixTz {
+    uint64 valid;
+    uint64 has_dst;
+    uint64 std_len;
+    Arr[uint8:32] std_name;
+    int64 std_off;
+    uint64 dst_len;
+    Arr[uint8:32] dst_name;
+    int64 dst_off;
+    PosixRule start;
+    PosixRule end;
+}
+
+# the answer of every lookup: offset east of UTC in seconds, dst flag, the dst delta (offset minus the standard offset), the abbreviation bytes
+$struct:ZoneLocal {
+    int64 utc_offset;
+    int64 dst_offset;
+    uint64 is_dst;
+    uint64 abbr_len;
+    Arr[uint8:32] abbr;
+    uint64 source;
+}
+
+# the division and the remainder of this language floor (the remainder takes the sign of the divisor)
+$fn:"zi_floor_div"(int64 a, int64 b) -> int64 { $ret a // b; }
+
+$fn:"zi_floor_mod"(int64 a, int64 b) -> int64 { $ret a % b; }
+
+$fn:"zi_leap_year"(int64 y) -> bool { $ret (zi_floor_mod(y, 4) == 0 && zi_floor_mod(y, 100) != 0) || zi_floor_mod(y, 400) == 0; }
+
+$fn:"zi_days_from_civil"(int64 y, int64 m, int64 d) -> int64 {
+    $var: int64 yy <- y;
+    $var: int64 era <- 0;
+    $var: int64 yoe <- 0;
+    $var: int64 doy <- 0;
+    $var: int64 doe <- 0;
+    $var: int64 mp <- 0;
+    $if (m <= 2) { yy <- y - 1; }
+    era <- zi_floor_div(yy, 400);
+    yoe <- yy - era * 400;
+    $if (m > 2) { mp <- m - 3; } $else { mp <- m + 9; }
+    doy <- (153 * mp + 2) // 5 + d - 1;
+    doe <- yoe * 365 + yoe // 4 - yoe // 100 + doy;
+    $ret era * 146097 + doe - 719468;
+}
+
+# the proleptic Gregorian year that holds the day number z (days since 1970-01-01)
+$fn:"zi_year_of_days"(int64 z) -> int64 {
+    $var: int64 zz <- z + 719468;
+    $var: int64 era <- zi_floor_div(zz, 146097);
+    $var: int64 doe <- zz - era * 146097;
+    $var: int64 yoe <- (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365;
+    $var: int64 y <- yoe + era * 400;
+    $var: int64 doy <- doe - (365 * yoe + yoe // 4 - yoe // 100);
+    $var: int64 mp <- (5 * doy + 2) // 153;
+    $if (mp >= 10) { y <- y + 1; }
+    $ret y;
+}
+
+$fn:"zi_month_days"(int64 y, int64 m) -> int64 {
+    $if (m == 12) { $ret zi_days_from_civil(y + 1, 1, 1) - zi_days_from_civil(y, 12, 1); }
+    $ret zi_days_from_civil(y, m + 1, 1) - zi_days_from_civil(y, m, 1);
+}
+
+$fn:"zi_alpha"(uint8 c) -> bool { $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+$fn:"zi_digit"(uint8 c) -> bool { $ret c >= '0' && c <= '9'; }
+
+# a zone name at `at`: copies it to out, its length to len, the position after it to next
+$fn:"ptz_name"(&[uint8] t, uint64 at, &[uint8] out, &uint64 len, &uint64 next) -> bool {
+    $var: uint64 i <- at;
+    $var: uint64 n <- 0;
+    $if (i < t.len && t[i] == '<') {
+        i += 1;
+        $while (i < t.len && t[i] != '>') {
+            $if (!(zi_alpha(t[i]) || zi_digit(t[i]) || t[i] == '+' || t[i] == '-')) { $ret false; }
+            $if (n >= ZI_NAME_MAX) { $ret false; }
+            out[n] <- t[i]; n += 1; i += 1;
+        }
+        $if (i >= t.len || n < 3) { $ret false; }
+        *len <- n; *next <- i + 1;
+        $ret true;
+    }
+    $while (i < t.len && zi_alpha(t[i])) {
+        $if (n >= ZI_NAME_MAX) { $ret false; }
+        out[n] <- t[i]; n += 1; i += 1;
+    }
+    $if (n < 3) { $ret false; }
+    *len <- n; *next <- i;
+    $ret true;
+}
+
+# one to three digits at `at` up to the limit; false when there is none or the value is above the limit
+$fn:"ptz_number"(&[uint8] t, uint64 at, uint64 maxdigits, int64 limit, &uint64 next, &int64 v) -> bool {
+    $var: uint64 i <- at;
+    $var: uint64 d <- 0;
+    $var: int64 x <- 0;
+    $while (i < t.len && zi_digit(t[i]) && d < maxdigits) { x <- x * 10 + ((t[i] as int64) - 48); i += 1; d += 1; }
+    $if (d == 0 || x > limit) { $ret false; }
+    *next <- i; *v <- x;
+    $ret true;
+}
+
+# [+-]hh[:mm[:ss]] in seconds (the sign applies to the whole value)
+$fn:"ptz_time"(&[uint8] t, uint64 at, &uint64 next, &int64 secs) -> bool {
+    $var: uint64 i <- at;
+    $var: int64 sign <- 1;
+    $var: int64 h <- 0;
+    $var: int64 m <- 0;
+    $var: int64 s <- 0;
+    $if (i < t.len && (t[i] == '+' || t[i] == '-')) { $if (t[i] == '-') { sign <- -1; } i += 1; }
+    $if (!ptz_number(t, i, 3, 167, &i, &h)) { $ret false; }
+    $if (i < t.len && t[i] == ':') {
+        $if (!ptz_number(t, i + 1, 2, 59, &i, &m)) { $ret false; }
+        $if (i < t.len && t[i] == ':') {
+            $if (!ptz_number(t, i + 1, 2, 59, &i, &s)) { $ret false; }
+        }
+    }
+    *next <- i;
+    *secs <- sign * (h * 3600 + m * 60 + s);
+    $ret true;
+}
+
+$fn:"ptz_rule"(&[uint8] t, uint64 at, &uint64 next, &PosixRule r) -> bool {
+    $var: uint64 i <- at;
+    $var: int64 v <- 0;
+    r.time <- 7200; r.a <- 0; r.b <- 0; r.c <- 0;
+    $if (i >= t.len) { $ret false; }
+    $if (t[i] == 'M') {
+        r.kind <- 1;
+        $if (!ptz_number(t, i + 1, 2, 12, &i, &v) || v < 1) { $ret false; }
+        r.a <- v;
+        $if (i >= t.len || t[i] != '.') { $ret false; }
+        $if (!ptz_number(t, i + 1, 1, 5, &i, &v) || v < 1) { $ret false; }
+        r.b <- v;
+        $if (i >= t.len || t[i] != '.') { $ret false; }
+        $if (!ptz_number(t, i + 1, 1, 6, &i, &v)) { $ret false; }
+        r.c <- v;
+    } $else {
+        r.kind <- 3;
+        $if (t[i] == 'J') { r.kind <- 2; i += 1; }
+        $if (!ptz_number(t, i, 3, 365, &i, &v)) { $ret false; }
+        $if (r.kind == 2 && v < 1) { $ret false; }
+        r.a <- v;
+    }
+    $if (i < t.len && t[i] == '/') {
+        $if (!ptz_time(t, i + 1, &i, &v)) { $ret false; }
+        r.time <- v;
+    }
+    *next <- i;
+    $ret true;
+}
+
+$fn:"ptz_default_rules"(&PosixTz p) {
+    p.start.kind <- 1; p.start.a <- 3; p.start.b <- 2; p.start.c <- 0; p.start.time <- 7200;
+    p.end.kind <- 1; p.end.a <- 11; p.end.b <- 1; p.end.c <- 0; p.end.time <- 7200;
+    $ret;
+}
+
+$fn:"ptz_parse"(&[uint8] t, &PosixTz p) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 off <- 0;
+    $var: uint64 n <- 0;
+    p.valid <- 0; p.has_dst <- 0; p.std_len <- 0; p.dst_len <- 0; p.std_off <- 0; p.dst_off <- 0;
+    $if (t.len == 0) { $ret ZONEINFO_ERR_BAD_FOOTER; }
+    $if (!ptz_name(t, 0, p.std_name[0:32], &n, &i)) { $ret ZONEINFO_ERR_BAD_FOOTER; }
+    p.std_len <- n;
+    $if (!ptz_time(t, i, &i, &off)) { $ret ZONEINFO_ERR_BAD_FOOTER; }
+    p.std_off <- 0 - off;
+    $if (i >= t.len) { p.valid <- 1; $ret 0; }
+    $if (!ptz_name(t, i, p.dst_name[0:32], &n, &i)) { $ret ZONEINFO_ERR_BAD_FOOTER; }
+    p.dst_len <- n;
+    p.dst_off <- p.std_off + 3600;
+    $if (i < t.len && t[i] != ',') {
+        $if (!ptz_time(t, i, &i, &off)) { $ret ZONEINFO_ERR_BAD_FOOTER; }
+        p.dst_off <- 0 - off;
+    }
+    $if (i >= t.len) {
+        ptz_default_rules(p);
+        p.has_dst <- 1; p.valid <- 1;
+        $ret 0;
+    }
+    $if (t[i] != ',') { $ret ZONEINFO_ERR_BAD_FOOTER; }
+    $if (!ptz_rule(t, i + 1, &i, &p.start)) { $ret ZONEINFO_ERR_BAD_FOOTER; }
+    $if (i >= t.len || t[i] != ',') { $ret ZONEINFO_ERR_BAD_FOOTER; }
+    $if (!ptz_rule(t, i + 1, &i, &p.end)) { $ret ZONEINFO_ERR_BAD_FOOTER; }
+    $if (i != t.len) { $ret ZONEINFO_ERR_BAD_FOOTER; }
+    p.has_dst <- 1; p.valid <- 1;
+    $ret 0;
+}
+
+# the local wall second (since 1970-01-01 00:00 of the wall clock) at which the rule fires in year y
+$fn:"ptz_rule_local"(int64 y, &PosixRule r) -> int64 {
+    $var: int64 first <- 0;
+    $var: int64 wd <- 0;
+    $var: int64 day <- 0;
+    $var: int64 mlen <- 0;
+    $if (r.kind == 1) {
+        first <- zi_days_from_civil(y, r.a, 1);
+        wd <- zi_floor_mod(first + 4, 7);
+        day <- first + zi_floor_mod(r.c - wd, 7) + (r.b - 1) * 7;
+        mlen <- zi_month_days(y, r.a);
+        $while (day >= first + mlen) { day <- day - 7; }
+        $ret day * 86400 + r.time;
+    }
+    $if (r.kind == 2) {
+        day <- zi_days_from_civil(y, 1, 1) + r.a - 1;
+        $if (zi_leap_year(y) && r.a >= 60) { day <- day + 1; }
+        $ret day * 86400 + r.time;
+    }
+    $ret (zi_days_from_civil(y, 1, 1) + r.a) * 86400 + r.time;
+}
+
+$fn:"zi_min"(int64 a, int64 b) -> int64 { $if (a < b) { $ret a; } $ret b; }
+$fn:"zi_max"(int64 a, int64 b) -> int64 { $if (a > b) { $ret a; } $ret b; }
+
+# the key of one rule transition: its UTC instant (mode 0) or the wall reading at which it takes effect (mode 1: the later of the two wall readings, fold 0;
+# mode 2: the earlier one, fold 1). to_dst is true for the start of daylight time.
+$fn:"ptz_key"(&PosixTz p, int64 y, bool to_dst, uint64 mode) -> int64 {
+    $var: int64 utc <- 0;
+    $var: int64 before <- 0;
+    $var: int64 after <- 0;
+    $if (to_dst) { utc <- ptz_rule_local(y, &p.start) - p.std_off; before <- p.std_off; after <- p.dst_off; }
+    $else { utc <- ptz_rule_local(y, &p.end) - p.dst_off; before <- p.dst_off; after <- p.std_off; }
+    $if (mode == 0) { $ret utc; }
+    $if (mode == 1) { $ret utc + zi_max(before, after); }
+    $ret utc + zi_min(before, after);
+}
+
+# whether daylight time is in force at x: the latest rule transition whose key is not after x, over the years around x
+$fn:"ptz_state"(&PosixTz p, int64 x, uint64 mode, &uint64 in_dst) -> bool {
+    $var: int64 y0 <- 0;
+    $var: int64 y <- 0;
+    $var: int64 k <- 0;
+    $var: int64 best <- 0;
+    $var: bool have <- false;
+    $var: uint64 state <- 0;
+    *in_dst <- 0;
+    $if (p.valid == 0) { $ret false; }
+    $if (p.has_dst == 0) { $ret true; }
+    y0 <- zi_year_of_days(zi_floor_div(x, 86400));
+    y <- y0 - 1;
+    $while (y <= y0 + 1) {
+        k <- ptz_key(p, y, true, mode);
+        $if (k <= x && (!have || k >= best)) { best <- k; have <- true; state <- 1; }
+        k <- ptz_key(p, y, false, mode);
+        $if (k <= x && (!have || k > best)) { best <- k; have <- true; state <- 0; }
+        y += 1;
+    }
+    *in_dst <- state;
+    $ret true;
+}
+
+$fn:"ptz_lookup"(&PosixTz p, int64 x, uint64 mode, &ZoneLocal out) {
+    $var: uint64 d <- 0;
+    $var: uint64 i <- 0;
+    ptz_state(p, x, mode, &d);
+    out.source <- 2;
+    out.is_dst <- d;
+    $if (d == 0) {
+        out.utc_offset <- p.std_off; out.dst_offset <- 0; out.abbr_len <- p.std_len;
+        $while (i < p.std_len) { out.abbr[i] <- p.std_name[i]; i += 1; }
+        $ret;
+    }
+    out.utc_offset <- p.dst_off; out.dst_offset <- p.dst_off - p.std_off; out.abbr_len <- p.dst_len;
+    $while (i < p.dst_len) { out.abbr[i] <- p.dst_name[i]; i += 1; }
+    $ret;
+}

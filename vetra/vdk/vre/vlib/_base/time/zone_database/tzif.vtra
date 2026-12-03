@@ -1,0 +1,218 @@
+$lang: 6;
+# tzif.vtra : the TZif reader (RFC 8536): version one (the 32 bit block), versions two, three and four (the 64 bit block and the POSIX TZ footer between two line
+# feeds). Everything is validated before it is used: the magic, the header counts against the file length and the capacities, transition times strictly
+# ascending, every type index and abbreviation index in range and NUL terminated, isdst 0 or 1, isstd and isut counts 0 or the type count (isut implies isstd),
+# leap seconds strictly ascending. A zone is one ZoneInfo record in caller storage (about 20 KiB: declare it $static).
+#   zi_load_bytes(&[uint8] data, &ZoneInfo z) -> int64      0, ZONEINFO_ERR_BAD_FILE (not TZif, truncated, an invalid field), ZONEINFO_ERR_TOO_LARGE (more than
+#       ZI_TRANS_MAX transitions, ZI_CHAR_MAX abbreviation bytes or ZI_LEAP_MAX leap records), ZONEINFO_ERR_BAD_FOOTER (a footer that is not a valid TZ rule)
+#   ZoneInfo fields: version (1 for the 32 bit block, else the version digit), timecnt, typecnt, charcnt, leapcnt, has_rule, rule (PosixTz), times, idx,
+#       utoff, isdst, abbr_at, isstd, isut, chars, leap_at, leap_corr
+$import: ./errors;
+$import: ./posix_tz;
+
+$const: uint64 ZI_TRANS_MAX <- 2048;
+$const: uint64 ZI_TYPE_MAX <- 256;
+$const: uint64 ZI_CHAR_MAX <- 512;
+$const: uint64 ZI_LEAP_MAX <- 128;
+
+$struct:ZoneInfo {
+    uint64 version;
+    uint64 timecnt;
+    uint64 typecnt;
+    uint64 charcnt;
+    uint64 leapcnt;
+    uint64 has_rule;
+    PosixTz rule;
+    Arr[int64:2048] times;
+    Arr[uint8:2048] idx;
+    Arr[int64:256] utoff;
+    Arr[uint8:256] isdst;
+    Arr[uint8:256] abbr_at;
+    Arr[uint8:256] isstd;
+    Arr[uint8:256] isut;
+    Arr[uint8:512] chars;
+    Arr[int64:128] leap_at;
+    Arr[int64:128] leap_corr;
+    Arr[int64:256] dstoff;
+}
+
+$fn:"zi_be32"(&[uint8] b, uint64 at) -> uint64 {
+    $ret ((b[at] as uint64) <&s 24) | ((b[at + 1] as uint64) <&s 16) | ((b[at + 2] as uint64) <&s 8) | (b[at + 3] as uint64);
+}
+
+$fn:"zi_be64"(&[uint8] b, uint64 at) -> uint64 {
+    $ret (zi_be32(b, at) <&s 32) | zi_be32(b, at + 4);
+}
+
+$fn:"zi_sext32"(uint64 v) -> int64 {
+    $if (v >= 0x80000000) { $ret (v as int64) - 4294967296; }
+    $ret v as int64;
+}
+
+$fn:"zi_magic"(&[uint8] f, uint64 at) -> bool {
+    $ret at + 44 <= f.len && f[at] == 'T' && f[at + 1] == 'Z' && f[at + 2] == 'i' && f[at + 3] == 'f';
+}
+
+# the byte count of the data block that follows a header, for a time field of timesz bytes
+$fn:"zi_block_size"(&[uint8] f, uint64 at, uint64 timesz) -> uint64 {
+    $var: uint64 isut <- zi_be32(f, at + 20);
+    $var: uint64 isstd <- zi_be32(f, at + 24);
+    $var: uint64 leapcnt <- zi_be32(f, at + 28);
+    $var: uint64 timecnt <- zi_be32(f, at + 32);
+    $var: uint64 typecnt <- zi_be32(f, at + 36);
+    $var: uint64 charcnt <- zi_be32(f, at + 40);
+    $ret timecnt * timesz + timecnt + typecnt * 6 + charcnt + leapcnt * (timesz + 4) + isstd + isut;
+}
+
+$fn:"zi_read_time"(&[uint8] f, uint64 at, uint64 timesz) -> int64 {
+    $if (timesz == 8) { $ret zi_be64(f, at) as int64; }
+    $ret zi_sext32(zi_be32(f, at));
+}
+
+# the data block of the header at `hdr`: counts, then times, indices, types, characters, leap records, isstd, isut
+$fn:"zi_parse_block"(&[uint8] f, uint64 hdr, uint64 timesz, &ZoneInfo z) -> int64 {
+    $var: uint64 isut <- zi_be32(f, hdr + 20);
+    $var: uint64 isstd <- zi_be32(f, hdr + 24);
+    $var: uint64 leapcnt <- zi_be32(f, hdr + 28);
+    $var: uint64 timecnt <- zi_be32(f, hdr + 32);
+    $var: uint64 typecnt <- zi_be32(f, hdr + 36);
+    $var: uint64 charcnt <- zi_be32(f, hdr + 40);
+    $var: uint64 at <- hdr + 44;
+    $var: uint64 i <- 0;
+    $var: int64 v <- 0;
+    $var: uint64 u <- 0;
+    $if (typecnt == 0 || charcnt == 0) { $ret ZONEINFO_ERR_BAD_FILE; }
+    $if (isstd != 0 && isstd != typecnt) { $ret ZONEINFO_ERR_BAD_FILE; }
+    $if (isut != 0 && isut != typecnt) { $ret ZONEINFO_ERR_BAD_FILE; }
+    $if (typecnt > ZI_TYPE_MAX) { $ret ZONEINFO_ERR_BAD_FILE; }
+    $if (timecnt > ZI_TRANS_MAX || charcnt > ZI_CHAR_MAX || leapcnt > ZI_LEAP_MAX) { $ret ZONEINFO_ERR_TOO_LARGE; }
+    $if (at + zi_block_size(f, hdr, timesz) > f.len) { $ret ZONEINFO_ERR_BAD_FILE; }
+    z.timecnt <- timecnt; z.typecnt <- typecnt; z.charcnt <- charcnt; z.leapcnt <- leapcnt;
+    i <- 0;
+    $while (i < timecnt) {
+        v <- zi_read_time(f, at + i * timesz, timesz);
+        $if (i > 0 && v <= z.times[i - 1]) { $ret ZONEINFO_ERR_BAD_FILE; }
+        z.times[i] <- v;
+        i += 1;
+    }
+    at <- at + timecnt * timesz;
+    i <- 0;
+    $while (i < timecnt) {
+        $if ((f[at + i] as uint64) >= typecnt) { $ret ZONEINFO_ERR_BAD_FILE; }
+        z.idx[i] <- f[at + i];
+        i += 1;
+    }
+    at <- at + timecnt;
+    i <- 0;
+    $while (i < typecnt) {
+        v <- zi_sext32(zi_be32(f, at + i * 6));
+        $if (v == 0 - 2147483648) { $ret ZONEINFO_ERR_BAD_FILE; }
+        $if (f[at + i * 6 + 4] > 1) { $ret ZONEINFO_ERR_BAD_FILE; }
+        $if ((f[at + i * 6 + 5] as uint64) >= charcnt) { $ret ZONEINFO_ERR_BAD_FILE; }
+        z.utoff[i] <- v;
+        z.isdst[i] <- f[at + i * 6 + 4];
+        z.abbr_at[i] <- f[at + i * 6 + 5];
+        i += 1;
+    }
+    at <- at + typecnt * 6;
+    i <- 0;
+    $while (i < charcnt) { z.chars[i] <- f[at + i]; i += 1; }
+    $if (z.chars[charcnt - 1] != 0) { $ret ZONEINFO_ERR_BAD_FILE; }
+    at <- at + charcnt;
+    i <- 0;
+    $while (i < leapcnt) {
+        v <- zi_read_time(f, at + i * (timesz + 4), timesz);
+        $if (i > 0 && v <= z.leap_at[i - 1]) { $ret ZONEINFO_ERR_BAD_FILE; }
+        z.leap_at[i] <- v;
+        z.leap_corr[i] <- zi_sext32(zi_be32(f, at + i * (timesz + 4) + timesz));
+        i += 1;
+    }
+    at <- at + leapcnt * (timesz + 4);
+    i <- 0;
+    $while (i < isstd) { $if (f[at + i] > 1) { $ret ZONEINFO_ERR_BAD_FILE; } z.isstd[i] <- f[at + i]; i += 1; }
+    $while (i < typecnt) { z.isstd[i] <- 0; i += 1; }
+    at <- at + isstd;
+    i <- 0;
+    $while (i < isut) {
+        u <- f[at + i] as uint64;
+        $if (u > 1 || (u == 1 && z.isstd[i] == 0)) { $ret ZONEINFO_ERR_BAD_FILE; }
+        z.isut[i] <- f[at + i];
+        i += 1;
+    }
+    $while (i < typecnt) { z.isut[i] <- 0; i += 1; }
+    $ret 0;
+}
+
+$fn:"zi_load_bytes"(&[uint8] f, &ZoneInfo z) -> int64 {
+    $var: uint64 ver <- 0;
+    $var: uint64 h <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 base <- 0;
+    $var: int64 st <- 0;
+    z.has_rule <- 0; z.rule.valid <- 0; z.timecnt <- 0; z.leapcnt <- 0; z.version <- 0;
+    $if (!zi_magic(f, 0)) { $ret ZONEINFO_ERR_BAD_FILE; }
+    ver <- f[4] as uint64;
+    $if (ver == 0) {
+        st <- zi_parse_block(f, 0, 4, z);
+        $if (st != 0) { $ret st; }
+        zi_infer_dst_deltas(z);
+        z.version <- 1;
+        $ret 0;
+    }
+    $if (ver < '2' || ver > '9') { $ret ZONEINFO_ERR_BAD_FILE; }
+    $if (44 + zi_block_size(f, 0, 4) + 44 > f.len) { $ret ZONEINFO_ERR_BAD_FILE; }
+    h <- 44 + zi_block_size(f, 0, 4);
+    $if (!zi_magic(f, h)) { $ret ZONEINFO_ERR_BAD_FILE; }
+    st <- zi_parse_block(f, h, 8, z);
+    $if (st != 0) { $ret st; }
+    z.version <- ver - 48;
+    zi_infer_dst_deltas(z);
+    end <- h + 44 + zi_block_size(f, h, 8);
+    $if (end >= f.len || f[end] != 10) { $ret ZONEINFO_ERR_BAD_FILE; }
+    base <- end + 1;
+    end <- base;
+    $while (end < f.len && f[end] != 10) { end += 1; }
+    $if (end >= f.len) { $ret ZONEINFO_ERR_BAD_FILE; }
+    $if (end > base) {
+        st <- ptz_parse(f[base:end], &z.rule);
+        $if (st != 0) { $ret st; }
+        z.has_rule <- 1;
+    }
+    $ret 0;
+}
+
+# the dst delta of every daylight type, found the way the reference reader infers it (the file holds only the isdst flag): for the first transition that
+# uses a daylight type, its offset minus the offset of the type just before it when that one is standard, else minus the type just after it when that one is standard;
+# a daylight type left without a value gets one hour
+$fn:"zi_infer_dst_deltas"(&ZoneInfo z) {
+    $var: uint64 i <- 0;
+    $var: uint64 idx <- 0;
+    $var: uint64 comp <- 0;
+    $var: uint64 dst_cnt <- 0;
+    $var: uint64 found <- 0;
+    $var: int64 d <- 0;
+    $var: bool done <- false;
+    i <- 0;
+    $while (i < z.typecnt) { z.dstoff[i] <- 0; dst_cnt += z.isdst[i] as uint64; i += 1; }
+    i <- 1;
+    $while (i < z.timecnt && !done) {
+        $if (dst_cnt == found) { done <- true; $break; }
+        idx <- z.idx[i] as uint64;
+        $if (z.isdst[idx] != 0 && z.dstoff[idx] == 0) {
+            d <- 0;
+            comp <- z.idx[i - 1] as uint64;
+            $if (z.isdst[comp] == 0) { d <- z.utoff[idx] - z.utoff[comp]; }
+            $if (d == 0 && idx < z.typecnt - 1 && i + 1 < z.timecnt) {
+                comp <- z.idx[i + 1] as uint64;
+                $if (z.isdst[comp] == 0) { d <- z.utoff[idx] - z.utoff[comp]; }
+            }
+            $if (d != 0) { z.dstoff[idx] <- d; found += 1; }
+        }
+        i += 1;
+    }
+    $if (!done) {
+        i <- 0;
+        $while (i < z.typecnt) { $if (z.dstoff[i] == 0 && z.isdst[i] != 0) { z.dstoff[i] <- 3600; } i += 1; }
+    }
+    $ret;
+}

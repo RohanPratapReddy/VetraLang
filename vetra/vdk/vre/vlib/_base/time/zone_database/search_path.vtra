@@ -1,0 +1,253 @@
+$lang: 6;
+# search_path.vtra : the zone database search path, key checks, loading a zone by key, and the list of available zones (the TZPATH, reset_tzpath, ZoneInfo(key),
+# ZoneInfo.from_file and available_timezones of the document).
+# Lookup path order (zs_default): 1. the environment variable TZPATH, a colon separated list of absolute directories (relative entries are dropped and counted in
+# invalid, the InvalidTZPathWarning of the document); 2. when it is unset or has no valid entry, the environment variable TZDIR (one directory, absolute);
+# 3. the system directories in this order: /usr/share/zoneinfo, /usr/lib/zoneinfo, /usr/share/lib/zoneinfo, /etc/zoneinfo. zs_reset replaces the list by an
+# explicit colon separated text (no environment, no system directories). The first directory that holds the key wins.
+#   zs_default(&ZoneSearch s) -> int64          fills the path from the order above; 0
+#   zs_reset(&ZoneSearch s, &[uint8] list) -> int64   the explicit list; the count of kept entries (0 means: no database), s.invalid counts the dropped ones
+#   zs_count(&ZoneSearch s) -> uint64, zs_entry(&ZoneSearch s, uint64 i, &[uint8] out) -> uint64
+#   zi_key_ok(&[uint8] key) -> bool             a safe relative key: not empty, at most 255 bytes, no NUL or control byte, not absolute, no empty, "." or ".." segment,
+#                                               no trailing slash (path traversal is refused before any file is opened)
+#   zi_from_key(&ZoneSearch s, &[uint8] key, &ZoneInfo z) -> int64     0, ZONEINFO_ERR_BAD_KEY, ZONEINFO_ERR_NOT_FOUND (no directory holds a regular file of that name),
+#       ZONEINFO_ERR_TOO_LARGE (a file above 64 KiB), or the failure of zi_load_bytes
+#   zi_from_file(&[uint8] path, &ZoneInfo z) -> int64      the TZif file at an absolute or relative path (ZoneInfo.from_file); NOT_FOUND when it cannot be opened
+#   zs_available(&ZoneSearch s, &[uint8] out, &uint64 len, &uint64 count) -> int64   every key whose file starts with TZif, '\n' terminated, in directory order
+#       over the path, first occurrence only; the root level folders posix and right and the file posixrules are skipped (they repeat zones); ZONEINFO_ERR_BUFFER_SHORT when out is too small
+# The loader keeps one static read buffer and one path frame: not thread safe.
+$import: ./errors;
+$import: ./tzif;
+$import: ../../stdio/direct/errors;
+$import: ../../stdio/direct/raw;
+$import: ../../os/clib/system/env;
+$import: ../../os/services;
+
+$const: uint64 ZS_MAX <- 8;
+$const: uint64 ZS_TEXT <- 2048;
+$const: uint64 ZS_FILE_MAX <- 65536;
+$const: uint64 ZS_PATH_MAX <- 4000;
+
+$struct:ZoneSearch {
+    uint64 count;
+    uint64 used;
+    uint64 invalid;
+    Arr[uint64:8] at;
+    Arr[uint64:8] len;
+    Arr[uint8:2048] text;
+}
+
+$buf[uint8:65536] zs_file;
+$buf[uint8:4096] zs_path;
+$static: uint64 zs_path_len;
+
+$fn:"zs_add"(&ZoneSearch s, &[uint8] dir) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 end <- dir.len;
+    $if (dir.len == 0 || dir[0] != '/') { s.invalid += 1; $ret false; }
+    $while (end > 1 && dir[end - 1] == '/') { end -= 1; }
+    $if (s.count >= ZS_MAX || s.used + end > ZS_TEXT) { s.invalid += 1; $ret false; }
+    s.at[s.count] <- s.used; s.len[s.count] <- end;
+    $while (i < end) { s.text[s.used + i] <- dir[i]; i += 1; }
+    s.used += end; s.count += 1;
+    $ret true;
+}
+
+$fn:"zs_reset"(&ZoneSearch s, &[uint8] list) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 from <- 0;
+    s.count <- 0; s.used <- 0; s.invalid <- 0;
+    $while (i <= list.len) {
+        $if (i == list.len || list[i] == ':') {
+            $if (i > from) { zs_add(s, list[from:i]); }
+            from <- i + 1;
+        }
+        i += 1;
+    }
+    $ret s.count as int64;
+}
+
+$fn:"zs_default"(&ZoneSearch s) -> int64 {
+    $var: str v <- "";
+    s.count <- 0; s.used <- 0; s.invalid <- 0;
+    $if (c_getenv("TZPATH", &v)) { zs_reset(s, v); $if (s.count > 0) { $ret 0; } }
+    $if (c_getenv("TZDIR", &v)) { zs_reset(s, v); $if (s.count > 0) { $ret 0; } }
+    s.count <- 0; s.used <- 0;
+    zs_add(s, "/usr/share/zoneinfo");
+    zs_add(s, "/usr/lib/zoneinfo");
+    zs_add(s, "/usr/share/lib/zoneinfo");
+    zs_add(s, "/etc/zoneinfo");
+    $ret 0;
+}
+
+$fn:"zs_count"(&ZoneSearch s) -> uint64 { $ret s.count; }
+
+$fn:"zs_entry"(&ZoneSearch s, uint64 i, &[uint8] out) -> uint64 {
+    $var: uint64 k <- 0;
+    $if (i >= s.count) { $ret 0; }
+    $while (k < s.len[i] && k < out.len) { out[k] <- s.text[s.at[i] + k]; k += 1; }
+    $ret k;
+}
+
+$fn:"zi_key_ok"(&[uint8] key) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 seg <- 0;
+    $if (key.len == 0 || key.len > 255 || key[0] == '/' || key[key.len - 1] == '/') { $ret false; }
+    $while (i < key.len) {
+        $if (key[i] < 32 || key[i] == 127) { $ret false; }
+        $if (key[i] == '/') {
+            $if (i == seg) { $ret false; }
+            seg <- i + 1;
+        }
+        $if (key[i] == '.' ) {
+            $if (i == seg && (i + 1 == key.len || key[i + 1] == '/')) { $ret false; }
+            $if (i == seg && i + 2 <= key.len && key[i + 1] == '.' && (i + 2 == key.len || key[i + 2] == '/')) { $ret false; }
+        }
+        i += 1;
+    }
+    $ret true;
+}
+
+# reads the file at zs_path[0:n] (NUL terminated) into zs_file and parses it
+$fn:"zs_read_zone"(uint64 n, &ZoneInfo z) -> int64 {
+    $var: int64 fd <- io_open(zs_path[0:n], IO_O_RDONLY | IO_O_CLOEXEC, 0);
+    $var: int64 st <- 0;
+    $var: uint64 got <- 0;
+    $if (fd < 0) { $ret ZONEINFO_ERR_NOT_FOUND; }
+    st <- io_read_to_end(fd, zs_file[0:65536], &got);
+    io_close(fd);
+    $if (st == IO_E_FBIG) { $ret ZONEINFO_ERR_TOO_LARGE; }
+    $if (st < 0) { $ret ZONEINFO_ERR_NOT_FOUND; }
+    $ret zi_load_bytes(zs_file[0:got], z);
+}
+
+$fn:"zi_from_file"(&[uint8] path, &ZoneInfo z) -> int64 {
+    $var: uint64 i <- 0;
+    $if (path.len == 0 || path.len >= ZS_PATH_MAX) { $ret ZONEINFO_ERR_BAD_KEY; }
+    $while (i < path.len) { $if (path[i] == 0) { $ret ZONEINFO_ERR_BAD_KEY; } zs_path[i] <- path[i]; i += 1; }
+    zs_path[path.len] <- 0;
+    $ret zs_read_zone(path.len, z);
+}
+
+$fn:"zi_from_key"(&ZoneSearch s, &[uint8] key, &ZoneInfo z) -> int64 {
+    $var: uint64 d <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 st <- 0;
+    $if (!zi_key_ok(key)) { $ret ZONEINFO_ERR_BAD_KEY; }
+    $while (d < s.count) {
+        $if (s.len[d] + 1 + key.len < ZS_PATH_MAX) {
+            n <- 0; i <- 0;
+            $while (i < s.len[d]) { zs_path[n] <- s.text[s.at[d] + i]; n += 1; i += 1; }
+            zs_path[n] <- '/'; n += 1;
+            i <- 0;
+            $while (i < key.len) { zs_path[n] <- key[i]; n += 1; i += 1; }
+            zs_path[n] <- 0;
+            st <- zs_read_zone(n, z);
+            $if (st != ZONEINFO_ERR_NOT_FOUND) { $ret st; }
+        }
+        d += 1;
+    }
+    $ret ZONEINFO_ERR_NOT_FOUND;
+}
+
+# ---- available zones ------------------------------------------------------------------------------------------------------------------------
+$static: uint64 zs_out_len;
+$static: uint64 zs_out_count;
+$static: int64 zs_status;
+
+# is the key already in the output
+$fn:"zs_listed"(&[uint8] out, uint64 used, uint64 from, uint64 to) -> bool {
+    $var: uint64 p <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 k <- 0;
+    $while (p < used) {
+        e <- p;
+        $while (e < used && out[e] != 10) { e += 1; }
+        $if (e - p == to - from) {
+            k <- 0;
+            $while (k < e - p && out[p + k] == zs_path[from + k]) { k += 1; }
+            $if (k == e - p) { $ret true; }
+        }
+        p <- e + 1;
+    }
+    $ret false;
+}
+
+$fn:"zs_is_tzif"(uint64 n) -> bool {
+    $var: int64 fd <- io_open(zs_path[0:n], IO_O_RDONLY | IO_O_CLOEXEC, 0);
+    $var: Arr[uint8:4] m;
+    $var: int64 r <- 0;
+    $if (fd < 0) { $ret false; }
+    r <- io_read(fd, m[0:4]);
+    io_close(fd);
+    $ret r == 4 && m[0] == 'T' && m[1] == 'Z' && m[2] == 'i' && m[3] == 'f';
+}
+
+# walks the directory whose path is zs_path[0:plen] ('/' terminated); rel is the offset where the key part starts
+$fn:"zs_walk"(uint64 plen, uint64 rel, uint64 depth, &[uint8] out) {
+    $var: Arr[uint8:4096] buf;
+    $var: int64 fd <- 0;
+    $var: int64 got <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 ino <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 ns <- 0;
+    $var: uint64 ne <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 sub <- 0;
+    $if (depth > 8 || zs_status != 0) { $ret; }
+    zs_path[plen] <- 0;
+    fd <- io_open(zs_path[0:plen], IO_O_RDONLY | IO_O_DIRECTORY | IO_O_CLOEXEC, 0);
+    $if (fd < 0) { $ret; }
+    $while (zs_status == 0) {
+        got <- os_sys_getdents(fd, buf[0:4096]);
+        $if (got <= 0) { $break; }
+        pos <- 0;
+        $while (zs_status == 0 && os_dirent_next(buf[0:4096], got as uint64, &pos, &ino, &kind, &ns, &ne)) {
+            n <- ne - ns;
+            $if (n == 0 || (n == 1 && buf[ns] == '.') || (n == 2 && buf[ns] == '.' && buf[ns + 1] == '.')) { $continue; }
+            $if (plen + n + 2 >= ZS_PATH_MAX) { $continue; }
+            $if (depth == 0 && ((n == 10 && buf[ns] == 'p' && buf[ns + 1] == 'o' && buf[ns + 2] == 's' && buf[ns + 3] == 'i' && buf[ns + 4] == 'x' && buf[ns + 5] == 'r' && buf[ns + 6] == 'u' && buf[ns + 7] == 'l' && buf[ns + 8] == 'e' && buf[ns + 9] == 's') || (n == 5 && buf[ns] == 'r' && buf[ns + 1] == 'i' && buf[ns + 2] == 'g' && buf[ns + 3] == 'h' && buf[ns + 4] == 't') || (n == 5 && buf[ns] == 'p' && buf[ns + 1] == 'o' && buf[ns + 2] == 's' && buf[ns + 3] == 'i' && buf[ns + 4] == 'x'))) { $continue; }
+            k <- 0;
+            $while (k < n) { zs_path[plen + k] <- buf[ns + k]; k += 1; }
+            zs_path[plen + n] <- 0;
+            $if (kind == 4) {
+                zs_path[plen + n] <- '/';
+                zs_walk(plen + n + 1, rel, depth + 1, out);
+                zs_path[plen + n] <- 0;
+            } $else {
+                $if ((kind == 8 || kind == 10 || kind == 0) && zs_is_tzif(plen + n)) {
+                    $if (!zs_listed(out, zs_out_len, rel, plen + n)) {
+                        $if (zs_out_len + (plen + n - rel) + 1 > out.len) { zs_status <- ZONEINFO_ERR_BUFFER_SHORT; }
+                        $else {
+                            k <- 0;
+                            $while (k < plen + n - rel) { out[zs_out_len + k] <- zs_path[rel + k]; k += 1; }
+                            out[zs_out_len + k] <- 10;
+                            zs_out_len += k + 1; zs_out_count += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    io_close(fd);
+    $ret;
+}
+
+$fn:"zs_available"(&ZoneSearch s, &[uint8] out, &uint64 len, &uint64 count) -> int64 {
+    $var: uint64 d <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    zs_out_len <- 0; zs_out_count <- 0; zs_status <- 0;
+    $while (d < s.count && zs_status == 0) {
+        n <- 0; i <- 0;
+        $while (i < s.len[d]) { zs_path[n] <- s.text[s.at[d] + i]; n += 1; i += 1; }
+        zs_path[n] <- '/'; n += 1;
+        zs_walk(n, n, 0, out);
+        d += 1;
+    }
+    *len <- zs_out_len; *count <- zs_out_count;
+    $ret zs_status;
+}
