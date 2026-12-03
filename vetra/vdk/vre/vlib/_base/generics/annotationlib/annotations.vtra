@@ -1,0 +1,84 @@
+$lang: 6;
+# annotations.vtra : get_annotations and annotations_to_string over an AnnotationSet, the ordered (name, annotation text) pairs of one object (a record, a function signature):
+# the Vetra counterpart of the __annotations__ of a class or function, kept as text because annotations here are compile time metadata.
+#   ann_set_init(&AnnotationSet s), ann_set_add(&AnnotationSet s, &[uint8] name, &[uint8] expr) -> int64      0 or ANNOTATIONLIB_ERR_FULL (32 entries, 4096 bytes)
+#   ann_get_annotations(&AnnotationSet s, &AnnArena a, &AnnNamespace ns, uint64 format, &AnnTable out) -> int64
+#       parses and evaluates every annotation in the format (STRING gives ANN_STR nodes with the source text); out.root[i] is the node of entry i. Fails with the first failure
+#       (syntax error, undefined name in the VALUE formats, full arena); out.failed is the index of the entry that failed
+#   ann_annotations_to_string(&AnnotationSet s, &AnnArena a, &AnnTable out) -> int64     the STRING format
+#   ann_type_repr(&AnnArena a, uint64 node, &[uint8] out, &uint64 len) -> int64         the text of an evaluated value (render.vtra rules)
+#   ann_entry_name(&AnnotationSet s, uint64 i, &[uint8] out) -> uint64                   the name of an entry
+$import: ./errors;
+$import: ./expr;
+$import: ./namespace;
+$import: ./render;
+$import: ./evaluate;
+
+$struct:AnnotationSet {
+    uint64 count;
+    uint64 used;
+    Arr[uint64:32] name_off;
+    Arr[uint64:32] name_len;
+    Arr[uint64:32] expr_off;
+    Arr[uint64:32] expr_len;
+    Arr[uint8:4096] text;
+}
+
+$struct:AnnTable {
+    uint64 count;
+    uint64 failed;
+    Arr[uint64:32] root;
+}
+
+$fn:"ann_set_init"(&AnnotationSet s) { s.count <- 0; s.used <- 0; $ret; }
+
+$fn:"ann_set_add"(&AnnotationSet s, &[uint8] name, &[uint8] expr) -> int64 {
+    $var: uint64 i <- 0;
+    $if (s.count >= 32 || s.used + name.len + expr.len > 4096) { $ret ANNOTATIONLIB_ERR_FULL; }
+    s.name_off[s.count] <- s.used; s.name_len[s.count] <- name.len;
+    $while (i < name.len) { s.text[s.used + i] <- name[i]; i += 1; }
+    s.used += name.len;
+    s.expr_off[s.count] <- s.used; s.expr_len[s.count] <- expr.len;
+    i <- 0;
+    $while (i < expr.len) { s.text[s.used + i] <- expr[i]; i += 1; }
+    s.used += expr.len;
+    s.count += 1;
+    $ret 0;
+}
+
+$fn:"ann_entry_name"(&AnnotationSet s, uint64 i, &[uint8] out) -> uint64 {
+    $var: uint64 k <- 0;
+    $if (i >= s.count || s.name_len[i] > out.len) { $ret 0; }
+    $while (k < s.name_len[i]) { out[k] <- s.text[s.name_off[i] + k]; k += 1; }
+    $ret s.name_len[i];
+}
+
+$fn:"ann_get_annotations"(&AnnotationSet s, &AnnArena a, &AnnNamespace ns, uint64 format, &AnnTable out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 root <- 0;
+    $var: uint64 val <- 0;
+    $var: int64 st <- 0;
+    out.count <- 0; out.failed <- 0;
+    $if (!ann_format_valid(format)) { $ret ANNOTATIONLIB_ERR_FORMAT; }
+    $while (i < s.count) {
+        out.failed <- i;
+        st <- ann_parse(a, s.text[s.expr_off[i]:s.expr_off[i] + s.expr_len[i]], &root);
+        $if (st != 0) { $ret st; }
+        st <- ann_evaluate(a, ns, root, format, &val);
+        $if (st != 0) { $ret st; }
+        out.root[i] <- val;
+        out.count += 1;
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"ann_annotations_to_string"(&AnnotationSet s, &AnnArena a, &AnnTable out) -> int64 {
+    $var: AnnNamespace none;
+    ann_ns_init(&none);
+    $ret ann_get_annotations(s, a, &none, ANN_FORMAT_STRING, out);
+}
+
+$fn:"ann_type_repr"(&AnnArena a, uint64 node, &[uint8] out, &uint64 len) -> int64 {
+    $ret ann_render(a, node, out, len);
+}

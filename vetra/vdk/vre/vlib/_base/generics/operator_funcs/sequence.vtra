@@ -1,0 +1,46 @@
+$lang: 6;
+# sequence.vtra : sequence and mapping operators of operator_funcs (doc 2.3) over int64 slices.
+$import: ./arith;
+$fn:"op_concat"(&[int64] a, &[int64] b, &[int64] out) -> int64 {
+    $if (out.len < a.len + b.len) { $ret OP_ERR_INDEX_RANGE; }
+    $var: uint64 i <- 0;
+    $while (i < a.len) { out[i] <- a[i]; i += 1; }
+    $var: uint64 j <- 0;
+    $while (j < b.len) { out[a.len + j] <- b[j]; j += 1; }
+    $ret OP_OK;
+}
+$fn:"op_count_of"(&[int64] a, int64 x) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $while (i < a.len) { $if (a[i] == x) { n += 1; } i += 1; }
+    $ret n;
+}
+$fn:"op_contains"(&[int64] a, int64 x) -> bool { $ret op_count_of(a, x) > 0; }
+$fn:"op_index_of"(&[int64] a, int64 x, &uint64 out) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < a.len) {
+        $if (a[i] == x) { *out <- i; $ret OP_OK; }
+        i += 1;
+    }
+    $ret OP_ERR_NOT_FOUND;
+}
+$fn:"op_get_item"(&[int64] a, int64 k, &int64 out) -> int64 {
+    $if (k < 0 || (k as uint64) >= a.len) { $ret OP_ERR_INDEX_RANGE; }
+    *out <- a[k as uint64];
+    $ret OP_OK;
+}
+$fn:"op_set_item"(&[int64] a, int64 k, int64 v) -> int64 {
+    $if (k < 0 || (k as uint64) >= a.len) { $ret OP_ERR_INDEX_RANGE; }
+    a[k as uint64] <- v;
+    $ret OP_OK;
+}
+# delete shifts the tail left; the new length is written to out_len
+$fn:"op_del_item"(&[int64] a, uint64 len, int64 k, &uint64 out_len) -> int64 {
+    $if (k < 0 || (k as uint64) >= len) { $ret OP_ERR_INDEX_RANGE; }
+    $var: uint64 i <- k as uint64;
+    $while (i + 1 < len) { a[i] <- a[i + 1]; i += 1; }
+    *out_len <- len - 1;
+    $ret OP_OK;
+}
+# the length when known, else the caller hint
+$fn:"op_length_hint"(bool known, uint64 len, uint64 default_hint) -> uint64 { $if (known) { $ret len; } $ret default_hint; }

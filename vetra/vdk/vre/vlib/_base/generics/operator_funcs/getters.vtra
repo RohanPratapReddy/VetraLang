@@ -1,0 +1,19 @@
+$lang: 6;
+$import: ./arith;
+$struct:ItemGetter {
+    uint64 first;
+    uint64 second;
+    uint64 count;
+}
+$fn:"op_item_getter_one"(uint64 k) -> ItemGetter { $ret ItemGetter { first: k, second: 0, count: 1 }; }
+$fn:"op_item_getter_two"(uint64 k, uint64 m) -> ItemGetter { $ret ItemGetter { first: k, second: m, count: 2 }; }
+# call: one key writes one value to out[0]; two keys write out[0], out[1]
+$fn:"op_item_getter_call"(&ItemGetter g, &[int64] c, &[int64] out) -> int64 {
+    $if (g.first >= c.len || out.len < g.count) { $ret OP_ERR_INDEX_RANGE; }
+    out[0] <- c[g.first];
+    $if (g.count == 2) {
+        $if (g.second >= c.len) { $ret OP_ERR_INDEX_RANGE; }
+        out[1] <- c[g.second];
+    }
+    $ret OP_OK;
+}

@@ -1,0 +1,63 @@
+$lang: 6;
+#   dec_check_retry(uint64 max_tries) -> int64                  DEC_E_INVALID_PARAM (14062) for 0
+#   dec_retry_delay_ms(uint64 backoff_ms, uint64 attempt) -> uint64     backoff_ms * 2^(attempt - 1), capped at 30000; attempt 0 gives 0 (the jitter is the caller's: a value in [0, delay])
+#   TokenBucket { milli, burst_milli, rate, last_ms }: dec_bucket_init(&TokenBucket b, uint64 ops_per_sec, uint64 burst, uint64 now_ms) -> int64 (14062 for a zero rate), burst 0 means ops_per_sec
+#   dec_bucket_acquire(&TokenBucket b, uint64 now_ms) -> int64          refills by elapsed ms * rate / 1000 tokens, takes one; DEC_E_RATE_LIMITED (14061) when none (the Reject policy)
+#   dec_bucket_wait_ms(&TokenBucket b, uint64 now_ms) -> uint64         milliseconds until one token exists (the Wait policy), 0 when available
+$import: ./decorator_errors;
+
+$fn:"dec_check_retry"(uint64 max_tries) -> int64 {
+    $if (max_tries == 0) { $ret DEC_E_INVALID_PARAM; }
+    $ret DEC_OK;
+}
+
+$fn:"dec_retry_delay_ms"(uint64 backoff_ms, uint64 attempt) -> uint64 {
+    $var: uint64 d <- backoff_ms;
+    $var: uint64 i <- 1;
+    $if (attempt == 0) { $ret 0; }
+    $while (i < attempt) {
+        d <- d * 2;
+        $if (d >= 30000) { $ret 30000; }
+        i += 1;
+    }
+    $if (d > 30000) { $ret 30000; }
+    $ret d;
+}
+
+$struct:TokenBucket {
+    uint64 milli;
+    uint64 burst_milli;
+    uint64 rate;
+    uint64 last_ms;
+}
+
+$fn:"dec_bucket_init"(&TokenBucket b, uint64 ops_per_sec, uint64 burst, uint64 now_ms) -> int64 {
+    $if (ops_per_sec == 0) { $ret DEC_E_INVALID_PARAM; }
+    b.rate <- ops_per_sec;
+    $if (burst == 0) { b.burst_milli <- ops_per_sec * 1000; } $else { b.burst_milli <- burst * 1000; }
+    b.milli <- b.burst_milli;
+    b.last_ms <- now_ms;
+    $ret DEC_OK;
+}
+
+$fn:"dec_bucket_refill"(&TokenBucket b, uint64 now_ms) {
+    $if (now_ms > b.last_ms) {
+        b.milli <- b.milli + (now_ms - b.last_ms) * b.rate;
+        $if (b.milli > b.burst_milli) { b.milli <- b.burst_milli; }
+        b.last_ms <- now_ms;
+    }
+    $ret;
+}
+
+$fn:"dec_bucket_acquire"(&TokenBucket b, uint64 now_ms) -> int64 {
+    dec_bucket_refill(b, now_ms);
+    $if (b.milli < 1000) { $ret DEC_E_RATE_LIMITED; }
+    b.milli <- b.milli - 1000;
+    $ret DEC_OK;
+}
+
+$fn:"dec_bucket_wait_ms"(&TokenBucket b, uint64 now_ms) -> uint64 {
+    dec_bucket_refill(b, now_ms);
+    $if (b.milli >= 1000) { $ret 0; }
+    $ret (1000 - b.milli + b.rate - 1) // b.rate;
+}

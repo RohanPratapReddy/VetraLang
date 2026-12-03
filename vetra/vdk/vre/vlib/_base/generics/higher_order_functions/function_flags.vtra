@@ -1,0 +1,57 @@
+$lang: 6;
+# function_flags.vtra : the boundary arithmetic of Flag and IntFlag (std-higher-order-functions-library section 3): a flag value is a 64 bit mask, the declared members are
+# its bits, and the boundary decides what happens to bits that no member declares.
+#   FLAG_STRICT 0, FLAG_CONFORM 1, FLAG_EJECT 2, FLAG_KEEP 3 (FlagBoundary)
+#   ft_flag_check(uint64 declared, uint64 value, uint64 boundary, &uint64 out, &bool is_flag) -> int64
+#       STRICT: unknown bits are FUNC_E_UNKNOWN_FLAG_BITS (14035); CONFORM: they are dropped from out; EJECT: out is the raw value and is_flag is false when unknown bits are present;
+#       KEEP: out keeps them. Otherwise out is the value and is_flag is true. An unknown boundary is FUNC_E_INVALID_ARGUMENT (14038).
+#   ft_flag_complement(uint64 declared, uint64 value) -> uint64      ~value inside the declared bits
+#   ft_flag_contains(uint64 value, uint64 member) -> bool            every bit of member is set (the empty member is always contained)
+#   ft_flag_members(uint64 value, &[uint64] out) -> uint64           the single bit members of value in ascending order (show_flag_values); the count, at most out.len are stored
+#   ft_flag_auto_next(uint64 declared) -> uint64                     the value auto() gives to the next member: the next power of two above the highest declared bit, 1 for none; 0 when 2^63 is passed
+#   ft_flag_is_canonical(uint64 value) -> bool                       exactly one bit set
+$import: ./function_errors;
+
+$const: uint64 FLAG_STRICT <- 0;
+$const: uint64 FLAG_CONFORM <- 1;
+$const: uint64 FLAG_EJECT <- 2;
+$const: uint64 FLAG_KEEP <- 3;
+
+$fn:"ft_flag_check"(uint64 declared, uint64 value, uint64 boundary, &uint64 out, &bool is_flag) -> int64 {
+    $var: uint64 unknown <- value & (declared ^ 0xFFFFFFFFFFFFFFFF);
+    *out <- value;
+    *is_flag <- true;
+    $if (boundary > FLAG_KEEP) { $ret FUNC_E_INVALID_ARGUMENT; }
+    $if (unknown == 0) { $ret 0; }
+    $if (boundary == FLAG_STRICT) { $ret FUNC_E_UNKNOWN_FLAG_BITS; }
+    $if (boundary == FLAG_CONFORM) { *out <- value & declared; $ret 0; }
+    $if (boundary == FLAG_EJECT) { *is_flag <- false; $ret 0; }
+    $ret 0;
+}
+
+$fn:"ft_flag_complement"(uint64 declared, uint64 value) -> uint64 { $ret declared & (value ^ 0xFFFFFFFFFFFFFFFF); }
+
+$fn:"ft_flag_contains"(uint64 value, uint64 member) -> bool { $ret (value & member) == member; }
+
+$fn:"ft_flag_is_canonical"(uint64 value) -> bool { $ret value != 0 && (value & (value - 1)) == 0; }
+
+$fn:"ft_flag_members"(uint64 value, &[uint64] out) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < 64) {
+        $if (((value >&s i) & 1) != 0) {
+            $if (n < out.len) { out[n] <- 1 <&s i; }
+            n += 1;
+        }
+        i += 1;
+    }
+    $ret n;
+}
+
+$fn:"ft_flag_auto_next"(uint64 declared) -> uint64 {
+    $var: uint64 i <- 63;
+    $if (declared == 0) { $ret 1; }
+    $while (i > 0 && ((declared >&s i) & 1) == 0) { i -= 1; }
+    $if (i >= 63) { $ret 0; }
+    $ret 1 <&s (i + 1);
+}

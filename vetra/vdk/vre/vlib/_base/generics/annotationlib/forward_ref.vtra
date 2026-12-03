@@ -1,0 +1,70 @@
+$lang: 6;
+# forward_ref.vtra : ForwardRef of the document: a type expression kept as text until a namespace can resolve it.
+#   ann_forward_new(&AnnArena a, &[uint8] arg, &ForwardRef r) -> int64     checks that arg is a type expression (ANNOTATIONLIB_ERR_SYNTAX otherwise) and keeps it
+#   ann_forward_arg(&AnnArena a, &ForwardRef r, &[uint8] out) -> uint64    the text (forward_arg); 0 when out is too small
+#   ann_forward_repr(&AnnArena a, &ForwardRef r, &[uint8] out) -> uint64   ForwardRef('text'); 0 when out is too small
+#   ann_forward_equal(&AnnArena a, &ForwardRef x, &AnnArena b, &ForwardRef y) -> bool     the same text and the same class flag
+#   ann_forward_hash(&AnnArena a, &ForwardRef r) -> uint64                 FNV-1a of the text
+#   ann_forward_evaluate(&AnnArena a, &ForwardRef r, &AnnNamespace ns, uint64 format, &uint64 out) -> int64    evaluates the expression in the namespace (VALUE, VALUE_WITH_FAKE_GLOBALS,
+#       FORWARDREF, STRING as in evaluate.vtra)
+$import: ./errors;
+$import: ./expr;
+$import: ./namespace;
+$import: ./render;
+$import: ./evaluate;
+
+$struct:ForwardRef {
+    uint64 root;
+    uint64 arg_off;
+    uint64 arg_len;
+    uint64 is_class;
+}
+
+$fn:"ann_forward_new"(&AnnArena a, &[uint8] arg, &ForwardRef r) -> int64 {
+    $var: uint64 root <- 0;
+    $var: uint64 n <- ann_new(a, ANN_STR);
+    $var: int64 st <- 0;
+    $if (n == ANN_NONE_INDEX || !ann_store(a, n, arg)) { $ret ANNOTATIONLIB_ERR_FULL; }
+    r.arg_off <- a.nodes[n].text_off; r.arg_len <- a.nodes[n].text_len; r.is_class <- 0;
+    st <- ann_parse(a, a.text[r.arg_off:r.arg_off + r.arg_len], &root);
+    $if (st != 0) { $ret st; }
+    r.root <- root;
+    $ret 0;
+}
+
+$fn:"ann_forward_arg"(&AnnArena a, &ForwardRef r, &[uint8] out) -> uint64 {
+    $var: uint64 i <- 0;
+    $if (r.arg_len > out.len) { $ret 0; }
+    $while (i < r.arg_len) { out[i] <- a.text[r.arg_off + i]; i += 1; }
+    $ret r.arg_len;
+}
+
+$fn:"ann_forward_repr"(&AnnArena a, &ForwardRef r, &[uint8] out) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: str head <- "ForwardRef('";
+    $if (r.arg_len + head.len + 2 > out.len) { $ret 0; }
+    $while (i < head.len) { out[n] <- head[i]; n += 1; i += 1; }
+    i <- 0;
+    $while (i < r.arg_len) { out[n] <- a.text[r.arg_off + i]; n += 1; i += 1; }
+    out[n] <- 39; out[n + 1] <- ')';
+    $ret n + 2;
+}
+
+$fn:"ann_forward_equal"(&AnnArena a, &ForwardRef x, &AnnArena b, &ForwardRef y) -> bool {
+    $var: uint64 i <- 0;
+    $if (x.arg_len != y.arg_len || x.is_class != y.is_class) { $ret false; }
+    $while (i < x.arg_len) { $if (a.text[x.arg_off + i] != b.text[y.arg_off + i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"ann_forward_hash"(&AnnArena a, &ForwardRef r) -> uint64 {
+    $var: uint64 h <- 14695981039346656037;
+    $var: uint64 i <- 0;
+    $while (i < r.arg_len) { h <- (h ^ (a.text[r.arg_off + i] as uint64)) * 1099511628211; i += 1; }
+    $ret h;
+}
+
+$fn:"ann_forward_evaluate"(&AnnArena a, &ForwardRef r, &AnnNamespace ns, uint64 format, &uint64 out) -> int64 {
+    $ret ann_evaluate(a, ns, r.root, format, out);
+}
