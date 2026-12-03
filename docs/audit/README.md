@@ -1,0 +1,14 @@
+# Build audit, 2026-12-03
+
+Honest state of the `staging` branch, written for continuing the compile and fix work on a machine with more memory. Figures come from the builder reports (some are rough
+name matches) and have not been recounted. **The libraries are not complete and most new library code has never been compiled.**
+
+| Page | Content |
+| :--- | :--- |
+| [libraries.md](libraries.md) | `_base`, `stdlib`, `vndi`: what exists, what is missing |
+| [compiler-and-kernels.md](compiler-and-kernels.md) | compiler, kernels, why compiling stopped |
+| [docs-and-data.md](docs-and-data.md) | design documents, ledger, math workbooks, work that is not in git |
+| [next-steps.md](next-steps.md) | ordered plan and open decisions |
+| [notes/](notes/) | raw progress notes and the missing-name list, as written by the builders (dated snapshots) |
+
+Scripts for the local run are in [`tools/local_compile/`](../../tools/local_compile/README.md).

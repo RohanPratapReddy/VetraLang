@@ -1,0 +1,19 @@
+d837494c 2026-12-02 compl_stable = fixpoint build (lang 171/171, ssa 167, python layers green, fuzz 500/0): fast instruction buffers, no crash on global initializers, --target/-O/--check/--help, closure environment, string tables
+43e2ecea 2026-12-02 compl_stable = fixpoint build (lang 173/173, ssa 173, tree 90, python layers, fuzz 500/0): control-flow forms, match guards/ranges, error/try/except
+08d42609 2026-12-02 compl_stable = fixpoint build: module identity by canonical path (fixes duplicated modules / the 'comparison anomaly'); lang 174/174, ssa 174, python layers green
+0fabe40a 2026-12-02 compl_stable = fixpoint build: pipe, named args, asserts; lang 177/177 ssa 177 python green fuzz 400/0
+67845d72 2026-12-02 compl_stable: $test/--test; lang 178/178 ssa 178 python green
+2026-12-02 compl 128-bit atomics (for __pipeline__): `__atomic_cas128__(ptr p, uint64 exp_lo, uint64 exp_hi, uint64 new_lo, uint64 new_hi) -> bool`; `__atomic_cas128_old__(p, exp_lo, exp_hi, new_lo, new_hi, ptr out) -> bool` (old 16 bytes stored at out: out[0]=lo, out[1]=hi); `__atomic_load128__(p, ptr out) -> void`; `__atomic_store128__(p, lo, hi) -> void`. x86-64 lock cmpxchg16b; p must be 16-byte aligned (misaligned = ud2 trap, exit 132 as SIGILL); memory must be writable. Carried through DCVBF as processor services (namespace 2 ordinals 3..6), docs/platform/dcvbf/26 row R8-VBF-13. Tests lang/atomic_128, atomic_128_misaligned.
+913e86be 2026-12-03 compl_stable = fixpoint build: const generics, trait objects, derive (recovery fix); lang 201/201 ssa 201 python layers green fuzz 500/0
+9be4578a 2026-12-03 compl_stable = fixpoint build: $states and block-layout state machines, decorator hooks, === / !== / <== / >==, ns/us/ms/s literals; seed tables enlarged (compiler had passed 1024 functions); lang 206/206 ssa 206 python layers green fuzz 500/0
+5b5afd07 2026-12-03 compl_stable = fixpoint: formatted strings; lang 207/207 ssa python green fuzz 500/0
+9eb3cb74 2026-12-03 compl_stable = fixpoint: slices; lang 209/209 ssa python green fuzz 500/0
+4f945a9b 2026-12-03 compl_stable = fixpoint: variadics; lang 210/210 ssa python green fuzz 500/0
+628dd65d 2026-12-03 compl_stable = fixpoint: generators; lang 211/211 ssa python green fuzz 500/0
+482c668a 2026-12-03 compl_stable = fixpoint: lifetimes, moves, escape checks; lang 219/219 ssa python green fuzz 500/0
+80f82544 2026-12-03 compl_stable = fixpoint: unsafe/extern/asm; lang 222/222 ssa python green fuzz 500/0
+92ce3d14 2026-12-03 compl_stable = fixpoint: atomic and vector types; lang 223/223 ssa python green fuzz 500/0
+6f4d2e23 2026-12-03 compl_stable = fixpoint: routines with suspension; lang 226/226 ssa python green fuzz 500/0
+eda5d016 2026-12-03 compl_stable = fixpoint: $select and channel operators; lang 227/227 ssa python green fuzz 500/0
+75de7526 2026-12-03 compl_stable = fixpoint: numeric and collection dtypes; lang 231/231 ssa python green fuzz 500/0
+ee88eed1 2026-12-03 compl_stable = fixpoint: bypass tags (refuse/report/check/permit checks), $std imports, widening; lang 234/234 ssa python green bypass 110/0 fuzz 500/0 (layers run one at a time)
