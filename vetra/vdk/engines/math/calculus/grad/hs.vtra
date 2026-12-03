@@ -3,7 +3,7 @@ $lang: 6;
 # hs
 # ============================================================================
 # Hashing and the two-table cuckoo probe used by every lookup (at most 2 probes, no scan).
-$import: ../../../../lookups/math/calculus/grad/ia;
+$import: ../../../../lookups/math/calculus/grad/access;
 
 $const: uint64 GH_BASIS <- 14695981039346656037;
 $const: uint64 GH_PRIME <- 1099511628211;
@@ -25,28 +25,28 @@ $fn: grad_h2(k: uint64, seed: uint64) -> uint64 { $ret (k >&s 32) ^ ((k >&s 17) 
 
 # expression-key table -> row gid (rule id, or 0x80000000 | expression id); 0 = absent
 $fn: grad_ek_find(k: uint64) -> uint32 {
-    $var: uint64 i1 <- k & EK_MASK;
-    $if (a_ekk1(i1) == k) { $ret a_ekr1(i1); }
-    $var: uint64 i2 <- grad_h2(k, EK_SEED) & EK_MASK;
-    $if (a_ekk2(i2) == k) { $ret a_ekr2(i2); }
+    $var: uint64 i1 <- k & GRAD_EK_MASK;
+    $if (grad_a_ekk1(i1) == k) { $ret grad_a_ekr1(i1); }
+    $var: uint64 i2 <- grad_h2(k, GRAD_EK_SEED) & GRAD_EK_MASK;
+    $if (grad_a_ekk2(i2) == k) { $ret grad_a_ekr2(i2); }
     $ret 0;
 }
 
 # head-name table -> head id (1..GRAD_HEAD_COUNT); 0 = absent
 $fn: grad_hk_find(k: uint64) -> uint32 {
-    $var: uint64 i1 <- k & HK_MASK;
-    $if (a_hkk1(i1) == k) { $ret a_hkr1(i1); }
-    $var: uint64 i2 <- grad_h2(k, HK_SEED) & HK_MASK;
-    $if (a_hkk2(i2) == k) { $ret a_hkr2(i2); }
+    $var: uint64 i1 <- k & GRAD_HK_MASK;
+    $if (grad_a_hkk1(i1) == k) { $ret grad_a_hkr1(i1); }
+    $var: uint64 i2 <- grad_h2(k, GRAD_HK_SEED) & GRAD_HK_MASK;
+    $if (grad_a_hkk2(i2) == k) { $ret grad_a_hkr2(i2); }
     $ret 0;
 }
 
 # canonical-name table -> canon group (1..GRAD_CANON_COUNT); 0 = absent
 $fn: grad_ck_find(k: uint64) -> uint32 {
-    $var: uint64 i1 <- k & CK_MASK;
-    $if (a_ckk1(i1) == k) { $ret a_ckr1(i1); }
-    $var: uint64 i2 <- grad_h2(k, CK_SEED) & CK_MASK;
-    $if (a_ckk2(i2) == k) { $ret a_ckr2(i2); }
+    $var: uint64 i1 <- k & GRAD_CK_MASK;
+    $if (grad_a_ckk1(i1) == k) { $ret grad_a_ckr1(i1); }
+    $var: uint64 i2 <- grad_h2(k, GRAD_CK_SEED) & GRAD_CK_MASK;
+    $if (grad_a_ckk2(i2) == k) { $ret grad_a_ckr2(i2); }
     $ret 0;
 }
 

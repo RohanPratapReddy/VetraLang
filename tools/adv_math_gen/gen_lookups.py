@@ -9,6 +9,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gen_adv_math as gam
+import lk_format as lk
 
 REPO_ROOT = gam.REPO_ROOT
 DOCS_ROOT = os.path.join(REPO_ROOT, "docs/adv-math-calc")
@@ -29,49 +30,55 @@ def fnv1a_64(s: str, seed: int = HASH_SEED) -> int:
     return h
 
 
-def parse_existing_ix1(ix1_path):
-    """Extract the 12 core arrays from existing ix1.vtra so row->fn IDs stay 100% in sync."""
-    txt = open(ix1_path).read()
-    num_arrays = {}
-    for name in ["A_rkk_0", "A_rfi_0", "A_rdi_0", "A_rpn_0", "A_rhd_0",
-                 "A_xkk_0", "A_xfi_0", "A_xdi_0", "A_xpn_0", "A_xhd_0"]:
-        m = re.search(rf"\$const:\s*\$arr\[[^\]]+\]\s*{name}\s*<-\s*\[(.*?)\];", txt, re.S)
-        assert m, f"Missing {name} in {ix1_path}"
-        num_arrays[name] = [int(x.strip()) for x in m.group(1).split(",") if x.strip()]
-    str_arrays = {}
-    for name in ["A_pnt_0", "A_hdt_0"]:
-        m = re.search(rf"\$const:\s*\$arr\[str,\s*\d+\]\s*{name}\s*<-\s*\[(.*?)\];", txt, re.S)
-        assert m, f"Missing {name} in {ix1_path}"
-        # Parse quoted strings respecting backslash escapes
-        raw = m.group(1)
-        vals = []
-        i = 0
-        while i < len(raw):
-            if raw[i] == '"':
-                i += 1
-                buf = []
-                while i < len(raw):
-                    ch = raw[i]
-                    if ch == "\\":
-                        nxt = raw[i + 1] if i + 1 < len(raw) else ""
-                        if nxt == "n": buf.append("\n")
-                        elif nxt == "r": buf.append("\r")
-                        elif nxt == "t": buf.append("\t")
-                        elif nxt == '"': buf.append('"')
-                        elif nxt == "\\": buf.append("\\")
-                        else: buf.append(nxt)
-                        i += 2
-                    elif ch == '"':
-                        i += 1
-                        break
-                    else:
-                        buf.append(ch)
-                        i += 1
-                vals.append("".join(buf))
-            else:
-                i += 1
-        str_arrays[name] = vals
-    return num_arrays, str_arrays
+ROW_NUMBERS = [("rkk", "uint8"), ("rfi", "uint32"), ("rdi", "uint32"), ("rpn", "uint32"), ("rhd", "uint32"),
+               ("rnx", "uint32"), ("xkk", "uint8"), ("xfi", "uint32"), ("xdi", "uint32"), ("xpn", "uint32"),
+               ("xhd", "uint32"), ("xnx", "uint32")]
+ROW_TEXTS = ["pnt", "hdt"]
+SYMBOL_NUMBERS = [("sykind", "uint8"), ("syar", "int32"), ("syline", "uint32"), ("unid", "uint32")]
+SYMBOL_TEXTS = ["synm", "sycn", "sysrc", "syown"]
+LINK_NUMBERS = [(n, "uint32") for n in ["rlooff", "rlosym", "rldoff", "rldsym", "xlooff", "xlosym", "xldoff", "xldsym",
+                                       "rrvoff", "rrvent", "xrvoff", "xrvent", "cnoff", "cnsym", "hdoff", "hdent"]]
+HASH_NUMBERS = [(t + part, "uint64" if part[1] == "k" else "uint32")
+                for t in ["e", "h", "c"] for part in ["kk1", "kr1", "kk2", "kr2"]]
+# files of earlier forms, removed once the present files are written
+OLD_FILES = re.compile(r"^(ix\d+|ia|sy_t)\.vtra$")
+
+
+def read_core(look_dir, slug):
+    """Every table already in a lookup package, joined over its numbered parts, keyed by short name."""
+    paths = [p for p in glob.glob(os.path.join(look_dir, "*.vtra"))
+             if OLD_FILES.match(os.path.basename(p)) or os.path.basename(p) in ("rows.vtra", "symbols.vtra", "links.vtra", "hashes.vtra")]
+    parts = {}
+    for name, values in lk.read_tables(paths).items():
+        if name.endswith("_text"):
+            base, index = name[len(slug) + 1:-5], 0
+        else:
+            base = re.sub(r"^(?:.*?_)?A_(?=[a-z])", "", name)
+            index = 0
+            numbered = re.match(r"^(.*)_(\d+)$", base)
+            if numbered:
+                base, index = numbered.group(1), int(numbered.group(2))
+        parts.setdefault(base, {})[index] = values
+    core = {}
+    for base, chunks in parts.items():
+        assert sorted(chunks) == list(range(len(chunks))), f"missing part of {base} in {look_dir}"
+        core[base] = [v for i in range(len(chunks)) for v in chunks[i]]
+    return core
+
+
+def read_constants(look_dir, upper):
+    """The scalar constants of the accessor file, keyed without the package prefix."""
+    found = {}
+    for base in ("ia.vtra", "access.vtra"):
+        path = os.path.join(look_dir, base)
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as handle:
+                for m in re.finditer(r"^\$const: uint(?:32|64) (\w+) <- (\d+);", handle.read(), re.M):
+                    name = m.group(1)
+                    if name.startswith(upper + "_"):
+                        name = name[len(upper) + 1:]
+                    found[name] = int(m.group(2))
+    return found
 
 
 def parse_bd_symbols(bd_path):
@@ -229,36 +236,90 @@ def build_double_hash(pairs, mask_min=16):
     return mask, k1, v1, k2, v2
 
 
-def fmt_arr(items, per_line=16):
-    lines = []
-    for i in range(0, len(items), per_line):
-        lines.append("    " + ", ".join(items[i:i + per_line]))
-    return ",\n".join(lines)
+def write_tables(look_dir, rel_dir, slug, upper, core):
+    """rows, symbols, links and hashes; returns the accessor source for every table written."""
+    accessors = []
+
+    def numbers(handle, table):
+        for name, kind in table:
+            values = core[name] or [0]
+            lk.write_numbers(handle, kind, f"{upper}_A_{name}", values, 8 if kind == "uint64" else 16)
+            accessors.append(lk.number_accessor(f"{slug}_a_{name}", kind, f"{upper}_A_{name}", len(values),
+                                                "-1" if name == "syar" else "0"))
+
+    def texts(handle, names):
+        for name in names:
+            values = core[name] or [""]
+            lk.write_text_table(handle, f"{slug}_{name}_text", values)
+            accessors.append(lk.text_accessor(f"{slug}_a_{name}", f"{slug}_{name}_text", len(values)))
+
+    for title, number_table, text_names in [("rows", ROW_NUMBERS, ROW_TEXTS), ("symbols", SYMBOL_NUMBERS, SYMBOL_TEXTS),
+                                            ("links", LINK_NUMBERS, []), ("hashes", HASH_NUMBERS, [])]:
+        def body(handle, number_table=number_table, text_names=text_names):
+            numbers(handle, number_table)
+            texts(handle, text_names)
+        lk.write_file(os.path.join(look_dir, title + ".vtra"), f"{title} ({rel_dir})", body)
+    return accessors
 
 
-def write_num_arr(f, ty, name, vals, per_line=16):
-    if not vals:
-        vals = [0]
-    f.write(f"$const: $arr[{ty}, {len(vals)}] {name} <- [\n")
-    f.write(fmt_arr([str(v) for v in vals], per_line))
-    f.write("\n];\n\n")
+def remove_old_files(look_dir):
+    for name in sorted(os.listdir(look_dir)):
+        if OLD_FILES.match(name):
+            os.remove(os.path.join(look_dir, name))
 
 
-def write_str_arr(f, name, vals):
-    if not vals:
-        vals = [""]
-    f.write(f"$const: $arr[str, {len(vals)}] {name} <- [\n")
-    f.write(fmt_arr([f'"{gam.escape_vtra_str(v)}"' for v in vals], 4))
-    f.write("\n];\n\n")
+def write_kinds(look_dir, rel_dir, pascal, with_tree):
+    def body(handle):
+        handle.write(f"""# symbol kinds of the sykind table: operator, builtin, implemented, planned, draft, missing
+$enum: {pascal}SymKind : uint8 {{
+    Operator <- 0,
+    Builtin <- 1,
+    Impl <- 2,
+    Planned <- 3,
+    Draft <- 4,
+    Missing <- 5
+}}
+""")
+        if with_tree:
+            handle.write(f"""
+$enum: {pascal}TreeKind : uint8 {{
+    Root <- 0,
+    Part <- 1,
+    Chapter <- 2,
+    Group <- 3
+}}
+""")
+    lk.write_file(os.path.join(look_dir, "kinds.vtra"), f"kinds ({rel_dir})", body)
+
+
+def generate_grad_package():
+    """The derivative catalog lookups have no generator for their contents: the tables themselves are the source."""
+    rel_dir, slug, pascal, upper = "calculus/grad", "grad", "Grad", "GRAD"
+    look_dir = os.path.join(LOOKUPS_MATH_ROOT, rel_dir)
+    core = read_core(look_dir, slug)
+    constants = read_constants(look_dir, upper)
+    write_kinds(look_dir, rel_dir, pascal, False)
+    accessors = write_tables(look_dir, rel_dir, slug, upper, core)
+
+    def body(handle):
+        handle.write("".join(accessors))
+        handle.write("\n")
+        for name in sorted(constants):
+            kind = "uint64" if name.endswith(("_MASK", "_SEED")) else "uint32"
+            handle.write(f"$const: {kind} {upper}_{name} <- {constants[name]};\n")
+    lk.write_file(os.path.join(look_dir, "access.vtra"), f"access ({rel_dir})", body,
+                  ["./rows", "./symbols", "./links", "./hashes"])
+    lk.write_file(os.path.join(look_dir, "vpi.vtra"), f"vpi ({rel_dir}): derivative catalog tables and their accessors",
+                  lambda handle: None, ["./kinds", "./access"])
+    remove_old_files(look_dir)
 
 
 def generate_lookup_package(rel_dir, xlsx_path):
     slug, pascal, upper = gam.make_pkg_names(gam.SLUG_MAP[rel_dir])
     look_dir = os.path.join(LOOKUPS_MATH_ROOT, rel_dir)
     bd_path = os.path.join(VLIB_MATH_ROOT, rel_dir, "bd.vtra")
-    ix1_path = os.path.join(look_dir, "ix1.vtra")
 
-    num_arrs, str_arrs = parse_existing_ix1(ix1_path)
+    core = read_core(look_dir, slug)
     impl_syms, ext_syms = parse_bd_symbols(bd_path)
     rules_rows, expr_rows = gam.read_xlsx(xlsx_path)
 
@@ -370,11 +431,11 @@ def generate_lookup_package(rel_dir, xlsx_path):
     cnoff, cnsym = build_csr_reverse({i: v for i, v in enumerate(canon_syms)}, len(canon_syms))
 
     # Head -> rows CSR
-    n_heads = len(str_arrs["A_hdt_0"])
+    n_heads = len(core["hdt"])
     head_to_rows = {}
-    for i, h in enumerate(num_arrs["A_rhd_0"][1:], 1):
+    for i, h in enumerate(core["rhd"][1:], 1):
         head_to_rows.setdefault(h, []).append(i)
-    for i, h in enumerate(num_arrs["A_xhd_0"][1:], 1):
+    for i, h in enumerate(core["xhd"][1:], 1):
         head_to_rows.setdefault(h, []).append(0x80000000 | i)
     hdoff, hdent = build_csr_reverse(head_to_rows, n_heads)
 
@@ -390,7 +451,7 @@ def generate_lookup_package(rel_dir, xlsx_path):
             expr_pairs.append((fnv1a_64(norm), 0x80000000 | i))
     ek_mask, ekk1, ekr1, ekk2, ekr2 = build_double_hash(expr_pairs)
 
-    head_pairs = [(fnv1a_64(h), idx) for idx, h in enumerate(str_arrs["A_hdt_0"]) if idx > 0 and h]
+    head_pairs = [(fnv1a_64(h), idx) for idx, h in enumerate(core["hdt"]) if idx > 0 and h]
     hk_mask, hkk1, hkr1, hkk2, hkr2 = build_double_hash(head_pairs)
 
     canon_pairs = [(fnv1a_64(c), cid) for c, cid in canon_map.items() if cid > 0 and c]
@@ -411,194 +472,35 @@ def generate_lookup_package(rel_dir, xlsx_path):
     doc_grp = [d[2] for d in doc_extras]
     doc_line = [d[3] for d in doc_extras]
 
-    # 1. sy_t.vtra
-    with open(os.path.join(look_dir, "sy_t.vtra"), "w") as f:
-        f.write(f"""$lang: 6;
-# ============================================================================
-# sy_t ({rel_dir})
-# ============================================================================
-$enum: {pascal}SymKind : uint8 {{
-    Operator <- 0,
-    Builtin <- 1,
-    Impl <- 2,
-    Planned <- 3,
-    Draft <- 4,
-    Missing <- 5
-}}
+    core.update(rnx=rnx, xnx=xnx, sykind=sykind, syar=syar, syline=syline, synm=synm, sycn=sycn, sysrc=sysrc, syown=syown,
+                unid=unid, rlooff=rlooff, rlosym=rlosym, rldoff=rldoff, rldsym=rldsym, xlooff=xlooff, xlosym=xlosym,
+                xldoff=xldoff, xldsym=xldsym, rrvoff=rrvoff, rrvent=rrvent, xrvoff=xrvoff, xrvent=xrvent, cnoff=cnoff,
+                cnsym=cnsym, hdoff=hdoff, hdent=hdent, ekk1=ekk1, ekr1=ekr1, ekk2=ekk2, ekr2=ekr2, hkk1=hkk1, hkr1=hkr1,
+                hkk2=hkk2, hkr2=hkr2, ckk1=ckk1, ckr1=ckr1, ckk2=ckk2, ckr2=ckr2)
+    write_kinds(look_dir, rel_dir, pascal, True)
+    accessors = write_tables(look_dir, rel_dir, slug, upper, core)
 
-$enum: {pascal}TreeKind : uint8 {{
-    Root <- 0,
-    Part <- 1,
-    Chapter <- 2,
-    Group <- 3
-}}
+    tree_numbers = [("tn_parent", "uint32", tn_parent), ("tn_kind", "uint8", tn_kind), ("tn_lo", "uint32", tn_lo),
+                    ("tn_hi", "uint32", tn_hi), ("doc_grp", "uint32", doc_grp), ("doc_line", "uint32", doc_line)]
+    tree_texts = [("tn_name", tn_name), ("doc_title", doc_title), ("doc_body", doc_body)]
 
-$export: $all;
-""")
+    def tree_body(handle):
+        for name, kind, values in tree_numbers:
+            values = values or [0]
+            lk.write_numbers(handle, kind, f"{upper}_A_{name}", values)
+            accessors.append(lk.number_accessor(f"{slug}_a_{name}", kind, f"{upper}_A_{name}", len(values)))
+        for name, values in tree_texts:
+            values = values or [""]
+            lk.write_text_table(handle, f"{slug}_{name}_text", values)
+            accessors.append(lk.text_accessor(f"{slug}_a_{name}", f"{slug}_{name}_text", len(values)))
+    lk.write_file(os.path.join(look_dir, "tree.vtra"), f"tree ({rel_dir})", tree_body)
 
-    # 2. ix1.vtra
-    with open(os.path.join(look_dir, "ix1.vtra"), "w") as f:
-        f.write(f"$lang: 6;\n# ix1 ({rel_dir})\n")
-        write_num_arr(f, "uint8", "A_rkk_0", num_arrs["A_rkk_0"])
-        write_num_arr(f, "uint32", "A_rfi_0", num_arrs["A_rfi_0"])
-        write_num_arr(f, "uint32", "A_rdi_0", num_arrs["A_rdi_0"])
-        write_num_arr(f, "uint32", "A_rpn_0", num_arrs["A_rpn_0"])
-        write_num_arr(f, "uint32", "A_rhd_0", num_arrs["A_rhd_0"])
-        write_num_arr(f, "uint32", "A_rnx_0", rnx)
-        write_num_arr(f, "uint8", "A_xkk_0", num_arrs["A_xkk_0"])
-        write_num_arr(f, "uint32", "A_xfi_0", num_arrs["A_xfi_0"])
-        write_num_arr(f, "uint32", "A_xdi_0", num_arrs["A_xdi_0"])
-        write_num_arr(f, "uint32", "A_xpn_0", num_arrs["A_xpn_0"])
-        write_num_arr(f, "uint32", "A_xhd_0", num_arrs["A_xhd_0"])
-        write_num_arr(f, "uint32", "A_xnx_0", xnx)
-        write_str_arr(f, "A_pnt_0", str_arrs["A_pnt_0"])
-        write_str_arr(f, "A_hdt_0", str_arrs["A_hdt_0"])
-        f.write("$export: $all;\n")
-
-    # 3. ix2.vtra
-    with open(os.path.join(look_dir, "ix2.vtra"), "w") as f:
-        f.write(f"$lang: 6;\n# ix2 ({rel_dir})\n")
-        write_num_arr(f, "uint8", "A_sykind_0", sykind)
-        write_num_arr(f, "int32", "A_syar_0", syar)
-        write_num_arr(f, "uint32", "A_syline_0", syline)
-        write_str_arr(f, "A_synm_0", synm)
-        write_str_arr(f, "A_sycn_0", sycn)
-        write_str_arr(f, "A_sysrc_0", sysrc)
-        write_str_arr(f, "A_syown_0", syown)
-        write_num_arr(f, "uint32", "A_unid_0", unid)
-        write_num_arr(f, "uint32", "A_rlooff_0", rlooff)
-        write_num_arr(f, "uint32", "A_rlosym_0", rlosym)
-        write_num_arr(f, "uint32", "A_rldoff_0", rldoff)
-        write_num_arr(f, "uint32", "A_rldsym_0", rldsym)
-        write_num_arr(f, "uint32", "A_xlooff_0", xlooff)
-        write_num_arr(f, "uint32", "A_xlosym_0", xlosym)
-        write_num_arr(f, "uint32", "A_xldoff_0", xldoff)
-        write_num_arr(f, "uint32", "A_xldsym_0", xldsym)
-        write_num_arr(f, "uint32", "A_rrvoff_0", rrvoff)
-        write_num_arr(f, "uint32", "A_rrvent_0", rrvent)
-        write_num_arr(f, "uint32", "A_xrvoff_0", xrvoff)
-        write_num_arr(f, "uint32", "A_xrvent_0", xrvent)
-        write_num_arr(f, "uint32", "A_cnoff_0", cnoff)
-        write_num_arr(f, "uint32", "A_cnsym_0", cnsym)
-        write_num_arr(f, "uint32", "A_hdoff_0", hdoff)
-        write_num_arr(f, "uint32", "A_hdent_0", hdent)
-        f.write("$export: $all;\n")
-
-    # 4. ix3.vtra
-    with open(os.path.join(look_dir, "ix3.vtra"), "w") as f:
-        f.write(f"$lang: 6;\n# ix3 ({rel_dir})\n")
-        write_num_arr(f, "uint64", "A_ekk1_0", ekk1, 8)
-        write_num_arr(f, "uint32", "A_ekr1_0", ekr1, 16)
-        write_num_arr(f, "uint64", "A_ekk2_0", ekk2, 8)
-        write_num_arr(f, "uint32", "A_ekr2_0", ekr2, 16)
-        write_num_arr(f, "uint64", "A_hkk1_0", hkk1, 8)
-        write_num_arr(f, "uint32", "A_hkr1_0", hkr1, 16)
-        write_num_arr(f, "uint64", "A_hkk2_0", hkk2, 8)
-        write_num_arr(f, "uint32", "A_hkr2_0", hkr2, 16)
-        write_num_arr(f, "uint64", "A_ckk1_0", ckk1, 8)
-        write_num_arr(f, "uint32", "A_ckr1_0", ckr1, 16)
-        write_num_arr(f, "uint64", "A_ckk2_0", ckk2, 8)
-        write_num_arr(f, "uint32", "A_ckr2_0", ckr2, 16)
-        f.write("$export: $all;\n")
-
-    # 5. tree.vtra
-    with open(os.path.join(look_dir, "tree.vtra"), "w") as f:
-        f.write(f"$lang: 6;\n# tree ({rel_dir})\n")
-        write_num_arr(f, "uint32", "A_tn_parent_0", tn_parent)
-        write_num_arr(f, "uint8", "A_tn_kind_0", tn_kind)
-        write_num_arr(f, "uint32", "A_tn_lo_0", tn_lo)
-        write_num_arr(f, "uint32", "A_tn_hi_0", tn_hi)
-        write_str_arr(f, "A_tn_name_0", tn_name)
-        write_str_arr(f, "A_doc_title_0", doc_title)
-        write_str_arr(f, "A_doc_body_0", doc_body)
-        write_num_arr(f, "uint32", "A_doc_grp_0", doc_grp)
-        write_num_arr(f, "uint32", "A_doc_line_0", doc_line)
-        f.write("$export: $all;\n")
-
-    # 6. ia.vtra
-    def acc(name, ty, arr_name, length, default="0"):
-        return f"$fn: {name}(i: uint64) -> {ty} {{ $if (i < {length}) {{ $ret {arr_name}[i]; }} $ret {default}; }}\n"
-
-    with open(os.path.join(look_dir, "ia.vtra"), "w") as f:
-        f.write(f"""$lang: 6;
-# ia ({rel_dir})
-$import: ./ix1;
-$import: ./ix2;
-$import: ./ix3;
-$import: ./tree;
-
-""")
-        f.write(acc("a_rkk", "uint8", "A_rkk_0", len(num_arrs["A_rkk_0"])))
-        f.write(acc("a_rfi", "uint32", "A_rfi_0", len(num_arrs["A_rfi_0"])))
-        f.write(acc("a_rdi", "uint32", "A_rdi_0", len(num_arrs["A_rdi_0"])))
-        f.write(acc("a_rpn", "uint32", "A_rpn_0", len(num_arrs["A_rpn_0"])))
-        f.write(acc("a_rhd", "uint32", "A_rhd_0", len(num_arrs["A_rhd_0"])))
-        f.write(acc("a_rnx", "uint32", "A_rnx_0", len(rnx)))
-        f.write(acc("a_xkk", "uint8", "A_xkk_0", len(num_arrs["A_xkk_0"])))
-        f.write(acc("a_xfi", "uint32", "A_xfi_0", len(num_arrs["A_xfi_0"])))
-        f.write(acc("a_xdi", "uint32", "A_xdi_0", len(num_arrs["A_xdi_0"])))
-        f.write(acc("a_xpn", "uint32", "A_xpn_0", len(num_arrs["A_xpn_0"])))
-        f.write(acc("a_xhd", "uint32", "A_xhd_0", len(num_arrs["A_xhd_0"])))
-        f.write(acc("a_xnx", "uint32", "A_xnx_0", len(xnx)))
-        f.write(acc("a_pnt", "str", "A_pnt_0", len(str_arrs["A_pnt_0"]), '""'))
-        f.write(acc("a_hdt", "str", "A_hdt_0", len(str_arrs["A_hdt_0"]), '""'))
-
-        f.write(acc("a_sykind", "uint8", "A_sykind_0", len(sykind)))
-        f.write(acc("a_syar", "int32", "A_syar_0", len(syar), "-1"))
-        f.write(acc("a_syline", "uint32", "A_syline_0", len(syline)))
-        f.write(acc("a_synm", "str", "A_synm_0", len(synm), '""'))
-        f.write(acc("a_sycn", "str", "A_sycn_0", len(sycn), '""'))
-        f.write(acc("a_sysrc", "str", "A_sysrc_0", len(sysrc), '""'))
-        f.write(acc("a_syown", "str", "A_syown_0", len(syown), '""'))
-        f.write(acc("a_unid", "uint32", "A_unid_0", len(unid)))
-
-        f.write(acc("a_rlooff", "uint32", "A_rlooff_0", len(rlooff)))
-        f.write(acc("a_rlosym", "uint32", "A_rlosym_0", max(1, len(rlosym))))
-        f.write(acc("a_rldoff", "uint32", "A_rldoff_0", len(rldoff)))
-        f.write(acc("a_rldsym", "uint32", "A_rldsym_0", max(1, len(rldsym))))
-        f.write(acc("a_xlooff", "uint32", "A_xlooff_0", len(xlooff)))
-        f.write(acc("a_xlosym", "uint32", "A_xlosym_0", max(1, len(xlosym))))
-        f.write(acc("a_xldoff", "uint32", "A_xldoff_0", len(xldoff)))
-        f.write(acc("a_xldsym", "uint32", "A_xldsym_0", max(1, len(xldsym))))
-        f.write(acc("a_rrvoff", "uint32", "A_rrvoff_0", len(rrvoff)))
-        f.write(acc("a_rrvent", "uint32", "A_rrvent_0", max(1, len(rrvent))))
-        f.write(acc("a_xrvoff", "uint32", "A_xrvoff_0", len(xrvoff)))
-        f.write(acc("a_xrvent", "uint32", "A_xrvent_0", max(1, len(xrvent))))
-        f.write(acc("a_cnoff", "uint32", "A_cnoff_0", len(cnoff)))
-        f.write(acc("a_cnsym", "uint32", "A_cnsym_0", max(1, len(cnsym))))
-        f.write(acc("a_hdoff", "uint32", "A_hdoff_0", len(hdoff)))
-        f.write(acc("a_hdent", "uint32", "A_hdent_0", max(1, len(hdent))))
-
-        f.write(acc("a_ekk1", "uint64", "A_ekk1_0", len(ekk1)))
-        f.write(acc("a_ekr1", "uint32", "A_ekr1_0", len(ekr1)))
-        f.write(acc("a_ekk2", "uint64", "A_ekk2_0", len(ekk2)))
-        f.write(acc("a_ekr2", "uint32", "A_ekr2_0", len(ekr2)))
-        f.write(acc("a_hkk1", "uint64", "A_hkk1_0", len(hkk1)))
-        f.write(acc("a_hkr1", "uint32", "A_hkr1_0", len(hkr1)))
-        f.write(acc("a_hkk2", "uint64", "A_hkk2_0", len(hkk2)))
-        f.write(acc("a_hkr2", "uint32", "A_hkr2_0", len(hkr2)))
-        f.write(acc("a_ckk1", "uint64", "A_ckk1_0", len(ckk1)))
-        f.write(acc("a_ckr1", "uint32", "A_ckr1_0", len(ckr1)))
-        f.write(acc("a_ckk2", "uint64", "A_ckk2_0", len(ckk2)))
-        f.write(acc("a_ckr2", "uint32", "A_ckr2_0", len(ckr2)))
-
-        f.write(acc("a_tn_parent", "uint32", "A_tn_parent_0", len(tn_parent)))
-        f.write(acc("a_tn_kind", "uint8", "A_tn_kind_0", len(tn_kind)))
-        f.write(acc("a_tn_lo", "uint32", "A_tn_lo_0", len(tn_lo)))
-        f.write(acc("a_tn_hi", "uint32", "A_tn_hi_0", len(tn_hi)))
-        f.write(acc("a_tn_name", "str", "A_tn_name_0", len(tn_name), '""'))
-        f.write(acc("a_doc_title", "str", "A_doc_title_0", max(1, len(doc_title)), '""'))
-        f.write(acc("a_doc_body", "str", "A_doc_body_0", max(1, len(doc_body)), '""'))
-        f.write(acc("a_doc_grp", "uint32", "A_doc_grp_0", max(1, len(doc_grp))))
-        f.write(acc("a_doc_line", "uint32", "A_doc_line_0", max(1, len(doc_line))))
-
-        f.write(f"""
-$const: uint64 EK_MASK <- {ek_mask};
-$const: uint64 EK_SEED <- {HASH_SEED};
-$const: uint64 HK_MASK <- {hk_mask};
-$const: uint64 HK_SEED <- {HASH_SEED};
-$const: uint64 CK_MASK <- {ck_mask};
-$const: uint64 CK_SEED <- {HASH_SEED};
+    def access_body(handle):
+        handle.write("".join(accessors))
+        handle.write(f"""
+$const: uint64 {upper}_EK_MASK <- {ek_mask};
+$const: uint64 {upper}_HK_MASK <- {hk_mask};
+$const: uint64 {upper}_CK_MASK <- {ck_mask};
 
 $const: uint32 {upper}_SYM_COUNT <- {max(0, nsym - 1)};
 $const: uint32 {upper}_RULE_ROWS <- {len(rules_rows)};
@@ -608,101 +510,45 @@ $const: uint32 {upper}_CANON_COUNT <- {max(0, len(canon_syms) - 1)};
 $const: uint32 {upper}_UNRESOLVED_COUNT <- {unresolved_cnt};
 $const: uint32 {upper}_TREE_NODES <- {len(tree_nodes)};
 $const: uint32 {upper}_DOC_EXTRA_COUNT <- {len(doc_extras)};
-
-$export: $all;
 """)
+    lk.write_file(os.path.join(look_dir, "access.vtra"), f"access ({rel_dir})", access_body,
+                  ["./rows", "./symbols", "./links", "./hashes", "./tree"])
 
-    # 7. query.vtra
-    with open(os.path.join(look_dir, "query.vtra"), "w") as f:
-        f.write(f"""$lang: 6;
-# query ({rel_dir})
-$import: ./ia;
+    up = "../" * len(rel_dir.split("/"))
 
-$fn: lk_hash64(s: str, seed: uint64) -> uint64 {{
-    $var: uint64 h <- 14695981039346656037 ^ seed;
-    $var: uint64 i <- 0;
-    $while (i < s.length) {{
-        h <- (h ^ (s.byte_at(i) as uint64)) * 1099511628211;
-        i <- i + 1;
-    }}
-    $ret h;
-}}
-
-$fn: lk_find_expr(norm_expr: str) -> uint32 {{
-    $var: uint64 h <- lk_hash64(norm_expr, EK_SEED);
-    $var: uint64 slot <- h & EK_MASK;
+    def query_body(handle):
+        for table, mask, kind in [("expr", "EK", "e"), ("head", "HK", "h"), ("canon", "CK", "c")]:
+            handle.write(f"""# the value stored for a key hashed with LK_SEED, 0 when absent
+$fn: {slug}_lk_find_{table}(h: uint64) -> uint32 {{
+    $var: uint64 slot <- h & {upper}_{mask}_MASK;
     $var: uint64 step <- 0;
-    $while (step <= EK_MASK) {{
-        $var: uint32 v1 <- a_ekr1(slot);
+    $while (step <= {upper}_{mask}_MASK) {{
+        $var: uint32 v1 <- {slug}_a_{kind}kr1(slot);
         $if (v1 == 0) {{ $ret 0; }}
-        $if (a_ekk1(slot) == h) {{ $ret v1; }}
-        $var: uint32 v2 <- a_ekr2(slot);
+        $if ({slug}_a_{kind}kk1(slot) == h) {{ $ret v1; }}
+        $var: uint32 v2 <- {slug}_a_{kind}kr2(slot);
         $if (v2 == 0) {{ $ret 0; }}
-        $if (a_ekk2(slot) == h) {{ $ret v2; }}
-        slot <- (slot + 1) & EK_MASK;
+        $if ({slug}_a_{kind}kk2(slot) == h) {{ $ret v2; }}
+        slot <- (slot + 1) & {upper}_{mask}_MASK;
         step <- step + 1;
     }}
     $ret 0;
 }}
 
-$fn: lk_find_head(head: str) -> uint32 {{
-    $var: uint64 h <- lk_hash64(head, HK_SEED);
-    $var: uint64 slot <- h & HK_MASK;
-    $var: uint64 step <- 0;
-    $while (step <= HK_MASK) {{
-        $var: uint32 v1 <- a_hkr1(slot);
-        $if (v1 == 0) {{ $ret 0; }}
-        $if (a_hkk1(slot) == h) {{ $ret v1; }}
-        $var: uint32 v2 <- a_hkr2(slot);
-        $if (v2 == 0) {{ $ret 0; }}
-        $if (a_hkk2(slot) == h) {{ $ret v2; }}
-        slot <- (slot + 1) & HK_MASK;
-        step <- step + 1;
-    }}
-    $ret 0;
+$fn: {slug}_lk_find_{table}_text(data: ptr, length: uint64) -> uint32 {{
+    $ret {slug}_lk_find_{table}(lk_hash_bytes(data, length, LK_SEED));
 }}
 
-$fn: lk_find_canon(canon: str) -> uint32 {{
-    $var: uint64 h <- lk_hash64(canon, CK_SEED);
-    $var: uint64 slot <- h & CK_MASK;
-    $var: uint64 step <- 0;
-    $while (step <= CK_MASK) {{
-        $var: uint32 v1 <- a_ckr1(slot);
-        $if (v1 == 0) {{ $ret 0; }}
-        $if (a_ckk1(slot) == h) {{ $ret v1; }}
-        $var: uint32 v2 <- a_ckr2(slot);
-        $if (v2 == 0) {{ $ret 0; }}
-        $if (a_ckk2(slot) == h) {{ $ret v2; }}
-        slot <- (slot + 1) & CK_MASK;
-        step <- step + 1;
-    }}
-    $ret 0;
-}}
-
-$fn: lk_sym_rules_lo(sym_id: uint64) -> uint32 {{ $ret a_rrvoff(sym_id); }}
-$fn: lk_sym_rules_hi(sym_id: uint64) -> uint32 {{ $ret a_rrvoff(sym_id + 1); }}
-$fn: lk_sym_exprs_lo(sym_id: uint64) -> uint32 {{ $ret a_xrvoff(sym_id); }}
-$fn: lk_sym_exprs_hi(sym_id: uint64) -> uint32 {{ $ret a_xrvoff(sym_id + 1); }}
-$fn: lk_head_rows_lo(head_id: uint64) -> uint32 {{ $ret a_hdoff(head_id); }}
-$fn: lk_head_rows_hi(head_id: uint64) -> uint32 {{ $ret a_hdoff(head_id + 1); }}
-$fn: lk_tree_lo(node_id: uint64) -> uint32 {{ $ret a_tn_lo(node_id); }}
-$fn: lk_tree_hi(node_id: uint64) -> uint32 {{ $ret a_tn_hi(node_id); }}
-
-$export: $all;
 """)
+        for name, source in [("sym_rules", "rrvoff"), ("sym_exprs", "xrvoff"), ("head_rows", "hdoff")]:
+            handle.write(f"$fn: {slug}_lk_{name}_lo(id: uint64) -> uint32 {{ $ret {slug}_a_{source}(id); }}\n")
+            handle.write(f"$fn: {slug}_lk_{name}_hi(id: uint64) -> uint32 {{ $ret {slug}_a_{source}(id + 1); }}\n")
+        for end in ("lo", "hi"):
+            handle.write(f"$fn: {slug}_lk_tree_{end}(node: uint64) -> uint32 {{ $ret {slug}_a_tn_{end}(node); }}\n")
+    lk.write_file(os.path.join(look_dir, "query.vtra"), f"query ({rel_dir})", query_body, ["./access", up + "hash"])
 
-    # 8. vpi.vtra
-    with open(os.path.join(look_dir, "vpi.vtra"), "w") as f:
-        f.write(f"""$lang: 6;
-# vpi ({rel_dir})
-$import: ./sy_t::{{ {pascal}SymKind, {pascal}TreeKind }};
-$import: ./ia;
-$import: ./query;
-
-$const: str {upper}_LOOKUPS_NAME <- "std_math_{slug}_lookups";
-
-$export: $all;
-""")
+    lk.write_file(os.path.join(look_dir, "vpi.vtra"), f"vpi ({rel_dir})", lambda handle: None, ["./kinds", "./access", "./query"])
+    remove_old_files(look_dir)
 
     return {
         "rel_dir": rel_dir,
@@ -719,27 +565,21 @@ $export: $all;
 
 
 def write_registries(all_stats):
-    # 1. discrete/vpi.vtra
-    disc_stats = [s for s in all_stats if s["rel_dir"].startswith("discrete/")]
-    with open(os.path.join(LOOKUPS_MATH_ROOT, "discrete/vpi.vtra"), "w") as f:
-        f.write("$lang: 6;\n# Discrete math lookups registry (DISCRETE-INDEX.md)\n")
-        f.write(f"$const: uint32 DISCRETE_PKG_COUNT <- {len(disc_stats)};\n")
-        write_str_arr(f, "A_discrete_pkgs", [s["rel_dir"] for s in disc_stats])
-        write_str_arr(f, "A_discrete_slugs", [s["slug"] for s in disc_stats])
-        f.write("$export: $all;\n")
+    def registry(path, title, prefix, upper, stats, numbers):
+        def body(handle):
+            handle.write(f"$const: uint32 {upper}_PKG_COUNT <- {len(stats)};\n\n")
+            for name, key in [("pkg", "rel_dir"), ("slug", "slug")]:
+                lk.write_text_table(handle, f"{prefix}_{name}_text", [s[key] for s in stats])
+                handle.write(lk.text_accessor(f"{prefix}_{name}", f"{prefix}_{name}_text", len(stats)))
+                handle.write("\n")
+            for name in numbers:
+                lk.write_numbers(handle, "uint32", f"A_{prefix}_{name}", [s[name] for s in stats])
+        lk.write_file(path, title, body)
 
-    # 2. lookups/math/vpi.vtra
-    with open(os.path.join(LOOKUPS_MATH_ROOT, "vpi.vtra"), "w") as f:
-        f.write("$lang: 6;\n# Top-level adv-math lookups registry\n")
-        f.write(f"$const: uint32 ADV_MATH_PKG_COUNT <- {len(all_stats)};\n")
-        write_str_arr(f, "A_adv_math_pkgs", [s["rel_dir"] for s in all_stats])
-        write_str_arr(f, "A_adv_math_slugs", [s["slug"] for s in all_stats])
-        write_num_arr(f, "uint32", "A_adv_math_rules", [s["rules"] for s in all_stats])
-        write_num_arr(f, "uint32", "A_adv_math_exprs", [s["exprs"] for s in all_stats])
-        write_num_arr(f, "uint32", "A_adv_math_syms", [s["syms"] for s in all_stats])
-        write_num_arr(f, "uint32", "A_adv_math_tree_nodes", [s["tree_nodes"] for s in all_stats])
-        write_num_arr(f, "uint32", "A_adv_math_doc_extras", [s["doc_extras"] for s in all_stats])
-        f.write("$export: $all;\n")
+    registry(os.path.join(LOOKUPS_MATH_ROOT, "discrete/vpi.vtra"), "Discrete math lookups registry", "discrete", "DISCRETE",
+             [s for s in all_stats if s["rel_dir"].startswith("discrete/")], [])
+    registry(os.path.join(LOOKUPS_MATH_ROOT, "vpi.vtra"), "Top-level adv-math lookups registry", "adv_math", "ADV_MATH",
+             all_stats, ["rules", "exprs", "syms", "tree_nodes", "doc_extras"])
 
 
 def main():
@@ -763,6 +603,10 @@ def main():
         if args.domain and rel_dir.split("/")[0] != args.domain:
             continue
         selected.append((rel_dir, p))
+
+    lk.write_hash_module(LOOKUPS_MATH_ROOT)
+    if (not args.only or "calculus/grad" in args.only) and (not args.domain or args.domain == "calculus"):
+        generate_grad_package()
 
     stats = []
     for rel_dir, p in selected:

@@ -19,15 +19,15 @@ $impl: RecgfEngine {
     }
 
     $mtd: lookup_row(expr: str) -> uint32 {
-        $ret lk_find_expr(eng_norm_expr(expr));
+        $ret recgf_lk_find_expr(eng_hash64(eng_norm_expr(expr), LK_SEED));
     }
 
     $mtd: search_head(head: str) -> uint32 {
-        $ret lk_find_head(head);
+        $ret recgf_lk_find_head(eng_hash64(head, LK_SEED));
     }
 
     $mtd: search_symbol(canon: str) -> uint32 {
-        $ret lk_find_canon(canon);
+        $ret recgf_lk_find_canon(eng_hash64(canon, LK_SEED));
     }
 
     $mtd: eval_rule(row_id: uint32, x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {
@@ -35,8 +35,8 @@ $impl: RecgfEngine {
         pl.row_id <- row_id;
         pl.is_expr_sheet <- false;
         $var: uint64 rid <- row_id as uint64;
-        $var: uint8 kk <- a_rkk(rid);
-        $var: uint32 di <- a_rdi(rid);
+        $var: uint8 kk <- recgf_a_rkk(rid);
+        $var: uint32 di <- recgf_a_rdi(rid);
         pl.fn_idx <- di;
         $if ((kk & 16) == 0) {
             $var: $fn(float64, &$list[float64], &$list[$fn(float64) -> float64]) -> float64 f <- recgf_fn_r(di as uint64);
@@ -70,8 +70,8 @@ $impl: RecgfEngine {
         pl.row_id <- row_id;
         pl.is_expr_sheet <- true;
         $var: uint64 rid <- row_id as uint64;
-        $var: uint8 kk <- a_xkk(rid);
-        $var: uint32 di <- a_xdi(rid);
+        $var: uint8 kk <- recgf_a_xkk(rid);
+        $var: uint32 di <- recgf_a_xdi(rid);
         pl.fn_idx <- di;
         $if ((kk & 16) == 0) {
             $var: $fn(float64, &$list[float64], &$list[$fn(float64) -> float64]) -> float64 f <- recgf_fn_x(di as uint64);
@@ -102,7 +102,7 @@ $impl: RecgfEngine {
 
     $mtd: solve(req: EngineRequest, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {
         $var: str norm <- eng_norm_expr(req.norm_expr);
-        $var: uint64 h <- eng_hash64(norm, EK_SEED);
+        $var: uint64 h <- eng_hash64(norm, LK_SEED);
         $var: uint64 sig <- eng_request_sig(req, p);
         # callable arguments cannot be part of a key, so such requests are never memoised
         $var: bool keyed <- fs.len() == 0;
@@ -114,7 +114,7 @@ $impl: RecgfEngine {
                 Option[MemoEntry]::None => {},
             }
         }
-        $var: uint32 encoded <- lk_find_expr(norm);
+        $var: uint32 encoded <- recgf_lk_find_expr(eng_hash64(norm, LK_SEED));
         $if (encoded == 0) {
             $ret plan_empty(EngineDomain::Discrete);
         }

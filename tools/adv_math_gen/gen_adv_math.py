@@ -9,6 +9,9 @@ import sys
 import zipfile
 import xml.etree.ElementTree as ET
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lk_format as lk
+
 REPO_ROOT = "/root/projects/Vetra"
 ADV_MATH_ROOT = os.path.join(REPO_ROOT, ".dmp/.adv-math")
 VLIB_MATH_ROOT = os.path.join(REPO_ROOT, "vetra/vdk/vre/vlib/_base/math")
@@ -1009,90 +1012,15 @@ $const: str {upper}_PKG_NAME <- "std_base_math_{slug}";
 $export: $all;
 """)
 
-    # 8. lookups/sy_t.vtra
-    with open(os.path.join(look_dir, "sy_t.vtra"), "w") as f:
-        f.write(f"""$lang: 6;
-$enum: {pascal}SymKind : uint8 {{
-    Operator <- 0,
-    Builtin <- 1,
-    Impl <- 2,
-    Planned <- 3,
-    Draft <- 4,
-    Missing <- 5
-}}
-$export: $all;
-""")
-
-    # 9. lookups/ix1.vtra
-    def fmt_arr(items, per_line=8):
-        if not items:
-            return []
-        lines = []
-        for i in range(0, len(items), per_line):
-            lines.append("    " + ", ".join(items[i:i+per_line]))
-        return lines
-
-    def write_num_arr(f, ty, name, vals):
-        f.write(f"$const: $arr[{ty}, {len(vals)}] {name} <- [\n")
-        svals = [str(v) for v in vals]
-        f.write(",\n".join(fmt_arr(svals, 16)))
-        f.write("\n];\n\n")
-
-    def write_str_arr(f, name, vals):
-        f.write(f"$const: $arr[str, {len(vals)}] {name} <- [\n")
-        svals = [f'"{escape_vtra_str(v)}"' for v in vals]
-        f.write(",\n".join(fmt_arr(svals, 4)))
-        f.write("\n];\n\n")
-
-    with open(os.path.join(look_dir, "ix1.vtra"), "w") as f:
-        f.write(f"$lang: 6;\n# ix1 ({rel_dir})\n")
-        write_num_arr(f, "uint8", "A_rkk_0", r_data["row_kk"])
-        write_num_arr(f, "uint32", "A_rfi_0", r_data["row_fi"])
-        write_num_arr(f, "uint32", "A_rdi_0", r_data["row_di"])
-        write_num_arr(f, "uint32", "A_rpn_0", r_data["row_pn"])
-        write_num_arr(f, "uint32", "A_rhd_0", r_data["row_hd"])
-        write_num_arr(f, "uint8", "A_xkk_0", x_data["row_kk"])
-        write_num_arr(f, "uint32", "A_xfi_0", x_data["row_fi"])
-        write_num_arr(f, "uint32", "A_xdi_0", x_data["row_di"])
-        write_num_arr(f, "uint32", "A_xpn_0", x_data["row_pn"])
-        write_num_arr(f, "uint32", "A_xhd_0", x_data["row_hd"])
-        write_str_arr(f, "A_pnt_0", pn_list)
-        write_str_arr(f, "A_hdt_0", hd_list)
-        f.write("$export: $all;\n")
-
-    # 10. lookups/ia.vtra
-    with open(os.path.join(look_dir, "ia.vtra"), "w") as f:
-        f.write(f"""$lang: 6;
-# ia ({rel_dir})
-$import: ./ix1;
-
-$fn: a_rkk(i: uint64) -> uint8 {{ $if (i < {len(r_data["row_kk"])}) {{ $ret A_rkk_0[i]; }} $ret 0; }}
-$fn: a_rfi(i: uint64) -> uint32 {{ $if (i < {len(r_data["row_fi"])}) {{ $ret A_rfi_0[i]; }} $ret 0; }}
-$fn: a_rdi(i: uint64) -> uint32 {{ $if (i < {len(r_data["row_di"])}) {{ $ret A_rdi_0[i]; }} $ret 0; }}
-$fn: a_rpn(i: uint64) -> uint32 {{ $if (i < {len(r_data["row_pn"])}) {{ $ret A_rpn_0[i]; }} $ret 0; }}
-$fn: a_rhd(i: uint64) -> uint32 {{ $if (i < {len(r_data["row_hd"])}) {{ $ret A_rhd_0[i]; }} $ret 0; }}
-$fn: a_xkk(i: uint64) -> uint8 {{ $if (i < {len(x_data["row_kk"])}) {{ $ret A_xkk_0[i]; }} $ret 0; }}
-$fn: a_xfi(i: uint64) -> uint32 {{ $if (i < {len(x_data["row_fi"])}) {{ $ret A_xfi_0[i]; }} $ret 0; }}
-$fn: a_xdi(i: uint64) -> uint32 {{ $if (i < {len(x_data["row_di"])}) {{ $ret A_xdi_0[i]; }} $ret 0; }}
-$fn: a_xpn(i: uint64) -> uint32 {{ $if (i < {len(x_data["row_pn"])}) {{ $ret A_xpn_0[i]; }} $ret 0; }}
-$fn: a_xhd(i: uint64) -> uint32 {{ $if (i < {len(x_data["row_hd"])}) {{ $ret A_xhd_0[i]; }} $ret 0; }}
-$fn: a_pnt(i: uint64) -> str {{ $if (i < {len(pn_list)}) {{ $ret A_pnt_0[i]; }} $ret ""; }}
-$fn: a_hdt(i: uint64) -> str {{ $if (i < {len(hd_list)}) {{ $ret A_hdt_0[i]; }} $ret ""; }}
-
-$export: $all;
-""")
-
-    # 11. lookups/vpi.vtra
-    with open(os.path.join(look_dir, "vpi.vtra"), "w") as f:
-        f.write(f"""$lang: 6;
-# vpi ({rel_dir})
-$import: ./sy_t::{{ {pascal}SymKind }};
-$import: ./ia;
-
-$const: str {upper}_LOOKUPS_NAME <- "std_math_{slug}_lookups";
-
-$export: $all;
-""")
+    # 8. the row tables of the lookups package; gen_lookups.py reads them and writes the rest of the package
+    def rows_body(handle):
+        for short, data in (("r", r_data), ("x", x_data)):
+            for column, kind, key in (("kk", "uint8", "row_kk"), ("fi", "uint32", "row_fi"), ("di", "uint32", "row_di"),
+                                      ("pn", "uint32", "row_pn"), ("hd", "uint32", "row_hd")):
+                lk.write_numbers(handle, kind, f"{upper}_A_{short}{column}", data[key])
+        lk.write_text_table(handle, f"{slug}_pnt_text", pn_list)
+        lk.write_text_table(handle, f"{slug}_hdt_text", hd_list)
+    lk.write_file(os.path.join(look_dir, "rows.vtra"), f"rows ({rel_dir})", rows_body)
 
     return {
         "rel_dir": rel_dir,

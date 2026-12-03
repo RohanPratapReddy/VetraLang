@@ -4,7 +4,7 @@ $lang: 6;
 # ============================================================================
 # Lookup engine. Every operation is an array read, a hash probe (<= 2) or a CSR range; nothing scans the catalog.
 #   sheet: 0 = rules, 1 = expressions. gid = id for rules, 0x80000000 | id for expressions.
-$import: ../../../../lookups/math/calculus/grad/ia;
+$import: ../../../../lookups/math/calculus/grad/access;
 $import: ./hs;
 $import: ./cn;
 
@@ -34,11 +34,11 @@ $fn: grad_row(gid: uint32) -> GradRowRef {
     $var: uint8 sh <- (gid >&s 31) as uint8;
     $var: uint64 id <- (gid & 0x7FFFFFFF) as uint64;
     $if (sh == 0) {
-        $var: uint8 kk <- a_rkk(id);
-        $ret GradRowRef { sheet: 0, id: id as uint32, kf: kk & 15, kd: kk >&s 4, fi: a_rfi(id), di: a_rdi(id), pn: a_rpn(id), head: a_rhd(id) };
+        $var: uint8 kk <- grad_a_rkk(id);
+        $ret GradRowRef { sheet: 0, id: id as uint32, kf: kk & 15, kd: kk >&s 4, fi: grad_a_rfi(id), di: grad_a_rdi(id), pn: grad_a_rpn(id), head: grad_a_rhd(id) };
     }
-    $var: uint8 kx <- a_xkk(id);
-    $ret GradRowRef { sheet: 1, id: id as uint32, kf: kx & 15, kd: kx >&s 4, fi: a_xfi(id), di: a_xdi(id), pn: a_xpn(id), head: a_xhd(id) };
+    $var: uint8 kx <- grad_a_xkk(id);
+    $ret GradRowRef { sheet: 1, id: id as uint32, kf: kx & 15, kd: kx >&s 4, fi: grad_a_xfi(id), di: grad_a_xdi(id), pn: grad_a_xpn(id), head: grad_a_xhd(id) };
 }
 
 # expression text -> first row with that text (0 = none). One hash and at most 2 probes.
@@ -52,7 +52,7 @@ $fn: grad_find_expr(sheet: uint8, text: str) -> uint32 {
 $fn: grad_next_same(gid: uint32) -> uint32 {
     $var: uint64 id <- (gid & 0x7FFFFFFF) as uint64;
     $var: uint32 nx <- 0;
-    $if ((gid >&s 31) == 0) { nx <- a_rnx(id); } $else { nx <- a_xnx(id); }
+    $if ((gid >&s 31) == 0) { nx <- grad_a_rnx(id); } $else { nx <- grad_a_xnx(id); }
     $if (nx == 0) { $ret 0; }
     $if ((gid >&s 31) == 0) { $ret nx; }
     $ret 0x80000000 | nx;
@@ -69,34 +69,34 @@ $fn: grad_derivative_of(sheet: uint8, text: str) -> Option[GradRowRef] {
 $fn: grad_head_range(name: str) -> GradRange {
     $var: uint32 h <- grad_hk_find(grad_hash(3, name));
     $if (h == 0) { $ret GradRange { lo: 0, hi: 0 }; }
-    $ret GradRange { lo: a_hdoff(h as uint64) as uint64, hi: a_hdoff(h as uint64 + 1) as uint64 };
+    $ret GradRange { lo: grad_a_hdoff(h as uint64) as uint64, hi: grad_a_hdoff(h as uint64 + 1) as uint64 };
 }
 
 # canonical symbol name -> range in A_cnsym (symbol ids sharing that canon)
 $fn: grad_canon_range(name: str) -> GradRange {
     $var: uint32 g <- grad_ck_find(grad_hash(4, grad_canon(name)));
     $if (g == 0) { $ret GradRange { lo: 0, hi: 0 }; }
-    $ret GradRange { lo: a_cnoff(g as uint64) as uint64, hi: a_cnoff(g as uint64 + 1) as uint64 };
+    $ret GradRange { lo: grad_a_cnoff(g as uint64) as uint64, hi: grad_a_cnoff(g as uint64 + 1) as uint64 };
 }
 
 # symbol id -> range of rows that use it in A_rvent (rules) / A_xvent (expressions); entry = (row <&s 2) | side bits (1 original, 2 derivative)
 $fn: grad_rows_using(sheet: uint8, sym: uint32) -> GradRange {
-    $if (sheet == 0) { $ret GradRange { lo: a_rrvoff(sym as uint64) as uint64, hi: a_rrvoff(sym as uint64 + 1) as uint64 }; }
-    $ret GradRange { lo: a_xrvoff(sym as uint64) as uint64, hi: a_xrvoff(sym as uint64 + 1) as uint64 };
+    $if (sheet == 0) { $ret GradRange { lo: grad_a_rrvoff(sym as uint64) as uint64, hi: grad_a_rrvoff(sym as uint64 + 1) as uint64 }; }
+    $ret GradRange { lo: grad_a_xrvoff(sym as uint64) as uint64, hi: grad_a_xrvoff(sym as uint64 + 1) as uint64 };
 }
 
 $fn: grad_using_entry(sheet: uint8, i: uint64) -> uint32 {
-    $if (sheet == 0) { $ret a_rrvent(i); }
-    $ret a_xrvent(i);
+    $if (sheet == 0) { $ret grad_a_rrvent(i); }
+    $ret grad_a_xrvent(i);
 }
 
 # symbol ids used by a row side (side 0 original, 1 derivative) in A_rlosym, A_rldsym, A_xlosym, A_xldsym
 $fn: grad_link_range(sheet: uint8, id: uint32, side: uint8) -> GradRange {
     $var: uint64 r <- id as uint64;
-    $if (sheet == 0 && side == 0) { $ret GradRange { lo: a_rlooff(r) as uint64, hi: a_rlooff(r + 1) as uint64 }; }
-    $if (sheet == 0) { $ret GradRange { lo: a_rldoff(r) as uint64, hi: a_rldoff(r + 1) as uint64 }; }
-    $if (side == 0) { $ret GradRange { lo: a_xlooff(r) as uint64, hi: a_xlooff(r + 1) as uint64 }; }
-    $ret GradRange { lo: a_xldoff(r) as uint64, hi: a_xldoff(r + 1) as uint64 };
+    $if (sheet == 0 && side == 0) { $ret GradRange { lo: grad_a_rlooff(r) as uint64, hi: grad_a_rlooff(r + 1) as uint64 }; }
+    $if (sheet == 0) { $ret GradRange { lo: grad_a_rldoff(r) as uint64, hi: grad_a_rldoff(r + 1) as uint64 }; }
+    $if (side == 0) { $ret GradRange { lo: grad_a_xlooff(r) as uint64, hi: grad_a_xlooff(r + 1) as uint64 }; }
+    $ret GradRange { lo: grad_a_xldoff(r) as uint64, hi: grad_a_xldoff(r + 1) as uint64 };
 }
 
 $export: $all;

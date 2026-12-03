@@ -8,6 +8,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gen_adv_math as gam
+import lk_format as lk
 
 REPO_ROOT = gam.REPO_ROOT
 DOCS_ROOT = os.path.join(REPO_ROOT, "docs/adv-math-calc")
@@ -272,7 +273,7 @@ $export: $all;
 """)
 
     if rel_dir == "calculus/grad":
-        look_imp = ("../" * (depth + 2)) + "lookups/math/calculus/grad/sy_t"
+        look_imp = ("../" * (depth + 2)) + "lookups/math/calculus/grad/kinds"
         vlib_t = ("../" * (depth + 2)) + "vre/vlib/_base/math/calculus/grad/t"
         vlib_ex = ("../" * (depth + 2)) + "vre/vlib/_base/math/calculus/grad/ex"
         vlib_bd = ("../" * (depth + 2)) + "vre/vlib/_base/math/calculus/grad/bd"
@@ -387,8 +388,8 @@ $impl: {tree_name} {{
 
     $mtd: add_node(ast_id: uint32, parent_id: uint32, expr: str) -> uint64 {{
         $var: str norm <- eng_norm_expr(expr);
-        $var: uint64 h <- eng_hash64(norm, EK_SEED);
-        $var: uint32 encoded <- lk_find_expr(norm);
+        $var: uint64 h <- eng_hash64(norm, LK_SEED);
+        $var: uint32 encoded <- {slug}_lk_find_expr(eng_hash64(norm, LK_SEED));
         $var: bool is_expr <- (encoded & 2147483648) != 0;
         $var: uint32 row <- encoded & 2147483647;
         $var: uint64 idx <- $cslf.nodes.len();
@@ -406,8 +407,8 @@ $impl: {tree_name} {{
 
     $mtd: subtree_range(tree_node_id: uint64) -> Interval1D {{
         $var: Interval1D iv <- interval_all();
-        iv.lo <- lk_tree_lo(tree_node_id) as float64;
-        iv.hi <- lk_tree_hi(tree_node_id) as float64;
+        iv.lo <- {slug}_lk_tree_lo(tree_node_id) as float64;
+        iv.hi <- {slug}_lk_tree_hi(tree_node_id) as float64;
         iv.lo_closed <- true;
         iv.hi_closed <- false;
         $ret iv;
@@ -440,15 +441,15 @@ $impl: {pascal}Engine {{
     }}
 
     $mtd: lookup_row(expr: str) -> uint32 {{
-        $ret lk_find_expr(eng_norm_expr(expr));
+        $ret {slug}_lk_find_expr(eng_hash64(eng_norm_expr(expr), LK_SEED));
     }}
 
     $mtd: search_head(head: str) -> uint32 {{
-        $ret lk_find_head(head);
+        $ret {slug}_lk_find_head(eng_hash64(head, LK_SEED));
     }}
 
     $mtd: search_symbol(canon: str) -> uint32 {{
-        $ret lk_find_canon(canon);
+        $ret {slug}_lk_find_canon(eng_hash64(canon, LK_SEED));
     }}
 
     $mtd: eval_rule(row_id: uint32, x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {{
@@ -456,8 +457,8 @@ $impl: {pascal}Engine {{
         pl.row_id <- row_id;
         pl.is_expr_sheet <- false;
         $var: uint64 rid <- row_id as uint64;
-        $var: uint8 kk <- a_rkk(rid);
-        $var: uint32 di <- a_rdi(rid);
+        $var: uint8 kk <- {slug}_a_rkk(rid);
+        $var: uint32 di <- {slug}_a_rdi(rid);
         pl.fn_idx <- di;
         $if ((kk & 16) == 0) {{
             $var: $fn(float64, &$list[float64], &$list[$fn(float64) -> float64]) -> float64 f <- {slug}_fn_r(di as uint64);
@@ -491,8 +492,8 @@ $impl: {pascal}Engine {{
         pl.row_id <- row_id;
         pl.is_expr_sheet <- true;
         $var: uint64 rid <- row_id as uint64;
-        $var: uint8 kk <- a_xkk(rid);
-        $var: uint32 di <- a_xdi(rid);
+        $var: uint8 kk <- {slug}_a_xkk(rid);
+        $var: uint32 di <- {slug}_a_xdi(rid);
         pl.fn_idx <- di;
         $if ((kk & 16) == 0) {{
             $var: $fn(float64, &$list[float64], &$list[$fn(float64) -> float64]) -> float64 f <- {slug}_fn_x(di as uint64);
@@ -523,7 +524,7 @@ $impl: {pascal}Engine {{
 
     $mtd: solve(req: EngineRequest, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {{
         $var: str norm <- eng_norm_expr(req.norm_expr);
-        $var: uint64 h <- eng_hash64(norm, EK_SEED);
+        $var: uint64 h <- eng_hash64(norm, LK_SEED);
         $var: uint64 sig <- eng_request_sig(req, p);
         # callable arguments cannot be part of a key, so such requests are never memoised
         $var: bool keyed <- fs.len() == 0;
@@ -535,7 +536,7 @@ $impl: {pascal}Engine {{
                 Option[MemoEntry]::None => {{}},
             }}
         }}
-        $var: uint32 encoded <- lk_find_expr(norm);
+        $var: uint32 encoded <- {slug}_lk_find_expr(eng_hash64(norm, LK_SEED));
         $if (encoded == 0) {{
             {miss}
         }}
@@ -621,24 +622,24 @@ $pub $module: transforms;
 
     # vetra/vdk/engines/vpi.vtra (the root engines facade) is hand maintained and is not written here.
 
-    # 2. Lookups domain facades + lookups/vpi.vtra
+    # 2. Lookups domain facades + lookups/vpi.vtra, in the form both mvc and compl accept
     for dom in ["calculus", "math", "transforms"]:
         ds = [s for s in stats if s["domain"] == dom and s["rel_dir"] != "calculus/grad"]
-        with open(os.path.join(LOOKUPS_MATH_ROOT, dom, "vpi.vtra"), "w") as f:
-            f.write(f"$lang: 6;\n# lookups/math/{dom}/vpi\n")
-            f.write(f"$const: uint32 LK_{dom.upper()}_COUNT <- {len(ds)};\n")
-            write_str_arr_file(f, f"A_lk_{dom}_dirs", [s["rel_dir"] for s in ds])
-            write_str_arr_file(f, f"A_lk_{dom}_slugs", [s["slug"] for s in ds])
-            f.write("$export: $all;\n")
+
+        def body(f, dom=dom, ds=ds):
+            f.write(f"$const: uint32 LK_{dom.upper()}_COUNT <- {len(ds)};\n\n")
+            for name, key in [("dir", "rel_dir"), ("slug", "slug")]:
+                lk.write_text_table(f, f"lk_{dom}_{name}_text", [s[key] for s in ds])
+                f.write(lk.text_accessor(f"lk_{dom}_{name}", f"lk_{dom}_{name}_text", len(ds)))
+                f.write("\n")
+        lk.write_file(os.path.join(LOOKUPS_MATH_ROOT, dom, "vpi.vtra"), f"lookups/math/{dom}/vpi", body)
 
     with open(os.path.join(REPO_ROOT, "vetra/vdk/lookups/vpi.vtra"), "w") as f:
         f.write("""$lang: 6;
 # ============================================================================
 # VETRA LOOKUPS FACADE (vetra/vdk/lookups/vpi.vtra)
 # ============================================================================
-$pub $module: math;
-
-$export: $all;
+$module: math;
 """)
 
     # 3. VLib _base/math domain facades + update _base/math/vpi.vtra
@@ -651,20 +652,7 @@ $export: $all;
             write_str_arr_file(f, f"A_vlib_{dom}_slugs", [s["slug"] for s in ds])
             f.write("$export: $all;\n")
 
-    with open(os.path.join(VLIB_MATH_ROOT, "vpi.vtra"), "w") as f:
-        f.write("""$lang: 6;
-$pub $module: integer;
-$pub $module: special;
-$pub $module: statistics;
-$pub $module: distribution;
-$pub $module: random;
-$pub $module: inference;
-$pub $module: calculus;
-$pub $module: discrete;
-$pub $module: transforms;
-$import: ./math/vpi;
-$export: $all;
-""")
+    # vetra/vdk/vre/vlib/_base/math/vpi.vtra is hand maintained and is not written here.
 
 
 def main():
