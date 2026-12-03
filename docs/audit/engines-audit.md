@@ -206,3 +206,6 @@ Everything removed is recoverable from f83282bf (paths there start with `vetra/v
 | `engines/compilation/types.vtra` | `TokKind`, engine `LiveInterval`, `IrInstr.alive` | no lexer; duplicate of `LlvmLiveInterval` | `LlvmLiveInterval` |
 | `engines/distributed/consensus_crdt.vtra` | `RaftNode` (old) | elections without a tally or log check, leader by call, no replication | `RaftNode` (`raft.vtra`) |
 | `engines/distributed/types.vtra` | `TransportProto`, `DistError::RateLimited` | unused; the claimed token bucket did not exist | `sd_bucket_take` (`stdlib/loom/sysdgn/components.vtra`) |
+| `engines/tensor/diag_einsum.vtra` | `tensor_eig_jacobi_sym` | third copy of a Jacobi eigensolver, no convergence report | `tensor_eig_sym` over `jacobi_eigen_symmetric` (`_base/algorithm/math_nt/linalg_numerical.vtra`) |
+| `engines/tensor/diag_einsum.vtra` | `einsum_eval_2d` (old) | five fixed equations; any other returned a zero matrix | general parser and evaluator, unknown equations fail |
+| `engines/tensor/types.vtra` | `DType` | only float64 exists | none |

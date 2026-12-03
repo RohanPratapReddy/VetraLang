@@ -2,10 +2,11 @@ $lang: 6;
 # ============================================================================
 # engines/tensor/diag_einsum
 # ============================================================================
-# Zero-memory virtual $diagconv, Jacobi symmetric eigensolver, and $einsum.
+# Diagonal matrices without materializing them, symmetric eigenvalues (the Jacobi solver of _base/algorithm) and
+# einsum over one or two matrices.
 $import: ./types;
-$import: ./ops;
-$import: ../../vre/vlib/stdlib/math/core;
+$import: ../../vre/vlib/_base/algorithm/core::{ AlgoError };
+$import: ../../vre/vlib/_base/algorithm/math_nt/linalg_numerical::{ LinAlgEigenResult, jacobi_eigen_symmetric };
 
 $struct: VirtualDiag {
     $list[float64] diag;
@@ -19,102 +20,139 @@ $impl: VirtualDiag {
         $ret 0.0;
     }
 
-    # O(N^2) zero-memory diag @ B without materializing N^2 diagonal matrix
-    $mtd: matmul_right(b: &TensorF64) -> TensorF64 {
-        $var: uint64 m <- b.shape[0];
-        $var: uint64 n <- b.shape[1];
-        $var: TensorF64 out <- TensorF64::zeros(m, n);
+    # diag @ b in one pass over b
+    $mtd: matmul_right(b: &TensorF64) -> Result[TensorF64, TensorError] {
+        $if ($cslf.diag.len() != b.rows()) { $ret Result[TensorF64, TensorError]::Err(TensorError::ShapeMismatch); }
+        $var: TensorF64 out <- TensorF64::zeros(b.rows(), b.cols());
         $var: uint64 i <- 0;
-        $while (i < m) {
-            $var: float64 d <- $cslf.diag[i];
+        $while (i < b.rows()) {
             $var: uint64 j <- 0;
-            $while (j < n) { out.set2(i, j, d * b.at2(i, j)); j <- j + 1; }
+            $while (j < b.cols()) { out.set2(i, j, $cslf.diag[i] * b.at2(i, j)); j <- j + 1; }
             i <- i + 1;
         }
-        $ret out;
+        $ret Result[TensorF64, TensorError]::Ok(out);
     }
 }
 
-$fn: tensor_eig_jacobi_sym(a_in: &TensorF64, max_sweeps: uint64) -> $list[float64] {
-    $var: uint64 n <- a_in.shape[0];
-    $var: $list[float64] a <- [];
+# Eigenvalues of a symmetric matrix, descending.
+$fn: tensor_eig_sym(a: &TensorF64, max_sweeps: uint32) -> Result[$list[float64], TensorError] {
+    $if (a.rows() != a.cols()) { $ret Result[$list[float64], TensorError]::Err(TensorError::NonSquareEigen); }
+    $var: $list[float64] flat <- [];
     $var: uint64 i <- 0;
-    $while (i < n) {
+    $while (i < a.rows()) {
         $var: uint64 j <- 0;
-        $while (j < n) { a.push(a_in.at2(i, j)); j <- j + 1; }
+        $while (j < a.cols()) { flat.push(a.at2(i, j)); j <- j + 1; }
         i <- i + 1;
     }
-    $var: uint64 sweep <- 0;
-    $while (sweep < max_sweeps) {
-        $var: uint64 p <- 0;
-        $var: uint64 q <- 1;
-        $var: float64 max_off <- 0.0;
-        i <- 0;
-        $while (i < n) {
-            $var: uint64 j <- i + 1;
-            $while (j < n) {
-                $var: float64 v <- math_abs_f64(a[i * n + j]);
-                $if (v > max_off) { max_off <- v; p <- i; q <- j; }
-                j <- j + 1;
-            }
-            i <- i + 1;
-        }
-        $if (max_off < 1.0e-12) { $break; }
-        $var: float64 app <- a[p * n + p];
-        $var: float64 aqq <- a[q * n + q];
-        $var: float64 apq <- a[p * n + q];
-        $var: float64 tau <- (aqq - app) / (2.0 * apq);
-        $var: float64 t <- 1.0 / (math_abs_f64(tau) + math_sqrt_f64(1.0 + tau * tau));
-        $if (tau < 0.0) { t <- 0.0 - t; }
-        $var: float64 c <- 1.0 / math_sqrt_f64(1.0 + t * t);
-        $var: float64 s <- t * c;
-        a[p * n + p] <- app - t * apq;
-        a[q * n + q] <- aqq + t * apq;
-        a[p * n + q] <- 0.0;
-        a[q * n + p] <- 0.0;
-        $var: uint64 k <- 0;
-        $while (k < n) {
-            $if (k != p && k != q) {
-                $var: float64 akp <- a[k * n + p];
-                $var: float64 akq <- a[k * n + q];
-                a[k * n + p] <- c * akp - s * akq;
-                a[p * n + k] <- a[k * n + p];
-                a[k * n + q] <- s * akp + c * akq;
-                a[q * n + k] <- a[k * n + q];
-            }
-            k <- k + 1;
-        }
-        sweep <- sweep + 1;
+    $match: jacobi_eigen_symmetric(&flat, a.rows(), max_sweeps, 1.0e-12) {
+        Result[LinAlgEigenResult, AlgoError]::Ok(r) => {
+            $if (!r.converged) { $ret Result[$list[float64], TensorError]::Err(TensorError::EigenFailed); }
+            $ret Result[$list[float64], TensorError]::Ok(r.eigenvalues);
+        },
+        Result[LinAlgEigenResult, AlgoError]::Err(_) => { $ret Result[$list[float64], TensorError]::Err(TensorError::EigenFailed); }
     }
-    $var: $list[float64] eigs <- [];
-    i <- 0;
-    $while (i < n) { eigs.push(a[i * n + i]); i <- i + 1; }
-    $ret eigs;
 }
 
-$fn: einsum_eval_2d(eq: str, a: &TensorF64, b: &TensorF64) -> TensorF64 {
-    $if (eq == "ij,jk->ik") { $ret tensor_matmul(a, b); }
-    $if (eq == "ij,ij->ij") { $ret tensor_elemul(a, b); }
-    $if (eq == "ij->ji") { $ret a.view_transpose_2d(); }
-    $if (eq == "ii->") {
-        $var: uint64 n <- a.shape[0];
-        $if (a.shape[1] < n) { n <- a.shape[1]; }
-        $var: float64 tr <- 0.0;
-        $var: uint64 i <- 0;
-        $while (i < n) { tr <- tr + a.at2(i, i); i <- i + 1; }
-        $ret TensorF64::from_2d(1, 1, [tr]);
+# Position of a label byte in the list, or the length of the list.
+$fn: einsum_find(labels: &$list[uint8], ch: uint8) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < labels.len()) {
+        $if (labels[i] == ch) { $ret i; }
+        i <- i + 1;
     }
-    $if (eq == "ij,ij->") {
-        $var: float64 s <- 0.0;
-        $var: uint64 i <- 0;
-        $while (i < a.shape[0]) {
-            $var: uint64 j <- 0;
-            $while (j < a.shape[1]) { s <- s + a.at2(i, j) * b.at2(i, j); j <- j + 1; }
+    $ret labels.len();
+}
+
+# "ij,jk->ik" and the like: one or two operands of two lower case labels each, an output of up to two distinct labels
+# that occur in the operands. A rank 0 result is 1 by 1, a rank 1 result n by 1. Plain nested summation.
+$struct: EinsumSpec {
+    $list[uint8] labels;       # distinct labels
+    $list[uint8] operands;     # label slots, two per operand
+    $list[uint8] output;       # label slots
+}
+
+$fn: einsum_parse(eq: str) -> Result[EinsumSpec, TensorError] {
+    $var: EinsumSpec s <- EinsumSpec { labels: [], operands: [], output: [] };
+    $var: uint64 in_operand <- 0;
+    $var: bool after_arrow <- false;
+    $var: uint64 i <- 0;
+    $while (i < eq.len()) {
+        $var: uint8 ch <- eq.byte_at(i);
+        $if (ch >= 97 && ch <= 122) {
+            $var: uint64 slot <- einsum_find(&s.labels, ch);
+            $if (after_arrow) {
+                $if (slot == s.labels.len() || s.output.len() == 2 || einsum_find(&s.output, slot as uint8) < s.output.len()) {
+                    $ret Result[EinsumSpec, TensorError]::Err(TensorError::InvalidEinsum);
+                }
+                s.output.push(slot as uint8);
+            } $else {
+                $if (slot == s.labels.len()) { s.labels.push(ch); }
+                s.operands.push(slot as uint8);
+                in_operand <- in_operand + 1;
+            }
+        } $elif (ch == 44 && !after_arrow && in_operand == 2 && s.operands.len() == 2) {
+            in_operand <- 0;
+        } $elif (ch == 45 && !after_arrow && in_operand == 2 && i + 1 < eq.len() && eq.byte_at(i + 1) == 62) {
+            after_arrow <- true;
             i <- i + 1;
+        } $else {
+            $ret Result[EinsumSpec, TensorError]::Err(TensorError::InvalidEinsum);
         }
-        $ret TensorF64::from_2d(1, 1, [s]);
+        i <- i + 1;
     }
-    $ret TensorF64::zeros(1, 1);
+    $if (!after_arrow || s.operands.len() > 4) { $ret Result[EinsumSpec, TensorError]::Err(TensorError::InvalidEinsum); }
+    $ret Result[EinsumSpec, TensorError]::Ok(s);
+}
+
+# b is read only when the equation names two operands.
+$fn: einsum_eval_2d(eq: str, a: &TensorF64, b: &TensorF64) -> Result[TensorF64, TensorError] {
+    $var: EinsumSpec s <- EinsumSpec { labels: [], operands: [], output: [] };
+    $match: einsum_parse(eq) {
+        Result[EinsumSpec, TensorError]::Ok(p) => { s <- p; },
+        Result[EinsumSpec, TensorError]::Err(e) => { $ret Result[TensorF64, TensorError]::Err(e); }
+    }
+    $var: bool two <- s.operands.len() == 4;
+    $var: $list[uint64] sizes <- [];
+    $var: $list[uint64] at <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.labels.len()) { sizes.push(0); at.push(0); i <- i + 1; }
+    $var: $list[bool] seen <- [];
+    i <- 0;
+    $while (i < s.labels.len()) { seen.push(false); i <- i + 1; }
+    $var: uint64 total <- 1;
+    i <- 0;
+    $while (i < s.operands.len()) {
+        $var: uint64 slot <- s.operands[i] as uint64;
+        $var: uint64 dim <- 0;
+        $if (i < 2) { dim <- a.shape[i]; } $else { dim <- b.shape[i - 2]; }
+        $if (!seen[slot]) { seen[slot] <- true; sizes[slot] <- dim; total <- total * dim; }
+        $else { $if (sizes[slot] != dim) { $ret Result[TensorF64, TensorError]::Err(TensorError::ShapeMismatch); } }
+        i <- i + 1;
+    }
+    $var: uint64 rows <- 1;
+    $var: uint64 cols <- 1;
+    $if (s.output.len() > 0) { rows <- sizes[s.output[0] as uint64]; }
+    $if (s.output.len() > 1) { cols <- sizes[s.output[1] as uint64]; }
+    $var: TensorF64 out <- TensorF64::zeros(rows, cols);
+    $var: uint64 step <- 0;
+    $while (step < total) {
+        $var: float64 v <- a.at2(at[s.operands[0] as uint64], at[s.operands[1] as uint64]);
+        $if (two) { v <- v * b.at2(at[s.operands[2] as uint64], at[s.operands[3] as uint64]); }
+        $var: uint64 r <- 0;
+        $var: uint64 c <- 0;
+        $if (s.output.len() > 0) { r <- at[s.output[0] as uint64]; }
+        $if (s.output.len() > 1) { c <- at[s.output[1] as uint64]; }
+        out.set2(r, c, out.at2(r, c) + v);
+        # advance the index counter
+        $var: uint64 k <- 0;
+        $var: bool carry <- true;
+        $while (carry && k < at.len()) {
+            at[k] <- at[k] + 1;
+            $if (at[k] < sizes[k]) { carry <- false; } $else { at[k] <- 0; k <- k + 1; }
+        }
+        step <- step + 1;
+    }
+    $ret Result[TensorF64, TensorError]::Ok(out);
 }
 
 $export: $all;

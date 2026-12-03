@@ -10,15 +10,11 @@ $enum: TensorError : uint16 {
     RankMismatch <- 6201,
     InvalidAxis <- 6202,
     InvalidEinsum <- 9001,
-    NonSquareEigen <- 9010
+    NonSquareEigen <- 9010,
+    EigenFailed <- 9011
 }
 
-$enum: DType : uint8 {
-    Float64 <- 0,
-    Float32 <- 1,
-    Int64 <- 2
-}
-
+# Dense matrix of float64 with strides, so that a transpose is a view.
 $struct: TensorF64 {
     $list[float64] data;
     $list[uint64]  shape;
@@ -34,10 +30,15 @@ $impl: TensorF64 {
         $ret TensorF64 { data: d, shape: [rows, cols], strides: [cols, 1], offset: 0 };
     }
 
-    $fn: from_2d(rows: uint64, cols: uint64, d: $list[float64]) -> TensorF64 {
-        $ret TensorF64 { data: d, shape: [rows, cols], strides: [cols, 1], offset: 0 };
+    $fn: from_2d(rows: uint64, cols: uint64, d: $list[float64]) -> Result[TensorF64, TensorError] {
+        $if (d.len() != rows * cols) { $ret Result[TensorF64, TensorError]::Err(TensorError::ShapeMismatch); }
+        $ret Result[TensorF64, TensorError]::Ok(TensorF64 { data: d, shape: [rows, cols], strides: [cols, 1], offset: 0 });
     }
 
+    $mtd: rows() -> uint64 { $ret $cslf.shape[0]; }
+    $mtd: cols() -> uint64 { $ret $cslf.shape[1]; }
+
+    # r and c must be inside the shape.
     $mtd: at2(r: uint64, c: uint64) -> float64 {
         $ret $cslf.data[$cslf.offset + r * $cslf.strides[0] + c * $cslf.strides[1]];
     }
@@ -46,7 +47,6 @@ $impl: TensorF64 {
         $cslf.data[$cslf.offset + r * $cslf.strides[0] + c * $cslf.strides[1]] <- v;
     }
 
-    # Zero-copy O(1) transpose view
     $mtd: view_transpose_2d() -> TensorF64 {
         $ret TensorF64 {
             data: $cslf.data,
