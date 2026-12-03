@@ -28,3 +28,4 @@ b36189b2 2026-12-03 compl_stable = fixpoint: stmac guards, fn types, sqrt/fabs, 
 0be768fc 2026-12-03 compl_stable = fixpoint: facade children, text with byte slices; lang 257/257 ssa python green fuzz 500/0
 5fb5c2d6 2026-12-03 compl_stable = fixpoint: literal complements; lang 259/259 ssa python green fuzz 500/0
 2b7315dc 2026-12-03 compl_stable = fixpoint: facade build list lines; lang 259/259 ssa python green fuzz 500/0
+2026-12-03 compl: nested match scrutinee fault fixed; constant time level; vfmt recovery trees; pool blob. compl_stable = res_123 (lang 271/271, layers and fuzz green).

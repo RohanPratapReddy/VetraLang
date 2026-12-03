@@ -2422,3 +2422,8 @@ $impl: $tensor[T] {
     $mtd: exp() -> $tensor[T] { $var: $tensor[T] r <- $cslf.clone(); $var: uint64 i <- 0; $while (i < r.count) { r.put(i, tensor_exp[T](r.get(i) as float64) as T); i <- i + 1; } $ret r; }
     $mtd: sqrt() -> $tensor[T] { $var: $tensor[T] r <- $cslf.clone(); $var: uint64 i <- 0; $while (i < r.count) { r.put(i, __fsqrt64__(r.get(i) as float64) as T); i <- i + 1; } $ret r; }
 }
+# the wipe behind secure_zero(p, n): the count is public, every byte is stored
+$fn: ct_wipe_bytes(ptr p, uint64 n) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) { store_u8(p + i, 0); i <- i + 1; }
+}

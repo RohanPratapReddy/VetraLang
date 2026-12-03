@@ -337,6 +337,7 @@ $fn: is_continuation(int64 v) -> bool {
     $if (v == op1(43) || v == op1(45) || v == op1(42) || v == op1(47) || v == op1(46) || v == op1(44) || v == op1(92)) { $ret true; }
     $if (v == op2(60, 45) || v == op2(45, 62) || v == op2(124, 62) || v == op2(38, 38) || v == op2(124, 124) || v == op2(58, 58)) { $ret true; }
     $if (v == op3(60, 45, 45) || v == op3(45, 45, 62) || v == op3(124, 124, 62)) { $ret true; }
+    $if (v == op2(43, 37) || v == op2(45, 37) || v == op2(42, 37)) { $ret true; }
     $ret false;
 }
 
@@ -1310,7 +1311,7 @@ $const: int64 MAX_FNS <- 65536;
 $const: int64 MAX_CONSTS <- 1048576;
 $const: int64 MAX_LOCALS <- 4096;
 $const: int64 MAX_SLOTS <- 65536;
-$const: int64 FN_REC <- 272;
+$const: int64 FN_REC <- 280;
 $const: int64 MAX_PARAMS <- 24;
 $const: int64 CONST_REC <- 64;
 $const: int64 Y_GSIZE <- 1704;
@@ -3420,6 +3421,13 @@ $fn: parse_type_raw(ptr cx) -> int64 {
         $ret T_PTR;
     }
     $if (at_word(cx, "$void")) { lex_next(cx); $ret T_VOID; }
+    $if (at_word(cx, "$secret")) {
+        # a mark of a parameter or a local variable, not of a type (bytecode/secrets.vtra)
+        $if (rd(cx, C_SECOK) == 0) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "$secret marks parameters and local variables"); }
+        wr(cx, C_SAWSEC, 1); wr(cx, C_SECUSED, 1);
+        lex_next(cx); accept_op(cx, op1(58));
+        $ret parse_type(cx);
+    }
     $if (at_word(cx, "$own")) { lex_next(cx); accept_op(cx, op1(58)); $ret parse_type(cx); }
     $if (at_word(cx, "$ref") || at_word(cx, "$mut_ref")) {
         lex_next(cx);
@@ -6504,6 +6512,7 @@ $fn: parse_primary(ptr cx) -> void {
         p_set(cx, 1, rty0, vir_def(cx, VO_LDLOC | (rty0 <&s 8), rty0, 0, 0, rd(cr0, 24)));
         $ret;
     }
+    $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$declassify")) { sec_declassify(cx, want, at); $ret; }
     $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$slice")) {
         $var: ptr ssv <- arena_alloc(cx, LEX_SAVE_BYTES);
         lex_save(cx, ssv);
@@ -6589,6 +6598,9 @@ $fn: parse_primary(ptr cx) -> void {
             $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
             $ret;
         }
+        $var: int64 ctk <- sec_intrinsic_kind(cx, np, nl);
+        $if (ctk == 423) { sec_lower_wipe(cx, at); $ret; }
+        $if (ctk != 0) { sec_lower_intrinsic(cx, ctk, at); $ret; }
         $var: int64 ik2 <- intrinsic_kind(np, nl);
         # sqrt(x) and fabs(x) of binary64, unless the program declares the name
         $if (ik2 == 0 && (name_is(np, nl, "sqrt") || name_is(np, nl, "fabs")) && peek_is_paren(cx) && loc_find(cx, np, nl) < 0 && fn_find(cx, np, nl) < 0 && !global_callable(cx, np, nl)) {
@@ -7230,6 +7242,8 @@ $fn: match_tagged(ptr cx, int64 st, int64 slot) -> void {
     $var: int64 any <- 0;
     $var: int64 has_default <- 0;
     $var: int64 cover <- 0;
+    # a match nested in an arm has a scrutinee of its own: the one of this match is put back after it
+    $var: int64 outer <- rd(cx, P_SCRSLOT);
     wr(cx, P_SCRSLOT, slot);
     $loop {
         skip_semis(cx);
@@ -7267,6 +7281,7 @@ $fn: match_tagged(ptr cx, int64 st, int64 slot) -> void {
     $if (has_default == 0 && (nv >= 62 || cover != ((1 <&s nv) - 1))) { any <- 1; }
     vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lend);
     wr(cx, P_REACH, any);
+    wr(cx, P_SCRSLOT, outer);
 }
 
 # ============================================================================
@@ -7892,6 +7907,7 @@ $fn: fn_instantiate(ptr cx, int64 tf, ptr args, int64 nargs, int64 impl_t, int64
     $var: ptr fr <- fn_rec(cx, fi);
     wr(fr, 136, 2); wr(fr, 144, keep as int64); wr(fr, 152, nargs); wr(fr, 160, tf); wr(fr, 168, impl_t); wr(fr, 176, rd(tr, 176));
     wr(fr, 264, rd(tr, 264));
+    wr(fr, FN_CTF, rd(tr, FN_CTF) & FN_CT);
     wr(tab, n * 40, tf); wr(tab, n * 40 + 8, keep as int64); wr(tab, n * 40 + 16, nargs); wr(tab, n * 40 + 24, impl_t); wr(tab, n * 40 + 32, fi);
     wr(cx, G_NINST, n + 1);
     run_instance(cx, fi, 1);
@@ -8898,7 +8914,10 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     $if (owned != 2) { lex_next(cx); }
     $var: int64 from <- 0 - 1;
     accept_op(cx, op1(58));
+    wr(cx, C_SECOK, 1); wr(cx, C_SAWSEC, 0);
     $var: int64 ty <- parse_type(cx);
+    $var: int64 secret <- rd(cx, C_SAWSEC);
+    wr(cx, C_SECOK, 0);
     $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a variable name"); sync_stmt(cx); end_stmt(cx); $ret; }
     $var: ptr np <- tok_ptr(cx);
     $var: int64 nl <- tok_len(cx);
@@ -8947,6 +8966,7 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     $if (li < 0 || slot < 0) { diag_emit(cx, E_TOO_MANY_LOCALS, at, 0); }
     $else {
         wr(loc_rec(cx, li), 24, slot);
+        $if (secret == 1 && ty != T_ERR) { sec_mark(cx, rd(cx, P_FN), slot, sec_kind(cx, ty)); }
         $if (region >= 0 && ty >= T_USER && is_const == 0) { drop_register(cx, ty, region); }
         $if (val != 0 && ty != T_ERR && region < 0) { vir_emit(cx, VO_STLOC | ((ty) <&s 8), 0, val, 0, slot); }
         $if (decl_bslot >= 0 && ty != T_ERR && ty_is_ref(cx, ty)) { bor_add(cx, slot, decl_bslot, decl_bmut); }
@@ -9098,6 +9118,7 @@ $fn: parse_tuple_pat(ptr cx, int64 tty, int64 base, int64 slot, int64 lnext) -> 
 $fn: match_tuple(ptr cx, int64 st, int64 slot) -> void {
     $var: int64 lend <- vir_new_label(cx);
     $var: int64 any <- 0;
+    $var: int64 outer <- rd(cx, P_SCRSLOT);
     wr(cx, P_SCRSLOT, slot);
     $loop {
         skip_semis(cx);
@@ -9126,6 +9147,7 @@ $fn: match_tuple(ptr cx, int64 st, int64 slot) -> void {
     wr(cx, P_NBINDS, 0);
     vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lend);
     wr(cx, P_REACH, 1);
+    wr(cx, P_SCRSLOT, outer);
 }
 
 $fn: stmt_match(ptr cx) -> void {
@@ -9487,6 +9509,8 @@ $fn: stmt_store(ptr cx) -> void {
 # ---- functions ---------------------------------------------------------------------------------------
 # parses "name ( Type p, ... ) [-> Type]" after $fn : ; fills P_PTYPES/P_PNAMES and returns the function index (-1 on a bad signature)
 $fn: parse_signature(ptr cx, int64 register) -> int64 {
+    $var: int64 ctmark <- rd(cx, C_CTNEXT);
+    wr(cx, C_CTNEXT, 0);
     $var: ptr np <- 0 as ptr;
     $var: int64 nl <- 0;
     $if (rd(cx, P_LAMBDA) >= 1) { np <- "$lambda" as ptr; nl <- 7; }
@@ -9522,6 +9546,7 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
                 wr(tr, 136, 1); wr(tr, 144, allnames as int64); wr(tr, 152, total); wr(tr, 176, rd(cx, P_MTD));
                 $if (rd(cx, P_IMPLNP) > 0) { wr(tr, 136, 3); }
                 $if (rd(cx, C_ASYNCW) == 1) { wr(tr, 264, ASYNC_GENERIC); }
+                wr(tr, FN_CTF, ctmark);
             }
         }
         $var: int64 pd <- 0;
@@ -9546,6 +9571,7 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
         n <- 1; has_recv <- 1;
     }
     $var: ptr pdefs <- rd(cx, P_PDEFS) as ptr;
+    $var: int64 smask <- 0;
     mem_zero(pdefs, MAX_PARAMS * 8);
     expect_op(cx, op1(40), "(");
     $if (!tok_is_op(cx, op1(41))) {
@@ -9564,7 +9590,11 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
             $var: bool variadic <- tok_is_op(cx, op3(46, 46, 46));
             $if (variadic) { lex_next(cx); }
             $if (variadic && rd(cx, C_INEXT) == 1 && tok_is_op(cx, op1(41))) { wr(cx, C_CVAR, 1); $break; }
-            $if (!parse_field_type_name(cx, tmp)) { $break; }
+            wr(cx, C_SECOK, 1); wr(cx, C_SAWSEC, 0);
+            $var: bool gotp <- parse_field_type_name(cx, tmp);
+            wr(cx, C_SECOK, 0);
+            $if (!gotp) { $break; }
+            $if (rd(cx, C_SAWSEC) == 1 && n < MAX_PARAMS) { smask <- smask | (1 <&s n); }
             $var: int64 ty <- rd(tmp, 0);
             $var: int64 pblob <- 0;
             $if (variadic) {
@@ -9624,6 +9654,7 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
     $if (fill == 1) {
         $var: ptr ir <- fn_rec(cx, forced);
         wr(ir, 16, rty); wr(ir, 24, n); wr(ir, 112, sret); wr(ir, 120, has_recv);
+        sec_signature(ir, ctmark, smask);
         $if (rd(ir, 264) != 0) { wr(ir, 264, rd(ainfo, 0)); }
         $var: int64 q <- 0;
         $while (q < n) { fn_set_ptype(cx, ir, q, rd(types, q * 8)); fn_set_pdef(cx, ir, q, rd(pdefs, q * 8)); q <- q + 1; }
@@ -9636,6 +9667,7 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
         fi <- fn_add(cx, np, nl, at);
         $var: ptr fr <- fn_rec(cx, fi);
         wr(fr, 16, rty); wr(fr, 24, n); wr(fr, 112, sret); wr(fr, 120, has_recv);
+        sec_signature(fr, ctmark, smask);
         wr(fr, 264, rd(ainfo, 0));
         $var: int64 k <- 0;
         $while (k < n) { fn_set_ptype(cx, fr, k, rd(types, k * 8)); fn_set_pdef(cx, fr, k, rd(pdefs, k * 8)); k <- k + 1; }
@@ -9643,6 +9675,7 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
         $ret fi;
     }
     $if (fi < 0) { fi <- fn_add(cx, np, nl, at); }
+    sec_signature(fn_rec(cx, fi), ctmark, smask);
     $ret fi;
 }
 
@@ -9777,6 +9810,7 @@ $fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
         }
         $var: int64 li <- loc_add(cx, pn, pl, pty, 0, 0);
         $if (li >= 0) { wr(loc_rec(cx, li), 24, pslot); }
+        $if (pty != T_ERR && k < MAX_PARAMS && (rd(fr, FN_CTF) & (1 <&s (FN_CTPARAMS + k))) != 0) { sec_mark(cx, fi, pslot, sec_kind(cx, pty)); }
         k <- k + 1;
     }
     $if (kind == 0) { skip_semis(cx); }
@@ -9802,6 +9836,7 @@ $fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
             vir_emit(cx, VO_TRAP | ((0) <&s 8), 0, 0, 0, TRAP_UNREACHABLE);
         }
     }
+    $if (rd(cx, C_ERRORS) == err0) { sec_check(cx, fi); }
     $if (rd(cx, C_ERRORS) == err0) { own_check(cx, fi, ev0, c0); }
     wr(cx, C_OWN_NEV, ev0); wr(cx, C_NCLOS, c0);
     $if (rd(cx, C_ERRORS) == err0) {
@@ -10551,7 +10586,7 @@ $fn: prescan_sigs(ptr cx) -> void {
             $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
             $continue;
         }
-        $if (depth == 0 && at_word(cx, "$async")) { async_mark(cx); $continue; }
+        $if (depth == 0 && (at_word(cx, "$async") || at_word(cx, "$const_time"))) { async_mark(cx); $continue; }
         $if (depth == 0 && at_routine_decl(cx)) { lex_next(cx); accept_op(cx, op1(58)); parse_signature(cx, 1); skip_semis(cx); $if (tok_is_op(cx, op1(123))) { skip_body(cx); } $continue; }
         $if (depth == 0 && at_word(cx, "$extern")) { decl_extern(cx, 1); $continue; }
         $if (depth == 0 && at_word(cx, "$unsafe")) { top_unsafe(cx, 1); $continue; }
@@ -10605,7 +10640,7 @@ $fn: parse_top_level(ptr cx) -> void {
             end_stmt(cx);
             $continue;
         }
-        $if (at_word(cx, "$async") || at_word(cx, "$comptime")) { async_mark(cx); $continue; }
+        $if (at_word(cx, "$async") || at_word(cx, "$comptime") || at_word(cx, "$const_time")) { async_mark(cx); $continue; }
         $if (at_word(cx, "$dec")) { decl_decorator(cx); $continue; }
         $if (at_word(cx, "$module")) { $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); } $continue; }
         $if (at_word(cx, "$stmac")) { decl_stmac(cx); $continue; }
@@ -10727,7 +10762,7 @@ $fn: impl_body(ptr cx, int64 tid, int64 prescan_mode, int64 in_struct) -> void {
         $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
         $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $break; }
         $if (at_word(cx, "$@")) { decorated_function(cx, prescan_mode); $continue; }
-        $if (at_word(cx, "$async") || at_word(cx, "$comptime")) { async_mark(cx); $continue; }
+        $if (at_word(cx, "$async") || at_word(cx, "$comptime") || at_word(cx, "$const_time")) { async_mark(cx); $continue; }
         $if (at_word(cx, "$const")) {
             # an associated constant: "$const NAME: Type = value;" is the constant "Type::NAME"
             lex_next(cx);
@@ -11096,8 +11131,8 @@ $fn: dec_find(ptr cx, ptr name, int64 len) -> int64 {
 # and returns how many; the lexer ends on the declaration word
 $fn: dec_specs(ptr cx, ptr specs) -> int64 {
     $var: int64 n <- 0;
-    $while (at_word(cx, "$@") || at_word(cx, "$async")) {
-        $if (at_word(cx, "$async") || at_word(cx, "$comptime")) { async_mark(cx); $continue; }
+    $while (at_word(cx, "$@") || at_word(cx, "$async") || at_word(cx, "$const_time")) {
+        $if (at_word(cx, "$async") || at_word(cx, "$comptime") || at_word(cx, "$const_time")) { async_mark(cx); $continue; }
         $var: int64 at <- rd(cx, L_START);
         lex_next(cx);
         $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a decorator name"); $ret 0 - 1; }

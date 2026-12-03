@@ -4396,7 +4396,8 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
             $var: int64 npool <- 0;
             $var: int64 nglr <- 0;
             $var: int64 gq <- 0;
-            $while (gq < rd(cx, Y_NRELOC)) { $if (rd(rd(cx, Y_RELOC) as ptr, gq * 16) >= RELOC_GLOBAL) { nglr <- nglr + 1; } gq <- gq + 1; }
+            # the pool blob exists when an instruction names pool data or the initial value of a global holds a pool address
+            $while (gq < rd(cx, Y_NRELOC)) { $if (rd(rd(cx, Y_RELOC) as ptr, gq * 16) >= RELOC_GLOBAL && rd(rd(cx, Y_RELOC) as ptr, gq * 16 + 8) < RELOC_FN) { nglr <- nglr + 1; } gq <- gq + 1; }
             $if (rd(mx, 128) > ninit || nglr > 0) { npool <- 1; }
             $var: ptr cn <- bw_new(cx, rd(mx, 128) * 12 + 16);
             bwu(cn, rd(mx, 128) as uint64);
@@ -5511,6 +5512,17 @@ $fn: core_verify(ptr cx, ptr file, int64 len, int64 canon) -> int64 {
             $var: int64 bb <- rd(rd(vx, 56) as ptr, q * 8);
             $if (bb > nextb) { br_fail(cx, "canonical form: blobs are numbered in order of first use"); $ret 1; }
             $if (bb == nextb) { nextb <- nextb + 1; }
+            q <- q + 1;
+        }
+        # a blob that no constant names is named by an address that the data of an earlier blob holds
+        q <- 0;
+        $while (q < nextb && q < rd(vx, 72)) {
+            $var: ptr brel <- rd(rd(vx, 192) as ptr, q * 8) as ptr;
+            $var: int64 bq <- 0;
+            $while (bq < rd(rd(vx, 200) as ptr, q * 8)) {
+                $if (rd(brel, bq * 32 + 8) == 0 && rd(brel, bq * 32 + 16) == nextb) { nextb <- nextb + 1; }
+                bq <- bq + 1;
+            }
             q <- q + 1;
         }
         $if (nextb != rd(vx, 72)) { br_fail(cx, "canonical form: a data blob is not referenced"); $ret 1; }
@@ -8853,6 +8865,16 @@ $fn: pr_space(ptr pr, ptr p, int64 n) -> bool {
     }
     $ret true;
 }
+# is the unit p a continuation of the unit before it for the formatter: the "%" of a wrapping operator ("+%", "-%=", ..) or the third "=" of an exact
+# comparison ("===", "<=="), which the tree holds as two tokens
+$fn: pr_joined(ptr pr, ptr p, int64 n) -> bool {
+    $var: int64 pl <- prg(pr, 5);
+    $if (pl == 0 || n == 0) { $ret false; }
+    $var: ptr pp <- prg(pr, 4) as ptr;
+    $var: int64 pc <- load_u8(pp);
+    $if (load_u8(p) == 37 && pl == 1 && (pc == 43 || pc == 45 || pc == 42)) { $ret true; }
+    $ret n == 1 && load_u8(p) == 61 && pl == 2 && load_u8(pp + 1) == 61 && (pc == 61 || pc == 33 || pc == 60 || pc == 62);
+}
 # one unit: mode 0 with the usual spacing, mode 1 as a trailing comment (two spaces)
 $fn: pr_unit(ptr pr, ptr p, int64 n, int64 mode) -> void {
     $var: ptr out <- prg(pr, 1) as ptr;
@@ -8860,10 +8882,11 @@ $fn: pr_unit(ptr pr, ptr p, int64 n, int64 mode) -> void {
         # the pseudo source (the units of the tree with the line breaks of the file): a space, or the recorded number of line breaks, before every unit but the first
         $if (bb_len(out) > 0) {
             $var: int64 nlb <- pr_nl_of(pr);
-            $if (nlb <= 0) { bb_u8(out, 32); }
+            $if (nlb <= 0 && !pr_joined(pr, p, n)) { bb_u8(out, 32); }
             $while (nlb > 0) { bb_u8(out, 10); nlb <- nlb - 1; }
         }
         bb_put(out, p, n as uint64);
+        prs(pr, 4, p as int64); prs(pr, 5, n);
         $ret;
     }
     $if (prg(pr, 3) == 1) {

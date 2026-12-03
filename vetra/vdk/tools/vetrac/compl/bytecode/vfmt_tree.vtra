@@ -6,10 +6,22 @@
 # agree. The units that U does not hold (the tokens that the formatter drops) are in the gaps of the script, like any other byte that the formatter adds.
 # ============================================================================
 
+# The formatter keeps the body of "$asm" as one unit of foreign text. The tree holds that body as tokens, so for the layout of the recovery sections the
+# formatter is given the word with a last byte that no source holds, and reads the body as ordinary units; the output gets the word back.
+$const: int64 VFT_MASK <- 255;
+$fn: vft_asm_at(p: ptr, n: int64, i: int64, last: int64) -> bool {
+    $ret i + 4 <= n && load_u8(p + i) == 36 && load_u8(p + i + 1) == 97 && load_u8(p + i + 2) == 115 && load_u8(p + i + 3) == last
+        && (i + 4 >= n || !is_idchar(load_u8(p + i + 4)));
+}
 $fn: vft_list(p: ptr, n: int64) -> $list[uint8] {
     $var: $list[uint8] l <- [];
     $var: int64 i <- 0;
-    $while (i < n) { l.push(load_u8(p + i)); i <- i + 1; }
+    $while (i < n) {
+        $if (vft_asm_at(p, n, i, 109)) {
+            l.push(36); l.push(97); l.push(115); l.push(VFT_MASK as uint8);
+            i <- i + 4;
+        } $else { l.push(load_u8(p + i)); i <- i + 1; }
+    }
     $ret l;
 }
 
@@ -29,7 +41,11 @@ $fn: vft_scan(p: ptr, n: int64, ok: &mut bool) -> VfFmt {
 
 $fn: vft_put_out(b: ptr, f: &VfFmt) -> void {
     $var: uint64 i <- 0;
-    $while (i < f.out.len()) { bb_u8(b, f.out[i] as uint64); i <- i + 1; }
+    $while (i < f.out.len()) {
+        $var: uint64 c <- f.out[i] as uint64;
+        $if (c == VFT_MASK as uint64 && i >= 3 && f.out[i - 3] == 36 && f.out[i - 2] == 97 && f.out[i - 1] == 115) { c <- 109; }
+        bb_u8(b, c); i <- i + 1;
+    }
 }
 
 # the canonical text C and the base U of the layout script of file fidx, from the tree alone (the reader's side); false after a diagnostic
@@ -59,14 +75,17 @@ $fn: vft_encode(cx: ptr, tr: ptr, fidx: int64, src: ptr, size: int64, hc: ptr, o
     $var: bool ok <- true;
     $var: VfFmt sf <- vft_scan(src, size, &mut ok);
     $if (!ok) { diag_emit(cx, E_ICE, 0, "vfmt cannot scan a source file (an unterminated string or comment)"); $ret 0 - 1; }
-    $if (sf.kind.len() as int64 != un) { diag_emit(cx, E_ICE, 0, "the units of the tree and the units of the formatter differ in number"); $ret 0 - 1; }
+    # a unit of the formatter is one unit of the tree, or the two that the tree holds for a wrapping operator or an exact comparison
+    $var: int64 fn <- sf.kind.len() as int64;
+    $var: int64 u <- 0;
     $var: int64 k <- 0;
     $while (k < un) {
-        $if (sf.start[k as uint64] != trg(tr, TF_US, k) || sf.stop[k as uint64] != trg(tr, TF_UE, k)) {
+        $if (u >= fn || trg(tr, TF_US, k) < sf.start[u as uint64] || trg(tr, TF_UE, k) > sf.stop[u as uint64]) {
             diag_emit(cx, E_ICE, 0, "a unit of the tree and a unit of the formatter differ");
             $ret 0 - 1;
         }
-        $var: int64 nlv <- sf.nl[k as uint64];
+        $var: int64 nlv <- 0;
+        $if (trg(tr, TF_US, k) == sf.start[u as uint64]) { nlv <- sf.nl[u as uint64]; }
         $if (nlv > 2) { nlv <- 2; }
         $var: int64 owner <- trg(tr, TF_UOWN, k);
         $var: int64 role <- trg(tr, TF_UROLE, k);
@@ -74,8 +93,10 @@ $fn: vft_encode(cx: ptr, tr: ptr, fidx: int64, src: ptr, size: int64, hc: ptr, o
         $else $if (role == 1) { trs(tr, TF_NLC, owner, nlv); }
         $else $if (role == 2) { trs(tr, TF_NLS, owner, nlv); }
         $else { trs(tr, TF_CC, owner, nlv); }
+        $if (trg(tr, TF_UE, k) == sf.stop[u as uint64]) { u <- u + 1; }
         k <- k + 1;
     }
+    $if (u != fn) { diag_emit(cx, E_ICE, 0, "the units of the tree and the units of the formatter differ in number"); $ret 0 - 1; }
     # C and U from the pseudo source
     $var: ptr cb <- bw_tmp(cx, (size * 16 + 1048576) as uint64);
     $var: ptr ub <- bw_tmp(cx, (size * 16 + 1048576) as uint64);
@@ -88,11 +109,11 @@ $fn: vft_encode(cx: ptr, tr: ptr, fidx: int64, src: ptr, size: int64, hc: ptr, o
     $var: VfFmt fu <- vft_run(bb_ptr(ps), bb_len(ps) as int64, 1, &mut ok);
     $if (!ok) { diag_emit(cx, E_ICE, 0, "vfmt cannot scan the pseudo source of the tree"); $ret 0 - 1; }
     vft_put_out(ub, &fu);
-    $if (fu.kind.len() as int64 != un) { diag_emit(cx, E_ICE, 0, "the pseudo source of the tree has other units than the file"); $ret 0 - 1; }
+    $if (fu.kind.len() as int64 != fn) { diag_emit(cx, E_ICE, 0, "the pseudo source of the tree has other units than the file"); $ret 0 - 1; }
     # the units that U holds, with their places in U and in the file
     $var: int64 m <- 0;
     k <- 0;
-    $while (k < un) { $if (fu.ustart[k as uint64] >= 0) { m <- m + 1; } k <- k + 1; }
+    $while (k < fn) { $if (fu.ustart[k as uint64] >= 0) { m <- m + 1; } k <- k + 1; }
     $var: ptr us <- arena_alloc(cx, m * 8 + 8);
     $var: ptr ue <- arena_alloc(cx, m * 8 + 8);
     $var: ptr cus <- arena_alloc(cx, m * 8 + 8);
@@ -100,15 +121,15 @@ $fn: vft_encode(cx: ptr, tr: ptr, fidx: int64, src: ptr, size: int64, hc: ptr, o
     $var: ptr pp <- bb_ptr(ps);
     $var: int64 j <- 0;
     k <- 0;
-    $while (k < un) {
+    $while (k < fn) {
         $var: int64 ps0 <- fu.start[k as uint64];
         $var: int64 pl <- fu.stop[k as uint64] - ps0;
-        $if (pl != trg(tr, TF_UE, k) - trg(tr, TF_US, k) || !mem_eq(pp + ps0, src + trg(tr, TF_US, k), pl) || fu.kind[k as uint64] != sf.kind[k as uint64]) {
+        $if (pl != sf.stop[k as uint64] - sf.start[k as uint64] || !mem_eq(pp + ps0, src + sf.start[k as uint64], pl) || fu.kind[k as uint64] != sf.kind[k as uint64]) {
             diag_emit(cx, E_ICE, 0, "the tree does not reproduce a unit of the file");
             $ret 0 - 1;
         }
         $if (fu.ustart[k as uint64] >= 0) {
-            wr(us, j * 8, trg(tr, TF_US, k)); wr(ue, j * 8, trg(tr, TF_UE, k));
+            wr(us, j * 8, sf.start[k as uint64]); wr(ue, j * 8, sf.stop[k as uint64]);
             wr(cus, j * 8, fu.ustart[k as uint64]); wr(cue, j * 8, fu.uend[k as uint64]);
             j <- j + 1;
         }
