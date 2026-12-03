@@ -8,24 +8,24 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
 | system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
 | services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
+| key | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` | K list |
-| 2 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 3 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
-| 4 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 5 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 6 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 7 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 8 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 9 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 10 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 11 | `mvc` ARM64 and RISC-V back ends, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
+| 1 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 2 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
+| 3 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 4 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 5 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 6 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 7 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 8 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 9 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 10 | `mvc` ARM64 and RISC-V back ends, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
+| 11 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -69,6 +69,8 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Pass order: gap report and lookup generators; `pipe` and `re` with their importers; math with its lookups; the other engines; the large unbuilt designs.
 - Unbuilt designs: networking and TLS, database SQL and storage, parts of Raft, neural compression, parallel execution, most compiler targets; key exchange in `engines/security` needs a security review.
 - Pass state: gap report written; lookup generators changed and lookups regenerated, built by both compilers. `pipe` and `re` pass partly done: new backend `engines/re/linear`; `engines/pipe`, the old `re` surface and the four `_base` importers still do not compile. Next: the rest of that pass, or math.
+- Pass 1 (61a427f41, c06632b4d): gap report, lookups build with both compilers, linear regex backend `engines/re/linear` (nothing imports it yet). Open: `_base/pipe` and `_base/re` still do not compile; `engines/pipe`, old `engines/re` surface; math engines use `str`; math self test compiles but stops at load (`undefined symbol: gs_abs_2`); `calculus/grad/cn.vtra` fails on `str` methods; `gen_adv_math.py` change not run.
+- For the owner: non-math engines depend on `vlib` units using `str`, lists, `Result` and generics, which `mvc` cannot read; `mvc` needs about 2.6 GB for grad plus one small package.
 
 ### V: virtualization (`virtualization.md`)
 - Real cgroup hierarchies, kernel seccomp loading, KVM, enclaves untested; evidence parsers never checked against real quotes; quote verification and sealing unbuilt.
@@ -76,7 +78,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Confirmed by the owner (2026-12-03): enclave report data encodes the key length as 8 bytes little endian, nonce at least 16 bytes. Next pass records it in `docs/non-std/virt`.
 - Elsewhere: `sys_quota_path` has no length check (system libraries, sent); tar reader treats a zero limit as unlimited (service libraries); lists inside structures are shared (compiler VF-02).
 
-### K: installation key limits (`installation-key.md`; owner queued them 2026-12-03)
+### K: installation key limits (running; `installation-key.md`; owner queued them 2026-12-03)
 - Development builds: `sign` and `verify` trap in `pq_mldsa_verify` (sent to the running system libraries pass). Done when `keys_test.vtra` passes in both profiles.
 - Clone detection: look for marks that change on a clone or snapshot of a whole machine (virtual machine generation identifier where the hypervisor offers one, others readable without privilege). A byte exact clone with identical marks cannot be detected from inside: keep `strip` and `renew`, and say so.
 - Containers: test in `release-key.yml` with real containers on the GitHub runner (nothing is installed on the development host). Virtual machine moves and WSL need the owner's machines: write the test steps and keep them listed as untested.
