@@ -469,11 +469,11 @@ $fn: open_session(&naming_config config, &naming_grant grant, &session_environme
         $while (k < m.fallbacks.len()) { urls.push(m.fallbacks[k]); k <- k + 1; }
         k <- 0;
         $while (k < urls.len()) {
-            $if (!environment.policy.permits_url(&urls[k])) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_POLICY_DENIED)); }
+            $if (!environment.policy.permits_url(&urls[k])) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_CAPABILITY_DENIED)); }
             $if (!grant.names_authority(urls[k].kind, urls[k].authority_text())) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_CAPABILITY_DENIED)); }
             k <- k + 1;
         }
-        $if (m.url.kind == naming_scheme::file_scheme && !environment.policy.permits_root(m.file_root)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_POLICY_DENIED)); }
+        $if (m.url.kind == naming_scheme::file_scheme && !environment.policy.permits_root(m.file_root)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_CAPABILITY_DENIED)); }
         # no authenticated encryption is available, so an encrypted mount cannot be honoured
         $if (m.protect == record_protection::signed_and_encrypted) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
         $var: mount_runtime r;
@@ -1118,7 +1118,7 @@ $fn: vndi_authorize(&context c, uint64 mount, &composite_name provider_name, nam
     $var: &mut session_state st <- vndi_state(&c.session);
     $var: naming_target t <- vndi_target_of(st, mount, provider_name);
     $var: bool writes <- action == naming_action::bind_action || action == naming_action::modify_action;
-    $if (writes && st.mounts[mount].entry.mode == mount_mode::read_only) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_READ_ONLY)); }
+    $if (writes && st.mounts[mount].entry.mode == mount_mode::read_only) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
     $if (c.session.grant.permits(action, &t)) { $ret Ok(true); }
     vndi_count(st, "vndi_denials_total");
     $drop vndi_audit(st, &c.session.grant, operation, vndi_scheme_text(st.mounts[mount].entry.url.kind), st.mounts[mount].entry.url.authority_text(), provider_name, vndi_error::ERR_VNDI_CAPABILITY_DENIED as uint64, None, st.mounts[mount].entry.redact_names);
@@ -1165,8 +1165,8 @@ $fn: vndi_mount_connection(&mut session_state st, uint64 mount) -> Result[provid
     $if (m.url.kind == naming_scheme::ldap_scheme && (m.method != authentication_method::anonymous_method || m.credential_id.is_some())) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_TRANSPORT_SECURITY_REQUIRED)); }
     $if (m.url.kind == naming_scheme::dns_scheme || m.url.kind == naming_scheme::ldap_scheme) {
         $var: Option[uint64] rule <- st.environment.policy.rule_for(m.url.kind, m.url.authority_host, m.url.authority_port);
-        $if (rule.is_none()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_POLICY_DENIED)); }
-        $if (st.config.tls != tls_mode::cleartext_where_policy_allows || !st.environment.policy.schemes[rule.unwrap()].cleartext) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_POLICY_DENIED)); }
+        $if (rule.is_none()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_CAPABILITY_DENIED)); }
+        $if (st.config.tls != tls_mode::cleartext_where_policy_allows || !st.environment.policy.schemes[rule.unwrap()].cleartext) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_CAPABILITY_DENIED)); }
         # the server is a numeric address: there is no implicit use of a host resolver
         $var: Option[ip_address] a <- vndi_parse_address(m.url.authority_host);
         $if (a.is_none()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_ADDRESS_REFUSED)); }
