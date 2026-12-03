@@ -17,6 +17,8 @@ $const: int64 VF_K_COLON <- 10;
 $const: int64 VF_K_PATH <- 11;
 $const: int64 VF_K_AT <- 12;
 $const: int64 VF_K_CMT <- 13;
+# the body of `$asm`: text of another language between its braces, one unit written byte for byte
+$const: int64 VF_K_RAW <- 14;
 
 # the classes of Section 6.1
 $const: int64 VF_C_ATOM <- 1;
@@ -55,6 +57,8 @@ $const: int64 VF_M_STMTS <- 0;
 $const: int64 VF_M_MEMBERS <- 1;
 $const: int64 VF_M_ARMS <- 2;
 $const: int64 VF_M_VARIANTS <- 3;
+# the body of a `switch` with `case` labels: the labels at the level, the statements under them one level deeper
+$const: int64 VF_M_CASES <- 4;
 
 $struct: VfFmt {
     $list[uint8] src;
@@ -122,6 +126,16 @@ $fn: vf_byte_at(f: &mut VfFmt, i: int64) -> int64 {
 $fn: vf_op_len_of(a: int64, b: int64, c: int64) -> int64 {
     $if ((a == 60 && b == 45 && c == 45) || (a == 45 && b == 45 && c == 62) || (a == 124 && b == 124 && c == 62)) {
         $ret 3;
+    }
+    # the exact comparisons `===` `!==` `<==` `>==` and the wrapping assignments `+%=` `-%=` `*%=`
+    $if (b == 61 && c == 61 && (a == 61 || a == 33 || a == 60 || a == 62)) {
+        $ret 3;
+    }
+    $if (b == 37 && (a == 43 || a == 45 || a == 42)) {
+        $if (c == 61) {
+            $ret 3;
+        }
+        $ret 2;
     }
     $if ((a == 46 && b == 46 && c == 61) || (a == 46 && b == 46 && c == 46) || (a == 43 && b == 43 && c == 43) || (a == 45 && b == 45 && c == 45)) {
         $ret 3;
@@ -206,6 +220,67 @@ $fn: vf_scan_string(f: &mut VfFmt, p: int64, prefix: int64, triple: bool, raw: b
         $if (c == 92 && !raw) {
             i <- i + 2;
             $continue;
+        }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+
+# the unit before unit i that is no comment, or -1
+$fn: vf_unit_back(f: &mut VfFmt, i: int64) -> int64 {
+    $var: int64 j <- i - 1;
+    $while (j >= 0 && f.kind[j as uint64] == VF_K_CMT) {
+        j <- j - 1;
+    }
+    $ret j;
+}
+# would a unit added now begin a statement
+$fn: vf_begins_statement_here(f: &mut VfFmt) -> bool {
+    $var: int64 j <- vf_unit_back(f, f.kind.len() as int64);
+    $if (j < 0 || f.kind[j as uint64] == VF_K_SEMI) {
+        $ret true;
+    }
+    $ret vf_ufirst(f, j) == 123 || vf_ufirst(f, j) == 125;
+}
+# does a `{` that comes now open the body of `$asm {`, `$asm: {` or `$asm: (...) {`
+$fn: vf_opens_asm(f: &mut VfFmt) -> bool {
+    $var: int64 j <- vf_unit_back(f, f.kind.len() as int64);
+    $if (j >= 0 && f.kind[j as uint64] == VF_K_CLOSE && vf_ufirst(f, j) == 41) {
+        $var: int64 depth <- 0;
+        $while (j >= 0) {
+            $if (f.kind[j as uint64] == VF_K_CLOSE) {
+                depth <- depth + 1;
+            }
+            $if (f.kind[j as uint64] == VF_K_OPEN) {
+                depth <- depth - 1;
+                $if (depth == 0) {
+                    $break;
+                }
+            }
+            j <- j - 1;
+        }
+        j <- vf_unit_back(f, j);
+    }
+    $if (j >= 0 && f.kind[j as uint64] == VF_K_COLON) {
+        j <- vf_unit_back(f, j);
+    }
+    $ret j >= 0 && f.kind[j as uint64] == VF_K_WORD && vf_unit_is(f, j, "$asm");
+}
+# the position after the brace that closes the one at p, counting every brace byte as the compiler does, or -1
+$fn: vf_raw_end(f: &mut VfFmt, p: int64) -> int64 {
+    $var: int64 size <- f.src.len() as int64;
+    $var: int64 depth <- 0;
+    $var: int64 i <- p;
+    $while (i < size) {
+        $var: int64 c <- vf_byte_at(f, i);
+        $if (c == 123) {
+            depth <- depth + 1;
+        }
+        $if (c == 125) {
+            depth <- depth - 1;
+            $if (depth == 0) {
+                $ret i + 1;
+            }
         }
         i <- i + 1;
     }
@@ -453,7 +528,16 @@ $fn: vf_scan(f: &mut VfFmt) -> bool {
                 }
             }
         }
+        # the body of `$asm` is not made of tokens of this language
+        $if (kind == VF_K_OPEN && c == 123 && vf_opens_asm(f)) {
+            kind <- VF_K_RAW;
+            end <- vf_raw_end(f, p);
+        }
         $if (end < 0) {
+            $ret false;
+        }
+        # `//` or `/*` where a statement begins is a comment of another dialect: its text must not be read as code
+        $if (c == 47 && (next_byte == 47 || next_byte == 42) && vf_begins_statement_here(f)) {
             $ret false;
         }
         vf_add_unit(f, kind, start, end, nl);
@@ -531,7 +615,10 @@ $fn: vf_word_class(f: &mut VfFmt, i: int64) -> int64 {
     $if (vf_word_is(f, i, "if") || vf_word_is(f, i, "elif") || vf_word_is(f, i, "while") || vf_word_is(f, i, "for") || vf_word_is(f, i, "match")) {
         $ret VF_W_CTL;
     }
-    $if (vf_word_is(f, i, "else") || vf_word_is(f, i, "loop")) {
+    $if (vf_word_is(f, i, "switch") && (i + 1) as uint64 < f.kind.len() && vf_ufirst(f, i + 1) == 40) {
+        $ret VF_W_CTL;
+    }
+    $if (vf_word_is(f, i, "else") || vf_word_is(f, i, "loop") || vf_word_is(f, i, "do")) {
         $ret VF_W_BLOCKKW;
     }
     $if (!sig) {
@@ -570,7 +657,13 @@ $fn: vf_head_word(f: &mut VfFmt, first: int64, e: int64) -> int64 {
         $if (h < 0 || h >= e || f.kind[h as uint64] != VF_K_WORD) {
             $ret h;
         }
-        $if (!(vf_sigil_is(f, h, "$async") || vf_sigil_is(f, h, "$pub") || vf_sigil_is(f, h, "$priv"))) {
+        $var: bool modifier <- vf_sigil_is(f, h, "$async") || vf_sigil_is(f, h, "$pub") || vf_sigil_is(f, h, "$priv");
+        # `$comptime` and `$unsafe` stand before a declaration as well as before a block
+        $if (!modifier && (vf_sigil_is(f, h, "$comptime") || vf_sigil_is(f, h, "$unsafe"))) {
+            $var: int64 after <- vf_next_nc(f, h + 1, e);
+            modifier <- after >= 0 && f.kind[after as uint64] == VF_K_WORD && vf_ufirst(f, after) == 36 && (vf_word_class(f, after) == VF_W_DECL || vf_word_is(f, after, "pub") || vf_word_is(f, after, "async"));
+        }
+        $if (!modifier) {
             $ret h;
         }
         $var: int64 n <- vf_next_nc(f, h + 1, e);
@@ -585,7 +678,11 @@ $fn: vf_head_word(f: &mut VfFmt, first: int64, e: int64) -> int64 {
     $ret h;
 }
 $fn: vf_is_chain_word(f: &mut VfFmt, i: int64) -> bool {
-    $ret vf_word_is(f, i, "else") || vf_word_is(f, i, "elif");
+    $if (!(vf_word_is(f, i, "else") || vf_word_is(f, i, "elif"))) {
+        $ret false;
+    }
+    # `else:` is the last label of a `switch`
+    $ret !((i + 1) as uint64 < f.kind.len() && f.kind[(i + 1) as uint64] == VF_K_COLON);
 }
 
 # ---- matching delimiters and ternary marks ---------------------------------------------------------------
@@ -697,7 +794,7 @@ $fn: vf_unit_class(f: &mut VfFmt, i: int64, pe: bool, nexti: int64) -> int64 {
         }
         $ret VF_C_KW;
     }
-    $if (k == VF_K_NUM || k == VF_K_STR || k == VF_K_CHR) {
+    $if (k == VF_K_NUM || k == VF_K_STR || k == VF_K_CHR || k == VF_K_RAW) {
         $ret VF_C_ATOM;
     }
     $if (k == VF_K_OPEN) {
@@ -975,10 +1072,74 @@ $fn: vf_is_prefix_unit(f: &mut VfFmt, i: int64) -> bool {
     $ret k == VF_K_AT || (k == VF_K_WORD && vf_ufirst(f, i) == 64);
 }
 
+# the clauses of a decorator or state machine whose body follows a colon: `$before: {`, `$after($result): {`
+$fn: vf_is_hook(f: &mut VfFmt, i: int64) -> bool {
+    $ret vf_sigil_is(f, i, "$before") || vf_sigil_is(f, i, "$after") || vf_sigil_is(f, i, "$around") || vf_sigil_is(f, i, "$on_error") || vf_sigil_is(f, i, "$finally") || vf_sigil_is(f, i, "$on_enter") || vf_sigil_is(f, i, "$on_exit") || vf_sigil_is(f, i, "$on_stay") || vf_sigil_is(f, i, "$on_transition") || vf_sigil_is(f, i, "$on_timeout");
+}
+
+# the unit after the colon of a `case P:`, `default:` or `else:` label that starts at unit first, or -1
+$fn: vf_label_end(f: &mut VfFmt, first: int64, e: int64) -> int64 {
+    $if (first < 0 || first >= e || f.kind[first as uint64] != VF_K_WORD) {
+        $ret 0 - 1;
+    }
+    $var: bool short <- vf_word_is(f, first, "else") || vf_word_is(f, first, "default");
+    $if (!short && !vf_word_is(f, first, "case")) {
+        $ret 0 - 1;
+    }
+    $var: int64 j <- first + 1;
+    $while (j < e) {
+        $var: int64 k <- f.kind[j as uint64];
+        $if (k == VF_K_COLON && f.tern[j as uint64] == 0) {
+            # `case int32: code:` binds a name: the label ends at the second colon
+            $if (!short && (j + 2) < e && f.kind[(j + 1) as uint64] == VF_K_WORD && f.kind[(j + 2) as uint64] == VF_K_COLON && f.nl[(j + 1) as uint64] == 0) {
+                $ret j + 3;
+            }
+            $ret j + 1;
+        }
+        $if (short && k != VF_K_CMT) {
+            $ret 0 - 1;
+        }
+        $if (k == VF_K_SEMI) {
+            $ret 0 - 1;
+        }
+        $if (k == VF_K_OPEN) {
+            j <- f.mate[j as uint64];
+        }
+        j <- j + 1;
+    }
+    $ret 0 - 1;
+}
+
+# after the `)` at unit close: does the condition of the clause go on (`$if (a) && b {`), so that no body begins here
+$fn: vf_header_goes_on(f: &mut VfFmt, close: int64, e: int64) -> bool {
+    $var: int64 n <- vf_next_nc(f, close + 1, e);
+    $if (n < 0) {
+        $ret false;
+    }
+    $var: int64 k <- f.kind[n as uint64];
+    $if (k == VF_K_PATH) {
+        $ret true;
+    }
+    $if (k == VF_K_WORD) {
+        $ret vf_unit_is(f, n, "and") || vf_unit_is(f, n, "or") || vf_unit_is(f, n, "as");
+    }
+    $if (k != VF_K_OP || vf_unit_is(f, n, "!") || vf_unit_is(f, n, "~") || vf_unit_is(f, n, "++") || vf_unit_is(f, n, "--")) {
+        $ret false;
+    }
+    # an operator that can also begin a statement is binary when a space follows it
+    $if (vf_unit_is(f, n, "-") || vf_unit_is(f, n, "+") || vf_unit_is(f, n, "&") || vf_unit_is(f, n, "*")) {
+        $ret (n + 1) < e && f.start[(n + 1) as uint64] != f.stop[n as uint64];
+    }
+    $ret true;
+}
+
 # BL-1: is the `{` of unit j a block; fwu is the first unit of the statement, top is true when the brace is at the top level of the statement
 $fn: vf_brace_is_block(f: &mut VfFmt, j: int64, lo: int64, fwu: int64, top: bool) -> bool {
     $var: int64 pu <- vf_prev_nc(f, j, lo);
     $if (pu >= 0) {
+        $if (top && f.kind[pu as uint64] == VF_K_COLON && vf_is_hook(f, fwu)) {
+            $ret true;
+        }
         $if (f.kind[pu as uint64] == VF_K_CLOSE && vf_ufirst(f, pu) == 41) {
             $ret true;
         }
@@ -1015,7 +1176,7 @@ $fn: vf_continues_after(f: &mut VfFmt, i: int64) -> bool {
 # the unit at the start of a line that continues the line before
 $fn: vf_continues_before(f: &mut VfFmt, i: int64) -> bool {
     $var: int64 k <- f.kind[i as uint64];
-    $if (k == VF_K_PATH) {
+    $if (k == VF_K_PATH || k == VF_K_RAW) {
         $ret true;
     }
     $if (k == VF_K_COLON && f.tern[i as uint64] == 1) {
@@ -1113,9 +1274,17 @@ $fn: vf_split_items(f: &mut VfFmt, a: int64, b: int64, mode: int64, it: &mut VfI
         $var: int64 first <- c;
         $var: int64 j <- c;
         $var: int64 kind <- VF_I_STMT;
+        # in the body of a `switch` a label is an item of its own and the statements under it are split as statements
+        $var: bool listed <- mode != VF_M_STMTS && mode != VF_M_CASES;
+        $var: int64 label <- 0 - 1;
+        $if (mode == VF_M_CASES) {
+            label <- vf_label_end(f, first, b);
+        }
         $if (f.kind[first as uint64] == VF_K_SEMI) {
             j <- first + 1;
             kind <- VF_I_EMPTY;
+        } $elif (label >= 0) {
+            j <- label;
         } $else {
             $if (vf_is_prefix_unit(f, first)) {
                 # a decorator or an attribute line: the name and an argument list that follows it
@@ -1138,8 +1307,8 @@ $fn: vf_split_items(f: &mut VfFmt, a: int64, b: int64, mode: int64, it: &mut VfI
                             j <- f.mate[j as uint64] + 1;
                             lasttok <- j - 1;
                             $var: int64 jn <- vf_next_nc(f, j, b);
-                            $if (jn >= 0 && vf_is_chain_word(f, jn) && (fwc == VF_W_CTL || fwc == VF_W_BLOCKKW)) {} $else {
-                                $if (jn >= 0 && mode != VF_M_STMTS && (f.kind[jn as uint64] == VF_K_COMMA || f.kind[jn as uint64] == VF_K_SEMI)) {
+                            $if (jn >= 0 && ((vf_is_chain_word(f, jn) && (fwc == VF_W_CTL || fwc == VF_W_BLOCKKW)) || (vf_word_is(f, hw, "do") && vf_word_is(f, jn, "while")))) {} $else {
+                                $if (jn >= 0 && listed && (f.kind[jn as uint64] == VF_K_COMMA || f.kind[jn as uint64] == VF_K_SEMI)) {
                                     j <- jn + 1;
                                     ended <- true;
                                 } $else {
@@ -1159,7 +1328,7 @@ $fn: vf_split_items(f: &mut VfFmt, a: int64, b: int64, mode: int64, it: &mut VfI
                                 ended <- true;
                             }
                         } $else {
-                            $if (k == VF_K_COMMA && mode != VF_M_STMTS) {
+                            $if (k == VF_K_COMMA && listed) {
                                 j <- j + 1;
                                 lasttok <- j - 1;
                                 ended <- true;
@@ -1168,6 +1337,8 @@ $fn: vf_split_items(f: &mut VfFmt, a: int64, b: int64, mode: int64, it: &mut VfI
                                     lasttok <- j;
                                 }
                                 j <- j + 1;
+                                # a raw body closes its statement
+                                ended <- k == VF_K_RAW;
                             }
                         }
                     }
@@ -1189,7 +1360,7 @@ $fn: vf_split_items(f: &mut VfFmt, a: int64, b: int64, mode: int64, it: &mut VfI
                         x <- x + 1;
                     }
                     $if (anynl) {
-                        $var: bool cont <- vf_continues_after(f, lasttok) || vf_continues_before(f, jt);
+                        $var: bool cont <- vf_continues_after(f, lasttok) || vf_continues_before(f, jt) || (vf_word_is(f, hw, "do") && vf_word_is(f, jt, "while"));
                         $if (!cont && f.kind[jt as uint64] == VF_K_OPEN && vf_ufirst(f, jt) == 123) {
                             $var: int64 wlast <- vf_word_class(f, lasttok);
                             $if (fwc == VF_W_DECL || fwc == VF_W_CTL || wlast == VF_W_BLOCKKW || (f.kind[lasttok as uint64] == VF_K_CLOSE && vf_ufirst(f, lasttok) == 41)) {
@@ -1248,14 +1419,15 @@ $fn: vf_semi_index(f: &mut VfFmt, first: int64, end: int64) -> int64 {
     }
     $var: int64 hw <- vf_head_word(f, first, end);
     $var: int64 fwc <- vf_word_class(f, hw);
-    $if (fwc == VF_W_CTL || fwc == VF_W_BLOCKKW) {
+    # `do { } while (c);` is the one block statement that ends with a `;`
+    $if (fwc == VF_W_CTL || (fwc == VF_W_BLOCKKW && !vf_word_is(f, hw, "do"))) {
         $ret 0 - 1;
     }
     $if (vf_is_prefix_unit(f, first) || vf_is_docstring(f, first, end)) {
         $ret 0 - 1;
     }
     $var: int64 k <- f.kind[lt as uint64];
-    $if (k == VF_K_SEMI) {
+    $if (k == VF_K_SEMI || k == VF_K_RAW) {
         $ret 0 - 1;
     }
     $if (k == VF_K_CLOSE && vf_ufirst(f, lt) == 125 && vf_brace_is_block(f, f.mate[lt as uint64], first, hw, true)) {
@@ -1466,6 +1638,9 @@ $fn: vf_print_stmt(f: &mut VfFmt, a: int64, e: int64, level: int64, semi_after: 
                 $var: int64 md <- VF_M_STMTS;
                 $if (opens == 0) {
                     md <- vf_list_mode(f, fw);
+                    $if (md == VF_M_ARMS && vf_word_is(f, fw, "switch") && vf_label_end(f, vf_next_nc(f, j + 1, m), m) >= 0) {
+                        md <- VF_M_CASES;
+                    }
                 }
                 vf_line_break(f);
                 vf_fmt_range(f, j + 1, m, level + 1, md);
@@ -1493,17 +1668,18 @@ $fn: vf_print_stmt(f: &mut VfFmt, a: int64, e: int64, level: int64, semi_after: 
                 f.gline.pop();
                 f.gbrace.pop();
             }
-            $if (opens == 1 && hdr_wait && vf_ufirst(f, j) == 41) {
+            $if (opens == 1 && hdr_wait && vf_ufirst(f, j) == 41 && !vf_header_goes_on(f, j, e)) {
                 hdr_wait <- false;
                 body_pending <- true;
             }
         }
         $if (k == VF_K_WORD && opens == 0) {
             $var: int64 wc <- vf_word_class(f, j);
-            $if (wc == VF_W_CTL && !vf_word_is(f, j, "match") && !vf_word_is(f, j, "switch") && !vf_word_is(f, j, "catch")) {
+            $if (wc == VF_W_CTL && !vf_word_is(f, j, "match") && !vf_word_is(f, j, "switch") && !vf_word_is(f, j, "catch") && !(vf_word_is(f, fw, "do") && vf_word_is(f, j, "while"))) {
                 hdr_wait <- true;
             }
-            $if (wc == VF_W_BLOCKKW) {
+            # only the bodies of 4.5 get braces: `$comptime`, `$unsafe`, `$try`, `$finally` and `$defer` do not
+            $if ((vf_word_is(f, j, "else") || vf_word_is(f, j, "loop")) && !((j + 1) < e && f.kind[(j + 1) as uint64] == VF_K_COLON)) {
                 body_pending <- true;
             }
         }
@@ -1785,11 +1961,16 @@ $fn: vf_fmt_range(f: &mut VfFmt, a: int64, b: int64, level: int64, mode: int64) 
             vf_blank_line(f);
         }
         any <- true;
+        $var: bool label <- mode == VF_M_CASES && kd == VF_I_STMT && vf_label_end(f, it.first[idx as uint64], it.end[idx as uint64]) >= 0;
+        $var: int64 depth <- level;
+        $if (mode == VF_M_CASES && !label) {
+            depth <- level + 1;
+        }
         # comment lines
         $var: int64 c <- it.lead[idx as uint64];
         $while (c < it.first[idx as uint64]) {
             vf_line_break(f);
-            vf_emit_unit(f, c, false, level * 4);
+            vf_emit_unit(f, c, false, depth * 4);
             vf_line_break(f);
             c <- c + 1;
         }
@@ -1804,7 +1985,7 @@ $fn: vf_fmt_range(f: &mut VfFmt, a: int64, b: int64, level: int64, mode: int64) 
         }
         $var: int64 semi <- 0 - 1;
         $var: int64 sch <- 59;
-        $if (mode == VF_M_STMTS) {
+        $if (mode == VF_M_STMTS || (mode == VF_M_CASES && !label)) {
             semi <- vf_semi_index(f, first, end);
         } $else {
             $if (mode == VF_M_MEMBERS || mode == VF_M_VARIANTS) {
@@ -1818,7 +1999,7 @@ $fn: vf_fmt_range(f: &mut VfFmt, a: int64, b: int64, level: int64, mode: int64) 
             }
         }
         vf_line_break(f);
-        vf_print_stmt(f, first, end, level, semi, sch);
+        vf_print_stmt(f, first, end, depth, semi, sch);
         vf_line_break(f);
         p <- p + 1;
     }
