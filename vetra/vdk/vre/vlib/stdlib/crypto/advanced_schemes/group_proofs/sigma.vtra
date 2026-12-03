@@ -1,0 +1,220 @@
+$lang: 6;
+# sigma.vtra : Schnorr proof of knowledge, Chaum-Pedersen equality of discrete logarithms, a one-of-two OR proof, and Pedersen commitments, all over ristretto255
+# (docs 27.2, 27.3) with Fiat-Shamir challenges from the transcript. Points and scalars are 32 byte encodings. Randomness is injected: the prover derives every nonce as
+# SHAKE256(domain || injected seed || witness) reduced mod l, so a repeated seed with a different statement never repeats a nonce and the tests are deterministic.
+#   zk_pedersen_h(out32)   zk_pedersen_commit(value32, blind32, out32) -> status   zk_pedersen_open(commit32, value32, blind32) -> status
+#   zk_schnorr_prove(&ZkTranscript, x32, seed32, proof64) -> status          proof = R || s ; statement P = x B is appended to the transcript first
+#   zk_schnorr_verify(&ZkTranscript, p32, proof64) -> status
+#   zk_dleq_prove(&ZkTranscript, x32, g32, h32, seed32, proof96) -> status   statement (g, h, x g, x h); proof = R1 || R2 || s
+#   zk_dleq_verify(&ZkTranscript, g32, h32, p32, q32, proof96) -> status
+#   zk_or_prove(&ZkTranscript, which, x32, p1_32, p2_32, seed64, proof192) -> status   proves knowledge of the discrete logarithm of p1 or of p2 (base B) without revealing which; proof = R1 || R2 || c1 || c2 || s1 || s2
+#   zk_or_verify(&ZkTranscript, p1_32, p2_32, proof192) -> status
+$import: ../../core/ct;
+$import: ../../core/secret;
+$import: ../../primitives;
+$import: ../proof_computation_errors;
+$import: ./ristretto;
+$import: ./transcript;
+
+# nothing-up-my-sleeve second generator: first valid ristretto encoding of SHAKE256("Vetra.Pedersen.H.v1" || counter)
+$fn:"zk_pedersen_h"(&[uint8] out) {
+    $var: Keccak k;
+    $var: Arr[uint8:1] ctr;
+    $var: Arr[uint64:16] p;
+    $var: uint64 i <- 0;
+    ctr[0] <- 0;
+    $while (1 == 1) {
+        shake_init(&k, 256);
+        keccak_absorb(&k, "Vetra.Pedersen.H.v1");
+        keccak_absorb(&k, ctr[0:1]);
+        keccak_squeeze(&k, out[0:32]);
+        out[31] <- out[31] & 127; out[0] <- out[0] & 254;
+        $if (zg_decode(p[0:16], out[0:32]) == 0) { $ret; }
+        ctr[0] <- (ctr[0] + 1) as uint8;
+    }
+    $ret;
+}
+
+# out = a g + b h for encoded bases (g or h may be the encoding of any non identity point)
+$fn:"zsg_two_mul"(&[uint8] a, &[uint64] g, &[uint8] b, &[uint64] h, &[uint64] out) {
+    $var: Arr[uint64:16] t1;
+    $var: Arr[uint64:16] t2;
+    zg_mul(t1[0:16], a, g);
+    zg_mul(t2[0:16], b, h);
+    zg_add(out, t1[0:16], t2[0:16]);
+    $ret;
+}
+
+$fn:"zk_pedersen_commit"(&[uint8] value, &[uint8] blind, &[uint8] out) -> int64 {
+    $var: Arr[uint64:16] g; $var: Arr[uint64:16] h; $var: Arr[uint64:16] c; $var: Arr[uint8:32] he;
+    $if (zs_check(value) != 0 || zs_check(blind) != 0) { $ret ERR_ZK_MPC_FHE_FIELD_ELEMENT_OVERFLOW; }
+    $if (out.len() != 32) { $ret ERR_ZK_MPC_FHE_MALFORMED_ENCODING; }
+    zg_base(g[0:16]);
+    zk_pedersen_h(he[0:32]); zg_decode(h[0:16], he[0:32]);
+    zsg_two_mul(value, g[0:16], blind, h[0:16], c[0:16]);
+    zg_encode(out, c[0:16]);
+    secure_zero_u64(c[0:16]);
+    $ret 0;
+}
+$fn:"zk_pedersen_open"(&[uint8] commit, &[uint8] value, &[uint8] blind) -> int64 {
+    $var: Arr[uint8:32] again;
+    $var: int64 st <- zk_pedersen_commit(value, blind, again[0:32]);
+    $var: Arr[uint64:16] p;
+    $if (st != 0) { $ret st; }
+    $if (commit.len() != 32 || zg_decode(p[0:16], commit) != 0) { $ret ERR_ZK_MPC_FHE_INVALID_POINT; }
+    $if (!constant_time_compare(commit, again[0:32])) { $ret ERR_ZK_PROOF_COMMITMENT_OPENING_FAILED; }
+    $ret 0;
+}
+
+# nonce = SHAKE256(tag || seed || witness) mod l, never zero
+$fn:"zsg_nonce"(&[uint8] tag, &[uint8] seed, &[uint8] witness, uint64 idx, &[uint8] out) {
+    $var: Keccak k; $var: Arr[uint8:64] w; $var: Arr[uint8:1] ib;
+    ib[0] <- idx as uint8;
+    shake_init(&k, 256);
+    keccak_absorb(&k, tag); keccak_absorb(&k, seed); keccak_absorb(&k, witness); keccak_absorb(&k, ib[0:1]);
+    keccak_squeeze(&k, w[0:64]);
+    keccak_wipe(&k);
+    zs_from_wide(out, w[0:64]);
+    secure_zero_u8(w[0:64]);
+    $ret;
+}
+
+$fn:"zsg_point_ok"(&[uint8] enc, &[uint64] p) -> int64 {
+    $var: Arr[uint8:32] idn;
+    $var: uint64 i <- 0;
+    $if (enc.len() != 32 || zg_decode(p, enc) != 0) { $ret ERR_ZK_MPC_FHE_INVALID_POINT; }
+    $while (i < 32) { idn[i] <- 0; i += 1; }
+    $if (constant_time_compare(enc, idn[0:32])) { $ret ERR_ZK_MPC_FHE_INVALID_POINT; }
+    $ret 0;
+}
+
+$fn:"zk_schnorr_prove"(&ZkTranscript t, &[uint8] x, &[uint8] seed, &[uint8] proof) -> int64 {
+    $var: Arr[uint64:16] b; $var: Arr[uint64:16] pp; $var: Arr[uint8:32] pe; $var: Arr[uint8:32] k; $var: Arr[uint8:32] c; $var: Arr[uint8:32] s; $var: Arr[uint8:32] cx;
+    $if (zs_check(x) != 0) { $ret ERR_ZK_MPC_FHE_FIELD_ELEMENT_OVERFLOW; }
+    $if (seed.len() != 32 || proof.len() != 64) { $ret ERR_ZK_MPC_FHE_MALFORMED_ENCODING; }
+    zg_base(b[0:16]);
+    zg_mul(pp[0:16], x, b[0:16]); zg_encode(pe[0:32], pp[0:16]);
+    zk_transcript_append(t, "schnorr-statement", pe[0:32]);
+    zsg_nonce("schnorr", seed, x, 0, k[0:32]);
+    zg_mul(pp[0:16], k[0:32], b[0:16]); zg_encode(proof[0:32], pp[0:16]);
+    zk_transcript_append(t, "schnorr-commitment", proof[0:32]);
+    zk_transcript_challenge_scalar(t, "schnorr-challenge", c[0:32]);
+    zs_mul(cx[0:32], c[0:32], x);
+    zs_add(s[0:32], k[0:32], cx[0:32]);
+    $var: uint64 i <- 0;
+    $while (i < 32) { proof[32 + i] <- s[i]; i += 1; }
+    secure_zero_u8(k[0:32]); secure_zero_u8(cx[0:32]); secure_zero_u8(s[0:32]);
+    $ret 0;
+}
+$fn:"zk_schnorr_verify"(&ZkTranscript t, &[uint8] p, &[uint8] proof) -> int64 {
+    $var: Arr[uint64:16] b; $var: Arr[uint64:16] pp; $var: Arr[uint64:16] rr; $var: Arr[uint64:16] l; $var: Arr[uint64:16] r2; $var: Arr[uint64:16] cp;
+    $var: Arr[uint8:32] c;
+    $if (proof.len() != 64) { $ret ERR_ZK_PROOF_BAD_LENGTH; }
+    $if (zsg_point_ok(p, pp[0:16]) != 0) { $ret ERR_ZK_MPC_FHE_INVALID_POINT; }
+    $if (zsg_point_ok(proof[0:32], rr[0:16]) != 0) { $ret ERR_ZK_MPC_FHE_INVALID_POINT; }
+    $if (zs_check(proof[32:64]) != 0) { $ret ERR_ZK_MPC_FHE_FIELD_ELEMENT_OVERFLOW; }
+    zk_transcript_append(t, "schnorr-statement", p);
+    zk_transcript_append(t, "schnorr-commitment", proof[0:32]);
+    zk_transcript_challenge_scalar(t, "schnorr-challenge", c[0:32]);
+    zg_base(b[0:16]);
+    zg_mul(l[0:16], proof[32:64], b[0:16]);
+    zg_mul(cp[0:16], c[0:32], pp[0:16]);
+    zg_add(r2[0:16], rr[0:16], cp[0:16]);
+    $if (!zg_eq(l[0:16], r2[0:16])) { $ret ERR_ZK_MPC_FHE_INVALID_PROOF; }
+    $ret 0;
+}
+
+$fn:"zk_dleq_prove"(&ZkTranscript t, &[uint8] x, &[uint8] g, &[uint8] h, &[uint8] seed, &[uint8] proof) -> int64 {
+    $var: Arr[uint64:16] gp; $var: Arr[uint64:16] hp; $var: Arr[uint64:16] pp; $var: Arr[uint64:16] qp;
+    $var: Arr[uint8:32] pe; $var: Arr[uint8:32] qe; $var: Arr[uint8:32] k; $var: Arr[uint8:32] c; $var: Arr[uint8:32] cx; $var: Arr[uint8:32] s; $var: uint64 i <- 0;
+    $if (zs_check(x) != 0) { $ret ERR_ZK_MPC_FHE_FIELD_ELEMENT_OVERFLOW; }
+    $if (seed.len() != 32 || proof.len() != 96) { $ret ERR_ZK_MPC_FHE_MALFORMED_ENCODING; }
+    $if (zsg_point_ok(g, gp[0:16]) != 0 || zsg_point_ok(h, hp[0:16]) != 0) { $ret ERR_ZK_MPC_FHE_INVALID_POINT; }
+    zg_mul(pp[0:16], x, gp[0:16]); zg_encode(pe[0:32], pp[0:16]);
+    zg_mul(qp[0:16], x, hp[0:16]); zg_encode(qe[0:32], qp[0:16]);
+    zk_transcript_append(t, "dleq-g", g); zk_transcript_append(t, "dleq-h", h);
+    zk_transcript_append(t, "dleq-p", pe[0:32]); zk_transcript_append(t, "dleq-q", qe[0:32]);
+    zsg_nonce("dleq", seed, x, 0, k[0:32]);
+    zg_mul(pp[0:16], k[0:32], gp[0:16]); zg_encode(proof[0:32], pp[0:16]);
+    zg_mul(qp[0:16], k[0:32], hp[0:16]); zg_encode(proof[32:64], qp[0:16]);
+    zk_transcript_append(t, "dleq-r1", proof[0:32]); zk_transcript_append(t, "dleq-r2", proof[32:64]);
+    zk_transcript_challenge_scalar(t, "dleq-challenge", c[0:32]);
+    zs_mul(cx[0:32], c[0:32], x); zs_add(s[0:32], k[0:32], cx[0:32]);
+    $while (i < 32) { proof[64 + i] <- s[i]; i += 1; }
+    secure_zero_u8(k[0:32]); secure_zero_u8(cx[0:32]); secure_zero_u8(s[0:32]);
+    $ret 0;
+}
+$fn:"zk_dleq_verify"(&ZkTranscript t, &[uint8] g, &[uint8] h, &[uint8] p, &[uint8] q, &[uint8] proof) -> int64 {
+    $var: Arr[uint64:16] gp; $var: Arr[uint64:16] hp; $var: Arr[uint64:16] pp; $var: Arr[uint64:16] qp; $var: Arr[uint64:16] r1; $var: Arr[uint64:16] r2;
+    $var: Arr[uint64:16] l; $var: Arr[uint64:16] m; $var: Arr[uint64:16] cp; $var: Arr[uint8:32] c;
+    $if (proof.len() != 96) { $ret ERR_ZK_PROOF_BAD_LENGTH; }
+    $if (zsg_point_ok(g, gp[0:16]) != 0 || zsg_point_ok(h, hp[0:16]) != 0 || zsg_point_ok(p, pp[0:16]) != 0 || zsg_point_ok(q, qp[0:16]) != 0) { $ret ERR_ZK_MPC_FHE_INVALID_POINT; }
+    $if (zsg_point_ok(proof[0:32], r1[0:16]) != 0 || zsg_point_ok(proof[32:64], r2[0:16]) != 0) { $ret ERR_ZK_MPC_FHE_INVALID_POINT; }
+    $if (zs_check(proof[64:96]) != 0) { $ret ERR_ZK_MPC_FHE_FIELD_ELEMENT_OVERFLOW; }
+    zk_transcript_append(t, "dleq-g", g); zk_transcript_append(t, "dleq-h", h);
+    zk_transcript_append(t, "dleq-p", p); zk_transcript_append(t, "dleq-q", q);
+    zk_transcript_append(t, "dleq-r1", proof[0:32]); zk_transcript_append(t, "dleq-r2", proof[32:64]);
+    zk_transcript_challenge_scalar(t, "dleq-challenge", c[0:32]);
+    zg_mul(l[0:16], proof[64:96], gp[0:16]); zg_mul(cp[0:16], c[0:32], pp[0:16]); zg_add(m[0:16], r1[0:16], cp[0:16]);
+    $if (!zg_eq(l[0:16], m[0:16])) { $ret ERR_ZK_MPC_FHE_INVALID_PROOF; }
+    zg_mul(l[0:16], proof[64:96], hp[0:16]); zg_mul(cp[0:16], c[0:32], qp[0:16]); zg_add(m[0:16], r2[0:16], cp[0:16]);
+    $if (!zg_eq(l[0:16], m[0:16])) { $ret ERR_ZK_MPC_FHE_INVALID_PROOF; }
+    $ret 0;
+}
+
+# OR proof: branch which (0 or 1) is real. Simulated branch j: random c_j, s_j, R_j = s_j B - c_j P_j.
+$fn:"zk_or_prove"(&ZkTranscript t, uint64 which, &[uint8] x, &[uint8] p1, &[uint8] p2, &[uint8] seed, &[uint8] proof) -> int64 {
+    $var: Arr[uint64:16] b; $var: Arr[uint64:16] pa; $var: Arr[uint64:16] pb; $var: Arr[uint64:16] t1; $var: Arr[uint64:16] t2; $var: Arr[uint64:16] pj;
+    $var: Arr[uint8:32] k; $var: Arr[uint8:32] cj; $var: Arr[uint8:32] sj; $var: Arr[uint8:32] c; $var: Arr[uint8:32] ci; $var: Arr[uint8:32] si; $var: Arr[uint8:32] cx; $var: Arr[uint8:32] xp;
+    $var: uint64 i <- 0; $var: uint64 other <- 1 - which;
+    $if (which > 1) { $ret ERR_ZK_PROOF_OR_BRANCH_INVALID; }
+    $if (zs_check(x) != 0) { $ret ERR_ZK_MPC_FHE_FIELD_ELEMENT_OVERFLOW; }
+    $if (seed.len() != 64 || proof.len() != 192) { $ret ERR_ZK_MPC_FHE_MALFORMED_ENCODING; }
+    $if (zsg_point_ok(p1, pa[0:16]) != 0 || zsg_point_ok(p2, pb[0:16]) != 0) { $ret ERR_ZK_MPC_FHE_INVALID_POINT; }
+    zg_base(b[0:16]);
+    # the real branch must hold: x B equals the chosen point
+    zg_mul(t1[0:16], x, b[0:16]);
+    $if (which == 0) { $if (!zg_eq(t1[0:16], pa[0:16])) { $ret ERR_ZK_PROOF_OR_BRANCH_INVALID; } }
+    $if (which == 1) { $if (!zg_eq(t1[0:16], pb[0:16])) { $ret ERR_ZK_PROOF_OR_BRANCH_INVALID; } }
+    zsg_nonce("or-real", seed[0:32], x, 0, k[0:32]);
+    zsg_nonce("or-sim-c", seed[32:64], x, 1, cj[0:32]);
+    zsg_nonce("or-sim-s", seed[32:64], x, 2, sj[0:32]);
+    # R_real = k B ; R_sim = sj B - cj P_other
+    zg_mul(t1[0:16], k[0:32], b[0:16]);
+    $if (other == 0) { bn_copy(pj[0:16], pa[0:16]); } $else { bn_copy(pj[0:16], pb[0:16]); }
+    zg_mul(t2[0:16], sj[0:32], b[0:16]);
+    zg_mul(pa[0:16], cj[0:32], pj[0:16]); zg_neg(pa[0:16], pa[0:16]);
+    zg_add(t2[0:16], t2[0:16], pa[0:16]);
+    $if (which == 0) { zg_encode(proof[0:32], t1[0:16]); zg_encode(proof[32:64], t2[0:16]); } $else { zg_encode(proof[0:32], t2[0:16]); zg_encode(proof[32:64], t1[0:16]); }
+    zk_transcript_append(t, "or-p1", p1); zk_transcript_append(t, "or-p2", p2);
+    zk_transcript_append(t, "or-r1", proof[0:32]); zk_transcript_append(t, "or-r2", proof[32:64]);
+    zk_transcript_challenge_scalar(t, "or-challenge", c[0:32]);
+    zs_sub(ci[0:32], c[0:32], cj[0:32]);
+    zs_mul(cx[0:32], ci[0:32], x); zs_add(si[0:32], k[0:32], cx[0:32]);
+    $if (which == 0) {
+        $while (i < 32) { proof[64 + i] <- ci[i]; proof[96 + i] <- cj[i]; proof[128 + i] <- si[i]; proof[160 + i] <- sj[i]; i += 1; }
+    } $else {
+        $while (i < 32) { proof[64 + i] <- cj[i]; proof[96 + i] <- ci[i]; proof[128 + i] <- sj[i]; proof[160 + i] <- si[i]; i += 1; }
+    }
+    secure_zero_u8(k[0:32]); secure_zero_u8(cx[0:32]); secure_zero_u8(si[0:32]); secure_zero_u8(sj[0:32]); secure_zero_u8(cj[0:32]);
+    $ret 0;
+}
+$fn:"zk_or_verify"(&ZkTranscript t, &[uint8] p1, &[uint8] p2, &[uint8] proof) -> int64 {
+    $var: Arr[uint64:16] b; $var: Arr[uint64:16] pa; $var: Arr[uint64:16] pb; $var: Arr[uint64:16] r1; $var: Arr[uint64:16] r2; $var: Arr[uint64:16] l; $var: Arr[uint64:16] m; $var: Arr[uint64:16] cp;
+    $var: Arr[uint8:32] c; $var: Arr[uint8:32] csum;
+    $if (proof.len() != 192) { $ret ERR_ZK_PROOF_BAD_LENGTH; }
+    $if (zsg_point_ok(p1, pa[0:16]) != 0 || zsg_point_ok(p2, pb[0:16]) != 0) { $ret ERR_ZK_MPC_FHE_INVALID_POINT; }
+    $if (zsg_point_ok(proof[0:32], r1[0:16]) != 0 || zsg_point_ok(proof[32:64], r2[0:16]) != 0) { $ret ERR_ZK_MPC_FHE_INVALID_POINT; }
+    $if (zs_check(proof[64:96]) != 0 || zs_check(proof[96:128]) != 0 || zs_check(proof[128:160]) != 0 || zs_check(proof[160:192]) != 0) { $ret ERR_ZK_MPC_FHE_FIELD_ELEMENT_OVERFLOW; }
+    zk_transcript_append(t, "or-p1", p1); zk_transcript_append(t, "or-p2", p2);
+    zk_transcript_append(t, "or-r1", proof[0:32]); zk_transcript_append(t, "or-r2", proof[32:64]);
+    zk_transcript_challenge_scalar(t, "or-challenge", c[0:32]);
+    zs_add(csum[0:32], proof[64:96], proof[96:128]);
+    $if (!constant_time_compare(csum[0:32], c[0:32])) { $ret ERR_ZK_PROOF_OR_BRANCH_INVALID; }
+    zg_base(b[0:16]);
+    zg_mul(l[0:16], proof[128:160], b[0:16]); zg_mul(cp[0:16], proof[64:96], pa[0:16]); zg_add(m[0:16], r1[0:16], cp[0:16]);
+    $if (!zg_eq(l[0:16], m[0:16])) { $ret ERR_ZK_MPC_FHE_INVALID_PROOF; }
+    zg_mul(l[0:16], proof[160:192], b[0:16]); zg_mul(cp[0:16], proof[96:128], pb[0:16]); zg_add(m[0:16], r2[0:16], cp[0:16]);
+    $if (!zg_eq(l[0:16], m[0:16])) { $ret ERR_ZK_MPC_FHE_INVALID_PROOF; }
+    $ret 0;
+}

@@ -1,0 +1,51 @@
+$lang: 6;
+# wire.vtra : big endian field writers and bounds checked readers of the TLS wire format (RFC 8446 section 3), shared by the record, hello and engine parts.
+#   Writers take the buffer and a position and return the next position; a write past the end of the buffer returns TLS_WIRE_FULL (the caller checks once at the end of a message).
+#   tls_put_byte(&[uint8] b, uint64 at, uint64 v) -> uint64, tls_put_short, tls_put_triple (24 bit), tls_put_word (32 bit), tls_put_bytes(&[uint8] b, uint64 at, &[uint8] s) -> uint64
+#   tls_get_byte(&[uint8] b, uint64 at) -> uint64, tls_get_short, tls_get_triple, tls_get_word; the caller has checked the bounds with tls_has(b, at, n)
+#   tls_has(&[uint8] b, uint64 at, uint64 n) -> bool        at + n <= b.len() without overflow
+#   tls_ct_equal(&[uint8] a, &[uint8] b) -> bool            constant time comparison of equal length byte strings (false when the lengths differ)
+$const: uint64 TLS_WIRE_FULL <- 0xFFFFFFFFFFFF;
+
+$fn:"tls_has"(&[uint8] b, uint64 at, uint64 n) -> bool {
+    $if (at > b.len()) { $ret false; }
+    $ret n <= b.len() - at;
+}
+$fn:"tls_put_byte"(&[uint8] b, uint64 at, uint64 v) -> uint64 {
+    $if (at >= b.len()) { $ret TLS_WIRE_FULL; }
+    b[at] <- (v & 255) as uint8;
+    $ret at + 1;
+}
+$fn:"tls_put_short"(&[uint8] b, uint64 at, uint64 v) -> uint64 {
+    $if (at >= TLS_WIRE_FULL || !tls_has(b, at, 2)) { $ret TLS_WIRE_FULL; }
+    b[at] <- ((v >&s 8) & 255) as uint8; b[at + 1] <- (v & 255) as uint8;
+    $ret at + 2;
+}
+$fn:"tls_put_triple"(&[uint8] b, uint64 at, uint64 v) -> uint64 {
+    $if (at >= TLS_WIRE_FULL || !tls_has(b, at, 3)) { $ret TLS_WIRE_FULL; }
+    b[at] <- ((v >&s 16) & 255) as uint8; b[at + 1] <- ((v >&s 8) & 255) as uint8; b[at + 2] <- (v & 255) as uint8;
+    $ret at + 3;
+}
+$fn:"tls_put_word"(&[uint8] b, uint64 at, uint64 v) -> uint64 {
+    $if (at >= TLS_WIRE_FULL || !tls_has(b, at, 4)) { $ret TLS_WIRE_FULL; }
+    b[at] <- ((v >&s 24) & 255) as uint8; b[at + 1] <- ((v >&s 16) & 255) as uint8; b[at + 2] <- ((v >&s 8) & 255) as uint8; b[at + 3] <- (v & 255) as uint8;
+    $ret at + 4;
+}
+$fn:"tls_put_bytes"(&[uint8] b, uint64 at, &[uint8] s) -> uint64 {
+    $var: uint64 i <- 0;
+    $if (at >= TLS_WIRE_FULL || !tls_has(b, at, s.len())) { $ret TLS_WIRE_FULL; }
+    $while (i < s.len()) { b[at + i] <- s[i]; i += 1; }
+    $ret at + s.len();
+}
+$fn:"tls_get_byte"(&[uint8] b, uint64 at) -> uint64 { $ret b[at] as uint64; }
+$fn:"tls_get_short"(&[uint8] b, uint64 at) -> uint64 { $ret ((b[at] as uint64) <&s 8) | (b[at + 1] as uint64); }
+$fn:"tls_get_triple"(&[uint8] b, uint64 at) -> uint64 { $ret ((b[at] as uint64) <&s 16) | ((b[at + 1] as uint64) <&s 8) | (b[at + 2] as uint64); }
+$fn:"tls_get_word"(&[uint8] b, uint64 at) -> uint64 { $ret ((b[at] as uint64) <&s 24) | ((b[at + 1] as uint64) <&s 16) | ((b[at + 2] as uint64) <&s 8) | (b[at + 3] as uint64); }
+
+$fn:"tls_ct_equal"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 d <- 0;
+    $if (a.len() != b.len()) { $ret false; }
+    $while (i < a.len()) { d |= (a[i] ^ b[i]) as uint64; i += 1; }
+    $ret d == 0;
+}

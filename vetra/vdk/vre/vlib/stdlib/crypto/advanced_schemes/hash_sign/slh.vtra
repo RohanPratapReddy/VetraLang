@@ -1,0 +1,105 @@
+$lang: 6;
+# slh.vtra : SLH-DSA (FIPS 205 final text) for the six parameter sets (set 0..5 = 128s 128f 192s 192f 256s 256f) and both hash families (fam 0 SHAKE, 1 SHA-2).
+#   pq_slh_keygen(set, fam, &[uint8] sk_seed, &[uint8] sk_prf, &[uint8] pk_seed, &[uint8] pk_out, &[uint8] sk_out) -> status      the three seeds are n bytes each (injected randomness)
+#   pq_slh_sign(set, fam, &[uint8] sk, &[uint8] msg, &[uint8] ctx, &[uint8] opt_rand, &[uint8] sig_out) -> status
+#         opt_rand is n bytes (hedged) or empty (deterministic: PK.seed is used, section 10.2.1); ctx at most 255 bytes
+#   pq_slh_verify(set, fam, &[uint8] pk, &[uint8] msg, &[uint8] ctx, &[uint8] sig) -> status    0, ERR_PQ_INVALID_SIGNATURE, or a size / context error
+# Sizes are pq_slh_pk, pq_slh_sk and pq_slh_sig of post_quantum_core. sk = SK.seed || SK.prf || PK.seed || PK.root, pk = PK.seed || PK.root.
+$import: ../../core/ct;
+$import: ../../core/secret;
+$import: ../../primitives;
+$import: ../post_quantum_errors;
+$import: ../post_quantum_core;
+$import: ./address;
+$import: ./tweak;
+$import: ./wots;
+$import: ./tree;
+$import: ./fors;
+
+$fn:"slh_to_int"(&[uint8] b) -> uint64 {
+    $var: uint64 v <- 0; $var: uint64 i <- 0;
+    $while (i < b.len()) { v <- (v <&s 8) | (b[i] as uint64); i += 1; }
+    $ret v;
+}
+$fn:"slh_bytes_for_bits"(uint64 bits) -> uint64 { $ret (bits + 7) // 8; }
+
+$fn:"pq_slh_keygen"(uint64 set, uint64 fam, &[uint8] sk_seed, &[uint8] sk_prf, &[uint8] pk_seed, &[uint8] pk, &[uint8] sk) -> int64 {
+    $var: SlhCtx c;
+    $var: Arr[uint8:32] adrs;
+    $var: Arr[uint8:32] root;
+    $var: uint64 i <- 0;
+    $var: int64 st <- slh_ctx_init(&c, set, fam);
+    $if (st != 0) { $ret st; }
+    $if (sk_seed.len() != c.n || sk_prf.len() != c.n || pk_seed.len() != c.n || pk.len() != 2 * c.n || sk.len() != 4 * c.n) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    $while (i < c.n) { c.sk_seed[i] <- sk_seed[i]; c.pk_seed[i] <- pk_seed[i]; i += 1; }
+    sa_zero(adrs[0:32]);
+    sa_set_layer(adrs[0:32], c.d - 1);
+    slh_xmss_node(&c, 0, c.hp, adrs[0:32], root[0:c.n]);
+    i <- 0;
+    $while (i < c.n) {
+        sk[i] <- sk_seed[i]; sk[c.n + i] <- sk_prf[i]; sk[2 * c.n + i] <- pk_seed[i]; sk[3 * c.n + i] <- root[i];
+        pk[i] <- pk_seed[i]; pk[c.n + i] <- root[i];
+        i += 1;
+    }
+    secure_zero_u8(c.sk_seed[0:32]);
+    $ret 0;
+}
+
+$fn:"pq_slh_sign"(uint64 set, uint64 fam, &[uint8] sk, &[uint8] msg, &[uint8] ctx, &[uint8] opt, &[uint8] sig) -> int64 {
+    $var: SlhCtx c;
+    $var: Arr[uint8:32] adrs;
+    $var: Arr[uint8:32] pkf;
+    $var: Arr[uint8:64] dg;
+    $var: uint64 i <- 0; $var: uint64 mdl <- 0; $var: uint64 tl <- 0; $var: uint64 ll <- 0; $var: uint64 idx_tree <- 0; $var: uint64 idx_leaf <- 0;
+    $var: uint64 fl <- 0; $var: uint64 pos <- 0;
+    $var: int64 st <- slh_ctx_init(&c, set, fam);
+    $if (st != 0) { $ret st; }
+    $if (sk.len() != 4 * c.n || sig.len() != pq_slh_sig(set) || (opt.len() != 0 && opt.len() != c.n)) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    $if (ctx.len() > 255) { $ret ERR_PQ_CONTEXT_TOO_LONG; }
+    $while (i < c.n) { c.sk_seed[i] <- sk[i]; c.pk_seed[i] <- sk[2 * c.n + i]; i += 1; }
+    $if (opt.len() == 0) {
+        slh_prf_msg(&c, sk[c.n:2 * c.n], sk[2 * c.n:3 * c.n], ctx, msg, sig[0:c.n]);
+    } $else {
+        slh_prf_msg(&c, sk[c.n:2 * c.n], opt, ctx, msg, sig[0:c.n]);
+    }
+    slh_h_msg(&c, sig[0:c.n], sk[3 * c.n:4 * c.n], ctx, msg, dg[0:c.m]);
+    mdl <- slh_bytes_for_bits(c.k * c.a); tl <- slh_bytes_for_bits(c.h - c.hp); ll <- slh_bytes_for_bits(c.hp);
+    idx_tree <- slh_ht_mask(slh_to_int(dg[mdl:mdl + tl]), c.h - c.hp);
+    idx_leaf <- slh_ht_mask(slh_to_int(dg[mdl + tl:mdl + tl + ll]), c.hp);
+    sa_zero(adrs[0:32]);
+    sa_set_tree(adrs[0:32], idx_tree);
+    sa_set_type_clear(adrs[0:32], SA_FORS_TREE);
+    sa_set_keypair(adrs[0:32], idx_leaf);
+    fl <- c.k * (c.a + 1) * c.n;
+    slh_fors_sign(&c, dg[0:mdl], adrs[0:32], sig[c.n:c.n + fl]);
+    slh_fors_pk_from_sig(&c, sig[c.n:c.n + fl], dg[0:mdl], adrs[0:32], pkf[0:c.n]);
+    slh_ht_sign(&c, pkf[0:c.n], idx_tree, idx_leaf, sig[c.n + fl:sig.len()]);
+    secure_zero_u8(c.sk_seed[0:32]);
+    $ret 0;
+}
+
+$fn:"pq_slh_verify"(uint64 set, uint64 fam, &[uint8] pk, &[uint8] msg, &[uint8] ctx, &[uint8] sig) -> int64 {
+    $var: SlhCtx c;
+    $var: Arr[uint8:32] adrs;
+    $var: Arr[uint8:32] pkf;
+    $var: Arr[uint8:64] dg;
+    $var: uint64 i <- 0; $var: uint64 mdl <- 0; $var: uint64 tl <- 0; $var: uint64 ll <- 0; $var: uint64 idx_tree <- 0; $var: uint64 idx_leaf <- 0;
+    $var: uint64 fl <- 0;
+    $var: int64 st <- slh_ctx_init(&c, set, fam);
+    $if (st != 0) { $ret st; }
+    $if (pk.len() != 2 * c.n || sig.len() != pq_slh_sig(set)) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    $if (ctx.len() > 255) { $ret ERR_PQ_CONTEXT_TOO_LONG; }
+    $while (i < c.n) { c.pk_seed[i] <- pk[i]; i += 1; }
+    slh_h_msg(&c, sig[0:c.n], pk[c.n:2 * c.n], ctx, msg, dg[0:c.m]);
+    mdl <- slh_bytes_for_bits(c.k * c.a); tl <- slh_bytes_for_bits(c.h - c.hp); ll <- slh_bytes_for_bits(c.hp);
+    idx_tree <- slh_ht_mask(slh_to_int(dg[mdl:mdl + tl]), c.h - c.hp);
+    idx_leaf <- slh_ht_mask(slh_to_int(dg[mdl + tl:mdl + tl + ll]), c.hp);
+    sa_zero(adrs[0:32]);
+    sa_set_tree(adrs[0:32], idx_tree);
+    sa_set_type_clear(adrs[0:32], SA_FORS_TREE);
+    sa_set_keypair(adrs[0:32], idx_leaf);
+    fl <- c.k * (c.a + 1) * c.n;
+    slh_fors_pk_from_sig(&c, sig[c.n:c.n + fl], dg[0:mdl], adrs[0:32], pkf[0:c.n]);
+    $if (slh_ht_verify(&c, pkf[0:c.n], sig[c.n + fl:sig.len()], idx_tree, idx_leaf, pk[c.n:2 * c.n]) == 0) { $ret ERR_PQ_INVALID_SIGNATURE; }
+    $ret 0;
+}

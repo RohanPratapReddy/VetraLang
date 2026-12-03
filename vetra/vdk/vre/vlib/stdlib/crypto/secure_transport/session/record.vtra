@@ -1,0 +1,144 @@
+$lang: 6;
+# record.vtra : the TLS record layer (RFC 8446 section 5): plaintext records and protected records of the three AEAD suites.
+#   $struct:TlsCipher { key iv seq klen chacha active }    one direction of protected traffic: AEAD key, 12 byte static IV, 64 bit sequence number
+#   tls_cipher_init(&TlsCipher c, uint64 suite, &[uint8] key, &[uint8] iv) -> int64      ERR_SSL_NO_SHARED_CIPHER for a suite outside 0x1301 to 0x1303; sequence restarts at 0
+#   tls_cipher_clear(&TlsCipher c)                           wipes the key and the IV
+#   tls_record_plain(uint64 type, uint64 legacy_version, &[uint8] fragment, &[uint8] out) -> int64      header and fragment; the record length, or ERR_TLS_RECORD_OVERFLOW above 16384 bytes
+#   tls_record_seal(&TlsCipher c, uint64 type, &[uint8] plain, &[uint8] out) -> int64      TLSInnerPlaintext, AEAD with the record header as additional data; the record length, or an error
+#   tls_record_open(&TlsCipher c, &[uint8] record, &[uint8] out, &uint64 type, &uint64 plen) -> int64    record is exactly header and body; 0 on success; ERR_TLS_DECRYPT_FAILED (bad tag), ERR_TLS_RECORD_OVERFLOW,
+#                                                           ERR_SSL_PROTOCOL_VIOLATION (no content type inside, bad header); the sequence number advances only on success
+#   tls_record_split(&[uint8] src, uint64 at, &uint64 type, &uint64 body_at, &uint64 body_len) -> int64    0 a whole record is present, ERR_SSL_WANT_READ (need more), or a violation
+#   tls_cipher_needs_update(&TlsCipher c) -> bool            true when the sequence number reached the limit after which the key must be updated (2^24 records for AES-GCM, 2^32 for ChaCha20)
+$import: ../../primitives;
+$import: ../../core/suites;
+$import: ../../core/secret;
+$import: ../transport;
+$import: ./wire;
+$import: ./keys;
+
+$const: uint64 TLS_MAX_PLAIN <- 16384;
+$const: uint64 TLS_MAX_CIPHER <- 16640;
+$const: uint64 TLS_TYPE_CCS <- 20;
+$const: uint64 TLS_TYPE_ALERT <- 21;
+$const: uint64 TLS_TYPE_HANDSHAKE <- 22;
+$const: uint64 TLS_TYPE_APPDATA <- 23;
+
+$struct: TlsCipher {
+    Arr[uint8:32] key;
+    Arr[uint8:12] iv;
+    uint64 seq;
+    uint64 klen;
+    uint64 chacha;
+    uint64 active;
+}
+
+$fn:"tls_cipher_init"(&TlsCipher c, uint64 suite, &[uint8] key, &[uint8] iv) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 kl <- tls_suite_keylen(suite);
+    $if (kl == 0) { $ret ERR_SSL_NO_SHARED_CIPHER; }
+    $if (key.len() < kl || iv.len() < 12) { $ret ERR_TLS_CONFIG_INVALID; }
+    $while (i < kl) { c.key[i] <- key[i]; i += 1; }
+    i <- 0;
+    $while (i < 12) { c.iv[i] <- iv[i]; i += 1; }
+    c.seq <- 0; c.klen <- kl; c.active <- 1;
+    $if (suite == 0x1303) { c.chacha <- 1; } $else { c.chacha <- 0; }
+    $ret 0;
+}
+
+$fn:"tls_cipher_clear"(&TlsCipher c) {
+    secure_zero_u8(c.key[0:32]); secure_zero_u8(c.iv[0:12]);
+    c.seq <- 0; c.klen <- 0; c.active <- 0;
+    $ret;
+}
+
+$fn:"tls_cipher_needs_update"(&TlsCipher c) -> bool {
+    $if (c.chacha == 1) { $ret c.seq >= 0xFFFFFFFF; }
+    $ret c.seq >= 0xFFFFFF;
+}
+
+$fn:"tls_nonce_build"(&TlsCipher c, &[uint8] nonce) {
+    $var: uint64 i <- 0;
+    $while (i < 12) { nonce[i] <- c.iv[i]; i += 1; }
+    i <- 0;
+    $while (i < 8) { nonce[11 - i] <- nonce[11 - i] ^ (((c.seq >&s (i * 8)) & 255) as uint8); i += 1; }
+    $ret;
+}
+
+$fn:"tls_record_plain"(uint64 type, uint64 legacy_version, &[uint8] fragment, &[uint8] out) -> int64 {
+    $var: uint64 p <- 0;
+    $if (fragment.len() > TLS_MAX_PLAIN) { $ret ERR_TLS_RECORD_OVERFLOW; }
+    $if (out.len() < fragment.len() + 5) { $ret ERR_TLS_RECORD_OVERFLOW; }
+    p <- tls_put_byte(out, 0, type); p <- tls_put_short(out, p, legacy_version); p <- tls_put_short(out, p, fragment.len());
+    p <- tls_put_bytes(out, p, fragment);
+    $ret p as int64;
+}
+
+$fn:"tls_aead_pick"(&TlsCipher c, &AeadSuite a) {
+    $if (c.chacha == 1) { chacha_poly_aead_suite(a); } $else { aes_gcm_aead_suite(a, c.klen); }
+    $ret;
+}
+
+$fn:"tls_record_seal"(&TlsCipher c, uint64 type, &[uint8] plain, &[uint8] out) -> int64 {
+    $var: Arr[uint8:16400] inner;
+    $var: Arr[uint8:12] nonce;
+    $var: Arr[uint8:5] hdr;
+    $var: AeadSuite a;
+    $var: uint64 n <- plain.len() + 1;
+    $var: uint64 clen <- n + 16;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $if (c.active == 0) { $ret ERR_SSL_PROTOCOL_VIOLATION; }
+    $if (plain.len() > TLS_MAX_PLAIN) { $ret ERR_TLS_RECORD_OVERFLOW; }
+    $if (out.len() < 5 + clen) { $ret ERR_TLS_RECORD_OVERFLOW; }
+    $while (i < plain.len()) { inner[i] <- plain[i]; i += 1; }
+    inner[plain.len()] <- type as uint8;
+    hdr[0] <- 23; hdr[1] <- 3; hdr[2] <- 3; hdr[3] <- ((clen >&s 8) & 255) as uint8; hdr[4] <- (clen & 255) as uint8;
+    tls_nonce_build(c, nonce[0:12]);
+    tls_aead_pick(c, &a);
+    st <- aead_seal(&a, c.key[0:c.klen], nonce[0:12], hdr[0:5], inner[0:n], out[5:5 + n], out[5 + n:5 + clen]);
+    secure_zero_u8(inner[0:16400]);
+    $if (st != 0) { $ret ERR_TLS_DECRYPT_FAILED; }
+    i <- 0;
+    $while (i < 5) { out[i] <- hdr[i]; i += 1; }
+    c.seq += 1;
+    $ret (5 + clen) as int64;
+}
+
+$fn:"tls_record_split"(&[uint8] src, uint64 at, &uint64 type, &uint64 body_at, &uint64 body_len) -> int64 {
+    $var: uint64 len <- 0;
+    $if (!tls_has(src, at, 5)) { $ret ERR_SSL_WANT_READ; }
+    $if (src[at] < 20 || src[at] > 24 || src[at + 1] != 3 || src[at + 2] > 4) { $ret ERR_SSL_PROTOCOL_VIOLATION; }
+    len <- tls_get_short(src, at + 3);
+    $if (len > TLS_MAX_CIPHER) { $ret ERR_TLS_RECORD_OVERFLOW; }
+    $if (!tls_has(src, at + 5, len)) { $ret ERR_SSL_WANT_READ; }
+    *type <- src[at] as uint64; *body_at <- at + 5; *body_len <- len;
+    $ret 0;
+}
+
+$fn:"tls_record_open"(&TlsCipher c, &[uint8] record, &[uint8] out, &uint64 type, &uint64 plen) -> int64 {
+    $var: Arr[uint8:12] nonce;
+    $var: AeadSuite a;
+    $var: uint64 len <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 j <- 0;
+    $var: int64 st <- 0;
+    $if (c.active == 0 || record.len() < 5) { $ret ERR_SSL_PROTOCOL_VIOLATION; }
+    $if (record[0] != 23 || record[1] != 3 || record[2] != 3) { $ret ERR_SSL_PROTOCOL_VIOLATION; }
+    len <- tls_get_short(record, 3);
+    $if (len > TLS_MAX_CIPHER) { $ret ERR_TLS_RECORD_OVERFLOW; }
+    $if (record.len() != 5 + len || len < 17) { $ret ERR_SSL_PROTOCOL_VIOLATION; }
+    n <- len - 16;
+    $if (out.len() < n) { $ret ERR_TLS_RECORD_OVERFLOW; }
+    tls_nonce_build(c, nonce[0:12]);
+    tls_aead_pick(c, &a);
+    st <- aead_open(&a, c.key[0:c.klen], nonce[0:12], record[0:5], record[5:5 + n], record[5 + n:5 + len], out[0:n]);
+    $if (st != 0) { $ret ERR_TLS_DECRYPT_FAILED; }
+    j <- n;
+    $while (j > 0 && out[j - 1] == 0) { j -= 1; }
+    $if (j == 0) { secure_zero_u8(out[0:n]); $ret ERR_SSL_PROTOCOL_VIOLATION; }
+    *type <- out[j - 1] as uint64;
+    *plen <- j - 1;
+    $if (*plen > TLS_MAX_PLAIN) { $ret ERR_TLS_RECORD_OVERFLOW; }
+    c.seq += 1;
+    $ret 0;
+}

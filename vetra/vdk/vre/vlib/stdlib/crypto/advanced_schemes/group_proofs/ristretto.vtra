@@ -1,0 +1,184 @@
+$lang: 6;
+# ristretto.vtra : the prime order group ristretto255 (RFC 9496) on the edwards25519 point code of primitives, and scalar arithmetic modulo the group order l.
+#   zg_decode(&[uint64] p16, &[uint8] enc32) -> status        canonical, non negative s and the three square checks of section 4.3.1; ERR_ZK_MPC_FHE_INVALID_POINT otherwise
+#   zg_encode(&[uint8] out32, &[uint64] p16)                  section 4.3.2
+#   zg_eq(p, q) -> bool   zg_base(p16)   zg_neg(out, p)   zg_add(out, p, q)   zg_mul(out, scalar32, p)
+#   scalars: 32 byte little endian values below l. zs_check(s) -> status   zs_add zs_sub zs_mul (out32, a32, b32)   zs_inv(out32, a32) -> status   zs_from_wide(out32, wide64)   zs_from_u64(out32, v)
+# Point arithmetic is the complete addition law of primitives; the encoding functions select with masks; decoding handles public data.
+$import: ../../core/ct;
+$import: ../../core/secret;
+$import: ../../primitives;
+$import: ../proof_computation_errors;
+
+$static: Arr[uint64:4] ZG_INVSQRT_A_MINUS_D <- [0x99C8FDAA805D40EA, 0x9D2F16175A4172BE, 0x16C27B91FE01D840, 0x786C8905CFAFFCA2];
+$static: Arr[uint64:4] ZG_ORDER_BYTES_UNUSED <- [0, 0, 0, 0];
+
+$fn:"zg_fe_is_neg"(&[uint64] a) -> uint64 { $ret fe25519_is_odd(a); }
+# out = |a| (the even one of a and -a), as a masked select
+$fn:"zg_fe_abs"(&[uint64] out, &[uint64] a) {
+    $var: Arr[uint64:4] n;
+    fe25519_neg(n[0:4], a);
+    ct_select_limbs_u64(fe25519_is_odd(a), out, n[0:4], a);
+    $ret;
+}
+$fn:"zg_fe_cneg"(uint64 flag, &[uint64] out, &[uint64] a) {
+    $var: Arr[uint64:4] n;
+    fe25519_neg(n[0:4], a);
+    ct_select_limbs_u64(flag, out, n[0:4], a);
+    $ret;
+}
+$fn:"zg_fe_const"(&[uint64] out, uint64 v) { bn_set_u64(out[0:4], v); $ret; }
+
+# SQRT_RATIO_M1(u, v): returns was_square, r receives the non negative root of u/v (or of i u/v)
+$fn:"zg_sqrt_ratio"(&[uint64] u, &[uint64] v, &[uint64] r) -> uint64 {
+    $var: Arr[uint64:4] v3;
+    $var: Arr[uint64:4] v7;
+    $var: Arr[uint64:4] t;
+    $var: Arr[uint64:4] chk;
+    $var: Arr[uint64:4] nu;
+    $var: Arr[uint64:4] nui;
+    $var: Arr[uint64:4] rp;
+    $var: uint64 correct <- 0; $var: uint64 flipped <- 0; $var: uint64 flipped_i <- 0;
+    fe25519_sqr(t[0:4], v); fe25519_mul(v3[0:4], t[0:4], v);
+    fe25519_sqr(t[0:4], v3[0:4]); fe25519_mul(v7[0:4], t[0:4], v);
+    fe25519_mul(t[0:4], u, v7[0:4]);
+    fe_pow_p58(r, t[0:4]);
+    fe25519_mul(t[0:4], u, v3[0:4]);
+    fe25519_mul(r, r, t[0:4]);
+    fe25519_sqr(t[0:4], r); fe25519_mul(chk[0:4], t[0:4], v);
+    fe25519_neg(nu[0:4], u);
+    fe25519_mul(nui[0:4], nu[0:4], ED_SQRT_M1[0:4]);
+    correct <- fe25519_eq(chk[0:4], u);
+    flipped <- fe25519_eq(chk[0:4], nu[0:4]);
+    flipped_i <- fe25519_eq(chk[0:4], nui[0:4]);
+    fe25519_mul(rp[0:4], ED_SQRT_M1[0:4], r);
+    ct_select_limbs_u64(ct_choice_or(flipped, flipped_i), r, rp[0:4], r);
+    zg_fe_abs(r, r);
+    $ret ct_choice_or(correct, flipped);
+}
+
+$fn:"zg_decode"(&[uint64] p, &[uint8] enc) -> int64 {
+    $var: Arr[uint64:4] s; $var: Arr[uint64:4] ss; $var: Arr[uint64:4] u1; $var: Arr[uint64:4] u2; $var: Arr[uint64:4] u2s;
+    $var: Arr[uint64:4] v; $var: Arr[uint64:4] w; $var: Arr[uint64:4] inv; $var: Arr[uint64:4] dx; $var: Arr[uint64:4] dy;
+    $var: Arr[uint64:4] x; $var: Arr[uint64:4] y; $var: Arr[uint64:4] t; $var: Arr[uint64:4] one; $var: Arr[uint8:32] chk;
+    $var: uint64 sq <- 0; $var: uint64 i <- 0;
+    $if (enc.len() != 32) { $ret ERR_ZK_MPC_FHE_INVALID_POINT; }
+    # canonical: the re-encoding of the decoded field element must equal the input; top bit clear; s even
+    $if ((enc[31] & 128) != 0 || (enc[0] & 1) != 0) { $ret ERR_ZK_MPC_FHE_INVALID_POINT; }
+    fe25519_from_le(s[0:4], enc);
+    fe25519_to_le(chk[0:32], s[0:4]);
+    $while (i < 32) { $if (chk[i] != enc[i]) { $ret ERR_ZK_MPC_FHE_INVALID_POINT; } i += 1; }
+    zg_fe_const(one[0:4], 1);
+    fe25519_sqr(ss[0:4], s[0:4]);
+    fe25519_sub(u1[0:4], one[0:4], ss[0:4]);
+    fe25519_add(u2[0:4], one[0:4], ss[0:4]);
+    fe25519_sqr(u2s[0:4], u2[0:4]);
+    fe25519_sqr(t[0:4], u1[0:4]); fe25519_mul(t[0:4], t[0:4], ED_D[0:4]); fe25519_neg(t[0:4], t[0:4]);
+    fe25519_sub(v[0:4], t[0:4], u2s[0:4]);
+    fe25519_mul(w[0:4], v[0:4], u2s[0:4]);
+    sq <- zg_sqrt_ratio(one[0:4], w[0:4], inv[0:4]);
+    fe25519_mul(dx[0:4], inv[0:4], u2[0:4]);
+    fe25519_mul(dy[0:4], inv[0:4], dx[0:4]); fe25519_mul(dy[0:4], dy[0:4], v[0:4]);
+    fe25519_add(x[0:4], s[0:4], s[0:4]); fe25519_mul(x[0:4], x[0:4], dx[0:4]); zg_fe_abs(x[0:4], x[0:4]);
+    fe25519_mul(y[0:4], u1[0:4], dy[0:4]);
+    fe25519_mul(t[0:4], x[0:4], y[0:4]);
+    $if (sq == 0 || zg_fe_is_neg(t[0:4]) == 1 || fe25519_is_zero(y[0:4]) == 1) { $ret ERR_ZK_MPC_FHE_INVALID_POINT; }
+    bn_copy(p[0:4], x[0:4]); bn_copy(p[4:8], y[0:4]); bn_set_u64(p[8:12], 1); bn_copy(p[12:16], t[0:4]);
+    $ret 0;
+}
+
+$fn:"zg_encode"(&[uint8] out, &[uint64] p) {
+    $var: Arr[uint64:4] u1; $var: Arr[uint64:4] u2; $var: Arr[uint64:4] a; $var: Arr[uint64:4] b; $var: Arr[uint64:4] inv;
+    $var: Arr[uint64:4] den1; $var: Arr[uint64:4] den2; $var: Arr[uint64:4] zinv; $var: Arr[uint64:4] ix; $var: Arr[uint64:4] iy;
+    $var: Arr[uint64:4] ench; $var: Arr[uint64:4] x; $var: Arr[uint64:4] y; $var: Arr[uint64:4] dinv; $var: Arr[uint64:4] t; $var: Arr[uint64:4] one;
+    $var: uint64 rot <- 0; $var: uint64 neg <- 0;
+    zg_fe_const(one[0:4], 1);
+    fe25519_add(a[0:4], p[8:12], p[4:8]); fe25519_sub(b[0:4], p[8:12], p[4:8]); fe25519_mul(u1[0:4], a[0:4], b[0:4]);
+    fe25519_mul(u2[0:4], p[0:4], p[4:8]);
+    fe25519_sqr(a[0:4], u2[0:4]); fe25519_mul(a[0:4], a[0:4], u1[0:4]);
+    zg_sqrt_ratio(one[0:4], a[0:4], inv[0:4]);
+    fe25519_mul(den1[0:4], inv[0:4], u1[0:4]);
+    fe25519_mul(den2[0:4], inv[0:4], u2[0:4]);
+    fe25519_mul(zinv[0:4], den1[0:4], den2[0:4]); fe25519_mul(zinv[0:4], zinv[0:4], p[12:16]);
+    fe25519_mul(ix[0:4], p[0:4], ED_SQRT_M1[0:4]);
+    fe25519_mul(iy[0:4], p[4:8], ED_SQRT_M1[0:4]);
+    fe25519_mul(ench[0:4], den1[0:4], ZG_INVSQRT_A_MINUS_D[0:4]);
+    fe25519_mul(t[0:4], p[12:16], zinv[0:4]);
+    rot <- zg_fe_is_neg(t[0:4]);
+    ct_select_limbs_u64(rot, x[0:4], iy[0:4], p[0:4]);
+    ct_select_limbs_u64(rot, y[0:4], ix[0:4], p[4:8]);
+    ct_select_limbs_u64(rot, dinv[0:4], ench[0:4], den2[0:4]);
+    fe25519_mul(t[0:4], x[0:4], zinv[0:4]);
+    neg <- zg_fe_is_neg(t[0:4]);
+    zg_fe_cneg(neg, y[0:4], y[0:4]);
+    fe25519_sub(t[0:4], p[8:12], y[0:4]);
+    fe25519_mul(t[0:4], dinv[0:4], t[0:4]);
+    zg_fe_abs(t[0:4], t[0:4]);
+    fe25519_to_le(out, t[0:4]);
+    $ret;
+}
+
+$fn:"zg_eq"(&[uint64] p, &[uint64] q) -> bool {
+    $var: Arr[uint64:4] a; $var: Arr[uint64:4] b; $var: Arr[uint64:4] c; $var: Arr[uint64:4] d;
+    fe25519_mul(a[0:4], p[0:4], q[4:8]); fe25519_mul(b[0:4], p[4:8], q[0:4]);
+    fe25519_mul(c[0:4], p[4:8], q[4:8]); fe25519_mul(d[0:4], p[0:4], q[0:4]);
+    $ret fe25519_eq(a[0:4], b[0:4]) == 1 || fe25519_eq(c[0:4], d[0:4]) == 1;
+}
+$fn:"zg_base"(&[uint64] p) { ed_base(p); $ret; }
+$fn:"zg_neg"(&[uint64] out, &[uint64] p) {
+    fe25519_neg(out[0:4], p[0:4]); bn_copy(out[4:8], p[4:8]); bn_copy(out[8:12], p[8:12]); fe25519_neg(out[12:16], p[12:16]);
+    $ret;
+}
+$fn:"zg_add"(&[uint64] out, &[uint64] p, &[uint64] q) { ed_pt_add(out, p, q); $ret; }
+$fn:"zg_mul"(&[uint64] out, &[uint8] scalar, &[uint64] p) { ed_pt_mul(out, scalar, p); $ret; }
+
+# ---- scalars modulo l
+$fn:"zs_check"(&[uint8] s) -> int64 {
+    $var: Arr[uint64:4] a;
+    $if (s.len() != 32) { $ret ERR_ZK_MPC_FHE_FIELD_ELEMENT_OVERFLOW; }
+    bn_from_le(a[0:4], s);
+    $if (bn_cmp_vartime(a[0:4], MR_L25519[0:4]) >= 0) { $ret ERR_ZK_MPC_FHE_FIELD_ELEMENT_OVERFLOW; }
+    $ret 0;
+}
+$fn:"zs_add"(&[uint8] out, &[uint8] a, &[uint8] b) {
+    $var: Arr[uint64:4] x; $var: Arr[uint64:4] y; $var: Arr[uint64:4] z;
+    bn_from_le(x[0:4], a); bn_from_le(y[0:4], b);
+    bn_mod_add(z[0:4], x[0:4], y[0:4], MR_L25519[0:4]);
+    bn_to_le(out, z[0:4]);
+    $ret;
+}
+$fn:"zs_sub"(&[uint8] out, &[uint8] a, &[uint8] b) {
+    $var: Arr[uint64:4] x; $var: Arr[uint64:4] y; $var: Arr[uint64:4] z;
+    bn_from_le(x[0:4], a); bn_from_le(y[0:4], b);
+    bn_mod_sub(z[0:4], x[0:4], y[0:4], MR_L25519[0:4]);
+    bn_to_le(out, z[0:4]);
+    $ret;
+}
+$fn:"zs_mul"(&[uint8] out, &[uint8] a, &[uint8] b) {
+    $var: Arr[uint64:4] x; $var: Arr[uint64:4] y; $var: Arr[uint64:4] z;
+    bn_from_le(x[0:4], a); bn_from_le(y[0:4], b);
+    bn_mod_mul(z[0:4], x[0:4], y[0:4], MR_L25519[0:4]);
+    bn_to_le(out, z[0:4]);
+    $ret;
+}
+$fn:"zs_inv"(&[uint8] out, &[uint8] a) -> int64 {
+    $var: Arr[uint64:4] x; $var: Arr[uint64:4] z;
+    $if (zs_check(a) != 0) { $ret ERR_ZK_MPC_FHE_FIELD_ELEMENT_OVERFLOW; }
+    bn_from_le(x[0:4], a);
+    $if (bn_ct_is_zero(x[0:4]) == 1) { $ret ERR_ZK_MPC_FHE_FIELD_ELEMENT_OVERFLOW; }
+    bn_mod_inv_prime(z[0:4], x[0:4], MR_L25519[0:4]);
+    bn_to_le(out, z[0:4]);
+    $ret 0;
+}
+$fn:"zs_from_wide"(&[uint8] out, &[uint8] wide) {
+    $var: Arr[uint64:4] z;
+    ed_reduce64(z[0:4], wide);
+    bn_to_le(out, z[0:4]);
+    $ret;
+}
+$fn:"zs_from_u64"(&[uint8] out, uint64 v) {
+    $var: Arr[uint64:4] z;
+    bn_set_u64(z[0:4], v);
+    bn_to_le(out, z[0:4]);
+    $ret;
+}

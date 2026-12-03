@@ -1,0 +1,86 @@
+$lang: 6;
+# hello.vtra : extension block helpers shared by the client and server parts (RFC 8446 section 4.2).
+#   tls_ext_check(&[uint8] exts) -> int64                  0 when the block is a well formed list of (type, length, data) with no extension type twice, else ERR_SSL_PROTOCOL_VIOLATION
+#   tls_ext_find(&[uint8] exts, uint64 want, &uint64 off, &uint64 len) -> int64     0 found (off, len locate the data), 1 absent, ERR_SSL_PROTOCOL_VIOLATION on a malformed block
+#   tls_put_ext_begin(&[uint8] b, uint64 at, uint64 type) -> uint64     writes the type and a zero length; tls_put_ext_end(&[uint8] b, uint64 at, uint64 start) -> uint64 patches the length (start is the value of tls_put_ext_begin's argument)
+#   tls_alpn_pick(&[uint8] offered_list, &[uint8] server_list, &[uint8] out, &uint64 n) -> bool     first protocol of the server list also present in the client list (both in ALPN wire format: one length byte then the name)
+$import: ../transport;
+$import: ./wire;
+
+$fn:"tls_ext_check"(&[uint8] exts) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 l <- 0;
+    $var: uint64 q <- 0;
+    $var: uint64 u <- 0;
+    $while (at < exts.len()) {
+        $if (!tls_has(exts, at, 4)) { $ret ERR_SSL_PROTOCOL_VIOLATION; }
+        t <- tls_get_short(exts, at); l <- tls_get_short(exts, at + 2);
+        $if (!tls_has(exts, at + 4, l)) { $ret ERR_SSL_PROTOCOL_VIOLATION; }
+        q <- at + 4 + l;
+        u <- q;
+        $while (u < exts.len()) {
+            $if (!tls_has(exts, u, 4)) { $ret ERR_SSL_PROTOCOL_VIOLATION; }
+            $if (tls_get_short(exts, u) == t) { $ret ERR_SSL_PROTOCOL_VIOLATION; }
+            u <- u + 4 + tls_get_short(exts, u + 2);
+            $if (u > exts.len()) { $ret ERR_SSL_PROTOCOL_VIOLATION; }
+        }
+        at <- q;
+    }
+    $ret 0;
+}
+
+$fn:"tls_ext_find"(&[uint8] exts, uint64 want, &uint64 off, &uint64 len) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 l <- 0;
+    $while (at < exts.len()) {
+        $if (!tls_has(exts, at, 4)) { $ret ERR_SSL_PROTOCOL_VIOLATION; }
+        t <- tls_get_short(exts, at); l <- tls_get_short(exts, at + 2);
+        $if (!tls_has(exts, at + 4, l)) { $ret ERR_SSL_PROTOCOL_VIOLATION; }
+        $if (t == want) { *off <- at + 4; *len <- l; $ret 0; }
+        at <- at + 4 + l;
+    }
+    $ret 1;
+}
+
+$fn:"tls_put_ext_begin"(&[uint8] b, uint64 at, uint64 type) -> uint64 {
+    $var: uint64 p <- tls_put_short(b, at, type);
+    $ret tls_put_short(b, p, 0);
+}
+$fn:"tls_put_ext_end"(&[uint8] b, uint64 at, uint64 start) -> uint64 {
+    $if (at >= TLS_WIRE_FULL) { $ret at; }
+    tls_put_short(b, start + 2, at - start - 4);
+    $ret at;
+}
+
+$fn:"tls_alpn_pick"(&[uint8] offered, &[uint8] server_list, &[uint8] out, &uint64 n) -> bool {
+    $var: uint64 s <- 0;
+    $var: uint64 o <- 0;
+    $var: uint64 sl <- 0;
+    $var: uint64 ol <- 0;
+    $var: uint64 i <- 0;
+    $var: bool same <- true;
+    $while (s < server_list.len()) {
+        sl <- server_list[s] as uint64;
+        $if (s + 1 + sl > server_list.len()) { $ret false; }
+        o <- 0;
+        $while (o < offered.len()) {
+            ol <- offered[o] as uint64;
+            $if (o + 1 + ol > offered.len()) { $ret false; }
+            $if (ol == sl && sl > 0) {
+                same <- true; i <- 0;
+                $while (i < sl) { $if (server_list[s + 1 + i] != offered[o + 1 + i]) { same <- false; } i += 1; }
+                $if (same && out.len() >= sl) {
+                    i <- 0;
+                    $while (i < sl) { out[i] <- offered[o + 1 + i]; i += 1; }
+                    *n <- sl;
+                    $ret true;
+                }
+            }
+            o <- o + 1 + ol;
+        }
+        s <- s + 1 + sl;
+    }
+    $ret false;
+}

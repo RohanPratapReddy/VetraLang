@@ -1,0 +1,104 @@
+$lang: 6;
+# keys.vtra : the TLS key schedule (RFC 8446 section 7) over the HKDF of primitives, for the hashes of the three cipher suites of this module (SHA-256 and SHA-384).
+#   tls_suite_hash(uint64 suite) -> HashAlg                 0x1302 uses SHA-384, every other supported suite SHA-256
+#   tls_suite_keylen(uint64 suite) -> uint64                16 for 0x1301, 32 for 0x1302 and 0x1303, 0 for any other suite
+#   tls_suite_supported(uint64 suite) -> bool               0x1301 AES-128-GCM, 0x1302 AES-256-GCM, 0x1303 ChaCha20-Poly1305
+#   tls_hash_empty(HashAlg a, &[uint8] out) -> int64        the hash of the empty string
+#   tls_schedule_early(HashAlg a, &[uint8] psk, &[uint8] out) -> int64            HKDF-Extract(0, psk); an empty psk stands for the zero string of the hash length
+#   tls_schedule_next(HashAlg a, &[uint8] secret, &[uint8] ikm, &[uint8] out) -> int64    HKDF-Extract(Derive-Secret(secret, "derived", ""), ikm); an empty ikm is the zero string (master secret)
+#   tls_derive(HashAlg a, &[uint8] secret, &[uint8] label, &[uint8] transcript_hash, &[uint8] out) -> int64        Derive-Secret, out is the hash length
+#   tls_traffic_keys(HashAlg a, &[uint8] secret, uint64 klen, &[uint8] key_out, &[uint8] iv_out) -> int64           HKDF-Expand-Label "key" and "iv"
+#   tls_finished_data(HashAlg a, &[uint8] base_key, &[uint8] transcript_hash, &[uint8] out) -> int64               verify_data of a Finished message
+#   tls_key_update_secret(HashAlg a, &[uint8] secret, &[uint8] out) -> int64            HKDF-Expand-Label "traffic upd"
+#   tls_exporter(HashAlg a, &[uint8] exporter_master, &[uint8] label, &[uint8] context, &[uint8] out) -> int64      RFC 8446 section 7.5
+$import: ../../primitives;
+$import: ../../core/secret;
+$import: ../transport;
+
+$fn:"tls_suite_supported"(uint64 suite) -> bool { $ret suite == 0x1301 || suite == 0x1302 || suite == 0x1303; }
+$fn:"tls_suite_hash"(uint64 suite) -> HashAlg {
+    $if (suite == 0x1302) { $ret HashAlg::Sha384; }
+    $ret HashAlg::Sha256;
+}
+$fn:"tls_suite_keylen"(uint64 suite) -> uint64 {
+    $if (suite == 0x1301) { $ret 16; }
+    $if (suite == 0x1302 || suite == 0x1303) { $ret 32; }
+    $ret 0;
+}
+
+$fn:"tls_hash_empty"(HashAlg a, &[uint8] out) -> int64 { $ret hash_oneshot(a, "", out); }
+
+$fn:"tls_derive"(HashAlg a, &[uint8] secret, &[uint8] label, &[uint8] transcript_hash, &[uint8] out) -> int64 {
+    $ret hkdf_expand_label(a, secret, label, transcript_hash, out);
+}
+
+$fn:"tls_schedule_early"(HashAlg a, &[uint8] psk, &[uint8] out) -> int64 {
+    $var: Arr[uint8:48] zero;
+    $var: uint64 hl <- hash_alg_digest_len(a);
+    $var: uint64 i <- 0;
+    $while (i < 48) { zero[i] <- 0; i += 1; }
+    $if (out.len() != hl) { $ret ERR_TLS_CONFIG_INVALID; }
+    $if (psk.len() == 0) { $ret hkdf_extract(a, zero[0:hl], zero[0:hl], out); }
+    $ret hkdf_extract(a, zero[0:hl], psk, out);
+}
+
+$fn:"tls_schedule_next"(HashAlg a, &[uint8] secret, &[uint8] ikm, &[uint8] out) -> int64 {
+    $var: Arr[uint8:48] zero;
+    $var: Arr[uint8:48] empty_hash;
+    $var: Arr[uint8:48] derived;
+    $var: uint64 hl <- hash_alg_digest_len(a);
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $while (i < 48) { zero[i] <- 0; i += 1; }
+    $if (out.len() != hl || secret.len() != hl) { $ret ERR_TLS_CONFIG_INVALID; }
+    st <- tls_hash_empty(a, empty_hash[0:hl]);
+    $if (st != 0) { $ret st; }
+    st <- tls_derive(a, secret, "derived", empty_hash[0:hl], derived[0:hl]);
+    $if (st != 0) { $ret st; }
+    $if (ikm.len() == 0) { st <- hkdf_extract(a, derived[0:hl], zero[0:hl], out); }
+    $else { st <- hkdf_extract(a, derived[0:hl], ikm, out); }
+    secure_zero_u8(derived[0:48]);
+    $ret st;
+}
+
+$fn:"tls_traffic_keys"(HashAlg a, &[uint8] secret, uint64 klen, &[uint8] key_out, &[uint8] iv_out) -> int64 {
+    $var: int64 st <- 0;
+    $if (key_out.len() < klen || iv_out.len() < 12) { $ret ERR_TLS_CONFIG_INVALID; }
+    st <- hkdf_expand_label(a, secret, "key", "", key_out[0:klen]);
+    $if (st != 0) { $ret st; }
+    $ret hkdf_expand_label(a, secret, "iv", "", iv_out[0:12]);
+}
+
+$fn:"tls_finished_data"(HashAlg a, &[uint8] base_key, &[uint8] transcript_hash, &[uint8] out) -> int64 {
+    $var: Arr[uint8:48] fk;
+    $var: uint64 hl <- hash_alg_digest_len(a);
+    $var: int64 st <- 0;
+    $if (out.len() != hl) { $ret ERR_TLS_CONFIG_INVALID; }
+    st <- hkdf_expand_label(a, base_key, "finished", "", fk[0:hl]);
+    $if (st != 0) { $ret st; }
+    st <- hmac(a, fk[0:hl], transcript_hash, out);
+    secure_zero_u8(fk[0:48]);
+    $ret st;
+}
+
+$fn:"tls_key_update_secret"(HashAlg a, &[uint8] secret, &[uint8] out) -> int64 {
+    $ret hkdf_expand_label(a, secret, "traffic upd", "", out);
+}
+
+# RFC 8446 section 7.5: Derive-Secret(exporter_master, label, "") then HKDF-Expand-Label(secret, "exporter", Hash(context), out.len())
+$fn:"tls_exporter"(HashAlg a, &[uint8] exporter_master, &[uint8] label, &[uint8] context, &[uint8] out) -> int64 {
+    $var: Arr[uint8:48] empty_hash;
+    $var: Arr[uint8:48] ctx_hash;
+    $var: Arr[uint8:48] inner;
+    $var: uint64 hl <- hash_alg_digest_len(a);
+    $var: int64 st <- 0;
+    st <- tls_hash_empty(a, empty_hash[0:hl]);
+    $if (st != 0) { $ret st; }
+    st <- tls_derive(a, exporter_master, label, empty_hash[0:hl], inner[0:hl]);
+    $if (st != 0) { $ret st; }
+    st <- hash_oneshot(a, context, ctx_hash[0:hl]);
+    $if (st != 0) { $ret st; }
+    st <- hkdf_expand_label(a, inner[0:hl], "exporter", ctx_hash[0:hl], out);
+    secure_zero_u8(inner[0:48]);
+    $ret st;
+}

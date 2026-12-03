@@ -1,0 +1,76 @@
+$lang: 6;
+# errors.vtra : status codes of the cryptographic library (docs/std/crypto/std-crypto-library.md section 4 and 7.1).
+# Convention of the concrete subset: a fallible function returns an int64 status, 0 on success, otherwise the numeric band code of the
+# document (E7020 .. E7035 are CryptoError, E7040 .. E7054 _Reasons, E7001 .. E7011 the legacy exception structs). The sibling modules
+# hash_kdf (E7450 .. E7469) and math_rng (see its errors part) define their own bands the same way.
+
+$const: int64 CRYPTO_OK <- 0;
+$const: int64 CRYPTO_E_UNDERLYING <- 7020;
+$const: int64 CRYPTO_E_VERIFICATION_FAILED <- 7021;
+$const: int64 CRYPTO_E_INVALID_LENGTH <- 7022;
+$const: int64 CRYPTO_E_MLOCK_FAILED <- 7023;
+$const: int64 CRYPTO_E_TIER_FORBIDDEN <- 7024;
+$const: int64 CRYPTO_E_ENTROPY_FAILURE <- 7025;
+$const: int64 CRYPTO_E_BACKEND_UNAVAILABLE <- 7026;
+$const: int64 CRYPTO_E_BAD_STATE <- 7027;
+$const: int64 CRYPTO_E_INVALID_PADDING <- 7028;
+$const: int64 CRYPTO_E_INVALID_ENCODING <- 7029;
+$const: int64 CRYPTO_E_FIPS_KAT_FAILED <- 7030;
+$const: int64 CRYPTO_E_FIPS_NOT_APPROVED <- 7031;
+$const: int64 CRYPTO_E_NONCE_EXHAUSTED <- 7032;
+$const: int64 CRYPTO_E_PROVIDER_NOT_FOUND <- 7033;
+$const: int64 CRYPTO_E_CAPABILITY_DENIED <- 7034;
+$const: int64 CRYPTO_E_CANARY_CORRUPTED <- 7035;
+$const: int64 CRYPTO_LEGACY_UNSUPPORTED_ALGORITHM <- 7001;
+$const: int64 CRYPTO_LEGACY_INVALID_TAG <- 7002;
+$const: int64 CRYPTO_LEGACY_INVALID_SIGNATURE <- 7003;
+$const: int64 CRYPTO_LEGACY_INVALID_TOKEN <- 7004;
+$const: int64 CRYPTO_LEGACY_INVALID_KEY <- 7005;
+$const: int64 CRYPTO_LEGACY_INVALID_UNWRAP <- 7006;
+$const: int64 CRYPTO_LEGACY_ALREADY_FINALIZED <- 7007;
+$const: int64 CRYPTO_LEGACY_ALREADY_UPDATED <- 7008;
+$const: int64 CRYPTO_LEGACY_NOT_YET_FINALIZED <- 7009;
+$const: int64 CRYPTO_LEGACY_X509_VERIFICATION_ERROR <- 7010;
+$const: int64 CRYPTO_LEGACY_INTERNAL_ERROR <- 7011;
+$const: int64 CRYPTO_REASON_UNSUPPORTED_HASH <- 7040;
+$const: int64 CRYPTO_REASON_UNSUPPORTED_CIPHER <- 7041;
+$const: int64 CRYPTO_REASON_UNSUPPORTED_PADDING <- 7042;
+$const: int64 CRYPTO_REASON_UNSUPPORTED_MGF <- 7043;
+$const: int64 CRYPTO_REASON_UNSUPPORTED_PUBLIC_KEY_ALGORITHM <- 7044;
+$const: int64 CRYPTO_REASON_UNSUPPORTED_ELLIPTIC_CURVE <- 7045;
+$const: int64 CRYPTO_REASON_UNSUPPORTED_SERIALIZATION <- 7046;
+$const: int64 CRYPTO_REASON_UNSUPPORTED_X509 <- 7047;
+$const: int64 CRYPTO_REASON_UNSUPPORTED_EXCHANGE_ALGORITHM <- 7048;
+$const: int64 CRYPTO_REASON_UNSUPPORTED_DIFFIE_HELLMAN <- 7049;
+$const: int64 CRYPTO_REASON_UNSUPPORTED_MAC <- 7050;
+$const: int64 CRYPTO_REASON_UNSUPPORTED_KDF <- 7051;
+$const: int64 CRYPTO_REASON_UNSUPPORTED_AEAD_MODE <- 7052;
+$const: int64 CRYPTO_REASON_UNSUPPORTED_PQ_ALGORITHM <- 7053;
+$const: int64 CRYPTO_REASON_FIPS_REJECTED <- 7054;
+
+# crypto_error_name(status) -> str : the doc variant name of a CryptoError status ("OK" for 0, "UNKNOWN" outside the bands). Public data only.
+$fn:"crypto_error_name"(int64 e) -> str {
+    $if (e == 0) { $ret "OK"; }
+    $if (e == 7020) { $ret "ERR_CRYPTO_UNDERLYING_ERROR"; }
+    $if (e == 7021) { $ret "ERR_CRYPTO_VERIFICATION_FAILED"; }
+    $if (e == 7022) { $ret "ERR_CRYPTO_INVALID_LENGTH"; }
+    $if (e == 7023) { $ret "ERR_CRYPTO_MLOCK_FAILED"; }
+    $if (e == 7024) { $ret "ERR_CRYPTO_TIER_FORBIDDEN"; }
+    $if (e == 7025) { $ret "ERR_CRYPTO_ENTROPY_FAILURE"; }
+    $if (e == 7026) { $ret "ERR_CRYPTO_BACKEND_UNAVAILABLE"; }
+    $if (e == 7027) { $ret "ERR_CRYPTO_BAD_STATE"; }
+    $if (e == 7028) { $ret "ERR_CRYPTO_INVALID_PADDING"; }
+    $if (e == 7029) { $ret "ERR_CRYPTO_INVALID_ENCODING"; }
+    $if (e == 7030) { $ret "ERR_CRYPTO_FIPS_KAT_FAILED"; }
+    $if (e == 7031) { $ret "ERR_CRYPTO_FIPS_NOT_APPROVED"; }
+    $if (e == 7032) { $ret "ERR_CRYPTO_NONCE_EXHAUSTED"; }
+    $if (e == 7033) { $ret "ERR_CRYPTO_PROVIDER_NOT_FOUND"; }
+    $if (e == 7034) { $ret "ERR_CRYPTO_CAPABILITY_DENIED"; }
+    $if (e == 7035) { $ret "ERR_CRYPTO_CANARY_CORRUPTED"; }
+    $ret "UNKNOWN";
+}
+
+# crypto_error_in_band(status) -> bool : true for the CryptoError band E7020 .. E7035.
+$fn:"crypto_error_in_band"(int64 e) -> bool {
+    $ret e >= 7020 && e <= 7035;
+}

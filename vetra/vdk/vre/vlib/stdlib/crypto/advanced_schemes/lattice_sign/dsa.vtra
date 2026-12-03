@@ -1,0 +1,362 @@
+$lang: 6;
+# dsa.vtra : ML-DSA (FIPS 204 final text) for lvl 0, 1, 2 = ML-DSA-44, 65, 87.
+#   pq_mldsa_keygen(lvl, &[uint8] seed32, &[uint8] pk_out, &[uint8] sk_out) -> status
+#   pq_mldsa_sign(lvl, &[uint8] sk, &[uint8] msg, &[uint8] ctx, &[uint8] rnd32, &[uint8] sig_out) -> status
+#         rnd is the injected 32 bytes (all zero is the deterministic variant; random bytes the hedged variant); ctx is at most 255 bytes (section 5.2 message framing 0 || |ctx| || ctx || M)
+#   pq_mldsa_verify(lvl, &[uint8] pk, &[uint8] msg, &[uint8] ctx, &[uint8] sig) -> status    0, ERR_PQ_INVALID_SIGNATURE, or a size / context / key error
+# Keys and signatures have exactly the sizes of pq_mldsa_pk, pq_mldsa_sk and pq_mldsa_sig. The signing loop is bounded (ERR_PQ_SIGN_LOOP_EXHAUSTED after 1024 attempts);
+# a malformed private key (a coefficient outside the bound of eta) is ERR_PQ_MALFORMED_KEY. The matrix A is sampled where it is used (nothing large is stored);
+# secrets are wiped on every exit. Signature decoding rejects every non canonical hint encoding (algorithm 21).
+$import: ../../core/ct;
+$import: ../../core/secret;
+$import: ../../primitives;
+$import: ../post_quantum_errors;
+$import: ../post_quantum_core;
+$import: ./arith;
+
+# parameters: field 0 k, 1 l, 2 tau, 3 lambda (bits), 4 bits of gamma1 (17 or 19), 5 gamma2, 6 eta, 7 beta, 8 omega
+$fn:"ld_param"(uint64 lvl, uint64 f) -> uint64 {
+    $var: uint64 k <- 4; $var: uint64 l <- 4; $var: uint64 tau <- 39; $var: uint64 lam <- 128; $var: uint64 g1 <- 17;
+    $var: uint64 g2 <- 95232; $var: uint64 eta <- 2; $var: uint64 beta <- 78; $var: uint64 om <- 80;
+    $if (lvl == 1) { k <- 6; l <- 5; tau <- 49; lam <- 192; g1 <- 19; g2 <- 261888; eta <- 4; beta <- 196; om <- 55; }
+    $if (lvl == 2) { k <- 8; l <- 7; tau <- 60; lam <- 256; g1 <- 19; g2 <- 261888; eta <- 2; beta <- 120; om <- 75; }
+    $if (f == 0) { $ret k; } $if (f == 1) { $ret l; } $if (f == 2) { $ret tau; } $if (f == 3) { $ret lam; } $if (f == 4) { $ret g1; }
+    $if (f == 5) { $ret g2; } $if (f == 6) { $ret eta; } $if (f == 7) { $ret beta; }
+    $ret om;
+}
+# bits of one packed coefficient of s1 / s2 (bitlen(2 eta)) and of the high part of w (bitlen((q - 1) / (2 gamma2) - 1))
+$fn:"ld_eta_bits"(uint64 lvl) -> uint64 { $if (ld_param(lvl, 6) == 2) { $ret 3; } $ret 4; }
+$fn:"ld_w1_bits"(uint64 lvl) -> uint64 { $if (lvl == 0) { $ret 6; } $ret 4; }
+
+$fn:"ld_expand_a_row"(&[uint8] rho, uint64 r, uint64 l, &[uint64] row, &[uint64] tab) {
+    $var: uint64 s <- 0;
+    $while (s < l) { ld_expand_a_poly(rho, r, s, row[s * 256:(s + 1) * 256]); s += 1; }
+    $ret;
+}
+
+# h = SHAKE256(tr || framed message, 64)
+$fn:"ld_mu"(&[uint8] tr, &[uint8] ctx, &[uint8] msg, &[uint8] mu) {
+    $var: Keccak k;
+    $var: Arr[uint8:2] fr;
+    fr[0] <- 0; fr[1] <- ctx.len() as uint8;
+    shake_init(&k, 256);
+    keccak_absorb(&k, tr);
+    keccak_absorb(&k, fr[0:2]);
+    keccak_absorb(&k, ctx);
+    keccak_absorb(&k, msg);
+    keccak_squeeze(&k, mu);
+    keccak_wipe(&k);
+    $ret;
+}
+
+$fn:"pq_mldsa_keygen"(uint64 lvl, &[uint8] seed, &[uint8] pk, &[uint8] sk) -> int64 {
+    $var: uint64 k <- ld_param(lvl, 0); $var: uint64 l <- ld_param(lvl, 1); $var: uint64 eta <- ld_param(lvl, 6);
+    $var: uint64 eb <- ld_eta_bits(lvl);
+    $var: Keccak x;
+    $var: Arr[uint8:128] hh;
+    $var: Arr[uint8:34] sin;
+    $var: Arr[uint64:256] tab;
+    $var: Arr[uint64:1792] s1;
+    $var: Arr[uint64:1792] s1h;
+    $var: Arr[uint64:2048] s2;
+    $var: Arr[uint64:2048] arow;
+    $var: Arr[uint64:256] acc;
+    $var: Arr[uint64:256] t1;
+    $var: Arr[uint64:256] t0;
+    $var: Arr[uint64:256] tmp;
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 t1v <- 0; $var: uint64 t0v <- 0; $var: uint64 off <- 0;
+    $if (lvl > 2 || seed.len() != 32 || pk.len() != pq_mldsa_pk(lvl) || sk.len() != pq_mldsa_sk(lvl)) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    $while (i < 32) { sin[i] <- seed[i]; i += 1; }
+    sin[32] <- k as uint8; sin[33] <- l as uint8;
+    shake_init(&x, 256);
+    keccak_absorb(&x, sin[0:34]);
+    keccak_squeeze(&x, hh[0:128]);
+    keccak_wipe(&x);
+    ld_tables(tab[0:256]);
+    i <- 0;
+    $while (i < l) { ld_expand_s_poly(hh[32:96], i, eta, s1[i * 256:(i + 1) * 256]); i += 1; }
+    i <- 0;
+    $while (i < k) { ld_expand_s_poly(hh[32:96], l + i, eta, s2[i * 256:(i + 1) * 256]); i += 1; }
+    i <- 0;
+    $while (i < l) { ld_poly_copy(s1h[i * 256:(i + 1) * 256], s1[i * 256:(i + 1) * 256]); ld_ntt(s1h[i * 256:(i + 1) * 256], tab[0:256]); i += 1; }
+    # pk = rho || t1 ; sk = rho || K || tr || s1 || s2 || t0
+    i <- 0;
+    $while (i < 32) { pk[i] <- hh[i]; sk[i] <- hh[i]; sk[32 + i] <- hh[96 + i]; i += 1; }
+    off <- 128 + 32 * eb * (l + k);
+    i <- 0;
+    $while (i < k) {
+        ld_expand_a_row(hh[0:32], i, l, arow[0:1792], tab[0:256]);
+        ld_poly_zero(acc[0:256]);
+        j <- 0;
+        $while (j < l) { ld_mul_acc(acc[0:256], arow[j * 256:(j + 1) * 256], s1h[j * 256:(j + 1) * 256]); j += 1; }
+        ld_intt(acc[0:256], tab[0:256]);
+        ld_poly_add(acc[0:256], s2[i * 256:(i + 1) * 256]);
+        j <- 0;
+        $while (j < 256) {
+            t1v <- ld_power2round(acc[j], &t0v);
+            t1[j] <- t1v; t0[j] <- t0v;
+            j += 1;
+        }
+        ld_pack(t1[0:256], 10, pk[32 + i * 320:32 + (i + 1) * 320]);
+        ld_bit_pack(t0[0:256], 4096, 13, sk[off + i * 416:off + (i + 1) * 416]);
+        i += 1;
+    }
+    shake_init(&x, 256);
+    keccak_absorb(&x, pk);
+    keccak_squeeze(&x, sk[64:128]);
+    keccak_wipe(&x);
+    i <- 0;
+    $while (i < l) { ld_bit_pack(s1[i * 256:(i + 1) * 256], eta, eb, sk[128 + i * 32 * eb:128 + (i + 1) * 32 * eb]); i += 1; }
+    i <- 0;
+    $while (i < k) { ld_bit_pack(s2[i * 256:(i + 1) * 256], eta, eb, sk[128 + (l + i) * 32 * eb:128 + (l + i + 1) * 32 * eb]); i += 1; }
+    secure_zero_u64(s1[0:1792]); secure_zero_u64(s1h[0:1792]); secure_zero_u64(s2[0:2048]); secure_zero_u64(t0[0:256]);
+    secure_zero_u64(acc[0:256]); secure_zero_u8(hh[0:128]); secure_zero_u8(sin[0:34]);
+    $ret 0;
+}
+
+$fn:"pq_mldsa_sign"(uint64 lvl, &[uint8] sk, &[uint8] msg, &[uint8] ctx, &[uint8] rnd, &[uint8] sig) -> int64 {
+    $var: uint64 k <- ld_param(lvl, 0); $var: uint64 l <- ld_param(lvl, 1); $var: uint64 tau <- ld_param(lvl, 2);
+    $var: uint64 lam4 <- ld_param(lvl, 3) // 4; $var: uint64 g1b <- ld_param(lvl, 4); $var: uint64 gamma1 <- 1 <&s g1b;
+    $var: uint64 gamma2 <- ld_param(lvl, 5); $var: uint64 eta <- ld_param(lvl, 6); $var: uint64 beta <- ld_param(lvl, 7);
+    $var: uint64 omega <- ld_param(lvl, 8); $var: uint64 eb <- ld_eta_bits(lvl); $var: uint64 wb <- ld_w1_bits(lvl);
+    $var: Keccak x;
+    $var: Arr[uint8:64] mu;
+    $var: Arr[uint8:64] rpp;
+    $var: Arr[uint8:64] ctil;
+    $var: Arr[uint8:192] w1b;
+    $var: Arr[uint8:640] ybuf;
+    $var: Arr[uint8:2048] hint;
+    $var: Arr[uint64:256] tab;
+    $var: Arr[uint64:1792] s1h;
+    $var: Arr[uint64:2048] s2h;
+    $var: Arr[uint64:2048] t0h;
+    $var: Arr[uint64:1792] y;
+    $var: Arr[uint64:1792] yh;
+    $var: Arr[uint64:2048] w;
+    $var: Arr[uint64:1792] arow;
+    $var: Arr[uint64:256] ch;
+    $var: Arr[uint64:256] acc;
+    $var: Arr[uint64:256] cs;
+    $var: Arr[uint64:256] rr;
+    $var: Arr[uint64:256] ct0;
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 kappa <- 0; $var: uint64 ok <- 0; $var: uint64 tries <- 0; $var: uint64 cnt <- 0;
+    $var: uint64 good <- 0; $var: uint64 off <- 0; $var: uint64 v <- 0; $var: uint64 idx <- 0; $var: uint64 valid <- 1;
+    $if (lvl > 2 || sk.len() != pq_mldsa_sk(lvl) || sig.len() != pq_mldsa_sig(lvl) || rnd.len() != 32) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    $if (ctx.len() > 255) { $ret ERR_PQ_CONTEXT_TOO_LONG; }
+    ld_tables(tab[0:256]);
+    # decode s1, s2, t0 and move them to the NTT domain
+    i <- 0;
+    $while (i < l) {
+        valid &= ld_bit_unpack(sk[128 + i * 32 * eb:128 + (i + 1) * 32 * eb], eta, eb, 2 * eta, s1h[i * 256:(i + 1) * 256]);
+        ld_ntt(s1h[i * 256:(i + 1) * 256], tab[0:256]); i += 1;
+    }
+    i <- 0;
+    $while (i < k) {
+        valid &= ld_bit_unpack(sk[128 + (l + i) * 32 * eb:128 + (l + i + 1) * 32 * eb], eta, eb, 2 * eta, s2h[i * 256:(i + 1) * 256]);
+        ld_ntt(s2h[i * 256:(i + 1) * 256], tab[0:256]); i += 1;
+    }
+    off <- 128 + 32 * eb * (l + k);
+    i <- 0;
+    $while (i < k) {
+        valid &= ld_bit_unpack(sk[off + i * 416:off + (i + 1) * 416], 4096, 13, 8191, t0h[i * 256:(i + 1) * 256]);
+        ld_ntt(t0h[i * 256:(i + 1) * 256], tab[0:256]); i += 1;
+    }
+    $if (valid == 0) {
+        secure_zero_u64(s1h[0:1792]); secure_zero_u64(s2h[0:2048]); secure_zero_u64(t0h[0:2048]);
+        $ret ERR_PQ_MALFORMED_KEY;
+    }
+    ld_mu(sk[64:128], ctx, msg, mu[0:64]);
+    shake_init(&x, 256);
+    keccak_absorb(&x, sk[32:64]); keccak_absorb(&x, rnd); keccak_absorb(&x, mu[0:64]);
+    keccak_squeeze(&x, rpp[0:64]);
+    keccak_wipe(&x);
+    $while (ok == 0 && tries < 1024) {
+        # y = ExpandMask(rho'', kappa), yh = NTT(y)
+        i <- 0;
+        $while (i < l) {
+            v <- kappa + i;
+            shake_init(&x, 256);
+            keccak_absorb(&x, rpp[0:64]);
+            ybuf[0] <- (v & 255) as uint8; ybuf[1] <- (v >&s 8) as uint8;
+            keccak_absorb(&x, ybuf[0:2]);
+            keccak_squeeze(&x, ybuf[0:32 * (g1b + 1)]);
+            keccak_wipe(&x);
+            ld_bit_unpack(ybuf[0:32 * (g1b + 1)], gamma1, g1b + 1, 2 * gamma1 - 1, y[i * 256:(i + 1) * 256]);
+            ld_poly_copy(yh[i * 256:(i + 1) * 256], y[i * 256:(i + 1) * 256]);
+            ld_ntt(yh[i * 256:(i + 1) * 256], tab[0:256]);
+            i += 1;
+        }
+        kappa += l; tries += 1;
+        # w = INTT(A yh); c~ = H(mu || w1Encode(HighBits(w)))
+        shake_init(&x, 256);
+        keccak_absorb(&x, mu[0:64]);
+        i <- 0;
+        $while (i < k) {
+            ld_expand_a_row(sk[0:32], i, l, arow[0:1792], tab[0:256]);
+            ld_poly_zero(acc[0:256]);
+            j <- 0;
+            $while (j < l) { ld_mul_acc(acc[0:256], arow[j * 256:(j + 1) * 256], yh[j * 256:(j + 1) * 256]); j += 1; }
+            ld_intt(acc[0:256], tab[0:256]);
+            ld_poly_copy(w[i * 256:(i + 1) * 256], acc[0:256]);
+            j <- 0;
+            $while (j < 256) { acc[j] <- ld_high_bits(acc[j], gamma2); j += 1; }
+            ld_pack(acc[0:256], wb, w1b[0:32 * wb]);
+            keccak_absorb(&x, w1b[0:32 * wb]);
+            i += 1;
+        }
+        keccak_squeeze(&x, ctil[0:lam4]);
+        keccak_wipe(&x);
+        ld_sample_in_ball(ctil[0:lam4], tau, ch[0:256]);
+        ld_ntt(ch[0:256], tab[0:256]);
+        # z = y + INTT(ch s1)
+        good <- 1;
+        i <- 0;
+        $while (i < l) {
+            ld_poly_zero(cs[0:256]);
+            ld_mul_acc(cs[0:256], ch[0:256], s1h[i * 256:(i + 1) * 256]);
+            ld_intt(cs[0:256], tab[0:256]);
+            ld_poly_add(y[i * 256:(i + 1) * 256], cs[0:256]);
+            good &= ld_norm_below(y[i * 256:(i + 1) * 256], gamma1 - beta);
+            i += 1;
+        }
+        cnt <- 0;
+        i <- 0;
+        $while (i < k) {
+            ld_poly_zero(cs[0:256]);
+            ld_mul_acc(cs[0:256], ch[0:256], s2h[i * 256:(i + 1) * 256]);
+            ld_intt(cs[0:256], tab[0:256]);
+            ld_poly_copy(rr[0:256], w[i * 256:(i + 1) * 256]);
+            ld_poly_sub(rr[0:256], cs[0:256]);
+            j <- 0;
+            $while (j < 256) { cs[j] <- ld_low_bits(rr[j], gamma2); j += 1; }
+            good &= ld_norm_below(cs[0:256], gamma2 - beta);
+            ld_poly_zero(ct0[0:256]);
+            ld_mul_acc(ct0[0:256], ch[0:256], t0h[i * 256:(i + 1) * 256]);
+            ld_intt(ct0[0:256], tab[0:256]);
+            good &= ld_norm_below(ct0[0:256], gamma2);
+            j <- 0;
+            $while (j < 256) {
+                v <- ct_ne_u64(ld_high_bits(ld_add(rr[j], ct0[j]), gamma2), ld_high_bits(rr[j], gamma2));
+                hint[i * 256 + j] <- v as uint8;
+                cnt += v;
+                j += 1;
+            }
+            i += 1;
+        }
+        $if (good == 1 && cnt <= omega) { ok <- 1; }
+    }
+    $if (ok == 0) {
+        secure_zero_u64(s1h[0:1792]); secure_zero_u64(s2h[0:2048]); secure_zero_u64(t0h[0:2048]); secure_zero_u64(y[0:1792]);
+        secure_zero_u8(rpp[0:64]);
+        $ret ERR_PQ_SIGN_LOOP_EXHAUSTED;
+    }
+    # sigma = c~ || BitPack(z, gamma1 - 1, gamma1) || HintBitPack(h)
+    i <- 0;
+    $while (i < lam4) { sig[i] <- ctil[i]; i += 1; }
+    i <- 0;
+    $while (i < l) { ld_bit_pack(y[i * 256:(i + 1) * 256], gamma1, g1b + 1, sig[lam4 + i * 32 * (g1b + 1):lam4 + (i + 1) * 32 * (g1b + 1)]); i += 1; }
+    off <- lam4 + 32 * l * (g1b + 1);
+    i <- 0;
+    $while (i < omega + k) { sig[off + i] <- 0; i += 1; }
+    idx <- 0;
+    i <- 0;
+    $while (i < k) {
+        j <- 0;
+        $while (j < 256) {
+            $if (hint[i * 256 + j] != 0) { sig[off + idx] <- j as uint8; idx += 1; }
+            j += 1;
+        }
+        sig[off + omega + i] <- idx as uint8;
+        i += 1;
+    }
+    secure_zero_u64(s1h[0:1792]); secure_zero_u64(s2h[0:2048]); secure_zero_u64(t0h[0:2048]); secure_zero_u64(y[0:1792]); secure_zero_u64(yh[0:1792]);
+    secure_zero_u64(cs[0:256]); secure_zero_u8(rpp[0:64]); secure_zero_u8(mu[0:64]);
+    $ret 0;
+}
+
+$fn:"pq_mldsa_verify"(uint64 lvl, &[uint8] pk, &[uint8] msg, &[uint8] ctx, &[uint8] sig) -> int64 {
+    $var: uint64 k <- ld_param(lvl, 0); $var: uint64 l <- ld_param(lvl, 1); $var: uint64 tau <- ld_param(lvl, 2);
+    $var: uint64 lam4 <- ld_param(lvl, 3) // 4; $var: uint64 g1b <- ld_param(lvl, 4); $var: uint64 gamma1 <- 1 <&s g1b;
+    $var: uint64 gamma2 <- ld_param(lvl, 5); $var: uint64 beta <- ld_param(lvl, 7);
+    $var: uint64 omega <- ld_param(lvl, 8); $var: uint64 wb <- ld_w1_bits(lvl);
+    $var: Keccak x;
+    $var: Arr[uint8:64] tr;
+    $var: Arr[uint8:64] mu;
+    $var: Arr[uint8:64] cc;
+    $var: Arr[uint8:192] w1b;
+    $var: Arr[uint64:256] tab;
+    $var: Arr[uint64:1792] z;
+    $var: Arr[uint64:1792] arow;
+    $var: Arr[uint64:256] ch;
+    $var: Arr[uint64:256] acc;
+    $var: Arr[uint64:256] t1;
+    $var: Arr[uint64:256] tmp;
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 off <- 0; $var: uint64 idx <- 0; $var: uint64 first <- 0; $var: uint64 end <- 0;
+    $var: uint64 hv <- 0;
+    $var: Arr[uint8:2048] hint;
+    $if (lvl > 2 || pk.len() != pq_mldsa_pk(lvl) || sig.len() != pq_mldsa_sig(lvl)) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    $if (ctx.len() > 255) { $ret ERR_PQ_CONTEXT_TOO_LONG; }
+    ld_tables(tab[0:256]);
+    # hint decoding (algorithm 21): strictly increasing positions, counts monotone and at most omega, zero tail
+    off <- lam4 + 32 * l * (g1b + 1);
+    i <- 0;
+    $while (i < 2048) { hint[i] <- 0; i += 1; }
+    idx <- 0;
+    i <- 0;
+    $while (i < k) {
+        end <- sig[off + omega + i] as uint64;
+        $if (end < idx || end > omega) { $ret ERR_PQ_INVALID_SIGNATURE; }
+        first <- idx;
+        $while (idx < end) {
+            $if (idx > first && (sig[off + idx - 1] as uint64) >= (sig[off + idx] as uint64)) { $ret ERR_PQ_INVALID_SIGNATURE; }
+            hint[i * 256 + (sig[off + idx] as uint64)] <- 1;
+            idx += 1;
+        }
+        i += 1;
+    }
+    i <- idx;
+    $while (i < omega) {
+        $if (sig[off + i] != 0) { $ret ERR_PQ_INVALID_SIGNATURE; }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < l) {
+        ld_bit_unpack(sig[lam4 + i * 32 * (g1b + 1):lam4 + (i + 1) * 32 * (g1b + 1)], gamma1, g1b + 1, 2 * gamma1 - 1, z[i * 256:(i + 1) * 256]);
+        $if (ld_norm_below(z[i * 256:(i + 1) * 256], gamma1 - beta) == 0) { $ret ERR_PQ_INVALID_SIGNATURE; }
+        ld_ntt(z[i * 256:(i + 1) * 256], tab[0:256]);
+        i += 1;
+    }
+    shake_init(&x, 256);
+    keccak_absorb(&x, pk);
+    keccak_squeeze(&x, tr[0:64]);
+    keccak_wipe(&x);
+    ld_mu(tr[0:64], ctx, msg, mu[0:64]);
+    ld_sample_in_ball(sig[0:lam4], tau, ch[0:256]);
+    ld_ntt(ch[0:256], tab[0:256]);
+    shake_init(&x, 256);
+    keccak_absorb(&x, mu[0:64]);
+    i <- 0;
+    $while (i < k) {
+        ld_expand_a_row(pk[0:32], i, l, arow[0:1792], tab[0:256]);
+        ld_poly_zero(acc[0:256]);
+        j <- 0;
+        $while (j < l) { ld_mul_acc(acc[0:256], arow[j * 256:(j + 1) * 256], z[j * 256:(j + 1) * 256]); j += 1; }
+        ld_unpack(pk[32 + i * 320:32 + (i + 1) * 320], 10, t1[0:256]);
+        j <- 0;
+        $while (j < 256) { t1[j] <- ld_mul(t1[j], 8192); j += 1; }
+        ld_ntt(t1[0:256], tab[0:256]);
+        j <- 0;
+        $while (j < 256) { t1[j] <- ld_mul(t1[j], ch[j]); j += 1; }
+        ld_poly_sub(acc[0:256], t1[0:256]);
+        ld_intt(acc[0:256], tab[0:256]);
+        j <- 0;
+        $while (j < 256) { acc[j] <- ld_use_hint(hint[i * 256 + j] as uint64, acc[j], gamma2); j += 1; }
+        ld_pack(acc[0:256], wb, w1b[0:32 * wb]);
+        keccak_absorb(&x, w1b[0:32 * wb]);
+        i += 1;
+    }
+    keccak_squeeze(&x, cc[0:lam4]);
+    keccak_wipe(&x);
+    $if (!constant_time_compare(cc[0:lam4], sig[0:lam4])) { $ret ERR_PQ_INVALID_SIGNATURE; }
+    $ret 0;
+}

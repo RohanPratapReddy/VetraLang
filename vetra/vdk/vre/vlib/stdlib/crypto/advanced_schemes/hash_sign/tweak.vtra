@@ -1,0 +1,161 @@
+$lang: 6;
+# tweak.vtra : the parameter context and the tweakable hash functions of SLH-DSA (FIPS 205 sections 10 and 11): the SHAKE instantiation (family 0) and the SHA-2 instantiation
+# (family 1: SHA-256 for F and PRF, SHA-256 (n = 16) or SHA-512 (n = 24, 32) for H, T_l, H_msg, PRF_msg; compressed 22 byte addresses; MGF1; HMAC).
+#   $struct:SlhCtx { n h d hp a k m len fam pk_seed sk_seed }   slh_ctx_init(&SlhCtx, set, fam) -> status   set 0..5 = 128s 128f 192s 192f 256s 256f
+#   slh_prf(c, adrs, out) slh_f(c, adrs, m1, out) slh_h(c, adrs, m1, m2, out) slh_t(c, adrs, m, out)   (out receives n bytes)
+#   slh_prf_msg(c, sk_prf, opt_rand, ctx, msg, out) slh_h_msg(c, r, pk_root, ctx, msg, out)   the message is framed as 0 || |ctx| || ctx || msg (the pure signing interface)
+$import: ../../core/secret;
+$import: ../../primitives;
+$import: ../post_quantum_errors;
+$import: ../post_quantum_core;
+$import: ./address;
+
+$struct: SlhCtx {
+    uint64 n; uint64 h; uint64 d; uint64 hp; uint64 a; uint64 k; uint64 m; uint64 len; uint64 fam;
+    Arr[uint8:32] pk_seed;
+    Arr[uint8:32] sk_seed;
+}
+
+$fn:"slh_ctx_init"(&SlhCtx c, uint64 set, uint64 fam) -> int64 {
+    $if (set > 5 || fam > 1) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    c.n <- pq_slh_param(set, 0); c.h <- pq_slh_param(set, 1); c.d <- pq_slh_param(set, 2);
+    c.a <- pq_slh_param(set, 3); c.k <- pq_slh_param(set, 4); c.m <- pq_slh_param(set, 5);
+    c.hp <- c.h // c.d; c.len() <- 2 * c.n + 3; c.fam <- fam;
+    $ret 0;
+}
+
+# compressed address of the SHA-2 instantiation: layer low byte, tree address (8 bytes), type low byte, three words
+$fn:"slh_compress_adrs"(&[uint8] adrs, &[uint8] out) {
+    $var: uint64 i <- 0;
+    out[0] <- adrs[3];
+    $while (i < 8) { out[1 + i] <- adrs[8 + i]; i += 1; }
+    out[9] <- adrs[19];
+    i <- 0;
+    $while (i < 12) { out[10 + i] <- adrs[20 + i]; i += 1; }
+    $ret;
+}
+
+# shake: SHAKE256(pk_seed || adrs || a1 || a2) ; sha2 with the given hash (0 = SHA-256 and 1 = SHA-512): hash(pk_seed || zeros || adrs_c || a1 || a2) truncated to n
+$fn:"slh_tweak"(&SlhCtx c, uint64 wide, &[uint8] adrs, &[uint8] a1, &[uint8] a2, &[uint8] out) {
+    $var: Keccak x;
+    $var: HashCtx hc;
+    $var: Arr[uint8:22] ac;
+    $var: Arr[uint8:128] zeros;
+    $var: Arr[uint8:64] tag;
+    $var: uint64 i <- 0; $var: uint64 pad <- 64;
+    $if (c.fam == 0) {
+        shake_init(&x, 256);
+        keccak_absorb(&x, c.pk_seed[0:c.n]);
+        keccak_absorb(&x, adrs[0:32]);
+        keccak_absorb(&x, a1);
+        keccak_absorb(&x, a2);
+        keccak_squeeze(&x, out[0:c.n]);
+        keccak_wipe(&x);
+        $ret;
+    }
+    slh_compress_adrs(adrs, ac[0:22]);
+    $while (i < 128) { zeros[i] <- 0; i += 1; }
+    $if (wide == 1) {
+        hash_ctx_init(&hc, HashAlg::Sha512); pad <- 128;
+    } $else {
+        hash_ctx_init(&hc, HashAlg::Sha256);
+    }
+    hash_ctx_update(&hc, c.pk_seed[0:c.n]);
+    hash_ctx_update(&hc, zeros[0:pad - c.n]);
+    hash_ctx_update(&hc, ac[0:22]);
+    hash_ctx_update(&hc, a1);
+    hash_ctx_update(&hc, a2);
+    hash_ctx_final(&hc, tag[0:64]);
+    i <- 0;
+    $while (i < c.n) { out[i] <- tag[i]; i += 1; }
+    $ret;
+}
+
+$fn:"slh_prf"(&SlhCtx c, &[uint8] adrs, &[uint8] out) {
+    $var: Keccak x;
+    $if (c.fam == 0) {
+        shake_init(&x, 256);
+        keccak_absorb(&x, c.pk_seed[0:c.n]);
+        keccak_absorb(&x, adrs[0:32]);
+        keccak_absorb(&x, c.sk_seed[0:c.n]);
+        keccak_squeeze(&x, out[0:c.n]);
+        keccak_wipe(&x);
+        $ret;
+    }
+    slh_tweak(c, 0, adrs, c.sk_seed[0:c.n], c.sk_seed[0:0], out);
+    $ret;
+}
+$fn:"slh_wide"(&SlhCtx c) -> uint64 { $if (c.n == 16) { $ret 0; } $ret 1; }
+$fn:"slh_f"(&SlhCtx c, &[uint8] adrs, &[uint8] m1, &[uint8] out) { slh_tweak(c, 0, adrs, m1, m1[0:0], out); $ret; }
+$fn:"slh_h"(&SlhCtx c, &[uint8] adrs, &[uint8] m1, &[uint8] m2, &[uint8] out) { slh_tweak(c, slh_wide(c), adrs, m1, m2, out); $ret; }
+$fn:"slh_t"(&SlhCtx c, &[uint8] adrs, &[uint8] m, &[uint8] out) { slh_tweak(c, slh_wide(c), adrs, m, m[0:0], out); $ret; }
+
+$fn:"slh_prf_msg"(&SlhCtx c, &[uint8] sk_prf, &[uint8] opt, &[uint8] ctx, &[uint8] msg, &[uint8] out) {
+    $var: Keccak x;
+    $var: Hmac hm;
+    $var: Arr[uint8:2] fr;
+    $var: Arr[uint8:64] tag;
+    $var: uint64 i <- 0;
+    fr[0] <- 0; fr[1] <- ctx.len() as uint8;
+    $if (c.fam == 0) {
+        shake_init(&x, 256);
+        keccak_absorb(&x, sk_prf); keccak_absorb(&x, opt);
+        keccak_absorb(&x, fr[0:2]); keccak_absorb(&x, ctx); keccak_absorb(&x, msg);
+        keccak_squeeze(&x, out[0:c.n]);
+        keccak_wipe(&x);
+        $ret;
+    }
+    $if (slh_wide(c) == 1) { hmac_init(&hm, HashAlg::Sha512, sk_prf); } $else { hmac_init(&hm, HashAlg::Sha256, sk_prf); }
+    hmac_update(&hm, opt); hmac_update(&hm, fr[0:2]); hmac_update(&hm, ctx); hmac_update(&hm, msg);
+    hmac_final(&hm, tag[0:64]);
+    $while (i < c.n) { out[i] <- tag[i]; i += 1; }
+    secure_zero_u8(tag[0:64]);
+    $ret;
+}
+
+# MGF1 over the digest of the given hash: seed (n + n + hash) bytes, output m bytes
+$fn:"slh_mgf1"(uint64 wide, &[uint8] seed1, &[uint8] seed2, &[uint8] out) {
+    $var: HashCtx hc;
+    $var: Arr[uint8:4] cnt;
+    $var: Arr[uint8:64] blk;
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 dl <- 32; $var: uint64 ctr <- 0;
+    $if (wide == 1) { dl <- 64; }
+    $while (i < out.len()) {
+        cnt[0] <- ((ctr >&s 24) & 255) as uint8; cnt[1] <- ((ctr >&s 16) & 255) as uint8;
+        cnt[2] <- ((ctr >&s 8) & 255) as uint8; cnt[3] <- (ctr & 255) as uint8;
+        $if (wide == 1) { hash_ctx_init(&hc, HashAlg::Sha512); } $else { hash_ctx_init(&hc, HashAlg::Sha256); }
+        hash_ctx_update(&hc, seed1); hash_ctx_update(&hc, seed2); hash_ctx_update(&hc, cnt[0:4]);
+        hash_ctx_final(&hc, blk[0:64]);
+        j <- 0;
+        $while (j < dl && i < out.len()) { out[i] <- blk[j]; i += 1; j += 1; }
+        ctr += 1;
+    }
+    $ret;
+}
+
+$fn:"slh_h_msg"(&SlhCtx c, &[uint8] r, &[uint8] pk_root, &[uint8] ctx, &[uint8] msg, &[uint8] out) {
+    $var: Keccak x;
+    $var: HashCtx hc;
+    $var: Arr[uint8:2] fr;
+    $var: Arr[uint8:64] inner;
+    $var: Arr[uint8:128] seed;
+    $var: uint64 i <- 0; $var: uint64 dl <- 32;
+    fr[0] <- 0; fr[1] <- ctx.len() as uint8;
+    $if (c.fam == 0) {
+        shake_init(&x, 256);
+        keccak_absorb(&x, r); keccak_absorb(&x, c.pk_seed[0:c.n]); keccak_absorb(&x, pk_root);
+        keccak_absorb(&x, fr[0:2]); keccak_absorb(&x, ctx); keccak_absorb(&x, msg);
+        keccak_squeeze(&x, out);
+        keccak_wipe(&x);
+        $ret;
+    }
+    $if (slh_wide(c) == 1) { hash_ctx_init(&hc, HashAlg::Sha512); dl <- 64; } $else { hash_ctx_init(&hc, HashAlg::Sha256); }
+    hash_ctx_update(&hc, r); hash_ctx_update(&hc, c.pk_seed[0:c.n]); hash_ctx_update(&hc, pk_root);
+    hash_ctx_update(&hc, fr[0:2]); hash_ctx_update(&hc, ctx); hash_ctx_update(&hc, msg);
+    hash_ctx_final(&hc, inner[0:64]);
+    $while (i < c.n) { seed[i] <- r[i]; seed[c.n + i] <- c.pk_seed[i]; i += 1; }
+    i <- 0;
+    $while (i < dl) { seed[2 * c.n + i] <- inner[i]; i += 1; }
+    slh_mgf1(slh_wide(c), seed[0:2 * c.n + dl], seed[0:0], out);
+    $ret;
+}

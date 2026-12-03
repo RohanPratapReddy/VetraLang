@@ -1,0 +1,258 @@
+$lang: 6;
+# codec.vtra : constant-time hex and base64 and ISO/IEC 7816-4 padding (docs/std/crypto/std-crypto-library.md section 2.5).
+#
+#   ct_hex_encode(&[uint8] src, &[uint8] dst) -> status           dst.len() must be 2 * src.len() (lower case)
+#   ct_hex_decode(&[uint8] src, &[uint8] dst, &uint64 n) -> status   both cases accepted; CRYPTO_E_INVALID_LENGTH for odd length, CRYPTO_E_INVALID_ENCODING for a non alphabet byte
+#   ct_base64_encode(&[uint8] src, uint64 variant, &[uint8] dst, &uint64 n) -> status
+#   ct_base64_decode(&[uint8] src, uint64 variant, &[uint8] dst, &uint64 n) -> status
+#   BASE64_ORIGINAL BASE64_ORIGINAL_NO_PADDING BASE64_URLSAFE BASE64_URLSAFE_NO_PADDING   the libsodium numeric values 1, 3, 5, 7
+#   pad_iso7816(&[uint8] buf, uint64 len, uint64 block, &uint64 padded_len) -> status       buf holds len bytes, capacity is buf.len()
+#   unpad_iso7816(&[uint8] padded, uint64 block, &uint64 len) -> status                    CRYPTO_E_INVALID_PADDING, scan independent of the pad length
+# Alphabet decisions are made with masks (no table lookup indexed by the data, no branch on the data); lengths and the position of a
+# rejected byte class are public. Base64 decoding is strict: non zero trailing bits and misplaced padding are rejected.
+
+$import: ./errors;
+$import: ./ct;
+
+$const: uint64 BASE64_ORIGINAL <- 1;
+$const: uint64 BASE64_ORIGINAL_NO_PADDING <- 3;
+$const: uint64 BASE64_URLSAFE <- 5;
+$const: uint64 BASE64_URLSAFE_NO_PADDING <- 7;
+
+$fn:"ct_hex_encode"(&[uint8] src, &[uint8] dst) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 lo <- 0;
+    $if (dst.len() != src.len() * 2) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    $while (i < src.len()) {
+        hi <- (src[i] as uint64) >&s 4;
+        lo <- (src[i] as uint64) & 15;
+        dst[2 * i] <- (hi + 48 + (ct_gt_u64(hi, 9) * 39)) as uint8;
+        dst[2 * i + 1] <- (lo + 48 + (ct_gt_u64(lo, 9) * 39)) as uint8;
+        i += 1;
+    }
+    $ret CRYPTO_OK;
+}
+
+# in_range(c, lo, hi) as a choice: lo <= c <= hi with the unsigned wrap of c - lo
+$fn:"ct_in_range"(uint64 c, uint64 lo, uint64 hi) -> uint64 {
+    $ret ct_lt_u64(c - lo, hi - lo + 1);
+}
+
+$fn:"ct_hex_decode"(&[uint8] src, &[uint8] dst, &uint64 n) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 bad <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 acc <- 0;
+    *n <- 0;
+    $if (src.len() % 2 != 0) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    $if (dst.len() < src.len() // 2) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    $while (i < src.len()) {
+        c <- src[i] as uint64;
+        d <- ct_in_range(c, 48, 57);
+        a <- ct_in_range(c | 32, 97, 102);
+        v <- (ct_mask(d) & (c - 48)) | (ct_mask(a) & ((c | 32) - 87));
+        bad |= ct_choice_not(d | a);
+        $if (i % 2 == 0) {
+            acc <- v <&s 4;
+        } $else {
+            dst[i // 2] <- (acc | v) as uint8;
+        }
+        i += 1;
+    }
+    $if (bad != 0) {
+        $ret CRYPTO_E_INVALID_ENCODING;
+    }
+    *n <- src.len() // 2;
+    $ret CRYPTO_OK;
+}
+
+# the character of a 6 bit value: x + 65, +6 above 25, -75 above 51, then the two special values
+$fn:"ct_b64_char"(uint64 x, uint64 urlsafe) -> uint64 {
+    $var: uint64 ch <- 65 + x;
+    ch += ct_mask(ct_gt_u64(x, 25)) & 6;
+    ch -= ct_mask(ct_gt_u64(x, 51)) & 75;
+    ch -= ct_mask(ct_gt_u64(x, 61)) & (15 - (urlsafe * 2));
+    ch += ct_mask(ct_gt_u64(x, 62)) & (3 + (urlsafe * 46));
+    $ret ch & 255;
+}
+
+$fn:"ct_b64_value"(uint64 c, uint64 urlsafe, &uint64 ok) -> uint64 {
+    $var: uint64 up <- ct_in_range(c, 65, 90);
+    $var: uint64 lo <- ct_in_range(c, 97, 122);
+    $var: uint64 dg <- ct_in_range(c, 48, 57);
+    $var: uint64 p62 <- ct_eq_u64(c, 43 + (urlsafe * 2));
+    $var: uint64 p63 <- ct_eq_u64(c, 47 + (urlsafe * 48));
+    $var: uint64 v <- (ct_mask(up) & (c - 65)) | (ct_mask(lo) & (c - 71)) | (ct_mask(dg) & (c + 4)) | (ct_mask(p62) & 62) | (ct_mask(p63) & 63);
+    *ok <- up | lo | dg | p62 | p63;
+    $ret v;
+}
+
+$fn:"ct_base64_encode"(&[uint8] src, uint64 variant, &[uint8] dst, &uint64 n) -> int64 {
+    $var: uint64 urlsafe <- 0;
+    $var: uint64 pad <- 1;
+    $var: uint64 i <- 0;
+    $var: uint64 o <- 0;
+    $var: uint64 b0 <- 0;
+    $var: uint64 b1 <- 0;
+    $var: uint64 b2 <- 0;
+    $var: uint64 rem <- src.len() % 3;
+    $var: uint64 need <- (src.len() // 3) * 4;
+    *n <- 0;
+    $if (variant != 1 && variant != 3 && variant != 5 && variant != 7) {
+        $ret CRYPTO_E_INVALID_ENCODING;
+    }
+    urlsafe <- (variant >&s 2) & 1;
+    pad <- 1 - ((variant >&s 1) & 1);
+    $if (rem == 1) {
+        need += 2 + (2 * pad);
+    }
+    $if (rem == 2) {
+        need += 3 + pad;
+    }
+    $if (dst.len() < need) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    $while (i + 3 <= src.len()) {
+        b0 <- src[i] as uint64; b1 <- src[i + 1] as uint64; b2 <- src[i + 2] as uint64;
+        dst[o] <- ct_b64_char(b0 >&s 2, urlsafe) as uint8;
+        dst[o + 1] <- ct_b64_char(((b0 & 3) <&s 4) | (b1 >&s 4), urlsafe) as uint8;
+        dst[o + 2] <- ct_b64_char(((b1 & 15) <&s 2) | (b2 >&s 6), urlsafe) as uint8;
+        dst[o + 3] <- ct_b64_char(b2 & 63, urlsafe) as uint8;
+        i += 3; o += 4;
+    }
+    $if (rem == 1) {
+        b0 <- src[i] as uint64;
+        dst[o] <- ct_b64_char(b0 >&s 2, urlsafe) as uint8;
+        dst[o + 1] <- ct_b64_char((b0 & 3) <&s 4, urlsafe) as uint8;
+        o += 2;
+        $if (pad == 1) { dst[o] <- 61; dst[o + 1] <- 61; o += 2; }
+    }
+    $if (rem == 2) {
+        b0 <- src[i] as uint64; b1 <- src[i + 1] as uint64;
+        dst[o] <- ct_b64_char(b0 >&s 2, urlsafe) as uint8;
+        dst[o + 1] <- ct_b64_char(((b0 & 3) <&s 4) | (b1 >&s 4), urlsafe) as uint8;
+        dst[o + 2] <- ct_b64_char((b1 & 15) <&s 2, urlsafe) as uint8;
+        o += 3;
+        $if (pad == 1) { dst[o] <- 61; o += 1; }
+    }
+    *n <- o;
+    $ret CRYPTO_OK;
+}
+
+$fn:"ct_base64_decode"(&[uint8] src, uint64 variant, &[uint8] dst, &uint64 n) -> int64 {
+    $var: uint64 urlsafe <- 0;
+    $var: uint64 pad <- 1;
+    $var: uint64 len <- src.len();
+    $var: uint64 i <- 0;
+    $var: uint64 o <- 0;
+    $var: uint64 ok <- 0;
+    $var: uint64 bad <- 0;
+    $var: uint64 acc <- 0;
+    $var: uint64 bits <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 tail <- 0;
+    *n <- 0;
+    $if (variant != 1 && variant != 3 && variant != 5 && variant != 7) {
+        $ret CRYPTO_E_INVALID_ENCODING;
+    }
+    urlsafe <- (variant >&s 2) & 1;
+    pad <- 1 - ((variant >&s 1) & 1);
+    $if (pad == 1) {
+        $if (len % 4 != 0) {
+            $ret CRYPTO_E_INVALID_ENCODING;
+        }
+        $if (len >= 1 && src[len - 1] == 61) { len -= 1; }
+        $if (len >= 1 && src[len - 1] == 61) { len -= 1; }
+    }
+    $if (len % 4 == 1) {
+        $ret CRYPTO_E_INVALID_ENCODING;
+    }
+    $if (dst.len() < (len // 4) * 3 + 2) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    $while (i < len) {
+        v <- ct_b64_value(src[i] as uint64, urlsafe, &ok);
+        bad |= ct_choice_not(ok);
+        acc <- ((acc <&s 6) | v) & 0xFFFFFF;
+        bits += 6;
+        $if (bits >= 8) {
+            bits -= 8;
+            dst[o] <- ((acc >&s bits) & 255) as uint8;
+            o += 1;
+        }
+        i += 1;
+    }
+    tail <- acc & ((1 <&s bits) - 1);
+    bad |= ct_choice_not(ct_is_zero_u64(tail));
+    $if (bad != 0) {
+        *n <- 0;
+        $ret CRYPTO_E_INVALID_ENCODING;
+    }
+    *n <- o;
+    $ret CRYPTO_OK;
+}
+
+# pad_iso7816 : append 0x80 and zero bytes up to the next multiple of block (a full block when len is already a multiple)
+$fn:"pad_iso7816"(&[uint8] buf, uint64 len, uint64 block, &uint64 padded_len) -> int64 {
+    $var: uint64 total <- 0;
+    $var: uint64 i <- 0;
+    *padded_len <- 0;
+    $if (block == 0 || block > 255 || len > buf.len()) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    total <- len + block - (len % block);
+    $if (total > buf.len()) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    buf[len] <- 128;
+    i <- len + 1;
+    $while (i < total) {
+        buf[i] <- 0;
+        i += 1;
+    }
+    *padded_len <- total;
+    $ret CRYPTO_OK;
+}
+
+$fn:"unpad_iso7816"(&[uint8] padded, uint64 block, &uint64 len) -> int64 {
+    $var: uint64 n <- padded.len();
+    $var: uint64 k <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 is80 <- 0;
+    $var: uint64 is00 <- 0;
+    $var: uint64 done <- 0;
+    $var: uint64 bad <- 0;
+    $var: uint64 idx <- 0;
+    $var: uint64 found <- 0;
+    *len <- 0;
+    $if (block == 0 || n < block || n % block != 0) {
+        $ret CRYPTO_E_INVALID_PADDING;
+    }
+    $while (k < block) {
+        j <- n - 1 - k;
+        b <- padded[j] as uint64;
+        is80 <- ct_eq_u64(b, 128);
+        is00 <- ct_eq_u64(b, 0);
+        found <- is80 & ct_choice_not(done);
+        idx <- ct_select_u64(ct_mask(found), j, idx);
+        bad |= ct_choice_not(is80 | is00) & ct_choice_not(done);
+        done |= is80;
+        k += 1;
+    }
+    $if (done == 0 || bad != 0) {
+        $ret CRYPTO_E_INVALID_PADDING;
+    }
+    *len <- idx;
+    $ret CRYPTO_OK;
+}

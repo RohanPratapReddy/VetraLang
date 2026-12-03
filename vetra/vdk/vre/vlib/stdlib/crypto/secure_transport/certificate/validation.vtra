@@ -1,0 +1,618 @@
+$lang: 6;
+# x509.vtra : X.509 certificates and CRLs (RFC 5280), SPKI and PKCS#8 key encodings (RFC 8410), and chain validation, for the signature algorithm this library implements: Ed25519.
+#   $struct:X509Cert (offsets into the caller's DER buffer; the buffer must outlive the record)
+#   x509_parse(&[uint8] der, &X509Cert c) -> status                 one certificate, no trailing bytes, strict DER, version 1..3, extensions only in version 3
+#   x509_cert_pubkey(&[uint8] der, &X509Cert c, &[uint8] out32) -> status      Ed25519 or X25519 subject key (X509_E_UNSUPPORTED_SIGNATURE_ALGORITHM otherwise)
+#   x509_verify_signature(&[uint8] der, &X509Cert c, &[uint8] issuer_pk32) -> status       X509_E_BAD_SIGNATURE, or ..UNSUPPORTED.. when the certificate is not signed with Ed25519
+#   x509_is_self_issued(der, c) -> bool        issuer and subject Name encodings are byte equal
+#   x509_chain_verify(&[uint8] chain, &[uint8] anchors, uint64 now, &uint64 depth) -> status     chain: concatenated DER certificates, leaf first, then intermediates; anchors: concatenated trusted certificates
+#   $struct:X509Crl   x509_crl_parse(&[uint8] der, &X509Crl) -> status   x509_crl_verify(der, crl, issuer_pk32) -> status   x509_crl_revoked(crl_der, &X509Crl, cert_der, &X509Cert) -> bool
+#   spki_encode_ed25519(pk32, out44) spki_encode_x25519 pkcs8_encode_ed25519(seed32, out48) pkcs8_encode_x25519 -> status;  spki_decode(der, &uint64 alg, out32) pkcs8_decode(der, &uint64 alg, out32) -> status (alg: X509_KEY_ED25519 or X509_KEY_X25519)
+# Validation (RFC 5280 section 6, simplified to the subset stated in docs/.vetra/std/crypto/secure_transport/GAPS.md): validity period of every certificate at time now (seconds since the epoch), issuer Name equals the next
+# subject (byte equality of the DER encoding, not the case folding matching rules), the issuer is a CA (basicConstraints cA true when the extension is present, keyUsage keyCertSign when
+# present, v3 only), pathLenConstraint, the Ed25519 signature, termination in a trust anchor (identical certificate, or the issuer found in the anchors), unknown critical extensions
+# are refused. No name constraints, policies, EKU matching, revocation (use x509_crl_revoked), key identifiers or other signature algorithms.
+$import: ../../core/errors;
+$import: ../../primitives/curve/edwards;
+$import: ./errors;
+$import: ./der_codec;
+
+$const: uint64 X509_KEY_ED25519 <- 1;
+$const: uint64 X509_KEY_X25519 <- 2;
+$const: uint64 X509_KU_DIGITAL_SIGNATURE <- 0x80;
+$const: uint64 X509_KU_KEY_CERT_SIGN <- 0x04;
+$const: uint64 X509_KU_CRL_SIGN <- 0x02;
+
+$struct: X509Cert {
+    uint64 total_len;
+    uint64 tbs_off;
+    uint64 tbs_len;
+    uint64 version;
+    uint64 serial_off;
+    uint64 serial_len;
+    uint64 issuer_off;
+    uint64 issuer_len;
+    uint64 subject_off;
+    uint64 subject_len;
+    uint64 not_before;
+    uint64 not_after;
+    uint64 spki_off;
+    uint64 spki_len;
+    uint64 key_alg;
+    uint64 key_off;
+    uint64 key_len;
+    uint64 sig_alg;
+    uint64 sig_off;
+    uint64 sig_len;
+    uint64 bc_present;
+    uint64 bc_ca;
+    uint64 bc_has_pathlen;
+    uint64 bc_pathlen;
+    uint64 ku_present;
+    uint64 ku_bits;
+    uint64 unknown_critical;
+    uint64 ext_count;
+}
+
+# AlgorithmIdentifier at pos: returns the code (1 Ed25519, 2 X25519, 0 other) and the next position
+$fn:"x509_alg"(&[uint8] d, uint64 pos, &uint64 code, &uint64 next) -> int64 {
+    $var: uint64 ao <- 0;
+    $var: uint64 al <- 0;
+    $var: uint64 oo <- 0;
+    $var: uint64 ol <- 0;
+    $var: uint64 on <- 0;
+    $var: int64 st <- der_child(d, pos, DER_SEQUENCE, &ao, &al, next);
+    $if (st != 0) { $ret st; }
+    st <- der_child(d, ao, DER_OID, &oo, &ol, &on);
+    $if (st != 0) { $ret st; }
+    *code <- 0;
+    $if (on == ao + al) {
+        $if (der_oid_eq(d, oo, ol, "2b6570")) { *code <- 1; }
+        $if (der_oid_eq(d, oo, ol, "2b656e")) { *code <- 2; }
+    }
+    $ret 0;
+}
+
+$fn:"x509_extension"(&[uint8] d, uint64 pos, &X509Cert c) -> int64 {
+    $var: uint64 eo <- 0;
+    $var: uint64 el <- 0;
+    $var: uint64 en <- 0;
+    $var: uint64 oo <- 0;
+    $var: uint64 ol <- 0;
+    $var: uint64 on <- 0;
+    $var: uint64 critical <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 vo <- 0;
+    $var: uint64 vl <- 0;
+    $var: uint64 vn <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 h <- 0;
+    $var: uint64 l <- 0;
+    $var: uint64 so <- 0;
+    $var: uint64 sl <- 0;
+    $var: uint64 sn <- 0;
+    $var: uint64 bo <- 0;
+    $var: uint64 bl <- 0;
+    $var: uint64 bn <- 0;
+    $var: uint64 known <- 0;
+    $var: int64 st <- der_child(d, pos, DER_SEQUENCE, &eo, &el, &en);
+    $if (st != 0) { $ret st; }
+    st <- der_child(d, eo, DER_OID, &oo, &ol, &on);
+    $if (st != 0) { $ret st; }
+    p <- on;
+    st <- der_header(d, p, &t, &h, &l);
+    $if (st != 0) { $ret st; }
+    $if (t == DER_BOOLEAN) {
+        $if (l != 1 || (d[p + 2] != 0xFF && d[p + 2] != 0)) { $ret X509_E_DER_PARSE; }
+        $if (d[p + 2] == 0xFF) { critical <- 1; } $else { $ret X509_E_DER_PARSE; }
+        p <- p + h + l;
+    }
+    st <- der_child(d, p, DER_OCTET_STRING, &vo, &vl, &vn);
+    $if (st != 0) { $ret st; }
+    $if (vn != en) { $ret X509_E_DER_PARSE; }
+    c.ext_count += 1;
+    $if (der_oid_eq(d, oo, ol, "551d13")) {
+        known <- 1;
+        $if (c.bc_present == 1) { $ret X509_E_DER_PARSE; }
+        c.bc_present <- 1;
+        st <- der_child(d, vo, DER_SEQUENCE, &so, &sl, &sn);
+        $if (st != 0 || sn != vo + vl) { $ret X509_E_DER_PARSE; }
+        p <- so;
+        $if (p < so + sl) {
+            st <- der_header(d, p, &t, &h, &l);
+            $if (st != 0) { $ret st; }
+            $if (t == DER_BOOLEAN) {
+                $if (l != 1 || d[p + 2] != 0xFF) { $ret X509_E_DER_PARSE; }
+                c.bc_ca <- 1;
+                p <- p + h + l;
+            }
+        }
+        $if (p < so + sl) {
+            st <- der_child(d, p, DER_INTEGER, &bo, &bl, &bn);
+            $if (st != 0 || bl != 1 || d[bo] > 127) { $ret X509_E_DER_PARSE; }
+            c.bc_has_pathlen <- 1;
+            c.bc_pathlen <- d[bo] as uint64;
+            p <- bn;
+        }
+        $if (p != so + sl) { $ret X509_E_DER_PARSE; }
+    }
+    $if (der_oid_eq(d, oo, ol, "551d0f")) {
+        known <- 1;
+        c.ku_present <- 1;
+        st <- der_child(d, vo, DER_BIT_STRING, &bo, &bl, &bn);
+        $if (st != 0 || bn != vo + vl || bl < 2 || d[bo] > 7) { $ret X509_E_DER_PARSE; }
+        c.ku_bits <- d[bo + 1] as uint64;
+    }
+    $if (der_oid_eq(d, oo, ol, "551d0e") || der_oid_eq(d, oo, ol, "551d23") || der_oid_eq(d, oo, ol, "551d11") || der_oid_eq(d, oo, ol, "551d25")) { known <- 1; }
+    $if (critical == 1 && known == 0) { c.unknown_critical <- 1; }
+    $ret 0;
+}
+
+$fn:"x509_parse"(&[uint8] d, &X509Cert c) -> int64 {
+    $var: uint64 co <- 0;
+    $var: uint64 cl <- 0;
+    $var: uint64 cn <- 0;
+    $var: uint64 to <- 0;
+    $var: uint64 tl <- 0;
+    $var: uint64 tn <- 0;
+    $var: uint64 ao <- 0;
+    $var: uint64 an <- 0;
+    $var: uint64 so <- 0;
+    $var: uint64 sl <- 0;
+    $var: uint64 sn <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 nx <- 0;
+    $var: uint64 o <- 0;
+    $var: uint64 l <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 h <- 0;
+    $var: uint64 code <- 0;
+    $var: uint64 xo <- 0;
+    $var: uint64 xl <- 0;
+    $var: uint64 xn <- 0;
+    $var: uint64 q <- 0;
+    $var: int64 st <- 0;
+    c.total_len <- d.len(); c.tbs_off <- 0; c.tbs_len <- 0; c.version <- 0; c.serial_off <- 0; c.serial_len <- 0; c.issuer_off <- 0; c.issuer_len <- 0;
+    c.subject_off <- 0; c.subject_len <- 0; c.not_before <- 0; c.not_after <- 0; c.spki_off <- 0; c.spki_len <- 0; c.key_alg <- 0; c.key_off <- 0; c.key_len <- 0;
+    c.sig_alg <- 0; c.sig_off <- 0; c.sig_len <- 0; c.bc_present <- 0; c.bc_ca <- 0; c.bc_has_pathlen <- 0; c.bc_pathlen <- 0; c.ku_present <- 0; c.ku_bits <- 0;
+    c.unknown_critical <- 0; c.ext_count <- 0;
+    st <- der_child(d, 0, DER_SEQUENCE, &co, &cl, &cn);
+    $if (st != 0) { $ret st; }
+    $if (cn != d.len()) { $ret X509_E_DER_PARSE; }
+    st <- der_child(d, co, DER_SEQUENCE, &to, &tl, &tn);
+    $if (st != 0) { $ret st; }
+    c.tbs_off <- co;
+    c.tbs_len <- tn - co;
+    st <- x509_alg(d, tn, &code, &an);
+    $if (st != 0) { $ret st; }
+    c.sig_alg <- code;
+    st <- der_child(d, an, DER_BIT_STRING, &so, &sl, &sn);
+    $if (st != 0 || sn != co + cl || sl < 1 || d[so] != 0) { $ret X509_E_DER_PARSE; }
+    c.sig_off <- so + 1;
+    c.sig_len <- sl - 1;
+    p <- to;
+    st <- der_header(d, p, &t, &h, &l);
+    $if (st != 0) { $ret st; }
+    $if (t == 0xA0) {
+        st <- der_child(d, p + h, DER_INTEGER, &o, &l, &nx);
+        $if (st != 0 || l != 1 || d[o] > 2 || d[o] == 0) { $ret X509_E_DER_PARSE; }
+        c.version <- d[o] as uint64;
+        p <- nx;
+    }
+    st <- der_child(d, p, DER_INTEGER, &o, &l, &nx);
+    $if (st != 0 || der_uint_valid(d, o, l) == false || (d[o] & 0x80) != 0 || l > 21) { $ret X509_E_DER_PARSE; }
+    c.serial_off <- o;
+    c.serial_len <- l;
+    p <- nx;
+    # the signature field of the TBS must repeat the outer algorithm
+    st <- der_next(d, p, &nx);
+    $if (st != 0) { $ret st; }
+    st <- x509_alg(d, p, &code, &q);
+    $if (st != 0 || code != c.sig_alg) { $ret X509_E_DER_PARSE; }
+    p <- nx;
+    st <- der_child(d, p, DER_SEQUENCE, &o, &l, &nx);
+    $if (st != 0) { $ret st; }
+    c.issuer_off <- p;
+    c.issuer_len <- nx - p;
+    p <- nx;
+    st <- der_child(d, p, DER_SEQUENCE, &xo, &xl, &xn);
+    $if (st != 0) { $ret st; }
+    st <- der_header(d, xo, &t, &h, &l);
+    $if (st != 0) { $ret st; }
+    st <- der_time_parse(d, t, xo + h, l, &c.not_before);
+    $if (st != 0) { $ret st; }
+    q <- xo + h + l;
+    st <- der_header(d, q, &t, &h, &l);
+    $if (st != 0) { $ret st; }
+    st <- der_time_parse(d, t, q + h, l, &c.not_after);
+    $if (st != 0 || q + h + l != xn) { $ret X509_E_DER_PARSE; }
+    p <- xn;
+    st <- der_child(d, p, DER_SEQUENCE, &o, &l, &nx);
+    $if (st != 0) { $ret st; }
+    c.subject_off <- p;
+    c.subject_len <- nx - p;
+    p <- nx;
+    st <- der_child(d, p, DER_SEQUENCE, &xo, &xl, &xn);
+    $if (st != 0) { $ret st; }
+    c.spki_off <- p;
+    c.spki_len <- xn - p;
+    st <- x509_alg(d, xo, &code, &q);
+    $if (st != 0) { $ret st; }
+    c.key_alg <- code;
+    st <- der_child(d, q, DER_BIT_STRING, &o, &l, &nx);
+    $if (st != 0 || nx != xn || l < 1 || d[o] != 0) { $ret X509_E_DER_PARSE; }
+    c.key_off <- o + 1;
+    c.key_len <- l - 1;
+    p <- xn;
+    $while (p < to + tl) {
+        st <- der_header(d, p, &t, &h, &l);
+        $if (st != 0) { $ret st; }
+        $if (t == 0xA1 || t == 0xA2) {
+            $if (c.version == 0) { $ret X509_E_DER_PARSE; }
+            p <- p + h + l;
+        } $else {
+            $if (t != 0xA3 || c.version != 2) { $ret X509_E_DER_PARSE; }
+            st <- der_child(d, p + h, DER_SEQUENCE, &xo, &xl, &xn);
+            $if (st != 0 || xn != p + h + l || xl == 0) { $ret X509_E_DER_PARSE; }
+            q <- xo;
+            $while (q < xn) {
+                st <- x509_extension(d, q, c);
+                $if (st != 0) { $ret st; }
+                st <- der_next(d, q, &nx);
+                q <- nx;
+            }
+            p <- p + h + l;
+        }
+    }
+    $if (p != to + tl) { $ret X509_E_DER_PARSE; }
+    $ret 0;
+}
+
+$fn:"x509_cert_pubkey"(&[uint8] d, &X509Cert c, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0;
+    $if (out.len() != 32 || (c.key_alg != 1 && c.key_alg != 2) || c.key_len != 32) { $ret X509_E_UNSUPPORTED_SIGNATURE_ALGORITHM; }
+    $while (i < 32) { out[i] <- d[c.key_off + i]; i += 1; }
+    $ret 0;
+}
+
+$fn:"x509_verify_signature"(&[uint8] d, &X509Cert c, &[uint8] issuer_pk) -> int64 {
+    $if (c.sig_alg != 1 || c.sig_len != 64 || issuer_pk.len() != 32) { $ret X509_E_UNSUPPORTED_SIGNATURE_ALGORITHM; }
+    $if (ed25519_verify(issuer_pk, d[c.tbs_off:c.tbs_off + c.tbs_len], d[c.sig_off:c.sig_off + 64]) != 0) { $ret X509_E_BAD_SIGNATURE; }
+    $ret 0;
+}
+
+$fn:"x509_is_self_issued"(&[uint8] d, &X509Cert c) -> bool {
+    $if (c.issuer_len != c.subject_len) { $ret false; }
+    $ret der_bytes_eq(d, c.issuer_off, d, c.subject_off, c.issuer_len);
+}
+
+# checks that apply to every certificate of a path: time and critical extensions
+$fn:"x509_check_basic"(&X509Cert c, uint64 now) -> int64 {
+    $if (now < c.not_before || now > c.not_after) { $ret X509_E_EXPIRED_OR_NOT_YET_VALID; }
+    $if (c.unknown_critical == 1) { $ret X509_E_UNSUPPORTED_CRITICAL_EXT; }
+    $ret 0;
+}
+
+# the certificate may sign certificates: below is the number of intermediate certificates between it and the leaf
+$fn:"x509_check_ca"(&X509Cert c, uint64 below, bool anchor) -> int64 {
+    $if (c.version == 2 || anchor == false) {
+        $if (c.bc_present == 0 || c.bc_ca == 0) {
+            $if (anchor == false || c.bc_present == 1) { $ret X509_E_CONSTRAINT_VIOLATION; }
+        }
+    }
+    $if (c.ku_present == 1 && (c.ku_bits & X509_KU_KEY_CERT_SIGN) == 0) { $ret X509_E_KEY_USAGE_MISMATCH; }
+    $if (c.bc_has_pathlen == 1 && below > c.bc_pathlen) { $ret X509_E_CONSTRAINT_VIOLATION; }
+    $ret 0;
+}
+
+# the next element of a concatenation: offset of its end
+$fn:"x509_chain_end"(&[uint8] b, uint64 pos, &uint64 nx) -> int64 {
+    $ret der_next(b, pos, nx);
+}
+
+$fn:"x509_chain_verify"(&[uint8] chain, &[uint8] anchors, uint64 now, &uint64 depth) -> int64 {
+    $var: X509Cert cur;
+    $var: X509Cert nxt;
+    $var: X509Cert an;
+    $var: Arr[uint8:32] pk;
+    $var: uint64 pos <- 0;
+    $var: uint64 cend <- 0;
+    $var: uint64 nend <- 0;
+    $var: uint64 apos <- 0;
+    $var: uint64 aend <- 0;
+    $var: uint64 below <- 0;
+    $var: uint64 steps <- 0;
+    $var: int64 st <- 0;
+    *depth <- 0;
+    st <- der_next(chain, 0, &cend);
+    $if (st != 0) { $ret st; }
+    st <- x509_parse(chain[0:cend], &cur);
+    $if (st != 0) { $ret st; }
+    pos <- 0;
+    $while (steps < 10) {
+        below <- steps;
+        st <- x509_check_basic(&cur, now);
+        $if (st != 0) { $ret st; }
+        # identical to an anchor: trusted
+        apos <- 0;
+        $while (apos < anchors.len()) {
+            st <- der_next(anchors, apos, &aend);
+            $if (st != 0) { $ret st; }
+            $if (aend - apos == cend - pos && der_bytes_eq(chain, pos, anchors, apos, cend - pos)) {
+                *depth <- steps;
+                $ret 0;
+            }
+            apos <- aend;
+        }
+        # issued by an anchor
+        apos <- 0;
+        $while (apos < anchors.len()) {
+            st <- der_next(anchors, apos, &aend);
+            $if (st != 0) { $ret st; }
+            st <- x509_parse(anchors[apos:aend], &an);
+            $if (st == 0 && an.subject_len == cur.issuer_len && der_bytes_eq(anchors, an.subject_off + apos, chain, pos + cur.issuer_off, cur.issuer_len)) {
+                st <- x509_check_basic(&an, now);
+                $if (st != 0) { $ret st; }
+                st <- x509_check_ca(&an, below, true);
+                $if (st != 0) { $ret st; }
+                st <- x509_cert_pubkey(anchors[apos:aend], &an, pk[0:32]);
+                $if (st != 0) { $ret st; }
+                st <- x509_verify_signature(chain[pos:cend], &cur, pk[0:32]);
+                $if (st != 0) { $ret st; }
+                *depth <- steps + 1;
+                $ret 0;
+            }
+            apos <- aend;
+        }
+        # next certificate of the chain
+        $if (cend >= chain.len()) { $ret X509_E_CHAIN_NOT_FOUND; }
+        st <- der_next(chain, cend, &nend);
+        $if (st != 0) { $ret st; }
+        st <- x509_parse(chain[cend:nend], &nxt);
+        $if (st != 0) { $ret st; }
+        $if (nxt.subject_len != cur.issuer_len || der_bytes_eq(chain, cend + nxt.subject_off, chain, pos + cur.issuer_off, cur.issuer_len) == false) { $ret X509_E_CHAIN_NOT_FOUND; }
+        st <- x509_check_basic(&nxt, now);
+        $if (st != 0) { $ret st; }
+        st <- x509_check_ca(&nxt, below, false);
+        $if (st != 0) { $ret st; }
+        st <- x509_cert_pubkey(chain[cend:nend], &nxt, pk[0:32]);
+        $if (st != 0) { $ret st; }
+        st <- x509_verify_signature(chain[pos:cend], &cur, pk[0:32]);
+        $if (st != 0) { $ret st; }
+        pos <- cend;
+        cend <- nend;
+        cur <- nxt;
+        steps += 1;
+    }
+    $ret X509_E_CHAIN_NOT_FOUND;
+}
+
+# ---- CRL (RFC 5280 section 5)
+
+$struct: X509Crl {
+    uint64 tbs_off;
+    uint64 tbs_len;
+    uint64 issuer_off;
+    uint64 issuer_len;
+    uint64 this_update;
+    uint64 next_update;
+    uint64 revoked_off;
+    uint64 revoked_len;
+    uint64 sig_alg;
+    uint64 sig_off;
+    uint64 sig_len;
+}
+
+$fn:"x509_crl_parse"(&[uint8] d, &X509Crl r) -> int64 {
+    $var: uint64 co <- 0;
+    $var: uint64 cl <- 0;
+    $var: uint64 cn <- 0;
+    $var: uint64 to <- 0;
+    $var: uint64 tl <- 0;
+    $var: uint64 tn <- 0;
+    $var: uint64 an <- 0;
+    $var: uint64 so <- 0;
+    $var: uint64 sl <- 0;
+    $var: uint64 sn <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 o <- 0;
+    $var: uint64 l <- 0;
+    $var: uint64 nx <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 h <- 0;
+    $var: uint64 code <- 0;
+    $var: uint64 q <- 0;
+    $var: int64 st <- 0;
+    r.revoked_off <- 0; r.revoked_len <- 0; r.next_update <- 0;
+    st <- der_child(d, 0, DER_SEQUENCE, &co, &cl, &cn);
+    $if (st != 0 || cn != d.len()) { $ret X509_E_DER_PARSE; }
+    st <- der_child(d, co, DER_SEQUENCE, &to, &tl, &tn);
+    $if (st != 0) { $ret st; }
+    r.tbs_off <- co;
+    r.tbs_len <- tn - co;
+    st <- x509_alg(d, tn, &code, &an);
+    $if (st != 0) { $ret st; }
+    r.sig_alg <- code;
+    st <- der_child(d, an, DER_BIT_STRING, &so, &sl, &sn);
+    $if (st != 0 || sn != co + cl || sl < 1 || d[so] != 0) { $ret X509_E_DER_PARSE; }
+    r.sig_off <- so + 1;
+    r.sig_len <- sl - 1;
+    p <- to;
+    st <- der_header(d, p, &t, &h, &l);
+    $if (st != 0) { $ret st; }
+    $if (t == DER_INTEGER) {
+        $if (l != 1 || d[p + 2] != 1) { $ret X509_E_DER_PARSE; }
+        p <- p + h + l;
+    }
+    st <- x509_alg(d, p, &code, &nx);
+    $if (st != 0 || code != r.sig_alg) { $ret X509_E_DER_PARSE; }
+    p <- nx;
+    st <- der_child(d, p, DER_SEQUENCE, &o, &l, &nx);
+    $if (st != 0) { $ret st; }
+    r.issuer_off <- p;
+    r.issuer_len <- nx - p;
+    p <- nx;
+    st <- der_header(d, p, &t, &h, &l);
+    $if (st != 0) { $ret st; }
+    st <- der_time_parse(d, t, p + h, l, &r.this_update);
+    $if (st != 0) { $ret st; }
+    p <- p + h + l;
+    $if (p < to + tl) {
+        st <- der_header(d, p, &t, &h, &l);
+        $if (st != 0) { $ret st; }
+        $if (t == DER_UTC_TIME || t == DER_GENERALIZED_TIME) {
+            st <- der_time_parse(d, t, p + h, l, &r.next_update);
+            $if (st != 0) { $ret st; }
+            p <- p + h + l;
+        }
+    }
+    $if (p < to + tl) {
+        st <- der_header(d, p, &t, &h, &l);
+        $if (st != 0) { $ret st; }
+        $if (t == DER_SEQUENCE) {
+            r.revoked_off <- p + h;
+            r.revoked_len <- l;
+            p <- p + h + l;
+        }
+    }
+    $if (p < to + tl) {
+        st <- der_header(d, p, &t, &h, &l);
+        $if (st != 0 || t != 0xA0) { $ret X509_E_DER_PARSE; }
+        p <- p + h + l;
+    }
+    $if (p != to + tl) { $ret X509_E_DER_PARSE; }
+    $ret 0;
+}
+
+$fn:"x509_crl_verify"(&[uint8] d, &X509Crl r, &[uint8] issuer_pk) -> int64 {
+    $if (r.sig_alg != 1 || r.sig_len != 64 || issuer_pk.len() != 32) { $ret X509_E_UNSUPPORTED_SIGNATURE_ALGORITHM; }
+    $if (ed25519_verify(issuer_pk, d[r.tbs_off:r.tbs_off + r.tbs_len], d[r.sig_off:r.sig_off + 64]) != 0) { $ret X509_E_BAD_SIGNATURE; }
+    $ret 0;
+}
+
+# true when the CRL names the certificate (same issuer Name, same serial number)
+$fn:"x509_crl_revoked"(&[uint8] crl, &X509Crl r, &[uint8] cert, &X509Cert c) -> bool {
+    $var: uint64 p <- r.revoked_off;
+    $var: uint64 eo <- 0;
+    $var: uint64 el <- 0;
+    $var: uint64 en <- 0;
+    $var: uint64 so <- 0;
+    $var: uint64 sl <- 0;
+    $var: uint64 sn <- 0;
+    $if (r.issuer_len != c.issuer_len || der_bytes_eq(crl, r.issuer_off, cert, c.issuer_off, c.issuer_len) == false) { $ret false; }
+    $while (p < r.revoked_off + r.revoked_len) {
+        $if (der_child(crl, p, DER_SEQUENCE, &eo, &el, &en) != 0) { $ret false; }
+        $if (der_child(crl, eo, DER_INTEGER, &so, &sl, &sn) != 0) { $ret false; }
+        $if (sl == c.serial_len && der_bytes_eq(crl, so, cert, c.serial_off, sl)) { $ret true; }
+        p <- en;
+    }
+    $ret false;
+}
+
+# ---- key encodings (RFC 8410)
+
+$fn:"x509_put"(&[uint8] out, uint64 pos, str hex) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i + 1 < hex.len()) {
+        out[pos + i // 2] <- ((der_hexval(hex[i]) <&s 4) | der_hexval(hex[i + 1])) as uint8;
+        i += 2;
+    }
+    $ret pos + hex.len() // 2;
+}
+
+$fn:"spki_encode"(&[uint8] pk, str alg_hex, &[uint8] out) -> int64 {
+    $var: uint64 p <- 0;
+    $var: uint64 i <- 0;
+    $if (pk.len() != 32 || out.len() != 44) { $ret X509_E_BUFFER_TOO_SMALL; }
+    p <- der_put_header(out, 0, DER_SEQUENCE, 42);
+    p <- x509_put(out, p, alg_hex);
+    p <- der_put_header(out, p, DER_BIT_STRING, 33);
+    out[p] <- 0;
+    $while (i < 32) { out[p + 1 + i] <- pk[i]; i += 1; }
+    $ret 0;
+}
+
+$fn:"spki_encode_ed25519"(&[uint8] pk, &[uint8] out) -> int64 {
+    $ret spki_encode(pk, "300506032b6570", out);
+}
+
+$fn:"spki_encode_x25519"(&[uint8] pk, &[uint8] out) -> int64 {
+    $ret spki_encode(pk, "300506032b656e", out);
+}
+
+$fn:"pkcs8_encode"(&[uint8] seed, str alg_hex, &[uint8] out) -> int64 {
+    $var: uint64 p <- 0;
+    $var: uint64 i <- 0;
+    $if (seed.len() != 32 || out.len() != 48) { $ret X509_E_BUFFER_TOO_SMALL; }
+    p <- der_put_header(out, 0, DER_SEQUENCE, 46);
+    p <- x509_put(out, p, "020100");
+    p <- x509_put(out, p, alg_hex);
+    p <- der_put_header(out, p, DER_OCTET_STRING, 34);
+    p <- der_put_header(out, p, DER_OCTET_STRING, 32);
+    $while (i < 32) { out[p + i] <- seed[i]; i += 1; }
+    $ret 0;
+}
+
+$fn:"pkcs8_encode_ed25519"(&[uint8] seed, &[uint8] out) -> int64 {
+    $ret pkcs8_encode(seed, "300506032b6570", out);
+}
+
+$fn:"pkcs8_encode_x25519"(&[uint8] seed, &[uint8] out) -> int64 {
+    $ret pkcs8_encode(seed, "300506032b656e", out);
+}
+
+$fn:"spki_decode"(&[uint8] d, &uint64 alg, &[uint8] out) -> int64 {
+    $var: uint64 co <- 0;
+    $var: uint64 cl <- 0;
+    $var: uint64 cn <- 0;
+    $var: uint64 an <- 0;
+    $var: uint64 bo <- 0;
+    $var: uint64 bl <- 0;
+    $var: uint64 bn <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    *alg <- 0;
+    $if (out.len() != 32) { $ret X509_E_BUFFER_TOO_SMALL; }
+    st <- der_child(d, 0, DER_SEQUENCE, &co, &cl, &cn);
+    $if (st != 0 || cn != d.len()) { $ret X509_E_DER_PARSE; }
+    st <- x509_alg(d, co, alg, &an);
+    $if (st != 0) { $ret st; }
+    st <- der_child(d, an, DER_BIT_STRING, &bo, &bl, &bn);
+    $if (st != 0 || bn != cn || bl != 33 || d[bo] != 0) { $ret X509_E_DER_PARSE; }
+    $if (*alg == 0) { $ret X509_E_UNSUPPORTED_SIGNATURE_ALGORITHM; }
+    $while (i < 32) { out[i] <- d[bo + 1 + i]; i += 1; }
+    $ret 0;
+}
+
+$fn:"pkcs8_decode"(&[uint8] d, &uint64 alg, &[uint8] out) -> int64 {
+    $var: uint64 co <- 0;
+    $var: uint64 cl <- 0;
+    $var: uint64 cn <- 0;
+    $var: uint64 vo <- 0;
+    $var: uint64 vl <- 0;
+    $var: uint64 vn <- 0;
+    $var: uint64 an <- 0;
+    $var: uint64 bo <- 0;
+    $var: uint64 bl <- 0;
+    $var: uint64 bn <- 0;
+    $var: uint64 io <- 0;
+    $var: uint64 il <- 0;
+    $var: uint64 inn <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    *alg <- 0;
+    $if (out.len() != 32) { $ret X509_E_BUFFER_TOO_SMALL; }
+    st <- der_child(d, 0, DER_SEQUENCE, &co, &cl, &cn);
+    $if (st != 0 || cn != d.len()) { $ret X509_E_DER_PARSE; }
+    st <- der_child(d, co, DER_INTEGER, &vo, &vl, &vn);
+    $if (st != 0 || vl != 1 || d[vo] != 0) { $ret X509_E_DER_PARSE; }
+    st <- x509_alg(d, vn, alg, &an);
+    $if (st != 0) { $ret st; }
+    st <- der_child(d, an, DER_OCTET_STRING, &bo, &bl, &bn);
+    $if (st != 0 || bn != cn) { $ret X509_E_DER_PARSE; }
+    st <- der_child(d, bo, DER_OCTET_STRING, &io, &il, &inn);
+    $if (st != 0 || il != 32 || inn != bo + bl) { $ret X509_E_DER_PARSE; }
+    $if (*alg == 0) { $ret X509_E_UNSUPPORTED_SIGNATURE_ALGORITHM; }
+    $while (i < 32) { out[i] <- d[io + i]; i += 1; }
+    $ret 0;
+}

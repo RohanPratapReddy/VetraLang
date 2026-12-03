@@ -1,0 +1,102 @@
+$lang: 6;
+# kem.vtra : ML-KEM (FIPS 203 final text, section 6 internal algorithms 16 to 18 and section 7 checks) for the three sets (lvl 0, 1, 2 = ML-KEM-512, 768, 1024).
+#   pq_mlkem_keygen(lvl, &[uint8] seed64, &[uint8] ek_out, &[uint8] dk_out) -> status          seed = d || z (the caller injects the randomness: deterministic tests)
+#   pq_mlkem_encapsulate(lvl, &[uint8] ek, &[uint8] m32, &[uint8] ct_out, &[uint8] ss_out) -> status   m is the injected 32 byte message
+#   pq_mlkem_decapsulate(lvl, &[uint8] dk, &[uint8] ct, &[uint8] ss_out) -> status             implicit rejection: a wrong ciphertext gives the secret J(z || ct), status 0
+#   pq_mlkem_ek_check(lvl, &[uint8] ek) -> status    length and modulus check;   pq_mlkem_dk_check(lvl, &[uint8] dk) -> status   length, embedded ek modulus and the hash H(ek)
+# Failures answer ERR_PQ_INVALID_PARAM_SIZE, ERR_PQ_EK_MODULUS_CHECK or ERR_PQ_DK_HASH_CHECK and leave the secret output zeroed. The comparison of the re-encrypted
+# ciphertext and the selection of the real or the rejection secret use masks only.
+$import: ../../core/ct;
+$import: ../../core/secret;
+$import: ../../primitives;
+$import: ../post_quantum_errors;
+$import: ../post_quantum_core;
+$import: ./arith;
+$import: ./pke;
+
+$fn:"pq_mlkem_ek_check"(uint64 lvl, &[uint8] ek) -> int64 {
+    $var: Arr[uint64:256] f;
+    $var: uint64 i <- 0; $var: uint64 ok <- 1;
+    $if (lvl > 2 || ek.len() != pq_mlkem_ek(lvl)) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    $while (i < lvl + 2) {
+        lk_decode(ek[i * 384:(i + 1) * 384], 12, f[0:256]);
+        ok &= lk_modulus_ok(f[0:256]);
+        i += 1;
+    }
+    $if (ok == 0) { $ret ERR_PQ_EK_MODULUS_CHECK; }
+    $ret 0;
+}
+
+$fn:"pq_mlkem_dk_check"(uint64 lvl, &[uint8] dk) -> int64 {
+    $var: Arr[uint8:32] h;
+    $var: uint64 k <- lvl + 2;
+    $var: int64 st <- 0;
+    $if (lvl > 2 || dk.len() != pq_mlkem_dk(lvl)) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    st <- pq_mlkem_ek_check(lvl, dk[384 * k:768 * k + 32]);
+    $if (st != 0) { $ret st; }
+    sha3_256_digest(dk[384 * k:768 * k + 32], h[0:32]);
+    $if (!constant_time_compare(h[0:32], dk[768 * k + 32:768 * k + 64])) { $ret ERR_PQ_DK_HASH_CHECK; }
+    $ret 0;
+}
+
+$fn:"pq_mlkem_keygen"(uint64 lvl, &[uint8] seed, &[uint8] ek_out, &[uint8] dk_out) -> int64 {
+    $var: uint64 k <- lvl + 2;
+    $var: uint64 i <- 0;
+    $if (lvl > 2 || seed.len() != 64 || ek_out.len() != pq_mlkem_ek(lvl) || dk_out.len() != pq_mlkem_dk(lvl)) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    lk_pke_keygen(lvl, seed[0:32], ek_out, dk_out[0:384 * k]);
+    i <- 0;
+    $while (i < 384 * k + 32) { dk_out[384 * k + i] <- ek_out[i]; i += 1; }
+    sha3_256_digest(ek_out, dk_out[768 * k + 32:768 * k + 64]);
+    i <- 0;
+    $while (i < 32) { dk_out[768 * k + 64 + i] <- seed[32 + i]; i += 1; }
+    $ret 0;
+}
+
+$fn:"pq_mlkem_encapsulate"(uint64 lvl, &[uint8] ek, &[uint8] m, &[uint8] ct_out, &[uint8] ss_out) -> int64 {
+    $var: Arr[uint8:64] gin;
+    $var: Arr[uint8:64] g;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $if (lvl > 2 || m.len() != 32 || ct_out.len() != pq_mlkem_ct(lvl) || ss_out.len() != 32) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    st <- pq_mlkem_ek_check(lvl, ek);
+    $if (st != 0) { $ret st; }
+    $while (i < 32) { gin[i] <- m[i]; i += 1; }
+    sha3_256_digest(ek, gin[32:64]);
+    sha3_512_digest(gin[0:64], g[0:64]);
+    lk_pke_encrypt(lvl, ek, m, g[32:64], ct_out);
+    i <- 0;
+    $while (i < 32) { ss_out[i] <- g[i]; i += 1; }
+    secure_zero_u8(g[0:64]); secure_zero_u8(gin[0:64]);
+    $ret 0;
+}
+
+$fn:"pq_mlkem_decapsulate"(uint64 lvl, &[uint8] dk, &[uint8] ct, &[uint8] ss_out) -> int64 {
+    $var: uint64 k <- lvl + 2;
+    $var: Arr[uint8:32] mp;
+    $var: Arr[uint8:64] gin;
+    $var: Arr[uint8:64] g;
+    $var: Arr[uint8:1568] cp;
+    $var: Arr[uint8:32] kbar;
+    $var: Keccak x;
+    $var: uint64 i <- 0; $var: uint64 diff <- 0; $var: uint64 mask <- 0;
+    $var: int64 st <- 0;
+    $if (lvl > 2 || ct.len() != pq_mlkem_ct(lvl) || ss_out.len() != 32) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    st <- pq_mlkem_dk_check(lvl, dk);
+    $if (st != 0) { secure_zero_u8(ss_out); $ret st; }
+    lk_pke_decrypt(lvl, dk[0:384 * k], ct, mp[0:32]);
+    $while (i < 32) { gin[i] <- mp[i]; gin[32 + i] <- dk[768 * k + 32 + i] as uint8; i += 1; }
+    sha3_512_digest(gin[0:64], g[0:64]);
+    shake_init(&x, 256);
+    keccak_absorb(&x, dk[768 * k + 64:768 * k + 96]);
+    keccak_absorb(&x, ct);
+    keccak_squeeze(&x, kbar[0:32]);
+    keccak_wipe(&x);
+    lk_pke_encrypt(lvl, dk[384 * k:768 * k + 32], mp[0:32], g[32:64], cp[0:ct.len()]);
+    i <- 0;
+    $while (i < ct.len()) { diff |= (ct[i] ^ cp[i]) as uint64; i += 1; }
+    mask <- ct_mask(ct_is_zero_u64(diff));
+    i <- 0;
+    $while (i < 32) { ss_out[i] <- ct_select_u8(mask, g[i] as uint64, kbar[i] as uint64) as uint8; i += 1; }
+    secure_zero_u8(mp[0:32]); secure_zero_u8(gin[0:64]); secure_zero_u8(g[0:64]); secure_zero_u8(kbar[0:32]);
+    $ret 0;
+}

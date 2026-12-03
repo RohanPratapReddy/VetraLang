@@ -1,0 +1,45 @@
+$lang: 6;
+# address.vtra : the 32 byte hash address ADRS of SLH-DSA (FIPS 205 section 4.2): layer (4), tree (12), type (4) and three type dependent words (4 each), big endian.
+# The tree address is kept in the low eight of its twelve bytes (every parameter set has at most 64 index bits).
+#   types: 0 WOTS_HASH, 1 WOTS_PK, 2 TREE, 3 FORS_TREE, 4 FORS_ROOTS, 5 WOTS_PRF, 6 FORS_PRF
+$const: uint64 SA_WOTS_HASH <- 0;
+$const: uint64 SA_WOTS_PK <- 1;
+$const: uint64 SA_TREE <- 2;
+$const: uint64 SA_FORS_TREE <- 3;
+$const: uint64 SA_FORS_ROOTS <- 4;
+$const: uint64 SA_WOTS_PRF <- 5;
+$const: uint64 SA_FORS_PRF <- 6;
+
+$fn:"sa_put32"(&[uint8] a, uint64 off, uint64 v) {
+    a[off] <- ((v >&s 24) & 255) as uint8; a[off + 1] <- ((v >&s 16) & 255) as uint8;
+    a[off + 2] <- ((v >&s 8) & 255) as uint8; a[off + 3] <- (v & 255) as uint8;
+    $ret;
+}
+$fn:"sa_get32"(&[uint8] a, uint64 off) -> uint64 {
+    $ret ((a[off] as uint64) <&s 24) | ((a[off + 1] as uint64) <&s 16) | ((a[off + 2] as uint64) <&s 8) | (a[off + 3] as uint64);
+}
+$fn:"sa_zero"(&[uint8] a) {
+    $var: uint64 i <- 0;
+    $while (i < 32) { a[i] <- 0; i += 1; }
+    $ret;
+}
+$fn:"sa_copy"(&[uint8] dst, &[uint8] src) {
+    $var: uint64 i <- 0;
+    $while (i < 32) { dst[i] <- src[i]; i += 1; }
+    $ret;
+}
+$fn:"sa_set_layer"(&[uint8] a, uint64 v) { sa_put32(a, 0, v); $ret; }
+$fn:"sa_set_tree"(&[uint8] a, uint64 v) { sa_put32(a, 4, 0); sa_put32(a, 8, v >&s 32); sa_put32(a, 12, v & 0xFFFFFFFF); $ret; }
+$fn:"sa_set_type_clear"(&[uint8] a, uint64 t) {
+    $var: uint64 i <- 20;
+    sa_put32(a, 16, t);
+    $while (i < 32) { a[i] <- 0; i += 1; }
+    $ret;
+}
+$fn:"sa_set_keypair"(&[uint8] a, uint64 v) { sa_put32(a, 20, v); $ret; }
+$fn:"sa_get_keypair"(&[uint8] a) -> uint64 { $ret sa_get32(a, 20); }
+$fn:"sa_set_chain"(&[uint8] a, uint64 v) { sa_put32(a, 24, v); $ret; }
+$fn:"sa_set_height"(&[uint8] a, uint64 v) { sa_put32(a, 24, v); $ret; }
+$fn:"sa_set_hash"(&[uint8] a, uint64 v) { sa_put32(a, 28, v); $ret; }
+$fn:"sa_set_index"(&[uint8] a, uint64 v) { sa_put32(a, 28, v); $ret; }
+$fn:"sa_get_index"(&[uint8] a) -> uint64 { $ret sa_get32(a, 28); }
