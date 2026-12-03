@@ -109,6 +109,37 @@ for these folders.
 Needing a new feature if the code is to keep its present shape (none added): generics, methods, traits, sum types with payloads, a string type with
 formatting, containers, tensors, 16 bit floats, closures, async.
 
+### Engine gaps (probed, pass 1 of the rewrite)
+
+Probed with one small program per form against mvc built from compl and the compl of the same day. For each gap: what mvc
+does not accept, the files that need it, and what the rewrite does instead. mvc was not edited.
+
+| Gap | Files under `vetra/vdk` that need it | Without it |
+| :--- | :--- | :--- |
+| `str`: length, `byte_at`, concatenation, comparison | 230 engine files; `engines/pipe/parser.vtra`, `engines/re/parser.vtra`, all of `engines/math` | `ptr` to bytes with a length |
+| `$list`, `$impl`, `$cslf`, methods | 175 engine files | arrays with a count or `user/array`, free functions |
+| `Result`, `Option`, payload enums | 98 engine files | status integer and an out reference |
+| generics | `engines/cache`, `engines/database`, `engines/network`, `engines/distributed` and others through `vlib` containers (`BPlusTree`, `CuckooFilter`) | monomorphic copies or `user/table`; a shared generic container cannot be imported |
+| `vlib` imports: every `_base` unit the engines import uses `str`, `$list`, `Result` or generics | all engine packages outside `math` (see their `$import` lines) | the dependency must exist in a form mvc reads: either `vlib` gains an mvc subset or mvc gains the features. **This blocks the non-math engines that were deduplicated into `vlib`** (rewriting them on `user` alone would bring the copies back) |
+| `$import: $stdlib::...` (unicode, SHA-256, regex) | `engines/pipe/parser.vtra`, `engines/re/parser.vtra` | `core` and `user` libraries only; compl refuses these two imports too ("no module of the standard library has this name") |
+| `$export`, `$pub $module`, selective `$import: x::{ ... }` | every facade (`vpi.vtra`) | plain `$module` and `$import`; compl accepts the plain forms |
+| `$arr[T, N]` | all of `lookups` (generators fixed), `engines/math` catalogs | `Arr[T:N]`, accepted by both |
+| constant arrays of strings | `lookups` (generators fixed), engine registries | mvc accepts `Arr[ptr:N]`, compl refuses it: a text blob and an offset array, accepted by both |
+| one namespace for all modules | `lookups` (generators fixed), `engines/math` (61 packages declare `config`, `shadow`, `engine` names with prefixes; shared names remain unchecked), `engines/*/types.vtra` | unique prefixes |
+| `$stmac`, `$cls`, `$pl`, `$tc`, `$vmem`, `$vrm`, `$intr`, `$chan`, `$spawn`, `$comptime`, formatted strings | `engines/pipe/parser.vtra`, `engines/re/parser.vtra`, `engines/re/vpi.vtra` | explicit state integers and functions; no concurrency |
+| `$trait`, `$for`, `$try`, `$lambda`, `$defer`, `$own` | `engines/pipe/parser.vtra` (`$trait` and `$for` also one math file) | plain functions and loops |
+| function values with lists in their signature, `$fn(...) -> ...` | `engines/math` (68 files) | function pointers over a pointer and a count |
+| `$result(T)`, tensors, 16 bit floats | `engines/math`, `lookups` text only for 16 bit floats | owner decision |
+
+Forms both compilers accept and the rewrite uses: `$struct`, plain enums with an underlying type, `Arr[T:N]` constants, `&T` and
+`&mut T` parameters and field access through them, `$match` on integers, `*%`, character literals, string literals returned as `ptr`
+(with `\0` separators), `load_u8` and pointer arithmetic inside `$unsafe`.
+
+State of the importers before this pass: `engines/pipe/vpi`, `engines/re/vpi`, `_base/pipe/vpi` and `_base/re/vpi` do **not**
+compile under compl (unknown `$stdlib` modules, then `$pl`, `$cls` and parse errors; `_base/container/stmac` is also refused). The math
+self test compiled only after one `str` parameter was changed to `ptr`; its program then stops at load with
+`undefined symbol: gs_abs_2` (an extern of the generated derivative kernels).
+
 ### mvc forms compl rejects
 
 `_base/pipe`, `_base/re` and the math self test import the engines (`engines-importers.md`), so a rewritten engine should also build with compl.
