@@ -1,6 +1,32 @@
 # Runtime Environment: Resume List
 
-Code: `vetra/vdk/vre/<folder>` with a `vpi.vtra` facade each and `vetra/vdk/vre/vpi.vtra` above them (design: `docs/platform/vre` pages one to ten). Tests: `tests/vdk/vre` (not committed; `run.sh`, `run_assign.sh`, `run_archive.sh`, `run_digest.sh`). `vlib`, `vvm` and the compiler are not edited. Every facade and both programs compile with the stable compiler and the repository prelude.
+Code: `vetra/vdk/vre/<folder>` with a `vpi.vtra` facade each and `vetra/vdk/vre/vpi.vtra` above them (design: `docs/platform/vre` pages one to ten). `vlib`, `vvm` and the compiler are not edited from this item.
+
+## State on 2026-12-03
+
+Checked with a private copy of the stable compiler (build of 22:25) and the repository prelude, with other sessions' uncommitted `vlib` files present in the working tree: the top facade (through an importing program), `launcher/program.vtra` and `registry/program.vtra` compile, and the eighteen runtime tests below pass.
+
+| Test (`tests/vdk/vre` unless stated) | Result |
+| :--- | :--- |
+| `tests/vulnerability/vre/release_trust.vtra` | 29 of 29 |
+| `tests/vulnerability/vre/install_conf.vtra` | 7 of 7 |
+| `install_cycle`, `site_cycle`, `artifacts`, `archive_cycle` | 46, 17, 14, 16 checks, none failed |
+| `runtime_policy`, `package_resolution`, `module_resolution`, `profile_closure` | 30, 27, 18, 18, none failed |
+| `launcher_parse`, `launcher_flag_matrix`, `config_precedence`, `catalog_rows` | 20, 5, 17, 6, none failed |
+| `registry`, `registry_build`, `registry_assign` | 13, 12, 23, none failed |
+| `digest_lengths` | output matches |
+
+Changes of this pass:
+
+- VF-18 is fixed (f1c5103c1) and its regression test passes.
+- A `$drop` of a call now defers the call to the end of the scope. The places that relied on it running where written were repaired.
+- `distribution/artifacts.vtra` packs the shipped module bundle, the native libraries of one target and a device add-on from a runtime tree. It is compiled, tested and committed. The archives carry no signature and nothing installs them.
+- The compiler now moves a list passed by value in a program. The lookups, dump, table and check functions of `registry` take the file by reference.
+- Closed faults found elsewhere: the zstandard content checksum trap, `$std::errors` as a package, the `vndi` facade and providers not compiling, and wrong signatures from the library Ed25519 signer (fixed by the system libraries; compared again with nine signatures made by another implementation, `tests/vulnerability/vre/fixtures/signatures`).
+
+## Tests
+
+Vetra only, in the layout of the header of `.github/workflows/testing.yml`, not committed. `expect.vtra` and `tree_fixture.vtra` are helpers. The earlier shell files (`run*.sh`, `make_tree.sh`, `gen_shipped.sh`, `tests/vulnerability/vre/run_install_conf.sh`) are superseded and still present. The committed `install_conf.vtra` is the version the shell script fills in; its rewrite as a self-contained test is uncommitted, and the VF-01 row of `vulnerability-fixes.md` still names the script. `structures_arithmetic.vtra` in the same folder belongs to other work and was not run.
 
 ## Built
 
@@ -13,10 +39,10 @@ Code: `vetra/vdk/vre/<folder>` with a `vpi.vtra` facade each and `vetra/vdk/vre/
 | policy | limits, capability classes, trust file with anchors, grant and native documents, grant evaluation, strict revocation of the seal policy (every signer refused, since no list can be read), control group values |
 | diagnostics | log records with redaction, crash dump directories, read only host probes |
 | files | file access confined below a directory; links refused |
-| integrity | `release.sums`, build id, Ed25519 signature, tree verification |
+| integrity | `release.sums`, build id, labelled Ed25519 release signature, tree verification, release counter read from the signed release |
 | launcher | options, environment, launch sequence, `help version info list-modules config verify check-policy` |
 | install | step lists; install, default selection, rollback, removal, removal of a scope and recovery below a scope directory |
-| distribution | deterministic `.tar.zst` runtime archive, unpacking, installation from an archive |
+| distribution | deterministic `.tar.zst` runtime archive with checksummed frames, unpacking, installation from an archive; module bundle, native and device add-on archives |
 | profiles | membership, closure, add-on sets, profile defaults, trimming |
 | hosting | runtime handle, build id, info, host service table, frozen capability set, live reload |
 | conformance | compatibility rules, change classification, report (never claims a level) |
@@ -34,29 +60,28 @@ Reused: the library registry byte access and builder, SHA-256, ustar and zstanda
 
 ## Not built
 
-- package manager forms (`.deb`, `.rpm`, `.pkg`, `.msi`), the Windows `.zip`, the add-on and bundle artifacts
-- a `current` link (a file is used; the host call gate offers no link creation)
-- use of registry index anchors; executable memory probe
+- package manager forms (`.deb`, `.rpm`, `.pkg`, `.msi`) and the Windows `.zip`
+- signing and installing the add-on and bundle archives (their signed form is not settled)
+- a `current` link and the executable memory probe (the host call gate offers neither)
+- use of registry index anchors; archives over 64 MiB unpacked
 - from the earlier tests: the unit and version differentials and the hosting session machine
 
-## Faults found elsewhere
+## Faults elsewhere still recorded
 
-- zstandard: computing a frame content checksum traps, when compressing and when decompressing (`compress_zstd_compress(.., true, ..)`, or any archive made by the host tool with its default). Archives are written without it and a first frame that carries one is refused; remove both once fixed
-- `$std::errors` as a package does not compile (`_base/errors/runtime/core.vtra` compares a reference with zero); `registry` imports `_base/errors/errors` directly
-- `vndi` providers and facade, and `ucf.vtra` (imports a missing `$stdlib::vre::registry`), did not compile when last checked
 - the `vndi` Ed25519 and SHA-512 are recorded by their own audit as not independently reviewed
+- `_base/ucf/ucf.vtra` failed on the 20:40 compiler with constant time errors in `stdlib/crypto/primitives/cipher/aes/key_wrap.vtra`; not checked since
 
 ## Registry against the current tree
 
-Assembly is refused: names with two numbers (`E_BUDGET_EXCEEDED`, `E_SHRINK_BLOCKED`) and three pairs of names on one code (`E_FORBIDDEN_GOT` with `ERR_FORBIDDEN_VETRAGOT_ACCESS`, `E_EPOCH_EXPIRED` with `ERR_GOT_EPOCH_EXPIRED`, `E_ECC_DUE` with `ERR_GOT_TMR_CORRUPTION`). The run needs about 3.7 GB resident. `vdk/lookups/errors.vrg` verifies and is reproduced byte for byte from its text view, but the tables of conventions section 8.16 differ from the ones generated from it; neither file was changed.
+Assembly is refused: names with two numbers (`E_BUDGET_EXCEEDED`, `E_SHRINK_BLOCKED`) and three pairs of names on one code (`E_FORBIDDEN_GOT` with `ERR_FORBIDDEN_VETRAGOT_ACCESS`, `E_EPOCH_EXPIRED` with `ERR_GOT_EPOCH_EXPIRED`, `E_ECC_DUE` with `ERR_GOT_TMR_CORRUPTION`). The definitions were still present on this pass (searched, not assembled again). The last assembly run needed about 3.7 GB resident. `vdk/lookups/errors.vrg` verifies and is reproduced byte for byte from its text view; the tables of conventions section 8.16 differed from the ones generated from it, and neither file was changed.
 
 ## Document faults and choices
 
 - page four: the dependency column breaks its own section eight (eight upward layer edges; twenty modules on or behind eager cycles), so conformance requirement four fails for every tree until the table is corrected
 - page four: lazy count in section 2.2 differs from the table; the table has more rows than the matrix of page eight
 - page five section 13.1: the example `engine: { jit: tiered }` contradicts the boolean key
-- chosen here: `BUILD_ID` hashes the release list without the `release` line; the signature file is `release.sums.sig`; `--allow-superuser` is an added flag; archives are limited to 64 MiB unpacked
+- chosen here, for the owner to confirm: the release signature covers `vetra-seal/v1/release`, a zero byte and the digest of the release list; an optional `RELEASE_COUNTER` line of the signed `release` file carries the rollback counter; `BUILD_ID` hashes the release list without the `release` line; the signature file is `release.sums.sig`; `--allow-superuser` is an added flag; archives are limited to 64 MiB unpacked
 
 ## Next
 
-lower the memory use of the tree scan; larger archives by streaming; the earlier differential tests.
+lower the memory use of the tree scan; larger archives by streaming; the earlier differential tests; commit the tests when asked.
