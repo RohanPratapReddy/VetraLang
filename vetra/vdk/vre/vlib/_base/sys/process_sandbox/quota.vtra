@@ -1,0 +1,368 @@
+$lang: 6;
+# quota.vtra : the quota controller of section 3 over control group version two. A process id owns the group <root>/p<id>. Writing needs the capability to manage the
+# hierarchy; a missing hierarchy or a refused write is SYS_PROC_E_CGROUP_SETUP_FAILED. Disk and video memory limits are not control group files: a quota that asks
+# for them is refused as unsupported, as are input and output limits before QuotaController_set_io_device named the block device.
+$import: ./errors;
+$import: ./table;
+$import: ../../os/services;
+$import: ../../os/process/host/base;
+$import: ../../sync/primitives/base/futex;
+
+$const: uint64 QUOTA_PERIOD_US <- 100000;
+$const: uint64 QUOTA_DIM_CPU <- 0;
+$const: uint64 QUOTA_DIM_RAM <- 1;
+$const: uint64 QUOTA_DIM_GPU_VRAM <- 2;
+$const: uint64 QUOTA_DIM_IOPS <- 3;
+$const: uint64 QUOTA_DIM_DISK <- 4;
+$const: uint64 QUOTA_DIM_PIDS <- 5;
+$const: uint64 QUOTA_DIM_WALL_TIME <- 6;
+
+$struct:QuotaViolation {
+    uint64 process_id;
+    uint64 dimension;
+    uint64 limit;
+    uint64 observed;
+    bool hard;
+}
+
+$struct:PressureSample {
+    float64 cpu_some_avg10;
+    float64 mem_some_avg10;
+    float64 mem_full_avg10;
+    float64 io_some_avg10;
+}
+
+# event counters seen by the last QuotaController_poll_violation of one group
+$struct:QuotaWatch {
+    uint64 oom_kills;
+    uint64 pids_refused;
+    uint64 periods;
+    uint64 throttled;
+}
+
+$struct:QuotaController {
+    Arr[uint8:200] root;
+    uint64 root_len;
+    uint64 io_major;
+    uint64 io_minor;
+    bool has_io_device;
+}
+
+$fn:"sys_quota_append"(&[uint8] out, uint64 at, &[uint8] text) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < text.len) { out[at + i] <- text[i]; i += 1; }
+    $ret at + text.len;
+}
+
+# <root>/p<id>[/file] ; the length. file may be empty (the group directory). process_id 0 addresses the root itself.
+$fn:"sys_quota_path"(&QuotaController c, uint64 process_id, str file, &[uint8] out) -> uint64 {
+    $var: uint64 n <- sys_quota_append(out, 0, c.root[0:c.root_len]);
+    $var: str group <- "/p";
+    $var: str slash <- "/";
+    $if (process_id != 0) {
+        n <- sys_quota_append(out, n, group);
+        n <- proc_host_put_dec(out, n, process_id);
+    }
+    $if (file.len != 0) {
+        n <- sys_quota_append(out, n, slash);
+        n <- sys_quota_append(out, n, file);
+    }
+    out[n] <- 0;
+    $ret n;
+}
+
+$fn:"sys_quota_write"(&QuotaController c, uint64 process_id, str file, &[uint8] value) -> int64 {
+    $var: Arr[uint8:300] path;
+    $var: uint64 n <- sys_quota_path(c, process_id, file, path[0:300]);
+    $var: int64 fd <- os_sys_open(path[0:n + 1], 0x80001, 0);
+    $var: int64 r <- 0;
+    $if (fd < 0) { $ret SYS_PROC_E_CGROUP_SETUP_FAILED; }
+    r <- os_sys_write(fd, value);
+    os_sys_close(fd);
+    $if (r != value.len as int64) { $ret SYS_PROC_E_CGROUP_SETUP_FAILED; }
+    $ret 0;
+}
+
+$fn:"sys_quota_read"(&QuotaController c, uint64 process_id, str file, &[uint8] out) -> int64 {
+    $var: Arr[uint8:300] path;
+    $var: uint64 n <- sys_quota_path(c, process_id, file, path[0:300]);
+    $var: int64 r <- proc_host_read_file(path[0:n], out);
+    $if (r < 0) { $ret SYS_PROC_E_CGROUP_SETUP_FAILED; }
+    $ret r;
+}
+
+# writes a limit, "max" for 0
+$fn:"sys_quota_write_limit"(&QuotaController c, uint64 process_id, str file, uint64 value) -> int64 {
+    $var: Arr[uint8:24] text;
+    $var: str none <- "max";
+    $var: uint64 n <- 0;
+    $if (value == 0) { n <- sys_quota_append(text[0:24], 0, none); } $else { n <- proc_host_put_dec(text[0:24], 0, value); }
+    $ret sys_quota_write(c, process_id, file, text[0:n]);
+}
+
+# the number that follows `key` in text, summed over every occurrence; false when the key is absent
+$fn:"sys_quota_field"(&[uint8] text, str key, &uint64 value) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 sum <- 0;
+    $var: bool found <- false;
+    $while (i + key.len <= text.len) {
+        $if ((i == 0 || text[i - 1] == ' ' || text[i - 1] == 10) && sys_proc_text_equal(text[i:i + key.len], key)) {
+            sum <- sum + proc_host_get_dec(text, i + key.len, &end);
+            found <- true;
+            i <- end;
+        } $else { i += 1; }
+    }
+    *value <- sum;
+    $ret found;
+}
+
+$fn:"QuotaController_new"(&[uint8] cgroup_root, &QuotaController c) -> int64 {
+    $var: Arr[uint8:1024] text;
+    $var: uint64 i <- 0;
+    $if (cgroup_root.len == 0 || cgroup_root.len > 199) { $ret SYS_PROC_E_POLICY_INVALID; }
+    $while (i < cgroup_root.len) { c.root[i] <- cgroup_root[i]; i += 1; }
+    c.root_len <- cgroup_root.len;
+    c.has_io_device <- false;
+    c.io_major <- 0;
+    c.io_minor <- 0;
+    $if (sys_quota_read(c, 0, "cgroup.controllers", text[0:1024]) < 0) { $ret SYS_PROC_E_CGROUP_SETUP_FAILED; }
+    $ret 0;
+}
+
+$fn:"QuotaController_set_io_device"(&QuotaController c, uint64 major, uint64 minor) {
+    c.io_major <- major;
+    c.io_minor <- minor;
+    c.has_io_device <- true;
+    $ret;
+}
+
+# writes every limit of q to an existing group (also the live resize of update)
+$fn:"QuotaController_update"(&QuotaController c, uint64 process_id, &ExtendedQuota q) -> int64 {
+    $var: Arr[uint8:200] text;
+    $var: str period <- " 100000";
+    $var: str none <- "max";
+    $var: str colon <- ":";
+    $var: str rbps <- " rbps=";
+    $var: str wbps <- " wbps=";
+    $var: str riops <- " riops=";
+    $var: str wiops <- " wiops=";
+    $var: uint64 n <- 0;
+    $var: uint64 soft <- q.ram_soft_bytes;
+    $var: uint64 cores_us <- 0;
+    $var: int64 r <- 0;
+    $if (process_id == 0) { $ret SYS_PROC_E_POLICY_INVALID; }
+    $if (q.base.max_disk_bytes != 0 || q.base.max_gpu_vram_bytes != 0) { $ret SYS_PROC_E_UNSUPPORTED; }
+    $if (!c.has_io_device && (q.base.max_iops != 0 || q.max_read_bps != 0 || q.max_write_bps != 0)) { $ret SYS_PROC_E_UNSUPPORTED; }
+    cores_us <- (q.base.max_cpu_cores * (QUOTA_PERIOD_US as float64)) as uint64;
+    $if (q.base.max_cpu_cores > 0.0 && cores_us < 1000) { cores_us <- 1000; }
+    $if (cores_us == 0) { n <- sys_quota_append(text[0:200], 0, none); } $else { n <- proc_host_put_dec(text[0:200], 0, cores_us); }
+    n <- sys_quota_append(text[0:200], n, period);
+    r <- sys_quota_write(c, process_id, "cpu.max", text[0:n]);
+    $if (r < 0) { $ret r; }
+    $if (q.cpu_weight != 0) {
+        $if (q.cpu_weight > 10000) { $ret SYS_PROC_E_POLICY_INVALID; }
+        r <- sys_quota_write_limit(c, process_id, "cpu.weight", q.cpu_weight as uint64);
+        $if (r < 0) { $ret r; }
+    }
+    $if (soft == 0 && q.base.max_ram_bytes != 0) { soft <- q.base.max_ram_bytes - q.base.max_ram_bytes // 10; }
+    r <- sys_quota_write_limit(c, process_id, "memory.max", q.base.max_ram_bytes);
+    $if (r < 0) { $ret r; }
+    r <- sys_quota_write_limit(c, process_id, "memory.high", soft);
+    $if (r < 0) { $ret r; }
+    # swap_max_bytes 0 means no swap, so the zero is written as a number
+    n <- proc_host_put_dec(text[0:200], 0, q.swap_max_bytes);
+    r <- sys_quota_write(c, process_id, "memory.swap.max", text[0:n]);
+    $if (r < 0) { $ret r; }
+    r <- sys_quota_write_limit(c, process_id, "pids.max", q.max_pids as uint64);
+    $if (r < 0) { $ret r; }
+    $if (c.has_io_device) {
+        n <- proc_host_put_dec(text[0:200], 0, c.io_major);
+        n <- sys_quota_append(text[0:200], n, colon);
+        n <- proc_host_put_dec(text[0:200], n, c.io_minor);
+        n <- sys_quota_append(text[0:200], n, rbps);
+        $if (q.max_read_bps == 0) { n <- sys_quota_append(text[0:200], n, none); } $else { n <- proc_host_put_dec(text[0:200], n, q.max_read_bps); }
+        n <- sys_quota_append(text[0:200], n, wbps);
+        $if (q.max_write_bps == 0) { n <- sys_quota_append(text[0:200], n, none); } $else { n <- proc_host_put_dec(text[0:200], n, q.max_write_bps); }
+        n <- sys_quota_append(text[0:200], n, riops);
+        $if (q.base.max_iops == 0) { n <- sys_quota_append(text[0:200], n, none); } $else { n <- proc_host_put_dec(text[0:200], n, q.base.max_iops); }
+        n <- sys_quota_append(text[0:200], n, wiops);
+        $if (q.base.max_iops == 0) { n <- sys_quota_append(text[0:200], n, none); } $else { n <- proc_host_put_dec(text[0:200], n, q.base.max_iops); }
+        r <- sys_quota_write(c, process_id, "io.max", text[0:n]);
+        $if (r < 0) { $ret r; }
+    }
+    $ret 0;
+}
+
+# kills every member (cgroup.kill), waits up to timeout_ms for the group to empty and removes it
+$fn:"QuotaController_remove"(&QuotaController c, uint64 process_id, uint32 timeout_ms) -> int64 {
+    $var: Arr[uint8:300] path;
+    $var: Arr[uint8:256] text;
+    $var: str one <- "1";
+    $var: uint64 deadline <- sync_deadline(timeout_ms as uint64 * 1000000);
+    $var: uint64 populated <- 1;
+    $var: uint64 n <- 0;
+    $var: int64 r <- 0;
+    $if (process_id == 0) { $ret SYS_PROC_E_POLICY_INVALID; }
+    r <- sys_quota_write(c, process_id, "cgroup.kill", one);
+    $if (r < 0) { $ret r; }
+    $loop {
+        r <- sys_quota_read(c, process_id, "cgroup.events", text[0:256]);
+        $if (r < 0) { $ret r; }
+        $if (sys_quota_field(text[0:r as uint64], "populated ", &populated) && populated == 0) { $break; }
+        $if (sync_expired(deadline)) { $ret SYS_PROC_E_DRAIN_TIMEOUT; }
+        os_sys_sleep_ns(2000000);
+    }
+    n <- sys_quota_path(c, process_id, "", path[0:300]);
+    $if (os_sys_rmdir(path[0:n + 1]) < 0) { $ret SYS_PROC_E_CGROUP_SETUP_FAILED; }
+    $ret 0;
+}
+
+# creates the group and writes its limits; a group whose limits cannot all be written is removed again
+$fn:"QuotaController_apply"(&QuotaController c, uint64 process_id, &ExtendedQuota q) -> int64 {
+    $var: Arr[uint8:300] path;
+    $var: str controllers <- "+cpu +memory +io +pids";
+    $var: uint64 n <- 0;
+    $var: int64 r <- 0;
+    $if (process_id == 0) { $ret SYS_PROC_E_POLICY_INVALID; }
+    # delegation may already be in place; the limit writes below report a missing controller
+    sys_quota_write(c, 0, "cgroup.subtree_control", controllers);
+    n <- sys_quota_path(c, process_id, "", path[0:300]);
+    $if (os_sys_mkdir(path[0:n + 1], 0x1ED) < 0) { $ret SYS_PROC_E_CGROUP_SETUP_FAILED; }
+    r <- QuotaController_update(c, process_id, q);
+    $if (r < 0) { os_sys_rmdir(path[0:n + 1]); $ret r; }
+    $ret 0;
+}
+
+$fn:"QuotaController_attach"(&QuotaController c, uint64 process_id, int64 os_pid) -> int64 {
+    $if (process_id == 0 || os_pid <= 0) { $ret SYS_PROC_E_POLICY_INVALID; }
+    $ret sys_quota_write_limit(c, process_id, "cgroup.procs", os_pid as uint64);
+}
+
+$fn:"QuotaController_kill"(&QuotaController c, uint64 process_id) -> int64 {
+    $var: str one <- "1";
+    $if (process_id == 0) { $ret SYS_PROC_E_POLICY_INVALID; }
+    $ret sys_quota_write(c, process_id, "cgroup.kill", one);
+}
+
+# freezes or thaws the group and waits until cgroup.events reports it
+$fn:"QuotaController_freeze"(&QuotaController c, uint64 process_id, bool frozen, uint32 timeout_ms) -> int64 {
+    $var: Arr[uint8:256] text;
+    $var: str on <- "1";
+    $var: str off <- "0";
+    $var: uint64 deadline <- sync_deadline(timeout_ms as uint64 * 1000000);
+    $var: uint64 seen <- 0;
+    $var: uint64 want <- 0;
+    $var: int64 r <- 0;
+    $if (process_id == 0) { $ret SYS_PROC_E_POLICY_INVALID; }
+    $if (frozen) { want <- 1; r <- sys_quota_write(c, process_id, "cgroup.freeze", on); } $else { r <- sys_quota_write(c, process_id, "cgroup.freeze", off); }
+    $if (r < 0) { $ret r; }
+    $loop {
+        r <- sys_quota_read(c, process_id, "cgroup.events", text[0:256]);
+        $if (r < 0) { $ret r; }
+        $if (sys_quota_field(text[0:r as uint64], "frozen ", &seen) && seen == want) { $break; }
+        $if (sync_expired(deadline)) { $ret SYS_PROC_E_TIMEOUT; }
+        os_sys_sleep_ns(1000000);
+    }
+    $ret 0;
+}
+
+$fn:"QuotaController_sample"(&QuotaController c, uint64 process_id, &ResourceUsage u) -> int64 {
+    $var: Arr[uint8:2048] text;
+    $var: uint64 v <- 0;
+    $var: uint64 end <- 0;
+    $var: int64 r <- sys_quota_read(c, process_id, "cpu.stat", text[0:2048]);
+    u.user_ns <- 0; u.system_ns <- 0; u.max_rss_bytes <- 0; u.io_read_bytes <- 0; u.io_write_bytes <- 0;
+    u.voluntary_ctx_switches <- 0; u.involuntary_ctx_switches <- 0; u.page_faults_major <- 0;
+    $if (r < 0) { $ret r; }
+    $if (sys_quota_field(text[0:r as uint64], "user_usec ", &v)) { u.user_ns <- v * 1000; }
+    $if (sys_quota_field(text[0:r as uint64], "system_usec ", &v)) { u.system_ns <- v * 1000; }
+    r <- sys_quota_read(c, process_id, "memory.peak", text[0:2048]);
+    $if (r < 0) { r <- sys_quota_read(c, process_id, "memory.current", text[0:2048]); }
+    $if (r < 0) { $ret r; }
+    u.max_rss_bytes <- proc_host_get_dec(text[0:r as uint64], 0, &end);
+    r <- sys_quota_read(c, process_id, "memory.stat", text[0:2048]);
+    $if (r > 0 && sys_quota_field(text[0:r as uint64], "pgmajfault ", &v)) { u.page_faults_major <- v; }
+    r <- sys_quota_read(c, process_id, "io.stat", text[0:2048]);
+    $if (r > 0) {
+        $if (sys_quota_field(text[0:r as uint64], "rbytes=", &v)) { u.io_read_bytes <- v; }
+        $if (sys_quota_field(text[0:r as uint64], "wbytes=", &v)) { u.io_write_bytes <- v; }
+    }
+    $ret 0;
+}
+
+# the avg10 percentage of the "some" or "full" line of a pressure file
+$fn:"sys_quota_avg10"(&[uint8] text, str line, &float64 value) -> bool {
+    $var: str key <- "avg10=";
+    $var: uint64 i <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 whole <- 0;
+    $var: uint64 part <- 0;
+    $var: float64 scale <- 1.0;
+    $while (i + line.len <= text.len && !((i == 0 || text[i - 1] == 10) && sys_proc_text_equal(text[i:i + line.len], line))) { i += 1; }
+    $while (i + key.len <= text.len && !sys_proc_text_equal(text[i:i + key.len], key)) { i += 1; }
+    $if (i + key.len > text.len) { $ret false; }
+    whole <- proc_host_get_dec(text, i + key.len, &end);
+    $if (end < text.len && text[end] == '.') {
+        i <- end + 1;
+        part <- proc_host_get_dec(text, i, &end);
+        $while (i < end) { scale <- scale * 10.0; i += 1; }
+    }
+    *value <- (whole as float64) + (part as float64) / scale;
+    $ret true;
+}
+
+$fn:"QuotaController_pressure"(&QuotaController c, uint64 process_id, &PressureSample p) -> int64 {
+    $var: Arr[uint8:512] text;
+    $var: int64 r <- sys_quota_read(c, process_id, "cpu.pressure", text[0:512]);
+    $if (r < 0) { $ret r; }
+    $if (!sys_quota_avg10(text[0:r as uint64], "some ", &p.cpu_some_avg10)) { $ret SYS_PROC_E_INTERNAL; }
+    r <- sys_quota_read(c, process_id, "memory.pressure", text[0:512]);
+    $if (r < 0) { $ret r; }
+    $if (!sys_quota_avg10(text[0:r as uint64], "some ", &p.mem_some_avg10) || !sys_quota_avg10(text[0:r as uint64], "full ", &p.mem_full_avg10)) { $ret SYS_PROC_E_INTERNAL; }
+    r <- sys_quota_read(c, process_id, "io.pressure", text[0:512]);
+    $if (r < 0) { $ret r; }
+    $if (!sys_quota_avg10(text[0:r as uint64], "some ", &p.io_some_avg10)) { $ret SYS_PROC_E_INTERNAL; }
+    $ret 0;
+}
+
+# compares the event counters with the last poll: 1 and the violation (out of memory kill first, then refused forks, then more than a quarter of the periods
+# throttled), 0 when nothing new
+$fn:"QuotaController_poll_violation"(&QuotaController c, uint64 process_id, &ExtendedQuota q, &QuotaWatch watch, &QuotaViolation out) -> int64 {
+    $var: Arr[uint8:1024] text;
+    $var: uint64 oom <- 0;
+    $var: uint64 refused <- 0;
+    $var: uint64 periods <- 0;
+    $var: uint64 throttled <- 0;
+    $var: uint64 dp <- 0;
+    $var: uint64 dt <- 0;
+    $var: int64 r <- sys_quota_read(c, process_id, "memory.events", text[0:1024]);
+    $if (r < 0) { $ret r; }
+    sys_quota_field(text[0:r as uint64], "oom_kill ", &oom);
+    out.process_id <- process_id;
+    $if (oom > watch.oom_kills) {
+        out.dimension <- QUOTA_DIM_RAM; out.limit <- q.base.max_ram_bytes; out.observed <- oom - watch.oom_kills; out.hard <- true;
+        watch.oom_kills <- oom;
+        $ret 1;
+    }
+    r <- sys_quota_read(c, process_id, "pids.events", text[0:1024]);
+    $if (r > 0) { sys_quota_field(text[0:r as uint64], "max ", &refused); }
+    $if (refused > watch.pids_refused) {
+        out.dimension <- QUOTA_DIM_PIDS; out.limit <- q.max_pids as uint64; out.observed <- refused - watch.pids_refused; out.hard <- true;
+        watch.pids_refused <- refused;
+        $ret 1;
+    }
+    r <- sys_quota_read(c, process_id, "cpu.stat", text[0:1024]);
+    $if (r < 0) { $ret r; }
+    sys_quota_field(text[0:r as uint64], "nr_periods ", &periods);
+    sys_quota_field(text[0:r as uint64], "nr_throttled ", &throttled);
+    dp <- periods - watch.periods;
+    dt <- throttled - watch.throttled;
+    watch.periods <- periods;
+    watch.throttled <- throttled;
+    $if (dp > 0 && dt * 4 > dp) {
+        out.dimension <- QUOTA_DIM_CPU; out.limit <- dp; out.observed <- dt; out.hard <- false;
+        $ret 1;
+    }
+    $ret 0;
+}

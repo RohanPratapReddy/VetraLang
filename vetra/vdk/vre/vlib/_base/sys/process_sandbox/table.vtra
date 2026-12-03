@@ -1,0 +1,559 @@
+$lang: 6;
+# table.vtra : the process table of section 2 for one node. Identifiers are 41 bit milliseconds | 10 bit node | 12 bit sequence, strictly increasing, never reused.
+# Admission sums the quotas of every row that is not reaped against the node capacity times the overcommit ratio (video memory is never overcommitted). A reaped row
+# stays readable for the retention time and is then reused. Remote nodes need a transport this table does not have: they are refused as unreachable.
+$import: ./errors;
+$import: ../../os/services;
+$import: ../../os/process/host/sys;
+$import: ../../sync/primitives/base/mutex;
+$import: ../../stdio/selectors;
+
+$const: uint64 SYS_PROC_ROWS <- 256;
+$const: uint64 SYS_PROC_ID_EPOCH_MS <- 1577836800000;
+$const: uint64 SYS_PROC_RETENTION_NS <- 3600000000000;
+
+$const: uint64 PROC_ROW_ADMITTED <- 0;
+$const: uint64 PROC_ROW_SANDBOX_PROVISIONED <- 1;
+$const: uint64 PROC_ROW_RUNNING <- 2;
+$const: uint64 PROC_ROW_QUOTA_THROTTLED <- 3;
+$const: uint64 PROC_ROW_TERMINATED <- 4;
+$const: uint64 PROC_ROW_REAPED <- 5;
+
+$const: uint64 PROC_ROW_EVENT_SANDBOX_READY <- 0;
+$const: uint64 PROC_ROW_EVENT_EXEC_STARTED <- 1;
+$const: uint64 PROC_ROW_EVENT_QUOTA_EXCEEDED <- 2;
+$const: uint64 PROC_ROW_EVENT_USAGE_NORMALIZED <- 3;
+$const: uint64 PROC_ROW_EVENT_TASK_FINISHED <- 4;
+$const: uint64 PROC_ROW_EVENT_KILLED_BY_OOM <- 5;
+$const: uint64 PROC_ROW_EVENT_PROVISION_FAILED <- 6;
+$const: uint64 PROC_ROW_EVENT_EXEC_FAILED <- 7;
+$const: uint64 PROC_ROW_EVENT_CLEANUP_DONE <- 8;
+
+$struct:NodePortLocator {
+    Arr[uint8:64] node_id;
+    uint64 node_len;
+    uint16 port;
+}
+
+$struct:ResourceQuota {
+    float64 max_cpu_cores;
+    uint64 max_ram_bytes;
+    uint64 max_gpu_vram_bytes;
+    uint64 max_iops;
+    uint64 max_disk_bytes;
+}
+
+$struct:ExtendedQuota {
+    ResourceQuota base;
+    uint32 max_pids;
+    uint64 ram_soft_bytes;
+    uint64 swap_max_bytes;
+    uint64 max_read_bps;
+    uint64 max_write_bps;
+    uint32 cpu_weight;
+    uint64 max_open_files;
+    uint64 max_wall_time_ms;
+}
+
+$struct:ExitStatus {
+    bool exited;
+    int64 exit_code;
+    int64 term_signal;
+    bool core_dumped;
+    bool oom_killed;
+    uint64 wall_time_ns;
+}
+
+$struct:ResourceUsage {
+    uint64 user_ns;
+    uint64 system_ns;
+    uint64 max_rss_bytes;
+    uint64 io_read_bytes;
+    uint64 io_write_bytes;
+    uint64 voluntary_ctx_switches;
+    uint64 involuntary_ctx_switches;
+    uint64 page_faults_major;
+}
+
+$struct:ProcessDescriptor {
+    uint64 process_id;
+    Arr[uint8:64] process_name;
+    uint64 name_len;
+    NodePortLocator locator;
+    uint64 state;
+    uint32 priority;
+    ExtendedQuota quota;
+    uint64 start_timestamp;
+    uint64 cpu_time_nanoseconds;
+    uint64 memory_peak_bytes;
+    uint64 parent_id;
+    int64 os_pid;
+}
+
+$struct:ProcessRow {
+    uint64 used;
+    ProcessDescriptor info;
+    int64 pidfd;
+    uint64 started_ns;
+    uint64 reaped_ns;
+    uint64 drain_requested;
+    uint64 has_exit;
+    ExitStatus exit;
+    ResourceUsage usage;
+}
+
+# a limit of 0 in capacity means the dimension is not limited
+$struct:NodeCapacity {
+    float64 cpu_cores;
+    uint64 ram_bytes;
+    uint64 gpu_vram_bytes;
+    uint64 iops;
+    uint64 disk_bytes;
+}
+
+# a zero field of the filter does not restrict
+$struct:ProcessFilter {
+    bool by_state;
+    uint64 state;
+    &[uint8] node_id;
+    uint64 parent_id;
+    &[uint8] name_prefix;
+    uint32 min_priority;
+}
+
+# declare it $static:
+$struct:UniversalProcessTable {
+    Mutex lock;
+    NodePortLocator node;
+    uint64 node_number;
+    NodeCapacity capacity;
+    float64 overcommit_cpu;
+    float64 overcommit_ram;
+    float64 overcommit_iops;
+    float64 overcommit_disk;
+    uint64 last_ms;
+    uint64 sequence;
+    Arr[ProcessRow:256] rows;
+}
+
+$fn:"ExtendedQuota_unlimited"(&ExtendedQuota q) {
+    q.base.max_cpu_cores <- 0.0;
+    q.base.max_ram_bytes <- 0;
+    q.base.max_gpu_vram_bytes <- 0;
+    q.base.max_iops <- 0;
+    q.base.max_disk_bytes <- 0;
+    q.max_pids <- 0;
+    q.ram_soft_bytes <- 0;
+    q.swap_max_bytes <- 0;
+    q.max_read_bps <- 0;
+    q.max_write_bps <- 0;
+    q.cpu_weight <- 100;
+    q.max_open_files <- 0;
+    q.max_wall_time_ms <- 0;
+    $ret;
+}
+
+$fn:"NodePortLocator_set"(&NodePortLocator l, &[uint8] node_id, uint16 port) -> int64 {
+    $var: uint64 i <- 0;
+    $if (node_id.len == 0 || node_id.len > 64) { $ret SYS_PROC_E_POLICY_INVALID; }
+    $while (i < node_id.len) { l.node_id[i] <- node_id[i]; i += 1; }
+    l.node_len <- node_id.len;
+    l.port <- port;
+    $ret 0;
+}
+
+$fn:"sys_proc_text_equal"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) {
+        $if (a[i] != b[i]) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"sys_proc_clock_ns"(uint64 clock) -> uint64 {
+    $var: uint64 v <- 0;
+    $if (os_sys_clock_ns(clock, &v) < 0) { $ret 0; }
+    $ret v;
+}
+
+# process_table_execution_fsm: the next state, or SYS_PROC_E_INVALID_STATE
+$fn:"process_table_execution_fsm_step"(uint64 state, uint64 event) -> int64 {
+    $if (state == PROC_ROW_ADMITTED && event == PROC_ROW_EVENT_SANDBOX_READY) { $ret PROC_ROW_SANDBOX_PROVISIONED as int64; }
+    $if (state == PROC_ROW_SANDBOX_PROVISIONED && event == PROC_ROW_EVENT_EXEC_STARTED) { $ret PROC_ROW_RUNNING as int64; }
+    $if (state == PROC_ROW_RUNNING && event == PROC_ROW_EVENT_QUOTA_EXCEEDED) { $ret PROC_ROW_QUOTA_THROTTLED as int64; }
+    $if (state == PROC_ROW_QUOTA_THROTTLED && event == PROC_ROW_EVENT_USAGE_NORMALIZED) { $ret PROC_ROW_RUNNING as int64; }
+    $if (state == PROC_ROW_RUNNING && event == PROC_ROW_EVENT_TASK_FINISHED) { $ret PROC_ROW_TERMINATED as int64; }
+    $if (state == PROC_ROW_QUOTA_THROTTLED && event == PROC_ROW_EVENT_KILLED_BY_OOM) { $ret PROC_ROW_TERMINATED as int64; }
+    $if (state == PROC_ROW_ADMITTED && event == PROC_ROW_EVENT_PROVISION_FAILED) { $ret PROC_ROW_TERMINATED as int64; }
+    $if (state == PROC_ROW_SANDBOX_PROVISIONED && event == PROC_ROW_EVENT_EXEC_FAILED) { $ret PROC_ROW_TERMINATED as int64; }
+    $if (state == PROC_ROW_TERMINATED && event == PROC_ROW_EVENT_CLEANUP_DONE) { $ret PROC_ROW_REAPED as int64; }
+    $ret SYS_PROC_E_INVALID_STATE;
+}
+
+$fn:"UniversalProcessTable_new"(&UniversalProcessTable t, &NodePortLocator node, uint64 node_number, &NodeCapacity capacity) -> int64 {
+    $var: uint64 i <- 0;
+    $if (node_number > 1023 || node.node_len == 0) { $ret SYS_PROC_E_POLICY_INVALID; }
+    t.lock <- Mutex_new();
+    t.node <- *node;
+    t.node_number <- node_number;
+    t.capacity <- *capacity;
+    t.overcommit_cpu <- 1.0;
+    t.overcommit_ram <- 1.0;
+    t.overcommit_iops <- 1.0;
+    t.overcommit_disk <- 1.0;
+    t.last_ms <- 0;
+    t.sequence <- 0;
+    $while (i < SYS_PROC_ROWS) { t.rows[i].used <- 0; i += 1; }
+    $ret 0;
+}
+
+$fn:"UniversalProcessTable_set_overcommit"(&UniversalProcessTable t, float64 cpu, float64 ram, float64 iops, float64 disk) -> int64 {
+    $if (cpu < 1.0 || ram < 1.0 || iops < 1.0 || disk < 1.0) { $ret SYS_PROC_E_POLICY_INVALID; }
+    Mutex_lock(&t.lock);
+    t.overcommit_cpu <- cpu;
+    t.overcommit_ram <- ram;
+    t.overcommit_iops <- iops;
+    t.overcommit_disk <- disk;
+    Mutex_unlock(&t.lock);
+    $ret 0;
+}
+
+# the next identifier (lock held)
+$fn:"sys_proc_next_id"(&UniversalProcessTable t) -> uint64 {
+    $var: uint64 ms <- sys_proc_clock_ns(0) // 1000000;
+    $if (ms > SYS_PROC_ID_EPOCH_MS) { ms <- ms - SYS_PROC_ID_EPOCH_MS; } $else { ms <- 1; }
+    $if (ms > t.last_ms) {
+        t.last_ms <- ms;
+        t.sequence <- 0;
+    } $else {
+        # same millisecond or a clock that stepped back: stay on the last one, borrowing the next when its sequence is spent
+        t.sequence <- t.sequence + 1;
+        $if (t.sequence > 4095) { t.last_ms <- t.last_ms + 1; t.sequence <- 0; }
+    }
+    $ret ((t.last_ms & 0x1FFFFFFFFFF) <&s 22) | (t.node_number <&s 12) | t.sequence;
+}
+
+$fn:"sys_proc_find"(&UniversalProcessTable t, uint64 process_id) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < SYS_PROC_ROWS) {
+        $if (t.rows[i].used != 0 && t.rows[i].info.process_id == process_id) { $ret i as int64; }
+        i += 1;
+    }
+    $ret SYS_PROC_E_NOT_FOUND;
+}
+
+$fn:"sys_proc_fits"(&UniversalProcessTable t, &ExtendedQuota q) -> bool {
+    $var: float64 cpu <- q.base.max_cpu_cores;
+    $var: uint64 ram <- q.base.max_ram_bytes;
+    $var: uint64 vram <- q.base.max_gpu_vram_bytes;
+    $var: uint64 iops <- q.base.max_iops;
+    $var: uint64 disk <- q.base.max_disk_bytes;
+    $var: uint64 i <- 0;
+    $while (i < SYS_PROC_ROWS) {
+        $if (t.rows[i].used != 0 && t.rows[i].info.state != PROC_ROW_REAPED) {
+            cpu <- cpu + t.rows[i].info.quota.base.max_cpu_cores;
+            ram <- ram + t.rows[i].info.quota.base.max_ram_bytes;
+            vram <- vram + t.rows[i].info.quota.base.max_gpu_vram_bytes;
+            iops <- iops + t.rows[i].info.quota.base.max_iops;
+            disk <- disk + t.rows[i].info.quota.base.max_disk_bytes;
+        }
+        i += 1;
+    }
+    $if (t.capacity.cpu_cores > 0.0 && cpu > t.capacity.cpu_cores * t.overcommit_cpu) { $ret false; }
+    $if (t.capacity.ram_bytes != 0 && (ram as float64) > (t.capacity.ram_bytes as float64) * t.overcommit_ram) { $ret false; }
+    $if (t.capacity.gpu_vram_bytes != 0 && vram > t.capacity.gpu_vram_bytes) { $ret false; }
+    $if (t.capacity.iops != 0 && (iops as float64) > (t.capacity.iops as float64) * t.overcommit_iops) { $ret false; }
+    $if (t.capacity.disk_bytes != 0 && (disk as float64) > (t.capacity.disk_bytes as float64) * t.overcommit_disk) { $ret false; }
+    $ret true;
+}
+
+# parent_id 0 means no parent. The new identifier is returned in process_id.
+$fn:"UniversalProcessTable_admit_checked"(&UniversalProcessTable t, &[uint8] name, &NodePortLocator locator, &ExtendedQuota quota, uint32 priority, uint64 parent_id, &uint64 process_id) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 slot <- SYS_PROC_ROWS;
+    $var: uint64 now <- sys_proc_clock_ns(1);
+    $var: uint64 k <- 0;
+    $if (name.len == 0 || name.len > 64 || quota.base.max_cpu_cores < 0.0) { $ret SYS_PROC_E_POLICY_INVALID; }
+    $if (!sys_proc_text_equal(locator.node_id[0:locator.node_len], t.node.node_id[0:t.node.node_len])) { $ret SYS_PROC_E_REMOTE_UNREACHABLE; }
+    Mutex_lock(&t.lock);
+    $if (parent_id != 0 && sys_proc_find(t, parent_id) < 0) { Mutex_unlock(&t.lock); $ret SYS_PROC_E_NOT_FOUND; }
+    $while (i < SYS_PROC_ROWS) {
+        $if (t.rows[i].used == 0 || (t.rows[i].info.state == PROC_ROW_REAPED && now - t.rows[i].reaped_ns >= SYS_PROC_RETENTION_NS)) { slot <- i; $break; }
+        i += 1;
+    }
+    $if (slot == SYS_PROC_ROWS || !sys_proc_fits(t, quota)) { Mutex_unlock(&t.lock); $ret SYS_PROC_E_QUOTA_EXCEEDED; }
+    $var: &ProcessRow row <- &t.rows[slot];
+    row.info.process_id <- sys_proc_next_id(t);
+    $while (k < name.len) { row.info.process_name[k] <- name[k]; k += 1; }
+    row.info.name_len <- name.len;
+    row.info.locator <- *locator;
+    row.info.state <- PROC_ROW_ADMITTED;
+    row.info.priority <- priority;
+    row.info.quota <- *quota;
+    row.info.start_timestamp <- sys_proc_clock_ns(0) // 1000000000;
+    row.info.cpu_time_nanoseconds <- 0;
+    row.info.memory_peak_bytes <- 0;
+    row.info.parent_id <- parent_id;
+    row.info.os_pid <- 0;
+    row.pidfd <- 0 - 1;
+    row.started_ns <- now;
+    row.reaped_ns <- 0;
+    row.drain_requested <- 0;
+    row.has_exit <- 0;
+    row.usage.user_ns <- 0; row.usage.system_ns <- 0; row.usage.max_rss_bytes <- 0; row.usage.io_read_bytes <- 0; row.usage.io_write_bytes <- 0;
+    row.usage.voluntary_ctx_switches <- 0; row.usage.involuntary_ctx_switches <- 0; row.usage.page_faults_major <- 0;
+    row.used <- 1;
+    *process_id <- row.info.process_id;
+    Mutex_unlock(&t.lock);
+    $ret 0;
+}
+
+$fn:"UniversalProcessTable_admit_process"(&UniversalProcessTable t, &[uint8] name, &NodePortLocator locator, &ResourceQuota quota, uint32 priority, &uint64 process_id) -> int64 {
+    $var: ExtendedQuota q;
+    ExtendedQuota_unlimited(&q);
+    q.base <- *quota;
+    $ret UniversalProcessTable_admit_checked(t, name, locator, &q, priority, 0, process_id);
+}
+
+$fn:"UniversalProcessTable_get_process"(&UniversalProcessTable t, uint64 process_id, &ProcessDescriptor out) -> bool {
+    $var: int64 i <- 0;
+    $var: bool ok <- false;
+    Mutex_lock(&t.lock);
+    i <- sys_proc_find(t, process_id);
+    $if (i >= 0 && !(t.rows[i as uint64].info.state == PROC_ROW_REAPED && sys_proc_clock_ns(1) - t.rows[i as uint64].reaped_ns >= SYS_PROC_RETENTION_NS)) {
+        *out <- t.rows[i as uint64].info;
+        ok <- true;
+    }
+    Mutex_unlock(&t.lock);
+    $ret ok;
+}
+
+# applies one lifecycle event to a row
+$fn:"UniversalProcessTable_advance"(&UniversalProcessTable t, uint64 process_id, uint64 event) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 next <- 0;
+    Mutex_lock(&t.lock);
+    i <- sys_proc_find(t, process_id);
+    $if (i < 0) { Mutex_unlock(&t.lock); $ret i; }
+    next <- process_table_execution_fsm_step(t.rows[i as uint64].info.state, event);
+    $if (next >= 0) { t.rows[i as uint64].info.state <- next as uint64; }
+    Mutex_unlock(&t.lock);
+    $if (next < 0) { $ret next; }
+    $ret 0;
+}
+
+# records that the sandboxed program runs as os_pid and moves the row to Running; a pidfd is held for waiting and signalling
+$fn:"UniversalProcessTable_exec_started"(&UniversalProcessTable t, uint64 process_id, int64 os_pid) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 next <- 0;
+    $var: int64 fd <- 0;
+    $if (os_pid <= 0) { $ret SYS_PROC_E_POLICY_INVALID; }
+    fd <- proc_sys_pidfd_open(os_pid);
+    $if (fd < 0) { $ret SYS_PROC_E_UNSUPPORTED; }
+    Mutex_lock(&t.lock);
+    i <- sys_proc_find(t, process_id);
+    $if (i < 0) { next <- i; } $else { next <- process_table_execution_fsm_step(t.rows[i as uint64].info.state, PROC_ROW_EVENT_EXEC_STARTED); }
+    $if (next >= 0) {
+        t.rows[i as uint64].info.state <- next as uint64;
+        t.rows[i as uint64].info.os_pid <- os_pid;
+        t.rows[i as uint64].pidfd <- fd;
+        t.rows[i as uint64].started_ns <- sys_proc_clock_ns(1);
+    }
+    Mutex_unlock(&t.lock);
+    $if (next < 0) { os_sys_close(fd); $ret next; }
+    $ret 0;
+}
+
+# adds the CPU time of an interval and the resident size now: a size above the hard limit terminates the row as out of memory, above the soft limit it is throttled
+$fn:"UniversalProcessTable_update_resource_usage"(&UniversalProcessTable t, uint64 process_id, uint64 cpu_delta_ns, uint64 current_ram) -> int64 {
+    $var: int64 i <- 0;
+    $var: uint64 soft <- 0;
+    $var: uint64 hard <- 0;
+    Mutex_lock(&t.lock);
+    i <- sys_proc_find(t, process_id);
+    $if (i < 0) { Mutex_unlock(&t.lock); $ret i; }
+    $var: &ProcessRow row <- &t.rows[i as uint64];
+    $if (row.info.state != PROC_ROW_RUNNING && row.info.state != PROC_ROW_QUOTA_THROTTLED) { Mutex_unlock(&t.lock); $ret SYS_PROC_E_INVALID_STATE; }
+    row.info.cpu_time_nanoseconds <- row.info.cpu_time_nanoseconds + cpu_delta_ns;
+    $if (current_ram > row.info.memory_peak_bytes) { row.info.memory_peak_bytes <- current_ram; row.usage.max_rss_bytes <- current_ram; }
+    hard <- row.info.quota.base.max_ram_bytes;
+    soft <- row.info.quota.ram_soft_bytes;
+    $if (soft == 0) { soft <- hard - hard // 10; }
+    $if (hard != 0 && current_ram > hard) {
+        row.info.state <- PROC_ROW_TERMINATED;
+        row.exit.exited <- false; row.exit.exit_code <- 0; row.exit.term_signal <- 9; row.exit.core_dumped <- false; row.exit.oom_killed <- true;
+        row.exit.wall_time_ns <- sys_proc_clock_ns(1) - row.started_ns;
+        row.has_exit <- 1;
+        Mutex_unlock(&t.lock);
+        $ret SYS_PROC_E_OOM_KILLED;
+    }
+    $if (soft != 0 && current_ram > soft) { row.info.state <- PROC_ROW_QUOTA_THROTTLED; } $else { row.info.state <- PROC_ROW_RUNNING; }
+    Mutex_unlock(&t.lock);
+    $ret 0;
+}
+
+# marks the row terminated with the signal (delivery belongs to the signal arbiter); its children are marked for draining
+$fn:"UniversalProcessTable_terminate_process"(&UniversalProcessTable t, uint64 process_id, int64 signal_code) -> int64 {
+    $var: int64 i <- 0;
+    $var: uint64 k <- 0;
+    Mutex_lock(&t.lock);
+    i <- sys_proc_find(t, process_id);
+    $if (i < 0) { Mutex_unlock(&t.lock); $ret i; }
+    $var: &ProcessRow row <- &t.rows[i as uint64];
+    $if (row.info.state >= PROC_ROW_TERMINATED) { Mutex_unlock(&t.lock); $ret SYS_PROC_E_INVALID_STATE; }
+    row.info.state <- PROC_ROW_TERMINATED;
+    row.exit.exited <- false; row.exit.exit_code <- 0; row.exit.term_signal <- signal_code; row.exit.core_dumped <- false; row.exit.oom_killed <- false;
+    row.exit.wall_time_ns <- sys_proc_clock_ns(1) - row.started_ns;
+    row.has_exit <- 1;
+    $while (k < SYS_PROC_ROWS) {
+        $if (t.rows[k].used != 0 && t.rows[k].info.parent_id == process_id && t.rows[k].info.state < PROC_ROW_TERMINATED) { t.rows[k].drain_requested <- 1; }
+        k += 1;
+    }
+    Mutex_unlock(&t.lock);
+    $ret 0;
+}
+
+# waits for the child behind the row to end (pidfd, then wait4) and records its status and usage. timeout_ms 0 waits without limit. A row already holding a status of
+# a finished program answers at once.
+$fn:"UniversalProcessTable_wait"(&UniversalProcessTable t, uint64 process_id, uint32 timeout_ms, &ExitStatus out) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 fd <- 0;
+    $var: int64 pid <- 0;
+    $var: int64 r <- 0;
+    $var: int64 status <- 0;
+    $var: int64 limit <- 0 - 1;
+    $var: Arr[uint64:18] ru;
+    $var: uint64 k <- 0;
+    Mutex_lock(&t.lock);
+    i <- sys_proc_find(t, process_id);
+    $if (i < 0) { Mutex_unlock(&t.lock); $ret i; }
+    fd <- t.rows[i as uint64].pidfd;
+    pid <- t.rows[i as uint64].info.os_pid;
+    $if (fd < 0) {
+        $if (t.rows[i as uint64].has_exit != 0) { *out <- t.rows[i as uint64].exit; Mutex_unlock(&t.lock); $ret 0; }
+        Mutex_unlock(&t.lock);
+        $ret SYS_PROC_E_INVALID_STATE;
+    }
+    Mutex_unlock(&t.lock);
+    $if (timeout_ms != 0) { limit <- timeout_ms as int64; }
+    $loop { r <- poll_one(fd, 1, limit); $if (r != 0 - 4) { $break; } }
+    $if (r == 0) { $ret SYS_PROC_E_TIMEOUT; }
+    $if (r < 0) { $ret SYS_PROC_E_INTERNAL; }
+    $while (k < 18) { ru[k] <- 0; k += 1; }
+    r <- proc_sys_wait4(pid, &status, 0, &ru[0] as ptr);
+    Mutex_lock(&t.lock);
+    i <- sys_proc_find(t, process_id);
+    $if (i < 0) { Mutex_unlock(&t.lock); $ret i; }
+    $var: &ProcessRow row <- &t.rows[i as uint64];
+    $if (row.pidfd >= 0) { os_sys_close(row.pidfd); row.pidfd <- 0 - 1; }
+    $if (r != pid) {
+        # not a child of this process, or already collected elsewhere: the end is known, the status is not
+        Mutex_unlock(&t.lock);
+        $ret SYS_PROC_E_INTERNAL;
+    }
+    row.exit.exited <- (status & 0x7F) == 0;
+    row.exit.exit_code <- 0;
+    row.exit.term_signal <- 0;
+    $if (row.exit.exited) { row.exit.exit_code <- (status >&s 8) & 0xFF; } $else { row.exit.term_signal <- status & 0x7F; }
+    row.exit.core_dumped <- !row.exit.exited && (status & 0x80) != 0;
+    row.exit.oom_killed <- false;
+    row.exit.wall_time_ns <- sys_proc_clock_ns(1) - row.started_ns;
+    row.has_exit <- 1;
+    row.usage.user_ns <- ru[0] * 1000000000 + ru[1] * 1000;
+    row.usage.system_ns <- ru[2] * 1000000000 + ru[3] * 1000;
+    row.usage.max_rss_bytes <- ru[4] * 1024;
+    row.usage.page_faults_major <- ru[9];
+    row.usage.io_read_bytes <- ru[11] * 512;
+    row.usage.io_write_bytes <- ru[12] * 512;
+    row.usage.voluntary_ctx_switches <- ru[16];
+    row.usage.involuntary_ctx_switches <- ru[17];
+    row.info.cpu_time_nanoseconds <- row.usage.user_ns + row.usage.system_ns;
+    row.info.state <- PROC_ROW_TERMINATED;
+    *out <- row.exit;
+    Mutex_unlock(&t.lock);
+    $ret 0;
+}
+
+$fn:"UniversalProcessTable_usage"(&UniversalProcessTable t, uint64 process_id, &ResourceUsage out) -> int64 {
+    $var: int64 i <- 0;
+    Mutex_lock(&t.lock);
+    i <- sys_proc_find(t, process_id);
+    $if (i >= 0) { *out <- t.rows[i as uint64].usage; }
+    Mutex_unlock(&t.lock);
+    $if (i < 0) { $ret i; }
+    $ret 0;
+}
+
+$fn:"sys_proc_matches"(&ProcessRow row, &ProcessFilter f) -> bool {
+    $if (row.used == 0) { $ret false; }
+    $if (f.by_state && row.info.state != f.state) { $ret false; }
+    $if (f.node_id.len != 0 && !sys_proc_text_equal(row.info.locator.node_id[0:row.info.locator.node_len], f.node_id)) { $ret false; }
+    $if (f.parent_id != 0 && row.info.parent_id != f.parent_id) { $ret false; }
+    $if (f.name_prefix.len != 0 && (row.info.name_len < f.name_prefix.len || !sys_proc_text_equal(row.info.process_name[0:f.name_prefix.len], f.name_prefix))) { $ret false; }
+    $ret row.info.priority >= f.min_priority;
+}
+
+# the identifiers of matching rows; the number of matches, which may exceed ids.len
+$fn:"UniversalProcessTable_query"(&UniversalProcessTable t, &ProcessFilter f, &[uint64] ids) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    Mutex_lock(&t.lock);
+    $while (i < SYS_PROC_ROWS) {
+        $if (sys_proc_matches(&t.rows[i], f)) {
+            $if (n < ids.len) { ids[n] <- t.rows[i].info.process_id; }
+            n += 1;
+        }
+        i += 1;
+    }
+    Mutex_unlock(&t.lock);
+    $ret n;
+}
+
+$fn:"sys_proc_filter_all"(&ProcessFilter f, &[uint8] empty) {
+    f.by_state <- false;
+    f.state <- 0;
+    f.node_id <- empty[0:0];
+    f.parent_id <- 0;
+    f.name_prefix <- empty[0:0];
+    f.min_priority <- 0;
+    $ret;
+}
+
+$fn:"UniversalProcessTable_list_processes"(&UniversalProcessTable t, &[uint64] ids) -> uint64 {
+    $var: ProcessFilter f;
+    $var: Arr[uint8:1] empty;
+    sys_proc_filter_all(&f, empty[0:1]);
+    $ret UniversalProcessTable_query(t, &f, ids);
+}
+
+$fn:"UniversalProcessTable_children"(&UniversalProcessTable t, uint64 process_id, &[uint64] ids) -> uint64 {
+    $var: ProcessFilter f;
+    $var: Arr[uint8:1] empty;
+    $if (process_id == 0) { $ret 0; }
+    sys_proc_filter_all(&f, empty[0:1]);
+    f.parent_id <- process_id;
+    $ret UniversalProcessTable_query(t, &f, ids);
+}
+
+# archives a terminated row; its children lose their parent
+$fn:"UniversalProcessTable_reap"(&UniversalProcessTable t, uint64 process_id, &ExitStatus out) -> int64 {
+    $var: int64 i <- 0;
+    $var: uint64 k <- 0;
+    Mutex_lock(&t.lock);
+    i <- sys_proc_find(t, process_id);
+    $if (i < 0) { Mutex_unlock(&t.lock); $ret i; }
+    $var: &ProcessRow row <- &t.rows[i as uint64];
+    $if (row.info.state != PROC_ROW_TERMINATED || row.has_exit == 0) { Mutex_unlock(&t.lock); $ret SYS_PROC_E_INVALID_STATE; }
+    $if (row.pidfd >= 0) { os_sys_close(row.pidfd); row.pidfd <- 0 - 1; }
+    row.info.state <- PROC_ROW_REAPED;
+    row.reaped_ns <- sys_proc_clock_ns(1);
+    *out <- row.exit;
+    $while (k < SYS_PROC_ROWS) {
+        $if (t.rows[k].used != 0 && t.rows[k].info.parent_id == process_id) { t.rows[k].info.parent_id <- 0; }
+        k += 1;
+    }
+    Mutex_unlock(&t.lock);
+    $ret 0;
+}
