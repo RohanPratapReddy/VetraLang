@@ -1,0 +1,287 @@
+$lang: 6;
+# ============================================================================
+# Operators on routing graphs: boundaries, subgraph copies, contraction,
+# relabelling, products and condensation. Every result is an owned graph.
+# ============================================================================
+$import: ../core/core;
+$import: ./routing_graph;
+$import: ../../container/ds/linear/list_ops;
+
+$enum: NodeOrder : uint8 { Default = 0, Sorted = 1, IncreasingDegree = 2, DecreasingDegree = 3 }
+
+# vertex numbers selected by a label set
+$fn: _go_marks[V](g: &Graph[V], chosen: &$set[V]) -> $list[bool] {
+    $var: $list[bool] m <- $list[bool]::new();
+    $var: uint64 i <- 0;
+    $while (i < g.vertices.len()) { m.push(chosen.contains(g.vertices[i])); i <- i + 1; }
+    $ret m;
+}
+# keeps the marked vertices and the arcs between them that pass the arc test
+$fn: _go_filter[V](g: &Graph[V], keep_node: Fn(V) -> bool, keep_arc: Fn(V, V) -> bool) -> Graph[V] {
+    $var: Graph[V] out <- Graph[V]::new();
+    $var: uint64 u <- 0;
+    $while (u < g.vertices.len()) { $if (keep_node(g.vertices[u])) { out.add_node(g.vertices[u]); } u <- u + 1; }
+    u <- 0;
+    $while (u < g.vertices.len()) {
+        $if (keep_node(g.vertices[u])) {
+            $var: uint64 i <- 0;
+            $while (i < g.out[u].len()) {
+                $var: uint64 v <- g.out[u][i].to;
+                $if (keep_node(g.vertices[v]) && keep_arc(g.vertices[u], g.vertices[v])) { out.add_edge(g.vertices[u], g.vertices[v], g.out[u][i].weight); }
+                i <- i + 1;
+            }
+        }
+        u <- u + 1;
+    }
+    $ret out;
+}
+$fn: subgraph_view[V](g: &Graph[V], nodes: &$set[V]) -> Graph[V] {
+    $ret _go_filter[V](g, $lambda(x: V) -> bool: nodes.contains(x), $lambda(a: V, b: V) -> bool: true);
+}
+$fn: edge_subgraph_view[V](g: &Graph[V], edges: &$set[(V, V)]) -> Graph[V] {
+    $var: $set[V] touched <- $set[V]::new();
+    $var: uint64 u <- 0;
+    $while (u < g.vertices.len()) {
+        $var: uint64 i <- 0;
+        $while (i < g.out[u].len()) {
+            $var: uint64 v <- g.out[u][i].to;
+            $if (edges.contains((g.vertices[u], g.vertices[v]))) { touched.insert(g.vertices[u]); touched.insert(g.vertices[v]); }
+            i <- i + 1;
+        }
+        u <- u + 1;
+    }
+    $ret _go_filter[V](g, $lambda(x: V) -> bool: touched.contains(x), $lambda(a: V, b: V) -> bool: edges.contains((a, b)));
+}
+$fn: restricted_view[V](g: &Graph[V], hidden_nodes: &$set[V], hidden_edges: &$set[(V, V)]) -> Graph[V] {
+    $ret _go_filter[V](g, $lambda(x: V) -> bool: !hidden_nodes.contains(x), $lambda(a: V, b: V) -> bool: !hidden_edges.contains((a, b)));
+}
+# arcs that leave the set, into the target set when one is given
+$fn: edge_boundary[V](g: &Graph[V], source: &$set[V], target: Option[$set[V]]) -> $list[Edge[V]] {
+    $var: $list[bool] s <- _go_marks[V](g, source);
+    $var: $list[bool] t <- $list[bool]::new();
+    $match: target {
+        Option::Some(set) => { t <- _go_marks[V](g, &set); }
+        _ => { $var: uint64 i <- 0; $while (i < s.len()) { t.push(!s[i]); i <- i + 1; } }
+    }
+    $var: $list[Edge[V]] out <- $list[Edge[V]]::new();
+    $var: uint64 u <- 0;
+    $while (u < g.vertices.len()) {
+        $if (s[u]) {
+            $var: uint64 i <- 0;
+            $while (i < g.out[u].len()) {
+                $var: uint64 v <- g.out[u][i].to;
+                $if (t[v]) { out.push(Edge[V] { source: g.vertices[u], target: g.vertices[v], weight: g.out[u][i].weight }); }
+                i <- i + 1;
+            }
+        }
+        u <- u + 1;
+    }
+    $ret out;
+}
+# neighbours of the set that lie outside it, restricted to the target set when one is given
+$fn: node_boundary[V](g: &Graph[V], source: &$set[V], target: Option[$set[V]]) -> $list[V] {
+    $var: $list[Edge[V]] cut <- edge_boundary[V](g, source, target);
+    $var: $set[V] seen <- $set[V]::new();
+    $var: $list[V] out <- $list[V]::new();
+    $var: uint64 i <- 0;
+    $while (i < cut.len()) {
+        $var: V v <- cut[i].target;
+        $if (!source.contains(v) && !seen.contains(v)) { seen.insert(v); out.push(v); }
+        i <- i + 1;
+    }
+    $ret out;
+}
+# merges the second vertex into the first; parallel arcs have their weights summed
+$fn: contracted_nodes[V](g: &Graph[V], keep: V, gone: V, self_loops: bool) -> Result[Graph[V], AlgoError] {
+    $var: Option[uint64] a <- g.ids.get(keep);
+    $var: Option[uint64] b <- g.ids.get(gone);
+    $if (a.is_none() || b.is_none()) { $ret Result[Graph[V], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: uint64 into <- a.unwrap();
+    $var: uint64 from <- b.unwrap();
+    $var: $list[(uint64, uint64)] keys <- $list[(uint64, uint64)]::new();
+    $var: $list[float64] sums <- $list[float64]::new();
+    $var: $dict[(uint64, uint64), uint64] at <- $dict[(uint64, uint64), uint64]::new();
+    $var: uint64 u <- 0;
+    $while (u < g.vertices.len()) {
+        $var: uint64 i <- 0;
+        $while (i < g.out[u].len()) {
+            $var: uint64 x <- u;
+            $var: uint64 y <- g.out[u][i].to;
+            $if (x == from) { x <- into; }
+            $if (y == from) { y <- into; }
+            $if (x != y || self_loops) {
+                $match: at.get((x, y)) {
+                    Option::Some(k) => { sums[k] <- sums[k] + g.out[u][i].weight; }
+                    _ => { at.put((x, y), keys.len()); keys.push((x, y)); sums.push(g.out[u][i].weight); }
+                }
+            }
+            i <- i + 1;
+        }
+        u <- u + 1;
+    }
+    $var: Graph[V] out <- Graph[V]::new();
+    u <- 0;
+    $while (u < g.vertices.len()) { $if (u != from || from == into) { out.add_node(g.vertices[u]); } u <- u + 1; }
+    u <- 0;
+    $while (u < keys.len()) { $var: (uint64, uint64) k <- keys[u]; out.add_edge(g.vertices[k.0], g.vertices[k.1], sums[u]); u <- u + 1; }
+    $ret Result[Graph[V], AlgoError]::Ok(out);
+}
+# contraction of an existing arc
+$fn: contracted_edge[V](g: &Graph[V], keep: V, gone: V, self_loops: bool) -> Result[Graph[V], AlgoError] {
+    $var: Option[uint64] a <- g.ids.get(keep);
+    $var: Option[uint64] b <- g.ids.get(gone);
+    $if (a.is_some() && b.is_some()) {
+        $var: uint64 i <- 0;
+        $while (i < g.out[a.unwrap()].len()) {
+            $if (g.out[a.unwrap()][i].to == b.unwrap()) { $ret contracted_nodes[V](g, keep, gone, self_loops); }
+            i <- i + 1;
+        }
+    }
+    $ret Result[Graph[V], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+}
+$fn: identified_nodes[V](g: &Graph[V], keep: V, gone: V) -> Result[Graph[V], AlgoError] { $ret contracted_nodes[V](g, keep, gone, true); }
+
+# numbers the vertices from the first label in the chosen order
+$fn: convert_node_labels_to_integers[V](g: &Graph[V], first_label: uint64, ordering: NodeOrder) -> Graph[uint64] {
+    $var: uint64 n <- g.vertices.len();
+    $var: $list[uint64] order <- $list[uint64]::new();
+    $var: uint64 i <- 0;
+    $while (i < n) { order.push(i); i <- i + 1; }
+    $match: ordering {
+        NodeOrder::Sorted => { list_sort_by[uint64](&mut order, $lambda(a: uint64, b: uint64) -> bool: g.vertices[a] < g.vertices[b]); }
+        NodeOrder::IncreasingDegree => { list_sort_by[uint64](&mut order, $lambda(a: uint64, b: uint64) -> bool: g.out[a].len() < g.out[b].len()); }
+        NodeOrder::DecreasingDegree => { list_sort_by[uint64](&mut order, $lambda(a: uint64, b: uint64) -> bool: g.out[a].len() > g.out[b].len()); }
+        _ => {}
+    }
+    $var: $list[uint64] label <- $list[uint64]::new();
+    i <- 0;
+    $while (i < n) { label.push(0); i <- i + 1; }
+    $var: Graph[uint64] out <- Graph[uint64]::new();
+    i <- 0;
+    $while (i < n) { label[order[i]] <- first_label + i; out.add_node(first_label + i); i <- i + 1; }
+    $var: uint64 u <- 0;
+    $while (u < n) {
+        i <- 0;
+        $while (i < g.out[u].len()) { out.add_edge(label[u], label[g.out[u][i].to], g.out[u][i].weight); i <- i + 1; }
+        u <- u + 1;
+    }
+    $ret out;
+}
+
+# ---------------------------------------------------------------- products
+$fn: _go_pairs[A, B](g: &Graph[A], h: &Graph[B]) -> Graph[(A, B)] {
+    $var: Graph[(A, B)] out <- Graph[(A, B)]::new();
+    $var: uint64 u <- 0;
+    $while (u < g.vertices.len()) {
+        $var: uint64 x <- 0;
+        $while (x < h.vertices.len()) { out.add_node((g.vertices[u], h.vertices[x])); x <- x + 1; }
+        u <- u + 1;
+    }
+    $ret out;
+}
+$fn: _go_add_cartesian[A, B](g: &Graph[A], h: &Graph[B], out: &mut Graph[(A, B)]) -> void {
+    $var: uint64 u <- 0;
+    $while (u < g.vertices.len()) {
+        $var: uint64 x <- 0;
+        $while (x < h.vertices.len()) {
+            $var: uint64 i <- 0;
+            $while (i < h.out[x].len()) { out.add_edge((g.vertices[u], h.vertices[x]), (g.vertices[u], h.vertices[h.out[x][i].to]), h.out[x][i].weight); i <- i + 1; }
+            i <- 0;
+            $while (i < g.out[u].len()) { out.add_edge((g.vertices[u], h.vertices[x]), (g.vertices[g.out[u][i].to], h.vertices[x]), g.out[u][i].weight); i <- i + 1; }
+            x <- x + 1;
+        }
+        u <- u + 1;
+    }
+}
+# a product arc that moves in both factors carries the sum of the two weights
+$fn: _go_add_tensor[A, B](g: &Graph[A], h: &Graph[B], out: &mut Graph[(A, B)]) -> void {
+    $var: uint64 u <- 0;
+    $while (u < g.vertices.len()) {
+        $var: uint64 i <- 0;
+        $while (i < g.out[u].len()) {
+            $var: uint64 x <- 0;
+            $while (x < h.vertices.len()) {
+                $var: uint64 j <- 0;
+                $while (j < h.out[x].len()) {
+                    out.add_edge((g.vertices[u], h.vertices[x]), (g.vertices[g.out[u][i].to], h.vertices[h.out[x][j].to]), g.out[u][i].weight + h.out[x][j].weight);
+                    j <- j + 1;
+                }
+                x <- x + 1;
+            }
+            i <- i + 1;
+        }
+        u <- u + 1;
+    }
+}
+$fn: cartesian_product[A, B](g: &Graph[A], h: &Graph[B]) -> Graph[(A, B)] {
+    $var: Graph[(A, B)] out <- _go_pairs[A, B](g, h);
+    _go_add_cartesian[A, B](g, h, &mut out);
+    $ret out;
+}
+$fn: tensor_product[A, B](g: &Graph[A], h: &Graph[B]) -> Graph[(A, B)] {
+    $var: Graph[(A, B)] out <- _go_pairs[A, B](g, h);
+    _go_add_tensor[A, B](g, h, &mut out);
+    $ret out;
+}
+$fn: strong_product[A, B](g: &Graph[A], h: &Graph[B]) -> Graph[(A, B)] {
+    $var: Graph[(A, B)] out <- _go_pairs[A, B](g, h);
+    _go_add_cartesian[A, B](g, h, &mut out);
+    _go_add_tensor[A, B](g, h, &mut out);
+    $ret out;
+}
+# one copy of the second graph per vertex of the first, glued at the chosen root
+$fn: rooted_product[A, B](g: &Graph[A], h: &Graph[B], root: B) -> Result[Graph[(A, B)], AlgoError] {
+    $if (h.ids.get(root).is_none()) { $ret Result[Graph[(A, B)], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: Graph[(A, B)] out <- _go_pairs[A, B](g, h);
+    $var: uint64 u <- 0;
+    $while (u < g.vertices.len()) {
+        $var: uint64 x <- 0;
+        $while (x < h.vertices.len()) {
+            $var: uint64 i <- 0;
+            $while (i < h.out[x].len()) { out.add_edge((g.vertices[u], h.vertices[x]), (g.vertices[u], h.vertices[h.out[x][i].to]), h.out[x][i].weight); i <- i + 1; }
+            x <- x + 1;
+        }
+        $var: uint64 i <- 0;
+        $while (i < g.out[u].len()) { out.add_edge((g.vertices[u], root), (g.vertices[g.out[u][i].to], root), g.out[u][i].weight); i <- i + 1; }
+        u <- u + 1;
+    }
+    $ret Result[Graph[(A, B)], AlgoError]::Ok(out);
+}
+
+# ---------------------------------------------------------------- condensation
+$struct: Condensation {
+    Graph[uint64] dag;
+    $list[uint64] component_of;
+}
+# one vertex per strongly connected component, numbered in topological order;
+# component_of is indexed by the vertex number of the input
+$fn: condensation_dag[V](g: &Graph[V]) -> Condensation {
+    $var: $list[$list[V]] parts <- g.tarjan_scc();
+    $var: $list[uint64] owner <- $list[uint64]::new();
+    $var: uint64 i <- 0;
+    $while (i < g.vertices.len()) { owner.push(0); i <- i + 1; }
+    $var: uint64 c <- 0;
+    $while (c < parts.len()) {
+        i <- 0;
+        $while (i < parts[c].len()) { owner[g.ids.get(parts[c][i]).unwrap()] <- parts.len() - 1 - c; i <- i + 1; }
+        c <- c + 1;
+    }
+    $var: Graph[uint64] dag <- Graph[uint64]::new();
+    c <- 0;
+    $while (c < parts.len()) { dag.add_node(c); c <- c + 1; }
+    $var: $set[(uint64, uint64)] seen <- $set[(uint64, uint64)]::new();
+    $var: uint64 u <- 0;
+    $while (u < g.vertices.len()) {
+        i <- 0;
+        $while (i < g.out[u].len()) {
+            $var: uint64 a <- owner[u];
+            $var: uint64 b <- owner[g.out[u][i].to];
+            $if (a != b && !seen.contains((a, b))) { seen.insert((a, b)); dag.add_edge(a, b, g.out[u][i].weight); }
+            i <- i + 1;
+        }
+        u <- u + 1;
+    }
+    $ret Condensation { dag: dag, component_of: owner };
+}
+
+$export: $all;
