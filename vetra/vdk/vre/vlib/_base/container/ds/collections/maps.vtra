@@ -382,6 +382,33 @@ $impl: BTreeMap[K, V] {
         $cslf._walk($cslf.root, from, to, 0, &mut out);
         $ret out;
     }
+    # nearest entries strictly below and strictly above the key
+    $mtd: lower(key: K) -> Option[(K, V)] {
+        $var: uint64 r <- $cslf.rank_of(key);
+        $if (r == 0) { $ret Option[(K, V)]::None; }
+        $ret $cslf.at_rank(r - 1);
+    }
+    $mtd: higher(key: K) -> Option[(K, V)] { $ret $cslf.at_rank($cslf._count_before(key, true)); }
+    $mtd: min_entry() -> Option[(K, V)] { $ret $cslf.first_key_value(); }
+    $mtd: max_entry() -> Option[(K, V)] { $ret $cslf.last_key_value(); }
+    # keeps a present value; true when the key was added
+    $mtd: insert_if_absent(key: K, value: V) -> bool {
+        $if ($cslf.contains_key(key)) { $ret false; }
+        $cslf.insert(key, value);
+        $ret true;
+    }
+    $mtd: entry_or_insert_with(key: K, make: Fn() -> V) -> V {
+        $match: $cslf.get(key) {
+            Option::Some(v) => { $ret v; }
+            _ => { $var: V v <- make(); $cslf.insert(key, v); $ret v; }
+        }
+    }
+    # the same range listed from the highest key down
+    $mtd: range_rev(low: Bound[K], high: Bound[K]) -> $list[(K, V)] {
+        $var: $list[(K, V)] out <- $cslf.range(low, high);
+        list_reverse[(K, V)](&mut out);
+        $ret out;
+    }
     # fails when the bounds cross
     $mtd: try_range(low: Bound[K], high: Bound[K]) -> Result[$list[(K, V)], StdCollectionError] {
         $var: uint64 a <- $cslf.lower_rank(low);

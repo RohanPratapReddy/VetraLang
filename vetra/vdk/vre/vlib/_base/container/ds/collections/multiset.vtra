@@ -110,6 +110,30 @@ $impl: Counter[K] {
         }
         $ret out;
     }
+    # per key greatest count, positive results only
+    $mtd: union_with(other: &Counter[K]) -> Counter[K] {
+        $var: Counter[K] out <- $cslf.copy();
+        $var: uint64 i <- 0;
+        $while (i < other.counts.len()) {
+            $var: K k <- other.counts.keys[i];
+            $if (other.counts.values[i] > out.get_item(k)) { out.set_item(k, other.counts.values[i]); }
+            i <- i + 1;
+        }
+        $ret out.positive();
+    }
+    # per key smallest count, positive results only
+    $mtd: intersect_with(other: &Counter[K]) -> Counter[K] {
+        $var: Counter[K] out <- Counter[K]::new();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.counts.len()) {
+            $var: int64 n <- $cslf.counts.values[i];
+            $var: int64 m <- other.get_item($cslf.counts.keys[i]);
+            $if (m < n) { n <- m; }
+            $if (n > 0) { out.set_item($cslf.counts.keys[i], n); }
+            i <- i + 1;
+        }
+        $ret out;
+    }
     $mtd: copy() -> Counter[K] {
         $var: Counter[K] out <- Counter[K]::new();
         $var: uint64 i <- 0;
