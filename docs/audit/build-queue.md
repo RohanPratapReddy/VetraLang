@@ -9,23 +9,23 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
-| structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
 | tools | development tools | `docs/platform/vdk` tool pages | `vdk/tools` |
+| runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 2 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 3 | `mvc` ARM64 and RISC-V back ends, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
-| 4 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 5 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 6 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` | K list |
-| 7 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
-| 8 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 9 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 10 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 11 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 1 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 2 | `mvc` ARM64 and RISC-V back ends, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
+| 3 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 4 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 5 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` | K list |
+| 6 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
+| 7 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 8 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 9 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 10 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 11 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -51,7 +51,8 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - One system call number with two argument lists (`E1-1302 $throw`); derived `==` error location; `fabric.vtra` `PipelineKernel`.
 - Needed by lowering: importable VBF writer, foreign records, `META` language byte, external imports, saturating float to int and truncating signed remainder, data relocations, compare and branch fusion fault, word form writer; registry rows listed in `translational-lowering.md`.
 
-### M: structures and mathematics (running; `structures.vcf`, `.dmp/.audit/build-base-algorithms-progress.md`)
+### M: structures and mathematics (`structures.vcf`, `.dmp/.audit/build-base-algorithms-progress.md`)
+- Pass of 2026-12-03 (278532a9e; replaces the older counts below): 166 of 200 files compile, 34 fail; math containers check; development profile traps in the shared hashers fixed. Open: generic key hashing needs compiler support or hash functions in constructors; `sort/efficient`, `container/byte`, unqualified `Option`/`Result`, named functions as callables; about 100 more lines may trap in development builds; `docs/std/math` surfaces unbuilt.
 - Two permission denials; the owner approved both actions (2026-12-03). Regenerated catalogs and generator committed (b0656b679) after 73 of 73 files passed `--lib --check` and the `x ln x` helper test passed in dev and release.
 - `threads.vtra` line 38 fixed (uncommitted); E11202 remains at lines 44, 47, 66, 75 and blocks `algorithm/parallel`: handed to the running system libraries item.
 - `_base/algorithm` and `_base/container`: 121 of 199 files pass `--lib --check`; 78 fail.
@@ -108,7 +109,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - TOML, YAML, zstd and Ed25519 library units unverified here, so those work-arounds remain.
 - Pass 2 (5ff4dc20b): VF-14 fixed in `vpackage`; VF-13 scopes and opt-in signed index added. Open: unchecked without an index key, no snapshot expiry, `vetra pkg` does not forward `snapshot/yank/unyank/search/info`; old Python checks under `tests/` need porting to Vetra.
 
-### R: runtime environment (`runtime-environment.md`)
+### R: runtime environment (running; `runtime-environment.md`)
 - Waits on the virtual machine: run and dry run, image and `.vlib` verification, boot image, instances, agent interface, conformance levels, non-Vetra hosting and value marshalling.
 - Waits on sealing: rematerialisation, sealed input, `.vsig` signatures, revocation feed lists, seal policy floor and ceiling.
 - Not built: package manager forms, Windows `.zip`, add-on and bundle artifacts, `current` link, registry index anchors, executable memory probe, archives over 64 MiB unpacked, two old test families.
