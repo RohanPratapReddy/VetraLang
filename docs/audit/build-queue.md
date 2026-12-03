@@ -75,9 +75,10 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Elsewhere: `sys_quota_path` has no length check (system libraries, sent); tar reader treats a zero limit as unlimited (service libraries); lists inside structures are shared (compiler VF-02).
 
 ### Y: system libraries (running; resume list at the top of `system.vcf`)
-- Blocked on the compiler: `$const_time`, `$secret`, `$declassify`, the `ct_*` and `secure_zero` intrinsics, `$cls` `$build`; they stop `stdlib/crypto`, `_base/ucf`, `_base` encoding and vetra_net, `sys/ipc`.
-- `_base` facades still failing: algorithm, concurrency, container, diag, errors, generics, hw, mem, os, pipe, re, stdio, streams, sync, sys, time, uda, vetra_lang, vetra_util (references against 0, `&uint8` arithmetic, missing engine imports).
-- Files failing: `stdlib/db/core/sink.vtra`, `stdlib/backend/fullstack/server/head.vtra`, `_base/os/native_ffi/elf.vtra`, `_base/sync/primitives/waiting/counters.vtra`.
+- `stdlib/crypto` fails only the constant time rules (`primitives/cipher/aes/key_wrap.vtra`, `authentication/challenge_response.vtra`: the AES core is not `$const_time`); this also stops `_base/ucf` (which needs `$cls` `$build` too) and `_base` encoding and vetra_net.
+- `_base` facades still failing: algorithm, concurrency, container, diag, generics, hw, mem, os, pipe, re, stdio, sync, sys, time, uda, vetra_lang (references against 0, numbers cast to references, `&uint8` arithmetic, narrowing, missing engine imports).
+- Files failing: `_base/os/native_ffi/elf.vtra`.
+- VF-17 partly open: wipes cover SHA-256, HMAC, HKDF, PBKDF2, ChaCha20, the generator, one time passwords and operating system random, not the other hashes, MACs and signatures. A `$list` assigned or read through a reference shares storage, and lists are not freed in loops.
 - `ucf_frame_wrap` and `ucf_frame_unwrap` refuse: the frame reader they imported does not exist.
 - Unwritten: proc sandbox section 4; the `docs/non-std/sys` observability and security, distributed storage, streaming and cluster libraries; unmatched names; partial rows. `sys/ipc` and `sys/process_sandbox` have no runtime test; ticket logic unreviewed.
 
