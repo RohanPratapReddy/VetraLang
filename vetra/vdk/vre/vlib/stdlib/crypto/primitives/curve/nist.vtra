@@ -1,0 +1,512 @@
+$lang: 6;
+# nist.vtra : ECDSA signature verification over the NIST curves P-256 and P-384 (FIPS 186-5 section 6.4.2, SEC 1 section 4.1.4). Verification only: there
+# is no signing and no key generation here. Every input is public, so the arithmetic is variable time; never give these functions a secret.
+#   ecdsa_p256_verify(&[uint8] public_key, &[uint8] digest, &[uint8] signature) -> status
+#   ecdsa_p384_verify(&[uint8] public_key, &[uint8] digest, &[uint8] signature) -> status
+#       public_key  the uncompressed point 04 || X || Y, or X || Y alone (65 or 64 bytes for P-256, 97 or 96 for P-384)
+#       digest      the message digest, 20 to 64 bytes; the leftmost bytes up to the size of the group order are used
+#       signature   r || s, both big endian and of the size of the order (64 or 96 bytes)
+#   ecdsa_signature_from_der(&[uint8] der, &[uint8] raw) -> status
+#       the strict DER form SEQUENCE { INTEGER r, INTEGER s } into r || s; raw.len() is 64 or 96. Anything not minimal, negative, too long or followed by
+#       further bytes is refused.
+# Statuses: 0 only for a valid signature; ERR_ECDSA_INPUT (a length), ERR_ECDSA_PUBLIC_KEY (not a point of the curve), ERR_ECDSA_SIGNATURE (r or s
+# outside 1 .. n - 1, or a malformed encoding), ERR_ECDSA_VERIFY (the signature does not match).
+# Numbers are held as 32 bit limbs, least significant first, so that every product with carries fits in 64 bits; products are Montgomery products.
+
+$const: int64 ERR_ECDSA_INPUT <- 7960;
+$const: int64 ERR_ECDSA_PUBLIC_KEY <- 7961;
+$const: int64 ERR_ECDSA_SIGNATURE <- 7962;
+$const: int64 ERR_ECDSA_VERIFY <- 7963;
+
+$struct: EcModulus {
+    Arr[uint64:12] m;
+    Arr[uint64:12] one;
+    Arr[uint64:12] r2;
+    uint64 inv;
+    uint64 len;
+}
+
+$struct: EcPoint {
+    Arr[uint64:12] x;
+    Arr[uint64:12] y;
+    Arr[uint64:12] z;
+}
+
+$struct: EcCurve {
+    EcModulus field;
+    EcModulus order;
+    Arr[uint64:12] b;
+    EcPoint base;
+}
+
+# ---- numbers
+
+$fn:"ec_load"(&mut [uint64] out, &[uint8] be) {
+    $var: uint64 i <- 0;
+    $while (i < out.len()) { out[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < be.len()) {
+        out[i // 4] <- out[i // 4] | ((be[be.len() - 1 - i] as uint64) <&s ((i % 4) * 8));
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"ec_nibble"(uint8 c) -> uint64 {
+    $if (c >= 97) { $ret (c - 87) as uint64; }
+    $ret (c - 48) as uint64;
+}
+
+$fn:"ec_load_hex"(&mut [uint64] out, str hex) {
+    $var: Arr[uint8:48] be;
+    $var: uint64 i <- 0;
+    $while (2 * i + 1 < hex.len) {
+        be[i] <- ((ec_nibble(hex[2 * i]) <&s 4) | ec_nibble(hex[2 * i + 1])) as uint8;
+        i += 1;
+    }
+    ec_load(out, be[0:i]);
+    $ret;
+}
+
+$fn:"ec_copy"(&mut [uint64] out, &[uint64] a) {
+    $var: uint64 i <- 0;
+    $while (i < out.len()) { out[i] <- a[i]; i += 1; }
+    $ret;
+}
+
+$fn:"ec_is_zero"(&[uint64] a) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { $if (a[i] != 0) { $ret false; } i += 1; }
+    $ret true;
+}
+
+# a < b
+$fn:"ec_below"(&[uint64] a, &[uint64] b) -> bool {
+    $var: uint64 i <- a.len();
+    $while (i > 0) {
+        i -= 1;
+        $if (a[i] != b[i]) { $ret a[i] < b[i]; }
+    }
+    $ret false;
+}
+
+# out <- a - m modulo 2^(32 len)
+$fn:"ec_subtract"(&mut [uint64] out, &[uint64] a, &[uint64] m) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 borrow <- 0;
+    $var: uint64 d <- 0;
+    $while (i < m.len()) {
+        d <- (a[i] + 0x100000000) - m[i] - borrow;
+        out[i] <- d & 0xFFFFFFFF;
+        borrow <- 1 - (d >&s 32);
+        i += 1;
+    }
+    $ret borrow;
+}
+
+$fn:"ec_add_mod"(&mut [uint64] out, &[uint64] a, &[uint64] b, &EcModulus m) {
+    $var: uint64 n <- m.len;
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 carry <- 0;
+    $while (i < n) {
+        s <- a[i] + b[i] + carry;
+        out[i] <- s & 0xFFFFFFFF;
+        carry <- s >&s 32;
+        i += 1;
+    }
+    $if (carry != 0 || !ec_below(out[0:n], m.m[0:n])) { ec_subtract(out[0:n], out[0:n], m.m[0:n]); }
+    $ret;
+}
+
+$fn:"ec_sub_mod"(&mut [uint64] out, &[uint64] a, &[uint64] b, &EcModulus m) {
+    $var: uint64 n <- m.len;
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 carry <- 0;
+    $if (ec_subtract(out[0:n], a[0:n], b[0:n]) == 0) { $ret; }
+    $while (i < n) {
+        s <- out[i] + m.m[i] + carry;
+        out[i] <- s & 0xFFFFFFFF;
+        carry <- s >&s 32;
+        i += 1;
+    }
+    $ret;
+}
+
+# out <- a b / 2^(32 len) modulo m, for a, b below m (coarsely integrated operand scanning); out may be a or b
+$fn:"ec_mul"(&mut [uint64] out, &[uint64] a, &[uint64] b, &EcModulus m) {
+    $var: Arr[uint64:14] t;
+    $var: uint64 n <- m.len;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 carry <- 0;
+    $var: uint64 u <- 0;
+    $var: uint64 w <- 0;
+    $while (j < n + 2) { t[j] <- 0; j += 1; }
+    $while (i < n) {
+        w <- b[i];
+        carry <- 0;
+        j <- 0;
+        $while (j < n) {
+            s <- t[j] + a[j] * w + carry;
+            t[j] <- s & 0xFFFFFFFF;
+            carry <- s >&s 32;
+            j += 1;
+        }
+        s <- t[n] + carry;
+        t[n] <- s & 0xFFFFFFFF;
+        t[n + 1] <- s >&s 32;
+        u <- wrapping_mul(t[0], m.inv) & 0xFFFFFFFF;
+        s <- t[0] + u * m.m[0];
+        carry <- s >&s 32;
+        j <- 1;
+        $while (j < n) {
+            s <- t[j] + u * m.m[j] + carry;
+            t[j - 1] <- s & 0xFFFFFFFF;
+            carry <- s >&s 32;
+            j += 1;
+        }
+        s <- t[n] + carry;
+        t[n - 1] <- s & 0xFFFFFFFF;
+        t[n] <- t[n + 1] + (s >&s 32);
+        i += 1;
+    }
+    $if (t[n] != 0 || !ec_below(t[0:n], m.m[0:n])) { ec_subtract(t[0:n], t[0:n], m.m[0:n]); }
+    j <- 0;
+    $while (j < n) { out[j] <- t[j]; j += 1; }
+    $ret;
+}
+
+# the modulus from its hex form, with -1/m modulo 2^32, 2^(32 len) and 2^(64 len) modulo m
+$fn:"ec_modulus"(&mut EcModulus m, str hex) {
+    $var: uint64 n <- hex.len // 8;
+    $var: uint64 i <- 0;
+    $var: uint64 x <- 1;
+    $var: Arr[uint64:12] v;
+    m.len <- n;
+    ec_load_hex(m.m[0:n], hex);
+    # Newton iteration for the inverse of the odd low limb; each step doubles the number of correct bits
+    $while (i < 5) {
+        x <- wrapping_mul(x, wrapping_sub(2, wrapping_mul(m.m[0], x))) & 0xFFFFFFFF;
+        i += 1;
+    }
+    m.inv <- wrapping_sub(0, x) & 0xFFFFFFFF;
+    i <- 0;
+    $while (i < 12) { v[i] <- 0; i += 1; }
+    v[0] <- 1;
+    i <- 0;
+    $while (i < 64 * n) {
+        ec_add_mod(v[0:n], v[0:n], v[0:n], m);
+        i += 1;
+        $if (i == 32 * n) { ec_copy(m.one[0:n], v[0:n]); }
+    }
+    ec_copy(m.r2[0:n], v[0:n]);
+    $ret;
+}
+
+# out <- a^(m - 2) in the Montgomery domain: the inverse modulo the prime m
+$fn:"ec_invert"(&mut [uint64] out, &[uint64] a, &EcModulus m) {
+    $var: uint64 n <- m.len;
+    $var: Arr[uint64:12] e;
+    $var: Arr[uint64:12] two;
+    $var: Arr[uint64:12] acc;
+    $var: uint64 i <- 0;
+    $while (i < 12) { two[i] <- 0; i += 1; }
+    two[0] <- 2;
+    ec_subtract(e[0:n], m.m[0:n], two[0:n]);
+    ec_copy(acc[0:n], m.one[0:n]);
+    i <- 32 * n;
+    $while (i > 0) {
+        i -= 1;
+        ec_mul(acc[0:n], acc[0:n], acc[0:n], m);
+        $if (((e[i // 32] >&s (i % 32)) & 1) != 0) { ec_mul(acc[0:n], acc[0:n], a, m); }
+    }
+    ec_copy(out[0:n], acc[0:n]);
+    $ret;
+}
+
+# ---- points in Jacobian coordinates over the field, in the Montgomery domain; z = 0 is the point at infinity
+
+$fn:"ec_point_copy"(&mut EcPoint out, &EcPoint p) {
+    $var: uint64 i <- 0;
+    $while (i < 12) {
+        out.x[i] <- p.x[i];
+        out.y[i] <- p.y[i];
+        out.z[i] <- p.z[i];
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"ec_point_clear"(&mut EcPoint p) {
+    $var: uint64 i <- 0;
+    $while (i < 12) { p.x[i] <- 0; p.y[i] <- 0; p.z[i] <- 0; i += 1; }
+    $ret;
+}
+
+# p <- 2 p for a = -3
+$fn:"ec_double"(&mut EcPoint p, &EcModulus f) {
+    $var: uint64 n <- f.len;
+    $var: Arr[uint64:12] delta;
+    $var: Arr[uint64:12] gamma;
+    $var: Arr[uint64:12] beta;
+    $var: Arr[uint64:12] alpha;
+    $var: Arr[uint64:12] t;
+    $var: Arr[uint64:12] u;
+    $var: EcPoint r;
+    ec_point_clear(&mut r);
+    $if (!ec_is_zero(p.z[0:n]) && !ec_is_zero(p.y[0:n])) {
+        ec_mul(delta[0:n], p.z[0:n], p.z[0:n], f);
+        ec_mul(gamma[0:n], p.y[0:n], p.y[0:n], f);
+        ec_mul(beta[0:n], p.x[0:n], gamma[0:n], f);
+        ec_sub_mod(t[0:n], p.x[0:n], delta[0:n], f);
+        ec_add_mod(u[0:n], p.x[0:n], delta[0:n], f);
+        ec_mul(t[0:n], t[0:n], u[0:n], f);
+        ec_add_mod(alpha[0:n], t[0:n], t[0:n], f);
+        ec_add_mod(alpha[0:n], alpha[0:n], t[0:n], f);
+        # x3 = alpha^2 - 8 beta
+        ec_add_mod(beta[0:n], beta[0:n], beta[0:n], f);
+        ec_add_mod(beta[0:n], beta[0:n], beta[0:n], f);
+        ec_mul(r.x[0:n], alpha[0:n], alpha[0:n], f);
+        ec_sub_mod(r.x[0:n], r.x[0:n], beta[0:n], f);
+        ec_sub_mod(r.x[0:n], r.x[0:n], beta[0:n], f);
+        # z3 = (y + z)^2 - gamma - delta
+        ec_add_mod(t[0:n], p.y[0:n], p.z[0:n], f);
+        ec_mul(r.z[0:n], t[0:n], t[0:n], f);
+        ec_sub_mod(r.z[0:n], r.z[0:n], gamma[0:n], f);
+        ec_sub_mod(r.z[0:n], r.z[0:n], delta[0:n], f);
+        # y3 = alpha (4 beta - x3) - 8 gamma^2
+        ec_sub_mod(t[0:n], beta[0:n], r.x[0:n], f);
+        ec_mul(r.y[0:n], alpha[0:n], t[0:n], f);
+        ec_mul(u[0:n], gamma[0:n], gamma[0:n], f);
+        ec_add_mod(u[0:n], u[0:n], u[0:n], f);
+        ec_add_mod(u[0:n], u[0:n], u[0:n], f);
+        ec_add_mod(u[0:n], u[0:n], u[0:n], f);
+        ec_sub_mod(r.y[0:n], r.y[0:n], u[0:n], f);
+    }
+    ec_point_copy(p, &r);
+    $ret;
+}
+
+# p <- p + q, complete by cases (either at infinity, equal points, opposite points)
+$fn:"ec_add"(&mut EcPoint p, &EcPoint q, &EcModulus f) {
+    $var: uint64 n <- f.len;
+    $var: Arr[uint64:12] z1z1;
+    $var: Arr[uint64:12] z2z2;
+    $var: Arr[uint64:12] u1;
+    $var: Arr[uint64:12] u2;
+    $var: Arr[uint64:12] s1;
+    $var: Arr[uint64:12] s2;
+    $var: Arr[uint64:12] h;
+    $var: Arr[uint64:12] d;
+    $var: Arr[uint64:12] hh;
+    $var: Arr[uint64:12] hhh;
+    $var: Arr[uint64:12] v;
+    $var: EcPoint r;
+    $if (ec_is_zero(p.z[0:n])) { ec_point_copy(p, q); $ret; }
+    $if (ec_is_zero(q.z[0:n])) { $ret; }
+    ec_point_clear(&mut r);
+    ec_mul(z1z1[0:n], p.z[0:n], p.z[0:n], f);
+    ec_mul(z2z2[0:n], q.z[0:n], q.z[0:n], f);
+    ec_mul(u1[0:n], p.x[0:n], z2z2[0:n], f);
+    ec_mul(u2[0:n], q.x[0:n], z1z1[0:n], f);
+    ec_mul(s1[0:n], p.y[0:n], q.z[0:n], f);
+    ec_mul(s1[0:n], s1[0:n], z2z2[0:n], f);
+    ec_mul(s2[0:n], q.y[0:n], p.z[0:n], f);
+    ec_mul(s2[0:n], s2[0:n], z1z1[0:n], f);
+    ec_sub_mod(h[0:n], u2[0:n], u1[0:n], f);
+    ec_sub_mod(d[0:n], s2[0:n], s1[0:n], f);
+    $if (ec_is_zero(h[0:n])) {
+        $if (ec_is_zero(d[0:n])) { ec_double(p, f); $ret; }
+        ec_point_copy(p, &r);
+        $ret;
+    }
+    ec_mul(hh[0:n], h[0:n], h[0:n], f);
+    ec_mul(hhh[0:n], h[0:n], hh[0:n], f);
+    ec_mul(v[0:n], u1[0:n], hh[0:n], f);
+    ec_mul(r.x[0:n], d[0:n], d[0:n], f);
+    ec_sub_mod(r.x[0:n], r.x[0:n], hhh[0:n], f);
+    ec_sub_mod(r.x[0:n], r.x[0:n], v[0:n], f);
+    ec_sub_mod(r.x[0:n], r.x[0:n], v[0:n], f);
+    ec_sub_mod(v[0:n], v[0:n], r.x[0:n], f);
+    ec_mul(r.y[0:n], d[0:n], v[0:n], f);
+    ec_mul(s1[0:n], s1[0:n], hhh[0:n], f);
+    ec_sub_mod(r.y[0:n], r.y[0:n], s1[0:n], f);
+    ec_mul(r.z[0:n], p.z[0:n], q.z[0:n], f);
+    ec_mul(r.z[0:n], r.z[0:n], h[0:n], f);
+    ec_point_copy(p, &r);
+    $ret;
+}
+
+# the affine point (x, y), given as plain numbers below the field prime, in Jacobian Montgomery form
+$fn:"ec_point_set"(&mut EcPoint p, &[uint64] x, &[uint64] y, &EcModulus f) {
+    $var: uint64 n <- f.len;
+    ec_point_clear(p);
+    ec_mul(p.x[0:n], x, f.r2[0:n], f);
+    ec_mul(p.y[0:n], y, f.r2[0:n], f);
+    ec_copy(p.z[0:n], f.one[0:n]);
+    $ret;
+}
+
+# y^2 = x^3 - 3 x + b for an affine point (z = one)
+$fn:"ec_on_curve"(&EcPoint p, &EcCurve c) -> bool {
+    $var: uint64 n <- c.field.len;
+    $var: Arr[uint64:12] left;
+    $var: Arr[uint64:12] right;
+    $var: uint64 i <- 0;
+    ec_mul(left[0:n], p.y[0:n], p.y[0:n], &c.field);
+    ec_mul(right[0:n], p.x[0:n], p.x[0:n], &c.field);
+    ec_mul(right[0:n], right[0:n], p.x[0:n], &c.field);
+    $while (i < 3) { ec_sub_mod(right[0:n], right[0:n], p.x[0:n], &c.field); i += 1; }
+    ec_add_mod(right[0:n], right[0:n], c.b[0:n], &c.field);
+    i <- 0;
+    $while (i < n) { $if (left[i] != right[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"ec_curve"(&mut EcCurve c, str prime, str order, str b, str gx, str gy) {
+    $var: Arr[uint64:12] x;
+    $var: Arr[uint64:12] y;
+    $var: uint64 n <- prime.len // 8;
+    ec_modulus(&mut c.field, prime);
+    ec_modulus(&mut c.order, order);
+    ec_load_hex(x[0:n], b);
+    ec_mul(c.b[0:n], x[0:n], c.field.r2[0:n], &c.field);
+    ec_load_hex(x[0:n], gx);
+    ec_load_hex(y[0:n], gy);
+    ec_point_set(&mut c.base, x[0:n], y[0:n], &c.field);
+    $ret;
+}
+
+# ---- verification
+
+$fn:"ec_verify"(&EcCurve c, &[uint8] public_key, &[uint8] digest, &[uint8] signature) -> int64 {
+    $var: uint64 n <- c.field.len;
+    $var: uint64 size <- 4 * n;
+    $var: uint64 skip <- 0;
+    $var: uint64 used <- digest.len();
+    $var: uint64 i <- 0;
+    $var: uint64 pick <- 0;
+    $var: Arr[uint64:12] x;
+    $var: Arr[uint64:12] y;
+    $var: Arr[uint64:12] r;
+    $var: Arr[uint64:12] s;
+    $var: Arr[uint64:12] e;
+    $var: Arr[uint64:12] w;
+    $var: Arr[uint64:12] first;
+    $var: Arr[uint64:12] second;
+    $var: Arr[uint64:12] plain;
+    $var: EcPoint q;
+    $var: EcPoint both;
+    $var: EcPoint sum;
+    $if (public_key.len() == 2 * size + 1) {
+        $if (public_key[0] != 4) { $ret ERR_ECDSA_PUBLIC_KEY; }
+        skip <- 1;
+    } $else $if (public_key.len() != 2 * size) {
+        $ret ERR_ECDSA_INPUT;
+    }
+    $if (signature.len() != 2 * size || digest.len() < 20 || digest.len() > 64) { $ret ERR_ECDSA_INPUT; }
+    ec_load(x[0:n], public_key[skip:skip + size]);
+    ec_load(y[0:n], public_key[skip + size:skip + 2 * size]);
+    $if (!ec_below(x[0:n], c.field.m[0:n]) || !ec_below(y[0:n], c.field.m[0:n])) { $ret ERR_ECDSA_PUBLIC_KEY; }
+    ec_point_set(&mut q, x[0:n], y[0:n], &c.field);
+    # both curves have cofactor one: every point on the curve is in the group
+    $if (!ec_on_curve(&q, c)) { $ret ERR_ECDSA_PUBLIC_KEY; }
+    ec_load(r[0:n], signature[0:size]);
+    ec_load(s[0:n], signature[size:2 * size]);
+    $if (ec_is_zero(r[0:n]) || ec_is_zero(s[0:n]) || !ec_below(r[0:n], c.order.m[0:n]) || !ec_below(s[0:n], c.order.m[0:n])) { $ret ERR_ECDSA_SIGNATURE; }
+    $if (used > size) { used <- size; }
+    ec_load(e[0:n], digest[0:used]);
+    $if (!ec_below(e[0:n], c.order.m[0:n])) { ec_subtract(e[0:n], e[0:n], c.order.m[0:n]); }
+    # w = 1/s in the Montgomery domain, so that the product with a plain number is plain
+    ec_mul(w[0:n], s[0:n], c.order.r2[0:n], &c.order);
+    ec_invert(w[0:n], w[0:n], &c.order);
+    ec_mul(first[0:n], e[0:n], w[0:n], &c.order);
+    ec_mul(second[0:n], r[0:n], w[0:n], &c.order);
+    # first * G + second * Q, both scalars scanned together
+    ec_point_copy(&mut both, &c.base);
+    ec_add(&mut both, &q, &c.field);
+    ec_point_clear(&mut sum);
+    i <- 32 * n;
+    $while (i > 0) {
+        i -= 1;
+        ec_double(&mut sum, &c.field);
+        pick <- ((first[i // 32] >&s (i % 32)) & 1) | (((second[i // 32] >&s (i % 32)) & 1) <&s 1);
+        $if (pick == 1) { ec_add(&mut sum, &c.base, &c.field); }
+        $if (pick == 2) { ec_add(&mut sum, &q, &c.field); }
+        $if (pick == 3) { ec_add(&mut sum, &both, &c.field); }
+    }
+    $if (ec_is_zero(sum.z[0:n])) { $ret ERR_ECDSA_VERIFY; }
+    # x of the sum is X / Z^2; leave the Montgomery domain and reduce modulo the order
+    ec_invert(w[0:n], sum.z[0:n], &c.field);
+    ec_mul(w[0:n], w[0:n], w[0:n], &c.field);
+    ec_mul(w[0:n], sum.x[0:n], w[0:n], &c.field);
+    i <- 0;
+    $while (i < 12) { plain[i] <- 0; i += 1; }
+    plain[0] <- 1;
+    ec_mul(x[0:n], w[0:n], plain[0:n], &c.field);
+    $if (!ec_below(x[0:n], c.order.m[0:n])) { ec_subtract(x[0:n], x[0:n], c.order.m[0:n]); }
+    i <- 0;
+    $while (i < n) { $if (x[i] != r[i]) { $ret ERR_ECDSA_VERIFY; } i += 1; }
+    $ret 0;
+}
+
+$fn:"ecdsa_p256_verify"(&[uint8] public_key, &[uint8] digest, &[uint8] signature) -> int64 {
+    $var: EcCurve c;
+    ec_curve(&mut c, "ffffffff00000001000000000000000000000000ffffffffffffffffffffffff",
+        "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551",
+        "5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b",
+        "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
+        "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5");
+    $ret ec_verify(&c, public_key, digest, signature);
+}
+
+$fn:"ecdsa_p384_verify"(&[uint8] public_key, &[uint8] digest, &[uint8] signature) -> int64 {
+    $var: EcCurve c;
+    ec_curve(&mut c, "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff",
+        "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973",
+        "b3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef",
+        "aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7",
+        "3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f");
+    $ret ec_verify(&c, public_key, digest, signature);
+}
+
+# one DER INTEGER at der[*at], positive and minimal, copied right aligned into out; false for anything else
+$fn:"ec_der_integer"(&[uint8] der, &mut uint64 at, &mut [uint8] out) -> bool {
+    $var: uint64 p <- *at;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $if (p + 2 > der.len() || der[p] != 2) { $ret false; }
+    n <- der[p + 1] as uint64;
+    p <- p + 2;
+    $if (n == 0 || n > 127 || n > der.len() - p) { $ret false; }
+    $if (der[p] >= 128) { $ret false; }
+    $if (der[p] == 0) {
+        $if (n == 1) { $ret false; }
+        $if (der[p + 1] < 128) { $ret false; }
+        p <- p + 1;
+        n <- n - 1;
+    }
+    $if (n > out.len()) { $ret false; }
+    $while (i < out.len()) { out[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < n) { out[out.len() - n + i] <- der[p + i]; i += 1; }
+    *at <- p + n;
+    $ret true;
+}
+
+$fn:"ecdsa_signature_from_der"(&[uint8] der, &mut [uint8] raw) -> int64 {
+    $var: uint64 at <- 2;
+    $var: uint64 half <- raw.len() // 2;
+    $if (raw.len() != 64 && raw.len() != 96) { $ret ERR_ECDSA_INPUT; }
+    # the contents are at most 102 bytes, so the length is always in the short form
+    $if (der.len() < 8 || der.len() > 129 || der[0] != 48 || der[1] >= 128 || der[1] as uint64 != der.len() - 2) { $ret ERR_ECDSA_SIGNATURE; }
+    $if (!ec_der_integer(der, &mut at, raw[0:half]) || !ec_der_integer(der, &mut at, raw[half:raw.len()]) || at != der.len()) {
+        at <- 0;
+        $while (at < raw.len()) { raw[at] <- 0; at += 1; }
+        $ret ERR_ECDSA_SIGNATURE;
+    }
+    $ret 0;
+}
