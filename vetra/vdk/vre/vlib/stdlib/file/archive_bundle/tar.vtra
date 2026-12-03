@@ -1,6 +1,6 @@
 $lang: 6;
 # tar.vtra : ustar reader and writer (doc section 3).
-#   $struct:TarReader { src pos count total max_entries max_total allow_links }   max_* 0: unlimited
+#   $struct:TarReader { src pos count total max_entries max_total allow_links }   a max_* of 0 given to open selects ARC_DEFAULT_*
 #   arc_tar_open(&TarReader r, &[uint8] src, uint64 max_entries, uint64 max_total)
 #   arc_tar_next(&TarReader r, &[uint8] namebuf, &ArcEntry e) -> int64
 #         0: an entry (name in namebuf, prefix and name joined; data at e.data_off, e.size bytes); 1: end of archive (zero block or end of input at a block boundary);
@@ -27,7 +27,8 @@ $struct:TarReader {
 }
 
 $fn:"arc_tar_open"(&TarReader r, &[uint8] src, uint64 max_entries, uint64 max_total) {
-    r.src <- src; r.pos <- 0; r.count <- 0; r.total <- 0; r.max_entries <- max_entries; r.max_total <- max_total; r.allow_links <- 0;
+    r.src <- src; r.pos <- 0; r.count <- 0; r.total <- 0; r.allow_links <- 0;
+    r.max_entries <- arc_limit(max_entries, ARC_DEFAULT_ENTRIES); r.max_total <- arc_limit(max_total, ARC_DEFAULT_TOTAL);
     $ret;
 }
 
@@ -77,8 +78,8 @@ $fn:"arc_tar_next"(&TarReader r, &[uint8] namebuf, &ArcEntry e) -> int64 {
     $if ((ty == '1' || ty == '2') && r.allow_links == 0) { $ret ERR_ARCHIVE_SYMLINK_REJECTED; }
     $if (ty == '1' || ty == '2') { sz <- 0; }
     $if (ty == '5') { sz <- 0; }
-    $if (r.max_entries != 0 && r.count >= r.max_entries) { $ret ERR_ARCHIVE_ENTRY_LIMIT_EXCEEDED; }
-    $if (r.max_total != 0 && sz > r.max_total - r.total) { $ret ERR_ARCHIVE_ZIP_BOMB_EXCEEDED; }
+    $if (r.count >= r.max_entries) { $ret ERR_ARCHIVE_ENTRY_LIMIT_EXCEEDED; }
+    $if (sz > r.max_total - r.total) { $ret ERR_ARCHIVE_ZIP_BOMB_EXCEEDED; }
     $if (sz > s.len() - h - 512) { $ret ERR_ARCHIVE_TRUNCATED_ARCHIVE; }
     # name: optional ustar prefix, a slash, then the name field
     $while (nn < 100 && s[h + nn] != 0) { nn += 1; }

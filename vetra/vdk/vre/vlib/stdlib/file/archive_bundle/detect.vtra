@@ -4,7 +4,7 @@ $lang: 6;
 #   arc_detect(&[uint8] src) -> uint64      ARC_FMT_UNKNOWN 0, ZIP 1, TAR 2, GZIP 3, ZSTD 4, XZ 5, BZIP2 6, SEVENZ 7, AR 8, CPIO 9 by magic bytes (tar: ustar at offset 257)
 #   arc_format_name(uint64 f) -> str
 #   arc_name_check_windows(&[uint8] name) -> int64   0 or ERR_ARCHIVE_WINDOWS_RESERVED_NAME: device names with or without extension, trailing dot or space, a colon (stream)
-#   arc_overlap_check(&[uint64] offs, &[uint64] lens, uint64 n) -> int64   0 or ERR_ARCHIVE_OVERLAPPING_ENTRIES when two [off, off + len) ranges intersect
+#   arc_overlap_check(&[uint64] offs, &[uint64] lens, uint64 n) -> int64   0 or ERR_ARCHIVE_OVERLAPPING_ENTRIES when two [off, off + len) ranges intersect, or when n exceeds either list
 #   arc_zip_visit[T](&ZipReader z, &[uint8] namebuf, T init, fn(T, &ArcEntry) -> T f) -> ArcResult[T]   folds every entry; stops with Err on the first reader error
 
 $import: ./common;
@@ -34,11 +34,11 @@ $fn:"arc_magic_at"(&[uint8] s, uint64 at, str m) -> bool {
 
 $fn:"arc_detect"(&[uint8] s) -> uint64 {
     $if (arc_magic_at(s, 0, "PK\x03\x04") || arc_magic_at(s, 0, "PK\x05\x06")) { $ret ARC_FMT_ZIP; }
-    $if (arc_magic_at(s, 0, "\x1F\x8B")) { $ret ARC_FMT_GZIP; }
-    $if (arc_magic_at(s, 0, "\x28\xB5\x2F\xFD")) { $ret ARC_FMT_ZSTD; }
-    $if (arc_magic_at(s, 0, "\xFD7zXZ\x00")) { $ret ARC_FMT_XZ; }
+    $if (s.len() >= 2 && s[0] == 0x1F && s[1] == 0x8B) { $ret ARC_FMT_GZIP; }
+    $if (s.len() >= 4 && arc_le32(s, 0) == 0xFD2FB528) { $ret ARC_FMT_ZSTD; }
+    $if (s.len() >= 6 && s[0] == 0xFD && arc_magic_at(s, 1, "7zXZ\x00")) { $ret ARC_FMT_XZ; }
     $if (arc_magic_at(s, 0, "BZh")) { $ret ARC_FMT_BZIP2; }
-    $if (arc_magic_at(s, 0, "7z\xBC\xAF\x27\x1C")) { $ret ARC_FMT_SEVENZ; }
+    $if (s.len() >= 6 && arc_magic_at(s, 0, "7z") && arc_le32(s, 2) == 0x1C27AFBC) { $ret ARC_FMT_SEVENZ; }
     $if (arc_magic_at(s, 0, "!<arch>\n")) { $ret ARC_FMT_AR; }
     $if (arc_magic_at(s, 0, "070701") || arc_magic_at(s, 0, "070702")) { $ret ARC_FMT_CPIO; }
     $if (arc_magic_at(s, 257, "ustar")) { $ret ARC_FMT_TAR; }
@@ -103,12 +103,20 @@ $fn:"arc_name_check_windows"(&[uint8] name) -> int64 {
     $ret 0;
 }
 
+$fn:"arc_ranges_meet"(uint64 a, uint64 la, uint64 b, uint64 lb) -> bool {
+    $if (a == b) { $ret la > 0 && lb > 0; }
+    $if (a < b) { $ret b - a < la; }
+    $ret a - b < lb;
+}
+
 $fn:"arc_overlap_check"(&[uint64] offs, &[uint64] lens, uint64 n) -> int64 {
     $var: uint64 i <- 0; $var: uint64 j <- 0;
+    $if (n > offs.len() || n > lens.len()) { $ret ERR_ARCHIVE_OVERLAPPING_ENTRIES; }
     $while (i < n) {
         j <- i + 1;
         $while (j < n) {
-            $if (offs[i] < offs[j] + lens[j] && offs[j] < offs[i] + lens[i]) { $ret ERR_ARCHIVE_OVERLAPPING_ENTRIES; }
+            # no sum of an offset and a length is formed, so hostile values cannot wrap
+            $if (arc_ranges_meet(offs[i], lens[i], offs[j], lens[j])) { $ret ERR_ARCHIVE_OVERLAPPING_ENTRIES; }
             j += 1;
         }
         i += 1;
