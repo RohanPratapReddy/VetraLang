@@ -1,0 +1,113 @@
+# ============================================================================
+# the class: static fields become the data image, static methods become functions; the program entry runs the class initialiser and then main
+# ============================================================================
+$fn: jv_fields(ptr f) -> void {
+    $var: ptr cx <- jv_cx(f);
+    $var: int64 i <- 0;
+    $while (i < rd(f, JF_NFIELDS)) {
+        $var: ptr r <- rd(f, JF_FIELDS) as ptr + i * JD_REC;
+        $var: ptr name <- jv_text(f, rd(r, 8));
+        $if ((rd(r, 0) & 8) == 0) { jv_refuse(f, "an instance field is not lowered:", name); }
+        $var: int64 c <- load_u8(jv_text(f, rd(r, 16))) as int64;
+        $var: int64 t <- jv_type(c);
+        $if (t <= 0) { jv_refuse(f, "a static field of a reference type:", name); }
+        $var: int64 at <- rd(cx, Y_GSIZE);
+        $if (rd(cx, Y_GDATA) == 0) { wr(cx, Y_GDATA, perm_alloc(cx, G_CAP) as int64); }
+        wr(cx, Y_GSIZE, at + 8);
+        wr(r, 24, at);
+        $var: int64 value <- rd(r, 32);
+        $if (value != 0) {
+            $var: int64 tag <- 3;
+            $var: int64 size <- 4;
+            $if (t == T_I64) { tag <- 5; size <- 8; } $if (t == T_F32) { tag <- 4; } $if (t == T_F64) { tag <- 6; size <- 8; }
+            put_le(rd(cx, Y_GDATA) as ptr + at, jv_be(jv_entry(f, value, tag), size), size);
+            wr(cx, Y_GINIT, at + size);
+        }
+        i <- i + 1;
+    }
+}
+# javac writes a constructor even for a class that is only a namespace; the one that only calls the constructor of Object cannot be reached
+# (object creation is refused) and is left out
+$fn: jv_default_constructor(ptr f, ptr m) -> bool {
+    $var: ptr code <- rd(f, JF_DATA) as ptr + rd(m, 24);
+    $ret rd(m, 24) != 0 && rd(m, 32) == 5 && load_u8(code) == 42 && load_u8(code + 1) == 183 && load_u8(code + 4) == 177;
+}
+# declares every method as a function; vis receives one byte per function. entry_out receives the records of main and of the initialiser
+$fn: jv_declare(ptr f, ptr vis, ptr entry_out) -> void {
+    $var: ptr tl <- jv_tl(f);
+    $var: ptr cx <- jv_cx(f);
+    $var: int64 i <- 0;
+    $while (i < rd(f, JF_NMETHODS)) {
+        $var: ptr m <- rd(f, JF_METHODS) as ptr + i * JM_REC;
+        i <- i + 1;
+        $var: ptr name <- jv_text(f, rd(m, 8));
+        $var: ptr desc <- jv_text(f, rd(m, 16));
+        $if (jv_same(name, "<init>") && jv_default_constructor(f, m)) { $continue; }
+        $if ((rd(m, 0) & 8) == 0) { jv_refuse(f, "an instance method or constructor is not lowered:", name); }
+        $if ((rd(m, 0) & 256) != 0) { jv_refuse(f, "a native method is not lowered:", name); }
+        $if ((rd(m, 0) & 32) != 0) { jv_refuse(f, "a synchronized method is not lowered:", name); }
+        $if (rd(m, 24) == 0) { jv_fail(f, JE_MALFORMED, "a method without a body"); }
+        $var: ptr types <- arena_alloc(cx, MAX_PARAMS * 8);
+        $var: ptr result <- arena_alloc(cx, 8);
+        $var: int64 np <- jv_signature(f, desc, types, result);
+        $var: bool is_main <- jv_same(name, "main") && (jv_same(desc, "([Ljava/lang/String;)V") || jv_same(desc, "()V"));
+        $var: int64 k <- 0;
+        $while (k < np) { $if (rd(types, k * 8) < 0 && !is_main) { jv_refuse(f, "a method with a reference parameter is not lowered:", name); } k <- k + 1; }
+        $if (rd(result, 0) < 0) { jv_refuse(f, "a method with a reference result is not lowered:", name); }
+        $var: int64 nl <- str_len(name);
+        $var: int64 dl <- str_len(desc);
+        $var: ptr full <- perm_alloc(cx, nl + dl + 32);
+        mem_copy(full, name, nl); mem_copy(full + nl, desc, dl);
+        $var: int64 fl <- nl + dl;
+        $if (is_main) { full <- "main.lowered_body"; fl <- 17; }
+        $if (jv_same(name, "<clinit>")) { full <- "class.initialiser"; fl <- 17; wr(entry_out, 8, m as int64); }
+        $var: int64 fi <- trl_declare(tl, full, fl, 0, rd(result, 0), np);
+        k <- 0;
+        $while (k < np) { $var: int64 t <- rd(types, k * 8); $if (t < 0) { t <- T_PTR; } trl_param(tl, fi, k, t); k <- k + 1; }
+        wr(m, 56, fi);
+        store_u8(vis + fi, ((rd(m, 0) & 2) == 0) as uint8);
+        $if (is_main) {
+            $if (rd(entry_out, 0) != 0) { jv_fail(f, JE_ENTRY, "two methods could be the entry"); }
+            wr(entry_out, 0, m as int64);
+            store_u8(vis + fi, 0);
+        }
+    }
+}
+$fn: jv_entry_function(ptr f, ptr main, ptr init) -> int64 {
+    $var: ptr tl <- jv_tl(f);
+    $var: ptr cx <- jv_cx(f);
+    $var: int64 fi <- trl_declare(tl, "main", 4, 0, T_I64, 2);
+    trl_param(tl, fi, 0, T_I64);
+    trl_param(tl, fi, 1, T_PTR);
+    $var: int64 mark <- trl_body_begin(tl, fi);
+    $if (init as int64 != 0) { em_def(f, VO_CALL, T_VOID, 0, 0, rd(init, 56)); }
+    $var: int64 body <- rd(main, 56);
+    $var: int64 np <- rd(fn_rec(cx, body), 24);
+    $if (np == 1) { em_emit(f, VO_ARG, T_PTR, em_const(f, T_PTR, 0), 0, 0); }
+    em_def(f, VO_CALL, T_VOID, 0, np, body);
+    em_emit(f, VO_RET, T_I64, em_const(f, T_I64, 0), 0, 0);
+    trl_body_end(tl, fi, mark);
+    $ret fi;
+}
+# lowers the class; vis_out receives the address of one byte per function. Returns the entry function or -1.
+$fn: jv_lower(ptr tl, ptr vis_out) -> int64 {
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $var: ptr f <- arena_alloc(cx, JF_SIZE);
+    wr(f, JF_TL, tl as int64); wr(f, EM_TL, tl as int64); wr(f, EM_CX, cx as int64);
+    wr(f, JF_DATA, rd(tl, TL_SRC)); wr(f, JF_LEN, rd(tl, TL_LEN));
+    jv_class_file(f);
+    jv_fields(f);
+    $var: ptr vis <- perm_alloc(cx, TRL_MAX_FUNCTIONS + 8);
+    $var: ptr found <- arena_alloc(cx, 16);
+    jv_declare(f, vis, found);
+    $var: int64 i <- 0;
+    $while (i < rd(f, JF_NMETHODS)) {
+        $var: ptr m <- rd(f, JF_METHODS) as ptr + i * JM_REC;
+        $if (rd(m, 56) >= 0) { jv_method(f, m); }
+        i <- i + 1;
+    }
+    $var: int64 entry <- 0 - 1;
+    $if (rd(found, 0) != 0) { entry <- jv_entry_function(f, rd(found, 0) as ptr, rd(found, 8) as ptr); store_u8(vis + entry, 1); }
+    wr(vis_out, 0, vis as int64);
+    $ret entry;
+}

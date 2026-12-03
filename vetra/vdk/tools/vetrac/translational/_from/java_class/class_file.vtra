@@ -1,0 +1,203 @@
+# ============================================================================
+# the class file: bounded reading of the constant pool, fields, methods and the attributes that matter
+# ============================================================================
+$const: int64 JE_MALFORMED <- 1060;
+$const: int64 JE_VERSION <- 1061;
+$const: int64 JE_VERIFICATION <- 1062;
+$const: int64 JE_UNMAPPED <- 1070;
+$const: int64 JE_LEGACY <- 1073;
+$const: int64 JE_ENTRY <- 1077;
+$const: int64 JC_MAX_INPUT <- 4194304;
+$const: int64 JC_MAX_MEMBERS <- 4000;
+
+# front end state (the compiler context and the translation block sit where the emission helpers expect them)
+$const: int64 JF_TL <- 0;
+$const: int64 JF_DATA <- 8;
+$const: int64 JF_LEN <- 16;
+$const: int64 JF_POS <- 24;
+$const: int64 JF_NPOOL <- 32;
+$const: int64 JF_POOL <- 40;
+$const: int64 JF_THIS <- 48;
+$const: int64 JF_METHODS <- 56;
+$const: int64 JF_NMETHODS <- 64;
+$const: int64 JF_FIELDS <- 72;
+$const: int64 JF_NFIELDS <- 80;
+$const: int64 JF_CODE <- 88;
+$const: int64 JF_CODE_LEN <- 96;
+$const: int64 JF_MARKS <- 104;
+$const: int64 JF_BLOCKS <- 120;
+$const: int64 JF_QUEUE <- 136;
+$const: int64 JF_NQUEUE <- 144;
+$const: int64 JF_TYPES <- 152;
+$const: int64 JF_VALUES <- 160;
+$const: int64 JF_DEPTH <- 168;
+$const: int64 JF_LOCALS <- 176;
+$const: int64 JF_STACK_SLOTS <- 184;
+$const: int64 JF_MAX_LOCALS <- 192;
+$const: int64 JF_MAX_STACK <- 200;
+$const: int64 JF_METHOD <- 208;
+$const: int64 JF_PC <- 216;
+$const: int64 JF_SIZE <- 256;
+
+# method record: 0 access, 8 name (pool index), 16 descriptor (pool index), 24 code offset, 32 code length, 40 max stack, 48 max locals,
+# 56 function index, 64 exception table length
+$const: int64 JM_REC <- 72;
+# field record: 0 access, 8 name (pool index), 16 descriptor (pool index), 24 data offset, 32 constant value (pool index or 0)
+$const: int64 JD_REC <- 40;
+
+$fn: jv_cx(ptr f) -> ptr { $ret rd(f, EM_CX) as ptr; }
+$fn: jv_tl(ptr f) -> ptr { $ret rd(f, JF_TL) as ptr; }
+$fn: jv_fail(ptr f, int64 code, ptr msg) -> void { trl_fail(jv_tl(f), 0 - 1, code, msg); }
+$fn: jv_refuse(ptr f, ptr msg, ptr what) -> void { trl_fail_name(jv_tl(f), 0 - 1, TE_UNSUPPORTED, msg, what); }
+
+$fn: jv_need(ptr f, int64 n) -> void { $if (n < 0 || rd(f, JF_POS) + n > rd(f, JF_LEN)) { jv_fail(f, JE_MALFORMED, "the class file is cut short"); } }
+$fn: jv_be(ptr p, int64 n) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) { v <- (v <&s 8) | load_u8(p + i) as int64; i <- i + 1; }
+    $ret v;
+}
+$fn: jv_read(ptr f, int64 n) -> int64 {
+    jv_need(f, n);
+    $var: int64 v <- jv_be(rd(f, JF_DATA) as ptr + rd(f, JF_POS), n);
+    wr(f, JF_POS, rd(f, JF_POS) + n);
+    $ret v;
+}
+$fn: jv_skip(ptr f, int64 n) -> void { jv_need(f, n); wr(f, JF_POS, rd(f, JF_POS) + n); }
+
+# the bytes of pool entry i, which must have the tag
+$fn: jv_entry(ptr f, int64 i, int64 tag) -> ptr {
+    $if (i < 1 || i >= rd(f, JF_NPOOL)) { jv_fail(f, JE_MALFORMED, "a constant pool index out of range"); }
+    $var: int64 at <- rd(rd(f, JF_POOL) as ptr, i * 8);
+    $if (at == 0 || load_u8(rd(f, JF_DATA) as ptr + at) as int64 != tag) { jv_fail(f, JE_MALFORMED, "a constant pool entry of another kind than required"); }
+    $ret rd(f, JF_DATA) as ptr + at + 1;
+}
+$fn: jv_tag(ptr f, int64 i) -> int64 {
+    $if (i < 1 || i >= rd(f, JF_NPOOL) || rd(rd(f, JF_POOL) as ptr, i * 8) == 0) { jv_fail(f, JE_MALFORMED, "a constant pool index out of range"); }
+    $ret load_u8(rd(f, JF_DATA) as ptr + rd(rd(f, JF_POOL) as ptr, i * 8)) as int64;
+}
+# a text entry as a terminated copy (embedded NUL cannot occur in modified UTF-8)
+$fn: jv_text(ptr f, int64 i) -> ptr {
+    $var: ptr e <- jv_entry(f, i, 1);
+    $var: int64 n <- jv_be(e, 2);
+    $var: ptr s <- perm_alloc(jv_cx(f), n + 1);
+    mem_copy(s, e + 2, n);
+    store_u8(s + n, 0);
+    $var: int64 k <- 0;
+    $while (k < n) { $if (load_u8(s + k) == 0) { jv_fail(f, JE_MALFORMED, "a zero byte in a name"); } k <- k + 1; }
+    $ret s;
+}
+$fn: jv_class_name(ptr f, int64 i) -> ptr { $ret jv_text(f, jv_be(jv_entry(f, i, 7), 2)); }
+$fn: jv_same(ptr a, ptr b) -> bool { $ret name_is(a, str_len(a), b); }
+
+$fn: jv_pool(ptr f) -> void {
+    $var: int64 n <- jv_read(f, 2);
+    $if (n < 1) { jv_fail(f, JE_MALFORMED, "an empty constant pool"); }
+    wr(f, JF_NPOOL, n);
+    $var: ptr pool <- perm_alloc(jv_cx(f), n * 8 + 8);
+    wr(f, JF_POOL, pool as int64);
+    $var: int64 i <- 1;
+    $while (i < n) {
+        wr(pool, i * 8, rd(f, JF_POS));
+        $var: int64 tag <- jv_read(f, 1);
+        $if (tag == 1) { $var: int64 l <- jv_read(f, 2); jv_skip(f, l); }
+        $else $if (tag == 3 || tag == 4 || tag == 9 || tag == 10 || tag == 11 || tag == 12 || tag == 17 || tag == 18) { jv_skip(f, 4); }
+        $else $if (tag == 5 || tag == 6) { jv_skip(f, 8); i <- i + 1; $if (i < n) { wr(pool, i * 8, 0); } }
+        $else $if (tag == 7 || tag == 8 || tag == 16 || tag == 19 || tag == 20) { jv_skip(f, 2); }
+        $else $if (tag == 15) { jv_skip(f, 3); }
+        $else { jv_fail(f, JE_MALFORMED, "an unknown constant pool tag"); }
+        i <- i + 1;
+    }
+}
+# skips the attributes that follow; when code is not null, the Code attribute of a method is recorded there; value receives ConstantValue
+$fn: jv_attributes(ptr f, ptr method, ptr value) -> void {
+    $var: int64 n <- jv_read(f, 2);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr name <- jv_text(f, jv_read(f, 2));
+        $var: int64 len <- jv_read(f, 4);
+        jv_need(f, len);
+        $var: int64 end <- rd(f, JF_POS) + len;
+        $if (method as int64 != 0 && jv_same(name, "Code")) {
+            $if (rd(method, 24) != 0) { jv_fail(f, JE_MALFORMED, "a method with two bodies"); }
+            wr(method, 40, jv_read(f, 2));
+            wr(method, 48, jv_read(f, 2));
+            $var: int64 cl <- jv_read(f, 4);
+            $if (cl < 1 || cl > 65535) { jv_fail(f, JE_MALFORMED, "a code length out of range"); }
+            wr(method, 24, rd(f, JF_POS)); wr(method, 32, cl);
+            jv_skip(f, cl);
+            wr(method, 64, jv_read(f, 2));
+        }
+        $if (value as int64 != 0 && jv_same(name, "ConstantValue")) { wr(value, 0, jv_read(f, 2)); }
+        $if (rd(f, JF_POS) > end) { jv_fail(f, JE_MALFORMED, "an attribute longer than it states"); }
+        wr(f, JF_POS, end);
+        i <- i + 1;
+    }
+}
+$fn: jv_members(ptr f, bool methods) -> void {
+    $var: int64 n <- jv_read(f, 2);
+    $if (n > JC_MAX_MEMBERS) { jv_fail(f, JE_MALFORMED, "too many members"); }
+    $var: int64 size <- JD_REC;
+    $if (methods) { size <- JM_REC; }
+    $var: ptr list <- perm_alloc(jv_cx(f), n * size + 8);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- list + i * size;
+        wr(r, 0, jv_read(f, 2)); wr(r, 8, jv_read(f, 2)); wr(r, 16, jv_read(f, 2));
+        $if (methods) { wr(r, 24, 0); wr(r, 56, 0 - 1); jv_attributes(f, r, 0 as ptr); }
+        $else { wr(r, 32, 0); jv_attributes(f, 0 as ptr, r + 32); }
+        i <- i + 1;
+    }
+    $if (methods) { wr(f, JF_METHODS, list as int64); wr(f, JF_NMETHODS, n); } $else { wr(f, JF_FIELDS, list as int64); wr(f, JF_NFIELDS, n); }
+}
+$fn: jv_class_file(ptr f) -> void {
+    $if (jv_read(f, 4) != 3405691582) { jv_fail(f, JE_MALFORMED, "the input is not a class file"); }
+    $var: int64 minor <- jv_read(f, 2);
+    $var: int64 major <- jv_read(f, 2);
+    $if (major < 52 || major > 71 || minor == 65535) { jv_fail(f, JE_VERSION, "the class file version is outside 52 to 71, or is a preview file"); }
+    jv_pool(f);
+    $var: int64 access <- jv_read(f, 2);
+    $if ((access & 38400) != 0) { jv_refuse(f, "only a plain class is lowered, not", "an interface, annotation, enum or module"); }
+    $var: ptr this <- jv_class_name(f, jv_read(f, 2));
+    wr(f, JF_THIS, this as int64);
+    $var: int64 parent <- jv_read(f, 2);
+    $if (parent == 0 || !jv_same(jv_class_name(f, parent), "java/lang/Object")) { jv_refuse(f, "a class with a superclass is not lowered:", this); }
+    $if (jv_read(f, 2) != 0) { jv_refuse(f, "a class that implements interfaces is not lowered:", this); }
+    jv_members(f, false);
+    jv_members(f, true);
+    jv_attributes(f, 0 as ptr, 0 as ptr);
+    $if (rd(f, JF_POS) != rd(f, JF_LEN)) { jv_fail(f, JE_MALFORMED, "bytes behind the end of the class"); }
+}
+
+# the machine type of a descriptor character; -1 for a reference
+$fn: jv_type(int64 c) -> int64 {
+    $if (c == 73 || c == 66 || c == 67 || c == 83 || c == 90) { $ret T_I32; }
+    $if (c == 74) { $ret T_I64; } $if (c == 70) { $ret T_F32; } $if (c == 68) { $ret T_F64; } $if (c == 86) { $ret T_VOID; }
+    $ret 0 - 1;
+}
+$fn: jv_wide(int64 t) -> bool { $ret t == T_I64 || t == T_F64; }
+# parameter types of a method descriptor into types; returns their number, result receives the result type. A reference gives -1 as its type.
+$fn: jv_signature(ptr f, ptr d, ptr types, ptr result) -> int64 {
+    $var: int64 n <- str_len(d);
+    $if (n < 3 || load_u8(d) != 40) { jv_fail(f, JE_MALFORMED, "a method descriptor of this form"); }
+    $var: int64 i <- 1;
+    $var: int64 count <- 0;
+    $var: bool in_result <- false;
+    $while (i < n) {
+        $var: int64 c <- load_u8(d + i);
+        $if (c == 41 && !in_result) { in_result <- true; i <- i + 1; $continue; }
+        $var: int64 t <- jv_type(c);
+        $if (c == 76 || c == 91) {
+            $while (i < n && load_u8(d + i) == 91) { i <- i + 1; }
+            $if (i < n && load_u8(d + i) == 76) { $while (i < n && load_u8(d + i) != 59) { i <- i + 1; } }
+            t <- 0 - 1;
+        } $else $if (t < 0) { jv_fail(f, JE_MALFORMED, "a type in a descriptor"); }
+        i <- i + 1;
+        $if (in_result) { $if (i != n) { jv_fail(f, JE_MALFORMED, "a method descriptor of this form"); } wr(result, 0, t); $ret count; }
+        $if (count >= MAX_PARAMS || t == T_VOID) { jv_refuse(f, "a parameter list of this form:", d); }
+        wr(types, count * 8, t);
+        count <- count + 1;
+    }
+    jv_fail(f, JE_MALFORMED, "a method descriptor without a result");
+    $ret 0;
+}

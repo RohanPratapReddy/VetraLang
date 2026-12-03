@@ -1,0 +1,445 @@
+# ============================================================================
+# one method body: instruction boundaries and block leaders are found first, then every reachable block is lowered once. At the border of a
+# block the operand stack lies in one slot per depth and type, and both sides must agree on the types.
+# ============================================================================
+$const: int64 JK_START <- 1;
+$const: int64 JK_LEADER <- 2;
+# block record: 0 label, 8 stack depth at entry (-1 not yet reached), 16 types
+$const: int64 JB_REC <- 24;
+
+# the name of an opcode that is refused
+$fn: jv_opcode_name(int64 op) -> ptr {
+    $if (op == 1) { $ret "aconst_null"; }
+    $if (op == 25 || (op >= 42 && op <= 45)) { $ret "a reference load (aload)"; }
+    $if (op >= 46 && op <= 53) { $ret "an array load"; }
+    $if (op == 58 || (op >= 75 && op <= 78)) { $ret "a reference store (astore)"; }
+    $if (op >= 79 && op <= 86) { $ret "an array store"; }
+    $if (op == 114 || op == 115) { $ret "floating remainder (frem, drem)"; }
+    $if (op == 165 || op == 166 || op == 198 || op == 199) { $ret "a reference comparison"; }
+    $if (op == 168 || op == 169 || op == 201) { $ret "jsr or ret"; }
+    $if (op == 176) { $ret "areturn"; }
+    $if (op == 180 || op == 181) { $ret "an instance field access"; }
+    $if (op == 182) { $ret "invokevirtual"; } $if (op == 183) { $ret "invokespecial"; } $if (op == 185) { $ret "invokeinterface"; } $if (op == 186) { $ret "invokedynamic"; }
+    $if (op == 187) { $ret "new"; } $if (op == 188 || op == 189 || op == 197) { $ret "an array allocation"; } $if (op == 190) { $ret "arraylength"; }
+    $if (op == 191) { $ret "athrow"; } $if (op == 192) { $ret "checkcast"; } $if (op == 193) { $ret "instanceof"; } $if (op == 194 || op == 195) { $ret "a monitor instruction"; }
+    $ret "an unknown opcode";
+}
+# the length of a supported instruction at pc (switches and wide included); anything else is refused by name
+$fn: jv_length(ptr f, int64 pc) -> int64 {
+    $var: ptr code <- rd(f, JF_CODE) as ptr;
+    $var: int64 n <- rd(f, JF_CODE_LEN);
+    $var: int64 op <- load_u8(code + pc) as int64;
+    $var: int64 len <- 0;
+    $if (op == 0 || (op >= 2 && op <= 15) || (op >= 26 && op <= 41) || (op >= 59 && op <= 74) || (op >= 87 && op <= 113) || (op >= 116 && op <= 131) || (op >= 133 && op <= 152) || (op >= 172 && op <= 175) || op == 177) { len <- 1; }
+    $else $if (op == 16 || op == 18 || (op >= 21 && op <= 24) || (op >= 54 && op <= 57)) { len <- 2; }
+    $else $if (op == 17 || op == 19 || op == 20 || op == 132 || (op >= 153 && op <= 164) || op == 167 || op == 178 || op == 179 || op == 184) { len <- 3; }
+    $else $if (op == 200) { len <- 5; }
+    $else $if (op == 196) {
+        $if (pc + 1 >= n) { jv_fail(f, JE_MALFORMED, "an instruction is cut short"); }
+        $var: int64 w <- load_u8(code + pc + 1) as int64;
+        $if (w == 132) { len <- 6; } $else $if ((w >= 21 && w <= 24) || (w >= 54 && w <= 57)) { len <- 4; }
+        $else { jv_refuse(f, "a wide instruction is not lowered:", jv_opcode_name(w)); }
+    }
+    $else $if (op == 170 || op == 171) {
+        $var: int64 base <- (pc + 4) & (0 - 4);
+        $if (base + 12 > n) { jv_fail(f, JE_MALFORMED, "a switch is cut short"); }
+        $if (op == 170) {
+            $var: int64 low <- jv_signed(code + base + 4, 4);
+            $var: int64 high <- jv_signed(code + base + 8, 4);
+            $if (high < low || high - low >= 16384) { jv_fail(f, JE_MALFORMED, "a table switch range"); }
+            len <- base + 12 + (high - low + 1) * 4 - pc;
+        } $else {
+            $var: int64 pairs <- jv_signed(code + base + 4, 4);
+            $if (pairs < 0 || pairs > 16384) { jv_fail(f, JE_MALFORMED, "a lookup switch size"); }
+            len <- base + 8 + pairs * 8 - pc;
+        }
+    }
+    $else { jv_refuse(f, "an instruction is not lowered:", jv_opcode_name(op)); }
+    $if (pc + len > n) { jv_fail(f, JE_MALFORMED, "an instruction is cut short"); }
+    $ret len;
+}
+$fn: jv_signed(ptr p, int64 n) -> int64 { $var: int64 shift <- 64 - n * 8; $ret (jv_be(p, n) <&s shift) >&s shift; }
+$fn: jv_mark(ptr f, int64 pc, int64 bit) -> void {
+    $if (pc < 0 || pc >= rd(f, JF_CODE_LEN)) { jv_fail(f, JE_VERIFICATION, "a jump out of the code"); }
+    $var: ptr m <- rd(f, JF_MARKS) as ptr + pc;
+    store_u8(m, (load_u8(m) as int64 | bit) as uint8);
+}
+# the local slot of index and type, made on first use
+$fn: jv_local(ptr f, int64 index, int64 t) -> int64 {
+    $if (index >= rd(f, JF_MAX_LOCALS) || (jv_wide(t) && index + 1 >= rd(f, JF_MAX_LOCALS))) { jv_fail(f, JE_VERIFICATION, "a local variable index out of range"); }
+    $var: ptr cell <- rd(f, JF_LOCALS) as ptr + (index * 16 + t) * 8;
+    $if (rd(cell, 0) == 0) { wr(cell, 0, em_slot(f, t) + 1); }
+    $ret rd(cell, 0) - 1;
+}
+# the type an instruction that names a local works on, -1 when it names none; index receives the local
+$fn: jv_local_use(ptr f, int64 pc, ptr index) -> int64 {
+    $var: ptr code <- rd(f, JF_CODE) as ptr + pc;
+    $var: int64 op <- load_u8(code) as int64;
+    $var: int64 n <- 1;
+    $if (op == 196) { op <- load_u8(code + 1) as int64; n <- 2; code <- code + 1; }
+    $if ((op >= 21 && op <= 24) || (op >= 54 && op <= 57)) {
+        wr(index, 0, jv_be(code + 1, n));
+        $var: int64 k <- op - 21;
+        $if (op >= 54) { k <- op - 54; }
+        $ret jv_kind(k);
+    }
+    $if (op >= 26 && op <= 41) { wr(index, 0, (op - 26) % 4); $ret jv_kind((op - 26) / 4); }
+    $if (op >= 59 && op <= 74) { wr(index, 0, (op - 59) % 4); $ret jv_kind((op - 59) / 4); }
+    $if (op == 132) { wr(index, 0, jv_be(code + 1, n)); $ret T_I32; }
+    $ret 0 - 1;
+}
+# the types in the order the opcodes are laid out: int, long, float, double
+$fn: jv_kind(int64 k) -> int64 { $if (k == 0) { $ret T_I32; } $if (k == 1) { $ret T_I64; } $if (k == 2) { $ret T_F32; } $ret T_F64; }
+
+$fn: jv_scan(ptr f) -> void {
+    $var: ptr code <- rd(f, JF_CODE) as ptr;
+    $var: int64 n <- rd(f, JF_CODE_LEN);
+    $var: int64 pc <- 0;
+    $while (pc < n) {
+        jv_mark(f, pc, JK_START);
+        $var: int64 op <- load_u8(code + pc) as int64;
+        $var: int64 len <- jv_length(f, pc);
+        $if ((op >= 153 && op <= 164) || op == 167) { jv_mark(f, pc + jv_signed(code + pc + 1, 2), JK_LEADER); }
+        $if (op == 200) { jv_mark(f, pc + jv_signed(code + pc + 1, 4), JK_LEADER); }
+        $if (op >= 153 && op <= 164) { jv_mark(f, pc + len, JK_LEADER); }
+        $if (op == 170 || op == 171) {
+            $var: int64 base <- (pc + 4) & (0 - 4);
+            jv_mark(f, pc + jv_signed(code + base, 4), JK_LEADER);
+            $var: int64 count <- 0;
+            $var: int64 at <- base + 12;
+            $var: int64 step <- 4;
+            $if (op == 170) { count <- jv_signed(code + base + 8, 4) - jv_signed(code + base + 4, 4) + 1; }
+            $else { count <- jv_signed(code + base + 4, 4); at <- base + 12; step <- 8; }
+            $var: int64 i <- 0;
+            $while (i < count) { jv_mark(f, pc + jv_signed(code + at + i * step, 4), JK_LEADER); i <- i + 1; }
+        }
+        pc <- pc + len;
+    }
+    # every leader is the start of an instruction
+    pc <- 0;
+    $while (pc < n) {
+        $if (load_u8(rd(f, JF_MARKS) as ptr + pc) as int64 == JK_LEADER) { jv_fail(f, JE_VERIFICATION, "a jump into the middle of an instruction"); }
+        pc <- pc + 1;
+    }
+}
+$fn: jv_block(ptr f, int64 pc) -> ptr {
+    $var: ptr cell <- rd(f, JF_BLOCKS) as ptr + pc * 8;
+    $if (rd(cell, 0) == 0) {
+        $var: ptr b <- arena_alloc(jv_cx(f), JB_REC);
+        wr(b, 0, em_label(f)); wr(b, 8, 0 - 1);
+        wr(cell, 0, b as int64);
+    }
+    $ret rd(cell, 0) as ptr;
+}
+$fn: jv_stack_slot(ptr f, int64 depth, int64 t) -> int64 {
+    $var: ptr cell <- rd(f, JF_STACK_SLOTS) as ptr + (depth * 16 + t) * 8;
+    $if (rd(cell, 0) == 0) { wr(cell, 0, em_slot(f, t) + 1); }
+    $ret rd(cell, 0) - 1;
+}
+# the stack is written to its slots, once before the jumps that leave a block
+$fn: jv_spill(ptr f) -> void {
+    $var: int64 i <- 0;
+    $while (i < rd(f, JF_DEPTH)) {
+        $var: int64 t <- rd(rd(f, JF_TYPES) as ptr, i * 8);
+        em_store_slot(f, t, jv_stack_slot(f, i, t), rd(rd(f, JF_VALUES) as ptr, i * 8));
+        i <- i + 1;
+    }
+}
+# records the stack that reaches the block at pc, queues it on first reach, and returns its label
+$fn: jv_edge(ptr f, int64 pc) -> int64 {
+    $if (pc < 0 || pc >= rd(f, JF_CODE_LEN)) { jv_fail(f, JE_VERIFICATION, "control leaves the code"); }
+    $var: ptr b <- jv_block(f, pc);
+    $var: int64 d <- rd(f, JF_DEPTH);
+    $var: ptr types <- rd(f, JF_TYPES) as ptr;
+    $if (rd(b, 8) < 0) {
+        $var: ptr keep <- arena_alloc(jv_cx(f), d * 8 + 8);
+        $var: int64 i <- 0;
+        $while (i < d) { wr(keep, i * 8, rd(types, i * 8)); i <- i + 1; }
+        wr(b, 8, d); wr(b, 16, keep as int64);
+        wr(rd(f, JF_QUEUE) as ptr, rd(f, JF_NQUEUE) * 8, pc);
+        wr(f, JF_NQUEUE, rd(f, JF_NQUEUE) + 1);
+    } $else {
+        $if (rd(b, 8) != d) { jv_fail(f, JE_VERIFICATION, "stacks of different depths meet"); }
+        $var: int64 i <- 0;
+        $while (i < d) { $if (rd(rd(b, 16) as ptr, i * 8) != rd(types, i * 8)) { jv_fail(f, JE_VERIFICATION, "stacks of different types meet"); } i <- i + 1; }
+    }
+    $ret rd(b, 0);
+}
+$fn: jv_constant(ptr f, int64 index, bool wide) -> void {
+    $var: int64 tag <- jv_tag(f, index);
+    $if (!wide && tag == 3) { jv_push(f, T_I32, em_const(f, T_I32, jv_signed(jv_entry(f, index, 3), 4))); $ret; }
+    $if (!wide && tag == 4) { jv_push(f, T_F32, em_const(f, T_F32, jv_be(jv_entry(f, index, 4), 4))); $ret; }
+    $if (wide && tag == 5) { jv_push(f, T_I64, em_const(f, T_I64, jv_be(jv_entry(f, index, 5), 8))); $ret; }
+    $if (wide && tag == 6) { jv_push(f, T_F64, em_const(f, T_F64, jv_be(jv_entry(f, index, 6), 8))); $ret; }
+    $if (tag == 8) { jv_refuse(f, "a constant is not lowered:", "String"); }
+    $if (tag == 7) { jv_refuse(f, "a constant is not lowered:", "Class"); }
+    jv_refuse(f, "a constant of this kind is not lowered:", "ldc");
+}
+# class, name and descriptor of a field or method reference
+$fn: jv_member_ref(ptr f, int64 index, int64 tag, ptr out) -> void {
+    $var: ptr e <- jv_entry(f, index, tag);
+    $var: ptr pair <- jv_entry(f, jv_be(e + 2, 2), 12);
+    wr(out, 0, jv_class_name(f, jv_be(e, 2)) as int64);
+    wr(out, 8, jv_text(f, jv_be(pair, 2)) as int64);
+    wr(out, 16, jv_text(f, jv_be(pair + 2, 2)) as int64);
+}
+$fn: jv_static_access(ptr f, int64 index, bool store) -> void {
+    $var: ptr out <- arena_alloc(jv_cx(f), 24);
+    jv_member_ref(f, index, 9, out);
+    $if (!jv_same(rd(out, 0) as ptr, rd(f, JF_THIS) as ptr)) { jv_fail_unmapped(f, "a field of another class", rd(out, 0) as ptr); }
+    $var: ptr r <- jv_find(f, rd(f, JF_FIELDS) as ptr, rd(f, JF_NFIELDS), JD_REC, rd(out, 8) as ptr, rd(out, 16) as ptr);
+    $if (r as int64 == 0 || (rd(r, 0) & 8) == 0) { jv_fail(f, JE_VERIFICATION, "a static field that the class does not declare"); }
+    $var: int64 c <- load_u8(rd(out, 16) as ptr) as int64;
+    $var: int64 t <- jv_type(c);
+    $if (t <= 0) { jv_refuse(f, "a static field of a reference type:", rd(out, 8) as ptr); }
+    $var: int64 a <- em_def(f, VO_GADDR, T_PTR, 0, 0, rd(r, 24));
+    $if (!store) { jv_push(f, t, em_def(f, VO_LOAD, t, a, 0, 0)); $ret; }
+    $var: int64 v <- jv_pop(f, t);
+    # the narrow integer fields keep only their own width
+    $if (c == 66) { v <- em_cast(f, T_I32, T_I8, em_cast(f, T_I8, T_I32, v)); }
+    $if (c == 67) { v <- em_cast(f, T_I32, T_U16, em_cast(f, T_U16, T_I32, v)); }
+    $if (c == 83) { v <- em_cast(f, T_I32, T_I16, em_cast(f, T_I16, T_I32, v)); }
+    $if (c == 90) { v <- em_def(f, VO_AND, T_I32, v, em_const(f, T_I32, 1), 0); }
+    em_emit(f, VO_STORE, t, a, v, 0);
+}
+$fn: jv_fail_unmapped(ptr f, ptr msg, ptr what) -> void { trl_fail_name(jv_tl(f), 0 - 1, JE_UNMAPPED, msg, what); }
+# the member record of name and descriptor, or null
+$fn: jv_find(ptr f, ptr list, int64 n, int64 size, ptr name, ptr desc) -> ptr {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- list + i * size;
+        $if (jv_same(jv_text(f, rd(r, 8)), name) && jv_same(jv_text(f, rd(r, 16)), desc)) { $ret r; }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+$fn: jv_invoke(ptr f, int64 index) -> void {
+    $var: ptr cx <- jv_cx(f);
+    $var: ptr out <- arena_alloc(cx, 24);
+    jv_member_ref(f, index, 10, out);
+    $var: ptr owner <- rd(out, 0) as ptr;
+    $var: ptr name <- rd(out, 8) as ptr;
+    $var: ptr desc <- rd(out, 16) as ptr;
+    $if (jv_same(owner, "java/lang/System") && jv_same(name, "exit") && jv_same(desc, "(I)V")) {
+        jv_exit(f, em_cast(f, T_I64, T_I32, jv_pop(f, T_I32)));
+        em_place(f, em_label(f));
+        $ret;
+    }
+    $if (!jv_same(owner, rd(f, JF_THIS) as ptr)) { jv_fail_unmapped(f, "a method of another class", owner); }
+    $var: ptr r <- jv_find(f, rd(f, JF_METHODS) as ptr, rd(f, JF_NMETHODS), JM_REC, name, desc);
+    $if (r as int64 == 0 || (rd(r, 0) & 8) == 0 || rd(r, 56) < 0) { jv_fail(f, JE_VERIFICATION, "a static method that the class does not define"); }
+    $var: ptr types <- arena_alloc(cx, MAX_PARAMS * 8);
+    $var: ptr result <- arena_alloc(cx, 8);
+    $var: int64 np <- jv_signature(f, desc, types, result);
+    $var: ptr vals <- arena_alloc(cx, MAX_PARAMS * 8);
+    $var: int64 i <- np;
+    $while (i > 0) {
+        i <- i - 1;
+        $if (rd(types, i * 8) < 0) { jv_refuse(f, "a call that passes a reference:", name); }
+        wr(vals, i * 8, jv_pop(f, rd(types, i * 8)));
+    }
+    i <- 0;
+    $while (i < np) { em_emit(f, VO_ARG, rd(types, i * 8), rd(vals, i * 8), 0, i); i <- i + 1; }
+    $var: int64 rt <- rd(result, 0);
+    $if (rt < 0) { jv_refuse(f, "a call with a reference result:", name); }
+    $var: int64 v <- em_def(f, VO_CALL, rt, 0, np, rd(r, 56));
+    $if (rt != T_VOID) { jv_push(f, rt, v); }
+}
+$fn: jv_branch_if(ptr f, int64 cond, int64 target, int64 next) -> void {
+    $var: int64 yes <- jv_edge(f, target);
+    $var: int64 no <- jv_edge(f, next);
+    em_branch(f, VO_BRNZ, cond, yes);
+    em_jump(f, no);
+}
+$fn: jv_condition(int64 k) -> int64 { $if (k == 0) { $ret VO_EQ; } $if (k == 1) { $ret VO_NE; } $if (k == 2) { $ret VO_LT; } $if (k == 3) { $ret VO_GE; } $if (k == 4) { $ret VO_GT; } $ret VO_LE; }
+$fn: jv_switch(ptr f, int64 pc, int64 op) -> void {
+    $var: ptr code <- rd(f, JF_CODE) as ptr;
+    $var: int64 base <- (pc + 4) & (0 - 4);
+    $var: int64 v <- jv_pop(f, T_I32);
+    jv_spill(f);
+    $var: int64 count <- 0;
+    $var: int64 low <- 0;
+    $if (op == 170) { low <- jv_signed(code + base + 4, 4); count <- jv_signed(code + base + 8, 4) - low + 1; }
+    $else { count <- jv_signed(code + base + 4, 4); }
+    $var: int64 i <- 0;
+    $while (i < count) {
+        $var: int64 key <- low + i;
+        $var: int64 at <- base + 12 + i * 4;
+        $if (op == 171) { key <- jv_signed(code + base + 8 + i * 8, 4); at <- base + 12 + i * 8; }
+        $var: int64 hit <- jv_edge(f, pc + jv_signed(code + at, 4));
+        $var: int64 miss <- em_label(f);
+        em_branch(f, VO_BRNZ, em_cmp(f, VO_EQ, T_I32, v, em_const(f, T_I32, key)), hit);
+        em_jump(f, miss);
+        em_place(f, miss);
+        i <- i + 1;
+    }
+    em_jump(f, jv_edge(f, pc + jv_signed(code + base, 4)));
+}
+$fn: jv_return(ptr f, int64 t) -> void {
+    $if (rd(fn_rec(jv_cx(f), rd(rd(f, JF_METHOD) as ptr, 56)), 16) != t) { jv_fail(f, JE_VERIFICATION, "a return of another type than the method's"); }
+    $if (t == T_VOID) { em_emit(f, VO_RET, T_VOID, 0, 0, 0); $ret; }
+    em_emit(f, VO_RET, t, jv_pop(f, t), 0, 0);
+}
+# lowers the instruction at pc; returns true when control does not fall through
+$fn: jv_instruction(ptr f, int64 pc, int64 len) -> bool {
+    $var: ptr code <- rd(f, JF_CODE) as ptr + pc;
+    $var: int64 op <- load_u8(code) as int64;
+    $var: ptr index <- arena_alloc(jv_cx(f), 8);
+    $var: int64 lt <- jv_local_use(f, pc, index);
+    $if (lt >= 0) {
+        $var: int64 s <- jv_local(f, rd(index, 0), lt);
+        $var: int64 base <- op;
+        $var: int64 amount <- 0;
+        $if (op == 196) { base <- load_u8(code + 1) as int64; $if (base == 132) { amount <- jv_signed(code + 4, 2); } }
+        $else $if (op == 132) { amount <- jv_signed(code + 2, 1); }
+        $if (base == 132) { em_store_slot(f, T_I32, s, em_def(f, VO_ADD, T_I32, em_load_slot(f, T_I32, s), em_const(f, T_I32, amount), 0)); }
+        $else $if (base <= 41) { jv_push(f, lt, em_load_slot(f, lt, s)); }
+        $else { em_store_slot(f, lt, s, jv_pop(f, lt)); }
+        $ret false;
+    }
+    $if (op == 0) { $ret false; }
+    $if (op >= 2 && op <= 8) { jv_push(f, T_I32, em_const(f, T_I32, op - 3)); $ret false; }
+    $if (op == 9 || op == 10) { jv_push(f, T_I64, em_const(f, T_I64, op - 9)); $ret false; }
+    $if (op >= 11 && op <= 13) { $var: int64 bits <- 0; $if (op == 12) { bits <- 0x3F800000; } $if (op == 13) { bits <- 0x40000000; } jv_push(f, T_F32, em_const(f, T_F32, bits)); $ret false; }
+    $if (op == 14 || op == 15) { $var: int64 bits <- 0; $if (op == 15) { bits <- 0x3FF0000000000000; } jv_push(f, T_F64, em_const(f, T_F64, bits)); $ret false; }
+    $if (op == 16) { jv_push(f, T_I32, em_const(f, T_I32, jv_signed(code + 1, 1))); $ret false; }
+    $if (op == 17) { jv_push(f, T_I32, em_const(f, T_I32, jv_signed(code + 1, 2))); $ret false; }
+    $if (op == 18) { jv_constant(f, jv_be(code + 1, 1), false); $ret false; }
+    $if (op == 19) { jv_constant(f, jv_be(code + 1, 2), false); $ret false; }
+    $if (op == 20) { jv_constant(f, jv_be(code + 1, 2), true); $ret false; }
+    $if (op == 87 || op == 88) { $var: ptr a <- arena_alloc(jv_cx(f), 32); $var: ptr b <- arena_alloc(jv_cx(f), 32); jv_group(f, op - 86, a, b); $ret false; }
+    $if (op >= 89 && op <= 91) { jv_duplicate(f, 1, op - 89); $ret false; }
+    $if (op >= 92 && op <= 94) { jv_duplicate(f, 2, op - 92); $ret false; }
+    $if (op == 95) { jv_swap(f); $ret false; }
+    $if (op >= 96 && op <= 99) { jv_binary(f, VO_ADD, jv_kind(op - 96)); $ret false; }
+    $if (op >= 100 && op <= 103) { jv_binary(f, VO_SUB, jv_kind(op - 100)); $ret false; }
+    $if (op >= 104 && op <= 107) { jv_binary(f, VO_MUL, jv_kind(op - 104)); $ret false; }
+    $if (op == 108 || op == 109) { jv_divide(f, jv_kind(op - 108), false); $ret false; }
+    $if (op == 110 || op == 111) { jv_binary(f, VO_DIV, jv_kind(op - 108)); $ret false; }
+    $if (op == 112 || op == 113) { jv_divide(f, jv_kind(op - 112), true); $ret false; }
+    $if (op == 116 || op == 117) { $var: int64 t <- jv_kind(op - 116); $var: int64 v <- jv_pop(f, t); jv_push(f, t, em_def(f, VO_SUB, t, em_const(f, t, 0), v, 0)); $ret false; }
+    $if (op == 118 || op == 119) { $var: int64 t <- jv_kind(op - 116); jv_push(f, t, em_def(f, VO_NEG, t, jv_pop(f, t), 0, 0)); $ret false; }
+    $if (op == 120 || op == 121) { jv_shift(f, VO_SHL, jv_kind(op - 120), false); $ret false; }
+    $if (op == 122 || op == 123) { jv_shift(f, VO_SHR, jv_kind(op - 122), false); $ret false; }
+    $if (op == 124 || op == 125) { jv_shift(f, VO_SHR, jv_kind(op - 124), true); $ret false; }
+    $if (op == 126 || op == 127) { jv_binary(f, VO_AND, jv_kind(op - 126)); $ret false; }
+    $if (op == 128 || op == 129) { jv_binary(f, VO_OR, jv_kind(op - 128)); $ret false; }
+    $if (op == 130 || op == 131) { jv_binary(f, VO_XOR, jv_kind(op - 130)); $ret false; }
+    $if (op >= 133 && op <= 144) {
+        # from: int, long, float, double in groups of three; to: the other three in the same order
+        $var: int64 from <- (op - 133) / 3;
+        $var: int64 to <- (op - 133) % 3;
+        $if (to >= from) { to <- to + 1; }
+        jv_convert(f, jv_kind(from), jv_kind(to));
+        $ret false;
+    }
+    $if (op == 145) { jv_narrow(f, T_I8); $ret false; }
+    $if (op == 146) { jv_narrow(f, T_U16); $ret false; }
+    $if (op == 147) { jv_narrow(f, T_I16); $ret false; }
+    $if (op == 148) { jv_compare3(f, T_I64, 0); $ret false; }
+    $if (op == 149) { jv_compare3(f, T_F32, 0 - 1); $ret false; }
+    $if (op == 150) { jv_compare3(f, T_F32, 1); $ret false; }
+    $if (op == 151) { jv_compare3(f, T_F64, 0 - 1); $ret false; }
+    $if (op == 152) { jv_compare3(f, T_F64, 1); $ret false; }
+    $if (op >= 153 && op <= 158) {
+        $var: int64 v <- jv_pop(f, T_I32);
+        jv_spill(f);
+        jv_branch_if(f, em_cmp(f, jv_condition(op - 153), T_I32, v, em_const(f, T_I32, 0)), pc + jv_signed(code + 1, 2), pc + len);
+        $ret true;
+    }
+    $if (op >= 159 && op <= 164) {
+        $var: int64 b <- jv_pop(f, T_I32);
+        $var: int64 a <- jv_pop(f, T_I32);
+        jv_spill(f);
+        jv_branch_if(f, em_cmp(f, jv_condition(op - 159), T_I32, a, b), pc + jv_signed(code + 1, 2), pc + len);
+        $ret true;
+    }
+    $if (op == 167 || op == 200) {
+        jv_spill(f);
+        em_jump(f, jv_edge(f, pc + jv_signed(code + 1, len - 1)));
+        $ret true;
+    }
+    $if (op == 170 || op == 171) { jv_switch(f, pc, op); $ret true; }
+    $if (op >= 172 && op <= 175) { jv_return(f, jv_kind(op - 172)); $ret true; }
+    $if (op == 177) { jv_return(f, T_VOID); $ret true; }
+    $if (op == 178) { jv_static_access(f, jv_be(code + 1, 2), false); $ret false; }
+    $if (op == 179) { jv_static_access(f, jv_be(code + 1, 2), true); $ret false; }
+    $if (op == 184) { jv_invoke(f, jv_be(code + 1, 2)); $ret false; }
+    jv_refuse(f, "an instruction is not lowered:", jv_opcode_name(op));
+    $ret true;
+}
+# allocates the locals that the code names and clears those that are not parameters
+$fn: jv_clear_locals(ptr f, int64 params) -> void {
+    $var: ptr index <- arena_alloc(jv_cx(f), 8);
+    $var: int64 pc <- 0;
+    $while (pc < rd(f, JF_CODE_LEN)) {
+        $var: int64 t <- jv_local_use(f, pc, index);
+        $if (t >= 0) {
+            $var: ptr cell <- rd(f, JF_LOCALS) as ptr + (rd(index, 0) * 16 + t) * 8;
+            $if (rd(index, 0) < rd(f, JF_MAX_LOCALS) && rd(cell, 0) == 0) { $var: int64 s <- jv_local(f, rd(index, 0), t); em_store_slot(f, t, s, em_const(f, t, 0)); }
+        }
+        pc <- pc + jv_length(f, pc);
+    }
+}
+$fn: jv_method(ptr f, ptr m) -> void {
+    $var: ptr tl <- jv_tl(f);
+    $var: ptr cx <- jv_cx(f);
+    $var: int64 n <- rd(m, 32);
+    wr(f, JF_METHOD, m as int64);
+    wr(f, JF_CODE, rd(f, JF_DATA) + rd(m, 24)); wr(f, JF_CODE_LEN, n);
+    wr(f, JF_MAX_STACK, rd(m, 40)); wr(f, JF_MAX_LOCALS, rd(m, 48));
+    $if (rd(m, 40) > JV_MAX_STACK || rd(m, 48) > 4096) { jv_refuse(f, "a method with a stack or local area above the limit:", jv_text(f, rd(m, 8))); }
+    $if (rd(m, 64) != 0) { jv_refuse(f, "exception handlers are not lowered, in", jv_text(f, rd(m, 8))); }
+    wr(f, JF_MARKS, arena_alloc(cx, n + 8) as int64);
+    wr(f, JF_BLOCKS, arena_alloc(cx, n * 8 + 8) as int64);
+    wr(f, JF_QUEUE, arena_alloc(cx, n * 8 + 8) as int64); wr(f, JF_NQUEUE, 0);
+    wr(f, JF_TYPES, arena_alloc(cx, rd(m, 40) * 8 + 8) as int64);
+    wr(f, JF_VALUES, arena_alloc(cx, rd(m, 40) * 8 + 8) as int64);
+    wr(f, JF_STACK_SLOTS, arena_alloc(cx, rd(m, 40) * 128 + 128) as int64);
+    wr(f, JF_LOCALS, arena_alloc(cx, rd(m, 48) * 128 + 128) as int64);
+    wr(f, JF_DEPTH, 0);
+    jv_scan(f);
+    $var: int64 fi <- rd(m, 56);
+    $var: int64 mark <- trl_body_begin(tl, fi);
+    # the parameters are the first slots; their local numbers count 64 bit values twice
+    $var: ptr types <- arena_alloc(cx, MAX_PARAMS * 8);
+    $var: ptr result <- arena_alloc(cx, 8);
+    $var: int64 np <- jv_signature(f, jv_text(f, rd(m, 16)), types, result);
+    $var: int64 local <- 0;
+    $var: int64 i <- 0;
+    $while (i < np) {
+        $var: int64 t <- rd(types, i * 8);
+        $if (t >= 0) {
+            $if (local >= rd(m, 48)) { jv_fail(f, JE_VERIFICATION, "parameters beyond the local area"); }
+            wr(rd(f, JF_LOCALS) as ptr, (local * 16 + t) * 8, i + 1);
+            $if (jv_wide(t)) { local <- local + 1; }
+        }
+        local <- local + 1;
+        i <- i + 1;
+    }
+    jv_clear_locals(f, np);
+    em_jump(f, jv_edge(f, 0));
+    $var: int64 next <- 0;
+    $while (next < rd(f, JF_NQUEUE)) {
+        $var: int64 pc <- rd(rd(f, JF_QUEUE) as ptr, next * 8);
+        next <- next + 1;
+        $var: ptr b <- jv_block(f, pc);
+        em_place(f, rd(b, 0));
+        wr(f, JF_DEPTH, 0);
+        i <- 0;
+        $while (i < rd(b, 8)) {
+            $var: int64 t <- rd(rd(b, 16) as ptr, i * 8);
+            jv_push(f, t, em_load_slot(f, t, jv_stack_slot(f, i, t)));
+            i <- i + 1;
+        }
+        $loop {
+            $var: int64 len <- jv_length(f, pc);
+            wr(f, JF_PC, pc);
+            $if (jv_instruction(f, pc, len)) { $break; }
+            pc <- pc + len;
+            $if (pc >= n) { jv_fail(f, JE_VERIFICATION, "control falls off the end of the code"); }
+            $if ((load_u8(rd(f, JF_MARKS) as ptr + pc) as int64 & JK_LEADER) != 0) { jv_spill(f); em_jump(f, jv_edge(f, pc)); $break; }
+        }
+    }
+    trl_body_end(tl, fi, mark);
+}

@@ -1,0 +1,149 @@
+# ============================================================================
+# the operand stack and the arithmetic of the Java virtual machine
+# ============================================================================
+$const: int64 JV_MAX_STACK <- 1024;
+
+$fn: jv_push(ptr f, int64 t, int64 v) -> void {
+    $var: int64 d <- rd(f, JF_DEPTH);
+    $if (d >= rd(f, JF_MAX_STACK)) { jv_fail(f, JE_VERIFICATION, "the operand stack overflows"); }
+    wr(rd(f, JF_TYPES) as ptr, d * 8, t); wr(rd(f, JF_VALUES) as ptr, d * 8, v);
+    wr(f, JF_DEPTH, d + 1);
+}
+$fn: jv_top_type(ptr f) -> int64 {
+    $if (rd(f, JF_DEPTH) < 1) { jv_fail(f, JE_VERIFICATION, "the operand stack underflows"); }
+    $ret rd(rd(f, JF_TYPES) as ptr, (rd(f, JF_DEPTH) - 1) * 8);
+}
+# takes the top value, which must have type t
+$fn: jv_pop(ptr f, int64 t) -> int64 {
+    $if (jv_top_type(f) != t) { jv_fail(f, JE_VERIFICATION, "an operand of another type"); }
+    wr(f, JF_DEPTH, rd(f, JF_DEPTH) - 1);
+    $ret rd(rd(f, JF_VALUES) as ptr, rd(f, JF_DEPTH) * 8);
+}
+# the stack forms pop, pop2, dup, dup_x1, dup_x2, dup2, dup2_x1, dup2_x2 and swap: values of 64 bits count as two words
+$fn: jv_group(ptr f, int64 words, ptr types, ptr values) -> int64 {
+    $var: int64 got <- 0;
+    $var: int64 n <- 0;
+    $while (got < words) {
+        $var: int64 t <- jv_top_type(f);
+        got <- got + 1;
+        $if (jv_wide(t)) { got <- got + 1; }
+        wr(types, n * 8, t); wr(values, n * 8, jv_pop(f, t));
+        n <- n + 1;
+    }
+    $if (got != words) { jv_fail(f, JE_VERIFICATION, "a stack operation that splits a 64 bit value"); }
+    $ret n;
+}
+$fn: jv_put_group(ptr f, int64 n, ptr types, ptr values) -> void {
+    $var: int64 i <- n;
+    $while (i > 0) { i <- i - 1; jv_push(f, rd(types, i * 8), rd(values, i * 8)); }
+}
+# dup forms: copy the top `copy` words below the `skip` words under them
+$fn: jv_duplicate(ptr f, int64 copy, int64 skip) -> void {
+    $var: ptr cx <- jv_cx(f);
+    $var: ptr at <- arena_alloc(cx, 32); $var: ptr av <- arena_alloc(cx, 32);
+    $var: ptr bt <- arena_alloc(cx, 32); $var: ptr bv <- arena_alloc(cx, 32);
+    $var: int64 na <- jv_group(f, copy, at, av);
+    $var: int64 nb <- 0;
+    $if (skip > 0) { nb <- jv_group(f, skip, bt, bv); }
+    jv_put_group(f, na, at, av);
+    jv_put_group(f, nb, bt, bv);
+    jv_put_group(f, na, at, av);
+}
+$fn: jv_swap(ptr f) -> void {
+    $var: int64 a <- jv_top_type(f);
+    $if (jv_wide(a)) { jv_fail(f, JE_VERIFICATION, "swap of a 64 bit value"); }
+    $var: int64 x <- jv_pop(f, a);
+    $var: int64 b <- jv_top_type(f);
+    $if (jv_wide(b)) { jv_fail(f, JE_VERIFICATION, "swap of a 64 bit value"); }
+    $var: int64 y <- jv_pop(f, b);
+    jv_push(f, a, x);
+    jv_push(f, b, y);
+}
+$fn: jv_syscall(ptr f, int64 number, int64 a, int64 b, int64 c) -> void {
+    $var: int64 zero <- em_const(f, T_I64, 0);
+    em_emit(f, VO_ARG, T_I64, a, 0, 0); em_emit(f, VO_ARG, T_I64, b, 0, 1); em_emit(f, VO_ARG, T_I64, c, 0, 2);
+    em_emit(f, VO_ARG, T_I64, zero, 0, 3); em_emit(f, VO_ARG, T_I64, zero, 0, 4); em_emit(f, VO_ARG, T_I64, zero, 0, 5);
+    em_def(f, VO_SYSCALL, T_I64, 0, 6, number);
+}
+# ends the process; the block that follows is never entered
+$fn: jv_exit(ptr f, int64 status) -> void {
+    jv_syscall(f, 60, status, em_const(f, T_I64, 0), em_const(f, T_I64, 0));
+    em_emit(f, VO_TRAP, 0, 0, 0, 4);
+}
+# an exception that nothing catches (handlers are refused): its first line goes to standard error and the status is 1
+$fn: jv_uncaught(ptr f, ptr line) -> void {
+    $var: int64 n <- str_len(line);
+    $var: int64 at <- str_pool_add(jv_cx(f), line, n);
+    $var: int64 text <- em_cast(f, T_I64, T_PTR, em_def(f, VO_STRADDR, T_PTR, 0, 0, at));
+    jv_syscall(f, 1, em_const(f, T_I64, 2), text, em_const(f, T_I64, n));
+    jv_exit(f, em_const(f, T_I64, 1));
+}
+# division and remainder: a zero divisor throws, a divisor of minus one negates (the smallest value stays) and leaves no remainder
+$fn: jv_divide(ptr f, int64 t, bool remainder) -> void {
+    $var: int64 b <- jv_pop(f, t);
+    $var: int64 a <- jv_pop(f, t);
+    $var: int64 fine <- em_label(f);
+    em_branch(f, VO_BRNZ, em_cmp(f, VO_NE, t, b, em_const(f, t, 0)), fine);
+    jv_uncaught(f, "Exception in thread \"main\" java.lang.ArithmeticException: / by zero\n");
+    em_place(f, fine);
+    $var: int64 s <- em_slot(f, t);
+    $var: int64 plain <- em_label(f);
+    $var: int64 done <- em_label(f);
+    em_branch(f, VO_BRNZ, em_cmp(f, VO_NE, t, b, em_const(f, t, 0 - 1)), plain);
+    $if (remainder) { em_store_slot(f, t, s, em_const(f, t, 0)); } $else { em_store_slot(f, t, s, em_def(f, VO_SUB, t, em_const(f, t, 0), a, 0)); }
+    em_jump(f, done);
+    em_place(f, plain);
+    $if (remainder) { em_store_slot(f, t, s, em_def(f, VO_REM, t, a, b, REM_TRUNC)); } $else { em_store_slot(f, t, s, em_def(f, VO_DIV, t, a, b, 0)); }
+    em_jump(f, done);
+    em_place(f, done);
+    jv_push(f, t, em_load_slot(f, t, s));
+}
+$fn: jv_binary(ptr f, int64 op, int64 t) -> void {
+    $var: int64 b <- jv_pop(f, t);
+    $var: int64 a <- jv_pop(f, t);
+    jv_push(f, t, em_def(f, op, t, a, b, 0));
+}
+# shifts use the low five or six bits of an int count; the unsigned shift works on the unsigned type
+$fn: jv_shift(ptr f, int64 op, int64 t, bool unsigned_form) -> void {
+    $var: int64 b <- jv_pop(f, T_I32);
+    $var: int64 a <- jv_pop(f, t);
+    $var: int64 mask <- 31;
+    $if (t == T_I64) { mask <- 63; }
+    $var: int64 k <- em_cast(f, t, T_I32, em_def(f, VO_AND, T_I32, b, em_const(f, T_I32, mask), 0));
+    $if (!unsigned_form) { jv_push(f, t, em_def(f, op, t, a, k, 0)); $ret; }
+    $var: int64 u <- em_unsigned(t);
+    jv_push(f, t, em_cast(f, t, u, em_def(f, op, u, em_cast(f, u, t, a), em_cast(f, u, t, k), 0)));
+}
+$fn: jv_convert(ptr f, int64 from, int64 to) -> void {
+    $var: int64 v <- jv_pop(f, from);
+    # floating to integer saturates and gives zero for not-a-number, as the Java conversions do
+    $if ((from == T_F32 || from == T_F64) && (to == T_I32 || to == T_I64)) { jv_push(f, to, em_to_integer(f, from, to, 1, v)); $ret; }
+    jv_push(f, to, em_cast(f, to, from, v));
+}
+$fn: jv_narrow(ptr f, int64 to) -> void { $var: int64 v <- jv_pop(f, T_I32); jv_push(f, T_I32, em_cast(f, T_I32, to, em_cast(f, to, T_I32, v))); }
+# lcmp, fcmpl, fcmpg, dcmpl, dcmpg: minus one, zero or one; unordered gives `unordered`
+$fn: jv_compare3(ptr f, int64 t, int64 unordered) -> void {
+    $var: int64 b <- jv_pop(f, t);
+    $var: int64 a <- jv_pop(f, t);
+    $var: int64 s <- em_slot(f, T_I32);
+    $var: int64 not_greater <- em_label(f);
+    $var: int64 not_equal <- em_label(f);
+    $var: int64 not_less <- em_label(f);
+    $var: int64 done <- em_label(f);
+    em_branch(f, VO_BRZ, em_cmp(f, VO_GT, t, a, b), not_greater);
+    em_store_slot(f, T_I32, s, em_const(f, T_I32, 1));
+    em_jump(f, done);
+    em_place(f, not_greater);
+    em_branch(f, VO_BRZ, em_cmp(f, VO_EQ, t, a, b), not_equal);
+    em_store_slot(f, T_I32, s, em_const(f, T_I32, 0));
+    em_jump(f, done);
+    em_place(f, not_equal);
+    em_branch(f, VO_BRZ, em_cmp(f, VO_LT, t, a, b), not_less);
+    em_store_slot(f, T_I32, s, em_const(f, T_I32, 0 - 1));
+    em_jump(f, done);
+    em_place(f, not_less);
+    em_store_slot(f, T_I32, s, em_const(f, T_I32, unordered));
+    em_jump(f, done);
+    em_place(f, done);
+    jv_push(f, T_I32, em_load_slot(f, T_I32, s));
+}

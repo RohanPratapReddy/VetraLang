@@ -102,3 +102,23 @@ $fn: trl_contains(ptr p, int64 n, ptr lit) -> bool {
     $ret false;
 }
 $const: int64 TRL_MAX_DATA <- 16777216;
+
+# reads a binary input of at most max bytes; nothing about its content is assumed
+$fn: trl_read_binary(ptr tl, ptr path, int64 max) -> void {
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    wr(tl, TL_PATH, path as int64);
+    $var: int64 fd <- $sys_open(path, 0, 0);
+    $if (fd < 0) { trl_fail(tl, 0 - 1, TE_INPUT_UNREADABLE, "cannot open the input"); }
+    $var: ptr buf <- perm_alloc(cx, max + 16);
+    $var: int64 n <- 0;
+    $loop {
+        $var: int64 r <- $sys_read(fd, buf + n, max + 1 - n);
+        $if (r < 0) { $sys_close(fd); trl_fail(tl, 0 - 1, TE_INPUT_UNREADABLE, "cannot read the input"); }
+        $if (r == 0) { $break; }
+        n <- n + r;
+        $if (n > max) { $sys_close(fd); trl_fail(tl, 0 - 1, TE_INPUT_TOO_LARGE, "the input is above the size limit"); }
+    }
+    $sys_close(fd);
+    wr(tl, TL_SRC, buf as int64);
+    wr(tl, TL_LEN, n);
+}
