@@ -109,9 +109,9 @@ $fn:"bn_adc"(&[uint64] out, &[uint64] a, &[uint64] b) -> uint64 {
     $var: uint64 c2 <- 0;
     $while (i < out.len()) {
         x <- a[i];
-        s <- x + b[i];
+        s <- wrapping_add(x, b[i]);
         c1 <- ct_lt_u64(s, x);
-        out[i] <- s + carry;
+        out[i] <- wrapping_add(s, carry);
         c2 <- ct_lt_u64(out[i], s);
         carry <- c1 | c2;
         i += 1;
@@ -130,9 +130,9 @@ $fn:"bn_sbb"(&[uint64] out, &[uint64] a, &[uint64] b) -> uint64 {
     $while (i < out.len()) {
         x <- a[i];
         y <- b[i];
-        d <- x - y;
+        d <- wrapping_sub(x, y);
         b1 <- ct_lt_u64(x, y);
-        out[i] <- d - borrow;
+        out[i] <- wrapping_sub(d, borrow);
         b2 <- ct_lt_u64(d, borrow);
         borrow <- b1 | b2;
         i += 1;
@@ -146,7 +146,7 @@ $fn:"bn_ct_lt"(&[uint64] a, &[uint64] b) -> uint64 {
     $var: uint64 i <- 0;
     $var: uint64 d <- 0;
     $while (i < a.len()) {
-        d <- a[i] - b[i];
+        d <- wrapping_sub(a[i], b[i]);
         borrow <- ct_lt_u64(a[i], b[i]) | ct_lt_u64(d, borrow);
         i += 1;
     }
@@ -192,10 +192,10 @@ $fn:"bn_mul_wide"(&[uint64] out, &[uint64] a, &[uint64] b) {
         j <- 0;
         $while (j < b.len()) {
             lo <- hash_mul128(a[i], b[j], &hi);
-            t <- out[i + j] + lo;
+            t <- wrapping_add(out[i + j], lo);
             c <- ct_lt_u64(t, lo);
             hi += c;
-            lo <- t + carry;
+            lo <- wrapping_add(t, carry);
             c <- ct_lt_u64(lo, t);
             hi += c;
             out[i + j] <- lo;
@@ -241,10 +241,10 @@ $fn:"bn_reduce_ct"(&[uint64] out, &[uint64] wide, &[uint64] m) {
         i <- 0;
         $while (i <= n) {
             $if (i < n) {
-                t[i] <- r[i] - m[i] - bw;
-                bw <- ct_lt_u64(r[i], m[i]) | ct_lt_u64(r[i] - m[i], bw);
+                t[i] <- wrapping_sub(wrapping_sub(r[i], m[i]), bw);
+                bw <- ct_lt_u64(r[i], m[i]) | ct_lt_u64(wrapping_sub(r[i], m[i]), bw);
             } $else {
-                t[i] <- r[i] - bw;
+                t[i] <- wrapping_sub(r[i], bw);
                 bw <- ct_lt_u64(r[i], bw);
             }
             i += 1;
@@ -403,10 +403,10 @@ $fn:"bn_div_rem_vartime"(&[uint64] q, &[uint64] r, &[uint64] a, &[uint64] b) -> 
                 bb <- bw;
                 bw <- 0;
                 $if (rem[i] < b[i] || (rem[i] == b[i] && bb == 1) || (rem[i] - b[i] < bb)) { bw <- 1; }
-                rem[i] <- rem[i] - b[i] - bb;
+                rem[i] <- wrapping_sub(wrapping_sub(rem[i], b[i]), bb);
                 i += 1;
             }
-            rem[n] <- rem[n] - bw;
+            rem[n] <- wrapping_sub(rem[n], bw);
             q[bit // 64] <- q[bit // 64] | (1 <&s (bit % 64));
         }
     }
