@@ -2574,6 +2574,19 @@ $const: int64 C_FALL <- 3208;
 $const: int64 C_HRET <- 3320;
 $const: int64 C_HRETL <- 3328;
 $const: int64 C_HRETD <- 3336;
+# offsets and kinds of the ownership checks (bytecode/ownership.vtra); constants stand before their first use
+$const: int64 C_OWN_EV <- 3344;
+$const: int64 C_OWN_NEV <- 3352;
+$const: int64 C_CLOS <- 3360;
+$const: int64 C_NCLOS <- 3368;
+$const: int64 C_SAWLT <- 3376;
+$const: int64 C_OWNDECL <- 3384;
+$const: int64 OWN_EV_MAX <- 65536;
+$const: int64 OWN_EV_REC <- 48;
+$const: int64 OWN_USE <- 0;
+$const: int64 OWN_MOVE <- 1;
+$const: int64 OWN_DECL <- 2;
+$const: int64 CLOS_MAX <- 4096;
 $const: int64 DFR_MAX <- 64;
 $const: int64 FEAT_ATOMIC <- 512;
 $const: int64 FEAT_EH <- 4;
@@ -3246,9 +3259,23 @@ $fn: const_int(ptr cx) -> int64 {
 
 # parses a type: primitive names, &T, &mut T, Arr[T:N], and the names of structs and enums
 $fn: parse_type(ptr cx) -> int64 {
+    $var: int64 t <- parse_type_raw(cx);
+    skip_lifetime_group(cx);
+    $ret t;
+}
+$fn: parse_type_raw(ptr cx) -> int64 {
+    $if (at_word(cx, "$own")) { lex_next(cx); accept_op(cx, op1(58)); $ret parse_type(cx); }
+    $if (at_word(cx, "$ref") || at_word(cx, "$mut_ref")) {
+        lex_next(cx);
+        $if (!expect_op(cx, op1(40), "(")) { $ret T_ERR; }
+        $var: int64 bt <- parse_type(cx);
+        $if (!expect_op(cx, op1(41), ")")) { $ret T_ERR; }
+        $ret bt;
+    }
     $if (tok_is_op(cx, op1(91))) { $ret parse_bracket_type(cx, 0, 0); }
     $if (tok_is_op(cx, op1(38))) {
         lex_next(cx);
+        $if (rd(cx, L_KIND) == K_LABEL) { lex_next(cx); wr(cx, C_SAWLT, 1); }
         $var: int64 m <- 0;
         $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "mut")) { lex_next(cx); m <- 1; }
         $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "dyn")) {
@@ -3619,6 +3646,7 @@ $fn: declare_type(ptr cx, int64 kind) -> void {
     $var: int64 id <- ty_new(cx, kind, np, nl);
     wr(ty_rec(cx, id), 64, rd(cx, L_START));
     wr(ty_rec(cx, id), 72, 0);
+    $if (skip_lifetime_group(cx)) { wr(ty_rec(cx, id), 64, rd(cx, L_START)); }
     $if (tok_is_op(cx, op1(91))) {
         # a generic template: the parameters now, the body when instantiated
         $var: ptr names <- arena_alloc(cx, 8 * 16);
@@ -4661,6 +4689,7 @@ $fn: parse_expr(ptr cx) -> void {
 }
 
 $fn: parse_unary(ptr cx) -> void {
+    $if (at_word(cx, "$move")) { parse_move(cx, rd(cx, P_WANT)); $ret; }
     $var: int64 at <- rd(cx, L_START);
     $if (at_word(cx, "$await")) {
         lex_next(cx);
@@ -5242,6 +5271,9 @@ $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
                 $if (!accept_op(cx, op1(44))) { $break; }
                 $continue;
             }
+            $var: int64 gone <- 0 - 1;
+            $if (slot < n && !(rd(types, slot * 8) >= T_USER && ty_is_ref(cx, rd(types, slot * 8)))) { gone <- own_whole(cx); }
+            $var: int64 gone_at <- rd(cx, L_START);
             $if (slot < n) { parse_expr_want(cx, rd(types, slot * 8)); } $else { parse_expr(cx); }
             $if (slot < n) {
                 $if (coerce(cx, rd(types, slot * 8))) {
@@ -5249,6 +5281,7 @@ $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
                 } $else { bad <- 1; }
                 mask <- mask | (1 <&s slot);
             } $else { mat(cx); }
+            $if (gone >= 0) { own_event(cx, OWN_MOVE, gone, gone_at); }
             i <- i + 1;
             $if (!accept_op(cx, op1(44))) { $break; }
         }
@@ -6127,6 +6160,7 @@ $fn: parse_primary(ptr cx) -> void {
             $var: ptr lr <- loc_rec(cx, li);
             $var: int64 lty <- rd(lr, 16);
             $if (bor_conflict(cx, rd(lr, 24), 0)) { diag_emit(cx, E_BORROW, at, "the variable is borrowed mutably"); }
+            $if (rd(cx, C_QUIET) == 0) { own_event(cx, OWN_USE, li, at); }
             $if (ty_is_aggr(cx, lty)) {
                 $var: int64 nsl <- (ty_size_of(cx, lty) + 7) / 8;
                 $if (nsl < 1) { nsl <- 1; }
@@ -7057,6 +7091,8 @@ $fn: parse_generic_params(ptr cx, ptr names) -> int64 {
     $var: int64 n <- 0;
     $if (!expect_op(cx, op1(91), "[")) { $ret 0 - 1; }
     $loop {
+        $if (at_lifetime(cx)) { skip_lifetime_entry(cx); $if (!accept_op(cx, op1(44))) { $break; } $continue; }
+        $if (tok_is_op(cx, op1(93))) { $break; }
         # "const N: Type" declares a constant parameter
         $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "const")) { lex_next(cx); }
         $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a type parameter name"); $ret 0 - 1; }
@@ -7086,6 +7122,7 @@ $fn: parse_type_args(ptr cx, ptr out) -> int64 {
     $var: int64 n <- 0;
     $if (!expect_op(cx, op1(91), "[")) { $ret 0 - 1; }
     $loop {
+        $if (at_lifetime(cx)) { skip_lifetime_entry(cx); $if (!accept_op(cx, op1(44))) { $break; } $continue; }
         $var: int64 t <- 0;
         $if (rd(cx, L_KIND) == K_INT) {
             # a constant argument for a const generic parameter
@@ -8291,7 +8328,10 @@ $fn: drop_register(ptr cx, int64 ty, int64 region) -> void {
     wr(de, 16, dm + 1); wr(de, 24, region); wr(de, 32, dns);
 }
 $fn: stmt_decl(ptr cx, int64 is_const) -> void {
-    lex_next(cx);
+    $var: int64 owned <- rd(cx, C_OWNDECL);
+    wr(cx, C_OWNDECL, 0);
+    $if (owned != 2) { lex_next(cx); }
+    $var: int64 from <- 0 - 1;
     accept_op(cx, op1(58));
     $var: int64 ty <- parse_type(cx);
     $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a variable name"); sync_stmt(cx); end_stmt(cx); $ret; }
@@ -8310,7 +8350,8 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
         $if (nsl < 1) { nsl <- 1; }
         region <- vir_new_region(cx, nsl);
         raddr <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, region);
-        $if (accept_op(cx, op2(60, 45))) {
+        $if (accept_op(cx, op2(60, 45)) || (owned != 0 && accept_op(cx, op1(61)))) {
+            from <- own_whole(cx);
             parse_expr_want(cx, ty);
             $if (rd(cx, P_T) != T_ERR && coerce(cx, ty)) { vir_emit(cx, VO_MEMCPY, 0, raddr, mat(cx), ty_size_of(cx, ty)); }
         } $else {
@@ -8318,7 +8359,7 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
             vir_emit(cx, VO_MEMZERO, 0, raddr, 0, ty_size_of(cx, ty));
             $if (ty_is_struct(cx, ty)) { init_object(cx, ty, raddr); }
         }
-    } $else $if (accept_op(cx, op2(60, 45))) {
+    } $else $if (accept_op(cx, op2(60, 45)) || (owned != 0 && accept_op(cx, op1(61)))) {
         parse_expr_want(cx, ty);
         decl_bslot <- rd(cx, P_BSLOT) - 1; decl_bmut <- rd(cx, P_BMUT);
         $if (ty != T_ERR && rd(cx, P_T) != T_ERR && coerce(cx, ty)) { val <- mat(cx); }
@@ -8340,6 +8381,8 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
         $if (region >= 0 && ty >= T_USER && is_const == 0) { drop_register(cx, ty, region); }
         $if (val != 0 && ty != T_ERR && region < 0) { vir_emit(cx, VO_STLOC | ((ty) <&s 8), 0, val, 0, slot); }
         $if (decl_bslot >= 0 && ty != T_ERR && ty_is_ref(cx, ty)) { bor_add(cx, slot, decl_bslot, decl_bmut); }
+        $if (from >= 0) { own_event(cx, OWN_MOVE, from, at); }
+        $if (owned == 1) { own_event(cx, OWN_DECL, li, at); }
     }
     end_stmt(cx);
 }
@@ -8390,6 +8433,7 @@ $fn: stmt_assign(ptr cx, ptr np, int64 nl, int64 at) -> void {
     $var: ptr lr <- loc_rec(cx, li);
     $if (rd(lr, 32) == 1) { diag_emit(cx, E_CONST_ASSIGN, at, 0); }
     $if (bor_conflict(cx, rd(lr, 24), 1)) { diag_emit(cx, E_BORROW, at, "assignment to a borrowed variable"); }
+    $var: int64 from <- own_whole(cx);
     $if (rd(lr, 16) >= T_USER) { parse_expr_want(cx, rd(lr, 16)); } $else { parse_expr(cx); }
     $var: int64 asg_bslot <- rd(cx, P_BSLOT) - 1;
     $var: int64 asg_bmut <- rd(cx, P_BMUT);
@@ -8407,6 +8451,7 @@ $fn: stmt_assign(ptr cx, ptr np, int64 nl, int64 at) -> void {
             $if (rd(cx, P_T) != T_ERR) { vir_emit(cx, VO_STLOC | ((ty) <&s 8), 0, v, 0, rd(lr, 24)); }
         }
     }
+    $if (from >= 0) { own_event(cx, OWN_MOVE, from, rd(cx, V_SRCOFF)); }
     end_stmt(cx);
 }
 
@@ -8673,6 +8718,8 @@ $fn: parse_stmt(ptr cx) -> void {
         $var: int64 n <- tok_len(cx);
         $if (name_is(p, n, "$var")) { stmt_decl(cx, 0); $ret; }
         $if (name_is(p, n, "$const")) { stmt_decl(cx, 1); $ret; }
+        $if (name_is(p, n, "$own")) { wr(cx, C_OWNDECL, 1); stmt_decl(cx, 0); $ret; }
+        $if (name_is(p, n, "$ref") || name_is(p, n, "$mut_ref")) { wr(cx, C_OWNDECL, 2); stmt_decl(cx, 0); $ret; }
         $if (name_is(p, n, "$ret")) { stmt_ret(cx); $ret; }
         $if (name_is(p, n, "$if")) { lex_next(cx); stmt_if(cx); $ret; }
         $if (name_is(p, n, "$while")) { lex_next(cx); stmt_while(cx); $ret; }
@@ -8957,7 +9004,9 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
     }
     expect_op(cx, op1(41), ")");
     $var: int64 rty <- T_VOID;
+    wr(cx, C_SAWLT, 0);
     $if (accept_op(cx, op2(45, 62))) { rty <- parse_type(cx); }
+    elision_check(cx, rty, types, n, has_recv, at);
     # where T: Bound, U: Bound ... : the bounds are read and not enforced
     $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "where")) {
         $var: int64 wd <- 0;
@@ -9091,6 +9140,8 @@ $fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
     $var: int64 np <- rd(cx, P_NPARAM);
     $if (rd(fr, 32) == 2) { diag_emit(cx, E_DUPLICATE, rd(fr, 104), "function"); }
     wr(fr, 32, 2);
+    $var: int64 ev0 <- rd(cx, C_OWN_NEV);
+    $var: int64 c0 <- rd(cx, C_NCLOS);
     $var: int64 mark <- vir_begin(cx, fi);
     $var: int64 keep_ops <- rd(cx, P_OPSP);
     $var: int64 keep_loops <- rd(cx, P_LOOPD);
@@ -9151,6 +9202,8 @@ $fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
             vir_emit(cx, VO_TRAP | ((0) <&s 8), 0, 0, 0, TRAP_UNREACHABLE);
         }
     }
+    $if (rd(cx, C_ERRORS) == err0) { own_check(cx, fi, ev0, c0); }
+    wr(cx, C_OWN_NEV, ev0); wr(cx, C_NCLOS, c0);
     $if (rd(cx, C_ERRORS) == err0) {
         $if (vir_verify(cx, fi) == 0) { vbf_add_function(cx, fi); }
     }
@@ -9262,6 +9315,7 @@ $fn: parse_lambda(ptr cx, int64 want) -> void {
     $if (want >= T_USER && ty_is_closure(cx, want)) { is_cl <- 1; }
     $var: int64 byref <- 0;
     $if (is_cl == 1 && rd(cx, P_MOVE) == 0 && !ty_is_closure(cx, rd(cx, P_RETTY))) { byref <- 1; }
+    $var: int64 moved <- rd(cx, P_MOVE);
     wr(cx, P_MOVE, 0);
     $var: int64 s_capref <- rd(cx, C_CAPREF);
     $var: int64 fi <- fn_add(cx, "$lambda", 7, at);
@@ -9302,7 +9356,10 @@ $fn: parse_lambda(ptr cx, int64 want) -> void {
     wr(fn_rec(cx, fi), 184, 1);
     $var: int64 heap <- 0;
     $if (ty_is_closure(cx, rd(cx, P_RETTY))) { heap <- 1; }
-    p_set(cx, 1, want, closure_object(cx, fi, caps, ncaps, byref, heap));
+    $var: int64 obj <- closure_object(cx, fi, caps, ncaps, byref, heap);
+    $if (byref == 1 && ncaps > 0) { clos_note(cx, obj); }
+    $if (moved == 1) { own_moved_captures(cx, caps, ncaps, at); }
+    p_set(cx, 1, want, obj);
 }
 
 $fn: parse_top_const(ptr cx) -> void {
@@ -9813,6 +9870,7 @@ $fn: parse_impl(ptr cx, int64 prescan_mode) -> void {
     }
     $if (tid < 0) { diag_emit(cx, E_UNKNOWN_TYPE, at, 0); skip_to_brace(cx); skip_body(cx); $ret; }
     wr(cx, P_IMPLNP, 0);
+    skip_lifetime_group(cx);
     $if (tok_is_op(cx, op1(91))) {
         # impl Name[T, U] { ... } : the parameters are those of the generic type
         $var: ptr inames <- arena_alloc(cx, 8 * 16);

@@ -1,0 +1,279 @@
+# SECTION: ownership: lifetimes in signatures, moves, references that would outlive their variable
+# Lifetime names ('a) are accepted and skipped: they do not change the generated code. Moves of local variables are checked flow-sensitively on the
+# instructions of the finished function; so is every reference to a local (or by-reference closure) that would leave its function.
+
+
+# ---- lifetime names ---------------------------------------------------------------------------------------------
+$fn: at_lifetime(ptr cx) -> bool { $ret rd(cx, L_KIND) == K_LABEL || at_word(cx, "$lifetime"); }
+# one lifetime entry of a bracket list: [$lifetime] 'a [: 'b + 'c]
+$fn: skip_lifetime_entry(ptr cx) -> void {
+    $if (at_word(cx, "$lifetime")) { lex_next(cx); }
+    $if (rd(cx, L_KIND) == K_LABEL) { lex_next(cx); }
+    $if (accept_op(cx, op1(58))) { $while (rd(cx, L_KIND) == K_LABEL || tok_is_op(cx, op1(43))) { lex_next(cx); } }
+}
+# at "[": when the list holds lifetimes only it is consumed
+$fn: skip_lifetime_group(ptr cx) -> bool {
+    $if (!tok_is_op(cx, op1(91))) { $ret false; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $if (at_lifetime(cx)) {
+        $while (at_lifetime(cx)) { skip_lifetime_entry(cx); $if (!accept_op(cx, op1(44))) { $break; } }
+        $if (accept_op(cx, op1(93))) { $ret true; }
+    }
+    lex_restore(cx, sv);
+    $ret false;
+}
+# a result reference without a lifetime name needs exactly one reference parameter to take it from (or a receiver)
+$fn: elision_check(ptr cx, int64 rty, ptr types, int64 n, int64 has_recv, int64 at) -> void {
+    $if (has_recv == 1 || rty < T_USER || !ty_is_ref(cx, rty) || rd(cx, C_SAWLT) == 1) { $ret; }
+    $var: int64 refs <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) { $var: int64 t <- rd(types, i * 8); $if (t >= T_USER && ty_is_ref(cx, t)) { refs <- refs + 1; } i <- i + 1; }
+    $if (refs > 1) { diag_emit(cx, E_BORROW, at, "the lifetime of the result reference is ambiguous; name it ('a) on the result and its source"); }
+}
+
+# ---- moves ------------------------------------------------------------------------------------------------------
+$fn: own_event(ptr cx, int64 kind, int64 li, int64 at) -> void {
+    $if (rd(cx, C_OWN_EV) == 0) { wr(cx, C_OWN_EV, perm_alloc(cx, OWN_EV_MAX * OWN_EV_REC) as int64); }
+    $var: int64 n <- rd(cx, C_OWN_NEV);
+    $if (n >= OWN_EV_MAX) { $ret; }
+    $var: ptr e <- (rd(cx, C_OWN_EV) + n * OWN_EV_REC) as ptr;
+    $var: ptr lr <- loc_rec(cx, li);
+    wr(e, 0, rd(cx, V_COUNT)); wr(e, 8, kind); wr(e, 16, rd(lr, 24)); wr(e, 24, at);
+    wr(cx, C_OWN_NEV, n + 1);
+}
+# was the variable in this slot declared with $own (in the function being compiled)
+$fn: own_is_owned(ptr cx, int64 slot) -> bool {
+    $var: int64 i <- rd(cx, C_OWN_NEV) - 1;
+    $while (i >= 0) {
+        $var: ptr e <- (rd(cx, C_OWN_EV) + i * OWN_EV_REC) as ptr;
+        $if (rd(e, 8) == OWN_DECL && rd(e, 16) == slot) { $ret true; }
+        i <- i - 1;
+    }
+    $ret false;
+}
+# the current token is the whole of an expression that names an owned variable of a type that is not copied: its index, else -1
+$fn: own_whole(ptr cx) -> int64 {
+    $if (rd(cx, L_KIND) != K_IDENT || rd(cx, C_OWN_NEV) == 0) { $ret 0 - 1; }
+    $var: int64 li <- loc_find(cx, tok_ptr(cx), tok_len(cx));
+    $if (li < 0 || !ty_is_aggr(cx, rd(loc_rec(cx, li), 16)) || !own_is_owned(cx, rd(loc_rec(cx, li), 24))) { $ret 0 - 1; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: bool whole <- rd(cx, L_KIND) == K_SEMI || tok_is_op(cx, op1(44)) || tok_is_op(cx, op1(41)) || tok_is_op(cx, op1(125));
+    lex_restore(cx, sv);
+    $if (!whole) { $ret 0 - 1; }
+    $ret li;
+}
+# "$move x", "$move(x)": the value of x; a whole variable is gone afterwards. "$move $lambda ..." captures by value
+$fn: parse_move(ptr cx, int64 want) -> void {
+    lex_next(cx);
+    $if (at_word(cx, "$lambda")) { wr(cx, P_MOVE, 1); parse_lambda(cx, want); $ret; }
+    $var: bool paren <- accept_op(cx, op1(40));
+    $var: int64 li <- 0 - 1;
+    $var: int64 at <- rd(cx, L_START);
+    $if (rd(cx, L_KIND) == K_IDENT) {
+        li <- loc_find(cx, tok_ptr(cx), tok_len(cx));
+        $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+        lex_save(cx, sv);
+        lex_next(cx);
+        $if (tok_is_op(cx, op1(46)) || tok_is_op(cx, op1(91)) || tok_is_op(cx, op1(40))) { li <- 0 - 1; }
+        lex_restore(cx, sv);
+    }
+    $if (paren) {
+        parse_expr_want(cx, want);
+        $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+    } $else { parse_unary(cx); }
+    $if (li >= 0 && rd(cx, P_T) != T_ERR) { own_event(cx, OWN_MOVE, li, at); }
+}
+# a "$move $lambda" took its captured owned variables with it
+$fn: own_moved_captures(ptr cx, ptr caps, int64 ncaps, int64 at) -> void {
+    $var: int64 c <- 0;
+    $while (c < ncaps) {
+        $var: int64 slot <- rd(caps, c * 16);
+        $if (ty_is_aggr(cx, rd(caps, c * 16 + 8)) && rd(cx, C_OWN_NEV) > 0 && own_is_owned(cx, slot)) {
+            $var: int64 li <- rd(cx, Y_LOC_COUNT) - 1;
+            $while (li >= rd(cx, Y_LOC_BASE)) { $if (rd(loc_rec(cx, li), 24) == slot) { own_event(cx, OWN_MOVE, li, at); $break; } li <- li - 1; }
+        }
+        c <- c + 1;
+    }
+}
+$fn: clos_note(ptr cx, int64 temp) -> void {
+    $if (rd(cx, C_CLOS) == 0) { wr(cx, C_CLOS, perm_alloc(cx, CLOS_MAX * 8) as int64); }
+    $var: int64 n <- rd(cx, C_NCLOS);
+    $if (n >= CLOS_MAX) { $ret; }
+    wr(rd(cx, C_CLOS) as ptr, n * 8, temp);
+    wr(cx, C_NCLOS, n + 1);
+}
+
+# the basic blocks of the finished function: block of every instruction in iblk, first instruction of every block in bstart; returns the number of blocks
+$fn: own_blocks(ptr cx, ptr iblk, ptr bstart) -> int64 {
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 nb <- 0;
+    $var: int64 i <- 0;
+    $var: int64 fresh <- 1;
+    $while (i < n) {
+        $var: int64 op <- rd(vir_rec(cx, i), 0);
+        $if (fresh == 1 || op == VO_LABEL) { wr(bstart, nb * 8, i); nb <- nb + 1; }
+        wr(iblk, i * 8, nb - 1);
+        fresh <- 0;
+        $if (vop_terminates(op)) { fresh <- 1; }
+        i <- i + 1;
+    }
+    wr(bstart, nb * 8, n);
+    $ret nb;
+}
+$fn: own_edge(ptr in, ptr seen, int64 to, int64 state) -> int64 {
+    $if (to < 0) { $ret 0; }
+    $var: int64 merged <- rd(in, to * 8) | state;
+    $if (rd(seen, to * 8) == 1 && merged == rd(in, to * 8)) { $ret 0; }
+    wr(seen, to * 8, 1); wr(in, to * 8, merged);
+    $ret 1;
+}
+# use of a moved variable: forward flow over the blocks, a bit for every variable that is moved somewhere (the first 63)
+$fn: own_moves(ptr cx, int64 ev0) -> void {
+    $var: int64 nev <- rd(cx, C_OWN_NEV);
+    $var: ptr bit <- arena_alloc(cx, (rd(cx, V_NSLOT) + 1) * 8);
+    $var: int64 moved <- 0;
+    $var: int64 e <- ev0;
+    $while (e < nev) {
+        $var: ptr ev <- (rd(cx, C_OWN_EV) + e * OWN_EV_REC) as ptr;
+        $var: int64 s <- rd(ev, 16);
+        $if (rd(ev, 8) == OWN_MOVE && s >= 0 && s < rd(cx, V_NSLOT) && rd(bit, s * 8) == 0 && moved < 63) { moved <- moved + 1; wr(bit, s * 8, moved); }
+        e <- e + 1;
+    }
+    $var: int64 n <- rd(cx, V_COUNT);
+    $if (moved == 0 || n == 0) { $ret; }
+    $var: ptr iblk <- arena_alloc(cx, (n + 1) * 8);
+    $var: ptr bstart <- arena_alloc(cx, (n + 2) * 8);
+    $var: int64 nb <- own_blocks(cx, iblk, bstart);
+    $var: ptr lblock <- arena_alloc(cx, (rd(cx, V_NLABEL) + 1) * 8);
+    $var: ptr region <- arena_alloc(cx, (rd(cx, V_NTEMP) + 1) * 8);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- vir_rec(cx, i);
+        $if (rd(r, 0) == VO_LABEL) { wr(lblock, rd(r, 40) * 8, rd(iblk, i * 8)); }
+        $if (rd(r, 0) == VO_LEASLOT) { wr(region, rd(r, 16) * 8, rd(r, 40) + 1); }
+        i <- i + 1;
+    }
+    # the first event of every block
+    $var: ptr first <- arena_alloc(cx, (nb + 1) * 8);
+    $var: int64 b <- 0;
+    e <- ev0;
+    $while (b < nb) {
+        $while (e < nev && rd((rd(cx, C_OWN_EV) + e * OWN_EV_REC) as ptr, 0) < rd(bstart, b * 8)) { e <- e + 1; }
+        wr(first, b * 8, e);
+        b <- b + 1;
+    }
+    wr(first, nb * 8, nev);
+    $var: ptr in <- arena_alloc(cx, (nb + 1) * 8);
+    $var: ptr seen <- arena_alloc(cx, (nb + 1) * 8);
+    wr(seen, 0, 1);
+    $var: int64 report <- 0;
+    $var: int64 changed <- 1;
+    $while (changed == 1 || report == 0) {
+        $if (changed == 0) { report <- 1; }
+        changed <- 0;
+        b <- 0;
+        $while (b < nb) {
+            $if (rd(seen, b * 8) == 1) {
+                $var: int64 state <- rd(in, b * 8);
+                $var: int64 end <- rd(bstart, (b + 1) * 8);
+                $var: int64 k <- rd(first, b * 8);
+                $var: int64 kend <- rd(first, (b + 1) * 8);
+                i <- rd(bstart, b * 8);
+                $while (i <= end) {
+                    $while (k < kend && (rd((rd(cx, C_OWN_EV) + k * OWN_EV_REC) as ptr, 0) <= i || i == end)) {
+                        $var: ptr ev <- (rd(cx, C_OWN_EV) + k * OWN_EV_REC) as ptr;
+                        $var: int64 s <- rd(ev, 16);
+                        $var: int64 m <- 0;
+                        $if (s >= 0 && s < rd(cx, V_NSLOT) && rd(bit, s * 8) > 0) { m <- 1 <&s (rd(bit, s * 8) - 1); }
+                        $if (rd(ev, 8) == OWN_USE) {
+                            $if (report == 1 && (state & m) != 0) { diag_emit(cx, E_BORROW, rd(ev, 24), "use of a moved value (E0382)"); }
+                        }
+                        $else $if (rd(ev, 8) == OWN_MOVE) { state <- state | m; }
+                        $else { state <- state & ~m; }
+                        k <- k + 1;
+                    }
+                    $if (i < end) {
+                        $var: ptr r <- vir_rec(cx, i);
+                        $var: int64 op <- rd(r, 0);
+                        $var: int64 s <- 0 - 1;
+                        $if (op == VO_STLOC) { s <- rd(r, 40); }
+                        $if (op == VO_MEMCPY || op == VO_MEMZERO) { s <- rd(region, rd(r, 24) * 8) - 1; }
+                        $if (s >= 0 && s < rd(cx, V_NSLOT) && rd(bit, s * 8) > 0) { state <- state & ~(1 <&s (rd(bit, s * 8) - 1)); }
+                        $if (op == VO_TRY) { changed <- changed | own_edge(in, seen, rd(lblock, rd(r, 40) * 8), state); }
+                    }
+                    i <- i + 1;
+                }
+                $var: ptr lr <- vir_rec(cx, end - 1);
+                $var: int64 lop <- rd(lr, 0);
+                $if (lop == VO_JMP || lop == VO_BRZ || lop == VO_BRNZ) { changed <- changed | own_edge(in, seen, rd(lblock, rd(lr, 40) * 8), state); }
+                $if (lop != VO_JMP && lop != VO_RET && lop != VO_TRAP && b + 1 < nb) { changed <- changed | own_edge(in, seen, b + 1, state); }
+            }
+            b <- b + 1;
+        }
+        $if (report == 1) { $break; }
+    }
+}
+
+# ---- references that would outlive their variable ---------------------------------------------------------------
+# taint of a value: 1 it is (or holds) a closure that captured by reference, 2 it is the address of a local of this function
+$fn: own_escapes(ptr cx, int64 fi, int64 c0) -> void {
+    $var: int64 rty <- rd(fn_rec(cx, fi), 16);
+    $var: bool refret <- rty >= T_USER && ty_is_ref(cx, rty);
+    $if (rd(cx, C_NCLOS) == c0 && !refret) { $ret; }
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 nt <- rd(cx, V_NTEMP) + 1;
+    $var: ptr t <- arena_alloc(cx, nt * 8);
+    $var: ptr region <- arena_alloc(cx, nt * 8);
+    $var: ptr slot <- arena_alloc(cx, (rd(cx, V_NSLOT) + 1) * 8);
+    $var: ptr held <- arena_alloc(cx, (rd(cx, V_NSLOT) + 1) * 8);
+    $var: int64 pass_no <- 0;
+    $while (pass_no < 2) {
+        $var: int64 i <- 0;
+        $while (i < n) {
+            $var: ptr r <- vir_rec(cx, i);
+            $var: int64 op <- rd(r, 0);
+            $var: int64 dst <- rd(r, 16);
+            $var: int64 a <- rd(r, 24);
+            $var: int64 b <- rd(r, 32);
+            $var: int64 imm <- rd(r, 40);
+            $if (op == VO_LEASLOT) { wr(region, dst * 8, imm + 1); wr(t, dst * 8, 2); }
+            $else $if (op == VO_STLOC) { wr(slot, imm * 8, rd(slot, imm * 8) | rd(t, a * 8)); }
+            $else $if (op == VO_LDLOC) { wr(t, dst * 8, rd(slot, imm * 8)); }
+            $else $if (op == VO_ADD || op == VO_SUB || op == VO_COPY || op == VO_CAST || op == VO_BITCAST) {
+                wr(t, dst * 8, rd(t, a * 8));
+                $if (rd(region, a * 8) != 0) { wr(region, dst * 8, rd(region, a * 8)); }
+            }
+            $else $if (op == VO_LOAD) { $if (rd(region, a * 8) != 0) { wr(t, dst * 8, rd(held, (rd(region, a * 8) - 1) * 8)); } }
+            $else $if (op == VO_STORE || op == VO_MEMCPY) {
+                $var: int64 v <- rd(t, b * 8) & 1;
+                $if (op == VO_MEMCPY) { v <- 0; $if (rd(region, b * 8) != 0) { v <- rd(held, (rd(region, b * 8) - 1) * 8); } }
+                $if (v != 0) {
+                    $if (rd(region, a * 8) != 0) { $var: int64 s <- rd(region, a * 8) - 1; wr(held, s * 8, rd(held, s * 8) | v); }
+                    $else $if (pass_no == 1) { wr(cx, V_SRCOFF, rd(r, 48)); diag_emit(cx, E_BORROW, rd(r, 48), "a closure that captures by reference leaves the variables it captured (write $lambda move)"); }
+                }
+            }
+            $else $if (op == VO_RET && a != 0 && pass_no == 1) {
+                $if ((rd(t, a * 8) & 1) != 0) { diag_emit(cx, E_BORROW, rd(r, 48), "a closure that captures by reference leaves the variables it captured (write $lambda move)"); }
+                $if (refret && (rd(t, a * 8) & 2) != 0) { diag_emit(cx, E_BORROW, rd(r, 48), "a reference to a local variable cannot be returned"); }
+            }
+            $if (dst > 0 && dst < nt) {
+                $var: int64 c <- c0;
+                $while (c < rd(cx, C_NCLOS)) { $if (rd(rd(cx, C_CLOS) as ptr, c * 8) == dst) { wr(t, dst * 8, rd(t, dst * 8) | 1); } c <- c + 1; }
+            }
+            i <- i + 1;
+        }
+        pass_no <- pass_no + 1;
+    }
+}
+# the checks on a finished function; its events and closures are forgotten
+$fn: own_check(ptr cx, int64 fi, int64 ev0, int64 c0) -> void {
+    $var: int64 mark <- arena_mark(cx);
+    $if (rd(cx, C_OWN_NEV) > ev0) { own_moves(cx, ev0); }
+    own_escapes(cx, fi, c0);
+    arena_release(cx, mark);
+}
+
