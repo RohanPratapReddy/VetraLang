@@ -433,8 +433,8 @@ $fn: rust_iter_scan[T, St, B](xs: &$list[T], init_state: St, f: $fn(St, T) -> Ru
     $ret out;
 }
 
-$fn: rust_iter_zip[A, B](a: &$list[A], b: &$list[B]) -> $list[$tuple[A, B]] {
-    $var: $list[$tuple[A, B]] out <- [];
+$fn: rust_iter_zip[A, B](a: &$list[A], b: &$list[B]) -> $list[(A, B)] {
+    $var: $list[(A, B)] out <- [];
     $var: uint64 lim <- algo_min_u64(a.len(), b.len());
     $var: uint64 i <- 0;
     $while (i < lim) { out.push((a[i], b[i])); i <- i + 1; }
@@ -450,8 +450,8 @@ $fn: rust_iter_chain[T](a: &$list[T], b: &$list[T]) -> $list[T] {
     $ret out;
 }
 
-$fn: rust_iter_enumerate[T](xs: &$list[T]) -> $list[$tuple[uint64, T]] {
-    $var: $list[$tuple[uint64, T]] out <- [];
+$fn: rust_iter_enumerate[T](xs: &$list[T]) -> $list[(uint64, T)] {
+    $var: $list[(uint64, T)] out <- [];
     $var: uint64 i <- 0;
     $while (i < xs.len()) { out.push((i, xs[i])); i <- i + 1; }
     $ret out;
@@ -500,7 +500,7 @@ $fn: rust_iter_partition[T](xs: &$list[T], pred: $fn(T) -> bool) -> RustSplitPai
     $ret RustSplitPair[T] { left: tr, right: fl };
 }
 
-$fn: rust_iter_unzip[A, B](pairs: &$list[$tuple[A, B]]) -> RustUnzipPair[A, B] {
+$fn: rust_iter_unzip[A, B](pairs: &$list[(A, B)]) -> RustUnzipPair[A, B] {
     $var: $list[A] fa <- [];
     $var: $list[B] sb <- [];
     $var: uint64 i <- 0;
@@ -767,8 +767,8 @@ $fn: rust_itertools_k_largest[T](xs: &$list[T], k: uint64) -> $list[T] {
     $ret heap;
 }
 
-$fn: rust_itertools_tuple_windows2[T](xs: &$list[T]) -> $list[$tuple[T, T]] {
-    $var: $list[$tuple[T, T]] out <- [];
+$fn: rust_itertools_tuple_windows2[T](xs: &$list[T]) -> $list[(T, T)] {
+    $var: $list[(T, T)] out <- [];
     $if (xs.len() < 2) { $ret out; }
     $var: uint64 i <- 0;
     $while (i + 1 < xs.len()) {
@@ -890,7 +890,7 @@ $fn: polyglot_rust_iter_slice_smoke_test() -> bool {
         Result[int64, IterError]::Err(_) => { ok <- false; }
     }
     ok <- ok && (rust_iter_scan[int64, int64, int64](&[1, 2, 3], 0, _rust_scan_sum)[2] == 6);
-    $var: $list[$tuple[int64, int64]] zp <- rust_iter_zip[int64, int64](&[1, 2], &[3, 4]);
+    $var: $list[(int64, int64)] zp <- rust_iter_zip[int64, int64](&[1, 2], &[3, 4]);
     $var: RustUnzipPair[int64, int64] uz <- rust_iter_unzip[int64, int64](&zp);
     ok <- ok && (uz.first.len() == 2) && (uz.second[1] == 4);
     ok <- ok && (rust_iter_chain[int64](&[1], &[2, 3]).len() == 3)

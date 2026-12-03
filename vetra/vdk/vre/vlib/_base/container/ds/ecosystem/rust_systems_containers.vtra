@@ -384,12 +384,12 @@ $impl: RustCommandQueue {
         $cslf.cmds.push(_SrsCommand { op: op, entity: entity, a0: a0, a1: a1 });
     }
 
-    $mtd: pop_front() -> Option[$tuple[uint32, uint64, int64, int64]] {
-        $if ($cslf.head >= $cslf.cmds.len()) { $ret Option[$tuple[uint32, uint64, int64, int64]]::None; }
+    $mtd: pop_front() -> Option[(uint32, uint64, int64, int64)] {
+        $if ($cslf.head >= $cslf.cmds.len()) { $ret Option[(uint32, uint64, int64, int64)]::None; }
         $var: _SrsCommand c <- $cslf.cmds[$cslf.head];
         $cslf.head <- $cslf.head + 1;
         $if ($cslf.head >= $cslf.cmds.len()) { $cslf.cmds <- []; $cslf.head <- 0; }
-        $ret Option[$tuple[uint32, uint64, int64, int64]]::Some((c.op, c.entity, c.a0, c.a1));
+        $ret Option[(uint32, uint64, int64, int64)]::Some((c.op, c.entity, c.a0, c.a1));
     }
 
     $mtd: drain_count() -> uint64 {
@@ -696,9 +696,9 @@ $impl: RustHeaplessFnvIndexMap[K, V, N] {
         $ret Option[V]::None;
     }
 
-    $mtd: get_index(idx: uint64) -> Option[$tuple[K, V]] {
-        $if (idx >= $cslf.entries.len()) { $ret Option[$tuple[K, V]]::None; }
-        $ret Option[$tuple[K, V]]::Some(($cslf.entries[idx].key, $cslf.entries[idx].val));
+    $mtd: get_index(idx: uint64) -> Option[(K, V)] {
+        $if (idx >= $cslf.entries.len()) { $ret Option[(K, V)]::None; }
+        $ret Option[(K, V)]::Some(($cslf.entries[idx].key, $cslf.entries[idx].val));
     }
 
     $mtd: swap_remove(k: K) -> Option[V] {
@@ -1143,9 +1143,9 @@ $impl: RustcFxIndexMap[K, V] {
         $ret Option[V]::None;
     }
 
-    $mtd: get_index(idx: uint64) -> Option[$tuple[K, V]] {
-        $if (idx >= $cslf.entries.len()) { $ret Option[$tuple[K, V]]::None; }
-        $ret Option[$tuple[K, V]]::Some(($cslf.entries[idx].key, $cslf.entries[idx].val));
+    $mtd: get_index(idx: uint64) -> Option[(K, V)] {
+        $if (idx >= $cslf.entries.len()) { $ret Option[(K, V)]::None; }
+        $ret Option[(K, V)]::Some(($cslf.entries[idx].key, $cslf.entries[idx].val));
     }
 
     $mtd: swap_remove(k: K) -> Option[V] {
@@ -1849,9 +1849,9 @@ $impl: ArrowOffsetBuffer {
         $ret Option[int64]::Some($cslf.offsets[idx + 1] - $cslf.offsets[idx]);
     }
 
-    $mtd: start_end(idx: uint64) -> Option[$tuple[int64, int64]] {
-        $if (idx + 1 >= $cslf.offsets.len()) { $ret Option[$tuple[int64, int64]]::None; }
-        $ret Option[$tuple[int64, int64]]::Some(($cslf.offsets[idx], $cslf.offsets[idx + 1]));
+    $mtd: start_end(idx: uint64) -> Option[(int64, int64)] {
+        $if (idx + 1 >= $cslf.offsets.len()) { $ret Option[(int64, int64)]::None; }
+        $ret Option[(int64, int64)]::Some(($cslf.offsets[idx], $cslf.offsets[idx + 1]));
     }
 
     $mtd: num_ranges() -> uint64 { $ret $cslf.offsets.len() - 1; }
@@ -1939,19 +1939,19 @@ $impl: TantivySkipList {
         $cslf.max_tfs.push(max_tf);
     }
 
-    $mtd: seek_ge(target_doc: uint32) -> Option[$tuple[uint32, uint64, uint32]] {
-        $if ($cslf.last_docs.len() == 0) { $ret Option[$tuple[uint32, uint64, uint32]]::None; }
+    $mtd: seek_ge(target_doc: uint32) -> Option[(uint32, uint64, uint32)] {
+        $if ($cslf.last_docs.len() == 0) { $ret Option[(uint32, uint64, uint32)]::None; }
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.last_docs.len();
         $while (lo < hi) {
             $var: uint64 mid <- lo + ((hi - lo) / 2);
             $if ($cslf.last_docs[mid] < target_doc) { lo <- mid + 1; } $else { hi <- mid; }
         }
-        $if (lo >= $cslf.last_docs.len()) { $ret Option[$tuple[uint32, uint64, uint32]]::None; }
-        $ret Option[$tuple[uint32, uint64, uint32]]::Some(($cslf.last_docs[lo], $cslf.file_offsets[lo], $cslf.max_tfs[lo]));
+        $if (lo >= $cslf.last_docs.len()) { $ret Option[(uint32, uint64, uint32)]::None; }
+        $ret Option[(uint32, uint64, uint32)]::Some(($cslf.last_docs[lo], $cslf.file_offsets[lo], $cslf.max_tfs[lo]));
     }
 
-    $mtd: seek_block_above_tf(target_doc: uint32, min_tf: uint32) -> Option[$tuple[uint32, uint64]] {
+    $mtd: seek_block_above_tf(target_doc: uint32, min_tf: uint32) -> Option[(uint32, uint64)] {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.last_docs.len();
         $while (lo < hi) {
@@ -1960,11 +1960,11 @@ $impl: TantivySkipList {
         }
         $while (lo < $cslf.last_docs.len()) {
             $if ($cslf.max_tfs[lo] >= min_tf) {
-                $ret Option[$tuple[uint32, uint64]]::Some(($cslf.last_docs[lo], $cslf.file_offsets[lo]));
+                $ret Option[(uint32, uint64)]::Some(($cslf.last_docs[lo], $cslf.file_offsets[lo]));
             }
             lo <- lo + 1;
         }
-        $ret Option[$tuple[uint32, uint64]]::None;
+        $ret Option[(uint32, uint64)]::None;
     }
 
     $mtd: num_blocks() -> uint64 { $ret $cslf.last_docs.len(); }

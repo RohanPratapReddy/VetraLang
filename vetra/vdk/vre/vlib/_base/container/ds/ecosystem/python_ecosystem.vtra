@@ -435,28 +435,28 @@ $impl: PySortedList[T] {
         $ret $cslf.bisect_right(val) - $cslf.bisect_left(val);
     }
 
-    $mtd: _locate(idx_in: int64) -> Option[$tuple[uint64, uint64]] {
+    $mtd: _locate(idx_in: int64) -> Option[(uint64, uint64)] {
         $var: int64 n <- $cslf.count_len as int64;
         $var: int64 idx <- idx_in;
         $if (idx < 0) { idx <- idx + n; }
-        $if (idx < 0 || idx >= n) { $ret Option[$tuple[uint64, uint64]]::None; }
+        $if (idx < 0 || idx >= n) { $ret Option[(uint64, uint64)]::None; }
         $var: uint64 rem <- idx as uint64;
         $var: uint64 p <- 0;
         $while (p < $cslf.lists.len()) {
             $var: uint64 slen <- $cslf.lists[p].len();
-            $if (rem < slen) { $ret Option[$tuple[uint64, uint64]]::Some((p, rem)); }
+            $if (rem < slen) { $ret Option[(uint64, uint64)]::Some((p, rem)); }
             rem <- rem - slen;
             p <- p + 1;
         }
-        $ret Option[$tuple[uint64, uint64]]::None;
+        $ret Option[(uint64, uint64)]::None;
     }
 
     $mtd: get(idx: int64) -> Result[T, ContainerUsageError] {
         $match: $cslf._locate(idx) {
-            Option[$tuple[uint64, uint64]]::Some(loc) => {
+            Option[(uint64, uint64)]::Some(loc) => {
                 $ret Result[T, ContainerUsageError]::Ok($cslf.lists[loc.0][loc.1]);
             },
-            Option[$tuple[uint64, uint64]]::None => {
+            Option[(uint64, uint64)]::None => {
                 $ret Result[T, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
             }
         }
@@ -464,10 +464,10 @@ $impl: PySortedList[T] {
 
     $mtd: pop_at(idx: int64 = -1) -> Result[T, ContainerUsageError] {
         $match: $cslf._locate(idx) {
-            Option[$tuple[uint64, uint64]]::Some(loc) => {
+            Option[(uint64, uint64)]::Some(loc) => {
                 $ret Result[T, ContainerUsageError]::Ok($cslf._delete_at(loc.0, loc.1));
             },
-            Option[$tuple[uint64, uint64]]::None => {
+            Option[(uint64, uint64)]::None => {
                 $ret Result[T, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
             }
         }
@@ -548,30 +548,30 @@ $impl: PySortedDict[K, V] {
         }
     }
 
-    $mtd: peekitem(idx: int64 = -1) -> Result[$tuple[K, V], ContainerUsageError] {
+    $mtd: peekitem(idx: int64 = -1) -> Result[(K, V), ContainerUsageError] {
         $match: $cslf.sorted_keys.get(idx) {
             Result[K, ContainerUsageError]::Ok(k) => {
                 $match: $cslf.map.get(k) {
-                    Option[V]::Some(v) => { $ret Result[$tuple[K, V], ContainerUsageError]::Ok((k, v)); },
-                    Option[V]::None => { $ret Result[$tuple[K, V], ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE); }
+                    Option[V]::Some(v) => { $ret Result[(K, V), ContainerUsageError]::Ok((k, v)); },
+                    Option[V]::None => { $ret Result[(K, V), ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE); }
                 }
             },
             Result[K, ContainerUsageError]::Err(e) => {
-                $ret Result[$tuple[K, V], ContainerUsageError]::Err(e);
+                $ret Result[(K, V), ContainerUsageError]::Err(e);
             }
         }
     }
 
-    $mtd: popitem(idx: int64 = -1) -> Result[$tuple[K, V], ContainerUsageError] {
+    $mtd: popitem(idx: int64 = -1) -> Result[(K, V), ContainerUsageError] {
         $match: $cslf.sorted_keys.pop_at(idx) {
             Result[K, ContainerUsageError]::Ok(k) => {
                 $match: $cslf.map.remove(k) {
-                    Option[V]::Some(v) => { $ret Result[$tuple[K, V], ContainerUsageError]::Ok((k, v)); },
-                    Option[V]::None => { $ret Result[$tuple[K, V], ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE); }
+                    Option[V]::Some(v) => { $ret Result[(K, V), ContainerUsageError]::Ok((k, v)); },
+                    Option[V]::None => { $ret Result[(K, V), ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE); }
                 }
             },
             Result[K, ContainerUsageError]::Err(e) => {
-                $ret Result[$tuple[K, V], ContainerUsageError]::Err(e);
+                $ret Result[(K, V), ContainerUsageError]::Err(e);
             }
         }
     }
@@ -1138,16 +1138,16 @@ $impl: PyOrderedBidict[K, V] {
         }
     }
 
-    $mtd: popitem(last: bool = true) -> Option[$tuple[K, V]] {
+    $mtd: popitem(last: bool = true) -> Option[(K, V)] {
         $var: uint64 ni <- $cslf.head;
         $if (last) { ni <- $cslf.tail; }
-        $if (ni == DSA_NIL_U64) { $ret Option[$tuple[K, V]]::None; }
+        $if (ni == DSA_NIL_U64) { $ret Option[(K, V)]::None; }
         $var: K k <- $cslf.nodes[ni].key;
         $var: V v <- $cslf.nodes[ni].val;
         $cslf.fwd_idx.remove(k);
         $cslf.inv_idx.remove(v);
         $cslf._free_node(ni);
-        $ret Option[$tuple[K, V]]::Some((k, v));
+        $ret Option[(K, V)]::Some((k, v));
     }
 
     $mtd: keys() -> $list[K] {
@@ -1224,21 +1224,21 @@ $impl: PyLRUCache[K, V] {
         }
     }
 
-    $mtd: put(k: K, v: V) -> Option[$tuple[K, V]] {
-        $if ($cslf.cap_limit == 0) { $ret Option[$tuple[K, V]]::Some((k, v)); }
+    $mtd: put(k: K, v: V) -> Option[(K, V)] {
+        $if ($cslf.cap_limit == 0) { $ret Option[(K, V)]::Some((k, v)); }
         $match: $cslf.index.get(k) {
             Option[uint64]::Some(ni) => {
                 $cslf.nodes[ni].val <- v;
                 $cslf._unlink(ni);
                 $cslf._link_mru(ni);
-                $ret Option[$tuple[K, V]]::None;
+                $ret Option[(K, V)]::None;
             },
             Option[uint64]::None => {}
         }
-        $var: Option[$tuple[K, V]] evicted <- Option[$tuple[K, V]]::None;
+        $var: Option[(K, V)] evicted <- Option[(K, V)]::None;
         $if ($cslf.index.len() >= $cslf.cap_limit && $cslf.head != DSA_NIL_U64) {
             $var: uint64 lru <- $cslf.head;
-            evicted <- Option[$tuple[K, V]]::Some(($cslf.nodes[lru].key, $cslf.nodes[lru].val));
+            evicted <- Option[(K, V)]::Some(($cslf.nodes[lru].key, $cslf.nodes[lru].val));
             $cslf.index.remove($cslf.nodes[lru].key);
             $cslf._unlink(lru);
             $cslf.nodes[lru].active <- false;
@@ -1392,22 +1392,22 @@ $impl: PyLFUCache[K, V] {
         }
     }
 
-    $mtd: put(k: K, v: V) -> Option[$tuple[K, V]] {
-        $if ($cslf.cap_limit == 0) { $ret Option[$tuple[K, V]]::Some((k, v)); }
+    $mtd: put(k: K, v: V) -> Option[(K, V)] {
+        $if ($cslf.cap_limit == 0) { $ret Option[(K, V)]::Some((k, v)); }
         $match: $cslf.index.get(k) {
             Option[uint64]::Some(ni) => {
                 $cslf.nodes[ni].val <- v;
                 $cslf._touch(ni);
-                $ret Option[$tuple[K, V]]::None;
+                $ret Option[(K, V)]::None;
             },
             Option[uint64]::None => {}
         }
-        $var: Option[$tuple[K, V]] evicted <- Option[$tuple[K, V]]::None;
+        $var: Option[(K, V)] evicted <- Option[(K, V)]::None;
         $if ($cslf.index.len() >= $cslf.cap_limit) {
             $match: $cslf.buckets.get($cslf.min_freq) {
                 Option[_PyEcoLfuBucket]::Some(bk) => {
                     $var: uint64 vic <- bk.head;
-                    evicted <- Option[$tuple[K, V]]::Some(($cslf.nodes[vic].key, $cslf.nodes[vic].val));
+                    evicted <- Option[(K, V)]::Some(($cslf.nodes[vic].key, $cslf.nodes[vic].val));
                     $cslf.index.remove($cslf.nodes[vic].key);
                     $cslf._unlink_from_bucket(vic, $cslf.min_freq);
                     $cslf.nodes[vic].active <- false;
@@ -1557,9 +1557,9 @@ $impl: PyTTLCache[K, V] {
         }
     }
 
-    $mtd: put(k: K, v: V) -> Option[$tuple[K, V]] {
+    $mtd: put(k: K, v: V) -> Option[(K, V)] {
         $cslf.expire();
-        $if ($cslf.cap_limit == 0) { $ret Option[$tuple[K, V]]::Some((k, v)); }
+        $if ($cslf.cap_limit == 0) { $ret Option[(K, V)]::Some((k, v)); }
         $var: uint64 exp <- $cslf.now_ns + $cslf.ttl_ns;
         $match: $cslf.index.get(k) {
             Option[uint64]::Some(ni) => {
@@ -1567,14 +1567,14 @@ $impl: PyTTLCache[K, V] {
                 $cslf.nodes[ni].expires_at <- exp;
                 $cslf._unlink(ni);
                 $cslf._link_mru(ni);
-                $ret Option[$tuple[K, V]]::None;
+                $ret Option[(K, V)]::None;
             },
             Option[uint64]::None => {}
         }
-        $var: Option[$tuple[K, V]] evicted <- Option[$tuple[K, V]]::None;
+        $var: Option[(K, V)] evicted <- Option[(K, V)]::None;
         $if ($cslf.index.len() >= $cslf.cap_limit && $cslf.head != DSA_NIL_U64) {
             $var: uint64 lru <- $cslf.head;
-            evicted <- Option[$tuple[K, V]]::Some(($cslf.nodes[lru].key, $cslf.nodes[lru].val));
+            evicted <- Option[(K, V)]::Some(($cslf.nodes[lru].key, $cslf.nodes[lru].val));
             $cslf._drop_node(lru);
         }
         $var: uint64 ni <- DSA_NIL_U64;
@@ -1654,20 +1654,20 @@ $impl: PyRRCache[K, V] {
         $ret out;
     }
 
-    $mtd: put(k: K, v: V) -> Option[$tuple[K, V]] {
-        $if ($cslf.cap_limit == 0) { $ret Option[$tuple[K, V]]::Some((k, v)); }
+    $mtd: put(k: K, v: V) -> Option[(K, V)] {
+        $if ($cslf.cap_limit == 0) { $ret Option[(K, V)]::Some((k, v)); }
         $match: $cslf.index.get(k) {
             Option[uint64]::Some(pos) => {
                 $cslf.items[pos].val <- v;
-                $ret Option[$tuple[K, V]]::None;
+                $ret Option[(K, V)]::None;
             },
             Option[uint64]::None => {}
         }
-        $var: Option[$tuple[K, V]] evicted <- Option[$tuple[K, V]]::None;
+        $var: Option[(K, V)] evicted <- Option[(K, V)]::None;
         $if ($cslf.items.len() >= $cslf.cap_limit) {
             $var: uint64 vic_pos <- $cslf.rng.next_u64() % $cslf.items.len();
             $var: _PyEcoRrEntry[K, V] vic <- $cslf._remove_at(vic_pos);
-            evicted <- Option[$tuple[K, V]]::Some((vic.key, vic.val));
+            evicted <- Option[(K, V)]::Some((vic.key, vic.val));
         }
         $var: uint64 ni <- $cslf.items.len();
         $cslf.items.push(_PyEcoRrEntry[K, V] { key: k, val: v });
@@ -1726,19 +1726,19 @@ $impl: PyFIFOCache[K, V] {
         $cslf.nodes[ni].next <- DSA_NIL_U64;
     }
 
-    $mtd: put(k: K, v: V) -> Option[$tuple[K, V]] {
-        $if ($cslf.cap_limit == 0) { $ret Option[$tuple[K, V]]::Some((k, v)); }
+    $mtd: put(k: K, v: V) -> Option[(K, V)] {
+        $if ($cslf.cap_limit == 0) { $ret Option[(K, V)]::Some((k, v)); }
         $match: $cslf.index.get(k) {
             Option[uint64]::Some(ni) => {
                 $cslf.nodes[ni].val <- v;
-                $ret Option[$tuple[K, V]]::None;
+                $ret Option[(K, V)]::None;
             },
             Option[uint64]::None => {}
         }
-        $var: Option[$tuple[K, V]] evicted <- Option[$tuple[K, V]]::None;
+        $var: Option[(K, V)] evicted <- Option[(K, V)]::None;
         $if ($cslf.index.len() >= $cslf.cap_limit && $cslf.head != DSA_NIL_U64) {
             $var: uint64 oldest <- $cslf.head;
-            evicted <- Option[$tuple[K, V]]::Some(($cslf.nodes[oldest].key, $cslf.nodes[oldest].val));
+            evicted <- Option[(K, V)]::Some(($cslf.nodes[oldest].key, $cslf.nodes[oldest].val));
             $cslf.index.remove($cslf.nodes[oldest].key);
             $cslf._unlink(oldest);
             $cslf.nodes[oldest].active <- false;
@@ -2362,9 +2362,9 @@ $impl: PyPDeque[T] {
         $ret PyPDeque[T] { pool: np, front_head: nf, rear_head: $cslf.rear_head };
     }
 
-    $mtd: popleft() -> Result[$tuple[T, PyPDeque[T]], ContainerUsageError] {
+    $mtd: popleft() -> Result[(T, PyPDeque[T]), ContainerUsageError] {
         $if ($cslf.is_empty()) {
-            $ret Result[$tuple[T, PyPDeque[T]], ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+            $ret Result[(T, PyPDeque[T]), ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
         }
         $var: $list[_PyEcoConsNode[T]] np <- $cslf._clone_pool();
         $var: uint64 fh <- $cslf.front_head;
@@ -2375,14 +2375,14 @@ $impl: PyPDeque[T] {
         }
         $var: T out <- np[fh].val;
         $var: uint64 nfh <- np[fh].next;
-        $ret Result[$tuple[T, PyPDeque[T]], ContainerUsageError]::Ok(
+        $ret Result[(T, PyPDeque[T]), ContainerUsageError]::Ok(
             (out, PyPDeque[T] { pool: np, front_head: nfh, rear_head: rh })
         );
     }
 
-    $mtd: pop() -> Result[$tuple[T, PyPDeque[T]], ContainerUsageError] {
+    $mtd: pop() -> Result[(T, PyPDeque[T]), ContainerUsageError] {
         $if ($cslf.is_empty()) {
-            $ret Result[$tuple[T, PyPDeque[T]], ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+            $ret Result[(T, PyPDeque[T]), ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
         }
         $var: $list[_PyEcoConsNode[T]] np <- $cslf._clone_pool();
         $var: uint64 fh <- $cslf.front_head;
@@ -2393,7 +2393,7 @@ $impl: PyPDeque[T] {
         }
         $var: T out <- np[rh].val;
         $var: uint64 nrh <- np[rh].next;
-        $ret Result[$tuple[T, PyPDeque[T]], ContainerUsageError]::Ok(
+        $ret Result[(T, PyPDeque[T]), ContainerUsageError]::Ok(
             (out, PyPDeque[T] { pool: np, front_head: fh, rear_head: nrh })
         );
     }
@@ -2694,8 +2694,8 @@ $impl: PyOrderedMultiDict[K, V] {
         $ret out;
     }
 
-    $mtd: allitems() -> $list[$tuple[K, V]] {
-        $var: $list[$tuple[K, V]] out <- [];
+    $mtd: allitems() -> $list[(K, V)] {
+        $var: $list[(K, V)] out <- [];
         $var: uint64 cur <- $cslf.head;
         $while (cur != DSA_NIL_U64) {
             out.push(($cslf.nodes[cur].key, $cslf.nodes[cur].val));
@@ -3407,12 +3407,12 @@ $impl: PyCharTrie[V] {
         $ret n != DSA_NIL_U64 && $cslf.nodes[n].sub_count > 0;
     }
 
-    $mtd: longest_prefix(key: str) -> Option[$tuple[str, V]] {
+    $mtd: longest_prefix(key: str) -> Option[(str, V)] {
         $var: uint64 cur <- 0;
-        $var: Option[$tuple[str, V]] best <- Option[$tuple[str, V]]::None;
+        $var: Option[(str, V)] best <- Option[(str, V)]::None;
         $if ($cslf.nodes[0].terminal) {
             $match: $cslf.nodes[0].val {
-                Option[V]::Some(v) => { best <- Option[$tuple[str, V]]::Some(($cslf.nodes[0].full_key, v)); },
+                Option[V]::Some(v) => { best <- Option[(str, V)]::Some(($cslf.nodes[0].full_key, v)); },
                 Option[V]::None => {}
             }
         }
@@ -3422,7 +3422,7 @@ $impl: PyCharTrie[V] {
             $if (cur == DSA_NIL_U64) { $break; }
             $if ($cslf.nodes[cur].terminal) {
                 $match: $cslf.nodes[cur].val {
-                    Option[V]::Some(v) => { best <- Option[$tuple[str, V]]::Some(($cslf.nodes[cur].full_key, v)); },
+                    Option[V]::Some(v) => { best <- Option[(str, V)]::Some(($cslf.nodes[cur].full_key, v)); },
                     Option[V]::None => {}
                 }
             }
@@ -3594,13 +3594,13 @@ $impl: PyStringTrie[V] {
         $ret n != DSA_NIL_U64 && $cslf.nodes[n].sub_count > 0;
     }
 
-    $mtd: longest_prefix(key: str) -> Option[$tuple[str, V]] {
+    $mtd: longest_prefix(key: str) -> Option[(str, V)] {
         $var: $list[str] segs <- _py_eco_split_sep(key, $cslf.sep_byte);
         $var: uint64 cur <- 0;
-        $var: Option[$tuple[str, V]] best <- Option[$tuple[str, V]]::None;
+        $var: Option[(str, V)] best <- Option[(str, V)]::None;
         $if ($cslf.nodes[0].terminal) {
             $match: $cslf.nodes[0].val {
-                Option[V]::Some(v) => { best <- Option[$tuple[str, V]]::Some(($cslf.nodes[0].full_key, v)); },
+                Option[V]::Some(v) => { best <- Option[(str, V)]::Some(($cslf.nodes[0].full_key, v)); },
                 Option[V]::None => {}
             }
         }
@@ -3610,7 +3610,7 @@ $impl: PyStringTrie[V] {
             $if (cur == DSA_NIL_U64) { $break; }
             $if ($cslf.nodes[cur].terminal) {
                 $match: $cslf.nodes[cur].val {
-                    Option[V]::Some(v) => { best <- Option[$tuple[str, V]]::Some(($cslf.nodes[cur].full_key, v)); },
+                    Option[V]::Some(v) => { best <- Option[(str, V)]::Some(($cslf.nodes[cur].full_key, v)); },
                     Option[V]::None => {}
                 }
             }
@@ -4011,9 +4011,9 @@ $impl: PyPriorityDict[K, P] {
         }
     }
 
-    $mtd: smallest() -> Option[$tuple[K, P]] {
-        $if ($cslf.heap.len() == 0) { $ret Option[$tuple[K, P]]::None; }
-        $ret Option[$tuple[K, P]]::Some(($cslf.heap[0].key, $cslf.heap[0].prio));
+    $mtd: smallest() -> Option[(K, P)] {
+        $if ($cslf.heap.len() == 0) { $ret Option[(K, P)]::None; }
+        $ret Option[(K, P)]::Some(($cslf.heap[0].key, $cslf.heap[0].prio));
     }
 
     $mtd: _remove_pos(pos: uint64) -> _PyEcoPrioSlot[K, P] {
@@ -4032,10 +4032,10 @@ $impl: PyPriorityDict[K, P] {
         $ret out;
     }
 
-    $mtd: pop_smallest() -> Option[$tuple[K, P]] {
-        $if ($cslf.heap.len() == 0) { $ret Option[$tuple[K, P]]::None; }
+    $mtd: pop_smallest() -> Option[(K, P)] {
+        $if ($cslf.heap.len() == 0) { $ret Option[(K, P)]::None; }
         $var: _PyEcoPrioSlot[K, P] out <- $cslf._remove_pos(0);
-        $ret Option[$tuple[K, P]]::Some((out.key, out.prio));
+        $ret Option[(K, P)]::Some((out.key, out.prio));
     }
 
     $mtd: remove(k: K) -> Option[P] {
@@ -4203,8 +4203,8 @@ $fn: ecosystem_python_smoke_test() -> bool {
     pdict.set_item(1, 50); pdict.set_item(2, 20); pdict.set_item(1, 5);
     $var: bool pdict_ok <- false;
     $match: pdict.pop_smallest() {
-        Option[$tuple[int64, int64]]::Some(pair) => { pdict_ok <- pair.0 == 1 && pair.1 == 5; },
-        Option[$tuple[int64, int64]]::None => {}
+        Option[(int64, int64)]::Some(pair) => { pdict_ok <- pair.0 == 1 && pair.1 == 5; },
+        Option[(int64, int64)]::None => {}
     }
 
     $ret sl_ok && sd_ok && ss_ok && skl_ok && bd_ok && obd_ok && lru_ok && lfu_ok

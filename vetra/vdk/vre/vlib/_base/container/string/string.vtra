@@ -1555,7 +1555,7 @@ $fn: parse_einsum_equation(VetraStr eq) -> Result[EinsumEquation, StrParseError]
 }
 
 # ============================================================================
-# SECTION 7: FORMAL REGEX-UTF8 DFA ($stmac) & SIMD UTF-8 PIPELINE ($pl) (§4.5, §6)
+# SECTION 7: FORMAL REGEX-UTF8 DFA ($stmac) (§4.5, §6)
 # Strict Invariant: every individual state is an individual $struct: $state_*
 # ============================================================================
 
@@ -1578,12 +1578,6 @@ $stmac: ($name <- "error_regex_dfa"; $model <- "regular-expressions") {
     $transition: ($from <- &$state_utf8_continuation, $to <- &$state_string_interned, $guard <- (codepoint_complete == true)) {
         $current_state <- &$state_string_interned;
     }
-}
-
-$pl: ($name <- "SimdUtf8TranscodePipeline"; $mode <- "parallel"; $topology <- "SIME"; $tc <- "utf8_simd_tc") {
-    $stage: LeadMaskStage;
-    $stage: SurrogateDecodeStage;
-    $stage: FormatInterpolateStage;
 }
 
 # ============================================================================

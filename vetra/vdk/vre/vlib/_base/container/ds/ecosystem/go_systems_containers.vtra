@@ -659,12 +659,12 @@ $impl: BadgerSkiplistArena {
         $ret Option[int64]::None;
     }
 
-    $mtd: seek_ge(k: uint64) -> Option[$tuple[uint64, int64]] {
+    $mtd: seek_ge(k: uint64) -> Option[(uint64, int64)] {
         $var: uint64 nd <- $cslf._find_ge_node(k);
         $if (nd != DSA_NIL_U64) {
-            $ret Option[$tuple[uint64, int64]]::Some(($cslf.nodes[nd].key, $cslf.nodes[nd].val));
+            $ret Option[(uint64, int64)]::Some(($cslf.nodes[nd].key, $cslf.nodes[nd].val));
         }
-        $ret Option[$tuple[uint64, int64]]::None;
+        $ret Option[(uint64, int64)]::None;
     }
 
     $mtd: mem_size() -> uint64 { $ret $cslf.arena_bytes; }
@@ -876,8 +876,8 @@ $impl: PromXorChunk {
         $cslf.sample_count <- $cslf.sample_count + 1;
     }
 
-    $mtd: decode_all() -> $list[$tuple[int64, float64]] {
-        $var: $list[$tuple[int64, float64]] out <- [];
+    $mtd: decode_all() -> $list[(int64, float64)] {
+        $var: $list[(int64, float64)] out <- [];
         $if ($cslf.sample_count == 0) { $ret out; }
         $var: uint64 pos <- 0;
         $var: int64 cur_t <- $cslf._read_bits(pos, 64) as int64;
@@ -1170,8 +1170,8 @@ $impl: K8sDeltaFifo {
         }
     }
 
-    $mtd: pop() -> Option[$tuple[str, uint8, int64]] {
-        $if ($cslf.queue_keys.len() == 0) { $ret Option[$tuple[str, uint8, int64]]::None; }
+    $mtd: pop() -> Option[(str, uint8, int64)] {
+        $if ($cslf.queue_keys.len() == 0) { $ret Option[(str, uint8, int64)]::None; }
         $var: str k <- $cslf.queue_keys[0];
         $var: $list[str] nq <- [];
         $var: uint64 i <- 1;
@@ -1186,9 +1186,9 @@ $impl: K8sDeltaFifo {
                 $cslf.delta_lists[di] <- $cslf.delta_lists[last];
                 $cslf.delta_keys.pop();
                 $cslf.delta_lists.pop();
-                $ret Option[$tuple[str, uint8, int64]]::Some((k, last_d.kind, last_d.val));
+                $ret Option[(str, uint8, int64)]::Some((k, last_d.kind, last_d.val));
             },
-            Option[uint64]::None => { $ret Option[$tuple[str, uint8, int64]]::None; }
+            Option[uint64]::None => { $ret Option[(str, uint8, int64)]::None; }
         }
     }
 
@@ -2766,8 +2766,8 @@ $impl: GoBPlusTree[K, V] {
         $ret Option[V]::None;
     }
 
-    $mtd: range_scan(lo: K, hi: K) -> $list[$tuple[K, V]] {
-        $var: $list[$tuple[K, V]] out <- [];
+    $mtd: range_scan(lo: K, hi: K) -> $list[(K, V)] {
+        $var: $list[(K, V)] out <- [];
         $var: $list[uint64] path <- [];
         $var: uint64 leaf <- $cslf._find_leaf(lo, &mut path);
         $while (leaf != DSA_NIL_U64) {
@@ -3121,7 +3121,7 @@ $fn: ecosystem_go_systems_containers_smoke_test() -> bool {
     xchk.append(1000, 1.5);
     xchk.append(1015, 2.25);
     xchk.append(1030, 2.25);
-    $var: $list[$tuple[int64, float64]] dec <- xchk.decode_all();
+    $var: $list[(int64, float64)] dec <- xchk.decode_all();
     $var: PromHistogramBuckets phb <- PromHistogramBuckets::new([1.0, 5.0, 10.0]);
     phb.observe(0.5); phb.observe(3.0); phb.observe(8.0);
     $var: VmFastQueue vfq <- VmFastQueue::new(4);

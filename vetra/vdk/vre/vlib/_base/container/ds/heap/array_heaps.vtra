@@ -310,26 +310,26 @@ $impl: IndexedBinaryHeap[T, Cmp] {
         }
     }
 
-    $mtd: peek_min() -> Option[$tuple[uint64, T]] {
-        $if ($cslf.heap_ids.len() == 0) { $ret Option[$tuple[uint64, T]]::None; }
+    $mtd: peek_min() -> Option[(uint64, T)] {
+        $if ($cslf.heap_ids.len() == 0) { $ret Option[(uint64, T)]::None; }
         $var: uint64 top_id <- $cslf.heap_ids[0];
         $match: $cslf.keys[top_id] {
-            Option[T]::Some(v) => { $ret Option[$tuple[uint64, T]]::Some((top_id, v)); },
-            Option[T]::None => { $ret Option[$tuple[uint64, T]]::None; }
+            Option[T]::Some(v) => { $ret Option[(uint64, T)]::Some((top_id, v)); },
+            Option[T]::None => { $ret Option[(uint64, T)]::None; }
         }
     }
 
-    $mtd: pop_min() -> Result[$tuple[uint64, T], TreeContainerError] {
+    $mtd: pop_min() -> Result[(uint64, T), TreeContainerError] {
         $if ($cslf.heap_ids.len() == 0) {
-            $ret Result[$tuple[uint64, T], TreeContainerError]::Err(TreeContainerError::ERR_TREE_EMPTY);
+            $ret Result[(uint64, T), TreeContainerError]::Err(TreeContainerError::ERR_TREE_EMPTY);
         }
         $var: uint64 top_id <- $cslf.heap_ids[0];
         $match: $cslf.remove_id(top_id) {
             Result[T, TreeContainerError]::Ok(v) => {
-                $ret Result[$tuple[uint64, T], TreeContainerError]::Ok((top_id, v));
+                $ret Result[(uint64, T), TreeContainerError]::Ok((top_id, v));
             },
             Result[T, TreeContainerError]::Err(e) => {
-                $ret Result[$tuple[uint64, T], TreeContainerError]::Err(e);
+                $ret Result[(uint64, T), TreeContainerError]::Err(e);
             }
         }
     }
@@ -952,8 +952,8 @@ $fn: heap_array_smoke_test() -> bool {
     ibh.remove_id(2);
     $var: bool ibh_ok <- (ibh.len() == 2) && ibh.contains_id(0) && (!ibh.contains_id(2));
     $match: ibh.pop_min() {
-        Result[$tuple[uint64, int64], TreeContainerError]::Ok(p) => { ibh_ok <- ibh_ok && (p.0 == 0) && (p.1 == 10); },
-        Result[$tuple[uint64, int64], TreeContainerError]::Err(_) => { $ret false; }
+        Result[(uint64, int64), TreeContainerError]::Ok(p) => { ibh_ok <- ibh_ok && (p.0 == 0) && (p.1 == 10); },
+        Result[(uint64, int64), TreeContainerError]::Err(_) => { $ret false; }
     }
 
     # 3. DAryHeap

@@ -987,8 +987,8 @@ $fn: go_lo_none_by[T](xs: &$list[T], pred: $fn(T) -> bool) -> bool {
     $ret !go_lo_some_by[T](xs, pred);
 }
 
-$fn: go_lo_count_values(xs: &$list[int64]) -> $list[$tuple[int64, uint64]] {
-    $var: $list[$tuple[int64, uint64]] out <- [];
+$fn: go_lo_count_values(xs: &$list[int64]) -> $list[(int64, uint64)] {
+    $var: $list[(int64, uint64)] out <- [];
     $var: uint64 i <- 0;
     $while (i < xs.len()) {
         $var: int64 v <- xs[i];
@@ -1009,7 +1009,7 @@ $fn: go_lo_count_values(xs: &$list[int64]) -> $list[$tuple[int64, uint64]] {
 }
 
 $fn: go_lo_find_duplicates(xs: &$list[int64]) -> $list[int64] {
-    $var: $list[$tuple[int64, uint64]] counts <- go_lo_count_values(xs);
+    $var: $list[(int64, uint64)] counts <- go_lo_count_values(xs);
     $var: $list[int64] out <- [];
     $var: uint64 i <- 0;
     $while (i < counts.len()) {
@@ -1020,7 +1020,7 @@ $fn: go_lo_find_duplicates(xs: &$list[int64]) -> $list[int64] {
 }
 
 $fn: go_lo_find_uniques(xs: &$list[int64]) -> $list[int64] {
-    $var: $list[$tuple[int64, uint64]] counts <- go_lo_count_values(xs);
+    $var: $list[(int64, uint64)] counts <- go_lo_count_values(xs);
     $var: $list[int64] out <- [];
     $var: uint64 i <- 0;
     $while (i < counts.len()) {
@@ -1112,8 +1112,8 @@ $fn: go_lo_rotate_left[T](xs: &$list[T], shift: uint64) -> $list[T] {
     $ret out;
 }
 
-$fn: _goe_normalize_kv(entries: &$list[$tuple[int64, int64]]) -> $list[$tuple[int64, int64]] {
-    $var: $list[$tuple[int64, int64]] norm <- [];
+$fn: _goe_normalize_kv(entries: &$list[(int64, int64)]) -> $list[(int64, int64)] {
+    $var: $list[(int64, int64)] norm <- [];
     $var: uint64 i <- 0;
     $while (i < entries.len()) {
         $var: int64 k <- entries[i].0;
@@ -1134,8 +1134,8 @@ $fn: _goe_normalize_kv(entries: &$list[$tuple[int64, int64]]) -> $list[$tuple[in
     $ret norm;
 }
 
-$fn: go_xexp_maps_keys_sorted(entries: &$list[$tuple[int64, int64]]) -> $list[int64] {
-    $var: $list[$tuple[int64, int64]] norm <- _goe_normalize_kv(entries);
+$fn: go_xexp_maps_keys_sorted(entries: &$list[(int64, int64)]) -> $list[int64] {
+    $var: $list[(int64, int64)] norm <- _goe_normalize_kv(entries);
     $var: $list[int64] keys <- [];
     $var: uint64 i <- 0;
     $while (i < norm.len()) { keys.push(norm[i].0); i <- i + 1; }
@@ -1153,9 +1153,9 @@ $fn: go_xexp_maps_keys_sorted(entries: &$list[$tuple[int64, int64]]) -> $list[in
     $ret keys;
 }
 
-$fn: go_xexp_maps_equal(a: &$list[$tuple[int64, int64]], b: &$list[$tuple[int64, int64]]) -> bool {
-    $var: $list[$tuple[int64, int64]] na <- _goe_normalize_kv(a);
-    $var: $list[$tuple[int64, int64]] nb <- _goe_normalize_kv(b);
+$fn: go_xexp_maps_equal(a: &$list[(int64, int64)], b: &$list[(int64, int64)]) -> bool {
+    $var: $list[(int64, int64)] na <- _goe_normalize_kv(a);
+    $var: $list[(int64, int64)] nb <- _goe_normalize_kv(b);
     $if (na.len() != nb.len()) { $ret false; }
     $var: uint64 i <- 0;
     $while (i < na.len()) {

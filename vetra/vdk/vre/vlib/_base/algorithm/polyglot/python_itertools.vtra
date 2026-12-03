@@ -74,8 +74,8 @@ $fn: py_reversed_i64(xs: &$list[int64]) -> $list[int64] {
     $ret out;
 }
 
-$fn: py_enumerate_i64(xs: &$list[int64], start: int64) -> $list[$tuple[int64, int64]] {
-    $var: $list[$tuple[int64, int64]] out <- [];
+$fn: py_enumerate_i64(xs: &$list[int64], start: int64) -> $list[(int64, int64)] {
+    $var: $list[(int64, int64)] out <- [];
     $var: int64 idx <- start;
     $var: uint64 i <- 0;
     $while (i < xs.len()) {
@@ -86,8 +86,8 @@ $fn: py_enumerate_i64(xs: &$list[int64], start: int64) -> $list[$tuple[int64, in
     $ret out;
 }
 
-$fn: py_zip_i64(a: &$list[int64], b: &$list[int64]) -> $list[$tuple[int64, int64]] {
-    $var: $list[$tuple[int64, int64]] out <- [];
+$fn: py_zip_i64(a: &$list[int64], b: &$list[int64]) -> $list[(int64, int64)] {
+    $var: $list[(int64, int64)] out <- [];
     $var: uint64 lim <- algo_min_u64(a.len(), b.len());
     $var: uint64 i <- 0;
     $while (i < lim) {
@@ -97,11 +97,11 @@ $fn: py_zip_i64(a: &$list[int64], b: &$list[int64]) -> $list[$tuple[int64, int64
     $ret out;
 }
 
-$fn: py_zip_strict_i64(a: &$list[int64], b: &$list[int64]) -> Result[$list[$tuple[int64, int64]], IterError] {
+$fn: py_zip_strict_i64(a: &$list[int64], b: &$list[int64]) -> Result[$list[(int64, int64)], IterError] {
     $if (a.len() != b.len()) {
-        $ret Result[$list[$tuple[int64, int64]], IterError]::Err(IterError::ERR_ITER_LENGTH_MISMATCH);
+        $ret Result[$list[(int64, int64)], IterError]::Err(IterError::ERR_ITER_LENGTH_MISMATCH);
     }
-    $ret Result[$list[$tuple[int64, int64]], IterError]::Ok(py_zip_i64(a, b));
+    $ret Result[$list[(int64, int64)], IterError]::Ok(py_zip_i64(a, b));
 }
 
 $fn: py_all_true(xs: &$list[bool]) -> bool {
@@ -353,8 +353,8 @@ $fn: py_islice[T](xs: &$list[T], start: uint64, stop: uint64, step: uint64) -> R
     $ret Result[$list[T], AlgoError]::Ok(out);
 }
 
-$fn: py_pairwise[T](xs: &$list[T]) -> $list[$tuple[T, T]] {
-    $var: $list[$tuple[T, T]] out <- [];
+$fn: py_pairwise[T](xs: &$list[T]) -> $list[(T, T)] {
+    $var: $list[(T, T)] out <- [];
     $if (xs.len() < 2) { $ret out; }
     $var: uint64 i <- 0;
     $while (i + 1 < xs.len()) {
@@ -364,7 +364,7 @@ $fn: py_pairwise[T](xs: &$list[T]) -> $list[$tuple[T, T]] {
     $ret out;
 }
 
-$fn: py_starmap_add(pairs: &$list[$tuple[int64, int64]]) -> $list[int64] {
+$fn: py_starmap_add(pairs: &$list[(int64, int64)]) -> $list[int64] {
     $var: $list[int64] out <- [];
     $var: uint64 i <- 0;
     $while (i < pairs.len()) {
@@ -400,8 +400,8 @@ $fn: py_tee_split[T](xs: &$list[T], n: uint64) -> $list[$list[T]] {
     $ret out;
 }
 
-$fn: py_zip_longest[T](a: &$list[T], b: &$list[T], fillvalue: T) -> $list[$tuple[T, T]] {
-    $var: $list[$tuple[T, T]] out <- [];
+$fn: py_zip_longest[T](a: &$list[T], b: &$list[T], fillvalue: T) -> $list[(T, T)] {
+    $var: $list[(T, T)] out <- [];
     $var: uint64 na <- a.len();
     $var: uint64 nb <- b.len();
     $var: uint64 lim <- algo_max_u64(na, nb);
@@ -417,8 +417,8 @@ $fn: py_zip_longest[T](a: &$list[T], b: &$list[T], fillvalue: T) -> $list[$tuple
     $ret out;
 }
 
-$fn: py_product[A, B](a: &$list[A], b: &$list[B]) -> $list[$tuple[A, B]] {
-    $var: $list[$tuple[A, B]] out <- [];
+$fn: py_product[A, B](a: &$list[A], b: &$list[B]) -> $list[(A, B)] {
+    $var: $list[(A, B)] out <- [];
     $var: uint64 i <- 0;
     $while (i < a.len()) {
         $var: uint64 j <- 0;
@@ -691,12 +691,12 @@ $fn: polyglot_python_itertools_smoke_test() -> bool {
     $var: $list[int64] rev <- py_reversed_i64(&nums);
     $var: bool ok <- (s_asc[0] == 1) && (s_dsc[0] == 5) && (rev[0] == 5) && (rev[4] == 3);
 
-    $var: $list[$tuple[int64, int64]] en <- py_enumerate_i64(&nums, 10);
-    $var: $list[$tuple[int64, int64]] zp <- py_zip_i64(&[1, 2], &[3, 4, 5]);
+    $var: $list[(int64, int64)] en <- py_enumerate_i64(&nums, 10);
+    $var: $list[(int64, int64)] zp <- py_zip_i64(&[1, 2], &[3, 4, 5]);
     ok <- ok && (en[0].0 == 10) && (en[0].1 == 3) && (zp.len() == 2);
     $match: py_zip_strict_i64(&[1, 2], &[3]) {
-        Result[$list[$tuple[int64, int64]], IterError]::Ok(_) => { ok <- false; },
-        Result[$list[$tuple[int64, int64]], IterError]::Err(e) => { ok <- ok && (e == IterError::ERR_ITER_LENGTH_MISMATCH); }
+        Result[$list[(int64, int64)], IterError]::Ok(_) => { ok <- false; },
+        Result[$list[(int64, int64)], IterError]::Err(e) => { ok <- ok && (e == IterError::ERR_ITER_LENGTH_MISMATCH); }
     }
 
     ok <- ok && py_all_true(&[true, true]) && py_any_true(&[false, true]);

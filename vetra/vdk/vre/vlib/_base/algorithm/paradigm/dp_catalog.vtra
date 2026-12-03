@@ -448,9 +448,9 @@ $fn: matrix_chain_order(dims: &$list[uint64]) -> MatrixChainResult {
     $ret MatrixChainResult { min_cost: dp[n - 1], split_table: split, n_mats: n };
 }
 
-$fn: max_subarray_sum(data: &$list[int64]) -> Result[$tuple[int64, uint64, uint64], AlgoError] {
+$fn: max_subarray_sum(data: &$list[int64]) -> Result[(int64, uint64, uint64), AlgoError] {
     $if (data.len() == 0) {
-        $ret Result[$tuple[int64, uint64, uint64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+        $ret Result[(int64, uint64, uint64), AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
     }
     $var: int64 cur_sum <- data[0];
     $var: int64 best_sum <- data[0];
@@ -472,7 +472,7 @@ $fn: max_subarray_sum(data: &$list[int64]) -> Result[$tuple[int64, uint64, uint6
         }
         i <- i + 1;
     }
-    $ret Result[$tuple[int64, uint64, uint64], AlgoError]::Ok((best_sum, best_lo, best_hi));
+    $ret Result[(int64, uint64, uint64), AlgoError]::Ok((best_sum, best_lo, best_hi));
 }
 
 $fn: rod_cutting_max_profit(prices: &$list[uint64], length: uint64) -> uint64 {
@@ -843,10 +843,10 @@ $fn: paradigm_dp_catalog_smoke_test() -> bool {
     $var: MatrixChainResult mcm <- matrix_chain_order(&[10, 30, 5, 60]);
     $var: bool kad_ok <- false;
     $match: max_subarray_sum(&[-2, 1, -3, 4, -1, 2, 1, -5, 4]) {
-        Result[$tuple[int64, uint64, uint64], AlgoError]::Ok(tup) => {
+        Result[(int64, uint64, uint64), AlgoError]::Ok(tup) => {
             kad_ok <- (tup.0 == 6) && (tup.1 == 3) && (tup.2 == 7);
         },
-        Result[$tuple[int64, uint64, uint64], AlgoError]::Err(_) => {}
+        Result[(int64, uint64, uint64), AlgoError]::Err(_) => {}
     }
     $var: bool interval_ok <- (mcm.min_cost == 4500)
         && (rod_cutting_max_profit(&[1, 5, 8, 9, 10, 17, 17, 20], 8) == 22)

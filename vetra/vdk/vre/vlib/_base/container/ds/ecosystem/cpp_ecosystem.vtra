@@ -1064,7 +1064,7 @@ $impl: _EcF14Core[K, V] {
         }
     }
 
-    $mtd: _find_pos(k: K, hv: uint64) -> Option[$tuple[uint64, uint64]] {
+    $mtd: _find_pos(k: K, hv: uint64) -> Option[(uint64, uint64)] {
         $var: uint8 tag <- (0x80 | ((hv >&s 57) & 0x7F)) as uint8;
         $var: uint64 cmask <- $cslf.num_chunks - 1;
         $var: uint64 cidx <- (hv >&s 7) & cmask;
@@ -1076,7 +1076,7 @@ $impl: _EcF14Core[K, V] {
                 $if ($cslf.chunks[cidx].tags[si] == tag && $cslf.chunks[cidx].slots[si].hv == hv) {
                     $match: $cslf.chunks[cidx].slots[si].key {
                         Option[K]::Some(sk) => {
-                            $if (sk == k) { $ret Option[$tuple[uint64, uint64]]::Some((cidx, si)); }
+                            $if (sk == k) { $ret Option[(uint64, uint64)]::Some((cidx, si)); }
                         },
                         Option[K]::None => {}
                     }
@@ -1084,22 +1084,22 @@ $impl: _EcF14Core[K, V] {
                 si <- si + 1;
             }
             $if ($cslf.chunks[cidx].overflow_count == 0) {
-                $ret Option[$tuple[uint64, uint64]]::None;
+                $ret Option[(uint64, uint64)]::None;
             }
             cidx <- (cidx + delta) & cmask;
             step <- step + 1;
         }
-        $ret Option[$tuple[uint64, uint64]]::None;
+        $ret Option[(uint64, uint64)]::None;
     }
 
     $mtd: insert_kv(k: K, v: V, overwrite: bool) -> bool {
         $var: uint64 hv <- $cslf.hasher.hash_u64(k.hash() as uint64);
         $match: $cslf._find_pos(k, hv) {
-            Option[$tuple[uint64, uint64]]::Some(pos) => {
+            Option[(uint64, uint64)]::Some(pos) => {
                 $if (overwrite) { $cslf.chunks[pos.0].slots[pos.1].val <- Option[V]::Some(v); }
                 $ret false;
             },
-            Option[$tuple[uint64, uint64]]::None => {}
+            Option[(uint64, uint64)]::None => {}
         }
         $if (($cslf.size_len + 1) > ($cslf.num_chunks * 12)) {
             $cslf.rehash($cslf.num_chunks * 2);
@@ -1133,16 +1133,16 @@ $impl: _EcF14Core[K, V] {
     $mtd: find(k: K) -> Option[V] {
         $var: uint64 hv <- $cslf.hasher.hash_u64(k.hash() as uint64);
         $match: $cslf._find_pos(k, hv) {
-            Option[$tuple[uint64, uint64]]::Some(pos) => { $ret $cslf.chunks[pos.0].slots[pos.1].val; },
-            Option[$tuple[uint64, uint64]]::None => { $ret Option[V]::None; }
+            Option[(uint64, uint64)]::Some(pos) => { $ret $cslf.chunks[pos.0].slots[pos.1].val; },
+            Option[(uint64, uint64)]::None => { $ret Option[V]::None; }
         }
     }
 
     $mtd: erase(k: K) -> Option[V] {
         $var: uint64 hv <- $cslf.hasher.hash_u64(k.hash() as uint64);
         $match: $cslf._find_pos(k, hv) {
-            Option[$tuple[uint64, uint64]]::None => { $ret Option[V]::None; },
-            Option[$tuple[uint64, uint64]]::Some(pos) => {
+            Option[(uint64, uint64)]::None => { $ret Option[V]::None; },
+            Option[(uint64, uint64)]::Some(pos) => {
                 $var: uint64 target_c <- pos.0;
                 $var: uint64 target_s <- pos.1;
                 $var: Option[V] old <- $cslf.chunks[target_c].slots[target_s].val;
@@ -1235,9 +1235,9 @@ $impl: BoostFlatMap[K, V] {
         $ret true;
     }
 
-    $mtd: at_index(idx: uint64) -> Option[$tuple[K, V]] {
-        $if (idx >= $cslf.keys.len()) { $ret Option[$tuple[K, V]]::None; }
-        $ret Option[$tuple[K, V]]::Some(($cslf.keys[idx], $cslf.vals[idx]));
+    $mtd: at_index(idx: uint64) -> Option[(K, V)] {
+        $if (idx >= $cslf.keys.len()) { $ret Option[(K, V)]::None; }
+        $ret Option[(K, V)]::Some(($cslf.keys[idx], $cslf.vals[idx]));
     }
 
     $mtd: clear() -> void { $cslf.keys <- []; $cslf.vals <- []; }
@@ -2106,9 +2106,9 @@ $impl: BoostIntervalSet[K] {
         $ret false;
     }
 
-    $mtd: get_interval(idx: uint64) -> Option[$tuple[K, K]] {
-        $if (idx >= $cslf.intervals.len()) { $ret Option[$tuple[K, K]]::None; }
-        $ret Option[$tuple[K, K]]::Some(($cslf.intervals[idx].lo, $cslf.intervals[idx].hi));
+    $mtd: get_interval(idx: uint64) -> Option[(K, K)] {
+        $if (idx >= $cslf.intervals.len()) { $ret Option[(K, K)]::None; }
+        $ret Option[(K, K)]::Some(($cslf.intervals[idx].lo, $cslf.intervals[idx].hi));
     }
 
     $mtd: clear() -> void { $cslf.intervals <- []; }
@@ -3706,9 +3706,9 @@ $impl: FollyF14VectorMap[K, V] {
         }
     }
 
-    $mtd: at_packed(idx: uint64) -> Option[$tuple[K, V]] {
-        $if (idx >= $cslf.keys.len()) { $ret Option[$tuple[K, V]]::None; }
-        $ret Option[$tuple[K, V]]::Some(($cslf.keys[idx], $cslf.vals[idx]));
+    $mtd: at_packed(idx: uint64) -> Option[(K, V)] {
+        $if (idx >= $cslf.keys.len()) { $ret Option[(K, V)]::None; }
+        $ret Option[(K, V)]::Some(($cslf.keys[idx], $cslf.vals[idx]));
     }
 }
 
@@ -4125,7 +4125,7 @@ $impl: FollySortedVectorMap[K, V] {
     $mtd: find(k: K) -> Option[V] { $ret $cslf.inner.find(k); }
     $mtd: contains(k: K) -> bool { $ret $cslf.inner.contains(k); }
     $mtd: erase(k: K) -> bool { $ret $cslf.inner.erase(k); }
-    $mtd: at_index(idx: uint64) -> Option[$tuple[K, V]] { $ret $cslf.inner.at_index(idx); }
+    $mtd: at_index(idx: uint64) -> Option[(K, V)] { $ret $cslf.inner.at_index(idx); }
     $mtd: clear() -> void { $cslf.inner.clear(); }
 }
 
@@ -5314,7 +5314,7 @@ $impl: KlibKbtree[K, V] {
     }
     $mtd: kb_get(k: K) -> Option[V] { $ret $cslf.core.find(k); }
     $mtd: kb_del(k: K) -> Option[V] { $ret $cslf.core.erase(k); }
-    $mtd: kb_interval(k: K) -> $tuple[Option[K], Option[K]] {
+    $mtd: kb_interval(k: K) -> (Option[K], Option[K]) {
         $ret ($cslf.core.floor_key(k), $cslf.core.lower_bound(k));
     }
 }

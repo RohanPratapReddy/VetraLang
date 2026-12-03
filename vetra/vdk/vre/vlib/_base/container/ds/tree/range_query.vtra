@@ -1120,8 +1120,8 @@ $impl: OrderStatisticTree[K, V] {
         $ret Option[V]::Some(removed);
     }
 
-    $mtd: select(k: uint64) -> Option[$tuple[K, V]] {
-        $if (k >= $cslf.len()) { $ret Option[$tuple[K, V]]::None; }
+    $mtd: select(k: uint64) -> Option[(K, V)] {
+        $if (k >= $cslf.len()) { $ret Option[(K, V)]::None; }
         $var: uint64 cur <- $cslf.root;
         $var: uint64 rem <- k;
         $while (cur != DSA_NIL_U64) {
@@ -1130,13 +1130,13 @@ $impl: OrderStatisticTree[K, V] {
                 cur <- $cslf.nodes[cur].left;
             } $else {
                 $if (rem == lsz) {
-                    $ret Option[$tuple[K, V]]::Some(($cslf.nodes[cur].key, $cslf.nodes[cur].val));
+                    $ret Option[(K, V)]::Some(($cslf.nodes[cur].key, $cslf.nodes[cur].val));
                 }
                 rem <- rem - lsz - 1;
                 cur <- $cslf.nodes[cur].right;
             }
         }
-        $ret Option[$tuple[K, V]]::None;
+        $ret Option[(K, V)]::None;
     }
 
     $mtd: rank(key: K) -> uint64 {
@@ -1219,8 +1219,8 @@ $fn: tree_range_query_smoke_test() -> bool {
     ost.erase(20);
     $var: bool ost_ok <- (ost.len() == 3) && (ost.rank(30) == 1);
     $match: ost.select(2) {
-        Option[$tuple[int64, int64]]::Some(p) => { ost_ok <- ost_ok && (p.0 == 40); },
-        Option[$tuple[int64, int64]]::None => { $ret false; }
+        Option[(int64, int64)]::Some(p) => { ost_ok <- ost_ok && (p.0 == 40); },
+        Option[(int64, int64)]::None => { $ret false; }
     }
 
     $ret seg_ok && bit_ok && iv_ok && rt_ok && ost_ok;

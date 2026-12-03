@@ -101,17 +101,17 @@ $impl: Treap[K, V] {
         $cslf.free_head <- idx;
     }
 
-    $mtd: _split_node(cur: uint64, pivot: K) -> $tuple[uint64, uint64] {
+    $mtd: _split_node(cur: uint64, pivot: K) -> (uint64, uint64) {
         $if (cur == DSA_NIL_U64) {
             $ret (DSA_NIL_U64, DSA_NIL_U64);
         }
         $if ($cslf.nodes[cur].key <= pivot) {
-            $var: $tuple[uint64, uint64] sp <- $cslf._split_node($cslf.nodes[cur].right, pivot);
+            $var: (uint64, uint64) sp <- $cslf._split_node($cslf.nodes[cur].right, pivot);
             $cslf.nodes[cur].right <- sp.0;
             $cslf._pull(cur);
             $ret (cur, sp.1);
         }
-        $var: $tuple[uint64, uint64] sp <- $cslf._split_node($cslf.nodes[cur].left, pivot);
+        $var: (uint64, uint64) sp <- $cslf._split_node($cslf.nodes[cur].left, pivot);
         $cslf.nodes[cur].left <- sp.1;
         $cslf._pull(cur);
         $ret (sp.0, cur);
@@ -133,7 +133,7 @@ $impl: Treap[K, V] {
     $mtd: _insert_node(cur: uint64, nw: uint64) -> uint64 {
         $if (cur == DSA_NIL_U64) { $ret nw; }
         $if ($cslf.nodes[nw].priority > $cslf.nodes[cur].priority) {
-            $var: $tuple[uint64, uint64] sp <- $cslf._split_node(cur, $cslf.nodes[nw].key);
+            $var: (uint64, uint64) sp <- $cslf._split_node(cur, $cslf.nodes[nw].key);
             $cslf.nodes[nw].left <- sp.0;
             $cslf.nodes[nw].right <- sp.1;
             $cslf._pull(nw);
@@ -213,8 +213,8 @@ $impl: Treap[K, V] {
         $cslf._copy_subtree($cslf.nodes[idx].right, dst);
     }
 
-    $mtd: split(pivot: K) -> $tuple[Treap[K, V], Treap[K, V]] {
-        $var: $tuple[uint64, uint64] sp <- $cslf._split_node($cslf.root, pivot);
+    $mtd: split(pivot: K) -> (Treap[K, V], Treap[K, V]) {
+        $var: (uint64, uint64) sp <- $cslf._split_node($cslf.root, pivot);
         $var: Treap[K, V] lt <- Treap[K, V]::new(0x9E3779B97F4A7C15);
         $var: Treap[K, V] rt <- Treap[K, V]::new(0x9E3779B97F4A7C15 ^ 1);
         $cslf._copy_subtree(sp.0, &lt);
@@ -394,17 +394,17 @@ $impl: ImplicitTreap[T] {
         $cslf.nodes[idx].sz <- cnt;
     }
 
-    $mtd: _split_idx(cur: uint64, left_count: uint64) -> $tuple[uint64, uint64] {
+    $mtd: _split_idx(cur: uint64, left_count: uint64) -> (uint64, uint64) {
         $if (cur == DSA_NIL_U64) { $ret (DSA_NIL_U64, DSA_NIL_U64); }
         $cslf._push(cur);
         $var: uint64 lsz <- $cslf._sz($cslf.nodes[cur].left);
         $if (left_count <= lsz) {
-            $var: $tuple[uint64, uint64] sp <- $cslf._split_idx($cslf.nodes[cur].left, left_count);
+            $var: (uint64, uint64) sp <- $cslf._split_idx($cslf.nodes[cur].left, left_count);
             $cslf.nodes[cur].left <- sp.1;
             $cslf._pull(cur);
             $ret (sp.0, cur);
         }
-        $var: $tuple[uint64, uint64] sp <- $cslf._split_idx($cslf.nodes[cur].right, left_count - lsz - 1);
+        $var: (uint64, uint64) sp <- $cslf._split_idx($cslf.nodes[cur].right, left_count - lsz - 1);
         $cslf.nodes[cur].right <- sp.0;
         $cslf._pull(cur);
         $ret (cur, sp.1);
@@ -434,7 +434,7 @@ $impl: ImplicitTreap[T] {
         $if (idx > $cslf.len()) {
             $ret Result[void, TreeContainerError]::Err(TreeContainerError::ERR_TREE_INDEX_OUT_OF_RANGE);
         }
-        $var: $tuple[uint64, uint64] sp <- $cslf._split_idx($cslf.root, idx);
+        $var: (uint64, uint64) sp <- $cslf._split_idx($cslf.root, idx);
         $var: uint64 nw <- $cslf._alloc_node(val);
         $cslf.root <- $cslf._merge_nodes($cslf._merge_nodes(sp.0, nw), sp.1);
         $ret Result[void, TreeContainerError]::Ok(void);
@@ -445,8 +445,8 @@ $impl: ImplicitTreap[T] {
             $ret Result[void, TreeContainerError]::Err(TreeContainerError::ERR_TREE_BOUNDS_INVALID);
         }
         $if (l == r) { $ret Result[void, TreeContainerError]::Ok(void); }
-        $var: $tuple[uint64, uint64] sp1 <- $cslf._split_idx($cslf.root, l);
-        $var: $tuple[uint64, uint64] sp2 <- $cslf._split_idx(sp1.1, r - l);
+        $var: (uint64, uint64) sp1 <- $cslf._split_idx($cslf.root, l);
+        $var: (uint64, uint64) sp2 <- $cslf._split_idx(sp1.1, r - l);
         $if (sp2.0 != DSA_NIL_U64) {
             $cslf.nodes[sp2.0].lazy_rev <- !$cslf.nodes[sp2.0].lazy_rev;
         }
@@ -459,8 +459,8 @@ $impl: ImplicitTreap[T] {
             $ret Result[void, TreeContainerError]::Err(TreeContainerError::ERR_TREE_BOUNDS_INVALID);
         }
         $if (l == r) { $ret Result[void, TreeContainerError]::Ok(void); }
-        $var: $tuple[uint64, uint64] sp1 <- $cslf._split_idx($cslf.root, l);
-        $var: $tuple[uint64, uint64] sp2 <- $cslf._split_idx(sp1.1, r - l);
+        $var: (uint64, uint64) sp1 <- $cslf._split_idx($cslf.root, l);
+        $var: (uint64, uint64) sp2 <- $cslf._split_idx(sp1.1, r - l);
         $if (sp2.0 != DSA_NIL_U64) {
             $cslf._apply_add(sp2.0, delta);
         }
@@ -470,8 +470,8 @@ $impl: ImplicitTreap[T] {
 
     $mtd: range_sum(l: uint64, r: uint64) -> Option[T] {
         $if (l >= r || r > $cslf.len()) { $ret Option[T]::None; }
-        $var: $tuple[uint64, uint64] sp1 <- $cslf._split_idx($cslf.root, l);
-        $var: $tuple[uint64, uint64] sp2 <- $cslf._split_idx(sp1.1, r - l);
+        $var: (uint64, uint64) sp1 <- $cslf._split_idx($cslf.root, l);
+        $var: (uint64, uint64) sp2 <- $cslf._split_idx(sp1.1, r - l);
         $var: Option[T] out <- Option[T]::None;
         $if (sp2.0 != DSA_NIL_U64) {
             out <- Option[T]::Some($cslf.nodes[sp2.0].sum_val);
@@ -508,12 +508,12 @@ $impl: ImplicitTreap[T] {
         $cslf._collect_inorder($cslf.nodes[idx].right, dst);
     }
 
-    $mtd: split(idx: uint64) -> $tuple[ImplicitTreap[T], ImplicitTreap[T]] {
+    $mtd: split(idx: uint64) -> (ImplicitTreap[T], ImplicitTreap[T]) {
         $var: ImplicitTreap[T] lt <- ImplicitTreap[T]::new();
         $var: ImplicitTreap[T] rt <- ImplicitTreap[T]::new();
         $var: uint64 k <- idx;
         $if (k > $cslf.len()) { k <- $cslf.len(); }
-        $var: $tuple[uint64, uint64] sp <- $cslf._split_idx($cslf.root, k);
+        $var: (uint64, uint64) sp <- $cslf._split_idx($cslf.root, k);
         $cslf._collect_inorder(sp.0, &lt);
         $cslf._collect_inorder(sp.1, &rt);
         $cslf.root <- $cslf._merge_nodes(sp.0, sp.1);
@@ -616,7 +616,7 @@ $fn: tree_treap_smoke_test() -> bool {
     tp.insert(10, 100);
     tp.insert(30, 300);
     tp.insert(20, 200);
-    $var: $tuple[Treap[int64, int64], Treap[int64, int64]] sp <- tp.split(25);
+    $var: (Treap[int64, int64], Treap[int64, int64]) sp <- tp.split(25);
     $var: Treap[int64, int64] m <- sp.0.merge(&sp.1);
     $var: bool tp_ok <- (tp.len() == 4) && (sp.0.len() == 2) && (sp.1.len() == 2) && (m.len() == 4);
     tp_ok <- tp_ok && tp.erase(30) && (tp.len() == 3);
@@ -636,7 +636,7 @@ $fn: tree_treap_smoke_test() -> bool {
         Option[int64]::Some(s) => { it_ok <- it_ok && (s == 40); },
         Option[int64]::None => { $ret false; }
     }
-    $var: $tuple[ImplicitTreap[int64], ImplicitTreap[int64]] isp <- it.split(3);
+    $var: (ImplicitTreap[int64], ImplicitTreap[int64]) isp <- it.split(3);
     $var: ImplicitTreap[int64] im <- isp.0.merge(&isp.1);
     it_ok <- it_ok && (isp.0.len() == 3) && (im.len() == 6);
 

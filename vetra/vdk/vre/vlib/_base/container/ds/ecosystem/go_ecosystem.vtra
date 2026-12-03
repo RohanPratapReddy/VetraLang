@@ -966,38 +966,38 @@ $impl: GodsRedBlackTree[K, V] {
         $ret true;
     }
 
-    $mtd: left_min() -> Option[$tuple[K, V]] {
-        $if ($cslf.root == DSA_NIL_U64) { $ret Option[$tuple[K, V]]::None; }
+    $mtd: left_min() -> Option[(K, V)] {
+        $if ($cslf.root == DSA_NIL_U64) { $ret Option[(K, V)]::None; }
         $var: uint64 m <- $cslf._sub_min($cslf.root);
-        $ret Option[$tuple[K, V]]::Some(($cslf.nodes[m].key, $cslf.nodes[m].val));
+        $ret Option[(K, V)]::Some(($cslf.nodes[m].key, $cslf.nodes[m].val));
     }
 
-    $mtd: right_max() -> Option[$tuple[K, V]] {
-        $if ($cslf.root == DSA_NIL_U64) { $ret Option[$tuple[K, V]]::None; }
+    $mtd: right_max() -> Option[(K, V)] {
+        $if ($cslf.root == DSA_NIL_U64) { $ret Option[(K, V)]::None; }
         $var: uint64 m <- $cslf._sub_max($cslf.root);
-        $ret Option[$tuple[K, V]]::Some(($cslf.nodes[m].key, $cslf.nodes[m].val));
+        $ret Option[(K, V)]::Some(($cslf.nodes[m].key, $cslf.nodes[m].val));
     }
 
-    $mtd: floor(k: K) -> Option[$tuple[K, V]] {
+    $mtd: floor(k: K) -> Option[(K, V)] {
         $var: uint64 cur <- $cslf.root;
         $var: uint64 best <- DSA_NIL_U64;
         $while (cur != DSA_NIL_U64) {
             $if (!($cslf.nodes[cur].key > k)) { best <- cur; cur <- $cslf.nodes[cur].right; }
             $else { cur <- $cslf.nodes[cur].left; }
         }
-        $if (best == DSA_NIL_U64) { $ret Option[$tuple[K, V]]::None; }
-        $ret Option[$tuple[K, V]]::Some(($cslf.nodes[best].key, $cslf.nodes[best].val));
+        $if (best == DSA_NIL_U64) { $ret Option[(K, V)]::None; }
+        $ret Option[(K, V)]::Some(($cslf.nodes[best].key, $cslf.nodes[best].val));
     }
 
-    $mtd: ceiling(k: K) -> Option[$tuple[K, V]] {
+    $mtd: ceiling(k: K) -> Option[(K, V)] {
         $var: uint64 cur <- $cslf.root;
         $var: uint64 best <- DSA_NIL_U64;
         $while (cur != DSA_NIL_U64) {
             $if (!($cslf.nodes[cur].key < k)) { best <- cur; cur <- $cslf.nodes[cur].left; }
             $else { cur <- $cslf.nodes[cur].right; }
         }
-        $if (best == DSA_NIL_U64) { $ret Option[$tuple[K, V]]::None; }
-        $ret Option[$tuple[K, V]]::Some(($cslf.nodes[best].key, $cslf.nodes[best].val));
+        $if (best == DSA_NIL_U64) { $ret Option[(K, V)]::None; }
+        $ret Option[(K, V)]::Some(($cslf.nodes[best].key, $cslf.nodes[best].val));
     }
 
     $mtd: _inorder(cur: uint64, ks: &$list[K], vs: &$list[V]) -> void {
@@ -1366,10 +1366,10 @@ $impl: GodsTreeMap[K, V] {
     $mtd: put(k: K, v: V) -> void { $cslf.tree.put(k, v); }
     $mtd: get(k: K) -> Option[V] { $ret $cslf.tree.get(k); }
     $mtd: remove(k: K) -> bool { $ret $cslf.tree.remove(k); }
-    $mtd: min() -> Option[$tuple[K, V]] { $ret $cslf.tree.left_min(); }
-    $mtd: max() -> Option[$tuple[K, V]] { $ret $cslf.tree.right_max(); }
-    $mtd: floor(k: K) -> Option[$tuple[K, V]] { $ret $cslf.tree.floor(k); }
-    $mtd: ceiling(k: K) -> Option[$tuple[K, V]] { $ret $cslf.tree.ceiling(k); }
+    $mtd: min() -> Option[(K, V)] { $ret $cslf.tree.left_min(); }
+    $mtd: max() -> Option[(K, V)] { $ret $cslf.tree.right_max(); }
+    $mtd: floor(k: K) -> Option[(K, V)] { $ret $cslf.tree.floor(k); }
+    $mtd: ceiling(k: K) -> Option[(K, V)] { $ret $cslf.tree.ceiling(k); }
     $mtd: keys() -> $list[K] { $ret $cslf.tree.keys(); }
     $mtd: values() -> $list[V] { $ret $cslf.tree.values(); }
     $mtd: size() -> uint64 { $ret $cslf.tree.size(); }
@@ -1629,13 +1629,13 @@ $impl: TidwallBTreeMap[K, V] {
         }
     }
 
-    $mtd: get_at(idx_in: uint64) -> Option[$tuple[K, V]] {
-        $if (idx_in >= $cslf.len()) { $ret Option[$tuple[K, V]]::None; }
+    $mtd: get_at(idx_in: uint64) -> Option[(K, V)] {
+        $if (idx_in >= $cslf.len()) { $ret Option[(K, V)]::None; }
         $var: uint64 cur <- $cslf.root;
         $var: uint64 idx <- idx_in;
         $while (true) {
             $if ($cslf.nodes[cur].leaf) {
-                $ret Option[$tuple[K, V]]::Some(($cslf.nodes[cur].keys[idx], $cslf.nodes[cur].vals[idx]));
+                $ret Option[(K, V)]::Some(($cslf.nodes[cur].keys[idx], $cslf.nodes[cur].vals[idx]));
             }
             $var: uint64 i <- 0;
             $var: bool descended <- false;
@@ -1648,7 +1648,7 @@ $impl: TidwallBTreeMap[K, V] {
                 }
                 idx <- idx - csz;
                 $if (idx == 0) {
-                    $ret Option[$tuple[K, V]]::Some(($cslf.nodes[cur].keys[i], $cslf.nodes[cur].vals[i]));
+                    $ret Option[(K, V)]::Some(($cslf.nodes[cur].keys[i], $cslf.nodes[cur].vals[i]));
                 }
                 idx <- idx - 1;
                 i <- i + 1;
@@ -1797,7 +1797,7 @@ $impl: TidwallBTreeMap[K, V] {
         }
     }
 
-    $mtd: _ascend_rec(cur: uint64, lo: K, hi: K, out: &$list[$tuple[K, V]]) -> void {
+    $mtd: _ascend_rec(cur: uint64, lo: K, hi: K, out: &$list[(K, V)]) -> void {
         $var: uint64 nk <- $cslf.nodes[cur].keys.len();
         $var: uint64 i <- 0;
         $while (i < nk) {
@@ -1813,16 +1813,16 @@ $impl: TidwallBTreeMap[K, V] {
         $if (!$cslf.nodes[cur].leaf) { $cslf._ascend_rec($cslf.nodes[cur].children[nk], lo, hi, out); }
     }
 
-    $mtd: ascend_range(lo: K, hi: K) -> $list[$tuple[K, V]] {
-        $var: $list[$tuple[K, V]] out <- [];
+    $mtd: ascend_range(lo: K, hi: K) -> $list[(K, V)] {
+        $var: $list[(K, V)] out <- [];
         $if (lo > hi || $cslf.len() == 0) { $ret out; }
         $cslf._ascend_rec($cslf.root, lo, hi, &out);
         $ret out;
     }
 
-    $mtd: min() -> Option[$tuple[K, V]] { $ret $cslf.get_at(0); }
-    $mtd: max() -> Option[$tuple[K, V]] {
-        $if ($cslf.len() == 0) { $ret Option[$tuple[K, V]]::None; }
+    $mtd: min() -> Option[(K, V)] { $ret $cslf.get_at(0); }
+    $mtd: max() -> Option[(K, V)] {
+        $if ($cslf.len() == 0) { $ret Option[(K, V)]::None; }
         $ret $cslf.get_at($cslf.len() - 1);
     }
 }
@@ -2200,13 +2200,13 @@ $impl: HashicorpLruCache[K, V] {
         }
     }
 
-    $mtd: remove_oldest() -> Option[$tuple[K, V]] {
-        $if ($cslf.head == DSA_NIL_U64) { $ret Option[$tuple[K, V]]::None; }
+    $mtd: remove_oldest() -> Option[(K, V)] {
+        $if ($cslf.head == DSA_NIL_U64) { $ret Option[(K, V)]::None; }
         $var: uint64 old <- $cslf.head;
         $var: K ok <- $cslf.nodes[old].key;
         $var: V ov <- $cslf.nodes[old].val;
         $cslf.remove(ok);
-        $ret Option[$tuple[K, V]]::Some((ok, ov));
+        $ret Option[(K, V)]::Some((ok, ov));
     }
 
     $mtd: keys() -> $list[K] {
@@ -2254,8 +2254,8 @@ $impl: HashicorpTwoQueueCache[K, V] {
         $if ($cslf.len() < $cslf.cap_limit) { $ret; }
         $if ($cslf.recent.len() > 0 && ($cslf.recent.len() > $cslf.recent_size || $cslf.frequent.len() == 0)) {
             $match: $cslf.recent.remove_oldest() {
-                Option[$tuple[K, V]]::Some(pair) => { $cslf.recent_evict.add(pair.0, 1); },
-                Option[$tuple[K, V]]::None => {}
+                Option[(K, V)]::Some(pair) => { $cslf.recent_evict.add(pair.0, 1); },
+                Option[(K, V)]::None => {}
             }
             $ret;
         }
@@ -2336,13 +2336,13 @@ $impl: HashicorpArcCache[K, V] {
     $mtd: _replace(in_b2: bool) -> void {
         $if ($cslf.t1.len() > 0 && (($cslf.t1.len() > $cslf.p) || (in_b2 && $cslf.t1.len() == $cslf.p))) {
             $match: $cslf.t1.remove_oldest() {
-                Option[$tuple[K, V]]::Some(pair) => { $cslf.b1.add(pair.0, 1); },
-                Option[$tuple[K, V]]::None => {}
+                Option[(K, V)]::Some(pair) => { $cslf.b1.add(pair.0, 1); },
+                Option[(K, V)]::None => {}
             }
         } $else {
             $match: $cslf.t2.remove_oldest() {
-                Option[$tuple[K, V]]::Some(pair) => { $cslf.b2.add(pair.0, 1); },
-                Option[$tuple[K, V]]::None => {}
+                Option[(K, V)]::Some(pair) => { $cslf.b2.add(pair.0, 1); },
+                Option[(K, V)]::None => {}
             }
         }
     }
@@ -2872,17 +2872,17 @@ $impl: GoHuanduSkipList[K, V] {
         $ret Option[V]::None;
     }
 
-    $mtd: find_ge(k: K) -> Option[$tuple[K, V]] {
+    $mtd: find_ge(k: K) -> Option[(K, V)] {
         $var: uint64 cand <- $cslf._find_ge_idx(k);
-        $if (cand == DSA_NIL_U64) { $ret Option[$tuple[K, V]]::None; }
+        $if (cand == DSA_NIL_U64) { $ret Option[(K, V)]::None; }
         $match: $cslf.nodes[cand].key {
             Option[K]::Some(kk) => {
                 $match: $cslf.nodes[cand].val {
-                    Option[V]::Some(vv) => { $ret Option[$tuple[K, V]]::Some((kk, vv)); },
-                    Option[V]::None => { $ret Option[$tuple[K, V]]::None; }
+                    Option[V]::Some(vv) => { $ret Option[(K, V)]::Some((kk, vv)); },
+                    Option[V]::None => { $ret Option[(K, V)]::None; }
                 }
             },
-            Option[K]::None => { $ret Option[$tuple[K, V]]::None; }
+            Option[K]::None => { $ret Option[(K, V)]::None; }
         }
     }
 
@@ -2917,17 +2917,17 @@ $impl: GoHuanduSkipList[K, V] {
         $ret out;
     }
 
-    $mtd: front() -> Option[$tuple[K, V]] {
+    $mtd: front() -> Option[(K, V)] {
         $var: uint64 f <- $cslf.nodes[0].forward[0];
-        $if (f == DSA_NIL_U64) { $ret Option[$tuple[K, V]]::None; }
+        $if (f == DSA_NIL_U64) { $ret Option[(K, V)]::None; }
         $match: $cslf.nodes[f].key {
             Option[K]::Some(kk) => {
                 $match: $cslf.nodes[f].val {
-                    Option[V]::Some(vv) => { $ret Option[$tuple[K, V]]::Some((kk, vv)); },
-                    Option[V]::None => { $ret Option[$tuple[K, V]]::None; }
+                    Option[V]::Some(vv) => { $ret Option[(K, V)]::Some((kk, vv)); },
+                    Option[V]::None => { $ret Option[(K, V)]::None; }
                 }
             },
-            Option[K]::None => { $ret Option[$tuple[K, V]]::None; }
+            Option[K]::None => { $ret Option[(K, V)]::None; }
         }
     }
 }
@@ -3058,13 +3058,13 @@ $impl: GoArmonRadixTree[V] {
         $ret old;
     }
 
-    $mtd: longest_prefix(s: str) -> Option[$tuple[str, V]] {
+    $mtd: longest_prefix(s: str) -> Option[(str, V)] {
         $var: uint64 cur <- 0;
         $var: uint64 pos <- 0;
-        $var: Option[$tuple[str, V]] best <- Option[$tuple[str, V]]::None;
+        $var: Option[(str, V)] best <- Option[(str, V)]::None;
         $if ($cslf.nodes[0].has_val) {
             $match: $cslf.nodes[0].val {
-                Option[V]::Some(v) => { best <- Option[$tuple[str, V]]::Some(("", v)); },
+                Option[V]::Some(v) => { best <- Option[(str, V)]::Some(("", v)); },
                 Option[V]::None => {}
             }
         }
@@ -3078,7 +3078,7 @@ $impl: GoArmonRadixTree[V] {
             cur <- cid;
             $if ($cslf.nodes[cur].has_val) {
                 $match: $cslf.nodes[cur].val {
-                    Option[V]::Some(v) => { best <- Option[$tuple[str, V]]::Some((s.slice(0, pos), v)); },
+                    Option[V]::Some(v) => { best <- Option[(str, V)]::Some((s.slice(0, pos), v)); },
                     Option[V]::None => {}
                 }
             }
@@ -3086,7 +3086,7 @@ $impl: GoArmonRadixTree[V] {
         $ret best;
     }
 
-    $mtd: _walk_collect(ni: uint64, acc_str: str, out: &$list[$tuple[str, V]]) -> void {
+    $mtd: _walk_collect(ni: uint64, acc_str: str, out: &$list[(str, V)]) -> void {
         $var: str full <- acc_str + $cslf.nodes[ni].prefix;
         $if ($cslf.nodes[ni].has_val) {
             $match: $cslf.nodes[ni].val {
@@ -3101,8 +3101,8 @@ $impl: GoArmonRadixTree[V] {
         }
     }
 
-    $mtd: walk_prefix(pfx: str) -> $list[$tuple[str, V]] {
-        $var: $list[$tuple[str, V]] out <- [];
+    $mtd: walk_prefix(pfx: str) -> $list[(str, V)] {
+        $var: $list[(str, V)] out <- [];
         $var: uint64 cur <- 0;
         $var: uint64 pos <- 0;
         $var: str acc <- "";
@@ -3203,7 +3203,7 @@ $impl: GoXsyncMap[K, V] {
         $ret Option[V]::None;
     }
 
-    $mtd: load_and_store(k: K, v: V) -> $tuple[Option[V], bool] {
+    $mtd: load_and_store(k: K, v: V) -> (Option[V], bool) {
         $if ($cslf.count_len >= ($cslf.bucket_heads.len() * 3)) {
             $cslf._rehash($cslf.bucket_heads.len() * 2);
         }
@@ -3248,14 +3248,14 @@ $impl: GoXsyncMap[K, V] {
 
     $mtd: store(k: K, v: V) -> void { $cslf.load_and_store(k, v); }
 
-    $mtd: load_or_store(k: K, v: V) -> $tuple[V, bool] {
+    $mtd: load_or_store(k: K, v: V) -> (V, bool) {
         $match: $cslf.load(k) {
             Option[V]::Some(cur) => { $ret (cur, true); },
             Option[V]::None => { $cslf.store(k, v); $ret (v, false); }
         }
     }
 
-    $mtd: load_and_delete(k: K) -> $tuple[Option[V], bool] {
+    $mtd: load_and_delete(k: K) -> (Option[V], bool) {
         $var: uint64 hv <- $cslf.hasher.hash_u64(k.hash() as uint64);
         $var: uint64 b <- hv & ($cslf.bucket_heads.len() - 1);
         $var: uint64 bi <- $cslf.bucket_heads[b];
@@ -3482,10 +3482,10 @@ $fn: _go_eco_opt_none_i64(opt: Option[int64]) -> bool {
     $match: opt { Option[int64]::Some(_) => { $ret false; }, Option[int64]::None => { $ret true; } }
 }
 
-$fn: _go_eco_opt_pair_i64(opt: Option[$tuple[int64, int64]], a: int64, b: int64) -> bool {
+$fn: _go_eco_opt_pair_i64(opt: Option[(int64, int64)], a: int64, b: int64) -> bool {
     $match: opt {
-        Option[$tuple[int64, int64]]::Some(p) => { $ret p.0 == a && p.1 == b; },
-        Option[$tuple[int64, int64]]::None => { $ret false; }
+        Option[(int64, int64)]::Some(p) => { $ret p.0 == a && p.1 == b; },
+        Option[(int64, int64)]::None => { $ret false; }
     }
 }
 
@@ -3583,7 +3583,7 @@ $fn: ecosystem_go_smoke_test() -> bool {
 
     $var: GoXsyncMap[int64, int64] gxm <- GoXsyncMap[int64, int64]::new();
     gxm.store(10, 100);
-    $var: $tuple[int64, bool] los <- gxm.load_or_store(10, 999);
+    $var: (int64, bool) los <- gxm.load_or_store(10, 999);
     $var: bool gxm_ok <- los.0 == 100 && los.1 && gxm.size() == 1;
 
     $var: GoZyedidiaIntervalTree[int64, int64] gziv <- GoZyedidiaIntervalTree[int64, int64]::new();

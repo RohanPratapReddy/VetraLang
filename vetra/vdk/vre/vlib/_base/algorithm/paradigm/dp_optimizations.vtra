@@ -419,12 +419,12 @@ $impl: DivideConquerDpSolver {
 # SECTION 2: KNUTH-YAO, MONOTONE QUEUE, ALIENS/WQS, SOS, BITMASK, DIGIT, SLOPE TRICK
 # ============================================================================
 
-$fn: knuth_yao_optimal_dp(cost_flat: &$list[int64], n: uint64) -> Result[$tuple[int64, $list[uint64]], AlgoError] {
+$fn: knuth_yao_optimal_dp(cost_flat: &$list[int64], n: uint64) -> Result[(int64, $list[uint64]), AlgoError] {
     $if (n == 0) {
-        $ret Result[$tuple[int64, $list[uint64]], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+        $ret Result[(int64, $list[uint64]), AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
     }
     $if (cost_flat.len() != n * n) {
-        $ret Result[$tuple[int64, $list[uint64]], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+        $ret Result[(int64, $list[uint64]), AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
     }
     $var: int64 inf <- 4000000000000000000;
     $var: $list[int64] dp <- [];
@@ -460,7 +460,7 @@ $fn: knuth_yao_optimal_dp(cost_flat: &$list[int64], n: uint64) -> Result[$tuple[
         }
         span <- span + 1;
     }
-    $ret Result[$tuple[int64, $list[uint64]], AlgoError]::Ok((dp[n - 1], opt));
+    $ret Result[(int64, $list[uint64]), AlgoError]::Ok((dp[n - 1], opt));
 }
 
 $fn: monotone_queue_dp_bounded(
@@ -513,7 +513,7 @@ $fn: monotone_queue_dp_bounded(
     $ret Result[$list[int64], AlgoError]::Ok(dp_next);
 }
 
-$fn: _pdo_aliens_eval(arr: &$list[int64], lam: int64) -> $tuple[int64, uint64] {
+$fn: _pdo_aliens_eval(arr: &$list[int64], lam: int64) -> (int64, uint64) {
     $var: int64 neg_inf <- -4000000000000000000;
     $var: int64 not_val <- 0;
     $var: uint64 not_cnt <- 0;
@@ -565,7 +565,7 @@ $fn: aliens_wqs_binary_search_dp(arr: &$list[int64], k: uint64) -> Result[int64,
 
     $while (lo <= hi) {
         $var: int64 mid <- lo + ((hi - lo) / 2);
-        $var: $tuple[int64, uint64] res <- _pdo_aliens_eval(arr, mid);
+        $var: (int64, uint64) res <- _pdo_aliens_eval(arr, mid);
         $if (res.1 >= k) {
             best_lam <- mid;
             best_pen <- res.0;
@@ -871,8 +871,8 @@ $fn: paradigm_dp_optimizations_smoke_test() -> bool {
     ];
     $var: bool ky_ok <- false;
     $match: knuth_yao_optimal_dp(&ky_cost, 4) {
-        Result[$tuple[int64, $list[uint64]], AlgoError]::Ok(kr) => { ky_ok <- kr.0 == 29; },
-        Result[$tuple[int64, $list[uint64]], AlgoError]::Err(_) => {}
+        Result[(int64, $list[uint64]), AlgoError]::Ok(kr) => { ky_ok <- kr.0 == 29; },
+        Result[(int64, $list[uint64]), AlgoError]::Err(_) => {}
     }
 
     # 5. Monotone queue bounded DP & Aliens/WQS trick

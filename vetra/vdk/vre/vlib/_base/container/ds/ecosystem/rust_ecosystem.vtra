@@ -191,9 +191,9 @@ $impl: RustIndexMap[K, V] {
         }
     }
 
-    $mtd: get_index(idx: uint64) -> Option[$tuple[K, V]] {
-        $if (idx >= $cslf.entries.len()) { $ret Option[$tuple[K, V]]::None; }
-        $ret Option[$tuple[K, V]]::Some(($cslf.entries[idx].key, $cslf.entries[idx].val));
+    $mtd: get_index(idx: uint64) -> Option[(K, V)] {
+        $if (idx >= $cslf.entries.len()) { $ret Option[(K, V)]::None; }
+        $ret Option[(K, V)]::Some(($cslf.entries[idx].key, $cslf.entries[idx].val));
     }
 
     $mtd: swap_remove(k: K) -> Option[V] {
@@ -230,15 +230,15 @@ $impl: RustIndexMap[K, V] {
         $ret Option[V]::Some(out);
     }
 
-    $mtd: pop() -> Option[$tuple[K, V]] {
-        $if ($cslf.entries.len() == 0) { $ret Option[$tuple[K, V]]::None; }
+    $mtd: pop() -> Option[(K, V)] {
+        $if ($cslf.entries.len() == 0) { $ret Option[(K, V)]::None; }
         $var: uint64 last <- $cslf.entries.len() - 1;
         $var: K lk <- $cslf.entries[last].key;
         $var: V lv <- $cslf.entries[last].val;
         $var: uint64 slot <- $cslf._find_slot(lk, $cslf.entries[last].hv);
         $cslf.indices[slot] <- -2;
         $cslf.entries.pop();
-        $ret Option[$tuple[K, V]]::Some((lk, lv));
+        $ret Option[(K, V)]::Some((lk, lv));
     }
 
     $mtd: keys() -> $list[K] {
@@ -261,7 +261,7 @@ $impl: RustIndexSet[T] {
         $match: $cslf.core.get_index_of(v) { Option[uint64]::Some(_) => { $ret true; }, Option[uint64]::None => { $ret false; } }
     }
     $mtd: get_index(idx: uint64) -> Option[T] {
-        $match: $cslf.core.get_index(idx) { Option[$tuple[T, uint8]]::Some(p) => { $ret Option[T]::Some(p.0); }, Option[$tuple[T, uint8]]::None => { $ret Option[T]::None; } }
+        $match: $cslf.core.get_index(idx) { Option[(T, uint8)]::Some(p) => { $ret Option[T]::Some(p.0); }, Option[(T, uint8)]::None => { $ret Option[T]::None; } }
     }
     $mtd: get_index_of(v: T) -> Option[uint64] { $ret $cslf.core.get_index_of(v); }
     $mtd: swap_remove(v: T) -> bool {
@@ -271,7 +271,7 @@ $impl: RustIndexSet[T] {
         $match: $cslf.core.shift_remove(v) { Option[uint8]::Some(_) => { $ret true; }, Option[uint8]::None => { $ret false; } }
     }
     $mtd: pop() -> Option[T] {
-        $match: $cslf.core.pop() { Option[$tuple[T, uint8]]::Some(p) => { $ret Option[T]::Some(p.0); }, Option[$tuple[T, uint8]]::None => { $ret Option[T]::None; } }
+        $match: $cslf.core.pop() { Option[(T, uint8)]::Some(p) => { $ret Option[T]::Some(p.0); }, Option[(T, uint8)]::None => { $ret Option[T]::None; } }
     }
 }
 
@@ -1512,11 +1512,11 @@ $impl: RustImOrdMap[K, V] {
         $ret RustImOrdMap[K, V] { nodes: pool, root: nr, count_len: nl };
     }
 
-    $mtd: get_min() -> Option[$tuple[K, V]] {
-        $if ($cslf.root == DSA_NIL_U64) { $ret Option[$tuple[K, V]]::None; }
+    $mtd: get_min() -> Option[(K, V)] {
+        $if ($cslf.root == DSA_NIL_U64) { $ret Option[(K, V)]::None; }
         $var: uint64 cur <- $cslf.root;
         $while ($cslf.nodes[cur].left != DSA_NIL_U64) { cur <- $cslf.nodes[cur].left; }
-        $ret Option[$tuple[K, V]]::Some(($cslf.nodes[cur].key, $cslf.nodes[cur].val));
+        $ret Option[(K, V)]::Some(($cslf.nodes[cur].key, $cslf.nodes[cur].val));
     }
 
     $mtd: _inorder(cur: uint64, out: &$list[K]) -> void {
@@ -1965,9 +1965,9 @@ $impl: RustKeyedPriorityQueue[K, P] {
         }
     }
 
-    $mtd: peek() -> Option[$tuple[K, P]] {
-        $if ($cslf.heap.len() == 0) { $ret Option[$tuple[K, P]]::None; }
-        $ret Option[$tuple[K, P]]::Some(($cslf.heap[0].key, $cslf.heap[0].prio));
+    $mtd: peek() -> Option[(K, P)] {
+        $if ($cslf.heap.len() == 0) { $ret Option[(K, P)]::None; }
+        $ret Option[(K, P)]::Some(($cslf.heap[0].key, $cslf.heap[0].prio));
     }
 
     $mtd: _rem_pos(pos: uint64) -> _RustEcoKpqSlot[K, P] {
@@ -1985,19 +1985,19 @@ $impl: RustKeyedPriorityQueue[K, P] {
         $ret out;
     }
 
-    $mtd: pop() -> Option[$tuple[K, P]] {
-        $if ($cslf.heap.len() == 0) { $ret Option[$tuple[K, P]]::None; }
+    $mtd: pop() -> Option[(K, P)] {
+        $if ($cslf.heap.len() == 0) { $ret Option[(K, P)]::None; }
         $var: _RustEcoKpqSlot[K, P] out <- $cslf._rem_pos(0);
-        $ret Option[$tuple[K, P]]::Some((out.key, out.prio));
+        $ret Option[(K, P)]::Some((out.key, out.prio));
     }
 
-    $mtd: remove(k: K) -> Option[$tuple[K, P]] {
+    $mtd: remove(k: K) -> Option[(K, P)] {
         $match: $cslf.pos_map.get(k) {
             Option[uint64]::Some(pos) => {
                 $var: _RustEcoKpqSlot[K, P] out <- $cslf._rem_pos(pos);
-                $ret Option[$tuple[K, P]]::Some((out.key, out.prio));
+                $ret Option[(K, P)]::Some((out.key, out.prio));
             },
-            Option[uint64]::None => { $ret Option[$tuple[K, P]]::None; }
+            Option[uint64]::None => { $ret Option[(K, P)]::None; }
         }
     }
 }
@@ -2035,16 +2035,16 @@ $impl: RustBiHashMap[L, R] {
         $cslf.r2l.insert(r, l);
         $ret Result[void, CollectionError]::Ok(void);
     }
-    $mtd: remove_by_left(l: L) -> Option[$tuple[L, R]] {
+    $mtd: remove_by_left(l: L) -> Option[(L, R)] {
         $match: $cslf.l2r.swap_remove(l) {
-            Option[R]::Some(r) => { $cslf.r2l.swap_remove(r); $ret Option[$tuple[L, R]]::Some((l, r)); },
-            Option[R]::None => { $ret Option[$tuple[L, R]]::None; }
+            Option[R]::Some(r) => { $cslf.r2l.swap_remove(r); $ret Option[(L, R)]::Some((l, r)); },
+            Option[R]::None => { $ret Option[(L, R)]::None; }
         }
     }
-    $mtd: remove_by_right(r: R) -> Option[$tuple[L, R]] {
+    $mtd: remove_by_right(r: R) -> Option[(L, R)] {
         $match: $cslf.r2l.swap_remove(r) {
-            Option[L]::Some(l) => { $cslf.l2r.swap_remove(l); $ret Option[$tuple[L, R]]::Some((l, r)); },
-            Option[L]::None => { $ret Option[$tuple[L, R]]::None; }
+            Option[L]::Some(l) => { $cslf.l2r.swap_remove(l); $ret Option[(L, R)]::Some((l, r)); },
+            Option[L]::None => { $ret Option[(L, R)]::None; }
         }
     }
 }
@@ -2093,8 +2093,8 @@ $impl: RustLruCache[K, V] {
         $cslf.tail <- ni;
     }
 
-    $mtd: pop_lru() -> Option[$tuple[K, V]] {
-        $if ($cslf.head == DSA_NIL_U64) { $ret Option[$tuple[K, V]]::None; }
+    $mtd: pop_lru() -> Option[(K, V)] {
+        $if ($cslf.head == DSA_NIL_U64) { $ret Option[(K, V)]::None; }
         $var: uint64 old <- $cslf.head;
         $var: K ok <- $cslf.nodes[old].key;
         $var: V ov <- $cslf.nodes[old].val;
@@ -2103,22 +2103,22 @@ $impl: RustLruCache[K, V] {
         $cslf.nodes[old].active <- false;
         $cslf.nodes[old].next <- $cslf.free_head;
         $cslf.free_head <- old;
-        $ret Option[$tuple[K, V]]::Some((ok, ov));
+        $ret Option[(K, V)]::Some((ok, ov));
     }
 
-    $mtd: push(k: K, v: V) -> Option[$tuple[K, V]] {
-        $if ($cslf.cap_limit == 0) { $ret Option[$tuple[K, V]]::Some((k, v)); }
+    $mtd: push(k: K, v: V) -> Option[(K, V)] {
+        $if ($cslf.cap_limit == 0) { $ret Option[(K, V)]::Some((k, v)); }
         $match: $cslf.index.get(k) {
             Option[uint64]::Some(ni) => {
                 $var: V old <- $cslf.nodes[ni].val;
                 $cslf.nodes[ni].val <- v;
                 $cslf._unlink(ni);
                 $cslf._link_mru(ni);
-                $ret Option[$tuple[K, V]]::Some((k, old));
+                $ret Option[(K, V)]::Some((k, old));
             },
             Option[uint64]::None => {}
         }
-        $var: Option[$tuple[K, V]] evicted <- Option[$tuple[K, V]]::None;
+        $var: Option[(K, V)] evicted <- Option[(K, V)]::None;
         $if ($cslf.index.len() >= $cslf.cap_limit) { evicted <- $cslf.pop_lru(); }
         $var: uint64 ni <- DSA_NIL_U64;
         $if ($cslf.free_head != DSA_NIL_U64) {
@@ -2443,7 +2443,7 @@ $impl: RustFstMap {
         $match: $cslf.get(key) { Option[uint64]::Some(_) => { $ret true; }, Option[uint64]::None => { $ret false; } }
     }
 
-    $mtd: _collect_from(sid: uint64, cur_str: str, acc: uint64, out: &$list[$tuple[str, uint64]]) -> void {
+    $mtd: _collect_from(sid: uint64, cur_str: str, acc: uint64, out: &$list[(str, uint64)]) -> void {
         $if ($cslf.states[sid].is_final) {
             out.push((cur_str, acc + $cslf.states[sid].final_output));
         }
@@ -2457,8 +2457,8 @@ $impl: RustFstMap {
         }
     }
 
-    $mtd: prefix_search(prefix: str) -> $list[$tuple[str, uint64]] {
-        $var: $list[$tuple[str, uint64]] out <- [];
+    $mtd: prefix_search(prefix: str) -> $list[(str, uint64)] {
+        $var: $list[(str, uint64)] out <- [];
         $var: uint64 sid <- $cslf.root_state;
         $var: uint64 acc <- 0;
         $var: uint64 i <- 0;
@@ -3121,10 +3121,10 @@ $fn: _rust_eco_opt_eq_u64(opt: Option[uint64], want: uint64) -> bool {
     $match: opt { Option[uint64]::Some(v) => { $ret v == want; }, Option[uint64]::None => { $ret false; } }
 }
 
-$fn: _rust_eco_opt_pair_i64(opt: Option[$tuple[int64, int64]], a: int64, b: int64) -> bool {
+$fn: _rust_eco_opt_pair_i64(opt: Option[(int64, int64)], a: int64, b: int64) -> bool {
     $match: opt {
-        Option[$tuple[int64, int64]]::Some(p) => { $ret p.0 == a && p.1 == b; },
-        Option[$tuple[int64, int64]]::None => { $ret false; }
+        Option[(int64, int64)]::Some(p) => { $ret p.0 == a && p.1 == b; },
+        Option[(int64, int64)]::None => { $ret false; }
     }
 }
 

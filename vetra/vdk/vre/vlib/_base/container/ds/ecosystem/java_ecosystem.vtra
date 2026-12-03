@@ -1191,36 +1191,36 @@ $impl: GuavaTreeRangeSet[K] {
         $cslf.ranges <- out;
     }
 
-    $mtd: range_containing(x: K) -> Option[$tuple[K, K]] {
+    $mtd: range_containing(x: K) -> Option[(K, K)] {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.ranges.len();
         $while (lo < hi) {
             $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if ($cslf.ranges[mid].hi <= x) { lo <- mid + 1; }
             $elif (x < $cslf.ranges[mid].lo) { hi <- mid; }
-            $else { $ret Option[$tuple[K, K]]::Some(($cslf.ranges[mid].lo, $cslf.ranges[mid].hi)); }
+            $else { $ret Option[(K, K)]::Some(($cslf.ranges[mid].lo, $cslf.ranges[mid].hi)); }
         }
-        $ret Option[$tuple[K, K]]::None;
+        $ret Option[(K, K)]::None;
     }
 
     $mtd: contains(x: K) -> bool {
         $match: $cslf.range_containing(x) {
-            Option[$tuple[K, K]]::Some(_) => { $ret true; },
-            Option[$tuple[K, K]]::None => { $ret false; }
+            Option[(K, K)]::Some(_) => { $ret true; },
+            Option[(K, K)]::None => { $ret false; }
         }
     }
 
     $mtd: encloses(lo: K, hi: K) -> bool {
         $if (!(lo < hi)) { $ret true; }
         $match: $cslf.range_containing(lo) {
-            Option[$tuple[K, K]]::Some(r) => { $ret r.0 <= lo && hi <= r.1; },
-            Option[$tuple[K, K]]::None => { $ret false; }
+            Option[(K, K)]::Some(r) => { $ret r.0 <= lo && hi <= r.1; },
+            Option[(K, K)]::None => { $ret false; }
         }
     }
 
-    $mtd: span() -> Option[$tuple[K, K]] {
-        $if ($cslf.ranges.len() == 0) { $ret Option[$tuple[K, K]]::None; }
-        $ret Option[$tuple[K, K]]::Some(($cslf.ranges[0].lo, $cslf.ranges[$cslf.ranges.len() - 1].hi));
+    $mtd: span() -> Option[(K, K)] {
+        $if ($cslf.ranges.len() == 0) { $ret Option[(K, K)]::None; }
+        $ret Option[(K, K)]::Some(($cslf.ranges[0].lo, $cslf.ranges[$cslf.ranges.len() - 1].hi));
     }
 }
 
@@ -1971,7 +1971,7 @@ $impl: CommonsPatriciaTrie[V] {
     $mtd: size() -> uint64 { $ret $cslf.count_len; }
     $mtd: is_empty() -> bool { $ret $cslf.count_len == 0; }
 
-    $mtd: _nearest(k: str) -> $tuple[uint64, uint64, uint64] {
+    $mtd: _nearest(k: str) -> (uint64, uint64, uint64) {
         # Returns (down_parent_of_last, last_p, landed_x)
         $var: uint64 gp <- 0;
         $var: uint64 p <- 0;
@@ -1990,7 +1990,7 @@ $impl: CommonsPatriciaTrie[V] {
 
     $mtd: get(k: str) -> Option[V] {
         $if ($cslf.count_len == 0) { $ret Option[V]::None; }
-        $var: $tuple[uint64, uint64, uint64] loc <- $cslf._nearest(k);
+        $var: (uint64, uint64, uint64) loc <- $cslf._nearest(k);
         $var: uint64 x <- loc.2;
         $if ($cslf.nodes[x].occupied && $cslf.nodes[x].key == k) {
             $ret $cslf.nodes[x].val;
@@ -2004,7 +2004,7 @@ $impl: CommonsPatriciaTrie[V] {
 
     $mtd: select_key(k: str) -> Option[str] {
         $if ($cslf.count_len == 0) { $ret Option[str]::None; }
-        $var: $tuple[uint64, uint64, uint64] loc <- $cslf._nearest(k);
+        $var: (uint64, uint64, uint64) loc <- $cslf._nearest(k);
         $if (!$cslf.nodes[loc.2].occupied) { $ret Option[str]::None; }
         $ret Option[str]::Some($cslf.nodes[loc.2].key);
     }
@@ -2018,7 +2018,7 @@ $impl: CommonsPatriciaTrie[V] {
             $cslf.count_len <- 1;
             $ret Option[V]::None;
         }
-        $var: $tuple[uint64, uint64, uint64] loc <- $cslf._nearest(k);
+        $var: (uint64, uint64, uint64) loc <- $cslf._nearest(k);
         $var: uint64 x <- loc.2;
         $if ($cslf.nodes[x].occupied && $cslf.nodes[x].key == k) {
             $var: Option[V] old <- $cslf.nodes[x].val;
@@ -2055,7 +2055,7 @@ $impl: CommonsPatriciaTrie[V] {
 
     $mtd: remove(k: str) -> Option[V] {
         $if ($cslf.count_len == 0) { $ret Option[V]::None; }
-        $var: $tuple[uint64, uint64, uint64] loc <- $cslf._nearest(k);
+        $var: (uint64, uint64, uint64) loc <- $cslf._nearest(k);
         $var: uint64 gp <- loc.0;
         $var: uint64 p <- loc.1;
         $var: uint64 x <- loc.2;
@@ -2086,7 +2086,7 @@ $impl: CommonsPatriciaTrie[V] {
         $var: uint64 q <- p;
         $var: str qk <- $cslf.nodes[q].key;
         $var: Option[V] qv <- $cslf.nodes[q].val;
-        $var: $tuple[uint64, uint64, uint64] qloc <- $cslf._nearest(qk);
+        $var: (uint64, uint64, uint64) qloc <- $cslf._nearest(qk);
         $var: uint64 gp_q <- qloc.0;
         $var: uint64 r <- qloc.1;
         $var: uint8 dir_to_x <- _ej_key_bit(k, $cslf.nodes[q].bit_index as uint64);
@@ -3221,12 +3221,12 @@ $impl: AgronaOneToOneRingBuffer {
         $ret true;
     }
 
-    $mtd: read_one() -> Option[$tuple[int32, $list[uint8]]] {
+    $mtd: read_one() -> Option[(int32, $list[uint8])] {
         $while ($cslf.head_pos < $cslf.tail_pos) {
             $var: uint64 mask <- $cslf.data_cap - 1;
             $var: uint64 head_idx <- $cslf.head_pos & mask;
             $var: int32 rec_len <- _ej_get_i32_le(&$cslf.buf, head_idx);
-            $if (rec_len <= 0) { $ret Option[$tuple[int32, $list[uint8]]]::None; }
+            $if (rec_len <= 0) { $ret Option[(int32, $list[uint8])]::None; }
             $var: int32 msg_type <- _ej_get_i32_le(&$cslf.buf, head_idx + 4);
             $var: uint64 aligned <- _ej_align8(rec_len as uint64);
             $if (msg_type == -1) {
@@ -3240,9 +3240,9 @@ $impl: AgronaOneToOneRingBuffer {
             $while (i < plen) { payload.push($cslf.buf[head_idx + 8 + i]); i <- i + 1; }
             _ej_put_i32_le(&$cslf.buf, head_idx, 0);
             $cslf.head_pos <- $cslf.head_pos + aligned;
-            $ret Option[$tuple[int32, $list[uint8]]]::Some((msg_type, payload));
+            $ret Option[(int32, $list[uint8])]::Some((msg_type, payload));
         }
-        $ret Option[$tuple[int32, $list[uint8]]]::None;
+        $ret Option[(int32, $list[uint8])]::None;
     }
 }
 
@@ -3312,11 +3312,11 @@ $impl: AgronaManyToOneRingBuffer {
         }
     }
 
-    $mtd: read_one() -> Option[$tuple[int32, $list[uint8]]] {
+    $mtd: read_one() -> Option[(int32, $list[uint8])] {
         $while ($cslf.head_pos < $cslf.tail_pos) {
             $var: uint64 head_idx <- $cslf.head_pos & ($cslf.data_cap - 1);
             $var: int32 rec_len <- _ej_get_i32_le(&$cslf.buf, head_idx);
-            $if (rec_len <= 0) { $ret Option[$tuple[int32, $list[uint8]]]::None; }
+            $if (rec_len <= 0) { $ret Option[(int32, $list[uint8])]::None; }
             $var: int32 msg_type <- _ej_get_i32_le(&$cslf.buf, head_idx + 4);
             $var: uint64 aligned <- _ej_align8(rec_len as uint64);
             $if (msg_type == -1) {
@@ -3330,9 +3330,9 @@ $impl: AgronaManyToOneRingBuffer {
             $while (i < plen) { payload.push($cslf.buf[head_idx + 8 + i]); i <- i + 1; }
             _ej_put_i32_le(&$cslf.buf, head_idx, 0);
             $cslf.head_pos <- $cslf.head_pos + aligned;
-            $ret Option[$tuple[int32, $list[uint8]]]::Some((msg_type, payload));
+            $ret Option[(int32, $list[uint8])]::Some((msg_type, payload));
         }
-        $ret Option[$tuple[int32, $list[uint8]]]::None;
+        $ret Option[(int32, $list[uint8])]::None;
     }
 }
 
@@ -4280,8 +4280,8 @@ $fn: ecosystem_java_smoke_test() -> bool {
     $var: bool arb_w <- arb.write(7, &msg);
     $var: bool arb_r <- false;
     $match: arb.read_one() {
-        Option[$tuple[int32, $list[uint8]]]::Some(p) => { arb_r <- p.0 == 7 && p.1.len() == 4; },
-        Option[$tuple[int32, $list[uint8]]]::None => {}
+        Option[(int32, $list[uint8])]::Some(p) => { arb_r <- p.0 == 7 && p.1.len() == 4; },
+        Option[(int32, $list[uint8])]::None => {}
     }
     $var: AgronaInt2IntHashMap aim <- AgronaInt2IntHashMap::new(16, -1);
     aim.put(0, 100); aim.put(5, 500); aim.remove(0);

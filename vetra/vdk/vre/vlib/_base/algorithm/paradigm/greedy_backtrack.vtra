@@ -241,13 +241,13 @@ $fn: fractional_knapsack_f64(
 $fn: job_sequencing_deadlines(
     profits: &$list[uint64],
     deadlines: &$list[uint64]
-) -> Result[$tuple[uint64, $list[uint64]], AlgoError] {
+) -> Result[(uint64, $list[uint64]), AlgoError] {
     $if (profits.len() != deadlines.len()) {
-        $ret Result[$tuple[uint64, $list[uint64]], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+        $ret Result[(uint64, $list[uint64]), AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
     }
     $var: uint64 n <- profits.len();
     $if (n == 0) {
-        $ret Result[$tuple[uint64, $list[uint64]], AlgoError]::Ok((0, []));
+        $ret Result[(uint64, $list[uint64]), AlgoError]::Ok((0, []));
     }
 
     $var: $list[uint64] order <- [];
@@ -291,7 +291,7 @@ $fn: job_sequencing_deadlines(
         }
         i <- i + 1;
     }
-    $ret Result[$tuple[uint64, $list[uint64]], AlgoError]::Ok((total_profit, chosen));
+    $ret Result[(uint64, $list[uint64]), AlgoError]::Ok((total_profit, chosen));
 }
 
 $fn: greedy_coin_change_canonical(coins_desc: &$list[uint64], amount: uint64) -> Option[$list[uint64]] {
@@ -1003,10 +1003,10 @@ $fn: paradigm_greedy_backtrack_smoke_test() -> bool {
     }
     $var: bool job_ok <- false;
     $match: job_sequencing_deadlines(&[20, 15, 10, 5, 1], &[2, 2, 1, 3, 3]) {
-        Result[$tuple[uint64, $list[uint64]], AlgoError]::Ok(jr) => {
+        Result[(uint64, $list[uint64]), AlgoError]::Ok(jr) => {
             job_ok <- (jr.0 == 40) && (jr.1.len() == 3);
         },
-        Result[$tuple[uint64, $list[uint64]], AlgoError]::Err(_) => {}
+        Result[(uint64, $list[uint64]), AlgoError]::Err(_) => {}
     }
     $var: bool gc_ok <- false;
     $match: greedy_coin_change_canonical(&[25, 10, 5, 1], 41) {

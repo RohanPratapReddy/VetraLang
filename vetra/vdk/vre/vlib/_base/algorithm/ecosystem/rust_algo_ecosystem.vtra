@@ -685,7 +685,7 @@ $fn: rayon_par_zip_dot(a: &$list[float64], b: &$list[float64]) -> Result[float64
 # SECTION 3: PATHFINDING CRATE PARITY ALGORITHMS
 # ============================================================================
 
-$fn: _rse_validate_weighted_graph(n: uint64, adj: &$list[$list[$tuple[uint64, float64]]]) -> Result[void, GraphAlgoError] {
+$fn: _rse_validate_weighted_graph(n: uint64, adj: &$list[$list[(uint64, float64)]]) -> Result[void, GraphAlgoError] {
     $if (adj.len() != n) {
         $ret Result[void, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
     }
@@ -728,7 +728,7 @@ $fn: _rse_reconstruct_path(parent: &$list[uint64], start: uint64, goal: uint64) 
     $ret out;
 }
 
-$fn: _rse_heur_euclid(coords: &$list[$tuple[float64, float64]], u: uint64, goal: uint64) -> float64 {
+$fn: _rse_heur_euclid(coords: &$list[(float64, float64)], u: uint64, goal: uint64) -> float64 {
     $var: float64 dx <- coords[u].0 - coords[goal].0;
     $var: float64 dy <- coords[u].1 - coords[goal].1;
     $ret _rse_sqrt(dx * dx + dy * dy);
@@ -779,7 +779,7 @@ $fn: rust_pf_bfs(n: uint64, adj: &$list[$list[uint64]], start: uint64, goal: uin
     $ret Result[Option[$list[uint64]], GraphAlgoError]::Ok(Option[$list[uint64]]::None);
 }
 
-$fn: rust_pf_dijkstra(n: uint64, adj: &$list[$list[$tuple[uint64, float64]]], start: uint64, goal: uint64) -> Result[Option[RustPfPathResult], GraphAlgoError] {
+$fn: rust_pf_dijkstra(n: uint64, adj: &$list[$list[(uint64, float64)]], start: uint64, goal: uint64) -> Result[Option[RustPfPathResult], GraphAlgoError] {
     $if (start >= n || goal >= n) {
         $ret Result[Option[RustPfPathResult], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
     }
@@ -819,7 +819,7 @@ $fn: rust_pf_dijkstra(n: uint64, adj: &$list[$list[$tuple[uint64, float64]]], st
     $ret Result[Option[RustPfPathResult], GraphAlgoError]::Ok(Option[RustPfPathResult]::None);
 }
 
-$fn: rust_pf_astar(n: uint64, adj: &$list[$list[$tuple[uint64, float64]]], coords: &$list[$tuple[float64, float64]], start: uint64, goal: uint64) -> Result[Option[RustPfPathResult], GraphAlgoError] {
+$fn: rust_pf_astar(n: uint64, adj: &$list[$list[(uint64, float64)]], coords: &$list[(float64, float64)], start: uint64, goal: uint64) -> Result[Option[RustPfPathResult], GraphAlgoError] {
     $if (start >= n || goal >= n || coords.len() != n) {
         $ret Result[Option[RustPfPathResult], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
     }
@@ -861,7 +861,7 @@ $fn: rust_pf_astar(n: uint64, adj: &$list[$list[$tuple[uint64, float64]]], coord
     $ret Result[Option[RustPfPathResult], GraphAlgoError]::Ok(Option[RustPfPathResult]::None);
 }
 
-$fn: rust_pf_fringe_search(n: uint64, adj: &$list[$list[$tuple[uint64, float64]]], coords: &$list[$tuple[float64, float64]], start: uint64, goal: uint64) -> Result[Option[RustPfPathResult], GraphAlgoError] {
+$fn: rust_pf_fringe_search(n: uint64, adj: &$list[$list[(uint64, float64)]], coords: &$list[(float64, float64)], start: uint64, goal: uint64) -> Result[Option[RustPfPathResult], GraphAlgoError] {
     $if (start >= n || goal >= n || coords.len() != n) {
         $ret Result[Option[RustPfPathResult], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
     }
@@ -917,7 +917,7 @@ $fn: rust_pf_fringe_search(n: uint64, adj: &$list[$list[$tuple[uint64, float64]]
     $ret Result[Option[RustPfPathResult], GraphAlgoError]::Ok(Option[RustPfPathResult]::None);
 }
 
-$fn: _rse_idastar_dfs(u: uint64, goal: uint64, g: float64, bound: float64, adj: &$list[$list[$tuple[uint64, float64]]], coords: &$list[$tuple[float64, float64]], path: &mut $list[uint64], in_path: &mut $list[bool]) -> $tuple[bool, float64] {
+$fn: _rse_idastar_dfs(u: uint64, goal: uint64, g: float64, bound: float64, adj: &$list[$list[(uint64, float64)]], coords: &$list[(float64, float64)], path: &mut $list[uint64], in_path: &mut $list[bool]) -> (bool, float64) {
     $var: float64 f <- g + _rse_heur_euclid(coords, u, goal);
     $if (f > bound + 1.0e-12) { $ret (false, f); }
     $if (u == goal) { $ret (true, g); }
@@ -929,7 +929,7 @@ $fn: _rse_idastar_dfs(u: uint64, goal: uint64, g: float64, bound: float64, adj: 
         $if (!in_path[v]) {
             in_path[v] <- true;
             path.push(v);
-            $var: $tuple[bool, float64] res <- _rse_idastar_dfs(v, goal, g + w, bound, adj, coords, path, in_path);
+            $var: (bool, float64) res <- _rse_idastar_dfs(v, goal, g + w, bound, adj, coords, path, in_path);
             $if (res.0) { $ret res; }
             $if (res.1 < min_over) { min_over <- res.1; }
             path.pop();
@@ -940,7 +940,7 @@ $fn: _rse_idastar_dfs(u: uint64, goal: uint64, g: float64, bound: float64, adj: 
     $ret (false, min_over);
 }
 
-$fn: rust_pf_idastar(n: uint64, adj: &$list[$list[$tuple[uint64, float64]]], coords: &$list[$tuple[float64, float64]], start: uint64, goal: uint64) -> Result[Option[RustPfPathResult], GraphAlgoError] {
+$fn: rust_pf_idastar(n: uint64, adj: &$list[$list[(uint64, float64)]], coords: &$list[(float64, float64)], start: uint64, goal: uint64) -> Result[Option[RustPfPathResult], GraphAlgoError] {
     $if (start >= n || goal >= n || coords.len() != n) {
         $ret Result[Option[RustPfPathResult], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
     }
@@ -957,7 +957,7 @@ $fn: rust_pf_idastar(n: uint64, adj: &$list[$list[$tuple[uint64, float64]]], coo
 
     $var: uint32 iters <- 0;
     $while (iters < 100000) {
-        $var: $tuple[bool, float64] res <- _rse_idastar_dfs(start, goal, 0.0, bound, adj, coords, &mut path, &mut in_path);
+        $var: (bool, float64) res <- _rse_idastar_dfs(start, goal, 0.0, bound, adj, coords, &mut path, &mut in_path);
         $if (res.0) {
             $ret Result[Option[RustPfPathResult], GraphAlgoError]::Ok(Option[RustPfPathResult]::Some(RustPfPathResult {
                 path: path,
@@ -972,7 +972,7 @@ $fn: rust_pf_idastar(n: uint64, adj: &$list[$list[$tuple[uint64, float64]]], coo
     $ret Result[Option[RustPfPathResult], GraphAlgoError]::Ok(Option[RustPfPathResult]::None);
 }
 
-$fn: _rse_dijk_blocked(n: uint64, adj: &$list[$list[$tuple[uint64, float64]]], blk_v: &$list[bool], blk_e: &$list[$tuple[uint64, uint64]], src: uint64, dst: uint64) -> Option[RustPfPathResult] {
+$fn: _rse_dijk_blocked(n: uint64, adj: &$list[$list[(uint64, float64)]], blk_v: &$list[bool], blk_e: &$list[(uint64, uint64)], src: uint64, dst: uint64) -> Option[RustPfPathResult] {
     $if (blk_v[src] || blk_v[dst]) { $ret Option[RustPfPathResult]::None; }
     $var: $list[float64] dist <- [];
     $var: $list[uint64] par <- [];
@@ -1027,7 +1027,7 @@ $fn: _rse_paths_equal(a: &$list[uint64], b: &$list[uint64]) -> bool {
     $ret true;
 }
 
-$fn: rust_pf_yen_k_shortest(n: uint64, adj: &$list[$list[$tuple[uint64, float64]]], start: uint64, goal: uint64, k_max: uint64) -> Result[$list[RustPfPathResult], GraphAlgoError] {
+$fn: rust_pf_yen_k_shortest(n: uint64, adj: &$list[$list[(uint64, float64)]], start: uint64, goal: uint64, k_max: uint64) -> Result[$list[RustPfPathResult], GraphAlgoError] {
     $if (start >= n || goal >= n) {
         $ret Result[$list[RustPfPathResult], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
     }
@@ -1065,7 +1065,7 @@ $fn: rust_pf_yen_k_shortest(n: uint64, adj: &$list[$list[$tuple[uint64, float64]
             r <- 0;
             $while (r < i) { blk_v[root_path[r]] <- true; r <- r + 1; }
 
-            $var: $list[$tuple[uint64, uint64]] blk_e <- [];
+            $var: $list[(uint64, uint64)] blk_e <- [];
             $var: uint64 a_i <- 0;
             $while (a_i < accepted.len()) {
                 $var: $list[uint64] ap <- accepted[a_i].path;
@@ -2338,19 +2338,19 @@ $fn: rust_geo_haversine_distance(lat1_deg: float64, lon1_deg: float64, lat2_deg:
     $ret 2.0 * _RSE_EARTH_RADIUS_M * _rse_asin(root);
 }
 
-$fn: rust_geo_chaikin_smooth(pts: &$list[$tuple[float64, float64]], iterations: uint32) -> $list[$tuple[float64, float64]] {
-    $var: $list[$tuple[float64, float64]] cur <- [];
+$fn: rust_geo_chaikin_smooth(pts: &$list[(float64, float64)], iterations: uint32) -> $list[(float64, float64)] {
+    $var: $list[(float64, float64)] cur <- [];
     $var: uint64 i <- 0;
     $while (i < pts.len()) { cur.push(pts[i]); i <- i + 1; }
     $if (cur.len() < 3 || iterations == 0) { $ret cur; }
     $var: uint32 it <- 0;
     $while (it < iterations) {
-        $var: $list[$tuple[float64, float64]] nxt <- [cur[0]];
+        $var: $list[(float64, float64)] nxt <- [cur[0]];
         $var: uint64 n <- cur.len();
         i <- 0;
         $while (i + 1 < n) {
-            $var: $tuple[float64, float64] p0 <- cur[i];
-            $var: $tuple[float64, float64] p1 <- cur[i + 1];
+            $var: (float64, float64) p0 <- cur[i];
+            $var: (float64, float64) p1 <- cur[i + 1];
             nxt.push((0.75 * p0.0 + 0.25 * p1.0, 0.75 * p0.1 + 0.25 * p1.1));
             nxt.push((0.25 * p0.0 + 0.75 * p1.0, 0.25 * p0.1 + 0.75 * p1.1));
             i <- i + 1;
@@ -2362,7 +2362,7 @@ $fn: rust_geo_chaikin_smooth(pts: &$list[$tuple[float64, float64]], iterations: 
     $ret cur;
 }
 
-$fn: _rse_pt_seg_dist(p: $tuple[float64, float64], a: $tuple[float64, float64], b: $tuple[float64, float64]) -> float64 {
+$fn: _rse_pt_seg_dist(p: (float64, float64), a: (float64, float64), b: (float64, float64)) -> float64 {
     $var: float64 vx <- b.0 - a.0;
     $var: float64 vy <- b.1 - a.1;
     $var: float64 len2 <- vx * vx + vy * vy;
@@ -2375,7 +2375,7 @@ $fn: _rse_pt_seg_dist(p: $tuple[float64, float64], a: $tuple[float64, float64], 
     $ret cross / _rse_sqrt(len2);
 }
 
-$fn: _rse_rdp_mark(pts: &$list[$tuple[float64, float64]], lo: uint64, hi: uint64, eps: float64, keep: &mut $list[bool]) -> void {
+$fn: _rse_rdp_mark(pts: &$list[(float64, float64)], lo: uint64, hi: uint64, eps: float64, keep: &mut $list[bool]) -> void {
     $if (hi <= lo + 1) { $ret; }
     $var: float64 max_d <- -1.0;
     $var: uint64 idx <- lo;
@@ -2392,16 +2392,16 @@ $fn: _rse_rdp_mark(pts: &$list[$tuple[float64, float64]], lo: uint64, hi: uint64
     }
 }
 
-$fn: rust_geo_ramer_douglas_peucker(pts: &$list[$tuple[float64, float64]], epsilon: float64) -> Result[$list[$tuple[float64, float64]], AlgoError] {
+$fn: rust_geo_ramer_douglas_peucker(pts: &$list[(float64, float64)], epsilon: float64) -> Result[$list[(float64, float64)], AlgoError] {
     $if (!_rse_is_finite(epsilon) || epsilon < 0.0) {
-        $ret Result[$list[$tuple[float64, float64]], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        $ret Result[$list[(float64, float64)], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
     $var: uint64 n <- pts.len();
     $if (n <= 2) {
-        $var: $list[$tuple[float64, float64]] copy <- [];
+        $var: $list[(float64, float64)] copy <- [];
         $var: uint64 i <- 0;
         $while (i < n) { copy.push(pts[i]); i <- i + 1; }
-        $ret Result[$list[$tuple[float64, float64]], AlgoError]::Ok(copy);
+        $ret Result[$list[(float64, float64)], AlgoError]::Ok(copy);
     }
     $var: $list[bool] keep <- [];
     $var: uint64 i <- 0;
@@ -2409,16 +2409,16 @@ $fn: rust_geo_ramer_douglas_peucker(pts: &$list[$tuple[float64, float64]], epsil
     keep[0] <- true;
     keep[n - 1] <- true;
     _rse_rdp_mark(pts, 0, n - 1, epsilon, &mut keep);
-    $var: $list[$tuple[float64, float64]] out <- [];
+    $var: $list[(float64, float64)] out <- [];
     i <- 0;
     $while (i < n) {
         $if (keep[i]) { out.push(pts[i]); }
         i <- i + 1;
     }
-    $ret Result[$list[$tuple[float64, float64]], AlgoError]::Ok(out);
+    $ret Result[$list[(float64, float64)], AlgoError]::Ok(out);
 }
 
-$fn: rust_geo_bounding_rect(pts: &$list[$tuple[float64, float64]]) -> Result[RustGeoRect, AlgoError] {
+$fn: rust_geo_bounding_rect(pts: &$list[(float64, float64)]) -> Result[RustGeoRect, AlgoError] {
     $if (pts.len() == 0) {
         $ret Result[RustGeoRect, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
     }
@@ -2449,7 +2449,7 @@ $fn: _rse_on_seg(ax: float64, ay: float64, bx: float64, by: float64, px: float64
     $ret px >= minx && px <= maxx && py >= miny && py <= maxy;
 }
 
-$fn: rust_geo_contains_point(poly: &$list[$tuple[float64, float64]], px: float64, py: float64) -> bool {
+$fn: rust_geo_contains_point(poly: &$list[(float64, float64)], px: float64, py: float64) -> bool {
     $var: uint64 n <- poly.len();
     $if (n < 3) { $ret false; }
     $var: bool inside <- false;
@@ -2675,8 +2675,8 @@ $fn: ecosystem_rust_algo_smoke_test() -> bool {
         },
         Result[Option[$list[uint64]], GraphAlgoError]::Err(_) => { ok <- false; }
     }
-    $var: $list[$list[$tuple[uint64, float64]]] wadj <- [[(1, 1.0), (2, 4.0)], [(2, 2.0), (3, 5.0)], [(3, 1.0)], []];
-    $var: $list[$tuple[float64, float64]] coords <- [(0.0, 0.0), (1.0, 0.0), (1.0, 2.0), (2.0, 2.0)];
+    $var: $list[$list[(uint64, float64)]] wadj <- [[(1, 1.0), (2, 4.0)], [(2, 2.0), (3, 5.0)], [(3, 1.0)], []];
+    $var: $list[(float64, float64)] coords <- [(0.0, 0.0), (1.0, 0.0), (1.0, 2.0), (2.0, 2.0)];
     $match: rust_pf_dijkstra(4, &wadj, 0, 3) {
         Result[Option[RustPfPathResult], GraphAlgoError]::Ok(opt) => {
             $match: opt { Option[RustPfPathResult]::Some(pr) => { ok <- ok && (algo_abs_f64(pr.total_cost - 4.0) < 1.0e-12); }, Option[RustPfPathResult]::None => { ok <- false; } }
@@ -2772,8 +2772,8 @@ $fn: ecosystem_rust_algo_smoke_test() -> bool {
     ok <- ok && (rust_geo_haversine_distance(0.0, 0.0, 0.0, 1.0) > 111000.0)
         && (rust_geo_chaikin_smooth(&[(0.0, 0.0), (1.0, 1.0), (2.0, 0.0)], 1).len() == 6);
     $match: rust_geo_ramer_douglas_peucker(&[(0.0, 0.0), (1.0, 0.1), (2.0, 0.0)], 0.5) {
-        Result[$list[$tuple[float64, float64]], AlgoError]::Ok(rdp) => { ok <- ok && (rdp.len() == 2); },
-        Result[$list[$tuple[float64, float64]], AlgoError]::Err(_) => { ok <- false; }
+        Result[$list[(float64, float64)], AlgoError]::Ok(rdp) => { ok <- ok && (rdp.len() == 2); },
+        Result[$list[(float64, float64)], AlgoError]::Err(_) => { ok <- false; }
     }
     $match: rust_geo_bounding_rect(&[(1.0, 5.0), (-2.0, 3.0)]) {
         Result[RustGeoRect, AlgoError]::Ok(rc) => { ok <- ok && (rc.min_x == -2.0) && (rc.max_y == 5.0); },

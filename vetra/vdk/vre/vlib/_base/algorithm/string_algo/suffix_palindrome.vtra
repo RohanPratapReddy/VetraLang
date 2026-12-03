@@ -726,7 +726,7 @@ $fn: _sp_cmp_cyclic_rot(s: str, a: uint64, b: uint64) -> int8 {
     $ret 0;
 }
 
-$fn: bwt_encode(s: str) -> $tuple[str, uint64] {
+$fn: bwt_encode(s: str) -> (str, uint64) {
     $var: uint64 n <- s.len();
     $if (n == 0) { $ret ("", 0); }
 
@@ -824,7 +824,7 @@ $fn: bwt_encode(s: str) -> $tuple[str, uint64] {
         bwt.push(s.byte_at((rots[i] + n - 1) % n));
         i <- i + 1;
     }
-    $ret (bwt as str, primary_idx);
+    $ret (algo_text_of(&bwt), primary_idx);
 }
 
 $fn: bwt_decode_lf(bwt: str, primary_idx: uint64) -> Result[str, AlgoError] {
@@ -870,7 +870,7 @@ $fn: bwt_decode_lf(bwt: str, primary_idx: uint64) -> Result[str, AlgoError] {
         out[write_p] <- ch;
         row <- c_start[ch as uint64] + occ[row];
     }
-    $ret Result[str, AlgoError]::Ok(out as str);
+    $ret Result[str, AlgoError]::Ok(algo_text_of(&out));
 }
 
 $fn: mtf_encode(s: str) -> $list[uint8] {
@@ -913,7 +913,7 @@ $fn: mtf_decode(codes: &$list[uint8]) -> str {
         alpha[0] <- b;
         i <- i + 1;
     }
-    $ret out as str;
+    $ret algo_text_of(&out);
 }
 
 # ============================================================================
@@ -942,7 +942,7 @@ $fn: string_algo_suffix_palindrome_smoke_test() -> bool {
     $var: bool lyn_ok <- (lyn.len() >= 2) && (booth_minimal_rotation("bca") == 2) && (booth_minimal_rotation("bba") == 2);
 
     # 3. BWT + LF decode + MTF roundtrip
-    $var: $tuple[str, uint64] bw <- bwt_encode("banana");
+    $var: (str, uint64) bw <- bwt_encode("banana");
     $var: bool bwt_ok <- false;
     $match: bwt_decode_lf(bw.0, bw.1) {
         Result[str, AlgoError]::Ok(dec) => { bwt_ok <- dec == "banana"; },

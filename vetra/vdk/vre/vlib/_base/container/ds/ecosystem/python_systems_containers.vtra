@@ -728,7 +728,7 @@ $impl: XrDataArray2D {
         $ret acc / ($cslf.data.len() as float64);
     }
 
-    $mtd: shape() -> $tuple[uint64, uint64] { $ret ($cslf.nrows, $cslf.ncols); }
+    $mtd: shape() -> (uint64, uint64) { $ret ($cslf.nrows, $cslf.ncols); }
 }
 
 $struct: AkJaggedArray {
@@ -1201,9 +1201,9 @@ $impl: TorchTensorDataset {
         $cslf.labels.push(label);
     }
 
-    $mtd: get_item(idx: uint64) -> Option[$tuple[$list[float64], int64]] {
-        $if (idx >= $cslf.features.len()) { $ret Option[$tuple[$list[float64], int64]]::None; }
-        $ret Option[$tuple[$list[float64], int64]]::Some(($cslf.features[idx], $cslf.labels[idx]));
+    $mtd: get_item(idx: uint64) -> Option[($list[float64], int64)] {
+        $if (idx >= $cslf.features.len()) { $ret Option[($list[float64], int64)]::None; }
+        $ret Option[($list[float64], int64)]::Some(($cslf.features[idx], $cslf.labels[idx]));
     }
 
     $mtd: batch_features(start: uint64, end: uint64) -> $list[$list[float64]] {
@@ -1855,16 +1855,16 @@ $impl: PyIndexedGzipIndex {
         $ret Result[void, DataStructureError]::Ok(void);
     }
 
-    $mtd: locate_seek_point(uncomp_target: uint64) -> Option[$tuple[uint64, uint64]] {
-        $if ($cslf.uncomp_offsets.len() == 0) { $ret Option[$tuple[uint64, uint64]]::None; }
-        $if (uncomp_target < $cslf.uncomp_offsets[0]) { $ret Option[$tuple[uint64, uint64]]::None; }
+    $mtd: locate_seek_point(uncomp_target: uint64) -> Option[(uint64, uint64)] {
+        $if ($cslf.uncomp_offsets.len() == 0) { $ret Option[(uint64, uint64)]::None; }
+        $if (uncomp_target < $cslf.uncomp_offsets[0]) { $ret Option[(uint64, uint64)]::None; }
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.uncomp_offsets.len();
         $while (lo + 1 < hi) {
             $var: uint64 mid <- lo + ((hi - lo) / 2);
             $if ($cslf.uncomp_offsets[mid] <= uncomp_target) { lo <- mid; } $else { hi <- mid; }
         }
-        $ret Option[$tuple[uint64, uint64]]::Some(($cslf.comp_offsets[lo], $cslf.uncomp_offsets[lo]));
+        $ret Option[(uint64, uint64)]::Some(($cslf.comp_offsets[lo], $cslf.uncomp_offsets[lo]));
     }
 
     $mtd: set_total_uncompressed(total: uint64) -> void { $cslf.total_uncomp <- total; }

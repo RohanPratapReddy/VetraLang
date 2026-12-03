@@ -290,8 +290,8 @@ $fn: cpp_ranges_join[T](nested: &$list[$list[T]]) -> $list[T] {
     $ret out;
 }
 
-$fn: cpp_ranges_zip[A, B](a: &$list[A], b: &$list[B]) -> $list[$tuple[A, B]] {
-    $var: $list[$tuple[A, B]] out <- [];
+$fn: cpp_ranges_zip[A, B](a: &$list[A], b: &$list[B]) -> $list[(A, B)] {
+    $var: $list[(A, B)] out <- [];
     $var: uint64 lim <- algo_min_u64(a.len(), b.len());
     $var: uint64 i <- 0;
     $while (i < lim) {
@@ -301,8 +301,8 @@ $fn: cpp_ranges_zip[A, B](a: &$list[A], b: &$list[B]) -> $list[$tuple[A, B]] {
     $ret out;
 }
 
-$fn: cpp_ranges_adjacent[T](xs: &$list[T]) -> $list[$tuple[T, T]] {
-    $var: $list[$tuple[T, T]] out <- [];
+$fn: cpp_ranges_adjacent[T](xs: &$list[T]) -> $list[(T, T)] {
+    $var: $list[(T, T)] out <- [];
     $var: uint64 n <- xs.len();
     $if (n < 2) { $ret out; }
     $var: uint64 i <- 0;
@@ -313,8 +313,8 @@ $fn: cpp_ranges_adjacent[T](xs: &$list[T]) -> $list[$tuple[T, T]] {
     $ret out;
 }
 
-$fn: cpp_ranges_cartesian_product[A, B](a: &$list[A], b: &$list[B]) -> $list[$tuple[A, B]] {
-    $var: $list[$tuple[A, B]] out <- [];
+$fn: cpp_ranges_cartesian_product[A, B](a: &$list[A], b: &$list[B]) -> $list[(A, B)] {
+    $var: $list[(A, B)] out <- [];
     $var: uint64 i <- 0;
     $while (i < a.len()) {
         $var: uint64 j <- 0;
@@ -483,9 +483,9 @@ $fn: polyglot_c_cpp_algo_smoke_test() -> bool {
         Result[$list[int64], AlgoError]::Err(_) => { ok <- false; }
     }
 
-    $var: $list[$tuple[int64, int64]] zp <- cpp_ranges_zip[int64, int64](&[1, 2], &[10, 20, 30]);
-    $var: $list[$tuple[int64, int64]] adj <- cpp_ranges_adjacent[int64](&[1, 2, 3]);
-    $var: $list[$tuple[int64, int64]] cp <- cpp_ranges_cartesian_product[int64, int64](&[1, 2], &[3, 4]);
+    $var: $list[(int64, int64)] zp <- cpp_ranges_zip[int64, int64](&[1, 2], &[10, 20, 30]);
+    $var: $list[(int64, int64)] adj <- cpp_ranges_adjacent[int64](&[1, 2, 3]);
+    $var: $list[(int64, int64)] cp <- cpp_ranges_cartesian_product[int64, int64](&[1, 2], &[3, 4]);
     ok <- ok && (zp.len() == 2) && (zp[1].1 == 20) && (adj.len() == 2) && (cp.len() == 4);
     ok <- ok && (cpp_ranges_fold_left[int64, int64](&[1, 2, 3], 0, _ccpp_sub) == -6);
     ok <- ok && (cpp_ranges_fold_right[int64, int64](&[1, 2, 3], 0, _ccpp_sub) == 2);
