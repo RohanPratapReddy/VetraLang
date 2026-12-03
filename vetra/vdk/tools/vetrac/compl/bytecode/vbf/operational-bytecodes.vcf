@@ -4,6 +4,7 @@
 # This file is the single editable data source; a build tool converts it to the binary bytecode table (constant-time lookup).
 # The workbook and this file are checked against each other (.dmp/.seed/.tools/vcf_sync.py); changes are add-only. Known intentional
 # difference: the dunder registry row of classifier 0x03 and [dunder_registry] (108 entries) are newer than the workbook (70 entries).
+# Also newer than the workbook: sheet [sheet.bare_metal_bypass] (188 words, classifier 0x20 sub-domain 0x0004) and [error_registry.bare_metal_bypass].
 # ============================================================================
 
 [meta]
@@ -14,8 +15,8 @@ vbf_version = 2.2
 dcvbf_version = 2.2
 word_bits = 64
 msb_byte = 7
-total_sheets = 22
-total_opcodes = 5005
+total_sheets = 23
+total_opcodes = 5193
 
 [header_classifiers]
 # @row: classifier_hex | dec_id | space_class | consolidated_domain_or_scope | payload_width | sub_domains_and_entries | framing_and_notes
@@ -45,6 +46,7 @@ total_opcodes = 5005
 @row: 0x20 | 0x0001 | Bitwise & Conditionals | 4B (fixed) | 246 | 0x00010000–0x000100F5 | 0x20000000_0001001E ($cmp)
 @row: 0x20 | 0x0002 | Containers | 4B (fixed) | 192 | 0x00020000–0x000200BF | 0x20000000_000200A0 ($piecewise)
 @row: 0x20 | 0x0003 | Lang, OOP, Modules & FSM | 4B (fixed) | 320 | 0x00030000–0x0003013F | 0x20000000_00030000 ($struct)
+@row: 0x20 | 0x0004 | Bare Metal Bypass | 4B (fixed) | 188 | 0x00040000–0x0004070F | 0x20000000_00040001 ($bare_open)
 @row: 0x21 | — (D_32) | Dtypes & Passing ABI | 4B (fixed) | 156 | 0x00000000–0xD0000005 | 0x21000000_60002000 (float32)
 @row: 0x22 | 0x0000 | Formatting & Escapes | 4B (fixed) | 128 | 0x00000000–0x0000007F | 0x22000000_00000000
 @row: 0x22 | 0x0001 | IO & Streaming | 4B (fixed) | 128 | 0x00010000–0x0001007F | 0x22000000_00010000
@@ -248,7 +250,9 @@ total_opcodes = 5005
 @row: Units, Dim & SI Conversions | 0x0000 – 0x015F | 352 |  |  | 
 @row: Scientific Formulas & Laws | 0x0000 – 0x014F | 336 |  |  | 
 @row: Fixed Constants | 0x0000 – 0x00CF | 208 |  |  | 
+@row: Bare Metal Bypass | 0x040000 – 0x0407FF | 188 |  |  | 
 @row: Total Bytecodes | All 14 Sheets | 5005 |  |  | 
+@row: Total With Bare Metal Bypass | All 15 Sheets | 5193 |  |  | 
 @row: Sheet 5 Added Categories (Linear Algebra) | Opcode Range (2-Byte) | Count |  |  | 
 @row: Adv Decompositions & Canonical | 0x00D0 – 0x00DF | 16 |  |  | 
 @row: Eigenvalue & Krylov Solvers | 0x00E0 – 0x00EF | 16 |  |  | 
@@ -5525,6 +5529,231 @@ kind = constant
 @row: 0x24000000000000CD | 0x24 | 0x0000 | 0x00CD | 0 | 1 | 0x0001 | Exp Base-Change & Extended SI/Info Multipliers | $conv_mmhg_pa | 1 mmHg = 133.322387415 Pa |  |  |  | Conventional millimeter of mercury to SI Pascals.
 @row: 0x24000000000000CE | 0x24 | 0x0000 | 0x00CE | 0 | 1 | 0x0001 | Exp Base-Change & Extended SI/Info Multipliers | $conv_kcal_mol_j | 1 kcal/mol = 4184 J/mol |  |  |  | Thermochemical kilocalorie per mole to SI J/mol.
 @row: 0x24000000000000CF | 0x24 | 0x0000 | 0x00CF | 0 | 1 | 0x0001 | Exp Base-Change & Extended SI/Info Multipliers | $conv_ev_k | 1 eV/k_B = 11604.51812 K |  |  |  | Electronvolt-to-Kelvin thermal energy conversion factor.
+
+[sheet.bare_metal_bypass]
+sheet_name = Bare Metal Bypass
+msb = 0x20
+sub = 0x0004
+kind = opcode
+# @row: word64 | msb | sub | code | arity | ret | flags | category | operand | symbol | d8 | d16 | d32 | description
+@row: 0x2000000000040000 | 0x20 | 0x0004 | 0x0000 |  |  |  | Bare Forms & Records | $bare_tag | # <BYPASS::...> |  |  |  | any bypass tag (class word)
+@row: 0x2000000000040001 | 0x20 | 0x0004 | 0x0001 |  |  |  | Bare Forms & Records | $bare_open | # <BYPASS::S> |  |  |  | block form opening tag
+@row: 0x2000000000040002 | 0x20 | 0x0004 | 0x0002 |  |  |  | Bare Forms & Records | $bare_close | # </BYPASS::S> |  |  |  | block form closing tag
+@row: 0x2000000000040003 | 0x20 | 0x0004 | 0x0003 |  |  |  | Bare Forms & Records | $bare_line | # <[BYPASS]::S> |  |  |  | line form, to the end of the source file
+@row: 0x2000000000040004 | 0x20 | 0x0004 | 0x0004 |  |  |  | Bare Forms & Records | $bare_eof_end | (end of file) |  |  |  | implicit end of a line form region
+@row: 0x2000000000040005 | 0x20 | 0x0004 | 0x0005 |  |  |  | Bare Forms & Records | $bare_region | region |  |  |  | region record of section BARE
+@row: 0x2000000000040006 | 0x20 | 0x0004 | 0x0006 |  |  |  | Bare Forms & Records | $bare_fn | bare function |  |  |  | function declared inside a region
+@row: 0x2000000000040007 | 0x20 | 0x0004 | 0x0007 |  |  |  | Bare Forms & Records | $bare_call_in | $unsafe { f(); } |  |  |  | call from guarded code into a bare function
+@row: 0x2000000000040008 | 0x20 | 0x0004 | 0x0008 |  |  |  | Bare Forms & Records | $bare_enter | region entry |  |  |  | first instruction boundary of a region
+@row: 0x2000000000040009 | 0x20 | 0x0004 | 0x0009 |  |  |  | Bare Forms & Records | $bare_leave | region exit |  |  |  | last instruction boundary of a region
+@row: 0x2000000000040010 | 0x20 | 0x0004 | 0x0010 |  |  |  | Bare Gate & Policy | $bare_gate_refuse | --bypass=refuse |  |  |  | default: any tag is an error
+@row: 0x2000000000040011 | 0x20 | 0x0004 | 0x0011 |  |  |  | Bare Gate & Policy | $bare_gate_report | --bypass=report |  |  |  | list every region, then fail
+@row: 0x2000000000040012 | 0x20 | 0x0004 | 0x0012 |  |  |  | Bare Gate & Policy | $bare_gate_check | --bypass=check |  |  |  | analyse regions, emit nothing
+@row: 0x2000000000040013 | 0x20 | 0x0004 | 0x0013 |  |  |  | Bare Gate & Policy | $bare_gate_permit | --bypass=permit |  |  |  | emit bare code for listed files
+@row: 0x2000000000040014 | 0x20 | 0x0004 | 0x0014 |  |  |  | Bare Gate & Policy | $bare_gate_shadow | --bypass=shadow |  |  |  | test build: guards kept, artifact marked
+@row: 0x2000000000040015 | 0x20 | 0x0004 | 0x0015 |  |  |  | Bare Gate & Policy | $bare_manifest | bypass.vcf |  |  |  | manifest of permitted files
+@row: 0x2000000000040016 | 0x20 | 0x0004 | 0x0016 |  |  |  | Bare Gate & Policy | $bare_manifest_entry | manifest row |  |  |  | one permitted file with its hash and ceilings
+@row: 0x2000000000040017 | 0x20 | 0x0004 | 0x0017 |  |  |  | Bare Gate & Policy | $bare_audit_record | audit row |  |  |  | one reported region of a build
+@row: 0x2000000000040018 | 0x20 | 0x0004 | 0x0018 |  |  |  | Bare Gate & Policy | $bare_load_deny | loader default |  |  |  | loader refuses a module with section BARE
+@row: 0x2000000000040019 | 0x20 | 0x0004 | 0x0019 |  |  |  | Bare Gate & Policy | $bare_load_allow | --allow-bare=hash |  |  |  | loader accepts one module by core hash
+@row: 0x2000000000040100 | 0x20 | 0x0004 | 0x0100 |  |  |  | Bare Selector Axes | $bare_axis_kernels | $kernels: |  |  |  | selector axis kernels
+@row: 0x2000000000040101 | 0x20 | 0x0004 | 0x0101 |  |  |  | Bare Selector Axes | $bare_axis_checks | $checks: |  |  |  | selector axis checks
+@row: 0x2000000000040102 | 0x20 | 0x0004 | 0x0102 |  |  |  | Bare Selector Axes | $bare_axis_borrow | $borrow: |  |  |  | selector axis borrow
+@row: 0x2000000000040103 | 0x20 | 0x0004 | 0x0103 |  |  |  | Bare Selector Axes | $bare_axis_addr | $addr: |  |  |  | selector axis addr
+@row: 0x2000000000040104 | 0x20 | 0x0004 | 0x0104 |  |  |  | Bare Selector Axes | $bare_axis_mem | $mem: |  |  |  | selector axis mem
+@row: 0x2000000000040105 | 0x20 | 0x0004 | 0x0105 |  |  |  | Bare Selector Axes | $bare_axis_order | $order: |  |  |  | selector axis order
+@row: 0x2000000000040106 | 0x20 | 0x0004 | 0x0106 |  |  |  | Bare Selector Axes | $bare_axis_intr | $intr: |  |  |  | selector axis intr
+@row: 0x2000000000040107 | 0x20 | 0x0004 | 0x0107 |  |  |  | Bare Selector Axes | $bare_axis_priv | $priv: |  |  |  | selector axis priv
+@row: 0x2000000000040108 | 0x20 | 0x0004 | 0x0108 |  |  |  | Bare Selector Axes | $bare_axis_sched | $sched: |  |  |  | selector axis sched
+@row: 0x2000000000040109 | 0x20 | 0x0004 | 0x0109 |  |  |  | Bare Selector Axes | $bare_axis_mm | $mm: |  |  |  | selector axis mm
+@row: 0x200000000004010A | 0x20 | 0x0004 | 0x010A |  |  |  | Bare Selector Axes | $bare_axis_errors | $errors: |  |  |  | selector axis errors
+@row: 0x200000000004010B | 0x20 | 0x0004 | 0x010B |  |  |  | Bare Selector Axes | $bare_axis_target | $target: |  |  |  | selector axis target
+@row: 0x200000000004010C | 0x20 | 0x0004 | 0x010C |  |  |  | Bare Selector Axes | $bare_axis_host | $host: |  |  |  | selector axis host
+@row: 0x200000000004010D | 0x20 | 0x0004 | 0x010D |  |  |  | Bare Selector Axes | $bare_axis_secret | $secret: |  |  |  | selector axis secret
+@row: 0x2000000000040200 | 0x20 | 0x0004 | 0x0200 |  |  |  | Bare Kernel Selectors | $bare_k_all | $kernels:$all |  |  |  | every kernel and every protection
+@row: 0x2000000000040201 | 0x20 | 0x0004 | 0x0201 |  |  |  | Bare Kernel Selectors | $bare_k_none | $kernels:$none |  |  |  | no kernel; other axes only
+@row: 0x2000000000040210 | 0x20 | 0x0004 | 0x0210 |  |  |  | Bare Kernel Selectors | $bare_k_comp | $kernels:$comp |  |  |  | kernel selector comp; kernel_mask bit 0
+@row: 0x2000000000040211 | 0x20 | 0x0004 | 0x0211 |  |  |  | Bare Kernel Selectors | $bare_k_exec | $kernels:$exec |  |  |  | kernel selector exec; kernel_mask bit 1
+@row: 0x2000000000040212 | 0x20 | 0x0004 | 0x0212 |  |  |  | Bare Kernel Selectors | $bare_k_tc | $kernels:$tc |  |  |  | kernel selector tc; kernel_mask bit 2
+@row: 0x2000000000040213 | 0x20 | 0x0004 | 0x0213 |  |  |  | Bare Kernel Selectors | $bare_k_hw | $kernels:$hw |  |  |  | kernel selector hw; kernel_mask bit 3
+@row: 0x2000000000040214 | 0x20 | 0x0004 | 0x0214 |  |  |  | Bare Kernel Selectors | $bare_k_vm | $kernels:$vm |  |  |  | kernel selector vm; kernel_mask bit 4
+@row: 0x2000000000040215 | 0x20 | 0x0004 | 0x0215 |  |  |  | Bare Kernel Selectors | $bare_k_dbg | $kernels:$dbg |  |  |  | kernel selector dbg; kernel_mask bit 5
+@row: 0x2000000000040216 | 0x20 | 0x0004 | 0x0216 |  |  |  | Bare Kernel Selectors | $bare_k_vmem | $kernels:$vmem |  |  |  | kernel selector vmem; kernel_mask bit 6
+@row: 0x2000000000040217 | 0x20 | 0x0004 | 0x0217 |  |  |  | Bare Kernel Selectors | $bare_k_autograd | $kernels:$autograd |  |  |  | kernel selector autograd; kernel_mask bit 7
+@row: 0x2000000000040218 | 0x20 | 0x0004 | 0x0218 |  |  |  | Bare Kernel Selectors | $bare_k_nete | $kernels:$nete |  |  |  | kernel selector nete; kernel_mask bit 8
+@row: 0x2000000000040219 | 0x20 | 0x0004 | 0x0219 |  |  |  | Bare Kernel Selectors | $bare_k_dbe | $kernels:$dbe |  |  |  | kernel selector dbe; kernel_mask bit 9
+@row: 0x200000000004021A | 0x20 | 0x0004 | 0x021A |  |  |  | Bare Kernel Selectors | $bare_k_mk | $kernels:$mk |  |  |  | kernel selector mk; kernel_mask bit 10
+@row: 0x200000000004021B | 0x20 | 0x0004 | 0x021B |  |  |  | Bare Kernel Selectors | $bare_k_agce | $kernels:$agce |  |  |  | kernel selector agce; kernel_mask bit 11
+@row: 0x200000000004021C | 0x20 | 0x0004 | 0x021C |  |  |  | Bare Kernel Selectors | $bare_k_cachee | $kernels:$cachee |  |  |  | kernel selector cachee; kernel_mask bit 12
+@row: 0x200000000004021D | 0x20 | 0x0004 | 0x021D |  |  |  | Bare Kernel Selectors | $bare_k_dsae | $kernels:$dsae |  |  |  | kernel selector dsae; kernel_mask bit 13
+@row: 0x200000000004021E | 0x20 | 0x0004 | 0x021E |  |  |  | Bare Kernel Selectors | $bare_k_maoe | $kernels:$maoe |  |  |  | kernel selector maoe; kernel_mask bit 14
+@row: 0x200000000004021F | 0x20 | 0x0004 | 0x021F |  |  |  | Bare Kernel Selectors | $bare_k_mesh | $kernels:$mesh |  |  |  | kernel selector mesh; kernel_mask bit 15
+@row: 0x2000000000040220 | 0x20 | 0x0004 | 0x0220 |  |  |  | Bare Kernel Selectors | $bare_k_pipeline | $kernels:$pipeline |  |  |  | kernel selector pipeline; kernel_mask bit 16
+@row: 0x2000000000040221 | 0x20 | 0x0004 | 0x0221 |  |  |  | Bare Kernel Selectors | $bare_k_vctrl | $kernels:$vctrl |  |  |  | kernel selector vctrl; kernel_mask bit 17
+@row: 0x2000000000040222 | 0x20 | 0x0004 | 0x0222 |  |  |  | Bare Kernel Selectors | $bare_k_vetragot | $kernels:$vetragot |  |  |  | kernel selector vetragot; kernel_mask bit 18
+@row: 0x2000000000040223 | 0x20 | 0x0004 | 0x0223 |  |  |  | Bare Kernel Selectors | $bare_k_vmmu | $kernels:$vmmu |  |  |  | kernel selector vmmu; kernel_mask bit 19
+@row: 0x2000000000040224 | 0x20 | 0x0004 | 0x0224 |  |  |  | Bare Kernel Selectors | $bare_k_exec_sched | $kernels:$exec_sched |  |  |  | kernel selector exec_sched; kernel_mask bit 20
+@row: 0x2000000000040225 | 0x20 | 0x0004 | 0x0225 |  |  |  | Bare Kernel Selectors | $bare_k_exec_steal | $kernels:$exec_steal |  |  |  | kernel selector exec_steal; kernel_mask bit 21
+@row: 0x2000000000040226 | 0x20 | 0x0004 | 0x0226 |  |  |  | Bare Kernel Selectors | $bare_k_stackpointer | $kernels:$stackpointer |  |  |  | kernel selector stackpointer; kernel_mask bit 22
+@row: 0x2000000000040227 | 0x20 | 0x0004 | 0x0227 |  |  |  | Bare Kernel Selectors | $bare_k_addr_trans_table | $kernels:$addr_trans_table |  |  |  | kernel selector addr_trans_table; kernel_mask bit 23
+@row: 0x2000000000040228 | 0x20 | 0x0004 | 0x0228 |  |  |  | Bare Kernel Selectors | $bare_k_addr_ref_table | $kernels:$addr_ref_table |  |  |  | kernel selector addr_ref_table; kernel_mask bit 24
+@row: 0x2000000000040230 | 0x20 | 0x0004 | 0x0230 |  |  |  | Bare Kernel Selectors | $bare_k_vmem_core | $kernels:$vmem_core |  |  |  | kernel selector vmem_core; kernel_mask bit 25
+@row: 0x2000000000040231 | 0x20 | 0x0004 | 0x0231 |  |  |  | Bare Kernel Selectors | $bare_k_vmem_store | $kernels:$vmem_store |  |  |  | kernel selector vmem_store; kernel_mask bit 26
+@row: 0x2000000000040232 | 0x20 | 0x0004 | 0x0232 |  |  |  | Bare Kernel Selectors | $bare_k_vmem_resilience | $kernels:$vmem_resilience |  |  |  | kernel selector vmem_resilience; kernel_mask bit 27
+@row: 0x2000000000040233 | 0x20 | 0x0004 | 0x0233 |  |  |  | Bare Kernel Selectors | $bare_k_vmem_engine | $kernels:$vmem_engine |  |  |  | kernel selector vmem_engine; kernel_mask bit 28
+@row: 0x2000000000040234 | 0x20 | 0x0004 | 0x0234 |  |  |  | Bare Kernel Selectors | $bare_k_vmem_bridge | $kernels:$vmem_bridge |  |  |  | kernel selector vmem_bridge; kernel_mask bit 29
+@row: 0x2000000000040300 | 0x20 | 0x0004 | 0x0300 |  |  |  | Bare Checks Values | $bare_checks_all | $checks:$all |  |  |  | all run time checks
+@row: 0x2000000000040301 | 0x20 | 0x0004 | 0x0301 |  |  |  | Bare Checks Values | $bare_checks_bounds | $checks:$bounds |  |  |  | bounds checks (trap oob); axis_mask bit 0
+@row: 0x2000000000040302 | 0x20 | 0x0004 | 0x0302 |  |  |  | Bare Checks Values | $bare_checks_div0 | $checks:$div0 |  |  |  | divide by zero check; axis_mask bit 1
+@row: 0x2000000000040303 | 0x20 | 0x0004 | 0x0303 |  |  |  | Bare Checks Values | $bare_checks_overflow | $checks:$overflow |  |  |  | checked overflow traps; axis_mask bit 2
+@row: 0x2000000000040304 | 0x20 | 0x0004 | 0x0304 |  |  |  | Bare Checks Values | $bare_checks_shift | $checks:$shift |  |  |  | shift range trap; axis_mask bit 3
+@row: 0x2000000000040305 | 0x20 | 0x0004 | 0x0305 |  |  |  | Bare Checks Values | $bare_checks_align | $checks:$align |  |  |  | alignment checks; axis_mask bit 4
+@row: 0x2000000000040306 | 0x20 | 0x0004 | 0x0306 |  |  |  | Bare Checks Values | $bare_checks_null | $checks:$null |  |  |  | null checks; axis_mask bit 5
+@row: 0x2000000000040307 | 0x20 | 0x0004 | 0x0307 |  |  |  | Bare Checks Values | $bare_checks_init | $checks:$init |  |  |  | definite initialization; axis_mask bit 6
+@row: 0x2000000000040308 | 0x20 | 0x0004 | 0x0308 |  |  |  | Bare Checks Values | $bare_checks_type | $checks:$type |  |  |  | tag and checked cast checks; axis_mask bit 7
+@row: 0x2000000000040309 | 0x20 | 0x0004 | 0x0309 |  |  |  | Bare Checks Values | $bare_checks_assert | $checks:$assert |  |  |  | assertions and contracts; axis_mask bit 8
+@row: 0x200000000004030A | 0x20 | 0x0004 | 0x030A |  |  |  | Bare Checks Values | $bare_checks_stack | $checks:$stack |  |  |  | stack probes and depth limit; axis_mask bit 9
+@row: 0x200000000004030B | 0x20 | 0x0004 | 0x030B |  |  |  | Bare Checks Values | $bare_checks_unreachable | $checks:$unreachable |  |  |  | unreachable traps; axis_mask bit 10
+@row: 0x2000000000040320 | 0x20 | 0x0004 | 0x0320 |  |  |  | Bare Borrow Values | $bare_borrow_all | $borrow:$all |  |  |  | all borrow checking
+@row: 0x2000000000040321 | 0x20 | 0x0004 | 0x0321 |  |  |  | Bare Borrow Values | $bare_borrow_move | $borrow:$move |  |  |  | move rules; axis_mask bit 12
+@row: 0x2000000000040322 | 0x20 | 0x0004 | 0x0322 |  |  |  | Bare Borrow Values | $bare_borrow_alias | $borrow:$alias |  |  |  | alias rules; axis_mask bit 13
+@row: 0x2000000000040323 | 0x20 | 0x0004 | 0x0323 |  |  |  | Bare Borrow Values | $bare_borrow_lifetime | $borrow:$lifetime |  |  |  | lifetime rules; axis_mask bit 14
+@row: 0x2000000000040324 | 0x20 | 0x0004 | 0x0324 |  |  |  | Bare Borrow Values | $bare_borrow_send_sync | $borrow:$send_sync |  |  |  | send_sync rules; axis_mask bit 15
+@row: 0x2000000000040330 | 0x20 | 0x0004 | 0x0330 |  |  |  | Bare Addr Values | $bare_addr_all | $addr:$all |  |  |  | all addressing protections
+@row: 0x2000000000040331 | 0x20 | 0x0004 | 0x0331 |  |  |  | Bare Addr Values | $bare_addr_raw | $addr:$raw |  |  |  | raw machine addresses; axis_mask bit 16
+@row: 0x2000000000040332 | 0x20 | 0x0004 | 0x0332 |  |  |  | Bare Addr Values | $bare_addr_phys | $addr:$phys |  |  |  | physical addresses; axis_mask bit 17
+@row: 0x2000000000040333 | 0x20 | 0x0004 | 0x0333 |  |  |  | Bare Addr Values | $bare_addr_identity | $addr:$identity |  |  |  | identity mapped address space; axis_mask bit 18
+@row: 0x2000000000040334 | 0x20 | 0x0004 | 0x0334 |  |  |  | Bare Addr Values | $bare_addr_mmu_off | $addr:$mmu_off |  |  |  | execute with translation off; axis_mask bit 19
+@row: 0x2000000000040335 | 0x20 | 0x0004 | 0x0335 |  |  |  | Bare Addr Values | $bare_addr_guard | $addr:$guard |  |  |  | no guard pages, canaries or red zones; axis_mask bit 20
+@row: 0x2000000000040336 | 0x20 | 0x0004 | 0x0336 |  |  |  | Bare Addr Values | $bare_addr_wx | $addr:$wx |  |  |  | writable and executable memory; axis_mask bit 21
+@row: 0x2000000000040337 | 0x20 | 0x0004 | 0x0337 |  |  |  | Bare Addr Values | $bare_addr_pkey | $addr:$pkey |  |  |  | no protection key switching; axis_mask bit 22
+@row: 0x2000000000040340 | 0x20 | 0x0004 | 0x0340 |  |  |  | Bare Mem Values | $bare_mem_all | $mem:$all |  |  |  | every memory space
+@row: 0x2000000000040341 | 0x20 | 0x0004 | 0x0341 |  |  |  | Bare Mem Values | $bare_mem_dram | $mem:$dram |  |  |  | host or device main memory; axis_mask bit 24
+@row: 0x2000000000040342 | 0x20 | 0x0004 | 0x0342 |  |  |  | Bare Mem Values | $bare_mem_reg | $mem:$reg |  |  |  | named registers; axis_mask bit 25
+@row: 0x2000000000040343 | 0x20 | 0x0004 | 0x0343 |  |  |  | Bare Mem Values | $bare_mem_mmio | $mem:$mmio |  |  |  | memory mapped device registers; axis_mask bit 26
+@row: 0x2000000000040344 | 0x20 | 0x0004 | 0x0344 |  |  |  | Bare Mem Values | $bare_mem_pio | $mem:$pio |  |  |  | x86 port input output; axis_mask bit 27
+@row: 0x2000000000040345 | 0x20 | 0x0004 | 0x0345 |  |  |  | Bare Mem Values | $bare_mem_dma | $mem:$dma |  |  |  | DMA descriptors and bus addresses; axis_mask bit 28
+@row: 0x2000000000040346 | 0x20 | 0x0004 | 0x0346 |  |  |  | Bare Mem Values | $bare_mem_rodata | $mem:$rodata |  |  |  | stores into read only data; axis_mask bit 29
+@row: 0x2000000000040347 | 0x20 | 0x0004 | 0x0347 |  |  |  | Bare Mem Values | $bare_mem_gpu_global | $mem:$gpu_global |  |  |  | GPU global memory; axis_mask bit 30
+@row: 0x2000000000040348 | 0x20 | 0x0004 | 0x0348 |  |  |  | Bare Mem Values | $bare_mem_gpu_shared | $mem:$gpu_shared |  |  |  | PTX shared, CDNA LDS, Xe SLM; axis_mask bit 31
+@row: 0x2000000000040349 | 0x20 | 0x0004 | 0x0349 |  |  |  | Bare Mem Values | $bare_mem_gpu_local | $mem:$gpu_local |  |  |  | GPU private or scratch memory; axis_mask bit 32
+@row: 0x200000000004034A | 0x20 | 0x0004 | 0x034A |  |  |  | Bare Mem Values | $bare_mem_gpu_const | $mem:$gpu_const |  |  |  | GPU constant memory; axis_mask bit 33
+@row: 0x200000000004034B | 0x20 | 0x0004 | 0x034B |  |  |  | Bare Mem Values | $bare_mem_gpu_param | $mem:$gpu_param |  |  |  | GPU parameter space; axis_mask bit 34
+@row: 0x200000000004034C | 0x20 | 0x0004 | 0x034C |  |  |  | Bare Mem Values | $bare_mem_gpu_sreg | $mem:$gpu_sreg |  |  |  | GPU special registers; axis_mask bit 35
+@row: 0x200000000004034D | 0x20 | 0x0004 | 0x034D |  |  |  | Bare Mem Values | $bare_mem_gds | $mem:$gds |  |  |  | AMD global data share; axis_mask bit 36
+@row: 0x200000000004034E | 0x20 | 0x0004 | 0x034E |  |  |  | Bare Mem Values | $bare_mem_host_pinned | $mem:$host_pinned |  |  |  | pinned host memory seen by a device; axis_mask bit 37
+@row: 0x200000000004034F | 0x20 | 0x0004 | 0x034F |  |  |  | Bare Mem Values | $bare_mem_tpu_sram | $mem:$tpu_sram |  |  |  | TPU on chip SRAM; axis_mask bit 38
+@row: 0x2000000000040360 | 0x20 | 0x0004 | 0x0360 |  |  |  | Bare Order Values | $bare_order_program | $order:$program |  |  |  | default: accesses keep program order and count
+@row: 0x2000000000040361 | 0x20 | 0x0004 | 0x0361 |  |  |  | Bare Order Values | $bare_order_relaxed | $order:$relaxed |  |  |  | compiler may optimize accesses as if in C; axis_mask bit 40
+@row: 0x2000000000040362 | 0x20 | 0x0004 | 0x0362 |  |  |  | Bare Order Values | $bare_order_fenced | $order:$fenced |  |  |  | full hardware fence at region entry and exit; axis_mask bit 41
+@row: 0x2000000000040370 | 0x20 | 0x0004 | 0x0370 |  |  |  | Bare Intr Values | $bare_intr_all | $intr:$all |  |  |  | all interrupt control
+@row: 0x2000000000040371 | 0x20 | 0x0004 | 0x0371 |  |  |  | Bare Intr Values | $bare_intr_mask | $intr:$mask |  |  |  | real interrupt masking; axis_mask bit 42
+@row: 0x2000000000040372 | 0x20 | 0x0004 | 0x0372 |  |  |  | Bare Intr Values | $bare_intr_handler | $intr:$handler |  |  |  | raw interrupt and exception entry; axis_mask bit 43
+@row: 0x2000000000040378 | 0x20 | 0x0004 | 0x0378 |  |  |  | Bare Priv Values | $bare_priv_all | $priv:$all |  |  |  | all privileged machine access
+@row: 0x2000000000040379 | 0x20 | 0x0004 | 0x0379 |  |  |  | Bare Priv Values | $bare_priv_sysreg | $priv:$sysreg |  |  |  | system and model specific registers; axis_mask bit 44
+@row: 0x200000000004037A | 0x20 | 0x0004 | 0x037A |  |  |  | Bare Priv Values | $bare_priv_inst | $priv:$inst |  |  |  | privileged instructions; axis_mask bit 45
+@row: 0x200000000004037B | 0x20 | 0x0004 | 0x037B |  |  |  | Bare Priv Values | $bare_priv_asm | $priv:$asm |  |  |  | inline assembly without extra $unsafe; axis_mask bit 46
+@row: 0x2000000000040380 | 0x20 | 0x0004 | 0x0380 |  |  |  | Bare Sched Values | $bare_sched_all | $sched:$all |  |  |  | all scheduler mediation
+@row: 0x2000000000040381 | 0x20 | 0x0004 | 0x0381 |  |  |  | Bare Sched Values | $bare_sched_preempt | $sched:$preempt |  |  |  | no safepoints or yield points; axis_mask bit 47
+@row: 0x2000000000040382 | 0x20 | 0x0004 | 0x0382 |  |  |  | Bare Sched Values | $bare_sched_hazard | $sched:$hazard |  |  |  | no pipeline hazard interlock; axis_mask bit 48
+@row: 0x2000000000040388 | 0x20 | 0x0004 | 0x0388 |  |  |  | Bare Mm Values | $bare_mm_all | $mm:$all |  |  |  | all automatic memory management
+@row: 0x2000000000040389 | 0x20 | 0x0004 | 0x0389 |  |  |  | Bare Mm Values | $bare_mm_gc | $mm:$gc |  |  |  | no collector barriers or roots; axis_mask bit 49
+@row: 0x200000000004038A | 0x20 | 0x0004 | 0x038A |  |  |  | Bare Mm Values | $bare_mm_drop | $mm:$drop |  |  |  | no automatic drop; axis_mask bit 50
+@row: 0x200000000004038B | 0x20 | 0x0004 | 0x038B |  |  |  | Bare Mm Values | $bare_mm_zeroize | $mm:$zeroize |  |  |  | no automatic wiping of non secret data; axis_mask bit 51
+@row: 0x2000000000040390 | 0x20 | 0x0004 | 0x0390 |  |  |  | Bare Errors Values | $bare_errors_all | $errors:$all |  |  |  | all error machinery
+@row: 0x2000000000040391 | 0x20 | 0x0004 | 0x0391 |  |  |  | Bare Errors Values | $bare_errors_unwind | $errors:$unwind |  |  |  | no unwinding tables; axis_mask bit 52
+@row: 0x2000000000040392 | 0x20 | 0x0004 | 0x0392 |  |  |  | Bare Errors Values | $bare_errors_trap | $errors:$trap |  |  |  | no compiler inserted trap blocks; axis_mask bit 53
+@row: 0x2000000000040398 | 0x20 | 0x0004 | 0x0398 |  |  |  | Bare Secret Values | $bare_secret_expose | $secret:$expose |  |  |  | secret typed data may enter; never implied by $all; axis_mask bit 54
+@row: 0x2000000000040400 | 0x20 | 0x0004 | 0x0400 |  |  |  | Bare Targets | $bare_t_build | $target:$build |  |  |  | the target of the build
+@row: 0x2000000000040401 | 0x20 | 0x0004 | 0x0401 |  |  |  | Bare Targets | $bare_t_cpu | $target:$cpu |  |  |  | any CPU target
+@row: 0x2000000000040402 | 0x20 | 0x0004 | 0x0402 |  |  |  | Bare Targets | $bare_t_gpu | $target:$gpu |  |  |  | any GPU target
+@row: 0x2000000000040403 | 0x20 | 0x0004 | 0x0403 |  |  |  | Bare Targets | $bare_t_accel | $target:$accel |  |  |  | any other accelerator
+@row: 0x2000000000040411 | 0x20 | 0x0004 | 0x0411 |  |  |  | Bare Targets | $bare_t_x86_64 | $target:$x86_64 |  |  |  | x86-64
+@row: 0x2000000000040412 | 0x20 | 0x0004 | 0x0412 |  |  |  | Bare Targets | $bare_t_aarch64 | $target:$aarch64 |  |  |  | AArch64
+@row: 0x2000000000040413 | 0x20 | 0x0004 | 0x0413 |  |  |  | Bare Targets | $bare_t_riscv64 | $target:$riscv64 |  |  |  | RISC-V 64
+@row: 0x2000000000040414 | 0x20 | 0x0004 | 0x0414 |  |  |  | Bare Targets | $bare_t_wasm64 | $target:$wasm64 |  |  |  | Wasm64
+@row: 0x2000000000040415 | 0x20 | 0x0004 | 0x0415 |  |  |  | Bare Targets | $bare_t_ptx | $target:$ptx |  |  |  | NVIDIA PTX
+@row: 0x2000000000040416 | 0x20 | 0x0004 | 0x0416 |  |  |  | Bare Targets | $bare_t_rocm | $target:$rocm |  |  |  | AMD CDNA and RDNA
+@row: 0x2000000000040417 | 0x20 | 0x0004 | 0x0417 |  |  |  | Bare Targets | $bare_t_xe | $target:$xe |  |  |  | Intel Xe and SPIR-V
+@row: 0x2000000000040418 | 0x20 | 0x0004 | 0x0418 |  |  |  | Bare Targets | $bare_t_metal | $target:$metal |  |  |  | Apple Metal
+@row: 0x2000000000040419 | 0x20 | 0x0004 | 0x0419 |  |  |  | Bare Targets | $bare_t_tpu | $target:$tpu |  |  |  | TPU
+@row: 0x200000000004041A | 0x20 | 0x0004 | 0x041A |  |  |  | Bare Targets | $bare_t_npu | $target:$npu |  |  |  | closed neural engines
+@row: 0x2000000000040500 | 0x20 | 0x0004 | 0x0500 |  |  |  | Bare Hosting Levels | $bare_h_any | $host:$any |  |  |  | level computed from the operations used
+@row: 0x2000000000040501 | 0x20 | 0x0004 | 0x0501 |  |  |  | Bare Hosting Levels | $bare_h_hosted | $host:$hosted |  |  |  | H0 user process under an operating system
+@row: 0x2000000000040502 | 0x20 | 0x0004 | 0x0502 |  |  |  | Bare Hosting Levels | $bare_h_driver | $host:$driver |  |  |  | H1 user process with operating system device grants
+@row: 0x2000000000040503 | 0x20 | 0x0004 | 0x0503 |  |  |  | Bare Hosting Levels | $bare_h_ring0 | $host:$ring0 |  |  |  | H2 supervisor mode
+@row: 0x2000000000040504 | 0x20 | 0x0004 | 0x0504 |  |  |  | Bare Hosting Levels | $bare_h_image | $host:$image |  |  |  | H3 bare metal image with own page tables
+@row: 0x2000000000040505 | 0x20 | 0x0004 | 0x0505 |  |  |  | Bare Hosting Levels | $bare_h_firmware | $host:$firmware |  |  |  | H4 firmware or machine mode, translation off
+@row: 0x2000000000040506 | 0x20 | 0x0004 | 0x0506 |  |  |  | Bare Hosting Levels | $bare_h_device | $host:$device |  |  |  | D0 kernel loaded through a vendor GPU driver
+@row: 0x2000000000040507 | 0x20 | 0x0004 | 0x0507 |  |  |  | Bare Hosting Levels | $bare_h_device_phys | $host:$device_phys |  |  |  | D1 physical device memory; no Vetra target, always refused
+@row: 0x2000000000040600 | 0x20 | 0x0004 | 0x0600 |  |  |  | Bare Types | $bare_ty_ptr | type ptr |  |  |  | raw machine pointer in the current address space
+@row: 0x2000000000040601 | 0x20 | 0x0004 | 0x0601 |  |  |  | Bare Types | $bare_ty_phys | type phys |  |  |  | physical address
+@row: 0x2000000000040602 | 0x20 | 0x0004 | 0x0602 |  |  |  | Bare Types | $bare_ty_mmio_ptr | type mmio_ptr |  |  |  | device register pointer
+@row: 0x2000000000040603 | 0x20 | 0x0004 | 0x0603 |  |  |  | Bare Types | $bare_ty_port | type port |  |  |  | x86 I/O port number
+@row: 0x2000000000040604 | 0x20 | 0x0004 | 0x0604 |  |  |  | Bare Types | $bare_ty_dma_addr | type dma_addr |  |  |  | bus or IOVA address
+@row: 0x2000000000040605 | 0x20 | 0x0004 | 0x0605 |  |  |  | Bare Types | $bare_ty_gpu_global_ptr | type gpu_global_ptr |  |  |  | GPU global pointer
+@row: 0x2000000000040606 | 0x20 | 0x0004 | 0x0606 |  |  |  | Bare Types | $bare_ty_gpu_shared_ptr | type gpu_shared_ptr |  |  |  | GPU shared, LDS or SLM pointer
+@row: 0x2000000000040607 | 0x20 | 0x0004 | 0x0607 |  |  |  | Bare Types | $bare_ty_gpu_local_ptr | type gpu_local_ptr |  |  |  | GPU private or scratch pointer
+@row: 0x2000000000040608 | 0x20 | 0x0004 | 0x0608 |  |  |  | Bare Types | $bare_ty_gpu_const_ptr | type gpu_const_ptr |  |  |  | GPU constant pointer
+@row: 0x2000000000040609 | 0x20 | 0x0004 | 0x0609 |  |  |  | Bare Types | $bare_ty_gpu_param_ptr | type gpu_param_ptr |  |  |  | GPU parameter pointer
+@row: 0x200000000004060A | 0x20 | 0x0004 | 0x060A |  |  |  | Bare Types | $bare_ty_gpu_sreg | type gpu_sreg |  |  |  | GPU special register value
+@row: 0x200000000004060B | 0x20 | 0x0004 | 0x060B |  |  |  | Bare Types | $bare_ty_gds_ptr | type gds_ptr |  |  |  | AMD GDS pointer
+@row: 0x200000000004060C | 0x20 | 0x0004 | 0x060C |  |  |  | Bare Types | $bare_ty_tpu_sram_ptr | type tpu_sram_ptr |  |  |  | TPU SRAM pointer
+@row: 0x200000000004060D | 0x20 | 0x0004 | 0x060D |  |  |  | Bare Types | $bare_ty_code_ptr | type code_ptr |  |  |  | raw code address
+@row: 0x200000000004060E | 0x20 | 0x0004 | 0x060E |  |  |  | Bare Types | $bare_ty_mask | type mask |  |  |  | 64 bit selector mask
+@row: 0x200000000004060F | 0x20 | 0x0004 | 0x060F |  |  |  | Bare Types | $bare_ty_region_record | type region_record |  |  |  | region row of section BARE
+@row: 0x2000000000040610 | 0x20 | 0x0004 | 0x0610 |  |  |  | Bare Types | $bare_ty_sysreg | type sysreg |  |  |  | system register identifier
+@row: 0x2000000000040611 | 0x20 | 0x0004 | 0x0611 |  |  |  | Bare Types | $bare_ty_manifest_hash | type manifest_hash |  |  |  | 32 byte manifest digest
+@row: 0x2000000000040700 | 0x20 | 0x0004 | 0x0700 |  |  |  | Bare Lowering Operations | $bare_op_load | op load |  |  |  | raw load without checks
+@row: 0x2000000000040701 | 0x20 | 0x0004 | 0x0701 |  |  |  | Bare Lowering Operations | $bare_op_store | op store |  |  |  | raw store without checks
+@row: 0x2000000000040702 | 0x20 | 0x0004 | 0x0702 |  |  |  | Bare Lowering Operations | $bare_op_vload | op vload |  |  |  | raw load that is never elided or moved
+@row: 0x2000000000040703 | 0x20 | 0x0004 | 0x0703 |  |  |  | Bare Lowering Operations | $bare_op_vstore | op vstore |  |  |  | raw store that is never elided or moved
+@row: 0x2000000000040704 | 0x20 | 0x0004 | 0x0704 |  |  |  | Bare Lowering Operations | $bare_op_inttoptr | op inttoptr |  |  |  | integer to raw pointer
+@row: 0x2000000000040705 | 0x20 | 0x0004 | 0x0705 |  |  |  | Bare Lowering Operations | $bare_op_ptrtoint | op ptrtoint |  |  |  | raw pointer to integer
+@row: 0x2000000000040706 | 0x20 | 0x0004 | 0x0706 |  |  |  | Bare Lowering Operations | $bare_op_pin_in | op pin_in |  |  |  | guarded side translation and pin before entry
+@row: 0x2000000000040707 | 0x20 | 0x0004 | 0x0707 |  |  |  | Bare Lowering Operations | $bare_op_unpin_out | op unpin_out |  |  |  | guarded side unpin after exit
+@row: 0x2000000000040708 | 0x20 | 0x0004 | 0x0708 |  |  |  | Bare Lowering Operations | $bare_op_barrier | op barrier |  |  |  | compiler barrier at a region boundary
+@row: 0x2000000000040709 | 0x20 | 0x0004 | 0x0709 |  |  |  | Bare Lowering Operations | $bare_op_fence | op fence |  |  |  | hardware fence
+@row: 0x200000000004070A | 0x20 | 0x0004 | 0x070A |  |  |  | Bare Lowering Operations | $bare_op_cache_ctl | op cache_ctl |  |  |  | cache clean, invalidate or flush
+@row: 0x200000000004070B | 0x20 | 0x0004 | 0x070B |  |  |  | Bare Lowering Operations | $bare_op_tlb_ctl | op tlb_ctl |  |  |  | translation cache invalidation
+@row: 0x200000000004070C | 0x20 | 0x0004 | 0x070C |  |  |  | Bare Lowering Operations | $bare_op_sysreg_read | op sysreg_read |  |  |  | read a system register
+@row: 0x200000000004070D | 0x20 | 0x0004 | 0x070D |  |  |  | Bare Lowering Operations | $bare_op_sysreg_write | op sysreg_write |  |  |  | write a system register
+@row: 0x200000000004070E | 0x20 | 0x0004 | 0x070E |  |  |  | Bare Lowering Operations | $bare_op_port_in | op port_in |  |  |  | port input
+@row: 0x200000000004070F | 0x20 | 0x0004 | 0x070F |  |  |  | Bare Lowering Operations | $bare_op_port_out | op port_out |  |  |  | port output
+@row: 0x2000000000040710 | 0x20 | 0x0004 | 0x0710 |  |  |  | Bare Lowering Operations | $bare_op_intr_off | op intr_off |  |  |  | mask interrupts
+@row: 0x2000000000040711 | 0x20 | 0x0004 | 0x0711 |  |  |  | Bare Lowering Operations | $bare_op_intr_on | op intr_on |  |  |  | unmask interrupts
+@row: 0x2000000000040712 | 0x20 | 0x0004 | 0x0712 |  |  |  | Bare Lowering Operations | $bare_op_asm | op asm |  |  |  | target assembly block
+@row: 0x2000000000040713 | 0x20 | 0x0004 | 0x0713 |  |  |  | Bare Lowering Operations | $bare_op_escape | op escape |  |  |  | raw value leaves a region
+
+[error_registry.bare_metal_bypass]
+# slot E1-2400..E1-2439 of namespace 1 (enum BareError); the word is 0x00000001_00000000 + number
+# @row: word64 | code | name | description
+@row: 0x0000000100000960 | E1-2400 | ERR_BARE_TAG_MALFORMED | a comment looks like a bypass tag and does not match the grammar
+@row: 0x0000000100000961 | E1-2401 | ERR_BARE_TAG_LOOKALIKE | non-ASCII, confusable or bidirectional characters in or around a tag
+@row: 0x0000000100000962 | E1-2402 | ERR_BARE_TAG_POSITION | tag not alone on its line, inside a group, or line form not at module level
+@row: 0x0000000100000963 | E1-2403 | ERR_BARE_TAG_UNCLOSED | block form opened and not closed in the same block
+@row: 0x0000000100000964 | E1-2404 | ERR_BARE_TAG_STRAY_CLOSE | closing tag with nothing open, or a closing tag for a line form
+@row: 0x0000000100000965 | E1-2405 | ERR_BARE_TAG_MISMATCH | closing selector text differs, wrong order, or crossing a brace
+@row: 0x0000000100000966 | E1-2406 | ERR_BARE_SELECTOR_UNKNOWN | unknown axis or value
+@row: 0x0000000100000967 | E1-2407 | ERR_BARE_SELECTOR_CONFLICT | duplicate, redundant or contradictory selectors
+@row: 0x0000000100000968 | E1-2408 | ERR_BARE_NEST_LIMIT | more than 8 nested regions
+@row: 0x0000000100000969 | E1-2409 | ERR_BARE_REFUSED | a valid tag while the gate is refuse or report
+@row: 0x000000010000096A | E1-2410 | ERR_BARE_NOT_LISTED | file not listed in the manifest
+@row: 0x000000010000096B | E1-2411 | ERR_BARE_MANIFEST_INVALID | manifest malformed, hash mismatch, ceiling exceeded or expired
+@row: 0x000000010000096C | E1-2412 | ERR_BARE_LEVEL_EXCEEDED | operation or $host selector above the build level
+@row: 0x000000010000096D | E1-2413 | ERR_BARE_TARGET_MISMATCH | $target selector does not include the build target
+@row: 0x000000010000096E | E1-2414 | ERR_BARE_TARGET_UNSUPPORTED | target has no bare mode
+@row: 0x000000010000096F | E1-2415 | ERR_BARE_UNTRUSTED_ORIGIN | tag in a dependency, translated, generated, evaluated or macro produced text
+@row: 0x0000000100000970 | E1-2416 | ERR_BARE_FORBIDDEN_CONSTRUCT | construct that needs a bypassed kernel
+@row: 0x0000000100000971 | E1-2417 | ERR_BARE_CALL_BOUNDARY | call not allowed across the boundary
+@row: 0x0000000100000972 | E1-2418 | ERR_BARE_VALUE_ESCAPE | raw value used as a safe reference or $vmem object
+@row: 0x0000000100000973 | E1-2419 | ERR_BARE_SECRET | secret typed value enters without $secret:$expose
+@row: 0x0000000100000974 | E1-2420 | ERR_BARE_PRIVILEGED_INSTRUCTION | privileged instruction at a hosted level
+@row: 0x0000000100000975 | E1-2421 | ERR_BARE_PROFILE | profile forbids bypass
+@row: 0x0000000100000976 | E1-2422 | ERR_BARE_VERIFY | section BARE or feature bit 20 inconsistent
+@row: 0x0000000100000977 | E1-2423 | ERR_BARE_LOAD_DENIED | loader policy refuses the module
+@row: 0x0000000100000978 | E1-2424 | ERR_BARE_RECOVERY_MISMATCH | recovered tags differ from section BARE
+@row: 0x0000000100000979 | E1-2425 | ERR_BARE_PORTABLE_ASM | assembly block cannot be written into portable VBF
 
 [dunder_registry]
 # 108 Phase-0 __xxx__ dunders (71 core + 37 extended engine) across 16 domain banks 0x0..0xF; MSB 0x03 canonical words
