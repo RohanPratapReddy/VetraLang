@@ -1,0 +1,60 @@
+$lang: 6;
+# Skipping ahead in the integer engines, to give parallel streams that do not overlap.
+$import: ../../../stdlib/math/numerics/base/prng;
+
+$fn: _jump_apply(engine: &mut NumXoshiro, table: &$list[uint64]) -> void {
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 w <- 0;
+    $while (w < table.len()) {
+        $var: uint64 bit <- 0;
+        $while (bit < 64) {
+            $if (((table[w] >> bit) & 1) != 0) {
+                a <- a ^ engine.s0;
+                b <- b ^ engine.s1;
+                c <- c ^ engine.s2;
+                d <- d ^ engine.s3;
+            }
+            num_xoshiro_next(engine);
+            bit <- bit + 1;
+        }
+        w <- w + 1;
+    }
+    engine.s0 <- a;
+    engine.s1 <- b;
+    engine.s2 <- c;
+    engine.s3 <- d;
+}
+
+# the same as two to the one hundred and twenty eighth steps
+$fn: random_jump_ahead(engine: &mut NumXoshiro) -> void {
+    $var: $list[uint64] table <- [1733541517147835066, 15395012609548302636, 12202545078643706282, 4155657270789760540];
+    _jump_apply(engine, &table);
+}
+
+# the same as two to the one hundred and ninety second steps
+$fn: random_leap_ahead(engine: &mut NumXoshiro) -> void {
+    $var: $list[uint64] table <- [8566230491382795199, 14195432079911694259, 8606660816089834049, 4111957640723818037];
+    _jump_apply(engine, &table);
+}
+
+# moves the permuted congruential engine forward by any number of steps in logarithmic time
+$fn: random_permuted_advance(engine: &mut NumPcg, steps: uint64) -> void {
+    $var: uint64 factor <- 6364136223846793005;
+    $var: uint64 term <- engine.inc;
+    $var: uint64 total_factor <- 1;
+    $var: uint64 total_term <- 0;
+    $var: uint64 left <- steps;
+    $while (left > 0) {
+        $if ((left & 1) != 0) {
+            total_factor <- total_factor * factor;
+            total_term <- total_term * factor + term;
+        }
+        term <- (factor + 1) * term;
+        factor <- factor * factor;
+        left <- left >> 1;
+    }
+    engine.state <- total_factor * engine.state + total_term;
+}

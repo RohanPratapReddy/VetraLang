@@ -1,0 +1,58 @@
+$lang: 6;
+# The forty eight bit linear congruential generator family of the classic C library, with its exact seeding
+# rules and output forms. Not for secrets.
+
+$const: uint64 _CG_MASK <- 281474976710655;
+$const: uint64 _CG_MULTIPLIER <- 25214903917;
+$const: uint64 _CG_INCREMENT <- 11;
+$const: uint64 _CG_LOW_WORD <- 13070;
+
+$struct: WideCongruential {
+    uint64 state;
+    uint64 multiplier;
+    uint64 increment;
+}
+
+$fn: _cg_words(low: uint64, middle: uint64, high: uint64) -> uint64 {
+    $ret (low & 65535) | ((middle & 65535) << 16) | ((high & 65535) << 32);
+}
+
+# the thirty two bit seed becomes the upper part of the state; the lowest sixteen bits take a fixed word
+$fn: congruential_seeded(seed: uint64) -> WideCongruential {
+    $ret WideCongruential { state: ((seed & 4294967295) << 16) | _CG_LOW_WORD, multiplier: _CG_MULTIPLIER, increment: _CG_INCREMENT };
+}
+
+# a state given as three sixteen bit words, lowest first, with the standard multiplier and increment
+$fn: congruential_from_words(low: uint64, middle: uint64, high: uint64) -> WideCongruential {
+    $ret WideCongruential { state: _cg_words(low, middle, high), multiplier: _CG_MULTIPLIER, increment: _CG_INCREMENT };
+}
+
+# replaces state, multiplier and increment
+$fn: congruential_configure(source: &mut WideCongruential, state: uint64, multiplier: uint64, increment: uint64) -> void {
+    source.state <- state & _CG_MASK;
+    source.multiplier <- multiplier & _CG_MASK;
+    source.increment <- increment & 65535;
+}
+
+# advances and returns the new forty eight bit state
+$fn: congruential_step(source: &mut WideCongruential) -> uint64 {
+    source.state <- (source.state * source.multiplier + source.increment) & _CG_MASK;
+    $ret source.state;
+}
+
+# uniform in zero up to one
+$fn: congruential_fraction(source: &mut WideCongruential) -> float64 {
+    $ret (congruential_step(source) as float64) / 281474976710656.0;
+}
+
+# uniform in zero up to two to the thirty first
+$fn: congruential_non_negative(source: &mut WideCongruential) -> int64 {
+    $ret (congruential_step(source) >> 17) as int64;
+}
+
+# uniform over the signed thirty two bit range
+$fn: congruential_signed(source: &mut WideCongruential) -> int64 {
+    $var: uint64 top <- congruential_step(source) >> 16;
+    $if (top >= 2147483648) { $ret (top as int64) - 4294967296; }
+    $ret top as int64;
+}

@@ -1,0 +1,204 @@
+$lang: 6;
+# Elliptic integrals through the symmetric forms, evaluated by argument duplication. Arguments outside a domain
+# give a not-a-number value; principal values for a negative fourth argument are not offered.
+$import: ../../../stdlib/math/numerics/float/scalar/core;
+
+$const: float64 _EL_PI <- 3.141592653589793;
+$const: uint64 _EL_STEPS <- 200;
+
+$fn: _el_usable(x: float64) -> bool { $ret x == x && x >= 0.0 && num_isfinite(x); }
+
+$fn: _el_spread(a: float64, b: float64, c: float64) -> float64 {
+    $var: float64 m <- fabs(a);
+    $if (fabs(b) > m) { m <- fabs(b); }
+    $if (fabs(c) > m) { m <- fabs(c); }
+    $ret m;
+}
+
+# the symmetric integral of the first kind; at most one argument may be zero
+$fn: special_symmetric_first(x: float64, y: float64, z: float64) -> float64 {
+    $if (!_el_usable(x) || !_el_usable(y) || !_el_usable(z) || x + y == 0.0 || y + z == 0.0 || x + z == 0.0) { $ret num_f_nan(); }
+    $var: float64 a <- x;
+    $var: float64 b <- y;
+    $var: float64 c <- z;
+    $var: float64 mean <- 0.0;
+    $var: float64 dx <- 0.0;
+    $var: float64 dy <- 0.0;
+    $var: float64 dz <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < _EL_STEPS) {
+        mean <- (a + b + c) / 3.0;
+        dx <- 1.0 - a / mean;
+        dy <- 1.0 - b / mean;
+        dz <- 1.0 - c / mean;
+        $if (_el_spread(dx, dy, dz) < 0.0025) { $break; }
+        $var: float64 ra <- num_sqrt(a);
+        $var: float64 rb <- num_sqrt(b);
+        $var: float64 rc <- num_sqrt(c);
+        $var: float64 step <- ra * (rb + rc) + rb * rc;
+        a <- 0.25 * (a + step);
+        b <- 0.25 * (b + step);
+        c <- 0.25 * (c + step);
+        i <- i + 1;
+    }
+    $var: float64 second <- dx * dy - dz * dz;
+    $var: float64 third <- dx * dy * dz;
+    $ret (1.0 + (second / 24.0 - 0.1 - 3.0 * third / 44.0) * second + third / 14.0) / num_sqrt(mean);
+}
+
+# the degenerate integral for a non negative first and positive second argument
+$fn: special_symmetric_degenerate(x: float64, y: float64) -> float64 {
+    $if (!_el_usable(x) || !_el_usable(y) || y == 0.0) { $ret num_f_nan(); }
+    $var: float64 a <- x;
+    $var: float64 b <- y;
+    $var: float64 mean <- 0.0;
+    $var: float64 s <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < _EL_STEPS) {
+        mean <- (a + b + b) / 3.0;
+        s <- (b - mean) / mean;
+        $if (fabs(s) < 0.0012) { $break; }
+        $var: float64 step <- 2.0 * num_sqrt(a) * num_sqrt(b) + b;
+        a <- 0.25 * (a + step);
+        b <- 0.25 * (b + step);
+        i <- i + 1;
+    }
+    $ret (1.0 + s * s * (0.3 + s * (1.0 / 7.0 + s * (0.375 + s * 9.0 / 22.0)))) / num_sqrt(mean);
+}
+
+# the symmetric integral of the second kind; z must be positive and x, y not both zero
+$fn: special_symmetric_second(x: float64, y: float64, z: float64) -> float64 {
+    $if (!_el_usable(x) || !_el_usable(y) || !_el_usable(z) || z == 0.0 || x + y == 0.0) { $ret num_f_nan(); }
+    $var: float64 a <- x;
+    $var: float64 b <- y;
+    $var: float64 c <- z;
+    $var: float64 total <- 0.0;
+    $var: float64 factor <- 1.0;
+    $var: float64 mean <- 0.0;
+    $var: float64 dx <- 0.0;
+    $var: float64 dy <- 0.0;
+    $var: float64 dz <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < _EL_STEPS) {
+        mean <- 0.2 * (a + b + 3.0 * c);
+        dx <- (mean - a) / mean;
+        dy <- (mean - b) / mean;
+        dz <- (mean - c) / mean;
+        $if (_el_spread(dx, dy, dz) < 0.0015) { $break; }
+        $var: float64 ra <- num_sqrt(a);
+        $var: float64 rb <- num_sqrt(b);
+        $var: float64 rc <- num_sqrt(c);
+        $var: float64 step <- ra * (rb + rc) + rb * rc;
+        total <- total + factor / (rc * (c + step));
+        factor <- 0.25 * factor;
+        a <- 0.25 * (a + step);
+        b <- 0.25 * (b + step);
+        c <- 0.25 * (c + step);
+        i <- i + 1;
+    }
+    $var: float64 ea <- dx * dy;
+    $var: float64 eb <- dz * dz;
+    $var: float64 ec <- ea - eb;
+    $var: float64 ed <- ea - 6.0 * eb;
+    $var: float64 ee <- ed + ec + ec;
+    $var: float64 head <- ed * (0.0 - 3.0 / 14.0 + 0.25 * 9.0 / 22.0 * ed - 1.5 * 3.0 / 26.0 * dz * ee);
+    $var: float64 tail <- dz * (ee / 6.0 + dz * (0.0 - 9.0 / 22.0 * ec + dz * 3.0 / 26.0 * ea));
+    $ret 3.0 * total + factor * (1.0 + head + tail) / (mean * num_sqrt(mean));
+}
+
+# the symmetric integral of the third kind for a positive fourth argument
+$fn: special_symmetric_third(x: float64, y: float64, z: float64, p: float64) -> float64 {
+    $if (!_el_usable(x) || !_el_usable(y) || !_el_usable(z) || !_el_usable(p) || p == 0.0) { $ret num_f_nan(); }
+    $if (x + y == 0.0 || y + z == 0.0 || x + z == 0.0) { $ret num_f_nan(); }
+    $var: float64 a <- x;
+    $var: float64 b <- y;
+    $var: float64 c <- z;
+    $var: float64 q <- p;
+    $var: float64 total <- 0.0;
+    $var: float64 factor <- 1.0;
+    $var: float64 mean <- 0.0;
+    $var: float64 dx <- 0.0;
+    $var: float64 dy <- 0.0;
+    $var: float64 dz <- 0.0;
+    $var: float64 dp <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < _EL_STEPS) {
+        mean <- 0.2 * (a + b + c + q + q);
+        dx <- (mean - a) / mean;
+        dy <- (mean - b) / mean;
+        dz <- (mean - c) / mean;
+        dp <- (mean - q) / mean;
+        $if (_el_spread(dx, dy, dz) < 0.0015 && fabs(dp) < 0.0015) { $break; }
+        $var: float64 ra <- num_sqrt(a);
+        $var: float64 rb <- num_sqrt(b);
+        $var: float64 rc <- num_sqrt(c);
+        $var: float64 step <- ra * (rb + rc) + rb * rc;
+        $var: float64 root <- q * (ra + rb + rc) + ra * rb * rc;
+        total <- total + factor * special_symmetric_degenerate(root * root, q * (q + step) * (q + step));
+        factor <- 0.25 * factor;
+        a <- 0.25 * (a + step);
+        b <- 0.25 * (b + step);
+        c <- 0.25 * (c + step);
+        q <- 0.25 * (q + step);
+        i <- i + 1;
+    }
+    $var: float64 ea <- dx * (dy + dz) + dy * dz;
+    $var: float64 eb <- dx * dy * dz;
+    $var: float64 ec <- dp * dp;
+    $var: float64 ed <- ea - 3.0 * ec;
+    $var: float64 ee <- eb + 2.0 * dp * (ea - ec);
+    $var: float64 head <- ed * (0.0 - 3.0 / 14.0 + 0.75 * 3.0 / 22.0 * ed - 1.5 * 3.0 / 26.0 * ee);
+    $var: float64 middle <- eb * (1.0 / 6.0 + dp * (0.0 - 3.0 / 11.0 + dp * 3.0 / 26.0));
+    $var: float64 tail <- dp * ea * (1.0 / 3.0 - dp * 3.0 / 22.0) - dp * ec / 3.0;
+    $ret 3.0 * total + factor * (1.0 + head + middle + tail) / (mean * num_sqrt(mean));
+}
+
+# complete integrals of modulus k with |k| < 1; the second kind also allows |k| = 1
+$fn: special_elliptic_complete_first(k: float64) -> float64 {
+    $if (!(fabs(k) < 1.0)) { $ret num_f_nan(); }
+    $ret special_symmetric_first(0.0, 1.0 - k * k, 1.0);
+}
+
+$fn: special_elliptic_complete_second(k: float64) -> float64 {
+    $if (!(fabs(k) <= 1.0)) { $ret num_f_nan(); }
+    $if (fabs(k) == 1.0) { $ret 1.0; }
+    $var: float64 y <- 1.0 - k * k;
+    $ret special_symmetric_first(0.0, y, 1.0) - k * k * special_symmetric_second(0.0, y, 1.0) / 3.0;
+}
+
+# characteristic nu below one
+$fn: special_elliptic_complete_third(k: float64, nu: float64) -> float64 {
+    $if (!(fabs(k) < 1.0) || !(nu < 1.0)) { $ret num_f_nan(); }
+    $var: float64 y <- 1.0 - k * k;
+    $ret special_symmetric_first(0.0, y, 1.0) + nu * special_symmetric_third(0.0, y, 1.0, 1.0 - nu) / 3.0;
+}
+
+# kind one, two or three over an amplitude within a quarter turn of zero
+$fn: _el_reduced(kind: uint64, k: float64, nu: float64, angle: float64) -> float64 {
+    $var: float64 s <- num_sin(angle);
+    $var: float64 co <- num_cos(angle);
+    $var: float64 x <- co * co;
+    $var: float64 y <- 1.0 - k * k * s * s;
+    $if (s == 0.0) { $ret 0.0; }
+    $var: float64 first <- s * special_symmetric_first(x, y, 1.0);
+    $if (kind == 1) { $ret first; }
+    $if (kind == 2) { $ret first - k * k * s * s * s * special_symmetric_second(x, y, 1.0) / 3.0; }
+    $ret first + nu * s * s * s * special_symmetric_third(x, y, 1.0, 1.0 - nu * s * s) / 3.0;
+}
+
+# whole half turns contribute twice the complete integral each
+$fn: _el_incomplete(kind: uint64, k: float64, nu: float64, angle: float64) -> float64 {
+    $if (!(fabs(k) <= 1.0) || !num_isfinite(angle)) { $ret num_f_nan(); }
+    $var: float64 turns <- num_round(angle / _EL_PI);
+    $var: float64 rest <- _el_reduced(kind, k, nu, angle - turns * _EL_PI);
+    $if (turns == 0.0) { $ret rest; }
+    $var: float64 whole <- 0.0;
+    $if (kind == 1) { whole <- special_elliptic_complete_first(k); }
+    $else $if (kind == 2) { whole <- special_elliptic_complete_second(k); }
+    $else { whole <- special_elliptic_complete_third(k, nu); }
+    $ret 2.0 * turns * whole + rest;
+}
+
+$fn: special_elliptic_first(k: float64, angle: float64) -> float64 { $ret _el_incomplete(1, k, 0.0, angle); }
+$fn: special_elliptic_second(k: float64, angle: float64) -> float64 { $ret _el_incomplete(2, k, 0.0, angle); }
+$fn: special_elliptic_third(k: float64, nu: float64, angle: float64) -> float64 { $ret _el_incomplete(3, k, nu, angle); }
