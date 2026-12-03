@@ -49,9 +49,9 @@ $fn:"fe25519_fold"(&[uint64] out, &[uint64] w) {
     i <- 0;
     $while (i < 4) {
         lo <- hash_mul128(w[4 + i], 38, &hi);
-        t <- w[i] + lo;
+        t <- wrapping_add(w[i], lo);
         c1 <- ct_lt_u64(t, lo);
-        out[i] <- t + carry;
+        out[i] <- wrapping_add(t, carry);
         c2 <- ct_lt_u64(out[i], t);
         carry <- hi + c1 + c2;
         i += 1;
@@ -63,7 +63,7 @@ $fn:"fe25519_fold"(&[uint64] out, &[uint64] w) {
         carry <- 0;
         i <- 0;
         $while (i < 4) {
-            lo <- out[i] + t;
+            lo <- wrapping_add(out[i], t);
             c1 <- ct_lt_u64(lo, t);
             out[i] <- lo;
             t <- c1;
