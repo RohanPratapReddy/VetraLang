@@ -13,6 +13,7 @@ $lang: 6;
 #   fs_sc_ftruncate(fd, len), fs_sc_fdatasync(fd), fs_sc_pread(fd, &[uint8], off), fs_sc_pwrite(fd, str, off), fs_sc_access(path, mode)
 $import: ../../stdio/direct/errors;
 $import: ../../stdio/direct/raw;
+$import: ./volumes;
 
 $const: uint64 FS_SC_NR_PREAD <- 17;
 $const: uint64 FS_SC_NR_PWRITE <- 18;
@@ -119,33 +120,13 @@ $fn:"fs_sc_statfs"(str path, &[uint8] buf) -> int64 {
 }
 
 $fn:"fs_sc_realpath"(str path, &[uint8] out, &uint64 n) -> int64 {
-    $var: Arr[uint8:64] link;
     $var: int64 fd <- io_open(path, FS_O_PATH | IO_O_CLOEXEC, 0);
-    $var: uint64 v <- 0;
-    $var: uint64 digits <- 0;
-    $var: uint64 w <- 0;
-    $var: uint64 i <- 0;
-    $var: Arr[uint8:20] rev;
-    $var: str head <- "/proc/self/fd/";
     $var: int64 r <- 0;
     *n <- 0;
     $if (fd < 0) { $ret fd; }
-    $while (i < head.len) { link[w] <- head[i]; w += 1; i += 1; }
-    v <- fd as uint64;
-    $loop {
-        rev[digits] <- ('0' as uint64 + v % 10) as uint8;
-        digits += 1;
-        v <- v // 10;
-        $if (v == 0) { $break; }
-    }
-    $while (digits > 0) { digits -= 1; link[w] <- rev[digits]; w += 1; }
-    link[w] <- 0;
-    r <- $sys_call(FS_SC_NR_READLINK, link.ptr, out.ptr, out.len);
+    r <- fs_fd_path(fd, out, n);
     io_close(fd);
-    $if (r < 0) { $ret r; }
-    $if (r as uint64 >= out.len) { $ret IO_E_NAMETOOLONG; }
-    *n <- r as uint64;
-    $ret 0;
+    $ret r;
 }
 
 $fn:"fs_sc_fsync_dir"(str path) -> int64 {

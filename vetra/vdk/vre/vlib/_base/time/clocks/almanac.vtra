@@ -1,5 +1,5 @@
 $lang: 6;
-# almanac.vtra : processor time, day numbers, other civil calendars, leap seconds, month layout as text and reading durations.
+# almanac.vtra : processor time, day numbers, other civil calendars, leap seconds and month layout as text.
 #   time_process_cpu_ns(&uint64 ns) -> int64, time_thread_cpu_ns(&uint64 ns) -> int64           TIME_E_CLOCK_UNAVAILABLE when the kernel refuses
 #   Date_julian_day_number(&Date d) -> int64, Date_from_julian_day_number(int64 jdn, &Date out) -> int64      the day number that begins at noon of d
 #   time_julian_calendar_from_days(int64 unix_days, &Date out), time_julian_calendar_to_days(&Date d) -> int64          the Julian calendar, proleptic
@@ -9,10 +9,8 @@ $lang: 6;
 #   time_leap_offset(int64 unix_seconds) -> int64               atomic minus civil time in seconds (10 from 1972 on, 0 before); the table ends with 2017-01-01
 #   time_unix_to_atomic(int64 unix_seconds) -> int64
 #   time_month_text(int64 year, uint64 month, uint64 first_weekday, &[uint8] out, &uint64 n) -> int64      title, weekday heads and weeks; first_weekday 1 Monday .. 7 Sunday
-#   time_parse_human_duration(str text, &TimeDuration out) -> int64     numbers with units d h m s ms us ns, blanks optional, a fraction allowed: "1h 30m", "1.5s"
 $import: ../../vetra_util/utilities/chrono;
 $import: ./errors;
-$import: ./duration;
 $import: ./calendar;
 
 $fn:"time_cpu_clock"(uint64 clock, &uint64 ns) -> int64 {
@@ -161,50 +159,3 @@ $fn:"time_month_text"(int64 year, uint64 month, uint64 first_weekday, &[uint8] o
     $ret 0;
 }
 
-# TIME_E_PARSE for text that is not a duration, TIME_E_OVERFLOW past 2^63 nanoseconds
-$fn:"time_parse_human_duration"(str text, &TimeDuration out) -> int64 {
-    $var: uint64 i <- 0;
-    $var: uint64 total <- 0;
-    $var: uint64 whole <- 0;
-    $var: uint64 frac <- 0;
-    $var: uint64 scale <- 1;
-    $var: uint64 unit <- 0;
-    $var: uint64 parts <- 0;
-    $var: uint64 digits <- 0;
-    $var: uint64 add <- 0;
-    $var: uint64 limit <- 0x7FFFFFFFFFFFFFFF;
-    $loop {
-        $while (i < text.len && text[i] == ' ') { i += 1; }
-        $if (i >= text.len) { $break; }
-        whole <- 0; frac <- 0; scale <- 1; digits <- 0;
-        $while (i < text.len && text[i] >= '0' && text[i] <= '9') {
-            $if (whole > limit // 10 - 1) { $ret TIME_E_OVERFLOW; }
-            whole <- whole * 10 + (text[i] - '0') as uint64; i += 1; digits += 1;
-        }
-        $if (i < text.len && text[i] == '.') {
-            i += 1;
-            $while (i < text.len && text[i] >= '0' && text[i] <= '9') {
-                $if (scale < 1000000000) { frac <- frac * 10 + (text[i] - '0') as uint64; scale <- scale * 10; }
-                i += 1; digits += 1;
-            }
-        }
-        $if (digits == 0 || i >= text.len) { $ret TIME_E_PARSE; }
-        $if (text[i] == 'd') { unit <- 86400000000000; i += 1; }
-        $else $if (text[i] == 'h') { unit <- 3600000000000; i += 1; }
-        $else $if (text[i] == 'm' && i + 1 < text.len && text[i + 1] == 's') { unit <- 1000000; i += 2; }
-        $else $if (text[i] == 'm') { unit <- 60000000000; i += 1; }
-        $else $if (text[i] == 's') { unit <- 1000000000; i += 1; }
-        $else $if (text[i] == 'u' && i + 1 < text.len && text[i + 1] == 's') { unit <- 1000; i += 2; }
-        $else $if (text[i] == 'n' && i + 1 < text.len && text[i + 1] == 's') { unit <- 1; i += 2; }
-        $else { $ret TIME_E_PARSE; }
-        $if (whole > limit // unit) { $ret TIME_E_OVERFLOW; }
-        add <- whole * unit;
-        # the fraction of a unit, exact when the unit divides by the scale
-        $if (unit >= scale) { add <- add + frac * (unit // scale); } $else { add <- add + frac * unit // scale; }
-        $if (add > limit - total) { $ret TIME_E_OVERFLOW; }
-        total += add; parts += 1;
-    }
-    $if (parts == 0) { $ret TIME_E_PARSE; }
-    out.secs <- total // 1000000000; out.nanos <- total % 1000000000;
-    $ret 0;
-}

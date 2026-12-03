@@ -11,6 +11,8 @@ $lang: 6;
 #       an apostrophe in front of { } # starts literal text up to the next one. The plural category is "one" exactly for 1 (the English rule).
 # Results are the bytes written, or -22 (bad argument or pattern) or -28 (out too small).
 
+$import: ../../vetra_util/utilities/chrono;
+
 $const: uint64 LOC_DATE_SHORT <- 0;
 $const: uint64 LOC_DATE_MEDIUM <- 1;
 $const: uint64 LOC_DATE_LONG <- 2;
@@ -117,19 +119,6 @@ $fn:"loc_format_compact"(&LocaleStyle s, int64 v, &[uint8] out) -> int64 {
     $ret loc_text_end(&t);
 }
 
-# days since 1970-01-01 of a date of the Gregorian calendar
-$fn:"loc_day_number"(int64 year, uint64 month, uint64 day) -> int64 {
-    $var: int64 y <- year;
-    $var: int64 era <- 0;
-    $var: int64 yoe <- 0;
-    $var: int64 m <- month as int64;
-    $var: int64 doy <- 0;
-    $if (m <= 2) { y <- y - 1; }
-    $if (y >= 0) { era <- y // 400; } $else { era <- 0 - ((399 - y) // 400); }
-    yoe <- y - era * 400;
-    $if (m > 2) { doy <- (153 * (m - 3) + 2) // 5 + day as int64 - 1; } $else { doy <- (153 * (m + 9) + 2) // 5 + day as int64 - 1; }
-    $ret era * 146097 + yoe * 365 + yoe // 4 - yoe // 100 + doy - 719468;
-}
 
 $fn:"loc_format_date"(&LocaleStyle s, int64 year, uint64 month, uint64 day, uint64 length, &[uint8] out) -> int64 {
     $var: LocText t;
@@ -142,7 +131,7 @@ $fn:"loc_format_date"(&LocaleStyle s, int64 year, uint64 month, uint64 day, uint
     }
     $if (length == LOC_DATE_FULL) {
         # 1970-01-01 was a Thursday
-        weekday <- (loc_day_number(year, month, day) % 7 + 11) % 7;
+        weekday <- (util_days_from_civil(year, month, day) % 7 + 11) % 7;
         loc_text_put(&t, s.weekdays[weekday as uint64]); loc_text_put(&t, s.comma);
     }
     $if (length == LOC_DATE_MEDIUM) { loc_text_put(&t, s.short_months[month - 1]); } $else { loc_text_put(&t, s.months[month - 1]); }
