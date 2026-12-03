@@ -4051,6 +4051,8 @@ $fn: cast_to(ptr cx, int64 to) -> bool {
     $var: int64 t <- rd(cx, P_T);
     $if (t == T_ERR || to == T_ERR) { p_err(cx); $ret true; }
     $if (to >= T_USER && to == str_type(cx)) { $ret cast_to_str(cx, t); }
+    # a function pointer and a plain address convert into each other (foreign code and run-time stubs)
+    $if ((to >= T_USER && ty_is_fnptr(cx, to) && t == T_PTR) || (t >= T_USER && ty_is_fnptr(cx, t) && (to == T_PTR || to == T_U64))) { $var: int64 fv <- mat(cx); p_set(cx, 1, to, fv); $ret true; }
     $if (t == T_FLIT) { $if (!coerce(cx, T_F64)) { $ret false; } t <- T_F64; }
     $if ((ty_is_float(to) || ty_is_float(t)) && t != T_ILIT) {
         $if (!((ty_is_int(t) || ty_is_float(t)) && (ty_is_int(to) || ty_is_float(to)))) { p_fail(cx, E_TYPE_MISMATCH, "no such conversion"); $ret false; }
@@ -5988,7 +5990,11 @@ $fn: parse_primary(ptr cx) -> void {
     $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$cslf")) {
         $var: int64 ci0 <- loc_find(cx, tok_ptr(cx), tok_len(cx));
         lex_next(cx);
-        $if (ci0 < 0) { p_fail(cx, E_UNKNOWN_NAME, "$cslf outside a method"); $ret; }
+        $if (ci0 < 0) {
+            $var: int64 sty <- cap_addr(cx, "$cslf", 5);
+            $if (sty >= 0) { p_set(cx, 1, sty, vir_def(cx, VO_LOAD | (ty_mach(cx, sty) <&s 8), ty_mach(cx, sty), rd(cx, C_CAPADDR), 0, 0)); $ret; }
+            p_fail(cx, E_UNKNOWN_NAME, "$cslf outside a method"); $ret;
+        }
         $var: ptr cr0 <- loc_rec(cx, ci0);
         $var: int64 rty0 <- rd(cr0, 16);
         p_set(cx, 1, rty0, vir_def(cx, VO_LDLOC | (rty0 <&s 8), rty0, 0, 0, rd(cr0, 24)));
@@ -6140,7 +6146,6 @@ $fn: parse_primary(ptr cx) -> void {
             $if (envi >= 0 && oi >= 0) {
                 $var: ptr orr <- loc_rec(cx, oi);
                 $var: int64 oty <- rd(orr, 16);
-                $if (ty_is_aggr(cx, oty)) { p_fail(cx, E_UNSUPPORTED, "a closure captures only scalar variables"); $ret; }
                 $var: ptr caps <- rd(cx, P_CAPS) as ptr;
                 $var: int64 nc <- rd(cx, P_NCAPS);
                 $var: int64 k <- 0;
@@ -6154,7 +6159,8 @@ $fn: parse_primary(ptr cx) -> void {
                 $var: int64 ea <- ptr_plus(cx, envp, 8 + 8 * k);
                 $var: int64 vaddr <- ea;
                 # a closure that does not escape holds the address of each captured variable (reads and assignments reach the outer variable); an escaping or move closure holds copies
-                $if (rd(cx, C_CAPREF) == 1) { vaddr <- vir_def(cx, VO_LOAD | (T_PTR <&s 8), T_PTR, ea, 0, 0); }
+                $if (rd(cx, C_CAPREF) == 1 || ty_is_aggr(cx, oty)) { vaddr <- vir_def(cx, VO_LOAD | (T_PTR <&s 8), T_PTR, ea, 0, 0); }
+                $if (ty_is_aggr(cx, oty)) { set_at_address(cx, vaddr, oty); $ret; }
                 p_set(cx, 1, oty, vir_def(cx, VO_LOAD | (ty_mach(cx, oty) <&s 8), ty_mach(cx, oty), vaddr, 0, 0));
                 wr(cx, P_LKIND, 1); wr(cx, P_LADDR, vaddr); wr(cx, P_LTY, oty);
                 $ret;
@@ -6901,7 +6907,10 @@ $fn: stmt_for(ptr cx) -> void {
         } $else $if (ok == 1) {
             len_fn <- find_method(cx, ct, "len", 3);
             idx_fn <- find_method(cx, ct, "index", 5);
-            $if (len_fn < 0 || idx_fn < 0) { diag_emit(cx, E_TYPE_MISMATCH, at, "this type has no len and index methods"); ok <- 0; }
+            $var: int64 nx_fn <- 0 - 1;
+            $if (len_fn < 0 || idx_fn < 0) { nx_fn <- iter_next_fn(cx, ct); }
+            $if (nx_fn >= 0) { mode <- 4; t_c <- ct; len_fn <- nx_fn; var_ty <- rd(rd(ty_rec(cx, rd(fn_rec(cx, nx_fn), 16)), 112) as ptr, 0); eslot <- vir_new_slot(cx, T_PTR); }
+            $else $if (len_fn < 0 || idx_fn < 0) { diag_emit(cx, E_TYPE_MISMATCH, at, "this type has no len and index methods and no next method"); ok <- 0; }
             $else { mode <- 3; t_c <- ct; var_ty <- ty_pointee(cx, rd(fn_rec(cx, idx_fn), 16)); }
         }
         $if (ok == 1) {
@@ -6923,6 +6932,8 @@ $fn: stmt_for(ptr cx) -> void {
             $var: int64 cop <- VO_LT;
             $if (inclusive == 1) { cop <- VO_LE; }
             cond <- vir_def(cx, cop | ((var_ty) <&s 8), T_BOOL, ci, ce, 0);
+        } $else $if (mode == 4) {
+            cond <- iter_advance(cx, len_fn, cslot, eslot, at);
         } $else $if (mode == 2) {
             $var: int64 ci2 <- vir_def(cx, VO_LDLOC | ((T_U64) <&s 8), T_U64, 0, 0, islot);
             $var: int64 cn <- vir_def(cx, VO_CONST | ((T_U64) <&s 8), T_U64, 0, 0, count);
@@ -6954,7 +6965,8 @@ $fn: stmt_for(ptr cx) -> void {
         } $else {
             # the element address
             $var: int64 eaddr <- 0;
-            $if (mode == 2) {
+            $if (mode == 4) { eaddr <- vir_def(cx, VO_LDLOC | (T_PTR <&s 8), T_PTR, 0, 0, eslot); }
+            $else $if (mode == 2) {
                 $var: int64 base <- vir_def(cx, VO_LDLOC | ((T_PTR) <&s 8), T_PTR, 0, 0, cslot);
                 $var: int64 idx <- vir_def(cx, VO_LDLOC | ((T_U64) <&s 8), T_U64, 0, 0, islot);
                 $var: int64 es <- vir_def(cx, VO_CONST | ((T_U64) <&s 8), T_U64, 0, 0, ty_size_of(cx, var_ty));
@@ -6986,7 +6998,7 @@ $fn: stmt_for(ptr cx) -> void {
     $if (rd(cx, P_REACH) == 1) { vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lcont); }
     $var: int64 used <- loop_pop(cx);
     vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lcont);
-    $if (ok == 1) {
+    $if (ok == 1 && mode != 4) {
         $var: int64 it <- var_ty;
         $if (mode != 1) { it <- T_U64; }
         $var: int64 cur <- vir_def(cx, VO_LDLOC | ((it) <&s 8), it, 0, 0, islot);
@@ -6996,6 +7008,7 @@ $fn: stmt_for(ptr cx) -> void {
     }
     vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lhead);
     vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lexit);
+    $if (ok == 1 && mode == 4) { iter_close(cx, t_c, cslot, at); }
     wr(cx, P_REACH, 1);
     loc_pop_to(cx, depth);
 }
@@ -8341,7 +8354,6 @@ $fn: cap_addr(ptr cx, ptr np, int64 nl) -> int64 {
     $if (envi < 0 || oi < 0) { $ret 0 - 1; }
     $var: ptr orr <- loc_rec(cx, oi);
     $var: int64 oty <- rd(orr, 16);
-    $if (ty_is_aggr(cx, oty)) { $ret 0 - 1; }
     $var: ptr caps <- rd(cx, P_CAPS) as ptr;
     $var: int64 nc <- rd(cx, P_NCAPS);
     $var: int64 k <- 0;
@@ -8353,7 +8365,7 @@ $fn: cap_addr(ptr cx, ptr np, int64 nl) -> int64 {
     }
     $var: int64 envp <- vir_def(cx, VO_LDLOC | (T_PTR <&s 8), T_PTR, 0, 0, rd(loc_rec(cx, envi), 24));
     $var: int64 ea <- ptr_plus(cx, envp, 8 + 8 * k);
-    $if (rd(cx, C_CAPREF) == 1) { ea <- vir_def(cx, VO_LOAD | (T_PTR <&s 8), T_PTR, ea, 0, 0); }
+    $if (rd(cx, C_CAPREF) == 1 || ty_is_aggr(cx, oty)) { ea <- vir_def(cx, VO_LOAD | (T_PTR <&s 8), T_PTR, ea, 0, 0); }
     wr(cx, C_CAPADDR, ea);
     $ret oty;
 }
@@ -8367,7 +8379,10 @@ $fn: stmt_assign(ptr cx, ptr np, int64 nl, int64 at) -> void {
         $if (cty >= 0) {
             $var: int64 caddr <- rd(cx, C_CAPADDR);
             $if (cty >= T_USER) { parse_expr_want(cx, cty); } $else { parse_expr(cx); }
-            $if (rd(cx, P_T) != T_ERR && coerce(cx, cty)) { vir_emit(cx, VO_STORE | (ty_mach(cx, cty) <&s 8), 0, caddr, mat(cx), 0); }
+            $if (rd(cx, P_T) != T_ERR && coerce(cx, cty)) {
+                $if (ty_is_aggr(cx, cty)) { vir_emit(cx, VO_MEMCPY, 0, caddr, mat(cx), ty_size_of(cx, cty)); }
+                $else { vir_emit(cx, VO_STORE | (ty_mach(cx, cty) <&s 8), 0, caddr, mat(cx), 0); }
+            }
             end_stmt(cx); $ret;
         }
         diag_emit(cx, E_UNKNOWN_NAME, at, 0); parse_expr(cx); end_stmt(cx); $ret;
@@ -8691,6 +8706,7 @@ $fn: parse_stmt(ptr cx) -> void {
             wr(cx, P_REACH, 0);
             end_stmt(cx); $ret;
         }
+        $if (name_is(p, n, "$yld")) { stmt_yield_value(cx); $ret; }
         $if (name_is(p, n, "$yield")) {
             # a cooperative yield point: the thread offers its time slice to the system (sched_yield)
             lex_next(cx);
@@ -9123,6 +9139,7 @@ $fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
         wr(fn_rec(cx, fi), 232, rd(wde, 16) + 1);
         dec_wrapper_body(cx, wde, body_at);
     }
+    $else $if (gen_wanted(cx, fr)) { generator_body(cx, fi); }
     $else { parse_block(cx); }
     $var: int64 end_at <- rd(cx, V_SRCOFF);
     wr(cx, V_SRCOFF, body_at);
@@ -9167,6 +9184,65 @@ $fn: lambda_body(ptr cx, int64 fi) -> void {
         } $else { vir_emit(cx, VO_RET | (ty_mach(cx, rty) <&s 8), 0, mat(cx), 0, 0); }
         wr(cx, P_REACH, 0);
     }
+}
+
+# puts back the description of the enclosing function after a nested body was compiled; the tables of the whole program keep what the nested body added
+# (functions, generic instances and their queue, the text type)
+$fn: outer_restore(ptr cx, ptr save1, ptr save2) -> void {
+    $var: int64 fns <- rd(cx, Y_FN_COUNT);
+    $var: int64 queue <- rd(cx, G_QUEUE);
+    $var: int64 nq <- rd(cx, G_NQ);
+    $var: int64 inst <- rd(cx, G_INST);
+    $var: int64 ninst <- rd(cx, G_NINST);
+    $var: int64 strty <- rd(cx, P_STRTY);
+    mem_copy(cx + 768, save1, 1300 - 768);
+    mem_copy(cx + 1792, save2, 1920 - 1792);
+    wr(cx, Y_FN_COUNT, fns);
+    wr(cx, G_QUEUE, queue); wr(cx, G_NQ, nq); wr(cx, G_INST, inst); wr(cx, G_NINST, ninst);
+    wr(cx, P_STRTY, strty);
+}
+
+# the closure object: the code address, then the captured values; heap 1 when it outlives the frame (a mapping of its own, never released). An aggregate
+# captured by value is copied into a mapping of its own; its field holds the address.
+$fn: closure_object(ptr cx, int64 fi, ptr caps, int64 ncaps, int64 byref, int64 heap) -> int64 {
+    $var: int64 nsl <- 1 + ncaps;
+    $var: int64 obj <- 0;
+    $if (heap == 1) { obj <- map_pages(cx, 4096); }
+    $else {
+        $var: int64 reg <- vir_new_region(cx, nsl);
+        obj <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, reg);
+    }
+    $var: int64 fa <- vir_def(cx, VO_FNADDR | (T_PTR <&s 8), T_PTR, 0, 0, fi);
+    vir_emit(cx, VO_STORE | (T_PTR <&s 8), 0, obj, fa, 0);
+    $var: int64 ci <- 0;
+    $while (ci < ncaps) {
+        $var: int64 cty <- rd(caps, ci * 16 + 8);
+        $var: int64 field <- ptr_plus(cx, obj, 8 + 8 * ci);
+        $if (ty_is_aggr(cx, cty)) {
+            $var: int64 sz <- ty_size_of(cx, cty);
+            $var: int64 sa <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, (sz + 7) / 8, rd(caps, ci * 16));
+            $if (byref == 0) {
+                $var: int64 copy <- map_pages(cx, sz + 8);
+                vir_emit(cx, VO_MEMCPY, 0, copy, sa, sz);
+                sa <- copy;
+            }
+            vir_emit(cx, VO_STORE | (T_PTR <&s 8), 0, field, sa, 0);
+        } $else $if (byref == 1) {
+            $var: int64 sa2 <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, 1, rd(caps, ci * 16));
+            vir_emit(cx, VO_STORE | (T_PTR <&s 8), 0, field, sa2, 0);
+        } $else {
+            $var: int64 cv <- vir_def(cx, VO_LDLOC | (ty_mach(cx, cty) <&s 8), ty_mach(cx, cty), 0, 0, rd(caps, ci * 16));
+            vir_emit(cx, VO_STORE | (ty_mach(cx, cty) <&s 8), 0, field, cv, 0);
+        }
+        ci <- ci + 1;
+    }
+    $ret obj;
+}
+$fn: map_pages(ptr cx, int64 bytes) -> int64 {
+    $var: int64 len <- vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, bytes);
+    vir_emit(cx, VO_ARG | (T_I64 <&s 8), 0, len, 0, 0);
+    $var: int64 mm <- vir_def(cx, VO_SYSCALL | (T_I64 <&s 8), T_I64, 0, 1, 9);
+    $ret vir_def(cx, VO_CAST | (T_PTR <&s 8), T_PTR, mm, 0, T_I64);
 }
 
 # $lambda [{name}] [(params)] [-> Type] : body  -- compiled right here as a function of its own. When a closure type (Fn(...) -> R) is wanted the
@@ -9215,8 +9291,7 @@ $fn: parse_lambda(ptr cx, int64 want) -> void {
     $if (ok == 1) { function_rest(cx, fi, err0, 1); }
     $var: int64 ncaps <- rd(cx, P_NCAPS);
     wr(cx, C_CAPREF, s_capref);
-    mem_copy(cx + 768, save1, 1300 - 768);
-    mem_copy(cx + 1792, save2, 1920 - 1792);
+    outer_restore(cx, save1, save2);
     wr(cx, Y_LOC_BASE, s_base); wr(cx, Y_LOC_COUNT, s_cnt); wr(cx, P_FILL, s_fill); wr(cx, P_FORCEFN, s_force); wr(cx, P_MTD, s_mtd); wr(cx, P_IMPL, s_impl);
     $if (ok == 0) { p_err(cx); $ret; }
     $if (is_cl == 0) {
@@ -9224,35 +9299,10 @@ $fn: parse_lambda(ptr cx, int64 want) -> void {
         fn_address(cx, fi);
         $ret;
     }
-    # the closure object: the code address, then the captured values
     wr(fn_rec(cx, fi), 184, 1);
-    $var: int64 nsl <- 1 + ncaps;
-    $var: int64 obj <- 0;
-    $if (ty_is_closure(cx, rd(cx, P_RETTY))) {
-        # the function gives closures away: the object must outlive its frame, so it is a mapping of its own (never released: it belongs to whoever holds the closure)
-        $var: int64 lenv <- vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, 4096);
-        vir_emit(cx, VO_ARG | (T_I64 <&s 8), 0, lenv, 0, 0);
-        $var: int64 mm <- vir_def(cx, VO_SYSCALL | (T_I64 <&s 8), T_I64, 0, 1, 9);
-        obj <- vir_def(cx, VO_CAST | (T_PTR <&s 8), T_PTR, mm, 0, T_I64);
-    } $else {
-        $var: int64 reg <- vir_new_region(cx, nsl);
-        obj <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, reg);
-    }
-    $var: int64 fa <- vir_def(cx, VO_FNADDR | (T_PTR <&s 8), T_PTR, 0, 0, fi);
-    vir_emit(cx, VO_STORE | (T_PTR <&s 8), 0, obj, fa, 0);
-    $var: int64 ci <- 0;
-    $while (ci < ncaps) {
-        $var: int64 cty <- rd(caps, ci * 16 + 8);
-        $if (byref == 1) {
-            $var: int64 sa <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, 1, rd(caps, ci * 16));
-            vir_emit(cx, VO_STORE | (T_PTR <&s 8), 0, ptr_plus(cx, obj, 8 + 8 * ci), sa, 0);
-        } $else {
-            $var: int64 cv <- vir_def(cx, VO_LDLOC | (ty_mach(cx, cty) <&s 8), ty_mach(cx, cty), 0, 0, rd(caps, ci * 16));
-            vir_emit(cx, VO_STORE | (ty_mach(cx, cty) <&s 8), 0, ptr_plus(cx, obj, 8 + 8 * ci), cv, 0);
-        }
-        ci <- ci + 1;
-    }
-    p_set(cx, 1, want, obj);
+    $var: int64 heap <- 0;
+    $if (ty_is_closure(cx, rd(cx, P_RETTY))) { heap <- 1; }
+    p_set(cx, 1, want, closure_object(cx, fi, caps, ncaps, byref, heap));
 }
 
 $fn: parse_top_const(ptr cx) -> void {

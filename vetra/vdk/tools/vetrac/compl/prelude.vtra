@@ -685,3 +685,104 @@ $fn: str_range(s: &str, from: uint64, to: uint64) -> str {
     r.data <- s.data + from; r.length <- to - from; r.capacity <- 0; r.encoding <- s.encoding;
     $ret r;
 }
+
+# ---- coroutines: a body that runs on its own stack and hands values back ($yld) ------------------------------
+# frame header (48 bytes): own stack pointer, resumer's stack pointer, stack mapping, mapping size, state (0 new, 1 suspended, 2 running, 3 finished), cancel flag;
+# the item handed over follows at offset 48. The stack switch is a few bytes of machine code placed in a page of its own.
+
+$fn: coro_hex(p: ptr, h: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i + 1 < h.length) {
+        $var: uint8 a <- load_u8(h.data + i);
+        $var: uint8 b <- load_u8(h.data + i + 1);
+        $var: uint8 va <- a - 48;
+        $if (a >= 97) { va <- a - 87; }
+        $var: uint8 vb <- b - 48;
+        $if (b >= 97) { vb <- b - 87; }
+        store_u8(p + i / 2, va * 16 + vb);
+        i <- i + 2;
+    }
+}
+# a mapping of size bytes: a page of code (the switch and the first frame of the new stack), a guard page, the stack
+$fn: coro_map(size: uint64) -> int64 {
+    $var: int64 m <- $sys_mmap(size as int64);
+    $if (m < 0) { panic("out of memory", 13); $unreachable; }
+    # offset 0: switch(save: ptr, load: ptr) keeps the preserved registers on the old stack; offset 64: the first frame of a new stack
+    coro_hex(m as ptr, "555341544155415641574889274889f4415f415e415d415c5b5dc3");
+    coro_hex((m + 64) as ptr, "4889df4c89ee41ffd44c89ef41ffd60f0b");
+    $var: int64 r <- $sys_mprotect(m, 4096, 5);
+    $var: int64 gr <- $sys_mprotect(m + 4096, 4096, 0);
+    $if (r < 0 || gr < 0) { panic("cannot prepare a coroutine stack", 32); $unreachable; }
+    $ret m;
+}
+$fn: coro_switch(code: int64, save: ptr, load: ptr) -> void {
+    $var: $fn(ptr, ptr) -> void sw <- (code as ptr) as $fn(ptr, ptr) -> void;
+    sw(save, load);
+}
+$fn: coro_exit(g: ptr) -> void {
+    store_i64(g + 32, 3);
+    coro_switch(load_i64(g + 16), g, load_i64(g + 8) as ptr);
+    panic("a finished coroutine was resumed", 32);
+}
+# entry(env, frame) will run on a stack of its own when the frame is first resumed
+$fn: coro_new(entry: ptr, env: ptr, item: uint64) -> ptr {
+    $var: uint64 size <- 270336;
+    $var: int64 st <- coro_map(size);
+    $var: int64 fm <- $sys_mmap((48 + item + 8) as int64);
+    $if (fm < 0) { panic("out of memory", 13); $unreachable; }
+    $var: ptr g <- fm as ptr;
+    $var: ptr sp <- (st + size as int64 - 64) as ptr;
+    $var: $fn(ptr) -> void leave <- coro_exit;
+    store_i64(sp, 0);
+    store_i64(sp + 8, leave as ptr as int64);
+    store_i64(sp + 16, fm);
+    store_i64(sp + 24, entry as int64);
+    store_i64(sp + 32, env as int64);
+    store_i64(sp + 40, 0);
+    store_i64(sp + 48, st + 64);
+    store_i64(g, sp as int64);
+    store_i64(g + 16, st);
+    store_i64(g + 24, size as int64);
+    store_i64(g + 32, 0);
+    store_i64(g + 40, 0);
+    $ret g;
+}
+$fn: coro_release(g: ptr) -> void {
+    $if (load_i64(g + 16) != 0) {
+        $sys_munmap(load_i64(g + 16) as ptr, load_i64(g + 24));
+        store_i64(g + 16, 0);
+    }
+}
+# runs the coroutine until it hands over a value (true) or finishes (false)
+$fn: coro_resume(g: ptr) -> bool {
+    $var: int64 s <- load_i64(g + 32);
+    $if (s == 3) { $ret false; }
+    $if (s == 2) { panic("a generator was resumed while it runs", 37); $unreachable; }
+    store_i64(g + 32, 2);
+    coro_switch(load_i64(g + 16), g + 8, load_i64(g) as ptr);
+    $if (load_i64(g + 32) == 3) { coro_release(g); $ret false; }
+    $ret true;
+}
+# hands the stored item to the resumer; true when the coroutine is being closed and must finish
+$fn: coro_suspend(g: ptr) -> bool {
+    store_i64(g + 32, 1);
+    coro_switch(load_i64(g + 16), g, load_i64(g + 8) as ptr);
+    $ret load_i64(g + 40) == 1;
+}
+# ends a coroutine early: a suspended one runs on so that its deferred statements happen
+$fn: coro_close(g: ptr) -> void {
+    $var: int64 s <- load_i64(g + 32);
+    $if (s == 0) { store_i64(g + 32, 3); coro_release(g); $ret; }
+    $if (s == 1) { store_i64(g + 40, 1); $var: bool more <- coro_resume(g); }
+}
+
+# the value of a function that hands out items with $yld
+$struct: $iter[T] { ptr frame; }
+$impl: $iter[T] {
+    $mtd: next() -> Option[T] {
+        $if (!coro_resume($cslf.frame)) { $ret Option[T]::None; }
+        $var: &mut T slot <- ($cslf.frame + 48) as &mut T;
+        $ret Option[T]::Some(*slot);
+    }
+    $mtd: close() -> void { coro_close($cslf.frame); }
+}
