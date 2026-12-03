@@ -320,7 +320,7 @@ $class: "AttestationClient" {
     $fn:"verify_quote"(AttestationQuote quote, &$buf[u8] manufacturer_root_cert) -> bool;                          # original; see verify_evidence
     $fn:"verify_evidence"(&AttestationQuote quote, &AttestationPolicy policy, Option[$buf[u8, 64]] expected_report_data) -> $handle[Result[VerificationResult, EnclaveError]];   # ASYNC; fetches/validates collateral (PCS/PCCS, AMD KDS), then runs the verification steps below
     $fn:"fetch_collateral"(&AttestationQuote quote) -> $handle[Result[$list[u8], EnclaveError]];                   # ASYNC; PCK CRL, TCB Info, QE Identity (Intel) / VCEK + cert chain (AMD); cacheable for max_collateral_age_s
-    $static $fn:"report_data_for_key"(&$buf[u8] public_key, &$buf[u8] nonce) -> $buf[u8, 64];                            # COMPUTE: SHA-512(len(pk) || pk || nonce); binds a TLS/KEM public key to the evidence (RA-TLS pattern)
+    $static $fn:"report_data_for_key"(&$buf[u8] public_key, &$buf[u8] nonce) -> $buf[u8, 64];                            # COMPUTE: SHA-512(len(pk) || pk || nonce), len(pk) as 8 bytes little endian, nonce at least 16 bytes; binds a TLS/KEM public key to the evidence (RA-TLS pattern)
 }
 
 # Hardware-Fused Data Sealing & Cryptographic Persistence Engine

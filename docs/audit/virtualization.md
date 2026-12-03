@@ -3,7 +3,8 @@
 State of the libraries designed in `docs/non-std/virt`. Code: `vetra/others/virt` (`docs/vetra/vetra-codebase-scaffolding.md` section 3.4), facade `vetra/others/virt/vpi.vtra`, one nested package per document plus `common`.
 
 ## What was verified
-- Every package was compiled with a private copy of `compl_stable` (copy of 2026-12-03 19:29) and its tests were run, one process at a time: `tests/vdk/virt/<package>_test.vtra` for memory, virtio, wasm, sandbox, cgroup, container, hypervisor and enclave, and `facade_test.vtra` importing all of them through one facade. All nine pass. The tests are not committed.
+- With a private copy of `compl_stable` (copy of 2026-12-03 22:25), one process at a time: all 57 files under `vetra/others/virt` compile as libraries; `tests/vdk/virt/<package>_test.vtra` for memory, virtio, sandbox, cgroup, container, hypervisor and enclave, `facade_test.vtra` (all packages through one facade) and `tests/vulnerability/virt/wasm_parameter_limit.vtra` (VF-22) pass in the dev and the release profile. The tests are not committed.
+- `tests/vdk/virt/wasm_test.vtra` was NOT compiled or run: the permission check refused it after VF-22 and it waits for the owner. So the WebAssembly interpreter and validator have no current test run beyond the parameter limit; the last run of that file was before VF-22 and before the 22:25 compiler, and it may need changes for the compiler's new move rules.
 - Library SHA-256, SHA-512, `process_sandbox/quota.vtra` and the tar reader now compile and are used. SHA-256 through the layer functions agrees with published vectors and with `sha256sum` at the padding boundaries; one key binding value agrees with `sha512sum`.
 - Only pure logic, parsing and writes to ordinary files in a scratch folder ran. Nothing touched a namespace, control group, mount, device, `/proc`, `/sys` or hypervisor. The control group writes have never run against a real hierarchy.
 - Seccomp programs were run only by the library's own evaluator, never loaded into a kernel. Evidence parsers (SGX, TDX, SEV-SNP) and KVM request numbers and records have not been checked against real hardware or captured data.
@@ -24,7 +25,7 @@ State of the libraries designed in `docs/non-std/virt`. Code: `vetra/others/virt
 Across packages: the documents' classes are structs with `Type_method` functions, asynchronous operations are plain calls, error payloads are a fault struct beside the documented code, and the `*_error_message` and `*_error_is_retryable` functions are mostly not written. Several documented records are narrower here than in the document.
 
 ## Vulnerability prevention
-`vulnerability-fixes.md` assigns no numbered finding to this area and lists virtualization as not looked at. The packages were read against the rules `VP-ALL-01` to `VP-ALL-07` (a self review, not independent; no fuzzing beyond the WebAssembly truncation and byte change tests). Found and fixed, with tests in `tests/vdk/virt` that pass on the fixed code (they were not run against the old code; the order of copying in block requests and the zero byte refusal for hostnames have no test of their own):
+The one numbered finding of `vulnerability-fixes.md` for this area, VF-22 (unbounded WebAssembly parameter lists), is fixed and its regression passes. That review did not read the cgroup, enclave, sandbox, hypervisor or container configuration code. The packages were read against the rules `VP-ALL-01` to `VP-ALL-07` (a self review, not independent; no fuzzing beyond the WebAssembly truncation and byte change tests). Found and fixed, with tests in `tests/vdk/virt` that pass on the fixed code (they were not run against the old code; the order of copying in block requests and the zero byte refusal for hostnames have no test of their own):
 
 | Fault | Fix |
 | :--- | :--- |
@@ -37,12 +38,12 @@ Across packages: the documents' classes are structs with `Type_method` functions
 | guest slots had no backing size limit; reads of more than eight bytes truncated; address additions could overflow | explicit limits and refusals |
 
 Open, owned elsewhere:
-- VF-02 (compiler): lists inside structures are shared, not copied. Records here that hold lists (policies, configurations, device configuration bytes, maps) change if the caller changes the list; only the seccomp builder was made independent.
-- System libraries: `sys_quota_path` in `quota.vtra` copies the file name into a 300 byte array without a length check of its own (the wrapper here limits names to 99 bytes); the writer reports a missing file and a refused write alike.
-- Service libraries: the tar reader's zero limit, formerly unlimited, now selects a finite default (VF-15).
+- VF-02 (compiler): the current compiler refuses, in program sources, a second name for a list and use of a moved value (the tests needed two changes for this). Whether library code is held to the same rules was not checked, so records here that hold lists are not assumed independent.
+
+Taken from other owners since the last pass: the control group writer checks file name lengths and separates a missing file from a refused access (13c638b4a), and `cgroup/process` now reports them as `ERR_CGROUP_NOT_FOUND`, `ERR_CGROUP_PERMISSION_DENIED` and `ERR_CGROUP_INVALID_LIMIT`, other failures as `ERR_CGROUP_NOT_SUPPORTED`, and refuses before the first write any name that does not fit behind the group's path. The tar reader's zero limit now selects a finite default (VF-15).
 
 ## Choices confirmed by the owner (2026-12-03)
-- `report_data_for_key`: the document writes `SHA-512(len(pk) || pk || nonce)` without the form of the length. Here: eight bytes, little endian; nonce of at least 16 bytes. Not yet written into `docs/non-std/virt`.
+- `report_data_for_key`: the length of the key is eight bytes, little endian, and the nonce at least 16 bytes. Written into `docs/non-std/virt/lib-virt-enclave-library.md` section 4. The upper limit of 65536 bytes on key and nonce is a limit of this implementation.
 
 ## Blockers
 1. Applying anything beyond the limit writes (groups, containers, jails, virtual machines, enclaves) needs privileges or hardware that must not be used on this host.
@@ -53,11 +54,11 @@ Open, owned elsewhere:
 1. On a disposable bare metal machine: run the control group writes against a real hierarchy; load a compiled filter and compare with the evaluator; KVM backend over `machine.vtra`; check the evidence parsers against real quotes.
 2. Create, attach, freeze, kill and destroy over `QuotaController`.
 3. Layers: links and extended headers (needs the archive reader to offer them), compressed layers, extraction confined to a root.
-4. Quote signature verification once elliptic curve verification is available to libraries.
+4. Quote signature verification once ECDSA P-256 and P-384 verification is available to libraries (not found under `vlib` on 2026-12-03; only secp256k1 point arithmetic and P-256 field constants).
 5. WebAssembly: floating point, imports and a linker, then WASI.
 6. Virtio: network, console, random and balloon devices over the existing queues; PCI transport.
 7. Error message and retry helpers.
-8. Add the tests under `tests/vdk/virt` to a runner when tests are committed.
+8. Run `tests/vdk/virt/wasm_test.vtra` once the owner allows it. Commit the tests when tests are committed; they follow the layout of `.github/workflows/testing.yml`, whose runner would include that file.
 
 ## Network and system documents (report only)
 Every document of `docs/non-std/net` and `docs/non-std/sys` has an owner in `build-queue.md` (service libraries, system libraries). Searched on 2026-12-03 by facade references, error enum names and error bands under `vetra/`:

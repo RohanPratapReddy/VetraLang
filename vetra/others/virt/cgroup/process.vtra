@@ -1,16 +1,18 @@
 $lang: 6;
 # process.vtra : the ordered writes of limits carried out through QuotaController of $lib::sys::proc, the one writer of control group files. The controller is
-# rooted at the group itself. Writing a real hierarchy needs the right to manage it; without it, or without the file, the first write fails and nothing after it
+# rooted at the group itself. Writing a real hierarchy needs the right to manage it; without it, or without the file, the write fails and nothing after it
 # is attempted. This has only been run against ordinary files, never against a control group hierarchy.
 $import: ./errors;
 $import: ./limits;
 $import: ./stats;
 $import: ../common/text;
+$import: ../../../vdk/vre/vlib/_base/sys/process_sandbox/errors;
 $import: ../../../vdk/vre/vlib/_base/sys/process_sandbox/quota;
 
-# the controller builds a path of at most 299 bytes from a root of at most 199
+# the controller takes a root of at most 199 bytes and builds root and file name in 300 bytes, keeping 24 for what it adds
 $const: uint64 CGROUP_MAX_ROOT <- 199;
 $const: uint64 CGROUP_MAX_FILE <- 99;
+$const: uint64 CGROUP_PATH_ROOM <- 276;
 $const: uint64 CGROUP_MAX_VALUE <- 4096;
 $const: uint64 CGROUP_READ_BYTES <- 4096;
 
@@ -31,21 +33,34 @@ $fn: cgroup_valid_value(v: str) -> bool {
     $ret true;
 }
 
+# an interface file name the controller can open below its root
+$fn: cgroup_file_fits(c: &QuotaController, file: str) -> bool {
+    $ret cgroup_valid_file(file) && file.length <= CGROUP_MAX_FILE && c.root_len <= CGROUP_MAX_ROOT && file.length <= CGROUP_PATH_ROOM - c.root_len;
+}
+
+# the status of the controller as a cgroup fault; a failure that is neither a missing file, a refused access nor a refused name (the kernel rejecting a value, a
+# short write) is answered as not supported
+$fn: cgroup_status_fault(status: int64, file: str) -> CgroupFault {
+    $if (status == SYS_PROC_E_NOT_FOUND) { $ret cgroup_fault(CgroupError::ERR_CGROUP_NOT_FOUND, file); }
+    $if (status == SYS_PROC_E_CAPABILITY_DENIED) { $ret cgroup_fault(CgroupError::ERR_CGROUP_PERMISSION_DENIED, file); }
+    $if (status == SYS_PROC_E_POLICY_INVALID) { $ret cgroup_fault(CgroupError::ERR_CGROUP_INVALID_LIMIT, file); }
+    $ret cgroup_fault(CgroupError::ERR_CGROUP_NOT_SUPPORTED, file);
+}
+
 # every entry of a plan is checked before the first one is written
-$fn: cgroup_check_writes(writes: &$list[CgroupWrite]) -> Result[bool, CgroupFault] {
+$fn: cgroup_check_writes(c: &QuotaController, writes: &$list[CgroupWrite]) -> Result[bool, CgroupFault] {
     $var: uint64 i <- 0;
     $while (i < writes.len()) {
         $var: CgroupWrite w <- writes[i];
-        $if (!cgroup_valid_file(w.file) || w.file.length > CGROUP_MAX_FILE || !cgroup_valid_value(w.value)) { $ret cgroup_bad(w.file); }
+        $if (!cgroup_file_fits(c, w.file) || !cgroup_valid_value(w.value)) { $ret cgroup_bad(w.file); }
         i <- i + 1;
     }
     $ret Result[bool, CgroupFault]::Ok(true);
 }
 
-# the number of files written. The writer does not tell a missing file from a refused write; both are answered as permission denied with the file name. Writes
-# made before a failure stay.
+# the number of files written. The first failure ends the plan and names the file; writes made before it stay.
 $fn: cgroup_write_plan(c: &QuotaController, writes: &$list[CgroupWrite]) -> Result[uint64, CgroupFault] {
-    $match: cgroup_check_writes(writes) {
+    $match: cgroup_check_writes(c, writes) {
         Result::Err(f) => { $ret Result[uint64, CgroupFault]::Err(f); }
         Result::Ok(b) => { }
     }
@@ -54,7 +69,8 @@ $fn: cgroup_write_plan(c: &QuotaController, writes: &$list[CgroupWrite]) -> Resu
         $var: CgroupWrite w <- writes[i];
         $var: str file <- w.file;
         $var: str value <- w.value;
-        $if (sys_quota_write(c, 0, file, value) != 0) { $ret Result[uint64, CgroupFault]::Err(cgroup_fault(CgroupError::ERR_CGROUP_PERMISSION_DENIED, file)); }
+        $var: int64 status <- sys_quota_write(c, 0, file, value);
+        $if (status != 0) { $ret Result[uint64, CgroupFault]::Err(cgroup_status_fault(status, file)); }
         i <- i + 1;
     }
     $ret Result[uint64, CgroupFault]::Ok(i);
@@ -62,10 +78,10 @@ $fn: cgroup_write_plan(c: &QuotaController, writes: &$list[CgroupWrite]) -> Resu
 
 # the whole text of one interface file of the group; a file that does not fit the buffer is refused, never cut
 $fn: cgroup_read_file(c: &QuotaController, file: str) -> Result[str, CgroupFault] {
-    $if (!cgroup_valid_file(file) || file.length > CGROUP_MAX_FILE) { $ret Result[str, CgroupFault]::Err(cgroup_fault(CgroupError::ERR_CGROUP_INVALID_LIMIT, file)); }
+    $if (!cgroup_file_fits(c, file)) { $ret Result[str, CgroupFault]::Err(cgroup_fault(CgroupError::ERR_CGROUP_INVALID_LIMIT, file)); }
     $var: Arr[uint8:4096] text;
     $var: int64 n <- sys_quota_read(c, 0, file, text[0:4096]);
-    $if (n < 0) { $ret Result[str, CgroupFault]::Err(cgroup_fault(CgroupError::ERR_CGROUP_NOT_FOUND, file)); }
+    $if (n < 0) { $ret Result[str, CgroupFault]::Err(cgroup_status_fault(n, file)); }
     $if (n as uint64 >= CGROUP_READ_BYTES) { $ret Result[str, CgroupFault]::Err(cgroup_fault(CgroupError::ERR_CGROUP_NOT_SUPPORTED, file)); }
     $var: str s <- str_alloc(n as uint64);
     $var: uint64 i <- 0;
