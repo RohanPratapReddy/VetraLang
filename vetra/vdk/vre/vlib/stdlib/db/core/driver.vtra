@@ -1,0 +1,109 @@
+$lang: 6;
+# driver.vtra : driver entry points over the wire codecs of ./wire. The module opens no socket: db_execute builds the request bytes, the caller sends them and passes the reply bytes to db_fetch_row.
+#   db_driver_available(uint64 dialect) -> bool         true when a wire codec exists for the dialect: DB_POSTGRES and DB_MYSQL
+#   db_connect(&DbDsn d) -> int64                       ERR_DB_PROGRAMMING for an unknown scheme, ERR_DB_DRIVER_UNAVAILABLE for a known one (opening the connection needs a socket layer)
+#   db_execute(uint64 dialect, &[uint8] sql, &[DbVal] vals, &[uint8] out, &uint64 n) -> int64
+#       the request bytes of one statement. PostgreSQL: Parse/Bind/Describe/Execute/Sync with the values bound as parameters (sql uses $1 .. $n); MySQL: COM_QUERY with the values written as literals
+#       (sql uses ?, one value per ?; strings are escaped by dbv_write_literal, so the target must not run with NO_BACKSLASH_ESCAPES). ERR_DB_PROGRAMMING when the placeholder count differs from vals.len() or the sql is malformed,
+#       ERR_DB_DATA for a value that cannot be sent (NUL in text) or a short out, ERR_DB_DRIVER_UNAVAILABLE for a dialect without codec.
+#   db_fetch_row(uint64 dialect, &[uint8] inb, &uint64 pos, &[DbVal] row, &uint64 cols) -> int64
+#       reads the next result item at *pos: 0 a row (cells are views into inb; *cols cells), 1 the end of the result (CommandComplete, ReadyForQuery, EOF or OK packet), 2 more bytes needed (*pos unchanged),
+#       or the error kind of an ErrorResponse / ERR packet, ERR_DB_PROTOCOL_VIOLATION for malformed bytes. PostgreSQL skips ParseComplete, BindComplete, NoData, RowDescription, ParameterStatus and notices;
+#       for MySQL *cols must hold the column count of the result set on entry (text rows carry no count).
+
+$import: ./errors;
+$import: ./sink;
+$import: ./dialect;
+$import: ./value;
+$import: ./bind;
+$import: ./dsn;
+$import: ./wire/postgres;
+$import: ./wire/mysql;
+
+$fn:"db_driver_available"(uint64 dialect) -> bool { $ret dialect == DB_POSTGRES || dialect == DB_MYSQL; }
+
+$fn:"db_connect"(&DbDsn d) -> int64 {
+    $if (!db_dsn_known(d)) { $ret ERR_DB_PROGRAMMING; }
+    $ret ERR_DB_DRIVER_UNAVAILABLE;
+}
+
+$fn:"db_mysql_request"(&[uint8] sql, &[DbVal] vals, &[uint8] out, &uint64 n) -> int64 {
+    $var: DbSink s;
+    $var: DbPh ph;
+    $var: uint64 cur <- 0;
+    $var: uint64 last <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 l <- 0;
+    $var: uint64 i <- 0;
+    *n <- 0;
+    $if (out.len() < 6) { $ret ERR_DB_DATA; }
+    dbs_init(&s, out[4:out.len()]);
+    dbs_byte(&s, 3);
+    $while (true) {
+        st <- db_ph_next(sql, DB_STYLE_QMARK, &cur, &ph) as int64;
+        $if (st == 1) { $ret db_mysql_finish(&s, sql, last, vals, k, out, n); }
+        $if (st != 0) { $ret st; }
+        $if (k >= vals.len()) { $ret ERR_DB_PROGRAMMING; }
+        i <- last;
+        $while (i < ph.start) { dbs_byte(&s, sql[i] as uint64); i += 1; }
+        st <- dbv_write_literal(&s, DB_MYSQL, &vals[k]) as int64;
+        $if (st != 0) { $ret st; }
+        k += 1; last <- ph.end;
+    }
+    $ret ERR_DB_PROGRAMMING;
+}
+
+$fn:"db_mysql_finish"(&DbSink s, &[uint8] sql, uint64 last, &[DbVal] vals, uint64 k, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 i <- last;
+    $var: uint64 l <- 0;
+    $if (k != vals.len()) { $ret ERR_DB_PROGRAMMING; }
+    $while (i < sql.len()) { dbs_byte(s, sql[i] as uint64); i += 1; }
+    $if (s.over == 1 || s.len() >= 16777215) { $ret ERR_DB_DATA; }
+    l <- s.len();
+    out[0] <- (l & 255) as uint8; out[1] <- ((l >&s 8) & 255) as uint8; out[2] <- ((l >&s 16) & 255) as uint8; out[3] <- 0;
+    *n <- 4 + l;
+    $ret 0;
+}
+
+$fn:"db_execute"(uint64 dialect, &[uint8] sql, &[DbVal] vals, &[uint8] out, &uint64 n) -> int64 {
+    *n <- 0;
+    $if (dialect == DB_POSTGRES) { $ret dbpg_extended(sql, vals, out, n); }
+    $if (dialect == DB_MYSQL) { $ret db_mysql_request(sql, vals, out, n); }
+    $ret ERR_DB_DRIVER_UNAVAILABLE;
+}
+
+$fn:"db_fetch_row"(uint64 dialect, &[uint8] inb, &uint64 pos, &[DbVal] row, &uint64 cols) -> int64 {
+    $var: uint64 p <- *pos;
+    $var: uint64 t <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 l <- 0;
+    $var: uint64 seq <- 0;
+    $var: int64 st <- 0;
+    $var: Arr[uint8:5] state;
+    $var: uint64 code <- 0;
+    $if (dialect == DB_POSTGRES) {
+        $while (true) {
+            st <- dbpg_message(inb, &p, &t, &b, &l);
+            $if (st == 1) { $ret 2; }
+            $if (st != 0) { $ret st; }
+            $if (t == 'D') { st <- dbpg_data_row(inb[b:b + l], row, cols); $if (st == 0) { *pos <- p; } $ret st; }
+            $if (t == 'C' || t == 'Z' || t == 'I') { *pos <- p; $ret 1; }
+            $if (t == 'E') { *pos <- p; st <- dbpg_error(inb[b:b + l], state[0:5]); $if (st == 0) { $ret ERR_DB_PROTOCOL_VIOLATION; } $ret st; }
+            $if (!(t == '1' || t == '2' || t == '3' || t == 'n' || t == 'N' || t == 'S' || t == 'T' || t == 't' || t == 's')) { $ret ERR_DB_PROTOCOL_VIOLATION; }
+            *pos <- p;
+        }
+    }
+    $if (dialect == DB_MYSQL) {
+        st <- dbmy_packet(inb, &p, &seq, &b, &l);
+        $if (st == 1) { $ret 2; }
+        $if (st != 0) { $ret st; }
+        t <- dbmy_kind(inb[b:b + l]);
+        $if (t == 1) { *pos <- p; st <- dbmy_error(inb[b:b + l], &code, state[0:5]); $if (st == 0) { $ret ERR_DB_PROTOCOL_VIOLATION; } $ret st; }
+        $if (t == 0 || t == 2) { *pos <- p; $ret 1; }
+        st <- dbmy_text_row(inb[b:b + l], *cols, row);
+        $if (st == 0) { *pos <- p; }
+        $ret st;
+    }
+    $ret ERR_DB_DRIVER_UNAVAILABLE;
+}

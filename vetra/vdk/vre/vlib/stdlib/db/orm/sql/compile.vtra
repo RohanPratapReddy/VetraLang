@@ -1,0 +1,19 @@
+$lang: 6;
+# sql_compile.vtra : the entry point of the renderer.
+#   sql_render(&SqlCtx c, uint64 node) -> int64     writes the statement or expression into c.out; 0 or an ERR_SQL_BUILDER_* code (first error wins).
+#       A full node table (x.full) is ERR_SQL_BUILDER_ARGUMENT; an output buffer that was too small is ERR_SQL_BUILDER_COMPILE.
+
+$import: ../../core;
+$import: ./errors;
+$import: ./ast;
+$import: ./render;
+$import: ./statements;
+
+$fn:"sql_render"(&SqlCtx c, uint64 node) -> int64 {
+    $if (c.ast.full != 0 || node == 0) { $ret ERR_SQL_BUILDER_ARGUMENT; }
+    c.err <- 0; c.nbinds <- 0; c.depth <- 0;
+    sql_statement(c, node);
+    $if (c.err != 0) { $ret c.err as int64; }
+    $if (c.out.over != 0) { $ret ERR_SQL_BUILDER_COMPILE; }
+    $ret 0;
+}

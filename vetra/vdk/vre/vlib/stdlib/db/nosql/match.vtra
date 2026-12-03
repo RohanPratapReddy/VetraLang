@@ -1,0 +1,301 @@
+$lang: 6;
+# match.vtra : query matching of a document tree against a query tree (doc sections 1.0, 1.4, 6.3: MongoDB query operators), over the value tree of serialization_marshal.
+#   $struct:NsQ { d q err }     d: the document tree, q: the query tree; err is ERR_NOSQL_INVALID_QUERY after an unknown operator or a malformed argument
+#   ns_match(&NsQ m, uint64 doc, uint64 query) -> bool     doc and query are map nodes of m.d and m.q; fields are dotted paths (a.b, a.0.b); several fields are ANDed
+#       operators: $and $or $nor (arrays of queries); per field: $eq $ne $gt $gte $lt $lte $in $nin $exists $size $all $not $elemMatch $mod $type; a plain value means equality
+#       a field that holds an array matches when any element matches (or the whole array equals the value); $ne and $nin need that no element matches
+#       numbers compare as int64 (a number kept as text never orders and equals only the same text); values of different types never order; a missing field equals null
+#   ns_path_get(&SerDoc d, uint64 node, &[uint8] path) -> uint64     the value node at a dotted path, 0 when absent
+#   ns_eq(&SerDoc da, uint64 a, &SerDoc db, uint64 b) -> bool        deep equality (maps compare in order)
+#   ns_cmp(&SerDoc da, uint64 a, &SerDoc db, uint64 b, &int64 out) -> bool      true and -1, 0, 1 when both are numbers, both text or both booleans
+
+$import: ../../../_base/encoding/serialization_marshal;
+$import: ./errors;
+
+$struct:NsQ {
+    &SerDoc d;
+    &SerDoc q;
+    uint64 err;
+}
+
+$fn:"ns_text_is"(&SerDoc d, uint64 n, &[uint8] k) -> bool {
+    $ret d.nodes[n].kind == SER_STR && ser_text(d, n) == k;
+}
+
+$fn:"ns_map_get"(&SerDoc d, uint64 map, &[uint8] key) -> uint64 {
+    $var: uint64 k <- d.nodes[map].first;
+    $if (d.nodes[map].kind != SER_MAP) { $ret 0; }
+    $while (k != 0) {
+        $if (ns_text_is(d, k, key)) { $ret d.nodes[k].next; }
+        k <- d.nodes[d.nodes[k].next].next;
+    }
+    $ret 0;
+}
+
+$fn:"ns_path_get"(&SerDoc d, uint64 node, &[uint8] path) -> uint64 {
+    $var: uint64 cur <- node;
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 idx <- 0;
+    $var: uint64 j <- 0;
+    $var: &[uint8] seg <- "";
+    $while (i <= path.len()) {
+        $if (i == path.len() || path[i] == '.') {
+            seg <- path[start:i];
+            $if (d.nodes[cur].kind == SER_MAP) { cur <- ns_map_get(d, cur, seg); }
+            $else $if (d.nodes[cur].kind == SER_ARRAY) {
+                $var: uint64 num <- 0;
+                $if (seg.len() == 0 || seg.len() > 18) { $ret 0; }
+                j <- 0; idx <- 0;
+                $while (j < seg.len()) {
+                    $if (seg[j] < '0' || seg[j] > '9') { $ret 0; }
+                    idx <- idx * 10 + (seg[j] - '0'); j += 1;
+                }
+                cur <- d.nodes[cur].first;
+                $while (cur != 0 && idx > 0) { cur <- d.nodes[cur].next; idx -= 1; }
+            } $else { $ret 0; }
+            $if (cur == 0) { $ret 0; }
+            start <- i + 1;
+        }
+        i += 1;
+    }
+    $ret cur;
+}
+
+$fn:"ns_is_num"(&SerDoc d, uint64 n) -> bool {
+    $ret d.nodes[n].kind == SER_INT || d.nodes[n].kind == SER_UINT;
+}
+
+# the value of a number node as a 128 bit pair is not available: unsigned values above int64 compare greater than every signed one
+$fn:"ns_num_cmp"(&SerDoc da, uint64 a, &SerDoc db, uint64 b) -> int64 {
+    $var: uint64 ka <- da.nodes[a].kind;
+    $var: uint64 kb <- db.nodes[b].kind;
+    $var: int64 x <- da.nodes[a].a as int64;
+    $var: int64 y <- db.nodes[b].a as int64;
+    $var: uint64 ux <- da.nodes[a].a;
+    $var: uint64 uy <- db.nodes[b].a;
+    $if (ka == SER_UINT && ux > 0x7FFFFFFFFFFFFFFF) {
+        $if (kb == SER_UINT && uy > 0x7FFFFFFFFFFFFFFF) { $if (ux < uy) { $ret -1; } $if (ux > uy) { $ret 1; } $ret 0; }
+        $ret 1;
+    }
+    $if (kb == SER_UINT && uy > 0x7FFFFFFFFFFFFFFF) { $ret -1; }
+    $if (x < y) { $ret -1; }
+    $if (x > y) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"ns_bytes_cmp"(&[uint8] a, &[uint8] b) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- a.len();
+    $if (b.len() < n) { n <- b.len(); }
+    $while (i < n) {
+        $if (a[i] < b[i]) { $ret -1; }
+        $if (a[i] > b[i]) { $ret 1; }
+        i += 1;
+    }
+    $if (a.len() < b.len()) { $ret -1; }
+    $if (a.len() > b.len()) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"ns_cmp"(&SerDoc da, uint64 a, &SerDoc db, uint64 b, &int64 out) -> bool {
+    $var: uint64 ka <- da.nodes[a].kind;
+    $var: uint64 kb <- db.nodes[b].kind;
+    $var: uint64 ba <- 0;
+    $var: uint64 bb <- 0;
+    $if (ns_is_num(da, a) && ns_is_num(db, b)) { *out <- ns_num_cmp(da, a, db, b); $ret true; }
+    $if (ka == SER_STR && kb == SER_STR) { *out <- ns_bytes_cmp(ser_text(da, a), ser_text(db, b)); $ret true; }
+    $if ((ka == SER_TRUE || ka == SER_FALSE) && (kb == SER_TRUE || kb == SER_FALSE)) {
+        $if (ka == SER_TRUE) { ba <- 1; }
+        $if (kb == SER_TRUE) { bb <- 1; }
+        $if (ba < bb) { *out <- -1; } $else $if (ba > bb) { *out <- 1; } $else { *out <- 0; }
+        $ret true;
+    }
+    $ret false;
+}
+
+$fn:"ns_eq"(&SerDoc da, uint64 a, &SerDoc db, uint64 b) -> bool {
+    $var: uint64 ka <- da.nodes[a].kind;
+    $var: uint64 kb <- db.nodes[b].kind;
+    $var: uint64 x <- 0;
+    $var: uint64 y <- 0;
+    $if (ns_is_num(da, a) && ns_is_num(db, b)) { $ret ns_num_cmp(da, a, db, b) == 0; }
+    $if (ka != kb) { $ret false; }
+    $if (ka == SER_NULL || ka == SER_TRUE || ka == SER_FALSE) { $ret true; }
+    $if (ka == SER_STR || ka == SER_NUMTEXT || ka == SER_BYTES) { $ret ser_text(da, a) == ser_text(db, b); }
+    $if (ka == SER_ARRAY || ka == SER_MAP) {
+        $if (da.nodes[a].a != db.nodes[b].a) { $ret false; }
+        x <- da.nodes[a].first; y <- db.nodes[b].first;
+        $while (x != 0 && y != 0) {
+            $if (!ns_eq(da, x, db, y)) { $ret false; }
+            x <- da.nodes[x].next; y <- db.nodes[y].next;
+        }
+        $ret x == 0 && y == 0;
+    }
+    $ret false;
+}
+
+# the condition value is an operator document: a map whose keys all start with '$'
+$fn:"ns_is_opdoc"(&SerDoc q, uint64 n) -> bool {
+    $var: uint64 k <- q.nodes[n].first;
+    $if (q.nodes[n].kind != SER_MAP || k == 0) { $ret false; }
+    $while (k != 0) {
+        $if (ser_text(q, k).len() == 0 || ser_text(q, k)[0] != '$') { $ret false; }
+        k <- q.nodes[q.nodes[k].next].next;
+    }
+    $ret true;
+}
+
+# equality of a field value (0: missing) with a literal, with array element semantics
+$fn:"ns_eq_any"(&NsQ m, uint64 fv, uint64 lit) -> bool {
+    $var: uint64 e <- 0;
+    $if (fv == 0) { $ret m.q.nodes[lit].kind == SER_NULL; }
+    $if (ns_eq(m.d, fv, m.q, lit)) { $ret true; }
+    $if (m.d.nodes[fv].kind == SER_ARRAY) {
+        e <- m.d.nodes[fv].first;
+        $while (e != 0) { $if (ns_eq(m.d, e, m.q, lit)) { $ret true; } e <- m.d.nodes[e].next; }
+    }
+    $ret false;
+}
+
+# op 0 gt, 1 gte, 2 lt, 3 lte over a value (array elements count as candidates)
+$fn:"ns_cmp_hit"(&NsQ m, uint64 v, uint64 lit, uint64 op) -> bool {
+    $var: int64 c <- 0;
+    $var: uint64 e <- 0;
+    $if (ns_cmp(m.d, v, m.q, lit, &c)) {
+        $if (op == 0) { $ret c > 0; }
+        $if (op == 1) { $ret c >= 0; }
+        $if (op == 2) { $ret c < 0; }
+        $ret c <= 0;
+    }
+    $if (m.d.nodes[v].kind == SER_ARRAY) {
+        e <- m.d.nodes[v].first;
+        $while (e != 0) { $if (ns_cmp_hit(m, e, lit, op)) { $ret true; } e <- m.d.nodes[e].next; }
+    }
+    $ret false;
+}
+
+$fn:"ns_in_any"(&NsQ m, uint64 fv, uint64 arr) -> bool {
+    $var: uint64 a <- m.q.nodes[arr].first;
+    $if (m.q.nodes[arr].kind != SER_ARRAY) { m.err <- ERR_NOSQL_INVALID_QUERY; $ret false; }
+    $while (a != 0) { $if (ns_eq_any(m, fv, a)) { $ret true; } a <- m.q.nodes[a].next; }
+    $ret false;
+}
+
+$fn:"ns_type_is"(&NsQ m, uint64 fv, uint64 arg) -> bool {
+    $var: uint64 k <- 0;
+    $var: &[uint8] t <- "";
+    $if (fv == 0 || m.q.nodes[arg].kind != SER_STR) { $ret false; }
+    k <- m.d.nodes[fv].kind; t <- ser_text(m.q, arg);
+    $if (t == "string") { $ret k == SER_STR; }
+    $if (t == "int" || t == "long" || t == "number") { $ret k == SER_INT || k == SER_UINT; }
+    $if (t == "bool") { $ret k == SER_TRUE || k == SER_FALSE; }
+    $if (t == "null") { $ret k == SER_NULL; }
+    $if (t == "array") { $ret k == SER_ARRAY; }
+    $if (t == "object") { $ret k == SER_MAP; }
+    $ret false;
+}
+
+$fn:"ns_op"(&NsQ m, uint64 fv, uint64 op, uint64 arg) -> bool {
+    $var: &[uint8] name <- ser_text(m.q, op);
+    $var: uint64 e <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: int64 truthy <- 0;
+    $if (name == "$eq") { $ret ns_eq_any(m, fv, arg); }
+    $if (name == "$ne") { $ret !ns_eq_any(m, fv, arg); }
+    $if (name == "$gt") { $ret fv != 0 && ns_cmp_hit(m, fv, arg, 0); }
+    $if (name == "$gte") { $ret fv != 0 && ns_cmp_hit(m, fv, arg, 1); }
+    $if (name == "$lt") { $ret fv != 0 && ns_cmp_hit(m, fv, arg, 2); }
+    $if (name == "$lte") { $ret fv != 0 && ns_cmp_hit(m, fv, arg, 3); }
+    $if (name == "$in") { $ret ns_in_any(m, fv, arg); }
+    $if (name == "$nin") { $ret !ns_in_any(m, fv, arg); }
+    $if (name == "$exists") {
+        $if (m.q.nodes[arg].kind == SER_TRUE) { truthy <- 1; }
+        $if (m.q.nodes[arg].kind == SER_INT && m.q.nodes[arg].a != 0) { truthy <- 1; }
+        $ret (fv != 0) == (truthy == 1);
+    }
+    $if (name == "$size") {
+        $if (fv == 0 || m.d.nodes[fv].kind != SER_ARRAY || m.q.nodes[arg].kind != SER_INT) { $ret false; }
+        $ret m.d.nodes[fv].a == m.q.nodes[arg].a;
+    }
+    $if (name == "$all") {
+        $if (m.q.nodes[arg].kind != SER_ARRAY) { m.err <- ERR_NOSQL_INVALID_QUERY; $ret false; }
+        $if (fv == 0) { $ret false; }
+        a <- m.q.nodes[arg].first;
+        $while (a != 0) { $if (!ns_eq_any(m, fv, a)) { $ret false; } a <- m.q.nodes[a].next; }
+        $ret true;
+    }
+    $if (name == "$not") {
+        $if (!ns_is_opdoc(m.q, arg)) { m.err <- ERR_NOSQL_INVALID_QUERY; $ret false; }
+        $ret !ns_ops(m, fv, arg);
+    }
+    $if (name == "$elemMatch") {
+        $if (fv == 0 || m.d.nodes[fv].kind != SER_ARRAY) { $ret false; }
+        e <- m.d.nodes[fv].first;
+        $while (e != 0) {
+            $if (ns_is_opdoc(m.q, arg)) { $if (ns_ops(m, e, arg)) { $ret true; } }
+            $else $if (m.d.nodes[e].kind == SER_MAP && ns_match(m, e, arg)) { $ret true; }
+            e <- m.d.nodes[e].next;
+        }
+        $ret false;
+    }
+    $if (name == "$mod") {
+        $if (m.q.nodes[arg].kind != SER_ARRAY || m.q.nodes[arg].a != 2) { m.err <- ERR_NOSQL_INVALID_QUERY; $ret false; }
+        a <- m.q.nodes[arg].first; b <- m.q.nodes[a].next;
+        $if (m.q.nodes[a].kind != SER_INT || m.q.nodes[b].kind != SER_INT || m.q.nodes[a].a == 0) { m.err <- ERR_NOSQL_INVALID_QUERY; $ret false; }
+        $if (fv == 0 || m.d.nodes[fv].kind != SER_INT) { $ret false; }
+        $ret (m.d.nodes[fv].a as int64) % (m.q.nodes[a].a as int64) == (m.q.nodes[b].a as int64);
+    }
+    $if (name == "$type") { $ret ns_type_is(m, fv, arg); }
+    m.err <- ERR_NOSQL_INVALID_QUERY;
+    $ret false;
+}
+
+$fn:"ns_ops"(&NsQ m, uint64 fv, uint64 opdoc) -> bool {
+    $var: uint64 k <- m.q.nodes[opdoc].first;
+    $while (k != 0) {
+        $if (!ns_op(m, fv, k, m.q.nodes[k].next)) { $ret false; }
+        k <- m.q.nodes[m.q.nodes[k].next].next;
+    }
+    $ret true;
+}
+
+$fn:"ns_logic"(&NsQ m, uint64 doc, uint64 arr, uint64 mode) -> bool {
+    $var: uint64 s <- m.q.nodes[arr].first;
+    $var: bool hit <- false;
+    $if (m.q.nodes[arr].kind != SER_ARRAY || s == 0) { m.err <- ERR_NOSQL_INVALID_QUERY; $ret false; }
+    $while (s != 0) {
+        $if (m.q.nodes[s].kind != SER_MAP) { m.err <- ERR_NOSQL_INVALID_QUERY; $ret false; }
+        hit <- ns_match(m, doc, s);
+        $if (mode == 0 && !hit) { $ret false; }
+        $if (mode == 1 && hit) { $ret true; }
+        $if (mode == 2 && hit) { $ret false; }
+        s <- m.q.nodes[s].next;
+    }
+    $ret mode != 1;
+}
+
+$fn:"ns_match"(&NsQ m, uint64 doc, uint64 query) -> bool {
+    $var: uint64 k <- m.q.nodes[query].first;
+    $var: uint64 v <- 0;
+    $var: &[uint8] key <- "";
+    $var: uint64 fv <- 0;
+    $if (m.q.nodes[query].kind != SER_MAP) { m.err <- ERR_NOSQL_INVALID_QUERY; $ret false; }
+    $while (k != 0) {
+        v <- m.q.nodes[k].next;
+        key <- ser_text(m.q, k);
+        $if (key == "$and") { $if (!ns_logic(m, doc, v, 0)) { $ret false; } }
+        $else $if (key == "$or") { $if (!ns_logic(m, doc, v, 1)) { $ret false; } }
+        $else $if (key == "$nor") { $if (!ns_logic(m, doc, v, 2)) { $ret false; } }
+        $else $if (key.len() > 0 && key[0] == '$') { m.err <- ERR_NOSQL_INVALID_QUERY; $ret false; }
+        $else {
+            fv <- ns_path_get(m.d, doc, key);
+            $if (ns_is_opdoc(m.q, v)) { $if (!ns_ops(m, fv, v)) { $ret false; } }
+            $else $if (!ns_eq_any(m, fv, v)) { $ret false; }
+        }
+        $if (m.err != 0) { $ret false; }
+        k <- m.q.nodes[v].next;
+    }
+    $ret true;
+}

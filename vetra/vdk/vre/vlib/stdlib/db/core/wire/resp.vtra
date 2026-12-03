@@ -1,0 +1,116 @@
+$lang: 6;
+# resp.vtra : RESP2 codec (Redis serialization protocol): commands as arrays of bulk strings, replies decoded one value at a time (no sockets).
+#   dbrs_command(&[DbVal] args, &[uint8] out, &uint64 n) -> int64      "*<count>\r\n" then per argument "$<len>\r\n<bytes>\r\n"; int and bool arguments are sent as decimal text; ERR_DB_DATA for a NULL argument, an empty list or a short out
+#   dbrs_reply(&[uint8] inb, &uint64 pos, &DbVal v, &uint64 kind) -> int64
+#       0: one value read, *pos moves; 1: incomplete; ERR_DB_PROTOCOL_VIOLATION: unknown mtype byte, a length below -1, a bulk above 536870912 bytes or an array above 1048576 elements, missing CRLF, a bad integer.
+#       kind DBRS_STATUS 0 (+, text), DBRS_ERROR 1 (-, text), DBRS_INT 2 (:, int), DBRS_BULK 3 (text, or NULL for $-1), DBRS_ARRAY 4 (v.i = element count, elements follow as further values; *-1 is DBV_NULL with kind bulk)
+$import: ../errors;
+$import: ../value;
+
+$const: uint64 DBRS_STATUS <- 0;
+$const: uint64 DBRS_ERROR <- 1;
+$const: uint64 DBRS_INT <- 2;
+$const: uint64 DBRS_BULK <- 3;
+$const: uint64 DBRS_ARRAY <- 4;
+
+$fn:"dbrs_put"(&[uint8] out, &uint64 o, &[uint8] t) -> bool {
+    $var: uint64 i <- 0;
+    $if (*o + t.len() > out.len()) { $ret false; }
+    $while (i < t.len()) { out[*o + i] <- t[i]; i += 1; }
+    *o += t.len();
+    $ret true;
+}
+
+$fn:"dbrs_put_dec"(&[uint8] out, &uint64 o, uint64 v) -> bool {
+    $var: Arr[uint8:24] t;
+    $var: uint64 k <- 0;
+    $var: uint64 r <- v;
+    $if (r == 0) { $ret dbrs_put(out, o, "0"); }
+    $while (r > 0) { t[k] <- ('0' + r % 10) as uint8; r //= 10; k += 1; }
+    $while (k > 0) { k -= 1; $if (!dbrs_put(out, o, t[k:k + 1])) { $ret false; } }
+    $ret true;
+}
+
+$fn:"dbrs_put_arg"(&[uint8] out, &uint64 o, &DbVal v) -> bool {
+    $var: Arr[uint8:24] t;
+    $var: uint64 k <- 0;
+    $var: uint64 r <- 0;
+    $var: bool neg <- false;
+    $if (v.kind == DBV_TEXT || v.kind == DBV_BYTES) {
+        $ret dbrs_put(out, o, "$") && dbrs_put_dec(out, o, v.s.len()) && dbrs_put(out, o, "\r\n") && dbrs_put(out, o, v.s) && dbrs_put(out, o, "\r\n");
+    }
+    $if (v.kind == DBV_BOOL) { $if (v.i != 0) { $ret dbrs_put(out, o, "$1\r\n1\r\n"); } $ret dbrs_put(out, o, "$1\r\n0\r\n"); }
+    $if (v.kind == DBV_INT) {
+        neg <- v.i < 0;
+        $if (neg) { r <- (0 - v.i) as uint64; } $else { r <- v.i as uint64; }
+        $if (r == 0) { t[0] <- '0'; k <- 1; }
+        $while (r > 0) { t[k] <- ('0' + r % 10) as uint8; r //= 10; k += 1; }
+        $if (neg) { t[k] <- '-'; k += 1; }
+        $if (!(dbrs_put(out, o, "$") && dbrs_put_dec(out, o, k) && dbrs_put(out, o, "\r\n"))) { $ret false; }
+        $while (k > 0) { k -= 1; $if (!dbrs_put(out, o, t[k:k + 1])) { $ret false; } }
+        $ret dbrs_put(out, o, "\r\n");
+    }
+    $ret false;
+}
+
+$fn:"dbrs_command"(&[DbVal] args, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 o <- 0;
+    $var: uint64 i <- 0;
+    *n <- 0;
+    $if (args.len() == 0 || !(dbrs_put(out, &o, "*") && dbrs_put_dec(out, &o, args.len()) && dbrs_put(out, &o, "\r\n"))) { $ret ERR_DB_DATA; }
+    $while (i < args.len()) { $if (!dbrs_put_arg(out, &o, &args[i])) { $ret ERR_DB_DATA; } i += 1; }
+    *n <- o;
+    $ret 0;
+}
+
+# reads the line after the mtype byte at *pos + 1; false when incomplete or malformed (bad = true)
+$fn:"dbrs_line"(&[uint8] inb, uint64 from, &uint64 end, &bool bad) -> bool {
+    $var: uint64 e <- from;
+    *bad <- false;
+    $while (e + 1 < inb.len() && !(inb[e] == 13 && inb[e + 1] == 10)) { $if (inb[e] == 10 || inb[e] == 13) { *bad <- true; $ret false; } e += 1; }
+    $if (e + 1 >= inb.len()) { $ret false; }
+    *end <- e;
+    $ret true;
+}
+
+# signed decimal of inb[a:b]; false for an empty text, a stray byte or an overflow
+$fn:"dbrs_number"(&[uint8] t, &int64 out) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $var: bool neg <- false;
+    $if (t.len() == 0 || t.len() > 20) { $ret false; }
+    $if (t[0] == '-') { neg <- true; i <- 1; }
+    $if (i >= t.len()) { $ret false; }
+    $while (i < t.len()) { $if (t[i] < '0' || t[i] > '9' || v > 922337203685477579) { $ret false; } v <- v * 10 + (t[i] - '0'); i += 1; }
+    $if (neg) { *out <- 0 - (v as int64); } $else { *out <- v as int64; }
+    $ret true;
+}
+
+$fn:"dbrs_reply"(&[uint8] inb, &uint64 pos, &DbVal v, &uint64 kind) -> int64 {
+    $var: uint64 e <- 0;
+    $var: bool bad <- false;
+    $var: int64 num <- 0;
+    $var: uint64 t <- 0;
+    $if (*pos >= inb.len()) { $ret 1; }
+    t <- inb[*pos] as uint64;
+    $if (!(t == '+' || t == '-' || t == ':' || t == '$' || t == '*')) { $ret ERR_DB_PROTOCOL_VIOLATION; }
+    $if (!dbrs_line(inb, *pos + 1, &e, &bad)) { $if (bad) { $ret ERR_DB_PROTOCOL_VIOLATION; } $ret 1; }
+    $if (t == '+') { dbv_text(v, inb[*pos + 1:e]); *kind <- 0; *pos <- e + 2; $ret 0; }
+    $if (t == '-') { dbv_text(v, inb[*pos + 1:e]); *kind <- 1; *pos <- e + 2; $ret 0; }
+    $if (!dbrs_number(inb[*pos + 1:e], &num)) { $ret ERR_DB_PROTOCOL_VIOLATION; }
+    $if (t == ':') { dbv_int(v, num); *kind <- 2; *pos <- e + 2; $ret 0; }
+    $if (num < -1) { $ret ERR_DB_PROTOCOL_VIOLATION; }
+    $if (t == '*') {
+        $if (num > 1048576) { $ret ERR_DB_PROTOCOL_VIOLATION; }
+        $if (num == -1) { dbv_null(v); *kind <- 3; } $else { dbv_int(v, num); *kind <- 4; }
+        *pos <- e + 2; $ret 0;
+    }
+    # bulk
+    $if (num == -1) { dbv_null(v); *kind <- 3; *pos <- e + 2; $ret 0; }
+    $if (num > 536870912) { $ret ERR_DB_PROTOCOL_VIOLATION; }
+    $if (e + 2 + (num as uint64) + 2 > inb.len()) { $ret 1; }
+    $if (inb[e + 2 + (num as uint64)] != 13 || inb[e + 3 + (num as uint64)] != 10) { $ret ERR_DB_PROTOCOL_VIOLATION; }
+    dbv_text(v, inb[e + 2:e + 2 + (num as uint64)]);
+    *kind <- 3; *pos <- e + 4 + (num as uint64);
+    $ret 0;
+}

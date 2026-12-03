@@ -1,0 +1,147 @@
+$lang: 6;
+# migrate.vtra : schema diff between two registries and the migration SQL (doc sections 3.2, 4.2, 6.2, 8: migrate operations, Aerich style, schema drift).
+#   $struct:OrmMig { kind table col }   kinds OM_ADD_TABLE 1 (table of the new registry), OM_DROP_TABLE 2 (old), OM_ADD_COLUMN 3 (new table, new column), OM_DROP_COLUMN 4 (old table, old column),
+#       OM_ALTER_TYPE 5 (new table, new column; type, length or numeric size changed)
+#   orm_diff(&OrmReg old, &OrmReg new, &[OrmMig] out, &uint64 n) -> int64
+#       compares by table and column names; order: add tables (referenced first), add columns, alter types, drop columns, drop tables (referencing first); ERR_ORM_VALIDATION when out is full,
+#       ERR_ORM_MAPPING_INVALID for a cycle in the table order or more than 16 tables
+#   orm_check_drift(&OrmReg old, &OrmReg new) -> int64        0 when identical, else ERR_ORM_SCHEMA_DRIFT
+#   orm_migrate_sql(&DbSink s, uint64 dialect, &OrmReg old, &OrmReg new, &[OrmMig] ops, uint64 n) -> int64
+#       one statement per operation, each ending ";\n"; ALTER TYPE: PostgreSQL ALTER COLUMN .. TYPE, MySQL MODIFY COLUMN, MSSQL ALTER COLUMN, Oracle MODIFY; SQLite: ERR_ORM_UNSUPPORTED_BACKEND_FEATURE
+
+$import: ./sql/errors;
+$import: ./sql/ast;
+$import: ./sql/render;
+$import: ./sql/statements;
+$import: ./sql/compile;
+$import: ./sql/schema;
+$import: ./sql/ddl;
+$import: ./sql/engine;
+$import: ./errors;
+$import: ./meta;
+$import: ./session;
+
+$const: uint64 OM_ADD_TABLE <- 1;
+$const: uint64 OM_DROP_TABLE <- 2;
+$const: uint64 OM_ADD_COLUMN <- 3;
+$const: uint64 OM_DROP_COLUMN <- 4;
+$const: uint64 OM_ALTER_TYPE <- 5;
+
+$struct:OrmMig {
+    uint64 kind;
+    uint64 table;
+    uint64 col;
+}
+
+$fn:"orm_mig_put"(&[OrmMig] out, &uint64 n, uint64 kind, uint64 table, uint64 col) -> int64 {
+    $if (*n >= out.len()) { $ret ERR_ORM_VALIDATION; }
+    out[*n].kind <- kind; out[*n].table <- table; out[*n].col <- col;
+    *n += 1;
+    $ret 0;
+}
+
+$fn:"orm_col_same_type"(&OrmReg a, uint64 ca, &OrmReg b, uint64 cb) -> bool {
+    $ret a.meta.cols[ca].type == b.meta.cols[cb].type && a.meta.cols[ca].length == b.meta.cols[cb].length
+        && a.meta.cols[ca].prec == b.meta.cols[cb].prec && a.meta.cols[ca].scale == b.meta.cols[cb].scale;
+}
+
+$fn:"orm_diff"(&OrmReg old, &OrmReg new, &[OrmMig] out, &uint64 n) -> int64 {
+    $var: Arr[uint64:16] ord;
+    $var: uint64 k <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 e <- 0;
+    $var: int64 ot <- 0;
+    $var: int64 oc <- 0;
+    $var: int64 st <- 0;
+    *n <- 0;
+    $if (old.nmodels > 16 || new.nmodels > 16) { $ret ERR_ORM_MAPPING_INVALID; }
+    $if (orm_order_into(new, ord[0:16]) != 0) { $ret ERR_ORM_MAPPING_INVALID; }
+    k <- 0;
+    $while (k < new.nmodels) {
+        t <- ord[k];
+        $if (sql_meta_table(&old.meta, new.meta.tables[t].name) < 0) { st <- orm_mig_put(out, n, OM_ADD_TABLE, t, 0); $if (st != 0) { $ret st; } }
+        k += 1;
+    }
+    t <- 0;
+    $while (t < new.nmodels) {
+        ot <- sql_meta_table(&old.meta, new.meta.tables[t].name);
+        $if (ot >= 0) {
+            i <- new.meta.tables[t].first; e <- i + new.meta.tables[t].ncols;
+            $while (i < e) {
+                oc <- sql_meta_col(&old.meta, ot as uint64, new.meta.cols[i].name);
+                $if (oc < 0) { st <- orm_mig_put(out, n, OM_ADD_COLUMN, t, i); $if (st != 0) { $ret st; } }
+                i += 1;
+            }
+        }
+        t <- t + 1;
+    }
+    t <- 0;
+    $while (t < new.nmodels) {
+        ot <- sql_meta_table(&old.meta, new.meta.tables[t].name);
+        $if (ot >= 0) {
+            i <- new.meta.tables[t].first; e <- i + new.meta.tables[t].ncols;
+            $while (i < e) {
+                oc <- sql_meta_col(&old.meta, ot as uint64, new.meta.cols[i].name);
+                $if (oc >= 0 && !orm_col_same_type(old, oc as uint64, new, i)) { st <- orm_mig_put(out, n, OM_ALTER_TYPE, t, i); $if (st != 0) { $ret st; } }
+                i += 1;
+            }
+        }
+        t += 1;
+    }
+    t <- 0;
+    $while (t < old.nmodels) {
+        ot <- sql_meta_table(&new.meta, old.meta.tables[t].name);
+        $if (ot >= 0) {
+            i <- old.meta.tables[t].first; e <- i + old.meta.tables[t].ncols;
+            $while (i < e) {
+                $if (sql_meta_col(&new.meta, ot as uint64, old.meta.cols[i].name) < 0) { st <- orm_mig_put(out, n, OM_DROP_COLUMN, t, i); $if (st != 0) { $ret st; } }
+                i += 1;
+            }
+        }
+        t += 1;
+    }
+    $if (orm_order_into(old, ord[0:16]) != 0) { $ret ERR_ORM_MAPPING_INVALID; }
+    k <- old.nmodels;
+    $while (k > 0) {
+        k -= 1; t <- ord[k];
+        $if (sql_meta_table(&new.meta, old.meta.tables[t].name) < 0) { st <- orm_mig_put(out, n, OM_DROP_TABLE, t, 0); $if (st != 0) { $ret st; } }
+    }
+    $ret 0;
+}
+
+$fn:"orm_check_drift"(&OrmReg old, &OrmReg new) -> int64 {
+    $var: Arr[OrmMig:4] probe;
+    $var: uint64 n <- 0;
+    $var: int64 st <- orm_diff(old, new, probe[0:4], &n);
+    $if (st != 0 && st != ERR_ORM_VALIDATION) { $ret st; }
+    $if (n > 0 || st == ERR_ORM_VALIDATION) { $ret ERR_ORM_SCHEMA_DRIFT; }
+    $ret 0;
+}
+
+$fn:"orm_migrate_sql"(&DbSink s, uint64 d, &OrmReg old, &OrmReg new, &[OrmMig] ops, uint64 n) -> int64 {
+    $var: uint64 k <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 c <- 0;
+    $while (k < n) {
+        t <- ops[k].table; c <- ops[k].col; st <- 0;
+        $if (ops[k].kind == OM_ADD_TABLE) { st <- sql_create_table(s, d, &new.meta, t, 0); }
+        $else $if (ops[k].kind == OM_DROP_TABLE) { st <- sql_drop_table(s, d, old.meta.tables[t].name, 0); }
+        $else $if (ops[k].kind == OM_ADD_COLUMN) { st <- sql_add_column(s, d, &new.meta, t, c); }
+        $else $if (ops[k].kind == OM_DROP_COLUMN) { sql_drop_column(s, d, old.meta.tables[t].name, old.meta.cols[c].name); }
+        $else $if (ops[k].kind == OM_ALTER_TYPE) {
+            $if (d == DB_SQLITE) { $ret ERR_ORM_UNSUPPORTED_BACKEND_FEATURE; }
+            dbs_str(s, "ALTER TABLE "); dbs_str(s, new.meta.tables[t].name);
+            $if (d == DB_POSTGRES) { dbs_str(s, " ALTER COLUMN "); dbs_str(s, new.meta.cols[c].name); dbs_str(s, " TYPE "); }
+            $else $if (d == DB_MYSQL) { dbs_str(s, " MODIFY COLUMN "); dbs_str(s, new.meta.cols[c].name); dbs_byte(s, ' '); }
+            $else $if (d == DB_ORACLE) { dbs_str(s, " MODIFY "); dbs_str(s, new.meta.cols[c].name); dbs_byte(s, ' '); }
+            $else { dbs_str(s, " ALTER COLUMN "); dbs_str(s, new.meta.cols[c].name); dbs_byte(s, ' '); }
+            st <- sql_type_name(s, d, &new.meta.cols[c]);
+        }
+        $if (st != 0) { $ret st; }
+        dbs_str(s, ";\n");
+        k += 1;
+    }
+    $ret 0;
+}

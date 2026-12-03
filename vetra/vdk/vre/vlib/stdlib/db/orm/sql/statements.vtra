@@ -1,0 +1,245 @@
+$lang: 6;
+# sql_statements.vtra : statements of the tree as SQL text: SELECT with joins, CTEs, set operations, INSERT (rows, SELECT, upsert), UPDATE, DELETE, RETURNING or OUTPUT (doc sections 3, 5B).
+#   sql_query(&SqlCtx c, uint64 node)         writes a SELECT or set operation (used for subqueries by the expression writer)
+#   sql_statement(&SqlCtx c, uint64 node)     writes any statement node
+# Entry for callers: sql_render in the part `compile`.
+
+$import: ../../core;
+$import: ./errors;
+$import: ./ast;
+$import: ./render;
+
+$fn:"sql_from_item"(&SqlCtx c, uint64 n) {
+    $var: uint64 k <- c.ast.nodes[n].kind;
+    $var: uint64 op <- 0;
+    $var: uint64 r <- 0;
+    $if (n == 0) { sql_fail(c, ERR_SQL_BUILDER_ARGUMENT); $ret; }
+    $if (k == SQL_TABLE) {
+        sql_w_path(c, c.ast.nodes[n].s);
+        $if (c.ast.nodes[n].t.len() > 0) {
+            $if (c.dialect == DB_ORACLE) { sql_b(c, ' '); } $else { sql_s(c, " AS "); }
+            sql_w_ident(c, c.ast.nodes[n].t);
+        }
+    } $else $if (k == SQL_SUBQ) {
+        sql_paren_query(c, c.ast.nodes[n].a);
+        $if (c.ast.nodes[n].t.len() > 0) {
+            $if (c.dialect == DB_ORACLE) { sql_b(c, ' '); } $else { sql_s(c, " AS "); }
+            sql_w_ident(c, c.ast.nodes[n].t);
+        }
+    } $else $if (k == SQL_JOIN) {
+        op <- c.ast.nodes[n].op; r <- c.ast.nodes[n].b;
+        sql_from_item(c, c.ast.nodes[n].a);
+        $if (op == SQL_LEFT) { sql_s(c, " LEFT OUTER JOIN "); }
+        $else $if (op == SQL_RIGHT) { sql_s(c, " RIGHT OUTER JOIN "); }
+        $else $if (op == SQL_FULL) { sql_s(c, " FULL OUTER JOIN "); }
+        $else $if (op == SQL_CROSS) { sql_s(c, " CROSS JOIN "); }
+        $else { sql_s(c, " JOIN "); }
+        $if (c.ast.nodes[r].kind == SQL_JOIN) { sql_b(c, '('); sql_from_item(c, r); sql_b(c, ')'); } $else { sql_from_item(c, r); }
+        $if (op != SQL_CROSS) {
+            $if (c.ast.nodes[n].c == 0) { sql_fail(c, ERR_SQL_BUILDER_ARGUMENT); $ret; }
+            sql_s(c, " ON "); sql_expr(c, c.ast.nodes[n].c);
+        }
+    } $else { sql_fail(c, ERR_SQL_BUILDER_ARGUMENT); }
+    $ret;
+}
+
+# LIMIT / OFFSET tail for the dialect; order_count is the number of ORDER BY items already written
+$fn:"sql_limit_tail"(&SqlCtx c, int64 limit, uint64 offset, uint64 order_count) {
+    $var: uint64 d <- c.dialect;
+    $if (limit == 0 && offset == 0) { $ret; }
+    $if (d == DB_MSSQL) {
+        $if (offset == 0) { $ret; }
+        $if (order_count == 0) { sql_s(c, " ORDER BY (SELECT NULL)"); }
+        sql_s(c, " OFFSET "); dbs_u64(c.out, offset - 1); sql_s(c, " ROWS");
+        $if (limit != 0) { sql_s(c, " FETCH NEXT "); dbs_u64(c.out, (limit - 1) as uint64); sql_s(c, " ROWS ONLY"); }
+        $ret;
+    }
+    $if (d == DB_ORACLE) {
+        $if (offset != 0) { sql_s(c, " OFFSET "); dbs_u64(c.out, offset - 1); sql_s(c, " ROWS"); }
+        $if (limit != 0) { sql_s(c, " FETCH FIRST "); dbs_u64(c.out, (limit - 1) as uint64); sql_s(c, " ROWS ONLY"); }
+        $ret;
+    }
+    $if (limit != 0) { sql_s(c, " LIMIT "); dbs_u64(c.out, (limit - 1) as uint64); }
+    $else $if (d == DB_SQLITE) { sql_s(c, " LIMIT -1"); }
+    $else $if (d == DB_MYSQL) { sql_s(c, " LIMIT 18446744073709551615"); }
+    $if (offset != 0) { sql_s(c, " OFFSET "); dbs_u64(c.out, offset - 1); }
+    $ret;
+}
+
+$fn:"sql_order_by"(&SqlCtx c, uint64 list) {
+    $if (c.ast.nodes[list].n > 0) { sql_s(c, " ORDER BY "); sql_expr_list(c, list); }
+    $ret;
+}
+
+$fn:"sql_select_sql"(&SqlCtx c, uint64 n) {
+    $var: uint64 i <- 0;
+    $var: uint64 cols <- c.ast.nodes[n].a;
+    $var: int64 limit <- c.ast.nodes[n].n;
+    $var: uint64 offset <- c.ast.nodes[n].g;
+    $var: uint64 ctes <- c.ast.nodes[n].h;
+    $if (c.ast.nodes[ctes].n > 0) {
+        sql_s(c, "WITH ");
+        i <- c.ast.nodes[ctes].a;
+        $while (i != 0) {
+            sql_w_ident(c, c.ast.nodes[i].s); sql_s(c, " AS "); sql_paren_query(c, c.ast.nodes[i].a);
+            i <- c.ast.nodes[i].next;
+            $if (i != 0) { sql_s(c, ", "); }
+        }
+        sql_b(c, ' ');
+    }
+    sql_s(c, "SELECT ");
+    $if ((c.ast.nodes[n].flags & 1) != 0) { sql_s(c, "DISTINCT "); }
+    $if (c.dialect == DB_MSSQL && limit != 0 && offset == 0) { sql_s(c, "TOP ("); dbs_u64(c.out, (limit - 1) as uint64); sql_s(c, ") "); }
+    $if (c.ast.nodes[cols].n == 0) { sql_b(c, '*'); } $else { sql_expr_list(c, cols); }
+    $if (c.ast.nodes[n].b != 0) { sql_s(c, " FROM "); sql_from_item(c, c.ast.nodes[n].b); }
+    $else $if (c.dialect == DB_ORACLE) { sql_s(c, " FROM DUAL"); }
+    $if (c.ast.nodes[n].c != 0) { sql_s(c, " WHERE "); sql_expr(c, c.ast.nodes[n].c); }
+    $if (c.ast.nodes[c.ast.nodes[n].d].n > 0) { sql_s(c, " GROUP BY "); sql_expr_list(c, c.ast.nodes[n].d); }
+    $if (c.ast.nodes[n].e != 0) { sql_s(c, " HAVING "); sql_expr(c, c.ast.nodes[n].e); }
+    sql_order_by(c, c.ast.nodes[n].f);
+    sql_limit_tail(c, limit, offset, c.ast.nodes[c.ast.nodes[n].f].n);
+    $ret;
+}
+
+$fn:"sql_setop_side"(&SqlCtx c, uint64 n) {
+    $var: uint64 k <- c.ast.nodes[n].kind;
+    $var: uint64 wrap <- 0;
+    $if (k == SQL_SETOP) { wrap <- 1; }
+    $if (k == SQL_SELECT && c.dialect != DB_SQLITE && (c.ast.nodes[c.ast.nodes[n].f].n > 0 || c.ast.nodes[n].n != 0 || c.ast.nodes[n].g != 0)) { wrap <- 1; }
+    $if (wrap == 1) { sql_b(c, '('); sql_query(c, n); sql_b(c, ')'); } $else { sql_query(c, n); }
+    $ret;
+}
+
+$fn:"sql_query"(&SqlCtx c, uint64 n) {
+    $var: uint64 k <- c.ast.nodes[n].kind;
+    $var: uint64 op <- c.ast.nodes[n].op;
+    $if (n == 0 || c.err != 0) { sql_fail(c, ERR_SQL_BUILDER_ARGUMENT); $ret; }
+    $if (k == SQL_SELECT) { sql_select_sql(c, n); $ret; }
+    $if (k != SQL_SETOP) { sql_fail(c, ERR_SQL_BUILDER_ARGUMENT); $ret; }
+    sql_setop_side(c, c.ast.nodes[n].a);
+    $if (op == SQL_UNION) { sql_s(c, " UNION "); }
+    $else $if (op == SQL_UNION_ALL) { sql_s(c, " UNION ALL "); }
+    $else $if (op == SQL_INTERSECT) { sql_s(c, " INTERSECT "); }
+    $else $if (op == SQL_EXCEPT) { sql_s(c, " EXCEPT "); }
+    $else { sql_fail(c, ERR_SQL_BUILDER_ARGUMENT); $ret; }
+    sql_setop_side(c, c.ast.nodes[n].b);
+    sql_order_by(c, c.ast.nodes[n].f);
+    sql_limit_tail(c, c.ast.nodes[n].n, c.ast.nodes[n].g, c.ast.nodes[c.ast.nodes[n].f].n);
+    $ret;
+}
+
+# RETURNING (or OUTPUT for MSSQL) items; out_prefix is "inserted" or "deleted" for OUTPUT
+$fn:"sql_returning_items"(&SqlCtx c, uint64 list, &[uint8] prefix) {
+    $var: uint64 i <- c.ast.nodes[list].a;
+    $while (i != 0) {
+        $if (prefix.len() > 0) {
+            $if (c.ast.nodes[i].kind == SQL_COL) { dbs_str(c.out, prefix); sql_b(c, '.'); sql_w_ident(c, c.ast.nodes[i].s); }
+            $else $if (c.ast.nodes[i].kind == SQL_STAR) { dbs_str(c.out, prefix); sql_s(c, ".*"); }
+            $else { sql_fail(c, ERR_SQL_BUILDER_COMPILE); }
+        } $else { sql_expr(c, i); }
+        i <- c.ast.nodes[i].next;
+        $if (i != 0) { sql_s(c, ", "); }
+    }
+    $ret;
+}
+
+# true when the dialect writes the returning list as OUTPUT (MSSQL); false for RETURNING; fails for MySQL and Oracle
+$fn:"sql_returning_mode"(&SqlCtx c, uint64 list) -> uint64 {
+    $if (c.ast.nodes[list].n == 0) { $ret 0; }
+    $if (c.dialect == DB_MSSQL) { $ret 2; }
+    $if (c.dialect == DB_MYSQL || c.dialect == DB_ORACLE) { sql_fail(c, ERR_SQL_BUILDER_COMPILE); $ret 0; }
+    $ret 1;
+}
+
+$fn:"sql_insert_sql"(&SqlCtx c, uint64 n) {
+    $var: uint64 cols <- c.ast.nodes[n].a;
+    $var: uint64 rows <- c.ast.nodes[n].b;
+    $var: uint64 ret <- c.ast.nodes[n].c;
+    $var: uint64 flags <- c.ast.nodes[n].flags;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 mode <- sql_returning_mode(c, ret);
+    $if (c.dialect == DB_MYSQL && flags == 1) { sql_s(c, "INSERT IGNORE INTO "); } $else { sql_s(c, "INSERT INTO "); }
+    sql_w_path(c, c.ast.nodes[n].s);
+    $if (c.ast.nodes[cols].n > 0) {
+        sql_s(c, " ("); i <- c.ast.nodes[cols].a;
+        $while (i != 0) { sql_w_ident(c, c.ast.nodes[i].s); i <- c.ast.nodes[i].next; $if (i != 0) { sql_s(c, ", "); } }
+        sql_b(c, ')');
+    }
+    $if (mode == 2) { sql_s(c, " OUTPUT "); sql_returning_items(c, ret, "inserted"); }
+    $if (c.ast.nodes[n].d != 0) { sql_b(c, ' '); sql_query(c, c.ast.nodes[n].d); }
+    $else $if (c.ast.nodes[rows].n == 0) {
+        $if (c.dialect == DB_ORACLE) { sql_fail(c, ERR_SQL_BUILDER_COMPILE); $ret; }
+        $if (c.dialect == DB_MYSQL) { sql_s(c, " () VALUES ()"); } $else { sql_s(c, " DEFAULT VALUES"); }
+    } $else {
+        $if (c.dialect == DB_ORACLE && c.ast.nodes[rows].n > 1) { sql_fail(c, ERR_SQL_BUILDER_COMPILE); $ret; }
+        sql_s(c, " VALUES ");
+        i <- c.ast.nodes[rows].a;
+        $while (i != 0) {
+            $if (c.ast.nodes[i].n != c.ast.nodes[cols].n && c.ast.nodes[cols].n > 0) { sql_fail(c, ERR_SQL_BUILDER_ARGUMENT); $ret; }
+            sql_b(c, '('); sql_expr_list(c, i); sql_b(c, ')');
+            i <- c.ast.nodes[i].next;
+            $if (i != 0) { sql_s(c, ", "); }
+        }
+    }
+    $if (flags == 1 && c.dialect != DB_MYSQL) {
+        $if (c.dialect == DB_MSSQL || c.dialect == DB_ORACLE) { sql_fail(c, ERR_SQL_BUILDER_COMPILE); $ret; }
+        sql_s(c, " ON CONFLICT");
+        $if (c.ast.nodes[c.ast.nodes[n].f].n > 0) { sql_s(c, " ("); sql_expr_list(c, c.ast.nodes[n].f); sql_b(c, ')'); }
+        sql_s(c, " DO NOTHING");
+    } $else $if (flags == 2) {
+        $if (c.dialect == DB_MSSQL || c.dialect == DB_ORACLE) { sql_fail(c, ERR_SQL_BUILDER_COMPILE); $ret; }
+        $if (c.dialect == DB_MYSQL) { sql_s(c, " ON DUPLICATE KEY UPDATE "); }
+        $else {
+            sql_s(c, " ON CONFLICT");
+            $if (c.ast.nodes[c.ast.nodes[n].f].n == 0 && c.dialect != DB_MYSQL) { sql_fail(c, ERR_SQL_BUILDER_ARGUMENT); $ret; }
+            sql_s(c, " ("); sql_expr_list(c, c.ast.nodes[n].f); sql_s(c, ") DO UPDATE SET ");
+        }
+        j <- c.ast.nodes[c.ast.nodes[n].g].a;
+        $while (j != 0) {
+            sql_w_ident(c, c.ast.nodes[j].s); sql_s(c, " = "); sql_expr(c, c.ast.nodes[j].a);
+            j <- c.ast.nodes[j].next;
+            $if (j != 0) { sql_s(c, ", "); }
+        }
+    }
+    $if (mode == 1) { sql_s(c, " RETURNING "); sql_returning_items(c, ret, ""); }
+    $ret;
+}
+
+$fn:"sql_update_sql"(&SqlCtx c, uint64 n) {
+    $var: uint64 sets <- c.ast.nodes[n].a;
+    $var: uint64 ret <- c.ast.nodes[n].c;
+    $var: uint64 j <- c.ast.nodes[sets].a;
+    $var: uint64 mode <- sql_returning_mode(c, ret);
+    $if (c.ast.nodes[sets].n == 0) { sql_fail(c, ERR_SQL_BUILDER_ARGUMENT); $ret; }
+    sql_s(c, "UPDATE "); sql_w_path(c, c.ast.nodes[n].s); sql_s(c, " SET ");
+    $while (j != 0) {
+        sql_w_ident(c, c.ast.nodes[j].s); sql_s(c, " = "); sql_expr(c, c.ast.nodes[j].a);
+        j <- c.ast.nodes[j].next;
+        $if (j != 0) { sql_s(c, ", "); }
+    }
+    $if (mode == 2) { sql_s(c, " OUTPUT "); sql_returning_items(c, ret, "inserted"); }
+    $if (c.ast.nodes[n].b != 0) { sql_s(c, " WHERE "); sql_expr(c, c.ast.nodes[n].b); }
+    $if (mode == 1) { sql_s(c, " RETURNING "); sql_returning_items(c, ret, ""); }
+    $ret;
+}
+
+$fn:"sql_delete_sql"(&SqlCtx c, uint64 n) {
+    $var: uint64 ret <- c.ast.nodes[n].c;
+    $var: uint64 mode <- sql_returning_mode(c, ret);
+    sql_s(c, "DELETE FROM "); sql_w_path(c, c.ast.nodes[n].s);
+    $if (mode == 2) { sql_s(c, " OUTPUT "); sql_returning_items(c, ret, "deleted"); }
+    $if (c.ast.nodes[n].a != 0) { sql_s(c, " WHERE "); sql_expr(c, c.ast.nodes[n].a); }
+    $if (mode == 1) { sql_s(c, " RETURNING "); sql_returning_items(c, ret, ""); }
+    $ret;
+}
+
+$fn:"sql_statement"(&SqlCtx c, uint64 n) {
+    $var: uint64 k <- c.ast.nodes[n].kind;
+    $if (k == SQL_SELECT || k == SQL_SETOP) { sql_query(c, n); }
+    $else $if (k == SQL_INSERT) { sql_insert_sql(c, n); }
+    $else $if (k == SQL_UPDATE) { sql_update_sql(c, n); }
+    $else $if (k == SQL_DELETE) { sql_delete_sql(c, n); }
+    $else { sql_expr(c, n); }
+    $ret;
+}

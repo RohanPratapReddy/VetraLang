@@ -1,0 +1,186 @@
+$lang: 6;
+# group.vtra : group by one key with aggregations (doc section 8.1: split, apply, combine; sorted keys, nulls in the key dropped).
+#   aggregations DFS_COUNT, DFS_SUM, DFS_MIN, DFS_MAX, DFS_MEAN (floor), DFS_NUNIQUE as in ops, plus DFG_FIRST 7 and DFG_LAST 8 (first and last non null value, any dtype)
+#   df_group(&DfFrame src, &DfFrame dst, &[uint8] key, &[uint8] aggs, &[uint64] scratch) -> int64
+#       aggs is a comma separated list of name:column (count:* counts rows of the group); dst has the key column then one column per aggregation named name_column (name_rows for count:*),
+#       groups in ascending key order (bytewise for text); sum of no values is 0, min max mean first last of no values are null; at most 8 aggregations; scratch holds two lists of src.nrows rows
+#       errors: ERR_DF_KEY_NOT_FOUND, ERR_DF_VALUE (unknown aggregation, no colon, more than 8), ERR_DF_UNSUPPORTED (sum, min, max, mean of a text column), ERR_DF_RESOURCE_EXHAUSTED
+
+$import: ./errors;
+$import: ./frame;
+$import: ./ops;
+
+$const: uint64 DFG_FIRST <- 7;
+$const: uint64 DFG_LAST <- 8;
+
+$fn:"df_agg_code"(&[uint8] n) -> uint64 {
+    $if (n == "count") { $ret DFS_COUNT; }
+    $if (n == "sum") { $ret DFS_SUM; }
+    $if (n == "min") { $ret DFS_MIN; }
+    $if (n == "max") { $ret DFS_MAX; }
+    $if (n == "mean") { $ret DFS_MEAN; }
+    $if (n == "nunique") { $ret DFS_NUNIQUE; }
+    $if (n == "first") { $ret DFG_FIRST; }
+    $if (n == "last") { $ret DFG_LAST; }
+    $ret 0;
+}
+
+# value of one aggregation over the rows rows[s..e] of column c; null (returns false) when no value
+$fn:"df_agg_run"(&DfFrame f, uint64 c, uint64 code, &[uint64] rows, uint64 s, uint64 e, &int64 out) -> bool {
+    $var: uint64 i <- s;
+    $var: uint64 j <- 0;
+    $var: int64 cnt <- 0;
+    $var: int64 sum <- 0;
+    $var: int64 mn <- 0;
+    $var: int64 mx <- 0;
+    $var: int64 x <- 0;
+    $var: int64 uniq <- 0;
+    $var: bool dup <- false;
+    $var: int64 first <- -1;
+    $var: int64 last <- -1;
+    $while (i < e) {
+        $if (!df_is_null(f, c, rows[i])) {
+            $if (f.cols[c].dtype != DF_STR) {
+                x <- df_get_int(f, c, rows[i]);
+                $if (cnt == 0) { mn <- x; mx <- x; }
+                $if (x < mn) { mn <- x; }
+                $if (x > mx) { mx <- x; }
+                sum <- sum + x;
+            }
+            $if (cnt == 0) { first <- rows[i] as int64; }
+            last <- rows[i] as int64;
+            $if (code == DFS_NUNIQUE) {
+                dup <- false; j <- s;
+                $while (j < i) { $if (!df_is_null(f, c, rows[j]) && df_cell_eq(f, c, rows[j], rows[i])) { dup <- true; $break; } j += 1; }
+                $if (!dup) { uniq += 1; }
+            }
+            cnt += 1;
+        }
+        i += 1;
+    }
+    $if (code == DFS_COUNT) { *out <- cnt; $ret true; }
+    $if (code == DFS_SUM) { *out <- sum; $ret true; }
+    $if (code == DFS_NUNIQUE) { *out <- uniq; $ret true; }
+    $if (cnt == 0) { $ret false; }
+    $if (code == DFS_MIN) { *out <- mn; }
+    $else $if (code == DFS_MAX) { *out <- mx; }
+    $else $if (code == DFS_MEAN) { *out <- sum // cnt; }
+    $else $if (code == DFG_FIRST) { *out <- first; }
+    $else { *out <- last; }
+    $ret true;
+}
+
+$fn:"df_group"(&DfFrame src, &DfFrame dst, &[uint8] key, &[uint8] aggs, &[uint64] scratch) -> int64 {
+    $var: Arr[uint64:8] code;
+    $var: Arr[int64:8] col;
+    $var: Arr[uint64:8] outc;
+    $var: Arr[uint64:1] kc;
+    $var: int64 kci <- df_col_index(src, key);
+    $var: uint64 n <- src.nrows;
+    $var: uint64 na <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 colon <- 0;
+    $var: uint64 m <- 0;
+    $var: uint64 nruns <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 run <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 dt <- 0;
+    $var: int64 st <- 0;
+    $var: int64 off <- 0;
+    $var: int64 val <- 0;
+    $var: uint64 total <- 0;
+    $var: &[uint8] item <- "";
+    $var: &[uint8] an <- "";
+    $var: &[uint8] cn <- "";
+    $if (kci < 0) { $ret ERR_DF_KEY_NOT_FOUND; }
+    $if (scratch.len() < 2 * n) { $ret ERR_DF_RESOURCE_EXHAUSTED; }
+    $while (i <= aggs.len()) {
+        $if (i == aggs.len() || aggs[i] == ',') {
+            item <- aggs[start:i];
+            colon <- 0;
+            $while (colon < item.len() && item[colon] != ':') { colon += 1; }
+            $if (colon >= item.len() || na >= 8) { $ret ERR_DF_VALUE; }
+            an <- item[0:colon]; cn <- item[colon + 1:item.len()];
+            code[na] <- df_agg_code(an);
+            $if (code[na] == 0) { $ret ERR_DF_VALUE; }
+            $if (cn == "*") {
+                $if (code[na] != DFS_COUNT) { $ret ERR_DF_VALUE; }
+                col[na] <- -1;
+            } $else {
+                col[na] <- df_col_index(src, cn);
+                $if (col[na] < 0) { $ret ERR_DF_KEY_NOT_FOUND; }
+                $if (src.cols[col[na] as uint64].dtype == DF_STR && code[na] >= DFS_SUM && code[na] <= DFS_MEAN) { $ret ERR_DF_UNSUPPORTED; }
+            }
+            na += 1; start <- i + 1;
+        }
+        i += 1;
+    }
+    kc[0] <- kci as uint64;
+    i <- 0;
+    $while (i < n) { scratch[i] <- i; i += 1; }
+    df_merge_sort(src, kc[0:1], 1, 0, scratch[0:n], scratch[n:2 * n], n);
+    m <- n;
+    $while (m > 0 && df_is_null(src, kci as uint64, scratch[m - 1])) { m -= 1; }
+    i <- 0;
+    $while (i < m) {
+        nruns += 1; e <- i + 1;
+        $while (e < m && df_cell_eq(src, kci as uint64, scratch[i], scratch[e])) { e += 1; }
+        i <- e;
+    }
+    dst.ncols <- 0; dst.nrows <- 0;
+    st <- df_col_alloc(dst, src.cols[kci as uint64].name, src.cols[kci as uint64].dtype, nruns);
+    $if (st < 0) { $ret df_neg(st); }
+    k <- 0;
+    $while (k < na) {
+        # output name: agg_column or agg_rows, stored contiguously in the store bytes
+        item <- "";
+        off <- df_put_bytes(src.st, "");
+        $if (off < 0) { $ret ERR_DF_RESOURCE_EXHAUSTED; }
+        i <- 0; start <- 0; total <- 0;
+        # recover the k-th item text
+        s <- 0; e <- 0;
+        $while (i <= aggs.len()) {
+            $if (i == aggs.len() || aggs[i] == ',') {
+                $if (e == k) { item <- aggs[start:i]; }
+                e += 1; start <- i + 1;
+            }
+            i += 1;
+        }
+        colon <- 0;
+        $while (colon < item.len() && item[colon] != ':') { colon += 1; }
+        an <- item[0:colon]; cn <- item[colon + 1:item.len()];
+        $if (cn == "*") { cn <- "rows"; }
+        off <- df_put_bytes(src.st, an);
+        $if (off < 0 || df_put_bytes(src.st, "_") < 0 || df_put_bytes(src.st, cn) < 0) { $ret ERR_DF_RESOURCE_EXHAUSTED; }
+        total <- an.len() + 1 + cn.len();
+        dt <- DF_INT;
+        $if (col[k] >= 0 && (code[k] == DFG_FIRST || code[k] == DFG_LAST)) { dt <- src.cols[col[k] as uint64].dtype; }
+        st <- df_col_alloc(dst, src.st.bytes[off as uint64:off as uint64 + total], dt, nruns);
+        $if (st < 0) { $ret df_neg(st); }
+        outc[k] <- st as uint64;
+        k += 1;
+    }
+    i <- 0; run <- 0;
+    $while (i < m) {
+        e <- i + 1;
+        $while (e < m && df_cell_eq(src, kci as uint64, scratch[i], scratch[e])) { e += 1; }
+        st <- df_copy_cell(src, kci as uint64, scratch[i], dst, 0, run);
+        $if (st != 0) { $ret st; }
+        k <- 0;
+        $while (k < na) {
+            $if (col[k] < 0) { df_set_int(dst, outc[k], run, (e - i) as int64); }
+            $else $if (df_agg_run(src, col[k] as uint64, code[k], scratch[0:n], i, e, &val)) {
+                $if (code[k] == DFG_FIRST || code[k] == DFG_LAST) {
+                    st <- df_copy_cell(src, col[k] as uint64, val as uint64, dst, outc[k], run);
+                    $if (st != 0) { $ret st; }
+                } $else { df_set_int(dst, outc[k], run, val); }
+            }
+            k += 1;
+        }
+        run += 1; i <- e;
+    }
+    $ret 0;
+}

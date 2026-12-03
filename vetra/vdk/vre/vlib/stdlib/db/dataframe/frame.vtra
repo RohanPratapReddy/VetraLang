@@ -1,0 +1,350 @@
+$lang: 6;
+# frame.vtra : the column store (doc sections 4 and 5: Series, DataFrame, dtypes, nulls) in caller storage, with cell access, text output and CSV loading.
+# One DfStore holds every cell of every frame made from it: a cell is one int64 slot plus one validity byte; a text cell packs (byte offset << 32 | length) into its slot and the bytes live in the store.
+# Column data is never changed after a frame is built by an operation, so frames share nothing mutable: every operation copies the cells it keeps into the store.
+#   dtypes DF_INT 1, DF_STR 2, DF_BOOL 3 (stored as 0/1); a null cell has validity 0
+#   $struct:DfStore { vals valid nvals bytes nbytes }     $struct:DfCol { name dtype base }     $struct:DfFrame { st cols ncols nrows }
+#   df_store_init(&DfStore st, &[int64] vals, &[uint8] valid, &[uint8] bytes)
+#   df_frame_init(&DfFrame f, &DfStore st, &[DfCol] cols)                 an empty frame (no columns, no rows)
+#   df_col_alloc(&DfFrame f, &[uint8] name, uint64 dtype, uint64 nrows) -> int64    a column of nrows null cells; the first column fixes f.nrows, later ones must match
+#       the column index, or a negative error: ERR_DF_SHAPE_MISMATCH, ERR_DF_RESOURCE_EXHAUSTED (store or column table full), ERR_DF_VALUE (bad dtype, duplicate name)
+#   df_set_int(&DfFrame f, uint64 col, uint64 row, int64 v), df_set_str(&DfFrame f, uint64 col, uint64 row, &[uint8] s) -> int64, df_set_null(&DfFrame f, uint64 col, uint64 row)
+#   df_add_int(&DfFrame f, &[uint8] name, &[int64] data) -> int64, df_add_str_lines(&DfFrame f, &[uint8] name, &[uint8] lines) -> int64 (one cell per line feed separated line)
+#   df_get_int(&DfFrame f, uint64 col, uint64 row) -> int64, df_get_str(&DfFrame f, uint64 col, uint64 row) -> &[uint8], df_is_null(&DfFrame f, uint64 col, uint64 row) -> bool
+#   df_col_index(&DfFrame f, &[uint8] name) -> int64 (-1 when absent)
+#   df_copy_cell(&DfFrame src, uint64 sc, uint64 sr, &DfFrame dst, uint64 dc, uint64 dr) -> int64
+#   df_from_csv(&DfFrame f, &[uint8] csv) -> int64    header line then rows, comma separated, "quoted" fields with "" escapes, LF or CRLF; a column whose non empty cells are all int64 is DF_INT,
+#       else DF_STR; an empty cell is null; ERR_DF_PARSE (ragged row, unterminated quote, empty input), ERR_DF_SHAPE_MISMATCH never; header names are copied into the store
+#   df_to_csv(&DfFrame f, &DbSink out)          header and rows; a text cell is quoted when it holds a comma, quote or line break; null is empty
+#   df_to_table(&DfFrame f, &DbSink out, uint64 max_rows)    aligned text like pandas: row index column, right aligned cells, <NA> for null, "..." line when rows are cut
+
+$import: ../core;
+$import: ./errors;
+
+$const: uint64 DF_INT <- 1;
+$const: uint64 DF_STR <- 2;
+$const: uint64 DF_BOOL <- 3;
+
+$struct:DfStore {
+    &[int64] vals;
+    &[uint8] valid;
+    uint64 nvals;
+    &[uint8] bytes;
+    uint64 nbytes;
+}
+
+$struct:DfCol {
+    &[uint8] name;
+    uint64 dtype;
+    uint64 base;
+}
+
+$struct:DfFrame {
+    &DfStore st;
+    &[DfCol] cols;
+    uint64 ncols;
+    uint64 nrows;
+}
+
+$fn:"df_store_init"(&DfStore st, &[int64] vals, &[uint8] valid, &[uint8] bytes) {
+    st.vals <- vals; st.valid <- valid; st.nvals <- 0; st.bytes <- bytes; st.nbytes <- 0;
+    $ret;
+}
+
+$fn:"df_frame_init"(&DfFrame f, &DfStore st, &[DfCol] cols) { f.st <- st; f.cols <- cols; f.ncols <- 0; f.nrows <- 0; $ret; }
+
+$fn:"df_col_index"(&DfFrame f, &[uint8] name) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < f.ncols) { $if (f.cols[i].name == name) { $ret i as int64; } i += 1; }
+    $ret -1;
+}
+
+# copies s into the store bytes; the offset, or -1 when full
+$fn:"df_put_bytes"(&DfStore st, &[uint8] s) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 at <- st.nbytes;
+    $if (s.len() > st.bytes.len() - at) { $ret -1; }
+    $while (i < s.len()) { st.bytes[at + i] <- s[i]; i += 1; }
+    st.nbytes <- at + s.len();
+    $ret at as int64;
+}
+
+$fn:"df_col_alloc"(&DfFrame f, &[uint8] name, uint64 dtype, uint64 nrows) -> int64 {
+    $var: uint64 base <- f.st.nvals;
+    $var: uint64 i <- 0;
+    $if (dtype < DF_INT || dtype > DF_BOOL) { $ret ERR_DF_VALUE as int64 * -1; }
+    $if (df_col_index(f, name) >= 0) { $ret ERR_DF_VALUE as int64 * -1; }
+    $if (f.ncols > 0 && f.nrows != nrows) { $ret ERR_DF_SHAPE_MISMATCH as int64 * -1; }
+    $if (f.ncols >= f.cols.len() || nrows > f.st.vals.len() - base) { $ret ERR_DF_RESOURCE_EXHAUSTED as int64 * -1; }
+    $while (i < nrows) { f.st.vals[base + i] <- 0; f.st.valid[base + i] <- 0; i += 1; }
+    f.st.nvals <- base + nrows;
+    f.cols[f.ncols].name <- name; f.cols[f.ncols].dtype <- dtype; f.cols[f.ncols].base <- base;
+    f.ncols += 1; f.nrows <- nrows;
+    $ret (f.ncols - 1) as int64;
+}
+
+$fn:"df_set_int"(&DfFrame f, uint64 col, uint64 row, int64 v) {
+    f.st.vals[f.cols[col].base + row] <- v; f.st.valid[f.cols[col].base + row] <- 1;
+    $ret;
+}
+
+$fn:"df_set_null"(&DfFrame f, uint64 col, uint64 row) {
+    f.st.vals[f.cols[col].base + row] <- 0; f.st.valid[f.cols[col].base + row] <- 0;
+    $ret;
+}
+
+$fn:"df_set_str"(&DfFrame f, uint64 col, uint64 row, &[uint8] s) -> int64 {
+    $var: int64 off <- df_put_bytes(f.st, s);
+    $if (off < 0) { $ret ERR_DF_RESOURCE_EXHAUSTED; }
+    f.st.vals[f.cols[col].base + row] <- (((off as uint64) <&s 32) | s.len()) as int64;
+    f.st.valid[f.cols[col].base + row] <- 1;
+    $ret 0;
+}
+
+$fn:"df_is_null"(&DfFrame f, uint64 col, uint64 row) -> bool { $ret f.st.valid[f.cols[col].base + row] == 0; }
+$fn:"df_get_int"(&DfFrame f, uint64 col, uint64 row) -> int64 { $ret f.st.vals[f.cols[col].base + row]; }
+
+$fn:"df_get_str"(&DfFrame f, uint64 col, uint64 row) -> &[uint8] {
+    $var: uint64 v <- f.st.vals[f.cols[col].base + row] as uint64;
+    $var: uint64 off <- v >&s 32;
+    $var: uint64 len <- v & 0xFFFFFFFF;
+    $ret f.st.bytes[off:off + len];
+}
+
+$fn:"df_add_int"(&DfFrame f, &[uint8] name, &[int64] data) -> int64 {
+    $var: int64 c <- df_col_alloc(f, name, DF_INT, data.len());
+    $var: uint64 i <- 0;
+    $if (c < 0) { $ret c; }
+    $while (i < data.len()) { df_set_int(f, c as uint64, i, data[i]); i += 1; }
+    $ret c;
+}
+
+$fn:"df_add_str_lines"(&DfFrame f, &[uint8] name, &[uint8] lines) -> int64 {
+    $var: uint64 n <- 1;
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 row <- 0;
+    $var: int64 c <- 0;
+    $while (i < lines.len()) { $if (lines[i] == 10) { n += 1; } i += 1; }
+    c <- df_col_alloc(f, name, DF_STR, n);
+    $if (c < 0) { $ret c; }
+    i <- 0;
+    $while (i <= lines.len()) {
+        $if (i == lines.len() || lines[i] == 10) {
+            $if (df_set_str(f, c as uint64, row, lines[start:i]) != 0) { $ret ERR_DF_RESOURCE_EXHAUSTED as int64 * -1; }
+            row += 1; start <- i + 1;
+        }
+        i += 1;
+    }
+    $ret c;
+}
+
+$fn:"df_copy_cell"(&DfFrame src, uint64 sc, uint64 sr, &DfFrame dst, uint64 dc, uint64 dr) -> int64 {
+    $if (df_is_null(src, sc, sr)) { df_set_null(dst, dc, dr); $ret 0; }
+    $if (src.cols[sc].dtype == DF_STR) { $ret df_set_str(dst, dc, dr, df_get_str(src, sc, sr)); }
+    df_set_int(dst, dc, dr, df_get_int(src, sc, sr));
+    $ret 0;
+}
+
+# next CSV field of text starting at *p: unescaped bytes are written into out (at most out.len()), *len is the length, *p moves past the delimiter;
+# *eol is 1 when the field ended a line (or the input). Status 0, or ERR_DF_PARSE (unterminated quote, field too large).
+$fn:"df_csv_field"(&[uint8] t, &uint64 p, &[uint8] out, &uint64 len, &uint64 eol) -> int64 {
+    $var: uint64 i <- *p;
+    $var: uint64 n <- 0;
+    $var: uint64 c <- 0;
+    *eol <- 0;
+    $if (i < t.len() && t[i] == '"') {
+        i += 1;
+        $while (true) {
+            $if (i >= t.len()) { $ret ERR_DF_PARSE; }
+            c <- t[i] as uint64;
+            $if (c == '"') {
+                $if (i + 1 < t.len() && t[i + 1] == '"') { c <- '"'; i += 2; }
+                $else { i += 1; $break; }
+            } $else { i += 1; }
+            $if (n >= out.len()) { $ret ERR_DF_PARSE; }
+            out[n] <- c as uint8; n += 1;
+        }
+    } $else {
+        $while (i < t.len() && t[i] != ',' && t[i] != 10 && t[i] != 13) {
+            $if (n >= out.len()) { $ret ERR_DF_PARSE; }
+            out[n] <- t[i]; n += 1; i += 1;
+        }
+    }
+    $if (i >= t.len()) { *eol <- 1; }
+    $else $if (t[i] == ',') { i += 1; }
+    $else {
+        $if (t[i] == 13 && i + 1 < t.len() && t[i + 1] == 10) { i += 1; }
+        i += 1; *eol <- 1;
+    }
+    *len <- n; *p <- i;
+    $ret 0;
+}
+
+$fn:"df_parse_int"(&[uint8] s, &int64 out) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 neg <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 d <- 0;
+    $if (s.len() > 0 && (s[0] == '-' || s[0] == '+')) { $if (s[0] == '-') { neg <- 1; } i <- 1; }
+    $if (i >= s.len()) { $ret false; }
+    $while (i < s.len()) {
+        $if (s[i] < '0' || s[i] > '9') { $ret false; }
+        d <- s[i] - '0';
+        $if (v > 922337203685477580 || (v == 922337203685477580 && d > 7 + neg)) { $ret false; }
+        v <- v * 10 + d; i += 1;
+    }
+    $if (neg == 1) { *out <- 0 - (v as int64); } $else { *out <- v as int64; }
+    $ret true;
+}
+
+$fn:"df_from_csv"(&DfFrame f, &[uint8] csv) -> int64 {
+    $var: Arr[uint8:256] cell;
+    $var: Arr[uint64:16] isint;
+    $var: Arr[uint64:16] hoff;
+    $var: Arr[uint64:16] hlen;
+    $var: uint64 p <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 eol <- 0;
+    $var: uint64 ncols <- 0;
+    $var: uint64 nrows <- 0;
+    $var: uint64 col <- 0;
+    $var: uint64 row <- 0;
+    $var: uint64 body <- 0;
+    $var: uint64 pass <- 0;
+    $var: uint64 dt <- 0;
+    $var: int64 st <- 0;
+    $var: int64 v <- 0;
+    $var: int64 off <- 0;
+    $if (csv.len() == 0) { $ret ERR_DF_PARSE; }
+    $while (true) {
+        st <- df_csv_field(csv, &p, cell[0:256], &len, &eol);
+        $if (st != 0) { $ret st; }
+        $if (ncols >= 16) { $ret ERR_DF_PARSE; }
+        off <- df_put_bytes(f.st, cell[0:len]);
+        $if (off < 0) { $ret ERR_DF_RESOURCE_EXHAUSTED; }
+        hoff[ncols] <- off as uint64; hlen[ncols] <- len; isint[ncols] <- 1; ncols += 1;
+        $if (eol == 1) { $break; }
+    }
+    body <- p;
+    $while (pass < 2) {
+        p <- body; row <- 0;
+        $if (pass == 1) {
+            col <- 0;
+            $while (col < ncols) {
+                dt <- DF_STR;
+                $if (isint[col] == 1) { dt <- DF_INT; }
+                st <- df_col_alloc(f, f.st.bytes[hoff[col]:hoff[col] + hlen[col]], dt, nrows);
+                $if (st < 0) { $ret 0 - st; }
+                col += 1;
+            }
+        }
+        $while (p < csv.len()) {
+            col <- 0;
+            $while (true) {
+                st <- df_csv_field(csv, &p, cell[0:256], &len, &eol);
+                $if (st != 0) { $ret st; }
+                $if (col >= ncols) { $ret ERR_DF_PARSE; }
+                $if (pass == 0) {
+                    $if (len > 0 && !df_parse_int(cell[0:len], &v)) { isint[col] <- 0; }
+                } $else $if (len > 0) {
+                    $if (f.cols[col].dtype == DF_INT) { df_parse_int(cell[0:len], &v); df_set_int(f, col, row, v); }
+                    $else $if (df_set_str(f, col, row, cell[0:len]) != 0) { $ret ERR_DF_RESOURCE_EXHAUSTED; }
+                }
+                col += 1;
+                $if (eol == 1) { $break; }
+            }
+            $if (col != ncols) { $ret ERR_DF_PARSE; }
+            row += 1;
+        }
+        $if (pass == 0) { nrows <- row; }
+        pass += 1;
+    }
+    $ret 0;
+}
+
+$fn:"df_csv_put"(&DbSink out, &[uint8] s, uint64 quote_ok) {
+    $var: uint64 i <- 0;
+    $var: uint64 need <- 0;
+    $while (i < s.len()) { $if (s[i] == ',' || s[i] == '"' || s[i] == 10 || s[i] == 13) { need <- 1; } i += 1; }
+    $if (need == 0 || quote_ok == 0) { dbs_str(out, s); $ret; }
+    dbs_byte(out, '"');
+    i <- 0;
+    $while (i < s.len()) { $if (s[i] == '"') { dbs_byte(out, '"'); } dbs_byte(out, s[i] as uint64); i += 1; }
+    dbs_byte(out, '"');
+    $ret;
+}
+
+$fn:"df_to_csv"(&DfFrame f, &DbSink out) {
+    $var: uint64 c <- 0;
+    $var: uint64 r <- 0;
+    $while (c < f.ncols) { $if (c > 0) { dbs_byte(out, ','); } df_csv_put(out, f.cols[c].name, 1); c += 1; }
+    dbs_byte(out, 10);
+    $while (r < f.nrows) {
+        c <- 0;
+        $while (c < f.ncols) {
+            $if (c > 0) { dbs_byte(out, ','); }
+            $if (!df_is_null(f, c, r)) {
+                $if (f.cols[c].dtype == DF_STR) { df_csv_put(out, df_get_str(f, c, r), 1); }
+                $else { dbs_i64(out, df_get_int(f, c, r)); }
+            }
+            c += 1;
+        }
+        dbs_byte(out, 10); r += 1;
+    }
+    $ret;
+}
+
+# text of a cell for the table: the width in bytes, written to out when out is not null-sized (pass a sink to write)
+$fn:"df_cell_width"(&DfFrame f, uint64 c, uint64 r) -> uint64 {
+    $var: Arr[uint8:32] tmp;
+    $var: DbSink s;
+    $if (df_is_null(f, c, r)) { $ret 4; }
+    $if (f.cols[c].dtype == DF_STR) { $ret df_get_str(f, c, r).len(); }
+    dbs_init(&s, tmp[0:32]); dbs_i64(&s, df_get_int(f, c, r));
+    $ret s.len();
+}
+
+$fn:"df_cell_put"(&DfFrame f, uint64 c, uint64 r, &DbSink out) {
+    $if (df_is_null(f, c, r)) { dbs_str(out, "<NA>"); $ret; }
+    $if (f.cols[c].dtype == DF_STR) { dbs_str(out, df_get_str(f, c, r)); $ret; }
+    dbs_i64(out, df_get_int(f, c, r));
+    $ret;
+}
+
+$fn:"df_pad"(&DbSink out, uint64 n) { $while (n > 0) { dbs_byte(out, ' '); n -= 1; } $ret; }
+
+$fn:"df_to_table"(&DfFrame f, &DbSink out, uint64 max_rows) {
+    $var: Arr[uint64:16] w;
+    $var: uint64 c <- 0;
+    $var: uint64 r <- 0;
+    $var: uint64 shown <- f.nrows;
+    $var: uint64 iw <- 1;
+    $var: uint64 t <- 0;
+    $var: uint64 cw <- 0;
+    $if (max_rows != 0 && shown > max_rows) { shown <- max_rows; }
+    $var: DbSink cnt;
+    $var: Arr[uint8:24] tmp;
+    dbs_init(&cnt, tmp[0:24]); dbs_u64(&cnt, f.nrows); iw <- cnt.len();
+    $if (f.ncols > 16) { $ret; }
+    c <- 0;
+    $while (c < f.ncols) {
+        w[c] <- f.cols[c].name.len(); r <- 0;
+        $while (r < shown) { cw <- df_cell_width(f, c, r); $if (cw > w[c]) { w[c] <- cw; } r += 1; }
+        c += 1;
+    }
+    df_pad(out, iw);
+    c <- 0;
+    $while (c < f.ncols) { dbs_str(out, "  "); df_pad(out, w[c] - f.cols[c].name.len()); dbs_str(out, f.cols[c].name); c += 1; }
+    dbs_byte(out, 10);
+    r <- 0;
+    $while (r < shown) {
+        dbs_init(&cnt, tmp[0:24]); dbs_u64(&cnt, r);
+        df_pad(out, iw - cnt.len()); dbs_u64(out, r);
+        c <- 0;
+        $while (c < f.ncols) { dbs_str(out, "  "); df_pad(out, w[c] - df_cell_width(f, c, r)); df_cell_put(f, c, r, out); c += 1; }
+        dbs_byte(out, 10); r += 1;
+    }
+    $if (shown < f.nrows) { dbs_str(out, "...\n"); }
+    $ret;
+}

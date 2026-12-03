@@ -1,0 +1,160 @@
+$lang: 6;
+# dsn.vtra : connection URL parsing (doc sections 1 and 5C: connection configuration shared by all drivers).
+#   $struct:DbDsn { dialect scheme driver user password host port database query }
+#       fields are slices of the input text (percent escapes are not decoded here: db_pct_decode); port 0 when absent; dialect is DB_* (or 0 with scheme kept for an unknown one)
+#   db_dsn_parse(&[uint8] url, &DbDsn d) -> int64      0 or ERR_DB_PROGRAMMING (no "://", empty scheme, bad port, unbalanced [ ]) ; "scheme+driver://" fills driver
+#   db_dsn_known(&DbDsn d) -> bool                    true when the scheme names a dialect
+#   db_dsn_has(&DbDsn d, &[uint8] key) -> bool, db_dsn_option(&DbDsn d, &[uint8] key) -> &[uint8]     the raw value of a query key (empty when absent or without value); db_dsn_find gives its byte range
+#   db_dsn_default_port(uint64 dialect) -> uint64
+#   db_pct_decode(&[uint8] src, &[uint8] out, &uint64 len) -> int64  decodes %XX and + (as space only when plus_space is not used: here + stays); ERR_DB_PROGRAMMING for a bad escape, ERR_DB_DATA when out is too small
+
+$import: ./errors;
+$import: ./sink;
+$import: ./dialect;
+
+$struct:DbDsn {
+    uint64 dialect;
+    &[uint8] scheme;
+    &[uint8] driver;
+    &[uint8] user;
+    &[uint8] password;
+    &[uint8] host;
+    uint64 port;
+    &[uint8] database;
+    &[uint8] query;
+}
+
+$fn:"db_dsn_default_port"(uint64 d) -> uint64 {
+    $if (d == DB_POSTGRES) { $ret 5432; }
+    $if (d == DB_MYSQL) { $ret 3306; }
+    $if (d == DB_MSSQL) { $ret 1433; }
+    $if (d == DB_ORACLE) { $ret 1521; }
+    $ret 0;
+}
+
+$fn:"db_dsn_known"(&DbDsn d) -> bool {
+    $ret db_dialect_by_name(d.scheme) >= 0;
+}
+
+$fn:"db_dsn_parse"(&[uint8] url, &DbDsn d) -> int64 {
+    $var: int64 at <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 end <- url.len();
+    $var: uint64 auth_end <- 0;
+    $var: uint64 q <- 0;
+    $var: int64 plus <- 0;
+    $var: int64 colon <- 0;
+    $var: int64 dia <- 0;
+    $var: &[uint8] scheme <- "";
+    $var: &[uint8] auth <- "";
+    $var: &[uint8] hostport <- "";
+    $var: uint64 i <- 0;
+    $var: int64 port_at <- -1;
+    d.dialect <- 0; d.scheme <- ""; d.driver <- ""; d.user <- ""; d.password <- ""; d.host <- ""; d.port <- 0; d.database <- ""; d.query <- "";
+    # scheme
+    i <- 0;
+    $while (i + 2 < url.len() && !(url[i] == ':' && url[i + 1] == '/' && url[i + 2] == '/')) { i += 1; }
+    $if (i + 2 >= url.len()) { $ret ERR_DB_PROGRAMMING; }
+    $if (i == 0) { $ret ERR_DB_PROGRAMMING; }
+    scheme <- url[0:i];
+    p <- i + 3;
+    plus <- dbs_find(scheme, '+');
+    $if (plus >= 0) { d.driver <- scheme[plus as uint64 + 1:scheme.len()]; scheme <- scheme[0:plus as uint64]; }
+    d.scheme <- scheme;
+    dia <- db_dialect_by_name(scheme);
+    $if (dia >= 0) { d.dialect <- dia as uint64; }
+    # query
+    q <- p;
+    $while (q < end && url[q] != '?') { q += 1; }
+    $if (q < end) { d.query <- url[q + 1:end]; end <- q; }
+    # authority up to the first slash
+    auth_end <- p;
+    $while (auth_end < end && url[auth_end] != '/') { auth_end += 1; }
+    $if (auth_end < end) { d.database <- url[auth_end + 1:end]; }
+    auth <- url[p:auth_end];
+    # userinfo: the last '@'
+    at <- -1; i <- 0;
+    $while (i < auth.len()) { $if (auth[i] == '@') { at <- i as int64; } i += 1; }
+    $if (at >= 0) {
+        hostport <- auth[at as uint64 + 1:auth.len()];
+        colon <- dbs_find(auth[0:at as uint64], ':');
+        $if (colon >= 0) { d.user <- auth[0:colon as uint64]; d.password <- auth[colon as uint64 + 1:at as uint64]; }
+        $else { d.user <- auth[0:at as uint64]; }
+    } $else { hostport <- auth; }
+    # host and port; a host in brackets may contain colons
+    $if (hostport.len() > 0 && hostport[0] == '[') {
+        i <- 1;
+        $while (i < hostport.len() && hostport[i] != ']') { i += 1; }
+        $if (i >= hostport.len()) { $ret ERR_DB_PROGRAMMING; }
+        d.host <- hostport[1:i];
+        $if (i + 1 < hostport.len()) {
+            $if (hostport[i + 1] != ':') { $ret ERR_DB_PROGRAMMING; }
+            port_at <- (i + 1) as int64;
+        }
+    } $else {
+        colon <- dbs_find(hostport, ':');
+        $if (colon >= 0) { d.host <- hostport[0:colon as uint64]; port_at <- colon; } $else { d.host <- hostport; }
+    }
+    $if (port_at >= 0 && port_at as uint64 + 1 < hostport.len()) {
+        $if (dbs_parse_u64(hostport[port_at as uint64 + 1:hostport.len()], &d.port) != 0) { $ret ERR_DB_PROGRAMMING; }
+        $if (d.port == 0 || d.port > 65535) { $ret ERR_DB_PROGRAMMING; }
+    }
+    $ret 0;
+}
+
+$fn:"db_dsn_find"(&DbDsn d, &[uint8] key, &uint64 from, &uint64 to) -> int64 {
+    $var: &[uint8] q <- d.query;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 eq <- 0;
+    $while (i < q.len()) {
+        j <- i;
+        $while (j < q.len() && q[j] != 38) { j += 1; }
+        eq <- i;
+        $while (eq < j && q[eq] != 61) { eq += 1; }
+        $if (q[i:eq] == key) {
+            $if (eq < j) { *from <- eq + 1; *to <- j; } $else { *from <- j; *to <- j; }
+            $ret 0;
+        }
+        i <- j + 1;
+    }
+    $ret 1;
+}
+
+$fn:"db_dsn_has"(&DbDsn d, &[uint8] key) -> bool {
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $ret db_dsn_find(d, key, &a, &b) == 0;
+}
+
+$fn:"db_dsn_option"(&DbDsn d, &[uint8] key) -> &[uint8] {
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $if (db_dsn_find(d, key, &a, &b) != 0) { $ret ""; }
+    $ret d.query[a:b];
+}
+
+$fn:"db_hexdigit"(uint64 c) -> int64 {
+    $if (c >= '0' && c <= '9') { $ret (c - '0') as int64; }
+    $if (c >= 'a' && c <= 'f') { $ret (c - 'a' + 10) as int64; }
+    $if (c >= 'A' && c <= 'F') { $ret (c - 'A' + 10) as int64; }
+    $ret -1;
+}
+
+$fn:"db_pct_decode"(&[uint8] src, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 hi <- 0;
+    $var: int64 lo <- 0;
+    $while (i < src.len()) {
+        $if (n >= out.len()) { $ret ERR_DB_DATA; }
+        $if (src[i] == '%') {
+            $if (i + 2 >= src.len() + 0 && i + 2 > src.len() - 1) { $ret ERR_DB_PROGRAMMING; }
+            hi <- db_hexdigit(src[i + 1] as uint64); lo <- db_hexdigit(src[i + 2] as uint64);
+            $if (hi < 0 || lo < 0) { $ret ERR_DB_PROGRAMMING; }
+            out[n] <- (hi * 16 + lo) as uint8; n += 1; i += 3;
+        } $else { out[n] <- src[i]; n += 1; i += 1; }
+    }
+    *len <- n;
+    $ret 0;
+}

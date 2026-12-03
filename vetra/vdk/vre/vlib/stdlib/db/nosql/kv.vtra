@@ -1,0 +1,202 @@
+$lang: 6;
+# kv.vtra : in memory key-value store with Redis style string commands, counters, expiry on a caller driven clock and token locks (doc sections 2.0, 2.5, 6.1).
+#   $struct:NsKvEnt { koff klen voff vlen expire live }      $struct:NsKv { arena apos ents n now }      expire 0: never; times are caller ticks (seconds in Redis terms)
+#   nskv_init(&NsKv kv, &[uint8] arena, &[NsKvEnt] ents)
+#   nskv_tick(&NsKv kv, uint64 now)          advance the clock (a smaller value is ignored); entries with expire <= now are gone
+#   nskv_set(&NsKv kv, &[uint8] key, &[uint8] val, uint64 ttl) -> int64        ttl 0: no expiry; ERR_NOSQL_REDIS_REPLY_ERROR when the arena or table is full
+#   nskv_setnx(&NsKv kv, &[uint8] key, &[uint8] val, uint64 ttl) -> int64      1 stored, 0 the key existed, negative error
+#   nskv_get(&NsKv kv, &[uint8] key, &uint64 found) -> &[uint8]                the value (empty when absent, found 0)
+#   nskv_del(&NsKv kv, &[uint8] key) -> uint64 (0 or 1), nskv_exists(&NsKv kv, &[uint8] key) -> bool, nskv_len(&NsKv kv) -> uint64
+#   nskv_incrby(&NsKv kv, &[uint8] key, int64 delta, &int64 out) -> int64      a missing key counts as 0; a value that is not a decimal int64 or an overflow is ERR_NOSQL_REDIS_REPLY_ERROR
+#   nskv_expire(&NsKv kv, &[uint8] key, uint64 ttl) -> uint64 (1 set, 0 no such key), nskv_ttl(&NsKv kv, &[uint8] key) -> int64 (-2 absent, -1 no expiry, else ticks left)
+#   nskv_lock(&NsKv kv, &[uint8] name, &[uint8] token, uint64 ttl) -> int64     0 acquired, ERR_NOSQL_LOCK_NOT_OWNED when another token holds it
+#   nskv_unlock(&NsKv kv, &[uint8] name, &[uint8] token) -> int64               0 released, ERR_NOSQL_LOCK_NOT_OWNED when the token differs or the lock expired
+#   nskv_compact(&NsKv kv)                   drops dead entries and unused bytes
+
+$import: ../core;
+$import: ./errors;
+
+$struct:NsKvEnt {
+    uint64 koff;
+    uint64 klen;
+    uint64 voff;
+    uint64 vlen;
+    uint64 expire;
+    uint64 live;
+}
+
+$struct:NsKv {
+    &[uint8] arena;
+    uint64 apos;
+    &[NsKvEnt] ents;
+    uint64 n;
+    uint64 now;
+}
+
+$fn:"nskv_init"(&NsKv kv, &[uint8] arena, &[NsKvEnt] ents) { kv.arena <- arena; kv.apos <- 0; kv.ents <- ents; kv.n <- 0; kv.now <- 0; $ret; }
+
+$fn:"nskv_alive"(&NsKv kv, uint64 i) -> bool {
+    $if (kv.ents[i].live == 0) { $ret false; }
+    $if (kv.ents[i].expire != 0 && kv.ents[i].expire <= kv.now) { kv.ents[i].live <- 0; $ret false; }
+    $ret true;
+}
+
+$fn:"nskv_tick"(&NsKv kv, uint64 now) { $if (now > kv.now) { kv.now <- now; } $ret; }
+
+$fn:"nskv_find"(&NsKv kv, &[uint8] key) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < kv.n) {
+        $if (nskv_alive(kv, i) && kv.arena[kv.ents[i].koff:kv.ents[i].koff + kv.ents[i].klen] == key) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"nskv_put"(&NsKv kv, uint64 at, &[uint8] s) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < s.len()) { kv.arena[at + i] <- s[i]; i += 1; }
+    $ret at + s.len();
+}
+
+$fn:"nskv_set"(&NsKv kv, &[uint8] key, &[uint8] val, uint64 ttl) -> int64 {
+    $var: int64 at <- nskv_find(kv, key);
+    $var: uint64 i <- 0;
+    $var: uint64 need <- val.len();
+    $if (at < 0) { need += key.len(); }
+    $if (need > kv.arena.len() - kv.apos) { $ret ERR_NOSQL_REDIS_REPLY_ERROR; }
+    $if (at < 0) {
+        $if (kv.n >= kv.ents.len()) { $ret ERR_NOSQL_REDIS_REPLY_ERROR; }
+        i <- kv.n; kv.n += 1;
+        kv.ents[i].koff <- kv.apos; kv.ents[i].klen <- key.len();
+        kv.apos <- nskv_put(kv, kv.apos, key);
+    } $else { i <- at as uint64; }
+    kv.ents[i].voff <- kv.apos; kv.ents[i].vlen <- val.len();
+    kv.apos <- nskv_put(kv, kv.apos, val);
+    kv.ents[i].live <- 1;
+    $if (ttl != 0) { kv.ents[i].expire <- kv.now + ttl; } $else { kv.ents[i].expire <- 0; }
+    $ret 0;
+}
+
+$fn:"nskv_setnx"(&NsKv kv, &[uint8] key, &[uint8] val, uint64 ttl) -> int64 {
+    $var: int64 st <- 0;
+    $if (nskv_find(kv, key) >= 0) { $ret 0; }
+    st <- nskv_set(kv, key, val, ttl);
+    $if (st != 0) { $ret st; }
+    $ret 1;
+}
+
+$fn:"nskv_get"(&NsKv kv, &[uint8] key, &uint64 found) -> &[uint8] {
+    $var: int64 at <- nskv_find(kv, key);
+    $if (at < 0) { *found <- 0; $ret ""; }
+    *found <- 1;
+    $ret kv.arena[kv.ents[at as uint64].voff:kv.ents[at as uint64].voff + kv.ents[at as uint64].vlen];
+}
+
+$fn:"nskv_del"(&NsKv kv, &[uint8] key) -> uint64 {
+    $var: int64 at <- nskv_find(kv, key);
+    $if (at < 0) { $ret 0; }
+    kv.ents[at as uint64].live <- 0;
+    $ret 1;
+}
+
+$fn:"nskv_exists"(&NsKv kv, &[uint8] key) -> bool { $ret nskv_find(kv, key) >= 0; }
+
+$fn:"nskv_len"(&NsKv kv) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < kv.n) { $if (nskv_alive(kv, i)) { n += 1; } i += 1; }
+    $ret n;
+}
+
+# decimal int64 text -> 0 and *out, 1 when it is not one
+$fn:"nskv_parse"(&[uint8] s, &int64 out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 neg <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 d <- 0;
+    $if (s.len() > 0 && s[0] == '-') { neg <- 1; i <- 1; }
+    $if (i >= s.len()) { $ret 1; }
+    $while (i < s.len()) {
+        $if (s[i] < '0' || s[i] > '9') { $ret 1; }
+        d <- s[i] - '0';
+        $if (v > 922337203685477580 || (v == 922337203685477580 && d > 7 + neg)) { $ret 1; }
+        v <- v * 10 + d;
+        i += 1;
+    }
+    $if (neg == 1) { *out <- 0 - (v as int64); } $else { *out <- v as int64; }
+    $ret 0;
+}
+
+$fn:"nskv_incrby"(&NsKv kv, &[uint8] key, int64 delta, &int64 out) -> int64 {
+    $var: Arr[uint8:24] tmp;
+    $var: uint64 found <- 0;
+    $var: &[uint8] cur <- nskv_get(kv, key, &found);
+    $var: int64 v <- 0;
+    $var: int64 r <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 m <- 0;
+    $var: DbSink sk;
+    $if (found == 1) { $if (nskv_parse(cur, &v) != 0) { $ret ERR_NOSQL_REDIS_REPLY_ERROR; } }
+    $if (delta > 0 && v > 0x7FFFFFFFFFFFFFFF - delta) { $ret ERR_NOSQL_REDIS_REPLY_ERROR; }
+    $if (delta < 0 && v < (0 - 0x7FFFFFFFFFFFFFFF) - 1 - delta) { $ret ERR_NOSQL_REDIS_REPLY_ERROR; }
+    r <- v + delta;
+    dbs_init(&sk, tmp[0:24]); dbs_i64(&sk, r);
+    $if (nskv_set(kv, key, dbs_text(&sk), 0) != 0) { $ret ERR_NOSQL_REDIS_REPLY_ERROR; }
+    *out <- r;
+    $ret 0;
+}
+
+$fn:"nskv_expire"(&NsKv kv, &[uint8] key, uint64 ttl) -> uint64 {
+    $var: int64 at <- nskv_find(kv, key);
+    $if (at < 0) { $ret 0; }
+    $if (ttl == 0) { kv.ents[at as uint64].expire <- 0; } $else { kv.ents[at as uint64].expire <- kv.now + ttl; }
+    $ret 1;
+}
+
+$fn:"nskv_ttl"(&NsKv kv, &[uint8] key) -> int64 {
+    $var: int64 at <- nskv_find(kv, key);
+    $if (at < 0) { $ret -2; }
+    $if (kv.ents[at as uint64].expire == 0) { $ret -1; }
+    $ret (kv.ents[at as uint64].expire - kv.now) as int64;
+}
+
+$fn:"nskv_lock"(&NsKv kv, &[uint8] name, &[uint8] token, uint64 ttl) -> int64 {
+    $var: uint64 found <- 0;
+    $var: &[uint8] cur <- nskv_get(kv, name, &found);
+    $if (found == 1) { $if (cur == token) { $ret nskv_set(kv, name, token, ttl); } $ret ERR_NOSQL_LOCK_NOT_OWNED; }
+    $ret nskv_set(kv, name, token, ttl);
+}
+
+$fn:"nskv_unlock"(&NsKv kv, &[uint8] name, &[uint8] token) -> int64 {
+    $var: uint64 found <- 0;
+    $var: &[uint8] cur <- nskv_get(kv, name, &found);
+    $if (found == 0 || cur != token) { $ret ERR_NOSQL_LOCK_NOT_OWNED; }
+    nskv_del(kv, name);
+    $ret 0;
+}
+
+$fn:"nskv_compact"(&NsKv kv) {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 ko <- 0;
+    $var: uint64 kl <- 0;
+    $var: uint64 vo <- 0;
+    $var: uint64 vl <- 0;
+    $var: uint64 ex <- 0;
+    $while (i < kv.n) {
+        $if (nskv_alive(kv, i)) {
+            ko <- kv.ents[i].koff; kl <- kv.ents[i].klen; vo <- kv.ents[i].voff; vl <- kv.ents[i].vlen; ex <- kv.ents[i].expire;
+            j <- 0; $while (j < kl) { kv.arena[pos + j] <- kv.arena[ko + j]; j += 1; }
+            kv.ents[k].koff <- pos; kv.ents[k].klen <- kl; pos += kl;
+            j <- 0; $while (j < vl) { kv.arena[pos + j] <- kv.arena[vo + j]; j += 1; }
+            kv.ents[k].voff <- pos; kv.ents[k].vlen <- vl; pos += vl;
+            kv.ents[k].expire <- ex; kv.ents[k].live <- 1;
+            k += 1;
+        }
+        i += 1;
+    }
+    kv.n <- k; kv.apos <- pos;
+    $ret;
+}

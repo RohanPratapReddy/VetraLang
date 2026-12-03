@@ -1,0 +1,245 @@
+$lang: 6;
+# session.vtra : identity map and unit of work (doc sections 7.3, 7.4, 11: instance states, dirty tracking, flush order, optimistic locking). No SQL is run: flush lists the operations.
+#   states OS_TRANSIENT 0, OS_PENDING 1 (added, not flushed), OS_CLEAN 2, OS_DIRTY 3, OS_DELETED 4 (marked, not flushed), OS_EVICTED 5, OS_DETACHED 6 (session closed)
+#   $struct:OrmObj { model pk state dirty version }      $struct:OrmSession { objs n open flushes }      $struct:OrmOp { kind obj model mask }   kinds OP_INSERT 1, OP_UPDATE 2, OP_DELETE 3
+#   orm_sess_init(&OrmSession s, &[OrmObj] objs)
+#   orm_sess_add(&OrmSession s, uint64 model, uint64 pk, &uint64 h) -> int64     a pending instance (pk 0: assigned by the database); the same live (model, pk) twice is ERR_ORM_INTEGRITY_VIOLATION
+#   orm_sess_load(&OrmSession s, uint64 model, uint64 pk, uint64 version, &uint64 h) -> int64   a clean instance read from the database; the identity map returns the live one for the same (model, pk)
+#   orm_sess_find(&OrmSession s, uint64 model, uint64 pk) -> int64      the handle of the live instance, -1 when none
+#   orm_sess_touch(&OrmSession s, uint64 h, uint64 field) -> int64      field is the index inside the model; a clean instance becomes dirty; ERR_ORM_SESSION_OVER for evicted, detached, deleted
+#   orm_sess_delete(&OrmSession s, uint64 h) -> int64                   pending: evicted at once; clean or dirty: deleted at flush
+#   orm_sess_flush(&OrmReg r, &OrmSession s, &[OrmOp] ops, &uint64 nops) -> int64
+#       inserts (parents first, by foreign key order of the models), then updates (handle order), then deletes (children first); ERR_ORM_SESSION_OVER (closed), ERR_ORM_MAPPING_INVALID (cycle or more than 16 models), ERR_ORM_VALIDATION (ops full)
+#   orm_sess_applied(&OrmReg r, &OrmSession s, &OrmOp op, int64 rowcount, uint64 new_pk) -> int64
+#       report one executed operation: insert -> clean (key new_pk when it was 0, version 1 with a version column), update -> clean and version + 1, delete -> evicted;
+#       a rowcount of 0 on update or delete is ERR_ORM_OPTIMISTIC_LOCK_FAIL and keeps the state
+#   orm_sess_rollback(&OrmSession s), orm_sess_close(&OrmSession s), orm_sess_access(&OrmSession s, uint64 h) -> int64 (ERR_ORM_SESSION_OVER for evicted or detached)
+#   orm_nplus_one(uint64 iterations, uint64 threshold) -> bool
+
+$import: ./sql/errors;
+$import: ./sql/ast;
+$import: ./sql/render;
+$import: ./sql/statements;
+$import: ./sql/compile;
+$import: ./sql/schema;
+$import: ./sql/ddl;
+$import: ./sql/engine;
+$import: ./errors;
+$import: ./meta;
+
+$const: uint64 OS_TRANSIENT <- 0;
+$const: uint64 OS_PENDING <- 1;
+$const: uint64 OS_CLEAN <- 2;
+$const: uint64 OS_DIRTY <- 3;
+$const: uint64 OS_DELETED <- 4;
+$const: uint64 OS_EVICTED <- 5;
+$const: uint64 OS_DETACHED <- 6;
+$const: uint64 OP_INSERT <- 1;
+$const: uint64 OP_UPDATE <- 2;
+$const: uint64 OP_DELETE <- 3;
+
+$struct:OrmObj {
+    uint64 model;
+    uint64 pk;
+    uint64 state;
+    uint64 dirty;
+    uint64 version;
+}
+
+$struct:OrmSession {
+    &[OrmObj] objs;
+    uint64 n;
+    uint64 open;
+    uint64 flushes;
+}
+
+$struct:OrmOp {
+    uint64 kind;
+    uint64 obj;
+    uint64 model;
+    uint64 mask;
+}
+
+$fn:"orm_sess_init"(&OrmSession s, &[OrmObj] objs) { s.objs <- objs; s.n <- 0; s.open <- 1; s.flushes <- 0; $ret; }
+
+$fn:"orm_live"(&OrmSession s, uint64 i) -> bool {
+    $ret s.objs[i].state != OS_EVICTED && s.objs[i].state != OS_DETACHED;
+}
+
+$fn:"orm_sess_find"(&OrmSession s, uint64 model, uint64 pk) -> int64 {
+    $var: uint64 i <- 0;
+    $if (pk == 0) { $ret -1; }
+    $while (i < s.n) {
+        $if (s.objs[i].model == model && s.objs[i].pk == pk && orm_live(s, i)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"orm_sess_new"(&OrmSession s, uint64 model, uint64 pk, uint64 state, uint64 version, &uint64 h) -> int64 {
+    $if (s.open == 0) { $ret ERR_ORM_SESSION_OVER; }
+    $if (s.n >= s.objs.len()) { $ret ERR_ORM_VALIDATION; }
+    s.objs[s.n].model <- model; s.objs[s.n].pk <- pk; s.objs[s.n].state <- state; s.objs[s.n].dirty <- 0; s.objs[s.n].version <- version;
+    *h <- s.n; s.n += 1;
+    $ret 0;
+}
+
+$fn:"orm_sess_add"(&OrmSession s, uint64 model, uint64 pk, &uint64 h) -> int64 {
+    $if (orm_sess_find(s, model, pk) >= 0) { $ret ERR_ORM_INTEGRITY_VIOLATION; }
+    $ret orm_sess_new(s, model, pk, OS_PENDING, 0, h);
+}
+
+$fn:"orm_sess_load"(&OrmSession s, uint64 model, uint64 pk, uint64 version, &uint64 h) -> int64 {
+    $var: int64 at <- orm_sess_find(s, model, pk);
+    $if (s.open == 0) { $ret ERR_ORM_SESSION_OVER; }
+    $if (at >= 0) { *h <- at as uint64; $ret 0; }
+    $ret orm_sess_new(s, model, pk, OS_CLEAN, version, h);
+}
+
+$fn:"orm_sess_access"(&OrmSession s, uint64 h) -> int64 {
+    $if (h >= s.n || s.open == 0) { $ret ERR_ORM_SESSION_OVER; }
+    $if (!orm_live(s, h)) { $ret ERR_ORM_SESSION_OVER; }
+    $ret 0;
+}
+
+$fn:"orm_sess_touch"(&OrmSession s, uint64 h, uint64 field) -> int64 {
+    $var: int64 st <- orm_sess_access(s, h);
+    $if (st != 0) { $ret st; }
+    $if (s.objs[h].state == OS_DELETED || field >= 64) { $ret ERR_ORM_SESSION_OVER; }
+    s.objs[h].dirty <- s.objs[h].dirty | (1 <&s field);
+    $if (s.objs[h].state == OS_CLEAN) { s.objs[h].state <- OS_DIRTY; }
+    $ret 0;
+}
+
+$fn:"orm_sess_delete"(&OrmSession s, uint64 h) -> int64 {
+    $var: int64 st <- orm_sess_access(s, h);
+    $if (st != 0) { $ret st; }
+    $if (s.objs[h].state == OS_PENDING) { s.objs[h].state <- OS_EVICTED; $ret 0; }
+    s.objs[h].state <- OS_DELETED;
+    $ret 0;
+}
+
+$fn:"orm_ops_put"(&[OrmOp] ops, &uint64 nops, uint64 kind, uint64 obj, uint64 model, uint64 mask) -> int64 {
+    $if (*nops >= ops.len()) { $ret ERR_ORM_VALIDATION; }
+    ops[*nops].kind <- kind; ops[*nops].obj <- obj; ops[*nops].model <- model; ops[*nops].mask <- mask;
+    *nops += 1;
+    $ret 0;
+}
+
+$fn:"orm_sess_flush"(&OrmReg r, &OrmSession s, &[OrmOp] ops, &uint64 nops) -> int64 {
+    $var: Arr[uint64:16] order;
+    $var: uint64 k <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 m <- 0;
+    $if (s.open == 0) { $ret ERR_ORM_SESSION_OVER; }
+    $if (r.nmodels > 16) { $ret ERR_ORM_MAPPING_INVALID; }
+    *nops <- 0;
+    st <- orm_order_into(r, order[0:16]);
+    $if (st != 0) { $ret ERR_ORM_MAPPING_INVALID; }
+    k <- 0;
+    $while (k < r.nmodels) {
+        m <- order[k]; i <- 0;
+        $while (i < s.n) {
+            $if (s.objs[i].model == m && s.objs[i].state == OS_PENDING) {
+                st <- orm_ops_put(ops, nops, OP_INSERT, i, m, s.objs[i].dirty);
+                $if (st != 0) { $ret st; }
+            }
+            i += 1;
+        }
+        k += 1;
+    }
+    i <- 0;
+    $while (i < s.n) {
+        $if (s.objs[i].state == OS_DIRTY) {
+            st <- orm_ops_put(ops, nops, OP_UPDATE, i, s.objs[i].model, s.objs[i].dirty);
+            $if (st != 0) { $ret st; }
+        }
+        i += 1;
+    }
+    k <- r.nmodels;
+    $while (k > 0) {
+        k -= 1; m <- order[k]; i <- 0;
+        $while (i < s.n) {
+            $if (s.objs[i].model == m && s.objs[i].state == OS_DELETED) {
+                st <- orm_ops_put(ops, nops, OP_DELETE, i, m, 0);
+                $if (st != 0) { $ret st; }
+            }
+            i += 1;
+        }
+    }
+    s.flushes += 1;
+    $ret 0;
+}
+
+# model order with referenced models first (stable); a self reference is allowed
+$fn:"orm_order_into"(&OrmReg r, &[uint64] out) -> int64 {
+    $var: uint64 done <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 u <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 placed <- 0;
+    $var: uint64 ready <- 0;
+    $var: uint64 progress <- 0;
+    $var: uint64 has <- 0;
+    $while (done < r.nmodels) {
+        progress <- 0; t <- 0;
+        $while (t < r.nmodels) {
+            placed <- 0; k <- 0;
+            $while (k < done) { $if (out[k] == t) { placed <- 1; } k += 1; }
+            $if (placed == 0) {
+                ready <- 1; u <- 0;
+                $while (u < r.nmodels) {
+                    $if (u != t && sql_meta_refs(&r.meta, t, u)) {
+                        has <- 0; k <- 0;
+                        $while (k < done) { $if (out[k] == u) { has <- 1; } k += 1; }
+                        $if (has == 0) { ready <- 0; }
+                    }
+                    u += 1;
+                }
+                $if (ready == 1) { out[done] <- t; done += 1; progress <- 1; }
+            }
+            t += 1;
+        }
+        $if (progress == 0) { $ret ERR_ORM_MAPPING_INVALID; }
+    }
+    $ret 0;
+}
+
+$fn:"orm_sess_applied"(&OrmReg r, &OrmSession s, &OrmOp op, int64 rowcount, uint64 new_pk) -> int64 {
+    $var: uint64 h <- op.obj;
+    $var: uint64 hasver <- 0;
+    $if (op.kind == OP_INSERT) {
+        $if (s.objs[h].pk == 0) { $if (new_pk == 0) { $ret ERR_ORM_INTEGRITY_VIOLATION; } s.objs[h].pk <- new_pk; }
+        $if (r.models[op.model].version != 0) { s.objs[h].version <- 1; }
+        s.objs[h].state <- OS_CLEAN; s.objs[h].dirty <- 0;
+        $ret 0;
+    }
+    $if (rowcount == 0) { $ret ERR_ORM_OPTIMISTIC_LOCK_FAIL; }
+    $if (op.kind == OP_UPDATE) {
+        $if (r.models[op.model].version != 0) { s.objs[h].version += 1; }
+        s.objs[h].state <- OS_CLEAN; s.objs[h].dirty <- 0;
+        $ret 0;
+    }
+    s.objs[h].state <- OS_EVICTED;
+    $ret 0;
+}
+
+$fn:"orm_sess_rollback"(&OrmSession s) {
+    $var: uint64 i <- 0;
+    $while (i < s.n) {
+        $if (s.objs[i].state == OS_PENDING) { s.objs[i].state <- OS_EVICTED; }
+        $else $if (s.objs[i].state == OS_DIRTY || s.objs[i].state == OS_DELETED) { s.objs[i].state <- OS_CLEAN; s.objs[i].dirty <- 0; }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"orm_sess_close"(&OrmSession s) {
+    $var: uint64 i <- 0;
+    s.open <- 0;
+    $while (i < s.n) { $if (s.objs[i].state != OS_EVICTED) { s.objs[i].state <- OS_DETACHED; } i += 1; }
+    $ret;
+}
+
+$fn:"orm_nplus_one"(uint64 iterations, uint64 threshold) -> bool { $ret iterations > threshold; }
