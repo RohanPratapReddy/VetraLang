@@ -5772,3 +5772,614 @@ $fn: vmem_qslab_descriptor(int64 slab, ptr out) -> int64 {
     vm_mem_copy(out, d, QD_BYTES);
     $ret 0;
 }
+
+# ---------------------------------------------------------------------------
+# the traffic controller (Section 6.3): three lanes served by weighted deficit round robin with a quantum of the weight times four kilobytes, transfers cut into granules of four
+# kilobytes; the hot lane is always admitted up to its burst, the middle lane only while its link is below the high watermark, the background lane only within its share. Every link
+# counts credits (bytes in flight over its bandwidth delay product); above the watermark compute is moved first and data is only slowed when that is not possible
+# ---------------------------------------------------------------------------
+$const: int64 TC_A_BLOCK <- 808;
+$const: int64 TC_GRANULE <- 4096;
+$const: int64 TC_LANES <- 3;
+$const: int64 TC_Q <- 64;
+$const: int64 TC_E <- 32;
+$const: int64 TCL_INTRA <- 0;
+$const: int64 TCL_CPU_GPU <- 1;
+$const: int64 TCL_DEVICE <- 2;
+$const: int64 TCL_POOL <- 3;
+$const: int64 TCL_NODE <- 4;
+$const: int64 TCL_STORAGE <- 5;
+$const: int64 TCL_COUNT <- 6;
+$const: int64 TCA_ADMIT <- 0;
+$const: int64 TCA_REROUTE <- 1;
+$const: int64 TCA_THROTTLE <- 2;
+$const: int64 TC_DEFICIT <- 0;
+$const: int64 TC_STARVE <- 24;
+$const: int64 TC_BURST <- 48;
+$const: int64 TC_NEXT <- 56;
+$const: int64 TC_SERVED <- 64;
+$const: int64 TC_FLIGHT <- 128;
+$const: int64 TC_BDP <- 192;
+$const: int64 TC_QUEUE <- 256;
+$fn: vm_tc_block() -> ptr {
+    $var: ptr c <- vm_ctl();
+    $var: int64 b <- vm_rd(c, VC_AUX + TC_A_BLOCK);
+    $if (b == 0) {
+        b <- vm_map_chain(TC_QUEUE + TC_LANES * TC_Q * TC_E) as int64;
+        vm_wr(c, VC_AUX + TC_A_BLOCK, b);
+        $var: ptr t <- vm_p(b);
+        vm_wr(t, TC_BURST, 4194304);
+        $var: int64 l <- 0;
+        $while (l < TCL_COUNT) { vm_wr(t, TC_BDP + l * 8, 1048576); l <- l + 1; }
+    }
+    $ret vm_p(b);
+}
+$fn: vm_tc_weight(int64 lane) -> int64 { $if (lane == 0) { $ret 60; } $if (lane == 1) { $ret 30; } $ret 10; }
+$fn: vm_tc_link_set(int64 link, int64 bdp) -> int64 {
+    $if (link < 0 || link >= TCL_COUNT || bdp < TC_GRANULE) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    vm_wr(vm_tc_block(), TC_BDP + link * 8, bdp);
+    $ret 0;
+}
+$fn: vm_tc_util_milli(int64 link) -> int64 { $var: ptr t <- vm_tc_block(); $ret vm_rd(t, TC_FLIGHT + link * 8) * 1000 / vm_rd(t, TC_BDP + link * 8); }
+# the route between two tiers of this host (or of two devices)
+$fn: vm_tc_link_of(int64 src, int64 dst) -> int64 {
+    $if (src == dst) { $if (src == VM_T1_VRAM) { $ret TCL_DEVICE; } $ret TCL_INTRA; }
+    $if (src >= VM_T4_ZRAM || dst >= VM_T4_ZRAM) { $ret TCL_STORAGE; }
+    $if (src == VM_T3_CXL || dst == VM_T3_CXL) { $ret TCL_POOL; }
+    $if (src == VM_T1_VRAM || dst == VM_T1_VRAM) { $ret TCL_CPU_GPU; }
+    $ret TCL_INTRA;
+}
+$fn: vm_tc_action(int64 link) -> int64 {
+    $if (link < 0 || link >= TCL_COUNT) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
+    $if (vm_tc_util_milli(link) < vm_rd(vm_ctl(), VC_HIGH_WATERMARK)) { $ret TCA_ADMIT; }
+    $if (link != TCL_INTRA && vm_rd(vm_elastic_block(), 24) == 1) { $ret TCA_REROUTE; }
+    $ret TCA_THROTTLE;
+}
+$fn: vm_tc_entry(ptr t, int64 lane, int64 i) -> ptr { $ret t + TC_QUEUE + (lane * TC_Q + i) * TC_E; }
+# queues a transfer: (token, link, bytes left, bytes in flight); returns the token
+$fn: vm_tc_enqueue(int64 lane, int64 link, int64 bytes) -> int64 {
+    $if (lane < 0 || lane >= TC_LANES || link < 0 || link >= TCL_COUNT || bytes <= 0) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $var: ptr t <- vm_tc_block();
+    $var: int64 i <- 0;
+    $while (i < TC_Q) {
+        $var: ptr e <- vm_tc_entry(t, lane, i);
+        $if (vm_rd(e, 0) == 0) {
+            vm_wr(t, TC_NEXT, vm_rd(t, TC_NEXT) + 1);
+            $var: int64 tok <- vm_rd(t, TC_NEXT) * 4 + lane;
+            vm_wr(e, 0, tok); vm_wr(e, 8, link); vm_wr(e, 16, bytes); vm_wr(e, 24, 0);
+            $ret tok;
+        }
+        i <- i + 1;
+    }
+    $ret vm_fail(VM_E_ELASTIC_ROUTE_SATURATED);
+}
+# the oldest waiting transfer of a lane that may run now
+$fn: vm_tc_head(ptr t, int64 lane) -> ptr {
+    $var: int64 i <- 0;
+    $var: ptr best <- 0 as ptr;
+    $while (i < TC_Q) {
+        $var: ptr e <- vm_tc_entry(t, lane, i);
+        $if (vm_rd(e, 0) != 0 && vm_rd(e, 16) > 0 && (best as int64 == 0 || vm_rd(e, 0) < vm_rd(best, 0))) {
+            $if (lane == 0 || vm_tc_util_milli(vm_rd(e, 8)) < vm_rd(vm_ctl(), VC_HIGH_WATERMARK)) { best <- e; }
+        }
+        i <- i + 1;
+    }
+    $ret best;
+}
+$fn: vm_tc_grant(ptr t, int64 lane, ptr e) -> int64 {
+    $var: int64 chunk <- vm_min(vm_rd(e, 16), TC_GRANULE);
+    $var: int64 link <- vm_rd(e, 8);
+    vm_wr(e, 16, vm_rd(e, 16) - chunk);
+    vm_wr(e, 24, vm_rd(e, 24) + chunk);
+    vm_wr(t, TC_FLIGHT + link * 8, vm_rd(t, TC_FLIGHT + link * 8) + chunk);
+    vm_wr(t, TC_SERVED + lane * 8, vm_rd(t, TC_SERVED + lane * 8) + chunk);
+    $ret chunk;
+}
+# grants up to budget bytes; returns the bytes granted. The hot lane goes first up to its burst, the rest is shared by weight; a lane that had work and got nothing for three rounds is
+# served one granule before anybody else
+$fn: vm_tc_dispatch(int64 budget) -> int64 {
+    $var: ptr t <- vm_tc_block();
+    $var: int64 used <- 0;
+    $var: int64 hot <- 0;
+    $loop {
+        $var: ptr e <- vm_tc_head(t, 0);
+        $if (e as int64 == 0 || used >= budget || hot >= vm_rd(t, TC_BURST)) { $break; }
+        $var: int64 g <- vm_tc_grant(t, 0, e);
+        used <- used + g; hot <- hot + g;
+    }
+    $var: int64 lane <- 1;
+    $while (lane < TC_LANES) {
+        $var: ptr s <- vm_tc_head(t, lane);
+        $if (s as int64 != 0 && vm_rd(t, TC_STARVE + (lane - 1) * 8) >= 3) {
+            $var: bool fits <- lane != 2 || vm_lane_take(vm_plan_cost(VM_T2_DRAM, VM_T5_STORAGE, TC_GRANULE));
+            $if (fits) { used <- used + vm_tc_grant(t, lane, s); vm_wr(t, TC_STARVE + (lane - 1) * 8, 0); }
+        }
+        lane <- lane + 1;
+    }
+    $var: int64 progress <- 1;
+    $while (progress == 1 && used < budget) {
+        progress <- 0;
+        lane <- 1;
+        $while (lane < TC_LANES) {
+            $var: ptr e1 <- vm_tc_head(t, lane);
+            $if (e1 as int64 == 0) { vm_wr(t, TC_DEFICIT + lane * 8, 0); }
+            $else {
+                vm_wr(t, TC_DEFICIT + lane * 8, vm_rd(t, TC_DEFICIT + lane * 8) + vm_tc_weight(lane) * TC_GRANULE);
+                $var: int64 got <- 0;
+                $loop {
+                    $var: ptr h <- vm_tc_head(t, lane);
+                    $if (h as int64 == 0 || used >= budget || vm_rd(t, TC_DEFICIT + lane * 8) < vm_min(vm_rd(h, 16), TC_GRANULE)) { $break; }
+                    # the background lane also needs a share of the bandwidth
+                    $if (lane == 2 && !vm_lane_take(vm_plan_cost(VM_T2_DRAM, VM_T5_STORAGE, TC_GRANULE))) { $break; }
+                    $var: int64 g2 <- vm_tc_grant(t, lane, h);
+                    vm_wr(t, TC_DEFICIT + lane * 8, vm_rd(t, TC_DEFICIT + lane * 8) - g2);
+                    used <- used + g2; got <- got + g2; progress <- 1;
+                }
+                $if (got > 0) { vm_wr(t, TC_STARVE + (lane - 1) * 8, 0); }
+            }
+            lane <- lane + 1;
+        }
+    }
+    lane <- 1;
+    $while (lane < TC_LANES) {
+        $if (vm_tc_head(t, lane) as int64 != 0 && used >= budget) { vm_wr(t, TC_STARVE + (lane - 1) * 8, vm_rd(t, TC_STARVE + (lane - 1) * 8) + 1); }
+        lane <- lane + 1;
+    }
+    $ret used;
+}
+$fn: vm_tc_served(int64 lane) -> int64 { $ret vm_rd(vm_tc_block(), TC_SERVED + lane * 8); }
+# the completion of the bytes in flight of a transfer returns its credits; a finished transfer leaves its queue. Returns the bytes still to be granted
+$fn: vm_tc_complete(int64 token) -> int64 {
+    $var: ptr t <- vm_tc_block();
+    $var: int64 lane <- token & 3;
+    $if (token <= 0 || lane >= TC_LANES) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
+    $var: int64 i <- 0;
+    $while (i < TC_Q) {
+        $var: ptr e <- vm_tc_entry(t, lane, i);
+        $if (vm_rd(e, 0) == token) {
+            $var: int64 link <- vm_rd(e, 8);
+            vm_wr(t, TC_FLIGHT + link * 8, vm_rd(t, TC_FLIGHT + link * 8) - vm_rd(e, 24));
+            vm_wr(e, 24, 0);
+            $var: int64 left <- vm_rd(e, 16);
+            $if (left == 0) { vm_wr(e, 0, 0); }
+            $ret left;
+        }
+        i <- i + 1;
+    }
+    $ret vm_fail(VM_E_STALE_ADDR_REF);
+}
+
+# ---------------------------------------------------------------------------
+# completion interrupts (Section 16.3): the top half writes one record into a ring that was made before (it never allocates and never blocks); the bottom half marks the pages valid,
+# wakes the continuations that wait on them and ends transfers
+# ---------------------------------------------------------------------------
+$const: int64 IR_A_BLOCK <- 816;
+$const: int64 IR_CAP <- 256;
+$const: int64 IR_HEAD <- 0;
+$const: int64 IR_TAIL <- 8;
+$const: int64 IR_DROPS <- 16;
+$const: int64 IR_WOKEN <- 24;
+$const: int64 IR_RING <- 64;
+$const: int64 IR_PENDING <- 8256;
+$const: int64 IR_CONT <- 16448;
+$const: int64 IR_SLOTS <- 256;
+$const: int64 IRK_FILLED <- 1;
+$const: int64 IRK_DMA_DONE <- 2;
+$const: int64 CONT_NONE <- 0;
+$const: int64 CONT_FROZEN <- 1;
+$const: int64 CONT_READY <- 2;
+$fn: vm_isr_ring_init() -> int64 {
+    $var: ptr c <- vm_ctl();
+    $if (vm_rd(c, VC_AUX + IR_A_BLOCK) == 0) { vm_wr(c, VC_AUX + IR_A_BLOCK, vm_map_chain(IR_CONT + IR_SLOTS * 16) as int64); }
+    $ret 0;
+}
+$fn: vm_isr_ring() -> ptr { $ret vm_p(vm_rd(vm_ctl(), VC_AUX + IR_A_BLOCK)); }
+$fn: vm_isr_post(int64 kind, int64 arg) -> int64 {
+    $var: ptr r <- vm_isr_ring();
+    $if (r as int64 == 0) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    vm_isr_enter();
+    $var: int64 h <- vm_rd(r, IR_HEAD);
+    $var: int64 rc <- 0;
+    $if (h - vm_rd(r, IR_TAIL) >= IR_CAP) { vm_wr(r, IR_DROPS, vm_rd(r, IR_DROPS) + 1); rc <- vm_fail(VM_E_ELASTIC_ROUTE_SATURATED); }
+    $else {
+        vm_wr(r, IR_RING + (h % IR_CAP) * 16, kind); vm_wr(r, IR_RING + (h % IR_CAP) * 16 + 8, arg);
+        vm_wr(r, IR_HEAD, h + 1);
+    }
+    vm_isr_leave();
+    $ret rc;
+}
+$fn: vm_page_pending_slot(ptr r, int64 id) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < IR_SLOTS) { $if (vm_rd(r, IR_PENDING + i * 32) == id) { $ret i; } i <- i + 1; }
+    $ret 0 - 1;
+}
+# a transfer into a handle begins: its pages are not valid until the completion arrives
+$fn: vm_xfer_begin(int64 id) -> int64 {
+    vm_isr_ring_init();
+    $var: ptr r <- vm_isr_ring();
+    $if (vm_tt_find(id) as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $var: int64 i <- vm_page_pending_slot(r, 0);
+    $if (i < 0 || vm_page_pending_slot(r, id) >= 0) { $ret vm_fail(VM_E_ELASTIC_ROUTE_SATURATED); }
+    vm_wr(r, IR_PENDING + i * 32, id);
+    $ret 0;
+}
+$fn: vm_page_valid(int64 id) -> bool { $var: ptr r <- vm_isr_ring(); $if (r as int64 == 0) { $ret true; } $ret vm_page_pending_slot(r, id) < 0; }
+# a continuation that waits for the pages of a handle: ready at once when they are valid, else frozen; returns its number
+$fn: vm_cont_park(int64 id) -> int64 {
+    vm_isr_ring_init();
+    $var: ptr r <- vm_isr_ring();
+    $var: int64 i <- 0;
+    $while (i < IR_SLOTS) {
+        $if (vm_rd(r, IR_CONT + i * 16 + 8) == CONT_NONE) {
+            vm_wr(r, IR_CONT + i * 16, id);
+            $var: int64 st <- CONT_FROZEN;
+            $if (vm_page_valid(id)) { st <- CONT_READY; }
+            vm_wr(r, IR_CONT + i * 16 + 8, st);
+            $ret i + 1;
+        }
+        i <- i + 1;
+    }
+    $ret vm_fail(VM_E_ELASTIC_ROUTE_SATURATED);
+}
+$fn: vm_cont_state(int64 k) -> int64 { $if (k < 1 || k > IR_SLOTS || vm_isr_ring() as int64 == 0) { $ret vm_fail(VM_E_INDEX_BOUNDS); } $ret vm_rd(vm_isr_ring(), IR_CONT + (k - 1) * 16 + 8); }
+$fn: vm_cont_release(int64 k) -> int64 { $if (vm_cont_state(k) != CONT_READY) { $ret vm_fail(VM_E_POLICY_VIOLATION); } vm_wr(vm_isr_ring(), IR_CONT + (k - 1) * 16 + 8, CONT_NONE); $ret 0; }
+$fn: vm_isr_bottom() -> int64 {
+    $var: ptr r <- vm_isr_ring();
+    $if (r as int64 == 0) { $ret 0; }
+    $var: int64 n <- 0;
+    $while (vm_rd(r, IR_TAIL) < vm_rd(r, IR_HEAD)) {
+        $var: int64 t <- vm_rd(r, IR_TAIL);
+        $var: int64 kind <- vm_rd(r, IR_RING + (t % IR_CAP) * 16);
+        $var: int64 arg <- vm_rd(r, IR_RING + (t % IR_CAP) * 16 + 8);
+        vm_wr(r, IR_TAIL, t + 1);
+        $if (kind == IRK_FILLED) {
+            $var: int64 s <- vm_page_pending_slot(r, arg);
+            $if (s >= 0) { vm_wr(r, IR_PENDING + s * 32, 0); }
+            $var: int64 i <- 0;
+            $while (i < IR_SLOTS) {
+                $if (vm_rd(r, IR_CONT + i * 16) == arg && vm_rd(r, IR_CONT + i * 16 + 8) == CONT_FROZEN) { vm_wr(r, IR_CONT + i * 16 + 8, CONT_READY); vm_wr(r, IR_WOKEN, vm_rd(r, IR_WOKEN) + 1); }
+                i <- i + 1;
+            }
+        }
+        $if (kind == IRK_DMA_DONE) { vm_dma_complete(0, arg); }
+        n <- n + 1;
+    }
+    $ret n;
+}
+$fn: vm_isr_dropped() -> int64 { $ret vm_rd(vm_isr_ring(), IR_DROPS); }
+
+# ---------------------------------------------------------------------------
+# a pin that several routines hold: the pin of the object lasts until the last holder drops its share
+# ---------------------------------------------------------------------------
+$const: int64 PS_A_BLOCK <- 824;
+$const: int64 PS_SLOTS <- 256;
+$fn: vm_pin_share_block() -> ptr {
+    $var: ptr c <- vm_ctl();
+    $var: int64 b <- vm_rd(c, VC_AUX + PS_A_BLOCK);
+    $if (b == 0) { b <- vm_map_chain(PS_SLOTS * 32) as int64; vm_wr(c, VC_AUX + PS_A_BLOCK, b); }
+    $ret vm_p(b);
+}
+$fn: vm_pin_into_shared(int64 tenant, int64 id) -> int64 {
+    $if (vm_ad_info(id, HI_PINS) <= 0) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+    $var: ptr p <- vm_pin_share_block();
+    $var: int64 i <- 0;
+    $while (i < PS_SLOTS) {
+        $if (vm_rd(p, i * 32) == 0) { vm_wr(p, i * 32, id); vm_wr(p, i * 32 + 8, tenant); vm_wr(p, i * 32 + 16, 1); $ret i + 1; }
+        i <- i + 1;
+    }
+    $ret vm_fail(VM_E_ELASTIC_ROUTE_SATURATED);
+}
+$fn: vm_pin_share_row(int64 s) -> ptr { $if (s < 1 || s > PS_SLOTS) { $ret 0 as ptr; } $var: ptr e <- vm_pin_share_block() + (s - 1) * 32; $if (vm_rd(e, 0) == 0) { $ret 0 as ptr; } $ret e; }
+$fn: vm_pin_share_clone(int64 s) -> int64 { $var: ptr e <- vm_pin_share_row(s); $if (e as int64 == 0) { $ret vm_fail(VM_E_STALE_ADDR_REF); } vm_wr(e, 16, vm_rd(e, 16) + 1); $ret vm_rd(e, 16); }
+$fn: vm_pin_share_drop(int64 s) -> int64 {
+    $var: ptr e <- vm_pin_share_row(s);
+    $if (e as int64 == 0) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
+    vm_wr(e, 16, vm_rd(e, 16) - 1);
+    $var: int64 left <- vm_rd(e, 16);
+    $if (left == 0) { $var: int64 r <- vmem_unpin(vm_rd(e, 8), vm_rd(e, 0)); vm_wr(e, 0, 0); $if (r < 0) { $ret r; } }
+    $ret left;
+}
+
+# ---------------------------------------------------------------------------
+# numbered borrow diagnostics: the symbolic names of the borrow rules get the numbers 2001 to 2009 of the borrow checker band; the checks below answer them for the dynamic borrows
+# that the controller records (the static checker of the compiler uses the same numbers)
+# ---------------------------------------------------------------------------
+$const: int64 EB_DOUBLE_MUT <- 2001;
+$const: int64 EB_ASSIGN_BORROWED <- 2002;
+$const: int64 EB_MOVE_OUT <- 2003;
+$const: int64 EB_DANGLING <- 2004;
+$const: int64 EB_ELISION_AMBIGUOUS <- 2005;
+$const: int64 EB_ACROSS_AWAIT <- 2006;
+$const: int64 EB_NOT_SEND <- 2007;
+$const: int64 EB_NOT_SYNC <- 2008;
+$const: int64 EB_NEEDS_UNSAFE <- 2009;
+$fn: vm_borrow_diag_name(int64 code) -> ptr {
+    $if (code == EB_DOUBLE_MUT) { $ret "ERR_BORROW_DOUBLE_MUT"; } $if (code == EB_ASSIGN_BORROWED) { $ret "ERR_BORROW_ASSIGN_BORROWED"; }
+    $if (code == EB_MOVE_OUT) { $ret "ERR_BORROW_MOVE_OUT"; } $if (code == EB_DANGLING) { $ret "ERR_BORROW_DANGLING"; }
+    $if (code == EB_ELISION_AMBIGUOUS) { $ret "ERR_BORROW_ELISION_AMBIGUOUS"; } $if (code == EB_ACROSS_AWAIT) { $ret "ERR_BORROW_ACROSS_AWAIT"; }
+    $if (code == EB_NOT_SEND) { $ret "ERR_BORROW_NOT_SEND"; } $if (code == EB_NOT_SYNC) { $ret "ERR_BORROW_NOT_SYNC"; }
+    $if (code == EB_NEEDS_UNSAFE) { $ret "ERR_BORROW_NEEDS_UNSAFE"; }
+    $ret "";
+}
+$fn: vm_borrow_count(int64 id, int64 kind) -> int64 { $var: ptr tr <- vm_tt_find(id); $if (tr as int64 == 0) { $ret 0; } $ret vm_ref_count_kind(tr, kind); }
+# what stands in the way of an operation on a handle: zero, or the negated diagnostic number
+$const: int64 BOP_ASSIGN <- 0;
+$const: int64 BOP_MOVE <- 1;
+$const: int64 BOP_EXCLUSIVE <- 2;
+$const: int64 BOP_AWAIT <- 3;
+$const: int64 BOP_SEND <- 4;
+$const: int64 BOP_SHARE <- 5;
+$const: int64 BOP_USE <- 6;
+$const: int64 BOP_FOREIGN <- 7;
+$fn: vm_borrow_check(int64 id, int64 op) -> int64 {
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0 || vm_row_has(tr, VM_F_FREED)) { $ret 0 - EB_DANGLING; }
+    $var: int64 sh <- vm_borrow_count(id, BK_SHARED);
+    $var: int64 ex <- vm_borrow_count(id, BK_EXCL);
+    $if (op == BOP_ASSIGN && sh + ex > 0) { $ret 0 - EB_ASSIGN_BORROWED; }
+    $if (op == BOP_MOVE && sh + ex > 0) { $ret 0 - EB_MOVE_OUT; }
+    $if (op == BOP_EXCLUSIVE && sh + ex > 0) { $ret 0 - EB_DOUBLE_MUT; }
+    $if (op == BOP_AWAIT && ex > 0) { $ret 0 - EB_ACROSS_AWAIT; }
+    $if (op == BOP_SEND && ex > 0) { $ret 0 - EB_NOT_SEND; }
+    $if (op == BOP_SHARE && !vm_row_has(tr, VM_F_FROZEN)) { $ret 0 - EB_NOT_SYNC; }
+    $if (op == BOP_FOREIGN && vm_rd(tr, TR_PINS) <= 0) { $ret 0 - EB_NEEDS_UNSAFE; }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------------------
+# the memory rules of containers: an empty container owns nothing; owned growth doubles, from sixteen bytes for text and from eight slots for lists and stacks, and a stack grows to
+# the larger of twice its capacity and what is asked; the headers of a stack and a list are thirty two and twenty four bytes
+# ---------------------------------------------------------------------------
+$const: int64 CT_STR <- 0;
+$const: int64 CT_LIST <- 1;
+$const: int64 CT_STACK <- 2;
+$fn: vm_container_header(int64 kind) -> int64 { $if (kind == CT_STACK) { $ret 32; } $if (kind == CT_LIST) { $ret 24; } $ret 0; }
+$fn: vm_grow_capacity(int64 kind, int64 cap, int64 need) -> int64 {
+    $if (kind < 0 || kind > 2 || cap < 0 || need < 0 || need > 1099511627776 || cap > 1099511627776) { $ret vm_fail(VM_E_SIZE_OVERFLOW); }
+    $if (need <= cap) { $ret cap; }
+    $var: int64 low <- 8;
+    $if (kind == CT_STR) { low <- 16; }
+    $ret vm_max(vm_max(low, cap * 2), need);
+}
+# makes room for need elements: handle zero is the empty container. Returns the handle (zero while nothing is needed); the capacity goes to cap_out
+$fn: vm_container_reserve(int64 tenant, int64 h, int64 kind, int64 cap, int64 need, int64 elem, ptr cap_out) -> int64 {
+    $var: int64 nc <- vm_grow_capacity(kind, cap, need);
+    $if (nc < 0) { $ret nc; }
+    vm_wr(cap_out, 0, nc);
+    $if (nc == cap) { $ret h; }
+    $var: int64 bytes <- vm_bytes_of_count(nc, elem);
+    $if (bytes < 0) { $ret bytes; }
+    bytes <- bytes + vm_container_header(kind);
+    $if (h == 0) { $var: int64 f <- vm_alloc(tenant, bytes, VM_T2_DRAM, 8); $if (f >= 0) { vmem_fill(vm_ptr_of(f), bytes, 0); } $ret f; }
+    $var: int64 r <- vmem_realloc(tenant, h, bytes);
+    $if (r < 0) { $ret r; }
+    $ret h;
+}
+
+# ---------------------------------------------------------------------------
+# the secure hash of the release record and of the pool keys
+# ---------------------------------------------------------------------------
+$fn: vm_sha_k(ptr k) -> void {
+    $var: ptr w <- k;
+    vm_wr(w, 0, (0x428a2f98 <&s 32) | 0x71374491); vm_wr(w, 8, (0xb5c0fbcf <&s 32) | 0xe9b5dba5); vm_wr(w, 16, (0x3956c25b <&s 32) | 0x59f111f1); vm_wr(w, 24, (0x923f82a4 <&s 32) | 0xab1c5ed5);
+    vm_wr(w, 32, (0xd807aa98 <&s 32) | 0x12835b01); vm_wr(w, 40, (0x243185be <&s 32) | 0x550c7dc3); vm_wr(w, 48, (0x72be5d74 <&s 32) | 0x80deb1fe); vm_wr(w, 56, (0x9bdc06a7 <&s 32) | 0xc19bf174);
+    vm_wr(w, 64, (0xe49b69c1 <&s 32) | 0xefbe4786); vm_wr(w, 72, (0x0fc19dc6 <&s 32) | 0x240ca1cc); vm_wr(w, 80, (0x2de92c6f <&s 32) | 0x4a7484aa); vm_wr(w, 88, (0x5cb0a9dc <&s 32) | 0x76f988da);
+    vm_wr(w, 96, (0x983e5152 <&s 32) | 0xa831c66d); vm_wr(w, 104, (0xb00327c8 <&s 32) | 0xbf597fc7); vm_wr(w, 112, (0xc6e00bf3 <&s 32) | 0xd5a79147); vm_wr(w, 120, (0x06ca6351 <&s 32) | 0x14292967);
+    vm_wr(w, 128, (0x27b70a85 <&s 32) | 0x2e1b2138); vm_wr(w, 136, (0x4d2c6dfc <&s 32) | 0x53380d13); vm_wr(w, 144, (0x650a7354 <&s 32) | 0x766a0abb); vm_wr(w, 152, (0x81c2c92e <&s 32) | 0x92722c85);
+    vm_wr(w, 160, (0xa2bfe8a1 <&s 32) | 0xa81a664b); vm_wr(w, 168, (0xc24b8b70 <&s 32) | 0xc76c51a3); vm_wr(w, 176, (0xd192e819 <&s 32) | 0xd6990624); vm_wr(w, 184, (0xf40e3585 <&s 32) | 0x106aa070);
+    vm_wr(w, 192, (0x19a4c116 <&s 32) | 0x1e376c08); vm_wr(w, 200, (0x2748774c <&s 32) | 0x34b0bcb5); vm_wr(w, 208, (0x391c0cb3 <&s 32) | 0x4ed8aa4a); vm_wr(w, 216, (0x5b9cca4f <&s 32) | 0x682e6ff3);
+    vm_wr(w, 224, (0x748f82ee <&s 32) | 0x78a5636f); vm_wr(w, 232, (0x84c87814 <&s 32) | 0x8cc70208); vm_wr(w, 240, (0x90befffa <&s 32) | 0xa4506ceb); vm_wr(w, 248, (0xbef9a3f7 <&s 32) | 0xc67178f2);
+}
+$fn: vm_sha_rot(int64 x, int64 n) -> int64 { $ret ((x >&s n) | (x <&s (32 - n))) & 0xFFFFFFFF; }
+$fn: vm_sha_block(ptr h, ptr block, ptr k, ptr w) -> void {
+    $var: int64 i <- 0;
+    $while (i < 16) { vm_wr(w, i * 8, (vm_u8(block + i * 4) <&s 24) | (vm_u8(block + i * 4 + 1) <&s 16) | (vm_u8(block + i * 4 + 2) <&s 8) | vm_u8(block + i * 4 + 3)); i <- i + 1; }
+    $while (i < 64) {
+        $var: int64 x <- vm_rd(w, (i - 15) * 8);
+        $var: int64 y <- vm_rd(w, (i - 2) * 8);
+        $var: int64 s0 <- vm_sha_rot(x, 7) ^ vm_sha_rot(x, 18) ^ (x >&s 3);
+        $var: int64 s1 <- vm_sha_rot(y, 17) ^ vm_sha_rot(y, 19) ^ (y >&s 10);
+        vm_wr(w, i * 8, (vm_rd(w, (i - 16) * 8) + s0 + vm_rd(w, (i - 7) * 8) + s1) & 0xFFFFFFFF);
+        i <- i + 1;
+    }
+    $var: int64 a <- vm_rd(h, 0); $var: int64 b <- vm_rd(h, 8); $var: int64 c2 <- vm_rd(h, 16); $var: int64 d <- vm_rd(h, 24);
+    $var: int64 e <- vm_rd(h, 32); $var: int64 f <- vm_rd(h, 40); $var: int64 g <- vm_rd(h, 48); $var: int64 q <- vm_rd(h, 56);
+    i <- 0;
+    $while (i < 64) {
+        $var: int64 pair <- vm_rd(k, (i / 2) * 8);
+        $var: int64 ki <- pair & 0xFFFFFFFF;
+        $if ((i & 1) == 0) { ki <- (pair >&s 32) & 0xFFFFFFFF; }
+        $var: int64 t1 <- (q + (vm_sha_rot(e, 6) ^ vm_sha_rot(e, 11) ^ vm_sha_rot(e, 25)) + ((e & f) ^ ((e ^ 0xFFFFFFFF) & g)) + ki + vm_rd(w, i * 8)) & 0xFFFFFFFF;
+        $var: int64 t2 <- ((vm_sha_rot(a, 2) ^ vm_sha_rot(a, 13) ^ vm_sha_rot(a, 22)) + ((a & b) ^ (a & c2) ^ (b & c2))) & 0xFFFFFFFF;
+        q <- g; g <- f; f <- e; e <- (d + t1) & 0xFFFFFFFF; d <- c2; c2 <- b; b <- a; a <- (t1 + t2) & 0xFFFFFFFF;
+        i <- i + 1;
+    }
+    vm_wr(h, 0, (vm_rd(h, 0) + a) & 0xFFFFFFFF); vm_wr(h, 8, (vm_rd(h, 8) + b) & 0xFFFFFFFF); vm_wr(h, 16, (vm_rd(h, 16) + c2) & 0xFFFFFFFF); vm_wr(h, 24, (vm_rd(h, 24) + d) & 0xFFFFFFFF);
+    vm_wr(h, 32, (vm_rd(h, 32) + e) & 0xFFFFFFFF); vm_wr(h, 40, (vm_rd(h, 40) + f) & 0xFFFFFFFF); vm_wr(h, 48, (vm_rd(h, 48) + g) & 0xFFFFFFFF); vm_wr(h, 56, (vm_rd(h, 56) + q) & 0xFFFFFFFF);
+}
+$fn: vm_sha256(ptr data, int64 n, ptr out) -> void {
+    $var: ptr s <- st_tmp(2048);
+    $var: ptr h <- s;
+    $var: ptr k <- s + 64;
+    $var: ptr w <- s + 320;
+    $var: ptr tail <- s + 832;
+    vm_sha_k(k);
+    vm_wr(h, 0, 0x6a09e667); vm_wr(h, 8, 0xbb67ae85); vm_wr(h, 16, 0x3c6ef372); vm_wr(h, 24, 0xa54ff53a);
+    vm_wr(h, 32, 0x510e527f); vm_wr(h, 40, 0x9b05688c); vm_wr(h, 48, 0x1f83d9ab); vm_wr(h, 56, 0x5be0cd19);
+    $var: int64 done <- 0;
+    $while (n - done >= 64) { vm_sha_block(h, data + done, k, w); done <- done + 64; }
+    vm_mem_zero(tail, 128);
+    vm_mem_copy(tail, data + done, n - done);
+    store_u8(tail + (n - done), 128 as uint8);
+    $var: int64 tl <- 64;
+    $if (n - done >= 56) { tl <- 128; }
+    $var: int64 bits <- n * 8;
+    $var: int64 i <- 0;
+    $while (i < 8) { store_u8(tail + tl - 1 - i, ((bits >&s (i * 8)) & 255) as uint8); i <- i + 1; }
+    vm_sha_block(h, tail, k, w);
+    $if (tl == 128) { vm_sha_block(h, tail + 64, k, w); }
+    i <- 0;
+    $while (i < 32) { store_u8(out + i, ((vm_rd(h, (i / 4) * 8) >&s (24 - (i % 4) * 8)) & 255) as uint8); i <- i + 1; }
+    st_tmp_free(s, 2048);
+}
+
+# ---------------------------------------------------------------------------
+# the record of a release (rule 21 of the build rules): a text of lines, one per input and per output with its hash, then the count of outputs that an independent path reproduced and
+# the verified share in thousandths, rounded down. A release is accepted only when every output was reproduced
+# ---------------------------------------------------------------------------
+$const: int64 REL_LEN <- 0;
+$const: int64 REL_OUTPUTS <- 8;
+$const: int64 REL_REPRODUCED <- 16;
+$const: int64 REL_TEXT <- 64;
+$fn: vm_rel_put(ptr r, int64 cap, int64 ch) -> void { $var: int64 n <- vm_rd(r, REL_LEN); $if (REL_TEXT + n < cap) { store_u8(r + REL_TEXT + n, ch as uint8); vm_wr(r, REL_LEN, n + 1); } }
+$fn: vm_rel_text(ptr r, int64 cap, ptr s) -> void { $var: int64 i <- 0; $while (vm_u8(s + i) != 0) { vm_rel_put(r, cap, vm_u8(s + i)); i <- i + 1; } }
+$fn: vm_rel_num(ptr r, int64 cap, int64 v) -> void {
+    $var: int64 d <- 1;
+    $while (d * 10 <= v) { d <- d * 10; }
+    $while (d > 0) { vm_rel_put(r, cap, 48 + (v / d) % 10); d <- d / 10; }
+}
+$fn: vm_rel_hex(ptr r, int64 cap, int64 b) -> void {
+    $var: int64 hi <- b >&s 4;
+    $var: int64 lo <- b & 15;
+    $if (hi < 10) { vm_rel_put(r, cap, 48 + hi); } $else { vm_rel_put(r, cap, 87 + hi); }
+    $if (lo < 10) { vm_rel_put(r, cap, 48 + lo); } $else { vm_rel_put(r, cap, 87 + lo); }
+}
+$fn: vm_release_begin(ptr r, int64 cap) -> void { vm_wr(r, REL_LEN, 0); vm_wr(r, REL_OUTPUTS, 0); vm_wr(r, REL_REPRODUCED, 0); vm_rel_text(r, cap, "vmem_release 1\n"); }
+# a name must be relative (no leading slash): the record carries no absolute path
+$fn: vm_release_add(ptr r, int64 cap, int64 is_output, ptr name, ptr data, int64 n, int64 reproduced) -> int64 {
+    $if (vm_u8(name) == 47 || vm_u8(name) == 0) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+    $var: ptr dg <- st_tmp(64);
+    vm_sha256(data, n, dg);
+    $if (is_output != 0) { vm_rel_text(r, cap, "output "); vm_wr(r, REL_OUTPUTS, vm_rd(r, REL_OUTPUTS) + 1); $if (reproduced != 0) { vm_wr(r, REL_REPRODUCED, vm_rd(r, REL_REPRODUCED) + 1); } }
+    $else { vm_rel_text(r, cap, "input "); }
+    $var: int64 i <- 0;
+    $while (i < 32) { vm_rel_hex(r, cap, vm_u8(dg + i)); i <- i + 1; }
+    vm_rel_put(r, cap, 32);
+    vm_rel_text(r, cap, name);
+    vm_rel_put(r, cap, 10);
+    st_tmp_free(dg, 64);
+    $ret 0;
+}
+# closes the record; returns one when the release may be accepted (some output and all of them reproduced), else zero
+$fn: vm_release_finish(ptr r, int64 cap) -> int64 {
+    $var: int64 o <- vm_rd(r, REL_OUTPUTS);
+    $var: int64 p <- vm_rd(r, REL_REPRODUCED);
+    $var: int64 share <- 0;
+    $if (o > 0) { share <- p * 1000 / o; }
+    vm_rel_text(r, cap, "reproduced "); vm_rel_num(r, cap, p); vm_rel_text(r, cap, " of "); vm_rel_num(r, cap, o); vm_rel_text(r, cap, "\nverified_permille "); vm_rel_num(r, cap, share); vm_rel_put(r, cap, 10);
+    $if (o > 0 && p == o) { $ret 1; }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------------------
+# the keys of memory pools that nodes share (rule 17): the host master key derives a key per pool, the pool key a key per pair of nodes, and that key a key per key epoch. A segment is
+# sealed and authenticated under the last one with its pool, nodes, epoch and sequence bound in; a node that is not named, an old epoch or a changed byte does not open
+# ---------------------------------------------------------------------------
+$const: int64 PL_HDR <- 64;
+$fn: vm_pool_derive(ptr out, ptr key, int64 label, int64 a, int64 b) -> void {
+    $var: ptr s <- st_tmp(192);
+    vm_mem_copy(s, key, 32);
+    vm_wr(s, 32, label); vm_wr(s, 40, a); vm_wr(s, 48, b);
+    vm_sha256(s, 56, s + 64);
+    vm_mem_copy(out, s + 64, 32);
+    vm_secure_zero(s, 192); st_tmp_free(s, 192);
+}
+$fn: vm_pool_key(ptr out, ptr master, int64 pool, int64 node_a, int64 node_b, int64 epoch) -> void {
+    $var: ptr s <- st_tmp(128);
+    vm_pool_derive(s, master, 0x706F6F6C, pool, 0);
+    vm_pool_derive(s + 32, s, 0x70616972, vm_min(node_a, node_b), vm_max(node_a, node_b));
+    vm_pool_derive(out, s + 32, 0x65706F63, epoch, 0);
+    vm_secure_zero(s, 128); st_tmp_free(s, 128);
+}
+# frame: pool, source, target, epoch, sequence, length, nonce; ciphertext; tag. Returns the frame length
+$fn: vm_pool_seal(ptr master, int64 pool, int64 src, int64 dst, int64 epoch, int64 seq, ptr data, int64 n, ptr frame, int64 cap) -> int64 {
+    $if (n < 0 || n > cap - PL_HDR - 16 || src == dst) { $ret vm_fail(VM_E_SIZE_OVERFLOW); }
+    vm_mem_zero(frame, PL_HDR);
+    vm_wr(frame, 0, pool); vm_wr(frame, 8, src); vm_wr(frame, 16, dst); vm_wr(frame, 24, epoch); vm_wr(frame, 32, seq); vm_wr(frame, 40, n);
+    vm_random_bytes(frame + 48, 12);
+    $var: ptr key <- st_tmp(64);
+    vm_pool_key(key, master, pool, src, dst, epoch);
+    rs_aead_seal(key, frame + 48, frame, PL_HDR, data, n, frame + PL_HDR, frame + PL_HDR + n);
+    vm_secure_zero(key, 64); st_tmp_free(key, 64);
+    $ret PL_HDR + n + 16;
+}
+$fn: vm_pool_open(ptr master, int64 node, int64 min_epoch, ptr frame, int64 flen, ptr out, int64 cap) -> int64 {
+    $if (flen < PL_HDR + 16) { $ret vm_fail(VM_E_CHECKPOINT_CORRUPT); }
+    $var: int64 n <- vm_rd(frame, 40);
+    $if (n < 0 || n != flen - PL_HDR - 16 || n > cap) { $ret vm_fail(VM_E_CHECKPOINT_CORRUPT); }
+    $if (vm_rd(frame, 16) != node) { $ret vm_fail(VM_E_NOT_OWNER); }
+    $if (vm_rd(frame, 24) < min_epoch) { $ret vm_fail(VM_E_GOT_EPOCH_EXPIRED); }
+    $var: ptr key <- st_tmp(64);
+    vm_pool_key(key, master, vm_rd(frame, 0), vm_rd(frame, 8), node, vm_rd(frame, 24));
+    $var: int64 ok <- rs_aead_open(key, frame + 48, frame, PL_HDR, frame + PL_HDR, n, frame + PL_HDR + n, out);
+    vm_secure_zero(key, 64); st_tmp_free(key, 64);
+    $if (ok != 0) { $ret vm_fail(VM_E_CHECKPOINT_CORRUPT); }
+    $ret n;
+}
+
+# ---------------------------------------------------------------------------
+# capability objects for storage and mapping (rule 18): authority over a directory is a value that is handed over, with rights that can only be narrowed; a name under it is one
+# component without separators and cannot climb; the number of a capability carries a random part, so it cannot be guessed
+# ---------------------------------------------------------------------------
+$const: int64 SC_A_BLOCK <- 832;
+$const: int64 SC_SLOTS <- 64;
+$const: int64 SC_ENT <- 256;
+$const: int64 SCR_READ <- 1;
+$const: int64 SCR_WRITE <- 2;
+$const: int64 SCR_MAP <- 4;
+$fn: vm_scap_block() -> ptr {
+    $var: ptr c <- vm_ctl();
+    $var: int64 b <- vm_rd(c, VC_AUX + SC_A_BLOCK);
+    $if (b == 0) { b <- vm_map_chain(SC_SLOTS * SC_ENT) as int64; vm_wr(c, VC_AUX + SC_A_BLOCK, b); }
+    $ret vm_p(b);
+}
+$fn: vm_scap_make(ptr dir, int64 len, int64 rights) -> int64 {
+    $var: ptr t <- vm_scap_block();
+    $var: int64 i <- 0;
+    $while (i < SC_SLOTS) {
+        $var: ptr e <- t + i * SC_ENT;
+        $if (vm_rd(e, 0) == 0) {
+            $var: int64 id <- (((vm_random64() & 0xFFFFFFFFFFF) | 1) <&s 8) | i;
+            vm_mem_zero(e, SC_ENT);
+            vm_mem_copy(e + 24, dir, len);
+            vm_wr(e, 0, id); vm_wr(e, 8, rights); vm_wr(e, 16, len);
+            $ret id;
+        }
+        i <- i + 1;
+    }
+    $ret vm_fail(VM_E_ELASTIC_ROUTE_SATURATED);
+}
+$fn: vm_scap_dir(ptr dir, int64 rights) -> int64 {
+    $var: int64 n <- 0;
+    $while (vm_u8(dir + n) != 0 && n < 200) { n <- n + 1; }
+    $if (n == 0 || n >= 200 || rights < 1 || rights > 7) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $ret vm_scap_make(dir, n, rights);
+}
+$fn: vm_scap_row(int64 cap) -> ptr { $if (cap <= 0 || (cap & 255) >= SC_SLOTS) { $ret 0 as ptr; } $var: ptr e <- vm_scap_block() + (cap & 255) * SC_ENT; $if (vm_rd(e, 0) != cap) { $ret 0 as ptr; } $ret e; }
+$fn: vm_scap_narrow(int64 cap, int64 rights) -> int64 {
+    $var: ptr e <- vm_scap_row(cap);
+    $if (e as int64 == 0 || rights < 1 || (rights & vm_rd(e, 8)) != rights) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+    $ret vm_scap_make(e + 24, vm_rd(e, 16), rights);
+}
+$fn: vm_scap_drop(int64 cap) -> int64 { $var: ptr e <- vm_scap_row(cap); $if (e as int64 == 0) { $ret vm_fail(VM_E_STALE_ADDR_REF); } vm_mem_zero(e, SC_ENT); $ret 0; }
+$fn: vm_scap_name_ok(ptr name) -> bool {
+    $var: int64 n <- 0;
+    $while (vm_u8(name + n) != 0 && n < 128) { $if (vm_u8(name + n) == 47) { $ret false; } n <- n + 1; }
+    $if (n == 0 || n >= 128) { $ret false; }
+    $if (vm_u8(name) == 46 && (n == 1 || (n == 2 && vm_u8(name + 1) == 46))) { $ret false; }
+    $ret true;
+}
+# maps a file under a capability: the mapping needs the map right, a writable mapping the write right too
+$fn: vm_scap_map(int64 cap, int64 tenant, ptr name, int64 offset, int64 len, int64 mode) -> int64 {
+    $var: ptr e <- vm_scap_row(cap);
+    $if (e as int64 == 0) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
+    $var: int64 need <- SCR_MAP | SCR_READ;
+    $if (mode == MAP_SHARED_WRITE) { need <- need | SCR_WRITE; }
+    $if ((vm_rd(e, 8) & need) != need || !vm_scap_name_ok(name)) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+    $var: ptr path <- st_tmp(1024);
+    vm_path_join(path + 512, e + 24, "/");
+    vm_path_join(path, path + 512, name);
+    $var: int64 h <- vmem_map_file(tenant, path, offset, len, mode);
+    st_tmp_free(path, 1024);
+    $ret h;
+}
