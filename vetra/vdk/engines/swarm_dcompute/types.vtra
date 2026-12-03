@@ -2,49 +2,52 @@ $lang: 6;
 # ============================================================================
 # engines/swarm_dcompute/types
 # ============================================================================
-# Swarm Fabric (0xFB00) & Distributed Compute (0xFB01)
+# Swarm Fabric (0xFB00) and Distributed Compute (0xFB01). The L3 frame header, its flag bits, fencing and the replay
+# window are in stdlib/loom/sysdgn/dcompute.
 
-$const: uint8 SWARM_FLAG_ZSTD     <- 1;
-$const: uint8 SWARM_FLAG_LZ4      <- 2;
-$const: uint8 SWARM_FLAG_SIGNED   <- 4;
-$const: uint8 SWARM_FLAG_HIGH_PRI <- 8;
-$const: uint8 SWARM_FLAG_FIN      <- 16;
-$const: uint8 SWARM_FLAG_RST      <- 32;
-$const: uint8 SWARM_FLAG_ACK_REQ  <- 64;
-$const: uint8 SWARM_FLAG_EXT      <- 128;
-
+# Message codes of dcompute.v1 (design document Section 4.2).
 $enum: DComputeMsgType : uint8 {
     TaskSubmit <- 1,
-    TaskOffer <- 2,
-    LeaseGrant <- 3,
-    LeaseRenew <- 4,
-    LeaseRevoke <- 5,
-    ChunkFetch <- 6,
-    ChunkPush <- 7,
-    Heartbeat <- 8,
-    HandoffReq <- 9,
-    HandoffAck <- 10,
-    ResultCommit <- 11,
-    ResultAbort <- 12,
-    FenceBarrier <- 13,
-    TelemetryFlush <- 14
+    TaskAck <- 2,
+    LeaseHeartbeat <- 3,
+    CheckpointCommit <- 4,
+    HandoffPropose <- 5,
+    HandoffReady <- 6,
+    HandoffCommit <- 7,
+    TaskResult <- 8,
+    TaskError <- 9,
+    TaskCancel <- 10,
+    LeaseClaim <- 11,
+    LeaseVote <- 12,
+    NodeHandshake <- 13,
+    NodeStatus <- 14
 }
 
-$enum: LeaseFsmState : uint8 {
-    Offered <- 0,
-    Leased <- 1,
+# Numbered as the states of sd_lease_next; Cancelled is added.
+$enum: LeaseState : uint8 {
+    Idle <- 0,
+    Submitted <- 1,
     Running <- 2,
-    HandingOff <- 3,
-    Completed <- 4,
-    FencedOut <- 5
+    LeaseElecting <- 3,
+    Checkpointing <- 4,
+    HandoffProposed <- 5,
+    HandoffReady <- 6,
+    Succeeded <- 7,
+    Failed <- 8,
+    Cancelled <- 9
 }
 
-$struct: L3FrameHeader {
-    uint16 magic;
-    uint8  version;
-    uint8  flags;
-    uint16 msg_type;
-    uint32 payload_len;
+$enum: LeaseError : uint16 {
+    Ok <- 0,
+    InvalidTransition <- 1,
+    FencedEpoch <- 2,
+    NotHolder <- 3,
+    QuorumNotMet <- 4,
+    DuplicateVote <- 5,
+    NoCheckpoint <- 6,
+    LeaseStillLive <- 7,
+    LeaseExpired <- 8,
+    InvalidArgument <- 9
 }
 
 $export: $all;

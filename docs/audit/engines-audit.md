@@ -180,3 +180,8 @@ Everything removed is recoverable from f83282bf (paths there start with `vetra/v
 | `engines/testing/bench_fuzz.vtra` | `compute_bench_stats` | replaced | `bench_summarize` (`testing/bench_stats.vtra`) |
 | `engines/testing/verify.vtra` | `FsmCoverageTracker` | replaced | `StmacModel` (`testing/stmac_check.vtra`) |
 | `engines/testing/types.vtra` | `TestStatus`, `TestCaseResult`, `BenchStats`, `VerifyVerdict` | only used by removed code; nothing verifies | none |
+| `engines/swarm_dcompute/fabric_dcompute.vtra` | `l3_encode_header`, `l3_decode_header`, `L3FrameHeader`, flag constants | duplicate with wrong field names (`msg_type` where the frame has `hdr_len`), no magic or version check | `sd_frame_write`, `sd_frame_read`, `FLAG_*` in `stdlib/loom/sysdgn/dcompute.vtra` |
+| `engines/swarm_dcompute/fabric_dcompute.vtra` | `DComputeTaskLeaseLifecycleFSM` | granted from any state | `DComputeTaskLease` (`lease.vtra`) over `sd_lease_next` |
+| `engines/swarm_dcompute/types.vtra` | `DComputeMsgType` (old values) | codes did not match the document | same name with the 14 documented codes |
+| `engines/system_mesh/mesh_fleet.vtra` | `CircuitBreaker`, `CircuitState` | duplicate without half open state | `CircuitBreaker` in `_base/errors/runtime/resilience.vtra` |
+| `engines/system_mesh/mesh_fleet.vtra` | `SwarmNodeLifecycleFSM` (old), `NodeFsmState` | unconditional transitions | `node_lifecycle.vtra` over `sd_node_next` with the documented guards |

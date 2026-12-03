@@ -2,21 +2,38 @@ $lang: 6;
 # ============================================================================
 # engines/system_mesh/types
 # ============================================================================
-# SystemDesignMeshEngine (0xFB02) & SwarmProcessControlEngine (0xFB03)
+# SystemDesignMeshEngine (0xFB02) and SwarmProcessControlEngine (0xFB03). NodePhase is numbered as the states of
+# sd_node_next.
 
-$enum: CircuitState : uint8 {
-    Closed <- 0,
-    Open <- 1,
-    HalfOpen <- 2
+$enum: NodePhase : uint8 {
+    Booting <- 0,
+    Enrolling <- 1,
+    Pending <- 2,
+    Active <- 3,
+    Suspect <- 4,
+    Draining <- 5,
+    Deregistered <- 6,
+    Evicted <- 7,
+    Quarantined <- 8
 }
 
-$enum: NodeFsmState : uint8 {
-    Booting <- 0,
-    Joining <- 1,
-    Healthy <- 2,
-    Degraded <- 3,
-    Draining <- 4,
-    Stopped <- 5
+$enum: NodeEvent : uint8 {
+    DaemonsReady <- 0,
+    SpiffeAttested <- 1,
+    QuorumAdmitted <- 2,
+    SwimPingMiss <- 3,
+    SwimPingAck <- 4,
+    OperatorDrain <- 5,
+    DrainComplete <- 6,
+    SecurityBreach <- 7,
+    WitnessEvict <- 8,
+    HardReset <- 9
+}
+
+$enum: MeshError : uint16 {
+    Ok <- 0,
+    InvalidEvent <- 1,
+    GuardRefused <- 2
 }
 
 $const: uint32 MESH_CLASSIC_COMPONENTS_COUNT <- 21;

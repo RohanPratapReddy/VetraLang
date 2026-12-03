@@ -1,0 +1,188 @@
+$lang: 6;
+# ============================================================================
+# engines/swarm_dcompute/lease
+# ============================================================================
+# The task lease of DComputeTaskLeaseLifecycleFSM (design document Section 5). The transition table is sd_lease_next of
+# stdlib/loom/sysdgn; this record adds the holder, the epoch used for fencing, the election votes, the checkpoint
+# sequence and the time to live. The epoch grows on every change of holder. (The document also bumps it on each entry
+# into Running; that would fence the holder after its own checkpoint, so it is not done here.)
+$import: ./types;
+$import: ../../vre/vlib/stdlib/loom/sysdgn/dcompute::{ sd_lease_next, sd_fence_check };
+
+$const: uint64 LEASE_TTL_MS <- 15000;
+# events of sd_lease_next
+$const: uint64 EV_SUBMIT <- 1;
+$const: uint64 EV_ACK <- 2;
+$const: uint64 EV_CLAIM <- 3;
+$const: uint64 EV_GRANTED <- 4;
+$const: uint64 EV_HEARTBEAT <- 5;
+$const: uint64 EV_CHECKPOINT_START <- 6;
+$const: uint64 EV_CHECKPOINT_COMMIT <- 7;
+$const: uint64 EV_HANDOFF_PROPOSE <- 8;
+$const: uint64 EV_HANDOFF_READY <- 9;
+$const: uint64 EV_HANDOFF_COMMIT <- 10;
+$const: uint64 EV_EXPIRED <- 11;
+$const: uint64 EV_RESULT <- 12;
+$const: uint64 EV_ERROR <- 13;
+
+$struct: DComputeTaskLease {
+    LeaseState    state;
+    uint64        epoch;
+    uint64        holder;           # 0: none
+    uint64        candidate;
+    uint64        target;
+    uint64        electorate;
+    $list[uint64] voters;
+    uint64        checkpoint_seq;
+    uint64        expires_ms;
+}
+
+$impl: DComputeTaskLease {
+    $fn: new() -> DComputeTaskLease {
+        $ret DComputeTaskLease { state: LeaseState::Idle, epoch: 0, holder: 0, candidate: 0, target: 0, electorate: 0, voters: [], checkpoint_seq: 0, expires_ms: 0 };
+    }
+
+    $mtd: step(ev: uint64) -> LeaseError {
+        $var: int64 next <- sd_lease_next($cslf.state as uint64, ev);
+        $if (next < 0) { $ret LeaseError::InvalidTransition; }
+        $if (next == 1) { $cslf.state <- LeaseState::Submitted; }
+        $if (next == 2) { $cslf.state <- LeaseState::Running; }
+        $if (next == 3) { $cslf.state <- LeaseState::LeaseElecting; }
+        $if (next == 4) { $cslf.state <- LeaseState::Checkpointing; }
+        $if (next == 5) { $cslf.state <- LeaseState::HandoffProposed; }
+        $if (next == 6) { $cslf.state <- LeaseState::HandoffReady; }
+        $if (next == 7) { $cslf.state <- LeaseState::Succeeded; }
+        $if (next == 8) { $cslf.state <- LeaseState::Failed; }
+        $ret LeaseError::Ok;
+    }
+
+    $mtd: assign(node: uint64, now_ms: uint64) -> void {
+        $cslf.holder <- node;
+        $cslf.epoch <- $cslf.epoch + 1;
+        $cslf.expires_ms <- now_ms + LEASE_TTL_MS;
+        $cslf.voters <- [];
+    }
+
+    # A message from the holder is accepted only with the current epoch and before the lease runs out.
+    $mtd: admit(node: uint64, epoch: uint64, now_ms: uint64) -> LeaseError {
+        $if (sd_fence_check($cslf.epoch, epoch) != 0 || epoch > $cslf.epoch) { $ret LeaseError::FencedEpoch; }
+        $if (node == 0 || node != $cslf.holder) { $ret LeaseError::NotHolder; }
+        $if (now_ms >= $cslf.expires_ms) { $ret LeaseError::LeaseExpired; }
+        $ret LeaseError::Ok;
+    }
+
+    $mtd: submit() -> LeaseError { $ret $cslf.step(EV_SUBMIT); }
+
+    # Central authority: the submitted task goes straight to a holder.
+    $mtd: ack(node: uint64, now_ms: uint64) -> LeaseError {
+        $if (node == 0) { $ret LeaseError::InvalidArgument; }
+        $if ($cslf.state != LeaseState::Submitted) { $ret LeaseError::InvalidTransition; }
+        $var: LeaseError e <- $cslf.step(EV_ACK);
+        $if (e == LeaseError::Ok) { $cslf.assign(node, now_ms); }
+        $ret e;
+    }
+
+    # Quorum authority: a candidate asks an electorate of `electorate` voters.
+    $mtd: claim(node: uint64, electorate: uint64) -> LeaseError {
+        $if (node == 0 || electorate == 0) { $ret LeaseError::InvalidArgument; }
+        $var: LeaseError e <- LeaseError::Ok;
+        $if ($cslf.state == LeaseState::Submitted) { e <- $cslf.step(EV_CLAIM); }
+        $else { $if ($cslf.state != LeaseState::LeaseElecting) { $ret LeaseError::InvalidTransition; } }
+        $if (e != LeaseError::Ok) { $ret e; }
+        $cslf.candidate <- node;
+        $cslf.electorate <- electorate;
+        $cslf.voters <- [];
+        $ret LeaseError::Ok;
+    }
+
+    $mtd: vote(voter: uint64, proposed_epoch: uint64) -> LeaseError {
+        $if ($cslf.state != LeaseState::LeaseElecting || $cslf.candidate == 0) { $ret LeaseError::InvalidTransition; }
+        $if (proposed_epoch != $cslf.epoch + 1) { $ret LeaseError::FencedEpoch; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.voters.len()) {
+            $if ($cslf.voters[i] == voter) { $ret LeaseError::DuplicateVote; }
+            i <- i + 1;
+        }
+        $if ($cslf.voters.len() >= $cslf.electorate) { $ret LeaseError::InvalidArgument; }
+        $cslf.voters.push(voter);
+        $ret LeaseError::Ok;
+    }
+
+    $mtd: grant(now_ms: uint64) -> LeaseError {
+        $if ($cslf.state != LeaseState::LeaseElecting || $cslf.candidate == 0) { $ret LeaseError::InvalidTransition; }
+        $if ($cslf.voters.len() < $cslf.electorate / 2 + 1) { $ret LeaseError::QuorumNotMet; }
+        $var: LeaseError e <- $cslf.step(EV_GRANTED);
+        $if (e == LeaseError::Ok) { $cslf.assign($cslf.candidate, now_ms); $cslf.candidate <- 0; }
+        $ret e;
+    }
+
+    $mtd: heartbeat(node: uint64, epoch: uint64, now_ms: uint64) -> LeaseError {
+        $var: LeaseError a <- $cslf.admit(node, epoch, now_ms);
+        $if (a != LeaseError::Ok) { $ret a; }
+        $var: LeaseError e <- $cslf.step(EV_HEARTBEAT);
+        $if (e == LeaseError::Ok) { $cslf.expires_ms <- now_ms + LEASE_TTL_MS; }
+        $ret e;
+    }
+
+    $mtd: checkpoint_start(node: uint64, epoch: uint64, now_ms: uint64) -> LeaseError {
+        $var: LeaseError a <- $cslf.admit(node, epoch, now_ms);
+        $if (a != LeaseError::Ok) { $ret a; }
+        $ret $cslf.step(EV_CHECKPOINT_START);
+    }
+
+    $mtd: checkpoint_commit(node: uint64, epoch: uint64, now_ms: uint64) -> LeaseError {
+        $var: LeaseError a <- $cslf.admit(node, epoch, now_ms);
+        $if (a != LeaseError::Ok) { $ret a; }
+        $var: LeaseError e <- $cslf.step(EV_CHECKPOINT_COMMIT);
+        $if (e == LeaseError::Ok) { $cslf.checkpoint_seq <- $cslf.checkpoint_seq + 1; }
+        $ret e;
+    }
+
+    $mtd: handoff_propose(node: uint64, epoch: uint64, target: uint64, now_ms: uint64) -> LeaseError {
+        $var: LeaseError a <- $cslf.admit(node, epoch, now_ms);
+        $if (a != LeaseError::Ok) { $ret a; }
+        $if (target == 0 || target == node) { $ret LeaseError::InvalidArgument; }
+        $var: LeaseError e <- $cslf.step(EV_HANDOFF_PROPOSE);
+        $if (e == LeaseError::Ok) { $cslf.target <- target; }
+        $ret e;
+    }
+
+    $mtd: handoff_ready(target: uint64) -> LeaseError {
+        $if (target != $cslf.target) { $ret LeaseError::NotHolder; }
+        $ret $cslf.step(EV_HANDOFF_READY);
+    }
+
+    $mtd: handoff_commit(now_ms: uint64) -> LeaseError {
+        $if ($cslf.checkpoint_seq == 0) { $ret LeaseError::NoCheckpoint; }
+        $var: LeaseError e <- $cslf.step(EV_HANDOFF_COMMIT);
+        $if (e == LeaseError::Ok) { $cslf.assign($cslf.target, now_ms); $cslf.target <- 0; }
+        $ret e;
+    }
+
+    # Returns the lease to election once its time to live has passed.
+    $mtd: expire(now_ms: uint64) -> LeaseError {
+        $if (now_ms < $cslf.expires_ms) { $ret LeaseError::LeaseStillLive; }
+        $var: LeaseError e <- $cslf.step(EV_EXPIRED);
+        $if (e == LeaseError::Ok) { $cslf.holder <- 0; $cslf.candidate <- 0; $cslf.voters <- []; }
+        $ret e;
+    }
+
+    $mtd: finish(node: uint64, epoch: uint64, now_ms: uint64, succeeded: bool) -> LeaseError {
+        $var: LeaseError a <- $cslf.admit(node, epoch, now_ms);
+        $if (a != LeaseError::Ok) { $ret a; }
+        $if (succeeded) { $ret $cslf.step(EV_RESULT); }
+        $ret $cslf.step(EV_ERROR);
+    }
+
+    $mtd: cancel() -> LeaseError {
+        $if ($cslf.state == LeaseState::Succeeded || $cslf.state == LeaseState::Failed || $cslf.state == LeaseState::Cancelled) {
+            $ret LeaseError::InvalidTransition;
+        }
+        $cslf.state <- LeaseState::Cancelled;
+        $cslf.holder <- 0;
+        $cslf.epoch <- $cslf.epoch + 1;
+        $ret LeaseError::Ok;
+    }
+}
+
+$export: $all;

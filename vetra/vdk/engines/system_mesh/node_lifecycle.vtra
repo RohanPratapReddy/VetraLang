@@ -1,0 +1,97 @@
+$lang: 6;
+# ============================================================================
+# engines/system_mesh/node_lifecycle
+# ============================================================================
+# SwarmNodeLifecycleFSM (design document Section 6). The transition table is sd_node_next of stdlib/loom/sysdgn; this
+# record adds the guards of admission and eviction, the security breach edge, the entry and exit actions and the
+# timers. The isolation and handoff named by the invariants are effects of the caller;
+# this record only reports the phase. The catch all edge of the document is not taken: an event without an edge is
+# refused and leaves the phase unchanged.
+$import: ./types;
+$import: ../../vre/vlib/stdlib/loom/sysdgn/fsm::{ sd_node_next };
+
+$const: uint32 MESH_EVICT_MISSES <- 5;
+$const: uint64 MESH_MAX_CLOCK_SKEW_MS <- 50;
+$const: uint64 MESH_ENROLL_TIMEOUT_MS <- 30000;
+$const: uint64 MESH_SUSPECT_GRACE_MS <- 10000;
+$const: uint64 MESH_DRAIN_GRACE_MS <- 60000;
+
+$struct: SwarmNodeLifecycleFSM {
+    NodePhase phase;
+    uint32    node_id;
+    uint8     role_id;
+    bool      has_overlay_address;
+    bool      attested;
+    uint64    clock_skew_ms;
+    uint64    lease_epoch;
+    uint32    missed_heartbeats;
+    uint64    entered_ms;
+}
+
+$impl: SwarmNodeLifecycleFSM {
+    $fn: new(node_id: uint32, role_id: uint8) -> SwarmNodeLifecycleFSM {
+        $ret SwarmNodeLifecycleFSM { phase: NodePhase::Booting, node_id: node_id, role_id: role_id, has_overlay_address: false,
+                                     attested: false, clock_skew_ms: 0, lease_epoch: 0, missed_heartbeats: 0, entered_ms: 0 };
+    }
+
+    $mtd: enter(next: NodePhase, now_ms: uint64) -> MeshError {
+        $if ($cslf.phase == NodePhase::Draining) { $cslf.lease_epoch <- $cslf.lease_epoch + 1; }
+        $cslf.phase <- next;
+        $cslf.entered_ms <- now_ms;
+        $if (next == NodePhase::Active) { $cslf.missed_heartbeats <- 0; }
+        $if (next == NodePhase::Quarantined) { $cslf.lease_epoch <- $cslf.lease_epoch + 1; $cslf.attested <- false; }
+        $if (next == NodePhase::Booting) { $cslf.attested <- false; $cslf.has_overlay_address <- false; $cslf.missed_heartbeats <- 0; }
+        $ret MeshError::Ok;
+    }
+
+    # Number of the event in sd_node_next; 0 for the events that table does not carry.
+    $fn: table_event(ev: NodeEvent) -> uint64 {
+        $if (ev == NodeEvent::DaemonsReady) { $ret 1; }
+        $if (ev == NodeEvent::SpiffeAttested) { $ret 2; }
+        $if (ev == NodeEvent::QuorumAdmitted) { $ret 3; }
+        $if (ev == NodeEvent::SwimPingMiss) { $ret 4; }
+        $if (ev == NodeEvent::SwimPingAck) { $ret 5; }
+        $if (ev == NodeEvent::OperatorDrain) { $ret 6; }
+        $if (ev == NodeEvent::DrainComplete) { $ret 7; }
+        $if (ev == NodeEvent::WitnessEvict) { $ret 8; }
+        $if (ev == NodeEvent::HardReset) { $ret 9; }
+        $ret 0;
+    }
+
+    $mtd: fire(ev: NodeEvent, now_ms: uint64) -> MeshError {
+        $var: NodePhase p <- $cslf.phase;
+        $if (ev == NodeEvent::SecurityBreach) { $ret $cslf.enter(NodePhase::Quarantined, now_ms); }
+        # further missed pings while already suspected only count
+        $if (p == NodePhase::Suspect && ev == NodeEvent::SwimPingMiss) { $cslf.missed_heartbeats <- $cslf.missed_heartbeats + 1; $ret MeshError::Ok; }
+        $var: int64 next <- sd_node_next(p as uint64, SwarmNodeLifecycleFSM::table_event(ev));
+        $if (next < 0) { $ret MeshError::InvalidEvent; }
+        $if (ev == NodeEvent::QuorumAdmitted) {
+            $if ($cslf.role_id == 0 || !$cslf.has_overlay_address || !$cslf.attested || $cslf.clock_skew_ms >= MESH_MAX_CLOCK_SKEW_MS) {
+                $ret MeshError::GuardRefused;
+            }
+        }
+        $if (ev == NodeEvent::WitnessEvict && $cslf.missed_heartbeats < MESH_EVICT_MISSES) { $ret MeshError::GuardRefused; }
+        $if (ev == NodeEvent::SpiffeAttested) { $cslf.attested <- true; }
+        $if (ev == NodeEvent::SwimPingMiss) { $cslf.missed_heartbeats <- 1; }
+        $if (next == 0) { $ret $cslf.enter(NodePhase::Booting, now_ms); }
+        $if (next == 1) { $ret $cslf.enter(NodePhase::Enrolling, now_ms); }
+        $if (next == 2) { $ret $cslf.enter(NodePhase::Pending, now_ms); }
+        $if (next == 3) { $ret $cslf.enter(NodePhase::Active, now_ms); }
+        $if (next == 4) { $ret $cslf.enter(NodePhase::Suspect, now_ms); }
+        $if (next == 5) { $ret $cslf.enter(NodePhase::Draining, now_ms); }
+        $if (next == 6) { $ret $cslf.enter(NodePhase::Deregistered, now_ms); }
+        $ret $cslf.enter(NodePhase::Evicted, now_ms);
+    }
+
+    # True when the current phase has outlived its timer.
+    $mtd: deadline_passed(now_ms: uint64) -> bool {
+        $if (now_ms < $cslf.entered_ms) { $ret false; }
+        $var: uint64 age <- now_ms - $cslf.entered_ms;
+        $if ($cslf.phase == NodePhase::Enrolling) { $ret age >= MESH_ENROLL_TIMEOUT_MS; }
+        $if ($cslf.phase == NodePhase::Suspect) { $ret age >= MESH_SUSPECT_GRACE_MS; }
+        $if ($cslf.phase == NodePhase::Draining) { $ret age >= MESH_DRAIN_GRACE_MS; }
+        $ret false;
+    }
+}
+
+$export: $all;
