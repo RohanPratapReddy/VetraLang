@@ -1,8 +1,7 @@
 # mem/barrier.vtra : fences, cache controls and DMA descriptors (std-mem-library sections 5 and 6).
-# The system interface has no fence, cache or lock instructions yet (compiler_requests.table): the functions below keep the documented
-# names and are exact for what the target guarantees without them. On x86-64 (total store order) the acquire and release fences are
-# compiler barriers only, which the bootstrap compiler needs no code for (it never reorders memory operations); cache line flush,
-# write-back and prefetch change no observable value, so they are hints that do nothing here; memory_fence_full would be an mfence and is
+# The fences issue the full processor fence, which is correct for the weaker acquire and release requests. A prefetch is carried out as a relaxed read of the
+# addressed byte, which brings its line into the cache (the address must be readable). Flushing or writing back a line needs an instruction the compiler
+# does not offer: those functions fail closed and report that nothing was flushed.
 # compiler_fence and spin_loop_hint are defined once, in sync/orders (std-sync-library section 2.1), and imported here.
 $import: ../errors;
 $import: ../composition/support;
@@ -10,10 +9,12 @@ $import: ../../../sync/primitives/base/orders;
 
 
 $fn:"memory_fence_acquire"() {
+    __atomic_fence__();
     $ret;
 }
 
 $fn:"memory_fence_release"() {
+    __atomic_fence__();
     $ret;
 }
 
@@ -22,24 +23,24 @@ $fn:"memory_fence_full"() {
     $ret;
 }
 
-$fn:"cache_line_flush"(&uint8 address) {
-    $ret;
+# false: the line was not flushed
+$fn:"cache_line_flush"(&uint8 address) -> bool {
+    $ret false;
 }
 
-$fn:"cache_line_writeback"(&uint8 address) {
-    $ret;
+# false: the line was not written back
+$fn:"cache_line_writeback"(&uint8 address) -> bool {
+    $ret false;
 }
 
-# cache_line_flush_range(address, len): the lines a range touches are ceil((address % line + len) / line); returns that count
+# cache_line_flush_range(address, len) -> the number of lines flushed: always 0, no flush instruction is available
 $fn:"cache_line_flush_range"(&uint8 address, uint64 len) -> uint64 {
-    $var: uint64 line <- cache_line_size();
-    $if (len == 0) {
-        $ret 0;
-    }
-    $ret ((address as uint64) % line + len + line - 1) // line;
+    $ret 0;
 }
 
+# the locality is advisory: the read places the line in every cache level
 $fn:"cache_line_prefetch"(&uint8 address, Locality locality) {
+    $var: uint64 touched <- atom_load[uint8](address as ptr as uint64);
     $ret;
 }
 

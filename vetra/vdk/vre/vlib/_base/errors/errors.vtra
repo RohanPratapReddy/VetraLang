@@ -1645,21 +1645,13 @@ $struct: ExitCode {
     }
 }
 
-$var: uint32 _PANIC_COUNT <- 0;
-$var: bool   _PANICKING_FLAG <- false;
-$var: uint32 _AT_EXIT_COUNT <- 0;
-
-$fn: set_panic_hook(uint64 hook_id) -> void {
-    $var: uint64 _h <- hook_id;
-}
-$fn: take_panic_hook() -> uint64 { $ret 0; }
+# The panic state and hook, abort, exit_process, quick_exit_process, at_exit and at_quick_exit live in runtime/handling.vtra (one implementation).
+# A panic ends the process: there is no unwinder, so catch_unwind only ever returns the value of work that came back.
 $fn: catch_unwind[T]($fn() -> T work) -> Result[T, PanicPayload] {
     $ret Result[T, PanicPayload]::Ok(work());
 }
 $fn: _err_exit_group(int32 status) -> void { $sys_call(231, status & 255); }
 $fn: _err_panic_line(str text) -> void {
-    _PANIC_COUNT += 1;
-    _PANICKING_FLAG <- true;
     $var: str head <- "panic: " + text + "\n";
     $sys_call(1, 2, head.ptr, head.len);
     _err_exit_group(101);
@@ -1667,18 +1659,6 @@ $fn: _err_panic_line(str text) -> void {
 $fn: panic_with(AnyError err) -> void { _err_panic_line(err.type_name + ": " + err.msg_text); }
 # a payload cannot be carried across frames without a runtime unwinder: the process ends as an unhandled panic
 $fn: resume_unwind(PanicPayload payload) -> void { _err_panic_line("resumed unwind without a handler"); }
-$fn: panicking() -> bool { $ret _PANICKING_FLAG; }
-$fn: panic_count() -> uint32 { $ret _PANIC_COUNT; }
-$fn: abort() -> void {
-    $sys_call(62, $sys_call(39), 6);
-    _err_exit_group(134);
-}
-$fn: exit_process(int32 status) -> void { _err_exit_group(status); }
-$fn: quick_exit_process(int32 status) -> void { _err_exit_group(status); }
-# handlers named by an identifier cannot be run at exit without a runtime table of functions: registration is refused (see sys::hooks and sys::runtime)
-$fn: at_exit(uint64 handler_id) -> Result[void, ErrorsLibError] {
-    $ret Result[void, ErrorsLibError]::Err(ErrorsLibError::ERR_ERRORS_SIGNAL_UNSUPPORTED);
-}
 
 # Hardware traps & OS signal-to-error bridge (§7)
 $struct: SignalMaskGuard {
@@ -1686,8 +1666,10 @@ $struct: SignalMaskGuard {
     $field: bool active;
 }
 
-$fn: run_in_trap_guard[T]($fn() -> T body) -> Result[T, HardwareFault] {
-    $ret Result[T, HardwareFault]::Ok(body());
+# Recovering from a synchronous trap needs a handler that unwinds the faulting stack, which neither the compiler nor the runtime offers.
+# The guard fails closed: the body is not run at all, so no caller believes it ran protected.
+$fn: run_in_trap_guard[T]($fn() -> T body) -> Result[T, ErrorsLibError] {
+    $ret Result[T, ErrorsLibError]::Err(ErrorsLibError::ERR_ERRORS_SIGNAL_UNSUPPORTED);
 }
 
 $fn: _err_alt_stack_failure() -> Result[void, SystemError] {
