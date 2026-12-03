@@ -10,7 +10,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
 | system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
-| vulnerability | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns |
+| services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
 
 ## Queued, in order
 Installation key limits and sealing are passed over while they wait on the owner and on the running system libraries pass.
@@ -19,15 +19,15 @@ Installation key limits and sealing are passed over while they wait on the owner
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` | K list |
 | 2 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
-| 3 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 4 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 5 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 6 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 7 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 8 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 9 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 10 | `mvc`: run the ARM64 and RISC-V output, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
-| 11 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 3 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 4 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 5 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 6 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 7 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 8 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 9 | `mvc`: run the ARM64 and RISC-V output, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
+| 10 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 11 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -61,6 +61,9 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - `_base/algorithm` and `_base/container`: 121 of 199 files pass `--lib --check`; 78 fail.
 - `stdlib/numerics` generators multiply with plain `*` and trap in the dev profile (service libraries).
 - 11 `docs/std/math` documents still largely unbuilt; 187 `calculus/grad` uses of `MATH_HUGE_F64` (grad is not regenerated); unresolved catalog externals (`gs_a_1`); math self test case 10; `structures.vcf` compile status stale.
+
+### `mvc`
+- VF-27 (medium): function prologues do not probe large frames while thread stacks have one guard page.
 
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Scale on 2026-12-03: engines 342 files, 43,987 lines; lookups 531 files, 560,596 lines. In engines 175 files use lists, 230 strings, 98 `Result` or `Option`, 161 `$impl`: none of these exist in `mvc`, so they are rewritten with its types, structures, arrays and library.
@@ -101,6 +104,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Unwritten: proc sandbox section 4; the `docs/non-std/sys` observability and security, distributed storage, streaming and cluster libraries; unmatched names; partial rows. `sys/ipc` and `sys/process_sandbox` have no runtime test; ticket logic unreviewed. The hybrid ML-KEM exchange has a round trip test only (its parts match openssl); FROST has no RFC 9591 vector run.
 
 ### X: translation (`translational-lowering.md`)
+- VF-28 (low): two translation scripts use a predictable scratch folder name.
 - Not started: Go, JavaScript, TypeScript, Python, Ruby (the last four also need a runtime model; `ruby` and `tsc` absent on this host), VBF back to source.
 - C++, Java, Rust (textual MIR of rustc 1.98.1 only) are small subsets; C and LLVM IR still partial; source maps, rest of the C diagnostics, word form decoder.
 - Compiler: pool blob writer fault, foreign records, external imports, word form writer, recovery records for binary inputs.
@@ -124,7 +128,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Error registry cannot be assembled: `E_BUDGET_EXCEEDED` and `E_SHRINK_BLOCKED` have two numbers each; three codes have two names; scan peaks near 3.7 GB; generated tables differ from conventions 8.16.
 - Pass of 2026-12-03 (VF-18 fixed, `$drop` repairs): first compile and commit `vre/distribution/artifacts.vtra` with the changed `archive.vtra`, `vpi.vtra` and its test (never compiled); rerun the 17 tests on the newer compiler; update `runtime-environment.md`; mark VF-18 fixed in `vulnerability-fixes.md`.
 
-### L: service libraries (resume list at the top of `services.vcf`)
+### L: service libraries (running; resume list at the top of `services.vcf`)
 - Pass of 2026-12-03 (c742824bc, a82fb72be): VF-15 fixed, XML path, property list reader, console and benchmark pieces. Left uncommitted and unverified in the working tree: `net/transport/loopback`, `db/core/value`, `loom/{compilers/config,observability,build_deploy}/common`, `net/message_queue/queue`, `net/directory_services/binding_schema`, `backend/workers/queue/store`, `file/sqlite_hdf_five_binary/sqlite/common` (the first two still fail to compile). Re-run the tests, recheck the `file` and `devtools` facades.
 - At the last whole check, taken before most fixes, 413 `stdlib` files were refused (898 accepted); not re-run.
 - Unbuilt: Brotli encoder, piecewise decoding, large window; parts of address translation and edge ingress; property list codec, columnar array format, XML tree query and transform, binary document encoders, offset table builder, benchmark runner, console grouping, classified system message, logging configuration; `network_authentication_ticket`; missing and partial rows.
@@ -153,7 +157,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Debug, execute and checkpoint commands wait on the virtual machine (held item A); signing, decryption and key commands wait on sealing. Each refuses until its backend is real.
 - Dispatcher built (6fa10a9ea): 329 runner checks reported. Open: installation not relocatable; `seal-and-cli.md` outdated statement; policy floor file, manifest profiles, workspaces; no build sandbox.
 
-### P: vulnerability prevention (running; third pass ended 2026-12-03; `vulnerability-fixes.md`, findings VF-01 to VF-29)
+### P: vulnerability prevention (third pass ended 2026-12-03; `vulnerability-fixes.md`, findings VF-01 to VF-29)
 - Third pass: VF-07, VF-11 (compiler too), VF-21, VF-23 recorded fixed; new VF-24 (naming attributes unsigned, owner), VF-25 and VF-26 (directory replies, fixed in this pass), VF-27 (large frames are not probed against one guard page; compiler and `mvc`), VF-28 (translation scratch folders; translation), VF-29 (open parts of the shared reference rule; compiler, system libraries). Compiler item also: binding the payload of `Ok` on a `Result[void, E]` fails with a malformed module diagnostic. Tests left uncommitted: `tests/vulnerability/{engines/key_ownership,vndi/directory_replies,virt/wasm_parameter_limit}.vtra`. The two refused test runs were not run.
 - Open now: VF-12, VF-20, VF-24, VF-27, VF-28, VF-29 and the open parts of VF-02 to VF-04, VF-10, VF-13, VF-17 to VF-19, VF-21 (page wording).
 - Not checked yet: virtual machine, executor, interpreter, debugger, most libraries, other network clients, kernels beyond `__boot__`, sealing beyond the key tool, curve tools, the rest of the command matrix, cgroup, enclave, sandbox, hypervisor and container configuration code, seed, translation front ends beyond LLVM IR, most engines, lookups, ARM64 and RISC-V instruction selection in full; no fuzzing campaign.
