@@ -1,0 +1,47 @@
+$lang: 6;
+# simple.vtra : FNV-1a hashers (32 and 64 bit) of the hash module (doc section 3.4, `$std::hash::simple`).
+# No allocation. The data is a slice of bytes; a string literal converts to it.
+#
+#   hash_simple_fnv32(&[uint8] data) -> uint64              offset 0x811C9DC5, prime 0x01000193; the result is below 2^32
+#   hash_simple_fnv32_update(uint64 state, &[uint8] data) -> uint64    continues a hash: update(fnv32(a), b) is fnv32(a ++ b)
+#   hash_simple_fnv64(&[uint8] data) -> uint64              offset 0xCBF29CE484222325, prime 0x100000001B3
+#   hash_simple_fnv64_update(uint64 state, &[uint8] data) -> uint64
+#   hash_simple_fnv32_init() -> uint64                      the offset basis (empty state)
+#   hash_simple_fnv64_init() -> uint64
+
+$const: uint64 HASH_FNV32_OFFSET_BASIS <- 0x811C9DC5;
+$const: uint64 HASH_FNV32_PRIME_VALUE <- 0x01000193;
+$const: uint64 HASH_FNV64_OFFSET_BASIS <- 0xCBF29CE484222325;
+$const: uint64 HASH_FNV64_PRIME_VALUE <- 0x100000001B3;
+
+$fn:"hash_simple_fnv32_init"() -> uint64 {
+    $ret HASH_FNV32_OFFSET_BASIS;
+}
+
+$fn:"hash_simple_fnv64_init"() -> uint64 {
+    $ret HASH_FNV64_OFFSET_BASIS;
+}
+
+$fn:"hash_simple_fnv32_update"(uint64 state, &[uint8] data) -> uint64 {
+    $var: uint64 h <- state & 0xFFFFFFFF;
+    $for (b in data) {
+        h <- ((h ^ (b as uint64)) * HASH_FNV32_PRIME_VALUE) & 0xFFFFFFFF;
+    }
+    $ret h;
+}
+
+$fn:"hash_simple_fnv32"(&[uint8] data) -> uint64 {
+    $ret hash_simple_fnv32_update(HASH_FNV32_OFFSET_BASIS, data);
+}
+
+$fn:"hash_simple_fnv64_update"(uint64 state, &[uint8] data) -> uint64 {
+    $var: uint64 h <- state;
+    $for (b in data) {
+        h <- (h ^ (b as uint64)) * HASH_FNV64_PRIME_VALUE;
+    }
+    $ret h;
+}
+
+$fn:"hash_simple_fnv64"(&[uint8] data) -> uint64 {
+    $ret hash_simple_fnv64_update(HASH_FNV64_OFFSET_BASIS, data);
+}
