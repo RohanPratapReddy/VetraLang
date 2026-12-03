@@ -16,7 +16,7 @@ Existing codes are reused wherever their meaning fits: `ERR_TRANSLATE_FRONTEND_*
 
 ## 2. Proposed codes
 
-Names carry the prefix `ERR_PYL_`. The range `E1-2200..E1-2279` was derived from `lang_id` 12 and checked on 2026-12-03 against the engine document and the sibling sets (their ranges lie at `E1-1040..E1-1079` and `E1-1600..E1-1699`). Codes `E1-2224` to `E1-2279` stay free.
+Names carry the prefix `ERR_PYL_`. The range `E1-2200..E1-2279` was derived from `lang_id` 12 and checked on 2026-12-03 against the engine document and the sibling sets (their ranges lie at `E1-1040..E1-1079`, `E1-1600..E1-1699`, `E1-1700..E1-1759` and `E1-1800..E1-1859`). Codes `E1-2224` to `E1-2279` stay free.
 
 | Code | Name | Area | Condition | Message | Error word |
 | :--- | :--- | :--- | :--- | :--- | :--- |
