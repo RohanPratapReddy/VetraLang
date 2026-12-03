@@ -21,3 +21,4 @@ fa1d209b 2026-12-03 compl_stable = fixpoint: $sys_call, len/ptr, large frames; l
 3b3b65c8 2026-12-03 compl_stable = fixpoint: sync tags (generated at wait scope task, containers refused); lang 242/242 ssa python green (tree 90/0 dcvbf 177/0 bypass 110/0 sync 99/0) fuzz 500/0
 50611197 2026-12-03 compl_stable = fixpoint: syscall signatures, derive diagnostics, --with and numeric seed words; lang 243/243 ssa python green fuzz 500/0
 dbf0e29c 2026-12-03 compl_stable = fixpoint: certificate trust fails closed, module level $static/$buf, library causes, float members; lang 246/246 ssa python green (vc 62/0 dual 59/0) fuzz 500/0
+62c4b12a 2026-12-03 compl_stable = fixpoint: saturating_cast, truncating remainder, uint64 conversion trap, --compiler-library, faster large imports; lang 248/248 ssa python green (library 3/0) fuzz 500/0
