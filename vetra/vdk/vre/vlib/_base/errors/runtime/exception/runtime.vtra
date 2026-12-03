@@ -25,17 +25,17 @@ $struct:ExceptionObject {
     str message;
     SourceLocation loc;
     int32 code;
-    &ExceptionObject cause;
+    ptr cause;
     Arr[str:4] notes;
     uint64 note_count;
-    Arr[&ExceptionObject:4] suppressed;
+    Arr[ptr:4] suppressed;
     uint64 suppressed_count;
     uint64 refs;
     uint64 payload;
     str text1;
     str text2;
-    &ExceptionObject inner;
-    Arr[&ExceptionObject:16] members;
+    ptr inner;
+    Arr[ptr:16] members;
     uint64 member_count;
 }
 
@@ -65,7 +65,8 @@ $fn:"Exception_location"(&ExceptionObject e) -> SourceLocation {
     $ret e.loc;
 }
 
-$fn:"Exception_cause"(&ExceptionObject e) -> &ExceptionObject {
+# the cause, 0 when there is none: an address of an ExceptionObject (read it with `p as &ExceptionObject`), as are inner, suppressed and members
+$fn:"Exception_cause"(&ExceptionObject e) -> ptr {
     $ret e.cause;
 }
 
@@ -75,7 +76,7 @@ $fn:"Exception_code"(&ExceptionObject e) -> int32 {
 
 # Exception_with_cause(e, cause): `raise ... from cause`
 $fn:"Exception_with_cause"(&ExceptionObject e, &ExceptionObject cause) {
-    e.cause <- cause;
+    e.cause <- cause as ptr;
     $ret;
 }
 
@@ -93,7 +94,7 @@ $fn:"Exception_add_suppressed"(&ExceptionObject e, &ExceptionObject s) -> int64 
     $if (e.suppressed_count >= EXC_SUPPRESSED_MAX) {
         $ret EXC_E_BAD_EXCEPTION;
     }
-    e.suppressed[e.suppressed_count] <- s;
+    e.suppressed[e.suppressed_count] <- s as ptr;
     e.suppressed_count += 1;
     $ret EXC_OK;
 }
@@ -105,7 +106,7 @@ $fn:"Exception_is_a"(&ExceptionObject e, uint64 ancestor) -> bool {
 
 # ---- ExceptionPtr: a counted handle on an exception object ----------------------------------------------------------------------------------
 
-$struct:ExceptionPtr { &ExceptionObject obj; }
+$struct:ExceptionPtr { ptr obj; }
 
 $fn:"ExceptionPtr_null"() -> ExceptionPtr {
     $var: ExceptionPtr p;
@@ -120,31 +121,37 @@ $fn:"ExceptionPtr_is_null"(ExceptionPtr p) -> bool {
 # ExceptionPtr_clone(p): a second handle, the reference count grows (no copy of the exception)
 $fn:"ExceptionPtr_clone"(ExceptionPtr p) -> ExceptionPtr {
     $if (p.obj != 0) {
-        p.obj.refs += 1;
+        $var: &ExceptionObject o <- p.obj as &ExceptionObject;
+        o.refs += 1;
     }
     $ret p;
 }
 
 # ExceptionPtr_release(p) -> the remaining count: the object is dead (storage reusable) when it reaches 0
 $fn:"ExceptionPtr_release"(ExceptionPtr p) -> uint64 {
-    $if (p.obj == 0 || p.obj.refs == 0) {
+    $if (p.obj == 0) {
         $ret 0;
     }
-    p.obj.refs -= 1;
-    $ret p.obj.refs;
+    $var: &ExceptionObject o <- p.obj as &ExceptionObject;
+    $if (o.refs == 0) {
+        $ret 0;
+    }
+    o.refs -= 1;
+    $ret o.refs;
 }
 
 $fn:"ExceptionPtr_type_kind"(ExceptionPtr p) -> uint64 {
     $if (p.obj == 0) {
         $ret 0xFFFFFFFFFFFFFFFF;
     }
-    $ret p.obj.kind;
+    $var: &ExceptionObject o <- p.obj as &ExceptionObject;
+    $ret o.kind;
 }
 
 # make_exception_ptr(e): wraps caller storage that already holds an exception
 $fn:"make_exception_ptr"(&ExceptionObject e) -> ExceptionPtr {
     $var: ExceptionPtr p;
-    p.obj <- e;
+    p.obj <- e as ptr;
     $ret p;
 }
 
@@ -232,8 +239,9 @@ $fn:"throw_with_nested"(&ExceptionObject outer, &ExceptionObject storage, &Excep
     storage.kind <- ExcKind::NestedException as uint64;
     storage.inner <- exc_current.obj;
     storage.cause <- exc_current.obj;
-    exc_current.obj.refs += 1;
-    out.obj <- storage;
+    $var: &ExceptionObject current <- exc_current.obj as &ExceptionObject;
+    current.refs += 1;
+    out.obj <- storage as ptr;
     exc_uncaught += 1;
     $ret EXC_OK;
 }
@@ -264,7 +272,7 @@ $fn:"ExceptionGroup_add"(&ExceptionObject g, &ExceptionObject member) -> int64 {
     $if (g.member_count >= EXC_GROUP_MAX) {
         $ret EXC_E_BAD_EXCEPTION;
     }
-    g.members[g.member_count] <- member;
+    g.members[g.member_count] <- member as ptr;
     g.member_count += 1;
     $ret EXC_OK;
 }
@@ -275,18 +283,15 @@ $fn:"ExceptionGroup_add"(&ExceptionObject g, &ExceptionObject member) -> int64 {
 $fn:"ExceptionGroup_split"(&ExceptionObject g, $fn(&ExceptionObject) -> bool pred, &ExceptionObject matching, &ExceptionObject rest, &[ExceptionObject] pool) -> uint64 {
     $var: uint64 i <- 0;
     $var: uint64 used <- 0;
-    $var: &ExceptionObject m <- 0;
-    $var: &ExceptionObject a <- 0;
-    $var: &ExceptionObject b <- 0;
     ExceptionGroup_new(matching, g.message);
     ExceptionGroup_new(rest, g.message);
     $while (i < g.member_count) {
-        m <- g.members[i];
+        $var: &ExceptionObject m <- g.members[i] as &ExceptionObject;
         $if (ExceptionGroup_is_group(m) && m.member_count > 0 && used + 2 <= pool.len) {
-            a <- &pool[used];
-            b <- &pool[used + 1];
+            $var: &ExceptionObject a <- &pool[used];
+            $var: &ExceptionObject b <- &pool[used + 1];
             used += 2;
-            used += ExceptionGroup_split(m, pred, a, b, $slice(pool.ptr + used, pool.len - used));
+            used += ExceptionGroup_split(m, pred, a, b, pool[used:pool.len]);
             $if (a.member_count > 0) {
                 ExceptionGroup_add(matching, a);
             }
@@ -305,20 +310,19 @@ $fn:"ExceptionGroup_split"(&ExceptionObject g, $fn(&ExceptionObject) -> bool pre
     $ret used;
 }
 
-# ExceptionGroup_leaf_exceptions(g, out) -> the number of leaves written (flattened, depth first, at most out.len)
-$fn:"ExceptionGroup_leaf_exceptions"(&ExceptionObject g, &[&ExceptionObject] out) -> uint64 {
+# ExceptionGroup_leaf_exceptions(g, out) -> the number of leaves written (flattened, depth first, at most out.len), each as an address
+$fn:"ExceptionGroup_leaf_exceptions"(&ExceptionObject g, &[ptr] out) -> uint64 {
     $var: uint64 n <- 0;
     $var: uint64 i <- 0;
-    $var: &ExceptionObject m <- 0;
     $var: uint64 inner <- 0;
     $while (i < g.member_count) {
-        m <- g.members[i];
+        $var: &ExceptionObject m <- g.members[i] as &ExceptionObject;
         $if (ExceptionGroup_is_group(m) && m.member_count > 0) {
-            inner <- ExceptionGroup_leaf_exceptions(m, $slice(out.ptr + n, out.len - n));
+            inner <- ExceptionGroup_leaf_exceptions(m, out[n:out.len]);
             n += inner;
         } $else {
             $if (n < out.len) {
-                out[n] <- m;
+                out[n] <- g.members[i];
                 n += 1;
             }
         }

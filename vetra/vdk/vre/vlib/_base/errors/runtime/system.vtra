@@ -154,12 +154,12 @@ $fn:"ErrorCode_default_error_condition"(&ErrorCode c) -> ErrorCondition {
 # ErrorCode_equals_condition(c, k): category equivalence: the same category and value, or a generic or system code whose default condition equals k
 $fn:"ErrorCode_equals_condition"(&ErrorCode c, &ErrorCondition k) -> bool {
     $var: ErrorCondition d <- ErrorCode_default_error_condition(c);
-    $ret d.cat == k.cat && d.val == k.val;
+    $ret (d.cat as ptr) == (k.cat as ptr) && d.val == k.val;
 }
 
 # ErrorCode_equals(a, b): the value and the category address are equal
 $fn:"ErrorCode_equals"(&ErrorCode a, &ErrorCode b) -> bool {
-    $ret a.val == b.val && a.cat == b.cat;
+    $ret a.val == b.val && (a.cat as ptr) == (b.cat as ptr);
 }
 
 # from_errno(raw) -> a system category code for a Linux errno; a value that is not an Errc keeps its native number and maps to IoError

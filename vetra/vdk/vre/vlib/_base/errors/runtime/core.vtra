@@ -62,6 +62,8 @@ $fn:"Backtrace_capture"() -> Backtrace {
 }
 
 # ---- ErrorValue and ErrorChain -------------------------------------------------------------------------------------------------------------
+# The cause and every "the node, or none" answer is a ptr: 0 means none, anything else is the address of an ErrorValue owned by the caller
+# (read it with `p as &ErrorValue`). A node must stay where it is while another node, chain or group holds its address.
 
 $struct:ErrorValue {
     int32 code;
@@ -71,7 +73,7 @@ $struct:ErrorValue {
     uint64 category;
     bool transient;
     SourceLocation loc;
-    &ErrorValue source;
+    ptr source;
     uint64 depth;
 }
 
@@ -92,14 +94,11 @@ $fn:"ErrorValue_new"(&ErrorValue e, int32 code, str message) {
 }
 
 $fn:"ErrorValue_with_source"(&ErrorValue e, &ErrorValue cause) -> int64 {
-    $if (cause != 0 && cause.depth + 1 > ERRS_CHAIN_LIMIT) {
+    $if (cause.depth + 1 > ERRS_CHAIN_LIMIT) {
         $ret ERRS_E_CHAIN_TOO_DEEP;
     }
-    e.source <- cause;
-    e.depth <- 1;
-    $if (cause != 0) {
-        e.depth <- cause.depth + 1;
-    }
+    e.source <- cause as ptr;
+    e.depth <- cause.depth + 1;
     $ret ERRS_OK;
 }
 
@@ -111,7 +110,7 @@ $fn:"ErrorValue_message"(&ErrorValue e) -> str {
     $ret e.message;
 }
 
-$fn:"ErrorValue_source"(&ErrorValue e) -> &ErrorValue {
+$fn:"ErrorValue_source"(&ErrorValue e) -> ptr {
     $ret e.source;
 }
 
@@ -132,87 +131,91 @@ $fn:"ErrorValue_context"(&ErrorValue wrapper, &ErrorValue inner, str ctx_msg, So
     wrapper.category <- inner.category;
     wrapper.transient <- inner.transient;
     wrapper.loc <- loc;
-    wrapper.source <- inner;
+    wrapper.source <- inner as ptr;
     wrapper.depth <- inner.depth + 1;
     $ret ERRS_OK;
 }
 
-$struct:ErrorChain { &ErrorValue cursor; }
+$struct:ErrorChain { ptr cursor; }
 
 $fn:"ErrorChain_new"(&ErrorChain c, &ErrorValue start) {
-    c.cursor <- start;
+    c.cursor <- start as ptr;
     $ret;
 }
 
 # ErrorChain_next(c) -> the current error and moves to its cause, 0 at the end of the chain
-$fn:"ErrorChain_next"(&ErrorChain c) -> &ErrorValue {
-    $var: &ErrorValue cur <- c.cursor;
-    $if (cur == 0) {
-        $ret 0;
+$fn:"ErrorChain_next"(&ErrorChain c) -> ptr {
+    $var: ptr here <- c.cursor;
+    $if (here == 0) {
+        $ret here;
     }
+    $var: &ErrorValue cur <- here as &ErrorValue;
     c.cursor <- cur.source;
-    $ret cur;
+    $ret here;
 }
 
 # ErrorChain_collect_messages(c, out, cap) -> the number of messages written (at most cap)
 $fn:"ErrorChain_collect_messages"(&ErrorChain c, &[str] out) -> uint64 {
     $var: uint64 n <- 0;
-    $var: &ErrorValue e <- 0;
+    $var: ptr at <- c.cursor;
     $loop {
         $if (n >= out.len) {
             $break;
         }
-        e <- ErrorChain_next(c);
-        $if (e == 0) {
+        at <- ErrorChain_next(c);
+        $if (at == 0) {
             $break;
         }
+        $var: &ErrorValue e <- at as &ErrorValue;
         out[n] <- e.message;
         n += 1;
     }
     $ret n;
 }
 
-$fn:"ErrorValue_root_cause"(&ErrorValue e) -> &ErrorValue {
-    $var: &ErrorValue cur <- e;
-    $while (cur.source != 0) {
-        cur <- cur.source;
+$fn:"ErrorValue_root_cause"(&ErrorValue e) -> ptr {
+    $var: ptr at <- e as ptr;
+    $loop {
+        $var: &ErrorValue cur <- at as &ErrorValue;
+        $if (cur.source == 0) { $break; }
+        at <- cur.source;
     }
-    $ret cur;
+    $ret at;
 }
 
 $fn:"ErrorValue_chain_length"(&ErrorValue e) -> uint64 {
     $var: uint64 n <- 0;
-    $var: &ErrorValue cur <- e;
-    $while (cur != 0) {
+    $var: ptr at <- e as ptr;
+    $while (at != 0) {
+        $var: &ErrorValue cur <- at as &ErrorValue;
         n += 1;
-        cur <- cur.source;
+        at <- cur.source;
     }
     $ret n;
 }
 
-# AnyError_is(e, code): does the error or any cause carry this code; AnyError_downcast_code(e, code, out) finds the first node with that code
-$fn:"AnyError_is"(&ErrorValue e, int32 code) -> bool {
-    $var: &ErrorValue cur <- e;
-    $while (cur != 0) {
-        $if (cur.code == code) {
-            $ret true;
-        }
-        cur <- cur.source;
+# the first node of the chain with this code, 0 when none has it
+$fn:"errs_chain_find"(&ErrorValue e, int32 code) -> ptr {
+    $var: ptr at <- e as ptr;
+    $while (at != 0) {
+        $var: &ErrorValue cur <- at as &ErrorValue;
+        $if (cur.code == code) { $break; }
+        at <- cur.source;
     }
-    $ret false;
+    $ret at;
 }
 
-# AnyError_downcast_code(e, code, out) -> status: ERR_ERRORS_DOWNCAST_MISMATCH when no node of the chain has the code (e is untouched)
-$fn:"AnyError_downcast_code"(&ErrorValue e, int32 code, &&ErrorValue out) -> int64 {
-    $var: &ErrorValue cur <- e;
-    $while (cur != 0) {
-        $if (cur.code == code) {
-            *out <- cur;
-            $ret ERRS_OK;
-        }
-        cur <- cur.source;
-    }
-    $ret ERRS_E_DOWNCAST;
+# AnyError_is(e, code): does the error or any cause carry this code; AnyError_downcast_code(e, code, out) finds the first node with that code
+$fn:"AnyError_is"(&ErrorValue e, int32 code) -> bool {
+    $ret errs_chain_find(e, code) != 0;
+}
+
+# AnyError_downcast_code(e, code, out) -> status: ERR_ERRORS_DOWNCAST_MISMATCH when no node of the chain has the code (out is untouched)
+$fn:"AnyError_downcast_code"(&ErrorValue e, int32 code, &ptr out) -> int64 {
+    $var: ptr at <- errs_chain_find(e, code);
+    $if (at == 0) { $ret ERRS_E_DOWNCAST; }
+    *out <- at;
+    $ret ERRS_OK;
 }
 
 # ---- ErrorGroup: several independent errors (collect_all, split) -------------------------------------------------------------------------
@@ -220,7 +223,7 @@ $fn:"AnyError_downcast_code"(&ErrorValue e, int32 code, &&ErrorValue out) -> int
 $const: uint64 GROUP_CAPACITY <- 32;
 
 $struct:ErrorGroup {
-    Arr[&ErrorValue:32] errors;
+    Arr[ptr:32] errors;
     uint64 count;
 }
 
@@ -234,7 +237,7 @@ $fn:"ErrorGroup_push"(&ErrorGroup g, &ErrorValue e) -> int64 {
     $if (g.count >= GROUP_CAPACITY) {
         $ret ERRS_E_CHAIN_TOO_DEEP;
     }
-    g.errors[g.count] <- e;
+    g.errors[g.count] <- e as ptr;
     g.count += 1;
     $ret ERRS_OK;
 }
@@ -270,10 +273,11 @@ $fn:"ErrorGroup_split_by_code"(&ErrorGroup g, int32 code, &ErrorGroup matching, 
     ErrorGroup_new(matching);
     ErrorGroup_new(rest);
     $while (i < g.count) {
-        $if (g.errors[i].code == code) {
-            ErrorGroup_push(matching, g.errors[i]);
+        $var: &ErrorValue member <- g.errors[i] as &ErrorValue;
+        $if (member.code == code) {
+            ErrorGroup_push(matching, member);
         } $else {
-            ErrorGroup_push(rest, g.errors[i]);
+            ErrorGroup_push(rest, member);
         }
         i += 1;
     }
