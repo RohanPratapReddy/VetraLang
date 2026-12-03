@@ -201,7 +201,7 @@ $impl: PromptPrefixCache {
         $var: uint64 i <- 0;
         $while (i < tokens.len() && i < $cslf.nodes.len()) {
             $if ($cslf.nodes[i].token_id == tokens[i]) { matched <- matched + 1; }
-            $else { $brk; }
+            $else { $break; }
             i <- i + 1;
         }
         $ret matched;
@@ -213,7 +213,7 @@ $fn: vetra_util_smoke_test() -> bool {
     c.put(&[1, 2], [10, 20], 0, 1);
     c.put(&[3, 4], [30, 40], 0, 1);
     $if (c.get(&[1, 2]).is_none()) { $ret false; }
-    c.put(&[5, 6], [50, 60], 0, 1); // evicts [3, 4]
+    c.put(&[5, 6], [50, 60], 0, 1); # evicts [3, 4]
     $if (c.get(&[3, 4]).is_some() || c.stats.evictions != 1) { $ret false; }
 
     $var: PromptPrefixCache ppc <- PromptPrefixCache::new();

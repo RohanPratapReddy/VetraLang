@@ -111,7 +111,7 @@ $fn:"MemPipe_write"(&MemPipe p, str data, uint64 timeout_ns) -> int64 {
             $continue;
         }
         $while (done < data.len && p.count < p.capacity) {
-            *(p.data + (p.head + p.count) % p.capacity) <- data[done];
+            *(((p.data as uint64) + (p.head + p.count) % p.capacity) as ptr as &uint8) <- data[done];
             p.count += 1; done += 1;
         }
         Condvar_notify_all(&p.readable);
@@ -132,7 +132,7 @@ $fn:"MemPipe_read"(&MemPipe p, &[uint8] dst, uint64 timeout_ns) -> int64 {
         Condvar_wait(&p.readable, &p.lock, sync_remaining_ns(deadline));
     }
     $while (got < dst.len && p.count > 0) {
-        dst[got] <- *(p.data + p.head);
+        dst[got] <- *(((p.data as uint64) + p.head) as ptr as &uint8);
         p.head <- (p.head + 1) % p.capacity;
         p.count -= 1; got += 1;
     }
