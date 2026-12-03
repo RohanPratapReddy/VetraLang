@@ -49,7 +49,9 @@ if [ -z "$CC" ]; then
     CC=$WORK/compl
     TMPDIR=$WORK sh "$HERE/../../vcmd/build_compl.sh" "$CC"
 fi
-"$CC" build "$WORK/mvc_unit.vtra" -o "$WORK/first"
+# the first stage is only a stepping stone (the fixpoint below is built by mvc in strict mode), so a foreign compiler reads the unit in its
+# relaxed dialect: stricter rules of later compl versions then do not stop the chain
+"$CC" build --seed-dialect "$WORK/mvc_unit.vtra" -o "$WORK/first"
 if [ "${MVC_STAGE:-}" = first ]; then
     cp "$WORK/first" "$OUT"
     exit 0

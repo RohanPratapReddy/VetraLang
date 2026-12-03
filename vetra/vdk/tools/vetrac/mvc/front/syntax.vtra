@@ -839,6 +839,17 @@ $fn: parse_enum(ptr cx, ptr ps, ptr at) -> void {
     wr(n, N_C, rd(cell, 0));
     add_declaration(cx, n);
 }
+# what follows $extern: "C": a function (with a body it is exported under its name) or a variable defined elsewhere
+$fn: parse_foreign(ptr cx, ptr ps, ptr attrs) -> void {
+    $var: ptr at <- tok(ps);
+    $if (accept_word(cx, ps, "$fn")) { parse_function(cx, ps, attrs, FL_EXTERN, at); $ret; }
+    $if (!accept_word(cx, ps, "$var")) { fail(cx, at, "unsupported_construct", "$extern is followed by a function or a variable"); }
+    $var: ptr n <- parse_binding(cx, ps, ND_VAR, at);
+    wr(n, N_FLAGS, FL_EXTERN);
+    wrp(n, N_ATTR, attrs);
+    end_statement(cx, ps);
+    add_declaration(cx, n);
+}
 $fn: parse_declaration(ptr cx, ptr ps) -> void {
     $var: ptr attrs <- parse_attributes(cx, ps);
     $var: ptr at <- tok(ps);
@@ -853,15 +864,11 @@ $fn: parse_declaration(ptr cx, ptr ps) -> void {
         $if (accept(ps, 123)) {
             $while (!at_punct(ps, 125)) {
                 $var: ptr a <- parse_attributes(cx, ps);
-                $var: ptr f <- tok(ps);
-                $if (!accept_word(cx, ps, "$fn")) { fail(cx, f, "unsupported_construct", "an $extern block holds functions"); }
-                parse_function(cx, ps, a, FL_EXTERN, f);
+                parse_foreign(cx, ps, a);
             }
             advance(ps);
         } $else {
-            $var: ptr f <- tok(ps);
-            $if (!accept_word(cx, ps, "$fn")) { fail(cx, f, "unsupported_construct", "$extern is followed by a function"); }
-            parse_function(cx, ps, attrs, FL_EXTERN, f);
+            parse_foreign(cx, ps, attrs);
         }
         $ret;
     }
