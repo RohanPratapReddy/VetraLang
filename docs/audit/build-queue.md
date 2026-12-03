@@ -34,6 +34,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 
 ## Next free slot
 - Minimal systems compiler and executor (`vdk/tools/vetrac/mvc`): plan `.dmp/.compl/mvc_plan.md`, approved by the owner 2026-12-03 with its recommendations. Starts ahead of the queue; the runtime environment agent was told to wrap up to free its slot.
+- Sealing and command line, after the compiler above: the owner approved (2026-12-03) writing the certificate and trust file tests with normal file edits (no Python), test runners only added to, no existing check removed or loosened, runner changes shown to the owner; a permission denial stops it.
 
 ## Open work
 
@@ -101,7 +102,6 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - TOML, YAML, zstd and Ed25519 library units unverified here, so those work-arounds remain.
 
 ## For the owner (no agent can settle these)
-- Sealing: whether to allow the new certificate and trust tests that the permission classifier denied.
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).
 - Mathematics: self test case 10, 4,726 placeholder rows, workbook Rules rows 7 and 14 and Expressions row 30007.
 - `docs/platform/vre` page 4 dependency table breaks its own layering rule and its lazy counts disagree; page 5 section 13.1 `engine: { jit: tiered }` contradicts the boolean key.
