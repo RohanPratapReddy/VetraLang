@@ -14,7 +14,7 @@ the assembly seed).
 | C, user library and `mvc run` | built |
 | D, firmware and kernel libraries, x86-64 | built; the hardware parts have never run |
 | E, ARM64 and RISC-V 64 back ends | **not started** |
-| Borrow check (owner decision, added after the plan) | see the end of this page |
+| Borrow check (owner decision, added after the plan) | built; see below |
 
 ## Types
 
@@ -180,3 +180,49 @@ The workflow runner reads `run/`, and `refuse/cases.txt`. These need other tools
 `compare/` (the same computations in C, built by clang, and calls both ways), `link/` (linker scripts and image inspection), `differential.py`
 (random programs against clang), `fuzz.py` (damaged input), `traps.py` (every trap in generated programs; `run/trap_edges.vtra` covers the edges
 in Vetra), `subset.sh` (the compl test programs against compl), `bootstrap.sh` and `run_tests.sh`.
+
+## Borrow check
+
+Decided by the owner after the plan (finding VF-09). `middle/borrow.vtra`. It is an analysis only: it runs after lowering when a program writes a
+reference type, `&mut` or `$move`, changes no instruction and needs no run time support.
+
+What is checked:
+
+* `&T` (shared) and `&mut T` (exclusive) as the types of parameters, local variables and results; `&mut x` borrows exclusively; `$move x` moves.
+* A use of a moved value, on any path and around loops (`E0382`); a second exclusive borrow (`E2001`); an assignment (`E2002`) or a move
+  (`E2003`) of a borrowed value; shared and exclusive use at once, writing through a shared reference, and using a reference while another made
+  from it needs it (`E0502`); a reference that would outlive what it points into, including a returned local (`E2004`); a result reference needs
+  exactly one reference parameter, from which it borrows (`E2005`).
+* A reference lives until the last statement of its block that names it.
+* Refused as not analysable: a reference in a structure, union, array, module variable, function type or cast, a reference to a reference
+  (`borrow_stored`); a reference without a value (`borrow_unassigned`); a reference from a pointer or number (`borrow_pointer`) or from a module
+  variable (`borrow_static`) outside `$unsafe`; indexing a reference outside `$unsafe`; a function with references used as a value
+  (`borrow_function_value`).
+* Limits are errors (`borrow_limit`): 1024 variables in a function of such a program, 64 reference arguments in flight, 512 MiB of analysis state
+  for one function.
+
+What it does **not** do:
+
+* Raw pointers (`ptr`, `*T`) are unchecked. Turning a reference or an address into a raw pointer leaves the check silently, and storing it in
+  memory is not followed. `$var: p <- &x` with no written type is a raw pointer.
+* Inside `$unsafe` a reference made from a pointer or a module variable has no known source: nothing about it is checked against that source.
+* A borrow covers the whole variable (two fields of one structure cannot be borrowed exclusively at the same time), and some programs that a
+  finer analysis would accept are refused.
+* Nothing is checked between threads, and there is no owning type, so use after release of heap memory is **not** caught.
+
+Cases of the findings against compl, as refusal tests in `refuse/cases.txt`: VF-02 (element reference while the array is written), VF-03 (stored
+from an inner block, returned through a helper, inside a structure), VF-04 (reference without a value, from a number, from a pointer), VF-05
+(move of a borrowed value, one variable twice as exclusive argument), VF-06 (moves and borrows beyond the 64th variable, limits as errors).
+Suspended `$async` routines do not exist in mvc. `docs/vulnerability-prevention/mvc.md` and `docs/audit/vulnerability-fixes.md` were not edited.
+
+Measured: 689 lines of checker and about 40 lines elsewhere (mvc is about 8,000 lines before and 8,700 with it). A program of 6,000 small
+functions written with references built in 2.7 to 2.9 s and 190 MB against 2.3 to 2.6 s and 126 MB written with raw pointers; the two binaries are
+identical. Programs without references do not run the check.
+
+### An owning heap type (described, not added)
+
+To catch use after release of heap memory, mvc would need a type that owns an allocation, for example `$own *T`: obtained only from an
+allocator function declared to return it; moved, never copied; lending `&T` and `&mut T` that the present check already follows; released by a
+function that takes it by `$move`, so that later use is `E0382` and release while lent is `E2003`. A value that goes out of scope still owning
+would be a compile error (no hidden release, so no change to the code), which also needs a flow check that every path moves it, and a rule for
+owning fields inside structures. This is a type system extension and an owner decision.

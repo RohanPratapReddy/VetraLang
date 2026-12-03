@@ -524,6 +524,7 @@ $fn: lower_field(ptr cx, ptr n) -> ptr {
     $var: int64 base <- 0;
     $var: int64 through <- rd(v, VL_UNION);
     $if (ty_kind(t) == K_PTR && rd(t, TY_ELEM) != 0 && (ty_kind(ty_elem(t)) == K_STRUCT || ty_kind(ty_elem(t)) == K_UNION)) {
+        wr(n, N_FLAGS, NF_THROUGH);
         base <- load_value(cx, at, v);
         t <- ty_elem(t);
         layout(cx, at, t);
@@ -566,6 +567,7 @@ $fn: lower_index(ptr cx, ptr n) -> ptr {
     }
     $if (ty_kind(t) == K_PTR && rd(t, TY_ELEM) != 0) {
         $var: int64 size <- element_size(cx, at, t);
+        wr(n, N_FLAGS, NF_THROUGH);
         $var: int64 base <- load_value(cx, at, v);
         $var: int64 x <- scaled(cx, at, lower(cx, rdp(n, N_B), 0 as ptr), size);
         $ret value(cx, V_ADDRESS, ty_elem(t), ir_value(cx, at, IR_BINARY, base, x, B_ADD, 8));
@@ -603,6 +605,7 @@ $fn: lower(ptr cx, ptr n, ptr want) -> ptr {
         $ret cast(cx, at, lower(cx, rdp(n, N_A), t), t);
     }
     $if (k == NE_UNARY) { $ret unary(cx, n, want); }
+    $if (k == NE_MOVE) { $ret lower(cx, rdp(n, N_A), want); }
     $if (k == NE_BINARY) {
         $var: int64 op <- rd(n, N_C);
         $if (op == OP_ANDAND || op == OP_OROR) { $ret logical(cx, n); }

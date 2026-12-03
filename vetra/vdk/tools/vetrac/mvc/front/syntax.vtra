@@ -62,11 +62,16 @@ $const: int64 NE_LIST <- 54;
 $const: int64 NE_REPEAT <- 55;
 $const: int64 NE_ITEM <- 56;
 $const: int64 NE_FLOAT <- 57;
+$const: int64 NE_MOVE <- 58;
+# set on a field or element node that lowering reaches through a pointer
+$const: int64 NF_THROUGH <- 16;
 
 # flags of declarations
 $const: int64 FL_EXTERN <- 1;
 $const: int64 FL_UNSAFE <- 2;
 $const: int64 FL_WILDCARD <- 4;
+# set by the parser when a program writes a reference type, "&mut" or "$move": the borrow check then runs
+$const: int64 X_REFERENCES <- 80;
 
 # attributes of a declaration
 $const: int64 AT_BITS <- 0;
@@ -253,12 +258,26 @@ $fn: parse_type(ptr cx, ptr ps) -> ptr {
         wr(n, N_A, tok_val(ps));
         advance(ps);
         $if (at_punct(ps, 91) || at_punct(ps, 60)) { fail(cx, tok(ps), "unsupported_construct", "generic types are not part of mvc (arrays are Arr[type:count])"); }
+    } $else $if (at_punct(ps, 38) || at_punct(ps, OP_ANDAND)) {
+        fail(cx, at, "borrow_stored", "a reference stands only as the type of a parameter, a local variable or a result, and there are no references to references");
     } $else $if (tok_kind(ps) == T_WORD) {
         refuse_word(cx, ps);
     } $else {
         fail(cx, at, "expected_type", "a type is expected here");
     }
     leave(ps);
+    $ret n;
+}
+
+# "&T" or "&mut T" where a reference may stand (a binding, a parameter, a result), any other type otherwise
+$fn: parse_reference_type(ptr cx, ptr ps) -> ptr {
+    $if (!at_punct(ps, 38)) { $ret parse_type(cx, ps); }
+    $var: ptr at <- advance(ps);
+    $var: ptr n <- node(cx, ps, NT_PTR, at);
+    wr(n, N_FLAGS, 1);
+    $if (at_word(cx, ps, "mut")) { advance(ps); wr(n, N_FLAGS, 2); }
+    wrp(n, N_A, parse_type(cx, ps));
+    wr(cx, X_REFERENCES, 1);
     $ret n;
 }
 
@@ -319,10 +338,20 @@ $fn: parse_unary(ptr cx, ptr ps) -> ptr {
             $var: ptr at <- advance(ps);
             $var: ptr n <- node(cx, ps, NE_UNARY, at);
             wr(n, N_C, op);
+            $if (op == 38 && at_word(cx, ps, "mut")) { advance(ps); wr(n, N_FLAGS, 1); wr(cx, X_REFERENCES, 1); }
             wrp(n, N_A, parse_unary(cx, ps));
             leave(ps);
             $ret n;
         }
+    }
+    $if (at_word(cx, ps, "$move")) {
+        enter(cx, ps);
+        $var: ptr at <- advance(ps);
+        $var: ptr n <- node(cx, ps, NE_MOVE, at);
+        wrp(n, N_A, parse_unary(cx, ps));
+        wr(cx, X_REFERENCES, 1);
+        leave(ps);
+        $ret n;
     }
     $ret parse_postfix(cx, ps);
 }
@@ -480,7 +509,7 @@ $fn: parse_binding(ptr cx, ptr ps, int64 kind, ptr at) -> ptr {
         $var: ptr nx <- tok(ps) + TK_BYTES;
         $if (rd(nx, TK_KIND) == T_PUNCT && (rd(nx, TK_VAL) == OP_ASSIGN || rd(nx, TK_VAL) == 59)) { untyped <- true; }
     }
-    $if (!untyped) { wrp(n, N_B, parse_type(cx, ps)); }
+    $if (!untyped) { wrp(n, N_B, parse_reference_type(cx, ps)); }
     wr(n, N_A, expect_name(cx, ps));
     $if (accept(ps, OP_ASSIGN)) { wrp(n, N_C, parse_expr(cx, ps)); }
     $else $if (at_punct(ps, 61)) { fail(cx, tok(ps), "expected_token", "a binding is written with <-"); }
@@ -771,9 +800,9 @@ $fn: parse_function(ptr cx, ptr ps, ptr attrs, int64 flags, ptr at) -> void {
         $if (tok_kind(ps) == T_IDENT && rd(nx, TK_KIND) == T_PUNCT && rd(nx, TK_VAL) == 58) {
             wr(p, N_A, expect_name(cx, ps));
             advance(ps);
-            wrp(p, N_B, parse_type(cx, ps));
+            wrp(p, N_B, parse_reference_type(cx, ps));
         } $else {
-            wrp(p, N_B, parse_type(cx, ps));
+            wrp(p, N_B, parse_reference_type(cx, ps));
             wrp(p, N_TOK, tok(ps));
             wr(p, N_A, expect_name(cx, ps));
         }
@@ -783,7 +812,7 @@ $fn: parse_function(ptr cx, ptr ps, ptr attrs, int64 flags, ptr at) -> void {
     }
     expect(cx, ps, 41, ") of the parameter list");
     wr(n, N_B, rd(cell, 0));
-    $if (accept(ps, OP_ARROW)) { wrp(n, N_C, parse_type(cx, ps)); }
+    $if (accept(ps, OP_ARROW)) { wrp(n, N_C, parse_reference_type(cx, ps)); }
     $if (at_punct(ps, 123)) {
         wrp(n, N_D, parse_block(cx, ps));
     } $else {
