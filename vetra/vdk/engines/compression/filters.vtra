@@ -1,0 +1,51 @@
+$lang: 6;
+# ============================================================================
+# engines/compression/filters
+# ============================================================================
+# Reversible byte filters applied before a codec. dst must be at least as long as src and must not overlap it.
+$import: ./types;
+
+# Plane4 gathers every fourth byte (four planes), which groups the fields of fixed width instructions and integers.
+$fn: block_filter_apply(f: BlockFilter, src: &[uint8], dst: &[uint8]) {
+    $var: uint64 n <- src.len;
+    $var: uint64 i <- 0;
+    $if (f == BlockFilter::Plane4) {
+        $var: uint64 at <- 0;
+        $var: uint64 p <- 0;
+        $while (p < 4) {
+            i <- p;
+            $while (i < n) { dst[at] <- src[i]; at <- at + 1; i <- i + 4; }
+            p <- p + 1;
+        }
+        $ret;
+    }
+    $var: uint8 prev <- 0;
+    $while (i < n) {
+        $if (f == BlockFilter::Delta) { dst[i] <- src[i] - prev; prev <- src[i]; }
+        $else { dst[i] <- src[i]; }
+        i <- i + 1;
+    }
+}
+
+$fn: block_filter_undo(f: BlockFilter, src: &[uint8], dst: &[uint8]) {
+    $var: uint64 n <- src.len;
+    $var: uint64 i <- 0;
+    $if (f == BlockFilter::Plane4) {
+        $var: uint64 at <- 0;
+        $var: uint64 p <- 0;
+        $while (p < 4) {
+            i <- p;
+            $while (i < n) { dst[i] <- src[at]; at <- at + 1; i <- i + 4; }
+            p <- p + 1;
+        }
+        $ret;
+    }
+    $var: uint8 prev <- 0;
+    $while (i < n) {
+        $if (f == BlockFilter::Delta) { prev <- prev + src[i]; dst[i] <- prev; }
+        $else { dst[i] <- src[i]; }
+        i <- i + 1;
+    }
+}
+
+$export: $all;

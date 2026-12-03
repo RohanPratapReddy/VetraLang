@@ -194,3 +194,9 @@ Everything removed is recoverable from f83282bf (paths there start with `vetra/v
 | `engines/database/query_mvcc.vtra` | `MvccManager` | no transactions, conflicts or visibility of uncommitted writes | `MvccStore`, `Txn` (`mvcc.vtra`) |
 | `engines/database/query_mvcc.vtra` | `vec_sum_gt_f64` | plain loop unrelated to the engine, no caller | none |
 | `engines/database/types.vtra` | `WalOp`, old `WalRecord`, `MvccVersion` | record with a checksum field nothing computed | `WalRecord` in the documented layout, `RowVersion` |
+| `engines/compression/neural_blocks.vtra` | `crc32c_bytes` | duplicate | `compress_crc32c` (`_base/encoding/compression/support/checksum.vtra`) |
+| `engines/compression/neural_blocks.vtra` | `BlockDirectory` | append list with no reader; nothing neural in the file | `BlockDirEntry` filled by `block_pack` |
+| `engines/compression/codecs_archive.vtra` | `route_block`, `CodecId::Neural`, `CodecId::Zstd` | selected codecs that did not exist in the engine | `block_pack` (tries LZ4 and DEFLATE) |
+| `engines/compression/codecs_archive.vtra` | `delta_encode_u8`, `delta_decode_u8`, `plane_split_4`, `plane_unsplit_4` | moved | `block_filter_apply`, `block_filter_undo` (`filters.vtra`) |
+| `engines/compression/codecs_archive.vtra` | `zigzag_encode_i32`, `zigzag_decode_u32` | copy, no caller | `ProtobufWireCodec::zigzag_encode` and the vlib varint helpers |
+| `engines/compression/types.vtra` | `SeekCheckpoint` | for a token coder that does not exist | none |
