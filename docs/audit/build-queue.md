@@ -30,6 +30,9 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | B | rest of the virtual machine | `docs/platform/vvm` compression, compute and memory, model pages | `vdk/vre/vvm` |
 | C | bootstrap | `docs/vetra` | `vdk/tools/vetrac/seed` |
 
+## Waiting for owner review
+- Minimal systems compiler and executor (`vdk/tools/vetrac/mvc`): plan in `.dmp/.compl/mvc_plan.md`. When approved it takes the next free slot, ahead of the queue.
+
 A starts first when the compiler is complete. The engines item covers `vdk/engines` only, not the virtual machine.
 
 ## Open work
