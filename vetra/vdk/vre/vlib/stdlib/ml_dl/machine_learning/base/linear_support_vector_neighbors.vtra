@@ -1,0 +1,572 @@
+$lang: 6;
+# core.vtra : integer forms of the linear, svm and neighbors library (doc sections 1-3).
+#   mll_ols_fit(&[int64] x, &[int64] y, &MllLine m) -> int64     one feature least squares; slope and intercept in Q16 (int64); ERR_MLL_DEGENERATE when x is constant
+#   mll_predict_q16(&MllLine m, x) -> int64
+#   mll_sign(&[int64] w, &[int64] x, bias) -> uint64             linear classifier decision: one when the dot product plus bias is positive
+#   mll_perceptron_step(&[int64] w, &[int64] x, label_pm, &bias) -> uint64      one update on a mistake (label plus or minus one), returns one when updated
+#   mll_knn_nearest(&[int64] pts, query, &best) -> int64          nearest index in a one dimensional table by absolute distance
+
+$const: int64 ERR_MLL_DEGENERATE <- 9690;
+$const: int64 ERR_MLL_INVALID_ARGUMENT <- 9691;
+
+$struct:MllLine {
+    int64 slope;
+    int64 intercept;
+}
+
+$fn:"mll_ols_fit"(&[int64] x, &[int64] y, &MllLine m) -> int64 {
+    $var: int64 n <- x.len() as int64;
+    $var: int64 sx <- 0;
+    $var: int64 sy <- 0;
+    $var: int64 sxx <- 0;
+    $var: int64 sxy <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 den <- 0;
+    $var: int64 num <- 0;
+    $if (x.len() != y.len() || x.len() == 0) { $ret ERR_MLL_INVALID_ARGUMENT; }
+    $while (i < x.len()) { sx += x[i]; sy += y[i]; sxx += x[i] * x[i]; sxy += x[i] * y[i]; i += 1; }
+    den <- n * sxx - sx * sx;
+    $if (den == 0) { $ret ERR_MLL_DEGENERATE; }
+    num <- n * sxy - sx * sy;
+    m.slope <- (num * 65536) // den;
+    m.intercept <- ((sy * 65536) - m.slope * sx) // n;
+    $ret 0;
+}
+
+$fn:"mll_predict_q16"(&MllLine m, int64 x) -> int64 { $ret m.slope * x + m.intercept; }
+
+$fn:"mll_sign"(&[int64] w, &[int64] x, int64 bias) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: int64 d <- bias;
+    $while (i < w.len()) { d += w[i] * x[i]; i += 1; }
+    $if (d > 0) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"mll_perceptron_step"(&[int64] w, &[int64] x, int64 label, &int64 bias) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: int64 d <- *bias;
+    $while (i < w.len()) { d += w[i] * x[i]; i += 1; }
+    $if (d * label > 0) { $ret 0; }
+    i <- 0;
+    $while (i < w.len()) { w[i] += label * x[i]; i += 1; }
+    *bias <- *bias + label;
+    $ret 1;
+}
+
+$fn:"mll_knn_nearest"(&[int64] pts, int64 q, &uint64 best) -> int64 {
+    $var: uint64 i <- 1;
+    $var: int64 bd <- 0;
+    $var: int64 d <- 0;
+    $if (pts.len() == 0) { $ret ERR_MLL_INVALID_ARGUMENT; }
+    *best <- 0;
+    bd <- pts[0] - q; $if (bd < 0) { bd <- 0 - bd; }
+    $while (i < pts.len()) {
+        d <- pts[i] - q; $if (d < 0) { d <- 0 - d; }
+        $if (d < bd) { bd <- d; *best <- i; }
+        i += 1;
+    }
+    $ret 0;
+}
+
+
+# ---- float64 forms (level six) ----
+#   Data are row major n by d float64 slices. Every routine is deterministic.
+#   mll_exp(x), mll_ln(x) -> float64                                       series forms
+#   mll_gauss(&[float64] a, d, w) -> int64                                 Gauss-Jordan with partial pivoting on a d by w row major block; the solution columns are d .. w; ERR_MLL_DEGENERATE for a singular matrix
+#   mll_ridge_fit(&[float64] x, n, d, &[float64] y, alpha, &[float64] coef, &float64 bias, &[float64] work) -> int64   OLS (alpha 0) and Ridge, centred data, work holds d (d + 2) float64
+#   mll_enet_fit(x, n, d, y, alpha, l1_ratio, max_iter, tol, coef, &float64 bias, &[float64] work) -> uint64   coordinate descent, objective of the reference libraries (1/(2n) loss); l1_ratio one is Lasso; work holds n + d; returns sweeps (zero for bad input)
+#   mll_predict_f(&[float64] coef, bias, &[float64] row) -> float64
+#   mll_logistic_fit(x, n, d, &[float64] y01, c, max_iter, coef, &float64 bias, &[float64] work) -> uint64   binary, L2 penalty 1/(2c) on coef, Newton iterations; work holds (d+1)(d+2); returns iterations
+#   mll_logistic_proba(&[float64] coef, bias, &[float64] row) -> float64
+#   mll_svm_fit(x, n, d, &[float64] ypm, c, kernel, gamma, tol, max_passes, &[float64] alpha, &float64 bias, &[float64] err) -> uint64   simple SMO, kernel MLL_KERNEL_LINEAR or MLL_KERNEL_RBF; returns outer iterations
+#   mll_svm_decision(x, n, d, ypm, alpha, bias, kernel, gamma, &[float64] row) -> float64
+#   mll_knn_classify(x, n, d, &[float64] y, &[float64] q, k, &[float64] dist, &[float64] sel) -> float64, mll_knn_regress(...) -> float64   k nearest by euclidean distance (lowest index on ties), dist holds n, sel holds k
+#   mll_gnb_fit(x, n, d, &[float64] y, k, mean, var, prior) -> int64, mll_gnb_predict(d, k, mean, var, prior, &[float64] row) -> uint64   Gaussian naive Bayes, variance smoothing 1e-9 of the largest variance
+#   mll_lda_fit(x, n, d, &[float64] y, k, mean, coef, inter, work) -> int64, mll_lda_predict(d, k, coef, inter, &[float64] row) -> uint64   shared covariance (divisor n), work holds d (d + k)
+$const: uint64 MLL_KERNEL_LINEAR <- 0;
+$const: uint64 MLL_KERNEL_RBF <- 1;
+
+$fn:"mll_exp"(float64 x) -> float64 {
+    $var: float64 ln2 <- 0.6931471805599453;
+    $var: float64 r <- x;
+    $var: float64 s <- 1.0;
+    $var: float64 term <- 1.0;
+    $var: uint64 k <- 0;
+    $var: uint64 i <- 1;
+    $if (x > 709.0) { $ret 1.0 / 0.0; }
+    $if (x < -745.0) { $ret 0.0; }
+    $if (x >= 0.0) {
+        $while (r > 0.3465735902799726) { r <- r - ln2; k += 1; }
+        $while (i < 24) { term <- term * r / (i as float64); s <- s + term; i += 1; }
+        $while (k > 0) { s <- s * 2.0; k -= 1; }
+        $ret s;
+    }
+    $while (r < -0.3465735902799726) { r <- r + ln2; k += 1; }
+    $while (i < 24) { term <- term * r / (i as float64); s <- s + term; i += 1; }
+    $while (k > 0) { s <- s * 0.5; k -= 1; }
+    $ret s;
+}
+
+$fn:"mll_ln"(float64 x) -> float64 {
+    $var: float64 zero <- 0.0;
+    $var: float64 m <- x;
+    $var: float64 e <- 0.0;
+    $var: float64 t <- 0.0;
+    $var: float64 t2 <- 0.0;
+    $var: float64 sum <- 0.0;
+    $var: float64 p <- 0.0;
+    $var: uint64 i <- 0;
+    $if (x < 0.0 || x != x) { $ret zero / zero; }
+    $if (x == 0.0) { $ret -1.0 / zero; }
+    $while (m > 1.414213562373095) { m <- m * 0.5; e <- e + 1.0; }
+    $while (m < 0.7071067811865476) { m <- m * 2.0; e <- e - 1.0; }
+    t <- (m - 1.0) / (m + 1.0);
+    t2 <- t * t;
+    p <- t;
+    $while (i < 18) { sum <- sum + p / ((2 * i + 1) as float64); p <- p * t2; i += 1; }
+    $ret 2.0 * sum + e * 0.6931471805599453;
+}
+
+$fn:"mll_gauss"(&[float64] a, uint64 d, uint64 w) -> int64 {
+    $var: uint64 c <- 0;
+    $var: uint64 r <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 piv <- 0;
+    $var: float64 bv <- 0.0;
+    $var: float64 t <- 0.0;
+    $var: float64 f <- 0.0;
+    $if (a.len() < d * w || w < d) { $ret ERR_MLL_INVALID_ARGUMENT; }
+    $while (c < d) {
+        piv <- c; bv <- fabs(a[c * w + c]); r <- c + 1;
+        $while (r < d) { $if (fabs(a[r * w + c]) > bv) { bv <- fabs(a[r * w + c]); piv <- r; } r += 1; }
+        $if (bv < 0.00000000000001) { $ret ERR_MLL_DEGENERATE; }
+        $if (piv != c) { j <- 0; $while (j < w) { t <- a[c * w + j]; a[c * w + j] <- a[piv * w + j]; a[piv * w + j] <- t; j += 1; } }
+        t <- a[c * w + c]; j <- 0;
+        $while (j < w) { a[c * w + j] <- a[c * w + j] / t; j += 1; }
+        r <- 0;
+        $while (r < d) {
+            $if (r != c) {
+                f <- a[r * w + c]; j <- 0;
+                $while (j < w) { a[r * w + j] <- a[r * w + j] - f * a[c * w + j]; j += 1; }
+            }
+            r += 1;
+        }
+        c += 1;
+    }
+    $ret 0;
+}
+
+$fn:"mll_predict_f"(&[float64] coef, float64 bias, &[float64] row) -> float64 {
+    $var: uint64 j <- 0;
+    $var: float64 s <- bias;
+    $while (j < coef.len()) { s <- s + coef[j] * row[j]; j += 1; }
+    $ret s;
+}
+
+$fn:"mll_ridge_fit"(&[float64] x, uint64 n, uint64 d, &[float64] y, float64 alpha, &[float64] coef, &float64 bias, &[float64] work) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 l <- 0;
+    $var: uint64 w <- d + 1;
+    $var: uint64 xm <- d * w;
+    $var: float64 ym <- 0.0;
+    $var: float64 s <- 0.0;
+    $var: int64 r <- 0;
+    $if (n == 0 || d == 0 || x.len() != n * d || y.len() != n || coef.len() != d || work.len() < d * (d + 2)) { $ret ERR_MLL_INVALID_ARGUMENT; }
+    $while (i < n) { ym <- ym + y[i]; i += 1; }
+    ym <- ym / (n as float64);
+    j <- 0;
+    $while (j < d) { s <- 0.0; i <- 0; $while (i < n) { s <- s + x[i * d + j]; i += 1; } work[xm + j] <- s / (n as float64); j += 1; }
+    j <- 0;
+    $while (j < d) {
+        l <- 0;
+        $while (l < d) {
+            s <- 0.0; i <- 0;
+            $while (i < n) { s <- s + (x[i * d + j] - work[xm + j]) * (x[i * d + l] - work[xm + l]); i += 1; }
+            $if (j == l) { s <- s + alpha; }
+            work[j * w + l] <- s;
+            l += 1;
+        }
+        s <- 0.0; i <- 0;
+        $while (i < n) { s <- s + (x[i * d + j] - work[xm + j]) * (y[i] - ym); i += 1; }
+        work[j * w + d] <- s;
+        j += 1;
+    }
+    r <- mll_gauss(work[0:xm], d, w);
+    $if (r != 0) { $ret r; }
+    s <- ym; j <- 0;
+    $while (j < d) { coef[j] <- work[j * w + d]; s <- s - coef[j] * work[xm + j]; j += 1; }
+    *bias <- s;
+    $ret 0;
+}
+
+$fn:"mll_enet_fit"(&[float64] x, uint64 n, uint64 d, &[float64] y, float64 alpha, float64 l1, uint64 max_iter, float64 tol, &[float64] coef, &float64 bias, &[float64] work) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 it <- 0;
+    $var: float64 nf <- n as float64;
+    $var: float64 ym <- 0.0;
+    $var: float64 xmj <- 0.0;
+    $var: float64 z <- 0.0;
+    $var: float64 rho <- 0.0;
+    $var: float64 nw <- 0.0;
+    $var: float64 dm <- 0.0;
+    $var: float64 dw <- 0.0;
+    $var: float64 xc <- 0.0;
+    $var: float64 s <- 0.0;
+    $var: float64 lam1 <- alpha * l1;
+    $var: float64 lam2 <- alpha * (1.0 - l1);
+    $if (n == 0 || d == 0 || x.len() != n * d || y.len() != n || coef.len() != d || work.len() < n + d) { $ret 0; }
+    $while (i < n) { ym <- ym + y[i]; i += 1; }
+    ym <- ym / nf;
+    # work[0 .. n) residual of the centred problem, work[n .. n + d) column means
+    i <- 0; $while (i < n) { work[i] <- y[i] - ym; i += 1; }
+    j <- 0;
+    $while (j < d) {
+        s <- 0.0; i <- 0;
+        $while (i < n) { s <- s + x[i * d + j]; i += 1; }
+        work[n + j] <- s / nf; coef[j] <- 0.0; j += 1;
+    }
+    $while (it < max_iter) {
+        dm <- 0.0; dw <- 0.0; j <- 0;
+        $while (j < d) {
+            xmj <- work[n + j]; z <- 0.0; rho <- 0.0; i <- 0;
+            $while (i < n) { xc <- x[i * d + j] - xmj; z <- z + xc * xc; rho <- rho + xc * (work[i] + xc * coef[j]); i += 1; }
+            z <- z / nf; rho <- rho / nf;
+            $if (rho > lam1) { nw <- (rho - lam1) / (z + lam2); }
+            $else { $if (rho < -lam1) { nw <- (rho + lam1) / (z + lam2); } $else { nw <- 0.0; } }
+            $if (z + lam2 == 0.0) { nw <- 0.0; }
+            $if (nw != coef[j]) {
+                i <- 0;
+                $while (i < n) { work[i] <- work[i] - (x[i * d + j] - xmj) * (nw - coef[j]); i += 1; }
+            }
+            $if (fabs(nw - coef[j]) > dm) { dm <- fabs(nw - coef[j]); }
+            $if (fabs(nw) > dw) { dw <- fabs(nw); }
+            coef[j] <- nw;
+            j += 1;
+        }
+        it += 1;
+        $if (dm <= tol * (dw + 0.000000000001)) { $break; }
+    }
+    s <- ym; j <- 0;
+    $while (j < d) { s <- s - coef[j] * work[n + j]; j += 1; }
+    *bias <- s;
+    $ret it;
+}
+
+$fn:"mll_logistic_proba"(&[float64] coef, float64 bias, &[float64] row) -> float64 {
+    $var: float64 z <- mll_predict_f(coef, bias, row);
+    $if (z >= 0.0) { $ret 1.0 / (1.0 + mll_exp(-z)); }
+    $var: float64 e <- mll_exp(z);
+    $ret e / (1.0 + e);
+}
+
+$fn:"mll_logistic_fit"(&[float64] x, uint64 n, uint64 d, &[float64] y, float64 c, uint64 max_iter, &[float64] coef, &float64 bias, &[float64] work) -> uint64 {
+    $var: uint64 m <- d + 1;
+    $var: uint64 w <- d + 2;
+    $var: uint64 it <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 l <- 0;
+    $var: float64 p <- 0.0;
+    $var: float64 sw <- 0.0;
+    $var: float64 xj <- 0.0;
+    $var: float64 xl <- 0.0;
+    $var: float64 big <- 0.0;
+    $var: int64 r <- 0;
+    $if (n == 0 || d == 0 || x.len() != n * d || y.len() != n || coef.len() != d || work.len() < m * w || c <= 0.0) { $ret 0; }
+    j <- 0; $while (j < d) { coef[j] <- 0.0; j += 1; }
+    *bias <- 0.0;
+    $while (it < max_iter) {
+        j <- 0;
+        $while (j < m * w) { work[j] <- 0.0; j += 1; }
+        i <- 0;
+        $while (i < n) {
+            p <- mll_logistic_proba(coef, *bias, x[i * d : (i + 1) * d]);
+            sw <- p * (1.0 - p);
+            j <- 0;
+            $while (j < m) {
+                $if (j < d) { xj <- x[i * d + j]; } $else { xj <- 1.0; }
+                work[j * w + d + 1] <- work[j * w + d + 1] + (p - y[i]) * xj;
+                l <- 0;
+                $while (l < m) {
+                    $if (l < d) { xl <- x[i * d + l]; } $else { xl <- 1.0; }
+                    work[j * w + l] <- work[j * w + l] + sw * xj * xl;
+                    l += 1;
+                }
+                j += 1;
+            }
+            i += 1;
+        }
+        # penalty on the coefficients, gradient entry of the penalty, small jitter keeps the system regular
+        j <- 0;
+        $while (j < d) {
+            work[j * w + j] <- work[j * w + j] + 1.0 / c;
+            work[j * w + d + 1] <- work[j * w + d + 1] + coef[j] / c;
+            j += 1;
+        }
+        j <- 0;
+        $while (j < m) { work[j * w + j] <- work[j * w + j] + 0.0000000001; j += 1; }
+        r <- mll_gauss(work[0:m * w], m, w);
+        $if (r != 0) { $ret it; }
+        big <- 0.0; j <- 0;
+        $while (j < d) { coef[j] <- coef[j] - work[j * w + m]; $if (fabs(work[j * w + m]) > big) { big <- fabs(work[j * w + m]); } j += 1; }
+        *bias <- *bias - work[d * w + m];
+        $if (fabs(work[d * w + m]) > big) { big <- fabs(work[d * w + m]); }
+        it += 1;
+        $if (big < 0.000000000001) { $break; }
+    }
+    $ret it;
+}
+
+$fn:"mll_kernel"(&[float64] x, uint64 a, &[float64] z, uint64 b, uint64 d, uint64 kind, float64 gamma) -> float64 {
+    $var: uint64 j <- 0;
+    $var: float64 s <- 0.0;
+    $var: float64 t <- 0.0;
+    $if (kind == MLL_KERNEL_LINEAR) {
+        $while (j < d) { s <- s + x[a * d + j] * z[b * d + j]; j += 1; }
+        $ret s;
+    }
+    $while (j < d) { t <- x[a * d + j] - z[b * d + j]; s <- s + t * t; j += 1; }
+    $ret mll_exp(-gamma * s);
+}
+
+$fn:"mll_svm_decision"(&[float64] x, uint64 n, uint64 d, &[float64] y, &[float64] alpha, float64 bias, uint64 kind, float64 gamma, &[float64] row) -> float64 {
+    $var: uint64 i <- 0;
+    $var: float64 s <- 0.0;
+    $while (i < n) { $if (alpha[i] != 0.0) { s <- s + alpha[i] * y[i] * mll_kernel(x, i, row, 0, d, kind, gamma); } i += 1; }
+    $ret bias + s;
+}
+
+$fn:"mll_svm_fit"(&[float64] x, uint64 n, uint64 d, &[float64] y, float64 c, uint64 kind, float64 gamma, float64 tol, uint64 max_passes, &[float64] alpha, &float64 bias, &[float64] err) -> uint64 {
+    $var: uint64 passes <- 0;
+    $var: uint64 iters <- 0;
+    $var: uint64 changed <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 k <- 0;
+    $var: float64 ei <- 0.0;
+    $var: float64 ej <- 0.0;
+    $var: float64 ai <- 0.0;
+    $var: float64 aj <- 0.0;
+    $var: float64 lo <- 0.0;
+    $var: float64 hi <- 0.0;
+    $var: float64 eta <- 0.0;
+    $var: float64 njj <- 0.0;
+    $var: float64 b1 <- 0.0;
+    $var: float64 b2 <- 0.0;
+    $var: float64 kii <- 0.0;
+    $var: float64 kjj <- 0.0;
+    $var: float64 kij <- 0.0;
+    $var: float64 bd <- 0.0;
+    $var: float64 dd <- 0.0;
+    $if (n < 2 || d == 0 || x.len() != n * d || y.len() != n || alpha.len() != n || err.len() != n) { $ret 0; }
+    i <- 0; $while (i < n) { alpha[i] <- 0.0; i += 1; }
+    *bias <- 0.0;
+    $while (passes < max_passes && iters < 10000) {
+        changed <- 0; i <- 0;
+        $while (i < n) {
+            k <- 0;
+            $while (k < n) { err[k] <- mll_svm_decision(x, n, d, y, alpha, *bias, kind, gamma, x[k * d : (k + 1) * d]) - y[k]; k += 1; }
+            ei <- err[i];
+            $if ((y[i] * ei < -tol && alpha[i] < c) || (y[i] * ei > tol && alpha[i] > 0.0)) {
+                j <- n; bd <- -1.0; k <- 0;
+                $while (k < n) { $if (k != i) { dd <- fabs(ei - err[k]); $if (dd > bd) { bd <- dd; j <- k; } } k += 1; }
+                ej <- err[j]; ai <- alpha[i]; aj <- alpha[j];
+                $if (y[i] != y[j]) {
+                    lo <- aj - ai; $if (lo < 0.0) { lo <- 0.0; }
+                    hi <- c + aj - ai; $if (hi > c) { hi <- c; }
+                } $else {
+                    lo <- ai + aj - c; $if (lo < 0.0) { lo <- 0.0; }
+                    hi <- ai + aj; $if (hi > c) { hi <- c; }
+                }
+                kii <- mll_kernel(x, i, x, i, d, kind, gamma); kjj <- mll_kernel(x, j, x, j, d, kind, gamma); kij <- mll_kernel(x, i, x, j, d, kind, gamma);
+                eta <- 2.0 * kij - kii - kjj;
+                $if (hi - lo > 0.000000000001 && eta < -0.000000000001) {
+                    njj <- aj - y[j] * (ei - ej) / eta;
+                    $if (njj > hi) { njj <- hi; }
+                    $if (njj < lo) { njj <- lo; }
+                    $if (fabs(njj - aj) >= 0.00000000001) {
+                        alpha[j] <- njj;
+                        alpha[i] <- ai + y[i] * y[j] * (aj - njj);
+                        b1 <- *bias - ei - y[i] * (alpha[i] - ai) * kii - y[j] * (alpha[j] - aj) * kij;
+                        b2 <- *bias - ej - y[i] * (alpha[i] - ai) * kij - y[j] * (alpha[j] - aj) * kjj;
+                        $if (alpha[i] > 0.0 && alpha[i] < c) { *bias <- b1; }
+                        $else { $if (alpha[j] > 0.0 && alpha[j] < c) { *bias <- b2; } $else { *bias <- 0.5 * (b1 + b2); } }
+                        changed += 1;
+                    }
+                }
+            }
+            i += 1;
+        }
+        iters += 1;
+        $if (changed == 0) { passes += 1; } $else { passes <- 0; }
+    }
+    $ret iters;
+}
+
+# nearest k rows: sel receives the labels in distance order; dist is destroyed
+$fn:"mll_knn_select"(&[float64] x, uint64 n, uint64 d, &[float64] y, &[float64] q, uint64 k, &[float64] dist, &[float64] sel) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 b <- 0;
+    $var: float64 s <- 0.0;
+    $var: float64 df <- 0.0;
+    $if (n == 0 || k == 0 || k > n || dist.len() < n || sel.len() < k || x.len() != n * d) { $ret 0; }
+    $while (i < n) {
+        s <- 0.0; t <- 0;
+        $while (t < d) { df <- x[i * d + t] - q[t]; s <- s + df * df; t += 1; }
+        dist[i] <- s; i += 1;
+    }
+    t <- 0;
+    $while (t < k) {
+        b <- 0; i <- 1;
+        $while (i < n) { $if (dist[i] < dist[b]) { b <- i; } i += 1; }
+        sel[t] <- y[b]; dist[b] <- 1.0 / 0.0;
+        t += 1;
+    }
+    $ret k;
+}
+
+$fn:"mll_knn_classify"(&[float64] x, uint64 n, uint64 d, &[float64] y, &[float64] q, uint64 k, &[float64] dist, &[float64] sel) -> float64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 cnt <- 0;
+    $var: uint64 bc <- 0;
+    $var: float64 bl <- 0.0 / 0.0;
+    $if (mll_knn_select(x, n, d, y, q, k, dist, sel) == 0) { $ret 0.0 / 0.0; }
+    $while (i < k) {
+        cnt <- 0; j <- 0;
+        $while (j < k) { $if (sel[j] == sel[i]) { cnt += 1; } j += 1; }
+        $if (cnt > bc) { bc <- cnt; bl <- sel[i]; }
+        i += 1;
+    }
+    $ret bl;
+}
+
+$fn:"mll_knn_regress"(&[float64] x, uint64 n, uint64 d, &[float64] y, &[float64] q, uint64 k, &[float64] dist, &[float64] sel) -> float64 {
+    $var: uint64 i <- 0;
+    $var: float64 s <- 0.0;
+    $if (mll_knn_select(x, n, d, y, q, k, dist, sel) == 0) { $ret 0.0 / 0.0; }
+    $while (i < k) { s <- s + sel[i]; i += 1; }
+    $ret s / (k as float64);
+}
+
+$fn:"mll_gnb_fit"(&[float64] x, uint64 n, uint64 d, &[float64] y, uint64 k, &[float64] mean, &[float64] var, &[float64] prior) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 c <- 0;
+    $var: float64 cnt <- 0.0;
+    $var: float64 t <- 0.0;
+    $var: float64 mx <- 0.0;
+    $if (n == 0 || d == 0 || k == 0 || x.len() != n * d || y.len() != n || mean.len() != k * d || var.len() != k * d || prior.len() != k) { $ret ERR_MLL_INVALID_ARGUMENT; }
+    c <- 0;
+    $while (c < k) {
+        cnt <- 0.0; i <- 0;
+        $while (i < n) { $if (y[i] == (c as float64)) { cnt <- cnt + 1.0; } i += 1; }
+        $if (cnt == 0.0) { $ret ERR_MLL_INVALID_ARGUMENT; }
+        prior[c] <- cnt / (n as float64);
+        j <- 0;
+        $while (j < d) {
+            t <- 0.0; i <- 0;
+            $while (i < n) { $if (y[i] == (c as float64)) { t <- t + x[i * d + j]; } i += 1; }
+            mean[c * d + j] <- t / cnt;
+            t <- 0.0; i <- 0;
+            $while (i < n) { $if (y[i] == (c as float64)) { t <- t + (x[i * d + j] - mean[c * d + j]) * (x[i * d + j] - mean[c * d + j]); } i += 1; }
+            var[c * d + j] <- t / cnt;
+            $if (var[c * d + j] > mx) { mx <- var[c * d + j]; }
+            j += 1;
+        }
+        c += 1;
+    }
+    i <- 0;
+    $while (i < k * d) { var[i] <- var[i] + 0.000000001 * mx; $if (var[i] == 0.0) { var[i] <- 0.000000001; } i += 1; }
+    $ret 0;
+}
+
+$fn:"mll_gnb_predict"(uint64 d, uint64 k, &[float64] mean, &[float64] var, &[float64] prior, &[float64] row) -> uint64 {
+    $var: uint64 c <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 best <- 0;
+    $var: float64 bv <- -1.0 / 0.0;
+    $var: float64 s <- 0.0;
+    $var: float64 t <- 0.0;
+    $while (c < k) {
+        s <- mll_ln(prior[c]); j <- 0;
+        $while (j < d) {
+            t <- row[j] - mean[c * d + j];
+            s <- s - 0.5 * (1.837877066409345 + mll_ln(var[c * d + j]) + t * t / var[c * d + j]);
+            j += 1;
+        }
+        $if (s > bv) { bv <- s; best <- c; }
+        c += 1;
+    }
+    $ret best;
+}
+
+$fn:"mll_lda_fit"(&[float64] x, uint64 n, uint64 d, &[float64] y, uint64 k, &[float64] mean, &[float64] coef, &[float64] inter, &[float64] work) -> int64 {
+    $var: uint64 w <- d + k;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 l <- 0;
+    $var: uint64 c <- 0;
+    $var: float64 cnt <- 0.0;
+    $var: float64 t <- 0.0;
+    $var: float64 q <- 0.0;
+    $var: int64 r <- 0;
+    $if (n == 0 || d == 0 || k < 2 || x.len() != n * d || y.len() != n || mean.len() != k * d || coef.len() != k * d || inter.len() != k || work.len() < d * w) { $ret ERR_MLL_INVALID_ARGUMENT; }
+    c <- 0;
+    $while (c < k) {
+        cnt <- 0.0; i <- 0;
+        $while (i < n) { $if (y[i] == (c as float64)) { cnt <- cnt + 1.0; } i += 1; }
+        $if (cnt == 0.0) { $ret ERR_MLL_INVALID_ARGUMENT; }
+        inter[c] <- mll_ln(cnt / (n as float64));
+        j <- 0;
+        $while (j < d) {
+            t <- 0.0; i <- 0;
+            $while (i < n) { $if (y[i] == (c as float64)) { t <- t + x[i * d + j]; } i += 1; }
+            mean[c * d + j] <- t / cnt;
+            j += 1;
+        }
+        c += 1;
+    }
+    j <- 0;
+    $while (j < d) {
+        l <- 0;
+        $while (l < d) {
+            t <- 0.0; i <- 0;
+            $while (i < n) { c <- y[i] as uint64; t <- t + (x[i * d + j] - mean[c * d + j]) * (x[i * d + l] - mean[c * d + l]); i += 1; }
+            work[j * w + l] <- t / (n as float64);
+            l += 1;
+        }
+        c <- 0;
+        $while (c < k) { work[j * w + d + c] <- mean[c * d + j]; c += 1; }
+        j += 1;
+    }
+    r <- mll_gauss(work[0:d * w], d, w);
+    $if (r != 0) { $ret r; }
+    c <- 0;
+    $while (c < k) {
+        q <- 0.0; j <- 0;
+        $while (j < d) { coef[c * d + j] <- work[j * w + d + c]; q <- q + coef[c * d + j] * mean[c * d + j]; j += 1; }
+        inter[c] <- inter[c] - 0.5 * q;
+        c += 1;
+    }
+    $ret 0;
+}
+
+$fn:"mll_lda_predict"(uint64 d, uint64 k, &[float64] coef, &[float64] inter, &[float64] row) -> uint64 {
+    $var: uint64 c <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 best <- 0;
+    $var: float64 bv <- -1.0 / 0.0;
+    $var: float64 s <- 0.0;
+    $while (c < k) {
+        s <- inter[c]; j <- 0;
+        $while (j < d) { s <- s + coef[c * d + j] * row[j]; j += 1; }
+        $if (s > bv) { bv <- s; best <- c; }
+        c += 1;
+    }
+    $ret best;
+}

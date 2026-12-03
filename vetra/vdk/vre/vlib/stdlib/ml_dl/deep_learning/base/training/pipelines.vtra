@@ -1,0 +1,276 @@
+$lang: 6;
+# pipelines.vtra : training pipelines over caller buffers (doc sections 2, 6, 7, 9, 71).
+#   trn_loss_pipeline(n, &val, ne, &esrc, &edst, &ew, &work, out_node, &out) -> int64
+#       loss graph: node i carries val[i] when it has no incoming edge, else the weighted sum of its sources; edge e moves esrc[e] into edst[e] with weight ew[e]
+#       (val is overwritten with the node values; work holds 2n int64). ERR_TRN_LOSS_UNRESOLVED (index out of range), ERR_TRN_LOSS_GRAPH_CYCLE, ERR_TRN_NON_FINITE_LOSS
+#   trn_constraint_project(&w, kind, p1, p2, &work) -> int64
+#       Euclidean projections in place: 0 box [p1, p2], 1 non negative, 2 simplex with sum p1 > 0, 3 L2 ball of radius p1 > 0, 4 sum zero. work holds n float64 (simplex).
+#       ERR_TRN_CONSTRAINT_UNKNOWN_OP, ERR_TRN_CONSTRAINT_VIOLATION (empty box, non positive radius or sum)
+#   trn_distill(&s, &t, label, temp, alpha, &loss, &grad, &work) -> int64
+#       Hinton distillation: alpha T^2 KL(softmax(t/T) || softmax(s/T)) + (1 - alpha) cross entropy(s, label); grad is the gradient with respect to s; work holds 4k float64
+#   trn_lora_apply(&w, d_out, d_in, &a, &b, r, alpha, &out) -> int64      out = w + (alpha / r) b a with a r by d_in and b d_out by r (row major)
+#   trn_rl_rollout(&rewards, &values, last_value, gamma, lam, &logp_new, &logp_old, clip, &adv, &ret, &policy_loss, &value_loss) -> int64
+#       GAE advantages, returns adv + values, PPO clipped surrogate -mean(min(r A, clip(r, 1 - c, 1 + c) A)) with r = exp(new - old), value loss 0.5 mean((ret - values)^2)
+#   trn_universal_step(&w, &g, &m, &v, step, lr, b1, b2, eps, wd, max_norm, &ema, ema_decay) -> int64
+#       one AdamW step (step counts from one): clip by global norm when max_norm > 0, moments with bias correction, decoupled weight decay wd, ema of w when ema is not empty
+#   trn_fit(&x, n, d, &y, kind, &w, &bias, epochs, batch, lr, warmup, max_norm, &work, &loss) -> int64
+#       minibatch AdamW on a linear model (kind 0 half squared error, 1 logistic loss with y in {0, 1}); sequential batches, learning rate linear warmup then constant;
+#       w (d entries) and bias are the start and the result; work holds 4 (d + 1) float64; loss receives the mean loss over all rows
+#   trn_linear_loss(&x, n, d, &y, kind, &w, bias, from, to) -> float64          mean loss of rows from..to-1
+#   trn_hpo_search(&x, n, d, &y, n_train, kind, &lrs, epochs, batch, warmup, &w, &bias, &best, &best_loss, &work) -> int64
+#       grid search over the learning rates: fit on the first n_train rows from zero, validate on the rest, keep the lowest validation loss (lowest index on ties), refit the winner into w and bias
+#   trn_mactf_train(&scores, kappa, floor, cap, &losses, &w, &total, &entropy) -> int64
+#       weights = softmax(kappa score) projected into [floor, cap] on the simplex; total = sum w_i loss_i and the entropy of the weights
+$import: ../layers;
+$import: ./core;
+$import: ./floats;
+
+$fn:"trn_loss_pipeline"(int64 n, &[float64] val, int64 ne, &[int64] esrc, &[int64] edst, &[float64] ew, &[int64] work, int64 out_node, &float64 out) -> int64 {
+    $var: int64 i <- 0; $var: int64 e <- 0; $var: int64 head <- 0; $var: int64 tail <- 0; $var: int64 u <- 0; $var: int64 dst <- 0; $var: float64 t <- 0.0;
+    $if (n < 1 || val.len() < n || ne < 0 || esrc.len() < ne || edst.len() < ne || ew.len() < ne || work.len() < 2 * n || out_node < 0 || out_node >= n) { $ret ERR_TRN_LOSS_UNRESOLVED; }
+    i <- 0; $while (i < n) { work[i] <- 0; i <- i + 1; }
+    e <- 0;
+    $while (e < ne) {
+        $if (esrc[e] < 0 || esrc[e] >= n || edst[e] < 0 || edst[e] >= n) { $ret ERR_TRN_LOSS_UNRESOLVED; }
+        work[edst[e]] <- work[edst[e]] + 1; e <- e + 1;
+    }
+    i <- 0; $while (i < n) { $if (work[i] > 0) { val[i] <- 0.0; } i <- i + 1; }
+    i <- 0; $while (i < n) { $if (work[i] == 0) { work[n + tail] <- i; tail <- tail + 1; } i <- i + 1; }
+    $while (head < tail) {
+        u <- work[n + head]; head <- head + 1;
+        e <- 0;
+        $while (e < ne) {
+            $if (esrc[e] == u) {
+                dst <- edst[e]; t <- val[dst]; val[dst] <- t + ew[e] * val[u];
+                work[dst] <- work[dst] - 1;
+                $if (work[dst] == 0) { work[n + tail] <- dst; tail <- tail + 1; }
+            }
+            e <- e + 1;
+        }
+    }
+    $if (tail < n) { $ret ERR_TRN_LOSS_GRAPH_CYCLE; }
+    *out <- val[out_node];
+    $ret trn_finite(val[out_node]);
+}
+
+$fn:"trn_constraint_project"(&[float64] w, int64 kind, float64 p1, float64 p2, &[float64] work) -> int64 {
+    $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 n <- w.len(); $var: int64 rho <- 0; $var: float64 s <- 0.0; $var: float64 cum <- 0.0; $var: float64 theta <- 0.0; $var: float64 x <- 0.0;
+    $if (kind == 0) {
+        $if (p1 > p2) { $ret ERR_TRN_CONSTRAINT_VIOLATION; }
+        i <- 0; $while (i < n) { $if (w[i] < p1) { w[i] <- p1; } $if (w[i] > p2) { w[i] <- p2; } i <- i + 1; }
+        $ret 0;
+    }
+    $if (kind == 1) { i <- 0; $while (i < n) { $if (w[i] < 0.0) { w[i] <- 0.0; } i <- i + 1; } $ret 0; }
+    $if (kind == 2) {
+        $if (!(p1 > 0.0) || n == 0 || work.len() < n) { $ret ERR_TRN_CONSTRAINT_VIOLATION; }
+        i <- 0; $while (i < n) { work[i] <- w[i]; i <- i + 1; }
+        # insertion sort descending
+        i <- 1;
+        $while (i < n) {
+            x <- work[i]; j <- i - 1;
+            $while (j >= 0 && work[j] < x) { work[j + 1] <- work[j]; j <- j - 1; }
+            work[j + 1] <- x; i <- i + 1;
+        }
+        i <- 0; cum <- 0.0; rho <- 0; theta <- 0.0;
+        $while (i < n) {
+            cum <- cum + work[i];
+            $if (work[i] - (cum - p1) / ((i + 1) as float64) > 0.0) { rho <- i + 1; theta <- (cum - p1) / (rho as float64); }
+            i <- i + 1;
+        }
+        i <- 0; $while (i < n) { x <- w[i] - theta; $if (x < 0.0) { x <- 0.0; } w[i] <- x; i <- i + 1; }
+        $ret 0;
+    }
+    $if (kind == 3) {
+        $if (!(p1 > 0.0)) { $ret ERR_TRN_CONSTRAINT_VIOLATION; }
+        s <- 0.0; i <- 0; $while (i < n) { s <- s + w[i] * w[i]; i <- i + 1; }
+        s <- sqrt(s);
+        $if (s > p1) { i <- 0; $while (i < n) { w[i] <- w[i] * p1 / s; i <- i + 1; } }
+        $ret 0;
+    }
+    $if (kind == 4) {
+        $if (n == 0) { $ret 0; }
+        s <- 0.0; i <- 0; $while (i < n) { s <- s + w[i]; i <- i + 1; }
+        s <- s / (n as float64);
+        i <- 0; $while (i < n) { w[i] <- w[i] - s; i <- i + 1; }
+        $ret 0;
+    }
+    $ret ERR_TRN_CONSTRAINT_UNKNOWN_OP;
+}
+
+$fn:"trn_distill"(&[float64] s, &[float64] t, int64 label, float64 temp, float64 alpha, &float64 loss, &[float64] grad, &[float64] work) -> int64 {
+    $var: int64 k <- s.len(); $var: int64 i <- 0; $var: float64 kl <- 0.0; $var: float64 ce <- 0.0; $var: float64 pt <- 0.0; $var: float64 ps <- 0.0; $var: float64 oh <- 0.0;
+    $if (k < 1 || t.len() != s.len() || grad.len() < k || work.len() < 4 * k || label < 0 || label >= k || !(temp > 0.0) || alpha < 0.0 || alpha > 1.0) { $ret ERR_TRN_INVALID_CONFIG; }
+    $var: &[float64] a <- work[0:k]; $var: &[float64] b <- work[k:2 * k]; $var: &[float64] c <- work[2 * k:3 * k]; $var: &[float64] dd <- work[3 * k:4 * k];
+    i <- 0; $while (i < k) { a[i] <- s[i] / temp; grad[i] <- t[i] / temp; i <- i + 1; }
+    lay_softmax(a, b); lay_softmax(grad, c); lay_softmax(s, dd);
+    i <- 0;
+    $while (i < k) {
+        pt <- c[i]; ps <- b[i];
+        $if (pt > 0.0) { kl <- kl + pt * (lay_log(pt) - lay_log(ps)); }
+        i <- i + 1;
+    }
+    ce <- 0.0 - lay_log(dd[label]);
+    *loss <- alpha * temp * temp * kl + (1.0 - alpha) * ce;
+    i <- 0;
+    $while (i < k) {
+        oh <- 0.0; $if (i == label) { oh <- 1.0; }
+        grad[i] <- alpha * temp * (b[i] - c[i]) + (1.0 - alpha) * (dd[i] - oh);
+        i <- i + 1;
+    }
+    $ret trn_finite(*loss);
+}
+
+$fn:"trn_lora_apply"(&[float64] w, int64 d_out, int64 d_in, &[float64] a, &[float64] b, int64 r, float64 alpha, &[float64] out) -> int64 {
+    $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0; $var: float64 s <- 0.0; $var: float64 sc <- 0.0;
+    $if (r < 1 || d_out < 1 || d_in < 1 || w.len() < d_out * d_in || a.len() < r * d_in || b.len() < d_out * r || out.len() < d_out * d_in) { $ret ERR_TRN_INVALID_CONFIG; }
+    sc <- alpha / (r as float64);
+    i <- 0;
+    $while (i < d_out) {
+        j <- 0;
+        $while (j < d_in) {
+            s <- 0.0; k <- 0;
+            $while (k < r) { s <- s + b[i * r + k] * a[k * d_in + j]; k <- k + 1; }
+            out[i * d_in + j] <- w[i * d_in + j] + sc * s;
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+$fn:"trn_rl_rollout"(&[float64] rew, &[float64] val, float64 last, float64 gamma, float64 lam, &[float64] lpn, &[float64] lpo, float64 clip, &[float64] adv, &[float64] ret, &float64 ploss, &float64 vloss) -> int64 {
+    $var: int64 n <- rew.len(); $var: int64 i <- 0; $var: int64 st <- 0; $var: float64 r <- 0.0; $var: float64 c <- 0.0; $var: float64 x1 <- 0.0; $var: float64 x2 <- 0.0; $var: float64 ps <- 0.0; $var: float64 vs <- 0.0; $var: float64 df <- 0.0;
+    $if (n < 1 || val.len() != rew.len() || lpn.len() != n || lpo.len() != n || adv.len() < n || ret.len() < n || !(clip > 0.0)) { $ret ERR_TRN_MACTF_RL_CONTRACT; }
+    st <- trn_gae(rew, val, last, gamma, lam, adv);
+    $if (st != 0) { $ret st; }
+    i <- 0;
+    $while (i < n) {
+        ret[i] <- adv[i] + val[i];
+        r <- lay_exp(lpn[i] - lpo[i]); c <- r;
+        $if (c < 1.0 - clip) { c <- 1.0 - clip; } $if (c > 1.0 + clip) { c <- 1.0 + clip; }
+        x1 <- r * adv[i]; x2 <- c * adv[i];
+        $if (x1 < x2) { ps <- ps + x1; } $else { ps <- ps + x2; }
+        df <- ret[i] - val[i]; vs <- vs + 0.5 * df * df;
+        i <- i + 1;
+    }
+    *ploss <- 0.0 - ps / (n as float64); *vloss <- vs / (n as float64);
+    $ret trn_finite(*ploss);
+}
+
+$fn:"trn_pow_u"(float64 b, uint64 e) -> float64 {
+    $var: float64 r <- 1.0; $var: float64 x <- b; $var: uint64 k <- e;
+    $while (k > 0) { $if (k % 2 == 1) { r <- r * x; } x <- x * x; k <- k // 2; }
+    $ret r;
+}
+
+$fn:"trn_universal_step"(&[float64] w, &[float64] g, &[float64] m, &[float64] v, uint64 step, float64 lr, float64 b1, float64 b2, float64 eps, float64 wd, float64 max_norm, &[float64] ema, float64 ema_decay) -> int64 {
+    $var: int64 i <- 0; $var: int64 n <- w.len(); $var: float64 nrm <- 0.0; $var: float64 c1 <- 0.0; $var: float64 c2 <- 0.0; $var: float64 mh <- 0.0; $var: float64 vh <- 0.0; $var: float64 x <- 0.0;
+    $if (n < 1 || g.len() != w.len() || m.len() != w.len() || v.len() != w.len() || step < 1 || !(b1 >= 0.0) || b1 >= 1.0 || !(b2 >= 0.0) || b2 >= 1.0 || !(eps > 0.0) || lr < 0.0) { $ret ERR_TRN_INVALID_CONFIG; }
+    $if (max_norm > 0.0) { nrm <- trn_clip_grad_norm(g, max_norm); } $else {
+        i <- 0; $while (i < n) { nrm <- nrm + g[i] * g[i]; i <- i + 1; }
+        nrm <- sqrt(nrm);
+    }
+    $if (trn_finite(nrm) != 0) { $ret ERR_TRN_NON_FINITE_LOSS; }
+    c1 <- 1.0 - trn_pow_u(b1, step); c2 <- 1.0 - trn_pow_u(b2, step);
+    i <- 0;
+    $while (i < n) {
+        x <- b1 * m[i] + (1.0 - b1) * g[i]; m[i] <- x; mh <- x / c1;
+        x <- b2 * v[i] + (1.0 - b2) * g[i] * g[i]; v[i] <- x; vh <- x / c2;
+        w[i] <- w[i] - lr * (mh / (sqrt(vh) + eps) + wd * w[i]);
+        i <- i + 1;
+    }
+    $if (ema.len() == w.len()) { $ret trn_ema(ema, w, ema_decay); }
+    $ret 0;
+}
+
+$fn:"trn_linear_loss"(&[float64] x, uint64 n, uint64 d, &[float64] y, uint64 kind, &[float64] w, float64 bias, uint64 from, uint64 to) -> float64 {
+    $var: uint64 i <- from; $var: uint64 j <- 0; $var: float64 z <- 0.0; $var: float64 s <- 0.0; $var: float64 p <- 0.0;
+    $if (to <= from || to > n) { $ret 0.0; }
+    $while (i < to) {
+        z <- bias; j <- 0; $while (j < d) { z <- z + w[j] * x[i * d + j]; j += 1; }
+        $if (kind == 0) { s <- s + 0.5 * (z - y[i]) * (z - y[i]); }
+        $else {
+            p <- lay_sigmoid(z);
+            $if (y[i] > 0.5) { s <- s - lay_log(p); } $else { s <- s - lay_log(1.0 - p); }
+        }
+        i += 1;
+    }
+    $ret s / ((to - from) as float64);
+}
+
+$fn:"trn_fit_range"(&[float64] x, uint64 n, uint64 d, &[float64] y, uint64 kind, &[float64] w, &float64 bias, uint64 rows, uint64 epochs, uint64 batch, float64 lr, uint64 warmup, float64 max_norm, &[float64] work) -> int64 {
+    $var: uint64 np <- d + 1; $var: uint64 e <- 0; $var: uint64 start <- 0; $var: uint64 end <- 0; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 step <- 0; $var: uint64 bs <- batch;
+    $var: float64 z <- 0.0; $var: float64 r <- 0.0; $var: int64 st <- 0; $var: float64 cnt <- 0.0;
+    $var: &[float64] p <- work[0:np]; $var: &[float64] g <- work[np:2 * np]; $var: &[float64] m <- work[2 * np:3 * np]; $var: &[float64] v <- work[3 * np:4 * np]; $var: &[float64] noema <- work[0:0];
+    $if (bs == 0 || bs > rows) { bs <- rows; }
+    i <- 0; $while (i < d) { p[i] <- w[i]; i += 1; }
+    p[d] <- *bias;
+    i <- 0; $while (i < np) { m[i] <- 0.0; v[i] <- 0.0; i += 1; }
+    $while (e < epochs) {
+        start <- 0;
+        $while (start < rows) {
+            end <- start + bs; $if (end > rows) { end <- rows; }
+            i <- 0; $while (i < np) { g[i] <- 0.0; i += 1; }
+            i <- start;
+            $while (i < end) {
+                z <- p[d]; j <- 0; $while (j < d) { z <- z + p[j] * x[i * d + j]; j += 1; }
+                $if (kind == 0) { r <- z - y[i]; } $else { r <- lay_sigmoid(z) - y[i]; }
+                j <- 0; $while (j < d) { g[j] <- g[j] + r * x[i * d + j]; j += 1; }
+                g[d] <- g[d] + r;
+                i += 1;
+            }
+            cnt <- (end - start) as float64;
+            j <- 0; $while (j < np) { g[j] <- g[j] / cnt; j += 1; }
+            step += 1;
+            st <- trn_universal_step(p, g, m, v, step, lr * trn_constant_warmup(step, warmup), 0.9, 0.999, 0.00000001, 0.0, max_norm, noema, 0.0);
+            $if (st != 0) { $ret st; }
+            start <- end;
+        }
+        e += 1;
+    }
+    i <- 0; $while (i < d) { w[i] <- p[i]; i += 1; }
+    *bias <- p[d];
+    $ret 0;
+}
+
+$fn:"trn_fit"(&[float64] x, uint64 n, uint64 d, &[float64] y, uint64 kind, &[float64] w, &float64 bias, uint64 epochs, uint64 batch, float64 lr, uint64 warmup, float64 max_norm, &[float64] work, &float64 loss) -> int64 {
+    $var: int64 st <- 0;
+    $if (n == 0 || d == 0 || x.len() < n * d || y.len() < n || w.len() < d || work.len() < 4 * (d + 1) || kind > 1 || !(lr > 0.0)) { $ret ERR_TRN_INVALID_CONFIG; }
+    st <- trn_fit_range(x, n, d, y, kind, w, bias, n, epochs, batch, lr, warmup, max_norm, work);
+    $if (st != 0) { $ret st; }
+    *loss <- trn_linear_loss(x, n, d, y, kind, w, *bias, 0, n);
+    $ret trn_finite(*loss);
+}
+
+$fn:"trn_hpo_search"(&[float64] x, uint64 n, uint64 d, &[float64] y, uint64 n_train, uint64 kind, &[float64] lrs, uint64 epochs, uint64 batch, uint64 warmup, &[float64] w, &float64 bias, &uint64 best, &float64 best_loss, &[float64] work) -> int64 {
+    $var: uint64 k <- 0; $var: uint64 j <- 0; $var: int64 st <- 0; $var: float64 b <- 0.0; $var: float64 vl <- 0.0; $var: bool have <- false;
+    $if (n < 2 || d == 0 || n_train == 0 || n_train >= n || lrs.len() == 0 || x.len() < n * d || y.len() < n || w.len() < d || work.len() < 4 * (d + 1) || kind > 1) { $ret ERR_TRN_INVALID_CONFIG; }
+    $while (k < lrs.len()) {
+        $if (!(lrs[k] > 0.0)) { $ret ERR_TRN_INVALID_CONFIG; }
+        j <- 0; $while (j < d) { w[j] <- 0.0; j += 1; }
+        b <- 0.0;
+        st <- trn_fit_range(x, n, d, y, kind, w, &b, n_train, epochs, batch, lrs[k], warmup, 0.0, work);
+        $if (st != 0) { $ret st; }
+        vl <- trn_linear_loss(x, n, d, y, kind, w, b, n_train, n);
+        $if (trn_finite(vl) == 0) { $if (!have || vl < *best_loss) { *best_loss <- vl; *best <- k; have <- true; } }
+        k += 1;
+    }
+    $if (!have) { $ret ERR_TRN_NON_FINITE_LOSS; }
+    j <- 0; $while (j < d) { w[j] <- 0.0; j += 1; }
+    b <- 0.0;
+    st <- trn_fit_range(x, n, d, y, kind, w, &b, n_train, epochs, batch, lrs[*best], warmup, 0.0, work);
+    *bias <- b;
+    $ret st;
+}
+
+$fn:"trn_mactf_train"(&[float64] scores, float64 kappa, float64 floor, float64 cap, &[float64] losses, &[float64] w, &float64 total, &float64 entropy) -> int64 {
+    $var: uint64 i <- 0; $var: int64 st <- 0; $var: float64 s <- 0.0;
+    $if (scores.len() == 0 || losses.len() != scores.len() || w.len() != scores.len()) { $ret ERR_TRN_MACTF_WEIGHT_GUARD; }
+    st <- trn_kappa_softmax(scores, kappa, w);
+    $if (st != 0) { $ret st; }
+    st <- trn_weight_project(w, floor, cap);
+    $if (st != 0) { $ret st; }
+    $while (i < w.len()) { s <- s + w[i] * losses[i]; i += 1; }
+    *total <- s; *entropy <- trn_entropy(w);
+    $ret trn_finite(s);
+}

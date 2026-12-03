@@ -1,0 +1,78 @@
+$lang: 6;
+# core.vtra : integer quantization primitives of the quantization and compression library (doc sections 1-2).
+#   Values are int64 (already fixed point); scales are Q16 uint64 (real step per code).
+#   qnt_max_abs(&[int64] x) -> uint64
+#   qnt_scale_q16(max_abs, qmax) -> uint64                 symmetric scale: max_abs * 65536 / qmax (at least one)
+#   qnt_quantize(x, scale_q16, qmax) -> int64              round half away from zero, clamped to plus or minus qmax
+#   qnt_dequantize(q, scale_q16) -> int64                  q * scale in Q16
+#   qnt_quantize_row(&[int64] x, &[int64] q, qmax) -> uint64   whole row with its own scale, returns the scale
+#   qnt_pack_int4(&[int64] q, &[uint8] out) -> int64       two codes (minus eight to seven) per byte, low nibble first; out needs (n + 1) / 2 bytes
+#   qnt_unpack_int4(&[uint8] in, &[int64] q)
+#   float codes (fp8, fp4, nf4), asymmetric, per channel and observers: see floats.vtra
+
+$const: int64 ERR_QNT_INVALID_ARGUMENT <- 9640;
+$const: int64 ERR_QNT_OUT_OF_RANGE <- 9641;
+
+$fn:"qnt_abs"(int64 v) -> uint64 {
+    $if (v < 0) { $ret (0 - v) as uint64; }
+    $ret v as uint64;
+}
+
+$fn:"qnt_max_abs"(&[int64] x) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 m <- 0;
+    $var: uint64 a <- 0;
+    $while (i < x.len()) { a <- qnt_abs(x[i]); $if (a > m) { m <- a; } i += 1; }
+    $ret m;
+}
+
+$fn:"qnt_scale_q16"(uint64 max_abs, uint64 qmax) -> uint64 {
+    $var: uint64 s <- 0;
+    $if (qmax == 0) { $ret 1; }
+    s <- (max_abs * 65536) // qmax;
+    $if (s == 0) { $ret 1; }
+    $ret s;
+}
+
+$fn:"qnt_quantize"(int64 x, uint64 scale, uint64 qmax) -> int64 {
+    $var: uint64 a <- (qnt_abs(x) * 65536 * 2 + scale) // (scale * 2);
+    $if (a > qmax) { a <- qmax; }
+    $if (x < 0) { $ret 0 - (a as int64); }
+    $ret a as int64;
+}
+
+$fn:"qnt_dequantize"(int64 q, uint64 scale) -> int64 { $ret q * (scale as int64); }
+
+$fn:"qnt_quantize_row"(&[int64] x, &[int64] q, uint64 qmax) -> uint64 {
+    $var: uint64 s <- qnt_scale_q16(qnt_max_abs(x), qmax);
+    $var: uint64 i <- 0;
+    $while (i < x.len()) { q[i] <- qnt_quantize(x[i], s, qmax); i += 1; }
+    $ret s;
+}
+
+$fn:"qnt_pack_int4"(&[int64] q, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $if (out.len() < (q.len() + 1) // 2) { $ret ERR_QNT_INVALID_ARGUMENT; }
+    $while (i < q.len()) {
+        $if (q[i] < -8 || q[i] > 7) { $ret ERR_QNT_OUT_OF_RANGE; }
+        v <- ((q[i] + 8) as uint64) & 15;
+        $if ((i & 1) == 0) { out[i // 2] <- v as uint8; } $else { out[i // 2] <- ((out[i // 2] as uint64) | (v <&s 4)) as uint8; }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"qnt_unpack_int4"(&[uint8] inp, &[int64] q) {
+    $var: uint64 i <- 0;
+    $var: uint64 b <- 0;
+    $while (i < q.len()) {
+        b <- inp[i // 2] as uint64;
+        $if ((i & 1) != 0) { b <- b >&s 4; }
+        q[i] <- ((b & 15) as int64) - 8;
+        i += 1;
+    }
+    $ret;
+}
+
+

@@ -1,0 +1,62 @@
+$lang: 6;
+# core.vtra : loss scaling, checkpoint segments and distribution parameter checks of the data, amp and distributions library (doc sections 1-3).
+#   amp_scale_update(&AmpScaler s, found_inf)       dynamic loss scale: halves (floor one) on overflow, doubles after growth_interval clean steps
+#   amp_unscale_q16(grad, scale) -> uint64           gradient divided by the scale, Q16 in and out
+#   amp_ckpt_segments(layers, segments, i, &start, &end) -> int64     activation checkpoint segment bounds
+#   amp_dist_valid_probs(&[uint64] p) -> int64      Q16 probabilities must sum to 65536 (ERR_AMP_INVALID_DISTRIBUTION otherwise)
+#   amp_autocast_f16(&[float64] x, &[float64] out) -> uint64     see dist.vtra
+
+$const: int64 ERR_AMP_INVALID_ARGUMENT <- 6370;
+$const: int64 ERR_AMP_INVALID_DISTRIBUTION <- 6371;
+
+$struct:AmpScaler {
+    uint64 scale;
+    uint64 growth_interval;
+    uint64 clean_steps;
+    uint64 skipped;
+}
+
+$fn:"amp_scaler_init"(&AmpScaler s, uint64 scale, uint64 growth_interval) {
+    s.scale <- scale; s.growth_interval <- growth_interval; s.clean_steps <- 0; s.skipped <- 0;
+    $ret;
+}
+
+$fn:"amp_scale_update"(&AmpScaler s, uint64 found_inf) {
+    $if (found_inf != 0) {
+        s.scale <- s.scale // 2;
+        $if (s.scale == 0) { s.scale <- 1; }
+        s.clean_steps <- 0; s.skipped += 1;
+        $ret;
+    }
+    s.clean_steps += 1;
+    $if (s.clean_steps >= s.growth_interval) {
+        $if (s.scale < 0x8000000000000000) { s.scale <- s.scale * 2; }
+        s.clean_steps <- 0;
+    }
+    $ret;
+}
+
+$fn:"amp_unscale_q16"(uint64 grad, uint64 scale) -> uint64 {
+    $if (scale == 0) { $ret 0; }
+    $ret grad // scale;
+}
+
+$fn:"amp_ckpt_segments"(uint64 layers, uint64 segments, uint64 i, &uint64 start, &uint64 end) -> int64 {
+    $var: uint64 q <- 0;
+    $var: uint64 r <- 0;
+    $if (segments == 0 || i >= segments || segments > layers) { $ret ERR_AMP_INVALID_ARGUMENT; }
+    q <- layers // segments; r <- layers % segments;
+    $if (i < r) { *start <- i * (q + 1); *end <- *start + q + 1; }
+    $else { *start <- r * (q + 1) + (i - r) * q; *end <- *start + q; }
+    $ret 0;
+}
+
+$fn:"amp_dist_valid_probs"(&[uint64] p) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 sum <- 0;
+    $while (i < p.len()) { sum += p[i]; i += 1; }
+    $if (sum != 65536) { $ret ERR_AMP_INVALID_DISTRIBUTION; }
+    $ret 0;
+}
+
+

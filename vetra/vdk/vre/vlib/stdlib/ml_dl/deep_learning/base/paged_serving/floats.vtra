@@ -1,0 +1,142 @@
+$lang: 6;
+# floats.vtra : sampling logic (doc sections 2 and 4).
+#   vll_params_check(temperature, top_p, top_k, min_p, max_tokens, n) -> int64   ERR_VLLM_INVALID_SAMPLING_PARAMS
+#   vll_temperature(&[float64] logits, t) -> int64             divide in place; t == 0 is rejected (use greedy)
+#   vll_softmax(&[float64] logits, &[float64] probs) -> int64
+#   vll_top_k(&[float64] logits, k) -> int64                   logits below the k-th largest become -1e20
+#   vll_top_p(&[float64] probs, p) -> int64                    zero outside the smallest nucleus, renormalize
+#   vll_min_p(&[float64] probs, min_p) -> int64                zero entries below min_p * max, renormalize
+#   vll_repetition_penalty(&[float64] logits, &[uint64] seen, penalty) -> int64
+#   vll_argmax(&[float64] v) -> uint64
+#   vll_sample(&[float64] probs, u) -> uint64                  inverse cdf pick for u in [0,1)
+#   vll_spec_accept(p_target, p_draft, u) -> int64             1 when u * p_draft <= p_target
+
+$import: ../layers;
+$import: ./core;
+
+$fn:"vll_params_check"(float64 temperature, float64 top_p, uint64 top_k, float64 min_p, uint64 max_tokens, uint64 n) -> int64 {
+    $if (temperature < 0.0 || top_p <= 0.0 || top_p > 1.0 || min_p < 0.0 || min_p > 1.0 || max_tokens == 0 || n == 0) { $ret ERR_VLLM_INVALID_SAMPLING_PARAMS; }
+    $ret 0;
+}
+
+$fn:"vll_temperature"(&[float64] logits, float64 t) -> int64 {
+    $var: uint64 i <- 0;
+    $if (t <= 0.0) { $ret ERR_VLLM_INVALID_SAMPLING_PARAMS; }
+    $while (i < logits.len()) { logits[i] <- logits[i] / t; i += 1; }
+    $ret 0;
+}
+
+$fn:"vll_softmax"(&[float64] logits, &[float64] probs) -> int64 {
+    $var: uint64 i <- 0;
+    $var: float64 mx <- 0.0;
+    $var: float64 s <- 0.0;
+    $if (logits.len() == 0 || probs.len() < logits.len()) { $ret ERR_VLLM_INVALID_SAMPLING_PARAMS; }
+    mx <- logits[0];
+    $while (i < logits.len()) { $if (logits[i] > mx) { mx <- logits[i]; } i += 1; }
+    i <- 0;
+    $while (i < logits.len()) { probs[i] <- lay_exp(logits[i] - mx); s <- s + probs[i]; i += 1; }
+    i <- 0;
+    $while (i < logits.len()) { probs[i] <- probs[i] / s; i += 1; }
+    $ret 0;
+}
+
+$fn:"vll_top_k"(&[float64] logits, uint64 k) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 rank <- 0;
+    $if (k == 0 || k >= logits.len()) { $ret 0; }
+    $while (i < logits.len()) {
+        rank <- 0; j <- 0;
+        $while (j < logits.len()) {
+            $if (logits[j] > logits[i] || (logits[j] == logits[i] && j < i)) { rank += 1; }
+            j += 1;
+        }
+        $if (rank >= k) { logits[i] <- -1.0e20; }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"vll_renorm"(&[float64] probs) {
+    $var: uint64 i <- 0;
+    $var: float64 s <- 0.0;
+    $while (i < probs.len()) { s <- s + probs[i]; i += 1; }
+    i <- 0;
+    $if (s > 0.0) { $while (i < probs.len()) { probs[i] <- probs[i] / s; i += 1; } }
+    $ret;
+}
+
+$fn:"vll_top_p"(&[float64] probs, float64 p) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: float64 above <- 0.0;
+    $if (p <= 0.0 || p > 1.0) { $ret ERR_VLLM_INVALID_SAMPLING_PARAMS; }
+    $var: float64 keep_mass <- 0.0;
+    # an entry is kept when the mass of strictly larger entries is below p
+    $while (i < probs.len()) {
+        above <- 0.0; j <- 0;
+        $while (j < probs.len()) {
+            $if (probs[j] > probs[i] || (probs[j] == probs[i] && j < i)) { above <- above + probs[j]; }
+            j += 1;
+        }
+        $if (above >= p) { probs[i] <- 0.0; }
+        i += 1;
+    }
+    vll_renorm(probs);
+    $ret 0;
+}
+
+$fn:"vll_min_p"(&[float64] probs, float64 min_p) -> int64 {
+    $var: uint64 i <- 0;
+    $var: float64 mx <- 0.0;
+    $if (min_p < 0.0 || min_p > 1.0) { $ret ERR_VLLM_INVALID_SAMPLING_PARAMS; }
+    $while (i < probs.len()) { $if (probs[i] > mx) { mx <- probs[i]; } i += 1; }
+    i <- 0;
+    $while (i < probs.len()) { $if (probs[i] < min_p * mx) { probs[i] <- 0.0; } i += 1; }
+    vll_renorm(probs);
+    $ret 0;
+}
+
+# true when seen[i] already occurred at a lower index (the penalty applies once per distinct token)
+$fn:"vll_seen_before"(&[uint64] seen, uint64 i) -> bool {
+    $var: uint64 j <- 0;
+    $while (j < i) { $if (seen[j] == seen[i]) { $ret true; } j += 1; }
+    $ret false;
+}
+
+$fn:"vll_repetition_penalty"(&[float64] logits, &[uint64] seen, float64 penalty) -> int64 {
+    $var: uint64 i <- 0;
+    $if (penalty <= 0.0) { $ret ERR_VLLM_INVALID_SAMPLING_PARAMS; }
+    $while (i < seen.len()) {
+        $if (seen[i] < logits.len() && !vll_seen_before(seen, i)) {
+            $if (logits[seen[i]] > 0.0) { logits[seen[i]] <- logits[seen[i]] / penalty; } $else { logits[seen[i]] <- logits[seen[i]] * penalty; }
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"vll_argmax"(&[float64] v) -> uint64 {
+    $var: uint64 i <- 1;
+    $var: uint64 b <- 0;
+    $while (i < v.len()) { $if (v[i] > v[b]) { b <- i; } i += 1; }
+    $ret b;
+}
+
+$fn:"vll_sample"(&[float64] probs, float64 u) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: float64 c <- 0.0;
+    $var: uint64 last <- 0;
+    $while (i < probs.len()) {
+        $if (probs[i] > 0.0) { last <- i; }
+        c <- c + probs[i];
+        $if (u < c) { $ret i; }
+        i += 1;
+    }
+    $ret last;
+}
+
+$fn:"vll_spec_accept"(float64 p_target, float64 p_draft, float64 u) -> int64 {
+    $if (u * p_draft <= p_target) { $ret 1; }
+    $ret 0;
+}

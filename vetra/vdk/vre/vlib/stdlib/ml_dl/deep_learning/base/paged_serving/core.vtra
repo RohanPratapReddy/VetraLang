@@ -1,0 +1,149 @@
+$lang: 6;
+# core.vtra : serving engine integer logic (doc sections 1 to 4, 11).
+#   vll_blocks_needed(tokens, block_tokens) -> uint64
+#   vll_pool_init(&[uint64] refs)                          all blocks free (ref zero)
+#   vll_alloc(&[uint64] refs) -> uint64                    block index with ref one, VLL_NO_BLOCK when exhausted
+#   vll_alloc_seq(&[uint64] refs, n, &[uint64] out) -> int64   n blocks or ERR_VLLM_KV_BLOCK_EXHAUSTED (rolled back)
+#   vll_free(&[uint64] refs, block) -> int64               drop one reference
+#   vll_share(&[uint64] refs, block) -> int64              prefix sharing: add a reference
+#   vll_cow(&[uint64] refs, block) -> uint64               copy on write: private block (same one when ref is one), VLL_NO_BLOCK when exhausted
+#   vll_free_count(&[uint64] refs) -> uint64
+#   vll_schedule(&[uint64] pending_tokens, &[uint64] take, token_budget, max_seqs) -> uint64   continuous batching: sequences admitted in order within budget; take[i] = tokens scheduled
+#   vll_seq_check(prompt, max_new, max_model_len) -> int64 ERR_VLLM_SEQUENCE_TOO_LONG
+#   vll_fsm_next(state, event) -> uint64                   VLL_ST_* table
+#   vll_prefix_match(&[uint64] a, &[uint64] b, block_tokens) -> uint64   shared whole blocks of two token id sequences
+
+$const: int64 ERR_VLLM_ENGINE_NOT_READY <- 9660;
+$const: int64 ERR_VLLM_KV_BLOCK_EXHAUSTED <- 9661;
+$const: int64 ERR_VLLM_SEQUENCE_TOO_LONG <- 9662;
+$const: int64 ERR_VLLM_INVALID_SAMPLING_PARAMS <- 9663;
+$const: int64 ERR_VLLM_LORA_ADAPTER_NOT_FOUND <- 9664;
+$const: int64 ERR_VLLM_GRAMMAR_COMPILE_FAILED <- 9665;
+$const: int64 ERR_VLLM_SPECULATIVE_DRAFT_INVALID <- 9666;
+$const: int64 ERR_VLLM_CUDAGRAPH_SHAPE_MISS <- 9667;
+$const: int64 ERR_VLLM_DISAGG_KV_HANDOFF_TIMEOUT <- 9668;
+$const: int64 ERR_VLLM_MM_PREPROCESS_MISMATCH <- 9669;
+$const: int64 ERR_VLLM_PREFIX_COW_VIOLATION <- 9670;
+$const: int64 ERR_VLLM_MACTF_KAPPA_DIVERGED <- 9671;
+$const: uint64 VLL_NO_BLOCK <- 0xFFFFFFFFFFFFFFFF;
+$const: uint64 VLL_ST_UNINIT <- 0;
+$const: uint64 VLL_ST_KV_READY <- 1;
+$const: uint64 VLL_ST_PREFILL <- 2;
+$const: uint64 VLL_ST_DECODE <- 3;
+$const: uint64 VLL_ST_SPECULATIVE <- 4;
+$const: uint64 VLL_ST_PREEMPT <- 5;
+$const: uint64 VLL_ST_DISAGG <- 6;
+$const: uint64 VLL_ST_MACTF <- 7;
+$const: uint64 VLL_ST_FAULT <- 8;
+
+$fn:"vll_blocks_needed"(uint64 tokens, uint64 bt) -> uint64 {
+    $if (bt == 0) { $ret 0; }
+    $ret (tokens + bt - 1) // bt;
+}
+
+$fn:"vll_pool_init"(&[uint64] refs) {
+    $var: uint64 i <- 0;
+    $while (i < refs.len()) { refs[i] <- 0; i += 1; }
+    $ret;
+}
+
+$fn:"vll_alloc"(&[uint64] refs) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < refs.len()) { $if (refs[i] == 0) { refs[i] <- 1; $ret i; } i += 1; }
+    $ret VLL_NO_BLOCK;
+}
+
+$fn:"vll_free_count"(&[uint64] refs) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $while (i < refs.len()) { $if (refs[i] == 0) { c += 1; } i += 1; }
+    $ret c;
+}
+
+$fn:"vll_alloc_seq"(&[uint64] refs, uint64 n, &[uint64] out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 j <- 0;
+    $if (out.len() < n) { $ret ERR_VLLM_SEQUENCE_TOO_LONG; }
+    $while (i < n) {
+        b <- vll_alloc(refs);
+        $if (b == VLL_NO_BLOCK) {
+            j <- 0;
+            $while (j < i) { refs[out[j]] <- 0; j += 1; }
+            $ret ERR_VLLM_KV_BLOCK_EXHAUSTED;
+        }
+        out[i] <- b; i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"vll_free"(&[uint64] refs, uint64 block) -> int64 {
+    $if (block >= refs.len() || refs[block] == 0) { $ret ERR_VLLM_PREFIX_COW_VIOLATION; }
+    refs[block] -= 1;
+    $ret 0;
+}
+
+$fn:"vll_share"(&[uint64] refs, uint64 block) -> int64 {
+    $if (block >= refs.len() || refs[block] == 0) { $ret ERR_VLLM_PREFIX_COW_VIOLATION; }
+    refs[block] += 1;
+    $ret 0;
+}
+
+$fn:"vll_cow"(&[uint64] refs, uint64 block) -> uint64 {
+    $var: uint64 n <- 0;
+    $if (block >= refs.len() || refs[block] == 0) { $ret VLL_NO_BLOCK; }
+    $if (refs[block] == 1) { $ret block; }
+    n <- vll_alloc(refs);
+    $if (n == VLL_NO_BLOCK) { $ret VLL_NO_BLOCK; }
+    refs[block] -= 1;
+    $ret n;
+}
+
+$fn:"vll_schedule"(&[uint64] pending, &[uint64] take, uint64 budget, uint64 max_seqs) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 used <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 t <- 0;
+    $while (i < pending.len() && i < take.len()) {
+        take[i] <- 0;
+        $if (n < max_seqs && used < budget && pending[i] > 0) {
+            t <- pending[i];
+            $if (t > budget - used) { t <- budget - used; }
+            take[i] <- t; used += t; n += 1;
+        }
+        i += 1;
+    }
+    $ret used;
+}
+
+$fn:"vll_seq_check"(uint64 prompt, uint64 max_new, uint64 max_len) -> int64 {
+    $if (prompt + max_new > max_len) { $ret ERR_VLLM_SEQUENCE_TOO_LONG; }
+    $ret 0;
+}
+
+# events: 0 init, 1 prefill, 2 decode, 3 speculate, 4 preempt, 5 resume, 6 handoff, 7 rollout sync, 8 fault, 9 reset
+$fn:"vll_fsm_next"(uint64 state, uint64 event) -> uint64 {
+    $if (event == 8) { $ret VLL_ST_FAULT; }
+    $if (event == 9) { $ret VLL_ST_KV_READY; }
+    $if (state == VLL_ST_FAULT) { $ret VLL_ST_FAULT; }
+    $if (state == VLL_ST_UNINIT && event == 0) { $ret VLL_ST_KV_READY; }
+    $if (state == VLL_ST_KV_READY && event == 1) { $ret VLL_ST_PREFILL; }
+    $if (state == VLL_ST_PREFILL && event == 2) { $ret VLL_ST_DECODE; }
+    $if (state == VLL_ST_PREFILL && event == 6) { $ret VLL_ST_DISAGG; }
+    $if (state == VLL_ST_DISAGG && event == 2) { $ret VLL_ST_DECODE; }
+    $if (state == VLL_ST_DECODE && event == 3) { $ret VLL_ST_SPECULATIVE; }
+    $if (state == VLL_ST_SPECULATIVE && event == 2) { $ret VLL_ST_DECODE; }
+    $if (state == VLL_ST_DECODE && event == 4) { $ret VLL_ST_PREEMPT; }
+    $if (state == VLL_ST_PREEMPT && event == 5) { $ret VLL_ST_DECODE; }
+    $if (state == VLL_ST_DECODE && event == 7) { $ret VLL_ST_MACTF; }
+    $if (state == VLL_ST_MACTF && event == 2) { $ret VLL_ST_DECODE; }
+    $ret VLL_ST_FAULT;
+}
+
+$fn:"vll_prefix_match"(&[uint64] a, &[uint64] b, uint64 bt) -> uint64 {
+    $var: uint64 i <- 0;
+    $if (bt == 0) { $ret 0; }
+    $while (i < a.len() && i < b.len() && a[i] == b[i]) { i += 1; }
+    $ret i // bt;
+}
+
