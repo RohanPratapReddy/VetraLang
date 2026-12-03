@@ -1,0 +1,171 @@
+$lang: 6;
+#   Work stealing deque over a caller slice: WsDeque { buf, top, bottom }  capacity is buf.len
+#     rtn_ws_init(&WsDeque d, &[uint64] buf), rtn_ws_push_bottom(&WsDeque d, uint64 task) -> int64 (RTN_E_CHANNEL_FULL when full; the document grows the ring)
+#     rtn_ws_pop_bottom(&WsDeque d, &uint64 task) -> bool (owner end, LIFO), rtn_ws_steal_top(&WsDeque d, &uint64 task) -> bool (thief end, FIFO), rtn_ws_len(&WsDeque d) -> uint64
+#     rtn_ws_steal_half(&WsDeque victim, &WsDeque into) -> uint64      moves max(1, len / 2) tasks from the top of the victim to the bottom of into (fewer when into fills up); 0 for an empty victim
+#   RoutineWaitGroup: rtn_wg_add(&uint64 count, uint64 n), rtn_wg_done(&uint64 count) -> int64 (RTN_E_WAITGROUP_UNDERFLOW at zero), rtn_wg_is_zero(&uint64 count) -> bool
+#   StopToken and TaskScope cancellation: StopState { requested, reason }
+#     rtn_stop_request(&StopState s, uint64 reason) -> bool          first request wins (true), reason is an RTN_CANCEL_* value; rtn_stop_requested(&StopState s) -> bool
+#     rtn_scope_propagate(&StopState parent, &[uint64] children_requested, &[uint64] children_reason)      a parent stop sets every child that is not stopped yet to RTN_CANCEL_PARENTCANCELLED
+#   Traffic controller: TcPolicy { low, high } watermarks in percent
+#     rtn_tc_policy(&TcPolicy p, uint64 low, uint64 high) -> int64      RTN_E_WATERMARK_INVERTED when low >= high or high > 100
+#     rtn_tc_admit(&TcPolicy p, uint64 queue_pct, bool degraded_ok) -> uint64        RTN_ADMIT_ADMIT below low; between low and high AdmitDegraded when degraded_ok else Admit; at or above high Defer, at or above 100 Shed
+#   Scheduler lanes: LaneQueue { items, ticks, head, count } in FIFO order
+#     rtn_lane_init(&LaneQueue q, &[uint64] items, &[uint64] ticks), rtn_lane_push(&LaneQueue q, uint64 item, uint64 tick) -> int64 (RTN_E_CHANNEL_FULL), rtn_lane_len(&LaneQueue q) -> uint64
+#     rtn_sched_pick(&LaneQueue p0, &LaneQueue p1, &LaneQueue p2, uint64 now, uint64 quantum, &uint64 item) -> int64
+#       first promotes the head of p2 to p1 while it has waited more than 4 * quantum (one lane per call of the aging rule), then dispatches p0 before p1 before p2; answers the lane 0 .. 2 the item came from, or -1 when all lanes are empty
+#     rtn_sched_global_due(uint64 tick) -> bool                         the global queue is consulted on every 61st scheduling tick
+#   Steal order: rtn_steal_class(uint64 topology, uint64 distance) -> uint64     distance 0 SMT sibling, 1 same L3, 2 same socket, 3 remote NUMA node: the rank of that victim class under RTN_STEAL_SMTSIBLINGFIRST (the distance itself); 0xFFFFFFFFFFFFFFFF for the topologies the document does not order
+$import: ./errors;
+$import: ./enums;
+
+$struct:WsDeque {
+    &[uint64] buf;
+    uint64 top;
+    uint64 bottom;
+}
+
+$fn:"rtn_ws_init"(&WsDeque d, &[uint64] buf) { d.buf <- buf; d.top <- 0; d.bottom <- 0; $ret; }
+$fn:"rtn_ws_len"(&WsDeque d) -> uint64 { $ret d.bottom - d.top; }
+
+$fn:"rtn_ws_push_bottom"(&WsDeque d, uint64 task) -> int64 {
+    $if (d.buf.len == 0 || d.bottom - d.top >= d.buf.len) { $ret RTN_E_CHANNEL_FULL; }
+    d.buf[d.bottom % d.buf.len] <- task;
+    d.bottom += 1;
+    $ret RTN_OK;
+}
+
+$fn:"rtn_ws_pop_bottom"(&WsDeque d, &uint64 task) -> bool {
+    $if (d.bottom == d.top) { $ret false; }
+    d.bottom -= 1;
+    *task <- d.buf[d.bottom % d.buf.len];
+    $ret true;
+}
+
+$fn:"rtn_ws_steal_top"(&WsDeque d, &uint64 task) -> bool {
+    $if (d.bottom == d.top) { $ret false; }
+    *task <- d.buf[d.top % d.buf.len];
+    d.top += 1;
+    $ret true;
+}
+
+$fn:"rtn_ws_steal_half"(&WsDeque victim, &WsDeque into) -> uint64 {
+    $var: uint64 n <- rtn_ws_len(victim) // 2;
+    $var: uint64 moved <- 0;
+    $var: uint64 t <- 0;
+    $if (rtn_ws_len(victim) == 0) { $ret 0; }
+    $if (n == 0) { n <- 1; }
+    $while (moved < n) {
+        $if (rtn_ws_len(into) >= into.buf.len) { $break; }
+        rtn_ws_steal_top(victim, &t);
+        rtn_ws_push_bottom(into, t);
+        moved += 1;
+    }
+    $ret moved;
+}
+
+$fn:"rtn_wg_add"(&uint64 count, uint64 n) { *count <- *count + n; $ret; }
+
+$fn:"rtn_wg_done"(&uint64 count) -> int64 {
+    $if (*count == 0) { $ret RTN_E_WAITGROUP_UNDERFLOW; }
+    *count <- *count - 1;
+    $ret RTN_OK;
+}
+
+$fn:"rtn_wg_is_zero"(&uint64 count) -> bool { $ret *count == 0; }
+
+$struct:StopState {
+    uint64 requested;
+    uint64 reason;
+}
+
+$fn:"rtn_stop_request"(&StopState s, uint64 reason) -> bool {
+    $if (s.requested != 0) { $ret false; }
+    s.requested <- 1;
+    s.reason <- reason;
+    $ret true;
+}
+
+$fn:"rtn_stop_requested"(&StopState s) -> bool { $ret s.requested != 0; }
+
+$fn:"rtn_scope_propagate"(&StopState parent, &[uint64] children_requested, &[uint64] children_reason) {
+    $var: uint64 i <- 0;
+    $if (parent.requested == 0) { $ret; }
+    $while (i < children_requested.len && i < children_reason.len) {
+        $if (children_requested[i] == 0) { children_requested[i] <- 1; children_reason[i] <- RTN_CANCEL_PARENTCANCELLED; }
+        i += 1;
+    }
+    $ret;
+}
+
+$struct:TcPolicy {
+    uint64 low;
+    uint64 high;
+}
+
+$fn:"rtn_tc_policy"(&TcPolicy p, uint64 low, uint64 high) -> int64 {
+    $if (low >= high || high > 100) { $ret RTN_E_WATERMARK_INVERTED; }
+    p.low <- low; p.high <- high;
+    $ret RTN_OK;
+}
+
+$fn:"rtn_tc_admit"(&TcPolicy p, uint64 queue_pct, bool degraded_ok) -> uint64 {
+    $if (queue_pct >= 100) { $ret RTN_ADMIT_SHED; }
+    $if (queue_pct >= p.high) { $ret RTN_ADMIT_DEFER; }
+    $if (queue_pct >= p.low && degraded_ok) { $ret RTN_ADMIT_ADMITDEGRADED; }
+    $ret RTN_ADMIT_ADMIT;
+}
+
+$struct:LaneQueue {
+    &[uint64] items;
+    &[uint64] ticks;
+    uint64 head;
+    uint64 count;
+}
+
+$fn:"rtn_lane_init"(&LaneQueue q, &[uint64] items, &[uint64] ticks) {
+    q.items <- items; q.ticks <- ticks; q.head <- 0; q.count <- 0;
+    $ret;
+}
+
+$fn:"rtn_lane_len"(&LaneQueue q) -> uint64 { $ret q.count; }
+
+$fn:"rtn_lane_push"(&LaneQueue q, uint64 item, uint64 tick) -> int64 {
+    $var: uint64 at <- 0;
+    $if (q.items.len == 0 || q.ticks.len < q.items.len || q.count >= q.items.len) { $ret RTN_E_CHANNEL_FULL; }
+    at <- (q.head + q.count) % q.items.len;
+    q.items[at] <- item;
+    q.ticks[at] <- tick;
+    q.count += 1;
+    $ret RTN_OK;
+}
+
+$fn:"rtn_lane_pop"(&LaneQueue q, &uint64 item) {
+    *item <- q.items[q.head];
+    q.head <- (q.head + 1) % q.items.len;
+    q.count -= 1;
+    $ret;
+}
+
+$fn:"rtn_sched_pick"(&LaneQueue p0, &LaneQueue p1, &LaneQueue p2, uint64 now, uint64 quantum, &uint64 item) -> int64 {
+    $var: uint64 moved <- 0;
+    $var: uint64 tick <- 0;
+    $while (p2.count > 0 && now - p2.ticks[p2.head] > quantum * 4 && p1.count < p1.items.len) {
+        tick <- p2.ticks[p2.head];
+        rtn_lane_pop(p2, &moved);
+        rtn_lane_push(p1, moved, tick);
+    }
+    $if (p0.count > 0) { rtn_lane_pop(p0, item); $ret 0; }
+    $if (p1.count > 0) { rtn_lane_pop(p1, item); $ret 1; }
+    $if (p2.count > 0) { rtn_lane_pop(p2, item); $ret 2; }
+    $ret 0 - 1;
+}
+
+$fn:"rtn_sched_global_due"(uint64 tick) -> bool { $ret tick > 0 && tick % 61 == 0; }
+
+$fn:"rtn_steal_class"(uint64 topology, uint64 distance) -> uint64 {
+    $if (distance > 3) { $ret 0xFFFFFFFFFFFFFFFF; }
+    # the document fixes only the SmtSiblingFirst order (sibling, same L3, same socket, remote node: section 1.3); the other topologies are not specified
+    $if (topology == RTN_STEAL_SMTSIBLINGFIRST) { $ret distance; }
+    $ret 0xFFFFFFFFFFFFFFFF;
+}

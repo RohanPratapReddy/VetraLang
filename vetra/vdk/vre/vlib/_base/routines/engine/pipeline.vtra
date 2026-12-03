@@ -1,0 +1,134 @@
+$lang: 6;
+# pipeline.vtra : the pipeline model of std-routines-library 6 and the reorder buffer of 4.2 as pure logic.
+#   Hazards (HazardKind of enums): instruction records in a caller slice, four words each: op, dst, src_a, src_b. op: RTN_OP_ALU 0, RTN_OP_LOAD 1, RTN_OP_BRANCH 2. A register number of 0 is "no register".
+#     rtn_hazard_between(&[uint64] ins, uint64 earlier, uint64 later) -> uint64     RTN_HAZ_RAW (later reads what earlier writes), else WAW (same destination), else WAR (later writes what earlier reads), else None
+#     rtn_pipe_cycles(&[uint64] ins, bool forwarding, uint64 flush_penalty, &uint64 stalls) -> uint64      cycles of the five stage in order pipe IF ID EX MEM WB for the stream: n + 4 + stalls.
+#       A RAW dependency at distance 1 costs 0 stalls with forwarding (ALU producer) or 1 (load producer, the load use hazard), without forwarding 2; at distance 2 costs 0 with forwarding and 1 without; branches add flush_penalty cycles each (a mispredicted branch)
+#   Reorder buffer over caller slices (capacity is state.len): RobState { state, value, head, tail, count, commit_width } with entry state RTN_ROB_FREE 0, PENDING 1, DONE 2, EXCEPTION 3
+#     rtn_rob_init(&Rob r, &[uint64] state, &[uint64] value, uint64 commit_width) -> int64      RTN_E_ARGUMENT for a zero capacity or width
+#     rtn_rob_allocate(&Rob r, &uint64 slot) -> bool            false when full (the issue stage stalls: HazardKind::Structural); slots follow program order
+#     rtn_rob_complete(&Rob r, uint64 slot, uint64 v) -> int64, rtn_rob_mark_exception(&Rob r, uint64 slot) -> int64     RTN_E_ARGUMENT for a slot that is not pending
+#     rtn_rob_retire(&Rob r, &[uint64] out, &uint64 n) -> int64 retires up to commit_width DONE entries from the head in order into out; stops at the first PENDING one; an EXCEPTION at the head answers RTN_E_ROB_SPECULATION_SQUASHED after flushing everything
+#     rtn_rob_flush(&Rob r)                                     squash every entry; rtn_rob_len(&Rob r) -> uint64
+$import: ./errors;
+$import: ./enums;
+
+$const: uint64 RTN_OP_ALU <- 0;
+$const: uint64 RTN_OP_LOAD <- 1;
+$const: uint64 RTN_OP_BRANCH <- 2;
+
+$fn:"rtn_hazard_between"(&[uint64] ins, uint64 earlier, uint64 later) -> uint64 {
+    $var: uint64 ed <- ins[earlier * 4 + 1];
+    $var: uint64 ea <- ins[earlier * 4 + 2];
+    $var: uint64 eb <- ins[earlier * 4 + 3];
+    $var: uint64 ld <- ins[later * 4 + 1];
+    $var: uint64 la <- ins[later * 4 + 2];
+    $var: uint64 lb <- ins[later * 4 + 3];
+    $if (ed != 0 && (la == ed || lb == ed)) { $ret RTN_HAZ_RAW; }
+    $if (ed != 0 && ld == ed) { $ret RTN_HAZ_WAW; }
+    $if (ld != 0 && (ea == ld || eb == ld)) { $ret RTN_HAZ_WAR; }
+    $ret RTN_HAZ_NONE;
+}
+
+# stalls the later instruction waits because of a RAW dependency on the earlier one at the given distance (1 or 2)
+$fn:"rtn_raw_stalls"(&[uint64] ins, uint64 earlier, uint64 later, bool forwarding) -> uint64 {
+    $var: uint64 dist <- later - earlier;
+    $if (rtn_hazard_between(ins, earlier, later) != RTN_HAZ_RAW) { $ret 0; }
+    $if (forwarding) {
+        $if (dist == 1 && ins[earlier * 4] == RTN_OP_LOAD) { $ret 1; }
+        $ret 0;
+    }
+    $if (dist == 1) { $ret 2; }
+    $if (dist == 2) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"rtn_pipe_cycles"(&[uint64] ins, bool forwarding, uint64 flush_penalty, &uint64 stalls) -> uint64 {
+    $var: uint64 n <- ins.len // 4;
+    $var: uint64 i <- 0;
+    $var: uint64 st <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $if (n == 0) { *stalls <- 0; $ret 0; }
+    $while (i < n) {
+        # the later instruction waits for the worst of its two predecessors; a wait for the nearer one also covers the farther one
+        a <- 0; b <- 0;
+        $if (i >= 1) { a <- rtn_raw_stalls(ins, i - 1, i, forwarding); }
+        $if (i >= 2) { b <- rtn_raw_stalls(ins, i - 2, i, forwarding); }
+        $if (b > a) { a <- b; }
+        st += a;
+        $if (ins[i * 4] == RTN_OP_BRANCH) { st += flush_penalty; }
+        i += 1;
+    }
+    *stalls <- st;
+    $ret n + 4 + st;
+}
+
+$const: uint64 RTN_ROB_FREE <- 0;
+$const: uint64 RTN_ROB_PENDING <- 1;
+$const: uint64 RTN_ROB_DONE <- 2;
+$const: uint64 RTN_ROB_EXCEPTION <- 3;
+
+$struct:Rob {
+    &[uint64] state;
+    &[uint64] value;
+    uint64 head;
+    uint64 tail;
+    uint64 count;
+    uint64 commit_width;
+}
+
+$fn:"rtn_rob_flush"(&Rob r) {
+    $var: uint64 i <- 0;
+    $while (i < r.state.len) { r.state[i] <- 0; i += 1; }
+    r.head <- 0; r.tail <- 0; r.count <- 0;
+    $ret;
+}
+
+$fn:"rtn_rob_init"(&Rob r, &[uint64] state, &[uint64] value, uint64 commit_width) -> int64 {
+    $if (state.len == 0 || value.len < state.len || commit_width == 0) { $ret RTN_E_ARGUMENT; }
+    r.state <- state; r.value <- value; r.commit_width <- commit_width;
+    rtn_rob_flush(r);
+    $ret RTN_OK;
+}
+
+$fn:"rtn_rob_len"(&Rob r) -> uint64 { $ret r.count; }
+
+$fn:"rtn_rob_allocate"(&Rob r, &uint64 slot) -> bool {
+    $if (r.count >= r.state.len) { $ret false; }
+    *slot <- r.tail;
+    r.state[r.tail] <- 1;
+    r.tail <- (r.tail + 1) % r.state.len;
+    r.count += 1;
+    $ret true;
+}
+
+$fn:"rtn_rob_complete"(&Rob r, uint64 slot, uint64 v) -> int64 {
+    $if (slot >= r.state.len || r.state[slot] != 1) { $ret RTN_E_ARGUMENT; }
+    r.state[slot] <- 2;
+    r.value[slot] <- v;
+    $ret RTN_OK;
+}
+
+$fn:"rtn_rob_mark_exception"(&Rob r, uint64 slot) -> int64 {
+    $if (slot >= r.state.len || r.state[slot] != 1) { $ret RTN_E_ARGUMENT; }
+    r.state[slot] <- 3;
+    $ret RTN_OK;
+}
+
+$fn:"rtn_rob_retire"(&Rob r, &[uint64] out, &uint64 n) -> int64 {
+    $var: uint64 k <- 0;
+    *n <- 0;
+    $while (k < r.commit_width && r.count > 0) {
+        $if (r.state[r.head] == 3) { rtn_rob_flush(r); $ret RTN_E_ROB_SPECULATION_SQUASHED; }
+        $if (r.state[r.head] != 2) { $break; }
+        $if (k >= out.len) { $break; }
+        out[k] <- r.value[r.head];
+        r.state[r.head] <- 0;
+        r.head <- (r.head + 1) % r.state.len;
+        r.count -= 1;
+        k += 1;
+    }
+    *n <- k;
+    $ret RTN_OK;
+}

@@ -1,0 +1,26 @@
+$lang: 6;
+# Statuses: 0 ok, 1 destination too short.
+$fn:"rtn_pipe_two"[T](&[T] src, &[T] dst, fn(T) -> T a, fn(T) -> T b) -> int64 {
+    $if (dst.len < src.len) { $ret 1; }
+    $var: uint64 i <- 0;
+    $while (i < src.len) { dst[i] <- b(a(src[i])); i += 1; }
+    $ret 0;
+}
+$fn:"rtn_pipe_three"[T](&[T] src, &[T] dst, fn(T) -> T a, fn(T) -> T b, fn(T) -> T c) -> int64 {
+    $if (dst.len < src.len) { $ret 1; }
+    $var: uint64 i <- 0;
+    $while (i < src.len) { dst[i] <- c(b(a(src[i]))); i += 1; }
+    $ret 0;
+}
+# runs job(k) for k in 0 .. n and stores the results; returns the number of jobs run
+$fn:"rtn_workers_run"[R](uint64 n, &[R] results, fn(uint64) -> R job) -> uint64 {
+    $var: uint64 k <- 0;
+    $while (k < n && k < results.len) { results[k] <- job(k); k += 1; }
+    $ret k;
+}
+# fan in: folds the results of workers
+$fn:"rtn_workers_reduce"[R](uint64 n, R init, fn(uint64) -> R job, fn(R, R) -> R f) -> R {
+    $var: R acc <- init; $var: uint64 k <- 0;
+    $while (k < n) { acc <- f(acc, job(k)); k += 1; }
+    $ret acc;
+}

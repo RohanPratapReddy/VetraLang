@@ -1,0 +1,78 @@
+$lang: 6;
+#   BoundedChan { buf, head, count, closed }   capacity is buf.len; capacity 0 is the rendezvous variant (a send never completes without a parked receiver)
+#   rtn_chan_init(&BoundedChan c, &[uint64] buf)
+#   rtn_chan_try_send(&BoundedChan c, uint64 v) -> int64      0, RTN_E_CHANNEL_CLOSED_SEND (closed), RTN_E_CHANNEL_FULL
+#   rtn_chan_try_recv(&BoundedChan c, &uint64 v) -> int64     0, RTN_E_CHANNEL_CLOSED_EMPTY (closed and drained), RTN_E_CHANNEL_EMPTY; a closed channel first drains its buffer
+#   rtn_chan_close(&BoundedChan c)                            idempotent
+#   rtn_chan_len(&BoundedChan c) -> uint64, rtn_chan_capacity(&BoundedChan c) -> uint64
+#   rtn_chan_state(&BoundedChan c) -> uint64                  RTN_CHAN_OPEN, RTN_CHAN_CLOSEDDRAINING (closed, items remain), RTN_CHAN_CLOSEDDRAINED
+#   PriorityChan { three lanes }: rtn_pchan_init(&PriorityChan p, &[uint64] b0, &[uint64] b1, &[uint64] b2), rtn_pchan_send(&PriorityChan p, uint64 lane, uint64 v) -> int64,
+#     rtn_pchan_recv(&PriorityChan p, &uint64 v) -> int64    drains lane 0, then 1, then 2; RTN_E_CHANNEL_EMPTY when all lanes are empty; the aging of section 1.3 is rtn_sched_* in workers
+$import: ./errors;
+$import: ./enums;
+
+$struct:BoundedChan {
+    &[uint64] buf;
+    uint64 head;
+    uint64 count;
+    uint64 closed;
+}
+
+$fn:"rtn_chan_init"(&BoundedChan c, &[uint64] buf) {
+    c.buf <- buf; c.head <- 0; c.count <- 0; c.closed <- 0;
+    $ret;
+}
+
+$fn:"rtn_chan_len"(&BoundedChan c) -> uint64 { $ret c.count; }
+$fn:"rtn_chan_capacity"(&BoundedChan c) -> uint64 { $ret c.buf.len; }
+$fn:"rtn_chan_close"(&BoundedChan c) { c.closed <- 1; $ret; }
+
+$fn:"rtn_chan_state"(&BoundedChan c) -> uint64 {
+    $if (c.closed == 0) { $ret RTN_CHAN_OPEN; }
+    $if (c.count > 0) { $ret RTN_CHAN_CLOSEDDRAINING; }
+    $ret RTN_CHAN_CLOSEDDRAINED;
+}
+
+$fn:"rtn_chan_try_send"(&BoundedChan c, uint64 v) -> int64 {
+    $if (c.closed != 0) { $ret RTN_E_CHANNEL_CLOSED_SEND; }
+    $if (c.count >= c.buf.len) { $ret RTN_E_CHANNEL_FULL; }
+    c.buf[(c.head + c.count) % c.buf.len] <- v;
+    c.count += 1;
+    $ret RTN_OK;
+}
+
+$fn:"rtn_chan_try_recv"(&BoundedChan c, &uint64 v) -> int64 {
+    $if (c.count == 0) {
+        $if (c.closed != 0) { $ret RTN_E_CHANNEL_CLOSED_EMPTY; }
+        $ret RTN_E_CHANNEL_EMPTY;
+    }
+    *v <- c.buf[c.head];
+    c.head <- (c.head + 1) % c.buf.len;
+    c.count -= 1;
+    $ret RTN_OK;
+}
+
+$struct:PriorityChan {
+    BoundedChan l0;
+    BoundedChan l1;
+    BoundedChan l2;
+}
+
+$fn:"rtn_pchan_init"(&PriorityChan p, &[uint64] b0, &[uint64] b1, &[uint64] b2) {
+    rtn_chan_init(&p.l0, b0); rtn_chan_init(&p.l1, b1); rtn_chan_init(&p.l2, b2);
+    $ret;
+}
+
+$fn:"rtn_pchan_send"(&PriorityChan p, uint64 lane, uint64 v) -> int64 {
+    $if (lane == 0) { $ret rtn_chan_try_send(&p.l0, v); }
+    $if (lane == 1) { $ret rtn_chan_try_send(&p.l1, v); }
+    $if (lane == 2) { $ret rtn_chan_try_send(&p.l2, v); }
+    $ret RTN_E_ARGUMENT;
+}
+
+$fn:"rtn_pchan_recv"(&PriorityChan p, &uint64 v) -> int64 {
+    $if (rtn_chan_len(&p.l0) > 0) { $ret rtn_chan_try_recv(&p.l0, v); }
+    $if (rtn_chan_len(&p.l1) > 0) { $ret rtn_chan_try_recv(&p.l1, v); }
+    $if (rtn_chan_len(&p.l2) > 0) { $ret rtn_chan_try_recv(&p.l2, v); }
+    $ret RTN_E_CHANNEL_EMPTY;
+}
