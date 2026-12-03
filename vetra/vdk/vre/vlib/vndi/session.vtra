@@ -68,6 +68,8 @@ $struct: naming_config {
 
 $fn: vndi_config_fault() -> naming_fault { $ret vndi_fail(vndi_error::ERR_VNDI_CONFIGURATION_INVALID); }
 
+$fn: vndi_least(uint64 a, uint64 b) -> uint64 { $if (a < b) { $ret a; } $ret b; }
+
 $fn: vndi_config_u32(&yaml_document d, uint64 node, str key, uint64 least, uint64 most, &mut uint32 target) -> Result[bool, naming_fault] {
     $match (vndi_yaml_member(d, node, key)) { Some(n) => { *target <- vndi_yaml_number(d, n, least, most)? as uint32; } None => { } }
     $ret Ok(true);
@@ -161,6 +163,115 @@ $fn: vndi_config_mount(&yaml_document d, uint64 node) -> Result[mount_entry, nam
     $ret Ok(m);
 }
 
+# reads one layer on top of a base; keys that are absent keep the base value
+$fn: vndi_config_read(str source, &naming_config base) -> Result[naming_config, naming_fault] {
+    $var: $list[uint8] bytes <- vndi_bytes_of(source);
+    $var: yaml_document d <- vndi_yaml_parse(&bytes)?;
+    vndi_yaml_closed(&d, d.root, "naming")?;
+    $var: naming_config c <- *base;
+    $var: Option[uint64] top <- vndi_yaml_member(&d, d.root, "naming");
+    $if (top.is_none()) { $ret Ok(c); }
+    $var: uint64 n <- top.unwrap();
+    vndi_yaml_closed(&d, n, "mounts referral tls consistency deadline limits retry cache watch languages observe")?;
+    $match (vndi_yaml_member(&d, n, "mounts")) {
+        Some(m) => {
+            vndi_yaml_expect(&d, m, yaml_kind::sequence)?;
+            $var: uint64 i <- 0;
+            $while (i < d.nodes[m].items.len()) {
+                $if (c.mounts.len() as uint64 >= vndi_limit_mounts) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_MOUNT_INVALID)); }
+                c.mounts.push(vndi_config_mount(&d, d.nodes[m].items[i])?);
+                i <- i + 1;
+            }
+        }
+        None => { }
+    }
+    $match (vndi_yaml_member(&d, n, "referral")) {
+        Some(x) => {
+            $var: str s <- vndi_yaml_string(&d, x)?;
+            $if (s == "follow_same_authority") { c.referral <- referral_mode::follow_same_authority; }
+            $else $if (s != "report") { $ret Err(vndi_config_fault()); }
+        }
+        None => { }
+    }
+    $match (vndi_yaml_member(&d, n, "tls")) {
+        Some(x) => {
+            $var: str s <- vndi_yaml_string(&d, x)?;
+            $if (s == "cleartext_where_policy_allows") { c.tls <- tls_mode::cleartext_where_policy_allows; }
+            $else $if (s != "required") { $ret Err(vndi_config_fault()); }
+        }
+        None => { }
+    }
+    $match (vndi_yaml_member(&d, n, "consistency")) {
+        Some(x) => {
+            $var: str s <- vndi_yaml_string(&d, x)?;
+            $if (s == "revalidate") { c.consistency <- read_consistency::revalidate; }
+            $else $if (s == "authoritative") { c.consistency <- read_consistency::authoritative; }
+            $else $if (s != "cached") { $ret Err(vndi_config_fault()); }
+        }
+        None => { }
+    }
+    vndi_config_duration(&d, n, "deadline", 3600000000000, &mut c.deadline_ns)?;
+    $match (vndi_yaml_member(&d, n, "limits")) {
+        Some(l) => {
+            vndi_yaml_closed(&d, l, "count steps link_depth referral_depth batch in_flight response_bytes")?;
+            vndi_config_u32(&d, l, "count", 1, 1000000, &mut c.limits.count_limit)?;
+            vndi_config_u32(&d, l, "steps", 1, 100000000, &mut c.limits.step_limit)?;
+            vndi_config_u32(&d, l, "link_depth", 1, 32, &mut c.limits.link_depth)?;
+            vndi_config_u32(&d, l, "referral_depth", 0, 8, &mut c.limits.referral_depth)?;
+            vndi_config_u32(&d, l, "batch", 1, 4096, &mut c.limits.batch_size)?;
+            vndi_config_u32(&d, l, "in_flight", 1, 4096, &mut c.limits.max_in_flight)?;
+            vndi_config_size(&d, l, "response_bytes", 67108864, &mut c.limits.max_response_bytes)?;
+        }
+        None => { }
+    }
+    $match (vndi_yaml_member(&d, n, "retry")) {
+        Some(l) => {
+            vndi_yaml_closed(&d, l, "attempts backoff")?;
+            vndi_config_u32(&d, l, "attempts", 1, 8, &mut c.retry.attempts)?;
+            vndi_config_duration(&d, l, "backoff", 60000000000, &mut c.retry.first_backoff_ns)?;
+        }
+        None => { }
+    }
+    $match (vndi_yaml_member(&d, n, "cache")) {
+        Some(l) => {
+            vndi_yaml_closed(&d, l, "enable entries bytes ttl_max ttl_negative stale_on_error")?;
+            $match (vndi_yaml_member(&d, l, "enable")) { Some(x) => { c.cache.enable <- vndi_yaml_bool(&d, x)?; } None => { } }
+            vndi_config_u32(&d, l, "entries", 1, 65536, &mut c.cache.entries)?;
+            vndi_config_size(&d, l, "bytes", 268435456, &mut c.cache.bytes)?;
+            vndi_config_duration(&d, l, "ttl_max", 86400000000000, &mut c.cache.ttl_max_ns)?;
+            vndi_config_duration(&d, l, "ttl_negative", 30000000000, &mut c.cache.ttl_negative_ns)?;
+            $match (vndi_yaml_member(&d, l, "stale_on_error")) { Some(x) => { c.cache.stale_on_error <- vndi_yaml_bool(&d, x)?; } None => { } }
+        }
+        None => { }
+    }
+    $match (vndi_yaml_member(&d, n, "watch")) {
+        Some(l) => {
+            vndi_yaml_closed(&d, l, "queue max")?;
+            vndi_config_u32(&d, l, "queue", 1, 65536, &mut c.watch_queue)?;
+            vndi_config_u32(&d, l, "max", 1, 4096, &mut c.watch_max)?;
+        }
+        None => { }
+    }
+    $match (vndi_yaml_member(&d, n, "languages")) { Some(x) => { c.languages <- vndi_yaml_string_list(&d, x)?; } None => { } }
+    $match (vndi_yaml_member(&d, n, "observe")) {
+        Some(l) => {
+            vndi_yaml_closed(&d, l, "audit")?;
+            $match (vndi_yaml_member(&d, l, "audit")) {
+                Some(x) => {
+                    $var: str s <- vndi_yaml_string(&d, x)?;
+                    $if (s == "off") { c.audit <- audit_mode::off; }
+                    $else $if (s == "all") { c.audit <- audit_mode::all; }
+                    $else $if (s != "mutations") { $ret Err(vndi_config_fault()); }
+                }
+                None => { }
+            }
+        }
+        None => { }
+    }
+    c.validate()?;
+    $ret Ok(c);
+}
+
 $impl: naming_config {
     $fn: empty() -> naming_config {
         $var: naming_config c;
@@ -177,112 +288,36 @@ $impl: naming_config {
     # reading the layers of the virtual machine needs a runtime facility that does not exist yet
     $fn: from_runtime() -> Result[naming_config, naming_fault] { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
     # a closed key catalog; an unknown key refuses the whole file
-    $fn: from_text(str source) -> Result[naming_config, naming_fault] {
-        $var: $list[uint8] bytes <- vndi_bytes_of(source);
-        $var: yaml_document d <- vndi_yaml_parse(&bytes)?;
-        vndi_yaml_closed(&d, d.root, "naming")?;
-        $var: naming_config c <- naming_config::empty();
-        $var: Option[uint64] top <- vndi_yaml_member(&d, d.root, "naming");
-        $if (top.is_none()) { $ret Ok(c); }
-        $var: uint64 n <- top.unwrap();
-        vndi_yaml_closed(&d, n, "mounts referral tls consistency deadline limits retry cache watch languages observe")?;
-        $match (vndi_yaml_member(&d, n, "mounts")) {
-            Some(m) => {
-                vndi_yaml_expect(&d, m, yaml_kind::sequence)?;
-                $var: uint64 i <- 0;
-                $while (i < d.nodes[m].items.len()) {
-                    $if (c.mounts.len() as uint64 >= vndi_limit_mounts) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_MOUNT_INVALID)); }
-                    c.mounts.push(vndi_config_mount(&d, d.nodes[m].items[i])?);
-                    i <- i + 1;
-                }
-            }
-            None => { }
-        }
-        $match (vndi_yaml_member(&d, n, "referral")) {
-            Some(x) => {
-                $var: str s <- vndi_yaml_string(&d, x)?;
-                $if (s == "follow_same_authority") { c.referral <- referral_mode::follow_same_authority; }
-                $else $if (s != "report") { $ret Err(vndi_config_fault()); }
-            }
-            None => { }
-        }
-        $match (vndi_yaml_member(&d, n, "tls")) {
-            Some(x) => {
-                $var: str s <- vndi_yaml_string(&d, x)?;
-                $if (s == "cleartext_where_policy_allows") { c.tls <- tls_mode::cleartext_where_policy_allows; }
-                $else $if (s != "required") { $ret Err(vndi_config_fault()); }
-            }
-            None => { }
-        }
-        $match (vndi_yaml_member(&d, n, "consistency")) {
-            Some(x) => {
-                $var: str s <- vndi_yaml_string(&d, x)?;
-                $if (s == "revalidate") { c.consistency <- read_consistency::revalidate; }
-                $else $if (s == "authoritative") { c.consistency <- read_consistency::authoritative; }
-                $else $if (s != "cached") { $ret Err(vndi_config_fault()); }
-            }
-            None => { }
-        }
-        vndi_config_duration(&d, n, "deadline", 3600000000000, &mut c.deadline_ns)?;
-        $match (vndi_yaml_member(&d, n, "limits")) {
-            Some(l) => {
-                vndi_yaml_closed(&d, l, "count steps link_depth referral_depth batch in_flight response_bytes")?;
-                vndi_config_u32(&d, l, "count", 1, 1000000, &mut c.limits.count_limit)?;
-                vndi_config_u32(&d, l, "steps", 1, 100000000, &mut c.limits.step_limit)?;
-                vndi_config_u32(&d, l, "link_depth", 1, 32, &mut c.limits.link_depth)?;
-                vndi_config_u32(&d, l, "referral_depth", 0, 8, &mut c.limits.referral_depth)?;
-                vndi_config_u32(&d, l, "batch", 1, 4096, &mut c.limits.batch_size)?;
-                vndi_config_u32(&d, l, "in_flight", 1, 4096, &mut c.limits.max_in_flight)?;
-                vndi_config_size(&d, l, "response_bytes", 67108864, &mut c.limits.max_response_bytes)?;
-            }
-            None => { }
-        }
-        $match (vndi_yaml_member(&d, n, "retry")) {
-            Some(l) => {
-                vndi_yaml_closed(&d, l, "attempts backoff")?;
-                vndi_config_u32(&d, l, "attempts", 1, 8, &mut c.retry.attempts)?;
-                vndi_config_duration(&d, l, "backoff", 60000000000, &mut c.retry.first_backoff_ns)?;
-            }
-            None => { }
-        }
-        $match (vndi_yaml_member(&d, n, "cache")) {
-            Some(l) => {
-                vndi_yaml_closed(&d, l, "enable entries bytes ttl_max ttl_negative stale_on_error")?;
-                $match (vndi_yaml_member(&d, l, "enable")) { Some(x) => { c.cache.enable <- vndi_yaml_bool(&d, x)?; } None => { } }
-                vndi_config_u32(&d, l, "entries", 1, 65536, &mut c.cache.entries)?;
-                vndi_config_size(&d, l, "bytes", 268435456, &mut c.cache.bytes)?;
-                vndi_config_duration(&d, l, "ttl_max", 86400000000000, &mut c.cache.ttl_max_ns)?;
-                vndi_config_duration(&d, l, "ttl_negative", 30000000000, &mut c.cache.ttl_negative_ns)?;
-                $match (vndi_yaml_member(&d, l, "stale_on_error")) { Some(x) => { c.cache.stale_on_error <- vndi_yaml_bool(&d, x)?; } None => { } }
-            }
-            None => { }
-        }
-        $match (vndi_yaml_member(&d, n, "watch")) {
-            Some(l) => {
-                vndi_yaml_closed(&d, l, "queue max")?;
-                vndi_config_u32(&d, l, "queue", 1, 65536, &mut c.watch_queue)?;
-                vndi_config_u32(&d, l, "max", 1, 4096, &mut c.watch_max)?;
-            }
-            None => { }
-        }
-        $match (vndi_yaml_member(&d, n, "languages")) { Some(x) => { c.languages <- vndi_yaml_string_list(&d, x)?; } None => { } }
-        $match (vndi_yaml_member(&d, n, "observe")) {
-            Some(l) => {
-                vndi_yaml_closed(&d, l, "audit")?;
-                $match (vndi_yaml_member(&d, l, "audit")) {
-                    Some(x) => {
-                        $var: str s <- vndi_yaml_string(&d, x)?;
-                        $if (s == "off") { c.audit <- audit_mode::off; }
-                        $else $if (s == "all") { c.audit <- audit_mode::all; }
-                        $else $if (s != "mutations") { $ret Err(vndi_config_fault()); }
-                    }
-                    None => { }
-                }
-            }
-            None => { }
-        }
-        c.validate()?;
-        $ret Ok(c);
+    $fn: from_text(str source) -> Result[naming_config, naming_fault] { $ret vndi_config_read(source, &naming_config::empty()); }
+    # a higher layer: it may not add mounts, and every ceiling only moves towards the stricter value
+    $mtd: layered(str source) -> Result[naming_config, naming_fault] {
+        $var: naming_config next <- vndi_config_read(source, $cslf)?;
+        $if (next.mounts.len() != $cslf.mounts.len()) { $ret Err(vndi_config_fault()); }
+        $var: naming_config out <- *$cslf;
+        out.deadline_ns <- vndi_least(out.deadline_ns, next.deadline_ns);
+        out.limits.count_limit <- vndi_least(out.limits.count_limit as uint64, next.limits.count_limit as uint64) as uint32;
+        out.limits.step_limit <- vndi_least(out.limits.step_limit as uint64, next.limits.step_limit as uint64) as uint32;
+        out.limits.link_depth <- vndi_least(out.limits.link_depth as uint64, next.limits.link_depth as uint64) as uint32;
+        out.limits.referral_depth <- vndi_least(out.limits.referral_depth as uint64, next.limits.referral_depth as uint64) as uint32;
+        out.limits.batch_size <- vndi_least(out.limits.batch_size as uint64, next.limits.batch_size as uint64) as uint32;
+        out.limits.max_in_flight <- vndi_least(out.limits.max_in_flight as uint64, next.limits.max_in_flight as uint64) as uint32;
+        out.limits.max_response_bytes <- vndi_least(out.limits.max_response_bytes, next.limits.max_response_bytes);
+        out.retry.attempts <- vndi_least(out.retry.attempts as uint64, next.retry.attempts as uint64) as uint32;
+        out.cache.enable <- out.cache.enable && next.cache.enable;
+        out.cache.entries <- vndi_least(out.cache.entries as uint64, next.cache.entries as uint64) as uint32;
+        out.cache.bytes <- vndi_least(out.cache.bytes, next.cache.bytes);
+        out.cache.ttl_max_ns <- vndi_least(out.cache.ttl_max_ns, next.cache.ttl_max_ns);
+        out.cache.ttl_negative_ns <- vndi_least(out.cache.ttl_negative_ns, next.cache.ttl_negative_ns);
+        out.cache.stale_on_error <- out.cache.stale_on_error && next.cache.stale_on_error;
+        out.watch_queue <- vndi_least(out.watch_queue as uint64, next.watch_queue as uint64) as uint32;
+        out.watch_max <- vndi_least(out.watch_max as uint64, next.watch_max as uint64) as uint32;
+        # security keys only move to the strict side
+        $if (next.tls == tls_mode::required) { out.tls <- tls_mode::required; }
+        $if (next.referral == referral_mode::report) { out.referral <- referral_mode::report; }
+        $if (next.audit as uint8 > out.audit as uint8) { out.audit <- next.audit; }
+        out.consistency <- next.consistency;
+        out.languages <- next.languages;
+        $ret Ok(out);
     }
     $mtd: validate() -> Result[bool, naming_fault] {
         $if ($cslf.deadline_ns == 0 || $cslf.deadline_ns > 3600000000000) { $ret Err(vndi_config_fault()); }
