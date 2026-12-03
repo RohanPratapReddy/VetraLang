@@ -1,0 +1,241 @@
+# Tests Vetra when staging is merged into main: on the pull request (so a red run blocks the merge) and again on the merge commit.
+# Order: bootstrap compl and mvc, build the rest of Vetra with them, then run every test in tests/.
+#
+# Tests are Vetra code in tests/. Nothing else belongs there except expectation files and test data:
+#   name.vtra with `$test:` blocks   compiled with --test, must exit 0
+#   name.vtra with `main`            compiled and run, must exit 0, or the number in name.rc
+#   name.err                         compiling name.vtra must fail and print this text (a negative or edge case)
+#   name.prof                        compiler flags for this test; without it the test runs in the dev and the release profile
+#   name.build containing `front`    built with vcmd/build_front.sh as the unit with its own main (sealing tests)
+#   <folder>/main.vtra with rc, err  a program of several files
+#   .vtra without main or $test      a helper imported by tests
+#   name_dev.vtra, name_release.vtra runs only in that profile
+#   name.out                         the program's standard output must be exactly this
+#   fixtures/                        data read by tests (a test finds it through the folder VETRA_TEST_DIR)
+#   a folder named mvc               its tests are compiled with mvc; header lines `# flags:`, `# status:`, `# stderr:` are read,
+#                                    and mvc/refuse/cases.txt holds refusal cases (`=== name | diagnostic | flags`, then the source).
+#                                    mvc/compare and mvc/link need C objects or scripts and are reported as not run.
+name: testing
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testing-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VETRA_ROOT: /opt/vetra
+
+jobs:
+  tests_folder:
+    name: tests folder holds only Vetra tests
+    if: github.event_name != 'pull_request' || github.head_ref == 'staging'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the contents of tests/
+        run: |
+          git ls-files tests vetra/tests | awk '
+            /^vetra\/tests\// { print; next }
+            /\/fixtures\// { next }
+            /\.(vtra|rc|err|prof|build|out|md)$/ { next }
+            /\/mvc\/refuse\/cases\.txt$/ { next }
+            /\/mvc\/link\/[^\/]*\.ld$/ { next }
+            /\/(rc|err)$/ { next }
+            { print }' > stray.txt
+          if [ -s stray.txt ]; then
+            echo "::error title=tests folder::$(wc -l < stray.txt) files are not Vetra tests, expectation files or fixtures, or lie outside tests/"
+            cat stray.txt
+            exit 1
+          fi
+
+  test:
+    name: bootstrap, build and test
+    if: github.event_name != 'pull_request' || github.head_ref == 'staging'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare the install root
+        run: |
+          sudo mkdir -p "$VETRA_ROOT"
+          sudo chown "$(id -u):$(id -g)" "$VETRA_ROOT"
+          cp -a vetra tools docs "$VETRA_ROOT/"
+          if [ -d tests ]; then cp -a tests "$VETRA_ROOT/"; fi
+          mkdir -p "$VETRA_ROOT/bin"
+          sudo sysctl -w vm.overcommit_memory=1
+          free -h
+
+      - name: Bootstrap compl from the assembly seed (fixpoint and reproducibility)
+        run: |
+          export TMPDIR="$RUNNER_TEMP/compl"; mkdir -p "$TMPDIR"
+          build="$VETRA_ROOT/vetra/vdk/tools/vcmd/build_compl.sh"
+          sh "$build" "$VETRA_ROOT/bin/compl"
+          rm -rf "$TMPDIR"/compl_toolchain_*
+          sh "$build" "$RUNNER_TEMP/compl_again"
+          cmp "$VETRA_ROOT/bin/compl" "$RUNNER_TEMP/compl_again"
+
+      - name: Bootstrap mvc by both routes and compare
+        run: |
+          export TMPDIR="$RUNNER_TEMP/mvc"; mkdir -p "$TMPDIR"
+          build="$VETRA_ROOT/vetra/vdk/tools/vetrac/mvc/build_mvc.sh"
+          sh "$build" "$VETRA_ROOT/bin/mvc"
+          sh "$build" "$RUNNER_TEMP/mvc_from_compl" "$VETRA_ROOT/bin/compl"
+          cmp "$VETRA_ROOT/bin/mvc" "$RUNNER_TEMP/mvc_from_compl"
+
+      - name: Build the development tools
+        run: |
+          export TMPDIR="$RUNNER_TEMP/tools"; mkdir -p "$TMPDIR"
+          sh "$VETRA_ROOT/vetra/vdk/tools/tool_support/build_tools.sh" "$VETRA_ROOT/bin/compl" "$VETRA_ROOT/bin"
+
+      - name: Build the vetra command
+        run: |
+          export TMPDIR="$RUNNER_TEMP/front"; mkdir -p "$TMPDIR"
+          sh "$VETRA_ROOT/vetra/vdk/tools/vcmd/build_front.sh" "$VETRA_ROOT/bin/compl" "$VETRA_ROOT/bin/vetra" "$TMPDIR"
+
+      - name: Build the translation program
+        run: |
+          export TMPDIR="$RUNNER_TEMP/lowering"; mkdir -p "$TMPDIR"
+          sh "$VETRA_ROOT/vetra/vdk/tools/vetrac/translational/_from/build_lowering.sh" "$VETRA_ROOT/bin/vtra_lower" "$VETRA_ROOT/bin/compl"
+
+      - name: Build the runtime programs
+        run: |
+          prelude="$VETRA_ROOT/vetra/vdk/tools/vetrac/compl/prelude.vtra"
+          for part in launcher registry; do
+            (cd "$VETRA_ROOT/vetra/vdk/vre/$part" && "$VETRA_ROOT/bin/compl" --prelude="$prelude" program.vtra -o "$VETRA_ROOT/bin/vre_$part")
+          done
+
+      - name: Run every test in tests/, with its edge cases
+        shell: bash
+        run: |
+          # a failing test is counted, not fatal: the step goes on and fails at the end
+          set +e
+          set -u
+          compl="$VETRA_ROOT/bin/compl"
+          mvc="$VETRA_ROOT/bin/mvc"
+          prelude="$VETRA_ROOT/vetra/vdk/tools/vetrac/compl/prelude.vtra"
+          work="$RUNNER_TEMP/tests"; mkdir -p "$work"
+          export TMPDIR="$work"
+          passed=0; failed=0; helpers=0; skipped=0
+          : > "$work/failures"
+
+          fail() { failed=$((failed + 1)); echo "FAIL $1"; echo "$1" >> "$work/failures"; }
+
+          # run_one <source> <expected exit file> <expected diagnostic file> <label> <flags...>
+          run_one() {
+            local src=$1 rcfile=$2 errfile=$3 label=$4; shift 4
+            local dir compiler out status want
+            dir=$(dirname "$src"); out=$(mktemp -d "$work/case.XXXXXX") || { fail "$label: no scratch folder"; return; }
+            case "$src" in
+              */mvc/*) compiler=("$mvc" build) ;;
+              *) compiler=("$compl" "--prelude=$prelude") ;;
+            esac
+            if [ -f "${src%.vtra}.build" ] && grep -qx front "${src%.vtra}.build"; then
+              compiler=(sh "$VETRA_ROOT/vetra/vdk/tools/vcmd/build_front.sh" "$compl" "$out/program" "$out/unit" "$src")
+              (cd "$dir" && timeout 600 "${compiler[@]}") > "$out/log" 2>&1; status=$?
+            else
+              (cd "$dir" && timeout 600 "${compiler[@]}" "$@" "$src" -o "$out/program") > "$out/log" 2>&1; status=$?
+            fi
+            if [ -f "$errfile" ]; then
+              if [ "$status" -ne 0 ] && [ "$status" -lt 124 ] && grep -qF -- "$(cat "$errfile")" "$out/log"; then passed=$((passed + 1));
+              else fail "$label: expected the diagnostic $(cat "$errfile"), compiler exit $status"; head -5 "$out/log"; fi
+              return
+            fi
+            if [ "$status" -ne 0 ]; then fail "$label: does not compile"; head -5 "$out/log"; return; fi
+            want=$(header status "$src"); want=${want:-0}; [ -f "$rcfile" ] && want=$(cat "$rcfile")
+            (cd "$out" && VETRA_TEST_DIR="$dir" timeout 300 ./program) < /dev/null > "$out/stdout" 2> "$out/stderr"; status=$?
+            if [ "$status" != "$want" ]; then fail "$label: exit $status, wanted $want"; tail -5 "$out/stdout" "$out/stderr"; return; fi
+            if [ -f "${src%.vtra}.out" ] && ! cmp -s "$out/stdout" "${src%.vtra}.out"; then fail "$label: output differs"; return; fi
+            message=$(header stderr "$src")
+            if [ -n "$message" ] && ! grep -qF -- "$message" "$out/stderr"; then fail "$label: missing message $message"; return; fi
+            passed=$((passed + 1))
+          }
+
+          header() { sed -n "s/^# $1: *//p" "$2" | head -1; }
+
+          while IFS= read -r src; do
+            rel=${src#"$VETRA_ROOT/"}; base=${src%.vtra}; dir=$(dirname "$src")
+            case "$src" in */mvc/compare/*|*/mvc/link/*) skipped=$((skipped + 1)); continue ;; esac
+            rcfile="$base.rc"; errfile="$base.err"
+            if [ "$(basename "$src")" = main.vtra ] && { [ -f "$dir/rc" ] || [ -f "$dir/err" ]; }; then rcfile="$dir/rc"; errfile="$dir/err"; fi
+            flags=()
+            if grep -qE '^[[:space:]]*\$test[[:space:]]*:' "$src"; then
+              flags=(--test)
+            elif ! grep -qE '^[[:space:]]*\$fn:[[:space:]]*"?main"?[[:space:]]*\(' "$src" && [ ! -f "$errfile" ] && [ ! -f "$base.build" ]; then
+              helpers=$((helpers + 1)); continue
+            fi
+            if [ -f "$base.prof" ]; then
+              read -r -a extra < "$base.prof"
+              run_one "$src" "$rcfile" "$errfile" "$rel" "${flags[@]}" "${extra[@]}"
+            elif [[ "$src" == */mvc/* ]]; then
+              read -r -a extra <<< "$(header flags "$src")"
+              run_one "$src" "$rcfile" "$errfile" "$rel" "${flags[@]}" "${extra[@]}"
+            elif [ -f "$errfile" ] || [ -f "$base.build" ]; then
+              run_one "$src" "$rcfile" "$errfile" "$rel" "${flags[@]}"
+            elif [[ "$base" == *_dev ]]; then
+              run_one "$src" "$rcfile" "$errfile" "$rel" "${flags[@]}" --profile=dev
+            elif [[ "$base" == *_release ]]; then
+              run_one "$src" "$rcfile" "$errfile" "$rel" "${flags[@]}" --profile=release
+            else
+              for profile in dev release; do run_one "$src" "$rcfile" "$errfile" "$rel ($profile)" "${flags[@]}" "--profile=$profile"; done
+            fi
+          done < <(find "$VETRA_ROOT/tests" -name '*.vtra' -not -path '*/fixtures/*' | LC_ALL=C sort)
+
+          # mvc refusal cases: each must fail to compile with the named diagnostic
+          while IFS= read -r table; do
+            cases=$(mktemp -d "$work/refuse.XXXXXX")
+            awk -v dir="$cases" '
+              /^=== / { split(substr($0, 5), f, "|"); gsub(/ /, "", f[1]); gsub(/ /, "", f[2]); sub(/^ */, "", f[3]); n = f[1]
+                        print f[2] > (dir "/" n ".expect"); print f[3] > (dir "/" n ".flags"); next }
+              n { print > (dir "/" n ".vtra") }' "$table"
+            for src in "$cases"/*.vtra; do
+              [ -f "$src" ] || continue
+              name=$(basename "$src" .vtra); expect=$(cat "$cases/$name.expect")
+              read -r -a extra < "$cases/$name.flags"
+              if timeout 120 "$mvc" build -c "${extra[@]}" "$src" -o "$cases/$name.o" > "$cases/$name.log" 2>&1; then fail "mvc refusal $name: accepted";
+              elif grep -qF -- "[$expect]" "$cases/$name.log"; then passed=$((passed + 1));
+              else fail "mvc refusal $name: expected $expect"; head -3 "$cases/$name.log"; fi
+            done
+          done < <(find "$VETRA_ROOT/tests" -path '*/mvc/refuse/cases.txt' | LC_ALL=C sort)
+
+          [ "$skipped" -eq 0 ] || echo "::warning title=tests not run::$skipped files under mvc/compare and mvc/link need C objects or scripts"
+          echo "tests: passed $passed, failed $failed, helper files $helpers, not run $skipped"
+          {
+            echo "## Vetra tests"
+            echo "Passed: $passed. Failed: $failed. Helper files: $helpers. Not run: $skipped."
+            if [ -s "$work/failures" ]; then echo '```'; head -200 "$work/failures"; echo '```'; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ "$passed" -gt 0 ] || { echo "no test ran"; exit 1; }
+          [ "$failed" -eq 0 ]
+
+  library:
+    name: library compile report (does not block)
+    needs: test
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.head_ref == 'staging') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check every library file
+        run: |
+          sudo sysctl -w vm.overcommit_memory=1
+          export TMPDIR="$RUNNER_TEMP"
+          sh tools/local_compile/build_compiler.sh "$RUNNER_TEMP/compl"
+          COMPL="$RUNNER_TEMP/compl" sh tools/local_compile/check_library.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: library-check
+          path: ${{ runner.temp }}/library_check/
+          if-no-files-found: warn
