@@ -1,0 +1,157 @@
+# ============================================================================
+# translation lowering: diagnostics. Every refusal names the construct and writes no output file.
+# Numbers: the shared band E1-2600..E1-2699 and the language bands of docs/platform/vdk/translational/shared-lowering-scheme.md (all pending).
+# ============================================================================
+
+# the state block of one translation (zeroed, mapped region): offsets in bytes
+$const: int64 TL_CX <- 0;
+$const: int64 TL_PATH <- 8;
+$const: int64 TL_SRC <- 16;
+$const: int64 TL_LEN <- 24;
+$const: int64 TL_LANG <- 32;
+$const: int64 TL_FRONT <- 40;
+$const: int64 TL_ENTRY <- 48;
+$const: int64 TL_NFN <- 56;
+$const: int64 TL_SIZE <- 4096;
+
+# shared causes
+$const: int64 TE_INPUT_UNREADABLE <- 2600;
+$const: int64 TE_INPUT_TOO_LARGE <- 2601;
+$const: int64 TE_INPUT_ENCODING <- 2602;
+$const: int64 TE_NESTING <- 2603;
+$const: int64 TE_COUNT <- 2604;
+$const: int64 TE_SYNTAX <- 2605;
+$const: int64 TE_NO_FRONT_END <- 2606;
+$const: int64 TE_UNSUPPORTED <- 2607;
+$const: int64 TE_CORE_NOT_WRITABLE <- 2608;
+$const: int64 TE_VERIFY <- 2609;
+$const: int64 TE_OUTPUT <- 2610;
+$const: int64 TE_RECOVERY <- 2611;
+$const: int64 TE_WORD_FORM <- 2612;
+$const: int64 TE_TARGET <- 2613;
+$const: int64 TE_INVALID <- 2614;
+$const: int64 TE_USAGE <- 2615;
+# LLVM IR causes (band E1-2700..E1-2779)
+$const: int64 LE_FORM <- 2700;
+$const: int64 LE_UNKNOWN <- 2705;
+$const: int64 LE_INVALID <- 2706;
+$const: int64 LE_TARGET <- 2707;
+$const: int64 LE_LAYOUT <- 2709;
+$const: int64 LE_TYPE <- 2710;
+$const: int64 LE_CONSTANT <- 2711;
+$const: int64 LE_GLOBAL <- 2712;
+$const: int64 LE_LINKAGE <- 2713;
+$const: int64 LE_SYMBOL <- 2714;
+$const: int64 LE_STACK <- 2719;
+$const: int64 LE_ATOMIC <- 2720;
+$const: int64 LE_VOLATILE <- 2721;
+$const: int64 LE_CALLCONV <- 2723;
+$const: int64 LE_ABI <- 2724;
+$const: int64 LE_CALL_TYPE <- 2725;
+$const: int64 LE_ATTRIBUTE <- 2726;
+$const: int64 LE_BUNDLE <- 2727;
+$const: int64 LE_PERSONALITY <- 2729;
+$const: int64 LE_INTRINSIC_UNKNOWN <- 2731;
+$const: int64 LE_INTRINSIC <- 2732;
+$const: int64 LE_INLINE_ASM <- 2734;
+$const: int64 LE_MODULE_ASM <- 2735;
+$const: int64 LE_VECTOR <- 2736;
+$const: int64 LE_ADDRESS_SPACE <- 2737;
+$const: int64 LE_RECOVERY <- 2741;
+
+$fn: trl_code_name(int64 c) -> ptr {
+    $if (c == TE_INPUT_UNREADABLE) { $ret "ERR_TRL_INPUT_UNREADABLE"; }
+    $if (c == TE_INPUT_TOO_LARGE) { $ret "ERR_TRL_INPUT_TOO_LARGE"; }
+    $if (c == TE_INPUT_ENCODING) { $ret "ERR_TRL_INPUT_ENCODING"; }
+    $if (c == TE_NESTING) { $ret "ERR_TRL_NESTING_LIMIT"; }
+    $if (c == TE_COUNT) { $ret "ERR_TRL_COUNT_LIMIT"; }
+    $if (c == TE_SYNTAX) { $ret "ERR_TRL_SYNTAX"; }
+    $if (c == TE_NO_FRONT_END) { $ret "ERR_TRL_LANGUAGE_NOT_LOWERED"; }
+    $if (c == TE_UNSUPPORTED) { $ret "ERR_TRL_CONSTRUCT_UNSUPPORTED"; }
+    $if (c == TE_CORE_NOT_WRITABLE) { $ret "ERR_TRL_CORE_NOT_WRITABLE"; }
+    $if (c == TE_VERIFY) { $ret "ERR_TRL_VERIFY_FAILED"; }
+    $if (c == TE_OUTPUT) { $ret "ERR_TRL_OUTPUT_WRITE"; }
+    $if (c == TE_RECOVERY) { $ret "ERR_TRL_RECOVERY_FAILED"; }
+    $if (c == TE_WORD_FORM) { $ret "ERR_TRL_WORD_FORM_UNSUPPORTED"; }
+    $if (c == TE_TARGET) { $ret "ERR_TRL_TARGET_UNSUPPORTED"; }
+    $if (c == TE_INVALID) { $ret "ERR_TRL_INPUT_INVALID"; }
+    $if (c == TE_USAGE) { $ret "ERR_TRL_USAGE"; }
+    $if (c == LE_FORM) { $ret "ERR_LLVM_INPUT_FORM_UNSUPPORTED"; }
+    $if (c == LE_UNKNOWN) { $ret "ERR_LLVM_UNKNOWN_CONSTRUCT"; }
+    $if (c == LE_INVALID) { $ret "ERR_LLVM_IR_INVALID"; }
+    $if (c == LE_TARGET) { $ret "ERR_LLVM_TARGET_UNSUPPORTED"; }
+    $if (c == LE_LAYOUT) { $ret "ERR_LLVM_DATALAYOUT_MISMATCH"; }
+    $if (c == LE_TYPE) { $ret "ERR_LLVM_TYPE_UNSUPPORTED"; }
+    $if (c == LE_CONSTANT) { $ret "ERR_LLVM_CONSTANT_UNSUPPORTED"; }
+    $if (c == LE_GLOBAL) { $ret "ERR_LLVM_GLOBAL_UNSUPPORTED"; }
+    $if (c == LE_LINKAGE) { $ret "ERR_LLVM_LINKAGE_UNSUPPORTED"; }
+    $if (c == LE_SYMBOL) { $ret "ERR_LLVM_SYMBOL_UNRESOLVED"; }
+    $if (c == LE_STACK) { $ret "ERR_LLVM_STACK_RESTORE_UNSUPPORTED"; }
+    $if (c == LE_ATOMIC) { $ret "ERR_LLVM_ATOMIC_UNSUPPORTED"; }
+    $if (c == LE_VOLATILE) { $ret "ERR_LLVM_VOLATILE_ATOMIC_UNSUPPORTED"; }
+    $if (c == LE_CALLCONV) { $ret "ERR_LLVM_CALLCONV_UNSUPPORTED"; }
+    $if (c == LE_ABI) { $ret "ERR_LLVM_ABI_SHAPE_UNSUPPORTED"; }
+    $if (c == LE_CALL_TYPE) { $ret "ERR_LLVM_CALL_TYPE_MISMATCH"; }
+    $if (c == LE_ATTRIBUTE) { $ret "ERR_LLVM_ATTRIBUTE_UNSUPPORTED"; }
+    $if (c == LE_BUNDLE) { $ret "ERR_LLVM_BUNDLE_UNSUPPORTED"; }
+    $if (c == LE_PERSONALITY) { $ret "ERR_LLVM_PERSONALITY_UNSUPPORTED"; }
+    $if (c == LE_INTRINSIC_UNKNOWN) { $ret "ERR_LLVM_INTRINSIC_UNKNOWN"; }
+    $if (c == LE_INTRINSIC) { $ret "ERR_LLVM_INTRINSIC_UNSUPPORTED"; }
+    $if (c == LE_INLINE_ASM) { $ret "ERR_LLVM_INLINE_ASM"; }
+    $if (c == LE_MODULE_ASM) { $ret "ERR_LLVM_MODULE_ASM"; }
+    $if (c == LE_VECTOR) { $ret "ERR_LLVM_SCALABLE_VECTOR"; }
+    $if (c == LE_ADDRESS_SPACE) { $ret "ERR_LLVM_ADDRESS_SPACE"; }
+    $if (c == LE_RECOVERY) { $ret "ERR_LLVM_RECOVERY_LIMIT"; }
+    $ret "ERR_TRL_UNKNOWN";
+}
+
+# line (1-based) and column of byte offset off in the input
+$fn: trl_line(ptr tl, int64 off) -> int64 {
+    $var: ptr s <- rd(tl, TL_SRC) as ptr;
+    $var: int64 n <- rd(tl, TL_LEN);
+    $var: int64 line <- 1;
+    $var: int64 i <- 0;
+    $while (i < off && i < n) { $if (load_u8(s + i) == 10) { line <- line + 1; } i <- i + 1; }
+    $ret line;
+}
+$fn: trl_col(ptr tl, int64 off) -> int64 {
+    $var: ptr s <- rd(tl, TL_SRC) as ptr;
+    $var: int64 i <- off;
+    $if (i > rd(tl, TL_LEN)) { i <- rd(tl, TL_LEN); }
+    $while (i > 0 && load_u8(s + i - 1) != 10) { i <- i - 1; }
+    $ret off - i + 1;
+}
+
+# prints untrusted bytes: control and non-ASCII bytes are shown as '?', at most 120 bytes
+$fn: trl_print_text(ptr tl, ptr p, int64 n) -> void {
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $var: ptr b <- arena_alloc(cx, 128);
+    $var: int64 m <- n;
+    $if (m > 120) { m <- 120; }
+    $var: int64 i <- 0;
+    $while (i < m) {
+        $var: int64 c <- load_u8(p + i);
+        $if (c < 32 || c > 126) { c <- 63; }
+        store_u8(b + i, c as uint8);
+        i <- i + 1;
+    }
+    out_bytes(2, b, m);
+}
+
+# the refusal: file:line:column, the number, the name, the message and the construct; the process ends with status 1 and nothing is written
+$fn: trl_report(ptr tl, int64 off, int64 code, ptr msg, ptr con, int64 conn) -> void {
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    out_str(2, "vtra_lower: ");
+    $if (rd(tl, TL_PATH) != 0) { out_str(2, rd(tl, TL_PATH) as ptr); }
+    $if (off >= 0 && rd(tl, TL_SRC) != 0) {
+        out_str(2, ":"); out_dec(cx, 2, trl_line(tl, off));
+        out_str(2, ":"); out_dec(cx, 2, trl_col(tl, off));
+    }
+    out_str(2, ": error[E1-"); out_dec(cx, 2, code); out_str(2, " "); out_str(2, trl_code_name(code)); out_str(2, "]: ");
+    out_str(2, msg);
+    $if (con as int64 != 0) { out_str(2, " `"); trl_print_text(tl, con, conn); out_str(2, "`"); }
+    out_str(2, "\n");
+    $sys_exit(1);
+}
+$fn: trl_fail(ptr tl, int64 off, int64 code, ptr msg) -> void { trl_report(tl, off, code, msg, 0 as ptr, 0); }
+$fn: trl_fail_name(ptr tl, int64 off, int64 code, ptr msg, ptr name) -> void { trl_report(tl, off, code, msg, name, str_len(name)); }

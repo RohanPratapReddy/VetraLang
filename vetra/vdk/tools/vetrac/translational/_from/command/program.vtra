@@ -1,0 +1,68 @@
+# ============================================================================
+# translation lowering: the command line of the lowering program.
+#   <language> <input> -o <output.vbf> [--words <output.words>] [--recipient <hex>]
+# Exit status: 0 when the output was written and verified, 1 when the input was refused (nothing is written), 2 on wrong usage.
+# ============================================================================
+$fn: trl_usage() -> void {
+    out_str(2, "usage: vtra_lower <language> <input> -o <output.vbf> [--words <file>] [--recipient <64 hex digits>]\n");
+    out_str(2, "lowered: llvm\n");
+}
+$fn: trl_language(ptr s) -> int64 {
+    $var: int64 n <- str_len(s);
+    $if (name_is(s, n, "llvm")) { $ret TG_LLVM; }
+    $if (name_is(s, n, "c")) { $ret TG_C; } $if (name_is(s, n, "cpp")) { $ret TG_CPP; } $if (name_is(s, n, "go")) { $ret TG_GO; }
+    $if (name_is(s, n, "java")) { $ret TG_JAVA; } $if (name_is(s, n, "javascript")) { $ret TG_JAVASCRIPT; } $if (name_is(s, n, "typescript")) { $ret TG_TYPESCRIPT; }
+    $if (name_is(s, n, "python")) { $ret TG_PYTHON; } $if (name_is(s, n, "ruby")) { $ret TG_RUBY; } $if (name_is(s, n, "rust")) { $ret TG_RUST; }
+    $ret 0;
+}
+$fn: trl_run(int64 argc, ptr argv) -> int64 {
+    $if (argc < 3) { trl_usage(); $ret 2; }
+    $var: ptr tl <- $sys_mmap(TL_SIZE) as ptr;
+    trl_compiler_new(tl);
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $var: int64 envi <- argc + 1;
+    $loop {
+        $var: ptr ev <- load_i64(argv + envi * 8) as ptr;
+        $if (ev as int64 == 0) { $break; }
+        $if (mem_eq(ev, "PWD=", 4) && load_u8(ev + 4) == 47) { wr(cx, C_CWD, (ev + 4) as int64); $break; }
+        envi <- envi + 1;
+    }
+    $var: ptr lang_name <- load_i64(argv + 8) as ptr;
+    $var: ptr input <- load_i64(argv + 16) as ptr;
+    $var: ptr output <- 0 as ptr;
+    $var: ptr words <- 0 as ptr;
+    $var: ptr recipient <- 0 as ptr;
+    $var: int64 i <- 3;
+    $while (i < argc) {
+        $var: ptr a <- load_i64(argv + i * 8) as ptr;
+        $var: ptr next <- 0 as ptr;
+        $if (i + 1 < argc) { next <- load_i64(argv + (i + 1) * 8) as ptr; }
+        $if (next as int64 == 0) { trl_usage(); $ret 2; }
+        $if (name_is(a, str_len(a), "-o")) { output <- next; }
+        $else $if (name_is(a, str_len(a), "--words")) { words <- next; }
+        $else $if (name_is(a, str_len(a), "--recipient")) { recipient <- next; }
+        $else { trl_usage(); $ret 2; }
+        i <- i + 2;
+    }
+    $if (output as int64 == 0) { trl_usage(); $ret 2; }
+    $var: int64 lang <- trl_language(lang_name);
+    $if (lang == 0) { trl_usage(); $ret 2; }
+    wr(tl, TL_LANG, lang);
+    wr(tl, TL_PATH, input as int64);
+    # only the front ends that exist are routed; every other language is refused here
+    $if (lang != TG_LLVM) { trl_fail_name(tl, 0 - 1, TE_NO_FRONT_END, "there is no lowering for this language yet:", lang_name); }
+    trl_read_input(tl, input, LLV_MAX_INPUT);
+    trl_register_input(tl);
+    $if (recipient as int64 != 0) { trl_request_recovery(tl, recipient); }
+    $var: ptr vis_out <- arena_alloc(cx, 8);
+    $var: int64 entry <- llv_lower(tl, vis_out);
+    trl_finish(tl, entry);
+    # the word form is derived before anything is written, so that a refusal leaves no output behind
+    $var: ptr word_data <- 0 as ptr;
+    $var: ptr word_len <- arena_alloc(cx, 8);
+    $if (words as int64 != 0) { word_data <- wf_module(tl, rd(vis_out, 0) as ptr, TG_TOOL_LLVM_DIS, word_len); }
+    trl_write(tl, output, rd(cx, B_FILE) as ptr, rd(cx, B_FLEN));
+    $if (words as int64 != 0) { trl_write(tl, words, word_data, rd(word_len, 0)); }
+    $ret 0;
+}
+$fn: main(int64 argc, ptr argv) -> int64 { $ret trl_run(argc, argv); }

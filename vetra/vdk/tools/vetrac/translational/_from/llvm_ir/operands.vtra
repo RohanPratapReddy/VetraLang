@@ -1,0 +1,287 @@
+# ============================================================================
+# LLVM IR operands: values, constants, constant expressions, and the small emission helpers over the compiler's intermediate form
+# ============================================================================
+# function state: 0 module, 8 lexer, 16 value name table, 24 value records (temporary, type), 32 value count, 40 blocks, 48 block count, 56 block name table,
+# 64 successor list, 72 successor count, 80 phi records, 88 phi count, 96 current block, 104 return type, 112 compiler context, 120 value capacity
+$const: int64 FS_M <- 0;
+$const: int64 FS_L <- 8;
+$const: int64 FS_VNAMES <- 16;
+$const: int64 FS_VALS <- 24;
+$const: int64 FS_NVALS <- 32;
+$const: int64 FS_BLOCKS <- 40;
+$const: int64 FS_NBLOCKS <- 48;
+$const: int64 FS_BNAMES <- 56;
+$const: int64 FS_SUCC <- 64;
+$const: int64 FS_NSUCC <- 72;
+$const: int64 FS_PHIS <- 80;
+$const: int64 FS_NPHIS <- 88;
+$const: int64 FS_BLOCK <- 96;
+$const: int64 FS_RET <- 104;
+$const: int64 FS_CX <- 112;
+$const: int64 FS_VCAP <- 120;
+$const: int64 FS_SIZE <- 128;
+
+$fn: llf_cx(ptr f) -> ptr { $ret rd(f, FS_CX) as ptr; }
+$fn: llf_m(ptr f) -> ptr { $ret rd(f, FS_M) as ptr; }
+$fn: llf_l(ptr f) -> ptr { $ret rd(f, FS_L) as ptr; }
+$fn: llf_def(ptr f, int64 op, int64 ty, int64 a, int64 b, int64 imm) -> int64 { $ret vir_def(llf_cx(f), op | (ty <&s 8), ty, a, b, imm); }
+# an operation whose result type differs from its operation type (comparisons)
+$fn: llf_cmp(ptr f, int64 op, int64 ty, int64 a, int64 b) -> int64 { $ret vir_def(llf_cx(f), op | (ty <&s 8), T_BOOL, a, b, 0); }
+$fn: llf_emit(ptr f, int64 op, int64 ty, int64 a, int64 b, int64 imm) -> void { vir_emit(llf_cx(f), op | (ty <&s 8), 0, a, b, imm); }
+$fn: llf_const(ptr f, int64 ty, int64 v) -> int64 { $ret llf_def(f, VO_CONST, ty, 0, 0, v); }
+$fn: llf_cast(ptr f, int64 to, int64 from, int64 a) -> int64 { $if (to == from) { $ret a; } $ret llf_def(f, VO_CAST, to, a, 0, from); }
+$fn: llf_label(ptr f) -> int64 { $ret vir_new_label(llf_cx(f)); }
+$fn: llf_place(ptr f, int64 lab) -> void { llf_emit(f, VO_LABEL, 0, 0, 0, lab); }
+$fn: llf_jump(ptr f, int64 lab) -> void { llf_emit(f, VO_JMP, 0, 0, 0, lab); }
+$fn: llf_branch(ptr f, int64 op, int64 cond, int64 lab) -> void { llf_emit(f, op, T_BOOL, cond, 0, lab); }
+$fn: llf_slot(ptr f, int64 ty) -> int64 {
+    $var: int64 s <- vir_new_slot(llf_cx(f), ty);
+    $if (s < 0) { llv_error(llf_l(f), TE_COUNT, "the function needs too many stack slots near"); }
+    $ret s;
+}
+$fn: llf_store_slot(ptr f, int64 ty, int64 s, int64 v) -> void { llf_emit(f, VO_STLOC, ty, v, 0, s); }
+$fn: llf_load_slot(ptr f, int64 ty, int64 s) -> int64 { $ret llf_def(f, VO_LDLOC, ty, 0, 0, s); }
+
+# the unsigned machine type of the same width
+$fn: llf_unsigned(int64 ty) -> int64 {
+    $if (ty == T_I8) { $ret T_U8; } $if (ty == T_I16) { $ret T_U16; } $if (ty == T_I32) { $ret T_U32; } $if (ty == T_I64) { $ret T_U64; }
+    $if (ty == T_BOOL) { $ret T_U8; } $if (ty == T_PTR) { $ret T_U64; }
+    $ret ty;
+}
+$fn: llf_bits(int64 ty) -> int64 {
+    $if (ty == T_BOOL) { $ret 1; } $if (ty == T_I8 || ty == T_U8) { $ret 8; } $if (ty == T_I16 || ty == T_U16) { $ret 16; }
+    $if (ty == T_I32 || ty == T_U32 || ty == T_F32) { $ret 32; } $ret 64;
+}
+# a byte value to bool: the low bit
+$fn: llf_low_bit(ptr f, int64 ty, int64 v) -> int64 {
+    $var: int64 one <- llf_const(f, ty, 1);
+    $var: int64 bit <- llf_def(f, VO_AND, ty, v, one, 0);
+    $ret llf_cmp(f, VO_NE, ty, bit, llf_const(f, ty, 0));
+}
+$fn: llf_bool_op(ptr f, int64 op, int64 a, int64 b) -> int64 {
+    $var: int64 x <- llf_cast(f, T_U8, T_BOOL, a);
+    $var: int64 y <- llf_cast(f, T_U8, T_BOOL, b);
+    $var: int64 r <- llf_def(f, op, T_U8, x, y, 0);
+    $ret llf_cmp(f, VO_NE, T_U8, r, llf_const(f, T_U8, 0));
+}
+$fn: llf_not(ptr f, int64 a) -> int64 { $ret vir_def(llf_cx(f), VO_LNOT | (T_BOOL <&s 8), T_BOOL, a, 0, 0); }
+# a pointer plus a byte offset held in an i64 temporary
+$fn: llf_offset(ptr f, int64 base, int64 off) -> int64 { $ret llf_def(f, VO_ADD, T_PTR, base, llf_cast(f, T_PTR, T_I64, off), 0); }
+# a value chosen by a condition
+$fn: llf_choose(ptr f, int64 ty, int64 cond, int64 yes, int64 no) -> int64 {
+    $var: int64 s <- llf_slot(f, ty);
+    $var: int64 other <- llf_label(f);
+    $var: int64 done <- llf_label(f);
+    # the branch comes first: a comparison that made the condition stays next to it, as the canonical form of the container wants
+    llf_branch(f, VO_BRZ, cond, other);
+    llf_store_slot(f, ty, s, yes);
+    llf_jump(f, done);
+    llf_place(f, other);
+    llf_store_slot(f, ty, s, no);
+    llf_jump(f, done);
+    llf_place(f, done);
+    $ret llf_load_slot(f, ty, s);
+}
+
+# ---- values ----
+$fn: llf_define_value(ptr f, ptr name, int64 len, int64 off, int64 t, int64 temp) -> void {
+    $var: int64 n <- rd(f, FS_NVALS);
+    $if (n >= rd(f, FS_VCAP)) { llv_error(llf_l(f), TE_COUNT, "too many values near"); }
+    $var: ptr r <- (rd(f, FS_VALS) + n * 16) as ptr;
+    wr(r, 0, temp); wr(r, 8, t);
+    $if (!nt_put(rd(f, FS_VNAMES) as ptr, name, len, n)) { trl_report(rd(llf_m(f), LM_TL) as ptr, off, LE_INVALID, "a value is defined twice:", name, len); }
+    wr(f, FS_NVALS, n + 1);
+}
+
+# a signed decimal literal reduced to width bits
+$fn: llv_integer(ptr m, int64 width) -> int64 {
+    $var: ptr l <- rd(m, LM_LEX) as ptr;
+    $if (llv_kind(l) != LK_INT) { llv_error(l, LE_CONSTANT, "an integer constant is expected:"); }
+    $var: ptr p <- llv_text(l);
+    $var: int64 n <- llv_len(l);
+    $var: int64 i <- 0;
+    $var: int64 neg <- 0;
+    $if (load_u8(p) == 45) { neg <- 1; i <- 1; }
+    $if (n - i > 20) { llv_error(l, LE_CONSTANT, "an integer constant above 64 bits:"); }
+    $var: uint64 v <- 0;
+    $while (i < n) {
+        $var: int64 d <- load_u8(p + i) - 48;
+        $if (v > (1844674407370955161 as uint64) || (v == (1844674407370955161 as uint64) && d > 5)) { llv_error(l, LE_CONSTANT, "an integer constant above 64 bits:"); }
+        v <- v * 10 + (d as uint64);
+        i <- i + 1;
+    }
+    $var: int64 s <- v as int64;
+    $if (neg == 1) { s <- 0 - s; }
+    llv_advance(l);
+    # canonical signed form of the width
+    $if (width == 1) { $ret s & 1; }
+    $if (width < 64) { $ret (s <&s (64 - width)) >&s (64 - width); }
+    $ret s;
+}
+
+# the exact single precision bits of a double that a float constant denotes, or -1 when it is not exactly representable
+$fn: llv_narrow_float(int64 d) -> int64 {
+    $var: int64 sign <- 0;
+    $if (d < 0) { sign <- 0x80000000; }
+    $var: int64 e <- (d >&s 52) & 2047;
+    $var: int64 frac <- d & 0xFFFFFFFFFFFFF;
+    $if (e == 2047) {
+        $if ((frac & 0x1FFFFFFF) != 0) { $ret 0 - 1; }
+        $ret sign | 0x7F800000 | (frac >&s 29);
+    }
+    $if (e == 0) { $if (frac == 0) { $ret sign; } $ret 0 - 1; }
+    $var: int64 fe <- e - 1023 + 127;
+    $if (fe >= 255) { $ret 0 - 1; }
+    $if (fe > 0) { $if ((frac & 0x1FFFFFFF) != 0) { $ret 0 - 1; } $ret sign | (fe <&s 23) | (frac >&s 29); }
+    $var: int64 shift <- 29 + 1 - fe;
+    $if (shift > 52) { $ret 0 - 1; }
+    $var: int64 full <- frac | (1 <&s 52);
+    $if ((full & ((1 <&s shift) - 1)) != 0) { $ret 0 - 1; }
+    $ret sign | (full >&s shift);
+}
+# a floating constant of type t: the printer writes either an exact decimal or the 16 hex digits of the double
+$fn: llv_float_bits(ptr m, int64 t) -> int64 {
+    $var: ptr l <- rd(m, LM_LEX) as ptr;
+    $var: ptr cx <- rd(rd(m, LM_TL) as ptr, TL_CX) as ptr;
+    $var: int64 bits <- 0;
+    $if (llv_kind(l) == LK_HEXFLOAT) {
+        $var: ptr p <- llv_text(l);
+        $if (llv_len(l) < 1 || llv_len(l) > 16) { llv_error(l, LE_CONSTANT, "a malformed hexadecimal floating constant:"); }
+        $var: int64 i <- 0;
+        $while (i < llv_len(l)) { bits <- (bits <&s 4) | llv_ishexd(load_u8(p + i)); i <- i + 1; }
+    } $else $if (llv_kind(l) == LK_FLOAT) {
+        $var: ptr p <- llv_text(l);
+        $var: int64 n <- llv_len(l);
+        $var: int64 skip <- 0;
+        $if (load_u8(p) == 45) { skip <- 1; }
+        $if (n > 128) { llv_error(l, LE_CONSTANT, "a floating constant that is too long:"); }
+        bits <- dec_to_float_bits(cx, p + skip, n - skip, 64);
+        $if (skip == 1) { bits <- bits ^ (1 <&s 63); }
+    } $else { llv_error(l, LE_CONSTANT, "a floating constant is expected:"); }
+    $if (rd(llt_rec(m, t), 0) == LY_FLOAT) {
+        bits <- llv_narrow_float(bits);
+        $if (bits == 0 - 1) { llv_error(l, LE_CONSTANT, "a float constant that is not exact in single precision:"); }
+    }
+    llv_advance(l);
+    $ret bits;
+}
+
+# the address of a global variable, as a temporary
+$fn: llf_global_address(ptr f) -> int64 {
+    $var: ptr m <- llf_m(f);
+    $var: ptr l <- llf_l(f);
+    $var: int64 g <- nt_get(rd(m, LM_GNAMES) as ptr, llv_text(l), llv_len(l));
+    $if (g < 0) { llv_error(l, LE_SYMBOL, "an unknown global symbol:"); }
+    $var: ptr r <- llm_global(m, g);
+    $if (rd(r, 0) == GK_EXTERN_DATA) { llv_error(l, LE_SYMBOL, "a variable that this module does not define:"); }
+    $if (rd(r, 0) != GK_DATA) { llv_error(l, TE_UNSUPPORTED, "the address of a function used as a value:"); }
+    llv_advance(l);
+    $ret llf_def(f, VO_GADDR, T_PTR, 0, 0, rd(r, 24));
+}
+
+# `(T, ptr base, iN index, ...)` or, without parentheses, the operands of a getelementptr instruction
+$fn: llf_element_pointer(ptr f, int64 depth, bool grouped) -> int64 {
+    $var: ptr m <- llf_m(f);
+    $var: ptr l <- llf_l(f);
+    $if (grouped) { llv_expect_punct(l, 40); }
+    $var: int64 off <- llv_off(l);
+    $var: int64 t <- llt_parse(m, 0);
+    llv_expect_punct(l, 44);
+    $var: int64 bt <- llt_parse(m, 0);
+    $if (bt != LY_ID_PTR) { llv_error(l, LE_TYPE, "the base of an address computation is not a pointer, near"); }
+    $var: int64 base <- llf_operand(f, bt, depth + 1);
+    $var: int64 fixed <- 0;
+    $var: int64 moving <- 0;
+    $var: int64 level <- 0;
+    $var: int64 cur <- t;
+    $loop {
+        $if (!llv_is_punct(l, 44) || rd(llv_tok(l, 1), 0) == LK_META) { $break; }
+        llv_advance(l);
+        llv_eat_word(l, "inrange");
+        $var: int64 it <- llt_parse(m, 0);
+        $if (!llt_is_int(m, it)) { llv_error(l, LE_TYPE, "an index that is not an integer (vector addressing is not lowered), near"); }
+        $var: ptr r <- llt_rec(m, cur);
+        $if (level > 0 && rd(r, 0) == LY_STRUCT) {
+            $if (llv_kind(l) != LK_INT) { llv_error(l, LE_CONSTANT, "a member index must be a constant:"); }
+            $var: int64 k <- llv_integer(m, llt_width(m, it));
+            $if (k < 0 || k >= rd(r, 32)) { llv_error(l, LE_INVALID, "a member index out of range, near"); }
+            fixed <- fixed + llt_member_offset(m, cur, k, off);
+            cur <- rd(rd(r, 24) as ptr, k * 8);
+        } $else {
+            $if (level > 0) {
+                $if (rd(r, 0) != LY_ARRAY) { llv_error(l, LE_INVALID, "an index into a type without elements, near"); }
+                cur <- rd(r, 16);
+            }
+            $var: int64 size <- llt_size(m, cur, off);
+            $if (llv_kind(l) == LK_INT || llv_is_word(l, "undef") || llv_is_word(l, "poison") || llv_is_word(l, "zeroinitializer")) {
+                $var: int64 k <- 0;
+                $if (llv_kind(l) == LK_INT) { k <- llv_integer(m, llt_width(m, it)); } $else { llv_advance(l); }
+                fixed <- fixed + k * size;
+            } $else {
+                $var: int64 mt <- llt_mach(m, it, off);
+                $if (mt == T_BOOL) { llv_error(l, LE_TYPE, "a one bit index, near"); }
+                $var: int64 v <- llf_operand(f, it, depth + 1);
+                v <- llf_cast(f, T_I64, mt, v);
+                $var: int64 scaled <- llf_def(f, VO_MUL, T_I64, v, llf_const(f, T_I64, size), 0);
+                $if (moving == 0) { moving <- scaled; } $else { moving <- llf_def(f, VO_ADD, T_I64, moving, scaled, 0); }
+            }
+        }
+        level <- level + 1;
+        $if (level > 64) { llv_error(l, TE_NESTING, "an address computation nested too deeply, near"); }
+    }
+    $if (grouped) { llv_expect_punct(l, 41); }
+    $if (fixed != 0) {
+        $var: int64 c <- llf_const(f, T_I64, fixed);
+        $if (moving == 0) { moving <- c; } $else { moving <- llf_def(f, VO_ADD, T_I64, moving, c, 0); }
+    }
+    $if (moving == 0) { $ret base; }
+    $ret llf_offset(f, base, moving);
+}
+
+# an operand of type t (a scalar), as a temporary
+$fn: llf_operand(ptr f, int64 t, int64 depth) -> int64 {
+    $var: ptr m <- llf_m(f);
+    $var: ptr l <- llf_l(f);
+    $if (depth > 16) { llv_error(l, TE_NESTING, "constant expressions nested too deeply, near"); }
+    $var: int64 mt <- llt_mach(m, t, llv_off(l));
+    $if (mt == T_VOID) { llv_error(l, LE_INVALID, "a value of type void, near"); }
+    $var: int64 k <- llv_kind(l);
+    $if (k == LK_LOCAL) {
+        $var: int64 v <- nt_get(rd(f, FS_VNAMES) as ptr, llv_text(l), llv_len(l));
+        $if (v < 0) { llv_error(l, LE_INVALID, "a value used where no definition reaches:"); }
+        $var: ptr r <- (rd(f, FS_VALS) + v * 16) as ptr;
+        $if (llt_mach(m, rd(r, 8), llv_off(l)) != mt) { llv_error(l, LE_INVALID, "a value used with another type:"); }
+        llv_advance(l);
+        $ret rd(r, 0);
+    }
+    $if (llv_eat_word(l, "undef") || llv_eat_word(l, "poison") || llv_eat_word(l, "zeroinitializer")) { $ret llf_const(f, mt, 0); }
+    $if (llt_is_int(m, t)) {
+        $if (mt == T_BOOL && llv_eat_word(l, "true")) { $ret llf_const(f, mt, 1); }
+        $if (mt == T_BOOL && llv_eat_word(l, "false")) { $ret llf_const(f, mt, 0); }
+        $if (k == LK_INT) { $ret llf_const(f, mt, llv_integer(m, llt_width(m, t))); }
+    }
+    $if (llt_is_fp(m, t) && (k == LK_FLOAT || k == LK_HEXFLOAT)) { $ret llf_const(f, mt, llv_float_bits(m, t)); }
+    $if (mt == T_PTR) {
+        $if (llv_eat_word(l, "null")) { $ret llf_const(f, T_PTR, 0); }
+        $if (k == LK_GLOBAL) { $ret llf_global_address(f); }
+        $if (llv_eat_word(l, "getelementptr")) {
+            $while (llv_eat_word(l, "inbounds") || llv_eat_word(l, "nuw") || llv_eat_word(l, "nusw")) { }
+            $if (llv_eat_word(l, "inrange")) { llv_skip_group(l); }
+            $ret llf_element_pointer(f, depth, true);
+        }
+    }
+    $if (llv_is_word(l, "ptrtoint") || llv_is_word(l, "inttoptr") || llv_is_word(l, "bitcast")) {
+        $var: int64 op <- llf_cast_code(llv_text(l), llv_len(l));
+        llv_advance(l);
+        llv_expect_punct(l, 40);
+        $var: int64 from <- llt_parse(m, 0);
+        $var: int64 v <- llf_operand(f, from, depth + 1);
+        llv_expect_word(l, "to");
+        $var: int64 to <- llt_parse(m, 0);
+        llv_expect_punct(l, 41);
+        $if (llt_mach(m, to, llv_off(l)) != mt) { llv_error(l, LE_INVALID, "a constant expression of another type, near"); }
+        $ret llf_convert(f, op, from, to, v);
+    }
+    llv_error(l, LE_CONSTANT, "a constant outside the supported forms:");
+    $ret 0;
+}

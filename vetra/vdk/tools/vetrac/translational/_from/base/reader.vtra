@@ -1,0 +1,87 @@
+# ============================================================================
+# translation lowering: bounded readers for untrusted input and the name table
+# ============================================================================
+$const: int64 TRL_MAX_TEXT <- 8388608;
+$const: int64 TRL_MAX_TREE <- 67108864;
+
+# reads the whole input, refusing anything above max bytes before more memory is taken; NUL bytes and ill formed UTF-8 are refused. Sets TL_SRC and TL_LEN.
+$fn: trl_read_input(ptr tl, ptr path, int64 max) -> void {
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    wr(tl, TL_PATH, path as int64);
+    $var: int64 fd <- $sys_open(path, 0, 0);
+    $if (fd < 0) { trl_fail(tl, 0 - 1, TE_INPUT_UNREADABLE, "cannot open the input"); }
+    $var: ptr buf <- perm_alloc(cx, max + 16);
+    $var: int64 n <- 0;
+    $loop {
+        $var: int64 r <- $sys_read(fd, buf + n, max + 1 - n);
+        $if (r < 0) { $sys_close(fd); trl_fail(tl, 0 - 1, TE_INPUT_UNREADABLE, "cannot read the input"); }
+        $if (r == 0) { $break; }
+        n <- n + r;
+        $if (n > max) { $sys_close(fd); trl_fail(tl, 0 - 1, TE_INPUT_TOO_LARGE, "the input is above the size limit"); }
+    }
+    $sys_close(fd);
+    store_u8(buf + n, 0);
+    wr(tl, TL_SRC, buf as int64);
+    wr(tl, TL_LEN, n);
+    trl_check_text(tl);
+}
+
+$fn: trl_check_text(ptr tl) -> void {
+    $var: ptr s <- rd(tl, TL_SRC) as ptr;
+    $var: int64 n <- rd(tl, TL_LEN);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 c <- load_u8(s + i);
+        $if (c == 0) { trl_fail(tl, i, TE_INPUT_ENCODING, "a NUL byte in a text input"); }
+        $if (c < 128) { i <- i + 1; $continue; }
+        $var: int64 more <- 0;
+        $var: int64 low <- 128;
+        $var: int64 high <- 191;
+        $if (c >= 194 && c <= 223) { more <- 1; }
+        $else $if (c >= 224 && c <= 239) { more <- 2; $if (c == 224) { low <- 160; } $if (c == 237) { high <- 159; } }
+        $else $if (c >= 240 && c <= 244) { more <- 3; $if (c == 240) { low <- 144; } $if (c == 244) { high <- 143; } }
+        $else { trl_fail(tl, i, TE_INPUT_ENCODING, "the input is not UTF-8"); }
+        $if (i + more >= n) { trl_fail(tl, i, TE_INPUT_ENCODING, "the input is not UTF-8"); }
+        $var: int64 k <- 1;
+        $while (k <= more) {
+            $var: int64 d <- load_u8(s + i + k);
+            $if (d < low || d > high) { trl_fail(tl, i, TE_INPUT_ENCODING, "the input is not UTF-8"); }
+            low <- 128; high <- 191;
+            k <- k + 1;
+        }
+        i <- i + more + 1;
+    }
+}
+
+# ---- name table: open addressing, capacity a power of two. table: 0 capacity, 8 count, 16 entries (name, length, value) ----
+$fn: nt_new(ptr cx, int64 cap) -> ptr {
+    $var: ptr t <- arena_alloc(cx, 32);
+    wr(t, 0, cap); wr(t, 8, 0);
+    wr(t, 16, arena_alloc(cx, cap * 24) as int64);
+    $ret t;
+}
+$fn: nt_slot(ptr t, ptr name, int64 len) -> ptr {
+    $var: int64 cap <- rd(t, 0);
+    $var: int64 h <- (hash_bytes(name, len) >&s 3) & (cap - 1);
+    $loop {
+        $var: ptr e <- (rd(t, 16) + h * 24) as ptr;
+        $if (rd(e, 0) == 0 || (rd(e, 8) == len && mem_eq(rd(e, 0) as ptr, name, len))) { $ret e; }
+        h <- (h + 1) & (cap - 1);
+    }
+    $ret 0 as ptr;
+}
+# the value of a name, or -1
+$fn: nt_get(ptr t, ptr name, int64 len) -> int64 {
+    $var: ptr e <- nt_slot(t, name, len);
+    $if (rd(e, 0) == 0) { $ret 0 - 1; }
+    $ret rd(e, 16);
+}
+# adds a name; returns false when it is already present or the table is half full
+$fn: nt_put(ptr t, ptr name, int64 len, int64 value) -> bool {
+    $if (rd(t, 8) * 2 >= rd(t, 0)) { $ret false; }
+    $var: ptr e <- nt_slot(t, name, len);
+    $if (rd(e, 0) != 0) { $ret false; }
+    wr(e, 0, name as int64); wr(e, 8, len); wr(e, 16, value);
+    wr(t, 8, rd(t, 8) + 1);
+    $ret true;
+}

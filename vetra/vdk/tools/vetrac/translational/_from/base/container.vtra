@@ -1,0 +1,92 @@
+# ============================================================================
+# translation lowering: the bridge to the main compiler. A front end builds one function after another in the compiler's intermediate form
+# (VIR); the compiler's own writer makes the VBF container, its own recovery code adds DCVBF, and its own core verifier judges the result.
+# Nothing here writes a container byte itself.
+# ============================================================================
+$const: int64 TRL_MAX_FUNCTIONS <- 4096;
+$const: int64 TRL_MAX_RECOVERY_TEXT <- 4194304;
+
+# a compiler context without a prelude: the only module is the foreign input
+$fn: trl_compiler_new(ptr tl) -> void {
+    $var: ptr cx <- $sys_mmap(65536) as ptr;
+    init_compiler(cx);
+    wr(cx, P_PRELUDE, 0 - 1);
+    wr(cx, P_DEV, 0);
+    wr(cx, C_SSA, 1);
+    wr(tl, TL_CX, cx as int64);
+}
+
+# the bytes that were read (and that will be lowered) become the one module of the compiler, so that recovery records exactly those bytes
+$fn: trl_register_input(ptr tl) -> void {
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $var: ptr path <- rd(tl, TL_PATH) as ptr;
+    $var: ptr m <- mod_rec(cx, 0);
+    wr(m, 0, path as int64); wr(m, 8, rd(tl, TL_SRC)); wr(m, 16, rd(tl, TL_LEN)); wr(m, 24, 0); wr(m, 48, 0);
+    $if (rd(cx, C_MCAN) == 0) { wr(cx, C_MCAN, perm_alloc(cx, MAX_MODULES * 8) as int64); }
+    wr(rd(cx, C_MCAN) as ptr, 0, path_canon(cx, path) as int64);
+    wr(cx, M_COUNT, 1);
+    wr(cx, C_IN_PATH, path as int64);
+    mod_select(cx, 0);
+    vbf_begin(cx);
+}
+
+# asks for recovery sections encrypted to the recipient (64 hex digits of an Ed25519 public key)
+$fn: trl_request_recovery(ptr tl, ptr recipient) -> void {
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $if (rd(tl, TL_LEN) > TRL_MAX_RECOVERY_TEXT) { trl_fail(tl, 0 - 1, LE_RECOVERY, "the input is above the size that recovery records"); }
+    wr(cx, C_DCV, 1);
+    wr(cx, Y_XREQ, FEAT_DCV);
+    wr(cx, C_RECIP, recipient as int64);
+}
+
+# declares a function that has a body; the name bytes must live as long as the compiler (they point into the input)
+$fn: trl_declare(ptr tl, ptr name, int64 len, int64 off, int64 ret_ty, int64 nparams) -> int64 {
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $if (rd(tl, TL_NFN) >= TRL_MAX_FUNCTIONS) { trl_fail(tl, off, TE_COUNT, "more functions than one module may hold"); }
+    $if (nparams > MAX_PARAMS) { trl_report(tl, off, TE_UNSUPPORTED, "more parameters than a function may have in", name, len); }
+    $var: int64 fi <- fn_add(cx, name, len, off);
+    $var: ptr fr <- fn_rec(cx, fi);
+    wr(fr, 16, ret_ty); wr(fr, 24, nparams); wr(fr, 32, 2);
+    wr(tl, TL_NFN, rd(tl, TL_NFN) + 1);
+    $ret fi;
+}
+$fn: trl_param(ptr tl, int64 fi, int64 k, int64 ty) -> void {
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    fn_set_ptype(cx, fn_rec(cx, fi), k, ty);
+}
+
+# starts the body of a declared function: the parameters are the first slots
+$fn: trl_body_begin(ptr tl, int64 fi) -> int64 {
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $var: int64 mark <- vir_begin(cx, fi);
+    $var: ptr fr <- fn_rec(cx, fi);
+    $var: int64 k <- 0;
+    $while (k < rd(fr, 24)) { vir_new_slot(cx, fn_ptype(fr, k)); k <- k + 1; }
+    $ret mark;
+}
+# the compiler's verifier checks the body (operand types, definitions, dominance) before it enters the module
+$fn: trl_body_end(ptr tl, int64 fi, int64 mark) -> void {
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $if (rd(cx, C_ERRORS) != 0 || vir_verify(cx, fi) != 0) {
+        trl_report(tl, rd(fn_rec(cx, fi), 104), TE_VERIFY, "the intermediate code of this function failed the compiler's verifier:", rd(fn_rec(cx, fi), 0) as ptr, rd(fn_rec(cx, fi), 8));
+    }
+    vbf_add_function(cx, fi);
+    vir_end(cx, mark);
+}
+
+# writes the container with the compiler's writer and verifies it with the compiler's core verifier, safe and canonical level. entry_fn is a function index or -1 for a library.
+$fn: trl_finish(ptr tl, int64 entry_fn) -> void {
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $if (rd(tl, TL_NFN) == 0) { trl_fail(tl, 0 - 1, TE_UNSUPPORTED, "the input defines no function: there is nothing to lower"); }
+    $if (rd(cx, C_ERRORS) != 0) { trl_fail(tl, 0 - 1, TE_VERIFY, "the compiler reported errors"); }
+    vbf_finish(cx, entry_fn + 1);
+    $if (rd(cx, C_ERRORS) != 0) { trl_fail(tl, 0 - 1, TE_VERIFY, "the compiler could not write the container"); }
+    $if (rd(cx, Y_CORE) != 1) { trl_fail(tl, 0 - 1, TE_CORE_NOT_WRITABLE, "the module has no portable core form (only the private function section)"); }
+    $if (core_verify(cx, rd(cx, B_FILE) as ptr, rd(cx, B_FLEN), 0) != 0) { trl_fail(tl, 0 - 1, TE_VERIFY, "the container failed the core verifier"); }
+    $if (core_verify(cx, rd(cx, B_FILE) as ptr, rd(cx, B_FLEN), 1) != 0) { trl_fail(tl, 0 - 1, TE_VERIFY, "the container failed the canonical verifier"); }
+}
+
+$fn: trl_write(ptr tl, ptr path, ptr data, int64 n) -> void {
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $if (!write_file(cx, path, data, n)) { trl_fail(tl, 0 - 1, TE_OUTPUT, "cannot write the output"); }
+}

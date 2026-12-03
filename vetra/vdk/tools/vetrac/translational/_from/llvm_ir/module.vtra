@@ -1,0 +1,366 @@
+# ============================================================================
+# LLVM IR module level: target, named types, global variables (the data image), function headers and declarations, attributes.
+# ============================================================================
+$const: int64 GK_FN <- 1;
+$const: int64 GK_DECL <- 2;
+$const: int64 GK_DATA <- 3;
+$const: int64 GK_EXTERN_DATA <- 4;
+$const: int64 LLV_MAX_GLOBALS <- 16384;
+$const: int64 LLV_MAX_DATA <- 16777216;
+# global record (96 bytes): 0 kind, 8 name, 16 length, 24 function index or data offset, 32 return type or value type, 40 token position of the body '{',
+# 48 parameter count, 56 visible outside, 64 parameter types, 72 variadic, 80 parameter name tokens (token positions, -1 unnamed), 88 source offset
+$const: int64 LG_REC <- 96;
+$const: int64 LLV_X86_LAYOUT_LEN <- 77;
+
+$fn: llm_global(ptr m, int64 i) -> ptr { $ret (rd(m, LM_GLOBALS) + i * LG_REC) as ptr; }
+$fn: llm_new_global(ptr m, int64 kind, ptr name, int64 len, int64 off) -> ptr {
+    $var: ptr tl <- rd(m, LM_TL) as ptr;
+    $var: int64 n <- rd(m, LM_NGLOBALS);
+    $if (n >= LLV_MAX_GLOBALS) { trl_fail(tl, off, TE_COUNT, "too many global symbols"); }
+    $if (len < 1 || len > 255) { trl_fail(tl, off, TE_COUNT, "a symbol name that is empty or above 255 bytes"); }
+    $var: ptr r <- llm_global(m, n);
+    mem_zero(r, LG_REC);
+    wr(r, 0, kind); wr(r, 8, name as int64); wr(r, 16, len); wr(r, 88, off);
+    $if (!nt_put(rd(m, LM_GNAMES) as ptr, name, len, n)) { trl_report(tl, off, LE_INVALID, "a symbol is defined twice:", name, len); }
+    wr(m, LM_NGLOBALS, n + 1);
+    $ret r;
+}
+
+# ---- attributes: a closed list of those that change nothing in the result; anything else is refused ----
+$fn: llm_attr_ignored(ptr p, int64 n) -> bool {
+    $if (name_is(p, n, "zeroext") || name_is(p, n, "signext") || name_is(p, n, "inreg") || name_is(p, n, "noalias") || name_is(p, n, "nonnull") || name_is(p, n, "noundef")) { $ret true; }
+    $if (name_is(p, n, "dereferenceable") || name_is(p, n, "dereferenceable_or_null") || name_is(p, n, "nocapture") || name_is(p, n, "captures") || name_is(p, n, "nofree") || name_is(p, n, "readnone")) { $ret true; }
+    $if (name_is(p, n, "readonly") || name_is(p, n, "writeonly") || name_is(p, n, "returned") || name_is(p, n, "immarg") || name_is(p, n, "range") || name_is(p, n, "writable")) { $ret true; }
+    $if (name_is(p, n, "dead_on_unwind") || name_is(p, n, "dead_on_return") || name_is(p, n, "initializes") || name_is(p, n, "nofpclass") || name_is(p, n, "sret") || name_is(p, n, "allocalign") || name_is(p, n, "allocptr")) { $ret true; }
+    # function attributes
+    $if (name_is(p, n, "alwaysinline") || name_is(p, n, "cold") || name_is(p, n, "hot") || name_is(p, n, "convergent") || name_is(p, n, "inlinehint") || name_is(p, n, "minsize")) { $ret true; }
+    $if (name_is(p, n, "mustprogress") || name_is(p, n, "nobuiltin") || name_is(p, n, "noduplicate") || name_is(p, n, "noimplicitfloat") || name_is(p, n, "noinline") || name_is(p, n, "nomerge")) { $ret true; }
+    $if (name_is(p, n, "norecurse") || name_is(p, n, "noreturn") || name_is(p, n, "nosync") || name_is(p, n, "nounwind") || name_is(p, n, "optnone") || name_is(p, n, "optsize")) { $ret true; }
+    $if (name_is(p, n, "speculatable") || name_is(p, n, "uwtable") || name_is(p, n, "willreturn") || name_is(p, n, "memory") || name_is(p, n, "nocallback") || name_is(p, n, "noprofile")) { $ret true; }
+    $if (name_is(p, n, "ssp") || name_is(p, n, "sspreq") || name_is(p, n, "sspstrong") || name_is(p, n, "nocf_check") || name_is(p, n, "nounwind") || name_is(p, n, "allockind") || name_is(p, n, "allocsize")) { $ret true; }
+    $if (name_is(p, n, "unnamed_addr") || name_is(p, n, "local_unnamed_addr") || name_is(p, n, "dso_local") || name_is(p, n, "dso_preemptable")) { $ret true; }
+    $ret false;
+}
+# passes over return, parameter or function attributes at the cursor, up to the first thing that is not an attribute
+$fn: llm_attributes(ptr m) -> void {
+    $var: ptr l <- rd(m, LM_LEX) as ptr;
+    $loop {
+        $var: int64 k <- llv_kind(l);
+        $if (k == LK_ATTR) { llv_advance(l); $continue; }
+        $if (k == LK_STRING) {
+            llv_advance(l);
+            $if (llv_eat_punct(l, 61)) { $if (llv_kind(l) != LK_STRING) { llv_error(l, LE_UNKNOWN, "an attribute value is expected:"); } llv_advance(l); }
+            $continue;
+        }
+        $if (k != LK_WORD) { $ret; }
+        $if (llv_eat_word(l, "align")) { $if (llv_is_punct(l, 40)) { llv_skip_group(l); } $else { llv_number(l); } $continue; }
+        $var: ptr p <- llv_text(l);
+        $var: int64 n <- llv_len(l);
+        $if (llm_attr_ignored(p, n)) {
+            llv_advance(l);
+            $if (llv_is_punct(l, 40)) { llv_skip_group(l); }
+            $continue;
+        }
+        $if (name_is(p, n, "byval") || name_is(p, n, "byref") || name_is(p, n, "preallocated") || name_is(p, n, "inalloca")) { llv_error(l, LE_ABI, "an argument passed by copy:"); }
+        $if (name_is(p, n, "swiftself") || name_is(p, n, "swifterror") || name_is(p, n, "swiftasync") || name_is(p, n, "nest") || name_is(p, n, "elementtype") || name_is(p, n, "naked") || name_is(p, n, "strictfp") || name_is(p, n, "returns_twice") || name_is(p, n, "presplitcoroutine")) { llv_error(l, LE_ATTRIBUTE, "an attribute that changes behaviour:"); }
+        $ret;
+    }
+}
+# linkage, preemption, visibility, storage class and calling convention words in front of a function or global; returns 1 when the symbol stays inside the module
+$fn: llm_linkage(ptr m) -> int64 {
+    $var: ptr l <- rd(m, LM_LEX) as ptr;
+    $var: int64 local <- 0;
+    $loop {
+        $if (llv_eat_word(l, "private") || llv_eat_word(l, "internal")) { local <- 1; $continue; }
+        $if (llv_eat_word(l, "external") || llv_eat_word(l, "weak") || llv_eat_word(l, "weak_odr") || llv_eat_word(l, "linkonce") || llv_eat_word(l, "linkonce_odr") || llv_eat_word(l, "extern_weak") || llv_eat_word(l, "common")) { $continue; }
+        $if (llv_is_word(l, "available_externally")) { llv_error(l, LE_LINKAGE, "a linkage without a definition of its own:"); }
+        $if (llv_eat_word(l, "dso_local") || llv_eat_word(l, "dso_preemptable") || llv_eat_word(l, "default") || llv_eat_word(l, "hidden") || llv_eat_word(l, "protected")) { $continue; }
+        $if (llv_eat_word(l, "dllimport") || llv_eat_word(l, "dllexport") || llv_eat_word(l, "unnamed_addr") || llv_eat_word(l, "local_unnamed_addr")) { $continue; }
+        $if (llv_eat_word(l, "ccc") || llv_eat_word(l, "fastcc") || llv_eat_word(l, "coldcc")) { $continue; }
+        $if (llv_is_word(l, "cc")) { llv_error(l, LE_CALLCONV, "a numbered calling convention"); }
+        $if (llv_kind(l) == LK_WORD && llv_len(l) > 2 && mem_eq(llv_text(l) + llv_len(l) - 2, "cc", 2)) { llv_error(l, LE_CALLCONV, "a calling convention outside the C family:"); }
+        $ret local;
+    }
+    $ret local;
+}
+
+# ---- constant initialisers of global variables: bytes of the data image ----
+$fn: llm_put(ptr m, int64 at, int64 v, int64 n) -> void {
+    $var: ptr cx <- rd(rd(m, LM_TL) as ptr, TL_CX) as ptr;
+    put_le(rd(cx, Y_GDATA) as ptr + at, v, n);
+    $if (at + n > rd(cx, Y_GINIT)) { wr(cx, Y_GINIT, at + n); }
+}
+$fn: llm_bytes(ptr m, int64 t, int64 at) -> void {
+    $var: ptr tl <- rd(m, LM_TL) as ptr;
+    $var: ptr l <- rd(m, LM_LEX) as ptr;
+    $var: ptr p <- llv_text(l);
+    $var: int64 n <- llv_len(l);
+    $var: ptr r <- llt_rec(m, t);
+    $if (rd(r, 0) != LY_ARRAY || rd(llt_rec(m, rd(r, 16)), 0) != LY_INT || llt_width(m, rd(r, 16)) != 8) { llv_error(l, LE_INVALID, "a byte string for a type that is not a byte array:"); }
+    $var: int64 i <- 0;
+    $var: int64 k <- 0;
+    $while (i < n) {
+        $var: int64 c <- load_u8(p + i);
+        $if (c == 92) {
+            $if (i + 1 < n && load_u8(p + i + 1) == 92) { i <- i + 2; }
+            $else {
+                $if (i + 2 >= n || !llv_ishex(load_u8(p + i + 1)) || !llv_ishex(load_u8(p + i + 2))) { llv_error(l, LE_UNKNOWN, "a bad escape in a byte string:"); }
+                c <- llv_ishexd(load_u8(p + i + 1)) * 16 + llv_ishexd(load_u8(p + i + 2)); i <- i + 3;
+            }
+        } $else { i <- i + 1; }
+        $if (k >= rd(r, 8)) { trl_fail(tl, llv_off(l), LE_INVALID, "a byte string longer than its array"); }
+        $if (c != 0) { llm_put(m, at + k, c, 1); }
+        k <- k + 1;
+    }
+    $if (k != rd(r, 8)) { trl_fail(tl, llv_off(l), LE_INVALID, "a byte string shorter than its array"); }
+    llv_advance(l);
+}
+$fn: llm_constant(ptr m, int64 t, int64 at, int64 depth) -> void {
+    $var: ptr tl <- rd(m, LM_TL) as ptr;
+    $var: ptr l <- rd(m, LM_LEX) as ptr;
+    $if (depth > 32) { trl_fail(tl, llv_off(l), TE_NESTING, "an initialiser nested too deeply"); }
+    $var: ptr r <- llt_rec(m, t);
+    $var: int64 k <- rd(r, 0);
+    $if (llv_eat_word(l, "zeroinitializer") || llv_eat_word(l, "undef") || llv_eat_word(l, "poison")) { $ret; }
+    $if (llv_kind(l) == LK_BYTES) { llm_bytes(m, t, at); $ret; }
+    $if (k == LY_INT) {
+        $var: int64 v <- 0;
+        $if (llv_eat_word(l, "true")) { v <- 1; } $else $if (llv_eat_word(l, "false")) { v <- 0; }
+        $else { v <- llv_integer(m, llt_width(m, t)); }
+        llm_put(m, at, v, llt_size(m, t, llv_off(l)));
+        $ret;
+    }
+    $if (k == LY_FLOAT || k == LY_DOUBLE) { $var: int64 bits <- llv_float_bits(m, t); llm_put(m, at, bits, llt_size(m, t, llv_off(l))); $ret; }
+    $if (k == LY_PTR) {
+        $if (llv_eat_word(l, "null")) { $ret; }
+        llv_error(l, LE_CONSTANT, "an address stored in a global variable (the data image of a module holds no relocations):");
+    }
+    $if (k == LY_ARRAY) {
+        llv_expect_punct(l, 91);
+        $var: int64 i <- 0;
+        $while (i < rd(r, 8)) {
+            $if (i > 0) { llv_expect_punct(l, 44); }
+            $var: int64 et <- llt_parse(m, 0);
+            $if (llt_size(m, et, llv_off(l)) != llt_size(m, rd(r, 16), llv_off(l))) { llv_error(l, LE_INVALID, "an element of another type near"); }
+            llm_constant(m, rd(r, 16), at + i * llt_size(m, rd(r, 16), llv_off(l)), depth + 1);
+            i <- i + 1;
+        }
+        llv_expect_punct(l, 93);
+        $ret;
+    }
+    $if (k == LY_STRUCT) {
+        $var: bool packed <- llv_eat_punct(l, 60);
+        llv_expect_punct(l, 123);
+        $var: int64 i <- 0;
+        $while (i < rd(r, 32)) {
+            $if (i > 0) { llv_expect_punct(l, 44); }
+            $var: int64 mt <- rd(rd(r, 24) as ptr, i * 8);
+            $var: int64 et <- llt_parse(m, 0);
+            $if (llt_size(m, et, llv_off(l)) != llt_size(m, mt, llv_off(l))) { llv_error(l, LE_INVALID, "a member of another type near"); }
+            llm_constant(m, mt, at + llt_member_offset(m, t, i, llv_off(l)), depth + 1);
+            i <- i + 1;
+        }
+        llv_expect_punct(l, 125);
+        $if (packed) { llv_expect_punct(l, 62); }
+        $ret;
+    }
+    llv_error(l, LE_CONSTANT, "an initialiser outside the supported forms:");
+}
+
+# `@name = ... global|constant T init, align N`
+$fn: llm_variable(ptr m) -> void {
+    $var: ptr tl <- rd(m, LM_TL) as ptr;
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $var: ptr l <- rd(m, LM_LEX) as ptr;
+    $var: ptr name <- llv_text(l);
+    $var: int64 len <- llv_len(l);
+    $var: int64 off <- llv_off(l);
+    $var: int64 line <- llv_line(l);
+    llv_advance(l);
+    llv_expect_punct(l, 61);
+    $if (name_is(name, len, "llvm.used") || name_is(name, len, "llvm.compiler.used")) { llv_skip_line(l, line); $ret; }
+    $if (len > 5 && mem_eq(name, "llvm.", 5)) { trl_report(tl, off, LE_GLOBAL, "a special global of LLVM:", name, len); }
+    $var: bool external <- llv_is_word(l, "external") || llv_is_word(l, "extern_weak");
+    llm_linkage(m);
+    $if (llv_is_word(l, "thread_local")) { llv_error(l, LE_GLOBAL, "a thread local variable:"); }
+    $if (llv_is_word(l, "addrspace")) { llv_error(l, LE_ADDRESS_SPACE, "a variable of another address space:"); }
+    llv_eat_word(l, "externally_initialized");
+    $if (llv_is_word(l, "alias") || llv_is_word(l, "ifunc")) { llv_error(l, LE_LINKAGE, "an alias or indirect function:"); }
+    $if (!llv_eat_word(l, "global") && !llv_eat_word(l, "constant")) { llv_error(l, LE_UNKNOWN, "a global variable is expected:"); }
+    $var: int64 t <- llt_parse(m, 0);
+    $if (external) {
+        $var: ptr r <- llm_new_global(m, GK_EXTERN_DATA, name, len, off);
+        wr(r, 32, t);
+        llv_skip_line(l, line);
+        $ret;
+    }
+    $var: int64 size <- llt_size(m, t, off);
+    $var: int64 al <- llt_align(m, t, off);
+    # the initialiser is read after the offset is fixed; an explicit alignment follows it
+    $var: int64 at_token <- rd(l, LL_POS);
+    $while (llv_kind(l) != LK_EOF && llv_line(l) == line) {
+        $if (llv_eat_word(l, "align")) { $var: int64 a <- llv_number(l); $if (a > al) { al <- a; } }
+        $else $if (llv_is_word(l, "section") || llv_is_word(l, "comdat") || llv_is_word(l, "partition")) { llv_error(l, LE_GLOBAL, "a placement that carries meaning:"); }
+        $else { llv_advance(l); }
+    }
+    $if (al > 16 || al < 1 || (al & (al - 1)) != 0) { trl_report(tl, off, LE_GLOBAL, "an alignment above 16 on", name, len); }
+    $var: int64 at <- llt_round(rd(cx, Y_GSIZE), al);
+    $if (at + size > LLV_MAX_DATA) { trl_fail(tl, off, TE_COUNT, "the global variables are above the size limit"); }
+    $if (rd(cx, Y_GDATA) == 0) { wr(cx, Y_GDATA, perm_alloc(cx, LLV_MAX_DATA + 64) as int64); }
+    $var: int64 sz <- size;
+    $if (sz == 0) { sz <- 1; }
+    wr(cx, Y_GSIZE, at + sz);
+    $var: ptr r <- llm_new_global(m, GK_DATA, name, len, off);
+    wr(r, 24, at); wr(r, 32, t);
+    $var: int64 end <- rd(l, LL_POS);
+    wr(l, LL_POS, at_token);
+    llm_constant(m, t, at, 0);
+    $if (llv_line(l) == line && !llv_is_punct(l, 44) && llv_kind(l) != LK_EOF) { llv_error(l, LE_UNKNOWN, "unexpected text after the initialiser:"); }
+    wr(l, LL_POS, end);
+}
+
+# `define` or `declare`
+$fn: llm_function(ptr m, bool definition) -> void {
+    $var: ptr tl <- rd(m, LM_TL) as ptr;
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $var: ptr l <- rd(m, LM_LEX) as ptr;
+    llv_advance(l);
+    # metadata attachments of a declaration come first
+    $while (llv_kind(l) == LK_META) { llv_advance(l); }
+    $var: int64 local <- llm_linkage(m);
+    llm_attributes(m);
+    $var: int64 ret_t <- llt_parse(m, 0);
+    $if (llv_kind(l) != LK_GLOBAL) { llv_error(l, LE_UNKNOWN, "a function name is expected:"); }
+    $var: ptr name <- llv_text(l);
+    $var: int64 len <- llv_len(l);
+    $var: int64 off <- llv_off(l);
+    llv_advance(l);
+    llv_expect_punct(l, 40);
+    $var: ptr types <- arena_alloc(cx, 64 * 8);
+    $var: ptr names <- arena_alloc(cx, 64 * 8);
+    $var: int64 np <- 0;
+    $var: int64 variadic <- 0;
+    $if (!llv_eat_punct(l, 41)) {
+        $loop {
+            $if (llv_kind(l) == LK_ELLIPSIS) { llv_advance(l); variadic <- 1; llv_expect_punct(l, 41); $break; }
+            $if (llv_is_word(l, "metadata")) { llv_advance(l); wr(types, np * 8, 0 - 1); }
+            $else {
+                wr(types, np * 8, llt_parse(m, 0));
+                $if (definition) { llm_attributes(m); } $else { llm_declared_attributes(m); }
+            }
+            wr(names, np * 8, 0 - 1);
+            $if (llv_kind(l) == LK_LOCAL) { wr(names, np * 8, rd(l, LL_POS)); llv_advance(l); }
+            np <- np + 1;
+            $if (np >= 60) { trl_report(tl, off, TE_COUNT, "too many parameters on", name, len); }
+            $if (llv_eat_punct(l, 41)) { $break; }
+            llv_expect_punct(l, 44);
+        }
+    }
+    $var: int64 kind <- GK_DECL;
+    $if (definition) { kind <- GK_FN; }
+    $var: ptr r <- llm_new_global(m, kind, name, len, off);
+    wr(r, 32, ret_t); wr(r, 48, np); wr(r, 56, 1 - local); wr(r, 72, variadic);
+    $var: ptr kt <- perm_alloc(cx, np * 8 + 8);
+    $var: ptr kn <- perm_alloc(cx, np * 8 + 8);
+    mem_copy(kt, types, np * 8); mem_copy(kn, names, np * 8);
+    wr(r, 64, kt as int64); wr(r, 80, kn as int64);
+    $if (!definition) { llv_skip_line(l, rd(llv_tok(l, 0 - 1), 24)); $ret; }
+    $if (variadic == 1) { trl_report(tl, off, TE_UNSUPPORTED, "a variadic function definition:", name, len); }
+    $loop {
+        llm_attributes(m);
+        $if (llv_is_punct(l, 123)) { $break; }
+        $if (llv_eat_word(l, "addrspace")) { llv_skip_group(l); $continue; }
+        $if (llv_kind(l) == LK_META) { llv_advance(l); $continue; }
+        $if (llv_is_word(l, "personality")) { llv_error(l, LE_PERSONALITY, "a function with an exception handling personality:"); }
+        $if (llv_is_word(l, "section") || llv_is_word(l, "comdat") || llv_is_word(l, "gc") || llv_is_word(l, "prefix") || llv_is_word(l, "prologue") || llv_is_word(l, "partition")) { llv_error(l, LE_GLOBAL, "a function property that carries meaning:"); }
+        llv_error(l, LE_ATTRIBUTE, "an unknown function attribute or property:");
+    }
+    wr(r, 40, rd(l, LL_POS));
+    $var: int64 depth <- 0;
+    $loop {
+        $if (llv_kind(l) == LK_EOF) { trl_report(tl, off, LE_UNKNOWN, "the body does not end:", name, len); }
+        $if (llv_is_punct(l, 123)) { depth <- depth + 1; }
+        $else $if (llv_is_punct(l, 125)) { depth <- depth - 1; }
+        llv_advance(l);
+        $if (depth == 0) { $break; }
+    }
+}
+# a declaration is never entered: its parameter attributes are passed over without judging them
+$fn: llm_declared_attributes(ptr m) -> void {
+    $var: ptr l <- rd(m, LM_LEX) as ptr;
+    $loop {
+        $if (llv_is_punct(l, 40)) { llv_skip_group(l); $continue; }
+        $if (llv_kind(l) == LK_WORD || llv_kind(l) == LK_ATTR || llv_kind(l) == LK_INT || llv_kind(l) == LK_STRING || llv_is_punct(l, 61)) { llv_advance(l); $continue; }
+        $ret;
+    }
+}
+
+$fn: llm_text_is(ptr l, ptr lit) -> bool { $ret llv_kind(l) == LK_STRING && name_is(llv_text(l), llv_len(l), lit); }
+
+# the first pass over the module
+$fn: llm_module(ptr m) -> void {
+    $var: ptr tl <- rd(m, LM_TL) as ptr;
+    $var: ptr l <- rd(m, LM_LEX) as ptr;
+    $var: int64 saw_triple <- 0;
+    $var: int64 saw_layout <- 0;
+    $while (llv_kind(l) != LK_EOF) {
+        $var: int64 k <- llv_kind(l);
+        $var: int64 line <- llv_line(l);
+        $if (k == LK_WORD && llv_is_word(l, "source_filename")) { llv_skip_line(l, line); }
+        $else $if (llv_eat_word(l, "target")) {
+            $if (llv_eat_word(l, "triple")) {
+                llv_expect_punct(l, 61);
+                $if (llv_kind(l) != LK_STRING || llv_len(l) < 15 || !mem_eq(llv_text(l), "x86_64-", 7) || !llm_contains(llv_text(l), llv_len(l), "-linux")) { llv_error(l, LE_TARGET, "only x86-64 Linux triples are lowered, not"); }
+                saw_triple <- 1;
+            } $else {
+                llv_expect_word(l, "datalayout");
+                llv_expect_punct(l, 61);
+                $if (!llm_text_is(l, "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128")) { llv_error(l, LE_LAYOUT, "the data layout is not that of x86-64 Linux:"); }
+                saw_layout <- 1;
+            }
+            llv_skip_line(l, line);
+        }
+        $else $if (k == LK_LOCAL) {
+            $var: int64 id <- llt_named(m, llv_text(l), llv_len(l));
+            $var: int64 off <- llv_off(l);
+            llv_advance(l);
+            llv_expect_punct(l, 61);
+            llv_expect_word(l, "type");
+            llt_define(m, id, off);
+        }
+        $else $if (k == LK_GLOBAL) { llm_variable(m); }
+        $else $if (llv_is_word(l, "define")) { llm_function(m, true); }
+        $else $if (llv_is_word(l, "declare")) { llm_function(m, false); }
+        $else $if (llv_is_word(l, "attributes")) {
+            llv_advance(l);
+            $while (llv_kind(l) != LK_EOF && llv_line(l) == line) {
+                $if (llv_is_word(l, "naked") || llv_is_word(l, "strictfp") || llv_is_word(l, "returns_twice") || llv_is_word(l, "presplitcoroutine")) { llv_error(l, LE_ATTRIBUTE, "an attribute that changes behaviour:"); }
+                llv_advance(l);
+            }
+        }
+        $else $if (k == LK_META) { llm_metadata(m); }
+        $else $if (llv_is_word(l, "module")) { llv_error(l, LE_MODULE_ASM, "module level assembly"); }
+        $else $if (llv_is_word(l, "uselistorder") || llv_is_word(l, "uselistorder_bb")) { llv_skip_line(l, line); }
+        $else $if (k == LK_COMDAT) { llv_error(l, LE_GLOBAL, "a comdat group:"); }
+        $else { llv_error(l, LE_UNKNOWN, "text outside the module grammar:"); }
+    }
+    $if (saw_triple == 0) { trl_fail(tl, 0 - 1, LE_TARGET, "the module names no target triple"); }
+    $if (saw_layout == 0) { trl_fail(tl, 0 - 1, LE_LAYOUT, "the module names no data layout"); }
+}
+$fn: llm_contains(ptr p, int64 n, ptr lit) -> bool {
+    $var: int64 k <- str_len(lit);
+    $var: int64 i <- 0;
+    $while (i + k <= n) { $if (mem_eq(p + i, lit, k)) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+# a metadata definition is data for debuggers and optimisers: passed over (brackets may continue over lines)
+$fn: llm_metadata(ptr m) -> void {
+    $var: ptr l <- rd(m, LM_LEX) as ptr;
+    $var: int64 line <- llv_line(l);
+    $var: int64 depth <- 0;
+    $while (llv_kind(l) != LK_EOF && (llv_line(l) == line || depth > 0)) {
+        $if (llv_is_punct(l, 40) || llv_is_punct(l, 123)) { depth <- depth + 1; line <- llv_line(l); }
+        $else $if (llv_is_punct(l, 41) || llv_is_punct(l, 125)) { depth <- depth - 1; line <- llv_line(l); }
+        llv_advance(l);
+    }
+}

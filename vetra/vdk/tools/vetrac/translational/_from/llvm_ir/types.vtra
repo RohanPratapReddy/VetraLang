@@ -1,0 +1,236 @@
+# ============================================================================
+# LLVM IR types and their layout on x86-64 Linux (the only accepted target)
+# ============================================================================
+$const: int64 LY_VOID <- 1;
+$const: int64 LY_INT <- 2;
+$const: int64 LY_FLOAT <- 3;
+$const: int64 LY_DOUBLE <- 4;
+$const: int64 LY_PTR <- 5;
+$const: int64 LY_ARRAY <- 6;
+$const: int64 LY_STRUCT <- 7;
+$const: int64 LY_OPAQUE <- 8;
+$const: int64 LLV_MAX_TYPES <- 65536;
+$const: int64 LLV_MAX_MEMBERS <- 4096;
+$const: int64 LLV_MAX_OBJECT <- 16777216;
+# type record (64 bytes): 0 kind, 8 integer width or element count, 16 element, 24 members, 32 member count, 40 size (-1 not computed, -2 being computed), 48 alignment, 56 packed
+$const: int64 LY_REC <- 64;
+$const: int64 LY_ID_VOID <- 0;
+$const: int64 LY_ID_PTR <- 1;
+$const: int64 LY_ID_FLOAT <- 2;
+$const: int64 LY_ID_DOUBLE <- 3;
+$const: int64 LY_ID_I1 <- 4;
+$const: int64 LY_ID_I64 <- 8;
+
+# module state: 0 tl, 8 lexer, 16 types, 24 type count, 32 named type table, 40 global name table, 48 global records, 56 global count,
+# 64 scratch, 72 name of the next function for messages
+$const: int64 LM_TL <- 0;
+$const: int64 LM_LEX <- 8;
+$const: int64 LM_TYPES <- 16;
+$const: int64 LM_NTYPES <- 24;
+$const: int64 LM_NAMED <- 32;
+$const: int64 LM_GNAMES <- 40;
+$const: int64 LM_GLOBALS <- 48;
+$const: int64 LM_NGLOBALS <- 56;
+$const: int64 LM_VIS <- 64;
+$const: int64 LM_SIZE <- 128;
+
+$fn: llt_rec(ptr m, int64 t) -> ptr { $ret (rd(m, LM_TYPES) + t * LY_REC) as ptr; }
+$fn: llt_new(ptr m, int64 kind, int64 n, int64 elem) -> int64 {
+    $var: int64 id <- rd(m, LM_NTYPES);
+    $if (id >= LLV_MAX_TYPES) { trl_fail(rd(m, LM_TL) as ptr, llv_off(rd(m, LM_LEX) as ptr), TE_COUNT, "too many types"); }
+    $var: ptr r <- llt_rec(m, id);
+    wr(r, 0, kind); wr(r, 8, n); wr(r, 16, elem); wr(r, 24, 0); wr(r, 32, 0); wr(r, 40, 0 - 1); wr(r, 48, 1); wr(r, 56, 0);
+    wr(m, LM_NTYPES, id + 1);
+    $ret id;
+}
+$fn: llt_init(ptr m) -> void {
+    $var: ptr cx <- rd(rd(m, LM_TL) as ptr, TL_CX) as ptr;
+    wr(m, LM_TYPES, perm_alloc(cx, LLV_MAX_TYPES * LY_REC) as int64);
+    wr(m, LM_NTYPES, 0);
+    wr(m, LM_NAMED, nt_new(cx, 16384) as int64);
+    llt_new(m, LY_VOID, 0, 0); llt_new(m, LY_PTR, 0, 0); llt_new(m, LY_FLOAT, 32, 0); llt_new(m, LY_DOUBLE, 64, 0);
+    llt_new(m, LY_INT, 1, 0); llt_new(m, LY_INT, 8, 0); llt_new(m, LY_INT, 16, 0); llt_new(m, LY_INT, 32, 0); llt_new(m, LY_INT, 64, 0);
+}
+$fn: llt_int(ptr m, int64 w) -> int64 {
+    $if (w == 1) { $ret 4; } $if (w == 8) { $ret 5; } $if (w == 16) { $ret 6; } $if (w == 32) { $ret 7; } $if (w == 64) { $ret 8; }
+    $ret llt_new(m, LY_INT, w, 0);
+}
+$fn: llt_named(ptr m, ptr name, int64 len) -> int64 {
+    $var: ptr t <- rd(m, LM_NAMED) as ptr;
+    $var: int64 id <- nt_get(t, name, len);
+    $if (id >= 0) { $ret id; }
+    id <- llt_new(m, LY_OPAQUE, 0, 0);
+    $if (!nt_put(t, name, len, id)) { trl_fail(rd(m, LM_TL) as ptr, 0 - 1, TE_COUNT, "too many named types"); }
+    $ret id;
+}
+
+# whether a type starts at the cursor
+$fn: llt_starts(ptr l) -> bool {
+    $var: int64 k <- llv_kind(l);
+    $if (k == LK_LOCAL) { $ret true; }
+    $if (k == LK_PUNCT) { $ret llv_is_punct(l, 91) || llv_is_punct(l, 123) || llv_is_punct(l, 60); }
+    $if (k != LK_WORD) { $ret false; }
+    $if (llv_is_word(l, "void") || llv_is_word(l, "ptr") || llv_is_word(l, "float") || llv_is_word(l, "double")) { $ret true; }
+    $var: ptr p <- llv_text(l);
+    $if (llv_len(l) > 1 && load_u8(p) == 105 && llv_isdigit(load_u8(p + 1))) { $ret true; }
+    $ret name_is(p, llv_len(l), "half") || name_is(p, llv_len(l), "bfloat") || name_is(p, llv_len(l), "fp128") || name_is(p, llv_len(l), "x86_fp80")
+        || name_is(p, llv_len(l), "ppc_fp128") || name_is(p, llv_len(l), "label") || name_is(p, llv_len(l), "metadata") || name_is(p, llv_len(l), "token") || name_is(p, llv_len(l), "target") || name_is(p, llv_len(l), "x86_amx");
+}
+
+# parses a first class type
+$fn: llt_parse(ptr m, int64 depth) -> int64 {
+    $var: ptr tl <- rd(m, LM_TL) as ptr;
+    $var: ptr l <- rd(m, LM_LEX) as ptr;
+    $if (depth > 32) { trl_fail(tl, llv_off(l), TE_NESTING, "types are nested too deeply"); }
+    $if (llv_eat_word(l, "void")) { $ret LY_ID_VOID; }
+    $if (llv_eat_word(l, "ptr")) {
+        $if (llv_is_word(l, "addrspace")) { llv_error(l, LE_ADDRESS_SPACE, "a pointer of another address space:"); }
+        $ret LY_ID_PTR;
+    }
+    $if (llv_eat_word(l, "float")) { $ret LY_ID_FLOAT; }
+    $if (llv_eat_word(l, "double")) { $ret LY_ID_DOUBLE; }
+    $if (llv_kind(l) == LK_LOCAL) { $var: int64 id <- llt_named(m, llv_text(l), llv_len(l)); llv_advance(l); $ret id; }
+    $if (llv_kind(l) == LK_WORD) {
+        $var: ptr p <- llv_text(l);
+        $var: int64 n <- llv_len(l);
+        $if (n > 1 && load_u8(p) == 105 && llv_isdigit(load_u8(p + 1))) {
+            $var: int64 w <- 0;
+            $var: int64 i <- 1;
+            $while (i < n) { $if (!llv_isdigit(load_u8(p + i)) || w > 100000000) { llv_error(l, LE_UNKNOWN, "not a type:"); } w <- w * 10 + (load_u8(p + i) - 48); i <- i + 1; }
+            $if (w < 1 || w > 8388607) { llv_error(l, LE_TYPE, "an integer width outside the range of LLVM:"); }
+            llv_advance(l);
+            $ret llt_int(m, w);
+        }
+        llv_error(l, LE_TYPE, "a type outside the supported set:");
+    }
+    $if (llv_eat_punct(l, 91)) {
+        $var: int64 cnt <- llv_number(l);
+        llv_expect_word(l, "x");
+        $var: int64 el <- llt_parse(m, depth + 1);
+        llv_expect_punct(l, 93);
+        $if (cnt > LLV_MAX_OBJECT) { trl_fail(tl, llv_off(l), TE_COUNT, "an array above the size limit"); }
+        $ret llt_new(m, LY_ARRAY, cnt, el);
+    }
+    $if (llv_is_punct(l, 60)) {
+        llv_advance(l);
+        $if (!llv_is_punct(l, 123)) { llv_error(l, LE_VECTOR, "a vector type, starting at"); }
+        $var: int64 s <- llt_struct_body(m, depth);
+        llv_expect_punct(l, 62);
+        wr(llt_rec(m, s), 56, 1);
+        $ret s;
+    }
+    $if (llv_is_punct(l, 123)) { $ret llt_struct_body(m, depth); }
+    llv_error(l, LE_UNKNOWN, "a type is expected here:");
+    $ret 0;
+}
+$fn: llt_struct_body(ptr m, int64 depth) -> int64 {
+    $var: ptr l <- rd(m, LM_LEX) as ptr;
+    $var: ptr cx <- rd(rd(m, LM_TL) as ptr, TL_CX) as ptr;
+    llv_expect_punct(l, 123);
+    $var: ptr mem <- arena_alloc(cx, LLV_MAX_MEMBERS * 8);
+    $var: int64 n <- 0;
+    $if (!llv_eat_punct(l, 125)) {
+        $loop {
+            $if (n >= LLV_MAX_MEMBERS) { llv_error(l, TE_COUNT, "too many members at"); }
+            wr(mem, n * 8, llt_parse(m, depth + 1)); n <- n + 1;
+            $if (llv_eat_punct(l, 125)) { $break; }
+            llv_expect_punct(l, 44);
+        }
+    }
+    $var: int64 id <- llt_new(m, LY_STRUCT, 0, 0);
+    $var: ptr keep <- perm_alloc(cx, n * 8 + 8);
+    mem_copy(keep, mem, n * 8);
+    wr(llt_rec(m, id), 24, keep as int64); wr(llt_rec(m, id), 32, n);
+    $ret id;
+}
+# `%name = type ...`: the named entry takes the contents of the defined type
+$fn: llt_define(ptr m, int64 id, int64 off) -> void {
+    $var: ptr l <- rd(m, LM_LEX) as ptr;
+    $var: ptr r <- llt_rec(m, id);
+    $if (rd(r, 0) != LY_OPAQUE || rd(r, 48) == 0) { trl_fail(rd(m, LM_TL) as ptr, off, LE_INVALID, "a type is defined twice"); }
+    $if (llv_eat_word(l, "opaque")) { wr(r, 48, 0); $ret; }
+    $var: int64 def <- llt_parse(m, 0);
+    $if (rd(llt_rec(m, def), 0) != LY_STRUCT) { trl_fail(rd(m, LM_TL) as ptr, off, LE_TYPE, "a named type that is not a structure"); }
+    mem_copy(r, llt_rec(m, def), LY_REC);
+}
+$fn: llt_round(int64 v, int64 a) -> int64 { $ret (v + a - 1) / a * a; }
+# computes size and alignment; refuses types without a layout
+$fn: llt_layout(ptr m, int64 t, int64 off, int64 depth) -> void {
+    $var: ptr tl <- rd(m, LM_TL) as ptr;
+    $var: ptr r <- llt_rec(m, t);
+    $if (rd(r, 40) >= 0) { $ret; }
+    $if (rd(r, 40) == 0 - 2 || depth > 32) { trl_fail(tl, off, LE_TYPE, "a type that contains itself or is nested too deeply"); }
+    wr(r, 40, 0 - 2);
+    $var: int64 k <- rd(r, 0);
+    $var: int64 size <- 0;
+    $var: int64 al <- 1;
+    $if (k == LY_INT) {
+        $var: int64 w <- rd(r, 8);
+        $if (w != 1 && w != 8 && w != 16 && w != 32 && w != 64) { trl_fail(tl, off, LE_TYPE, "an integer width other than 1, 8, 16, 32 or 64"); }
+        size <- (w + 7) / 8; al <- size;
+    }
+    $else $if (k == LY_FLOAT) { size <- 4; al <- 4; }
+    $else $if (k == LY_DOUBLE || k == LY_PTR) { size <- 8; al <- 8; }
+    $else $if (k == LY_ARRAY) {
+        llt_layout(m, rd(r, 16), off, depth + 1);
+        $var: ptr e <- llt_rec(m, rd(r, 16));
+        al <- rd(e, 48);
+        $if (rd(e, 40) > 0 && rd(r, 8) > LLV_MAX_OBJECT / rd(e, 40)) { trl_fail(tl, off, TE_COUNT, "a type above the size limit"); }
+        size <- rd(r, 8) * rd(e, 40);
+    }
+    $else $if (k == LY_STRUCT) {
+        $var: int64 i <- 0;
+        $while (i < rd(r, 32)) {
+            $var: int64 mt <- rd(rd(r, 24) as ptr, i * 8);
+            llt_layout(m, mt, off, depth + 1);
+            $var: ptr e <- llt_rec(m, mt);
+            $if (rd(r, 56) == 0) { size <- llt_round(size, rd(e, 48)); $if (rd(e, 48) > al) { al <- rd(e, 48); } }
+            size <- size + rd(e, 40);
+            $if (size > LLV_MAX_OBJECT) { trl_fail(tl, off, TE_COUNT, "a type above the size limit"); }
+            i <- i + 1;
+        }
+        size <- llt_round(size, al);
+    }
+    $else { trl_fail(tl, off, LE_TYPE, "a type without a size (void or opaque) is used by value"); }
+    wr(r, 40, size); wr(r, 48, al);
+}
+$fn: llt_size(ptr m, int64 t, int64 off) -> int64 { llt_layout(m, t, off, 0); $ret rd(llt_rec(m, t), 40); }
+$fn: llt_align(ptr m, int64 t, int64 off) -> int64 { llt_layout(m, t, off, 0); $ret rd(llt_rec(m, t), 48); }
+# the byte offset of member i of a structure
+$fn: llt_member_offset(ptr m, int64 t, int64 i, int64 off) -> int64 {
+    llt_layout(m, t, off, 0);
+    $var: ptr r <- llt_rec(m, t);
+    $var: int64 at <- 0;
+    $var: int64 k <- 0;
+    $while (k <= i) {
+        $var: ptr e <- llt_rec(m, rd(rd(r, 24) as ptr, k * 8));
+        $if (rd(r, 56) == 0) { at <- llt_round(at, rd(e, 48)); }
+        $if (k == i) { $break; }
+        at <- at + rd(e, 40);
+        k <- k + 1;
+    }
+    $ret at;
+}
+$fn: llt_is_scalar(ptr m, int64 t) -> bool {
+    $var: int64 k <- rd(llt_rec(m, t), 0);
+    $if (k == LY_INT) { $var: int64 w <- rd(llt_rec(m, t), 8); $ret w == 1 || w == 8 || w == 16 || w == 32 || w == 64; }
+    $ret k == LY_FLOAT || k == LY_DOUBLE || k == LY_PTR;
+}
+$fn: llt_is_int(ptr m, int64 t) -> bool { $ret rd(llt_rec(m, t), 0) == LY_INT; }
+$fn: llt_is_fp(ptr m, int64 t) -> bool { $ret rd(llt_rec(m, t), 0) == LY_FLOAT || rd(llt_rec(m, t), 0) == LY_DOUBLE; }
+$fn: llt_width(ptr m, int64 t) -> int64 { $ret rd(llt_rec(m, t), 8); }
+# the machine type of the compiler for a value of LLVM type t; refuses types that no value may have here
+$fn: llt_mach(ptr m, int64 t, int64 off) -> int64 {
+    $var: int64 k <- rd(llt_rec(m, t), 0);
+    $if (k == LY_VOID) { $ret T_VOID; }
+    $if (k == LY_PTR) { $ret T_PTR; }
+    $if (k == LY_FLOAT) { $ret T_F32; }
+    $if (k == LY_DOUBLE) { $ret T_F64; }
+    $if (k == LY_INT) {
+        $var: int64 w <- rd(llt_rec(m, t), 8);
+        $if (w == 1) { $ret T_BOOL; } $if (w == 8) { $ret T_I8; } $if (w == 16) { $ret T_I16; } $if (w == 32) { $ret T_I32; } $if (w == 64) { $ret T_I64; }
+        trl_fail(rd(m, LM_TL) as ptr, off, LE_TYPE, "a value of an integer width other than 1, 8, 16, 32 or 64");
+    }
+    trl_fail(rd(m, LM_TL) as ptr, off, LE_TYPE, "a first class value of an aggregate or opaque type");
+    $ret 0;
+}

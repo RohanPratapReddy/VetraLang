@@ -1,0 +1,421 @@
+# ============================================================================
+# LLVM IR function bodies. First pass: blocks, successors and phi nodes. Second pass: blocks in reverse postorder (every definition is emitted
+# before its uses, unreachable blocks are left out); a phi node is a stack slot that each predecessor edge fills and the block reads once.
+# ============================================================================
+$const: int64 LLV_MAX_BLOCKS <- 16384;
+$const: int64 LLV_MAX_EDGES <- 65536;
+$const: int64 LLV_MAX_PHIS <- 16384;
+# block record (64 bytes): 0 name, 8 length, 16 first token, 24 first edge, 32 edge count, 40 intermediate label, 48 visited, 56 first phi | count <<32
+$const: int64 BK_REC <- 64;
+# phi record (48 bytes): 0 slot, 8 type, 16 name, 24 name length, 32 token of the first incoming pair, 40 name offset
+$const: int64 PH_REC <- 48;
+
+$fn: llf_block(ptr f, int64 i) -> ptr { $ret (rd(f, FS_BLOCKS) + i * BK_REC) as ptr; }
+$fn: llf_phi(ptr f, int64 i) -> ptr { $ret (rd(f, FS_PHIS) + i * PH_REC) as ptr; }
+
+# passes over one instruction: it ends with its line, except inside brackets
+$fn: llf_skip_instruction(ptr l) -> void {
+    $var: int64 line <- llv_line(l);
+    $var: int64 depth <- 0;
+    $while (llv_kind(l) != LK_EOF && (llv_line(l) == line || depth > 0)) {
+        $if (llv_is_punct(l, 40) || llv_is_punct(l, 91) || llv_is_punct(l, 123)) { depth <- depth + 1; }
+        $else $if (llv_is_punct(l, 41) || llv_is_punct(l, 93) || llv_is_punct(l, 125)) { depth <- depth - 1; }
+        line <- llv_line(l);
+        llv_advance(l);
+    }
+}
+$fn: llf_new_block(ptr f, ptr name, int64 len) -> int64 {
+    $var: ptr l <- llf_l(f);
+    $var: int64 n <- rd(f, FS_NBLOCKS);
+    $if (n >= LLV_MAX_BLOCKS) { llv_error(l, TE_COUNT, "too many blocks near"); }
+    $var: ptr r <- llf_block(f, n);
+    wr(r, 0, name as int64); wr(r, 8, len); wr(r, 16, rd(l, LL_POS)); wr(r, 24, 0); wr(r, 32, 0); wr(r, 48, 0); wr(r, 56, rd(f, FS_NPHIS));
+    $if (!nt_put(rd(f, FS_BNAMES) as ptr, name, len, n)) { llv_error(l, LE_INVALID, "a block name used twice, near"); }
+    wr(f, FS_NBLOCKS, n + 1);
+    $ret n;
+}
+# operations that are refused as soon as they are seen
+$fn: llf_refused_operation(ptr f) -> void {
+    $var: ptr l <- llf_l(f);
+    $if (llv_is_word(l, "invoke") || llv_is_word(l, "landingpad") || llv_is_word(l, "resume") || llv_is_word(l, "cleanupret") || llv_is_word(l, "catchret") || llv_is_word(l, "catchswitch") || llv_is_word(l, "catchpad") || llv_is_word(l, "cleanuppad")) { llv_error(l, TE_UNSUPPORTED, "exception handling:"); }
+    $if (llv_is_word(l, "indirectbr") || llv_is_word(l, "callbr")) { llv_error(l, TE_UNSUPPORTED, "a computed branch:"); }
+    $if (llv_is_word(l, "cmpxchg") || llv_is_word(l, "atomicrmw") || llv_is_word(l, "fence")) { llv_error(l, LE_ATOMIC, "an atomic operation:"); }
+    $if (llv_is_word(l, "va_arg")) { llv_error(l, TE_UNSUPPORTED, "a variable argument read:"); }
+    $if (llv_is_word(l, "extractvalue") || llv_is_word(l, "insertvalue")) { llv_error(l, LE_TYPE, "an operation on an aggregate value:"); }
+    $if (llv_is_word(l, "extractelement") || llv_is_word(l, "insertelement") || llv_is_word(l, "shufflevector")) { llv_error(l, LE_VECTOR, "a vector operation:"); }
+    $if (llv_is_word(l, "addrspacecast")) { llv_error(l, LE_ADDRESS_SPACE, "a conversion between address spaces:"); }
+    $if (llv_is_word(l, "frem")) { llv_error(l, TE_UNSUPPORTED, "a floating remainder:"); }
+}
+$fn: llf_scan(ptr f, ptr entry_name, int64 entry_len) -> void {
+    $var: ptr l <- llf_l(f);
+    $var: ptr m <- llf_m(f);
+    $var: int64 cur <- 0 - 1;
+    $var: int64 open <- 0;
+    $var: int64 ordinary <- 0;
+    llv_expect_punct(l, 123);
+    $loop {
+        $if (llv_is_punct(l, 125)) { $break; }
+        $if (llv_kind(l) == LK_LABEL) {
+            $if (open == 1) { llv_error(l, LE_INVALID, "a block without a terminator before"); }
+            $var: ptr name <- llv_text(l);
+            $var: int64 len <- llv_len(l);
+            llv_advance(l);
+            cur <- llf_new_block(f, name, len);
+            open <- 1; ordinary <- 0;
+            $continue;
+        }
+        $if (llv_kind(l) == LK_DEBUG) { llf_skip_instruction(l); $continue; }
+        $if (open == 0) {
+            $if (rd(f, FS_NBLOCKS) != 0) { llv_error(l, LE_INVALID, "an instruction outside every block:"); }
+            cur <- llf_new_block(f, entry_name, entry_len);
+            open <- 1; ordinary <- 0;
+        }
+        $var: ptr res <- 0 as ptr;
+        $var: int64 reslen <- 0;
+        $var: int64 resoff <- 0;
+        $if (llv_kind(l) == LK_LOCAL) { res <- llv_text(l); reslen <- llv_len(l); resoff <- llv_off(l); llv_advance(l); llv_expect_punct(l, 61); }
+        llf_refused_operation(f);
+        $if (llv_is_word(l, "phi")) {
+            $if (ordinary == 1 || res as int64 == 0) { llv_error(l, LE_INVALID, "a misplaced"); }
+            $if (cur == 0) { llv_error(l, LE_INVALID, "a merge in the entry block:"); }
+            llv_advance(l);
+            llf_skip_flags(l);
+            $var: int64 t <- llt_parse(m, 0);
+            $var: int64 n <- rd(f, FS_NPHIS);
+            $if (n >= LLV_MAX_PHIS) { llv_error(l, TE_COUNT, "too many merges near"); }
+            $var: ptr p <- llf_phi(f, n);
+            wr(p, 0, llf_slot(f, llt_mach(m, t, llv_off(l)))); wr(p, 8, t); wr(p, 16, res as int64); wr(p, 24, reslen); wr(p, 32, rd(l, LL_POS)); wr(p, 40, resoff);
+            wr(f, FS_NPHIS, n + 1);
+            wr(llf_block(f, cur), 56, (rd(llf_block(f, cur), 56) & 0xFFFFFFFF) | ((((rd(llf_block(f, cur), 56) >&s 32) + 1)) <&s 32));
+            llf_skip_instruction(l);
+            $continue;
+        }
+        ordinary <- 1;
+        $if (llv_is_word(l, "ret") || llv_is_word(l, "br") || llv_is_word(l, "switch") || llv_is_word(l, "unreachable")) {
+            $var: ptr r <- llf_block(f, cur);
+            wr(r, 24, rd(f, FS_NSUCC));
+            $var: int64 line <- llv_line(l);
+            $var: int64 depth <- 0;
+            $while (llv_kind(l) != LK_EOF && (llv_line(l) == line || depth > 0)) {
+                $if (llv_is_punct(l, 91)) { depth <- depth + 1; }
+                $if (llv_is_punct(l, 93)) { depth <- depth - 1; }
+                line <- llv_line(l);
+                $if (llv_eat_word(l, "label")) {
+                    $if (llv_kind(l) != LK_LOCAL) { llv_error(l, LE_UNKNOWN, "a block name is expected:"); }
+                    $var: int64 e <- rd(f, FS_NSUCC);
+                    $if (e >= LLV_MAX_EDGES) { llv_error(l, TE_COUNT, "too many branch targets near"); }
+                    wr(rd(f, FS_SUCC) as ptr, e * 8, rd(l, LL_POS));
+                    wr(f, FS_NSUCC, e + 1);
+                }
+                llv_advance(l);
+            }
+            wr(r, 32, rd(f, FS_NSUCC) - rd(r, 24));
+            open <- 0;
+            $continue;
+        }
+        llf_skip_instruction(l);
+    }
+    $if (open == 1 || rd(f, FS_NBLOCKS) == 0) { llv_error(l, LE_INVALID, "a function that does not end in a terminator, at"); }
+}
+# the block named by the local token at position pos
+$fn: llf_target(ptr f, int64 pos) -> int64 {
+    $var: ptr l <- llf_l(f);
+    $var: int64 save <- rd(l, LL_POS);
+    wr(l, LL_POS, pos);
+    $var: int64 b <- nt_get(rd(f, FS_BNAMES) as ptr, llv_text(l), llv_len(l));
+    $if (b < 0) { llv_error(l, LE_INVALID, "a branch to an unknown block:"); }
+    $if (b == 0) { llv_error(l, LE_INVALID, "a branch to the entry block:"); }
+    wr(l, LL_POS, save);
+    $ret b;
+}
+# reverse postorder of the blocks reachable from the entry; returns the count
+$fn: llf_order(ptr f, ptr order) -> int64 {
+    $var: ptr cx <- llf_cx(f);
+    $var: int64 n <- rd(f, FS_NBLOCKS);
+    $var: ptr stack <- arena_alloc(cx, n * 16 + 16);
+    $var: ptr post <- arena_alloc(cx, n * 8 + 8);
+    $var: int64 sp <- 1;
+    $var: int64 np <- 0;
+    wr(stack, 0, 0); wr(stack, 8, 0); wr(llf_block(f, 0), 48, 1);
+    $while (sp > 0) {
+        $var: ptr e <- stack + (sp - 1) * 16;
+        $var: ptr r <- llf_block(f, rd(e, 0));
+        $if (rd(e, 8) >= rd(r, 32)) { wr(post, np * 8, rd(e, 0)); np <- np + 1; sp <- sp - 1; $continue; }
+        # successors are visited from the last, so that the first successor follows its block
+        $var: int64 k <- rd(r, 32) - 1 - rd(e, 8);
+        wr(e, 8, rd(e, 8) + 1);
+        $var: int64 t <- llf_target(f, rd(rd(f, FS_SUCC) as ptr, (rd(r, 24) + k) * 8));
+        $if (rd(llf_block(f, t), 48) == 0) { wr(llf_block(f, t), 48, 1); wr(stack, sp * 16, t); wr(stack, sp * 16 + 8, 0); sp <- sp + 1; }
+    }
+    $var: int64 i <- 0;
+    $while (i < np) { wr(order, i * 8, rd(post, (np - 1 - i) * 8)); i <- i + 1; }
+    $ret np;
+}
+$fn: llf_phi_count(ptr f, int64 b) -> int64 { $ret rd(llf_block(f, b), 56) >&s 32; }
+
+# fills the merge slots of block t for the edge that leaves the current block
+$fn: llf_edge_copies(ptr f, int64 t) -> void {
+    $var: ptr l <- llf_l(f);
+    $var: ptr m <- llf_m(f);
+    $var: ptr cx <- llf_cx(f);
+    $var: int64 n <- llf_phi_count(f, t);
+    $if (n == 0) { $ret; }
+    $var: int64 first <- rd(llf_block(f, t), 56) & 0xFFFFFFFF;
+    $var: ptr me <- llf_block(f, rd(f, FS_BLOCK));
+    $var: ptr vals <- arena_alloc(cx, n * 8);
+    $var: int64 save <- rd(l, LL_POS);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr p <- llf_phi(f, first + i);
+        wr(l, LL_POS, rd(p, 32));
+        $var: int64 line <- llv_line(l);
+        $var: int64 found <- 0;
+        $loop {
+            $if (!llv_is_punct(l, 91)) { $break; }
+            $var: int64 start <- rd(l, LL_POS);
+            llv_skip_group(l);
+            $var: int64 after <- rd(l, LL_POS);
+            # the predecessor name is the token before the closing bracket
+            wr(l, LL_POS, after - 2);
+            $if (llv_kind(l) == LK_LOCAL && llv_len(l) == rd(me, 8) && mem_eq(llv_text(l), rd(me, 0) as ptr, rd(me, 8))) {
+                wr(l, LL_POS, start + 1);
+                wr(vals, i * 8, llf_operand(f, rd(p, 8), 0));
+                llv_expect_punct(l, 44);
+                found <- 1;
+                $break;
+            }
+            wr(l, LL_POS, after);
+            $if (!llv_eat_punct(l, 44)) { $break; }
+        }
+        $if (found == 0) { trl_report(rd(m, LM_TL) as ptr, rd(p, 40), LE_INVALID, "a merge without a value for one of its predecessors:", rd(p, 16) as ptr, rd(p, 24)); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < n) {
+        $var: ptr p <- llf_phi(f, first + i);
+        llf_store_slot(f, llt_mach(m, rd(p, 8), rd(p, 40)), rd(p, 0), rd(vals, i * 8));
+        i <- i + 1;
+    }
+    wr(l, LL_POS, save);
+}
+$fn: llf_goto(ptr f, int64 t) -> void { llf_edge_copies(f, t); llf_jump(f, rd(llf_block(f, t), 40)); }
+# the block named at the cursor (after the word label)
+$fn: llf_label_operand(ptr f) -> int64 {
+    $var: ptr l <- llf_l(f);
+    llv_expect_word(l, "label");
+    $var: int64 b <- llf_target(f, rd(l, LL_POS));
+    llv_advance(l);
+    $ret b;
+}
+# branches to yes when cond holds, else to no
+$fn: llf_two_way(ptr f, int64 cond, int64 yes, int64 no) -> void {
+    $var: int64 taken <- llf_label(f);
+    llf_branch(f, VO_BRNZ, cond, taken);
+    llf_goto(f, no);
+    llf_place(f, taken);
+    llf_goto(f, yes);
+}
+$fn: llf_terminator(ptr f) -> bool {
+    $var: ptr l <- llf_l(f);
+    $var: ptr m <- llf_m(f);
+    $if (llv_eat_word(l, "ret")) {
+        $var: int64 t <- llt_parse(m, 0);
+        $if (llt_mach(m, t, llv_off(l)) != llt_mach(m, rd(f, FS_RET), llv_off(l))) { llv_error(l, LE_INVALID, "a returned value of another type, near"); }
+        $if (t == LY_ID_VOID) { llf_emit(f, VO_RET, T_VOID, 0, 0, 0); }
+        $else { llf_emit(f, VO_RET, llt_mach(m, t, llv_off(l)), llf_operand(f, t, 0), 0, 0); }
+        $ret true;
+    }
+    $if (llv_eat_word(l, "br")) {
+        $if (llv_is_word(l, "label")) { llf_goto(f, llf_label_operand(f)); $ret true; }
+        $var: int64 t <- llt_parse(m, 0);
+        $if (t != LY_ID_I1) { llv_error(l, LE_TYPE, "a branch condition that is not one bit, near"); }
+        $var: int64 c <- llf_operand(f, t, 0);
+        llv_expect_punct(l, 44);
+        $var: int64 yes <- llf_label_operand(f);
+        llv_expect_punct(l, 44);
+        $var: int64 no <- llf_label_operand(f);
+        llf_two_way(f, c, yes, no);
+        $ret true;
+    }
+    $if (llv_eat_word(l, "switch")) {
+        $var: int64 t <- llt_parse(m, 0);
+        $var: int64 ty <- llt_mach(m, t, llv_off(l));
+        $if (!llt_is_int(m, t) || ty == T_BOOL) { llv_error(l, LE_TYPE, "a multiway branch on this type, near"); }
+        $var: int64 v <- llf_operand(f, t, 0);
+        llv_expect_punct(l, 44);
+        $var: int64 other <- llf_label_operand(f);
+        llv_expect_punct(l, 91);
+        $var: ptr cx <- llf_cx(f);
+        $var: ptr taken <- arena_alloc(cx, 1024 * 16);
+        $var: int64 n <- 0;
+        $while (!llv_eat_punct(l, 93)) {
+            $if (n >= 1024) { llv_error(l, TE_COUNT, "more than 1024 cases near"); }
+            $var: int64 ct <- llt_parse(m, 0);
+            $if (llt_mach(m, ct, llv_off(l)) != ty) { llv_error(l, LE_INVALID, "a case of another type, near"); }
+            $var: int64 k <- llf_const(f, ty, llv_integer(m, llt_width(m, ct)));
+            llv_expect_punct(l, 44);
+            $var: int64 target <- llf_label_operand(f);
+            $var: int64 lab <- llf_label(f);
+            llf_branch(f, VO_BRNZ, llf_cmp(f, VO_EQ, ty, v, k), lab);
+            wr(taken, n * 16, lab); wr(taken, n * 16 + 8, target);
+            n <- n + 1;
+        }
+        llf_goto(f, other);
+        $var: int64 i <- 0;
+        $while (i < n) { llf_place(f, rd(taken, i * 16)); llf_goto(f, rd(taken, i * 16 + 8)); i <- i + 1; }
+        $ret true;
+    }
+    $if (llv_eat_word(l, "unreachable")) { llf_emit(f, VO_TRAP, 0, 0, 0, TRAP_UNREACHABLE); $ret true; }
+    $ret false;
+}
+# one instruction that is not a terminator and not a merge
+$fn: llf_instruction(ptr f) -> void {
+    $var: ptr l <- llf_l(f);
+    $var: ptr m <- llf_m(f);
+    $var: ptr res <- 0 as ptr;
+    $var: int64 reslen <- 0;
+    $var: int64 resoff <- llv_off(l);
+    $if (llv_kind(l) == LK_LOCAL) { res <- llv_text(l); reslen <- llv_len(l); llv_advance(l); llv_expect_punct(l, 61); }
+    llf_refused_operation(f);
+    $var: ptr cx <- llf_cx(f);
+    wr(cx, V_SRCOFF, resoff);
+    $var: ptr type_out <- arena_alloc(cx, 8);
+    $var: int64 t <- LY_ID_VOID;
+    $var: int64 v <- 0;
+    $var: int64 code <- 0;
+    $if (llv_kind(l) == LK_WORD) { code <- llf_binary_code(llv_text(l), llv_len(l)); }
+    $var: int64 conv <- 0;
+    $if (llv_kind(l) == LK_WORD) { conv <- llf_cast_code(llv_text(l), llv_len(l)); }
+    $if (code != 0) { llv_advance(l); v <- llf_binary(f, code, type_out); t <- rd(type_out, 0); }
+    $else $if (conv != 0) {
+        llv_advance(l);
+        llf_skip_flags(l);
+        $var: int64 from <- llt_parse(m, 0);
+        $var: int64 x <- llf_operand(f, from, 0);
+        llv_expect_word(l, "to");
+        t <- llt_parse(m, 0);
+        v <- llf_convert(f, conv, from, t, x);
+    }
+    $else $if (llv_eat_word(l, "icmp")) { v <- llf_integer_compare(f); t <- LY_ID_I1; }
+    $else $if (llv_eat_word(l, "fcmp")) { v <- llf_float_compare(f); t <- LY_ID_I1; }
+    $else $if (llv_eat_word(l, "fneg")) {
+        llf_skip_flags(l);
+        t <- llt_parse(m, 0);
+        $if (!llt_is_fp(m, t)) { llv_error(l, LE_TYPE, "a floating negation of another type, near"); }
+        v <- llf_def(f, VO_NEG, llt_mach(m, t, llv_off(l)), llf_operand(f, t, 0), 0, 0);
+    }
+    $else $if (llv_eat_word(l, "freeze")) { t <- llt_parse(m, 0); v <- llf_operand(f, t, 0); }
+    $else $if (llv_eat_word(l, "load")) { v <- llf_load(f, type_out); t <- rd(type_out, 0); }
+    $else $if (llv_eat_word(l, "store")) { llf_store(f); }
+    $else $if (llv_eat_word(l, "alloca")) { v <- llf_alloca(f); t <- LY_ID_PTR; }
+    $else $if (llv_eat_word(l, "getelementptr")) {
+        $while (llv_eat_word(l, "inbounds") || llv_eat_word(l, "nuw") || llv_eat_word(l, "nusw")) { }
+        $if (llv_eat_word(l, "inrange")) { llv_skip_group(l); }
+        v <- llf_element_pointer(f, 0, false); t <- LY_ID_PTR;
+    }
+    $else $if (llv_eat_word(l, "select")) { v <- llf_select(f, type_out); t <- rd(type_out, 0); }
+    $else $if (llv_is_word(l, "call") || llv_is_word(l, "tail") || llv_is_word(l, "musttail") || llv_is_word(l, "notail")) {
+        $if (!llv_eat_word(l, "call")) { llv_advance(l); llv_expect_word(l, "call"); }
+        v <- llf_call(f, type_out); t <- rd(type_out, 0);
+        $if (v == 0 && res as int64 != 0) { llv_error(l, LE_INVALID, "a name for a call without a result, near"); }
+    }
+    $else { llv_error(l, LE_UNKNOWN, "an unknown instruction:"); }
+    $if (res as int64 != 0) {
+        $if (v == 0) { llv_error(l, LE_INVALID, "a name for an instruction without a result, near"); }
+        llf_define_value(f, res, reslen, resoff, t, v);
+    }
+    # attached metadata describes the instruction for tools; nothing else may follow
+    $if (llv_is_punct(l, 44) && rd(llv_tok(l, 1), 0) == LK_META) { llf_skip_instruction(l); }
+}
+$fn: llf_lower_block(ptr f, int64 b) -> void {
+    $var: ptr l <- llf_l(f);
+    $var: ptr m <- llf_m(f);
+    $var: ptr cx <- llf_cx(f);
+    wr(f, FS_BLOCK, b);
+    $var: ptr r <- llf_block(f, b);
+    $if (b != 0) { llf_place(f, rd(r, 40)); }
+    $var: int64 n <- llf_phi_count(f, b);
+    $var: int64 first <- rd(r, 56) & 0xFFFFFFFF;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr p <- llf_phi(f, first + i);
+        $var: int64 v <- llf_load_slot(f, llt_mach(m, rd(p, 8), rd(p, 40)), rd(p, 0));
+        llf_define_value(f, rd(p, 16) as ptr, rd(p, 24), rd(p, 40), rd(p, 8), v);
+        i <- i + 1;
+    }
+    wr(l, LL_POS, rd(r, 16));
+    $loop {
+        $if (llv_kind(l) == LK_DEBUG) { llf_skip_instruction(l); $continue; }
+        $if (llv_kind(l) == LK_LOCAL && rd(llv_tok(l, 2), 0) == LK_WORD) {
+            $var: int64 save <- rd(l, LL_POS);
+            llv_advance(l); llv_advance(l);
+            $var: bool merge <- llv_is_word(l, "phi");
+            wr(l, LL_POS, save);
+            $if (merge) { llf_skip_instruction(l); $continue; }
+        }
+        wr(cx, V_SRCOFF, llv_off(l));
+        $var: int64 line <- llv_line(l);
+        $if (llf_terminator(f)) {
+            $if (llv_is_punct(l, 44)) { llf_skip_instruction(l); }
+            $break;
+        }
+        llf_instruction(f);
+        $if (llv_line(l) == line && llv_kind(l) != LK_EOF) { llv_error(l, LE_UNKNOWN, "unexpected text after an instruction:"); }
+    }
+}
+
+# lowers the body of one defined function
+$fn: llf_function(ptr m, int64 g) -> void {
+    $var: ptr tl <- rd(m, LM_TL) as ptr;
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $var: ptr l <- rd(m, LM_LEX) as ptr;
+    $var: ptr rec <- llm_global(m, g);
+    $var: int64 fi <- rd(rec, 24);
+    $var: int64 mark <- trl_body_begin(tl, fi);
+    # the size of the body bounds the tables
+    wr(l, LL_POS, rd(rec, 40));
+    llv_skip_group(l);
+    $var: int64 tokens <- rd(l, LL_POS) - rd(rec, 40);
+    $var: int64 cap <- 64;
+    $while (cap < tokens + 64) { cap <- cap * 2; }
+    $if (cap > 1048576) { trl_report(tl, rd(rec, 88), TE_COUNT, "a function body above the size limit:", rd(rec, 8) as ptr, rd(rec, 16)); }
+    $var: ptr f <- arena_alloc(cx, FS_SIZE);
+    wr(f, FS_M, m as int64); wr(f, FS_L, l as int64); wr(f, FS_CX, cx as int64); wr(f, FS_RET, rd(rec, 32));
+    wr(f, FS_VNAMES, nt_new(cx, cap) as int64); wr(f, FS_VALS, arena_alloc(cx, cap / 2 * 16) as int64); wr(f, FS_VCAP, cap / 2);
+    wr(f, FS_BNAMES, nt_new(cx, LLV_MAX_BLOCKS * 2) as int64); wr(f, FS_BLOCKS, arena_alloc(cx, LLV_MAX_BLOCKS * BK_REC) as int64);
+    wr(f, FS_SUCC, arena_alloc(cx, LLV_MAX_EDGES * 8) as int64); wr(f, FS_PHIS, arena_alloc(cx, LLV_MAX_PHIS * PH_REC) as int64);
+    # the parameters; unnamed values are numbered in order of appearance
+    $var: int64 numbered <- 0;
+    $var: int64 k <- 0;
+    $while (k < rd(rec, 48)) {
+        $var: int64 t <- rd(rd(rec, 64) as ptr, k * 8);
+        $var: int64 at <- rd(rd(rec, 80) as ptr, k * 8);
+        $var: ptr name <- 0 as ptr;
+        $var: int64 len <- 0;
+        $if (at >= 0) { wr(l, LL_POS, at); name <- llv_text(l); len <- llv_len(l); $if (llv_isdigit(load_u8(name))) { numbered <- numbered + 1; } }
+        $else { name <- llf_number_name(cx, numbered); len <- str_len(name); numbered <- numbered + 1; }
+        llf_define_value(f, name, len, rd(rec, 88), t, llf_load_slot(f, llt_mach(m, t, rd(rec, 88)), k));
+        k <- k + 1;
+    }
+    $var: ptr entry <- llf_number_name(cx, numbered);
+    wr(l, LL_POS, rd(rec, 40));
+    llf_scan(f, entry, str_len(entry));
+    $var: int64 b <- 0;
+    $while (b < rd(f, FS_NBLOCKS)) { wr(llf_block(f, b), 40, llf_label(f)); b <- b + 1; }
+    $var: ptr order <- arena_alloc(cx, rd(f, FS_NBLOCKS) * 8 + 8);
+    $var: int64 n <- llf_order(f, order);
+    $var: int64 i <- 0;
+    $while (i < n) { llf_lower_block(f, rd(order, i * 8)); i <- i + 1; }
+    trl_body_end(tl, fi, mark);
+}
+$fn: llf_number_name(ptr cx, int64 n) -> ptr {
+    $var: ptr b <- perm_alloc(cx, 24);
+    $var: ptr rev <- arena_alloc(cx, 24);
+    $var: int64 k <- 0;
+    $var: int64 v <- n;
+    $loop { store_u8(rev + k, (48 + v % 10) as uint8); k <- k + 1; v <- v / 10; $if (v == 0) { $break; } }
+    $var: int64 i <- 0;
+    $while (i < k) { store_u8(b + i, load_u8(rev + k - 1 - i) as uint8); i <- i + 1; }
+    store_u8(b + k, 0);
+    $ret b;
+}

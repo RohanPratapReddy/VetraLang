@@ -1,0 +1,191 @@
+# ============================================================================
+# LLVM IR text: tokens. The accepted spelling is the canonical one that the LLVM printer writes (llvm-dis, clang -S -emit-llvm).
+# Comments are skipped; every token records its line so that line oriented parts (metadata) can be passed over.
+# ============================================================================
+$const: int64 LK_EOF <- 0;
+$const: int64 LK_WORD <- 1;
+$const: int64 LK_LOCAL <- 2;
+$const: int64 LK_GLOBAL <- 3;
+$const: int64 LK_INT <- 4;
+$const: int64 LK_FLOAT <- 5;
+$const: int64 LK_STRING <- 6;
+$const: int64 LK_BYTES <- 7;
+$const: int64 LK_META <- 8;
+$const: int64 LK_ATTR <- 9;
+$const: int64 LK_LABEL <- 10;
+$const: int64 LK_PUNCT <- 11;
+$const: int64 LK_HEXFLOAT <- 12;
+$const: int64 LK_COMDAT <- 13;
+$const: int64 LK_DEBUG <- 14;
+$const: int64 LK_ELLIPSIS <- 15;
+$const: int64 LLV_MAX_TOKENS <- 2097152;
+# token record (32 bytes): kind, offset, length (of the text without sigils and quotes), line
+$const: int64 LT_REC <- 32;
+# l: 0 tl, 8 tokens, 16 count, 24 position
+$const: int64 LL_TL <- 0;
+$const: int64 LL_TOK <- 8;
+$const: int64 LL_N <- 16;
+$const: int64 LL_POS <- 24;
+
+$fn: llv_isdigit(int64 c) -> bool { $ret c >= 48 && c <= 57; }
+$fn: llv_ishex(int64 c) -> bool { $ret llv_isdigit(c) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102); }
+$fn: llv_ishexd(int64 c) -> int64 { $if (llv_isdigit(c)) { $ret c - 48; } $if (c >= 97) { $ret c - 87; } $ret c - 55; }
+# the characters of a bare identifier: letters, digits, '$', '.', '_', '-'
+$fn: llv_isname(int64 c) -> bool { $ret llv_isdigit(c) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 36 || c == 46 || c == 95 || c == 45; }
+
+$fn: llv_add_token(ptr l, int64 kind, int64 off, int64 len, int64 line) -> void {
+    $var: int64 n <- rd(l, LL_N);
+    $if (n >= LLV_MAX_TOKENS - 1) { trl_fail(rd(l, LL_TL) as ptr, off, TE_COUNT, "too many tokens"); }
+    $var: ptr t <- (rd(l, LL_TOK) + n * LT_REC) as ptr;
+    wr(t, 0, kind); wr(t, 8, off); wr(t, 16, len); wr(t, 24, line);
+    wr(l, LL_N, n + 1);
+}
+
+# the end of a quoted text that starts at the quote i; LLVM writes '"' inside as \22, so a quote always closes
+$fn: llv_quote_end(ptr tl, ptr s, int64 n, int64 i) -> int64 {
+    $var: int64 k <- i + 1;
+    $while (k < n && load_u8(s + k) != 34) {
+        $if (load_u8(s + k) == 10) { trl_fail(tl, i, LE_UNKNOWN, "a quoted text that does not end on its line"); }
+        k <- k + 1;
+    }
+    $if (k >= n) { trl_fail(tl, i, LE_UNKNOWN, "an unterminated quoted text"); }
+    $ret k;
+}
+
+$fn: llv_lex(ptr tl) -> ptr {
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $var: ptr l <- arena_alloc(cx, 64);
+    wr(l, LL_TL, tl as int64); wr(l, LL_TOK, perm_alloc(cx, LLV_MAX_TOKENS * LT_REC) as int64); wr(l, LL_N, 0); wr(l, LL_POS, 0);
+    $var: ptr s <- rd(tl, TL_SRC) as ptr;
+    $var: int64 n <- rd(tl, TL_LEN);
+    $var: int64 i <- 0;
+    $var: int64 line <- 1;
+    $while (i < n) {
+        $var: int64 c <- load_u8(s + i);
+        $if (c == 10) { line <- line + 1; i <- i + 1; $continue; }
+        $if (c == 32 || c == 9 || c == 13) { i <- i + 1; $continue; }
+        $if (c == 59) { $while (i < n && load_u8(s + i) != 10) { i <- i + 1; } $continue; }
+        # sigils: %local @global !metadata #attributes $comdat
+        $if (c == 37 || c == 64 || c == 33 || c == 35 || c == 36) {
+            $var: int64 kind <- LK_LOCAL;
+            $if (c == 64) { kind <- LK_GLOBAL; } $if (c == 33) { kind <- LK_META; } $if (c == 35) { kind <- LK_ATTR; } $if (c == 36) { kind <- LK_COMDAT; }
+            $if (c == 35 && i + 1 < n && load_u8(s + i + 1) == 100) {
+                # a debug record: #dbg_value(...), #dbg_declare(...)
+                $var: int64 d <- i + 1;
+                $while (d < n && llv_isname(load_u8(s + d))) { d <- d + 1; }
+                llv_add_token(l, LK_DEBUG, i, d - i, line);
+                i <- d; $continue;
+            }
+            $if (i + 1 < n && load_u8(s + i + 1) == 34 && c != 35) {
+                $var: int64 e <- llv_quote_end(tl, s, n, i + 1);
+                llv_add_token(l, kind, i + 2, e - i - 2, line);
+                i <- e + 1; $continue;
+            }
+            $var: int64 k <- i + 1;
+            $while (k < n && llv_isname(load_u8(s + k))) { k <- k + 1; }
+            llv_add_token(l, kind, i + 1, k - i - 1, line);
+            i <- k; $continue;
+        }
+        $if (c == 34) {
+            $var: int64 e <- llv_quote_end(tl, s, n, i);
+            $if (e + 1 < n && load_u8(s + e + 1) == 58) { llv_add_token(l, LK_LABEL, i + 1, e - i - 1, line); i <- e + 2; $continue; }
+            llv_add_token(l, LK_STRING, i + 1, e - i - 1, line);
+            i <- e + 1; $continue;
+        }
+        $if (c == 99 && i + 1 < n && load_u8(s + i + 1) == 34) {
+            $var: int64 e <- llv_quote_end(tl, s, n, i + 1);
+            llv_add_token(l, LK_BYTES, i + 2, e - i - 2, line);
+            i <- e + 1; $continue;
+        }
+        $if (c == 46 && i + 2 < n && load_u8(s + i + 1) == 46 && load_u8(s + i + 2) == 46) { llv_add_token(l, LK_ELLIPSIS, i, 3, line); i <- i + 3; $continue; }
+        $if (llv_isdigit(c) || (c == 45 && i + 1 < n && llv_isdigit(load_u8(s + i + 1)))) {
+            $if (c == 48 && i + 1 < n && load_u8(s + i + 1) == 120) {
+                # 0x..: the bits of a floating constant (a letter after the x selects another format)
+                $var: int64 k <- i + 2;
+                $if (k < n && !llv_ishex(load_u8(s + k))) { trl_fail(tl, i, LE_TYPE, "a floating constant of a format other than float or double"); }
+                $while (k < n && llv_ishex(load_u8(s + k))) { k <- k + 1; }
+                llv_add_token(l, LK_HEXFLOAT, i + 2, k - i - 2, line);
+                i <- k; $continue;
+            }
+            $var: int64 k <- i + 1;
+            $while (k < n && llv_isdigit(load_u8(s + k))) { k <- k + 1; }
+            $var: int64 kind <- LK_INT;
+            $if (k < n && load_u8(s + k) == 46) {
+                kind <- LK_FLOAT; k <- k + 1;
+                $while (k < n && llv_isdigit(load_u8(s + k))) { k <- k + 1; }
+                $if (k < n && (load_u8(s + k) == 101 || load_u8(s + k) == 69)) {
+                    k <- k + 1;
+                    $if (k < n && (load_u8(s + k) == 43 || load_u8(s + k) == 45)) { k <- k + 1; }
+                    $while (k < n && llv_isdigit(load_u8(s + k))) { k <- k + 1; }
+                }
+            }
+            $if (k < n && load_u8(s + k) == 58 && kind == LK_INT && c != 45) { llv_add_token(l, LK_LABEL, i, k - i, line); i <- k + 1; $continue; }
+            $if (k < n && llv_isname(load_u8(s + k))) {
+                # a label or word that starts with a digit or '-'
+                $while (k < n && llv_isname(load_u8(s + k))) { k <- k + 1; }
+                $if (k < n && load_u8(s + k) == 58) { llv_add_token(l, LK_LABEL, i, k - i, line); i <- k + 1; $continue; }
+                trl_fail(tl, i, LE_UNKNOWN, "a malformed number");
+            }
+            llv_add_token(l, kind, i, k - i, line);
+            i <- k; $continue;
+        }
+        $if (llv_isname(c)) {
+            $var: int64 k <- i + 1;
+            $while (k < n && llv_isname(load_u8(s + k))) { k <- k + 1; }
+            $if (k < n && load_u8(s + k) == 58) { llv_add_token(l, LK_LABEL, i, k - i, line); i <- k + 1; $continue; }
+            llv_add_token(l, LK_WORD, i, k - i, line);
+            i <- k; $continue;
+        }
+        $if (c == 40 || c == 41 || c == 91 || c == 93 || c == 123 || c == 125 || c == 60 || c == 62 || c == 44 || c == 61 || c == 42 || c == 124) {
+            llv_add_token(l, LK_PUNCT, i, 1, line);
+            i <- i + 1; $continue;
+        }
+        trl_fail(tl, i, LE_UNKNOWN, "an unexpected character");
+    }
+    $var: int64 k <- 0;
+    $while (k < 4) { llv_add_token(l, LK_EOF, n, 0, line + 1); k <- k + 1; }
+    $ret l;
+}
+
+# ---- the cursor ----
+$fn: llv_tok(ptr l, int64 k) -> ptr {
+    $var: int64 p <- rd(l, LL_POS) + k;
+    $if (p >= rd(l, LL_N)) { p <- rd(l, LL_N) - 1; }
+    $ret (rd(l, LL_TOK) + p * LT_REC) as ptr;
+}
+$fn: llv_kind(ptr l) -> int64 { $ret rd(llv_tok(l, 0), 0); }
+$fn: llv_off(ptr l) -> int64 { $ret rd(llv_tok(l, 0), 8); }
+$fn: llv_text(ptr l) -> ptr { $ret (rd(rd(l, LL_TL) as ptr, TL_SRC) + rd(llv_tok(l, 0), 8)) as ptr; }
+$fn: llv_len(ptr l) -> int64 { $ret rd(llv_tok(l, 0), 16); }
+$fn: llv_line(ptr l) -> int64 { $ret rd(llv_tok(l, 0), 24); }
+$fn: llv_advance(ptr l) -> void { $if (rd(l, LL_POS) < rd(l, LL_N) - 1) { wr(l, LL_POS, rd(l, LL_POS) + 1); } }
+$fn: llv_is_word(ptr l, ptr w) -> bool { $ret llv_kind(l) == LK_WORD && name_is(llv_text(l), llv_len(l), w); }
+$fn: llv_is_punct(ptr l, int64 c) -> bool { $ret llv_kind(l) == LK_PUNCT && load_u8(llv_text(l)) == c; }
+$fn: llv_eat_word(ptr l, ptr w) -> bool { $if (llv_is_word(l, w)) { llv_advance(l); $ret true; } $ret false; }
+$fn: llv_eat_punct(ptr l, int64 c) -> bool { $if (llv_is_punct(l, c)) { llv_advance(l); $ret true; } $ret false; }
+$fn: llv_error(ptr l, int64 code, ptr msg) -> void { trl_report(rd(l, LL_TL) as ptr, llv_off(l), code, msg, llv_text(l), llv_len(l)); }
+$fn: llv_expect_punct(ptr l, int64 c) -> void { $if (!llv_eat_punct(l, c)) { llv_error(l, LE_UNKNOWN, "unexpected text:"); } }
+$fn: llv_expect_word(ptr l, ptr w) -> void { $if (!llv_eat_word(l, w)) { llv_error(l, LE_UNKNOWN, "unexpected text:"); } }
+# passes over the rest of the line of the previous token
+$fn: llv_skip_line(ptr l, int64 line) -> void { $while (llv_kind(l) != LK_EOF && llv_line(l) == line) { llv_advance(l); } }
+# passes over a bracketed group that starts at the cursor
+$fn: llv_skip_group(ptr l) -> void {
+    $var: int64 depth <- 0;
+    $loop {
+        $if (llv_kind(l) == LK_EOF) { llv_error(l, LE_UNKNOWN, "an unterminated group:"); }
+        $if (llv_is_punct(l, 40) || llv_is_punct(l, 91) || llv_is_punct(l, 123) || llv_is_punct(l, 60)) { depth <- depth + 1; }
+        $else $if (llv_is_punct(l, 41) || llv_is_punct(l, 93) || llv_is_punct(l, 125) || llv_is_punct(l, 62)) { depth <- depth - 1; }
+        llv_advance(l);
+        $if (depth <= 0) { $ret; }
+    }
+}
+# an unsigned decimal token as a number below 2^63
+$fn: llv_number(ptr l) -> int64 {
+    $if (llv_kind(l) != LK_INT || load_u8(llv_text(l)) == 45 || llv_len(l) > 18) { llv_error(l, LE_UNKNOWN, "a count is expected here:"); }
+    $var: ptr p <- llv_text(l);
+    $var: int64 v <- 0;
+    $var: int64 i <- 0;
+    $while (i < llv_len(l)) { v <- v * 10 + (load_u8(p + i) - 48); i <- i + 1; }
+    llv_advance(l);
+    $ret v;
+}

@@ -1,0 +1,90 @@
+# ============================================================================
+# LLVM IR front end: textual module to a verified container. The caller has read the input and made the compiler context.
+# ============================================================================
+$const: int64 LLV_MAX_INPUT <- 8388608;
+
+# the process starts a function of one fixed signature, so the program entry of the module is called by a small function made here; the
+# module's own `main` keeps its signature under the name main.lowered_body. Returns the index of the made function.
+$fn: llv_entry(ptr m, int64 g) -> int64 {
+    $var: ptr tl <- rd(m, LM_TL) as ptr;
+    $var: ptr r <- llm_global(m, g);
+    $var: int64 off <- rd(r, 88);
+    $var: int64 np <- rd(r, 48);
+    $var: int64 rt <- llt_mach(m, rd(r, 32), off);
+    $var: int64 fi <- trl_declare(tl, "main", 4, off, T_I64, 2);
+    trl_param(tl, fi, 0, T_I64);
+    trl_param(tl, fi, 1, T_PTR);
+    $var: int64 mark <- trl_body_begin(tl, fi);
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $if (np == 2) {
+        $var: int64 count <- vir_def(cx, VO_LDLOC | (T_I64 <&s 8), T_I64, 0, 0, 0);
+        $var: int64 args <- vir_def(cx, VO_LDLOC | (T_PTR <&s 8), T_PTR, 0, 0, 1);
+        $var: int64 narrow <- vir_def(cx, VO_CAST | (T_I32 <&s 8), T_I32, count, 0, T_I64);
+        vir_emit(cx, VO_ARG | (T_I32 <&s 8), 0, narrow, 0, 0);
+        vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, args, 0, 1);
+    }
+    $var: int64 result <- vir_def(cx, VO_CALL | (rt <&s 8), rt, 0, np, rd(r, 24));
+    $if (rt != T_I64) { result <- vir_def(cx, VO_CAST | (T_I64 <&s 8), T_I64, result, 0, rt); }
+    vir_emit(cx, VO_RET | (T_I64 <&s 8), 0, result, 0, 0);
+    trl_body_end(tl, fi, mark);
+    $ret fi;
+}
+$fn: llv_check_entry(ptr m, ptr r) -> void {
+    $var: ptr tl <- rd(m, LM_TL) as ptr;
+    $var: int64 off <- rd(r, 88);
+    $var: int64 np <- rd(r, 48);
+    $var: int64 rt <- llt_mach(m, rd(r, 32), off);
+    $if (np != 0 && !(np == 2 && llt_mach(m, rd(rd(r, 64) as ptr, 0), off) == T_I32 && llt_mach(m, rd(rd(r, 64) as ptr, 8), off) == T_PTR)) {
+        trl_fail(tl, off, TE_UNSUPPORTED, "a program entry function whose parameters are neither none nor a count and an argument vector");
+    }
+    $if (rt != T_I32 && rt != T_I64) { trl_fail(tl, off, TE_UNSUPPORTED, "a program entry function whose result is not a 32 or 64 bit integer"); }
+    $if (nt_get(rd(m, LM_GNAMES) as ptr, "main.lowered_body", 17) >= 0) { trl_fail(tl, off, TE_UNSUPPORTED, "a symbol named main.lowered_body next to a program entry function"); }
+}
+
+# lowers the module; vis_out receives the address of one byte per function (1 when visible outside the module). Returns the entry function or -1.
+$fn: llv_lower(ptr tl, ptr vis_out) -> int64 {
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $var: ptr s <- rd(tl, TL_SRC) as ptr;
+    $if (rd(tl, TL_LEN) >= 4 && load_u8(s) == 66 && load_u8(s + 1) == 67) { trl_fail(tl, 0 - 1, LE_FORM, "bitcode is not accepted: print it with llvm-dis first"); }
+    $var: ptr m <- arena_alloc(cx, LM_SIZE);
+    wr(m, LM_TL, tl as int64);
+    wr(m, LM_LEX, llv_lex(tl) as int64);
+    llt_init(m);
+    wr(m, LM_GNAMES, nt_new(cx, LLV_MAX_GLOBALS * 4) as int64);
+    wr(m, LM_GLOBALS, arena_alloc(cx, LLV_MAX_GLOBALS * LG_REC) as int64);
+    llm_module(m);
+    $var: ptr vis <- perm_alloc(cx, TRL_MAX_FUNCTIONS + 8);
+    $var: int64 start <- 0 - 1;
+    $var: int64 g <- 0;
+    $while (g < rd(m, LM_NGLOBALS)) {
+        $var: ptr r <- llm_global(m, g);
+        $if (rd(r, 0) == GK_FN) {
+            $var: int64 off <- rd(r, 88);
+            $var: int64 np <- rd(r, 48);
+            $var: ptr name <- rd(r, 8) as ptr;
+            $var: int64 len <- rd(r, 16);
+            $var: int64 exported <- rd(r, 56);
+            $if (name_is(name, len, "main")) { llv_check_entry(m, r); start <- g; name <- "main.lowered_body"; len <- 17; exported <- 0; }
+            $var: int64 fi <- trl_declare(tl, name, len, off, llt_mach(m, rd(r, 32), off), np);
+            wr(r, 24, fi);
+            store_u8(vis + fi, exported as uint8);
+            $var: int64 k <- 0;
+            $while (k < np) {
+                $var: int64 t <- rd(rd(r, 64) as ptr, k * 8);
+                $if (t < 0) { trl_report(tl, off, TE_UNSUPPORTED, "a metadata parameter on", rd(r, 8) as ptr, rd(r, 16)); }
+                trl_param(tl, fi, k, llt_mach(m, t, off));
+                k <- k + 1;
+            }
+        }
+        g <- g + 1;
+    }
+    g <- 0;
+    $while (g < rd(m, LM_NGLOBALS)) {
+        $if (rd(llm_global(m, g), 0) == GK_FN) { llf_function(m, g); }
+        g <- g + 1;
+    }
+    $var: int64 entry <- 0 - 1;
+    $if (start >= 0) { entry <- llv_entry(m, start); store_u8(vis + entry, 1); }
+    wr(vis_out, 0, vis as int64);
+    $ret entry;
+}

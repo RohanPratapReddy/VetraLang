@@ -1,0 +1,92 @@
+# ============================================================================
+# translation lowering: the one shared word allocation of all language front ends (docs/platform/vdk/translational/shared-lowering-scheme.md).
+# Every value below is PENDING: no registry row exists yet. The table with all rows is ../scheme/allocation.vcf.
+# ============================================================================
+
+# language ids: the lang_id table of docs/platform/vbf/32 section 2.1; llvm_ir is a pending claim of a reserved id
+$const: int64 TG_C <- 1;
+$const: int64 TG_CPP <- 2;
+$const: int64 TG_CSHARP <- 3;
+$const: int64 TG_JAVA <- 4;
+$const: int64 TG_RUST <- 5;
+$const: int64 TG_GO <- 6;
+$const: int64 TG_JAVASCRIPT <- 7;
+$const: int64 TG_TYPESCRIPT <- 8;
+$const: int64 TG_PYTHON <- 12;
+$const: int64 TG_RUBY <- 14;
+$const: int64 TG_LLVM <- 33;
+
+# provider tool ids of the unit word
+$const: int64 TG_TOOL_CLANG <- 1;
+$const: int64 TG_TOOL_LLVM_DIS <- 52;
+
+# sub-domains of classifier 0x20: one shared sub-domain for every VBF operation without a registry word and for the record heads;
+# 0x0100 + lang_id stays free for constructs of one language that are not VBF operations
+$const: int64 TG_SUB_SHARED <- 0x0100;
+
+# header values (bits 55:32): canonical, and canonical with the continuation bit
+$const: int64 TG_HDR_LAST <- 0x020000;
+$const: int64 TG_HDR_MORE <- 0x030000;
+
+$const: int64 TG_START <- 0xFFFFFFFE;
+$const: int64 TG_END <- 0xFFFFFFFF;
+
+$fn: tg_word(int64 cls, int64 header, int64 payload) -> int64 {
+    $ret (cls <&s 56) | ((header & 0xFFFFFF) <&s 32) | (payload & 0xFFFFFFFF);
+}
+# the translation unit word, classifier 0x04: direction forward, format (0 VBF, 1 DCVBF), mode native transpile, pinned provider, language, stage lower, x86-64
+$fn: tg_unit_word(int64 lang, int64 tool, int64 recovery) -> int64 {
+    $var: int64 h <- (recovery <&s 20) | (3 <&s 16) | (lang <&s 10) | (1 <&s 4);
+    $ret tg_word(0x04, h, tool <&s 16);
+}
+# the local function entity word, classifier 0x84: kind function, pure foreign composition, visibility, language, flags; payload module slot 1 and entity uid
+$fn: tg_entity_word(int64 lang, int64 exported, int64 recovery, int64 uid) -> int64 {
+    $var: int64 h <- (3 <&s 20) | (2 <&s 18) | ((exported * 2) <&s 16) | (lang <&s 10) | (recovery * 8);
+    $ret tg_word(0x84, h, (1 <&s 20) | uid);
+}
+# a container scope delimiter under 0x20: scope kind 3 in bits 55:54, scope index below it
+$fn: tg_scope_word(int64 index, int64 marker) -> int64 { $ret tg_word(0x20, (3 <&s 22) | index, marker); }
+# the scalar dtype words of classifier 0x21
+$fn: tg_dtype_int(int64 width, int64 unsigned_form) -> int64 {
+    $if (width == 1) { $ret tg_word(0x21, 0, 0x30000000); }
+    $var: int64 base <- 0x40000000;
+    $if (unsigned_form == 1) { base <- 0x50000000; }
+    $ret tg_word(0x21, 0, base | (width <&s 8));
+}
+$fn: tg_dtype_float(int64 width) -> int64 { $ret tg_word(0x21, 0, 0x60000000 | (width <&s 8)); }
+
+# the registry payload (classifier 0x20) that stands for a VBF opcode when the operands are integers, or -1: only words whose meaning is exactly that of the operation
+$fn: tg_registry_payload(int64 op) -> int64 {
+    $if (op == 0x20) { $ret 0x00000074; }
+    $if (op == 0x25) { $ret 0x00000075; }
+    $if (op == 0x2A) { $ret 0x00000076; }
+    $if (op == 0x30 || op == 0x31) { $ret 0x00000004; }
+    $if (op == 0x32) { $ret 0x00000005; }
+    $if (op == 0x40) { $ret 0x00010002; }
+    $if (op == 0x41) { $ret 0x00010003; }
+    $if (op == 0x42) { $ret 0x00010001; }
+    $if (op == 0x43) { $ret 0x00010000; }
+    $if (op == 0x44) { $ret 0x00010004; }
+    $if (op == 0x45 || op == 0x46) { $ret 0x00010005; }
+    $if (op == 0x58) { $ret 0x00010013; }
+    $if (op == 0x59) { $ret 0x00010010; }
+    $if (op == 0x5A || op == 0x5E) { $ret 0x00010011; }
+    $if (op == 0x5B || op == 0x5F) { $ret 0x00010014; }
+    $if (op == 0x5C || op == 0x60) { $ret 0x00010012; }
+    $if (op == 0x5D || op == 0x61) { $ret 0x00010015; }
+    $ret 0 - 1;
+}
+# the registry operations whose meaning is the unsigned one
+$fn: tg_unsigned_meaning(int64 op) -> int64 {
+    $if (op == 0x30 || op == 0x32 || op == 0x45 || (op >= 0x5A && op <= 0x5D)) { $ret 1; }
+    $ret 0;
+}
+# control operations with a registry word and no dtype operand
+$fn: tg_control_payload(int64 op) -> int64 {
+    $if (op == 0x00) { $ret 0x0001004D; }
+    $if (op == 0x01) { $ret 0x00010049; }
+    $if (op == 0x02) { $ret 0x00010042; }
+    $if (op == 0x03) { $ret 0x00010026; }
+    $if (op == 0xC0) { $ret 0x0001009B; }
+    $ret 0 - 1;
+}

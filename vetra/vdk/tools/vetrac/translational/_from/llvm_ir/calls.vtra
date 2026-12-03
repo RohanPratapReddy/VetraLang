@@ -1,0 +1,151 @@
+# ============================================================================
+# LLVM IR calls: functions of the same module, and a closed list of intrinsics. Everything else is refused by name.
+# ============================================================================
+$const: int64 LLV_MAX_FILL <- 256;
+
+$fn: llf_prefix(ptr p, int64 n, ptr lit) -> bool { $var: int64 k <- str_len(lit); $ret n >= k && mem_eq(p, lit, k); }
+
+# reads `(type attributes operand, ...)`; temporaries go to vals, types to types, a constant integer operand also to known (else known flag 0). Returns the count.
+$fn: llf_arguments(ptr f, ptr vals, ptr types, ptr known) -> int64 {
+    $var: ptr m <- llf_m(f);
+    $var: ptr l <- llf_l(f);
+    llv_expect_punct(l, 40);
+    $var: int64 n <- 0;
+    $if (llv_eat_punct(l, 41)) { $ret 0; }
+    $loop {
+        $if (n >= MAX_PARAMS) { llv_error(l, TE_COUNT, "more arguments than a call may have, near"); }
+        $if (llv_is_word(l, "metadata")) { llv_error(l, TE_UNSUPPORTED, "a metadata argument:"); }
+        $var: int64 t <- llt_parse(m, 0);
+        llm_attributes(m);
+        wr(known, n * 16, 0);
+        $if (llv_kind(l) == LK_INT) { wr(known, n * 16, 1); $var: int64 save <- rd(l, LL_POS); wr(known, n * 16 + 8, llv_integer(m, 64)); wr(l, LL_POS, save); }
+        $if (llv_is_word(l, "false")) { wr(known, n * 16, 1); wr(known, n * 16 + 8, 0); }
+        $if (llv_is_word(l, "true")) { wr(known, n * 16, 1); wr(known, n * 16 + 8, 1); }
+        wr(vals, n * 8, llf_operand(f, t, 0));
+        wr(types, n * 8, t);
+        n <- n + 1;
+        $if (llv_eat_punct(l, 41)) { $break; }
+        llv_expect_punct(l, 44);
+    }
+    $ret n;
+}
+$fn: llf_arity(ptr f, int64 n, int64 want) -> void { $if (n != want) { llv_error(llf_l(f), LE_CALL_TYPE, "an intrinsic with another number of arguments, near"); } }
+
+# an intrinsic call; returns the result temporary or 0 for none
+$fn: llf_intrinsic(ptr f, ptr name, int64 len, int64 off, int64 rett) -> int64 {
+    $var: ptr m <- llf_m(f);
+    $var: ptr l <- llf_l(f);
+    $var: ptr tl <- rd(m, LM_TL) as ptr;
+    # information for debuggers and optimisers only
+    $if (llf_prefix(name, len, "llvm.lifetime.") || llf_prefix(name, len, "llvm.dbg.") || name_is(name, len, "llvm.assume") || name_is(name, len, "llvm.donothing") || name_is(name, len, "llvm.experimental.noalias.scope.decl")) {
+        llv_skip_group(l);
+        $ret 0;
+    }
+    $var: ptr cx <- llf_cx(f);
+    $var: ptr vals <- arena_alloc(cx, MAX_PARAMS * 8);
+    $var: ptr types <- arena_alloc(cx, MAX_PARAMS * 8);
+    $var: ptr known <- arena_alloc(cx, MAX_PARAMS * 16);
+    $var: int64 n <- llf_arguments(f, vals, types, known);
+    $var: int64 rt <- llt_mach(m, rett, off);
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    $if (n > 0) { a <- rd(vals, 0); }
+    $if (n > 1) { b <- rd(vals, 8); }
+    $if (llf_prefix(name, len, "llvm.expect.")) { $if (n < 2) { llf_arity(f, n, 2); } $ret a; }
+    $var: int64 order <- 0;
+    $var: int64 signed_form <- 1;
+    $if (llf_prefix(name, len, "llvm.smax.")) { order <- VO_GT; }
+    $if (llf_prefix(name, len, "llvm.smin.")) { order <- VO_LT; }
+    $if (llf_prefix(name, len, "llvm.umax.")) { order <- VO_GT; signed_form <- 0; }
+    $if (llf_prefix(name, len, "llvm.umin.")) { order <- VO_LT; signed_form <- 0; }
+    $if (order != 0) {
+        llf_arity(f, n, 2);
+        $if (!llt_is_int(m, rett) || rt == T_BOOL) { llv_error(l, LE_TYPE, "a minimum or maximum on this type, near"); }
+        $var: int64 ct <- rt;
+        $if (signed_form == 0) { ct <- llf_unsigned(rt); }
+        $var: int64 c <- llf_cmp(f, order, ct, llf_cast(f, ct, rt, a), llf_cast(f, ct, rt, b));
+        $ret llf_choose(f, rt, c, a, b);
+    }
+    $if (llf_prefix(name, len, "llvm.abs.")) {
+        llf_arity(f, n, 2);
+        $if (!llt_is_int(m, rett) || rt == T_BOOL) { llv_error(l, LE_TYPE, "an absolute value on this type, near"); }
+        $var: int64 zero <- llf_const(f, rt, 0);
+        $var: int64 c <- llf_cmp(f, VO_LT, rt, a, zero);
+        $ret llf_choose(f, rt, c, llf_def(f, VO_SUB, rt, zero, a, 0), a);
+    }
+    # fmuladd leaves fusing to the implementation: the product and the sum are rounded separately here (the fused llvm.fma is refused)
+    $if (name_is(name, len, "llvm.fmuladd.f32") || name_is(name, len, "llvm.fmuladd.f64")) { llf_arity(f, n, 3); $ret llf_def(f, VO_ADD, rt, llf_def(f, VO_MUL, rt, a, b, 0), rd(vals, 16), 0); }
+    $if (name_is(name, len, "llvm.sqrt.f32")|| name_is(name, len, "llvm.sqrt.f64")) { llf_arity(f, n, 1); $ret llf_def(f, VO_FSQRT, rt, a, 0, 0); }
+    $if (llf_prefix(name, len, "llvm.memcpy.p0.p0.") || llf_prefix(name, len, "llvm.memset.p0.")) {
+        llf_arity(f, n, 4);
+        $if (rd(known, 3 * 16) != 1 || rd(known, 3 * 16 + 8) != 0) { llv_error(l, LE_VOLATILE, "a volatile memory operation, near"); }
+        $var: int64 bytes <- rd(known, 2 * 16 + 8);
+        $if (rd(known, 2 * 16) != 1 || bytes < 0 || bytes > LLV_MAX_OBJECT) { trl_report(tl, off, LE_INTRINSIC, "a memory operation whose length is not a small constant:", name, len); }
+        $if (llf_prefix(name, len, "llvm.memcpy.")) { $if (bytes > 0) { llf_emit(f, VO_MEMCPY, 0, a, b, bytes); } $ret 0; }
+        $if (rd(known, 16) == 1 && rd(known, 24) == 0) { $if (bytes > 0) { llf_emit(f, VO_MEMZERO, 0, a, 0, bytes); } $ret 0; }
+        $if (bytes > LLV_MAX_FILL) { trl_report(tl, off, LE_INTRINSIC, "a fill with a value other than zero above 256 bytes:", name, len); }
+        $var: int64 byte <- llf_cast(f, T_U8, T_I8, b);
+        $var: int64 i <- 0;
+        $while (i < bytes) {
+            $var: int64 at <- a;
+            $if (i > 0) { at <- llf_offset(f, a, llf_const(f, T_I64, i)); }
+            llf_emit(f, VO_STORE, T_U8, at, byte, 0);
+            i <- i + 1;
+        }
+        $ret 0;
+    }
+    trl_report(tl, off, LE_INTRINSIC, "an intrinsic without a lowering:", name, len);
+    $ret 0;
+}
+
+# `call`: the cursor is after the word. out_type receives the result type. Returns the result temporary, or 0 when there is no result.
+$fn: llf_call(ptr f, ptr out_type) -> int64 {
+    $var: ptr m <- llf_m(f);
+    $var: ptr l <- llf_l(f);
+    $var: ptr tl <- rd(m, LM_TL) as ptr;
+    llf_skip_flags(l);
+    $if (llv_eat_word(l, "ccc") || llv_eat_word(l, "fastcc") || llv_eat_word(l, "coldcc")) { }
+    $if (llv_is_word(l, "cc") || (llv_kind(l) == LK_WORD && llv_len(l) > 2 && mem_eq(llv_text(l) + llv_len(l) - 2, "cc", 2))) { llv_error(l, LE_CALLCONV, "a calling convention outside the C family:"); }
+    llm_attributes(m);
+    $if (llv_is_word(l, "addrspace")) { llv_error(l, LE_ADDRESS_SPACE, "a call into another address space:"); }
+    $var: int64 rett <- llt_parse(m, 0);
+    wr(out_type, 0, rett);
+    # an explicit function type is written for variadic callees
+    $var: int64 written_type <- 0;
+    $if (llv_is_punct(l, 40)) { llv_skip_group(l); written_type <- 1; }
+    $if (llv_is_word(l, "asm")) { llv_error(l, LE_INLINE_ASM, "inline assembly:"); }
+    $if (llv_kind(l) == LK_LOCAL) { llv_error(l, TE_UNSUPPORTED, "an indirect call through"); }
+    $if (llv_kind(l) != LK_GLOBAL) { llv_error(l, LE_UNKNOWN, "a callee is expected:"); }
+    $var: ptr name <- llv_text(l);
+    $var: int64 len <- llv_len(l);
+    $var: int64 off <- llv_off(l);
+    llv_advance(l);
+    $var: int64 result <- 0;
+    $if (llf_prefix(name, len, "llvm.")) { result <- llf_intrinsic(f, name, len, off, rett); }
+    $else {
+        $var: int64 g <- nt_get(rd(m, LM_GNAMES) as ptr, name, len);
+        $if (g < 0) { trl_report(tl, off, LE_SYMBOL, "a call of an unknown symbol:", name, len); }
+        $var: ptr r <- llm_global(m, g);
+        $if (rd(r, 0) != GK_FN) { trl_report(tl, off, LE_SYMBOL, "a call of a function that this module does not define (the module container has no external imports):", name, len); }
+        $if (written_type == 1) { trl_report(tl, off, LE_CALL_TYPE, "a call that states its own function type:", name, len); }
+        $var: ptr cx <- llf_cx(f);
+        $var: ptr vals <- arena_alloc(cx, MAX_PARAMS * 8);
+        $var: ptr types <- arena_alloc(cx, MAX_PARAMS * 8);
+        $var: ptr known <- arena_alloc(cx, MAX_PARAMS * 16);
+        $var: int64 n <- llf_arguments(f, vals, types, known);
+        $var: int64 rt <- llt_mach(m, rett, off);
+        $if (n != rd(r, 48) || rt != llt_mach(m, rd(r, 32), off)) { trl_report(tl, off, LE_CALL_TYPE, "a call that does not match the definition of", name, len); }
+        $var: int64 i <- 0;
+        $while (i < n) {
+            $if (llt_mach(m, rd(types, i * 8), off) != llt_mach(m, rd(rd(r, 64) as ptr, i * 8), off)) { trl_report(tl, off, LE_CALL_TYPE, "an argument that does not match the definition of", name, len); }
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < n) { llf_emit(f, VO_ARG, llt_mach(m, rd(types, i * 8), off), rd(vals, i * 8), 0, i); i <- i + 1; }
+        $var: int64 d <- llf_def(f, VO_CALL, rt, 0, n, rd(r, 24));
+        $if (rt != T_VOID) { result <- d; }
+    }
+    llm_attributes(m);
+    $if (llv_is_punct(l, 91)) { llv_error(l, LE_BUNDLE, "an operand bundle, starting at"); }
+    $ret result;
+}
