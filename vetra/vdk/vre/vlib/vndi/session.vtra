@@ -1,0 +1,2088 @@
+$lang: 6;
+# ============================================================================
+# VNDI SESSIONS: configuration, mounts and resolution, grants, links, signed records with rollback, revocation and
+# quarantine, cache, retries and bounds, naming and directory operations, watches and observation.
+# Design set: docs/platform/vndi, documents three to nine, thirteen, sixteen. Normative security: document twenty one.
+#
+# Operations are free asynchronous functions over a context value (need VC-01 for asynchronous methods and traits).
+# The session performs every grant check on the exact translated name that is sent to a provider.
+# ============================================================================
+$import: ./foundation;
+$import: ./providers;
+
+# ----------------------------------------------------------------------------
+# mounts and configuration
+# ----------------------------------------------------------------------------
+
+$enum: mount_mode : uint8 { read_only = 0, read_write = 1 }
+$enum: record_protection : uint8 { signed = 0, signed_and_encrypted = 1 }
+$enum: audit_mode : uint8 { off = 0, mutations = 1, all = 2 }
+
+$const: uint64 vndi_default_record_lifetime_seconds <- 2592000;
+
+$struct: mount_entry {
+    composite_name prefix;
+    naming_url url;
+    mount_mode mode;
+    Option[str] credential_id <- None;
+    authentication_method method;
+    record_protection protect;
+    uint64 connect_deadline_ns;
+    $list[naming_url] fallbacks;
+    str identity;
+    str file_root;
+    str base;
+    uint64 initial_timeout_ns;
+    uint32 retries;
+    bool recursion;
+    bool redact_names;
+}
+
+$fn: vndi_mount(&composite_name prefix, &naming_url url) -> mount_entry {
+    $var: mount_entry m;
+    m.prefix <- prefix.copy();
+    m.url <- url.copy();
+    m.connect_deadline_ns <- 3000000000;
+    m.initial_timeout_ns <- 1000000000;
+    m.retries <- 2;
+    m.recursion <- true;
+    m.identity <- prefix.to_text();
+    $ret m;
+}
+
+$struct: naming_config {
+    $list[mount_entry] mounts;
+    referral_mode referral;
+    tls_mode tls;
+    read_consistency consistency;
+    uint64 deadline_ns;
+    naming_limits limits;
+    retry_policy retry;
+    cache_policy cache;
+    $list[str] languages;
+    uint32 watch_queue;
+    uint32 watch_max;
+    audit_mode audit;
+    schema_table schemas;
+}
+
+$fn: vndi_config_fault() -> naming_fault { $ret vndi_fail(vndi_error::ERR_VNDI_CONFIGURATION_INVALID); }
+
+$fn: vndi_config_u32(&yaml_document d, uint64 node, str key, uint64 least, uint64 most, &mut uint32 target) -> Result[bool, naming_fault] {
+    $match (vndi_yaml_member(d, node, key)) { Some(n) => { *target <- vndi_yaml_number(d, n, least, most)? as uint32; } None => { } }
+    $ret Ok(true);
+}
+
+$fn: vndi_config_duration(&yaml_document d, uint64 node, str key, uint64 most, &mut uint64 target) -> Result[bool, naming_fault] {
+    $match (vndi_yaml_member(d, node, key)) {
+        Some(n) => {
+            $match (vndi_parse_duration_ns(vndi_yaml_string(d, n)?)) {
+                Some(v) => { $if (v == 0 || v > most) { $ret Err(vndi_config_fault()); } *target <- v; }
+                None => { $ret Err(vndi_config_fault()); }
+            }
+        }
+        None => { }
+    }
+    $ret Ok(true);
+}
+
+$fn: vndi_config_size(&yaml_document d, uint64 node, str key, uint64 most, &mut uint64 target) -> Result[bool, naming_fault] {
+    $match (vndi_yaml_member(d, node, key)) {
+        Some(n) => {
+            $match (vndi_parse_size(vndi_yaml_string(d, n)?)) {
+                Some(v) => { $if (v == 0 || v > most) { $ret Err(vndi_config_fault()); } *target <- v; }
+                None => { $ret Err(vndi_config_fault()); }
+            }
+        }
+        None => { }
+    }
+    $ret Ok(true);
+}
+
+$fn: vndi_config_mount(&yaml_document d, uint64 node) -> Result[mount_entry, naming_fault] {
+    vndi_yaml_closed(d, node, "prefix url mode credential_id authentication protect connect_deadline fallbacks options")?;
+    $var: composite_name prefix <- composite_name::parse(vndi_yaml_required_string(d, node, "prefix")?)?;
+    $var: naming_url url <- naming_url::parse(vndi_yaml_required_string(d, node, "url")?)?;
+    $var: mount_entry m <- vndi_mount(&prefix, &url);
+    $match (vndi_yaml_member(d, node, "mode")) {
+        Some(n) => {
+            $var: str s <- vndi_yaml_string(d, n)?;
+            $if (s == "read_write") { m.mode <- mount_mode::read_write; }
+            $else $if (s != "read_only") { $ret Err(vndi_config_fault()); }
+        }
+        None => { }
+    }
+    $match (vndi_yaml_member(d, node, "credential_id")) { Some(n) => { m.credential_id <- Some(vndi_yaml_string(d, n)?); } None => { } }
+    $match (vndi_yaml_member(d, node, "authentication")) {
+        Some(n) => {
+            $var: str s <- vndi_yaml_string(d, n)?;
+            $if (s == "simple") { m.method <- authentication_method::simple_method; }
+            $else $if (s == "external_certificate") { m.method <- authentication_method::external_certificate_method; }
+            $else $if (s == "scram_sha_256") { m.method <- authentication_method::scram_sha_method; }
+            $else $if (s != "anonymous") { $ret Err(vndi_config_fault()); }
+        }
+        None => { }
+    }
+    $match (vndi_yaml_member(d, node, "protect")) {
+        Some(n) => {
+            $var: str s <- vndi_yaml_string(d, n)?;
+            $if (s == "encrypted" || s == "signed_and_encrypted") { m.protect <- record_protection::signed_and_encrypted; }
+            $else $if (s != "signed") { $ret Err(vndi_config_fault()); }
+        }
+        None => { }
+    }
+    vndi_config_duration(d, node, "connect_deadline", 3600000000000, &mut m.connect_deadline_ns)?;
+    $match (vndi_yaml_member(d, node, "fallbacks")) {
+        Some(n) => {
+            $var: $list[str] items <- vndi_yaml_string_list(d, n)?;
+            $var: uint64 i <- 0;
+            $while (i < items.len()) {
+                $var: naming_url u <- naming_url::parse(items[i])?;
+                $if (u.kind != m.url.kind || m.fallbacks.len() >= 8) { $ret Err(vndi_config_fault()); }
+                m.fallbacks.push(u);
+                i <- i + 1;
+            }
+        }
+        None => { }
+    }
+    $match (vndi_yaml_member(d, node, "options")) {
+        Some(n) => {
+            vndi_yaml_closed(d, n, "root base identity initial_timeout retries recursion redact_names")?;
+            $match (vndi_yaml_member(d, n, "root")) { Some(x) => { m.file_root <- vndi_yaml_string(d, x)?; } None => { } }
+            $match (vndi_yaml_member(d, n, "base")) { Some(x) => { m.base <- vndi_yaml_string(d, x)?; $drop distinguished_name::parse(m.base)?; } None => { } }
+            $match (vndi_yaml_member(d, n, "identity")) { Some(x) => { m.identity <- vndi_yaml_string(d, x)?; } None => { } }
+            vndi_config_duration(d, n, "initial_timeout", 60000000000, &mut m.initial_timeout_ns)?;
+            vndi_config_u32(d, n, "retries", 0, 8, &mut m.retries)?;
+            $match (vndi_yaml_member(d, n, "recursion")) { Some(x) => { m.recursion <- vndi_yaml_bool(d, x)?; } None => { } }
+            $match (vndi_yaml_member(d, n, "redact_names")) { Some(x) => { m.redact_names <- vndi_yaml_bool(d, x)?; } None => { } }
+        }
+        None => { }
+    }
+    $ret Ok(m);
+}
+
+$impl: naming_config {
+    $fn: empty() -> naming_config {
+        $var: naming_config c;
+        c.deadline_ns <- 10000000000;
+        c.limits <- naming_limits::default();
+        c.retry <- retry_policy::default();
+        c.cache <- cache_policy::default();
+        c.watch_queue <- 256;
+        c.watch_max <- 128;
+        c.audit <- audit_mode::mutations;
+        c.schemas <- schema_table::empty();
+        $ret c;
+    }
+    # reading the layers of the virtual machine needs a runtime facility that does not exist yet
+    $fn: from_runtime() -> Result[naming_config, naming_fault] { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
+    # a closed key catalog; an unknown key refuses the whole file
+    $fn: from_text(str source) -> Result[naming_config, naming_fault] {
+        $var: $list[uint8] bytes <- vndi_bytes_of(source);
+        $var: yaml_document d <- vndi_yaml_parse(&bytes)?;
+        vndi_yaml_closed(&d, d.root, "naming")?;
+        $var: naming_config c <- naming_config::empty();
+        $var: Option[uint64] top <- vndi_yaml_member(&d, d.root, "naming");
+        $if (top.is_none()) { $ret Ok(c); }
+        $var: uint64 n <- top.unwrap();
+        vndi_yaml_closed(&d, n, "mounts referral tls consistency deadline limits retry cache watch languages observe")?;
+        $match (vndi_yaml_member(&d, n, "mounts")) {
+            Some(m) => {
+                vndi_yaml_expect(&d, m, yaml_kind::sequence)?;
+                $var: uint64 i <- 0;
+                $while (i < d.nodes[m].items.len()) {
+                    $if (c.mounts.len() as uint64 >= vndi_limit_mounts) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_MOUNT_INVALID)); }
+                    c.mounts.push(vndi_config_mount(&d, d.nodes[m].items[i])?);
+                    i <- i + 1;
+                }
+            }
+            None => { }
+        }
+        $match (vndi_yaml_member(&d, n, "referral")) {
+            Some(x) => {
+                $var: str s <- vndi_yaml_string(&d, x)?;
+                $if (s == "follow_same_authority") { c.referral <- referral_mode::follow_same_authority; }
+                $else $if (s != "report") { $ret Err(vndi_config_fault()); }
+            }
+            None => { }
+        }
+        $match (vndi_yaml_member(&d, n, "tls")) {
+            Some(x) => {
+                $var: str s <- vndi_yaml_string(&d, x)?;
+                $if (s == "cleartext_where_policy_allows") { c.tls <- tls_mode::cleartext_where_policy_allows; }
+                $else $if (s != "required") { $ret Err(vndi_config_fault()); }
+            }
+            None => { }
+        }
+        $match (vndi_yaml_member(&d, n, "consistency")) {
+            Some(x) => {
+                $var: str s <- vndi_yaml_string(&d, x)?;
+                $if (s == "revalidate") { c.consistency <- read_consistency::revalidate; }
+                $else $if (s == "authoritative") { c.consistency <- read_consistency::authoritative; }
+                $else $if (s != "cached") { $ret Err(vndi_config_fault()); }
+            }
+            None => { }
+        }
+        vndi_config_duration(&d, n, "deadline", 3600000000000, &mut c.deadline_ns)?;
+        $match (vndi_yaml_member(&d, n, "limits")) {
+            Some(l) => {
+                vndi_yaml_closed(&d, l, "count steps link_depth referral_depth batch in_flight response_bytes")?;
+                vndi_config_u32(&d, l, "count", 1, 1000000, &mut c.limits.count_limit)?;
+                vndi_config_u32(&d, l, "steps", 1, 100000000, &mut c.limits.step_limit)?;
+                vndi_config_u32(&d, l, "link_depth", 1, 32, &mut c.limits.link_depth)?;
+                vndi_config_u32(&d, l, "referral_depth", 0, 8, &mut c.limits.referral_depth)?;
+                vndi_config_u32(&d, l, "batch", 1, 4096, &mut c.limits.batch_size)?;
+                vndi_config_u32(&d, l, "in_flight", 1, 4096, &mut c.limits.max_in_flight)?;
+                vndi_config_size(&d, l, "response_bytes", 67108864, &mut c.limits.max_response_bytes)?;
+            }
+            None => { }
+        }
+        $match (vndi_yaml_member(&d, n, "retry")) {
+            Some(l) => {
+                vndi_yaml_closed(&d, l, "attempts backoff")?;
+                vndi_config_u32(&d, l, "attempts", 1, 8, &mut c.retry.attempts)?;
+                vndi_config_duration(&d, l, "backoff", 60000000000, &mut c.retry.first_backoff_ns)?;
+            }
+            None => { }
+        }
+        $match (vndi_yaml_member(&d, n, "cache")) {
+            Some(l) => {
+                vndi_yaml_closed(&d, l, "enable entries bytes ttl_max ttl_negative stale_on_error")?;
+                $match (vndi_yaml_member(&d, l, "enable")) { Some(x) => { c.cache.enable <- vndi_yaml_bool(&d, x)?; } None => { } }
+                vndi_config_u32(&d, l, "entries", 1, 65536, &mut c.cache.entries)?;
+                vndi_config_size(&d, l, "bytes", 268435456, &mut c.cache.bytes)?;
+                vndi_config_duration(&d, l, "ttl_max", 86400000000000, &mut c.cache.ttl_max_ns)?;
+                vndi_config_duration(&d, l, "ttl_negative", 30000000000, &mut c.cache.ttl_negative_ns)?;
+                $match (vndi_yaml_member(&d, l, "stale_on_error")) { Some(x) => { c.cache.stale_on_error <- vndi_yaml_bool(&d, x)?; } None => { } }
+            }
+            None => { }
+        }
+        $match (vndi_yaml_member(&d, n, "watch")) {
+            Some(l) => {
+                vndi_yaml_closed(&d, l, "queue max")?;
+                vndi_config_u32(&d, l, "queue", 1, 65536, &mut c.watch_queue)?;
+                vndi_config_u32(&d, l, "max", 1, 4096, &mut c.watch_max)?;
+            }
+            None => { }
+        }
+        $match (vndi_yaml_member(&d, n, "languages")) { Some(x) => { c.languages <- vndi_yaml_string_list(&d, x)?; } None => { } }
+        $match (vndi_yaml_member(&d, n, "observe")) {
+            Some(l) => {
+                vndi_yaml_closed(&d, l, "audit")?;
+                $match (vndi_yaml_member(&d, l, "audit")) {
+                    Some(x) => {
+                        $var: str s <- vndi_yaml_string(&d, x)?;
+                        $if (s == "off") { c.audit <- audit_mode::off; }
+                        $else $if (s == "all") { c.audit <- audit_mode::all; }
+                        $else $if (s != "mutations") { $ret Err(vndi_config_fault()); }
+                    }
+                    None => { }
+                }
+            }
+            None => { }
+        }
+        c.validate()?;
+        $ret Ok(c);
+    }
+    $mtd: validate() -> Result[bool, naming_fault] {
+        $if ($cslf.deadline_ns == 0 || $cslf.deadline_ns > 3600000000000) { $ret Err(vndi_config_fault()); }
+        $if ($cslf.limits.count_limit == 0 || $cslf.limits.count_limit > 1000000 || $cslf.limits.link_depth == 0 || $cslf.limits.link_depth > 32 || $cslf.limits.referral_depth > 8) { $ret Err(vndi_config_fault()); }
+        $if ($cslf.limits.batch_size == 0 || $cslf.limits.batch_size > 4096 || $cslf.limits.max_in_flight == 0 || $cslf.limits.step_limit == 0) { $ret Err(vndi_config_fault()); }
+        $if ($cslf.retry.attempts == 0 || $cslf.retry.attempts > 8 || $cslf.cache.ttl_negative_ns > 30000000000 || $cslf.watch_queue == 0 || $cslf.watch_queue > 65536) { $ret Err(vndi_config_fault()); }
+        $if ($cslf.mounts.len() as uint64 > vndi_limit_mounts) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_MOUNT_INVALID)); }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.mounts.len()) {
+            $var: uint32 depth <- $cslf.mounts[i].prefix.size();
+            $if (depth == 0 || depth as uint64 > vndi_limit_mount_prefix_components) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_MOUNT_INVALID)); }
+            $var: uint64 k <- 0;
+            $while (k < i) { $if ($cslf.mounts[k].prefix.equals(&$cslf.mounts[i].prefix)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_MOUNT_INVALID)); } k <- k + 1; }
+            i <- i + 1;
+        }
+        $ret Ok(true);
+    }
+    $mtd: add_mount(&mount_entry m) -> Result[bool, naming_fault] {
+        $cslf.mounts.push(*m);
+        $match ($cslf.validate()) { Ok(_) => { $ret Ok(true); } Err(f) => { $drop $cslf.mounts.pop(); $ret Err(f); } }
+    }
+}
+
+# ----------------------------------------------------------------------------
+# what the program supplies beside configuration and grant: the policy ceiling and its own handles. None of them can
+# widen the grant.
+# ----------------------------------------------------------------------------
+
+# a signing handle of the program's key store; this library never sees the private key (requirement SG6)
+$struct: record_signer { str signer_id; $fn(&$list[uint8], &mut $list[uint8]) -> bool sign; }
+
+$struct: audit_record {
+    uint64 time_unix_ns;
+    str program_identity;
+    $list[uint8] principal_digest;
+    str action;
+    str scheme;
+    str authority;
+    str name_text;
+    uint64 code;
+    Option[binding_version] version <- None;
+    $list[uint8] previous_digest;
+    $list[uint8] digest;
+}
+
+$struct: session_environment {
+    naming_policy policy;
+    Option[record_signer] signer <- None;
+    Option[secret_source] secrets <- None;
+    vndi_clock clock;
+}
+
+$impl: session_environment {
+    $fn: default() -> session_environment { $var: session_environment e; e.policy <- naming_policy::deny_all(); e.clock <- vndi_clock::system(); $ret e; }
+}
+
+# ----------------------------------------------------------------------------
+# session state
+# ----------------------------------------------------------------------------
+
+$struct: trust_row { str mount_identity; str full_name; uint64 sequence; $list[uint8] digest; }
+$struct: quarantine_row { $list[uint8] digest; str full_name; str source; vndi_error reason; uint64 at_unix_ns; }
+$struct: revocation_state { bool loaded; bool valid; uint64 sequence; uint64 issued_at; uint64 valid_until; uint64 read_at_ns; $list[str] signers; $list[$list[uint8]] digests; }
+$struct: cache_row { str key; str name_key; Option[provider_entry] entry <- None; uint64 stored_ns; uint64 expires_ns; uint64 used; uint64 charge; }
+$struct: metric_row { str series; uint64 total; }
+
+$const: uint64 vndi_limit_trust_rows <- 16384;
+$const: uint64 vndi_limit_quarantine_rows <- 1024;
+$const: uint64 vndi_limit_audit_rows <- 4096;
+$const: uint64 vndi_limit_metric_rows <- 4096;
+$const: uint64 vndi_limit_revocation_entries <- 65536;
+
+$struct: mount_runtime {
+    mount_entry entry;
+    Option[provider_connection] connection <- None;
+    uint64 in_flight;
+    uint64 waiting;
+    uint64 last_success_ns;
+    uint64 last_fault;
+    credential secret;
+    uint64 invalidations;
+}
+
+$struct: session_state {
+    naming_config config;
+    session_environment environment;
+    $list[mount_runtime] mounts;
+    schema_table schemas;
+    $list[trust_row] trust;
+    $list[quarantine_row] quarantine;
+    revocation_state revocation;
+    $list[cache_row] cache;
+    uint64 cache_bytes;
+    uint64 cache_clock;
+    $list[audit_record] audit;
+    $list[uint8] audit_head;
+    $list[metric_row] metrics;
+    uint64 watches;
+    uint64 cursor_salt;
+}
+
+$struct: naming_session { ptr state; ptr closed_flag; $list[ptr] ancestors; naming_grant grant; }
+
+$struct: context { naming_session session; composite_name base; }
+
+$fn: vndi_state(&naming_session s) -> &mut session_state {
+    $var: &mut session_state p;
+    $unsafe { p <- s.state as &mut session_state; }
+    $ret p;
+}
+
+$fn: vndi_session_alive(&naming_session s) -> Result[bool, naming_fault] {
+    $if (load_i64(s.closed_flag) != 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SESSION_CLOSED)); }
+    # closing any session it was restricted from closes it too
+    $var: uint64 i <- 0;
+    $while (i < s.ancestors.len()) { $if (load_i64(s.ancestors[i]) != 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SESSION_CLOSED)); } i <- i + 1; }
+    $ret Ok(true);
+}
+
+$fn: vndi_count(&mut session_state st, str series) -> void {
+    $var: uint64 i <- 0;
+    $while (i < st.metrics.len()) { $if (st.metrics[i].series == series) { st.metrics[i].total <- st.metrics[i].total + 1; $ret; } i <- i + 1; }
+    $if (st.metrics.len() >= vndi_limit_metric_rows) { $ret; }
+    $var: metric_row r;
+    r.series <- series;
+    r.total <- 1;
+    st.metrics.push(r);
+}
+
+# validates configuration, policy and mount table completely and contacts nothing (rules S1 to S3)
+$fn: open_session(&naming_config config, &naming_grant grant, &session_environment environment) -> Result[naming_session, naming_fault] {
+    config.validate()?;
+    $var: ptr cell <- vndi_heap_cell($sizeof[session_state]);
+    $var: &mut session_state st;
+    $unsafe { st <- cell as &mut session_state; }
+    $var: session_state blank;
+    blank.config <- *config;
+    blank.environment <- *environment;
+    blank.schemas <- config.schemas.freeze();
+    $var: uint64 i <- 0;
+    $while (i < config.mounts.len()) {
+        $var: mount_entry m <- config.mounts[i];
+        $var: $list[naming_url] urls;
+        urls.push(m.url);
+        $var: uint64 k <- 0;
+        $while (k < m.fallbacks.len()) { urls.push(m.fallbacks[k]); k <- k + 1; }
+        k <- 0;
+        $while (k < urls.len()) {
+            $if (!environment.policy.permits_url(&urls[k])) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_POLICY_DENIED)); }
+            $if (!grant.names_authority(urls[k].kind, urls[k].authority_text())) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_CAPABILITY_DENIED)); }
+            k <- k + 1;
+        }
+        $if (m.url.kind == naming_scheme::file_scheme && !environment.policy.permits_root(m.file_root)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_POLICY_DENIED)); }
+        # no authenticated encryption is available, so an encrypted mount cannot be honoured
+        $if (m.protect == record_protection::signed_and_encrypted) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
+        $var: mount_runtime r;
+        r.entry <- m;
+        blank.mounts.push(r);
+        i <- i + 1;
+    }
+    $var: Option[$list[uint8]] salt <- vndi_random(8);
+    $if (salt.is_none()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SERVICE_UNAVAILABLE)); }
+    $var: $list[uint8] eight <- salt.unwrap();
+    blank.cursor_salt <- vndi_read_u64(&eight, 0);
+    blank.audit_head <- vndi_digest_of_text("vndi_audit");
+    *st <- blank;
+    vndi_trust_load(st)?;
+    $var: naming_session s;
+    s.state <- cell;
+    s.closed_flag <- vndi_heap_cell(8);
+    store_i64(s.closed_flag, 0);
+    s.grant <- *grant;
+    vndi_count(st, "vndi_sessions_total");
+    $ret Ok(s);
+}
+
+$impl: naming_session {
+    $mtd: root() -> context {
+        $var: context c;
+        c.session <- *$cslf;
+        $ret c;
+    }
+    # attenuation only; closing the result leaves this session open, closing this session closes the result
+    $mtd: restrict(&grant_restriction narrow) -> naming_session {
+        $var: naming_session s;
+        s.state <- $cslf.state;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.ancestors.len()) { s.ancestors.push($cslf.ancestors[i]); i <- i + 1; }
+        s.ancestors.push($cslf.closed_flag);
+        s.closed_flag <- vndi_heap_cell(8);
+        store_i64(s.closed_flag, 0);
+        s.grant <- $cslf.grant.restrict(narrow);
+        $ret s;
+    }
+    # idempotent
+    $mtd: close() -> void {
+        $if (load_i64($cslf.closed_flag) != 0) { $ret; }
+        store_i64($cslf.closed_flag, 1);
+        $if ($cslf.ancestors.len() > 0) { $ret; }
+        $var: &mut session_state st <- vndi_state($cslf);
+        $var: uint64 i <- 0;
+        $while (i < st.mounts.len()) {
+            $match (st.mounts[i].connection) {
+                Some(c) => { $var: provider_connection x <- c; vndi_provider_close(&mut x); st.mounts[i].connection <- None; }
+                None => { }
+            }
+            st.mounts[i].secret.discard();
+            i <- i + 1;
+        }
+        $var: $list[cache_row] none;
+        st.cache <- none;
+        st.cache_bytes <- 0;
+    }
+    # drops cached answers at and below the prefix and reports how many
+    $mtd: invalidate(&composite_name prefix) -> uint64 {
+        $ret vndi_cache_drop(vndi_state($cslf), prefix.to_text());
+    }
+    # the audit records collected so far, oldest first; reading them frees the room mutations need
+    $mtd: drain_audit() -> $list[audit_record] {
+        $var: &mut session_state st <- vndi_state($cslf);
+        $var: $list[audit_record] out <- st.audit;
+        $var: $list[audit_record] none;
+        st.audit <- none;
+        $ret out;
+    }
+    $mtd: metrics() -> $list[metric_row] {
+        $var: &mut session_state st <- vndi_state($cslf);
+        $var: $list[metric_row] out;
+        $var: uint64 i <- 0;
+        $while (i < st.metrics.len()) { out.push(st.metrics[i]); i <- i + 1; }
+        $ret out;
+    }
+}
+
+# a changed principal is a new session with its own connections and cache (rules S5, X5). A remote transport that can
+# protect a secret does not exist, so a secret credential is refused here rather than held.
+$fn: vndi_authenticate(&naming_session s, &composite_name mount, &credential secret) -> Result[naming_session, naming_fault] {
+    vndi_session_alive(s)?;
+    $var: &mut session_state st <- vndi_state(s);
+    $var: uint64 i <- 0;
+    $while (i < st.mounts.len()) {
+        $if (st.mounts[i].entry.prefix.equals(mount)) {
+            $if (secret.method != authentication_method::anonymous_method) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
+            $ret open_session(&st.config, &s.grant, &st.environment);
+        }
+        i <- i + 1;
+    }
+    $ret Err(vndi_fail(vndi_error::ERR_VNDI_MOUNT_INVALID));
+}
+
+# ----------------------------------------------------------------------------
+# audit: every denial, every attempted mutation, chained by digest so that removal is detectable (requirement PI12)
+# ----------------------------------------------------------------------------
+
+$fn: vndi_audit_bytes(&audit_record r) -> $list[uint8] {
+    $var: $list[uint8] b;
+    vndi_pack_blob(&mut b, &r.previous_digest);
+    vndi_pack_number(&mut b, r.time_unix_ns);
+    vndi_pack_text(&mut b, r.program_identity);
+    vndi_pack_blob(&mut b, &r.principal_digest);
+    vndi_pack_text(&mut b, r.action);
+    vndi_pack_text(&mut b, r.scheme);
+    vndi_pack_text(&mut b, r.authority);
+    vndi_pack_text(&mut b, r.name_text);
+    vndi_pack_number(&mut b, r.code);
+    $match (r.version) { Some(v) => { vndi_pack_number(&mut b, v.generation); vndi_pack_number(&mut b, v.incarnation); } None => { } }
+    $ret b;
+}
+
+# false when the bounded sink is full
+$fn: vndi_audit(&mut session_state st, &naming_grant grant, str action, str scheme, str authority, &composite_name name, uint64 code, Option[binding_version] version, bool redact) -> bool {
+    $if (st.audit.len() >= vndi_limit_audit_rows) { vndi_count(st, "vndi_audit_refused_total"); $ret false; }
+    $var: audit_record r;
+    r.time_unix_ns <- st.environment.clock.unix_ns();
+    r.program_identity <- grant.program_identity;
+    r.action <- action;
+    r.scheme <- scheme;
+    r.authority <- authority;
+    r.name_text <- name.to_log_text();
+    $if (redact) { $var: $list[uint8] d <- vndi_digest_of_text(name.to_text()); r.name_text <- vndi_hex(&d); }
+    r.code <- code;
+    r.version <- version;
+    r.previous_digest <- vndi_bytes_copy(&st.audit_head);
+    $var: $list[uint8] bytes <- vndi_audit_bytes(&r);
+    r.digest <- vndi_digest(&bytes);
+    st.audit_head <- vndi_bytes_copy(&r.digest);
+    st.audit.push(r);
+    $ret true;
+}
+
+$fn: vndi_audit_chain_holds(&$list[audit_record] records) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < records.len()) {
+        $var: $list[uint8] bytes <- vndi_audit_bytes(&records[i]);
+        $var: $list[uint8] d <- vndi_digest(&bytes);
+        $if (!vndi_bytes_equal(&d, &records[i].digest)) { $ret false; }
+        $if (i > 0 && !vndi_bytes_equal(&records[i].previous_digest, &records[i - 1].digest)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# ----------------------------------------------------------------------------
+# trust: signed statements, signer rules, expiry, revocation, rollback, quarantine (section six of document twenty one)
+# ----------------------------------------------------------------------------
+
+$struct: record_statement {
+    str mount_identity;
+    str full_name;
+    uint64 schema_number;
+    uint64 schema_version;
+    $list[uint8] value_digest;
+    uint64 sequence;
+    uint64 issued_at;
+    uint64 expires_at;
+    str signer_id;
+}
+
+$fn: vndi_statement_bytes(&record_statement s) -> $list[uint8] {
+    $var: $list[uint8] body;
+    vndi_pack_text(&mut body, "vndi_record_statement");
+    vndi_pack_text(&mut body, s.mount_identity);
+    vndi_pack_text(&mut body, s.full_name);
+    vndi_pack_number(&mut body, s.schema_number);
+    vndi_pack_number(&mut body, s.schema_version);
+    vndi_pack_blob(&mut body, &s.value_digest);
+    vndi_pack_number(&mut body, s.sequence);
+    vndi_pack_number(&mut body, s.issued_at);
+    vndi_pack_number(&mut body, s.expires_at);
+    vndi_pack_text(&mut body, s.signer_id);
+    $var: $list[uint8] out;
+    vndi_pack_struct(&mut out, &body);
+    $ret out;
+}
+
+$fn: vndi_statement_decode(&$list[uint8] source) -> Result[record_statement, naming_fault] {
+    $var: pack_reader outer <- vndi_pack_open(source);
+    $var: pack_reader b <- outer.group()?;
+    outer.require_finished()?;
+    $var: str tag <- b.text(64)?;
+    $if (tag != "vndi_record_statement") { $ret Err(vndi_pack_refuse()); }
+    $var: record_statement s;
+    s.mount_identity <- b.text(vndi_limit_name_bytes)?;
+    s.full_name <- b.text(vndi_limit_name_bytes)?;
+    s.schema_number <- b.number()?;
+    s.schema_version <- b.number()?;
+    s.value_digest <- b.blob(64)?;
+    s.sequence <- b.number()?;
+    s.issued_at <- b.number()?;
+    s.expires_at <- b.number()?;
+    s.signer_id <- b.text(64)?;
+    b.require_finished()?;
+    $ret Ok(s);
+}
+
+# the public key of a signer rule: inline, or a file named by policy holding its hexadecimal form
+$fn: vndi_signer_key(&signer_rule r) -> Option[$list[uint8]] {
+    $if (r.public_key.len() == 32) { $ret Some(vndi_bytes_copy(&r.public_key)); }
+    $match (vndi_read_file(r.key_file, 4096)) {
+        Ok(content) => {
+            $match (vndi_hex_decode(vndi_trim(vndi_list_str(&content)))) {
+                Some(k) => { $if (k.len() == 32) { $ret Some(k); } $ret None; }
+                None => { $ret None; }
+            }
+        }
+        Err(_) => { $ret None; }
+    }
+}
+
+# SG3: a signer is trusted only for the mounts and name prefixes that policy lists
+$fn: vndi_signer_allowed(&signer_rule r, str mount_identity, &composite_name name) -> bool {
+    $if (r.mounts.len() == 0 || !vndi_strings_contain(&r.mounts, mount_identity)) { $ret false; }
+    $if (r.prefixes.len() == 0) { $ret true; }
+    $var: uint64 i <- 0;
+    $while (i < r.prefixes.len()) { $if (name.starts_with(&r.prefixes[i])) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+
+# the revocation list: a container of tag, sequence, issue and validity times, signer identifiers and record digests,
+# followed by a signature of one of the trust anchors
+$fn: vndi_revocation_read(&mut session_state st) -> bool {
+    $var: Result[$list[uint8], naming_fault] read <- vndi_read_file(st.environment.policy.revocation_file, vndi_limit_file_bytes);
+    $var: $list[uint8] content;
+    $match (read) { Ok(c) => { content <- c; } Err(_) => { $ret false; } }
+    $if (content.len() <= 64) { $ret false; }
+    $var: $list[uint8] body <- vndi_bytes_slice(&content, 0, content.len() - 64);
+    $var: $list[uint8] signature <- vndi_bytes_slice(&content, content.len() - 64, 64);
+    $var: bool signed <- false;
+    $var: uint64 i <- 0;
+    $while (i < st.environment.policy.trust_anchors.len()) {
+        $match (vndi_read_file(st.environment.policy.trust_anchors[i].file, 4096)) {
+            Ok(text) => {
+                $match (vndi_hex_decode(vndi_trim(vndi_list_str(&text)))) {
+                    Some(k) => { $if (vndi_signature_verifies(&k, &body, &signature)) { signed <- true; } }
+                    None => { }
+                }
+            }
+            Err(_) => { }
+        }
+        i <- i + 1;
+    }
+    $if (!signed) { $ret false; }
+    $match (vndi_revocation_decode(&body)) {
+        Ok(next) => {
+            # the list is itself protected against rollback
+            $if (st.revocation.loaded && next.sequence < st.revocation.sequence) { $ret false; }
+            $var: revocation_state fresh <- next;
+            fresh.loaded <- true;
+            fresh.valid <- true;
+            fresh.read_at_ns <- st.environment.clock.monotonic_ns();
+            st.revocation <- fresh;
+            $ret true;
+        }
+        Err(_) => { $ret false; }
+    }
+}
+
+$fn: vndi_revocation_decode(&$list[uint8] source) -> Result[revocation_state, naming_fault] {
+    $var: pack_reader outer <- vndi_pack_open(source);
+    $var: pack_reader b <- outer.group()?;
+    outer.require_finished()?;
+    $var: str tag <- b.text(64)?;
+    $if (tag != "vndi_revocation_list") { $ret Err(vndi_pack_refuse()); }
+    $var: revocation_state r;
+    r.sequence <- b.number()?;
+    r.issued_at <- b.number()?;
+    r.valid_until <- b.number()?;
+    $var: pack_reader signers <- b.group()?;
+    $while (!signers.finished()) {
+        $if (r.signers.len() >= vndi_limit_revocation_entries) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+        r.signers.push(signers.text(64)?);
+    }
+    $var: pack_reader digests <- b.group()?;
+    $while (!digests.finished()) {
+        $if (r.digests.len() >= vndi_limit_revocation_entries) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+        r.digests.push(digests.blob(64)?);
+    }
+    b.require_finished()?;
+    $ret Ok(r);
+}
+
+# QR4: when policy names a list, reads that depend on it fail unless a signed list inside its validity is present
+$fn: vndi_revocation_check(&mut session_state st, str signer_id, &$list[uint8] digest) -> Result[bool, naming_fault] {
+    $if (st.environment.policy.revocation_file.len() == 0) { $ret Ok(true); }
+    $var: uint64 now <- st.environment.clock.monotonic_ns();
+    $if (!st.revocation.loaded || now - st.revocation.read_at_ns >= 60000000000) { $drop vndi_revocation_read(st); }
+    $var: uint64 unix <- st.environment.clock.unix_seconds();
+    $if (!st.revocation.loaded || unix > st.revocation.valid_until || unix > st.revocation.issued_at + st.environment.policy.revocation_max_age_ns / vndi_ns_per_second) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_REVOKED)); }
+    $if (vndi_strings_contain(&st.revocation.signers, signer_id) || vndi_value_position(&st.revocation.digests, digest).is_some()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_REVOKED)); }
+    $ret Ok(true);
+}
+
+$fn: vndi_trust_load(&mut session_state st) -> Result[bool, naming_fault] {
+    $var: str path <- st.environment.policy.trust_state_file;
+    $if (path.len() == 0) { $ret Ok(true); }
+    $var: int64 probe <- vndi_open_at(vndi_at_working_directory, path, vndi_open_read | vndi_open_nofollow, 0);
+    $if (probe == vndi_errno_noent) { $ret Ok(true); }
+    vndi_close_descriptor(probe);
+    # a state file that exists but cannot be read fully is a refusal, never an empty state
+    $var: $list[uint8] content <- vndi_read_file(path, vndi_limit_file_bytes * 4)?;
+    $var: pack_reader outer <- vndi_pack_open(&content);
+    $var: pack_reader rows <- outer.group()?;
+    outer.require_finished()?;
+    $while (!rows.finished()) {
+        $if (st.trust.len() >= vndi_limit_trust_rows) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+        $var: pack_reader one <- rows.group()?;
+        $var: trust_row r;
+        r.mount_identity <- one.text(vndi_limit_name_bytes)?;
+        r.full_name <- one.text(vndi_limit_name_bytes)?;
+        r.sequence <- one.number()?;
+        r.digest <- one.blob(64)?;
+        one.require_finished()?;
+        st.trust.push(r);
+    }
+    $ret Ok(true);
+}
+
+$fn: vndi_trust_save(&mut session_state st) -> Result[bool, naming_fault] {
+    $var: str path <- st.environment.policy.trust_state_file;
+    $if (path.len() == 0) { $ret Ok(true); }
+    $var: $list[uint8] rows;
+    $var: uint64 i <- 0;
+    $while (i < st.trust.len()) {
+        $var: $list[uint8] one;
+        vndi_pack_text(&mut one, st.trust[i].mount_identity);
+        vndi_pack_text(&mut one, st.trust[i].full_name);
+        vndi_pack_number(&mut one, st.trust[i].sequence);
+        vndi_pack_blob(&mut one, &st.trust[i].digest);
+        vndi_pack_struct(&mut rows, &one);
+        i <- i + 1;
+    }
+    $var: $list[uint8] out;
+    vndi_pack_struct(&mut out, &rows);
+    $var: str temporary <- path + ".temporary";
+    $var: int64 d <- vndi_open_at(vndi_at_working_directory, temporary, vndi_open_write | vndi_open_create | vndi_open_truncate | vndi_open_nofollow, 384);
+    $if (d < 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SERVICE_UNAVAILABLE)); }
+    $var: bool ok <- vndi_write_descriptor(d, &out) && vndi_os_call(vndi_os_fsync, d, 0, 0, 0, 0) == 0;
+    vndi_close_descriptor(d);
+    $if (!ok || vndi_file_rename_call(vndi_at_working_directory, temporary, vndi_at_working_directory, path) != 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SERVICE_UNAVAILABLE)); }
+    $ret Ok(true);
+}
+
+# the high water mark per mount and name: a lower sequence is rollback, an equal one with other bytes is equivocation.
+# A full table refuses names it cannot protect.
+$fn: vndi_trust_accept(&mut session_state st, str mount_identity, str full_name, uint64 sequence, &$list[uint8] digest) -> Result[bool, naming_fault] {
+    $var: uint64 i <- 0;
+    $while (i < st.trust.len()) {
+        $if (st.trust[i].mount_identity == mount_identity && st.trust[i].full_name == full_name) {
+            $if (sequence < st.trust[i].sequence || (sequence == st.trust[i].sequence && !vndi_bytes_equal(&st.trust[i].digest, digest))) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_ROLLBACK_DETECTED)); }
+            $if (sequence == st.trust[i].sequence) { $ret Ok(true); }
+            st.trust[i].sequence <- sequence;
+            st.trust[i].digest <- vndi_bytes_copy(digest);
+            $ret vndi_trust_save(st);
+        }
+        i <- i + 1;
+    }
+    $if (st.trust.len() >= vndi_limit_trust_rows) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_RESOURCE_EXHAUSTED)); }
+    $var: trust_row r;
+    r.mount_identity <- mount_identity;
+    r.full_name <- full_name;
+    r.sequence <- sequence;
+    r.digest <- vndi_bytes_copy(digest);
+    st.trust.push(r);
+    $ret vndi_trust_save(st);
+}
+
+$fn: vndi_quarantined(&session_state st, &$list[uint8] digest) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < st.quarantine.len()) { $if (vndi_bytes_equal(&st.quarantine[i].digest, digest)) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+
+# QR1: digest, name, source, reason and time; the bytes are never kept or decoded; the oldest row is evicted
+$fn: vndi_quarantine_add(&mut session_state st, &$list[uint8] digest, str full_name, str source, vndi_error reason) -> void {
+    $if (vndi_quarantined(st, digest)) { $ret; }
+    $var: quarantine_row r;
+    r.digest <- vndi_bytes_copy(digest);
+    r.full_name <- full_name;
+    r.source <- source;
+    r.reason <- reason;
+    r.at_unix_ns <- st.environment.clock.unix_ns();
+    $if (st.quarantine.len() >= vndi_limit_quarantine_rows) {
+        $var: $list[quarantine_row] kept;
+        $var: uint64 i <- 1;
+        $while (i < st.quarantine.len()) { kept.push(st.quarantine[i]); i <- i + 1; }
+        st.quarantine <- kept;
+    }
+    st.quarantine.push(r);
+    vndi_count(st, "vndi_quarantined_total");
+}
+
+# QR3: release needs the administer action and is audited; the next read runs every check again
+$fn: vndi_quarantine_release(&naming_session s, &composite_name name, &$list[uint8] digest) -> Result[bool, naming_fault] {
+    vndi_session_alive(s)?;
+    $var: &mut session_state st <- vndi_state(s);
+    $var: naming_target t <- vndi_target(naming_scheme::memory_scheme, "", name);
+    $var: uint64 at <- 0;
+    $while (at < st.mounts.len()) {
+        $if (name.starts_with(&st.mounts[at].entry.prefix)) { t <- vndi_target(st.mounts[at].entry.url.kind, st.mounts[at].entry.url.authority_text(), name); }
+        at <- at + 1;
+    }
+    s.grant.require(naming_action::administer_action, &t)?;
+    $if (!vndi_audit(st, &s.grant, "quarantine_release", "", "", name, 0, None, false)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_RESOURCE_EXHAUSTED)); }
+    $var: $list[quarantine_row] kept;
+    $var: bool found <- false;
+    $var: uint64 i <- 0;
+    $while (i < st.quarantine.len()) {
+        $if (vndi_bytes_equal(&st.quarantine[i].digest, digest)) { found <- true; } $else { kept.push(st.quarantine[i]); }
+        i <- i + 1;
+    }
+    st.quarantine <- kept;
+    $ret Ok(found);
+}
+
+$fn: vndi_needs_signature(naming_scheme kind) -> bool { $ret kind != naming_scheme::memory_scheme && kind != naming_scheme::local_scheme; }
+
+# SG1 in its stated order. The record and envelope are the private copy that is later decoded (requirement PI11).
+$fn: vndi_verify_record(&mut session_state st, &mount_entry m, &composite_name name, &record_value record, &signed_envelope envelope) -> Result[provenance, naming_fault] {
+    $if (record.encoded.len() > vndi_limit_record_bytes || envelope.statement.len() > 4096) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+    $if (envelope.statement.len() == 0 || envelope.signature.len() == 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_INTEGRITY_REQUIRED)); }
+    $var: $list[uint8] digest <- vndi_digest(&record.encoded);
+    $if (vndi_quarantined(st, &digest)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_RECORD_QUARANTINED)); }
+    $var: Result[provenance, naming_fault] verdict <- vndi_verify_statement(st, m, name, record, envelope, &digest);
+    $match (verdict) {
+        Ok(p) => { $ret Ok(p); }
+        Err(f) => {
+            vndi_count(st, "vndi_decode_refusals_total");
+            $if (f.code != vndi_error::ERR_VNDI_RECORD_EXPIRED) { vndi_quarantine_add(st, &digest, name.to_text(), m.identity, f.code); }
+            $ret Err(f);
+        }
+    }
+}
+
+$fn: vndi_verify_statement(&mut session_state st, &mount_entry m, &composite_name name, &record_value record, &signed_envelope envelope, &$list[uint8] digest) -> Result[provenance, naming_fault] {
+    $var: record_statement s <- vndi_statement_decode(&envelope.statement)?;
+    $var: Option[uint64] rule <- None;
+    $var: uint64 i <- 0;
+    $while (i < st.environment.policy.record_signers.len()) {
+        $if (st.environment.policy.record_signers[i].signer_id == s.signer_id && vndi_signer_allowed(&st.environment.policy.record_signers[i], m.identity, name)) { rule <- Some(i); }
+        i <- i + 1;
+    }
+    $if (rule.is_none()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIGNER_UNTRUSTED)); }
+    $var: Option[$list[uint8]] key <- vndi_signer_key(&st.environment.policy.record_signers[rule.unwrap()]);
+    $if (key.is_none()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIGNER_UNTRUSTED)); }
+    $var: $list[uint8] k <- key.unwrap();
+    $if (!vndi_signature_verifies(&k, &envelope.statement, &envelope.signature) || !vndi_bytes_equal(&s.value_digest, digest)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIGNATURE_INVALID)); }
+    $if (s.mount_identity != m.identity || s.full_name != name.to_text()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIGNATURE_INVALID)); }
+    $var: uint64 now <- st.environment.clock.unix_seconds();
+    $if (s.expires_at <= now || s.expires_at < s.issued_at || s.expires_at - s.issued_at > vndi_limit_record_lifetime_seconds) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_RECORD_EXPIRED)); }
+    vndi_revocation_check(st, s.signer_id, digest)?;
+    vndi_trust_accept(st, m.identity, s.full_name, s.sequence, digest)?;
+    $if (s.schema_number != record.schema_number as uint64 || s.schema_version != record.schema_version as uint64) { $ret Err(vndi_pack_refuse()); }
+    $drop vndi_record_check(&st.schemas, record)?;
+    $ret Ok(vndi_provenance(vndi_origin_signed, s.signer_id, s.sequence));
+}
+
+# builds the envelope of a write on a mount that needs one
+$fn: vndi_sign_record(&mut session_state st, &mount_entry m, &composite_name name, &record_value record) -> Result[signed_envelope, naming_fault] {
+    $var: signed_envelope out;
+    $var: record_signer signer;
+    $match (st.environment.signer) { Some(x) => { signer <- x; } None => { $ret Err(vndi_fail(vndi_error::ERR_VNDI_INTEGRITY_REQUIRED)); } }
+    $var: record_statement s;
+    s.mount_identity <- m.identity;
+    s.full_name <- name.to_text();
+    s.schema_number <- record.schema_number as uint64;
+    s.schema_version <- record.schema_version as uint64;
+    s.value_digest <- vndi_digest(&record.encoded);
+    s.sequence <- st.environment.clock.unix_ns();
+    s.issued_at <- st.environment.clock.unix_seconds();
+    s.expires_at <- s.issued_at + vndi_default_record_lifetime_seconds;
+    s.signer_id <- signer.signer_id;
+    out.statement <- vndi_statement_bytes(&s);
+    $if (!signer.sign(&out.statement, &mut out.signature) || out.signature.len() != 64) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_INTEGRITY_REQUIRED)); }
+    # a signature that this session would not accept is never written
+    $var: bool accepted <- false;
+    $var: uint64 i <- 0;
+    $while (i < st.environment.policy.record_signers.len()) {
+        $if (st.environment.policy.record_signers[i].signer_id == signer.signer_id && vndi_signer_allowed(&st.environment.policy.record_signers[i], m.identity, name)) {
+            $match (vndi_signer_key(&st.environment.policy.record_signers[i])) {
+                Some(k) => { $if (vndi_signature_verifies(&k, &out.statement, &out.signature)) { accepted <- true; } }
+                None => { }
+            }
+        }
+        i <- i + 1;
+    }
+    $if (!accepted) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIGNER_UNTRUSTED)); }
+    $ret Ok(out);
+}
+
+# ----------------------------------------------------------------------------
+# cache (requirement PI10): only data of providers with a time to live, keyed by mount, grant and name; never shared
+# between grants, never holding secrets
+# ----------------------------------------------------------------------------
+
+$fn: vndi_cache_drop(&mut session_state st, str name_prefix) -> uint64 {
+    $var: $list[cache_row] kept;
+    $var: uint64 dropped <- 0;
+    $var: uint64 bytes <- 0;
+    $var: uint64 i <- 0;
+    $while (i < st.cache.len()) {
+        $var: str n <- st.cache[i].name_key;
+        $if (name_prefix.len() == 0 || n == name_prefix || n.starts_with(name_prefix + "/")) { dropped <- dropped + 1; }
+        $else { kept.push(st.cache[i]); bytes <- bytes + st.cache[i].charge; }
+        i <- i + 1;
+    }
+    st.cache <- kept;
+    st.cache_bytes <- bytes;
+    $ret dropped;
+}
+
+$fn: vndi_cache_find(&mut session_state st, str key) -> Option[uint64] {
+    $var: uint64 i <- 0;
+    $while (i < st.cache.len()) {
+        $if (st.cache[i].key == key) { st.cache_clock <- st.cache_clock + 1; st.cache[i].used <- st.cache_clock; $ret Some(i); }
+        i <- i + 1;
+    }
+    $ret None;
+}
+
+# an absent entry records that the name was not found
+$fn: vndi_cache_put(&mut session_state st, str key, str name_key, Option[provider_entry] entry, uint64 ttl_ns) -> void {
+    $if (!st.config.cache.enable || ttl_ns == 0) { $ret; }
+    $var: cache_row r;
+    r.key <- key;
+    r.name_key <- name_key;
+    r.charge <- 256 + key.len();
+    $match (entry) {
+        Some(e) => {
+            $if (e.attributes.has_secret()) { $ret; }
+            r.charge <- r.charge + vndi_entry_charge(&e, "");
+            r.entry <- Some(vndi_entry_copy(&e));
+        }
+        None => { }
+    }
+    $if (r.charge > st.config.cache.bytes) { $ret; }
+    r.stored_ns <- st.environment.clock.monotonic_ns();
+    r.expires_ns <- r.stored_ns + ttl_ns;
+    st.cache_clock <- st.cache_clock + 1;
+    r.used <- st.cache_clock;
+    $match (vndi_cache_find(st, key)) {
+        Some(i) => { st.cache_bytes <- st.cache_bytes - st.cache[i].charge + r.charge; st.cache[i] <- r; $ret; }
+        None => { }
+    }
+    $while (st.cache.len() > 0 && (st.cache.len() >= st.config.cache.entries as uint64 || st.cache_bytes + r.charge > st.config.cache.bytes)) {
+        $var: uint64 oldest <- 0;
+        $var: uint64 i <- 1;
+        $while (i < st.cache.len()) { $if (st.cache[i].used < st.cache[oldest].used) { oldest <- i; } i <- i + 1; }
+        $var: $list[cache_row] kept;
+        i <- 0;
+        $while (i < st.cache.len()) { $if (i != oldest) { kept.push(st.cache[i]); } i <- i + 1; }
+        st.cache_bytes <- st.cache_bytes - st.cache[oldest].charge;
+        st.cache <- kept;
+    }
+    st.cache_bytes <- st.cache_bytes + r.charge;
+    st.cache.push(r);
+}
+
+# ----------------------------------------------------------------------------
+# resolution: longest mount prefix, synthetic contexts above mounts, translation component by component
+# ----------------------------------------------------------------------------
+
+$struct: resolved_name { bool synthetic; uint64 mount; composite_name provider_name; composite_name full; }
+
+$fn: vndi_join_names(&composite_name head, &composite_name tail) -> Result[composite_name, naming_fault] {
+    $var: composite_name out <- head.copy();
+    $var: uint64 i <- 0;
+    $while (i < tail.parts.len()) { out.parts.push(tail.parts[i]); i <- i + 1; }
+    vndi_name_check_size(&out)?;
+    $ret Ok(out);
+}
+
+$fn: vndi_mount_of(&session_state st, &composite_name full) -> Option[uint64] {
+    $var: Option[uint64] best <- None;
+    $var: uint32 depth <- 0;
+    $var: uint64 i <- 0;
+    $while (i < st.mounts.len()) {
+        $if (full.starts_with(&st.mounts[i].entry.prefix) && st.mounts[i].entry.prefix.size() > depth) { best <- Some(i); depth <- st.mounts[i].entry.prefix.size(); }
+        i <- i + 1;
+    }
+    $ret best;
+}
+
+$fn: vndi_above_mount(&session_state st, &composite_name full) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < st.mounts.len()) {
+        $if (st.mounts[i].entry.prefix.size() > full.size() && st.mounts[i].entry.prefix.starts_with(full)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: vndi_resolve(&session_state st, &composite_name full) -> Result[resolved_name, naming_fault] {
+    $var: resolved_name r;
+    r.full <- full.copy();
+    $match (vndi_mount_of(st, full)) {
+        Some(i) => {
+            r.mount <- i;
+            $var: composite_name rest <- full.suffix(st.mounts[i].entry.prefix.size()).unwrap();
+            r.provider_name <- vndi_join_names(&st.mounts[i].entry.url.path_name, &rest)?;
+            # the file and domain name providers take their root from the mount, not from the url path
+            $if (st.mounts[i].entry.url.kind == naming_scheme::dns_scheme) { r.provider_name <- rest; }
+            $ret Ok(r);
+        }
+        None => {
+            $if (full.is_empty() || vndi_above_mount(st, full)) { r.synthetic <- true; $ret Ok(r); }
+            $ret Err(vndi_fault_at(vndi_error::ERR_VNDI_NAME_NOT_FOUND, full, 0));
+        }
+    }
+}
+
+# the composite name, seen from the session root, of a provider name of one mount
+$fn: vndi_visible_name(&session_state st, uint64 mount, &composite_name provider_name) -> Option[composite_name] {
+    $var: composite_name base <- st.mounts[mount].entry.url.path_name.copy();
+    $if (st.mounts[mount].entry.url.kind == naming_scheme::dns_scheme) { $var: composite_name none; base <- none; }
+    $if (!provider_name.starts_with(&base)) { $ret None; }
+    $var: composite_name out <- st.mounts[mount].entry.prefix.copy();
+    $var: uint64 i <- base.parts.len();
+    $while (i < provider_name.parts.len()) { out.parts.push(provider_name.parts[i]); i <- i + 1; }
+    $ret Some(out);
+}
+
+$fn: vndi_target_of(&session_state st, uint64 mount, &composite_name provider_name) -> naming_target {
+    $ret vndi_target(st.mounts[mount].entry.url.kind, st.mounts[mount].entry.url.authority_text(), provider_name);
+}
+
+# denials are always recorded
+$fn: vndi_authorize(&context c, uint64 mount, &composite_name provider_name, naming_action action, str operation) -> Result[bool, naming_fault] {
+    $var: &mut session_state st <- vndi_state(&c.session);
+    $var: naming_target t <- vndi_target_of(st, mount, provider_name);
+    $var: bool writes <- action == naming_action::bind_action || action == naming_action::modify_action;
+    $if (writes && st.mounts[mount].entry.mode == mount_mode::read_only) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_READ_ONLY)); }
+    $if (c.session.grant.permits(action, &t)) { $ret Ok(true); }
+    vndi_count(st, "vndi_denials_total");
+    $drop vndi_audit(st, &c.session.grant, operation, vndi_scheme_text(st.mounts[mount].entry.url.kind), st.mounts[mount].entry.url.authority_text(), provider_name, vndi_error::ERR_VNDI_CAPABILITY_DENIED as uint64, None, st.mounts[mount].entry.redact_names);
+    $ret Err(vndi_fail(vndi_error::ERR_VNDI_CAPABILITY_DENIED));
+}
+
+$fn: vndi_budget(&context c, &operation_options opt) -> Result[call_budget, naming_fault] {
+    vndi_session_alive(&c.session)?;
+    $var: &mut session_state st <- vndi_state(&c.session);
+    $var: call_budget b;
+    b.clock <- st.environment.clock;
+    $var: uint64 span <- st.config.deadline_ns;
+    $match (opt.deadline_ns) { Some(d) => { span <- d; } None => { } }
+    $if (span == 0 || span > 3600000000000) { $ret Err(vndi_config_fault()); }
+    b.deadline_at_ns <- b.clock.monotonic_ns() + span;
+    b.cancel <- opt.cancel;
+    b.count_limit <- st.config.limits.count_limit;
+    b.step_limit <- st.config.limits.step_limit as uint64;
+    b.max_response_bytes <- st.config.limits.max_response_bytes;
+    b.consistency <- st.config.consistency;
+    $match (opt.consistency) { Some(x) => { b.consistency <- x; } None => { } }
+    $var: uint64 i <- 0;
+    $while (i < opt.controls.len()) { b.controls.push(opt.controls[i]); i <- i + 1; }
+    b.key <- opt.key;
+    b.check()?;
+    $ret Ok(b);
+}
+
+# opens the connection of a mount on first use: endpoint listed in policy, numeric address checked, cleartext only by
+# the allowance of both configuration and policy. No transport security facility exists here, so protocols that need
+# it fail closed.
+$fn: vndi_mount_connection(&mut session_state st, uint64 mount) -> Result[provider_connection, naming_fault] {
+    $match (st.mounts[mount].connection) { Some(c) => { $ret Ok(c); } None => { } }
+    $var: mount_entry m <- st.mounts[mount].entry;
+    $var: provider_setup setup;
+    setup.url <- m.url.copy();
+    setup.file_root <- m.file_root;
+    setup.initial_timeout_ns <- m.initial_timeout_ns;
+    setup.retries <- m.retries;
+    setup.recursion <- m.recursion;
+    $if (m.url.kind == naming_scheme::ldaps_scheme || m.url.kind == naming_scheme::ldap_scheme || m.url.kind == naming_scheme::registry_scheme) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
+    $if (m.url.kind == naming_scheme::dns_scheme) {
+        $var: Option[uint64] rule <- st.environment.policy.rule_for(m.url.kind, m.url.authority_host, m.url.authority_port);
+        $if (rule.is_none()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_POLICY_DENIED)); }
+        $if (st.config.tls != tls_mode::cleartext_where_policy_allows || !st.environment.policy.schemes[rule.unwrap()].cleartext) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_POLICY_DENIED)); }
+        # the server is a numeric address: there is no implicit use of a host resolver
+        $var: Option[ip_address] a <- vndi_parse_address(m.url.authority_host);
+        $if (a.is_none()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_ADDRESS_REFUSED)); }
+        $var: ip_address address <- a.unwrap();
+        $if (!vndi_address_permitted(&address, &st.environment.policy.schemes[rule.unwrap()].addresses)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_ADDRESS_REFUSED)); }
+        setup.endpoint.address <- address;
+        setup.endpoint.port <- m.url.authority_port;
+    }
+    $var: provider_connection c <- vndi_connect(&setup)?;
+    st.mounts[mount].connection <- Some(c);
+    $ret Ok(c);
+}
+
+# back pressure: a bounded number in flight, a bounded queue behind it
+$async $fn: vndi_enter(&mut session_state st, uint64 mount, &call_budget budget) -> Result[bool, naming_fault] {
+    $var: uint64 bound <- st.config.limits.max_in_flight as uint64;
+    $if (st.mounts[mount].in_flight < bound) { st.mounts[mount].in_flight <- st.mounts[mount].in_flight + 1; $ret Ok(true); }
+    $if (st.mounts[mount].waiting >= bound * 4) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_RESOURCE_EXHAUSTED)); }
+    st.mounts[mount].waiting <- st.mounts[mount].waiting + 1;
+    $while (st.mounts[mount].in_flight >= bound) {
+        $match (budget.check()) { Ok(_) => { } Err(f) => { st.mounts[mount].waiting <- st.mounts[mount].waiting - 1; $ret Err(f); } }
+        sleep_ns(vndi_poll_pause_ns);
+    }
+    st.mounts[mount].waiting <- st.mounts[mount].waiting - 1;
+    st.mounts[mount].in_flight <- st.mounts[mount].in_flight + 1;
+    $ret Ok(true);
+}
+
+$fn: vndi_leave(&mut session_state st, uint64 mount, uint64 code) -> void {
+    $if (st.mounts[mount].in_flight > 0) { st.mounts[mount].in_flight <- st.mounts[mount].in_flight - 1; }
+    $if (code == 0) { st.mounts[mount].last_success_ns <- st.environment.clock.monotonic_ns(); }
+    $else { st.mounts[mount].last_fault <- code; }
+}
+
+# one read of a provider with the retry rules for reads
+$async $fn: vndi_read_once(&context c, uint64 mount, &composite_name provider_name, bool follow_terminal, &call_budget budget) -> Result[provider_answer, naming_fault] {
+    $var: &mut session_state st <- vndi_state(&c.session);
+    $var: uint32 attempt <- 1;
+    $while (true) {
+        $await vndi_enter(st, mount, budget)?;
+        $var: Result[provider_answer, naming_fault] r <- Err(vndi_fail(vndi_error::ERR_VNDI_COMMUNICATION_FAILED));
+        $match (vndi_mount_connection(st, mount)) {
+            Ok(connection) => { r <- $await vndi_provider_lookup(&connection, provider_name, follow_terminal, budget); }
+            Err(f) => { r <- Err(f); }
+        }
+        $match (r) {
+            Ok(a) => { vndi_leave(st, mount, 0); $ret Ok(a); }
+            Err(f) => {
+                vndi_leave(st, mount, f.code as uint64);
+                $var: bool transient <- f.code == vndi_error::ERR_VNDI_COMMUNICATION_FAILED || f.code == vndi_error::ERR_VNDI_SERVICE_UNAVAILABLE;
+                $if (!transient || attempt >= st.config.retry.attempts) { $var: naming_fault last <- f; last.attempts <- attempt; $ret Err(last); }
+                $var: uint64 wait <- st.config.retry.backoff_ns(attempt, budget.clock.monotonic_ns());
+                $if (wait >= budget.remaining_ns()) { $ret Err(f); }
+                vndi_count(st, "vndi_retries_total");
+                sleep_ns(wait);
+                budget.check()?;
+                attempt <- attempt + 1;
+            }
+        }
+    }
+    $ret Err(vndi_fail(vndi_error::ERR_VNDI_COMMUNICATION_FAILED));
+}
+
+$struct: located { uint64 mount; composite_name provider_name; provider_entry entry; freshness age; provenance origin; }
+
+# follows links inside the mount, checking the grant on every target (document three, section six)
+$async $fn: vndi_locate(&context c, uint64 mount, &composite_name start, bool follow_terminal, naming_action action, str operation, &call_budget budget) -> Result[located, naming_fault] {
+    $var: &mut session_state st <- vndi_state(&c.session);
+    $var: composite_name current <- start.copy();
+    $var: uint32 followed <- 0;
+    $while (true) {
+        vndi_authorize(c, mount, &current, action, operation)?;
+        $var: located out;
+        out.mount <- mount;
+        out.provider_name <- current.copy();
+        $var: bool cacheable <- st.mounts[mount].entry.url.kind == naming_scheme::dns_scheme && st.config.cache.enable;
+        $var: str key <- "";
+        $if (cacheable) {
+            $var: $list[uint8] who <- vndi_digest_of_text(c.session.grant.fingerprint_text());
+            key <- (mount as str) + "|" + vndi_hex(&who) + "|" + current.to_text();
+            $if (budget.consistency == read_consistency::cached) {
+                $match (vndi_cache_find(st, key)) {
+                    Some(i) => {
+                        $var: uint64 now <- budget.clock.monotonic_ns();
+                        $if (now < st.cache[i].expires_ns) {
+                            vndi_count(st, "vndi_cache_hits_total");
+                            $match (st.cache[i].entry) {
+                                Some(e) => {
+                                    out.entry <- vndi_entry_copy(&e);
+                                    out.age.kind <- vndi_fresh_cached;
+                                    out.age.age_ns <- now - st.cache[i].stored_ns;
+                                    out.origin <- vndi_provenance(vndi_origin_unauthenticated, st.mounts[mount].entry.url.authority_text(), 0);
+                                    $ret Ok(out);
+                                }
+                                None => { $ret Err(vndi_fail(vndi_error::ERR_VNDI_NAME_NOT_FOUND)); }
+                            }
+                        }
+                    }
+                    None => { }
+                }
+            }
+        }
+        $var: Result[provider_answer, naming_fault] read <- $await vndi_read_once(c, mount, &current, follow_terminal, budget);
+        $var: provider_answer a;
+        $match (read) {
+            Ok(x) => { a <- x; }
+            Err(f) => {
+                $if (cacheable && f.code == vndi_error::ERR_VNDI_NAME_NOT_FOUND) { vndi_cache_put(st, key, current.to_text(), None, st.config.cache.ttl_negative_ns); }
+                $if (cacheable && st.config.cache.stale_on_error && f.code == vndi_error::ERR_VNDI_COMMUNICATION_FAILED) {
+                    $match (vndi_cache_find(st, key)) {
+                        Some(i) => {
+                            $match (st.cache[i].entry) {
+                                Some(e) => {
+                                    out.entry <- vndi_entry_copy(&e);
+                                    out.age.kind <- vndi_fresh_stale;
+                                    out.age.age_ns <- budget.clock.monotonic_ns() - st.cache[i].stored_ns;
+                                    out.origin <- vndi_provenance(vndi_origin_unauthenticated, st.mounts[mount].entry.url.authority_text(), 0);
+                                    $ret Ok(out);
+                                }
+                                None => { }
+                            }
+                        }
+                        None => { }
+                    }
+                }
+                $ret Err(f);
+            }
+        }
+        $if (a.status == vndi_answer_link) {
+            followed <- followed + 1;
+            $if (followed > st.config.limits.link_depth) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_LINK_LOOP)); }
+            $var: composite_name rest <- current.suffix(a.resolved_components as uint32).unwrap();
+            $var: composite_name next <- vndi_join_names(&a.link_target, &rest)?;
+            # a target that leaves the mount is invalid
+            $if (vndi_visible_name(st, mount, &next).is_none()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_LINK_INVALID)); }
+            current <- next;
+            $continue;
+        }
+        out.entry <- a.entry;
+        $var: naming_scheme kind <- st.mounts[mount].entry.url.kind;
+        $if (kind == naming_scheme::dns_scheme) {
+            out.origin <- vndi_provenance(vndi_origin_unauthenticated, st.mounts[mount].entry.url.authority_text(), 0);
+            $var: uint64 ttl <- out.entry.ttl_ns;
+            $if (ttl > st.config.cache.ttl_max_ns) { ttl <- st.config.cache.ttl_max_ns; }
+            $if (cacheable) { vndi_cache_put(st, key, current.to_text(), Some(out.entry), ttl); }
+        } $else $if (kind == naming_scheme::file_scheme) {
+            out.origin <- vndi_provenance(vndi_origin_transport, "file", 0);
+        } $else {
+            out.origin <- vndi_provenance(vndi_origin_local, "", 0);
+        }
+        $ret Ok(out);
+    }
+    $ret Err(vndi_fail(vndi_error::ERR_VNDI_LINK_LOOP));
+}
+
+# ----------------------------------------------------------------------------
+# naming operations (document three, section four)
+# ----------------------------------------------------------------------------
+
+$struct: lookup_result {
+    value_kind kind;
+    record_value record;
+    Option[context] child <- None;
+    composite_name link;
+    binding_version version;
+    freshness age;
+    provenance origin;
+}
+
+$fn: vndi_child_context(&context c, &composite_name full) -> context {
+    $var: context k;
+    k.session <- c.session;
+    k.base <- full.copy();
+    $ret k;
+}
+
+$async $fn: vndi_lookup_inner(&context c, &composite_name name, bool follow_terminal, &operation_options opt) -> Result[lookup_result, naming_fault] {
+    $var: call_budget budget <- vndi_budget(c, opt)?;
+    $var: &mut session_state st <- vndi_state(&c.session);
+    $var: composite_name full <- vndi_join_names(&c.base, name)?;
+    $var: resolved_name r <- vndi_resolve(st, &full)?;
+    $var: lookup_result out;
+    $if (r.synthetic || name.is_empty()) {
+        out.kind <- value_kind::context_kind;
+        out.child <- Some(vndi_child_context(c, &full));
+        $ret Ok(out);
+    }
+    $var: located l <- $await vndi_locate(c, r.mount, &r.provider_name, follow_terminal, naming_action::lookup_action, "lookup", &budget)?;
+    out.kind <- l.entry.value.kind;
+    out.version <- l.entry.version;
+    out.age <- l.age;
+    out.origin <- l.origin;
+    $if (out.kind == value_kind::record_kind) {
+        $if (vndi_needs_signature(st.mounts[r.mount].entry.url.kind)) {
+            out.origin <- vndi_verify_record(st, &st.mounts[r.mount].entry, &l.provider_name, &l.entry.value.record, &l.entry.envelope)?;
+        } $else { $drop vndi_record_check(&st.schemas, &l.entry.value.record)?; }
+        out.record <- vndi_record_copy(&l.entry.value.record);
+    } $else $if (out.kind == value_kind::context_kind) {
+        $match (vndi_visible_name(st, r.mount, &l.provider_name)) { Some(v) => { out.child <- Some(vndi_child_context(c, &v)); } None => { } }
+    } $else { out.link <- l.entry.value.link.copy(); }
+    $if (st.config.audit == audit_mode::all) {
+        $drop vndi_audit(st, &c.session.grant, "lookup", vndi_scheme_text(st.mounts[r.mount].entry.url.kind), st.mounts[r.mount].entry.url.authority_text(), &l.provider_name, 0, None, st.mounts[r.mount].entry.redact_names);
+    }
+    vndi_count(st, "vndi_operations_total{operation=lookup}");
+    $ret Ok(out);
+}
+
+$async $fn: vndi_lookup(&context c, &composite_name name, &operation_options opt) -> Result[lookup_result, naming_fault] { $ret $await vndi_lookup_inner(c, name, true, opt); }
+$async $fn: vndi_lookup_link(&context c, &composite_name name, &operation_options opt) -> Result[lookup_result, naming_fault] { $ret $await vndi_lookup_inner(c, name, false, opt); }
+
+# the receiver names the type; a record of any other schema is refused
+$async $fn: vndi_lookup_as[T](&context c, &composite_name name, &record_codec[T] codec, &operation_options opt) -> Result[T, naming_fault] {
+    $var: lookup_result found <- $await vndi_lookup(c, name, opt)?;
+    $if (found.kind != value_kind::record_kind) { $ret Err(vndi_pack_refuse()); }
+    $ret record_decode[T](codec, &found.record);
+}
+
+# the real name of a write: links of the parent are followed, the leaf is the written component
+$struct: write_site { uint64 mount; composite_name provider_name; composite_name full; }
+
+$async $fn: vndi_write_site(&context c, &composite_name name, naming_action action, str operation, &call_budget budget) -> Result[write_site, naming_fault] {
+    $var: &mut session_state st <- vndi_state(&c.session);
+    $if (name.is_empty()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_NAME_INVALID)); }
+    $var: composite_name full <- vndi_join_names(&c.base, name)?;
+    # mount points and the levels above them belong to the mount table
+    $if (vndi_above_mount(st, &full)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_RESERVED_NAME)); }
+    $var: resolved_name r <- vndi_resolve(st, &full)?;
+    $if (r.synthetic || full.size() == st.mounts[r.mount].entry.prefix.size()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_RESERVED_NAME)); }
+    vndi_authorize(c, r.mount, &r.provider_name, action, operation)?;
+    $var: composite_name parent <- r.provider_name.prefix(r.provider_name.size() - 1).unwrap();
+    $var: str leaf <- r.provider_name.parts[r.provider_name.parts.len() - 1];
+    $if (parent.parts.len() > 0) {
+        $var: located l <- $await vndi_locate(c, r.mount, &parent, true, action, operation, budget)?;
+        $if (l.entry.value.kind != value_kind::context_kind) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_NOT_CONTEXT)); }
+        parent <- l.provider_name;
+    }
+    $var: write_site w;
+    w.mount <- r.mount;
+    w.provider_name <- parent;
+    w.provider_name.parts.push(leaf);
+    w.full <- full;
+    vndi_authorize(c, r.mount, &w.provider_name, action, operation)?;
+    $ret Ok(w);
+}
+
+# every attempted write is recorded before it is sent; a full sink blocks writes; no automatic retry after sending
+$async $fn: vndi_commit(&context c, &write_site w, &mutation m, str operation, &call_budget budget) -> Result[mutation_result, naming_fault] {
+    $var: &mut session_state st <- vndi_state(&c.session);
+    $var: str scheme <- vndi_scheme_text(st.mounts[w.mount].entry.url.kind);
+    $var: str authority <- st.mounts[w.mount].entry.url.authority_text();
+    $var: bool redact <- st.mounts[w.mount].entry.redact_names;
+    $if (st.config.audit != audit_mode::off && !vndi_audit(st, &c.session.grant, operation, scheme, authority, &w.provider_name, 0, None, redact)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_RESOURCE_EXHAUSTED)); }
+    $await vndi_enter(st, w.mount, budget)?;
+    $var: Result[mutation_result, naming_fault] r <- Err(vndi_fail(vndi_error::ERR_VNDI_COMMUNICATION_FAILED));
+    $match (vndi_mount_connection(st, w.mount)) {
+        Ok(connection) => { r <- $await vndi_provider_mutate(&connection, m, budget); }
+        Err(f) => { r <- Err(f); }
+    }
+    $var: composite_name above <- w.provider_name.prefix(w.provider_name.size() - 1).unwrap();
+    $drop vndi_cache_drop(st, above.to_text());
+    $match (r) {
+        Ok(x) => {
+            vndi_leave(st, w.mount, 0);
+            vndi_count(st, "vndi_operations_total{operation=" + operation + "}");
+            $ret Ok(x);
+        }
+        Err(f) => {
+            vndi_leave(st, w.mount, f.code as uint64);
+            $if (f.code == vndi_error::ERR_VNDI_OUTCOME_UNKNOWN) { vndi_count(st, "vndi_unknown_outcomes_total"); }
+            $if (st.config.audit != audit_mode::off) { $drop vndi_audit(st, &c.session.grant, operation, scheme, authority, &w.provider_name, f.code as uint64, None, redact); }
+            $ret Err(f);
+        }
+    }
+}
+
+# schema check and, where the mount needs it, the signature of a record to be written
+$fn: vndi_prepare_record(&context c, &write_site w, &record_value record, &mut mutation m) -> Result[bool, naming_fault] {
+    $var: &mut session_state st <- vndi_state(&c.session);
+    $drop vndi_record_check(&st.schemas, record)?;
+    m.record <- Some(vndi_record_copy(record));
+    $if (vndi_needs_signature(st.mounts[w.mount].entry.url.kind)) { m.envelope <- vndi_sign_record(st, &st.mounts[w.mount].entry, &w.provider_name, record)?; }
+    $ret Ok(true);
+}
+
+$async $fn: vndi_bind(&context c, &composite_name name, &record_value record, &operation_options opt) -> Result[binding_version, naming_fault] {
+    $var: call_budget budget <- vndi_budget(c, opt)?;
+    $var: write_site w <- $await vndi_write_site(c, name, naming_action::bind_action, "bind", &budget)?;
+    $var: mutation m <- mutation::of(vndi_mutate_bind, &w.provider_name);
+    vndi_prepare_record(c, &w, record, &mut m)?;
+    $var: mutation_result r <- $await vndi_commit(c, &w, &m, "bind", &budget)?;
+    $ret Ok(r.version);
+}
+
+$async $fn: vndi_bind_as[T](&context c, &composite_name name, &record_codec[T] codec, &T value, &operation_options opt) -> Result[binding_version, naming_fault] {
+    $var: record_value record <- record_encode[T](codec, value)?;
+    $ret $await vndi_bind(c, name, &record, opt);
+}
+
+$async $fn: vndi_rebind(&context c, &composite_name name, &record_value record, &expectation expect, &operation_options opt) -> Result[binding_version, naming_fault] {
+    $var: call_budget budget <- vndi_budget(c, opt)?;
+    $var: write_site w <- $await vndi_write_site(c, name, naming_action::bind_action, "rebind", &budget)?;
+    $var: mutation m <- mutation::of(vndi_mutate_rebind, &w.provider_name);
+    m.expect <- *expect;
+    vndi_prepare_record(c, &w, record, &mut m)?;
+    $var: mutation_result r <- $await vndi_commit(c, &w, &m, "rebind", &budget)?;
+    $ret Ok(r.version);
+}
+
+# true when something was removed, false when there was nothing
+$async $fn: vndi_remove(&context c, &composite_name name, uint8 operation, &expectation expect, str label, &operation_options opt) -> Result[bool, naming_fault] {
+    $var: call_budget budget <- vndi_budget(c, opt)?;
+    $var: &mut session_state st <- vndi_state(&c.session);
+    $var: composite_name full <- vndi_join_names(&c.base, name)?;
+    $if (vndi_above_mount(st, &full)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_CONTEXT_NOT_EMPTY)); }
+    $var: write_site w <- $await vndi_write_site(c, name, naming_action::bind_action, label, &budget)?;
+    $var: mutation m <- mutation::of(operation, &w.provider_name);
+    m.expect <- *expect;
+    $var: mutation_result r <- $await vndi_commit(c, &w, &m, label, &budget)?;
+    $ret Ok(r.existed);
+}
+
+$async $fn: vndi_unbind(&context c, &composite_name name, &expectation expect, &operation_options opt) -> Result[bool, naming_fault] { $ret $await vndi_remove(c, name, vndi_mutate_unbind, expect, "unbind", opt); }
+$async $fn: vndi_destroy_subcontext(&context c, &composite_name name, &operation_options opt) -> Result[bool, naming_fault] {
+    $var: expectation any_state;
+    $ret $await vndi_remove(c, name, vndi_mutate_destroy_context, &any_state, "destroy_subcontext", opt);
+}
+
+$async $fn: vndi_rename(&context c, &composite_name old_name, &composite_name new_name, &operation_options opt) -> Result[binding_version, naming_fault] {
+    $var: call_budget budget <- vndi_budget(c, opt)?;
+    $var: write_site from <- $await vndi_write_site(c, old_name, naming_action::bind_action, "rename", &budget)?;
+    $var: write_site to <- $await vndi_write_site(c, new_name, naming_action::bind_action, "rename", &budget)?;
+    $if (from.mount != to.mount) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_BOUNDARY_REFUSED)); }
+    $var: &mut session_state st <- vndi_state(&c.session);
+    # a signed record is bound to its name; moving it would need a new signature of the owner
+    $if (vndi_needs_signature(st.mounts[from.mount].entry.url.kind)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
+    $var: mutation m <- mutation::of(vndi_mutate_rename, &from.provider_name);
+    m.second <- to.provider_name.copy();
+    $var: mutation_result r <- $await vndi_commit(c, &from, &m, "rename", &budget)?;
+    $ret Ok(r.version);
+}
+
+$async $fn: vndi_create_entry_context(&context c, &composite_name name, &attribute_set attributes, &operation_options opt) -> Result[context, naming_fault] {
+    $var: call_budget budget <- vndi_budget(c, opt)?;
+    $var: write_site w <- $await vndi_write_site(c, name, naming_action::bind_action, "create_subcontext", &budget)?;
+    $var: mutation m <- mutation::of(vndi_mutate_create_context, &w.provider_name);
+    $if (attributes.count() > 0) { m.attributes <- Some(attributes.copy()); }
+    $drop $await vndi_commit(c, &w, &m, "create_subcontext", &budget)?;
+    $ret Ok(vndi_child_context(c, &w.full));
+}
+
+$async $fn: vndi_create_subcontext(&context c, &composite_name name, &operation_options opt) -> Result[context, naming_fault] {
+    $var: attribute_set none;
+    $ret $await vndi_create_entry_context(c, name, &none, opt);
+}
+
+# the target is relative to the same context and must lie in the same mount; the grant is checked for it as well
+$async $fn: vndi_bind_link(&context c, &composite_name name, &composite_name target, &operation_options opt) -> Result[binding_version, naming_fault] {
+    $var: call_budget budget <- vndi_budget(c, opt)?;
+    $var: write_site w <- $await vndi_write_site(c, name, naming_action::bind_action, "bind_link", &budget)?;
+    $var: &mut session_state st <- vndi_state(&c.session);
+    $if (target.is_empty()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_LINK_INVALID)); }
+    $var: composite_name full <- vndi_join_names(&c.base, target)?;
+    $var: resolved_name r <- vndi_resolve(st, &full)?;
+    $if (r.synthetic || r.mount != w.mount) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_LINK_INVALID)); }
+    vndi_authorize(c, r.mount, &r.provider_name, naming_action::lookup_action, "bind_link")?;
+    $var: mutation m <- mutation::of(vndi_mutate_bind_link, &w.provider_name);
+    m.second <- r.provider_name.copy();
+    $var: mutation_result done <- $await vndi_commit(c, &w, &m, "bind_link", &budget)?;
+    $ret Ok(done.version);
+}
+
+# ----------------------------------------------------------------------------
+# listing and paging. A cursor is bound to session, context, name and request by a keyed digest.
+# ----------------------------------------------------------------------------
+
+$fn: vndi_cursor_mark(&session_state st, str request) -> $list[uint8] {
+    $var: $list[uint8] d <- vndi_digest_of_text((st.cursor_salt as str) + "|" + request);
+    $ret vndi_bytes_slice(&d, 0, 16);
+}
+
+$fn: vndi_cursor_make(&session_state st, str request, &$list[uint8] position) -> cursor {
+    $var: cursor c;
+    c.token <- vndi_cursor_mark(st, request);
+    vndi_bytes_append(&mut c.token, position);
+    $ret c;
+}
+
+$fn: vndi_cursor_open(&session_state st, str request, &page_request page) -> Result[$list[uint8], naming_fault] {
+    $var: $list[uint8] position;
+    $match (page.after) {
+        Some(c) => {
+            $if (c.token.len() < 16 || c.token.len() > vndi_limit_name_bytes + 16) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_CURSOR_EXPIRED)); }
+            $var: $list[uint8] mark <- vndi_cursor_mark(st, request);
+            $var: $list[uint8] given <- vndi_bytes_slice(&c.token, 0, 16);
+            $if (!vndi_bytes_equal_constant_time(&mark, &given)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_CURSOR_EXPIRED)); }
+            position <- vndi_bytes_slice(&c.token, 16, c.token.len() - 16);
+        }
+        None => { }
+    }
+    $ret Ok(position);
+}
+
+$fn: vndi_page_size(&session_state st, uint32 wanted) -> Result[uint32, naming_fault] {
+    $if (wanted > vndi_limit_page_size as uint32) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+    $if (wanted == 0) { $ret Ok(st.config.limits.batch_size); }
+    $ret Ok(wanted);
+}
+
+$struct: binding_row { composite_name name; lookup_result binding; }
+$struct: binding_page { $list[binding_row] rows; Option[cursor] next <- None; completeness state; Option[naming_fault] cause <- None; }
+
+# mount points below a synthetic context, one level, without contacting anything
+$fn: vndi_synthetic_children(&session_state st, &composite_name full) -> $list[str] {
+    $var: $list[str] out;
+    $var: uint64 i <- 0;
+    $while (i < st.mounts.len()) {
+        $if (st.mounts[i].entry.prefix.size() > full.size() && st.mounts[i].entry.prefix.starts_with(full)) {
+            $var: str next <- st.mounts[i].entry.prefix.parts[full.parts.len()];
+            $if (!vndi_strings_contain(&out, next)) { out.push(next); }
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$async $fn: vndi_list_bindings(&context c, &composite_name name, &page_request page, &operation_options opt) -> Result[binding_page, naming_fault] {
+    $var: call_budget budget <- vndi_budget(c, opt)?;
+    $var: &mut session_state st <- vndi_state(&c.session);
+    $var: composite_name full <- vndi_join_names(&c.base, name)?;
+    $var: resolved_name r <- vndi_resolve(st, &full)?;
+    $var: binding_page out;
+    $var: $list[str] points <- vndi_synthetic_children(st, &full);
+    $if (r.synthetic) {
+        $var: uint64 i <- 0;
+        $while (i < points.len()) {
+            $var: binding_row row;
+            $var: $list[str] one;
+            one.push(points[i]);
+            row.name <- vndi_name_of_parts_unchecked(&one);
+            row.binding.kind <- value_kind::context_kind;
+            out.rows.push(row);
+            i <- i + 1;
+        }
+        $ret Ok(out);
+    }
+    $var: composite_name target <- r.provider_name.copy();
+    $if (full.size() > st.mounts[r.mount].entry.prefix.size()) {
+        $var: located l <- $await vndi_locate(c, r.mount, &r.provider_name, true, naming_action::list_action, "list", &budget)?;
+        $if (l.entry.value.kind != value_kind::context_kind) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_NOT_CONTEXT)); }
+        target <- l.provider_name;
+    }
+    vndi_authorize(c, r.mount, &target, naming_action::list_action, "list")?;
+    $var: str request <- "list|" + full.to_text();
+    $var: $list[uint8] after <- vndi_cursor_open(st, request, page)?;
+    $var: uint32 size <- vndi_page_size(st, page.size)?;
+    $await vndi_enter(st, r.mount, &budget)?;
+    $var: Result[provider_page, naming_fault] got <- Err(vndi_fail(vndi_error::ERR_VNDI_COMMUNICATION_FAILED));
+    $match (vndi_mount_connection(st, r.mount)) {
+        Ok(connection) => { got <- $await vndi_provider_list(&connection, &target, size, &after, &budget); }
+        Err(f) => { got <- Err(f); }
+    }
+    vndi_leave(st, r.mount, 0);
+    $var: provider_page p <- got?;
+    $var: uint64 i <- 0;
+    $while (i < p.entries.len()) {
+        $var: str leaf <- p.entries[i].name.parts[0];
+        # a binding hidden by a deeper mount is not shown
+        $if (!vndi_strings_contain(&points, leaf)) {
+            $var: binding_row row;
+            row.name <- p.entries[i].name.copy();
+            row.binding.kind <- p.entries[i].value.kind;
+            row.binding.version <- p.entries[i].version;
+            row.binding.record <- vndi_record_copy(&p.entries[i].value.record);
+            row.binding.link <- p.entries[i].value.link.copy();
+            row.binding.origin <- vndi_provenance(vndi_origin_local, "", 0);
+            $var: bool shown <- true;
+            $if (p.entries[i].value.kind == value_kind::record_kind && vndi_needs_signature(st.mounts[r.mount].entry.url.kind)) {
+                $var: composite_name child <- target.copy();
+                child.parts.push(leaf);
+                # data that fails its checks is never returned; the page says that it is partial
+                $match (vndi_verify_record(st, &st.mounts[r.mount].entry, &child, &p.entries[i].value.record, &p.entries[i].envelope)) {
+                    Ok(origin) => { row.binding.origin <- origin; }
+                    Err(f) => { shown <- false; out.state <- completeness::partial; out.cause <- Some(f); }
+                }
+            }
+            $if (shown) { out.rows.push(row); }
+        }
+        i <- i + 1;
+    }
+    $if (after.len() == 0) {
+        i <- 0;
+        $while (i < points.len()) {
+            $var: binding_row row;
+            $var: $list[str] one;
+            one.push(points[i]);
+            row.name <- vndi_name_of_parts_unchecked(&one);
+            row.binding.kind <- value_kind::context_kind;
+            out.rows.push(row);
+            i <- i + 1;
+        }
+    }
+    $if (p.state == completeness::more) {
+        out.next <- Some(vndi_cursor_make(st, request, &p.next));
+        $if (out.state != completeness::partial) { out.state <- completeness::more; }
+    }
+    $ret Ok(out);
+}
+
+$async $fn: vndi_list(&context c, &composite_name name, &page_request page, &operation_options opt) -> Result[name_page, naming_fault] {
+    $var: binding_page b <- $await vndi_list_bindings(c, name, page, opt)?;
+    $var: name_page out;
+    $var: uint64 i <- 0;
+    $while (i < b.rows.len()) {
+        $var: name_entry e;
+        e.name <- b.rows[i].name.copy();
+        e.kind <- b.rows[i].binding.kind;
+        e.schema_number <- b.rows[i].binding.record.schema_number;
+        out.entries.push(e);
+        i <- i + 1;
+    }
+    out.next <- b.next;
+    out.state <- b.state;
+    out.cause <- b.cause;
+    $ret Ok(out);
+}
+
+# ----------------------------------------------------------------------------
+# directory operations (document five)
+# ----------------------------------------------------------------------------
+
+$fn: vndi_features(&context c) -> provider_features {
+    $var: &mut session_state st <- vndi_state(&c.session);
+    $match (vndi_mount_of(st, &c.base)) {
+        Some(i) => { $ret vndi_describe(vndi_provider_number(st.mounts[i].entry.url.kind)).features; }
+        None => { $var: provider_features none; $ret none; }
+    }
+}
+
+# the replacement of the downcast to a directory context
+$fn: vndi_as_directory(&context c) -> Result[context, naming_fault] {
+    $if (!vndi_features(c).attributes) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
+    $ret Ok(*c);
+}
+
+$async $fn: vndi_get_attributes(&context c, &composite_name name, &attribute_selection pick, &operation_options opt) -> Result[attribute_set, naming_fault] {
+    $var: call_budget budget <- vndi_budget(c, opt)?;
+    $var: &mut session_state st <- vndi_state(&c.session);
+    $var: composite_name full <- vndi_join_names(&c.base, name)?;
+    $var: resolved_name r <- vndi_resolve(st, &full)?;
+    $if (r.synthetic) { $var: attribute_set none; $ret Ok(none); }
+    $var: located l <- $await vndi_locate(c, r.mount, &r.provider_name, true, naming_action::lookup_action, "get_attributes", &budget)?;
+    $var: naming_target t <- vndi_target_of(st, r.mount, &l.provider_name);
+    $var: bool secret <- c.session.grant.permits(naming_action::read_secret_action, &t);
+    $var: directory_schema rules;
+    $match (st.mounts[r.mount].connection) { Some(x) => { $if (vndi_is_memory(x.number)) { rules <- vndi_store_of(&x).rules; } } None => { } }
+    $var: $list[str] operational <- rules.operational_names();
+    $ret Ok(vndi_select_attributes(&l.entry.attributes, pick, &operational, secret));
+}
+
+$async $fn: vndi_compare(&context c, &composite_name name, str attribute_id, &$list[uint8] value, &operation_options opt) -> Result[bool, naming_fault] {
+    $var: $list[str] one;
+    one.push(attribute_id);
+    $var: attribute_selection pick <- attribute_selection::named(&one);
+    $var: attribute_set found <- $await vndi_get_attributes(c, name, &pick, opt)?;
+    $match (found.get(attribute_id)) {
+        Some(a) => { $ret Ok(vndi_value_position(&a.values, value).is_some()); }
+        None => { $ret Err(vndi_fail(vndi_error::ERR_VNDI_ATTRIBUTE_NOT_FOUND)); }
+    }
+}
+
+$async $fn: vndi_modify_attributes(&context c, &composite_name name, &$list[attribute_change] changes, &expectation expect, &operation_options opt) -> Result[binding_version, naming_fault] {
+    $var: call_budget budget <- vndi_budget(c, opt)?;
+    $var: write_site w <- $await vndi_write_site(c, name, naming_action::modify_action, "modify_attributes", &budget)?;
+    $var: &mut session_state st <- vndi_state(&c.session);
+    $var: naming_target t <- vndi_target_of(st, w.mount, &w.provider_name);
+    $var: mutation m <- mutation::of(vndi_mutate_modify, &w.provider_name);
+    m.expect <- *expect;
+    $var: uint64 i <- 0;
+    $while (i < changes.len()) {
+        $if (vndi_secret_attribute_name(changes[i].value.id) && !c.session.grant.permits(naming_action::read_secret_action, &t)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_CAPABILITY_DENIED)); }
+        m.changes.push(changes[i]);
+        i <- i + 1;
+    }
+    $var: mutation_result r <- $await vndi_commit(c, &w, &m, "modify_attributes", &budget)?;
+    $ret Ok(r.version);
+}
+
+$async $fn: vndi_bind_entry(&context c, &composite_name name, Option[record_value] record, &attribute_set attributes, &operation_options opt) -> Result[binding_version, naming_fault] {
+    $var: call_budget budget <- vndi_budget(c, opt)?;
+    $var: write_site w <- $await vndi_write_site(c, name, naming_action::bind_action, "bind_entry", &budget)?;
+    $var: mutation m <- mutation::of(vndi_mutate_bind, &w.provider_name);
+    $match (record) { Some(v) => { vndi_prepare_record(c, &w, &v, &mut m)?; } None => { } }
+    m.attributes <- Some(attributes.copy());
+    $var: mutation_result r <- $await vndi_commit(c, &w, &m, "bind_entry", &budget)?;
+    $ret Ok(r.version);
+}
+
+$async $fn: vndi_rebind_entry(&context c, &composite_name name, Option[record_value] record, &attribute_update attributes, &expectation expect, &operation_options opt) -> Result[binding_version, naming_fault] {
+    $var: call_budget budget <- vndi_budget(c, opt)?;
+    $var: write_site w <- $await vndi_write_site(c, name, naming_action::bind_action, "rebind_entry", &budget)?;
+    $var: mutation m <- mutation::of(vndi_mutate_rebind, &w.provider_name);
+    m.expect <- *expect;
+    $match (record) { Some(v) => { vndi_prepare_record(c, &w, &v, &mut m)?; } None => { } }
+    m.update <- *attributes;
+    $var: mutation_result r <- $await vndi_commit(c, &w, &m, "rebind_entry", &budget)?;
+    $ret Ok(r.version);
+}
+
+# one provider search of one mount; secrets are removed and records verified before anything leaves
+$async $fn: vndi_run_search(&context c, &composite_name base, &search_request request, &operation_options opt) -> Result[search_page, naming_fault] {
+    $var: call_budget budget <- vndi_budget(c, opt)?;
+    $var: &mut session_state st <- vndi_state(&c.session);
+    $var: composite_name full <- vndi_join_names(&c.base, base)?;
+    $var: resolved_name r <- vndi_resolve(st, &full)?;
+    $if (r.synthetic) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
+    $if (request.controls.count_limit > 0 && request.controls.count_limit < budget.count_limit) { budget.count_limit <- request.controls.count_limit; }
+    $var: composite_name target <- r.provider_name.copy();
+    $if (full.size() > st.mounts[r.mount].entry.prefix.size()) {
+        $var: located l <- $await vndi_locate(c, r.mount, &r.provider_name, true, naming_action::search_action, "search", &budget)?;
+        target <- l.provider_name;
+    }
+    vndi_authorize(c, r.mount, &target, naming_action::search_action, "search")?;
+    $var: str mark <- "search|" + full.to_text() + "|" + request.query.shape() + "|" + (request.controls.scope as uint64 as str);
+    $var: uint64 n <- 0;
+    $while (n < request.query.nodes.len()) { mark <- mark + "|" + vndi_hex(&request.query.nodes[n].content); n <- n + 1; }
+    $var: $list[uint8] after <- vndi_cursor_open(st, mark, &request.controls.page)?;
+    $await vndi_enter(st, r.mount, &budget)?;
+    $var: Result[provider_page, naming_fault] got <- Err(vndi_fail(vndi_error::ERR_VNDI_COMMUNICATION_FAILED));
+    $match (vndi_mount_connection(st, r.mount)) {
+        Ok(connection) => { got <- $await vndi_provider_search(&connection, &target, request, &after, &budget); }
+        Err(f) => { got <- Err(f); }
+    }
+    vndi_leave(st, r.mount, 0);
+    $var: provider_page p <- got?;
+    $var: search_page out;
+    out.state <- p.state;
+    out.cause <- p.cause;
+    $var: uint64 i <- 0;
+    $while (i < p.entries.len()) {
+        $var: composite_name entry_name <- vndi_join_names(&target, &p.entries[i].name)?;
+        $var: naming_target t <- vndi_target_of(st, r.mount, &entry_name);
+        # the grant applies to every entry, and a deeper mount hides what lies below it
+        $var: bool visible <- c.session.grant.permits(naming_action::search_action, &t);
+        $match (vndi_visible_name(st, r.mount, &entry_name)) {
+            Some(v) => { $match (vndi_mount_of(st, &v)) { Some(owner) => { $if (owner != r.mount) { visible <- false; } } None => { visible <- false; } } }
+            None => { visible <- false; }
+        }
+        $if (visible) {
+            $var: search_entry e;
+            e.name <- p.entries[i].name.copy();
+            e.version <- p.entries[i].version;
+            e.origin <- vndi_provenance(vndi_origin_local, "", 0);
+            $if (vndi_needs_signature(st.mounts[r.mount].entry.url.kind)) { e.origin <- vndi_provenance(vndi_origin_transport, st.mounts[r.mount].entry.identity, 0); }
+            $var: $list[str] operational;
+            $var: bool secret <- c.session.grant.permits(naming_action::read_secret_action, &t);
+            e.attributes <- vndi_select_attributes(&p.entries[i].attributes, &request.controls.pick, &operational, secret);
+            $var: bool keep <- true;
+            $if (request.controls.with_value && p.entries[i].value.kind == value_kind::record_kind) {
+                $if (vndi_needs_signature(st.mounts[r.mount].entry.url.kind)) {
+                    $match (vndi_verify_record(st, &st.mounts[r.mount].entry, &entry_name, &p.entries[i].value.record, &p.entries[i].envelope)) {
+                        Ok(origin) => { e.origin <- origin; e.record <- Some(vndi_record_copy(&p.entries[i].value.record)); }
+                        Err(f) => { keep <- false; out.state <- completeness::partial; out.cause <- Some(f); }
+                    }
+                } $else { e.record <- Some(vndi_record_copy(&p.entries[i].value.record)); }
+            }
+            $if (keep) { out.entries.push(e); }
+        }
+        i <- i + 1;
+    }
+    $if (p.state == completeness::more) { out.next <- Some(vndi_cursor_make(st, mark, &p.next)); }
+    i <- 0;
+    $while (i < p.dropped_controls.len()) { out.dropped_controls.push(p.dropped_controls[i]); i <- i + 1; }
+    $ret Ok(out);
+}
+
+# crossing into deeper mounts and following links inside a search are not offered; asking for them is refused
+$fn: vndi_search_controls_supported(&search_controls controls) -> Result[bool, naming_fault] {
+    $if (controls.cross_mounts || controls.follow_links || controls.aliases != alias_mode::never) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
+    $ret Ok(true);
+}
+
+$async $fn: vndi_search(&context c, &composite_name base, &filter query, &search_controls controls, &operation_options opt) -> Result[search_page, naming_fault] {
+    query.check()?;
+    vndi_search_controls_supported(controls)?;
+    $var: search_request q;
+    q.query <- vndi_filter_copy(query);
+    q.controls <- *controls;
+    $ret $await vndi_run_search(c, base, &q, opt);
+}
+
+$async $fn: vndi_search_matching(&context c, &composite_name base, &attribute_set wanted, &attribute_selection pick, &page_request page, &operation_options opt) -> Result[search_page, naming_fault] {
+    $var: search_request q;
+    q.query <- filter::present("objectClass");
+    q.matching <- true;
+    q.wanted <- wanted.copy();
+    q.controls <- search_controls::default();
+    q.controls.pick <- *pick;
+    q.controls.page <- *page;
+    $ret $await vndi_run_search(c, base, &q, opt);
+}
+
+# installs a frozen directory schema on a memory or local mount (rule K2); needs the administer action
+$fn: vndi_enforce_schema(&context c, &directory_schema rules) -> Result[bool, naming_fault] {
+    vndi_session_alive(&c.session)?;
+    $var: &mut session_state st <- vndi_state(&c.session);
+    $var: resolved_name r <- vndi_resolve(st, &c.base)?;
+    $if (r.synthetic) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
+    vndi_authorize(c, r.mount, &r.provider_name, naming_action::administer_action, "enforce_schema")?;
+    $var: provider_connection x <- vndi_mount_connection(st, r.mount)?;
+    $if (!vndi_is_memory(x.number)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
+    $var: &mut memory_store s <- vndi_store_of(&x);
+    s.rules <- *rules;
+    s.enforce_schema <- true;
+    $ret Ok(true);
+}
+
+$async $fn: vndi_schema_of(&context c, &composite_name name, &operation_options opt) -> Result[directory_schema, naming_fault] {
+    $var: call_budget budget <- vndi_budget(c, opt)?;
+    $var: &mut session_state st <- vndi_state(&c.session);
+    $var: composite_name full <- vndi_join_names(&c.base, name)?;
+    $var: resolved_name r <- vndi_resolve(st, &full)?;
+    $if (r.synthetic) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
+    vndi_authorize(c, r.mount, &r.provider_name, naming_action::lookup_action, "schema_of")?;
+    $var: provider_connection x <- vndi_mount_connection(st, r.mount)?;
+    $if (!vndi_is_memory(x.number) || !vndi_store_of(&x).enforce_schema) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
+    budget.check()?;
+    $ret Ok(vndi_store_of(&x).rules);
+}
+
+# ----------------------------------------------------------------------------
+# watches (document eight) for memory and local. Delivery is pulled: the consumer awaits the next event, so no
+# provider ever waits for a slow watcher and nothing grows without bound. Other providers refuse.
+# ----------------------------------------------------------------------------
+
+$struct: watch {
+    context origin;
+    uint64 mount;
+    composite_name target;
+    watch_request request;
+    uint64 next_change;
+    uint64 delivered;
+    $list[naming_event] pending;
+    uint64 pending_at;
+    bool finished;
+    cancel_token stop;
+}
+
+$fn: vndi_watch_relative(&watch w, &composite_name provider_name) -> Option[composite_name] {
+    $var: &mut session_state st <- vndi_state(&w.origin.session);
+    $var: naming_target t <- vndi_target_of(st, w.mount, provider_name);
+    $if (!w.origin.session.grant.permits(naming_action::watch_action, &t)) { $ret None; }
+    $if (!provider_name.starts_with(&w.target)) { $ret None; }
+    $var: uint64 below <- provider_name.parts.len() - w.target.parts.len();
+    $if (w.request.scope == watch_scope::object && below != 0) { $ret None; }
+    $if (w.request.scope == watch_scope::one_level && below != 1) { $ret None; }
+    $match (vndi_visible_name(st, w.mount, provider_name)) {
+        Some(v) => {
+            $if (!v.starts_with(&w.origin.base)) { $ret None; }
+            $ret v.suffix(w.origin.base.size());
+        }
+        None => { $ret None; }
+    }
+}
+
+$fn: vndi_snapshot(&watch w, &composite_name relative, &provider_entry e) -> binding_snapshot {
+    $var: binding_snapshot s;
+    s.name <- relative.copy();
+    s.kind <- e.value.kind;
+    $if (w.request.with_values && e.value.kind == value_kind::record_kind) { s.record <- Some(vndi_record_copy(&e.value.record)); }
+    $if (w.request.with_values) { s.attributes <- Some(e.attributes.without_secrets()); }
+    s.version <- e.version;
+    s.origin <- vndi_provenance(vndi_origin_local, "", 0);
+    $ret s;
+}
+
+$async $fn: vndi_watch(&context c, &composite_name name, &watch_request request, &operation_options opt) -> Result[watch, naming_fault] {
+    $var: call_budget budget <- vndi_budget(c, opt)?;
+    $var: &mut session_state st <- vndi_state(&c.session);
+    $var: composite_name full <- vndi_join_names(&c.base, name)?;
+    $var: resolved_name r <- vndi_resolve(st, &full)?;
+    $if (r.synthetic) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
+    vndi_authorize(c, r.mount, &r.provider_name, naming_action::watch_action, "watch")?;
+    $if (request.resume.is_some() || request.queue > 65536) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
+    $if (st.watches >= st.config.watch_max as uint64) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_RESOURCE_EXHAUSTED)); }
+    $var: provider_connection x <- vndi_mount_connection(st, r.mount)?;
+    $if (!vndi_is_memory(x.number)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
+    budget.check()?;
+    $var: watch w;
+    w.origin <- *c;
+    w.mount <- r.mount;
+    w.target <- r.provider_name.copy();
+    w.request <- *request;
+    w.stop <- cancel_token::new();
+    $var: &mut memory_store s <- vndi_store_of(&x);
+    w.next_change <- s.next_sequence;
+    # the snapshot is taken without yielding, so no change falls between it and the stream
+    $if (request.start == watch_start::snapshot_then_changes) {
+        $var: uint32 limit <- request.queue;
+        $if (limit == 0) { limit <- st.config.watch_queue; }
+        $var: $list[uint64] stack;
+        $var: memory_walk at <- vndi_memory_walk(s, &w.target, false);
+        $if (at.status == vndi_walk_found) { stack.push(at.node); }
+        $while (stack.len() > 0) {
+            $var: uint64 node <- stack.pop().unwrap();
+            $var: composite_name path <- vndi_memory_path(s, node);
+            $var: bool deeper <- request.scope == watch_scope::subtree || (request.scope == watch_scope::one_level && path.parts.len() == w.target.parts.len());
+            $if (deeper) {
+                $var: uint64 i <- s.nodes[node].children.len();
+                $while (i > 0) { i <- i - 1; stack.push(s.nodes[node].children[i]); }
+            }
+            $match (vndi_watch_relative(&w, &path)) {
+                Some(relative) => {
+                    $if (w.pending.len() >= limit as uint64) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_RESOURCE_EXHAUSTED)); }
+                    $var: naming_event e;
+                    e.kind <- event_kind::added;
+                    e.after <- Some(vndi_snapshot(&w, &relative, &s.nodes[node].entry));
+                    w.pending.push(e);
+                }
+                None => { }
+            }
+        }
+    } $else $if (vndi_memory_walk(s, &w.target, false).status != vndi_walk_found && !vndi_features(c).watch_absent) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_NAME_NOT_FOUND)); }
+    st.watches <- st.watches + 1;
+    $ret Ok(w);
+}
+
+$fn: vndi_watch_close(&mut watch w) -> void {
+    $if (w.finished) { $ret; }
+    w.finished <- true;
+    $var: &mut session_state st <- vndi_state(&w.origin.session);
+    $if (st.watches > 0) { st.watches <- st.watches - 1; }
+}
+
+$fn: vndi_closed_event(&mut watch w, vndi_error cause) -> naming_event {
+    vndi_watch_close(w);
+    $var: naming_event e;
+    e.kind <- event_kind::closed;
+    w.delivered <- w.delivered + 1;
+    e.sequence <- w.delivered;
+    e.cause <- Some(vndi_fail(cause));
+    $ret e;
+}
+
+# the next event; closed is always the last one, and asking again afterwards is a fault
+$async $fn: vndi_watch_next(&mut watch w, &operation_options opt) -> Result[naming_event, naming_fault] {
+    $if (w.finished) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_WATCH_LOST)); }
+    $var: &mut session_state st <- vndi_state(&w.origin.session);
+    $var: uint64 until <- 0;
+    $match (opt.deadline_ns) { Some(d) => { until <- st.environment.clock.monotonic_ns() + d; } None => { } }
+    $while (true) {
+        $match (vndi_session_alive(&w.origin.session)) { Ok(_) => { } Err(_) => { $ret Ok(vndi_closed_event(w, vndi_error::ERR_VNDI_SESSION_CLOSED)); } }
+        $if (w.stop.is_cancelled()) { $ret Ok(vndi_closed_event(w, vndi_error::ERR_VNDI_CANCELLED)); }
+        $match (opt.cancel) { Some(t) => { $if (t.is_cancelled()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_CANCELLED)); } } None => { } }
+        $if (w.pending_at < w.pending.len()) {
+            $var: naming_event e <- w.pending[w.pending_at];
+            w.pending_at <- w.pending_at + 1;
+            w.delivered <- w.delivered + 1;
+            e.sequence <- w.delivered;
+            $ret Ok(e);
+        }
+        $var: provider_connection x <- vndi_mount_connection(st, w.mount)?;
+        $var: &mut memory_store s <- vndi_store_of(&x);
+        $if (w.next_change < s.first_logged) {
+            w.next_change <- s.next_sequence;
+            $var: naming_event e;
+            e.kind <- event_kind::lost;
+            w.delivered <- w.delivered + 1;
+            e.sequence <- w.delivered;
+            e.cause <- Some(vndi_fail(vndi_error::ERR_VNDI_WATCH_LOST));
+            vndi_count(st, "vndi_watch_lost_total");
+            $ret Ok(e);
+        }
+        $while (w.next_change < s.next_sequence) {
+            $var: uint64 index <- w.next_change - s.first_logged;
+            w.next_change <- w.next_change + 1;
+            $if (index >= s.log.len()) { $continue; }
+            $var: memory_change change <- s.log[index];
+            $var: Option[composite_name] now <- vndi_watch_relative(w, &change.name);
+            $var: Option[composite_name] then <- None;
+            $if (change.kind == event_kind::renamed) { then <- vndi_watch_relative(w, &change.old_name); }
+            $if (now.is_none() && then.is_none()) { $continue; }
+            $if (!w.request.wants(change.kind)) { $continue; }
+            $var: naming_event e;
+            e.kind <- change.kind;
+            $match (now) {
+                Some(n) => {
+                    $match (change.after) { Some(a) => { e.after <- Some(vndi_snapshot(w, &n, &a)); } None => { } }
+                    $if (change.kind != event_kind::renamed) { $match (change.before) { Some(b) => { e.before <- Some(vndi_snapshot(w, &n, &b)); } None => { } } }
+                }
+                None => { }
+            }
+            $match (then) { Some(o) => { $match (change.before) { Some(b) => { e.before <- Some(vndi_snapshot(w, &o, &b)); } None => { } } } None => { } }
+            w.delivered <- w.delivered + 1;
+            e.sequence <- w.delivered;
+            vndi_count(st, "vndi_watch_events_total");
+            $ret Ok(e);
+        }
+        $if (until != 0 && st.environment.clock.monotonic_ns() >= until) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_TIME_LIMIT)); }
+        sleep_ns(vndi_poll_pause_ns);
+    }
+    $ret Err(vndi_fail(vndi_error::ERR_VNDI_WATCH_LOST));
+}
+
+# ----------------------------------------------------------------------------
+# urls, names and health
+# ----------------------------------------------------------------------------
+
+# a url opens nothing by itself: it must fall inside a configured mount of the same authority (document nine)
+$fn: vndi_resolve_url(&naming_session s, &naming_url url) -> Result[context, naming_fault] {
+    vndi_session_alive(s)?;
+    $var: &mut session_state st <- vndi_state(s);
+    $var: uint64 i <- 0;
+    $while (i < st.mounts.len()) {
+        $if (st.mounts[i].entry.url.same_authority(url) && url.path_name.starts_with(&st.mounts[i].entry.url.path_name)) {
+            $var: composite_name rest <- url.path_name.suffix(st.mounts[i].entry.url.path_name.size()).unwrap();
+            $var: context c;
+            c.session <- *s;
+            c.base <- vndi_join_names(&st.mounts[i].entry.prefix, &rest)?;
+            $ret Ok(c);
+        }
+        i <- i + 1;
+    }
+    $ret Err(vndi_fail(vndi_error::ERR_VNDI_MOUNT_INVALID));
+}
+
+$fn: vndi_name_parser(&context c, &composite_name name) -> Result[name_parser, naming_fault] {
+    $var: &mut session_state st <- vndi_state(&c.session);
+    $var: composite_name full <- vndi_join_names(&c.base, name)?;
+    $var: name_parser p;
+    p.syntax <- composite_syntax();
+    $match (vndi_mount_of(st, &full)) {
+        Some(i) => {
+            p.provider_number <- vndi_provider_number(st.mounts[i].entry.url.kind);
+            p.syntax <- vndi_describe(p.provider_number).syntax;
+        }
+        None => { }
+    }
+    $ret Ok(p);
+}
+
+$fn: vndi_compose(&composite_name name, &composite_name prefix) -> Result[composite_name, naming_fault] { $ret vndi_join_names(prefix, name); }
+
+$fn: vndi_name_in_namespace(&context c) -> Result[compound_name, naming_fault] {
+    $var: name_syntax syntax <- composite_syntax();
+    $ret compound_name::parse(c.base.to_text(), &syntax);
+}
+
+$struct: mount_health { composite_name prefix; bool connected; uint64 last_success_ns; uint64 last_fault; provider_features features; }
+
+# reports state without any network traffic
+$fn: vndi_health(&naming_session s) -> Result[$list[mount_health], naming_fault] {
+    vndi_session_alive(s)?;
+    $var: &mut session_state st <- vndi_state(s);
+    $var: $list[mount_health] out;
+    $var: uint64 i <- 0;
+    $while (i < st.mounts.len()) {
+        $var: mount_health h;
+        h.prefix <- st.mounts[i].entry.prefix.copy();
+        h.connected <- st.mounts[i].connection.is_some();
+        h.last_success_ns <- st.mounts[i].last_success_ns;
+        h.last_fault <- st.mounts[i].last_fault;
+        h.features <- vndi_describe(vndi_provider_number(st.mounts[i].entry.url.kind)).features;
+        out.push(h);
+        i <- i + 1;
+    }
+    $ret Ok(out);
+}
