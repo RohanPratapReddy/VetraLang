@@ -1,0 +1,17 @@
+$lang: 6;
+# mvc core library: memory mapped registers. Every access is volatile and of the width of the register.
+$fn: register_read(*uint32 r) -> uint32 { $ret read_volatile(r); }
+$fn: register_write(*uint32 r, uint32 value) -> void { write_volatile(r, value); }
+$fn: register_set(*uint32 r, uint32 bits) -> void { write_volatile(r, read_volatile(r) | bits); }
+$fn: register_clear(*uint32 r, uint32 bits) -> void { write_volatile(r, read_volatile(r) & ~bits); }
+# replaces the bits named by mask with those of value
+$fn: register_field(*uint32 r, uint32 mask, uint32 value) -> void { write_volatile(r, (read_volatile(r) & ~mask) | (value & mask)); }
+# reads until the masked bits equal wanted; false when attempts run out
+$fn: register_wait(*uint32 r, uint32 mask, uint32 wanted, uint64 attempts) -> bool {
+    $var: uint64 n <- 0;
+    $while (n < attempts) {
+        $if ((read_volatile(r) & mask) == wanted) { $ret true; }
+        n += 1;
+    }
+    $ret false;
+}

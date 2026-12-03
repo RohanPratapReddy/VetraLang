@@ -1,0 +1,76 @@
+$lang: 6;
+# mvc kernel library: four level page tables of x86_64 for 4 KiB pages. Tables are frames taken from a frame allocator and reached at
+# physical address plus window, so the same code runs where physical memory is mapped at an offset. Activating a root needs privilege.
+$import: core;
+$import: frames;
+$const: uint64 PAGE_PRESENT <- 1;
+$const: uint64 PAGE_WRITE <- 2;
+$const: uint64 PAGE_USER <- 4;
+$const: uint64 PAGE_NO_EXECUTE <- 0x8000000000000000;
+$const: uint64 PAGE_ADDRESS <- 0x000FFFFFFFFFF000;
+$struct: Space { uint64 root; uint64 window; *Frames frames; }
+$fn: space_table(*Space s, uint64 physical) -> *uint64 { $ret (physical + s.window) as *uint64; }
+$fn: space_new_table(*Space s) -> uint64 {
+    $var: uint64 f <- frames_allocate(s.frames, 1);
+    $if (f != NO_FRAME) { bytes_fill(space_table(s, f) as ptr, 0, 4096); }
+    $ret f;
+}
+$fn: space_init(*Space s, *Frames frames, uint64 window) -> bool {
+    s.frames <- frames;
+    s.window <- window;
+    s.root <- space_new_table(s);
+    $ret s.root != NO_FRAME;
+}
+# an address is canonical when bits 63 to 47 are equal
+$fn: canonical(uint64 virtual) -> bool {
+    $var: uint64 top <- virtual >&s 47;
+    $ret top == 0 || top == 0x1FFFF;
+}
+$fn: table_index(uint64 virtual, int64 level) -> int64 { $ret ((virtual >&s (12 + 9 * level) as uint64) & 511) as int64; }
+# the entry of the last table for virtual; with create the missing tables are made. Null when there is none.
+$fn: space_entry(*Space s, uint64 virtual, bool create, uint64 flags) -> *uint64 {
+    $if (!canonical(virtual)) { $ret 0 as *uint64; }
+    $var: uint64 table <- s.root;
+    $var: int64 level <- 3;
+    $while (level > 0) {
+        $var: *uint64 e <- space_table(s, table) + table_index(virtual, level);
+        $if ((*e & PAGE_PRESENT) == 0) {
+            $if (!create) { $ret 0 as *uint64; }
+            $var: uint64 fresh <- space_new_table(s);
+            $if (fresh == NO_FRAME) { $ret 0 as *uint64; }
+            *e <- fresh | PAGE_PRESENT | PAGE_WRITE;
+        }
+        $if (create) { *e <- *e | (flags & PAGE_USER); }
+        table <- *e & PAGE_ADDRESS;
+        level -= 1;
+    }
+    $ret space_table(s, table) + table_index(virtual, 0);
+}
+# maps one page; refuses unaligned addresses and a page that is already mapped
+$fn: space_map(*Space s, uint64 virtual, uint64 physical, uint64 flags) -> bool {
+    $if ((virtual & 4095) != 0 || (physical & ~PAGE_ADDRESS) != 0) { $ret false; }
+    $var: *uint64 e <- space_entry(s, virtual, true, flags);
+    $if (e == 0 as *uint64 || (*e & PAGE_PRESENT) != 0) { $ret false; }
+    *e <- physical | (flags & (PAGE_WRITE | PAGE_USER | PAGE_NO_EXECUTE)) | PAGE_PRESENT;
+    $ret true;
+}
+# the physical address behind virtual, or NO_FRAME
+$fn: space_translate(*Space s, uint64 virtual) -> uint64 {
+    $var: *uint64 e <- space_entry(s, virtual, false, 0);
+    $if (e == 0 as *uint64 || (*e & PAGE_PRESENT) == 0) { $ret NO_FRAME; }
+    $ret (*e & PAGE_ADDRESS) | (virtual & 4095);
+}
+$fn: space_unmap(*Space s, uint64 virtual) -> bool {
+    $var: *uint64 e <- space_entry(s, virtual, false, 0);
+    $if (e == 0 as *uint64 || (*e & PAGE_PRESENT) == 0) { $ret false; }
+    *e <- 0;
+    $ret true;
+}
+# loads the root and drops stale translations; needs privilege, not run on the build host
+$fn: space_activate(*Space s) -> void {
+    $var: uint64 root <- s.root;
+    $unsafe { $asm: ($target <- "x86_64", $in <- (root)) { mov cr3, rdi } }
+}
+$fn: page_forget(uint64 virtual) -> void {
+    $unsafe { $asm: ($target <- "x86_64", $in <- (virtual)) { invlpg [rdi] } }
+}

@@ -1,0 +1,49 @@
+$lang: 6;
+# mvc kernel library: switching between stacks of x86_64. A context is the stack pointer of a stopped task; the preserved registers lie on
+# its stack. Vector and floating registers are not saved.
+$struct: Context { uint64 stack; }
+@naked
+$fn: context_switch(*Context save, *Context load) -> void {
+    $asm: ($target <- "x86_64") {
+        push rbp
+        push rbx
+        push r12
+        push r13
+        push r14
+        push r15
+        mov [rdi], rsp
+        mov rsp, [rsi]
+        pop r15
+        pop r14
+        pop r13
+        pop r12
+        pop rbx
+        pop rbp
+        ret
+    }
+}
+# the first switch to a new context lands here with the entry in r12 and its argument in r13; an entry must not return
+@naked
+$fn: context_begin() -> void {
+    $asm: ($target <- "x86_64") {
+        mov rdi, r13
+        call r12
+        ud2
+    }
+}
+# prepares a context that runs entry(argument) on the stack of bytes length at base
+$fn: context_make(*Context c, ptr base, int64 bytes, $fn(ptr) entry, ptr argument) -> bool {
+    $if (bytes < 256) { $ret false; }
+    $var: int64 top <- ((base as int64) + bytes) & -16;
+    $var: *uint64 s <- (top - 64) as *uint64;
+    s[0] <- 0;
+    s[1] <- 0;
+    s[2] <- argument as uint64;
+    s[3] <- entry as uint64;
+    s[4] <- 0;
+    s[5] <- 0;
+    s[6] <- context_begin as uint64;
+    s[7] <- 0;
+    c.stack <- s as uint64;
+    $ret true;
+}

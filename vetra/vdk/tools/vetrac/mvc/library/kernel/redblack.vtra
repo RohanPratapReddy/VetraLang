@@ -1,0 +1,160 @@
+$lang: 6;
+# mvc kernel library: an intrusive red-black tree ordered by a uint64 key. The Node lives inside the structure that is indexed.
+$struct: Node { *Node parent; *Node left; *Node right; uint64 key; bool red; }
+$struct: RedBlack { *Node root; int64 length; }
+$fn: no_node() -> *Node { $ret 0 as *Node; }
+$fn: redblack_init(*RedBlack t) -> void { t.root <- no_node(); t.length <- 0; }
+$fn: is_red(*Node n) -> bool { $if (n == no_node()) { $ret false; } $ret n.red; }
+# puts child where old hangs under its parent
+$fn: replace_child(*RedBlack t, *Node old, *Node child) -> void {
+    $var: *Node p <- old.parent;
+    $if (p == no_node()) { t.root <- child; }
+    $else $if (p.left == old) { p.left <- child; }
+    $else { p.right <- child; }
+    $if (child != no_node()) { child.parent <- p; }
+}
+$fn: turn_left(*RedBlack t, *Node n) -> void {
+    $var: *Node r <- n.right;
+    n.right <- r.left;
+    $if (r.left != no_node()) { r.left.parent <- n; }
+    replace_child(t, n, r);
+    r.left <- n;
+    n.parent <- r;
+}
+$fn: turn_right(*RedBlack t, *Node n) -> void {
+    $var: *Node l <- n.left;
+    n.left <- l.right;
+    $if (l.right != no_node()) { l.right.parent <- n; }
+    replace_child(t, n, l);
+    l.right <- n;
+    n.parent <- l;
+}
+$fn: redblack_find(*RedBlack t, uint64 key) -> *Node {
+    $var: *Node n <- t.root;
+    $while (n != no_node() && n.key != key) {
+        $if (key < n.key) { n <- n.left; } $else { n <- n.right; }
+    }
+    $ret n;
+}
+# the node with the least key that is not below key, or null
+$fn: redblack_at_least(*RedBlack t, uint64 key) -> *Node {
+    $var: *Node n <- t.root;
+    $var: *Node best <- no_node();
+    $while (n != no_node()) {
+        $if (n.key >= key) { best <- n; n <- n.left; } $else { n <- n.right; }
+    }
+    $ret best;
+}
+# false when the key is already present
+$fn: redblack_insert(*RedBlack t, *Node n, uint64 key) -> bool {
+    $var: *Node p <- no_node();
+    $var: *Node w <- t.root;
+    $while (w != no_node()) {
+        p <- w;
+        $if (key == w.key) { $ret false; }
+        $if (key < w.key) { w <- w.left; } $else { w <- w.right; }
+    }
+    n.key <- key;
+    n.parent <- p;
+    n.left <- no_node();
+    n.right <- no_node();
+    n.red <- true;
+    $if (p == no_node()) { t.root <- n; }
+    $else $if (key < p.key) { p.left <- n; }
+    $else { p.right <- n; }
+    t.length += 1;
+    $var: *Node x <- n;
+    $while (is_red(x.parent)) {
+        $var: *Node up <- x.parent;
+        $var: *Node top <- up.parent;
+        $var: bool on_left <- top.left == up;
+        $var: *Node other <- top.left;
+        $if (on_left) { other <- top.right; }
+        $if (is_red(other)) {
+            up.red <- false;
+            other.red <- false;
+            top.red <- true;
+            x <- top;
+            $continue;
+        }
+        $if (on_left) {
+            $if (x == up.right) { turn_left(t, up); x <- up; up <- x.parent; }
+            turn_right(t, top);
+        } $else {
+            $if (x == up.left) { turn_right(t, up); x <- up; up <- x.parent; }
+            turn_left(t, top);
+        }
+        up.red <- false;
+        top.red <- true;
+    }
+    t.root.red <- false;
+    $ret true;
+}
+# restores the black height after a black node was taken from below parent, where x (possibly null) now hangs
+$fn: redblack_repair(*RedBlack t, *Node x, *Node parent) -> void {
+    $while (x != t.root && !is_red(x)) {
+        $var: bool on_left <- parent.left == x;
+        $var: *Node s <- parent.left;
+        $if (on_left) { s <- parent.right; }
+        $if (is_red(s)) {
+            s.red <- false;
+            parent.red <- true;
+            $if (on_left) { turn_left(t, parent); s <- parent.right; } $else { turn_right(t, parent); s <- parent.left; }
+        }
+        $if (!is_red(s.left) && !is_red(s.right)) {
+            s.red <- true;
+            x <- parent;
+            parent <- x.parent;
+            $continue;
+        }
+        $if (on_left) {
+            $if (!is_red(s.right)) { s.left.red <- false; s.red <- true; turn_right(t, s); s <- parent.right; }
+            s.red <- parent.red;
+            parent.red <- false;
+            s.right.red <- false;
+            turn_left(t, parent);
+        } $else {
+            $if (!is_red(s.left)) { s.right.red <- false; s.red <- true; turn_left(t, s); s <- parent.left; }
+            s.red <- parent.red;
+            parent.red <- false;
+            s.left.red <- false;
+            turn_right(t, parent);
+        }
+        x <- t.root;
+        $break;
+    }
+    $if (x != no_node()) { x.red <- false; }
+}
+# n must be in the tree
+$fn: redblack_remove(*RedBlack t, *Node n) -> void {
+    $var: bool lost_red <- n.red;
+    $var: *Node x <- no_node();
+    $var: *Node parent <- no_node();
+    $if (n.left == no_node()) {
+        x <- n.right;
+        parent <- n.parent;
+        replace_child(t, n, n.right);
+    } $else $if (n.right == no_node()) {
+        x <- n.left;
+        parent <- n.parent;
+        replace_child(t, n, n.left);
+    } $else {
+        $var: *Node y <- n.right;
+        $while (y.left != no_node()) { y <- y.left; }
+        lost_red <- y.red;
+        x <- y.right;
+        $if (y.parent == n) { parent <- y; }
+        $else {
+            parent <- y.parent;
+            replace_child(t, y, y.right);
+            y.right <- n.right;
+            y.right.parent <- y;
+        }
+        replace_child(t, n, y);
+        y.left <- n.left;
+        y.left.parent <- y;
+        y.red <- n.red;
+    }
+    t.length -= 1;
+    $if (!lost_red) { redblack_repair(t, x, parent); }
+}

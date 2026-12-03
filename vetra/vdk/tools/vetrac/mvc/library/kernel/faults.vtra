@@ -1,0 +1,32 @@
+$lang: 6;
+# mvc kernel library: a table of handlers for processor faults of x86_64 and the meaning of a page fault error code. Interrupt entries
+# call fault_dispatch; reading the fault address needs privilege (not run on the build host).
+$const: int64 FAULTS <- 32;
+$const: int64 FAULT_DIVIDE <- 0;
+$const: int64 FAULT_BREAKPOINT <- 3;
+$const: int64 FAULT_OPCODE <- 6;
+$const: int64 FAULT_DOUBLE <- 8;
+$const: int64 FAULT_PROTECTION <- 13;
+$const: int64 FAULT_PAGE <- 14;
+$var: Arr[uint64:FAULTS] fault_handlers;
+$fn: fault_register(int64 vector, $fn(int64, uint64, ptr) -> bool handler) -> bool {
+    $if (vector < 0 || vector >= FAULTS) { $ret false; }
+    fault_handlers[vector] <- handler as uint64;
+    $ret true;
+}
+# true when a handler took the fault; false means the caller must stop the task or the machine
+$fn: fault_dispatch(int64 vector, uint64 code, ptr frame) -> bool {
+    $if (vector < 0 || vector >= FAULTS || fault_handlers[vector] == 0) { $ret false; }
+    $var: $fn(int64, uint64, ptr) -> bool h <- fault_handlers[vector] as $fn(int64, uint64, ptr) -> bool;
+    $ret h(vector, code, frame);
+}
+$fn: fault_has_code(int64 vector) -> bool { $ret vector == 8 || (vector >= 10 && vector <= 14) || vector == 17 || vector == 21 || vector == 29 || vector == 30; }
+$fn: page_fault_was_present(uint64 code) -> bool { $ret (code & 1) != 0; }
+$fn: page_fault_was_write(uint64 code) -> bool { $ret (code & 2) != 0; }
+$fn: page_fault_was_user(uint64 code) -> bool { $ret (code & 4) != 0; }
+$fn: page_fault_was_fetch(uint64 code) -> bool { $ret (code & 16) != 0; }
+$fn: page_fault_address() -> uint64 {
+    $var: uint64 a <- 0;
+    $unsafe { $asm: ($target <- "x86_64", $out <- a) { mov rax, cr2 } }
+    $ret a;
+}

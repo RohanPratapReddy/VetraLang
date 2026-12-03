@@ -1,0 +1,36 @@
+$lang: 6;
+# mvc core library: the interrupt table of x86_64. Building entries is plain memory work; loading the table needs privilege (not run on
+# the build host).
+$const: int64 VECTORS <- 256;
+$const: uint8 GATE_INTERRUPT <- 0x8E;
+$const: uint8 GATE_TRAP <- 0x8F;
+@repr(packed)
+$struct: Gate { uint16 offset_low; uint16 selector; uint8 stack; uint8 kind; uint16 offset_middle; uint32 offset_high; uint32 zero; }
+@repr(packed)
+$struct: TablePointer { uint16 limit; uint64 base; }
+@align(16)
+$var: Arr[Gate:VECTORS] gate_table;
+$fn: gate_set(*Gate g, uint64 handler, uint16 selector, uint8 stack, uint8 kind) -> void {
+    g.offset_low <- (handler & 0xFFFF) as uint16;
+    g.selector <- selector;
+    g.stack <- stack & 7;
+    g.kind <- kind;
+    g.offset_middle <- ((handler >&s 16) & 0xFFFF) as uint16;
+    g.offset_high <- (handler >&s 32) as uint32;
+    g.zero <- 0;
+}
+$fn: gate_handler(*Gate g) -> uint64 {
+    $ret (g.offset_low as uint64) | ((g.offset_middle as uint64) <&s 16) | ((g.offset_high as uint64) <&s 32);
+}
+$fn: interrupt_set(int64 vector, uint64 handler, uint16 selector) -> bool {
+    $if (vector < 0 || vector >= VECTORS) { $ret false; }
+    gate_set(&gate_table[vector], handler, selector, 0, GATE_INTERRUPT);
+    $ret true;
+}
+$fn: interrupt_load() -> void {
+    $var: TablePointer p;
+    p.limit <- (VECTORS * 16 - 1) as uint16;
+    p.base <- &gate_table[0] as uint64;
+    $var: ptr at <- &p as ptr;
+    $unsafe { $asm: ($target <- "x86_64", $in <- (at)) { lidt [rdi] } }
+}

@@ -1,0 +1,46 @@
+$lang: 6;
+# mvc kernel library: an intrusive hash table with chains over buckets of the caller. A Hashed lives inside the structure that is indexed.
+$struct: Hashed { *Hashed next; uint64 key; }
+$struct: HashTable { * *Hashed buckets; uint64 count; int64 length; }
+$fn: hashed_init(*HashTable t, * *Hashed buckets, uint64 count) -> bool {
+    $if (count == 0 || (count & (count - 1)) != 0) { $ret false; }
+    t.buckets <- buckets;
+    t.count <- count;
+    t.length <- 0;
+    $var: int64 i <- 0;
+    $while (i < count as int64) { buckets[i] <- 0 as *Hashed; i += 1; }
+    $ret true;
+}
+$fn: hash_of(uint64 key) -> uint64 {
+    $var: uint64 h <- key *% 0x9E3779B97F4A7C15;
+    $ret h ^ (h >&s 29);
+}
+$fn: hashed_bucket(*HashTable t, uint64 key) -> * *Hashed { $ret t.buckets + (hash_of(key) & (t.count - 1)) as int64; }
+$fn: hashed_find(*HashTable t, uint64 key) -> *Hashed {
+    $var: *Hashed e <- *hashed_bucket(t, key);
+    $while (e != 0 as *Hashed && e.key != key) { e <- e.next; }
+    $ret e;
+}
+$fn: hashed_insert(*HashTable t, *Hashed item, uint64 key) -> bool {
+    $if (hashed_find(t, key) != 0 as *Hashed) { $ret false; }
+    $var: * *Hashed head <- hashed_bucket(t, key);
+    item.key <- key;
+    item.next <- *head;
+    *head <- item;
+    t.length += 1;
+    $ret true;
+}
+# the removed item, or null
+$fn: hashed_remove(*HashTable t, uint64 key) -> *Hashed {
+    $var: * *Hashed link <- hashed_bucket(t, key);
+    $while (*link != 0 as *Hashed) {
+        $var: *Hashed e <- *link;
+        $if (e.key == key) {
+            *link <- e.next;
+            t.length -= 1;
+            $ret e;
+        }
+        link <- &e.next;
+    }
+    $ret 0 as *Hashed;
+}

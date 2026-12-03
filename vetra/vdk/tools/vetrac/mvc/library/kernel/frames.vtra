@@ -1,0 +1,54 @@
+$lang: 6;
+# mvc kernel library: an allocator of page frames over a bitmap. A set bit is a frame in use.
+$import: core;
+$const: uint64 PAGE_BYTES <- 4096;
+$const: uint64 NO_FRAME <- 0xFFFFFFFFFFFFFFFF;
+$struct: Frames { Bitmap map; uint64 base; int64 available; int64 hint; }
+# manages count frames starting at the physical address base, all free; words holds bitmap_words(count) words
+$fn: frames_init(*Frames f, uint64 base, int64 count, *uint64 words) -> void {
+    bitmap_init(&f.map, words, count);
+    f.base <- base;
+    f.available <- count;
+    f.hint <- 0;
+}
+$fn: frames_index(*Frames f, uint64 address) -> int64 {
+    $if (address < f.base || (address - f.base) % PAGE_BYTES != 0) { $ret -1; }
+    $var: uint64 i <- (address - f.base) // PAGE_BYTES;
+    $if (i >= f.map.bits as uint64) { $ret -1; }
+    $ret i as int64;
+}
+# marks a range as used (the kernel image, holes of the machine); false when part of it is outside or already used
+$fn: frames_reserve(*Frames f, uint64 address, int64 count) -> bool {
+    $var: int64 first <- frames_index(f, address);
+    $if (first < 0 || count < 1 || count > f.map.bits - first) { $ret false; }
+    $var: int64 i <- 0;
+    $while (i < count) { $if (bitmap_test(&f.map, first + i)) { $ret false; } i += 1; }
+    i <- 0;
+    $while (i < count) { bitmap_set(&f.map, first + i); i += 1; }
+    f.available -= count;
+    $ret true;
+}
+# the address of count adjacent free frames, or NO_FRAME
+$fn: frames_allocate(*Frames f, int64 count) -> uint64 {
+    $if (count < 1 || count > f.available) { $ret NO_FRAME; }
+    $var: int64 i <- bitmap_find_clear(&f.map, f.hint, count);
+    $if (i < 0) { i <- bitmap_find_clear(&f.map, 0, count); }
+    $if (i < 0) { $ret NO_FRAME; }
+    $var: int64 k <- 0;
+    $while (k < count) { bitmap_set(&f.map, i + k); k += 1; }
+    f.available -= count;
+    f.hint <- i + count;
+    $ret f.base + (i as uint64) * PAGE_BYTES;
+}
+# false, and nothing changes, when a frame of the range is not in use
+$fn: frames_release(*Frames f, uint64 address, int64 count) -> bool {
+    $var: int64 first <- frames_index(f, address);
+    $if (first < 0 || count < 1 || count > f.map.bits - first) { $ret false; }
+    $var: int64 i <- 0;
+    $while (i < count) { $if (!bitmap_test(&f.map, first + i)) { $ret false; } i += 1; }
+    i <- 0;
+    $while (i < count) { bitmap_clear(&f.map, first + i); i += 1; }
+    f.available += count;
+    $if (first < f.hint) { f.hint <- first; }
+    $ret true;
+}

@@ -1,0 +1,20 @@
+$lang: 6;
+# mvc core library: plain operations on memory. No allocation, no system calls.
+$fn: bytes_copy(ptr target, ptr source, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) { store_u8(target + i, load_u8(source + i)); i += 1; }
+}
+$fn: bytes_fill(ptr target, uint8 value, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) { store_u8(target + i, value); i += 1; }
+}
+$fn: bytes_equal(ptr a, ptr b, int64 n) -> bool {
+    $var: int64 i <- 0;
+    $while (i < n) { $if (load_u8(a + i) != load_u8(b + i)) { $ret false; } i += 1; }
+    $ret true;
+}
+# zeroes secrets: the stores are volatile, so they are never removed
+$fn: bytes_wipe(ptr target, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) { write_volatile((target + i) as *uint8, 0); i += 1; }
+}

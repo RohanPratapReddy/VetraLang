@@ -1,0 +1,18 @@
+$lang: 6;
+# mvc kernel library: a ticket spinlock, granted in order of arrival. Interrupt masking around it is the job of the caller.
+$struct: Spinlock { uint32 next; uint32 serving; }
+$fn: spinlock_init(*Spinlock l) -> void { atomic_store(&l.next, 0, MemoryOrder::Relaxed); atomic_store(&l.serving, 0, MemoryOrder::Release); }
+$fn: spinlock_lock(*Spinlock l) -> void {
+    $var: uint32 ticket <- atomic_fetch_add(&l.next, 1, MemoryOrder::Relaxed);
+    $while (atomic_load(&l.serving, MemoryOrder::Acquire) != ticket) {
+        $unsafe { $asm: ($target <- "x86_64") { pause } }
+    }
+}
+$fn: spinlock_try(*Spinlock l) -> bool {
+    $var: uint32 now <- atomic_load(&l.serving, MemoryOrder::Acquire);
+    $ret atomic_compare_exchange(&l.next, now, now +% 1, MemoryOrder::SeqCst) == now;
+}
+# only the holder writes serving
+$fn: spinlock_unlock(*Spinlock l) -> void {
+    atomic_store(&l.serving, atomic_load(&l.serving, MemoryOrder::Relaxed) +% 1, MemoryOrder::Release);
+}

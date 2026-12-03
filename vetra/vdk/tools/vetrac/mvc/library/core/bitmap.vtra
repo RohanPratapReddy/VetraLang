@@ -1,0 +1,42 @@
+$lang: 6;
+# mvc core library: a bitmap over words of the caller
+$struct: Bitmap { *uint64 words; int64 bits; }
+$fn: bitmap_words(int64 bits) -> int64 { $ret (bits + 63) // 64; }
+$fn: bitmap_init(*Bitmap m, *uint64 words, int64 bits) -> void {
+    m.words <- words;
+    m.bits <- bits;
+    $var: int64 i <- 0;
+    $while (i < bitmap_words(bits)) { words[i] <- 0; i += 1; }
+}
+$fn: bitmap_mask(int64 i) -> uint64 { $ret (1 as uint64) <&s (i % 64) as uint64; }
+# false for an index outside the map
+$fn: bitmap_test(*Bitmap m, int64 i) -> bool {
+    $if (i < 0 || i >= m.bits) { $ret false; }
+    $ret (m.words[i // 64] & bitmap_mask(i)) != 0;
+}
+$fn: bitmap_set(*Bitmap m, int64 i) -> bool {
+    $if (i < 0 || i >= m.bits) { $ret false; }
+    m.words[i // 64] <- m.words[i // 64] | bitmap_mask(i);
+    $ret true;
+}
+$fn: bitmap_clear(*Bitmap m, int64 i) -> bool {
+    $if (i < 0 || i >= m.bits) { $ret false; }
+    m.words[i // 64] <- m.words[i // 64] & ~bitmap_mask(i);
+    $ret true;
+}
+# the first of a run of count clear bits at or after from, or -1
+$fn: bitmap_find_clear(*Bitmap m, int64 from, int64 count) -> int64 {
+    $if (count < 1 || from < 0) { $ret -1; }
+    $var: int64 i <- from;
+    $var: int64 run <- 0;
+    $while (i < m.bits) {
+        $if (run == 0 && i % 64 == 0 && m.words[i // 64] == 0xFFFFFFFFFFFFFFFF) { i += 64; $continue; }
+        $if (bitmap_test(m, i)) { run <- 0; }
+        $else {
+            run += 1;
+            $if (run == count) { $ret i - count + 1; }
+        }
+        i += 1;
+    }
+    $ret -1;
+}

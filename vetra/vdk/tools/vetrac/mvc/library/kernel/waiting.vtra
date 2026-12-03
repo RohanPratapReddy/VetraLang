@@ -1,0 +1,39 @@
+$lang: 6;
+# mvc kernel library: a mutex and a semaphore that block tasks of the scheduler. For one processor: tasks switch only at calls of the
+# scheduler, so no further lock is needed. Waiters are served in order.
+$import: list;
+$import: scheduler;
+$struct: Waiter { Link link; *Task task; bool granted; }
+$struct: Semaphore { int64 count; Link waiters; }
+$fn: semaphore_init(*Semaphore s, int64 count) -> void { s.count <- count; list_init(&s.waiters); }
+$fn: semaphore_try(*Semaphore s) -> bool {
+    $if (s.count <= 0) { $ret false; }
+    s.count -= 1;
+    $ret true;
+}
+# the waiter record lies on the stack of the blocked task and leaves the list before the task runs on
+$fn: semaphore_wait(*Semaphore s) -> void {
+    $if (semaphore_try(s)) { $ret; }
+    $var: Waiter w;
+    w.task <- active_scheduler.current;
+    w.granted <- false;
+    list_insert_last(&s.waiters, &w.link);
+    $while (!read_volatile(&w.granted)) { scheduler_block(); }
+}
+$fn: semaphore_signal(*Semaphore s) -> void {
+    $var: *Link l <- list_take_first(&s.waiters);
+    $if (l == 0 as *Link) { s.count += 1; $ret; }
+    $var: *Waiter w <- l as ptr as *Waiter;
+    write_volatile(&w.granted, true);
+    scheduler_wake(w.task);
+}
+$struct: TaskMutex { Semaphore gate; *Task owner; }
+$fn: task_mutex_init(*TaskMutex m) -> void { semaphore_init(&m.gate, 1); m.owner <- 0 as *Task; }
+$fn: task_mutex_lock(*TaskMutex m) -> void { semaphore_wait(&m.gate); m.owner <- active_scheduler.current; }
+# false when the caller does not hold the mutex
+$fn: task_mutex_unlock(*TaskMutex m) -> bool {
+    $if (m.owner != active_scheduler.current) { $ret false; }
+    m.owner <- 0 as *Task;
+    semaphore_signal(&m.gate);
+    $ret true;
+}

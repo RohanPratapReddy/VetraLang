@@ -1,0 +1,65 @@
+$lang: 6;
+# mvc kernel library: a heap over one region of the caller. Blocks carry a header; free neighbours are joined at release. The caller
+# serialises access.
+$const: int64 HEAP_USED <- 0x55AA55AA;
+$const: int64 HEAP_FREE <- 0x2BB22BB2;
+$struct: Block { int64 size; int64 state; *Block before; *Block after; }
+$struct: Heap { *Block first; int64 available; }
+$fn: heap_init(*Heap h, ptr region, int64 bytes) -> bool {
+    $var: int64 skip <- (16 - (region as int64) % 16) % 16;
+    $var: int64 usable <- (bytes - skip) & -16;
+    $if (usable < 64) { $ret false; }
+    $var: *Block b <- (region + skip) as *Block;
+    b.size <- usable - 32;
+    b.state <- HEAP_FREE;
+    b.before <- 0 as *Block;
+    b.after <- 0 as *Block;
+    h.first <- b;
+    h.available <- b.size;
+    $ret true;
+}
+$fn: block_data(*Block b) -> ptr { $ret (b as ptr) + 32; }
+# at least n bytes aligned to 16, or null
+$fn: heap_allocate(*Heap h, int64 n) -> ptr {
+    $if (n < 0 || n > h.available) { $ret 0 as ptr; }
+    $var: int64 need <- (n + 15) & -16;
+    $if (need == 0) { need <- 16; }
+    $var: *Block b <- h.first;
+    $while (b != 0 as *Block && !(b.state == HEAP_FREE && b.size >= need)) { b <- b.after; }
+    $if (b == 0 as *Block) { $ret 0 as ptr; }
+    $if (b.size - need >= 48) {
+        $var: *Block rest <- (block_data(b) + need) as *Block;
+        rest.size <- b.size - need - 32;
+        rest.state <- HEAP_FREE;
+        rest.before <- b;
+        rest.after <- b.after;
+        $if (b.after != 0 as *Block) { b.after.before <- rest; }
+        b.after <- rest;
+        b.size <- need;
+        h.available -= 32;
+    }
+    b.state <- HEAP_USED;
+    h.available -= b.size;
+    $ret block_data(b);
+}
+# joins the free block after b into b
+$fn: heap_join(*Heap h, *Block b) -> void {
+    $var: *Block next <- b.after;
+    $if (next == 0 as *Block || next.state != HEAP_FREE) { $ret; }
+    b.size <- b.size + 32 + next.size;
+    b.after <- next.after;
+    $if (next.after != 0 as *Block) { next.after.before <- b; }
+    next.state <- 0;
+    h.available += 32;
+}
+# false for a pointer that is not an allocated block (a second release among them)
+$fn: heap_release(*Heap h, ptr p) -> bool {
+    $if (p == 0 as ptr) { $ret true; }
+    $var: *Block b <- (p - 32) as *Block;
+    $if (b.state != HEAP_USED) { $ret false; }
+    b.state <- HEAP_FREE;
+    h.available += b.size;
+    heap_join(h, b);
+    $if (b.before != 0 as *Block && b.before.state == HEAP_FREE) { heap_join(h, b.before); }
+    $ret true;
+}

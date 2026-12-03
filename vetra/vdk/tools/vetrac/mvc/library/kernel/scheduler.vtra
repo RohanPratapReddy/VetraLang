@@ -1,0 +1,83 @@
+$lang: 6;
+# mvc kernel library: a round robin scheduler of tasks with priorities, switching cooperatively. A timer handler asks for a switch with
+# scheduler_yield at a point where the interrupted task may be left.
+$import: list;
+$import: context;
+$const: int64 PRIORITIES <- 4;
+$const: int64 TASK_READY <- 1;
+$const: int64 TASK_RUNNING <- 2;
+$const: int64 TASK_BLOCKED <- 3;
+$const: int64 TASK_FINISHED <- 4;
+# queue is first, so a *Link of a queue is the *Task that holds it
+$struct: Task { Link queue; Context context; int64 state; int64 priority; $fn(ptr) entry; ptr argument; }
+$struct: Scheduler { Arr[Link:PRIORITIES] ready; Context idle; *Task current; int64 alive; }
+$var: *Scheduler active_scheduler;
+$fn: scheduler_init(*Scheduler s) -> void {
+    $var: int64 i <- 0;
+    $while (i < PRIORITIES) { list_init(&s.ready[i]); i += 1; }
+    s.current <- 0 as *Task;
+    s.alive <- 0;
+}
+$fn: scheduler_ready(*Scheduler s, *Task t) -> void {
+    t.state <- TASK_READY;
+    list_insert_last(&s.ready[t.priority], &t.queue);
+}
+$fn: scheduler_pick(*Scheduler s) -> *Task {
+    $var: int64 i <- 0;
+    $while (i < PRIORITIES) {
+        $var: *Link l <- list_take_first(&s.ready[i]);
+        $if (l != 0 as *Link) { $ret l as ptr as *Task; }
+        i += 1;
+    }
+    $ret 0 as *Task;
+}
+# leaves the current task for the scheduler loop
+$fn: scheduler_leave() -> void {
+    $var: *Scheduler s <- active_scheduler;
+    context_switch(&s.current.context, &s.idle);
+}
+$fn: scheduler_yield() -> void {
+    $var: *Scheduler s <- active_scheduler;
+    scheduler_ready(s, s.current);
+    scheduler_leave();
+}
+# the current task stops until somebody calls scheduler_wake for it
+$fn: scheduler_block() -> void {
+    active_scheduler.current.state <- TASK_BLOCKED;
+    scheduler_leave();
+}
+$fn: scheduler_wake(*Task t) -> void { $if (t.state == TASK_BLOCKED) { scheduler_ready(active_scheduler, t); } }
+$fn: scheduler_finish() -> void {
+    active_scheduler.current.state <- TASK_FINISHED;
+    active_scheduler.alive -= 1;
+    scheduler_leave();
+}
+$fn: task_main(ptr task) -> void {
+    $var: *Task t <- task as *Task;
+    $var: $fn(ptr) entry <- t.entry;
+    entry(t.argument);
+    scheduler_finish();
+}
+$fn: scheduler_add(*Scheduler s, *Task t, ptr stack, int64 bytes, int64 priority, $fn(ptr) entry, ptr argument) -> bool {
+    $if (priority < 0 || priority >= PRIORITIES) { $ret false; }
+    t.priority <- priority;
+    t.entry <- entry;
+    t.argument <- argument;
+    $if (!context_make(&t.context, stack, bytes, task_main, t as ptr)) { $ret false; }
+    s.alive += 1;
+    scheduler_ready(s, t);
+    $ret true;
+}
+# runs tasks until none is ready; answers how many remain blocked
+$fn: scheduler_run(*Scheduler s) -> int64 {
+    active_scheduler <- s;
+    $loop {
+        $var: *Task t <- scheduler_pick(s);
+        $if (t == 0 as *Task) { $break; }
+        s.current <- t;
+        t.state <- TASK_RUNNING;
+        context_switch(&s.idle, &t.context);
+    }
+    s.current <- 0 as *Task;
+    $ret s.alive;
+}

@@ -1,0 +1,28 @@
+$lang: 6;
+# mvc kernel library: an intrusive doubly linked list. A Link lives inside the structure that is listed; a list is a Link of its own that
+# closes the ring.
+$struct: Link { *Link previous; *Link next; }
+$fn: list_init(*Link head) -> void { head.previous <- head; head.next <- head; }
+$fn: list_empty(*Link head) -> bool { $ret head.next == head; }
+$fn: list_between(*Link item, *Link before, *Link after) -> void {
+    item.previous <- before;
+    item.next <- after;
+    before.next <- item;
+    after.previous <- item;
+}
+$fn: list_insert_first(*Link head, *Link item) -> void { list_between(item, head, head.next); }
+$fn: list_insert_last(*Link head, *Link item) -> void { list_between(item, head.previous, head); }
+# removing an unlisted link does nothing
+$fn: list_remove(*Link item) -> void {
+    $if (item.next == 0 as *Link) { $ret; }
+    item.previous.next <- item.next;
+    item.next.previous <- item.previous;
+    item.previous <- 0 as *Link;
+    item.next <- 0 as *Link;
+}
+$fn: list_take_first(*Link head) -> *Link {
+    $if (list_empty(head)) { $ret 0 as *Link; }
+    $var: *Link item <- head.next;
+    list_remove(item);
+    $ret item;
+}

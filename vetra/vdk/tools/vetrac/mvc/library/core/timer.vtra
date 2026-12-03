@@ -1,0 +1,26 @@
+$lang: 6;
+# mvc core library: a tick counter driven by a periodic interrupt, and the interval timer of the x86_64 platform that can drive it
+$import: ports;
+$const: uint64 TIMER_BASE_HERTZ <- 1193182;
+$struct: Timer { uint64 ticks; uint64 hertz; }
+$fn: timer_init(*Timer t, uint64 hertz) -> void { write_volatile(&t.ticks, 0); t.hertz <- hertz; }
+# called from the interrupt handler
+$fn: timer_tick(*Timer t) -> void { write_volatile(&t.ticks, read_volatile(&t.ticks) +% 1); }
+$fn: timer_now(*Timer t) -> uint64 { $ret read_volatile(&t.ticks); }
+$fn: timer_ticks_of(*Timer t, uint64 milliseconds) -> uint64 { $ret (milliseconds * t.hertz + 999) // 1000; }
+$fn: timer_passed(*Timer t, uint64 since, uint64 ticks) -> bool { $ret timer_now(t) -% since >= ticks; }
+# the divisor of the interval timer for a rate, kept inside what its 16 bit counter holds
+$fn: timer_divisor(uint64 hertz) -> uint16 {
+    $if (hertz == 0) { $ret 0xFFFF; }
+    $var: uint64 d <- TIMER_BASE_HERTZ // hertz;
+    $if (d < 1) { d <- 1; }
+    $if (d > 0xFFFF) { d <- 0xFFFF; }
+    $ret d as uint16;
+}
+# programs the platform timer; needs privilege, not run on the build host
+$fn: timer_start(uint64 hertz) -> void {
+    $var: uint16 d <- timer_divisor(hertz);
+    port_write_byte(0x43, 0x36);
+    port_write_byte(0x40, (d & 255) as uint8);
+    port_write_byte(0x40, (d >&s 8) as uint8);
+}

@@ -24,6 +24,12 @@ $fn: emit_assembly(ptr cx) -> ptr {
     $ret rdp(cx, X_OUT);
 }
 $fn: remove_file(ptr path) -> void { $sys_call(87, path); }
+# removes what a failed tool left under the requested name; only an ordinary file, never a device or a link
+$fn: remove_partial(ptr cx, ptr path) -> void {
+    $var: ptr about <- alloc(cx, 160);
+    $if ($sys_call(6, path, about) != 0) { $ret; }
+    $if ((load_u32(about + 24) as int64 & 61440) == 32768) { remove_file(path); }
+}
 $fn: command_list(ptr cx, ptr program) -> ptr {
     $var: ptr l <- list_new(cx);
     list_push(cx, l, program as int64);
@@ -98,9 +104,10 @@ $fn: produce(ptr cx, ptr cf, ptr text) -> bool {
     $if (kind == OUTPUT_PROGRAM) { object <- join_text(cx, output, ".mvc.o"); }
     $var: bool done <- assemble(cx, cf, source, object);
     remove_file(source);
-    $if (!done) { $ret false; }
+    $if (!done) { remove_partial(cx, object); $ret false; }
     $if (kind != OUTPUT_PROGRAM) { $ret true; }
     done <- link_program(cx, cf, object, output);
     remove_file(object);
+    $if (!done) { remove_partial(cx, output); }
     $ret done;
 }

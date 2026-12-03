@@ -1,0 +1,104 @@
+$lang: 6;
+# mvc kernel library: passing to user level and back through the system call instruction of x86_64. Everything here needs privilege and a
+# set up descriptor table: it assembles and links, and is not run on the build host.
+$const: uint32 MSR_EFER <- 0xC0000080;
+$const: uint32 MSR_STAR <- 0xC0000081;
+$const: uint32 MSR_LSTAR <- 0xC0000082;
+$const: uint32 MSR_FMASK <- 0xC0000084;
+$fn: msr_read(uint32 which) -> uint64 {
+    $var: uint64 value <- 0;
+    $unsafe { $asm: ($target <- "x86_64", $in <- (which), $out <- value) {
+        mov ecx, edi
+        rdmsr
+        shl rdx, 32
+        or rax, rdx
+    } }
+    $ret value;
+}
+$fn: msr_write(uint32 which, uint64 value) -> void {
+    $unsafe { $asm: ($target <- "x86_64", $in <- (which, value)) {
+        mov ecx, edi
+        mov eax, esi
+        mov rdx, rsi
+        shr rdx, 32
+        wrmsr
+    } }
+}
+# leaves for user level at entry with the given stack; the selectors carry level three
+@naked
+$fn: enter_user(uint64 entry, uint64 stack, uint64 code_selector, uint64 data_selector) -> void {
+    $asm: ($target <- "x86_64") {
+        push rcx
+        push rsi
+        push 0x202
+        push rdx
+        push rdi
+        xor eax, eax
+        xor ebx, ebx
+        xor ecx, ecx
+        xor edx, edx
+        xor esi, esi
+        xor edi, edi
+        xor ebp, ebp
+        xor r8d, r8d
+        xor r9d, r9d
+        xor r10d, r10d
+        xor r11d, r11d
+        xor r12d, r12d
+        xor r13d, r13d
+        xor r14d, r14d
+        xor r15d, r15d
+        iretq
+    }
+}
+# one processor: the kernel stack for system calls and the place for the stack of the caller
+@used
+$var: uint64 system_kernel_stack;
+@used
+$var: uint64 system_user_stack;
+@used
+$var: uint64 system_handler;
+# the entry of the system call instruction: number in rax, arguments in rdi, rsi, rdx, r10, r8, r9; the handler is
+# $fn(number, first, second, third, fourth, fifth) -> int64
+@naked
+$fn: system_entry() -> void {
+    $asm: ($target <- "x86_64") {
+        mov [rip + system_user_stack], rsp
+        mov rsp, [rip + system_kernel_stack]
+        push qword ptr [rip + system_user_stack]
+        push rcx
+        push r11
+        push rbp
+        mov rbp, rsp
+        and rsp, -16
+        mov r9, r8
+        mov r8, r10
+        mov rcx, rdx
+        mov rdx, rsi
+        mov rsi, rdi
+        mov rdi, rax
+        cld
+        call [rip + system_handler]
+        xor edi, edi
+        xor esi, esi
+        xor edx, edx
+        xor r8d, r8d
+        xor r9d, r9d
+        xor r10d, r10d
+        mov rsp, rbp
+        pop rbp
+        pop r11
+        pop rcx
+        pop rsp
+        sysretq
+    }
+}
+# kernel_base and user_base are the selectors the processor derives the others from; interrupts stay off on entry
+$fn: system_install($fn(uint64, uint64, uint64, uint64, uint64, uint64) -> int64 handler, uint64 kernel_stack, uint16 kernel_base, uint16 user_base) -> void {
+    system_handler <- handler as uint64;
+    system_kernel_stack <- kernel_stack & 0xFFFFFFFFFFFFFFF0;
+    msr_write(MSR_EFER, msr_read(MSR_EFER) | 1);
+    msr_write(MSR_STAR, ((kernel_base as uint64) <&s 32) | ((user_base as uint64) <&s 48));
+    msr_write(MSR_LSTAR, system_entry as uint64);
+    msr_write(MSR_FMASK, 0x47700);
+}
