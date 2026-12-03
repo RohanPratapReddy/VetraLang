@@ -353,6 +353,7 @@ $fn: lex_op_len(ptr cx) -> int64 {
     $var: int64 b <- lex_at(cx, 1);
     $var: int64 c <- lex_at(cx, 2);
     $if ((a == 60 && b == 45 && c == 45) || (a == 45 && b == 45 && c == 62) || (a == 124 && b == 124 && c == 62)) { $ret 3; }
+    $if (b == 37 && c == 61 && (a == 43 || a == 45 || a == 42)) { $ret 3; }
     $if ((a == 46 && b == 46 && c == 61) || (a == 46 && b == 46 && c == 46) || (a == 43 && b == 43 && c == 43) || (a == 45 && b == 45 && c == 45)) { $ret 3; }
     $if ((a == 60 || a == 62) && b == 38 && (c == 115 || c == 114)) { $ret 3; }
     $if ((a == 60 && b == 60 && c == 60) || (a == 62 && b == 62 && c == 62)) { $ret 3; }
@@ -362,6 +363,8 @@ $fn: lex_op_len(ptr cx) -> int64 {
     $if ((a == 38 && b == 38) || (a == 124 && b == 124) || (a == 124 && b == 62) || (a == 47 && b == 47) || (a == 47 && b == 42) || (a == 42 && b == 47)) { $ret 2; }
     $if ((a == 42 && b == 42) || (a == 94 && b == 94) || (a == 60 && b == 60) || (a == 62 && b == 62) || (a == 64 && b == 42) || (a == 64 && b == 64) || (a == 126 && b == 62)) { $ret 2; }
     $if ((a == 42 && b == 64) || (a == 37 && b == 42)) { $ret 2; }
+    # the wrapping operators +% -% *%
+    $if (b == 37 && (a == 43 || a == 45 || a == 42)) { $ret 2; }
     $if (a == 43 || a == 45 || a == 42 || a == 47 || a == 37 || a == 38 || a == 124 || a == 94 || a == 126 || a == 33 || a == 60 || a == 62 || a == 61) { $ret 1; }
     $if (a == 63 || a == 46 || a == 44 || a == 58 || a == 92 || a == 64) { $ret 1; }
     $if (a == 40 || a == 41 || a == 91 || a == 93 || a == 123 || a == 125) { $ret 1; }
@@ -1280,6 +1283,8 @@ $const: int64 G_CAP <- 268435456;
 $const: int64 Y_RELOC <- 1736;
 $const: int64 Y_NRELOC <- 1744;
 $const: int64 RELOC_CAP <- 4194304;
+# a relocation at or above this position is one of the global data image (its target is an offset in the string pool)
+$const: int64 RELOC_GLOBAL <- 4294967296;
 $const: int64 LOC_REC <- 56;
 
 # function record: 0 name ptr, 8 name len, 16 return type, 24 parameter count, 32 state (1 declared, 2 defined), 40 code offset,
@@ -2785,7 +2790,9 @@ $fn: vbf_finish(ptr cx, int64 entry_fn_plus_one) -> void {
     $var: int64 prof <- 1;
     $if (rd(cx, P_DEV) == 1) { prof <- 0; }
     store_u8(meta + 3, prof as uint8);
-    store_u8(meta + 4, 64); store_u8(meta + 5, 6);
+    $var: int64 lang <- rd(cx, C_LANG);
+    $if (lang == 0) { lang <- 6; }
+    store_u8(meta + 4, 64); store_u8(meta + 5, lang as uint8);
     ml <- 6;
     $if (entry_uid_plus_one < 128) { store_u8(meta + 6, entry_uid_plus_one as uint8); ml <- 7; }
     $else {
@@ -3091,7 +3098,9 @@ $fn: virb_open(ptr cx, ptr p, int64 n) -> int64 {
         $var: int64 rat <- br_uleb(cx, 5) as int64;
         $var: int64 rtg <- br_uleb(cx, 5) as int64;
         $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
-        $if (rat < 0 || rat + 8 > pl || rtg < 0 || (rtg < 8589934592 && rtg >= pl) || (rtg >= 8589934592 && rtg - 8589934592 >= MAX_FNS)) { br_fail(cx, "bad data relocation"); $ret 0 - 1; }
+        $var: bool inpool <- rat >= 0 && rat + 8 <= pl;
+        $var: bool inglob <- rat >= RELOC_GLOBAL && rat - RELOC_GLOBAL + 8 <= gin && rtg < pl;
+        $if ((!inpool && !inglob) || rtg < 0 || (rtg < 8589934592 && rtg >= pl) || (rtg >= 8589934592 && rtg - 8589934592 >= MAX_FNS)) { br_fail(cx, "bad data relocation"); $ret 0 - 1; }
         reloc_add(cx, rat, rtg);
         rk <- rk + 1;
     }
@@ -3367,6 +3376,20 @@ $fn: parse_type_raw(ptr cx) -> int64 {
         $var: int64 ct <- parse_fn_type(cx);
         wr(cx, P_CLOSURE_T, 0);
         $ret ct;
+    }
+    $if (at_word(cx, "$buf")) {
+        # $buf [ Type : count ] is an array; $buf [ Type ] a slice
+        $var: int64 bat <- rd(cx, L_START);
+        lex_next(cx);
+        $if (!expect_op(cx, op1(91), "[")) { $ret T_ERR; }
+        $var: int64 belem <- parse_type(cx);
+        $if (accept_op(cx, op1(93))) { $if (belem == T_ERR) { $ret T_ERR; } $ret ty_slice(cx, belem, bat); }
+        $if (!expect_op(cx, op1(58), ":")) { $ret T_ERR; }
+        $var: int64 bcount <- const_int(cx);
+        $if (!expect_op(cx, op1(93), "]")) { $ret T_ERR; }
+        $if (belem == T_ERR || bcount < 0) { $ret T_ERR; }
+        $if (!ty_need(cx, belem, bat)) { $ret T_ERR; }
+        $ret ty_array(cx, belem, bcount);
     }
     $if (at_word(cx, "$arr")) {
         # $arr [ Type , count ]
@@ -4042,8 +4065,15 @@ $fn: coerce(ptr cx, int64 want) -> bool {
         $ret true;
     }
     $if (want >= T_USER && t >= T_USER && ty_is_slice(cx, want) && coerce_slice(cx, want)) { $ret true; }
+    $if (want >= T_USER && t >= T_USER && want == str_type(cx) && coerce_text(cx)) { $ret true; }
     $if (t == T_SLIT) {
         $if (want == T_PTR) { mat(cx); $ret true; }
+        $if (want >= T_USER && ty_is_slice(cx, want) && ty_first_arg(cx, want) == T_U8 && rd(cx, P_CTX) != 1) {
+            $var: int64 blen <- rd(cx, P_BIG);
+            $var: int64 bdp <- vir_def(cx, VO_STRADDR | ((T_PTR) <&s 8), T_PTR, 0, 0, rd(cx, P_V));
+            slice_value(cx, want, bdp, vir_def(cx, VO_CONST | ((T_U64) <&s 8), T_U64, 0, 0, blen));
+            $ret true;
+        }
         $if (want == str_type(cx) && want >= T_USER) {
             $var: int64 len <- rd(cx, P_BIG);
             $var: int64 off <- rd(cx, P_V);
@@ -4642,6 +4672,16 @@ $fn: parse_logic(ptr cx, int64 kind) -> void {
 }
 
 # the operator of a precedence level at the current token, as a VIR operation (0 if none)
+# added to an operation code: the operation wraps whatever the profile is (+% -% *%)
+$const: int64 WOP <- 1048576;
+# combine, honoring the wrap mark of an operation code
+$fn: combine_op(ptr cx, int64 op) -> void {
+    $if (op < WOP) { combine(cx, op); $ret; }
+    $var: int64 sdev <- rd(cx, P_DEV);
+    wr(cx, P_DEV, 0);
+    combine(cx, op - WOP);
+    wr(cx, P_DEV, sdev);
+}
 $fn: op_at(ptr cx, int64 level) -> int64 {
     $if (rd(cx, L_KIND) != K_OP) { $ret 0; }
     $var: int64 v <- rd(cx, L_VAL);
@@ -4673,10 +4713,13 @@ $fn: op_at(ptr cx, int64 level) -> int64 {
         $if (v == op3(62, 38, 114)) { $ret VO_ROR; }
     }
     $if (level == 7) {
+        $if (v == op2(43, 37)) { $ret VO_ADD + WOP; }
+        $if (v == op2(45, 37)) { $ret VO_SUB + WOP; }
         $if (v == op1(43)) { $ret VO_ADD; }
         $if (v == op1(45)) { $ret VO_SUB; }
     }
     $if (level == 8) {
+        $if (v == op2(42, 37)) { $ret VO_MUL + WOP; }
         $if (v == op1(42)) { $ret VO_MUL; }
         $if (v == op1(47)) { $ret VO_DIV; }
         $if (v == op1(37)) { $ret VO_REM; }
@@ -4773,7 +4816,7 @@ $fn: parse_binary(ptr cx, int64 level) -> void {
         $if (hint != 0) { wr(cx, P_WANT, 0); }
         ps_pop_left(cx);
         wr(cx, V_SRCOFF, at);
-        $if (exact == 1) { combine_exact(cx, op); } $else { combine(cx, op); }
+        $if (exact == 1) { combine_exact(cx, op); } $else { combine_op(cx, op); }
         $if (level == 5) { $break; }
     }
 }
@@ -4863,6 +4906,8 @@ $fn: parse_unary(ptr cx) -> void {
         $if (t0 == T_ERR) { $ret; }
         # a slice is already a borrowed view
         $if (ty_is_slice(cx, t0)) { $ret; }
+        # the address of a function is the function value itself
+        $if (ty_is_fnptr(cx, t0) && rd(cx, P_K) != 2 && rd(cx, P_LKIND) == 0) { $ret; }
         $var: int64 addr <- 0;
         $if (rd(cx, P_K) == 2) { addr <- rd(cx, P_V); }
         $else $if (rd(cx, P_LKIND) == 1) { addr <- rd(cx, P_LADDR); }
@@ -4961,7 +5006,13 @@ $fn: parse_call_indirect(ptr cx) -> void {
 }
 
 $fn: parse_postfix(ptr cx) -> void {
+    $var: int64 stop <- rd(cx, C_NOTRY);
+    wr(cx, C_NOTRY, 0);
     parse_primary(cx);
+    postfix_tail(cx, stop);
+}
+# the operators that follow a value; stop 1 leaves "?" in place
+$fn: postfix_tail(ptr cx, int64 stop) -> void {
     $loop {
         $if ((rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "as")) || at_word(cx, "$as")) {
             lex_next(cx);
@@ -4971,7 +5022,7 @@ $fn: parse_postfix(ptr cx) -> void {
         }
         $if (tok_is_op(cx, op1(40)) && rd(cx, P_T) != T_ERR && ty_is_fnptr(cx, rd(cx, P_T))) { parse_call_indirect(cx); $continue; }
         $if (tok_is_op(cx, op1(46))) { parse_member(cx); $continue; }
-        $if (tok_is_op(cx, op1(63))) { parse_try(cx); $continue; }
+        $if (tok_is_op(cx, op1(63)) && stop == 0) { parse_try(cx); $continue; }
         $if (tok_is_op(cx, op1(91))) { parse_index(cx); $continue; }
         $break;
     }
@@ -5005,6 +5056,37 @@ $fn: base_address(ptr cx) -> bool {
     $ret false;
 }
 
+# the built in members of a float value: to_bits(), is_nan(), is_infinite(), is_finite(), abs(); true when the name was one of them
+$fn: float_member(ptr cx, ptr np, int64 nl, int64 at) -> bool {
+    $var: int64 what <- 0;
+    $if (name_is(np, nl, "to_bits")) { what <- 1; }
+    $else $if (name_is(np, nl, "is_nan")) { what <- 2; }
+    $else $if (name_is(np, nl, "is_infinite")) { what <- 3; }
+    $else $if (name_is(np, nl, "is_finite")) { what <- 4; }
+    $else $if (name_is(np, nl, "abs")) { what <- 5; }
+    $if (what == 0) { $ret false; }
+    $var: int64 ft <- rd(cx, P_T);
+    $var: int64 ut <- T_U64;
+    $var: int64 inf <- 0x7FF0000000000000;
+    $var: int64 mag <- 0x7FFFFFFFFFFFFFFF;
+    $if (ft == T_F32) { ut <- T_U32; inf <- 0x7F800000; mag <- 0x7FFFFFFF; }
+    lex_next(cx);
+    $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret true; }
+    $var: int64 v <- mat(cx);
+    wr(cx, V_SRCOFF, at);
+    $var: int64 bits <- vir_def(cx, VO_BITCAST | (ut <&s 8), ut, v, 0, 0);
+    $if (what == 1) { p_set(cx, 1, ut, bits); $ret true; }
+    $var: int64 m <- vir_def(cx, VO_CONST | (ut <&s 8), ut, 0, 0, mag);
+    $var: int64 a <- vir_def(cx, VO_AND | (ut <&s 8), ut, bits, m, 0);
+    $if (what == 5) { p_set(cx, 1, ft, vir_def(cx, VO_BITCAST | (ft <&s 8), ft, a, 0, 0)); $ret true; }
+    $var: int64 limit <- vir_def(cx, VO_CONST | (ut <&s 8), ut, 0, 0, inf);
+    $var: int64 op <- VO_GT;
+    $if (what == 3) { op <- VO_EQ; }
+    $if (what == 4) { op <- VO_LT; }
+    p_set(cx, 1, T_BOOL, vir_def(cx, op | (ut <&s 8), T_BOOL, a, limit, 0));
+    $ret true;
+}
+
 $fn: parse_member(ptr cx) -> void {
     lex_next(cx);
     $var: bool telem <- rd(cx, L_KIND) == K_INT && rd(cx, L_SFX) == 0 && rd(cx, L_VAL) >= 0 && rd(cx, L_VAL) < 100;
@@ -5021,6 +5103,7 @@ $fn: parse_member(ptr cx) -> void {
     }
     $var: int64 at <- rd(cx, L_START);
     lex_next(cx);
+    $if (tok_is_op(cx, op1(40)) && (rd(cx, P_T) == T_F64 || rd(cx, P_T) == T_F32) && float_member(cx, np, nl, at)) { $ret; }
     $if (!base_address(cx)) { $ret; }
     $var: int64 t <- rd(cx, P_T);
     $var: int64 addr <- rd(cx, P_V);
@@ -5349,6 +5432,8 @@ $fn: fn_pname_find(ptr fr, int64 askip, int64 n, ptr name, int64 len) -> int64 {
     $ret 0 - 1;
 }
 $const: int64 VARIADIC_MAX <- 128;
+# a parameter slot that takes any integer or pointer unchanged (the arguments of system calls)
+$const: int64 T_RAWWORD <- 1000000007;
 $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
     $var: ptr afr <- rd(cx, P_ARGFN) as ptr;
     $var: int64 askip <- rd(cx, P_ARGSKIP);
@@ -5387,6 +5472,18 @@ $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
                     wr(out, vi * 8, rd(sq, 0)); spread <- 1; mask <- mask | (1 <&s vi);
                 }
                 $if (vk == 0) { bad <- 1; }
+                $if (!accept_op(cx, op1(44))) { $break; }
+                $continue;
+            }
+            $if (slot < n && rd(types, slot * 8) == T_RAWWORD) {
+                # an argument of a raw system call: any integer or pointer is the word itself
+                parse_expr(cx);
+                $var: int64 wt <- rd(cx, P_T);
+                $if (wt == T_PTR || (ty_is_int(wt) && wt != T_ILIT)) { wr(out, slot * 8, mat(cx)); }
+                $else $if (coerce(cx, T_I64)) { wr(out, slot * 8, mat(cx)); }
+                $else { bad <- 1; }
+                mask <- mask | (1 <&s slot);
+                i <- i + 1;
                 $if (!accept_op(cx, op1(44))) { $break; }
                 $continue;
             }
@@ -5680,6 +5777,8 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
     $if (kind == 391) { n <- 2; }
     $if (kind == 392) { n <- 1; }
     $if (kind == 393) { n <- 2; wr(types, 0, T_PTR); }
+    $var: int64 tw <- 0;
+    $while (tw < 3) { $if (rd(types, tw * 8) == T_I64) { wr(types, tw * 8, T_RAWWORD); } tw <- tw + 1; }
     $if (parse_args(cx, n, types, regs) < 0) { p_err(cx); $ret; }
     $var: int64 sysno <- num;
     $if (kind == 309) { sysno <- 9; }
@@ -6223,6 +6322,13 @@ $fn: parse_primary(ptr cx) -> void {
         $var: int64 rty0 <- rd(cr0, 16);
         p_set(cx, 1, rty0, vir_def(cx, VO_LDLOC | (rty0 <&s 8), rty0, 0, 0, rd(cr0, 24)));
         $ret;
+    }
+    $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$slice")) {
+        $var: ptr ssv <- arena_alloc(cx, LEX_SAVE_BYTES);
+        lex_save(cx, ssv);
+        lex_next(cx);
+        $if (tok_is_op(cx, op1(40))) { parse_slice_of(cx, want, at); $ret; }
+        lex_restore(cx, ssv);
     }
     $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$sizeof")) {
         lex_next(cx);
@@ -8576,6 +8682,23 @@ $fn: drop_register(ptr cx, int64 ty, int64 region) -> void {
     $if (dns < 1) { dns <- 1; }
     wr(de, 16, dm + 1); wr(de, 24, region); wr(de, 32, dns);
 }
+# $fence(order) or $fence(order, scope): a full memory barrier, the strongest of every order and scope
+$fn: stmt_fence(ptr cx) -> void {
+    lex_next(cx);
+    $if (!expect_op(cx, op1(40), "(")) { sync_stmt(cx); end_stmt(cx); $ret; }
+    $var: int64 d <- 0;
+    $loop {
+        $var: int64 k <- rd(cx, L_KIND);
+        $if (k == K_EOF || k == K_SEMI) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), ")"); $break; }
+        $if (tok_is_op(cx, op1(40))) { d <- d + 1; }
+        $if (tok_is_op(cx, op1(41))) { $if (d == 0) { lex_next(cx); $break; } d <- d - 1; }
+        lex_next(cx);
+    }
+    $if (vir_atomic_result(6)) { vir_def(cx, VO_ATOMIC | (T_U64 <&s 8), T_U64, 0, 0, 6); }
+    $else { vir_emit(cx, VO_ATOMIC | (T_U64 <&s 8), 0, 0, 0, 6); }
+    end_stmt(cx);
+}
+
 $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     $var: int64 owned <- rd(cx, C_OWNDECL);
     wr(cx, C_OWNDECL, 0);
@@ -8980,6 +9103,7 @@ $fn: parse_stmt(ptr cx) -> void {
     $if (k == K_DOLLAR) {
         $var: ptr p <- tok_ptr(cx);
         $var: int64 n <- tok_len(cx);
+        $if (name_is(p, n, "$fence")) { stmt_fence(cx); $ret; }
         $if (name_is(p, n, "$var")) { stmt_decl(cx, 0); $ret; }
         $if (name_is(p, n, "$const")) { stmt_decl(cx, 1); $ret; }
         $if (name_is(p, n, "$own")) { wr(cx, C_OWNDECL, 1); stmt_decl(cx, 0); $ret; }
@@ -9093,6 +9217,9 @@ $fn: parse_stmt(ptr cx) -> void {
 
 # the operation of a compound assignment token (+= -= *= /= %= &= |= ^=), or 0
 $fn: compound_op(ptr cx) -> int64 {
+    $if (tok_is_op(cx, op3(43, 37, 61))) { $ret VO_ADD + WOP; }
+    $if (tok_is_op(cx, op3(45, 37, 61))) { $ret VO_SUB + WOP; }
+    $if (tok_is_op(cx, op3(42, 37, 61))) { $ret VO_MUL + WOP; }
     $if (tok_is_op(cx, op2(43, 61))) { $ret VO_ADD; }
     $if (tok_is_op(cx, op2(45, 61))) { $ret VO_SUB; }
     $if (tok_is_op(cx, op2(42, 61))) { $ret VO_MUL; }
@@ -9113,7 +9240,7 @@ $fn: stmt_compound_local(ptr cx, int64 op, int64 li, int64 at) -> void {
     parse_expr(cx);
     ps_pop_left(cx);
     wr(cx, V_SRCOFF, at);
-    combine(cx, op);
+    combine_op(cx, op);
     $if (ty != T_ERR && rd(cx, P_T) != T_ERR && coerce(cx, ty)) {
         $var: int64 v <- mat(cx);
         $if (rd(cx, P_T) != T_ERR) { vir_emit(cx, VO_STLOC | ((ty) <&s 8), 0, v, 0, rd(lr, 24)); }
@@ -9135,7 +9262,7 @@ $fn: stmt_compound(ptr cx, int64 op) -> void {
     parse_expr(cx);
     ps_pop_left(cx);
     wr(cx, V_SRCOFF, at);
-    combine(cx, op);
+    combine_op(cx, op);
     $if (rd(cx, P_T) != T_ERR && coerce(cx, lty)) {
         $var: int64 v <- mat(cx);
         $if (rd(cx, P_T) != T_ERR) { vir_emit(cx, VO_STORE | (ty_mach(cx, lty) <&s 8), 0, laddr, v, 0); }
@@ -9847,6 +9974,84 @@ $fn: parse_const_array(ptr cx, int64 ty, ptr np, int64 nl, int64 at) -> void {
     }
 }
 
+# a top level declaration of static storage: "$var", "$static" or a buffer type written first ("$buf[uint8:64] name;")
+$fn: at_global(ptr cx) -> bool { $ret at_word(cx, "$var") || at_word(cx, "$static") || at_word(cx, "$buf"); }
+# consumes the keyword of such a declaration (the buffer form has none: its type follows)
+$fn: global_keyword(ptr cx) -> void { $if (!at_word(cx, "$buf")) { lex_next(cx); accept_op(cx, op1(58)); } }
+
+# the constant initial value of type ty written into buf at off: arrays "[a, b, ...]" (or "[]"), struct literals, scalars and text; false after a diagnostic.
+# Text records a relocation in pend (position in buf, offset in the string pool)
+$fn: const_fill(ptr cx, int64 ty, ptr buf, int64 off, ptr pend, ptr npend) -> bool {
+    $var: int64 at <- rd(cx, L_START);
+    # "[]" leaves any aggregate (a list among them) empty: all zero
+    $if (ty_is_aggr(cx, ty) && !ty_is_array(cx, ty) && tok_is_op(cx, op1(91))) {
+        $var: ptr esv <- arena_alloc(cx, LEX_SAVE_BYTES);
+        lex_save(cx, esv);
+        lex_next(cx);
+        $if (tok_is_op(cx, op1(93))) { lex_next(cx); $ret true; }
+        lex_restore(cx, esv);
+        diag_emit(cx, E_UNSUPPORTED, at, "a global aggregate initializer other than []");
+        $ret false;
+    }
+    $if (ty_is_array(cx, ty)) {
+        $var: int64 et <- ty_pointee(cx, ty);
+        $var: int64 want <- rd(ty_rec(cx, ty), 48);
+        $var: int64 esz <- ty_size_of(cx, et);
+        $if (!expect_op(cx, op1(91), "[")) { $ret false; }
+        $var: int64 n <- 0;
+        $loop {
+            skip_semis(cx);
+            $if (tok_is_op(cx, op1(93))) { lex_next(cx); $break; }
+            $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "]"); $ret false; }
+            $if (n >= want) { diag_emit(cx, E_ARG_COUNT, at, "the literal has more elements than the array"); $ret false; }
+            $if (!const_fill(cx, et, buf, off + n * esz, pend, npend)) { $ret false; }
+            n <- n + 1;
+            skip_semis(cx);
+            $if (!accept_op(cx, op1(44))) { skip_semis(cx); $if (!expect_op(cx, op1(93), "]")) { $ret false; } $break; }
+        }
+        $if (n != 0 && n != want) { diag_emit(cx, E_ARG_COUNT, at, "the literal has a different number of elements than the array"); $ret false; }
+        $ret true;
+    }
+    $if (ty_is_struct(cx, ty) && ty != str_type(cx)) {
+        $if (rd(cx, L_KIND) != K_IDENT || ty_find_named(cx, tok_ptr(cx), tok_len(cx)) != ty) { diag_emit(cx, E_EXPECTED, at, "the struct literal of this type"); $ret false; }
+        lex_next(cx);
+        $if (!tok_is_op(cx, op1(123))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "{"); $ret false; }
+        $ret const_struct_fields(cx, ty, buf, off, pend, npend);
+    }
+    wr(cx, P_CTX, 1);
+    parse_expr_want(cx, ty);
+    $var: bool ok <- const_store(cx, ty, buf, off, pend, npend);
+    wr(cx, P_CTX, 0);
+    $if (!ok && rd(cx, P_T) != T_ERR) { diag_emit(cx, E_BAD_OPERAND, at, "a global initializer must be constant"); }
+    $ret ok;
+}
+
+# a global with an initial value of an aggregate type: the value goes into the data image
+$fn: global_aggregate(ptr cx, ptr np, int64 nl, int64 ty, int64 at) -> void {
+    $if (!ty_need(cx, ty, at)) { skip_const_init(cx); $ret; }
+    $var: int64 sz <- ty_size_of(cx, ty);
+    $if (sz > G_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, at, "global data"); skip_const_init(cx); $ret; }
+    $var: ptr buf <- perm_alloc(cx, sz + 16);
+    $var: ptr pend <- arena_alloc(cx, 4096 * 16);
+    $var: ptr npend <- arena_alloc(cx, 16);
+    $var: int64 smark <- vir_begin(cx, 0);
+    $var: bool ok <- const_fill(cx, ty, buf, 0, pend, npend);
+    wr(cx, P_CTX, 0);
+    vir_end(cx, smark);
+    wr(cx, V_BUF, 0);
+    $if (!ok) { skip_const_init(cx); $ret; }
+    $if (rd(cx, P_GREAL) != 0) { $ret; }
+    $if (const_find_mod(cx, np, nl, rd(cx, P_MOD)) >= 0) { diag_emit(cx, E_DUPLICATE, at, "name"); $ret; }
+    global_add(cx, np, nl, ty, 0, 0);
+    $var: int64 gof <- rd(cx, Y_GSIZE) - sz;
+    $var: ptr img <- rd(cx, Y_GDATA) as ptr;
+    $if (img as int64 == 0) { $ret; }
+    mem_copy(img + gof, buf, sz);
+    $if (gof + sz > rd(cx, Y_GINIT)) { wr(cx, Y_GINIT, gof + sz); }
+    $var: int64 k <- 0;
+    $while (k < rd(npend, 0)) { reloc_add(cx, RELOC_GLOBAL + gof + rd(pend, k * 16), rd(pend, k * 16 + 8)); k <- k + 1; }
+}
+
 # after "$var :" at file level: "Type name [<- constant] ;" or "name : Type [<- constant] ;" (static storage, zero unless initialised)
 # skips the rest of an initializer up to the ';' that ends it (the ';' stays), balancing brackets
 $fn: skip_const_init(ptr cx) -> void {
@@ -9872,11 +10077,9 @@ $fn: parse_top_var(ptr cx) -> void {
     $if (ty == T_VOID) { diag_emit(cx, E_TYPE_MISMATCH, at, "a variable cannot be void"); }
     $if (accept_op(cx, op2(60, 45))) {
         $if (ty != T_ERR && ty_is_aggr(cx, ty)) {
-            # an aggregate global starts zeroed; only the empty literal is accepted as its initializer
-            $var: int64 empty <- 0;
-            $if (tok_is_op(cx, op1(91))) { lex_next(cx); $if (tok_is_op(cx, op1(93))) { empty <- 1; } }
-            $if (empty == 0) { diag_emit(cx, E_UNSUPPORTED, at, "a global aggregate initializer other than []"); }
-            $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); }
+            global_aggregate(cx, np, nl, ty, at);
+            end_stmt(cx);
+            $ret;
         } $else $if (ty == T_ERR) {
             # the type is unknown: its initializer is not looked at (nothing in it can be checked)
             skip_const_init(cx);
@@ -9988,8 +10191,8 @@ $fn: prescan_decls(ptr cx) -> void {
             parse_top_const(cx);
             $continue;
         }
-        $if (depth == 0 && at_word(cx, "$var")) {
-            lex_next(cx); accept_op(cx, op1(58));
+        $if (depth == 0 && at_global(cx)) {
+            global_keyword(cx);
             parse_top_var(cx);
             $continue;
         }
@@ -10100,8 +10303,8 @@ $fn: parse_top_level(ptr cx) -> void {
         $if (at_word(cx, "$stmac")) { decl_stmac(cx); $continue; }
         $if (at_word(cx, "$impl")) { parse_impl(cx, 0); $continue; }
         $if (at_word(cx, "$trait")) { skip_to_brace(cx); skip_body(cx); $continue; }
-        $if (at_word(cx, "$var")) {
-            lex_next(cx); accept_op(cx, op1(58));
+        $if (at_global(cx)) {
+            global_keyword(cx);
             wr(cx, P_GREAL, 1);
             parse_top_var(cx);
             wr(cx, P_GREAL, 0);

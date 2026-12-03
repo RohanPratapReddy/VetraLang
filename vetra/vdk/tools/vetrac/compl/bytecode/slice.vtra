@@ -158,6 +158,13 @@ $fn: coerce_slice(ptr cx, int64 want) -> bool {
     $var: int64 t <- rd(cx, P_T);
     $var: int64 inner <- t;
     $if (ty_is_ref(cx, t)) { inner <- ty_pointee(cx, t); }
+    $if (inner == str_type(cx) && inner >= T_USER && ty_first_arg(cx, want) == T_U8 && (ty_is_ref(cx, t) || rd(cx, P_K) == 2)) {
+        # a text is its bytes: the slice views them
+        $var: int64 sa <- mat(cx);
+        $var: int64 sd <- vir_def(cx, VO_LOAD | (T_PTR <&s 8), T_PTR, sa, 0, 0);
+        slice_value(cx, want, sd, vir_def(cx, VO_LOAD | (T_U64 <&s 8), T_U64, ptr_plus(cx, sa, 8), 0, 0));
+        $ret true;
+    }
     $if (!(ty_is_array(cx, inner) || ty_instance_of(cx, inner, "$list"))) { $ret false; }
     $var: int64 elem <- 0;
     $if (ty_is_array(cx, inner)) { elem <- ty_pointee(cx, inner); } $else { elem <- ty_first_arg(cx, inner); }
@@ -167,6 +174,25 @@ $fn: coerce_slice(ptr cx, int64 want) -> bool {
     $var: ptr src <- arena_alloc(cx, 32);
     slice_source(cx, inner, addr, src);
     slice_value(cx, want, rd(src, 0), rd(src, 8));
+    $ret true;
+}
+
+# the current value is a byte slice (or a reference to one) and a text is wanted: the text views the same bytes and owns nothing
+$fn: coerce_text(ptr cx) -> bool {
+    $var: int64 t <- rd(cx, P_T);
+    $var: int64 inner <- t;
+    $if (ty_is_ref(cx, t)) { inner <- ty_pointee(cx, t); }
+    $if (inner < T_USER || !ty_is_slice(cx, inner) || ty_first_arg(cx, inner) != T_U8) { $ret false; }
+    $if (!ty_is_ref(cx, t) && rd(cx, P_K) != 2) { $ret false; }
+    $var: int64 want <- str_type(cx);
+    $var: int64 sa <- mat(cx);
+    $var: int64 sd <- vir_def(cx, VO_LOAD | (T_PTR <&s 8), T_PTR, sa, 0, 0);
+    $var: int64 sn <- vir_def(cx, VO_LOAD | (T_U64 <&s 8), T_U64, ptr_plus(cx, sa, 8), 0, 0);
+    $var: int64 addr <- new_region_addr(cx, want);
+    vir_emit(cx, VO_MEMZERO, 0, addr, 0, ty_size_of(cx, want));
+    vir_emit(cx, VO_STORE | (T_PTR <&s 8), 0, addr, sd, 0);
+    vir_emit(cx, VO_STORE | (T_U64 <&s 8), 0, ptr_plus(cx, addr, 8), sn, 0);
+    p_set(cx, 2, want, addr);
     $ret true;
 }
 
@@ -246,4 +272,32 @@ $fn: view_member(ptr cx, int64 t, int64 addr, ptr np, int64 nl, int64 at) -> boo
     wr(cx, V_SRCOFF, at);
     set_at_address(cx, ptr_plus(cx, addr, rd(fr, 24)), rd(fr, 16));
     $ret true;
+}
+
+# $slice(pointer, count): the view of count elements from pointer; the element type is that of a reference given as pointer, else of the slice expected, else uint8
+$fn: parse_slice_of(ptr cx, int64 want, int64 at) -> void {
+    $if (!expect_op(cx, op1(40), "(")) { p_err(cx); $ret; }
+    parse_expr(cx);
+    $var: int64 pt <- rd(cx, P_T);
+    $if (pt == T_ERR) { p_err(cx); $ret; }
+    $var: int64 elem <- 0 - 1;
+    $if (ty_is_ref(cx, pt)) { elem <- ty_pointee(cx, pt); }
+    $else $if (pt != T_PTR) { p_fail(cx, E_TYPE_MISMATCH, "$slice starts at a pointer"); p_err(cx); $ret; }
+    $var: int64 data <- mat(cx);
+    $if (!expect_op(cx, op1(44), ",")) { p_err(cx); $ret; }
+    parse_expr_want(cx, T_U64);
+    $var: int64 ct <- rd(cx, P_T);
+    $if (ct == T_ERR) { p_err(cx); $ret; }
+    $if (ct != T_ILIT && ty_is_int(ct) && ct != T_U64) { cast_to(cx, T_U64); }
+    $if (!coerce(cx, T_U64)) { p_err(cx); $ret; }
+    $var: int64 count <- mat(cx);
+    $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+    $if (elem < 0) {
+        $var: int64 w <- want;
+        $if (w >= T_USER && ty_is_ref(cx, w)) { w <- ty_pointee(cx, w); }
+        $if (w >= T_USER && ty_is_slice(cx, w)) { elem <- ty_first_arg(cx, w); } $else { elem <- T_U8; }
+    }
+    $var: int64 st <- ty_slice(cx, elem, at);
+    $if (st == T_ERR) { p_err(cx); $ret; }
+    slice_value(cx, st, data, count);
 }

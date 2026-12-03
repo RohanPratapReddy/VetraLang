@@ -13,7 +13,14 @@
 | Derived `==` errors pointing into generated text | fixed | reported at the derive |
 | `fabric.vtra` undefined `PipelineKernel` | fixed by its owner | `--lib` of `kernels/priority/fabric.vtra` has no diagnostics |
 | Six numeric kernels failing as libraries | fixed | `--lib --seed-dialect` (`--with=modular.vtra` for combin and crypto, `--with=elementary.vtra` for numerical and callback); elementary, numerical and callback kernel checks of the seed tests pass with compl builds |
-| Library files compiling (rebaseline, compiler causes) | pending | |
+| Library files compiling (rebaseline, compiler causes) | in progress | causes fixed so far are listed below this table |
+| Certificate verification: revocation not enforced, anchor not checked (sealing audit) | fixed | fails closed: `--may-certify` is required, revocation is strict unless `--revocation soft`; `--vrl`, `--revoked-key`; name_permit, path_len and product_prefixes enforced; `tests/vetrac/compl/vc_check.py` 62/0 |
+| Cryptography in the compiler: unaudited, constant time unchecked | partly | secret sharing multiplication made constant time; field, scalar, stream and authenticator code read for secret dependent branches and indices; still unaudited, timing never measured, commitment comparisons stop at the first difference |
+| Compare and branch not fused after SSA conversion removed a store (translation audit) | fixed | the canonical form is written |
+| Entry function and `META` language byte (translation audit) | fixed | `--entry=name`, `--source-language=n` |
+| Data image relocations (translation audit) | partly | globals may hold text (pool addresses) in all three containers; addresses of globals or functions in globals pending |
+| Importable VBF writer, foreign records, external imports, saturating conversions in VIR, word form writer (translation audit) | pending | |
+| Module level `$static` and `$buf` storage with constant initial values | fixed | `lang/static_storage`; `sha256`, `sha512`, `xxhash` compile as libraries |
 | Documentation code samples compiling (rebaseline) | pending | |
 | Bypass: further code generation, VBF section 22 and recovery | pending | |
 | Sync: VBF section 23, bit 21, revision 7, check 21, DCVBF items | pending | containers refused (E1-2449) |
@@ -21,6 +28,10 @@
 | Sync: effect inference and lints | pending | |
 | Optimization passes -O1..-O3 | pending | |
 | Back ends ARM64, RISC-V, Windows PE, macOS Mach-O, BSD | pending | |
+
+Library causes fixed: float members `to_bits()`, `is_nan()`, `is_infinite()`, `is_finite()`, `abs()`; text and byte slices convert both ways (one type in the level one B rules); `$await call()?` waits before it tries; `&function`; `$slice(pointer, count)`; `$buf[T:n]` types; `$fence(...)`; the wrapping operators `+% -% *%` and their compound forms; arguments of the numbered system call builtins take any integer.
+
+Library sources reported, not edited: `_base/ucf/ucf.vtra` imports standard library modules that do not exist (`core::value_container`, `core::hash::digest`, ...); `_base/stdio/direct/terminal.vtra` calls `io_is_tty` without importing `console`; `_base/stdio/scan.vtra` and `_base/crypto/os_entropy.vtra` use `-w`, which is no operator (`-%` is).
 
 ## Why library compiling stopped
 The compiler reserves a large virtual arena at start (`ARENA_VIRTUAL` is 8 GiB in `compl/common/base.vtra`, plus a further reservation reported at 4 GiB). Agents had been

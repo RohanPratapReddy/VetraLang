@@ -181,16 +181,18 @@ $fn: dcv_rewrap_cli(ptr cx, int64 argc, ptr argv) -> int64 {
 # are matched against
 # ============================================================================
 
-# GF(2^8), polynomial 0x11D
+# GF(2^8), polynomial 0x11D; the same steps for every value (the operands are key shares)
 $fn: g8_mul(int64 a, int64 b) -> int64 {
     $var: int64 r <- 0;
     $var: int64 x <- a;
     $var: int64 y <- b;
-    $while (y != 0) {
-        $if ((y & 1) == 1) { r <- r ^ x; }
+    $var: int64 i <- 0;
+    $while (i < 8) {
+        r <- r ^ (x & (0 - (y & 1)));
         x <- x <&s 1;
-        $if (x >= 256) { x <- x ^ 0x11D; }
+        x <- x ^ (0x11D & (0 - ((x >&s 8) & 1)));
         y <- y >&s 1;
+        i <- i + 1;
     }
     $ret r;
 }
@@ -335,7 +337,7 @@ $fn: dcv_tier1_facts(ptr cx, ptr st, ptr k1, ptr vv) -> int64 {
 $const: int64 AP_BODY <- 204;
 $const: int64 AP_SIZE <- 268;
 
-# compl --dcv-approve FILE --seed HEX --to PUBHEX -o OUT [--vc FILE [--chain FILE]... --anchor HEX [--at N]] [--raw-key]: the approver opens the share that was wrapped to
+# compl --dcv-approve FILE --seed HEX --to PUBHEX -o OUT [--vc FILE [--chain FILE]... --anchor HEX --may-certify SCOPES [trust options] [--at N]] [--raw-key]: the approver opens the share that was wrapped to
 # its key and wraps it to the requester; with a policy 1 module the approver needs a certificate with the scope source-recovery and the constraint recovery_approver
 $fn: dcv_approve_cli(ptr cx, int64 argc, ptr argv) -> int64 {
     $var: ptr fp <- load_i64(argv + 16) as ptr;
@@ -380,6 +382,7 @@ $fn: dcv_approve_cli(ptr cx, int64 argc, ptr argv) -> int64 {
     $var: int64 ai <- 2;
     $while (ai < argc) { $var: ptr aa <- load_i64(argv + ai * 8) as ptr; $if (name_is(aa, str_len(aa), "--raw-key")) { raw <- 1; } ai <- ai + 1; }
     $if (rd(st, 104) == 1 && raw == 0) {
+        $if (!vc_trust_cli(cx, argc, argv)) { $ret 1; }
         $var: ptr vcp <- vc_opt(argc, argv, "--vc");
         $var: ptr ah <- vc_opt(argc, argv, "--anchor");
         $if (vcp as int64 == 0 || ah as int64 == 0 || str_len(ah) != 64) { $ret dcv_fail(cx, "an approver needs a certificate: --vc FILE --anchor HEX (or --raw-key)"); }

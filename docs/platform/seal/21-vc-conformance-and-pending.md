@@ -1,6 +1,7 @@
 # VC: CONFORMANCE TESTS, FAILURE MODES AND PENDING CONVENTIONS
 
 - **NOTE**: The test plan for VC parsers, validators, issuers and revocation handling, with the **negative tests** the owner asks for (wrong VC, expired, revoked, scope mismatch), the failure modes of the VC layer, and the VC subset of the pending list. The master pending list (all `R10-DCV-nn`) is in [`../dcvbf/19-status-licensing-and-pending-conventions.md`](../dcvbf/19-status-licensing-and-pending-conventions.md); the DCVBF tests are in [`../dcvbf/15-conformance-tests.md`](../dcvbf/15-conformance-tests.md). Nothing is implemented.
+- **NOTE (implementation, compl)**: `compl --vc-verify`, `--dcv-recover`, `--dcv-approve` and `--recipient-vc` fail closed. The anchor given with `--anchor` certifies only the scopes named with `--may-certify`. Revocation is `strict` by default: every certificate of the chain needs a list of its issuer (`--vrl`) that is not past `next_update`; `--revocation soft` turns missing or stale data into a warning. A revoked serial or key (list or `--revoked-key`) is always refused. There is no trust store file and no stored epoch, so rollback of lists is not detected across runs. `name_permit`, strictly smaller `path_len` and `product_prefixes` (with `--product`) are enforced.
 - **NOTE (status)**: DESIGN. Rows marked **V** have a computed vector in [`20-vc-test-vectors-and-worked-example.md`](20-vc-test-vectors-and-worked-example.md); **L** are logical tests with the result defined here.
 
 ## Table of Contents

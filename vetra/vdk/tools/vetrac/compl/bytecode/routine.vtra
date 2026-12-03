@@ -192,7 +192,18 @@ $fn: await_value(ptr cx, int64 ht, int64 at) -> void {
 $fn: parse_await(ptr cx) -> void {
     $var: int64 at <- rd(cx, L_START);
     lex_next(cx);
+    # "$await call()?" waits first and then tries the result
+    wr(cx, C_NOTRY, 1);
     parse_unary(cx);
+    wr(cx, C_NOTRY, 0);
+    await_current(cx, at);
+    $if (tok_is_op(cx, op1(63))) {
+        postfix_tail(cx, 0);
+        $if (rd(cx, P_T) != T_ERR && ty_instance_of(cx, rd(cx, P_T), "$handle")) { await_value(cx, rd(cx, P_T), at); }
+    }
+}
+# the current value is the operand of $await at at
+$fn: await_current(ptr cx, int64 at) -> void {
     $var: int64 ht <- rd(cx, P_T);
     $if (ht == T_ERR) { $ret; }
     $if (ht == T_VOID || ty_instance_of(cx, ht, "Option") || ty_instance_of(cx, ht, "Result")) { $ret; }

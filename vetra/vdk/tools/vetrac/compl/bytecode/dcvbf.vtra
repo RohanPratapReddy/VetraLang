@@ -1,6 +1,7 @@
 # dcvbf: cryptography and the DCVBF recovery container for the main compiler (seed dialect). UNAUDITED: every primitive is checked against its
 # RFC known-answer vectors and cross-checked with an independent implementation (tests/vetrac/compl/crypto_check.py), nothing more.
-# Conventions: byte buffers are `ptr`; words live in memory slots; no secret-dependent branch or index in the field and stream code.
+# Conventions: byte buffers are `ptr`; words live in memory slots; no secret-dependent branch or index in the field, scalar, stream, authenticator and
+# secret sharing code (read in the source; timing was never measured, and comparisons of derived commitments stop at the first difference).
 $const: int64 VC_SIZE <- 176;
 $const: int64 SC_RECOVERY <- 64;
 $const: int64 TF_NN <- 0;
@@ -3049,6 +3050,15 @@ $fn: fl_swap_pred(int64 p) -> int64 {
     $ret p;
 }
 $fn: fl_is_intty(int64 t) -> bool { $ret t >= 0 && (t == T_BOOL || ty_is_int(t)); }
+# nothing but removed records stands between record a and record b (the stores that the conversion to value form took away do not separate a
+# comparison from the branch that uses it)
+$fn: fl_next_to(ptr fx, int64 a, int64 b) -> bool {
+    $if (a < 0 || a >= b) { $ret false; }
+    $var: int64 k <- a + 1;
+    $while (k < b) { $if (rd(fl_rec(fx, k), 0) != 0xFFFE) { $ret false; } k <- k + 1; }
+    $ret true;
+}
+
 $fn: fl_canon(ptr fx) -> void {
     $var: ptr cx <- rd(fx, 80) as ptr;
     $var: int64 n <- rd(fx, 8);
@@ -3106,7 +3116,7 @@ $fn: fl_canon(ptr fx) -> void {
                 $var: int64 cnd <- rd(tr, 16);
                 $var: ptr cr <- fl_rec(fx, cnd);
                 $var: int64 co <- rd(cr, 0);
-                $if (cnd == t - 1 && rd(uc, cnd * 8) == 1 && co >= 0x58 && co <= 0x61 && fl_is_intty(rd(fl_rec(fx, rd(cr, 16)), 64)) && fl_is_intty(rd(fl_rec(fx, rd(cr, 24)), 64))) {
+                $if (fl_next_to(fx, cnd, t) && cnd >= rd(bf, b * 8) && rd(uc, cnd * 8) == 1 && co >= 0x58 && co <= 0x61 && fl_is_intty(rd(fl_rec(fx, rd(cr, 16)), 64)) && fl_is_intty(rd(fl_rec(fx, rd(cr, 24)), 64))) {
                     $var: int64 pr <- co - 0x58;
                     $var: int64 xa <- rd(cr, 16);
                     $var: int64 xb <- rd(cr, 24);
@@ -4061,6 +4071,50 @@ $fn: fl_function(ptr cx, ptr mx, ptr tab, int64 fi, ptr fi2uid) -> ptr {
     $ret fl_encode(fx);
 }
 
+# one data blob of the core form. The relocations of the compiler that lie in [base, base + len) are its slots: sorted by position and zero in the file. A target
+# below 2^33 is an offset in the pool (blob number pool), one above it a function. A blob without bytes in memory (len 0) has no list
+$fn: cv_put_blob(ptr cx, ptr dt, ptr data, int64 len, int64 base, int64 pool, ptr fi2uid) -> void {
+    $var: int64 all <- rd(cx, Y_NRELOC);
+    $var: ptr srt <- arena_alloc(cx, all * 16 + 16);
+    $var: int64 n <- 0;
+    $var: int64 i <- 0;
+    $while (i < all) {
+        $var: int64 ka <- rd(rd(cx, Y_RELOC) as ptr, i * 16);
+        $var: int64 kb <- rd(rd(cx, Y_RELOC) as ptr, i * 16 + 8);
+        $if (ka >= base && ka < base + RELOC_GLOBAL) {
+            $var: int64 at <- ka - base;
+            $var: int64 j <- n;
+            $while (j > 0 && rd(srt, (j - 1) * 16) > at) { wr(srt, j * 16, rd(srt, (j - 1) * 16)); wr(srt, j * 16 + 8, rd(srt, (j - 1) * 16 + 8)); j <- j - 1; }
+            wr(srt, j * 16, at); wr(srt, j * 16 + 8, kb);
+            n <- n + 1;
+        }
+        i <- i + 1;
+    }
+    $var: int64 dflag <- 0;
+    $if (n > 0) { dflag <- 2; }
+    bb_u8(dt, dflag as uint64); bb_u8(dt, 0); bwu(dt, len as uint64);
+    $if (n == 0) { bb_put(dt, data, len as uint64); $ret; }
+    $var: ptr copy <- arena_alloc(cx, len + 8);
+    mem_copy(copy, data, len);
+    $var: ptr rt <- bw_new(cx, n * 24 + 16);
+    bwu(rt, n as uint64);
+    $var: int64 pend <- 0;
+    i <- 0;
+    $while (i < n) {
+        $var: int64 sat <- rd(srt, i * 16);
+        $var: int64 stg <- rd(srt, i * 16 + 8);
+        $if (sat < pend || sat + 8 > len) { fatal(cx, "data relocations overlap or leave the data", 41); }
+        bwu(rt, (sat - pend) as uint64);
+        $if (stg >= 8589934592) { bb_u8(rt, 1); bwu(rt, rd(fi2uid, (stg - 8589934592) * 8) as uint64); }
+        $else { bb_u8(rt, 0); bwu(rt, pool as uint64); bwu(rt, stg as uint64); }
+        mem_zero(copy + sat, 8);
+        pend <- sat + 8;
+        i <- i + 1;
+    }
+    bb_put(dt, copy, len as uint64);
+    bb_put(dt, bb_ptr(rt), bb_len(rt));
+}
+
 # the declaration sections and the function bodies of the module, read back from the stored function section so that what is written is what a reader sees
 $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) -> int64 {
     $var: int64 nf <- rd(cx, B_NFN);
@@ -4336,7 +4390,10 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
         $if (rd(mx, 128) > 0) {
             # constants: the initial bytes of the global image first (kind `bytes`), then the data addresses in order of first use; blobs follow the same order
             $var: int64 npool <- 0;
-            $if (rd(mx, 128) > ninit) { npool <- 1; }
+            $var: int64 nglr <- 0;
+            $var: int64 gq <- 0;
+            $while (gq < rd(cx, Y_NRELOC)) { $if (rd(rd(cx, Y_RELOC) as ptr, gq * 16) >= RELOC_GLOBAL) { nglr <- nglr + 1; } gq <- gq + 1; }
+            $if (rd(mx, 128) > ninit || nglr > 0) { npool <- 1; }
             $var: ptr cn <- bw_new(cx, rd(mx, 128) * 12 + 16);
             bwu(cn, rd(mx, 128) as uint64);
             $if (ninit == 1) { bb_u8(cn, 6); bwu(cn, rd(rd(mx, 104) as ptr, rd(rowt, (nfr + nimp) * 8) * 8) as uint64); bwu(cn, 0); }
@@ -4344,48 +4401,8 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
             $while (i < rd(mx, 128)) { bb_u8(cn, 2); bwu(cn, ninit as uint64); bwu(cn, rd(rd(mx, 120) as ptr, i * 8) as uint64); i <- i + 1; }
             $var: ptr dt <- bw_new(cx, rd(cx, Y_STR_LEN) + rd(cx, Y_GINIT) + 64);
             bwu(dt, (ninit + npool) as uint64);
-            $if (ninit == 1) {
-                bb_u8(dt, 0); bb_u8(dt, 0); bwu(dt, rd(cx, Y_GINIT) as uint64);
-                bb_put(dt, rd(cx, Y_GDATA) as ptr, rd(cx, Y_GINIT) as uint64);
-            }
-            $if (npool == 1) {
-            $var: int64 nrl <- rd(cx, Y_NRELOC);
-            $var: int64 dflag <- 0;
-            $if (nrl > 0) { dflag <- 2; }
-            bb_u8(dt, dflag as uint64); bb_u8(dt, 0); bwu(dt, rd(cx, Y_STR_LEN) as uint64);
-            $var: ptr pool <- arena_alloc(cx, rd(cx, Y_STR_LEN) + 8);
-            mem_copy(pool, rd(cx, Y_STR_BASE) as ptr, rd(cx, Y_STR_LEN));
-            $if (nrl > 0) {
-                # the slots, sorted by position, hold zero in the file
-                $var: ptr srt <- arena_alloc(cx, nrl * 16 + 16);
-                $var: int64 si <- 0;
-                $while (si < nrl) {
-                    $var: int64 ka <- rd(rd(cx, Y_RELOC) as ptr, si * 16);
-                    $var: int64 kb <- rd(rd(cx, Y_RELOC) as ptr, si * 16 + 8);
-                    $var: int64 sj <- si;
-                    $while (sj > 0 && rd(srt, (sj - 1) * 16) > ka) { wr(srt, sj * 16, rd(srt, (sj - 1) * 16)); wr(srt, sj * 16 + 8, rd(srt, (sj - 1) * 16 + 8)); sj <- sj - 1; }
-                    wr(srt, sj * 16, ka); wr(srt, sj * 16 + 8, kb);
-                    si <- si + 1;
-                }
-                $var: ptr rt2 <- bw_new(cx, nrl * 24 + 16);
-                bwu(rt2, nrl as uint64);
-                $var: int64 pend <- 0;
-                si <- 0;
-                $while (si < nrl) {
-                    $var: int64 sat <- rd(srt, si * 16);
-                    $var: int64 stg <- rd(srt, si * 16 + 8);
-                    $if (sat < pend || sat + 8 > rd(cx, Y_STR_LEN)) { fatal(cx, "data relocations overlap or leave the data", 41); }
-                    bwu(rt2, (sat - pend) as uint64);
-                    $if (stg >= 8589934592) { bb_u8(rt2, 1); bwu(rt2, rd(fi2uid, (stg - 8589934592) * 8) as uint64); }
-                    $else { bb_u8(rt2, 0); bwu(rt2, ninit as uint64); bwu(rt2, stg as uint64); }
-                    mem_zero(pool + sat, 8);
-                    pend <- sat + 8;
-                    si <- si + 1;
-                }
-                bb_put(dt, pool, rd(cx, Y_STR_LEN) as uint64);
-                bb_put(dt, bb_ptr(rt2), bb_len(rt2));
-            } $else { bb_put(dt, pool, rd(cx, Y_STR_LEN) as uint64); }
-            }
+            $if (ninit == 1) { cv_put_blob(cx, dt, rd(cx, Y_GDATA) as ptr, rd(cx, Y_GINIT), RELOC_GLOBAL, ninit, fi2uid); }
+            $if (npool == 1) { cv_put_blob(cx, dt, rd(cx, Y_STR_BASE) as ptr, rd(cx, Y_STR_LEN), 0, ninit, fi2uid); }
             vbf_extra(cx, 4, bb_ptr(cn), bb_len(cn) as int64);
             vbf_extra(cx, 5, bb_ptr(dt), bb_len(dt) as int64);
         }
@@ -6926,6 +6943,19 @@ $fn: core_backend(ptr cx, ptr file, int64 len) -> int64 {
         }
         kq <- kq + 1;
     }
+    # addresses of pool data that the initial value of a global holds
+    $var: int64 gblob <- 0 - 1;
+    $if (nglob == 1 && rd(vx, 232) == 1) { gblob <- rd(rd(vx, 56) as ptr, (rd(vx, 224) - 1) * 8); }
+    $if (gblob >= 0 && rd(rd(vx, 200) as ptr, gblob * 8) > 0) {
+        $if (pblob < 0) { pblob <- rd(rd(rd(vx, 192) as ptr, gblob * 8) as ptr, 16); }
+        $var: ptr grel <- rd(rd(vx, 192) as ptr, gblob * 8) as ptr;
+        $var: int64 gq <- 0;
+        $while (gq < rd(rd(vx, 200) as ptr, gblob * 8)) {
+            $if (rd(grel, gq * 32 + 8) != 0 || rd(grel, gq * 32 + 16) != pblob || pblob == gblob) { fatal(cx, "a global may hold addresses of the pool only", 40); }
+            reloc_add(cx, RELOC_GLOBAL + rd(grel, gq * 32), rd(grel, gq * 32 + 24));
+            gq <- gq + 1;
+        }
+    }
     $if (pblob >= 0) { wr(cx, Y_STR_BASE, rd(rd(vx, 184) as ptr, pblob * 8)); wr(cx, Y_STR_LEN, rd(rd(vx, 80) as ptr, pblob * 8)); }
     $if (pblob >= 0) {
         # the addresses stored in the pool: a data address is a pool offset, a function address the index of the function
@@ -7216,6 +7246,9 @@ $fn: vc_narrowing(ptr cx, ptr child, ptr issuer) -> int64 {
     $var: ptr lp <- arena_alloc(cx, 32);
     $if ((rd(child, 104) & ~128 & ~rd(issuer, 104)) != 0) { $ret vc_err(cx, VCE_CHAIN, "a child holds a scope its issuer does not"); }
     $if (rd(child, 88) < rd(issuer, 88) || rd(child, 96) > rd(issuer, 96)) { $ret vc_err(cx, VCE_CHAIN, "validity is not nested in the issuer's"); }
+    $var: ptr np <- vc_constraint(issuer, 2, lp);
+    $if (np as int64 != 0 && !vc_str_list_has(np, load_i64(lp), rd(child, 48) as ptr, rd(child, 56), 1)) { $ret vc_err(cx, VCE_CHAIN, "name_permit of the issuer does not cover the subject name"); }
+    $if ((rd(child, 104) & 128) != 0 && rd(issuer, 112) != 255 && rd(child, 112) >= rd(issuer, 112)) { $ret vc_err(cx, VCE_CHAIN, "path_len of a child certificate authority is not smaller than the issuer's"); }
     $var: ptr ih <- vc_constraint(issuer, 5, lp);
     $var: ptr ch <- vc_constraint(child, 5, lp + 8);
     $if (ih as int64 != 0) {
@@ -7227,6 +7260,226 @@ $fn: vc_narrowing(ptr cx, ptr child, ptr issuer) -> int64 {
     $var: ptr it <- vc_constraint(issuer, 6, lp);
     $var: ptr ct <- vc_constraint(child, 6, lp + 8);
     $if (it as int64 != 0 && ct as int64 != 0) { $if (load_u8(ct) > load_u8(it)) { $ret vc_err(cx, VCE_CHAIN, "recovery_max_tier widens the issuer's"); } }
+    $ret 0;
+}
+# ---- the trust settings that stand for the entries of a trust store (docs/platform/seal/14 Section 2 and 16): what the anchor may certify, the revocation lists
+# and the locally revoked keys. Everything fails closed: without --may-certify no certificate is accepted, and without --revocation soft every certificate of a
+# chain needs a fresh list of its issuer.
+# record: 0 may_certify mask (0 none stated), 8 mode (0 strict, 1 soft), 16 number of lists, 24 number of revoked keys, 32 list paths (16), 160 revoked keys (16, 32 bytes each as pointers)
+$const: int64 VCE_UNAVAIL <- 7668;
+$fn: vc_trust(ptr cx) -> ptr {
+    $var: ptr t <- rd(cx, C_TRUST) as ptr;
+    $if (t as int64 == 0) { t <- arena_alloc(cx, 288); mem_zero(t, 288); wr(cx, C_TRUST, t as int64); }
+    $ret t;
+}
+# a comma separated list of scope names as a mask; 0 when a name is unknown
+$fn: vc_scope_list(ptr s) -> int64 {
+    $var: int64 mask <- 0;
+    $var: int64 i <- 0;
+    $var: int64 st <- 0;
+    $var: int64 n <- str_len(s);
+    $while (i <= n) {
+        $if (i == n || load_u8(s + i) == 44) {
+            $var: int64 bit <- vc_scope_bit(s + st, i - st);
+            $if (bit == 0) { $ret 0; }
+            mask <- mask | bit; st <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $ret mask;
+}
+# 0 name is not a trust option, 1 it was taken with its value, 2 the value was refused after a message
+$fn: vc_trust_arg(ptr cx, ptr name, ptr value) -> int64 {
+    $var: int64 what <- 0;
+    $var: int64 nl <- str_len(name);
+    $if (name_is(name, nl, "--may-certify")) { what <- 1; }
+    $else $if (name_is(name, nl, "--revocation")) { what <- 2; }
+    $else $if (name_is(name, nl, "--vrl")) { what <- 3; }
+    $else $if (name_is(name, nl, "--revoked-key")) { what <- 4; }
+    $if (what == 0) { $ret 0; }
+    $if (value as int64 == 0) { out_str(2, "compl: a trust option needs a value\n"); $ret 2; }
+    $var: ptr t <- vc_trust(cx);
+    $if (what == 1) {
+        $var: int64 m <- vc_scope_list(value);
+        $if (m == 0) { out_str(2, "compl: --may-certify takes scope names separated by commas\n"); $ret 2; }
+        wr(t, 0, rd(t, 0) | m);
+    } $else $if (what == 2) {
+        $if (name_is(value, str_len(value), "strict")) { wr(t, 8, 0); }
+        $else $if (name_is(value, str_len(value), "soft")) { wr(t, 8, 1); }
+        $else { out_str(2, "compl: --revocation takes strict or soft\n"); $ret 2; }
+    } $else $if (what == 3) {
+        $if (rd(t, 16) >= 16) { out_str(2, "compl: more than 16 revocation lists\n"); $ret 2; }
+        wr(t, 32 + rd(t, 16) * 8, value as int64); wr(t, 16, rd(t, 16) + 1);
+    } $else {
+        $if (str_len(value) != 64 || rd(t, 24) >= 16) { out_str(2, "compl: --revoked-key takes 64 hex digits (at most 16 keys)\n"); $ret 2; }
+        $var: ptr lp <- arena_alloc(cx, 16);
+        wr(t, 160 + rd(t, 24) * 8, hex_decode(cx, value, lp) as int64); wr(t, 24, rd(t, 24) + 1);
+    }
+    $ret 1;
+}
+# the trust options of a command line (from argument 2 on); false after a message
+$fn: vc_trust_cli(ptr cx, int64 argc, ptr argv) -> bool {
+    $var: int64 i <- 2;
+    $while (i < argc) {
+        $var: ptr v <- 0 as ptr;
+        $if (i + 1 < argc) { v <- load_i64(argv + (i + 1) * 8) as ptr; }
+        $var: int64 r <- vc_trust_arg(cx, load_i64(argv + i * 8) as ptr, v);
+        $if (r == 2) { $ret false; }
+        $if (r == 1) { i <- i + 1; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+# one revocation list (docs/platform/seal/16 Section 2): envelope, canonical body, signature under its own issuer key. out: 0 issuer key, 8 next_update,
+# 16 entries, 24 their number
+$fn: vc_vrl_parse(ptr cx, ptr p, int64 n, ptr out) -> int64 {
+    $if (n < 84 || !mem_eq(p, "VRLIST\r\n", 8) || vc_u16(p + 8) != 1) { $ret vc_err(cx, VCE_MALFORMED, "revocation list header"); }
+    $var: int64 bl <- vc_u32(p + 12);
+    $if (bl < 0 || bl > n - 84 || n != 16 + bl + 68) { $ret vc_err(cx, VCE_MALFORMED, "revocation list length"); }
+    $var: ptr body <- p + 16;
+    $if (vc_u16(body + bl) != 1 || vc_u16(body + bl + 2) != 64) { $ret vc_err(cx, VCE_ALGORITHM, "revocation list signature algorithm"); }
+    $var: int64 pos <- 0;
+    $var: int64 last <- 0;
+    $var: int64 seen <- 0;
+    $while (pos < bl) {
+        $if (pos + 6 > bl) { $ret vc_err(cx, VCE_MALFORMED, "revocation list field"); }
+        $var: int64 tag <- vc_u16(body + pos);
+        $var: int64 len <- vc_u32(body + pos + 2);
+        $if (len < 0 || len > bl - pos - 6 || tag <= last) { $ret vc_err(cx, VCE_MALFORMED, "revocation list field"); }
+        last <- tag;
+        $var: ptr v <- body + pos + 6;
+        $if (tag == 1 || tag == 2 || tag == 3) { $if (len != 8) { $ret vc_err(cx, VCE_MALFORMED, "revocation list number"); } $if (tag == 3) { wr(out, 8, vc_u64(v)); } seen <- seen | (1 <&s tag); }
+        $else $if (tag == 4) { $if (len != 32) { $ret vc_err(cx, VCE_MALFORMED, "revocation list issuer"); } wr(out, 0, v as int64); seen <- seen | 16; }
+        $else $if (tag == 5) {
+            $if (len < 4) { $ret vc_err(cx, VCE_MALFORMED, "revocation list entries"); }
+            $var: int64 cnt <- vc_u32(v);
+            $if (cnt < 0 || cnt > 65535 || len != 4 + cnt * 42) { $ret vc_err(cx, VCE_MALFORMED, "revocation list entries"); }
+            $var: int64 i <- 0;
+            $while (i < cnt) {
+                $var: ptr e <- v + 4 + i * 42;
+                $var: int64 kind <- load_u8(e);
+                $if ((kind != 1 && kind != 2) || load_u8(e + 9) > 4) { $ret vc_err(cx, VCE_MALFORMED, "revocation list entry"); }
+                # entries are sorted by kind and value, without duplicates
+                $if (i > 0) {
+                    $var: ptr q <- v + 4 + (i - 1) * 42;
+                    $var: int64 order <- load_u8(e) as int64 - load_u8(q) as int64;
+                    $var: int64 b <- 10;
+                    $while (order == 0 && b < 42) { order <- load_u8(e + b) as int64 - load_u8(q + b) as int64; b <- b + 1; }
+                    $if (order <= 0) { $ret vc_err(cx, VCE_MALFORMED, "revocation list entries are not sorted"); }
+                }
+                wr(out, 16, (v + 4) as int64);
+                i <- i + 1;
+            }
+            wr(out, 24, cnt); seen <- seen | 32;
+        }
+        $else $if (tag < 32768) { $ret vc_err(cx, VCE_MALFORMED, "unknown critical field in a revocation list"); }
+        pos <- pos + 6 + len;
+    }
+    $if (seen != 62) { $ret vc_err(cx, VCE_MALFORMED, "a revocation list field is missing"); }
+    $if (!ed_pub_valid(cx, rd(out, 0) as ptr)) { $ret vc_err(cx, VCE_KEY, "the revocation list issuer key is not valid"); }
+    $var: ptr m <- arena_alloc(cx, bl + 32);
+    mem_copy(m, "vetra-seal/v1/revoke", 21);
+    mem_copy(m + 21, body, bl);
+    $var: ptr a <- arena_alloc(cx, 64);
+    store_i64(a, rd(out, 0)); store_i64(a + 8, m as int64); store_i64(a + 16, bl + 21); store_i64(a + 24, (body + bl + 4) as int64);
+    $if (ed25519_verify(cx, a) != 1) { $ret vc_err(cx, VCE_SIGNATURE, "the signature of a revocation list does not verify"); }
+    $ret 0;
+}
+# the key is revoked locally, or is the key identifier of a presented approval
+$fn: vc_key_hits(ptr cx, ptr vv, ptr key) -> bool {
+    $var: ptr id <- arena_alloc(cx, 16);
+    dcv_key_id(cx, key, id);
+    $var: int64 i <- 0;
+    $while (i < rd(vv, 96)) { $if (mem_eq(id, (rd(vv, 104) + i * 16) as ptr, 16)) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+# step 9 of docs/platform/seal/14: path holds np certificates, leaf first; the issuer of the last one is the anchor
+$fn: vc_revocation(ptr cx, ptr vv, ptr path, int64 np) -> int64 {
+    $var: ptr t <- vc_trust(cx);
+    $var: ptr anchor <- rd(vv, 0) as ptr;
+    $var: int64 i <- 0;
+    $var: int64 k <- 0;
+    $while (k < rd(t, 24)) {
+        $var: ptr rk <- rd(t, 160 + k * 8) as ptr;
+        $if (mem_eq(rk, anchor, 32)) { $ret vc_err(cx, VCE_REVOKED, "the anchor key is revoked"); }
+        i <- 0;
+        $while (i < np) {
+            $var: ptr c <- rd(path, i * 8) as ptr;
+            $if (mem_eq(rk, rd(c, 40) as ptr, 32) || (rd(c, 144) != 0 && mem_eq(rk, rd(c, 144) as ptr, 32))) { $ret vc_err(cx, VCE_REVOKED, "a key of the chain is revoked"); }
+            i <- i + 1;
+        }
+        $if (vc_key_hits(cx, vv, rk)) { $ret vc_err(cx, VCE_REVOKED, "the key of an approver is revoked"); }
+        k <- k + 1;
+    }
+    $var: int64 nl <- rd(t, 16);
+    $var: ptr lists <- arena_alloc(cx, nl * 32 + 32);
+    $var: int64 na <- 0;
+    $var: int64 li <- 0;
+    $while (li < nl) {
+        $var: ptr d <- read_file(cx, rd(t, 32 + li * 8) as ptr);
+        $if (d as int64 == 0) { $ret vc_err(cx, VCE_UNAVAIL, "cannot read a revocation list"); }
+        $var: ptr rec <- lists + na * 32;
+        $var: int64 pe <- vc_vrl_parse(cx, d, rd(cx, C_TMP_LEN), rec);
+        $if (pe != 0) { $ret pe; }
+        # a list counts when it comes from the anchor or from a certificate authority of this chain
+        $var: int64 from <- 0;
+        $if (mem_eq(rd(rec, 0) as ptr, anchor, 32)) { from <- 1; }
+        i <- 1;
+        $while (i < np) { $if (mem_eq(rd(rec, 0) as ptr, rd(rd(path, i * 8) as ptr, 40) as ptr, 32)) { from <- 1; } i <- i + 1; }
+        $if (from == 1) { na <- na + 1; } $else { out_str(2, "compl: warning: a revocation list of an issuer outside this chain is not used\n"); }
+        li <- li + 1;
+    }
+    li <- 0;
+    $while (li < na) {
+        $var: ptr r2 <- lists + li * 32;
+        $var: int64 j <- 0;
+        $while (j < rd(r2, 24)) {
+            $var: ptr e <- (rd(r2, 16) + j * 42) as ptr;
+            $var: ptr val <- e + 10;
+            $if (load_u8(e) == 2) {
+                $if (mem_eq(val, anchor, 32) || vc_key_hits(cx, vv, val)) { $ret vc_err(cx, VCE_REVOKED, "a revocation list revokes the anchor or an approver key"); }
+            }
+            i <- 0;
+            $while (i < np) {
+                $var: ptr c2 <- rd(path, i * 8) as ptr;
+                $if (load_u8(e) == 2) {
+                    $if (mem_eq(val, rd(c2, 40) as ptr, 32) || (rd(c2, 144) != 0 && mem_eq(val, rd(c2, 144) as ptr, 32))) { $ret vc_err(cx, VCE_REVOKED, "a revocation list revokes a key of the chain"); }
+                } $else {
+                    $var: ptr id <- arena_alloc(cx, 16);
+                    dcv_key_id(cx, rd(c2, 64) as ptr, id);
+                    $if (mem_eq(val, id, 16) && mem_eq(val + 16, rd(c2, 32) as ptr, 16)) { $ret vc_err(cx, VCE_REVOKED, "a revocation list revokes a certificate of the chain"); }
+                }
+                i <- i + 1;
+            }
+            j <- j + 1;
+        }
+        li <- li + 1;
+    }
+    # every certificate needs a list of its issuer that is not past its next update
+    $var: int64 missing <- 0;
+    i <- 0;
+    $while (i < np) {
+        $var: int64 fresh <- 0;
+        li <- 0;
+        $while (li < na) {
+            $var: ptr r3 <- lists + li * 32;
+            $if (mem_eq(rd(r3, 0) as ptr, rd(rd(path, i * 8) as ptr, 64) as ptr, 32) && rd(vv, 8) <= rd(r3, 8)) { fresh <- 1; }
+            li <- li + 1;
+        }
+        $if (fresh == 0) { missing <- 1; }
+        i <- i + 1;
+    }
+    $if (missing == 1) {
+        $if (rd(t, 8) == 0) { $ret vc_err(cx, VCE_UNAVAIL, "revocation data is missing or stale for a certificate of the chain (--vrl FILE, or --revocation soft)"); }
+        out_str(2, "compl: warning: revocation data is missing or stale (--revocation soft)\n");
+    }
+    $ret 0;
+}
+# step 6 for the anchor: what it may certify covers the scopes of its direct child
+$fn: vc_anchor_may(ptr cx, ptr child) -> int64 {
+    $var: ptr t <- vc_trust(cx);
+    $if (rd(t, 0) == 0) { $ret vc_err(cx, VCE_ISSUANCE, "nothing states what the anchor may certify (--may-certify scope,scope)"); }
+    $if ((rd(child, 104) & ~rd(t, 0)) != 0) { $ret vc_err(cx, VCE_ISSUANCE, "the anchor may not certify a scope of the certificate it issued"); }
     $ret 0;
 }
 # validates a leaf with a chain of candidate certificates against one anchor key at time t for a scope; returns 0 or an error; the leaf is left in leafout
@@ -7283,6 +7536,8 @@ $fn: vc_validate(ptr cx, ptr vv, ptr leaf_bytes, int64 leaf_len) -> int64 {
         $if (rd(vv, 8) >= rd(c3, 96) + 300) { $ret vc_err(cx, VCE_EXPIRED, "expired"); }
         i <- i + 1;
     }
+    $var: int64 am <- vc_anchor_may(cx, rd(path, (np - 1) * 8) as ptr);
+    $if (am != 0) { $ret am; }
     # CA properties, narrowing, path length: certificate i is issued by certificate i + 1
     i <- 1;
     $while (i < np) {
@@ -7294,6 +7549,8 @@ $fn: vc_validate(ptr cx, ptr vv, ptr leaf_bytes, int64 leaf_len) -> int64 {
         $if (vc_narrowing(cx, ch, ca) != 0) { $ret VCE_CHAIN; }
         i <- i + 1;
     }
+    $var: int64 rv <- vc_revocation(cx, vv, path, np);
+    $if (rv != 0) { $ret rv; }
     # effective scopes: the intersection along the chain
     $var: int64 eff <- rd(leaf, 104);
     i <- 1;
@@ -7306,6 +7563,17 @@ $fn: vc_validate(ptr cx, ptr vv, ptr leaf_bytes, int64 leaf_len) -> int64 {
         $if (rd(leaf, 144) != 0) { have <- rd(leaf, 144) as ptr; }
         $if (!mem_eq(want, have, 32)) { $ret vc_err(cx, VCE_SUBJECT, "the key presented is not the subject key"); }
     }
+    # what a certificate says about products holds for every purpose
+    i <- 0;
+    $while (i < np) {
+        $var: ptr plp <- arena_alloc(cx, 16);
+        $var: ptr pp <- vc_constraint(rd(path, i * 8) as ptr, 1, plp);
+        $if (pp as int64 != 0 && rd(vv, 16) != SC_RECOVERY) {
+            $var: ptr prod <- rd(vv, 88) as ptr;
+            $if (prod as int64 == 0 || !vc_str_list_has(pp, load_i64(plp), prod, str_len(prod), 1)) { $ret vc_err(cx, VCE_SCOPE, "product_prefixes does not cover the product (--product)"); }
+        }
+        i <- i + 1;
+    }
     # constraints of every certificate that states them, against the facts
     $if (rd(vv, 16) == SC_RECOVERY && rd(vv, 112) == 0) {
         i <- 0;
@@ -7314,7 +7582,7 @@ $fn: vc_validate(ptr cx, ptr vv, ptr leaf_bytes, int64 leaf_len) -> int64 {
             i <- i + 1;
         }
     }
-    out_str(2, "compl: warning: revocation data is not checked (no VRL support yet)\n");
+
     $ret 0;
 }
 
@@ -7412,7 +7680,8 @@ $fn: vc_issue_cli(ptr cx, int64 argc, ptr argv) -> int64 {
     $if (!write_file(cx, outp, bb_ptr(f), bb_len(f) as int64)) { out_str(2, "compl: cannot write the certificate\n"); $ret 1; }
     $ret 0;
 }
-# compl --vc-verify LEAF [--chain FILE]... --anchor HEX --scope NAME [--at N] [--hash HEX] [--tier N] [--subject-key HEX]
+# compl --vc-verify LEAF [--chain FILE]... --anchor HEX --may-certify SCOPES --scope NAME [--vrl FILE]... [--revocation strict|soft] [--revoked-key HEX]...
+#   [--at N] [--hash HEX] [--tier N] [--subject-key HEX] [--product S]
 $fn: vc_verify_cli(ptr cx, int64 argc, ptr argv) -> int64 {
     $var: ptr lp <- arena_alloc(cx, 16);
     $var: ptr vv <- arena_alloc(cx, 128);
@@ -7421,7 +7690,10 @@ $fn: vc_verify_cli(ptr cx, int64 argc, ptr argv) -> int64 {
     $var: ptr ah <- vc_opt(argc, argv, "--anchor");
     $var: ptr sc <- vc_opt(argc, argv, "--scope");
     $var: ptr at <- vc_opt(argc, argv, "--at");
-    $if (ah as int64 == 0 || sc as int64 == 0 || str_len(ah) != 64) { out_str(2, "usage: compl --vc-verify LEAF [--chain FILE]... --anchor HEX --scope NAME [--at N] [--hash HEX] [--tier N] [--subject-key HEX]\n"); $ret 2; }
+    $if (ah as int64 == 0 || sc as int64 == 0 || str_len(ah) != 64) { out_str(2, "usage: compl --vc-verify LEAF [--chain FILE]... --anchor HEX --may-certify SCOPES --scope NAME [--vrl FILE]... [--revocation strict|soft] [--revoked-key HEX]... [--at N] [--hash HEX] [--tier N] [--subject-key HEX] [--product S]\n"); $ret 2; }
+    $if (!vc_trust_cli(cx, argc, argv)) { $ret 2; }
+    $var: ptr pr <- vc_opt(argc, argv, "--product");
+    $if (pr as int64 != 0) { wr(vv, 88, pr as int64); }
     wr(vv, 0, hex_decode(cx, ah, lp) as int64);
     wr(vv, 16, vc_scope_bit(sc, str_len(sc)));
     $if (rd(vv, 16) == 0) { out_str(2, "compl: unknown scope\n"); $ret 2; }
@@ -7641,6 +7913,7 @@ $fn: dcv_recover_cli(ptr cx, int64 argc, ptr argv) -> int64 {
     $var: int64 ai <- 2;
     $while (ai < argc) { $var: ptr aa <- load_i64(argv + ai * 8) as ptr; $if (name_is(aa, str_len(aa), "--raw-key")) { raw <- 1; } ai <- ai + 1; }
     $if (rd(st, 104) == 1 && raw == 0) {
+        $if (!vc_trust_cli(cx, argc, argv)) { $ret 1; }
         $var: ptr ah <- vc_opt(argc, argv, "--anchor");
         $if (vcp as int64 == 0 || ah as int64 == 0 || str_len(ah) != 64) { $ret dcv_fail(cx, "this module needs a certificate chain: --vc FILE --anchor HEX (or --raw-key to skip the authorization)"); }
         $var: ptr vv <- arena_alloc(cx, 128);

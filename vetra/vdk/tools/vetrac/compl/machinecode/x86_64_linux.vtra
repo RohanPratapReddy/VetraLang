@@ -762,7 +762,8 @@ $fn: elf_write(ptr cx) -> void {
     $while (rl < rd(cx, Y_NRELOC)) {
         $var: int64 rat <- rd(rd(cx, Y_RELOC) as ptr, rl * 16);
         $var: int64 rtg <- rd(rd(cx, Y_RELOC) as ptr, rl * 16 + 8);
-        $if (rtg >= 8589934592) {
+        $if (rat >= RELOC_GLOBAL) {
+        } $else $if (rtg >= 8589934592) {
             $var: int64 rfi <- rtg - 8589934592;
             $if (rfi >= rd(cx, Y_FN_COUNT) || rd(fn_rec(cx, rfi), 40) < 0) { diag_emit(cx, E_UNDEFINED_SYMBOL, 0, "method table entry has no code"); }
             $else { put64(c, ro_off + rat, ELF_BASE + rd(fn_rec(cx, rfi), 40)); }
@@ -772,6 +773,13 @@ $fn: elf_write(ptr cx) -> void {
     $if (rd(cx, Y_GSIZE) > 0) {
         mem_zero(c + ro_end, data_off - ro_end);
         mem_copy(c + data_off, rd(cx, Y_GDATA) as ptr, rd(cx, Y_GINIT));
+        # addresses of pool data that globals hold
+        $var: int64 gr <- 0;
+        $while (gr < rd(cx, Y_NRELOC)) {
+            $var: int64 ga <- rd(rd(cx, Y_RELOC) as ptr, gr * 16);
+            $if (ga >= RELOC_GLOBAL) { put64(c, data_off + ga - RELOC_GLOBAL, ELF_BASE + ro_off + rd(rd(cx, Y_RELOC) as ptr, gr * 16 + 8)); }
+            gr <- gr + 1;
+        }
         $var: int64 gi <- 0;
         $while (gi < rd(cx, X_NGFIX)) {
             $var: int64 gat <- rd(rd(cx, X_GFIX) as ptr, gi * 16);
