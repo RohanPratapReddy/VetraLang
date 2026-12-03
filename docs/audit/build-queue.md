@@ -15,15 +15,14 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | engines | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 2 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 3 | system libraries and library faults | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` | Y list |
-| 4 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 5 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 6 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 7 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 8 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 9 | sealing and command line | `docs/platform/seal`, `docs/cli` | `vdk/tools/{vcmd,vetrac/encrypt,vetrac/ec}` | S list |
+| 1 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 2 | system libraries and library faults | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` | Y list |
+| 3 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 4 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 5 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 6 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 7 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 8 | sealing and command line | `docs/platform/seal`, `docs/cli` | `vdk/tools/{vcmd,vetrac/encrypt,vetrac/ec}` | S list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -33,6 +32,9 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | C | bootstrap | `docs/vetra` | `vdk/tools/vetrac/seed` |
 
 A starts first when the compiler is complete. The engines item covers `vdk/engines` only, not the virtual machine.
+
+## Waiting for `mvc`
+- Engines and lookups on `mvc` (owner, 2026-12-03): rewrite `vdk/engines` and `vdk/lookups` so that `mvc`, not `compl`, compiles them, as real working backends. Takes the first free slot once the `mvc` core, structures and user library are finished and verified; it replaces the engines item in the queue. Nobody else edits those two folders before then.
 
 ## Open work
 
@@ -52,9 +54,12 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Math engines: self test case 10 fails; repeated and complex poles and many planned algorithms unbuilt (`docs/engines/math-linking-plan/10-fix-status.md`).
 - Never modify `derivatives.xlsx`; add no workbooks or sheets.
 
-### E: engines (`engines-audit.md`)
-- Networking and TLS, database SQL and storage, parts of Raft, neural compression, parallel execution, most compiler targets.
-- Key exchange in `engines/security` needs a security review.
+### E: engines and lookups on `mvc` (`engines-audit.md`)
+- Scale on 2026-12-03: engines 342 files, 43,987 lines; lookups 531 files, 560,596 lines. In engines 175 files use lists, 230 strings, 98 `Result` or `Option`, 161 `$impl`: none of these exist in `mvc`, so they are rewritten with its types, structures, arrays and library.
+- Lookups: change the generators under `tools/` and regenerate where a file is generated; never modify `derivatives.xlsx`, add no workbooks or sheets.
+- 128 files outside these folders import them and are built by `compl`: list each, and keep it working or say what breaks.
+- Real backends only: no stubs or imitations; what cannot be implemented fails closed and is listed. `mvc` language stays minimal; report features it lacks instead of adding them.
+- Unbuilt designs: networking and TLS, database SQL and storage, parts of Raft, neural compression, parallel execution, most compiler targets; key exchange in `engines/security` needs a security review.
 
 ### V: virtualization (`virtualization.md`)
 - WASI, imports, floats and compiler tiers; further virtio devices and PCI; hypervisor records and back ends; container devices, networking, hooks, layer extraction; enclave cryptography; error message helpers.
