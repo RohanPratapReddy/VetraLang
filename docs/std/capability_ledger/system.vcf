@@ -51,11 +51,11 @@ column_names = capability | package | name | signature | sources | status | file
 @row: extended_attributes | _base/fs/native | fs_get_xattr | (str path, str name, &[uint8] value, bool follow) -> int64 | c:sys/xattr.getxattr, python:os.getxattr | present | _base/fs/native/attributes.vtra | 
 @row: disk_usage | _base/fs/native | fs_disk_usage | (str path, &uint64 total, &uint64 used, &uint64 available) -> int64 | python:shutil.disk_usage, c:sys/statvfs.statvfs | present | _base/fs/native/attributes.vtra | 
 @row: mount_table | _base/fs/native | fs_mounts_read | (&[uint8] storage, &uint64 n) -> int64 | c:mntent.getmntent | present | _base/fs/native/attributes.vtra | 
-@row: mount_filesystem | fs | fs_mount |  | c:sys/mount.mount, go:syscall.Mount | missing |  | 
+@row: mount_filesystem | _base/fs/native | fs_mount | (str source, str target, str kind, uint64 flags, str options) -> int64 | c:sys/mount.mount, go:syscall.Mount | written | _base/fs/native/volumes.vtra | 
 @row: temp_file | _base/fs/native | fs_mkstemp | (str dir, str prefix, str suffix, &IoFile f, &[uint8] path, &uint64 n) -> int64 | python:tempfile.mkstemp | present | _base/fs/native/tree.vtra | 
 @row: temp_directory | _base/fs/native | fs_mkdtemp | (&FsBackend b, str dir, str prefix, str suffix, &[uint8] path, &uint64 n) -> int64 | python:tempfile.mkdtemp | present | _base/fs/native/tree.vtra | 
 @row: temp_location | _base/fs/native | fs_temp_dir | (&FsBackend b, &[uint8] out, &uint64 n) -> int64 | python:tempfile.gettempdir | present | _base/fs/native/tree.vtra | 
-@row: spooled_temp_file | fs | SpooledFile_new |  | python:tempfile.SpooledTemporaryFile | missing |  | 
+@row: spooled_temp_file | _base/fs/native | SpooledFile_write | (&SpooledFile s, str data) -> int64 | python:tempfile.SpooledTemporaryFile | written | _base/fs/native/spooled.vtra | 
 @row: atomic_write | _base/fs/native | fs_atomic_write | (&FsBackend b, str target, str data, &AtomicWriteOptions o) -> int64 | python:os.replace | present | _base/fs/native/tree.vtra | 
 @row: read_at_offset | _base/fs/native | File_read_at | (&IoFile f, uint64 offset, &[uint8] dst) -> int64 | c:unistd.pread | present | _base/fs/native/positional.vtra | 
 @row: write_at_offset | _base/fs/native | File_write_at | (&IoFile f, uint64 offset, str data) -> int64 | c:unistd.pwrite | present | _base/fs/native/positional.vtra | 
@@ -65,7 +65,7 @@ column_names = capability | package | name | signature | sources | status | file
 @row: file_sync | _base/fs/native | fs_sync_all | (&IoFile f) -> int64 | c:unistd.fsync | present | _base/fs/native/backend.vtra | 
 @row: file_sync_data | _base/fs/native | fs_sync_data | (&IoFile f) -> int64 | c:unistd.fdatasync | present | _base/fs/native/backend.vtra | 
 @row: range_sync | _base/fs/native | File_sync_range | (&IoFile f, uint64 offset, uint64 len) -> int64 | c:fcntl.sync_file_range | present | _base/fs/native/positional.vtra | 
-@row: filesystem_sync | fs | fs_sync_filesystem |  | c:unistd.syncfs | missing |  | 
+@row: filesystem_sync | _base/fs/native | fs_sync_filesystem | (int64 fd) -> int64 | c:unistd.syncfs | written | _base/fs/native/volumes.vtra | 
 @row: file_lock | _base/fs/native | FileLock_acquire | (&FileLock l, str path, bool exclusive, bool wait) -> int64 | c:sys/file.flock | present | _base/fs/native/positional.vtra | 
 @row: record_lock | _base/fs/native | File_lock_range | (&IoFile f, uint64 kind, uint64 start, uint64 len, bool wait) -> int64 | c:unistd.lockf | present | _base/fs/native/positional.vtra | 
 @row: file_watch | _base/fs/native | FsWatcher_new | (&FsWatcher w, bool nonblocking) -> int64 | c:sys/inotify, java:java.nio.file.WatchService | present | _base/fs/native/watch.vtra | 
@@ -76,7 +76,7 @@ column_names = capability | package | name | signature | sources | status | file
 @row: change_root | _base/os/services | os_sys_chroot | (&[uint8] path0) -> int64 | c:unistd.chroot | present | _base/os/services/sys_files.vtra | 
 @row: home_directory | _base/fs/native | fs_home_dir | (&[uint8] out, &uint64 n) -> int64 | go:os.UserHomeDir | present | _base/fs/native/relocate.vtra | 
 @row: executable_path | _base/fs/native | fs_exe_path | (&[uint8] out, &uint64 n) -> int64 | go:os.Executable | present | _base/fs/native/relocate.vtra | 
-@row: directory_scoped_open | fs | fs_open_at |  | c:fcntl.openat, go:os.Root | missing |  | only inside vndi and a file notifier helper
+@row: directory_scoped_open | _base/fs/native | fs_open_beneath | (int64 dir_fd, str path, uint64 flags, uint64 mode) -> int64 | c:fcntl.openat, go:os.Root | written | _base/fs/native/volumes.vtra | 
 @row: named_pipe_create | _base/os/services | os_sys_mkfifo | (&[uint8] path0, uint64 mode) -> int64 | c:sys/stat.mkfifo | present | _base/os/services/sys_files.vtra | 
 @row: device_node_create | _base/os/services | os_sys_mknod | (&[uint8] path0, uint64 mode, uint64 dev) -> int64 | c:sys/stat.mknod | present | _base/os/services/sys_files.vtra | 
 @row: path_parse | _base/fs/native | Path_parse | (str p, uint64 style, &PathInfo info) | rust:std::path::Path, python:pathlib.PurePath | present | _base/fs/native/path.vtra | 
@@ -91,19 +91,19 @@ column_names = capability | package | name | signature | sources | status | file
 @row: path_expand_variables | _base/os/services | os_expandvars | (&[uint8] p, &[uint8] env, &[uint8] out) -> int64 | python:os.path.expandvars, c:wordexp.wordexp | present | _base/os/services/path.vtra | 
 @row: path_prefix_suffix_test | _base/fs/native | Path_starts_with | (str p, str base, uint64 style) -> bool | rust:std::path::Path.starts_with | present | _base/fs/native/path.vtra | 
 @row: path_uri | _base/fs/native | Path_as_uri | (str p, uint64 style, &[uint8] out, &uint64 n) -> int64 | python:pathlib.Path.as_uri | present | _base/fs/native/path.vtra | 
-@row: path_list_split | fs | fs_split_path_list |  | go:path/filepath.SplitList, c:stdlib.getenv | missing |  | 
+@row: path_list_split | _base/os/services | os_path_next | (&[uint8] list, &uint64 pos, &uint64 start, &uint64 len) -> bool | go:path/filepath.SplitList, c:stdlib.getenv | present | _base/os/services/path.vtra | 
 @row: name_pattern_match | _base/fs/native | fs_fnmatch | (str pattern, str name) -> bool | c:fnmatch.fnmatch | present | _base/fs/native/path.vtra | 
 @row: path_glob | _base/fs/native | fs_glob_match | (str pattern, str path) -> bool | c:glob.glob, python:glob.glob | present | _base/fs/native/path.vtra | 
 @row: directory_compare | _base/fs/native | cmp_files | (str a, str b, bool shallow) -> int64 | python:filecmp.cmpfiles | present | _base/fs/native/cmp.vtra | 
 @row: file_input_lines | _base/fs/native | inp_input | (uint64 file_count, bool stdin_only, bool inplace) -> int64 | python:fileinput.input | present | _base/fs/native/input.vtra | 
 @row: source_line_cache | _base/fs/native | lines_getline | (&[uint8] text, uint64 lineno, &[uint8] out) -> int64 | python:linecache.getline | present | _base/fs/native/lines.vtra | 
 @row: virtual_filesystem_interface | _base/fs/native | FsBackend_native | (&FsBackend b) | go:io/fs.FS, java:java.nio.file.spi.FileSystemProvider | present | _base/fs/native/backend.vtra | 
-@row: memory_filesystem | fs | MemFs_new |  | go:testing/fstest.MapFS | missing |  | 
-@row: file_kind_sniff | fs | file_magic_type |  | python:mimetypes, go:net/http.DetectContentType | missing |  | 
+@row: memory_filesystem | _base/fs/native | FsBackend_memory | (&FsBackend b, &MemFs fs) | go:testing/fstest.MapFS | written | _base/fs/native/memory_volume.vtra | 
+@row: file_kind_sniff | _base/fs/native | fs_sniff_content | (&[uint8] head) -> str | python:mimetypes, go:net/http.DetectContentType | written | _base/fs/native/content_kind.vtra | 
 @row: media_type_by_extension | _base/vetra_net/url_tools | ut_guess_type | (&[uint8] url, bool strict, &UtGuess g) -> int64 | python:mimetypes.guess_type, go:mime.TypeByExtension | present | _base/vetra_net/url_tools/mime.vtra | 
-@row: terminal_device_name | fs | tty_name |  | c:unistd.ttyname | missing |  | 
+@row: terminal_device_name | _base/fs/native | fs_terminal_name | (int64 fd, &[uint8] out, &uint64 n) -> int64 | c:unistd.ttyname | written | _base/fs/native/volumes.vtra | 
 @row: configuration_limits | _base/os/services | os_sys_pathconf | (&[uint8] path0, int64 name) -> int64 | c:unistd.pathconf | present | _base/os/services/sys_paths.vtra | 
-@row: descriptor_path | fs | fs_fd_path |  | c:linux.proc_fd | missing |  | 
+@row: descriptor_path | _base/fs/native | fs_fd_path | (int64 fd, &[uint8] out, &uint64 n) -> int64 | c:linux.proc_fd | written | _base/fs/native/volumes.vtra | 
 # area io
 @row: stream_reader_trait | _base/stdio/direct | Reader_read | (&Reader r, &[uint8] dst) -> int64 | go:io.Reader, rust:std::io::Read | present | _base/stdio/direct/stream.vtra | 
 @row: stream_writer_trait | _base/stdio/direct | Writer_write | (&Writer w, str data) -> int64 | go:io.Writer, rust:std::io::Write | present | _base/stdio/direct/stream.vtra | 
