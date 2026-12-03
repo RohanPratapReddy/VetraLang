@@ -187,6 +187,7 @@ $fn: cf_compound(ptr f, ptr node) -> int64 {
         out <- cf_convert(f, cf_convert(f, v, ct, res), res, lt);
     }
     cf_store(f, a, lt, out);
+    wr(f, CF_LAST_ADDRESS, a);
     $ret out;
 }
 $fn: cf_unary(ptr f, ptr node) -> int64 {
@@ -219,6 +220,7 @@ $fn: cf_unary(ptr f, ptr node) -> int64 {
             new <- em_def(f, op, m, old, one, 0);
         }
         cf_store(f, a, xt, new);
+        wr(f, CF_LAST_ADDRESS, a);
         $if (js_flag(node, "isPostfix")) { $ret old; }
         $ret new;
     }
@@ -281,6 +283,9 @@ $fn: cf_value(ptr f, ptr node) -> int64 {
     wr(cx, V_SRCOFF, rd(f, CF_AT));
     $var: ptr k <- cf_kind_text(f, node);
     $var: int64 n <- str_len(k);
+    $var: ptr handled <- arena_alloc(cx, 8);
+    $var: int64 special <- cf_cpp_value(f, node, k, n, handled);
+    $if (rd(handled, 0) == 1) { $ret special; }
     $if (name_is(k, n, "IntegerLiteral") || name_is(k, n, "CharacterLiteral")) { $ret cf_const_of(f, ct_of(f, node), cf_literal_integer(f, node)); }
     $if (name_is(k, n, "FloatingLiteral")) { $var: int64 t <- ct_of(f, node); $ret em_const(f, ct_mach(f, t), cf_literal_float(f, node, t)); }
     $if (name_is(k, n, "ParenExpr") || name_is(k, n, "ConstantExpr") || name_is(k, n, "ExprWithCleanups")) { $ret cf_value(f, cf_child(f, node, 0)); }
@@ -311,17 +316,22 @@ $fn: cf_address(ptr f, ptr node) -> int64 {
     cf_at(f, node);
     $var: ptr k <- cf_kind_text(f, node);
     $var: int64 n <- str_len(k);
+    $var: int64 object <- cf_cpp_object(f, node, k, n);
+    $if (object != 0) { $ret object; }
     $if (name_is(k, n, "ParenExpr") || name_is(k, n, "ExprWithCleanups")) { $ret cf_address(f, cf_child(f, node, 0)); }
     $if (name_is(k, n, "ImplicitCastExpr") && js_is(node, "castKind", "NoOp")) { $ret cf_address(f, cf_child(f, node, 0)); }
     $if (name_is(k, n, "DeclRefExpr")) {
         $var: ptr d <- js_get(node, "referencedDecl");
         $var: ptr name <- cf_name_of(f, d, "name");
         $var: int64 e <- cf_lookup(f, cf_required(f, d, "id"));
-        $if (js_is(d, "kind", "FunctionDecl")) { $ret cf_function_address(f, cf_required(f, d, "name")); }
+        $if (js_is(d, "kind", "FunctionDecl")) { $ret cf_function_address(f, d); }
         # a variable of file scope may be declared several times: it is found by its name
-        $if (e < 0 && name as int64 != 0) { e <- cf_lookup(f, name); }
+        $if (e < 0 && name as int64 != 0 && !cf_is_cpp(f)) { e <- cf_lookup(f, name); }
         $if (e < 0 || (rd(cf_entity(f, e), 0) != CE_LOCAL && rd(cf_entity(f, e), 0) != CE_GLOBAL)) { cf_refuse(f, "an object that the unit does not define", name); }
-        $ret cf_address_of_entity(f, e);
+        $var: int64 a <- cf_address_of_entity(f, e);
+        # a reference designates the object whose address it holds
+        $if (ct_is_reference(f, rd(cf_entity(f, e), 8))) { $ret em_def(f, VO_LOAD, T_PTR, a, 0, 0); }
+        $ret a;
     }
     $if (name_is(k, n, "UnaryOperator") && js_is(node, "opcode", "*")) { $ret cf_value(f, cf_child(f, node, 0)); }
     $if (name_is(k, n, "ArraySubscriptExpr")) {

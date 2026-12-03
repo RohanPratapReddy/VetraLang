@@ -1,0 +1,159 @@
+# ============================================================================
+# C++ on the same tree: namespaces, overloading (by mangled name), references, classes that are plain aggregates, the named casts, boolean and
+# null pointer literals, trivial copies. Methods, constructors, bases, templates, exceptions, new and delete are refused by their node kind.
+# ============================================================================
+$const: int64 CT_REFERENCE <- 10;
+
+$fn: cf_is_cpp(ptr f) -> bool { $ret rd(f, CF_CPP) == 1; }
+$fn: ct_is_reference(ptr f, int64 t) -> bool { $ret ct_kind(f, t) == CT_REFERENCE; }
+$fn: ct_reference(ptr f, int64 elem) -> int64 { $ret ct_new(f, CT_REFERENCE, 8, 8, elem, 0, 0); }
+
+# the name under which a function is bound: its name in C, its mangled name in C++ (found through the identity of the referenced declaration)
+$fn: cf_function_key(ptr f, ptr decl) -> ptr {
+    $if (!cf_is_cpp(f)) { $ret cf_required(f, decl, "name"); }
+    $var: ptr id <- cf_required(f, decl, "id");
+    $var: int64 at <- nt_get(rd(f, CF_FUNCTION_IDS) as ptr, id, str_len(id));
+    $if (at < 0) { trl_fail_name(cf_tl(f), rd(f, CF_AT), CE_C_UNNAMED_SYMBOL, "a call of a function that the unit does not declare", cf_required(f, decl, "name")); }
+    $ret at as ptr;
+}
+$fn: cf_record_function(ptr f, ptr node) -> void {
+    $if (!cf_is_cpp(f)) { $ret; }
+    $var: ptr id <- cf_required(f, node, "id");
+    $var: ptr key <- cf_name_of(f, node, "mangledName");
+    $if (key as int64 == 0) { $ret; }
+    nt_put(rd(f, CF_FUNCTION_IDS) as ptr, id, str_len(id), key as int64);
+}
+$fn: cf_is_main(ptr f, ptr node) -> bool {
+    $if (cf_is_cpp(f)) { $ret js_is(node, "mangledName", "main"); }
+    $ret js_is(node, "name", "main");
+}
+
+# a class is taken when it is only data: no bases, and every written member is a field without an initialiser, a type or an access label
+$fn: cf_check_plain_class(ptr f, ptr node) -> void {
+    cf_at(f, node);
+    $if (js_get(node, "bases") as int64 != 0) { cf_refuse(f, "a class with base classes", cf_name_of(f, node, "name")); }
+    $var: ptr c <- cf_first(node);
+    $while (c as int64 != 0) {
+        $if (!js_flag(c, "isImplicit")) {
+            $if (cf_kind(f, c, "FieldDecl")) { $if (js_flag(c, "hasInClassInitializer")) { cf_refuse(f, "a member with an initialiser", cf_name_of(f, c, "name")); } }
+            $else $if (!(cf_kind(f, c, "AccessSpecDecl") || cf_kind(f, c, "CXXRecordDecl") || cf_kind(f, c, "RecordDecl") || cf_kind(f, c, "EnumDecl") || cf_kind(f, c, "TypedefDecl")
+                || cf_kind(f, c, "TypeAliasDecl") || cf_kind(f, c, "StaticAssertDecl") || cf_kind(f, c, "FullComment") || cf_is_attribute(f, c))) {
+                cf_refuse(f, "a class member", cf_kind_text(f, c));
+            }
+        }
+        c <- js_next(c);
+    }
+}
+
+# the address that a reference binds to; a value without storage gets storage of its own
+$fn: cf_bind_reference(ptr f, ptr node) -> int64 {
+    cf_at(f, node);
+    $if (cf_kind(f, node, "ParenExpr") || cf_kind(f, node, "ExprWithCleanups")) { $ret cf_bind_reference(f, cf_child(f, node, 0)); }
+    $if (cf_kind(f, node, "MaterializeTemporaryExpr")) {
+        $var: int64 t <- ct_of(f, node);
+        $var: ptr x <- cf_child(f, node, 0);
+        $if (ct_is_aggregate(f, t)) { $ret cf_value(f, x); }
+        $var: int64 v <- cf_value(f, x);
+        $var: int64 a <- cf_temporary(f, t);
+        cf_store(f, a, t, v);
+        $ret a;
+    }
+    $ret cf_address(f, node);
+}
+$fn: cf_is_lvalue(ptr f, ptr node) -> bool { $ret js_is(node, "valueCategory", "lvalue") || js_is(node, "valueCategory", "xvalue"); }
+$fn: cf_is_cast(ptr k, int64 n) -> bool {
+    $ret name_is(k, n, "CXXStaticCastExpr") || name_is(k, n, "CXXReinterpretCastExpr") || name_is(k, n, "CXXConstCastExpr") || name_is(k, n, "CXXFunctionalCastExpr");
+}
+# expressions that in C++ designate objects; returns 0 when the node is none of them
+$fn: cf_cpp_object(ptr f, ptr node, ptr k, int64 n) -> int64 {
+    $if (!cf_is_cpp(f) || !cf_is_lvalue(f, node)) { $ret 0; }
+    $if (name_is(k, n, "BinaryOperator") && js_is(node, "opcode", "=") && !ct_is_aggregate(f, ct_of(f, node))) {
+        $var: ptr l <- cf_child(f, node, 0);
+        $var: int64 v <- cf_value(f, cf_child(f, node, 1));
+        $var: int64 a <- cf_address(f, l);
+        cf_store(f, a, ct_of(f, l), v);
+        $ret a;
+    }
+    $if (name_is(k, n, "BinaryOperator") && js_is(node, "opcode", ",")) { cf_value(f, cf_child(f, node, 0)); $ret cf_address(f, cf_child(f, node, 1)); }
+    $if (name_is(k, n, "CompoundAssignOperator")) { cf_compound(f, node); $ret rd(f, CF_LAST_ADDRESS); }
+    $if (name_is(k, n, "UnaryOperator") && (js_is(node, "opcode", "++") || js_is(node, "opcode", "--"))) { cf_unary(f, node); $ret rd(f, CF_LAST_ADDRESS); }
+    $if (name_is(k, n, "ConditionalOperator") && !ct_is_aggregate(f, ct_of(f, node))) {
+        $var: int64 s <- em_slot(f, T_PTR);
+        $var: int64 other <- em_label(f);
+        $var: int64 done <- em_label(f);
+        $var: int64 c <- cf_condition(f, cf_child(f, node, 0));
+        em_branch(f, VO_BRZ, c, other);
+        em_store_slot(f, T_PTR, s, cf_address(f, cf_child(f, node, 1)));
+        em_jump(f, done);
+        em_place(f, other);
+        em_store_slot(f, T_PTR, s, cf_address(f, cf_child(f, node, 2)));
+        em_jump(f, done);
+        em_place(f, done);
+        $ret em_load_slot(f, T_PTR, s);
+    }
+    $if (name_is(k, n, "CallExpr")) { $ret cf_call(f, node); }
+    $if (cf_is_cast(k, n) && (js_is(node, "castKind", "NoOp"))) { $ret cf_address(f, cf_child(f, node, 0)); }
+    $ret 0;
+}
+# construction of a plain aggregate: without arguments the object is cleared; with one of its own type it is a trivial copy or move
+$fn: cf_construct(ptr f, ptr node) -> int64 {
+    $var: int64 t <- ct_of(f, node);
+    ct_complete(f, t, 0);
+    $if (!ct_is_aggregate(f, t)) { cf_refuse(f, "a construction of this type", "constructor"); }
+    $if (cf_children(node) == 0) {
+        $var: int64 a <- cf_temporary(f, t);
+        em_emit(f, VO_MEMZERO, 0, a, 0, (ct_size(f, t) + 15) / 16 * 16);
+        $ret a;
+    }
+    $if (cf_children(node) != 1) { cf_refuse(f, "a construction with several arguments", "constructor"); }
+    $var: ptr x <- cf_child(f, node, 0);
+    $var: int64 xt <- ct_of(f, x);
+    ct_complete(f, xt, 0);
+    $if (!ct_is_aggregate(f, xt) || ct_size(f, xt) != ct_size(f, t)) { cf_refuse(f, "a conversion by a constructor", "constructor"); }
+    $if (cf_is_lvalue(f, x) || cf_kind(f, x, "MaterializeTemporaryExpr")) { $ret cf_address(f, x); }
+    $ret cf_value(f, x);
+}
+# `a = b` on plain aggregates is written as a call of the implicit copy or move assignment; an operator function of the unit is a call
+$fn: cf_operator_call(ptr f, ptr node) -> int64 {
+    $var: ptr callee <- cf_child(f, node, 0);
+    $while (cf_kind(f, callee, "ParenExpr") || cf_kind(f, callee, "ImplicitCastExpr")) { callee <- cf_child(f, callee, 0); }
+    $var: ptr d <- js_get(callee, "referencedDecl");
+    $if (js_is(d, "kind", "FunctionDecl")) { $ret cf_call(f, node); }
+    $if (!js_is(d, "kind", "CXXMethodDecl") || !js_is(d, "name", "operator=") || cf_children(node) != 3) { cf_refuse(f, "a member operator", cf_name_of(f, d, "name")); }
+    $var: ptr l <- cf_child(f, node, 1);
+    $var: ptr r <- cf_child(f, node, 2);
+    $var: int64 t <- ct_of(f, l);
+    ct_complete(f, t, 0);
+    $if (!ct_is_aggregate(f, t)) { cf_refuse(f, "an assignment operator of this type", "operator="); }
+    $var: int64 src <- cf_bind_reference(f, r);
+    $var: int64 dst <- cf_address(f, l);
+    em_emit(f, VO_MEMCPY, 0, dst, src, ct_size(f, t));
+    $ret dst;
+}
+# the C++ expressions that are values; handled receives 1 when the node is one of them
+$fn: cf_cpp_value(ptr f, ptr node, ptr k, int64 n, ptr handled) -> int64 {
+    wr(handled, 0, 0);
+    $if (!cf_is_cpp(f)) { $ret 0; }
+    wr(handled, 0, 1);
+    $if (name_is(k, n, "CXXBoolLiteralExpr")) { $var: int64 v <- 0; $if (js_flag(node, "value")) { v <- 1; } $ret em_const(f, T_BOOL, v); }
+    $if (name_is(k, n, "CXXNullPtrLiteralExpr")) { $ret em_const(f, T_PTR, 0); }
+    $if (cf_is_cast(k, n)) {
+        $if (cf_is_lvalue(f, node)) { $ret cf_address(f, node); }
+        $ret cf_conversion(f, node);
+    }
+    $if (name_is(k, n, "CXXConstructExpr")) { $ret cf_construct(f, node); }
+    $if (name_is(k, n, "CXXOperatorCallExpr")) { $ret cf_operator_call(f, node); }
+    $if (name_is(k, n, "MaterializeTemporaryExpr")) { $ret cf_bind_reference(f, node); }
+    # a braced value: an unnamed object, or the single value of a scalar
+    $if (name_is(k, n, "InitListExpr")) {
+        $var: int64 t <- ct_of(f, node);
+        ct_complete(f, t, 0);
+        $var: int64 a <- cf_temporary(f, t);
+        em_emit(f, VO_MEMZERO, 0, a, 0, (ct_size(f, t) + 15) / 16 * 16);
+        cf_local_value(f, t, node, a, 0, 0);
+        $if (ct_is_aggregate(f, t)) { $ret a; }
+        $ret cf_load(f, a, t);
+    }
+    wr(handled, 0, 0);
+    $ret 0;
+}

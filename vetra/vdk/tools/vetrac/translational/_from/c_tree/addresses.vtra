@@ -33,7 +33,8 @@ $fn: cf_static_place(ptr f, ptr node, ptr out, int64 depth) -> void {
         $var: ptr d <- js_get(node, "referencedDecl");
         $var: ptr name <- cf_name_of(f, d, "name");
         $var: int64 e <- cf_lookup(f, cf_required(f, d, "id"));
-        $if (e < 0 && name as int64 != 0) { e <- cf_lookup(f, name); }
+        $if (js_is(d, "kind", "FunctionDecl")) { e <- cf_lookup(f, cf_function_key(f, d)); }
+        $else $if (e < 0 && name as int64 != 0 && !cf_is_cpp(f)) { e <- cf_lookup(f, name); }
         $if (e >= 0 && rd(cf_entity(f, e), 0) == CE_GLOBAL) { wr(out, 0, RELOC_DATA); wr(out, 8, rd(cf_entity(f, e), 16)); $ret; }
         $if (e >= 0 && rd(cf_entity(f, e), 0) == CE_FUNCTION) {
             wr(fn_rec(cf_cx(f), rd(cf_entity(f, e), 16)), 184, 1);

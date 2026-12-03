@@ -14,7 +14,8 @@ $fn: cf_temporary(ptr f, int64 t) -> int64 {
     $ret em_def(f, VO_LEASLOT, T_PTR, 0, n, first);
 }
 # the address of the function that a declaration reference names
-$fn: cf_function_address(ptr f, ptr name) -> int64 {
+$fn: cf_function_address(ptr f, ptr decl) -> int64 {
+    $var: ptr name <- cf_function_key(f, decl);
     $var: int64 e <- cf_lookup(f, name);
     $if (e < 0 || rd(cf_entity(f, e), 0) != CE_FUNCTION) { trl_fail_name(cf_tl(f), rd(f, CF_AT), CE_C_UNNAMED_SYMBOL, "the address of a function that the unit does not define", name); }
     $var: int64 fi <- rd(cf_entity(f, e), 16);
@@ -31,7 +32,7 @@ $fn: cf_call(ptr f, ptr node) -> int64 {
     $var: int64 target <- 0;
     $if (cf_kind(f, callee, "DeclRefExpr") && js_is(d, "kind", "FunctionDecl")) {
         $var: ptr name <- cf_required(f, d, "name");
-        $var: int64 e <- cf_lookup(f, name);
+        $var: int64 e <- cf_lookup(f, cf_function_key(f, d));
         $if (e < 0 || rd(cf_entity(f, e), 0) != CE_FUNCTION) { $ret cf_builtin(f, node, name); }
         direct <- rd(cf_entity(f, e), 16);
         type <- rd(cf_entity(f, e), 8);
@@ -47,15 +48,18 @@ $fn: cf_call(ptr f, ptr node) -> int64 {
     $var: bool aggregate <- ct_is_aggregate(f, r);
     $var: int64 rm <- T_VOID;
     $if (!aggregate) { rm <- ct_mach(f, r); }
+    $var: bool reference <- ct_is_reference(f, r);
     $var: int64 nt <- ct_of(f, node);
-    $if (aggregate != ct_is_aggregate(f, nt) || (!aggregate && ct_mach(f, nt) != rm)) { cf_refuse(f, "a call whose result type differs from the type of the function", "call"); }
+    $if (!reference && (aggregate != ct_is_aggregate(f, nt) || (!aggregate && ct_mach(f, nt) != rm))) { cf_refuse(f, "a call whose result type differs from the type of the function", "call"); }
     $var: ptr vals <- arena_alloc(cf_cx(f), MAX_PARAMS * 16);
     $var: int64 i <- 0;
     $while (i < n) {
         $var: ptr a <- cf_child(f, node, i + 1);
         $var: int64 at <- ct_of(f, a);
         $var: int64 want <- ct_param(f, type, i);
-        $var: int64 v <- cf_value(f, a);
+        $var: int64 v <- 0;
+        $if (ct_is_reference(f, want)) { v <- cf_bind_reference(f, a); at <- want; }
+        $else { v <- cf_value(f, a); }
         $if (ct_is_aggregate(f, want) != ct_is_aggregate(f, at)) { cf_refuse(f, "an argument whose type differs from the parameter", "call"); }
         $if (ct_is_aggregate(f, want)) { ct_complete(f, want, 0); ct_complete(f, at, 0); $if (ct_size(f, want) != ct_size(f, at)) { cf_refuse(f, "an argument structure of another size", "call"); } }
         $else $if (ct_mach(f, want) != ct_mach(f, at)) { cf_refuse(f, "an argument whose type differs from the parameter", "call"); }

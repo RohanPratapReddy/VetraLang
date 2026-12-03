@@ -87,6 +87,10 @@ $fn: ct_declarator(ptr f, ptr s, int64 n, int64 at, int64 base, int64 depth) -> 
     $var: int64 p <- at;
     $while (p < n && load_u8(s + p) == 32) { p <- p + 1; }
     $if (p >= n) { $ret base; }
+    $if (load_u8(s + p) == 38) {
+        $if (!cf_is_cpp(f) || p + 1 != n) { cf_refuse(f, "a reference declarator of this form", s); }
+        $ret ct_reference(f, base);
+    }
     $if (load_u8(s + p) == 91) {
         wr(pos, 0, p);
         $var: int64 nd <- ct_bounds(f, s, n, pos, dims);

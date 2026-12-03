@@ -52,6 +52,7 @@ $fn: cf_local_value(ptr f, int64 t, ptr node, int64 addr, int64 at, int64 depth)
         $ret;
     }
     $if (k == CT_ARRAY) { cf_refuse(f, "an array initialiser of this form", cf_kind_text(f, node)); }
+    $if (k == CT_REFERENCE) { em_emit(f, VO_STORE, T_PTR, cf_displace(f, addr, at), cf_bind_reference(f, node), 0); $ret; }
     $var: int64 v <- cf_value(f, node);
     $var: int64 dst <- cf_displace(f, addr, at);
     $if (k == CT_RECORD) { em_emit(f, VO_MEMCPY, 0, dst, v, ct_size(f, t)); $ret; }
@@ -140,6 +141,11 @@ $fn: cf_return(ptr f, ptr node) -> void {
         em_emit(f, VO_RET, T_VOID, 0, 0, 0);
     } $else {
         $var: ptr x <- cf_child(f, node, 0);
+        $if (ct_is_reference(f, r)) {
+            em_emit(f, VO_RET, T_PTR, cf_bind_reference(f, x), 0, 0);
+            wr(f, CF_DEAD, 1);
+            $ret;
+        }
         $var: int64 v <- cf_value(f, x);
         $var: int64 t <- ct_of(f, x);
         $if (ct_is_aggregate(f, r)) {

@@ -99,7 +99,7 @@ $fn: cf_register_record(ptr f, ptr node) -> void {
         $if (rd(ct_rec(f, t), 8) < 0) { wr(ct_rec(f, t), 24, node as int64); }
     }
     $var: ptr c <- cf_first(node);
-    $while (c as int64 != 0) { $if (cf_kind(f, c, "RecordDecl")) { cf_register_record(f, c); } c <- js_next(c); }
+    $while (c as int64 != 0) { $if (!js_flag(c, "isImplicit") && (cf_kind(f, c, "RecordDecl") || cf_kind(f, c, "CXXRecordDecl"))) { cf_type_declaration(f, c); } c <- js_next(c); }
 }
 $fn: ct_complete(ptr f, int64 t, int64 depth) -> void {
     $var: ptr r <- ct_rec(f, t);
@@ -139,10 +139,10 @@ $fn: ct_complete(ptr f, int64 t, int64 depth) -> void {
             $if (n >= CF_MAX_FIELDS || size > CF_MAX_OBJECT) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_COUNT, "a structure above the size limit"); }
             wr(fields, n * FD_REC, cf_required(f, c, "id") as int64); wr(fields, n * FD_REC + 8, ft); wr(fields, n * FD_REC + 16, at);
             n <- n + 1;
-        } $else $if (cf_kind(f, c, "RecordDecl")) {
+        } $else $if (cf_kind(f, c, "RecordDecl") || (cf_kind(f, c, "CXXRecordDecl") && !js_flag(c, "isImplicit"))) {
             $var: ptr id <- cf_name_of(f, c, "id");
             $if (js_get(c, "name") as int64 == 0 && id as int64 != 0) { unnamed <- nt_get(rd(f, CF_TAGS) as ptr, id, str_len(id)); }
-        } $else $if (!cf_kind(f, c, "IndirectFieldDecl") && !cf_is_attribute(f, c) && !cf_kind(f, c, "FullComment")) { cf_refuse(f, "a member declaration", cf_kind_text(f, c)); }
+        } $else $if (!js_flag(c, "isImplicit") && !cf_kind(f, c, "AccessSpecDecl") && !cf_kind(f, c, "IndirectFieldDecl") && !cf_is_attribute(f, c) && !cf_kind(f, c, "FullComment")) { cf_refuse(f, "a member declaration", cf_kind_text(f, c)); }
         c <- js_next(c);
     }
     wr(r, 8, trl_round(size, al)); wr(r, 16, al); wr(r, 24, fields as int64); wr(r, 32, n);
@@ -358,6 +358,7 @@ $fn: cf_static_value(ptr f, int64 t, ptr node, int64 at, int64 depth) -> void {
         $ret;
     }
     $if (k == CT_POINTER) { cf_static_pointer(f, node, at); $ret; }
+    $if (k == CT_RECORD && cf_kind(f, node, "CXXConstructExpr") && cf_children(node) == 0) { $ret; }
     cf_refuse(f, "a computed value in a static initialiser", cf_kind_text(f, node));
 }
 # the initialiser of a variable declaration, or null
@@ -439,6 +440,9 @@ $fn: cf_type_name(ptr f, ptr node) -> void {
 # a declaration that only introduces types or constants
 $fn: cf_type_declaration(ptr f, ptr node) -> bool {
     $if (cf_kind(f, node, "RecordDecl")) { cf_register_record(f, node); $ret true; }
+    $if (cf_kind(f, node, "CXXRecordDecl")) { $if (!js_flag(node, "isImplicit")) { $if (js_flag(node, "completeDefinition")) { cf_check_plain_class(f, node); } cf_register_record(f, node); } $ret true; }
+    $if (cf_kind(f, node, "TypeAliasDecl")) { cf_type_name(f, node); $ret true; }
+    $if (cf_kind(f, node, "UsingDecl") || cf_kind(f, node, "UsingDirectiveDecl") || cf_kind(f, node, "UsingShadowDecl")) { $ret true; }
     $if (cf_kind(f, node, "EnumDecl")) { $if (!js_flag(node, "isImplicit")) { cf_enumeration(f, node); } $ret true; }
     $if (cf_kind(f, node, "TypedefDecl")) { cf_type_name(f, node); $ret true; }
     $ret cf_kind(f, node, "StaticAssertDecl") || cf_kind(f, node, "EmptyDecl") || cf_kind(f, node, "FullComment");
