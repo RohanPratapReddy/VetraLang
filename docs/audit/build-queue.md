@@ -8,9 +8,9 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
 | naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
 | mvc | minimal systems compiler and executor | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` |
+| sealing | sealing and command line, with the approved trust tests | `docs/platform/seal`, `docs/cli` | `vdk/tools/{vcmd,vetrac/encrypt,vetrac/ec}` |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
@@ -18,11 +18,11 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | 1 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
 | 2 | engines | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
 | 3 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 4 | sealing and command line | `docs/platform/seal`, `docs/cli` | `vdk/tools/{vcmd,vetrac/encrypt,vetrac/ec}` | S list |
-| 5 | system libraries and library faults | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` | Y list |
-| 6 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 7 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 8 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 4 | system libraries and library faults | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` | Y list |
+| 5 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 6 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 7 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 8 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -32,9 +32,6 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | C | bootstrap | `docs/vetra` | `vdk/tools/vetrac/seed` |
 
 A starts first when the compiler is complete. The engines item covers `vdk/engines` only, not the virtual machine.
-
-## Next free slot
-- Sealing and command line, ahead of the queue: the owner approved (2026-12-03) writing the certificate and trust file tests with normal file edits (no Python), test runners only added to, no existing check removed or loosened, runner changes shown to the owner; a permission denial stops it.
 
 ## Open work
 
@@ -46,10 +43,6 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Certificate verification: revocation and anchor scope reported enforced; check a child authority's `name_permit` against its issuer's (security).
 - One system call number with two argument lists (`E1-1302 $throw`); derived `==` error location; `fabric.vtra` `PipelineKernel`.
 - Needed by lowering: importable VBF writer, foreign records, `META` language byte, external imports, saturating float to int and truncating signed remainder, data relocations, compare and branch fusion fault, word form writer; registry rows listed in `translational-lowering.md`.
-
-### L: service libraries (running; `services.vcf` resume list)
-- 185 rows missing and 360 partial at the last count; Brotli not started.
-- Older imitations listed in `libraries.md`.
 
 ### N: naming and directory (running; `.dmp/.audit/build-vndi-progress.md`)
 - 32 rows partial, 1 absent; providers and facade do not compile; TLS dependent features refused.
@@ -77,7 +70,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - `ucf_frame_wrap` and `ucf_frame_unwrap` refuse: the frame reader they imported does not exist.
 - Unwritten: proc sandbox section 4; the `docs/non-std/sys` observability and security, distributed storage, streaming and cluster libraries; unmatched names; partial rows. `sys/ipc` and `sys/process_sandbox` have no runtime test; ticket logic unreviewed.
 
-### S: sealing and command line (`seal-and-cli.md`)
+### S: sealing and command line (running; `seal-and-cli.md`)
 - Key store waits on library Argon2 (`$const_time` in `stdlib/crypto/core/ct.vtra` does not compile); until then signing, decryption, rewrap and `keys init` refuse.
 - Certificate chain check and `trust.yml` reader written but not connected: their tests were blocked by a permission denial; the owner has since approved writing them (see Next free slot). Stored counters and revocation epochs unwritten.
 - Known answer tests missing: XChaCha20-Poly1305, HChaCha20, HKDF, X25519, certificate vectors, negative vector 11.
@@ -101,6 +94,12 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Not built: package manager forms, Windows `.zip`, add-on and bundle artifacts, `current` link, registry index anchors, executable memory probe, archives over 64 MiB unpacked, two old test families.
 - Library faults: zstandard traps computing a frame content checksum (system or service libraries); `$std::errors` as a package does not compile (`_base/errors/runtime/core.vtra`).
 - Error registry cannot be assembled: `E_BUDGET_EXCEEDED` and `E_SHRINK_BLOCKED` have two numbers each; three codes have two names; scan peaks near 3.7 GB; generated tables differ from conventions 8.16.
+
+### L: service libraries (resume list at the top of `services.vcf`)
+- At the last whole check, taken before most fixes, 413 `stdlib` files were refused (898 accepted); not re-run.
+- Unbuilt: Brotli encoder, piecewise decoding, large window; parts of address translation and edge ingress; property list codec, columnar array format, XML tree query and transform, binary document encoders, offset table builder, benchmark runner, console grouping, classified system message, logging configuration; `network_authentication_ticket`; missing and partial rows.
+- Refusals: implicit narrowing in `math/linalg`, `linalg_float`, `matrix_tensor`, `numerics`; facade import cycles; `db/vpi`; `backend/fullstack/server/flight.vtra`; `backend/desktop/shell`; `backend/workers/lock/rate.vtra`; `devtools/code_quality/complexity/gate/logic.vtra`; `_base/algorithm/ecosystem/go_algo_ecosystem.vtra` (system libraries).
+- Network facades wait on compiler `$const_time`.
 
 ## For the owner (no agent can settle these)
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).
