@@ -161,7 +161,7 @@ column_names = capability | package | name | signature | sources | status | file
 @row: event_counter_descriptor | _base/os/services | os_sys_eventfd | (uint64 initial, uint64 flags) -> int64 | c:sys/eventfd.eventfd | partial | _base/os/services/sys_files.vtra | descriptor creation only, no counter type
 @row: timer_descriptor | _base/os/services | os_sys_timerfd_create | (uint64 clock, uint64 flags) -> int64 | c:sys/timerfd.timerfd_create | partial | _base/os/services/sys_files.vtra | creation only, no arm or read
 @row: signal_descriptor | _base/hw/interrupts/hostsig | host_signalfd_open | (uint64 set) -> int64 | c:sys/signalfd.signalfd | present | _base/hw/interrupts/hostsig/signals.vtra | 
-@row: event_loop | stdio | EventLoop_new |  | python:asyncio.AbstractEventLoop, javascript:node:events | missing |  | 
+@row: event_loop | _base/concurrency/tasking | EventLoop_run | (&EventLoop l) -> int64 | python:asyncio.AbstractEventLoop, javascript:node:events | written | _base/concurrency/tasking/event_loop.vtra | 
 # area streams
 @row: typed_stream_insert | _base/streams/iostreams | OStream_new | (&OStream o, &Writer w) | cpp:ostream.operator | present | _base/streams/iostreams/ostream.vtra | 
 @row: typed_stream_extract | _base/streams/iostreams | IStream_new | (&IStream s, &Reader r, &[uint8] storage) | cpp:istream.operator | present | _base/streams/iostreams/istream.vtra | 
@@ -173,7 +173,7 @@ column_names = capability | package | name | signature | sources | status | file
 @row: transform_stream | streams | Transform_new |  | javascript:node:stream.Transform, javascript:TransformStream | missing |  | 
 @row: duplex_stream | streams | Duplex_new |  | javascript:node:stream.Duplex | missing |  | 
 @row: stream_pipeline | streams | stream_pipeline |  | javascript:node:stream.pipeline | missing |  | 
-@row: backpressure_queue | streams | ReadableStream_new |  | javascript:ReadableStream | missing |  | 
+@row: backpressure_queue | _base/concurrency/tasking | FlowPublisher_request | (&FlowPublisher p, uint64 id, uint64 more) -> int64 | javascript:ReadableStream | written | _base/concurrency/tasking/actor.vtra | demand counted delivery; bounded channels block the producer
 # area os
 @row: environment_get | _base/fs/native | fs_getenv | (str name, &[uint8] out, &uint64 n) -> int64 | c:stdlib.getenv | present | _base/fs/native/backend.vtra | 
 @row: environment_set | _base/os/clib/system | c_setenv | (str name, str value, bool overwrite) -> int64 | c:stdlib.setenv | present | _base/os/clib/system/env.vtra | 
@@ -268,42 +268,42 @@ column_names = capability | package | name | signature | sources | status | file
 @row: thread_parallelism_hint | _base/concurrency/execution | conc_hardware_concurrency | () -> uint64 | rust:std::thread.available_parallelism | present | _base/concurrency/execution/threads.vtra | 
 @row: thread_park_unpark | _base/sync/primitives/waiting | Parker_park | (&Parker p, uint64 timeout_ns) -> int64 | rust:std::thread.park | written | _base/sync/primitives/waiting/signalling.vtra | 
 @row: thread_local_storage | _base/sync/primitives/waiting | ThreadSlots_set | (&ThreadSlots t, uint64 value) -> int64 | c:pthread.pthread_key_create, java:java.lang.ThreadLocal | written | _base/sync/primitives/waiting/thread_slots.vtra | 
-@row: scoped_threads | sync/primitives | ThreadScope_new |  | rust:std::thread.scope | missing |  | 
+@row: scoped_threads | _base/concurrency/tasking | ThreadScope_close | (&ThreadScope s, &uint64 failed) -> int64 | rust:std::thread.scope | written | _base/concurrency/tasking/tasks.vtra | 
 @row: thread_pool | _base/concurrency/execution | conc_pool_new | (&ConcPool p, uint64 threads, uint64 queue_capacity, bool caller_runs) -> int64 | java:java.util.concurrent.ThreadPoolExecutor, python:concurrent.futures | present | _base/concurrency/execution/exec.vtra | 
 @row: work_stealing_pool | _base/routines | WorkStealingScheduler |  | java:java.util.concurrent.ForkJoinPool | partial | _base/routines/scheduler_tc.vtra | scheduling model, does not run threads
-@row: scheduled_executor | sync/primitives | ScheduledExecutor_new |  | java:java.util.concurrent.ScheduledExecutorService | missing |  | 
+@row: scheduled_executor | _base/concurrency/tasking | EventLoop_call_every | (&EventLoop l, uint64 interval_ns, $fn(uint64) -> int64 run, uint64 arg, &uint64 id) -> int64 | java:java.util.concurrent.ScheduledExecutorService | written | _base/concurrency/tasking/event_loop.vtra | 
 @row: cooperative_cancellation | _base/sync/primitives/base | CancelToken_child | (&CancelState parent, &CancelState child) | go:context, cpp:stop_token | present | _base/sync/primitives/base/primitives.vtra | 
 # area async
-@row: future_promise | concurrency | Future_then |  | javascript:Promise, cpp:future.promise | missing |  | 
-@row: future_join_all | concurrency | gather |  | javascript:Promise.all, python:asyncio.gather | missing |  | 
-@row: future_first_completed | concurrency | select_first |  | javascript:Promise.race, python:asyncio.wait | missing |  | 
-@row: future_settle_all | concurrency | all_settled |  | javascript:Promise.allSettled | missing |  | 
-@row: async_task_spawn | concurrency | task_spawn |  | python:asyncio.create_task, rust:tokio::spawn | missing |  | 
-@row: task_cancellation | concurrency | Task_cancel |  | python:asyncio.Task.cancel | missing |  | 
-@row: task_group | _base/routines | TaskGroup |  | python:asyncio.TaskGroup, go:errgroup | partial | _base/routines/async_context.vtra | bookkeeping only, runs nothing
-@row: task_timeout | concurrency | with_timeout |  | python:asyncio.wait_for, javascript:AbortSignal.timeout | missing |  | 
-@row: async_sleep | concurrency | async_sleep |  | python:asyncio.sleep | missing |  | 
-@row: async_queue | concurrency | AsyncQueue_put |  | python:asyncio.Queue | missing |  | 
-@row: async_lock | concurrency | AsyncMutex_lock |  | python:asyncio.Lock, rust:tokio::sync::Mutex | missing |  | 
-@row: async_semaphore | concurrency | AsyncSemaphore |  | python:asyncio.Semaphore | missing |  | 
-@row: async_streams | concurrency | AsyncReader_read |  | python:asyncio.StreamReader | missing |  | 
-@row: async_subprocess | concurrency | AsyncProcess |  | python:asyncio.subprocess | missing |  | 
-@row: async_iteration | concurrency | AsyncIter_next |  | javascript:AsyncIterator | missing |  | 
-@row: executor_run_until | _base/concurrency/execution | conc_block_on | [F](&F f) -> int64 | python:asyncio.run, rust:futures::executor::block_on | partial | _base/concurrency/execution/futures.vtra | yield loop only
-@row: blocking_offload | concurrency | run_blocking |  | python:asyncio.to_thread, rust:tokio::task::spawn_blocking | missing |  | 
-@row: timer_scheduling | concurrency | call_later |  | javascript:setTimeout, python:asyncio.loop.call_later | missing |  | 
+@row: future_promise | _base/concurrency/tasking | Promise_fulfill | (&Promise p, int64 value) -> int64 | javascript:Promise, cpp:future.promise | written | _base/concurrency/tasking/promise.vtra | 
+@row: future_join_all | _base/concurrency/tasking | promise_join_all | (&[&Promise] set, uint64 timeout_ns, &uint64 failed) -> int64 | javascript:Promise.all, python:asyncio.gather | written | _base/concurrency/tasking/promise.vtra | 
+@row: future_first_completed | _base/concurrency/tasking | promise_wait_first | (&[&Promise] set, uint64 timeout_ns, &uint64 which) -> int64 | javascript:Promise.race, python:asyncio.wait | written | _base/concurrency/tasking/promise.vtra | 
+@row: future_settle_all | _base/concurrency/tasking | promise_settle_all | (&[&Promise] set, uint64 timeout_ns, &uint64 fulfilled) -> int64 | javascript:Promise.allSettled | written | _base/concurrency/tasking/promise.vtra | 
+@row: async_task_spawn | _base/concurrency/tasking | AsyncTask_spawn | (&ConcPool pool, &AsyncTask t, $fn(uint64) -> int64 work, uint64 arg) -> int64 | python:asyncio.create_task, rust:tokio::spawn | written | _base/concurrency/tasking/tasks.vtra | 
+@row: task_cancellation | _base/concurrency/tasking | AsyncTask_cancel | (&AsyncTask t) -> int64 | python:asyncio.Task.cancel | written | _base/concurrency/tasking/tasks.vtra | 
+@row: task_group | _base/concurrency/tasking | ConcTaskGroup_wait | (&ConcTaskGroup g, uint64 timeout_ns, &int64 first_error) -> int64 | python:asyncio.TaskGroup, go:errgroup | written | _base/concurrency/tasking/tasks.vtra | 
+@row: task_timeout | _base/concurrency/tasking | AsyncTask_wait | (&AsyncTask t, uint64 timeout_ns, &int64 value) -> int64 | python:asyncio.wait_for, javascript:AbortSignal.timeout | written | _base/concurrency/tasking/tasks.vtra | 
+@row: async_sleep | _base/concurrency/tasking | EventLoop_call_later | (&EventLoop l, uint64 delay_ns, $fn(uint64) -> int64 run, uint64 arg, &uint64 id) -> int64 | python:asyncio.sleep | written | _base/concurrency/tasking/event_loop.vtra | a pause is a timer with the continuation as callback
+@row: async_queue | _base/concurrency/tasking | LoopQueue_get | (&LoopQueue q, &uint64 slot, $fn(uint64) -> int64 run, uint64 arg) -> int64 | python:asyncio.Queue | written | _base/concurrency/tasking/loop_sync.vtra | 
+@row: async_lock | _base/concurrency/tasking | LoopSemaphore_acquire | (&LoopSemaphore s, $fn(uint64) -> int64 run, uint64 arg) -> int64 | python:asyncio.Lock, rust:tokio::sync::Mutex | written | _base/concurrency/tasking/loop_sync.vtra | one permit
+@row: async_semaphore | _base/concurrency/tasking | LoopSemaphore_acquire | (&LoopSemaphore s, $fn(uint64) -> int64 run, uint64 arg) -> int64 | python:asyncio.Semaphore | written | _base/concurrency/tasking/loop_sync.vtra | 
+@row: async_streams | _base/concurrency/tasking | LoopTransfer_read | (&LoopTransfer t, &EventLoop l, int64 fd, &[uint8] into, &Promise done) -> int64 | python:asyncio.StreamReader | written | _base/concurrency/tasking/loop_sync.vtra | 
+@row: async_subprocess | _base/concurrency/tasking | LoopChild_watch | (&LoopChild c, &EventLoop l, int64 pid, &Promise done) -> int64 | python:asyncio.subprocess | written | _base/concurrency/tasking/loop_sync.vtra | 
+@row: async_iteration | concurrency | AsyncIter_next |  | javascript:AsyncIterator | excluded |  | language construct of the compiler: generators and async functions
+@row: executor_run_until | _base/concurrency/tasking | EventLoop_run_until | (&EventLoop l, &Promise p, uint64 timeout_ns, &int64 value) -> int64 | python:asyncio.run, rust:futures::executor::block_on | written | _base/concurrency/tasking/event_loop.vtra | 
+@row: blocking_offload | _base/concurrency/tasking | AsyncTask_spawn | (&ConcPool pool, &AsyncTask t, $fn(uint64) -> int64 work, uint64 arg) -> int64 | python:asyncio.to_thread, rust:tokio::task::spawn_blocking | written | _base/concurrency/tasking/tasks.vtra | a pooled task is how blocking work leaves a thread
+@row: timer_scheduling | _base/concurrency/tasking | EventLoop_call_later | (&EventLoop l, uint64 delay_ns, $fn(uint64) -> int64 run, uint64 arg, &uint64 id) -> int64 | javascript:setTimeout, python:asyncio.loop.call_later | written | _base/concurrency/tasking/event_loop.vtra | 
 @row: interval_scheduling | _base/time/clocks | Interval_tick | (&TimeBackend b, &Interval i, &Instant out) -> int64 | javascript:setInterval | present | _base/time/clocks/clock.vtra | 
-@row: microtask_queue | concurrency | queue_microtask |  | javascript:queueMicrotask | missing |  | 
-@row: event_emitter | concurrency | EventEmitter_on |  | javascript:node:events.EventEmitter | missing |  | 
-@row: abort_signal | concurrency | AbortController |  | javascript:AbortController | missing |  | 
+@row: microtask_queue | _base/concurrency/tasking | EventLoop_call_soon | (&EventLoop l, $fn(uint64) -> int64 run, uint64 arg) -> int64 | javascript:queueMicrotask | written | _base/concurrency/tasking/event_loop.vtra | 
+@row: event_emitter | _base/concurrency/tasking | Emitter_emit | (&Emitter e, uint64 event, uint64 payload) -> int64 | javascript:node:events.EventEmitter | written | _base/concurrency/tasking/notify.vtra | 
+@row: abort_signal | _base/concurrency/tasking | AbortSignal_abort | (&AbortSignal a, uint64 reason) -> bool | javascript:AbortController | written | _base/concurrency/tasking/notify.vtra | 
 @row: task_local_context | _base/routines | ContextVar |  | python:contextvars.ContextVar, go:context.WithValue | present | _base/routines/async_context.vtra | 
-@row: context_deadline_values | concurrency | Context_with_deadline |  | go:context.WithDeadline | missing |  | 
-@row: generator_coroutine | concurrency | Generator_next |  | python:builtins.generator, cpp:coroutine | missing |  | 
-@row: green_routines | concurrency | routine_spawn |  | go:go_statement, java:java.lang.Thread.ofVirtual | missing |  | 
+@row: context_deadline_values | _base/concurrency/tasking | ContextNode_with_deadline | (&ContextNode child, &ContextNode parent, uint64 timeout_ns) | go:context.WithDeadline | written | _base/concurrency/tasking/notify.vtra | 
+@row: generator_coroutine | concurrency | Generator_next |  | python:builtins.generator, cpp:coroutine | excluded |  | language construct of the compiler: generators
+@row: green_routines | concurrency | routine_spawn |  | go:go_statement, java:java.lang.Thread.ofVirtual | excluded |  | language construct of the compiler: routines with suspension
 @row: cooperative_scheduler | _base/concurrency/sched | sched_run | (&Scheduler s, bool blocking, &int64 delay_out, &bool has_delay) -> int64 | python:sched.scheduler | present | _base/concurrency/sched/scheduler.vtra | 
-@row: actor_mailbox | concurrency | Actor_send |  | rust:actix, java:akka | missing |  | 
+@row: actor_mailbox | _base/concurrency/tasking | Actor_start | (&Actor a, $fn(uint64, uint64) -> int64 handle, uint64 state, &[uint64] mailbox) -> int64 | rust:actix, java:akka | written | _base/concurrency/tasking/actor.vtra | 
 @row: parallel_map | concurrency | parallel_map |  | java:java.util.stream.Stream.parallel, rust:rayon | handed |  | algorithm owner
-@row: reactive_publisher | concurrency | Publisher_subscribe |  | java:java.util.concurrent.Flow | missing |  | 
+@row: reactive_publisher | _base/concurrency/tasking | FlowPublisher_offer | (&FlowPublisher p, uint64 item) -> int64 | java:java.util.concurrent.Flow | written | _base/concurrency/tasking/actor.vtra | 
 # area sync
 @row: mutex_lock | _base/sync/primitives/base | Mutex_lock | (&Mutex m) | c:pthread.pthread_mutex_lock, go:sync.Mutex | present | _base/sync/primitives/base/mutex.vtra | 
 @row: recursive_mutex | _base/sync/primitives/waiting | ReentrantMutex_lock | (&ReentrantMutex r, uint64 timeout_ns) -> int64 | python:threading.RLock, cpp:recursive_mutex | written | _base/sync/primitives/waiting/reentrant.vtra | 
@@ -392,7 +392,7 @@ column_names = capability | package | name | signature | sources | status | file
 @row: sleep_until | _base/time/clocks | time_sleep_until | (&TimeBackend b, &Instant deadline) -> int64 | rust:std::thread.sleep, c:time.clock_nanosleep | present | _base/time/clocks/clock.vtra | 
 @row: stopwatch | _base/time/clocks | Stopwatch_start | (&TimeBackend b, &Stopwatch s) | python:timeit, java:java.time | present | _base/time/clocks/clock.vtra | 
 @row: periodic_ticker | _base/time/clocks | Interval_tick | (&TimeBackend b, &Interval i, &Instant out) -> int64 | go:time.Ticker | present | _base/time/clocks/clock.vtra | 
-@row: one_shot_timer | time | Timer_new |  | go:time.Timer, python:threading.Timer | missing |  | 
+@row: one_shot_timer | _base/concurrency/tasking | EventLoop_call_later | (&EventLoop l, uint64 delay_ns, $fn(uint64) -> int64 run, uint64 arg, &uint64 id) -> int64 | go:time.Timer, python:threading.Timer | written | _base/concurrency/tasking/event_loop.vtra | 
 @row: deadline_budget | _base/time/clocks | Deadline_remaining | (&TimeBackend b, &Deadline d) -> TimeDuration | go:context.WithDeadline | present | _base/time/clocks/clock.vtra | 
 @row: calendar_date | _base/time/clocks | Date_from_ymd | (int64 y, uint64 m, uint64 d, &Date out) -> int64 | python:datetime.date, java:java.time.LocalDate | present | _base/time/clocks/calendar.vtra | 
 @row: time_of_day | _base/time/clocks | TimeOfDay_from_hms_nano | (uint64 h, uint64 m, uint64 s, uint64 nano, &TimeOfDay out) -> int64 | python:datetime.time, java:java.time.LocalTime | present | _base/time/clocks/calendar.vtra | 
