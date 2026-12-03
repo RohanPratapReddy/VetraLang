@@ -172,13 +172,13 @@ $fn: vre_at_move(int64 root, str from, str to) -> bool {
 
 $fn: vre_at_store(int64 root, str rel, &$list[uint8] content, int64 mode) -> bool {
     $var: str temporary <- vre_text_join(rel, ".pending");
-    $drop vre_at_unlink(root, temporary, false);
+    vre_at_unlink(root, temporary, false);
     $var: int64 f <- vre_at_open(root, temporary, vndi_open_write | vndi_open_create | vndi_open_exclusive, mode);
     $if (f < 0) { $ret false; }
     $var: bool ok <- vndi_write_descriptor(f, content) && vndi_os_call(vndi_os_fsync, f, 0, 0, 0, 0) == 0;
     vndi_close_descriptor(f);
     $if (ok) { ok <- vre_at_move(root, temporary, rel); }
-    $if (!ok) { $drop vre_at_unlink(root, temporary, false); }
+    $if (!ok) { vre_at_unlink(root, temporary, false); }
     $ret ok;
 }
 

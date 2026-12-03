@@ -1,10 +1,13 @@
 $lang: 6;
 # release.vtra : the release descriptor (flat key=value file) of an installed runtime and its validation.
 # Required keys: VRE_VERSION VVM_VERSION ISA_REV PROFILE_MASK EDITION HOST_TRIPLE STD_FAMILIES PROFILE BUILD_ID TOOLCHAIN.
+# Optional: RELEASE_COUNTER, the monotone number a trust policy compares with a signer's rollback mark; absent counts as zero. The file is listed in
+# release.sums, so the signature covers it.
 $import: ./status;
 $import: ./text;
 
 $struct: VreRelease {
+    uint64 release_counter;
     str version;
     str vvm_version;
     uint64 isa_rev;
@@ -57,6 +60,8 @@ $fn:"vre_release_parse"(str text, &VreRelease r) -> int64 {
     r.profile <- vre_kv(text, "PROFILE");
     r.build_id <- vre_kv(text, "BUILD_ID");
     r.toolchain <- vre_kv(text, "TOOLCHAIN");
+    r.release_counter <- 0;
+    $if (vre_kv_has(text, "RELEASE_COUNTER") && vre_u64(vre_kv(text, "RELEASE_COUNTER"), &r.release_counter) == false) { $ret VRE_E_RELEASE_INVALID; }
     $if (vre_profile_name_known(r.profile) == false) { $ret VRE_E_RELEASE_INVALID; }
     n <- vre_count_fields(r.families, 44);
     $while (k < n) {

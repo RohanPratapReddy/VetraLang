@@ -5,7 +5,7 @@ $lang: 6;
 #   revoked.<id>=<reason>
 # vre_trust_check: 0 when the signer may sign `scope` at time `now` with release counter `counter`; else VRE_E_TRUST and *why: 1 unknown signer,
 # 2 revoked, 3 scope not granted, 4 outside the validity window, 5 below the rollback mark, 6 unsupported version, 7 strict revocation asked
-# (revocation=strict) while no revocation list can be read.
+# (revocation=strict) while no revocation list can be read, 8 a number of the signer is not a number.
 $import: ../layout/status;
 $import: ../layout/text;
 
@@ -44,12 +44,13 @@ $fn:"vre_trust_version"(str trust) -> uint64 {
     $if (vre_u64(vre_kv(trust, "version"), &v) == false) { $ret 0; }
     $ret v;
 }
-$fn:"vre_trust_num"(str trust, str id, str post, uint64 dflt) -> uint64 {
+# the number of a signer line: zero when the line is absent, false when it is there and is not a number
+$fn:"vre_trust_num"(str trust, str id, str post, &uint64 out) -> bool {
     $var: uint64 f <- 0;
-    $var: uint64 v <- 0;
     $var: str s <- vre_kv_cat(trust, "signer.", id, post, &f);
-    $if (f != 0 && vre_u64(s, &v)) { $ret v; }
-    $ret dflt;
+    *out <- 0;
+    $if (f == 0) { $ret true; }
+    $ret vre_u64(s, out);
 }
 $fn:"vre_trust_check"(str trust, str id, str scope, uint64 now, uint64 counter, &uint64 why) -> int64 {
     $var: uint64 ver <- vre_trust_version(trust);
@@ -67,9 +68,7 @@ $fn:"vre_trust_check"(str trust, str id, str scope, uint64 now, uint64 counter, 
     $if (f == 0) { *why <- 1; $ret VRE_E_TRUST; }
     $if (vre_list_has(sc, scope) == false) { *why <- 3; $ret VRE_E_TRUST; }
     $if (ver == 2) {
-        from <- vre_trust_num(trust, id, ".from", 0);
-        until <- vre_trust_num(trust, id, ".until", 0);
-        mark <- vre_trust_num(trust, id, ".rollback_mark", 0);
+        $if (vre_trust_num(trust, id, ".from", &from) == false || vre_trust_num(trust, id, ".until", &until) == false || vre_trust_num(trust, id, ".rollback_mark", &mark) == false) { *why <- 8; $ret VRE_E_TRUST; }
         $if (now < from || (until != 0 && now > until)) { *why <- 4; $ret VRE_E_TRUST; }
         $if (counter < mark) { *why <- 5; $ret VRE_E_TRUST; }
     }

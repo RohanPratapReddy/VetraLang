@@ -2,7 +2,8 @@ $lang: 6;
 # archive.vtra : the runtime archive vre-<version>-<triple>-<profile>.tar.zst (docs/platform/vre/7 sections 1 and 4.1) with the library's ustar and
 # zstandard parts. Packing is deterministic: entries in byte order of their paths, modification time zero, normalized modes, one fixed level.
 # Unpacking goes into a fresh folder below the installation scope and the ordinary installation verifies that folder before anything is kept.
-# Frames are written without the content checksum, which the library traps on; the signed release list covers the content.
+# Frames are written with the zstandard content checksum; every checksum a frame carries is compared by the decoder, and the signed release list
+# covers the content whether a frame carries one or not.
 $import: ../../vlib/stdlib/file/archive_bundle/common;
 $import: ../../vlib/stdlib/file/archive_bundle/tar;
 $import: ../../vlib/_base/encoding/compression/zstd/encoder;
@@ -59,7 +60,7 @@ $fn: vre_pack_into(int64 tree, &[uint8] plain, &[uint8] frame, &mut $list[uint8]
     }
     $if (arc_tar_finish(&w) != ARC_OK) { $ret VRE_E_VERIFY_REJECT; }
     $var: uint64 size <- 0;
-    $if (compress_zstd_compress(plain[0:w.pos], frame, VRE_ARCHIVE_LEVEL, false, &size) != 0) { $ret VRE_E_INTERNAL; }
+    $if (compress_zstd_compress(plain[0:w.pos], frame, VRE_ARCHIVE_LEVEL, true, &size) != 0) { $ret VRE_E_INTERNAL; }
     $var: $list[uint8] bytes;
     $var: uint64 k <- 0;
     $while (k < size) { bytes.push(frame[k]); k <- k + 1; }
@@ -74,15 +75,9 @@ $fn: vre_archive_pack(int64 tree, &mut $list[uint8] out) -> int64 {
 }
 
 # every entry of an archive below the existing empty directory target; unsafe names, links, devices and repeated names are refused
-# The library traps while computing a frame content checksum, so a frame that carries one is refused before it reaches the decoder.
-$fn: vre_frame_checksummed(&$list[uint8] packed) -> bool {
-    $ret packed.len() > 4 && packed[0] == 40 && packed[1] == 181 && packed[2] == 47 && packed[3] == 253 && (packed[4] & 4) != 0;
-}
-
 $fn: vre_unpack_into(&$list[uint8] packed, &[uint8] plain, &[uint8] frame, int64 target, &mut uint64 files) -> int64 {
     *files <- 0;
     $if (packed.len() == 0 || packed.len() > VRE_ARCHIVE_PACKED) { $ret VRE_E_IMAGE_UNREADABLE; }
-    $if (vre_frame_checksummed(packed)) { $ret VRE_E_VERIFY_REJECT; }
     $var: uint64 k <- 0;
     $while (k < packed.len()) { frame[k] <- packed[k]; k <- k + 1; }
     $var: uint64 size <- 0;
@@ -127,7 +122,7 @@ $fn: vre_install_archive(str scope_path, str archive_path, &VreInstallRequest q,
     $var: int64 scope <- vre_dir_open(scope_path);
     $if (scope < 0) { $ret VRE_E_CWD_INVALID; }
     # a folder left by an interrupted run is ours to remove
-    $if (vre_at_kind(scope, ".unpack.partial") == VRE_KIND_DIR) { $drop vre_at_remove_tree(scope, ".unpack.partial", 0); }
+    $if (vre_at_kind(scope, ".unpack.partial") == VRE_KIND_DIR) { vre_at_remove_tree(scope, ".unpack.partial", 0); }
     $if (vre_at_kind(scope, ".unpack.partial") != VRE_KIND_ABSENT || !vre_at_mkdirs(scope, ".unpack.partial")) { vre_dir_close(scope); $ret VRE_E_INSTALL_CONFLICT; }
     $var: str folder <- vre_text_join(scope_path, "/.unpack.partial");
     $var: int64 target <- vre_dir_open(folder);
@@ -137,7 +132,7 @@ $fn: vre_install_archive(str scope_path, str archive_path, &VreInstallRequest q,
     $if (st == VRE_OK) {
         $var: VreInstallRequest from;
         from.source <- folder; from.trust <- q.trust; from.allow_unsigned <- q.allow_unsigned; from.force <- q.force; from.set_default <- q.set_default;
-        from.now <- q.now; from.counter <- q.counter;
+        from.now <- q.now;
         st <- vre_install(scope_path, &from, out);
     }
     $if (!vre_at_remove_tree(scope, ".unpack.partial", 0) && st == VRE_OK) { st <- VRE_E_INTERNAL; }

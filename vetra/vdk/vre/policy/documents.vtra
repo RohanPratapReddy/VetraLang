@@ -99,16 +99,23 @@ $fn: vre_id_ok(str s) -> bool {
     $ret true;
 }
 
-$fn: vre_flat_put(&mut $list[uint8] out, str a, str b, str c, str value) -> void {
+# one line of the flat trust text; a part that holds a line break would add lines of its own and is refused
+$fn: vre_flat_put(&mut $list[uint8] out, str a, str b, str c, str value) -> bool {
     $var: $list[str] parts;
     parts.push(a); parts.push(b); parts.push(c); parts.push("="); parts.push(value);
     $var: uint64 p <- 0;
+    $while (p < parts.len()) {
+        $if (parts[p].contains("\n") || parts[p].contains("\r")) { $ret false; }
+        p <- p + 1;
+    }
+    p <- 0;
     $while (p < parts.len()) {
         $var: uint64 i <- 0;
         $while (i < parts[p].len()) { out.push(parts[p].byte_at(i)); i <- i + 1; }
         p <- p + 1;
     }
     out.push(10);
+    $ret true;
 }
 
 $fn: vre_trust_signer(&yaml_document d, uint64 node, uint64 version, &mut $list[uint8] out) -> bool {
@@ -135,19 +142,18 @@ $fn: vre_trust_signer(&yaml_document d, uint64 node, uint64 version, &mut $list[
         $while (k < s.len()) { joined.push(s.byte_at(k)); k <- k + 1; }
         i <- i + 1;
     }
-    vre_flat_put(out, "signer.", id, ".scope", vndi_list_str(&joined));
-    vre_flat_put(out, "signer.", id, ".public_key", key);
+    $if (!vre_flat_put(out, "signer.", id, ".scope", vndi_list_str(&joined)) || !vre_flat_put(out, "signer.", id, ".public_key", key)) { $ret false; }
     $if (vndi_yaml_member(d, node, "not_before").is_some()) {
         $if (version != 2 || !vre_field_text(d, node, "not_before", &mut text) || !vre_instant(text, &mut instant)) { $ret false; }
-        vre_flat_put(out, "signer.", id, ".from", str_from_u64(instant));
+        $if (!vre_flat_put(out, "signer.", id, ".from", str_from_u64(instant))) { $ret false; }
     }
     $if (vndi_yaml_member(d, node, "not_after").is_some()) {
         $if (version != 2 || !vre_field_text(d, node, "not_after", &mut text) || !vre_instant(text, &mut instant)) { $ret false; }
-        vre_flat_put(out, "signer.", id, ".until", str_from_u64(instant));
+        $if (!vre_flat_put(out, "signer.", id, ".until", str_from_u64(instant))) { $ret false; }
     }
     $if (vndi_yaml_member(d, node, "max_release_counter").is_some()) {
         $if (version != 2 || !vre_field_text(d, node, "max_release_counter", &mut text) || vndi_parse_u64(text, 4294967295).is_none()) { $ret false; }
-        vre_flat_put(out, "signer.", id, ".rollback_mark", text);
+        $if (!vre_flat_put(out, "signer.", id, ".rollback_mark", text)) { $ret false; }
     }
     $ret true;
 }
@@ -162,7 +168,7 @@ $fn: vre_trust_document(&$list[uint8] source, &mut str out) -> int64 {
             $var: uint64 v <- 1;
             $if (version == "2") { v <- 2; }
             $var: $list[uint8] flat;
-            vre_flat_put(&mut flat, "version", "", "", version);
+            $if (!vre_flat_put(&mut flat, "version", "", "", version)) { $ret VRE_E_TRUST; }
             $var: $list[uint64] signers;
             $if (!vre_mapping_items(&d, root, "signers", &mut signers)) { $ret VRE_E_TRUST; }
             $var: uint64 i <- 0;
@@ -175,7 +181,7 @@ $fn: vre_trust_document(&$list[uint8] source, &mut str out) -> int64 {
                 $var: str reason <- "";
                 $if (!vre_field_text(&d, revoked[i], "id", &mut id) || !vre_id_ok(id)) { $ret VRE_E_TRUST; }
                 $if (!vre_field_text(&d, revoked[i], "reason", &mut reason)) { reason <- "revoked"; }
-                vre_flat_put(&mut flat, "revoked.", id, "", reason);
+                $if (!vre_flat_put(&mut flat, "revoked.", id, "", reason)) { $ret VRE_E_TRUST; }
                 i <- i + 1;
             }
             $var: $list[uint64] anchors;
@@ -199,13 +205,11 @@ $fn: vre_trust_anchor(&yaml_document d, uint64 node, &mut $list[uint8] out) -> b
     $if (raw.is_none() || raw.unwrap().len() != 32) { $ret false; }
     $if (kind == "registry-index") {
         $if (!vre_field_text(d, node, "name", &mut name) || !vre_id_ok(name)) { $ret false; }
-        vre_flat_put(out, "anchor.", name, "", key);
-        $ret true;
+        $ret vre_flat_put(out, "anchor.", name, "", key);
     }
     $if (kind == "revocation-feed") {
         $if (!vre_field_text(d, node, "url", &mut name)) { $ret false; }
-        vre_flat_put(out, "revocation_feed", "", "", "configured");
-        $ret true;
+        $ret vre_flat_put(out, "revocation_feed", "", "", "configured");
     }
     $ret false;
 }
@@ -224,7 +228,7 @@ $fn: vre_seal_policy_document(&$list[uint8] source, &mut str trust) -> int64 {
             $if (mode != "soft" && mode != "strict") { $ret VRE_E_TRUST; }
             $if (mode == "strict") {
                 $var: $list[uint8] flat <- vndi_bytes_of(*trust);
-                vre_flat_put(&mut flat, "revocation", "", "", "strict");
+                $if (!vre_flat_put(&mut flat, "revocation", "", "", "strict")) { $ret VRE_E_TRUST; }
                 *trust <- vndi_list_str(&flat);
             }
             $ret VRE_OK;

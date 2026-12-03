@@ -53,8 +53,8 @@ $fn: vre_manifest_verify(int64 root, str profile) -> int64 {
 }
 
 # VRE_OK only when the tree matches its list, the build id and the manifest agree and no signature is refused; require_signed also refuses a tree
-# that is not verified by a signature
-$fn: vre_release_verify(int64 root, str trust, bool require_signed, uint64 now, uint64 counter, &mut VreCheck out) -> int64 {
+# that is not verified by a signature. The release counter compared with rollback marks is the one the listed release file carries
+$fn: vre_release_verify(int64 root, str trust, bool require_signed, uint64 now, &mut VreCheck out) -> int64 {
     $var: VreSumsList list;
     out.signature <- VRE_SIGNATURE_ABSENT;
     out.build_id_ok <- false;
@@ -68,6 +68,9 @@ $fn: vre_release_verify(int64 root, str trust, bool require_signed, uint64 now, 
     out.tree <- report;
     $var: $list[uint8] release;
     $if (!vre_at_load(root, "release", 65536, &mut release)) { $ret VRE_E_RELEASE_INVALID; }
+    # the bytes read here are the listed ones, or nothing is taken from them
+    $var: Option[uint64] listed <- vre_sums_find(&list, "release");
+    $if (listed.is_none() || list.digests[listed.unwrap()] != vre_digest_hex(&release)) { $ret VRE_E_VERIFY_REJECT; }
     $var: str text <- vndi_list_str(&release);
     $var: VreRelease r;
     $if (vre_release_parse(text, &r) != VRE_OK) { $ret VRE_E_RELEASE_INVALID; }
@@ -80,7 +83,7 @@ $fn: vre_release_verify(int64 root, str trust, bool require_signed, uint64 now, 
         $else $if (!trust.contains(".public_key=")) { out.signature <- VRE_SIGNATURE_NOT_CHECKED; }
         $else {
             $var: str signer <- "";
-            $if (vre_release_signature_check(trust, &sums, &signature, now, counter, &mut signer) == VRE_OK) {
+            $if (vre_release_signature_check(trust, &sums, &signature, now, r.release_counter, &mut signer) == VRE_OK) {
                 out.signature <- VRE_SIGNATURE_VERIFIED;
                 out.signer <- signer;
             } $else { out.signature <- VRE_SIGNATURE_REFUSED; }

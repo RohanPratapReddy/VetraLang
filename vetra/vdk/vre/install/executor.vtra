@@ -28,7 +28,6 @@ $struct: VreInstallRequest {
     bool force;
     bool set_default;
     uint64 now;
-    uint64 counter;
 }
 
 $struct: VreInstallResult { str version; str build_id; bool unchanged; uint64 files; uint64 kept_configuration; }
@@ -197,19 +196,24 @@ $fn: vre_stage(int64 source, int64 scope, str staged, &VreSumsList list, &uint64
 # a tree that is about to be installed must equal its list everywhere: the allowance for operator edits under conf/ belongs to installed homes only,
 # and a source that differs there carries configuration that nobody signed
 $fn: vre_source_verify(int64 root, &VreInstallRequest q, &mut VreCheck check) -> int64 {
-    $var: int64 st <- vre_release_verify(root, q.trust, !q.allow_unsigned, q.now, q.counter, &mut *check);
+    $var: int64 st <- vre_release_verify(root, q.trust, !q.allow_unsigned, q.now, &mut *check);
     $if (st == VRE_OK && check.tree.conf_modified != 0) { $ret VRE_E_VERIFY_REJECT; }
     $ret st;
 }
 
-# the staged copy is checked again: what was verified is what gets installed
-$fn: vre_staged_check(int64 scope, str staged, &VreInstallRequest q) -> int64 {
+# the staged copy is checked again, and it must be the release the first check saw: the same version and the same build id. A source that changed
+# between the two, even into another signed release, is refused
+$fn: vre_staged_check(int64 scope, str staged, &VreInstallRequest q, str version, str build_id) -> int64 {
     $var: int64 d <- vre_at_open(scope, staged, vndi_open_directory, 0);
     $if (d < 0) { $ret VRE_E_INTERNAL; }
     $var: VreCheck check;
     $var: int64 st <- vre_source_verify(d, q, &mut check);
     vre_dir_close(d);
-    $ret st;
+    $if (st != VRE_OK) { $ret st; }
+    $var: str text <- "";
+    $if (!vre_scope_release(scope, staged, &mut text)) { $ret VRE_E_RELEASE_INVALID; }
+    $if (check.build_id != build_id || vre_kv(text, "VRE_VERSION") != version) { $ret VRE_E_VERIFY_REJECT; }
+    $ret VRE_OK;
 }
 
 $fn: vre_install_into(int64 source, int64 scope, str scope_path, &VreInstallRequest q, &mut VreInstallResult out) -> int64 {
@@ -246,7 +250,7 @@ $fn: vre_install_into(int64 source, int64 scope, str scope_path, &VreInstallRequ
     $var: uint64 copied <- 0;
     st <- VRE_OK;
     $if (!vre_stage(source, scope, staged, &list, &copied)) { st <- VRE_E_INTERNAL; }
-    $if (st == VRE_OK) { st <- vre_staged_check(scope, staged, q); }
+    $if (st == VRE_OK) { st <- vre_staged_check(scope, staged, q, version, check.build_id); }
     $var: str old <- vre_scope_pointer(scope, "current");
     $var: uint64 kept <- 0;
     $if (st == VRE_OK && old.len() > 0 && vre_at_kind(scope, old) == VRE_KIND_DIR && !vre_carry_configuration(scope, old, staged, &list, &kept)) { st <- VRE_E_INTERNAL; }
@@ -257,7 +261,7 @@ $fn: vre_install_into(int64 source, int64 scope, str scope_path, &VreInstallRequ
         $if (!vre_scope_recover(scope, scope_path)) { $ret VRE_E_INTERNAL; }
         $ret st;
     }
-    $if (present) { $drop vre_at_remove_tree(scope, vre_text_join(version, ".replaced"), 0); }
+    $if (present) { vre_at_remove_tree(scope, vre_text_join(version, ".replaced"), 0); }
     $if (q.set_default && !vre_scope_default(scope, version)) { $ret VRE_E_INTERNAL; }
     out.files <- copied;
     out.kept_configuration <- kept;
@@ -335,9 +339,9 @@ $fn: vre_remove_from(int64 scope, str scope_path, str version, bool purge, bool 
             }
             i <- i + 1;
         }
-        $drop vre_at_unlink(scope, version, true);
+        vre_at_unlink(scope, version, true);
     }
-    $if (vre_scope_pointer(scope, "previous") == version) { $drop vre_at_unlink(scope, "previous", false); }
+    $if (vre_scope_pointer(scope, "previous") == version) { vre_at_unlink(scope, "previous", false); }
     # operator files keep the directory; it holds no release file and is not listed as installed
     $ret vre_scope_end(scope, scope_path, VRE_OK);
 }
