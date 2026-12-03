@@ -1,0 +1,90 @@
+$lang: 6;
+# spooled.vtra : a scratch file that stays in memory while it is small and moves to an unnamed file when it grows.
+#   SpooledFile_init(&SpooledFile s, &[uint8] memory, str directory)            directory (for the unnamed file) must outlive the value
+#   SpooledFile_write(&SpooledFile s, str data) -> int64        all of data or a negated errno
+#   SpooledFile_read(&SpooledFile s, &[uint8] dst) -> int64, SpooledFile_seek(&SpooledFile s, uint64 position) -> int64, SpooledFile_len(&SpooledFile s) -> uint64
+#   SpooledFile_roll_over(&SpooledFile s) -> int64              move to the file now
+#   SpooledFile_is_spilled(&SpooledFile s) -> bool, SpooledFile_close(&SpooledFile s)
+# The file is created without a name and for its owner only, so it is gone once closed.
+$import: ../../stdio/direct/errors;
+$import: ../../stdio/direct/raw;
+
+$struct:SpooledFile { &[uint8] memory; str directory; int64 fd; uint64 len; uint64 pos; }
+
+$fn:"SpooledFile_init"(&SpooledFile s, &[uint8] memory, str directory) { s.memory <- memory; s.directory <- directory; s.fd <- -1; s.len <- 0; s.pos <- 0; $ret; }
+$fn:"SpooledFile_is_spilled"(&SpooledFile s) -> bool { $ret s.fd >= 0; }
+$fn:"SpooledFile_len"(&SpooledFile s) -> uint64 { $ret s.len; }
+
+$fn:"spooled_write_at"(int64 fd, uint64 at, str data) -> int64 {
+    $var: uint64 done <- 0;
+    $var: int64 n <- 0;
+    $while (done < data.len) {
+        n <- $sys_call(18, fd, data.ptr + done, data.len - done, at + done);
+        $if (n == IO_E_INTR) { $continue; }
+        $if (n <= 0) { $if (n == 0) { $ret IO_E_NOSPC; } $ret n; }
+        done += n as uint64;
+    }
+    $ret 0;
+}
+
+$fn:"SpooledFile_roll_over"(&SpooledFile s) -> int64 {
+    $var: int64 fd <- 0;
+    $var: int64 st <- 0;
+    $if (s.fd >= 0) { $ret 0; }
+    # read and write, unnamed file in the directory
+    fd <- io_open(s.directory, 2 | 0x410000 | IO_O_CLOEXEC, 0x180);
+    $if (fd < 0) { $ret fd; }
+    st <- spooled_write_at(fd, 0, s.memory[0:s.len]);
+    $if (st < 0) { io_close(fd); $ret st; }
+    s.fd <- fd;
+    $ret 0;
+}
+
+# a gap left by seeking past the end reads as zero bytes
+$fn:"SpooledFile_write"(&SpooledFile s, str data) -> int64 {
+    $var: int64 st <- 0;
+    $var: uint64 i <- 0;
+    $if (data.len == 0) { $ret 0; }
+    $if (s.pos > 0x7FFFFFFFFFFF || data.len > 0x7FFFFFFFFFFF - s.pos) { $ret IO_E_FBIG; }
+    $if (s.fd < 0 && s.pos + data.len > s.memory.len) { st <- SpooledFile_roll_over(s); $if (st < 0) { $ret st; } }
+    $if (s.fd < 0) {
+        i <- s.len;
+        $while (i < s.pos) { s.memory[i] <- 0; i += 1; }
+        i <- 0;
+        $while (i < data.len) { s.memory[s.pos + i] <- data[i]; i += 1; }
+    } $else {
+        st <- spooled_write_at(s.fd, s.pos, data);
+        $if (st < 0) { $ret st; }
+    }
+    s.pos += data.len;
+    $if (s.pos > s.len) { s.len <- s.pos; }
+    $ret data.len as int64;
+}
+
+$fn:"SpooledFile_read"(&SpooledFile s, &[uint8] dst) -> int64 {
+    $var: uint64 want <- dst.len;
+    $var: uint64 i <- 0;
+    $var: int64 n <- 0;
+    $if (s.pos >= s.len || want == 0) { $ret 0; }
+    $if (want > s.len - s.pos) { want <- s.len - s.pos; }
+    $if (s.fd < 0) {
+        $while (i < want) { dst[i] <- s.memory[s.pos + i]; i += 1; }
+        n <- want as int64;
+    } $else {
+        n <- $sys_call(17, s.fd, dst.ptr, want, s.pos);
+    }
+    $if (n > 0) { s.pos += n as uint64; }
+    $ret n;
+}
+
+$fn:"SpooledFile_seek"(&SpooledFile s, uint64 position) -> int64 {
+    $if (position > 0x7FFFFFFFFFFF) { $ret IO_E_INVAL; }
+    s.pos <- position;
+    $ret 0;
+}
+
+$fn:"SpooledFile_close"(&SpooledFile s) {
+    $if (s.fd >= 0) { io_close(s.fd); }
+    s.fd <- -1; s.len <- 0; s.pos <- 0;
+    $ret;
+}

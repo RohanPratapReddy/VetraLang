@@ -1,0 +1,104 @@
+$lang: 6;
+# content_kind.vtra : naming the kind of data from its first bytes.
+#   fs_sniff_content(&[uint8] head) -> str        a media type; "text/plain" for bytes that look like UTF-8 text, "application/octet-stream" when nothing matches,
+#                                                 "application/x-empty" for no bytes. The first 512 bytes are enough. This names a likely kind, it validates nothing.
+#   fs_sniff_file(str path, &str kind) -> int64   reads the head of the file; 0 or the negated errno
+$import: ../../stdio/direct/errors;
+$import: ../../stdio/direct/raw;
+
+$fn:"sniff_at"(&[uint8] h, uint64 at, str mark) -> bool {
+    $var: uint64 i <- 0;
+    $if (at + mark.len > h.len) { $ret false; }
+    $while (i < mark.len) { $if (h[at + i] != mark[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+# the mark compared without case, mark given in lower case
+$fn:"sniff_tag"(&[uint8] h, uint64 at, str mark) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint8 c <- 0;
+    $if (at + mark.len > h.len) { $ret false; }
+    $while (i < mark.len) {
+        c <- h[at + i];
+        $if (c >= 'A' && c <= 'Z') { c <- c + 32; }
+        $if (c != mark[i]) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"sniff_bytes"(&[uint8] h, uint8 a, uint8 b, uint8 c, uint8 d) -> bool { $ret h.len >= 4 && h[0] == a && h[1] == b && h[2] == c && h[3] == d; }
+
+$fn:"fs_sniff_content"(&[uint8] head) -> str {
+    $var: uint64 i <- 0;
+    $var: uint64 limit <- head.len;
+    $var: uint8 c <- 0;
+    $if (head.len == 0) { $ret "application/x-empty"; }
+    $if (sniff_bytes(head, 0x89, 'P', 'N', 'G')) { $ret "image/png"; }
+    $if (head.len >= 3 && head[0] == 0xFF && head[1] == 0xD8 && head[2] == 0xFF) { $ret "image/jpeg"; }
+    $if (sniff_at(head, 0, "GIF87a") || sniff_at(head, 0, "GIF89a")) { $ret "image/gif"; }
+    $if (sniff_at(head, 0, "RIFF") && sniff_at(head, 8, "WEBP")) { $ret "image/webp"; }
+    $if (sniff_at(head, 0, "RIFF") && sniff_at(head, 8, "WAVE")) { $ret "audio/wav"; }
+    $if (sniff_at(head, 0, "RIFF") && sniff_at(head, 8, "AVI ")) { $ret "video/x-msvideo"; }
+    $if (sniff_bytes(head, 'I', 'I', 42, 0) || sniff_bytes(head, 'M', 'M', 0, 42)) { $ret "image/tiff"; }
+    $if (sniff_at(head, 0, "%PDF-")) { $ret "application/pdf"; }
+    $if (sniff_bytes(head, 'P', 'K', 3, 4) || sniff_bytes(head, 'P', 'K', 5, 6)) { $ret "application/zip"; }
+    $if (head.len >= 3 && head[0] == 0x1F && head[1] == 0x8B && head[2] == 8) { $ret "application/gzip"; }
+    $if (sniff_at(head, 0, "BZh")) { $ret "application/x-bzip2"; }
+    $if (sniff_bytes(head, 0xFD, '7', 'z', 'X')) { $ret "application/x-xz"; }
+    $if (sniff_bytes(head, 0x28, 0xB5, 0x2F, 0xFD)) { $ret "application/zstd"; }
+    $if (sniff_bytes(head, '7', 'z', 0xBC, 0xAF)) { $ret "application/x-7z-compressed"; }
+    $if (sniff_at(head, 257, "ustar")) { $ret "application/x-tar"; }
+    $if (sniff_bytes(head, 0x7F, 'E', 'L', 'F')) { $ret "application/x-elf"; }
+    $if (sniff_bytes(head, 0, 'a', 's', 'm')) { $ret "application/wasm"; }
+    $if (sniff_at(head, 0, "SQLite format 3")) { $ret "application/vnd.sqlite3"; }
+    $if (sniff_at(head, 0, "OggS")) { $ret "application/ogg"; }
+    $if (sniff_at(head, 0, "fLaC")) { $ret "audio/flac"; }
+    $if (sniff_at(head, 0, "ID3")) { $ret "audio/mpeg"; }
+    $if (sniff_at(head, 4, "ftyp")) { $ret "video/mp4"; }
+    $if (sniff_bytes(head, 0x1A, 0x45, 0xDF, 0xA3)) { $ret "video/webm"; }
+    $if (sniff_at(head, 0, "wOFF")) { $ret "font/woff"; }
+    $if (sniff_at(head, 0, "wOF2")) { $ret "font/woff2"; }
+    $while (i < head.len && (head[i] == ' ' || (head[i] >= 9 && head[i] <= 13))) { i += 1; }
+    $if (sniff_tag(head, i, "<!doctype html") || sniff_tag(head, i, "<html")) { $ret "text/html"; }
+    $if (sniff_at(head, i, "<?xml")) { $ret "text/xml"; }
+    $if (sniff_at(head, 0, "#!")) { $ret "text/x-script"; }
+    $if (limit > 512) { limit <- 512; }
+    i <- 0;
+    $while (i < limit) {
+        c <- head[i];
+        $if (c < 9 || (c > 13 && c < 32 && c != 27)) { $ret "application/octet-stream"; }
+        $if (c >= 0x80) {
+            # a lead byte must be followed by its continuation bytes, as far as the head reaches
+            $var: uint64 more <- 0;
+            $if ((c & 0xE0) == 0xC0 && c >= 0xC2) { more <- 1; }
+            $else $if ((c & 0xF0) == 0xE0) { more <- 2; }
+            $else $if ((c & 0xF8) == 0xF0 && c <= 0xF4) { more <- 3; }
+            $else { $ret "application/octet-stream"; }
+            $while (more > 0 && i + 1 < head.len) {
+                i += 1; more -= 1;
+                $if ((head[i] & 0xC0) != 0x80) { $ret "application/octet-stream"; }
+            }
+        }
+        i += 1;
+    }
+    $ret "text/plain";
+}
+
+$fn:"fs_sniff_file"(str path, &str kind) -> int64 {
+    $var: Arr[uint8:512] head;
+    $var: uint64 have <- 0;
+    $var: int64 n <- 0;
+    $var: int64 fd <- io_open(path, IO_O_RDONLY | IO_O_CLOEXEC, 0);
+    $if (fd < 0) { $ret fd; }
+    $while (have < 512) {
+        n <- io_read(fd, head[have:512]);
+        $if (n == IO_E_INTR) { $continue; }
+        $if (n <= 0) { $break; }
+        have += n as uint64;
+    }
+    io_close(fd);
+    $if (n < 0) { $ret n; }
+    *kind <- fs_sniff_content(head[0:have]);
+    $ret 0;
+}

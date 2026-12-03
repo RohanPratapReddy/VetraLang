@@ -1,0 +1,269 @@
+$lang: 6;
+# memory_volume.vtra : a small file system held in caller memory, usable wherever an FsBackend is taken.
+#   MemFs_init(&MemFs fs, &[uint8] storage) -> int64        the storage is divided evenly: MEMFS_NODES entries, each file at most storage.len / MEMFS_NODES bytes
+#   MemFs_write_file(&MemFs fs, str path, str data) -> int64      creates or replaces; the parent directory must exist
+#   MemFs_read_file(&MemFs fs, str path, &str data) -> int64      a view into the storage, valid until the file changes
+#   FsBackend_memory(&FsBackend b, &MemFs fs)                     mkdir, rmdir, unlink, rename (files and empty directories), stat, readdir
+# Paths are names joined by '/', with or without a leading one; "." and ".." and empty names are IO_E_INVAL. "" or "/" is the root directory.
+# Errors are the negated errno values the kernel would use. No links, no permissions, no times.
+$import: ../../stdio/direct/errors;
+$import: ./backend;
+
+$const: uint64 MEMFS_NODES <- 64;
+$const: uint64 MEMFS_PATH <- 128;
+
+$struct:MemFsNode { uint64 kind; uint64 len; uint64 size; Arr[uint8:128] path; }
+# kind: 0 free, 1 directory, 2 file
+$struct:MemFs { &[uint8] storage; uint64 slot; Arr[MemFsNode:64] nodes; }
+
+$fn:"MemFs_init"(&MemFs fs, &[uint8] storage) -> int64 {
+    $var: uint64 i <- 0;
+    $if (storage.len < MEMFS_NODES) { $ret IO_E_NOSPC; }
+    fs.storage <- storage; fs.slot <- storage.len // MEMFS_NODES;
+    $while (i < MEMFS_NODES) { fs.nodes[i].kind <- 0; i += 1; }
+    $ret 0;
+}
+
+# the path without its outer slashes
+$fn:"memfs_trim"(str path, &str out) -> int64 {
+    $var: uint64 s <- 0;
+    $var: uint64 e <- path.len;
+    $var: uint64 i <- 0;
+    $var: uint64 from <- 0;
+    $while (s < e && path[s] == '/') { s += 1; }
+    $while (e > s && path[e - 1] == '/') { e -= 1; }
+    *out <- path[s:e];
+    $if (e == s) { $ret 0; }
+    $if (e - s > MEMFS_PATH) { $ret IO_E_NAMETOOLONG; }
+    i <- s; from <- s;
+    $while (i <= e) {
+        $if (i == e || path[i] == '/') {
+            $if (i == from || (i - from == 1 && path[from] == '.') || (i - from == 2 && path[from] == '.' && path[from + 1] == '.')) { $ret IO_E_INVAL; }
+            from <- i + 1;
+        } $else $if (path[i] == 0) { $ret IO_E_INVAL; }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"memfs_find"(&MemFs fs, str path) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $while (i < MEMFS_NODES) {
+        $if (fs.nodes[i].kind != 0 && fs.nodes[i].len == path.len) {
+            k <- 0;
+            $while (k < path.len && fs.nodes[i].path[k] == path[k]) { k += 1; }
+            $if (k == path.len) { $ret i as int64; }
+        }
+        i += 1;
+    }
+    $ret -1;
+}
+
+# 0 when the parent of the path is a directory
+$fn:"memfs_parent"(&MemFs fs, str path) -> int64 {
+    $var: uint64 cut <- path.len;
+    $var: int64 at <- 0;
+    $while (cut > 0 && path[cut - 1] != '/') { cut -= 1; }
+    $if (cut == 0) { $ret 0; }
+    at <- memfs_find(fs, path[0:cut - 1]);
+    $if (at < 0) { $ret IO_E_NOENT; }
+    $if (fs.nodes[at as uint64].kind != 1) { $ret IO_E_NOTDIR; }
+    $ret 0;
+}
+
+# whether node i lies directly in the directory dir
+$fn:"memfs_child"(&MemFs fs, uint64 i, str dir, &uint64 name_at) -> bool {
+    $var: uint64 k <- 0;
+    $var: uint64 from <- 0;
+    $if (fs.nodes[i].kind == 0 || fs.nodes[i].len <= dir.len) { $ret false; }
+    $if (dir.len > 0) {
+        $while (k < dir.len) { $if (fs.nodes[i].path[k] != dir[k]) { $ret false; } k += 1; }
+        $if (fs.nodes[i].path[dir.len] != '/') { $ret false; }
+        from <- dir.len + 1;
+    }
+    k <- from;
+    $while (k < fs.nodes[i].len) { $if (fs.nodes[i].path[k] == '/') { $ret false; } k += 1; }
+    *name_at <- from;
+    $ret true;
+}
+
+$fn:"memfs_empty"(&MemFs fs, str dir) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 at <- 0;
+    $while (i < MEMFS_NODES) { $if (memfs_child(fs, i, dir, &at)) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"memfs_create"(&MemFs fs, str path, uint64 kind) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 st <- memfs_parent(fs, path);
+    $if (st < 0) { $ret st; }
+    $while (i < MEMFS_NODES) {
+        $if (fs.nodes[i].kind == 0) {
+            $while (k < path.len) { fs.nodes[i].path[k] <- path[k]; k += 1; }
+            fs.nodes[i].len <- path.len; fs.nodes[i].size <- 0; fs.nodes[i].kind <- kind;
+            $ret i as int64;
+        }
+        i += 1;
+    }
+    $ret IO_E_NOSPC;
+}
+
+$fn:"MemFs_write_file"(&MemFs fs, str path, str data) -> int64 {
+    $var: str p;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 at <- 0;
+    $var: int64 st <- memfs_trim(path, &p);
+    $if (st < 0) { $ret st; }
+    $if (p.len == 0) { $ret IO_E_ISDIR; }
+    $if (data.len > fs.slot) { $ret IO_E_NOSPC; }
+    at <- memfs_find(fs, p);
+    $if (at < 0) { at <- memfs_create(fs, p, 2); $if (at < 0) { $ret at; } }
+    i <- at as uint64;
+    $if (fs.nodes[i].kind != 2) { $ret IO_E_ISDIR; }
+    $while (k < data.len) { fs.storage[i * fs.slot + k] <- data[k]; k += 1; }
+    fs.nodes[i].size <- data.len;
+    $ret 0;
+}
+
+$fn:"MemFs_read_file"(&MemFs fs, str path, &str data) -> int64 {
+    $var: str p;
+    $var: uint64 i <- 0;
+    $var: int64 at <- 0;
+    $var: int64 st <- memfs_trim(path, &p);
+    $if (st < 0) { $ret st; }
+    $if (p.len == 0) { $ret IO_E_ISDIR; }
+    at <- memfs_find(fs, p);
+    $if (at < 0) { $ret IO_E_NOENT; }
+    i <- at as uint64;
+    $if (fs.nodes[i].kind != 2) { $ret IO_E_ISDIR; }
+    *data <- fs.storage[i * fs.slot : i * fs.slot + fs.nodes[i].size];
+    $ret 0;
+}
+
+$fn:"memfs_mkdir_hook"(ptr ctx, str path) -> int64 {
+    $var: &MemFs fs <- ctx as &MemFs;
+    $var: str p;
+    $var: int64 st <- memfs_trim(path, &p);
+    $if (st < 0) { $ret st; }
+    $if (p.len == 0 || memfs_find(fs, p) >= 0) { $ret IO_E_EXIST; }
+    st <- memfs_create(fs, p, 1);
+    $if (st < 0) { $ret st; }
+    $ret 0;
+}
+
+$fn:"memfs_remove"(&MemFs fs, str path, uint64 kind) -> int64 {
+    $var: str p;
+    $var: int64 at <- 0;
+    $var: int64 st <- memfs_trim(path, &p);
+    $if (st < 0) { $ret st; }
+    $if (p.len == 0) { $ret IO_E_INVAL; }
+    at <- memfs_find(fs, p);
+    $if (at < 0) { $ret IO_E_NOENT; }
+    $if (fs.nodes[at as uint64].kind != kind) { $if (kind == 1) { $ret IO_E_NOTDIR; } $ret IO_E_ISDIR; }
+    $if (kind == 1 && !memfs_empty(fs, p)) { $ret IO_E_NOTEMPTY; }
+    fs.nodes[at as uint64].kind <- 0;
+    $ret 0;
+}
+$fn:"memfs_rmdir_hook"(ptr ctx, str path) -> int64 { $ret memfs_remove(ctx as &MemFs, path, 1); }
+$fn:"memfs_unlink_hook"(ptr ctx, str path) -> int64 { $ret memfs_remove(ctx as &MemFs, path, 2); }
+
+$fn:"memfs_rename_hook"(ptr ctx, str from, str to) -> int64 {
+    $var: &MemFs fs <- ctx as &MemFs;
+    $var: str a;
+    $var: str b;
+    $var: int64 source <- 0;
+    $var: int64 target <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 t <- 0;
+    $var: int64 st <- memfs_trim(from, &a);
+    $if (st < 0) { $ret st; }
+    st <- memfs_trim(to, &b);
+    $if (st < 0) { $ret st; }
+    $if (a.len == 0 || b.len == 0) { $ret IO_E_INVAL; }
+    source <- memfs_find(fs, a);
+    $if (source < 0) { $ret IO_E_NOENT; }
+    s <- source as uint64;
+    $if (fs.nodes[s].kind == 1 && !memfs_empty(fs, a)) { $ret IO_E_NOTEMPTY; }
+    st <- memfs_parent(fs, b);
+    $if (st < 0) { $ret st; }
+    # a directory cannot move into itself
+    $if (fs.nodes[s].kind == 1 && b.len > a.len && b[a.len] == '/') {
+        k <- 0;
+        $while (k < a.len && a[k] == b[k]) { k += 1; }
+        $if (k == a.len) { $ret IO_E_INVAL; }
+    }
+    target <- memfs_find(fs, b);
+    $if (target == source) { $ret 0; }
+    $if (target >= 0) {
+        t <- target as uint64;
+        $if (fs.nodes[t].kind != fs.nodes[s].kind) { $if (fs.nodes[t].kind == 1) { $ret IO_E_ISDIR; } $ret IO_E_NOTDIR; }
+        $if (fs.nodes[t].kind == 1 && !memfs_empty(fs, b)) { $ret IO_E_NOTEMPTY; }
+        fs.nodes[t].kind <- 0;
+    }
+    k <- 0;
+    $while (k < b.len) { fs.nodes[s].path[k] <- b[k]; k += 1; }
+    fs.nodes[s].len <- b.len;
+    $ret 0;
+}
+
+$fn:"memfs_stat_hook"(ptr ctx, str path, &FsStat st) -> int64 {
+    $var: &MemFs fs <- ctx as &MemFs;
+    $var: str p;
+    $var: int64 at <- 0;
+    $var: int64 r <- memfs_trim(path, &p);
+    FsStat_clear(st);
+    $if (r < 0) { $ret r; }
+    $if (p.len == 0) { st.exists <- 1; st.file_type <- 1; st.size_known <- 1; $ret 0; }
+    at <- memfs_find(fs, p);
+    $if (at < 0) { $ret IO_E_NOENT; }
+    st.exists <- 1; st.size_known <- 1; st.nlink <- 1; st.inode <- at as uint64 + 1;
+    $if (fs.nodes[at as uint64].kind == 1) { st.file_type <- 1; } $else { st.size <- fs.nodes[at as uint64].size; }
+    $ret 0;
+}
+
+$fn:"memfs_readdir_hook"(ptr ctx, str path, &[uint8] out, &uint64 n) -> int64 {
+    $var: &MemFs fs <- ctx as &MemFs;
+    $var: str p;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 from <- 0;
+    $var: int64 at <- 0;
+    $var: int64 st <- memfs_trim(path, &p);
+    *n <- 0;
+    $if (st < 0) { $ret st; }
+    $if (p.len > 0) {
+        at <- memfs_find(fs, p);
+        $if (at < 0) { $ret IO_E_NOENT; }
+        $if (fs.nodes[at as uint64].kind != 1) { $ret IO_E_NOTDIR; }
+    }
+    $while (i < MEMFS_NODES) {
+        $if (memfs_child(fs, i, p, &from)) {
+            $if (w + fs.nodes[i].len - from + 2 > out.len) { $ret IO_E_NOBUFS; }
+            $if (fs.nodes[i].kind == 1) { out[w] <- 1; } $else { out[w] <- 0; }
+            w += 1; k <- from;
+            $while (k < fs.nodes[i].len) { out[w] <- fs.nodes[i].path[k]; w += 1; k += 1; }
+            out[w] <- 0; w += 1;
+        }
+        i += 1;
+    }
+    *n <- w;
+    $ret 0;
+}
+
+$fn:"FsBackend_memory"(&FsBackend b, &MemFs fs) {
+    b.caps <- FS_CAP_MKDIR | FS_CAP_RMDIR | FS_CAP_UNLINK | FS_CAP_RENAME | FS_CAP_STAT | FS_CAP_READDIR;
+    b.ctx <- fs as ptr;
+    b.mkdir <- &memfs_mkdir_hook;
+    b.rmdir <- &memfs_rmdir_hook;
+    b.unlink <- &memfs_unlink_hook;
+    b.rename <- &memfs_rename_hook;
+    b.stat <- &memfs_stat_hook;
+    b.readdir <- &memfs_readdir_hook;
+    $ret;
+}

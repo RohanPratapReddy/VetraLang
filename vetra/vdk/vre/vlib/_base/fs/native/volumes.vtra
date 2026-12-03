@@ -1,0 +1,99 @@
+$lang: 6;
+# volumes.vtra : mounted file systems, opening relative to a directory descriptor and the name behind a descriptor. 0 (or a descriptor) or the negated errno.
+#   fs_mount(str source, str target, str kind, uint64 flags, str options) -> int64      needs the mount privilege; options may be ""
+#   fs_unmount(str target, uint64 flags) -> int64                 FS_UNMOUNT_FORCE, FS_UNMOUNT_DETACH
+#   fs_sync_filesystem(int64 fd) -> int64                         writes back the whole file system that holds fd
+#   fs_open_at(int64 dir_fd, str path, uint64 flags, uint64 mode) -> int64
+#   fs_open_beneath(int64 dir_fd, str path, uint64 flags, uint64 mode) -> int64     refuses every path that would leave the directory, through "..", an absolute
+#       path or a link (kernel 5.6 or later, otherwise IO_E_NOSYS; there is no fallback)
+#   fs_fd_path(int64 fd, &[uint8] out, &uint64 n) -> int64        what the kernel reports for the descriptor
+#   fs_terminal_name(int64 fd, &[uint8] out, &uint64 n) -> int64      the device path; IO_E_NOTTY when fd is not a terminal
+$import: ../../stdio/direct/errors;
+$import: ../../stdio/direct/raw;
+$import: ../../stdio/direct/terminal;
+
+$const: uint64 FS_MOUNT_READ_ONLY <- 1;
+$const: uint64 FS_MOUNT_NO_SET_ID <- 2;
+$const: uint64 FS_MOUNT_NO_DEVICES <- 4;
+$const: uint64 FS_MOUNT_NO_EXECUTE <- 8;
+$const: uint64 FS_MOUNT_REMOUNT <- 32;
+$const: uint64 FS_MOUNT_BIND <- 4096;
+$const: uint64 FS_UNMOUNT_FORCE <- 1;
+$const: uint64 FS_UNMOUNT_DETACH <- 2;
+
+$fn:"fs_mount"(str source, str target, str kind, uint64 flags, str options) -> int64 {
+    $var: Arr[uint8:4096] a;
+    $var: Arr[uint8:4096] b;
+    $var: Arr[uint8:64] c;
+    $var: Arr[uint8:4096] d;
+    $var: int64 r <- io_cstr(a[0:4096], source);
+    $if (r < 0) { $ret r; }
+    r <- io_cstr(b[0:4096], target);
+    $if (r < 0) { $ret r; }
+    r <- io_cstr(c[0:64], kind);
+    $if (r < 0) { $ret r; }
+    r <- io_cstr(d[0:4096], options);
+    $if (r < 0) { $ret r; }
+    $ret $sys_call(165, &a[0], &b[0], &c[0], flags, &d[0]);
+}
+
+$fn:"fs_unmount"(str target, uint64 flags) -> int64 {
+    $var: Arr[uint8:4096] a;
+    $var: int64 r <- io_cstr(a[0:4096], target);
+    $if (r < 0) { $ret r; }
+    $ret $sys_call(166, &a[0], flags);
+}
+
+$fn:"fs_sync_filesystem"(int64 fd) -> int64 { $ret $sys_call(306, fd); }
+
+$fn:"fs_open_at"(int64 dir_fd, str path, uint64 flags, uint64 mode) -> int64 {
+    $var: Arr[uint8:4096] a;
+    $var: int64 r <- io_cstr(a[0:4096], path);
+    $if (r < 0) { $ret r; }
+    $ret $sys_call(257, dir_fd, &a[0], flags, mode);
+}
+
+$fn:"fs_open_beneath"(int64 dir_fd, str path, uint64 flags, uint64 mode) -> int64 {
+    $var: Arr[uint8:4096] a;
+    $var: Arr[uint64:3] how;
+    $var: int64 r <- io_cstr(a[0:4096], path);
+    $if (r < 0) { $ret r; }
+    how[0] <- flags;
+    how[1] <- 0;
+    # a mode is accepted only together with creation
+    $if ((flags & (IO_O_CREAT | 0x400000)) != 0) { how[1] <- mode; }
+    # resolve: stay beneath the directory, follow no magic links
+    how[2] <- 0x08 | 0x02;
+    $ret $sys_call(437, dir_fd, &a[0], &how[0], 24);
+}
+
+$fn:"fs_fd_path"(int64 fd, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:64] link;
+    $var: Arr[uint8:20] rev;
+    $var: str head <- "/proc/self/fd/";
+    $var: uint64 w <- 0;
+    $var: uint64 digits <- 0;
+    $var: uint64 v <- 0;
+    $var: int64 r <- 0;
+    *n <- 0;
+    $if (fd < 0) { $ret IO_E_BADF; }
+    $while (w < head.len) { link[w] <- head[w]; w += 1; }
+    v <- fd as uint64;
+    $loop { rev[digits] <- ('0' + v % 10) as uint8; digits += 1; v <- v // 10; $if (v == 0) { $break; } }
+    $while (digits > 0) { digits -= 1; link[w] <- rev[digits]; w += 1; }
+    link[w] <- 0;
+    r <- $sys_call(89, &link[0], out.ptr, out.len);
+    $if (r == IO_E_NOENT) { $ret IO_E_BADF; }
+    $if (r < 0) { $ret r; }
+    $if (r as uint64 >= out.len) { $ret IO_E_NAMETOOLONG; }
+    *n <- r as uint64;
+    $ret 0;
+}
+
+$fn:"fs_terminal_name"(int64 fd, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:36] t;
+    $var: int64 r <- tty_get_attr(fd, t[0:36]);
+    *n <- 0;
+    $if (r < 0) { $ret r; }
+    $ret fs_fd_path(fd, out, n);
+}
