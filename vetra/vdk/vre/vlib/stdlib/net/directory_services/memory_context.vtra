@@ -1,0 +1,448 @@
+$lang: 6;
+# memory_context.vtra : the `memory` and `local` scheme provider: a complete naming context and directory context over caller owned tables. It is the reference for the conformance tests of every
+# provider. Hierarchical bindings (bindings, links, subcontexts), attributes, search with the whole RFC 4515 filter grammar, scopes, count and step limits, and events.
+# Everything stored is data: a binding is (schema number, container record) verified against the closed schema table at bind time and again at every lookup; a link is a composite name inside
+# this context (never a url, never another provider); a name is parsed with composite_name (no empty component, no dot components); nothing found in a name, value, attribute or filter is expanded.
+# Names are relative to the root of the context. Every change refuses when called from an event callback (NAMING_ERR_REENTRANT). The byte store only grows (unbind and rebind free the
+# node slot, not the bytes): `memory_context_free_bytes` reports the room left.
+# Statuses: NAMING_OK, NAMING_ERR_NOT_FOUND, _ALREADY_BOUND, _NOT_CONTEXT, _CONTEXT_NOT_EMPTY, _SCHEMA_MISMATCH, _LINK_LOOP, _LIMIT, _FULL, _REENTRANT and the name syntax statuses.
+$import: ../../../_base/encoding/value_container/base/format/limits;
+$import: ./naming/status;
+$import: ./composite_name;
+$import: ./authority_policy;
+$import: ./provider_table;
+$import: ./attribute_set;
+$import: ./filter_match;
+$import: ./binding_schema;
+$import: ./naming/events;
+
+$const: uint64 MEMORY_KIND_FREE <- 0;
+$const: uint64 MEMORY_KIND_BINDING <- 1;
+$const: uint64 MEMORY_KIND_CONTEXT <- 2;
+$const: uint64 MEMORY_KIND_LINK <- 3;
+
+$struct:MemoryNode {
+    uint64 kind;
+    uint64 parent;
+    uint64 name_off;
+    uint64 name_len;
+    uint64 schema_id;
+    uint64 val_off;
+    uint64 val_len;
+}
+$struct:MemoryContext {
+    &[MemoryNode] nodes;
+    &[uint8] store;
+    uint64 used;
+    AttributeSet attrs;
+    BindingSchemaTable schemas;
+    ValueLimits lim;
+    NamingEnvironment env;
+    NamingListenerTable events;
+    uint64 dispatching;
+    uint64 label_off;
+    uint64 label_len;
+}
+$struct:SearchControls {
+    uint64 scope;
+    uint64 count_limit;
+    uint64 step_limit;
+}
+$struct:MemorySearch {
+    uint64 base;
+    uint64 scope;
+    uint64 cursor;
+    uint64 returned;
+    uint64 steps;
+    uint64 count_limit;
+    uint64 step_limit;
+    &[uint8] filter;
+}
+
+$fn:"memory_context_init"(&MemoryContext c, &[MemoryNode] nodes, &[uint8] store, &[AttributeRow] rows, &[uint8] attr_store, &BindingSchemaTable t, &[uint8] label) -> int64 {
+    $var: uint64 i <- 0;
+    $if (nodes.len() < 1 || label.len() == 0 || label.len() > 48 || label.len() > store.len()) { $ret NAMING_ERR_FULL; }
+    $while (i < label.len()) { $if (!((label[i] >= 97 && label[i] <= 122) || (label[i] >= 65 && label[i] <= 90) || (label[i] >= 48 && label[i] <= 57) || label[i] == 45 || label[i] == 95)) { $ret NAMING_ERR_SYNTAX; } i += 1; }
+    i <- 0;
+    $while (i < nodes.len()) { nodes[i].kind <- MEMORY_KIND_FREE; i += 1; }
+    nodes[0].kind <- MEMORY_KIND_CONTEXT; nodes[0].parent <- 0; nodes[0].name_off <- 0; nodes[0].name_len <- 0;
+    c.nodes <- nodes; c.store <- store; c.used <- 0;
+    attribute_set_init(&c.attrs, rows, attr_store);
+    c.schemas <- *t;
+    value_container_limits_make(1, 2, &c.lim);
+    naming_environment_init(&c.env);
+    c.dispatching <- 0;
+    c.label_off <- 0; c.label_len <- label.len();
+    i <- 0;
+    $while (i < label.len()) { store[i] <- label[i]; i += 1; }
+    c.used <- label.len();
+    $ret NAMING_OK;
+}
+$fn:"memory_context_set_listeners"(&MemoryContext c, &[NamingListener] slots) { naming_events_init(&c.events, slots); $ret; }
+$fn:"memory_context_free_bytes"(&MemoryContext c) -> uint64 { $ret c.store.len() - c.used; }
+$fn:"memory_context_node_count"(&MemoryContext c) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $while (i < c.nodes.len()) { $if (c.nodes[i].kind != MEMORY_KIND_FREE) { n += 1; } i += 1; }
+    $ret n;
+}
+$fn:"mc_node_name"(&MemoryContext c, uint64 i) -> &[uint8] { $ret c.store[c.nodes[i].name_off:c.nodes[i].name_off + c.nodes[i].name_len]; }
+$fn:"mc_node_value"(&MemoryContext c, uint64 i) -> &[uint8] { $ret c.store[c.nodes[i].val_off:c.nodes[i].val_off + c.nodes[i].val_len]; }
+$fn:"mc_store_put"(&MemoryContext c, &[uint8] b, &uint64 off) -> int64 {
+    $var: uint64 i <- 0;
+    $if (b.len() > c.store.len() - c.used) { $ret NAMING_ERR_FULL; }
+    *off <- c.used;
+    $while (i < b.len()) { c.store[c.used + i] <- b[i]; i += 1; }
+    c.used += b.len();
+    $ret NAMING_OK;
+}
+$fn:"mc_find_child"(&MemoryContext c, uint64 parent, &[uint8] comp) -> int64 {
+    $var: uint64 i <- 1;
+    $while (i < c.nodes.len()) {
+        $if (c.nodes[i].kind != MEMORY_KIND_FREE && c.nodes[i].parent == parent && naming_eq(mc_node_name(c, i), comp)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret 0 - 1;
+}
+$fn:"mc_resolve"(&MemoryContext c, &[uint8] name, bool follow_last, uint64 depth, &uint64 node) -> int64 {
+    $var: Arr[uint8:256] comp; $var: uint64 pos <- 0; $var: uint64 cl <- 0; $var: uint64 cur <- 0; $var: int64 s <- NAMING_OK; $var: int64 ch <- 0; $var: uint64 steps <- 0; $var: uint64 tgt <- 0;
+    $if (name.len() > NAMING_LIMIT_NAME) { $ret NAMING_ERR_LIMIT; }
+    $while (true) {
+        s <- composite_name_next(name, &pos, comp[0:256], &cl);
+        $if (s == NAMING_ERR_END) { $break; }
+        $if (s != NAMING_OK) { $ret s; }
+        steps += 1;
+        $if (steps > NAMING_LIMIT_COMPONENTS) { $ret NAMING_ERR_LIMIT; }
+        $if (c.nodes[cur].kind != MEMORY_KIND_CONTEXT) { $ret NAMING_ERR_NOT_CONTEXT; }
+        ch <- mc_find_child(c, cur, comp[0:cl]);
+        $if (ch < 0) { $ret NAMING_ERR_NOT_FOUND; }
+        cur <- ch as uint64;
+        $if (c.nodes[cur].kind == MEMORY_KIND_LINK && (pos < name.len() || follow_last)) {
+            $if (depth + 1 > c.env.link_depth) { $ret NAMING_ERR_LINK_LOOP; }
+            s <- mc_resolve(c, mc_node_value(c, cur), true, depth + 1, &tgt);
+            $if (s != NAMING_OK) { $ret s; }
+            cur <- tgt;
+        }
+    }
+    *node <- cur;
+    $ret NAMING_OK;
+}
+# split a name into the parent name and the last component
+$fn:"mc_split"(&[uint8] name, &[uint8] parent, &uint64 plen, &[uint8] comp, &uint64 clen) -> int64 {
+    $var: uint64 n <- 0; $var: int64 s <- composite_name_count(name, &n);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (n == 0) { $ret NAMING_ERR_SYNTAX; }
+    s <- composite_name_component(name, n - 1, comp, clen);
+    $if (s != NAMING_OK) { $ret s; }
+    $ret composite_name_prefix(name, n - 1, parent, plen);
+}
+# the full composite name of a node (escaped components joined by `/`)
+$fn:"mc_node_path"(&MemoryContext c, uint64 node, &[uint8] out, &uint64 len) -> int64 {
+    $var: Arr[uint64:34] chain; $var: uint64 n <- 0; $var: uint64 cur <- node; $var: uint64 w <- 0; $var: uint64 el <- 0; $var: Arr[uint8:512] e; $var: int64 s <- NAMING_OK; $var: uint64 k <- 0; $var: uint64 i <- 0;
+    $while (cur != 0) {
+        $if (n >= 33) { $ret NAMING_ERR_LIMIT; }
+        chain[n] <- cur; n += 1; cur <- c.nodes[cur].parent;
+    }
+    k <- n;
+    $while (k > 0) {
+        k -= 1;
+        s <- composite_name_escape_component(mc_node_name(c, chain[k]), e[0:512], &el);
+        $if (s != NAMING_OK) { $ret s; }
+        $if (w + el + 1 > out.len()) { $ret NAMING_ERR_FULL; }
+        $if (w > 0) { out[w] <- 47; w += 1; }
+        i <- 0;
+        $while (i < el) { out[w] <- e[i]; w += 1; i += 1; }
+    }
+    *len <- w;
+    $ret NAMING_OK;
+}
+$fn:"mc_is_ancestor_or_self"(&MemoryContext c, uint64 anc, uint64 node) -> bool {
+    $var: uint64 cur <- node; $var: uint64 g <- 0;
+    $while (g < 40) {
+        $if (cur == anc) { $ret true; }
+        $if (cur == 0) { $ret false; }
+        cur <- c.nodes[cur].parent; g += 1;
+    }
+    $ret false;
+}
+$fn:"mc_in_scope"(&MemoryContext c, uint64 scope, uint64 target, uint64 node) -> bool {
+    $if (scope == NAMING_SCOPE_OBJECT) { $ret node == target; }
+    $if (scope == NAMING_SCOPE_ONE_LEVEL) { $ret node != target && c.nodes[node].parent == target; }
+    $ret mc_is_ancestor_or_self(c, target, node);
+}
+$fn:"mc_notify"(&MemoryContext c, uint64 kind, uint64 node, uint64 alt_parent, &[uint8] old_name, &[uint8] new_name) {
+    $var: NamingEvent ev; $var: uint64 i <- 0; $var: bool hit <- false;
+    ev.kind <- kind; ev.node <- node; ev.old_name <- old_name; ev.new_name <- new_name;
+    $if (c.events.slots.len() == 0) { $ret; }
+    c.dispatching <- 1;
+    $while (i < c.events.slots.len()) {
+        $if (c.events.slots[i].active == 1 && ((c.events.slots[i].kind_mask >&s kind) & 1) == 1) {
+            hit <- mc_in_scope(c, c.events.slots[i].scope, c.events.slots[i].target, node);
+            $if (!hit && kind == NAMING_EVENT_RENAMED) {
+                # the old location: the old parent decides for one level and subtree scopes
+                $if (c.events.slots[i].scope == NAMING_SCOPE_ONE_LEVEL) { hit <- alt_parent == c.events.slots[i].target; }
+                $if (c.events.slots[i].scope == NAMING_SCOPE_SUBTREE) { hit <- mc_is_ancestor_or_self(c, c.events.slots[i].target, alt_parent); }
+            }
+            $if (hit) { c.events.slots[i].callback(&ev, c.events.slots[i].arg); }
+        }
+        i += 1;
+    }
+    c.dispatching <- 0;
+    $ret;
+}
+$fn:"mc_alloc_node"(&MemoryContext c, &uint64 idx) -> int64 {
+    $var: uint64 i <- 1;
+    $while (i < c.nodes.len()) { $if (c.nodes[i].kind == MEMORY_KIND_FREE) { *idx <- i; $ret NAMING_OK; } i += 1; }
+    $ret NAMING_ERR_FULL;
+}
+# common part of bind, bind_link and create_subcontext: the parent must be a context and the name must be free
+$fn:"mc_add"(&MemoryContext c, &[uint8] name, uint64 kind, uint64 schema_id, &[uint8] value) -> int64 {
+    $var: Arr[uint8:1024] pn; $var: Arr[uint8:256] comp; $var: uint64 pl <- 0; $var: uint64 cl <- 0; $var: uint64 parent <- 0; $var: uint64 idx <- 0; $var: uint64 noff <- 0; $var: uint64 voff <- 0;
+    $var: int64 s <- NAMING_OK; $var: Arr[uint8:1024] full; $var: uint64 fl <- 0;
+    $if (c.dispatching == 1) { $ret NAMING_ERR_REENTRANT; }
+    s <- mc_split(name, pn[0:1024], &pl, comp[0:256], &cl);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- mc_resolve(c, pn[0:pl], true, 0, &parent);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (c.nodes[parent].kind != MEMORY_KIND_CONTEXT) { $ret NAMING_ERR_NOT_CONTEXT; }
+    $if (mc_find_child(c, parent, comp[0:cl]) >= 0) { $ret NAMING_ERR_ALREADY_BOUND; }
+    $if (kind == MEMORY_KIND_BINDING) {
+        $if (binding_schema_find(&c.schemas, schema_id) < 0) { $ret NAMING_ERR_SCHEMA_MISMATCH; }
+        s <- binding_schema_validate(&c.lim, &c.schemas, schema_id, value);
+        $if (s != NAMING_OK) { $ret s; }
+    }
+    $if (kind == MEMORY_KIND_LINK) {
+        s <- composite_name_validate(value);
+        $if (s != NAMING_OK) { $ret s; }
+    }
+    s <- mc_alloc_node(c, &idx);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (cl + value.len() > c.store.len() - c.used) { $ret NAMING_ERR_FULL; }
+    mc_store_put(c, comp[0:cl], &noff);
+    mc_store_put(c, value, &voff);
+    c.nodes[idx].kind <- kind; c.nodes[idx].parent <- parent; c.nodes[idx].name_off <- noff; c.nodes[idx].name_len <- cl;
+    c.nodes[idx].schema_id <- schema_id; c.nodes[idx].val_off <- voff; c.nodes[idx].val_len <- value.len();
+    s <- mc_node_path(c, idx, full[0:1024], &fl);
+    $if (s == NAMING_OK) { mc_notify(c, NAMING_EVENT_ADDED, idx, idx, full[0:0], full[0:fl]); }
+    $ret NAMING_OK;
+}
+$fn:"memory_context_bind"(&MemoryContext c, &[uint8] name, uint64 schema_id, &[uint8] value) -> int64 { $ret mc_add(c, name, MEMORY_KIND_BINDING, schema_id, value); }
+$fn:"memory_context_bind_link"(&MemoryContext c, &[uint8] name, &[uint8] target) -> int64 { $ret mc_add(c, name, MEMORY_KIND_LINK, 0, target); }
+$fn:"memory_context_create_subcontext"(&MemoryContext c, &[uint8] name) -> int64 { $ret mc_add(c, name, MEMORY_KIND_CONTEXT, 0, name[0:0]); }
+# lookup: bindings give their schema number and a verified record copied into `out`; a context gives kind CONTEXT and no value; a link is followed (see lookup_link)
+$fn:"mc_lookup"(&MemoryContext c, &[uint8] name, bool follow, &uint64 kind, &uint64 schema_id, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 node <- 0; $var: int64 s <- mc_resolve(c, name, follow, 0, &node); $var: uint64 i <- 0; $var: uint64 vl <- 0;
+    $if (s != NAMING_OK) { $ret s; }
+    *kind <- c.nodes[node].kind; *schema_id <- c.nodes[node].schema_id; *len <- 0;
+    $if (c.nodes[node].kind == MEMORY_KIND_CONTEXT) { $ret NAMING_OK; }
+    vl <- c.nodes[node].val_len;
+    $if (c.nodes[node].kind == MEMORY_KIND_BINDING) {
+        s <- binding_schema_validate(&c.lim, &c.schemas, c.nodes[node].schema_id, mc_node_value(c, node));
+        $if (s != NAMING_OK) { $ret s; }
+    }
+    $if (vl > out.len()) { $ret NAMING_ERR_FULL; }
+    $while (i < vl) { out[i] <- c.store[c.nodes[node].val_off + i]; i += 1; }
+    *len <- vl;
+    $ret NAMING_OK;
+}
+$fn:"memory_context_lookup"(&MemoryContext c, &[uint8] name, &uint64 kind, &uint64 schema_id, &[uint8] out, &uint64 len) -> int64 { $ret mc_lookup(c, name, true, kind, schema_id, out, len); }
+$fn:"memory_context_lookup_link"(&MemoryContext c, &[uint8] name, &uint64 kind, &uint64 schema_id, &[uint8] out, &uint64 len) -> int64 { $ret mc_lookup(c, name, false, kind, schema_id, out, len); }
+$fn:"memory_context_rebind"(&MemoryContext c, &[uint8] name, uint64 schema_id, &[uint8] value) -> int64 {
+    $var: uint64 node <- 0; $var: int64 s <- NAMING_OK; $var: uint64 voff <- 0; $var: Arr[uint8:1024] full; $var: uint64 fl <- 0;
+    $if (c.dispatching == 1) { $ret NAMING_ERR_REENTRANT; }
+    s <- mc_resolve(c, name, false, 0, &node);
+    $if (s == NAMING_ERR_NOT_FOUND) { $ret mc_add(c, name, MEMORY_KIND_BINDING, schema_id, value); }
+    $if (s != NAMING_OK) { $ret s; }
+    $if (c.nodes[node].kind != MEMORY_KIND_BINDING) { $ret NAMING_ERR_ALREADY_BOUND; }
+    $if (binding_schema_find(&c.schemas, schema_id) < 0) { $ret NAMING_ERR_SCHEMA_MISMATCH; }
+    s <- binding_schema_validate(&c.lim, &c.schemas, schema_id, value);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- mc_store_put(c, value, &voff);
+    $if (s != NAMING_OK) { $ret s; }
+    c.nodes[node].schema_id <- schema_id; c.nodes[node].val_off <- voff; c.nodes[node].val_len <- value.len();
+    s <- mc_node_path(c, node, full[0:1024], &fl);
+    $if (s == NAMING_OK) { mc_notify(c, NAMING_EVENT_CHANGED, node, node, full[0:fl], full[0:fl]); }
+    $ret NAMING_OK;
+}
+$fn:"mc_has_children"(&MemoryContext c, uint64 node) -> bool {
+    $var: uint64 i <- 1;
+    $while (i < c.nodes.len()) { $if (c.nodes[i].kind != MEMORY_KIND_FREE && c.nodes[i].parent == node) { $ret true; } i += 1; }
+    $ret false;
+}
+$fn:"mc_remove"(&MemoryContext c, &[uint8] name, bool contexts_only) -> int64 {
+    $var: Arr[uint8:1024] pn; $var: Arr[uint8:256] comp; $var: Arr[uint8:1024] full; $var: uint64 pl <- 0; $var: uint64 cl <- 0; $var: uint64 parent <- 0; $var: int64 ch <- 0; $var: uint64 node <- 0; $var: uint64 fl <- 0; $var: int64 s <- NAMING_OK; $var: bool named <- false;
+    $if (c.dispatching == 1) { $ret NAMING_ERR_REENTRANT; }
+    s <- mc_split(name, pn[0:1024], &pl, comp[0:256], &cl);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- mc_resolve(c, pn[0:pl], true, 0, &parent);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (c.nodes[parent].kind != MEMORY_KIND_CONTEXT) { $ret NAMING_ERR_NOT_CONTEXT; }
+    ch <- mc_find_child(c, parent, comp[0:cl]);
+    $if (ch < 0) { $ret NAMING_OK; }
+    node <- ch as uint64;
+    $if (contexts_only && c.nodes[node].kind != MEMORY_KIND_CONTEXT) { $ret NAMING_ERR_NOT_CONTEXT; }
+    $if (mc_has_children(c, node)) { $ret NAMING_ERR_CONTEXT_NOT_EMPTY; }
+    named <- mc_node_path(c, node, full[0:1024], &fl) == NAMING_OK;
+    attribute_set_remove_owner(&c.attrs, node);
+    c.nodes[node].kind <- MEMORY_KIND_FREE;
+    $if (named) { mc_notify(c, NAMING_EVENT_REMOVED, node, node, full[0:fl], full[0:0]); }
+    $ret NAMING_OK;
+}
+# unbind removes a binding, a link or an empty context; a name that is not bound is not an error (its parent must exist)
+$fn:"memory_context_unbind"(&MemoryContext c, &[uint8] name) -> int64 { $ret mc_remove(c, name, false); }
+$fn:"memory_context_destroy_subcontext"(&MemoryContext c, &[uint8] name) -> int64 { $ret mc_remove(c, name, true); }
+$fn:"memory_context_rename"(&MemoryContext c, &[uint8] old_name, &[uint8] new_name) -> int64 {
+    $var: uint64 node <- 0; $var: Arr[uint8:1024] pn; $var: Arr[uint8:256] comp; $var: uint64 pl <- 0; $var: uint64 cl <- 0; $var: uint64 parent <- 0; $var: int64 s <- NAMING_OK;
+    $var: uint64 noff <- 0; $var: Arr[uint8:1024] oldp; $var: Arr[uint8:1024] newp; $var: uint64 ol <- 0; $var: uint64 nl <- 0; $var: uint64 old_parent <- 0;
+    $if (c.dispatching == 1) { $ret NAMING_ERR_REENTRANT; }
+    s <- mc_resolve(c, old_name, false, 0, &node);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (node == 0) { $ret NAMING_ERR_SYNTAX; }
+    s <- mc_split(new_name, pn[0:1024], &pl, comp[0:256], &cl);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- mc_resolve(c, pn[0:pl], true, 0, &parent);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (c.nodes[parent].kind != MEMORY_KIND_CONTEXT) { $ret NAMING_ERR_NOT_CONTEXT; }
+    $if (mc_is_ancestor_or_self(c, node, parent)) { $ret NAMING_ERR_SYNTAX; }
+    $if (mc_find_child(c, parent, comp[0:cl]) >= 0) { $ret NAMING_ERR_ALREADY_BOUND; }
+    s <- mc_node_path(c, node, oldp[0:1024], &ol);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- mc_store_put(c, comp[0:cl], &noff);
+    $if (s != NAMING_OK) { $ret s; }
+    old_parent <- c.nodes[node].parent;
+    c.nodes[node].parent <- parent; c.nodes[node].name_off <- noff; c.nodes[node].name_len <- cl;
+    s <- mc_node_path(c, node, newp[0:1024], &nl);
+    $if (s != NAMING_OK) { $ret s; }
+    mc_notify(c, NAMING_EVENT_RENAMED, node, old_parent, oldp[0:ol], newp[0:nl]);
+    $ret NAMING_OK;
+}
+# list and list_bindings: cursor based; the cursor starts at 0 and is advanced by the call; the name is the escaped component (append it to the context name); NAMING_ERR_END after the last
+$fn:"memory_context_list_bindings"(&MemoryContext c, &[uint8] name, &uint64 cursor, &[uint8] name_out, &uint64 name_len, &uint64 kind, &uint64 schema_id, &[uint8] value_out, &uint64 value_len) -> int64 {
+    $var: uint64 node <- 0; $var: int64 s <- mc_resolve(c, name, true, 0, &node); $var: uint64 i <- *cursor; $var: uint64 k <- 0; $var: uint64 vl <- 0;
+    $if (s != NAMING_OK) { $ret s; }
+    $if (c.nodes[node].kind != MEMORY_KIND_CONTEXT) { $ret NAMING_ERR_NOT_CONTEXT; }
+    $if (i < 1) { i <- 1; }
+    $while (i < c.nodes.len()) {
+        $if (c.nodes[i].kind != MEMORY_KIND_FREE && c.nodes[i].parent == node) {
+            s <- composite_name_escape_component(mc_node_name(c, i), name_out, name_len);
+            $if (s != NAMING_OK) { $ret s; }
+            *kind <- c.nodes[i].kind; *schema_id <- c.nodes[i].schema_id; vl <- c.nodes[i].val_len;
+            $if (value_out.len() > 0 || vl == 0) {
+                $if (vl > value_out.len()) { $ret NAMING_ERR_FULL; }
+                k <- 0;
+                $while (k < vl) { value_out[k] <- c.store[c.nodes[i].val_off + k]; k += 1; }
+                *value_len <- vl;
+            }
+            *cursor <- i + 1;
+            $ret NAMING_OK;
+        }
+        i += 1;
+    }
+    *cursor <- i;
+    $ret NAMING_ERR_END;
+}
+$fn:"memory_context_list"(&MemoryContext c, &[uint8] name, &uint64 cursor, &[uint8] name_out, &uint64 name_len, &uint64 kind) -> int64 {
+    $var: uint64 sid <- 0; $var: uint64 vl <- 0; $var: Arr[uint8:1] none;
+    $ret memory_context_list_bindings(c, name, cursor, name_out, name_len, kind, &sid, none[0:0], &vl);
+}
+# ---- directory context ----
+$fn:"memory_context_get_attributes"(&MemoryContext c, &[uint8] name, &[uint8] ids, &AttributeSet dst, uint64 dst_owner) -> int64 {
+    $var: uint64 node <- 0; $var: int64 s <- mc_resolve(c, name, true, 0, &node);
+    $if (s != NAMING_OK) { $ret s; }
+    $ret attribute_set_copy_owner(&c.attrs, node, ids, dst, dst_owner);
+}
+$fn:"memory_context_modify_attributes"(&MemoryContext c, &[uint8] name, uint64 op, &[uint8] id, &[uint8] value) -> int64 {
+    $var: uint64 node <- 0; $var: int64 s <- NAMING_OK; $var: Arr[uint8:1024] full; $var: uint64 fl <- 0;
+    $if (c.dispatching == 1) { $ret NAMING_ERR_REENTRANT; }
+    s <- mc_resolve(c, name, true, 0, &node);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- attribute_set_modify(&c.attrs, node, op, id, value);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- mc_node_path(c, node, full[0:1024], &fl);
+    $if (s == NAMING_OK) { mc_notify(c, NAMING_EVENT_CHANGED, node, node, full[0:fl], full[0:fl]); }
+    $ret NAMING_OK;
+}
+# the schema number of a binding (DirContext.getSchema, subset)
+$fn:"memory_context_get_schema"(&MemoryContext c, &[uint8] name, &uint64 schema_id) -> int64 {
+    $var: uint64 node <- 0; $var: int64 s <- mc_resolve(c, name, true, 0, &node);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (c.nodes[node].kind != MEMORY_KIND_BINDING) { $ret NAMING_ERR_NOT_FOUND; }
+    *schema_id <- c.nodes[node].schema_id;
+    $ret NAMING_OK;
+}
+# search: open validates the filter (syntax, size, depth) and the controls; next returns the relative name of each matching entry in node order. Entries are bindings and contexts (not links).
+# NAMING_ERR_END after the last; NAMING_ERR_LIMIT when more than count_limit entries match or more than step_limit entries were examined (the entries returned before are valid).
+$fn:"memory_context_search_open"(&MemoryContext c, &[uint8] base, &[uint8] filter, &SearchControls sc, &MemorySearch st) -> int64 {
+    $var: uint64 node <- 0; $var: int64 s <- NAMING_OK;
+    $if (sc.scope > NAMING_SCOPE_SUBTREE) { $ret NAMING_ERR_SYNTAX; }
+    s <- filter_check(filter);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- mc_resolve(c, base, true, 0, &node);
+    $if (s != NAMING_OK) { $ret s; }
+    st.base <- node; st.scope <- sc.scope; st.cursor <- 0; st.returned <- 0; st.steps <- 0; st.filter <- filter;
+    st.count_limit <- sc.count_limit; $if (sc.count_limit == 0 || sc.count_limit > c.env.count_limit) { st.count_limit <- c.env.count_limit; }
+    st.step_limit <- sc.step_limit; $if (sc.step_limit == 0 || sc.step_limit > c.env.step_limit) { st.step_limit <- c.env.step_limit; }
+    $ret NAMING_OK;
+}
+$fn:"memory_context_search_next"(&MemoryContext c, &MemorySearch st, &[uint8] name_out, &uint64 name_len) -> int64 {
+    $var: uint64 i <- st.cursor; $var: bool inside <- false; $var: bool m <- false; $var: int64 s <- NAMING_OK; $var: Arr[uint8:1024] basep; $var: Arr[uint8:1024] fullp; $var: uint64 bl <- 0; $var: uint64 fl <- 0; $var: uint64 k <- 0; $var: uint64 w <- 0;
+    $while (i < c.nodes.len()) {
+        $if (c.nodes[i].kind == MEMORY_KIND_BINDING || c.nodes[i].kind == MEMORY_KIND_CONTEXT) {
+            st.steps += 1;
+            $if (st.steps > st.step_limit) { st.cursor <- c.nodes.len(); $ret NAMING_ERR_LIMIT; }
+            inside <- false;
+            $if (st.scope == NAMING_SCOPE_OBJECT) { inside <- i == st.base; }
+            $if (st.scope == NAMING_SCOPE_ONE_LEVEL) { inside <- c.nodes[i].parent == st.base && i != 0; }
+            $if (st.scope == NAMING_SCOPE_SUBTREE) { inside <- mc_is_ancestor_or_self(c, st.base, i); }
+            $if (inside) {
+                s <- filter_matches(st.filter, &c.attrs, i, &m);
+                $if (s != NAMING_OK) { $ret s; }
+                $if (m) {
+                    $if (st.returned >= st.count_limit) { st.cursor <- c.nodes.len(); $ret NAMING_ERR_LIMIT; }
+                    s <- mc_node_path(c, i, fullp[0:1024], &fl);
+                    $if (s != NAMING_OK) { $ret s; }
+                    s <- mc_node_path(c, st.base, basep[0:1024], &bl);
+                    $if (s != NAMING_OK) { $ret s; }
+                    # relative name: the full name without the base name and its separator
+                    k <- bl; w <- 0;
+                    $if (bl > 0 && fl > bl) { k <- bl + 1; }
+                    $if (fl <= bl) { k <- fl; }
+                    $if (fl - k > name_out.len()) { $ret NAMING_ERR_FULL; }
+                    $while (k < fl) { name_out[w] <- fullp[k]; w += 1; k += 1; }
+                    *name_len <- w;
+                    st.returned += 1; st.cursor <- i + 1;
+                    $ret NAMING_OK;
+                }
+            }
+        }
+        i += 1;
+    }
+    st.cursor <- i;
+    $ret NAMING_ERR_END;
+}
+# ---- events ----
+$fn:"memory_context_subscribe"(&MemoryContext c, &[uint8] target, uint64 scope, uint64 kind_mask, $fn(&NamingEvent, int64) -> int64 cb, int64 arg, &uint64 sub) -> int64 {
+    $var: uint64 node <- 0; $var: int64 s <- NAMING_OK;
+    $if (c.dispatching == 1) { $ret NAMING_ERR_REENTRANT; }
+    s <- mc_resolve(c, target, true, 0, &node);
+    $if (s != NAMING_OK) { $ret s; }
+    $ret naming_events_subscribe(&c.events, node, scope, kind_mask, cb, arg, sub);
+}
+$fn:"memory_context_unsubscribe"(&MemoryContext c, uint64 sub) -> int64 {
+    $if (c.dispatching == 1) { $ret NAMING_ERR_REENTRANT; }
+    $ret naming_events_unsubscribe(&c.events, sub);
+}
+# ---- urls of the memory and local schemes ----
+# memory_context_open_url(&c, &policy, url, &name_off, &name_len): the url must be `memory://label/path` or `local://label/path` with the label of this context and a scheme the policy
+# allows; the context name is the path without its leading `/` (offsets into the url)
+$fn:"memory_context_open_url"(&MemoryContext c, &AuthorityPolicy p, &[uint8] url, &uint64 name_off, &uint64 name_len) -> int64 {
+    $var: NameUrl u; $var: int64 s <- naming_url_parse(url, &u);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (u.scheme != SCHEME_MEMORY && u.scheme != SCHEME_LOCAL) { $ret NAMING_ERR_SCHEME_UNKNOWN; }
+    s <- authority_policy_check(p, url, &u, true);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (!naming_eq(url[u.authority_off:u.authority_off + u.authority_len], c.store[c.label_off:c.label_off + c.label_len])) { $ret NAMING_ERR_AUTHORITY_DENIED; }
+    $if (u.query_len != 0) { $ret NAMING_ERR_SYNTAX; }
+    *name_off <- u.path_off; *name_len <- u.path_len;
+    $if (u.path_len > 0) { *name_off <- u.path_off + 1; *name_len <- u.path_len - 1; }
+    $ret NAMING_OK;
+}

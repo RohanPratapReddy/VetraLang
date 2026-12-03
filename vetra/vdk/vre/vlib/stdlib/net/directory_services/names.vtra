@@ -1,0 +1,73 @@
+$lang: 6;
+# names.vtra : the textual forms of directory services (LDAP clients: ldap3, python-ldap, go-ldap, Java JNDI `javax.naming.ldap`, `javax.naming.directory`): distinguished names
+# (RFC 4514) and search filter escaping (RFC 4515). Statuses: 0 ok, 1 = ERR_DIR_SYNTAX, 2 = ERR_DIR_FULL, 3 = ERR_DIR_END (no more components).
+$const: int64 DIR_OK <- 0;
+$const: int64 DIR_ERR_SYNTAX <- 1;
+$const: int64 DIR_ERR_FULL <- 2;
+$const: int64 DIR_ERR_END <- 3;
+$fn:"dir_hexval"(uint8 c) -> uint64 {
+    $if (c >= 48 && c <= 57) { $ret c as uint64 - 48; }
+    $if (c >= 97 && c <= 102) { $ret c as uint64 - 87; }
+    $if (c >= 65 && c <= 70) { $ret c as uint64 - 55; }
+    $ret 255;
+}
+# dir_rdn_next(dn, &pos, attr, &attr_len, value, &value_len): the next `type=value` component starting at *pos (components are separated by ',' or ';'; the value is unescaped:
+# `\,` `\+` `\"` `\\` `\<` `\>` `\;` `\=` `\#` `\ ` and `\XX` hex pairs); *pos moves past the separator. Multi valued RDNs (`+`) are returned one attribute per call
+# with the same position rule. Surrounding blanks of the type are removed.
+$fn:"dir_rdn_next"(&[uint8] dn, &uint64 pos, &[uint8] attr, &uint64 attr_len, &[uint8] value, &uint64 value_len) -> int64 {
+    $var: uint64 p <- *pos; $var: uint64 n <- 0; $var: uint64 m <- 0; $var: uint8 c <- 0; $var: uint64 h1 <- 0; $var: bool done <- false; $var: bool step <- false; $var: bool hex_ok <- false;
+    $if (p >= dn.len()) { $ret DIR_ERR_END; }
+    $while (p < dn.len() && dn[p] == 32) { p += 1; }
+    $while (p < dn.len() && dn[p] != 61) {
+        $if (dn[p] == 44 || dn[p] == 59 || dn[p] == 43) { $ret DIR_ERR_SYNTAX; }
+        $if (n >= attr.len()) { $ret DIR_ERR_FULL; }
+        attr[n] <- dn[p]; n += 1; p += 1;
+    }
+    $if (p >= dn.len() || n == 0) { $ret DIR_ERR_SYNTAX; }
+    $while (n > 0 && attr[n - 1] == 32) { n -= 1; }
+    p += 1;
+    $while (!done && p < dn.len()) {
+        c <- dn[p]; step <- false;
+        $if (c == 44 || c == 59 || c == 43) { done <- true; step <- true; }
+        $if (!step && c == 92) {
+            $if (p + 1 >= dn.len()) { $ret DIR_ERR_SYNTAX; }
+            $if (m >= value.len()) { $ret DIR_ERR_FULL; }
+            h1 <- dir_hexval(dn[p + 1]);
+            hex_ok <- h1 != 255 && p + 2 < dn.len() && dir_hexval(dn[p + 2]) != 255;
+            $if (hex_ok) { value[m] <- (h1 * 16 + dir_hexval(dn[p + 2])) as uint8; p += 3; }
+            $if (!hex_ok) { value[m] <- dn[p + 1]; p += 2; }
+            m += 1; step <- true;
+        }
+        $if (!step) { $if (m >= value.len()) { $ret DIR_ERR_FULL; } value[m] <- c; m += 1; p += 1; }
+    }
+    $if (p < dn.len()) { p += 1; }
+    *pos <- p; *attr_len <- n; *value_len <- m;
+    $ret DIR_OK;
+}
+# RFC 4515 filter value escape: * ( ) \ and NUL become \2a \28 \29 \5c \00 (prevents filter injection)
+$fn:"dir_filter_escape"(&[uint8] v, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0; $var: uint8 c <- 0; $var: str hex <- "0123456789abcdef";
+    $while (i < v.len()) {
+        c <- v[i];
+        $if (c == 42 || c == 40 || c == 41 || c == 92 || c == 0) {
+            $if (n + 3 > out.len()) { $ret DIR_ERR_FULL; }
+            out[n] <- 92; out[n + 1] <- hex[(c >&s 4) as uint64]; out[n + 2] <- hex[(c & 15) as uint64]; n += 3;
+        }
+        $if (!(c == 42 || c == 40 || c == 41 || c == 92 || c == 0)) { $if (n + 1 > out.len()) { $ret DIR_ERR_FULL; } out[n] <- c; n += 1; }
+        i += 1;
+    }
+    *len <- n;
+    $ret DIR_OK;
+}
+# RFC 4514 value escape for building a DN: , + " \ < > ; = are escaped with a backslash, a leading # or space and a trailing space too
+$fn:"dir_dn_escape"(&[uint8] v, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0; $var: uint8 c <- 0; $var: bool esc <- false;
+    $while (i < v.len()) {
+        c <- v[i]; esc <- c == 44 || c == 43 || c == 34 || c == 92 || c == 60 || c == 62 || c == 59 || c == 61 || (i == 0 && (c == 35 || c == 32)) || (i + 1 == v.len() && c == 32);
+        $if (esc) { $if (n + 2 > out.len()) { $ret DIR_ERR_FULL; } out[n] <- 92; out[n + 1] <- c; n += 2; }
+        $if (!esc) { $if (n + 1 > out.len()) { $ret DIR_ERR_FULL; } out[n] <- c; n += 1; }
+        i += 1;
+    }
+    *len <- n;
+    $ret DIR_OK;
+}

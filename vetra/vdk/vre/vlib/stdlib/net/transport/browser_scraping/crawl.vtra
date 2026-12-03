@@ -1,0 +1,227 @@
+$lang: 6;
+# crawl.vtra : URL canonicalisation, request fingerprints and a bounded request frontier (Scrapy scheduler and Crawlee request queue, pure part).
+#   bs_canonical_url(&[uint8] url, &[uint8] out, &uint64 len) -> int64
+#         lower case scheme and host, default port dropped, empty path becomes "/", fragment dropped, query pairs sorted by their text (blank values kept), percent escapes in upper case hex;
+#         ERR_HTTP_INVALID_URL for an unparsable URL, NET_ERR_SHORT_BUFFER, or ERR_BROWSER_STORAGE_IO when there are more than 64 query pairs
+#   bs_fingerprint(&[uint8] method, &[uint8] canonical, &[uint8] body, &[uint8] out20)     SHA-1 over method, 0x0a, canonical url, 0x0a, body
+#   bs_fingerprint_hex(&[uint8] out20, &[uint8] hex40)
+#   $struct:BsFrontier { items count head arena apos seen max_depth max_total queued }, $struct:BsReq { url_off url_len priority depth order popped }
+#   bs_frontier_init(&BsFrontier f, &[BsReq] items, &[uint8] arena, &[uint64] seen, uint64 max_depth, uint64 max_total)    seen is the open addressing set (zero filled by init); max_depth and max_total of 0 mean no limit
+#   bs_frontier_push(&BsFrontier f, &[uint8] url, int64 priority, uint64 depth, bool dont_filter) -> int64
+#         0 queued; BS_DUPLICATE (1) when the canonical URL was seen (unless dont_filter); ERR_BROWSER_IGNORE_REQUEST past max_depth or max_total; ERR_BROWSER_STORAGE_IO when a table is full;
+#         ERR_HTTP_INVALID_URL for an unparsable URL
+#   bs_frontier_pop(&BsFrontier f, &[uint8] out, &uint64 len, &uint64 depth) -> int64     0 with the highest priority request, first in first out among equals; 1 when empty
+#   bs_frontier_pending(&BsFrontier f) -> uint64
+
+$import: ./common;
+$import: ../bytes;
+$import: ../http_client/common;
+$import: ../http_client/url;
+$import: ../../../crypto/primitives/hash/sha1;
+
+$const: int64 BS_DUPLICATE <- 1;
+
+$struct:BsReq {
+    uint64 url_off;
+    uint64 url_len;
+    int64 priority;
+    uint64 depth;
+    uint64 order;
+    uint64 popped;
+}
+
+$struct:BsFrontier {
+    &[BsReq] items;
+    uint64 count;
+    uint64 head;
+    &[uint8] arena;
+    uint64 apos;
+    &[uint64] seen;
+    uint64 max_depth;
+    uint64 max_total;
+    uint64 queued;
+}
+
+$fn:"bs_cmp"(&[uint8] a, &[uint8] b) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- a.len();
+    $if (b.len() < n) { n <- b.len(); }
+    $while (i < n) {
+        $if (a[i] != b[i]) { $if (a[i] < b[i]) { $ret 0 - 1; } $ret 1; }
+        i += 1;
+    }
+    $if (a.len() == b.len()) { $ret 0; }
+    $if (a.len() < b.len()) { $ret 0 - 1; }
+    $ret 1;
+}
+
+$fn:"bs_out_pct"(&NetOut w, &[uint8] s) {
+    $var: uint64 i <- 0;
+    $while (i < s.len()) {
+        $if (s[i] == '%' && i + 2 < s.len() + 0 && net_hexval(s[i + 1] as uint64) >= 0 && net_hexval(s[i + 2] as uint64) >= 0) {
+            net_out_byte(w, '%'); net_out_byte(w, net_upper(s[i + 1] as uint64)); net_out_byte(w, net_upper(s[i + 2] as uint64));
+            i += 3;
+        } $else { net_out_byte(w, s[i] as uint64); i += 1; }
+    }
+    $ret;
+}
+
+$fn:"bs_canonical_url"(&[uint8] url, &[uint8] out, &uint64 len) -> int64 {
+    $var: HcUrl u;
+    $var: NetOut w;
+    $var: Arr[uint64:64] ps;
+    $var: Arr[uint64:64] pe;
+    $var: uint64 np <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 ts <- 0;
+    $var: uint64 te <- 0;
+    $var: &[uint8] q <- url;
+    $var: uint64 ol <- 0;
+    $var: Arr[uint8:512] origin;
+    $if (hc_url_parse(url, &u) != 0 || u.has_auth == 0) { $ret ERR_HTTP_INVALID_URL; }
+    $if (hc_url_origin(&u, origin[0:512], &ol) != 0) { $ret NET_ERR_SHORT_BUFFER; }
+    net_out_init(&w, out);
+    net_out_str(&w, origin[0:ol]);
+    $if (u.path_len == 0) { net_out_byte(&w, '/'); } $else { bs_out_pct(&w, hc_url_path(&u)); }
+    $if (u.has_query == 1 && u.query_len > 0) {
+        q <- hc_url_query(&u);
+        i <- 0; start <- 0;
+        $while (i <= q.len()) {
+            $if (i == q.len() || q[i] == '&') {
+                $if (i > start) {
+                    $if (np >= 64) { $ret ERR_BROWSER_STORAGE_IO; }
+                    ps[np] <- start; pe[np] <- i; np += 1;
+                }
+                start <- i + 1;
+            }
+            i += 1;
+        }
+        i <- 1;
+        $while (i < np) {
+            ts <- ps[i]; te <- pe[i]; k <- i;
+            $while (k > 0 && bs_cmp(q[ps[k - 1]:pe[k - 1]], q[ts:te]) > 0) { ps[k] <- ps[k - 1]; pe[k] <- pe[k - 1]; k -= 1; }
+            ps[k] <- ts; pe[k] <- te;
+            i += 1;
+        }
+        i <- 0;
+        $while (i < np) {
+            $if (i == 0) { net_out_byte(&w, '?'); } $else { net_out_byte(&w, '&'); }
+            bs_out_pct(&w, q[ps[i]:pe[i]]);
+            i += 1;
+        }
+    }
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"bs_fingerprint"(&[uint8] method, &[uint8] canonical, &[uint8] body, &[uint8] out20) {
+    $var: Arr[uint8:2048] buf;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $while (k < method.len() && n < 2040) { buf[n] <- method[k]; n += 1; k += 1; }
+    buf[n] <- 10; n += 1;
+    k <- 0;
+    $while (k < canonical.len() && n < 2040) { buf[n] <- canonical[k]; n += 1; k += 1; }
+    buf[n] <- 10; n += 1;
+    k <- 0;
+    $while (k < body.len() && n < 2047) { buf[n] <- body[k]; n += 1; k += 1; }
+    sha1_digest(buf[0:n], out20);
+    $ret;
+}
+
+$fn:"bs_fingerprint_hex"(&[uint8] d20, &[uint8] hex) {
+    $var: uint64 i <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 lo <- 0;
+    $while (i < 20) {
+        hi <- (d20[i] as uint64) >&s 4; lo <- (d20[i] as uint64) & 15;
+        $if (hi < 10) { hex[i * 2] <- ('0' + hi) as uint8; } $else { hex[i * 2] <- ('a' + hi - 10) as uint8; }
+        $if (lo < 10) { hex[i * 2 + 1] <- ('0' + lo) as uint8; } $else { hex[i * 2 + 1] <- ('a' + lo - 10) as uint8; }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"bs_frontier_init"(&BsFrontier f, &[BsReq] items, &[uint8] arena, &[uint64] seen, uint64 max_depth, uint64 max_total) {
+    $var: uint64 i <- 0;
+    f.items <- items; f.count <- 0; f.head <- 0; f.arena <- arena; f.apos <- 0; f.seen <- seen;
+    f.max_depth <- max_depth; f.max_total <- max_total; f.queued <- 0;
+    $while (i < seen.len()) { seen[i] <- 0; i += 1; }
+    $ret;
+}
+
+$fn:"bs_frontier_pending"(&BsFrontier f) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < f.count) { $if (f.items[i].popped == 0) { n += 1; } i += 1; }
+    $ret n;
+}
+
+# true when the hash was already in the set; inserts it otherwise; false with *full set when the table has no room
+$fn:"bs_seen_insert"(&BsFrontier f, uint64 h, &uint64 full) -> bool {
+    $var: uint64 n <- f.seen.len();
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    *full <- 0;
+    $if (n == 0) { *full <- 1; $ret false; }
+    i <- h % n;
+    $while (k < n) {
+        $if (f.seen[i] == 0) { f.seen[i] <- h; $ret false; }
+        $if (f.seen[i] == h) { $ret true; }
+        i <- (i + 1) % n; k += 1;
+    }
+    *full <- 1;
+    $ret false;
+}
+
+$fn:"bs_frontier_push"(&BsFrontier f, &[uint8] url, int64 priority, uint64 depth, bool dont_filter) -> int64 {
+    $var: Arr[uint8:2048] canon;
+    $var: Arr[uint8:20] dig;
+    $var: uint64 cl <- 0;
+    $var: uint64 h <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 full <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 idx <- 0;
+    st <- bs_canonical_url(url, canon[0:2048], &cl);
+    $if (st != 0) { $ret st; }
+    $if (f.max_depth != 0 && depth > f.max_depth) { $ret ERR_BROWSER_IGNORE_REQUEST; }
+    $if (f.max_total != 0 && f.queued >= f.max_total) { $ret ERR_BROWSER_IGNORE_REQUEST; }
+    $if (f.count >= f.items.len() || f.apos + url.len() > f.arena.len()) { $ret ERR_BROWSER_STORAGE_IO; }
+    bs_fingerprint("GET", canon[0:cl], url[0:0], dig[0:20]);
+    k <- 0;
+    $while (k < 8) { h <- (h <&s 8) | (dig[k] as uint64); k += 1; }
+    $if (h == 0) { h <- 1; }
+    $if (!dont_filter) {
+        $if (bs_seen_insert(f, h, &full)) { $ret BS_DUPLICATE; }
+        $if (full == 1) { $ret ERR_BROWSER_STORAGE_IO; }
+    }
+    idx <- f.count;
+    f.items[idx].url_off <- f.apos; f.items[idx].url_len <- url.len();
+    k <- 0;
+    $while (k < url.len()) { f.arena[f.apos] <- url[k]; f.apos += 1; k += 1; }
+    f.items[idx].priority <- priority; f.items[idx].depth <- depth; f.items[idx].order <- idx; f.items[idx].popped <- 0;
+    f.count <- idx + 1;
+    f.queued += 1;
+    $ret BS_OK;
+}
+
+$fn:"bs_frontier_pop"(&BsFrontier f, &[uint8] out, &uint64 len, &uint64 depth) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 best <- 0 - 1;
+    $var: uint64 k <- 0;
+    $while (i < f.count) {
+        $if (f.items[i].popped == 0 && (best < 0 || f.items[i].priority > f.items[best as uint64].priority)) { best <- i as int64; }
+        i += 1;
+    }
+    $if (best < 0) { $ret 1; }
+    i <- best as uint64;
+    $if (f.items[i].url_len > out.len()) { $ret NET_ERR_SHORT_BUFFER; }
+    k <- 0;
+    $while (k < f.items[i].url_len) { out[k] <- f.arena[f.items[i].url_off + k]; k += 1; }
+    *len <- f.items[i].url_len; *depth <- f.items[i].depth;
+    f.items[i].popped <- 1;
+    $ret BS_OK;
+}

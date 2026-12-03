@@ -1,0 +1,69 @@
+$lang: 6;
+# naming_events.vtra : events and listeners as plain data and function tables (no reflection, no listener found by class name). A listener is a row (callback, argument, kind mask, scope,
+# target); `subscribe` returns a subscription number (slot and generation, so a stale number never cancels a newer subscription); `unsubscribe` clears the row.
+# Event kinds: NAMING_EVENT_ADDED, NAMING_EVENT_REMOVED, NAMING_EVENT_RENAMED (namespace changes), NAMING_EVENT_CHANGED (the value or the attributes of an object changed).
+# Scopes: NAMING_SCOPE_OBJECT (the target only), NAMING_SCOPE_ONE_LEVEL (the children of the target), NAMING_SCOPE_SUBTREE (the target and everything below it).
+# The callback is called synchronously after the change is complete, with the event data valid for the call only; it must not change the context (a change attempted from inside a
+# callback is NAMING_ERR_REENTRANT); its return value is ignored; the arguments are an event pointer and the user number given at subscribe.
+$import: ./status;
+
+$const: uint64 NAMING_EVENT_ADDED <- 1;
+$const: uint64 NAMING_EVENT_REMOVED <- 2;
+$const: uint64 NAMING_EVENT_RENAMED <- 3;
+$const: uint64 NAMING_EVENT_CHANGED <- 4;
+$const: uint64 NAMING_SCOPE_OBJECT <- 0;
+$const: uint64 NAMING_SCOPE_ONE_LEVEL <- 1;
+$const: uint64 NAMING_SCOPE_SUBTREE <- 2;
+
+$struct:NamingEvent {
+    uint64 kind;
+    uint64 node;
+    &[uint8] old_name;
+    &[uint8] new_name;
+}
+$struct:NamingListener {
+    $fn(&NamingEvent, int64) -> int64 callback;
+    int64 arg;
+    uint64 kind_mask;
+    uint64 scope;
+    uint64 target;
+    uint64 active;
+    uint64 generation;
+}
+$struct:NamingListenerTable {
+    &[NamingListener] slots;
+    uint64 next_generation;
+}
+$fn:"naming_events_init"(&NamingListenerTable t, &[NamingListener] slots) {
+    $var: uint64 i <- 0;
+    t.slots <- slots; t.next_generation <- 1;
+    $while (i < slots.len()) { slots[i].active <- 0; slots[i].generation <- 0; i += 1; }
+    $ret;
+}
+$fn:"naming_events_subscribe"(&NamingListenerTable t, uint64 target, uint64 scope, uint64 kind_mask, $fn(&NamingEvent, int64) -> int64 cb, int64 arg, &uint64 sub) -> int64 {
+    $var: uint64 i <- 0;
+    $if (scope > NAMING_SCOPE_SUBTREE || kind_mask == 0 || kind_mask >= 32) { $ret NAMING_ERR_SYNTAX; }
+    $while (i < t.slots.len()) {
+        $if (t.slots[i].active == 0) {
+            t.slots[i].callback <- cb; t.slots[i].arg <- arg; t.slots[i].kind_mask <- kind_mask; t.slots[i].scope <- scope; t.slots[i].target <- target;
+            t.slots[i].active <- 1; t.slots[i].generation <- t.next_generation;
+            *sub <- ((t.next_generation <&s 16) | (i + 1));
+            t.next_generation += 1;
+            $ret NAMING_OK;
+        }
+        i += 1;
+    }
+    $ret NAMING_ERR_FULL;
+}
+$fn:"naming_events_unsubscribe"(&NamingListenerTable t, uint64 sub) -> int64 {
+    $var: uint64 slot <- (sub & 65535); $var: uint64 gen <- (sub >&s 16);
+    $if (slot == 0 || slot > t.slots.len()) { $ret NAMING_ERR_NOT_FOUND; }
+    $if (t.slots[slot - 1].active == 0 || t.slots[slot - 1].generation != gen) { $ret NAMING_ERR_NOT_FOUND; }
+    t.slots[slot - 1].active <- 0;
+    $ret NAMING_OK;
+}
+$fn:"naming_events_count"(&NamingListenerTable t) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $while (i < t.slots.len()) { $if (t.slots[i].active == 1) { n += 1; } i += 1; }
+    $ret n;
+}

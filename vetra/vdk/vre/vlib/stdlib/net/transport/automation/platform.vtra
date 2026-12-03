@@ -1,0 +1,101 @@
+$lang: 6;
+# platform.vtra : device platform table of the Netmiko and NAPALM surfaces (doc sections 3 and 4C).
+#   The table is one text, a platform per line, fields separated by '|':
+#     0 name, 1 disable paging, 2 terminal width, 3 enter config, 4 leave config, 5 commit, 6 save, 7 enable, 8 prompt terminators, 9 error patterns (';' separated), 10 NAPALM driver
+#   An empty field means the platform has no such command. Fields: NA_PF_NAME 0, PAGING 1, WIDTH 2, CONFIG_ENTER 3, CONFIG_EXIT 4, COMMIT 5, SAVE 6, ENABLE 7, PROMPT 8, ERRORS 9, NAPALM 10
+#   na_platform_exists(&[uint8] name) -> bool                   the detailed platforms of the table
+#   na_platform_known(&[uint8] name) -> bool                    the table or the extended platform names (DevicePlatformExt), which use generic fields
+#   na_platform_field(&[uint8] name, uint64 field) -> &[uint8]  the field text; empty for an unknown platform or field
+#   na_platform_from_driver(&[uint8] driver) -> &[uint8]        NAPALM driver name ("ios", "eos", "nxos", "junos", "iosxr", ...) to the platform name; empty when unknown
+#   na_platform_requires_enable(&[uint8] name) -> bool
+
+$import: ./common;
+$import: ../bytes;
+
+$const: uint64 NA_PF_NAME <- 0;
+$const: uint64 NA_PF_PAGING <- 1;
+$const: uint64 NA_PF_WIDTH <- 2;
+$const: uint64 NA_PF_CONFIG_ENTER <- 3;
+$const: uint64 NA_PF_CONFIG_EXIT <- 4;
+$const: uint64 NA_PF_COMMIT <- 5;
+$const: uint64 NA_PF_SAVE <- 6;
+$const: uint64 NA_PF_ENABLE <- 7;
+$const: uint64 NA_PF_PROMPT <- 8;
+$const: uint64 NA_PF_ERRORS <- 9;
+$const: uint64 NA_PF_NAPALM <- 10;
+
+$fn:"na_platform_table"() -> &[uint8] {
+    $ret "cisco_ios|terminal length 0|terminal width 511|configure terminal|end||write memory|enable|#>|% Invalid input;% Ambiguous command;% Incomplete command|ios\ncisco_xe|terminal length 0|terminal width 511|configure terminal|end||write memory|enable|#>|% Invalid input;% Ambiguous command;% Incomplete command|ios\ncisco_nxos|terminal length 0|terminal width 511|configure terminal|end||copy running-config startup-config||#>|% Invalid;Invalid command|nxos\ncisco_xr|terminal length 0|terminal width 511|configure terminal|end|commit|copy running-config startup-config||#>|% Invalid input;% Ambiguous command|iosxr\ncisco_asa|terminal pager 0||configure terminal|end||write memory|enable|#>|ERROR: % Invalid input;ERROR:|asa\narista_eos|terminal length 0|terminal width 511|configure terminal|end||write memory|enable|#>|% Invalid input;% Ambiguous command;% Incomplete command|eos\njuniper_junos|set cli screen-length 0|set cli screen-width 511|configure|exit configuration-mode|commit||||%>#|syntax error;unknown command;error:|junos\nhp_procurve|no page||configure|exit||write memory|enable|#>|Invalid input;Ambiguous input|\nhuawei_vrp|screen-length 0 temporary||system-view|return|commit|save||>]|Error:;Unrecognized command|\nvyos|set terminal length 0||configure|exit|commit|save||$#|Invalid command;Set failed|\nmikrotik_routeros||||||||>|bad command name;syntax error|\nlinux||||||||$#>|command not found|\n";
+}
+
+$fn:"na_platform_extended"() -> &[uint8] {
+    $ret "cisco_s300,cisco_wlc,cisco_ftd,cisco_viptela,cisco_xe_sdwan,aruba_os,aruba_osswitch,avaya_ers,avaya_vsp,brocade_fos,brocade_netiron,brocade_vdx,checkpoint_gaia,dell_force10,dell_os10,dell_os9,dell_powerconnect,extreme_exos,extreme_netiron,extreme_slx,f5_ltm,f5_tmsh,f5_linux,hp_comware,hp_procurve,huawei_vrp,huawei_smartax,juniper_screenos,mikrotik_routeros,mikrotik_switchos,mellanox_mlnxos,nokia_sros,nokia_srl,ubiquiti_edge,ubiquiti_edgeswitch,vyos,yamaha,zyxel_os,cumulus_linux,sonic,ruijie_os,ciena_saos,alcatel_aos,alcatel_sros,adtran_os,cdot_cros,netgear_prosafe";
+}
+
+# the line of the table that starts with name and '|'; false when absent; ls and le are its byte range
+$fn:"na_platform_line"(&[uint8] name, &uint64 ls, &uint64 le) -> bool {
+    $var: &[uint8] t <- na_platform_table();
+    $var: uint64 p <- 0;
+    $var: uint64 e <- 0;
+    $while (p < t.len()) {
+        e <- p;
+        $while (e < t.len() && t[e] != 10) { e += 1; }
+        $if (e - p > name.len() && net_eq(t[p:p + name.len()], name) && t[p + name.len()] == '|') { *ls <- p; *le <- e; $ret true; }
+        p <- e + 1;
+    }
+    $ret false;
+}
+
+$fn:"na_platform_exists"(&[uint8] name) -> bool {
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $ret na_platform_line(name, &a, &b);
+}
+
+$fn:"na_platform_known"(&[uint8] name) -> bool {
+    $var: &[uint8] x <- na_platform_extended();
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $if (na_platform_exists(name)) { $ret true; }
+    $while (i <= x.len()) {
+        $if (i == x.len() || x[i] == ',') {
+            $if (i > start && net_eq(x[start:i], name)) { $ret true; }
+            start <- i + 1;
+        }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"na_platform_field"(&[uint8] name, uint64 field) -> &[uint8] {
+    $var: &[uint8] t <- na_platform_table();
+    $var: uint64 ls <- 0;
+    $var: uint64 le <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 f <- 0;
+    $var: uint64 fs <- 0;
+    $if (!na_platform_line(name, &ls, &le)) { $ret t[0:0]; }
+    i <- ls; fs <- ls;
+    $while (i <= le) {
+        $if (i == le || t[i] == '|') {
+            $if (f == field) { $ret t[fs:i]; }
+            f += 1; fs <- i + 1;
+        }
+        i += 1;
+    }
+    $ret t[0:0];
+}
+
+$fn:"na_platform_from_driver"(&[uint8] driver) -> &[uint8] {
+    $if (net_eq(driver, "ios")) { $ret "cisco_ios"; }
+    $if (net_eq(driver, "nxos") || net_eq(driver, "nxos_ssh")) { $ret "cisco_nxos"; }
+    $if (net_eq(driver, "iosxr")) { $ret "cisco_xr"; }
+    $if (net_eq(driver, "asa")) { $ret "cisco_asa"; }
+    $if (net_eq(driver, "eos")) { $ret "arista_eos"; }
+    $if (net_eq(driver, "junos")) { $ret "juniper_junos"; }
+    $ret "";
+}
+
+$fn:"na_platform_requires_enable"(&[uint8] name) -> bool {
+    $ret na_platform_field(name, NA_PF_ENABLE).len() > 0;
+}

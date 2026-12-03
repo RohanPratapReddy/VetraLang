@@ -1,0 +1,171 @@
+$lang: 6;
+# binding_schema.vtra : schema driven value codecs for bindings. A binding value is a unified value container record (docs/conventions/unified-value-container-format.md section 15): child 1 the
+# schema name (text), child 2 the version (uint 1), then the fields the schema declares, in order. This replaces object factories and state factories: reading a binding verifies the
+# record against the schema that the binding DECLARES BY NUMBER in the closed schema table, and fills plain data (BindingValueField rows: kind, number, offset and length into a
+# caller buffer). Nothing is instantiated, no function, class or library is looked up by a name found in the data; a field kind, a name or a version that the schema does not declare
+# is refused. Field kinds: BINDING_KIND_TEXT (utf8, no control characters), BINDING_KIND_BYTES, BINDING_KIND_UINT (min and max are value bounds), BINDING_KIND_BOOL (uint 0 or 1).
+# For text and bytes `min` and `max` are length bounds. The table is filled at configure time and frozen; adding to a frozen table is refused.
+# Sealing and encryption of the encoded value (remote bindings) use value_container_seal_value and the envelope functions of std/core/value_container/sealed over the bytes produced here.
+$import: ../../../_base/encoding/value_container/base/errors;
+$import: ../../../_base/encoding/value_container/base/format/limits;
+$import: ../../../_base/encoding/value_container/base/records/record;
+$import: ./naming/status;
+
+$const: uint64 BINDING_KIND_TEXT <- 1;
+$const: uint64 BINDING_KIND_BYTES <- 2;
+$const: uint64 BINDING_KIND_UINT <- 3;
+$const: uint64 BINDING_KIND_BOOL <- 4;
+$const: uint64 BINDING_FIELDS_MAX <- 16;
+
+$struct:BindingField {
+    uint64 kind;
+    uint64 min;
+    uint64 max;
+}
+$struct:BindingSchema {
+    uint64 id;
+    uint64 version;
+    uint64 field_count;
+    uint64 name_off;
+    uint64 name_len;
+    uint64 fields_off;
+}
+$struct:BindingSchemaTable {
+    &[BindingSchema] schemas;
+    &[BindingField] fields;
+    &[uint8] names;
+    uint64 count;
+    uint64 field_used;
+    uint64 name_used;
+    bool frozen;
+}
+# plain data of a decoded field: for text and bytes `off` and `len` locate the bytes in the data buffer; for uint and bool `num` holds the value
+$struct:BindingValueField {
+    uint64 kind;
+    uint64 num;
+    uint64 off;
+    uint64 len;
+}
+$fn:"binding_schema_table_init"(&BindingSchemaTable t, &[BindingSchema] schemas, &[BindingField] fields, &[uint8] names) {
+    t.schemas <- schemas; t.fields <- fields; t.names <- names; t.count <- 0; t.field_used <- 0; t.name_used <- 0; t.frozen <- false;
+    $ret;
+}
+$fn:"binding_schema_table_freeze"(&BindingSchemaTable t) { t.frozen <- true; $ret; }
+$fn:"binding_schema_name"(&BindingSchemaTable t, uint64 idx) -> &[uint8] { $ret t.names[t.schemas[idx].name_off:t.schemas[idx].name_off + t.schemas[idx].name_len]; }
+# the schema name is a snake case identifier of at most 47 bytes (letters a to z, digits and `_`, starting with a letter)
+$fn:"binding_schema_name_valid"(&[uint8] n) -> bool {
+    $var: uint64 i <- 0; $var: uint8 c <- 0;
+    $if (n.len() == 0 || n.len() > 47 || n[0] < 97 || n[0] > 122) { $ret false; }
+    $while (i < n.len()) { c <- n[i]; $if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95)) { $ret false; } i += 1; }
+    $ret true;
+}
+# binding_schema_table_add(&t, id, name, version, kinds, mins, maxs): id is a non zero number unique in the table; the field lists have equal length (1 to 16 fields; an empty field list is allowed with `kinds` empty)
+$fn:"binding_schema_table_add"(&BindingSchemaTable t, uint64 id, &[uint8] name, uint64 version, &[uint64] kinds, &[uint64] mins, &[uint64] maxs) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 n <- kinds.len();
+    $if (t.frozen) { $ret NAMING_ERR_NOT_SUPPORTED; }
+    $if (id == 0 || version == 0 || !binding_schema_name_valid(name) || n > BINDING_FIELDS_MAX || mins.len() != n || maxs.len() != n) { $ret NAMING_ERR_SCHEMA_MISMATCH; }
+    $if (t.count >= t.schemas.len() || n > t.fields.len() - t.field_used || name.len() > t.names.len() - t.name_used) { $ret NAMING_ERR_FULL; }
+    $while (i < t.count) { $if (t.schemas[i].id == id || naming_eq(binding_schema_name(t, i), name)) { $ret NAMING_ERR_ALREADY_BOUND; } i += 1; }
+    i <- 0;
+    $while (i < n) {
+        $if (kinds[i] < BINDING_KIND_TEXT || kinds[i] > BINDING_KIND_BOOL || mins[i] > maxs[i]) { $ret NAMING_ERR_SCHEMA_MISMATCH; }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < n) { t.fields[t.field_used + i].kind <- kinds[i]; t.fields[t.field_used + i].min <- mins[i]; t.fields[t.field_used + i].max <- maxs[i]; i += 1; }
+    i <- 0;
+    $while (i < name.len()) { t.names[t.name_used + i] <- name[i]; i += 1; }
+    t.schemas[t.count].id <- id; t.schemas[t.count].version <- version; t.schemas[t.count].field_count <- n;
+    t.schemas[t.count].name_off <- t.name_used; t.schemas[t.count].name_len <- name.len(); t.schemas[t.count].fields_off <- t.field_used;
+    t.field_used += n; t.name_used += name.len(); t.count += 1;
+    $ret NAMING_OK;
+}
+# index of the schema with this number (the only way to select a schema), or -1
+$fn:"binding_schema_find"(&BindingSchemaTable t, uint64 id) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < t.count) { $if (t.schemas[i].id == id) { $ret i as int64; } i += 1; }
+    $ret 0 - 1;
+}
+# map a container status to a naming status
+$fn:"binding_schema_status"(int64 s) -> int64 {
+    $if (s == 0) { $ret NAMING_OK; }
+    $if (s == ERR_VALUE_CONTAINER_LIMIT_EXCEEDED) { $ret NAMING_ERR_LIMIT; }
+    $ret NAMING_ERR_SCHEMA_MISMATCH;
+}
+# binding_schema_encode(&lim, &t, id, vals, data, scratch, dst, start, &end): every value must match the declared kind and bounds; text and bytes come from `data` at (off, len)
+$fn:"binding_schema_encode"(&ValueLimits lim, &BindingSchemaTable t, uint64 id, &[BindingValueField] vals, &[uint8] data, &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: int64 ix <- binding_schema_find(t, id); $var: uint64 k <- 0; $var: uint64 si <- 0; $var: uint64 fi <- 0; $var: RecordWriter w; $var: BindingValueField v; $var: uint64 n <- 0;
+    $if (ix < 0) { $ret NAMING_ERR_SCHEMA_MISMATCH; }
+    si <- ix as uint64; n <- t.schemas[si].field_count; fi <- t.schemas[si].fields_off;
+    $if (vals.len() != n) { $ret NAMING_ERR_SCHEMA_MISMATCH; }
+    value_container_record_begin(&w);
+    value_container_record_put_text(lim, &w, scratch, binding_schema_name(t, si));
+    value_container_record_put_uint(lim, &w, scratch, t.schemas[si].version);
+    $while (k < n) {
+        v <- vals[k];
+        $if (v.kind != t.fields[fi + k].kind) { $ret NAMING_ERR_SCHEMA_MISMATCH; }
+        $if (v.kind == BINDING_KIND_TEXT || v.kind == BINDING_KIND_BYTES) {
+            $if (v.off > data.len() || v.len() > data.len() - v.off) { $ret NAMING_ERR_LIMIT; }
+            $if (v.len() < t.fields[fi + k].min || v.len() > t.fields[fi + k].max) { $ret NAMING_ERR_SCHEMA_MISMATCH; }
+            $if (v.kind == BINDING_KIND_TEXT) {
+                $if (!naming_text_valid(data[v.off:v.off + v.len()])) { $ret NAMING_ERR_INVALID_TEXT; }
+                value_container_record_put_text(lim, &w, scratch, data[v.off:v.off + v.len()]);
+            }
+            $else { value_container_record_put_bytes(lim, &w, scratch, data[v.off:v.off + v.len()]); }
+        }
+        $else {
+            $if (v.num < t.fields[fi + k].min || v.num > t.fields[fi + k].max) { $ret NAMING_ERR_SCHEMA_MISMATCH; }
+            $if (v.kind == BINDING_KIND_BOOL && v.num > 1) { $ret NAMING_ERR_SCHEMA_MISMATCH; }
+            value_container_record_put_uint(lim, &w, scratch, v.num);
+        }
+        k += 1;
+    }
+    $ret binding_schema_status(value_container_record_finish(lim, &w, scratch, dst, start, end));
+}
+# binding_schema_decode(&lim, &t, id, buf, start, &out, &data, &data_used, &end): verifies the whole record, then reads each declared field; out must have room for the field count
+$fn:"binding_schema_decode"(&ValueLimits lim, &BindingSchemaTable t, uint64 id, &[uint8] buf, uint64 start, &[BindingValueField] out, &[uint8] data, &uint64 data_used, &uint64 end) -> int64 {
+    $var: int64 ix <- binding_schema_find(t, id); $var: uint64 k <- 0; $var: uint64 si <- 0; $var: uint64 fi <- 0; $var: RecordReader rd; $var: uint64 n <- 0; $var: uint64 used <- 0; $var: int64 s <- 0;
+    $var: Arr[uint8:48] got; $var: uint64 gl <- 0; $var: uint64 ver <- 0; $var: uint64 l <- 0; $var: uint64 num <- 0;
+    $if (ix < 0) { $ret NAMING_ERR_SCHEMA_MISMATCH; }
+    si <- ix as uint64; n <- t.schemas[si].field_count; fi <- t.schemas[si].fields_off;
+    $if (out.len() < n) { $ret NAMING_ERR_FULL; }
+    s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret binding_schema_status(s); }
+    s <- value_container_record_next_text(lim, buf, &rd, got[0:48], &gl);
+    $if (s != 0) { $ret binding_schema_status(s); }
+    $if (!naming_eq(got[0:gl], binding_schema_name(t, si))) { $ret NAMING_ERR_SCHEMA_MISMATCH; }
+    s <- value_container_record_next_uint(lim, buf, &rd, &ver);
+    $if (s != 0) { $ret binding_schema_status(s); }
+    $if (ver != t.schemas[si].version) { $ret NAMING_ERR_SCHEMA_MISMATCH; }
+    $while (k < n) {
+        out[k].kind <- t.fields[fi + k].kind; out[k].num <- 0; out[k].off <- 0; out[k].len() <- 0;
+        $if (t.fields[fi + k].kind == BINDING_KIND_TEXT || t.fields[fi + k].kind == BINDING_KIND_BYTES) {
+            $if (used > data.len()) { $ret NAMING_ERR_FULL; }
+            $if (t.fields[fi + k].kind == BINDING_KIND_TEXT) { s <- value_container_record_next_text(lim, buf, &rd, data[used:data.len()], &l); }
+            $else { s <- value_container_record_next_bytes(lim, buf, &rd, data[used:data.len()], &l); }
+            $if (s != 0) { $ret binding_schema_status(s); }
+            $if (l < t.fields[fi + k].min || l > t.fields[fi + k].max) { $ret NAMING_ERR_SCHEMA_MISMATCH; }
+            $if (t.fields[fi + k].kind == BINDING_KIND_TEXT && !naming_text_valid(data[used:used + l])) { $ret NAMING_ERR_INVALID_TEXT; }
+            out[k].off <- used; out[k].len() <- l; used += l;
+        }
+        $else {
+            s <- value_container_record_next_uint(lim, buf, &rd, &num);
+            $if (s != 0) { $ret binding_schema_status(s); }
+            $if (num < t.fields[fi + k].min || num > t.fields[fi + k].max || (t.fields[fi + k].kind == BINDING_KIND_BOOL && num > 1)) { $ret NAMING_ERR_SCHEMA_MISMATCH; }
+            out[k].num <- num;
+        }
+        k += 1;
+    }
+    s <- value_container_record_close(&rd);
+    $if (s != 0) { $ret binding_schema_status(s); }
+    *data_used <- used;
+    $ret NAMING_OK;
+}
+# binding_schema_validate(&lim, &t, id, buf): the decode without keeping the result (used when a binding is bound and every time it is read)
+$fn:"binding_schema_validate"(&ValueLimits lim, &BindingSchemaTable t, uint64 id, &[uint8] buf) -> int64 {
+    $var: Arr[BindingValueField:16] out; $var: Arr[uint8:4096] data; $var: uint64 used <- 0; $var: uint64 end <- 0; $var: int64 s <- 0;
+    s <- binding_schema_decode(lim, t, id, buf, 0, out[0:16], data[0:4096], &used, &end);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (end != buf.len() * 8) { $ret NAMING_ERR_SCHEMA_MISMATCH; }
+    $ret NAMING_OK;
+}

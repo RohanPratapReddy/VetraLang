@@ -1,0 +1,161 @@
+$lang: 6;
+# loopback.vtra : in-memory network model (no OS): byte pipes, a hub of listeners and connections, a handler trait, closure resolver, async client and server futures, float64 round trip estimator.
+$import: ./common;
+
+$enum: NetResult[T] { Ok(T), Err(int64) }
+
+$struct: NetPipe { Arr[uint8:64] buf; uint64 head; uint64 len; }
+$fn:"net_pipe_put"(&NetPipe p, uint64 v) -> int64 {
+    $if (p.len() >= 64) { $ret ERR_NET_NO_BUFFER_SPACE; }
+    p.buf[(p.head + p.len()) % 64] <- v as uint8; p.len() <- p.len() + 1; $ret 0;
+}
+$fn:"net_pipe_get"(&NetPipe p, &uint64 v) -> int64 {
+    $if (p.len() == 0) { $ret ERR_NET_WOULD_BLOCK; }
+    *v <- p.buf[p.head] as uint64; p.head <- (p.head + 1) % 64; p.len() <- p.len() - 1; $ret 0;
+}
+
+# four listeners, four connections; connection c uses pipe 2c (client to server) and 2c + 1 (server to client)
+$struct: NetHub {
+    Arr[uint64:4] lport; Arr[uint64:4] lused; Arr[uint64:4] pending; Arr[uint64:4] cused;
+    Arr[NetPipe:8] pipes;
+}
+$fn:"net_hub_init"(&NetHub h) {
+    $var: uint64 i <- 0;
+    $while (i < 4) { h.lport[i] <- 0; h.lused[i] <- 0; h.pending[i] <- 0; h.cused[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < 8) { h.pipes[i].head <- 0; h.pipes[i].len() <- 0; i += 1; }
+}
+$fn:"net_hub_listen_raw"(&NetHub h, uint64 port, &uint64 lid) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 free <- 4;
+    $if (port == 0 || port > 65535) { $ret ERR_NET_INVALID_ARGUMENT; }
+    $while (i < 4) {
+        $if (h.lused[i] == 1 && h.lport[i] == port) { $ret ERR_NET_ADDR_IN_USE; }
+        $if (h.lused[i] == 0 && free == 4) { free <- i; }
+        i += 1;
+    }
+    $if (free == 4) { $ret ERR_NET_TOO_MANY_OPEN_FILES; }
+    h.lused[free] <- 1; h.lport[free] <- port; h.pending[free] <- 0; *lid <- free; $ret 0;
+}
+$fn:"net_hub_connect_raw"(&NetHub h, uint64 port, &uint64 cid) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 l <- 4; $var: uint64 c <- 4;
+    $while (i < 4) {
+        $if (h.lused[i] == 1 && h.lport[i] == port) { l <- i; }
+        $if (h.cused[i] == 0 && c == 4) { c <- i; }
+        i += 1;
+    }
+    $if (l == 4) { $ret ERR_NET_CONNECTION_REFUSED; }
+    $if (h.pending[l] != 0) { $ret ERR_NET_WOULD_BLOCK; }
+    $if (c == 4) { $ret ERR_NET_TOO_MANY_OPEN_FILES; }
+    h.cused[c] <- 1; h.pipes[2 * c].head <- 0; h.pipes[2 * c].len() <- 0; h.pipes[2 * c + 1].head <- 0; h.pipes[2 * c + 1].len() <- 0;
+    h.pending[l] <- c + 1; *cid <- c; $ret 0;
+}
+$fn:"net_hub_accept_raw"(&NetHub h, uint64 lid, &uint64 cid) -> int64 {
+    $if (lid >= 4 || h.lused[lid] == 0) { $ret ERR_NET_INVALID_ARGUMENT; }
+    $if (h.pending[lid] == 0) { $ret ERR_NET_WOULD_BLOCK; }
+    *cid <- h.pending[lid] - 1; h.pending[lid] <- 0; $ret 0;
+}
+$fn:"net_hub_close"(&NetHub h, uint64 cid) -> int64 {
+    $if (cid >= 4 || h.cused[cid] == 0) { $ret ERR_NET_NOT_CONNECTED; }
+    h.cused[cid] <- 0; $ret 0;
+}
+# generic Result forms
+$fn:"net_hub_listen"(&NetHub h, uint64 port) -> NetResult[uint64] {
+    $var: uint64 l <- 0; $var: int64 st <- net_hub_listen_raw(h, port, &l);
+    $if (st != 0) { $ret NetResult[uint64]::Err(st); }
+    $ret NetResult[uint64]::Ok(l);
+}
+$fn:"net_hub_connect"(&NetHub h, uint64 port) -> NetResult[uint64] {
+    $var: uint64 c <- 0; $var: int64 st <- net_hub_connect_raw(h, port, &c);
+    $if (st != 0) { $ret NetResult[uint64]::Err(st); }
+    $ret NetResult[uint64]::Ok(c);
+}
+$fn:"net_hub_accept"(&NetHub h, uint64 lid) -> NetResult[uint64] {
+    $var: uint64 c <- 0; $var: int64 st <- net_hub_accept_raw(h, lid, &c);
+    $if (st != 0) { $ret NetResult[uint64]::Err(st); }
+    $ret NetResult[uint64]::Ok(c);
+}
+$fn:"net_result_unwrap_or"[T](NetResult[T] r, T dflt) -> T {
+    $match: r { NetResult[T]::Ok(v) => { $ret v; }, NetResult[T]::Err(e) => { $ret dflt; } }
+    $ret dflt;
+}
+
+# handler trait: one request value in, one reply value out
+$trait: NetHandler { $fn:"net_handle"(&Self self, uint64 req) -> uint64; }
+$struct: NetAddOne { uint64 served; }
+$impl: NetHandler for NetAddOne {
+    $fn:"net_handle"(&NetAddOne self, uint64 req) -> uint64 { self.served <- self.served + 1; $ret (req + 1) % 256; }
+}
+$struct: NetDouble { uint64 served; }
+$impl: NetHandler for NetDouble {
+    $fn:"net_handle"(&NetDouble self, uint64 req) -> uint64 { self.served <- self.served + 1; $ret (req * 2) % 256; }
+}
+# serves one request on connection c with handler hd; WOULD_BLOCK when no request waits
+$fn:"net_serve_one"[H: NetHandler](&NetHub h, uint64 c, &H hd) -> int64 {
+    $var: uint64 v <- 0; $var: int64 st <- net_pipe_get(&h.pipes[2 * c], &v);
+    $if (st != 0) { $ret st; }
+    $ret net_pipe_put(&h.pipes[2 * c + 1], net_handle(hd, v));
+}
+
+# closure resolver: the lookup returns an address value or a negative status
+$fn:"net_resolve_via"(&[uint8] host, fn(&[uint8]) -> int64 lookup) -> NetResult[uint64] {
+    $var: int64 r <- lookup(host);
+    $if (r < 0) { $ret NetResult[uint64]::Err(ERR_NET_DNS_RESOLVE_FAILED); }
+    $ret NetResult[uint64]::Ok(r as uint64);
+}
+
+# futures over the hub
+$struct: NetWaitPipe { &NetHub h; uint64 pipe; }
+$fn:"poll"(&NetWaitPipe w) -> int64 { $if (w.h.pipes[w.pipe].len() > 0) { $ret 1; } $ret 0; }
+$struct: NetWaitAccept { &NetHub h; uint64 lid; }
+$fn:"poll"(&NetWaitAccept w) -> int64 { $if (w.h.pending[w.lid] != 0) { $ret 1; } $ret 0; }
+
+# client: connect, send one byte, wait for the reply byte, return it (or a negative status)
+$async $fn:"net_loop_client"(&NetHub h, uint64 port, uint64 value) -> int64 {
+    $var: uint64 c <- 0; $var: uint64 v <- 0; $var: int64 st <- 0; $var: NetWaitPipe w;
+    st <- net_hub_connect_raw(h, port, &c);
+    $if (st != 0) { $ret 0 - st; }
+    net_pipe_put(&h.pipes[2 * c], value);
+    w.h <- h; w.pipe <- 2 * c + 1;
+    $await w;
+    net_pipe_get(&h.pipes[2 * c + 1], &v);
+    $ret v as int64;
+}
+# server: listen on port, accept one connection, answer one request with handler H, return the number served (1)
+$async $fn:"net_loop_server"(&NetHub h, uint64 port) -> int64 {
+    $var: uint64 l <- 0; $var: uint64 c <- 0; $var: int64 st <- 0; $var: NetWaitAccept wa; $var: NetWaitPipe wp; $var: NetAddOne hd;
+    st <- net_hub_listen_raw(h, port, &l);
+    $if (st != 0) { $ret 0 - st; }
+    wa.h <- h; wa.lid <- l;
+    $await wa;
+    net_hub_accept_raw(h, l, &c);
+    wp.h <- h; wp.pipe <- 2 * c;
+    $await wp;
+    net_serve_one[NetAddOne](h, c, &hd);
+    $ret 1;
+}
+# polls both futures alternately until both are ready; returns the rounds
+$fn:"net_pump_two"[A, B](&A a, &B b) -> int64 {
+    $var: int64 da <- 0; $var: int64 db <- 0; $var: int64 rounds <- 0;
+    $while (da == 0 || db == 0) {
+        $if (da == 0) { da <- poll(a); }
+        $if (db == 0) { db <- poll(b); }
+        rounds += 1;
+        $if (rounds > 1000) { $ret 0 - 1; }
+    }
+    $ret rounds;
+}
+
+# RFC 6298 retransmission timer in milliseconds (float64): first sample, then smoothing with alpha one eighth, beta one quarter, floor one second
+$struct: NetRtt { float64 srtt; float64 rttvar; float64 rto; int64 seeded; }
+$fn:"net_rtt_init"(&NetRtt r) { r.srtt <- 0.0; r.rttvar <- 0.0; r.rto <- 1000.0; r.seeded <- 0; }
+$fn:"net_rtt_sample"(&NetRtt r, float64 m) {
+    $var: float64 d <- 0.0;
+    $if (r.seeded == 0) { r.srtt <- m; r.rttvar <- m / 2.0; r.seeded <- 1; }
+    $else {
+        d <- r.srtt - m; $if (d < 0.0) { d <- 0.0 - d; }
+        r.rttvar <- 0.75 * r.rttvar + 0.25 * d;
+        r.srtt <- 0.875 * r.srtt + 0.125 * m;
+    }
+    r.rto <- r.srtt + 4.0 * r.rttvar;
+    $if (r.rto < 1000.0) { r.rto <- 1000.0; }
+}

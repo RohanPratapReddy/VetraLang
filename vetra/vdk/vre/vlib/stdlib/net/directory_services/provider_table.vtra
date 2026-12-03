@@ -1,0 +1,93 @@
+$lang: 6;
+# provider_table.vtra : the closed registry of context providers and the environment properties of a context.
+# No service-provider discovery, no class path scan, no factory named by a run time string: a provider is a row of this table (compiled in), chosen by the enum number or by
+# looking its name up in the table when the environment is configured; an unknown name is NAMING_ERR_PROVIDER_UNKNOWN. A provider row is `built` or `reserved` (the row exists, the
+# implementation does not: opening it is NAMING_ERR_NOT_SUPPORTED). Environment keys are a closed table too; values are inert text parsed by the strict decimal parser or matched
+# against fixed words; an unknown key (including `java.naming.factory.initial` and any key that looks like a class name) is NAMING_ERR_PROPERTY_UNKNOWN.
+#   keys: provider, referral, referral_depth, count_limit, step_limit, link_depth, tls
+$import: ./naming/status;
+$import: ./authority_policy;
+$import: ./referral_policy;
+
+$const: uint64 PROVIDER_NONE <- 0;
+$const: uint64 PROVIDER_MEMORY <- 1;
+$const: uint64 PROVIDER_DIRECTORY_WIRE <- 2;
+$const: uint64 PROVIDER_DNS <- 3;
+$const: uint64 PROVIDER_REGISTRY <- 4;
+$const: uint64 PROVIDER_FILE <- 5;
+
+$struct:NamingEnvironment {
+    uint64 provider;
+    ReferralPolicy referral;
+    uint64 count_limit;
+    uint64 step_limit;
+    uint64 link_depth;
+    bool tls_required;
+}
+$fn:"provider_table_lookup"(&[uint8] name) -> uint64 {
+    $if (naming_eq(name, "memory")) { $ret PROVIDER_MEMORY; }
+    $if (naming_eq(name, "directory_wire")) { $ret PROVIDER_DIRECTORY_WIRE; }
+    $if (naming_eq(name, "dns")) { $ret PROVIDER_DNS; }
+    $if (naming_eq(name, "registry")) { $ret PROVIDER_REGISTRY; }
+    $if (naming_eq(name, "file")) { $ret PROVIDER_FILE; }
+    $ret PROVIDER_NONE;
+}
+$fn:"provider_table_built"(uint64 id) -> bool { $ret id == PROVIDER_MEMORY || id == PROVIDER_DIRECTORY_WIRE || id == PROVIDER_DNS; }
+# the provider that serves a url scheme (0 when none)
+$fn:"provider_table_for_scheme"(uint64 scheme) -> uint64 {
+    $if (scheme == SCHEME_MEMORY || scheme == SCHEME_LOCAL) { $ret PROVIDER_MEMORY; }
+    $if (scheme == SCHEME_DIRECTORY_PLAIN || scheme == SCHEME_DIRECTORY_TLS) { $ret PROVIDER_DIRECTORY_WIRE; }
+    $if (scheme == SCHEME_DNS) { $ret PROVIDER_DNS; }
+    $if (scheme == SCHEME_REGISTRY) { $ret PROVIDER_REGISTRY; }
+    $if (scheme == SCHEME_FILE) { $ret PROVIDER_FILE; }
+    $ret PROVIDER_NONE;
+}
+$fn:"naming_environment_init"(&NamingEnvironment e) {
+    e.provider <- PROVIDER_MEMORY; referral_policy_default(&e.referral); e.count_limit <- 1000; e.step_limit <- 10000; e.link_depth <- 8; e.tls_required <- true;
+    $ret;
+}
+# strict decimal: digits only, at most 9 digits, at most max
+$fn:"naming_parse_decimal"(&[uint8] v, uint64 max, &uint64 out) -> bool {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $if (v.len() == 0 || v.len() > 9) { $ret false; }
+    $while (i < v.len()) { $if (v[i] < 48 || v[i] > 57) { $ret false; } n <- n * 10 + (v[i] as uint64 - 48); i += 1; }
+    $if (n > max) { $ret false; }
+    *out <- n;
+    $ret true;
+}
+$fn:"naming_environment_set"(&NamingEnvironment e, &[uint8] key, &[uint8] value) -> int64 {
+    $var: uint64 n <- 0; $var: uint64 id <- 0;
+    $if (!naming_text_valid(key) || !naming_text_valid(value)) { $ret NAMING_ERR_INVALID_TEXT; }
+    $if (naming_eq(key, "provider")) {
+        id <- provider_table_lookup(value);
+        $if (id == PROVIDER_NONE) { $ret NAMING_ERR_PROVIDER_UNKNOWN; }
+        e.provider <- id; $ret NAMING_OK;
+    }
+    $if (naming_eq(key, "referral")) {
+        $if (naming_eq(value, "never")) { e.referral.follow <- REFERRAL_FOLLOW_NEVER; $ret NAMING_OK; }
+        $if (naming_eq(value, "same_authority")) { e.referral.follow <- REFERRAL_FOLLOW_SAME_AUTHORITY; $ret NAMING_OK; }
+        $ret NAMING_ERR_SYNTAX;
+    }
+    $if (naming_eq(key, "referral_depth")) {
+        $if (!naming_parse_decimal(value, REFERRAL_DEPTH_CAP, &n)) { $ret NAMING_ERR_SYNTAX; }
+        e.referral.max_depth <- n; $ret NAMING_OK;
+    }
+    $if (naming_eq(key, "count_limit")) {
+        $if (!naming_parse_decimal(value, 100000, &n)) { $ret NAMING_ERR_SYNTAX; }
+        e.count_limit <- n; $ret NAMING_OK;
+    }
+    $if (naming_eq(key, "step_limit")) {
+        $if (!naming_parse_decimal(value, 1000000, &n)) { $ret NAMING_ERR_SYNTAX; }
+        e.step_limit <- n; $ret NAMING_OK;
+    }
+    $if (naming_eq(key, "link_depth")) {
+        $if (!naming_parse_decimal(value, NAMING_LIMIT_LINK_DEPTH, &n)) { $ret NAMING_ERR_SYNTAX; }
+        e.link_depth <- n; $ret NAMING_OK;
+    }
+    $if (naming_eq(key, "tls")) {
+        $if (naming_eq(value, "required")) { e.tls_required <- true; $ret NAMING_OK; }
+        $if (naming_eq(value, "off")) { e.tls_required <- false; $ret NAMING_OK; }
+        $ret NAMING_ERR_SYNTAX;
+    }
+    $ret NAMING_ERR_PROPERTY_UNKNOWN;
+}

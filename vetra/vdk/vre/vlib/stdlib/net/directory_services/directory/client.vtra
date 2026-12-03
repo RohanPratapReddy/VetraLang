@@ -1,0 +1,305 @@
+$lang: 6;
+# directory_client.vtra : the client state machine of the directory access protocol over a byte transport INTERFACE (a table of three function values plus a number: no sockets, no ambient
+# network authority). States: DIRECTORY_STATE_OPEN (connected, anonymous), DIRECTORY_STATE_BOUND, DIRECTORY_STATE_CLOSED. Every operation checks the state and the policy first.
+#   transport.send(ctx, data) -> bytes sent (all of them) or a negative number;  transport.recv(ctx, buffer) -> bytes read, 0 for end of stream, negative for an error;
+#   transport.upgrade(ctx) -> 0 after the transport switched to TLS (StartTLS); transport.secure tells that the transport already is TLS (the `ldaps` scheme).
+# Security: the connection url (`ldap://host:port` or `ldaps://host:port`) must pass the authority policy (scheme enabled, exact host and port listed); a cleartext connection must run
+# StartTLS before bind unless the policy names the scheme in cleartext_mask (NAMING_ERR_TLS_REQUIRED); a bind with a name and an empty password (an unauthenticated bind) is refused;
+# a response needs the id of the request; every message is framed and bounded (max_message, max_entries, max_messages, max_total bytes) and a limit closes the connection.
+# Referrals follow the ReferralPolicy: never by default (the urls are returned as data under the attribute `referral` of owner DIRECTORY_OWNER_REFERRAL and the status is NAMING_ERR_REFERRAL),
+# same_authority only on explicit opt in, with a depth limit and loop detection. Search results are collected in a caller AttributeSet: owner k (from 0) is the k-th entry with its name
+# under the attribute `dn` and its attributes; nothing in a result is interpreted.
+$import: ../naming/status;
+$import: ../authority_policy;
+$import: ../referral_policy;
+$import: ../attribute_set;
+$import: ./wire;
+
+$const: uint64 DIRECTORY_STATE_OPEN <- 1;
+$const: uint64 DIRECTORY_STATE_BOUND <- 2;
+$const: uint64 DIRECTORY_STATE_CLOSED <- 3;
+$const: uint64 DIRECTORY_OWNER_REFERRAL <- 1000000;
+
+$struct:DirectoryTransport {
+    $fn(int64, &[uint8]) -> int64 send;
+    $fn(int64, &[uint8]) -> int64 recv;
+    $fn(int64) -> int64 upgrade;
+    int64 ctx;
+    bool secure;
+}
+$struct:DirectoryClient {
+    DirectoryTransport transport;
+    AuthorityPolicy policy;
+    ReferralPolicy referral;
+    uint64 state;
+    uint64 next_id;
+    bool need_tls;
+    uint64 have;
+    uint64 scheme;
+    uint64 url_len;
+    uint64 max_entries;
+    uint64 max_messages;
+    uint64 max_total;
+    uint64 total;
+    uint64 last_code;
+    uint64 entries;
+    uint64 referrals_seen;
+    uint64 referrals_refused;
+    Arr[uint8:300] url;
+    Arr[uint8:2048] round;
+    uint64 round_len;
+}
+$fn:"directory_client_open"(&DirectoryClient c, &DirectoryTransport t, &AuthorityPolicy p, &ReferralPolicy r, &[uint8] url) -> int64 {
+    $var: NameUrl u; $var: int64 s <- naming_url_parse(url, &u); $var: uint64 i <- 0;
+    $if (s != NAMING_OK) { $ret s; }
+    $if (url.len() > 300) { $ret NAMING_ERR_LIMIT; }
+    $if (u.scheme != SCHEME_DIRECTORY_PLAIN && u.scheme != SCHEME_DIRECTORY_TLS) { $ret NAMING_ERR_SCHEME_UNKNOWN; }
+    $if (u.path_len > 1 || u.query_len != 0) { $ret NAMING_ERR_SYNTAX; }
+    s <- authority_policy_check(p, url, &u, true);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (u.scheme == SCHEME_DIRECTORY_TLS && !t.secure) { $ret NAMING_ERR_TLS_REQUIRED; }
+    c.transport <- *t; c.policy <- *p; c.referral <- *r; c.state <- DIRECTORY_STATE_OPEN; c.next_id <- 1; c.have <- 0; c.scheme <- u.scheme; c.url_len <- url.len();
+    c.need_tls <- u.scheme == SCHEME_DIRECTORY_PLAIN && !t.secure && ((p.cleartext_mask >&s SCHEME_DIRECTORY_PLAIN) & 1) == 0;
+    $while (i < url.len()) { c.url[i] <- url[i]; i += 1; }
+    c.max_entries <- 256; c.max_messages <- 1024; c.max_total <- 1048576; c.total <- 0; c.last_code <- 0; c.entries <- 0; c.referrals_seen <- 0; c.referrals_refused <- 0;
+    $ret NAMING_OK;
+}
+$fn:"directory_client_set_limits"(&DirectoryClient c, uint64 max_entries, uint64 max_messages, uint64 max_total) {
+    c.max_entries <- max_entries; c.max_messages <- max_messages; c.max_total <- max_total;
+    $ret;
+}
+$fn:"dc_send"(&DirectoryClient c, &[uint8] data) -> int64 {
+    $var: int64 n <- c.transport.send(c.transport.ctx, data);
+    $if (n < 0 || n as uint64 != data.len()) { c.state <- DIRECTORY_STATE_CLOSED; $ret NAMING_ERR_TRANSPORT; }
+    $ret NAMING_OK;
+}
+# read one complete message into work[0:total]; the message stays in work until dc_consume
+$fn:"dc_read"(&DirectoryClient c, &[uint8] work, &uint64 total) -> int64 {
+    $var: uint64 need <- 0; $var: int64 s <- NAMING_OK; $var: int64 got <- 0;
+    $while (true) {
+        $if (c.have >= 2) {
+            s <- directory_wire_frame(work[0:c.have], &need);
+            $if (s != NAMING_OK && s != NAMING_ERR_END) { c.state <- DIRECTORY_STATE_CLOSED; $ret s; }
+            $if (s == NAMING_OK) {
+                $if (need > work.len()) { c.state <- DIRECTORY_STATE_CLOSED; $ret NAMING_ERR_LIMIT; }
+                $if (c.have >= need) { *total <- need; $ret NAMING_OK; }
+            }
+        }
+        $if (c.have >= work.len()) { c.state <- DIRECTORY_STATE_CLOSED; $ret NAMING_ERR_LIMIT; }
+        got <- c.transport.recv(c.transport.ctx, work[c.have:work.len()]);
+        $if (got <= 0) { c.state <- DIRECTORY_STATE_CLOSED; $ret NAMING_ERR_TRANSPORT; }
+        $if (got as uint64 > work.len() - c.have) { c.state <- DIRECTORY_STATE_CLOSED; $ret NAMING_ERR_TRANSPORT; }
+        c.have += got as uint64;
+        c.total += got as uint64;
+        $if (c.total > c.max_total) { c.state <- DIRECTORY_STATE_CLOSED; $ret NAMING_ERR_LIMIT; }
+    }
+    $ret NAMING_OK;
+}
+$fn:"dc_consume"(&DirectoryClient c, &[uint8] work, uint64 total) {
+    $var: uint64 i <- 0;
+    $while (i + total < c.have) { work[i] <- work[i + total]; i += 1; }
+    c.have <- c.have - total;
+    $ret;
+}
+# one request and one LDAPResult style response of the expected op (bind, extended)
+$fn:"dc_simple"(&DirectoryClient c, &[uint8] req, uint64 id, uint64 op, &[uint8] work, &WireResult res) -> int64 {
+    $var: WireMessage m; $var: uint64 total <- 0; $var: int64 s <- dc_send(c, req);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- dc_read(c, work, &total);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- directory_wire_message_open(work[0:total], &m);
+    $if (s != NAMING_OK) { c.state <- DIRECTORY_STATE_CLOSED; $ret s; }
+    $if (m.id != id || m.op != op) { c.state <- DIRECTORY_STATE_CLOSED; $ret NAMING_ERR_PROTOCOL; }
+    s <- directory_wire_decode_result(work[0:total], &m, res);
+    $if (s != NAMING_OK) { c.state <- DIRECTORY_STATE_CLOSED; $ret s; }
+    dc_consume(c, work, total);
+    $ret NAMING_OK;
+}
+$fn:"directory_client_start_tls"(&DirectoryClient c, &[uint8] work, &[uint8] scratch) -> int64 {
+    $var: WireWriter w; $var: WireResult res; $var: uint64 id <- c.next_id; $var: int64 s <- NAMING_OK;
+    $if (c.state != DIRECTORY_STATE_OPEN) { $ret NAMING_ERR_PROTOCOL; }
+    $if (c.transport.secure) { $ret NAMING_OK; }
+    c.next_id += 1;
+    directory_wire_writer_init(&w, scratch);
+    directory_wire_encode_extended_request(&w, id, directory_wire_start_tls_oid(), scratch[0:0]);
+    s <- directory_wire_writer_status(&w);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- dc_simple(c, scratch[0:w.pos], id, WIRE_OP_EXTENDED_RESPONSE, work, &res);
+    $if (s != NAMING_OK) { $ret s; }
+    c.last_code <- res.code;
+    $if (res.code != WIRE_RESULT_SUCCESS) { $ret NAMING_ERR_SERVER_RESULT; }
+    $if (c.have != 0) { c.state <- DIRECTORY_STATE_CLOSED; $ret NAMING_ERR_PROTOCOL; }
+    $if (c.transport.upgrade(c.transport.ctx) != 0) { c.state <- DIRECTORY_STATE_CLOSED; $ret NAMING_ERR_TRANSPORT; }
+    c.transport.secure <- true; c.need_tls <- false;
+    $ret NAMING_OK;
+}
+$fn:"directory_client_bind_simple"(&DirectoryClient c, &[uint8] dn, &[uint8] password, &[uint8] work, &[uint8] scratch) -> int64 {
+    $var: WireWriter w; $var: WireResult res; $var: uint64 id <- c.next_id; $var: int64 s <- NAMING_OK;
+    $if (c.state == DIRECTORY_STATE_CLOSED) { $ret NAMING_ERR_PROTOCOL; }
+    $if (c.need_tls) { $ret NAMING_ERR_TLS_REQUIRED; }
+    $if (dn.len() > 0 && password.len() == 0) { $ret NAMING_ERR_SYNTAX; }
+    $if (dn.len() == 0 && password.len() > 0) { $ret NAMING_ERR_SYNTAX; }
+    $if (!naming_text_valid(dn)) { $ret NAMING_ERR_INVALID_TEXT; }
+    c.next_id += 1;
+    directory_wire_writer_init(&w, scratch);
+    directory_wire_encode_bind_request(&w, id, dn, password);
+    s <- directory_wire_writer_status(&w);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- dc_simple(c, scratch[0:w.pos], id, WIRE_OP_BIND_RESPONSE, work, &res);
+    $if (s != NAMING_OK) { $ret s; }
+    c.last_code <- res.code;
+    $if (res.code != WIRE_RESULT_SUCCESS) { $ret NAMING_ERR_SERVER_RESULT; }
+    c.state <- DIRECTORY_STATE_BOUND;
+    $ret NAMING_OK;
+}
+$fn:"directory_client_unbind"(&DirectoryClient c, &[uint8] scratch) -> int64 {
+    $var: WireWriter w; $var: int64 s <- NAMING_OK;
+    $if (c.state == DIRECTORY_STATE_CLOSED) { $ret NAMING_OK; }
+    directory_wire_writer_init(&w, scratch);
+    directory_wire_encode_unbind_request(&w, c.next_id);
+    c.next_id += 1;
+    s <- dc_send(c, scratch[0:w.pos]);
+    c.state <- DIRECTORY_STATE_CLOSED;
+    $ret s;
+}
+# record the urls of a referral list under the owner DIRECTORY_OWNER_REFERRAL
+$fn:"dc_record_urls"(&DirectoryClient c, &[uint8] msg, uint64 pos, uint64 end, &AttributeSet out) -> int64 {
+    $var: uint64 o <- 0; $var: uint64 l <- 0; $var: uint64 p <- pos; $var: int64 s <- NAMING_OK; $var: uint64 i <- 0;
+    $while (true) {
+        s <- directory_wire_next_text(msg, &p, end, &o, &l);
+        $if (s == NAMING_ERR_END) { $ret NAMING_OK; }
+        $if (s != NAMING_OK) { $ret s; }
+        c.referrals_seen += 1;
+        s <- attribute_set_put(out, DIRECTORY_OWNER_REFERRAL, "referral", msg[o:o + l]);
+        $if (s != NAMING_OK) { $ret s; }
+        $if (c.round_len + l + 1 > 2048) { $ret NAMING_ERR_LIMIT; }
+        i <- 0;
+        $while (i < l) { c.round[c.round_len + i] <- msg[o + i]; i += 1; }
+        c.round[c.round_len + l] <- 10;
+        c.round_len += l + 1;
+    }
+    $ret NAMING_OK;
+}
+# one search round on the connection: sends the request, collects entries (owner numbers from c.entries) and referral urls; `code` receives the result code of the final message
+# dc_follow_target: the policy decision for one referral url (same authority only, depth, loop) and the new base name taken from its path
+$fn:"dc_follow_target"(&DirectoryClient c, &[uint8] target, uint64 depth, &ReferralTrail trail, &[uint8] base_out, &uint64 base_len) -> int64 {
+    $var: NameUrl tg; $var: int64 s <- referral_policy_decide(&c.referral, &c.policy, c.url[0:c.url_len], target, depth, trail, &tg); $var: uint64 i <- 0;
+    $if (s != NAMING_OK) { $ret s; }
+    $if (naming_url_path(target, &tg).len() > base_out.len()) { $ret NAMING_ERR_LIMIT; }
+    $while (i < naming_url_path(target, &tg).len()) { base_out[i] <- target[tg.path_off + 1 + i]; i += 1; }
+    *base_len <- i;
+    $ret NAMING_OK;
+}
+$fn:"dc_search_round"(&DirectoryClient c, &[uint8] base, uint64 scope, &[uint8] filter, &[uint8] attrs, &[uint8] work, &[uint8] scratch, &AttributeSet out, &uint64 code) -> int64 {
+    $var: WireWriter w; $var: WireMessage m; $var: WireResult res; $var: WireEntry en; $var: uint64 id <- c.next_id; $var: uint64 total <- 0; $var: uint64 msgs <- 0; $var: int64 s <- NAMING_OK; $var: uint64 ao <- 0; $var: uint64 al <- 0;
+    $var: uint64 vp <- 0; $var: uint64 ve <- 0; $var: uint64 vo <- 0; $var: uint64 vl <- 0; $var: uint64 p <- 0; $var: uint64 e <- 0; $var: bool more <- true;
+    c.next_id += 1;
+    directory_wire_writer_init(&w, scratch);
+    s <- directory_wire_encode_search_request(&w, id, base, scope, 0, 0, 0, false, filter, attrs);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- dc_send(c, scratch[0:w.pos]);
+    $if (s != NAMING_OK) { $ret s; }
+    $while (more) {
+        msgs += 1;
+        $if (msgs > c.max_messages) { c.state <- DIRECTORY_STATE_CLOSED; $ret NAMING_ERR_LIMIT; }
+        s <- dc_read(c, work, &total);
+        $if (s != NAMING_OK) { $ret s; }
+        s <- directory_wire_message_open(work[0:total], &m);
+        $if (s != NAMING_OK) { c.state <- DIRECTORY_STATE_CLOSED; $ret s; }
+        $if (m.id != id) { c.state <- DIRECTORY_STATE_CLOSED; $ret NAMING_ERR_PROTOCOL; }
+        $if (m.op == WIRE_OP_SEARCH_ENTRY) {
+            $if (c.entries >= c.max_entries) { c.state <- DIRECTORY_STATE_CLOSED; $ret NAMING_ERR_LIMIT; }
+            s <- directory_wire_decode_entry(work[0:total], &m, &en);
+            $if (s != NAMING_OK) { c.state <- DIRECTORY_STATE_CLOSED; $ret s; }
+            s <- attribute_set_put(out, c.entries, "dn", work[en.dn_off:en.dn_off + en.dn_len]);
+            $if (s != NAMING_OK) { $ret s; }
+            $while (s == NAMING_OK) {
+                s <- directory_wire_entry_next(work[0:total], &en, &ao, &al, &vp, &ve);
+                $if (s == NAMING_OK) {
+                    $while (s == NAMING_OK) {
+                        s <- directory_wire_next_value(work[0:total], &vp, ve, &vo, &vl);
+                        $if (s == NAMING_OK) { s <- attribute_set_put(out, c.entries, work[ao:ao + al], work[vo:vo + vl]); }
+                    }
+                    $if (s == NAMING_ERR_END) { s <- NAMING_OK; }
+                }
+            }
+            $if (s != NAMING_ERR_END) { c.state <- DIRECTORY_STATE_CLOSED; $ret s; }
+            c.entries += 1;
+        }
+        $else {
+            $if (m.op == WIRE_OP_SEARCH_REFERENCE) {
+                s <- directory_wire_decode_reference(work[0:total], &m, &p, &e);
+                $if (s != NAMING_OK) { c.state <- DIRECTORY_STATE_CLOSED; $ret s; }
+                s <- dc_record_urls(c, work[0:total], p, e, out);
+                $if (s != NAMING_OK) { $ret s; }
+            }
+            $else {
+                $if (m.op == WIRE_OP_SEARCH_DONE) {
+                    s <- directory_wire_decode_result(work[0:total], &m, &res);
+                    $if (s != NAMING_OK) { c.state <- DIRECTORY_STATE_CLOSED; $ret s; }
+                    *code <- res.code;
+                    $if (res.referral_len > 0) {
+                        s <- dc_record_urls(c, work[0:total], res.referral_off, res.referral_off + res.referral_len, out);
+                        $if (s != NAMING_OK) { $ret s; }
+                    }
+                    more <- false;
+                }
+                $else { c.state <- DIRECTORY_STATE_CLOSED; $ret NAMING_ERR_PROTOCOL; }
+            }
+        }
+        dc_consume(c, work, total);
+    }
+    $ret NAMING_OK;
+}
+# directory_client_search(&c, base, scope, filter, attrs, work, scratch, &out): the result is NAMING_OK, NAMING_ERR_NOT_FOUND (no such object), NAMING_ERR_LIMIT (size limit or a bound),
+# NAMING_ERR_REFERRAL (referral urls were returned as data and not followed), NAMING_ERR_REFERRAL_LOOP, NAMING_ERR_AUTHORITY_DENIED, NAMING_ERR_SERVER_RESULT (c.last_code)
+$fn:"directory_client_search"(&DirectoryClient c, &[uint8] base, uint64 scope, &[uint8] filter, &[uint8] attrs, &[uint8] work, &[uint8] scratch, &AttributeSet out) -> int64 {
+    $var: uint64 code <- 0; $var: int64 s <- NAMING_OK; $var: uint64 depth <- 0; $var: ReferralTrail trail; $var: NameUrl tg; $var: uint64 k <- 0; $var: Arr[uint8:1100] cur; $var: Arr[uint8:1100] nb; $var: uint64 nbl <- 0; $var: bool again <- true;
+    $var: uint64 st <- 0; $var: bool unfollowed <- false; $var: uint64 i2 <- 0; $var: Arr[uint8:1100] urlbuf; $var: uint64 ul <- 0;
+    $if (c.state != DIRECTORY_STATE_OPEN && c.state != DIRECTORY_STATE_BOUND) { $ret NAMING_ERR_PROTOCOL; }
+    $if (c.need_tls) { $ret NAMING_ERR_TLS_REQUIRED; }
+    $if (base.len() > 1024) { $ret NAMING_ERR_LIMIT; }
+    referral_trail_init(&trail);
+    c.entries <- 0; c.referrals_seen <- 0; c.referrals_refused <- 0; c.total <- 0;
+    k <- 0;
+    $while (k < base.len()) { cur[k] <- base[k]; k += 1; }
+    nbl <- base.len();
+    $while (again) {
+        again <- false;
+        c.round_len <- 0;
+        s <- dc_search_round(c, cur[0:nbl], scope, filter, attrs, work, scratch, out, &code);
+        $if (s != NAMING_OK) { $ret s; }
+        $if (code == WIRE_RESULT_NO_SUCH_OBJECT) { $ret NAMING_ERR_NOT_FOUND; }
+        $if (code != WIRE_RESULT_SUCCESS && code != WIRE_RESULT_REFERRAL && code != WIRE_RESULT_SIZE_LIMIT) { c.last_code <- code; $ret NAMING_ERR_SERVER_RESULT; }
+        # referrals of this round: followed only by policy, the first acceptable target starts the next round
+        $if (c.round_len > 0) {
+            $if (c.referral.follow == REFERRAL_FOLLOW_NEVER) { c.referrals_refused += c.referrals_seen; unfollowed <- true; }
+            $else {
+                st <- 0; k <- 0;
+                $while (k <= c.round_len && !again) {
+                    $if (k == c.round_len || c.round[k] == 10) {
+                        $if (k > st && k - st <= 1100) {
+                            ul <- k - st; i2 <- 0;
+                            $while (i2 < ul) { urlbuf[i2] <- c.round[st + i2]; i2 += 1; }
+                            s <- dc_follow_target(c, urlbuf[0:ul], depth, &trail, nb[0:1100], &nbl);
+                            $if (s == NAMING_OK) { i2 <- 0; $while (i2 < nbl) { cur[i2] <- nb[i2]; i2 += 1; } again <- true; depth += 1; }
+                            $else {
+                                $if (s == NAMING_ERR_REFERRAL_LOOP) { $ret s; }
+                                c.referrals_refused += 1; unfollowed <- true;
+                            }
+                        }
+                        st <- k + 1;
+                    }
+                    k += 1;
+                }
+                # urls of this round after the one that was chosen are not followed: they are counted and the final status says so
+                $if (again) {
+                    $while (k < c.round_len) { $if (c.round[k] == 10) { c.referrals_refused += 1; unfollowed <- true; } k += 1; }
+                }
+            }
+        }
+    }
+    $if (code == WIRE_RESULT_SIZE_LIMIT) { $ret NAMING_ERR_LIMIT; }
+    $if (unfollowed) { $ret NAMING_ERR_REFERRAL; }
+    $ret NAMING_OK;
+}

@@ -1,0 +1,37 @@
+$lang: 6;
+# common.vtra : error band of the browser and crawl library (doc section 7.1) and the entry points of the browser drivers.
+#   Status values: 0 success, else ERR_BROWSER_* (7260 .. 7268) of BrowserCrawlError; ERR_BROWSER_SELECTOR_INVALID (7269) is the one number this module adds in the
+#   free part of the band (the document has no code for a selector that does not compile; listed in docs/.vetra/std/net/net/GAPS.md for the registry)
+#   bs_error_name(int64 code) -> &[uint8]
+#   Stubs of the Playwright and Selenium surfaces (no browser process exists here): bs_browser_launch, bs_page_goto, bs_page_click, bs_page_fill, bs_page_screenshot, bs_webdriver_new_session
+#   all return ERR_BROWSER_NAVIGATION_FAILED (7263), the registered code for a navigation that cannot happen
+
+$const: int64 BS_OK <- 0;
+$const: int64 ERR_BROWSER_TIMEOUT <- 7260;
+$const: int64 ERR_BROWSER_STRICT_MODE_VIOLATION <- 7261;
+$const: int64 ERR_BROWSER_ELEMENT_DETACHED <- 7262;
+$const: int64 ERR_BROWSER_NAVIGATION_FAILED <- 7263;
+$const: int64 ERR_BROWSER_CRASHED <- 7264;
+$const: int64 ERR_BROWSER_ROBOTS_DISALLOWED <- 7265;
+$const: int64 ERR_BROWSER_DROP_ITEM <- 7266;
+$const: int64 ERR_BROWSER_IGNORE_REQUEST <- 7267;
+$const: int64 ERR_BROWSER_STORAGE_IO <- 7268;
+$const: int64 ERR_BROWSER_SELECTOR_INVALID <- 7269;
+
+$fn:"bs_error_name"(int64 code) -> &[uint8] {
+    $if (code == 7260) { $ret "ERR_BROWSER_TIMEOUT"; }
+    $if (code == 7261) { $ret "ERR_BROWSER_STRICT_MODE_VIOLATION"; }
+    $if (code == 7262) { $ret "ERR_BROWSER_ELEMENT_DETACHED"; }
+    $if (code == 7263) { $ret "ERR_BROWSER_NAVIGATION_FAILED"; }
+    $if (code == 7264) { $ret "ERR_BROWSER_CRASHED"; }
+    $if (code == 7265) { $ret "ERR_BROWSER_ROBOTS_DISALLOWED"; }
+    $if (code == 7266) { $ret "ERR_BROWSER_DROP_ITEM"; }
+    $if (code == 7267) { $ret "ERR_BROWSER_IGNORE_REQUEST"; }
+    $if (code == 7268) { $ret "ERR_BROWSER_STORAGE_IO"; }
+    $if (code == 7269) { $ret "ERR_BROWSER_SELECTOR_INVALID"; }
+    $ret "ERR_BROWSER_UNKNOWN";
+}
+
+$fn:"bs_browser_launch"(&[uint8] kind) -> int64 { $ret ERR_BROWSER_NAVIGATION_FAILED; }
+$fn:"bs_page_screenshot"(&[uint8] path) -> int64 { $ret ERR_BROWSER_NAVIGATION_FAILED; }
+$fn:"bs_webdriver_new_session"(&[uint8] capabilities) -> int64 { $ret ERR_BROWSER_NAVIGATION_FAILED; }
