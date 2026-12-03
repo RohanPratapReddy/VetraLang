@@ -2,7 +2,7 @@ $lang: 6;
 # ============================================================================
 # engines/dsa/types
 # ============================================================================
-# Error band E14500..E14599
+# Error band E14500..E14599 (docs/engines/dsa-engine.md)
 
 $enum: DsaError : uint16 {
     Ok <- 0,
@@ -10,27 +10,38 @@ $enum: DsaError : uint16 {
     OutOfBounds <- 14501,
     NotFound <- 14502,
     CycleDetected <- 14503,
-    CapacityExceeded <- 14504
+    CapacityExceeded <- 14504,
+    InvalidEvent <- 14505,
+    InvalidConfig <- 14506,
+    SlabCommitFailed <- 14507,
+    Aborted <- 14508,
+    AsyncTimeout <- 14509
 }
 
 $enum: DsaExecState : uint8 {
     Idle <- 0,
-    Pooling <- 1,
-    Executing <- 2,
-    Done <- 3,
-    Faulted <- 4
+    SlabAllocating <- 1,
+    ComputeExecuting <- 2,
+    RehashOrRebalance <- 3,
+    ParallelStealing <- 4,
+    AsyncWaiting <- 5,
+    Completed <- 6,
+    Fault <- 7
 }
 
-$enum: SortPolicy : uint8 {
-    QuickSort <- 0,
-    RadixSort <- 1,
-    InsertionSort <- 2
-}
-
-$struct: GraphEdge {
-    uint32 u;
-    uint32 v;
-    int64  w;
+$enum: DsaEvent : uint8 {
+    SubmitCompute <- 0,
+    NeedSlabGrow <- 1,
+    SlabCommitted <- 2,
+    SlabFailed <- 3,
+    RebalanceRequired <- 4,
+    FanoutParallel <- 5,
+    ParkAsync <- 6,
+    IntrResume <- 7,
+    YieldQuantum <- 8,
+    Complete <- 9,
+    Abort <- 10,
+    Reset <- 11
 }
 
 $export: $all;

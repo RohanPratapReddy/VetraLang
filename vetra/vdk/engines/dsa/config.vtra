@@ -1,0 +1,39 @@
+$lang: 6;
+# ============================================================================
+# engines/dsa/config
+# ============================================================================
+$import: ./types;
+
+$struct: DsaEngineConfig {
+    uint64  slab_page_bytes;
+    uint64  pointer_chase_cutoff;      # a contiguous scan is preferred up to this many elements
+    uint64  insertion_sort_cutoff;
+    float64 robin_hood_load_factor;
+    uint64  hash_seed;
+    uint32  d_ary_heap_fanout;
+    uint32  yield_step_quantum;
+    uint64  async_timeout_ns;
+}
+
+# Defaults of the design document, Section 3.2. The hash seed must be supplied by the caller from the entropy pool.
+$fn: dsa_default_config(hash_seed: uint64) -> DsaEngineConfig {
+    $ret DsaEngineConfig {
+        slab_page_bytes: 65536,
+        pointer_chase_cutoff: 4096,
+        insertion_sort_cutoff: 32,
+        robin_hood_load_factor: 0.75,
+        hash_seed: hash_seed,
+        d_ary_heap_fanout: 4,
+        yield_step_quantum: 16384,
+        async_timeout_ns: 30000000000
+    };
+}
+
+$fn: dsa_check_config(c: &DsaEngineConfig) -> DsaError {
+    $if (c.slab_page_bytes < 4096 || (c.slab_page_bytes & (c.slab_page_bytes - 1)) != 0) { $ret DsaError::InvalidConfig; }
+    $if (c.d_ary_heap_fanout < 2 || c.yield_step_quantum == 0) { $ret DsaError::InvalidConfig; }
+    $if (!(c.robin_hood_load_factor > 0.0 && c.robin_hood_load_factor < 1.0)) { $ret DsaError::InvalidConfig; }
+    $ret DsaError::Ok;
+}
+
+$export: $all;

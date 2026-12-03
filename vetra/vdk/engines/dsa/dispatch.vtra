@@ -1,0 +1,61 @@
+$lang: 6;
+# ============================================================================
+# engines/dsa/dispatch
+# ============================================================================
+# Chooses a kernel of _base/algorithm from the size and order of the input (design document Sections 4.1 and 4.2).
+# The kernels themselves are not repeated here.
+$import: ./types;
+$import: ./config;
+$import: ../../vre/vlib/_base/algorithm/core::{ AlgoError };
+$import: ../../vre/vlib/_base/algorithm/sort/vpi::{ insertion_sort_i64, pdqsort_i64 };
+$import: ../../vre/vlib/_base/algorithm/search/vpi::{ linear_search_i64, lower_bound_i64, introselect_i64 };
+
+$enum: DsaSortTier : uint8 {
+    AlreadySorted <- 0,
+    Insertion <- 1,
+    PatternDefeatingQuick <- 2
+}
+
+$fn: dsa_is_sorted_i64(s: &$list[int64]) -> bool {
+    $var: uint64 i <- 1;
+    $while (i < s.len()) {
+        $if (s[i - 1] > s[i]) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: dsa_sort_tier(s: &$list[int64], c: &DsaEngineConfig) -> DsaSortTier {
+    $if (dsa_is_sorted_i64(s)) { $ret DsaSortTier::AlreadySorted; }
+    $if (s.len() <= c.insertion_sort_cutoff) { $ret DsaSortTier::Insertion; }
+    $ret DsaSortTier::PatternDefeatingQuick;
+}
+
+# Sorts in place and returns the tier that did the work.
+$fn: dsa_sort_i64(s: &mut $list[int64], c: &DsaEngineConfig) -> DsaSortTier {
+    $var: DsaSortTier t <- dsa_sort_tier(s, c);
+    $if (t == DsaSortTier::Insertion) { insertion_sort_i64(s); }
+    $if (t == DsaSortTier::PatternDefeatingQuick) { pdqsort_i64(s); }
+    $ret t;
+}
+
+# Index of one occurrence of `target`. `sorted` is a promise of the caller that the list is in ascending order.
+$fn: dsa_find_i64(s: &$list[int64], target: int64, sorted: bool, c: &DsaEngineConfig) -> Option[uint64] {
+    $if (!sorted || s.len() <= c.insertion_sort_cutoff) { $ret linear_search_i64(s, target); }
+    $var: uint64 at <- lower_bound_i64(s, target);
+    $if (at < s.len() && s[at] == target) { $ret Option[uint64]::Some(at); }
+    $ret Option[uint64]::None;
+}
+
+# k-th smallest element, counting from zero. Reorders the list.
+$fn: dsa_select_i64(s: &mut $list[int64], k: uint64) -> Result[int64, DsaError] {
+    $if (s.len() == 0) { $ret Result[int64, DsaError]::Err(DsaError::EmptyContainer); }
+    $if (k >= s.len()) { $ret Result[int64, DsaError]::Err(DsaError::OutOfBounds); }
+    $match: introselect_i64(s, k) {
+        Result[int64, AlgoError]::Ok(v) => { $ret Result[int64, DsaError]::Ok(v); },
+        Result[int64, AlgoError]::Err(_) => {}
+    }
+    $ret Result[int64, DsaError]::Err(DsaError::OutOfBounds);
+}
+
+$export: $all;

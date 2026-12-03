@@ -162,3 +162,8 @@ Everything removed is recoverable from f83282bf (paths there start with `vetra/v
 | `engines/security/enclave_kex.vtra` | `KexFsm`, `KeyMaterial` | no key exchange | `KexSession` (`security/key_exchange.vtra`) |
 | `engines/security/enclave_kex.vtra` | `verify_attestation_quote` (old) | accepted any 32 byte signature | `security/attestation.vtra`, refuses with `ERR_SECENG_UNSUPPORTED` |
 | `engines/security/types.vtra` | `SecError`, `CipherSuite` | codes clashed with the document's band | `SecurityEngineError` |
+| `engines/dsa/containers.vtra` | `DsaSlabPool`, `MinHeapI64`, `FenwickTree`, `DisjointSet`, `BloomFilter` | duplicates | `_base/container/ds/{core,heap,tree/range_query,graph_sparse/dsu,hash/probabilistic}` |
+| `engines/dsa/sort_search.vtra` | `binary_search_i64`, `quicksort_i64`, `quickselect_i64` | duplicates | `_base/algorithm/{search,sort}`; `engines/dsa/dispatch.vtra` picks the kernel |
+| `engines/dsa/graph_string.vtra` | `kruskal_mst`, `kmp_search`, `z_algorithm` | duplicates | `_base/algorithm/graph/mst_flow_matching`, `_base/algorithm/string_algo/matching` |
+| `engines/dsa/types.vtra` | `GraphEdge`, `SortPolicy` | only used by removed code; `AlgoEdge` is the same record | `AlgoEdge` in `_base/algorithm/core` |
+| `engines/dsa/fsm.vtra` | `step_exec` | counted work that was never done | `fire` with the transition graph of the design document |
