@@ -547,10 +547,10 @@ $fn: petgraph_toposort(n: uint64, edges: &$list[AlgoEdge]) -> Result[$list[uint6
 
 $fn: petgraph_is_cyclic_directed(n: uint64, edges: &$list[AlgoEdge]) -> bool {
     $var: Result[$list[uint64], GraphAlgoError] r <- petgraph_toposort(n, edges);
-    $ret $match: r {
-        Result::Ok(_) => false,
-        Result::Err(_) => true
-    };
+    $match: r {
+        Result[$list[uint64], GraphAlgoError]::Ok(_) => { $ret false; },
+        Result[$list[uint64], GraphAlgoError]::Err(_) => { $ret true; }
+    }
 }
 
 $fn: petgraph_is_cyclic_undirected(n: uint64, edges: &$list[AlgoEdge]) -> bool {
@@ -1350,8 +1350,8 @@ $fn: rust_itertools_zip_longest(a: &$list[int64], b: &$list[int64]) -> $list[Rus
     $while (i < m) {
         $var: Option[int64] lv <- Option[int64]::None;
         $var: Option[int64] rv <- Option[int64]::None;
-        $if (i < a.len()) { lv <- Option::Some(a[i]); }
-        $if (i < b.len()) { rv <- Option::Some(b[i]); }
+        $if (i < a.len()) { lv <- Option[int64]::Some(a[i]); }
+        $if (i < b.len()) { rv <- Option[int64]::Some(b[i]); }
         out.push(RustExtZipLongItem { left: lv, right: rv });
         i <- i + 1;
     }
@@ -2124,10 +2124,11 @@ $fn: ecosystem_rust_algo_ecosystem_ext_smoke_test() -> bool {
         AlgoEdge { u: 0, v: 2, weight: 5.0 }
     ];
     $var: Result[$list[float64], GraphAlgoError] dj <- petgraph_dijkstra(3, &g, 0, true);
-    $var: bool ok_dj <- $match: dj {
-        Result::Ok(d) => (d.len() == 3) && (d[2] == 3.0),
-        Result::Err(_) => false
-    };
+    $var: bool ok_dj <- false;
+    $match: dj {
+        Result[$list[float64], GraphAlgoError]::Ok(d) => { ok_dj <- (d.len() == 3) && (d[2] == 3.0); },
+        Result[$list[float64], GraphAlgoError]::Err(_) => { }
+    }
     $var: bool ok_dag <- !petgraph_is_cyclic_directed(3, &g);
     $var: $list[$list[int64]] combs <- rust_itertools_combinations(&[1, 2, 3], 2);
     $var: bool ok_comb <- combs.len() == 3;

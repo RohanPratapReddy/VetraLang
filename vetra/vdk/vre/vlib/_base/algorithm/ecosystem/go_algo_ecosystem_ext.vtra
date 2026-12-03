@@ -372,10 +372,11 @@ $fn: gonum_graph_johnson(n: uint64, edges: &$list[AlgoEdge]) -> Result[$list[$li
         i <- i + 1;
     }
     $var: Result[$list[float64], AlgoError] h_res <- gonum_graph_bellman_ford(n + 1, &aug, n);
-    $var: $list[float64] pot <- $match: h_res {
-        Result::Ok(v) => v,
-        Result::Err(err) => { $ret Result[$list[$list[float64]], AlgoError]::Err(err); }
-    };
+    $var: $list[float64] pot <- [];
+    $match: h_res {
+        Result[$list[float64], AlgoError]::Ok(v) => { pot <- v; },
+        Result[$list[float64], AlgoError]::Err(err) => { $ret Result[$list[$list[float64]], AlgoError]::Err(err); }
+    }
     $var: $list[AlgoEdge] rw <- [];
     e <- 0;
     $while (e < edges.len()) {
@@ -1655,17 +1656,19 @@ $fn: ecosystem_go_algo_ecosystem_ext_smoke_test() -> bool {
         AlgoEdge { u: 0, v: 2, weight: 10.0 }
     ];
     $var: Result[GoExtPathResult, GraphAlgoError] dj <- gonum_graph_dijkstra(3, &g, 0, 2, true);
-    $var: bool ok_dj <- $match: dj {
-        Result::Ok(r) => r.found && (r.cost == 5.0),
-        Result::Err(_) => false
-    };
+    $var: bool ok_dj <- false;
+    $match: dj {
+        Result[GoExtPathResult, GraphAlgoError]::Ok(r) => { ok_dj <- r.found && (r.cost == 5.0); },
+        Result[GoExtPathResult, GraphAlgoError]::Err(_) => { }
+    }
     $var: $list[AlgoEdge] mst <- gonum_graph_prim(3, &g);
     $var: bool ok_prim <- mst.len() == 2;
     $var: Result[float64, AlgoError] sim <- gonum_integrate_simpson(&[0.0, 1.0, 2.0], &[0.0, 1.0, 4.0]);
-    $var: bool ok_sim <- $match: sim {
-        Result::Ok(v) => algo_abs_f64(v - (8.0 / 3.0)) < 1.0e-6,
-        Result::Err(_) => false
-    };
+    $var: bool ok_sim <- false;
+    $match: sim {
+        Result[float64, AlgoError]::Ok(v) => { ok_sim <- algo_abs_f64(v - (8.0 / 3.0)) < 1.0e-6; },
+        Result[float64, AlgoError]::Err(_) => { }
+    }
     $var: $list[int64] inter <- lo_intersect(&[1, 2, 3, 2], &[2, 3, 4]);
     $var: bool ok_lo <- inter.len() == 2;
     $var: uint64 fnv <- go_fnv1a_64(&[104, 105]);

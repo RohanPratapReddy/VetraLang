@@ -2474,10 +2474,11 @@ $fn: ecosystem_python_algo_ecosystem_ext_smoke_test() -> bool {
         AlgoEdge { u: 2, v: 3, weight: 1.0 }
     ];
     $var: Result[PyExtPathResult, GraphAlgoError] dp <- nx_dijkstra_path(4, &g, 0, 3, true);
-    $var: bool ok_dijk <- $match: dp {
-        Result::Ok(res) => res.found && (res.total_cost == 4.0) && (res.path.len() == 4),
-        Result::Err(_) => false
-    };
+    $var: bool ok_dijk <- false;
+    $match: dp {
+        Result[PyExtPathResult, GraphAlgoError]::Ok(res) => { ok_dijk <- res.found && (res.total_cost == 4.0) && (res.path.len() == 4); },
+        Result[PyExtPathResult, GraphAlgoError]::Err(_) => { }
+    }
     $var: $list[AlgoEdge] mst <- nx_minimum_spanning_tree(4, &g);
     $var: bool ok_mst <- mst.len() == 3;
     $var: $list[int64] seq <- [1, 1, 2, 3, 3, 3];
@@ -2493,15 +2494,17 @@ $fn: ecosystem_python_algo_ecosystem_ext_smoke_test() -> bool {
         PyExtComplex { re: 0.0, im: 0.0 }
     ];
     $var: Result[$list[PyExtComplex], AlgoError] fft_r <- np_fft_radix2(&sig);
-    $var: bool ok_fft <- $match: fft_r {
-        Result::Ok(sp) => (sp.len() == 4) && (algo_abs_f64(sp[0].re - 1.0) < 1.0e-9),
-        Result::Err(_) => false
-    };
+    $var: bool ok_fft <- false;
+    $match: fft_r {
+        Result[$list[PyExtComplex], AlgoError]::Ok(sp) => { ok_fft <- (sp.len() == 4) && (algo_abs_f64(sp[0].re - 1.0) < 1.0e-9); },
+        Result[$list[PyExtComplex], AlgoError]::Err(_) => { }
+    }
     $var: Result[float64, AlgoError] pr <- scipy_stats_pearsonr(&[1.0, 2.0, 3.0], &[2.0, 4.0, 6.0]);
-    $var: bool ok_pr <- $match: pr {
-        Result::Ok(v) => algo_abs_f64(v - 1.0) < 1.0e-9,
-        Result::Err(_) => false
-    };
+    $var: bool ok_pr <- false;
+    $match: pr {
+        Result[float64, AlgoError]::Ok(v) => { ok_pr <- algo_abs_f64(v - 1.0) < 1.0e-9; },
+        Result[float64, AlgoError]::Err(_) => { }
+    }
     $ret ok_dijk && ok_mst && ok_rle && ok_cv && ok_fft && ok_pr;
 }
 
