@@ -1,0 +1,129 @@
+$lang: 6;
+# lexing.vtra : tokens of query statement text (standard quoting), statement boundaries and wildcard pattern matching.
+
+$enum: QueryTextError : uint16 {
+    ERR_QUERY_UNTERMINATED = 1,
+    ERR_QUERY_BAD_BYTE = 2,
+    ERR_QUERY_LIMIT = 3,
+    ERR_QUERY_NAME = 4,
+    ERR_QUERY_SHAPE = 5
+}
+
+$enum: QueryTokenKind : uint8 {
+    Word = 0,
+    Number = 1,
+    Text = 2,
+    QuotedName = 3,
+    Symbol = 4,
+    Comment = 5,
+    Parameter = 6
+}
+
+$struct: QueryToken {
+    QueryTokenKind kind;
+    uint64 start;
+    uint64 end;
+}
+
+$fn: query_is_word_byte(c: uint8) -> bool {
+    $ret (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95 || c >= 128;
+}
+
+# end offset (after the closing quote) of a quoted run starting at i; a doubled quote stands for itself
+$fn: query_quoted_end(text: &[uint8], i: uint64, quote: uint8) -> Result[uint64, QueryTextError] {
+    $var: uint64 j <- i + 1;
+    $while (j < text.len()) {
+        $if (text[j] == quote) {
+            $if (j + 1 < text.len() && text[j + 1] == quote) { j <- j + 2; $continue; }
+            $ret Ok(j + 1);
+        }
+        j <- j + 1;
+    }
+    $ret Err(QueryTextError::ERR_QUERY_UNTERMINATED);
+}
+
+$fn: query_tokens(text: &[uint8], limit: uint64) -> Result[$list[QueryToken], QueryTextError] {
+    $var: $list[QueryToken] out <- [];
+    $var: uint64 n <- text.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint8 c <- text[i];
+        $if (c == 32 || c == 9 || c == 10 || c == 13) { i <- i + 1; $continue; }
+        $if (c < 32 || c == 127) { $ret Err(QueryTextError::ERR_QUERY_BAD_BYTE); }
+        $var: uint64 j <- i + 1;
+        $var: QueryTokenKind kind <- QueryTokenKind::Symbol;
+        $if (c == 39) { j <- query_quoted_end(text, i, 39)?; kind <- QueryTokenKind::Text; }
+        $else $if (c == 34) { j <- query_quoted_end(text, i, 34)?; kind <- QueryTokenKind::QuotedName; }
+        $else $if (c == 45 && i + 1 < n && text[i + 1] == 45) {
+            $while (j < n && text[j] != 10) { j <- j + 1; }
+            kind <- QueryTokenKind::Comment;
+        }
+        $else $if (c == 47 && i + 1 < n && text[i + 1] == 42) {
+            j <- i + 2;
+            $while (j + 1 < n && !(text[j] == 42 && text[j + 1] == 47)) { j <- j + 1; }
+            $if (j + 1 >= n) { $ret Err(QueryTextError::ERR_QUERY_UNTERMINATED); }
+            j <- j + 2;
+            kind <- QueryTokenKind::Comment;
+        }
+        $else $if (c >= 48 && c <= 57) {
+            $while (j < n && (query_is_word_byte(text[j]) || text[j] == 46)) { j <- j + 1; }
+            kind <- QueryTokenKind::Number;
+        }
+        $else $if (query_is_word_byte(c)) {
+            $while (j < n && query_is_word_byte(text[j])) { j <- j + 1; }
+            kind <- QueryTokenKind::Word;
+        }
+        $else $if (c == 63) { kind <- QueryTokenKind::Parameter; }
+        $else $if ((c == 36 || c == 58) && i + 1 < n && query_is_word_byte(text[i + 1])) {
+            $while (j < n && query_is_word_byte(text[j])) { j <- j + 1; }
+            kind <- QueryTokenKind::Parameter;
+        }
+        $else $if (i + 1 < n && ((c == 60 && (text[i + 1] == 61 || text[i + 1] == 62)) || (c == 62 && text[i + 1] == 61) || (c == 33 && text[i + 1] == 61) || (c == 124 && text[i + 1] == 124) || (c == 58 && text[i + 1] == 58))) { j <- i + 2; }
+        $if (out.len() >= limit) { $ret Err(QueryTextError::ERR_QUERY_LIMIT); }
+        out.push(QueryToken { kind: kind, start: i, end: j });
+        i <- j;
+    }
+    $ret Ok(out);
+}
+
+# true when the text ends with a semicolon outside quotes and comments (trailing comments allowed)
+$fn: query_statement_complete(text: &[uint8]) -> bool {
+    $match: query_tokens(text, 0xFFFFFFFF) {
+        Err(_) => { $ret false; },
+        Ok(tokens) => {
+            $var: uint64 i <- tokens.len();
+            $while (i > 0) {
+                i <- i - 1;
+                $if (tokens[i].kind != QueryTokenKind::Comment) {
+                    $ret tokens[i].kind == QueryTokenKind::Symbol && text[tokens[i].start] == 59;
+                }
+            }
+            $ret false;
+        }
+    }
+}
+
+# wildcard match over bytes: percent matches any run, underscore one byte, escape (zero for none) makes the next byte literal
+$fn: query_like_match(pattern: &[uint8], text: &[uint8], escape: uint8) -> Result[bool, QueryTextError] {
+    $var: uint64 p <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 star <- pattern.len();
+    $var: uint64 mark <- 0;
+    $var: uint64 i <- 0;
+    $while (i < pattern.len()) {
+        $if (escape != 0 && pattern[i] == escape) {
+            $if (i + 1 >= pattern.len()) { $ret Err(QueryTextError::ERR_QUERY_UNTERMINATED); }
+            i <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $while (t < text.len()) {
+        $if (p < pattern.len() && escape != 0 && pattern[p] == escape && pattern[p + 1] == text[t]) { p <- p + 2; t <- t + 1; }
+        $else $if (p < pattern.len() && pattern[p] == 37 && !(escape == 37)) { star <- p; mark <- t; p <- p + 1; }
+        $else $if (p < pattern.len() && !(escape != 0 && pattern[p] == escape) && (pattern[p] == 95 || pattern[p] == text[t])) { p <- p + 1; t <- t + 1; }
+        $else $if (star < pattern.len()) { p <- star + 1; mark <- mark + 1; t <- mark; }
+        $else { $ret Ok(false); }
+    }
+    $while (p < pattern.len() && pattern[p] == 37 && escape != 37) { p <- p + 1; }
+    $ret Ok(p == pattern.len());
+}

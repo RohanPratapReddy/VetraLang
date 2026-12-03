@@ -81,15 +81,15 @@ owner = services
 @row: url_join_resolve | stdlib/net/transport/http_client | hc_url_resolve | (&[uint8] base, &[uint8] ref, &[uint8] out, &uint64 len) -> int64 | python:urllib.parse.urljoin | present | stdlib/net/transport/http_client/url.vtra | matched by name and non empty body
 @row: url_query_encoding | _base/encoding/codec | enc_percent_form_encode_pair | (&[uint8] key, &[uint8] value, &[uint8] out, &uint64 pos, &EncError e) -> int64 | python:urllib.parse.urlencode;javascript:URLSearchParams | present | _base/encoding/codec/percent.vtra | area net
 @row: percent_encoding | stdlib/backend/service/http | bke_percent_decode | (&[uint8] s, bool plus_space, &[uint8] out, &uint64 len) -> int64 | python:urllib.parse.quote | present | stdlib/backend/service/http/percent.vtra | matched by name and non empty body
-@row: mail_address_parse |  |  |  | python:email.utils.parseaddr;go:net/mail.ParseAddress | missing |  | area net
+@row: mail_address_parse | stdlib/net/address_forms | form_parse_mail_address | (text: &[uint8]) -> Result[MailAddress, AddressFormError] | python:email.utils.parseaddr;go:net/mail.ParseAddress | written | stdlib/net/address_forms/endpoints.vtra | plain and display name forms only; never compiled
 @row: mail_message_build_parse | _base/vetra_net/mail_protocols | mp_message_parse | (&[uint8] text, &HcHeaders h, &uint64 body_start) -> int64 | python:email.message;go:net/mail.ReadMessage | present | _base/vetra_net/mail_protocols/message.vtra | matched by name and non empty body
 @row: mail_send_protocol | _base/vetra_net | log_smtp_send |  | python:smtplib;go:net/smtp | present | _base/vetra_net/legacy_net_clients.vtra | area net
 @row: mail_fetch_protocol | _base/vetra_net/mail_protocols | mp_imap_command_allowed | (&[uint8] cmd, uint64 state) -> int64 | python:imaplib | present | _base/vetra_net/mail_protocols/imap.vtra | area net
 @row: file_transfer_protocol | _base/vetra_net/legacy_net_clients | ftp_parse_transfer_size | (&[uint8] resp, &uint64 size) -> bool | python:ftplib | present | _base/vetra_net/legacy_net_clients/ftp.vtra | command and reply handling
-@row: host_port_split_join |  |  |  | go:net.SplitHostPort | missing |  | area net
+@row: host_port_split_join | stdlib/net/address_forms | form_split_host_port | (text: &[uint8]) -> Result[HostPort, AddressFormError] | go:net.SplitHostPort | written | stdlib/net/address_forms/endpoints.vtra | never compiled
 @row: interface_enumeration | stdlib/net/transport/socket | net_list_interfaces | (&[uint8] out, &uint64 len) -> int64 | c:net/if.h.if_nameindex | present | stdlib/net/transport/socket/core.vtra | matched by name and non empty body
-@row: hardware_address_parse |  |  |  | go:net.ParseMAC | missing |  | area net
-@row: internet_name_ascii_form |  |  |  | python:encodings.idna | missing |  | area net
+@row: hardware_address_parse | stdlib/net/address_forms | form_parse_hardware_address | (text: &[uint8]) -> Result[$list[uint8], AddressFormError] | go:net.ParseMAC | written | stdlib/net/address_forms/endpoints.vtra | never compiled
+@row: internet_name_ascii_form | stdlib/net/address_forms | label_encode | (points: &$list[uint32]) -> Result[$list[uint8], AddressFormError] | python:encodings.idna | written | stdlib/net/address_forms/ascii_labels.vtra | single label; no normalization or case folding; never compiled
 @row: directory_name_filter | stdlib/net/directory_services | dir_filter_escape | (&[uint8] v, &[uint8] out, &uint64 len) -> int64 | java:javax.naming.ldap.Rdn | present | stdlib/net/directory_services/names.vtra | matched by name and non empty body
 @row: message_queue | stdlib/backend/workers/queue | bwk_queue_ack | (&BwkQueue q, uint64 id) -> int64 | java:javax.jms | present | stdlib/backend/workers/queue/store.vtra | matched by name and non empty body
 @row: mime_type_guess | _base/vetra_net/http_servers | hs_guess_type | (&[uint8] path) -> &[uint8] | python:mimetypes.guess_type | present | _base/vetra_net/http_servers/request.vtra | matched by name and non empty body
@@ -98,7 +98,7 @@ owner = services
 # area http
 @row: request_serialize_parse | stdlib/backend/service/http | bke_http_request_parse | (&[uint8] d, &BkeLimits lim, &HcHeaders h, &[uint8] pathbuf, &BkeRequest r) -> int64 | go:net/http.ReadRequest;python:http.server | present | stdlib/backend/service/http/request.vtra | matched by name and non empty body
 @row: response_parse | stdlib/backend/service/http | bke_response_status_line | (&NetOut w, uint64 status) | go:net/http.ReadResponse | present | stdlib/backend/service/http/response.vtra | matched by name and non empty body
-@row: chunked_transfer_coding |  |  |  | go:net/http/httputil.NewChunkedReader | missing |  | area http
+@row: chunked_transfer_coding | stdlib/net/transport/http_client | hc_chunked_decode | (&[uint8] data, &[uint8] out, &uint64 outlen, &uint64 consumed) -> int64 | go:net/http/httputil.NewChunkedReader | present | stdlib/net/transport/http_client/message.vtra | area http
 @row: status_reason_phrase | stdlib/backend/service/http | bke_status_reason | (uint64 status) -> &[uint8] | go:net/http.StatusText;python:http.HTTPStatus | present | stdlib/backend/service/http/response.vtra | matched by name and non empty body
 @row: header_canonical_multimap | stdlib/backend/service | bke_ctx_header_add | (&BkeCtx c, &[uint8] name, &[uint8] value) -> int64 | go:net/textproto.MIMEHeader;javascript:Headers | present | stdlib/backend/service/context.vtra | matched by name and non empty body
 @row: cookie_parse_serialize | stdlib/net/transport/http_client | hc_set_cookie_parse | (&[uint8] hdr, &HcSetCookie c) -> int64 | python:http.cookies;go:net/http.ParseCookie | present | stdlib/net/transport/http_client/cookie.vtra | matched by name and non empty body
@@ -106,7 +106,7 @@ owner = services
 @row: authorization_basic_credentials | stdlib/net/transport/http_client | hc_basic_auth | (&[uint8] user, &[uint8] password, &[uint8] out, &uint64 len) -> int64 | go:net/http.Request.BasicAuth | present | stdlib/net/transport/http_client/policy.vtra | matched by name and non empty body
 @row: http_date_format | stdlib/net/transport/http_client | hc_http_date_parse | (&[uint8] s, &int64 unix) -> bool | python:email.utils.formatdate;go:net/http.ParseTime | present | stdlib/net/transport/http_client/date.vtra | matched by name and non empty body
 @row: multipart_form | _base/vetra_net/mail_protocols | mp_is_multipart | (&HcHeaders h) -> bool | go:mime/multipart;python:email.mime.multipart | present | _base/vetra_net/mail_protocols/message.vtra | matched by name and non empty body
-@row: media_type_parse |  |  |  | go:mime.ParseMediaType | missing |  | area http
+@row: media_type_parse | stdlib/net/transport/http_client | hc_media_type | (&[uint8] value) -> &[uint8] | go:mime.ParseMediaType | present | stdlib/net/transport/http_client/policy.vtra | type only; parameters by separate helpers
 @row: range_request | stdlib/backend/service/server | bke_range_parse | (&[uint8] h, uint64 size, &uint64 start, &uint64 end) -> int64 | go:net/http.ServeContent | present | stdlib/backend/service/server/files.vtra | matched by name and non empty body
 @row: content_negotiation | stdlib/backend/api | bapi_negotiate_accept | (&[uint8] accept, &[uint8] offered, bool lenient, &uint64 off, &uint64 len) -> int64 | java:jakarta.ws.rs | present | stdlib/backend/api/http_semantics.vtra | matched by name and non empty body
 @row: conditional_request | stdlib/backend/api | bapi_conditional_get | (bool method_safe, &ConditionalHeaders h, &[uint8] etag, uint64 modified_secs) -> uint64 | go:net/http.ServeContent | present | stdlib/backend/api/http_semantics.vtra | matched by name and non empty body
@@ -119,17 +119,17 @@ owner = services
 @row: static_file_server_path_safety | stdlib/backend/service/server | bke_static_files | (&BkeCtx c, &[uint8] prefix, &[uint8] root, &BkeStaticOpts o) -> int64 | go:net/http.FileServer | present | stdlib/backend/service/server/files.vtra | matched by name and non empty body
 @row: cross_origin_policy | stdlib/backend/service | bke_cors_check | (uint64 credentials, uint64 wildcard) -> int64 | go:net/http.CrossOriginProtection | present | stdlib/backend/service/core.vtra | matched by name and non empty body
 @row: cache_control_directives | stdlib/net/transport/http_client | hc_cache_control_parse | (&[uint8] value, &HcCache c) | python:requests | present | stdlib/net/transport/http_client/policy.vtra | area http
-@row: forwarded_client_address |  |  |  | java:jakarta.servlet | missing |  | area http
+@row: forwarded_client_address | stdlib/net/address_forms | form_forwarded_client | (header: &[uint8], trusted_hops: uint64) -> Result[$list[uint8], AddressFormError] | java:jakarta.servlet | written | stdlib/net/address_forms/endpoints.vtra | never compiled
 # area sql
 @row: literal_quoting | stdlib/db | dbv_write_literal |  | go:database/sql;c:sqlite3_mprintf | present | stdlib/db/core.vtra | area sql
 @row: parameter_binding_placeholders | stdlib/db/core | db_bind_values | (&[DbPhRef] refs, uint64 nrefs, &[DbParam] params, &[DbVal] out) -> int64 | java:java.sql.PreparedStatement | present | stdlib/db/core/bind.vtra | matched by name and non empty body
-@row: statement_tokenizer |  |  |  | python:sqlite3.complete_statement | missing |  | area sql
+@row: statement_tokenizer | stdlib/db/text_sql | query_tokens | (text: &[uint8], limit: uint64) -> Result[$list[QueryToken], QueryTextError] | python:sqlite3.complete_statement | written | stdlib/db/text_sql/lexing.vtra | never compiled
 @row: result_set_row_access | stdlib/db/core | db_fetch_row | (uint64 dialect, &[uint8] inb, &uint64 pos, &[DbVal] row, &uint64 cols) -> int64 | java:java.sql.ResultSet | present | stdlib/db/core/driver.vtra | area sql
 @row: connection_pool | stdlib/db/core | db_pool_acquire | (&DbPool p) -> int64 | go:database/sql.DB | present | stdlib/db/core/txn.vtra | matched by name and non empty body
 @row: transaction_control | stdlib/db/core | db_txn_begin | (&DbTxn t) -> int64 | java:java.sql.Connection | present | stdlib/db/core/txn.vtra | matched by name and non empty body
-@row: query_builder |  |  |  | python:sqlalchemy | missing |  | area sql
+@row: query_builder | stdlib/db/text_sql | query_render | (q: &QueryBuilder) -> Result[$list[uint8], QueryTextError] | python:sqlalchemy | written | stdlib/db/text_sql/builder.vtra | selection statements only; never compiled
 @row: schema_migration | stdlib/backend/orm_auth/data | boa_migration_apply | (&DbSink s, uint64 dialect, &OrmReg old, &OrmReg new, &[OrmMig] ops, uint64 n, bool allow_drop) -> int64 | python:alembic | present | stdlib/backend/orm_auth/data/migration.vtra | matched by name and non empty body
-@row: like_pattern_match |  |  |  | c:sqlite3_strlike | missing |  | area sql
+@row: like_pattern_match | stdlib/db/text_sql | query_like_match | (pattern: &[uint8], text: &[uint8], escape: uint8) -> Result[bool, QueryTextError] | c:sqlite3_strlike | written | stdlib/db/text_sql/lexing.vtra | never compiled
 # area db
 @row: embedded_relational_file_format | stdlib/file/sqlite_hdf_five_binary | bf_sqlite_header | (&[uint8] f, &uint64 page_size, &uint64 encoding) -> int64 | python:sqlite3 | present | stdlib/file/sqlite_hdf_five_binary/core.vtra | matched by name and non empty body
 @row: key_value_file_store | stdlib/cache/stores | kv_get | (&Kv s, uint64 k, float64 now, &int64 out) -> int64 | python:dbm | present | stdlib/cache/stores/kv.vtra | matched by name and non empty body
@@ -154,7 +154,7 @@ owner = services
 @row: ordered_index_tree |  |  |  | c:sqlite3 | handed |  | structures owner
 @row: write_ahead_log | stdlib/file/sqlite_hdf_five_binary/sqlite | bfs_wal_append | (&BfSqWal l, uint64 pno, &[uint8] page, uint64 commit) -> int64 | c:sqlite3_wal | present | stdlib/file/sqlite_hdf_five_binary/sqlite/wal.vtra | matched by name and non empty body
 # area graphics
-@row: color_space_conversion | stdlib/devtools/editor_support | editor_widget_rgb_to_editor |  | python:colorsys | partial | stdlib/devtools/editor_support/editor_widget.vtra | no hue based spaces
+@row: color_space_conversion | stdlib/graphics_flow/graphics | gfx_color_rgb_to_hsv | (&[float64] c, &[float64] out) | python:colorsys | present | stdlib/graphics_flow/graphics/color.vtra | area graphics
 @row: affine_transform_matrix |  |  |  | java:java.awt.geom.AffineTransform | missing |  | area graphics
 @row: point_rectangle_geometry | stdlib/graphics_flow/disp | disp_rect_contains | (&DispRect r, int64 px, int64 py) -> bool | java:java.awt.geom.Rectangle2D | present | stdlib/graphics_flow/disp/core.vtra | matched by name and non empty body
 @row: bezier_curve_evaluation | stdlib/graphics_flow/graphics | gfx_bezier_cubic_q16 | (uint64 p0, uint64 p1, uint64 p2, uint64 p3, uint64 t) -> uint64 | java:java.awt.geom.CubicCurve2D | present | stdlib/graphics_flow/graphics/core.vtra | matched by name and non empty body
@@ -196,7 +196,7 @@ owner = services
 @row: compressed_audio_frame_headers | stdlib/file/media_formats/audio/mp3 | mf_mp3_header | (&[uint8] b, uint64 o, &MfMp3Hdr h) -> int64 | python:mutagen | present | stdlib/file/media_formats/audio/mp3/header.vtra | matched by name and non empty body
 @row: companded_sample_coding |  |  |  | python:audioop.lin2ulaw | missing |  | area audio
 @row: sample_format_conversion |  |  |  | python:audioop.lin2lin | missing |  | area audio
-@row: sample_rate_conversion |  |  |  | python:audioop.ratecv | missing |  | area audio
+@row: sample_rate_conversion | stdlib/ml_dl/deep_learning/base/domains | aud_resample_linear | (&[float64] x, &[float64] out) -> int64 | python:audioop.ratecv | present | stdlib/ml_dl/deep_learning/base/domains/floats.vtra | linear interpolation
 @row: amplitude_measurement |  |  |  | python:audioop.rms | missing |  | area audio
 @row: channel_mix |  |  |  | python:audioop.tomono | missing |  | area audio
 @row: tone_synthesis |  |  |  | java:javax.sound.midi.Synthesizer | missing |  | area audio
@@ -259,10 +259,10 @@ owner = services
 @row: rate_limited_sampling |  |  |  | java:java.util.logging.Filter | missing |  | area logging
 @row: secret_redaction | _base/diag/debug | debug_redactor_new | (&Redactor r, uint64 mode) | python:logging.Filter | present | _base/diag/debug/redact.vtra | area logging
 @row: hierarchical_logger_names | _base/diag/logging_lib | log_get_logger | (&LogManager m, &[LogLogger] tbl, &[uint8] name) -> int64 | python:logging.getLogger | present | _base/diag/logging_lib/logger.vtra | area logging
-@row: metrics_counters_histograms | _base/diag/profiler | prof_counter_add | (&ProfSession s, str name, uint64 delta) -> uint64 | go:expvar;go:runtime/metrics | partial | _base/diag/profiler/spans.vtra | no histogram buckets
+@row: metrics_counters_histograms | stdlib/backend/workers/observe | bwk_metric_histogram | (&BwkMetrics m, &[uint8] name, &[uint8] help, &[uint8] labels, &[uint64] bounds, &uint64 id) -> int64 | go:expvar;go:runtime/metrics | present | stdlib/backend/workers/observe/metrics.vtra | area logging
 @row: trace_span_context | stdlib/backend/workers/observe | bwk_otel_span_start | (&BwkSpan s, &[uint8] parent_header, &[uint8] name, uint64 now_ns) -> int64 | go:runtime/trace | present | stdlib/backend/workers/observe/span.vtra | matched by name and non empty body
 # area build
-@row: semantic_version_parse_compare | stdlib/backend/desktop/runtime | bdsk_semver_cmp | (&[uint8] a, &[uint8] b, &int64 out) -> bool | python:packaging.version;go:go/version | present | stdlib/backend/desktop/runtime/updater.vtra | matched by name and non empty body
+@row: semantic_version_parse_compare | _base/generics/future_typing_annotations | fut_semver_cmp | (uint64 maj_a, uint64 min_a, uint64 pat_a, &[uint8] pre_a, uint64 maj_b, uint64 min_b, uint64 pat_b, &[uint8] pre_b) -> int64 | python:packaging.version;go:go/version | present | _base/generics/future_typing_annotations/gates.vtra | area build
 @row: version_range_satisfaction |  |  |  | javascript:semver.satisfies;rust:semver::VersionReq | missing |  | area build
 @row: dependency_resolution_order | _base/algorithm |  |  | python:graphlib.TopologicalSorter | handed | _base/algorithm/graph.vtra | structures owner
 @row: package_metadata_read |  |  |  | python:importlib.metadata | missing |  | area build
@@ -276,7 +276,7 @@ owner = services
 # area ffi
 @row: c_string_conversion | _base/container/string | c_strlen | ($list[uint8] buf) -> uint64 | rust:std::ffi::CString;python:ctypes.c_char_p | present | _base/container/string/string.vtra | matched by name and non empty body
 @row: record_layout_offsets | _base/os/native_ffi | ffi_layout_add | (uint64 size, uint64 align) -> int64 | c:stddef.h.offsetof;python:ctypes.Structure | present | _base/os/native_ffi/layout.vtra | area ffi
-@row: binary_pack_unpack | _base | pack_u64 |  | python:struct.pack;go:encoding/binary | partial | _base/encoding.vtra | typed packing by format string absent
+@row: binary_pack_unpack | stdlib/file/sqlite_hdf_five_binary | bf_struct_pack | (&[uint8] fmt, &[int64] vals, &[uint8] out) -> uint64 | python:struct.pack;go:encoding/binary | present | stdlib/file/sqlite_hdf_five_binary/models.vtra | area ffi
 @row: executable_object_format | _base/os/native_ffi | elf_symbol_count | (uint64 base, uint64 hash, uint64 gnu, uint64 symtab, uint64 strtab) -> uint64 | c:elf.h | present | _base/os/native_ffi/elf.vtra | matched by name and non empty body
 @row: dynamic_library_loading | _base/sys/runtime | sysrt_dlopen_set | (bool windows) -> int64 | c:dlfcn.h;python:ctypes.CDLL | partial | _base/sys/runtime/sys.vtra | loader not shown to work
 @row: variadic_argument_access |  |  |  | rust:core::ffi::VaList | excluded |  | variadics are a compiler form

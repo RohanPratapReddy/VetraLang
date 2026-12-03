@@ -1,0 +1,117 @@
+$lang: 6;
+# builder.vtra : builds selection statements with positional parameters. Names are checked and quoted, values are never
+# written into the text: every condition takes a parameter placeholder whose value the caller binds separately.
+
+$import: ./lexing::{QueryTextError};
+
+$enum: QueryCompare : uint8 {
+    Equal = 0,
+    NotEqual = 1,
+    Less = 2,
+    LessEqual = 3,
+    Greater = 4,
+    GreaterEqual = 5,
+    Like = 6
+}
+
+$struct: QueryBuilder {
+    $list[uint8] columns;
+    $list[uint8] table;
+    $list[uint8] filter;
+    $list[uint8] order;
+    uint64 parameters;
+    uint64 limit;
+    bool has_limit;
+}
+
+$fn: query_new_builder() -> QueryBuilder {
+    $var: $list[uint8] a <- [];
+    $var: $list[uint8] b <- [];
+    $var: $list[uint8] c <- [];
+    $var: $list[uint8] d <- [];
+    $ret QueryBuilder { columns: a, table: b, filter: c, order: d, parameters: 0, limit: 0, has_limit: false };
+}
+
+$fn: query_push_text(out: &mut $list[uint8], text: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < text.len()) { out.push(text.byte_at(i)); i <- i + 1; }
+}
+
+# accepts ASCII letters, digits (not first) and underscore only
+$fn: query_push_name(out: &mut $list[uint8], name: &[uint8]) -> Result[bool, QueryTextError] {
+    $if (name.len() == 0 || name.len() > 128) { $ret Err(QueryTextError::ERR_QUERY_NAME); }
+    $var: uint64 i <- 0;
+    $while (i < name.len()) {
+        $var: uint8 c <- name[i];
+        $var: bool letter <- (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95;
+        $if (!letter && !(i > 0 && c >= 48 && c <= 57)) { $ret Err(QueryTextError::ERR_QUERY_NAME); }
+        i <- i + 1;
+    }
+    out.push(34);
+    i <- 0;
+    $while (i < name.len()) { out.push(name[i]); i <- i + 1; }
+    out.push(34);
+    $ret Ok(true);
+}
+
+$fn: query_from(q: &mut QueryBuilder, table: &[uint8]) -> Result[bool, QueryTextError] {
+    $if (q.table.len() != 0) { $ret Err(QueryTextError::ERR_QUERY_SHAPE); }
+    $ret query_push_name(&mut q.table, table);
+}
+
+$fn: query_column(q: &mut QueryBuilder, name: &[uint8]) -> Result[bool, QueryTextError] {
+    $if (q.columns.len() != 0) { query_push_text(&mut q.columns, ", "); }
+    $ret query_push_name(&mut q.columns, name);
+}
+
+# conditions are joined with AND; returns the one based number of the parameter to bind
+$fn: query_where(q: &mut QueryBuilder, column: &[uint8], how: QueryCompare) -> Result[uint64, QueryTextError] {
+    $if (q.filter.len() != 0) { query_push_text(&mut q.filter, " AND "); }
+    query_push_name(&mut q.filter, column)?;
+    $match: how {
+        QueryCompare::Equal => { query_push_text(&mut q.filter, " = ?"); },
+        QueryCompare::NotEqual => { query_push_text(&mut q.filter, " <> ?"); },
+        QueryCompare::Less => { query_push_text(&mut q.filter, " < ?"); },
+        QueryCompare::LessEqual => { query_push_text(&mut q.filter, " <= ?"); },
+        QueryCompare::Greater => { query_push_text(&mut q.filter, " > ?"); },
+        QueryCompare::GreaterEqual => { query_push_text(&mut q.filter, " >= ?"); },
+        QueryCompare::Like => { query_push_text(&mut q.filter, " LIKE ?"); }
+    }
+    q.parameters <- q.parameters + 1;
+    $ret Ok(q.parameters);
+}
+
+$fn: query_order_by(q: &mut QueryBuilder, column: &[uint8], descending: bool) -> Result[bool, QueryTextError] {
+    $if (q.order.len() != 0) { query_push_text(&mut q.order, ", "); }
+    query_push_name(&mut q.order, column)?;
+    $if (descending) { query_push_text(&mut q.order, " DESC"); }
+    $ret Ok(true);
+}
+
+$fn: query_limit(q: &mut QueryBuilder, rows: uint64) -> void {
+    q.limit <- rows;
+    q.has_limit <- true;
+}
+
+$fn: query_append(out: &mut $list[uint8], part: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < part.len()) { out.push(part[i]); i <- i + 1; }
+}
+
+$fn: query_render(q: &QueryBuilder) -> Result[$list[uint8], QueryTextError] {
+    $if (q.table.len() == 0) { $ret Err(QueryTextError::ERR_QUERY_SHAPE); }
+    $var: $list[uint8] out <- [];
+    query_push_text(&mut out, "SELECT ");
+    $if (q.columns.len() == 0) { query_push_text(&mut out, "*"); } $else { query_append(&mut out, &q.columns); }
+    query_push_text(&mut out, " FROM ");
+    query_append(&mut out, &q.table);
+    $if (q.filter.len() != 0) { query_push_text(&mut out, " WHERE "); query_append(&mut out, &q.filter); }
+    $if (q.order.len() != 0) { query_push_text(&mut out, " ORDER BY "); query_append(&mut out, &q.order); }
+    $if (q.has_limit) {
+        query_push_text(&mut out, " LIMIT ");
+        $var: uint64 scale <- 1;
+        $while (q.limit / scale >= 10) { scale <- scale * 10; }
+        $while (scale > 0) { out.push((48 + (q.limit / scale) % 10) as uint8); scale <- scale / 10; }
+    }
+    $ret Ok(out);
+}

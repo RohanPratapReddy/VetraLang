@@ -1,0 +1,166 @@
+$lang: 6;
+# ascii_labels.vtra : the ASCII compatible encoding of one domain label (RFC 3492 with the "xn--" prefix of RFC 5890).
+# Labels are sequences of code points. No case folding or normalization is applied: callers must normalize first,
+# and a decoded label must not be trusted for display without their own confusable character policy.
+
+$import: ./endpoints::{AddressFormError};
+
+$const: uint64 LABEL_BASE <- 36;
+$const: uint64 LABEL_LIMIT <- 63;
+
+$fn: label_adapt(delta_in: uint64, points: uint64, first: bool) -> uint64 {
+    $var: uint64 delta <- delta_in;
+    $if (first) { delta <- delta / 700; } $else { delta <- delta / 2; }
+    delta <- delta + delta / points;
+    $var: uint64 k <- 0;
+    $while (delta > 455) { delta <- delta / 35; k <- k + LABEL_BASE; }
+    $ret k + (36 * delta) / (delta + 38);
+}
+
+$fn: label_digit(value: uint64) -> uint8 {
+    $if (value < 26) { $ret (97 + value) as uint8; }
+    $ret (22 + value) as uint8;
+}
+
+$fn: label_threshold(k: uint64, bias: uint64) -> uint64 {
+    $if (k <= bias + 1) { $ret 1; }
+    $if (k >= bias + 26) { $ret 26; }
+    $ret k - bias;
+}
+
+# an all ASCII label is returned unchanged; otherwise the result starts with "xn--"
+$fn: label_encode(points: &$list[uint32]) -> Result[$list[uint8], AddressFormError] {
+    $var: uint64 n <- points.len();
+    $if (n == 0 || n > LABEL_LIMIT) { $ret Err(AddressFormError::ERR_FORM_RANGE); }
+    $var: $list[uint8] basic <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint32 c <- points[i];
+        $if (c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF) || c <= 32 || c == 46 || c == 127) { $ret Err(AddressFormError::ERR_FORM_SYNTAX); }
+        $if (c < 128) { basic.push(c as uint8); }
+        i <- i + 1;
+    }
+    $if (basic.len() == n) { $ret Ok(basic); }
+    $var: $list[uint8] out <- [120, 110, 45, 45];
+    i <- 0;
+    $while (i < basic.len()) { out.push(basic[i]); i <- i + 1; }
+    $var: uint64 handled <- basic.len();
+    $if (handled > 0) { out.push(45); }
+    $var: uint64 next <- 128;
+    $var: uint64 delta <- 0;
+    $var: uint64 bias <- 72;
+    $while (handled < n) {
+        $var: uint64 least <- 0x110000;
+        i <- 0;
+        $while (i < n) {
+            $var: uint64 c <- points[i] as uint64;
+            $if (c >= next && c < least) { least <- c; }
+            i <- i + 1;
+        }
+        delta <- delta + (least - next) * (handled + 1);
+        next <- least;
+        i <- 0;
+        $while (i < n) {
+            $var: uint64 c <- points[i] as uint64;
+            $if (c < next) { delta <- delta + 1; }
+            $if (c == next) {
+                $var: uint64 q <- delta;
+                $var: uint64 k <- LABEL_BASE;
+                $while (true) {
+                    $var: uint64 t <- label_threshold(k, bias);
+                    $if (q < t) { $break; }
+                    out.push(label_digit(t + (q - t) % (LABEL_BASE - t)));
+                    q <- (q - t) / (LABEL_BASE - t);
+                    k <- k + LABEL_BASE;
+                }
+                out.push(label_digit(q));
+                bias <- label_adapt(delta, handled + 1, handled == basic.len());
+                delta <- 0;
+                handled <- handled + 1;
+            }
+            i <- i + 1;
+        }
+        delta <- delta + 1;
+        next <- next + 1;
+    }
+    $if (out.len() > LABEL_LIMIT) { $ret Err(AddressFormError::ERR_FORM_RANGE); }
+    $ret Ok(out);
+}
+
+$fn: label_digit_value(c: uint8) -> uint64 {
+    $if (c >= 97 && c <= 122) { $ret (c - 97) as uint64; }
+    $if (c >= 65 && c <= 90) { $ret (c - 65) as uint64; }
+    $if (c >= 48 && c <= 57) { $ret (c - 22) as uint64; }
+    $ret LABEL_BASE;
+}
+
+# decodes a label; one without the "xn--" prefix is returned as its own code points. The result is checked by
+# encoding it again, so only the canonical encoding is accepted.
+$fn: label_decode(label: &[uint8]) -> Result[$list[uint32], AddressFormError] {
+    $var: uint64 n <- label.len();
+    $if (n == 0 || n > LABEL_LIMIT) { $ret Err(AddressFormError::ERR_FORM_RANGE); }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (label[i] <= 32 || label[i] >= 127 || label[i] == 46) { $ret Err(AddressFormError::ERR_FORM_SYNTAX); }
+        i <- i + 1;
+    }
+    $var: $list[uint32] out <- [];
+    $var: bool encoded <- n >= 4 && (label[0] | 32) == 120 && (label[1] | 32) == 110 && label[2] == 45 && label[3] == 45;
+    $if (!encoded) {
+        i <- 0;
+        $while (i < n) { out.push(label[i] as uint32); i <- i + 1; }
+        $ret Ok(out);
+    }
+    $var: uint64 dash <- 0;
+    i <- 4;
+    $while (i < n) { $if (label[i] == 45) { dash <- i; } i <- i + 1; }
+    $var: uint64 at <- 4;
+    $if (dash > 4) {
+        i <- 4;
+        $while (i < dash) { out.push(label[i] as uint32); i <- i + 1; }
+        at <- dash + 1;
+    }
+    $var: uint64 next <- 128;
+    $var: uint64 index <- 0;
+    $var: uint64 bias <- 72;
+    $while (at < n) {
+        $var: uint64 before <- index;
+        $var: uint64 weight <- 1;
+        $var: uint64 k <- LABEL_BASE;
+        $while (true) {
+            $if (at >= n) { $ret Err(AddressFormError::ERR_FORM_SYNTAX); }
+            $var: uint64 digit <- label_digit_value(label[at]);
+            at <- at + 1;
+            $if (digit >= LABEL_BASE) { $ret Err(AddressFormError::ERR_FORM_SYNTAX); }
+            index <- index + digit * weight;
+            $if (index > 0xFFFFFFFF) { $ret Err(AddressFormError::ERR_FORM_RANGE); }
+            $var: uint64 t <- label_threshold(k, bias);
+            $if (digit < t) { $break; }
+            weight <- weight * (LABEL_BASE - t);
+            $if (weight > 0xFFFFFFFF) { $ret Err(AddressFormError::ERR_FORM_RANGE); }
+            k <- k + LABEL_BASE;
+        }
+        $var: uint64 count <- out.len() + 1;
+        bias <- label_adapt(index - before, count, before == 0);
+        next <- next + index / count;
+        index <- index % count;
+        $if (next < 128 || next > 0x10FFFF || (next >= 0xD800 && next <= 0xDFFF) || count > LABEL_LIMIT) { $ret Err(AddressFormError::ERR_FORM_RANGE); }
+        out.push(0);
+        i <- out.len() - 1;
+        $while (i > index) { out[i] <- out[i - 1]; i <- i - 1; }
+        out[index] <- next as uint32;
+        index <- index + 1;
+    }
+    $var: $list[uint8] again <- label_encode(&out)?;
+    $if (again.len() != n) { $ret Err(AddressFormError::ERR_FORM_SYNTAX); }
+    i <- 0;
+    $while (i < n) {
+        $var: uint8 x <- label[i];
+        $var: uint8 y <- again[i];
+        $if (x >= 65 && x <= 90) { x <- x + 32; }
+        $if (y >= 65 && y <= 90) { y <- y + 32; }
+        $if (x != y) { $ret Err(AddressFormError::ERR_FORM_SYNTAX); }
+        i <- i + 1;
+    }
+    $ret Ok(out);
+}
