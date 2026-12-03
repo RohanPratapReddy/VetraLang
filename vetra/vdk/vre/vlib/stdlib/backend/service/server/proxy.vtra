@@ -1,0 +1,161 @@
+$lang: 6;
+# proxy.vtra : reverse proxy forwarding (RFC 9110 section 7.6 and RFC 7239; doc 6.2).
+#   bke_proxy_forward(&BkeCtx c, &[uint8] host, uint64 port, uint64 timeout_ms) -> int64
+#         forwards the request of c to the upstream (IPv4 literal or localhost) and fills the response of c with the answer. The hop-by-hop fields (Connection and the fields it names, Keep-Alive,
+#         Proxy-Authenticate, Proxy-Authorization, TE, Trailer, Transfer-Encoding, Upgrade) are removed in both directions; "Via: 1.1 vetra", X-Forwarded-For (the client address appended), X-Forwarded-Host,
+#         X-Forwarded-Proto and Forwarded are added; the upstream connection is "Connection: close". A request that already passed this proxy (Via lists "vetra") or has more than 8 Via hops is
+#         ERR_BACKEND_PROXY_LOOP (508) without a connection. Statuses: 0; ERR_BACKEND_UPSTREAM_UNREACHABLE (refused, reset, no answer head, bad answer, answer larger than the response buffer) for 502;
+#         ERR_BACKEND_REQUEST_TIMEOUT for 504 when the upstream did not answer within timeout_ms (c is not changed when a status is returned; the caller answers it).
+#   bke_hop_by_hop(&[uint8] name, &[uint8] connection_value) -> bool     the field is hop-by-hop for this message
+$import: ../../../net/transport;
+$import: ../errors;
+$import: ../context;
+
+$buf[uint8:1114112] bke_proxy_wbuf;
+$buf[uint8:1114112] bke_proxy_rbuf;
+$buf[uint8:1048576] bke_proxy_body;
+$buf[HcHeader:128] bke_proxy_items;
+$buf[uint8:65536] bke_proxy_arena;
+
+$fn:"bke_hop_by_hop"(&[uint8] name, &[uint8] conn) -> bool {
+    $if (net_ieq(name, "connection") || net_ieq(name, "keep-alive") || net_ieq(name, "proxy-authenticate") || net_ieq(name, "proxy-authorization")
+        || net_ieq(name, "te") || net_ieq(name, "trailer") || net_ieq(name, "transfer-encoding") || net_ieq(name, "upgrade") || net_ieq(name, "proxy-connection")) { $ret true; }
+    $ret hc_list_has_token(conn, name);
+}
+
+$fn:"bke_proxy_status"(int64 st) -> int64 {
+    $if (st == ERR_NET_TIMED_OUT) { $ret ERR_BACKEND_REQUEST_TIMEOUT; }
+    $ret ERR_BACKEND_UPSTREAM_UNREACHABLE;
+}
+
+$fn:"bke_proxy_forward"(&BkeCtx c, &[uint8] host, uint64 port, uint64 timeout_ms) -> int64 {
+    $var: NetOut w;
+    $var: NetSocket s;
+    $var: Arr[uint8:16] addr;
+    $var: uint64 fam <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 n <- 0;
+    $var: &[uint8] target <- c.data[c.req.target_off:c.req.target_off + c.req.target_len];
+    $var: &[uint8] conn <- hc_hdr_get(c.rh, "connection");
+    $var: uint64 hops <- 0;
+    $var: Arr[uint8:24] ipb;
+    $var: uint64 il <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 deadline <- bke_clock_ms(1) + timeout_ms;
+    $var: uint64 have <- 0;
+    $var: uint64 got <- 0;
+    $var: HcHeaders uh;
+    $var: HcResponse ur;
+    $var: uint64 kind <- 0;
+    $var: uint64 blen <- 0;
+    $var: uint64 consumed <- 0;
+    $var: uint64 outlen <- 0;
+    $var: int64 left <- 0;
+    $var: Arr[uint8:520] xff;
+    $var: NetOut xw;
+    $var: &[uint8] pxf <- c.data[0:0];
+    # loop detection on Via
+    i <- 0;
+    $while (i < hc_hdr_count_named(c.rh, "via")) {
+        $if (hc_list_has_token(hc_hdr_get(c.rh, "via"), "1.1 vetra")) { $ret ERR_BACKEND_PROXY_LOOP; }
+        hops += 1; i += 1;
+    }
+    $if (hops > 8) { $ret ERR_BACKEND_PROXY_LOOP; }
+    k <- 0;
+    $while (k < 16) { addr[k] <- 0; k += 1; }
+    $if (net_resolve_address(host, addr[0:16], &fam) != 0 || fam != AF_INET) { $ret ERR_BACKEND_UPSTREAM_UNREACHABLE; }
+    net_out_init(&w, bke_proxy_wbuf[0:1114112]);
+    net_out_str(&w, hc_method_name(c.req.method)); net_out_byte(&w, ' '); net_out_str(&w, target); net_out_str(&w, " HTTP/1.1\r\n");
+    i <- 0;
+    $while (i < c.rh.count) {
+        $if (c.rh.items[i].live == 1 && !bke_hop_by_hop(hc_hdr_name(c.rh, i), conn) && !net_ieq(hc_hdr_name(c.rh, i), "content-length") && !net_ieq(hc_hdr_name(c.rh, i), "x-forwarded-for")
+            && !net_ieq(hc_hdr_name(c.rh, i), "forwarded")) {
+            net_out_str(&w, hc_hdr_name(c.rh, i)); net_out_str(&w, ": "); net_out_str(&w, hc_hdr_value(c.rh, i)); net_out_str(&w, "\r\n");
+        }
+        i += 1;
+    }
+    net_ip_four_format(c.client_ip, ipb[0:24], &il);
+    net_out_init(&xw, xff[0:520]);
+    $if (hc_hdr_get(c.rh, "x-forwarded-for").len() > 0 && hc_hdr_get(c.rh, "x-forwarded-for").len() < 400) { net_out_str(&xw, hc_hdr_get(c.rh, "x-forwarded-for")); net_out_str(&xw, ", "); }
+    net_out_str(&xw, ipb[0:il]);
+    net_out_str(&w, "X-Forwarded-For: "); net_out_str(&w, xff[0:xw.pos]); net_out_str(&w, "\r\n");
+    net_out_str(&w, "X-Forwarded-Host: "); net_out_str(&w, hc_hdr_get(c.rh, "host")); net_out_str(&w, "\r\n");
+    net_out_str(&w, "X-Forwarded-Proto: http\r\n");
+    net_out_str(&w, "Forwarded: for="); net_out_str(&w, ipb[0:il]); net_out_str(&w, ";host="); net_out_str(&w, hc_hdr_get(c.rh, "host")); net_out_str(&w, ";proto=http\r\n");
+    hops <- hc_hdr_count_named(c.rh, "via");
+    net_out_str(&w, "Via: ");
+    $if (hops > 0) { net_out_str(&w, hc_hdr_get(c.rh, "via")); net_out_str(&w, ", "); }
+    net_out_str(&w, "1.1 vetra\r\n");
+    $if (c.body.len() > 0 || c.req.body_kind != HC_BODY_NONE) { net_out_str(&w, "Content-Length: "); net_out_dec(&w, c.body.len()); net_out_str(&w, "\r\n"); }
+    net_out_str(&w, "Connection: close\r\n\r\n");
+    net_out_str(&w, c.body);
+    $if (net_out_status(&w) != 0) { $ret ERR_BACKEND_UPSTREAM_UNREACHABLE; }
+    $if (net_socket_open(&s, AF_INET, SOCK_STREAM) != 0) { $ret ERR_BACKEND_UPSTREAM_UNREACHABLE; }
+    st <- net_socket_connect_timeout(&s, AF_INET, addr[0:16], port, timeout_ms as int64);
+    $if (st != 0) { net_socket_close(&s); $ret bke_proxy_status(st); }
+    st <- net_socket_send_all(&s, bke_proxy_wbuf[0:w.pos], timeout_ms as int64);
+    $if (st != 0) { net_socket_close(&s); $ret bke_proxy_status(st); }
+    # answer head
+    $loop {
+        hc_hdr_init(&uh, bke_proxy_items[0:128], bke_proxy_arena[0:65536]);
+        st <- hc_response_parse_head(bke_proxy_rbuf[0:have], true, &uh, &ur);
+        $if (st == 0) { $break; }
+        $if (st != HC_NEED_MORE || have >= 65536) { net_socket_close(&s); $ret ERR_BACKEND_UPSTREAM_UNREACHABLE; }
+        left <- 0;
+        $if (bke_clock_ms(1) < deadline) { left <- (deadline - bke_clock_ms(1)) as int64; }
+        $if (left == 0) { net_socket_close(&s); $ret ERR_BACKEND_REQUEST_TIMEOUT; }
+        st <- net_socket_recv_timeout(&s, bke_proxy_rbuf[have:65536], &got, left);
+        $if (st != 0) { net_socket_close(&s); $ret bke_proxy_status(st); }
+        $if (got == 0) { net_socket_close(&s); $ret ERR_BACKEND_UPSTREAM_UNREACHABLE; }
+        have += got;
+    }
+    $if (ur.status >= 100 && ur.status < 200) { net_socket_close(&s); $ret ERR_BACKEND_UPSTREAM_UNREACHABLE; }
+    st <- hc_body_framing(c.req.method, ur.status, &uh, true, &kind, &blen);
+    $if (st != 0) { net_socket_close(&s); $ret ERR_BACKEND_UPSTREAM_UNREACHABLE; }
+    # move the bytes after the head to the front of the body area and read the rest
+    k <- 0;
+    n <- have - ur.head_len;
+    $while (k < n) { bke_proxy_body[k] <- bke_proxy_rbuf[ur.head_len + k]; k += 1; }
+    $loop {
+        $if (kind == HC_BODY_NONE) { $break; }
+        $if (kind == HC_BODY_LENGTH) {
+            $if (blen > c.out.len()) { net_socket_close(&s); $ret ERR_BACKEND_UPSTREAM_UNREACHABLE; }
+            $if (n >= blen) { $break; }
+        }
+        $if (kind == HC_BODY_CHUNKED) {
+            st <- hc_chunked_decode(bke_proxy_body[0:n], bke_proxy_rbuf[0:1048576], &outlen, &consumed);
+            $if (st == 0) { $break; }
+            $if (st != HC_NEED_MORE) { net_socket_close(&s); $ret ERR_BACKEND_UPSTREAM_UNREACHABLE; }
+        }
+        $if (n >= 1048576) { net_socket_close(&s); $ret ERR_BACKEND_UPSTREAM_UNREACHABLE; }
+        left <- 0;
+        $if (bke_clock_ms(1) < deadline) { left <- (deadline - bke_clock_ms(1)) as int64; }
+        $if (left == 0) { net_socket_close(&s); $ret ERR_BACKEND_REQUEST_TIMEOUT; }
+        st <- net_socket_recv_timeout(&s, bke_proxy_body[n:1048576], &got, left);
+        $if (st != 0) { net_socket_close(&s); $ret bke_proxy_status(st); }
+        $if (got == 0) {
+            $if (kind == HC_BODY_UNTIL_CLOSE) { $break; }
+            net_socket_close(&s); $ret ERR_BACKEND_UPSTREAM_UNREACHABLE;
+        }
+        n += got;
+    }
+    net_socket_close(&s);
+    # answer to the context
+    net_out_init(&c.ob, c.out);
+    $if (kind == HC_BODY_CHUNKED) { net_out_str(&c.ob, bke_proxy_rbuf[0:outlen]); }
+    $else $if (kind == HC_BODY_LENGTH) { net_out_str(&c.ob, bke_proxy_body[0:blen]); }
+    $else $if (kind == HC_BODY_UNTIL_CLOSE) { net_out_str(&c.ob, bke_proxy_body[0:n]); }
+    $if (net_out_status(&c.ob) != 0) { net_out_init(&c.ob, c.out); $ret ERR_BACKEND_UPSTREAM_UNREACHABLE; }
+    c.status <- ur.status;
+    conn <- hc_hdr_get(&uh, "connection");
+    i <- 0;
+    $while (i < uh.count) {
+        $if (uh.items[i].live == 1 && !bke_hop_by_hop(hc_hdr_name(&uh, i), conn) && !net_ieq(hc_hdr_name(&uh, i), "content-length")) {
+            hc_hdr_add(&c.sh, hc_hdr_name(&uh, i), hc_hdr_value(&uh, i));
+        }
+        i += 1;
+    }
+    hc_hdr_add(&c.sh, "Via", "1.1 vetra");
+    $ret 0;
+}

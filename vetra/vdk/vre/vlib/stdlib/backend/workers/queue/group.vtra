@@ -1,0 +1,35 @@
+$lang: 6;
+# group.vtra : canvas group over the task queue: a set of tasks enqueued together and tracked by one group id.
+#   bwk_canvas_group(&BwkQueue q, &[uint8] payloads, uint64 prio, uint64 max_retries, uint64 now_ms, &uint64 group_id, &uint64 count) -> int64
+#         payloads are LF separated, one task each (an empty text gives no task). All tasks carry the same group id (the id of the first). 0, or the enqueue error; tasks enqueued before an error stay queued and are counted in *count.
+#   bwk_canvas_group_pending(&BwkQueue q, uint64 group_id) -> uint64      tasks of the group that are not yet acknowledged (ready, in flight or dead); 0 means the group is complete (the chord may run)
+$import: ../errors;
+$import: ./store;
+
+$fn:"bwk_canvas_group"(&BwkQueue q, &[uint8] payloads, uint64 prio, uint64 max_retries, uint64 now_ms, &uint64 group_id, &uint64 count) -> int64 {
+    $var: uint64 s <- 0; $var: uint64 i <- 0; $var: uint64 id <- 0; $var: int64 r <- 0; $var: uint64 at <- 0;
+    *count <- 0; *group_id <- 0;
+    $if (payloads.len() == 0) { $ret 0; }
+    $while (i <= payloads.len()) {
+        $if (i == payloads.len() || payloads[i] == 10) {
+            $if (i > s || i < payloads.len()) {
+                r <- bwk_queue_enqueue(q, payloads[s:i], prio, max_retries, "", now_ms, &id);
+                $if (r != 0) { $ret r; }
+                $if (*count == 0) { *group_id <- id; }
+                at <- bwk_queue_find(q, id);
+                q.tasks[at].group <- *group_id;
+                *count <- *count + 1;
+            }
+            s <- i + 1;
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"bwk_canvas_group_pending"(&BwkQueue q, uint64 group_id) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $if (group_id == 0) { $ret 0; }
+    $while (i < BWK_Q_SLOTS) { $if (q.tasks[i].state != 0 && q.tasks[i].group == group_id) { n += 1; } i += 1; }
+    $ret n;
+}

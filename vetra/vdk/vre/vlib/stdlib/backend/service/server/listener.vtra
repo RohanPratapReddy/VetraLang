@@ -1,0 +1,94 @@
+$lang: 6;
+# listener.vtra : the server record, the listening socket and the shutdown pipe (doc 2.1, 2.3, 3).
+#   $struct:BkeServer { lsock state port limits header_timeout_ms idle_timeout_ms write_timeout_ms min_body_rate max_requests drain_timeout_ms fork_per_conn stop_r stop_w served rejected allowed_hosts tls_on max_conns children }
+#   bke_http_server(&BkeServer s)       defaults: limits of bke_limits_default, header timeout 10000 ms, idle 15000 ms, write 10000 ms, minimum body rate 1024 bytes per second, 1000 requests per connection,
+#         drain 5000 ms, no fork, no host filter; state booting
+#   bke_listen(&BkeServer s, &[uint8] host, uint64 port, uint64 backlog) -> int64
+#         host: dotted IPv4 literal, "localhost" or "" (any address); port 0 picks a free port (s.port tells which). SO_REUSEADDR is set. ERR_BACKEND_BIND_FAILED for EADDRINUSE, EACCES and EADDRNOTAVAIL (the
+#         document's rule) and for an invalid host; the state moves booting -> listening through bke_fsm_next
+#   bke_shutdown(&BkeServer s) -> int64     asks the serve loop to stop accepting and drain: writes one byte to the shutdown pipe, so it also works from a connection process of the fork mode and from another thread
+#   bke_server_close(&BkeServer s)           closes the listener and the pipe
+#   bke_server_state(&BkeServer s) -> uint64   0 booting, 1 listening, 2 degraded, 3 draining, 4 stopped, 5 tls_acme_renewing, 6 overload_shedding
+$import: ../../../net/transport;
+$import: ../../../../_base/os/services;
+$import: ../errors;
+$import: ../core;
+$import: ../http/request;
+
+$struct:BkeServer {
+    NetSocket lsock;
+    uint64 state;
+    uint64 port;
+    BkeLimits limits;
+    uint64 header_timeout_ms;
+    uint64 idle_timeout_ms;
+    uint64 write_timeout_ms;
+    uint64 min_body_rate;
+    uint64 max_requests;
+    uint64 drain_timeout_ms;
+    uint64 fork_per_conn;
+    int64 stop_r;
+    int64 stop_w;
+    uint64 served;
+    uint64 rejected;
+    &[uint8] allowed_hosts;
+    uint64 tls_on;
+    uint64 max_conns;
+    uint64 children;
+}
+
+$fn:"bke_http_server"(&BkeServer s) {
+    bke_limits_default(&s.limits);
+    s.state <- 0; s.port <- 0; s.header_timeout_ms <- 10000; s.idle_timeout_ms <- 15000; s.write_timeout_ms <- 10000;
+    s.min_body_rate <- 1024; s.max_requests <- 1000; s.drain_timeout_ms <- 5000; s.fork_per_conn <- 0;
+    s.stop_r <- 0 - 1; s.stop_w <- 0 - 1; s.served <- 0; s.rejected <- 0; s.allowed_hosts <- ""; s.tls_on <- 0; s.max_conns <- 256; s.children <- 0;
+    s.lsock.fd <- 0 - 1; s.lsock.state <- NET_SOCK_CLOSED;
+    $ret;
+}
+
+$fn:"bke_server_state"(&BkeServer s) -> uint64 { $ret s.state; }
+
+$fn:"bke_listen"(&BkeServer s, &[uint8] host, uint64 port, uint64 backlog) -> int64 {
+    $var: Arr[uint8:16] addr;
+    $var: uint64 fam <- 0;
+    $var: uint64 k <- 0;
+    $var: Arr[uint8:8] fds;
+    $var: int64 st <- 0;
+    $var: uint64 next <- 0;
+    $if (port > 65535 || backlog == 0) { $ret ERR_BACKEND_BIND_FAILED; }
+    $if (s.state != 0) { $ret ERR_BACKEND_LIFECYCLE_HOOK_FAILED; }
+    k <- 0;
+    $while (k < 16) { addr[k] <- 0; k += 1; }
+    $if (host.len() > 0) {
+        $if (net_resolve_address(host, addr[0:16], &fam) != 0 || fam != AF_INET) { $ret ERR_BACKEND_BIND_FAILED; }
+    }
+    $if (net_socket_open(&s.lsock, AF_INET, SOCK_STREAM) != 0) { $ret ERR_BACKEND_BIND_FAILED; }
+    net_socket_set_option(&s.lsock, 1, 2, 1);
+    st <- net_socket_bind(&s.lsock, AF_INET, addr[0:16], port);
+    $if (st != 0) { net_socket_close(&s.lsock); $ret ERR_BACKEND_BIND_FAILED; }
+    st <- net_socket_listen(&s.lsock, backlog);
+    $if (st != 0) { net_socket_close(&s.lsock); $ret ERR_BACKEND_BIND_FAILED; }
+    s.port <- s.lsock.port;
+    $if (os_sys_pipe(fds[0:8]) < 0) { net_socket_close(&s.lsock); $ret ERR_BACKEND_IO_ERRNO; }
+    s.stop_r <- (fds[0] as int64) | ((fds[1] as int64) <&s 8) | ((fds[2] as int64) <&s 16) | ((fds[3] as int64) <&s 24);
+    s.stop_w <- (fds[4] as int64) | ((fds[5] as int64) <&s 8) | ((fds[6] as int64) <&s 16) | ((fds[7] as int64) <&s 24);
+    next <- bke_fsm_next(s.state, 0);
+    $if (next != 99) { s.state <- next; }
+    $ret 0;
+}
+
+$fn:"bke_shutdown"(&BkeServer s) -> int64 {
+    $var: Arr[uint8:1] b;
+    $if (s.stop_w < 0) { $ret ERR_BACKEND_LIFECYCLE_HOOK_FAILED; }
+    b[0] <- 1;
+    os_sys_write(s.stop_w, b[0:1]);
+    $ret 0;
+}
+
+$fn:"bke_server_close"(&BkeServer s) {
+    $if (s.lsock.state != NET_SOCK_CLOSED) { net_socket_close(&s.lsock); }
+    $if (s.stop_r >= 0) { os_sys_close(s.stop_r); s.stop_r <- 0 - 1; }
+    $if (s.stop_w >= 0) { os_sys_close(s.stop_w); s.stop_w <- 0 - 1; }
+    s.state <- 4;
+    $ret;
+}

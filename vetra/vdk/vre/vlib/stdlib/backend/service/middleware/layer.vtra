@@ -1,0 +1,250 @@
+$lang: 6;
+# layer.vtra : the middleware layer record, the stack of layers and the builders (doc section 2.2: onion order, the first layer added is the outermost).
+#   $struct:BkeLayer { kind a b c d e s1 s2 s3 s4 state stamp count fails seq keys levels stamps }     generic record: the kind says what a .. e and s1 .. s4 mean; state fields belong to the layer
+#   $struct:BkeStack { layers count }      at most BKE_STACK_MAX (12) layers
+#   Builders (each returns 0, ERR_BACKEND_CONFIG_INVALID for a bad argument or ERR_BACKEND_CONFIG_INVALID when the stack is full):
+#   bke_stack_init(&BkeStack s)
+#   bke_stack_cors(&BkeStack s, &[uint8] origins, &[uint8] methods, &[uint8] headers, &[uint8] expose, bool credentials, uint64 max_age, uint64 engine, bool private_network)
+#         lists are comma separated text; origins "*" is any origin; credentials with "*" is rejected by bke_cors_check; engine 0 chromium cap 7200 s, 1 firefox cap 86400 s
+#   bke_stack_security_headers(&BkeStack s, &[uint8] csp, bool hsts_preload)
+#   bke_stack_request_id(&BkeStack s, &[uint8] header_name, bool trust_incoming)
+#   bke_stack_rate_limit(&BkeStack s, uint64 max_tokens, uint64 refill_per_sec)       token bucket per client address (32 tracked addresses, least recently used replaced)
+#   bke_stack_body_limit(&BkeStack s, uint64 max_bytes)
+#   bke_stack_timeout(&BkeStack s, uint64 timeout_ms)                                 cooperative: a handler that took longer than the limit has its response replaced by 504
+#   bke_stack_circuit_breaker(&BkeStack s, uint64 failure_threshold, uint64 open_window_ms)
+#   bke_stack_compression(&BkeStack s, uint64 min_bytes)                              gzip (the only coding implemented; zstd and br in Accept-Encoding are passed over)
+#   bke_stack_decompress_request(&BkeStack s, uint64 max_ratio, uint64 max_output_bytes)
+#   bke_stack_health(&BkeStack s, &[uint8] live_path, &[uint8] ready_path, &[uint8] startup_path)     bke_health_set(&BkeStack s, uint64 check, bool ok), bke_health_started(&BkeStack s)
+#   bke_stack_csrf(&BkeStack s, &[uint8] cookie_name, &[uint8] header_name)
+#   bke_stack_normalize_path(&BkeStack s, uint64 policy)                             policy 0 strip (internal rewrite), 1 append (redirect), 2 redirect to the stripped path
+#   bke_stack_trusted_proxies(&BkeStack s, &[uint8] cidrs)                             comma separated IPv4 CIDRs; X-Forwarded-For is honoured only from those peers
+#   bke_stack_access_log(&BkeStack s, int64 fd)                                        one line per request "METHOD path status bytes ms" written to fd
+$import: ../../../net/transport;
+$import: ../errors;
+$import: ../core;
+
+$const: uint64 BKE_STACK_MAX <- 12;
+$const: uint64 BKE_LAYER_CORS <- 1;
+$const: uint64 BKE_LAYER_SECURITY <- 2;
+$const: uint64 BKE_LAYER_REQUEST_ID <- 3;
+$const: uint64 BKE_LAYER_RATE_LIMIT <- 4;
+$const: uint64 BKE_LAYER_BODY_LIMIT <- 5;
+$const: uint64 BKE_LAYER_TIMEOUT <- 6;
+$const: uint64 BKE_LAYER_CIRCUIT <- 7;
+$const: uint64 BKE_LAYER_COMPRESSION <- 8;
+$const: uint64 BKE_LAYER_HEALTH <- 9;
+$const: uint64 BKE_LAYER_CSRF <- 10;
+$const: uint64 BKE_LAYER_NORMALIZE <- 11;
+$const: uint64 BKE_LAYER_PROXIES <- 12;
+$const: uint64 BKE_LAYER_DECOMPRESS <- 13;
+$const: uint64 BKE_LAYER_ACCESS_LOG <- 14;
+
+$struct:BkeLayer {
+    uint64 kind;
+    uint64 a;
+    uint64 b;
+    uint64 c;
+    uint64 d;
+    uint64 e;
+    &[uint8] s1;
+    &[uint8] s2;
+    &[uint8] s3;
+    &[uint8] s4;
+    uint64 state;
+    uint64 stamp;
+    uint64 count;
+    uint64 fails;
+    uint64 seq;
+    Arr[uint64:32] keys;
+    Arr[uint64:32] levels;
+    Arr[uint64:32] stamps;
+}
+
+$struct:BkeStack {
+    Arr[BkeLayer:12] layers;
+    uint64 count;
+}
+
+$fn:"bke_stack_init"(&BkeStack s) {
+    s.count <- 0;
+    $ret;
+}
+
+# claims the next slot, clears the state, sets the kind; 0 when the stack is full
+$fn:"bke_stack_slot"(&BkeStack s, uint64 kind) -> int64 {
+    $var: uint64 i <- 0;
+    $if (s.count >= BKE_STACK_MAX) { $ret ERR_BACKEND_CONFIG_INVALID; }
+    i <- s.count;
+    s.layers[i].kind <- kind; s.layers[i].a <- 0; s.layers[i].b <- 0; s.layers[i].c <- 0; s.layers[i].d <- 0; s.layers[i].e <- 0;
+    s.layers[i].s1 <- ""; s.layers[i].s2 <- ""; s.layers[i].s3 <- ""; s.layers[i].s4 <- "";
+    s.layers[i].state <- 0; s.layers[i].stamp <- 0; s.layers[i].count <- 0; s.layers[i].fails <- 0; s.layers[i].seq <- 0;
+    s.count <- i + 1;
+    $ret 0;
+}
+
+$fn:"bke_stack_cors"(&BkeStack s, &[uint8] origins, &[uint8] methods, &[uint8] headers, &[uint8] expose, bool credentials, uint64 max_age, uint64 engine, bool private_network) -> int64 {
+    $var: uint64 wild <- 0;
+    $var: uint64 cred <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 i <- 0;
+    $if (hc_list_has_token(origins, "*")) { wild <- 1; }
+    $if (credentials) { cred <- 1; }
+    st <- bke_cors_check(cred, wild);
+    $if (st != 0) { $ret st; }
+    $if (engine > 1) { $ret ERR_BACKEND_CONFIG_INVALID; }
+    st <- bke_stack_slot(s, BKE_LAYER_CORS);
+    $if (st != 0) { $ret st; }
+    i <- s.count - 1;
+    s.layers[i].s1 <- origins; s.layers[i].s2 <- methods; s.layers[i].s3 <- headers; s.layers[i].s4 <- expose;
+    s.layers[i].a <- wild; s.layers[i].b <- cred; s.layers[i].c <- bke_cors_max_age(max_age, engine);
+    $if (private_network) { s.layers[i].d <- 1; }
+    $ret 0;
+}
+
+$fn:"bke_stack_security_headers"(&BkeStack s, &[uint8] csp, bool hsts_preload) -> int64 {
+    $var: int64 st <- bke_stack_slot(s, BKE_LAYER_SECURITY);
+    $if (st != 0) { $ret st; }
+    s.layers[s.count - 1].s1 <- csp;
+    $if (hsts_preload) { s.layers[s.count - 1].a <- 1; }
+    $ret 0;
+}
+
+$fn:"bke_stack_request_id"(&BkeStack s, &[uint8] header_name, bool trust_incoming) -> int64 {
+    $var: int64 st <- 0;
+    $if (!hc_hdr_token_ok(header_name)) { $ret ERR_BACKEND_CONFIG_INVALID; }
+    st <- bke_stack_slot(s, BKE_LAYER_REQUEST_ID);
+    $if (st != 0) { $ret st; }
+    s.layers[s.count - 1].s1 <- header_name;
+    $if (trust_incoming) { s.layers[s.count - 1].a <- 1; }
+    $ret 0;
+}
+
+$fn:"bke_stack_rate_limit"(&BkeStack s, uint64 max_tokens, uint64 refill_per_sec) -> int64 {
+    $var: int64 st <- 0;
+    $if (max_tokens == 0 || max_tokens > 1000000) { $ret ERR_BACKEND_CONFIG_INVALID; }
+    st <- bke_stack_slot(s, BKE_LAYER_RATE_LIMIT);
+    $if (st != 0) { $ret st; }
+    s.layers[s.count - 1].a <- max_tokens; s.layers[s.count - 1].b <- refill_per_sec;
+    $ret 0;
+}
+
+$fn:"bke_stack_body_limit"(&BkeStack s, uint64 max_bytes) -> int64 {
+    $var: int64 st <- bke_stack_slot(s, BKE_LAYER_BODY_LIMIT);
+    $if (st != 0) { $ret st; }
+    s.layers[s.count - 1].a <- max_bytes;
+    $ret 0;
+}
+
+$fn:"bke_stack_timeout"(&BkeStack s, uint64 timeout_ms) -> int64 {
+    $var: int64 st <- 0;
+    $if (timeout_ms == 0) { $ret ERR_BACKEND_CONFIG_INVALID; }
+    st <- bke_stack_slot(s, BKE_LAYER_TIMEOUT);
+    $if (st != 0) { $ret st; }
+    s.layers[s.count - 1].a <- timeout_ms;
+    $ret 0;
+}
+
+$fn:"bke_stack_circuit_breaker"(&BkeStack s, uint64 failure_threshold, uint64 open_window_ms) -> int64 {
+    $var: int64 st <- 0;
+    $if (failure_threshold == 0 || open_window_ms == 0) { $ret ERR_BACKEND_CONFIG_INVALID; }
+    st <- bke_stack_slot(s, BKE_LAYER_CIRCUIT);
+    $if (st != 0) { $ret st; }
+    s.layers[s.count - 1].a <- failure_threshold; s.layers[s.count - 1].b <- open_window_ms;
+    $ret 0;
+}
+
+$fn:"bke_stack_compression"(&BkeStack s, uint64 min_bytes) -> int64 {
+    $var: int64 st <- bke_stack_slot(s, BKE_LAYER_COMPRESSION);
+    $if (st != 0) { $ret st; }
+    s.layers[s.count - 1].a <- min_bytes;
+    $ret 0;
+}
+
+$fn:"bke_stack_decompress_request"(&BkeStack s, uint64 max_ratio, uint64 max_output_bytes) -> int64 {
+    $var: int64 st <- 0;
+    $if (max_ratio == 0 || max_output_bytes == 0) { $ret ERR_BACKEND_CONFIG_INVALID; }
+    st <- bke_stack_slot(s, BKE_LAYER_DECOMPRESS);
+    $if (st != 0) { $ret st; }
+    s.layers[s.count - 1].a <- max_ratio; s.layers[s.count - 1].b <- max_output_bytes;
+    $ret 0;
+}
+
+$fn:"bke_stack_health"(&BkeStack s, &[uint8] live_path, &[uint8] ready_path, &[uint8] startup_path) -> int64 {
+    $var: int64 st <- bke_stack_slot(s, BKE_LAYER_HEALTH);
+    $if (st != 0) { $ret st; }
+    s.layers[s.count - 1].s1 <- live_path; s.layers[s.count - 1].s2 <- ready_path; s.layers[s.count - 1].s3 <- startup_path;
+    $ret 0;
+}
+
+# check 0 .. 63: bit set means failing; the readiness answer is 503 while any bit is set
+$fn:"bke_health_set"(&BkeStack s, uint64 check, bool ok) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 bit <- 1;
+    $if (check > 63) { $ret ERR_BACKEND_CONFIG_INVALID; }
+    bit <- bit <&s check;
+    $while (i < s.count) {
+        $if (s.layers[i].kind == BKE_LAYER_HEALTH) {
+            $if (ok) { s.layers[i].fails <- s.layers[i].fails & (0xFFFFFFFFFFFFFFFF ^ bit); }
+            $else { s.layers[i].fails <- s.layers[i].fails | bit; }
+            $ret 0;
+        }
+        i += 1;
+    }
+    $ret ERR_BACKEND_CONFIG_INVALID;
+}
+
+$fn:"bke_health_started"(&BkeStack s) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < s.count) {
+        $if (s.layers[i].kind == BKE_LAYER_HEALTH) { s.layers[i].state <- 1; $ret 0; }
+        i += 1;
+    }
+    $ret ERR_BACKEND_CONFIG_INVALID;
+}
+
+$fn:"bke_stack_csrf"(&BkeStack s, &[uint8] cookie_name, &[uint8] header_name) -> int64 {
+    $var: int64 st <- 0;
+    $if (!hc_hdr_token_ok(cookie_name) || !hc_hdr_token_ok(header_name)) { $ret ERR_BACKEND_CONFIG_INVALID; }
+    st <- bke_stack_slot(s, BKE_LAYER_CSRF);
+    $if (st != 0) { $ret st; }
+    s.layers[s.count - 1].s1 <- cookie_name; s.layers[s.count - 1].s2 <- header_name;
+    $ret 0;
+}
+
+$fn:"bke_stack_normalize_path"(&BkeStack s, uint64 policy) -> int64 {
+    $var: int64 st <- 0;
+    $if (policy > 2) { $ret ERR_BACKEND_CONFIG_INVALID; }
+    st <- bke_stack_slot(s, BKE_LAYER_NORMALIZE);
+    $if (st != 0) { $ret st; }
+    s.layers[s.count - 1].a <- policy;
+    $ret 0;
+}
+
+$fn:"bke_stack_trusted_proxies"(&BkeStack s, &[uint8] cidrs) -> int64 {
+    $var: Arr[uint8:16] addr;
+    $var: uint64 fam <- 0;
+    $var: uint64 prefix <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 st0 <- 0;
+    $var: int64 st <- 0;
+    $while (i <= cidrs.len()) {
+        $if (i == cidrs.len() || cidrs[i] == ',') {
+            $if (net_cidr_parse(net_trim(cidrs[st0:i]), addr[0:16], &fam, &prefix) != 0 || fam != 4) { $ret ERR_BACKEND_CONFIG_INVALID; }
+            st0 <- i + 1;
+        }
+        i += 1;
+    }
+    st <- bke_stack_slot(s, BKE_LAYER_PROXIES);
+    $if (st != 0) { $ret st; }
+    s.layers[s.count - 1].s1 <- cidrs;
+    $ret 0;
+}
+
+$fn:"bke_stack_access_log"(&BkeStack s, int64 fd) -> int64 {
+    $var: int64 st <- 0;
+    $if (fd < 0) { $ret ERR_BACKEND_CONFIG_INVALID; }
+    st <- bke_stack_slot(s, BKE_LAYER_ACCESS_LOG);
+    $if (st != 0) { $ret st; }
+    s.layers[s.count - 1].a <- fd as uint64;
+    $ret 0;
+}

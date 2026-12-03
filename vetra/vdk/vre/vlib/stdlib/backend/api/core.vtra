@@ -1,0 +1,66 @@
+$lang: 6;
+# core.vtra : pure logic and tables of the backend_api module (doc: error table, route matching, gRPC mapping, webhook skew); see docs/.vetra/std/backend/api/INTERFACES.md.
+$import: ./errors;
+
+# error-to-status table (doc 1.1, 4, 9), gRPC code to HTTP status (grpc-gateway mapping), route patterns, webhook skew.
+$fn:"bapi_error_http_status"(int64 err) -> uint64 {
+    $if (err == ERR_API_VALIDATION_FAILED) { $ret 422; }
+    $if (err == ERR_API_UNSUPPORTED_MEDIA_TYPE) { $ret 415; }
+    $if (err == ERR_API_PAYLOAD_TOO_LARGE) { $ret 413; }
+    $if (err == ERR_API_ROUTE_NOT_FOUND) { $ret 404; }
+    $if (err == ERR_API_MALFORMED_BODY) { $ret 400; }
+    $if (err == ERR_API_NOT_ACCEPTABLE) { $ret 406; }
+    $if (err == ERR_API_METHOD_NOT_ALLOWED) { $ret 405; }
+    $if (err == ERR_API_GRAPH_QL_DEPTH_EXCEEDED || err == ERR_API_GRAPH_QL_COMPLEXITY_EXCEEDED || err == ERR_API_GRAPH_QL_PARSE) { $ret 400; }
+    $if (err == ERR_API_WEBHOOK_SIGNATURE_INVALID || err == ERR_API_WEBHOOK_REPLAY_TIMESTAMP_SKEW) { $ret 401; }
+    $if (err == ERR_API_PRECONDITION_FAILED) { $ret 412; }
+    $if (err == ERR_API_IDEMPOTENCY_CONFLICT) { $ret 409; }
+    $if (err == ERR_API_CURSOR_INVALID) { $ret 400; }
+    $ret 500;
+}
+$fn:"bapi_grpc_to_http"(uint64 code) -> uint64 {
+    $if (code == 0) { $ret 200; }
+    $if (code == 1) { $ret 499; }
+    $if (code == 3 || code == 9 || code == 11) { $ret 400; }
+    $if (code == 4) { $ret 504; }
+    $if (code == 5) { $ret 404; }
+    $if (code == 6 || code == 10) { $ret 409; }
+    $if (code == 7) { $ret 403; }
+    $if (code == 8) { $ret 429; }
+    $if (code == 12) { $ret 501; }
+    $if (code == 14) { $ret 503; }
+    $if (code == 16) { $ret 401; }
+    $ret 500;
+}
+# route priority: 0 static segment, 1 {param}, 2 {*rest}; a smaller number wins
+$fn:"bapi_segment_kind"(&[uint8] seg) -> uint64 {
+    $if (seg.len() >= 3 && seg[0] == '{' && seg[1] == '*') { $ret 2; }
+    $if (seg.len() >= 2 && seg[0] == '{') { $ret 1; }
+    $ret 0;
+}
+# 1 when the pattern ({id}, {*rest}) matches the path; both start with a slash
+$fn:"bapi_route_match"(&[uint8] pat, &[uint8] path) -> bool {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 ps <- 0; $var: uint64 qs <- 0; $var: uint64 k <- 0;
+    $while (true) {
+        $if (i >= pat.len() && j >= path.len()) { $ret true; }
+        $if (i >= pat.len() || j >= path.len()) { $ret false; }
+        i += 1; j += 1;
+        ps <- i; qs <- j;
+        $while (i < pat.len() && pat[i] != '/') { i += 1; }
+        $while (j < path.len() && path[j] != '/') { j += 1; }
+        $var: uint64 kind <- bapi_segment_kind(pat[ps:i]);
+        $if (kind == 2) { $ret true; }
+        $if (kind == 1) { $if (j == qs) { $ret false; } }
+        $else {
+            $if (i - ps != j - qs) { $ret false; }
+            k <- 0;
+            $while (k < i - ps) { $if (pat[ps + k] != path[qs + k]) { $ret false; } k += 1; }
+        }
+    }
+    $ret false;
+}
+# webhook replay window: timestamps further than max_skew seconds from now are rejected
+$fn:"bapi_webhook_skew_ok"(uint64 now, uint64 stamp, uint64 max_skew) -> bool {
+    $if (stamp > now) { $ret stamp - now <= max_skew; }
+    $ret now - stamp <= max_skew;
+}

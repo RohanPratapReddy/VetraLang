@@ -1,0 +1,39 @@
+$lang: 6;
+# body.vtra : request body framing (RFC 9112 section 6): Content-Length and chunked bodies with the size limit applied before the bytes are kept.
+#   bke_body_precheck(&BkeRequest r, &BkeLimits lim) -> int64     0, or ERR_BACKEND_BODY_TOO_LARGE when the declared Content-Length is over max_body_bytes (the 100-continue decision: refuse with 413 without reading)
+#   bke_http_body_read(&[uint8] after, &BkeRequest r, &BkeLimits lim, &[uint8] out, &uint64 body_len, &uint64 consumed) -> int64
+#         after starts at the first byte after the head. 0 when the body is complete (body_len bytes in out, consumed bytes of after), HC_NEED_MORE (1) when more bytes are needed,
+#         ERR_BACKEND_BODY_TOO_LARGE (over the limit or out too short, also for a chunked body as soon as the running total passes it), ERR_BACKEND_PROTOCOL_VIOLATION (malformed chunk framing);
+#         trailer fields of a chunked body are read and dropped
+$import: ../../../net/transport;
+$import: ../errors;
+$import: ./request;
+
+$fn:"bke_body_precheck"(&BkeRequest r, &BkeLimits lim) -> int64 {
+    $if (r.body_kind == HC_BODY_LENGTH && r.content_length > lim.max_body_bytes) { $ret ERR_BACKEND_BODY_TOO_LARGE; }
+    $ret 0;
+}
+
+$fn:"bke_http_body_read"(&[uint8] after, &BkeRequest r, &BkeLimits lim, &[uint8] out, &uint64 body_len, &uint64 consumed) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 cap <- out.len();
+    $var: int64 st <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 used <- 0;
+    *body_len <- 0; *consumed <- 0;
+    $if (r.body_kind == HC_BODY_NONE) { $ret 0; }
+    $if (cap > lim.max_body_bytes) { cap <- lim.max_body_bytes; }
+    $if (r.body_kind == HC_BODY_LENGTH) {
+        $if (r.content_length > cap) { $ret ERR_BACKEND_BODY_TOO_LARGE; }
+        $if (after.len() < r.content_length) { $ret HC_NEED_MORE; }
+        $while (i < r.content_length) { out[i] <- after[i]; i += 1; }
+        *body_len <- r.content_length; *consumed <- r.content_length;
+        $ret 0;
+    }
+    st <- hc_chunked_decode(after, out[0:cap], &n, &used);
+    $if (st == HC_NEED_MORE) { $ret HC_NEED_MORE; }
+    $if (st == ERR_HTTP_BODY_TOO_LARGE) { $ret ERR_BACKEND_BODY_TOO_LARGE; }
+    $if (st != 0) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+    *body_len <- n; *consumed <- used;
+    $ret 0;
+}

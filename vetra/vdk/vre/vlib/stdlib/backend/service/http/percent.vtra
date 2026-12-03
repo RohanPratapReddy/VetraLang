@@ -1,0 +1,53 @@
+$lang: 6;
+# percent.vtra : percent decoding and encoding of request text (RFC 3986 section 2.1, query form of the URL standard).
+#   bke_percent_decode(&[uint8] s, bool plus_space, &[uint8] out, &uint64 len) -> int64
+#         0 with the decoded bytes in out; ERR_BACKEND_PROTOCOL_VIOLATION for a bad escape ("%", "%4", "%zz"); ERR_BACKEND_HEADER_TOO_LARGE when out is too short; plus_space turns '+' into a space
+#   bke_percent_encode(&[uint8] s, bool keep_slash, &[uint8] out, &uint64 len) -> int64     unreserved bytes (and '/' when keep_slash) are kept, every other byte is written as %XX in upper case
+$import: ../../../net/transport;
+$import: ../errors;
+
+$fn:"bke_percent_decode"(&[uint8] s, bool plus_space, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $var: int64 hi <- 0;
+    $var: int64 lo <- 0;
+    $while (i < s.len()) {
+        $if (w >= out.len()) { $ret ERR_BACKEND_HEADER_TOO_LARGE; }
+        $if (s[i] == '%') {
+            $if (i + 2 >= s.len()) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+            hi <- net_hexval(s[i + 1] as uint64);
+            lo <- net_hexval(s[i + 2] as uint64);
+            $if (hi < 0 || lo < 0) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+            out[w] <- (hi * 16 + lo) as uint8;
+            w += 1; i += 3;
+        } $else $if (plus_space && s[i] == '+') {
+            out[w] <- 32; w += 1; i += 1;
+        } $else {
+            out[w] <- s[i]; w += 1; i += 1;
+        }
+    }
+    *len <- w;
+    $ret 0;
+}
+
+$fn:"bke_unreserved"(uint64 c) -> bool {
+    $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~';
+}
+
+$fn:"bke_percent_encode"(&[uint8] s, bool keep_slash, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 i <- 0;
+    net_out_init(&w, out);
+    $while (i < s.len()) {
+        $if (bke_unreserved(s[i] as uint64) || (keep_slash && s[i] == '/')) { net_out_byte(&w, s[i] as uint64); }
+        $else { net_out_byte(&w, '%'); net_out_byte(&w, bke_hex_upper((s[i] as uint64) // 16)); net_out_byte(&w, bke_hex_upper((s[i] as uint64) % 16)); }
+        i += 1;
+    }
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"bke_hex_upper"(uint64 v) -> uint64 {
+    $if (v < 10) { $ret '0' + v; }
+    $ret 'A' + v - 10;
+}

@@ -1,0 +1,70 @@
+$lang: 6;
+# text.vtra : small text scanners shared by the parts of server.
+#   bfs_trim_range(&[uint8] s, &uint64 a, &uint64 b)     narrows [a, b) past spaces and tabs on both ends
+#   bfs_csv_next(&[uint8] s, &uint64 pos, &uint64 a, &uint64 b) -> bool    next comma separated item as the trimmed range [a, b); false at the end (empty items are skipped)
+#   bfs_json_ok(&[uint8] t) -> bool     the text is one balanced JSON value on one line: strings closed, no raw control byte, brackets nested, no byte after the value
+#   bfs_find(&[uint8] hay, &[uint8] needle) -> int64     first offset or -1
+#   bfs_starts_nocase(&[uint8] s, &[uint8] p) -> bool
+$import: ../bytes;
+
+$fn:"bfs_trim_range"(&[uint8] s, &uint64 a, &uint64 b) {
+    $while (*a < *b && (s[*a] == ' ' || s[*a] == 9)) { *a += 1; }
+    $while (*b > *a && (s[*b - 1] == ' ' || s[*b - 1] == 9)) { *b -= 1; }
+    $ret;
+}
+
+$fn:"bfs_csv_next"(&[uint8] s, &uint64 pos, &uint64 a, &uint64 b) -> bool {
+    $var: uint64 e <- 0;
+    $while (*pos < s.len()) {
+        e <- *pos;
+        $while (e < s.len() && s[e] != ',') { e += 1; }
+        *a <- *pos; *b <- e;
+        *pos <- e + 1;
+        bfs_trim_range(s, a, b);
+        $if (*b > *a) { $ret true; }
+    }
+    $ret false;
+}
+
+$fn:"bfs_json_ok"(&[uint8] t) -> bool {
+    $var: Arr[uint8:64] stack;
+    $var: uint64 depth <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $var: bool instr <- false;
+    $var: bool done <- false;
+    $var: bool any <- false;
+    $var: bool run <- false;
+    $while (i < t.len()) {
+        c <- t[i] as uint64;
+        $if (c < 32 || c == 127) { $ret false; }
+        $if (instr) {
+            $if (c == 92) { $if (i + 1 >= t.len()) { $ret false; } i += 1; $if (t[i] < 32) { $ret false; } }
+            $else $if (c == '"') { instr <- false; $if (depth == 0) { done <- true; } }
+        } $else {
+            $if (done && c != ' ' && !run) { $ret false; }
+            $if (c == ' ') { run <- false; }
+            $if (c == '"') { $if (done) { $ret false; } instr <- true; any <- true; }
+            $else $if (c == '{' || c == '[') { $if (depth >= 64 || done) { $ret false; } stack[depth] <- c as uint8; depth += 1; any <- true; }
+            $else $if (c == '}') { $if (depth == 0 || stack[depth - 1] != '{') { $ret false; } depth -= 1; $if (depth == 0) { done <- true; } }
+            $else $if (c == ']') { $if (depth == 0 || stack[depth - 1] != '[') { $ret false; } depth -= 1; $if (depth == 0) { done <- true; } }
+            $else $if (c != ' ') { any <- true; $if (depth == 0) { done <- true; run <- true; } }
+        }
+        i += 1;
+    }
+    $ret any && !instr && depth == 0;
+}
+
+$fn:"bfs_find"(&[uint8] hay, &[uint8] needle) -> int64 {
+    $var: uint64 i <- 0;
+    $if (needle.len() == 0) { $ret 0; }
+    $while (i + needle.len() <= hay.len()) {
+        $if (bfs_eq(hay[i:i + needle.len()], needle)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"bfs_starts_nocase"(&[uint8] s, &[uint8] p) -> bool {
+    $ret s.len() >= p.len() && bfs_eq_nocase(s[0:p.len()], p);
+}

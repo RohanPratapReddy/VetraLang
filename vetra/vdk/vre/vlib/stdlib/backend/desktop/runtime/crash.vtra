@@ -1,0 +1,77 @@
+$lang: 6;
+# crash.vtra : crash report text (document section 4.2): kind, version, stack frames and optional log lines, with the configured patterns scrubbed and a size cap.
+#   bdsk_crash_report(&[uint8] kind, &[uint8] version, &[uint64] frames, &[uint8] log, bool include_logs, &[uint8] scrub, uint64 max_bytes, &[uint8] out, &uint64 n) -> int64
+#       text:  "vetra-crash-report" LF  "kind: " kind LF  "version: " version LF  "frames: " count LF  per frame "  0x" 16 hex digits LF  and with include_logs  "log:" LF log LF;
+#       kind snake_case (1..32), version printable ASCII (1..32), at most 64 frames; scrub: patterns separated by line feeds (at most 8, each 1..64 bytes), every occurrence in the log is replaced by "[scrubbed]";
+#       the whole report must fit max_bytes and out: ERR_DESKTOP_CRASH_REPORT_FAILED otherwise (the report is never truncated silently)
+#   bdsk_crash_upload_ok(bool require_consent, bool consent) -> bool     upload is allowed without a consent requirement, or with consent
+$import: ../errors;
+$import: ../bytes;
+
+$fn:"bdsk_crash_hex"(&[uint8] out, &uint64 o, uint64 v) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 d <- 0;
+    $while (i < 16) {
+        d <- (v >&s ((15 - i) * 4)) & 15;
+        $if (d < 10) { $if (!bdsk_put_byte(out, o, 48 + d)) { $ret false; } } $else { $if (!bdsk_put_byte(out, o, 97 + d - 10)) { $ret false; } }
+        i += 1;
+    }
+    $ret true;
+}
+
+# the length of a scrub pattern that matches log at position at, 0 when none
+$fn:"bdsk_crash_match"(&[uint8] log, uint64 at, &[uint8] scrub) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 st <- 0;
+    $var: uint64 k <- 0;
+    $var: bool ok <- true;
+    $while (i <= scrub.len()) {
+        $if (i == scrub.len() || scrub[i] == 10) {
+            $if (i > st && at + (i - st) <= log.len()) {
+                ok <- true; k <- 0;
+                $while (k < i - st) { $if (log[at + k] != scrub[st + k]) { ok <- false; } k += 1; }
+                $if (ok) { $ret i - st; }
+            }
+            st <- i + 1;
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"bdsk_crash_report"(&[uint8] kind, &[uint8] version, &[uint64] frames, &[uint8] log, bool include_logs, &[uint8] scrub, uint64 max_bytes, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 o <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 m <- 0;
+    $var: uint64 cnt <- 0;
+    $var: uint64 st <- 0;
+    $var: &[uint8] cap <- out;
+    *n <- 0;
+    $if (max_bytes < out.len()) { cap <- out[0:max_bytes]; }
+    $if (kind.len() == 0 || kind.len() > 32 || version.len() == 0 || version.len() > 32 || frames.len() > 64) { $ret ERR_DESKTOP_CRASH_REPORT_FAILED; }
+    $while (i < kind.len()) { $if (!((kind[i] >= 'a' && kind[i] <= 'z') || kind[i] == '_')) { $ret ERR_DESKTOP_CRASH_REPORT_FAILED; } i += 1; }
+    i <- 0;
+    $while (i < version.len()) { $if (version[i] < 33 || version[i] > 126) { $ret ERR_DESKTOP_CRASH_REPORT_FAILED; } i += 1; }
+    i <- 0; st <- 0;
+    $if (scrub.len() > 0) {
+        $while (i <= scrub.len()) { $if (i == scrub.len() || scrub[i] == 10) { $if (i == st || i - st > 64 || cnt >= 8) { $ret ERR_DESKTOP_CRASH_REPORT_FAILED; } cnt += 1; st <- i + 1; } i += 1; }
+    }
+    $if (!bdsk_put(cap, &o, "vetra-crash-report\nkind: ") || !bdsk_put(cap, &o, kind) || !bdsk_put(cap, &o, "\nversion: ") || !bdsk_put(cap, &o, version) || !bdsk_put(cap, &o, "\nframes: ")
+        || !bdsk_put_u64(cap, &o, frames.len()) || !bdsk_put_byte(cap, &o, 10)) { $ret ERR_DESKTOP_CRASH_REPORT_FAILED; }
+    i <- 0;
+    $while (i < frames.len()) { $if (!bdsk_put(cap, &o, "  0x") || !bdsk_crash_hex(cap, &o, frames[i]) || !bdsk_put_byte(cap, &o, 10)) { $ret ERR_DESKTOP_CRASH_REPORT_FAILED; } i += 1; }
+    $if (include_logs) {
+        $if (!bdsk_put(cap, &o, "log:\n")) { $ret ERR_DESKTOP_CRASH_REPORT_FAILED; }
+        i <- 0;
+        $while (i < log.len()) {
+            m <- bdsk_crash_match(log, i, scrub);
+            $if (m > 0) { $if (!bdsk_put(cap, &o, "[scrubbed]")) { $ret ERR_DESKTOP_CRASH_REPORT_FAILED; } i += m; }
+            $else { $if (!bdsk_put_byte(cap, &o, log[i] as uint64)) { $ret ERR_DESKTOP_CRASH_REPORT_FAILED; } i += 1; }
+        }
+        $if (!bdsk_put_byte(cap, &o, 10)) { $ret ERR_DESKTOP_CRASH_REPORT_FAILED; }
+    }
+    *n <- o;
+    $ret 0;
+}
+
+$fn:"bdsk_crash_upload_ok"(bool require_consent, bool consent) -> bool { $ret !require_consent || consent; }

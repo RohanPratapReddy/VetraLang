@@ -1,0 +1,98 @@
+$lang: 6;
+# table.vtra : the job table of the scheduler. Time is passed in (injected clock, unix milliseconds); the table never sleeps.
+#   $struct:BwkCronJob { live name_h expr_off expr_len next_ms misfire max_catchup overlap running paused fired }   $struct:BwkCron { jobs text tp }   (16 jobs, 1 KiB of expression text)
+#   bwk_cron_init(&BwkCron t)
+#   bwk_cron_register(&BwkCron t, &[uint8] name, &[uint8] expr, uint64 misfire, uint64 max_catchup, bool prevent_overlap, uint64 now_ms, &uint64 id) -> int64
+#         misfire 0 skip (ticks missed during downtime are dropped), 1 fire once, 2 fire every missed tick (at most max_catchup). id is the slot number plus one. 0, ERR_WORKERS_CRON_PARSE (bad expression, bad misfire),
+#         ERR_WORKERS_DUPLICATE_TASK (the name exists), ERR_WORKERS_RATE_LIMITED (table or text full)
+#   bwk_cron_due(&BwkCron t, uint64 now_ms, &[uint64] ids, &uint64 count) -> int64      the jobs whose time has come at now_ms (in slot order, a job may appear several times with FireAll);
+#         their next time moves ahead; a job with prevent_overlap that is still running is skipped for this tick (its time moves on); paused jobs are not fired. 0, ERR_WORKERS_CRON_PARSE
+#   bwk_cron_done(&BwkCron t, uint64 id) -> int64        marks the run finished (ERR_WORKERS_UNKNOWN_TASK for an unknown id)
+#   bwk_cron_pause(&BwkCron t, &[uint8] name, bool on) -> int64, bwk_cron_remove(&BwkCron t, &[uint8] name) -> int64
+#   bwk_cron_next_time(&BwkCron t, uint64 id) -> uint64      the next firing time of the job (0 when unknown);  bwk_cron_fired(&BwkCron t, uint64 id) -> uint64   how many times it fired
+$import: ../errors;
+$import: ../core;
+$import: ../base;
+$import: ./next;
+
+$struct:BwkCronJob { uint64 live; uint64 name_h; uint64 expr_off; uint64 expr_len; uint64 next_ms; uint64 misfire; uint64 max_catchup; uint64 overlap; uint64 running; uint64 paused; uint64 fired; }
+$struct:BwkCron { Arr[BwkCronJob:16] jobs; Arr[uint8:1024] text; uint64 tp; }
+
+$fn:"bwk_cron_init"(&BwkCron t) { $var: uint64 i <- 0; t.tp <- 0; $while (i < 16) { t.jobs[i].live <- 0; i += 1; } $ret; }
+$fn:"bwk_cron_expr"(&BwkCron t, uint64 i) -> &[uint8] { $ret t.text[t.jobs[i].expr_off:t.jobs[i].expr_off + t.jobs[i].expr_len]; }
+$fn:"bwk_cron_find"(&BwkCron t, &[uint8] name) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 h <- bwk_fnv(name);
+    $while (i < 16) { $if (t.jobs[i].live == 1 && t.jobs[i].name_h == h) { $ret i; } i += 1; }
+    $ret 16;
+}
+$fn:"bwk_cron_register"(&BwkCron t, &[uint8] name, &[uint8] expr, uint64 misfire, uint64 max_catchup, bool prevent_overlap, uint64 now_ms, &uint64 id) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 slot <- 16; $var: uint64 nx <- 0; $var: int64 r <- 0; $var: uint64 k <- 0;
+    $if (misfire > 2 || name.len() == 0) { $ret ERR_WORKERS_CRON_PARSE; }
+    r <- bwk_cron_next(expr, now_ms, &nx);
+    $if (r != 0) { $ret r; }
+    $if (bwk_cron_find(t, name) != 16) { $ret ERR_WORKERS_DUPLICATE_TASK; }
+    $while (i < 16) { $if (t.jobs[i].live == 0 && slot == 16) { slot <- i; } i += 1; }
+    $if (slot == 16 || t.tp + expr.len() > 1024) { $ret ERR_WORKERS_RATE_LIMITED; }
+    k <- 0; $while (k < expr.len()) { t.text[t.tp + k] <- expr[k]; k += 1; }
+    t.jobs[slot].live <- 1; t.jobs[slot].name_h <- bwk_fnv(name); t.jobs[slot].expr_off <- t.tp; t.jobs[slot].expr_len <- expr.len();
+    t.tp += expr.len();
+    t.jobs[slot].next_ms <- nx; t.jobs[slot].misfire <- misfire; t.jobs[slot].max_catchup <- max_catchup;
+    t.jobs[slot].overlap <- 0; $if (prevent_overlap) { t.jobs[slot].overlap <- 1; }
+    t.jobs[slot].running <- 0; t.jobs[slot].paused <- 0; t.jobs[slot].fired <- 0;
+    *id <- slot + 1;
+    $ret 0;
+}
+$fn:"bwk_cron_due"(&BwkCron t, uint64 now_ms, &[uint64] ids, &uint64 count) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 fire <- 0; $var: uint64 nx <- 0; $var: int64 r <- 0; $var: uint64 missed <- 0; $var: uint64 take <- 0; $var: uint64 j <- 0;
+    *count <- 0;
+    $while (i < 16) {
+        $if (t.jobs[i].live == 1 && t.jobs[i].next_ms <= now_ms) {
+            # count the ticks that are due (at most max_catchup + 1, enough to decide the policy)
+            missed <- 0; nx <- t.jobs[i].next_ms;
+            $while (nx <= now_ms && missed < 1000) {
+                missed += 1;
+                r <- bwk_cron_next(bwk_cron_expr(t, i), nx, &nx);
+                $if (r != 0) { $ret r; }
+            }
+            t.jobs[i].next_ms <- nx;
+            take <- 1;
+            $if (t.jobs[i].misfire == 0 && missed > 1) { take <- 0; }
+            $if (t.jobs[i].misfire == 2) { take <- missed; $if (take > t.jobs[i].max_catchup + 1) { take <- t.jobs[i].max_catchup + 1; } }
+            $if (t.jobs[i].paused == 1) { take <- 0; }
+            $if (t.jobs[i].overlap == 1 && t.jobs[i].running == 1) { take <- 0; }
+            $if (t.jobs[i].overlap == 1 && take > 1) { take <- 1; }
+            j <- 0;
+            $while (j < take) {
+                $if (*count < ids.len()) { ids[*count] <- i + 1; *count <- *count + 1; t.jobs[i].fired += 1; t.jobs[i].running <- 1; }
+                j += 1;
+            }
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+$fn:"bwk_cron_done"(&BwkCron t, uint64 id) -> int64 {
+    $if (id == 0 || id > 16 || t.jobs[id - 1].live == 0) { $ret ERR_WORKERS_UNKNOWN_TASK; }
+    t.jobs[id - 1].running <- 0;
+    $ret 0;
+}
+$fn:"bwk_cron_pause"(&BwkCron t, &[uint8] name, bool on) -> int64 {
+    $var: uint64 i <- bwk_cron_find(t, name);
+    $if (i == 16) { $ret ERR_WORKERS_UNKNOWN_TASK; }
+    t.jobs[i].paused <- 0; $if (on) { t.jobs[i].paused <- 1; }
+    $ret 0;
+}
+$fn:"bwk_cron_remove"(&BwkCron t, &[uint8] name) -> int64 {
+    $var: uint64 i <- bwk_cron_find(t, name);
+    $if (i == 16) { $ret ERR_WORKERS_UNKNOWN_TASK; }
+    t.jobs[i].live <- 0;
+    $ret 0;
+}
+$fn:"bwk_cron_next_time"(&BwkCron t, uint64 id) -> uint64 {
+    $if (id == 0 || id > 16 || t.jobs[id - 1].live == 0) { $ret 0; }
+    $ret t.jobs[id - 1].next_ms;
+}
+$fn:"bwk_cron_fired"(&BwkCron t, uint64 id) -> uint64 {
+    $if (id == 0 || id > 16) { $ret 0; }
+    $ret t.jobs[id - 1].fired;
+}

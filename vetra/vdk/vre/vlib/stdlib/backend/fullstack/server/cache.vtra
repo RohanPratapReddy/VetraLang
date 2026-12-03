@@ -1,0 +1,129 @@
+$lang: 6;
+# cache.vtra : the full route / data cache with tags and on demand revalidation (document sections 4.1, 4.3).
+#   $struct:BfsCache { ... }     16 entries; key up to 128 bytes, value up to 256 bytes, up to 4 tags (compared by 64 bit FNV hash: a collision can only purge more, never less)
+#   bfs_cache_init(&BfsCache c)
+#   bfs_cache_set(&BfsCache c, &[uint8] key, &[uint8] tags, &[uint8] value, uint64 now, uint64 revalidate_seconds) -> int64
+#       tags comma separated. revalidate_seconds 0 stores nothing (never cache), BFS_CACHE_FOREVER keeps until revalidated. A full table drops the oldest entry.
+#       ERR_FULLSTACK_CACHE_HANDLER_FAILED for an empty or oversized key or value, more than 4 tags, a tag above 64 bytes, a control byte in key or tags.
+#   bfs_cache_get(&BfsCache c, &[uint8] key, uint64 now, &[uint8] out, &uint64 n) -> int64
+#       0 fresh hit, 1 stale hit (past its time or marked stale by revalidation: serve it while the caller rebuilds), 2 miss; ERR_FULLSTACK_CACHE_HANDLER_FAILED when out is too small.
+#   bfs_revalidate_tag(&BfsCache c, &[uint8] tag, uint64 mode) -> int64     mode BFS_REVALIDATE_EXPIRE 0 removes, BFS_REVALIDATE_STALE 1 marks stale; the number of entries affected
+#   bfs_revalidate_path(&BfsCache c, &[uint8] path, uint64 mode) -> int64   same for the entry whose key equals path
+$import: ../errors;
+$import: ../bytes;
+$import: ./text;
+
+$const: uint64 BFS_CACHE_FOREVER <- 0xFFFFFFFFFFFFFFFF;
+$const: uint64 BFS_REVALIDATE_EXPIRE <- 0;
+$const: uint64 BFS_REVALIDATE_STALE <- 1;
+
+$struct:BfsCache {
+    Arr[uint64:16] state;
+    Arr[uint64:16] seq;
+    Arr[uint64:16] at;
+    Arr[uint64:16] ttl;
+    Arr[uint64:16] klen;
+    Arr[uint64:16] vlen;
+    Arr[uint64:16] ntags;
+    Arr[uint64:64] tags;
+    Arr[uint8:2048] keys;
+    Arr[uint8:4096] values;
+    uint64 clock;
+}
+
+$fn:"bfs_cache_init"(&BfsCache c) {
+    $var: uint64 i <- 0;
+    $while (i < 16) { c.state[i] <- 0; i += 1; }
+    c.clock <- 0;
+    $ret;
+}
+
+$fn:"bfs_cache_find"(&BfsCache c, &[uint8] key) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 16) {
+        $if (c.state[i] != 0 && c.klen[i] == key.len() && bfs_eq(c.keys[i * 128:i * 128 + key.len()], key)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"bfs_cache_set"(&BfsCache c, &[uint8] key, &[uint8] tags, &[uint8] value, uint64 now, uint64 revalidate_seconds) -> int64 {
+    $var: int64 k <- 0;
+    $var: uint64 slot <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 nt <- 0;
+    $var: Arr[uint64:4] th;
+    $if (key.len() == 0 || key.len() > 128 || value.len() == 0 || value.len() > 256 || bfs_has_ctl(key) || bfs_has_ctl(tags)) { $ret ERR_FULLSTACK_CACHE_HANDLER_FAILED; }
+    $while (bfs_csv_next(tags, &pos, &a, &b)) {
+        $if (nt >= 4 || b - a > 64) { $ret ERR_FULLSTACK_CACHE_HANDLER_FAILED; }
+        th[nt] <- bfs_fnv(tags[a:b]); nt += 1;
+    }
+    $if (revalidate_seconds == 0) { $ret 0; }
+    k <- bfs_cache_find(c, key);
+    $if (k >= 0) { slot <- k as uint64; }
+    $else {
+        slot <- 99;
+        i <- 0;
+        $while (i < 16) { $if (c.state[i] == 0 && slot == 99) { slot <- i; } i += 1; }
+        $if (slot == 99) {
+            slot <- 0; i <- 1;
+            $while (i < 16) { $if (c.seq[i] < c.seq[slot]) { slot <- i; } i += 1; }
+        }
+    }
+    i <- 0; $while (i < key.len()) { c.keys[slot * 128 + i] <- key[i]; i += 1; }
+    i <- 0; $while (i < value.len()) { c.values[slot * 256 + i] <- value[i]; i += 1; }
+    i <- 0; $while (i < nt) { c.tags[slot * 4 + i] <- th[i]; i += 1; }
+    c.klen[slot] <- key.len(); c.vlen[slot] <- value.len(); c.ntags[slot] <- nt;
+    c.at[slot] <- now; c.ttl[slot] <- revalidate_seconds; c.state[slot] <- 1;
+    c.clock += 1; c.seq[slot] <- c.clock;
+    $ret 0;
+}
+
+$fn:"bfs_cache_get"(&BfsCache c, &[uint8] key, uint64 now, &[uint8] out, &uint64 n) -> int64 {
+    $var: int64 k <- bfs_cache_find(c, key);
+    $var: uint64 s <- 0;
+    $var: uint64 i <- 0;
+    $var: bool stale <- false;
+    *n <- 0;
+    $if (k < 0) { $ret 2; }
+    s <- k as uint64;
+    $if (c.vlen[s] > out.len()) { $ret ERR_FULLSTACK_CACHE_HANDLER_FAILED; }
+    i <- 0; $while (i < c.vlen[s]) { out[i] <- c.values[s * 256 + i]; i += 1; }
+    *n <- c.vlen[s];
+    stale <- c.state[s] == 2 || (c.ttl[s] != 0xFFFFFFFFFFFFFFFF && now >= c.at[s] && now - c.at[s] >= c.ttl[s]);
+    $if (stale) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"bfs_cache_hit_apply"(&BfsCache c, uint64 s, uint64 mode) {
+    $if (mode == 0) { c.state[s] <- 0; } $else { c.state[s] <- 2; }
+    $ret;
+}
+
+$fn:"bfs_revalidate_tag"(&BfsCache c, &[uint8] tag, uint64 mode) -> int64 {
+    $var: uint64 h <- bfs_fnv(tag);
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: int64 hits <- 0;
+    $var: bool match <- false;
+    $while (i < 16) {
+        match <- false;
+        $if (c.state[i] != 0) {
+            j <- 0;
+            $while (j < c.ntags[i]) { $if (c.tags[i * 4 + j] == h) { match <- true; } j += 1; }
+        }
+        $if (match) { bfs_cache_hit_apply(c, i, mode); hits += 1; }
+        i += 1;
+    }
+    $ret hits;
+}
+
+$fn:"bfs_revalidate_path"(&BfsCache c, &[uint8] path, uint64 mode) -> int64 {
+    $var: int64 k <- bfs_cache_find(c, path);
+    $if (k < 0) { $ret 0; }
+    bfs_cache_hit_apply(c, k as uint64, mode);
+    $ret 1;
+}

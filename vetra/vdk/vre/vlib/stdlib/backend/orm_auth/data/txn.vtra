@@ -1,0 +1,84 @@
+$lang: 6;
+# txn.vtra : atomic blocks over the db transaction machine: the outermost block is BEGIN / COMMIT / ROLLBACK, nested blocks are savepoints, and a failed inner block rolls back to its savepoint only.
+#   boa_atomic_enter(&DbTxn t, uint64 dialect, &DbSink s) -> int64            writes BEGIN (depth 0) or SAVEPOINT boa_sp<depth>; ERR_ORM_AUTH_VALIDATION_FAILED past 15 levels or a failed transaction
+#   boa_atomic_exit(&DbTxn t, uint64 dialect, &DbSink s, bool ok) -> int64    ok: COMMIT (outermost) or RELEASE; not ok: ROLLBACK or ROLLBACK TO + RELEASE; ERR_DB_NOT_IN_TRANSACTION outside a block
+#   boa_atomic_depth(&DbTxn t) -> uint64      blocks entered and not left
+#   boa_retry_ok(uint64 status, uint64 attempt, uint64 max) -> bool           true for deadlock and serialization failures while attempt < max
+$import: ../../../db/core;
+$import: ../errors;
+
+$fn:"boa_atomic_depth"(&DbTxn t) -> uint64 { $ret t.depth; }
+
+$fn:"boa_atomic_name"(&[uint8] buf, uint64 depth) -> uint64 {
+    $var: &[uint8] pre <- "boa_sp";
+    $var: uint64 i <- 0;
+    $while (i < pre.len()) { buf[i] <- pre[i]; i += 1; }
+    $if (depth >= 10) { buf[i] <- '0' + depth // 10; i += 1; }
+    buf[i] <- '0' + depth % 10;
+    $ret i + 1;
+}
+
+$fn:"boa_atomic_enter"(&DbTxn t, uint64 dialect, &DbSink s) -> int64 {
+    $var: Arr[uint8:16] nm;
+    $var: uint64 n <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 d <- t.depth;
+    $if (t.state == DBT_FAILED || t.state == DBT_CLOSED || d >= 15) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $if (t.state == DBT_IDLE) {
+        st <- db_txn_begin(t);
+        $if (st != 0) { $ret st; }
+        boa_stmt(s, dialect, DBT_OP_BEGIN, "");
+        t.depth <- 0;
+        $ret 0;
+    }
+    n <- boa_atomic_name(nm[0:16], d + 1);
+    st <- db_txn_savepoint(t, nm[0:n]);
+    $if (st != 0) { $ret st; }
+    boa_stmt(s, dialect, DBT_OP_SAVEPOINT, nm[0:n]);
+    $ret 0;
+}
+
+$fn:"boa_atomic_exit"(&DbTxn t, uint64 dialect, &DbSink s, bool ok) -> int64 {
+    $var: Arr[uint8:16] nm;
+    $var: uint64 n <- 0;
+    $var: int64 st <- 0;
+    $if (t.state == DBT_IDLE || t.state == DBT_CLOSED) { $ret ERR_DB_NOT_IN_TRANSACTION; }
+    $if (t.depth == 0) {
+        $if (ok) {
+            st <- db_txn_commit(t);
+            $if (st != 0) { $ret st; }
+            boa_stmt(s, dialect, DBT_OP_COMMIT, "");
+        } $else {
+            st <- db_txn_rollback(t);
+            $if (st != 0) { $ret st; }
+            boa_stmt(s, dialect, DBT_OP_ROLLBACK, "");
+        }
+        $ret 0;
+    }
+    n <- boa_atomic_name(nm[0:16], t.depth);
+    $if (ok) {
+        st <- db_txn_release(t, nm[0:n]);
+        $if (st != 0) { $ret st; }
+        boa_stmt(s, dialect, DBT_OP_RELEASE, nm[0:n]);
+        $ret 0;
+    }
+    st <- db_txn_rollback_to(t, nm[0:n]);
+    $if (st != 0) { $ret st; }
+    boa_stmt(s, dialect, DBT_OP_ROLLBACK_TO, nm[0:n]);
+    db_txn_release(t, nm[0:n]);
+    boa_stmt(s, dialect, DBT_OP_RELEASE, nm[0:n]);
+    $ret 0;
+}
+
+$fn:"boa_retry_ok"(uint64 status, uint64 attempt, uint64 max) -> bool {
+    $if (attempt >= max) { $ret false; }
+    $ret status == (ERR_ORM_AUTH_DEADLOCK_DETECTED as uint64) || status == (ERR_ORM_AUTH_SERIALIZATION_FAILURE as uint64);
+}
+
+# one statement of the machine, ending with ";\n" (nothing for a dialect that has no such statement)
+$fn:"boa_stmt"(&DbSink s, uint64 dialect, uint64 op, &[uint8] name) {
+    $var: uint64 mark <- dbs_mark(s);
+    db_txn_sql(s, dialect, op, name);
+    $if (dbs_mark(s) > mark) { dbs_str(s, ";\n"); }
+    $ret;
+}

@@ -1,0 +1,71 @@
+$lang: 6;
+# apply.vtra : the chain driver (doc 2.2 onion model): layers run outermost first before the handler and innermost first after it.
+#   bke_middleware_apply(&BkeStack s, &BkeCtx c, $fn(&BkeCtx) -> int64 handler) -> int64
+#         every layer runs its before step in order; a layer that answers sets c.stop and the inner layers and the handler are skipped, but the after steps of every layer already entered still run
+#         (so CORS and security headers decorate a rate limit answer). The handler result is 0 or an ERR_BACKEND_* status that is answered through the error table (an unknown status is 500).
+#         The compression layer needs a scratch buffer: c.scratch. Always returns 0 unless a layer reports a codec status.
+$import: ../../../net/transport;
+$import: ../errors;
+$import: ../context;
+$import: ./layer;
+$import: ./cors;
+$import: ./simple;
+$import: ./guard;
+$import: ./compress;
+
+$fn:"bke_layer_before"(&BkeLayer l, &BkeCtx c) -> int64 {
+    $var: uint64 k <- l.kind;
+    $if (k == BKE_LAYER_CORS) { $ret bke_cors_apply(l, c, false); }
+    $if (k == BKE_LAYER_REQUEST_ID) { $ret bke_request_id_apply(l, c, false); }
+    $if (k == BKE_LAYER_RATE_LIMIT) { $ret bke_rate_limit_apply(l, c); }
+    $if (k == BKE_LAYER_BODY_LIMIT) { $ret bke_body_limit_apply(l, c); }
+    $if (k == BKE_LAYER_TIMEOUT) { $ret bke_timeout_apply(l, c, false); }
+    $if (k == BKE_LAYER_CIRCUIT) { $ret bke_circuit_apply(l, c, false); }
+    $if (k == BKE_LAYER_HEALTH) { $ret bke_health_apply(l, c); }
+    $if (k == BKE_LAYER_CSRF) { $ret bke_csrf_apply(l, c, false); }
+    $if (k == BKE_LAYER_NORMALIZE) { $ret bke_normalize_apply(l, c); }
+    $if (k == BKE_LAYER_PROXIES) { $ret bke_proxies_apply(l, c); }
+    $if (k == BKE_LAYER_DECOMPRESS) { $ret bke_decompress_apply(l, c); }
+    $if (k == BKE_LAYER_ACCESS_LOG) { $ret bke_access_log_apply(l, c, false); }
+    $ret 0;
+}
+
+$fn:"bke_layer_after"(&BkeLayer l, &BkeCtx c) -> int64 {
+    $var: uint64 k <- l.kind;
+    $if (k == BKE_LAYER_CORS) { $ret bke_cors_apply(l, c, true); }
+    $if (k == BKE_LAYER_SECURITY) { $ret bke_security_headers_apply(l, c); }
+    $if (k == BKE_LAYER_REQUEST_ID) { $ret bke_request_id_apply(l, c, true); }
+    $if (k == BKE_LAYER_TIMEOUT) { $ret bke_timeout_apply(l, c, true); }
+    $if (k == BKE_LAYER_CIRCUIT) { $ret bke_circuit_apply(l, c, true); }
+    $if (k == BKE_LAYER_COMPRESSION) { $ret bke_compress_apply(l, c, c.scratch); }
+    $if (k == BKE_LAYER_CSRF) { $ret bke_csrf_apply(l, c, true); }
+    $if (k == BKE_LAYER_ACCESS_LOG) { $ret bke_access_log_apply(l, c, true); }
+    $ret 0;
+}
+
+$fn:"bke_middleware_apply"(&BkeStack s, &BkeCtx c, $fn(&BkeCtx) -> int64 handler) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 entered <- 0;
+    $var: int64 st <- 0;
+    $var: int64 hr <- 0;
+    $var: int64 rc <- 0;
+    c.stop <- 0;
+    $while (i < s.count) {
+        st <- bke_layer_before(&s.layers[i], c);
+        entered <- i + 1;
+        $if (st != 0) { rc <- st; }
+        $if (c.stop == 1) { $break; }
+        i += 1;
+    }
+    $if (c.stop == 0) {
+        hr <- handler(c);
+        $if (hr != 0) { bke_ctx_error(c, hr); }
+    }
+    i <- entered;
+    $while (i > 0) {
+        i -= 1;
+        st <- bke_layer_after(&s.layers[i], c);
+        $if (st != 0) { rc <- st; }
+    }
+    $ret rc;
+}

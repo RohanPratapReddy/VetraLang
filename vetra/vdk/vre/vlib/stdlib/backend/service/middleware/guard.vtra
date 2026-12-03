@@ -1,0 +1,207 @@
+$lang: 6;
+# guard.vtra : the layers that protect the service: token bucket rate limit, circuit breaker, CSRF double submit, trusted proxies, request decompression.
+#   bke_rate_limit_apply(&BkeLayer l, &BkeCtx c) -> int64      token bucket per client address in milli tokens: capacity a, refill b per second, clock c.now_ms (injected by the caller or the server);
+#         a request without a whole token is answered 429 with Retry-After (seconds, rounded up) and c.stop
+#   bke_circuit_apply(&BkeLayer l, &BkeCtx c, bool after) -> int64     closed, open, half open: a failure is a status of 500 or more; a streak of a failures opens the circuit for b ms (503 with Retry-After);
+#         after the window one probe request is let through, success closes, failure reopens; c.now_ms is the clock
+#   bke_csrf_apply(&BkeLayer l, &BkeCtx c, bool after) -> int64        before: a request with an unsafe method needs the cookie and the header with equal non empty values (constant time compare), else 403;
+#         after: a safe request without the cookie gets a fresh random token in Set-Cookie (Path=/; SameSite=Lax; readable by script)
+#   bke_proxies_apply(&BkeLayer l, &BkeCtx c) -> int64                 when the peer address c.client_ip is inside a trusted CIDR, c.client_ip becomes the right most X-Forwarded-For address that is not trusted (the left most when all are)
+#   bke_decompress_apply(&BkeLayer l, &BkeCtx c) -> int64             Content-Encoding gzip (or identity) request bodies are inflated into c.scratch within the output cap and the ratio cap (ERR_BACKEND_DECOMPRESSION_LIMIT, 413);
+#         any other coding is ERR_BACKEND_UNSUPPORTED_MEDIA_TYPE (415)
+$import: ../../../net/transport;
+$import: ../../../../_base/os/services;
+$import: ../../../../_base/encoding/compression;
+$import: ../errors;
+$import: ../context;
+$import: ../http/cookie;
+$import: ./layer;
+
+$fn:"bke_problem_reply"(&BkeCtx c, uint64 status, &[uint8] title, &[uint8] detail) -> int64 {
+    $var: NetOut w;
+    $var: Arr[uint8:300] tmp;
+    net_out_init(&w, tmp[0:300]);
+    net_out_str(&w, "{\"type\":\"about:blank\",\"title\":\""); net_out_str(&w, title);
+    net_out_str(&w, "\",\"status\":"); net_out_dec(&w, status);
+    net_out_str(&w, ",\"detail\":\""); net_out_str(&w, detail); net_out_str(&w, "\"}");
+    $ret bke_ctx_reply(c, status, "application/problem+json", tmp[0:w.pos]);
+}
+
+$fn:"bke_retry_after"(&BkeCtx c, uint64 secs) {
+    $var: Arr[uint8:24] t;
+    $var: NetOut w;
+    net_out_init(&w, t[0:24]); net_out_dec(&w, secs);
+    bke_ctx_header(c, "Retry-After", t[0:w.pos]);
+    $ret;
+}
+
+$fn:"bke_rate_limit_apply"(&BkeLayer l, &BkeCtx c) -> int64 {
+    $var: uint64 key <- c.client_ip + 1;
+    $var: uint64 i <- 0;
+    $var: uint64 slot <- 32;
+    $var: uint64 oldest <- 0;
+    $var: uint64 el <- 0;
+    $var: uint64 lv <- 0;
+    $var: uint64 capm <- l.a * 1000;
+    $var: uint64 need <- 0;
+    $var: uint64 wait <- 0;
+    $while (i < 32) {
+        $if (l.keys[i] == key) { slot <- i; $break; }
+        i += 1;
+    }
+    $if (slot == 32) {
+        i <- 0; oldest <- 0;
+        $while (i < 32) {
+            $if (l.keys[i] == 0) { slot <- i; $break; }
+            $if (l.stamps[i] < l.stamps[oldest]) { oldest <- i; }
+            i += 1;
+        }
+        $if (slot == 32) { slot <- oldest; }
+        l.keys[slot] <- key; l.levels[slot] <- capm; l.stamps[slot] <- c.now_ms;
+    }
+    el <- 0;
+    $if (c.now_ms > l.stamps[slot]) { el <- c.now_ms - l.stamps[slot]; }
+    $if (el > 3600000) { el <- 3600000; }
+    lv <- l.levels[slot] + el * l.b;
+    $if (lv > capm) { lv <- capm; }
+    l.stamps[slot] <- c.now_ms;
+    $if (lv >= 1000) { l.levels[slot] <- lv - 1000; $ret 0; }
+    l.levels[slot] <- lv;
+    need <- 1000 - lv;
+    wait <- 3600;
+    $if (l.b > 0) { wait <- (need + l.b * 1000 - 1) // (l.b * 1000); }
+    $if (wait == 0) { wait <- 1; }
+    bke_ctx_error(c, ERR_BACKEND_RATE_LIMITED);
+    bke_retry_after(c, wait);
+    c.stop <- 1;
+    $ret 0;
+}
+
+$fn:"bke_circuit_apply"(&BkeLayer l, &BkeCtx c, bool after) -> int64 {
+    $var: uint64 wait <- 0;
+    $if (!after) {
+        l.e <- 0;
+        $if (l.state == 1) {
+            $if (c.now_ms >= l.stamp + l.b) { l.state <- 2; l.count <- 0; }
+            $else {
+                wait <- (l.stamp + l.b - c.now_ms + 999) // 1000;
+                bke_ctx_error(c, ERR_BACKEND_CIRCUIT_OPEN); bke_retry_after(c, wait); c.stop <- 1; l.e <- 1; $ret 0;
+            }
+        }
+        $if (l.state == 2) {
+            $if (l.count >= 1) {
+                bke_ctx_error(c, ERR_BACKEND_CIRCUIT_OPEN); bke_retry_after(c, 1); c.stop <- 1; l.e <- 1; $ret 0;
+            }
+            l.count <- 1;
+        }
+        $ret 0;
+    }
+    $if (l.e == 1) { l.e <- 0; $ret 0; }
+    $if (c.status >= 500) {
+        $if (l.state == 2) { l.state <- 1; l.stamp <- c.now_ms; l.fails <- 0; $ret 0; }
+        l.fails += 1;
+        $if (l.fails >= l.a) { l.state <- 1; l.stamp <- c.now_ms; }
+        $ret 0;
+    }
+    l.fails <- 0;
+    $if (l.state == 2) { l.state <- 0; l.count <- 0; }
+    $ret 0;
+}
+
+$fn:"bke_ct_equal"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 d <- 0;
+    $if (a.len() != b.len()) { $ret false; }
+    $while (i < a.len()) { d <- d | (a[i] as uint64 ^ b[i] as uint64); i += 1; }
+    $ret d == 0;
+}
+
+$fn:"bke_csrf_apply"(&BkeLayer l, &BkeCtx c, bool after) -> int64 {
+    $var: Arr[uint8:128] ck;
+    $var: uint64 n <- 0;
+    $var: bool have <- false;
+    $var: Arr[uint8:16] rnd;
+    $var: Arr[uint8:32] tok;
+    $var: NetOut w;
+    $var: uint64 i <- 0;
+    $var: BkeCookieAttr a;
+    $var: Arr[uint8:200] sc;
+    $var: uint64 sl <- 0;
+    have <- bke_cookie_get(hc_hdr_get(c.rh, "cookie"), l.s1, ck[0:128], &n);
+    $if (!after) {
+        $if (c.req.method == HC_GET || c.req.method == HC_HEAD || c.req.method == HC_OPTIONS || c.req.method == HC_TRACE) { $ret 0; }
+        $if (!have || n == 0 || !bke_ct_equal(ck[0:n], hc_hdr_get(c.rh, l.s2))) {
+            bke_problem_reply(c, 403, "Forbidden", "csrf token mismatch"); c.stop <- 1;
+        }
+        $ret 0;
+    }
+    $if (have || c.stop == 1) { $ret 0; }
+    $if (!(c.req.method == HC_GET || c.req.method == HC_HEAD)) { $ret 0; }
+    os_sys_getrandom(rnd[0:16], 0);
+    net_out_init(&w, tok[0:32]);
+    i <- 0;
+    $while (i < 16) { net_out_hex(&w, rnd[i] as uint64, 2); i += 1; }
+    a.max_age <- 0; a.has_max_age <- 0; a.path <- "/"; a.domain <- ""; a.secure <- 0; a.http_only <- 0; a.same_site <- 2;
+    $if (bke_set_cookie_write(l.s1, tok[0:w.pos], &a, sc[0:200], &sl) == 0) { bke_ctx_header_add(c, "Set-Cookie", sc[0:sl]); }
+    $ret 0;
+}
+
+$fn:"bke_ip_trusted"(&[uint8] cidrs, uint64 ip) -> bool {
+    $var: Arr[uint8:16] addr;
+    $var: Arr[uint8:16] net;
+    $var: Arr[uint8:16] who;
+    $var: uint64 fam <- 0;
+    $var: uint64 prefix <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    net_ip_four_to_bytes(ip, who[0:16]);
+    $while (i <= cidrs.len()) {
+        $if (i == cidrs.len() || cidrs[i] == ',') {
+            $if (net_cidr_parse(net_trim(cidrs[s:i]), addr[0:16], &fam, &prefix) == 0) {
+                net_cidr_network(4, addr[0:16], prefix, net[0:16]);
+                $if (net_cidr_contains(4, net[0:16], prefix, 4, who[0:16])) { $ret true; }
+            }
+            s <- i + 1;
+        }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"bke_proxies_apply"(&BkeLayer l, &BkeCtx c) -> int64 {
+    $var: &[uint8] xff <- hc_hdr_get(c.rh, "x-forwarded-for");
+    $var: uint64 i <- xff.len();
+    $var: uint64 e <- xff.len();
+    $var: uint64 ip <- 0;
+    $var: &[uint8] item <- xff[0:0];
+    $if (xff.len() == 0 || !bke_ip_trusted(l.s1, c.client_ip)) { $ret 0; }
+    $while (e > 0) {
+        i <- e;
+        $while (i > 0 && xff[i - 1] != ',') { i -= 1; }
+        item <- net_trim(xff[i:e]);
+        $if (net_ip_four_parse(item, &ip) != 0) { $ret 0; }
+        c.client_ip <- ip;
+        $if (!bke_ip_trusted(l.s1, ip)) { $ret 0; }
+        $if (i == 0) { $ret 0; }
+        e <- i - 1;
+    }
+    $ret 0;
+}
+
+$fn:"bke_decompress_apply"(&BkeLayer l, &BkeCtx c) -> int64 {
+    $var: &[uint8] ce <- hc_hdr_get(c.rh, "content-encoding");
+    $var: uint64 cap <- l.b;
+    $var: uint64 n <- 0;
+    $var: int64 st <- 0;
+    $if (ce.len() == 0 || net_ieq(ce, "identity")) { $ret 0; }
+    $if (!net_ieq(ce, "gzip") && !net_ieq(ce, "x-gzip")) { bke_ctx_error(c, ERR_BACKEND_UNSUPPORTED_MEDIA_TYPE); c.stop <- 1; $ret 0; }
+    $if (cap > c.scratch.len()) { cap <- c.scratch.len(); }
+    st <- compress_gzip_decompress(c.body, c.scratch[0:cap], cap, &n);
+    $if (st != 0 || n > l.a * c.body.len() + 1024) {
+        $if (st == ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED || st == ERR_COMP_DST_BUFFER_TOO_SMALL || st == 0) { bke_ctx_error(c, ERR_BACKEND_DECOMPRESSION_LIMIT); }
+        $else { bke_ctx_error(c, ERR_BACKEND_PROTOCOL_VIOLATION); }
+        c.stop <- 1; $ret 0;
+    }
+    c.body <- c.scratch[0:n];
+    $ret 0;
+}

@@ -1,0 +1,35 @@
+$lang: 6;
+# core.vtra : pure logic and tables of the backend_fullstack module (doc: segment grammar, ISR/PPR machine); see docs/.vetra/std/backend/fullstack/INTERFACES.md.
+$import: ./errors;
+
+# app router segment grammar (doc 1.1) and the ISR/PPR machine (doc 4.2).
+# kinds: 0 static 1 dynamic [x] 2 catch_all [...x] 3 optional_catch_all [[...x]] 4 route_group (x) 5 parallel_slot @x 6 private _x 7 intercept (.)x
+$fn:"bfs_segment_kind"(&[uint8] f) -> uint64 {
+    $if (f.len() == 0) { $ret 0; }
+    $if (f.len() >= 7 && f[0] == '[' && f[1] == '[' && f[2] == '.' && f[3] == '.' && f[4] == '.') { $ret 3; }
+    $if (f.len() >= 5 && f[0] == '[' && f[1] == '.' && f[2] == '.' && f[3] == '.') { $ret 2; }
+    $if (f.len() >= 3 && f[0] == '[') { $ret 1; }
+    $if (f[0] == '(' && f.len() >= 3 && f[1] != '.' && f[f.len() - 1] == ')') { $ret 4; }
+    $if (f[0] == '(' && f.len() >= 3 && f[1] == '.') { $ret 7; }
+    $if (f[0] == '@' && f.len() >= 2) { $ret 5; }
+    $if (f[0] == '_') { $ret 6; }
+    $ret 0;
+}
+# 1 when the folder contributes a URL segment
+$fn:"bfs_segment_routable"(uint64 kind) -> bool { $ret kind == 0 || kind == 1 || kind == 2 || kind == 3 || kind == 7; }
+# priority at equal depth: static 0, dynamic 1, catch_all 2, optional_catch_all 3
+$fn:"bfs_segment_priority"(uint64 kind) -> uint64 { $if (kind == 0) { $ret 0; } $if (kind == 1) { $ret 1; } $if (kind == 2) { $ret 2; } $ret 3; }
+# ISR/PPR: 0 edge_hit 1 streaming_hole 2 stale_reval 3 rebuilding 4 purged
+# events: 0 dynamic_hole_detected 1 stream_flushed 2 ttl_expired 3 bg_reval_started 4 atomic_swap_ok 5 on_demand_purge_tag 6 next_request_miss; 99 illegal
+$fn:"bfs_isr_next"(uint64 st, uint64 ev) -> uint64 {
+    $if (ev == 5) { $ret 4; }
+    $if (st == 0 && ev == 0) { $ret 1; }
+    $if (st == 1 && ev == 1) { $ret 0; }
+    $if (st == 0 && ev == 2) { $ret 2; }
+    $if (st == 2 && ev == 3) { $ret 3; }
+    $if (st == 3 && ev == 4) { $ret 0; }
+    $if (st == 4 && ev == 6) { $ret 3; }
+    $ret 99;
+}
+# stale content is served in stale_reval and rebuilding
+$fn:"bfs_serves_stale"(uint64 st) -> bool { $ret st == 2 || st == 3; }

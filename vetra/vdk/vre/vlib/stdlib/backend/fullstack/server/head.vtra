@@ -1,0 +1,212 @@
+$lang: 6;
+# head.vtra : metadata head rendering (document section 2.2) and locale negotiation (section 2.3).
+#   $struct:BfsKv { k v }
+#   $struct:BfsMeta { title title_template default_title description canonical robots theme_color manifest_url }     empty text = absent
+#   bfs_metadata_build(&BfsMeta m, &[BfsKv] og, &[BfsKv] twitter, &[BfsKv] json_ld, &[uint8] out, &uint64 n) -> int64
+#       the head elements as HTML. Title: the page title put into title_template at "%s" (default_title when the page title is empty), at most 200 bytes, no control byte.
+#       description at most 300 bytes; canonical an absolute http or https URL without space or control byte (at most 2048); robots letters, comma, dash, colon, digit, space;
+#       theme_color #rgb or #rrggbb; manifest_url like canonical or a path; open graph and twitter keys [a-z0-9_:.]; json_ld each v one balanced JSON value, written with "<" as < so it cannot close the script element.
+#       every text is escaped for HTML. ERR_FULLSTACK_METADATA_INVALID for any rule broken or when out is too small (n is 0 then).
+#   bfs_i18n_negotiate(&[uint8] locales, &[uint8] default_locale, &[uint8] accept, &[uint8] out, &uint64 n) -> int64
+#       locales: comma separated tags of letters, digits and dash; Accept-Language list with q values (0 .. 1, three decimals; an item with a bad q is ignored; q 0 excludes). Highest q wins, first listed on a tie.
+#       an item matches a locale on equal tags (case insensitive), a bare language matches the first locale of that language, a regional tag falls back to its language; "*" gives the default. No match: the default.
+#       the locale is written as spelled in locales. ERR_FULLSTACK_I18N_UNSUPPORTED_LOCALE when default_locale is not in locales or a tag is malformed.
+$import: ../errors;
+$import: ../bytes;
+$import: ./text;
+
+$struct:BfsKv { &[uint8] k; &[uint8] v; }
+$struct:BfsMeta {
+    &[uint8] title;
+    &[uint8] title_template;
+    &[uint8] default_title;
+    &[uint8] description;
+    &[uint8] canonical;
+    &[uint8] robots;
+    &[uint8] theme_color;
+    &[uint8] manifest_url;
+}
+
+$fn:"bfs_url_ok"(&[uint8] u, bool allow_path) -> bool {
+    $var: uint64 i <- 0;
+    $if (u.len() == 0 || u.len() > 2048) { $ret false; }
+    $while (i < u.len()) { $if (u[i] <= 32 || u[i] == 127 || u[i] == '"' || u[i] == '<' || u[i] == '>' || u[i] == 92) { $ret false; } i += 1; }
+    $if (allow_path && u[0] == '/' && !(u.len() > 1 && u[1] == '/')) { $ret true; }
+    $ret (u.len() > 8 && bfs_eq_nocase(u[0:8], "https://")) || (u.len() > 7 && bfs_eq_nocase(u[0:7], "http://"));
+}
+
+$fn:"bfs_key_ok"(&[uint8] k) -> bool {
+    $var: uint64 i <- 0;
+    $if (k.len() == 0 || k.len() > 64) { $ret false; }
+    $while (i < k.len()) { $if (!((k[i] >= 'a' && k[i] <= 'z') || (k[i] >= '0' && k[i] <= '9') || k[i] == '_' || k[i] == ':' || k[i] == '.')) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"bfs_put_json_safe"(&[uint8] out, &uint64 o, &[uint8] t) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < t.len()) {
+        $if (t[i] == '<') { $if (!bfs_put(out, o, "\\u003c")) { $ret false; } }
+        $else $if (t[i] == '>') { $if (!bfs_put(out, o, "\\u003e")) { $ret false; } }
+        $else $if (t[i] == '&') { $if (!bfs_put(out, o, "\\u0026")) { $ret false; } }
+        $else { $if (!bfs_put_byte(out, o, t[i] as uint64)) { $ret false; } }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"bfs_meta_tags"(&[BfsKv] kv, &[uint8] attr, &[uint8] prefix, &[uint8] out, &uint64 o) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < kv.len()) {
+        $if (!bfs_key_ok(kv[i].k) || bfs_has_ctl(kv[i].v)) { $ret false; }
+        $if (!(bfs_put(out, o, "<meta ") && bfs_put(out, o, attr) && bfs_put(out, o, "=\"") && bfs_put(out, o, prefix) && bfs_put(out, o, kv[i].k) && bfs_put(out, o, "\" content=\"") && bfs_put_html(out, o, kv[i].v) && bfs_put(out, o, "\">"))) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"bfs_metadata_build"(&BfsMeta m, &[BfsKv] og, &[BfsKv] twitter, &[BfsKv] json_ld, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 o <- 0;
+    $var: uint64 i <- 0;
+    $var: bool ok <- true;
+    $var: &[uint8] base <- m.title;
+    $var: int64 at <- 0;
+    *n <- 0;
+    $if (base.len() == 0) { base <- m.default_title; }
+    $if (base.len() > 200 || bfs_has_ctl(base) || bfs_has_ctl(m.title_template) || m.title_template.len() > 100) { $ret ERR_FULLSTACK_METADATA_INVALID; }
+    ok <- bfs_put(out, &o, "<title>");
+    at <- bfs_find(m.title_template, "%s");
+    $if (m.title.len() > 0 && at >= 0) {
+        ok <- ok && bfs_put_html(out, &o, m.title_template[0:at as uint64]) && bfs_put_html(out, &o, base) && bfs_put_html(out, &o, m.title_template[at as uint64 + 2:m.title_template.len()]);
+    } $else { ok <- ok && bfs_put_html(out, &o, base); }
+    ok <- ok && bfs_put(out, &o, "</title>");
+    $if (m.description.len() > 0) {
+        $if (m.description.len() > 300 || bfs_has_ctl(m.description)) { $ret ERR_FULLSTACK_METADATA_INVALID; }
+        ok <- ok && bfs_put(out, &o, "<meta name=\"description\" content=\"") && bfs_put_html(out, &o, m.description) && bfs_put(out, &o, "\">");
+    }
+    $if (m.canonical.len() > 0) {
+        $if (!bfs_url_ok(m.canonical, false)) { $ret ERR_FULLSTACK_METADATA_INVALID; }
+        ok <- ok && bfs_put(out, &o, "<link rel=\"canonical\" href=\"") && bfs_put_html(out, &o, m.canonical) && bfs_put(out, &o, "\">");
+    }
+    $if (m.robots.len() > 0) {
+        i <- 0;
+        $while (i < m.robots.len()) { $if (!((m.robots[i] >= 'a' && m.robots[i] <= 'z') || (m.robots[i] >= '0' && m.robots[i] <= '9') || m.robots[i] == ',' || m.robots[i] == '-' || m.robots[i] == ':' || m.robots[i] == ' ')) { $ret ERR_FULLSTACK_METADATA_INVALID; } i += 1; }
+        ok <- ok && bfs_put(out, &o, "<meta name=\"robots\" content=\"") && bfs_put_html(out, &o, m.robots) && bfs_put(out, &o, "\">");
+    }
+    $if (m.theme_color.len() > 0) {
+        $if ((m.theme_color.len() != 4 && m.theme_color.len() != 7) || m.theme_color[0] != '#') { $ret ERR_FULLSTACK_METADATA_INVALID; }
+        i <- 1;
+        $while (i < m.theme_color.len()) { $if (bfs_hex_digit(m.theme_color[i] as uint64) < 0) { $ret ERR_FULLSTACK_METADATA_INVALID; } i += 1; }
+        ok <- ok && bfs_put(out, &o, "<meta name=\"theme-color\" content=\"") && bfs_put(out, &o, m.theme_color) && bfs_put(out, &o, "\">");
+    }
+    $if (m.manifest_url.len() > 0) {
+        $if (!bfs_url_ok(m.manifest_url, true)) { $ret ERR_FULLSTACK_METADATA_INVALID; }
+        ok <- ok && bfs_put(out, &o, "<link rel=\"manifest\" href=\"") && bfs_put_html(out, &o, m.manifest_url) && bfs_put(out, &o, "\">");
+    }
+    $if (!bfs_meta_tags(og, "property", "og:", out, &o) || !bfs_meta_tags(twitter, "name", "twitter:", out, &o)) { $ret ERR_FULLSTACK_METADATA_INVALID; }
+    i <- 0;
+    $while (i < json_ld.len()) {
+        $if (!bfs_json_ok(json_ld[i].v)) { $ret ERR_FULLSTACK_METADATA_INVALID; }
+        ok <- ok && bfs_put(out, &o, "<script type=\"application/ld+json\">") && bfs_put_json_safe(out, &o, json_ld[i].v) && bfs_put(out, &o, "</script>");
+        i += 1;
+    }
+    $if (!ok) { $ret ERR_FULLSTACK_METADATA_INVALID; }
+    *n <- o;
+    $ret 0;
+}
+
+$fn:"bfs_tag_ok"(&[uint8] t) -> bool {
+    $var: uint64 i <- 0;
+    $if (t.len() == 0 || t.len() > 35 || t[0] == '-' || t[t.len() - 1] == '-') { $ret false; }
+    $while (i < t.len()) { $if (!((t[i] >= 'a' && t[i] <= 'z') || (t[i] >= 'A' && t[i] <= 'Z') || (t[i] >= '0' && t[i] <= '9') || t[i] == '-')) { $ret false; } i += 1; }
+    $ret true;
+}
+
+# length of the primary language (up to the first dash)
+$fn:"bfs_lang_len"(&[uint8] t) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < t.len() && t[i] != '-') { i += 1; }
+    $ret i;
+}
+
+# index (1 based, 0 none) of the locale that serves the tag
+$fn:"bfs_locale_find"(&[uint8] locales, &[uint8] tag, &uint64 a, &uint64 b) -> bool {
+    $var: uint64 pos <- 0;
+    $var: uint64 la <- 0;
+    $var: uint64 lb <- 0;
+    $var: uint64 pl <- bfs_lang_len(tag);
+    $var: bool lang_hit <- false;
+    $while (bfs_csv_next(locales, &pos, &la, &lb)) {
+        $if (bfs_eq_nocase(locales[la:lb], tag)) { *a <- la; *b <- lb; $ret true; }
+    }
+    pos <- 0;
+    $while (bfs_csv_next(locales, &pos, &la, &lb)) {
+        $if (!lang_hit && bfs_lang_len(locales[la:lb]) == pl && bfs_eq_nocase(locales[la:la + pl], tag[0:pl])) {
+            *a <- la; *b <- lb; lang_hit <- true;
+        }
+    }
+    $ret lang_hit;
+}
+
+# q in thousandths, -1 for a malformed value
+$fn:"bfs_q_parse"(&[uint8] s) -> int64 {
+    $var: uint64 v <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 i <- 2;
+    $if (s.len() == 0 || (s[0] != '0' && s[0] != '1')) { $ret -1; }
+    $if (s.len() == 1) { $ret (s[0] - '0') as int64 * 1000; }
+    $if (s[1] != '.' || s.len() > 5) { $ret -1; }
+    v <- (s[0] - '0') * 1000;
+    d <- 100;
+    $while (i < s.len()) { $if (s[i] < '0' || s[i] > '9') { $ret -1; } v += (s[i] - '0') * d; d //= 10; i += 1; }
+    $if (v > 1000) { $ret -1; }
+    $ret v as int64;
+}
+
+$fn:"bfs_i18n_negotiate"(&[uint8] locales, &[uint8] default_locale, &[uint8] accept, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 pos <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 ta <- 0;
+    $var: uint64 tb <- 0;
+    $var: uint64 la <- 0;
+    $var: uint64 lb <- 0;
+    $var: uint64 ba <- 0;
+    $var: uint64 bb <- 0;
+    $var: int64 best <- 0;
+    $var: int64 q <- 0;
+    $var: uint64 semi <- 0;
+    $var: uint64 oa <- 0;
+    $var: uint64 da <- 0;
+    $var: uint64 db <- 0;
+    $var: uint64 ob <- 0;
+    $var: bool have <- false;
+    $var: bool hit <- false;
+    $var: uint64 o <- 0;
+    *n <- 0;
+    pos <- 0;
+    $while (bfs_csv_next(locales, &pos, &la, &lb)) { $if (!bfs_tag_ok(locales[la:lb])) { $ret ERR_FULLSTACK_I18N_UNSUPPORTED_LOCALE; } }
+    $if (!bfs_locale_find(locales, default_locale, &oa, &ob) || !bfs_eq_nocase(locales[oa:ob], default_locale)) { $ret ERR_FULLSTACK_I18N_UNSUPPORTED_LOCALE; }
+    ba <- oa; bb <- ob; da <- oa; db <- ob;
+    pos <- 0;
+    $while (bfs_csv_next(accept, &pos, &a, &b)) {
+        semi <- a;
+        $while (semi < b && accept[semi] != ';') { semi += 1; }
+        ta <- a; tb <- semi;
+        bfs_trim_range(accept, &ta, &tb);
+        q <- 1000;
+        $if (semi < b) {
+            la <- semi + 1; lb <- b;
+            bfs_trim_range(accept, &la, &lb);
+            $if (lb - la > 2 && (accept[la] == 'q' || accept[la] == 'Q') && accept[la + 1] == '=') { q <- bfs_q_parse(accept[la + 2:lb]); } $else { q <- -1; }
+        }
+        hit <- false;
+        $if (q > 0 && tb > ta) {
+            $if (accept[ta] == '*' && tb - ta == 1) { oa <- da; ob <- db; hit <- true; }
+            $else $if (bfs_tag_ok(accept[ta:tb])) { hit <- bfs_locale_find(locales, accept[ta:tb], &oa, &ob); }
+        }
+        $if (hit && (!have || q > best)) { have <- true; best <- q; ba <- oa; bb <- ob; }
+    }
+    $if (!bfs_put(out, &o, locales[ba:bb])) { $ret ERR_FULLSTACK_I18N_UNSUPPORTED_LOCALE; }
+    *n <- o;
+    $ret 0;
+}

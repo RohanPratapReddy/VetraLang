@@ -1,0 +1,53 @@
+$lang: 6;
+# ring.vtra : single producer, single consumer frame ring over a byte region (document section 5); the region is the shared memory map, the head and tail positions are the two cursors.
+#   bdsk_shm_open(&BdskShm r, &[uint8] channel_id, &[uint8] region) -> int64     channel id snake_case (1..31), region a power of two between 64 and 1048576 bytes; ERR_DESKTOP_IPC_PAYLOAD_INVALID otherwise
+#   bdsk_shm_write(&BdskShm r, &[uint8] frame) -> int64      frame = u32 little endian length then bytes, wrapping around the end; 1 when it does not fit now (backpressure); ERR_DESKTOP_IPC_PAYLOAD_INVALID when a frame can never fit (length + 4 > capacity - 1) or is empty
+#   bdsk_shm_read(&BdskShm r, &[uint8] out, &uint64 n) -> int64    0 and the oldest frame, 1 when empty; ERR_DESKTOP_IPC_PAYLOAD_INVALID when out is too small (the frame stays) or the stored length is corrupt
+#   bdsk_shm_used(&BdskShm r) -> uint64
+$import: ../errors;
+$import: ../bytes;
+
+$struct:BdskShm {
+    &[uint8] data;
+    uint64 head;
+    uint64 tail;
+}
+
+$fn:"bdsk_shm_open"(&BdskShm r, &[uint8] channel_id, &[uint8] region) -> int64 {
+    $var: uint64 n <- region.len();
+    $if (!bdsk_name_ok(channel_id, 31) || n < 64 || n > 1048576 || (n & (n - 1)) != 0) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    r.data <- region; r.head <- 0; r.tail <- 0;
+    $ret 0;
+}
+
+$fn:"bdsk_shm_used"(&BdskShm r) -> uint64 { $ret r.tail - r.head; }
+
+$fn:"bdsk_shm_write"(&BdskShm r, &[uint8] frame) -> int64 {
+    $var: uint64 cap <- r.data.len();
+    $var: uint64 need <- frame.len() + 4;
+    $var: uint64 i <- 0;
+    $if (frame.len() == 0 || need > cap - 1) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    $if ((r.tail - r.head) + need > cap - 1) { $ret 1; }
+    $while (i < 4) { r.data[(r.tail + i) & (cap - 1)] <- ((frame.len() >&s (i * 8)) & 255) as uint8; i += 1; }
+    i <- 0;
+    $while (i < frame.len()) { r.data[(r.tail + 4 + i) & (cap - 1)] <- frame[i]; i += 1; }
+    r.tail += need;
+    $ret 0;
+}
+
+$fn:"bdsk_shm_read"(&BdskShm r, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 cap <- r.data.len();
+    $var: uint64 len <- 0;
+    $var: uint64 i <- 0;
+    *n <- 0;
+    $if (r.tail == r.head) { $ret 1; }
+    $if (r.tail - r.head < 4) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    $while (i < 4) { len <- len | ((r.data[(r.head + i) & (cap - 1)] as uint64) <&s (i * 8)); i += 1; }
+    $if (len == 0 || len + 4 > r.tail - r.head) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    $if (out.len() < len) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    i <- 0;
+    $while (i < len) { out[i] <- r.data[(r.head + 4 + i) & (cap - 1)]; i += 1; }
+    r.head += len + 4;
+    *n <- len;
+    $ret 0;
+}

@@ -1,0 +1,82 @@
+$lang: 6;
+# response.vtra : HTTP/1.1 response writing (RFC 9110 and 9112): status line with the reason phrase, header block, framing headers set by the writer, body.
+#   bke_http_response_write(uint64 status, &HcHeaders h, &[uint8] body, bool head_only, bool close, &[uint8] out, &uint64 len) -> int64
+#         0, ERR_BACKEND_HEADER_TOO_LARGE when out is too short. A status outside 100 .. 599 is written as 500. Content-Length, Transfer-Encoding and Connection headers of h are ignored: the writer
+#         sets Content-Length (not for 1xx and 204, nor for 304 unless the caller gave one) and "Connection: close" when close. head_only (HEAD) writes the headers with the length of the body but no body bytes.
+#   bke_http_response_chunk_head(uint64 status, &HcHeaders h, bool close, &[uint8] out, &uint64 len) -> int64     head of a chunked response (Transfer-Encoding: chunked)
+#   bke_http_chunk(&[uint8] data, &[uint8] out, &uint64 len) -> int64      one chunk "size CRLF data CRLF";  bke_http_chunk_end(&[uint8] out, &uint64 len) -> int64   the final "0 CRLF CRLF"
+#   bke_status_reason(uint64 status) -> &[uint8]
+$import: ../../../net/transport;
+$import: ../errors;
+$import: ../core;
+
+$fn:"bke_status_reason"(uint64 status) -> &[uint8] {
+    $ret hc_status_reason(status);
+}
+
+$fn:"bke_response_status_line"(&NetOut w, uint64 status) {
+    $var: &[uint8] reason <- hc_status_reason(status);
+    net_out_str(w, "HTTP/1.1 "); net_out_dec(w, status); net_out_byte(w, ' '); net_out_str(w, reason); net_out_str(w, "\r\n");
+    $ret;
+}
+
+$fn:"bke_response_headers"(&NetOut w, &HcHeaders h) {
+    $var: uint64 i <- 0;
+    $while (i < h.count) {
+        $if (h.items[i].live == 1 && !net_ieq(hc_hdr_name(h, i), "content-length") && !net_ieq(hc_hdr_name(h, i), "transfer-encoding") && !net_ieq(hc_hdr_name(h, i), "connection")) {
+            net_out_str(w, hc_hdr_name(h, i)); net_out_str(w, ": "); net_out_str(w, hc_hdr_value(h, i)); net_out_str(w, "\r\n");
+        }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"bke_http_response_write"(uint64 status, &HcHeaders h, &[uint8] body, bool head_only, bool close, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 st <- bke_status_clamp(status);
+    $var: bool no_body <- (st >= 100 && st < 200) || st == 204;
+    net_out_init(&w, out);
+    bke_response_status_line(&w, st);
+    bke_response_headers(&w, h);
+    $if (!no_body) {
+        $if (st == 304 && !hc_hdr_has(h, "content-length") && body.len() == 0) { }
+        $else { net_out_str(&w, "Content-Length: "); net_out_dec(&w, body.len()); net_out_str(&w, "\r\n"); }
+    }
+    $if (close) { net_out_str(&w, "Connection: close\r\n"); }
+    net_out_str(&w, "\r\n");
+    $if (!head_only && !no_body && st != 304) { net_out_str(&w, body); }
+    *len <- w.pos;
+    $if (net_out_status(&w) != 0) { $ret ERR_BACKEND_HEADER_TOO_LARGE; }
+    $ret 0;
+}
+
+$fn:"bke_http_response_chunk_head"(uint64 status, &HcHeaders h, bool close, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    net_out_init(&w, out);
+    bke_response_status_line(&w, bke_status_clamp(status));
+    bke_response_headers(&w, h);
+    net_out_str(&w, "Transfer-Encoding: chunked\r\n");
+    $if (close) { net_out_str(&w, "Connection: close\r\n"); }
+    net_out_str(&w, "\r\n");
+    *len <- w.pos;
+    $if (net_out_status(&w) != 0) { $ret ERR_BACKEND_HEADER_TOO_LARGE; }
+    $ret 0;
+}
+
+$fn:"bke_http_chunk"(&[uint8] data, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    net_out_init(&w, out);
+    net_out_hex(&w, data.len(), 1); net_out_str(&w, "\r\n"); net_out_str(&w, data); net_out_str(&w, "\r\n");
+    *len <- w.pos;
+    $if (net_out_status(&w) != 0) { $ret ERR_BACKEND_HEADER_TOO_LARGE; }
+    $ret 0;
+}
+
+$fn:"bke_http_chunk_end"(&[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    net_out_init(&w, out);
+    net_out_str(&w, "0\r\n\r\n");
+    *len <- w.pos;
+    $if (net_out_status(&w) != 0) { $ret ERR_BACKEND_HEADER_TOO_LARGE; }
+    $ret 0;
+}

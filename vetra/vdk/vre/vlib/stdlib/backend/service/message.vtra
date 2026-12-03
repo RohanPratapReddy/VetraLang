@@ -1,0 +1,111 @@
+$lang: 6;
+# message.vtra : names, messages and RFC 9457 problem documents of the backend error codes.
+#   bke_error_name(int64 err) -> &[uint8]       "ERR_BACKEND_BODY_TOO_LARGE" ... ("ERR_BACKEND_UNKNOWN" for any other value)
+#   bke_error_message(int64 err) -> &[uint8]    one line of human text
+#   bke_error_to_problem(int64 err, uint64 reading, &[uint8] instance, &[uint8] out, &uint64 len, &uint64 status) -> int64
+#         {"type":"urn:vetra:backend:<name lower case>","title":"<reason phrase>","status":N,"detail":"<message>","instance":"<escaped instance>"}; status from bke_error_http_status(err, reading);
+#         0 or ERR_BACKEND_HEADER_TOO_LARGE when out is short
+$import: ../../net/transport;
+$import: ./errors;
+$import: ./core;
+
+$fn:"bke_error_name"(int64 e) -> &[uint8] {
+    $if (e == ERR_BACKEND_BIND_FAILED) { $ret "ERR_BACKEND_BIND_FAILED"; }
+    $if (e == ERR_BACKEND_TLS_CONFIG_INVALID) { $ret "ERR_BACKEND_TLS_CONFIG_INVALID"; }
+    $if (e == ERR_BACKEND_HEADER_TOO_LARGE) { $ret "ERR_BACKEND_HEADER_TOO_LARGE"; }
+    $if (e == ERR_BACKEND_BODY_TOO_LARGE) { $ret "ERR_BACKEND_BODY_TOO_LARGE"; }
+    $if (e == ERR_BACKEND_REQUEST_TIMEOUT) { $ret "ERR_BACKEND_REQUEST_TIMEOUT"; }
+    $if (e == ERR_BACKEND_CIRCUIT_OPEN) { $ret "ERR_BACKEND_CIRCUIT_OPEN"; }
+    $if (e == ERR_BACKEND_RATE_LIMITED) { $ret "ERR_BACKEND_RATE_LIMITED"; }
+    $if (e == ERR_BACKEND_DI_CYCLE_DETECTED) { $ret "ERR_BACKEND_DI_CYCLE_DETECTED"; }
+    $if (e == ERR_BACKEND_DI_MISSING_PROVIDER) { $ret "ERR_BACKEND_DI_MISSING_PROVIDER"; }
+    $if (e == ERR_BACKEND_UPSTREAM_UNREACHABLE) { $ret "ERR_BACKEND_UPSTREAM_UNREACHABLE"; }
+    $if (e == ERR_BACKEND_DRAIN_TIMEOUT) { $ret "ERR_BACKEND_DRAIN_TIMEOUT"; }
+    $if (e == ERR_BACKEND_DI_CAPTIVE_DEPENDENCY) { $ret "ERR_BACKEND_DI_CAPTIVE_DEPENDENCY"; }
+    $if (e == ERR_BACKEND_ACME_FAILED) { $ret "ERR_BACKEND_ACME_FAILED"; }
+    $if (e == ERR_BACKEND_ACME_CHALLENGE_FAILED) { $ret "ERR_BACKEND_ACME_CHALLENGE_FAILED"; }
+    $if (e == ERR_BACKEND_PROTOCOL_VIOLATION) { $ret "ERR_BACKEND_PROTOCOL_VIOLATION"; }
+    $if (e == ERR_BACKEND_HTTP2_RESET_FLOOD) { $ret "ERR_BACKEND_HTTP2_RESET_FLOOD"; }
+    $if (e == ERR_BACKEND_OVERLOADED) { $ret "ERR_BACKEND_OVERLOADED"; }
+    $if (e == ERR_BACKEND_PATH_TRAVERSAL) { $ret "ERR_BACKEND_PATH_TRAVERSAL"; }
+    $if (e == ERR_BACKEND_RANGE_NOT_SATISFIABLE) { $ret "ERR_BACKEND_RANGE_NOT_SATISFIABLE"; }
+    $if (e == ERR_BACKEND_UNSUPPORTED_MEDIA_TYPE) { $ret "ERR_BACKEND_UNSUPPORTED_MEDIA_TYPE"; }
+    $if (e == ERR_BACKEND_PROXY_LOOP) { $ret "ERR_BACKEND_PROXY_LOOP"; }
+    $if (e == ERR_BACKEND_HOST_INVALID) { $ret "ERR_BACKEND_HOST_INVALID"; }
+    $if (e == ERR_BACKEND_CONFIG_INVALID) { $ret "ERR_BACKEND_CONFIG_INVALID"; }
+    $if (e == ERR_BACKEND_LIFECYCLE_HOOK_FAILED) { $ret "ERR_BACKEND_LIFECYCLE_HOOK_FAILED"; }
+    $if (e == ERR_BACKEND_CANCELLED) { $ret "ERR_BACKEND_CANCELLED"; }
+    $if (e == ERR_BACKEND_DECOMPRESSION_LIMIT) { $ret "ERR_BACKEND_DECOMPRESSION_LIMIT"; }
+    $if (e == ERR_BACKEND_CLIENT_DISCONNECTED) { $ret "ERR_BACKEND_CLIENT_DISCONNECTED"; }
+    $if (e == ERR_BACKEND_UNSUPPORTED_VERSION) { $ret "ERR_BACKEND_UNSUPPORTED_VERSION"; }
+    $if (e == ERR_BACKEND_IO_ERRNO) { $ret "ERR_BACKEND_IO_ERRNO"; }
+    $if (e == ERR_BACKEND_INTERNAL) { $ret "ERR_BACKEND_INTERNAL"; }
+    $ret "ERR_BACKEND_UNKNOWN";
+}
+
+$fn:"bke_error_message"(int64 e) -> &[uint8] {
+    $if (e == ERR_BACKEND_BIND_FAILED) { $ret "the listener address could not be bound"; }
+    $if (e == ERR_BACKEND_TLS_CONFIG_INVALID) { $ret "the TLS configuration is invalid"; }
+    $if (e == ERR_BACKEND_HEADER_TOO_LARGE) { $ret "the request header section is too large"; }
+    $if (e == ERR_BACKEND_BODY_TOO_LARGE) { $ret "the request body is larger than the limit"; }
+    $if (e == ERR_BACKEND_REQUEST_TIMEOUT) { $ret "the request did not complete in time"; }
+    $if (e == ERR_BACKEND_CIRCUIT_OPEN) { $ret "the circuit breaker is open"; }
+    $if (e == ERR_BACKEND_RATE_LIMITED) { $ret "too many requests"; }
+    $if (e == ERR_BACKEND_DI_CYCLE_DETECTED) { $ret "the dependency graph has a cycle"; }
+    $if (e == ERR_BACKEND_DI_MISSING_PROVIDER) { $ret "a dependency has no provider"; }
+    $if (e == ERR_BACKEND_UPSTREAM_UNREACHABLE) { $ret "the upstream server could not be reached"; }
+    $if (e == ERR_BACKEND_DRAIN_TIMEOUT) { $ret "in-flight requests did not finish while draining"; }
+    $if (e == ERR_BACKEND_DI_CAPTIVE_DEPENDENCY) { $ret "a singleton depends on a scoped provider"; }
+    $if (e == ERR_BACKEND_ACME_FAILED) { $ret "the ACME order failed"; }
+    $if (e == ERR_BACKEND_ACME_CHALLENGE_FAILED) { $ret "the ACME challenge failed"; }
+    $if (e == ERR_BACKEND_PROTOCOL_VIOLATION) { $ret "the request violates the HTTP protocol"; }
+    $if (e == ERR_BACKEND_HTTP2_RESET_FLOOD) { $ret "too many stream resets"; }
+    $if (e == ERR_BACKEND_OVERLOADED) { $ret "the server is shedding load"; }
+    $if (e == ERR_BACKEND_PATH_TRAVERSAL) { $ret "the path leaves the served root"; }
+    $if (e == ERR_BACKEND_RANGE_NOT_SATISFIABLE) { $ret "the requested range cannot be satisfied"; }
+    $if (e == ERR_BACKEND_UNSUPPORTED_MEDIA_TYPE) { $ret "the media type is not supported"; }
+    $if (e == ERR_BACKEND_PROXY_LOOP) { $ret "the request is looping through proxies"; }
+    $if (e == ERR_BACKEND_HOST_INVALID) { $ret "the Host is not served here"; }
+    $if (e == ERR_BACKEND_CONFIG_INVALID) { $ret "the configuration is invalid"; }
+    $if (e == ERR_BACKEND_LIFECYCLE_HOOK_FAILED) { $ret "a lifecycle hook failed"; }
+    $if (e == ERR_BACKEND_CANCELLED) { $ret "the request was cancelled"; }
+    $if (e == ERR_BACKEND_DECOMPRESSION_LIMIT) { $ret "the decompressed body is over the limit"; }
+    $if (e == ERR_BACKEND_CLIENT_DISCONNECTED) { $ret "the client disconnected"; }
+    $if (e == ERR_BACKEND_UNSUPPORTED_VERSION) { $ret "the HTTP version is not supported"; }
+    $if (e == ERR_BACKEND_IO_ERRNO) { $ret "an operating system call failed"; }
+    $if (e == ERR_BACKEND_INTERNAL) { $ret "internal error"; }
+    $ret "unknown error";
+}
+
+$fn:"bke_json_text"(&NetOut w, &[uint8] s) {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    net_out_byte(w, '"');
+    $while (i < s.len()) {
+        c <- s[i] as uint64;
+        $if (c == '"' || c == 92) { net_out_byte(w, 92); net_out_byte(w, c); }
+        $else $if (c < 32) { net_out_str(w, "\\u00"); net_out_hex(w, c, 2); }
+        $else { net_out_byte(w, c); }
+        i += 1;
+    }
+    net_out_byte(w, '"');
+    $ret;
+}
+
+$fn:"bke_error_to_problem"(int64 e, uint64 reading, &[uint8] instance, &[uint8] out, &uint64 len, &uint64 status) -> int64 {
+    $var: NetOut w;
+    $var: uint64 st <- bke_error_http_status(e, reading);
+    $var: &[uint8] name <- bke_error_name(e);
+    $var: uint64 i <- 0;
+    net_out_init(&w, out);
+    net_out_str(&w, "{\"type\":\"urn:vetra:backend:");
+    $while (i < name.len()) { net_out_byte(&w, net_lower(name[i] as uint64)); i += 1; }
+    net_out_str(&w, "\",\"title\":"); bke_json_text(&w, hc_status_reason(st));
+    net_out_str(&w, ",\"status\":"); net_out_dec(&w, st);
+    net_out_str(&w, ",\"detail\":"); bke_json_text(&w, bke_error_message(e));
+    net_out_str(&w, ",\"instance\":"); bke_json_text(&w, instance);
+    net_out_byte(&w, '}');
+    *len <- w.pos; *status <- st;
+    $if (net_out_status(&w) != 0) { $ret ERR_BACKEND_HEADER_TOO_LARGE; }
+    $ret 0;
+}

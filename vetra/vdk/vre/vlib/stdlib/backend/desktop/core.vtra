@@ -1,0 +1,48 @@
+$lang: 6;
+# core.vtra : pure logic and tables of the backend_desktop module (doc: capability globs, updater machine); see docs/.vetra/std/backend/desktop/INTERFACES.md.
+$import: ./errors;
+
+# capability scope globs ('*' within a segment, '**' across segments), default-deny evaluation (doc 1.2) and the updater machine (doc 4.1).
+$fn:"bdsk_glob"(&[uint8] pat, &[uint8] s) -> bool {
+    $if (pat.len() == 0) { $ret s.len() == 0; }
+    $if (pat.len() >= 2 && pat[0] == '*' && pat[1] == '*') {
+        $var: uint64 k <- 0;
+        $while (k <= s.len()) { $if (bdsk_glob(pat[2:pat.len()], s[k:s.len()])) { $ret true; } k += 1; }
+        $ret false;
+    }
+    $if (pat[0] == '*') {
+        $var: uint64 m <- 0;
+        $while (true) {
+            $if (bdsk_glob(pat[1:pat.len()], s[m:s.len()])) { $ret true; }
+            $if (m >= s.len() || s[m] == '/') { $ret false; }
+            m += 1;
+        }
+    }
+    $if (s.len() == 0 || pat[0] != s[0]) { $ret false; }
+    $ret bdsk_glob(pat[1:pat.len()], s[1:s.len()]);
+}
+# deny matched -> 0; else allow matched -> 1; else 0 (default deny). Inputs are the match verdicts of the deny and allow patterns.
+$fn:"bdsk_decide"(uint64 deny_hit, uint64 allow_hit) -> uint64 {
+    $if (deny_hit == 1) { $ret 0; }
+    $if (allow_hit == 1) { $ret 1; }
+    $ret 0;
+}
+# permission id "<namespace>:<action>": exactly one colon, both sides nonempty
+$fn:"bdsk_permission_ok"(&[uint8] id) -> bool {
+    $var: uint64 i <- 0; $var: uint64 colon <- 0; $var: uint64 n <- 0;
+    $while (i < id.len()) { $if (id[i] == ':') { colon <- i; n += 1; } i += 1; }
+    $ret n == 1 && colon > 0 && colon + 1 < id.len();
+}
+# updater: 0 up_to_date 1 checking 2 downloading 3 verifying_sig 4 ready_restart 5 failed
+# events: 0 check_now 1 newer_found 2 already_latest 3 download_done 4 sig_verified 5 error 6 apply_failed 7 reset; 99 = illegal
+$fn:"bdsk_updater_next"(uint64 st, uint64 ev) -> uint64 {
+    $if (st == 0 && ev == 0) { $ret 1; }
+    $if (st == 1 && ev == 1) { $ret 2; }
+    $if (st == 1 && ev == 2) { $ret 0; }
+    $if (st == 2 && ev == 3) { $ret 3; }
+    $if (st == 3 && ev == 4) { $ret 4; }
+    $if ((st == 1 || st == 2 || st == 3) && ev == 5) { $ret 5; }
+    $if (st == 4 && ev == 6) { $ret 5; }
+    $if (st == 5 && ev == 7) { $ret 0; }
+    $ret 99;
+}

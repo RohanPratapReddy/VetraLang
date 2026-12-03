@@ -1,0 +1,190 @@
+$lang: 6;
+# request.vtra : HTTP/1.1 request head parser with the normative checks of the document table (request smuggling, header limits, target forms, Host, framing).
+#   $struct:BkeLimits { max_header_bytes max_headers max_target_bytes max_body_bytes }          bke_limits_default(&BkeLimits l)  16 KiB, 100, 8 KiB, 1 MiB
+#   $struct:BkeRequest { method minor head_len target_off target_len path_off path_len query_off query_len host_off host_len body_kind content_length keep_alive expect_continue form }
+#         method is HC_GET .. HC_PATCH or BKE_METHOD_OTHER (99, a valid token the server does not know); offsets index the data given to the parser except the path, which is the normalised path in the buffer given
+#   bke_http_request_parse(&[uint8] data, &BkeLimits lim, &HcHeaders h, &[uint8] pathbuf, &BkeRequest r) -> int64
+#         0 when the head is complete (r.head_len bytes), HC_NEED_MORE (1) when it is not, else an ERR_BACKEND_* status:
+#         PROTOCOL_VIOLATION (400, close): bare LF, obs-fold, space before the colon, bad request line, missing or duplicate Host, Content-Length with Transfer-Encoding, differing or malformed
+#         Content-Length, a Transfer-Encoding that is not exactly chunked, a bad target; HEADER_TOO_LARGE (431): head or field count over the limits; UNSUPPORTED_VERSION (505): HTTP/2 and later, HTTP/0.9
+#         PATH_TRAVERSAL (403): ".." above the root
+#   bke_request_header(&HcHeaders h, &[uint8] name) -> &[uint8]   first value;  bke_request_header_joined(&HcHeaders h, &[uint8] name, &[uint8] out, &uint64 len) -> int64   all values joined with ", "
+$import: ../../../net/transport;
+$import: ../errors;
+$import: ./target;
+
+$const: uint64 BKE_METHOD_OTHER <- 99;
+
+$struct:BkeLimits {
+    uint64 max_header_bytes;
+    uint64 max_headers;
+    uint64 max_target_bytes;
+    uint64 max_body_bytes;
+}
+
+$struct:BkeRequest {
+    uint64 method;
+    uint64 minor;
+    uint64 head_len;
+    uint64 target_off;
+    uint64 target_len;
+    uint64 path_off;
+    uint64 path_len;
+    uint64 query_off;
+    uint64 query_len;
+    uint64 host_off;
+    uint64 host_len;
+    uint64 body_kind;
+    uint64 content_length;
+    uint64 keep_alive;
+    uint64 expect_continue;
+    uint64 form;
+}
+
+$fn:"bke_limits_default"(&BkeLimits l) {
+    l.max_header_bytes <- 16384; l.max_headers <- 100; l.max_target_bytes <- 8192; l.max_body_bytes <- 1048576;
+    $ret;
+}
+
+$fn:"bke_request_header"(&HcHeaders h, &[uint8] name) -> &[uint8] {
+    $ret hc_hdr_get(h, name);
+}
+
+$fn:"bke_request_header_joined"(&HcHeaders h, &[uint8] name, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 n <- hc_hdr_count_named(h, name);
+    $var: uint64 k <- 0;
+    net_out_init(&w, out);
+    $while (k < n) {
+        $if (k > 0) { net_out_str(&w, ", "); }
+        net_out_str(&w, hc_hdr_value(h, hc_hdr_find(h, name, k) as uint64));
+        k += 1;
+    }
+    *len <- w.pos;
+    $if (net_out_status(&w) != 0) { $ret ERR_BACKEND_HEADER_TOO_LARGE; }
+    $ret 0;
+}
+
+# index of the first byte after the blank line, 0 when there is none yet; a bare LF is reported as head_end = max
+$fn:"bke_head_end"(&[uint8] d, &uint64 bare_lf) -> uint64 {
+    $var: uint64 i <- 0;
+    *bare_lf <- 0;
+    $while (i < d.len()) {
+        $if (d[i] == 10 && (i == 0 || d[i - 1] != 13)) { *bare_lf <- 1; $ret 0; }
+        $if (d[i] == 10 && i >= 3 && d[i - 1] == 13 && d[i - 2] == 10 && d[i - 3] == 13) { $ret i + 1; }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"bke_map_header_status"(int64 st) -> int64 {
+    $if (st == ERR_HTTP_HEADER_TOO_LARGE) { $ret ERR_BACKEND_HEADER_TOO_LARGE; }
+    $ret ERR_BACKEND_PROTOCOL_VIOLATION;
+}
+
+$fn:"bke_http_request_parse"(&[uint8] d, &BkeLimits lim, &HcHeaders h, &[uint8] pathbuf, &BkeRequest r) -> int64 {
+    $var: uint64 bare <- 0;
+    $var: uint64 end <- bke_head_end(d, &bare);
+    $var: uint64 le <- 0;
+    $var: uint64 sp1 <- 0;
+    $var: uint64 sp2 <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $var: int64 m <- 0;
+    $var: uint64 consumed <- 0;
+    $var: uint64 path_end <- 0;
+    $var: uint64 qs <- 0;
+    $var: uint64 form <- 0;
+    $var: uint64 plen <- 0;
+    $var: uint64 cnt <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 clv <- 0;
+    $var: uint64 first <- 0;
+    $var: &[uint8] ver <- d[0:0];
+    $var: &[uint8] tgt <- d[0:0];
+    $var: &[uint8] te <- d[0:0];
+    $if (bare == 1) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+    $if (end == 0) {
+        $if (d.len() > lim.max_header_bytes) { $ret ERR_BACKEND_HEADER_TOO_LARGE; }
+        $ret HC_NEED_MORE;
+    }
+    $if (end > lim.max_header_bytes) { $ret ERR_BACKEND_HEADER_TOO_LARGE; }
+    # request line: METHOD SP target SP HTTP-version CRLF, single spaces
+    le <- 0;
+    $while (d[le] != 13) { le += 1; }
+    $if (le == 0) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+    sp1 <- 0;
+    $while (sp1 < le && d[sp1] != ' ') { sp1 += 1; }
+    $if (sp1 == 0 || sp1 >= le) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+    sp2 <- sp1 + 1;
+    $while (sp2 < le && d[sp2] != ' ') { sp2 += 1; }
+    $if (sp2 >= le || sp2 == sp1 + 1) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+    ver <- d[sp2 + 1:le];
+    tgt <- d[sp1 + 1:sp2];
+    $if (!hc_hdr_token_ok(d[0:sp1])) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+    $if (tgt.len() > lim.max_target_bytes) { $ret ERR_BACKEND_HEADER_TOO_LARGE; }
+    $if (!net_starts(ver, "HTTP/")) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+    $if (net_eq(ver, "HTTP/1.1")) { r.minor <- 1; }
+    $else $if (net_eq(ver, "HTTP/1.0")) { r.minor <- 0; }
+    $else $if (ver.len() == 8 && ver[6] == '.' && ver[5] >= '0' && ver[5] <= '9' && ver[7] >= '0' && ver[7] <= '9') { $ret ERR_BACKEND_UNSUPPORTED_VERSION; }
+    $else $if (ver.len() == 6 && ver[5] >= '0' && ver[5] <= '9') { $ret ERR_BACKEND_UNSUPPORTED_VERSION; }
+    $else { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+    m <- hc_method_parse(d[0:sp1]);
+    $if (m < 0) { r.method <- BKE_METHOD_OTHER; } $else { r.method <- m as uint64; }
+    st <- bke_target_split(tgt, r.method, &path_end, &qs, &form);
+    $if (st != 0) { $ret st; }
+    r.form <- form;
+    r.target_off <- sp1 + 1; r.target_len <- tgt.len();
+    r.query_off <- 0; r.query_len <- 0; r.path_len <- 0; r.path_off <- 0;
+    $if (form == BKE_FORM_ORIGIN || form == BKE_FORM_ABSOLUTE) {
+        $var: uint64 ps <- 0;
+        $if (form == BKE_FORM_ABSOLUTE) {
+            ps <- net_find(tgt, "://", 0) as uint64 + 3;
+            $while (ps < tgt.len() && tgt[ps] != '/' && tgt[ps] != '?') { ps += 1; }
+        }
+        $if (ps >= path_end) {
+            $if (pathbuf.len() < 1) { $ret ERR_BACKEND_HEADER_TOO_LARGE; }
+            pathbuf[0] <- '/'; plen <- 1;
+        } $else {
+            st <- bke_path_normalize(tgt[ps:path_end], pathbuf, &plen);
+            $if (st != 0) { $ret st; }
+        }
+        r.path_len <- plen;
+        $if (qs > 0) { r.query_off <- sp1 + 1 + qs; r.query_len <- tgt.len() - qs; }
+    }
+    # header fields
+    st <- hc_hdr_parse_block(h, d[le + 2:end], true, &consumed);
+    $if (st == HC_NEED_MORE) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+    $if (st != 0) { $ret bke_map_header_status(st); }
+    $if (h.count > lim.max_headers) { $ret ERR_BACKEND_HEADER_TOO_LARGE; }
+    r.head_len <- end;
+    # Host: exactly one, non empty, for HTTP/1.1
+    cnt <- hc_hdr_count_named(h, "host");
+    $if (cnt > 1) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+    $if (r.minor == 1 && (cnt == 0 || hc_hdr_get(h, "host").len() == 0)) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+    r.host_off <- 0; r.host_len <- 0;
+    # framing
+    r.body_kind <- HC_BODY_NONE; r.content_length <- 0;
+    cnt <- hc_hdr_count_named(h, "content-length");
+    $if (hc_hdr_has(h, "transfer-encoding")) {
+        $if (cnt > 0) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+        $if (r.minor == 0) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+        $if (hc_hdr_count_named(h, "transfer-encoding") != 1) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+        te <- hc_hdr_get(h, "transfer-encoding");
+        $if (!net_ieq(te, "chunked")) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+        r.body_kind <- HC_BODY_CHUNKED;
+    } $else $if (cnt > 0) {
+        k <- 0;
+        $while (k < cnt) {
+            $if (!hc_content_length_value(hc_hdr_value(h, hc_hdr_find(h, "content-length", k) as uint64), &clv)) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+            $if (k > 0 && clv != first) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+            first <- clv; k += 1;
+        }
+        r.body_kind <- HC_BODY_LENGTH; r.content_length <- first;
+    }
+    r.keep_alive <- 0;
+    $if (hc_connection_reusable(r.minor, h, r.body_kind)) { r.keep_alive <- 1; }
+    r.expect_continue <- 0;
+    $if (net_ieq(hc_hdr_get(h, "expect"), "100-continue")) { r.expect_continue <- 1; }
+    $ret 0;
+}

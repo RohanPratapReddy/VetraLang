@@ -1,0 +1,275 @@
+$lang: 6;
+# routes.vtra : the app router route table and resolution (document sections 1.1 and 1.2).
+#   $struct:BfsRoutes { text lens ids count }    up to 32 routes, patterns up to 95 bytes; a pattern is the folder path of the route: "/blog/[id]", "/(marketing)/about", "/docs/[...slug]", "/shop/[[...cat]]", "/@modal/photo" ...
+#   bfs_route_init(&BfsRoutes t)
+#   bfs_route_add(&BfsRoutes t, &[uint8] pattern, uint64 id) -> int64
+#       route groups (x) and parallel slots @x do not contribute to the URL, a private folder _x makes the route not routable (answer 1: skipped); a catch-all must be the last routable segment; parameter names are letters, digits and _ (1..31) and unique inside a pattern;
+#       two routes with the same URL shape (parameter names ignored) are ERR_FULLSTACK_ROUTE_CONFLICT; a malformed segment is ERR_FULLSTACK_ROUTE_CONFLICT as well; table full: ERR_FULLSTACK_ROUTE_CONFLICT
+#   $struct:BfsParams { names name_lens values val_lens count }    up to 8 parameters, names 32 bytes, values 128 bytes
+#   bfs_router_resolve(&BfsRoutes t, &[uint8] path, &BfsParams p, &uint64 id) -> int64
+#       0 matched; 1 not found (404); 2 bad request (400: not absolute, empty interior segment, "." or ".." segment after one percent decoding, a decoded slash or NUL, over 128 bytes per segment, more than 16 segments);
+#       3 redirect (308) for a trailing slash (not the root); priority per segment: static, dynamic, catch-all, optional catch-all (the best route wins); a catch-all value is its segments joined by "/"; an optional catch-all also matches its parent
+#   bfs_param_get(&BfsParams p, &[uint8] name, &[uint8] out, &uint64 n) -> bool
+$import: ../errors;
+$import: ../core;
+$import: ../bytes;
+
+$struct:BfsRoutes {
+    Arr[uint8:3072] text;
+    Arr[uint64:32] lens;
+    Arr[uint64:32] ids;
+    uint64 count;
+}
+
+$struct:BfsParams {
+    Arr[uint8:256] names;
+    Arr[uint64:8] name_lens;
+    Arr[uint8:1024] values;
+    Arr[uint64:8] val_lens;
+    uint64 count;
+}
+
+$fn:"bfs_route_init"(&BfsRoutes t) { t.count <- 0; $ret; }
+
+$fn:"bfs_name_ok"(&[uint8] n) -> bool {
+    $var: uint64 i <- 0;
+    $if (n.len() == 0 || n.len() > 31) { $ret false; }
+    $while (i < n.len()) { $if (!((n[i] >= 'a' && n[i] <= 'z') || (n[i] >= 'A' && n[i] <= 'Z') || (n[i] >= '0' && n[i] <= '9') || n[i] == '_')) { $ret false; } i += 1; }
+    $ret true;
+}
+
+# the parameter name inside [x], [...x], [[...x]]
+$fn:"bfs_seg_name"(&[uint8] f, uint64 kind) -> &[uint8] {
+    $if (kind == 1) { $ret f[1:f.len() - 1]; }
+    $if (kind == 2) { $ret f[4:f.len() - 1]; }
+    $ret f[5:f.len() - 2];
+}
+
+# shape of a pattern: the URL segments, each as one byte code 's' (static, followed by the text), 'd', 'c', 'o'; written as text "s:name/d/c" ; returns false for a bad pattern, skipped = true for a private folder
+$fn:"bfs_shape"(&[uint8] pat, &[uint8] shape, &uint64 n, &bool skipped) -> bool {
+    $var: uint64 i <- 1;
+    $var: uint64 st <- 1;
+    $var: uint64 kind <- 0;
+    $var: uint64 o <- 0;
+    $var: bool tail <- false;
+    $var: uint64 np <- 0;
+    $var: uint64 q <- 0;
+    $var: Arr[uint64:8] pn;
+    $var: Arr[uint64:8] pl;
+    $var: uint64 k <- 0;
+    $var: &[uint8] seg <- pat[0:0];
+    *skipped <- false; *n <- 0;
+    $if (pat.len() == 0 || pat.len() > 95 || pat[0] != '/') { $ret false; }
+    $if (pat.len() == 1) { *n <- 0; $ret true; }
+    $while (i <= pat.len()) {
+        $if (i == pat.len() || pat[i] == '/') {
+            $if (i == st) { $ret false; }
+            seg <- pat[st:i];
+            kind <- bfs_segment_kind(seg);
+            $if (kind == 6) { *skipped <- true; }
+            $else $if (kind == 4 || kind == 5) { st <- st; }
+            $else $if (kind == 7) { $ret false; }
+            $else {
+                $if (tail) { $ret false; }
+                $if (kind == 0) {
+                    q <- 0;
+                    $while (q < seg.len()) { $if (seg[q] == '[' || seg[q] == ']' || seg[q] == '(' || seg[q] == ')' || seg[q] == '@' || seg[q] <= 32 || seg[q] == '%' || seg[q] == '?' || seg[q] == '#') { $ret false; } q += 1; }
+                    $if (seg.len() == 2 && seg[0] == '.' && seg[1] == '.') { $ret false; }
+                    $if (seg.len() == 1 && seg[0] == '.') { $ret false; }
+                    $if (o > 0 && !bfs_put_byte(shape, &o, '/')) { $ret false; }
+                    $if (!bfs_put_byte(shape, &o, 's') || !bfs_put_byte(shape, &o, ':') || !bfs_put(shape, &o, seg)) { $ret false; }
+                } $else {
+                    $if (!bfs_name_ok(bfs_seg_name(seg, kind))) { $ret false; }
+                    k <- 0;
+                    $while (k < np) { $if (bfs_eq(pat[pn[k]:pn[k] + pl[k]], bfs_seg_name(seg, kind))) { $ret false; } k += 1; }
+                    $if (np >= 8) { $ret false; }
+                    pn[np] <- st + 5; $if (kind == 1) { pn[np] <- st + 1; } $if (kind == 2) { pn[np] <- st + 4; }
+                    pl[np] <- bfs_seg_name(seg, kind).len(); np += 1;
+                    $if (kind >= 2) { tail <- true; }
+                    $if (o > 0 && !bfs_put_byte(shape, &o, '/')) { $ret false; }
+                    $if (kind == 1) { $if (!bfs_put_byte(shape, &o, 'd')) { $ret false; } }
+                    $else $if (kind == 2) { $if (!bfs_put_byte(shape, &o, 'c')) { $ret false; } }
+                    $else { $if (!bfs_put_byte(shape, &o, 'o')) { $ret false; } }
+                }
+            }
+            st <- i + 1;
+        }
+        i += 1;
+    }
+    *n <- o;
+    $ret true;
+}
+
+$fn:"bfs_route_add"(&BfsRoutes t, &[uint8] pattern, uint64 id) -> int64 {
+    $var: Arr[uint8:192] shape;
+    $var: Arr[uint8:192] other;
+    $var: uint64 n <- 0;
+    $var: uint64 m <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: bool skipped <- false;
+    $var: bool sk2 <- false;
+    $if (!bfs_shape(pattern, shape[0:192], &n, &skipped) || t.count >= 32) { $ret ERR_FULLSTACK_ROUTE_CONFLICT; }
+    $if (skipped) { $ret 1; }
+    $while (i < t.count) {
+        bfs_shape(t.text[i * 96:i * 96 + t.lens[i]], other[0:192], &m, &sk2);
+        $if (bfs_eq(shape[0:n], other[0:m])) { $ret ERR_FULLSTACK_ROUTE_CONFLICT; }
+        i += 1;
+    }
+    $while (k < pattern.len()) { t.text[t.count * 96 + k] <- pattern[k]; k += 1; }
+    t.lens[t.count] <- pattern.len(); t.ids[t.count] <- id; t.count += 1;
+    $ret 0;
+}
+
+# request segments: percent decoded once; 0 ok, 1 absent route (not used), 2 bad request, 3 redirect
+$fn:"bfs_split"(&[uint8] path, &[uint8] store, &[uint64] lens, &uint64 n) -> int64 {
+    $var: uint64 i <- 1;
+    $var: uint64 st <- 1;
+    $var: uint64 o <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 h <- 0;
+    $var: int64 l <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 segstart <- 0;
+    *n <- 0;
+    $if (path.len() == 0 || path[0] != '/' || path.len() > 2048) { $ret 2; }
+    $if (path.len() == 1) { $ret 0; }
+    $if (path[path.len() - 1] == '/') { $ret 3; }
+    $while (i <= path.len()) {
+        $if (i == path.len() || path[i] == '/') {
+            $if (i == st || *n >= 16) { $ret 2; }
+            segstart <- o; k <- st;
+            $while (k < i) {
+                c <- path[k] as uint64;
+                $if (c == '%') {
+                    $if (k + 2 >= i) { $ret 2; }
+                    h <- bfs_hex_digit(path[k + 1] as uint64); l <- bfs_hex_digit(path[k + 2] as uint64);
+                    $if (h < 0 || l < 0) { $ret 2; }
+                    c <- ((h * 16) + l) as uint64; k += 2;
+                    $if (c == '/' || c == 0) { $ret 2; }
+                }
+                $if (c < 32 || c == 127 || o - segstart >= 128 || o >= store.len()) { $ret 2; }
+                store[o] <- c as uint8; o += 1; k += 1;
+            }
+            lens[*n] <- o - segstart;
+            $if ((o - segstart == 1 && store[segstart] == '.') || (o - segstart == 2 && store[segstart] == '.' && store[segstart + 1] == '.')) { $ret 2; }
+            *n += 1;
+            st <- i + 1;
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+# match one route against the request segments: score (smaller is better) or false
+$fn:"bfs_match"(&[uint8] pat, &[uint8] store, &[uint64] lens, uint64 n, &BfsParams p, &uint64 score) -> bool {
+    $var: uint64 i <- 1;
+    $var: uint64 st <- 1;
+    $var: uint64 k <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 digit <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 nm <- 0;
+    $var: uint64 vo <- 0;
+    $var: &[uint8] seg <- pat[0:0];
+    $var: &[uint8] name <- pat[0:0];
+    *score <- 0; p.count <- 0;
+    $var: uint64 depth <- 0;
+    $if (pat.len() == 1) { $ret n == 0; }
+    $while (i <= pat.len()) {
+        $if (i == pat.len() || pat[i] == '/') {
+            seg <- pat[st:i];
+            kind <- bfs_segment_kind(seg);
+            $if (kind == 4 || kind == 5 || kind == 6) { st <- st; }
+            $else {
+                $if (kind == 0) {
+                    $if (k >= n || !bfs_eq(store[pos:pos + lens[k]], seg)) { $ret false; }
+                    pos += lens[k]; k += 1; digit <- 0;
+                } $else $if (kind == 1) {
+                    $if (k >= n || p.count >= 8) { $ret false; }
+                    name <- bfs_seg_name(seg, kind);
+                    nm <- p.count; j <- 0;
+                    $while (j < name.len()) { p.names[nm * 32 + j] <- name[j]; j += 1; }
+                    p.name_lens[nm] <- name.len();
+                    j <- 0;
+                    $while (j < lens[k]) { p.values[nm * 128 + j] <- store[pos + j]; j += 1; }
+                    p.val_lens[nm] <- lens[k]; p.count += 1;
+                    pos += lens[k]; k += 1; digit <- 1;
+                } $else {
+                    $if ((kind == 2 && k >= n) || p.count >= 8) { $ret false; }
+                    name <- bfs_seg_name(seg, kind);
+                    nm <- p.count; j <- 0;
+                    $while (j < name.len()) { p.names[nm * 32 + j] <- name[j]; j += 1; }
+                    p.name_lens[nm] <- name.len();
+                    vo <- 0;
+                    $while (k < n) {
+                        $if (vo > 0) { $if (vo >= 128) { $ret false; } p.values[nm * 128 + vo] <- '/'; vo += 1; }
+                        j <- 0;
+                        $while (j < lens[k]) { $if (vo >= 128) { $ret false; } p.values[nm * 128 + vo] <- store[pos + j]; vo += 1; j += 1; }
+                        pos += lens[k]; k += 1;
+                    }
+                    p.val_lens[nm] <- vo; p.count += 1;
+                    digit <- kind;
+                }
+                $if (depth < 16) { *score <- *score + (digit <&s ((15 - depth) * 2)); }
+                depth += 1;
+            }
+            st <- i + 1;
+        }
+        i += 1;
+    }
+    $ret k == n;
+}
+
+$fn:"bfs_router_resolve"(&BfsRoutes t, &[uint8] path, &BfsParams p, &uint64 id) -> int64 {
+    $var: Arr[uint8:2048] store;
+    $var: Arr[uint64:16] lens;
+    $var: BfsParams cur;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 score <- 0;
+    $var: uint64 best <- 0;
+    $var: uint64 q <- 0;
+    $var: uint64 z <- 0;
+    $var: bool have <- false;
+    $var: int64 st <- bfs_split(path, store[0:2048], lens[0:16], &n);
+    p.count <- 0;
+    $if (st != 0) { $ret st; }
+    $while (i < t.count) {
+        $if (bfs_match(t.text[i * 96:i * 96 + t.lens[i]], store[0:2048], lens[0:16], n, &cur, &score)) {
+            $if (!have || score < best) {
+                have <- true; best <- score; *id <- t.ids[i];
+                p.count <- cur.count;
+                q <- 0;
+                $while (q < cur.count) {
+                    p.name_lens[q] <- cur.name_lens[q]; p.val_lens[q] <- cur.val_lens[q];
+                    z <- 0;
+                    $while (z < 32) { p.names[q * 32 + z] <- cur.names[q * 32 + z]; z += 1; }
+                    z <- 0;
+                    $while (z < 128) { p.values[q * 128 + z] <- cur.values[q * 128 + z]; z += 1; }
+                    q += 1;
+                }
+            }
+        }
+        i += 1;
+    }
+    $if (!have) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"bfs_param_get"(&BfsParams p, &[uint8] name, &[uint8] out, &uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    *n <- 0;
+    $while (i < p.count) {
+        $if (bfs_eq(p.names[i * 32:i * 32 + p.name_lens[i]], name)) {
+            $if (out.len() < p.val_lens[i]) { $ret false; }
+            $while (k < p.val_lens[i]) { out[k] <- p.values[i * 128 + k]; k += 1; }
+            *n <- p.val_lens[i];
+            $ret true;
+        }
+        i += 1;
+    }
+    $ret false;
+}

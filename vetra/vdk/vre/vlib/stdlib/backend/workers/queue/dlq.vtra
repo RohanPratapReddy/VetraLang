@@ -1,0 +1,37 @@
+$lang: 6;
+# dlq.vtra : the dead letter queue of the task queue.
+#   bwk_dlq_replay(&BwkQueue q, uint64 id, uint64 now_ms, &uint64 count) -> int64     moves the dead task id (0 = every dead task) back to ready with a fresh execution count; *count tasks moved.
+#         0; ERR_WORKERS_UNKNOWN_TASK for an id that is not dead
+#   bwk_dlq_peek(&BwkQueue q, uint64 nth, &uint64 id, &uint64 last_err, &uint64 attempts) -> bool      the nth (from 0) dead task in slot order
+$import: ../errors;
+$import: ./store;
+
+$fn:"bwk_dlq_replay"(&BwkQueue q, uint64 id, uint64 now_ms, &uint64 count) -> int64 {
+    $var: uint64 i <- 0;
+    *count <- 0;
+    $if (id != 0) {
+        i <- bwk_queue_find(q, id);
+        $if (i == BWK_Q_SLOTS || q.tasks[i].state != 3) { $ret ERR_WORKERS_UNKNOWN_TASK; }
+    }
+    i <- 0;
+    $while (i < BWK_Q_SLOTS) {
+        $if (q.tasks[i].state == 3 && (id == 0 || q.tasks[i].id == id)) {
+            q.tasks[i].state <- 1; q.tasks[i].attempts <- 0; q.tasks[i].visible_ms <- now_ms; q.tasks[i].last_err <- 0;
+            *count <- *count + 1;
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"bwk_dlq_peek"(&BwkQueue q, uint64 nth, &uint64 id, &uint64 last_err, &uint64 attempts) -> bool {
+    $var: uint64 i <- 0; $var: uint64 seen <- 0;
+    $while (i < BWK_Q_SLOTS) {
+        $if (q.tasks[i].state == 3) {
+            $if (seen == nth) { *id <- q.tasks[i].id; *last_err <- q.tasks[i].last_err; *attempts <- q.tasks[i].attempts; $ret true; }
+            seen += 1;
+        }
+        i += 1;
+    }
+    $ret false;
+}

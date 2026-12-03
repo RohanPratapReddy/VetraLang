@@ -1,0 +1,138 @@
+$lang: 6;
+# dbus.vtra : D-Bus message codec (little endian, specification "D-Bus Specification", wire format) for method calls, and the desktop notification call org.freedesktop.Notifications.Notify.
+#   $struct:BdskDb { buf len err }   writer over caller memory; err is 1 once something did not fit (later writes are dropped)
+#   bdsk_db_init(&BdskDb w, &[uint8] buf), bdsk_db_pad(&BdskDb w, uint64 align), bdsk_db_byte(&BdskDb w, uint64 b), bdsk_db_u32(&BdskDb w, uint64 v), bdsk_db_i32(&BdskDb w, int64 v)
+#   bdsk_db_str(&BdskDb w, &[uint8] s)     STRING / OBJECT_PATH: u32 length, bytes, NUL      bdsk_db_sig(&BdskDb w, &[uint8] s)  SIGNATURE: byte length, bytes, NUL
+#   bdsk_db_arr_begin(&BdskDb w, uint64 elem_align, &uint64 lenpos, &uint64 start) / bdsk_db_arr_end(&BdskDb w, uint64 lenpos, uint64 start)    array length prefix patched at the end
+#   bdsk_db_var_str(&BdskDb w, &[uint8] s), bdsk_db_var_byte(&BdskDb w, uint64 b), bdsk_db_var_bool(&BdskDb w, uint64 b)    variants of type s, y, b
+#   bdsk_dbus_method_call(&[uint8] out, &uint64 n, uint64 serial, &[uint8] dest, &[uint8] path, &[uint8] iface, &[uint8] member, &[uint8] sig, &[uint8] body) -> int64
+#       a complete message: header (fields PATH, INTERFACE, DESTINATION, SIGNATURE when the signature is not empty, MEMBER: the order of the GLib reference marshaller), padding to 8, body; ERR_DESKTOP_IPC_PAYLOAD_INVALID for a bad name or when out is too small
+#   bdsk_notification_show(&[uint8] title, &[uint8] body, &[uint8] icon, &[uint8] action_id, uint64 urgency, uint64 serial, &[uint8] out, &uint64 n) -> int64
+#       Notify(app_name "vetra", replaces_id 0, icon, title, body, actions ["default", "Open"] when action_id is not empty (the id is the label key), hints urgency y when urgency <= 2, timeout -1);
+#       title 1..256, body at most 4096, no NUL; ERR_DESKTOP_IPC_PAYLOAD_INVALID otherwise
+$import: ../errors;
+$import: ../bytes;
+
+$struct:BdskDb {
+    &[uint8] buf;
+    uint64 len;
+    uint64 err;
+}
+
+$fn:"bdsk_db_init"(&BdskDb w, &[uint8] buf) { w.buf <- buf; w.len() <- 0; w.err <- 0; $ret; }
+$fn:"bdsk_db_byte"(&BdskDb w, uint64 b) { $if (w.len() < w.buf.len()) { w.buf[w.len()] <- b as uint8; w.len() += 1; } $else { w.err <- 1; } $ret; }
+$fn:"bdsk_db_pad"(&BdskDb w, uint64 a) { $while (w.len() % a != 0 && w.err == 0) { bdsk_db_byte(w, 0); } $ret; }
+$fn:"bdsk_db_u32"(&BdskDb w, uint64 v) {
+    bdsk_db_pad(w, 4);
+    bdsk_db_byte(w, v & 255); bdsk_db_byte(w, (v >&s 8) & 255); bdsk_db_byte(w, (v >&s 16) & 255); bdsk_db_byte(w, (v >&s 24) & 255);
+    $ret;
+}
+$fn:"bdsk_db_i32"(&BdskDb w, int64 v) { bdsk_db_u32(w, (v as uint64) & 0xFFFFFFFF); $ret; }
+$fn:"bdsk_db_str"(&BdskDb w, &[uint8] s) {
+    $var: uint64 i <- 0;
+    bdsk_db_u32(w, s.len());
+    $while (i < s.len()) { bdsk_db_byte(w, s[i] as uint64); i += 1; }
+    bdsk_db_byte(w, 0);
+    $ret;
+}
+$fn:"bdsk_db_sig"(&BdskDb w, &[uint8] s) {
+    $var: uint64 i <- 0;
+    bdsk_db_byte(w, s.len());
+    $while (i < s.len()) { bdsk_db_byte(w, s[i] as uint64); i += 1; }
+    bdsk_db_byte(w, 0);
+    $ret;
+}
+$fn:"bdsk_db_arr_begin"(&BdskDb w, uint64 elem_align, &uint64 lenpos, &uint64 start) {
+    bdsk_db_u32(w, 0);
+    *lenpos <- w.len() - 4;
+    bdsk_db_pad(w, elem_align);
+    *start <- w.len();
+    $ret;
+}
+$fn:"bdsk_db_arr_end"(&BdskDb w, uint64 lenpos, uint64 start) {
+    $var: uint64 n <- w.len() - start;
+    $if (w.err == 0) {
+        w.buf[lenpos] <- (n & 255) as uint8; w.buf[lenpos + 1] <- ((n >&s 8) & 255) as uint8;
+        w.buf[lenpos + 2] <- ((n >&s 16) & 255) as uint8; w.buf[lenpos + 3] <- ((n >&s 24) & 255) as uint8;
+    }
+    $ret;
+}
+$fn:"bdsk_db_var_str"(&BdskDb w, &[uint8] s) { bdsk_db_sig(w, "s"); bdsk_db_str(w, s); $ret; }
+$fn:"bdsk_db_var_byte"(&BdskDb w, uint64 b) { bdsk_db_sig(w, "y"); bdsk_db_byte(w, b); $ret; }
+$fn:"bdsk_db_var_bool"(&BdskDb w, uint64 b) { bdsk_db_sig(w, "b"); bdsk_db_u32(w, b & 1); $ret; }
+
+# header field: STRUCT (byte code, VARIANT of type s, o or g)
+$fn:"bdsk_db_field"(&BdskDb w, uint64 code, &[uint8] t, uint64 kind) {
+    bdsk_db_pad(w, 8);
+    bdsk_db_byte(w, code);
+    $if (kind == 0) { bdsk_db_sig(w, "s"); bdsk_db_str(w, t); }
+    $else $if (kind == 1) { bdsk_db_sig(w, "o"); bdsk_db_str(w, t); }
+    $else { bdsk_db_sig(w, "g"); bdsk_db_sig(w, t); }
+    $ret;
+}
+
+$fn:"bdsk_dbus_name_ok"(&[uint8] n, uint64 kind) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 segs <- 1;
+    $var: uint64 c <- 0;
+    $if (n.len() == 0 || n.len() > 255) { $ret false; }
+    $if (kind == 1) {
+        $if (n[0] != '/') { $ret false; }
+        $if (n.len() == 1) { $ret true; }
+        $if (n[n.len() - 1] == '/') { $ret false; }
+    }
+    $while (i < n.len()) {
+        c <- n[i] as uint64;
+        $if (kind == 1) { $if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '/')) { $ret false; } $if (c == '/' && i > 0 && n[i - 1] == '/') { $ret false; } }
+        $else { $if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-' || c == ':')) { $ret false; } $if (c == '.') { segs += 1; } }
+        i += 1;
+    }
+    $if (kind == 2) { $ret segs >= 2 && n[0] != '.' && n[n.len() - 1] != '.'; }
+    $ret true;
+}
+
+$fn:"bdsk_dbus_method_call"(&[uint8] out, &uint64 n, uint64 serial, &[uint8] dest, &[uint8] path, &[uint8] iface, &[uint8] member, &[uint8] sig, &[uint8] body) -> int64 {
+    $var: BdskDb w;
+    $var: uint64 lp <- 0;
+    $var: uint64 st <- 0;
+    $var: uint64 i <- 0;
+    *n <- 0;
+    $if (!bdsk_dbus_name_ok(dest, 2) || !bdsk_dbus_name_ok(path, 1) || !bdsk_dbus_name_ok(iface, 2) || member.len() == 0 || member.len() > 255 || serial == 0 || serial > 0xFFFFFFFF) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    $while (i < member.len()) { $if (!((member[i] >= 'a' && member[i] <= 'z') || (member[i] >= 'A' && member[i] <= 'Z') || member[i] == '_' || (i > 0 && member[i] >= '0' && member[i] <= '9'))) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; } i += 1; }
+    bdsk_db_init(&w, out);
+    bdsk_db_byte(&w, 'l'); bdsk_db_byte(&w, 1); bdsk_db_byte(&w, 0); bdsk_db_byte(&w, 1);
+    bdsk_db_u32(&w, body.len()); bdsk_db_u32(&w, serial);
+    bdsk_db_arr_begin(&w, 8, &lp, &st);
+    bdsk_db_field(&w, 1, path, 1);
+    bdsk_db_field(&w, 2, iface, 0);
+    bdsk_db_field(&w, 6, dest, 0);
+    $if (sig.len() > 0) { bdsk_db_field(&w, 8, sig, 2); }
+    bdsk_db_field(&w, 3, member, 0);
+    bdsk_db_arr_end(&w, lp, st);
+    bdsk_db_pad(&w, 8);
+    i <- 0;
+    $while (i < body.len()) { bdsk_db_byte(&w, body[i] as uint64); i += 1; }
+    $if (w.err != 0) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    *n <- w.len();
+    $ret 0;
+}
+
+$fn:"bdsk_notification_show"(&[uint8] title, &[uint8] body, &[uint8] icon, &[uint8] action_id, uint64 urgency, uint64 serial, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:5120] b;
+    $var: BdskDb w;
+    $var: uint64 lp <- 0;
+    $var: uint64 st <- 0;
+    *n <- 0;
+    $if (title.len() == 0 || title.len() > 256 || body.len() > 4096 || icon.len() > 128 || action_id.len() > 64 || bdsk_has_ctl(title) || bdsk_has_ctl(icon) || bdsk_has_ctl(action_id)) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    bdsk_db_init(&w, b[0:5120]);
+    bdsk_db_str(&w, "vetra"); bdsk_db_u32(&w, 0); bdsk_db_str(&w, icon); bdsk_db_str(&w, title); bdsk_db_str(&w, body);
+    bdsk_db_arr_begin(&w, 4, &lp, &st);
+    $if (action_id.len() > 0) { bdsk_db_str(&w, "default"); bdsk_db_str(&w, "Open"); }
+    bdsk_db_arr_end(&w, lp, st);
+    bdsk_db_arr_begin(&w, 8, &lp, &st);
+    $if (urgency <= 2) { bdsk_db_pad(&w, 8); bdsk_db_str(&w, "urgency"); bdsk_db_var_byte(&w, urgency); }
+    bdsk_db_arr_end(&w, lp, st);
+    bdsk_db_i32(&w, -1);
+    $if (w.err != 0) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    $ret bdsk_dbus_method_call(out, n, serial, "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify", "susssasa{sv}i", b[0:w.len()]);
+}

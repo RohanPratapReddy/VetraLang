@@ -1,0 +1,50 @@
+$lang: 6;
+# bytes.vtra : bounded byte writer and small helpers shared by the parts of the desktop module.
+#   bdsk_put(&[uint8] out, &uint64 o, &[uint8] t) -> bool, bdsk_put_byte(&[uint8] out, &uint64 o, uint64 b) -> bool, bdsk_put_u64(&[uint8] out, &uint64 o, uint64 v) -> bool (decimal)
+#   bdsk_eq(&[uint8] a, &[uint8] b) -> bool, bdsk_name_ok(&[uint8] n, uint64 max) -> bool (a-z 0-9 _ , starts with a letter, 1..max bytes)
+#   bdsk_has_ctl(&[uint8] t) -> bool   any byte below 32 or 127
+#   bdsk_fnv(&[uint8] t) -> uint64     64 bit FNV-1a, a non secret bucket hash
+$fn:"bdsk_put"(&[uint8] out, &uint64 o, &[uint8] t) -> bool {
+    $var: uint64 i <- 0;
+    $if (*o + t.len() > out.len()) { $ret false; }
+    $while (i < t.len()) { out[*o + i] <- t[i]; i += 1; }
+    *o += t.len();
+    $ret true;
+}
+$fn:"bdsk_put_byte"(&[uint8] out, &uint64 o, uint64 b) -> bool {
+    $if (*o >= out.len()) { $ret false; }
+    out[*o] <- b as uint8; *o += 1;
+    $ret true;
+}
+$fn:"bdsk_put_u64"(&[uint8] out, &uint64 o, uint64 v) -> bool {
+    $var: Arr[uint8:24] t;
+    $var: uint64 k <- 0;
+    $var: uint64 r <- v;
+    $if (r == 0) { $ret bdsk_put_byte(out, o, '0'); }
+    $while (r > 0) { t[k] <- ('0' + r % 10) as uint8; r //= 10; k += 1; }
+    $while (k > 0) { k -= 1; $if (!bdsk_put_byte(out, o, t[k] as uint64)) { $ret false; } }
+    $ret true;
+}
+$fn:"bdsk_eq"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len() != b.len()) { $ret false; }
+    $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"bdsk_name_ok"(&[uint8] n, uint64 max) -> bool {
+    $var: uint64 i <- 0;
+    $if (n.len() == 0 || n.len() > max || !(n[0] >= 'a' && n[0] <= 'z')) { $ret false; }
+    $while (i < n.len()) { $if (!((n[i] >= 'a' && n[i] <= 'z') || (n[i] >= '0' && n[i] <= '9') || n[i] == '_')) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"bdsk_has_ctl"(&[uint8] t) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < t.len()) { $if (t[i] < 32 || t[i] == 127) { $ret true; } i += 1; }
+    $ret false;
+}
+$fn:"bdsk_fnv"(&[uint8] t) -> uint64 {
+    $var: uint64 h <- 0xcbf29ce484222325;
+    $var: uint64 i <- 0;
+    $while (i < t.len()) { h <- (h ^ (t[i] as uint64)) * 0x100000001b3; i += 1; }
+    $ret h;
+}

@@ -1,0 +1,254 @@
+$lang: 6;
+# json_pick.vtra : read access to JSON text (RFC 8259) without building a tree: validation, member and element lookup, dotted paths, typed getters. The text is validated once with the strict scanner
+# of std/core/encoding (no trailing commas, comments, NaN, leading zeros, lone surrogates, depth over 64); the lookups then walk the validated bytes.
+#   bke_json_valid(&[uint8] s) -> bool                 strict RFC 8259 text (depth at most 64)
+#   BKE_JSON_OBJECT 0, ARRAY 1, STRING 2, NUMBER 3, TRUE 4, FALSE 5, NULL 6
+#   bke_json_skip(&[uint8] s, uint64 pos, &uint64 vs, &uint64 ve) -> int64        the value that starts at or after pos (white space skipped): span vs .. ve (end exclusive; strings include their quotes); 0 or ERR_BACKEND_PROTOCOL_VIOLATION
+#   bke_json_kind(&[uint8] s, uint64 vs) -> uint64    kind of the value starting at vs
+#   bke_json_member(&[uint8] obj, &[uint8] key, &uint64 vs, &uint64 ve) -> bool    value of the member of an object text (the last of equal keys wins, as most parsers do)
+#   bke_json_element(&[uint8] arr, uint64 index, &uint64 vs, &uint64 ve) -> bool
+#   bke_json_count(&[uint8] arr) -> uint64            number of elements of an array text, members of an object text, 0 otherwise
+#   bke_json_path(&[uint8] json, &[uint8] path, &uint64 vs, &uint64 ve) -> bool    "a.b", "items.2.name": a segment is an object key, or an index when the value is an array
+#   bke_json_text(&[uint8] json, &[uint8] path, &[uint8] out, &uint64 len) -> int64   the string at the path, escapes resolved (UTF-8): 0, ERR_BACKEND_PROTOCOL_VIOLATION (absent, not a string or out too short)
+#   bke_json_number(&[uint8] json, &[uint8] path, &int64 out) -> int64               an integer number at the path (no fraction or exponent): 0, ERR_BACKEND_PROTOCOL_VIOLATION
+#   bke_json_bool(&[uint8] json, &[uint8] path, &bool out) -> int64
+$import: ../../../../_base/encoding/codec;
+$import: ../../../net/transport;
+$import: ../errors;
+
+$const: uint64 BKE_JSON_OBJECT <- 0;
+$const: uint64 BKE_JSON_ARRAY <- 1;
+$const: uint64 BKE_JSON_STRING <- 2;
+$const: uint64 BKE_JSON_NUMBER <- 3;
+$const: uint64 BKE_JSON_TRUE <- 4;
+$const: uint64 BKE_JSON_FALSE <- 5;
+$const: uint64 BKE_JSON_NULL <- 6;
+
+$fn:"bke_json_valid"(&[uint8] s) -> bool {
+    $var: EncError e;
+    enc_error_clear(&e);
+    $ret enc_json_validate(s, 64, &e) == 0;
+}
+
+$fn:"bke_json_ws"(&[uint8] s, uint64 p) -> uint64 {
+    $var: uint64 i <- p;
+    $while (i < s.len() && (s[i] == ' ' || s[i] == 9 || s[i] == 10 || s[i] == 13)) { i += 1; }
+    $ret i;
+}
+
+$fn:"bke_json_skip"(&[uint8] s, uint64 pos, &uint64 vs, &uint64 ve) -> int64 {
+    $var: uint64 i <- bke_json_ws(s, pos);
+    $var: uint64 depth <- 0;
+    $var: bool instr <- false;
+    $if (i >= s.len()) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+    *vs <- i;
+    $if (s[i] == '"') {
+        i += 1;
+        $while (i < s.len() && s[i] != '"') { $if (s[i] == 92) { i += 1; } i += 1; }
+        $if (i >= s.len()) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+        *ve <- i + 1; $ret 0;
+    }
+    $if (s[i] == '{' || s[i] == '[') {
+        $while (i < s.len()) {
+            $if (instr) {
+                $if (s[i] == 92) { i += 1; }
+                $else $if (s[i] == '"') { instr <- false; }
+            } $else {
+                $if (s[i] == '"') { instr <- true; }
+                $else $if (s[i] == '{' || s[i] == '[') { depth += 1; }
+                $else $if (s[i] == '}' || s[i] == ']') {
+                    depth -= 1;
+                    $if (depth == 0) { *ve <- i + 1; $ret 0; }
+                }
+            }
+            i += 1;
+        }
+        $ret ERR_BACKEND_PROTOCOL_VIOLATION;
+    }
+    $while (i < s.len() && s[i] != ',' && s[i] != '}' && s[i] != ']' && s[i] != ' ' && s[i] != 9 && s[i] != 10 && s[i] != 13) { i += 1; }
+    *ve <- i;
+    $ret 0;
+}
+
+$fn:"bke_json_kind"(&[uint8] s, uint64 vs) -> uint64 {
+    $if (vs >= s.len()) { $ret BKE_JSON_NULL; }
+    $if (s[vs] == '{') { $ret BKE_JSON_OBJECT; }
+    $if (s[vs] == '[') { $ret BKE_JSON_ARRAY; }
+    $if (s[vs] == '"') { $ret BKE_JSON_STRING; }
+    $if (s[vs] == 't') { $ret BKE_JSON_TRUE; }
+    $if (s[vs] == 'f') { $ret BKE_JSON_FALSE; }
+    $if (s[vs] == 'n') { $ret BKE_JSON_NULL; }
+    $ret BKE_JSON_NUMBER;
+}
+
+# one object member at position p (after '{' or ','): key span in ks .. ke (inside the quotes), value span; next position after the value
+$fn:"bke_json_next_member"(&[uint8] s, uint64 p, &uint64 ks, &uint64 ke, &uint64 vs, &uint64 ve, &uint64 next) -> int64 {
+    $var: uint64 q <- bke_json_ws(s, p);
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 i <- 0;
+    $if (q >= s.len() || s[q] == '}') { $ret 1; }
+    $if (s[q] != '"') { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+    $if (bke_json_skip(s, q, &a, &b) != 0) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+    *ks <- a + 1; *ke <- b - 1;
+    i <- bke_json_ws(s, b);
+    $if (i >= s.len() || s[i] != ':') { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+    $if (bke_json_skip(s, i + 1, vs, ve) != 0) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+    i <- bke_json_ws(s, *ve);
+    $if (i < s.len() && s[i] == ',') { *next <- i + 1; } $else { *next <- i; }
+    $ret 0;
+}
+
+# raw key equals the text (escapes in the key are resolved first)
+$fn:"bke_json_key_is"(&[uint8] s, uint64 ks, uint64 ke, &[uint8] key) -> bool {
+    $var: Arr[uint8:256] tmp;
+    $var: EncError e;
+    $var: int64 n <- 0;
+    $var: uint64 i <- ks;
+    $var: bool esc <- false;
+    $while (i < ke) { $if (s[i] == 92) { esc <- true; } i += 1; }
+    $if (!esc) {
+        $if (ke - ks != key.len()) { $ret false; }
+        i <- 0;
+        $while (i < key.len()) { $if (s[ks + i] != key[i]) { $ret false; } i += 1; }
+        $ret true;
+    }
+    $if (ke - ks > 256) { $ret false; }
+    enc_error_clear(&e);
+    n <- enc_json_unescape(s[ks:ke], tmp[0:256], &e);
+    $if (n < 0 || n as uint64 != key.len()) { $ret false; }
+    i <- 0;
+    $while (i < key.len()) { $if (tmp[i] != key[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"bke_json_member"(&[uint8] obj, &[uint8] key, &uint64 vs, &uint64 ve) -> bool {
+    $var: uint64 p <- bke_json_ws(obj, 0);
+    $var: uint64 ks <- 0;
+    $var: uint64 ke <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 next <- 0;
+    $var: int64 st <- 0;
+    $var: bool hit <- false;
+    $if (p >= obj.len() || obj[p] != '{') { $ret false; }
+    p += 1;
+    $loop {
+        st <- bke_json_next_member(obj, p, &ks, &ke, &a, &b, &next);
+        $if (st != 0) { $break; }
+        $if (bke_json_key_is(obj, ks, ke, key)) { *vs <- a; *ve <- b; hit <- true; }
+        p <- next;
+    }
+    $ret hit;
+}
+
+$fn:"bke_json_element"(&[uint8] arr, uint64 index, &uint64 vs, &uint64 ve) -> bool {
+    $var: uint64 p <- bke_json_ws(arr, 0);
+    $var: uint64 n <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 i <- 0;
+    $if (p >= arr.len() || arr[p] != '[') { $ret false; }
+    p += 1;
+    $loop {
+        p <- bke_json_ws(arr, p);
+        $if (p >= arr.len() || arr[p] == ']') { $ret false; }
+        $if (bke_json_skip(arr, p, &a, &b) != 0) { $ret false; }
+        $if (n == index) { *vs <- a; *ve <- b; $ret true; }
+        n += 1;
+        i <- bke_json_ws(arr, b);
+        $if (i < arr.len() && arr[i] == ',') { p <- i + 1; } $else { $ret false; }
+    }
+    $ret false;
+}
+
+$fn:"bke_json_count"(&[uint8] s) -> uint64 {
+    $var: uint64 p <- bke_json_ws(s, 0);
+    $var: uint64 n <- 0;
+    $var: uint64 ks <- 0;
+    $var: uint64 ke <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 next <- 0;
+    $var: uint64 i <- 0;
+    $if (p >= s.len()) { $ret 0; }
+    $if (s[p] == '{') {
+        p += 1;
+        $while (bke_json_next_member(s, p, &ks, &ke, &a, &b, &next) == 0) { n += 1; p <- next; }
+        $ret n;
+    }
+    $if (s[p] == '[') {
+        p += 1;
+        $loop {
+            p <- bke_json_ws(s, p);
+            $if (p >= s.len() || s[p] == ']') { $ret n; }
+            $if (bke_json_skip(s, p, &a, &b) != 0) { $ret n; }
+            n += 1;
+            i <- bke_json_ws(s, b);
+            $if (i < s.len() && s[i] == ',') { p <- i + 1; } $else { $ret n; }
+        }
+    }
+    $ret 0;
+}
+
+$fn:"bke_json_path"(&[uint8] json, &[uint8] path, &uint64 vs, &uint64 ve) -> bool {
+    $var: uint64 s <- 0;
+    $var: uint64 e <- bke_json_ws(json, 0);
+    $var: uint64 i <- 0;
+    $var: uint64 st <- 0;
+    $var: uint64 idx <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: &[uint8] seg <- path[0:0];
+    $var: &[uint8] cur <- json;
+    $var: uint64 cs <- 0;
+    $var: uint64 ce <- 0;
+    $if (bke_json_skip(json, 0, &cs, &ce) != 0) { $ret false; }
+    $if (path.len() == 0) { *vs <- cs; *ve <- ce; $ret true; }
+    st <- 0;
+    $while (st <= path.len()) {
+        i <- st;
+        $while (i < path.len() && path[i] != '.') { i += 1; }
+        seg <- path[st:i];
+        cur <- json[cs:ce];
+        $if (bke_json_kind(cur, 0) == BKE_JSON_ARRAY) {
+            $if (!net_parse_dec(seg, &idx) || !bke_json_element(cur, idx, &a, &b)) { $ret false; }
+        } $else {
+            $if (!bke_json_member(cur, seg, &a, &b)) { $ret false; }
+        }
+        ce <- cs + b; cs <- cs + a;
+        st <- i + 1;
+    }
+    *vs <- cs; *ve <- ce;
+    $ret true;
+}
+
+$fn:"bke_json_text"(&[uint8] json, &[uint8] path, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: EncError e;
+    $var: int64 n <- 0;
+    $if (!bke_json_path(json, path, &a, &b) || bke_json_kind(json, a) != BKE_JSON_STRING) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+    enc_error_clear(&e);
+    n <- enc_json_unescape(json[a + 1:b - 1], out, &e);
+    $if (n < 0) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+    *len <- n as uint64;
+    $ret 0;
+}
+
+$fn:"bke_json_number"(&[uint8] json, &[uint8] path, &int64 out) -> int64 {
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $if (!bke_json_path(json, path, &a, &b) || bke_json_kind(json, a) != BKE_JSON_NUMBER) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+    $if (enc_json_number_i64(json[a:b], out) != 0) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+    $ret 0;
+}
+
+$fn:"bke_json_bool"(&[uint8] json, &[uint8] path, &bool out) -> int64 {
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $if (!bke_json_path(json, path, &a, &b)) { $ret ERR_BACKEND_PROTOCOL_VIOLATION; }
+    $if (bke_json_kind(json, a) == BKE_JSON_TRUE) { *out <- true; $ret 0; }
+    $if (bke_json_kind(json, a) == BKE_JSON_FALSE) { *out <- false; $ret 0; }
+    $ret ERR_BACKEND_PROTOCOL_VIOLATION;
+}

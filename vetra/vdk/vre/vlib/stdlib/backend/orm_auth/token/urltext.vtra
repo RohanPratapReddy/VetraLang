@@ -1,0 +1,30 @@
+$lang: 6;
+# urltext.vtra : base64url without padding (RFC 4648 section 5) over the crypto codec; statuses are orm_auth statuses.
+#   boa_urltext_encode(&[uint8] src, &[uint8] dst, &uint64 n) -> int64     ERR_ORM_AUTH_VALIDATION_FAILED when dst is too small
+#   boa_urltext_decode(&[uint8] src, &[uint8] dst, &uint64 n) -> int64     strict (no padding, no foreign characters, no stray bits): ERR_ORM_AUTH_TOKEN_SIGNATURE_INVALID
+#   boa_stdtext_encode / boa_stdtext_decode   standard alphabet, no padding (PHC strings)
+$import: ../../../crypto/core;
+$import: ../errors;
+
+$fn:"boa_urltext_encode"(&[uint8] src, &[uint8] dst, &uint64 n) -> int64 {
+    $if (ct_base64_encode(src, BASE64_URLSAFE_NO_PADDING, dst, n) != 0) { *n <- 0; $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $ret 0;
+}
+
+$fn:"boa_urltext_decode"(&[uint8] src, &[uint8] dst, &uint64 n) -> int64 {
+    $if ((src.len() // 4) * 3 + 2 > dst.len() && src.len() > 0) { *n <- 0; $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $if (ct_base64_decode(src, BASE64_URLSAFE_NO_PADDING, dst, n) != 0) { *n <- 0; $ret ERR_ORM_AUTH_TOKEN_SIGNATURE_INVALID; }
+    $ret 0;
+}
+
+# standard alphabet without padding (the PHC string format of password hashes): boa_stdtext_encode / boa_stdtext_decode, same statuses as the url forms
+$fn:"boa_stdtext_encode"(&[uint8] src, &[uint8] dst, &uint64 n) -> int64 {
+    $if (ct_base64_encode(src, BASE64_ORIGINAL_NO_PADDING, dst, n) != 0) { *n <- 0; $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $ret 0;
+}
+
+$fn:"boa_stdtext_decode"(&[uint8] src, &[uint8] dst, &uint64 n) -> int64 {
+    $if ((src.len() // 4) * 3 + 2 > dst.len() && src.len() > 0) { *n <- 0; $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $if (ct_base64_decode(src, BASE64_ORIGINAL_NO_PADDING, dst, n) != 0) { *n <- 0; $ret ERR_ORM_AUTH_TOKEN_SIGNATURE_INVALID; }
+    $ret 0;
+}

@@ -1,0 +1,75 @@
+$lang: 6;
+# handler.vtra : route handler method tables (document section 2.1): one handler per HTTP method, HEAD served by GET, OPTIONS answered with the allowed set, other methods answered 405 with Allow.
+#   methods BFS_M_GET 1, HEAD 2, POST 4, PUT 8, PATCH 16, DELETE 32, OPTIONS 64
+#   $struct:BfsMethods { mask ids }       bfs_methods_init(&BfsMethods m)
+#   bfs_method_bit(&[uint8] method) -> uint64     0 for an unknown token (case sensitive: methods are upper case)
+#   bfs_method_register(&BfsMethods m, &[uint8] method, uint64 id) -> int64      ERR_FULLSTACK_ROUTE_CONFLICT for an unknown method or a duplicate
+#   bfs_route_handler(&BfsMethods m, &[uint8] method, &uint64 id, &[uint8] allow, &uint64 n) -> int64
+#       0 the handler id; 204 automatic OPTIONS (allow written); 405 method not allowed (allow written, e.g. "GET, HEAD, POST"); 501 unknown method token
+$import: ../errors;
+$import: ../bytes;
+
+$const: uint64 BFS_M_GET <- 1;
+$const: uint64 BFS_M_HEAD <- 2;
+$const: uint64 BFS_M_POST <- 4;
+$const: uint64 BFS_M_PUT <- 8;
+$const: uint64 BFS_M_PATCH <- 16;
+$const: uint64 BFS_M_DELETE <- 32;
+$const: uint64 BFS_M_OPTIONS <- 64;
+
+$struct:BfsMethods {
+    uint64 mask;
+    Arr[uint64:7] ids;
+}
+
+$fn:"bfs_methods_init"(&BfsMethods m) { m.mask <- 0; $ret; }
+
+$fn:"bfs_method_bit"(&[uint8] method) -> uint64 {
+    $if (bfs_eq(method, "GET")) { $ret 1; } $if (bfs_eq(method, "HEAD")) { $ret 2; } $if (bfs_eq(method, "POST")) { $ret 4; } $if (bfs_eq(method, "PUT")) { $ret 8; }
+    $if (bfs_eq(method, "PATCH")) { $ret 16; } $if (bfs_eq(method, "DELETE")) { $ret 32; } $if (bfs_eq(method, "OPTIONS")) { $ret 64; }
+    $ret 0;
+}
+
+$fn:"bfs_bit_index"(uint64 bit) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < 7) { $if (((bit >&s i) & 1) == 1) { $ret i; } i += 1; }
+    $ret 0;
+}
+
+$fn:"bfs_method_register"(&BfsMethods m, &[uint8] method, uint64 id) -> int64 {
+    $var: uint64 b <- bfs_method_bit(method);
+    $if (b == 0 || (m.mask & b) != 0) { $ret ERR_FULLSTACK_ROUTE_CONFLICT; }
+    m.mask |= b; m.ids[bfs_bit_index(b)] <- id;
+    $ret 0;
+}
+
+$fn:"bfs_allow_text"(&BfsMethods m, &[uint8] allow, &uint64 n) {
+    $var: uint64 o <- 0;
+    $var: uint64 mask <- m.mask;
+    $var: bool first <- true;
+    $var: uint64 i <- 0;
+    $if ((mask & 1) != 0) { mask |= 2; }
+    mask |= 64;
+    $while (i < 7) {
+        $if (((mask >&s i) & 1) == 1) {
+            $if (!first) { bfs_put(allow, &o, ", "); }
+            first <- false;
+            $if (i == 0) { bfs_put(allow, &o, "GET"); } $else $if (i == 1) { bfs_put(allow, &o, "HEAD"); } $else $if (i == 2) { bfs_put(allow, &o, "POST"); }
+            $else $if (i == 3) { bfs_put(allow, &o, "PUT"); } $else $if (i == 4) { bfs_put(allow, &o, "PATCH"); } $else $if (i == 5) { bfs_put(allow, &o, "DELETE"); } $else { bfs_put(allow, &o, "OPTIONS"); }
+        }
+        i += 1;
+    }
+    *n <- o;
+    $ret;
+}
+
+$fn:"bfs_route_handler"(&BfsMethods m, &[uint8] method, &uint64 id, &[uint8] allow, &uint64 n) -> int64 {
+    $var: uint64 b <- bfs_method_bit(method);
+    *n <- 0;
+    $if (b == 0) { $ret 501; }
+    $if ((m.mask & b) != 0) { *id <- m.ids[bfs_bit_index(b)]; $ret 0; }
+    $if (b == BFS_M_HEAD && (m.mask & BFS_M_GET) != 0) { *id <- m.ids[0]; $ret 0; }
+    bfs_allow_text(m, allow, n);
+    $if (b == BFS_M_OPTIONS) { $ret 204; }
+    $ret 405;
+}

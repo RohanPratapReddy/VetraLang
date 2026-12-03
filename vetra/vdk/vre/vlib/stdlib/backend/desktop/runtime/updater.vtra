@@ -1,0 +1,204 @@
+$lang: 6;
+# updater.vtra : signed auto-updater: manifest check (version order, channel, staged rollout bucket, platform entry), verification of the downloaded file (SHA-512 digest and Ed25519 signature over the digest bytes) and the updater state machine of core.
+#   bdsk_semver_cmp(&[uint8] a, &[uint8] b, &int64 out) -> bool      false when either is not MAJOR.MINOR.PATCH[-pre][+build] (numbers without leading zeros); out is -1, 0 or 1; a release is greater than its pre-release; pre-release identifiers by the SemVer rules; build metadata is ignored
+#   $struct:BdskUpdater { state version url sha512 signature }       slices of the manifest text, which the caller keeps alive; state ids of bdsk_updater_next (0 up to date, 1 checking, 2 downloading, 3 verifying, 4 ready to restart, 5 failed)
+#   bdsk_updater_init(&BdskUpdater u)
+#   bdsk_updater_check(&BdskUpdater u, &[uint8] manifest, &[uint8] current, &[uint8] channel, &[uint8] platform, uint64 bucket) -> int64
+#       from up to date: 0 an update is available (state downloading), 1 nothing to install (newer is required, the manifest channel must equal channel, bucket 0..99 must be below rollout_percent, default 100);
+#       a malformed manifest, version or platform entry fails the machine (ERR_DESKTOP_UPDATE_DOWNLOAD_FAILED); any other starting state: ERR_DESKTOP_IPC_PAYLOAD_INVALID
+#   bdsk_updater_downloaded(&BdskUpdater u) -> int64     downloading -> verifying
+#   bdsk_updater_apply(&BdskUpdater u, &[uint8] pubkey, &[uint8] file) -> int64
+#       verifying only: the SHA-512 of file must equal the manifest digest (hex, either case) else ERR_DESKTOP_UPDATE_DOWNLOAD_FAILED; the signature (standard base64 with padding, 64 bytes) over the 64 digest bytes must verify under the 32 byte pubkey else ERR_DESKTOP_UPDATE_SIGNATURE_INVALID; either failure moves to failed; success: ready to restart
+#   bdsk_updater_reset(&BdskUpdater u) -> int64     failed -> up to date
+$import: ../../../crypto/core;
+$import: ../../../crypto/primitives;
+$import: ../../orm_auth/token;
+$import: ../errors;
+$import: ../core;
+$import: ../bytes;
+
+# parses one numeric field at *i (digits, no leading zero unless the field is 0); false on a bad field
+$fn:"bdsk_sv_num"(&[uint8] s, &uint64 i, &uint64 v) -> bool {
+    $var: uint64 st <- *i;
+    *v <- 0;
+    $while (*i < s.len() && s[*i] >= '0' && s[*i] <= '9') { *v <- *v * 10 + ((s[*i] - '0') as uint64); *i += 1; $if (*i - st > 9) { $ret false; } }
+    $if (*i == st) { $ret false; }
+    $if (*i - st > 1 && s[st] == '0') { $ret false; }
+    $ret true;
+}
+
+# splits s into core numbers and the pre-release slice
+$fn:"bdsk_sv_parse"(&[uint8] s, &uint64 a, &uint64 b, &uint64 c, &uint64 pre_start, &uint64 pre_end) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 e <- 0;
+    $if (!bdsk_sv_num(s, &i, a) || i >= s.len() || s[i] != '.') { $ret false; }
+    i += 1;
+    $if (!bdsk_sv_num(s, &i, b) || i >= s.len() || s[i] != '.') { $ret false; }
+    i += 1;
+    $if (!bdsk_sv_num(s, &i, c)) { $ret false; }
+    *pre_start <- i; *pre_end <- i;
+    $if (i < s.len() && s[i] == '-') {
+        e <- i + 1;
+        $while (e < s.len() && s[e] != '+') { $if (!((s[e] >= 'a' && s[e] <= 'z') || (s[e] >= 'A' && s[e] <= 'Z') || (s[e] >= '0' && s[e] <= '9') || s[e] == '.' || s[e] == '-')) { $ret false; } e += 1; }
+        $if (e == i + 1) { $ret false; }
+        *pre_start <- i + 1; *pre_end <- e; i <- e;
+    }
+    $if (i < s.len()) {
+        $if (s[i] != '+' || i + 1 >= s.len()) { $ret false; }
+    }
+    $ret true;
+}
+
+$fn:"bdsk_sv_cmp_pre"(&[uint8] x, &[uint8] y) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 xe <- 0;
+    $var: uint64 ye <- 0;
+    $var: bool xn <- true;
+    $var: bool yn <- true;
+    $var: uint64 k <- 0;
+    $var: uint64 nx <- 0;
+    $var: uint64 ny <- 0;
+    $while (i < x.len() || j < y.len()) {
+        $if (i >= x.len()) { $ret -1; }
+        $if (j >= y.len()) { $ret 1; }
+        xe <- i; ye <- j;
+        $while (xe < x.len() && x[xe] != '.') { xe += 1; }
+        $while (ye < y.len() && y[ye] != '.') { ye += 1; }
+        xn <- true; yn <- true; k <- i;
+        $while (k < xe) { $if (x[k] < '0' || x[k] > '9') { xn <- false; } k += 1; }
+        k <- j;
+        $while (k < ye) { $if (y[k] < '0' || y[k] > '9') { yn <- false; } k += 1; }
+        $if (xn && yn) {
+            nx <- xe - i; ny <- ye - j;
+            $if (nx != ny) { $if (nx < ny) { $ret -1; } $ret 1; }
+        } $else $if (xn) { $ret -1; }
+        $else $if (yn) { $ret 1; }
+        k <- 0;
+        $while (i + k < xe && j + k < ye) {
+            $if (x[i + k] != y[j + k]) { $if (x[i + k] < y[j + k]) { $ret -1; } $ret 1; }
+            k += 1;
+        }
+        $if (xe - i != ye - j) { $if (xe - i < ye - j) { $ret -1; } $ret 1; }
+        i <- xe + 1; j <- ye + 1;
+        $if (xe >= x.len()) { i <- x.len(); }
+        $if (ye >= y.len()) { j <- y.len(); }
+    }
+    $ret 0;
+}
+
+$fn:"bdsk_semver_cmp"(&[uint8] a, &[uint8] b, &int64 out) -> bool {
+    $var: uint64 a0 <- 0; $var: uint64 a1 <- 0; $var: uint64 a2 <- 0; $var: uint64 as_ <- 0; $var: uint64 ae <- 0;
+    $var: uint64 b0 <- 0; $var: uint64 b1 <- 0; $var: uint64 b2 <- 0; $var: uint64 bs <- 0; $var: uint64 be <- 0;
+    *out <- 0;
+    $if (!bdsk_sv_parse(a, &a0, &a1, &a2, &as_, &ae) || !bdsk_sv_parse(b, &b0, &b1, &b2, &bs, &be)) { $ret false; }
+    $if (a0 != b0) { $if (a0 < b0) { *out <- -1; } $else { *out <- 1; } $ret true; }
+    $if (a1 != b1) { $if (a1 < b1) { *out <- -1; } $else { *out <- 1; } $ret true; }
+    $if (a2 != b2) { $if (a2 < b2) { *out <- -1; } $else { *out <- 1; } $ret true; }
+    $if (ae == as_ && be == bs) { $ret true; }
+    $if (ae == as_) { *out <- 1; $ret true; }
+    $if (be == bs) { *out <- -1; $ret true; }
+    *out <- bdsk_sv_cmp_pre(a[as_:ae], b[bs:be]);
+    $ret true;
+}
+
+$struct:BdskUpdater {
+    uint64 state;
+    &[uint8] version;
+    &[uint8] url;
+    &[uint8] sha512;
+    &[uint8] signature;
+}
+
+$fn:"bdsk_updater_init"(&BdskUpdater u) { u.state <- 0; $ret; }
+
+# string member of an object: the text between the quotes (no escapes allowed in the value)
+$fn:"bdsk_updater_str"(&[uint8] obj, &[uint8] key, &[uint8] out) -> bool {
+    $var: uint64 vs <- 0;
+    $var: uint64 ve <- 0;
+    $var: uint64 i <- 0;
+    $if (boa_json_member(obj, key, &vs, &ve) != 0 || ve - vs < 2 || obj[vs] != '"') { $ret false; }
+    $while (vs + 1 + i < ve - 1) { $if (obj[vs + 1 + i] == '\\') { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"bdsk_updater_check"(&BdskUpdater u, &[uint8] manifest, &[uint8] current, &[uint8] channel, &[uint8] platform, uint64 bucket) -> int64 {
+    $var: uint64 vs <- 0;
+    $var: uint64 ve <- 0;
+    $var: uint64 ps <- 0;
+    $var: uint64 pe <- 0;
+    $var: uint64 pct <- 100;
+    $var: int64 c <- 0;
+    $var: uint64 es <- 0;
+    $var: uint64 ee <- 0;
+    $var: &[uint8] ver <- manifest[0:0];
+    $var: &[uint8] ent <- manifest[0:0];
+    $if (bdsk_updater_next(u.state, 0) == 99) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    u.state <- bdsk_updater_next(u.state, 0);
+    $if (boa_json_member(manifest, "version", &vs, &ve) != 0 || ve - vs < 3 || manifest[vs] != '"') { u.state <- 5; $ret ERR_DESKTOP_UPDATE_DOWNLOAD_FAILED; }
+    ver <- manifest[vs + 1:ve - 1];
+    $if (!bdsk_semver_cmp(ver, current, &c)) { u.state <- 5; $ret ERR_DESKTOP_UPDATE_DOWNLOAD_FAILED; }
+    $if (boa_json_member(manifest, "channel", &vs, &ve) == 0) {
+        $if (!boa_json_str_is(manifest[vs:ve], channel)) { u.state <- 0; $ret 1; }
+    }
+    $if (boa_json_member(manifest, "rollout_percent", &vs, &ve) == 0) {
+        $if (!boa_json_uint(manifest[vs:ve], &pct) || pct > 100) { u.state <- 5; $ret ERR_DESKTOP_UPDATE_DOWNLOAD_FAILED; }
+    }
+    $if (c <= 0 || bucket >= 100 || bucket >= pct) { u.state <- 0; $ret 1; }
+    $if (boa_json_member(manifest, "platforms", &ps, &pe) != 0 || boa_json_member(manifest[ps:pe], platform, &vs, &ve) != 0) { u.state <- 5; $ret ERR_DESKTOP_UPDATE_DOWNLOAD_FAILED; }
+    es <- ps + vs; ee <- ps + ve;
+    ent <- manifest[es:ee];
+    u.url <- manifest[0:0]; u.sha512 <- manifest[0:0]; u.signature <- manifest[0:0];
+    $if (boa_json_member(ent, "url", &vs, &ve) != 0 || ve - vs < 3 || ent[vs] != '"') { u.state <- 5; $ret ERR_DESKTOP_UPDATE_DOWNLOAD_FAILED; }
+    u.url <- manifest[es + vs + 1:es + ve - 1];
+    $if (boa_json_member(ent, "sha512", &vs, &ve) != 0 || ve - vs != 130 || ent[vs] != '"') { u.state <- 5; $ret ERR_DESKTOP_UPDATE_DOWNLOAD_FAILED; }
+    u.sha512 <- manifest[es + vs + 1:es + ve - 1];
+    $if (boa_json_member(ent, "signature", &vs, &ve) != 0 || ve - vs < 3 || ent[vs] != '"') { u.state <- 5; $ret ERR_DESKTOP_UPDATE_DOWNLOAD_FAILED; }
+    u.signature <- manifest[es + vs + 1:es + ve - 1];
+    u.version <- ver;
+    u.state <- bdsk_updater_next(u.state, 1);
+    $ret 0;
+}
+
+$fn:"bdsk_updater_downloaded"(&BdskUpdater u) -> int64 {
+    $if (bdsk_updater_next(u.state, 3) == 99) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    u.state <- bdsk_updater_next(u.state, 3);
+    $ret 0;
+}
+
+$fn:"bdsk_hex_eq"(&[uint8] hex, &[uint8] raw) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 half <- 0;
+    $if (hex.len() != raw.len() * 2) { $ret false; }
+    $while (i < hex.len()) {
+        c <- hex[i] as uint64;
+        $if (c >= 65 && c <= 70) { c += 32; }
+        d <- raw[i // 2] as uint64;
+        $if (i % 2 == 0) { half <- d >&s 4; } $else { half <- d & 15; }
+        $if (half < 10) { half <- 48 + half; } $else { half <- 97 + half - 10; }
+        $if (c != half) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"bdsk_updater_apply"(&BdskUpdater u, &[uint8] pubkey, &[uint8] file) -> int64 {
+    $var: Arr[uint8:64] dg;
+    $var: Arr[uint8:96] sig;
+    $var: uint64 sl <- 0;
+    $if (u.state != 3) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    $if (hash_oneshot(HashAlg::Sha512, file, dg[0:64]) != 0 || !bdsk_hex_eq(u.sha512, dg[0:64])) { u.state <- bdsk_updater_next(u.state, 5); $ret ERR_DESKTOP_UPDATE_DOWNLOAD_FAILED; }
+    $if (pubkey.len() != 32 || ct_base64_decode(u.signature, BASE64_ORIGINAL, sig[0:96], &sl) != 0 || sl != 64 || ed25519_verify(pubkey, dg[0:64], sig[0:64]) != 0) {
+        u.state <- bdsk_updater_next(u.state, 5); $ret ERR_DESKTOP_UPDATE_SIGNATURE_INVALID;
+    }
+    u.state <- bdsk_updater_next(u.state, 4);
+    $ret 0;
+}
+
+$fn:"bdsk_updater_reset"(&BdskUpdater u) -> int64 {
+    $if (bdsk_updater_next(u.state, 7) == 99) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    u.state <- bdsk_updater_next(u.state, 7);
+    $ret 0;
+}

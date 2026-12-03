@@ -1,0 +1,69 @@
+$lang: 6;
+# core.vtra : pure logic and tables of the backend module (doc: status, errors, lifecycle, limiter, CORS); see docs/.vetra/std/backend/backend/INTERFACES.md.
+$import: ./errors;
+
+# HTTP status helpers (RFC 9110): valid range 100..599, class, error-to-status table of doc section 6.1.
+$fn:"bke_status_valid"(uint64 code) -> bool { $ret code >= 100 && code <= 599; }
+$fn:"bke_status_class"(uint64 code) -> uint64 { $ret code // 100; }
+$fn:"bke_status_clamp"(uint64 code) -> uint64 { $if (code >= 100 && code <= 599) { $ret code; } $ret 500; }
+$fn:"bke_error_http_status"(int64 err, uint64 reading) -> uint64 {
+    $if (err == ERR_BACKEND_BODY_TOO_LARGE || err == ERR_BACKEND_DECOMPRESSION_LIMIT) { $ret 413; }
+    $if (err == ERR_BACKEND_HEADER_TOO_LARGE) { $ret 431; }
+    $if (err == ERR_BACKEND_REQUEST_TIMEOUT) { $if (reading == 1) { $ret 408; } $ret 504; }
+    $if (err == ERR_BACKEND_RATE_LIMITED) { $ret 429; }
+    $if (err == ERR_BACKEND_OVERLOADED || err == ERR_BACKEND_CIRCUIT_OPEN) { $ret 503; }
+    $if (err == ERR_BACKEND_UPSTREAM_UNREACHABLE) { $ret 502; }
+    $if (err == ERR_BACKEND_PROTOCOL_VIOLATION) { $ret 400; }
+    $if (err == ERR_BACKEND_HOST_INVALID) { $ret 421; }
+    $if (err == ERR_BACKEND_PATH_TRAVERSAL) { $ret 403; }
+    $if (err == ERR_BACKEND_RANGE_NOT_SATISFIABLE) { $ret 416; }
+    $if (err == ERR_BACKEND_UNSUPPORTED_MEDIA_TYPE) { $ret 415; }
+    $if (err == ERR_BACKEND_PROXY_LOOP) { $ret 508; }
+    $if (err == ERR_BACKEND_UNSUPPORTED_VERSION) { $ret 505; }
+    $ret 500;
+}
+# 1 when the connection is closed after the error response
+$fn:"bke_error_closes"(int64 err, uint64 reading) -> bool {
+    $if (err == ERR_BACKEND_BODY_TOO_LARGE || err == ERR_BACKEND_HEADER_TOO_LARGE || err == ERR_BACKEND_PROTOCOL_VIOLATION || err == ERR_BACKEND_HOST_INVALID || err == ERR_BACKEND_UNSUPPORTED_VERSION) { $ret true; }
+    $if (err == ERR_BACKEND_REQUEST_TIMEOUT && reading == 1) { $ret true; }
+    $ret false;
+}
+# CORS construction rule: allow_credentials with a wildcard origin is rejected; max_age cap per engine (0 chromium 7200, 1 firefox 86400).
+$fn:"bke_cors_check"(uint64 credentials, uint64 wildcard) -> int64 {
+    $if (credentials == 1 && wildcard == 1) { $ret ERR_BACKEND_CONFIG_INVALID; }
+    $ret 0;
+}
+$fn:"bke_cors_max_age"(uint64 secs, uint64 engine) -> uint64 {
+    $var: uint64 cap <- 7200;
+    $if (engine == 1) { cap <- 86400; }
+    $if (secs > cap) { $ret cap; }
+    $ret secs;
+}
+# server lifecycle machine: 0 booting 1 listening 2 degraded 3 draining 4 stopped 5 tls_acme_renewing 6 overload_shedding.
+# events: 0 started 1 renew_begin 2 renew_ok_or_failed 3 overload 4 recovered 5 degrade 6 drain 7 stop. Returns the next state or 99 for an illegal move.
+$fn:"bke_fsm_next"(uint64 st, uint64 ev) -> uint64 {
+    $if (st == 0 && ev == 0) { $ret 1; }
+    $if (st == 1 && ev == 1) { $ret 5; }
+    $if (st == 5 && ev == 2) { $ret 1; }
+    $if (st == 1 && ev == 3) { $ret 6; }
+    $if (st == 6 && ev == 4) { $ret 1; }
+    $if ((st == 1 || st == 6) && ev == 5) { $ret 2; }
+    $if (st == 2 && ev == 4) { $ret 1; }
+    $if ((st == 1 || st == 2 || st == 5 || st == 6) && ev == 6) { $ret 3; }
+    $if (st == 3 && ev == 7) { $ret 4; }
+    $ret 99;
+}
+# adaptive limiter: Little's law limit = rate * latency (rate per second, latency ms); shedding flips on above slo and off at or below 80 percent of slo.
+$fn:"bke_littles_limit"(uint64 rate_per_sec, uint64 latency_ms) -> uint64 { $ret (rate_per_sec * latency_ms + 999) // 1000; }
+$fn:"bke_shedding_next"(uint64 shedding, uint64 latency_ms, uint64 slo_ms) -> uint64 {
+    $if (shedding == 0 && latency_ms > slo_ms) { $ret 1; }
+    $if (shedding == 1 && latency_ms * 10 <= slo_ms * 8) { $ret 0; }
+    $ret shedding;
+}
+# ACME bounded polling: 1 s doubling to 30 s
+$fn:"bke_acme_poll_ms"(uint64 attempt) -> uint64 {
+    $var: uint64 ms <- 1000; $var: uint64 i <- 0;
+    $while (i < attempt && ms < 30000) { ms *= 2; i += 1; }
+    $if (ms > 30000) { $ret 30000; }
+    $ret ms;
+}

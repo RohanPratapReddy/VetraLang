@@ -1,0 +1,73 @@
+$lang: 6;
+# model.vtra : model persistence and querysets as rendered statements (nothing is sent: the caller's driver runs the text and the bound parameters).
+#   boa_render(&SqlAst x, uint64 node, uint64 dialect, &DbSink s, &[DbParam] binds, &uint64 nbinds) -> int64      statement text for a node of the tree; named parameters keep their name in binds
+#   boa_model_save(&OrmReg r, &SqlAst x, uint64 model, bool persisted, uint64 mask, uint64 dialect, &DbSink s, &[DbParam] binds, &uint64 nbinds) -> int64
+#       a new instance is an INSERT of every non key field (RETURNING the key where the dialect has it), a stored one an UPDATE of the fields in mask (bit = field index - first field; with a version column SET v = v + 1 WHERE v = :v);
+#       ERR_ORM_AUTH_VALIDATION_FAILED for an unknown model or an empty mask on update
+#   boa_model_delete(&OrmReg r, &SqlAst x, uint64 model, uint64 dialect, &DbSink s, &[DbParam] binds, &uint64 nbinds) -> int64    DELETE by key (and version)
+#   boa_queryset_filter(&OrmQuery q, &[uint8] key, uint64 value) -> int64     lookup filters over orm_filter (field, field__lookup, fk__field); unknown lookups are ERR_ORM_AUTH_FIELD_LOOKUP_INVALID
+#   boa_queryset_get(&OrmQuery q, uint64 pk_value) -> int64                   WHERE key = value
+#   boa_queryset_all(&OrmQuery q, uint64 dialect, &DbSink s, &[DbParam] binds, &uint64 nbinds) -> int64    render the select
+#   boa_queryset_one(uint64 rows) -> int64   0 for one row, ERR_ORM_AUTH_NO_RESULT_FOUND for none, ERR_ORM_AUTH_MULTIPLE_OBJECTS for more (the get() contract over a fetched row count)
+$import: ../../../db/core;
+$import: ../../../db/orm;
+$import: ../errors;
+$import: ../core;
+
+$fn:"boa_render"(&SqlAst x, uint64 node, uint64 dialect, &DbSink s, &[DbParam] binds, &uint64 nbinds) -> int64 {
+    $var: SqlCtx c;
+    $var: int64 st <- 0;
+    sql_ctx_init(&c, x, s, dialect, binds);
+    st <- sql_render(&c, node);
+    *nbinds <- c.nbinds;
+    $if (st != 0) { $ret st; }
+    $if (s.over != 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $ret 0;
+}
+
+$fn:"boa_model_save"(&OrmReg r, &SqlAst x, uint64 model, bool persisted, uint64 mask, uint64 dialect, &DbSink s, &[DbParam] binds, &uint64 nbinds) -> int64 {
+    $var: uint64 node <- 0;
+    *nbinds <- 0;
+    $if (model >= r.nmodels) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $if (persisted) {
+        $if (mask == 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+        node <- orm_update_stmt(r, x, model, mask);
+    } $else {
+        $var: uint64 ret <- 0;
+        $if (db_supports_returning(dialect)) { ret <- 1; }
+        node <- orm_insert_stmt(r, x, model, ret);
+    }
+    $if (node == 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $ret boa_render(x, node, dialect, s, binds, nbinds);
+}
+
+$fn:"boa_model_delete"(&OrmReg r, &SqlAst x, uint64 model, uint64 dialect, &DbSink s, &[DbParam] binds, &uint64 nbinds) -> int64 {
+    $var: uint64 node <- 0;
+    *nbinds <- 0;
+    $if (model >= r.nmodels) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    node <- orm_delete_stmt(r, x, model);
+    $if (node == 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $ret boa_render(x, node, dialect, s, binds, nbinds);
+}
+
+$fn:"boa_queryset_filter"(&OrmQuery q, &[uint8] key, uint64 value) -> int64 {
+    $var: int64 st <- orm_filter(q, key, value);
+    $if (st == ERR_ORM_LOOKUP_INVALID) { $ret ERR_ORM_AUTH_FIELD_LOOKUP_INVALID; }
+    $if (st != 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $ret 0;
+}
+
+$fn:"boa_queryset_get"(&OrmQuery q, uint64 pk_value) -> int64 {
+    $if (orm_get_pk(q, pk_value) != 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $ret 0;
+}
+
+$fn:"boa_queryset_all"(&OrmQuery q, uint64 dialect, &DbSink s, &[DbParam] binds, &uint64 nbinds) -> int64 {
+    $ret boa_render(q.ast, q.sel, dialect, s, binds, nbinds);
+}
+
+$fn:"boa_queryset_one"(uint64 rows) -> int64 {
+    $if (rows == 0) { $ret ERR_ORM_AUTH_NO_RESULT_FOUND; }
+    $if (rows > 1) { $ret ERR_ORM_AUTH_MULTIPLE_OBJECTS; }
+    $ret 0;
+}

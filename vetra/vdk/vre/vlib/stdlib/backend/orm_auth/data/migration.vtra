@@ -1,0 +1,69 @@
+$lang: 6;
+# migration.vtra : schema migrations: the diff between two model registries, the SQL per dialect, a checksum per applied migration, the safety rule for destructive steps and an advisory lock.
+#   boa_migration_steps(&OrmReg old, &OrmReg new, &[OrmMig] out, &uint64 n) -> int64      orm_diff mapped to orm_auth statuses (a full table is ERR_ORM_AUTH_VALIDATION_FAILED, a cycle ERR_ORM_AUTH_MIGRATION_CONFLICT)
+#   boa_migration_apply(&DbSink s, uint64 dialect, &OrmReg old, &OrmReg new, &[OrmMig] ops, uint64 n, bool allow_drop) -> int64
+#       writes the statements; a drop of a table or a column without allow_drop is ERR_ORM_AUTH_UNSAFE_DROP_REJECTED (nothing is written); SQLite cannot alter a column type: ERR_ORM_AUTH_BACKEND_UNSUPPORTED
+#   boa_migration_checksum(&[uint8] sql, &[uint8] out) -> int64      SHA-256 of the statement text (out 32 bytes), stored with the applied migration
+#   boa_migration_verify(&[uint8] sql, &[uint8] stored) -> int64     0 or ERR_ORM_AUTH_MIGRATION_CHECKSUM_MISMATCH (a migration edited after it was applied)
+#   $struct:BoaMigLock { holder expires }          boa_migration_lock_init(&BoaMigLock l)
+#   boa_migration_lock(&BoaMigLock l, uint64 holder, uint64 now, uint64 ttl) -> int64     holder is nonzero; free or expired or the same holder: taken; otherwise ERR_ORM_AUTH_LOCK_TIMEOUT
+#   boa_migration_unlock(&BoaMigLock l, uint64 holder) -> int64      0; ERR_ORM_AUTH_MIGRATION_CONFLICT when held by another holder
+$import: ../../../crypto/core;
+$import: ../../../crypto/primitives;
+$import: ../../../db/core;
+$import: ../../../db/orm;
+$import: ../errors;
+
+$fn:"boa_migration_steps"(&OrmReg old, &OrmReg new, &[OrmMig] out, &uint64 n) -> int64 {
+    $var: int64 st <- orm_diff(old, new, out, n);
+    $if (st == 0) { $ret 0; }
+    $if (st == ERR_ORM_MAPPING_INVALID) { $ret ERR_ORM_AUTH_MIGRATION_CONFLICT; }
+    $ret ERR_ORM_AUTH_VALIDATION_FAILED;
+}
+
+$fn:"boa_migration_apply"(&DbSink s, uint64 dialect, &OrmReg old, &OrmReg new, &[OrmMig] ops, uint64 n, bool allow_drop) -> int64 {
+    $var: uint64 k <- 0;
+    $var: int64 st <- 0;
+    $while (k < n) {
+        $if (!allow_drop && (ops[k].kind == OM_DROP_TABLE || ops[k].kind == OM_DROP_COLUMN)) { $ret ERR_ORM_AUTH_UNSAFE_DROP_REJECTED; }
+        $if (dialect == DB_SQLITE && ops[k].kind == OM_ALTER_TYPE) { $ret ERR_ORM_AUTH_BACKEND_UNSUPPORTED; }
+        k += 1;
+    }
+    st <- orm_migrate_sql(s, dialect, old, new, ops, n);
+    $if (st == ERR_ORM_UNSUPPORTED_BACKEND_FEATURE) { $ret ERR_ORM_AUTH_BACKEND_UNSUPPORTED; }
+    $if (st != 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $if (s.over != 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $ret 0;
+}
+
+$fn:"boa_migration_checksum"(&[uint8] sql, &[uint8] out) -> int64 {
+    $if (out.len() < 32 || hash_oneshot(HashAlg::Sha256, sql, out[0:32]) != 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $ret 0;
+}
+
+$fn:"boa_migration_verify"(&[uint8] sql, &[uint8] stored) -> int64 {
+    $var: Arr[uint8:32] h;
+    $if (stored.len() != 32 || hash_oneshot(HashAlg::Sha256, sql, h[0:32]) != 0) { $ret ERR_ORM_AUTH_MIGRATION_CHECKSUM_MISMATCH; }
+    $if (!constant_time_compare(h[0:32], stored)) { $ret ERR_ORM_AUTH_MIGRATION_CHECKSUM_MISMATCH; }
+    $ret 0;
+}
+
+$struct:BoaMigLock {
+    uint64 holder;
+    uint64 expires;
+}
+
+$fn:"boa_migration_lock_init"(&BoaMigLock l) { l.holder <- 0; l.expires <- 0; $ret; }
+
+$fn:"boa_migration_lock"(&BoaMigLock l, uint64 holder, uint64 now, uint64 ttl) -> int64 {
+    $if (holder == 0 || ttl == 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $if (l.holder != 0 && l.holder != holder && now < l.expires) { $ret ERR_ORM_AUTH_LOCK_TIMEOUT; }
+    l.holder <- holder; l.expires <- now + ttl;
+    $ret 0;
+}
+
+$fn:"boa_migration_unlock"(&BoaMigLock l, uint64 holder) -> int64 {
+    $if (l.holder != 0 && l.holder != holder) { $ret ERR_ORM_AUTH_MIGRATION_CONFLICT; }
+    l.holder <- 0; l.expires <- 0;
+    $ret 0;
+}

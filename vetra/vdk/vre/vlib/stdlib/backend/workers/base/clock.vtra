@@ -1,0 +1,41 @@
+$lang: 6;
+# clock.vtra : clocks with an injectable source and a real sleep.
+#   $struct:BwkClock { mode, fake_ms }     mode 0 real (the system clocks), 1 virtual (fake_ms is the time; sleeping advances it without waiting)
+#   bwk_clock_real(&BwkClock c), bwk_clock_virtual(&BwkClock c, uint64 start_ms)
+#   bwk_clock_wall_ms() -> uint64      CLOCK_REALTIME in milliseconds;  bwk_clock_mono_ms() -> uint64   CLOCK_MONOTONIC in milliseconds
+#   bwk_clock_now_ms(&BwkClock c) -> uint64      real: wall milliseconds; virtual: fake_ms
+#   bwk_timer_sleep(&BwkClock c, uint64 ms) -> int64     real: sleeps until the monotonic deadline (an interrupted sleep resumes with the remainder); virtual: advances fake_ms. 0 or a negated errno.
+#   bwk_clock_advance(&BwkClock c, uint64 ms)            moves a virtual clock forward (no effect on a real one)
+$import: ../../../../_base/os/services;
+
+$struct:BwkClock { uint64 mode; uint64 fake_ms; }
+
+$fn:"bwk_clock_real"(&BwkClock c) { c.mode <- 0; c.fake_ms <- 0; $ret; }
+$fn:"bwk_clock_virtual"(&BwkClock c, uint64 start_ms) { c.mode <- 1; c.fake_ms <- start_ms; $ret; }
+$fn:"bwk_clock_ns"(uint64 id) -> uint64 {
+    $var: uint64 ns <- 0;
+    $if (os_sys_clock_ns(id, &ns) < 0) { $ret 0; }
+    $ret ns;
+}
+$fn:"bwk_clock_wall_ms"() -> uint64 { $ret bwk_clock_ns(0) // 1000000; }
+$fn:"bwk_clock_mono_ms"() -> uint64 { $ret bwk_clock_ns(1) // 1000000; }
+$fn:"bwk_clock_now_ms"(&BwkClock c) -> uint64 {
+    $if (c.mode == 1) { $ret c.fake_ms; }
+    $ret bwk_clock_wall_ms();
+}
+$fn:"bwk_clock_advance"(&BwkClock c, uint64 ms) {
+    $if (c.mode == 1) { c.fake_ms <- c.fake_ms + ms; }
+    $ret;
+}
+$fn:"bwk_timer_sleep"(&BwkClock c, uint64 ms) -> int64 {
+    $var: uint64 deadline <- 0; $var: uint64 now <- 0; $var: int64 r <- 0;
+    $if (c.mode == 1) { c.fake_ms <- c.fake_ms + ms; $ret 0; }
+    deadline <- bwk_clock_ns(1) + ms * 1000000;
+    $loop {
+        now <- bwk_clock_ns(1);
+        $if (now >= deadline) { $break; }
+        r <- os_sys_sleep_ns(deadline - now);
+        $if (r < 0 && r != 0 - 4) { $ret r; }
+    }
+    $ret 0;
+}

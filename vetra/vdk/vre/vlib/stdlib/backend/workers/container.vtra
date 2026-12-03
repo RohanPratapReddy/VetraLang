@@ -1,0 +1,95 @@
+$lang: 6;
+# container.vtra : adapters of the records of workers to the unified value container (docs/conventions/unified-value-container-format.md, sections 11 and 15).
+# One record is one sequential struct whose first two children are the schema name (text) and the version (uint 1); the fields follow in the order of the
+# function arguments (u = uint64, i = int64, t = utf8 text, b = byte run). Decoding verifies the whole value with the limits of the receiver first, then every
+# field kind, the schema, and that no child is left over. Statuses are ERR_VALUE_CONTAINER_*. To seal or encrypt a record use value_container seal_value /
+# envelope_encrypt (or the crypto facing seal_value, open_value of secure_transport) over the bytes written here.
+$import: ../../../_base/encoding/value_container/base/errors;
+$import: ../../../_base/encoding/value_container/base/format/limits;
+$import: ../../../_base/encoding/value_container/base/records/record;
+
+$fn:"backend_workers_container_schema_put"(&ValueLimits lim, &RecordWriter w, &[uint8] body, &[uint8] name) {
+    value_container_record_put_text(lim, w, body, name);
+    value_container_record_put_uint(lim, w, body, 1);
+    $ret;
+}
+
+$fn:"backend_workers_container_schema_check"(&ValueLimits lim, &[uint8] buf, &RecordReader rd, &[uint8] name) -> int64 {
+    $var: Arr[uint8:48] got;
+    $var: uint64 len <- 0;
+    $var: uint64 ver <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 s <- value_container_record_next_text(lim, buf, rd, got[0:48], &len);
+    $if (s != 0) { $ret s; }
+    $if (len != name.len()) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+    $while (i < len) {
+        $if (got[i] != name[i]) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+        i += 1;
+    }
+    s <- value_container_record_next_uint(lim, buf, rd, &ver);
+    $if (s != 0) { $ret s; }
+    $if (ver != 1) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+    $ret VALUE_CONTAINER_OK;
+}
+
+$fn:"backend_workers_container_job_payload_encode"(&ValueLimits lim, &[uint8] task, &[uint8] job, &[uint8] args, uint64 attempt, uint64 eta, uint64 priority, &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    backend_workers_container_schema_put(lim, &w, scratch, "job_payload");
+    value_container_record_put_text(lim, &w, scratch, task);
+    value_container_record_put_text(lim, &w, scratch, job);
+    value_container_record_put_bytes(lim, &w, scratch, args);
+    value_container_record_put_uint(lim, &w, scratch, attempt);
+    value_container_record_put_uint(lim, &w, scratch, eta);
+    value_container_record_put_uint(lim, &w, scratch, priority);
+    $ret value_container_record_finish(lim, &w, scratch, dst, start, end);
+}
+
+$fn:"backend_workers_container_job_payload_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &[uint8] task, &uint64 task_len, &[uint8] job, &uint64 job_len, &[uint8] args, &uint64 args_len, &uint64 attempt, &uint64 eta, &uint64 priority, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- backend_workers_container_schema_check(lim, buf, &rd, "job_payload");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, task, task_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, job, job_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_bytes(lim, buf, &rd, args, args_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, attempt);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, eta);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, priority);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}
+
+$fn:"backend_workers_container_job_result_encode"(&ValueLimits lim, &[uint8] job, uint64 status, &[uint8] value, int64 error_code, &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    backend_workers_container_schema_put(lim, &w, scratch, "job_result");
+    value_container_record_put_text(lim, &w, scratch, job);
+    value_container_record_put_uint(lim, &w, scratch, status);
+    value_container_record_put_bytes(lim, &w, scratch, value);
+    value_container_record_put_int(lim, &w, scratch, error_code);
+    $ret value_container_record_finish(lim, &w, scratch, dst, start, end);
+}
+
+$fn:"backend_workers_container_job_result_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &[uint8] job, &uint64 job_len, &uint64 status, &[uint8] value, &uint64 value_len, &int64 error_code, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- backend_workers_container_schema_check(lim, buf, &rd, "job_result");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, job, job_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, status);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_bytes(lim, buf, &rd, value, value_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_int(lim, buf, &rd, error_code);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}
