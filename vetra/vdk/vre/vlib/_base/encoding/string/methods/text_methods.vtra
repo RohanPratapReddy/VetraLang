@@ -1,5 +1,5 @@
 $lang: 6;
-# pystr.vtra : the Python `str` and `bytes` methods that strings_format does not already provide (doc section 3, 5.1, 6), over UTF-8 bytes. Offsets are byte offsets.
+# text_methods.vtra : the Python `str` and `bytes` methods that strings_format does not already provide (doc section 3, 5.1, 6), over UTF-8 bytes. Offsets are byte offsets.
 # Reused, not repeated: ascii_* (case methods, predicates, expandtabs, translate by table), sv_* (partition, rpartition, join, replace, pad and zfill, prefix and suffix removal,
 # find without bounds), c_* of clib. Failures are int64 statuses: 0 - 13324 (ERR_STR_004: empty separator, bad table), 0 - 13332 (ERR_STR_012: index / rindex without a match),
 # 0 - 13322 (output buffer too small).
@@ -11,8 +11,8 @@ $lang: 6;
 #   sm_istitle(str s) -> bool                         ASCII letters
 #   sm_lstrip(str s, str chars, bool has_chars) -> str, sm_rstrip, sm_strip      chars is a set of scalars; without chars the Python white space (4.4)
 #   sm_is_space_at(str s, uint64 i, &uint64 len) -> bool      Python str.isspace for the scalar at i
-#   $struct:PySplit; sm_split_init(&PySplit st, str s, str sep, bool has_sep, int64 maxsplit, bool from_right) -> int64; sm_lines_init(&PySplit st, bool keepends)
-#   sm_split_next(&PySplit st, str s, &str piece) -> bool    split, rsplit (pieces come right to left, the remainder last), splitlines (boundaries of 3.4)
+#   $struct:SplitScan; sm_split_init(&SplitScan st, str s, str sep, bool has_sep, int64 maxsplit, bool from_right) -> int64; sm_lines_init(&SplitScan st, bool keepends)
+#   sm_split_next(&SplitScan st, str s, &str piece) -> bool    split, rsplit (pieces come right to left, the remainder last), splitlines (boundaries of 3.4)
 #   sm_maketrans(str from, str to, &[uint8] table256) -> int64       identity table with from[i] -> to[i]; unequal lengths 0 - 13324
 #   sm_translate(str s, &[uint8] table, str delete, &[uint8] out) -> int64     table.len 0: no mapping; bytes of delete are dropped; the count written
 #   sm_capwords(str s, &[uint8] out) -> int64         string.capwords with the default separator
@@ -218,7 +218,7 @@ $const: uint64 SM_MODE_RSEP <- 2;
 $const: uint64 SM_MODE_RWS <- 3;
 $const: uint64 SM_MODE_LINES <- 4;
 
-$struct:PySplit {
+$struct:SplitScan {
     uint64 mode;
     uint64 at;
     uint64 end;
@@ -229,7 +229,7 @@ $struct:PySplit {
     &[uint8] sep;
 }
 
-$fn:"sm_split_init"(&PySplit st, str s, str sep, bool has_sep, int64 maxsplit, bool from_right) -> int64 {
+$fn:"sm_split_init"(&SplitScan st, str s, str sep, bool has_sep, int64 maxsplit, bool from_right) -> int64 {
     $if (has_sep && sep.len == 0) { $ret 0 - (STR_ERR_004 as int64); }
     st.at <- 0;
     st.end <- s.len;
@@ -243,7 +243,7 @@ $fn:"sm_split_init"(&PySplit st, str s, str sep, bool has_sep, int64 maxsplit, b
     $ret 0;
 }
 
-$fn:"sm_lines_init"(&PySplit st, bool keepends) {
+$fn:"sm_lines_init"(&SplitScan st, bool keepends) {
     st.mode <- SM_MODE_LINES;
     st.at <- 0;
     st.end <- 0;
@@ -268,7 +268,7 @@ $fn:"sm_line_break_at"(str s, uint64 i, &uint64 len) -> bool {
     $ret false;
 }
 
-$fn:"sm_split_next"(&PySplit st, str s, &str piece) -> bool {
+$fn:"sm_split_next"(&SplitScan st, str s, &str piece) -> bool {
     $var: uint64 i <- 0;
     $var: uint64 l <- 0;
     $var: uint64 p <- 0;
@@ -374,7 +374,7 @@ $fn:"sm_translate"(str s, &[uint8] table, str delete, &[uint8] out) -> int64 {
 }
 
 $fn:"sm_capwords"(str s, &[uint8] out) -> int64 {
-    $var: PySplit st;
+    $var: SplitScan st;
     $var: str piece <- "";
     $var: uint64 w <- 0;
     $var: int64 r <- 0;
