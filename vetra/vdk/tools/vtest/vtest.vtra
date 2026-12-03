@@ -2,9 +2,10 @@ $lang: 6;
 # ============================================================================
 # vtest: runs the $test blocks of sources (docs/platform/vdk/8), each test in a program of its own: the compiler's --test build of a copy of
 # the source in which the other tests and main are blanked, line numbers unchanged, relative imports made absolute.
-#   vtest --compiler=<path> [--list] [--exact] [--skip=<text>] [--timeout=<seconds>] [--fail-fast] [--fail-if-empty] [--nocapture]
+#   vtest --compiler=<path> [--list] [--exact] [--skip=<text>] [--timeout=<seconds>] [--ignored] [--fail-fast] [--fail-if-empty] [--nocapture]
 #         [--scratch=<folder>] <file or folder>... [filter]
 # Exit: 0, 1 a source that does not compile or cannot be read, 2 usage, 4 a failed or timed out test.
+# Attributes before a block: @ignore("why") (run with --ignored), @timeout(5s), @should_panic or @should_panic(expected: "text"); others are refused.
 # Benchmarks, fuzzing, doctests, coverage and sanitizers are not built.
 # ============================================================================
 
@@ -27,33 +28,89 @@ $struct: Run {
     uint64 failed;
     uint64 broken;
     uint64 left_out;
+    uint64 with_ignored;
+    uint64 ignored;
 }
 
+# first and last unit of the block; lead is the first unit of the attributes before it
 $struct: Case {
     str name;
+    int64 lead;
     int64 first;
     int64 last;
+    int64 seconds;
+    uint64 ignored;
+    uint64 panics;
+    str note;
+    str expected;
+    str refused;
 }
 
-# whether an attribute (@name or $@name, with or without arguments) stands before the unit; test attributes are not built
-$fn: has_attribute(f: &mut VfFmt, i: int64) -> bool {
-    $var: int64 j <- su_previous(f, i);
-    $if (j >= 0 && su_is(f, j, ")")) {
-        j <- su_previous(f, su_mate(f, j));
-    }
-    $var: int64 back <- 0;
-    $while (j >= 0 && back < 3) {
-        $var: str t <- su_text(f, j);
-        $if (t.starts_with("@") || t.starts_with("$@")) {
-            $ret true;
+# applies one attribute to the case; its arguments are the units from open + 1 to close - 1 (open < 0: none)
+$fn: apply_attribute(f: &mut VfFmt, c: &mut Case, name: str, open: int64, close: int64) -> void {
+    $var: $list[int64] args <- [];
+    $var: int64 u <- open + 1;
+    $while (open >= 0 && u < close) {
+        $if (su_kind(f, u) != VF_K_CMT) {
+            args.push(u);
         }
-        $if (t == ";" || t == "}" || t == "{") {
-            $ret false;
-        }
-        j <- su_previous(f, j);
-        back <- back + 1;
+        u <- u + 1;
     }
-    $ret false;
+    $if (name == "@ignore" && args.len() <= 1) {
+        c.ignored <- 1;
+        $if (args.len() == 1) {
+            c.note <- su_bare(f, args[0]);
+        }
+        $ret;
+    }
+    $if (name == "@should_panic" && (args.len() == 0 || (args.len() == 3 && su_is(f, args[0], "expected") && su_is(f, args[1], ":")))) {
+        c.panics <- 1;
+        $if (args.len() == 3) {
+            $var: str t <- su_text(f, args[2]);
+            c.expected <- su_bare(f, args[2]);
+            $if (c.expected.length + 2 != t.length || c.expected.contains("\\")) {
+                c.refused <- "@should_panic takes a plain text without escapes";
+            }
+        }
+        $ret;
+    }
+    $if (name == "@timeout" && args.len() > 0) {
+        $var: str t <- "";
+        $var: uint64 k <- 0;
+        $while (k < args.len()) {
+            t <- t + su_text(f, args[k]);
+            k <- k + 1;
+        }
+        $if (t.length > 1 && t.ends_with("s") && h_parse_count(t.slice(0, t.length - 1)) > 0) {
+            c.seconds <- h_parse_count(t.slice(0, t.length - 1));
+            $ret;
+        }
+        c.refused <- "@timeout takes whole seconds, as in @timeout(5s)";
+        $ret;
+    }
+    c.refused <- "the attribute " + name + " in this form is not built";
+}
+
+# reads the attributes (@name, with or without arguments) that stand before the block
+$fn: read_attributes(f: &mut VfFmt, c: &mut Case) -> void {
+    $var: int64 j <- su_previous(f, c.first);
+    $while (j >= 0) {
+        $var: int64 close <- 0 - 1;
+        $var: int64 open <- 0 - 1;
+        $var: int64 word <- j;
+        $if (su_is(f, j, ")")) {
+            close <- j;
+            open <- su_mate(f, j);
+            word <- su_previous(f, open);
+        }
+        $var: str t <- su_text(f, word);
+        $if (!t.starts_with("@") && !t.starts_with("$@")) {
+            $ret;
+        }
+        apply_attribute(f, c, t, open, close);
+        c.lead <- word;
+        j <- su_previous(f, word);
+    }
 }
 
 # the ranges of units of the top level tests and of main
@@ -77,8 +134,9 @@ $fn: find_cases(f: &mut VfFmt, cases: &mut $list[Case], mains: &mut $list[Case])
                 j <- j + 1;
             }
             $if (j < su_count(f) && su_is(f, j, "{")) {
-                $var: Case c <- Case { name: su_bare(f, name), first: i, last: su_mate(f, j) };
+                $var: Case c <- Case { name: su_bare(f, name), lead: i, first: i, last: su_mate(f, j), seconds: 0, ignored: 0, panics: 0, note: "", expected: "", refused: "" };
                 $if (test) {
+                    read_attributes(f, &mut c);
                     cases.push(c);
                 } $else {
                     mains.push(c);
@@ -91,9 +149,10 @@ $fn: find_cases(f: &mut VfFmt, cases: &mut $list[Case], mains: &mut $list[Case])
     }
 }
 
-$fn: blank(text: &mut $list[uint8], f: &mut VfFmt, c: Case) -> void {
-    $var: int64 k <- f.start[c.first as uint64];
-    $while (k < f.stop[c.last as uint64]) {
+# the units from to up to and with to become spaces
+$fn: blank(text: &mut $list[uint8], f: &mut VfFmt, from: int64, to: int64) -> void {
+    $var: int64 k <- f.start[from as uint64];
+    $while (k < f.stop[to as uint64]) {
         $if (text[k as uint64] != 10) {
             text[k as uint64] <- 32;
         }
@@ -112,13 +171,15 @@ $fn: variant(f: &mut VfFmt, folder: str, cases: &$list[Case], mains: &$list[Case
     i <- 0;
     $while (i < cases.len()) {
         $if (i != keep) {
-            blank(&mut text, f, cases[i]);
+            blank(&mut text, f, cases[i].lead, cases[i].last);
+        } $elif (cases[i].lead < cases[i].first) {
+            blank(&mut text, f, cases[i].lead, cases[i].first - 1);
         }
         i <- i + 1;
     }
     i <- 0;
     $while (i < mains.len()) {
-        blank(&mut text, f, mains[i]);
+        blank(&mut text, f, mains[i].first, mains[i].last);
         i <- i + 1;
     }
     $var: $list[int64] marks <- [];
@@ -177,6 +238,13 @@ $fn: selected(r: &Run, name: str) -> bool {
     $ret name.contains(r.filter);
 }
 
+$fn: log_holds(path: str, text: str) -> bool {
+    $var: $list[uint8] log <- [];
+    $if (h_read_file(path, 1048576, &mut log) != H_READ_OK) {
+        $ret false;
+    }
+    $ret h_str_range(&log, 0, log.len()).contains(text);
+}
 $fn: show_log(path: str) -> void {
     $var: $list[uint8] log <- [];
     $if (h_read_file(path, 1048576, &mut log) == H_READ_OK) {
@@ -207,8 +275,17 @@ $fn: run_case(r: &mut Run, f: &mut VfFmt, path: str, name: str, serial: uint64, 
     } $else {
         h_unlink(stem + ".log");
         $var: $list[str] program <- [stem + ".bin"];
-        $var: int64 result <- h_run(&program, stem + ".log", r.seconds);
-        $if (result == 0) {
+        $var: Case this <- cases[keep];
+        $var: int64 seconds <- r.seconds;
+        $if (this.seconds > 0) {
+            seconds <- this.seconds;
+        }
+        $var: int64 result <- h_run(&program, stem + ".log", seconds);
+        $var: bool good <- result == 0;
+        $if (this.panics == 1) {
+            good <- result == 101 && (this.expected.length == 0 || log_holds(stem + ".log", this.expected));
+        }
+        $if (good) {
             h_out("ok    " + path + ": " + name + "\n");
             r.passed <- r.passed + 1;
             $if (r.show == 1) {
@@ -218,6 +295,10 @@ $fn: run_case(r: &mut Run, f: &mut VfFmt, path: str, name: str, serial: uint64, 
             $var: str how <- "exit " + str_from_i64(result);
             $if (result == 142) {
                 how <- "timed out";
+            } $elif (this.panics == 1 && result == 0) {
+                how <- "ended without the panic it should have";
+            } $elif (this.panics == 1 && result == 101) {
+                how <- "panicked without the expected text";
             }
             h_out("FAIL  " + path + ": " + name + " (" + how + ")\n");
             show_log(stem + ".log");
@@ -274,9 +355,14 @@ $fn: run_file(r: &mut Run, path: str, serial: uint64, page: ptr) -> void {
             $continue;
         }
         r.found <- r.found + 1;
-        $if (r.list == 0 && has_attribute(&mut f, cases[keep].first)) {
-            h_out("error " + path + ": " + name + " (attributes of tests are not built; the test was not run)\n");
+        $if (r.list == 0 && cases[keep].refused.length > 0) {
+            h_out("error " + path + ": " + name + " (" + cases[keep].refused + "; the test was not run)\n");
             r.broken <- r.broken + 1;
+            $continue;
+        }
+        $if (r.list == 0 && cases[keep].ignored == 1 && r.with_ignored == 0) {
+            h_out("skip  " + path + ": " + name + " (ignored: " + cases[keep].note + ")\n");
+            r.ignored <- r.ignored + 1;
             $continue;
         }
         $var: uint64 broken <- r.broken;
@@ -296,14 +382,14 @@ $fn: usage(why: str) -> int64 {
     $if (why.length > 0) {
         h_err("vtest: " + why + "\n");
     }
-    h_err("usage: vtest --compiler=<path> [--list] [--exact] [--skip=<text>] [--timeout=<s>] [--fail-fast] [--fail-if-empty] [--nocapture] [--scratch=<folder>] <file or folder>... [filter]\n");
+    h_err("usage: vtest --compiler=<path> [--list] [--exact] [--skip=<text>] [--timeout=<s>] [--ignored] [--fail-fast] [--fail-if-empty] [--nocapture] [--scratch=<folder>] <file or folder>... [filter]\n");
     $ret 2;
 }
 
 $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] args <- h_args(argc, argv);
     $var: $list[str] skips <- [];
-    $var: Run r <- Run { compiler: h_env(argc, argv, "VETRA_COMPILER"), scratch: "target/test", filter: "", skips: skips, seconds: 60, list: 0, exact: 0, fail_fast: 0, show: 0, found: 0, passed: 0, failed: 0, broken: 0, left_out: 0 };
+    $var: Run r <- Run { compiler: h_env(argc, argv, "VETRA_COMPILER"), scratch: "target/test", filter: "", skips: skips, seconds: 60, list: 0, exact: 0, fail_fast: 0, show: 0, found: 0, passed: 0, failed: 0, broken: 0, left_out: 0, with_ignored: 0, ignored: 0 };
     $var: bool need_one <- false;
     $var: $list[str] inputs <- [];
     $var: uint64 i <- 1;
@@ -325,6 +411,8 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
             r.list <- 1;
         } $elif (a == "--exact") {
             r.exact <- 1;
+        } $elif (a == "--ignored") {
+            r.with_ignored <- 1;
         } $elif (a == "--fail-fast") {
             r.fail_fast <- 1;
         } $elif (a == "--nocapture") {
@@ -372,7 +460,7 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
         }
     }
     $if (r.list == 0) {
-        h_out(str_from_u64(r.passed) + " passed, " + str_from_u64(r.failed) + " failed, " + str_from_u64(r.broken) + " not built, " + str_from_u64(r.left_out) + " filtered out\n");
+        h_out(str_from_u64(r.passed) + " passed, " + str_from_u64(r.failed) + " failed, " + str_from_u64(r.broken) + " not built, " + str_from_u64(r.ignored) + " ignored, " + str_from_u64(r.left_out) + " filtered out\n");
     }
     $if (r.broken > 0) {
         $ret 1;
