@@ -8,24 +8,24 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
 | services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
+| naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
 | key | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 2 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
-| 3 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 4 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 5 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 6 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 7 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 8 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 9 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 10 | `mvc` ARM64 and RISC-V back ends, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
-| 11 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
+| 2 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 3 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 4 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 5 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 6 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 7 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 8 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 9 | `mvc` ARM64 and RISC-V back ends, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
+| 10 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 11 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -78,7 +78,8 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Confirmed by the owner (2026-12-03): enclave report data encodes the key length as 8 bytes little endian, nonce at least 16 bytes. Next pass records it in `docs/non-std/virt`.
 - Elsewhere: `sys_quota_path` has no length check (system libraries, sent); tar reader treats a zero limit as unlimited (service libraries); lists inside structures are shared (compiler VF-02).
 
-### K: installation key limits (running; `installation-key.md`; owner queued them 2026-12-03)
+### K: installation key limits (pass ended, partly open; `installation-key.md`; owner queued them 2026-12-03)
+- Result 2026-12-03: done: both profiles pass `keys_test`, faster primes, clone marks, container cases in `release-key.yml` (not run yet) and machine test steps, password (release builds), hybrid format and record code. Open: `vetra` forwarding (refused by the permission check, needs the owner), `argon2_gb` traps in development builds (system libraries), suite 2 in `vetrac/encrypt`.
 - Development builds: `sign` and `verify` trap in `pq_mldsa_verify` (sent to the running system libraries pass). Done when `keys_test.vtra` passes in both profiles.
 - Clone detection: look for marks that change on a clone or snapshot of a whole machine (virtual machine generation identifier where the hypervisor offers one, others readable without privilege). A byte exact clone with identical marks cannot be detected from inside: keep `strip` and `renew`, and say so.
 - Containers: test in `release-key.yml` with real containers on the GitHub runner (nothing is installed on the development host). Virtual machine moves and WSL need the owner's machines: write the test steps and keep them listed as untested.
@@ -122,7 +123,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Refusals: implicit narrowing in `math/linalg`, `linalg_float`, `matrix_tensor`, `numerics`; facade import cycles; `db/vpi`; `backend/fullstack/server/flight.vtra`; `backend/desktop/shell`; `backend/workers/lock/rate.vtra`; `devtools/code_quality/complexity/gate/logic.vtra`; `_base/algorithm/ecosystem/go_algo_ecosystem.vtra` (system libraries).
 - Network facades wait on compiler `$const_time`.
 
-### N: naming and directory (`.dmp/.audit/build-vndi-progress.md`)
+### N: naming and directory (running; `.dmp/.audit/build-vndi-progress.md`)
 - Compiles, links and runs; 221 checks reported passing. 32 rows partial, 1 absent (a runtime duty).
 - Never executed: LDAP and DNS network paths, registry host, broker channel, provider manifests, revocation lists, persisted trust state, quarantine release, sync ingestion, schema enforcement.
 - Refused for lack of a facility: ldaps, StartTLS, authenticated binds, password modify, remote writes, referrals, encrypted mounts, runtime configuration.
@@ -150,7 +151,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 
 ## For the owner
 - Runtime: confirm the release signature label "vetra-seal/v1/release" (zero byte, SHA-256 of `release.sums`), chosen by the agent for VF-18.
-- Installation key (owner choice 2026-12-03: made at install time): built (`vetra_key`, `release-key.yml`, wired into `release.yml` and `bootstrap.yml`; the two library edits were approved and are committed). Open, see `installation-key.md`: development builds trap in `pq_mldsa_verify` (system libraries); an exact whole disk clone is not detected (`strip` or `renew`); private file has no password; sealing still uses Ed25519; `vetra` does not forward `vetra_key`; the workflows have not run on GitHub.
+- Installation key (owner choice 2026-12-03: made at install time): built (`vetra_key`, `release-key.yml`, wired into `release.yml` and `bootstrap.yml`). Open, see `installation-key.md` section 7; an exact clone with identical marks cannot be detected (`strip` or `renew`); the workflows have not run on GitHub.
 - Tests: clean up `tests/` and commit the Vetra tests (only 6 of 553 `.vtra` files are tracked; tracked Python and shell files fail the `testing.yml` folder check)? (no agent can settle these)
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).
 - Mathematics: self test case 10, 4,726 placeholder rows, workbook Rules rows 7 and 14 and Expressions row 30007.

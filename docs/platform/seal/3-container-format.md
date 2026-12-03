@@ -216,7 +216,18 @@ The signature table is a sequence of variable-length records, each 8-aligned.
 | 106 | 6 | reserved, zero |
 | 112 | `cert_len` | VC bytes (Vetra Certificate, format of [`12-vc-binary-format-and-pem-armor.md`](12-vc-binary-format-and-pem-armor.md); R7-SEAL-10 resolved), then zero padding to 8 |
 
-- The publisher signature message is `"vetra-seal/v1/manifest\0" || manifest_bytes`; other roles sign `"vetra-seal/v1/cosig\0" || role || manifest_bytes || publisher_signature` ([`2-cryptographic-design.md`](2-cryptographic-design.md) Section 3).
+**Suite 2 record** (`sig_alg` 2, hybrid, [`2-cryptographic-design.md`](2-cryptographic-design.md) Section 3.1). Bytes 0 to 111 are laid out as above (`public_key` and `signature` hold the Ed25519 half), then:
+
+| Offset | Size | Field |
+| --: | --: | :--- |
+| 112 | 2592 | `pq_public_key`: ML-DSA-87 |
+| 2704 | 4627 | `pq_signature` |
+| 7331 | 5 | zero |
+| 7336 | `cert_len` | VC bytes, then zero padding to 8 |
+
+`rec_len` is `7336 + cert_len` rounded up to 8. All records of a suite 2 container have `sig_alg` 2. Certificates for hybrid signers are not defined yet: `cert_len` is 0.
+
+- The publisher signature message of suite 1 is `"vetra-seal/v1/manifest\0" || manifest_bytes`; other roles sign `"vetra-seal/v1/cosig\0" || role || manifest_bytes || publisher_signature` ([`2-cryptographic-design.md`](2-cryptographic-design.md) Section 3).
 - The **public key sits next to its signature**, as required, but it is never trusted because it is there: trust comes from the trust store ([`4-keys-trust-and-distribution.md`](4-keys-trust-and-distribution.md)). The same rule as the VVM statement "verification keys are never taken from the image itself" ([`../vvm/10-security-sandboxing-and-capabilities.md`](../vvm/10-security-sandboxing-and-capabilities.md) Section 9).
 - A local endorsement (role 4) is added by an installation after a successful transaction and lives in the cache record, not in the shared file.
 

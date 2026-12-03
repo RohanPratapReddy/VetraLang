@@ -75,6 +75,23 @@ A public key from outside (container, trust store, key bundle) is accepted only 
 
 Countersignature (roles other than publisher) signs `DST_COSIG || role || signed_bytes || publisher_signature` so a countersignature cannot be detached and reattached to another publisher signature.
 
+## 3.1 Hybrid signatures: suite 2
+
+Suite `2` is suite 1 with one difference: signature id `2`, **Ed25519 and ML-DSA-87 together**. The manifest carries `suite = 2` and `algs = 01 01 02 02 01`; every other primitive and derivation is that of suite 1. It resolves the signature half of R7-SEAL-09; the wrap half stays reserved.
+
+| Rule | Statement |
+| :--- | :--- |
+| signer | one installation seed `s` of 32 bytes ([`../../audit/installation-key.md`](../../audit/installation-key.md)). ML-DSA-87 key: `KeyGen(s)` (FIPS 204). Ed25519 seed: the first 32 bytes of `SHA-512("vetra-seal/v2/ed25519-from-installation\0" \|\| s)` |
+| signer id | the first 32 bytes of `SHA-512("vetra-seal/v2/keyid\0" \|\| ed_public \|\| pq_public)`. Trust pins this id: both keys, never one |
+| publisher message | `M = "vetra-seal/v2/manifest\0" \|\| ed_public \|\| pq_public \|\| manifest` |
+| countersignature message | `M = "vetra-seal/v2/cosig\0" \|\| role \|\| ed_public \|\| pq_public \|\| manifest \|\| publisher_ed_signature \|\| publisher_pq_signature` (the keys of the countersigner) |
+| Ed25519 | pure, over `M`; strict: canonical `S`, no small order `A` or `R` |
+| ML-DSA | pure ML-DSA-87 over `M` with context `vetra-seal/v2/hybrid`, hedged |
+| acceptance | **both** signatures verify; there is no mode that accepts one of them |
+| release | a signer releases a record only after it verifies |
+
+**Suite 1 is not weakened.** A suite 1 container is verified exactly as before. A suite 2 signature cannot be moved into a suite 1 container: the Ed25519 message has another tag and covers a manifest that names suite 2. A verifier that does not implement suite 2 rejects it and never falls back to the Ed25519 half. The Ed25519 key of an installation seed is never published or trusted as a suite 1 key.
+
 ---
 
 # 4. Ed25519 to X25519: the Birational Map and Clamping
