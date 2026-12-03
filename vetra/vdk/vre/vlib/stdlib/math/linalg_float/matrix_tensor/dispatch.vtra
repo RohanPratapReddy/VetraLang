@@ -1,0 +1,34 @@
+$lang: 6;
+# linalg_float/matrix_tensor/dispatch.vtra : the mixed precision product of the package umbrella.
+#   mten_dispatch_mixed_precision_gemm(a, ar, ac, b, br, bc, c) -> int64
+#     C = A B with the rounded products of every output element accumulated in compensated (Neumaier) arithmetic, so the summation error of an element is bounded by
+#     about 2 u |sum| + O(n u^2) sum |a_ik b_kj| (u = 2^-53) and does not depend on the order of the terms. Operands are checked first:
+#     MTEN_E_SHAPE when ac != br (or a negative extent), ADV_E_LENGTH for short buffers, MTEN_E_NONFINITE when an operand holds a nan or an infinity.
+#     The tiled kernel (vmat_execute_tiled_gemm_pipeline) is the plain accumulation; this entry trades speed for accuracy.
+$import: ../../advanced_math/common/gate;
+$const: int64 MTEN_E_SHAPE <- 12361;
+$const: int64 MTEN_E_NONFINITE <- 12362;
+$fn:"mten_dispatch_mixed_precision_gemm"(&[float64] a, int64 ar, int64 ac, &[float64] b, int64 br, int64 bc, &[float64] c) -> int64 {
+    $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0; $var: float64 s <- 0.0; $var: float64 comp <- 0.0; $var: float64 t <- 0.0; $var: float64 x <- 0.0;
+    $if (ar < 0 || ac < 0 || br < 0 || bc < 0 || ac != br) { $ret MTEN_E_SHAPE; }
+    $if (a.len() < ar * ac || b.len() < br * bc || c.len() < ar * bc) { $ret ADV_E_LENGTH; }
+    i <- 0; $while (i < ar * ac) { $if (a[i] - a[i] != 0.0) { $ret MTEN_E_NONFINITE; } i <- i + 1; }
+    i <- 0; $while (i < br * bc) { $if (b[i] - b[i] != 0.0) { $ret MTEN_E_NONFINITE; } i <- i + 1; }
+    i <- 0;
+    $while (i < ar) {
+        j <- 0;
+        $while (j < bc) {
+            s <- 0.0; comp <- 0.0; k <- 0;
+            $while (k < ac) {
+                x <- a[i * ac + k] * b[k * bc + j];
+                t <- s + x;
+                $if (fabs(s) >= fabs(x)) { comp <- comp + ((s - t) + x); } $else { comp <- comp + ((x - t) + s); }
+                s <- t; k <- k + 1;
+            }
+            c[i * bc + j] <- s + comp;
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret ADV_OK;
+}

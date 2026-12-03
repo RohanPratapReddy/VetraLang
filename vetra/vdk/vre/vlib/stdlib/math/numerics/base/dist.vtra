@@ -1,0 +1,54 @@
+# numerics/base/dist.vtra : integer and rational distributions over a raw 64 bit source value stream. The caller passes a draw `u` (uniform 64 bits) and, where
+# rejection is needed, asks again: functions that may reject return ADV_E_INEXACT meaning "draw again".
+#   num_uniform_int(u, lo, hi, &out) -> status   unbiased by rejection of the final partial block (hi >= lo)
+#   num_bernoulli(u, p_num, p_den) -> bool       exact: u mod 2^32 scaled; p = p_num / p_den
+#   num_uniform_fx(u) -> int64                   Q32.32 value in [0, 1)
+#   num_discrete(u, weights, n, &out) -> status  sample an index with integer weights (draw reduced by rejection), total weight > 0
+#   num_shuffle_step(i, u, &[int64] a) -> int64  one Fisher-Yates step: swaps a[i] with a[u mod (i + 1)]
+#   num_binomial_count(draws, n, p_num, p_den) -> int64   successes of n Bernoulli trials taken from the 64 bit words `draws[0..n]`
+$import: ../../advanced_math/common/gate;
+$import: ../../advanced_math/common/fixed;
+
+$fn:"num_uniform_int"(uint64 u, int64 lo, int64 hi, &int64 out) -> int64 {
+    $var: uint64 span <- 0; $var: uint64 limit <- 0;
+    $if (hi < lo) { $ret ADV_E_ARGUMENT; }
+    span <- (hi as uint64) - (lo as uint64) + 1;
+    $if (span == 0) { *out <- u as int64; $ret ADV_OK; }
+    limit <- 18446744073709551615 - (18446744073709551615 % span + 1) % span;
+    $if (u > limit) { $ret ADV_E_INEXACT; }
+    *out <- lo + ((u % span) as int64);
+    $ret ADV_OK;
+}
+
+$fn:"num_bernoulli"(uint64 u, int64 p_num, int64 p_den) -> bool {
+    $var: uint64 x <- u & 4294967295;
+    $if (p_den <= 0 || p_num <= 0) { $ret false; }
+    $if (p_num >= p_den) { $ret true; }
+    $ret x * (p_den as uint64) < (p_num as uint64) * 4294967296;
+}
+
+$fn:"num_uniform_fx"(uint64 u) -> int64 { $ret (u >&s 32) as int64; }
+
+$fn:"num_discrete"(uint64 u, &[int64] weights, int64 n, &int64 out) -> int64 {
+    $var: int64 total <- 0; $var: int64 i <- 0; $var: int64 r <- 0; $var: int64 acc <- 0;
+    $if (n <= 0 || weights.len() < n) { $ret ADV_E_LENGTH; }
+    $while (i < n) { $if (weights[i] < 0) { $ret ADV_E_ARGUMENT; } total <- total + weights[i]; i <- i + 1; }
+    $if (total <= 0) { $ret ADV_E_ARGUMENT; }
+    $if (num_uniform_int(u, 0, total - 1, &r) != 0) { $ret ADV_E_INEXACT; }
+    i <- 0;
+    $while (i < n) { acc <- acc + weights[i]; $if (r < acc) { *out <- i; $ret ADV_OK; } i <- i + 1; }
+    $ret ADV_E_ARGUMENT;
+}
+
+$fn:"num_shuffle_step"(int64 i, uint64 u, &[int64] a) -> int64 {
+    $var: int64 j <- (u % ((i + 1) as uint64)) as int64; $var: int64 t <- 0;
+    $if (i < 0 || a.len() <= i) { $ret ADV_E_LENGTH; }
+    t <- a[i]; a[i] <- a[j]; a[j] <- t;
+    $ret ADV_OK;
+}
+
+$fn:"num_binomial_count"(&[uint64] draws, int64 n, int64 p_num, int64 p_den) -> int64 {
+    $var: int64 i <- 0; $var: int64 k <- 0;
+    $while (i < n && i < draws.len()) { $if (num_bernoulli(draws[i], p_num, p_den)) { k <- k + 1; } i <- i + 1; }
+    $ret k;
+}

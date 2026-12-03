@@ -1,0 +1,100 @@
+$lang: 6;
+# numerics/float/vector.vtra : float64 vector kernels of the linalg vectors document. Vectors are `&[float64]` slices, matrices row major with explicit sizes.
+# Status int64: 0 ok, ADV_E_LENGTH, ADV_E_SINGULAR.
+$import: ../../advanced_math/common/gate;
+$import: ./scalar/core;
+$fn:"vmat_dot_product"(&[float64] a, &[float64] b, &float64 out) -> int64 {
+    $if (a.len() != b.len()) { $ret ADV_E_LENGTH; }
+    $var: float64 s <- 0.0; $var: int64 i <- 0;
+    $while (i < a.len()) { s <- s + a[i] * b[i]; i <- i + 1; }
+    *out <- s; $ret ADV_OK;
+}
+$fn:"vmat_hermitian_dot"(&[float64] ar, &[float64] ai, &[float64] br, &[float64] bi, &float64 outr, &float64 outi) -> int64 {
+    $if (ar.len() != ai.len() || ar.len() != br.len() || ar.len() != bi.len()) { $ret ADV_E_LENGTH; }
+    $var: float64 sr <- 0.0; $var: float64 si <- 0.0; $var: int64 i <- 0;
+    $while (i < ar.len()) { sr <- sr + ar[i] * br[i] + ai[i] * bi[i]; si <- si + ar[i] * bi[i] - ai[i] * br[i]; i <- i + 1; }
+    *outr <- sr; *outi <- si; $ret ADV_OK;
+}
+# a^T G b with G n by n
+$fn:"vmat_inner_product_metric"(&[float64] a, &[float64] g, &[float64] b, &float64 out) -> int64 {
+    $var: int64 n <- a.len();
+    $if (b.len() != n || g.len() != n * n) { $ret ADV_E_LENGTH; }
+    $var: float64 s <- 0.0; $var: int64 i <- 0; $var: int64 j <- 0;
+    $while (i < n) { j <- 0; $while (j < n) { s <- s + a[i] * g[i * n + j] * b[j]; j <- j + 1; } i <- i + 1; }
+    *out <- s; $ret ADV_OK;
+}
+$fn:"vmat_cross_product"(&[float64] a, &[float64] b, &[float64] out) -> int64 {
+    $if (a.len() != 3 || b.len() != 3 || out.len() != 3) { $ret ADV_E_LENGTH; }
+    $var: float64 x <- a[1] * b[2] - a[2] * b[1]; $var: float64 y <- a[2] * b[0] - a[0] * b[2]; $var: float64 z <- a[0] * b[1] - a[1] * b[0];
+    out[0] <- x; out[1] <- y; out[2] <- z; $ret ADV_OK;
+}
+$fn:"vmat_scalar_triple_product"(&[float64] a, &[float64] b, &[float64] c, &float64 out) -> int64 {
+    $if (a.len() != 3 || b.len() != 3 || c.len() != 3) { $ret ADV_E_LENGTH; }
+    *out <- a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+    $ret ADV_OK;
+}
+# a x (b x c) = b (a.c) - c (a.b)
+$fn:"vmat_vector_triple_product"(&[float64] a, &[float64] b, &[float64] c, &[float64] out) -> int64 {
+    $if (a.len() != 3 || b.len() != 3 || c.len() != 3 || out.len() != 3) { $ret ADV_E_LENGTH; }
+    $var: float64 ac <- a[0] * c[0] + a[1] * c[1] + a[2] * c[2]; $var: float64 ab <- a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    $var: int64 i <- 0;
+    $while (i < 3) { out[i] <- b[i] * ac - c[i] * ab; i <- i + 1; }
+    $ret ADV_OK;
+}
+$fn:"vmat_outer_product"(&[float64] a, &[float64] b, &[float64] out) -> int64 {
+    $if (out.len() != a.len() * b.len()) { $ret ADV_E_LENGTH; }
+    $var: int64 i <- 0; $var: int64 j <- 0;
+    $while (i < a.len()) { j <- 0; $while (j < b.len()) { out[i * b.len() + j] <- a[i] * b[j]; j <- j + 1; } i <- i + 1; }
+    $ret ADV_OK;
+}
+# projection of a onto b
+$fn:"vmat_project_onto"(&[float64] a, &[float64] b, &[float64] out) -> int64 {
+    $if (a.len() != b.len() || out.len() != a.len()) { $ret ADV_E_LENGTH; }
+    $var: float64 ab <- 0.0; $var: float64 bb <- 0.0; $var: int64 i <- 0;
+    $while (i < a.len()) { ab <- ab + a[i] * b[i]; bb <- bb + b[i] * b[i]; i <- i + 1; }
+    $if (bb == 0.0) { $ret ADV_E_SINGULAR; }
+    i <- 0; $while (i < a.len()) { out[i] <- b[i] * ab / bb; i <- i + 1; }
+    $ret ADV_OK;
+}
+# k vectors of length n stored as rows of cols (k*n), orthonormalised in place (modified Gram-Schmidt); dependent vectors give ADV_E_SINGULAR
+$fn:"vmat_modified_gram_schmidt"(&[float64] cols, int64 k, int64 n) -> int64 {
+    $if (cols.len() < k * n || k < 1 || n < k) { $ret ADV_E_LENGTH; }
+    $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 t <- 0;
+    $while (i < k) {
+        j <- 0;
+        $while (j < i) {
+            $var: float64 d <- 0.0; t <- 0;
+            $while (t < n) { d <- d + cols[j * n + t] * cols[i * n + t]; t <- t + 1; }
+            t <- 0; $while (t < n) { cols[i * n + t] <- cols[i * n + t] - d * cols[j * n + t]; t <- t + 1; }
+            j <- j + 1;
+        }
+        $var: float64 nr <- 0.0; t <- 0;
+        $while (t < n) { nr <- nr + cols[i * n + t] * cols[i * n + t]; t <- t + 1; }
+        nr <- sqrt(nr);
+        $if (nr < 1.0e-12) { $ret ADV_E_SINGULAR; }
+        t <- 0; $while (t < n) { cols[i * n + t] <- cols[i * n + t] / nr; t <- t + 1; }
+        i <- i + 1;
+    }
+    $ret ADV_OK;
+}
+# v with v[0] = 1 and beta such that (I - beta v v^T) x = alpha e0; alpha is returned in x[0] position of out
+$fn:"vmat_householder_reflector"(&[float64] x, &[float64] v, &float64 beta, &float64 alpha) -> int64 {
+    $var: int64 n <- x.len();
+    $if (n < 1 || v.len() != n) { $ret ADV_E_LENGTH; }
+    $var: float64 s <- 0.0; $var: int64 i <- 1;
+    $while (i < n) { s <- s + x[i] * x[i]; i <- i + 1; }
+    i <- 0; $while (i < n) { v[i] <- x[i]; i <- i + 1; }
+    v[0] <- 1.0;
+    $if (s == 0.0) { *beta <- 0.0; *alpha <- x[0]; $ret ADV_OK; }
+    $var: float64 mu <- sqrt(x[0] * x[0] + s); $var: float64 v0 <- 0.0;
+    $if (x[0] <= 0.0) { v0 <- x[0] - mu; } $else { v0 <- 0.0 - s / (x[0] + mu); }
+    *beta <- 2.0 * v0 * v0 / (s + v0 * v0);
+    i <- 1; $while (i < n) { v[i] <- x[i] / v0; i <- i + 1; }
+    *alpha <- mu;
+    $ret ADV_OK;
+}
+$fn:"vmat_givens_rotation"(float64 a, float64 b, &float64 c, &float64 s, &float64 r) -> int64 {
+    $if (b == 0.0) { *c <- 1.0; *s <- 0.0; *r <- a; $ret ADV_OK; }
+    $var: float64 h <- num_hypot(a, b);
+    *c <- a / h; *s <- b / h; *r <- h; $ret ADV_OK;
+}

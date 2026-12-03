@@ -1,0 +1,148 @@
+$lang: 6;
+# linalg_float/tensors/einsum.vtra : Einstein summation (numpy.einsum subset without ellipsis) over float64 operands in C order.
+#   ten_einsum_out_shape(expr, nops, shapes, ranks, &out_shape, &out_rank, &work) -> int64     result shape (size one axes broadcast against larger ones)
+#   ten_execute_einsum_contraction_pipeline(expr, nops, data, shapes, ranks, &out, &out_shape, &out_rank, &work) -> int64
+#     expr: "ij,jk->ik", "ii->i", "i,i" ...; letters a-z and A-Z are labels; without "->" the output holds the labels that occur once, in ASCII order.
+#     data: the operands one after the other; shapes: their dimensions one after the other; ranks: nops ranks (each at most 8; nops 1 to 4).
+#     work: at least 292 int64 of scratch.
+#     out: the result in C order (length at least the product of the result shape); out_shape: at least 8 entries.
+#     A label repeated in one operand takes that operand's diagonal; a label absent from the output is summed. Cost: the product of all label extents times nops.
+#     Status: 0, ADV_E_LENGTH (buffers), ADV_E_ARGUMENT (syntax, repeated or unknown output label, operand count), ADV_E_SHAPE (rank or extent mismatch).
+$import: ../../advanced_math/common/gate;
+$fn:"ten_ein_label"(uint8 c) -> int64 {
+    $if (c >= 97 && c <= 122) { $ret c as int64 - 97; }
+    $if (c >= 65 && c <= 90) { $ret c as int64 - 65 + 26; }
+    $ret -1;
+}
+# parse: lab[op*8+k] label ids, nl[op] counts, olab output ids; returns number of operands parsed or negative status; explicit flag in *ex, output count in *no
+$fn:"ten_ein_parse"(str expr, &[int64] lab, &[int64] nl, &[int64] olab, &int64 no, &bool ex) -> int64 {
+    $var: int64 i <- 0; $var: int64 op <- 0; $var: int64 k <- 0; $var: int64 l <- 0; $var: bool arrow <- false; $var: int64 c <- 0;
+    *no <- 0; *ex <- false; nl[0] <- 0;
+    $while (i < expr.len()) {
+        c <- expr[i] as int64;
+        $if (c == 32) { i <- i + 1; }
+        $else { $if (c == 44) {
+            $if (arrow) { $ret -12004; }
+            op <- op + 1; $if (op >= 4) { $ret -12004; }
+            nl[op] <- 0; k <- 0; i <- i + 1;
+        } $else { $if (c == 45) {
+            $if (arrow || i + 1 >= expr.len() || expr[i + 1] != 62) { $ret -12004; }
+            arrow <- true; *ex <- true; i <- i + 2;
+        } $else {
+            l <- ten_ein_label(c as uint8);
+            $if (l < 0) { $ret -12004; }
+            $if (arrow) { $if (*no >= 8) { $ret -12004; } olab[*no] <- l; *no <- *no + 1; }
+            $else { $if (k >= 8) { $ret -12004; } lab[op * 8 + k] <- l; k <- k + 1; nl[op] <- k; }
+            i <- i + 1;
+        } } }
+    }
+    $ret op + 1;
+}
+$fn:"ten_ein_prepare"(str expr, int64 nops, &[int64] shapes, &[int64] ranks, &[int64] lab, &[int64] nl, &[int64] olab, &int64 no, &[int64] dim, &[int64] cnt) -> int64 {
+    $var: bool ex <- false; $var: int64 p <- ten_ein_parse(expr, lab, nl, olab, no, &ex);
+    $var: int64 o <- 0; $var: int64 k <- 0; $var: int64 l <- 0; $var: int64 off <- 0; $var: int64 d <- 0; $var: int64 a <- 0;
+    $if (p < 0) { $ret 0 - p; }
+    $if (p != nops || nops < 1 || nops > 4 || ranks.len() < nops) { $ret ADV_E_ARGUMENT; }
+    l <- 0; $while (l < 52) { dim[l] <- 0; cnt[l] <- 0; l <- l + 1; }
+    o <- 0;
+    $while (o < nops) {
+        $if (nl[o] != ranks[o] || ranks[o] < 0 || ranks[o] > 8) { $ret ADV_E_SHAPE; }
+        k <- 0;
+        $while (k < nl[o]) {
+            l <- lab[o * 8 + k]; d <- shapes[off + k];
+            $if (d < 0) { $ret ADV_E_SHAPE; }
+            cnt[l] <- cnt[l] + 1;
+            $if (dim[l] == 0 && cnt[l] == 1) { dim[l] <- d; }
+            $else { $if (dim[l] != d) {
+                $if (dim[l] == 1) { dim[l] <- d; } $else { $if (d != 1) { $ret ADV_E_SHAPE; } }
+            } }
+            k <- k + 1;
+        }
+        off <- off + ranks[o];
+        o <- o + 1;
+    }
+    $if (!ex) {
+        *no <- 0; a <- 65;
+        $while (a <= 122) {
+            l <- ten_ein_label(a as uint8);
+            $if (l >= 0 && cnt[l] == 1) { olab[*no] <- l; *no <- *no + 1; }
+            a <- a + 1;
+        }
+    } $else {
+        k <- 0;
+        $while (k < *no) {
+            l <- olab[k];
+            $if (cnt[l] == 0) { $ret ADV_E_ARGUMENT; }
+            a <- 0; $while (a < k) { $if (olab[a] == l) { $ret ADV_E_ARGUMENT; } a <- a + 1; }
+            k <- k + 1;
+        }
+    }
+    $ret ADV_OK;
+}
+$fn:"ten_einsum_out_shape"(str expr, int64 nops, &[int64] shapes, &[int64] ranks, &[int64] out_shape, &int64 out_rank, &[int64] work) -> int64 {
+    $var: &[int64] lab <- work[0:32]; $var: &[int64] nl <- work[32:36]; $var: &[int64] olab <- work[36:44]; $var: &[int64] dim <- work[44:96]; $var: &[int64] cnt <- work[96:148];
+    $var: int64 no <- 0; $var: int64 k <- 0;
+    $var: int64 st <- ten_ein_prepare(expr, nops, shapes, ranks, lab, nl, olab, &no, dim, cnt);
+    $if (st != ADV_OK) { $ret st; }
+    $if (out_shape.len() < 8 || work.len() < 292) { $ret ADV_E_LENGTH; }
+    k <- 0; $while (k < no) { out_shape[k] <- dim[olab[k]]; k <- k + 1; }
+    *out_rank <- no; $ret ADV_OK;
+}
+$fn:"ten_execute_einsum_contraction_pipeline"(str expr, int64 nops, &[float64] data, &[int64] shapes, &[int64] ranks, &[float64] out, &[int64] out_shape, &int64 out_rank, &[int64] work) -> int64 {
+    $var: &[int64] lab <- work[0:32]; $var: &[int64] nl <- work[32:36]; $var: &[int64] olab <- work[36:44]; $var: &[int64] dim <- work[44:96]; $var: &[int64] cnt <- work[96:148];
+    $var: &[int64] stride <- work[148:180]; $var: &[int64] doff <- work[180:184]; $var: &[int64] soff <- work[184:188]; $var: &[int64] lst <- work[188:240]; $var: &[int64] idx <- work[240:292];
+    $var: int64 no <- 0; $var: int64 st <- 0; $var: int64 o <- 0; $var: int64 k <- 0; $var: int64 l <- 0; $var: int64 nl2 <- 0; $var: int64 total <- 1; $var: int64 osz <- 1;
+    $var: int64 step <- 0; $var: int64 e <- 0; $var: int64 ofl <- 0; $var: int64 s <- 1; $var: int64 ix <- 0; $var: float64 prod <- 0.0; $var: bool more <- true;
+    st <- ten_einsum_out_shape(expr, nops, shapes, ranks, out_shape, out_rank, work);
+    $if (st != ADV_OK) { $ret st; }
+    st <- ten_ein_prepare(expr, nops, shapes, ranks, lab, nl, olab, &no, dim, cnt);
+    # element and dimension offsets of the operands, C strides
+    o <- 0; e <- 0; step <- 0;
+    $while (o < nops) {
+        doff[o] <- e; soff[o] <- step;
+        s <- 1; k <- ranks[o] - 1;
+        $while (k >= 0) { stride[o * 8 + k] <- s; s <- s * shapes[step + k]; k <- k - 1; }
+        e <- e + s; step <- step + ranks[o];
+        o <- o + 1;
+    }
+    $if (data.len() < e || shapes.len() < step) { $ret ADV_E_LENGTH; }
+    k <- 0; $while (k < no) { osz <- osz * dim[olab[k]]; k <- k + 1; }
+    $if (out.len() < osz) { $ret ADV_E_LENGTH; }
+    # label order: the output labels, then the summed ones
+    k <- 0; $while (k < no) { lst[k] <- olab[k]; k <- k + 1; }
+    nl2 <- no; l <- 0;
+    $while (l < 52) {
+        $if (cnt[l] > 0) {
+            k <- 0; ofl <- 0; $while (k < no) { $if (olab[k] == l) { ofl <- 1; } k <- k + 1; }
+            $if (ofl == 0) { lst[nl2] <- l; nl2 <- nl2 + 1; }
+        }
+        l <- l + 1;
+    }
+    k <- 0; $while (k < nl2) { total <- total * dim[lst[k]]; k <- k + 1; }
+    k <- 0; $while (k < osz) { out[k] <- 0.0; k <- k + 1; }
+    l <- 0; $while (l < 52) { idx[l] <- 0; l <- l + 1; }
+    $if (total == 0) { $ret ADV_OK; }
+    $while (more) {
+        prod <- 1.0; o <- 0;
+        $while (o < nops) {
+            ix <- 0; k <- 0;
+            $while (k < ranks[o]) {
+                l <- lab[o * 8 + k];
+                $if (shapes[soff[o] + k] != 1) { ix <- ix + idx[l] * stride[o * 8 + k]; }
+                k <- k + 1;
+            }
+            prod <- prod * data[doff[o] + ix];
+            o <- o + 1;
+        }
+        ofl <- 0; k <- 0;
+        $while (k < no) { ofl <- ofl * dim[olab[k]] + idx[olab[k]]; k <- k + 1; }
+        out[ofl] <- out[ofl] + prod;
+        # advance the odometer, the last label of lst fastest
+        k <- nl2 - 1; more <- false;
+        $while (k >= 0 && !more) {
+            l <- lst[k]; idx[l] <- idx[l] + 1;
+            $if (idx[l] < dim[l]) { more <- true; } $else { idx[l] <- 0; k <- k - 1; }
+        }
+    }
+    $ret ADV_OK;
+}

@@ -1,0 +1,48 @@
+# numerics/base/cmplx.vtra : complex numbers in Q32.32 fixed point (the <complex> surface without floats).
+#   NumCx { re im }: num_cx_make(re, im) num_cx_add/sub/mul(a, b) num_cx_conj(a) num_cx_abs2(a) -> int64 num_cx_div(a, b, &out) -> status
+#   num_cx_abs(a, &out) num_cx_arg(a) -> int64 num_cx_polar(r, theta) -> NumCx num_cx_exp(a) num_cx_pow_int(a, n, &out) -> status
+$import: ../../advanced_math/common/gate;
+$import: ../../advanced_math/common/fixed;
+
+$struct:NumCx { int64 re; int64 im; }
+
+$fn:"num_cx_make"(int64 re, int64 im) -> NumCx { $var: NumCx z; z.re <- re; z.im <- im; $ret z; }
+$fn:"num_cx_add"(NumCx a, NumCx b) -> NumCx { $ret num_cx_make(a.re + b.re, a.im + b.im); }
+$fn:"num_cx_sub"(NumCx a, NumCx b) -> NumCx { $ret num_cx_make(a.re - b.re, a.im - b.im); }
+$fn:"num_cx_mul"(NumCx a, NumCx b) -> NumCx { $ret num_cx_make(fx_mul(a.re, b.re) - fx_mul(a.im, b.im), fx_mul(a.re, b.im) + fx_mul(a.im, b.re)); }
+$fn:"num_cx_conj"(NumCx a) -> NumCx { $ret num_cx_make(a.re, 0 - a.im); }
+$fn:"num_cx_abs2"(NumCx a) -> int64 { $ret fx_mul(a.re, a.re) + fx_mul(a.im, a.im); }
+
+$fn:"num_cx_div"(NumCx a, NumCx b, &NumCx out) -> int64 {
+    $var: int64 d <- num_cx_abs2(b); $var: NumCx n <- num_cx_mul(a, num_cx_conj(b)); $var: int64 re <- 0; $var: int64 im <- 0;
+    $if (d == 0) { $ret ADV_E_DOMAIN; }
+    $if (fx_div(n.re, d, &re) != 0 || fx_div(n.im, d, &im) != 0) { $ret ADV_E_OVERFLOW; }
+    out.re <- re; out.im <- im;
+    $ret ADV_OK;
+}
+
+$fn:"num_cx_abs"(NumCx a, &int64 out) -> int64 { $ret fx_sqrt(num_cx_abs2(a), out); }
+$fn:"num_cx_arg"(NumCx a) -> int64 { $ret fx_atan2(a.im, a.re); }
+
+$fn:"num_cx_polar"(int64 r, int64 theta) -> NumCx {
+    $var: int64 s <- 0; $var: int64 c <- 0;
+    fx_sin_cos(theta, &s, &c);
+    $ret num_cx_make(fx_mul(r, c), fx_mul(r, s));
+}
+
+# exp(a) = exp(re) (cos im + i sin im) for re = 0 only (unit modulus); other real parts need exp, which is gated
+$fn:"num_cx_exp_unit"(int64 theta) -> NumCx { $ret num_cx_polar(4294967296, theta); }
+
+$fn:"num_cx_pow_int"(NumCx a, int64 n, &NumCx out) -> int64 {
+    $var: NumCx r <- num_cx_make(4294967296, 0); $var: NumCx b <- a; $var: int64 e <- n; $var: NumCx inv;
+    $if (n < 0) {
+        $if (num_cx_div(num_cx_make(4294967296, 0), a, &inv) != 0) { $ret ADV_E_DOMAIN; }
+        b <- inv; e <- 0 - n;
+    }
+    $while (e > 0) {
+        $if (e % 2 == 1) { r <- num_cx_mul(r, b); }
+        b <- num_cx_mul(b, b); e <- e // 2;
+    }
+    *out <- r;
+    $ret ADV_OK;
+}

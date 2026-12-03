@@ -1,0 +1,227 @@
+# math/int_wide.vtra : checked, wrapping, saturating and overflowing arithmetic of the 64 bit integer types and the double width product
+# (std-math-library section 8.2). The narrower types are generated from int_narrow.stamp. Names: math_<operation>_i64 and math_<operation>_u64.
+#
+#   math_checked_add_i64(int64 a, int64 b, &int64 out) -> int64     status 0, or MATH_E_OVERFLOW; the same for sub, mul
+#   math_checked_div_i64(int64 a, int64 b, &int64 out) -> int64     MATH_E_ARGUMENT for b == 0, MATH_E_OVERFLOW for MIN // -1; truncating division
+#   math_checked_pow_i64(int64 base, uint64 exp, &int64 out) -> int64
+#   math_wrapping_add_i64 / sub / mul / neg                         modulo 2^64
+#   math_saturating_add_i64 / sub / mul                             clamped to MIN..MAX
+#   math_overflowing_add_i64(a, b, &int64 out) -> bool              the wrapped result in *out, true when it overflowed (sub, mul likewise)
+#   the same names with the suffix u64 for the unsigned type (no div by zero other than MATH_E_ARGUMENT, no neg)
+#   math_widening_mul_u64(uint64 a, uint64 b, &uint64 high) -> uint64   the low half is returned, the high half stored
+#   math_widening_mul_i64(int64 a, int64 b, &int64 high) -> uint64      the double width two's complement product: low half returned, high half stored
+$import: ./errors;
+$import: ../../../_base/crypto/hash/bytes;
+
+$const: int64 MATH_MIN_I64 <- 0 - 9223372036854775807 - 1;
+$const: int64 MATH_MAX_I64 <- 9223372036854775807;
+$const: uint64 MATH_MAX_U64 <- 0xFFFFFFFFFFFFFFFF;
+
+$fn:"math_wrapping_add_i64"(int64 a, int64 b) -> int64 { $ret a + b; }
+$fn:"math_wrapping_sub_i64"(int64 a, int64 b) -> int64 { $ret a - b; }
+$fn:"math_wrapping_mul_i64"(int64 a, int64 b) -> int64 { $ret a * b; }
+$fn:"math_wrapping_neg_i64"(int64 a) -> int64 { $ret 0 - a; }
+$fn:"math_wrapping_add_u64"(uint64 a, uint64 b) -> uint64 { $ret a + b; }
+$fn:"math_wrapping_sub_u64"(uint64 a, uint64 b) -> uint64 { $ret a - b; }
+$fn:"math_wrapping_mul_u64"(uint64 a, uint64 b) -> uint64 { $ret a * b; }
+$fn:"math_wrapping_neg_u64"(uint64 a) -> uint64 { $ret 0 - a; }
+
+$fn:"math_overflowing_add_i64"(int64 a, int64 b, &int64 out) -> bool {
+    $var: int64 r <- a + b;
+    *out <- r;
+    $ret ((a ^ r) & (b ^ r)) < 0;
+}
+
+$fn:"math_overflowing_sub_i64"(int64 a, int64 b, &int64 out) -> bool {
+    $var: int64 r <- a - b;
+    *out <- r;
+    $ret ((a ^ b) & (a ^ r)) < 0;
+}
+
+# the double width product of two signed values: the unsigned product of the magnitudes, negated when the signs differ
+$fn:"math_widening_mul_u64"(uint64 a, uint64 b, &uint64 high) -> uint64 {
+    $ret hash_mul128(a, b, high);
+}
+
+$fn:"math_widening_mul_i64"(int64 a, int64 b, &int64 high) -> uint64 {
+    $var: uint64 ma <- a as uint64;
+    $var: uint64 mb <- b as uint64;
+    $var: uint64 hi <- 0;
+    $var: uint64 lo <- 0;
+    $if (a < 0) { ma <- (0 - a) as uint64; }
+    $if (b < 0) { mb <- (0 - b) as uint64; }
+    lo <- hash_mul128(ma, mb, &hi);
+    $if ((a < 0) != (b < 0)) {
+        lo <- (~lo) + 1;
+        hi <- ~hi;
+        $if (lo == 0) { hi <- hi + 1; }
+    }
+    *high <- hi as int64;
+    $ret lo;
+}
+
+$fn:"math_overflowing_mul_i64"(int64 a, int64 b, &int64 out) -> bool {
+    $var: int64 hi <- 0;
+    $var: uint64 lo <- math_widening_mul_i64(a, b, &hi);
+    *out <- lo as int64;
+    $ret !((hi == 0 && (lo >&s 63) == 0) || (hi == -1 && (lo >&s 63) == 1));
+}
+
+$fn:"math_overflowing_add_u64"(uint64 a, uint64 b, &uint64 out) -> bool {
+    $var: uint64 r <- a + b;
+    *out <- r;
+    $ret r < a;
+}
+
+$fn:"math_overflowing_sub_u64"(uint64 a, uint64 b, &uint64 out) -> bool {
+    *out <- a - b;
+    $ret a < b;
+}
+
+$fn:"math_overflowing_mul_u64"(uint64 a, uint64 b, &uint64 out) -> bool {
+    $var: uint64 hi <- 0;
+    *out <- hash_mul128(a, b, &hi);
+    $ret hi != 0;
+}
+
+$fn:"math_checked_add_i64"(int64 a, int64 b, &int64 out) -> int64 {
+    $var: int64 r <- 0;
+    $if (math_overflowing_add_i64(a, b, &r)) { $ret MATH_E_OVERFLOW; }
+    *out <- r;
+    $ret MATH_OK;
+}
+
+$fn:"math_checked_sub_i64"(int64 a, int64 b, &int64 out) -> int64 {
+    $var: int64 r <- 0;
+    $if (math_overflowing_sub_i64(a, b, &r)) { $ret MATH_E_OVERFLOW; }
+    *out <- r;
+    $ret MATH_OK;
+}
+
+$fn:"math_checked_mul_i64"(int64 a, int64 b, &int64 out) -> int64 {
+    $var: int64 r <- 0;
+    $if (math_overflowing_mul_i64(a, b, &r)) { $ret MATH_E_OVERFLOW; }
+    *out <- r;
+    $ret MATH_OK;
+}
+
+# truncating division (the C and Rust `/`); the floored and Euclidean forms are in division.vtra
+$fn:"math_checked_div_i64"(int64 a, int64 b, &int64 out) -> int64 {
+    $var: uint64 q <- 0;
+    $var: uint64 ma <- a as uint64;
+    $var: uint64 mb <- b as uint64;
+    $if (b == 0) { $ret MATH_E_ARGUMENT; }
+    $if (a == MATH_MIN_I64 && b == -1) { $ret MATH_E_OVERFLOW; }
+    $if (a < 0) { ma <- (0 - a) as uint64; }
+    $if (b < 0) { mb <- (0 - b) as uint64; }
+    q <- ma // mb;
+    $if ((a < 0) != (b < 0)) {
+        *out <- 0 - (q as int64);
+    } $else {
+        *out <- q as int64;
+    }
+    $ret MATH_OK;
+}
+
+$fn:"math_checked_add_u64"(uint64 a, uint64 b, &uint64 out) -> int64 {
+    $var: uint64 r <- 0;
+    $if (math_overflowing_add_u64(a, b, &r)) { $ret MATH_E_OVERFLOW; }
+    *out <- r;
+    $ret MATH_OK;
+}
+
+$fn:"math_checked_sub_u64"(uint64 a, uint64 b, &uint64 out) -> int64 {
+    $var: uint64 r <- 0;
+    $if (math_overflowing_sub_u64(a, b, &r)) { $ret MATH_E_OVERFLOW; }
+    *out <- r;
+    $ret MATH_OK;
+}
+
+$fn:"math_checked_mul_u64"(uint64 a, uint64 b, &uint64 out) -> int64 {
+    $var: uint64 r <- 0;
+    $if (math_overflowing_mul_u64(a, b, &r)) { $ret MATH_E_OVERFLOW; }
+    *out <- r;
+    $ret MATH_OK;
+}
+
+$fn:"math_checked_div_u64"(uint64 a, uint64 b, &uint64 out) -> int64 {
+    $if (b == 0) { $ret MATH_E_ARGUMENT; }
+    *out <- a // b;
+    $ret MATH_OK;
+}
+
+# powers: repeated checked multiplication. Bases 0, 1 and -1 never overflow and are answered without a loop; every other base overflows
+# within 64 steps, so the loop is bounded.
+$fn:"math_checked_pow_i64"(int64 base, uint64 exp, &int64 out) -> int64 {
+    $var: int64 r <- 1;
+    $var: uint64 i <- 0;
+    $if (exp == 0) { *out <- 1; $ret MATH_OK; }
+    $if (base == 0 || base == 1) { *out <- base; $ret MATH_OK; }
+    $if (base == -1) {
+        $if ((exp & 1) == 0) { *out <- 1; } $else { *out <- -1; }
+        $ret MATH_OK;
+    }
+    $while (i < exp) {
+        $if (math_overflowing_mul_i64(r, base, &r)) { $ret MATH_E_OVERFLOW; }
+        i += 1;
+    }
+    *out <- r;
+    $ret MATH_OK;
+}
+
+$fn:"math_checked_pow_u64"(uint64 base, uint64 exp, &uint64 out) -> int64 {
+    $var: uint64 r <- 1;
+    $var: uint64 i <- 0;
+    $if (exp == 0) { *out <- 1; $ret MATH_OK; }
+    $if (base == 0 || base == 1) { *out <- base; $ret MATH_OK; }
+    $while (i < exp) {
+        $if (math_overflowing_mul_u64(r, base, &r)) { $ret MATH_E_OVERFLOW; }
+        i += 1;
+    }
+    *out <- r;
+    $ret MATH_OK;
+}
+
+$fn:"math_saturating_add_i64"(int64 a, int64 b) -> int64 {
+    $var: int64 r <- 0;
+    $if (math_overflowing_add_i64(a, b, &r)) {
+        $if (a < 0) { $ret MATH_MIN_I64; }
+        $ret MATH_MAX_I64;
+    }
+    $ret r;
+}
+
+$fn:"math_saturating_sub_i64"(int64 a, int64 b) -> int64 {
+    $var: int64 r <- 0;
+    $if (math_overflowing_sub_i64(a, b, &r)) {
+        $if (a < 0) { $ret MATH_MIN_I64; }
+        $ret MATH_MAX_I64;
+    }
+    $ret r;
+}
+
+$fn:"math_saturating_mul_i64"(int64 a, int64 b) -> int64 {
+    $var: int64 r <- 0;
+    $if (math_overflowing_mul_i64(a, b, &r)) {
+        $if ((a < 0) != (b < 0)) { $ret MATH_MIN_I64; }
+        $ret MATH_MAX_I64;
+    }
+    $ret r;
+}
+
+$fn:"math_saturating_add_u64"(uint64 a, uint64 b) -> uint64 {
+    $var: uint64 r <- 0;
+    $if (math_overflowing_add_u64(a, b, &r)) { $ret MATH_MAX_U64; }
+    $ret r;
+}
+
+$fn:"math_saturating_sub_u64"(uint64 a, uint64 b) -> uint64 {
+    $if (a < b) { $ret 0; }
+    $ret a - b;
+}
+
+$fn:"math_saturating_mul_u64"(uint64 a, uint64 b) -> uint64 {
+    $var: uint64 r <- 0;
+    $if (math_overflowing_mul_u64(a, b, &r)) { $ret MATH_MAX_U64; }
+    $ret r;
+}

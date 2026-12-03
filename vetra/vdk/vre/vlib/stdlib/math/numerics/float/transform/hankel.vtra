@@ -1,0 +1,102 @@
+$lang: 6;
+# numerics/float/transform/hankel.vtra : the fast Hankel transform on a logarithmic grid (FFTLog of Hamilton 2000, the semantics of scipy.fft.fht, ifht and fhtoffset) and the complex log gamma it needs.
+#   A(k) = integral of a(r) J_mu(k r) k dr with r_j = r_c exp((j - (n - 1) / 2) dln), k_j = k_c exp((j - (n - 1) / 2) dln), k_c r_c = exp(offset); bias q is the power law tilt of the transform.
+# Limits of this build: n a power of two between 2 and 4096 (the module FFT is radix two), (mu + 1 +- q) / 2 > 0 (the poles of the gamma ratio are not handled). Status: 0 ok, ADV_E_LENGTH, ADV_E_ARGUMENT, ADV_E_DOMAIN.
+$import: ../../../advanced_math/common/gate;
+$import: ../scalar;
+$import: ./core;
+$import: ./more;
+$buf[float64:4096] fh_tb; $buf[float64:4096] fh_wr; $buf[float64:4096] fh_wi; $buf[float64:2049] fh_ur; $buf[float64:2049] fh_ui; $buf[float64:4096] fh_ta;
+# log gamma of z = x + i y on the continuous branch, for x > 0: the argument is shifted above 18 by the recurrence, then the Stirling series (error below 1e-15)
+$fn:"tr_cloggamma"(float64 x, float64 y, &float64 re, &float64 im) -> int64 {
+    $if (num_isnan(x) || num_isnan(y) || num_isinf(x) || num_isinf(y) || x <= 0.0) { $ret ADV_E_DOMAIN; }
+    $var: float64 sr <- 0.0; $var: float64 si <- 0.0; $var: float64 zr <- x; $var: float64 lr <- 0.0; $var: float64 li <- 0.0;
+    $while (zr < 18.0) {
+        num_clog(zr, y, &lr, &li); sr <- sr + lr; si <- si + li; zr <- zr + 1.0;
+    }
+    num_clog(zr, y, &lr, &li);
+    $var: float64 rr <- (zr - 0.5) * lr - y * li - zr + 0.918938533204673; $var: float64 ri <- (zr - 0.5) * li + y * lr - y;
+    # 1 / z
+    $var: float64 den <- zr * zr + y * y; $var: float64 ir <- zr / den; $var: float64 ii <- 0.0 - y / den;
+    $var: float64 pr <- ir; $var: float64 pi <- ii; $var: float64 wr <- ir * ir - ii * ii; $var: float64 wi <- 2.0 * ir * ii;
+    # coefficients B(2k) / (2k (2k - 1)): 1/12, -1/360, 1/1260, -1/1680, 1/1188, -691/360360, 1/156
+    rr <- rr + pr / 12.0; ri <- ri + pi / 12.0;
+    $var: float64 tr <- pr * wr - pi * wi; $var: float64 ti <- pr * wi + pi * wr; rr <- rr - tr / 360.0; ri <- ri - ti / 360.0;
+    pr <- tr; pi <- ti; tr <- pr * wr - pi * wi; ti <- pr * wi + pi * wr; rr <- rr + tr / 1260.0; ri <- ri + ti / 1260.0;
+    pr <- tr; pi <- ti; tr <- pr * wr - pi * wi; ti <- pr * wi + pi * wr; rr <- rr - tr / 1680.0; ri <- ri - ti / 1680.0;
+    pr <- tr; pi <- ti; tr <- pr * wr - pi * wi; ti <- pr * wi + pi * wr; rr <- rr + tr / 1188.0; ri <- ri + ti / 1188.0;
+    pr <- tr; pi <- ti; tr <- pr * wr - pi * wi; ti <- pr * wi + pi * wr; rr <- rr - tr * 691.0 / 360360.0; ri <- ri - ti * 691.0 / 360360.0;
+    *re <- rr - sr; *im <- ri - si; $ret ADV_OK;
+}
+# coefficients u_m, m = 0 .. n / 2 of the transform kernel (fh_ur, fh_ui)
+$fn:"tr_fhtcoeff"(int64 n, float64 dln, float64 mu, float64 offset, float64 bias) -> int64 {
+    $var: float64 xp <- (mu + 1.0 + bias) / 2.0; $var: float64 xm <- (mu + 1.0 - bias) / 2.0;
+    $if (xp <= 0.0 || xm <= 0.0) { $ret ADV_E_DOMAIN; }
+    $var: int64 m <- 0; $var: int64 half <- n // 2; $var: int64 st <- 0;
+    $while (m <= half) {
+        $var: float64 y <- 3.141592653589793 * (m as float64) / ((n as float64) * dln); $var: float64 ar <- 0.0; $var: float64 ai <- 0.0; $var: float64 br <- 0.0; $var: float64 bi <- 0.0;
+        st <- tr_cloggamma(xp, y, &ar, &ai); $if (st != ADV_OK) { $ret st; }
+        st <- tr_cloggamma(xm, y, &br, &bi); $if (st != ADV_OK) { $ret st; }
+        $var: float64 lr <- ar - br + 0.6931471805599453 * bias; $var: float64 li <- ai + bi + y * 2.0 * (0.6931471805599453 - offset);
+        $var: float64 mag <- num_exp(lr); fh_ur[m] <- mag * num_cos(li); fh_ui[m] <- mag * num_sin(li); m <- m + 1;
+    }
+    fh_ui[half] <- 0.0;
+    $ret ADV_OK;
+}
+$fn:"tr_fhtq"(&[float64] a, int64 n, bool inverse, &[float64] out) -> int64 {
+    $var: int64 i <- 0; $var: int64 st <- 0;
+    $while (i < n) { fh_wr[i] <- a[i]; fh_wi[i] <- 0.0; i <- i + 1; }
+    st <- tr_fft_core(fh_wr[0:n], fh_wi[0:n], n, false); $if (st != ADV_OK) { $ret st; }
+    i <- 0;
+    $while (i <= n // 2) {
+        $var: float64 cr <- fh_wr[i]; $var: float64 ci <- fh_wi[i];
+        $if (!inverse) { fh_wr[i] <- cr * fh_ur[i] - ci * fh_ui[i]; fh_wi[i] <- cr * fh_ui[i] + ci * fh_ur[i]; }
+        $else {
+            $var: float64 d <- fh_ur[i] * fh_ur[i] + fh_ui[i] * fh_ui[i];
+            $if (d == 0.0) { $ret ADV_E_DOMAIN; }
+            fh_wr[i] <- (cr * fh_ur[i] - ci * fh_ui[i]) / d; fh_wi[i] <- (cr * fh_ui[i] + ci * fh_ur[i]) / d;
+        }
+        i <- i + 1;
+    }
+    st <- tr_irfft(fh_wr[0:n], fh_wi[0:n], n, fh_ta[0:n]); $if (st != ADV_OK) { $ret st; }
+    i <- 0; $while (i < n) { out[i] <- fh_ta[n - 1 - i]; i <- i + 1; }
+    $ret ADV_OK;
+}
+$fn:"tr_fht_check"(&[float64] a, int64 n, float64 dln, float64 mu, float64 offset, float64 bias, &[float64] out) -> int64 {
+    $if (n < 2 || n > 4096 || (n & (n - 1)) != 0 || a.len() < n || out.len() < n) { $ret ADV_E_LENGTH; }
+    $if (num_isnan(dln) || num_isinf(dln) || dln <= 0.0 || num_isnan(mu) || num_isinf(mu) || num_isnan(offset) || num_isinf(offset) || num_isnan(bias) || num_isinf(bias)) { $ret ADV_E_ARGUMENT; }
+    $ret ADV_OK;
+}
+# forward transform of the samples a (length n) into out (length n)
+$fn:"tr_fht"(&[float64] a, float64 dln, float64 mu, float64 offset, float64 bias, &[float64] out) -> int64 {
+    $var: int64 n <- a.len(); $var: int64 st <- tr_fht_check(a, n, dln, mu, offset, bias, out); $var: int64 j <- 0; $var: float64 jc <- ((n - 1) as float64) / 2.0;
+    $if (st != ADV_OK) { $ret st; }
+    $if (bias != 0.0) { $while (j < n) { fh_tb[j] <- a[j] * num_exp(0.0 - bias * ((j as float64) - jc) * dln); j <- j + 1; } }
+    $else { $while (j < n) { fh_tb[j] <- a[j]; j <- j + 1; } }
+    st <- tr_fhtcoeff(n, dln, mu, offset, bias); $if (st != ADV_OK) { $ret st; }
+    st <- tr_fhtq(fh_tb[0:n], n, false, out); $if (st != ADV_OK) { $ret st; }
+    $if (bias != 0.0) { j <- 0; $while (j < n) { out[j] <- out[j] * num_exp(0.0 - bias * (((j as float64) - jc) * dln + offset)); j <- j + 1; } }
+    $ret ADV_OK;
+}
+$fn:"tr_ifht"(&[float64] big_a, float64 dln, float64 mu, float64 offset, float64 bias, &[float64] out) -> int64 {
+    $var: int64 n <- big_a.len(); $var: int64 st <- tr_fht_check(big_a, n, dln, mu, offset, bias, out); $var: int64 j <- 0; $var: float64 jc <- ((n - 1) as float64) / 2.0;
+    $if (st != ADV_OK) { $ret st; }
+    $if (bias != 0.0) { $while (j < n) { fh_tb[j] <- big_a[j] * num_exp(bias * (((j as float64) - jc) * dln + offset)); j <- j + 1; } }
+    $else { $while (j < n) { fh_tb[j] <- big_a[j]; j <- j + 1; } }
+    st <- tr_fhtcoeff(n, dln, mu, offset, bias); $if (st != ADV_OK) { $ret st; }
+    st <- tr_fhtq(fh_tb[0:n], n, true, out); $if (st != ADV_OK) { $ret st; }
+    $if (bias != 0.0) { j <- 0; $while (j < n) { out[j] <- out[j] / num_exp(0.0 - bias * ((j as float64) - jc) * dln); j <- j + 1; } }
+    $ret ADV_OK;
+}
+# the offset closest to `initial` that makes the last kernel coefficient real (low ringing)
+$fn:"tr_fhtoffset"(float64 dln, float64 mu, float64 initial, float64 bias, &float64 out) -> int64 {
+    $if (num_isnan(dln) || num_isinf(dln) || dln <= 0.0 || num_isnan(mu) || num_isinf(mu) || num_isnan(initial) || num_isinf(initial) || num_isnan(bias) || num_isinf(bias)) { $ret ADV_E_ARGUMENT; }
+    $var: float64 xp <- (mu + 1.0 + bias) / 2.0; $var: float64 xm <- (mu + 1.0 - bias) / 2.0;
+    $if (xp <= 0.0 || xm <= 0.0) { $ret ADV_E_DOMAIN; }
+    $var: float64 y <- 3.141592653589793 / (2.0 * dln); $var: float64 ar <- 0.0; $var: float64 ai <- 0.0; $var: float64 br <- 0.0; $var: float64 bi <- 0.0;
+    $var: int64 st <- tr_cloggamma(xp, y, &ar, &ai); $if (st != ADV_OK) { $ret st; }
+    st <- tr_cloggamma(xm, y, &br, &bi); $if (st != ADV_OK) { $ret st; }
+    $var: float64 arg <- (0.6931471805599453 - initial) / dln + (ai + bi) / 3.141592653589793;
+    *out <- initial + (arg - num_roundeven(arg)) * dln;
+    $ret ADV_OK;
+}

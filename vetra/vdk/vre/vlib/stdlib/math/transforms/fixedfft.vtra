@@ -1,0 +1,104 @@
+# transforms/fixedfft.vtra : Fourier-type transforms in Q32.32 on separate real and imaginary slices (the scalar slot is the fixed point of advmath_common).
+#   tr_fft_fx(&re, &im, n, inverse) -> status   radix 2 in place, n a power of two, twiddles by CORDIC; the inverse divides by n
+#   tr_dft_fx(re, im, n, &ore, &oim, inverse)   direct O(n^2) transform for any n
+#   tr_dct2_fx(x, n, &out)  tr_idct2_fx(x, n, &out)  orthonormal-free form: X_k = sum x_n cos(pi (n + 1/2) k / N)
+#   tr_power_spectrum_fx(re, im, n, &out)  tr_fftshift(&a, n)  tr_ifftshift(&a, n)  tr_fftfreq_num(k, n) -> k for k < (n + 1) // 2 else k - n  (bin index; scale by 1 / (n d) outside)
+#   tr_zeta_eval_fx(coeff, n, zre, zim, &ore, &oim)   Z transform of a finite sequence sum x[k] z^-k at a point (Horner in 1 / z; needs z != 0)
+$import: ../advanced_math/common/gate;
+$import: ../advanced_math/common/fixed;
+
+$fn:"tr_fft_fx"(&[int64] re, &[int64] im, int64 n, bool inverse) -> int64 {
+    $var: int64 i <- 1; $var: int64 j <- 0; $var: int64 bit <- 0; $var: int64 len <- 2; $var: int64 half <- 0; $var: int64 k <- 0; $var: int64 t <- 0;
+    $var: int64 wr <- 0; $var: int64 wi <- 0; $var: int64 ur <- 0; $var: int64 ui <- 0; $var: int64 vr <- 0; $var: int64 vi <- 0; $var: int64 ang <- 0; $var: int64 q <- 0;
+    $if (n <= 0 || (n & (n - 1)) != 0 || re.len() < n || im.len() < n) { $ret ADV_E_ARGUMENT; }
+    $while (i < n) {
+        bit <- n // 2;
+        $while ((j & bit) != 0) { j <- j ^ bit; bit <- bit // 2; }
+        j <- j ^ bit;
+        $if (i < j) { t <- re[i]; re[i] <- re[j]; re[j] <- t; t <- im[i]; im[i] <- im[j]; im[j] <- t; }
+        i <- i + 1;
+    }
+    $while (len <= n) {
+        half <- len // 2;
+        i <- 0;
+        $while (i < n) {
+            k <- 0;
+            $while (k < half) {
+                ang <- 0 - (26986075410 // len) * k;
+                $if (inverse) { ang <- 0 - ang; }
+                fx_sin_cos(ang, &wi, &wr);
+                ur <- re[i + k]; ui <- im[i + k];
+                vr <- fx_mul(re[i + k + half], wr) - fx_mul(im[i + k + half], wi);
+                vi <- fx_mul(re[i + k + half], wi) + fx_mul(im[i + k + half], wr);
+                re[i + k] <- ur + vr; im[i + k] <- ui + vi;
+                re[i + k + half] <- ur - vr; im[i + k + half] <- ui - vi;
+                k <- k + 1;
+            }
+            i <- i + len;
+        }
+        len <- len * 2;
+    }
+    $if (inverse) { i <- 0; $while (i < n) { re[i] <- re[i] // n; im[i] <- im[i] // n; i <- i + 1; } }
+    $ret ADV_OK;
+}
+
+$fn:"tr_dft_fx"(&[int64] re, &[int64] im, int64 n, &[int64] ore, &[int64] oim, bool inverse) -> int64 {
+    $var: int64 k <- 0; $var: int64 t <- 0; $var: int64 sr <- 0; $var: int64 si <- 0; $var: int64 c <- 0; $var: int64 s <- 0; $var: int64 ang <- 0;
+    $if (n <= 0 || re.len() < n || im.len() < n || ore.len() < n || oim.len() < n) { $ret ADV_E_LENGTH; }
+    $while (k < n) {
+        sr <- 0; si <- 0; t <- 0;
+        $while (t < n) {
+            ang <- (26986075410 // n) * ((k * t) % n);
+            $if (!inverse) { ang <- 0 - ang; }
+            fx_sin_cos(ang, &s, &c);
+            sr <- sr + fx_mul(re[t], c) - fx_mul(im[t], s);
+            si <- si + fx_mul(re[t], s) + fx_mul(im[t], c);
+            t <- t + 1;
+        }
+        $if (inverse) { sr <- sr // n; si <- si // n; }
+        ore[k] <- sr; oim[k] <- si;
+        k <- k + 1;
+    }
+    $ret ADV_OK;
+}
+
+$fn:"tr_dct2_fx"(&[int64] x, int64 n, &[int64] out) -> int64 {
+    $var: int64 k <- 0; $var: int64 t <- 0; $var: int64 acc <- 0; $var: int64 c <- 0; $var: int64 s <- 0; $var: int64 ang <- 0;
+    $if (n <= 0 || x.len() < n || out.len() < n) { $ret ADV_E_LENGTH; }
+    $while (k < n) {
+        acc <- 0; t <- 0;
+        $while (t < n) {
+            ang <- (13493037705 // n) * (((2 * t + 1) * k) % (4 * n)) // 2;
+            fx_sin_cos(ang, &s, &c);
+            acc <- acc + fx_mul(x[t], c);
+            t <- t + 1;
+        }
+        out[k] <- acc; k <- k + 1;
+    }
+    $ret ADV_OK;
+}
+
+$fn:"tr_power_spectrum_fx"(&[int64] re, &[int64] im, int64 n, &[int64] out) -> int64 {
+    $var: int64 i <- 0;
+    $if (n < 0 || re.len() < n || im.len() < n || out.len() < n) { $ret ADV_E_LENGTH; }
+    $while (i < n) { out[i] <- fx_mul(re[i], re[i]) + fx_mul(im[i], im[i]); i <- i + 1; }
+    $ret ADV_OK;
+}
+
+$fn:"tr_fftshift"(&[int64] a, int64 n, &[int64] w) -> int64 {
+    $var: int64 i <- 0;
+    $if (n < 0 || a.len() < n || w.len() < n) { $ret ADV_E_LENGTH; }
+    $while (i < n) { w[(i + n // 2) % n] <- a[i]; i <- i + 1; }
+    i <- 0; $while (i < n) { a[i] <- w[i]; i <- i + 1; }
+    $ret ADV_OK;
+}
+
+$fn:"tr_ifftshift"(&[int64] a, int64 n, &[int64] w) -> int64 {
+    $var: int64 i <- 0;
+    $if (n < 0 || a.len() < n || w.len() < n) { $ret ADV_E_LENGTH; }
+    $while (i < n) { w[(i + (n + 1) // 2) % n] <- a[i]; i <- i + 1; }
+    i <- 0; $while (i < n) { a[i] <- w[i]; i <- i + 1; }
+    $ret ADV_OK;
+}
+
+$fn:"tr_fftfreq_num"(int64 k, int64 n) -> int64 { $if (k < (n + 1) // 2) { $ret k; } $ret k - n; }

@@ -1,0 +1,56 @@
+# numerics/base/fpbits.vtra : IEEE 754 binary64 classification and decomposition on the raw bit pattern (uint64), no floating point instructions.
+#   FP categories: NUM_FP_ZERO 0, NUM_FP_SUBNORMAL 1, NUM_FP_NORMAL 2, NUM_FP_INFINITE 3, NUM_FP_NAN 4
+#   num_fpclassify_bits(b) num_isnan_bits num_isinf_bits num_isfinite_bits num_signbit_bits num_isnormal_bits
+#   num_frexp_bits(b, &mant (53 bit integer), &exp) -> status   value = mant * 2^exp, mant odd-normalised to 2^52..2^53-1 (ADV_E_DOMAIN for zero, inf, nan)
+#   num_nextafter_bits(b, up) num_ulp_distance_bits(a, b) -> uint64   (ordered, same sign convention as the total order)  num_copysign_bits(mag, sgn)
+#   num_total_order_key(b) -> uint64 : monotone key of the IEEE total order
+$import: ../../advanced_math/common/gate;
+
+$const: int64 NUM_FP_ZERO <- 0;
+$const: int64 NUM_FP_SUBNORMAL <- 1;
+$const: int64 NUM_FP_NORMAL <- 2;
+$const: int64 NUM_FP_INFINITE <- 3;
+$const: int64 NUM_FP_NAN <- 4;
+
+$fn:"num_fpclassify_bits"(uint64 b) -> int64 {
+    $var: uint64 e <- (b >&s 52) & 2047; $var: uint64 m <- b & 4503599627370495;
+    $if (e == 2047) { $if (m == 0) { $ret NUM_FP_INFINITE; } $ret NUM_FP_NAN; }
+    $if (e == 0) { $if (m == 0) { $ret NUM_FP_ZERO; } $ret NUM_FP_SUBNORMAL; }
+    $ret NUM_FP_NORMAL;
+}
+$fn:"num_isnan_bits"(uint64 b) -> bool { $ret num_fpclassify_bits(b) == NUM_FP_NAN; }
+$fn:"num_isinf_bits"(uint64 b) -> bool { $ret num_fpclassify_bits(b) == NUM_FP_INFINITE; }
+$fn:"num_isnormal_bits"(uint64 b) -> bool { $ret num_fpclassify_bits(b) == NUM_FP_NORMAL; }
+$fn:"num_isfinite_bits"(uint64 b) -> bool { $var: int64 c <- num_fpclassify_bits(b); $ret c != NUM_FP_INFINITE && c != NUM_FP_NAN; }
+$fn:"num_signbit_bits"(uint64 b) -> bool { $ret (b >&s 63) != 0; }
+$fn:"num_copysign_bits"(uint64 mag, uint64 sgn) -> uint64 { $ret (mag & 9223372036854775807) | (sgn & 9223372036854775808); }
+
+$fn:"num_frexp_bits"(uint64 b, &uint64 mant, &int64 exp) -> int64 {
+    $var: uint64 e <- (b >&s 52) & 2047; $var: uint64 m <- b & 4503599627370495; $var: int64 ex <- 0;
+    $if (e == 2047 || (e == 0 && m == 0)) { $ret ADV_E_DOMAIN; }
+    $if (e == 0) {
+        ex <- -1074;
+        $while (m < 4503599627370496) { m <- m <&s 1; ex <- ex - 1; }
+    } $else { m <- m | 4503599627370496; ex <- (e as int64) - 1075; }
+    *mant <- m; *exp <- ex;
+    $ret ADV_OK;
+}
+
+$fn:"num_total_order_key"(uint64 b) -> uint64 {
+    $if ((b >&s 63) != 0) { $ret 18446744073709551615 - b; }
+    $ret b | 9223372036854775808;
+}
+
+$fn:"num_nextafter_bits"(uint64 b, bool up) -> uint64 {
+    $var: uint64 k <- num_total_order_key(b);
+    $if (num_isnan_bits(b)) { $ret b; }
+    $if (up) { k <- k + 1; } $else { k <- k - 1; }
+    $if ((k >&s 63) != 0) { $ret k & 9223372036854775807; }
+    $ret 18446744073709551615 - k;
+}
+
+$fn:"num_ulp_distance_bits"(uint64 a, uint64 b) -> uint64 {
+    $var: uint64 x <- num_total_order_key(a); $var: uint64 y <- num_total_order_key(b);
+    $if (x > y) { $ret x - y; }
+    $ret y - x;
+}

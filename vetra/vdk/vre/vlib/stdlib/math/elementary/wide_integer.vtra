@@ -1,0 +1,146 @@
+# math/wide_integer.vtra : unsigned 128 bit integers as a record of two 64 bit halves, the arithmetic the integer functions of std-math-library
+# section 8.2 need for u128 results (factorial, comb, perm) and for the exact modular multiplication.
+#
+#   $struct:Math128 { uint64 low; uint64 high; }
+#   math128_make(uint64 low, uint64 high) -> Math128       math128_from_u64(uint64 v) -> Math128
+#   math128_is_zero / math128_eq / math128_cmp(a, b) -> int64 (-1, 0, 1)
+#   math128_add(a, b, &Math128 out) -> bool                true when the sum does not fit
+#   math128_mul64(a, uint64 b, &Math128 out) -> bool       true when the product does not fit in 128 bits
+#   math128_divmod64(a, uint64 d, &Math128 q) -> uint64    q = a // d, the remainder is returned; d must not be 0 (0 yields remainder a.low and q = a)
+#   math128_to_decimal(a, &[uint8] buf) -> uint64          writes the decimal digits at the start of buf, returns their count (0 when buf is too short)
+#   math_mulmod_u64(uint64 a, uint64 b, uint64 m) -> uint64     (a * b) mod m for any m != 0, exact for all operands
+$import: ../../../_base/crypto/hash/bytes;
+
+$struct:Math128 {
+    uint64 low;
+    uint64 high;
+}
+
+$fn:"math128_make"(uint64 low, uint64 high) -> Math128 {
+    $var: Math128 r;
+    r.low <- low;
+    r.high <- high;
+    $ret r;
+}
+
+$fn:"math128_from_u64"(uint64 v) -> Math128 {
+    $ret math128_make(v, 0);
+}
+
+$fn:"math128_is_zero"(Math128 a) -> bool {
+    $ret a.low == 0 && a.high == 0;
+}
+
+$fn:"math128_eq"(Math128 a, Math128 b) -> bool {
+    $ret a.low == b.low && a.high == b.high;
+}
+
+$fn:"math128_cmp"(Math128 a, Math128 b) -> int64 {
+    $if (a.high < b.high) { $ret -1; }
+    $if (a.high > b.high) { $ret 1; }
+    $if (a.low < b.low) { $ret -1; }
+    $if (a.low > b.low) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"math128_add"(Math128 a, Math128 b, &Math128 out) -> bool {
+    $var: uint64 lo <- a.low + b.low;
+    $var: uint64 carry <- 0;
+    $var: uint64 hi <- a.high + b.high;
+    $var: bool over <- hi < a.high;
+    $if (lo < a.low) { carry <- 1; }
+    $if (hi + carry < hi) { over <- true; }
+    hi <- hi + carry;
+    out.low <- lo;
+    out.high <- hi;
+    $ret over;
+}
+
+$fn:"math128_mul64"(Math128 a, uint64 b, &Math128 out) -> bool {
+    $var: uint64 h0 <- 0;
+    $var: uint64 h1 <- 0;
+    $var: uint64 l0 <- hash_mul128(a.low, b, &h0);
+    $var: uint64 l1 <- hash_mul128(a.high, b, &h1);
+    $var: uint64 mid <- l1 + h0;
+    $var: bool over <- h1 != 0 || mid < l1;
+    out.low <- l0;
+    out.high <- mid;
+    $ret over;
+}
+
+# long division of the two limbs (rem:limb) by d with rem < d: the quotient (below 2^64) is stored, the new remainder returned
+$fn:"mathi_div_limb"(uint64 rem, uint64 limb, uint64 d, &uint64 q) -> uint64 {
+    $var: uint64 r <- rem;
+    $var: uint64 quo <- 0;
+    $var: uint64 i <- 64;
+    $var: uint64 carry <- 0;
+    $while (i > 0) {
+        i -= 1;
+        carry <- r >&s 63;
+        r <- (r <&s 1) | ((limb >&s i) & 1);
+        quo <- quo <&s 1;
+        $if (carry != 0 || r >= d) {
+            r <- r - d;
+            quo <- quo | 1;
+        }
+    }
+    *q <- quo;
+    $ret r;
+}
+
+$fn:"math128_divmod64"(Math128 a, uint64 d, &Math128 q) -> uint64 {
+    $var: uint64 qh <- 0;
+    $var: uint64 ql <- 0;
+    $var: uint64 r <- 0;
+    $if (d == 0) {
+        q.low <- a.low;
+        q.high <- a.high;
+        $ret a.low;
+    }
+    r <- mathi_div_limb(0, a.high, d, &qh);
+    r <- mathi_div_limb(r, a.low, d, &ql);
+    q.low <- ql;
+    q.high <- qh;
+    $ret r;
+}
+
+$fn:"math128_to_decimal"(Math128 a, &[uint8] buf) -> uint64 {
+    $var: Math128 cur <- a;
+    $var: Math128 nxt;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint8 t <- 0;
+    $if (math128_is_zero(a)) {
+        $if (buf.len() < 1) { $ret 0; }
+        buf[0] <- '0' as uint8;
+        $ret 1;
+    }
+    $while (!math128_is_zero(cur)) {
+        $var: uint64 d <- math128_divmod64(cur, 10, &nxt);
+        $if (n >= buf.len()) { $ret 0; }
+        buf[n] <- ('0' + d) as uint8;
+        n += 1;
+        cur <- nxt;
+    }
+    i <- 0;
+    j <- n - 1;
+    $while (i < j) {
+        t <- buf[i];
+        buf[i] <- buf[j];
+        buf[j] <- t;
+        i += 1;
+        j -= 1;
+    }
+    $ret n;
+}
+
+# (a * b) mod m: the 128 bit product reduced by shift and subtract so that no intermediate overflows
+$fn:"math_mulmod_u64"(uint64 a, uint64 b, uint64 m) -> uint64 {
+    $var: uint64 hi <- 0;
+    $var: uint64 lo <- hash_mul128(a, b, &hi);
+    $var: uint64 q <- 0;
+    $if (m == 0) { $ret lo; }
+    $if (hi == 0) { $ret lo % m; }
+    $ret mathi_div_limb(hi % m, lo, m, &q);
+}
