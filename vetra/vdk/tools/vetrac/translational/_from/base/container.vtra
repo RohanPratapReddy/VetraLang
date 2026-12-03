@@ -90,3 +90,26 @@ $fn: trl_write(ptr tl, ptr path, ptr data, int64 n) -> void {
     $var: ptr cx <- rd(tl, TL_CX) as ptr;
     $if (!write_file(cx, path, data, n)) { trl_fail(tl, 0 - 1, TE_OUTPUT, "cannot write the output"); }
 }
+
+# the process starts a function of one fixed signature, so the program entry of a module is called by a small function made here. body is the
+# index of the module's own entry function, np its parameter count (0, or 2: a 32 bit count and an argument vector), rt its machine result type
+# (32 or 64 bit integer). Returns the index of the made function `main`.
+$fn: trl_entry(ptr tl, int64 body, int64 np, int64 rt, int64 off) -> int64 {
+    $var: int64 fi <- trl_declare(tl, "main", 4, off, T_I64, 2);
+    trl_param(tl, fi, 0, T_I64);
+    trl_param(tl, fi, 1, T_PTR);
+    $var: int64 mark <- trl_body_begin(tl, fi);
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $if (np == 2) {
+        $var: int64 count <- vir_def(cx, VO_LDLOC | (T_I64 <&s 8), T_I64, 0, 0, 0);
+        $var: int64 args <- vir_def(cx, VO_LDLOC | (T_PTR <&s 8), T_PTR, 0, 0, 1);
+        $var: int64 narrow <- vir_def(cx, VO_CAST | (T_I32 <&s 8), T_I32, count, 0, T_I64);
+        vir_emit(cx, VO_ARG | (T_I32 <&s 8), 0, narrow, 0, 0);
+        vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, args, 0, 1);
+    }
+    $var: int64 result <- vir_def(cx, VO_CALL | (rt <&s 8), rt, 0, np, body);
+    $if (rt != T_I64) { result <- vir_def(cx, VO_CAST | (T_I64 <&s 8), T_I64, result, 0, rt); }
+    vir_emit(cx, VO_RET | (T_I64 <&s 8), 0, result, 0, 0);
+    trl_body_end(tl, fi, mark);
+    $ret fi;
+}

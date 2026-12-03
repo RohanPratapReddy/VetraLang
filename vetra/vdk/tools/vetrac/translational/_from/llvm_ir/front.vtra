@@ -3,32 +3,6 @@
 # ============================================================================
 $const: int64 LLV_MAX_INPUT <- 8388608;
 
-# the process starts a function of one fixed signature, so the program entry of the module is called by a small function made here; the
-# module's own `main` keeps its signature under the name main.lowered_body. Returns the index of the made function.
-$fn: llv_entry(ptr m, int64 g) -> int64 {
-    $var: ptr tl <- rd(m, LM_TL) as ptr;
-    $var: ptr r <- llm_global(m, g);
-    $var: int64 off <- rd(r, 88);
-    $var: int64 np <- rd(r, 48);
-    $var: int64 rt <- llt_mach(m, rd(r, 32), off);
-    $var: int64 fi <- trl_declare(tl, "main", 4, off, T_I64, 2);
-    trl_param(tl, fi, 0, T_I64);
-    trl_param(tl, fi, 1, T_PTR);
-    $var: int64 mark <- trl_body_begin(tl, fi);
-    $var: ptr cx <- rd(tl, TL_CX) as ptr;
-    $if (np == 2) {
-        $var: int64 count <- vir_def(cx, VO_LDLOC | (T_I64 <&s 8), T_I64, 0, 0, 0);
-        $var: int64 args <- vir_def(cx, VO_LDLOC | (T_PTR <&s 8), T_PTR, 0, 0, 1);
-        $var: int64 narrow <- vir_def(cx, VO_CAST | (T_I32 <&s 8), T_I32, count, 0, T_I64);
-        vir_emit(cx, VO_ARG | (T_I32 <&s 8), 0, narrow, 0, 0);
-        vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, args, 0, 1);
-    }
-    $var: int64 result <- vir_def(cx, VO_CALL | (rt <&s 8), rt, 0, np, rd(r, 24));
-    $if (rt != T_I64) { result <- vir_def(cx, VO_CAST | (T_I64 <&s 8), T_I64, result, 0, rt); }
-    vir_emit(cx, VO_RET | (T_I64 <&s 8), 0, result, 0, 0);
-    trl_body_end(tl, fi, mark);
-    $ret fi;
-}
 $fn: llv_check_entry(ptr m, ptr r) -> void {
     $var: ptr tl <- rd(m, LM_TL) as ptr;
     $var: int64 off <- rd(r, 88);
@@ -82,7 +56,11 @@ $fn: llv_lower(ptr tl, ptr vis_out) -> int64 {
         g <- g + 1;
     }
     $var: int64 entry <- 0 - 1;
-    $if (start >= 0) { entry <- llv_entry(m, start); store_u8(vis + entry, 1); }
+    $if (start >= 0) {
+        $var: ptr r <- llm_global(m, start);
+        entry <- trl_entry(tl, rd(r, 24), rd(r, 48), llt_mach(m, rd(r, 32), rd(r, 88)), rd(r, 88));
+        store_u8(vis + entry, 1);
+    }
     wr(vis_out, 0, vis as int64);
     $ret entry;
 }

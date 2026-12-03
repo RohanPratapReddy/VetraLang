@@ -19,69 +19,9 @@ $const: int64 FS_BLOCK <- 96;
 $const: int64 FS_RET <- 104;
 $const: int64 FS_CX <- 112;
 $const: int64 FS_VCAP <- 120;
-$const: int64 FS_SIZE <- 128;
-
-$fn: llf_cx(ptr f) -> ptr { $ret rd(f, FS_CX) as ptr; }
+$const: int64 FS_SIZE <- 136;
 $fn: llf_m(ptr f) -> ptr { $ret rd(f, FS_M) as ptr; }
 $fn: llf_l(ptr f) -> ptr { $ret rd(f, FS_L) as ptr; }
-$fn: llf_def(ptr f, int64 op, int64 ty, int64 a, int64 b, int64 imm) -> int64 { $ret vir_def(llf_cx(f), op | (ty <&s 8), ty, a, b, imm); }
-# an operation whose result type differs from its operation type (comparisons)
-$fn: llf_cmp(ptr f, int64 op, int64 ty, int64 a, int64 b) -> int64 { $ret vir_def(llf_cx(f), op | (ty <&s 8), T_BOOL, a, b, 0); }
-$fn: llf_emit(ptr f, int64 op, int64 ty, int64 a, int64 b, int64 imm) -> void { vir_emit(llf_cx(f), op | (ty <&s 8), 0, a, b, imm); }
-$fn: llf_const(ptr f, int64 ty, int64 v) -> int64 { $ret llf_def(f, VO_CONST, ty, 0, 0, v); }
-$fn: llf_cast(ptr f, int64 to, int64 from, int64 a) -> int64 { $if (to == from) { $ret a; } $ret llf_def(f, VO_CAST, to, a, 0, from); }
-$fn: llf_label(ptr f) -> int64 { $ret vir_new_label(llf_cx(f)); }
-$fn: llf_place(ptr f, int64 lab) -> void { llf_emit(f, VO_LABEL, 0, 0, 0, lab); }
-$fn: llf_jump(ptr f, int64 lab) -> void { llf_emit(f, VO_JMP, 0, 0, 0, lab); }
-$fn: llf_branch(ptr f, int64 op, int64 cond, int64 lab) -> void { llf_emit(f, op, T_BOOL, cond, 0, lab); }
-$fn: llf_slot(ptr f, int64 ty) -> int64 {
-    $var: int64 s <- vir_new_slot(llf_cx(f), ty);
-    $if (s < 0) { llv_error(llf_l(f), TE_COUNT, "the function needs too many stack slots near"); }
-    $ret s;
-}
-$fn: llf_store_slot(ptr f, int64 ty, int64 s, int64 v) -> void { llf_emit(f, VO_STLOC, ty, v, 0, s); }
-$fn: llf_load_slot(ptr f, int64 ty, int64 s) -> int64 { $ret llf_def(f, VO_LDLOC, ty, 0, 0, s); }
-
-# the unsigned machine type of the same width
-$fn: llf_unsigned(int64 ty) -> int64 {
-    $if (ty == T_I8) { $ret T_U8; } $if (ty == T_I16) { $ret T_U16; } $if (ty == T_I32) { $ret T_U32; } $if (ty == T_I64) { $ret T_U64; }
-    $if (ty == T_BOOL) { $ret T_U8; } $if (ty == T_PTR) { $ret T_U64; }
-    $ret ty;
-}
-$fn: llf_bits(int64 ty) -> int64 {
-    $if (ty == T_BOOL) { $ret 1; } $if (ty == T_I8 || ty == T_U8) { $ret 8; } $if (ty == T_I16 || ty == T_U16) { $ret 16; }
-    $if (ty == T_I32 || ty == T_U32 || ty == T_F32) { $ret 32; } $ret 64;
-}
-# a byte value to bool: the low bit
-$fn: llf_low_bit(ptr f, int64 ty, int64 v) -> int64 {
-    $var: int64 one <- llf_const(f, ty, 1);
-    $var: int64 bit <- llf_def(f, VO_AND, ty, v, one, 0);
-    $ret llf_cmp(f, VO_NE, ty, bit, llf_const(f, ty, 0));
-}
-$fn: llf_bool_op(ptr f, int64 op, int64 a, int64 b) -> int64 {
-    $var: int64 x <- llf_cast(f, T_U8, T_BOOL, a);
-    $var: int64 y <- llf_cast(f, T_U8, T_BOOL, b);
-    $var: int64 r <- llf_def(f, op, T_U8, x, y, 0);
-    $ret llf_cmp(f, VO_NE, T_U8, r, llf_const(f, T_U8, 0));
-}
-$fn: llf_not(ptr f, int64 a) -> int64 { $ret vir_def(llf_cx(f), VO_LNOT | (T_BOOL <&s 8), T_BOOL, a, 0, 0); }
-# a pointer plus a byte offset held in an i64 temporary
-$fn: llf_offset(ptr f, int64 base, int64 off) -> int64 { $ret llf_def(f, VO_ADD, T_PTR, base, llf_cast(f, T_PTR, T_I64, off), 0); }
-# a value chosen by a condition
-$fn: llf_choose(ptr f, int64 ty, int64 cond, int64 yes, int64 no) -> int64 {
-    $var: int64 s <- llf_slot(f, ty);
-    $var: int64 other <- llf_label(f);
-    $var: int64 done <- llf_label(f);
-    # the branch comes first: a comparison that made the condition stays next to it, as the canonical form of the container wants
-    llf_branch(f, VO_BRZ, cond, other);
-    llf_store_slot(f, ty, s, yes);
-    llf_jump(f, done);
-    llf_place(f, other);
-    llf_store_slot(f, ty, s, no);
-    llf_jump(f, done);
-    llf_place(f, done);
-    $ret llf_load_slot(f, ty, s);
-}
 
 # ---- values ----
 $fn: llf_define_value(ptr f, ptr name, int64 len, int64 off, int64 t, int64 temp) -> void {
@@ -176,7 +116,7 @@ $fn: llf_global_address(ptr f) -> int64 {
     $if (rd(r, 0) == GK_EXTERN_DATA) { llv_error(l, LE_SYMBOL, "a variable that this module does not define:"); }
     $if (rd(r, 0) != GK_DATA) { llv_error(l, TE_UNSUPPORTED, "the address of a function used as a value:"); }
     llv_advance(l);
-    $ret llf_def(f, VO_GADDR, T_PTR, 0, 0, rd(r, 24));
+    $ret em_def(f, VO_GADDR, T_PTR, 0, 0, rd(r, 24));
 }
 
 # `(T, ptr base, iN index, ...)` or, without parentheses, the operands of a getelementptr instruction
@@ -221,9 +161,9 @@ $fn: llf_element_pointer(ptr f, int64 depth, bool grouped) -> int64 {
                 $var: int64 mt <- llt_mach(m, it, off);
                 $if (mt == T_BOOL) { llv_error(l, LE_TYPE, "a one bit index, near"); }
                 $var: int64 v <- llf_operand(f, it, depth + 1);
-                v <- llf_cast(f, T_I64, mt, v);
-                $var: int64 scaled <- llf_def(f, VO_MUL, T_I64, v, llf_const(f, T_I64, size), 0);
-                $if (moving == 0) { moving <- scaled; } $else { moving <- llf_def(f, VO_ADD, T_I64, moving, scaled, 0); }
+                v <- em_cast(f, T_I64, mt, v);
+                $var: int64 scaled <- em_def(f, VO_MUL, T_I64, v, em_const(f, T_I64, size), 0);
+                $if (moving == 0) { moving <- scaled; } $else { moving <- em_def(f, VO_ADD, T_I64, moving, scaled, 0); }
             }
         }
         level <- level + 1;
@@ -231,11 +171,11 @@ $fn: llf_element_pointer(ptr f, int64 depth, bool grouped) -> int64 {
     }
     $if (grouped) { llv_expect_punct(l, 41); }
     $if (fixed != 0) {
-        $var: int64 c <- llf_const(f, T_I64, fixed);
-        $if (moving == 0) { moving <- c; } $else { moving <- llf_def(f, VO_ADD, T_I64, moving, c, 0); }
+        $var: int64 c <- em_const(f, T_I64, fixed);
+        $if (moving == 0) { moving <- c; } $else { moving <- em_def(f, VO_ADD, T_I64, moving, c, 0); }
     }
     $if (moving == 0) { $ret base; }
-    $ret llf_offset(f, base, moving);
+    $ret em_offset(f, base, moving);
 }
 
 # an operand of type t (a scalar), as a temporary
@@ -254,15 +194,15 @@ $fn: llf_operand(ptr f, int64 t, int64 depth) -> int64 {
         llv_advance(l);
         $ret rd(r, 0);
     }
-    $if (llv_eat_word(l, "undef") || llv_eat_word(l, "poison") || llv_eat_word(l, "zeroinitializer")) { $ret llf_const(f, mt, 0); }
+    $if (llv_eat_word(l, "undef") || llv_eat_word(l, "poison") || llv_eat_word(l, "zeroinitializer")) { $ret em_const(f, mt, 0); }
     $if (llt_is_int(m, t)) {
-        $if (mt == T_BOOL && llv_eat_word(l, "true")) { $ret llf_const(f, mt, 1); }
-        $if (mt == T_BOOL && llv_eat_word(l, "false")) { $ret llf_const(f, mt, 0); }
-        $if (k == LK_INT) { $ret llf_const(f, mt, llv_integer(m, llt_width(m, t))); }
+        $if (mt == T_BOOL && llv_eat_word(l, "true")) { $ret em_const(f, mt, 1); }
+        $if (mt == T_BOOL && llv_eat_word(l, "false")) { $ret em_const(f, mt, 0); }
+        $if (k == LK_INT) { $ret em_const(f, mt, llv_integer(m, llt_width(m, t))); }
     }
-    $if (llt_is_fp(m, t) && (k == LK_FLOAT || k == LK_HEXFLOAT)) { $ret llf_const(f, mt, llv_float_bits(m, t)); }
+    $if (llt_is_fp(m, t) && (k == LK_FLOAT || k == LK_HEXFLOAT)) { $ret em_const(f, mt, llv_float_bits(m, t)); }
     $if (mt == T_PTR) {
-        $if (llv_eat_word(l, "null")) { $ret llf_const(f, T_PTR, 0); }
+        $if (llv_eat_word(l, "null")) { $ret em_const(f, T_PTR, 0); }
         $if (k == LK_GLOBAL) { $ret llf_global_address(f); }
         $if (llv_eat_word(l, "getelementptr")) {
             $while (llv_eat_word(l, "inbounds") || llv_eat_word(l, "nuw") || llv_eat_word(l, "nusw")) { }

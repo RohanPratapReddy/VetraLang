@@ -84,7 +84,7 @@ $fn: llf_scan(ptr f, ptr entry_name, int64 entry_len) -> void {
             $var: int64 n <- rd(f, FS_NPHIS);
             $if (n >= LLV_MAX_PHIS) { llv_error(l, TE_COUNT, "too many merges near"); }
             $var: ptr p <- llf_phi(f, n);
-            wr(p, 0, llf_slot(f, llt_mach(m, t, llv_off(l)))); wr(p, 8, t); wr(p, 16, res as int64); wr(p, 24, reslen); wr(p, 32, rd(l, LL_POS)); wr(p, 40, resoff);
+            wr(p, 0, em_slot(f, llt_mach(m, t, llv_off(l)))); wr(p, 8, t); wr(p, 16, res as int64); wr(p, 24, reslen); wr(p, 32, rd(l, LL_POS)); wr(p, 40, resoff);
             wr(f, FS_NPHIS, n + 1);
             wr(llf_block(f, cur), 56, (rd(llf_block(f, cur), 56) & 0xFFFFFFFF) | ((((rd(llf_block(f, cur), 56) >&s 32) + 1)) <&s 32));
             llf_skip_instruction(l);
@@ -130,7 +130,7 @@ $fn: llf_target(ptr f, int64 pos) -> int64 {
 }
 # reverse postorder of the blocks reachable from the entry; returns the count
 $fn: llf_order(ptr f, ptr order) -> int64 {
-    $var: ptr cx <- llf_cx(f);
+    $var: ptr cx <- em_cx(f);
     $var: int64 n <- rd(f, FS_NBLOCKS);
     $var: ptr stack <- arena_alloc(cx, n * 16 + 16);
     $var: ptr post <- arena_alloc(cx, n * 8 + 8);
@@ -157,7 +157,7 @@ $fn: llf_phi_count(ptr f, int64 b) -> int64 { $ret rd(llf_block(f, b), 56) >&s 3
 $fn: llf_edge_copies(ptr f, int64 t) -> void {
     $var: ptr l <- llf_l(f);
     $var: ptr m <- llf_m(f);
-    $var: ptr cx <- llf_cx(f);
+    $var: ptr cx <- em_cx(f);
     $var: int64 n <- llf_phi_count(f, t);
     $if (n == 0) { $ret; }
     $var: int64 first <- rd(llf_block(f, t), 56) & 0xFFFFFFFF;
@@ -193,12 +193,12 @@ $fn: llf_edge_copies(ptr f, int64 t) -> void {
     i <- 0;
     $while (i < n) {
         $var: ptr p <- llf_phi(f, first + i);
-        llf_store_slot(f, llt_mach(m, rd(p, 8), rd(p, 40)), rd(p, 0), rd(vals, i * 8));
+        em_store_slot(f, llt_mach(m, rd(p, 8), rd(p, 40)), rd(p, 0), rd(vals, i * 8));
         i <- i + 1;
     }
     wr(l, LL_POS, save);
 }
-$fn: llf_goto(ptr f, int64 t) -> void { llf_edge_copies(f, t); llf_jump(f, rd(llf_block(f, t), 40)); }
+$fn: llf_goto(ptr f, int64 t) -> void { llf_edge_copies(f, t); em_jump(f, rd(llf_block(f, t), 40)); }
 # the block named at the cursor (after the word label)
 $fn: llf_label_operand(ptr f) -> int64 {
     $var: ptr l <- llf_l(f);
@@ -209,10 +209,10 @@ $fn: llf_label_operand(ptr f) -> int64 {
 }
 # branches to yes when cond holds, else to no
 $fn: llf_two_way(ptr f, int64 cond, int64 yes, int64 no) -> void {
-    $var: int64 taken <- llf_label(f);
-    llf_branch(f, VO_BRNZ, cond, taken);
+    $var: int64 taken <- em_label(f);
+    em_branch(f, VO_BRNZ, cond, taken);
     llf_goto(f, no);
-    llf_place(f, taken);
+    em_place(f, taken);
     llf_goto(f, yes);
 }
 $fn: llf_terminator(ptr f) -> bool {
@@ -221,8 +221,8 @@ $fn: llf_terminator(ptr f) -> bool {
     $if (llv_eat_word(l, "ret")) {
         $var: int64 t <- llt_parse(m, 0);
         $if (llt_mach(m, t, llv_off(l)) != llt_mach(m, rd(f, FS_RET), llv_off(l))) { llv_error(l, LE_INVALID, "a returned value of another type, near"); }
-        $if (t == LY_ID_VOID) { llf_emit(f, VO_RET, T_VOID, 0, 0, 0); }
-        $else { llf_emit(f, VO_RET, llt_mach(m, t, llv_off(l)), llf_operand(f, t, 0), 0, 0); }
+        $if (t == LY_ID_VOID) { em_emit(f, VO_RET, T_VOID, 0, 0, 0); }
+        $else { em_emit(f, VO_RET, llt_mach(m, t, llv_off(l)), llf_operand(f, t, 0), 0, 0); }
         $ret true;
     }
     $if (llv_eat_word(l, "br")) {
@@ -245,27 +245,27 @@ $fn: llf_terminator(ptr f) -> bool {
         llv_expect_punct(l, 44);
         $var: int64 other <- llf_label_operand(f);
         llv_expect_punct(l, 91);
-        $var: ptr cx <- llf_cx(f);
+        $var: ptr cx <- em_cx(f);
         $var: ptr taken <- arena_alloc(cx, 1024 * 16);
         $var: int64 n <- 0;
         $while (!llv_eat_punct(l, 93)) {
             $if (n >= 1024) { llv_error(l, TE_COUNT, "more than 1024 cases near"); }
             $var: int64 ct <- llt_parse(m, 0);
             $if (llt_mach(m, ct, llv_off(l)) != ty) { llv_error(l, LE_INVALID, "a case of another type, near"); }
-            $var: int64 k <- llf_const(f, ty, llv_integer(m, llt_width(m, ct)));
+            $var: int64 k <- em_const(f, ty, llv_integer(m, llt_width(m, ct)));
             llv_expect_punct(l, 44);
             $var: int64 target <- llf_label_operand(f);
-            $var: int64 lab <- llf_label(f);
-            llf_branch(f, VO_BRNZ, llf_cmp(f, VO_EQ, ty, v, k), lab);
+            $var: int64 lab <- em_label(f);
+            em_branch(f, VO_BRNZ, em_cmp(f, VO_EQ, ty, v, k), lab);
             wr(taken, n * 16, lab); wr(taken, n * 16 + 8, target);
             n <- n + 1;
         }
         llf_goto(f, other);
         $var: int64 i <- 0;
-        $while (i < n) { llf_place(f, rd(taken, i * 16)); llf_goto(f, rd(taken, i * 16 + 8)); i <- i + 1; }
+        $while (i < n) { em_place(f, rd(taken, i * 16)); llf_goto(f, rd(taken, i * 16 + 8)); i <- i + 1; }
         $ret true;
     }
-    $if (llv_eat_word(l, "unreachable")) { llf_emit(f, VO_TRAP, 0, 0, 0, TRAP_UNREACHABLE); $ret true; }
+    $if (llv_eat_word(l, "unreachable")) { em_emit(f, VO_TRAP, 0, 0, 0, TRAP_UNREACHABLE); $ret true; }
     $ret false;
 }
 # one instruction that is not a terminator and not a merge
@@ -277,7 +277,7 @@ $fn: llf_instruction(ptr f) -> void {
     $var: int64 resoff <- llv_off(l);
     $if (llv_kind(l) == LK_LOCAL) { res <- llv_text(l); reslen <- llv_len(l); llv_advance(l); llv_expect_punct(l, 61); }
     llf_refused_operation(f);
-    $var: ptr cx <- llf_cx(f);
+    $var: ptr cx <- em_cx(f);
     wr(cx, V_SRCOFF, resoff);
     $var: ptr type_out <- arena_alloc(cx, 8);
     $var: int64 t <- LY_ID_VOID;
@@ -302,7 +302,7 @@ $fn: llf_instruction(ptr f) -> void {
         llf_skip_flags(l);
         t <- llt_parse(m, 0);
         $if (!llt_is_fp(m, t)) { llv_error(l, LE_TYPE, "a floating negation of another type, near"); }
-        v <- llf_def(f, VO_NEG, llt_mach(m, t, llv_off(l)), llf_operand(f, t, 0), 0, 0);
+        v <- em_def(f, VO_NEG, llt_mach(m, t, llv_off(l)), llf_operand(f, t, 0), 0, 0);
     }
     $else $if (llv_eat_word(l, "freeze")) { t <- llt_parse(m, 0); v <- llf_operand(f, t, 0); }
     $else $if (llv_eat_word(l, "load")) { v <- llf_load(f, type_out); t <- rd(type_out, 0); }
@@ -330,16 +330,16 @@ $fn: llf_instruction(ptr f) -> void {
 $fn: llf_lower_block(ptr f, int64 b) -> void {
     $var: ptr l <- llf_l(f);
     $var: ptr m <- llf_m(f);
-    $var: ptr cx <- llf_cx(f);
+    $var: ptr cx <- em_cx(f);
     wr(f, FS_BLOCK, b);
     $var: ptr r <- llf_block(f, b);
-    $if (b != 0) { llf_place(f, rd(r, 40)); }
+    $if (b != 0) { em_place(f, rd(r, 40)); }
     $var: int64 n <- llf_phi_count(f, b);
     $var: int64 first <- rd(r, 56) & 0xFFFFFFFF;
     $var: int64 i <- 0;
     $while (i < n) {
         $var: ptr p <- llf_phi(f, first + i);
-        $var: int64 v <- llf_load_slot(f, llt_mach(m, rd(p, 8), rd(p, 40)), rd(p, 0));
+        $var: int64 v <- em_load_slot(f, llt_mach(m, rd(p, 8), rd(p, 40)), rd(p, 0));
         llf_define_value(f, rd(p, 16) as ptr, rd(p, 24), rd(p, 40), rd(p, 8), v);
         i <- i + 1;
     }
@@ -380,7 +380,7 @@ $fn: llf_function(ptr m, int64 g) -> void {
     $while (cap < tokens + 64) { cap <- cap * 2; }
     $if (cap > 1048576) { trl_report(tl, rd(rec, 88), TE_COUNT, "a function body above the size limit:", rd(rec, 8) as ptr, rd(rec, 16)); }
     $var: ptr f <- arena_alloc(cx, FS_SIZE);
-    wr(f, FS_M, m as int64); wr(f, FS_L, l as int64); wr(f, FS_CX, cx as int64); wr(f, FS_RET, rd(rec, 32));
+    wr(f, FS_M, m as int64); wr(f, FS_L, l as int64); wr(f, FS_CX, cx as int64); wr(f, FS_RET, rd(rec, 32)); wr(f, EM_TL, tl as int64);
     wr(f, FS_VNAMES, nt_new(cx, cap) as int64); wr(f, FS_VALS, arena_alloc(cx, cap / 2 * 16) as int64); wr(f, FS_VCAP, cap / 2);
     wr(f, FS_BNAMES, nt_new(cx, LLV_MAX_BLOCKS * 2) as int64); wr(f, FS_BLOCKS, arena_alloc(cx, LLV_MAX_BLOCKS * BK_REC) as int64);
     wr(f, FS_SUCC, arena_alloc(cx, LLV_MAX_EDGES * 8) as int64); wr(f, FS_PHIS, arena_alloc(cx, LLV_MAX_PHIS * PH_REC) as int64);
@@ -394,14 +394,14 @@ $fn: llf_function(ptr m, int64 g) -> void {
         $var: int64 len <- 0;
         $if (at >= 0) { wr(l, LL_POS, at); name <- llv_text(l); len <- llv_len(l); $if (llv_isdigit(load_u8(name))) { numbered <- numbered + 1; } }
         $else { name <- llf_number_name(cx, numbered); len <- str_len(name); numbered <- numbered + 1; }
-        llf_define_value(f, name, len, rd(rec, 88), t, llf_load_slot(f, llt_mach(m, t, rd(rec, 88)), k));
+        llf_define_value(f, name, len, rd(rec, 88), t, em_load_slot(f, llt_mach(m, t, rd(rec, 88)), k));
         k <- k + 1;
     }
     $var: ptr entry <- llf_number_name(cx, numbered);
     wr(l, LL_POS, rd(rec, 40));
     llf_scan(f, entry, str_len(entry));
     $var: int64 b <- 0;
-    $while (b < rd(f, FS_NBLOCKS)) { wr(llf_block(f, b), 40, llf_label(f)); b <- b + 1; }
+    $while (b < rd(f, FS_NBLOCKS)) { wr(llf_block(f, b), 40, em_label(f)); b <- b + 1; }
     $var: ptr order <- arena_alloc(cx, rd(f, FS_NBLOCKS) * 8 + 8);
     $var: int64 n <- llf_order(f, order);
     $var: int64 i <- 0;

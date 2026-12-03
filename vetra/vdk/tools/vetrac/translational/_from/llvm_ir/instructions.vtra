@@ -23,53 +23,6 @@ $fn: llf_cast_code(ptr p, int64 n) -> int64 {
     $if (name_is(p, n, "uitofp")) { $ret CV_UITOFP; } $if (name_is(p, n, "fptosi")) { $ret CV_FPTOSI; } $if (name_is(p, n, "fptoui")) { $ret CV_FPTOUI; }
     $ret 0;
 }
-# the bits of two to the power k (negated when neg is 1) in the floating type
-$fn: llf_power_bits(int64 ft, int64 k, int64 neg) -> int64 {
-    $var: int64 b <- 0;
-    $if (ft == T_F32) { b <- (127 + k) <&s 23; $if (neg == 1) { b <- b | 0x80000000; } $ret b; }
-    b <- (1023 + k) <&s 52;
-    $if (neg == 1) { b <- b | (1 <&s 63); }
-    $ret b;
-}
-# floating to integer: out of range and not-a-number are poison in the source and must not trap, so the value saturates and not-a-number gives zero
-$fn: llf_to_integer(ptr f, int64 ft, int64 it, int64 signed_form, int64 v) -> int64 {
-    $var: int64 bits <- llf_bits(it);
-    $var: int64 rt <- it;
-    $if (signed_form == 0) { rt <- llf_unsigned(it); }
-    $var: int64 low <- llf_const(f, ft, 0);
-    $var: int64 high_k <- bits;
-    $var: int64 minimum <- 0;
-    $var: int64 maximum <- 0 - 1;
-    $if (bits < 64) { maximum <- (1 <&s bits) - 1; }
-    $if (signed_form == 1) {
-        high_k <- bits - 1;
-        low <- llf_const(f, ft, llf_power_bits(ft, bits - 1, 1));
-        minimum <- 0 - (1 <&s (bits - 1));
-        maximum <- 0 - (minimum + 1);
-    }
-    $var: int64 high <- llf_const(f, ft, llf_power_bits(ft, high_k, 0));
-    $var: int64 s <- llf_slot(f, rt);
-    $var: int64 done <- llf_label(f);
-    $var: int64 not_low <- llf_label(f);
-    $var: int64 not_high <- llf_label(f);
-    llf_store_slot(f, rt, s, llf_const(f, rt, 0));
-    $var: int64 nan <- llf_cmp(f, VO_NE, ft, v, v);
-    llf_branch(f, VO_BRNZ, nan, done);
-    $var: int64 under <- llf_cmp(f, VO_LE, ft, v, low);
-    llf_branch(f, VO_BRZ, under, not_low);
-    llf_store_slot(f, rt, s, llf_const(f, rt, minimum));
-    llf_jump(f, done);
-    llf_place(f, not_low);
-    $var: int64 over <- llf_cmp(f, VO_GE, ft, v, high);
-    llf_branch(f, VO_BRZ, over, not_high);
-    llf_store_slot(f, rt, s, llf_const(f, rt, maximum));
-    llf_jump(f, done);
-    llf_place(f, not_high);
-    llf_store_slot(f, rt, s, llf_cast(f, rt, ft, v));
-    llf_jump(f, done);
-    llf_place(f, done);
-    $ret llf_cast(f, it, rt, llf_load_slot(f, rt, s));
-}
 # a conversion of v from LLVM type `from` to `to`
 $fn: llf_convert(ptr f, int64 op, int64 from, int64 to, int64 v) -> int64 {
     $var: ptr m <- llf_m(f);
@@ -80,49 +33,49 @@ $fn: llf_convert(ptr f, int64 op, int64 from, int64 to, int64 v) -> int64 {
     $var: bool bi <- llt_is_int(m, to);
     $var: bool af <- llt_is_fp(m, from);
     $var: bool bf <- llt_is_fp(m, to);
-    $if (op == CV_TRUNC && ai && bi && llf_bits(b) < llf_bits(a)) {
-        $if (b == T_BOOL) { $ret llf_low_bit(f, a, v); }
-        $ret llf_cast(f, b, a, v);
+    $if (op == CV_TRUNC && ai && bi && em_bits(b) < em_bits(a)) {
+        $if (b == T_BOOL) { $ret em_low_bit(f, a, v); }
+        $ret em_cast(f, b, a, v);
     }
-    $if (op == CV_ZEXT && ai && bi && llf_bits(b) > llf_bits(a)) {
-        $var: int64 u <- llf_cast(f, llf_unsigned(a), a, v);
-        $ret llf_cast(f, b, llf_unsigned(b), llf_cast(f, llf_unsigned(b), llf_unsigned(a), u));
+    $if (op == CV_ZEXT && ai && bi && em_bits(b) > em_bits(a)) {
+        $var: int64 u <- em_cast(f, em_unsigned(a), a, v);
+        $ret em_cast(f, b, em_unsigned(b), em_cast(f, em_unsigned(b), em_unsigned(a), u));
     }
-    $if (op == CV_SEXT && ai && bi && llf_bits(b) > llf_bits(a)) {
+    $if (op == CV_SEXT && ai && bi && em_bits(b) > em_bits(a)) {
         $if (a == T_BOOL) {
-            $var: int64 z <- llf_cast(f, b, T_U8, llf_cast(f, T_U8, T_BOOL, v));
-            $ret llf_def(f, VO_SUB, b, llf_const(f, b, 0), z, 0);
+            $var: int64 z <- em_cast(f, b, T_U8, em_cast(f, T_U8, T_BOOL, v));
+            $ret em_def(f, VO_SUB, b, em_const(f, b, 0), z, 0);
         }
-        $ret llf_cast(f, b, a, v);
+        $ret em_cast(f, b, a, v);
     }
     $if (op == CV_BITCAST) {
         $if (a == b) { $ret v; }
-        $if (a != T_BOOL && b != T_BOOL && llf_bits(a) == llf_bits(b) && a != T_PTR && b != T_PTR) { $ret llf_def(f, VO_BITCAST, b, v, 0, a); }
+        $if (a != T_BOOL && b != T_BOOL && em_bits(a) == em_bits(b) && a != T_PTR && b != T_PTR) { $ret em_def(f, VO_BITCAST, b, v, 0, a); }
     }
     $if (op == CV_PTRTOINT && a == T_PTR && bi) {
-        $var: int64 w <- llf_cast(f, T_I64, T_PTR, v);
-        $if (b == T_BOOL) { $ret llf_low_bit(f, T_I64, w); }
-        $ret llf_cast(f, b, T_I64, w);
+        $var: int64 w <- em_cast(f, T_I64, T_PTR, v);
+        $if (b == T_BOOL) { $ret em_low_bit(f, T_I64, w); }
+        $ret em_cast(f, b, T_I64, w);
     }
     $if (op == CV_INTTOPTR && ai && b == T_PTR) {
-        $var: int64 u <- llf_cast(f, llf_unsigned(a), a, v);
-        $ret llf_cast(f, T_PTR, T_U64, llf_cast(f, T_U64, llf_unsigned(a), u));
+        $var: int64 u <- em_cast(f, em_unsigned(a), a, v);
+        $ret em_cast(f, T_PTR, T_U64, em_cast(f, T_U64, em_unsigned(a), u));
     }
-    $if (op == CV_FPEXT && a == T_F32 && b == T_F64) { $ret llf_cast(f, b, a, v); }
-    $if (op == CV_FPTRUNC && a == T_F64 && b == T_F32) { $ret llf_cast(f, b, a, v); }
+    $if (op == CV_FPEXT && a == T_F32 && b == T_F64) { $ret em_cast(f, b, a, v); }
+    $if (op == CV_FPTRUNC && a == T_F64 && b == T_F32) { $ret em_cast(f, b, a, v); }
     $if ((op == CV_SITOFP || op == CV_UITOFP) && ai && bf) {
         $if (a == T_BOOL) {
-            $var: int64 x <- llf_cast(f, b, T_U8, llf_cast(f, T_U8, T_BOOL, v));
-            $if (op == CV_SITOFP) { x <- llf_def(f, VO_NEG, b, x, 0, 0); }
+            $var: int64 x <- em_cast(f, b, T_U8, em_cast(f, T_U8, T_BOOL, v));
+            $if (op == CV_SITOFP) { x <- em_def(f, VO_NEG, b, x, 0, 0); }
             $ret x;
         }
-        $if (op == CV_UITOFP) { $ret llf_cast(f, b, llf_unsigned(a), llf_cast(f, llf_unsigned(a), a, v)); }
-        $ret llf_cast(f, b, a, v);
+        $if (op == CV_UITOFP) { $ret em_cast(f, b, em_unsigned(a), em_cast(f, em_unsigned(a), a, v)); }
+        $ret em_cast(f, b, a, v);
     }
     $if ((op == CV_FPTOSI || op == CV_FPTOUI) && af && bi && b != T_BOOL) {
         $var: int64 s <- 0;
         $if (op == CV_FPTOSI) { s <- 1; }
-        $ret llf_to_integer(f, a, b, s, v);
+        $ret em_to_integer(f, a, b, s, v);
     }
     llv_error(l, LE_TYPE, "a conversion between types that this lowering does not accept, near");
     $ret 0;
@@ -153,33 +106,33 @@ $fn: llf_binary(ptr f, int64 code, ptr out_type) -> int64 {
     $var: int64 b <- llf_operand(f, t, 0);
     wr(out_type, 0, t);
     $if (ty == T_BOOL) {
-        $if (code == 1 || code == 2 || code == 10) { $ret llf_bool_op(f, VO_XOR, a, b); }
-        $if (code == 3 || code == 8) { $ret llf_bool_op(f, VO_AND, a, b); }
-        $if (code == 9) { $ret llf_bool_op(f, VO_OR, a, b); }
+        $if (code == 1 || code == 2 || code == 10) { $ret em_bool_op(f, VO_XOR, a, b); }
+        $if (code == 3 || code == 8) { $ret em_bool_op(f, VO_AND, a, b); }
+        $if (code == 9) { $ret em_bool_op(f, VO_OR, a, b); }
         llv_error(l, LE_TYPE, "a division or shift on one bit integers, near");
     }
-    $if (code == 1 || code == 14) { $ret llf_def(f, VO_ADD, ty, a, b, 0); }
-    $if (code == 2 || code == 15) { $ret llf_def(f, VO_SUB, ty, a, b, 0); }
-    $if (code == 3 || code == 16) { $ret llf_def(f, VO_MUL, ty, a, b, 0); }
-    $if (code == 5 || code == 17) { $ret llf_def(f, VO_DIV, ty, a, b, 0); }
+    $if (code == 1 || code == 14) { $ret em_def(f, VO_ADD, ty, a, b, 0); }
+    $if (code == 2 || code == 15) { $ret em_def(f, VO_SUB, ty, a, b, 0); }
+    $if (code == 3 || code == 16) { $ret em_def(f, VO_MUL, ty, a, b, 0); }
+    $if (code == 5 || code == 17) { $ret em_def(f, VO_DIV, ty, a, b, 0); }
     # the signed remainder of the source takes the sign of the dividend: it is formed from the truncating division
     $if (code == 7) {
-        $var: int64 q <- llf_def(f, VO_DIV, ty, a, b, 0);
-        $ret llf_def(f, VO_SUB, ty, a, llf_def(f, VO_MUL, ty, q, b, 0), 0);
+        $var: int64 q <- em_def(f, VO_DIV, ty, a, b, 0);
+        $ret em_def(f, VO_SUB, ty, a, em_def(f, VO_MUL, ty, q, b, 0), 0);
     }
-    $if (code == 8) { $ret llf_def(f, VO_AND, ty, a, b, 0); }
-    $if (code == 9) { $ret llf_def(f, VO_OR, ty, a, b, 0); }
-    $if (code == 10) { $ret llf_def(f, VO_XOR, ty, a, b, 0); }
-    $if (code == 11) { $ret llf_def(f, VO_SHL, ty, a, b, 0); }
-    $if (code == 13) { $ret llf_def(f, VO_SHR, ty, a, b, 0); }
+    $if (code == 8) { $ret em_def(f, VO_AND, ty, a, b, 0); }
+    $if (code == 9) { $ret em_def(f, VO_OR, ty, a, b, 0); }
+    $if (code == 10) { $ret em_def(f, VO_XOR, ty, a, b, 0); }
+    $if (code == 11) { $ret em_def(f, VO_SHL, ty, a, b, 0); }
+    $if (code == 13) { $ret em_def(f, VO_SHR, ty, a, b, 0); }
     # unsigned division, unsigned remainder and logical right shift work on the unsigned type of the width
-    $var: int64 u <- llf_unsigned(ty);
-    $var: int64 x <- llf_cast(f, u, ty, a);
-    $var: int64 y <- llf_cast(f, u, ty, b);
+    $var: int64 u <- em_unsigned(ty);
+    $var: int64 x <- em_cast(f, u, ty, a);
+    $var: int64 y <- em_cast(f, u, ty, b);
     $var: int64 op <- VO_DIV;
     $if (code == 6) { op <- VO_REM; }
     $if (code == 12) { op <- VO_SHR; }
-    $ret llf_cast(f, ty, u, llf_def(f, op, u, x, y, 0));
+    $ret em_cast(f, ty, u, em_def(f, op, u, x, y, 0));
 }
 
 $fn: llf_integer_compare(ptr f) -> int64 {
@@ -204,20 +157,20 @@ $fn: llf_integer_compare(ptr f) -> int64 {
     llv_expect_punct(l, 44);
     $var: int64 b <- llf_operand(f, t, 0);
     $if (ty == T_BOOL) {
-        $var: int64 x <- llf_cast(f, T_U8, T_BOOL, a);
-        $var: int64 y <- llf_cast(f, T_U8, T_BOOL, b);
+        $var: int64 x <- em_cast(f, T_U8, T_BOOL, a);
+        $var: int64 y <- em_cast(f, T_U8, T_BOOL, b);
         # a set bit is minus one in the signed reading, which reverses the order
-        $if (signed_form == 1) { $ret llf_cmp(f, op, T_U8, y, x); }
-        $ret llf_cmp(f, op, T_U8, x, y);
+        $if (signed_form == 1) { $ret em_cmp(f, op, T_U8, y, x); }
+        $ret em_cmp(f, op, T_U8, x, y);
     }
     $if (op == VO_EQ || op == VO_NE) {
-        $if (ty == T_PTR) { $ret llf_cmp(f, op, T_U64, llf_cast(f, T_U64, T_PTR, a), llf_cast(f, T_U64, T_PTR, b)); }
-        $ret llf_cmp(f, op, ty, a, b);
+        $if (ty == T_PTR) { $ret em_cmp(f, op, T_U64, em_cast(f, T_U64, T_PTR, a), em_cast(f, T_U64, T_PTR, b)); }
+        $ret em_cmp(f, op, ty, a, b);
     }
     $var: int64 ct <- ty;
     $if (ty == T_PTR) { ct <- T_U64; $if (signed_form == 1) { ct <- T_I64; } }
-    $else $if (signed_form == 0) { ct <- llf_unsigned(ty); }
-    $ret llf_cmp(f, op, ct, llf_cast(f, ct, ty, a), llf_cast(f, ct, ty, b));
+    $else $if (signed_form == 0) { ct <- em_unsigned(ty); }
+    $ret em_cmp(f, op, ct, em_cast(f, ct, ty, a), em_cast(f, ct, ty, b));
 }
 
 # predicates: the ordered ones and `une` exist in the intermediate form; the others are their negations and unions
@@ -234,27 +187,27 @@ $fn: llf_float_compare(ptr f) -> int64 {
     $var: int64 a <- llf_operand(f, t, 0);
     llv_expect_punct(l, 44);
     $var: int64 b <- llf_operand(f, t, 0);
-    $if (name_is(p, n, "false")) { $ret llf_const(f, T_BOOL, 0); }
-    $if (name_is(p, n, "true")) { $ret llf_const(f, T_BOOL, 1); }
-    $if (name_is(p, n, "oeq")) { $ret llf_cmp(f, VO_EQ, ty, a, b); }
-    $if (name_is(p, n, "une")) { $ret llf_cmp(f, VO_NE, ty, a, b); }
-    $if (name_is(p, n, "ogt")) { $ret llf_cmp(f, VO_GT, ty, a, b); }
-    $if (name_is(p, n, "oge")) { $ret llf_cmp(f, VO_GE, ty, a, b); }
-    $if (name_is(p, n, "olt")) { $ret llf_cmp(f, VO_LT, ty, a, b); }
-    $if (name_is(p, n, "ole")) { $ret llf_cmp(f, VO_LE, ty, a, b); }
-    $if (name_is(p, n, "ugt")) { $ret llf_not(f, llf_cmp(f, VO_LE, ty, a, b)); }
-    $if (name_is(p, n, "uge")) { $ret llf_not(f, llf_cmp(f, VO_LT, ty, a, b)); }
-    $if (name_is(p, n, "ult")) { $ret llf_not(f, llf_cmp(f, VO_GE, ty, a, b)); }
-    $if (name_is(p, n, "ule")) { $ret llf_not(f, llf_cmp(f, VO_GT, ty, a, b)); }
+    $if (name_is(p, n, "false")) { $ret em_const(f, T_BOOL, 0); }
+    $if (name_is(p, n, "true")) { $ret em_const(f, T_BOOL, 1); }
+    $if (name_is(p, n, "oeq")) { $ret em_cmp(f, VO_EQ, ty, a, b); }
+    $if (name_is(p, n, "une")) { $ret em_cmp(f, VO_NE, ty, a, b); }
+    $if (name_is(p, n, "ogt")) { $ret em_cmp(f, VO_GT, ty, a, b); }
+    $if (name_is(p, n, "oge")) { $ret em_cmp(f, VO_GE, ty, a, b); }
+    $if (name_is(p, n, "olt")) { $ret em_cmp(f, VO_LT, ty, a, b); }
+    $if (name_is(p, n, "ole")) { $ret em_cmp(f, VO_LE, ty, a, b); }
+    $if (name_is(p, n, "ugt")) { $ret em_not(f, em_cmp(f, VO_LE, ty, a, b)); }
+    $if (name_is(p, n, "uge")) { $ret em_not(f, em_cmp(f, VO_LT, ty, a, b)); }
+    $if (name_is(p, n, "ult")) { $ret em_not(f, em_cmp(f, VO_GE, ty, a, b)); }
+    $if (name_is(p, n, "ule")) { $ret em_not(f, em_cmp(f, VO_GT, ty, a, b)); }
     $if (name_is(p, n, "one") || name_is(p, n, "ueq")) {
-        $var: int64 differ <- llf_bool_op(f, VO_OR, llf_cmp(f, VO_LT, ty, a, b), llf_cmp(f, VO_GT, ty, a, b));
+        $var: int64 differ <- em_bool_op(f, VO_OR, em_cmp(f, VO_LT, ty, a, b), em_cmp(f, VO_GT, ty, a, b));
         $if (name_is(p, n, "one")) { $ret differ; }
-        $ret llf_not(f, differ);
+        $ret em_not(f, differ);
     }
     $if (name_is(p, n, "uno") || name_is(p, n, "ord")) {
-        $var: int64 nan <- llf_bool_op(f, VO_OR, llf_cmp(f, VO_NE, ty, a, a), llf_cmp(f, VO_NE, ty, b, b));
+        $var: int64 nan <- em_bool_op(f, VO_OR, em_cmp(f, VO_NE, ty, a, a), em_cmp(f, VO_NE, ty, b, b));
         $if (name_is(p, n, "uno")) { $ret nan; }
-        $ret llf_not(f, nan);
+        $ret em_not(f, nan);
     }
     llv_error(l, LE_UNKNOWN, "an unknown comparison predicate, near");
     $ret 0;
@@ -287,8 +240,8 @@ $fn: llf_load(ptr f, ptr out_type) -> int64 {
     $var: int64 p <- llf_pointer_operand(f);
     llf_alignment(f, llt_align(m, t, off));
     wr(out_type, 0, t);
-    $if (ty == T_BOOL) { $ret llf_low_bit(f, T_U8, llf_def(f, VO_LOAD, T_U8, p, 0, 0)); }
-    $ret llf_def(f, VO_LOAD, ty, p, 0, 0);
+    $if (ty == T_BOOL) { $ret em_low_bit(f, T_U8, em_def(f, VO_LOAD, T_U8, p, 0, 0)); }
+    $ret em_def(f, VO_LOAD, ty, p, 0, 0);
 }
 $fn: llf_store(ptr f) -> void {
     $var: ptr m <- llf_m(f);
@@ -302,8 +255,8 @@ $fn: llf_store(ptr f) -> void {
     llv_expect_punct(l, 44);
     $var: int64 p <- llf_pointer_operand(f);
     llf_alignment(f, llt_align(m, t, off));
-    $if (ty == T_BOOL) { v <- llf_cast(f, T_U8, T_BOOL, v); ty <- T_U8; }
-    llf_emit(f, VO_STORE, ty, p, v, 0);
+    $if (ty == T_BOOL) { v <- em_cast(f, T_U8, T_BOOL, v); ty <- T_U8; }
+    em_emit(f, VO_STORE, ty, p, v, 0);
 }
 # a stack object of the entry block: a region of 8 byte slots, cleared (the content of a fresh object is undefined in the source)
 $fn: llf_alloca(ptr f) -> int64 {
@@ -337,10 +290,10 @@ $fn: llf_alloca(ptr f) -> int64 {
     $var: int64 n <- (size + 7) / 8;
     $if (n < 1) { n <- 1; }
     $if (al > 8 && n < 2) { n <- 2; }
-    $var: int64 first <- vir_new_region(llf_cx(f), n);
+    $var: int64 first <- vir_new_region(em_cx(f), n);
     $if (first < 0) { llv_error(l, TE_COUNT, "the function needs too many stack slots near"); }
-    $var: int64 p <- llf_def(f, VO_LEASLOT, T_PTR, 0, n, first);
-    llf_emit(f, VO_MEMZERO, 0, p, 0, n * 8);
+    $var: int64 p <- em_def(f, VO_LEASLOT, T_PTR, 0, n, first);
+    em_emit(f, VO_MEMZERO, 0, p, 0, n * 8);
     $ret p;
 }
 # whether the token k places ahead is an integer type word
@@ -366,5 +319,5 @@ $fn: llf_select(ptr f, ptr out_type) -> int64 {
     $if (llt_mach(m, t2, llv_off(l)) != ty) { llv_error(l, LE_INVALID, "a selection between two types, near"); }
     $var: int64 b <- llf_operand(f, t2, 0);
     wr(out_type, 0, t);
-    $ret llf_choose(f, ty, c, a, b);
+    $ret em_choose(f, ty, c, a, b);
 }
