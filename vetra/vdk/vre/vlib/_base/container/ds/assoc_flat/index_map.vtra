@@ -1,0 +1,250 @@
+$lang: 6;
+# ============================================================================
+# Insertion-ordered hash map and set whose entries are addressable by position.
+# ============================================================================
+$import: ../linear/list_ops;
+
+$struct: IndexedMap[K, V] {
+    $list[K] keys;
+    $list[V] values;
+    $dict[K, uint64] slots;
+}
+$impl: IndexedMap[K, V] {
+    $fn: new() -> IndexedMap[K, V] {
+        $ret IndexedMap[K, V] { keys: $list[K]::new(), values: $list[V]::new(), slots: $dict[K, uint64]::new() };
+    }
+    $mtd: len() -> uint64 { $ret $cslf.keys.len(); }
+    $mtd: is_empty() -> bool { $ret $cslf.keys.len() == 0; }
+    $mtd: index_of(key: K) -> Option[uint64] { $ret $cslf.slots.get(key); }
+    $mtd: contains_key(key: K) -> bool { $ret $cslf.slots.get(key).is_some(); }
+    $mtd: get(key: K) -> Option[V] {
+        $match: $cslf.slots.get(key) { Option::Some(i) => { $ret Option[V]::Some($cslf.values[i]); } _ => { $ret Option[V]::None; } }
+    }
+    $mtd: key_at(index: uint64) -> Option[K] { $ret list_get[K](&$cslf.keys, index); }
+    $mtd: value_at(index: uint64) -> Option[V] { $ret list_get[V](&$cslf.values, index); }
+    $mtd: entry_at(index: uint64) -> Option[(K, V)] {
+        $if (index >= $cslf.keys.len()) { $ret Option[(K, V)]::None; }
+        $ret Option[(K, V)]::Some(($cslf.keys[index], $cslf.values[index]));
+    }
+    $mtd: set_value_at(index: uint64, value: V) -> bool {
+        $if (index >= $cslf.values.len()) { $ret false; }
+        $cslf.values[index] <- value;
+        $ret true;
+    }
+    $mtd: first() -> Option[(K, V)] { $ret $cslf.entry_at(0); }
+    $mtd: last() -> Option[(K, V)] { $if ($cslf.keys.len() == 0) { $ret Option[(K, V)]::None; } $ret $cslf.entry_at($cslf.keys.len() - 1); }
+    # a new key goes to the end; an existing key keeps its position; returns the position and the value replaced
+    $mtd: insert(key: K, value: V) -> (uint64, Option[V]) {
+        $match: $cslf.slots.get(key) {
+            Option::Some(i) => {
+                $var: V old <- $cslf.values[i];
+                $cslf.values[i] <- value;
+                $ret (i, Option[V]::Some(old));
+            }
+            _ => {
+                $var: uint64 at <- $cslf.keys.len();
+                $cslf.keys.push(key);
+                $cslf.values.push(value);
+                $cslf.slots.put(key, at);
+                $ret (at, Option[V]::None);
+            }
+        }
+    }
+    $mtd: get_or_insert(key: K, value: V) -> V {
+        $match: $cslf.slots.get(key) { Option::Some(i) => { $ret $cslf.values[i]; } _ => { $cslf.insert(key, value); $ret value; } }
+    }
+    $mtd: get_or_insert_with(key: K, make: Fn() -> V) -> V {
+        $match: $cslf.slots.get(key) { Option::Some(i) => { $ret $cslf.values[i]; } _ => { $var: V v <- make(); $cslf.insert(key, v); $ret v; } }
+    }
+    $mtd: modify(key: K, change: Fn(V) -> V) -> bool {
+        $match: $cslf.slots.get(key) { Option::Some(i) => { $cslf.values[i] <- change($cslf.values[i]); $ret true; } _ => { $ret false; } }
+    }
+    $mtd: _reindex(from: uint64) -> void {
+        $var: uint64 i <- from;
+        $while (i < $cslf.keys.len()) { $cslf.slots.put($cslf.keys[i], i); i <- i + 1; }
+    }
+    # places the entry at the position, moving it there when the key exists
+    $mtd: insert_at(index: uint64, key: K, value: V) -> Result[Option[V], ListFault] {
+        $var: Option[V] old <- $cslf.shift_remove(key);
+        $if (index > $cslf.keys.len()) { $ret Result[Option[V], ListFault]::Err(ListFault::OutOfRange); }
+        list_insert_at[K](&mut $cslf.keys, index, key);
+        list_insert_at[V](&mut $cslf.values, index, value);
+        $cslf._reindex(index);
+        $ret Result[Option[V], ListFault]::Ok(old);
+    }
+    # removal that keeps the order of the remaining entries
+    $mtd: shift_remove_at(index: uint64) -> Option[(K, V)] {
+        $if (index >= $cslf.keys.len()) { $ret Option[(K, V)]::None; }
+        $var: K k <- list_remove_at[K](&mut $cslf.keys, index).unwrap();
+        $var: V v <- list_remove_at[V](&mut $cslf.values, index).unwrap();
+        $cslf.slots.remove(k);
+        $cslf._reindex(index);
+        $ret Option[(K, V)]::Some((k, v));
+    }
+    $mtd: shift_remove(key: K) -> Option[V] {
+        $match: $cslf.slots.get(key) {
+            Option::Some(i) => { $var: (K, V) e <- $cslf.shift_remove_at(i).unwrap(); $ret Option[V]::Some(e.1); }
+            _ => { $ret Option[V]::None; }
+        }
+    }
+    # constant time removal that moves the last entry into the hole
+    $mtd: swap_remove_at(index: uint64) -> Option[(K, V)] {
+        $if (index >= $cslf.keys.len()) { $ret Option[(K, V)]::None; }
+        $var: K k <- list_swap_remove[K](&mut $cslf.keys, index).unwrap();
+        $var: V v <- list_swap_remove[V](&mut $cslf.values, index).unwrap();
+        $cslf.slots.remove(k);
+        $if (index < $cslf.keys.len()) { $cslf.slots.put($cslf.keys[index], index); }
+        $ret Option[(K, V)]::Some((k, v));
+    }
+    $mtd: swap_remove(key: K) -> Option[V] {
+        $match: $cslf.slots.get(key) {
+            Option::Some(i) => { $var: (K, V) e <- $cslf.swap_remove_at(i).unwrap(); $ret Option[V]::Some(e.1); }
+            _ => { $ret Option[V]::None; }
+        }
+    }
+    $mtd: pop() -> Option[(K, V)] { $if ($cslf.keys.len() == 0) { $ret Option[(K, V)]::None; } $ret $cslf.swap_remove_at($cslf.keys.len() - 1); }
+    $mtd: swap_positions(a: uint64, b: uint64) -> bool {
+        $if (a >= $cslf.keys.len() || b >= $cslf.keys.len()) { $ret false; }
+        list_exchange[K](&mut $cslf.keys, a, b);
+        list_exchange[V](&mut $cslf.values, a, b);
+        $cslf.slots.put($cslf.keys[a], a);
+        $cslf.slots.put($cslf.keys[b], b);
+        $ret true;
+    }
+    $mtd: move_to(from: uint64, to: uint64) -> bool {
+        $if (from >= $cslf.keys.len() || to >= $cslf.keys.len()) { $ret false; }
+        $var: K k <- list_remove_at[K](&mut $cslf.keys, from).unwrap();
+        $var: V v <- list_remove_at[V](&mut $cslf.values, from).unwrap();
+        list_insert_at[K](&mut $cslf.keys, to, k);
+        list_insert_at[V](&mut $cslf.values, to, v);
+        $var: uint64 low <- from;
+        $if (to < low) { low <- to; }
+        $cslf._reindex(low);
+        $ret true;
+    }
+    $mtd: clear() -> void {
+        $cslf.keys <- $list[K]::new();
+        $cslf.values <- $list[V]::new();
+        $cslf.slots <- $dict[K, uint64]::new();
+    }
+    $mtd: _rebuild() -> void { $cslf.slots <- $dict[K, uint64]::new(); $cslf._reindex(0); }
+    $mtd: truncate(count: uint64) -> void {
+        $while ($cslf.keys.len() > count) { $cslf.slots.remove($cslf.keys.pop().unwrap()); $cslf.values.pop(); }
+    }
+    $mtd: split_off(at: uint64) -> IndexedMap[K, V] {
+        $var: IndexedMap[K, V] tail <- IndexedMap[K, V]::new();
+        $var: uint64 i <- at;
+        $while (i < $cslf.keys.len()) { tail.insert($cslf.keys[i], $cslf.values[i]); i <- i + 1; }
+        $cslf.truncate(at);
+        $ret tail;
+    }
+    $mtd: retain(keep: Fn(K, V) -> bool) -> void {
+        $var: uint64 w <- 0;
+        $var: uint64 r <- 0;
+        $while (r < $cslf.keys.len()) {
+            $if (keep($cslf.keys[r], $cslf.values[r])) { $cslf.keys[w] <- $cslf.keys[r]; $cslf.values[w] <- $cslf.values[r]; w <- w + 1; }
+            r <- r + 1;
+        }
+        list_truncate[K](&mut $cslf.keys, w);
+        list_truncate[V](&mut $cslf.values, w);
+        $cslf._rebuild();
+    }
+    $mtd: reverse() -> void { list_reverse[K](&mut $cslf.keys); list_reverse[V](&mut $cslf.values); $cslf._reindex(0); }
+    $mtd: _permute(order: &$list[uint64]) -> void {
+        $var: $list[K] k <- $list[K]::new();
+        $var: $list[V] v <- $list[V]::new();
+        $var: uint64 i <- 0;
+        $while (i < order.len()) { k.push($cslf.keys[order[i]]); v.push($cslf.values[order[i]]); i <- i + 1; }
+        $cslf.keys <- k;
+        $cslf.values <- v;
+        $cslf._reindex(0);
+    }
+    # stable reordering of the entries by their keys
+    $mtd: sort_keys() -> void {
+        $var: $list[uint64] order <- $list[uint64]::new();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.keys.len()) { order.push(i); i <- i + 1; }
+        i <- 1;
+        $while (i < order.len()) {
+            $var: uint64 x <- order[i];
+            $var: uint64 j <- i;
+            $while (j > 0 && $cslf.keys[x] < $cslf.keys[order[j - 1]]) { order[j] <- order[j - 1]; j <- j - 1; }
+            order[j] <- x;
+            i <- i + 1;
+        }
+        $cslf._permute(&order);
+    }
+    $mtd: keys_list() -> $list[K] { $ret list_duplicate[K](&$cslf.keys); }
+    $mtd: values_list() -> $list[V] { $ret list_duplicate[V](&$cslf.values); }
+    $mtd: entries() -> $list[(K, V)] {
+        $var: $list[(K, V)] out <- $list[(K, V)]::new();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.keys.len()) { out.push(($cslf.keys[i], $cslf.values[i])); i <- i + 1; }
+        $ret out;
+    }
+    $mtd: extend(more: &IndexedMap[K, V]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < more.keys.len()) { $cslf.insert(more.keys[i], more.values[i]); i <- i + 1; }
+    }
+}
+
+$struct: IndexedSet[T] {
+    IndexedMap[T, bool] map;
+}
+$impl: IndexedSet[T] {
+    $fn: new() -> IndexedSet[T] { $ret IndexedSet[T] { map: IndexedMap[T, bool]::new() }; }
+    $mtd: len() -> uint64 { $ret $cslf.map.len(); }
+    $mtd: contains(value: T) -> bool { $ret $cslf.map.contains_key(value); }
+    $mtd: index_of(value: T) -> Option[uint64] { $ret $cslf.map.index_of(value); }
+    $mtd: at(index: uint64) -> Option[T] { $ret $cslf.map.key_at(index); }
+    $mtd: insert(value: T) -> bool { $if ($cslf.map.contains_key(value)) { $ret false; } $cslf.map.insert(value, true); $ret true; }
+    $mtd: shift_remove(value: T) -> bool { $ret $cslf.map.shift_remove(value).is_some(); }
+    $mtd: swap_remove(value: T) -> bool { $ret $cslf.map.swap_remove(value).is_some(); }
+    $mtd: swap_positions(a: uint64, b: uint64) -> bool { $ret $cslf.map.swap_positions(a, b); }
+    $mtd: move_to(from: uint64, to: uint64) -> bool { $ret $cslf.map.move_to(from, to); }
+    $mtd: truncate(count: uint64) -> void { $cslf.map.truncate(count); }
+    $mtd: reverse() -> void { $cslf.map.reverse(); }
+    $mtd: sort() -> void { $cslf.map.sort_keys(); }
+    $mtd: to_list() -> $list[T] { $ret $cslf.map.keys_list(); }
+    $mtd: is_subset_of(other: &IndexedSet[T]) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.map.keys.len()) { $if (!other.contains($cslf.map.keys[i])) { $ret false; } i <- i + 1; }
+        $ret true;
+    }
+    $mtd: is_superset_of(other: &IndexedSet[T]) -> bool { $ret other.is_subset_of($cslf); }
+    $mtd: is_disjoint_from(other: &IndexedSet[T]) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.map.keys.len()) { $if (other.contains($cslf.map.keys[i])) { $ret false; } i <- i + 1; }
+        $ret true;
+    }
+    $mtd: equals(other: &IndexedSet[T]) -> bool { $ret $cslf.len() == other.len() && $cslf.is_subset_of(other); }
+    # results keep the order of this set, then of the other
+    $mtd: union_with(other: &IndexedSet[T]) -> IndexedSet[T] {
+        $var: IndexedSet[T] out <- IndexedSet[T]::new();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.map.keys.len()) { out.insert($cslf.map.keys[i]); i <- i + 1; }
+        i <- 0;
+        $while (i < other.map.keys.len()) { out.insert(other.map.keys[i]); i <- i + 1; }
+        $ret out;
+    }
+    $mtd: intersection_with(other: &IndexedSet[T]) -> IndexedSet[T] {
+        $var: IndexedSet[T] out <- IndexedSet[T]::new();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.map.keys.len()) { $if (other.contains($cslf.map.keys[i])) { out.insert($cslf.map.keys[i]); } i <- i + 1; }
+        $ret out;
+    }
+    $mtd: difference_with(other: &IndexedSet[T]) -> IndexedSet[T] {
+        $var: IndexedSet[T] out <- IndexedSet[T]::new();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.map.keys.len()) { $if (!other.contains($cslf.map.keys[i])) { out.insert($cslf.map.keys[i]); } i <- i + 1; }
+        $ret out;
+    }
+    $mtd: symmetric_difference_with(other: &IndexedSet[T]) -> IndexedSet[T] {
+        $var: IndexedSet[T] out <- $cslf.difference_with(other);
+        $var: uint64 i <- 0;
+        $while (i < other.map.keys.len()) { $if (!$cslf.contains(other.map.keys[i])) { out.insert(other.map.keys[i]); } i <- i + 1; }
+        $ret out;
+    }
+}
+
+$export: $all;

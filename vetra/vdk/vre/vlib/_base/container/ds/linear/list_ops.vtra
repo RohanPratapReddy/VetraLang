@@ -1,0 +1,437 @@
+$lang: 6;
+# ============================================================================
+# Algorithms on lists and borrowed ranges: splitting, searching, editing,
+# partitioning, selection and rearrangement.
+# ============================================================================
+
+$enum: ListFault { OutOfRange, LengthMismatch, InvalidArgument }
+
+$fn: list_copy_range[T](xs: &$list[T], from: uint64, to: uint64) -> $list[T] {
+    $var: $list[T] out <- $list[T]::new();
+    $var: uint64 i <- from;
+    $while (i < to && i < xs.len()) { out.push(xs[i]); i <- i + 1; }
+    $ret out;
+}
+$fn: list_duplicate[T](xs: &$list[T]) -> $list[T] { $ret list_copy_range[T](xs, 0, xs.len()); }
+$fn: list_exchange[T](xs: &mut $list[T], i: uint64, j: uint64) -> void {
+    $var: T t <- xs[i];
+    xs[i] <- xs[j];
+    xs[j] <- t;
+}
+$fn: list_truncate[T](xs: &mut $list[T], count: uint64) -> void { $while (xs.len() > count) { xs.pop(); } }
+$fn: list_clear[T](xs: &mut $list[T]) -> void { list_truncate[T](xs, 0); }
+$fn: list_extend[T](xs: &mut $list[T], more: &$list[T]) -> void {
+    $var: uint64 n <- more.len();
+    $var: uint64 i <- 0;
+    $while (i < n) { xs.push(more[i]); i <- i + 1; }
+}
+# appends a copy of a range of the list to its own end
+$fn: list_extend_from_within[T](xs: &mut $list[T], from: uint64, to: uint64) -> Result[bool, ListFault] {
+    $if (from > to || to > xs.len()) { $ret Result[bool, ListFault]::Err(ListFault::OutOfRange); }
+    $var: uint64 i <- from;
+    $while (i < to) { $var: T v <- xs[i]; xs.push(v); i <- i + 1; }
+    $ret Result[bool, ListFault]::Ok(true);
+}
+$fn: list_insert_at[T](xs: &mut $list[T], index: uint64, value: T) -> Result[bool, ListFault] {
+    $if (index > xs.len()) { $ret Result[bool, ListFault]::Err(ListFault::OutOfRange); }
+    xs.push(value);
+    $var: uint64 i <- xs.len() - 1;
+    $while (i > index) { xs[i] <- xs[i - 1]; i <- i - 1; }
+    xs[index] <- value;
+    $ret Result[bool, ListFault]::Ok(true);
+}
+# removes and returns the item, shifting the tail down
+$fn: list_remove_at[T](xs: &mut $list[T], index: uint64) -> Option[T] {
+    $if (index >= xs.len()) { $ret Option[T]::None; }
+    $var: T v <- xs[index];
+    $var: uint64 i <- index + 1;
+    $while (i < xs.len()) { xs[i - 1] <- xs[i]; i <- i + 1; }
+    xs.pop();
+    $ret Option[T]::Some(v);
+}
+# removes by moving the last item into the hole; order is not kept
+$fn: list_swap_remove[T](xs: &mut $list[T], index: uint64) -> Option[T] {
+    $if (index >= xs.len()) { $ret Option[T]::None; }
+    $var: T v <- xs[index];
+    xs[index] <- xs[xs.len() - 1];
+    xs.pop();
+    $ret Option[T]::Some(v);
+}
+# replaces the range with the replacement and returns the removed items
+$fn: list_splice[T](xs: &mut $list[T], from: uint64, to: uint64, replacement: &$list[T]) -> Result[$list[T], ListFault] {
+    $if (from > to || to > xs.len()) { $ret Result[$list[T], ListFault]::Err(ListFault::OutOfRange); }
+    $var: $list[T] removed <- list_copy_range[T](xs, from, to);
+    $var: $list[T] tail <- list_copy_range[T](xs, to, xs.len());
+    $var: $list[T] added <- list_duplicate[T](replacement);
+    list_truncate[T](xs, from);
+    list_extend[T](xs, &added);
+    list_extend[T](xs, &tail);
+    $ret Result[$list[T], ListFault]::Ok(removed);
+}
+$fn: list_drain[T](xs: &mut $list[T], from: uint64, to: uint64) -> Result[$list[T], ListFault] {
+    $var: $list[T] none <- $list[T]::new();
+    $ret list_splice[T](xs, from, to, &none);
+}
+# cuts the list at the index and returns the tail
+$fn: list_split_off[T](xs: &mut $list[T], at: uint64) -> Result[$list[T], ListFault] { $ret list_drain[T](xs, at, xs.len()); }
+# removes the matching items and returns them in order
+$fn: list_extract_if[T](xs: &mut $list[T], pred: Fn(T) -> bool) -> $list[T] {
+    $var: $list[T] out <- $list[T]::new();
+    $var: uint64 w <- 0;
+    $var: uint64 r <- 0;
+    $while (r < xs.len()) {
+        $if (pred(xs[r])) { out.push(xs[r]); } $else { xs[w] <- xs[r]; w <- w + 1; }
+        r <- r + 1;
+    }
+    list_truncate[T](xs, w);
+    $ret out;
+}
+$fn: list_retain[T](xs: &mut $list[T], keep: Fn(T) -> bool) -> void {
+    $var: uint64 w <- 0;
+    $var: uint64 r <- 0;
+    $while (r < xs.len()) { $if (keep(xs[r])) { xs[w] <- xs[r]; w <- w + 1; } r <- r + 1; }
+    list_truncate[T](xs, w);
+}
+$fn: list_pop_if[T](xs: &mut $list[T], pred: Fn(T) -> bool) -> Option[T] {
+    $if (xs.len() == 0 || !pred(xs[xs.len() - 1])) { $ret Option[T]::None; }
+    $ret xs.pop();
+}
+$fn: list_resize[T](xs: &mut $list[T], count: uint64, fill: T) -> void {
+    list_truncate[T](xs, count);
+    $while (xs.len() < count) { xs.push(fill); }
+}
+$fn: list_resize_with[T](xs: &mut $list[T], count: uint64, make: Fn() -> T) -> void {
+    list_truncate[T](xs, count);
+    $while (xs.len() < count) { xs.push(make()); }
+}
+$fn: list_fill[T](xs: &mut $list[T], value: T) -> void { $var: uint64 i <- 0; $while (i < xs.len()) { xs[i] <- value; i <- i + 1; } }
+$fn: list_fill_with[T](xs: &mut $list[T], make: Fn() -> T) -> void { $var: uint64 i <- 0; $while (i < xs.len()) { xs[i] <- make(); i <- i + 1; } }
+$fn: list_from_fn[T](count: uint64, make: Fn(uint64) -> T) -> $list[T] {
+    $var: $list[T] out <- $list[T]::new();
+    $var: uint64 i <- 0;
+    $while (i < count) { out.push(make(i)); i <- i + 1; }
+    $ret out;
+}
+$fn: list_copy_into[T](dst: &mut $list[T], src: &$list[T]) -> Result[bool, ListFault] {
+    $if (dst.len() != src.len()) { $ret Result[bool, ListFault]::Err(ListFault::LengthMismatch); }
+    $var: uint64 i <- 0;
+    $while (i < src.len()) { dst[i] <- src[i]; i <- i + 1; }
+    $ret Result[bool, ListFault]::Ok(true);
+}
+# overlap-safe copy of a range to another position in the same list
+$fn: list_copy_within[T](xs: &mut $list[T], from: uint64, to: uint64, dest: uint64) -> Result[bool, ListFault] {
+    $if (from > to || to > xs.len() || dest + (to - from) > xs.len()) { $ret Result[bool, ListFault]::Err(ListFault::OutOfRange); }
+    $var: uint64 n <- to - from;
+    $if (dest <= from) {
+        $var: uint64 i <- 0;
+        $while (i < n) { xs[dest + i] <- xs[from + i]; i <- i + 1; }
+    } $else {
+        $var: uint64 i <- n;
+        $while (i > 0) { i <- i - 1; xs[dest + i] <- xs[from + i]; }
+    }
+    $ret Result[bool, ListFault]::Ok(true);
+}
+$fn: list_reverse_range[T](xs: &mut $list[T], from: uint64, to: uint64) -> void {
+    $var: uint64 a <- from;
+    $var: uint64 b <- to;
+    $if (b > xs.len()) { b <- xs.len(); }
+    $while (a + 1 < b) { b <- b - 1; list_exchange[T](xs, a, b); a <- a + 1; }
+}
+$fn: list_reverse[T](xs: &mut $list[T]) -> void { list_reverse_range[T](xs, 0, xs.len()); }
+$fn: list_rotate_front[T](xs: &mut $list[T], count: uint64) -> void {
+    $if (xs.len() == 0) { $ret; }
+    $var: uint64 k <- count % xs.len();
+    list_reverse_range[T](xs, 0, k);
+    list_reverse_range[T](xs, k, xs.len());
+    list_reverse_range[T](xs, 0, xs.len());
+}
+$fn: list_rotate_back[T](xs: &mut $list[T], count: uint64) -> void {
+    $if (xs.len() == 0) { $ret; }
+    list_rotate_front[T](xs, xs.len() - (count % xs.len()));
+}
+
+# ---------------------------------------------------------------- ends and affixes
+$fn: list_first[T](xs: &$list[T]) -> Option[T] { $if (xs.len() == 0) { $ret Option[T]::None; } $ret Option[T]::Some(xs[0]); }
+$fn: list_last[T](xs: &$list[T]) -> Option[T] { $if (xs.len() == 0) { $ret Option[T]::None; } $ret Option[T]::Some(xs[xs.len() - 1]); }
+$fn: list_get[T](xs: &$list[T], index: uint64) -> Option[T] { $if (index >= xs.len()) { $ret Option[T]::None; } $ret Option[T]::Some(xs[index]); }
+$fn: list_first_chunk[T](xs: &$list[T], count: uint64) -> Option[$list[T]] {
+    $if (count > xs.len()) { $ret Option[$list[T]]::None; }
+    $ret Option[$list[T]]::Some(list_copy_range[T](xs, 0, count));
+}
+$fn: list_last_chunk[T](xs: &$list[T], count: uint64) -> Option[$list[T]] {
+    $if (count > xs.len()) { $ret Option[$list[T]]::None; }
+    $ret Option[$list[T]]::Some(list_copy_range[T](xs, xs.len() - count, xs.len()));
+}
+$fn: list_split_at[T](xs: &$list[T], mid: uint64) -> Option[($list[T], $list[T])] {
+    $if (mid > xs.len()) { $ret Option[($list[T], $list[T])]::None; }
+    $ret Option[($list[T], $list[T])]::Some((list_copy_range[T](xs, 0, mid), list_copy_range[T](xs, mid, xs.len())));
+}
+$fn: list_split_first[T](xs: &$list[T]) -> Option[(T, $list[T])] {
+    $if (xs.len() == 0) { $ret Option[(T, $list[T])]::None; }
+    $ret Option[(T, $list[T])]::Some((xs[0], list_copy_range[T](xs, 1, xs.len())));
+}
+$fn: list_split_last[T](xs: &$list[T]) -> Option[(T, $list[T])] {
+    $if (xs.len() == 0) { $ret Option[(T, $list[T])]::None; }
+    $ret Option[(T, $list[T])]::Some((xs[xs.len() - 1], list_copy_range[T](xs, 0, xs.len() - 1)));
+}
+$fn: _list_matches_at[T](xs: &$list[T], pat: &$list[T], at: uint64) -> bool {
+    $if (at + pat.len() > xs.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < pat.len()) { $if (!(xs[at + i] == pat[i])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: list_starts_with[T](xs: &$list[T], prefix: &$list[T]) -> bool { $ret _list_matches_at[T](xs, prefix, 0); }
+$fn: list_ends_with[T](xs: &$list[T], suffix: &$list[T]) -> bool {
+    $if (suffix.len() > xs.len()) { $ret false; }
+    $ret _list_matches_at[T](xs, suffix, xs.len() - suffix.len());
+}
+$fn: list_strip_prefix[T](xs: &$list[T], prefix: &$list[T]) -> Option[$list[T]] {
+    $if (!list_starts_with[T](xs, prefix)) { $ret Option[$list[T]]::None; }
+    $ret Option[$list[T]]::Some(list_copy_range[T](xs, prefix.len(), xs.len()));
+}
+$fn: list_strip_suffix[T](xs: &$list[T], suffix: &$list[T]) -> Option[$list[T]] {
+    $if (!list_ends_with[T](xs, suffix)) { $ret Option[$list[T]]::None; }
+    $ret Option[$list[T]]::Some(list_copy_range[T](xs, 0, xs.len() - suffix.len()));
+}
+# both affixes must be present and must not overlap
+$fn: list_strip_around[T](xs: &$list[T], prefix: &$list[T], suffix: &$list[T]) -> Option[$list[T]] {
+    $if (prefix.len() + suffix.len() > xs.len() || !list_starts_with[T](xs, prefix) || !list_ends_with[T](xs, suffix)) { $ret Option[$list[T]]::None; }
+    $ret Option[$list[T]]::Some(list_copy_range[T](xs, prefix.len(), xs.len() - suffix.len()));
+}
+$fn: list_trim_prefix[T](xs: &$list[T], prefix: &$list[T]) -> $list[T] {
+    $if (list_starts_with[T](xs, prefix)) { $ret list_copy_range[T](xs, prefix.len(), xs.len()); }
+    $ret list_duplicate[T](xs);
+}
+$fn: list_trim_suffix[T](xs: &$list[T], suffix: &$list[T]) -> $list[T] {
+    $if (list_ends_with[T](xs, suffix)) { $ret list_copy_range[T](xs, 0, xs.len() - suffix.len()); }
+    $ret list_duplicate[T](xs);
+}
+$fn: list_find_sublist[T](xs: &$list[T], pat: &$list[T]) -> Option[uint64] {
+    $var: uint64 i <- 0;
+    $while (i + pat.len() <= xs.len()) { $if (_list_matches_at[T](xs, pat, i)) { $ret Option[uint64]::Some(i); } i <- i + 1; }
+    $ret Option[uint64]::None;
+}
+$fn: list_contains[T](xs: &$list[T], value: T) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) { $if (xs[i] == value) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+
+# ---------------------------------------------------------------- chunking and splitting
+$fn: list_chunks[T](xs: &$list[T], size: uint64) -> $list[$list[T]] {
+    $var: $list[$list[T]] out <- $list[$list[T]]::new();
+    $if (size == 0) { $ret out; }
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) { out.push(list_copy_range[T](xs, i, i + size)); i <- i + size; }
+    $ret out;
+}
+# chunks counted from the back; the short one, if any, is last in the result and comes from the front
+$fn: list_chunks_from_end[T](xs: &$list[T], size: uint64) -> $list[$list[T]] {
+    $var: $list[$list[T]] out <- $list[$list[T]]::new();
+    $if (size == 0) { $ret out; }
+    $var: uint64 end <- xs.len();
+    $while (end > 0) {
+        $var: uint64 start <- 0;
+        $if (end > size) { start <- end - size; }
+        out.push(list_copy_range[T](xs, start, end));
+        end <- start;
+    }
+    $ret out;
+}
+$fn: list_chunk_by[T](xs: &$list[T], same: Fn(T, T) -> bool) -> $list[$list[T]] {
+    $var: $list[$list[T]] out <- $list[$list[T]]::new();
+    $var: uint64 start <- 0;
+    $var: uint64 i <- 1;
+    $while (i <= xs.len()) {
+        $if (i == xs.len() || !same(xs[i - 1], xs[i])) { out.push(list_copy_range[T](xs, start, i)); start <- i; }
+        i <- i + 1;
+    }
+    $ret out;
+}
+# pieces between matching items; limit bounds the number of pieces, zero means no bound
+$fn: list_split_where[T](xs: &$list[T], pred: Fn(T) -> bool, limit: uint64, keep_match: bool) -> $list[$list[T]] {
+    $var: $list[$list[T]] out <- $list[$list[T]]::new();
+    $var: uint64 start <- 0;
+    $var: uint64 i <- 0;
+    $while (i < xs.len() && (limit == 0 || out.len() + 1 < limit)) {
+        $if (pred(xs[i])) {
+            $var: uint64 stop <- i;
+            $if (keep_match) { stop <- i + 1; }
+            out.push(list_copy_range[T](xs, start, stop));
+            start <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $if (!keep_match || start < xs.len() || out.len() == 0) { out.push(list_copy_range[T](xs, start, xs.len())); }
+    $ret out;
+}
+# the same scanning from the back; pieces are listed back first
+$fn: list_split_where_from_end[T](xs: &$list[T], pred: Fn(T) -> bool, limit: uint64) -> $list[$list[T]] {
+    $var: $list[$list[T]] out <- $list[$list[T]]::new();
+    $var: uint64 end <- xs.len();
+    $var: uint64 i <- xs.len();
+    $while (i > 0 && (limit == 0 || out.len() + 1 < limit)) {
+        i <- i - 1;
+        $if (pred(xs[i])) { out.push(list_copy_range[T](xs, i + 1, end)); end <- i; }
+    }
+    out.push(list_copy_range[T](xs, 0, end));
+    $ret out;
+}
+$fn: list_concat[T](parts: &$list[$list[T]]) -> $list[T] {
+    $var: $list[T] out <- $list[T]::new();
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) { list_extend[T](&mut out, &parts[i]); i <- i + 1; }
+    $ret out;
+}
+$fn: list_join[T](parts: &$list[$list[T]], separator: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- $list[T]::new();
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $if (i > 0) { list_extend[T](&mut out, separator); }
+        list_extend[T](&mut out, &parts[i]);
+        i <- i + 1;
+    }
+    $ret out;
+}
+$fn: list_repeat[T](xs: &$list[T], times: uint64) -> $list[T] {
+    $var: $list[T] out <- $list[T]::new();
+    $var: uint64 i <- 0;
+    $while (i < times) { list_extend[T](&mut out, xs); i <- i + 1; }
+    $ret out;
+}
+
+# ---------------------------------------------------------------- order
+# stable merge sort in place
+$fn: list_sort_by[T](xs: &mut $list[T], less: Fn(T, T) -> bool) -> void {
+    $var: uint64 n <- xs.len();
+    $if (n < 2) { $ret; }
+    $var: $list[T] a <- $list[T]::new();
+    $var: $list[T] b <- $list[T]::new();
+    $var: uint64 i <- 0;
+    $while (i < n) { a.push(xs[i]); b.push(xs[i]); i <- i + 1; }
+    $var: uint64 width <- 1;
+    $while (width < n) {
+        $var: uint64 lo <- 0;
+        $while (lo < n) {
+            $var: uint64 mid <- lo + width;
+            $if (mid > n) { mid <- n; }
+            $var: uint64 hi <- mid + width;
+            $if (hi > n) { hi <- n; }
+            $var: uint64 p <- lo;
+            $var: uint64 q <- mid;
+            $var: uint64 k <- lo;
+            $while (k < hi) {
+                $var: bool right <- false;
+                $if (p >= mid) { right <- true; }
+                $else $if (q < hi) { right <- less(a[q], a[p]); }
+                $if (right) { b[k] <- a[q]; q <- q + 1; } $else { b[k] <- a[p]; p <- p + 1; }
+                k <- k + 1;
+            }
+            lo <- hi;
+        }
+        $var: $list[T] t <- a;
+        a <- b;
+        b <- t;
+        width <- width * 2;
+    }
+    i <- 0;
+    $while (i < n) { xs[i] <- a[i]; i <- i + 1; }
+}
+$fn: list_sort[T](xs: &mut $list[T]) -> void { list_sort_by[T](xs, $lambda(a: T, b: T) -> bool: a < b); }
+$fn: list_is_sorted_by[T](xs: &$list[T], less: Fn(T, T) -> bool) -> bool {
+    $var: uint64 i <- 1;
+    $while (i < xs.len()) { $if (less(xs[i], xs[i - 1])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# binary search with a three-way probe: Ok holds a matching position, Err the insertion point
+$fn: list_search_by[T](xs: &$list[T], probe: Fn(T) -> int64) -> Result[uint64, uint64] {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- xs.len();
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + (hi - lo) / 2;
+        $var: int64 c <- probe(xs[mid]);
+        $if (c < 0) { lo <- mid + 1; }
+        $else $if (c > 0) { hi <- mid; }
+        $else { $ret Result[uint64, uint64]::Ok(mid); }
+    }
+    $ret Result[uint64, uint64]::Err(lo);
+}
+$fn: list_search_by_key[T, K](xs: &$list[T], target: K, key: Fn(T) -> K) -> Result[uint64, uint64] {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- xs.len();
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + (hi - lo) / 2;
+        $var: K k <- key(xs[mid]);
+        $if (k < target) { lo <- mid + 1; }
+        $else $if (target < k) { hi <- mid; }
+        $else { $ret Result[uint64, uint64]::Ok(mid); }
+    }
+    $ret Result[uint64, uint64]::Err(lo);
+}
+# places the item of the given rank at its position, smaller ones before and larger ones after
+$fn: list_select_nth_by[T](xs: &mut $list[T], rank: uint64, less: Fn(T, T) -> bool) -> Result[T, ListFault] {
+    $if (rank >= xs.len()) { $ret Result[T, ListFault]::Err(ListFault::OutOfRange); }
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- xs.len();
+    $var: uint64 seed <- 0x2545F4914F6CDD1D;
+    $while (hi - lo > 1) {
+        seed <- seed ^ (seed <&s 13);
+        seed <- seed ^ (seed >&s 7);
+        seed <- seed ^ (seed <&s 17);
+        $var: T pivot <- xs[lo + (seed % (hi - lo))];
+        # three-way partition keeps runs of equal items linear
+        $var: uint64 below <- lo;
+        $var: uint64 i <- lo;
+        $var: uint64 above <- hi;
+        $while (i < above) {
+            $if (less(xs[i], pivot)) { list_exchange[T](xs, i, below); below <- below + 1; i <- i + 1; }
+            $else $if (less(pivot, xs[i])) { above <- above - 1; list_exchange[T](xs, i, above); }
+            $else { i <- i + 1; }
+        }
+        $if (rank < below) { hi <- below; }
+        $else $if (rank >= above) { lo <- above; }
+        $else { $break; }
+    }
+    $ret Result[T, ListFault]::Ok(xs[rank]);
+}
+# sorts only the first count positions; the order of the rest is unspecified
+$fn: list_partial_sort_by[T](xs: &mut $list[T], count: uint64, less: Fn(T, T) -> bool) -> Result[bool, ListFault] {
+    $if (count > xs.len()) { $ret Result[bool, ListFault]::Err(ListFault::OutOfRange); }
+    $if (count == 0) { $ret Result[bool, ListFault]::Ok(true); }
+    $if (count < xs.len()) { list_select_nth_by[T](xs, count - 1, less); }
+    $var: $list[T] head <- list_copy_range[T](xs, 0, count);
+    list_sort_by[T](&mut head, less);
+    $var: uint64 i <- 0;
+    $while (i < count) { xs[i] <- head[i]; i <- i + 1; }
+    $ret Result[bool, ListFault]::Ok(true);
+}
+$fn: list_dedup_by[T](xs: &mut $list[T], same: Fn(T, T) -> bool) -> void {
+    $if (xs.len() < 2) { $ret; }
+    $var: uint64 w <- 1;
+    $var: uint64 r <- 1;
+    $while (r < xs.len()) { $if (!same(xs[w - 1], xs[r])) { xs[w] <- xs[r]; w <- w + 1; } r <- r + 1; }
+    list_truncate[T](xs, w);
+}
+$fn: list_dedup_by_key[T, K](xs: &mut $list[T], key: Fn(T) -> K) -> void {
+    $if (xs.len() < 2) { $ret; }
+    $var: uint64 w <- 1;
+    $var: uint64 r <- 1;
+    $while (r < xs.len()) { $if (!(key(xs[w - 1]) == key(xs[r]))) { xs[w] <- xs[r]; w <- w + 1; } r <- r + 1; }
+    list_truncate[T](xs, w);
+}
+# moves one representative of each run to the front and the repeats behind them; returns the number of representatives
+$fn: list_partition_dedup_by[T](xs: &mut $list[T], same: Fn(T, T) -> bool) -> uint64 {
+    $if (xs.len() < 2) { $ret xs.len(); }
+    $var: uint64 w <- 1;
+    $var: uint64 r <- 1;
+    $while (r < xs.len()) { $if (!same(xs[w - 1], xs[r])) { list_exchange[T](xs, w, r); w <- w + 1; } r <- r + 1; }
+    $ret w;
+}
+$fn: list_partition_point[T](xs: &$list[T], pred: Fn(T) -> bool) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- xs.len();
+    $while (lo < hi) { $var: uint64 mid <- lo + (hi - lo) / 2; $if (pred(xs[mid])) { lo <- mid + 1; } $else { hi <- mid; } }
+    $ret lo;
+}
+
+$export: $all;

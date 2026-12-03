@@ -1,0 +1,217 @@
+$lang: 6;
+# ============================================================================
+# Ordered map over sorted arrays: neighbour queries, ranges, rank access and
+# bound cursors. Lookup is logarithmic, insertion and removal are linear.
+# ============================================================================
+$import: ../linear/list_ops;
+
+$struct: SortedPairs[K, V] {
+    $list[K] keys;
+    $list[V] values;
+}
+# a position between entries; index counts the entries before it
+$struct: BoundCursor {
+    uint64 index;
+}
+$impl: SortedPairs[K, V] {
+    $fn: new() -> SortedPairs[K, V] { $ret SortedPairs[K, V] { keys: $list[K]::new(), values: $list[V]::new() }; }
+    $mtd: len() -> uint64 { $ret $cslf.keys.len(); }
+    $mtd: is_empty() -> bool { $ret $cslf.keys.len() == 0; }
+    # number of keys strictly below the key
+    $mtd: rank_below(key: K) -> uint64 {
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.keys.len();
+        $while (lo < hi) { $var: uint64 mid <- lo + (hi - lo) / 2; $if ($cslf.keys[mid] < key) { lo <- mid + 1; } $else { hi <- mid; } }
+        $ret lo;
+    }
+    # number of keys at or below the key
+    $mtd: rank_through(key: K) -> uint64 {
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.keys.len();
+        $while (lo < hi) { $var: uint64 mid <- lo + (hi - lo) / 2; $if (key < $cslf.keys[mid]) { hi <- mid; } $else { lo <- mid + 1; } }
+        $ret lo;
+    }
+    $mtd: find(key: K) -> Option[uint64] {
+        $var: uint64 i <- $cslf.rank_below(key);
+        $if (i < $cslf.keys.len() && $cslf.keys[i] == key) { $ret Option[uint64]::Some(i); }
+        $ret Option[uint64]::None;
+    }
+    $mtd: contains_key(key: K) -> bool { $ret $cslf.find(key).is_some(); }
+    $mtd: get(key: K) -> Option[V] {
+        $match: $cslf.find(key) { Option::Some(i) => { $ret Option[V]::Some($cslf.values[i]); } _ => { $ret Option[V]::None; } }
+    }
+    $mtd: at(index: uint64) -> Option[(K, V)] {
+        $if (index >= $cslf.keys.len()) { $ret Option[(K, V)]::None; }
+        $ret Option[(K, V)]::Some(($cslf.keys[index], $cslf.values[index]));
+    }
+    $mtd: insert(key: K, value: V) -> Option[V] {
+        $var: uint64 i <- $cslf.rank_below(key);
+        $if (i < $cslf.keys.len() && $cslf.keys[i] == key) {
+            $var: V old <- $cslf.values[i];
+            $cslf.values[i] <- value;
+            $ret Option[V]::Some(old);
+        }
+        list_insert_at[K](&mut $cslf.keys, i, key);
+        list_insert_at[V](&mut $cslf.values, i, value);
+        $ret Option[V]::None;
+    }
+    # inserts only an absent key; Err carries the value that is already there
+    $mtd: try_insert(key: K, value: V) -> Result[bool, V] {
+        $match: $cslf.find(key) {
+            Option::Some(i) => { $ret Result[bool, V]::Err($cslf.values[i]); }
+            _ => { $cslf.insert(key, value); $ret Result[bool, V]::Ok(true); }
+        }
+    }
+    $mtd: get_or_insert(key: K, value: V) -> V {
+        $match: $cslf.find(key) { Option::Some(i) => { $ret $cslf.values[i]; } _ => { $cslf.insert(key, value); $ret value; } }
+    }
+    $mtd: modify(key: K, change: Fn(V) -> V) -> bool {
+        $match: $cslf.find(key) { Option::Some(i) => { $cslf.values[i] <- change($cslf.values[i]); $ret true; } _ => { $ret false; } }
+    }
+    # applies the change to the present value or inserts the initial one
+    $mtd: upsert(key: K, initial: V, change: Fn(V) -> V) -> void {
+        $if (!$cslf.modify(key, change)) { $cslf.insert(key, initial); }
+    }
+    $mtd: remove_at(index: uint64) -> Option[(K, V)] {
+        $if (index >= $cslf.keys.len()) { $ret Option[(K, V)]::None; }
+        $var: K k <- list_remove_at[K](&mut $cslf.keys, index).unwrap();
+        $var: V v <- list_remove_at[V](&mut $cslf.values, index).unwrap();
+        $ret Option[(K, V)]::Some((k, v));
+    }
+    $mtd: remove(key: K) -> Option[V] {
+        $match: $cslf.find(key) {
+            Option::Some(i) => { $var: (K, V) e <- $cslf.remove_at(i).unwrap(); $ret Option[V]::Some(e.1); }
+            _ => { $ret Option[V]::None; }
+        }
+    }
+    $mtd: first() -> Option[(K, V)] { $ret $cslf.at(0); }
+    $mtd: last() -> Option[(K, V)] { $if ($cslf.keys.len() == 0) { $ret Option[(K, V)]::None; } $ret $cslf.at($cslf.keys.len() - 1); }
+    $mtd: pop_first() -> Option[(K, V)] { $ret $cslf.remove_at(0); }
+    $mtd: pop_last() -> Option[(K, V)] { $if ($cslf.keys.len() == 0) { $ret Option[(K, V)]::None; } $ret $cslf.remove_at($cslf.keys.len() - 1); }
+    # greatest entry at or below the key
+    $mtd: floor_entry(key: K) -> Option[(K, V)] {
+        $var: uint64 i <- $cslf.rank_through(key);
+        $if (i == 0) { $ret Option[(K, V)]::None; }
+        $ret $cslf.at(i - 1);
+    }
+    # least entry at or above the key
+    $mtd: ceiling_entry(key: K) -> Option[(K, V)] { $ret $cslf.at($cslf.rank_below(key)); }
+    $mtd: lower_entry(key: K) -> Option[(K, V)] {
+        $var: uint64 i <- $cslf.rank_below(key);
+        $if (i == 0) { $ret Option[(K, V)]::None; }
+        $ret $cslf.at(i - 1);
+    }
+    $mtd: higher_entry(key: K) -> Option[(K, V)] { $ret $cslf.at($cslf.rank_through(key)); }
+    $mtd: _slice(from: uint64, to: uint64) -> SortedPairs[K, V] {
+        $ret SortedPairs[K, V] { keys: list_copy_range[K](&$cslf.keys, from, to), values: list_copy_range[V](&$cslf.values, from, to) };
+    }
+    # entries from low inclusive to high exclusive
+    $mtd: range(low: K, high: K) -> SortedPairs[K, V] {
+        $var: uint64 a <- $cslf.rank_below(low);
+        $var: uint64 b <- $cslf.rank_below(high);
+        $if (b < a) { b <- a; }
+        $ret $cslf._slice(a, b);
+    }
+    $mtd: range_from(low: K) -> SortedPairs[K, V] { $ret $cslf._slice($cslf.rank_below(low), $cslf.keys.len()); }
+    $mtd: range_below(high: K) -> SortedPairs[K, V] { $ret $cslf._slice(0, $cslf.rank_below(high)); }
+    $mtd: remove_range(low: K, high: K) -> SortedPairs[K, V] {
+        $var: uint64 a <- $cslf.rank_below(low);
+        $var: uint64 b <- $cslf.rank_below(high);
+        $if (b < a) { b <- a; }
+        $var: SortedPairs[K, V] out <- $cslf._slice(a, b);
+        list_drain[K](&mut $cslf.keys, a, b);
+        list_drain[V](&mut $cslf.values, a, b);
+        $ret out;
+    }
+    # detaches the entries from the key upward
+    $mtd: split_off(key: K) -> SortedPairs[K, V] {
+        $var: uint64 a <- $cslf.rank_below(key);
+        $var: SortedPairs[K, V] out <- $cslf._slice(a, $cslf.keys.len());
+        list_truncate[K](&mut $cslf.keys, a);
+        list_truncate[V](&mut $cslf.values, a);
+        $ret out;
+    }
+    # moves every entry of the other map in; its values win on shared keys
+    $mtd: append(other: &mut SortedPairs[K, V]) -> void {
+        $var: $list[K] k <- $list[K]::new();
+        $var: $list[V] v <- $list[V]::new();
+        $var: uint64 i <- 0;
+        $var: uint64 j <- 0;
+        $while (i < $cslf.keys.len() || j < other.keys.len()) {
+            $if (j >= other.keys.len() || (i < $cslf.keys.len() && $cslf.keys[i] < other.keys[j])) {
+                k.push($cslf.keys[i]); v.push($cslf.values[i]); i <- i + 1;
+            } $else {
+                $if (i < $cslf.keys.len() && $cslf.keys[i] == other.keys[j]) { i <- i + 1; }
+                k.push(other.keys[j]); v.push(other.values[j]); j <- j + 1;
+            }
+        }
+        $cslf.keys <- k;
+        $cslf.values <- v;
+        other.keys <- $list[K]::new();
+        other.values <- $list[V]::new();
+    }
+    $mtd: retain(keep: Fn(K, V) -> bool) -> void {
+        $var: uint64 w <- 0;
+        $var: uint64 r <- 0;
+        $while (r < $cslf.keys.len()) {
+            $if (keep($cslf.keys[r], $cslf.values[r])) { $cslf.keys[w] <- $cslf.keys[r]; $cslf.values[w] <- $cslf.values[r]; w <- w + 1; }
+            r <- r + 1;
+        }
+        list_truncate[K](&mut $cslf.keys, w);
+        list_truncate[V](&mut $cslf.values, w);
+    }
+    $mtd: extract_if(pred: Fn(K, V) -> bool) -> SortedPairs[K, V] {
+        $var: SortedPairs[K, V] out <- SortedPairs[K, V]::new();
+        $var: uint64 w <- 0;
+        $var: uint64 r <- 0;
+        $while (r < $cslf.keys.len()) {
+            $if (pred($cslf.keys[r], $cslf.values[r])) { out.keys.push($cslf.keys[r]); out.values.push($cslf.values[r]); }
+            $else { $cslf.keys[w] <- $cslf.keys[r]; $cslf.values[w] <- $cslf.values[r]; w <- w + 1; }
+            r <- r + 1;
+        }
+        list_truncate[K](&mut $cslf.keys, w);
+        list_truncate[V](&mut $cslf.values, w);
+        $ret out;
+    }
+    # cursor before the first key that is at or above the key
+    $mtd: cursor_lower(key: K) -> BoundCursor { $ret BoundCursor { index: $cslf.rank_below(key) }; }
+    # cursor after the last key that is at or below the key
+    $mtd: cursor_upper(key: K) -> BoundCursor { $ret BoundCursor { index: $cslf.rank_through(key) }; }
+    $mtd: peek_next(c: &BoundCursor) -> Option[(K, V)] { $ret $cslf.at(c.index); }
+    $mtd: peek_prev(c: &BoundCursor) -> Option[(K, V)] { $if (c.index == 0) { $ret Option[(K, V)]::None; } $ret $cslf.at(c.index - 1); }
+    $mtd: step_next(c: &mut BoundCursor) -> Option[(K, V)] {
+        $var: Option[(K, V)] e <- $cslf.at(c.index);
+        $if (c.index < $cslf.keys.len()) { c.index <- c.index + 1; }
+        $ret e;
+    }
+    $mtd: step_prev(c: &mut BoundCursor) -> Option[(K, V)] {
+        $if (c.index == 0) { $ret Option[(K, V)]::None; }
+        c.index <- c.index - 1;
+        $ret $cslf.at(c.index);
+    }
+    # inserts at the cursor when the key keeps the order there; the cursor then stands before the new entry
+    $mtd: insert_after_cursor(c: &BoundCursor, key: K, value: V) -> Result[bool, ListFault] {
+        $if (c.index > $cslf.keys.len()) { $ret Result[bool, ListFault]::Err(ListFault::OutOfRange); }
+        $if (c.index > 0 && !($cslf.keys[c.index - 1] < key)) { $ret Result[bool, ListFault]::Err(ListFault::InvalidArgument); }
+        $if (c.index < $cslf.keys.len() && !(key < $cslf.keys[c.index])) { $ret Result[bool, ListFault]::Err(ListFault::InvalidArgument); }
+        list_insert_at[K](&mut $cslf.keys, c.index, key);
+        list_insert_at[V](&mut $cslf.values, c.index, value);
+        $ret Result[bool, ListFault]::Ok(true);
+    }
+    $mtd: insert_before_cursor(c: &mut BoundCursor, key: K, value: V) -> Result[bool, ListFault] {
+        $var: Result[bool, ListFault] r <- $cslf.insert_after_cursor(c, key, value);
+        $if (r.is_ok()) { c.index <- c.index + 1; }
+        $ret r;
+    }
+    $mtd: remove_next(c: &BoundCursor) -> Option[(K, V)] { $ret $cslf.remove_at(c.index); }
+    $mtd: remove_prev(c: &mut BoundCursor) -> Option[(K, V)] {
+        $if (c.index == 0) { $ret Option[(K, V)]::None; }
+        c.index <- c.index - 1;
+        $ret $cslf.remove_at(c.index);
+    }
+    $mtd: keys_list() -> $list[K] { $ret list_duplicate[K](&$cslf.keys); }
+    $mtd: values_list() -> $list[V] { $ret list_duplicate[V](&$cslf.values); }
+    $mtd: clear() -> void { $cslf.keys <- $list[K]::new(); $cslf.values <- $list[V]::new(); }
+}
+
+$export: $all;

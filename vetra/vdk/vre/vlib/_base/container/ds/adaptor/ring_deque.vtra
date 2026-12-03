@@ -1,0 +1,244 @@
+$lang: 6;
+# ============================================================================
+# Double-ended queue over a growable ring with positional editing.
+# ============================================================================
+$import: ../linear/list_ops;
+
+$struct: RingDeque[T] {
+    $list[T] slots;
+    uint64 head;
+    uint64 count;
+}
+$impl: RingDeque[T] {
+    $fn: new() -> RingDeque[T] {
+        $var: RingDeque[T] d;
+        d.slots <- $list[T]::new();
+        d.head <- 0;
+        d.count <- 0;
+        $ret d;
+    }
+    $fn: from_list(xs: &$list[T]) -> RingDeque[T] {
+        $var: RingDeque[T] d <- RingDeque[T]::new();
+        $var: uint64 i <- 0;
+        $while (i < xs.len()) { d.push_back(xs[i]); i <- i + 1; }
+        $ret d;
+    }
+    $mtd: len() -> uint64 { $ret $cslf.count; }
+    $mtd: is_empty() -> bool { $ret $cslf.count == 0; }
+    $mtd: capacity() -> uint64 { $ret $cslf.slots.len(); }
+    $mtd: _physical(index: uint64) -> uint64 { $ret ($cslf.head + index) % $cslf.slots.len(); }
+    $mtd: _grow(filler: T) -> void {
+        $var: uint64 cap <- $cslf.slots.len();
+        $if ($cslf.count < cap) { $ret; }
+        $var: uint64 next <- 8;
+        $if (cap > 0) { next <- cap * 2; }
+        $var: $list[T] fresh <- $list[T]::new();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.count) { fresh.push($cslf.slots[$cslf._physical(i)]); i <- i + 1; }
+        $while (fresh.len() < next) { fresh.push(filler); }
+        $cslf.slots <- fresh;
+        $cslf.head <- 0;
+    }
+    $mtd: reserve(extra: uint64, filler: T) -> void {
+        $var: uint64 want <- $cslf.count + extra;
+        $if (want <= $cslf.slots.len()) { $ret; }
+        $var: $list[T] fresh <- $list[T]::new();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.count) { fresh.push($cslf.slots[$cslf._physical(i)]); i <- i + 1; }
+        $while (fresh.len() < want) { fresh.push(filler); }
+        $cslf.slots <- fresh;
+        $cslf.head <- 0;
+    }
+    $mtd: shrink_to_fit() -> void {
+        $var: $list[T] fresh <- $cslf.to_list();
+        $cslf.slots <- fresh;
+        $cslf.head <- 0;
+    }
+    $mtd: push_back(value: T) -> void {
+        $cslf._grow(value);
+        $cslf.slots[$cslf._physical($cslf.count)] <- value;
+        $cslf.count <- $cslf.count + 1;
+    }
+    $mtd: push_front(value: T) -> void {
+        $cslf._grow(value);
+        $cslf.head <- ($cslf.head + $cslf.slots.len() - 1) % $cslf.slots.len();
+        $cslf.slots[$cslf.head] <- value;
+        $cslf.count <- $cslf.count + 1;
+    }
+    $mtd: pop_back() -> Option[T] {
+        $if ($cslf.count == 0) { $ret Option[T]::None; }
+        $cslf.count <- $cslf.count - 1;
+        $ret Option[T]::Some($cslf.slots[$cslf._physical($cslf.count)]);
+    }
+    $mtd: pop_front() -> Option[T] {
+        $if ($cslf.count == 0) { $ret Option[T]::None; }
+        $var: T v <- $cslf.slots[$cslf.head];
+        $cslf.head <- ($cslf.head + 1) % $cslf.slots.len();
+        $cslf.count <- $cslf.count - 1;
+        $ret Option[T]::Some(v);
+    }
+    $mtd: pop_back_if(pred: Fn(T) -> bool) -> Option[T] {
+        $if ($cslf.count == 0 || !pred($cslf.slots[$cslf._physical($cslf.count - 1)])) { $ret Option[T]::None; }
+        $ret $cslf.pop_back();
+    }
+    $mtd: pop_front_if(pred: Fn(T) -> bool) -> Option[T] {
+        $if ($cslf.count == 0 || !pred($cslf.slots[$cslf.head])) { $ret Option[T]::None; }
+        $ret $cslf.pop_front();
+    }
+    $mtd: get(index: uint64) -> Option[T] {
+        $if (index >= $cslf.count) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.slots[$cslf._physical(index)]);
+    }
+    $mtd: put(index: uint64, value: T) -> bool {
+        $if (index >= $cslf.count) { $ret false; }
+        $cslf.slots[$cslf._physical(index)] <- value;
+        $ret true;
+    }
+    $mtd: front() -> Option[T] { $ret $cslf.get(0); }
+    $mtd: back() -> Option[T] { $if ($cslf.count == 0) { $ret Option[T]::None; } $ret $cslf.get($cslf.count - 1); }
+    $mtd: swap(i: uint64, j: uint64) -> bool {
+        $if (i >= $cslf.count || j >= $cslf.count) { $ret false; }
+        $var: uint64 a <- $cslf._physical(i);
+        $var: uint64 b <- $cslf._physical(j);
+        $var: T t <- $cslf.slots[a];
+        $cslf.slots[a] <- $cslf.slots[b];
+        $cslf.slots[b] <- t;
+        $ret true;
+    }
+    # shifts whichever side of the position is shorter
+    $mtd: insert(index: uint64, value: T) -> bool {
+        $if (index > $cslf.count) { $ret false; }
+        $if (index < $cslf.count / 2) {
+            $cslf.push_front(value);
+            $var: uint64 i <- 0;
+            $while (i < index) { $cslf.slots[$cslf._physical(i)] <- $cslf.slots[$cslf._physical(i + 1)]; i <- i + 1; }
+        } $else {
+            $cslf.push_back(value);
+            $var: uint64 i <- $cslf.count - 1;
+            $while (i > index) { $cslf.slots[$cslf._physical(i)] <- $cslf.slots[$cslf._physical(i - 1)]; i <- i - 1; }
+        }
+        $cslf.slots[$cslf._physical(index)] <- value;
+        $ret true;
+    }
+    $mtd: remove(index: uint64) -> Option[T] {
+        $if (index >= $cslf.count) { $ret Option[T]::None; }
+        $var: T v <- $cslf.slots[$cslf._physical(index)];
+        $if (index < $cslf.count / 2) {
+            $var: uint64 i <- index;
+            $while (i > 0) { $cslf.slots[$cslf._physical(i)] <- $cslf.slots[$cslf._physical(i - 1)]; i <- i - 1; }
+            $cslf.pop_front();
+        } $else {
+            $var: uint64 i <- index;
+            $while (i + 1 < $cslf.count) { $cslf.slots[$cslf._physical(i)] <- $cslf.slots[$cslf._physical(i + 1)]; i <- i + 1; }
+            $cslf.pop_back();
+        }
+        $ret Option[T]::Some(v);
+    }
+    $mtd: swap_remove_back(index: uint64) -> Option[T] {
+        $if (index >= $cslf.count) { $ret Option[T]::None; }
+        $cslf.swap(index, $cslf.count - 1);
+        $ret $cslf.pop_back();
+    }
+    $mtd: swap_remove_front(index: uint64) -> Option[T] {
+        $if (index >= $cslf.count) { $ret Option[T]::None; }
+        $cslf.swap(index, 0);
+        $ret $cslf.pop_front();
+    }
+    $mtd: truncate(count: uint64) -> void { $if ($cslf.count > count) { $cslf.count <- count; } }
+    $mtd: truncate_front(count: uint64) -> void { $while ($cslf.count > count) { $cslf.pop_front(); } }
+    $mtd: clear() -> void { $cslf.count <- 0; $cslf.head <- 0; }
+    $mtd: to_list() -> $list[T] {
+        $var: $list[T] out <- $list[T]::new();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.count) { out.push($cslf.slots[$cslf._physical(i)]); i <- i + 1; }
+        $ret out;
+    }
+    # lays the items out from physical slot zero and returns them as one run
+    $mtd: make_contiguous() -> $list[T] {
+        $if ($cslf.count > 0 && $cslf.head != 0) {
+            $var: $list[T] fresh <- $cslf.to_list();
+            $var: T filler <- fresh[0];
+            $var: uint64 cap <- $cslf.slots.len();
+            $while (fresh.len() < cap) { fresh.push(filler); }
+            $cslf.slots <- fresh;
+            $cslf.head <- 0;
+        }
+        $ret $cslf.to_list();
+    }
+    # the two physical runs of the ring in logical order
+    $mtd: as_runs() -> ($list[T], $list[T]) {
+        $var: $list[T] a <- $list[T]::new();
+        $var: $list[T] b <- $list[T]::new();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.count) {
+            $var: uint64 p <- $cslf._physical(i);
+            $if (p >= $cslf.head) { a.push($cslf.slots[p]); } $else { b.push($cslf.slots[p]); }
+            i <- i + 1;
+        }
+        $ret (a, b);
+    }
+    $mtd: _reload(xs: &$list[T]) -> void {
+        $cslf.slots <- $list[T]::new();
+        $cslf.head <- 0;
+        $cslf.count <- 0;
+        $var: uint64 i <- 0;
+        $while (i < xs.len()) { $cslf.push_back(xs[i]); i <- i + 1; }
+    }
+    $mtd: rotate_left(count: uint64) -> void {
+        $if ($cslf.count < 2) { $ret; }
+        $var: uint64 k <- count % $cslf.count;
+        $var: uint64 i <- 0;
+        $while (i < k) { $var: T v <- $cslf.pop_front().unwrap(); $cslf.push_back(v); i <- i + 1; }
+    }
+    $mtd: rotate_right(count: uint64) -> void {
+        $if ($cslf.count < 2) { $ret; }
+        $var: uint64 k <- count % $cslf.count;
+        $var: uint64 i <- 0;
+        $while (i < k) { $var: T v <- $cslf.pop_back().unwrap(); $cslf.push_front(v); i <- i + 1; }
+    }
+    $mtd: drain(from: uint64, to: uint64) -> Result[$list[T], ListFault] {
+        $var: $list[T] all <- $cslf.to_list();
+        $var: Result[$list[T], ListFault] r <- list_drain[T](&mut all, from, to);
+        $if (r.is_ok()) { $cslf._reload(&all); }
+        $ret r;
+    }
+    $mtd: split_off(at: uint64) -> Result[RingDeque[T], ListFault] {
+        $var: Result[$list[T], ListFault] r <- $cslf.drain(at, $cslf.count);
+        $match: r {
+            Result::Ok(tail) => { $ret Result[RingDeque[T], ListFault]::Ok(RingDeque[T]::from_list(&tail)); }
+            Result::Err(e) => { $ret Result[RingDeque[T], ListFault]::Err(e); }
+        }
+    }
+    $mtd: append(other: &mut RingDeque[T]) -> void {
+        $while (other.count > 0) { $cslf.push_back(other.pop_front().unwrap()); }
+    }
+    $mtd: extend_back(xs: &$list[T]) -> void { $var: uint64 i <- 0; $while (i < xs.len()) { $cslf.push_back(xs[i]); i <- i + 1; } }
+    # the list ends up at the front in its own order
+    $mtd: extend_front(xs: &$list[T]) -> void { $var: uint64 i <- xs.len(); $while (i > 0) { i <- i - 1; $cslf.push_front(xs[i]); } }
+    $mtd: resize(count: uint64, fill: T) -> void {
+        $cslf.truncate(count);
+        $while ($cslf.count < count) { $cslf.push_back(fill); }
+    }
+    $mtd: retain(keep: Fn(T) -> bool) -> void {
+        $var: uint64 w <- 0;
+        $var: uint64 r <- 0;
+        $while (r < $cslf.count) {
+            $var: T v <- $cslf.slots[$cslf._physical(r)];
+            $if (keep(v)) { $cslf.slots[$cslf._physical(w)] <- v; w <- w + 1; }
+            r <- r + 1;
+        }
+        $cslf.count <- w;
+    }
+    $mtd: sort_by(less: Fn(T, T) -> bool) -> void {
+        $var: $list[T] all <- $cslf.to_list();
+        list_sort_by[T](&mut all, less);
+        $var: uint64 i <- 0;
+        $while (i < all.len()) { $cslf.slots[$cslf._physical(i)] <- all[i]; i <- i + 1; }
+    }
+    $mtd: search_by(probe: Fn(T) -> int64) -> Result[uint64, uint64] {
+        $var: $list[T] all <- $cslf.to_list();
+        $ret list_search_by[T](&all, probe);
+    }
+}
+
+$export: $all;

@@ -1,0 +1,175 @@
+$lang: 6;
+# ============================================================================
+# Doubly linked list over a slot arena, with cursors that edit around a position.
+# Slot zero is the ring sentinel; freed slots are reused.
+# ============================================================================
+$import: ./list_ops;
+
+$struct: _CursorNode[T] {
+    T value;
+    uint64 prev;
+    uint64 next;
+}
+$struct: CursorList[T] {
+    $list[_CursorNode[T]] nodes;
+    $list[uint64] spare;
+    uint64 count;
+    bool ready;
+}
+$struct: ListCursor {
+    uint64 slot;
+}
+$impl: CursorList[T] {
+    $fn: new() -> CursorList[T] {
+        $var: CursorList[T] l;
+        l.nodes <- $list[_CursorNode[T]]::new();
+        l.spare <- $list[uint64]::new();
+        $var: _CursorNode[T] sentinel;
+        sentinel.prev <- 0;
+        sentinel.next <- 0;
+        l.nodes.push(sentinel);
+        l.count <- 0;
+        l.ready <- true;
+        $ret l;
+    }
+    $mtd: len() -> uint64 { $ret $cslf.count; }
+    $mtd: is_empty() -> bool { $ret $cslf.count == 0; }
+    $mtd: _take(value: T) -> uint64 {
+        $var: _CursorNode[T] n;
+        n.value <- value;
+        n.prev <- 0;
+        n.next <- 0;
+        $match: $cslf.spare.pop() {
+            Option::Some(s) => { $cslf.nodes[s] <- n; $ret s; }
+            _ => { $cslf.nodes.push(n); $ret $cslf.nodes.len() - 1; }
+        }
+    }
+    $mtd: _link_before(anchor: uint64, value: T) -> uint64 {
+        $var: uint64 s <- $cslf._take(value);
+        $var: uint64 p <- $cslf.nodes[anchor].prev;
+        $cslf.nodes[s].prev <- p;
+        $cslf.nodes[s].next <- anchor;
+        $cslf.nodes[p].next <- s;
+        $cslf.nodes[anchor].prev <- s;
+        $cslf.count <- $cslf.count + 1;
+        $ret s;
+    }
+    $mtd: _unlink(slot: uint64) -> T {
+        $var: uint64 p <- $cslf.nodes[slot].prev;
+        $var: uint64 n <- $cslf.nodes[slot].next;
+        $cslf.nodes[p].next <- n;
+        $cslf.nodes[n].prev <- p;
+        $cslf.count <- $cslf.count - 1;
+        $var: T v <- $cslf.nodes[slot].value;
+        $cslf.spare.push(slot);
+        $ret v;
+    }
+    $mtd: push_front(value: T) -> void { $cslf._link_before($cslf.nodes[0].next, value); }
+    $mtd: push_back(value: T) -> void { $cslf._link_before(0, value); }
+    $mtd: front() -> Option[T] {
+        $if ($cslf.count == 0) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.nodes[$cslf.nodes[0].next].value);
+    }
+    $mtd: back() -> Option[T] {
+        $if ($cslf.count == 0) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.nodes[$cslf.nodes[0].prev].value);
+    }
+    $mtd: pop_front() -> Option[T] {
+        $if ($cslf.count == 0) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf._unlink($cslf.nodes[0].next));
+    }
+    $mtd: pop_back() -> Option[T] {
+        $if ($cslf.count == 0) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf._unlink($cslf.nodes[0].prev));
+    }
+    # a cursor stands on an item, or on the gap between the back and the front
+    $mtd: cursor_front() -> ListCursor { $ret ListCursor { slot: $cslf.nodes[0].next }; }
+    $mtd: cursor_back() -> ListCursor { $ret ListCursor { slot: $cslf.nodes[0].prev }; }
+    $mtd: cursor_at(index: uint64) -> ListCursor {
+        $var: uint64 s <- $cslf.nodes[0].next;
+        $var: uint64 i <- 0;
+        $while (i < index && s != 0) { s <- $cslf.nodes[s].next; i <- i + 1; }
+        $ret ListCursor { slot: s };
+    }
+    $mtd: current(at: &ListCursor) -> Option[T] {
+        $if (at.slot == 0) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.nodes[at.slot].value);
+    }
+    $mtd: replace_current(at: &ListCursor, value: T) -> bool {
+        $if (at.slot == 0) { $ret false; }
+        $cslf.nodes[at.slot].value <- value;
+        $ret true;
+    }
+    $mtd: move_next(at: &mut ListCursor) -> void { at.slot <- $cslf.nodes[at.slot].next; }
+    $mtd: move_prev(at: &mut ListCursor) -> void { at.slot <- $cslf.nodes[at.slot].prev; }
+    $mtd: peek_next(at: &ListCursor) -> Option[T] {
+        $var: uint64 s <- $cslf.nodes[at.slot].next;
+        $if (s == 0) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.nodes[s].value);
+    }
+    $mtd: peek_prev(at: &ListCursor) -> Option[T] {
+        $var: uint64 s <- $cslf.nodes[at.slot].prev;
+        $if (s == 0) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.nodes[s].value);
+    }
+    $mtd: insert_before(at: &ListCursor, value: T) -> void { $cslf._link_before(at.slot, value); }
+    $mtd: insert_after(at: &ListCursor, value: T) -> void { $cslf._link_before($cslf.nodes[at.slot].next, value); }
+    # removes the item under the cursor, which then stands on the following one
+    $mtd: remove_current(at: &mut ListCursor) -> Option[T] {
+        $if (at.slot == 0) { $ret Option[T]::None; }
+        $var: uint64 s <- at.slot;
+        at.slot <- $cslf.nodes[s].next;
+        $ret Option[T]::Some($cslf._unlink(s));
+    }
+    $mtd: remove_next(at: &ListCursor) -> Option[T] {
+        $var: uint64 s <- $cslf.nodes[at.slot].next;
+        $if (s == 0) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf._unlink(s));
+    }
+    $mtd: remove_prev(at: &ListCursor) -> Option[T] {
+        $var: uint64 s <- $cslf.nodes[at.slot].prev;
+        $if (s == 0) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf._unlink(s));
+    }
+    # moves every item of the other list into place; the other list ends up empty
+    $mtd: splice_before(at: &ListCursor, other: &mut CursorList[T]) -> void {
+        $while (other.count > 0) { $cslf._link_before(at.slot, other.pop_front().unwrap()); }
+    }
+    $mtd: splice_after(at: &ListCursor, other: &mut CursorList[T]) -> void {
+        $var: uint64 anchor <- $cslf.nodes[at.slot].next;
+        $while (other.count > 0) { $cslf._link_before(anchor, other.pop_front().unwrap()); }
+    }
+    $mtd: append(other: &mut CursorList[T]) -> void {
+        $while (other.count > 0) { $cslf.push_back(other.pop_front().unwrap()); }
+    }
+    # detaches the items from the index onward
+    $mtd: split_off(index: uint64) -> CursorList[T] {
+        $var: CursorList[T] tail <- CursorList[T]::new();
+        $while ($cslf.count > index) { tail.push_front($cslf.pop_back().unwrap()); }
+        $ret tail;
+    }
+    $mtd: remove_at(index: uint64) -> Option[T] {
+        $var: ListCursor c <- $cslf.cursor_at(index);
+        $ret $cslf.remove_current(&mut c);
+    }
+    $mtd: to_list() -> $list[T] {
+        $var: $list[T] out <- $list[T]::new();
+        $var: uint64 s <- $cslf.nodes[0].next;
+        $while (s != 0) { out.push($cslf.nodes[s].value); s <- $cslf.nodes[s].next; }
+        $ret out;
+    }
+    $mtd: reverse() -> void {
+        $var: uint64 s <- 0;
+        $var: uint64 steps <- 0;
+        $while (steps <= $cslf.count) {
+            $var: uint64 n <- $cslf.nodes[s].next;
+            $cslf.nodes[s].next <- $cslf.nodes[s].prev;
+            $cslf.nodes[s].prev <- n;
+            s <- n;
+            steps <- steps + 1;
+        }
+    }
+    $mtd: clear() -> void { $while ($cslf.count > 0) { $cslf.pop_back(); } }
+}
+
+$export: $all;
