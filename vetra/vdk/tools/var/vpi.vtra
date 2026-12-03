@@ -1,41 +1,10 @@
 $lang: 6;
 # ============================================================================
-# PACKAGE FACADE (vetra/vdk/tools/var/vpi.vtra)
-# Vetra-Tuned Hyper-Fast Low-Memory LZMA2 (VLZ2-Hyper) & .var Archive Facade
+# PACKAGE FACADE (vetra/vdk/tools/var/vpi.vtra): the archive library of the kit; the command line is var.vtra
 # ============================================================================
 
-$pub $module: lzma2;
 $pub $module: archive;
 
-$const: str VAR_PKG_NAME <- "vdk_tools_var";
-$const: uint32 VAR_PKG_REEXPORT_COUNT <- 56;
-
-$import: ./lzma2::{
-    VarCodecError, var_error_to_vbf_word64, VLZ2_BIT_MODEL_TOTAL,
-    VLZ2_PROB_INIT, VLZ2_MOVE_BITS, VLZ2_RANGE_TOP, VLZ2_CTRL_EOP,
-    VLZ2_CTRL_RAW_RESET, VLZ2_CTRL_RAW_CONT, VLZ2_CTRL_LZMA_RESET,
-    VarLzma2Profile, VarLzma2Config, encode_props_byte, Lzma2Props,
-    decode_props_byte, RangeEncoder, RangeDecoder, HtMatch,
-    lzma2_compress_chunk, lzma2_decompress_chunk, $state_lzma2_idle,
-    $state_lzma2_chunk_header, $state_lzma2_raw_bypass, $state_lzma2_coding,
-    $state_lzma2_finished, $state_lzma2_fault, var_lzma2_codec_fsm
-};
-$import: ./archive::{
-    UVCF_CODEC_BYTE_SHUFFLE, UVCF_CODEC_XOR_STRIDE, UVCF_CODEC_CHAIN,
-    UVCF_CODEC_LZMA2, UVCF_CODEC_VLZ, VAR_MAX_FRAME_RAW_BYTES,
-    VAR_MAX_EXPANSION_RATIO, VAR_ARCHIVE_MAGIC, var_crc32c,
-    vbf_shuffle8_encode, vbf_shuffle8_decode, vbf_xor_stride_encode,
-    vbf_xor_stride_decode, should_bypass_raw, UvcfCompressedSegment,
-    uvcf_wrap_compressed_vbf, uvcf_unwrap_compressed_vbf,
-    VarChunkEntry, VarArchiveEntry, VarArchive, $state_var_open,
-    $state_var_prefilter, $state_var_chunk_encode, $state_var_sealed_index,
-    $state_var_extracting, $state_var_error, var_archive_pipeline_fsm,
-    var_smoke_test
-};
-
-$fn: var_all_smoke_tests() -> bool {
-    $ret var_smoke_test();
-}
-
+$import: ./archive::{ VarEntry, var_name_fault, var_pack_tree, var_scan, var_extract, VAR_MAX_ENTRIES, VAR_MAX_FILE, VAR_MAX_TOTAL, VAR_MAX_ARCHIVE };
 $export: $all;
 # exports: end

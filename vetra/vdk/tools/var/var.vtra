@@ -1,0 +1,112 @@
+$lang: 6;
+# ============================================================================
+# var: the command line of the archive tool
+#   var create <archive> <folder>             writes the deterministic archive of the folder and prints its SHA-256
+#   var list <archive>                        the names, folders end in a slash
+#   var verify <archive> [--sha256=<hex>]     checks the whole archive, and its digest when one is given
+#   var extract <archive> <new folder> [--sha256=<hex>]
+#   var digest <archive>
+# Exit: 0 done, 1 refused, 2 usage. An existing archive or destination is never overwritten.
+# Built with --profile=release (see tool_support/digest.vtra).
+# ============================================================================
+
+$import: ./archive::*;
+$import: ../tool_support/host_io::*;
+$import: ../tool_support/digest::*;
+
+$fn: var_refuse(why: str) -> int64 {
+    h_err("var: ERR_CLI_ARCHIVE_REJECTED: " + why + "\n");
+    $ret 1;
+}
+$fn: var_usage() -> int64 {
+    h_err("usage: var create <archive> <folder> | list <archive> | verify <archive> [--sha256=<hex>] | extract <archive> <folder> [--sha256=<hex>] | digest <archive>\n");
+    $ret 2;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: $list[str] args <- h_args(argc, argv);
+    $var: $list[str] words <- [];
+    $var: str expected <- "";
+    $var: uint64 i <- 1;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $if (a.starts_with("--sha256=")) {
+            expected <- a.slice(9, a.length);
+            $if (!h_is_hex(expected, 64)) {
+                $ret var_usage();
+            }
+        } $else {
+            $if (a.starts_with("--")) {
+                $ret var_usage();
+            }
+            words.push(a);
+        }
+        i <- i + 1;
+    }
+    $if (words.len() < 2) {
+        $ret var_usage();
+    }
+    $var: str command <- words[0];
+    $var: str path <- words[1];
+    $var: $list[uint8] bytes <- [];
+    $if (command == "create") {
+        $if (words.len() != 3 || expected.length > 0) {
+            $ret var_usage();
+        }
+        $var: $list[str] none <- [];
+        $var: str fault <- var_pack_tree(words[2], &none, &mut bytes);
+        $if (fault.length > 0) {
+            $ret var_refuse(fault);
+        }
+        $if (!h_write_new(path, bytes.data, bytes.len(), 420)) {
+            $ret var_refuse("cannot create " + path + " (it must not exist)");
+        }
+        h_out("sha256:" + digest_sha256(&bytes) + "\n");
+        $ret 0;
+    }
+    $var: bool extracting <- command == "extract";
+    $if (!(command == "list" || command == "verify" || command == "digest" || extracting)) {
+        $ret var_usage();
+    }
+    $var: uint64 wanted <- 2;
+    $if (extracting) {
+        wanted <- 3;
+    }
+    $if (words.len() != wanted) {
+        $ret var_usage();
+    }
+    $if (h_read_file(path, VAR_MAX_ARCHIVE, &mut bytes) != H_READ_OK) {
+        $ret var_refuse("cannot read " + path + " (missing, not a regular file or too large)");
+    }
+    $if (command == "digest") {
+        h_out("sha256:" + digest_sha256(&bytes) + "\n");
+        $ret 0;
+    }
+    $if (expected.length > 0 && !digest_same(digest_sha256(&bytes), expected)) {
+        $ret var_refuse("the digest of the archive is not the expected one");
+    }
+    $if (extracting) {
+        $var: str fault <- var_extract(&bytes, words[2]);
+        $if (fault.length > 0) {
+            $ret var_refuse(fault);
+        }
+        $ret 0;
+    }
+    $var: $list[VarEntry] found <- [];
+    $var: str fault <- var_scan(&bytes, &mut found);
+    $if (fault.length > 0) {
+        $ret var_refuse(fault);
+    }
+    $if (command == "list") {
+        $var: uint64 k <- 0;
+        $while (k < found.len()) {
+            $if (found[k].folder == 1) {
+                h_out(found[k].name + "/\n");
+            } $else {
+                h_out(found[k].name + "\n");
+            }
+            k <- k + 1;
+        }
+    }
+    $ret 0;
+}

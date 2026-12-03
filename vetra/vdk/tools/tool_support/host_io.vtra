@@ -1,0 +1,458 @@
+$lang: 6;
+# ============================================================================
+# host_io: the host services of the development tools (files, directories, processes, texts) over raw Linux x86-64 system calls.
+# Nothing here follows a symbolic link when it writes, and every read is bounded by the caller.
+# ============================================================================
+
+$const: int64 H_MISSING <- 0;
+$const: int64 H_FILE <- 1;
+$const: int64 H_DIR <- 2;
+$const: int64 H_OTHER <- 3;
+
+$const: int64 H_READ_OK <- 0;
+$const: int64 H_READ_FAILED <- 1;
+$const: int64 H_READ_TOO_LARGE <- 2;
+$const: int64 H_READ_NOT_REGULAR <- 3;
+
+$struct: HostStat {
+    int64 kind;
+    uint64 size;
+    uint64 mode;
+}
+
+# ---- texts --------------------------------------------------------------------------------------------------
+# a zero terminated copy of a text; the copy lives as long as the process
+$fn: h_cstr(s: str) -> ptr {
+    $var: str c <- str_alloc(s.length + 1);
+    raw_copy(c.data, s.data, s.length);
+    store_u8(c.data + s.length, 0);
+    $ret c.data;
+}
+$fn: h_str(p: ptr) -> str {
+    $var: uint64 n <- 0;
+    $while (load_u8(p + n) != 0) {
+        n <- n + 1;
+    }
+    $var: str s <- str_alloc(n);
+    raw_copy(s.data, p, n);
+    s.length <- n;
+    $ret s;
+}
+$fn: h_str_range(data: &$list[uint8], from: uint64, to: uint64) -> str {
+    $var: str s <- str_alloc(to - from);
+    $var: uint64 i <- from;
+    $while (i < to) {
+        store_u8(s.data + (i - from), data[i]);
+        i <- i + 1;
+    }
+    s.length <- to - from;
+    $ret s;
+}
+$fn: h_bytes(s: str) -> $list[uint8] {
+    $var: $list[uint8] l <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        l.push(s.byte_at(i));
+        i <- i + 1;
+    }
+    $ret l;
+}
+$fn: h_push_str(out: &mut $list[uint8], s: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        out.push(s.byte_at(i));
+        i <- i + 1;
+    }
+}
+$fn: h_args(argc: int64, argv: ptr) -> $list[str] {
+    $var: $list[str] a <- [];
+    $var: int64 i <- 0;
+    $while (i < argc) {
+        a.push(h_str(load_i64(argv + i * 8) as ptr));
+        i <- i + 1;
+    }
+    $ret a;
+}
+# the value of a variable of the environment block that follows the arguments; empty when it is not set
+$fn: h_env(argc: int64, argv: ptr, name: str) -> str {
+    $var: int64 i <- argc + 1;
+    $loop {
+        $var: int64 p <- load_i64(argv + i * 8);
+        $if (p == 0) {
+            $break;
+        }
+        $var: str e <- h_str(p as ptr);
+        $var: int64 eq <- e.find("=");
+        $if (eq >= 0 && e.slice(0, eq as uint64) == name) {
+            $ret e.slice(eq as uint64 + 1, e.length);
+        }
+        i <- i + 1;
+    }
+    $ret "";
+}
+$fn: h_write_fd(fd: int64, p: ptr, n: uint64) -> bool {
+    $var: uint64 done <- 0;
+    $while (done < n) {
+        $var: int64 w <- $sys_write(fd, p + done, (n - done) as int64);
+        $if (w <= 0) {
+            $ret false;
+        }
+        done <- done + w as uint64;
+    }
+    $ret true;
+}
+$fn: h_out(s: str) -> void {
+    h_write_fd(1, s.data, s.length);
+}
+$fn: h_err(s: str) -> void {
+    h_write_fd(2, s.data, s.length);
+}
+$fn: h_out_bytes(l: &$list[uint8]) -> void {
+    $if (l.len() > 0) {
+        h_write_fd(1, l.data, l.len());
+    }
+}
+# the decimal value of a text of digits; -1 for anything else (at most 18 digits)
+$fn: h_parse_count(s: str) -> int64 {
+    $if (s.length == 0 || s.length > 18) {
+        $ret 0 - 1;
+    }
+    $var: int64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: int64 c <- s.byte_at(i) as int64;
+        $if (c < 48 || c > 57) {
+            $ret 0 - 1;
+        }
+        v <- v * 10 + (c - 48);
+        i <- i + 1;
+    }
+    $ret v;
+}
+$fn: h_sort(items: &mut $list[str]) -> void {
+    # insertion into place by byte order; the lists of the tools are bounded
+    $var: uint64 i <- 1;
+    $while (i < items.len()) {
+        $var: str v <- items[i];
+        $var: uint64 j <- i;
+        $while (j > 0 && str_cmp(items[j - 1], v) > 0) {
+            items[j] <- items[j - 1];
+            j <- j - 1;
+        }
+        items[j] <- v;
+        i <- i + 1;
+    }
+}
+$fn: h_split(s: str, sep: uint8) -> $list[str] {
+    $var: $list[str] parts <- [];
+    $var: uint64 from <- 0;
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $if (s.byte_at(i) == sep) {
+            parts.push(s.slice(from, i));
+            from <- i + 1;
+        }
+        i <- i + 1;
+    }
+    parts.push(s.slice(from, s.length));
+    $ret parts;
+}
+$fn: h_join(dir: str, name: str) -> str {
+    $if (dir.length == 0 || dir == ".") {
+        $ret name;
+    }
+    $if (dir.ends_with("/")) {
+        $ret dir + name;
+    }
+    $ret dir + "/" + name;
+}
+$fn: h_parent(path: str) -> str {
+    $var: uint64 i <- path.length;
+    $while (i > 0) {
+        i <- i - 1;
+        $if (path.byte_at(i) == 47) {
+            $if (i == 0) {
+                $ret "/";
+            }
+            $ret path.slice(0, i);
+        }
+    }
+    $ret ".";
+}
+
+# ---- files ---------------------------------------------------------------------------------------------------
+# what is at a path, without following a symbolic link
+$fn: h_stat(path: str) -> HostStat {
+    $var: int64 buf <- $sys_mmap(4096);
+    $var: int64 r <- $sys_call(262, 0 - 100, h_cstr(path), buf as ptr, 256);
+    $var: HostStat st <- HostStat { kind: H_MISSING, size: 0, mode: 0 };
+    $if (r == 0) {
+        $var: uint64 mode <- load_u32((buf as ptr) + 24) as uint64;
+        st.mode <- mode & 4095;
+        st.size <- load_i64((buf as ptr) + 48) as uint64;
+        st.kind <- H_OTHER;
+        $if ((mode & 61440) == 32768) {
+            st.kind <- H_FILE;
+        }
+        $if ((mode & 61440) == 16384) {
+            st.kind <- H_DIR;
+        }
+    }
+    $sys_munmap(buf as ptr, 4096);
+    $ret st;
+}
+# reads a regular file of at most limit bytes into out
+$fn: h_read_file(path: str, limit: uint64, out: &mut $list[uint8]) -> int64 {
+    $var: HostStat st <- h_stat(path);
+    $if (st.kind == H_MISSING) {
+        $ret H_READ_FAILED;
+    }
+    $if (st.kind != H_FILE) {
+        $ret H_READ_NOT_REGULAR;
+    }
+    $if (st.size > limit) {
+        $ret H_READ_TOO_LARGE;
+    }
+    # O_NOFOLLOW
+    $var: int64 fd <- $sys_open(h_cstr(path), 131072, 0);
+    $if (fd < 0) {
+        $ret H_READ_FAILED;
+    }
+    $var: int64 buf <- $sys_mmap(65536);
+    $var: int64 status <- H_READ_OK;
+    $loop {
+        $var: int64 n <- $sys_read(fd, buf as ptr, 65536);
+        $if (n < 0) {
+            status <- H_READ_FAILED;
+            $break;
+        }
+        $if (n == 0) {
+            $break;
+        }
+        $if (out.len() + n as uint64 > limit) {
+            status <- H_READ_TOO_LARGE;
+            $break;
+        }
+        $var: int64 i <- 0;
+        $while (i < n) {
+            out.push(load_u8((buf as ptr) + i));
+            i <- i + 1;
+        }
+    }
+    $sys_munmap(buf as ptr, 65536);
+    $sys_close(fd);
+    $ret status;
+}
+# creates a file that must not exist yet (O_CREAT, O_EXCL, O_NOFOLLOW) with the n bytes at p
+$fn: h_write_new(path: str, p: ptr, n: uint64, mode: int64) -> bool {
+    $var: int64 fd <- $sys_open(h_cstr(path), 131265, mode);
+    $if (fd < 0) {
+        $ret false;
+    }
+    $var: bool ok <- h_write_fd(fd, p, n);
+    $if ($sys_call(74, fd) != 0) {
+        ok <- false;
+    }
+    $sys_close(fd);
+    $ret ok;
+}
+$fn: h_unlink(path: str) -> bool {
+    $ret $sys_call(87, h_cstr(path)) == 0;
+}
+$fn: h_rename(from: str, to: str) -> bool {
+    $ret $sys_call(82, h_cstr(from), h_cstr(to)) == 0;
+}
+# renames only when nothing is at the new name
+$fn: h_rename_new(from: str, to: str) -> bool {
+    $ret $sys_call(316, 0 - 100, h_cstr(from), 0 - 100, h_cstr(to), 1) == 0;
+}
+# replaces a file through a new temporary file beside it, so a reader sees the old or the new bytes
+$fn: h_write_atomic(path: str, data: &$list[uint8], mode: int64) -> bool {
+    $var: str tmp <- path + ".pending." + str_from_i64($sys_call(39));
+    $if (!h_write_new(tmp, data.data, data.len(), mode)) {
+        $ret false;
+    }
+    $if (!h_rename(tmp, path)) {
+        h_unlink(tmp);
+        $ret false;
+    }
+    $ret true;
+}
+$fn: h_mkdir_new(path: str) -> bool {
+    $ret $sys_call(83, h_cstr(path), 493) == 0;
+}
+# makes every missing directory of a path; false when a part exists and is no directory
+$fn: h_mkdir_all(path: str) -> bool {
+    $var: uint64 i <- 1;
+    $while (i <= path.length) {
+        $if (i == path.length || path.byte_at(i) == 47) {
+            $var: str part <- path.slice(0, i);
+            $var: HostStat st <- h_stat(part);
+            $if (st.kind == H_MISSING) {
+                $if (!h_mkdir_new(part) && h_stat(part).kind != H_DIR) {
+                    $ret false;
+                }
+            } $else {
+                $if (st.kind != H_DIR && !(part == "." || part == "..")) {
+                    $ret false;
+                }
+            }
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+# the names of a directory in byte order, without "." and ".."; false when it cannot be read or holds more than limit names
+$fn: h_list_dir(path: str, limit: uint64, names: &mut $list[str]) -> bool {
+    # O_DIRECTORY and O_NOFOLLOW
+    $var: int64 fd <- $sys_open(h_cstr(path), 196608, 0);
+    $if (fd < 0) {
+        $ret false;
+    }
+    $var: int64 buf <- $sys_mmap(32768);
+    $var: bool ok <- true;
+    $loop {
+        $var: int64 n <- $sys_call(217, fd, buf as ptr, 32768);
+        $if (n <= 0) {
+            ok <- n == 0;
+            $break;
+        }
+        $var: int64 at <- 0;
+        $while (at < n) {
+            $var: ptr rec <- (buf as ptr) + at;
+            $var: int64 len <- (load_u8(rec + 16) as int64) | ((load_u8(rec + 17) as int64) <&s 8);
+            $var: str name <- h_str(rec + 19);
+            $if (!(name == "." || name == "..")) {
+                names.push(name);
+            }
+            at <- at + len;
+        }
+        $if (names.len() > limit) {
+            ok <- false;
+            $break;
+        }
+    }
+    $sys_munmap(buf as ptr, 32768);
+    $sys_close(fd);
+    h_sort(names);
+    $ret ok;
+}
+# removes a directory tree that a tool made itself; links are removed, never followed
+$fn: h_remove_tree(path: str, depth: int64) -> bool {
+    $var: HostStat st <- h_stat(path);
+    $if (st.kind == H_MISSING) {
+        $ret true;
+    }
+    $if (st.kind != H_DIR) {
+        $ret h_unlink(path);
+    }
+    $if (depth > 64) {
+        $ret false;
+    }
+    $var: $list[str] names <- [];
+    $if (!h_list_dir(path, 100000, &mut names)) {
+        $ret false;
+    }
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $if (!h_remove_tree(h_join(path, names[i]), depth + 1)) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret $sys_call(84, h_cstr(path)) == 0;
+}
+$fn: h_pid() -> int64 {
+    $ret $sys_call(39);
+}
+
+# ---- processes -----------------------------------------------------------------------------------------------
+# runs a program by its path (no search, no shell, an empty environment); capture names a new file that receives the standard output and the
+# standard error when it is not empty. seconds bounds the run (0: no bound). The result is the exit status, 128 + the signal, or -1.
+$fn: h_run(args: &$list[str], capture: str, seconds: int64) -> int64 {
+    $var: int64 block <- $sys_mmap(((args.len() + 2) * 8) as int64);
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        store_i64((block as ptr) + i * 8, h_cstr(args[i]) as int64);
+        i <- i + 1;
+    }
+    store_i64((block as ptr) + args.len() * 8, 0);
+    $var: ptr program <- h_cstr(args[0]);
+    $var: int64 fd <- 0 - 1;
+    $if (capture.length > 0) {
+        fd <- $sys_open(h_cstr(capture), 131265, 384);
+        $if (fd < 0) {
+            $ret 0 - 1;
+        }
+    }
+    $var: int64 child <- $sys_call(57);
+    $if (child == 0) {
+        $if (fd >= 0) {
+            $sys_call(33, fd, 1);
+            $sys_call(33, fd, 2);
+        }
+        $if (seconds > 0) {
+            $sys_call(37, seconds);
+        }
+        $sys_call(59, program, block as ptr, (block as ptr) + args.len() * 8);
+        $sys_exit(127);
+    }
+    $if (fd >= 0) {
+        $sys_close(fd);
+    }
+    $if (child < 0) {
+        $ret 0 - 1;
+    }
+    $var: int64 word <- $sys_mmap(4096);
+    $var: int64 got <- $sys_call(61, child, word as ptr, 0, 0);
+    $var: int64 status <- load_u32(word as ptr) as int64;
+    $sys_munmap(word as ptr, 4096);
+    $if (got != child) {
+        $ret 0 - 1;
+    }
+    $if ((status & 127) != 0) {
+        $ret 128 + (status & 127);
+    }
+    $ret (status >&s 8) & 255;
+}
+
+# ---- hexadecimal ---------------------------------------------------------------------------------------------
+$fn: h_hex(p: ptr, n: uint64) -> str {
+    $var: str s <- str_alloc(n * 2);
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 b <- load_u8(p + i) as uint64;
+        $var: uint64 high <- b >&s 4;
+        $var: uint64 low <- b & 15;
+        $if (high < 10) {
+            store_u8(s.data + 2 * i, (48 + high) as uint8);
+        } $else {
+            store_u8(s.data + 2 * i, (87 + high) as uint8);
+        }
+        $if (low < 10) {
+            store_u8(s.data + 2 * i + 1, (48 + low) as uint8);
+        } $else {
+            store_u8(s.data + 2 * i + 1, (87 + low) as uint8);
+        }
+        i <- i + 1;
+    }
+    s.length <- n * 2;
+    $ret s;
+}
+# n lowercase hexadecimal digits and nothing else
+$fn: h_is_hex(s: str, n: uint64) -> bool {
+    $if (s.length != n) {
+        $ret false;
+    }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint8 c <- s.byte_at(i);
+        $if (!((c >= 48 && c <= 57) || (c >= 97 && c <= 102))) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$export: $all;
