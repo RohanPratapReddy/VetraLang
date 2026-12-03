@@ -2838,6 +2838,8 @@ $fn:"sum_sq_java"(&Arr[int32:5] a) -> int64 {
 
 Base version: edition 2021 and 2024 as accepted by the pinned `rustc`; lowering takes a MIR-subset (monomorphic, after borrow checking and drop elaboration) for each requested function. Panics abort or are converted at the boundary; unwinding never enters Vetra frames. Crates are bridged through an `extern "C"` shim crate (Section 3.5); trait objects and generics are only lowered for requested instances.
 
+End-to-end lowering of Rust to VBF and DCVBF in the 64-bit word format (design, add-only; the base subset below stays normative, and the points where the design differs are listed there): [`../platform/vdk/translational/rust-lowering/0-index.md`](../platform/vdk/translational/rust-lowering/0-index.md).
+
 ### 26.5.1 Base subset
 
 | Construct | Level | Note |
