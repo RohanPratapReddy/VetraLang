@@ -1,0 +1,215 @@
+$lang: 6;
+# mapping_server.vtra : the answering side of the port control protocol, version two, mapping operation (RFC 6887;
+# design document section 8.4). Only messages and the table of granted mappings: the caller owns the socket on the
+# inside interface and must hand in the real source address of the datagram. A request is answered only when it is at
+# least as long as the answer, so the server cannot be used to amplify traffic. A mapping can be renewed or removed
+# only with the nonce that made it. The third party option and every other mandatory option are refused. Times are
+# seconds of a monotonic clock; randomness for port choice comes from a secure source of the caller.
+
+$import: ./errors;
+$import: ./checksum;
+$import: ./ports;
+$import: ./port_mapping;
+$import: ./permissions;
+
+$const: uint64 NAT_RESULT_SUCCESS <- 0;
+$const: uint64 NAT_RESULT_UNSUPPORTED_VERSION <- 1;
+$const: uint64 NAT_RESULT_NOT_AUTHORIZED <- 2;
+$const: uint64 NAT_RESULT_MALFORMED_REQUEST <- 3;
+$const: uint64 NAT_RESULT_UNSUPPORTED_OPERATION <- 4;
+$const: uint64 NAT_RESULT_UNSUPPORTED_OPTION <- 5;
+$const: uint64 NAT_RESULT_MALFORMED_OPTION <- 6;
+$const: uint64 NAT_RESULT_NO_RESOURCES <- 8;
+$const: uint64 NAT_RESULT_UNSUPPORTED_PROTOCOL <- 9;
+$const: uint64 NAT_RESULT_QUOTA_EXCEEDED <- 10;
+$const: uint64 NAT_RESULT_ADDRESS_MISMATCH <- 12;
+
+$const: uint64 NAT_ERROR_LIFETIME <- 30;
+
+$struct:NatMapping {
+    uint64 live;
+    Arr[uint8:16] client;
+    Arr[uint8:12] nonce;
+    uint64 protocol;
+    uint64 internal_port;
+    uint64 external_port;
+    uint64 expires;
+}
+
+$struct:NatMappingServer {
+    &[NatMapping] entries;
+    Arr[uint8:16] external;
+    uint64 started;
+    uint64 longest;
+    uint64 per_client;
+}
+
+$fn:"nat_mapping_server_init"(&NatMappingServer s, &[NatMapping] entries, &[uint8] external, uint64 longest, uint64 per_client, uint64 now) -> int64 {
+    $var: uint64 i <- 0;
+    $if (entries.len() == 0 || external.len() != 16 || longest == 0 || longest > 86400 || per_client == 0) { $ret ERR_NAT_INVALID_CONFIG; }
+    $while (i < entries.len()) { entries[i].live <- 0; i += 1; }
+    i <- 0;
+    $while (i < 16) { s.external[i] <- external[i]; i += 1; }
+    s.entries <- entries; s.started <- now; s.longest <- longest; s.per_client <- per_client;
+    $ret 0;
+}
+
+$fn:"nat_mapping_drop"(&NatMappingServer s, &NatPorts stream, &NatPorts datagram, uint64 at) {
+    $if (s.entries[at].protocol == 6) { nat_port_release(stream, s.entries[at].external_port); }
+    $else { nat_port_release(datagram, s.entries[at].external_port); }
+    s.entries[at].live <- 0;
+    $ret;
+}
+
+# removes mappings whose lifetime has ended and answers their number
+$fn:"nat_mapping_expire"(&NatMappingServer s, &NatPorts stream, &NatPorts datagram, uint64 now) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 count <- 0;
+    $while (i < s.entries.len()) {
+        $if (s.entries[i].live != 0 && now >= s.entries[i].expires) { nat_mapping_drop(s, stream, datagram, i); count += 1; }
+        i += 1;
+    }
+    $ret count;
+}
+
+$fn:"nat_mapping_same_client"(&NatMappingServer s, uint64 at, &[uint8] client) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < 16) { $if (s.entries[at].client[i] != client[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"nat_mapping_same_nonce"(&NatMappingServer s, uint64 at, &[uint8] nonce) -> bool {
+    $var: uint64 different <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 12) { different <- different | ((s.entries[at].nonce[i] ^ nonce[i]) as uint64); i += 1; }
+    $ret different == 0;
+}
+
+# the inside endpoint that a mapped port leads to
+$fn:"nat_mapping_lookup"(&NatMappingServer s, uint64 protocol, uint64 external_port, uint64 now, &[uint8] client, &uint64 internal_port) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $if (client.len() != 16) { $ret false; }
+    $while (i < s.entries.len()) {
+        $if (s.entries[i].live != 0 && now < s.entries[i].expires && s.entries[i].protocol == protocol && s.entries[i].external_port == external_port) {
+            $while (k < 16) { client[k] <- s.entries[i].client[k]; k += 1; }
+            *internal_port <- s.entries[i].internal_port;
+            $ret true;
+        }
+        i += 1;
+    }
+    $ret false;
+}
+
+# the code of the first option that stops the request, or success
+$fn:"nat_mapping_options"(&[uint8] request) -> uint64 {
+    $var: uint64 at <- NAT_MAPPING_LENGTH;
+    $var: uint64 size <- 0;
+    $while (at < request.len()) {
+        $if (request.len() - at < 4) { $ret NAT_RESULT_MALFORMED_OPTION; }
+        size <- ((nat_word(request, at + 2) + 3) // 4) * 4;
+        $if (size > request.len() - at - 4) { $ret NAT_RESULT_MALFORMED_OPTION; }
+        $if (request[at] < 128) { $ret NAT_RESULT_UNSUPPORTED_OPTION; }
+        at += 4 + size;
+    }
+    $ret NAT_RESULT_SUCCESS;
+}
+
+# grants, renews or removes. *lifetime and *external_port are set when the result is success.
+$fn:"nat_mapping_apply"(&NatMappingServer s, &NatPorts stream, &NatPorts datagram, &[uint8] request, uint64 random, uint64 now,
+    &uint64 lifetime, &uint64 external_port) -> uint64 {
+    $var: uint64 protocol <- request[36] as uint64;
+    $var: uint64 internal <- nat_word(request, 40);
+    $var: uint64 suggested <- nat_word(request, 42);
+    $var: uint64 wanted <- nat_number(request, 4);
+    $var: uint64 found <- 0;
+    $var: uint64 free <- 0;
+    $var: uint64 held <- 0;
+    $var: uint64 port <- 0;
+    $var: int64 status <- 0;
+    $var: uint64 i <- 0;
+    $if (protocol != 6 && protocol != 17) { $ret NAT_RESULT_UNSUPPORTED_PROTOCOL; }
+    $if (internal == 0) { $ret NAT_RESULT_NOT_AUTHORIZED; }
+    $if (wanted > s.longest) { wanted <- s.longest; }
+    $while (i < s.entries.len()) {
+        $if (s.entries[i].live == 0) { $if (free == 0) { free <- i + 1; } }
+        $else $if (nat_mapping_same_client(s, i, request[8:24])) {
+            held += 1;
+            $if (s.entries[i].protocol == protocol && s.entries[i].internal_port == internal) { found <- i + 1; }
+        }
+        i += 1;
+    }
+    $if (found != 0) {
+        $if (!nat_mapping_same_nonce(s, found - 1, request[24:36])) { $ret NAT_RESULT_NOT_AUTHORIZED; }
+        *external_port <- s.entries[found - 1].external_port;
+        *lifetime <- wanted;
+        $if (wanted == 0) { nat_mapping_drop(s, stream, datagram, found - 1); }
+        $else { s.entries[found - 1].expires <- now + wanted; }
+        $ret NAT_RESULT_SUCCESS;
+    }
+    $if (wanted == 0) { *external_port <- 0; *lifetime <- 0; $ret NAT_RESULT_SUCCESS; }
+    $if (held >= s.per_client) { $ret NAT_RESULT_QUOTA_EXCEEDED; }
+    $if (free == 0) { $ret NAT_RESULT_NO_RESOURCES; }
+    $if (protocol == 6) {
+        $if (suggested != 0 && nat_port_claim(stream, suggested) == 0) { port <- suggested; }
+        $else { status <- nat_port_random(stream, random, &port); }
+    } $else {
+        $if (suggested != 0 && nat_port_claim(datagram, suggested) == 0) { port <- suggested; }
+        $else { status <- nat_port_random(datagram, random, &port); }
+    }
+    $if (status != 0) { $ret NAT_RESULT_NO_RESOURCES; }
+    i <- 0;
+    $while (i < 16) { s.entries[free - 1].client[i] <- request[8 + i]; i += 1; }
+    i <- 0;
+    $while (i < 12) { s.entries[free - 1].nonce[i] <- request[24 + i]; i += 1; }
+    s.entries[free - 1].protocol <- protocol;
+    s.entries[free - 1].internal_port <- internal;
+    s.entries[free - 1].external_port <- port;
+    s.entries[free - 1].expires <- now + wanted;
+    s.entries[free - 1].live <- 1;
+    *external_port <- port;
+    *lifetime <- wanted;
+    $ret NAT_RESULT_SUCCESS;
+}
+
+# handles one datagram from source (sixteen octets). Zero: answer holds *length octets to send back and *result the
+# code in it. An error: the datagram is to be dropped without an answer.
+$fn:"nat_mapping_serve"(&NatMappingServer s, &NatPorts stream, &NatPorts datagram, &[uint8] request, &[uint8] source,
+    &NatPermission mask, uint64 random, uint64 now, &[uint8] answer, &uint64 length, &uint64 result) -> int64 {
+    $var: uint64 code <- NAT_RESULT_SUCCESS;
+    $var: uint64 lifetime <- 0;
+    $var: uint64 external_port <- 0;
+    $var: uint64 i <- 0;
+    $if (source.len() != 16 || answer.len() < NAT_MAPPING_LENGTH || now < s.started) { $ret ERR_NAT_INVALID_CONFIG; }
+    $if (request.len() < NAT_MAPPING_LENGTH || request.len() > 1100 || request.len() % 4 != 0 || request[1] >= 128) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+    nat_mapping_expire(s, stream, datagram, now);
+    $if (request[0] != 2) { code <- NAT_RESULT_UNSUPPORTED_VERSION; }
+    $else $if (request[1] != 1) { code <- NAT_RESULT_UNSUPPORTED_OPERATION; }
+    $else {
+        $while (i < 16) { $if (request[8 + i] != source[i]) { code <- NAT_RESULT_ADDRESS_MISMATCH; } i += 1; }
+        $if (code == NAT_RESULT_SUCCESS && !nat_permits(mask, NAT_MAY_CREATE)) { code <- NAT_RESULT_NOT_AUTHORIZED; }
+        $if (code == NAT_RESULT_SUCCESS) { code <- nat_mapping_options(request); }
+        $if (code == NAT_RESULT_SUCCESS) { code <- nat_mapping_apply(s, stream, datagram, request, random, now, &lifetime, &external_port); }
+    }
+    $if (code != NAT_RESULT_SUCCESS) { lifetime <- NAT_ERROR_LIFETIME; }
+    i <- 0;
+    $while (i < NAT_MAPPING_LENGTH) { answer[i] <- 0; i += 1; }
+    answer[0] <- 2;
+    answer[1] <- (128 | (request[1] as uint64)) as uint8;
+    answer[3] <- code as uint8;
+    nat_put_number(answer, 4, lifetime);
+    nat_put_number(answer, 8, (now - s.started) & 0xFFFFFFFF);
+    i <- 24;
+    $while (i < 44) { answer[i] <- request[i]; i += 1; }
+    $if (code == NAT_RESULT_SUCCESS) {
+        nat_put_word(answer, 42, external_port);
+        i <- 0;
+        $while (i < 16) { answer[44 + i] <- s.external[i]; i += 1; }
+    } $else {
+        i <- 44;
+        $while (i < NAT_MAPPING_LENGTH) { answer[i] <- request[i]; i += 1; }
+    }
+    *length <- NAT_MAPPING_LENGTH;
+    *result <- code;
+    $ret 0;
+}

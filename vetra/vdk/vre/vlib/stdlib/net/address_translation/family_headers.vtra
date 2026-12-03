@@ -1,0 +1,145 @@
+$lang: 6;
+# family_headers.vtra : exchange of the internet header between address version six and version four (design document
+# section 8.1, RFC 7915) for stream and datagram segments and echo messages. The input is not changed; the translated
+# packet is written to a second buffer. Transport checksums are adjusted for the new pseudo header, never recomputed
+# over unchecked data, except for a version four datagram without a checksum, which version six requires. Ports are
+# not changed here. Extension headers, header options, fragments, error messages and other protocols are refused.
+
+$import: ./errors;
+$import: ./checksum;
+
+$const: uint64 NAT_SIX_HEADER <- 40;
+
+$fn:"nat_least_segment"(uint64 protocol) -> uint64 {
+    $if (protocol == 6) { $ret 20; }
+    $ret 8;
+}
+
+$fn:"nat_checksum_place"(uint64 protocol) -> uint64 {
+    $if (protocol == 6) { $ret 16; }
+    $if (protocol == 17) { $ret 6; }
+    $ret 2;
+}
+
+# version six to version four. identification is used when the result is small enough to be fragmented later.
+# *length receives the length of the packet in out.
+$fn:"nat_six_to_four"(&[uint8] in, &[uint8] source, &[uint8] destination, uint64 identification, &[uint8] out, &uint64 length) -> int64 {
+    $var: uint64 body <- 0;
+    $var: uint64 total <- 0;
+    $var: uint64 next <- 0;
+    $var: uint64 protocol <- 0;
+    $var: uint64 hops <- 0;
+    $var: uint64 sum_at <- 0;
+    $var: uint64 sum <- 0;
+    $var: uint64 old <- 0;
+    $var: uint64 new <- 0;
+    $var: uint64 type_out <- 0;
+    $var: uint64 i <- 0;
+    $if (source.len() != 4 || destination.len() != 4 || identification > 0xFFFF) { $ret ERR_NAT_INVALID_CONFIG; }
+    $if (in.len() < NAT_SIX_HEADER || (in[0] >&s 4) != 6) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+    body <- nat_word(in, 4);
+    $if (body > 65515 || body > in.len() - NAT_SIX_HEADER) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+    next <- in[6] as uint64;
+    protocol <- next;
+    $if (next == 58) { protocol <- 1; }
+    $else $if (next != 6 && next != 17) { $ret ERR_NAT_UNSUPPORTED_PROTOCOL; }
+    $if (body < nat_least_segment(protocol)) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+    hops <- in[7] as uint64;
+    $if (hops <= 1) { $ret ERR_NAT_TRANSLATION64_FAILED; }
+    $if (protocol == 1 && ((in[40] != 128 && in[40] != 129) || in[41] != 0)) { $ret ERR_NAT_TRANSLATION64_FAILED; }
+    $if (protocol == 17 && (nat_word(in, 44) != body || nat_word(in, 46) == 0)) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+    total <- 20 + body;
+    $if (out.len() < total) { $ret ERR_NAT_INVALID_CONFIG; }
+    out[0] <- 0x45;
+    out[1] <- (((in[0] as uint64 & 15) <&s 4) | (in[1] as uint64 >&s 4)) as uint8;
+    nat_put_word(out, 2, total);
+    $if (total <= 1260) { nat_put_word(out, 4, identification); nat_put_word(out, 6, 0); }
+    $else { nat_put_word(out, 4, 0); nat_put_word(out, 6, 0x4000); }
+    out[8] <- (hops - 1) as uint8;
+    out[9] <- protocol as uint8;
+    nat_put_word(out, 10, 0);
+    $while (i < 4) { out[12 + i] <- source[i]; out[16 + i] <- destination[i]; i += 1; }
+    nat_put_word(out, 10, nat_checksum(out[0:20]));
+    i <- 0;
+    $while (i < body) { out[20 + i] <- in[40 + i]; i += 1; }
+    sum_at <- 20 + nat_checksum_place(protocol);
+    sum <- nat_word(out, sum_at);
+    old <- nat_sum(in[8:40]);
+    new <- nat_sum(out[12:20]);
+    $if (protocol == 1) {
+        type_out <- 8;
+        $if (in[40] == 129) { type_out <- 0; }
+        # the version four message has no pseudo header
+        old <- nat_fold(old + body + 58 + nat_word(in, 40));
+        new <- type_out <&s 8;
+        out[20] <- type_out as uint8;
+    }
+    sum <- nat_checksum_update(sum, old, new);
+    $if (protocol == 17 && sum == 0) { sum <- 0xFFFF; }
+    nat_put_word(out, sum_at, sum);
+    *length <- total;
+    $ret 0;
+}
+
+# version four to version six
+$fn:"nat_four_to_six"(&[uint8] in, &[uint8] source, &[uint8] destination, &[uint8] out, &uint64 length) -> int64 {
+    $var: uint64 total <- 0;
+    $var: uint64 body <- 0;
+    $var: uint64 protocol <- 0;
+    $var: uint64 next <- 0;
+    $var: uint64 hops <- 0;
+    $var: uint64 sum_at <- 0;
+    $var: uint64 sum <- 0;
+    $var: uint64 old <- 0;
+    $var: uint64 new <- 0;
+    $var: uint64 type_out <- 0;
+    $var: uint64 i <- 0;
+    $if (source.len() != 16 || destination.len() != 16) { $ret ERR_NAT_INVALID_CONFIG; }
+    $if (in.len() < 20 || in[0] != 0x45) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+    total <- nat_word(in, 2);
+    $if (total < 20 || total > in.len()) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+    $if (nat_sum(in[0:20]) != 0xFFFF) { $ret ERR_NAT_CHECKSUM_INVALID; }
+    $if ((nat_word(in, 6) & 0x3FFF) != 0) { $ret ERR_NAT_FRAGMENT_REASSEMBLY_FAILED; }
+    body <- total - 20;
+    protocol <- in[9] as uint64;
+    next <- protocol;
+    $if (protocol == 1) { next <- 58; }
+    $else $if (protocol != 6 && protocol != 17) { $ret ERR_NAT_UNSUPPORTED_PROTOCOL; }
+    $if (body < nat_least_segment(protocol)) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+    hops <- in[8] as uint64;
+    $if (hops <= 1) { $ret ERR_NAT_TRANSLATION64_FAILED; }
+    $if (protocol == 1 && ((in[20] != 8 && in[20] != 0) || in[21] != 0)) { $ret ERR_NAT_TRANSLATION64_FAILED; }
+    $if (protocol == 17 && nat_word(in, 24) != body) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+    # a packet that routers may fragment and that exceeds the least link size of version six cannot be passed on
+    $if ((nat_word(in, 6) & 0x4000) == 0 && NAT_SIX_HEADER + body > 1280) { $ret ERR_NAT_TRANSLATION64_FAILED; }
+    $if (out.len() < NAT_SIX_HEADER + body) { $ret ERR_NAT_INVALID_CONFIG; }
+    out[0] <- (0x60 | (in[1] as uint64 >&s 4)) as uint8;
+    out[1] <- ((in[1] as uint64 & 15) <&s 4) as uint8;
+    out[2] <- 0; out[3] <- 0;
+    nat_put_word(out, 4, body);
+    out[6] <- next as uint8;
+    out[7] <- (hops - 1) as uint8;
+    $while (i < 16) { out[8 + i] <- source[i]; out[24 + i] <- destination[i]; i += 1; }
+    i <- 0;
+    $while (i < body) { out[40 + i] <- in[20 + i]; i += 1; }
+    sum_at <- 40 + nat_checksum_place(protocol);
+    sum <- nat_word(out, sum_at);
+    new <- nat_sum(out[8:40]);
+    $if (protocol == 17 && sum == 0) {
+        sum <- 0xFFFF - nat_fold(new + body + 17 + nat_sum(out[40:40 + body]));
+    } $else {
+        old <- nat_sum(in[12:20]);
+        $if (protocol == 1) {
+            type_out <- 128;
+            $if (in[20] == 0) { type_out <- 129; }
+            old <- nat_word(in, 20);
+            new <- nat_fold(new + body + 58 + (type_out <&s 8));
+            out[40] <- type_out as uint8;
+        }
+        sum <- nat_checksum_update(sum, old, new);
+    }
+    $if (protocol == 17 && sum == 0) { sum <- 0xFFFF; }
+    nat_put_word(out, sum_at, sum);
+    *length <- NAT_SIX_HEADER + body;
+    $ret 0;
+}

@@ -1,0 +1,395 @@
+$lang: 6;
+# engine.vtra : source translation of version four packets behind one external address (design document sections 3 to
+# 5, 7 and 9): sessions over the binding table, port allocation, permission masks, the session lifecycle, expiry,
+# revocation and counters. All tables are buffers of the caller and nothing is allocated. Every flow gets its own
+# random mapped port and accepts packets only from the exact peer (the most restrictive mapping and filtering
+# behaviour). Not safe for concurrent callers.
+# Not built: address pools, other mapping behaviours, port blocks inside the engine, redirection to inside hosts,
+# traffic between two inside hosts through the external address (refused), sequence window checks, verification of
+# transport checksums, event export, table resizing and interrupt delivery on revocation.
+# Opening packets: a stream segment with synchronize and without acknowledge, any datagram, an echo request.
+# Destinations that are not unicast addresses of another host are never translated.
+
+$import: ./errors;
+$import: ./checksum;
+$import: ./bindings;
+$import: ./ports;
+$import: ./rewrite;
+$import: ./icmp_errors;
+$import: ./permissions;
+$import: ./lifecycle;
+
+# the packet needs no translation here; the caller drops it or passes it on unchanged by its own policy
+$const: int64 NAT_NOT_TRANSLATED <- 1;
+$const: uint64 NAT_UNUSED_SECONDS <- 10;
+
+$struct:NatSession {
+    uint64 generation;
+    uint64 state;
+    NatPermission mask;
+    uint64 created;
+    uint64 packets_forward;
+    uint64 packets_reverse;
+    uint64 octets_forward;
+    uint64 octets_reverse;
+}
+
+$struct:NatStats {
+    uint64 active;
+    uint64 created;
+    uint64 expired;
+    uint64 revoked;
+    uint64 forward;
+    uint64 reverse;
+    uint64 missed;
+    uint64 port_exhaustion;
+    uint64 checksum_invalid;
+}
+
+$struct:NatEngine {
+    NatTable table;
+    &[NatSession] sessions;
+    &[uint64] quota;
+    uint64 external;
+    uint64 per_host;
+    NatPorts stream;
+    NatPorts datagram;
+    NatPorts echo;
+    NatPermission policy;
+    NatStats stats;
+    uint64 cursor;
+}
+
+$struct:NatSeen {
+    NatFlow flow;
+    uint64 flags;
+    uint64 octets;
+    bool opener;
+}
+
+# true for destinations that must not be translated: this network, loopback, link local, multicast and above
+$fn:"nat_destination_reserved"(uint64 address) -> bool {
+    $var: uint64 first <- address >&s 24;
+    $ret first == 0 || first == 127 || first >= 224 || (address >&s 16) == 0xA9FE;
+}
+
+# sessions and slots have the same length. quota is a table of counters shared by inside addresses that fall on the
+# same entry, so the limit per host is never exceeded. Mapped ports are taken from low to high.
+$fn:"nat_engine_init"(&NatEngine e, &[NatBinding] slots, &[uint64] forward, &[uint64] reverse, &[NatSession] sessions, &[uint64] quota,
+    uint64 external, uint64 low, uint64 high, uint64 per_host, &NatPermission policy) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 status <- 0;
+    $if (sessions.len() != slots.len() || slots.len() > 0xFFFFFF || quota.len() == 0 || per_host == 0) { $ret ERR_NAT_INVALID_CONFIG; }
+    $if (external > 0xFFFFFFFF || nat_destination_reserved(external)) { $ret ERR_NAT_ADDRESS_POOL_EMPTY; }
+    status <- nat_table_init(&e.table, slots, forward, reverse);
+    $if (status != 0) { $ret status; }
+    status <- nat_ports_init(&e.stream, low, high);
+    $if (status != 0) { $ret status; }
+    nat_ports_init(&e.datagram, low, high);
+    nat_ports_init(&e.echo, low, high);
+    $while (i < sessions.len()) { sessions[i].generation <- 0; sessions[i].state <- NAT_STATE_UNBOUND; i += 1; }
+    i <- 0;
+    $while (i < quota.len()) { quota[i] <- 0; i += 1; }
+    e.sessions <- sessions; e.quota <- quota; e.external <- external; e.per_host <- per_host; e.cursor <- 0;
+    e.policy.operations <- policy.operations; e.policy.domain <- policy.domain; e.policy.elevated <- policy.elevated;
+    e.stats.active <- 0; e.stats.created <- 0; e.stats.expired <- 0; e.stats.revoked <- 0; e.stats.forward <- 0;
+    e.stats.reverse <- 0; e.stats.missed <- 0; e.stats.port_exhaustion <- 0; e.stats.checksum_invalid <- 0;
+    $ret 0;
+}
+
+$fn:"nat_quota_entry"(&NatEngine e, uint64 inside) -> uint64 { $ret nat_hash(inside, 0, 0, 0, 0) % e.quota.len(); }
+
+$fn:"nat_session_id"(&NatEngine e, uint64 slot) -> uint64 { $ret (e.sessions[slot].generation <&s 24) | slot; }
+
+# the slot of a live session, or false when the identifier is unknown or its session has ended
+$fn:"nat_session_slot"(&NatEngine e, uint64 id, &uint64 slot) -> bool {
+    $var: uint64 at <- id & 0xFFFFFF;
+    $if (at >= e.sessions.len() || e.table.slots[at].live == 0 || e.sessions[at].generation != (id >&s 24)) { $ret false; }
+    *slot <- at;
+    $ret true;
+}
+
+$fn:"nat_release_mapped"(&NatEngine e, uint64 protocol, uint64 port) {
+    $if (protocol == 6) { nat_port_release(&e.stream, port); }
+    $else $if (protocol == 17) { nat_port_release(&e.datagram, port); }
+    $else { nat_port_release(&e.echo, port); }
+    $ret;
+}
+
+$fn:"nat_claim_mapped"(&NatEngine e, uint64 protocol, uint64 port) -> int64 {
+    $if (protocol == 6) { $ret nat_port_claim(&e.stream, port); }
+    $if (protocol == 17) { $ret nat_port_claim(&e.datagram, port); }
+    $ret nat_port_claim(&e.echo, port);
+}
+
+$fn:"nat_pick_mapped"(&NatEngine e, uint64 protocol, uint64 random, &uint64 port) -> int64 {
+    $if (protocol == 6) { $ret nat_port_random(&e.stream, random, port); }
+    $if (protocol == 17) { $ret nat_port_random(&e.datagram, random, port); }
+    $ret nat_port_random(&e.echo, random, port);
+}
+
+# frees the port, the quota and the session of a binding that has left the table
+$fn:"nat_session_free"(&NatEngine e, uint64 slot) {
+    $var: uint64 at <- nat_quota_entry(e, e.table.slots[slot].flow.inside);
+    nat_release_mapped(e, e.table.slots[slot].flow.protocol, e.table.slots[slot].mapped_port);
+    $if (e.quota[at] > 0) { e.quota[at] -= 1; }
+    e.sessions[slot].state <- NAT_STATE_UNBOUND;
+    $if (e.stats.active > 0) { e.stats.active -= 1; }
+    $ret;
+}
+
+# records a new session for a claimed port
+$fn:"nat_session_open"(&NatEngine e, &NatFlow f, uint64 port, &NatPermission mask, uint64 now, &uint64 id) -> int64 {
+    $var: uint64 slot <- 0;
+    $var: uint64 at <- nat_quota_entry(e, f.inside);
+    $var: nat_binding_lifecycle_fsm life;
+    $var: int64 status <- 0;
+    $if (e.quota[at] >= e.per_host) { $ret ERR_NAT_PORT_BLOCK_QUOTA_EXCEEDED; }
+    status <- nat_create(&e.table, f, e.external, port, now, &slot);
+    $if (status != 0) { $ret status; }
+    life.init();
+    life.bind();
+    e.sessions[slot].generation <- (e.sessions[slot].generation + 1) & 0xFFFFFFFFFF;
+    e.sessions[slot].state <- life.state() as uint64;
+    e.sessions[slot].mask.operations <- mask.operations;
+    e.sessions[slot].mask.domain <- mask.domain;
+    e.sessions[slot].mask.elevated <- mask.elevated;
+    e.sessions[slot].created <- now;
+    e.sessions[slot].packets_forward <- 0;
+    e.sessions[slot].packets_reverse <- 0;
+    e.sessions[slot].octets_forward <- 0;
+    e.sessions[slot].octets_reverse <- 0;
+    e.quota[at] += 1;
+    e.stats.created += 1;
+    e.stats.active += 1;
+    *id <- nat_session_id(e, slot);
+    $ret 0;
+}
+
+# an explicit session with a chosen mapped port. The effective rights are those of the mask within the policy.
+$fn:"nat_engine_create"(&NatEngine e, &NatFlow f, uint64 mapped_port, &NatPermission mask, uint64 now, &uint64 id) -> int64 {
+    $var: NatPermission effective;
+    $var: int64 status <- 0;
+    nat_effective_permissions(mask, mask, &e.policy, &effective);
+    $if (!nat_permits(&effective, NAT_MAY_CREATE)) { $ret ERR_NAT_ELEVATION_DENIED; }
+    $if (f.inside > 0xFFFFFFFF || f.peer > 0xFFFFFFFF || f.inside_port > 65535 || f.peer_port > 65535 || nat_destination_reserved(f.peer)) { $ret ERR_NAT_INVALID_CONFIG; }
+    $if (f.protocol != 1 && f.protocol != 6 && f.protocol != 17) { $ret ERR_NAT_UNSUPPORTED_PROTOCOL; }
+    $if (nat_find_forward(&e.table, f) != 0) { $ret ERR_NAT_BINDING_COLLISION; }
+    status <- nat_claim_mapped(e, f.protocol, mapped_port);
+    $if (status != 0) { $ret status; }
+    status <- nat_session_open(e, f, mapped_port, &effective, now, id);
+    $if (status != 0) { nat_release_mapped(e, f.protocol, mapped_port); }
+    $ret status;
+}
+
+# a session whose mapped port is chosen with a random number from a secure source
+$fn:"nat_engine_allocate"(&NatEngine e, &NatFlow f, &NatPermission mask, uint64 random, uint64 now, &uint64 id) -> int64 {
+    $var: uint64 port <- 0;
+    $var: NatPermission effective;
+    $var: int64 status <- 0;
+    nat_effective_permissions(mask, mask, &e.policy, &effective);
+    $if (!nat_permits(&effective, NAT_MAY_CREATE)) { $ret ERR_NAT_ELEVATION_DENIED; }
+    $if (f.protocol != 1 && f.protocol != 6 && f.protocol != 17) { $ret ERR_NAT_UNSUPPORTED_PROTOCOL; }
+    $if (nat_find_forward(&e.table, f) != 0) { $ret ERR_NAT_BINDING_COLLISION; }
+    status <- nat_pick_mapped(e, f.protocol, random, &port);
+    $if (status != 0) { e.stats.port_exhaustion += 1; $ret status; }
+    status <- nat_session_open(e, f, port, &effective, now, id);
+    $if (status != 0) { nat_release_mapped(e, f.protocol, port); }
+    $ret status;
+}
+
+# reads the flow of a packet; inward packets are read from the side of the inside host, with inside and inside_port
+# holding the mapped endpoint
+$fn:"nat_packet_read"(&[uint8] packet, uint64 direction, &NatSeen s) -> int64 {
+    $var: uint64 header <- 0;
+    $var: uint64 total <- 0;
+    $var: uint64 protocol <- 0;
+    $var: uint64 source <- 0;
+    $var: uint64 destination <- 0;
+    $var: uint64 source_port <- 0;
+    $var: uint64 destination_port <- 0;
+    $if (packet.len() < 20 || (packet[0] >&s 4) != 4) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+    header <- ((packet[0] & 15) as uint64) * 4;
+    total <- nat_word(packet, 2);
+    $if (header < 20 || total < header || total > packet.len()) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+    $if (nat_sum(packet[0:header]) != 0xFFFF) { $ret ERR_NAT_CHECKSUM_INVALID; }
+    $if ((nat_word(packet, 6) & 0x1FFF) != 0) { $ret ERR_NAT_FRAGMENT_REASSEMBLY_FAILED; }
+    protocol <- packet[9] as uint64;
+    source <- nat_address_at(packet, 12);
+    destination <- nat_address_at(packet, 16);
+    s.flags <- 0;
+    s.opener <- false;
+    $if (protocol == 6) {
+        $if (total - header < 20) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+        source_port <- nat_word(packet, header);
+        destination_port <- nat_word(packet, header + 2);
+        s.flags <- packet[header + 13] as uint64;
+        s.opener <- (s.flags & (NAT_FLAG_SYN | NAT_FLAG_ACK | NAT_FLAG_RST | NAT_FLAG_FIN)) == NAT_FLAG_SYN;
+    } $else $if (protocol == 17) {
+        $if (total - header < 8) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+        source_port <- nat_word(packet, header);
+        destination_port <- nat_word(packet, header + 2);
+        s.opener <- true;
+    } $else $if (protocol == 1) {
+        $if (total - header < 8) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+        $if (direction == NAT_OUTWARD && packet[header] != 8) { $ret ERR_NAT_NOT_SUPPORTED; }
+        $if (direction == NAT_INWARD && packet[header] != 0) { $ret ERR_NAT_NOT_SUPPORTED; }
+        s.opener <- direction == NAT_OUTWARD;
+        $if (direction == NAT_OUTWARD) { source_port <- nat_word(packet, header + 4); }
+        $else { destination_port <- nat_word(packet, header + 4); }
+    } $else { $ret ERR_NAT_UNSUPPORTED_PROTOCOL; }
+    s.flow.protocol <- protocol;
+    s.octets <- total;
+    $if (direction == NAT_OUTWARD) {
+        s.flow.inside <- source; s.flow.inside_port <- source_port;
+        s.flow.peer <- destination; s.flow.peer_port <- destination_port;
+    } $else {
+        s.flow.inside <- destination; s.flow.inside_port <- destination_port;
+        s.flow.peer <- source; s.flow.peer_port <- source_port;
+    }
+    $ret 0;
+}
+
+# moves a session into the translating state on its first packet
+$fn:"nat_session_first"(&NatEngine e, uint64 slot) {
+    $if (e.sessions[slot].state == NAT_STATE_ALLOCATED) { e.sessions[slot].state <- NAT_STATE_ACTIVE; }
+    $ret;
+}
+
+# a packet from inside: rewrites its source to the external endpoint, creating a session for an opening packet when
+# the mask and the policy allow it
+$fn:"nat_engine_forward"(&NatEngine e, &[uint8] packet, &NatPermission mask, uint64 random, uint64 now) -> int64 {
+    $var: NatSeen s;
+    $var: uint64 found <- 0;
+    $var: uint64 slot <- 0;
+    $var: uint64 id <- 0;
+    $var: bool fresh <- false;
+    $var: Arr[uint8:4] address;
+    $var: uint64 i <- 0;
+    $var: int64 status <- nat_packet_read(packet, NAT_OUTWARD, &s);
+    $if (status != 0) { $if (status == ERR_NAT_CHECKSUM_INVALID) { e.stats.checksum_invalid += 1; } $ret status; }
+    $if (nat_destination_reserved(s.flow.peer)) { $ret NAT_NOT_TRANSLATED; }
+    $if (s.flow.peer == e.external) { $ret ERR_NAT_HAIRPIN_LOOP; }
+    # a packet that claims to come from the external address did not come from an inside host
+    $if (s.flow.inside == e.external || nat_destination_reserved(s.flow.inside)) { $ret NAT_NOT_TRANSLATED; }
+    found <- nat_find_forward(&e.table, &s.flow);
+    $if (found == 0) {
+        $if (!s.opener) {
+            e.stats.missed += 1;
+            $if (s.flow.protocol == 6) { $ret ERR_NAT_TCP_STATE_INVALID; }
+            $ret NAT_NOT_TRANSLATED;
+        }
+        status <- nat_engine_allocate(e, &s.flow, mask, random, now, &id);
+        $if (status != 0) { $ret status; }
+        fresh <- true;
+        found <- (id & 0xFFFFFF) + 1;
+    }
+    slot <- found - 1;
+    $if (!nat_permits(&e.sessions[slot].mask, NAT_MAY_FORWARD)) { status <- ERR_NAT_ELEVATION_DENIED; }
+    $else {
+        $while (i < 4) { address[i] <- ((e.external >&s (24 - i * 8)) & 255) as uint8; i += 1; }
+        status <- nat_rewrite_four(packet, NAT_SOURCE, address[0:4], e.table.slots[slot].mapped_port);
+    }
+    $if (status != 0) {
+        $if (fresh) { nat_session_free(e, slot); nat_remove(&e.table, slot); }
+        $ret status;
+    }
+    nat_touch(&e.table, slot, NAT_OUTWARD, s.flags, now);
+    nat_session_first(e, slot);
+    e.sessions[slot].packets_forward += 1;
+    e.sessions[slot].octets_forward += s.octets;
+    e.stats.forward += 1;
+    $ret 0;
+}
+
+# a packet from outside: rewrites its destination back to the inside endpoint. It never creates a session.
+$fn:"nat_engine_reverse"(&NatEngine e, &[uint8] packet, uint64 now) -> int64 {
+    $var: NatSeen s;
+    $var: uint64 found <- 0;
+    $var: uint64 slot <- 0;
+    $var: Arr[uint8:4] address;
+    $var: uint64 i <- 0;
+    $var: int64 status <- nat_packet_read(packet, NAT_INWARD, &s);
+    $if (status != 0) { $if (status == ERR_NAT_CHECKSUM_INVALID) { e.stats.checksum_invalid += 1; } $ret status; }
+    $if (s.flow.inside != e.external) { $ret NAT_NOT_TRANSLATED; }
+    found <- nat_find_reverse(&e.table, s.flow.protocol, s.flow.peer, s.flow.peer_port, s.flow.inside, s.flow.inside_port);
+    $if (found == 0) { e.stats.missed += 1; $ret NAT_NOT_TRANSLATED; }
+    slot <- found - 1;
+    $if (!nat_permits(&e.sessions[slot].mask, NAT_MAY_REVERSE)) { $ret ERR_NAT_ELEVATION_DENIED; }
+    $while (i < 4) { address[i] <- ((e.table.slots[slot].flow.inside >&s (24 - i * 8)) & 255) as uint8; i += 1; }
+    status <- nat_rewrite_four(packet, NAT_DESTINATION, address[0:4], e.table.slots[slot].flow.inside_port);
+    $if (status != 0) { $ret status; }
+    nat_touch(&e.table, slot, NAT_INWARD, s.flags, now);
+    nat_session_first(e, slot);
+    e.sessions[slot].packets_reverse += 1;
+    e.sessions[slot].octets_reverse += s.octets;
+    e.stats.reverse += 1;
+    $ret 0;
+}
+
+# widens or narrows the rights of a session within the policy. The session must hold the right to be elevated and must
+# have carried a packet.
+$fn:"nat_engine_elevate"(&NatEngine e, uint64 id, &NatPermission wanted) -> int64 {
+    $var: uint64 slot <- 0;
+    $var: NatPermission effective;
+    $if (!nat_session_slot(e, id, &slot)) { $ret ERR_NAT_BINDING_NOT_FOUND; }
+    $if (!nat_permits(&e.sessions[slot].mask, NAT_MAY_ELEVATE) || e.sessions[slot].state == NAT_STATE_ALLOCATED) { $ret ERR_NAT_ELEVATION_DENIED; }
+    nat_effective_permissions(wanted, wanted, &e.policy, &effective);
+    e.sessions[slot].mask.operations <- effective.operations;
+    e.sessions[slot].mask.domain <- effective.domain;
+    e.sessions[slot].mask.elevated <- effective.elevated;
+    e.sessions[slot].state <- NAT_STATE_ELEVATED;
+    $ret 0;
+}
+
+# ends a session at once
+$fn:"nat_engine_revoke"(&NatEngine e, uint64 id) -> int64 {
+    $var: uint64 slot <- 0;
+    $if (!nat_session_slot(e, id, &slot)) { $ret ERR_NAT_BINDING_NOT_FOUND; }
+    nat_session_free(e, slot);
+    nat_remove(&e.table, slot);
+    e.stats.revoked += 1;
+    $ret 0;
+}
+
+# looks at no more than budget slots and ends the sessions whose time has run out; answers their number
+$fn:"nat_engine_expire"(&NatEngine e, uint64 now, uint64 budget) -> uint64 {
+    $var: uint64 looked <- 0;
+    $var: uint64 count <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 limit <- 0;
+    $var: bool over <- false;
+    $while (looked < budget && looked < e.sessions.len()) {
+        i <- e.cursor % e.sessions.len();
+        e.cursor <- i + 1;
+        looked += 1;
+        $if (e.table.slots[i].live != 0 && now >= e.table.slots[i].last) {
+            limit <- nat_timeout(&e.table, i);
+            $if (e.sessions[i].state == NAT_STATE_ALLOCATED) { limit <- NAT_UNUSED_SECONDS; }
+            over <- now - e.table.slots[i].last >= limit;
+            $if (over) {
+                nat_session_free(e, i);
+                nat_remove(&e.table, i);
+                e.stats.expired += 1;
+                count += 1;
+            }
+        }
+    }
+    $ret count;
+}
+
+# ends every session and answers their number
+$fn:"nat_engine_flush"(&NatEngine e) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 count <- 0;
+    $while (i < e.sessions.len()) {
+        $if (e.table.slots[i].live != 0) {
+            nat_session_free(e, i);
+            nat_remove(&e.table, i);
+            e.stats.revoked += 1;
+            count += 1;
+        }
+        i += 1;
+    }
+    $ret count;
+}

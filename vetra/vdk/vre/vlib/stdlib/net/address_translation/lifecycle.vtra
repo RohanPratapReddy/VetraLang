@@ -1,0 +1,35 @@
+$lang: 6;
+# lifecycle.vtra : the lifecycle of a session (design document section 10). A machine value starts unbound; an event
+# that is not allowed in the current state answers false and changes nothing.
+
+$struct: $state_nat_unbound { uint32 id <- 0; }
+$struct: $state_nat_binding_allocated { uint32 id <- 1; }
+$struct: $state_nat_translating_active { uint32 id <- 2; }
+$struct: $state_nat_elevated_privileged { uint32 id <- 3; }
+$struct: $state_nat_revoking_critical { uint32 id <- 4; }
+$struct: $state_nat_expired { uint32 id <- 5; }
+
+$const: uint64 NAT_STATE_UNBOUND <- 0;
+$const: uint64 NAT_STATE_ALLOCATED <- 1;
+$const: uint64 NAT_STATE_ACTIVE <- 2;
+$const: uint64 NAT_STATE_ELEVATED <- 3;
+$const: uint64 NAT_STATE_REVOKING <- 4;
+$const: uint64 NAT_STATE_EXPIRED <- 5;
+
+$stmac: ($name <- "nat_binding_lifecycle_fsm"; $model <- "network-nat") {
+    $states: [$struct:$state_nat_unbound, $struct:$state_nat_binding_allocated, $struct:$state_nat_translating_active,
+        $struct:$state_nat_elevated_privileged, $struct:$state_nat_revoking_critical, $struct:$state_nat_expired];
+    $init: $struct:$state_nat_unbound;
+
+    $transition: (from: $state_nat_unbound, to: $state_nat_binding_allocated, on: bind);
+    $transition: (from: $state_nat_binding_allocated, to: $state_nat_translating_active, on: first_packet);
+    $transition: (from: $state_nat_translating_active, to: $state_nat_elevated_privileged, on: elevate);
+    $transition: (from: $state_nat_binding_allocated, to: $state_nat_revoking_critical, on: revoke);
+    $transition: (from: $state_nat_translating_active, to: $state_nat_revoking_critical, on: revoke);
+    $transition: (from: $state_nat_elevated_privileged, to: $state_nat_revoking_critical, on: revoke);
+    $transition: (from: $state_nat_binding_allocated, to: $state_nat_expired, on: time_out);
+    $transition: (from: $state_nat_translating_active, to: $state_nat_expired, on: time_out);
+    $transition: (from: $state_nat_elevated_privileged, to: $state_nat_expired, on: time_out);
+    $transition: (from: $state_nat_expired, to: $state_nat_unbound, on: reclaim);
+    $transition: (from: $state_nat_revoking_critical, to: $state_nat_unbound, on: reclaim);
+}

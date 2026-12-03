@@ -1,0 +1,101 @@
+$lang: 6;
+# fragments.vtra : later fragments of a datagram carry no ports, so the address change made to the first fragment is
+# remembered by (source, destination, identification, protocol) for thirty seconds and applied to the rest (design
+# document section 6.2). The table is a buffer of the caller. A later fragment that arrives before its first is
+# refused; nothing is queued or reassembled. A later fragment that could overwrite the transport header is refused.
+# Entries hold addresses, not binding slots, so a reused slot cannot redirect a datagram.
+
+$import: ./errors;
+$import: ./checksum;
+$import: ./icmp_errors;
+
+$const: uint64 NAT_FRAGMENT_SECONDS <- 30;
+
+$struct:NatFragment {
+    uint64 live;
+    uint64 source;
+    uint64 destination;
+    uint64 identification;
+    uint64 protocol;
+    uint64 side;
+    uint64 replacement;
+    uint64 expires;
+}
+
+$fn:"nat_fragment_init"(&[NatFragment] cache) {
+    $var: uint64 i <- 0;
+    $while (i < cache.len()) { cache[i].live <- 0; i += 1; }
+    $ret;
+}
+
+$fn:"nat_fragment_find"(&[NatFragment] cache, uint64 source, uint64 destination, uint64 identification, uint64 protocol, uint64 now) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < cache.len()) {
+        $if (cache[i].live != 0 && now < cache[i].expires && cache[i].source == source && cache[i].destination == destination
+            && cache[i].identification == identification && cache[i].protocol == protocol) { $ret i + 1; }
+        i += 1;
+    }
+    $ret 0;
+}
+
+# records the change made to a first fragment. The addresses are those before the rewrite; side 0 replaces the source
+# and side 1 the destination. A full table, or a different change already recorded for the same datagram, is refused.
+$fn:"nat_fragment_remember"(&[NatFragment] cache, uint64 source, uint64 destination, uint64 identification, uint64 protocol,
+    uint64 side, uint64 replacement, uint64 now) -> int64 {
+    $var: uint64 at <- nat_fragment_find(cache, source, destination, identification, protocol, now);
+    $var: uint64 i <- 0;
+    $if (side > 1 || replacement > 0xFFFFFFFF || identification > 0xFFFF) { $ret ERR_NAT_INVALID_CONFIG; }
+    $if (at != 0) {
+        $if (cache[at - 1].side != side || cache[at - 1].replacement != replacement) { $ret ERR_NAT_FRAGMENT_REASSEMBLY_FAILED; }
+    } $else {
+        $while (i < cache.len()) {
+            $if (cache[i].live == 0 || now >= cache[i].expires) { at <- i + 1; $break; }
+            i += 1;
+        }
+        $if (at == 0) { $ret ERR_NAT_FRAGMENT_REASSEMBLY_FAILED; }
+    }
+    cache[at - 1].live <- 1;
+    cache[at - 1].source <- source;
+    cache[at - 1].destination <- destination;
+    cache[at - 1].identification <- identification;
+    cache[at - 1].protocol <- protocol;
+    cache[at - 1].side <- side;
+    cache[at - 1].replacement <- replacement;
+    cache[at - 1].expires <- now + NAT_FRAGMENT_SECONDS;
+    $ret 0;
+}
+
+# rewrites a later fragment in place
+$fn:"nat_fragment_rewrite"(&[NatFragment] cache, &[uint8] packet, uint64 now) -> int64 {
+    $var: uint64 header <- 0;
+    $var: uint64 total <- 0;
+    $var: uint64 offset <- 0;
+    $var: uint64 protocol <- 0;
+    $var: uint64 least <- 8;
+    $var: uint64 at <- 0;
+    $var: uint64 where <- 0;
+    $var: uint64 sum <- 0;
+    $var: uint64 new <- 0;
+    $var: uint64 i <- 0;
+    $if (packet.len() < 20 || (packet[0] >&s 4) != 4) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+    header <- ((packet[0] & 15) as uint64) * 4;
+    total <- nat_word(packet, 2);
+    $if (header < 20 || total <= header || total > packet.len()) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+    $if (nat_sum(packet[0:header]) != 0xFFFF) { $ret ERR_NAT_CHECKSUM_INVALID; }
+    offset <- (nat_word(packet, 6) & 0x1FFF) * 8;
+    protocol <- packet[9] as uint64;
+    $if (protocol == 6) { least <- 20; }
+    $if (offset < least || offset + (total - header) > 65535 - header) { $ret ERR_NAT_FRAGMENT_REASSEMBLY_FAILED; }
+    at <- nat_fragment_find(cache, nat_address_at(packet, 12), nat_address_at(packet, 16), nat_word(packet, 4), protocol, now);
+    $if (at == 0) { $ret ERR_NAT_FRAGMENT_REASSEMBLY_FAILED; }
+    where <- 12 + cache[at - 1].side * 4;
+    sum <- nat_word(packet, 10);
+    $while (i < 4) {
+        new <- (cache[at - 1].replacement >&s (16 - i * 8)) & 0xFFFF;
+        sum <- nat_checksum_update(sum, nat_word(packet, where + i), new);
+        nat_put_word(packet, where + i, new);
+        i += 2;
+    }
+    nat_put_word(packet, 10, sum);
+    $ret 0;
+}

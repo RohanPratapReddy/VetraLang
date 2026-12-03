@@ -1,0 +1,31 @@
+$lang: 6;
+# permissions.vtra : the permission mask of a session (design document section 9): one bit per verb. Combining masks
+# can only remove rights.
+
+$const: uint64 NAT_MAY_KEEP_ALIVE <- 1;
+$const: uint64 NAT_MAY_CREATE <- 2;
+$const: uint64 NAT_MAY_FORWARD <- 4;
+$const: uint64 NAT_MAY_REVERSE <- 8;
+$const: uint64 NAT_MAY_LOOK <- 16;
+$const: uint64 NAT_MAY_ELEVATE <- 32;
+$const: uint64 NAT_MAY_REVOKE <- 64;
+$const: uint64 NAT_MAY_EXPIRE <- 128;
+
+$struct:NatPermission {
+    uint64 operations;
+    uint64 domain;
+    bool elevated;
+}
+
+# the rights present in all three masks, in the domain of the policy
+$fn:"nat_effective_permissions"(&NatPermission ingress, &NatPermission egress, &NatPermission policy, &NatPermission out) {
+    $var: uint64 operations <- ingress.operations & egress.operations & policy.operations;
+    $var: bool elevated <- ingress.elevated && egress.elevated && policy.elevated;
+    $var: uint64 domain <- policy.domain;
+    out.operations <- operations;
+    out.domain <- domain;
+    out.elevated <- elevated;
+    $ret;
+}
+
+$fn:"nat_permits"(&NatPermission mask, uint64 right) -> bool { $ret (mask.operations & right) == right; }

@@ -1,0 +1,179 @@
+$lang: 6;
+# icmp_errors.vtra : translation of the error messages of the control protocol (types 3, 11 and 12), which carry a copy
+# of the header of the packet they complain about (design document section 6.3, RFC 5508). The outer address, the
+# carried address and port and all affected checksums are rewritten together. A message whose carried packet matches
+# no binding, or that cannot be rewritten completely, is refused: forwarding it would show internal addresses. Nothing
+# is written before the whole message has been checked. An error message does not refresh a binding.
+
+$import: ./errors;
+$import: ./checksum;
+$import: ./bindings;
+
+$struct:NatCarried {
+    uint64 outer_length;
+    uint64 total;
+    uint64 inner;
+    uint64 inner_length;
+    uint64 transport;
+    uint64 available;
+    uint64 protocol;
+    uint64 source;
+    uint64 destination;
+    uint64 source_port;
+    uint64 destination_port;
+    uint64 echo_type;
+}
+
+$fn:"nat_address_at"(&[uint8] b, uint64 at) -> uint64 { $ret (nat_word(b, at) <&s 16) | nat_word(b, at + 2); }
+
+$fn:"nat_put_address"(&[uint8] b, uint64 at, uint64 v) {
+    nat_put_word(b, at, (v >&s 16) & 0xFFFF);
+    nat_put_word(b, at + 2, v & 0xFFFF);
+    $ret;
+}
+
+# true for a control protocol packet of an error type
+$fn:"nat_is_error_message"(&[uint8] packet) -> bool {
+    $var: uint64 header <- 0;
+    $if (packet.len() < 20 || (packet[0] >&s 4) != 4 || packet[9] != 1) { $ret false; }
+    header <- ((packet[0] & 15) as uint64) * 4;
+    $if (header < 20 || packet.len() < header + 8) { $ret false; }
+    $ret packet[header] == 3 || packet[header] == 11 || packet[header] == 12;
+}
+
+# checks an error message and describes the packet it carries
+$fn:"nat_error_parse"(&[uint8] packet, &NatCarried c) -> int64 {
+    $var: uint64 header <- 0;
+    $var: uint64 total <- 0;
+    $var: uint64 inner <- 0;
+    $var: uint64 size <- 0;
+    $var: uint64 at <- 0;
+    $if (!nat_is_error_message(packet)) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+    header <- ((packet[0] & 15) as uint64) * 4;
+    total <- nat_word(packet, 2);
+    $if (total > packet.len() || total < header + 8 + 28) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+    $if (nat_sum(packet[0:header]) != 0xFFFF || nat_sum(packet[header:total]) != 0xFFFF) { $ret ERR_NAT_CHECKSUM_INVALID; }
+    $if ((nat_word(packet, 6) & 0x3FFF) != 0) { $ret ERR_NAT_FRAGMENT_REASSEMBLY_FAILED; }
+    inner <- header + 8;
+    $if ((packet[inner] >&s 4) != 4) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+    size <- ((packet[inner] & 15) as uint64) * 4;
+    $if (size < 20 || total - inner < size + 8) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+    $if ((nat_word(packet, inner + 6) & 0x1FFF) != 0) { $ret ERR_NAT_FRAGMENT_REASSEMBLY_FAILED; }
+    at <- inner + size;
+    c.outer_length <- header;
+    c.total <- total;
+    c.inner <- inner;
+    c.inner_length <- size;
+    c.transport <- at;
+    c.available <- total - at;
+    c.protocol <- packet[inner + 9] as uint64;
+    c.source <- nat_address_at(packet, inner + 12);
+    c.destination <- nat_address_at(packet, inner + 16);
+    c.echo_type <- 0;
+    $if (c.protocol == 6 || c.protocol == 17) {
+        c.source_port <- nat_word(packet, at);
+        c.destination_port <- nat_word(packet, at + 2);
+    } $else $if (c.protocol == 1) {
+        $if (packet[at] != 0 && packet[at] != 8) { $ret ERR_NAT_NOT_SUPPORTED; }
+        c.echo_type <- packet[at] as uint64;
+        c.source_port <- nat_word(packet, at + 4);
+        c.destination_port <- c.source_port;
+    } $else { $ret ERR_NAT_UNSUPPORTED_PROTOCOL; }
+    $ret 0;
+}
+
+# replaces one endpoint of the carried packet and the matching outer address, then repairs the checksums. side is 0 for
+# the source of the carried packet (the outer destination follows) and 1 for its destination (the outer source follows).
+$fn:"nat_error_apply"(&[uint8] packet, &NatCarried c, uint64 side, uint64 address, uint64 port) {
+    $var: uint64 inner_at <- c.inner + 12 + side * 4;
+    $var: uint64 outer_at <- 16 - side * 4;
+    $var: uint64 inner_sum <- nat_word(packet, c.inner + 10);
+    $var: uint64 outer_sum <- nat_word(packet, 10);
+    $var: uint64 sum_at <- 0;
+    $var: uint64 port_at <- 0;
+    $var: uint64 sum <- 0;
+    $var: uint64 old <- 0;
+    $var: uint64 new <- 0;
+    $var: uint64 i <- 0;
+    $var: bool present <- false;
+    $var: bool pseudo <- true;
+    $if (c.protocol == 6) {
+        port_at <- c.transport + side * 2;
+        sum_at <- c.transport + 16;
+        present <- c.available >= 18;
+    } $else $if (c.protocol == 17) {
+        port_at <- c.transport + side * 2;
+        sum_at <- c.transport + 6;
+        present <- nat_word(packet, c.transport + 6) != 0;
+    } $else {
+        port_at <- c.transport + 4;
+        sum_at <- c.transport + 2;
+        present <- true;
+        pseudo <- false;
+    }
+    $if (present) { sum <- nat_word(packet, sum_at); }
+    $while (i < 4) {
+        new <- (address >&s (16 - i * 8)) & 0xFFFF;
+        old <- nat_word(packet, inner_at + i);
+        inner_sum <- nat_checksum_update(inner_sum, old, new);
+        $if (present && pseudo) { sum <- nat_checksum_update(sum, old, new); }
+        nat_put_word(packet, inner_at + i, new);
+        old <- nat_word(packet, outer_at + i);
+        outer_sum <- nat_checksum_update(outer_sum, old, new);
+        nat_put_word(packet, outer_at + i, new);
+        i += 2;
+    }
+    old <- nat_word(packet, port_at);
+    $if (present) { sum <- nat_checksum_update(sum, old, port); }
+    nat_put_word(packet, port_at, port);
+    $if (present) {
+        $if (c.protocol == 17 && sum == 0) { sum <- 0xFFFF; }
+        nat_put_word(packet, sum_at, sum);
+    }
+    nat_put_word(packet, c.inner + 10, inner_sum);
+    nat_put_word(packet, 10, outer_sum);
+    nat_put_word(packet, c.outer_length + 2, 0);
+    nat_put_word(packet, c.outer_length + 2, nat_checksum(packet[c.outer_length:c.total]));
+    $ret;
+}
+
+# an error arriving from outside about a packet this translator sent outward. *slot is the binding.
+$fn:"nat_error_inward"(&NatTable t, &[uint8] packet, &uint64 slot) -> int64 {
+    $var: NatCarried c;
+    $var: uint64 peer_port <- 0;
+    $var: uint64 found <- 0;
+    $var: int64 status <- nat_error_parse(packet, &c);
+    $if (status != 0) { $ret status; }
+    $if (c.protocol == 1) {
+        $if (c.echo_type != 8) { $ret ERR_NAT_ICMP_ERROR_UNMATCHED; }
+    } $else { peer_port <- c.destination_port; }
+    $if (nat_address_at(packet, 16) != c.source) { $ret ERR_NAT_ICMP_ERROR_UNMATCHED; }
+    found <- nat_find_reverse(t, c.protocol, c.destination, peer_port, c.source, c.source_port);
+    $if (found == 0) { $ret ERR_NAT_ICMP_ERROR_UNMATCHED; }
+    nat_error_apply(packet, &c, 0, t.slots[found - 1].flow.inside, t.slots[found - 1].flow.inside_port);
+    *slot <- found - 1;
+    $ret 0;
+}
+
+# an error sent by an inside host about a packet this translator delivered to it. Errors of other inside routers are
+# refused. *slot is the binding.
+$fn:"nat_error_outward"(&NatTable t, &[uint8] packet, &uint64 slot) -> int64 {
+    $var: NatCarried c;
+    $var: NatFlow f;
+    $var: uint64 found <- 0;
+    $var: int64 status <- nat_error_parse(packet, &c);
+    $if (status != 0) { $ret status; }
+    $if (c.protocol == 1 && c.echo_type != 0) { $ret ERR_NAT_ICMP_ERROR_UNMATCHED; }
+    $if (nat_address_at(packet, 12) != c.destination) { $ret ERR_NAT_ICMP_ERROR_UNMATCHED; }
+    f.protocol <- c.protocol;
+    f.inside <- c.destination;
+    f.inside_port <- c.destination_port;
+    f.peer <- c.source;
+    f.peer_port <- c.source_port;
+    $if (c.protocol == 1) { f.peer_port <- 0; }
+    found <- nat_find_forward(t, &f);
+    $if (found == 0) { $ret ERR_NAT_ICMP_ERROR_UNMATCHED; }
+    nat_error_apply(packet, &c, 1, t.slots[found - 1].mapped, t.slots[found - 1].mapped_port);
+    *slot <- found - 1;
+    $ret 0;
+}
