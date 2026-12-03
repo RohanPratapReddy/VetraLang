@@ -162,6 +162,8 @@ Phase from magnitude (inconsistent array): an arbitrary nonnegative array is gen
 
 Standard resolution table values (N-sample windows, bin spacing fs/N):
 
+| quantity | value |
+|---|---|
 | **Window and quantity (N = window length, DFT length N)** | |
 | Rectangular: ENBW, first sidelobe, sidelobe decay | 1.0 bins, -13.3 dB, 6 dB per octave (computed ENBW = N*sum(w**2)/sum(w)**2 = 1) |
 | Hann: ENBW, first sidelobe, sidelobe decay | 1.5 bins, -31.5 dB, 18 dB per octave (ENBW computed = 1.5) |
@@ -476,6 +478,8 @@ Computation of the eigenvector-based DFRFT: forming F^a from the eigenvector mat
 
 Eigenvalue tables of the commuting matrix S (diagonal -4 + 2*cos(2*pi*n/N), computed with a Jacobi eigensolver):
 
+| block | eigenvalues |
+|---|---|
 | **Eigenvalues of S on the even and odd parity blocks, descending, with the DFRFT orders** | |
 | N = 8, even block (orders 0, 2, 4, 6, 8) | -0.7093, -2.9176, -4.0, -5.0824, -7.2907 |
 | N = 8, odd block (orders 1, 3, 5) | -2.0, -4.0, -6.0 |
@@ -861,6 +865,8 @@ Covariance: V_g (T_r M_s x) (p, q) = exp(-2*pi*i*r*q/N)*V_g x(p - r, q - s) (shi
 
 Worked examples (computed):
 
+| example | result |
+|---|---|
 | **Exact examples on small Z_N** | |
 | WVD of x = (1, 2, 0, -1, 1) on Z_5, row n = 0 | (5, -2.2361, 2.2361, 2.2361, -2.2361), row sum 5 = 5*x[0]**2 |
 | WVD of the same x, row n = 1 | (2, 3.382, 5.618, 5.618, 3.382), row sum 20 = 5*x[1]**2 |
@@ -900,6 +906,8 @@ Redundancy and denoising: oversampling by r = M/a makes the STFT a frame whose r
 
 Comparison of discrete fractional Fourier transform definitions (properties as established above):
 
+| definition | properties |
+|---|---|
 | **Definition and its properties** | |
 | Eigenvector-based, commuting matrix S (Candan-Kutay-Ozaktas) | unitary yes, index additive yes, F^1 = DFT yes, F^2 = reversal yes, approximates the continuous FRFT yes (Hermite-like vectors for orders below N/2), fast O(N*log N) algorithm no (O(N**2) per vector) |
 | Eigenvector-based, Gram-Schmidt or Procrustes (Pei-Yeh) | unitary yes, index additive yes, F^1 = DFT yes, approximates the continuous FRFT yes, no fast algorithm; the orthonormalisation step makes the eigenvectors depend on the generator |
@@ -1137,6 +1145,8 @@ Certified COLA by exact sums: for rational windows (B-splines, rectangular, poly
 
 Cost model for direct versus FFT STFT (real operations, complex multiply-add = 8, FFT = 5*M*log2(M) + 6*M per frame with M = L):
 
+| case | cost |
+|---|---|
 | **Cost model per frame, window length L = FFT size M** | |
 | L = 256 | direct windowed DFT 524288 operations, FFT 11776, ratio 44.5 |
 | L = 512 | direct 2097152, FFT 26112, ratio 80.3 |

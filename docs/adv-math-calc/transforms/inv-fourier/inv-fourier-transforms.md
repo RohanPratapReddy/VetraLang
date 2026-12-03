@@ -169,16 +169,16 @@ Inverted Catalog Pairs (from fourier-transforms.md):
 | 1/(i*w) + pi*delta(w) | H(t) (Heaviside step) |
 | 2 / (i*w) = -2*i / w (P.V.) | sign(t) |
 | -i*pi * sign(w) | 1 / t (P.V.) |
-| -pi * | 1 / t**2 |
-| t |  |
-| t | 1 / sqrt( |
-| t | rect(t / T) (1 for |
-| t | tri(t / T) (1- |
+| -pi * \|w\| | 1 / t**2 |
+| -2 / w**2 (tempered distribution) | \|t\| |
+| sqrt(2*pi / \|w\|) | 1 / sqrt(\|t\|) |
+| T * sin(w*T/2) / (w*T/2) = T * sinc_norm(w*T/(2*pi)) | rect(t / T) (1 for \|t\|<T/2, 0 else) |
+| T * (sin(w*T/2) / (w*T/2))**2 | tri(t / T) (1-\|t\|/T for \|t\|<T) |
 | (2*pi/T) * sum_k delta(w - 2*pi*k/T) | III_T(t) = sum_n delta(t - n*T) (Dirac comb) |
 | 2*pi * delta(w - w0) | e**(i*w0*t) |
 | 1 / (a + i*w) | e**(-a*t) * H(t) (Re(a) > 0) |
 | 1 / (a - i*w) | e**(a*t) * H(-t) (Re(a) > 0) |
-| t | e**(-a* |
+| 2*a / (a**2 + w**2) | e**(-a*\|t\|) (Re(a) > 0) |
 | 1 / (a + i*w)**2 | t * e**(-a*t) * H(t) (Re(a) > 0) |
 | n! / (a + i*w)**(n+1) | t**n * e**(-a*t) * H(t) (Re(a) > 0) |
 | sqrt(pi / a) * e**(-w**2 / (4*a)) | e**(-a*t**2) (Re(a) > 0) |
@@ -187,13 +187,13 @@ Inverted Catalog Pairs (from fourier-transforms.md):
 | sqrt(pi / a) * e**(i*pi/4) * e**(-i*w**2 / (4*a)) | e**(i*a*t**2) (chirp, a > 0) |
 | w0 / ((a + i*w)**2 + w0**2) | e**(-a*t) * sin(w0*t) * H(t) |
 | (a + i*w) / ((a + i*w)**2 + w0**2) | e**(-a*t) * cos(w0*t) * H(t) |
-| (pi / a) * e**(-a* | 1 / (t**2 + a**2) (a > 0) |
-| -i*pi * sign(w) * e**(-a* | t / (t**2 + a**2) (a > 0) |
+| (pi / a) * e**(-a*\|w\|) | 1 / (t**2 + a**2) (a > 0) |
+| -i*pi * sign(w) * e**(-a*\|w\|) | t / (t**2 + a**2) (a > 0) |
 | 2*pi * e**(a*w) * H(-w) | 1 / (a + i*t) (a > 0) |
 | 2*pi * e**(-a*w) * H(w) | 1 / (a - i*t) (a > 0) |
-| (pi / (2*a**3)) * (1 + a* | 1 / (t**2 + a**2)**2 (a > 0) |
-| t | ln( |
-| -2*pi * e**(-a* | ln(t**2 + a**2) (a > 0) |
+| (pi / (2*a**3)) * (1 + a*\|w\|) * e**(-a*\|w\|) | 1 / (t**2 + a**2)**2 (a > 0) |
+| -pi / \|w\| - 2*pi*gamma_E * delta(w) | ln(\|t\|) |
+| -2*pi * e**(-a*\|w\|) / \|w\| (for w != 0) | ln(t**2 + a**2) (a > 0) |
 | pi * (delta(w - w0) + delta(w + w0)) | cos(w0*t) |
 | -i*pi * (delta(w - w0) - delta(w + w0)) | sin(w0*t) |
 | pi/2*(delta(w-w0)+delta(w+w0)) + i*w / (w0**2 - w**2) | cos(w0*t) * H(t) |
@@ -202,8 +202,8 @@ Inverted Catalog Pairs (from fourier-transforms.md):
 | pi * a * tri(w / (2*a)) (a > 0) | (sin(a*t) / t)**2 |
 | sqrt(pi / (2*a)) * (cos(w**2/(4*a)) + sin(w**2/(4*a))) | cos(a*t**2) (a > 0) |
 | sqrt(pi / (2*a)) * (cos(w**2/(4*a)) - sin(w**2/(4*a))) | sin(a*t**2) (a > 0) |
-| -i*pi * e**(- | atan(a*t) (a > 0) |
-| -i*pi * (1 - e**(- | atan(1 / t) |
+| -i*pi * e**(-\|w\|/a) / w (P.V.) | atan(a*t) (a > 0) |
+| -i*pi * (1 - e**(-\|w\|)) / w (P.V.) | atan(1 / t) |
 | (pi / a) * sech(pi*w / (2*a)) | sech(a*t) (a > 0) |
 | (pi*w / a**2) * csch(pi*w / (2*a)) | sech(a*t)**2 (a > 0) |
 | -(i*pi / a) * tanh(pi*w / (2*a)) | csch(a*t) (a > 0, P.V.) |
@@ -214,11 +214,11 @@ Inverted Catalog Pairs (from fourier-transforms.md):
 | sum_(k != 0) (i / k) * delta(w - 2*pi*k) | frac(t) - 1/2 |
 | 2 / sqrt(a**2 - w**2) * rect(w / (2*a)) | J_0(a*t) (a > 0) |
 | 2*(-i)**n * T_n(w/a) / sqrt(a**2 - w**2) * rect(w / (2*a)) | J_n(a*t) (a > 0, n >= 0) |
-| t | K_0(a* |
+| pi / sqrt(w**2 + a**2) | K_0(a*\|t\|) (a > 0) |
 | (2 / (i*w)) * e**(-w**2 / (4*a**2)) (P.V.) | erf(a*t) (a > 0) |
 | e**(i * w**3 / 3) | Ai(t) (Airy) |
 | -(i*pi / w) * rect(w / (2*a)) | Si(a*t) (a > 0) |
-| t | Ci(a* |
+| -pi / \|w\| * (1 - rect(w / (2*a))) | Ci(a*\|t\|) (a > 0) |
 | (i*w)**n * F(w) | f^(n)(t) |
 | i**n * F^(n)(w) | t**n * f(t) |
 | F^(n)(w) | (-i*t)**n * f(t) |
@@ -238,27 +238,27 @@ Inverted Catalog Pairs (from fourier-transforms.md):
 | pi * rect(w / 2) | Sinc(x) = sin(x) / x |
 | -i*pi * (delta(w - 1) - delta(w + 1)) | Sinusoid(x) = sin(x) |
 | pi * (delta(w - 1) + delta(w + 1)) | Cosine(x) = cos(x) |
-| x | Absolute(x) = |
-| x | Softsign(x) = x / (1 + |
-| y_hat(t) - y(t) | MSE(y_hat, y) = integral |
-|  | L2 Sobolev loss |
-|  | Spectral Convergence Loss |
-| integral | Characteristic Function MMD Loss |
+| -2 / w**2 | Absolute(x) = \|x\| |
+| -2*i*sign(w) * (1/\|w\| - Ci(\|w\|)*sin(\|w\|) - (pi/2 - Si(\|w\|))*cos(w)) (P.V.) | Softsign(x) = x / (1 + \|x\|) |
+| (1/(2*pi)) * integral \|Y_hat(w) - Y(w)\|**2 dw (Parseval) | MSE(y_hat, y) = integral \|y_hat(t) - y(t)\|**2 dt |
+| (1/(2*pi)) * integral \|w\|**(2*s) * \|Y_hat(w) - Y(w)\|**2 dw | L2 Sobolev loss \|\|D**s(y_hat - y)\|\|**2 |
+| \|\| \|Y_hat(w)\| - \|Y(w)\| \|\|_F / \|\| \|Y(w)\| \|\|_F | Spectral Convergence Loss |
+| integral \|phi_P(w) - phi_Q(w)\|**2 * mu(dw) | Characteristic Function MMD Loss |
 | -2*i * sin(w*d) / w**2 | Huber'(x, d) (clipped linear) |
 | e**(-i*mu*w - (1/2)*sigma**2*w**2) | Normal(mu, sigma) PDF |
 | lambda / (lambda + i*w) | Exponential(lambda) PDF |
 | (1 + i*w/beta)**(-alpha) | Gamma(alpha, beta) PDF |
 | (1 + 2*i*w)**(-k/2) | Chi-squared(k) PDF |
-| e**(-i*x0*w - gamma* | Cauchy(x0, gamma) PDF |
+| e**(-i*x0*w - gamma*\|w\|) | Cauchy(x0, gamma) PDF |
 | e**(-i*mu*w) / (1 + b**2*w**2) | Laplace(mu, b) PDF |
 | (e**(-i*w*a) - e**(-i*w*b)) / (i*w*(b - a)) | Uniform(a, b) PDF |
 | (sin(w*a/2) / (w*a/2))**2 | Triangular(-a, a) PDF |
 | e**(lambda * (e**(-i*w) - 1)) | Poisson(lambda) PMF |
 | (1 - p + p*e**(-i*w))**n | Binomial(n, p) PMF |
 | p / (1 - (1-p)*e**(-i*w)) | Geometric(p) PMF |
-| e**(- | Alpha-Stable(alpha, c) symmetric |
+| e**(-\|c*w\|**alpha) | Alpha-Stable(alpha, c) symmetric |
 | 1F1(a; a+b; -i*w) | Beta(a, b) PDF |
-| (K_(nu/2)(sqrt(nu)* | Student-t(nu) PDF |
+| (K_(nu/2)(sqrt(nu)*\|w\|) * (sqrt(nu)*\|w\|)**(nu/2)) / (Gamma(nu/2) * 2**(nu/2 - 1)) | Student-t(nu) PDF |
 | 2 * rect(w/(2*a)) / sqrt(a**2 - w**2) | J_0(a*t) (a > 0) |
 | 2*(-i)**n * T_n(w/a) * rect(w/(2*a)) / sqrt(a**2 - w**2) | J_n(a*t) (a > 0) |
 | (pi / a) * rect(w / (2*a)) | j_0(a*t) = sin(a*t)/(a*t) |
@@ -273,18 +273,18 @@ Inverted Catalog Pairs (from fourier-transforms.md):
 | i * k * F(k) | grad f(x) |
 | i * k . V_hat(k) | div V(x) |
 | i * k x V_hat(k) | curl V(x) (R**3) |
-| - | Laplacian f(x) |
-|  | 1 / |
-|  | e**(-m* |
-| V_hat_long = (k . V_hat)*k / | Helmholtz decomposition in k-space |
+| -\|\|k\|\|**2 * F(k) | Laplacian f(x) |
+| 4*pi / \|\|k\|\|**2 | 1 / \|\|x\|\| (3D Newtonian kernel) |
+| 4*pi / (\|\|k\|\|**2 + m**2) | e**(-m*\|\|x\|\|) / \|\|x\|\| (3D Yukawa kernel) |
+| V_hat_long = (k . V_hat)*k / \|\|k\|\|**2; V_hat_trans = V_hat - V_hat_long | Helmholtz decomposition in k-space |
 | (i*w*I - A)**(-1) (for Hurwitz A) | e**(t*A) * H(t) (matrix exponential) |
 | 2*pi * delta(w) | 1 |
 | 2*pi * i**n * delta^(n)(w) | t**n |
 | 1/(i*w) + pi*delta(w) | H(t) |
 | T * sin(w*T/2) / (w*T/2) | rect(t / T) |
 | T * (sin(w*T/2) / (w*T/2))**2 | tri(t / T) |
-| (pi / a) * e**(-a* | 1 / (t**2 + a**2) |
-| -i*pi * sign(w) * e**(-a* | t / (t**2 + a**2) |
+| (pi / a) * e**(-a*\|w\|) | 1 / (t**2 + a**2) |
+| -i*pi * sign(w) * e**(-a*\|w\|) | t / (t**2 + a**2) |
 | -i*pi * sign(w) | 1 / t |
 | 1 / (a + i*w) | e**(-a*t) * H(t) |
 | sqrt(pi/a) * e**(-w**2 / (4*a)) | e**(-a*t**2) |
@@ -292,20 +292,20 @@ Inverted Catalog Pairs (from fourier-transforms.md):
 | pi * a * tri(w / (2*a)) | (sin(a*t) / t)**2 |
 | sqrt(pi/(2*a)) * (cos(w**2/(4*a)) + sin(w**2/(4*a))) | cos(a*t**2) |
 | sqrt(pi/(2*a)) * (cos(w**2/(4*a)) - sin(w**2/(4*a))) | sin(a*t**2) |
-| -i*pi * e**(- | atan(a*t) |
+| -i*pi * e**(-\|w\|/a) / w | atan(a*t) |
 | (pi / a) * sech(pi*w / (2*a)) | sech(a*t) |
 | (pi*w / a**2) * csch(pi*w / (2*a)) | sech(a*t)**2 |
 | -(i*pi / a) * csch(pi*w / (2*a)) | tanh(a*t) |
 | -(i*pi / a) * tanh(pi*w / (2*a)) | csch(a*t) |
 | -(i*pi / a) * coth(pi*w / (2*a)) | coth(a*t) |
-| -(2*i / w) * K_0( | asinh(t) (tempered dist.) |
+| -(2*i / w) * K_0(\|w\|) (P.V., via derivative 1/sqrt(t**2+1) -> 2*K_0(\|w\|)) | asinh(t) (tempered dist.) |
 | (2 / (i*w)) * e**(-w**2 / (4*a**2)) | erf(a*t) |
 | 2*pi*delta(w) - (2 / (i*w)) * e**(-w**2 / (4*a**2)) | erfc(a*t) |
 | -i * sqrt(pi/a) * e**(-w**2/(4*a)) * erfi(b*w / (2*sqrt(a*(a+b**2)))) | e**(-a*t**2) * erf(b*t) |
-| 2 * K_0(a* | 1 / sqrt(t**2 + a**2) |
+| 2 * K_0(a*\|w\|) | 1 / sqrt(t**2 + a**2) |
 | pi * J_0(a*w) | 1 / sqrt(a**2 - t**2) * rect(t / (2*a)) |
-| (1/ | ReLU (=ReLUActivation): max(0,z); z=ai*x+bi |
-| (1/ | ELU: z if z>=0 else (exp(z)-1)/a; z=ai*x+bi |
+| (1/\|ai\|)*e**(i*w*bi/ai) * (-1/(w/ai)**2 + i*pi*delta'(w/ai)) (tempered distribution) | ReLU (=ReLUActivation): max(0,z); z=ai*x+bi |
+| (1/\|ai\|)*e**(i*w*bi/ai) * (-1/(w/ai)**2 + 1/(a*(1 + i*w/ai)) + ...) (tempered distribution) | ELU: z if z>=0 else (exp(z)-1)/a; z=ai*x+bi |
 | tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SLU) | SLU: a*z if z>=0 else b*log(1+exp(z))-c; z=ai*x+bi |
 | tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for ReSP) | ReSP: a*z+log(2) if z>=0 else log(1+exp(z)); z=ai*x+bi |
 | tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for PReNU | PReNU: z-a*log(z+1) if z>=0 else 0; z=ai*x+bi |
@@ -322,11 +322,11 @@ Inverted Catalog Pairs (from fourier-transforms.md):
 | tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for OAF) | OAF: max(0,z)+z*sigma(z); z=ai*x+bi |
 | tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for FlattedTSwish) | FlattedTSwish: max(0,z)*sigma(z)+T; z=ai*x+bi |
 | tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for RePU | RePU: z**p if z>=0 else 0; z=ai*x+bi |
-| -2*i * (Ci( | LogLU: sign(x)*log(1+abs(x)) (no ai/bi stage) |
+| -(2*i / w) * ((pi/2 - Si(\|w\|))*sin(\|w\|) - Ci(\|w\|)*cos(w)) (tempered distribution via LogLU' = 1/(1+\|x\|)) | LogLU: sign(x)*log(1+abs(x)) (no ai/bi stage) |
 | gain * e**(-i*w*alpha) * (pi*delta(w) - i*pi*beta*csch(pi*beta*w)) | Sigmoid / SigmoidActivation: gain*sigma((x-alpha)/beta) |
 | tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for GainSigmoidActivation) | GainSigmoidActivation: gain/(1+alpha*exp(-beta*x)) |
-| (gain/ | Tanh / TanhActivation: gain*tanh(a*x+b) |
-| (gain/ | ArcTanActivation: gain*atan(a*x+b) |
+| (gain/\|a\|)*e**(i*w*b/a) * (-i*pi*csch(pi*w/(2*a))) | Tanh / TanhActivation: gain*tanh(a*x+b) |
+| (gain/\|a\|)*e**(i*w*b/a) * (-i*pi*e**(-\|w/a\|)/(w/a)) (P.V.) | ArcTanActivation: gain*atan(a*x+b) |
 | tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SigmoidAlgebraic) | SigmoidAlgebraic: sigma(t) |
 | tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for TripleStateSigmoidActivation) | TripleStateSigmoidActivation: gain*sigma(x)*(sigma(x)+sigma(x-a)+sigma(x-b)) |
 | Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for SRSActivation | SRSActivation: x/(x/a+exp(-x/b)) |
@@ -400,39 +400,39 @@ Inverted Catalog Pairs (from fourier-transforms.md):
 | piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for HardReLUE | HardReLUE: a*(e**x - 1) for x < 0; x*(1 + a*(x+1)/2) for 0 <= x < 1; x*(1+a) for x >= 1 |
 | tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for ELiSH) | ELiSH: x*sigma(x) for x >= 0 else (e**x - 1)*sigma(x) |
 | tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for HardELiSH | HardELiSH: x*h for x >= 0 else h*(e**x - 1), h = clamp((x+1)/2, 0, 1) |
-| piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for LSReLU | LSReLU: x/(1+\ |
-| tempered distribution (-i*pi*csch / STFT-windowed FFT for EACU) | EACU: b*x for x >= 0 else a*x*tanh(ln(1 + \ |
+| piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for LSReLU | LSReLU: x/(1+\|x\|) for x <= 0; x for 0 < x < b; log(a*x+1) + \|log(a*b+1) - b\| for x >= b |
+| tempered distribution (-i*pi*csch / STFT-windowed FFT for EACU) | EACU: b*x for x >= 0 else a*x*tanh(ln(1 + \|a\|**x)) |
 | piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for LReLU | LReLU: cosh(x) for x > 0; -cosh(x) for x <= 0 |
-| tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for IpLU | IpLU: x for x >= 0 else 1/(1+\ |
+| tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for IpLU | IpLU: x for x >= 0 else 1/(1+\|x\|**a) |
 | tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for PoLU | PoLU: x for x >= 0 else (1-x)**(-a) |
 | multidimensional k-space / FFT along feature dim (or characteristic-function spectrum) for SoftmaxActivation | SoftmaxActivation: p_i = e**(x_i)/sum_k e**(x_k) |
 | multidimensional k-space / FFT along feature dim (or characteristic-function spectrum) for BetaSoftmaxActivation | BetaSoftmaxActivation: p_i = e**(beta*x_i)/sum_k e**(beta*x_k) |
 | multidimensional k-space / FFT along feature dim (or characteristic-function spectrum) for SoftMax2d | SoftMax2d: p = softmax(x_flat/T) over the H*W positions of each (n,c) map |
 | multidimensional k-space / FFT along feature dim (or characteristic-function spectrum) for SoftMin | SoftMin: p_i = e**(-x_i)/sum_k e**(-x_k) |
 | multidimensional k-space / FFT along feature dim (or characteristic-function spectrum) for LogSumExp | LogSumExp: m + ln(sum_k e**(x_k - m)), m = max(x) |
-| tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for Sparsemax | Sparsemax: max(x - tau, 0), tau = (sum_{i in S} x_i - 1)/\ |
+| tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for Sparsemax | Sparsemax: max(x - tau, 0), tau = (sum_{i in S} x_i - 1)/\|S\|, S = {i: 1 + k*x_(k) > sum_{j<=k} x_(j)} |
 | tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for Entmax1_5 | Entmax1_5: p_i = max(x_i/2 - tau, 0)**2 with sum p = 1 |
 | multidimensional k-space / FFT along feature dim (or characteristic-function spectrum) for EntmaxBisect | EntmaxBisect: p_i = max((alpha-1)*(x_i - tau), 0)**(1/(alpha-1)) with sum p = 1 (tau by 50-step bisection) |
 | tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for SQMAX | SQMAX: y_i = (x_i+shift)**2/(sum_k (x_k+shift)**2 + 1e-10) |
 | tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for SoftPlus) | SoftPlus: ln(1 + e**x) |
 | Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for Exponential | Exponential: e**(-x) |
 | tempered distribution (-i*pi*csch / STFT-windowed FFT for ETanh) | ETanh: a*e**x*tanh(x) |
-| tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for Symexp | Symexp: sign(x)*(e**\ |
-| tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for LAF | LAF: 1 + sign(x)*ln(\ |
+| tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for Symexp | Symexp: sign(x)*(e**\|x\| - 1) |
+| tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for LAF | LAF: 1 + sign(x)*ln(\|x\|) |
 | tempered distribution (-i*pi*csch / STFT-windowed FFT for LogCosh) | LogCosh: ln(cosh(x)) |
 | tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for GudermannianFunction | GudermannianFunction: (2/pi)*atan(sinh(x)) |
 | tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for Arctid | Arctid: atan(x)**2 - x |
 | tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for CombHSine | CombHSine: sinh(a*x) + asinh(a*x) |
-| tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for ModifiedArcSinh | ModifiedArcSinh: (1/12)*asinh(x)*sqrt(\ |
+| tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for ModifiedArcSinh | ModifiedArcSinh: (1/12)*asinh(x)*sqrt(\|x\|) |
 | tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for HyperSinh | HyperSinh: sinh(x)/3 for x > 0 else x**3/4 |
 | tempered distribution (-i*pi*csch / STFT-windowed FFT for HcLSH) | HcLSH: ln(cosh(x) + x*cosh(x/2)) for x >= 0 else ln(cosh(x)) + x |
 | tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for HybridReLUSigmoid) | HybridReLUSigmoid: relu(x) + x*sigma(x) |
 | weighted sum of shifted Dirac impulses delta(w +- k*w0) (or windowed sinc lobes) for Snake | Snake: x + (1 - cos(2*alpha*x))/(2*alpha) = x + sin(alpha*x)**2/alpha |
 | tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for SBAF | SBAF: 1/(1 + k*xc**alpha*(1-xc)**(1-alpha)), xc = clamp(x,0,1) |
-| tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for PUAF | PUAF: \ |
+| tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for PUAF | PUAF: \|x\|**a for x > c; \|x\|**a*g(x) for -c <= x <= c, g = (c+x)**b/((c+x)**b + (c-x)**b); 0 for x < -c |
 | Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for ArandaOrdaz | ArandaOrdaz: 1 - (1 + a*e**x)**(-1/a) |
 | Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for PMAF | PMAF: C*(1 - v**2)*e**(-v**2/2), v = x + a*sign(x), C = (2/sqrt(3))*pi**(-1/4) |
-| Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for PRBF | PRBF: exp(-((x - 2*a*sign(x))/b)**2) for \ |
+| Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for PRBF | PRBF: exp(-((x - 2*a*sign(x))/b)**2) for \|x\| > a else exp(-(x/b)**2) |
 | spherical Bessel j_n(w) / Hermite-Gaussian / delta^(n)(w) spectral expansion for Polyexp | Polyexp: P(x)*e**(-beta*x**2), P = sum_i a_i*x**i |
 | Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for Wave | Wave: (1 - x**2)*e**(-a*x**2) |
 | spherical Bessel j_n(w) / Hermite-Gaussian / delta^(n)(w) spectral expansion for NCU | NCU: x - x**3 |
@@ -450,13 +450,13 @@ Inverted Catalog Pairs (from fourier-transforms.md):
 | tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for ChaoticActivations) | ChaoticActivations (mode hcaf): along dim of size n, a=sigma(x), c_0 = r*a*(1-a), c_{t+1} = r*c_t*(1-c_t), out_t = sum_j c_t[j] (t=0..n-1) |
 | weighted sum of shifted Dirac impulses delta(w +- k*w0) (or windowed sinc lobes) for ChaoticActivations | ChaoticActivations (mode fcaf): y = r*x*(1-x) + x + a - (b/(2*pi))*sin(2*pi*x) + e**(-c*x**2) + d, then roll(y, 1, dim) |
 | weighted sum of shifted Dirac impulses delta(w +- k*w0) (or windowed sinc lobes) for ChaoticActivations | ChaoticActivations (mode ccaf): y = a*sin(pi*b*sin(pi*x)), then roll(y, 1, dim) |
-| tempered distribution (-i*pi*csch / STFT-windowed FFT for ECTR) | ECTR: mode regular: max(tanh(ln(\ |
+| tempered distribution (-i*pi*csch / STFT-windowed FFT for ECTR) | ECTR: mode regular: max(tanh(ln(\|x\|+eps)), relu(x)) = x for x > 0; (x**2-1)/(x**2+1) for x < -1; 0 for -1 <= x <= 0; mode lstm: a*(tanh(x**2) + relu(x)) |
 | tempered distribution (-i*pi*csch / STFT-windowed FFT for KDAC) | KDAC: p=a*x, s=tanh(x), bz=b*x; h_min(u,v)=clamp(0.5+0.5*(u-v)/c,0,1), h_max(u,v)=clamp(0.5-0.5*(u-v)/c,0,1); q=h_min(bz,s); r = p if x > 0 else bz*(1-q) + s*h_max(q,s) + k*q*(1-q); w = h_max(p,r); y = p*(1-w) + r*w + k*w*(1-w) |
 | tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for kWTA | kWTA: x_i if i in topk(x, k, dim) else 0 |
 | tempered distribution via F{f'} = i*w*F(w) or windowed FFT / Gauss-Kronrod oscillatory quadrature for VBAF | VBAF: sqrt(mean((x - mean(x))**2) + 1e-8) along dim (keepdim) |
 | tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for VAFSplineInterpolationAF) | VAFSplineInterpolationAF: y = a0 + sum_{i=1..k} a_i*f(b_i*x + c_i); f frozen base (relu/sigmoid/tanh, complex-aware), per-element a0,a_i,b_i,c_i |
 | piecewise tempered distribution (-1/w**2, delta, delta' terms) or compactly-supported sinc/B-spline spectrum for DY_ReLU | DY_ReLU: y = max_{i=0..k-1}(a_i*x + b_i), per-element a_i,b_i |
-| tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for RandNNAcT) | RandNNAcT: mode-dependent, per-element a,b, norm over `dim`: sigmoid: y = sigma(a*x+b); sin: y = sin(a*x+b); exp: y = exp(-a*r), r = \ |
+| tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for RandNNAcT) | RandNNAcT: mode-dependent, per-element a,b, norm over `dim`: sigmoid: y = sigma(a*x+b); sin: y = sin(a*x+b); exp: y = exp(-a*r), r = \|\|x-b\|\|_2 over dim (keepdim); step: y = 1[a*x+b<=0]; mod: y = sqrt(r**2 + b**2), r = \|\|x-a\|\|_2 |
 | Gaussian / Lorentzian / resolvent spectrum via numerical quadrature or FFT for KernelAcT | KernelAcT: y = sum_{j=1..D} a_j*exp(-gamma*(x-d_j)**2); d_j = linspace(-B,B,D) fixed, gamma = 1/(6*Delta**2), Delta = 2B/(D-1); per-element a_j (Gaussian kernel activation function) |
 | tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for EIS_General) | EIS_General: y = x*sp(x)**a / (sqrt(b + c*x**2) + d*exp(-e*x) + 1e-6), sp(x) = ln(1+exp(x)); a clamped [0,1], b,c,d,e clamped >=0, each trainable per-element or fixed |
 | tempered distribution via F{f'} = i*w*F(w) (csch / delta / STFT-windowed FFT for EIS1) | EIS1: EIS_General with a=1, b=0, c=1 fixed, d,e trainable (init 0,1): y = x*sp(x)/(abs(x) + d*exp(-e*x) + 1e-6) |
@@ -629,18 +629,18 @@ Inverted Catalog Pairs (from fourier-transforms.md):
 | sqrt(2*pi) * (-i)**n * H_n(w) * e**(-w**2 / 2) | Hermite H_n(t) * e**(-t**2 / 2) |
 | (i*w - 1/2)**n / (i*w + 1/2)**(n+1) | Laguerre L_n(t) * e**(-t/2) * H(t) |
 | IFFT(FFT(p) * FFT(q)) in O(N log N) | Polynomial multiplication p(t)*q(t) via FFT |
-| U(k) = rho_hat(k) / | Poisson equation Laplacian u = -rho |
-| U(k) = F(k) / ( | Helmholtz equation (Laplacian + k0**2) u = -f |
-| U(t, k) = U(0, k) * e**(-alpha * | Heat equation du/dt = alpha * Laplacian u |
-| U(t, k) = U(0,k)*cos(c* | Wave equation d2u/dt2 = c**2 * Laplacian u |
-| U(t, k) = U(0, k) * e**(-i * | Schrodinger i*du/dt = -(1/2)*Laplacian u |
+| U(k) = rho_hat(k) / \|\|k\|\|**2 | Poisson equation Laplacian u = -rho |
+| U(k) = F(k) / (\|\|k\|\|**2 - k0**2) | Helmholtz equation (Laplacian + k0**2) u = -f |
+| U(t, k) = U(0, k) * e**(-alpha * \|\|k\|\|**2 * t) | Heat equation du/dt = alpha * Laplacian u |
+| U(t, k) = U(0,k)*cos(c*\|\|k\|\|*t) + U_t(0,k)*sin(c*\|\|k\|\|*t)/(c*\|\|k\|\|) | Wave equation d2u/dt2 = c**2 * Laplacian u |
+| U(t, k) = U(0, k) * e**(-i * \|\|k\|\|**2 * t / 2) | Schrodinger i*du/dt = -(1/2)*Laplacian u |
 | F_1D{R f(theta, .)}(w) = F_nD(w * theta) | Radon Transform R f(theta, s) (Fourier Slice) |
 | F: S(R**n) -> S(R**n) is a topological isomorphism | Schwartz space S(R**n) |
 | F: L**2 -> L**2 is unitary up to (2*pi)**(n/2) | L**2(R**n) (Plancherel) |
 | <F{T}, phi> = <T, F{phi}> | Tempered distributions S'(R**n) |
-| f in H**s <=> (1 + | Sobolev space H**s(R**n) |
+| f in H**s <=> (1 + \|\|k\|\|**2)**(s/2) * F(k) in L**2(R**n) | Sobolev space H**s(R**n) |
 | -i*pi * sign(w) | P.V.(1 / x) |
-| x |  |
+| c_(n,alpha) * \|\|k\|\|**(-alpha) | \|x\|**(alpha - n) (Riesz potential, 0 < alpha < n) |
 | X_hat[k_1..k_r] = sum x[n_1..n_r] * prod_m e**(-2*pi*i*k_m*n_m/N_m) | nD Tensor FFT over axes (d_1..d_r) |
 | commutes with FFT along other modes | Mode-m Tensor-Matrix product + FFT |
 | spectral expansion f = sum_j <f, phi_j> * phi_j, Laplacian phi_j = -lambda_j * phi_j | Covariant Laplacian on compact manifold M |
@@ -658,13 +658,13 @@ Inverted Catalog Pairs (from fourier-transforms.md):
 | M[f](s) = integral(0..inf) x**(s-1)*f(x) dx = F{f(e**u)}(i*s) | Mellin-Fourier transform on R_+^* |
 | X(e**(i*w)) = sum_(n=-inf..inf) x[n] * e**(-i*w*n) | DTFT of x[n] |
 | e**(-i*w*n0) | DTFT of delta[n - n0] |
-| a | DTFT of a**n * u[n] ( |
+| 1 / (1 - a*e**(-i*w)) | DTFT of a**n * u[n] (\|a\| < 1) |
 | e**(-i*w*(N-1)/2) * sin(w*N/2) / sin(w/2) | DTFT of rect_N[n] (0 <= n < N) |
-| X(z) | Z-Transform on unit circle z = e**(i*w) |
+| X(z)\|_(z=e**(i*w)) = DTFT{x[n]}(w) | Z-Transform on unit circle z = e**(i*w) |
 | f_hat(u) = sum_(x in F_2**n) f(x) * (-1)**(u . x) | Walsh-Hadamard Transform on F_2**n |
-| X_t = integral(-inf..inf) e**(i*w*t) dZ(w), E[ | Stationary process X_t (Cramer spectral rep.) |
+| X_t = integral(-inf..inf) e**(i*w*t) dZ(w), E[\|dZ(w)\|**2] = dF_X(w) | Stationary process X_t (Cramer spectral rep.) |
 | E[e**(i*w*X_t)] = e**(t * psi(w)) (Levy-Khintchine formula) | Levy process characteristic exponent |
-| spectral density S(w) ~ | Fractional Brownian Motion H in (0,1) |
+| spectral density S(w) ~ \|w\|**(-(2*H + 1)) | Fractional Brownian Motion H in (0,1) |
 
 ==================== SENTINEL ACTIVATION LIBRARY (INVERSE SPECTRA) ====================
 

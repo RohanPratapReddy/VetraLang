@@ -129,21 +129,21 @@ Inverted Catalog Pairs (all F(s) -> f(t) from laplace-transforms.md):
 | atan(w / s), Re(s) > 0 | sin(w*t) / t |
 | 2*w**2 / (s * (s**2 + 4*w**2)), Re(s) > 0 | sin(w*t)**2 |
 | (s**2 + 2*w**2) / (s * (s**2 + 4*w**2)), Re(s) > 0 | cos(w*t)**2 |
-| a / (s**2 - a**2), Re(s) > | sinh(a*t) |
-| s / (s**2 - a**2), Re(s) > | cosh(a*t) |
-| a / ((s + b)**2 - a**2), Re(s) > | e**(-b*t) * sinh(a*t) |
-| (s + b) / ((s + b)**2 - a**2), Re(s) > | e**(-b*t) * cosh(a*t) |
+| a / (s**2 - a**2), Re(s) > \|Re(a)\| | sinh(a*t) |
+| s / (s**2 - a**2), Re(s) > \|Re(a)\| | cosh(a*t) |
+| a / ((s + b)**2 - a**2), Re(s) > \|Re(a)\| - Re(b) | e**(-b*t) * sinh(a*t) |
+| (s + b) / ((s + b)**2 - a**2), Re(s) > \|Re(a)\| - Re(b) | e**(-b*t) * cosh(a*t) |
 | (1/(2*a))*(psi((s+2*a)/(4*a)) - psi(s/(4*a))) - 1/s, Re(s) > 0 | tanh(a*t) |
 | (1/(2*a))*(psi((s+3*a)/(4*a)) - psi((s+a)/(4*a))), Re(s) > -a | sech(a*t) |
-| t |  |
+| 1 / s**2, Re(s) > 0; bilateral: 2 / s**2 does not converge globally (split +-t) | \|t\| (causal = t) |
 | 1 / s, Re(s) > 0; bilateral: 2/s on imaginary axis P.V. | sign(t) (causal = 1) |
 | e**(-s) / (s * (1 - e**(-s))), Re(s) > 0 | floor(t) |
 | 1 / (s * (1 - e**(-s))), Re(s) > 0 | ceil(t) |
 | 1/s**2 - e**(-s)/(s*(1 - e**(-s))), Re(s) > 0 | frac(t) = t - floor(t) |
-| 1 / sqrt(s**2 + a**2), Re(s) > | J_0(a*t) (Bessel 1st kind) |
-| (sqrt(s**2 + a**2) - s)**n / (a**n * sqrt(s**2 + a**2)), Re(s) > | J_n(a*t) (n >= 0) |
-| 1 / sqrt(s**2 - a**2), Re(s) > | I_0(a*t) (Modified Bessel) |
-| (s - sqrt(s**2 - a**2))**n / (a**n * sqrt(s**2 - a**2)), Re(s) > | I_n(a*t) (n >= 0) |
+| 1 / sqrt(s**2 + a**2), Re(s) > \|Im(a)\| | J_0(a*t) (Bessel 1st kind) |
+| (sqrt(s**2 + a**2) - s)**n / (a**n * sqrt(s**2 + a**2)), Re(s) > \|Im(a)\| | J_n(a*t) (n >= 0) |
+| 1 / sqrt(s**2 - a**2), Re(s) > \|Re(a)\| | I_0(a*t) (Modified Bessel) |
+| (s - sqrt(s**2 - a**2))**n / (a**n * sqrt(s**2 - a**2)), Re(s) > \|Re(a)\| | I_n(a*t) (n >= 0) |
 | acosh(s / a) / sqrt(s**2 - a**2) (s > a > 0) | K_0(a*t) |
 | (1 / s) * e**(s**2 / (4*a**2)) * erfc(s / (2*a)), Re(s) > 0 | erf(a*t) |
 | sqrt(a) / (s * sqrt(s + a)), Re(s) > 0 | erf(sqrt(a*t)) |
@@ -152,7 +152,7 @@ Inverted Catalog Pairs (all F(s) -> f(t) from laplace-transforms.md):
 | -ln(1 + s**2) / (2 * s), Re(s) > 0 | Ci(t) |
 | -ln(1 + s/a) / s, Re(s) > 0 | Ei(-a*t) (a > 0) |
 | (s - 1)**n / s**(n+1), Re(s) > 0 | L_n(t) (Laguerre polynomial) |
-| s**(alpha - 1) / (s**alpha + a), Re(s) > | E_alpha(-a*t**alpha) (Mittag-Leffler) |
+| s**(alpha - 1) / (s**alpha + a), Re(s) > \|a\|**(1/alpha) | E_alpha(-a*t**alpha) (Mittag-Leffler) |
 | s**n * F(s) - sum_(k=0..n-1) s**(n-1-k) * f^(k)(0-) | f^(n)(t) |
 | (-1)**n * F^(n)(s) | t**n * f(t) |
 | n! / (s - a)**(n+1) | t**n * e**(a*t) |
@@ -176,7 +176,7 @@ Inverted Catalog Pairs (all F(s) -> f(t) from laplace-transforms.md):
 | sqrt(pi)*a / (2*s**(3/2)) * e**(-a**2 / (4*s)) | sin(a*sqrt(t)) |
 | e**(-a**2 / (4*s)) / sqrt(s) | cos(a*sqrt(t)) / sqrt(pi*t) |
 | Gamma(n + 1/2) / s**(n + 1/2) | t**(n - 1/2) |
-| (1/2) * ln((s + a) / (s - a)), Re(s) > | sinh(a*t) / t |
+| (1/2) * ln((s + a) / (s - a)), Re(s) > \|a\| | sinh(a*t) / t |
 | ln((s - b) / (s - a)), Re(s) > max(a, b) | (e**(a*t) - e**(b*t)) / t |
 | (1/2) * ln((s**2 + b**2) / (s**2 + a**2)), Re(s) > 0 | (cos(a*t) - cos(b*t)) / t |
 | causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for ReLU | ReLU (=ReLUActivation): max(0,z); z=ai*x+bi |
@@ -275,39 +275,39 @@ Inverted Catalog Pairs (all F(s) -> f(t) from laplace-transforms.md):
 | causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for HardReLUE | HardReLUE: a*(e**x - 1) for x < 0; x*(1 + a*(x+1)/2) for 0 <= x < 1; x*(1+a) for x >= 1 |
 | causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for ELiSH | ELiSH: x*sigma(x) for x >= 0 else (e**x - 1)*sigma(x) |
 | causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for HardELiSH | HardELiSH: x*h for x >= 0 else h*(e**x - 1), h = clamp((x+1)/2, 0, 1) |
-| causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for LSReLU | LSReLU: x/(1+\ |
-| causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for EACU | EACU: b*x for x >= 0 else a*x*tanh(ln(1 + \ |
+| causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for LSReLU | LSReLU: x/(1+\|x\|) for x <= 0; x for 0 < x < b; log(a*x+1) + \|log(a*b+1) - b\| for x >= b |
+| causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for EACU | EACU: b*x for x >= 0 else a*x*tanh(ln(1 + \|a\|**x)) |
 | causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for LReLU | LReLU: cosh(x) for x > 0; -cosh(x) for x <= 0 |
-| causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for IpLU | IpLU: x for x >= 0 else 1/(1+\ |
+| causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for IpLU | IpLU: x for x >= 0 else 1/(1+\|x\|**a) |
 | causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for PoLU | PoLU: x for x >= 0 else (1-x)**(-a) |
 | erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for SoftmaxActivation | SoftmaxActivation: p_i = e**(x_i)/sum_k e**(x_k) |
 | erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for BetaSoftmaxActivation | BetaSoftmaxActivation: p_i = e**(beta*x_i)/sum_k e**(beta*x_k) |
 | causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for SoftMax2d | SoftMax2d: p = softmax(x_flat/T) over the H*W positions of each (n,c) map |
 | erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for SoftMin | SoftMin: p_i = e**(-x_i)/sum_k e**(-x_k) |
 | erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for LogSumExp | LogSumExp: m + ln(sum_k e**(x_k - m)), m = max(x) |
-| causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for Sparsemax | Sparsemax: max(x - tau, 0), tau = (sum_{i in S} x_i - 1)/\ |
+| causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for Sparsemax | Sparsemax: max(x - tau, 0), tau = (sum_{i in S} x_i - 1)/\|S\|, S = {i: 1 + k*x_(k) > sum_{j<=k} x_(j)} |
 | causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for Entmax1_5 | Entmax1_5: p_i = max(x_i/2 - tau, 0)**2 with sum p = 1 |
 | causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for EntmaxBisect | EntmaxBisect: p_i = max((alpha-1)*(x_i - tau), 0)**(1/(alpha-1)) with sum p = 1 (tau by 50-step bisection) |
 | causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for SQMAX | SQMAX: y_i = (x_i+shift)**2/(sum_k (x_k+shift)**2 + 1e-10) |
 | causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for SoftPlus | SoftPlus: ln(1 + e**x) |
 | erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for Exponential | Exponential: e**(-x) |
 | causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for ETanh | ETanh: a*e**x*tanh(x) |
-| causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for Symexp | Symexp: sign(x)*(e**\ |
-| causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for LAF | LAF: 1 + sign(x)*ln(\ |
+| causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for Symexp | Symexp: sign(x)*(e**\|x\| - 1) |
+| causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for LAF | LAF: 1 + sign(x)*ln(\|x\|) |
 | causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for LogCosh | LogCosh: ln(cosh(x)) |
 | causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for GudermannianFunction | GudermannianFunction: (2/pi)*atan(sinh(x)) |
 | causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for Arctid | Arctid: atan(x)**2 - x |
 | causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for CombHSine | CombHSine: sinh(a*x) + asinh(a*x) |
-| causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for ModifiedArcSinh | ModifiedArcSinh: (1/12)*asinh(x)*sqrt(\ |
+| causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for ModifiedArcSinh | ModifiedArcSinh: (1/12)*asinh(x)*sqrt(\|x\|) |
 | causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for HyperSinh | HyperSinh: sinh(x)/3 for x > 0 else x**3/4 |
 | causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for HcLSH | HcLSH: ln(cosh(x) + x*cosh(x/2)) for x >= 0 else ln(cosh(x)) + x |
 | causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for HybridReLUSigmoid | HybridReLUSigmoid: relu(x) + x*sigma(x) |
 | rational s/(s**2+w**2) and w/(s**2+w**2) terms, ROC Re(s) > 0 for Snake | Snake: x + (1 - cos(2*alpha*x))/(2*alpha) = x + sin(alpha*x)**2/alpha |
 | causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for SBAF | SBAF: 1/(1 + k*xc**alpha*(1-xc)**(1-alpha)), xc = clamp(x,0,1) |
-| causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for PUAF | PUAF: \ |
+| causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for PUAF | PUAF: \|x\|**a for x > c; \|x\|**a*g(x) for -c <= x <= c, g = (c+x)**b/((c+x)**b + (c-x)**b); 0 for x < -c |
 | erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for ArandaOrdaz | ArandaOrdaz: 1 - (1 + a*e**x)**(-1/a) |
 | erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for PMAF | PMAF: C*(1 - v**2)*e**(-v**2/2), v = x + a*sign(x), C = (2/sqrt(3))*pi**(-1/4) |
-| erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for PRBF | PRBF: exp(-((x - 2*a*sign(x))/b)**2) for \ |
+| erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for PRBF | PRBF: exp(-((x - 2*a*sign(x))/b)**2) for \|x\| > a else exp(-(x/b)**2) |
 | finite rational polynomial in 1/s (sum k!*a_k / s**(k+1)), ROC Re(s) > 0 for Polyexp | Polyexp: P(x)*e**(-beta*x**2), P = sum_i a_i*x**i |
 | erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for Wave | Wave: (1 - x**2)*e**(-a*x**2) |
 | finite rational polynomial in 1/s (sum k!*a_k / s**(k+1)), ROC Re(s) > 0 for NCU | NCU: x - x**3 |
@@ -325,13 +325,13 @@ Inverted Catalog Pairs (all F(s) -> f(t) from laplace-transforms.md):
 | causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for ChaoticActivations | ChaoticActivations (mode hcaf): along dim of size n, a=sigma(x), c_0 = r*a*(1-a), c_{t+1} = r*c_t*(1-c_t), out_t = sum_j c_t[j] (t=0..n-1) |
 | rational s/(s**2+w**2) and w/(s**2+w**2) terms, ROC Re(s) > 0 for ChaoticActivations | ChaoticActivations (mode fcaf): y = r*x*(1-x) + x + a - (b/(2*pi))*sin(2*pi*x) + e**(-c*x**2) + d, then roll(y, 1, dim) |
 | rational s/(s**2+w**2) and w/(s**2+w**2) terms, ROC Re(s) > 0 for ChaoticActivations | ChaoticActivations (mode ccaf): y = a*sin(pi*b*sin(pi*x)), then roll(y, 1, dim) |
-| causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for ECTR | ECTR: mode regular: max(tanh(ln(\ |
+| causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for ECTR | ECTR: mode regular: max(tanh(ln(\|x\|+eps)), relu(x)) = x for x > 0; (x**2-1)/(x**2+1) for x < -1; 0 for -1 <= x <= 0; mode lstm: a*(tanh(x**2) + relu(x)) |
 | causal Laplace via (psi((s+2)/4) - psi(s/4))/2 - 1/s, ROC Re(s) > 0 for KDAC | KDAC: p=a*x, s=tanh(x), bz=b*x; h_min(u,v)=clamp(0.5+0.5*(u-v)/c,0,1), h_max(u,v)=clamp(0.5-0.5*(u-v)/c,0,1); q=h_min(bz,s); r = p if x > 0 else bz*(1-q) + s*h_max(q,s) + k*q*(1-q); w = h_max(p,r); y = p*(1-w) + r*w + k*w*(1-w) |
 | causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for kWTA | kWTA: x_i if i in topk(x, k, dim) else 0 |
 | causal Laplace L{f(t)*H(t)}(s) = integral(0..inf) f(t)*e**(-s*t) dt (Gauss-Laguerre quadrature if non-elementary), ROC Re(s) > sigma_0 for VBAF | VBAF: sqrt(mean((x - mean(x))**2) + 1e-8) along dim (keepdim) |
 | causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for VAFSplineInterpolationAF | VAFSplineInterpolationAF: y = a0 + sum_{i=1..k} a_i*f(b_i*x + c_i); f frozen base (relu/sigmoid/tanh, complex-aware), per-element a0,a_i,b_i,c_i |
 | causal piecewise-polynomial Laplace: sum e**(-s*t_k)*(c0/s + c1/s**2 + ...), ROC Re(s) > 0 for DY_ReLU | DY_ReLU: y = max_{i=0..k-1}(a_i*x + b_i), per-element a_i,b_i |
-| causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for RandNNAcT | RandNNAcT: mode-dependent, per-element a,b, norm over `dim`: sigmoid: y = sigma(a*x+b); sin: y = sin(a*x+b); exp: y = exp(-a*r), r = \ |
+| causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for RandNNAcT | RandNNAcT: mode-dependent, per-element a,b, norm over `dim`: sigmoid: y = sigma(a*x+b); sin: y = sin(a*x+b); exp: y = exp(-a*r), r = \|\|x-b\|\|_2 over dim (keepdim); step: y = 1[a*x+b<=0]; mod: y = sqrt(r**2 + b**2), r = \|\|x-a\|\|_2 |
 | erfc/exponential-shifted rational or Gaussian-erfc Laplace transform, ROC Re(s) > sigma_0 for KernelAcT | KernelAcT: y = sum_{j=1..D} a_j*exp(-gamma*(x-d_j)**2); d_j = linspace(-B,B,D) fixed, gamma = 1/(6*Delta**2), Delta = 2B/(D-1); per-element a_j (Gaussian kernel activation function) |
 | causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for EIS_General | EIS_General: y = x*sp(x)**a / (sqrt(b + c*x**2) + d*exp(-e*x) + 1e-6), sp(x) = ln(1+exp(x)); a clamped [0,1], b,c,d,e clamped >=0, each trainable per-element or fixed |
 | causal Laplace via geometric series in e**(-x) (digamma/polygamma/Hurwitz zeta in s, ROC Re(s) > 0); bilateral strip 0 < Re(s) < 1 for EIS1 | EIS1: EIS_General with a=1, b=0, c=1 fixed, d,e trainable (init 0,1): y = x*sp(x)/(abs(x) + d*exp(-e*x) + 1e-6) |

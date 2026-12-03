@@ -728,6 +728,8 @@ Basic Pairs Table:
 | square wave, +1 for n < N/2 and -1 for n >= N/2 (N even) | 4/(1 - W**k) for odd k; 0 for even k (including k = 0) |
 | x[n] = 1 for n >= m, 0 <= m < N (truncated step) | (W**(m*k) - 1)/(1 - W**k) for k != 0; N - m for k = 0 |
 
+| sequence x[n], n = 0..N-1 | DFT X[k] = sum_(n) x[n]*e**(-2*pi*i*n*k/N), k = 0..N-1, conditions |
+|---|---|
 | **Periodic and parity sequences** | |
 | (1 + (-1)**n)/2 (indicator of even n, N even) | (N/2)*(delta[k] + delta[k - N/2]) |
 | (1 - (-1)**n)/2 (indicator of odd n, N even) | (N/2)*(delta[k] - delta[k - N/2]) |

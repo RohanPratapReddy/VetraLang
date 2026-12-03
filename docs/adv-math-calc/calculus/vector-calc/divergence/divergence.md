@@ -804,7 +804,7 @@ Diagnosis, Method Selection And Cost Of Divergence Without A Closed Form:
 | Chebyshev dense matrix per line | O(N^2) per line, O(d*N^(d+1)) total; rounding error grows like N^2*eps for a first derivative |
 | RBF-FD per node | build O(n^3) (dense local solve, n about 2*binom(p+d,d)), apply O(n) |
 | Helmholtz or Chorin projection | one Poisson solve: FFT/DCT O(N log N), multigrid O(N), preconditioned CG O(N^(1+1/d)) |
-| Hutchinson | M JVP or VJP passes, error ~ ||J_sym||_F/sqrt(M) |
+| Hutchinson | M JVP or VJP passes, error ~ \|\|J_sym\|\|_F/sqrt(M) |
 
 Finite Difference Divergence On Structured Grids:
 

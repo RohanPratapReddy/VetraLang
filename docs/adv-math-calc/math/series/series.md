@@ -766,6 +766,8 @@ Connection Formula at z = 1: 2F1(a, b; c; z) = Gamma(c)Gamma(c - a - b)/(Gamma(c
 Barnes Integral Representation: 2F1(a, b; c; z) = Gamma(c)/(Gamma(a)Gamma(b)) * (1/(2*pi*i)) integral(-i*inf..i*inf) Gamma(a + s)Gamma(b + s)Gamma(-s)/Gamma(c + s) * (-z)**s ds, |arg(-z)| < pi
 Confluent Limit: lim_(b->inf) 2F1(a, b; c; z/b) = 1F1(a; c; z); lim_(a,b->inf) 2F1(a, b; c; z/(a*b)) = 0F1(; c; z)
 Whittaker Functions: M_(k,m)(z) = e**(-z/2)*z**(m+1/2)*1F1(m - k + 1/2; 1 + 2m; z); Kummer U(a, c, z) = Gamma(1 - c)/Gamma(a - c + 1)*1F1(a; c; z) + Gamma(c - 1)/Gamma(a)*z**(1-c)*1F1(a - c + 1; 2 - c; z)
+| name | value or identity |
+|---|---|
 | 2F1(a, b; c; 1) (Gauss) with a = 1/2, b = 1/3, c = 5 | Gamma(c)*Gamma(c - a - b)/(Gamma(c - a)*Gamma(c - b)), Re(c - a - b) > 0 |
 | Gauss's Summation Theorem | 2F1(a, b; c; 1) = Gamma(c)*Gamma(c - a - b)/(Gamma(c - a)*Gamma(c - b)), Re(c - a - b) > 0, c not in {0, -1, ...} |
 | 2F1(-n, b; c; 1) (Chu-Vandermonde) with n = 3, b = 0.7, c = 2.2 | (c - b)_n/(c)_n |

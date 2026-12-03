@@ -740,7 +740,7 @@ Diagnosis, Method Selection And Cost Of Curl Without A Closed Form:
 | situation | method and law |
 |---|---|
 | **Field type** | |
-| Analytic code F(x) of 3 inputs | automatic differentiation: the Jacobian J costs 3 JVP (forward) or 3 VJP (reverse) passes, curl F = (J32-J23, J13-J31, J21-J12) from the antisymmetric part W=(J-J**T)/2, |curl F|**2 = 2*||W||_F**2; complex-step needs 3 complex evaluations for all 9 partials |
+| Analytic code F(x) of 3 inputs | automatic differentiation: the Jacobian J costs 3 JVP (forward) or 3 VJP (reverse) passes, curl F = (J32-J23, J13-J31, J21-J12) from the antisymmetric part W=(J-J**T)/2, \|curl F\|**2 = 2*\|\|W\|\|_F**2; complex-step needs 3 complex evaluations for all 9 partials |
 | Samples on a structured grid | smooth periodic -> Fourier (curl = IFFT(i k x F_hat), error O(rho**(-N)), 1.8e-7 at N=16 and 9.7e-13 at N=24 on the checked exp(sin x) derivative); smooth non-periodic -> Chebyshev or Fourier continuation; rough -> circulation (Stokes loop) form on staggered edges |
 | Samples on scattered points or unstructured mesh | weighted least-squares gradient rows, RBF-FD or MLS (order p), SPH with kernel-gradient correction, or mesh Stokes circulation on faces; H(curl) elements for FEM fields |
 | Noisy samples | do not difference directly; use circulation over a loop (averaging), Savitzky-Golay, Tikhonov, Kalman smoother or wavelet thresholding; vorticity noise sigma/(sqrt(2)*h) per central partial |
@@ -750,7 +750,7 @@ Diagnosis, Method Selection And Cost Of Curl Without A Closed Form:
 | **Cost orders** | |
 | Pointwise stencil | 6 one-dimensional derivatives per point (3D), O(n) each; compact Pade adds O(N) tridiagonal solves |
 | Spectral 3D on N**3 grid | 3 forward FFT, 3 inverse for curl; O(N**3 log N) |
-| Hutchinson-type estimate of the curl norm | one JVP and one VJP per sample give W z, with |curl F|**2 = 2*||W||_F**2 and E|W z|**2 = ||W||_F**2, see the Hutchinson entries of the stochastic chapter |
+| Hutchinson-type estimate of the curl norm | one JVP and one VJP per sample give W z, with \|curl F\|**2 = 2*\|\|W\|\|_F**2 and E\|W z\|**2 = \|\|W\|\|_F**2, see the Hutchinson entries of the stochastic chapter |
 | Biot-Savart reconstruction of A or u | direct O(N**2), fast multipole O(N), FFT O(N log N) on periodic boxes |
 
 Finite Difference Curl On Collocated, Staggered And Curvilinear Grids:

@@ -851,6 +851,8 @@ Element Degree Distribution of GF(5**4): the 625 elements have degree d over GF(
 Element Degree Distribution of GF(7**4): the 2401 elements have degree d over GF(7) for d dividing 4 with counts (Moebius inversion) degree 1: 7, degree 2: 42, degree 4: 2352; they sum to 2401
 Element Degree Distribution of GF(2**24): the 16777216 elements have degree d over GF(2) for d dividing 24 with counts (Moebius inversion) degree 1: 2, degree 2: 2, degree 3: 6, degree 4: 12, degree 6: 54, degree 8: 240, degree 12: 4020, degree 24: 16772880; they sum to 16777216
 Element Degree Distribution of GF(3**12): the 531441 elements have degree d over GF(3) for d dividing 12 with counts (Moebius inversion) degree 1: 3, degree 2: 6, degree 3: 24, degree 4: 72, degree 6: 696, degree 12: 530640; they sum to 531441
+| name | data |
+|---|---|
 | **Subfield Lattice Sizes** | |
 | Subfields of GF(2**12) | 6 subfields GF(2**d) for d = 1, 2, 3, 4, 6, 12, lattice isomorphic to the divisor lattice of 12 (inclusion iff d divides d') |
 | Subfields of GF(2**24) | 8 subfields GF(2**d) for d = 1, 2, 3, 4, 6, 8, 12, 24, lattice isomorphic to the divisor lattice of 24 (inclusion iff d divides d') |
