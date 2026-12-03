@@ -1,0 +1,578 @@
+# Capability ledger of the _base system packages (format VCF/1). Rules and columns: README.md in this folder.
+# One row per capability. Status present: a body was found and read in part; nothing here is built or tested.
+
+[meta]
+format = VCF/1
+table = capabilities
+owner = _base system packages
+total_rows = 547
+columns = 8
+column_names = capability | package | name | signature | sources | status | file | notes
+
+[capabilities]
+# area files
+@row: file_open | _base/fs/native | File_open | (&IoFile f, str path, str mode) -> int64 | c:stdio.fopen, python:builtins.open, go:os.OpenFile | present | _base/fs/native/files.vtra | 
+@row: file_create | _base/fs/native | File_create | (&IoFile f, str path) -> int64 | go:os.Create, rust:std::fs::File.create | present | _base/fs/native/files.vtra | 
+@row: file_create_exclusive | _base/fs/native | File_create_new | (&IoFile f, str path) -> int64 | rust:std::fs::File.create_new | present | _base/fs/native/files.vtra | 
+@row: file_read_all | _base/fs/native | fs_read_bytes | (str path, &[uint8] buf, &uint64 n) -> int64 | go:os.ReadFile, rust:std::fs.read | present | _base/fs/native/files.vtra | 
+@row: file_read_text | _base/fs/native | fs_read_string | (str path, &[uint8] buf, &uint64 n) -> int64 | python:pathlib.Path.read_text, rust:std::fs.read_to_string | present | _base/fs/native/files.vtra | 
+@row: file_write_all | _base/fs/native | fs_write_bytes | (str path, str data) -> int64 | go:os.WriteFile, rust:std::fs.write | present | _base/fs/native/files.vtra | 
+@row: file_append | _base/fs/native | fs_append_bytes | (str path, str data) -> int64 | javascript:node:fs.appendFile | present | _base/fs/native/files.vtra | 
+@row: file_copy | _base/fs/native | fs_copy_file | (str src, str dst, bool overwrite, &uint64 copied) -> int64 | rust:std::fs.copy, python:shutil.copyfile | present | _base/fs/native/files.vtra | 
+@row: tree_copy | _base/fs/native | fs_copy_tree | (str src, str dst, uint64 depth_limit) -> int64 | python:shutil.copytree, cpp:filesystem.copy | present | _base/fs/native/relocate.vtra | 
+@row: file_move | _base/fs/native | fs_move | (str src, str dst) -> int64 | python:shutil.move | present | _base/fs/native/relocate.vtra | 
+@row: file_rename | _base/fs/native | fs_rename | (&FsBackend b, str from, str to) -> int64 | c:stdio.rename, go:os.Rename | present | _base/fs/native/tree.vtra | 
+@row: file_rename_no_replace | _base/fs/native | fs_rename_noreplace | (str from, str to) -> int64 | c:linux.renameat2 | present | _base/fs/native/relocate.vtra | 
+@row: file_exchange | _base/fs/native | fs_rename_exchange | (str first, str second) -> int64 | c:linux.renameat2 | present | _base/fs/native/relocate.vtra | 
+@row: file_remove | _base/fs/native | fs_remove_file | (&FsBackend b, str path) -> int64 | c:unistd.unlink | present | _base/fs/native/tree.vtra | 
+@row: directory_create | _base/fs/native | fs_create_dir | (&FsBackend b, str path) -> int64 | c:sys/stat.mkdir | present | _base/fs/native/tree.vtra | 
+@row: directory_create_all | _base/fs/native | fs_create_dir_all | (&FsBackend b, str path) -> int64 | go:os.MkdirAll | present | _base/fs/native/tree.vtra | 
+@row: directory_remove | _base/fs/native | fs_remove_dir | (&FsBackend b, str path) -> int64 | c:unistd.rmdir | present | _base/fs/native/tree.vtra | 
+@row: tree_remove | _base/fs/native | fs_remove_dir_all | (&FsBackend b, str path, &uint64 removed) -> int64 | python:shutil.rmtree | present | _base/fs/native/tree.vtra | 
+@row: directory_list | _base/fs/native | fs_read_dir | (&FsBackend b, str path, &[uint8] out, &uint64 n) -> int64 | go:os.ReadDir, python:os.scandir | present | _base/fs/native/tree.vtra | 
+@row: directory_list_sorted | _base/fs/native | fs_read_dir_sorted | (&FsBackend b, str path, &[uint8] out, &uint64 n) -> int64 | go:os.ReadDir | present | _base/fs/native/tree.vtra | 
+@row: tree_walk | _base/fs/native | fs_walk | (&FsBackend b, str root, uint64 flags, $fn(ptr, str, uint64, uint64) -> int64 visit, ptr ctx) -> int64 | python:os.walk, go:path/filepath.WalkDir, c:ftw.nftw | present | _base/fs/native/tree.vtra | 
+@row: file_metadata | _base/fs/native | fs_metadata | (&FsBackend b, str path, &FsStat st) -> int64 | c:sys/stat.stat, rust:std::fs.metadata | present | _base/fs/native/files.vtra | 
+@row: link_metadata | _base/fs/native | fs_lstat_native | (str path, &FsStat st) -> int64 | c:sys/stat.lstat | present | _base/fs/native/backend.vtra | 
+@row: file_exists | _base/fs/native | fs_exists | (&FsBackend b, str path) -> bool | python:os.path.exists | present | _base/fs/native/files.vtra | 
+@row: file_type_predicates | _base/fs/native | s_isdir | (uint64 mode) -> bool | python:stat.filemode, c:sys/stat.S_ISDIR | present | _base/fs/native/stat.vtra | 
+@row: file_mode_text | _base/fs/native | filemode | (uint64 mode, &[uint8] out) -> int64 | python:stat.filemode | present | _base/fs/native/stat.vtra | 
+@row: permission_set | _base/fs/native | fs_set_permissions | (str path, uint64 mode) -> int64 | c:sys/stat.chmod | present | _base/fs/native/backend.vtra | 
+@row: owner_set | _base/fs/native | fs_set_owner | (str path, uint64 uid, uint64 gid) -> int64 | c:unistd.chown | present | _base/fs/native/backend.vtra | 
+@row: times_set | _base/fs/native | fs_set_times | (str path, uint64 atime_ns, uint64 mtime_ns) -> int64 | c:utime.utime, go:os.Chtimes | present | _base/fs/native/backend.vtra | 
+@row: file_touch | _base/fs/native | fs_touch | (str path) -> int64 | python:pathlib.Path.touch | present | _base/fs/native/relocate.vtra | 
+@row: access_check | _base/fs/native | fs_access | (str path, uint64 mode) -> bool | c:unistd.access | present | _base/fs/native/attributes.vtra | 
+@row: umask_set | _base/os/services | os_sys_umask | (uint64 mask) -> int64 | c:sys/stat.umask | present | _base/os/services/sys_info.vtra | 
+@row: symlink_create | _base/fs/native | fs_symlink | (str target, str link) -> int64 | c:unistd.symlink | present | _base/fs/native/backend.vtra | 
+@row: hard_link_create | _base/fs/native | fs_hard_link | (str original, str link) -> int64 | c:unistd.link | present | _base/fs/native/backend.vtra | 
+@row: link_read | _base/fs/native | fs_read_link | (str link, &[uint8] out, &uint64 n) -> int64 | c:unistd.readlink | present | _base/fs/native/backend.vtra | 
+@row: path_canonical | _base/fs/native | fs_canonicalize_native | (str path, &[uint8] out, &uint64 n) -> int64 | c:stdlib.realpath | present | _base/fs/native/backend.vtra | 
+@row: same_file | _base/fs/native | fs_same_file | (str first, str second, &bool same) -> int64 | python:os.path.samefile | present | _base/fs/native/attributes.vtra | 
+@row: extended_attributes | _base/fs/native | fs_get_xattr | (str path, str name, &[uint8] value, bool follow) -> int64 | c:sys/xattr.getxattr, python:os.getxattr | present | _base/fs/native/attributes.vtra | 
+@row: disk_usage | _base/fs/native | fs_disk_usage | (str path, &uint64 total, &uint64 used, &uint64 available) -> int64 | python:shutil.disk_usage, c:sys/statvfs.statvfs | present | _base/fs/native/attributes.vtra | 
+@row: mount_table | _base/fs/native | fs_mounts_read | (&[uint8] storage, &uint64 n) -> int64 | c:mntent.getmntent | present | _base/fs/native/attributes.vtra | 
+@row: mount_filesystem | fs | fs_mount |  | c:sys/mount.mount, go:syscall.Mount | missing |  | 
+@row: temp_file | _base/fs/native | fs_mkstemp | (str dir, str prefix, str suffix, &IoFile f, &[uint8] path, &uint64 n) -> int64 | python:tempfile.mkstemp | present | _base/fs/native/tree.vtra | 
+@row: temp_directory | _base/fs/native | fs_mkdtemp | (&FsBackend b, str dir, str prefix, str suffix, &[uint8] path, &uint64 n) -> int64 | python:tempfile.mkdtemp | present | _base/fs/native/tree.vtra | 
+@row: temp_location | _base/fs/native | fs_temp_dir | (&FsBackend b, &[uint8] out, &uint64 n) -> int64 | python:tempfile.gettempdir | present | _base/fs/native/tree.vtra | 
+@row: spooled_temp_file | fs | SpooledFile_new |  | python:tempfile.SpooledTemporaryFile | missing |  | 
+@row: atomic_write | _base/fs/native | fs_atomic_write | (&FsBackend b, str target, str data, &AtomicWriteOptions o) -> int64 | python:os.replace | present | _base/fs/native/tree.vtra | 
+@row: read_at_offset | _base/fs/native | File_read_at | (&IoFile f, uint64 offset, &[uint8] dst) -> int64 | c:unistd.pread | present | _base/fs/native/positional.vtra | 
+@row: write_at_offset | _base/fs/native | File_write_at | (&IoFile f, uint64 offset, str data) -> int64 | c:unistd.pwrite | present | _base/fs/native/positional.vtra | 
+@row: file_truncate | _base/fs/native | File_set_len | (&IoFile f, uint64 len) -> int64 | c:unistd.ftruncate | present | _base/fs/native/positional.vtra | 
+@row: file_preallocate | _base/fs/native | File_allocate | (&IoFile f, uint64 offset, uint64 len, bool keep_size) -> int64 | c:fcntl.posix_fallocate | present | _base/fs/native/positional.vtra | 
+@row: file_access_advice | _base/fs/native | File_advise | (&IoFile f, uint64 offset, uint64 len, uint64 advice) -> int64 | c:fcntl.posix_fadvise | present | _base/fs/native/positional.vtra | 
+@row: file_sync | _base/fs/native | fs_sync_all | (&IoFile f) -> int64 | c:unistd.fsync | present | _base/fs/native/backend.vtra | 
+@row: file_sync_data | _base/fs/native | fs_sync_data | (&IoFile f) -> int64 | c:unistd.fdatasync | present | _base/fs/native/backend.vtra | 
+@row: range_sync | _base/fs/native | File_sync_range | (&IoFile f, uint64 offset, uint64 len) -> int64 | c:fcntl.sync_file_range | present | _base/fs/native/positional.vtra | 
+@row: filesystem_sync | fs | fs_sync_filesystem |  | c:unistd.syncfs | missing |  | 
+@row: file_lock | _base/fs/native | FileLock_acquire | (&FileLock l, str path, bool exclusive, bool wait) -> int64 | c:sys/file.flock | present | _base/fs/native/positional.vtra | 
+@row: record_lock | _base/fs/native | File_lock_range | (&IoFile f, uint64 kind, uint64 start, uint64 len, bool wait) -> int64 | c:unistd.lockf | present | _base/fs/native/positional.vtra | 
+@row: file_watch | _base/fs/native | FsWatcher_new | (&FsWatcher w, bool nonblocking) -> int64 | c:sys/inotify, java:java.nio.file.WatchService | present | _base/fs/native/watch.vtra | 
+@row: kernel_copy_range | _base/fs/native | fs_copy_range | (int64 src, int64 dst, uint64 count, &uint64 copied) -> int64 | c:unistd.copy_file_range | present | _base/fs/native/relocate.vtra | 
+@row: find_executable | _base/fs/native | fs_which | (str command, str search_path, &[uint8] out, &uint64 n) -> int64 | python:shutil.which | present | _base/fs/native/relocate.vtra | 
+@row: working_directory | _base/fs/native | fs_current_dir | (&[uint8] out, &uint64 n) -> int64 | c:unistd.getcwd | present | _base/fs/native/relocate.vtra | 
+@row: working_directory_set | _base/fs/native | fs_set_current_dir | (str path) -> int64 | c:unistd.chdir | present | _base/fs/native/relocate.vtra | 
+@row: change_root | _base/os/services | os_sys_chroot | (&[uint8] path0) -> int64 | c:unistd.chroot | present | _base/os/services/sys_files.vtra | 
+@row: home_directory | _base/fs/native | fs_home_dir | (&[uint8] out, &uint64 n) -> int64 | go:os.UserHomeDir | present | _base/fs/native/relocate.vtra | 
+@row: executable_path | _base/fs/native | fs_exe_path | (&[uint8] out, &uint64 n) -> int64 | go:os.Executable | present | _base/fs/native/relocate.vtra | 
+@row: directory_scoped_open | fs | fs_open_at |  | c:fcntl.openat, go:os.Root | missing |  | only inside vndi and a file notifier helper
+@row: named_pipe_create | _base/os/services | os_sys_mkfifo | (&[uint8] path0, uint64 mode) -> int64 | c:sys/stat.mkfifo | present | _base/os/services/sys_files.vtra | 
+@row: device_node_create | _base/os/services | os_sys_mknod | (&[uint8] path0, uint64 mode, uint64 dev) -> int64 | c:sys/stat.mknod | present | _base/os/services/sys_files.vtra | 
+@row: path_parse | _base/fs/native | Path_parse | (str p, uint64 style, &PathInfo info) | rust:std::path::Path, python:pathlib.PurePath | present | _base/fs/native/path.vtra | 
+@row: path_join | _base/fs/native | Path_join | (str base, str seg, uint64 style, &[uint8] out, &uint64 n) -> int64 | python:os.path.join | present | _base/fs/native/path.vtra | 
+@row: path_parent | _base/fs/native | Path_parent | (str p, uint64 style, &str out) -> bool | python:os.path.dirname | present | _base/fs/native/path.vtra | 
+@row: path_file_name | _base/fs/native | Path_file_name | (str p, uint64 style, &str out) -> bool | python:os.path.basename | present | _base/fs/native/path.vtra | 
+@row: path_extension | _base/fs/native | Path_extension | (str p, uint64 style, &str out) -> bool | python:os.path.splitext | present | _base/fs/native/path.vtra | 
+@row: path_normalize | _base/fs/native | Path_normalize | (str p, uint64 style, &[uint8] out, &uint64 n) -> int64 | python:os.path.normpath | present | _base/fs/native/path.vtra | 
+@row: path_relative | _base/fs/native | Path_lexically_relative | (str p, str base, uint64 style, &[uint8] out, &uint64 n) -> int64 | python:os.path.relpath | present | _base/fs/native/path.vtra | 
+@row: path_common_prefix | _base/os/services | os_commonpath | (&[uint8] a, &[uint8] b, &[uint8] out) -> int64 | python:os.path.commonpath | present | _base/os/services/path.vtra | 
+@row: path_expand_user | _base/os/services | os_expanduser | (&[uint8] p, &[uint8] home, &[uint8] out) -> int64 | python:os.path.expanduser | present | _base/os/services/path.vtra | 
+@row: path_expand_variables | _base/os/services | os_expandvars | (&[uint8] p, &[uint8] env, &[uint8] out) -> int64 | python:os.path.expandvars, c:wordexp.wordexp | present | _base/os/services/path.vtra | 
+@row: path_prefix_suffix_test | _base/fs/native | Path_starts_with | (str p, str base, uint64 style) -> bool | rust:std::path::Path.starts_with | present | _base/fs/native/path.vtra | 
+@row: path_uri | _base/fs/native | Path_as_uri | (str p, uint64 style, &[uint8] out, &uint64 n) -> int64 | python:pathlib.Path.as_uri | present | _base/fs/native/path.vtra | 
+@row: path_list_split | fs | fs_split_path_list |  | go:path/filepath.SplitList, c:stdlib.getenv | missing |  | 
+@row: name_pattern_match | _base/fs/native | fs_fnmatch | (str pattern, str name) -> bool | c:fnmatch.fnmatch | present | _base/fs/native/path.vtra | 
+@row: path_glob | _base/fs/native | fs_glob_match | (str pattern, str path) -> bool | c:glob.glob, python:glob.glob | present | _base/fs/native/path.vtra | 
+@row: directory_compare | _base/fs/native | cmp_files | (str a, str b, bool shallow) -> int64 | python:filecmp.cmpfiles | present | _base/fs/native/cmp.vtra | 
+@row: file_input_lines | _base/fs/native | inp_input | (uint64 file_count, bool stdin_only, bool inplace) -> int64 | python:fileinput.input | present | _base/fs/native/input.vtra | 
+@row: source_line_cache | _base/fs/native | lines_getline | (&[uint8] text, uint64 lineno, &[uint8] out) -> int64 | python:linecache.getline | present | _base/fs/native/lines.vtra | 
+@row: virtual_filesystem_interface | _base/fs/native | FsBackend_native | (&FsBackend b) | go:io/fs.FS, java:java.nio.file.spi.FileSystemProvider | present | _base/fs/native/backend.vtra | 
+@row: memory_filesystem | fs | MemFs_new |  | go:testing/fstest.MapFS | missing |  | 
+@row: file_kind_sniff | fs | file_magic_type |  | python:mimetypes, go:net/http.DetectContentType | missing |  | 
+@row: media_type_by_extension | _base/vetra_net/url_tools | ut_guess_type | (&[uint8] url, bool strict, &UtGuess g) -> int64 | python:mimetypes.guess_type, go:mime.TypeByExtension | present | _base/vetra_net/url_tools/mime.vtra | 
+@row: terminal_device_name | fs | tty_name |  | c:unistd.ttyname | missing |  | 
+@row: configuration_limits | _base/os/services | os_sys_pathconf | (&[uint8] path0, int64 name) -> int64 | c:unistd.pathconf | present | _base/os/services/sys_paths.vtra | 
+@row: descriptor_path | fs | fs_fd_path |  | c:linux.proc_fd | missing |  | 
+# area io
+@row: stream_reader_trait | _base/stdio/direct | Reader_read | (&Reader r, &[uint8] dst) -> int64 | go:io.Reader, rust:std::io::Read | present | _base/stdio/direct/stream.vtra | 
+@row: stream_writer_trait | _base/stdio/direct | Writer_write | (&Writer w, str data) -> int64 | go:io.Writer, rust:std::io::Write | present | _base/stdio/direct/stream.vtra | 
+@row: read_exact | _base/stdio/direct | Reader_read_exact | (&Reader r, &[uint8] dst) -> int64 | go:io.ReadFull | present | _base/stdio/direct/stream.vtra | 
+@row: read_to_end | _base/stdio/direct | Reader_read_to_end | (&Reader r, &[uint8] dst, &uint64 got) -> int64 | go:io.ReadAll | present | _base/stdio/direct/stream.vtra | 
+@row: stream_copy | _base/stdio/direct | io_copy | (&Reader r, &Writer w, &uint64 copied) -> int64 | go:io.Copy | present | _base/stdio/direct/adaptors.vtra | 
+@row: stream_copy_limited | _base/stdio/direct | io_copy_n | (&Reader r, &Writer w, uint64 n, &uint64 copied) -> int64 | go:io.CopyN | present | _base/stdio/direct/adaptors.vtra | 
+@row: reader_limit | _base/stdio/direct | Take_new | (&Take t, &Reader inner, uint64 limit, &Reader out) | go:io.LimitReader | present | _base/stdio/direct/adaptors.vtra | 
+@row: reader_chain | _base/stdio/direct | Chain_new | (&Chain c, &Reader first, &Reader second, &Reader out) | go:io.MultiReader | present | _base/stdio/direct/adaptors.vtra | 
+@row: reader_tee | _base/stdio/direct | Tee_new | (&Tee t, &Reader src, &Writer side, &Reader out) | go:io.TeeReader | present | _base/stdio/direct/adaptors.vtra | 
+@row: writer_fan_out | stdio | MultiWriter_new |  | go:io.MultiWriter | missing |  | 
+@row: section_reader | stdio | SectionReader_new |  | go:io.SectionReader | missing |  | 
+@row: offset_writer | stdio | OffsetWriter_new |  | go:io.OffsetWriter | missing |  | 
+@row: reader_empty_repeat_sink | _base/stdio/direct | Reader_empty | (&Reader out) | rust:std::io.empty | present | _base/stdio/direct/memory.vtra | 
+@row: buffered_reader | _base/stdio/direct | BufReader_new | (&BufReader b, &Reader inner, &[uint8] storage) | go:bufio.Reader | present | _base/stdio/direct/buffered.vtra | 
+@row: buffered_writer | _base/stdio/direct | BufWriter_new | (&BufWriter b, &Writer inner, &[uint8] storage) | go:bufio.Writer | present | _base/stdio/direct/buffered.vtra | 
+@row: line_writer | _base/stdio/direct | LineWriter_new | (&BufWriter b, &Writer inner, &[uint8] storage) | rust:std::io::LineWriter | present | _base/stdio/direct/buffered.vtra | 
+@row: token_scanner | stdio | BufScanner_new |  | go:bufio.Scanner, java:java.util.Scanner | missing |  | 
+@row: memory_stream | _base/stdio/direct | Cursor_new | (&Cursor c, &[uint8] storage, uint64 len, bool writable) | rust:std::io::Cursor, python:io.BytesIO | present | _base/stdio/direct/memory.vtra | 
+@row: text_stream_memory | _base/streams/iostreams | StringStream_new | (&StringStream s, &[uint8] storage, &[uint8] buffer) | python:io.StringIO | present | _base/streams/iostreams/memory.vtra | 
+@row: buffered_stdio_file | _base/stdio/direct | CFile_fopen | (&CFile f, str path, CFileMode mode) -> int64 | c:stdio.FILE | present | _base/stdio/direct/cfile.vtra | 
+@row: pushback_byte | _base/stdio/direct | CFile_ungetc | (&CFile f, uint64 byte) -> int64 | c:stdio.ungetc, go:bufio.Reader.UnreadByte | present | _base/stdio/direct/cfile.vtra | 
+@row: seek_tell | _base/stdio/direct | IoFile_seek | (&IoFile f, int64 off, uint64 whence, &uint64 out) -> int64 | c:stdio.fseek | present | _base/stdio/direct/stream.vtra | 
+@row: console_print | _base/stdio/direct | io_print | (str s) -> int64 | python:builtins.print | present | _base/stdio/direct/console.vtra | 
+@row: console_formatted_print | _base/stdio/direct | io_printf | (str format, &[FmtArg] args) -> int64 | c:stdio.printf | present | _base/stdio/direct/console.vtra | 
+@row: formatted_to_buffer | _base/stdio/direct | io_snprintf | (&[uint8] out, str format, &[FmtArg] args) -> int64 | c:stdio.snprintf | present | _base/stdio/direct/console.vtra | 
+@row: formatted_scan | _base/stdio | sscanf | (str src, str format, &[ScanValue] results, &uint64 consumed) -> int64 | c:stdio.sscanf | present | _base/stdio/scan.vtra | 
+@row: line_input | _base/stdio/direct | io_read_line | (&[uint8] out, &uint64 n) -> int64 | python:builtins.input | present | _base/stdio/direct/console.vtra | 
+@row: read_all_input | _base/stdio/direct | io_read_all_stdin | (&[uint8] out, &uint64 n) -> int64 | go:io.ReadAll | present | _base/stdio/direct/console.vtra | 
+@row: newline_translation | _base/stdio | IncrementalNewlineDecoder_decode | (&IncrementalNewlineDecoder d, str input, bool is_final, &[uint8] out, &uint64 n) -> int64 | python:io.IncrementalNewlineDecoder | present | _base/stdio/newline_text.vtra | 
+@row: text_decoding_reader | stdio | TextReader_new |  | python:io.TextIOWrapper, java:java.io.InputStreamReader | missing |  | 
+@row: reversed_line_reader | stdio | ReverseLines_new |  | python:tac | missing |  | 
+@row: pipe_pair | _base/stdio | pipe | (&PipePair p) -> int64 | c:unistd.pipe | present | _base/stdio/pipes.vtra | 
+@row: pipe_splice | _base/stdio | pipe_splice | (int64 fd_in, int64 fd_out, uint64 count, uint64 flags) -> int64 | c:fcntl.splice | present | _base/stdio/pipes.vtra | 
+@row: memory_pipe | stdio | MemPipe_new |  | go:io.Pipe | missing |  | 
+@row: readiness_poll | _base/stdio | Poll_poll | (&Poll p, int64 timeout_ms) -> int64 | c:poll.poll | present | _base/stdio/selectors.vtra | 
+@row: readiness_select | _base/stdio | select | (uint64 nfds, &[uint8] readable, &[uint8] writable, &[uint8] exceptional, int64 timeout_ns) -> int64 | c:sys/select.select | present | _base/stdio/selectors.vtra | 
+@row: readiness_epoll | _base/stdio | Epoll_poll | (&Epoll e, &[uint8] records, int64 timeout_ms) -> int64 | c:sys/epoll.epoll_wait | present | _base/stdio/selectors.vtra | 
+@row: readiness_selector | _base/stdio | DefaultSelector_select | (&DefaultSelector s, &[uint8] records, int64 timeout_ms) -> int64 | python:selectors.DefaultSelector | present | _base/stdio/selectors.vtra | 
+@row: readiness_kqueue | _base/stdio | kqueue_open | () -> int64 | c:sys/event.kqueue | present | _base/stdio/selectors.vtra | 
+@row: completion_queue_io | _base/stdio | AsyncIoRing_new | (&AsyncIoRing r, uint64 depth, uint64 flags) -> int64 | c:liburing, java:java.nio.channels.AsynchronousChannel | present | _base/stdio/completion_ring.vtra | 
+@row: vectored_io | _base/stdio | io_read_vectored | (int64 fd, &IoVector v) -> int64 | c:sys/uio.readv | present | _base/stdio/vectored.vtra | 
+@row: descriptor_duplicate | _base/stdio | io_dup | (int64 fd) -> int64 | c:unistd.dup | present | _base/stdio/vectored.vtra | 
+@row: descriptor_control | _base/stdio | io_fcntl | (int64 fd, uint64 command, uint64 argument) -> int64 | c:fcntl.fcntl | present | _base/stdio/vectored.vtra | 
+@row: descriptor_close_range | _base/os/process/host | proc_sys_close_range_cloexec | (uint64 first) -> int64 | c:unistd.close_range | present | _base/os/process/host/sys.vtra | close-on-exec variant
+@row: terminal_control_request | stdio | io_ioctl |  | c:sys/ioctl.ioctl | missing |  | 
+@row: nonblocking_mode | _base/stdio | io_set_nonblocking | (int64 fd, bool enable) -> int64 | c:fcntl.O_NONBLOCK | present | _base/stdio/vectored.vtra | 
+@row: zero_copy_send | _base/stdio | io_send_file | (int64 out_fd, int64 in_fd, uint64 count) -> int64 | c:sys/sendfile.sendfile | present | _base/stdio/vectored.vtra | 
+@row: anonymous_memory_file | _base/stdio | io_memory_file | (str name) -> int64 | c:sys/mman.memfd_create | present | _base/stdio/vectored.vtra | 
+@row: memory_map | _base/stdio/direct | MmapRegion_map_file | (&MmapRegion m, str path, MmapAccess access, uint64 length) -> int64 | c:sys/mman.mmap, python:mmap.mmap | present | _base/stdio/direct/mapping.vtra | 
+@row: byte_order_access | _base/stdio | io_load_u32 | (&[uint8] b, uint64 at) -> uint64 | go:encoding/binary.ByteOrder | present | _base/stdio/byte_words.vtra | 
+@row: byte_buffer | _base/vetra_io_nio | ByteBuffer_wrap | (&ByteBuffer b, &[uint8] storage) | java:java.nio.ByteBuffer | present | _base/vetra_io_nio/byte_buffer.vtra | 
+@row: io_error_kind | _base/stdio/direct | IoError_from_status | (int64 status) -> IoError | rust:std::io::ErrorKind | present | _base/stdio/direct/errors.vtra | 
+@row: io_error_text | _base/stdio/direct | IoError_errno_name | (uint64 e) -> str | c:string.strerror | present | _base/stdio/direct/errors.vtra | 
+@row: event_counter_descriptor | _base/os/services | os_sys_eventfd | (uint64 initial, uint64 flags) -> int64 | c:sys/eventfd.eventfd | partial | _base/os/services/sys_files.vtra | descriptor creation only, no counter type
+@row: timer_descriptor | _base/os/services | os_sys_timerfd_create | (uint64 clock, uint64 flags) -> int64 | c:sys/timerfd.timerfd_create | partial | _base/os/services/sys_files.vtra | creation only, no arm or read
+@row: signal_descriptor | _base/hw/interrupts/hostsig | host_signalfd_open | (uint64 set) -> int64 | c:sys/signalfd.signalfd | present | _base/hw/interrupts/hostsig/signals.vtra | 
+@row: event_loop | stdio | EventLoop_new |  | python:asyncio.AbstractEventLoop, javascript:node:events | missing |  | 
+# area streams
+@row: typed_stream_insert | _base/streams/iostreams | OStream_new | (&OStream o, &Writer w) | cpp:ostream.operator | present | _base/streams/iostreams/ostream.vtra | 
+@row: typed_stream_extract | _base/streams/iostreams | IStream_new | (&IStream s, &Reader r, &[uint8] storage) | cpp:istream.operator | present | _base/streams/iostreams/istream.vtra | 
+@row: string_stream | _base/streams/iostreams | StringStream_new | (&StringStream s, &[uint8] storage, &[uint8] buffer) | cpp:sstream.stringstream | present | _base/streams/iostreams/memory.vtra | 
+@row: stream_state_flags | _base/streams/iostreams | OStream_good | (&OStream o) -> bool | cpp:ios_base.iostate | present | _base/streams/iostreams/ostream.vtra | 
+@row: stream_format_flags | _base/streams/iostreams | OStream_setprecision | (&OStream o, uint64 n) | cpp:iomanip.setprecision | present | _base/streams/iostreams/ostream.vtra | 
+@row: span_stream | _base/streams/iostreams | OSpanStream_new | (&OSpanStream s, &[uint8] storage) | cpp:spanstream | present | _base/streams/iostreams/memory.vtra | 
+@row: synchronized_output | _base/streams/iostreams | OSyncStream_new | (&OSyncStream s, &OStream target, &[uint8] holding) | cpp:syncstream.osyncstream | present | _base/streams/iostreams/adapt.vtra | 
+@row: transform_stream | streams | Transform_new |  | javascript:node:stream.Transform, javascript:TransformStream | missing |  | 
+@row: duplex_stream | streams | Duplex_new |  | javascript:node:stream.Duplex | missing |  | 
+@row: stream_pipeline | streams | stream_pipeline |  | javascript:node:stream.pipeline | missing |  | 
+@row: backpressure_queue | streams | ReadableStream_new |  | javascript:ReadableStream | missing |  | 
+# area os
+@row: environment_get | _base/fs/native | fs_getenv | (str name, &[uint8] out, &uint64 n) -> int64 | c:stdlib.getenv | present | _base/fs/native/backend.vtra | 
+@row: environment_set | _base/os/clib/system | c_setenv | (str name, str value, bool overwrite) -> int64 | c:stdlib.setenv | present | _base/os/clib/system/env.vtra | 
+@row: environment_unset | _base/os/clib/system | c_unsetenv | (str name) -> int64 | c:stdlib.unsetenv | present | _base/os/clib/system/env.vtra | 
+@row: environment_list | os | os_environ |  | python:os.environ | missing |  | 
+@row: environment_clear | os | os_clearenv |  | c:stdlib.clearenv | missing |  | 
+@row: host_name | os | os_hostname |  | c:unistd.gethostname | missing |  | 
+@row: kernel_identity | _base/os/services | os_sys_uname | (&[uint8] buf) -> int64 | c:sys/utsname.uname | present | _base/os/services/sys_info.vtra | 
+@row: platform_description | _base/os/platform_info | platform_string | (&[uint8] system, &[uint8] release, &[uint8] machine, bool terse, &[uint8] out) -> int64 | python:platform.platform | present | _base/os/platform_info/text.vtra | 
+@row: processor_count | _base/os/services | os_sys_cpu_count | () -> int64 | python:os.cpu_count, go:runtime.NumCPU | present | _base/os/services/sys_info.vtra | 
+@row: system_memory_info | os | os_sysinfo |  | c:sys/sysinfo.sysinfo | missing |  | 
+@row: load_average | _base/os/services | os_sys_getloadavg | (&[uint64] three) -> int64 | c:stdlib.getloadavg | present | _base/os/services/sys_info.vtra | 
+@row: system_uptime | _base/os/services | os_sys_uptime_s | () -> int64 | c:sys/sysinfo.uptime | present | _base/os/services/sys_info.vtra | 
+@row: page_size | _base/os/services | os_sys_page_size | () -> uint64 | c:unistd.getpagesize | partial | _base/os/services/sys_info.vtra | returns a constant instead of asking the kernel
+@row: configuration_value | _base/os/services | os_sys_sysconf | (int64 name) -> int64 | c:unistd.sysconf | present | _base/os/services/sys_paths.vtra | 
+@row: user_database | _base/os/unix_services | unix_getpwnam | (&[uint8] name, &[uint8] line, &Passwd p) -> int64 | c:pwd.getpwnam, python:pwd | present | _base/os/unix_services/account.vtra | 
+@row: group_database | _base/os/unix_services | unix_getgrnam | (&[uint8] name, &[uint8] line, &Group g) -> int64 | c:grp.getgrnam | present | _base/os/unix_services/account.vtra | 
+@row: current_user_ids | _base/os/services | os_sys_getuid | () -> int64 | c:unistd.getuid | present | _base/os/services/sys_info.vtra | 
+@row: set_user_ids | _base/os/process/host | proc_sys_setuid | (uint64 u) -> int64 | c:unistd.setuid | present | _base/os/process/host/sys.vtra | 
+@row: supplementary_groups | os | os_getgroups |  | c:unistd.getgroups | missing |  | 
+@row: password_hash_verify | os | os_crypt |  | c:crypt.crypt | handed |  | password hashing belongs to stdlib crypto
+@row: login_name | _base/os/services | os_sys_getlogin_uid | () -> int64 | c:unistd.getlogin | partial | _base/os/services/sys_paths.vtra | login uid only
+@row: login_records | os | os_utmp_next |  | c:utmpx.getutxent | missing |  | 
+@row: system_log | _base/os/unix_services | syslog_openlog | (int64 option, int64 facility) -> int64 | c:syslog.syslog | present | _base/os/unix_services/syslog.vtra | 
+@row: resource_limit | _base/os/services | os_sys_getrlimit | (uint64 resource, ptr lim) -> int64 | c:sys/resource.getrlimit | present | _base/os/services/sys_linux.vtra | 
+@row: resource_usage | _base/os/services | os_sys_getrusage | (int64 who, ptr buf) -> int64 | c:sys/resource.getrusage | present | _base/os/services/sys_linux.vtra | 
+@row: process_times | _base/os/services | os_sys_times | (&TimesResult t) -> int64 | c:sys/times.times | present | _base/os/services/sys_info.vtra | 
+@row: random_from_kernel | _base/os/services | os_sys_getrandom | (&[uint8] buf, uint64 flags) -> int64 | c:sys/random.getrandom | present | _base/os/services/sys_linux.vtra | 
+@row: dynamic_library_open | _base/sys/runtime | sysrt_dlopen_set | (bool windows) -> int64 | c:dlfcn.dlopen | closed | _base/sys/runtime/sys.vtra | no dynamic loader without foreign linking
+@row: dynamic_symbol_lookup | os | os_dlsym |  | c:dlfcn.dlsym | missing |  | 
+@row: foreign_memory_calls | _base/os/native_ffi | ffi_callback_address | ($fn(uint64, uint64, uint64, uint64, uint64, uint64) -> uint64 target) -> uint64 | python:ctypes | partial | _base/os/native_ffi/call.vtra | 
+@row: namespace_isolation | _base/os/services | os_sys_unshare | (uint64 flags) -> int64 | c:sched.unshare | present | _base/os/services/sys_info.vtra | 
+@row: capability_sets | os | os_capget |  | c:sys/capability.capget | missing |  | 
+@row: process_control_options | _base/os/process/host | proc_sys_prctl | (uint64 option, uint64 a, uint64 b, uint64 c, uint64 d) -> int64 | c:sys/prctl.prctl | present | _base/os/process/host/sys.vtra | 
+@row: syscall_filter | os | os_seccomp |  | c:linux/seccomp | missing |  | 
+@row: device_control | _base/os/services | os_sys_ioctl | (int64 fd, uint64 request, uint64 arg) -> int64 | c:sys/ioctl.ioctl | present | _base/os/services/sys_linux.vtra | 
+@row: kernel_modules | os | os_init_module |  | c:linux.init_module | missing |  | 
+@row: system_reboot | os | os_reboot |  | c:sys/reboot.reboot | missing |  | 
+@row: host_name_set | os | os_sethostname |  | c:unistd.sethostname | missing |  | 
+@row: system_clock_set | os | os_clock_settime |  | c:time.clock_settime | missing |  | 
+@row: swap_control | os | os_swapon |  | c:sys/swap.swapon | missing |  | 
+@row: service_management | os | daemon_service_start |  | python:systemd | missing |  | 
+@row: daemonize | _base/os/daemon/host | daemon_supervisor_daemonize | (&HostDaemonConfig c, &HostDaemonRole role) -> int64 | c:unistd.daemon | present | _base/os/daemon/host/supervise.vtra | 
+@row: application_directories | os | app_data_dir |  | python:platformdirs | missing |  | 
+@row: container_image_build | os | ContainerImage |  | python:docker | missing |  | 
+@row: registry_settings | _base/os/windows_services | expand_environment_strings | (str s, &str out) -> int64 | python:winreg | closed | _base/os/windows_services/registry.vtra | windows only registry
+@row: shared_memory_object | _base/os/process/host | host_shm_create | (&[uint8] name, uint64 capacity_bytes, uint64 elem, bool replace, &HostShm s) -> int64 | c:sys/mman.shm_open | present | _base/os/process/host/shm.vtra | 
+@row: message_queue | os | os_mq_open |  | c:mqueue.mq_open | missing |  | 
+@row: system_v_ipc | os | os_msgget |  | c:sys/msg.msgget | missing |  | 
+@row: semaphore_named | os | os_sem_open |  | c:semaphore.sem_open | missing |  | 
+# area processes
+@row: process_spawn | _base/os/process | command_spawn | (&ProcTable t, &Command c, fn(uint64) -> uint64 prog) -> ProcRes[uint64] | rust:std::process::Command, python:subprocess.Popen, go:os/exec | present | _base/os/process/model.vtra | 
+@row: process_run_capture | _base/os/process/host | command_output | (&HostCommand c, &[uint8] outb, &[uint8] errb, &HostOutput o) -> int64 | python:subprocess.run | present | _base/os/process/host/capture.vtra | 
+@row: process_wait | _base/os/process/host | proc_sys_wait4 | (int64 pid, &int64 status, uint64 options, ptr rusage) -> int64 | c:sys/wait.waitpid | present | _base/os/process/host/sys.vtra | 
+@row: process_kill | _base/os/services | os_sys_kill | (int64 pid, uint64 sig) -> int64 | c:signal.kill | present | _base/os/services/sys_linux.vtra | 
+@row: process_pipeline | _base/os/process/host | pipeline_spawn | (&HostPipeline p, &HostPipelineChild pc) -> int64 | python:subprocess.PIPE | present | _base/os/process/host/pipeline.vtra | 
+@row: process_exit | _base/errors | exit_process | (int32 status) -> void | c:stdlib.exit | present | _base/errors/errors.vtra | 
+@row: process_replace_image | os/process | os_execve |  | c:unistd.execve | missing |  | 
+@row: process_fork | _base/os/services | os_sys_fork | () -> int64 | c:unistd.fork | present | _base/os/services/sys_linux.vtra | 
+@row: process_ids | _base/os/services | os_sys_getpid | () -> int64 | c:unistd.getpid | present | _base/os/services/sys_linux.vtra | 
+@row: process_group_session | _base/os/services | os_sys_setsid | () -> int64 | c:unistd.setsid | present | _base/os/services/sys_linux.vtra | 
+@row: process_priority | _base/os/process/host | proc_sys_setpriority | (int64 who, int64 nice) -> int64 | c:unistd.nice, c:sys/resource.setpriority | present | _base/os/process/host/sys.vtra | 
+@row: processor_affinity | _base/os/process/host | proc_sys_sched_setaffinity | (int64 pid, uint64 bytes, ptr mask) -> int64 | c:sched.sched_setaffinity | present | _base/os/process/host/sys.vtra | 
+@row: scheduling_policy | os/process | os_sched_setscheduler |  | c:sched.sched_setscheduler | missing |  | 
+@row: process_descriptor | _base/os/process/host | proc_sys_pidfd_open | (int64 pid) -> int64 | c:linux.pidfd_open | present | _base/os/process/host/sys.vtra | 
+@row: process_trace | os/process | os_ptrace |  | c:sys/ptrace.ptrace | missing |  | 
+@row: process_listing | os/process | process_list |  | python:psutil.process_iter | missing |  | 
+@row: process_title | os/process | process_set_name |  | c:sys/prctl.PR_SET_NAME | missing |  | 
+@row: worker_process_pool | os/process | ProcessPool_new |  | python:multiprocessing.Pool, python:concurrent.futures.ProcessPoolExecutor | missing |  | 
+@row: process_message_channel | os/process | ProcessChannel_new |  | python:multiprocessing.Pipe, javascript:node:child_process.send | missing |  | 
+@row: process_fork_server | os/process | forkserver |  | python:multiprocessing.forkserver | missing |  | 
+@row: shell_quoting | _base/encoding/string/methods | sm_shlex_quote | (str s, &[uint8] out) -> int64 | python:shlex.quote | present | _base/encoding/string/methods/shlex.vtra | 
+@row: shell_split | _base/encoding/string/methods | sm_shlex_split | (str s, &[uint8] out, &uint64 used, &uint64 count) -> int64 | python:shlex.split | present | _base/encoding/string/methods/shlex.vtra | 
+@row: exit_hooks | _base/os/clib/system | c_atexit | ($fn() hook) -> int64 | c:stdlib.atexit | partial | _base/os/clib/system/process.vtra | 
+# area signals
+@row: signal_handler_install | _base/os/process/host | proc_host_sigaction | (uint64 sig, uint64 handler, uint64 flags, uint64 restorer, uint64 mask) -> int64 | c:signal.sigaction | present | _base/os/process/host/signals.vtra | 
+@row: signal_send | _base/errors | raise_signal | (SignalKind kind) -> Result[void, ErrorsLibError] | c:signal.raise | present | _base/errors/errors.vtra | 
+@row: signal_block_mask | _base/errors | block_signals | ($list[SignalKind] kinds) -> SignalMaskGuard | c:signal.sigprocmask | present | _base/errors/errors.vtra | 
+@row: signal_wait | _base/hw/interrupts/hostsig | host_signalfd_read | (int64 fd, &uint64 sig) -> int64 | c:signal.sigwait | present | _base/hw/interrupts/hostsig/signals.vtra | 
+@row: signal_names | errors | signal_name |  | python:signal.strsignal | missing |  | 
+@row: signal_alternate_stack | _base/errors | install_alt_stack | (uint64 bytes) -> Result[void, SystemError] | c:signal.sigaltstack | present | _base/errors/errors.vtra | 
+@row: interval_timer | _base/os/process/host | alarm | (uint64 seconds) -> int64 | c:sys/time.setitimer | partial | _base/os/process/host/signals.vtra | alarm only, no interval timer
+@row: nonlocal_jump | errors | setjmp |  | c:setjmp.setjmp | missing |  | 
+# area threads
+@row: thread_spawn | _base/concurrency/execution | conc_thread_spawn | (&ConcThread t, $fn(uint64) -> int64 entry, uint64 arg, uint64 stack_bytes) -> int64 | c:pthread.pthread_create, rust:std::thread.spawn | present | _base/concurrency/execution/threads.vtra | 
+@row: thread_join | _base/concurrency/execution | conc_thread_join | (&ConcThread t, uint64 timeout_ns, &int64 result) -> int64 | c:pthread.pthread_join | present | _base/concurrency/execution/threads.vtra | 
+@row: thread_detach | _base/concurrency/execution | conc_thread_detach | (&ConcThread t) -> int64 | c:pthread.pthread_detach | present | _base/concurrency/execution/threads.vtra | 
+@row: thread_current_id | _base/sync/primitives/base | sync_gettid | () -> uint64 | c:unistd.gettid | present | _base/sync/primitives/base/futex.vtra | 
+@row: thread_yield | _base/os/services | os_sys_sched_yield | () -> int64 | c:sched.sched_yield | present | _base/os/services/sys_info.vtra | 
+@row: thread_sleep | _base/concurrency/execution | conc_this_thread_sleep_ns | (uint64 ns) -> int64 | rust:std::thread.sleep | present | _base/concurrency/execution/threads.vtra | 
+@row: thread_name | _base/concurrency/execution | conc_this_thread_set_name | (str name) -> int64 | c:pthread.pthread_setname_np | present | _base/concurrency/execution/threads.vtra | 
+@row: thread_parallelism_hint | _base/concurrency/execution | conc_hardware_concurrency | () -> uint64 | rust:std::thread.available_parallelism | present | _base/concurrency/execution/threads.vtra | 
+@row: thread_park_unpark | sync/primitives | thread_park |  | rust:std::thread.park | missing |  | 
+@row: thread_local_storage | sync/primitives | ThreadLocal_new |  | c:pthread.pthread_key_create, java:java.lang.ThreadLocal | missing |  | 
+@row: scoped_threads | sync/primitives | ThreadScope_new |  | rust:std::thread.scope | missing |  | 
+@row: thread_pool | _base/concurrency/execution | conc_pool_new | (&ConcPool p, uint64 threads, uint64 queue_capacity, bool caller_runs) -> int64 | java:java.util.concurrent.ThreadPoolExecutor, python:concurrent.futures | present | _base/concurrency/execution/exec.vtra | 
+@row: work_stealing_pool | _base/routines | WorkStealingScheduler |  | java:java.util.concurrent.ForkJoinPool | partial | _base/routines/scheduler_tc.vtra | scheduling model, does not run threads
+@row: scheduled_executor | sync/primitives | ScheduledExecutor_new |  | java:java.util.concurrent.ScheduledExecutorService | missing |  | 
+@row: cooperative_cancellation | _base/sync/primitives/base | CancelToken_child | (&CancelState parent, &CancelState child) | go:context, cpp:stop_token | present | _base/sync/primitives/base/primitives.vtra | 
+# area async
+@row: future_promise | concurrency | Future_then |  | javascript:Promise, cpp:future.promise | missing |  | 
+@row: future_join_all | concurrency | gather |  | javascript:Promise.all, python:asyncio.gather | missing |  | 
+@row: future_first_completed | concurrency | select_first |  | javascript:Promise.race, python:asyncio.wait | missing |  | 
+@row: future_settle_all | concurrency | all_settled |  | javascript:Promise.allSettled | missing |  | 
+@row: async_task_spawn | concurrency | task_spawn |  | python:asyncio.create_task, rust:tokio::spawn | missing |  | 
+@row: task_cancellation | concurrency | Task_cancel |  | python:asyncio.Task.cancel | missing |  | 
+@row: task_group | _base/routines | TaskGroup |  | python:asyncio.TaskGroup, go:errgroup | partial | _base/routines/async_context.vtra | bookkeeping only, runs nothing
+@row: task_timeout | concurrency | with_timeout |  | python:asyncio.wait_for, javascript:AbortSignal.timeout | missing |  | 
+@row: async_sleep | concurrency | async_sleep |  | python:asyncio.sleep | missing |  | 
+@row: async_queue | concurrency | AsyncQueue_put |  | python:asyncio.Queue | missing |  | 
+@row: async_lock | concurrency | AsyncMutex_lock |  | python:asyncio.Lock, rust:tokio::sync::Mutex | missing |  | 
+@row: async_semaphore | concurrency | AsyncSemaphore |  | python:asyncio.Semaphore | missing |  | 
+@row: async_streams | concurrency | AsyncReader_read |  | python:asyncio.StreamReader | missing |  | 
+@row: async_subprocess | concurrency | AsyncProcess |  | python:asyncio.subprocess | missing |  | 
+@row: async_iteration | concurrency | AsyncIter_next |  | javascript:AsyncIterator | missing |  | 
+@row: executor_run_until | _base/concurrency/execution | conc_block_on | [F](&F f) -> int64 | python:asyncio.run, rust:futures::executor::block_on | partial | _base/concurrency/execution/futures.vtra | yield loop only
+@row: blocking_offload | concurrency | run_blocking |  | python:asyncio.to_thread, rust:tokio::task::spawn_blocking | missing |  | 
+@row: timer_scheduling | concurrency | call_later |  | javascript:setTimeout, python:asyncio.loop.call_later | missing |  | 
+@row: interval_scheduling | _base/time/clocks | Interval_tick | (&TimeBackend b, &Interval i, &Instant out) -> int64 | javascript:setInterval | present | _base/time/clocks/clock.vtra | 
+@row: microtask_queue | concurrency | queue_microtask |  | javascript:queueMicrotask | missing |  | 
+@row: event_emitter | concurrency | EventEmitter_on |  | javascript:node:events.EventEmitter | missing |  | 
+@row: abort_signal | concurrency | AbortController |  | javascript:AbortController | missing |  | 
+@row: task_local_context | _base/routines | ContextVar |  | python:contextvars.ContextVar, go:context.WithValue | present | _base/routines/async_context.vtra | 
+@row: context_deadline_values | concurrency | Context_with_deadline |  | go:context.WithDeadline | missing |  | 
+@row: generator_coroutine | concurrency | Generator_next |  | python:builtins.generator, cpp:coroutine | missing |  | 
+@row: green_routines | concurrency | routine_spawn |  | go:go_statement, java:java.lang.Thread.ofVirtual | missing |  | 
+@row: cooperative_scheduler | _base/concurrency/sched | sched_run | (&Scheduler s, bool blocking, &int64 delay_out, &bool has_delay) -> int64 | python:sched.scheduler | present | _base/concurrency/sched/scheduler.vtra | 
+@row: actor_mailbox | concurrency | Actor_send |  | rust:actix, java:akka | missing |  | 
+@row: parallel_map | concurrency | parallel_map |  | java:java.util.stream.Stream.parallel, rust:rayon | handed |  | algorithm owner
+@row: reactive_publisher | concurrency | Publisher_subscribe |  | java:java.util.concurrent.Flow | missing |  | 
+# area sync
+@row: mutex_lock | _base/sync/primitives/base | Mutex_lock | (&Mutex m) | c:pthread.pthread_mutex_lock, go:sync.Mutex | present | _base/sync/primitives/base/mutex.vtra | 
+@row: recursive_mutex | sync/primitives | ReentrantLock_lock |  | python:threading.RLock, cpp:recursive_mutex | missing |  | 
+@row: timed_lock | sync/primitives | Mutex_try_lock_for |  | cpp:timed_mutex | missing |  | 
+@row: read_write_lock | sync/primitives | RwLock_read |  | go:sync.RWMutex | missing |  | 
+@row: condition_variable | _base/sync/primitives/base | Condvar_wait | (&Condvar c, &Mutex m, uint64 timeout_ns) -> int64 | c:pthread.pthread_cond_wait | present | _base/sync/primitives/base/mutex.vtra | 
+@row: counting_semaphore | _base/sync/primitives/base | CountingSemaphore_acquire | (&CountingSemaphore s, uint64 n, uint64 timeout_ns) -> int64 | python:threading.Semaphore | present | _base/sync/primitives/base/primitives.vtra | 
+@row: barrier | _base/sync/primitives/base | Barrier_arrive_and_wait | (&Barrier b, uint64 timeout_ns, &uint64 index, &uint64 released) -> int64 | c:pthread.pthread_barrier_wait | present | _base/sync/primitives/base/primitives.vtra | 
+@row: countdown_latch | _base/sync/primitives/base | CountDownLatch_new | (uint64 count) -> CountDownLatch | java:java.util.concurrent.CountDownLatch, cpp:latch | present | _base/sync/primitives/base/primitives.vtra | 
+@row: wait_group | sync/primitives | WaitGroup_wait |  | go:sync.WaitGroup | missing |  | 
+@row: event_signal | sync/primitives | Event_wait |  | python:threading.Event | missing |  | 
+@row: once_initialization | _base/sync/primitives/base | Once_call_once | (&Once o, $fn() -> bool init) -> int64 | go:sync.Once, c:pthread.pthread_once | present | _base/sync/primitives/base/primitives.vtra | 
+@row: once_value_cell | _base/mem/memory/ops_casting | OnceCell_get_or_init | (&OnceCell c, $fn(&uint8) -> int64 init) -> &uint8 | rust:std::sync::OnceLock | present | _base/mem/memory/ops_casting/cells.vtra | 
+@row: lazy_value | _base/mem/memory/ops_casting | LazyCell_force | (&LazyCell l) -> &uint8 | rust:std::sync::LazyLock | present | _base/mem/memory/ops_casting/cells.vtra | 
+@row: spin_lock | _base/sync/primitives/base | SpinLock_lock | (&SpinLock l) -> int64 | c:pthread.pthread_spin_lock | present | _base/sync/primitives/base/primitives.vtra | 
+@row: sequence_lock | _base/sync/primitives/base | SeqLock_new | (uint64 initial) -> SeqLock | c:linux.seqlock | present | _base/sync/primitives/base/primitives.vtra | 
+@row: phaser | sync/primitives | Phaser_arrive |  | java:java.util.concurrent.Phaser | missing |  | 
+@row: exchanger | sync/primitives | Exchanger_exchange |  | java:java.util.concurrent.Exchanger | missing |  | 
+@row: object_pool | sync/primitives | SyncPool_get |  | go:sync.Pool | handed |  | container owner
+@row: concurrent_map | sync/primitives | ConcurrentMap_load |  | go:sync.Map, java:java.util.concurrent.ConcurrentHashMap | handed |  | container owner
+@row: single_flight | sync/primitives | SingleFlight_do |  | go:golang.org/x/sync/singleflight | missing |  | 
+@row: channel_bounded | _base/routines/engine | BoundedChan |  | go:chan, rust:std::sync::mpsc | partial | _base/routines/engine/chan.vtra | container of messages without blocking threads
+@row: channel_rendezvous | sync/primitives | Rendezvous |  | java:java.util.concurrent.SynchronousQueue | missing |  | 
+@row: channel_broadcast | sync/primitives | Broadcast_send |  | rust:tokio::sync::broadcast | missing |  | 
+@row: channel_latest_value | sync/primitives | Watch_send |  | rust:tokio::sync::watch | missing |  | 
+@row: channel_select | sync/primitives | select_channels |  | go:select | missing |  | 
+@row: atomic_integer | _base/sync/primitives/base/stamped | Atomic_u64_load | (&Atomic_u64 a, MemoryOrder order) -> uint64 | c:stdatomic.atomic_load, go:sync/atomic | present | _base/sync/primitives/base/stamped/atomics.vtra | 
+@row: atomic_compare_exchange | _base/sync/primitives/base/stamped | Atomic_i32_compare_exchange | (&Atomic_i32 a, int32 expected, int32 desired, MemoryOrder success, MemoryOrder failure, &uint64 prev) -> int64 | c:stdatomic.atomic_compare_exchange_strong | present | _base/sync/primitives/base/stamped/atomics.vtra | 
+@row: atomic_fetch_ops | _base/sync/primitives/base/stamped | Atomic_i32_fetch_add | (&Atomic_i32 a, int32 delta, MemoryOrder order) -> int32 | c:stdatomic.atomic_fetch_add | present | _base/sync/primitives/base/stamped/atomics.vtra | 
+@row: atomic_wide | sync/primitives | AtomicU128 |  | rust:core::sync::atomic, c:__int128 | missing |  | 
+@row: atomic_striped_counter | sync/primitives | LongAdder_add |  | java:java.util.concurrent.atomic.LongAdder | missing |  | 
+@row: memory_fence | _base/sync/primitives/base | memory_fence | (MemoryOrder order) | c:stdatomic.atomic_thread_fence | present | _base/sync/primitives/base/orders.vtra | 
+@row: address_wait_wake | _base/sync/primitives/base | sync_futex_wait | (&uint8 word, uint64 expected, uint64 timeout_ns) -> int64 | c:linux.futex, cpp:atomic.wait | present | _base/sync/primitives/base/futex.vtra | 
+@row: hazard_pointer_reclaim | sync/primitives | HazardPointer |  | cpp:hazard_pointer | missing |  | 
+@row: read_copy_update | sync/primitives | rcu_read_lock |  | cpp:rcu | missing |  | 
+@row: epoch_reclaim | _base/sync/supervisor_sync | epoch_pin | (&uint8 dom, uint64 cpu) -> uint64 | rust:crossbeam_epoch | present | _base/sync/supervisor_sync/reclaim.vtra | 
+@row: interprocess_lock | sync/primitives | NamedMutex |  | python:multiprocessing.Lock | missing |  | 
+@row: rate_limiter | _base/errors/runtime | RateLimiter_try_acquire | (&RateLimiter r, uint64 permits, uint64 now_ns, &uint64 wait_ns) -> int64 | go:golang.org/x/time/rate | present | _base/errors/runtime/resilience.vtra | 
+# area memory
+@row: heap_allocate | mem | mem_alloc |  | c:stdlib.malloc | missing |  | 
+@row: heap_reallocate | mem | mem_realloc |  | c:stdlib.realloc | missing |  | 
+@row: heap_free | mem | mem_free |  | c:stdlib.free | missing |  | 
+@row: aligned_allocate | mem | aligned_alloc |  | c:stdlib.aligned_alloc | missing |  | 
+@row: usable_size | _base/mem/allocation/allocators | TlsfAllocator_usable_size | (&TlsfAllocator t, &uint8 ptr) -> uint64 | c:malloc.malloc_usable_size | present | _base/mem/allocation/allocators/tlsf.vtra | 
+@row: allocator_statistics | _base/mem/allocation/tracking | alloc_stats_all | (uint64 i, &str out_name, &AllocStats out) -> bool | c:malloc.mallinfo | present | _base/mem/allocation/tracking/diag.vtra | 
+@row: bump_arena | _base/mem/allocation/allocators | GrowingArena_alloc | (&GrowingArena g, uint64 size, uint64 align, &&uint8 out) -> int64 | c:obstack, rust:bumpalo | present | _base/mem/allocation/allocators/arena.vtra | 
+@row: pool_allocator | _base/mem/memory/resources | UnsynchronizedPoolResource_new | (&UnsynchronizedPoolResource p, PoolOptions options, &MemoryResource up) -> int64 | cpp:memory_resource.unsynchronized_pool_resource | present | _base/mem/memory/resources/pools.vtra | 
+@row: slab_allocator | _base/mem/allocation/allocators | SlabAllocator_new | (&SlabAllocator s, uint64 object_size, uint64 object_align, uint64 initial_slabs) -> int64 | c:linux.slab | present | _base/mem/allocation/allocators/slab.vtra | 
+@row: stack_allocator | _base/mem/memory/resources | MonotonicBufferResource_new | (&MonotonicBufferResource m, &uint8 initial_buf, uint64 buf_size, &MemoryResource up) | cpp:memory_resource.monotonic | present | _base/mem/memory/resources/monotonic.vtra | 
+@row: buddy_allocator | _base/mem/allocation/allocators | BuddyAllocator_new | (&BuddyAllocator b, uint64 min_size, uint64 max_size) -> int64 | c:linux.buddy | present | _base/mem/allocation/allocators/buddy.vtra | 
+@row: allocator_interface | _base/mem/memory/resources | MemoryResource_allocate | (&MemoryResource r, uint64 bytes, uint64 alignment, &&uint8 out) -> int64 | cpp:memory.allocator, rust:core::alloc::Allocator | present | _base/mem/memory/resources/resource.vtra | 
+@row: memory_copy | _base/mem | mem_copy | (dst: &mut $list[uint8], src: $list[uint8], byte_len: uint64) -> Result[uint64, MemOpErrorKind] | c:string.memcpy | present | _base/mem/memops_cast.vtra | 
+@row: memory_move | _base/mem | mem_move | (buf: &mut $list[uint8], src_off: uint64, dst_off: uint64, byte_len: uint64) -> Result[uint64, MemOpErrorKind] | c:string.memmove | present | _base/mem/memops_cast.vtra | 
+@row: memory_set | _base/mem/memory/ops_casting | mem_set | (&uint8 dst, uint8 byte_val, uint64 byte_len) | c:string.memset | present | _base/mem/memory/ops_casting/bulk.vtra | 
+@row: memory_compare | _base/mem | mem_cmp | (lhs: $list[uint8], rhs: $list[uint8]) -> int32 | c:string.memcmp | present | _base/mem/memops_cast.vtra | 
+@row: memory_find_byte | _base/mem/memory/ops_casting | mem_chr | (&[uint8] haystack, uint8 needle, &uint64 out) -> bool | c:string.memchr | present | _base/mem/memory/ops_casting/bulk.vtra | 
+@row: memory_secure_zero | _base/mem/memory/ops_casting | secure_zero | (&[uint8] secret_buf) | c:string.explicit_bzero | present | _base/mem/memory/ops_casting/bulk.vtra | 
+@row: virtual_memory_map | _base/os/services | os_sys_mmap | (uint64 len, uint64 prot, uint64 flags, int64 fd, uint64 off) -> int64 | c:sys/mman.mmap | present | _base/os/services/sys_linux.vtra | 
+@row: memory_protection | _base/os/services | os_sys_mprotect | (uint64 addr, uint64 len, uint64 prot) -> int64 | c:sys/mman.mprotect | present | _base/os/services/sys_linux.vtra | 
+@row: memory_lock | mem | os_mlock |  | c:sys/mman.mlock | missing |  | 
+@row: memory_advise | mem | os_madvise |  | c:sys/mman.madvise | missing |  | 
+@row: memory_sync | mem | os_msync |  | c:sys/mman.msync | missing |  | 
+@row: memory_residency | mem | os_mincore |  | c:sys/mman.mincore | missing |  | 
+@row: huge_pages | mem | huge_page_map |  | c:sys/mman.MAP_HUGETLB | missing |  | 
+@row: numa_placement | _base/os/process | process_affinity_manager_bind_to_numa_node | (&CpuTopo t, uint64 node) -> int64 | c:numaif.mbind | present | _base/os/process/model.vtra | 
+@row: owned_box | _base/mem/memory/resources | UniquePtr_new | (&UniquePtr u, &uint8 p, uint64 size, uint64 align, &MemoryResource res, $fn(&uint8) deleter) | rust:alloc::boxed::Box, cpp:memory.unique_ptr | present | _base/mem/memory/resources/smartptr.vtra | 
+@row: shared_reference_count | _base/mem/memory/resources | SharedPtr_from_raw | (&SharedPtr s, &MemoryResource res, &uint8 p, uint64 size, uint64 align, $fn(&uint8) deleter) -> int64 | cpp:memory.shared_ptr, rust:alloc::sync::Arc | present | _base/mem/memory/resources/smartptr.vtra | 
+@row: weak_reference | _base/mem/allocation/composition | Weak_upgrade | (&Weak w, &Shared out) -> bool | cpp:memory.weak_ptr, python:weakref | present | _base/mem/allocation/composition/smart.vtra | 
+@row: interior_mutability_cell | _base/mem/memory/ops_casting | RefCell_borrow | (&RefCell c, &Ref out) | rust:core::cell::RefCell | present | _base/mem/memory/ops_casting/cells.vtra | 
+@row: clone_on_write | mem | Cow_to_mut |  | rust:alloc::borrow::Cow | missing |  | 
+@row: garbage_collection_control | _base/sys/runtime | gc_collect | (&GcState g, uint64 generation, &uint64 freed) -> int64 | python:gc, java:java.lang.System.gc | present | _base/sys/runtime/gc.vtra | 
+@row: finalizer_registry | mem | finalize_register |  | python:weakref.finalize, javascript:FinalizationRegistry | missing |  | 
+@row: allocation_tracing | mem | trace_malloc |  | python:tracemalloc | missing |  | 
+@row: byte_view | mem | MemoryView_slice |  | python:builtins.memoryview, javascript:DataView | handed |  | container owner
+@row: bounds_checked_cast | _base/mem | bit_cast | (raw_bits: uint64, src_bit_width: uint8, dst_bit_width: uint8) -> Result[uint64, CastErrorKind] | cpp:bit.bit_cast | present | _base/mem/memops_cast.vtra | 
+@row: address_arithmetic | _base/mem/memory/ops_casting | ptr_offset | (&uint8 ptr, int64 count, uint64 elem_size, uint64 alloc_bound_bytes, &&uint8 out) -> int64 | rust:core::ptr | present | _base/mem/memory/ops_casting/pointers.vtra | 
+@row: volatile_access | _base/mem/memory/ops_casting | read_volatile_i8 | (&int8 src) -> int8 | rust:core::ptr.read_volatile | present | _base/mem/memory/ops_casting/scalars.vtra | 
+@row: prefetch | mem | prefetch |  | c:builtin.__builtin_prefetch | missing |  | existing cache_line_prefetch has an empty body
+@row: cache_flush | mem | cache_flush |  | c:builtin.clflush | missing |  | existing cache_line_flush has an empty body
+# area time
+@row: monotonic_clock | _base/time/clocks | Instant_now | (&TimeBackend b) -> Instant | rust:std::time::Instant, c:time.CLOCK_MONOTONIC | present | _base/time/clocks/clock.vtra | 
+@row: wall_clock | _base/time/clocks | SystemTime_now | (&TimeBackend b, &SystemTime t) -> int64 | rust:std::time::SystemTime, go:time.Now | present | _base/time/clocks/clock.vtra | 
+@row: cpu_time_clock | time | process_time |  | c:time.clock, python:time.process_time | missing |  | 
+@row: duration_arithmetic | _base/time/clocks | TimeDuration_checked_add | (&TimeDuration a, &TimeDuration b, &TimeDuration out) -> int64 | rust:core::time::Duration, go:time.Duration | present | _base/time/clocks/duration.vtra | 
+@row: duration_text | _base/time/clocks | time_format_human_duration | (&TimeDuration d, &[uint8] out, &uint64 n) -> int64 | go:time.Duration.String, go:time.ParseDuration | partial | _base/time/clocks/format.vtra | formatting only, no duration parser besides the ISO form
+@row: sleep_until | _base/time/clocks | time_sleep_until | (&TimeBackend b, &Instant deadline) -> int64 | rust:std::thread.sleep, c:time.clock_nanosleep | present | _base/time/clocks/clock.vtra | 
+@row: stopwatch | _base/time/clocks | Stopwatch_start | (&TimeBackend b, &Stopwatch s) | python:timeit, java:java.time | present | _base/time/clocks/clock.vtra | 
+@row: periodic_ticker | _base/time/clocks | Interval_tick | (&TimeBackend b, &Interval i, &Instant out) -> int64 | go:time.Ticker | present | _base/time/clocks/clock.vtra | 
+@row: one_shot_timer | time | Timer_new |  | go:time.Timer, python:threading.Timer | missing |  | 
+@row: deadline_budget | _base/time/clocks | Deadline_remaining | (&TimeBackend b, &Deadline d) -> TimeDuration | go:context.WithDeadline | present | _base/time/clocks/clock.vtra | 
+@row: calendar_date | _base/time/clocks | Date_from_ymd | (int64 y, uint64 m, uint64 d, &Date out) -> int64 | python:datetime.date, java:java.time.LocalDate | present | _base/time/clocks/calendar.vtra | 
+@row: time_of_day | _base/time/clocks | TimeOfDay_from_hms_nano | (uint64 h, uint64 m, uint64 s, uint64 nano, &TimeOfDay out) -> int64 | python:datetime.time, java:java.time.LocalTime | present | _base/time/clocks/calendar.vtra | 
+@row: date_time | _base/time/clocks | CivilDateTime_new | (&Date d, &TimeOfDay t) -> CivilDateTime | python:datetime.datetime | present | _base/time/clocks/calendar.vtra | 
+@row: zoned_date_time | _base/time/clocks | ZonedDateTime_from_local | (&CivilDateTime local, &TimeZone tz, Disambiguation d, &ZonedDateTime out) -> int64 | java:java.time.ZonedDateTime | present | _base/time/clocks/zone.vtra | 
+@row: fixed_offset_zone | _base/time/clocks | TimeZone_fixed | (int64 minutes, &TimeZone tz) -> int64 | python:datetime.timezone | present | _base/time/clocks/zone.vtra | 
+@row: zone_database | _base/time/zone_database | zi_load_bytes | (&[uint8] f, &ZoneInfo z) -> int64 | python:zoneinfo.ZoneInfo, java:java.time.zone | present | _base/time/zone_database/tzif.vtra | 
+@row: local_zone | _base/os/clib/system | c_localtime_r | (int64 t, &CTimeTm out) -> int64 | go:time.Local | present | _base/os/clib/system/time.vtra | 
+@row: epoch_conversion | _base/time/clocks | CivilDateTime_from_unix | (int64 secs, uint64 nanos, &CivilDateTime out) -> int64 | c:time.gmtime | present | _base/time/clocks/calendar.vtra | 
+@row: date_arithmetic | _base/time/clocks | Date_add_months | (&Date d, int64 n, &Date out) -> int64 | python:dateutil.relativedelta | present | _base/time/clocks/calendar.vtra | 
+@row: calendar_period | _base/time/clocks | Period_between | (&Date a, &Date b) -> Period | java:java.time.Period | present | _base/time/clocks/calendar.vtra | 
+@row: iso_week | _base/time/clocks | Date_iso_week | (&Date d, &int64 iso_year, &uint64 week) | python:datetime.date.isocalendar | present | _base/time/clocks/calendar.vtra | 
+@row: weekday_and_year_day | _base/time/clocks | Date_weekday | (&Date d) -> uint64 | python:calendar.weekday | present | _base/time/clocks/calendar.vtra | 
+@row: leap_year | _base/time | time_is_leap_year | (year: int32) -> bool | python:calendar.isleap | present | _base/time/chrono_calendar.vtra | 
+@row: month_calendar_text | _base/time | MonthCalendar |  | python:calendar.TextCalendar | partial | _base/time/chrono_calendar.vtra | month model, check text layout
+@row: date_format | _base/time/clocks | time_format_datetime | (&OffsetDateTime dt, str pattern, &[uint8] out, &uint64 n) -> int64 | c:time.strftime | present | _base/time/clocks/format.vtra | 
+@row: date_parse | _base/time/clocks | time_parse_datetime | (str text, str pattern, &OffsetDateTime out) -> int64 | c:time.strptime, python:dateutil.parser | present | _base/time/clocks/parse.vtra | 
+@row: iso_8601_text | _base/time/clocks | time_parse_rfc3339 | (str text, &OffsetDateTime out) -> int64 | python:datetime.datetime.fromisoformat | present | _base/time/clocks/parse.vtra | 
+@row: alternate_calendars | time | HijriDate |  | java:java.time.chrono | missing |  | 
+@row: leap_seconds | time | leap_seconds |  | cpp:chrono.utc_clock | missing |  | 
+@row: julian_day_number | time | julian_day |  | python:datetime.date.toordinal | missing |  | 
+@row: benchmark_timing | time | timeit |  | python:timeit, go:testing.B | handed |  | testing owner
+# area errors
+@row: error_value_chain | _base/errors/runtime | ErrorChain_new | (&ErrorChain c, &ErrorValue start) | go:errors.Wrap, rust:core::error::Error | present | _base/errors/runtime/core.vtra | 
+@row: error_cause_match | _base/errors/runtime | AnyError_is | (&ErrorValue e, int32 code) -> bool | go:errors.Is, go:errors.As | present | _base/errors/runtime/core.vtra | 
+@row: error_join | _base/errors/runtime | ErrorGroup_push | (&ErrorGroup g, &ErrorValue e) -> int64 | go:errors.Join | present | _base/errors/runtime/core.vtra | 
+@row: errno_text | _base/os/services | os_strerror | (int64 code, &[uint8] out) -> int64 | c:errno.h, c:string.strerror | present | _base/os/services/errors.vtra | 
+@row: error_code_categories | _base/errors/runtime | ErrorCategory_message | (&ErrorCategory c, int32 code) -> str | cpp:system_error | present | _base/errors/runtime/system.vtra | 
+@row: result_type | _base/errors/runtime/stamped | Result_i8_ok | (int8 v) -> Result_i8 | rust:core::result::Result | present | _base/errors/runtime/stamped/algebraic.vtra | 
+@row: option_type | _base/errors/runtime/stamped | Option_i8_some | (int8 v) -> Option_i8 | rust:core::option::Option | present | _base/errors/runtime/stamped/algebraic.vtra | 
+@row: panic_abort | _base/errors | panic_with | (AnyError err) -> void | rust:core::panicking, go:builtin.panic | present | _base/errors/errors.vtra | 
+@row: panic_recover | _base/errors | catch_unwind | ($fn() -> T work) -> Result[T, PanicPayload] | go:builtin.recover, rust:std::panic.catch_unwind | closed | _base/errors/errors.vtra | no unwinder: a panic ends the process
+@row: assertion | _base/errors | assert_ok | (Result[T, E] res) -> Option[T] | c:assert.h | present | _base/errors/errors.vtra | 
+@row: traceback_capture | _base/errors | dump_traceback | (int32 fd, bool all_routines) -> Result[void, DiagnosticsError] | python:traceback, cpp:stacktrace | closed | _base/errors/errors.vtra | needs unwinder support
+@row: warnings_filtering | _base/errors | set_warning_filter | (WarningAction action, Option[WarningCategory] cat, Option[str] message_regex) -> void | python:warnings | present | _base/errors/errors.vtra | 
+@row: fault_handler | _base/errors | install_fault_handler | (int32 fd) -> Result[void, ErrorsLibError] | python:faulthandler | closed | _base/errors/errors.vtra | needs unwinder support
+@row: exception_groups | _base/errors/runtime/exception | ExceptionGroup_add | (&ExceptionObject g, &ExceptionObject member) -> int64 | python:builtins.ExceptionGroup | present | _base/errors/runtime/exception/runtime.vtra | 
+@row: retry_backoff | _base/errors/runtime | BackoffKind_name | (int64 code) -> str | python:tenacity | present | _base/errors/runtime/enums.vtra | 
+@row: circuit_breaker | _base/errors/runtime | CircuitBreaker_allow | (&CircuitBreaker b, uint64 now_ms) -> int64 | java:resilience4j | present | _base/errors/runtime/resilience.vtra | 
+@row: exit_status_codes | _base/errors/runtime | ExitCode_from_signal | (uint64 signo) -> ExitCode | c:sysexits | present | _base/errors/runtime/handling.vtra | 
+@row: suppress_and_cleanup | _base/errors | ScopeGuard |  | go:defer, python:contextlib | present | _base/errors/errors.vtra | 
+# area regex
+@row: regex_compile | _base/re/regex | regex_compile | (&RegexProg p, str pattern, uint64 flags) -> int64 | python:re.compile, go:regexp.Compile | present | _base/re/regex/parse.vtra | 
+@row: regex_match_anchored | _base/re/regex | regex_fullmatch | (&RegexProg p, str text, &[uint64] work, &[uint64] caps) -> int64 | python:re.match | present | _base/re/regex/api.vtra | 
+@row: regex_search | _base/re/regex | regex_search | (&RegexProg p, str text, uint64 start, &[uint64] work, &[uint64] caps) -> int64 | python:re.search | present | _base/re/regex/api.vtra | 
+@row: regex_find_all | _base/re | findall | (pattern: str, text: str, flags: RegexFlags) -> Result[$list[Match], RegexError] | python:re.findall, go:regexp.FindAll | present | _base/re/re.vtra | 
+@row: regex_replace | _base/re/regex | regex_sub | (&RegexProg p, str template, str text, uint64 count, &[uint64] work, &[uint64] caps, &[uint8] out, &uint64 written, &uint64 replaced) -> int64 | python:re.sub | present | _base/re/regex/api.vtra | 
+@row: regex_split | _base/re/regex | regex_split_init | (&RegexSplit st, uint64 max_split) | python:re.split | present | _base/re/regex/api.vtra | 
+@row: regex_escape | _base/re/regex | regex_escape | (str raw, &[uint8] out) -> int64 | python:re.escape | present | _base/re/regex/api.vtra | 
+@row: regex_capture_groups | _base/re | re_match_from_captures | (cs: &CaptureSet, group_names: &$list[str], line_no: uint64) -> Match | python:re.Match.group | present | _base/re/re.vtra | 
+@row: regex_named_groups | re | Match_groupdict |  | python:re.Match.groupdict | missing |  | 
+@row: regex_multi_pattern | re | RegexSet |  | rust:regex::RegexSet | missing |  | 
+@row: regex_bytes_mode | re | re_bytes |  | rust:regex::bytes | missing |  | 
+@row: regex_literal_prefix | re | literal_prefix |  | go:regexp.Regexp.LiteralPrefix | missing |  | 
+@row: regex_syntax_tree | _base/re/regex | re_parse_class | (&RegexProg p, uint64 fl) -> int64 | go:regexp/syntax, python:sre_parse | present | _base/re/regex/parse.vtra | 
+@row: regex_posix_semantics | _base/re/regex | re_parse_posix | (&RegexProg p, uint64 fl) -> int64 | c:regex.h, go:regexp.CompilePOSIX | partial | _base/re/regex/parse.vtra | posix classes, no leftmost longest mode
+@row: glob_pattern_match | _base/fs | fnmatch_pattern | (name_bytes: $list[uint8], pat_bytes: $list[uint8], case_sensitive: bool) -> bool | c:fnmatch.fnmatch | present | _base/fs/path_glob.vtra | 
+@row: shell_word_expansion | re | word_expand |  | c:wordexp.wordexp | missing |  | 
+# area encoding
+@row: base64_codec | _base/encoding/codec | enc_b64_encode | (&[uint8] data, bool url_safe, &[uint8] out, &EncError e) -> int64 | python:base64, go:encoding/base64 | present | _base/encoding/codec/baseenc.vtra | 
+@row: base32_codec | _base/encoding/codec | enc_b32_encode | (&[uint8] data, bool hex, &[uint8] out, &EncError e) -> int64 | go:encoding/base32 | present | _base/encoding/codec/baseenc.vtra | 
+@row: base16_codec | _base/encoding/codec | enc_hex_encode | (&[uint8] data, bool upper, &[uint8] out, &EncError e) -> int64 | go:encoding/hex | present | _base/encoding/codec/hexcodec.vtra | 
+@row: base85_codec | _base/encoding/codec | enc_b85_encode | (&[uint8] data, bool adobe, &[uint8] out, &EncError e) -> int64 | python:base64.b85encode, go:encoding/ascii85 | present | _base/encoding/codec/baseenc.vtra | 
+@row: base58_codec | _base/encoding/codec | enc_b58_encode | (&[uint8] data, &[uint8] out, &EncError e) -> int64 | python:base58 | present | _base/encoding/codec/baseenc.vtra | 
+@row: pem_blocks | stdlib/crypto/secure_transport/certificate | pem_decode | (&[uint8] pem, str label, &[uint8] der_out, &uint64 n) -> int64 | go:encoding/pem | present | stdlib/crypto/secure_transport/certificate/pem.vtra | 
+@row: quoted_printable | _base/encoding/codec | enc_qp_encode | (&[uint8] data, bool quotetabs, &[uint8] out, &EncError e) -> int64 | python:quopri | present | _base/encoding/codec/hexcodec.vtra | 
+@row: uuencode | _base/encoding/codec | enc_uu_encode | (&[uint8] data, &[uint8] out, &EncError e) -> int64 | python:uu | present | _base/encoding/codec/hexcodec.vtra | 
+@row: percent_encoding | _base/encoding/codec | enc_percent_encode | (&[uint8] s, uint64 set, &[uint8] out, &EncError e) -> int64 | python:urllib.parse.quote, javascript:globalThis.encodeURIComponent | present | _base/encoding/codec/percent.vtra | 
+@row: html_entities | _base/vetra_net/http_servers | hs_html_escape | (&[uint8] s, &[uint8] out, &uint64 len) -> int64 | python:html.escape | present | _base/vetra_net/http_servers/status.vtra | 
+@row: punycode_idna | encoding | idna_encode |  | python:encodings.punycode, python:encodings.idna | missing |  | 
+@row: utf8_codec | _base/encoding/codec | enc_utf8_encode | (uint64 cp, &[uint8] out, uint64 at) -> uint64 | go:unicode/utf8 | present | _base/encoding/codec/unicode.vtra | 
+@row: utf16_codec | _base/encoding/codec | enc_utf8_to_utf16 | (&[uint8] src, &[uint16] out, &uint64 written, &EncError e) -> int64 | go:unicode/utf16 | present | _base/encoding/codec/unicode.vtra | 
+@row: utf32_codec | _base/container/string | from_utf32 | ($list[uint32] cps) -> Result[VetraStr, Utf32Error] | python:codecs.utf_32 | present | _base/container/string/string.vtra | 
+@row: byte_order_mark | _base/encoding/codec | enc_detect_bom | (&[uint8] b, &uint64 bomlen) -> int64 | python:codecs.BOM | present | _base/encoding/codec/unicode.vtra | 
+@row: latin_codepages | _base/encoding/codec | enc_single_byte_of | (uint64 cs, uint64 cp) -> uint64 | python:encodings.cp437, java:java.nio.charset | present | _base/encoding/codec/codec.vtra | 
+@row: east_asian_encodings | encoding | shift_jis_decode |  | python:encodings.shift_jis, java:java.nio.charset | missing |  | 
+@row: codec_registry | _base/encoding/codec | enc_charset_lookup | (&[uint8] label) -> int64 | python:codecs.lookup, java:java.nio.charset.Charset.forName | present | _base/encoding/codec/codec.vtra | 
+@row: incremental_codec | _base/encoding/codec | enc_incdec_init | (&IncDec d, uint64 charset, uint64 policy) -> int64 | python:codecs.IncrementalDecoder, javascript:TextDecoder | present | _base/encoding/codec/codec.vtra | 
+@row: codec_error_handlers | _base/encoding | CodecErrorPolicy |  | python:codecs.register_error | present | _base/encoding/core.vtra | 
+@row: charset_detection | _base/vetra_lang/lang_services | detect_encoding_bom | (&uint8 p, uint64 len) -> int64 | python:chardet | partial | _base/vetra_lang/lang_services/tokenize.vtra | byte order mark and source header only
+@row: binary_struct_packing | stdlib/file/sqlite_hdf_five_binary | bf_struct_pack | (&[uint8] fmt, &[int64] vals, &[uint8] out) -> uint64 | python:struct.pack, go:encoding/binary | closed | stdlib/file/sqlite_hdf_five_binary/models.vtra | 
+@row: varint_encoding | _base/encoding/codec | enc_pb_encode_varint | (uint64 v, &[uint8] out) -> uint64 | go:encoding/binary.PutUvarint | present | _base/encoding/codec/binary.vtra | 
+@row: bit_stream_coding | encoding | BitWriter |  | go:compress/flate, rust:bitvec | missing |  | 
+@row: checksum_adler_crc | _base/encoding/codec | enc_crc32 | (&[uint8] data, uint64 value) -> uint64 | python:zlib.crc32 | handed | _base/encoding/codec/hexcodec.vtra | hashing owner
+@row: unique_identifiers | _base/encoding/identifiers | UUID_ERR_BAD_HEX |  | python:uuid, java:java.util.UUID | present | _base/encoding/identifiers/uuid_model.vtra | 
+@row: sortable_identifiers | _base/encoding/identifiers | ulid_encode | (uint64 ms, uint64 rand_hi, uint64 rand_lo, &[uint8] out) -> int64 | python:ulid | present | _base/encoding/identifiers/compact_encode.vtra | 
+# area serialization
+@row: json_parse | _base/encoding/serialization_marshal | ser_json_parse | (&SerDoc d, &[uint8] src, &SerError e) -> int64 | python:json.loads, javascript:JSON.parse | present | _base/encoding/serialization_marshal/json_form.vtra | 
+@row: json_write | _base/encoding/serialization_marshal | ser_json_write | (&SerDoc d, &[uint8] out, &SerError e) -> int64 | python:json.dumps | present | _base/encoding/serialization_marshal/json_form.vtra | 
+@row: json_streaming | _base/encoding/codec | enc_json_next | (&JsonScanner s, &JsonEvent ev, &EncError e) -> int64 | go:encoding/json.Decoder, java:javax.xml.stream | present | _base/encoding/codec/json.vtra | 
+@row: json_pointer_patch | stdlib/file/json_jsonl | json_pointer_get | (&SerDoc d, uint64 node, &[uint8] ptr, &uint64 found) -> int64 | python:jsonpointer, python:jsonpatch | partial | stdlib/file/json_jsonl/json.vtra | pointer lookup only, no patch
+@row: json_schema_validation | encoding | json_schema_validate |  | python:jsonschema | missing |  | 
+@row: xml_parse | stdlib/file/xml_html | xml_parse | (&XDoc d, &[uint8] src, &XError e) -> int64 | python:xml.etree.ElementTree, java:org.xml.sax | present | stdlib/file/xml_html/parse.vtra | 
+@row: xml_write | stdlib/file/xml_html | xml_write | (&XDoc d, uint64 node, uint64 mode, &[uint8] out, &uint64 len) -> int64 | python:xml.etree.ElementTree.tostring | present | stdlib/file/xml_html/write.vtra | 
+@row: xml_event_reader | encoding | XmlReader_next |  | java:javax.xml.stream, python:xml.sax | missing |  | 
+@row: xml_tree_query | encoding | xml_xpath |  | java:javax.xml.xpath | missing |  | 
+@row: xml_transform | encoding | xslt_transform |  | java:javax.xml.transform | missing |  | 
+@row: html_parse | encoding | html_parse |  | python:html.parser | missing |  | 
+@row: yaml_codec | vndi | vndi_yaml_parse | (&$list[uint8] source) -> Result[yaml_document, naming_fault] | python:yaml | present | vndi/foundation.vtra | 
+@row: toml_codec | _base/encoding/config_readers/toml_reader | toml_loads | (&[uint8] text, &TomlDoc d) -> int64 | python:tomllib, rust:toml | present | _base/encoding/config_readers/toml_reader/document.vtra | 
+@row: ini_config | stdlib/file/yaml_toml_ini | cfg_ini_parse | (&SerDoc d, &[uint8] src, uint64 strict, &SerError e) -> int64 | python:configparser | present | stdlib/file/yaml_toml_ini/ini.vtra | 
+@row: csv_codec | stdlib/file/csv_tsv | csv_parse_i64 | (&[uint8] t) -> CsvResult[int64] | python:csv, go:encoding/csv | present | stdlib/file/csv_tsv/typed.vtra | 
+@row: property_list_codec | encoding | plist_parse |  | python:plistlib | missing |  | 
+@row: netrc_file | _base/os/user_credentials | cred_netrc_parse | (&[uint8] text, &[CredEntry] ents, &CredNetrc out) -> int64 | python:netrc | present | _base/os/user_credentials/netrc.vtra | 
+@row: msgpack_codec | _base/encoding/serialization_marshal | ser_mp_parse | (&SerDoc d, &[uint8] src, &SerError e) -> int64 | python:msgpack | present | _base/encoding/serialization_marshal/wire_form.vtra | 
+@row: cbor_codec | _base/encoding/serialization_marshal | ser_cbor_parse | (&SerDoc d, &[uint8] src, &SerError e) -> int64 | python:cbor2 | present | _base/encoding/serialization_marshal/wire_form.vtra | 
+@row: bson_codec | stdlib/file/external_store_formats | es_bson_read | (&[uint8] b, &uint64 total) -> int64 | python:bson | partial | stdlib/file/external_store_formats/models.vtra | 
+@row: protocol_buffers | _base/encoding/codec | enc_pb_next_field | (&PbReader r, &uint64 number, &uint64 wire, &EncError e) -> int64 | go:google.golang.org/protobuf | present | _base/encoding/codec/binary.vtra | 
+@row: asn1_der | encoding | asn1_parse |  | go:encoding/asn1 | missing |  | 
+@row: xdr_codec | encoding | xdr_pack |  | python:xdrlib | missing |  | 
+@row: bencode_codec | encoding | bencode |  | python:bencode | missing |  | 
+@row: arrow_columnar | encoding | arrow_array |  | python:pyarrow | handed |  | file formats owner
+@row: avro_codec | stdlib/file/external_store_formats | es_avro_read | (&[uint8] b, uint64 off, &int64 val) -> uint64 | java:org.apache.avro | partial | stdlib/file/external_store_formats/models.vtra | long values only
+@row: flatbuffer_codec | stdlib/file/external_store_formats | es_flatbuffers_verify | (&[uint8] b, &[uint8] ident) -> int64 | cpp:flatbuffers | partial | stdlib/file/external_store_formats/models.vtra | 
+@row: object_graph_serialization | _base/encoding/serialization_marshal | ser_marshal_encode | (&SerDoc d, &[uint8] out, &SerError e) -> int64 | python:pickle, java:java.io.ObjectOutputStream | present | _base/encoding/serialization_marshal/marshal.vtra | 
+@row: persistent_key_value_file | stdlib/file/sqlite_hdf_five_binary | bf_dbm_open | () -> int64 | python:shelve, python:dbm | closed | stdlib/file/sqlite_hdf_five_binary/stubs.vtra | 
+@row: data_binding_derive | encoding | serde_derive |  | rust:serde | missing |  | 
+# area terminal
+@row: terminal_detect | _base/stdio/direct | io_is_tty | (int64 fd) -> bool | c:unistd.isatty | present | _base/stdio/direct/console.vtra | 
+@row: terminal_size | _base/stdio/direct | io_terminal_size | (&uint64 cols, &uint64 rows) -> int64 | python:shutil.get_terminal_size | present | _base/stdio/direct/console.vtra | 
+@row: terminal_attributes | _base/stdio/direct | tty_get_attr | (int64 fd, &[uint8] t) -> int64 | c:termios.tcgetattr | present | _base/stdio/direct/terminal.vtra | 
+@row: terminal_raw_mode | _base/stdio/direct | tty_raw_enter | (int64 fd, &[uint8] saved) -> int64 | python:tty.setraw | present | _base/stdio/direct/terminal.vtra | 
+@row: terminal_line_speed | stdio/direct | tty_set_speed |  | c:termios.cfsetispeed | missing |  | 
+@row: terminal_flow_control | _base/os/unix_services | termios_tcflush | (int64 fd, uint64 queue) -> int64 | c:termios.tcflush | present | _base/os/unix_services/termios.vtra | 
+@row: pseudo_terminal | _base/os/unix_services | pty_openpty | (&int64 master, &int64 slave) -> int64 | c:pty.openpty, python:pty | present | _base/os/unix_services/pty.vtra | 
+@row: password_prompt | _base/stdio/direct | tty_read_password | (int64 fd, str prompt, &[uint8] out, &uint64 n) -> int64 | python:getpass | present | _base/stdio/direct/terminal.vtra | 
+@row: ansi_control_sequences | _base/stdio/direct | ansi_sgr | (&[uint8] out, uint64 code) -> uint64 | python:colorama | present | _base/stdio/direct/terminal.vtra | 
+@row: color_support_detection | _base/stdio/direct | tty_is_color_supported | (int64 fd) -> bool | python:rich | present | _base/stdio/direct/terminal.vtra | 
+@row: full_screen_cells | stdio/direct | Screen_refresh |  | python:curses | missing |  | 
+@row: key_input_decoding | stdio/direct | key_decode |  | python:curses.getch, go:github.com/gdamore/tcell | missing |  | 
+@row: line_editing | stdlib/devtools/terminal_ui/line_editor | line_editor_key_parse | (&[uint8] n, &uint64 key) -> int64 | python:readline, javascript:node:readline | partial | stdlib/devtools/terminal_ui/line_editor/keys.vtra | stdlib devtools key handling only
+@row: command_history | stdio/direct | History_add |  | c:readline.history | missing |  | 
+@row: tab_completion | _base/diag/interactive_shell | sh_set_completer | (&ShHooks h, $fn(&[uint8], uint64) -> int64 f) -> int64 | python:rlcompleter | present | _base/diag/interactive_shell/hooks.vtra | 
+@row: text_attributes_styling | _base/stdio/direct | ansi_sgr | (&[uint8] out, uint64 code) -> uint64 | javascript:node:util.styleText | present | _base/stdio/direct/terminal.vtra | 
+@row: progress_display | stdio/direct | ProgressBar |  | python:tqdm | missing |  | 
+@row: table_display | stdlib/devtools/terminal_ui/terminal/render | terminal_render_table_render | (&[uint8] spec, &[uint8] out) -> int64 | python:tabulate | closed | stdlib/devtools/terminal_ui/terminal/render/stubs.vtra | 
+@row: interactive_prompt | stdlib/devtools/cli | cli_prompt_confirm | (&[uint8] question, &uint64 answer) -> int64 | python:inquirer | closed | stdlib/devtools/cli/stubs.vtra | 
+@row: display_column_width | _base/container/string | char32_display_width | (uint32 c) -> uint8 | c:wchar.wcwidth | present | _base/container/string/string.vtra | 
+# area cli
+@row: option_parsing_simple | _base/sys/cli_args | cli_getopt | (&[uint8] argv, &[uint8] shortopts, &[uint8] longopts, bool gnu, &[CliPair] pairs, &[CliSpan] rest, &CliGetopt out) -> int64 | c:unistd.getopt, python:getopt | present | _base/sys/cli_args/getopt.vtra | 
+@row: argument_parser | _base/sys/cli_args | cli_parse_int | (&[uint8] s, &CliNum out) -> int64 | python:argparse, rust:clap | present | _base/sys/cli_args/text.vtra | 
+@row: subcommands | _base/sys/cli_args | cli_add_subparsers | (&CliParser p, &[CliArg] tbl, &[uint8] dest, &[uint8] names_csv, bool required) -> int64 | go:spf13/cobra, python:argparse.add_subparsers | present | _base/sys/cli_args/subcommands.vtra | 
+@row: flag_set | sys/cli_args | FlagSet_parse |  | go:flag.FlagSet | missing |  | 
+@row: usage_help_text | _base/sys/cli_args | cli_format_help | (&CliParser p, &[CliArg] tbl, &DebugTx tx) | python:argparse.HelpFormatter | present | _base/sys/cli_args/help.vtra | 
+@row: shell_completion_script | sys/cli_args | completion_script |  | python:argcomplete, go:cobra | missing |  | 
+@row: environment_option_binding | sys/cli_args | env_binding |  | rust:clap::env | missing |  | 
+@row: mime_multipart | sys/cli_args | multipart_read |  | go:mime/multipart, python:email | missing |  | 
+@row: exported_runtime_variables | sys/cli_args | expvar_publish |  | go:expvar | missing |  | 
+@row: interactive_command_loop | _base/diag/interactive_shell | sh_cmdloop | (&ShLoop l, &ShReader r, &[uint8] line_buf) -> int64 | python:cmd.Cmd | present | _base/diag/interactive_shell/loops.vtra | 
+# area locale
+@row: locale_identifier | _base/encoding/text_locale | loc_normalize_locale | (&[uint8] name, &[uint8] out) -> int64 | java:java.util.Locale, javascript:Intl.Locale | partial | _base/encoding/text_locale/locale.vtra | name normalisation only
+@row: locale_conventions | _base/encoding/text_locale | loc_locale_conv | (&LocaleConv c) | c:locale.localeconv | partial | _base/encoding/text_locale/locale.vtra | C locale only
+@row: locale_collation | _base/encoding/text_locale | loc_str_coll | (&[uint8] a, &[uint8] b) -> int64 | java:java.text.Collator, c:string.strcoll | partial | _base/encoding/text_locale/locale.vtra | byte order only, no language tailored collation
+@row: number_formatting | _base/encoding/text_locale | loc_format_int | (&FormatSpec sp, int64 v, &[uint8] out, &uint64 n) -> bool | java:java.text.NumberFormat, javascript:Intl.NumberFormat | partial | _base/encoding/text_locale/numeric.vtra | C locale only
+@row: currency_formatting | _base/encoding/text_locale | loc_currency | (float64 val, bool symbol, bool international, &[uint8] out) -> int64 | c:monetary.strfmon | closed | _base/encoding/text_locale/numeric.vtra | no locale with currency data can be active
+@row: percent_compact_formatting | encoding/text_locale | format_compact |  | javascript:Intl.NumberFormat.compact | missing |  | 
+@row: locale_date_formatting | encoding/text_locale | format_date_locale |  | java:java.time.format.DateTimeFormatter.ofLocalizedDate, javascript:Intl.DateTimeFormat | missing |  | 
+@row: relative_time_formatting | encoding/text_locale | format_relative_time |  | javascript:Intl.RelativeTimeFormat | missing |  | 
+@row: list_formatting | encoding/text_locale | format_list |  | javascript:Intl.ListFormat | missing |  | 
+@row: plural_rules | _base/encoding/text_locale | plural_primary | (&[uint8] e, &uint64 pos, int64 n, int64 depth) -> int64 | javascript:Intl.PluralRules, python:gettext.ngettext | present | _base/encoding/text_locale/plural.vtra | 
+@row: message_catalog | _base/encoding/text_locale | loc_tr_gettext | (&Translations t, &[uint8] msg, &[uint8] out) -> int64 | python:gettext, c:libintl.gettext | present | _base/encoding/text_locale/translations.vtra | 
+@row: message_format | encoding/text_locale | MessageFormat_format |  | java:java.text.MessageFormat | missing |  | 
+@row: segmentation | _base/container/string | grapheme_count | (VetraStr s) -> uint64 | javascript:Intl.Segmenter, java:java.text.BreakIterator | partial | _base/container/string/string.vtra | grapheme clusters only
+@row: display_names | encoding/text_locale | display_name |  | javascript:Intl.DisplayNames | missing |  | 
+@row: codeset_information | _base/encoding/text_locale | loc_lang_info | (int64 key, &[uint8] out) -> int64 | c:langinfo.nl_langinfo | present | _base/encoding/text_locale/locale.vtra | 
+@row: charset_conversion | _base/ucf | ucf_transcode_segment | ( | c:iconv.iconv | present | _base/ucf/ucf.vtra | 
+# area unicode
+@row: general_category | encoding/text_locale | unicode_category |  | python:unicodedata.category, go:unicode | missing |  | 
+@row: character_class_predicates | _base/container/string | char32_is_alphabetic | (uint32 c) -> bool | c:wctype.iswalpha, go:unicode.IsLetter | handed | _base/container/string/string.vtra | container string: coarse ranges only
+@row: case_conversion_full | encoding/text_locale | unicode_upper |  | go:unicode.ToUpper, javascript:String.prototype.toUpperCase | missing |  | 
+@row: case_folding | _base/container/string | char32_casefold_full | (uint32 c) -> $list[uint32] | python:builtins.str.casefold | handed | _base/container/string/string.vtra | container string
+@row: normalization_forms | _base/container/string | nfkc | (VetraStr s) -> VetraStr | python:unicodedata.normalize, javascript:String.prototype.normalize | handed | _base/container/string/string.vtra | container string: compatibility form returns the canonical form
+@row: combining_class | _base/container/string | char32_canonical_combining_class | (uint32 c) -> uint8 | python:unicodedata.combining | handed | _base/container/string/string.vtra | container string
+@row: bidirectional_class | _base/container/string | char32_is_bidi_control | (uint32 c) -> bool | python:unicodedata.bidirectional, java:java.text.Bidi | handed | _base/container/string/string.vtra | container string: control characters only
+@row: character_names | encoding/text_locale | unicode_name |  | python:unicodedata.name | missing |  | 
+@row: numeric_value | encoding/text_locale | unicode_numeric |  | python:unicodedata.numeric | missing |  | 
+@row: scripts_and_blocks | encoding/text_locale | unicode_script |  | java:java.lang.Character.UnicodeScript | missing |  | 
+@row: surrogate_handling | _base/encoding/codec | enc_utf16_next | (&[uint16] d, uint64 at, &uint64 cp, &uint64 len) -> int64 | c:uchar.mbrtoc16, go:unicode/utf16 | present | _base/encoding/codec/unicode.vtra | 
+@row: code_point_iteration | _base/encoding/codec | enc_utf8_next | (&[uint8] d, uint64 at, &uint64 cp, &uint64 len) -> int64 | go:unicode/utf8.DecodeRune | present | _base/encoding/codec/unicode.vtra | 
+@row: multibyte_wide_conversion | encoding/text_locale | mbstowcs |  | c:stdlib.mbstowcs | missing |  | 
+@row: string_preparation | _base/encoding/text_locale | in_table_surrogate | (uint64 cp) -> bool | python:stringprep | present | _base/encoding/text_locale/stringprep.vtra | 
+@row: emoji_properties | encoding/text_locale | is_emoji |  | python:emoji | missing |  | 
+@row: identifier_rules | _base/generics/annotationlib | ann_ident_start | (uint8 c) -> bool | go:unicode, java:java.lang.Character.isJavaIdentifierStart | present | _base/generics/annotationlib/expr.vtra | 
