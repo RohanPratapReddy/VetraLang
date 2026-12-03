@@ -1815,6 +1815,8 @@ $fn: vndi_provider_close(&mut provider_connection c) -> void {
 
 $const: str vndi_ldap_paged_control <- "1.2.840.113556.1.4.319";
 $const: str vndi_ldap_disconnection_notice <- "1.3.6.1.4.1.1466.20036";
+# messages one search may receive beside its entries: notices, continuation references and the final result
+$const: uint64 vndi_ldap_other_messages <- 64;
 
 $struct: ldap_link { int64 descriptor; uint64 next_id; bool open; bool busy; $list[uint8] buffered; uint64 notices; }
 $struct: ldap_connection { transport_endpoint server; str base; uint64 connect_deadline_ns; ptr link; }
@@ -2198,9 +2200,15 @@ $async $fn: vndi_ldap_open(&ldap_connection c, &mut ldap_link l, &call_budget bu
 $async $fn: vndi_ldap_receive(&mut ldap_link l, uint64 id, uint64 limit, &call_budget budget) -> Result[ldap_answer, naming_fault] {
     $var: ldap_answer answer;
     $var: uint64 total <- 0;
+    $var: uint64 messages <- 0;
     $while (true) {
+        # waiting is not the only way to pass the deadline: a server that never lets the connection fall quiet is held to it too
+        budget.check()?;
         $var: uint64 size <- vndi_ldap_frame(&l.buffered, budget.max_response_bytes)?;
         $if (size > 0) {
+            # every message is copied out of the buffer, so their number is bounded and not only their bytes
+            messages <- messages + 1;
+            $if (messages > limit + vndi_ldap_other_messages) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
             $var: $list[uint8] m <- vndi_bytes_slice(&l.buffered, 0, size);
             l.buffered <- vndi_bytes_slice(&l.buffered, size, l.buffered.len() - size);
             $if (vndi_ldap_consume(l, &m, id, limit, &mut answer)?) { $ret Ok(answer); }
@@ -2311,6 +2319,8 @@ $fn: vndi_ldap_provider_entry(&composite_name relative, &attribute_set attribute
     e.value <- vndi_value_of_record(&r);
     $match (vndi_first_value(attributes, "vetra_record_statement")) { Some(x) => { e.envelope.statement <- x; } None => { } }
     $match (vndi_first_value(attributes, "vetra_record_signature")) { Some(x) => { e.envelope.signature <- x; } None => { } }
+    # a directory keeps no version of its own; the session compares this one with the statement it verifies
+    $if (e.envelope.statement.len() > 0) { e.version <- vndi_signed_version(&e.envelope.statement)?; }
     $ret Ok(e);
 }
 
