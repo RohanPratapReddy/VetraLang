@@ -203,10 +203,10 @@ $fn: _goext_rotl64(x: uint64, r: uint64) -> uint64 {
 # ============================================================================
 
 $fn: gonum_graph_dijkstra(n: uint64, edges: &$list[AlgoEdge], src: uint64, dst: uint64, directed: bool) -> Result[GoExtPathResult, GraphAlgoError] {
-    $if ((src >= n) || (dst >= n)) { $ret Result::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
+    $if ((src >= n) || (dst >= n)) { $ret Result[GoExtPathResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
     $var: uint64 e <- 0;
     $while (e < edges.len()) {
-        $if (edges[e].weight < 0.0) { $ret Result::Err(GraphAlgoError::ERR_GALGO_NEGATIVE_WEIGHT_EDGE); }
+        $if (edges[e].weight < 0.0) { $ret Result[GoExtPathResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_NEGATIVE_WEIGHT_EDGE); }
         e <- e + 1;
     }
     $var: $list[$list[_GoExtAdjEdge]] adj <- _goext_build_adj(n, edges, directed);
@@ -234,15 +234,15 @@ $fn: gonum_graph_dijkstra(n: uint64, edges: &$list[AlgoEdge], src: uint64, dst: 
         }
     }
     $if (dist[dst] >= ALGO_INF_F64 * 0.5) {
-        $ret Result::Ok(GoExtPathResult { path: [], cost: ALGO_INF_F64, found: false });
+        $ret Result[GoExtPathResult, GraphAlgoError]::Ok(GoExtPathResult { path: [], cost: ALGO_INF_F64, found: false });
     }
     $var: $list[uint64] path <- _goext_reconstruct(&par, src, dst);
-    $ret Result::Ok(GoExtPathResult { path: path, cost: dist[dst], found: path.len() > 0 });
+    $ret Result[GoExtPathResult, GraphAlgoError]::Ok(GoExtPathResult { path: path, cost: dist[dst], found: path.len() > 0 });
 }
 
 $fn: gonum_graph_astar(n: uint64, edges: &$list[AlgoEdge], src: uint64, dst: uint64, h: &$list[float64], directed: bool) -> Result[GoExtPathResult, GraphAlgoError] {
     $if ((src >= n) || (dst >= n) || (h.len() != n)) {
-        $ret Result::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+        $ret Result[GoExtPathResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
     }
     $var: $list[$list[_GoExtAdjEdge]] adj <- _goext_build_adj(n, edges, directed);
     $var: $list[float64] g <- [];
@@ -271,14 +271,14 @@ $fn: gonum_graph_astar(n: uint64, edges: &$list[AlgoEdge], src: uint64, dst: uin
         }
     }
     $if (g[dst] >= ALGO_INF_F64 * 0.5) {
-        $ret Result::Ok(GoExtPathResult { path: [], cost: ALGO_INF_F64, found: false });
+        $ret Result[GoExtPathResult, GraphAlgoError]::Ok(GoExtPathResult { path: [], cost: ALGO_INF_F64, found: false });
     }
     $var: $list[uint64] path <- _goext_reconstruct(&par, src, dst);
-    $ret Result::Ok(GoExtPathResult { path: path, cost: g[dst], found: path.len() > 0 });
+    $ret Result[GoExtPathResult, GraphAlgoError]::Ok(GoExtPathResult { path: path, cost: g[dst], found: path.len() > 0 });
 }
 
 $fn: gonum_graph_bellman_ford(n: uint64, edges: &$list[AlgoEdge], src: uint64) -> Result[$list[float64], AlgoError] {
-    $if (src >= n) { $ret Result::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS); }
+    $if (src >= n) { $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS); }
     $var: $list[float64] dist <- [];
     $var: uint64 i <- 0;
     $while (i < n) { dist.push(ALGO_INF_F64); i <- i + 1; }
@@ -305,12 +305,12 @@ $fn: gonum_graph_bellman_ford(n: uint64, edges: &$list[AlgoEdge], src: uint64) -
         $var: AlgoEdge ed <- edges[e2];
         $if ((ed.u < n) && (ed.v < n) && (dist[ed.u] < ALGO_INF_F64 * 0.5)) {
             $if (dist[ed.u] + ed.weight + ALGO_FLOAT_EPS < dist[ed.v]) {
-                $ret Result::Err(AlgoError::ERR_ALGO_NEGATIVE_CYCLE);
+                $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_NEGATIVE_CYCLE);
             }
         }
         e2 <- e2 + 1;
     }
-    $ret Result::Ok(dist);
+    $ret Result[$list[float64], AlgoError]::Ok(dist);
 }
 
 $fn: gonum_graph_floyd_warshall(n: uint64, edges: &$list[AlgoEdge], directed: bool) -> Result[$list[$list[float64]], AlgoError] {
@@ -355,10 +355,10 @@ $fn: gonum_graph_floyd_warshall(n: uint64, edges: &$list[AlgoEdge], directed: bo
     }
     i <- 0;
     $while (i < n) {
-        $if (d[i][i] < -ALGO_FLOAT_EPS) { $ret Result::Err(AlgoError::ERR_ALGO_NEGATIVE_CYCLE); }
+        $if (d[i][i] < -ALGO_FLOAT_EPS) { $ret Result[$list[$list[float64]], AlgoError]::Err(AlgoError::ERR_ALGO_NEGATIVE_CYCLE); }
         i <- i + 1;
     }
-    $ret Result::Ok(d);
+    $ret Result[$list[$list[float64]], AlgoError]::Ok(d);
 }
 
 $fn: gonum_graph_johnson(n: uint64, edges: &$list[AlgoEdge]) -> Result[$list[$list[float64]], AlgoError] {
@@ -374,7 +374,7 @@ $fn: gonum_graph_johnson(n: uint64, edges: &$list[AlgoEdge]) -> Result[$list[$li
     $var: Result[$list[float64], AlgoError] h_res <- gonum_graph_bellman_ford(n + 1, &aug, n);
     $var: $list[float64] pot <- $match: h_res {
         Result::Ok(v) => v,
-        Result::Err(err) => { $ret Result::Err(err); }
+        Result::Err(err) => { $ret Result[$list[$list[float64]], AlgoError]::Err(err); }
     };
     $var: $list[AlgoEdge] rw <- [];
     e <- 0;
@@ -421,7 +421,7 @@ $fn: gonum_graph_johnson(n: uint64, edges: &$list[AlgoEdge]) -> Result[$list[$li
         apsp.push(dist);
         s <- s + 1;
     }
-    $ret Result::Ok(apsp);
+    $ret Result[$list[$list[float64]], AlgoError]::Ok(apsp);
 }
 
 $fn: gonum_graph_kruskal(n: uint64, edges: &$list[AlgoEdge]) -> $list[AlgoEdge] {
@@ -580,8 +580,8 @@ $fn: gonum_graph_topo_sort_ext(n: uint64, edges: &$list[AlgoEdge]) -> Result[$li
             k <- k + 1;
         }
     }
-    $if (order.len() != n) { $ret Result::Err(GraphAlgoError::ERR_GALGO_NOT_DAG); }
-    $ret Result::Ok(order);
+    $if (order.len() != n) { $ret Result[$list[uint64], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_NOT_DAG); }
+    $ret Result[$list[uint64], GraphAlgoError]::Ok(order);
 }
 
 $fn: _goext_has_edge(adj: &$list[$list[_GoExtAdjEdge]], u: uint64, v: uint64) -> bool {
@@ -797,7 +797,7 @@ $fn: gonum_graph_louvain(n: uint64, edges: &$list[AlgoEdge], max_passes: uint64)
 }
 
 $fn: gonum_graph_stoer_wagner(n: uint64, edges: &$list[AlgoEdge]) -> Result[GoExtStoerWagnerResult, GraphAlgoError] {
-    $if (n < 2) { $ret Result::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
+    $if (n < 2) { $ret Result[GoExtStoerWagnerResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
     $var: $list[$list[float64]] w <- [];
     $var: uint64 i <- 0;
     $while (i < n) {
@@ -873,7 +873,7 @@ $fn: gonum_graph_stoer_wagner(n: uint64, edges: &$list[AlgoEdge]) -> Result[GoEx
         merged[last] <- true;
         rem <- rem - 1;
     }
-    $ret Result::Ok(GoExtStoerWagnerResult { min_cut: best_cut, partition_a: best_part });
+    $ret Result[GoExtStoerWagnerResult, GraphAlgoError]::Ok(GoExtStoerWagnerResult { min_cut: best_cut, partition_a: best_part });
 }
 
 $fn: _goext_dinic_dfs(u: uint64, sink: uint64, pushed: float64, g: &$list[$list[_GoExtDinicEdge]], level: &$list[int64], ptr: &$list[uint64]) -> float64 {
@@ -897,7 +897,7 @@ $fn: _goext_dinic_dfs(u: uint64, sink: uint64, pushed: float64, g: &$list[$list[
 
 $fn: gonum_graph_dinic(n: uint64, edges: &$list[AlgoEdge], src: uint64, sink: uint64) -> Result[float64, GraphAlgoError] {
     $if ((src >= n) || (sink >= n) || (src == sink)) {
-        $ret Result::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+        $ret Result[float64, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
     }
     $var: $list[$list[_GoExtDinicEdge]] g <- [];
     $var: uint64 i <- 0;
@@ -905,7 +905,7 @@ $fn: gonum_graph_dinic(n: uint64, edges: &$list[AlgoEdge], src: uint64, sink: ui
     $var: uint64 e <- 0;
     $while (e < edges.len()) {
         $var: AlgoEdge ed <- edges[e];
-        $if (ed.weight < 0.0) { $ret Result::Err(GraphAlgoError::ERR_GALGO_CAPACITY_INVALID); }
+        $if (ed.weight < 0.0) { $ret Result[float64, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_CAPACITY_INVALID); }
         $if ((ed.u < n) && (ed.v < n) && (ed.weight > 0.0)) {
             $var: uint64 fi <- g[ed.u].len();
             $var: uint64 ri <- g[ed.v].len();
@@ -944,7 +944,7 @@ $fn: gonum_graph_dinic(n: uint64, edges: &$list[AlgoEdge], src: uint64, sink: ui
             flow <- flow + pushed;
         }
     }
-    $ret Result::Ok(flow);
+    $ret Result[float64, GraphAlgoError]::Ok(flow);
 }
 
 # ============================================================================
@@ -953,7 +953,7 @@ $fn: gonum_graph_dinic(n: uint64, edges: &$list[AlgoEdge], src: uint64, sink: ui
 
 $fn: gonum_mat_mul(a: &$list[$list[float64]], b: &$list[$list[float64]]) -> Result[$list[$list[float64]], AlgoError] {
     $if ((a.len() == 0) || (b.len() == 0) || (a[0].len() != b.len())) {
-        $ret Result::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+        $ret Result[$list[$list[float64]], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
     }
     $var: uint64 m <- a.len();
     $var: uint64 k_dim <- a[0].len();
@@ -973,18 +973,18 @@ $fn: gonum_mat_mul(a: &$list[$list[float64]], b: &$list[$list[float64]]) -> Resu
         c.push(row);
         i <- i + 1;
     }
-    $ret Result::Ok(c);
+    $ret Result[$list[$list[float64]], AlgoError]::Ok(c);
 }
 
 $fn: gonum_mat_lu(a: &$list[$list[float64]]) -> Result[GoExtLuResult, AlgoError] {
     $var: uint64 n <- a.len();
-    $if (n == 0) { $ret Result::Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
+    $if (n == 0) { $ret Result[GoExtLuResult, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
     $var: $list[$list[float64]] u <- [];
     $var: $list[$list[float64]] l <- [];
     $var: $list[uint64] piv <- [];
     $var: uint64 i <- 0;
     $while (i < n) {
-        $if (a[i].len() != n) { $ret Result::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
+        $if (a[i].len() != n) { $ret Result[GoExtLuResult, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
         $var: $list[float64] ur <- [];
         $var: $list[float64] lr <- [];
         $var: uint64 j <- 0;
@@ -1008,7 +1008,7 @@ $fn: gonum_mat_lu(a: &$list[$list[float64]]) -> Result[GoExtLuResult, AlgoError]
             $if (v > best) { best <- v; p <- r; }
             r <- r + 1;
         }
-        $if (best <= ALGO_FLOAT_EPS) { $ret Result::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY); }
+        $if (best <= ALGO_FLOAT_EPS) { $ret Result[GoExtLuResult, AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY); }
         $if (p != k) {
             $var: $list[float64] tu <- u[k];
             u[k] <- u[p];
@@ -1034,16 +1034,16 @@ $fn: gonum_mat_lu(a: &$list[$list[float64]]) -> Result[GoExtLuResult, AlgoError]
         }
         k <- k + 1;
     }
-    $ret Result::Ok(GoExtLuResult { l: l, u: u, pivots: piv });
+    $ret Result[GoExtLuResult, AlgoError]::Ok(GoExtLuResult { l: l, u: u, pivots: piv });
 }
 
 $fn: gonum_mat_cholesky(a: &$list[$list[float64]]) -> Result[$list[$list[float64]], AlgoError] {
     $var: uint64 n <- a.len();
-    $if (n == 0) { $ret Result::Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
+    $if (n == 0) { $ret Result[$list[$list[float64]], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
     $var: $list[$list[float64]] l <- [];
     $var: uint64 i <- 0;
     $while (i < n) {
-        $if (a[i].len() != n) { $ret Result::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
+        $if (a[i].len() != n) { $ret Result[$list[$list[float64]], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
         $var: $list[float64] row <- [];
         $var: uint64 j <- 0;
         $while (j < n) { row.push(0.0); j <- j + 1; }
@@ -1058,7 +1058,7 @@ $fn: gonum_mat_cholesky(a: &$list[$list[float64]]) -> Result[$list[$list[float64
             $var: uint64 k <- 0;
             $while (k < j) { s <- s - l[i][k] * l[j][k]; k <- k + 1; }
             $if (i == j) {
-                $if (s <= 0.0) { $ret Result::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY); }
+                $if (s <= 0.0) { $ret Result[$list[$list[float64]], AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY); }
                 l[i][j] <- _goext_sqrt(s);
             } $else {
                 l[i][j] <- s / l[j][j];
@@ -1067,12 +1067,12 @@ $fn: gonum_mat_cholesky(a: &$list[$list[float64]]) -> Result[$list[$list[float64
         }
         i <- i + 1;
     }
-    $ret Result::Ok(l);
+    $ret Result[$list[$list[float64]], AlgoError]::Ok(l);
 }
 
 $fn: gonum_mat_qr(a: &$list[$list[float64]]) -> Result[GoExtQrResult, AlgoError] {
     $var: uint64 m <- a.len();
-    $if ((m == 0) || (a[0].len() == 0)) { $ret Result::Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
+    $if ((m == 0) || (a[0].len() == 0)) { $ret Result[GoExtQrResult, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
     $var: uint64 n <- a[0].len();
     $var: $list[$list[float64]] q <- [];
     $var: $list[$list[float64]] r <- [];
@@ -1115,13 +1115,13 @@ $fn: gonum_mat_qr(a: &$list[$list[float64]]) -> Result[GoExtQrResult, AlgoError]
         }
         k <- k + 1;
     }
-    $ret Result::Ok(GoExtQrResult { q: q, r: r });
+    $ret Result[GoExtQrResult, AlgoError]::Ok(GoExtQrResult { q: q, r: r });
 }
 
 $fn: gonum_dsp_fft(signal: &$list[GoExtComplex]) -> Result[$list[GoExtComplex], AlgoError] {
     $var: uint64 n <- signal.len();
     $if ((n == 0) || ((n & (n - 1)) != 0)) {
-        $ret Result::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        $ret Result[$list[GoExtComplex], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
     $var: $list[GoExtComplex] a <- [];
     $var: uint64 i <- 0;
@@ -1167,7 +1167,7 @@ $fn: gonum_dsp_fft(signal: &$list[GoExtComplex]) -> Result[$list[GoExtComplex], 
         }
         length <- length * 2;
     }
-    $ret Result::Ok(a);
+    $ret Result[$list[GoExtComplex], AlgoError]::Ok(a);
 }
 
 $fn: gonum_dsp_window_hann(seq: &$list[float64]) -> $list[float64] {
@@ -1214,7 +1214,7 @@ $fn: gonum_dsp_window_hamming(seq: &$list[float64]) -> $list[float64] {
 
 $fn: gonum_diff_forward(y: &$list[float64], h: float64) -> Result[$list[float64], AlgoError] {
     $if ((y.len() < 2) || (h == 0.0) || !_goext_is_finite(h)) {
-        $ret Result::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
     $var: $list[float64] out <- [];
     $var: uint64 i <- 0;
@@ -1222,12 +1222,12 @@ $fn: gonum_diff_forward(y: &$list[float64], h: float64) -> Result[$list[float64]
         out.push((y[i + 1] - y[i]) / h);
         i <- i + 1;
     }
-    $ret Result::Ok(out);
+    $ret Result[$list[float64], AlgoError]::Ok(out);
 }
 
 $fn: gonum_diff_central(y: &$list[float64], h: float64) -> Result[$list[float64], AlgoError] {
     $if ((y.len() < 3) || (h == 0.0) || !_goext_is_finite(h)) {
-        $ret Result::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
     $var: $list[float64] out <- [];
     $var: uint64 i <- 1;
@@ -1235,12 +1235,12 @@ $fn: gonum_diff_central(y: &$list[float64], h: float64) -> Result[$list[float64]
         out.push((y[i + 1] - y[i - 1]) / (2.0 * h));
         i <- i + 1;
     }
-    $ret Result::Ok(out);
+    $ret Result[$list[float64], AlgoError]::Ok(out);
 }
 
 $fn: gonum_integrate_simpson(x: &$list[float64], y: &$list[float64]) -> Result[float64, AlgoError] {
     $var: uint64 n <- x.len();
-    $if ((n < 3) || (y.len() != n)) { $ret Result::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
+    $if ((n < 3) || (y.len() != n)) { $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
     $var: float64 acc <- 0.0;
     $var: uint64 i <- 0;
     $while (i + 2 < n) {
@@ -1258,12 +1258,12 @@ $fn: gonum_integrate_simpson(x: &$list[float64], y: &$list[float64]) -> Result[f
     $if (((n - 1) % 2) == 1) {
         acc <- acc + 0.5 * (y[n - 2] + y[n - 1]) * (x[n - 1] - x[n - 2]);
     }
-    $ret Result::Ok(acc);
+    $ret Result[float64, AlgoError]::Ok(acc);
 }
 
 $fn: gonum_integrate_trapezoid(x: &$list[float64], y: &$list[float64]) -> Result[float64, AlgoError] {
     $if ((x.len() < 2) || (x.len() != y.len())) {
-        $ret Result::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
     }
     $var: float64 acc <- 0.0;
     $var: uint64 i <- 0;
@@ -1271,15 +1271,15 @@ $fn: gonum_integrate_trapezoid(x: &$list[float64], y: &$list[float64]) -> Result
         acc <- acc + 0.5 * (y[i] + y[i + 1]) * (x[i + 1] - x[i]);
         i <- i + 1;
     }
-    $ret Result::Ok(acc);
+    $ret Result[float64, AlgoError]::Ok(acc);
 }
 
 $fn: gonum_interp_piecewise_linear(xs: &$list[float64], ys: &$list[float64], xq: float64) -> Result[float64, AlgoError] {
     $if ((xs.len() < 2) || (xs.len() != ys.len())) {
-        $ret Result::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
     }
-    $if (xq <= xs[0]) { $ret Result::Ok(ys[0]); }
-    $if (xq >= xs[xs.len() - 1]) { $ret Result::Ok(ys[ys.len() - 1]); }
+    $if (xq <= xs[0]) { $ret Result[float64, AlgoError]::Ok(ys[0]); }
+    $if (xq >= xs[xs.len() - 1]) { $ret Result[float64, AlgoError]::Ok(ys[ys.len() - 1]); }
     $var: uint64 lo <- 0;
     $var: uint64 hi <- xs.len() - 1;
     $while (lo + 1 < hi) {
@@ -1287,7 +1287,7 @@ $fn: gonum_interp_piecewise_linear(xs: &$list[float64], ys: &$list[float64], xq:
         $if (xs[mid] <= xq) { lo <- mid; } $else { hi <- mid; }
     }
     $var: float64 t <- (xq - xs[lo]) / (xs[hi] - xs[lo]);
-    $ret Result::Ok(ys[lo] + t * (ys[hi] - ys[lo]));
+    $ret Result[float64, AlgoError]::Ok(ys[lo] + t * (ys[hi] - ys[lo]));
 }
 
 # ============================================================================

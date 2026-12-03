@@ -119,24 +119,24 @@ $cls: ($name <- "MatF64") {
         $ret Result[MatF64, AlgebraFailure]::Ok(MatF64 { rows: r, cols: c, layout: MatLayout::RowMajor, data: flat });
     }
 
-    $mtd: get(r: uint64, c: uint64) -> float64 { $ret this.data[r * this.cols + c]; }
-    $mtd: set(r: uint64, c: uint64, val: float64) -> void { this.data[r * this.cols + c] <- val; }
+    $mtd: get(r: uint64, c: uint64) -> float64 { $ret $cslf.data[r * $cslf.cols + c]; }
+    $mtd: set(r: uint64, c: uint64, val: float64) -> void { $cslf.data[r * $cslf.cols + c] <- val; }
 
     $mtd: clone() -> MatF64 {
         $var: $list[float64] cp <- [];
         $var: uint64 i <- 0;
-        $while (i < this.data.len()) { cp.push(this.data[i]); i <- i + 1; }
-        $ret MatF64 { rows: this.rows, cols: this.cols, layout: this.layout, data: cp };
+        $while (i < $cslf.data.len()) { cp.push($cslf.data[i]); i <- i + 1; }
+        $ret MatF64 { rows: $cslf.rows, cols: $cslf.cols, layout: $cslf.layout, data: cp };
     }
 
     # --- Views & Structural Operations (§3.3, §3.4) ---
     $mtd: transpose() -> MatF64 {
-        $var: MatF64 out <- MatF64::zeros(this.cols, this.rows);
+        $var: MatF64 out <- MatF64::zeros($cslf.cols, $cslf.rows);
         $var: uint64 r <- 0;
-        $while (r < this.rows) {
+        $while (r < $cslf.rows) {
             $var: uint64 c <- 0;
-            $while (c < this.cols) {
-                out.set(c, r, this.get(r, c));
+            $while (c < $cslf.cols) {
+                out.set(c, r, $cslf.get(r, c));
                 c <- c + 1;
             }
             r <- r + 1;
@@ -147,24 +147,24 @@ $cls: ($name <- "MatF64") {
     $mtd: row(r: uint64) -> VecF64 {
         $var: $list[float64] d <- [];
         $var: uint64 c <- 0;
-        $while (c < this.cols) { d.push(this.get(r, c)); c <- c + 1; }
+        $while (c < $cslf.cols) { d.push($cslf.get(r, c)); c <- c + 1; }
         $ret VecF64::from_list(d);
     }
 
     $mtd: col(c: uint64) -> VecF64 {
         $var: $list[float64] d <- [];
         $var: uint64 r <- 0;
-        $while (r < this.rows) { d.push(this.get(r, c)); r <- r + 1; }
+        $while (r < $cslf.rows) { d.push($cslf.get(r, c)); r <- r + 1; }
         $ret VecF64::from_list(d);
     }
 
     $mtd: triu(k: int64) -> MatF64 {
-        $var: MatF64 out <- MatF64::zeros(this.rows, this.cols);
+        $var: MatF64 out <- MatF64::zeros($cslf.rows, $cslf.cols);
         $var: uint64 r <- 0;
-        $while (r < this.rows) {
+        $while (r < $cslf.rows) {
             $var: uint64 c <- 0;
-            $while (c < this.cols) {
-                $if ((c as int64) - (r as int64) >= k) { out.set(r, c, this.get(r, c)); }
+            $while (c < $cslf.cols) {
+                $if ((c as int64) - (r as int64) >= k) { out.set(r, c, $cslf.get(r, c)); }
                 c <- c + 1;
             }
             r <- r + 1;
@@ -173,12 +173,12 @@ $cls: ($name <- "MatF64") {
     }
 
     $mtd: tril(k: int64) -> MatF64 {
-        $var: MatF64 out <- MatF64::zeros(this.rows, this.cols);
+        $var: MatF64 out <- MatF64::zeros($cslf.rows, $cslf.cols);
         $var: uint64 r <- 0;
-        $while (r < this.rows) {
+        $while (r < $cslf.rows) {
             $var: uint64 c <- 0;
-            $while (c < this.cols) {
-                $if ((c as int64) - (r as int64) <= k) { out.set(r, c, this.get(r, c)); }
+            $while (c < $cslf.cols) {
+                $if ((c as int64) - (r as int64) <= k) { out.set(r, c, $cslf.get(r, c)); }
                 c <- c + 1;
             }
             r <- r + 1;
@@ -188,61 +188,61 @@ $cls: ($name <- "MatF64") {
 
     # --- Matrix Algebra (§3.2) ---
     $mtd: add(b: &MatF64) -> Result[MatF64, AlgebraFailure] {
-        $if (this.rows != b.rows || this.cols != b.cols) {
+        $if ($cslf.rows != b.rows || $cslf.cols != b.cols) {
             $ret Result[MatF64, AlgebraFailure]::Err(algebra_err_core(ERR_VEC_DIM_MISMATCH, "ERR_VEC_DIM_MISMATCH", "matrix shape mismatch in add"));
         }
-        $var: MatF64 out <- MatF64::zeros(this.rows, this.cols);
+        $var: MatF64 out <- MatF64::zeros($cslf.rows, $cslf.cols);
         $var: uint64 i <- 0;
-        $while (i < this.data.len()) { out.data[i] <- this.data[i] + b.data[i]; i <- i + 1; }
+        $while (i < $cslf.data.len()) { out.data[i] <- $cslf.data[i] + b.data[i]; i <- i + 1; }
         $ret Result[MatF64, AlgebraFailure]::Ok(out);
     }
 
     $mtd: sub(b: &MatF64) -> Result[MatF64, AlgebraFailure] {
-        $if (this.rows != b.rows || this.cols != b.cols) {
+        $if ($cslf.rows != b.rows || $cslf.cols != b.cols) {
             $ret Result[MatF64, AlgebraFailure]::Err(algebra_err_core(ERR_VEC_DIM_MISMATCH, "ERR_VEC_DIM_MISMATCH", "matrix shape mismatch in sub"));
         }
-        $var: MatF64 out <- MatF64::zeros(this.rows, this.cols);
+        $var: MatF64 out <- MatF64::zeros($cslf.rows, $cslf.cols);
         $var: uint64 i <- 0;
-        $while (i < this.data.len()) { out.data[i] <- this.data[i] - b.data[i]; i <- i + 1; }
+        $while (i < $cslf.data.len()) { out.data[i] <- $cslf.data[i] - b.data[i]; i <- i + 1; }
         $ret Result[MatF64, AlgebraFailure]::Ok(out);
     }
 
     $mtd: scale(alpha: float64) -> MatF64 {
-        $var: MatF64 out <- MatF64::zeros(this.rows, this.cols);
+        $var: MatF64 out <- MatF64::zeros($cslf.rows, $cslf.cols);
         $var: uint64 i <- 0;
-        $while (i < this.data.len()) { out.data[i] <- this.data[i] * alpha; i <- i + 1; }
+        $while (i < $cslf.data.len()) { out.data[i] <- $cslf.data[i] * alpha; i <- i + 1; }
         $ret out;
     }
 
     $mtd: hadamard(b: &MatF64) -> Result[MatF64, AlgebraFailure] {
-        $if (this.rows != b.rows || this.cols != b.cols) {
+        $if ($cslf.rows != b.rows || $cslf.cols != b.cols) {
             $ret Result[MatF64, AlgebraFailure]::Err(algebra_err_core(ERR_VEC_DIM_MISMATCH, "ERR_VEC_DIM_MISMATCH", "matrix shape mismatch in hadamard"));
         }
-        $var: MatF64 out <- MatF64::zeros(this.rows, this.cols);
+        $var: MatF64 out <- MatF64::zeros($cslf.rows, $cslf.cols);
         $var: uint64 i <- 0;
-        $while (i < this.data.len()) { out.data[i] <- this.data[i] * b.data[i]; i <- i + 1; }
+        $while (i < $cslf.data.len()) { out.data[i] <- $cslf.data[i] * b.data[i]; i <- i + 1; }
         $ret Result[MatF64, AlgebraFailure]::Ok(out);
     }
 
     # Frobenius inner product (*@)
     $mtd: frobenius_inner(b: &MatF64) -> Result[float64, AlgebraFailure] {
-        $if (this.rows != b.rows || this.cols != b.cols) {
+        $if ($cslf.rows != b.rows || $cslf.cols != b.cols) {
             $ret Result[float64, AlgebraFailure]::Err(algebra_err_core(ERR_VEC_DIM_MISMATCH, "ERR_VEC_DIM_MISMATCH", "frobenius shape mismatch"));
         }
         $var: float64 acc <- 0.0;
         $var: uint64 i <- 0;
-        $while (i < this.data.len()) { acc <- acc + this.data[i] * b.data[i]; i <- i + 1; }
+        $while (i < $cslf.data.len()) { acc <- acc + $cslf.data[i] * b.data[i]; i <- i + 1; }
         $ret Result[float64, AlgebraFailure]::Ok(acc);
     }
 
     # Kronecker product (@@ / $tprod)
     $mtd: kronecker(b: &MatF64) -> MatF64 {
-        $var: MatF64 out <- MatF64::zeros(this.rows * b.rows, this.cols * b.cols);
+        $var: MatF64 out <- MatF64::zeros($cslf.rows * b.rows, $cslf.cols * b.cols);
         $var: uint64 r1 <- 0;
-        $while (r1 < this.rows) {
+        $while (r1 < $cslf.rows) {
             $var: uint64 c1 <- 0;
-            $while (c1 < this.cols) {
-                $var: float64 a_val <- this.get(r1, c1);
+            $while (c1 < $cslf.cols) {
+                $var: float64 a_val <- $cslf.get(r1, c1);
                 $var: uint64 r2 <- 0;
                 $while (r2 < b.rows) {
                     $var: uint64 c2 <- 0;
@@ -261,15 +261,15 @@ $cls: ($name <- "MatF64") {
 
     # Matrix @ Matrix multiplication (E9102 on inner mismatch)
     $mtd: matmul(b: &MatF64) -> Result[MatF64, AlgebraFailure] {
-        $if (this.cols != b.rows) {
+        $if ($cslf.cols != b.rows) {
             $ret Result[MatF64, AlgebraFailure]::Err(algebra_err_core(ERR_MAT_NON_CONFORMABLE, "ERR_MAT_NON_CONFORMABLE", "A.cols != B.rows in matmul"));
         }
-        $var: MatF64 c <- MatF64::zeros(this.rows, b.cols);
+        $var: MatF64 c <- MatF64::zeros($cslf.rows, b.cols);
         $var: uint64 i <- 0;
-        $while (i < this.rows) {
+        $while (i < $cslf.rows) {
             $var: uint64 k <- 0;
-            $while (k < this.cols) {
-                $var: float64 aik <- this.get(i, k);
+            $while (k < $cslf.cols) {
+                $var: float64 aik <- $cslf.get(i, k);
                 $var: uint64 j <- 0;
                 $while (j < b.cols) {
                     c.data[i * b.cols + j] <- c.data[i * b.cols + j] + aik * b.get(k, j);
@@ -284,15 +284,15 @@ $cls: ($name <- "MatF64") {
 
     # Matrix @ Vector (A @ x)
     $mtd: matvec(x: &VecF64) -> Result[VecF64, AlgebraFailure] {
-        $if (this.cols != x.len()) {
+        $if ($cslf.cols != x.len()) {
             $ret Result[VecF64, AlgebraFailure]::Err(algebra_err_core(ERR_MAT_NON_CONFORMABLE, "ERR_MAT_NON_CONFORMABLE", "A.cols != x.len() in matvec"));
         }
         $var: $list[float64] y <- [];
         $var: uint64 r <- 0;
-        $while (r < this.rows) {
+        $while (r < $cslf.rows) {
             $var: float64 acc <- 0.0;
             $var: uint64 c <- 0;
-            $while (c < this.cols) { acc <- acc + this.get(r, c) * x.get(c); c <- c + 1; }
+            $while (c < $cslf.cols) { acc <- acc + $cslf.get(r, c) * x.get(c); c <- c + 1; }
             y.push(acc);
             r <- r + 1;
         }
@@ -301,12 +301,12 @@ $cls: ($name <- "MatF64") {
 
     # Norms, Trace & Symmetry (§3.3, §3.4)
     $mtd: trace() -> Result[float64, AlgebraFailure] {
-        $if (this.rows != this.cols) {
+        $if ($cslf.rows != $cslf.cols) {
             $ret Result[float64, AlgebraFailure]::Err(algebra_err_core(ERR_MAT_NON_SQUARE, "ERR_MAT_NON_SQUARE", "trace requires square matrix"));
         }
         $var: float64 tr <- 0.0;
         $var: uint64 i <- 0;
-        $while (i < this.rows) { tr <- tr + this.get(i, i); i <- i + 1; }
+        $while (i < $cslf.rows) { tr <- tr + $cslf.get(i, i); i <- i + 1; }
         $ret Result[float64, AlgebraFailure]::Ok(tr);
     }
 
@@ -315,14 +315,14 @@ $cls: ($name <- "MatF64") {
             MatNormKind::Frobenius => {
                 $var: float64 s <- 0.0;
                 $var: uint64 i <- 0;
-                $while (i < this.data.len()) { s <- s + this.data[i] * this.data[i]; i <- i + 1; }
+                $while (i < $cslf.data.len()) { s <- s + $cslf.data[i] * $cslf.data[i]; i <- i + 1; }
                 $ret _mat_sqrt(s);
             },
             MatNormKind::Max => {
                 $var: float64 m <- 0.0;
                 $var: uint64 i <- 0;
-                $while (i < this.data.len()) {
-                    $var: float64 a <- _mat_abs(this.data[i]);
+                $while (i < $cslf.data.len()) {
+                    $var: float64 a <- _mat_abs($cslf.data[i]);
                     $if (a > m) { m <- a; }
                     i <- i + 1;
                 }
@@ -331,10 +331,10 @@ $cls: ($name <- "MatF64") {
             MatNormKind::Inf => {
                 $var: float64 best <- 0.0;
                 $var: uint64 r <- 0;
-                $while (r < this.rows) {
+                $while (r < $cslf.rows) {
                     $var: float64 rs <- 0.0;
                     $var: uint64 c <- 0;
-                    $while (c < this.cols) { rs <- rs + _mat_abs(this.get(r, c)); c <- c + 1; }
+                    $while (c < $cslf.cols) { rs <- rs + _mat_abs($cslf.get(r, c)); c <- c + 1; }
                     $if (rs > best) { best <- rs; }
                     r <- r + 1;
                 }
@@ -343,10 +343,10 @@ $cls: ($name <- "MatF64") {
             MatNormKind::One => {
                 $var: float64 best <- 0.0;
                 $var: uint64 c <- 0;
-                $while (c < this.cols) {
+                $while (c < $cslf.cols) {
                     $var: float64 cs <- 0.0;
                     $var: uint64 r <- 0;
-                    $while (r < this.rows) { cs <- cs + _mat_abs(this.get(r, c)); r <- r + 1; }
+                    $while (r < $cslf.rows) { cs <- cs + _mat_abs($cslf.get(r, c)); r <- r + 1; }
                     $if (cs > best) { best <- cs; }
                     c <- c + 1;
                 }
@@ -356,12 +356,12 @@ $cls: ($name <- "MatF64") {
     }
 
     $mtd: is_symmetric(tol: float64) -> bool {
-        $if (this.rows != this.cols) { $ret false; }
+        $if ($cslf.rows != $cslf.cols) { $ret false; }
         $var: uint64 r <- 0;
-        $while (r < this.rows) {
+        $while (r < $cslf.rows) {
             $var: uint64 c <- r + 1;
-            $while (c < this.cols) {
-                $if (_mat_abs(this.get(r, c) - this.get(c, r)) > tol) { $ret false; }
+            $while (c < $cslf.cols) {
+                $if (_mat_abs($cslf.get(r, c) - $cslf.get(c, r)) > tol) { $ret false; }
                 c <- c + 1;
             }
             r <- r + 1;
@@ -372,11 +372,11 @@ $cls: ($name <- "MatF64") {
     # --- Decompositions & Solvers (§3.3, §3.4) ---
     # LU decomposition with partial pivoting: P A = L U
     $mtd: decomp_lu() -> Result[LuResult, AlgebraFailure] {
-        $if (this.rows != this.cols) {
+        $if ($cslf.rows != $cslf.cols) {
             $ret Result[LuResult, AlgebraFailure]::Err(algebra_err_core(ERR_MAT_NON_SQUARE, "ERR_MAT_NON_SQUARE", "LU requires square matrix"));
         }
-        $var: uint64 n <- this.rows;
-        $var: MatF64 u <- this.clone();
+        $var: uint64 n <- $cslf.rows;
+        $var: MatF64 u <- $cslf.clone();
         $var: MatF64 l <- MatF64::eye(n);
         $var: $list[uint64] p <- [];
         $var: uint64 pi <- 0;
@@ -431,10 +431,10 @@ $cls: ($name <- "MatF64") {
     }
 
     $mtd: det() -> Result[float64, AlgebraFailure] {
-        $if (this.rows != this.cols) {
+        $if ($cslf.rows != $cslf.cols) {
             $ret Result[float64, AlgebraFailure]::Err(algebra_err_core(ERR_MAT_NON_SQUARE, "ERR_MAT_NON_SQUARE", "det requires square matrix"));
         }
-        $match: this.decomp_lu() {
+        $match: $cslf.decomp_lu() {
             Result[LuResult, AlgebraFailure]::Err(e) => {
                 $if (e.code == ERR_MAT_SINGULAR) { $ret Result[float64, AlgebraFailure]::Ok(0.0); }
                 $ret Result[float64, AlgebraFailure]::Err(e);
@@ -442,7 +442,7 @@ $cls: ($name <- "MatF64") {
             Result[LuResult, AlgebraFailure]::Ok(lu) => {
                 $var: float64 d <- lu.sign;
                 $var: uint64 i <- 0;
-                $while (i < this.rows) { d <- d * lu.u.get(i, i); i <- i + 1; }
+                $while (i < $cslf.rows) { d <- d * lu.u.get(i, i); i <- i + 1; }
                 $ret Result[float64, AlgebraFailure]::Ok(d);
             }
         }
@@ -450,16 +450,16 @@ $cls: ($name <- "MatF64") {
 
     # Direct linear solver A x = b via LU forward/back substitution ($solve)
     $mtd: solve(b: &VecF64) -> Result[VecF64, AlgebraFailure] {
-        $if (this.rows != this.cols) {
+        $if ($cslf.rows != $cslf.cols) {
             $ret Result[VecF64, AlgebraFailure]::Err(algebra_err_core(ERR_MAT_NON_SQUARE, "ERR_MAT_NON_SQUARE", "solve requires square matrix"));
         }
-        $if (b.len() != this.rows) {
+        $if (b.len() != $cslf.rows) {
             $ret Result[VecF64, AlgebraFailure]::Err(algebra_err_core(ERR_MAT_NON_CONFORMABLE, "ERR_MAT_NON_CONFORMABLE", "rhs length != A.rows"));
         }
-        $match: this.decomp_lu() {
+        $match: $cslf.decomp_lu() {
             Result[LuResult, AlgebraFailure]::Err(e) => { $ret Result[VecF64, AlgebraFailure]::Err(e); },
             Result[LuResult, AlgebraFailure]::Ok(lu) => {
-                $var: uint64 n <- this.rows;
+                $var: uint64 n <- $cslf.rows;
                 # Forward substitution L y = P b
                 $var: VecF64 y <- VecF64::zeros(n);
                 $var: uint64 i <- 0;
@@ -487,16 +487,16 @@ $cls: ($name <- "MatF64") {
 
     # Exact inverse A^(-1) via LU solves ($inv)
     $mtd: inv() -> Result[MatF64, AlgebraFailure] {
-        $if (this.rows != this.cols) {
+        $if ($cslf.rows != $cslf.cols) {
             $ret Result[MatF64, AlgebraFailure]::Err(algebra_err_core(ERR_MAT_NON_SQUARE, "ERR_MAT_NON_SQUARE", "inv requires square matrix"));
         }
-        $var: uint64 n <- this.rows;
+        $var: uint64 n <- $cslf.rows;
         $var: MatF64 out <- MatF64::zeros(n, n);
         $var: uint64 c <- 0;
         $while (c < n) {
             $var: VecF64 e <- VecF64::zeros(n);
             e.set(c, 1.0);
-            $match: this.solve(&e) {
+            $match: $cslf.solve(&e) {
                 Result[VecF64, AlgebraFailure]::Err(err) => { $ret Result[MatF64, AlgebraFailure]::Err(err); },
                 Result[VecF64, AlgebraFailure]::Ok(col_v) => {
                     $var: uint64 r <- 0;
@@ -510,13 +510,13 @@ $cls: ($name <- "MatF64") {
 
     # Cholesky decomposition A = L L^T (E9105 if not SPD)
     $mtd: decomp_cholesky() -> Result[MatF64, AlgebraFailure] {
-        $if (this.rows != this.cols) {
+        $if ($cslf.rows != $cslf.cols) {
             $ret Result[MatF64, AlgebraFailure]::Err(algebra_err_core(ERR_MAT_NON_SQUARE, "ERR_MAT_NON_SQUARE", "cholesky requires square matrix"));
         }
-        $if (!this.is_symmetric(1.0e-12)) {
+        $if (!$cslf.is_symmetric(1.0e-12)) {
             $ret Result[MatF64, AlgebraFailure]::Err(algebra_err_core(ERR_MAT_NON_POSITIVE_DEFINITE, "ERR_MAT_NON_POSITIVE_DEFINITE", "matrix is not symmetric"));
         }
-        $var: uint64 n <- this.rows;
+        $var: uint64 n <- $cslf.rows;
         $var: MatF64 l <- MatF64::zeros(n, n);
         $var: uint64 i <- 0;
         $while (i < n) {
@@ -526,13 +526,13 @@ $cls: ($name <- "MatF64") {
                 $var: uint64 k <- 0;
                 $while (k < j) { sum <- sum + l.get(i, k) * l.get(j, k); k <- k + 1; }
                 $if (i == j) {
-                    $var: float64 diag <- this.get(i, i) - sum;
+                    $var: float64 diag <- $cslf.get(i, i) - sum;
                     $if (diag <= 0.0) {
                         $ret Result[MatF64, AlgebraFailure]::Err(algebra_err_core(ERR_MAT_NON_POSITIVE_DEFINITE, "ERR_MAT_NON_POSITIVE_DEFINITE", "non-positive pivot in Cholesky"));
                     }
                     l.set(i, j, _mat_sqrt(diag));
                 } $else {
-                    l.set(i, j, (this.get(i, j) - sum) / l.get(j, j));
+                    l.set(i, j, ($cslf.get(i, j) - sum) / l.get(j, j));
                 }
                 j <- j + 1;
             }
@@ -543,13 +543,13 @@ $cls: ($name <- "MatF64") {
 
     # QR Decomposition via Modified Gram-Schmidt (A = Q R)
     $mtd: decomp_qr() -> Result[QrResult, AlgebraFailure] {
-        $var: uint64 m <- this.rows;
-        $var: uint64 n <- this.cols;
+        $var: uint64 m <- $cslf.rows;
+        $var: uint64 n <- $cslf.cols;
         $var: MatF64 q <- MatF64::zeros(m, n);
         $var: MatF64 r <- MatF64::zeros(n, n);
         $var: uint64 j <- 0;
         $while (j < n) {
-            $var: VecF64 v <- this.col(j);
+            $var: VecF64 v <- $cslf.col(j);
             $var: uint64 i <- 0;
             $while (i < j) {
                 $var: VecF64 qi <- q.col(i);
@@ -575,11 +575,11 @@ $cls: ($name <- "MatF64") {
 
     # Matrix integer power A ** k via binary exponentiation
     $mtd: mat_pow(exp: uint32) -> Result[MatF64, AlgebraFailure] {
-        $if (this.rows != this.cols) {
+        $if ($cslf.rows != $cslf.cols) {
             $ret Result[MatF64, AlgebraFailure]::Err(algebra_err_core(ERR_MAT_NON_SQUARE, "ERR_MAT_NON_SQUARE", "mat_pow requires square matrix"));
         }
-        $var: MatF64 res <- MatF64::eye(this.rows);
-        $var: MatF64 base <- this.clone();
+        $var: MatF64 res <- MatF64::eye($cslf.rows);
+        $var: MatF64 base <- $cslf.clone();
         $var: uint32 e <- exp;
         $while (e > 0) {
             $if ((e & 1) == 1) {
@@ -601,10 +601,10 @@ $cls: ($name <- "MatF64") {
 
     # Characteristic Polynomial via Faddeev-LeVerrier (§5.3 Cayley-Hamilton)
     $mtd: charpoly() -> Result[PolyF64, AlgebraFailure] {
-        $if (this.rows != this.cols) {
+        $if ($cslf.rows != $cslf.cols) {
             $ret Result[PolyF64, AlgebraFailure]::Err(algebra_err_core(ERR_MAT_NON_SQUARE, "ERR_MAT_NON_SQUARE", "charpoly requires square matrix"));
         }
-        $var: uint64 n <- this.rows;
+        $var: uint64 n <- $cslf.rows;
         $var: $list[float64] coeffs <- [];
         $var: uint64 ci <- 0;
         $while (ci <= n) { coeffs.push(0.0); ci <- ci + 1; }
@@ -612,9 +612,9 @@ $cls: ($name <- "MatF64") {
         $var: MatF64 b <- MatF64::eye(n);
         $var: uint64 k <- 1;
         $while (k <= n) {
-            $var: MatF64 ab <- this.clone();
+            $var: MatF64 ab <- $cslf.clone();
             $if (k > 1) {
-                $match: this.matmul(&b) {
+                $match: $cslf.matmul(&b) {
                     Result[MatF64, AlgebraFailure]::Ok(m) => { ab <- m; },
                     Result[MatF64, AlgebraFailure]::Err(e) => { $ret Result[PolyF64, AlgebraFailure]::Err(e); }
                 }
@@ -664,20 +664,20 @@ $cls: ($name <- "PolyF64") {
         $ret p;
     }
 
-    $mtd: is_zero() -> bool { $ret this.coeffs.len() == 0; }
+    $mtd: is_zero() -> bool { $ret $cslf.coeffs.len() == 0; }
 
     $mtd: degree() -> Option[uint64] {
-        $if (this.coeffs.len() == 0) { $ret Option[uint64]::None; }
-        $ret Option[uint64]::Some(this.coeffs.len() - 1);
+        $if ($cslf.coeffs.len() == 0) { $ret Option[uint64]::None; }
+        $ret Option[uint64]::Some($cslf.coeffs.len() - 1);
     }
 
     # Horner's rule scalar evaluation (§5.4)
     $mtd: eval(x: float64) -> float64 {
         $var: float64 acc <- 0.0;
-        $var: uint64 i <- this.coeffs.len();
+        $var: uint64 i <- $cslf.coeffs.len();
         $while (i > 0) {
             i <- i - 1;
-            acc <- acc * x + this.coeffs[i];
+            acc <- acc * x + $cslf.coeffs[i];
         }
         $ret acc;
     }
@@ -689,13 +689,13 @@ $cls: ($name <- "PolyF64") {
         }
         $var: uint64 n <- a.rows;
         $var: MatF64 acc <- MatF64::zeros(n, n);
-        $var: uint64 i <- this.coeffs.len();
+        $var: uint64 i <- $cslf.coeffs.len();
         $while (i > 0) {
             i <- i - 1;
             $match: acc.matmul(a) {
                 Result[MatF64, AlgebraFailure]::Err(e) => { $ret Result[MatF64, AlgebraFailure]::Err(e); },
                 Result[MatF64, AlgebraFailure]::Ok(prod) => {
-                    $var: MatF64 ci <- MatF64::eye(n).scale(this.coeffs[i]);
+                    $var: MatF64 ci <- MatF64::eye(n).scale($cslf.coeffs[i]);
                     $match: prod.add(&ci) {
                         Result[MatF64, AlgebraFailure]::Ok(s) => { acc <- s; },
                         Result[MatF64, AlgebraFailure]::Err(e2) => { $ret Result[MatF64, AlgebraFailure]::Err(e2); }
@@ -707,13 +707,13 @@ $cls: ($name <- "PolyF64") {
     }
 
     $mtd: add(o: &PolyF64) -> PolyF64 {
-        $var: uint64 n <- this.coeffs.len();
+        $var: uint64 n <- $cslf.coeffs.len();
         $if (o.coeffs.len() > n) { n <- o.coeffs.len(); }
         $var: $list[float64] out <- [];
         $var: uint64 i <- 0;
         $while (i < n) {
             $var: float64 a <- 0.0; $var: float64 b <- 0.0;
-            $if (i < this.coeffs.len()) { a <- this.coeffs[i]; }
+            $if (i < $cslf.coeffs.len()) { a <- $cslf.coeffs[i]; }
             $if (i < o.coeffs.len()) { b <- o.coeffs[i]; }
             out.push(a + b);
             i <- i + 1;
@@ -722,13 +722,13 @@ $cls: ($name <- "PolyF64") {
     }
 
     $mtd: sub(o: &PolyF64) -> PolyF64 {
-        $var: uint64 n <- this.coeffs.len();
+        $var: uint64 n <- $cslf.coeffs.len();
         $if (o.coeffs.len() > n) { n <- o.coeffs.len(); }
         $var: $list[float64] out <- [];
         $var: uint64 i <- 0;
         $while (i < n) {
             $var: float64 a <- 0.0; $var: float64 b <- 0.0;
-            $if (i < this.coeffs.len()) { a <- this.coeffs[i]; }
+            $if (i < $cslf.coeffs.len()) { a <- $cslf.coeffs[i]; }
             $if (i < o.coeffs.len()) { b <- o.coeffs[i]; }
             out.push(a - b);
             i <- i + 1;
@@ -738,16 +738,16 @@ $cls: ($name <- "PolyF64") {
 
     # Cauchy convolution multiplication (§5.1.2)
     $mtd: mul(o: &PolyF64) -> PolyF64 {
-        $if (this.is_zero() || o.is_zero()) { $ret PolyF64::from_coeffs([]); }
-        $var: uint64 n <- this.coeffs.len() + o.coeffs.len() - 1;
+        $if ($cslf.is_zero() || o.is_zero()) { $ret PolyF64::from_coeffs([]); }
+        $var: uint64 n <- $cslf.coeffs.len() + o.coeffs.len() - 1;
         $var: $list[float64] out <- [];
         $var: uint64 k <- 0;
         $while (k < n) { out.push(0.0); k <- k + 1; }
         $var: uint64 i <- 0;
-        $while (i < this.coeffs.len()) {
+        $while (i < $cslf.coeffs.len()) {
             $var: uint64 j <- 0;
             $while (j < o.coeffs.len()) {
-                out[i + j] <- out[i + j] + this.coeffs[i] * o.coeffs[j];
+                out[i + j] <- out[i + j] + $cslf.coeffs[i] * o.coeffs[j];
                 j <- j + 1;
             }
             i <- i + 1;
@@ -762,7 +762,7 @@ $cls: ($name <- "PolyF64") {
         }
         $var: $list[float64] rem <- [];
         $var: uint64 ri <- 0;
-        $while (ri < this.coeffs.len()) { rem.push(this.coeffs[ri]); ri <- ri + 1; }
+        $while (ri < $cslf.coeffs.len()) { rem.push($cslf.coeffs[ri]); ri <- ri + 1; }
         $var: uint64 d_deg <- den.coeffs.len() - 1;
         $var: float64 d_lead <- den.coeffs[d_deg];
         $if (rem.len() < den.coeffs.len()) {
@@ -794,32 +794,32 @@ $cls: ($name <- "PolyF64") {
     }
 
     $mtd: deriv() -> PolyF64 {
-        $if (this.coeffs.len() <= 1) { $ret PolyF64::from_coeffs([]); }
+        $if ($cslf.coeffs.len() <= 1) { $ret PolyF64::from_coeffs([]); }
         $var: $list[float64] out <- [];
         $var: uint64 i <- 1;
-        $while (i < this.coeffs.len()) { out.push(this.coeffs[i] * (i as float64)); i <- i + 1; }
+        $while (i < $cslf.coeffs.len()) { out.push($cslf.coeffs[i] * (i as float64)); i <- i + 1; }
         $ret PolyF64::from_coeffs(out);
     }
 
     $mtd: integ(c0: float64) -> PolyF64 {
         $var: $list[float64] out <- [c0];
         $var: uint64 i <- 0;
-        $while (i < this.coeffs.len()) { out.push(this.coeffs[i] / ((i + 1) as float64)); i <- i + 1; }
+        $while (i < $cslf.coeffs.len()) { out.push($cslf.coeffs[i] / ((i + 1) as float64)); i <- i + 1; }
         $ret PolyF64::from_coeffs(out);
     }
 
     # Frobenius Companion Matrix (§5.2.2)
     $mtd: companion_matrix() -> Result[MatF64, AlgebraFailure] {
-        $if (this.coeffs.len() < 2) {
+        $if ($cslf.coeffs.len() < 2) {
             $ret Result[MatF64, AlgebraFailure]::Err(algebra_err_ext(ContainerAlgebraError::ERR_ARG_OUT_OF_DOMAIN, "companion matrix requires degree >= 1"));
         }
-        $var: uint64 deg <- this.coeffs.len() - 1;
-        $var: float64 lead <- this.coeffs[deg];
+        $var: uint64 deg <- $cslf.coeffs.len() - 1;
+        $var: float64 lead <- $cslf.coeffs[deg];
         $var: MatF64 c <- MatF64::zeros(deg, deg);
         $var: uint64 i <- 1;
         $while (i < deg) { c.set(i, i - 1, 1.0); i <- i + 1; }
         $var: uint64 r <- 0;
-        $while (r < deg) { c.set(r, deg - 1, -this.coeffs[r] / lead); r <- r + 1; }
+        $while (r < deg) { c.set(r, deg - 1, -$cslf.coeffs[r] / lead); r <- r + 1; }
         $ret Result[MatF64, AlgebraFailure]::Ok(c);
     }
 }

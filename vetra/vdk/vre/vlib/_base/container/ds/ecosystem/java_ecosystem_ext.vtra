@@ -136,14 +136,14 @@ $impl: _JeHashCore[K, V] {
             $if ($cslf.nodes[cur].key == k) {
                 $var: V old <- $cslf.nodes[cur].val;
                 $cslf.nodes[cur].val <- v;
-                $ret Option::Some(old);
+                $ret Option[V]::Some(old);
             }
             cur <- $cslf.nodes[cur].next;
         }
         $var: uint64 idx <- $cslf._alloc_node(k, v, hv, $cslf.buckets[b]);
         $cslf.buckets[b] <- idx;
         $cslf.count_len <- $cslf.count_len + 1;
-        $ret Option::None;
+        $ret Option[V]::None;
     }
 
     $mtd: get(k: K) -> Option[V] {
@@ -151,10 +151,10 @@ $impl: _JeHashCore[K, V] {
         $var: uint64 b <- hv & ($cslf.buckets.len() - 1);
         $var: uint64 cur <- $cslf.buckets[b];
         $while (cur != DSA_NIL_U64) {
-            $if ($cslf.nodes[cur].key == k) { $ret Option::Some($cslf.nodes[cur].val); }
+            $if ($cslf.nodes[cur].key == k) { $ret Option[V]::Some($cslf.nodes[cur].val); }
             cur <- $cslf.nodes[cur].next;
         }
-        $ret Option::None;
+        $ret Option[V]::None;
     }
 
     $mtd: contains(k: K) -> bool {
@@ -179,12 +179,12 @@ $impl: _JeHashCore[K, V] {
                 $cslf.nodes[cur].next <- $cslf.free_head;
                 $cslf.free_head <- cur;
                 $cslf.count_len <- $cslf.count_len - 1;
-                $ret Option::Some(old);
+                $ret Option[V]::Some(old);
             }
             prev <- cur;
             cur <- $cslf.nodes[cur].next;
         }
-        $ret Option::None;
+        $ret Option[V]::None;
     }
 
     $mtd: len() -> uint64 { $ret $cslf.count_len; }
@@ -230,11 +230,11 @@ $impl: JdkConcurrentHashMap[K, V] {
     $mtd: put_if_absent(k: K, v: V) -> Option[V] {
         $var: uint64 s <- $cslf._stripe(k);
         $match: $cslf.stripes[s].get(k) {
-            Option::Some(existing) => { $ret Option::Some(existing); },
+            Option::Some(existing) => { $ret Option[V]::Some(existing); },
             Option::None => {
                 $cslf.stripe_locks[s] <- $cslf.stripe_locks[s] + 1;
                 $cslf.stripes[s].put(k, v);
-                $ret Option::None;
+                $ret Option[V]::None;
             }
         }
     }
@@ -314,7 +314,7 @@ $impl: JdkConcurrentSkipListMap[K, V] {
         $if (cand != DSA_NIL_U64 && $cslf.pool[cand].key == k) {
             $var: V old <- $cslf.pool[cand].val;
             $cslf.pool[cand].val <- v;
-            $ret Option::Some(old);
+            $ret Option[V]::Some(old);
         }
         $var: uint32 nl <- $cslf._rand_level();
         $if (nl > $cslf.cur_lvl) { $cslf.cur_lvl <- nl; }
@@ -331,7 +331,7 @@ $impl: JdkConcurrentSkipListMap[K, V] {
             i <- i + 1;
         }
         $cslf.count_len <- $cslf.count_len + 1;
-        $ret Option::None;
+        $ret Option[V]::None;
     }
 
     $mtd: get(k: K) -> Option[V] {
@@ -347,9 +347,9 @@ $impl: JdkConcurrentSkipListMap[K, V] {
         }
         $var: uint64 cand <- $cslf.pool[cur].nexts[0];
         $if (cand != DSA_NIL_U64 && $cslf.pool[cand].key == k) {
-            $ret Option::Some($cslf.pool[cand].val);
+            $ret Option[V]::Some($cslf.pool[cand].val);
         }
-        $ret Option::None;
+        $ret Option[V]::None;
     }
 
     $mtd: size() -> uint64 { $ret $cslf.count_len; }
@@ -406,12 +406,12 @@ $impl: JdkCopyOnWriteArrayList[T] {
     }
 
     $mtd: get(idx: uint64) -> Option[T] {
-        $if (idx >= $cslf.snapshot.len()) { $ret Option::None; }
-        $ret Option::Some($cslf.snapshot[idx]);
+        $if (idx >= $cslf.snapshot.len()) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.snapshot[idx]);
     }
 
     $mtd: remove_at(idx: uint64) -> Option[T] {
-        $if (idx >= $cslf.snapshot.len()) { $ret Option::None; }
+        $if (idx >= $cslf.snapshot.len()) { $ret Option[T]::None; }
         $var: T removed <- $cslf.snapshot[idx];
         $var: $list[T] next_snap <- [];
         $var: uint64 i <- 0;
@@ -421,7 +421,7 @@ $impl: JdkCopyOnWriteArrayList[T] {
         }
         $cslf.snapshot <- next_snap;
         $cslf.version <- $cslf.version + 1;
-        $ret Option::Some(removed);
+        $ret Option[T]::Some(removed);
     }
 
     $mtd: size() -> uint64 { $ret $cslf.snapshot.len(); }
@@ -486,11 +486,11 @@ $impl: JdkConcurrentLinkedQueue[T] {
 
     $mtd: poll() -> Option[T] {
         $var: uint64 nxt <- $cslf.pool[$cslf.head].next;
-        $if (nxt == DSA_NIL_U64) { $ret Option::None; }
+        $if (nxt == DSA_NIL_U64) { $ret Option[T]::None; }
         $var: T out <- $cslf.pool[nxt].item;
         $cslf.head <- nxt;
         $cslf.count_len <- $cslf.count_len - 1;
-        $ret Option::Some(out);
+        $ret Option[T]::Some(out);
     }
 
     $mtd: size() -> uint64 { $ret $cslf.count_len; }
@@ -537,23 +537,23 @@ $impl: JdkConcurrentLinkedDeque[T] {
     }
 
     $mtd: poll_first() -> Option[T] {
-        $if ($cslf.head == DSA_NIL_U64) { $ret Option::None; }
+        $if ($cslf.head == DSA_NIL_U64) { $ret Option[T]::None; }
         $var: uint64 id <- $cslf.head;
         $cslf.head <- $cslf.pool[id].next;
         $if ($cslf.head == DSA_NIL_U64) { $cslf.tail <- DSA_NIL_U64; }
         $else { $cslf.pool[$cslf.head].prev <- DSA_NIL_U64; }
         $cslf.count_len <- $cslf.count_len - 1;
-        $ret Option::Some($cslf.pool[id].item);
+        $ret Option[T]::Some($cslf.pool[id].item);
     }
 
     $mtd: poll_last() -> Option[T] {
-        $if ($cslf.tail == DSA_NIL_U64) { $ret Option::None; }
+        $if ($cslf.tail == DSA_NIL_U64) { $ret Option[T]::None; }
         $var: uint64 id <- $cslf.tail;
         $cslf.tail <- $cslf.pool[id].prev;
         $if ($cslf.tail == DSA_NIL_U64) { $cslf.head <- DSA_NIL_U64; }
         $else { $cslf.pool[$cslf.tail].next <- DSA_NIL_U64; }
         $cslf.count_len <- $cslf.count_len - 1;
-        $ret Option::Some($cslf.pool[id].item);
+        $ret Option[T]::Some($cslf.pool[id].item);
     }
 
     $mtd: size() -> uint64 { $ret $cslf.count_len; }
@@ -586,7 +586,7 @@ $impl: JdkArrayBlockingQueue[T] {
     }
 
     $mtd: poll() -> Option[T] {
-        $if ($cslf.count_len == 0) { $ret Option::None; }
+        $if ($cslf.count_len == 0) { $ret Option[T]::None; }
         $var: Option[T] out <- $cslf.items[$cslf.take_idx];
         $cslf.items[$cslf.take_idx] <- Option::None;
         $cslf.take_idx <- ($cslf.take_idx + 1) % $cslf.items.len();
@@ -649,7 +649,7 @@ $impl: JdkPriorityBlockingQueue[T] {
     }
 
     $mtd: poll() -> Option[T] {
-        $if ($cslf.heap.len() == 0) { $ret Option::None; }
+        $if ($cslf.heap.len() == 0) { $ret Option[T]::None; }
         $var: T top <- $cslf.heap[0];
         $var: uint64 last <- $cslf.heap.len() - 1;
         $cslf.heap[0] <- $cslf.heap[last];
@@ -668,7 +668,7 @@ $impl: JdkPriorityBlockingQueue[T] {
             $cslf.heap[best] <- tmp;
             i <- best;
         }
-        $ret Option::Some(top);
+        $ret Option[T]::Some(top);
     }
 
     $mtd: size() -> uint64 { $ret $cslf.heap.len(); }
@@ -706,7 +706,7 @@ $impl: JdkDelayQueue[T] {
     }
 
     $mtd: poll_at(now_ns: uint64) -> Option[T] {
-        $if ($cslf.heap.len() == 0 || $cslf.heap[0].deadline_ns > now_ns) { $ret Option::None; }
+        $if ($cslf.heap.len() == 0 || $cslf.heap[0].deadline_ns > now_ns) { $ret Option[T]::None; }
         $var: T out <- $cslf.heap[0].payload;
         $var: uint64 last <- $cslf.heap.len() - 1;
         $cslf.heap[0] <- $cslf.heap[last];
@@ -725,7 +725,7 @@ $impl: JdkDelayQueue[T] {
             $cslf.heap[best] <- tmp;
             i <- best;
         }
-        $ret Option::Some(out);
+        $ret Option[T]::Some(out);
     }
 
     $mtd: size() -> uint64 { $ret $cslf.heap.len(); }
@@ -794,7 +794,7 @@ $impl: JdkEnumMap[V] {
 
     $mtd: put(ordinal: uint64, val: V) -> Result[Option[V], DataStructureError] {
         $if (ordinal >= $cslf.slots.len()) {
-            $ret Result::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+            $ret Result[Option[V], DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
         }
         $var: Option[V] prev <- $cslf.slots[ordinal];
         $match: prev {
@@ -802,11 +802,11 @@ $impl: JdkEnumMap[V] {
             Option::None => { $cslf.count_len <- $cslf.count_len + 1; }
         }
         $cslf.slots[ordinal] <- Option::Some(val);
-        $ret Result::Ok(prev);
+        $ret Result[Option[V], DataStructureError]::Ok(prev);
     }
 
     $mtd: get(ordinal: uint64) -> Option[V] {
-        $if (ordinal >= $cslf.slots.len()) { $ret Option::None; }
+        $if (ordinal >= $cslf.slots.len()) { $ret Option[V]::None; }
         $ret $cslf.slots[ordinal];
     }
 
@@ -877,7 +877,7 @@ $impl: JdkIdentityHashMap[V] {
                 $cslf.id_keys[idx] <- obj_id;
                 $cslf.vals[idx] <- Option::Some(val);
                 $cslf.count_len <- $cslf.count_len + 1;
-                $ret Option::None;
+                $ret Option[V]::None;
             }
             $if ($cslf.id_keys[idx] == obj_id) {
                 $var: Option[V] old <- $cslf.vals[idx];
@@ -887,7 +887,7 @@ $impl: JdkIdentityHashMap[V] {
             idx <- (idx + 1) & mask;
             step <- step + 1;
         }
-        $ret Option::None;
+        $ret Option[V]::None;
     }
 
     $mtd: get(obj_id: uint64) -> Option[V] {
@@ -895,12 +895,12 @@ $impl: JdkIdentityHashMap[V] {
         $var: uint64 idx <- ((obj_id * 0x9E3779B97F4A7C15) >&s 32) & mask;
         $var: uint64 step <- 0;
         $while (step < $cslf.id_keys.len()) {
-            $if ($cslf.id_keys[idx] == DSA_NIL_U64) { $ret Option::None; }
+            $if ($cslf.id_keys[idx] == DSA_NIL_U64) { $ret Option[V]::None; }
             $if ($cslf.id_keys[idx] == obj_id) { $ret $cslf.vals[idx]; }
             idx <- (idx + 1) & mask;
             step <- step + 1;
         }
-        $ret Option::None;
+        $ret Option[V]::None;
     }
 
     $mtd: size() -> uint64 { $ret $cslf.count_len; }
@@ -934,13 +934,13 @@ $impl: JdkWeakHashMap[K, V] {
                 $var: V old <- $cslf.entries[i].val;
                 $cslf.entries[i].val <- v;
                 $cslf.entries[i].ref_epoch <- exp;
-                $ret Option::Some(old);
+                $ret Option[V]::Some(old);
             }
             i <- i + 1;
         }
         $cslf.entries.push(_JeWeakEntry[K, V] { key: k, val: v, ref_epoch: exp, alive: true });
         $cslf.count_len <- $cslf.count_len + 1;
-        $ret Option::None;
+        $ret Option[V]::None;
     }
 
     $mtd: expunge_stale(advance: uint64 = 1) -> uint64 {
@@ -962,11 +962,11 @@ $impl: JdkWeakHashMap[K, V] {
         $var: uint64 i <- 0;
         $while (i < $cslf.entries.len()) {
             $if ($cslf.entries[i].alive && $cslf.entries[i].key == k) {
-                $ret Option::Some($cslf.entries[i].val);
+                $ret Option[V]::Some($cslf.entries[i].val);
             }
             i <- i + 1;
         }
-        $ret Option::None;
+        $ret Option[V]::None;
     }
 
     $mtd: size() -> uint64 { $ret $cslf.count_len; }
@@ -1047,29 +1047,29 @@ $impl: GuavaMutableValueGraph[E] {
     }
 
     $mtd: put_edge_value(u: uint64, v: uint64, val: E) -> Option[E] {
-        $if (u >= $cslf.adj.len() || v >= $cslf.adj.len()) { $ret Option::None; }
+        $if (u >= $cslf.adj.len() || v >= $cslf.adj.len()) { $ret Option[E]::None; }
         $var: uint64 i <- 0;
         $while (i < $cslf.adj[u].len()) {
             $if ($cslf.adj[u][i].dst == v) {
                 $var: E old <- $cslf.adj[u][i].val;
                 $cslf.adj[u][i].val <- val;
-                $ret Option::Some(old);
+                $ret Option[E]::Some(old);
             }
             i <- i + 1;
         }
         $cslf.adj[u].push(_JeValEdge[E] { dst: v, val: val });
         $cslf.edge_count <- $cslf.edge_count + 1;
-        $ret Option::None;
+        $ret Option[E]::None;
     }
 
     $mtd: edge_value(u: uint64, v: uint64) -> Option[E] {
-        $if (u >= $cslf.adj.len()) { $ret Option::None; }
+        $if (u >= $cslf.adj.len()) { $ret Option[E]::None; }
         $var: uint64 i <- 0;
         $while (i < $cslf.adj[u].len()) {
-            $if ($cslf.adj[u][i].dst == v) { $ret Option::Some($cslf.adj[u][i].val); }
+            $if ($cslf.adj[u][i].dst == v) { $ret Option[E]::Some($cslf.adj[u][i].val); }
             i <- i + 1;
         }
-        $ret Option::None;
+        $ret Option[E]::None;
     }
 
     $mtd: edge_count() -> uint64 { $ret $cslf.edge_count; }
@@ -1228,12 +1228,12 @@ $impl: GuavaLoadingCache[K, V] {
             $if ($cslf.entries[i].key == k) {
                 $cslf.entries[i].access_tick <- $cslf.tick;
                 $cslf.hit_count <- $cslf.hit_count + 1;
-                $ret Option::Some($cslf.entries[i].val);
+                $ret Option[V]::Some($cslf.entries[i].val);
             }
             i <- i + 1;
         }
         $cslf.miss_count <- $cslf.miss_count + 1;
-        $ret Option::None;
+        $ret Option[V]::None;
     }
 
     $mtd: size() -> uint64 { $ret $cslf.entries.len(); }
@@ -1285,7 +1285,7 @@ $impl: HppcIntObjectHashMap[V] {
                 $cslf.vals[slot] <- Option::Some(v);
                 $cslf.used[slot] <- true;
                 $cslf.count_len <- $cslf.count_len + 1;
-                $ret Option::None;
+                $ret Option[V]::None;
             }
             $if ($cslf.keys[slot] == k) {
                 $var: Option[V] old <- $cslf.vals[slot];
@@ -1295,7 +1295,7 @@ $impl: HppcIntObjectHashMap[V] {
             slot <- (slot + 1) & mask;
             step <- step + 1;
         }
-        $ret Option::None;
+        $ret Option[V]::None;
     }
 
     $mtd: get(k: int32) -> Option[V] {
@@ -1304,12 +1304,12 @@ $impl: HppcIntObjectHashMap[V] {
         $var: uint64 slot <- ((k as uint64) * 0x9E3779B9) & mask;
         $var: uint64 step <- 0;
         $while (step < $cslf.keys.len()) {
-            $if (!$cslf.used[slot]) { $ret Option::None; }
+            $if (!$cslf.used[slot]) { $ret Option[V]::None; }
             $if ($cslf.keys[slot] == k) { $ret $cslf.vals[slot]; }
             slot <- (slot + 1) & mask;
             step <- step + 1;
         }
-        $ret Option::None;
+        $ret Option[V]::None;
     }
 
     $mtd: size() -> uint64 { $ret $cslf.count_len; }
@@ -1329,15 +1329,15 @@ $impl: HppcIntArrayList {
     $mtd: add(val: int32) -> void { $cslf.buffer.push(val); }
 
     $mtd: get(idx: uint64) -> Option[int32] {
-        $if (idx >= $cslf.buffer.len()) { $ret Option::None; }
-        $ret Option::Some($cslf.buffer[idx]);
+        $if (idx >= $cslf.buffer.len()) { $ret Option[int32]::None; }
+        $ret Option[int32]::Some($cslf.buffer[idx]);
     }
 
     $mtd: remove_at(idx: uint64) -> Option[int32] {
-        $if (idx >= $cslf.buffer.len()) { $ret Option::None; }
+        $if (idx >= $cslf.buffer.len()) { $ret Option[int32]::None; }
         $var: int32 out <- $cslf.buffer[idx];
         _je_del_at(&$cslf.buffer, idx);
-        $ret Option::Some(out);
+        $ret Option[int32]::Some(out);
     }
 
     $mtd: size() -> uint64 { $ret $cslf.buffer.len(); }
@@ -1391,10 +1391,10 @@ $impl: DisruptorRingBuffer[T] {
     }
 
     $mtd: try_next() -> Option[uint64] {
-        $if ($cslf.cursor_seq - $cslf.gating_seq >= $cslf.slots.len()) { $ret Option::None; }
+        $if ($cslf.cursor_seq - $cslf.gating_seq >= $cslf.slots.len()) { $ret Option[uint64]::None; }
         $var: uint64 seq <- $cslf.cursor_seq;
         $cslf.cursor_seq <- $cslf.cursor_seq + 1;
-        $ret Option::Some(seq);
+        $ret Option[uint64]::Some(seq);
     }
 
     $mtd: publish(seq: uint64, event: T) -> void {
@@ -1402,10 +1402,10 @@ $impl: DisruptorRingBuffer[T] {
     }
 
     $mtd: consume_next() -> Option[T] {
-        $if ($cslf.gating_seq >= $cslf.cursor_seq) { $ret Option::None; }
+        $if ($cslf.gating_seq >= $cslf.cursor_seq) { $ret Option[T]::None; }
         $var: T out <- $cslf.slots[$cslf.gating_seq & $cslf.index_mask];
         $cslf.gating_seq <- $cslf.gating_seq + 1;
-        $ret Option::Some(out);
+        $ret Option[T]::Some(out);
     }
 
     $mtd: remaining_capacity() -> uint64 { $ret $cslf.slots.len() - ($cslf.cursor_seq - $cslf.gating_seq); }
@@ -1438,7 +1438,7 @@ $impl: JcToolsSpscArrayQueue[T] {
     }
 
     $mtd: poll() -> Option[T] {
-        $if ($cslf.c_index >= $cslf.p_index) { $ret Option::None; }
+        $if ($cslf.c_index >= $cslf.p_index) { $ret Option[T]::None; }
         $var: uint64 idx <- $cslf.c_index & $cslf.mask;
         $var: Option[T] out <- $cslf.buf[idx];
         $cslf.buf[idx] <- Option::None;
@@ -1480,7 +1480,7 @@ $impl: JcToolsMpscArrayQueue[T] {
     }
 
     $mtd: poll() -> Option[T] {
-        $if ($cslf.c_index >= $cslf.p_index) { $ret Option::None; }
+        $if ($cslf.c_index >= $cslf.p_index) { $ret Option[T]::None; }
         $var: uint64 idx <- $cslf.c_index & $cslf.mask;
         $var: Option[T] out <- $cslf.buf[idx];
         $cslf.buf[idx] <- Option::None;
@@ -1523,7 +1523,7 @@ $impl: JcToolsMpmcArrayQueue[T] {
 
     $mtd: poll() -> Option[T] {
         $var: uint64 idx <- $cslf.c_index & $cslf.mask;
-        $if ($cslf.seq[idx] != $cslf.c_index + 1) { $ret Option::None; }
+        $if ($cslf.seq[idx] != $cslf.c_index + 1) { $ret Option[T]::None; }
         $var: Option[T] out <- $cslf.buf[idx];
         $cslf.buf[idx] <- Option::None;
         $cslf.seq[idx] <- $cslf.c_index + $cslf.buf.len();
@@ -1623,8 +1623,8 @@ $impl: PCollVector[T] {
     }
 
     $mtd: get(idx: uint64) -> Option[T] {
-        $if (idx >= $cslf.items.len()) { $ret Option::None; }
-        $ret Option::Some($cslf.items[idx]);
+        $if (idx >= $cslf.items.len()) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.items[idx]);
     }
 
     $mtd: size() -> uint64 { $ret $cslf.items.len(); }
@@ -1662,10 +1662,10 @@ $impl: PCollHashPMap[K, V] {
     $mtd: get(k: K) -> Option[V] {
         $var: uint64 i <- 0;
         $while (i < $cslf.keys.len()) {
-            $if ($cslf.keys[i] == k) { $ret Option::Some($cslf.vals[i]); }
+            $if ($cslf.keys[i] == k) { $ret Option[V]::Some($cslf.vals[i]); }
             i <- i + 1;
         }
-        $ret Option::None;
+        $ret Option[V]::None;
     }
 
     $mtd: size() -> uint64 { $ret $cslf.keys.len(); }
@@ -1760,8 +1760,8 @@ $impl: VavrTreeSet[K] {
     }
 
     $mtd: head() -> Option[K] {
-        $if ($cslf.sorted.len() == 0) { $ret Option::None; }
-        $ret Option::Some($cslf.sorted[0]);
+        $if ($cslf.sorted.len() == 0) { $ret Option[K]::None; }
+        $ret Option[K]::Some($cslf.sorted[0]);
     }
 
     $mtd: size() -> uint64 { $ret $cslf.sorted.len(); }
@@ -1795,8 +1795,8 @@ $impl: VavrPriorityQueue[T] {
     }
 
     $mtd: head() -> Option[T] {
-        $if ($cslf.heap.len() == 0) { $ret Option::None; }
-        $ret Option::Some($cslf.heap[0]);
+        $if ($cslf.heap.len() == 0) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.heap[0]);
     }
 
     $mtd: size() -> uint64 { $ret $cslf.heap.len(); }
@@ -1822,8 +1822,8 @@ $impl: VavrArray[T] {
     }
 
     $mtd: get(idx: uint64) -> Option[T] {
-        $if (idx >= $cslf.items.len()) { $ret Option::None; }
-        $ret Option::Some($cslf.items[idx]);
+        $if (idx >= $cslf.items.len()) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.items[idx]);
     }
 
     $mtd: length() -> uint64 { $ret $cslf.items.len(); }
@@ -1868,13 +1868,13 @@ $impl: JGraphTDirectedWeightedGraph {
     }
 
     $mtd: get_edge_weight(u: uint64, v: uint64) -> Option[float64] {
-        $if (u >= $cslf.adj.len()) { $ret Option::None; }
+        $if (u >= $cslf.adj.len()) { $ret Option[float64]::None; }
         $var: uint64 i <- 0;
         $while (i < $cslf.adj[u].len()) {
-            $if ($cslf.adj[u][i].dst == v) { $ret Option::Some($cslf.adj[u][i].weight); }
+            $if ($cslf.adj[u][i].dst == v) { $ret Option[float64]::Some($cslf.adj[u][i].weight); }
             i <- i + 1;
         }
-        $ret Option::None;
+        $ret Option[float64]::None;
     }
 
     $mtd: edge_count() -> uint64 { $ret $cslf.edge_count; }
@@ -1991,8 +1991,8 @@ $impl: EclipseFastList[T] {
     $mtd: add(val: T) -> bool { $cslf.items.push(val); $ret true; }
 
     $mtd: get(idx: uint64) -> Option[T] {
-        $if (idx >= $cslf.items.len()) { $ret Option::None; }
-        $ret Option::Some($cslf.items[idx]);
+        $if (idx >= $cslf.items.len()) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.items[idx]);
     }
 
     $mtd: trim_to_size() -> uint64 { $ret $cslf.items.len(); }

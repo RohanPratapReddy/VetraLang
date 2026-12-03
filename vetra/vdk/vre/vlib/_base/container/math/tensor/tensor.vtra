@@ -153,15 +153,15 @@ $cls: ($name <- "TensorF64") {
     $mtd: ones(shape: $list[uint64]) -> TensorF64  { $ret TensorF64::full(shape, 1.0); }
     $mtd: scalar_0d(val: float64) -> TensorF64     { $ret TensorF64::full([], val); }
 
-    $mtd: rank() -> uint64  { $ret this.desc.rank; }
-    $mtd: numel() -> uint64 { $ret tensor_shape_numel(&this.desc.shape); }
+    $mtd: rank() -> uint64  { $ret $cslf.desc.rank; }
+    $mtd: numel() -> uint64 { $ret tensor_shape_numel(&$cslf.desc.shape); }
 
     $mtd: is_contiguous() -> bool {
-        $if (this.desc.is_diagconv) { $ret false; }
-        $var: $list[int64] expected <- tensor_compute_row_major_strides(&this.desc.shape);
+        $if ($cslf.desc.is_diagconv) { $ret false; }
+        $var: $list[int64] expected <- tensor_compute_row_major_strides(&$cslf.desc.shape);
         $var: uint64 i <- 0;
-        $while (i < this.desc.rank) {
-            $if (this.desc.shape[i] > 1 && this.desc.strides[i] != expected[i]) { $ret false; }
+        $while (i < $cslf.desc.rank) {
+            $if ($cslf.desc.shape[i] > 1 && $cslf.desc.strides[i] != expected[i]) { $ret false; }
             i <- i + 1;
         }
         $ret true;
@@ -169,63 +169,63 @@ $cls: ($name <- "TensorF64") {
 
     # Strided index resolution (handles negative flip strides, 0 broadcast strides, and $diagconv)
     $mtd: get_at(coords: &$list[uint64]) -> Result[float64, AlgebraFailure] {
-        $if (coords.len() != this.desc.rank) {
+        $if (coords.len() != $cslf.desc.rank) {
             $ret Result[float64, AlgebraFailure]::Err(algebra_err_core(ERR_TENSOR_RANK_MISMATCH, "ERR_TENSOR_RANK_MISMATCH", "coordinate rank mismatch"));
         }
-        $if (this.desc.is_diagconv && this.desc.rank >= 2) {
-            $var: uint64 ax <- this.desc.diag_axis;
-            $if (ax + 1 < this.desc.rank && coords[ax] != coords[ax + 1]) {
+        $if ($cslf.desc.is_diagconv && $cslf.desc.rank >= 2) {
+            $var: uint64 ax <- $cslf.desc.diag_axis;
+            $if (ax + 1 < $cslf.desc.rank && coords[ax] != coords[ax + 1]) {
                 $ret Result[float64, AlgebraFailure]::Ok(0.0);
             }
         }
-        $var: int64 idx <- this.desc.offset as int64;
+        $var: int64 idx <- $cslf.desc.offset as int64;
         $var: uint64 i <- 0;
-        $while (i < this.desc.rank) {
-            $if (coords[i] >= this.desc.shape[i]) {
+        $while (i < $cslf.desc.rank) {
+            $if (coords[i] >= $cslf.desc.shape[i]) {
                 $ret Result[float64, AlgebraFailure]::Err(algebra_err_ext(ContainerAlgebraError::ERR_TENSOR_VIEW_OUT_OF_BOUNDS, "tensor coordinate out of bounds"));
             }
-            idx <- idx + (coords[i] as int64) * this.desc.strides[i];
+            idx <- idx + (coords[i] as int64) * $cslf.desc.strides[i];
             i <- i + 1;
         }
-        $ret Result[float64, AlgebraFailure]::Ok(this.storage[idx as uint64]);
+        $ret Result[float64, AlgebraFailure]::Ok($cslf.storage[idx as uint64]);
     }
 
     $mtd: set_at(coords: &$list[uint64], val: float64) -> Result[bool, AlgebraFailure] {
-        $if (coords.len() != this.desc.rank) {
+        $if (coords.len() != $cslf.desc.rank) {
             $ret Result[bool, AlgebraFailure]::Err(algebra_err_core(ERR_TENSOR_RANK_MISMATCH, "ERR_TENSOR_RANK_MISMATCH", "coordinate rank mismatch"));
         }
-        $var: int64 idx <- this.desc.offset as int64;
+        $var: int64 idx <- $cslf.desc.offset as int64;
         $var: uint64 i <- 0;
-        $while (i < this.desc.rank) {
-            $if (coords[i] >= this.desc.shape[i]) {
+        $while (i < $cslf.desc.rank) {
+            $if (coords[i] >= $cslf.desc.shape[i]) {
                 $ret Result[bool, AlgebraFailure]::Err(algebra_err_ext(ContainerAlgebraError::ERR_TENSOR_VIEW_OUT_OF_BOUNDS, "tensor coordinate out of bounds"));
             }
-            idx <- idx + (coords[i] as int64) * this.desc.strides[i];
+            idx <- idx + (coords[i] as int64) * $cslf.desc.strides[i];
             i <- i + 1;
         }
-        this.storage[idx as uint64] <- val;
+        $cslf.storage[idx as uint64] <- val;
         $ret Result[bool, AlgebraFailure]::Ok(true);
     }
 
     # --- Zero-Copy Views: permute, transpose, reshape, squeeze, unsqueeze, flip, $diagconv (§4.3) ---
     $mtd: permute(axes: &$list[uint64]) -> Result[TensorF64, AlgebraFailure] {
-        $if (axes.len() != this.desc.rank) {
+        $if (axes.len() != $cslf.desc.rank) {
             $ret Result[TensorF64, AlgebraFailure]::Err(algebra_err_ext(ContainerAlgebraError::ERR_TENSOR_AXIS_OUT_OF_RANGE, "permute axes length != rank"));
         }
         $var: $list[bool] seen <- [];
         $var: uint64 si <- 0;
-        $while (si < this.desc.rank) { seen.push(false); si <- si + 1; }
+        $while (si < $cslf.desc.rank) { seen.push(false); si <- si + 1; }
         $var: $list[uint64] nshape <- [];
         $var: $list[int64] nstrides <- [];
         $var: uint64 i <- 0;
-        $while (i < this.desc.rank) {
+        $while (i < $cslf.desc.rank) {
             $var: uint64 ax <- axes[i];
-            $if (ax >= this.desc.rank || seen[ax]) {
+            $if (ax >= $cslf.desc.rank || seen[ax]) {
                 $ret Result[TensorF64, AlgebraFailure]::Err(algebra_err_ext(ContainerAlgebraError::ERR_TENSOR_AXIS_OUT_OF_RANGE, "invalid or duplicate axis in permute"));
             }
             seen[ax] <- true;
-            nshape.push(this.desc.shape[ax]);
-            nstrides.push(this.desc.strides[ax]);
+            nshape.push($cslf.desc.shape[ax]);
+            nstrides.push($cslf.desc.strides[ax]);
             i <- i + 1;
         }
         $var: TensorF64 out <- *this;
@@ -235,7 +235,7 @@ $cls: ($name <- "TensorF64") {
     }
 
     $mtd: reshape(new_shape: $list[uint64]) -> Result[TensorF64, AlgebraFailure] {
-        $if (tensor_shape_numel(&new_shape) != this.numel()) {
+        $if (tensor_shape_numel(&new_shape) != $cslf.numel()) {
             $ret Result[TensorF64, AlgebraFailure]::Err(algebra_err_ext(ContainerAlgebraError::ERR_TENSOR_RESHAPE_SIZE_MISMATCH, "reshape element count mismatch"));
         }
         $var: TensorF64 out <- *this;
@@ -247,20 +247,20 @@ $cls: ($name <- "TensorF64") {
     }
 
     $mtd: unsqueeze(axis: uint64) -> Result[TensorF64, AlgebraFailure] {
-        $if (axis > this.desc.rank) {
+        $if (axis > $cslf.desc.rank) {
             $ret Result[TensorF64, AlgebraFailure]::Err(algebra_err_ext(ContainerAlgebraError::ERR_TENSOR_AXIS_OUT_OF_RANGE, "unsqueeze axis out of range"));
         }
         $var: $list[uint64] nshape <- [];
         $var: $list[int64] nstrides <- [];
         $var: uint64 i <- 0;
-        $while (i <= this.desc.rank) {
+        $while (i <= $cslf.desc.rank) {
             $if (i == axis) {
                 nshape.push(1);
                 nstrides.push(0);
             }
-            $if (i < this.desc.rank) {
-                nshape.push(this.desc.shape[i]);
-                nstrides.push(this.desc.strides[i]);
+            $if (i < $cslf.desc.rank) {
+                nshape.push($cslf.desc.shape[i]);
+                nstrides.push($cslf.desc.strides[i]);
             }
             i <- i + 1;
         }
@@ -272,16 +272,16 @@ $cls: ($name <- "TensorF64") {
     }
 
     $mtd: squeeze(axis: uint64) -> Result[TensorF64, AlgebraFailure] {
-        $if (axis >= this.desc.rank || this.desc.shape[axis] != 1) {
+        $if (axis >= $cslf.desc.rank || $cslf.desc.shape[axis] != 1) {
             $ret Result[TensorF64, AlgebraFailure]::Err(algebra_err_ext(ContainerAlgebraError::ERR_TENSOR_AXIS_OUT_OF_RANGE, "squeeze axis invalid or size != 1"));
         }
         $var: $list[uint64] nshape <- [];
         $var: $list[int64] nstrides <- [];
         $var: uint64 i <- 0;
-        $while (i < this.desc.rank) {
+        $while (i < $cslf.desc.rank) {
             $if (i != axis) {
-                nshape.push(this.desc.shape[i]);
-                nstrides.push(this.desc.strides[i]);
+                nshape.push($cslf.desc.shape[i]);
+                nstrides.push($cslf.desc.strides[i]);
             }
             i <- i + 1;
         }
@@ -293,7 +293,7 @@ $cls: ($name <- "TensorF64") {
     }
 
     $mtd: flip(axis: uint64) -> Result[TensorF64, AlgebraFailure] {
-        $if (axis >= this.desc.rank) {
+        $if (axis >= $cslf.desc.rank) {
             $ret Result[TensorF64, AlgebraFailure]::Err(algebra_err_ext(ContainerAlgebraError::ERR_TENSOR_AXIS_OUT_OF_RANGE, "flip axis out of range"));
         }
         $var: TensorF64 out <- *this;
@@ -307,17 +307,17 @@ $cls: ($name <- "TensorF64") {
 
     # Zero-memory virtual diagonal conversion ($diagconv, Delta_Bytes = 0, §4.2.3)
     $mtd: diagconv(axis: uint64) -> Result[TensorF64, AlgebraFailure] {
-        $if (axis >= this.desc.rank) {
+        $if (axis >= $cslf.desc.rank) {
             $ret Result[TensorF64, AlgebraFailure]::Err(algebra_err_ext(ContainerAlgebraError::ERR_TENSOR_AXIS_OUT_OF_RANGE, "diagconv axis out of range"));
         }
         $var: $list[uint64] nshape <- [];
         $var: $list[int64] nstrides <- [];
         $var: uint64 i <- 0;
-        $while (i < this.desc.rank) {
-            nshape.push(this.desc.shape[i]);
-            nstrides.push(this.desc.strides[i]);
+        $while (i < $cslf.desc.rank) {
+            nshape.push($cslf.desc.shape[i]);
+            nstrides.push($cslf.desc.strides[i]);
             $if (i == axis) {
-                nshape.push(this.desc.shape[i]);
+                nshape.push($cslf.desc.shape[i]);
                 nstrides.push(0);   # Virtual duplicated axis: 0 extra bytes!
             }
             i <- i + 1;
@@ -333,12 +333,12 @@ $cls: ($name <- "TensorF64") {
 
     # --- Batched Matrix Multiplication (@ / $matmul for rank-3 [B, M, K] @ [B, K, N], §4.2.1) ---
     $mtd: batched_matmul(b: &TensorF64) -> Result[TensorF64, AlgebraFailure] {
-        $if (this.desc.rank != 3 || b.desc.rank != 3) {
+        $if ($cslf.desc.rank != 3 || b.desc.rank != 3) {
             $ret Result[TensorF64, AlgebraFailure]::Err(algebra_err_core(ERR_TENSOR_RANK_MISMATCH, "ERR_TENSOR_RANK_MISMATCH", "batched_matmul expects rank-3 [B,M,K] and [B,K,N]"));
         }
-        $var: uint64 batch <- this.desc.shape[0];
-        $var: uint64 m <- this.desc.shape[1];
-        $var: uint64 k <- this.desc.shape[2];
+        $var: uint64 batch <- $cslf.desc.shape[0];
+        $var: uint64 m <- $cslf.desc.shape[1];
+        $var: uint64 k <- $cslf.desc.shape[2];
         $var: uint64 n <- b.desc.shape[2];
         $if (b.desc.shape[0] != batch || b.desc.shape[1] != k) {
             $ret Result[TensorF64, AlgebraFailure]::Err(algebra_err_core(ERR_MAT_NON_CONFORMABLE, "ERR_MAT_NON_CONFORMABLE", "batched_matmul shape mismatch"));
@@ -350,7 +350,7 @@ $cls: ($name <- "TensorF64") {
             $while (i < m) {
                 $var: uint64 kk <- 0;
                 $while (kk < k) {
-                    $var: float64 a_val <- this.storage[(bi * m * k) + (i * k) + kk];
+                    $var: float64 a_val <- $cslf.storage[(bi * m * k) + (i * k) + kk];
                     $var: uint64 j <- 0;
                     $while (j < n) {
                         $var: uint64 oidx <- (bi * m * n) + (i * n) + j;
@@ -369,7 +369,7 @@ $cls: ($name <- "TensorF64") {
     $mtd: sum_all() -> float64 {
         $var: float64 acc <- 0.0;
         $var: uint64 i <- 0;
-        $while (i < this.storage.len()) { acc <- acc + this.storage[i]; i <- i + 1; }
+        $while (i < $cslf.storage.len()) { acc <- acc + $cslf.storage[i]; i <- i + 1; }
         $ret acc;
     }
 

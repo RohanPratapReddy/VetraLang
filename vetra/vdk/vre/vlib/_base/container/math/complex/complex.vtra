@@ -184,8 +184,8 @@ $struct: PolarPair {
 }
 
 $cls: ($name <- "Cmplx64") {
-    $var: float64 real;
-    $var: float64 imag;
+    float64 real;
+    float64 imag;
 
     $mtd: new(r: float64, i: float64) -> Cmplx64 {
         $ret Cmplx64 { real: r, imag: i };
@@ -201,60 +201,60 @@ $cls: ($name <- "Cmplx64") {
 
     # --- Polar, Magnitude, Phase & Direction (§3.2) ---
     $mtd: l2_magnitude() -> float64 {
-        $ret this.real * this.real + this.imag * this.imag;
+        $ret $cslf.real * $cslf.real + $cslf.imag * $cslf.imag;
     }
 
     $mtd: mag() -> float64 {
-        $ret _sqrt_f64(this.l2_magnitude());
+        $ret _sqrt_f64($cslf.l2_magnitude());
     }
 
     $mtd: phi() -> float64 {
-        $ret _atan2_f64(this.imag, this.real);
+        $ret _atan2_f64($cslf.imag, $cslf.real);
     }
 
     $mtd: to_polar() -> PolarPair {
-        $ret PolarPair { mag: this.mag(), phi: this.phi() };
+        $ret PolarPair { mag: $cslf.mag(), phi: $cslf.phi() };
     }
 
     $mtd: unit() -> Cmplx64 {
-        $var: float64 m <- this.mag();
+        $var: float64 m <- $cslf.mag();
         $if (m == 0.0) { $ret Cmplx64::zero(); }
-        $ret Cmplx64 { real: this.real / m, imag: this.imag / m };
+        $ret Cmplx64 { real: $cslf.real / m, imag: $cslf.imag / m };
     }
 
     $mtd: unit_conj() -> Cmplx64 {
-        $var: Cmplx64 u <- this.unit();
+        $var: Cmplx64 u <- $cslf.unit();
         $ret Cmplx64 { real: u.real, imag: -u.imag };
     }
 
     $mtd: phase_shift(delta_phi: float64) -> Cmplx64 {
-        $ret this.mul(Cmplx64::from_polar(1.0, delta_phi));
+        $ret $cslf.mul(Cmplx64::from_polar(1.0, delta_phi));
     }
 
     $mtd: copysign(other: Cmplx64) -> Cmplx64 {
-        $ret Cmplx64::from_polar(this.mag(), other.phi());
+        $ret Cmplx64::from_polar($cslf.mag(), other.phi());
     }
 
     # --- Conjugation, Reciprocal & Negation (§3.3) ---
-    $mtd: conj() -> Cmplx64 { $ret Cmplx64 { real: this.real, imag: -this.imag }; }
-    $mtd: conj_() -> void   { this.imag <- -this.imag; }
-    $mtd: neg() -> Cmplx64  { $ret Cmplx64 { real: -this.real, imag: -this.imag }; }
+    $mtd: conj() -> Cmplx64 { $ret Cmplx64 { real: $cslf.real, imag: -$cslf.imag }; }
+    $mtd: conj_() -> void   { $cslf.imag <- -$cslf.imag; }
+    $mtd: neg() -> Cmplx64  { $ret Cmplx64 { real: -$cslf.real, imag: -$cslf.imag }; }
 
     $mtd: inv() -> Cmplx64 {
-        $var: float64 d <- this.l2_magnitude();
+        $var: float64 d <- $cslf.l2_magnitude();
         $if (d == 0.0) { $ret Cmplx64::zero(); }
-        $ret Cmplx64 { real: this.real / d, imag: -this.imag / d };
+        $ret Cmplx64 { real: $cslf.real / d, imag: -$cslf.imag / d };
     }
 
     # --- Arithmetic (§5) ---
-    $mtd: add(o: Cmplx64) -> Cmplx64 { $ret Cmplx64 { real: this.real + o.real, imag: this.imag + o.imag }; }
-    $mtd: sub(o: Cmplx64) -> Cmplx64 { $ret Cmplx64 { real: this.real - o.real, imag: this.imag - o.imag }; }
-    $mtd: scale(s: float64) -> Cmplx64 { $ret Cmplx64 { real: this.real * s, imag: this.imag * s }; }
+    $mtd: add(o: Cmplx64) -> Cmplx64 { $ret Cmplx64 { real: $cslf.real + o.real, imag: $cslf.imag + o.imag }; }
+    $mtd: sub(o: Cmplx64) -> Cmplx64 { $ret Cmplx64 { real: $cslf.real - o.real, imag: $cslf.imag - o.imag }; }
+    $mtd: scale(s: float64) -> Cmplx64 { $ret Cmplx64 { real: $cslf.real * s, imag: $cslf.imag * s }; }
 
     $mtd: mul(o: Cmplx64) -> Cmplx64 {
         $ret Cmplx64 {
-            real: this.real * o.real - this.imag * o.imag,
-            imag: this.real * o.imag + this.imag * o.real
+            real: $cslf.real * o.real - $cslf.imag * o.imag,
+            imag: $cslf.real * o.imag + $cslf.imag * o.real
         };
     }
 
@@ -262,183 +262,183 @@ $cls: ($name <- "Cmplx64") {
         $var: float64 d <- o.l2_magnitude();
         $if (d == 0.0) { $ret Cmplx64::zero(); }
         $ret Cmplx64 {
-            real: (this.real * o.real + this.imag * o.imag) / d,
-            imag: (this.imag * o.real - this.real * o.imag) / d
+            real: ($cslf.real * o.real + $cslf.imag * o.imag) / d,
+            imag: ($cslf.imag * o.real - $cslf.real * o.imag) / d
         };
     }
 
     $mtd: addcmul(t1: Cmplx64, t2: Cmplx64, value: float64) -> Cmplx64 {
-        $ret this.add(t1.mul(t2).scale(value));
+        $ret $cslf.add(t1.mul(t2).scale(value));
     }
 
     $mtd: lerp(end: Cmplx64, weight: float64) -> Cmplx64 {
-        $ret this.add(end.sub(*this).scale(weight));
+        $ret $cslf.add(end.sub(*this).scale(weight));
     }
 
     # --- Powers, Roots, Exponentials & Logs (§6) ---
-    $mtd: square() -> Cmplx64 { $ret this.mul(*this); }
+    $mtd: square() -> Cmplx64 { $ret $cslf.mul(*this); }
 
     $mtd: sqrt() -> Cmplx64 {
-        $var: float64 r <- _sqrt_f64(this.mag());
-        $var: float64 th <- 0.5 * this.phi();
+        $var: float64 r <- _sqrt_f64($cslf.mag());
+        $var: float64 th <- 0.5 * $cslf.phi();
         $ret Cmplx64::from_polar(r, th);
     }
 
-    $mtd: rsqrt() -> Cmplx64 { $ret this.sqrt().inv(); }
+    $mtd: rsqrt() -> Cmplx64 { $ret $cslf.sqrt().inv(); }
 
     $mtd: exp() -> Cmplx64 {
-        $var: float64 ea <- _exp_f64(this.real);
-        $ret Cmplx64 { real: ea * _cos_f64(this.imag), imag: ea * _sin_f64(this.imag) };
+        $var: float64 ea <- _exp_f64($cslf.real);
+        $ret Cmplx64 { real: ea * _cos_f64($cslf.imag), imag: ea * _sin_f64($cslf.imag) };
     }
 
-    $mtd: exp2() -> Cmplx64  { $ret this.scale(CMPLX_LN2).exp(); }
-    $mtd: exp10() -> Cmplx64 { $ret this.scale(CMPLX_LN10).exp(); }
-    $mtd: exp_n(base: float64) -> Cmplx64 { $ret this.scale(_ln_f64(base)).exp(); }
-    $mtd: expm1() -> Cmplx64 { $ret this.exp().sub(Cmplx64::one()); }
+    $mtd: exp2() -> Cmplx64  { $ret $cslf.scale(CMPLX_LN2).exp(); }
+    $mtd: exp10() -> Cmplx64 { $ret $cslf.scale(CMPLX_LN10).exp(); }
+    $mtd: exp_n(base: float64) -> Cmplx64 { $ret $cslf.scale(_ln_f64(base)).exp(); }
+    $mtd: expm1() -> Cmplx64 { $ret $cslf.exp().sub(Cmplx64::one()); }
 
     $mtd: iexp() -> Cmplx64 {
         # e^(i*z) = e^(-b) * (cos(a) + i*sin(a))
-        $var: float64 em <- _exp_f64(-this.imag);
-        $ret Cmplx64 { real: em * _cos_f64(this.real), imag: em * _sin_f64(this.real) };
+        $var: float64 em <- _exp_f64(-$cslf.imag);
+        $ret Cmplx64 { real: em * _cos_f64($cslf.real), imag: em * _sin_f64($cslf.real) };
     }
 
     $mtd: log() -> Cmplx64 {
-        $ret Cmplx64 { real: _ln_f64(this.mag()), imag: this.phi() };
+        $ret Cmplx64 { real: _ln_f64($cslf.mag()), imag: $cslf.phi() };
     }
 
-    $mtd: log2() -> Cmplx64  { $ret this.log().scale(1.0 / CMPLX_LN2); }
-    $mtd: log10() -> Cmplx64 { $ret this.log().scale(1.0 / CMPLX_LN10); }
-    $mtd: logn(base: float64) -> Cmplx64 { $ret this.log().scale(1.0 / _ln_f64(base)); }
-    $mtd: log1p() -> Cmplx64 { $ret this.add(Cmplx64::one()).log(); }
+    $mtd: log2() -> Cmplx64  { $ret $cslf.log().scale(1.0 / CMPLX_LN2); }
+    $mtd: log10() -> Cmplx64 { $ret $cslf.log().scale(1.0 / CMPLX_LN10); }
+    $mtd: logn(base: float64) -> Cmplx64 { $ret $cslf.log().scale(1.0 / _ln_f64(base)); }
+    $mtd: log1p() -> Cmplx64 { $ret $cslf.add(Cmplx64::one()).log(); }
 
     $mtd: pow(w: Cmplx64) -> Cmplx64 {
-        $if (this.real == 0.0 && this.imag == 0.0) { $ret Cmplx64::zero(); }
-        $ret w.mul(this.log()).exp();
+        $if ($cslf.real == 0.0 && $cslf.imag == 0.0) { $ret Cmplx64::zero(); }
+        $ret w.mul($cslf.log()).exp();
     }
 
     $mtd: root_k(n: int32, k: int32) -> Cmplx64 {
         $var: float64 nf <- n as float64;
-        $var: float64 r <- _exp_f64(_ln_f64(this.mag()) / nf);
-        $var: float64 th <- (this.phi() + CMPLX_TAU * (k as float64)) / nf;
+        $var: float64 r <- _exp_f64(_ln_f64($cslf.mag()) / nf);
+        $var: float64 th <- ($cslf.phi() + CMPLX_TAU * (k as float64)) / nf;
         $ret Cmplx64::from_polar(r, th);
     }
 
     $mtd: sinc() -> Cmplx64 {
-        $if (this.mag() < CMPLX_EPS) { $ret Cmplx64::one(); }
-        $var: Cmplx64 pz <- this.scale(CMPLX_PI);
+        $if ($cslf.mag() < CMPLX_EPS) { $ret Cmplx64::one(); }
+        $var: Cmplx64 pz <- $cslf.scale(CMPLX_PI);
         $ret pz.sin().div(pz);
     }
 
     # --- Analytic Circular & Inverse Trig (§7) ---
     $mtd: sin() -> Cmplx64 {
         $ret Cmplx64 {
-            real: _sin_f64(this.real) * _cosh_f64(this.imag),
-            imag: _cos_f64(this.real) * _sinh_f64(this.imag)
+            real: _sin_f64($cslf.real) * _cosh_f64($cslf.imag),
+            imag: _cos_f64($cslf.real) * _sinh_f64($cslf.imag)
         };
     }
 
     $mtd: cos() -> Cmplx64 {
         $ret Cmplx64 {
-            real: _cos_f64(this.real) * _cosh_f64(this.imag),
-            imag: -(_sin_f64(this.real) * _sinh_f64(this.imag))
+            real: _cos_f64($cslf.real) * _cosh_f64($cslf.imag),
+            imag: -(_sin_f64($cslf.real) * _sinh_f64($cslf.imag))
         };
     }
 
-    $mtd: tan() -> Cmplx64   { $ret this.sin().div(this.cos()); }
-    $mtd: cot() -> Cmplx64   { $ret this.cos().div(this.sin()); }
-    $mtd: sec() -> Cmplx64   { $ret this.cos().inv(); }
-    $mtd: cosec() -> Cmplx64 { $ret this.sin().inv(); }
+    $mtd: tan() -> Cmplx64   { $ret $cslf.sin().div($cslf.cos()); }
+    $mtd: cot() -> Cmplx64   { $ret $cslf.cos().div($cslf.sin()); }
+    $mtd: sec() -> Cmplx64   { $ret $cslf.cos().inv(); }
+    $mtd: cosec() -> Cmplx64 { $ret $cslf.sin().inv(); }
 
     $mtd: asin() -> Cmplx64 {
         # -i * ln(i*z + sqrt(1 - z^2))
-        $var: Cmplx64 iz <- Cmplx64 { real: -this.imag, imag: this.real };
-        $var: Cmplx64 root <- Cmplx64::one().sub(this.square()).sqrt();
+        $var: Cmplx64 iz <- Cmplx64 { real: -$cslf.imag, imag: $cslf.real };
+        $var: Cmplx64 root <- Cmplx64::one().sub($cslf.square()).sqrt();
         $var: Cmplx64 ln_v <- iz.add(root).log();
         $ret Cmplx64 { real: ln_v.imag, imag: -ln_v.real };
     }
 
     $mtd: acos() -> Cmplx64 {
         $var: Cmplx64 half_pi <- Cmplx64::new(0.5 * CMPLX_PI, 0.0);
-        $ret half_pi.sub(this.asin());
+        $ret half_pi.sub($cslf.asin());
     }
 
     $mtd: atan() -> Cmplx64 {
         # (i/2) * ln((1 - i*z) / (1 + i*z))
-        $var: Cmplx64 iz <- Cmplx64 { real: -this.imag, imag: this.real };
+        $var: Cmplx64 iz <- Cmplx64 { real: -$cslf.imag, imag: $cslf.real };
         $var: Cmplx64 q <- Cmplx64::one().sub(iz).div(Cmplx64::one().add(iz)).log();
         $ret Cmplx64 { real: -0.5 * q.imag, imag: 0.5 * q.real };
     }
 
-    $mtd: arcsec() -> Cmplx64   { $ret this.inv().acos(); }
-    $mtd: arccosec() -> Cmplx64 { $ret this.inv().asin(); }
-    $mtd: arccot() -> Cmplx64   { $ret this.inv().atan(); }
+    $mtd: arcsec() -> Cmplx64   { $ret $cslf.inv().acos(); }
+    $mtd: arccosec() -> Cmplx64 { $ret $cslf.inv().asin(); }
+    $mtd: arccot() -> Cmplx64   { $ret $cslf.inv().atan(); }
 
     # --- Analytic Hyperbolic & Inverse Hyperbolic (§7) ---
     $mtd: sinh() -> Cmplx64 {
         $ret Cmplx64 {
-            real: _sinh_f64(this.real) * _cos_f64(this.imag),
-            imag: _cosh_f64(this.real) * _sin_f64(this.imag)
+            real: _sinh_f64($cslf.real) * _cos_f64($cslf.imag),
+            imag: _cosh_f64($cslf.real) * _sin_f64($cslf.imag)
         };
     }
 
     $mtd: cosh() -> Cmplx64 {
         $ret Cmplx64 {
-            real: _cosh_f64(this.real) * _cos_f64(this.imag),
-            imag: _sinh_f64(this.real) * _sin_f64(this.imag)
+            real: _cosh_f64($cslf.real) * _cos_f64($cslf.imag),
+            imag: _sinh_f64($cslf.real) * _sin_f64($cslf.imag)
         };
     }
 
-    $mtd: tanh() -> Cmplx64   { $ret this.sinh().div(this.cosh()); }
-    $mtd: coth() -> Cmplx64   { $ret this.cosh().div(this.sinh()); }
-    $mtd: sech() -> Cmplx64   { $ret this.cosh().inv(); }
-    $mtd: cosech() -> Cmplx64 { $ret this.sinh().inv(); }
+    $mtd: tanh() -> Cmplx64   { $ret $cslf.sinh().div($cslf.cosh()); }
+    $mtd: coth() -> Cmplx64   { $ret $cslf.cosh().div($cslf.sinh()); }
+    $mtd: sech() -> Cmplx64   { $ret $cslf.cosh().inv(); }
+    $mtd: cosech() -> Cmplx64 { $ret $cslf.sinh().inv(); }
 
-    $mtd: asinh() -> Cmplx64 { $ret this.add(this.square().add(Cmplx64::one()).sqrt()).log(); }
-    $mtd: acosh() -> Cmplx64 { $ret this.add(this.square().sub(Cmplx64::one()).sqrt()).log(); }
+    $mtd: asinh() -> Cmplx64 { $ret $cslf.add($cslf.square().add(Cmplx64::one()).sqrt()).log(); }
+    $mtd: acosh() -> Cmplx64 { $ret $cslf.add($cslf.square().sub(Cmplx64::one()).sqrt()).log(); }
 
     $mtd: atanh() -> Cmplx64 {
         $ret Cmplx64::one().add(*this).div(Cmplx64::one().sub(*this)).log().scale(0.5);
     }
 
-    $mtd: arccoth() -> Cmplx64   { $ret this.inv().atanh(); }
-    $mtd: arcsech() -> Cmplx64   { $ret this.inv().acosh(); }
-    $mtd: arccosech() -> Cmplx64 { $ret this.inv().asinh(); }
+    $mtd: arccoth() -> Cmplx64   { $ret $cslf.inv().atanh(); }
+    $mtd: arcsech() -> Cmplx64   { $ret $cslf.inv().acosh(); }
+    $mtd: arccosech() -> Cmplx64 { $ret $cslf.inv().asinh(); }
 
     # --- Complex Neural Activations (§10.1) ---
     $mtd: mod_relu(bias: float64) -> Cmplx64 {
-        $var: float64 m <- this.mag();
+        $var: float64 m <- $cslf.mag();
         $if (m + bias <= 0.0) { $ret Cmplx64::zero(); }
-        $ret this.scale((m + bias) / (m + CMPLX_EPS));
+        $ret $cslf.scale((m + bias) / (m + CMPLX_EPS));
     }
 
     $mtd: z_relu() -> Cmplx64 {
-        $if (this.real >= 0.0 && this.imag >= 0.0) { $ret *this; }
+        $if ($cslf.real >= 0.0 && $cslf.imag >= 0.0) { $ret *this; }
         $ret Cmplx64::zero();
     }
 
     $mtd: c_relu() -> Cmplx64 {
-        $var: float64 r <- this.real;
-        $var: float64 i <- this.imag;
+        $var: float64 r <- $cslf.real;
+        $var: float64 i <- $cslf.imag;
         $if (r < 0.0) { r <- 0.0; }
         $if (i < 0.0) { i <- 0.0; }
         $ret Cmplx64 { real: r, imag: i };
     }
 
     $mtd: softsign() -> Cmplx64 {
-        $ret this.scale(1.0 / (1.0 + this.mag()));
+        $ret $cslf.scale(1.0 / (1.0 + $cslf.mag()));
     }
 
     $mtd: tanhshrink() -> Cmplx64 {
-        $ret this.sub(this.tanh());
+        $ret $cslf.sub($cslf.tanh());
     }
 
     # --- Comparisons & Predicates (§11) ---
-    $mtd: is_real(tol: float64) -> bool { $ret _abs_f64(this.imag) <= tol; }
-    $mtd: is_close(o: Cmplx64, atol: float64) -> bool { $ret this.sub(o).mag() <= atol; }
+    $mtd: is_real(tol: float64) -> bool { $ret _abs_f64($cslf.imag) <= tol; }
+    $mtd: is_close(o: Cmplx64, atol: float64) -> bool { $ret $cslf.sub(o).mag() <= atol; }
 
     $mtd: clamp_mag(max_mag: float64) -> Cmplx64 {
-        $var: float64 m <- this.mag();
-        $if (m > max_mag && m > 0.0) { $ret this.scale(max_mag / m); }
+        $var: float64 m <- $cslf.mag();
+        $if (m > max_mag && m > 0.0) { $ret $cslf.scale(max_mag / m); }
         $ret *this;
     }
 }
@@ -448,9 +448,9 @@ $cls: ($name <- "Cmplx64") {
 # ============================================================================
 
 $cls: ($name <- "ComplexArray") {
-    $var: $list[float64] re;   # SoA real stream ($vmem compression friendly)
-    $var: $list[float64] im;   # SoA imag stream
-    $var: ComplexArrangement arrangement;
+    $list[float64] re;   # SoA real stream ($vmem compression friendly)
+    $list[float64] im;   # SoA imag stream
+    ComplexArrangement arrangement;
 
     $mtd: zeros(n: uint64) -> ComplexArray {
         $var: $list[float64] r <- [];
@@ -460,28 +460,28 @@ $cls: ($name <- "ComplexArray") {
         $ret ComplexArray { re: r, im: m, arrangement: ComplexArrangement::Split };
     }
 
-    $mtd: len() -> uint64 { $ret this.re.len(); }
+    $mtd: len() -> uint64 { $ret $cslf.re.len(); }
 
     $mtd: get(idx: uint64) -> Cmplx64 {
-        $ret Cmplx64 { real: this.re[idx], imag: this.im[idx] };
+        $ret Cmplx64 { real: $cslf.re[idx], imag: $cslf.im[idx] };
     }
 
     $mtd: set(idx: uint64, z: Cmplx64) -> void {
-        this.re[idx] <- z.real;
-        this.im[idx] <- z.imag;
+        $cslf.re[idx] <- z.real;
+        $cslf.im[idx] <- z.imag;
     }
 
     $mtd: push(z: Cmplx64) -> void {
-        this.re.push(z.real);
-        this.im.push(z.imag);
+        $cslf.re.push(z.real);
+        $cslf.im.push(z.imag);
     }
 
     # Bilinear unconjugated dot: sum(a_k * b_k)
     $mtd: dot(other: &ComplexArray) -> Cmplx64 {
         $var: Cmplx64 acc <- Cmplx64::zero();
         $var: uint64 i <- 0;
-        $while (i < this.re.len() && i < other.re.len()) {
-            acc <- acc.add(this.get(i).mul(other.get(i)));
+        $while (i < $cslf.re.len() && i < other.re.len()) {
+            acc <- acc.add($cslf.get(i).mul(other.get(i)));
             i <- i + 1;
         }
         $ret acc;
@@ -491,8 +491,8 @@ $cls: ($name <- "ComplexArray") {
     $mtd: vdot(other: &ComplexArray) -> Cmplx64 {
         $var: Cmplx64 acc <- Cmplx64::zero();
         $var: uint64 i <- 0;
-        $while (i < this.re.len() && i < other.re.len()) {
-            acc <- acc.add(this.get(i).conj().mul(other.get(i)));
+        $while (i < $cslf.re.len() && i < other.re.len()) {
+            acc <- acc.add($cslf.get(i).conj().mul(other.get(i)));
             i <- i + 1;
         }
         $ret acc;
@@ -501,8 +501,8 @@ $cls: ($name <- "ComplexArray") {
     $mtd: norm_l2() -> float64 {
         $var: float64 s <- 0.0;
         $var: uint64 i <- 0;
-        $while (i < this.re.len()) {
-            s <- s + this.re[i] * this.re[i] + this.im[i] * this.im[i];
+        $while (i < $cslf.re.len()) {
+            s <- s + $cslf.re[i] * $cslf.re[i] + $cslf.im[i] * $cslf.im[i];
             i <- i + 1;
         }
         $ret _sqrt_f64(s);
@@ -510,11 +510,11 @@ $cls: ($name <- "ComplexArray") {
 
     # Complex Softmax: exp(z_k) / sum(exp(z_j)) (§10.1)
     $mtd: complex_softmax() -> ComplexArray {
-        $var: ComplexArray exps <- ComplexArray::zeros(this.re.len());
+        $var: ComplexArray exps <- ComplexArray::zeros($cslf.re.len());
         $var: Cmplx64 denom <- Cmplx64::zero();
         $var: uint64 i <- 0;
-        $while (i < this.re.len()) {
-            $var: Cmplx64 e <- this.get(i).exp();
+        $while (i < $cslf.re.len()) {
+            $var: Cmplx64 e <- $cslf.get(i).exp();
             exps.set(i, e);
             denom <- denom.add(e);
             i <- i + 1;
@@ -564,11 +564,11 @@ $fn: cmplx_dft(x: &ComplexArray, inverse: bool) -> ComplexArray {
 
 # ComplexLinear Neural Layer: y = x W^T + b (§1.4, §10.2)
 $cls: ($name <- "ComplexLinear") {
-    $var: uint64       in_features;
-    $var: uint64       out_features;
-    $var: ComplexArray weights;    # row-major [out_features * in_features]
-    $var: ComplexArray bias;       # [out_features]
-    $var: bool         has_bias;
+    uint64       in_features;
+    uint64       out_features;
+    ComplexArray weights;    # row-major [out_features * in_features]
+    ComplexArray bias;       # [out_features]
+    bool         has_bias;
 
     $mtd: new(in_f: uint64, out_f: uint64, has_bias: bool) -> ComplexLinear {
         $ret ComplexLinear {
@@ -581,14 +581,14 @@ $cls: ($name <- "ComplexLinear") {
     }
 
     $mtd: forward(x: &ComplexArray) -> ComplexArray {
-        $var: ComplexArray y <- ComplexArray::zeros(this.out_features);
+        $var: ComplexArray y <- ComplexArray::zeros($cslf.out_features);
         $var: uint64 o <- 0;
-        $while (o < this.out_features) {
+        $while (o < $cslf.out_features) {
             $var: Cmplx64 acc <- Cmplx64::zero();
-            $if (this.has_bias) { acc <- this.bias.get(o); }
+            $if ($cslf.has_bias) { acc <- $cslf.bias.get(o); }
             $var: uint64 i <- 0;
-            $while (i < this.in_features && i < x.len()) {
-                acc <- acc.add(this.weights.get(o * this.in_features + i).mul(x.get(i)));
+            $while (i < $cslf.in_features && i < x.len()) {
+                acc <- acc.add($cslf.weights.get(o * $cslf.in_features + i).mul(x.get(i)));
                 i <- i + 1;
             }
             y.set(o, acc);

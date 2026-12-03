@@ -330,9 +330,9 @@ $struct: StmacVarEntry {
 
 # Bounded power-of-2 MPSC EventRing (default 256; $p0 priority lane served first)
 $cls: ($name <- "EventRing") {
-    $var: $list[EventPayload] p0_queue;
-    $var: $list[EventPayload] std_queue;
-    $var: uint32 capacity;
+    $list[EventPayload] p0_queue;
+    $list[EventPayload] std_queue;
+    uint32 capacity;
 
     $mtd: new(cap: uint32) -> EventRing {
         $var: uint32 eff <- cap;
@@ -341,58 +341,58 @@ $cls: ($name <- "EventRing") {
     }
 
     $mtd: len() -> uint32 {
-        $ret (this.p0_queue.len() as uint32) + (this.std_queue.len() as uint32);
+        $ret ($cslf.p0_queue.len() as uint32) + ($cslf.std_queue.len() as uint32);
     }
 
     $mtd: is_empty() -> bool {
-        $ret this.len() == 0;
+        $ret $cslf.len() == 0;
     }
 
     $mtd: is_full() -> bool {
-        $ret this.len() >= this.capacity;
+        $ret $cslf.len() >= $cslf.capacity;
     }
 
     $mtd: enqueue(ev: EventPayload) -> Result[uint32, StmacError] {
-        $if (this.is_full()) {
+        $if ($cslf.is_full()) {
             $ret Result[uint32, StmacError]::Err(StmacError::ERR_STMAC_EVENT_RING_FULL);
         }
         $if (ev.priority_lane == 0) {
-            this.p0_queue.push(ev);
+            $cslf.p0_queue.push(ev);
         } $else {
-            this.std_queue.push(ev);
+            $cslf.std_queue.push(ev);
         }
-        $ret Result[uint32, StmacError]::Ok(this.len());
+        $ret Result[uint32, StmacError]::Ok($cslf.len());
     }
 
     $mtd: dequeue() -> Option[EventPayload] {
-        $if (this.p0_queue.len() > 0) {
-            $var: EventPayload ev <- this.p0_queue[0];
+        $if ($cslf.p0_queue.len() > 0) {
+            $var: EventPayload ev <- $cslf.p0_queue[0];
             $var: $list[EventPayload] rest <- [];
             $var: uint64 i <- 1;
-            $while (i < this.p0_queue.len()) {
-                rest.push(this.p0_queue[i]);
+            $while (i < $cslf.p0_queue.len()) {
+                rest.push($cslf.p0_queue[i]);
                 i <- i + 1;
             }
-            this.p0_queue <- rest;
+            $cslf.p0_queue <- rest;
             $ret Option[EventPayload]::Some(ev);
         }
-        $if (this.std_queue.len() > 0) {
-            $var: EventPayload ev2 <- this.std_queue[0];
+        $if ($cslf.std_queue.len() > 0) {
+            $var: EventPayload ev2 <- $cslf.std_queue[0];
             $var: $list[EventPayload] rest2 <- [];
             $var: uint64 j <- 1;
-            $while (j < this.std_queue.len()) {
-                rest2.push(this.std_queue[j]);
+            $while (j < $cslf.std_queue.len()) {
+                rest2.push($cslf.std_queue[j]);
                 j <- j + 1;
             }
-            this.std_queue <- rest2;
+            $cslf.std_queue <- rest2;
             $ret Option[EventPayload]::Some(ev2);
         }
         $ret Option[EventPayload]::None;
     }
 
     $mtd: clear() -> void {
-        this.p0_queue <- [];
-        this.std_queue <- [];
+        $cslf.p0_queue <- [];
+        $cslf.std_queue <- [];
     }
 }
 
@@ -449,7 +449,7 @@ $struct: StmacBlueprint {
 }
 
 $cls: ($name <- "StmacBuilder") {
-    $var: StmacBlueprint bp;
+    StmacBlueprint bp;
 
     $mtd: new(name: str, model: StmacModel) -> StmacBuilder {
         $var: $list[str] base_evs <- ["clock", "trigger", "reset", "timeout"];
@@ -481,33 +481,33 @@ $cls: ($name <- "StmacBuilder") {
     }
 
     $mtd: set_syntax_form(form: StmacSyntaxForm) -> void {
-        this.bp.syntax_form <- form;
+        $cslf.bp.syntax_form <- form;
     }
 
     $mtd: set_namespace(ns: str) -> void {
-        this.bp.namespace_name <- ns;
+        $cslf.bp.namespace_name <- ns;
     }
 
     $mtd: set_version(ver: str) -> void {
-        this.bp.version_tag <- ver;
+        $cslf.bp.version_tag <- ver;
     }
 
     $mtd: set_dfa_strict(strict: bool) -> void {
-        this.bp.is_dfa_strict <- strict;
+        $cslf.bp.is_dfa_strict <- strict;
     }
 
     $mtd: set_solver(integ: IntegratorKind, step_dt: float64) -> void {
-        this.bp.integrator <- integ;
-        this.bp.dt <- step_dt;
+        $cslf.bp.integrator <- integ;
+        $cslf.bp.dt <- step_dt;
     }
 
     $mtd: set_ring_capacity(cap: uint32) -> void {
-        this.bp.ring_capacity <- cap;
+        $cslf.bp.ring_capacity <- cap;
     }
 
     $mtd: add_state(name: str, is_accept: bool, is_terminal: bool, moore_out: int64, timeout_ns: uint64) -> uint32 {
-        $var: uint32 sid <- this.bp.states.len() as uint32;
-        this.bp.states.push(StateDescriptor {
+        $var: uint32 sid <- $cslf.bp.states.len() as uint32;
+        $cslf.bp.states.push(StateDescriptor {
             id: sid,
             name: name,
             is_struct_backed: true,
@@ -525,50 +525,50 @@ $cls: ($name <- "StmacBuilder") {
             history_mode: HistoryMode::None
         });
         $if (is_terminal) {
-            this.bp.end_state_ids.push(sid);
+            $cslf.bp.end_state_ids.push(sid);
         }
-        $if (this.bp.init_state_id == STMAC_NO_STATE_ID) {
-            this.bp.init_state_id <- sid;
+        $if ($cslf.bp.init_state_id == STMAC_NO_STATE_ID) {
+            $cslf.bp.init_state_id <- sid;
         }
         $ret sid;
     }
 
     $mtd: add_raw_state_descriptor(desc: StateDescriptor) -> uint32 {
-        $var: uint32 sid <- this.bp.states.len() as uint32;
+        $var: uint32 sid <- $cslf.bp.states.len() as uint32;
         $var: StateDescriptor d <- desc;
         d.id <- sid;
-        this.bp.states.push(d);
+        $cslf.bp.states.push(d);
         $if (d.is_terminal) {
-            this.bp.end_state_ids.push(sid);
+            $cslf.bp.end_state_ids.push(sid);
         }
         $ret sid;
     }
 
     $mtd: set_init(state_id: uint32) -> void {
-        this.bp.init_state_id <- state_id;
+        $cslf.bp.init_state_id <- state_id;
     }
 
     $mtd: add_end_state(state_id: uint32) -> void {
-        this.bp.end_state_ids.push(state_id);
-        $if ((state_id as uint64) < this.bp.states.len()) {
-            this.bp.states[state_id as uint64].is_terminal <- true;
+        $cslf.bp.end_state_ids.push(state_id);
+        $if ((state_id as uint64) < $cslf.bp.states.len()) {
+            $cslf.bp.states[state_id as uint64].is_terminal <- true;
         }
     }
 
     $mtd: add_event(ev_name: str) -> uint32 {
-        $var: uint32 eid <- this.bp.event_names.len() as uint32;
-        this.bp.event_names.push(ev_name);
+        $var: uint32 eid <- $cslf.bp.event_names.len() as uint32;
+        $cslf.bp.event_names.push(ev_name);
         $ret eid;
     }
 
     $mtd: add_var(vname: str, init_i64: int64, init_f64: float64) -> uint32 {
-        $var: uint32 vid <- this.bp.vars.len() as uint32;
-        this.bp.vars.push(StmacVarEntry { name: vname, val_i64: init_i64, val_f64: init_f64 });
+        $var: uint32 vid <- $cslf.bp.vars.len() as uint32;
+        $cslf.bp.vars.push(StmacVarEntry { name: vname, val_i64: init_i64, val_f64: init_f64 });
         $ret vid;
     }
 
     $mtd: add_hook(kind: HookKind, state_id: uint32, target_id: uint32, timeout_ns: uint64, var_idx: uint32, var_delta: int64) -> void {
-        this.bp.hooks.push(HookDescriptor {
+        $cslf.bp.hooks.push(HookDescriptor {
             kind: kind,
             state_id: state_id,
             target_state_id: target_id,
@@ -580,7 +580,7 @@ $cls: ($name <- "StmacBuilder") {
     }
 
     $mtd: add_transition(from_id: uint32, to_id: uint32, event_id: uint32, guard_var: uint32, guard_op: uint8, guard_rhs: int64, mealy_out: int64) -> uint32 {
-        $var: uint32 tid <- this.bp.transitions.len() as uint32;
+        $var: uint32 tid <- $cslf.bp.transitions.len() as uint32;
         $var: TransitionKind tk <- TransitionKind::External;
         $if (from_id == STMAC_WILDCARD_STATE_ID && to_id == STMAC_WILDCARD_STATE_ID) {
             tk <- TransitionKind::WildcardAnyToAny;
@@ -591,7 +591,7 @@ $cls: ($name <- "StmacBuilder") {
         } $else $if (from_id == to_id) {
             tk <- TransitionKind::SelfLoop;
         }
-        this.bp.transitions.push(TransitionRule {
+        $cslf.bp.transitions.push(TransitionRule {
             id: tid,
             from_id: from_id,
             to_id: to_id,
@@ -615,29 +615,29 @@ $cls: ($name <- "StmacBuilder") {
     }
 
     $mtd: add_wildcard_transition(from_id: uint32, to_id: uint32, event_id: uint32) -> uint32 {
-        $ret this.add_transition(from_id, to_id, event_id, 4294967295, 0, 0, 0);
+        $ret $cslf.add_transition(from_id, to_id, event_id, 4294967295, 0, 0, 0);
     }
 
     $mtd: add_timeout_transition(from_id: uint32, to_id: uint32, timeout_ns: uint64, is_else: bool) -> uint32 {
-        $var: uint32 tid <- this.add_transition(from_id, to_id, STMAC_TIMEOUT_EVENT_ID, 4294967295, 0, 0, 0);
-        this.bp.transitions[tid as uint64].timeout_ns <- timeout_ns;
-        this.bp.transitions[tid as uint64].is_else_branch <- is_else;
-        $if ((from_id as uint64) < this.bp.states.len()) {
-            $if (this.bp.states[from_id as uint64].timeout_ns == 0) {
-                this.bp.states[from_id as uint64].timeout_ns <- timeout_ns;
+        $var: uint32 tid <- $cslf.add_transition(from_id, to_id, STMAC_TIMEOUT_EVENT_ID, 4294967295, 0, 0, 0);
+        $cslf.bp.transitions[tid as uint64].timeout_ns <- timeout_ns;
+        $cslf.bp.transitions[tid as uint64].is_else_branch <- is_else;
+        $if ((from_id as uint64) < $cslf.bp.states.len()) {
+            $if ($cslf.bp.states[from_id as uint64].timeout_ns == 0) {
+                $cslf.bp.states[from_id as uint64].timeout_ns <- timeout_ns;
             }
         }
         $ret tid;
     }
 
     $mtd: add_markov_transition(from_id: uint32, to_id: uint32, prob: float64) -> uint32 {
-        $var: uint32 tid <- this.add_transition(from_id, to_id, STMAC_CLOCK_EVENT_ID, 4294967295, 0, 0, 0);
-        this.bp.transitions[tid as uint64].prob <- prob;
+        $var: uint32 tid <- $cslf.add_transition(from_id, to_id, STMAC_CLOCK_EVENT_ID, 4294967295, 0, 0, 0);
+        $cslf.bp.transitions[tid as uint64].prob <- prob;
         $ret tid;
     }
 
     $mtd: set_error_policy(invalid_pol: ErrorFallbackPolicy, panic_pol: ErrorFallbackPolicy, err_code: uint16, fallback_id: uint32) -> void {
-        this.bp.error_policy <- StmacErrorPolicy {
+        $cslf.bp.error_policy <- StmacErrorPolicy {
             on_invalid_event: invalid_pol,
             on_hook_panic: panic_pol,
             invalid_err_code: err_code,
@@ -646,7 +646,7 @@ $cls: ($name <- "StmacBuilder") {
     }
 
     $mtd: build() -> StmacBlueprint {
-        $ret this.bp;
+        $ret $cslf.bp;
     }
 }
 
@@ -988,21 +988,21 @@ $fn: _eval_guard(tr: &TransitionRule, vars: &$list[StmacVarEntry], ev: &EventPay
 
 # Live State Machine Runtime Actor (v2 §4 & v1 §1.4..§1.7 & §7.6)
 $cls: ($name <- "StateMachineRuntime") {
-    $var: StmacBlueprint bp;
-    $var: TransitionMatrix2D matrix;
-    $var: MachineRunStatus status;
-    $var: uint32 current_state_id;
-    $var: uint32 prev_state_id;
-    $var: uint64 state_entered_ns;
-    $var: uint64 timeout_deadline_ns;
-    $var: bool timer_armed;
-    $var: StateDescriptor slot_a;       # Double-buffered state_data[0] (v2 §6.1)
-    $var: StateDescriptor slot_b;       # Double-buffered state_data[1]
-    $var: StmacTelemetry telemetry;
-    $var: EventRing ring;
-    $var: $list[EventPayload] deferred_queue;
-    $var: uint64 rng_s0;
-    $var: uint64 rng_s1;
+    StmacBlueprint bp;
+    TransitionMatrix2D matrix;
+    MachineRunStatus status;
+    uint32 current_state_id;
+    uint32 prev_state_id;
+    uint64 state_entered_ns;
+    uint64 timeout_deadline_ns;
+    bool timer_armed;
+    StateDescriptor slot_a;       # Double-buffered state_data[0] (v2 §6.1)
+    StateDescriptor slot_b;       # Double-buffered state_data[1]
+    StmacTelemetry telemetry;
+    EventRing ring;
+    $list[EventPayload] deferred_queue;
+    uint64 rng_s0;
+    uint64 rng_s1;
 
     $mtd: deploy(bp: StmacBlueprint) -> Result[StateMachineRuntime, StmacError] {
         $var: Result[bool, StmacError] vr <- validate_blueprint(&bp, false);
@@ -1046,8 +1046,8 @@ $cls: ($name <- "StateMachineRuntime") {
     # --- Internal hook runners ---
     $mtd: _run_hooks(kind: HookKind, sid: uint32, tid: uint32) -> void {
         $var: uint64 i <- 0;
-        $while (i < this.bp.hooks.len()) {
-            $var: HookDescriptor hk <- this.bp.hooks[i];
+        $while (i < $cslf.bp.hooks.len()) {
+            $var: HookDescriptor hk <- $cslf.bp.hooks[i];
             $var: bool matched <- false;
             $if (hk.kind == kind) {
                 $if (kind == HookKind::OnTransition) {
@@ -1057,9 +1057,9 @@ $cls: ($name <- "StateMachineRuntime") {
                 }
             }
             $if (matched) {
-                this.bp.hooks[i].invocations <- this.bp.hooks[i].invocations + 1;
-                $if ((hk.var_idx as uint64) < this.bp.vars.len()) {
-                    this.bp.vars[hk.var_idx as uint64].val_i64 <- this.bp.vars[hk.var_idx as uint64].val_i64 + hk.var_delta;
+                $cslf.bp.hooks[i].invocations <- $cslf.bp.hooks[i].invocations + 1;
+                $if ((hk.var_idx as uint64) < $cslf.bp.vars.len()) {
+                    $cslf.bp.vars[hk.var_idx as uint64].val_i64 <- $cslf.bp.vars[hk.var_idx as uint64].val_i64 + hk.var_delta;
                 }
             }
             i <- i + 1;
@@ -1067,68 +1067,68 @@ $cls: ($name <- "StateMachineRuntime") {
     }
 
     $mtd: _arm_timer(sid: uint32, now_ns: uint64) -> void {
-        $var: uint64 dur <- this.bp.states[sid as uint64].timeout_ns;
+        $var: uint64 dur <- $cslf.bp.states[sid as uint64].timeout_ns;
         $if (dur > 0) {
-            this.timeout_deadline_ns <- now_ns + dur;
-            this.timer_armed <- true;
+            $cslf.timeout_deadline_ns <- now_ns + dur;
+            $cslf.timer_armed <- true;
         } $else {
-            this.timeout_deadline_ns <- 0;
-            this.timer_armed <- false;
+            $cslf.timeout_deadline_ns <- 0;
+            $cslf.timer_armed <- false;
         }
     }
 
     # --- Execution Control 1: start <sm> ---
     $mtd: start(now_ns: uint64) -> Result[int64, StmacError] {
-        $if (this.status == MachineRunStatus::Running) {
-            $ret Result[int64, StmacError]::Ok(this.bp.states[this.current_state_id as uint64].moore_output);
+        $if ($cslf.status == MachineRunStatus::Running) {
+            $ret Result[int64, StmacError]::Ok($cslf.bp.states[$cslf.current_state_id as uint64].moore_output);
         }
-        this.current_state_id <- this.bp.init_state_id;
-        this.prev_state_id <- STMAC_NO_STATE_ID;
-        this.state_entered_ns <- now_ns;
-        this.status <- MachineRunStatus::Running;
-        this.slot_a <- this.bp.states[this.current_state_id as uint64];
-        this.telemetry.active_slot <- 0;
-        this._run_hooks(HookKind::OnEnter, this.current_state_id, STMAC_NO_STATE_ID);
-        this._arm_timer(this.current_state_id, now_ns);
-        $ret Result[int64, StmacError]::Ok(this.bp.states[this.current_state_id as uint64].moore_output);
+        $cslf.current_state_id <- $cslf.bp.init_state_id;
+        $cslf.prev_state_id <- STMAC_NO_STATE_ID;
+        $cslf.state_entered_ns <- now_ns;
+        $cslf.status <- MachineRunStatus::Running;
+        $cslf.slot_a <- $cslf.bp.states[$cslf.current_state_id as uint64];
+        $cslf.telemetry.active_slot <- 0;
+        $cslf._run_hooks(HookKind::OnEnter, $cslf.current_state_id, STMAC_NO_STATE_ID);
+        $cslf._arm_timer($cslf.current_state_id, now_ns);
+        $ret Result[int64, StmacError]::Ok($cslf.bp.states[$cslf.current_state_id as uint64].moore_output);
     }
 
     # --- Execution Control 2: pause <sm> ---
     $mtd: pause() -> void {
-        $if (this.status == MachineRunStatus::Running) {
-            this.status <- MachineRunStatus::Paused;
+        $if ($cslf.status == MachineRunStatus::Running) {
+            $cslf.status <- MachineRunStatus::Paused;
         }
     }
 
     # --- Execution Control 3: restart <sm> ---
     $mtd: restart(now_ns: uint64) -> Result[int64, StmacError] {
-        this.ring.clear();
-        this.deferred_queue <- [];
-        this.telemetry.transition_count <- 0;
-        this.telemetry.dropped_events <- 0;
-        this.telemetry.timeout_count <- 0;
-        this.telemetry.time_in_state_ns <- 0;
-        this.status <- MachineRunStatus::Created;
-        $ret this.start(now_ns);
+        $cslf.ring.clear();
+        $cslf.deferred_queue <- [];
+        $cslf.telemetry.transition_count <- 0;
+        $cslf.telemetry.dropped_events <- 0;
+        $cslf.telemetry.timeout_count <- 0;
+        $cslf.telemetry.time_in_state_ns <- 0;
+        $cslf.status <- MachineRunStatus::Created;
+        $ret $cslf.start(now_ns);
     }
 
     # --- Execution Control 4: hlt <sm> (constant-time zeroization of secret states) ---
     $mtd: hlt() -> void {
         $var: uint64 i <- 0;
-        $while (i < this.bp.states.len()) {
-            $if (this.bp.states[i].is_secret) {
-                this.bp.states[i].payload_i64 <- 0;
-                this.bp.states[i].payload_f64 <- 0.0;
-                this.bp.states[i].moore_output <- 0;
+        $while (i < $cslf.bp.states.len()) {
+            $if ($cslf.bp.states[i].is_secret) {
+                $cslf.bp.states[i].payload_i64 <- 0;
+                $cslf.bp.states[i].payload_f64 <- 0.0;
+                $cslf.bp.states[i].moore_output <- 0;
             }
             i <- i + 1;
         }
-        this.slot_a.payload_i64 <- 0;
-        this.slot_b.payload_i64 <- 0;
-        this.ring.clear();
-        this.deferred_queue <- [];
-        this.timer_armed <- false;
-        this.status <- MachineRunStatus::Halted;
+        $cslf.slot_a.payload_i64 <- 0;
+        $cslf.slot_b.payload_i64 <- 0;
+        $cslf.ring.clear();
+        $cslf.deferred_queue <- [];
+        $cslf.timer_armed <- false;
+        $cslf.status <- MachineRunStatus::Halted;
     }
 
     # --- Execution Control 5: reset <sm> ---
@@ -1139,57 +1139,57 @@ $cls: ($name <- "StateMachineRuntime") {
             tag_and_meta: STMAC_RESET_EVENT_ID as uint64,
             payload_or_ptr: 0,
             value_i64: 0,
-            target_state_id: this.bp.init_state_id,
+            target_state_id: $cslf.bp.init_state_id,
             priority_lane: 0,
             timestamp_ns: now_ns
         };
-        $ret this.step_rtc(ev, now_ns);
+        $ret $cslf.step_rtc(ev, now_ns);
     }
 
     # --- Execution Control 6 & 7: enqueue + step (clock / trigger) ---
     $mtd: enqueue_event(ev: EventPayload) -> Result[uint32, StmacError] {
-        $ret this.ring.enqueue(ev);
+        $ret $cslf.ring.enqueue(ev);
     }
 
     $mtd: defer_event(ev: EventPayload) -> void {
-        this.deferred_queue.push(ev);
+        $cslf.deferred_queue.push(ev);
     }
 
     $mtd: replay_deferred() -> uint32 {
         $var: uint32 replayed <- 0;
         $var: uint64 i <- 0;
-        $while (i < this.deferred_queue.len()) {
-            $match: this.ring.enqueue(this.deferred_queue[i]) {
+        $while (i < $cslf.deferred_queue.len()) {
+            $match: $cslf.ring.enqueue($cslf.deferred_queue[i]) {
                 Result[uint32, StmacError]::Ok(_) => { replayed <- replayed + 1; },
                 Result[uint32, StmacError]::Err(_) => {}
             }
             i <- i + 1;
         }
-        this.deferred_queue <- [];
+        $cslf.deferred_queue <- [];
         $ret replayed;
     }
 
     # Core 6-Step Deterministic Run-to-Completion (RTC) Step (v2 §4 & v1 §1.7)
     $mtd: step_rtc(ev: EventPayload, now_ns: uint64) -> Result[StepOutcome, StmacError] {
-        $if (this.status != MachineRunStatus::Running) {
+        $if ($cslf.status != MachineRunStatus::Running) {
             $ret Result[StepOutcome, StmacError]::Ok(StepOutcome {
-                transitioned: false, from_state_id: this.current_state_id, to_state_id: this.current_state_id,
+                transitioned: false, from_state_id: $cslf.current_state_id, to_state_id: $cslf.current_state_id,
                 mealy_output: 0, moore_output: 0, timed_out: false,
-                terminal_reached: (this.status == MachineRunStatus::Completed), dropped: true
+                terminal_reached: ($cslf.status == MachineRunStatus::Completed), dropped: true
             });
         }
 
-        $var: uint32 src_id <- this.current_state_id;
-        $if (now_ns >= this.state_entered_ns) {
-            this.telemetry.time_in_state_ns <- now_ns - this.state_entered_ns;
+        $var: uint32 src_id <- $cslf.current_state_id;
+        $if (now_ns >= $cslf.state_entered_ns) {
+            $cslf.telemetry.time_in_state_ns <- now_ns - $cslf.state_entered_ns;
         }
 
         # Lazy monotonic watchdog check (v2 §6.4)
         $var: EventPayload active_ev <- ev;
         $var: bool is_timeout <- false;
-        $if (this.timer_armed && now_ns >= this.timeout_deadline_ns) {
-            this.telemetry.timeout_count <- this.telemetry.timeout_count + 1;
-            this._run_hooks(HookKind::OnTimeout, src_id, STMAC_NO_STATE_ID);
+        $if ($cslf.timer_armed && now_ns >= $cslf.timeout_deadline_ns) {
+            $cslf.telemetry.timeout_count <- $cslf.telemetry.timeout_count + 1;
+            $cslf._run_hooks(HookKind::OnTimeout, src_id, STMAC_NO_STATE_ID);
             active_ev.event_id <- STMAC_TIMEOUT_EVENT_ID;
             is_timeout <- true;
         }
@@ -1199,18 +1199,18 @@ $cls: ($name <- "StateMachineRuntime") {
         $var: uint32 else_rule <- 4294967295;
         $var: uint32 wildcard_rule <- 4294967295;
         $var: uint64 ri <- 0;
-        $while (ri < this.bp.transitions.len()) {
-            $var: TransitionRule tr <- this.bp.transitions[ri];
+        $while (ri < $cslf.bp.transitions.len()) {
+            $var: TransitionRule tr <- $cslf.bp.transitions[ri];
             $if (tr.enabled && (tr.event_id == active_ev.event_id || tr.event_id == STMAC_WILDCARD_EVENT_ID)) {
                 $if (tr.from_id == src_id) {
                     $if (tr.is_else_branch) {
                         $if (else_rule == 4294967295) { else_rule <- ri as uint32; }
-                    } $else $if (_eval_guard(&tr, &this.bp.vars, &active_ev)) {
+                    } $else $if (_eval_guard(&tr, &$cslf.bp.vars, &active_ev)) {
                         chosen_rule <- ri as uint32;
                         $break;
                     }
-                } $else $if (tr.from_id == STMAC_WILDCARD_STATE_ID && !this.bp.states[src_id as uint64].is_terminal) {
-                    $if (wildcard_rule == 4294967295 && _eval_guard(&tr, &this.bp.vars, &active_ev)) {
+                } $else $if (tr.from_id == STMAC_WILDCARD_STATE_ID && !$cslf.bp.states[src_id as uint64].is_terminal) {
+                    $if (wildcard_rule == 4294967295 && _eval_guard(&tr, &$cslf.bp.vars, &active_ev)) {
                         wildcard_rule <- ri as uint32;
                     }
                 }
@@ -1222,24 +1222,24 @@ $cls: ($name <- "StateMachineRuntime") {
 
         # No enabled rule -> apply $sterr: policy (ignore | throw | fallback)
         $if (chosen_rule == 4294967295) {
-            this.telemetry.dropped_events <- this.telemetry.dropped_events + 1;
-            this._run_hooks(HookKind::OnStay, src_id, STMAC_NO_STATE_ID);
-            $if (this.bp.error_policy.on_invalid_event == ErrorFallbackPolicy::ThrowError) {
+            $cslf.telemetry.dropped_events <- $cslf.telemetry.dropped_events + 1;
+            $cslf._run_hooks(HookKind::OnStay, src_id, STMAC_NO_STATE_ID);
+            $if ($cslf.bp.error_policy.on_invalid_event == ErrorFallbackPolicy::ThrowError) {
                 $ret Result[StepOutcome, StmacError]::Err(StmacError::ERR_STMAC_DANGLING_TRANSITION);
             }
-            $if (this.bp.error_policy.on_invalid_event == ErrorFallbackPolicy::FallbackState && (this.bp.error_policy.fallback_state_id as uint64) < this.bp.states.len()) {
-                $var: uint32 fb <- this.bp.error_policy.fallback_state_id;
-                this._run_hooks(HookKind::OnExit, src_id, STMAC_NO_STATE_ID);
-                this.prev_state_id <- src_id;
-                this.current_state_id <- fb;
-                this.state_entered_ns <- now_ns;
-                this._run_hooks(HookKind::OnEnter, fb, STMAC_NO_STATE_ID);
-                this._arm_timer(fb, now_ns);
-                this.status <- MachineRunStatus::Faulted;
+            $if ($cslf.bp.error_policy.on_invalid_event == ErrorFallbackPolicy::FallbackState && ($cslf.bp.error_policy.fallback_state_id as uint64) < $cslf.bp.states.len()) {
+                $var: uint32 fb <- $cslf.bp.error_policy.fallback_state_id;
+                $cslf._run_hooks(HookKind::OnExit, src_id, STMAC_NO_STATE_ID);
+                $cslf.prev_state_id <- src_id;
+                $cslf.current_state_id <- fb;
+                $cslf.state_entered_ns <- now_ns;
+                $cslf._run_hooks(HookKind::OnEnter, fb, STMAC_NO_STATE_ID);
+                $cslf._arm_timer(fb, now_ns);
+                $cslf.status <- MachineRunStatus::Faulted;
                 $ret Result[StepOutcome, StmacError]::Ok(StepOutcome {
                     transitioned: true, from_state_id: src_id, to_state_id: fb,
-                    mealy_output: 0, moore_output: this.bp.states[fb as uint64].moore_output,
-                    timed_out: is_timeout, terminal_reached: this.bp.states[fb as uint64].is_terminal, dropped: false
+                    mealy_output: 0, moore_output: $cslf.bp.states[fb as uint64].moore_output,
+                    timed_out: is_timeout, terminal_reached: $cslf.bp.states[fb as uint64].is_terminal, dropped: false
                 });
             }
             $ret Result[StepOutcome, StmacError]::Ok(StepOutcome {
@@ -1250,18 +1250,18 @@ $cls: ($name <- "StateMachineRuntime") {
         }
 
         # Resolve dynamic target (handles $prev_state and `-> *` / `* -> *`)
-        $var: TransitionRule matched_tr <- this.bp.transitions[chosen_rule as uint64];
+        $var: TransitionRule matched_tr <- $cslf.bp.transitions[chosen_rule as uint64];
         $var: uint32 dst_id <- matched_tr.to_id;
         $if (dst_id == STMAC_PREV_STATE_SENTINEL) {
-            $if (this.prev_state_id != STMAC_NO_STATE_ID) {
-                dst_id <- this.prev_state_id;
+            $if ($cslf.prev_state_id != STMAC_NO_STATE_ID) {
+                dst_id <- $cslf.prev_state_id;
             } $else {
                 dst_id <- src_id;
             }
         } $else $if (dst_id == STMAC_WILDCARD_STATE_ID) {
             dst_id <- active_ev.target_state_id;
         }
-        $if ((dst_id as uint64) >= this.bp.states.len()) {
+        $if ((dst_id as uint64) >= $cslf.bp.states.len()) {
             $ret Result[StepOutcome, StmacError]::Err(StmacError::ERR_STMAC_DANGLING_TRANSITION);
         }
 
@@ -1270,53 +1270,53 @@ $cls: ($name <- "StateMachineRuntime") {
 
         # Step 2: Exit Hook ($on_exit(A))
         $if (run_exit_enter) {
-            this._run_hooks(HookKind::OnExit, src_id, STMAC_NO_STATE_ID);
+            $cslf._run_hooks(HookKind::OnExit, src_id, STMAC_NO_STATE_ID);
         }
 
         # Step 3: Transition Hook ($on_transition(A -> B)) + transition action + double-buffer prep
-        $if (this.telemetry.active_slot == 0) {
-            this.slot_b <- this.bp.states[dst_id as uint64];
+        $if ($cslf.telemetry.active_slot == 0) {
+            $cslf.slot_b <- $cslf.bp.states[dst_id as uint64];
         } $else {
-            this.slot_a <- this.bp.states[dst_id as uint64];
+            $cslf.slot_a <- $cslf.bp.states[dst_id as uint64];
         }
-        this._run_hooks(HookKind::OnTransition, src_id, dst_id);
-        $if ((matched_tr.action_var_idx as uint64) < this.bp.vars.len()) {
-            this.bp.vars[matched_tr.action_var_idx as uint64].val_i64 <- this.bp.vars[matched_tr.action_var_idx as uint64].val_i64 + matched_tr.action_delta;
+        $cslf._run_hooks(HookKind::OnTransition, src_id, dst_id);
+        $if ((matched_tr.action_var_idx as uint64) < $cslf.bp.vars.len()) {
+            $cslf.bp.vars[matched_tr.action_var_idx as uint64].val_i64 <- $cslf.bp.vars[matched_tr.action_var_idx as uint64].val_i64 + matched_tr.action_delta;
         }
 
         # Step 4: Pointer & History Commit (SYNC-GATE CAS model)
         $if (!is_internal) {
             $if (src_id != dst_id) {
-                this.prev_state_id <- src_id;
+                $cslf.prev_state_id <- src_id;
             }
-            this.current_state_id <- dst_id;
-            this.state_entered_ns <- now_ns;
-            this.telemetry.time_in_state_ns <- 0;
-            this.telemetry.last_transition_ns <- now_ns;
-            this.telemetry.transition_count <- this.telemetry.transition_count + 1;
-            $if (this.telemetry.active_slot == 0) {
-                this.telemetry.active_slot <- 1;
+            $cslf.current_state_id <- dst_id;
+            $cslf.state_entered_ns <- now_ns;
+            $cslf.telemetry.time_in_state_ns <- 0;
+            $cslf.telemetry.last_transition_ns <- now_ns;
+            $cslf.telemetry.transition_count <- $cslf.telemetry.transition_count + 1;
+            $if ($cslf.telemetry.active_slot == 0) {
+                $cslf.telemetry.active_slot <- 1;
             } $else {
-                this.telemetry.active_slot <- 0;
+                $cslf.telemetry.active_slot <- 0;
             }
         }
 
         # Step 5: Entry Hook ($on_enter(B)) + Moore output + arm timeout + replay deferred
         $var: int64 moore_out <- 0;
         $if (run_exit_enter) {
-            this._run_hooks(HookKind::OnEnter, dst_id, STMAC_NO_STATE_ID);
-            moore_out <- this.bp.states[dst_id as uint64].moore_output;
-            this._arm_timer(dst_id, now_ns);
-            this.replay_deferred();
+            $cslf._run_hooks(HookKind::OnEnter, dst_id, STMAC_NO_STATE_ID);
+            moore_out <- $cslf.bp.states[dst_id as uint64].moore_output;
+            $cslf._arm_timer(dst_id, now_ns);
+            $cslf.replay_deferred();
         }
 
         # Step 6: Terminal Check ($stend:)
-        $var: bool is_term <- this.bp.states[dst_id as uint64].is_terminal;
+        $var: bool is_term <- $cslf.bp.states[dst_id as uint64].is_terminal;
         $if (is_term) {
-            this.status <- MachineRunStatus::Completed;
-            this.timer_armed <- false;
+            $cslf.status <- MachineRunStatus::Completed;
+            $cslf.timer_armed <- false;
         }
-        this.telemetry.accepted_steps <- this.telemetry.accepted_steps + 1;
+        $cslf.telemetry.accepted_steps <- $cslf.telemetry.accepted_steps + 1;
 
         $ret Result[StepOutcome, StmacError]::Ok(StepOutcome {
             transitioned: !is_internal,
@@ -1336,7 +1336,7 @@ $cls: ($name <- "StateMachineRuntime") {
             payload_or_ptr: 0, value_i64: 0, target_state_id: STMAC_NO_STATE_ID,
             priority_lane: 1, timestamp_ns: now_ns
         };
-        $ret this.step_rtc(ev, now_ns);
+        $ret $cslf.step_rtc(ev, now_ns);
     }
 
     $mtd: trigger(event_id: uint32, value_i64: int64, target_state_id: uint32, now_ns: uint64) -> Result[StepOutcome, StmacError] {
@@ -1345,14 +1345,14 @@ $cls: ($name <- "StateMachineRuntime") {
             payload_or_ptr: 0, value_i64: value_i64, target_state_id: target_state_id,
             priority_lane: 1, timestamp_ns: now_ns
         };
-        $ret this.step_rtc(ev, now_ns);
+        $ret $cslf.step_rtc(ev, now_ns);
     }
 
     $mtd: drain_one(now_ns: uint64) -> Result[Option[StepOutcome], StmacError] {
-        $match: this.ring.dequeue() {
+        $match: $cslf.ring.dequeue() {
             Option[EventPayload]::None => { $ret Result[Option[StepOutcome], StmacError]::Ok(Option[StepOutcome]::None); },
             Option[EventPayload]::Some(ev) => {
-                $match: this.step_rtc(ev, now_ns) {
+                $match: $cslf.step_rtc(ev, now_ns) {
                     Result[StepOutcome, StmacError]::Ok(o) => { $ret Result[Option[StepOutcome], StmacError]::Ok(Option[StepOutcome]::Some(o)); },
                     Result[StepOutcome, StmacError]::Err(e) => { $ret Result[Option[StepOutcome], StmacError]::Err(e); }
                 }
@@ -1362,139 +1362,139 @@ $cls: ($name <- "StateMachineRuntime") {
 
     # Wait-free state & telemetry snapshots (§1.5, §1.7)
     $mtd: current_state() -> StateDescriptor {
-        $ret this.bp.states[this.current_state_id as uint64];
+        $ret $cslf.bp.states[$cslf.current_state_id as uint64];
     }
 
     $mtd: prev_state() -> Option[StateDescriptor] {
-        $if (this.prev_state_id == STMAC_NO_STATE_ID) {
+        $if ($cslf.prev_state_id == STMAC_NO_STATE_ID) {
             $ret Option[StateDescriptor]::None;
         }
-        $ret Option[StateDescriptor]::Some(this.bp.states[this.prev_state_id as uint64]);
+        $ret Option[StateDescriptor]::Some($cslf.bp.states[$cslf.prev_state_id as uint64]);
     }
 
     $mtd: get_var_i64(idx: uint32) -> int64 {
-        $if ((idx as uint64) < this.bp.vars.len()) { $ret this.bp.vars[idx as uint64].val_i64; }
+        $if ((idx as uint64) < $cslf.bp.vars.len()) { $ret $cslf.bp.vars[idx as uint64].val_i64; }
         $ret 0;
     }
 
     $mtd: set_var_i64(idx: uint32, val: int64) -> void {
-        $if ((idx as uint64) < this.bp.vars.len()) { this.bp.vars[idx as uint64].val_i64 <- val; }
+        $if ((idx as uint64) < $cslf.bp.vars.len()) { $cslf.bp.vars[idx as uint64].val_i64 <- val; }
     }
 
     # Shallow/deep history helpers (§13)
     $mtd: save_history(state_id: uint32) -> void {
-        $if ((state_id as uint64) < this.bp.states.len()) {
-            this.bp.states[state_id as uint64].saved_child_tag <- this.bp.states[state_id as uint64].child_tag;
+        $if ((state_id as uint64) < $cslf.bp.states.len()) {
+            $cslf.bp.states[state_id as uint64].saved_child_tag <- $cslf.bp.states[state_id as uint64].child_tag;
         }
     }
 
     $mtd: restore_history(state_id: uint32) -> uint8 {
-        $if ((state_id as uint64) < this.bp.states.len()) {
-            this.bp.states[state_id as uint64].child_tag <- this.bp.states[state_id as uint64].saved_child_tag;
-            $ret this.bp.states[state_id as uint64].child_tag;
+        $if ((state_id as uint64) < $cslf.bp.states.len()) {
+            $cslf.bp.states[state_id as uint64].child_tag <- $cslf.bp.states[state_id as uint64].saved_child_tag;
+            $ret $cslf.bp.states[state_id as uint64].child_tag;
         }
         $ret 0;
     }
 
     # --- Transactional Hot-Patching (@stmac.add / .chg / .rm / $overload — §7.6) ---
     $mtd: patch_add_state(desc: StateDescriptor, expected_epoch: uint64) -> Result[uint32, StmacError] {
-        $if (expected_epoch != this.telemetry.epoch_version) {
+        $if (expected_epoch != $cslf.telemetry.epoch_version) {
             $ret Result[uint32, StmacError]::Err(StmacError::ERR_STMAC_EPOCH_CONFLICT);
         }
         $if (!desc.is_struct_backed) {
             $ret Result[uint32, StmacError]::Err(StmacError::ERR_STMAC_STATE_NOT_STRUCT);
         }
-        $var: uint32 sid <- this.bp.states.len() as uint32;
+        $var: uint32 sid <- $cslf.bp.states.len() as uint32;
         $var: StateDescriptor d <- desc;
         d.id <- sid;
-        this.bp.states.push(d);
-        this.matrix <- compile_transition_matrix(&this.bp);
-        this.telemetry.epoch_version <- this.telemetry.epoch_version + 1;
+        $cslf.bp.states.push(d);
+        $cslf.matrix <- compile_transition_matrix(&$cslf.bp);
+        $cslf.telemetry.epoch_version <- $cslf.telemetry.epoch_version + 1;
         $ret Result[uint32, StmacError]::Ok(sid);
     }
 
     $mtd: patch_add_transition(tr: TransitionRule, expected_epoch: uint64) -> Result[uint32, StmacError] {
-        $if (expected_epoch != this.telemetry.epoch_version) {
+        $if (expected_epoch != $cslf.telemetry.epoch_version) {
             $ret Result[uint32, StmacError]::Err(StmacError::ERR_STMAC_EPOCH_CONFLICT);
         }
         $if (!tr.guard_is_pure) {
             $ret Result[uint32, StmacError]::Err(StmacError::ERR_STMAC_IMPURE_GUARD);
         }
-        $var: uint32 ns <- this.bp.states.len() as uint32;
+        $var: uint32 ns <- $cslf.bp.states.len() as uint32;
         $if (tr.from_id != STMAC_WILDCARD_STATE_ID && tr.from_id >= ns) {
             $ret Result[uint32, StmacError]::Err(StmacError::ERR_STMAC_DANGLING_TRANSITION);
         }
         $if (tr.to_id != STMAC_WILDCARD_STATE_ID && tr.to_id != STMAC_PREV_STATE_SENTINEL && tr.to_id >= ns) {
             $ret Result[uint32, StmacError]::Err(StmacError::ERR_STMAC_DANGLING_TRANSITION);
         }
-        $var: uint32 tid <- this.bp.transitions.len() as uint32;
+        $var: uint32 tid <- $cslf.bp.transitions.len() as uint32;
         $var: TransitionRule r <- tr;
         r.id <- tid;
-        this.bp.transitions.push(r);
-        this.matrix <- compile_transition_matrix(&this.bp);
-        this.telemetry.epoch_version <- this.telemetry.epoch_version + 1;
+        $cslf.bp.transitions.push(r);
+        $cslf.matrix <- compile_transition_matrix(&$cslf.bp);
+        $cslf.telemetry.epoch_version <- $cslf.telemetry.epoch_version + 1;
         $ret Result[uint32, StmacError]::Ok(tid);
     }
 
     $mtd: patch_chg_transition(rule_id: uint32, new_guard_rhs: int64, new_to_id: uint32, expected_epoch: uint64) -> Result[bool, StmacError] {
-        $if (expected_epoch != this.telemetry.epoch_version) {
+        $if (expected_epoch != $cslf.telemetry.epoch_version) {
             $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_EPOCH_CONFLICT);
         }
-        $if ((rule_id as uint64) >= this.bp.transitions.len()) {
+        $if ((rule_id as uint64) >= $cslf.bp.transitions.len()) {
             $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_DANGLING_TRANSITION);
         }
-        $if (new_to_id != STMAC_WILDCARD_STATE_ID && new_to_id != STMAC_PREV_STATE_SENTINEL && (new_to_id as uint64) >= this.bp.states.len()) {
+        $if (new_to_id != STMAC_WILDCARD_STATE_ID && new_to_id != STMAC_PREV_STATE_SENTINEL && (new_to_id as uint64) >= $cslf.bp.states.len()) {
             $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_DANGLING_TRANSITION);
         }
-        this.bp.transitions[rule_id as uint64].guard_rhs <- new_guard_rhs;
-        this.bp.transitions[rule_id as uint64].to_id <- new_to_id;
-        this.matrix <- compile_transition_matrix(&this.bp);
-        this.telemetry.epoch_version <- this.telemetry.epoch_version + 1;
+        $cslf.bp.transitions[rule_id as uint64].guard_rhs <- new_guard_rhs;
+        $cslf.bp.transitions[rule_id as uint64].to_id <- new_to_id;
+        $cslf.matrix <- compile_transition_matrix(&$cslf.bp);
+        $cslf.telemetry.epoch_version <- $cslf.telemetry.epoch_version + 1;
         $ret Result[bool, StmacError]::Ok(true);
     }
 
     $mtd: patch_rm_state(state_id: uint32, expected_epoch: uint64) -> Result[bool, StmacError] {
-        $if (expected_epoch != this.telemetry.epoch_version) {
+        $if (expected_epoch != $cslf.telemetry.epoch_version) {
             $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_EPOCH_CONFLICT);
         }
-        $if (state_id == this.current_state_id) {
+        $if (state_id == $cslf.current_state_id) {
             $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_REMOVE_ACTIVE_STATE);
         }
         $var: uint64 i <- 0;
-        $while (i < this.bp.transitions.len()) {
-            $var: TransitionRule tr <- this.bp.transitions[i];
+        $while (i < $cslf.bp.transitions.len()) {
+            $var: TransitionRule tr <- $cslf.bp.transitions[i];
             $if (tr.enabled && (tr.from_id == state_id || tr.to_id == state_id)) {
                 $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_DANGLING_TRANSITION);
             }
             i <- i + 1;
         }
-        this.telemetry.epoch_version <- this.telemetry.epoch_version + 1;
+        $cslf.telemetry.epoch_version <- $cslf.telemetry.epoch_version + 1;
         $ret Result[bool, StmacError]::Ok(true);
     }
 
     $mtd: patch_rm_transition(rule_id: uint32, expected_epoch: uint64) -> Result[bool, StmacError] {
-        $if (expected_epoch != this.telemetry.epoch_version) {
+        $if (expected_epoch != $cslf.telemetry.epoch_version) {
             $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_EPOCH_CONFLICT);
         }
-        $if ((rule_id as uint64) >= this.bp.transitions.len()) {
+        $if ((rule_id as uint64) >= $cslf.bp.transitions.len()) {
             $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_DANGLING_TRANSITION);
         }
-        this.bp.transitions[rule_id as uint64].enabled <- false;
-        this.matrix <- compile_transition_matrix(&this.bp);
-        this.telemetry.epoch_version <- this.telemetry.epoch_version + 1;
+        $cslf.bp.transitions[rule_id as uint64].enabled <- false;
+        $cslf.matrix <- compile_transition_matrix(&$cslf.bp);
+        $cslf.telemetry.epoch_version <- $cslf.telemetry.epoch_version + 1;
         $ret Result[bool, StmacError]::Ok(true);
     }
 
     $mtd: overload_init(new_init_id: uint32, new_version: str) -> Result[bool, StmacError] {
-        $if (this.status == MachineRunStatus::Running) {
+        $if ($cslf.status == MachineRunStatus::Running) {
             $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_EPOCH_CONFLICT);
         }
-        $if ((new_init_id as uint64) >= this.bp.states.len()) {
+        $if ((new_init_id as uint64) >= $cslf.bp.states.len()) {
             $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_DANGLING_TRANSITION);
         }
-        this.bp.init_state_id <- new_init_id;
-        this.bp.version_tag <- new_version;
-        this.telemetry.epoch_version <- this.telemetry.epoch_version + 1;
+        $cslf.bp.init_state_id <- new_init_id;
+        $cslf.bp.version_tag <- new_version;
+        $cslf.telemetry.epoch_version <- $cslf.telemetry.epoch_version + 1;
         $ret Result[bool, StmacError]::Ok(true);
     }
 
@@ -1503,18 +1503,18 @@ $cls: ($name <- "StateMachineRuntime") {
         $ret VsmCheckpoint {
             magic: STMAC_VSM_MAGIC,
             version: STMAC_VSM_VERSION,
-            machine_name: this.bp.name,
-            version_tag: this.bp.version_tag,
-            current_state_id: this.current_state_id,
-            prev_state_id: this.prev_state_id,
-            state_entered_ns: this.state_entered_ns,
-            timeout_deadline_ns: this.timeout_deadline_ns,
-            status: this.status,
-            states_snapshot: this.bp.states,
-            vars_snapshot: this.bp.vars,
-            telemetry: this.telemetry,
-            rng_s0: this.rng_s0,
-            rng_s1: this.rng_s1
+            machine_name: $cslf.bp.name,
+            version_tag: $cslf.bp.version_tag,
+            current_state_id: $cslf.current_state_id,
+            prev_state_id: $cslf.prev_state_id,
+            state_entered_ns: $cslf.state_entered_ns,
+            timeout_deadline_ns: $cslf.timeout_deadline_ns,
+            status: $cslf.status,
+            states_snapshot: $cslf.bp.states,
+            vars_snapshot: $cslf.bp.vars,
+            telemetry: $cslf.telemetry,
+            rng_s0: $cslf.rng_s0,
+            rng_s1: $cslf.rng_s1
         };
     }
 
@@ -1522,17 +1522,17 @@ $cls: ($name <- "StateMachineRuntime") {
         $if (cp.magic != STMAC_VSM_MAGIC) {
             $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_EPOCH_CONFLICT);
         }
-        this.bp.version_tag <- cp.version_tag;
-        this.bp.states <- cp.states_snapshot;
-        this.bp.vars <- cp.vars_snapshot;
-        this.current_state_id <- cp.current_state_id;
-        this.prev_state_id <- cp.prev_state_id;
-        this.state_entered_ns <- cp.state_entered_ns;
-        this.timeout_deadline_ns <- cp.timeout_deadline_ns;
-        this.status <- cp.status;
-        this.telemetry <- cp.telemetry;
-        this.rng_s0 <- cp.rng_s0;
-        this.rng_s1 <- cp.rng_s1;
+        $cslf.bp.version_tag <- cp.version_tag;
+        $cslf.bp.states <- cp.states_snapshot;
+        $cslf.bp.vars <- cp.vars_snapshot;
+        $cslf.current_state_id <- cp.current_state_id;
+        $cslf.prev_state_id <- cp.prev_state_id;
+        $cslf.state_entered_ns <- cp.state_entered_ns;
+        $cslf.timeout_deadline_ns <- cp.timeout_deadline_ns;
+        $cslf.status <- cp.status;
+        $cslf.telemetry <- cp.telemetry;
+        $cslf.rng_s0 <- cp.rng_s0;
+        $cslf.rng_s1 <- cp.rng_s1;
         $ret Result[bool, StmacError]::Ok(true);
     }
 }
@@ -1981,8 +1981,8 @@ $fn: moore_to_mealy(moore: &DfaGraph) -> DfaGraph {
 
 # Deterministic checkpointable Xoshiro-style 64-bit PRNG (§3.3)
 $cls: ($name <- "Xoshiro256Rng") {
-    $var: uint64 s0;
-    $var: uint64 s1;
+    uint64 s0;
+    uint64 s1;
 
     $mtd: seeded(seed: uint64) -> Xoshiro256Rng {
         $var: uint64 a <- seed ^ 11400714819323198485;
@@ -1993,19 +1993,19 @@ $cls: ($name <- "Xoshiro256Rng") {
     }
 
     $mtd: next_u64() -> uint64 {
-        $var: uint64 x <- this.s0;
-        $var: uint64 y <- this.s1;
-        this.s0 <- y;
+        $var: uint64 x <- $cslf.s0;
+        $var: uint64 y <- $cslf.s1;
+        $cslf.s0 <- y;
         x <- x ^ (x <&s 23);
         x <- x ^ (x >&s 17);
         x <- x ^ y ^ (y >&s 26);
-        this.s1 <- x;
+        $cslf.s1 <- x;
         $ret x + y;
     }
 
     $mtd: next_f64() -> float64 {
         # Uniform in [0, 1) using top 53 bits
-        $var: uint64 u <- this.next_u64() >&s 11;
+        $var: uint64 u <- $cslf.next_u64() >&s 11;
         $ret (u as float64) / 9007199254740992.0;
     }
 }
@@ -2364,34 +2364,34 @@ $struct: MimeHandleEntry {
 }
 
 $cls: ($name <- "MimeHandleSupervisor") {
-    $var: $list[MimeHandleEntry] handles;
+    $list[MimeHandleEntry] handles;
 
     $mtd: new() -> MimeHandleSupervisor {
         $ret MimeHandleSupervisor { handles: [] };
     }
 
     $mtd: register(name: str, now_ns: uint64, watchdog_ns: uint64) -> uint32 {
-        $var: uint32 hid <- this.handles.len() as uint32;
-        this.handles.push(MimeHandleEntry {
+        $var: uint32 hid <- $cslf.handles.len() as uint32;
+        $cslf.handles.push(MimeHandleEntry {
             name: name, last_ack_ns: now_ns, watchdog_ns: watchdog_ns, healthy: true
         });
         $ret hid;
     }
 
     $mtd: ack(handle_id: uint32, now_ns: uint64) -> void {
-        $if ((handle_id as uint64) < this.handles.len()) {
-            this.handles[handle_id as uint64].last_ack_ns <- now_ns;
-            this.handles[handle_id as uint64].healthy <- true;
+        $if ((handle_id as uint64) < $cslf.handles.len()) {
+            $cslf.handles[handle_id as uint64].last_ack_ns <- now_ns;
+            $cslf.handles[handle_id as uint64].healthy <- true;
         }
     }
 
     $mtd: check_watchdogs(now_ns: uint64) -> uint32 {
         $var: uint32 hung <- 0;
         $var: uint64 i <- 0;
-        $while (i < this.handles.len()) {
-            $var: MimeHandleEntry h <- this.handles[i];
+        $while (i < $cslf.handles.len()) {
+            $var: MimeHandleEntry h <- $cslf.handles[i];
             $if (now_ns > h.last_ack_ns && (now_ns - h.last_ack_ns) > h.watchdog_ns) {
-                this.handles[i].healthy <- false;
+                $cslf.handles[i].healthy <- false;
                 hung <- hung + 1;
             }
             i <- i + 1;

@@ -313,8 +313,8 @@ $impl: PwBallD {
 $struct: PwPolytope {
     uint32         dims;
     uint32         num_faces;
-    $list[float64] a_mat; // num_faces * dims row-major
-    $list[float64] b_vec; // num_faces
+    $list[float64] a_mat; # num_faces * dims row-major
+    $list[float64] b_vec; # num_faces
 }
 
 $impl: PwPolytope {
@@ -358,7 +358,7 @@ $struct: PwKdNode {
     float64 split_val;
     uint32  left_child;
     uint32  right_child;
-    uint64  region_idx; // PW_DEFAULT_ARM_NONE if internal node
+    uint64  region_idx; # PW_DEFAULT_ARM_NONE if internal node
 }
 
 $struct: PwSparseEntry {
@@ -497,7 +497,7 @@ $impl: PiecewiseF64 {
                     s_arms[j] <- s_arms[j - 1];
                     j <- j - 1;
                 } $else {
-                    $brk;
+                    $break;
                 }
             }
             s_ivs[j] <- key_iv;
@@ -680,7 +680,7 @@ $impl: PiecewiseF64 {
                 $var: float64 v <- entries[ei].val;
                 $if (v < b.lo[d as uint64] || v > b.hi[d as uint64]) {
                     ok <- false;
-                    $brk;
+                    $break;
                 }
                 ei <- ei + 1;
             }
@@ -994,18 +994,18 @@ $fn: pw_is_monotonic_approx(arr: &$list[float64], eps: float64, seed: uint64) ->
             $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if (arr[mid] == target) {
                 found <- true;
-                $brk;
+                $break;
             }
             $if (non_dec) {
                 $if (arr[mid] < target) { lo <- mid + 1; }
                 $else {
-                    $if (mid == 0) { $brk; }
+                    $if (mid == 0) { $break; }
                     hi <- mid - 1;
                 }
             } $else {
                 $if (arr[mid] > target) { lo <- mid + 1; }
                 $else {
-                    $if (mid == 0) { $brk; }
+                    $if (mid == 0) { $break; }
                     hi <- mid - 1;
                 }
             }
@@ -1185,7 +1185,7 @@ $fn: pw_from_samples_isotonic(pts: &$list[float64], vals: &$list[float64]) -> Re
                 blk_lo.pop();
                 blk_hi.pop();
             } $else {
-                $brk;
+                $break;
             }
         }
         i <- i + 1;

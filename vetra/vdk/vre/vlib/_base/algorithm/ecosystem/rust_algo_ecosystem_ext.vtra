@@ -230,10 +230,10 @@ $fn: _rsext_rotl64(x: uint64, r: uint64) -> uint64 {
 # ============================================================================
 
 $fn: petgraph_dijkstra(n: uint64, edges: &$list[AlgoEdge], start: uint64, directed: bool) -> Result[$list[float64], GraphAlgoError] {
-    $if (start >= n) { $ret Result::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
+    $if (start >= n) { $ret Result[$list[float64], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
     $var: uint64 e <- 0;
     $while (e < edges.len()) {
-        $if (edges[e].weight < 0.0) { $ret Result::Err(GraphAlgoError::ERR_GALGO_NEGATIVE_WEIGHT_EDGE); }
+        $if (edges[e].weight < 0.0) { $ret Result[$list[float64], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_NEGATIVE_WEIGHT_EDGE); }
         e <- e + 1;
     }
     $var: $list[$list[_RsExtAdjEdge]] adj <- _rsext_build_adj(n, edges, directed);
@@ -257,12 +257,12 @@ $fn: petgraph_dijkstra(n: uint64, edges: &$list[AlgoEdge], start: uint64, direct
             k <- k + 1;
         }
     }
-    $ret Result::Ok(dist);
+    $ret Result[$list[float64], GraphAlgoError]::Ok(dist);
 }
 
 $fn: petgraph_astar(n: uint64, edges: &$list[AlgoEdge], start: uint64, goal: uint64, est: &$list[float64], directed: bool) -> Result[RustExtPathResult, GraphAlgoError] {
     $if ((start >= n) || (goal >= n) || (est.len() != n)) {
-        $ret Result::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+        $ret Result[RustExtPathResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
     }
     $var: $list[$list[_RsExtAdjEdge]] adj <- _rsext_build_adj(n, edges, directed);
     $var: $list[float64] g <- [];
@@ -291,14 +291,14 @@ $fn: petgraph_astar(n: uint64, edges: &$list[AlgoEdge], start: uint64, goal: uin
         }
     }
     $if (g[goal] >= ALGO_INF_F64 * 0.5) {
-        $ret Result::Ok(RustExtPathResult { path: [], cost: ALGO_INF_F64, found: false });
+        $ret Result[RustExtPathResult, GraphAlgoError]::Ok(RustExtPathResult { path: [], cost: ALGO_INF_F64, found: false });
     }
     $var: $list[uint64] path <- _rsext_reconstruct(&par, start, goal);
-    $ret Result::Ok(RustExtPathResult { path: path, cost: g[goal], found: path.len() > 0 });
+    $ret Result[RustExtPathResult, GraphAlgoError]::Ok(RustExtPathResult { path: path, cost: g[goal], found: path.len() > 0 });
 }
 
 $fn: petgraph_bellman_ford(n: uint64, edges: &$list[AlgoEdge], start: uint64) -> Result[$list[float64], AlgoError] {
-    $if (start >= n) { $ret Result::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS); }
+    $if (start >= n) { $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS); }
     $var: $list[float64] dist <- [];
     $var: uint64 i <- 0;
     $while (i < n) { dist.push(ALGO_INF_F64); i <- i + 1; }
@@ -325,12 +325,12 @@ $fn: petgraph_bellman_ford(n: uint64, edges: &$list[AlgoEdge], start: uint64) ->
         $var: AlgoEdge ed <- edges[e2];
         $if ((ed.u < n) && (ed.v < n) && (dist[ed.u] < ALGO_INF_F64 * 0.5)) {
             $if (dist[ed.u] + ed.weight + ALGO_FLOAT_EPS < dist[ed.v]) {
-                $ret Result::Err(AlgoError::ERR_ALGO_NEGATIVE_CYCLE);
+                $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_NEGATIVE_CYCLE);
             }
         }
         e2 <- e2 + 1;
     }
-    $ret Result::Ok(dist);
+    $ret Result[$list[float64], AlgoError]::Ok(dist);
 }
 
 $fn: petgraph_floyd_warshall(n: uint64, edges: &$list[AlgoEdge], directed: bool) -> Result[$list[$list[float64]], AlgoError] {
@@ -375,15 +375,15 @@ $fn: petgraph_floyd_warshall(n: uint64, edges: &$list[AlgoEdge], directed: bool)
     }
     i <- 0;
     $while (i < n) {
-        $if (d[i][i] < -ALGO_FLOAT_EPS) { $ret Result::Err(AlgoError::ERR_ALGO_NEGATIVE_CYCLE); }
+        $if (d[i][i] < -ALGO_FLOAT_EPS) { $ret Result[$list[$list[float64]], AlgoError]::Err(AlgoError::ERR_ALGO_NEGATIVE_CYCLE); }
         i <- i + 1;
     }
-    $ret Result::Ok(d);
+    $ret Result[$list[$list[float64]], AlgoError]::Ok(d);
 }
 
 $fn: petgraph_k_shortest_path(n: uint64, edges: &$list[AlgoEdge], start: uint64, goal: uint64, k_target: uint64) -> Result[$list[float64], GraphAlgoError] {
     $if ((start >= n) || (goal >= n) || (k_target == 0)) {
-        $ret Result::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+        $ret Result[$list[float64], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
     }
     $var: $list[$list[_RsExtAdjEdge]] adj <- _rsext_build_adj(n, edges, true);
     $var: $list[uint64] visits <- [];
@@ -406,7 +406,7 @@ $fn: petgraph_k_shortest_path(n: uint64, edges: &$list[AlgoEdge], start: uint64,
             j <- j + 1;
         }
     }
-    $ret Result::Ok(goal_costs);
+    $ret Result[$list[float64], GraphAlgoError]::Ok(goal_costs);
 }
 
 $fn: _rsext_tarjan_dfs(u: uint64, adj: &$list[$list[_RsExtAdjEdge]], disc: &$list[uint64], low: &$list[uint64], on_st: &$list[bool], st: &$list[uint64], timer: &$list[uint64], sccs: &$list[$list[uint64]]) -> bool {
@@ -541,8 +541,8 @@ $fn: petgraph_toposort(n: uint64, edges: &$list[AlgoEdge]) -> Result[$list[uint6
             k <- k + 1;
         }
     }
-    $if (order.len() != n) { $ret Result::Err(GraphAlgoError::ERR_GALGO_NOT_DAG); }
-    $ret Result::Ok(order);
+    $if (order.len() != n) { $ret Result[$list[uint64], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_NOT_DAG); }
+    $ret Result[$list[uint64], GraphAlgoError]::Ok(order);
 }
 
 $fn: petgraph_is_cyclic_directed(n: uint64, edges: &$list[AlgoEdge]) -> bool {
@@ -654,7 +654,7 @@ $fn: _rsext_ff_dfs(u: uint64, sink: uint64, pushed: float64, g: &$list[$list[_Rs
 
 $fn: petgraph_ford_fulkerson(n: uint64, edges: &$list[AlgoEdge], src: uint64, sink: uint64) -> Result[float64, GraphAlgoError] {
     $if ((src >= n) || (sink >= n) || (src == sink)) {
-        $ret Result::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+        $ret Result[float64, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
     }
     $var: $list[$list[_RsExtFlowEdge]] g <- [];
     $var: uint64 i <- 0;
@@ -662,7 +662,7 @@ $fn: petgraph_ford_fulkerson(n: uint64, edges: &$list[AlgoEdge], src: uint64, si
     $var: uint64 e <- 0;
     $while (e < edges.len()) {
         $var: AlgoEdge ed <- edges[e];
-        $if (ed.weight < 0.0) { $ret Result::Err(GraphAlgoError::ERR_GALGO_CAPACITY_INVALID); }
+        $if (ed.weight < 0.0) { $ret Result[float64, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_CAPACITY_INVALID); }
         $if ((ed.u < n) && (ed.v < n) && (ed.weight > 0.0)) {
             $var: uint64 fi <- g[ed.u].len();
             $var: uint64 ri <- g[ed.v].len();
@@ -680,7 +680,7 @@ $fn: petgraph_ford_fulkerson(n: uint64, edges: &$list[AlgoEdge], src: uint64, si
         $if (aug <= ALGO_FLOAT_EPS) { $break; }
         flow <- flow + aug;
     }
-    $ret Result::Ok(flow);
+    $ret Result[float64, GraphAlgoError]::Ok(flow);
 }
 
 $fn: _rsext_dinic_dfs(u: uint64, sink: uint64, pushed: float64, g: &$list[$list[_RsExtFlowEdge]], lvl: &$list[int64], ptr: &$list[uint64]) -> float64 {
@@ -704,7 +704,7 @@ $fn: _rsext_dinic_dfs(u: uint64, sink: uint64, pushed: float64, g: &$list[$list[
 
 $fn: petgraph_dinic(n: uint64, edges: &$list[AlgoEdge], src: uint64, sink: uint64) -> Result[float64, GraphAlgoError] {
     $if ((src >= n) || (sink >= n) || (src == sink)) {
-        $ret Result::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+        $ret Result[float64, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
     }
     $var: $list[$list[_RsExtFlowEdge]] g <- [];
     $var: uint64 i <- 0;
@@ -712,7 +712,7 @@ $fn: petgraph_dinic(n: uint64, edges: &$list[AlgoEdge], src: uint64, sink: uint6
     $var: uint64 e <- 0;
     $while (e < edges.len()) {
         $var: AlgoEdge ed <- edges[e];
-        $if (ed.weight < 0.0) { $ret Result::Err(GraphAlgoError::ERR_GALGO_CAPACITY_INVALID); }
+        $if (ed.weight < 0.0) { $ret Result[float64, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_CAPACITY_INVALID); }
         $if ((ed.u < n) && (ed.v < n) && (ed.weight > 0.0)) {
             $var: uint64 fi <- g[ed.u].len();
             $var: uint64 ri <- g[ed.v].len();
@@ -751,7 +751,7 @@ $fn: petgraph_dinic(n: uint64, edges: &$list[AlgoEdge], src: uint64, sink: uint6
             flow <- flow + p;
         }
     }
-    $ret Result::Ok(flow);
+    $ret Result[float64, GraphAlgoError]::Ok(flow);
 }
 
 $fn: petgraph_connected_components(n: uint64, edges: &$list[AlgoEdge]) -> uint64 {
@@ -1021,7 +1021,7 @@ $fn: _rsext_dom_dfs(u: uint64, adj: &$list[$list[_RsExtAdjEdge]], vis: &$list[bo
 
 $fn: petgraph_dominators_simple_fast(n: uint64, edges: &$list[AlgoEdge], root: uint64) -> Result[$list[uint64], GraphAlgoError] {
     # Cooper-Harvey-Kennedy iterative dominator algorithm
-    $if (root >= n) { $ret Result::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
+    $if (root >= n) { $ret Result[$list[uint64], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
     $var: $list[$list[_RsExtAdjEdge]] adj <- _rsext_build_adj(n, edges, true);
     $var: $list[$list[uint64]] preds <- [];
     $var: $list[bool] vis <- [];
@@ -1082,7 +1082,7 @@ $fn: petgraph_dominators_simple_fast(n: uint64, edges: &$list[AlgoEdge], root: u
             idx <- idx + 1;
         }
     }
-    $ret Result::Ok(idom);
+    $ret Result[$list[uint64], GraphAlgoError]::Ok(idom);
 }
 
 # ============================================================================
@@ -1470,7 +1470,7 @@ $fn: rust_bstr_find_iter(haystack: &$list[uint8], needle: &$list[uint8]) -> $lis
 
 $fn: _rsext_fft_core(input: &$list[RustExtComplex], invert: bool) -> Result[$list[RustExtComplex], AlgoError] {
     $var: uint64 n <- input.len();
-    $if ((n == 0) || ((n & (n - 1)) != 0)) { $ret Result::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $if ((n == 0) || ((n & (n - 1)) != 0)) { $ret Result[$list[RustExtComplex], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
     $var: $list[RustExtComplex] a <- [];
     $var: uint64 i <- 0;
     $while (i < n) { a.push(input[i]); i <- i + 1; }
@@ -1518,7 +1518,7 @@ $fn: _rsext_fft_core(input: &$list[RustExtComplex], invert: bool) -> Result[$lis
         i <- 0;
         $while (i < n) { a[i] <- RustExtComplex { re: a[i].re * inv_n, im: a[i].im * inv_n }; i <- i + 1; }
     }
-    $ret Result::Ok(a);
+    $ret Result[$list[RustExtComplex], AlgoError]::Ok(a);
 }
 
 $fn: rust_fft_radix2(buf: &$list[RustExtComplex]) -> Result[$list[RustExtComplex], AlgoError] {
@@ -1531,13 +1531,13 @@ $fn: rust_ifft_radix2(buf: &$list[RustExtComplex]) -> Result[$list[RustExtComple
 
 $fn: rust_nalgebra_lu(a: &$list[$list[float64]]) -> Result[RustExtLuResult, AlgoError] {
     $var: uint64 n <- a.len();
-    $if (n == 0) { $ret Result::Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
+    $if (n == 0) { $ret Result[RustExtLuResult, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
     $var: $list[$list[float64]] u <- [];
     $var: $list[$list[float64]] l <- [];
     $var: $list[uint64] piv <- [];
     $var: uint64 i <- 0;
     $while (i < n) {
-        $if (a[i].len() != n) { $ret Result::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
+        $if (a[i].len() != n) { $ret Result[RustExtLuResult, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
         $var: $list[float64] ur <- [];
         $var: $list[float64] lr <- [];
         $var: uint64 j <- 0;
@@ -1561,7 +1561,7 @@ $fn: rust_nalgebra_lu(a: &$list[$list[float64]]) -> Result[RustExtLuResult, Algo
             $if (v > best) { best <- v; p <- r; }
             r <- r + 1;
         }
-        $if (best <= ALGO_FLOAT_EPS) { $ret Result::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY); }
+        $if (best <= ALGO_FLOAT_EPS) { $ret Result[RustExtLuResult, AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY); }
         $if (p != k) {
             $var: $list[float64] tu <- u[k]; u[k] <- u[p]; u[p] <- tu;
             $var: uint64 tp <- piv[k]; piv[k] <- piv[p]; piv[p] <- tp;
@@ -1578,16 +1578,16 @@ $fn: rust_nalgebra_lu(a: &$list[$list[float64]]) -> Result[RustExtLuResult, Algo
         }
         k <- k + 1;
     }
-    $ret Result::Ok(RustExtLuResult { l: l, u: u, pivots: piv });
+    $ret Result[RustExtLuResult, AlgoError]::Ok(RustExtLuResult { l: l, u: u, pivots: piv });
 }
 
 $fn: rust_nalgebra_cholesky(a: &$list[$list[float64]]) -> Result[$list[$list[float64]], AlgoError] {
     $var: uint64 n <- a.len();
-    $if (n == 0) { $ret Result::Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
+    $if (n == 0) { $ret Result[$list[$list[float64]], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
     $var: $list[$list[float64]] l <- [];
     $var: uint64 i <- 0;
     $while (i < n) {
-        $if (a[i].len() != n) { $ret Result::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
+        $if (a[i].len() != n) { $ret Result[$list[$list[float64]], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
         $var: $list[float64] row <- [];
         $var: uint64 j <- 0;
         $while (j < n) { row.push(0.0); j <- j + 1; }
@@ -1602,7 +1602,7 @@ $fn: rust_nalgebra_cholesky(a: &$list[$list[float64]]) -> Result[$list[$list[flo
             $var: uint64 k <- 0;
             $while (k < j) { s <- s - l[i][k] * l[j][k]; k <- k + 1; }
             $if (i == j) {
-                $if (s <= 0.0) { $ret Result::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY); }
+                $if (s <= 0.0) { $ret Result[$list[$list[float64]], AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY); }
                 l[i][j] <- _rsext_sqrt(s);
             } $else {
                 l[i][j] <- s / l[j][j];
@@ -1611,12 +1611,12 @@ $fn: rust_nalgebra_cholesky(a: &$list[$list[float64]]) -> Result[$list[$list[flo
         }
         i <- i + 1;
     }
-    $ret Result::Ok(l);
+    $ret Result[$list[$list[float64]], AlgoError]::Ok(l);
 }
 
 $fn: rust_nalgebra_qr(a: &$list[$list[float64]]) -> Result[RustExtQrResult, AlgoError] {
     $var: uint64 m <- a.len();
-    $if ((m == 0) || (a[0].len() == 0)) { $ret Result::Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
+    $if ((m == 0) || (a[0].len() == 0)) { $ret Result[RustExtQrResult, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
     $var: uint64 n <- a[0].len();
     $var: $list[$list[float64]] q <- [];
     $var: $list[$list[float64]] r <- [];
@@ -1659,7 +1659,7 @@ $fn: rust_nalgebra_qr(a: &$list[$list[float64]]) -> Result[RustExtQrResult, Algo
         }
         k <- k + 1;
     }
-    $ret Result::Ok(RustExtQrResult { q: q, r: r });
+    $ret Result[RustExtQrResult, AlgoError]::Ok(RustExtQrResult { q: q, r: r });
 }
 
 $fn: _rsext_cross2d(o: RustExtPoint2D, a: RustExtPoint2D, b: RustExtPoint2D) -> float64 {
@@ -1816,7 +1816,7 @@ $fn: rust_geo_simplify_rdp(pts: &$list[RustExtPoint2D], eps: float64) -> $list[R
 }
 
 $fn: rust_geo_hausdorff_distance(a: &$list[RustExtPoint2D], b: &$list[RustExtPoint2D]) -> Result[float64, AlgoError] {
-    $if ((a.len() == 0) || (b.len() == 0)) { $ret Result::Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
+    $if ((a.len() == 0) || (b.len() == 0)) { $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
     $var: float64 h_ab <- 0.0;
     $var: uint64 i <- 0;
     $while (i < a.len()) {
@@ -1847,7 +1847,7 @@ $fn: rust_geo_hausdorff_distance(a: &$list[RustExtPoint2D], b: &$list[RustExtPoi
         $if (mn > h_ba) { h_ba <- mn; }
         j <- j + 1;
     }
-    $ret Result::Ok(algo_max_f64(h_ab, h_ba));
+    $ret Result[float64, AlgoError]::Ok(algo_max_f64(h_ab, h_ba));
 }
 
 $fn: rust_ahash_u64(data: &$list[uint8], k0: uint64, k1: uint64) -> uint64 {

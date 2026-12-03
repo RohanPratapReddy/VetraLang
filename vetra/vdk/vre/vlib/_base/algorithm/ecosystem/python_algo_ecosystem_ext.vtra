@@ -312,11 +312,11 @@ $fn: _pyext_ranks_average(xs: &$list[float64]) -> $list[float64] {
 # ============================================================================
 
 $fn: nx_dijkstra_path(n: uint64, edges: &$list[AlgoEdge], src: uint64, dst: uint64, directed: bool) -> Result[PyExtPathResult, GraphAlgoError] {
-    $if ((src >= n) || (dst >= n)) { $ret Result::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
+    $if ((src >= n) || (dst >= n)) { $ret Result[PyExtPathResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
     $var: uint64 e <- 0;
     $while (e < edges.len()) {
-        $if (!_pyext_is_finite(edges[e].weight)) { $ret Result::Err(GraphAlgoError::ERR_GALGO_WEIGHT_NAN); }
-        $if (edges[e].weight < 0.0) { $ret Result::Err(GraphAlgoError::ERR_GALGO_NEGATIVE_WEIGHT_EDGE); }
+        $if (!_pyext_is_finite(edges[e].weight)) { $ret Result[PyExtPathResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_WEIGHT_NAN); }
+        $if (edges[e].weight < 0.0) { $ret Result[PyExtPathResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_NEGATIVE_WEIGHT_EDGE); }
         e <- e + 1;
     }
     $var: $list[$list[_PyExtAdjEdge]] adj <- _pyext_build_adj(n, edges, directed);
@@ -351,25 +351,25 @@ $fn: nx_dijkstra_path(n: uint64, edges: &$list[AlgoEdge], src: uint64, dst: uint
         }
     }
     $if (dist[dst] >= ALGO_INF_F64 * 0.5) {
-        $ret Result::Ok(PyExtPathResult { path: [], total_cost: ALGO_INF_F64, found: false });
+        $ret Result[PyExtPathResult, GraphAlgoError]::Ok(PyExtPathResult { path: [], total_cost: ALGO_INF_F64, found: false });
     }
     $var: $list[uint64] path <- _pyext_reconstruct_path(&parent, src, dst);
-    $ret Result::Ok(PyExtPathResult { path: path, total_cost: dist[dst], found: path.len() > 0 });
+    $ret Result[PyExtPathResult, GraphAlgoError]::Ok(PyExtPathResult { path: path, total_cost: dist[dst], found: path.len() > 0 });
 }
 
 $fn: nx_astar_path(n: uint64, edges: &$list[AlgoEdge], src: uint64, dst: uint64, heuristic: &$list[float64], directed: bool) -> Result[PyExtPathResult, GraphAlgoError] {
     $if ((src >= n) || (dst >= n) || (heuristic.len() != n)) {
-        $ret Result::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+        $ret Result[PyExtPathResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
     }
     $var: uint64 i <- 0;
     $while (i < n) {
-        $if (!_pyext_is_finite(heuristic[i])) { $ret Result::Err(GraphAlgoError::ERR_GALGO_WEIGHT_NAN); }
+        $if (!_pyext_is_finite(heuristic[i])) { $ret Result[PyExtPathResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_WEIGHT_NAN); }
         i <- i + 1;
     }
     $var: uint64 e <- 0;
     $while (e < edges.len()) {
-        $if (!_pyext_is_finite(edges[e].weight)) { $ret Result::Err(GraphAlgoError::ERR_GALGO_WEIGHT_NAN); }
-        $if (edges[e].weight < 0.0) { $ret Result::Err(GraphAlgoError::ERR_GALGO_NEGATIVE_WEIGHT_EDGE); }
+        $if (!_pyext_is_finite(edges[e].weight)) { $ret Result[PyExtPathResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_WEIGHT_NAN); }
+        $if (edges[e].weight < 0.0) { $ret Result[PyExtPathResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_NEGATIVE_WEIGHT_EDGE); }
         e <- e + 1;
     }
     $var: $list[$list[_PyExtAdjEdge]] adj <- _pyext_build_adj(n, edges, directed);
@@ -407,14 +407,14 @@ $fn: nx_astar_path(n: uint64, edges: &$list[AlgoEdge], src: uint64, dst: uint64,
         }
     }
     $if (g_score[dst] >= ALGO_INF_F64 * 0.5) {
-        $ret Result::Ok(PyExtPathResult { path: [], total_cost: ALGO_INF_F64, found: false });
+        $ret Result[PyExtPathResult, GraphAlgoError]::Ok(PyExtPathResult { path: [], total_cost: ALGO_INF_F64, found: false });
     }
     $var: $list[uint64] path <- _pyext_reconstruct_path(&parent, src, dst);
-    $ret Result::Ok(PyExtPathResult { path: path, total_cost: g_score[dst], found: path.len() > 0 });
+    $ret Result[PyExtPathResult, GraphAlgoError]::Ok(PyExtPathResult { path: path, total_cost: g_score[dst], found: path.len() > 0 });
 }
 
 $fn: nx_bellman_ford_path(n: uint64, edges: &$list[AlgoEdge], src: uint64, dst: uint64) -> Result[PyExtPathResult, AlgoError] {
-    $if ((src >= n) || (dst >= n)) { $ret Result::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS); }
+    $if ((src >= n) || (dst >= n)) { $ret Result[PyExtPathResult, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS); }
     $var: $list[float64] dist <- [];
     $var: $list[uint64] parent <- [];
     $var: uint64 i <- 0;
@@ -448,20 +448,20 @@ $fn: nx_bellman_ford_path(n: uint64, edges: &$list[AlgoEdge], src: uint64, dst: 
         $var: AlgoEdge ed <- edges[e2];
         $if ((ed.u < n) && (ed.v < n) && (dist[ed.u] < ALGO_INF_F64 * 0.5)) {
             $if (dist[ed.u] + ed.weight + ALGO_FLOAT_EPS < dist[ed.v]) {
-                $ret Result::Err(AlgoError::ERR_ALGO_NEGATIVE_CYCLE);
+                $ret Result[PyExtPathResult, AlgoError]::Err(AlgoError::ERR_ALGO_NEGATIVE_CYCLE);
             }
         }
         e2 <- e2 + 1;
     }
     $if (dist[dst] >= ALGO_INF_F64 * 0.5) {
-        $ret Result::Ok(PyExtPathResult { path: [], total_cost: ALGO_INF_F64, found: false });
+        $ret Result[PyExtPathResult, AlgoError]::Ok(PyExtPathResult { path: [], total_cost: ALGO_INF_F64, found: false });
     }
     $var: $list[uint64] path <- _pyext_reconstruct_path(&parent, src, dst);
-    $ret Result::Ok(PyExtPathResult { path: path, total_cost: dist[dst], found: path.len() > 0 });
+    $ret Result[PyExtPathResult, AlgoError]::Ok(PyExtPathResult { path: path, total_cost: dist[dst], found: path.len() > 0 });
 }
 
 $fn: nx_floyd_warshall(n: uint64, edges: &$list[AlgoEdge], directed: bool) -> Result[$list[$list[float64]], AlgoError] {
-    $if (n == 0) { $ret Result::Ok([]); }
+    $if (n == 0) { $ret Result[$list[$list[float64]], AlgoError]::Ok([]); }
     $var: $list[$list[float64]] d <- [];
     $var: uint64 i <- 0;
     $while (i < n) {
@@ -504,10 +504,10 @@ $fn: nx_floyd_warshall(n: uint64, edges: &$list[AlgoEdge], directed: bool) -> Re
     }
     i <- 0;
     $while (i < n) {
-        $if (d[i][i] < -ALGO_FLOAT_EPS) { $ret Result::Err(AlgoError::ERR_ALGO_NEGATIVE_CYCLE); }
+        $if (d[i][i] < -ALGO_FLOAT_EPS) { $ret Result[$list[$list[float64]], AlgoError]::Err(AlgoError::ERR_ALGO_NEGATIVE_CYCLE); }
         i <- i + 1;
     }
-    $ret Result::Ok(d);
+    $ret Result[$list[$list[float64]], AlgoError]::Ok(d);
 }
 
 $fn: nx_minimum_spanning_tree(n: uint64, edges: &$list[AlgoEdge]) -> $list[AlgoEdge] {
@@ -553,7 +553,7 @@ $fn: nx_minimum_spanning_tree(n: uint64, edges: &$list[AlgoEdge]) -> $list[AlgoE
 
 $fn: nx_maximum_flow_edmonds_karp(n: uint64, edges: &$list[AlgoEdge], src: uint64, sink: uint64) -> Result[float64, GraphAlgoError] {
     $if ((src >= n) || (sink >= n) || (src == sink)) {
-        $ret Result::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+        $ret Result[float64, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
     }
     $var: $list[$list[_PyExtFlowEdge]] g <- [];
     $var: uint64 i <- 0;
@@ -561,7 +561,7 @@ $fn: nx_maximum_flow_edmonds_karp(n: uint64, edges: &$list[AlgoEdge], src: uint6
     $var: uint64 e <- 0;
     $while (e < edges.len()) {
         $var: AlgoEdge ed <- edges[e];
-        $if (ed.weight < 0.0) { $ret Result::Err(GraphAlgoError::ERR_GALGO_CAPACITY_INVALID); }
+        $if (ed.weight < 0.0) { $ret Result[float64, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_CAPACITY_INVALID); }
         $if ((ed.u < n) && (ed.v < n) && (ed.weight > 0.0)) {
             $var: uint64 fwd_idx <- g[ed.u].len();
             $var: uint64 rev_idx <- g[ed.v].len();
@@ -620,12 +620,12 @@ $fn: nx_maximum_flow_edmonds_karp(n: uint64, edges: &$list[AlgoEdge], src: uint6
         }
         total_flow <- total_flow + aug;
     }
-    $ret Result::Ok(total_flow);
+    $ret Result[float64, GraphAlgoError]::Ok(total_flow);
 }
 
 $fn: nx_minimum_cut(n: uint64, edges: &$list[AlgoEdge], src: uint64, sink: uint64) -> Result[PyExtMinCutResult, GraphAlgoError] {
     $if ((src >= n) || (sink >= n) || (src == sink)) {
-        $ret Result::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+        $ret Result[PyExtMinCutResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
     }
     $var: $list[$list[_PyExtFlowEdge]] g <- [];
     $var: uint64 i <- 0;
@@ -633,7 +633,7 @@ $fn: nx_minimum_cut(n: uint64, edges: &$list[AlgoEdge], src: uint64, sink: uint6
     $var: uint64 e <- 0;
     $while (e < edges.len()) {
         $var: AlgoEdge ed <- edges[e];
-        $if (ed.weight < 0.0) { $ret Result::Err(GraphAlgoError::ERR_GALGO_CAPACITY_INVALID); }
+        $if (ed.weight < 0.0) { $ret Result[PyExtMinCutResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_CAPACITY_INVALID); }
         $if ((ed.u < n) && (ed.v < n) && (ed.weight > 0.0)) {
             $var: uint64 fi <- g[ed.u].len();
             $var: uint64 ri <- g[ed.v].len();
@@ -708,7 +708,7 @@ $fn: nx_minimum_cut(n: uint64, edges: &$list[AlgoEdge], src: uint64, sink: uint6
         $if (vis[i]) { reach.push(i); } $else { non_reach.push(i); }
         i <- i + 1;
     }
-    $ret Result::Ok(PyExtMinCutResult { cut_value: flow, reachable: reach, non_reachable: non_reach });
+    $ret Result[PyExtMinCutResult, GraphAlgoError]::Ok(PyExtMinCutResult { cut_value: flow, reachable: reach, non_reachable: non_reach });
 }
 
 $fn: nx_pagerank(n: uint64, edges: &$list[AlgoEdge], alpha: float64, max_iter: uint64, tol: float64) -> $list[float64] {
@@ -1225,8 +1225,8 @@ $fn: nx_topological_sort(n: uint64, edges: &$list[AlgoEdge]) -> Result[$list[uin
             k <- k + 1;
         }
     }
-    $if (order.len() != n) { $ret Result::Err(GraphAlgoError::ERR_GALGO_NOT_DAG); }
-    $ret Result::Ok(order);
+    $if (order.len() != n) { $ret Result[$list[uint64], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_NOT_DAG); }
+    $ret Result[$list[uint64], GraphAlgoError]::Ok(order);
 }
 
 $fn: _pyext_simple_paths_dfs(u: uint64, dst: uint64, cutoff: uint64, adj: &$list[$list[_PyExtAdjEdge]], visited: &$list[bool], cur: &$list[uint64], out: &$list[$list[uint64]]) -> bool {
@@ -1377,7 +1377,7 @@ $fn: nx_is_bipartite(n: uint64, edges: &$list[AlgoEdge]) -> bool {
 }
 
 $fn: nx_eulerian_circuit(n: uint64, edges: &$list[AlgoEdge], start: uint64) -> Result[$list[uint64], GraphAlgoError] {
-    $if ((n == 0) || (start >= n)) { $ret Result::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
+    $if ((n == 0) || (start >= n)) { $ret Result[$list[uint64], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
     $var: $list[$list[uint64]] adj_to <- [];
     $var: $list[$list[uint64]] adj_id <- [];
     $var: uint64 i <- 0;
@@ -1397,7 +1397,7 @@ $fn: nx_eulerian_circuit(n: uint64, edges: &$list[AlgoEdge], start: uint64) -> R
     }
     i <- 0;
     $while (i < n) {
-        $if ((adj_to[i].len() % 2) != 0) { $ret Result::Err(GraphAlgoError::ERR_GALGO_NOT_GRAPHICAL); }
+        $if ((adj_to[i].len() % 2) != 0) { $ret Result[$list[uint64], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_NOT_GRAPHICAL); }
         i <- i + 1;
     }
     $var: $list[bool] used <- [];
@@ -1430,7 +1430,7 @@ $fn: nx_eulerian_circuit(n: uint64, edges: &$list[AlgoEdge], start: uint64) -> R
         k <- k - 1;
         circuit.push(rev[k]);
     }
-    $ret Result::Ok(circuit);
+    $ret Result[$list[uint64], GraphAlgoError]::Ok(circuit);
 }
 
 # ============================================================================
@@ -1469,9 +1469,9 @@ $fn: more_windowed(xs: &$list[int64], n: uint64, step: uint64) -> $list[$list[in
 }
 
 $fn: more_batched(xs: &$list[int64], n: uint64, strict: bool) -> Result[$list[$list[int64]], IterError] {
-    $if (n == 0) { $ret Result::Err(IterError::ERR_ITER_CLAMP_BOUNDS); }
-    $if (strict && ((xs.len() % n) != 0)) { $ret Result::Err(IterError::ERR_ITER_LENGTH_MISMATCH); }
-    $ret Result::Ok(more_chunked(xs, n));
+    $if (n == 0) { $ret Result[$list[$list[int64]], IterError]::Err(IterError::ERR_ITER_CLAMP_BOUNDS); }
+    $if (strict && ((xs.len() % n) != 0)) { $ret Result[$list[$list[int64]], IterError]::Err(IterError::ERR_ITER_LENGTH_MISMATCH); }
+    $ret Result[$list[$list[int64]], IterError]::Ok(more_chunked(xs, n));
 }
 
 $fn: more_pairwise(xs: &$list[int64]) -> $list[$list[int64]] {
@@ -1625,8 +1625,8 @@ $fn: more_run_length_decode(runs: &$list[PyExtRleRun]) -> $list[int64] {
 }
 
 $fn: more_nth(xs: &$list[int64], n: uint64) -> Option[int64] {
-    $if (n < xs.len()) { $ret Option::Some(xs[n]); }
-    $ret Option::None;
+    $if (n < xs.len()) { $ret Option[int64]::Some(xs[n]); }
+    $ret Option[int64]::None;
 }
 
 $fn: more_first_true(xs: &$list[int64], default_val: int64) -> int64 {
@@ -1706,7 +1706,7 @@ $fn: np_correlate(a: &$list[float64], b: &$list[float64]) -> $list[float64] {
 
 $fn: np_gradient_1d_ext(y: &$list[float64], dx: float64) -> Result[$list[float64], AlgoError] {
     $if ((y.len() < 2) || (dx == 0.0) || !_pyext_is_finite(dx)) {
-        $ret Result::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
     $var: uint64 n <- y.len();
     $var: $list[float64] g <- [];
@@ -1716,7 +1716,7 @@ $fn: np_gradient_1d_ext(y: &$list[float64], dx: float64) -> Result[$list[float64
         $var: float64 s <- (y[1] - y[0]) / dx;
         g[0] <- s;
         g[1] <- s;
-        $ret Result::Ok(g);
+        $ret Result[$list[float64], AlgoError]::Ok(g);
     }
     # Second-order one-sided differences at boundaries
     g[0] <- (-3.0 * y[0] + 4.0 * y[1] - y[2]) / (2.0 * dx);
@@ -1726,12 +1726,12 @@ $fn: np_gradient_1d_ext(y: &$list[float64], dx: float64) -> Result[$list[float64
         g[i] <- (y[i + 1] - y[i - 1]) / (2.0 * dx);
         i <- i + 1;
     }
-    $ret Result::Ok(g);
+    $ret Result[$list[float64], AlgoError]::Ok(g);
 }
 
 $fn: np_trapz(y: &$list[float64], x: &$list[float64]) -> Result[float64, AlgoError] {
     $if ((y.len() < 2) || (x.len() != y.len())) {
-        $ret Result::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
     }
     $var: float64 acc <- 0.0;
     $var: uint64 i <- 0;
@@ -1739,12 +1739,12 @@ $fn: np_trapz(y: &$list[float64], x: &$list[float64]) -> Result[float64, AlgoErr
         acc <- acc + 0.5 * (y[i] + y[i + 1]) * (x[i + 1] - x[i]);
         i <- i + 1;
     }
-    $ret Result::Ok(acc);
+    $ret Result[float64, AlgoError]::Ok(acc);
 }
 
 $fn: np_interp_1d_ext(x_query: &$list[float64], xp: &$list[float64], fp: &$list[float64], left_val: float64, right_val: float64) -> Result[$list[float64], AlgoError] {
     $if ((xp.len() == 0) || (xp.len() != fp.len())) {
-        $ret Result::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
     }
     $var: $list[float64] out <- [];
     $var: uint64 q <- 0;
@@ -1770,13 +1770,13 @@ $fn: np_interp_1d_ext(x_query: &$list[float64], xp: &$list[float64], fp: &$list[
         }
         q <- q + 1;
     }
-    $ret Result::Ok(out);
+    $ret Result[$list[float64], AlgoError]::Ok(out);
 }
 
 $fn: _pyext_fft_core(input: &$list[PyExtComplex], invert: bool) -> Result[$list[PyExtComplex], AlgoError] {
     $var: uint64 n <- input.len();
     $if ((n == 0) || ((n & (n - 1)) != 0)) {
-        $ret Result::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        $ret Result[$list[PyExtComplex], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
     $var: $list[PyExtComplex] a <- [];
     $var: uint64 i <- 0;
@@ -1834,7 +1834,7 @@ $fn: _pyext_fft_core(input: &$list[PyExtComplex], invert: bool) -> Result[$list[
             i <- i + 1;
         }
     }
-    $ret Result::Ok(a);
+    $ret Result[$list[PyExtComplex], AlgoError]::Ok(a);
 }
 
 $fn: np_fft_radix2(signal: &$list[PyExtComplex]) -> Result[$list[PyExtComplex], AlgoError] {
@@ -1847,7 +1847,7 @@ $fn: np_ifft_radix2(spectrum: &$list[PyExtComplex]) -> Result[$list[PyExtComplex
 
 $fn: np_linalg_qr(a: &$list[$list[float64]]) -> Result[PyExtQrResult, AlgoError] {
     $var: uint64 m <- a.len();
-    $if ((m == 0) || (a[0].len() == 0)) { $ret Result::Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
+    $if ((m == 0) || (a[0].len() == 0)) { $ret Result[PyExtQrResult, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
     $var: uint64 n <- a[0].len();
     $var: $list[$list[float64]] q <- [];
     $var: $list[$list[float64]] r <- [];
@@ -1891,16 +1891,16 @@ $fn: np_linalg_qr(a: &$list[$list[float64]]) -> Result[PyExtQrResult, AlgoError]
         }
         k <- k + 1;
     }
-    $ret Result::Ok(PyExtQrResult { q: q, r: r });
+    $ret Result[PyExtQrResult, AlgoError]::Ok(PyExtQrResult { q: q, r: r });
 }
 
 $fn: np_linalg_cholesky(a: &$list[$list[float64]]) -> Result[$list[$list[float64]], AlgoError] {
     $var: uint64 n <- a.len();
-    $if (n == 0) { $ret Result::Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
+    $if (n == 0) { $ret Result[$list[$list[float64]], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
     $var: $list[$list[float64]] l <- [];
     $var: uint64 i <- 0;
     $while (i < n) {
-        $if (a[i].len() != n) { $ret Result::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
+        $if (a[i].len() != n) { $ret Result[$list[$list[float64]], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
         $var: $list[float64] row <- [];
         $var: uint64 j <- 0;
         $while (j < n) { row.push(0.0); j <- j + 1; }
@@ -1918,7 +1918,7 @@ $fn: np_linalg_cholesky(a: &$list[$list[float64]]) -> Result[$list[$list[float64
                 k <- k + 1;
             }
             $if (i == j) {
-                $if (sum <= 0.0) { $ret Result::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY); }
+                $if (sum <= 0.0) { $ret Result[$list[$list[float64]], AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY); }
                 l[i][j] <- _pyext_sqrt(sum);
             } $else {
                 l[i][j] <- sum / l[j][j];
@@ -1927,17 +1927,17 @@ $fn: np_linalg_cholesky(a: &$list[$list[float64]]) -> Result[$list[$list[float64
         }
         i <- i + 1;
     }
-    $ret Result::Ok(l);
+    $ret Result[$list[$list[float64]], AlgoError]::Ok(l);
 }
 
 $fn: np_linalg_solve(a: &$list[$list[float64]], b: &$list[float64]) -> Result[$list[float64], AlgoError] {
     $var: uint64 n <- a.len();
-    $if ((n == 0) || (b.len() != n)) { $ret Result::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
+    $if ((n == 0) || (b.len() != n)) { $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
     $var: $list[$list[float64]] m <- [];
     $var: $list[float64] rhs <- [];
     $var: uint64 i <- 0;
     $while (i < n) {
-        $if (a[i].len() != n) { $ret Result::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
+        $if (a[i].len() != n) { $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
         $var: $list[float64] row <- [];
         $var: uint64 j <- 0;
         $while (j < n) { row.push(a[i][j]); j <- j + 1; }
@@ -1955,7 +1955,7 @@ $fn: np_linalg_solve(a: &$list[$list[float64]], b: &$list[float64]) -> Result[$l
             $if (v > best) { best <- v; piv <- r; }
             r <- r + 1;
         }
-        $if (best <= ALGO_FLOAT_EPS) { $ret Result::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY); }
+        $if (best <= ALGO_FLOAT_EPS) { $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY); }
         $if (piv != col) {
             $var: $list[float64] tr <- m[col];
             m[col] <- m[piv];
@@ -1992,7 +1992,7 @@ $fn: np_linalg_solve(a: &$list[$list[float64]], b: &$list[float64]) -> Result[$l
         x[ru] <- acc / m[ru][ru];
         r2 <- r2 - 1;
     }
-    $ret Result::Ok(x);
+    $ret Result[$list[float64], AlgoError]::Ok(x);
 }
 
 $fn: scipy_signal_savgol_smooth(y: &$list[float64]) -> $list[float64] {
@@ -2039,10 +2039,10 @@ $fn: scipy_signal_find_peaks(x: &$list[float64], min_height: float64, min_distan
 
 $fn: scipy_ndimage_gaussian_1d(x: &$list[float64], sigma: float64) -> Result[$list[float64], AlgoError] {
     $if ((sigma <= 0.0) || !_pyext_is_finite(sigma)) {
-        $ret Result::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
     $var: uint64 n <- x.len();
-    $if (n == 0) { $ret Result::Ok([]); }
+    $if (n == 0) { $ret Result[$list[float64], AlgoError]::Ok([]); }
     $var: uint64 rad <- ((3.0 * sigma) as uint64) + 1;
     $var: $list[float64] ker <- [];
     $var: float64 sum_k <- 0.0;
@@ -2071,7 +2071,7 @@ $fn: scipy_ndimage_gaussian_1d(x: &$list[float64], sigma: float64) -> Result[$li
         out.push(acc);
         i <- i + 1;
     }
-    $ret Result::Ok(out);
+    $ret Result[$list[float64], AlgoError]::Ok(out);
 }
 
 $fn: _pyext_cross2d(o: PyExtPoint2D, a: PyExtPoint2D, b: PyExtPoint2D) -> float64 {
@@ -2152,7 +2152,7 @@ $fn: scipy_spatial_cdist_l2(xa: &$list[$list[float64]], xb: &$list[$list[float64
 
 $fn: scipy_stats_pearsonr(x: &$list[float64], y: &$list[float64]) -> Result[float64, AlgoError] {
     $var: uint64 n <- x.len();
-    $if ((n < 2) || (y.len() != n)) { $ret Result::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
+    $if ((n < 2) || (y.len() != n)) { $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
     $var: float64 mx <- 0.0;
     $var: float64 my <- 0.0;
     $var: uint64 i <- 0;
@@ -2172,13 +2172,13 @@ $fn: scipy_stats_pearsonr(x: &$list[float64], y: &$list[float64]) -> Result[floa
         i <- i + 1;
     }
     $var: float64 den <- _pyext_sqrt(dx2 * dy2);
-    $if (den <= ALGO_FLOAT_EPS) { $ret Result::Ok(0.0); }
-    $ret Result::Ok(algo_clamp_f64(num / den, -1.0, 1.0));
+    $if (den <= ALGO_FLOAT_EPS) { $ret Result[float64, AlgoError]::Ok(0.0); }
+    $ret Result[float64, AlgoError]::Ok(algo_clamp_f64(num / den, -1.0, 1.0));
 }
 
 $fn: scipy_stats_spearmanr(x: &$list[float64], y: &$list[float64]) -> Result[float64, AlgoError] {
     $if ((x.len() < 2) || (x.len() != y.len())) {
-        $ret Result::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
     }
     $var: $list[float64] rx <- _pyext_ranks_average(x);
     $var: $list[float64] ry <- _pyext_ranks_average(y);
@@ -2187,7 +2187,7 @@ $fn: scipy_stats_spearmanr(x: &$list[float64], y: &$list[float64]) -> Result[flo
 
 $fn: scipy_stats_kendalltau(x: &$list[float64], y: &$list[float64]) -> Result[float64, AlgoError] {
     $var: uint64 n <- x.len();
-    $if ((n < 2) || (y.len() != n)) { $ret Result::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
+    $if ((n < 2) || (y.len() != n)) { $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
     $var: float64 conc <- 0.0;
     $var: float64 disc <- 0.0;
     $var: float64 tie_x <- 0.0;
@@ -2212,12 +2212,12 @@ $fn: scipy_stats_kendalltau(x: &$list[float64], y: &$list[float64]) -> Result[fl
         i <- i + 1;
     }
     $var: float64 den <- _pyext_sqrt((conc + disc + tie_x) * (conc + disc + tie_y));
-    $if (den <= ALGO_FLOAT_EPS) { $ret Result::Ok(0.0); }
-    $ret Result::Ok((conc - disc) / den);
+    $if (den <= ALGO_FLOAT_EPS) { $ret Result[float64, AlgoError]::Ok(0.0); }
+    $ret Result[float64, AlgoError]::Ok((conc - disc) / den);
 }
 
 $fn: scipy_stats_ks_2samp(a: &$list[float64], b: &$list[float64]) -> Result[PyExtStatPair, AlgoError] {
-    $if ((a.len() == 0) || (b.len() == 0)) { $ret Result::Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
+    $if ((a.len() == 0) || (b.len() == 0)) { $ret Result[PyExtStatPair, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
     $var: $list[float64] sa <- _pyext_sort_f64_copy(a);
     $var: $list[float64] sb <- _pyext_sort_f64_copy(b);
     $var: uint64 na <- sa.len();
@@ -2241,13 +2241,13 @@ $fn: scipy_stats_ks_2samp(a: &$list[float64], b: &$list[float64]) -> Result[PyEx
     $var: float64 en <- _pyext_sqrt(((na * nb) as float64) / ((na + nb) as float64));
     $var: float64 lam <- (en + 0.12 + 0.11 / en) * d_max;
     $var: float64 p <- algo_clamp_f64(2.0 * _pyext_exp(-2.0 * lam * lam), 0.0, 1.0);
-    $ret Result::Ok(PyExtStatPair { statistic: d_max, p_approx: p });
+    $ret Result[PyExtStatPair, AlgoError]::Ok(PyExtStatPair { statistic: d_max, p_approx: p });
 }
 
 $fn: sklearn_knn_predict(x_train: &$list[$list[float64]], y_train: &$list[int64], query: &$list[float64], k: uint64) -> Result[int64, AlgoError] {
     $var: uint64 n <- x_train.len();
     $if ((n == 0) || (y_train.len() != n) || (k == 0)) {
-        $ret Result::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        $ret Result[int64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
     $var: $list[float64] dists <- [];
     $var: $list[uint64] idx <- [];
@@ -2294,7 +2294,7 @@ $fn: sklearn_knn_predict(x_train: &$list[$list[float64]], y_train: &$list[int64]
         }
         i <- i + 1;
     }
-    $ret Result::Ok(best_lbl);
+    $ret Result[int64, AlgoError]::Ok(best_lbl);
 }
 
 $fn: sklearn_dbscan_2d_ext(pts: &$list[PyExtPoint2D], eps: float64, min_samples: uint64) -> $list[int64] {
@@ -2349,7 +2349,7 @@ $fn: sklearn_dbscan_2d_ext(pts: &$list[PyExtPoint2D], eps: float64, min_samples:
 $fn: sklearn_linear_ridge(x: &$list[$list[float64]], y: &$list[float64], alpha: float64) -> Result[$list[float64], AlgoError] {
     $var: uint64 n <- x.len();
     $if ((n == 0) || (y.len() != n) || (x[0].len() == 0)) {
-        $ret Result::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
     }
     $var: uint64 p <- x[0].len();
     # Solve (X^T X + alpha * I) w = X^T y
@@ -2380,7 +2380,7 @@ $fn: sklearn_linear_ridge(x: &$list[$list[float64]], y: &$list[float64], alpha: 
 $fn: sklearn_logistic_gd(x: &$list[$list[float64]], y: &$list[float64], lr: float64, epochs: uint64, l2: float64) -> Result[$list[float64], AlgoError] {
     $var: uint64 n <- x.len();
     $if ((n == 0) || (y.len() != n) || (x[0].len() == 0)) {
-        $ret Result::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
     }
     $var: uint64 p <- x[0].len();
     $var: $list[float64] w <- [];
@@ -2409,12 +2409,12 @@ $fn: sklearn_logistic_gd(x: &$list[$list[float64]], y: &$list[float64], lr: floa
         }
         ep <- ep + 1;
     }
-    $ret Result::Ok(w);
+    $ret Result[$list[float64], AlgoError]::Ok(w);
 }
 
 $fn: sklearn_silhouette_score(x: &$list[$list[float64]], labels: &$list[int64]) -> Result[float64, AlgoError] {
     $var: uint64 n <- x.len();
-    $if ((n < 2) || (labels.len() != n)) { $ret Result::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
+    $if ((n < 2) || (labels.len() != n)) { $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
     $var: $list[$list[float64]] dmat <- scipy_spatial_cdist_l2(x, x);
     $var: float64 total_s <- 0.0;
     $var: uint64 i <- 0;
@@ -2459,7 +2459,7 @@ $fn: sklearn_silhouette_score(x: &$list[$list[float64]], labels: &$list[int64]) 
         }
         i <- i + 1;
     }
-    $ret Result::Ok(total_s / (n as float64));
+    $ret Result[float64, AlgoError]::Ok(total_s / (n as float64));
 }
 
 # ============================================================================

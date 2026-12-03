@@ -2510,11 +2510,11 @@ $struct: GoBloomFilter[T] {
     GoBitSet                 bitset;
     uint64                   m_bits;
     uint64                   k_hashes;
-    $callable[(T) -> uint64] hash_fn;
+    Fn(T) -> uint64 hash_fn;
 }
 
 $impl: GoBloomFilter[T] {
-    $fn: new(m: uint64, k: uint64, hash_fn: $callable[(T) -> uint64]) -> GoBloomFilter[T] {
+    $fn: new(m: uint64, k: uint64, hash_fn: Fn(T) -> uint64) -> GoBloomFilter[T] {
         $var: uint64 mm <- m;
         $if (mm < 64) { mm <- 64; }
         $var: uint64 kk <- k;
@@ -2522,7 +2522,7 @@ $impl: GoBloomFilter[T] {
         $ret GoBloomFilter[T] { bitset: GoBitSet::new(mm), m_bits: mm, k_hashes: kk, hash_fn: hash_fn };
     }
 
-    $fn: new_with_estimates(n: uint64, fp: float64, hash_fn: $callable[(T) -> uint64]) -> GoBloomFilter[T] {
+    $fn: new_with_estimates(n: uint64, fp: float64, hash_fn: Fn(T) -> uint64) -> GoBloomFilter[T] {
         $var: float64 ln2 <- 0.69314718055994530942;
         $var: float64 m_f <- (0.0 - (n as float64) * _go_eco_ln(fp)) / (ln2 * ln2);
         $var: uint64 m <- (m_f + 1.0) as uint64;

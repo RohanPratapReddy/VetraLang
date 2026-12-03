@@ -84,14 +84,14 @@ $struct: SeparateChainingHashTable[K, V, H] {
     uint64                   seed;
     float64                  max_load;
     H                        hasher;
-    $callable[(K) -> uint64] key_hash;
+    Fn(K) -> uint64 key_hash;
 }
 
 $impl: SeparateChainingHashTable[K, V, H] {
     $fn: with_capacity(
         cap: uint64,
         hasher: H,
-        key_hash: $callable[(K) -> uint64],
+        key_hash: Fn(K) -> uint64,
         seed: uint64 = 0x9E3779B97F4A7C15
     ) -> SeparateChainingHashTable[K, V, H] {
         $var: uint64 bcap <- _ht_normalize_pow2(cap, _HT_DEFAULT_CAP);
@@ -115,7 +115,7 @@ $impl: SeparateChainingHashTable[K, V, H] {
 
     $fn: new(
         hasher: H,
-        key_hash: $callable[(K) -> uint64],
+        key_hash: Fn(K) -> uint64,
         seed: uint64 = 0x9E3779B97F4A7C15
     ) -> SeparateChainingHashTable[K, V, H] {
         $ret SeparateChainingHashTable[K, V, H]::with_capacity(_HT_DEFAULT_CAP, hasher, key_hash, seed);
@@ -288,7 +288,7 @@ $struct: OpenAddressingHashTable[K, V, Probe] {
     float64                  max_load;
     ProbePolicy              policy;
     Probe                    probe_cfg;
-    $callable[(K) -> uint64] key_hash;
+    Fn(K) -> uint64 key_hash;
 }
 
 $fn: _oa_step_index(h0: uint64, h2: uint64, step: uint64, mask: uint64, policy: ProbePolicy) -> uint64 {
@@ -307,7 +307,7 @@ $impl: OpenAddressingHashTable[K, V, Probe] {
         cap: uint64,
         policy: ProbePolicy,
         probe_cfg: Probe,
-        key_hash: $callable[(K) -> uint64],
+        key_hash: Fn(K) -> uint64,
         seed: uint64 = 0x9E3779B97F4A7C15
     ) -> OpenAddressingHashTable[K, V, Probe] {
         $var: uint64 cp <- _ht_normalize_pow2(cap, _HT_DEFAULT_CAP);
@@ -338,7 +338,7 @@ $impl: OpenAddressingHashTable[K, V, Probe] {
     $fn: new(
         policy: ProbePolicy,
         probe_cfg: Probe,
-        key_hash: $callable[(K) -> uint64]
+        key_hash: Fn(K) -> uint64
     ) -> OpenAddressingHashTable[K, V, Probe] {
         $ret OpenAddressingHashTable[K, V, Probe]::with_policy(_HT_DEFAULT_CAP, policy, probe_cfg, key_hash, 0x9E3779B97F4A7C15);
     }
@@ -510,14 +510,14 @@ $struct: RobinHoodHashMap[K, V, H] {
     uint64                   seed;
     float64                  max_load_factor;
     H                        hasher;
-    $callable[(K) -> uint64] key_hash;
+    Fn(K) -> uint64 key_hash;
 }
 
 $impl: RobinHoodHashMap[K, V, H] {
     $fn: with_capacity(
         cap: uint64,
         hasher: H,
-        key_hash: $callable[(K) -> uint64],
+        key_hash: Fn(K) -> uint64,
         seed: uint64 = 0x9E3779B97F4A7C15
     ) -> RobinHoodHashMap[K, V, H] {
         $var: uint64 cp <- _ht_normalize_pow2(cap, _HT_DEFAULT_CAP);
@@ -540,7 +540,7 @@ $impl: RobinHoodHashMap[K, V, H] {
 
     $fn: new(
         hasher: H,
-        key_hash: $callable[(K) -> uint64],
+        key_hash: Fn(K) -> uint64,
         seed: uint64 = 0x9E3779B97F4A7C15
     ) -> RobinHoodHashMap[K, V, H] {
         $ret RobinHoodHashMap[K, V, H]::with_capacity(_HT_DEFAULT_CAP, hasher, key_hash, seed);
@@ -733,8 +733,8 @@ $struct: CuckooHashTable[K, V, H1, H2] {
     uint64                    seed2;
     H1                        hasher1;
     H2                        hasher2;
-    $callable[(K) -> uint64]  hash_fn1;
-    $callable[(K) -> uint64]  hash_fn2;
+    Fn(K) -> uint64  hash_fn1;
+    Fn(K) -> uint64  hash_fn2;
 }
 
 $impl: CuckooHashTable[K, V, H1, H2] {
@@ -742,8 +742,8 @@ $impl: CuckooHashTable[K, V, H1, H2] {
         cap: uint64,
         hasher1: H1,
         hasher2: H2,
-        hash_fn1: $callable[(K) -> uint64],
-        hash_fn2: $callable[(K) -> uint64],
+        hash_fn1: Fn(K) -> uint64,
+        hash_fn2: Fn(K) -> uint64,
         seed1: uint64 = 0x9E3779B97F4A7C15,
         seed2: uint64 = 0xBF58476D1CE4E5B9
     ) -> CuckooHashTable[K, V, H1, H2] {
@@ -774,8 +774,8 @@ $impl: CuckooHashTable[K, V, H1, H2] {
     $fn: new(
         hasher1: H1,
         hasher2: H2,
-        hash_fn1: $callable[(K) -> uint64],
-        hash_fn2: $callable[(K) -> uint64]
+        hash_fn1: Fn(K) -> uint64,
+        hash_fn2: Fn(K) -> uint64
     ) -> CuckooHashTable[K, V, H1, H2] {
         $ret CuckooHashTable[K, V, H1, H2]::with_capacity(_HT_DEFAULT_CAP, hasher1, hasher2, hash_fn1, hash_fn2);
     }
@@ -1015,7 +1015,7 @@ $struct: HopscotchHashTable[K, V, H, W] {
     uint64                   seed;
     W                        width_tag;
     H                        hasher;
-    $callable[(K) -> uint64] key_hash;
+    Fn(K) -> uint64 key_hash;
 }
 
 $impl: HopscotchHashTable[K, V, H, W] {
@@ -1023,7 +1023,7 @@ $impl: HopscotchHashTable[K, V, H, W] {
         cap: uint64,
         hasher: H,
         width_tag: W,
-        key_hash: $callable[(K) -> uint64],
+        key_hash: Fn(K) -> uint64,
         seed: uint64 = 0x9E3779B97F4A7C15
     ) -> HopscotchHashTable[K, V, H, W] {
         $var: uint64 cp <- _ht_normalize_pow2(cap, 64);
@@ -1054,7 +1054,7 @@ $impl: HopscotchHashTable[K, V, H, W] {
     $fn: new(
         hasher: H,
         width_tag: W,
-        key_hash: $callable[(K) -> uint64]
+        key_hash: Fn(K) -> uint64
     ) -> HopscotchHashTable[K, V, H, W] {
         $ret HopscotchHashTable[K, V, H, W]::with_capacity(64, hasher, width_tag, key_hash);
     }
@@ -1270,14 +1270,14 @@ $struct: SwissTable[K, V, H] {
     uint64                   deleted_count;
     uint64                   seed;
     H                        hasher;
-    $callable[(K) -> uint64] key_hash;
+    Fn(K) -> uint64 key_hash;
 }
 
 $impl: SwissTable[K, V, H] {
     $fn: with_capacity(
         cap: uint64,
         hasher: H,
-        key_hash: $callable[(K) -> uint64],
+        key_hash: Fn(K) -> uint64,
         seed: uint64 = 0x9E3779B97F4A7C15
     ) -> SwissTable[K, V, H] {
         $var: uint64 cp <- _ht_normalize_pow2(cap, _HT_SWISS_GROUP_SZ);
@@ -1305,7 +1305,7 @@ $impl: SwissTable[K, V, H] {
 
     $fn: new(
         hasher: H,
-        key_hash: $callable[(K) -> uint64],
+        key_hash: Fn(K) -> uint64,
         seed: uint64 = 0x9E3779B97F4A7C15
     ) -> SwissTable[K, V, H] {
         $ret SwissTable[K, V, H]::with_capacity(_HT_SWISS_GROUP_SZ, hasher, key_hash, seed);
@@ -1545,13 +1545,13 @@ $struct: ExtendibleHashTable[K, V] {
     uint64                    seed;
     $list[uint64]             dir;
     $list[_ExtBucket[K, V]]   buckets;
-    $callable[(K) -> uint64]  key_hash;
+    Fn(K) -> uint64  key_hash;
 }
 
 $impl: ExtendibleHashTable[K, V] {
     $fn: new(
         bucket_cap: uint64,
-        key_hash: $callable[(K) -> uint64],
+        key_hash: Fn(K) -> uint64,
         seed: uint64 = 0x9E3779B97F4A7C15
     ) -> ExtendibleHashTable[K, V] {
         $var: uint64 bc <- bucket_cap;
@@ -1697,14 +1697,14 @@ $struct: LinearHashTable[K, V] {
     uint64                         size_len;
     uint64                         seed;
     $list[$list[_LinEntry[K, V]]]  buckets;
-    $callable[(K) -> uint64]       key_hash;
+    Fn(K) -> uint64       key_hash;
 }
 
 $impl: LinearHashTable[K, V] {
     $fn: new(
         base_cap: uint64,
         bucket_target: uint64,
-        key_hash: $callable[(K) -> uint64],
+        key_hash: Fn(K) -> uint64,
         seed: uint64 = 0x9E3779B97F4A7C15
     ) -> LinearHashTable[K, V] {
         $var: uint64 bc <- _ht_normalize_pow2(base_cap, 4);

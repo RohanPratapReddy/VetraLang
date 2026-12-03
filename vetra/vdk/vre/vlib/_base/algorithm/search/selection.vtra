@@ -42,7 +42,7 @@ $fn: _sel_ins_sort_i64(s: &mut $list[int64], lo: uint64, hi: uint64, comps: &mut
         $var: int64 key <- s[i];
         $var: uint64 j <- i;
         $while (j > lo) {
-            comps <- comps + 1;
+            *comps <- *comps + 1;
             $if (s[j - 1] > key) {
                 s[j] <- s[j - 1];
                 j <- j - 1;
@@ -61,7 +61,7 @@ $fn: _sel_ins_sort_f64(s: &mut $list[float64], lo: uint64, hi: uint64, comps: &m
         $var: float64 key <- s[i];
         $var: uint64 j <- i;
         $while (j > lo) {
-            comps <- comps + 1;
+            *comps <- *comps + 1;
             $if (algo_total_order_f64(s[j - 1], key) == AlgoOrdering::Greater) {
                 s[j] <- s[j - 1];
                 j <- j - 1;
@@ -80,7 +80,7 @@ $fn: _sel_partition_3way_i64(s: &mut $list[int64], lo: uint64, hi: uint64, pivot
     $var: uint64 gt <- hi;
     $var: uint64 steps <- 0;
     $while (i <= gt) {
-        comps <- comps + 1;
+        *comps <- *comps + 1;
         $if (s[i] < pivot) {
             _sel_swap_i64(s, lt, i);
             lt <- lt + 1;
@@ -104,7 +104,7 @@ $fn: _sel_partition_3way_f64(s: &mut $list[float64], lo: uint64, hi: uint64, piv
     $var: uint64 gt <- hi;
     $var: uint64 steps <- 0;
     $while (i <= gt) {
-        comps <- comps + 1;
+        *comps <- *comps + 1;
         $var: AlgoOrdering ord <- algo_total_order_f64(s[i], pivot);
         $if (ord == AlgoOrdering::Less) {
             _sel_swap_f64(s, lt, i);
@@ -129,7 +129,7 @@ $fn: _sel_bfprt_range_i64(s: &mut $list[int64], lo_in: uint64, hi_in: uint64, k:
     $while (lo <= hi) {
         $var: uint64 len <- (hi - lo) + 1;
         $if (len <= 5) {
-            _sel_ins_sort_i64(s, lo, hi, &mut comps);
+            _sel_ins_sort_i64(s, lo, hi, comps);
             $ret s[k];
         }
         $var: uint64 num_groups <- (len + 4) / 5;
@@ -138,14 +138,14 @@ $fn: _sel_bfprt_range_i64(s: &mut $list[int64], lo_in: uint64, hi_in: uint64, k:
             $var: uint64 g_lo <- lo + (g * 5);
             $var: uint64 g_hi <- g_lo + 4;
             $if (g_hi > hi) { g_hi <- hi; }
-            _sel_ins_sort_i64(s, g_lo, g_hi, &mut comps);
+            _sel_ins_sort_i64(s, g_lo, g_hi, comps);
             $var: uint64 med_idx <- g_lo + ((g_hi - g_lo) >&s 1);
             _sel_swap_i64(s, lo + g, med_idx);
             g <- g + 1;
         }
         $var: uint64 mid_g <- lo + (num_groups >&s 1);
-        $var: int64 pivot <- _sel_bfprt_range_i64(s, lo, (lo + num_groups) - 1, mid_g, &mut comps);
-        $var: (uint64, uint64) eq <- _sel_partition_3way_i64(s, lo, hi, pivot, &mut comps);
+        $var: int64 pivot <- _sel_bfprt_range_i64(s, lo, (lo + num_groups) - 1, mid_g, comps);
+        $var: (uint64, uint64) eq <- _sel_partition_3way_i64(s, lo, hi, pivot, comps);
         $if (k < eq.0) {
             hi <- eq.0 - 1;
         } $elif (k > eq.1) {
@@ -163,7 +163,7 @@ $fn: _sel_bfprt_range_f64(s: &mut $list[float64], lo_in: uint64, hi_in: uint64, 
     $while (lo <= hi) {
         $var: uint64 len <- (hi - lo) + 1;
         $if (len <= 5) {
-            _sel_ins_sort_f64(s, lo, hi, &mut comps);
+            _sel_ins_sort_f64(s, lo, hi, comps);
             $ret s[k];
         }
         $var: uint64 num_groups <- (len + 4) / 5;
@@ -172,14 +172,14 @@ $fn: _sel_bfprt_range_f64(s: &mut $list[float64], lo_in: uint64, hi_in: uint64, 
             $var: uint64 g_lo <- lo + (g * 5);
             $var: uint64 g_hi <- g_lo + 4;
             $if (g_hi > hi) { g_hi <- hi; }
-            _sel_ins_sort_f64(s, g_lo, g_hi, &mut comps);
+            _sel_ins_sort_f64(s, g_lo, g_hi, comps);
             $var: uint64 med_idx <- g_lo + ((g_hi - g_lo) >&s 1);
             _sel_swap_f64(s, lo + g, med_idx);
             g <- g + 1;
         }
         $var: uint64 mid_g <- lo + (num_groups >&s 1);
-        $var: float64 pivot <- _sel_bfprt_range_f64(s, lo, (lo + num_groups) - 1, mid_g, &mut comps);
-        $var: (uint64, uint64) eq <- _sel_partition_3way_f64(s, lo, hi, pivot, &mut comps);
+        $var: float64 pivot <- _sel_bfprt_range_f64(s, lo, (lo + num_groups) - 1, mid_g, comps);
+        $var: (uint64, uint64) eq <- _sel_partition_3way_f64(s, lo, hi, pivot, comps);
         $if (k < eq.0) {
             hi <- eq.0 - 1;
         } $elif (k > eq.1) {
@@ -193,7 +193,7 @@ $fn: _sel_bfprt_range_f64(s: &mut $list[float64], lo_in: uint64, hi_in: uint64, 
 
 $fn: _sel_median3_i64(s: &mut $list[int64], lo: uint64, hi: uint64, comps: &mut uint64) -> int64 {
     $var: uint64 mid <- lo + ((hi - lo) >&s 1);
-    comps <- comps + 3;
+    *comps <- *comps + 3;
     $if (s[lo] > s[mid]) { _sel_swap_i64(s, lo, mid); }
     $if (s[mid] > s[hi]) { _sel_swap_i64(s, mid, hi); }
     $if (s[lo] > s[mid]) { _sel_swap_i64(s, lo, mid); }
@@ -202,7 +202,7 @@ $fn: _sel_median3_i64(s: &mut $list[int64], lo: uint64, hi: uint64, comps: &mut 
 
 $fn: _sel_median3_f64(s: &mut $list[float64], lo: uint64, hi: uint64, comps: &mut uint64) -> float64 {
     $var: uint64 mid <- lo + ((hi - lo) >&s 1);
-    comps <- comps + 3;
+    *comps <- *comps + 3;
     $if (algo_total_order_f64(s[lo], s[mid]) == AlgoOrdering::Greater) { _sel_swap_f64(s, lo, mid); }
     $if (algo_total_order_f64(s[mid], s[hi]) == AlgoOrdering::Greater) { _sel_swap_f64(s, mid, hi); }
     $if (algo_total_order_f64(s[lo], s[mid]) == AlgoOrdering::Greater) { _sel_swap_f64(s, lo, mid); }

@@ -101,9 +101,9 @@ $struct: FracRatio {
 
 # Canonical exact rational: bool sign (false=+, true=-), unsigned num/denom, gcd(num, denom)==1
 $cls: ($name <- "Frac64") {
-    $var: bool   sign;
-    $var: uint64 num;
-    $var: uint64 denom;
+    bool   sign;
+    uint64 num;
+    uint64 denom;
 
     # Canonical constructor with automatic GCD reduction and 0 -> (false, 0, 1)
     $mtd: new(sign: bool, num: uint64, denom: uint64) -> Result[Frac64, FracFailure] {
@@ -275,13 +275,13 @@ $cls: ($name <- "Frac64") {
         $if (max_denom == 0) {
             $ret Result[Frac64, FracFailure]::Err(FracFailure { kind: FracErrKind::DivByZero, message: "max_denom must be >= 1" });
         }
-        $if (this.denom <= max_denom) { $ret Result[Frac64, FracFailure]::Ok(*this); }
+        $if ($cslf.denom <= max_denom) { $ret Result[Frac64, FracFailure]::Ok(*this); }
         $var: uint64 p0 <- 0;
         $var: uint64 q0 <- 1;
         $var: uint64 p1 <- 1;
         $var: uint64 q1 <- 0;
-        $var: uint64 n <- this.num;
-        $var: uint64 d <- this.denom;
+        $var: uint64 n <- $cslf.num;
+        $var: uint64 d <- $cslf.denom;
         $while (true) {
             $var: uint64 a <- n / d;
             $var: uint64 q2 <- q0 + a * q1;
@@ -298,81 +298,81 @@ $cls: ($name <- "Frac64") {
         $var: uint64 b1_num <- p0 + k * p1;
         $var: uint64 b1_den <- q0 + k * q1;
         # Compare |this - b1| vs |this - (p1/q1)| using exact cross products
-        $var: float64 v <- this.to_f64();
+        $var: float64 v <- $cslf.to_f64();
         $if (v < 0.0) { v <- -v; }
         $var: float64 e1 <- (b1_num as float64) / (b1_den as float64) - v;
         $if (e1 < 0.0) { e1 <- -e1; }
         $var: float64 e2 <- (p1 as float64) / (q1 as float64) - v;
         $if (e2 < 0.0) { e2 <- -e2; }
-        $if (e1 <= e2) { $ret Frac64::new(this.sign, b1_num, b1_den); }
-        $ret Frac64::new(this.sign, p1, q1);
+        $if (e1 <= e2) { $ret Frac64::new($cslf.sign, b1_num, b1_den); }
+        $ret Frac64::new($cslf.sign, p1, q1);
     }
 
     $mtd: reduce() -> void {
-        $if (this.num == 0) {
-            this.sign <- false;
-            this.denom <- 1;
+        $if ($cslf.num == 0) {
+            $cslf.sign <- false;
+            $cslf.denom <- 1;
             $ret;
         }
-        $var: uint64 g <- frac_gcd(this.num, this.denom);
+        $var: uint64 g <- frac_gcd($cslf.num, $cslf.denom);
         $if (g > 1) {
-            this.num <- this.num / g;
-            this.denom <- this.denom / g;
+            $cslf.num <- $cslf.num / g;
+            $cslf.denom <- $cslf.denom / g;
         }
     }
 
     # --- Unary ops & conversions ---
     $mtd: neg() -> Frac64 {
-        $if (this.num == 0) { $ret Frac64 { sign: false, num: 0, denom: 1 }; }
-        $ret Frac64 { sign: !this.sign, num: this.num, denom: this.denom };
+        $if ($cslf.num == 0) { $ret Frac64 { sign: false, num: 0, denom: 1 }; }
+        $ret Frac64 { sign: !$cslf.sign, num: $cslf.num, denom: $cslf.denom };
     }
 
     $mtd: abs() -> Frac64 {
-        $ret Frac64 { sign: false, num: this.num, denom: this.denom };
+        $ret Frac64 { sign: false, num: $cslf.num, denom: $cslf.denom };
     }
 
     $mtd: inv() -> Result[Frac64, FracFailure] {
-        $if (this.num == 0) {
+        $if ($cslf.num == 0) {
             $ret Result[Frac64, FracFailure]::Err(FracFailure {
                 kind: FracErrKind::DivByZero,
                 message: "ERR_DIV_BY_ZERO: reciprocal of zero fraction"
             });
         }
-        $ret Result[Frac64, FracFailure]::Ok(Frac64 { sign: this.sign, num: this.denom, denom: this.num });
+        $ret Result[Frac64, FracFailure]::Ok(Frac64 { sign: $cslf.sign, num: $cslf.denom, denom: $cslf.num });
     }
 
     $mtd: as_integer_ratio() -> FracRatio {
-        $var: int64 sn <- this.num as int64;
-        $if (this.sign) { sn <- -sn; }
-        $ret FracRatio { signed_num: sn, denom: this.denom };
+        $var: int64 sn <- $cslf.num as int64;
+        $if ($cslf.sign) { sn <- -sn; }
+        $ret FracRatio { signed_num: sn, denom: $cslf.denom };
     }
 
     $mtd: to_mixed() -> FracMixed {
-        $var: uint64 q <- this.num / this.denom;
-        $var: uint64 r <- this.num % this.denom;
-        $ret FracMixed { sign: this.sign, whole: q, rem_num: r, rem_denom: this.denom };
+        $var: uint64 q <- $cslf.num / $cslf.denom;
+        $var: uint64 r <- $cslf.num % $cslf.denom;
+        $ret FracMixed { sign: $cslf.sign, whole: q, rem_num: r, rem_denom: $cslf.denom };
     }
 
     $mtd: to_f64() -> float64 {
-        $var: float64 v <- (this.num as float64) / (this.denom as float64);
-        $if (this.sign) { $ret -v; }
+        $var: float64 v <- ($cslf.num as float64) / ($cslf.denom as float64);
+        $if ($cslf.sign) { $ret -v; }
         $ret v;
     }
 
     # --- Overflow-safe pre-cancelled binary arithmetic (Part I §3) ---
     $mtd: add(other: Frac64) -> Frac64 {
-        $if (this.num == 0) { $ret other; }
+        $if ($cslf.num == 0) { $ret other; }
         $if (other.num == 0) { $ret *this; }
-        $var: uint64 d <- frac_gcd(this.denom, other.denom);
-        $var: uint64 a_scaled <- this.num * (other.denom / d);
-        $var: uint64 b_scaled <- other.num * (this.denom / d);
+        $var: uint64 d <- frac_gcd($cslf.denom, other.denom);
+        $var: uint64 a_scaled <- $cslf.num * (other.denom / d);
+        $var: uint64 b_scaled <- other.num * ($cslf.denom / d);
         $var: bool res_sign <- false;
         $var: uint64 res_mag <- 0;
-        $if (this.sign == other.sign) {
-            res_sign <- this.sign;
+        $if ($cslf.sign == other.sign) {
+            res_sign <- $cslf.sign;
             res_mag <- a_scaled + b_scaled;
         } $else $if (a_scaled >= b_scaled) {
-            res_sign <- this.sign;
+            res_sign <- $cslf.sign;
             res_mag <- a_scaled - b_scaled;
         } $else {
             res_sign <- other.sign;
@@ -381,46 +381,46 @@ $cls: ($name <- "Frac64") {
         $if (res_mag == 0) { $ret Frac64 { sign: false, num: 0, denom: 1 }; }
         $var: uint64 g <- frac_gcd(res_mag, d);
         $var: uint64 final_num <- res_mag / g;
-        $var: uint64 final_den <- (this.denom / d) * (other.denom / g);
+        $var: uint64 final_den <- ($cslf.denom / d) * (other.denom / g);
         $ret Frac64 { sign: res_sign, num: final_num, denom: final_den };
     }
 
     $mtd: sub(other: Frac64) -> Frac64 {
-        $ret this.add(other.neg());
+        $ret $cslf.add(other.neg());
     }
 
     $mtd: mul(other: Frac64) -> Frac64 {
-        $if (this.num == 0 || other.num == 0) { $ret Frac64 { sign: false, num: 0, denom: 1 }; }
-        $var: uint64 g1 <- frac_gcd(this.num, other.denom);
-        $var: uint64 g2 <- frac_gcd(other.num, this.denom);
-        $var: uint64 rn <- (this.num / g1) * (other.num / g2);
-        $var: uint64 rd <- (this.denom / g2) * (other.denom / g1);
-        $ret Frac64 { sign: (this.sign != other.sign), num: rn, denom: rd };
+        $if ($cslf.num == 0 || other.num == 0) { $ret Frac64 { sign: false, num: 0, denom: 1 }; }
+        $var: uint64 g1 <- frac_gcd($cslf.num, other.denom);
+        $var: uint64 g2 <- frac_gcd(other.num, $cslf.denom);
+        $var: uint64 rn <- ($cslf.num / g1) * (other.num / g2);
+        $var: uint64 rd <- ($cslf.denom / g2) * (other.denom / g1);
+        $ret Frac64 { sign: ($cslf.sign != other.sign), num: rn, denom: rd };
     }
 
     $mtd: div(other: Frac64) -> Result[Frac64, FracFailure] {
         $match: other.inv() {
             Result[Frac64, FracFailure]::Err(e) => { $ret Result[Frac64, FracFailure]::Err(e); },
-            Result[Frac64, FracFailure]::Ok(inv_o) => { $ret Result[Frac64, FracFailure]::Ok(this.mul(inv_o)); }
+            Result[Frac64, FracFailure]::Ok(inv_o) => { $ret Result[Frac64, FracFailure]::Ok($cslf.mul(inv_o)); }
         }
     }
 
     $mtd: pow(exp: int32) -> Result[Frac64, FracFailure] {
         $if (exp == 0) { $ret Result[Frac64, FracFailure]::Ok(Frac64 { sign: false, num: 1, denom: 1 }); }
         $var: uint32 k <- 0;
-        $var: uint64 base_n <- this.num;
-        $var: uint64 base_d <- this.denom;
+        $var: uint64 base_n <- $cslf.num;
+        $var: uint64 base_d <- $cslf.denom;
         $if (exp < 0) {
-            $if (this.num == 0) {
+            $if ($cslf.num == 0) {
                 $ret Result[Frac64, FracFailure]::Err(FracFailure { kind: FracErrKind::DivByZero, message: "0 raised to negative power" });
             }
             k <- (-exp) as uint32;
-            base_n <- this.denom;
-            base_d <- this.num;
+            base_n <- $cslf.denom;
+            base_d <- $cslf.num;
         } $else {
             k <- exp as uint32;
         }
-        $var: bool rsign <- this.sign && ((k & 1) == 1) && (base_n != 0);
+        $var: bool rsign <- $cslf.sign && ((k & 1) == 1) && (base_n != 0);
         $ret Result[Frac64, FracFailure]::Ok(Frac64 {
             sign: rsign,
             num: _u64_pow(base_n, k),
@@ -429,12 +429,12 @@ $cls: ($name <- "Frac64") {
     }
 
     $mtd: mediant(other: Frac64) -> Frac64 {
-        $var: int64 n1 <- this.num as int64;
-        $if (this.sign) { n1 <- -n1; }
+        $var: int64 n1 <- $cslf.num as int64;
+        $if ($cslf.sign) { n1 <- -n1; }
         $var: int64 n2 <- other.num as int64;
         $if (other.sign) { n2 <- -n2; }
         $var: int64 sn <- n1 + n2;
-        $var: uint64 sd <- this.denom + other.denom;
+        $var: uint64 sd <- $cslf.denom + other.denom;
         $match: Frac64::new(sn < 0, _abs_i64(sn), sd) {
             Result[Frac64, FracFailure]::Ok(f) => { $ret f; },
             Result[Frac64, FracFailure]::Err(_) => { $ret Frac64 { sign: false, num: 0, denom: 1 }; }
@@ -443,26 +443,26 @@ $cls: ($name <- "Frac64") {
 
     # --- Exact Comparisons (Part I §4) ---
     $mtd: eq(other: Frac64) -> bool {
-        $ret this.sign == other.sign && this.num == other.num && this.denom == other.denom;
+        $ret $cslf.sign == other.sign && $cslf.num == other.num && $cslf.denom == other.denom;
     }
 
     $mtd: cmp(other: Frac64) -> FracOrdering {
-        $if (this.eq(other)) { $ret FracOrdering::Equal; }
-        $if (this.num == 0) {
+        $if ($cslf.eq(other)) { $ret FracOrdering::Equal; }
+        $if ($cslf.num == 0) {
             $if (other.sign) { $ret FracOrdering::Greater; }
             $ret FracOrdering::Less;
         }
         $if (other.num == 0) {
-            $if (this.sign) { $ret FracOrdering::Less; }
+            $if ($cslf.sign) { $ret FracOrdering::Less; }
             $ret FracOrdering::Greater;
         }
-        $if (this.sign != other.sign) {
-            $if (this.sign) { $ret FracOrdering::Less; }
+        $if ($cslf.sign != other.sign) {
+            $if ($cslf.sign) { $ret FracOrdering::Less; }
             $ret FracOrdering::Greater;
         }
-        $var: uint64 lhs <- this.num * other.denom;
-        $var: uint64 rhs <- other.num * this.denom;
-        $if (!this.sign) {
+        $var: uint64 lhs <- $cslf.num * other.denom;
+        $var: uint64 rhs <- other.num * $cslf.denom;
+        $if (!$cslf.sign) {
             $if (lhs < rhs) { $ret FracOrdering::Less; }
             $ret FracOrdering::Greater;
         } $else {
@@ -471,54 +471,54 @@ $cls: ($name <- "Frac64") {
         }
     }
 
-    $mtd: lt(other: Frac64) -> bool { $ret this.cmp(other) == FracOrdering::Less; }
-    $mtd: le(other: Frac64) -> bool { $ret this.cmp(other) != FracOrdering::Greater; }
-    $mtd: gt(other: Frac64) -> bool { $ret this.cmp(other) == FracOrdering::Greater; }
-    $mtd: ge(other: Frac64) -> bool { $ret this.cmp(other) != FracOrdering::Less; }
+    $mtd: lt(other: Frac64) -> bool { $ret $cslf.cmp(other) == FracOrdering::Less; }
+    $mtd: le(other: Frac64) -> bool { $ret $cslf.cmp(other) != FracOrdering::Greater; }
+    $mtd: gt(other: Frac64) -> bool { $ret $cslf.cmp(other) == FracOrdering::Greater; }
+    $mtd: ge(other: Frac64) -> bool { $ret $cslf.cmp(other) != FracOrdering::Less; }
 
     # --- Exact Rounding to Integer ---
     $mtd: trunc() -> int64 {
-        $var: int64 q <- (this.num / this.denom) as int64;
-        $if (this.sign) { $ret -q; }
+        $var: int64 q <- ($cslf.num / $cslf.denom) as int64;
+        $if ($cslf.sign) { $ret -q; }
         $ret q;
     }
 
     $mtd: floor() -> int64 {
-        $var: uint64 q <- this.num / this.denom;
-        $var: uint64 r <- this.num % this.denom;
-        $if (!this.sign) { $ret q as int64; }
+        $var: uint64 q <- $cslf.num / $cslf.denom;
+        $var: uint64 r <- $cslf.num % $cslf.denom;
+        $if (!$cslf.sign) { $ret q as int64; }
         $if (r == 0) { $ret -(q as int64); }
         $ret -((q + 1) as int64);
     }
 
     $mtd: ceil() -> int64 {
-        $var: uint64 q <- this.num / this.denom;
-        $var: uint64 r <- this.num % this.denom;
-        $if (this.sign) { $ret -(q as int64); }
+        $var: uint64 q <- $cslf.num / $cslf.denom;
+        $var: uint64 r <- $cslf.num % $cslf.denom;
+        $if ($cslf.sign) { $ret -(q as int64); }
         $if (r == 0) { $ret q as int64; }
         $ret (q + 1) as int64;
     }
 
     $mtd: round_half_even() -> int64 {
-        $var: uint64 q <- this.num / this.denom;
-        $var: uint64 r <- this.num % this.denom;
+        $var: uint64 q <- $cslf.num / $cslf.denom;
+        $var: uint64 r <- $cslf.num % $cslf.denom;
         $var: uint64 twice_r <- r * 2;
         $var: uint64 mag <- q;
-        $if (twice_r > this.denom) {
+        $if (twice_r > $cslf.denom) {
             mag <- q + 1;
-        } $else $if (twice_r == this.denom && (q & 1) == 1) {
+        } $else $if (twice_r == $cslf.denom && (q & 1) == 1) {
             mag <- q + 1;
         }
-        $if (this.sign) { $ret -(mag as int64); }
+        $if ($cslf.sign) { $ret -(mag as int64); }
         $ret mag as int64;
     }
 
     $mtd: divmod(other: Frac64) -> Result[FracDivMod, FracFailure] {
-        $match: this.div(other) {
+        $match: $cslf.div(other) {
             Result[Frac64, FracFailure]::Err(e) => { $ret Result[FracDivMod, FracFailure]::Err(e); },
             Result[Frac64, FracFailure]::Ok(q_frac) => {
                 $var: int64 q <- q_frac.floor();
-                $var: Frac64 rem <- this.sub(other.mul(Frac64::from_int(q)));
+                $var: Frac64 rem <- $cslf.sub(other.mul(Frac64::from_int(q)));
                 $ret Result[FracDivMod, FracFailure]::Ok(FracDivMod {
                     quotient: q, rem_sign: rem.sign, rem_num: rem.num, rem_denom: rem.denom
                 });
@@ -527,17 +527,17 @@ $cls: ($name <- "Frac64") {
     }
 
     # --- Predicates & Canonical Hash ---
-    $mtd: is_integer() -> bool  { $ret this.denom == 1; }
-    $mtd: is_zero() -> bool     { $ret this.num == 0; }
-    $mtd: is_positive() -> bool { $ret !this.sign && this.num > 0; }
-    $mtd: is_negative() -> bool { $ret this.sign && this.num > 0; }
-    $mtd: is_proper() -> bool   { $ret this.num < this.denom; }
+    $mtd: is_integer() -> bool  { $ret $cslf.denom == 1; }
+    $mtd: is_zero() -> bool     { $ret $cslf.num == 0; }
+    $mtd: is_positive() -> bool { $ret !$cslf.sign && $cslf.num > 0; }
+    $mtd: is_negative() -> bool { $ret $cslf.sign && $cslf.num > 0; }
+    $mtd: is_proper() -> bool   { $ret $cslf.num < $cslf.denom; }
 
     $mtd: hash() -> uint64 {
         $var: uint64 h <- 14695981039346656037;
-        $if (this.sign) { h <- (h ^ 1) * 1099511628211; }
-        h <- (h ^ this.num) * 1099511628211;
-        h <- (h ^ this.denom) * 1099511628211;
+        $if ($cslf.sign) { h <- (h ^ 1) * 1099511628211; }
+        h <- (h ^ $cslf.num) * 1099511628211;
+        h <- (h ^ $cslf.denom) * 1099511628211;
         $ret h;
     }
 }

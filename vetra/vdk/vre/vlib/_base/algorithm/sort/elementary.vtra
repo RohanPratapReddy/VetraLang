@@ -45,14 +45,14 @@ $fn: _el_stooge_range(s: &mut $list[int64], lo: uint64, hi: uint64, steps: &mut 
     $if (s[lo] > s[hi]) {
         _el_swap_i64(s, lo, hi);
     }
-    steps <- steps + 1;
-    $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    *steps <- *steps + 1;
+    $if ((*steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
     $var: uint64 span <- (hi - lo) + 1;
     $if (span > 2) {
         $var: uint64 t <- span / 3;
-        _el_stooge_range(s, lo, hi - t, &mut steps);
-        _el_stooge_range(s, lo + t, hi, &mut steps);
-        _el_stooge_range(s, lo, hi - t, &mut steps);
+        _el_stooge_range(s, lo, hi - t, steps);
+        _el_stooge_range(s, lo + t, hi, steps);
+        _el_stooge_range(s, lo, hi - t, steps);
     }
 }
 
@@ -65,8 +65,8 @@ $fn: _el_gap_insertion(s: &mut $list[int64], gap: uint64, steps: &mut uint64) ->
         $while (j >= gap && s[j - gap] > tmp) {
             s[j] <- s[j - gap];
             j <- j - gap;
-            steps <- steps + 1;
-            $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+            *steps <- *steps + 1;
+            $if ((*steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
         }
         s[j] <- tmp;
         i <- i + 1;

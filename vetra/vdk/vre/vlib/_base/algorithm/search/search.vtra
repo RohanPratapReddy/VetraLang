@@ -27,7 +27,7 @@ $fn: _srch_lower_bound_i64_range(s: &$list[int64], target: int64, lo_in: uint64,
     $var: uint64 steps <- 0;
     $while (lo < hi) {
         $var: uint64 mid <- lo + ((hi - lo) >&s 1);
-        comps <- comps + 1;
+        *comps <- *comps + 1;
         $if (s[mid] < target) {
             lo <- mid + 1;
         } $else {
@@ -45,7 +45,7 @@ $fn: _srch_upper_bound_i64_range(s: &$list[int64], target: int64, lo_in: uint64,
     $var: uint64 steps <- 0;
     $while (lo < hi) {
         $var: uint64 mid <- lo + ((hi - lo) >&s 1);
-        comps <- comps + 1;
+        *comps <- *comps + 1;
         $if (s[mid] <= target) {
             lo <- mid + 1;
         } $else {
@@ -58,9 +58,9 @@ $fn: _srch_upper_bound_i64_range(s: &$list[int64], target: int64, lo_in: uint64,
 }
 
 $fn: _srch_binary_search_i64_range(s: &$list[int64], target: int64, lo_in: uint64, hi_in: uint64, comps: &mut uint64) -> Result[uint64, uint64] {
-    $var: uint64 pos <- _srch_lower_bound_i64_range(s, target, lo_in, hi_in, &mut comps);
+    $var: uint64 pos <- _srch_lower_bound_i64_range(s, target, lo_in, hi_in, comps);
     $if (pos < hi_in) {
-        comps <- comps + 1;
+        *comps <- *comps + 1;
         $if (s[pos] == target) {
             $ret Result[uint64, uint64]::Ok(pos);
         }

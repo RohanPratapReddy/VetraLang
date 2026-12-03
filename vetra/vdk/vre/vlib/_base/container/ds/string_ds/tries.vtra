@@ -86,14 +86,14 @@ $struct: _PtNode[Char, V] {
 $struct: PrefixTrie[Char, V] {
     $list[_PtNode[Char, V]] nodes;
     uint64                  size_len;
-    $callable[(uint8) -> Char] encode_ch;
-    $callable[(Char) -> uint8] decode_ch;
+    Fn(uint8) -> Char encode_ch;
+    Fn(Char) -> uint8 decode_ch;
 }
 
 $impl: PrefixTrie[Char, V] {
     $fn: new(
-        encode_ch: $callable[(uint8) -> Char],
-        decode_ch: $callable[(Char) -> uint8]
+        encode_ch: Fn(uint8) -> Char,
+        decode_ch: Fn(Char) -> uint8
     ) -> PrefixTrie[Char, V] {
         $var: $list[_PtNode[Char, V]] ns <- [];
         ns.push(_PtNode[Char, V] {
@@ -435,11 +435,11 @@ $struct: AdaptiveRadixTree[K, V] {
     $list[_ArtNode[K, V]]          nodes;
     uint64                         root;
     uint64                         size_len;
-    $callable[(K) -> $list[uint8]] key_to_bytes;
+    Fn(K) -> $list[uint8] key_to_bytes;
 }
 
 $impl: AdaptiveRadixTree[K, V] {
-    $fn: new(key_to_bytes: $callable[(K) -> $list[uint8]]) -> AdaptiveRadixTree[K, V] {
+    $fn: new(key_to_bytes: Fn(K) -> $list[uint8]) -> AdaptiveRadixTree[K, V] {
         $ret AdaptiveRadixTree[K, V] {
             nodes: [],
             root: DSA_NIL_U64,
@@ -982,14 +982,14 @@ $struct: TernarySearchTree[Char, V] {
     uint64                           root;
     uint64                           size_len;
     Char                             wildcard_ch;
-    $callable[(uint8) -> Char]       encode_ch;
-    $callable[(Char, Char) -> Ordering] cmp_ch;
+    Fn(uint8) -> Char       encode_ch;
+    Fn(Char, Char) -> Ordering cmp_ch;
 }
 
 $impl: TernarySearchTree[Char, V] {
     $fn: new(
-        encode_ch: $callable[(uint8) -> Char],
-        cmp_ch: $callable[(Char, Char) -> Ordering],
+        encode_ch: Fn(uint8) -> Char,
+        cmp_ch: Fn(Char, Char) -> Ordering,
         wildcard_ch: Char
     ) -> TernarySearchTree[Char, V] {
         $ret TernarySearchTree[Char, V] {

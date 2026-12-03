@@ -96,14 +96,14 @@ $struct: BloomFilter[T] {
     uint32                   k_hashes;
     uint64                   inserted_count;
     uint64                   seed;
-    $callable[(T) -> uint64] hash_fn;
+    Fn(T) -> uint64 hash_fn;
 }
 
 $impl: BloomFilter[T] {
     $fn: with_fpr(
         n_est: uint64,
         fpr: float64,
-        hash_fn: $callable[(T) -> uint64],
+        hash_fn: Fn(T) -> uint64,
         seed: uint64 = 0x9E3779B97F4A7C15
     ) -> Result[BloomFilter[T], DataStructureError] {
         $if (n_est == 0 || fpr <= 0.0 || fpr >= 1.0 || fpr != fpr) {
@@ -202,14 +202,14 @@ $struct: CountingBloomFilter[T] {
     uint64                   m_buckets;
     uint32                   k_hashes;
     uint64                   seed;
-    $callable[(T) -> uint64] hash_fn;
+    Fn(T) -> uint64 hash_fn;
 }
 
 $impl: CountingBloomFilter[T] {
     $fn: with_fpr(
         n_est: uint64,
         fpr: float64,
-        hash_fn: $callable[(T) -> uint64],
+        hash_fn: Fn(T) -> uint64,
         seed: uint64 = 0x9E3779B97F4A7C15
     ) -> Result[CountingBloomFilter[T], DataStructureError] {
         $if (n_est == 0 || fpr <= 0.0 || fpr >= 1.0 || fpr != fpr) {
@@ -323,7 +323,7 @@ $struct: CuckooFilter[T] {
     uint64                   item_count;
     uint64                   seed;
     uint64                   rng_state;
-    $callable[(T) -> uint64] hash_fn;
+    Fn(T) -> uint64 hash_fn;
 }
 
 $fn: _cf_fp_from_hash(h: uint64) -> uint16 {
@@ -339,7 +339,7 @@ $fn: _cf_fp_hash(fp: uint16) -> uint64 {
 $impl: CuckooFilter[T] {
     $fn: new(
         capacity: uint64,
-        hash_fn: $callable[(T) -> uint64],
+        hash_fn: Fn(T) -> uint64,
         seed: uint64 = 0x9E3779B97F4A7C15
     ) -> CuckooFilter[T] {
         $var: uint64 needed_buckets <- (capacity + 3) / 4;
@@ -459,14 +459,14 @@ $struct: CountMinSketch[T] {
     uint64                   width_w;
     $list[uint64]            table;
     $list[uint64]            row_seeds;
-    $callable[(T) -> uint64] hash_fn;
+    Fn(T) -> uint64 hash_fn;
 }
 
 $impl: CountMinSketch[T] {
     $fn: with_error(
         eps: float64,
         delta: float64,
-        hash_fn: $callable[(T) -> uint64],
+        hash_fn: Fn(T) -> uint64,
         seed: uint64 = 0x9E3779B97F4A7C15
     ) -> Result[CountMinSketch[T], DataStructureError] {
         $if (eps <= 0.0 || eps != eps || delta <= 0.0 || delta >= 1.0 || delta != delta) {
@@ -545,13 +545,13 @@ $struct: HyperLogLog[T] {
     uint64                   m_regs;
     $list[uint8]             registers;
     uint64                   seed;
-    $callable[(T) -> uint64] hash_fn;
+    Fn(T) -> uint64 hash_fn;
 }
 
 $impl: HyperLogLog[T] {
     $fn: new(
         b: uint32,
-        hash_fn: $callable[(T) -> uint64],
+        hash_fn: Fn(T) -> uint64,
         seed: uint64 = 0x9E3779B97F4A7C15
     ) -> Result[HyperLogLog[T], DataStructureError] {
         $if (b < 4 || b > 18) {
