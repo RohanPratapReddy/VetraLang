@@ -1,134 +1,81 @@
 $lang: 6;
 # ============================================================================
-# VETRA POLYGLOT TRANSLATIONAL ENGINE BRIDGE (vetrac/translational/core.vtra)
-# Supports 18 CPU + 14 GPU languages via MSB 0x04 unified 64-bit word framing.
+# translation router (vetrac/translational/core.vtra)
+# What can be lowered, and how a request is answered. The real front ends live in _from and are built as the lowering program
+# (_from/build_lowering.sh); this library produces no bytecode itself, so every request that it receives is refused with the cause.
+# It never reports success. Language ids are the lang_id values of docs/platform/vbf/32 section 2.1; llvm_ir is a pending allocation
+# (docs/platform/vdk/translational/shared-lowering-scheme.md).
 # ============================================================================
 
-$enum: ForeignLanguageId : uint8 {
-    LangC          = 0,
-    LangCpp        = 1,
-    LangRust       = 2,
-    LangPython     = 3,
-    LangGo         = 4,
-    LangJava       = 5,
-    LangCSharp     = 6,
-    LangSwift      = 7,
-    LangZig        = 8,
-    LangTypeScript = 9,
-    LangJulia      = 10,
-    LangFortran    = 11,
-    LangLua        = 12,
-    LangRuby       = 13,
-    LangKotlin     = 14,
-    LangScala      = 15,
-    LangHaskell    = 16,
-    LangAssembly   = 17,
-    GpuCudaPtx     = 32,
-    GpuRocmHip     = 33,
-    GpuIntelSycl   = 34,
-    GpuSpirV       = 35,
-    GpuWgsl        = 36,
-    GpuMetal       = 37,
-    GpuGlsl        = 38,
-    GpuHlsl        = 39,
-    GpuOpenCl      = 40,
-    GpuTriton      = 41,
-    GpuCutlass     = 42,
-    GpuMlir        = 43,
-    GpuTpuXla      = 44,
-    GpuNeuron      = 45
+$pub $enum: ForeignLanguageId : uint8 {
+    LangC          = 1,
+    LangCpp        = 2,
+    LangCSharp     = 3,
+    LangJava       = 4,
+    LangRust       = 5,
+    LangGo         = 6,
+    LangJavaScript = 7,
+    LangTypeScript = 8,
+    LangPython     = 12,
+    LangRuby       = 14,
+    LangLlvmIr     = 33
 }
 
-$struct: ForeignLoweringRequest {
-    ForeignLanguageId lang;
-    str               source_snippet;
-    uint8             mode;     # 0=ModeA transpile, 1=ModeB jit, 2=ModeC ffi, 3=ModeD vm
-    uint16            unit_id;
+# causes, from the shared band E1-2600..E1-2699 (pending)
+$pub $const: uint32 ERR_TRL_LANGUAGE_NOT_LOWERED <- 2606;
+$pub $const: uint32 ERR_TRL_CONSTRUCT_UNSUPPORTED <- 2607;
+$pub $const: uint32 ERR_TRL_INPUT_INVALID <- 2614;
+$pub $const: uint32 ERR_TRL_LOWERING_PROGRAM_REQUIRED <- 2616;
+
+$pub $struct: ForeignLoweringRequest {
+    uint8 lang;
+    str   source_text;
 }
 
-$struct: ForeignLoweringResult {
-    bool         ok;
-    uint64       word0x04;
-    $list[uint8] vbf_bytes;
+$pub $struct: ForeignLoweringResult {
+    bool   ok;
+    uint32 cause;
+    str    program_language;
 }
 
-$struct: ForeignReverseRequest {
-    ForeignLanguageId target_lang;
-    $list[uint64]     vbf_words;
+# whether a front end for the language exists (as part of the lowering program)
+$pub $fn: front_end_exists(lang: uint8) -> bool {
+    $ret lang == (ForeignLanguageId::LangLlvmIr as uint8);
 }
 
-$struct: ForeignReverseResult {
-    bool ok;
-    str  emitted_source;
+# the language argument of the lowering program, or the empty string when there is no front end
+$pub $fn: lowering_program_language(lang: uint8) -> str {
+    $if (front_end_exists(lang)) { $ret "llvm"; }
+    $ret "";
 }
 
-$struct: ForeignCompileRequest {
-    ForeignLanguageId lang;
-    str               source_snippet;
-    uint8             target_arch;
+# the 64-bit unit word of classifier 0x04: direction forward, format VBF or DCVBF, mode native transpile, pinned provider, language, stage lower, x86-64
+$pub $fn: foreign_unit_word(lang: uint8, provider_tool: uint16, recovery: bool) -> uint64 {
+    $var: uint64 header <- (3 as uint64) <&s 16;
+    header <- header | (((lang as uint64) & 0x3F) <&s 10);
+    header <- header | ((1 as uint64) <&s 4);
+    $if (recovery) { header <- header | ((1 as uint64) <&s 20); }
+    $ret ((0x04 as uint64) <&s 56) | (header <&s 32) | ((provider_tool as uint64) <&s 16);
 }
 
-$struct: ForeignCompileResult {
-    bool         ok;
-    $list[uint8] machine_bytes;
-}
-
-$fn: lower_foreign_0x04_word(lang: ForeignLanguageId, mode: uint8, stage: uint8, unit_id: uint16) -> uint64 {
-    $var: uint64 w <- ((0x04 as uint64) << 56);
-    w <- w | (((mode as uint64) & 0x03) << 50);
-    w <- w | (((lang as uint64) & 0x3F) << 44);
-    w <- w | (((stage as uint64) & 0x03) << 40);
-    w <- w | (unit_id as uint64);
-    $ret w;
-}
-
-$fn: translate_foreign_to_vbf(req: ForeignLoweringRequest) -> ForeignLoweringResult {
-    $var: uint64 w <- lower_foreign_0x04_word(req.lang, req.mode, 0, req.unit_id);
-    $var: $list[uint8] bytes <- $list[uint8]::new();
-    $var: uint8 i <- 0;
-    $while (i < 8) {
-        bytes.push(((w >> ((i as uint64) * 8)) & 0xFF) as uint8);
-        i <- i + 1;
+# source to bytecode: refused here in every case, with the cause; a language with a front end is lowered by running the lowering program
+$pub $fn: translate_foreign_to_vbf(req: ForeignLoweringRequest) -> ForeignLoweringResult {
+    $if (!front_end_exists(req.lang)) {
+        $ret ForeignLoweringResult { ok: false, cause: ERR_TRL_LANGUAGE_NOT_LOWERED, program_language: "" };
     }
-    $ret ForeignLoweringResult { ok: req.source_snippet.len() > 0, word0x04: w, vbf_bytes: bytes };
+    $ret ForeignLoweringResult { ok: false, cause: ERR_TRL_LOWERING_PROGRAM_REQUIRED, program_language: lowering_program_language(req.lang) };
 }
 
-$fn: translate_vbf_to_foreign(req: ForeignReverseRequest) -> ForeignReverseResult {
-    $ret ForeignReverseResult {
-        ok:             req.vbf_words.len() > 0,
-        emitted_source: "// translated_from_vbf"
-    };
+# bytecode to source is not started for any language
+$pub $fn: translate_vbf_to_foreign(lang: uint8) -> ForeignLoweringResult {
+    $ret ForeignLoweringResult { ok: false, cause: ERR_TRL_LANGUAGE_NOT_LOWERED, program_language: "" };
 }
 
-$fn: compile_foreign_unit(req: ForeignCompileRequest) -> ForeignCompileResult {
-    $var: $list[uint8] mc <- $list[uint8]::new();
-    mc.push(0xC3);   # ret
-    $ret ForeignCompileResult { ok: req.source_snippet.len() > 0, machine_bytes: mc };
+$pub $fn: translational_smoke_test() -> bool {
+    $var: ForeignLoweringResult known <- translate_foreign_to_vbf(ForeignLoweringRequest { lang: 33, source_text: "x" });
+    $var: ForeignLoweringResult unknown <- translate_foreign_to_vbf(ForeignLoweringRequest { lang: 1, source_text: "int main(void) { return 0; }" });
+    $var: ForeignLoweringResult back <- translate_vbf_to_foreign(1);
+    $if (known.ok || unknown.ok || back.ok) { $ret false; }
+    $if (known.cause != ERR_TRL_LOWERING_PROGRAM_REQUIRED || unknown.cause != ERR_TRL_LANGUAGE_NOT_LOWERED) { $ret false; }
+    $ret (foreign_unit_word(33, 52, false) >&s 56) == 0x04;
 }
-
-$struct: TranslationalBridge {
-    uint64 translated_units;
-}
-
-$impl: TranslationalBridge {
-    $fn: new() -> TranslationalBridge {
-        $ret TranslationalBridge { translated_units: 0 };
-    }
-
-    $fn: lower($cslf, req: ForeignLoweringRequest) -> ForeignLoweringResult {
-        $cslf.translated_units <- $cslf.translated_units + 1;
-        $ret translate_foreign_to_vbf(req);
-    }
-}
-
-$fn: translational_smoke_test() -> bool {
-    $var: TranslationalBridge br <- TranslationalBridge::new();
-    $var: ForeignLoweringResult res <- br.lower(ForeignLoweringRequest {
-        lang:           ForeignLanguageId::LangC,
-        source_snippet: "int add(int a, int b) { return a + b; }",
-        mode:           0,
-        unit_id:        1
-    });
-    $ret res.ok && ((res.word0x04 >> 56) == 0x04);
-}
-
