@@ -339,7 +339,8 @@ $fn: builtin(ptr cx, ptr n, int64 sym) -> ptr {
     }
     $if (str_eq(name, "atomic_load") || str_eq(name, "atomic_store") || str_eq(name, "atomic_fetch_add") || str_eq(name, "atomic_compare_exchange")) { $ret atomic_word(cx, n, name); }
     $if (seed(cx) && (str_eq(name, "fn_addr") || str_eq(name, "addr_of") || str_eq(name, "call_ptr"))) { $ret seed_word(cx, n, name); }
-    $if (seed(cx) && !starts_with(name, "$")) { $ret undefined_call(cx, n, sym); }
+    # intrinsics of the compiler (names with two underscores) and assert are not functions somebody could supply later: they are refused
+    $if (seed(cx) && !starts_with(name, "$") && !starts_with(name, "__") && !str_eq(name, "assert")) { $ret undefined_call(cx, n, sym); }
     fail_name(cx, at, "unknown_name", "unknown function", sym);
     $ret value(cx, V_NONE, t_void(cx), 0);
 }

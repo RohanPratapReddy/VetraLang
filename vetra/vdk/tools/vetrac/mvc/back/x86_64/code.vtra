@@ -187,13 +187,25 @@ $fn: x_binary(ptr cx, ptr xf, int64 d, int64 a, int64 b, int64 op, int64 w) -> v
     $else $if (op == B_OR) { out_line(cx, "    orq %rcx, %rax"); }
     $else $if (op == B_XOR) { out_line(cx, "    xorq %rcx, %rax"); }
     $else {
+        $var: bool fill <- (w & W_SHIFT_FILL) != 0;
+        $var: bool arithmetic_right <- op == B_SHR && s;
         $if ((w & W_CHECK_SHIFT) != 0) {
             out_with(cx, "    cmpq $", n * 8, ", %rcx");
             x_trap_if(cx, "jae", TRAP_SHIFT);
-        } $else { out_with(cx, "    andl $", n * 8 - 1, ", %ecx"); }
+        } $else $if (fill && arithmetic_right) {
+            # every sign bit once the count reaches the width
+            out_line(cx, "    movl $63, %edx");
+            out_with(cx, "    cmpq $", n * 8, ", %rcx");
+            out_line(cx, "    cmovaeq %rdx, %rcx");
+        } $else $if (!fill) { out_with(cx, "    andl $", n * 8 - 1, ", %ecx"); }
         $if (op == B_SHL) { out_line(cx, "    shlq %cl, %rax"); }
         $else $if (s) { out_line(cx, "    sarq %cl, %rax"); }
         $else { out_line(cx, "    shrq %cl, %rax"); }
+        $if ((w & W_CHECK_SHIFT) == 0 && fill && !arithmetic_right) {
+            out_line(cx, "    movl $0, %edx");
+            out_with(cx, "    cmpq $", n * 8, ", %rcx");
+            out_line(cx, "    cmovaeq %rdx, %rax");
+        }
     }
     $if (n < 8) {
         $if (arithmetic && check) {

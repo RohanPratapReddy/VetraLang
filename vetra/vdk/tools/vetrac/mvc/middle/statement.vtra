@@ -21,6 +21,8 @@ $const: int64 AS_BYTES <- 48;
 $fn: frame_space(ptr cx, ptr at, int64 size, int64 align) -> int64 {
     $var: int64 a <- align;
     $if (a < 1) { a <- 1; }
+    # objects of 16 bytes or more start on a 16 byte boundary
+    $if (size >= 16 && a < 16) { a <- 16; }
     $if (a > 16) { fail(cx, at, "bad_alignment", "a local variable cannot be aligned beyond 16 bytes"); }
     $var: int64 next <- round_up(rd(cx, X_LOCALS_NEXT) + size, a);
     $if (next > 1048576) { fail(cx, at, "frame_too_large", "the local variables of a function take at most 1 MiB"); }
