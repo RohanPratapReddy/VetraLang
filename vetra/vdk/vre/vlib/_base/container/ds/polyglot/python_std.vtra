@@ -1029,7 +1029,7 @@ $impl: PyMinHeap[T] {
     $fn: new() -> PyMinHeap[T] { $ret PyMinHeap[T] { items: [] }; }
     $fn: from_list(xs: $list[T]) -> PyMinHeap[T] {
         $var: $list[T] h <- xs;
-        py_heapify(&h);
+        py_heapify[T](&h);
         $ret PyMinHeap[T] { items: h };
     }
     $mtd: push(v: T) -> void { py_heappush(&$cslf.items, v); }
@@ -1207,9 +1207,9 @@ $fn: polyglot_python_std_smoke_test() -> bool {
     $var: bool cnt_ok <- mc.len() == 1 && mc[0].key == 5 && mc[0].count == 3 && cnt.total() == 6;
 
     $var: $list[int64] hp <- [9, 2, 7, 1, 5];
-    py_heapify(&hp);
+    py_heapify[int64](&hp);
     $var: bool hp_ok <- false;
-    $match: py_heappop(&hp) { Result[int64, CollectionError]::Ok(v) => { hp_ok <- v == 1; }, Result[int64, CollectionError]::Err(_) => {} }
+    $match: py_heappop[int64](&hp) { Result[int64, CollectionError]::Ok(v) => { hp_ok <- v == 1; }, Result[int64, CollectionError]::Err(_) => {} }
 
     $var: $list[int64] sorted <- [10, 20, 20, 40];
     $var: uint64 bl <- py_bisect_left(&sorted, 20, 0);

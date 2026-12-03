@@ -677,9 +677,9 @@ $impl: _EcBtreeCore[K, V] {
                 i <- i + 1;
             }
         }
-        _ec_del_at(&$cslf.nodes[p].keys, idx);
-        _ec_del_at(&$cslf.nodes[p].vals, idx);
-        _ec_del_at(&$cslf.nodes[p].children, idx + 1);
+        _ec_del_at[K](&$cslf.nodes[p].keys, idx);
+        _ec_del_at[V](&$cslf.nodes[p].vals, idx);
+        _ec_del_at[uint64](&$cslf.nodes[p].children, idx + 1);
     }
 
     $mtd: _borrow_prev(p: uint64, idx: uint64) -> void {
@@ -706,11 +706,11 @@ $impl: _EcBtreeCore[K, V] {
         $cslf.nodes[c].vals.push($cslf.nodes[p].vals[idx]);
         $cslf.nodes[p].keys[idx] <- $cslf.nodes[s].keys[0];
         $cslf.nodes[p].vals[idx] <- $cslf.nodes[s].vals[0];
-        _ec_del_at(&$cslf.nodes[s].keys, 0);
-        _ec_del_at(&$cslf.nodes[s].vals, 0);
+        _ec_del_at[K](&$cslf.nodes[s].keys, 0);
+        _ec_del_at[V](&$cslf.nodes[s].vals, 0);
         $if (!$cslf.nodes[c].is_leaf) {
             $cslf.nodes[c].children.push($cslf.nodes[s].children[0]);
-            _ec_del_at(&$cslf.nodes[s].children, 0);
+            _ec_del_at[uint64](&$cslf.nodes[s].children, 0);
         }
     }
 
@@ -742,8 +742,8 @@ $impl: _EcBtreeCore[K, V] {
         $if (idx < n && $cslf.nodes[node_idx].keys[idx] == k) {
             $var: V removed <- $cslf.nodes[node_idx].vals[idx];
             $if ($cslf.nodes[node_idx].is_leaf) {
-                _ec_del_at(&$cslf.nodes[node_idx].keys, idx);
-                _ec_del_at(&$cslf.nodes[node_idx].vals, idx);
+                _ec_del_at[K](&$cslf.nodes[node_idx].keys, idx);
+                _ec_del_at[V](&$cslf.nodes[node_idx].vals, idx);
                 $cslf.count_len <- $cslf.count_len - 1;
                 $ret Option[V]::Some(removed);
             }
@@ -1230,8 +1230,8 @@ $impl: BoostFlatMap[K, V] {
     $mtd: erase(k: K) -> bool {
         $var: uint64 pos <- $cslf.lower_bound(k);
         $if (pos >= $cslf.keys.len() || !($cslf.keys[pos] == k)) { $ret false; }
-        _ec_del_at(&$cslf.keys, pos);
-        _ec_del_at(&$cslf.vals, pos);
+        _ec_del_at[K](&$cslf.keys, pos);
+        _ec_del_at[V](&$cslf.vals, pos);
         $ret true;
     }
 
@@ -1276,7 +1276,7 @@ $impl: BoostFlatSet[K] {
     $mtd: erase(k: K) -> bool {
         $var: uint64 pos <- $cslf.lower_bound(k);
         $if (pos >= $cslf.keys.len() || !($cslf.keys[pos] == k)) { $ret false; }
-        _ec_del_at(&$cslf.keys, pos);
+        _ec_del_at[K](&$cslf.keys, pos);
         $ret true;
     }
 
@@ -1447,7 +1447,7 @@ $impl: BoostStaticVector[T, N] {
             $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
         }
         $var: T out <- $cslf.items[pos];
-        _ec_del_at(&$cslf.items, pos);
+        _ec_del_at[T](&$cslf.items, pos);
         $ret Result[T, DataStructureError]::Ok(out);
     }
 
@@ -1541,7 +1541,7 @@ $impl: BoostStableVector[T] {
         }
         $var: uint64 h <- $cslf.order[pos];
         $var: Option[T] ov <- $cslf.slots[h].val;
-        _ec_del_at(&$cslf.order, pos);
+        _ec_del_at[uint64](&$cslf.order, pos);
         $var: uint64 i <- pos;
         $while (i < $cslf.order.len()) {
             $cslf.slots[$cslf.order[i]].order_pos <- i;
@@ -4173,7 +4173,7 @@ $impl: GLibGArray[T] {
             $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
         }
         $var: T out <- $cslf.items[idx];
-        _ec_del_at(&$cslf.items, idx);
+        _ec_del_at[T](&$cslf.items, idx);
         $ret Result[T, DataStructureError]::Ok(out);
     }
     $mtd: remove_index_fast(idx: uint64) -> Result[T, DataStructureError] {
@@ -4219,7 +4219,7 @@ $impl: GLibGPtrArray[T] {
     $mtd: remove_index(idx: uint64) -> Option[T] {
         $if (idx >= $cslf.ptrs.len()) { $ret Option[T]::None; }
         $var: Option[T] out <- $cslf.ptrs[idx];
-        _ec_del_at(&$cslf.ptrs, idx);
+        _ec_del_at[Option[T]](&$cslf.ptrs, idx);
         $ret out;
     }
     $mtd: remove_index_fast(idx: uint64) -> Option[T] {
@@ -4261,7 +4261,7 @@ $impl: GLibGByteArray {
             $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
         }
         $var: uint64 k <- 0;
-        $while (k < cnt) { _ec_del_at(&$cslf.data, idx); k <- k + 1; }
+        $while (k < cnt) { _ec_del_at[uint8](&$cslf.data, idx); k <- k + 1; }
         $ret Result[void, DataStructureError]::Ok(void);
     }
     $mtd: byte_at(idx: uint64) -> Result[uint8, DataStructureError] {
@@ -5488,7 +5488,7 @@ $impl: RoaringBitmap {
         }
         $if ($cslf.chunks[pos].kind == 0) {
             $var: uint64 dp <- _ec_lb(&$cslf.chunks[pos].arr, lo);
-            _ec_del_at(&$cslf.chunks[pos].arr, dp);
+            _ec_del_at[uint16](&$cslf.chunks[pos].arr, dp);
             $cslf.chunks[pos].card <- $cslf.chunks[pos].card - 1;
         } $else {
             $var: uint64 v <- lo as uint64;
@@ -5496,7 +5496,7 @@ $impl: RoaringBitmap {
             $cslf.chunks[pos].card <- $cslf.chunks[pos].card - 1;
             $if ($cslf.chunks[pos].card <= _EC_ROARING_MAX_ARR) { $cslf._chunk_to_array(pos); }
         }
-        $if ($cslf.chunks[pos].card == 0) { _ec_del_at(&$cslf.chunks, pos); }
+        $if ($cslf.chunks[pos].card == 0) { _ec_del_at[_EcRoaringChunk](&$cslf.chunks, pos); }
         $ret true;
     }
 

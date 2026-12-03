@@ -794,7 +794,7 @@ $impl: GuavaHashMultimap[K, V] {
                 $var: uint64 i <- 0;
                 $while (i < cur.len()) {
                     $if (cur[i] == v) {
-                        _ej_del_at(&cur, i);
+                        _ej_del_at[V](&cur, i);
                         $if (cur.len() == 0) { $cslf.buckets.remove(k); }
                         $else { $cslf.buckets.put(k, cur); }
                         $cslf.total_entries <- $cslf.total_entries - 1;
@@ -872,7 +872,7 @@ $impl: GuavaArrayListMultimap[K, V] {
                 $var: uint64 i <- 0;
                 $while (i < cur.len()) {
                     $if (cur[i] == v) {
-                        _ej_del_at(&cur, i);
+                        _ej_del_at[V](&cur, i);
                         $if (cur.len() == 0) { $cslf.buckets.remove(k); }
                         $else { $cslf.buckets.put(k, cur); }
                         $cslf.total_entries <- $cslf.total_entries - 1;
@@ -945,7 +945,7 @@ $impl: GuavaTreeMultimap[K, V] {
         $var: $list[V] vs <- $cslf.core.nodes[ni].val;
         $var: uint64 pos <- _ej_lb(&vs, v);
         $if (pos >= vs.len() || !(vs[pos] == v)) { $ret false; }
-        _ej_del_at(&vs, pos);
+        _ej_del_at[V](&vs, pos);
         $if (vs.len() == 0) { $cslf.core.remove(k); }
         $else { $cslf.core.put(k, vs); }
         $cslf.total_entries <- $cslf.total_entries - 1;
@@ -2699,7 +2699,7 @@ $impl: FastutilIntArrayList {
             $ret Result[int64, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
         }
         $var: int64 out <- $cslf.a[idx];
-        _ej_del_at(&$cslf.a, idx);
+        _ej_del_at[int64](&$cslf.a, idx);
         $ret Result[int64, DataStructureError]::Ok(out);
     }
     $mtd: pop_int() -> Option[int64] {
@@ -3113,7 +3113,7 @@ $impl: EclipseUnifiedSet[K] {
         $var: uint64 i <- 0;
         $while (i < $cslf.table[b].chain.len()) {
             $if ($cslf.table[b].chain[i] == k) {
-                _ej_del_at(&$cslf.table[b].chain, i);
+                _ej_del_at[K](&$cslf.table[b].chain, i);
                 $if ($cslf.table[b].chain.len() == 1) {
                     $var: K rem <- $cslf.table[b].chain[0];
                     $cslf.table[b].state <- 1;
@@ -3915,7 +3915,7 @@ $impl: VavrPersistentHashMap[K, V] {
                 sub_id <- $cslf._put_node(ns, es, s1, shift + 5, ei_new, &d2);
             }
             nd.data_map <- nd.data_map & (~bit);
-            _ej_del_at(&nd.kv_idx, di);
+            _ej_del_at[uint64](&nd.kv_idx, di);
             $var: uint64 ni <- _ej_popcnt_u32(nd.node_map & (bit - 1));
             nd.node_map <- nd.node_map | bit;
             _ej_ins_at(&nd.sub_idx, ni, sub_id);
@@ -3969,7 +3969,7 @@ $impl: VavrPersistentHashMap[K, V] {
             $var: uint64 i <- 0;
             $while (i < nd.kv_idx.len()) {
                 $if (es[nd.kv_idx[i]].key == k) {
-                    _ej_del_at(&nd.kv_idx, i);
+                    _ej_del_at[uint64](&nd.kv_idx, i);
                     removed <- true;
                     $var: uint64 nid <- ns.len();
                     ns.push(nd);
@@ -3986,7 +3986,7 @@ $impl: VavrPersistentHashMap[K, V] {
             $var: uint64 ei <- nd.kv_idx[di];
             $if (es[ei].hv == hv && es[ei].key == k) {
                 nd.data_map <- nd.data_map & (~bit);
-                _ej_del_at(&nd.kv_idx, di);
+                _ej_del_at[uint64](&nd.kv_idx, di);
                 removed <- true;
                 $var: uint64 nid2 <- ns.len();
                 ns.push(nd);
@@ -4002,7 +4002,7 @@ $impl: VavrPersistentHashMap[K, V] {
             $if (ns[new_sub].node_map == 0 && ns[new_sub].kv_idx.len() == 1 && !ns[new_sub].is_collision) {
                 $var: uint64 lone_ei <- ns[new_sub].kv_idx[0];
                 nd.node_map <- nd.node_map & (~bit);
-                _ej_del_at(&nd.sub_idx, ni);
+                _ej_del_at[uint64](&nd.sub_idx, ni);
                 $var: uint64 di2 <- _ej_popcnt_u32(nd.data_map & (bit - 1));
                 nd.data_map <- nd.data_map | bit;
                 _ej_ins_at(&nd.kv_idx, di2, lone_ei);

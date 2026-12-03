@@ -703,7 +703,7 @@ $impl: TroveTIntArrayList {
     $mtd: remove_at(offset: uint64) -> int32 {
         $if (offset >= $cslf.data.len()) { $ret $cslf.no_entry_value; }
         $var: int32 prev <- $cslf.data[offset];
-        _sjv_del_at(&$cslf.data, offset);
+        _sjv_del_at[int32](&$cslf.data, offset);
         $ret prev;
     }
 
@@ -793,7 +793,7 @@ $impl: TroveTLongArrayList {
     $mtd: remove_at(offset: uint64) -> int64 {
         $if (offset >= $cslf.data.len()) { $ret $cslf.no_entry_value; }
         $var: int64 prev <- $cslf.data[offset];
-        _sjv_del_at(&$cslf.data, offset);
+        _sjv_del_at[int64](&$cslf.data, offset);
         $ret prev;
     }
 
@@ -2476,7 +2476,7 @@ $impl: LuceneSparseFixedBitSet {
         $var: uint64 nw <- $cslf.blocks[blk].non_zero_words[compact_idx] & ~((1 as uint64) <&s (idx & 63));
         $if (nw == 0) {
             $cslf.blocks[blk].indices_mask <- $cslf.blocks[blk].indices_mask & ~wbit;
-            _sjv_del_at(&$cslf.blocks[blk].non_zero_words, compact_idx);
+            _sjv_del_at[uint64](&$cslf.blocks[blk].non_zero_words, compact_idx);
             $cslf.non_zero_long_count <- $cslf.non_zero_long_count - 1;
         } $else {
             $cslf.blocks[blk].non_zero_words[compact_idx] <- nw;
@@ -3772,7 +3772,9 @@ $impl: DataSketchesThetaSet {
         $if (pos < $cslf.hashes.len() && $cslf.hashes[pos] == hv) { $ret; }
         _sjv_ins_at(&$cslf.hashes, pos, hv);
         $if ($cslf.hashes.len() > $cslf.nominal_k) {
-            $cslf.theta <- $cslf.hashes.pop();
+            $var: uint64 top <- $cslf.hashes[$cslf.hashes.len() - 1];
+            $cslf.hashes.pop();
+            $cslf.theta <- top;
         }
     }
 
