@@ -10,22 +10,22 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
 | naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
-| key | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` |
+| sealing | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
-| 2 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 3 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 4 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 5 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 6 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 7 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 8 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 9 | `mvc` ARM64 and RISC-V back ends, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
-| 10 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 11 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 1 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 2 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 3 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 4 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 5 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 6 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 7 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 8 | `mvc` ARM64 and RISC-V back ends, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
+| 9 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 10 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 11 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` | K list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -78,17 +78,15 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Confirmed by the owner (2026-12-03): enclave report data encodes the key length as 8 bytes little endian, nonce at least 16 bytes. Next pass records it in `docs/non-std/virt`.
 - Elsewhere: `sys_quota_path` has no length check (system libraries, sent); tar reader treats a zero limit as unlimited (service libraries); lists inside structures are shared (compiler VF-02).
 
-### K: installation key limits (pass ended, partly open; `installation-key.md`; owner queued them 2026-12-03)
-- Result 2026-12-03: done: both profiles pass `keys_test`, faster primes, clone marks, container cases in `release-key.yml` (not run yet) and machine test steps, password (release builds), hybrid format and record code. Open: `vetra` forwarding (refused by the permission check, needs the owner), `argon2_gb` traps in development builds (system libraries), suite 2 in `vetrac/encrypt`.
-- Development builds: `sign` and `verify` trap in `pq_mldsa_verify` (sent to the running system libraries pass). Done when `keys_test.vtra` passes in both profiles.
-- Clone detection: look for marks that change on a clone or snapshot of a whole machine (virtual machine generation identifier where the hypervisor offers one, others readable without privilege). A byte exact clone with identical marks cannot be detected from inside: keep `strip` and `renew`, and say so.
-- Containers: test in `release-key.yml` with real containers on the GitHub runner (nothing is installed on the development host). Virtual machine moves and WSL need the owner's machines: write the test steps and keep them listed as untested.
-- Password on the private key: Argon2 based encryption of the private file, with `sign` asking for it and an explicit option for unattended use. Fails closed if the library part is not verified against published vectors.
-- `vetra` forwards the key words to `vetra_key` (`vdk/tools/vcmd`).
-- Sealing uses the installation key: hybrid Ed25519 and ML-DSA signatures (R7-SEAL-09, reserved in the design); existing Ed25519 verification must not weaken. Write the format into `docs/platform/seal`, then build. Signing is still blocked in the sealing item on Argon2.
-- Speed: key generation takes about 35 seconds, nearly all in the two prime searches. Faster arithmetic and sieving; the primes and seeds must stay identical (existing known answers).
+### K: installation key limits (pass ended 2026-12-03, ac8eae127 3a931da44 8e769fdd3; `installation-key.md`)
+- `vetra` does not forward the key words: the change in `vdk/tools/vcmd` was denied by the permission check; waits for the owner.
+- Password commands trap in development builds until `argon2_gb` wraps (system libraries); parameters (19 MiB, 2 passes) can rise only with a faster Argon2.
+- Hybrid suite 2 is not wired into `vetrac/encrypt` writer, parser, trust store or commands; hybrid certificates undefined.
+- Container cases in `release-key.yml` never run; virtual machine and WSL steps untried; exact clones that keep every mark stay undetected.
+- Key tests in `tests/vdk/tools/seal_key` are uncommitted, so `release-key.yml` only warns on GitHub.
 
 ### Y: system libraries (resume list at the top of `system.vcf`)
+- `argon2_gb` in `stdlib/crypto/primitives/hash/argon_kdf.vtra` needs wrapping add and multiply (development builds trap); Argon2 is slow (about 5 s at 19 MiB, 2 passes).
 - Fixed: Ed25519 signing in `_base/crypto` (lost carry), secp256k1 generator and reduction, stdlib Ed25519 field fold and ML-DSA hint use trapping in development builds, AES (core now checked `$const_time`; modes, key wrap, CMAC, GCM, XTS match openssl or published vectors), `_base/os/native_ffi/elf.vtra` compiles.
 - `stdlib/crypto` fails only in `authentication/challenge_response.vtra` (constant time rules: the secret password reaches `auth_printable`, PBKDF2, HMAC and SHA-256, which are not `$const_time`); this also stops `_base/ucf` (which needs `$cls` `$build` too) and `_base` encoding and vetra_net.
 - `_base` facades still failing: algorithm, concurrency, container, diag, generics, hw, mem, os, stdio, sync, sys, time, uda, vetra_lang (references against 0, numbers cast to references, `&uint8` arithmetic, narrowing, unknown types, constants out of range, missing engine imports); pipe and re belong to the engines rewrite.
@@ -129,7 +127,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Refused for lack of a facility: ldaps, StartTLS, authenticated binds, password modify, remote writes, referrals, encrypted mounts, runtime configuration.
 - Ed25519 and SHA-512 pass known answers; no independent review or constant time claim. Stored version numbers are outside the signed statement, so a writer can alter a version undetected.
 
-### S: sealing (`seal-and-cli.md`)
+### S: sealing (running; `seal-and-cli.md`)
 - Certificate chains and the trust file are tested and connected to `vetra seal verify` (710287492; 96 library answers and 79 command checks reported passing).
 - Key store, signing, decryption, rewrap, `keys init` wait on library Argon2 (`$const_time`).
 - Stored release counters, list epochs, installation trust file need the installation key; V9, V14 (negative vector 11), V15; rematerialisation and cache. Command line work is in list C.
@@ -150,6 +148,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Not checked yet: virtual machine, executor, interpreter, debugger, most libraries, naming and network clients, kernels, sealing and curve tools, seed, translation front ends, most engines, lookups, virtualization, most back ends; no fuzzing.
 
 ## For the owner
+- Key words in `vetra`: allow the `vcmd` edits the permission check denied (forwarding in `matrix/protect.vtra`, a build line in `build_front.sh`, help in `utility.vtra`, rows in `command-line.md`, and the matrix test expecting `keys init` to be refused)?
 - Runtime: confirm the release signature label "vetra-seal/v1/release" (zero byte, SHA-256 of `release.sums`), chosen by the agent for VF-18.
 - Installation key (owner choice 2026-12-03: made at install time): built (`vetra_key`, `release-key.yml`, wired into `release.yml` and `bootstrap.yml`). Open, see `installation-key.md` section 7; an exact clone with identical marks cannot be detected (`strip` or `renew`); the workflows have not run on GitHub.
 - Tests: clean up `tests/` and commit the Vetra tests (only 6 of 553 `.vtra` files are tracked; tracked Python and shell files fail the `testing.yml` folder check)? (no agent can settle these)
