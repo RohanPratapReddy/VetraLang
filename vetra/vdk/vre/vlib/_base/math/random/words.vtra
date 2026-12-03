@@ -1,0 +1,36 @@
+$lang: 6;
+# Random bits and bytes from the integer engine, and draws from a kernel density estimate.
+$import: ../../../stdlib/math/numerics/base/prng;
+$import: ../../../stdlib/math/numerics/float/scalar/core;
+$import: ./variates;
+
+# the top bits of one output; more than sixty four bits are not offered
+$fn: random_bits(engine: &mut NumXoshiro, count: uint64) -> Option[uint64] {
+    $if (count > 64) { $ret Option[uint64]::None; }
+    $if (count == 0) { $ret Option[uint64]::Some(0); }
+    $ret Option[uint64]::Some(num_xoshiro_next(engine) >> (64 - count));
+}
+
+# bytes from a statistical engine; not for secrets
+$fn: random_bytes(engine: &mut NumXoshiro, count: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 word <- 0;
+    $var: uint64 left <- 0;
+    $while (out.len() < count) {
+        $if (left == 0) { word <- num_xoshiro_next(engine); left <- 8; }
+        out.push((word & 255) as uint8);
+        word <- word >> 8;
+        left <- left - 1;
+    }
+    $ret out;
+}
+
+# one draw from the density estimate with a normal kernel: a sample point chosen evenly, plus normal noise of
+# the bandwidth. Not a number for an empty sample or a bandwidth that is not positive.
+$fn: random_kernel_draw(source: Fn() -> float64, sample: &$list[float64], bandwidth: float64) -> float64 {
+    $if (sample.len() == 0 || !(bandwidth > 0.0)) { $ret num_f_nan(); }
+    $var: Fn() -> float64 next <- source;
+    $var: uint64 pick <- (next() * (sample.len() as float64)) as uint64;
+    $if (pick >= sample.len()) { pick <- sample.len() - 1; }
+    $ret variate_normal(source, sample[pick], bandwidth);
+}

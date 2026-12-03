@@ -1,0 +1,105 @@
+$lang: 6;
+# Small floating point operations: exact integer range, clamping by size, positive difference, whole powers and
+# the neighbouring single and half precision values.
+$import: ../../../stdlib/math/numerics/float/scalar/core;
+
+$const: float64 _FF_EXACT <- 9007199254740991.0;
+
+# an integer whose neighbours are all distinct doubles
+$fn: float_is_safe_integer(x: float64) -> bool { $ret num_isfinite(x) && num_trunc(x) == x && fabs(x) <= _FF_EXACT; }
+
+# keeps the sign and limits the size; a limit that is negative or not a number gives not a number
+$fn: float_clamp_size(x: float64, limit: float64) -> float64 {
+    $if (!(limit >= 0.0)) { $ret num_f_nan(); }
+    $if (x > limit) { $ret limit; }
+    $if (x < 0.0 - limit) { $ret 0.0 - limit; }
+    $ret x;
+}
+
+$fn: float_positive_difference(x: float64, y: float64) -> float64 {
+    $if (x != x || y != y) { $ret num_f_nan(); }
+    $if (x > y) { $ret x - y; }
+    $ret 0.0;
+}
+
+# repeated squaring; rounding errors accumulate with the size of the exponent
+$fn: float_integer_power(x: float64, n: int64) -> float64 {
+    $var: uint64 left <- n as uint64;
+    $if (n < 0) { left <- 0 - (n as uint64); }
+    $var: float64 out <- 1.0;
+    $var: float64 square <- x;
+    $while (left > 0) {
+        $if ((left & 1) != 0) { out <- out * square; }
+        square <- square * square;
+        left <- left >> 1;
+    }
+    $if (n < 0) { $ret 1.0 / out; }
+    $ret out;
+}
+
+$fn:"_ff_single_bits"(float32 x) -> uint32 { $var: float32 v <- x; $var: &uint32 p <- (&v) as &uint32; $ret *p; }
+$fn:"_ff_single_from"(uint32 b) -> float32 { $var: uint32 v <- b; $var: &float32 p <- (&v) as &float32; $ret *p; }
+
+# the single precision value next to x on the way to y; equal values give y
+$fn: float_next_single(x: float32, y: float32) -> float32 {
+    $if (x != x || y != y) { $ret x + y; }
+    $if (x == y) { $ret y; }
+    $if (x == 0.0) {
+        $var: uint32 least <- 1;
+        $if (y < 0.0) { least <- 2147483649; }
+        $ret _ff_single_from(least);
+    }
+    $var: uint32 bits <- _ff_single_bits(x);
+    $if ((y > x) == (x > 0.0)) { $ret _ff_single_from(bits + 1); }
+    $ret _ff_single_from(bits - 1);
+}
+
+# the nearest half precision encoding of a value, ties to even; values past the largest finite one give infinity
+$fn: float_to_half_bits(x: float64) -> uint16 {
+    $var: float64 v <- x;
+    $var: &uint64 p <- (&v) as &uint64;
+    $var: uint64 bits <- *p;
+    $var: uint64 sign <- (bits >> 48) & 32768;
+    $var: int64 exponent <- ((bits >> 52) & 2047) as int64;
+    $var: uint64 fraction <- bits & 4503599627370495;
+    $if (exponent == 2047) {
+        $if (fraction != 0) { $ret (sign | 32256) as uint16; }
+        $ret (sign | 31744) as uint16;
+    }
+    $var: int64 half <- exponent - 1023 + 15;
+    $if (half >= 31) { $ret (sign | 31744) as uint16; }
+    $var: uint64 full <- fraction;
+    $if (exponent != 0) { full <- full | 4503599627370496; }
+    $var: uint64 drop <- 42;
+    $var: uint64 base <- 0;
+    $if (half <= 0) {
+        # subnormal results lose one further bit for every step below the normal range
+        $if (half < -10) { $ret sign as uint16; }
+        drop <- (43 - half) as uint64;
+    } $else {
+        full <- fraction;
+        base <- (half as uint64) << 10;
+    }
+    $var: uint64 kept <- full >> drop;
+    $var: uint64 rest <- full & ((1 << drop) - 1);
+    $var: uint64 middle <- 1 << (drop - 1);
+    $if (rest > middle || (rest == middle && (kept & 1) == 1)) { kept <- kept + 1; }
+    $ret (sign | (base + kept)) as uint16;
+}
+
+$fn: float_from_half_bits(bits: uint16) -> float64 {
+    $var: uint64 b <- bits as uint64;
+    $var: int64 exponent <- ((b >> 10) & 31) as int64;
+    $var: float64 fraction <- (b & 1023) as float64;
+    $var: float64 size <- 0.0;
+    $if (exponent == 31) {
+        $if ((b & 1023) != 0) { $ret num_f_nan(); }
+        size <- 1.0 / 0.0;
+    } $else $if (exponent == 0) {
+        size <- fraction * float_integer_power(2.0, -24);
+    } $else {
+        size <- (1024.0 + fraction) * float_integer_power(2.0, exponent - 25);
+    }
+    $if (b >= 32768) { $ret 0.0 - size; }
+    $ret size;
+}

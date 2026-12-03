@@ -183,3 +183,62 @@ $fn: int_divide_wide(high: uint64, low: uint64, divisor: uint64) -> Option[WideQ
     }
     $ret Option[WideQuotient]::Some(WideQuotient { quotient: quotient, remainder: rest });
 }
+
+$struct: SignedPair { int64 value; bool overflowed; }
+
+# the only quotient that does not fit is the lowest value over minus one. None for a zero divisor.
+$fn: int_overflowing_divide(a: int64, b: int64) -> Option[SignedPair] {
+    $if (b == 0) { $ret Option[SignedPair]::None; }
+    $if (a == _MS_LOWEST && b == -1) { $ret Option[SignedPair]::Some(SignedPair { value: a, overflowed: true }); }
+    $ret Option[SignedPair]::Some(SignedPair { value: a / b, overflowed: false });
+}
+
+$fn: int_overflowing_remainder(a: int64, b: int64) -> Option[SignedPair] {
+    $if (b == 0) { $ret Option[SignedPair]::None; }
+    $if (a == _MS_LOWEST && b == -1) { $ret Option[SignedPair]::Some(SignedPair { value: 0, overflowed: true }); }
+    $ret Option[SignedPair]::Some(SignedPair { value: a % b, overflowed: false });
+}
+
+# the power modulo the word size, and whether the true power does not fit
+$fn: int_overflowing_power(base: uint64, exponent: uint64) -> WordOverflow {
+    $var: uint64 out <- 1;
+    $var: uint64 square <- base;
+    $var: uint64 left <- exponent;
+    $var: bool over <- false;
+    $var: bool square_over <- false;
+    $while (left > 0) {
+        $if ((left & 1) != 0) {
+            $if (square_over || (square != 0 && out > _MS_WORD / square)) { over <- true; }
+            out <- out * square;
+        }
+        left <- left >> 1;
+        $if (left > 0) {
+            $if (square != 0 && square > _MS_WORD / square) { square_over <- true; }
+            square <- square * square;
+        }
+    }
+    $ret WordOverflow { value: out, overflowed: over };
+}
+
+# shifts of the full width or more give zero
+$fn: int_unbounded_shift_left(a: uint64, bits: uint64) -> uint64 {
+    $if (bits >= 64) { $ret 0; }
+    $ret a << bits;
+}
+
+$fn: int_unbounded_shift_right(a: uint64, bits: uint64) -> uint64 {
+    $if (bits >= 64) { $ret 0; }
+    $ret a >> bits;
+}
+
+# shifts by the amount taken modulo the width
+$fn: int_wrapping_shift_left(a: uint64, bits: uint64) -> uint64 { $ret a << (bits & 63); }
+$fn: int_wrapping_shift_right(a: uint64, bits: uint64) -> uint64 { $ret a >> (bits & 63); }
+
+# the size of a signed value as an unsigned one, which always fits
+$fn: int_unsigned_size(a: int64) -> uint64 {
+    $if (a >= 0) { $ret a as uint64; }
+    $ret 0 - (a as uint64);
+}
+
+$fn: int_wrapping_absolute(a: int64) -> int64 { $ret int_unsigned_size(a) as int64; }

@@ -887,4 +887,17 @@ $fn: decimal_compare_total(a: DecimalVal, b: DecimalVal) -> DecimalOrdering {
     $ret DecimalOrdering::Equal;
 }
 
+
+# the context of the interchange format of the given width in bits: a multiple of thirty two up to five hundred
+# and twelve
+$fn: decimal_interchange_context(bits: uint64) -> Option[DecimalContext] {
+    $if (bits == 0 || bits > 512 || bits % 32 != 0) { $ret Option[DecimalContext]::None; }
+    $var: int64 emax <- 3;
+    $var: uint64 i <- 0;
+    $while (i < bits / 16 + 3) { emax <- emax * 2; i <- i + 1; }
+    $ret Option[DecimalContext]::Some(DecimalContext {
+        precision: (9 * bits / 32 - 2) as uint32, rounding: DecimalRounding::RoundHalfEven, emax: emax, emin: 1 - emax
+    });
+}
+
 $export:$all
