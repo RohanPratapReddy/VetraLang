@@ -2,24 +2,30 @@ $lang: 6;
 # ============================================================================
 # engines/security/types
 # ============================================================================
-# Error bands E7020..E7039, E7420..E7439, E9860..E9899
+# Error band E9860..E9879 (docs/engines/security-and-cryptography.md Section 12). Codes 9860..9875 are the names of the
+# document; 9876..9879 are used here for the key exchange and for operations this package does not implement.
 
-$enum: SecError : uint16 {
-    Ok <- 0,
-    InvalidKeyLen <- 7020,
-    InvalidNonceLen <- 7021,
-    AuthTagMismatch <- 7022,
-    WeakEntropy <- 7420,
-    ForkEpochMismatch <- 7421,
-    EnclaveViolation <- 9860,
-    AttestationFailed <- 9861,
-    InvalidKexTransition <- 9880
-}
-
-$enum: CipherSuite : uint8 {
-    ChaCha20Poly1305 <- 0,
-    Sha256Hmac <- 1,
-    HkdfSha256 <- 2
+$enum: SecurityEngineError : uint16 {
+    ERR_SECENG_SECRET_BRANCH <- 9860,
+    ERR_SECENG_SECRET_INDEX <- 9861,
+    ERR_SECENG_VARIABLE_LATENCY <- 9862,
+    ERR_SECENG_SECRET_LOOP_BOUND <- 9863,
+    ERR_SECENG_CALLS_VARIABLE_TIME <- 9864,
+    ERR_SECENG_SECRET_LEAK_SINK <- 9865,
+    ERR_SECENG_SECRET_IN_CHECKPOINT <- 9866,
+    ERR_SECENG_SECRET_TIER <- 9867,
+    ERR_SECENG_MLOCK_LIMIT <- 9868,
+    ERR_SECENG_ENTROPY_UNAVAILABLE <- 9869,
+    ERR_SECENG_TEST_RNG_IN_RELEASE <- 9870,
+    ERR_SECENG_TEE_TOO_OLD <- 9871,
+    ERR_SECENG_ATTEST_UNTRUSTED <- 9872,
+    ERR_SECENG_ATTEST_STALE <- 9873,
+    ERR_SECENG_RATE_LIMITED <- 9874,
+    ERR_SECENG_TAMPER <- 9875,
+    ERR_SECENG_BAD_TRANSITION <- 9876,
+    ERR_SECENG_BAD_KEY <- 9877,
+    ERR_SECENG_CONFIRM_MISMATCH <- 9878,
+    ERR_SECENG_UNSUPPORTED <- 9879
 }
 
 $enum: EnclaveKind : uint8 {
@@ -28,6 +34,11 @@ $enum: EnclaveKind : uint8 {
     SgxTdx <- 2,
     SevSnp <- 3,
     ArmCca <- 4
+}
+
+$enum: KexRole : uint8 {
+    Initiator <- 1,
+    Responder <- 2
 }
 
 $enum: KexState : uint8 {
@@ -39,17 +50,21 @@ $enum: KexState : uint8 {
     Faulted <- 5
 }
 
+# States of the crypto session machine (Section 8).
+$enum: SessionState : uint8 {
+    Uninitialized <- 0,
+    Authenticated <- 1,
+    Revoked <- 2,
+    EnclaveAttested <- 3,
+    KeyRotated <- 4,
+    ZeroizedHalted <- 5
+}
+
 $struct: AttestationQuote {
     EnclaveKind kind;
     $list[uint8] measurement;
     $list[uint8] signature;
     uint64 timestamp_epoch;
-}
-
-$struct: KeyMaterial {
-    $list[uint8] key;
-    uint64 epoch;
-    bool zeroized;
 }
 
 $export: $all;

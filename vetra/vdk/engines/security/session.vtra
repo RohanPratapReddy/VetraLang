@@ -1,0 +1,108 @@
+$lang: 6;
+# ============================================================================
+# engines/security/session
+# ============================================================================
+# Crypto session state machine of docs/engines/security-and-cryptography.md Section 8: authenticated session, optional
+# enclave attestation, key update by HKDF with the old key wiped, revocation and verified zeroization.
+$import: ./types;
+$import: ../../vre/vlib/_base/crypto/vpi::{ zeroize_bytes, HkdfSha256, HashKdfError };
+
+$struct: CryptoSession {
+    SessionState state;
+    $list[uint8] key;
+    uint64       key_epoch;
+    uint64       invocations;
+    uint64       max_invocations;
+}
+
+$impl: CryptoSession {
+    $fn: new(max_invocations: uint64) -> CryptoSession {
+        $ret CryptoSession { state: SessionState::Uninitialized, key: [], key_epoch: 0, invocations: 0, max_invocations: max_invocations };
+    }
+
+    $mtd: live() -> bool {
+        $ret $cslf.state == SessionState::Authenticated || $cslf.state == SessionState::EnclaveAttested || $cslf.state == SessionState::KeyRotated;
+    }
+
+    # `session_key` is the key of an exchange whose peer was verified (KexSession::key).
+    $mtd: authenticate(session_key: $list[uint8]) -> Result[void, SecurityEngineError] {
+        $if ($cslf.state != SessionState::Uninitialized) {
+            $ret Result[void, SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_BAD_TRANSITION);
+        }
+        $if (session_key.len() != 32) {
+            $ret Result[void, SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_BAD_KEY);
+        }
+        $cslf.key <- session_key;
+        $cslf.state <- SessionState::Authenticated;
+        $ret Result[void, SecurityEngineError]::Ok(void);
+    }
+
+    # `verdict` is the result of verify_attestation_quote; a failed verification is passed through unchanged.
+    $mtd: attest(verdict: Result[void, SecurityEngineError]) -> Result[void, SecurityEngineError] {
+        $if ($cslf.state != SessionState::Authenticated) {
+            $ret Result[void, SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_BAD_TRANSITION);
+        }
+        $match: verdict {
+            Result[void, SecurityEngineError]::Ok(_) => { $cslf.state <- SessionState::EnclaveAttested; },
+            Result[void, SecurityEngineError]::Err(e) => { $ret Result[void, SecurityEngineError]::Err(e); }
+        }
+        $ret Result[void, SecurityEngineError]::Ok(void);
+    }
+
+    # Counts one use of the key; refuses the use that would pass the limit until the key is rotated.
+    $mtd: use_key() -> Result[$list[uint8], SecurityEngineError] {
+        $if (!$cslf.live()) { $ret Result[$list[uint8], SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_BAD_TRANSITION); }
+        $if ($cslf.invocations >= $cslf.max_invocations) {
+            $ret Result[$list[uint8], SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_RATE_LIMITED);
+        }
+        $cslf.invocations <- $cslf.invocations + 1;
+        $ret Result[$list[uint8], SecurityEngineError]::Ok($cslf.key);
+    }
+
+    $mtd: rotate() -> Result[void, SecurityEngineError] {
+        $if ($cslf.state != SessionState::EnclaveAttested && $cslf.state != SessionState::KeyRotated && $cslf.state != SessionState::Authenticated) {
+            $ret Result[void, SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_BAD_TRANSITION);
+        }
+        $var: $list[uint8] salt <- [];
+        $var: uint64 next <- $cslf.key_epoch + 1;
+        $var: uint32 b <- 0;
+        $while (b < 8) { salt.push(((next >&s (b * 8)) & 255) as uint8); b <- b + 1; }
+        # "key update"
+        $var: $list[uint8] label <- [107, 101, 121, 32, 117, 112, 100, 97, 116, 101];
+        $match: HkdfSha256::derive(&salt, &$cslf.key, &label, 32) {
+            Result[$list[uint8], HashKdfError]::Ok(k) => {
+                zeroize_bytes(&mut $cslf.key);
+                $cslf.key <- k;
+                $cslf.key_epoch <- next;
+                $cslf.invocations <- 0;
+                $cslf.state <- SessionState::KeyRotated;
+                $ret Result[void, SecurityEngineError]::Ok(void);
+            },
+            Result[$list[uint8], HashKdfError]::Err(_) => {}
+        }
+        $ret Result[void, SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_BAD_KEY);
+    }
+
+    # Revocation wipes the key at once.
+    $mtd: revoke() -> Result[void, SecurityEngineError] {
+        $if (!$cslf.live()) { $ret Result[void, SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_BAD_TRANSITION); }
+        zeroize_bytes(&mut $cslf.key);
+        $cslf.state <- SessionState::Revoked;
+        $ret Result[void, SecurityEngineError]::Ok(void);
+    }
+
+    # Terminal state, entered only after reading the wiped key back as all zero.
+    $mtd: halt() -> Result[void, SecurityEngineError] {
+        $if ($cslf.state != SessionState::Revoked) {
+            $ret Result[void, SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_BAD_TRANSITION);
+        }
+        $var: uint8 any <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.key.len()) { any <- any | $cslf.key[i]; i <- i + 1; }
+        $if (any != 0) { $ret Result[void, SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_TAMPER); }
+        $cslf.state <- SessionState::ZeroizedHalted;
+        $ret Result[void, SecurityEngineError]::Ok(void);
+    }
+}
+
+$export: $all;

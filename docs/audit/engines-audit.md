@@ -154,3 +154,11 @@ Everything removed is recoverable from f83282bf (paths there start with `vetra/v
 | Path (under `vetra/vdk`) | Name | Reason | Replacement |
 | :--- | :--- | :--- | :--- |
 | `engines/math/calculus/grad/vpi.vtra` | `GRAD_ENGINE_NAME` (older value) | name clash when the two facades merged, never read | `GRAD_ENGINE_NAME` in `grad/config.vtra` |
+| `engines/security/const_time.vtra` | `ct_select_u64`, `ct_eq_u8_list`, `secure_zero_u8`, `secure_zero_key` | duplicates, selects branched on a bool | `ct_select_u64`, `ct_bytes_eq`, `zeroize_bytes` in `_base/crypto/core` |
+| `engines/security/const_time.vtra` | `ct_select_u8`, `ct_swap_u64` | no caller | `ct_select_u64` (a swap is two selects) |
+| `engines/security/primitives.vtra` | `sha256_bytes`, `hmac_sha256`, `hkdf_extract`, `hkdf_expand`, `chacha20_block`, `chacha20_xor` and helpers | duplicates | `Sha256Hasher`, `HmacSha256`, `HkdfSha256`, `ChaCha20Cipher` in `_base/crypto` |
+| `engines/security/primitives.vtra` | `aead_seal`, `aead_open` | toy construction | `ChaCha20Poly1305Aead` in `_base/crypto` |
+| `engines/security/primitives.vtra` | `CsprngState` | SplitMix64 presented as a CSPRNG | `ChaCha20Csprng` in `_base/crypto` |
+| `engines/security/enclave_kex.vtra` | `KexFsm`, `KeyMaterial` | no key exchange | `KexSession` (`security/key_exchange.vtra`) |
+| `engines/security/enclave_kex.vtra` | `verify_attestation_quote` (old) | accepted any 32 byte signature | `security/attestation.vtra`, refuses with `ERR_SECENG_UNSUPPORTED` |
+| `engines/security/types.vtra` | `SecError`, `CipherSuite` | codes clashed with the document's band | `SecurityEngineError` |

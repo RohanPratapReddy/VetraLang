@@ -1,0 +1,32 @@
+$lang: 6;
+# ============================================================================
+# engines/security/attestation
+# ============================================================================
+# Checks of an attestation quote. The measurement and the age are checked here. Verifying the signature needs the
+# vendor certificate chain or a public key signature check, which no library here provides, so a quote that passes the
+# other checks is still refused with ERR_SECENG_UNSUPPORTED. Nothing returns success.
+$import: ./types;
+$import: ../../vre/vlib/_base/crypto/vpi::{ ct_bytes_eq };
+
+$struct: EnclaveSandboxPolicy {
+    EnclaveKind kind;
+    bool allow_net;
+    bool allow_fs;
+    bool mlock_keys;
+    uint64 max_mem_bytes;
+}
+
+$fn: verify_attestation_quote(q: &AttestationQuote, expected_measurement: &$list[uint8], now_epoch: uint64, max_age: uint64) -> Result[void, SecurityEngineError] {
+    $if (q.kind == EnclaveKind::None || expected_measurement.len() == 0) {
+        $ret Result[void, SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_ATTEST_UNTRUSTED);
+    }
+    $if (!ct_bytes_eq(&q.measurement, expected_measurement)) {
+        $ret Result[void, SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_ATTEST_UNTRUSTED);
+    }
+    $if (q.timestamp_epoch > now_epoch || now_epoch - q.timestamp_epoch > max_age) {
+        $ret Result[void, SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_ATTEST_STALE);
+    }
+    $ret Result[void, SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_UNSUPPORTED);
+}
+
+$export: $all;
