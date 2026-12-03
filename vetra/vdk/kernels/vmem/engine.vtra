@@ -2383,6 +2383,40 @@ $const: int64 GC_N_MOVED <- 152;
 $const: int64 GC_REGIONS <- 160;
 $const: int64 GC_SIZE <- 512;
 $const: int64 GCL_CAP <- 65536;
+# the collector block holds the lists (offsets above), then the keys of Section 7.3 and the counters
+$const: int64 GC_K_TENURE <- 192;
+$const: int64 GC_K_POLICY <- 200;
+$const: int64 GC_K_PAUSE <- 208;
+$const: int64 GC_K_CARD <- 216;
+$const: int64 GC_K_THREADS <- 224;
+$const: int64 GC_K_TRIGGER <- 232;
+$const: int64 GC_K_YOUNG_BYTES <- 240;
+$const: int64 GC_YOUNG_LIVE <- 248;
+$const: int64 GC_POOL <- 256;
+$const: int64 GC_BYTES_BACK <- 264;
+$const: int64 GC_CYCLES <- 272;
+$const: int64 GC_REFUSED <- 280;
+$const: int64 GC_DEAD <- 296;
+$const: int64 GC_N_DEAD <- 304;
+$const: int64 GC_EVACUATIONS <- 312;
+$const: int64 GC_REAPING <- 320;
+$const: int64 GC_SCAN <- 328;
+$const: int64 GC_N_SCAN <- 336;
+$const: int64 GCP_MARK_SWEEP <- 0;
+$const: int64 GCP_CONCURRENT_MARK_COMPACT <- 1;
+$const: int64 GCP_REGION_EVACUATE <- 2;
+$const: int64 GC_SMALL_SLOTS <- 62;
+$const: int64 GC_MAX_SLOTS <- 4194304;
+$const: int64 GC_LARGE_BYTES <- 1048576;
+$const: int64 GCH_OLD <- 4294967296;
+$const: int64 GCH_MARK <- 8589934592;
+$const: int64 GCH_LARGE <- 17179869184;
+$const: int64 GCH_REMEMBERED <- 34359738368;
+$const: int64 GCH_DEAD <- 68719476736;
+$const: int64 GCH_VISIT <- 137438953472;
+
+$fn: vm_gc_default_young() -> int64 { $ret vm_clamp_range(vm_rd(vm_tier(VM_T2_DRAM), TD_BUDGET) / 16, 1048576, 67108864); }
+$fn: vm_clamp_range(int64 v, int64 lo, int64 hi) -> int64 { $if (v < lo) { $ret lo; } $if (v > hi) { $ret hi; } $ret v; }
 $fn: vm_gc_block() -> ptr {
     $var: ptr c <- vm_ctl();
     $var: int64 b <- vm_rd(c, VC_AUX + 448);
@@ -2393,82 +2427,143 @@ $fn: vm_gc_block() -> ptr {
         vm_wr(g, GC_YOUNG, vm_map_chain(GCL_CAP * 8) as int64);
         vm_wr(g, GC_OLD, vm_map_chain(GCL_CAP * 8) as int64);
         vm_wr(g, GC_ROOTS, vm_map_chain(4096 * 8) as int64);
-        vm_wr(g, GC_REMEMBERED, vm_map_chain(16384 * 8) as int64);
+        vm_wr(g, GC_REMEMBERED, vm_map_chain(GCL_CAP * 8) as int64);
         vm_wr(g, GC_STACK, vm_map_chain(GCL_CAP * 8) as int64);
-        vm_wr(g, GC_NURSERY, 4096); vm_wr(g, 192, 2); vm_wr(g, 200, 1); vm_wr(g, 208, 200); vm_wr(g, 216, 512); vm_wr(g, 224, 1); vm_wr(g, 232, 700); vm_wr(g, 240, 67108864);
+        vm_wr(g, GC_DEAD, vm_map_chain(GCL_CAP * 8) as int64);
+        vm_wr(g, GC_SCAN, vm_map_chain(GCL_CAP * 8) as int64);
+        vm_wr(g, GC_NURSERY, GCL_CAP - 2);
+        vm_wr(g, GC_K_TENURE, 2);
+        vm_wr(g, GC_K_POLICY, GCP_CONCURRENT_MARK_COMPACT);
+        vm_wr(g, GC_K_PAUSE, 200);
+        vm_wr(g, GC_K_CARD, 512);
+        vm_wr(g, GC_K_THREADS, vm_clamp_range(vm_rd(vm_cap(), CP_CPU_COUNT) / 8, 1, 64));
+        vm_wr(g, GC_K_TRIGGER, 700);
+        vm_wr(g, GC_K_YOUNG_BYTES, vm_gc_default_young());
         vm_wr(g, GC_MOVED_FROM, vm_map_chain(4096 * 16) as int64);
         vm_wr(g, GC_REGIONS, vm_map_chain(256 * 64) as int64);
     }
     $ret vm_p(b);
 }
 $fn: vm_gc_hdr(ptr tr) -> ptr { $ret vm_p(vm_row_phys(tr)); }
-# slots: at most 62 so that one bitmap word names the references
-$fn: vm_gc_alloc(int64 tenant, int64 nslots, int64 refmask) -> int64 {
-    $if (nslots < 0 || nslots > 62) { $ret vm_fail(VM_E_SIZE_OVERFLOW); }
-    $var: ptr g <- vm_gc_block();
-    $if (vm_rd(g, GC_N_YOUNG) >= GCL_CAP - 1) { vm_gc_minor(); }
-    $if (vm_rd(g, GC_N_YOUNG) >= GCL_CAP - 1) { $ret vm_fail(VM_E_ELASTIC_ROUTE_SATURATED); }
-    $var: int64 h <- vm_alloc_ex(tenant, 16 + nslots * 8, VM_T2_DRAM, 8, VM_F_GC_MANAGED | VM_F_NO_COMPRESS, 0);
-    $if (h < 0) {
-        # a failed allocation is the moment of a collection: one minor cycle, then once more
-        vm_gc_minor();
-        h <- vm_alloc_ex(tenant, 16 + nslots * 8, VM_T2_DRAM, 8, VM_F_GC_MANAGED | VM_F_NO_COMPRESS, 0);
-        $if (h < 0) { $ret h; }
-    }
-    $var: ptr tr <- vm_tt_find(h);
-    $var: ptr o <- vm_gc_hdr(tr);
-    vm_wr32(o, 0, nslots);
-    vm_wr(o, 8, refmask & ((1 <&s nslots) - 1));
-    vm_wr(g, GC_N_YOUNG, vm_rd(g, GC_N_YOUNG) + 1);
-    vm_wr(vm_p(vm_rd(g, GC_YOUNG)), (vm_rd(g, GC_N_YOUNG) - 1) * 8, h);
-    vm_note_write(vm_rd(tr, TR_TIER), vm_row_phys(tr), 16);
-    $ret h;
-}
-# header words: slot count (low 32 bits of word 0), generation (bit 32), mark (bit 33), age (bits 40-47)
-$fn: vm_gc_is_old(ptr o) -> bool { $ret ((vm_rd(o, 0) >&s 32) & 1) == 1; }
-$fn: vm_gc_marked(ptr o) -> bool { $ret ((vm_rd(o, 0) >&s 33) & 1) == 1; }
-$fn: vm_gc_set_mark(ptr o, int64 m) -> void {
+# header: word 0 holds the slot count (low 32 bits), the flags above it, the age (bits 40 to 47) and the base two logarithm of the card (bits 48 to 55); word 1 names the
+# reference slots (a bit per slot for a small object, nonzero means every slot for a large one); then the slots, then for a large object one byte per card
+$fn: vm_gc_flag(ptr o, int64 f) -> bool { $ret (vm_rd(o, 0) & f) != 0; }
+$fn: vm_gc_flag_set(ptr o, int64 f, int64 on) -> void {
     $var: int64 w <- vm_rd(o, 0);
-    $if (m == 1) { w <- w | (1 <&s 33); } $else { w <- w & (0 - 1 - (1 <&s 33)); }
+    $if (on != 0) { w <- w | f; } $else { w <- w & (0 - 1 - f); }
     vm_wr(o, 0, w);
 }
+$fn: vm_gc_is_old(ptr o) -> bool { $ret vm_gc_flag(o, GCH_OLD); }
+$fn: vm_gc_marked(ptr o) -> bool { $ret vm_gc_flag(o, GCH_MARK); }
+$fn: vm_gc_set_mark(ptr o, int64 m) -> void { vm_gc_flag_set(o, GCH_MARK, m); }
 $fn: vm_gc_age(ptr o) -> int64 { $ret (vm_rd(o, 0) >&s 40) & 255; }
 $fn: vm_gc_set_age(ptr o, int64 a) -> void { vm_wr(o, 0, (vm_rd(o, 0) & (0 - 1 - (255 <&s 40))) | (a <&s 40)); }
 $fn: vm_gc_slots(ptr o) -> int64 { $ret vm_rd32(o, 0); }
+$fn: vm_gc_card_shift(ptr o) -> int64 { $ret (vm_rd(o, 0) >&s 48) & 255; }
+$fn: vm_gc_cards(ptr o) -> int64 { $ret ((vm_gc_slots(o) * 8 - 1) >&s vm_gc_card_shift(o)) + 1; }
+$fn: vm_gc_card_ptr(ptr o) -> ptr { $ret o + 16 + vm_gc_slots(o) * 8; }
+$fn: vm_gc_is_ref(ptr o, int64 i) -> bool {
+    $if (vm_gc_flag(o, GCH_LARGE)) { $ret vm_rd(o, 8) != 0; }
+    $ret ((vm_rd(o, 8) >&s i) & 1) == 1;
+}
 $fn: vm_gc_obj(int64 h) -> ptr {
+    $if (h <= 0) { $ret 0 as ptr; }
     $var: ptr tr <- vm_tt_find(h);
     $if (tr as int64 == 0 || vm_row_has(tr, VM_F_FREED) || !vm_row_has(tr, VM_F_GC_MANAGED)) { $ret 0 as ptr; }
     $ret vm_gc_hdr(tr);
 }
+$fn: vm_gc_bytes_of(int64 h) -> int64 { $var: ptr tr <- vm_tt_find(h); $if (tr as int64 == 0) { $ret 0; } $ret vm_rd(tr, TR_LEN); }
+$fn: vm_gc_new(int64 tenant, int64 nslots, int64 refmask, int64 large) -> int64 {
+    $var: ptr g <- vm_gc_block();
+    $var: int64 shift <- vm_bitlen(vm_rd(g, GC_K_CARD) - 1);
+    $var: int64 bytes <- 16 + nslots * 8;
+    $if (large != 0) { bytes <- bytes + ((nslots * 8 - 1) >&s shift) + 1; }
+    $var: int64 old <- 0;
+    $if (bytes > GC_LARGE_BYTES) { old <- 1; }
+    # the nursery is a budget of bytes: when it is spent a minor cycle runs before the next object
+    $if (old == 0 && (vm_rd(g, GC_YOUNG_LIVE) + bytes > vm_rd(g, GC_K_YOUNG_BYTES) || vm_rd(g, GC_N_YOUNG) >= GCL_CAP - 1) && vm_rd(g, GC_REAPING) == 0 && vm_rd(g, GC_PHASE) == 0) { vm_gc_minor(); }
+    $if (vm_rd(g, GC_N_YOUNG) >= GCL_CAP - 1 || vm_rd(g, GC_N_OLD) >= GCL_CAP - 1) { $ret vm_fail(VM_E_ELASTIC_ROUTE_SATURATED); }
+    $var: int64 h <- vm_alloc_ex(tenant, bytes, VM_T2_DRAM, 8, VM_F_GC_MANAGED | VM_F_NO_COMPRESS, 0);
+    $if (h < 0) {
+        # a failed allocation is the moment of a collection: one full cycle, then once more
+        $if (vm_rd(g, GC_REAPING) == 0 && vm_rd(g, GC_PHASE) == 0) { vm_gc_major(); }
+        h <- vm_alloc_ex(tenant, bytes, VM_T2_DRAM, 8, VM_F_GC_MANAGED | VM_F_NO_COMPRESS, 0);
+        $if (h < 0) { $ret h; }
+    }
+    $var: ptr tr <- vm_tt_find(h);
+    $var: ptr o <- vm_gc_hdr(tr);
+    vm_wr(o, 0, nslots);
+    $if (large != 0) { vm_wr(o, 0, nslots | GCH_LARGE | (shift <&s 48)); vm_wr(o, 8, refmask); }
+    $else { vm_wr(o, 8, refmask & ((1 <&s nslots) - 1)); }
+    # an object born while marking runs is born marked
+    $if (vm_rd(g, GC_PHASE) != 0) { vm_gc_flag_set(o, GCH_MARK, 1); }
+    $if (old != 0) {
+        vm_gc_flag_set(o, GCH_OLD, 1);
+        vm_wr(vm_p(vm_rd(g, GC_OLD)), vm_rd(g, GC_N_OLD) * 8, h); vm_wr(g, GC_N_OLD, vm_rd(g, GC_N_OLD) + 1);
+    } $else {
+        vm_wr(vm_p(vm_rd(g, GC_YOUNG)), vm_rd(g, GC_N_YOUNG) * 8, h); vm_wr(g, GC_N_YOUNG, vm_rd(g, GC_N_YOUNG) + 1);
+        vm_wr(g, GC_YOUNG_LIVE, vm_rd(g, GC_YOUNG_LIVE) + bytes);
+    }
+    vm_note_write(vm_rd(tr, TR_TIER), vm_row_phys(tr), 16);
+    $ret h;
+}
+# a small object: at most 62 slots, one bitmap word names the references
+$fn: vm_gc_alloc(int64 tenant, int64 nslots, int64 refmask) -> int64 {
+    $if (nslots < 0 || nslots > GC_SMALL_SLOTS) { $ret vm_fail(VM_E_SIZE_OVERFLOW); }
+    $ret vm_gc_new(tenant, nslots, refmask, 0);
+}
+# a large object: every slot is a reference or none is; above one mebibyte it is born in the old generation in a run of its own and is never copied
+$fn: vm_gc_alloc_large(int64 tenant, int64 nslots, int64 all_refs) -> int64 {
+    $if (nslots <= 0 || nslots > GC_MAX_SLOTS) { $ret vm_fail(VM_E_SIZE_OVERFLOW); }
+    $var: int64 m <- 0;
+    $if (all_refs != 0) { m <- 1; }
+    $ret vm_gc_new(tenant, nslots, m, 1);
+}
+$fn: vm_gc_generation(int64 h) -> int64 { $var: ptr o <- vm_gc_obj(h); $if (o as int64 == 0) { $ret vm_fail(VM_E_STALE_ADDR_REF); } $if (vm_gc_is_old(o)) { $ret 1; } $ret 0; }
 $fn: vm_gc_get(int64 h, int64 i) -> int64 {
     $var: ptr o <- vm_gc_obj(h);
     $if (o as int64 == 0 || i < 0 || i >= vm_gc_slots(o)) { vm_access_status <- vm_fail(VM_E_INDEX_BOUNDS); $ret 0; }
     vm_access_status <- 0;
     $ret vm_rd(o, 16 + i * 8);
 }
-# a store of a slot with the barrier: an old object that now refers to a young one is remembered
+$fn: vm_gc_push(ptr g, int64 h) -> void {
+    $var: int64 n <- vm_rd(g, GC_N_STACK);
+    $if (n < GCL_CAP) { vm_wr(vm_p(vm_rd(g, GC_STACK)), n * 8, h); vm_wr(g, GC_N_STACK, n + 1); }
+}
+$fn: vm_gc_remember(ptr g, int64 h, ptr o) -> void {
+    $if (vm_gc_flag(o, GCH_REMEMBERED)) { $ret; }
+    $var: int64 n <- vm_rd(g, GC_N_REM);
+    $if (n < GCL_CAP) { vm_wr(vm_p(vm_rd(g, GC_REMEMBERED)), n * 8, h); vm_wr(g, GC_N_REM, n + 1); vm_gc_flag_set(o, GCH_REMEMBERED, 1); }
+}
+# a store of a slot with both barriers: while marking runs the old referent is kept (snapshot at the beginning), and an old object that now refers to a young one is remembered
+# (a large object marks the card of the slot). A finalizer that tries to store the object it is finalizing is refused
 $fn: vm_gc_set(int64 h, int64 i, int64 v) -> int64 {
     $var: ptr g <- vm_gc_block();
     $var: ptr o <- vm_gc_obj(h);
     $if (o as int64 == 0 || i < 0 || i >= vm_gc_slots(o)) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
     $var: ptr tr <- vm_tt_find(h);
     $if (vm_row_has(tr, VM_F_FROZEN)) { $ret vm_fail(VM_E_FROZEN_SLAB_WRITE); }
+    $var: bool isref <- vm_gc_is_ref(o, i);
+    $var: ptr vo <- 0 as ptr;
+    $if (isref && v > 0) { vo <- vm_gc_obj(v); }
+    $if (vo as int64 != 0 && vm_gc_flag(vo, GCH_DEAD) && !vm_gc_flag(o, GCH_DEAD)) { vm_wr(g, GC_REFUSED, vm_rd(g, GC_REFUSED) + 1); $ret vm_fail(VM_E_POLICY_VIOLATION); }
+    $if (isref && vm_rd(g, GC_PHASE) == 1) { $var: int64 prior <- vm_rd(o, 16 + i * 8); $if (prior > 0) { vm_gc_push(g, prior); } }
     vm_wr(o, 16 + i * 8, v);
     vm_note_write(vm_rd(tr, TR_TIER), vm_row_phys(tr) + 16 + i * 8, 8);
-    $if (((vm_rd(o, 8) >&s i) & 1) == 1 && vm_gc_is_old(o) && v > 0) {
-        $var: ptr vo <- vm_gc_obj(v);
-        $if (vo as int64 != 0 && !vm_gc_is_old(vo)) {
-            $var: int64 n <- vm_rd(g, GC_N_REM);
-            $if (n < 16384) { vm_wr(vm_p(vm_rd(g, GC_REMEMBERED)), n * 8, h); vm_wr(g, GC_N_REM, n + 1); }
-        }
+    $if (vo as int64 != 0 && vm_gc_is_old(o) && !vm_gc_is_old(vo)) {
+        $if (vm_gc_flag(o, GCH_LARGE)) { store_u8(vm_gc_card_ptr(o) + ((i * 8) >&s vm_gc_card_shift(o)), 1 as uint8); }
+        vm_gc_remember(g, h, o);
     }
     $ret 0;
 }
 $fn: vm_gc_root_add(int64 h) -> int64 {
     $var: ptr g <- vm_gc_block();
+    $var: ptr o <- vm_gc_obj(h);
     $var: int64 n <- vm_rd(g, GC_N_ROOTS);
-    $if (n >= 4096 || vm_gc_obj(h) as int64 == 0) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $if (n >= 4096 || o as int64 == 0) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $if (vm_gc_flag(o, GCH_DEAD)) { vm_wr(g, GC_REFUSED, vm_rd(g, GC_REFUSED) + 1); $ret vm_fail(VM_E_POLICY_VIOLATION); }
     vm_wr(vm_p(vm_rd(g, GC_ROOTS)), n * 8, h); vm_wr(g, GC_N_ROOTS, n + 1);
+    $if (vm_rd(g, GC_PHASE) == 1) { vm_gc_push(g, h); }
     $ret 0;
 }
 $fn: vm_gc_root_remove(int64 h) -> int64 {
@@ -2482,11 +2577,32 @@ $fn: vm_gc_root_remove(int64 h) -> int64 {
     }
     $ret vm_fail(VM_E_POLICY_INVALID);
 }
-# marks from the roots and the remembered set; when only_young is 1 the traversal does not enter old objects (they are roots through the remembered set)
-$fn: vm_gc_push(ptr g, int64 h) -> void {
-    $var: int64 n <- vm_rd(g, GC_N_STACK);
-    $if (n < GCL_CAP) { vm_wr(vm_p(vm_rd(g, GC_STACK)), n * 8, h); vm_wr(g, GC_N_STACK, n + 1); }
+# pushes the referents of an object; with a card range only the slots of the marked cards are read
+$fn: vm_gc_push_slots(ptr g, ptr o, int64 only_cards) -> void {
+    $var: int64 ns <- vm_gc_slots(o);
+    $if (only_cards != 0 && vm_gc_flag(o, GCH_LARGE)) {
+        $var: int64 per <- 1 <&s (vm_gc_card_shift(o) - 3);
+        $var: int64 c <- 0;
+        $var: int64 nc <- vm_gc_cards(o);
+        $while (c < nc) {
+            $if (vm_u8(vm_gc_card_ptr(o) + c) != 0) {
+                vm_wr(g, GC_N_SCAN, vm_rd(g, GC_N_SCAN) + 1);
+                $var: int64 i <- c * per;
+                $var: int64 e <- vm_min(ns, i + per);
+                $while (i < e) { $if (vm_gc_is_ref(o, i)) { $var: int64 v <- vm_rd(o, 16 + i * 8); $if (v > 0) { vm_gc_push(g, v); } } i <- i + 1; }
+            }
+            c <- c + 1;
+        }
+        $ret;
+    }
+    $var: int64 k <- 0;
+    $while (k < ns) {
+        $if (vm_gc_is_ref(o, k)) { $var: int64 w <- vm_rd(o, 16 + k * 8); $if (w > 0) { vm_gc_push(g, w); } }
+        k <- k + 1;
+    }
 }
+$fn: vm_gc_cards_scanned() -> int64 { $ret vm_rd(vm_gc_block(), GC_N_SCAN); }
+# marks from the roots and the remembered set; when only_young is 1 the traversal does not enter old objects (they are roots through the remembered set)
 $fn: vm_gc_mark_from(ptr g, int64 only_young, int64 limit) -> int64 {
     $var: int64 work <- 0;
     $while (vm_rd(g, GC_N_STACK) > 0 && (limit < 0 || work < limit)) {
@@ -2496,13 +2612,7 @@ $fn: vm_gc_mark_from(ptr g, int64 only_young, int64 limit) -> int64 {
         $var: ptr o <- vm_gc_obj(h);
         $if (o as int64 != 0 && !vm_gc_marked(o) && (only_young == 0 || !vm_gc_is_old(o))) {
             vm_gc_set_mark(o, 1);
-            $var: int64 ns <- vm_gc_slots(o);
-            $var: int64 mask <- vm_rd(o, 8);
-            $var: int64 i <- 0;
-            $while (i < ns) {
-                $if (((mask >&s i) & 1) == 1) { $var: int64 v <- vm_rd(o, 16 + i * 8); $if (v > 0) { vm_gc_push(g, v); } }
-                i <- i + 1;
-            }
+            vm_gc_push_slots(g, o, 0);
         }
         work <- work + 1;
     }
@@ -2513,97 +2623,130 @@ $fn: vm_gc_push_roots(ptr g) -> void {
     $var: int64 i <- 0;
     $while (i < n) { vm_gc_push(g, vm_rd(vm_p(vm_rd(g, GC_ROOTS)), i * 8)); i <- i + 1; }
 }
-# the sweep of a list: unmarked objects are freed, marked ones lose the mark; survivors of the young list age and are promoted after two cycles
+# the sweep of a list: unmarked objects (of the pool that was named) go to the list of the dead, marked ones lose the mark; survivors of the young list age and are promoted
 $fn: vm_gc_sweep(ptr g, int64 list_off, int64 count_off, int64 young) -> int64 {
     $var: ptr l <- vm_p(vm_rd(g, list_off));
     $var: int64 n <- vm_rd(g, count_off);
+    $var: int64 pool <- vm_rd(g, GC_POOL);
     $var: int64 i <- 0;
-    $var: int64 freed <- 0;
+    $var: int64 dead <- 0;
     $var: int64 w <- 0;
     $while (i < n) {
         $var: int64 h <- vm_rd(l, i * 8);
         $var: ptr o <- vm_gc_obj(h);
         $if (o as int64 != 0) {
-            $if (vm_gc_marked(o)) {
+            $var: bool mine <- true;
+            $if (pool != 0) { mine <- vm_rd(vm_tt_find(h), TR_TENANT) == pool; }
+            $if (vm_gc_marked(o) || !mine) {
+                $var: bool lived <- vm_gc_marked(o);
                 vm_gc_set_mark(o, 0);
                 $if (young == 1) {
-                    $var: int64 a <- vm_gc_age(o) + 1;
-                    vm_gc_set_age(o, a);
-                    $if (a >= vm_rd(g, 192)) {
-                        vm_wr(o, 0, vm_rd(o, 0) | (1 <&s 32));
-                        $var: int64 no <- vm_rd(g, GC_N_OLD);
-                        $if (no < GCL_CAP) { vm_wr(vm_p(vm_rd(g, GC_OLD)), no * 8, h); vm_wr(g, GC_N_OLD, no + 1); vm_wr(g, GC_PROMOTED, vm_rd(g, GC_PROMOTED) + 1); }
-                        $else { vm_wr(l, w * 8, h); w <- w + 1; }
+                    $var: int64 a <- vm_gc_age(o);
+                    $if (lived) { a <- a + 1; vm_gc_set_age(o, a); }
+                    $if (a >= vm_rd(g, GC_K_TENURE) && vm_rd(g, GC_N_OLD) < GCL_CAP) {
+                        vm_gc_flag_set(o, GCH_OLD, 1);
+                        vm_wr(vm_p(vm_rd(g, GC_OLD)), vm_rd(g, GC_N_OLD) * 8, h); vm_wr(g, GC_N_OLD, vm_rd(g, GC_N_OLD) + 1);
+                        vm_wr(g, GC_PROMOTED, vm_rd(g, GC_PROMOTED) + 1);
                     } $else { vm_wr(l, w * 8, h); w <- w + 1; }
                 } $else { vm_wr(l, w * 8, h); w <- w + 1; }
             } $else {
-                $if (vm_gc_run_finalizer(h) == 1) { vm_wr(l, w * 8, h); w <- w + 1; }
-                $else { vm_free(0, h); freed <- freed + 1; }
+                $var: int64 nd <- vm_rd(g, GC_N_DEAD);
+                vm_gc_flag_set(o, GCH_DEAD, 1);
+                vm_wr(vm_p(vm_rd(g, GC_DEAD)), nd * 8, h); vm_wr(g, GC_N_DEAD, nd + 1);
+                dead <- dead + 1;
             }
         }
         i <- i + 1;
     }
     vm_wr(g, count_off, w);
-    vm_wr(g, GC_FREED, vm_rd(g, GC_FREED) + freed);
-    $ret freed;
+    $ret dead;
 }
-$fn: vm_gc_minor() -> int64 {
-    $var: ptr g <- vm_gc_block();
-    vm_wr(g, GC_N_STACK, 0);
-    vm_gc_push_roots(g);
+$fn: vm_gc_young_recount(ptr g) -> void {
     $var: int64 i <- 0;
-    $while (i < vm_rd(g, GC_N_REM)) {
-        $var: ptr o <- vm_gc_obj(vm_rd(vm_p(vm_rd(g, GC_REMEMBERED)), i * 8));
+    $var: int64 b <- 0;
+    $while (i < vm_rd(g, GC_N_YOUNG)) { b <- b + vm_gc_bytes_of(vm_rd(vm_p(vm_rd(g, GC_YOUNG)), i * 8)); i <- i + 1; }
+    vm_wr(g, GC_YOUNG_LIVE, b);
+}
+# the remembered set is made again from the old generation: an old object stays (and keeps its marked cards) exactly while it refers to a young one
+$fn: vm_gc_rem_rebuild(ptr g) -> void {
+    vm_wr(g, GC_N_REM, 0);
+    $var: int64 i <- 0;
+    $while (i < vm_rd(g, GC_N_OLD)) {
+        $var: int64 h <- vm_rd(vm_p(vm_rd(g, GC_OLD)), i * 8);
+        $var: ptr o <- vm_gc_obj(h);
         $if (o as int64 != 0) {
-            $var: int64 ns <- vm_gc_slots(o);
+            vm_gc_flag_set(o, GCH_REMEMBERED, 0);
+            $var: bool large <- vm_gc_flag(o, GCH_LARGE);
+            $if (large) { vm_mem_zero(vm_gc_card_ptr(o), vm_gc_cards(o)); }
             $var: int64 k <- 0;
+            $var: int64 ns <- vm_gc_slots(o);
             $while (k < ns) {
-                $if (((vm_rd(o, 8) >&s k) & 1) == 1) { $var: int64 v <- vm_rd(o, 16 + k * 8); $if (v > 0) { vm_gc_push(g, v); } }
+                $if (vm_gc_is_ref(o, k)) {
+                    $var: ptr tv <- vm_gc_obj(vm_rd(o, 16 + k * 8));
+                    $if (tv as int64 != 0 && !vm_gc_is_old(tv)) {
+                        $if (large) { store_u8(vm_gc_card_ptr(o) + ((k * 8) >&s vm_gc_card_shift(o)), 1 as uint8); }
+                        vm_gc_remember(g, h, o);
+                        $if (!large) { $break; }
+                    }
+                }
                 k <- k + 1;
             }
         }
         i <- i + 1;
     }
-    vm_gc_mark_from(g, 1, 0 - 1);
-    $var: int64 f <- vm_gc_sweep(g, GC_YOUNG, GC_N_YOUNG, 1);
-    # the remembered set keeps the old objects that still refer to a young one
-    $var: int64 w <- 0;
-    i <- 0;
+}
+$fn: vm_gc_minor() -> int64 {
+    $var: ptr g <- vm_gc_block();
+    $if (vm_rd(g, GC_REAPING) != 0 || vm_rd(g, GC_PHASE) != 0) { $ret 0; }
+    vm_wr(g, GC_N_STACK, 0);
+    vm_gc_push_roots(g);
+    $var: int64 i <- 0;
     $while (i < vm_rd(g, GC_N_REM)) {
-        $var: int64 h <- vm_rd(vm_p(vm_rd(g, GC_REMEMBERED)), i * 8);
-        $var: ptr o2 <- vm_gc_obj(h);
-        $var: int64 keep <- 0;
-        $if (o2 as int64 != 0) {
-            $var: int64 k2 <- 0;
-            $while (k2 < vm_gc_slots(o2)) {
-                $if (((vm_rd(o2, 8) >&s k2) & 1) == 1) {
-                    $var: ptr tv <- vm_gc_obj(vm_rd(o2, 16 + k2 * 8));
-                    $if (tv as int64 != 0 && !vm_gc_is_old(tv)) { keep <- 1; }
-                }
-                k2 <- k2 + 1;
-            }
-        }
-        $if (keep == 1) { vm_wr(vm_p(vm_rd(g, GC_REMEMBERED)), w * 8, h); w <- w + 1; }
+        $var: ptr o <- vm_gc_obj(vm_rd(vm_p(vm_rd(g, GC_REMEMBERED)), i * 8));
+        $if (o as int64 != 0) { vm_gc_push_slots(g, o, 1); }
         i <- i + 1;
     }
-    vm_wr(g, GC_N_REM, w);
+    vm_gc_mark_from(g, 1, 0 - 1);
+    vm_gc_sweep(g, GC_YOUNG, GC_N_YOUNG, 1);
+    $var: int64 f <- vm_gc_reap(g);
+    vm_gc_young_recount(g);
+    vm_gc_rem_rebuild(g);
     vm_wr(g, GC_MINORS, vm_rd(g, GC_MINORS) + 1);
+    vm_wr(g, GC_CYCLES, vm_rd(g, GC_CYCLES) + 1);
+    $ret f;
+}
+# the end of a major cycle: both generations are swept, the dead are finalized and freed, then the old policy runs
+$fn: vm_gc_finish_major(ptr g) -> int64 {
+    # the old list is swept first, so that objects promoted by this cycle are not swept twice
+    vm_gc_sweep(g, GC_OLD, GC_N_OLD, 0);
+    vm_gc_sweep(g, GC_YOUNG, GC_N_YOUNG, 1);
+    $var: int64 f <- vm_gc_reap(g);
+    vm_gc_young_recount(g);
+    vm_gc_rem_rebuild(g);
+    vm_wr(g, GC_MAJORS, vm_rd(g, GC_MAJORS) + 1);
+    vm_wr(g, GC_CYCLES, vm_rd(g, GC_CYCLES) + 1);
+    $var: int64 pol <- vm_rd(g, GC_K_POLICY);
+    $if (pol != GCP_MARK_SWEEP && f > 0) {
+        $var: int64 bar <- 100;
+        $if (pol == GCP_REGION_EVACUATE) { bar <- 250; }
+        $if (vm_frag_milli(VM_T2_DRAM) > bar) { vm_compact_tier_impl(VM_T2_DRAM); vm_wr(g, GC_EVACUATIONS, vm_rd(g, GC_EVACUATIONS) + 1); }
+    }
     $ret f;
 }
 $fn: vm_gc_major() -> int64 {
     $var: ptr g <- vm_gc_block();
-    vm_wr(g, GC_N_STACK, 0);
+    $if (vm_rd(g, GC_REAPING) != 0) { $ret 0; }
+    # a cycle that is already marking is brought to its end
+    $if (vm_rd(g, GC_PHASE) == 0) { vm_wr(g, GC_N_STACK, 0); }
+    vm_wr(g, GC_PHASE, 0);
     vm_gc_push_roots(g);
     vm_gc_mark_from(g, 0, 0 - 1);
-    $var: int64 f <- vm_gc_sweep(g, GC_YOUNG, GC_N_YOUNG, 1);
-    f <- f + vm_gc_sweep(g, GC_OLD, GC_N_OLD, 0);
-    vm_wr(g, GC_N_REM, 0);
-    vm_wr(g, GC_MAJORS, vm_rd(g, GC_MAJORS) + 1);
-    $ret f;
+    $ret vm_gc_finish_major(g);
 }
 # a bounded step of a major cycle: phase 0 starts, 1 marks (limit objects per step), 2 sweeps; returns 0 when the cycle is complete, 1 when more steps are needed
 $fn: vm_gc_step(int64 limit) -> int64 {
     $var: ptr g <- vm_gc_block();
+    $if (vm_rd(g, GC_REAPING) != 0) { $ret 1; }
     $var: int64 ph <- vm_rd(g, GC_PHASE);
     $if (ph == 0) { vm_wr(g, GC_N_STACK, 0); vm_gc_push_roots(g); vm_wr(g, GC_PHASE, 1); $ret 1; }
     $if (ph == 1) {
@@ -2611,11 +2754,11 @@ $fn: vm_gc_step(int64 limit) -> int64 {
         $if (vm_rd(g, GC_N_STACK) == 0) { vm_wr(g, GC_PHASE, 2); }
         $ret 1;
     }
-    vm_gc_sweep(g, GC_YOUNG, GC_N_YOUNG, 1);
-    vm_gc_sweep(g, GC_OLD, GC_N_OLD, 0);
-    vm_wr(g, GC_N_REM, 0);
-    vm_wr(g, GC_MAJORS, vm_rd(g, GC_MAJORS) + 1);
+    # the final remark: the roots are read once more, then the sweep
+    vm_gc_push_roots(g);
+    vm_gc_mark_from(g, 0, 0 - 1);
     vm_wr(g, GC_PHASE, 0);
+    vm_gc_finish_major(g);
     $ret 0;
 }
 $fn: vm_gc_stat(int64 which) -> int64 {
@@ -2623,8 +2766,220 @@ $fn: vm_gc_stat(int64 which) -> int64 {
     $if (which == 0) { $ret vm_rd(g, GC_N_YOUNG); } $if (which == 1) { $ret vm_rd(g, GC_N_OLD); }
     $if (which == 2) { $ret vm_rd(g, GC_MINORS); } $if (which == 3) { $ret vm_rd(g, GC_MAJORS); }
     $if (which == 4) { $ret vm_rd(g, GC_FREED); } $if (which == 5) { $ret vm_rd(g, GC_PROMOTED); }
-    $if (which == 6) { $ret vm_rd(g, GC_N_REM); }
+    $if (which == 6) { $ret vm_rd(g, GC_N_REM); } $if (which == 7) { $ret vm_rd(g, GC_BYTES_BACK); }
+    $if (which == 8) { $ret vm_rd(g, GC_CYCLES); } $if (which == 9) { $ret vm_rd(g, GC_REFUSED); }
+    $if (which == 10) { $ret vm_rd(g, GC_EVACUATIONS); } $if (which == 11) { $ret vm_rd(g, GC_YOUNG_LIVE); }
     $ret 0 - 1;
+}
+
+# the keys of the collector (ranges of the table of Section 7.3); a value outside its range is refused
+$const: int64 GK_YOUNG_BYTES <- 0;
+$const: int64 GK_TENURE_AGE <- 1;
+$const: int64 GK_OLD_POLICY <- 2;
+$const: int64 GK_PAUSE_US <- 3;
+$const: int64 GK_CARD_BYTES <- 4;
+$const: int64 GK_THREADS <- 5;
+$const: int64 GK_TRIGGER <- 6;
+$fn: vm_gc_key_ok(int64 key, int64 v) -> bool {
+    $if (key == GK_YOUNG_BYTES) { $ret v >= 1048576 && v <= 4294967296; }
+    $if (key == GK_TENURE_AGE) { $ret v >= 1 && v <= 15; }
+    $if (key == GK_OLD_POLICY) { $ret v >= GCP_MARK_SWEEP && v <= GCP_REGION_EVACUATE; }
+    $if (key == GK_PAUSE_US) { $ret v >= 50 && v <= 10000; }
+    $if (key == GK_CARD_BYTES) { $ret v >= 128 && v <= 4096 && (v & (v - 1)) == 0; }
+    $if (key == GK_THREADS) { $ret v >= 1 && v <= 64; }
+    $if (key == GK_TRIGGER) { $ret v >= 300 && v <= 950; }
+    $ret false;
+}
+$fn: vm_gc_key_off(int64 key) -> int64 {
+    $if (key == GK_YOUNG_BYTES) { $ret GC_K_YOUNG_BYTES; } $if (key == GK_TENURE_AGE) { $ret GC_K_TENURE; } $if (key == GK_OLD_POLICY) { $ret GC_K_POLICY; }
+    $if (key == GK_PAUSE_US) { $ret GC_K_PAUSE; } $if (key == GK_CARD_BYTES) { $ret GC_K_CARD; } $if (key == GK_THREADS) { $ret GC_K_THREADS; }
+    $if (key == GK_TRIGGER) { $ret GC_K_TRIGGER; }
+    $ret 0 - 1;
+}
+$fn: vm_gc_set_key(int64 key, int64 v) -> int64 {
+    $if (!vm_gc_key_ok(key, v)) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    vm_wr(vm_gc_block(), vm_gc_key_off(key), v);
+    $ret 0;
+}
+$fn: vm_gc_get_key(int64 key) -> int64 { $var: int64 o <- vm_gc_key_off(key); $if (o < 0) { $ret 0 - 1; } $ret vm_rd(vm_gc_block(), o); }
+# the declarative tuning block of the collector: young bytes, tenure age, old policy, pause target, trigger occupancy (thousandths), threads. A key given as minus one keeps its
+# value. The block is applied whole or not at all
+$fn: vm_gc_configure(int64 young_bytes, int64 tenure_age, int64 old_policy, int64 pause_us, int64 trigger_milli, int64 threads) -> int64 {
+    $var: Arr[int64:6] val;
+    $var: ptr v <- (&val) as ptr;
+    vm_wr(v, 0, young_bytes); vm_wr(v, 8, tenure_age); vm_wr(v, 16, old_policy); vm_wr(v, 24, pause_us); vm_wr(v, 32, trigger_milli); vm_wr(v, 40, threads);
+    $var: Arr[int64:6] key;
+    $var: ptr k <- (&key) as ptr;
+    vm_wr(k, 0, GK_YOUNG_BYTES); vm_wr(k, 8, GK_TENURE_AGE); vm_wr(k, 16, GK_OLD_POLICY); vm_wr(k, 24, GK_PAUSE_US); vm_wr(k, 32, GK_TRIGGER); vm_wr(k, 40, GK_THREADS);
+    $var: int64 i <- 0;
+    $while (i < 6) { $if (vm_rd(v, i * 8) != 0 - 1 && !vm_gc_key_ok(vm_rd(k, i * 8), vm_rd(v, i * 8))) { $ret vm_fail(VM_E_POLICY_INVALID); } i <- i + 1; }
+    i <- 0;
+    $while (i < 6) { $if (vm_rd(v, i * 8) != 0 - 1) { vm_gc_set_key(vm_rd(k, i * 8), vm_rd(v, i * 8)); } i <- i + 1; }
+    $ret 0;
+}
+$fn: vm_gc_occupancy() -> int64 { $var: ptr g <- vm_gc_block(); $ret vm_rd(g, GC_N_OLD) * 1000 / GCL_CAP; }
+# the work of one step: the pause target in tens of microseconds, once for every worker of the background lane
+$fn: vm_gc_step_budget() -> int64 { $var: ptr g <- vm_gc_block(); $ret vm_max(1, vm_rd(g, GC_K_PAUSE) / 10) * vm_rd(g, GC_K_THREADS); }
+$fn: vm_gc_poll() -> int64 {
+    $var: ptr g <- vm_gc_block();
+    $if (vm_gc_occupancy() >= vm_rd(g, GC_K_TRIGGER) || vm_rd(g, GC_PHASE) != 0) { $ret vm_gc_step(vm_gc_step_budget()); }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------------------
+# finalization without resurrection, weak references that clear before any finalizer runs, statement forms (a collection of everything, of one pool) that answer with a statistics handle
+# ---------------------------------------------------------------------------
+$var: $fn(int64) -> int64 vm_fin_a;
+$var: $fn(int64) -> int64 vm_fin_b;
+$var: $fn(int64) -> int64 vm_fin_c;
+$var: $fn(int64) -> int64 vm_fin_d;
+# a finalizer function is registered into one of four slots; an object gets a slot number
+$fn: vm_gc_fin_register(int64 slot, $fn(int64) -> int64 f) -> int64 {
+    $if (slot == 0) { vm_fin_a <- f; $ret 0; } $if (slot == 1) { vm_fin_b <- f; $ret 0; } $if (slot == 2) { vm_fin_c <- f; $ret 0; } $if (slot == 3) { vm_fin_d <- f; $ret 0; }
+    $ret vm_fail(VM_E_INDEX_BOUNDS);
+}
+$fn: vm_fin_call(int64 slot, int64 h) -> int64 {
+    $if (slot == 0) { $var: $fn(int64) -> int64 f <- vm_fin_a; $ret f(h); }
+    $if (slot == 1) { $var: $fn(int64) -> int64 f1 <- vm_fin_b; $ret f1(h); }
+    $if (slot == 2) { $var: $fn(int64) -> int64 f2 <- vm_fin_c; $ret f2(h); }
+    $if (slot == 3) { $var: $fn(int64) -> int64 f3 <- vm_fin_d; $ret f3(h); }
+    $ret 0;
+}
+# the table of finalizers and weak references: 256 finalizer entries (handle, slot + 1) at words 0.., 256 weak entries (target) after
+$fn: vm_gc_ext() -> ptr {
+    $var: ptr c <- vm_ctl();
+    $var: int64 b <- vm_rd(c, VC_AUX + 552);
+    $if (b == 0) { b <- vm_map_chain(8192) as int64; vm_wr(c, VC_AUX + 552, b); }
+    $ret vm_p(b);
+}
+$fn: vm_gc_fin_entry(int64 h) -> int64 {
+    $var: ptr x <- vm_gc_ext();
+    $var: int64 i <- 0;
+    $while (i < 256) { $if (vm_rd(x, i * 16) == h && h != 0) { $ret i; } i <- i + 1; }
+    $ret 0 - 1;
+}
+$fn: vm_gc_finalizer(int64 h, int64 slot) -> int64 {
+    $var: ptr x <- vm_gc_ext();
+    $if (vm_gc_obj(h) as int64 == 0 || slot < 0 || slot > 3) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $var: int64 i <- vm_gc_fin_entry(h);
+    $if (i >= 0) { vm_wr(x, i * 16 + 8, slot + 1); $ret 0; }
+    i <- 0;
+    $while (i < 256) { $if (vm_rd(x, i * 16) == 0) { vm_wr(x, i * 16, h); vm_wr(x, i * 16 + 8, slot + 1); $ret 0; } i <- i + 1; }
+    $ret vm_fail(VM_E_ELASTIC_ROUTE_SATURATED);
+}
+# does the dead object from lead to the dead object to through references among the dead
+$fn: vm_gc_dead_reaches(ptr g, int64 from, int64 to) -> bool {
+    $var: ptr dl <- vm_p(vm_rd(g, GC_DEAD));
+    $var: int64 i <- 0;
+    $while (i < vm_rd(g, GC_N_DEAD)) { $var: ptr o <- vm_gc_obj(vm_rd(dl, i * 8)); $if (o as int64 != 0) { vm_gc_flag_set(o, GCH_VISIT, 0); } i <- i + 1; }
+    vm_wr(g, GC_N_STACK, 0);
+    vm_gc_push_slots(g, vm_gc_obj(from), 0);
+    $while (vm_rd(g, GC_N_STACK) > 0) {
+        $var: int64 n <- vm_rd(g, GC_N_STACK) - 1;
+        $var: int64 h <- vm_rd(vm_p(vm_rd(g, GC_STACK)), n * 8);
+        vm_wr(g, GC_N_STACK, n);
+        $if (h == to) { vm_wr(g, GC_N_STACK, 0); $ret true; }
+        $var: ptr o2 <- vm_gc_obj(h);
+        $if (o2 as int64 != 0 && vm_gc_flag(o2, GCH_DEAD) && !vm_gc_flag(o2, GCH_VISIT)) { vm_gc_flag_set(o2, GCH_VISIT, 1); vm_gc_push_slots(g, o2, 0); }
+    }
+    $ret false;
+}
+# the dead: weak references to them clear first, then their finalizers run in the order of their references (the referrer before the referent, a cycle in the order of the table),
+# then the memory is freed. No finalizer can make one of them reachable again: the stores that would do it are refused
+$fn: vm_gc_reap(ptr g) -> int64 {
+    $var: int64 n <- vm_rd(g, GC_N_DEAD);
+    $if (n == 0) { $ret 0; }
+    vm_wr(g, GC_REAPING, 1);
+    $var: ptr dl <- vm_p(vm_rd(g, GC_DEAD));
+    $var: ptr x <- vm_gc_ext();
+    $var: int64 w <- 0;
+    $while (w < 256) {
+        $var: ptr t <- vm_gc_obj(vm_rd(x, 4096 + w * 8));
+        $if (t as int64 != 0 && vm_gc_flag(t, GCH_DEAD)) { vm_wr(x, 4096 + w * 8, 0); }
+        w <- w + 1;
+    }
+    $loop {
+        $var: int64 pick <- 0 - 1;
+        $var: int64 first <- 0 - 1;
+        $var: int64 e <- 0;
+        $while (e < 256 && pick < 0) {
+            $var: int64 h <- vm_rd(x, e * 16);
+            $var: ptr o <- vm_gc_obj(h);
+            $if (o as int64 != 0 && vm_gc_flag(o, GCH_DEAD)) {
+                $if (first < 0) { first <- e; }
+                $var: int64 other <- 0;
+                $var: bool held <- false;
+                $while (other < 256 && !held) {
+                    $var: int64 h2 <- vm_rd(x, other * 16);
+                    $var: ptr o2 <- vm_gc_obj(h2);
+                    $if (h2 != h && o2 as int64 != 0 && vm_gc_flag(o2, GCH_DEAD)) { held <- vm_gc_dead_reaches(g, h2, h); }
+                    other <- other + 1;
+                }
+                $if (!held) { pick <- e; }
+            }
+            e <- e + 1;
+        }
+        $if (pick < 0) { pick <- first; }
+        $if (pick < 0) { $break; }
+        $var: int64 fh <- vm_rd(x, pick * 16);
+        $var: int64 slot <- vm_rd(x, pick * 16 + 8) - 1;
+        vm_wr(x, pick * 16, 0); vm_wr(x, pick * 16 + 8, 0);
+        vm_fin_call(slot, fh);
+    }
+    $var: int64 i <- 0;
+    $var: int64 freed <- 0;
+    $while (i < n) {
+        $var: int64 h3 <- vm_rd(dl, i * 8);
+        $var: int64 bytes <- vm_gc_bytes_of(h3);
+        $if (vm_free(0, h3) == 0) { freed <- freed + 1; vm_wr(g, GC_BYTES_BACK, vm_rd(g, GC_BYTES_BACK) + bytes); }
+        i <- i + 1;
+    }
+    vm_wr(g, GC_N_DEAD, 0);
+    vm_wr(g, GC_N_STACK, 0);
+    vm_wr(g, GC_FREED, vm_rd(g, GC_FREED) + freed);
+    vm_wr(g, GC_REAPING, 0);
+    $ret freed;
+}
+$fn: vm_gc_weak_new(int64 target) -> int64 {
+    $var: ptr x <- vm_gc_ext();
+    $var: ptr o <- vm_gc_obj(target);
+    $if (o as int64 == 0 || vm_gc_flag(o, GCH_DEAD)) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
+    $var: int64 i <- 0;
+    $while (i < 256) { $if (vm_rd(x, 4096 + i * 8) == 0) { vm_wr(x, 4096 + i * 8, target); $ret i + 1; } i <- i + 1; }
+    $ret vm_fail(VM_E_ELASTIC_ROUTE_SATURATED);
+}
+$fn: vm_gc_weak_get(int64 w) -> int64 {
+    $var: ptr x <- vm_gc_ext();
+    $if (w < 1 || w > 256) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
+    $var: int64 t <- vm_rd(x, 4096 + (w - 1) * 8);
+    $if (t == 0 || vm_gc_obj(t) as int64 == 0) { $ret 0; }
+    $ret t;
+}
+# the words of the statistics in the order of vm_gc_stat: young, old, minors, majors, freed, promoted, remembered, bytes reclaimed, cycles
+$const: int64 GS_WORDS <- 9;
+$fn: vm_gc_stats_handle(int64 tenant) -> int64 {
+    $var: int64 h <- vm_alloc(tenant, GS_WORDS * 8, 2, 16);
+    $if (h < 0) { $ret h; }
+    $var: int64 p <- vm_ptr_of(h);
+    $var: int64 k <- 0;
+    $while (k < GS_WORDS) {
+        vmem_write(p + k * 8, vm_gate_tmp(vm_gc_stat(k)), 8);
+        k <- k + 1;
+    }
+    $ret h;
+}
+# the statement form gc: the collection runs (full for a major one) and the statistics come back as a handle
+$fn: vm_gc_collect(int64 tenant, int64 full) -> int64 {
+    $if (full != 0) { vm_gc_major(); } $else { vm_gc_minor(); }
+    $ret vm_gc_stats_handle(tenant);
+}
+# the statement form gc(pool): only the dead of the named tenant are freed
+$fn: vm_gc_collect_pool(int64 tenant) -> int64 {
+    $var: ptr g <- vm_gc_block();
+    vm_wr(g, GC_POOL, tenant);
+    vm_gc_major();
+    vm_wr(g, GC_POOL, 0);
+    $ret vm_gc_stats_handle(tenant);
 }
 
 # ---------------------------------------------------------------------------
@@ -3718,38 +4073,6 @@ $fn: vm_process_clone(int64 src, int64 name_hash) -> int64 {
     $ret dst;
 }
 
-# the keys of the collector (ranges of the table of Section 7.3); a value outside its range is refused
-$const: int64 GK_YOUNG_BYTES <- 0;
-$const: int64 GK_TENURE_AGE <- 1;
-$const: int64 GK_OLD_POLICY <- 2;
-$const: int64 GK_PAUSE_US <- 3;
-$const: int64 GK_CARD_BYTES <- 4;
-$const: int64 GK_THREADS <- 5;
-$const: int64 GK_TRIGGER <- 6;
-$fn: vm_gc_set_key(int64 key, int64 v) -> int64 {
-    $var: ptr g <- vm_gc_block();
-    $if (key == GK_YOUNG_BYTES) { $if (v < 1048576 || v > 4294967296) { $ret vm_fail(VM_E_POLICY_INVALID); } vm_wr(g, 240, v); vm_wr(g, GC_NURSERY, vm_min(v / 256, GCL_CAP - 2)); $ret 0; }
-    $if (key == GK_TENURE_AGE) { $if (v < 1 || v > 15) { $ret vm_fail(VM_E_POLICY_INVALID); } vm_wr(g, 192, v); $ret 0; }
-    $if (key == GK_OLD_POLICY) { $if (v < 0 || v > 1) { $ret vm_fail(VM_E_POLICY_INVALID); } vm_wr(g, 200, v); $ret 0; }
-    $if (key == GK_PAUSE_US) { $if (v < 50 || v > 10000) { $ret vm_fail(VM_E_POLICY_INVALID); } vm_wr(g, 208, v); $ret 0; }
-    $if (key == GK_CARD_BYTES) { $if (v < 128 || v > 4096 || (v & (v - 1)) != 0) { $ret vm_fail(VM_E_POLICY_INVALID); } vm_wr(g, 216, v); $ret 0; }
-    $if (key == GK_THREADS) { $if (v < 1 || v > 64) { $ret vm_fail(VM_E_POLICY_INVALID); } vm_wr(g, 224, v); $ret 0; }
-    $if (key == GK_TRIGGER) { $if (v < 300 || v > 950) { $ret vm_fail(VM_E_POLICY_INVALID); } vm_wr(g, 232, v); $ret 0; }
-    $ret vm_fail(VM_E_POLICY_INVALID);
-}
-$fn: vm_gc_get_key(int64 key) -> int64 {
-    $var: ptr g <- vm_gc_block();
-    $if (key == GK_YOUNG_BYTES) { $ret vm_rd(g, 240); } $if (key == GK_TENURE_AGE) { $ret vm_rd(g, 192); } $if (key == GK_OLD_POLICY) { $ret vm_rd(g, 200); }
-    $if (key == GK_PAUSE_US) { $ret vm_rd(g, 208); } $if (key == GK_CARD_BYTES) { $ret vm_rd(g, 216); } $if (key == GK_THREADS) { $ret vm_rd(g, 224); }
-    $if (key == GK_TRIGGER) { $ret vm_rd(g, 232); }
-    $ret 0 - 1;
-}
-$fn: vm_gc_occupancy() -> int64 { $var: ptr g <- vm_gc_block(); $ret vm_rd(g, GC_N_OLD) * 1000 / GCL_CAP; }
-$fn: vm_gc_poll() -> int64 {
-    $var: ptr g <- vm_gc_block();
-    $if (vm_gc_occupancy() >= vm_rd(g, 232) || vm_rd(g, GC_PHASE) != 0) { $ret vm_gc_step(vm_max(1, vm_rd(g, 208) / 10)); }
-    $ret 0;
-}
 
 # ---------------------------------------------------------------------------
 # levels of compression and views: a view is a borrow of a window of a handle; it owns nothing and stays valid while the epoch of the handle is the epoch it saw
@@ -4359,78 +4682,6 @@ $fn: vm_scope_close(int64 scope) -> int64 {
     $ret failed;
 }
 
-# ---------------------------------------------------------------------------
-# collector: weak references, finalizers with one resurrection, statement forms (a collection of everything, of one pool) that answer with a statistics handle
-# ---------------------------------------------------------------------------
-$var: $fn(int64) -> int64 vm_fin_a;
-$var: $fn(int64) -> int64 vm_fin_b;
-$var: $fn(int64) -> int64 vm_fin_c;
-$var: $fn(int64) -> int64 vm_fin_d;
-# a finalizer function is registered into one of four slots; an object gets a slot number
-$fn: vm_gc_fin_register(int64 slot, $fn(int64) -> int64 f) -> int64 {
-    $if (slot == 0) { vm_fin_a <- f; $ret 0; } $if (slot == 1) { vm_fin_b <- f; $ret 0; } $if (slot == 2) { vm_fin_c <- f; $ret 0; } $if (slot == 3) { vm_fin_d <- f; $ret 0; }
-    $ret vm_fail(VM_E_INDEX_BOUNDS);
-}
-$fn: vm_fin_call(int64 slot, int64 h) -> int64 {
-    $if (slot == 0) { $var: $fn(int64) -> int64 f <- vm_fin_a; $ret f(h); }
-    $if (slot == 1) { $var: $fn(int64) -> int64 f1 <- vm_fin_b; $ret f1(h); }
-    $if (slot == 2) { $var: $fn(int64) -> int64 f2 <- vm_fin_c; $ret f2(h); }
-    $if (slot == 3) { $var: $fn(int64) -> int64 f3 <- vm_fin_d; $ret f3(h); }
-    $ret 0;
-}
-# the table of finalizers and weak references: 256 finalizer entries (handle, slot + 1) at words 0.., 256 weak entries (target) after
-$fn: vm_gc_ext() -> ptr {
-    $var: ptr c <- vm_ctl();
-    $var: int64 b <- vm_rd(c, VC_AUX + 552);
-    $if (b == 0) { b <- vm_map_chain(8192) as int64; vm_wr(c, VC_AUX + 552, b); }
-    $ret vm_p(b);
-}
-$fn: vm_gc_finalizer(int64 h, int64 slot) -> int64 {
-    $var: ptr x <- vm_gc_ext();
-    $if (vm_gc_obj(h) as int64 == 0 || slot < 0 || slot > 3) { $ret vm_fail(VM_E_POLICY_INVALID); }
-    $var: int64 i <- 0;
-    $while (i < 256) { $if (vm_rd(x, i * 16) == 0) { vm_wr(x, i * 16, h); vm_wr(x, i * 16 + 8, slot + 1); $ret 0; } i <- i + 1; }
-    $ret vm_fail(VM_E_ELASTIC_ROUTE_SATURATED);
-}
-# an unmarked object with a finalizer runs it once and lives one more cycle (resurrection); the second time it is freed
-$fn: vm_gc_run_finalizer(int64 h) -> int64 {
-    $var: ptr x <- vm_gc_ext();
-    $var: int64 i <- 0;
-    $while (i < 256) {
-        $if (vm_rd(x, i * 16) == h && h != 0) {
-            $var: int64 slot <- vm_rd(x, i * 16 + 8) - 1;
-            vm_wr(x, i * 16, 0); vm_wr(x, i * 16 + 8, 0);
-            vm_fin_call(slot, h);
-            $ret 1;
-        }
-        i <- i + 1;
-    }
-    $ret 0;
-}
-$fn: vm_gc_weak_new(int64 target) -> int64 {
-    $var: ptr x <- vm_gc_ext();
-    $if (vm_gc_obj(target) as int64 == 0) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
-    $var: int64 i <- 0;
-    $while (i < 256) { $if (vm_rd(x, 4096 + i * 8) == 0) { vm_wr(x, 4096 + i * 8, target); $ret i + 1; } i <- i + 1; }
-    $ret vm_fail(VM_E_ELASTIC_ROUTE_SATURATED);
-}
-$fn: vm_gc_weak_get(int64 w) -> int64 {
-    $var: ptr x <- vm_gc_ext();
-    $if (w < 1 || w > 256) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
-    $var: int64 t <- vm_rd(x, 4096 + (w - 1) * 8);
-    $if (t == 0 || vm_gc_obj(t) as int64 == 0) { $ret 0; }
-    $ret t;
-}
-# the statistics of the collector as a handle of words: minors, majors, freed, promoted, young, old, remembered; the collection runs first (full for a major one)
-$fn: vm_gc_collect(int64 tenant, int64 full) -> int64 {
-    $if (full != 0) { vm_gc_major(); } $else { vm_gc_minor(); }
-    $var: int64 h <- vm_alloc(tenant, 64, 2, 16);
-    $if (h < 0) { $ret h; }
-    $var: int64 p <- vm_ptr_of(h);
-    $var: int64 k <- 0;
-    $while (k < 7) { vmem_write(p + k * 8, vm_gate_tmp(vm_gc_stat(k)), 8); k <- k + 1; }
-    $ret h;
-}
 $fn: vm_gate_tmp(int64 v) -> ptr { $var: ptr g <- vm_gate_block(); vm_wr(g, 56, v); $ret g + 56; }
 # the safepoint: a routine polls it at loop heads and calls; a request (a pending cycle, a quiesce) is served in a bounded step
 $fn: vm_safepoint_request() -> void { vm_wr(vm_gate_block(), 96, 1); }
