@@ -113,3 +113,16 @@ $fn: trl_entry(ptr tl, int64 body, int64 np, int64 rt, int64 off) -> int64 {
     trl_body_end(tl, fi, mark);
     $ret fi;
 }
+
+# the compiler's core writer adds a second data blob for the string pool whenever the data image holds an address, and its canonical verifier
+# refuses a blob that no instruction names (a compiler fault, listed for the compiler). While it stands, such a module gets one private function
+# that names one byte of the pool.
+$fn: trl_pool_anchor(ptr tl) -> void {
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $var: int64 at <- str_pool_add(cx, "", 0);
+    $var: int64 fi <- trl_declare(tl, "data.pool_anchor", 16, 0, T_PTR, 0);
+    $var: int64 mark <- trl_body_begin(tl, fi);
+    $var: int64 p <- vir_def(cx, VO_STRADDR | (T_PTR <&s 8), T_PTR, 0, 0, at);
+    vir_emit(cx, VO_RET | (T_PTR <&s 8), 0, p, 0, 0);
+    trl_body_end(tl, fi, mark);
+}

@@ -91,8 +91,13 @@ $fn: cf_register_record(ptr f, ptr node) -> void {
         $if (name as int64 != 0 && !nt_put(tags, name, str_len(name), t)) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_COUNT, "too many structures"); }
     }
     $if (id as int64 != 0) { nt_put(tags, id, str_len(id), t); }
-    # the layout is made when the structure is first used
-    $if (js_flag(node, "completeDefinition")) { wr(ct_rec(f, t), 24, node as int64); }
+    # the layout is made when the structure is first used. The table is keyed by tag: a second definition of a tag (another scope) is refused
+    $if (js_flag(node, "completeDefinition")) {
+        $var: int64 defined <- rd(ct_rec(f, t), 40);
+        $if (defined != 0 && defined != node as int64) { cf_refuse(f, "a second definition of a structure or union tag", name); }
+        wr(ct_rec(f, t), 40, node as int64);
+        $if (rd(ct_rec(f, t), 8) < 0) { wr(ct_rec(f, t), 24, node as int64); }
+    }
     $var: ptr c <- cf_first(node);
     $while (c as int64 != 0) { $if (cf_kind(f, c, "RecordDecl")) { cf_register_record(f, c); } c <- js_next(c); }
 }
@@ -352,8 +357,8 @@ $fn: cf_static_value(ptr f, int64 t, ptr node, int64 at, int64 depth) -> void {
         cf_put(f, at, bits, ct_size(f, t));
         $ret;
     }
-    $if (k == CT_POINTER && cf_kind(f, node, "ImplicitCastExpr") && js_is(node, "castKind", "NullToPointer")) { $ret; }
-    cf_refuse(f, "an address or computed value in a static initialiser", cf_kind_text(f, node));
+    $if (k == CT_POINTER) { cf_static_pointer(f, node, at); $ret; }
+    cf_refuse(f, "a computed value in a static initialiser", cf_kind_text(f, node));
 }
 # the initialiser of a variable declaration, or null
 $fn: cf_initialiser(ptr f, ptr node) -> ptr {
@@ -376,28 +381,65 @@ $fn: cf_static_variable(ptr f, ptr node, int64 previous) -> int64 {
     $if (init as int64 != 0) { cf_static_value(f, t, init, rd(cf_entity(f, e), 16), 0); }
     $ret e;
 }
+# an enumeration is an integer type: the fixed underlying type when written, else unsigned int (or unsigned long) when no value is negative,
+# else int (or long); the constants have type int
 $fn: cf_enumeration(ptr f, ptr node) -> void {
     $var: int64 next <- 0;
+    $var: int64 low <- 0;
+    $var: int64 high <- 0;
     $var: ptr c <- cf_first(node);
     $while (c as int64 != 0) {
         $if (cf_kind(f, c, "EnumConstantDecl")) {
             $var: ptr x <- cf_first(c);
             $while (x as int64 != 0 && (cf_is_attribute(f, x) || cf_kind(f, x, "FullComment"))) { x <- js_next(x); }
             $if (x as int64 != 0) { next <- cf_constant(f, x, 0); }
+            $if (next < low) { low <- next; }
+            $if (next > high) { high <- next; }
             cf_bind(f, cf_required(f, c, "id"), cf_new_entity(f, CE_CONSTANT, CI_INT, next, 0));
             next <- next + 1;
         }
         c <- js_next(c);
     }
+    $var: int64 t <- CI_UINT;
+    $if (low < 0) { t <- CI_INT; $if (low < 0 - 2147483648 || high > 2147483647) { t <- CI_LONG; } }
+    $else $if (high > 4294967295) { t <- CI_ULONG; }
+    $if (js_get(node, "fixedUnderlyingType") as int64 != 0) { t <- ct_of_member(f, node, "fixedUnderlyingType"); }
+    $var: ptr tags <- rd(f, CF_TAGS) as ptr;
+    $var: ptr id <- cf_name_of(f, node, "id");
+    $var: ptr name <- cf_name_of(f, node, "name");
+    $if (id as int64 != 0) { nt_put(tags, id, str_len(id), t); }
+    $if (name as int64 != 0) {
+        $var: int64 old <- nt_get(tags, name, str_len(name));
+        $if (old >= 0 && old != t) { cf_refuse(f, "a second definition of an enumeration tag with another type", name); }
+        $if (old < 0 && !nt_put(tags, name, str_len(name), t)) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_COUNT, "too many enumerations"); }
+    }
+}
+# the written type of a type name
+$fn: cf_alias_spelling(ptr f, ptr node) -> ptr {
+    $var: ptr ty <- js_get(node, "type");
+    $var: ptr s <- cf_name_of(f, ty, "desugaredQualType");
+    $if (s as int64 == 0) { s <- cf_name_of(f, ty, "qualType"); }
+    $if (s as int64 == 0) { cf_broken(f, "a type name without a type"); }
+    $ret s;
+}
+# type names are kept by name: declaring one again with another meaning (another scope) is refused
+$fn: cf_type_name(ptr f, ptr node) -> void {
+    $var: ptr name <- cf_name_of(f, node, "name");
+    $if (name as int64 == 0) { $ret; }
+    $var: ptr table <- rd(f, CF_ALIASES) as ptr;
+    $var: int64 old <- nt_get(table, name, str_len(name));
+    $if (old < 0) {
+        $if (!nt_put(table, name, str_len(name), node as int64)) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_COUNT, "too many type names"); }
+        $ret;
+    }
+    $var: ptr a <- cf_alias_spelling(f, old as ptr);
+    $var: ptr b <- cf_alias_spelling(f, node);
+    $if (!name_is(a, str_len(a), b)) { cf_refuse(f, "a type name declared again with another meaning", name); }
 }
 # a declaration that only introduces types or constants
 $fn: cf_type_declaration(ptr f, ptr node) -> bool {
     $if (cf_kind(f, node, "RecordDecl")) { cf_register_record(f, node); $ret true; }
     $if (cf_kind(f, node, "EnumDecl")) { $if (!js_flag(node, "isImplicit")) { cf_enumeration(f, node); } $ret true; }
-    $if (cf_kind(f, node, "TypedefDecl")) {
-        $var: ptr name <- cf_name_of(f, node, "name");
-        $if (name as int64 != 0) { $var: ptr slot <- nt_slot(rd(f, CF_ALIASES) as ptr, name, str_len(name)); $if (rd(slot, 0) == 0) { nt_put(rd(f, CF_ALIASES) as ptr, name, str_len(name), node as int64); } }
-        $ret true;
-    }
+    $if (cf_kind(f, node, "TypedefDecl")) { cf_type_name(f, node); $ret true; }
     $ret cf_kind(f, node, "StaticAssertDecl") || cf_kind(f, node, "EmptyDecl") || cf_kind(f, node, "FullComment");
 }

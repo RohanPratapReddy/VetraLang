@@ -1,0 +1,114 @@
+# ============================================================================
+# addresses in static initial values: of variables, members, elements, string literals and functions. They become data relocations.
+# ============================================================================
+# the byte offset of the member that the node names in the structure t
+$fn: cf_member_offset(ptr f, ptr node, int64 t) -> int64 {
+    ct_complete(f, t, 0);
+    $if (ct_kind(f, t) != CT_RECORD) { cf_broken(f, "a member of something that is not a structure"); }
+    $var: ptr want <- cf_required(f, node, "referencedMemberDecl");
+    $var: int64 i <- 0;
+    $while (i < rd(ct_rec(f, t), 32)) {
+        $var: ptr fd <- cf_field(f, t, i);
+        $if (name_is(want, str_len(want), rd(fd, 0) as ptr)) { $ret rd(fd, 16); }
+        i <- i + 1;
+    }
+    cf_refuse(f, "a member reached through an unnamed structure", cf_name_of(f, node, "name"));
+    $ret 0;
+}
+# the place of an object with static storage that the expression designates: out receives the relocation base (data or function) at 0 and
+# the byte offset at 8
+$fn: cf_static_place(ptr f, ptr node, ptr out, int64 depth) -> void {
+    cf_at(f, node);
+    $if (depth > 64) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_NESTING, "an address expression nested too deeply"); }
+    $var: ptr k <- cf_kind_text(f, node);
+    $var: int64 n <- str_len(k);
+    $if (name_is(k, n, "ParenExpr")) { cf_static_place(f, cf_child(f, node, 0), out, depth + 1); $ret; }
+    $if (name_is(k, n, "StringLiteral")) {
+        $var: int64 size <- ct_size(f, ct_of(f, node));
+        $var: int64 at <- cf_data(f, size, 1);
+        cf_string_bytes(f, node, at, size);
+        wr(out, 0, RELOC_DATA); wr(out, 8, at); $ret;
+    }
+    $if (name_is(k, n, "DeclRefExpr")) {
+        $var: ptr d <- js_get(node, "referencedDecl");
+        $var: ptr name <- cf_name_of(f, d, "name");
+        $var: int64 e <- cf_lookup(f, cf_required(f, d, "id"));
+        $if (e < 0 && name as int64 != 0) { e <- cf_lookup(f, name); }
+        $if (e >= 0 && rd(cf_entity(f, e), 0) == CE_GLOBAL) { wr(out, 0, RELOC_DATA); wr(out, 8, rd(cf_entity(f, e), 16)); $ret; }
+        $if (e >= 0 && rd(cf_entity(f, e), 0) == CE_FUNCTION) {
+            wr(fn_rec(cf_cx(f), rd(cf_entity(f, e), 16)), 184, 1);
+            wr(out, 0, RELOC_FN + rd(cf_entity(f, e), 16)); wr(out, 8, 0); $ret;
+        }
+        trl_fail_name(cf_tl(f), rd(f, CF_AT), CE_C_UNNAMED_SYMBOL, "the address of an object that the unit does not define", name);
+    }
+    $if (name_is(k, n, "UnaryOperator") && js_is(node, "opcode", "*")) { cf_static_address(f, cf_child(f, node, 0), out, depth + 1); $ret; }
+    $if (name_is(k, n, "MemberExpr")) {
+        $var: ptr b <- cf_child(f, node, 0);
+        $var: int64 t <- 0;
+        $if (js_flag(node, "isArrow")) { cf_static_address(f, b, out, depth + 1); t <- cf_pointee(f, ct_of(f, b)); }
+        $else { cf_static_place(f, b, out, depth + 1); t <- ct_of(f, b); }
+        wr(out, 8, rd(out, 8) + cf_member_offset(f, node, t));
+        $ret;
+    }
+    $if (name_is(k, n, "ArraySubscriptExpr")) {
+        $var: ptr a <- cf_child(f, node, 0);
+        $var: ptr b <- cf_child(f, node, 1);
+        $if (ct_kind(f, ct_of(f, a)) != CT_POINTER) { $var: ptr x <- a; a <- b; b <- x; }
+        cf_static_address(f, a, out, depth + 1);
+        $var: int64 e <- cf_pointee(f, ct_of(f, a));
+        ct_complete(f, e, 0);
+        wr(out, 8, rd(out, 8) + cf_static_index(f, b) * ct_size(f, e));
+        $ret;
+    }
+    cf_refuse(f, "the address of this expression in a static initialiser", k);
+}
+$fn: cf_static_index(ptr f, ptr node) -> int64 {
+    $var: int64 v <- cf_constant(f, node, 0);
+    $if (v > CF_MAX_OBJECT || v < 0 - CF_MAX_OBJECT) { cf_refuse(f, "an index above the size limit in a static initialiser", "index"); }
+    $ret v;
+}
+# the value of a constant pointer expression that is not null
+$fn: cf_static_address(ptr f, ptr node, ptr out, int64 depth) -> void {
+    cf_at(f, node);
+    $if (depth > 64) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_NESTING, "an address expression nested too deeply"); }
+    $var: ptr k <- cf_kind_text(f, node);
+    $var: int64 n <- str_len(k);
+    $if (name_is(k, n, "ParenExpr") || name_is(k, n, "ConstantExpr")) { cf_static_address(f, cf_child(f, node, 0), out, depth + 1); $ret; }
+    $if (name_is(k, n, "ImplicitCastExpr") || name_is(k, n, "CStyleCastExpr")) {
+        $if (js_is(node, "castKind", "ArrayToPointerDecay") || js_is(node, "castKind", "FunctionToPointerDecay")) { cf_static_place(f, cf_child(f, node, 0), out, depth + 1); $ret; }
+        $if (js_is(node, "castKind", "NoOp") || js_is(node, "castKind", "BitCast")) { cf_static_address(f, cf_child(f, node, 0), out, depth + 1); $ret; }
+        cf_refuse(f, "a converted value in a static initialiser", cf_required(f, node, "castKind"));
+    }
+    $if (name_is(k, n, "UnaryOperator") && js_is(node, "opcode", "&")) { cf_static_place(f, cf_child(f, node, 0), out, depth + 1); $ret; }
+    $if (name_is(k, n, "BinaryOperator") && (js_is(node, "opcode", "+") || js_is(node, "opcode", "-"))) {
+        $var: ptr a <- cf_child(f, node, 0);
+        $var: ptr b <- cf_child(f, node, 1);
+        $if (ct_kind(f, ct_of(f, a)) != CT_POINTER) { $var: ptr x <- a; a <- b; b <- x; }
+        cf_static_address(f, a, out, depth + 1);
+        $var: int64 e <- cf_pointee(f, ct_of(f, a));
+        ct_complete(f, e, 0);
+        $var: int64 step <- cf_static_index(f, b) * ct_size(f, e);
+        $if (js_is(node, "opcode", "-")) { step <- 0 - step; }
+        wr(out, 8, rd(out, 8) + step);
+        $ret;
+    }
+    cf_refuse(f, "a computed value in a static initialiser", k);
+}
+# writes a pointer initial value at data offset at
+$fn: cf_static_pointer(ptr f, ptr node, int64 at) -> void {
+    $var: ptr x <- node;
+    $loop {
+        $if (cf_kind(f, x, "ParenExpr") || cf_kind(f, x, "ConstantExpr")) { x <- cf_child(f, x, 0); $continue; }
+        $if ((cf_kind(f, x, "ImplicitCastExpr") || cf_kind(f, x, "CStyleCastExpr")) && (js_is(x, "castKind", "NoOp") || js_is(x, "castKind", "BitCast"))) { x <- cf_child(f, x, 0); $continue; }
+        $break;
+    }
+    $if ((cf_kind(f, x, "ImplicitCastExpr") || cf_kind(f, x, "CStyleCastExpr")) && js_is(x, "castKind", "NullToPointer")) { $ret; }
+    $var: ptr out <- arena_alloc(cf_cx(f), 16);
+    cf_static_address(f, x, out, 0);
+    $var: int64 base <- rd(out, 0);
+    $var: int64 off <- rd(out, 8);
+    $if (off < 0 || off > TRL_MAX_DATA || (base != RELOC_DATA && off != 0)) { cf_refuse(f, "an address outside the object in a static initialiser", "address"); }
+    cf_put(f, at, 0, 8);
+    reloc_add(cf_cx(f), RELOC_GLOBAL + at, base + off);
+    $if (base == RELOC_DATA && off + 1 > rd(f, CF_DATA_END)) { wr(f, CF_DATA_END, off + 1); }
+}

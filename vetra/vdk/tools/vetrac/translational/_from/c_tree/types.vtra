@@ -48,7 +48,15 @@ $const: int64 CF_SWITCH <- 88;
 $const: int64 CF_RET <- 96;
 $const: int64 CF_AT <- 104;
 $const: int64 CF_DEPTH <- 120;
-$const: int64 CF_SIZE <- 160;
+# goto labels of the function (declaration id to target), case labels of the innermost switch and their count, C result type of the function,
+# the end of the furthest address in the data image
+$const: int64 CF_LABELS <- 144;
+$const: int64 CF_CASES <- 152;
+$const: int64 CF_NCASES <- 160;
+$const: int64 CF_RTYPE <- 168;
+$const: int64 CF_DATA_END <- 176;
+$const: int64 CF_SPELLINGS <- 184;
+$const: int64 CF_SIZE <- 200;
 
 $fn: cf_cx(ptr f) -> ptr { $ret rd(f, EM_CX) as ptr; }
 $fn: cf_tl(ptr f) -> ptr { $ret rd(f, CF_TL) as ptr; }
@@ -58,7 +66,7 @@ $fn: cf_refuse(ptr f, ptr msg, ptr what) -> void {
     $if (w as int64 == 0) { w <- "?"; }
     trl_fail_name(cf_tl(f), rd(f, CF_AT), TE_UNSUPPORTED, msg, w);
 }
-$fn: cf_broken(ptr f, ptr msg) -> void { trl_fail(cf_tl(f), rd(f, CF_AT), TE_INVALID, msg); }
+$fn: cf_broken(ptr f, ptr msg) -> void { trl_fail(cf_tl(f), rd(f, CF_AT), CE_C_FRONT_OUTPUT, msg); }
 
 $fn: ct_rec(ptr f, int64 t) -> ptr { $ret (rd(f, CF_TYPES) + t * TY_C_REC) as ptr; }
 $fn: ct_kind(ptr f, int64 t) -> int64 { $ret rd(ct_rec(f, t), 0); }
@@ -115,7 +123,7 @@ $fn: ct_word(ptr s, int64 n, ptr pos, ptr len_out) -> ptr {
     $ret s + p;
 }
 # the type that the spelling s denotes
-$fn: ct_parse(ptr f, ptr s, int64 depth) -> int64 {
+$fn: ct_parse_new(ptr f, ptr s, int64 depth) -> int64 {
     $var: ptr cx <- cf_cx(f);
     $var: int64 n <- str_len(s);
     $if (depth > 16 || n > 4096) { cf_refuse(f, "a type spelling that is too deep or long", s); }
@@ -147,11 +155,11 @@ $fn: ct_parse(ptr f, ptr s, int64 depth) -> int64 {
         $else $if (name_is(w, k, "_Bool") || name_is(w, k, "bool")) { base <- CI_BOOL; }
         $else $if (name_is(w, k, "float")) { base <- CI_FLOAT; }
         $else $if (name_is(w, k, "double")) { base <- CI_DOUBLE; }
-        $else $if (name_is(w, k, "struct") || name_is(w, k, "union")) {
+        $else $if (name_is(w, k, "struct") || name_is(w, k, "union") || name_is(w, k, "enum")) {
             $var: ptr tag <- ct_word(s, n, pos, len);
             base <- nt_get(rd(f, CF_TAGS) as ptr, tag, rd(len, 0));
             $if (base < 0) { base <- ct_alias(f, tag, rd(len, 0), depth + 1); }
-            $if (base < 0) { cf_refuse(f, "a structure or union without a usable definition", s); }
+            $if (base < 0) { cf_refuse(f, "a structure, union or enumeration without a usable definition", s); }
         }
         $else {
             $if (base >= 0 || unsigned_form + signed_word + longs + shorts + plain_int + char_word > 0) { wr(pos, 0, save); $break; }
@@ -167,7 +175,7 @@ $fn: ct_parse(ptr f, ptr s, int64 depth) -> int64 {
         $else $if (longs > 0) { base <- CI_LONG; $if (unsigned_form == 1) { base <- CI_ULONG; } }
         $else { base <- CI_INT; $if (unsigned_form == 1) { base <- CI_UINT; } }
     }
-    # declarator part: stars (each may be qualified), then array bounds
+    # the declarator: stars (each may be qualified), then bounds, parameters or a parenthesised group (function_types.vtra)
     $var: int64 p <- rd(pos, 0);
     $loop {
         $while (p < n && load_u8(s + p) == 32) { p <- p + 1; }
@@ -186,30 +194,20 @@ $fn: ct_parse(ptr f, ptr s, int64 depth) -> int64 {
         }
         p <- rd(pos, 0);
     }
-    # `T (*)[n]`: pointers to arrays; the stars in parentheses bind after the bounds
-    $var: int64 outer <- 0;
-    $if (p + 2 < n && load_u8(s + p) == 40 && load_u8(s + p + 1) == 42) {
-        p <- p + 1;
-        $while (p < n && load_u8(s + p) == 42 && outer < 8) { outer <- outer + 1; p <- p + 1; }
-        $if (p + 1 >= n || load_u8(s + p) != 41 || load_u8(s + p + 1) != 91) { cf_refuse(f, "a function pointer or another declarator outside the supported set", s); }
-        p <- p + 1;
-    }
-    $var: ptr dims <- arena_alloc(cx, 16 * 8);
-    $var: int64 nd <- 0;
-    $while (p < n && load_u8(s + p) == 91) {
-        p <- p + 1;
-        $var: int64 v <- 0;
-        $var: int64 digits <- 0;
-        $while (p < n && trl_isdigit(load_u8(s + p))) { v <- v * 10 + load_u8(s + p) - 48; p <- p + 1; digits <- digits + 1; $if (v > CF_MAX_OBJECT) { cf_refuse(f, "an array above the size limit", s); } }
-        $if (digits == 0 || p >= n || load_u8(s + p) != 93 || nd >= 16) { cf_refuse(f, "an array without a constant bound", s); }
-        wr(dims, nd * 8, v); nd <- nd + 1;
-        p <- p + 1;
-    }
-    $while (p < n && load_u8(s + p) == 32) { p <- p + 1; }
-    $if (p != n) { cf_refuse(f, "a function pointer or another declarator outside the supported set", s); }
-    $while (nd > 0) { nd <- nd - 1; base <- ct_array(f, base, rd(dims, nd * 8)); }
-    $while (outer > 0) { outer <- outer - 1; base <- ct_pointer(f, base); }
-    $ret base;
+    $ret ct_declarator(f, s, n, p, base, depth);
+}
+# each spelling is read once: a spelling keeps its meaning (a second definition of a tag or type name is refused)
+$fn: ct_parse(ptr f, ptr s, int64 depth) -> int64 {
+    $var: ptr table <- rd(f, CF_SPELLINGS) as ptr;
+    $var: int64 n <- str_len(s);
+    $var: int64 t <- nt_get(table, s, n);
+    $if (t >= 0) { $ret t; }
+    t <- ct_parse_new(f, s, depth);
+    $var: ptr keep <- perm_alloc(cf_cx(f), n + 1);
+    mem_copy(keep, s, n);
+    store_u8(keep + n, 0);
+    nt_put(table, keep, n, t);
+    $ret t;
 }
 # the type of a node: its desugared spelling when the tree gives one
 $fn: ct_of_member(ptr f, ptr node, ptr member) -> int64 {

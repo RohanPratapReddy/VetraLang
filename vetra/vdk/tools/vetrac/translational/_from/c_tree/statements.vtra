@@ -1,16 +1,7 @@
 # ============================================================================
 # statements. CF_DEAD says that no path reaches the current point: nothing is emitted there, declarations are still taken.
-# A jump target (break, continue, end of a switch) is a record of two cells: label and whether anything jumps there.
+# Jump targets are in jumps.vtra.
 # ============================================================================
-$const: int64 CF_MAX_CASES <- 1024;
-
-$fn: cf_target_new(ptr f) -> ptr { $var: ptr t <- arena_alloc(cf_cx(f), 16); wr(t, 0, em_label(f)); wr(t, 8, 0); $ret t; }
-$fn: cf_jump_to(ptr f, ptr t) -> void { wr(t, 8, 1); em_jump(f, rd(t, 0)); }
-# continues at the target: places it when something reaches it
-$fn: cf_join(ptr f, ptr t) -> void {
-    $if (rd(f, CF_DEAD) == 0) { cf_jump_to(f, t); }
-    $if (rd(t, 8) == 1) { em_place(f, rd(t, 0)); wr(f, CF_DEAD, 0); } $else { wr(f, CF_DEAD, 1); }
-}
 $fn: cf_local(ptr f, ptr node, int64 t) -> int64 {
     ct_complete(f, t, 0);
     $var: int64 size <- ct_size(f, t);
@@ -29,6 +20,7 @@ $fn: cf_local(ptr f, ptr node, int64 t) -> int64 {
 # stores the initialiser of an object of type t at addr plus at (the object was cleared before)
 $fn: cf_local_value(ptr f, int64 t, ptr node, int64 addr, int64 at, int64 depth) -> void {
     cf_at(f, node);
+    $if (cf_kind(f, node, "ExprWithCleanups")) { cf_local_value(f, t, cf_child(f, node, 0), addr, at, depth + 1); $ret; }
     $if (depth > 32) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_NESTING, "an initialiser nested too deeply"); }
     ct_complete(f, t, 0);
     $var: int64 k <- ct_kind(f, t);
@@ -141,78 +133,27 @@ $fn: cf_for(ptr f, ptr node) -> void {
     $if (js_get(step, "kind") as int64 == 0) { step <- 0 as ptr; }
     cf_loop(f, cond, step, cf_child(f, node, 4));
 }
-$fn: cf_is_case(ptr f, ptr node) -> bool { $ret cf_kind(f, node, "CaseStmt") || cf_kind(f, node, "DefaultStmt"); }
-# the number of case and default labels below a node that belong to the same switch
-$fn: cf_count_cases(ptr f, ptr node, int64 depth) -> int64 {
-    $if (depth > JS_MAX_DEPTH) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_NESTING, "statements nested too deeply"); }
-    $var: int64 n <- 0;
-    $var: ptr c <- cf_first(node);
-    $while (c as int64 != 0) {
-        $if (!cf_kind(f, c, "SwitchStmt")) { $if (cf_is_case(f, c)) { n <- n + 1; } n <- n + cf_count_cases(f, c, depth + 1); }
-        c <- js_next(c);
-    }
-    $ret n;
-}
-# the statement behind a chain of case labels
-$fn: cf_labelled(ptr f, ptr node) -> ptr {
-    $var: ptr x <- node;
-    $while (cf_is_case(f, x)) { x <- cf_child(f, x, cf_children(x) - 1); }
-    $ret x;
-}
-$fn: cf_switch(ptr f, ptr node) -> void {
-    $if (cf_children(node) != 2) { cf_refuse(f, "a switch with a declaration", "switch"); }
-    $var: ptr cond <- cf_child(f, node, 0);
-    $var: ptr body <- cf_child(f, node, 1);
-    $if (!cf_kind(f, body, "CompoundStmt")) { cf_refuse(f, "a switch body that is not a block", cf_kind_text(f, body)); }
-    $var: int64 t <- ct_of(f, cond);
-    $var: int64 v <- cf_value(f, cond);
-    $var: ptr cx <- cf_cx(f);
-    # one label for each chain of case labels that stands directly in the block
-    $var: ptr labels <- arena_alloc(cx, CF_MAX_CASES * 16);
-    $var: int64 chains <- 0;
-    $var: int64 direct <- 0;
-    $var: ptr other <- 0 as ptr;
-    $var: ptr c <- cf_first(body);
-    $while (c as int64 != 0) {
-        $if (cf_is_case(f, c)) {
-            $if (chains >= CF_MAX_CASES) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_COUNT, "too many case labels"); }
-            $var: ptr target <- cf_target_new(f);
-            wr(labels, chains * 16, c as int64); wr(labels, chains * 16 + 8, target as int64);
-            $var: ptr x <- c;
-            $while (cf_is_case(f, x)) {
-                cf_at(f, x);
-                direct <- direct + 1;
-                $if (cf_kind(f, x, "DefaultStmt")) { other <- target; }
-                $else {
-                    $if (cf_children(x) != 2) { cf_refuse(f, "a case range", "case"); }
-                    $var: int64 k <- cf_const_of(f, t, cf_constant(f, cf_child(f, x, 0), 0));
-                    wr(target, 8, 1);
-                    em_branch(f, VO_BRNZ, em_cmp(f, VO_EQ, ct_mach(f, t), v, k), rd(target, 0));
-                }
-                x <- cf_child(f, x, cf_children(x) - 1);
-            }
-            chains <- chains + 1;
+$fn: cf_return(ptr f, ptr node) -> void {
+    $var: int64 r <- rd(f, CF_RTYPE);
+    $if (cf_children(node) == 0) {
+        $if (rd(f, CF_RET) != T_VOID) { cf_refuse(f, "a return without a value in a function that has a result", "return"); }
+        em_emit(f, VO_RET, T_VOID, 0, 0, 0);
+    } $else {
+        $var: ptr x <- cf_child(f, node, 0);
+        $var: int64 v <- cf_value(f, x);
+        $var: int64 t <- ct_of(f, x);
+        $if (ct_is_aggregate(f, r)) {
+            $if (!ct_is_aggregate(f, t)) { cf_refuse(f, "a returned value of another type", "return"); }
+            ct_complete(f, r, 0); ct_complete(f, t, 0);
+            $if (ct_size(f, r) != ct_size(f, t)) { cf_refuse(f, "a returned structure of another size", "return"); }
+            em_emit(f, VO_MEMCPY, 0, em_load_slot(f, T_PTR, 0), v, ct_size(f, r));
+            em_emit(f, VO_RET, T_VOID, 0, 0, 0);
+        } $else {
+            $if (ct_mach(f, t) != rd(f, CF_RET)) { cf_refuse(f, "a returned value of another type", "return"); }
+            em_emit(f, VO_RET, rd(f, CF_RET), v, 0, 0);
         }
-        c <- js_next(c);
     }
-    $if (cf_count_cases(f, body, 0) != direct) { cf_refuse(f, "a case label inside a nested statement of the switch", "case"); }
-    $var: ptr end <- cf_target_new(f);
-    $if (other as int64 != 0) { cf_jump_to(f, other); } $else { cf_jump_to(f, end); }
     wr(f, CF_DEAD, 1);
-    $var: int64 ob <- rd(f, CF_BREAK);
-    wr(f, CF_BREAK, end as int64);
-    $var: int64 i <- 0;
-    c <- cf_first(body);
-    $while (c as int64 != 0) {
-        $if (cf_is_case(f, c)) {
-            cf_join(f, rd(labels, i * 16 + 8) as ptr);
-            cf_statement(f, cf_labelled(f, c));
-            i <- i + 1;
-        } $else { cf_statement(f, c); }
-        c <- js_next(c);
-    }
-    wr(f, CF_BREAK, ob);
-    cf_join(f, end);
 }
 $fn: cf_statement(ptr f, ptr node) -> void {
     cf_at(f, node);
@@ -220,20 +161,21 @@ $fn: cf_statement(ptr f, ptr node) -> void {
     $var: int64 n <- str_len(k);
     $if (name_is(k, n, "DeclStmt")) { cf_declaration(f, node); $ret; }
     $if (name_is(k, n, "CompoundStmt")) { $var: ptr c <- cf_first(node); $while (c as int64 != 0) { cf_statement(f, c); c <- js_next(c); } $ret; }
-    # code that nothing reaches is not lowered
-    $if (rd(f, CF_DEAD) == 1) { $ret; }
+    $if (cf_marked(f, node)) { $ret; }
+    # code that nothing reaches is lowered only when a jump leads into it; its entry is then a block of its own that nothing falls into
+    $if (rd(f, CF_DEAD) == 1) {
+        $if (!cf_has_target(f, node, rd(f, CF_NCASES) > 0, 0)) { $ret; }
+        em_place(f, em_label(f));
+        wr(f, CF_DEAD, 0);
+    }
     $var: ptr cx <- cf_cx(f);
     wr(cx, V_SRCOFF, rd(f, CF_AT));
-    $var: int64 mark <- 0;
     $if (name_is(k, n, "NullStmt")) { $ret; }
-    $if (name_is(k, n, "ReturnStmt")) {
-        $if (cf_children(node) == 0) { em_emit(f, VO_RET, T_VOID, 0, 0, 0); }
-        $else {
-            $var: ptr x <- cf_child(f, node, 0);
-            $var: int64 v <- cf_value(f, x);
-            $if (ct_mach(f, ct_of(f, x)) != rd(f, CF_RET)) { cf_refuse(f, "a returned value of another type", "return"); }
-            em_emit(f, VO_RET, rd(f, CF_RET), v, 0, 0);
-        }
+    $if (name_is(k, n, "ReturnStmt")) { cf_return(f, node); $ret; }
+    $if (name_is(k, n, "GotoStmt")) {
+        $var: ptr t <- cf_label_target(f, cf_required(f, node, "targetLabelDeclId"));
+        $if (t as int64 == 0) { cf_broken(f, "a jump to an unknown label"); }
+        cf_jump_to(f, t);
         wr(f, CF_DEAD, 1);
         $ret;
     }

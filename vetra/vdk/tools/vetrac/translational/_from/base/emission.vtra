@@ -65,50 +65,10 @@ $fn: em_choose(ptr f, int64 ty, int64 cond, int64 yes, int64 no) -> int64 {
     $ret em_load_slot(f, ty, s);
 }
 
-# the bits of two to the power k (negated when neg is 1) in the floating type
-$fn: em_power_bits(int64 ft, int64 k, int64 neg) -> int64 {
-    $var: int64 b <- 0;
-    $if (ft == T_F32) { b <- (127 + k) <&s 23; $if (neg == 1) { b <- b | 0x80000000; } $ret b; }
-    b <- (1023 + k) <&s 52;
-    $if (neg == 1) { b <- b | (1 <&s 63); }
-    $ret b;
-}
-# floating to integer: out of range and not-a-number are poison in the source and must not trap, so the value saturates and not-a-number gives zero
+# floating to integer: out of range and not-a-number are poison in the source and must not trap, so the conversion saturates and not-a-number
+# gives zero (the saturating conversion of the intermediate form). An unsigned result is converted in the unsigned type of its width.
 $fn: em_to_integer(ptr f, int64 ft, int64 it, int64 signed_form, int64 v) -> int64 {
-    $var: int64 bits <- em_bits(it);
     $var: int64 rt <- it;
     $if (signed_form == 0) { rt <- em_unsigned(it); }
-    $var: int64 low <- em_const(f, ft, 0);
-    $var: int64 high_k <- bits;
-    $var: int64 minimum <- 0;
-    $var: int64 maximum <- 0 - 1;
-    $if (bits < 64) { maximum <- (1 <&s bits) - 1; }
-    $if (signed_form == 1) {
-        high_k <- bits - 1;
-        low <- em_const(f, ft, em_power_bits(ft, bits - 1, 1));
-        minimum <- 0 - (1 <&s (bits - 1));
-        maximum <- 0 - (minimum + 1);
-    }
-    $var: int64 high <- em_const(f, ft, em_power_bits(ft, high_k, 0));
-    $var: int64 s <- em_slot(f, rt);
-    $var: int64 done <- em_label(f);
-    $var: int64 not_low <- em_label(f);
-    $var: int64 not_high <- em_label(f);
-    em_store_slot(f, rt, s, em_const(f, rt, 0));
-    $var: int64 nan <- em_cmp(f, VO_NE, ft, v, v);
-    em_branch(f, VO_BRNZ, nan, done);
-    $var: int64 under <- em_cmp(f, VO_LE, ft, v, low);
-    em_branch(f, VO_BRZ, under, not_low);
-    em_store_slot(f, rt, s, em_const(f, rt, minimum));
-    em_jump(f, done);
-    em_place(f, not_low);
-    $var: int64 over <- em_cmp(f, VO_GE, ft, v, high);
-    em_branch(f, VO_BRZ, over, not_high);
-    em_store_slot(f, rt, s, em_const(f, rt, maximum));
-    em_jump(f, done);
-    em_place(f, not_high);
-    em_store_slot(f, rt, s, em_cast(f, rt, ft, v));
-    em_jump(f, done);
-    em_place(f, done);
-    $ret em_cast(f, it, rt, em_load_slot(f, rt, s));
+    $ret em_cast(f, it, rt, em_def(f, VO_CAST, rt, v, 0, ft + CAST_SAT));
 }

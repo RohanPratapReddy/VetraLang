@@ -1,0 +1,78 @@
+# ============================================================================
+# calls: direct and through pointers. Structures travel as addresses (function_types.vtra).
+# ============================================================================
+# a fresh object of type t in the frame, for a structure value that has no variable
+$fn: cf_temporary(ptr f, int64 t) -> int64 {
+    ct_complete(f, t, 0);
+    $var: int64 size <- ct_size(f, t);
+    $if (rd(ct_rec(f, t), 16) > 16) { cf_refuse(f, "an object aligned above 16 bytes", "temporary"); }
+    $if (size > 262144) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_COUNT, "a local object above 262144 bytes"); }
+    $var: int64 n <- (size + 15) / 16 * 2;
+    $if (n < 2) { n <- 2; }
+    $var: int64 first <- vir_new_region(cf_cx(f), n);
+    $if (first < 0) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_COUNT, "the function needs too many stack slots"); }
+    $ret em_def(f, VO_LEASLOT, T_PTR, 0, n, first);
+}
+# the address of the function that a declaration reference names
+$fn: cf_function_address(ptr f, ptr name) -> int64 {
+    $var: int64 e <- cf_lookup(f, name);
+    $if (e < 0 || rd(cf_entity(f, e), 0) != CE_FUNCTION) { trl_fail_name(cf_tl(f), rd(f, CF_AT), CE_C_UNNAMED_SYMBOL, "the address of a function that the unit does not define", name); }
+    $var: int64 fi <- rd(cf_entity(f, e), 16);
+    wr(fn_rec(cf_cx(f), fi), 184, 1);
+    $ret em_def(f, VO_FNADDR, T_PTR, 0, 0, fi);
+}
+$fn: cf_call(ptr f, ptr node) -> int64 {
+    $var: ptr written <- cf_child(f, node, 0);
+    $var: ptr callee <- written;
+    $while (cf_kind(f, callee, "ParenExpr") || (cf_kind(f, callee, "ImplicitCastExpr") && (js_is(callee, "castKind", "FunctionToPointerDecay") || js_is(callee, "castKind", "BuiltinFnToFnPtr")))) { callee <- cf_child(f, callee, 0); }
+    $var: ptr d <- js_get(callee, "referencedDecl");
+    $var: int64 direct <- 0 - 1;
+    $var: int64 type <- 0;
+    $var: int64 target <- 0;
+    $if (cf_kind(f, callee, "DeclRefExpr") && js_is(d, "kind", "FunctionDecl")) {
+        $var: ptr name <- cf_required(f, d, "name");
+        $var: int64 e <- cf_lookup(f, name);
+        $if (e < 0 || rd(cf_entity(f, e), 0) != CE_FUNCTION) { $ret cf_builtin(f, node, name); }
+        direct <- rd(cf_entity(f, e), 16);
+        type <- rd(cf_entity(f, e), 8);
+    } $else {
+        $var: int64 pt <- ct_of(f, written);
+        $if (ct_kind(f, pt) != CT_POINTER || ct_kind(f, cf_pointee(f, pt)) != CT_FUNCTION) { cf_refuse(f, "a call of this form", cf_kind_text(f, callee)); }
+        type <- cf_pointee(f, pt);
+        target <- cf_value(f, written);
+    }
+    $var: int64 n <- cf_children(node) - 1;
+    $if (n != ct_param_count(f, type)) { cf_refuse(f, "a call whose argument count differs from the type of the function", "call"); }
+    $var: int64 r <- ct_result(f, type);
+    $var: bool aggregate <- ct_is_aggregate(f, r);
+    $var: int64 rm <- T_VOID;
+    $if (!aggregate) { rm <- ct_mach(f, r); }
+    $var: int64 nt <- ct_of(f, node);
+    $if (aggregate != ct_is_aggregate(f, nt) || (!aggregate && ct_mach(f, nt) != rm)) { cf_refuse(f, "a call whose result type differs from the type of the function", "call"); }
+    $var: ptr vals <- arena_alloc(cf_cx(f), MAX_PARAMS * 16);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr a <- cf_child(f, node, i + 1);
+        $var: int64 at <- ct_of(f, a);
+        $var: int64 want <- ct_param(f, type, i);
+        $var: int64 v <- cf_value(f, a);
+        $if (ct_is_aggregate(f, want) != ct_is_aggregate(f, at)) { cf_refuse(f, "an argument whose type differs from the parameter", "call"); }
+        $if (ct_is_aggregate(f, want)) { ct_complete(f, want, 0); ct_complete(f, at, 0); $if (ct_size(f, want) != ct_size(f, at)) { cf_refuse(f, "an argument structure of another size", "call"); } }
+        $else $if (ct_mach(f, want) != ct_mach(f, at)) { cf_refuse(f, "an argument whose type differs from the parameter", "call"); }
+        wr(vals, i * 8, v);
+        i <- i + 1;
+    }
+    $var: int64 shift <- 0;
+    $var: int64 out <- 0;
+    $if (aggregate) { out <- cf_temporary(f, r); shift <- 1; }
+    $if (n + shift > MAX_PARAMS) { cf_refuse(f, "a call with too many arguments", "call"); }
+    $if (aggregate) { em_emit(f, VO_ARG, T_PTR, out, 0, 0); }
+    i <- 0;
+    $while (i < n) { em_emit(f, VO_ARG, ct_passed(f, ct_param(f, type, i)), rd(vals, i * 8), 0, i + shift); i <- i + 1; }
+    $var: int64 result <- 0;
+    $if (direct >= 0) { result <- em_def(f, VO_CALL, rm, 0, n + shift, direct); }
+    $else { result <- em_def(f, VO_CALLI, rm, target, n + shift, 0); }
+    $if (aggregate) { $ret out; }
+    $if (rm == T_VOID) { $ret 0; }
+    $ret result;
+}

@@ -58,17 +58,33 @@ $fn: cf_declare_function(ptr f, ptr node, ptr vis) -> void {
     wr(f, CF_AT, off);
     cf_check_attributes(f, node);
     $var: int64 rt <- cf_result_type(f, node);
+    ct_complete(f, rt, 0);
+    $var: int64 shift <- 0;
+    $if (ct_is_aggregate(f, rt)) { shift <- 1; }
     $var: ptr list <- arena_alloc(cx, MAX_PARAMS * 8);
     $var: int64 np <- cf_parameters(f, node, list);
+    $if (np + shift > MAX_PARAMS) { cf_refuse(f, "more parameters than a function may have in", name); }
     $var: int64 exported <- 1;
     $if (js_is(node, "storageClass", "static")) { exported <- 0; }
     $var: ptr as_name <- name;
     $if (name_is(name, str_len(name), "main")) { as_name <- "main.lowered_body"; exported <- 0; }
-    $var: int64 fi <- trl_declare(tl, as_name, str_len(as_name), off, ct_mach(f, rt), np);
+    $var: int64 rm <- T_VOID;
+    $if (shift == 0) { rm <- ct_mach(f, rt); }
+    $var: int64 fi <- trl_declare(tl, as_name, str_len(as_name), off, rm, np + shift);
     store_u8(vis + fi, exported as uint8);
+    $if (shift == 1) { trl_param(tl, fi, 0, T_PTR); }
+    $var: ptr types <- arena_alloc(cx, MAX_PARAMS * 8);
     $var: int64 i <- 0;
-    $while (i < np) { $var: ptr p <- rd(list, i * 8) as ptr; cf_at(f, p); trl_param(tl, fi, i, ct_mach(f, ct_of(f, p))); i <- i + 1; }
-    $var: int64 e <- cf_new_entity(f, CE_FUNCTION, rt, fi, np);
+    $while (i < np) {
+        $var: ptr p <- rd(list, i * 8) as ptr;
+        cf_at(f, p);
+        $var: int64 t <- ct_of(f, p);
+        wr(types, i * 8, t);
+        trl_param(tl, fi, i + shift, ct_passed(f, t));
+        i <- i + 1;
+    }
+    # the entity holds the C type of the function and its function index
+    $var: int64 e <- cf_new_entity(f, CE_FUNCTION, ct_function(f, rt, types, np), fi, np);
     wr(cf_entity(f, e), 32, node as int64);
     cf_bind(f, name, e);
 }
@@ -78,10 +94,17 @@ $fn: cf_define_function(ptr f, int64 e) -> void {
     $var: ptr r <- cf_entity(f, e);
     $var: ptr node <- rd(r, 32) as ptr;
     $var: int64 fi <- rd(r, 16);
+    $var: int64 type <- rd(r, 8);
     cf_at(f, node);
     $var: int64 mark <- trl_body_begin(tl, fi);
-    $var: int64 rm <- ct_mach(f, rd(r, 8));
-    wr(f, CF_RET, rm); wr(f, CF_DEAD, 0); wr(f, CF_BREAK, 0); wr(f, CF_CONTINUE, 0);
+    $var: int64 rt <- ct_result(f, type);
+    $var: int64 shift <- 0;
+    $var: int64 rm <- T_VOID;
+    $if (ct_is_aggregate(f, rt)) { shift <- 1; } $else { rm <- ct_mach(f, rt); }
+    wr(f, CF_RET, rm); wr(f, CF_RTYPE, rt); wr(f, CF_DEAD, 0); wr(f, CF_BREAK, 0); wr(f, CF_CONTINUE, 0); wr(f, CF_NCASES, 0);
+    wr(f, CF_LABELS, nt_new(cx, CF_MAX_LABELS * 2) as int64);
+    $var: ptr body <- cf_function_body(f, node);
+    cf_collect_gotos(f, body, 0);
     $var: ptr list <- arena_alloc(cx, MAX_PARAMS * 8);
     $var: int64 np <- cf_parameters(f, node, list);
     $var: int64 i <- 0;
@@ -89,13 +112,14 @@ $fn: cf_define_function(ptr f, int64 e) -> void {
         $var: ptr p <- rd(list, i * 8) as ptr;
         $var: int64 t <- ct_of(f, p);
         $var: int64 pe <- cf_local(f, p, t);
-        $var: int64 v <- em_load_slot(f, ct_mach(f, t), i);
+        $var: int64 v <- em_load_slot(f, ct_passed(f, t), i + shift);
         $var: int64 a <- cf_address_of_entity(f, pe);
         em_emit(f, VO_MEMZERO, 0, a, 0, rd(cf_entity(f, pe), 24) * 8);
-        cf_store(f, a, t, v);
+        $if (ct_is_aggregate(f, t)) { em_emit(f, VO_MEMCPY, 0, a, v, ct_size(f, t)); }
+        $else { cf_store(f, a, t, v); }
         i <- i + 1;
     }
-    cf_statement(f, cf_function_body(f, node));
+    cf_statement(f, body);
     $if (rd(f, CF_DEAD) == 0) {
         # reaching the end: main returns zero by definition; elsewhere the value is undefined unless the function returns nothing
         $if (rm == T_VOID) { em_emit(f, VO_RET, T_VOID, 0, 0, 0); }
@@ -108,10 +132,10 @@ $fn: cf_entry(ptr f, int64 e) -> int64 {
     $var: ptr cx <- cf_cx(f);
     $var: ptr fr <- fn_rec(cx, rd(r, 16));
     $var: int64 np <- rd(r, 24);
-    $var: int64 rm <- ct_mach(f, rd(r, 8));
+    $var: int64 rt <- ct_result(f, rd(r, 8));
+    $if (ct_kind(f, rt) != CT_INT || ct_mach(f, rt) != T_I32) { cf_refuse(f, "a program entry function whose result is not int", "main"); }
     $if (np != 0 && !(np == 2 && fn_ptype(fr, 0) == T_I32 && fn_ptype(fr, 1) == T_PTR)) { cf_refuse(f, "a program entry function with these parameters", "main"); }
-    $if (rm != T_I32) { cf_refuse(f, "a program entry function whose result is not int", "main"); }
-    $ret trl_entry(cf_tl(f), rd(r, 16), np, rm, rd(fr, 104));
+    $ret trl_entry(cf_tl(f), rd(r, 16), np, T_I32, rd(fr, 104));
 }
 # lowers the unit; vis_out receives the address of one byte per function. Returns the entry function or -1.
 $fn: cf_lower(ptr tl, ptr tree_path, ptr vis_out) -> int64 {
@@ -124,11 +148,13 @@ $fn: cf_lower(ptr tl, ptr tree_path, ptr vis_out) -> int64 {
     wr(f, CF_ENTS, perm_alloc(cx, CF_MAX_ENTITIES * CE_REC) as int64);
     wr(f, CF_TAGS, nt_new(cx, 32768) as int64);
     wr(f, CF_ALIASES, nt_new(cx, 32768) as int64);
+    wr(f, CF_SPELLINGS, nt_new(cx, 65536) as int64);
     ct_init(f);
     $if (!cf_kind(f, root, "TranslationUnitDecl")) { trl_fail(tl, 0 - 1, TE_SYNTAX, "the file is not the syntax tree of a translation unit"); }
     $var: ptr vis <- perm_alloc(cx, TRL_MAX_FUNCTIONS + 8);
     $var: ptr defined <- arena_alloc(cx, TRL_MAX_FUNCTIONS * 8 + 8);
     $var: int64 nd <- 0;
+    # types and functions first: a static initial value may hold the address of a function that is defined later
     $var: ptr c <- cf_first(root);
     $while (c as int64 != 0) {
         $if (!js_flag(c, "isImplicit")) {
@@ -139,15 +165,19 @@ $fn: cf_lower(ptr tl, ptr tree_path, ptr vis_out) -> int64 {
                     wr(defined, nd * 8, rd(f, CF_NENTS) - 1);
                     nd <- nd + 1;
                 }
-            } $else $if (cf_kind(f, c, "VarDecl")) {
-                # declarations without a definition are taken only when they are used, and then refused
-                $if (!(js_is(c, "storageClass", "extern") && js_get(c, "init") as int64 == 0)) {
-                    $var: ptr name <- cf_required(f, c, "name");
-                    $var: int64 e <- cf_static_variable(f, c, cf_lookup(f, name));
-                    cf_bind(f, name, e);
-                    cf_bind(f, cf_required(f, c, "id"), e);
-                }
-            } $else $if (!cf_type_declaration(f, c)) { cf_refuse(f, "a declaration at file scope", cf_kind_text(f, c)); }
+            } $else $if (!cf_kind(f, c, "VarDecl") && !cf_type_declaration(f, c)) { cf_refuse(f, "a declaration at file scope", cf_kind_text(f, c)); }
+        }
+        c <- js_next(c);
+    }
+    c <- cf_first(root);
+    $while (c as int64 != 0) {
+        # declarations without a definition are taken only when they are used, and then refused
+        $if (!js_flag(c, "isImplicit") && cf_kind(f, c, "VarDecl") && !(js_is(c, "storageClass", "extern") && js_get(c, "init") as int64 == 0)) {
+            cf_at(f, c);
+            $var: ptr name <- cf_required(f, c, "name");
+            $var: int64 e <- cf_static_variable(f, c, cf_lookup(f, name));
+            cf_bind(f, name, e);
+            cf_bind(f, cf_required(f, c, "id"), e);
         }
         c <- js_next(c);
     }
@@ -161,6 +191,9 @@ $fn: cf_lower(ptr tl, ptr tree_path, ptr vis_out) -> int64 {
     }
     $var: int64 entry <- 0 - 1;
     $if (entry_entity >= 0) { entry <- cf_entry(f, entry_entity); store_u8(vis + entry, 1); }
+    # an address one past the end of the last object stays inside the data image
+    $if (rd(f, CF_DATA_END) > rd(cx, Y_GSIZE)) { cf_data(f, 1, 1); }
+    $if (rd(cx, Y_NRELOC) > 0 && rd(cx, Y_STR_LEN) == 0) { trl_pool_anchor(tl); }
     wr(vis_out, 0, vis as int64);
     $ret entry;
 }

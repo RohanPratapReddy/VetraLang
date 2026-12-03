@@ -1,0 +1,97 @@
+# ============================================================================
+# calls of reserved library functions that the unit does not define and whose effect the language fixes: memcpy, memmove, memset,
+# __builtin_expect and __builtin_unreachable. Every other call of a function that the unit does not define is refused.
+# ============================================================================
+$fn: cf_unprefixed(ptr name) -> ptr {
+    $var: int64 n <- str_len(name);
+    $if (n > 10 && mem_eq(name, "__builtin_", 10)) { $ret name + 10; }
+    $ret name;
+}
+$fn: cf_argument(ptr f, ptr node, int64 i) -> int64 { $ret cf_value(f, cf_child(f, node, i + 1)); }
+$fn: cf_argument_as(ptr f, ptr node, int64 i, int64 t) -> int64 {
+    $var: ptr a <- cf_child(f, node, i + 1);
+    $var: int64 v <- cf_value(f, a);
+    $ret cf_convert(f, v, ct_of(f, a), t);
+}
+$fn: cf_pointer_argument(ptr f, ptr node, int64 i) -> int64 {
+    $if (ct_kind(f, ct_of(f, cf_child(f, node, i + 1))) != CT_POINTER) { cf_refuse(f, "a memory function whose argument is not a pointer", "call"); }
+    $ret cf_argument(f, node, i);
+}
+$fn: cf_arity(ptr f, ptr node, int64 n, ptr name) -> void { $if (cf_children(node) != n + 1) { cf_refuse(f, "a call with another argument count of", name); } }
+# copies n bytes, from the last byte down when backward; control continues at done
+$fn: cf_copy_loop(ptr f, int64 d, int64 s, int64 n, bool backward, int64 done) -> void {
+    $var: int64 i <- em_slot(f, T_I64);
+    $if (backward) { em_store_slot(f, T_I64, i, n); } $else { em_store_slot(f, T_I64, i, em_const(f, T_I64, 0)); }
+    $var: int64 head <- em_label(f);
+    $var: int64 body <- em_label(f);
+    em_jump(f, head);
+    em_place(f, head);
+    $var: int64 now <- em_load_slot(f, T_I64, i);
+    $if (backward) { em_branch(f, VO_BRZ, em_cmp(f, VO_NE, T_I64, now, em_const(f, T_I64, 0)), done); }
+    $else { em_branch(f, VO_BRZ, em_cmp(f, VO_NE, T_I64, now, n), done); }
+    em_jump(f, body);
+    em_place(f, body);
+    $var: int64 k <- em_load_slot(f, T_I64, i);
+    $if (backward) { k <- em_def(f, VO_SUB, T_I64, k, em_const(f, T_I64, 1), 0); em_store_slot(f, T_I64, i, k); }
+    $var: int64 byte <- em_def(f, VO_LOAD, T_U8, em_offset(f, s, k), 0, 0);
+    em_emit(f, VO_STORE, T_U8, em_offset(f, d, k), byte, 0);
+    $if (!backward) { em_store_slot(f, T_I64, i, em_def(f, VO_ADD, T_I64, k, em_const(f, T_I64, 1), 0)); }
+    em_jump(f, head);
+}
+$fn: cf_memory_copy(ptr f, ptr node, bool overlap) -> int64 {
+    $var: int64 d <- cf_pointer_argument(f, node, 0);
+    $var: int64 s <- cf_pointer_argument(f, node, 1);
+    $var: int64 n <- cf_argument_as(f, node, 2, CI_LONG);
+    $var: int64 done <- em_label(f);
+    $if (overlap) {
+        $var: int64 upward <- em_label(f);
+        $var: int64 above <- em_cmp(f, VO_GT, T_U64, em_cast(f, T_U64, T_PTR, d), em_cast(f, T_U64, T_PTR, s));
+        em_branch(f, VO_BRZ, above, upward);
+        cf_copy_loop(f, d, s, n, true, done);
+        em_place(f, upward);
+    }
+    cf_copy_loop(f, d, s, n, false, done);
+    em_place(f, done);
+    $ret d;
+}
+$fn: cf_memory_set(ptr f, ptr node) -> int64 {
+    $var: int64 d <- cf_pointer_argument(f, node, 0);
+    $var: int64 v <- cf_argument_as(f, node, 1, CI_UCHAR);
+    $var: int64 n <- cf_argument_as(f, node, 2, CI_LONG);
+    $var: int64 i <- em_slot(f, T_I64);
+    em_store_slot(f, T_I64, i, em_const(f, T_I64, 0));
+    $var: int64 head <- em_label(f);
+    $var: int64 body <- em_label(f);
+    $var: int64 done <- em_label(f);
+    em_jump(f, head);
+    em_place(f, head);
+    $var: int64 now <- em_load_slot(f, T_I64, i);
+    em_branch(f, VO_BRZ, em_cmp(f, VO_NE, T_I64, now, n), done);
+    em_jump(f, body);
+    em_place(f, body);
+    $var: int64 k <- em_load_slot(f, T_I64, i);
+    em_emit(f, VO_STORE, T_U8, em_offset(f, d, k), v, 0);
+    em_store_slot(f, T_I64, i, em_def(f, VO_ADD, T_I64, k, em_const(f, T_I64, 1), 0));
+    em_jump(f, head);
+    em_place(f, done);
+    $ret d;
+}
+$fn: cf_builtin(ptr f, ptr node, ptr name) -> int64 {
+    $var: ptr base <- cf_unprefixed(name);
+    $var: int64 n <- str_len(base);
+    $if (name_is(base, n, "memcpy")) { cf_arity(f, node, 3, name); $ret cf_memory_copy(f, node, false); }
+    $if (name_is(base, n, "memmove")) { cf_arity(f, node, 3, name); $ret cf_memory_copy(f, node, true); }
+    $if (name_is(base, n, "memset")) { cf_arity(f, node, 3, name); $ret cf_memory_set(f, node); }
+    $if (base as int64 != name as int64) {
+        $if (name_is(base, n, "expect")) {
+            cf_arity(f, node, 2, name);
+            $var: int64 v <- cf_argument(f, node, 0);
+            cf_argument(f, node, 1);
+            $ret v;
+        }
+        # reaching it is undefined in the source; here it traps. The block behind it is never entered.
+        $if (name_is(base, n, "unreachable")) { cf_arity(f, node, 0, name); em_emit(f, VO_TRAP, 0, 0, 0, 4); em_place(f, em_label(f)); $ret 0; }
+    }
+    trl_fail_name(cf_tl(f), rd(f, CF_AT), CE_C_UNNAMED_SYMBOL, "a call of a function that the unit does not define (the module container has no external imports)", name);
+    $ret 0;
+}

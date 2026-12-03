@@ -115,11 +115,8 @@ $fn: llf_binary(ptr f, int64 code, ptr out_type) -> int64 {
     $if (code == 2 || code == 15) { $ret em_def(f, VO_SUB, ty, a, b, 0); }
     $if (code == 3 || code == 16) { $ret em_def(f, VO_MUL, ty, a, b, 0); }
     $if (code == 5 || code == 17) { $ret em_def(f, VO_DIV, ty, a, b, 0); }
-    # the signed remainder of the source takes the sign of the dividend: it is formed from the truncating division
-    $if (code == 7) {
-        $var: int64 q <- em_def(f, VO_DIV, ty, a, b, 0);
-        $ret em_def(f, VO_SUB, ty, a, em_def(f, VO_MUL, ty, q, b, 0), 0);
-    }
+    # the signed remainder of the source takes the sign of the dividend
+    $if (code == 7) { $ret em_def(f, VO_REM, ty, a, b, REM_TRUNC); }
     $if (code == 8) { $ret em_def(f, VO_AND, ty, a, b, 0); }
     $if (code == 9) { $ret em_def(f, VO_OR, ty, a, b, 0); }
     $if (code == 10) { $ret em_def(f, VO_XOR, ty, a, b, 0); }

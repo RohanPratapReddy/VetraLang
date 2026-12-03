@@ -63,7 +63,7 @@ $fn: cf_compare(ptr f, ptr node, int64 op) -> int64 {
 # the truth value of a controlling expression
 $fn: cf_condition(ptr f, ptr node) -> int64 {
     cf_at(f, node);
-    $if (cf_kind(f, node, "ParenExpr")) { $ret cf_condition(f, cf_child(f, node, 0)); }
+    $if (cf_kind(f, node, "ParenExpr") || cf_kind(f, node, "ExprWithCleanups")) { $ret cf_condition(f, cf_child(f, node, 0)); }
     $var: int64 op <- cf_is_comparison(f, node);
     $if (op != 0) { $ret cf_compare(f, node, op); }
     $if (cf_kind(f, node, "BinaryOperator") && (js_is(node, "opcode", "&&") || js_is(node, "opcode", "||"))) { $ret cf_logical(f, node); }
@@ -97,9 +97,10 @@ $fn: cf_arithmetic(ptr f, ptr op, int64 n, int64 t, int64 a, int64 b) -> int64 {
     $if (name_is(op, n, "*")) { $ret em_def(f, VO_MUL, m, a, b, 0); }
     $if (name_is(op, n, "/")) { $ret em_def(f, VO_DIV, m, a, b, 0); }
     $if (!fp && name_is(op, n, "%")) {
-        $if (rd(ct_rec(f, t), 40) == 0) { $ret em_def(f, VO_REM, m, a, b, 0); }
-        $var: int64 q <- em_def(f, VO_DIV, m, a, b, 0);
-        $ret em_def(f, VO_SUB, m, a, em_def(f, VO_MUL, m, q, b, 0), 0);
+        # the signed remainder takes the sign of the dividend
+        $var: int64 form <- 0;
+        $if (rd(ct_rec(f, t), 40) == 1) { form <- REM_TRUNC; }
+        $ret em_def(f, VO_REM, m, a, b, form);
     }
     $if (!fp && name_is(op, n, "&")) { $ret em_def(f, VO_AND, m, a, b, 0); }
     $if (!fp && name_is(op, n, "|")) { $ret em_def(f, VO_OR, m, a, b, 0); }
@@ -224,9 +225,10 @@ $fn: cf_unary(ptr f, ptr node) -> int64 {
     cf_refuse(f, "a unary operator as a value", cf_required(f, node, "opcode"));
     $ret 0;
 }
+$fn: cf_arm(ptr f, int64 v, int64 from, int64 t) -> int64 { $if (ct_is_aggregate(f, t)) { $ret v; } $ret cf_convert(f, v, from, t); }
 $fn: cf_choice(ptr f, ptr node) -> int64 {
     $var: int64 t <- ct_of(f, node);
-    $var: int64 m <- ct_mach(f, t);
+    $var: int64 m <- ct_passed(f, t);
     $var: int64 s <- 0;
     $if (m != T_VOID) { s <- em_slot(f, m); }
     $var: int64 other <- em_label(f);
@@ -235,47 +237,16 @@ $fn: cf_choice(ptr f, ptr node) -> int64 {
     em_branch(f, VO_BRZ, c, other);
     $var: ptr a <- cf_child(f, node, 1);
     $var: int64 v <- cf_value(f, a);
-    $if (m != T_VOID) { em_store_slot(f, m, s, cf_convert(f, v, ct_of(f, a), t)); }
+    $if (m != T_VOID) { em_store_slot(f, m, s, cf_arm(f, v, ct_of(f, a), t)); }
     em_jump(f, done);
     em_place(f, other);
     $var: ptr b <- cf_child(f, node, 2);
     v <- cf_value(f, b);
-    $if (m != T_VOID) { em_store_slot(f, m, s, cf_convert(f, v, ct_of(f, b), t)); }
+    $if (m != T_VOID) { em_store_slot(f, m, s, cf_arm(f, v, ct_of(f, b), t)); }
     em_jump(f, done);
     em_place(f, done);
     $if (m == T_VOID) { $ret 0; }
     $ret em_load_slot(f, m, s);
-}
-$fn: cf_call(ptr f, ptr node) -> int64 {
-    $var: ptr callee <- cf_child(f, node, 0);
-    $while (cf_kind(f, callee, "ParenExpr") || (cf_kind(f, callee, "ImplicitCastExpr") && (js_is(callee, "castKind", "FunctionToPointerDecay") || js_is(callee, "castKind", "BuiltinFnToFnPtr")))) { callee <- cf_child(f, callee, 0); }
-    $var: ptr d <- js_get(callee, "referencedDecl");
-    $if (!cf_kind(f, callee, "DeclRefExpr") || !js_is(d, "kind", "FunctionDecl")) { cf_refuse(f, "an indirect call", cf_kind_text(f, callee)); }
-    $var: ptr name <- cf_required(f, d, "name");
-    $var: int64 e <- cf_lookup(f, name);
-    $if (e < 0 || rd(cf_entity(f, e), 0) != CE_FUNCTION) { cf_refuse(f, "a call of a function that the unit does not define (the module container has no external imports)", name); }
-    $var: ptr r <- cf_entity(f, e);
-    $var: int64 n <- cf_children(node) - 1;
-    $if (n != rd(r, 24)) { cf_refuse(f, "a call whose argument count differs from the definition of", name); }
-    $var: ptr cx <- cf_cx(f);
-    $var: ptr vals <- arena_alloc(cx, MAX_PARAMS * 16);
-    $var: ptr fr <- fn_rec(cx, rd(r, 16));
-    $var: int64 i <- 0;
-    $while (i < n) {
-        $var: ptr a <- cf_child(f, node, i + 1);
-        $var: int64 at <- ct_of(f, a);
-        $var: int64 v <- cf_value(f, a);
-        $if (ct_mach(f, at) != fn_ptype(fr, i)) { cf_refuse(f, "an argument whose type differs from the definition of", name); }
-        wr(vals, i * 8, v);
-        i <- i + 1;
-    }
-    i <- 0;
-    $while (i < n) { em_emit(f, VO_ARG, fn_ptype(fr, i), rd(vals, i * 8), 0, i); i <- i + 1; }
-    $var: int64 rm <- rd(fr, 16);
-    $if (ct_mach(f, ct_of(f, node)) != rm) { cf_refuse(f, "a call whose result type differs from the definition of", name); }
-    $var: int64 result <- em_def(f, VO_CALL, rm, 0, n, rd(r, 16));
-    $if (rm == T_VOID) { $ret 0; }
-    $ret result;
 }
 $fn: cf_conversion(ptr f, ptr node) -> int64 {
     $var: ptr x <- cf_child(f, node, 0);
@@ -288,7 +259,7 @@ $fn: cf_conversion(ptr f, ptr node) -> int64 {
         $if (ct_kind(f, t) == CT_RECORD) { $ret a; }
         $ret cf_load(f, a, t);
     }
-    $if (name_is(k, n, "ArrayToPointerDecay")) { $ret cf_address(f, x); }
+    $if (name_is(k, n, "ArrayToPointerDecay") || name_is(k, n, "FunctionToPointerDecay")) { $ret cf_address(f, x); }
     $if (name_is(k, n, "NullToPointer")) { $ret em_const(f, T_PTR, 0); }
     $if (name_is(k, n, "ToVoid")) { cf_value(f, x); $ret 0; }
     $if (name_is(k, n, "NoOp") || name_is(k, n, "BitCast") || name_is(k, n, "IntegralCast") || name_is(k, n, "IntegralToBoolean") || name_is(k, n, "IntegralToFloating")
@@ -312,13 +283,20 @@ $fn: cf_value(ptr f, ptr node) -> int64 {
     $var: int64 n <- str_len(k);
     $if (name_is(k, n, "IntegerLiteral") || name_is(k, n, "CharacterLiteral")) { $ret cf_const_of(f, ct_of(f, node), cf_literal_integer(f, node)); }
     $if (name_is(k, n, "FloatingLiteral")) { $var: int64 t <- ct_of(f, node); $ret em_const(f, ct_mach(f, t), cf_literal_float(f, node, t)); }
-    $if (name_is(k, n, "ParenExpr") || name_is(k, n, "ConstantExpr")) { $ret cf_value(f, cf_child(f, node, 0)); }
+    $if (name_is(k, n, "ParenExpr") || name_is(k, n, "ConstantExpr") || name_is(k, n, "ExprWithCleanups")) { $ret cf_value(f, cf_child(f, node, 0)); }
     $if (name_is(k, n, "ImplicitCastExpr") || name_is(k, n, "CStyleCastExpr")) { $ret cf_conversion(f, node); }
     $if (name_is(k, n, "UnaryOperator")) { $ret cf_unary(f, node); }
     $if (name_is(k, n, "BinaryOperator")) { $ret cf_binary(f, node); }
     $if (name_is(k, n, "CompoundAssignOperator")) { $ret cf_compound(f, node); }
     $if (name_is(k, n, "ConditionalOperator")) { $ret cf_choice(f, node); }
     $if (name_is(k, n, "CallExpr")) { $ret cf_call(f, node); }
+    $if (name_is(k, n, "MemberExpr") || name_is(k, n, "CompoundLiteralExpr")) {
+        $var: int64 t <- ct_of(f, node);
+        $var: int64 a <- cf_address(f, node);
+        ct_complete(f, t, 0);
+        $if (ct_kind(f, t) == CT_RECORD) { $ret a; }
+        $ret cf_load(f, a, t);
+    }
     $if (name_is(k, n, "UnaryExprOrTypeTraitExpr")) { $ret cf_const_of(f, ct_of(f, node), cf_type_trait(f, node)); }
     $if (name_is(k, n, "DeclRefExpr")) {
         $var: int64 e <- cf_lookup(f, cf_required(f, js_get(node, "referencedDecl"), "id"));
@@ -333,12 +311,13 @@ $fn: cf_address(ptr f, ptr node) -> int64 {
     cf_at(f, node);
     $var: ptr k <- cf_kind_text(f, node);
     $var: int64 n <- str_len(k);
-    $if (name_is(k, n, "ParenExpr")) { $ret cf_address(f, cf_child(f, node, 0)); }
+    $if (name_is(k, n, "ParenExpr") || name_is(k, n, "ExprWithCleanups")) { $ret cf_address(f, cf_child(f, node, 0)); }
     $if (name_is(k, n, "ImplicitCastExpr") && js_is(node, "castKind", "NoOp")) { $ret cf_address(f, cf_child(f, node, 0)); }
     $if (name_is(k, n, "DeclRefExpr")) {
         $var: ptr d <- js_get(node, "referencedDecl");
         $var: ptr name <- cf_name_of(f, d, "name");
         $var: int64 e <- cf_lookup(f, cf_required(f, d, "id"));
+        $if (js_is(d, "kind", "FunctionDecl")) { $ret cf_function_address(f, cf_required(f, d, "name")); }
         # a variable of file scope may be declared several times: it is found by its name
         $if (e < 0 && name as int64 != 0) { e <- cf_lookup(f, name); }
         $if (e < 0 || (rd(cf_entity(f, e), 0) != CE_LOCAL && rd(cf_entity(f, e), 0) != CE_GLOBAL)) { cf_refuse(f, "an object that the unit does not define", name); }
@@ -362,16 +341,7 @@ $fn: cf_address(ptr f, ptr node) -> int64 {
         # the base is lowered first: that lays out the enclosing structure, which names its unnamed member types
         $if (js_flag(node, "isArrow")) { base <- cf_value(f, b); t <- cf_pointee(f, ct_of(f, b)); }
         $else { base <- cf_address(f, b); t <- ct_of(f, b); }
-        ct_complete(f, t, 0);
-        $if (ct_kind(f, t) != CT_RECORD) { cf_broken(f, "a member of something that is not a structure"); }
-        $var: ptr want <- cf_required(f, node, "referencedMemberDecl");
-        $var: int64 i <- 0;
-        $while (i < rd(ct_rec(f, t), 32)) {
-            $var: ptr fd <- cf_field(f, t, i);
-            $if (name_is(want, str_len(want), rd(fd, 0) as ptr)) { $ret cf_displace(f, base, rd(fd, 16)); }
-            i <- i + 1;
-        }
-        cf_refuse(f, "a member reached through an unnamed structure", cf_name_of(f, node, "name"));
+        $ret cf_displace(f, base, cf_member_offset(f, node, t));
     }
     $if (name_is(k, n, "StringLiteral")) {
         $var: int64 t <- ct_of(f, node);
@@ -379,6 +349,25 @@ $fn: cf_address(ptr f, ptr node) -> int64 {
         cf_string_bytes(f, node, at, ct_size(f, t));
         $ret em_def(f, VO_GADDR, T_PTR, 0, 0, at);
     }
+    $if (name_is(k, n, "CompoundLiteralExpr")) { $ret cf_compound_literal(f, node); }
+    # a structure value whose member is read (a call result) is held in storage already
+    $if (name_is(k, n, "MaterializeTemporaryExpr")) {
+        $if (ct_is_aggregate(f, ct_of(f, node))) { $ret cf_value(f, cf_child(f, node, 0)); }
+    }
+    # a structure that is not an object (a call result, a choice, an assignment) is held in storage already
+    $if (name_is(k, n, "CallExpr") || name_is(k, n, "ConditionalOperator") || name_is(k, n, "BinaryOperator")) {
+        $var: int64 t <- ct_of(f, node);
+        $if (ct_is_aggregate(f, t)) { $ret cf_value(f, node); }
+    }
     cf_refuse(f, "an expression as an object", k);
     $ret 0;
+}
+# an unnamed object made by an initialiser list inside a function: it is initialised again each time the expression is evaluated
+$fn: cf_compound_literal(ptr f, ptr node) -> int64 {
+    $var: int64 t <- ct_of(f, node);
+    ct_complete(f, t, 0);
+    $var: int64 a <- cf_temporary(f, t);
+    em_emit(f, VO_MEMZERO, 0, a, 0, (ct_size(f, t) + 15) / 16 * 16);
+    cf_local_value(f, t, cf_child(f, node, 0), a, 0, 0);
+    $ret a;
 }

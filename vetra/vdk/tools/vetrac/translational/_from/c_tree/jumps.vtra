@@ -1,0 +1,120 @@
+# ============================================================================
+# jump targets inside statements: labels of `goto` and of `switch`. Code that nothing falls into is still lowered when a jump leads into it.
+# ============================================================================
+$const: int64 CF_MAX_CASES <- 1024;
+$const: int64 CF_MAX_LABELS <- 4096;
+
+$fn: cf_target_new(ptr f) -> ptr { $var: ptr t <- arena_alloc(cf_cx(f), 16); wr(t, 0, em_label(f)); wr(t, 8, 0); $ret t; }
+$fn: cf_jump_to(ptr f, ptr t) -> void { wr(t, 8, 1); em_jump(f, rd(t, 0)); }
+# continues at the target: places it when something reaches it
+$fn: cf_join(ptr f, ptr t) -> void {
+    $if (rd(f, CF_DEAD) == 0) { cf_jump_to(f, t); }
+    $if (rd(t, 8) == 1) { em_place(f, rd(t, 0)); wr(f, CF_DEAD, 0); } $else { wr(f, CF_DEAD, 1); }
+}
+# the labels that some `goto` of the function body names
+$fn: cf_collect_gotos(ptr f, ptr node, int64 depth) -> void {
+    $if (depth > JS_MAX_DEPTH) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_NESTING, "statements nested too deeply"); }
+    $if (cf_kind(f, node, "GotoStmt")) {
+        cf_at(f, node);
+        $var: ptr id <- cf_required(f, node, "targetLabelDeclId");
+        $var: ptr table <- rd(f, CF_LABELS) as ptr;
+        $if (nt_get(table, id, str_len(id)) < 0) {
+            $var: ptr t <- cf_target_new(f);
+            wr(t, 8, 1);
+            $if (!nt_put(table, id, str_len(id), t as int64)) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_COUNT, "too many labels"); }
+        }
+    }
+    $var: ptr c <- cf_first(node);
+    $while (c as int64 != 0) { cf_collect_gotos(f, c, depth + 1); c <- js_next(c); }
+}
+$fn: cf_label_target(ptr f, ptr id) -> ptr {
+    $var: int64 t <- nt_get(rd(f, CF_LABELS) as ptr, id, str_len(id));
+    $if (t < 0) { $ret 0 as ptr; }
+    $ret t as ptr;
+}
+$fn: cf_is_case(ptr f, ptr node) -> bool { $ret cf_kind(f, node, "CaseStmt") || cf_kind(f, node, "DefaultStmt"); }
+# whether a jump leads to the node or into it. cases counts: case labels below a nested switch belong to that switch
+$fn: cf_has_target(ptr f, ptr node, bool cases, int64 depth) -> bool {
+    $if (depth > JS_MAX_DEPTH) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_NESTING, "statements nested too deeply"); }
+    $if (cf_kind(f, node, "LabelStmt")) { $if (cf_label_target(f, cf_required(f, node, "declId")) as int64 != 0) { $ret true; } }
+    $if (cases && cf_is_case(f, node)) { $ret true; }
+    $var: bool inner <- cases && !cf_kind(f, node, "SwitchStmt");
+    $var: ptr c <- cf_first(node);
+    $while (c as int64 != 0) { $if (cf_has_target(f, c, inner, depth + 1)) { $ret true; } c <- js_next(c); }
+    $ret false;
+}
+# the case record list of the innermost switch: 16 bytes each, node and target; CF_NCASES entries
+$fn: cf_collect_cases(ptr f, ptr node, int64 depth) -> void {
+    $if (depth > JS_MAX_DEPTH) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_NESTING, "statements nested too deeply"); }
+    $if (cf_kind(f, node, "SwitchStmt")) { $ret; }
+    $if (cf_is_case(f, node)) {
+        cf_at(f, node);
+        $var: int64 n <- rd(f, CF_NCASES);
+        $if (n >= CF_MAX_CASES) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_COUNT, "too many case labels"); }
+        $var: ptr list <- rd(f, CF_CASES) as ptr;
+        wr(list, n * 16, node as int64); wr(list, n * 16 + 8, cf_target_new(f) as int64);
+        wr(f, CF_NCASES, n + 1);
+    }
+    $var: ptr c <- cf_first(node);
+    $while (c as int64 != 0) { cf_collect_cases(f, c, depth + 1); c <- js_next(c); }
+}
+$fn: cf_case_target(ptr f, ptr node) -> ptr {
+    $var: ptr list <- rd(f, CF_CASES) as ptr;
+    $var: int64 i <- 0;
+    $while (i < rd(f, CF_NCASES)) { $if (rd(list, i * 16) == node as int64) { $ret rd(list, i * 16 + 8) as ptr; } i <- i + 1; }
+    cf_broken(f, "a case label outside every switch");
+    $ret 0 as ptr;
+}
+$fn: cf_switch(ptr f, ptr node) -> void {
+    $if (cf_children(node) != 2) { cf_refuse(f, "a switch with a declaration", "switch"); }
+    $var: ptr cond <- cf_child(f, node, 0);
+    $var: ptr body <- cf_child(f, node, 1);
+    $var: int64 t <- ct_of(f, cond);
+    $var: int64 v <- cf_value(f, cond);
+    $var: int64 outer_cases <- rd(f, CF_CASES);
+    $var: int64 outer_count <- rd(f, CF_NCASES);
+    wr(f, CF_CASES, arena_alloc(cf_cx(f), CF_MAX_CASES * 16) as int64);
+    wr(f, CF_NCASES, 0);
+    cf_collect_cases(f, body, 0);
+    $var: ptr list <- rd(f, CF_CASES) as ptr;
+    $var: ptr other <- 0 as ptr;
+    $var: int64 i <- 0;
+    $while (i < rd(f, CF_NCASES)) {
+        $var: ptr x <- rd(list, i * 16) as ptr;
+        $var: ptr target <- rd(list, i * 16 + 8) as ptr;
+        cf_at(f, x);
+        $if (cf_kind(f, x, "DefaultStmt")) { other <- target; }
+        $else {
+            $if (cf_children(x) != 2) { cf_refuse(f, "a case range", "case"); }
+            $var: int64 k <- cf_const_of(f, t, cf_constant(f, cf_child(f, x, 0), 0));
+            wr(target, 8, 1);
+            em_branch(f, VO_BRNZ, em_cmp(f, VO_EQ, ct_mach(f, t), v, k), rd(target, 0));
+        }
+        i <- i + 1;
+    }
+    $var: ptr end <- cf_target_new(f);
+    $if (other as int64 != 0) { cf_jump_to(f, other); } $else { cf_jump_to(f, end); }
+    wr(f, CF_DEAD, 1);
+    $var: int64 ob <- rd(f, CF_BREAK);
+    wr(f, CF_BREAK, end as int64);
+    cf_statement(f, body);
+    wr(f, CF_BREAK, ob);
+    wr(f, CF_CASES, outer_cases);
+    wr(f, CF_NCASES, outer_count);
+    cf_join(f, end);
+}
+# a case label or a goto label with the statement behind it
+$fn: cf_marked(ptr f, ptr node) -> bool {
+    $if (cf_is_case(f, node)) {
+        cf_join(f, cf_case_target(f, node));
+        cf_statement(f, cf_child(f, node, cf_children(node) - 1));
+        $ret true;
+    }
+    $if (cf_kind(f, node, "LabelStmt")) {
+        $var: ptr t <- cf_label_target(f, cf_required(f, node, "declId"));
+        $if (t as int64 != 0) { cf_join(f, t); }
+        cf_statement(f, cf_child(f, node, 0));
+        $ret true;
+    }
+    $ret false;
+}

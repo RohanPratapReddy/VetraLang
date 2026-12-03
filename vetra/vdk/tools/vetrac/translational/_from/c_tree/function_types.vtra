@@ -1,0 +1,126 @@
+# ============================================================================
+# function types and the declarators in parentheses: pointers to functions, arrays of them, pointers to arrays
+# ============================================================================
+$const: int64 CT_FUNCTION <- 9;
+
+# a function type: result r and np parameter types held in list; it has no size
+$fn: ct_function(ptr f, int64 r, ptr list, int64 np) -> int64 {
+    $var: ptr keep <- perm_alloc(cf_cx(f), np * 8 + 8);
+    $var: int64 i <- 0;
+    $while (i < np) { wr(keep, i * 8, rd(list, i * 8)); i <- i + 1; }
+    $var: int64 t <- ct_new(f, CT_FUNCTION, 0 - 1, 1, r, np, 0);
+    wr(ct_rec(f, t), 40, keep as int64);
+    $ret t;
+}
+$fn: ct_result(ptr f, int64 t) -> int64 { $ret rd(ct_rec(f, t), 24); }
+$fn: ct_param_count(ptr f, int64 t) -> int64 { $ret rd(ct_rec(f, t), 32); }
+$fn: ct_param(ptr f, int64 t, int64 i) -> int64 { $ret rd(rd(ct_rec(f, t), 40) as ptr, i * 8); }
+# structures and unions travel as addresses: a parameter is the address of the caller's value, which the callee copies; a result is written
+# through a first, added parameter
+$fn: ct_is_aggregate(ptr f, int64 t) -> bool { $ret ct_kind(f, t) == CT_RECORD; }
+$fn: ct_passed(ptr f, int64 t) -> int64 { $if (ct_is_aggregate(f, t)) { $ret T_PTR; } $ret ct_mach(f, t); }
+
+# a parameter list: s + at points behind the opening parenthesis; the list must end the spelling
+$fn: ct_parse_parameters(ptr f, ptr s, int64 n, int64 at, int64 result, int64 depth) -> int64 {
+    $var: ptr cx <- cf_cx(f);
+    $var: ptr list <- arena_alloc(cx, MAX_PARAMS * 8);
+    $var: int64 np <- 0;
+    $var: int64 p <- at;
+    $if (p < n && load_u8(s + p) == 41) { cf_refuse(f, "a function type without a prototype", s); }
+    $loop {
+        $while (p < n && load_u8(s + p) == 32) { p <- p + 1; }
+        $var: int64 q <- p;
+        $var: int64 level <- 0;
+        $while (q < n) {
+            $var: int64 c <- load_u8(s + q);
+            $if (level == 0 && (c == 44 || c == 41)) { $break; }
+            $if (c == 40 || c == 91) { level <- level + 1; }
+            $if (c == 41 || c == 93) { level <- level - 1; }
+            q <- q + 1;
+        }
+        $if (q >= n || q == p) { cf_refuse(f, "a parameter list of this form", s); }
+        $if (q - p >= 3 && mem_eq(s + p, "...", 3)) { cf_refuse(f, "a variadic function type", s); }
+        $var: ptr part <- arena_alloc(cx, q - p + 1);
+        mem_copy(part, s + p, q - p);
+        store_u8(part + (q - p), 0);
+        $var: bool last <- load_u8(s + q) == 41;
+        $if (!(last && np == 0 && name_is(part, q - p, "void"))) {
+            $if (np >= MAX_PARAMS) { cf_refuse(f, "a function type with too many parameters", s); }
+            wr(list, np * 8, ct_parse(f, part, depth + 1));
+            np <- np + 1;
+        }
+        p <- q + 1;
+        $if (last) { $break; }
+    }
+    $if (p != n) { cf_refuse(f, "a function type of this form", s); }
+    $ret ct_function(f, result, list, np);
+}
+# the array bounds that start at s + pos; pos moves behind them
+$fn: ct_bounds(ptr f, ptr s, int64 n, ptr pos, ptr dims) -> int64 {
+    $var: int64 p <- rd(pos, 0);
+    $var: int64 nd <- 0;
+    $while (p < n && load_u8(s + p) == 91) {
+        p <- p + 1;
+        $var: int64 v <- 0;
+        $var: int64 digits <- 0;
+        $while (p < n && trl_isdigit(load_u8(s + p))) { v <- v * 10 + load_u8(s + p) - 48; p <- p + 1; digits <- digits + 1; $if (v > CF_MAX_OBJECT) { cf_refuse(f, "an array above the size limit", s); } }
+        $if (digits == 0 || p >= n || load_u8(s + p) != 93 || nd >= 16) { cf_refuse(f, "an array without a constant bound", s); }
+        wr(dims, nd * 8, v); nd <- nd + 1;
+        p <- p + 1;
+    }
+    wr(pos, 0, p);
+    $ret nd;
+}
+$fn: ct_arrays(ptr f, int64 base, ptr dims, int64 nd) -> int64 {
+    $var: int64 t <- base;
+    $var: int64 k <- nd;
+    $while (k > 0) { k <- k - 1; t <- ct_array(f, t, rd(dims, k * 8)); }
+    $ret t;
+}
+# the declarator behind the base type and its stars, from s + at to the end: bounds `[n]`, a parameter list `(..)`, or a parenthesised group
+# `(*..[n])` that is followed by bounds (pointers to arrays) or by a parameter list (pointers to functions and arrays of them)
+$fn: ct_declarator(ptr f, ptr s, int64 n, int64 at, int64 base, int64 depth) -> int64 {
+    $var: ptr cx <- cf_cx(f);
+    $var: ptr pos <- arena_alloc(cx, 8);
+    $var: ptr dims <- arena_alloc(cx, 16 * 8);
+    $var: ptr inner <- arena_alloc(cx, 16 * 8);
+    $var: int64 p <- at;
+    $while (p < n && load_u8(s + p) == 32) { p <- p + 1; }
+    $if (p >= n) { $ret base; }
+    $if (load_u8(s + p) == 91) {
+        wr(pos, 0, p);
+        $var: int64 nd <- ct_bounds(f, s, n, pos, dims);
+        p <- rd(pos, 0);
+        $while (p < n && load_u8(s + p) == 32) { p <- p + 1; }
+        $if (p != n) { cf_refuse(f, "a declarator outside the supported set", s); }
+        $ret ct_arrays(f, base, dims, nd);
+    }
+    $if (load_u8(s + p) != 40) { cf_refuse(f, "a declarator outside the supported set", s); }
+    p <- p + 1;
+    $if (p >= n || load_u8(s + p) != 42) { $ret ct_parse_parameters(f, s, n, p, base, depth); }
+    $var: int64 stars <- 0;
+    $loop {
+        $while (p < n && load_u8(s + p) == 32) { p <- p + 1; }
+        $if (p < n && load_u8(s + p) == 42 && stars < 8) { stars <- stars + 1; p <- p + 1; $continue; }
+        $if (p + 5 <= n && mem_eq(s + p, "const", 5)) { p <- p + 5; $continue; }
+        $if (p + 8 <= n && mem_eq(s + p, "restrict", 8)) { p <- p + 8; $continue; }
+        $break;
+    }
+    wr(pos, 0, p);
+    $var: int64 ni <- ct_bounds(f, s, n, pos, inner);
+    p <- rd(pos, 0);
+    $if (p + 1 >= n || load_u8(s + p) != 41) { cf_refuse(f, "a declarator outside the supported set", s); }
+    p <- p + 1;
+    $var: int64 t <- base;
+    $if (load_u8(s + p) == 91) {
+        wr(pos, 0, p);
+        $var: int64 nd <- ct_bounds(f, s, n, pos, dims);
+        p <- rd(pos, 0);
+        $if (p != n) { cf_refuse(f, "a declarator outside the supported set", s); }
+        t <- ct_arrays(f, base, dims, nd);
+    } $else $if (load_u8(s + p) == 40) {
+        t <- ct_parse_parameters(f, s, n, p + 1, base, depth);
+    } $else { cf_refuse(f, "a declarator outside the supported set", s); }
+    $while (stars > 0) { t <- ct_pointer(f, t); stars <- stars - 1; }
+    $ret ct_arrays(f, t, inner, ni);
+}
