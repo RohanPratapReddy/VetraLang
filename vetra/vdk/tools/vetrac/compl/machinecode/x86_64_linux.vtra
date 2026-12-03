@@ -163,7 +163,14 @@ $fn: gen_div(ptr cx, ptr r) -> void {
         # divisor -1: the quotient is the negation (overflow for the minimum value), the remainder is 0
         ebytes4(cx, 0x48, 0x83, 0xF9, 0xFF);
         $var: int64 j1 <- jmp8(cx, 0x75);
-        $if (op == VO_REM) { ebytes2(cx, 0x31, 0xC0); }
+        $if (op == VO_REM) {
+            # the truncating remainder traps for the lowest value divided by -1, the floor remainder gives 0
+            $if (rd(r, 40) == REM_TRUNC) {
+                ebytes3(cx, 0x48, 0xF7, 0xD8);
+                $if (ty_bits(ty) == 64) { jcc_trap(cx, 0x80, TRAP_OVERFLOW); } $else { fits_check(cx, ty); }
+            }
+            ebytes2(cx, 0x31, 0xC0);
+        }
         $else {
             ebytes3(cx, 0x48, 0xF7, 0xD8);
             $if (rd(r, 40) == 1) { $if (ty_bits(ty) == 64) { jcc_trap(cx, 0x80, TRAP_OVERFLOW); } $else { fits_check(cx, ty); } }
@@ -181,7 +188,8 @@ $fn: gen_div(ptr cx, ptr r) -> void {
             ebytes3(cx, 0x48, 0xFF, 0xC8);
             here8(cx, j3); here8(cx, j4);
         }
-        $if (op == VO_REM) {
+        $if (op == VO_REM && rd(r, 40) == REM_TRUNC) { ebytes3(cx, 0x48, 0x89, 0xD0); }
+        $if (op == VO_REM && rd(r, 40) != REM_TRUNC) {
             ebytes3(cx, 0x48, 0x85, 0xD2);
             $var: int64 j5 <- jmp8(cx, 0x74);
             ebytes3(cx, 0x49, 0x89, 0xD0); ebytes3(cx, 0x49, 0x31, 0xC8);
@@ -306,9 +314,67 @@ $fn: gen_float(ptr cx, ptr r) -> void {
 }
 
 # conversions between integers and floats and between the two float widths
+# floating (double in xmm0) to an integer of type ty in rax, saturating: not-a-number gives 0, values past a limit give the limit
+$fn: gen_sat_int(ptr cx, int64 ty) -> void {
+    $var: int64 w <- ty_bits(ty);
+    $var: int64 lowest <- -9223372036854775807 - 1;
+    ebytes2(cx, 0x31, 0xC0);
+    ebytes4(cx, 0x66, 0x0F, 0x2E, 0xC0);
+    $var: int64 jnan <- jmp8(cx, 0x7A);
+    ebytes4(cx, 0x66, 0x0F, 0xEF, 0xC9);
+    $if (!ty_is_signed(ty)) {
+        ebytes4(cx, 0x66, 0x0F, 0x2E, 0xC1);
+        $var: int64 jlow <- jmp8(cx, 0x76);
+        $if (w < 64) {
+            ebytes4(cx, 0xF2, 0x48, 0x0F, 0x2C); eb(cx, 0xC0);
+            ebytes2(cx, 0x48, 0xB9); e64(cx, (1 <&s w) - 1);
+            ebytes3(cx, 0x48, 0x39, 0xC8);
+            ebytes4(cx, 0x48, 0x0F, 0x47, 0xC1);
+        } $else {
+            # 2 to the power 64 and beyond: every bit set
+            ebytes2(cx, 0x48, 0xB8); e64(cx, 0x43F0000000000000);
+            ebytes4(cx, 0x66, 0x48, 0x0F, 0x6E); eb(cx, 0xC8);
+            ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 0 - 1);
+            ebytes4(cx, 0x66, 0x0F, 0x2E, 0xC1);
+            $var: int64 jtop <- jmp8(cx, 0x73);
+            ebytes2(cx, 0x48, 0xB8); e64(cx, 0x43E0000000000000);
+            ebytes4(cx, 0x66, 0x48, 0x0F, 0x6E); eb(cx, 0xC8);
+            ebytes4(cx, 0x66, 0x0F, 0x2E, 0xC1);
+            $var: int64 jsmall <- jmp8(cx, 0x72);
+            ebytes4(cx, 0xF2, 0x0F, 0x5C, 0xC1);
+            ebytes4(cx, 0xF2, 0x48, 0x0F, 0x2C); eb(cx, 0xC0);
+            ebytes4(cx, 0x48, 0x0F, 0xBA, 0xF8); eb(cx, 0x3F);
+            $var: int64 jdone <- jmp8(cx, 0xEB);
+            here8(cx, jsmall);
+            ebytes4(cx, 0xF2, 0x48, 0x0F, 0x2C); eb(cx, 0xC0);
+            here8(cx, jtop); here8(cx, jdone);
+        }
+        here8(cx, jlow);
+    } $else {
+        # the conversion gives the lowest 64-bit value for everything outside the 64-bit range; the sign tells which side
+        ebytes4(cx, 0xF2, 0x48, 0x0F, 0x2C); eb(cx, 0xC0);
+        ebytes2(cx, 0x48, 0xB9); e64(cx, lowest);
+        ebytes3(cx, 0x48, 0x39, 0xC8);
+        $var: int64 jin <- jmp8(cx, 0x75);
+        ebytes4(cx, 0x66, 0x0F, 0x2E, 0xC1);
+        $var: int64 jneg <- jmp8(cx, 0x76);
+        ebytes2(cx, 0x48, 0xB8); e64(cx, 9223372036854775807);
+        here8(cx, jin); here8(cx, jneg);
+        $if (w < 64) {
+            ebytes2(cx, 0x48, 0xB9); e64(cx, (1 <&s (w - 1)) - 1);
+            ebytes3(cx, 0x48, 0x39, 0xC8);
+            ebytes4(cx, 0x48, 0x0F, 0x4F, 0xC1);
+            ebytes2(cx, 0x48, 0xB9); e64(cx, 0 - (1 <&s (w - 1)));
+            ebytes3(cx, 0x48, 0x39, 0xC8);
+            ebytes4(cx, 0x48, 0x0F, 0x4C, 0xC1);
+        }
+    }
+    here8(cx, jnan);
+}
+
 $fn: gen_fcast(ptr cx, ptr r) -> void {
     $var: int64 ty <- ty_mach(cx, rd(r, 8));
-    $var: int64 sty <- ty_mach(cx, rd(r, 40));
+    $var: int64 sty <- ty_mach(cx, rd(r, 40) & (CAST_SAT - 1));
     ld_a(cx, rd(r, 24));
     $if (ty_is_float(ty) && ty_is_float(sty)) {
         to_xmm0(cx, sty);
@@ -329,6 +395,20 @@ $fn: gen_fcast(ptr cx, ptr r) -> void {
             here8(cx, jend);
         } $else { eb(cx, pre); ebytes4(cx, 0x48, 0x0F, 0x2A, 0xC0); }
         from_xmm0(cx, ty);
+    } $else $if (rd(r, 40) >= CAST_SAT || (!ty_is_signed(ty) && ty_bits(ty) == 64)) {
+        to_xmm0(cx, sty);
+        $if (sty == T_F32) { ebytes4(cx, 0xF3, 0x0F, 0x5A, 0xC0); }
+        $if (rd(r, 40) < CAST_SAT) {
+            # the trapping conversion to an unsigned 64-bit value: not-a-number, -1 and below, 2 to the power 64 and above
+            ebytes4(cx, 0x66, 0x0F, 0x2E, 0xC0); jcc_trap(cx, 0x8A, TRAP_OVERFLOW);
+            ebytes2(cx, 0x48, 0xB8); e64(cx, 0xBFF0000000000000);
+            ebytes4(cx, 0x66, 0x48, 0x0F, 0x6E); eb(cx, 0xC8);
+            ebytes4(cx, 0x66, 0x0F, 0x2E, 0xC1); jcc_trap(cx, 0x86, TRAP_OVERFLOW);
+            ebytes2(cx, 0x48, 0xB8); e64(cx, 0x43F0000000000000);
+            ebytes4(cx, 0x66, 0x48, 0x0F, 0x6E); eb(cx, 0xC8);
+            ebytes4(cx, 0x66, 0x0F, 0x2E, 0xC1); jcc_trap(cx, 0x83, TRAP_OVERFLOW);
+        }
+        gen_sat_int(cx, ty);
     } $else {
         to_xmm0(cx, sty);
         $if (sty == T_F32) { eb(cx, 0xF3); } $else { eb(cx, 0xF2); }
@@ -359,7 +439,7 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
     $if (op == VO_LDLOC) { mov_load(cx, 0, slot_off(cx, imm)); st_d(cx, dst); $ret; }
     $if (op == VO_STLOC) { ld_a(cx, a); mov_store(cx, 0, slot_off(cx, imm)); $ret; }
     $if (ty_is_float(ty) && ((op >= VO_ADD && op <= VO_DIV) || op == VO_NEG || (op >= VO_EQ && op <= VO_GE))) { gen_float(cx, r); $ret; }
-    $if (op == VO_CAST && (ty_is_float(ty) || ty_is_float(ty_mach(cx, imm)))) { gen_fcast(cx, r); $ret; }
+    $if (op == VO_CAST && (ty_is_float(ty) || ty_is_float(ty_mach(cx, imm & (CAST_SAT - 1))))) { gen_fcast(cx, r); $ret; }
     $if (op >= VO_ADD && op <= VO_MUL) { gen_arith(cx, r); $ret; }
     $if (op >= VO_DIV && op <= VO_FDIV) { gen_div(cx, r); $ret; }
     $if (op >= VO_AND && op <= VO_XOR) { gen_arith(cx, r); $ret; }

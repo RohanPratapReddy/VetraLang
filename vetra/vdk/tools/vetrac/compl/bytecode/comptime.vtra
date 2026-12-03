@@ -174,11 +174,11 @@ $fn: ct_run(ptr cx, int64 fi, ptr args, int64 nargs, int64 depth) -> int64 {
             $else {
                 $var: int64 q <- 0;
                 $if (ty_is_signed(ty)) {
-                    $if (y == -1) { $if (op == VO_REM) { q <- 0; } $else { q <- 0 - x; $if (ct_norm(q, ty) != q || (ty_bits(ty) == 64 && x == -9223372036854775807 - 1)) { ct_fail(cx, "overflow in a constant expression"); } } }
+                    $if (y == -1) { $if (op == VO_REM) { q <- 0; $if (imm == REM_TRUNC && ct_norm(0 - x, ty) == x && x != 0) { ct_fail(cx, "overflow in a constant expression"); } } $else { q <- 0 - x; $if (ct_norm(q, ty) != q || (ty_bits(ty) == 64 && x == -9223372036854775807 - 1)) { ct_fail(cx, "overflow in a constant expression"); } } }
                     $else {
                         $var: int64 qq <- x / y;
                         $var: int64 rr <- x % y;
-                        $if (op == VO_REM) { q <- rr; $if (rr != 0 && ((rr ^ y) < 0)) { q <- rr + y; } }
+                        $if (op == VO_REM) { q <- rr; $if (imm != REM_TRUNC && rr != 0 && ((rr ^ y) < 0)) { q <- rr + y; } }
                         $else $if (op == VO_FDIV) { q <- qq; $if (rr != 0 && ((rr ^ y) < 0)) { q <- qq - 1; } }
                         $else { q <- qq; }
                     }
@@ -230,7 +230,7 @@ $fn: ct_run(ptr cx, int64 fi, ptr args, int64 nargs, int64 depth) -> int64 {
             }
             wr(tmp, dst * 8, res);
         }
-        $else $if (op == VO_CAST) { wr(tmp, dst * 8, ct_norm(x, ty)); }
+        $else $if (op == VO_CAST) { $if (ty_is_float(ty_mach(cx, imm & (CAST_SAT - 1)))) { ct_fail(cx, "floating point is not evaluated at compile time"); } $else { wr(tmp, dst * 8, ct_norm(x, ty)); } }
         $else $if (op == VO_LEASLOT) { wr(tmp, dst * 8, base - 8 * (imm + b)); }
         $else $if (op == VO_LOAD) { wr(tmp, dst * 8, ct_load(cx, x, ty)); }
         $else $if (op == VO_STORE) { ct_store(cx, x, ty, y); }

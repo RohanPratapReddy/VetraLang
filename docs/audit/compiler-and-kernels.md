@@ -19,7 +19,12 @@
 | Compare and branch not fused after SSA conversion removed a store (translation audit) | fixed | the canonical form is written |
 | Entry function and `META` language byte (translation audit) | fixed | `--entry=name`, `--source-language=n` |
 | Data image relocations (translation audit) | partly | globals may hold text (pool addresses) in all three containers; addresses of globals or functions in globals pending |
-| Importable VBF writer, foreign records, external imports, saturating conversions in VIR, word form writer (translation audit) | pending | |
+| Truncating signed remainder and saturating float to integer in the intermediate form (translation audit) | fixed | written as `srem` and `fptosi.sat`/`fptoui.sat` and read back; `saturating_cast[T](x)`; the trapping conversion to `uint64` now traps for negative values and not-a-number (it passed them through) |
+| Importable compiler sources (translation audit) | fixed | `--compiler-library` with `--seed-dialect` and `--entry`; `tests/vetrac/compl/library_check.py` |
+| Registry rows of the translation audit | fixed | pending rows recorded: `lang_id` 33, tool id 52, slot `E1-2600..2699`; no registry words minted |
+| `x as int` for a float outside the range: [datatypes 14.1](../conventions/datatypes,buffers,registers-and-containers.md) says it saturates, the compiler traps (as VBF `fptosi`) | open document conflict | the compiler is unchanged; `saturating_cast[T](x)` saturates |
+| Compile time of large library imports | partly | `$std::container` 20 s to 9.5 s (hashed function lookup, one walk per module in the re-export search, faster scanning, passes skip modules that never spell their word); the back end has no inlining yet |
+| Foreign records, external imports as `IMPI` rows, word form writer (translation audit) | pending | `$extern` calls already survive the container as data image records |
 | Module level `$static` and `$buf` storage with constant initial values | fixed | `lang/static_storage`; `sha256`, `sha512`, `xxhash` compile as libraries |
 | Documentation code samples compiling (rebaseline) | pending | |
 | Bypass: further code generation, VBF section 22 and recovery | pending | |

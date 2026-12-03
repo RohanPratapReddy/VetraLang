@@ -2478,6 +2478,8 @@ $fn: fl_instr(ptr fx, int64 i) -> int64 {
     $else $if (op == VO_STLOC) { $var: int64 sa <- fl_slot(fx, imm); fl_e(fx, 0x89, 0, ha, sa, 15); $ret 0; }
     $else $if ((op >= VO_ADD && op <= VO_FDIV) || (op >= VO_AND && op <= VO_XOR)) {
         $var: int64 oc <- fl_arith_op(op, ty, imm);
+        # a remainder marked truncating takes the sign of the dividend (srem), otherwise the sign of the divisor (srem.fl)
+        $if (op == VO_REM && imm == REM_TRUNC && ty_is_signed(ty)) { oc <- 0x33; }
         $if (oc < 0) { fl_unsup(fx, op); $ret 0; }
         $if (ty == T_PTR) {
             $var: int64 ia <- fl_to_intptr(fx, ha);
@@ -2513,6 +2515,7 @@ $fn: fl_instr(ptr fx, int64 i) -> int64 {
             h <- fl_e(fx, ic, 0, ha, hb, 0);
         }
     }
+    $else $if (op == VO_CAST && imm >= CAST_SAT) { $var: int64 oct <- 0x7D; $if (ty_is_signed(ty)) { oct <- 0x7E; } h <- fl_e(fx, oct, fl_t(fx, ty), ha, 0, 0); }
     $else $if (op == VO_CAST) { h <- fl_cast(fx, ha, ty_mach(cx, imm), ty); }
     $else $if (op == VO_LOAD) { h <- fl_e(fx, 0x88, fl_t(fx, ty), ha, 0, 15); }
     $else $if (op == VO_STORE) { fl_e(fx, 0x89, 0, hb, ha, 15); $ret 0; }
@@ -6371,12 +6374,10 @@ $fn: lw_instr(ptr ls, int64 op, ptr pf) -> int64 {
         $if (op >= 0xCC) { bb <- lw_const(cx, ty4, s); } $else { bb <- lw_cast(cx, mt0, ty4, b); }
         $var: int64 x3 <- lw_cast(cx, mt0, ty4, a);
         $var: int64 r5 <- 0;
-        $if (op == 0x33 || op == 0xCF) {
-            # the remainder of the core truncates toward zero (a - (a / b) * b); the floor remainder of the language is srem.fl (0x3D)
-            $var: int64 tq <- vir_def(cx, VO_DIV | (ty4 <&s 8), ty4, x3, bb, 1);
-            $var: int64 tm <- vir_def(cx, VO_MUL | (ty4 <&s 8), ty4, tq, bb, 0);
-            r5 <- vir_def(cx, VO_SUB | (ty4 <&s 8), ty4, x3, tm, 0);
-        } $else { r5 <- vir_def(cx, vo4 | (ty4 <&s 8), ty4, x3, bb, 1); }
+        # the remainder of the core truncates toward zero; the floor remainder of the language is srem.fl (0x3D)
+        $var: int64 rimm <- 1;
+        $if (op == 0x33 || op == 0xCF) { rimm <- REM_TRUNC; }
+        r5 <- vir_def(cx, vo4 | (ty4 <&s 8), ty4, x3, bb, rimm);
         rmt <- mt0; res <- lw_cast(cx, ty4, mt0, r5);
     }
     $else $if (op == 0x44 || op == 0x45 || op == 0x46 || op == 0x47 || op == 0x48 || op == 0x49) { rmt <- mt0; res <- lw_shift(ls, op, k0, o0, o1, (op >= 0x47) as int64); }
@@ -6473,7 +6474,8 @@ $fn: lw_instr(ptr ls, int64 op, ptr pf) -> int64 {
         $if (op == 0x7C || op == 0x7E) { sgt <- 1; }
         $var: int64 mid <- lw_unsigned(cv_width(tk));
         $if (sgt == 1) { mid <- lw_signed(cv_width(tk)); }
-        $var: int64 r8 <- lw_cast(cx, mt0, mid, a);
+        $var: int64 r8 <- 0;
+        $if (op >= 0x7D) { r8 <- vir_def(cx, VO_CAST | (mid <&s 8), mid, a, 0, mt0 + CAST_SAT); } $else { r8 <- lw_cast(cx, mt0, mid, a); }
         res <- lw_cast(cx, mid, rmt, r8);
     }
     $else $if (op == 0x7F || op == 0x80) {

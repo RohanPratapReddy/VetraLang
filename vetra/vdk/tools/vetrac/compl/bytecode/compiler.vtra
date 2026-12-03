@@ -689,6 +689,24 @@ $fn: next_line_continues(ptr cx) -> bool {
 }
 
 # advances to the next token. Sets L_NL when a line break precedes it. Issues the virtual statement terminator at line ends.
+# the two long runs of a source file, scanned without a call for every byte: the position after a run of spaces, and the end of a line comment
+$fn: run_of_blanks(ptr cx, int64 p) -> int64 {
+    $var: ptr s <- rd(cx, C_SRC) as ptr;
+    $var: int64 n <- rd(cx, C_SRC_END) - rd(cx, C_SRC);
+    $while (p < n) { $if (load_u8(s + p) != 32) { $break; } p <- p + 1; }
+    $ret p;
+}
+$fn: end_of_line(ptr cx, int64 p) -> int64 {
+    $var: ptr s <- rd(cx, C_SRC) as ptr;
+    $var: int64 n <- rd(cx, C_SRC_END) - rd(cx, C_SRC);
+    $while (p < n) {
+        $var: int64 c <- load_u8(s + p) as int64;
+        $if (c == 10 || c == 0) { $break; }
+        p <- p + 1;
+    }
+    $ret p;
+}
+
 $fn: lex_next(ptr cx) -> void {
     $var: int64 nl <- 0;
     $loop {
@@ -701,7 +719,7 @@ $fn: lex_next(ptr cx) -> void {
             }
             lex_set(cx, K_EOF, pos, 0, 0); wr(cx, L_NL, nl); $ret;
         }
-        $if (c == 32 || c == 9 || c == 13 || c == 12 || c == 11) { wr(cx, L_POS, pos + 1); $continue; }
+        $if (c == 32 || c == 9 || c == 13 || c == 12 || c == 11) { wr(cx, L_POS, run_of_blanks(cx, pos + 1)); $continue; }
         $if (c == 10) {
             wr(cx, L_POS, pos + 1); nl <- 1;
             $if (rd(cx, L_DEPTH) == 0 && rd(cx, L_LASTK) != K_SEMI && rd(cx, L_LASTCONT) == 0 && !(rd(cx, L_LASTK) == K_OP && rd(cx, L_VAL) == op1(123)) && !next_line_continues(cx)) {
@@ -711,7 +729,7 @@ $fn: lex_next(ptr cx) -> void {
         }
         $if (c == 35) {
             $if (rd(cx, C_BARESCAN) == 1) { bare_comment(cx, pos); }
-            $while (lex_at(cx, 0) != 10 && lex_at(cx, 0) != 0) { wr(cx, L_POS, rd(cx, L_POS) + 1); }
+            wr(cx, L_POS, end_of_line(cx, pos));
             $continue;
         }
         $if (c == 47 && lex_at(cx, 1) == 63) {
@@ -995,13 +1013,19 @@ $fn: ty_new(ptr cx, int64 kind, ptr name, int64 len) -> int64 {
 }
 # a struct or enum by name; -1 when there is none
 $fn: ty_find_mod(ptr cx, ptr name, int64 len, int64 mod) -> int64 {
+    # walked by stride: the name length decides before anything else is read
     $var: int64 i <- T_USER;
     $var: int64 n <- rd(cx, Y_NTYPES);
+    $var: ptr r <- ty_rec(cx, i);
     $while (i < n) {
-        $var: ptr r <- ty_rec(cx, i);
-        $var: int64 k <- rd(r, 0);
-        $if ((k == TK_STRUCT || k == TK_ENUM) && rd(r, 80) == mod && rd(r, 32) == len && mem_eq(rd(r, 24) as ptr, name, len)) { $ret i; }
-        $if (k == TK_ALIAS && rd(r, 80) == mod && rd(r, 32) == len && mem_eq(rd(r, 24) as ptr, name, len)) { $ret rd(r, 40); }
+        $if (load_i64(r + 32) == len) {
+            $var: int64 k <- load_i64(r);
+            $if ((k == TK_STRUCT || k == TK_ENUM || k == TK_ALIAS) && load_i64(r + 80) == mod && mem_eq(load_i64(r + 24) as ptr, name, len)) {
+                $if (k == TK_ALIAS) { $ret load_i64(r + 40); }
+                $ret i;
+            }
+        }
+        r <- r + TY_REC;
         i <- i + 1;
     }
     $ret -1;
@@ -1013,17 +1037,30 @@ $fn: find_in_mod(ptr cx, int64 kind, ptr name, int64 len, int64 mod) -> int64 {
     $if (kind == 2) { $ret const_find_mod(cx, name, len, mod); }
     $ret ty_find_trait_mod(cx, name, len, mod);
 }
+# the modules already searched in one lookup: (lookup number * 8 + depth) for each module
+$fn: reexport_seen(ptr cx, int64 mod, int64 depth) -> bool {
+    $if (rd(cx, C_SEEN) == 0) { wr(cx, C_SEEN, perm_alloc(cx, MAX_MODULES * 8) as int64); }
+    $var: ptr slot <- rd(cx, C_SEEN) as ptr + mod * 8;
+    $var: int64 have <- load_i64(slot);
+    $if (have / 8 == rd(cx, C_LOOKUP) && have % 8 <= depth) { $ret true; }
+    store_i64(slot, rd(cx, C_LOOKUP) * 8 + depth);
+    $ret false;
+}
 $fn: find_reexported(ptr cx, int64 kind, ptr name, int64 len, int64 mod, int64 depth) -> int64 {
     $if (depth >= 4) { $ret 0 - 1; }
+    $if (depth == 0) { wr(cx, C_LOOKUP, rd(cx, C_LOOKUP) + 1); }
     $var: int64 n <- rd(cx, M_NIMPORTS);
     $var: int64 i <- 0;
     $while (i < n) {
         $var: ptr e <- imp_rec(cx, i);
         $if (rd(e, 0) == mod && (rd(e, 32) == 1 || (rd(e, 16) == len && mem_eq(rd(e, 8) as ptr, name, len)))) {
-            $var: int64 f <- find_in_mod(cx, kind, name, len, rd(e, 24));
-            $if (f >= 0) { $ret f; }
-            f <- find_reexported(cx, kind, name, len, rd(e, 24), depth + 1);
-            $if (f >= 0) { $ret f; }
+            $var: int64 to <- rd(e, 24);
+            $if (!reexport_seen(cx, to, depth)) {
+                $var: int64 f <- find_in_mod(cx, kind, name, len, to);
+                $if (f >= 0) { $ret f; }
+                f <- find_reexported(cx, kind, name, len, to, depth + 1);
+                $if (f >= 0) { $ret f; }
+            }
         }
         i <- i + 1;
     }
@@ -1298,16 +1335,36 @@ $fn: sym_init(ptr cx) -> void {
 }
 $fn: fn_rec(ptr cx, int64 i) -> ptr { $ret (rd(cx, Y_FN_TABLE) + i * FN_REC) as ptr; }
 # exact lookup inside one module
+# the lookup index of the function table: 0 number of records indexed, then FN_BUCKETS chain heads (record + 1), then the next link of every record.
+# Records are added at the end and keep their name and module; a table that shrank is indexed again
+$const: int64 FN_BUCKETS <- 16384;
+$fn: fn_index(ptr cx) -> ptr {
+    $if (rd(cx, C_FNIDX) == 0) { wr(cx, C_FNIDX, perm_alloc(cx, (1 + FN_BUCKETS + MAX_FNS) * 8) as int64); }
+    $var: ptr x <- rd(cx, C_FNIDX) as ptr;
+    $var: int64 have <- rd(x, 0);
+    $var: int64 n <- rd(cx, Y_FN_COUNT);
+    $if (n < have) { mem_zero(x, (1 + FN_BUCKETS) * 8); have <- 0; }
+    $while (have < n) {
+        $var: int64 b <- rd(fn_rec(cx, have), 48) & (FN_BUCKETS - 1);
+        wr(x, (1 + FN_BUCKETS + have) * 8, rd(x, (1 + b) * 8));
+        wr(x, (1 + b) * 8, have + 1);
+        have <- have + 1;
+    }
+    wr(x, 0, have);
+    $ret x;
+}
 $fn: fn_find_mod(ptr cx, ptr name, int64 len, int64 mod) -> int64 {
     $var: int64 h <- hash_bytes(name, len);
-    $var: int64 n <- rd(cx, Y_FN_COUNT);
-    $var: int64 i <- 0;
-    $while (i < n) {
-        $var: ptr r <- fn_rec(cx, i);
-        $if (rd(r, 48) == h && rd(r, 8) == len && rd(r, 128) == mod && mem_eq(rd(r, 0) as ptr, name, len)) { $ret i; }
-        i <- i + 1;
+    $var: ptr x <- fn_index(cx);
+    $var: int64 k <- rd(x, (1 + (h & (FN_BUCKETS - 1))) * 8);
+    # chains run from the newest record to the oldest: the oldest match wins
+    $var: int64 found <- 0 - 1;
+    $while (k > 0) {
+        $var: ptr r <- fn_rec(cx, k - 1);
+        $if (rd(r, 48) == h && rd(r, 128) == mod && rd(r, 8) == len && mem_eq(rd(r, 0) as ptr, name, len)) { found <- k - 1; }
+        k <- rd(x, (1 + FN_BUCKETS + k - 1) * 8);
     }
-    $ret -1;
+    $ret found;
 }
 # scoped lookup: the current module first, then what it imports
 $fn: fn_find(ptr cx, ptr name, int64 len) -> int64 {
@@ -1345,12 +1402,14 @@ $fn: fn_add(ptr cx, ptr name, int64 len, int64 off) -> int64 {
 $fn: const_rec(ptr cx, int64 i) -> ptr { $ret (rd(cx, Y_CONST_TABLE) + i * CONST_REC) as ptr; }
 # constant record: 0 name ptr, 8 len, 16 type, 24 value, 32 hash, 40 big flag
 $fn: const_find_mod(ptr cx, ptr name, int64 len, int64 mod) -> int64 {
+    # walked by stride: the hash decides before anything else is read
     $var: int64 h <- hash_bytes(name, len);
     $var: int64 n <- rd(cx, Y_CONST_COUNT);
+    $var: ptr r <- rd(cx, Y_CONST_TABLE) as ptr;
     $var: int64 i <- 0;
     $while (i < n) {
-        $var: ptr r <- const_rec(cx, i);
-        $if (rd(r, 32) == h && rd(r, 8) == len && rd(r, 48) == mod && mem_eq(rd(r, 0) as ptr, name, len)) { $ret i; }
+        $if (load_i64(r + 32) == h) { $if (load_i64(r + 48) == mod && load_i64(r + 8) == len && mem_eq(load_i64(r) as ptr, name, len)) { $ret i; } }
+        r <- r + CONST_REC;
         i <- i + 1;
     }
     $ret -1;
@@ -2142,6 +2201,10 @@ $fn: vop_defines(int64 op) -> bool {
     $ret op == VO_CONST || op == VO_COPY || op == VO_LDLOC || (op >= VO_ADD && op <= VO_NOT) || op == VO_LNOT || (op >= VO_EQ && op <= VO_LOAD) || op == VO_STRADDR || op == VO_SYSCALL || (op == VO_CALL) || op == VO_LEASLOT || op == VO_FNADDR || op == VO_CALLI || op == VO_GADDR || op == VO_BITCAST || op == VO_FSQRT || op == VO_SIMDMASK || op == VO_CATCH || op == VO_AGGGET;
 }
 
+# added to the source type in a conversion record: the conversion saturates (not-a-number gives 0) instead of trapping
+$const: int64 CAST_SAT <- 1099511627776;
+# the mark of a remainder record that takes the sign of the dividend
+$const: int64 REM_TRUNC <- 2;
 # checks one function; returns the number of failures. nparams/ptypes come from the function record.
 $fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
     $var: int64 bad <- 0;
@@ -2213,7 +2276,7 @@ $fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
         $if (op == VO_LNOT) { $if (vir_temp_type(cx, a) != T_BOOL) { vfail(cx, r, "logical not needs bool"); bad <- bad + 1; } }
         $if (op == VO_CONST) { $if (vir_temp_type(cx, dst) != ty) { vfail(cx, r, "constant type"); bad <- bad + 1; } }
         $if (op == VO_COPY) { $if (vir_temp_type(cx, a) != ty || vir_temp_type(cx, dst) != ty) { vfail(cx, r, "copy types"); bad <- bad + 1; } }
-        $if (op == VO_CAST) { $if (vir_temp_type(cx, a) != ty_mach(cx, imm) || vir_temp_type(cx, dst) != ty) { vfail(cx, r, "cast types"); bad <- bad + 1; } }
+        $if (op == VO_CAST) { $if (vir_temp_type(cx, a) != ty_mach(cx, imm & (CAST_SAT - 1)) || vir_temp_type(cx, dst) != ty) { vfail(cx, r, "cast types"); bad <- bad + 1; } }
         $if (op == VO_LDLOC || op == VO_STLOC) {
             $if (imm < 0 || imm >= rd(cx, V_NSLOT)) { vfail(cx, r, "slot out of range"); bad <- bad + 1; }
             $else $if (vir_slot_type(cx, imm) != ty) { vfail(cx, r, "slot type differs"); bad <- bad + 1; }
@@ -2709,7 +2772,7 @@ $fn: vbf_add_function(ptr cx, int64 fi) -> void {
         $var: ptr r <- vir_rec(cx, k);
         $var: int64 op <- rd(r, 0);
         $var: int64 imm <- rd(r, 40);
-        $if (op == VO_CAST) { imm <- ty_mach(cx, imm); }
+        $if (op == VO_CAST) { imm <- ty_mach(cx, imm & (CAST_SAT - 1)) + (imm & CAST_SAT); }
         bw_uleb(cx, op); bw_uleb(cx, ty_mach(cx, rd(r, 8))); bw_uleb(cx, rd(r, 16)); bw_uleb(cx, rd(r, 24)); bw_uleb(cx, rd(r, 32));
         bw_sleb(cx, imm); bw_uleb(cx, rd(r, 48));
         k <- k + 1;
@@ -3251,6 +3314,7 @@ $fn: module_open(ptr cx, ptr file, int64 len) -> int64 {
     $if (meta as int64 == 0 || virb as int64 == 0) { br_fail(cx, "a required section is missing"); $ret 1; }
     $if (!read_meta(cx, meta, meta_len)) { $ret 1; }
     # the function table is rebuilt from the module alone
+    wr(cx, C_FNIDX, 0);
     mem_zero(rd(cx, Y_FN_TABLE) as ptr, MAX_FNS * FN_REC);
     wr(cx, Y_FN_COUNT, 0);
     $var: int64 nf <- virb_open(cx, virb, virb_len);
@@ -4203,6 +4267,55 @@ $fn: cast_to(ptr cx, int64 to) -> bool {
     p_set(cx, 1, to, d);
     $ret true;
 }
+# saturating_cast[T](x): a value outside the range of T becomes the nearest limit, not-a-number becomes 0
+$fn: parse_saturating_cast(ptr cx, int64 at) -> void {
+    lex_next(cx);
+    $if (!expect_op(cx, op1(91), "[")) { p_err(cx); $ret; }
+    $var: int64 to <- parse_type(cx);
+    $if (!expect_op(cx, op1(93), "]")) { p_err(cx); $ret; }
+    $if (!expect_op(cx, op1(40), "(")) { p_err(cx); $ret; }
+    parse_expr(cx);
+    $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+    wr(cx, V_SRCOFF, at);
+    $var: int64 t <- rd(cx, P_T);
+    $if (t == T_ERR || to == T_ERR) { p_err(cx); $ret; }
+    $if (t == T_FLIT) { $if (!coerce(cx, T_F64)) { p_err(cx); $ret; } t <- T_F64; }
+    $if (t == T_ILIT) { $if (!coerce(cx, T_I64)) { p_err(cx); $ret; } t <- T_I64; }
+    $if (!(ty_is_int(t) || ty_is_float(t)) || !(ty_is_int(to) || ty_is_float(to))) { p_fail(cx, E_TYPE_MISMATCH, "saturating_cast converts between numbers"); $ret; }
+    $if (ty_is_float(to)) { $if (!cast_to(cx, to)) { p_err(cx); } $ret; }
+    $var: int64 v <- mat(cx);
+    $if (ty_is_float(t)) { p_set(cx, 1, to, vir_def(cx, VO_CAST | (to <&s 8), to, v, 0, t + CAST_SAT)); $ret; }
+    $if (t == to) { p_set(cx, 1, to, v); $ret; }
+    $var: int64 slot <- new_hidden(cx, to);
+    vir_emit(cx, VO_STLOC | (to <&s 8), 0, vir_def(cx, VO_CAST | (to <&s 8), to, v, 0, t), 0, slot);
+    $var: int64 tb <- ty_bits(t);
+    $var: int64 ob <- ty_bits(to);
+    # below the lowest value of the target: only a signed source can be
+    $if (ty_is_signed(t) && (!ty_is_signed(to) || ob < tb)) {
+        $var: int64 low <- 0;
+        $if (ty_is_signed(to)) { low <- 0 - (1 <&s (ob - 1)); }
+        saturate_limit(cx, slot, t, to, v, VO_LT, low);
+    }
+    # above the highest value of the target
+    $var: int64 tv <- tb;
+    $if (ty_is_signed(t)) { tv <- tb - 1; }
+    $var: int64 ov <- ob;
+    $if (ty_is_signed(to)) { ov <- ob - 1; }
+    $if (ov < tv) {
+        $var: int64 high <- 0 - 1;
+        $if (ov < 64) { high <- (1 <&s ov) - 1; }
+        saturate_limit(cx, slot, t, to, v, VO_GT, high);
+    }
+    p_set(cx, 1, to, vir_def(cx, VO_LDLOC | (to <&s 8), to, 0, 0, slot));
+}
+$fn: saturate_limit(ptr cx, int64 slot, int64 t, int64 to, int64 v, int64 cmp, int64 limit) -> void {
+    $var: int64 skip <- vir_new_label(cx);
+    $var: int64 k <- vir_def(cx, VO_CONST | (t <&s 8), t, 0, 0, limit);
+    vir_emit(cx, VO_BRZ | (T_BOOL <&s 8), 0, vir_def(cx, cmp | (t <&s 8), T_BOOL, v, k, 0), 0, skip);
+    vir_emit(cx, VO_STLOC | (to <&s 8), 0, vir_def(cx, VO_CONST | (to <&s 8), to, 0, 0, limit), 0, slot);
+    vir_emit(cx, VO_LABEL, 0, 0, 0, skip);
+}
+
 
 # ---- constant folding -------------------------------------------------------------------------------
 # folds a binary operation on constants of type t (T_ILIT folds as int64; a big literal folds as uint64). Writes the result into the
@@ -4639,10 +4752,8 @@ $fn: combine(ptr cx, int64 op) -> void {
     $var: int64 imm <- 0;
     $if ((op == VO_ADD || op == VO_SUB || op == VO_MUL) && rd(cx, P_DEV) == 1 && !bare_off(cx, 2)) { imm <- 1; }
     $if ((rd(cx, C_FLAGS) & F_SEED) != 0 && op == VO_REM && ty_is_signed(ty)) {
-        # the first-stage dialect's remainder takes the sign of the dividend: a - (a / b) * b
-        $var: int64 tq <- vir_def(cx, VO_DIV | ((ty) <&s 8), rty, lv4, rv4, 0);
-        $var: int64 tm <- vir_def(cx, VO_MUL | ((ty) <&s 8), rty, tq, rv4, 0);
-        p_set(cx, 1, rty, vir_def(cx, VO_SUB | ((ty) <&s 8), rty, lv4, tm, 0));
+        # the first-stage dialect's remainder takes the sign of the dividend
+        p_set(cx, 1, rty, vir_def(cx, VO_REM | ((ty) <&s 8), rty, lv4, rv4, REM_TRUNC));
         $ret;
     }
     $var: int64 d4 <- vir_def(cx, op | ((ty) <&s 8), rty, lv4, rv4, imm);
@@ -6387,6 +6498,7 @@ $fn: parse_primary(ptr cx) -> void {
             $if (tok_is_op(cx, op1(40)) && fn_find(cx, np, nl) < 0) { parse_seed_word(cx, np, nl, at); $ret; }
             lex_restore(cx, ssv);
         }
+        $if (name_is(np, nl, "saturating_cast") && fn_find(cx, np, nl) < 0 && loc_find(cx, np, nl) < 0) { parse_saturating_cast(cx, at); $ret; }
         $if ((name_is(np, nl, "wrapping_add") || name_is(np, nl, "wrapping_sub") || name_is(np, nl, "wrapping_mul")) && fn_find(cx, np, nl) < 0 && loc_find(cx, np, nl) < 0) {
             # wrapping_add(a, b), wrapping_sub(a, b), wrapping_mul(a, b): the operation wraps whatever the profile is
             $var: int64 wop <- VO_ADD;
@@ -10152,7 +10264,20 @@ $fn: prescan_types(ptr cx) -> void {
 }
 
 # "$type : Name <- Type ;" names an existing type; read before the other declarations so that they can use the name
+# does the text of the current module hold the word (a "$" word)? A pass that looks for one word only skips the modules that never spell it
+$fn: module_mentions(ptr cx, ptr word) -> bool {
+    $var: ptr s <- rd(cx, C_SRC) as ptr;
+    $var: int64 n <- rd(cx, C_SRC_END) - rd(cx, C_SRC);
+    $var: int64 l <- str_len(word);
+    $var: int64 i <- 0;
+    $while (i + l <= n) {
+        $if (load_u8(s + i) == 36) { $if (mem_eq(s + i, word, l)) { $ret true; } }
+        i <- i + 1;
+    }
+    $ret false;
+}
 $fn: prescan_aliases(ptr cx) -> void {
+    $if (!module_mentions(cx, "$type")) { $ret; }
     lex_init(cx); lex_next(cx);
     $var: int64 depth <- 0;
     $loop {
@@ -11302,7 +11427,9 @@ $fn: gen_stmacs(ptr cx) -> void {
     $var: int64 n0 <- rd(cx, M_COUNT);
     $var: int64 m <- 0;
     $while (m < n0) {
-        $if (m != rd(cx, P_PRELUDE)) {
+        $var: bool wanted <- false;
+        $if (m != rd(cx, P_PRELUDE)) { mod_select(cx, m); wanted <- module_mentions(cx, "$stmac") || module_mentions(cx, "$@"); }
+        $if (wanted) {
             mod_select(cx, m);
             wr(cx, C_QUIET, 1);
             lex_init(cx); lex_next(cx);

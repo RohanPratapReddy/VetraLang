@@ -2085,3 +2085,7 @@ Diagnostics of the bare metal bypass tag; codes `E1-2400`..`E1-2425` listed in [
 ## ADDENDUM (add-only): PROPOSED SLOT `E1-2440`..`E1-2479` (`SyncRegionError`, PENDING)
 
 Diagnostics of the sync tag; codes `E1-2440`..`E1-2471` listed in [`sync-regions.md`](sync-regions.md) Section 16, 64-bit words in [`../platform/vbf/36-sync-region-lowering.md`](../platform/vbf/36-sync-region-lowering.md) Section 7.4. Status DESIGN: no registry rows yet.
+
+## ADDENDUM (add-only): PROPOSED SLOT `E1-2600`..`E1-2699` (`TranslationLoweringError`, PENDING)
+
+Diagnostics shared by the lowering of foreign languages; the per-language enums of the other bands and the reconciled allocation are in [`../platform/vdk/translational/shared-lowering-scheme.md`](../platform/vdk/translational/shared-lowering-scheme.md) Section 6. Status DESIGN: no registry rows yet.

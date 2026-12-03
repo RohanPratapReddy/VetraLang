@@ -98,6 +98,8 @@ No front end runs foreign code, build scripts or macros.
 4. Error enum `TranslationLoweringError` (`E1-2600..2699`, Section 6) and the language enums of the bands.
 5. Provider tool ids of the unit word (clang 1, llvm-dis 52).
 
+Recorded as add-only pending rows: item 1 and the tool ids of item 5 in [`../../vbf/32-polyglot-sections-and-foreign-lowering.md`](../../vbf/32-polyglot-sections-and-foreign-lowering.md) Sections 2.1 and 2.2; the slot of item 4 in [`../../../conventions/error-handling-and-diagnostics.md`](../../../conventions/error-handling-and-diagnostics.md). Items 2 and 3 (sub-domain `0x0100` with `0x0121` reserved for LLVM IR; classifier `0x25` never emitted) are stated on this page and have no registry words yet.
+
 ## 9. Compiler changes needed
 
 1. An importable writer (or a driver option that runs a front end): today the lowering program is built by concatenating the compiler sources and renaming its entry function.

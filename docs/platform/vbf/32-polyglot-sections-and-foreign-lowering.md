@@ -56,9 +56,13 @@ Add-only rows for the section kind table of [`3-container-header-and-section-tab
 
 `0` is invalid; `19` to `63` are reserved for extended languages (translational engine Part 27, claimed through the extension procedure); `64` to `255` are refused (version 2.4).
 
+**Added row (PENDING):** `33` `llvm_ir`, claimed for the LLVM IR lowering ([`../vdk/translational/shared-lowering-scheme.md`](../vdk/translational/shared-lowering-scheme.md)). The compiler writes it into the `META` language byte with `--source-language=33`.
+
 ## 2.2 `tool_id` (u8): the closed provider table
 
 `1 clang`, `2 gcc`, `3 gxx`, `4 rustc`, `5 go_tool`, `6 javac`, `7 java_vm`, `8 node`, `9 python3`, `10 perl`, `11 ruby`, `12 rscript`, `13 julia_vm`, `14 zig`, `15 gfortran`, `16 flang`, `17 dotnet_sdk`, `18 tsc`, `19 wasm_ld`, `20 wasmtime`, `21 wasm_opt`, `22 builtin_markup`; `23` to `127` reserved (extended providers), `128` to `255` refused. The table is **closed**: a `tool_id` outside it is `V19.05`; selection by a runtime string is not expressible (translational engine Part 24).
+
+**Added rows (PENDING):** provider tool ids of the lowering unit word: `1` is `clang` (above); `52` `llvm-dis`, claimed from the extended range.
 
 ## 2.3 Other small registries
 

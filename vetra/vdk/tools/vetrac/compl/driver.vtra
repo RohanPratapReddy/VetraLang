@@ -48,6 +48,7 @@ $fn: driver_usage() -> void {
     out_str(2, "  --bypass=gate            bare metal bypass tags: refuse (default), report, check, shadow, permit\n  --bypass-level=level     highest hosting level of permit and check\n  --bypass-manifest=file   the files that may hold tags, with their hashes\n  --bypass-report=file     where the audit record of a permit build goes\n");
     out_str(2, "  --sync=gate              sync tags: honor (default), report, check, refuse\n  --sync-max-wait=scope    ceiling of the wait scope: task (default), worker, process\n  --sync-manifest=file     the files of dependencies that may hold sync tags\n  --sync-report=file       where the sync report of a build goes\n");
     out_str(2, "  --with=file              a module whose names every module sees (repeatable, 8 at most)\n");
+    out_str(1, "  --compiler-library       the sources of this compiler are such a module (for front ends; with --seed-dialect and --entry)\n");
     out_str(2, "  --entry=name             the entry function (default main)\n  --source-language=n      the language byte of META (default 6, Vetra)\n");
 }
 
@@ -109,6 +110,72 @@ $fn: init_compiler(ptr cx) -> void {
     wr(cx, P_DEV, 1);
 }
 
+# --compiler-library: the sources of this compiler (the "both" and "full" lines of vpi.vtra beside the prelude, in that order) are loaded as one module
+# whose names every module sees, so that a front end is written as an ordinary program with its own entry (--entry). Returns the module, -1 when a
+# source cannot be read.
+$const: int64 LIB_BYTES <- 6291456;
+$fn: library_load(ptr cx) -> int64 {
+    $var: ptr bp <- prelude_path();
+    $if (rd(cx, C_PRELUDE_PATH) != 0) { bp <- rd(cx, C_PRELUDE_PATH) as ptr; }
+    $var: int64 sl <- str_len(bp);
+    $while (sl > 0 && load_u8(bp + sl - 1) != 47) { sl <- sl - 1; }
+    $var: ptr facade <- perm_alloc(cx, sl + 16);
+    mem_copy(facade, bp, sl);
+    mem_copy(facade + sl, "vpi.vtra", 8);
+    store_u8(facade + sl + 8, 0);
+    $var: ptr list <- read_file(cx, facade);
+    $if (list as int64 == 0) { $ret 0 - 1; }
+    $var: int64 len <- rd(cx, C_TMP_LEN);
+    $var: ptr all <- perm_alloc(cx, LIB_BYTES + 64);
+    $var: int64 total <- 0;
+    $var: int64 i <- 0;
+    $while (i < len) {
+        $var: int64 e <- i;
+        $while (e < len && load_u8(list + e) != 10) { e <- e + 1; }
+        $if (e - i > 9 && mem_eq(list + i, "$module: ", 9)) {
+            $var: int64 a <- i + 9;
+            $var: int64 b <- a;
+            $while (b < e && load_u8(list + b) != 59) { b <- b + 1; }
+            $var: int64 t <- b;
+            $while (t < e && load_u8(list + t) != 35) { t <- t + 1; }
+            t <- t + 1;
+            $while (t < e && load_u8(list + t) == 32) { t <- t + 1; }
+            $var: int64 u <- e;
+            $while (u > t && (load_u8(list + u - 1) == 32 || load_u8(list + u - 1) == 13)) { u <- u - 1; }
+            $if (u - t == 4 && (mem_eq(list + t, "both", 4) || mem_eq(list + t, "full", 4))) {
+                $var: ptr p <- arena_alloc(cx, sl + b - a + 1);
+                mem_copy(p, bp, sl);
+                mem_copy(p + sl, list + a, b - a);
+                store_u8(p + sl + b - a, 0);
+                $var: ptr part <- read_file(cx, p);
+                $if (part as int64 == 0) { $ret 0 - 1; }
+                $var: int64 pn <- rd(cx, C_TMP_LEN);
+                $if (total + pn + 1 > LIB_BYTES) { $ret 0 - 1; }
+                mem_copy(all + total, part, pn);
+                total <- total + pn;
+                store_u8(all + total, 10);
+                total <- total + 1;
+            }
+        }
+        i <- e + 1;
+    }
+    # the library asks for the prelude where this compiler reads it
+    $if (total + str_len(bp) + 96 > LIB_BYTES) { $ret 0 - 1; }
+    mem_copy(all + total, "$fn: prelude_path() -> ptr { $ret \"", 35); total <- total + 35;
+    mem_copy(all + total, bp, str_len(bp)); total <- total + str_len(bp);
+    mem_copy(all + total, "\"; }\n", 5); total <- total + 5;
+    store_u8(all + total, 0);
+    $var: int64 n <- rd(cx, M_COUNT);
+    $if (n >= MAX_MODULES) { fatal(cx, "too many modules", 16); }
+    $var: ptr m <- mod_rec(cx, n);
+    wr(m, 0, facade as int64); wr(m, 8, all as int64); wr(m, 16, total); wr(m, 24, 0); wr(m, 48, 0);
+    $if (rd(cx, C_MCAN) == 0) { wr(cx, C_MCAN, perm_alloc(cx, MAX_MODULES * 8) as int64); }
+    wr(rd(cx, C_MCAN) as ptr, n * 8, path_canon(cx, facade) as int64);
+    wr(cx, M_COUNT, n + 1);
+    discover(cx, n);
+    $ret n;
+}
+
 $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr cx <- $sys_mmap(65536) as ptr;
     init_compiler(cx);
@@ -135,6 +202,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         $var: ptr arg <- load_i64(argv + i * 8) as ptr;
         $if (name_is(arg, str_len(arg), "-o")) { i <- i + 1; $if (i >= argc) { out_str(2, "compl: -o needs a file name\n"); $ret 2; } wr(cx, C_OUT_PATH, load_i64(argv + i * 8)); }
         $else $if (name_is(arg, str_len(arg), "--seed-dialect")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_SEED); }
+        $else $if (name_is(arg, str_len(arg), "--compiler-library")) { wr(cx, C_COMPLIB, 1); }
         $else $if (str_len(arg) > 8 && mem_eq(arg, "--entry=", 8)) { wr(cx, C_ENTRY, (arg + 8) as int64); }
         $else $if (str_len(arg) > 18 && mem_eq(arg, "--source-language=", 18)) {
             $var: int64 lv <- 0;
@@ -265,6 +333,11 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         discover(cx, wm);
         wi <- wi + 1;
     }
+    $var: int64 libm <- 0 - 1;
+    $if (rd(cx, C_COMPLIB) != 0) {
+        libm <- library_load(cx);
+        $if (libm < 0) { out_str(2, "compl: cannot read the sources of the compiler (they lie beside the prelude)\n"); $ret 2; }
+    }
     gen_stmacs(cx);
     # the bypass tags of all modules are paired and the gate decides before any code is generated
     bare_resolve(cx);
@@ -274,6 +347,10 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         $var: int64 jk <- 0;
         $while (jk < rd(cx, M_COUNT)) { $if (jk != sw && jk != rd(cx, C_WITHM + wi * 8)) { imp_add(cx, jk, 0 as ptr, 0, rd(cx, C_WITHM + wi * 8), 1); } jk <- jk + 1; }
         wi <- wi + 1;
+    }
+    $if (libm >= 0) {
+        $var: int64 lk <- 0;
+        $while (lk < rd(cx, M_COUNT)) { $if (lk != sw && lk != libm) { imp_add(cx, lk, 0 as ptr, 0, libm, 1); } lk <- lk + 1; }
     }
     $if (sw >= 0) {
         $var: int64 ik <- 0;
