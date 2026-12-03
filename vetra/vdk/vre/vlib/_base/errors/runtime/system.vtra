@@ -1,0 +1,267 @@
+# errors/system.vtra : error categories, error codes and conditions, and the host error translation tables
+# (std-errors-library sections 5.2 to 5.4).
+# A category is a static record with an id (its identity: equality is address equality, the id is for diagnostics) and a name; an
+# ErrorCode is (value, category, native) and an ErrorCondition (value, category). Errc is the canonical portable set, numbered like
+# the Linux errno values (the generic category); the system category carries the host values.
+$import: ./enums;
+$import: ./core;
+
+$struct:ErrorCategory {
+    uint64 id;
+    str name;
+}
+
+$static: ErrorCategory errs_generic_cat;
+$static: ErrorCategory errs_system_cat;
+$static: ErrorCategory errs_iostream_cat;
+$static: ErrorCategory errs_future_cat;
+$static: ErrorCategory errs_vmem_cat;
+$static: ErrorCategory errs_net_cat;
+$static: bool errs_cats_ready;
+
+$fn:"errs_init_categories"() {
+    $if (errs_cats_ready) {
+        $ret;
+    }
+    errs_generic_cat.id <- 1;
+    errs_generic_cat.name <- "generic";
+    errs_system_cat.id <- 2;
+    errs_system_cat.name <- "system";
+    errs_iostream_cat.id <- 3;
+    errs_iostream_cat.name <- "iostream";
+    errs_future_cat.id <- 4;
+    errs_future_cat.name <- "future";
+    errs_vmem_cat.id <- 5;
+    errs_vmem_cat.name <- "vmem";
+    errs_net_cat.id <- 6;
+    errs_net_cat.name <- "net";
+    errs_cats_ready <- true;
+    $ret;
+}
+
+$fn:"generic_category"() -> &ErrorCategory {
+    errs_init_categories();
+    $ret &errs_generic_cat;
+}
+
+$fn:"system_category"() -> &ErrorCategory {
+    errs_init_categories();
+    $ret &errs_system_cat;
+}
+
+$fn:"iostream_category"() -> &ErrorCategory {
+    errs_init_categories();
+    $ret &errs_iostream_cat;
+}
+
+$fn:"future_category"() -> &ErrorCategory {
+    errs_init_categories();
+    $ret &errs_future_cat;
+}
+
+$fn:"vmem_category"() -> &ErrorCategory {
+    errs_init_categories();
+    $ret &errs_vmem_cat;
+}
+
+$fn:"net_category"() -> &ErrorCategory {
+    errs_init_categories();
+    $ret &errs_net_cat;
+}
+
+$fn:"ErrorCategory_name"(&ErrorCategory c) -> str {
+    $ret c.name;
+}
+
+$fn:"ErrorCategory_instance_id"(&ErrorCategory c) -> uint64 {
+    $ret c.id;
+}
+
+# ErrorCategory_message(c, code) -> the text of a code: the variant name of the generic and system categories (Errc), of the vmem category (VmemErrc)
+$fn:"ErrorCategory_message"(&ErrorCategory c, int32 code) -> str {
+    $if (c.id == 5) {
+        $ret VmemErrc_name(code as int64);
+    }
+    $ret Errc_name(code as int64);
+}
+
+$struct:ErrorCondition {
+    int32 val;
+    &ErrorCategory cat;
+}
+
+$struct:ErrorCode {
+    int32 val;
+    &ErrorCategory cat;
+    int64 native;
+}
+
+$fn:"make_error_code"(int32 errc) -> ErrorCode {
+    $var: ErrorCode c;
+    c.val <- errc;
+    c.cat <- generic_category();
+    c.native <- errc as int64;
+    $ret c;
+}
+
+$fn:"make_error_condition"(int32 errc) -> ErrorCondition {
+    $var: ErrorCondition c;
+    c.val <- errc;
+    c.cat <- generic_category();
+    $ret c;
+}
+
+$fn:"ErrorCode_value"(&ErrorCode c) -> int32 {
+    $ret c.val;
+}
+
+$fn:"ErrorCode_category"(&ErrorCode c) -> &ErrorCategory {
+    $ret c.cat;
+}
+
+$fn:"ErrorCode_is_error"(&ErrorCode c) -> bool {
+    $ret c.val != 0;
+}
+
+$fn:"ErrorCode_clear"(&ErrorCode c) {
+    c.val <- 0;
+    c.native <- 0;
+    $ret;
+}
+
+$fn:"ErrorCode_message"(&ErrorCode c) -> str {
+    $ret ErrorCategory_message(c.cat, c.val);
+}
+
+$fn:"ErrorCode_native"(&ErrorCode c) -> int64 {
+    $ret c.native;
+}
+
+# ErrorCode_default_error_condition(c) -> the portable condition: generic and system codes map to themselves, an unknown system value to IoError
+$fn:"ErrorCode_default_error_condition"(&ErrorCode c) -> ErrorCondition {
+    $var: ErrorCondition k;
+    k.val <- c.val;
+    k.cat <- generic_category();
+    $if (c.cat.id == 2 && !Errc_valid(c.val as int64)) {
+        k.val <- Errc::IoError as int32;
+    }
+    $if (c.cat.id != 1 && c.cat.id != 2) {
+        k.cat <- c.cat;
+    }
+    $ret k;
+}
+
+# ErrorCode_equals_condition(c, k): category equivalence: the same category and value, or a generic or system code whose default condition equals k
+$fn:"ErrorCode_equals_condition"(&ErrorCode c, &ErrorCondition k) -> bool {
+    $var: ErrorCondition d <- ErrorCode_default_error_condition(c);
+    $ret d.cat == k.cat && d.val == k.val;
+}
+
+# ErrorCode_equals(a, b): the value and the category address are equal
+$fn:"ErrorCode_equals"(&ErrorCode a, &ErrorCode b) -> bool {
+    $ret a.val == b.val && a.cat == b.cat;
+}
+
+# from_errno(raw) -> a system category code for a Linux errno; a value that is not an Errc keeps its native number and maps to IoError
+$fn:"from_errno"(int32 raw_errno) -> ErrorCode {
+    $var: ErrorCode c;
+    c.cat <- system_category();
+    c.native <- raw_errno as int64;
+    c.val <- raw_errno;
+    $if (raw_errno != 0 && !Errc_valid(raw_errno as int64)) {
+        c.val <- Errc::IoError as int32;
+    }
+    $ret c;
+}
+
+# from_errno_foreign(raw, platform) for macOS / FreeBSD (platform 1): the BSD numbers of section 5.3 map to Errc, others to IoError
+$fn:"errs_bsd_to_errc"(int32 raw) -> int32 {
+    $switch (raw) {
+        $case 35: { $ret Errc::ResourceUnavailableTryAgain as int32; }
+        $case 36: { $ret Errc::OperationInProgress as int32; }
+        $case 37: { $ret Errc::ConnectionAlreadyInProgress as int32; }
+        $case 48: { $ret Errc::AddressInUse as int32; }
+        $case 54: { $ret Errc::ConnectionReset as int32; }
+        $case 60: { $ret Errc::TimedOut as int32; }
+        $case 61: { $ret Errc::ConnectionRefused as int32; }
+        $case 66: { $ret Errc::DirectoryNotEmpty as int32; }
+        $case 63: { $ret Errc::FilenameTooLong as int32; }
+        $case 89: { $ret Errc::OperationCanceled as int32; }
+        else: { $ret raw; }
+    }
+    $ret raw;
+}
+
+$fn:"from_bsd_errno"(int32 raw) -> ErrorCode {
+    $ret from_errno(errs_bsd_to_errc(raw));
+}
+
+# from_win32_error(win_err) -> the code of the Windows column of section 5.3 (Win32, Winsock); unmapped values keep the native number
+$fn:"errs_win32_to_errc"(uint32 w) -> int32 {
+    $switch (w) {
+        $case 10035: { $ret Errc::ResourceUnavailableTryAgain as int32; }
+        $case 10036: { $ret Errc::OperationInProgress as int32; }
+        $case 10037: { $ret Errc::ConnectionAlreadyInProgress as int32; }
+        $case 10048: { $ret Errc::AddressInUse as int32; }
+        $case 10054: { $ret Errc::ConnectionReset as int32; }
+        $case 10060, 1460: { $ret Errc::TimedOut as int32; }
+        $case 10061: { $ret Errc::ConnectionRefused as int32; }
+        $case 2, 3: { $ret Errc::NoSuchFileOrDirectory as int32; }
+        $case 5: { $ret Errc::PermissionDenied as int32; }
+        $case 32: { $ret Errc::DeviceOrResourceBusy as int32; }
+        $case 183, 80: { $ret Errc::FileExists as int32; }
+        $case 87: { $ret Errc::InvalidArgument as int32; }
+        $case 112, 39: { $ret Errc::NoSpaceOnDevice as int32; }
+        $case 8, 14: { $ret Errc::NotEnoughMemory as int32; }
+        $case 109, 232: { $ret Errc::BrokenPipe as int32; }
+        $case 145: { $ret Errc::DirectoryNotEmpty as int32; }
+        $case 4, 10024: { $ret Errc::TooManyFilesOpen as int32; }
+        $case 206: { $ret Errc::FilenameTooLong as int32; }
+        $case 995: { $ret Errc::OperationCanceled as int32; }
+        else: { $ret 0 - 1; }
+    }
+    $ret 0 - 1;
+}
+
+$fn:"from_win32_error"(uint32 win_err) -> ErrorCode {
+    $var: ErrorCode c;
+    $var: int32 e <- errs_win32_to_errc(win_err);
+    c.cat <- system_category();
+    c.native <- win_err as int64;
+    c.val <- Errc::IoError as int32;
+    $if (e >= 0) {
+        c.val <- e;
+    }
+    $ret c;
+}
+
+# from_ntstatus(status) -> the NTSTATUS mappings of section 5.3; unmapped codes keep the native value and report IoError
+$fn:"from_ntstatus"(uint32 status) -> ErrorCode {
+    $var: ErrorCode c;
+    c.cat <- system_category();
+    c.native <- status as int64;
+    c.val <- Errc::IoError as int32;
+    $switch (status) {
+        $case 0xC0000022: { c.val <- Errc::PermissionDenied as int32; }
+        $case 0xC0000034, 0xC000003A: { c.val <- Errc::NoSuchFileOrDirectory as int32; }
+        $case 0xC0000035: { c.val <- Errc::FileExists as int32; }
+        $case 0xC0000043: { c.val <- Errc::DeviceOrResourceBusy as int32; }
+        $case 0xC0000017: { c.val <- Errc::NotEnoughMemory as int32; }
+        $case 0xC000007F: { c.val <- Errc::NoSpaceOnDevice as int32; }
+        $case 0xC000000D: { c.val <- Errc::InvalidArgument as int32; }
+        $case 0xC0000120: { c.val <- Errc::OperationCanceled as int32; }
+        $case 0x00000102: { c.val <- Errc::TimedOut as int32; }
+        else: { }
+    }
+    $ret c;
+}
+
+# last_os_error(raw): the doc captures the value at the call edge; the caller passes the negative result of a system call (-errno)
+$fn:"last_os_error"(int64 syscall_result) -> ErrorCode {
+    $var: ErrorCode c;
+    $if (syscall_result >= 0) {
+        $ret make_error_code(0);
+    }
+    c <- from_errno((0 - syscall_result) as int32);
+    $ret c;
+}

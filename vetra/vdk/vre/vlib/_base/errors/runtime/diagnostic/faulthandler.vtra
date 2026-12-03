@@ -1,0 +1,77 @@
+$lang: 6;
+# diagnostic_faulthandler.vtra : the faulthandler module (doc 5): the enable state machine, argument checks and the dump text; handlers, timers and fault injection are stubs.
+#   DiagFault { enabled, all_routines, c_stack, later_pending, registered_count }, diag_fault_init(&DiagFault)
+#   diag_fault_enable(&DiagFault, all_routines, c_stack) -> status (0), diag_fault_disable(&DiagFault) -> bool (was enabled), diag_fault_is_enabled(&DiagFault) -> bool
+#   diag_fault_fatal_header(&DebugTx, name)   "Fatal error: <name>\n\n"
+#   diag_fault_dump_routine(&DebugTx, id, name, &[DiagFrame], start, count) -> status  `Routine <id> "<name>" (most recent call first):` and at most one hundred frames, `  File "f", line n in fn`
+#   diag_fault_check_later(timeout_millis) -> status (DIAG_E_BAD_TIMEOUT unless positive), diag_fault_check_signal(signum, is_windows) -> status (DIAG_E_BAD_SIGNAL for the fatal signals 4 6 7 8 11, DIAG_E_PLATFORM_UNSUPPORTED on windows)
+$import: ./errors;
+$import: ./warnings;
+$import: ./traceback;
+$import: ../../../diag/debug/textout;
+
+$struct:DiagFault {
+    bool enabled;
+    bool all_routines;
+    bool c_stack;
+    bool later_pending;
+    uint64 registered_count;
+}
+
+$fn:"diag_fault_init"(&DiagFault f) { f.enabled <- false; f.all_routines <- true; f.c_stack <- false; f.later_pending <- false; f.registered_count <- 0; $ret; }
+
+$fn:"diag_fault_enable"(&DiagFault f, bool all_routines, bool c_stack) -> int64 {
+    f.enabled <- true; f.all_routines <- all_routines; f.c_stack <- c_stack;
+    $ret 0;
+}
+
+$fn:"diag_fault_disable"(&DiagFault f) -> bool {
+    $var: bool was <- f.enabled;
+    f.enabled <- false;
+    $ret was;
+}
+
+$fn:"diag_fault_is_enabled"(&DiagFault f) -> bool { $ret f.enabled; }
+
+$fn:"diag_fault_fatal_header"(&DebugTx tx, &[uint8] name) {
+    debug_tx_text(tx, "Fatal error: ");
+    debug_tx_bytes(tx, name);
+    debug_tx_text(tx, "\n\n");
+    $ret;
+}
+
+$fn:"diag_fault_dump_routine"(&DebugTx tx, uint64 id, &[uint8] name, &[DiagFrame] frames, uint64 start, uint64 count) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- count;
+    $if (start + count > frames.len) { $ret DIAG_E_BAD_LIMIT; }
+    $if (n > 100) { n <- 100; }
+    debug_tx_text(tx, "Routine ");
+    debug_tx_uint(tx, id);
+    debug_tx_text(tx, " \"");
+    debug_tx_bytes(tx, name);
+    debug_tx_text(tx, "\" (most recent call first):\n");
+    $while (i < n) {
+        $var: uint64 k <- start + count - 1 - i;
+        debug_tx_text(tx, "  File \"");
+        debug_tx_bytes(tx, frames[k].filename);
+        debug_tx_text(tx, "\", line ");
+        debug_tx_uint(tx, frames[k].lineno);
+        debug_tx_text(tx, " in ");
+        debug_tx_bytes(tx, frames[k].name);
+        debug_tx_nl(tx);
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"diag_fault_check_later"(int64 timeout_millis) -> int64 {
+    $if (timeout_millis <= 0) { $ret DIAG_E_BAD_TIMEOUT; }
+    $ret 0;
+}
+
+$fn:"diag_fault_check_signal"(int64 signum, bool is_windows) -> int64 {
+    $if (is_windows) { $ret DIAG_E_PLATFORM_UNSUPPORTED; }
+    $if (signum == 4 || signum == 6 || signum == 7 || signum == 8 || signum == 11) { $ret DIAG_E_BAD_SIGNAL; }
+    $ret 0;
+}
+

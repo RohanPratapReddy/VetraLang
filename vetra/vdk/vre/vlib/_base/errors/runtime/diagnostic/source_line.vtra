@@ -1,0 +1,35 @@
+$lang: 6;
+# diagnostic_source_line.vtra : linecache.getline for tracebacks and warnings.
+#   diag_source_line(&[uint8] file, uint64 lineno, &[uint8] out, &uint64 n) -> status   the one based line without its line end (LF, CR LF or CR), cut to out.len; n is its length
+#   a negated errno when the file cannot be read (or exceeds 64 KiB), DIAG_E_BAD_LIMIT when lineno is zero or past the last line
+$import: ./errors;
+$import: ../../../fs/native;
+
+$buf[uint8:65536] diag_src_buf;
+
+$fn:"diag_source_line"(&[uint8] file, uint64 lineno, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 got <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 line <- 1;
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 k <- 0;
+    *n <- 0;
+    $if (lineno == 0) { $ret DIAG_E_BAD_LIMIT; }
+    st <- fs_read_bytes(file, diag_src_buf[0:65536], &got);
+    $if (st < 0) { $ret st; }
+    $while (s < got) {
+        e <- s;
+        $while (e < got && diag_src_buf[e] != 10 && diag_src_buf[e] != 13) { e += 1; }
+        $if (line == lineno) {
+            k <- 0;
+            $while (s + k < e && k < out.len) { out[k] <- diag_src_buf[s + k]; k += 1; }
+            *n <- k;
+            $ret 0;
+        }
+        $if (e < got && diag_src_buf[e] == 13 && e + 1 < got && diag_src_buf[e + 1] == 10) { e += 1; }
+        s <- e + 1;
+        line += 1;
+    }
+    $ret DIAG_E_BAD_LIMIT;
+}

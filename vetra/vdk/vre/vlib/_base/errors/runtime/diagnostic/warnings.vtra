@@ -1,0 +1,281 @@
+$lang: 6;
+# diagnostic_warnings.vtra : the warnings module (doc 4) as filter tables and decisions over caller storage; nothing is printed here.
+#   categories: DIAG_W_WARNING (base), DIAG_W_USER, DEPRECATION, PENDING_DEPRECATION, SYNTAX, RUNTIME, FUTURE, IMPORT, UNICODE, BYTES, RESOURCE, ENCODING, LINT, PERFORMANCE;
+#   diag_category_name(id) -> str, diag_category_id(&[uint8] name) -> id or -1, diag_category_is_a(id, base) -> bool
+#   actions: DIAG_ACT_DEFAULT, ERROR, IGNORE, ALWAYS, MODULE, ONCE;  diag_action_id(&[uint8]) -> id or -1, diag_action_name(id) -> str
+#   DiagFilter { action, message (prefix, empty any), category, module (exact, empty any), lineno (zero any) }, DiagState { count, version, default_action, guard_depth }
+#   diag_state_init(&DiagState), diag_filters_default(&DiagState, &[DiagFilter]) installs the five documented defaults
+#   diag_filterwarnings(&DiagState, &[DiagFilter], action, message, category, module, lineno, append) -> status, diag_simplefilter(...), diag_resetwarnings(&DiagState)
+#   diag_parse_option(&[uint8] text, &DiagFilter out) -> status  (-W form action:message:category:module:lineno, empty fields allowed)
+#   DiagSeen { text, category, module, lineno, kind }, diag_warn_decide(&DiagState, &[DiagFilter], &[DiagSeen] seen, &DiagSeenCount, category, text, module, lineno) -> action id; DIAG_ACT_IGNORE also when a once, module or default key was shown already
+#   diag_format_warning(&DebugTx, filename, lineno, category, message)  "file:line: Category: message\n"
+#   scoped guard: diag_guard_enter(&DiagState, &[DiagFilter] saved, &[DiagFilter] live, &DiagGuard) -> status (re-entry: DIAG_E_GUARD_REENTRY), diag_guard_exit(...)
+$import: ./errors;
+$import: ../../../diag/debug/textout;
+
+$const: uint64 DIAG_W_WARNING <- 0;
+$const: uint64 DIAG_W_USER <- 1;
+$const: uint64 DIAG_W_DEPRECATION <- 2;
+$const: uint64 DIAG_W_PENDING_DEPRECATION <- 3;
+$const: uint64 DIAG_W_SYNTAX <- 4;
+$const: uint64 DIAG_W_RUNTIME <- 5;
+$const: uint64 DIAG_W_FUTURE <- 6;
+$const: uint64 DIAG_W_IMPORT <- 7;
+$const: uint64 DIAG_W_UNICODE <- 8;
+$const: uint64 DIAG_W_BYTES <- 9;
+$const: uint64 DIAG_W_RESOURCE <- 10;
+$const: uint64 DIAG_W_ENCODING <- 11;
+$const: uint64 DIAG_W_LINT <- 12;
+$const: uint64 DIAG_W_PERFORMANCE <- 13;
+
+$const: uint64 DIAG_ACT_DEFAULT <- 0;
+$const: uint64 DIAG_ACT_ERROR <- 1;
+$const: uint64 DIAG_ACT_IGNORE <- 2;
+$const: uint64 DIAG_ACT_ALWAYS <- 3;
+$const: uint64 DIAG_ACT_MODULE <- 4;
+$const: uint64 DIAG_ACT_ONCE <- 5;
+
+$struct:DiagFilter {
+    uint64 action;
+    &[uint8] message;
+    uint64 category;
+    &[uint8] module;
+    uint64 lineno;
+}
+
+$struct:DiagState {
+    uint64 count;
+    uint64 version;
+    uint64 default_action;
+    uint64 guard_depth;
+}
+
+$struct:DiagSeen {
+    &[uint8] text;
+    uint64 category;
+    &[uint8] module;
+    uint64 lineno;
+    uint64 kind;
+}
+
+$struct:DiagSeenCount {
+    uint64 n;
+}
+
+$struct:DiagGuard {
+    uint64 saved_count;
+    bool active;
+}
+
+$fn:"diag_same"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"diag_starts"(&[uint8] s, &[uint8] pre) -> bool {
+    $if (pre.len > s.len) { $ret false; }
+    $ret diag_same(s[0:pre.len], pre);
+}
+
+$fn:"diag_category_name"(uint64 c) -> str {
+    $if (c == 0) { $ret "Warning"; }
+    $if (c == 1) { $ret "UserWarning"; }
+    $if (c == 2) { $ret "DeprecationWarning"; }
+    $if (c == 3) { $ret "PendingDeprecationWarning"; }
+    $if (c == 4) { $ret "SyntaxWarning"; }
+    $if (c == 5) { $ret "RuntimeWarning"; }
+    $if (c == 6) { $ret "FutureWarning"; }
+    $if (c == 7) { $ret "ImportWarning"; }
+    $if (c == 8) { $ret "UnicodeWarning"; }
+    $if (c == 9) { $ret "BytesWarning"; }
+    $if (c == 10) { $ret "ResourceWarning"; }
+    $if (c == 11) { $ret "EncodingWarning"; }
+    $if (c == 12) { $ret "LintWarning"; }
+    $if (c == 13) { $ret "PerformanceWarning"; }
+    $ret "";
+}
+
+$fn:"diag_category_id"(&[uint8] n) -> int64 {
+    $var: uint64 c <- 0;
+    $while (c < 14) {
+        $var: str s <- diag_category_name(c);
+        $var: uint64 i <- 0;
+        $var: bool eq <- s.len == n.len;
+        $while (eq && i < n.len) { $if (s[i] != n[i]) { eq <- false; } i += 1; }
+        $if (eq) { $ret c as int64; }
+        c += 1;
+    }
+    $ret 0 - 1;
+}
+
+$fn:"diag_category_is_a"(uint64 c, uint64 base) -> bool {
+    $if (c > 13 || base > 13) { $ret false; }
+    $ret c == base || base == 0;
+}
+
+$fn:"diag_action_name"(uint64 a) -> str {
+    $if (a == 0) { $ret "default"; }
+    $if (a == 1) { $ret "error"; }
+    $if (a == 2) { $ret "ignore"; }
+    $if (a == 3) { $ret "always"; }
+    $if (a == 4) { $ret "module"; }
+    $if (a == 5) { $ret "once"; }
+    $ret "";
+}
+
+$fn:"diag_action_id"(&[uint8] n) -> int64 {
+    $var: uint64 a <- 0;
+    $while (a < 6) {
+        $var: str s <- diag_action_name(a);
+        $var: uint64 i <- 0;
+        $var: bool eq <- s.len == n.len;
+        $while (eq && i < n.len) { $if (s[i] != n[i]) { eq <- false; } i += 1; }
+        $if (eq) { $ret a as int64; }
+        a += 1;
+    }
+    $ret 0 - 1;
+}
+
+$fn:"diag_state_init"(&DiagState s) { s.count <- 0; s.version <- 1; s.default_action <- DIAG_ACT_DEFAULT; s.guard_depth <- 0; $ret; }
+
+$fn:"diag_filter_set"(&DiagFilter f, uint64 action, &[uint8] msg, uint64 cat, &[uint8] module, uint64 lineno) {
+    f.action <- action; f.message <- msg; f.category <- cat; f.module <- module; f.lineno <- lineno;
+    $ret;
+}
+
+$fn:"diag_filters_default"(&DiagState s, &[DiagFilter] f) {
+    s.count <- 0;
+    $if (f.len < 5) { $ret; }
+    diag_filter_set(&f[0], DIAG_ACT_DEFAULT, "", DIAG_W_DEPRECATION, "__main__", 0);
+    diag_filter_set(&f[1], DIAG_ACT_IGNORE, "", DIAG_W_DEPRECATION, "", 0);
+    diag_filter_set(&f[2], DIAG_ACT_IGNORE, "", DIAG_W_PENDING_DEPRECATION, "", 0);
+    diag_filter_set(&f[3], DIAG_ACT_IGNORE, "", DIAG_W_IMPORT, "", 0);
+    diag_filter_set(&f[4], DIAG_ACT_IGNORE, "", DIAG_W_RESOURCE, "", 0);
+    s.count <- 5;
+    s.version += 1;
+    $ret;
+}
+
+$fn:"diag_filterwarnings"(&DiagState s, &[DiagFilter] f, uint64 action, &[uint8] msg, uint64 cat, &[uint8] module, uint64 lineno, bool append) -> int64 {
+    $var: uint64 i <- 0;
+    $if (action > 5) { $ret DIAG_E_BAD_ACTION; }
+    $if (cat > 13) { $ret DIAG_E_BAD_CATEGORY; }
+    $if (s.count >= f.len) { $ret DIAG_E_BAD_LIMIT; }
+    $if (!append) {
+        i <- s.count;
+        $while (i > 0) {
+            diag_filter_set(&f[i], f[i - 1].action, f[i - 1].message, f[i - 1].category, f[i - 1].module, f[i - 1].lineno);
+            i -= 1;
+        }
+        diag_filter_set(&f[0], action, msg, cat, module, lineno);
+    } $else { diag_filter_set(&f[s.count], action, msg, cat, module, lineno); }
+    s.count += 1;
+    s.version += 1;
+    $ret 0;
+}
+
+$fn:"diag_simplefilter"(&DiagState s, &[DiagFilter] f, uint64 action, uint64 cat, uint64 lineno, bool append) -> int64 {
+    $ret diag_filterwarnings(s, f, action, "", cat, "", lineno, append);
+}
+
+$fn:"diag_resetwarnings"(&DiagState s) { s.count <- 0; s.version += 1; $ret; }
+
+$fn:"diag_parse_option"(&[uint8] t, &DiagFilter out) -> int64 {
+    $var: Arr[uint64:6] cut;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 a <- 0;
+    $var: uint64 line <- 0;
+    $while (i < t.len) { $if (t[i] == ':') { $if (n >= 4) { $ret DIAG_E_BAD_OPTION; } cut[n] <- i; n += 1; } i += 1; }
+    $if (n > 4) { $ret DIAG_E_BAD_OPTION; }
+    cut[n] <- t.len;
+    $var: uint64 e0 <- cut[0];
+    a <- diag_action_id(t[0:e0]);
+    $if (a < 0) {
+        $var: uint64 j <- 0;
+        $var: bool pre <- false;
+        $while (j < 6) { $var: str an <- diag_action_name(j); $if (an.len >= e0 && e0 > 0) { $var: uint64 q <- 0; $var: bool ok <- true; $while (q < e0) { $if (an[q] != t[q]) { ok <- false; } q += 1; } $if (ok && !pre) { a <- j as int64; pre <- true; } } j += 1; }
+    }
+    $if (a < 0) { $ret DIAG_E_BAD_ACTION; }
+    out.action <- a as uint64;
+    out.message <- t[0:0]; out.module <- t[0:0]; out.category <- 0; out.lineno <- 0;
+    $if (n >= 1) { out.message <- t[cut[0] + 1:cut[1]]; }
+    $if (n >= 2) {
+        $var: int64 c <- 0;
+        $if (cut[2] > cut[1] + 1) { c <- diag_category_id(t[cut[1] + 1:cut[2]]); $if (c < 0) { $ret DIAG_E_BAD_CATEGORY; } out.category <- c as uint64; }
+    }
+    $if (n >= 3) { out.module <- t[cut[2] + 1:cut[3]]; }
+    $if (n >= 4) {
+        $var: uint64 k <- cut[3] + 1;
+        $while (k < t.len) {
+            $if (t[k] < '0' || t[k] > '9') { $ret DIAG_E_BAD_OPTION; }
+            line <- line * 10 + (t[k] - '0') as uint64;
+            k += 1;
+        }
+        out.lineno <- line;
+    }
+    $ret 0;
+}
+
+$fn:"diag_seen_has"(&[DiagSeen] seen, uint64 n, uint64 kind, &[uint8] text, uint64 cat, &[uint8] module, uint64 lineno) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (seen[i].kind == kind && seen[i].category == cat && diag_same(seen[i].text, text)) {
+            $if (kind == DIAG_ACT_ONCE) { $ret true; }
+            $if (kind == DIAG_ACT_MODULE && diag_same(seen[i].module, module)) { $ret true; }
+            $if (kind == DIAG_ACT_DEFAULT && diag_same(seen[i].module, module) && seen[i].lineno == lineno) { $ret true; }
+        }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"diag_warn_decide"(&DiagState s, &[DiagFilter] f, &[DiagSeen] seen, &DiagSeenCount sc, uint64 cat, &[uint8] text, &[uint8] module, uint64 lineno) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 act <- s.default_action;
+    $while (i < s.count) {
+        $if (diag_category_is_a(cat, f[i].category) && diag_starts(text, f[i].message) && (f[i].module.len == 0 || diag_same(f[i].module, module)) && (f[i].lineno == 0 || f[i].lineno == lineno)) {
+            act <- f[i].action;
+            $break;
+        }
+        i += 1;
+    }
+    $if (act == DIAG_ACT_IGNORE || act == DIAG_ACT_ERROR || act == DIAG_ACT_ALWAYS) { $ret act; }
+    $if (diag_seen_has(seen, sc.n, act, text, cat, module, lineno)) { $ret DIAG_ACT_IGNORE; }
+    $if (sc.n < seen.len) {
+        seen[sc.n].text <- text; seen[sc.n].category <- cat; seen[sc.n].module <- module; seen[sc.n].lineno <- lineno; seen[sc.n].kind <- act;
+        sc.n += 1;
+    }
+    $ret act;
+}
+
+$fn:"diag_format_warning"(&DebugTx tx, &[uint8] filename, uint64 lineno, uint64 cat, &[uint8] message) {
+    debug_tx_bytes(tx, filename); debug_tx_byte(tx, ':'); debug_tx_uint(tx, lineno); debug_tx_text(tx, ": ");
+    debug_tx_text(tx, diag_category_name(cat)); debug_tx_text(tx, ": ");
+    debug_tx_bytes(tx, message); debug_tx_nl(tx);
+    $ret;
+}
+
+$fn:"diag_guard_enter"(&DiagState s, &[DiagFilter] saved, &[DiagFilter] live, &DiagGuard g) -> int64 {
+    $var: uint64 i <- 0;
+    $if (g.active) { $ret DIAG_E_GUARD_REENTRY; }
+    $if (saved.len < s.count) { $ret DIAG_E_BAD_LIMIT; }
+    $while (i < s.count) { diag_filter_set(&saved[i], live[i].action, live[i].message, live[i].category, live[i].module, live[i].lineno); i += 1; }
+    g.saved_count <- s.count;
+    g.active <- true;
+    s.guard_depth += 1;
+    $ret 0;
+}
+
+$fn:"diag_guard_exit"(&DiagState s, &[DiagFilter] saved, &[DiagFilter] live, &DiagGuard g) -> int64 {
+    $var: uint64 i <- 0;
+    $if (!g.active) { $ret DIAG_E_GUARD_REENTRY; }
+    $while (i < g.saved_count) { diag_filter_set(&live[i], saved[i].action, saved[i].message, saved[i].category, saved[i].module, saved[i].lineno); i += 1; }
+    s.count <- g.saved_count;
+    s.version += 1;
+    g.active <- false;
+    $if (s.guard_depth > 0) { s.guard_depth -= 1; }
+    $ret 0;
+}
