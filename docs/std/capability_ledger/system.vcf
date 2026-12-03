@@ -343,10 +343,10 @@ column_names = capability | package | name | signature | sources | status | file
 @row: interprocess_lock | _base/sync/primitives/waiting | ProcessMutex_lock | (&ProcessMutex m, uint64 timeout_ns) -> int64 | python:multiprocessing.Lock | written | _base/sync/primitives/waiting/shared_memory.vtra | 
 @row: rate_limiter | _base/errors/runtime | RateLimiter_try_acquire | (&RateLimiter r, uint64 permits, uint64 now_ns, &uint64 wait_ns) -> int64 | go:golang.org/x/time/rate | present | _base/errors/runtime/resilience.vtra | 
 # area memory
-@row: heap_allocate | mem | mem_alloc |  | c:stdlib.malloc | missing |  | 
-@row: heap_reallocate | mem | mem_realloc |  | c:stdlib.realloc | missing |  | 
-@row: heap_free | mem | mem_free |  | c:stdlib.free | missing |  | 
-@row: aligned_allocate | mem | aligned_alloc |  | c:stdlib.aligned_alloc | missing |  | 
+@row: heap_allocate | _base/mem/allocation | heap_allocate | (uint64 size, &&uint8 out) -> int64 | c:stdlib.malloc | written | _base/mem/allocation/heap.vtra | 
+@row: heap_reallocate | _base/mem/allocation | heap_reallocate | (&uint8 block, uint64 size, &&uint8 out) -> int64 | c:stdlib.realloc | written | _base/mem/allocation/heap.vtra | 
+@row: heap_free | _base/mem/allocation | heap_free | (&uint8 block) -> int64 | c:stdlib.free | written | _base/mem/allocation/heap.vtra | 
+@row: aligned_allocate | _base/mem/allocation | heap_allocate_aligned | (uint64 size, uint64 align, &&uint8 out) -> int64 | c:stdlib.aligned_alloc | written | _base/mem/allocation/heap.vtra | 
 @row: usable_size | _base/mem/allocation/allocators | TlsfAllocator_usable_size | (&TlsfAllocator t, &uint8 ptr) -> uint64 | c:malloc.malloc_usable_size | present | _base/mem/allocation/allocators/tlsf.vtra | 
 @row: allocator_statistics | _base/mem/allocation/tracking | alloc_stats_all | (uint64 i, &str out_name, &AllocStats out) -> bool | c:malloc.mallinfo | present | _base/mem/allocation/tracking/diag.vtra | 
 @row: bump_arena | _base/mem/allocation/allocators | GrowingArena_alloc | (&GrowingArena g, uint64 size, uint64 align, &&uint8 out) -> int64 | c:obstack, rust:bumpalo | present | _base/mem/allocation/allocators/arena.vtra | 
@@ -363,26 +363,26 @@ column_names = capability | package | name | signature | sources | status | file
 @row: memory_secure_zero | _base/mem/memory/ops_casting | secure_zero | (&[uint8] secret_buf) | c:string.explicit_bzero | present | _base/mem/memory/ops_casting/bulk.vtra | 
 @row: virtual_memory_map | _base/os/services | os_sys_mmap | (uint64 len, uint64 prot, uint64 flags, int64 fd, uint64 off) -> int64 | c:sys/mman.mmap | present | _base/os/services/sys_linux.vtra | 
 @row: memory_protection | _base/os/services | os_sys_mprotect | (uint64 addr, uint64 len, uint64 prot) -> int64 | c:sys/mman.mprotect | present | _base/os/services/sys_linux.vtra | 
-@row: memory_lock | mem | os_mlock |  | c:sys/mman.mlock | missing |  | 
-@row: memory_advise | mem | os_madvise |  | c:sys/mman.madvise | missing |  | 
-@row: memory_sync | mem | os_msync |  | c:sys/mman.msync | missing |  | 
-@row: memory_residency | mem | os_mincore |  | c:sys/mman.mincore | missing |  | 
-@row: huge_pages | mem | huge_page_map |  | c:sys/mman.MAP_HUGETLB | missing |  | 
+@row: memory_lock | _base/mem/allocation | pages_lock | (uint64 at, uint64 len) -> int64 | c:sys/mman.mlock | written | _base/mem/allocation/pages.vtra | 
+@row: memory_advise | _base/mem/allocation | pages_advise | (uint64 at, uint64 len, uint64 advice) -> int64 | c:sys/mman.madvise | written | _base/mem/allocation/pages.vtra | 
+@row: memory_sync | _base/mem/allocation | pages_flush | (uint64 at, uint64 len, uint64 mode) -> int64 | c:sys/mman.msync | written | _base/mem/allocation/pages.vtra | 
+@row: memory_residency | _base/mem/allocation | pages_residency | (uint64 at, uint64 len, &[uint8] vector) -> int64 | c:sys/mman.mincore | written | _base/mem/allocation/pages.vtra | 
+@row: huge_pages | _base/mem/allocation | pages_map_huge | (uint64 len, uint64 page_shift) -> int64 | c:sys/mman.MAP_HUGETLB | written | _base/mem/allocation/pages.vtra | 
 @row: numa_placement | _base/os/process | process_affinity_manager_bind_to_numa_node | (&CpuTopo t, uint64 node) -> int64 | c:numaif.mbind | present | _base/os/process/model.vtra | 
 @row: owned_box | _base/mem/memory/resources | UniquePtr_new | (&UniquePtr u, &uint8 p, uint64 size, uint64 align, &MemoryResource res, $fn(&uint8) deleter) | rust:alloc::boxed::Box, cpp:memory.unique_ptr | present | _base/mem/memory/resources/smartptr.vtra | 
 @row: shared_reference_count | _base/mem/memory/resources | SharedPtr_from_raw | (&SharedPtr s, &MemoryResource res, &uint8 p, uint64 size, uint64 align, $fn(&uint8) deleter) -> int64 | cpp:memory.shared_ptr, rust:alloc::sync::Arc | present | _base/mem/memory/resources/smartptr.vtra | 
 @row: weak_reference | _base/mem/allocation/composition | Weak_upgrade | (&Weak w, &Shared out) -> bool | cpp:memory.weak_ptr, python:weakref | present | _base/mem/allocation/composition/smart.vtra | 
 @row: interior_mutability_cell | _base/mem/memory/ops_casting | RefCell_borrow | (&RefCell c, &Ref out) | rust:core::cell::RefCell | present | _base/mem/memory/ops_casting/cells.vtra | 
-@row: clone_on_write | mem | Cow_to_mut |  | rust:alloc::borrow::Cow | missing |  | 
+@row: clone_on_write | _base/mem/allocation | CowBytes_to_mut | (&CowBytes c, &&uint8 out) -> int64 | rust:alloc::borrow::Cow | written | _base/mem/allocation/lifetime.vtra | 
 @row: garbage_collection_control | _base/sys/runtime | gc_collect | (&GcState g, uint64 generation, &uint64 freed) -> int64 | python:gc, java:java.lang.System.gc | present | _base/sys/runtime/gc.vtra | 
-@row: finalizer_registry | mem | finalize_register |  | python:weakref.finalize, javascript:FinalizationRegistry | missing |  | 
-@row: allocation_tracing | mem | trace_malloc |  | python:tracemalloc | missing |  | 
+@row: finalizer_registry | _base/mem/allocation | Finalizers_register | (&Finalizers f, uint64 owner, $fn(uint64) -> int64 action, uint64 arg, &uint64 id) -> int64 | python:weakref.finalize, javascript:FinalizationRegistry | written | _base/mem/allocation/lifetime.vtra | released by the program; nothing watches reachability
+@row: allocation_tracing | _base/mem/allocation | heap_trace_start | () | python:tracemalloc | written | _base/mem/allocation/heap.vtra | 
 @row: byte_view | mem | MemoryView_slice |  | python:builtins.memoryview, javascript:DataView | handed |  | container owner
 @row: bounds_checked_cast | _base/mem | bit_cast | (raw_bits: uint64, src_bit_width: uint8, dst_bit_width: uint8) -> Result[uint64, CastErrorKind] | cpp:bit.bit_cast | present | _base/mem/memops_cast.vtra | 
 @row: address_arithmetic | _base/mem/memory/ops_casting | ptr_offset | (&uint8 ptr, int64 count, uint64 elem_size, uint64 alloc_bound_bytes, &&uint8 out) -> int64 | rust:core::ptr | present | _base/mem/memory/ops_casting/pointers.vtra | 
 @row: volatile_access | _base/mem/memory/ops_casting | read_volatile_i8 | (&int8 src) -> int8 | rust:core::ptr.read_volatile | present | _base/mem/memory/ops_casting/scalars.vtra | 
-@row: prefetch | mem | prefetch |  | c:builtin.__builtin_prefetch | missing |  | existing cache_line_prefetch has an empty body
-@row: cache_flush | mem | cache_flush |  | c:builtin.clflush | missing |  | existing cache_line_flush has an empty body
+@row: prefetch | _base/mem/allocation/tracking | cache_line_prefetch | (&uint8 address, Locality locality) | c:builtin.__builtin_prefetch | closed | _base/mem/allocation/tracking/barrier.vtra | the compiler assembler has no cache line instructions
+@row: cache_flush | _base/mem/allocation/tracking | cache_line_flush | (&uint8 address) | c:builtin.clflush | closed | _base/mem/allocation/tracking/barrier.vtra | the compiler assembler has no cache line instructions; existing flush hints do nothing
 # area time
 @row: monotonic_clock | _base/time/clocks | Instant_now | (&TimeBackend b) -> Instant | rust:std::time::Instant, c:time.CLOCK_MONOTONIC | present | _base/time/clocks/clock.vtra | 
 @row: wall_clock | _base/time/clocks | SystemTime_now | (&TimeBackend b, &SystemTime t) -> int64 | rust:std::time::SystemTime, go:time.Now | present | _base/time/clocks/clock.vtra | 
