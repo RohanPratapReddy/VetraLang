@@ -1,6 +1,7 @@
 # revocation.vtra : the signed revocation list (docs/platform/seal, revocation document, list format). A list is accepted only from a key
-# that the operator pinned. Entries that revoke keys are applied; entries that revoke certificate serials have nothing to act on because
-# certificates are refused. There is no stored epoch, so an older list of the same issuer cannot be recognised.
+# that the operator pinned. Entries that revoke keys are applied; entries that revoke certificate serials act only through the
+# certificate checker, which reads the same list files. There is no stored epoch, so an older list of the same issuer cannot be
+# recognised.
 
 $fn: seal_list_refused(ptr why, ptr reason) -> int64 { $ret seal_fail(why, SEAL_SIGNER_REVOKED, reason); }
 
@@ -28,7 +29,12 @@ $fn: seal_load_revocation(ptr cx, ptr t, ptr data, int64 n, ptr why) -> int64 {
     }
     $if (load_i64(lengths + 8) != 8 || load_i64(lengths + 16) != 8 || load_i64(lengths + 24) != 8 || load_i64(lengths + 32) != 32 || load_i64(lengths + 40) < 4) { $ret seal_list_refused(why, "revocation data unavailable: list field missing"); }
     $var: ptr issuer <- load_i64(values + 32) as ptr;
-    $if (!seal_is_anchor(t, issuer)) { $ret seal_list_refused(why, "revocation data unavailable: list issuer is not trusted"); }
+    $if (!seal_is_anchor(t, issuer)) {
+        # with a pinned organization key the issuer may be an authority of a certificate chain: the certificate checker decides, and a
+        # container without a certificate is then refused
+        $if (load_i64(t + TRUST_ORG) != 0) { store_i64(t + TRUST_DEFERRED, load_i64(t + TRUST_DEFERRED) + 1); $ret SEAL_OK; }
+        $ret seal_list_refused(why, "revocation data unavailable: list issuer is not trusted");
+    }
     $var: ptr msg <- seal_writer(cx, body_len + 64);
     seal_put_domain(msg, "vetra-seal/v1/revoke");
     seal_put(msg, body, body_len);

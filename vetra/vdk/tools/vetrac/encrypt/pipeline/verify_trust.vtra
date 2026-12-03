@@ -1,0 +1,43 @@
+# verify_trust.vtra : V6 to V8 for the publisher. The publisher key must be pinned; a record with a certificate is refused. The trust
+# file check is written to only narrow trust, but no command loads a trust file yet.
+
+$const: int64 SEAL_SIGN_BIT <- 1;           # the certificate and trust file scope bit that signing containers needs
+
+# a pinned publisher key, without a certificate
+$fn: seal_check_pinned(ptr box, ptr t, ptr why) -> int64 {
+    $var: ptr publisher <- load_i64(box + BOX_PUBLISHER) as ptr;
+    $if (load_i64(t + TRUST_DEFERRED) != 0) { $ret seal_fail(why, SEAL_SIGNER_REVOKED, "revocation data unavailable: list issuer is not trusted"); }
+    $if (!seal_is_anchor(t, publisher + 8)) { $ret seal_fail(why, SEAL_UNTRUSTED_SIGNER, "the publisher key is not trusted"); }
+    $if (seal_is_revoked(t, publisher + 8)) { $ret seal_fail(why, SEAL_SIGNER_REVOKED, "the publisher key is revoked"); }
+    $if (load_i64(t + TRUST_STRICT) != 0 && load_i64(t + TRUST_FRESH_LISTS) == 0) { $ret seal_fail(why, SEAL_SIGNER_REVOKED, "revocation data unavailable"); }
+    $ret SEAL_OK;
+}
+# what a trust file says about this publisher: revocation, scope, validity window and the stored release counter
+$fn: seal_check_store(ptr cx, ptr box, ptr t, ptr why) -> int64 {
+    $var: ptr store <- load_i64(t + TRUST_STORE) as ptr;
+    $if (store as int64 == 0) { $ret SEAL_OK; }
+    $var: ptr key <- (load_i64(box + BOX_PUBLISHER) + 8) as ptr;
+    $if (store_revokes(cx, store, key)) { $ret seal_fail(why, SEAL_SIGNER_REVOKED, "the trust file revokes the publisher key"); }
+    $var: ptr signer <- store_signer(store, key);
+    $if (signer as int64 == 0) { $ret SEAL_OK; }
+    $if ((load_i64(signer + 32) & SEAL_SIGN_BIT) == 0) { $ret seal_fail(why, SEAL_UNTRUSTED_SIGNER, "the trust file does not allow this key to sign containers"); }
+    $var: int64 now <- load_i64(t + TRUST_NOW);
+    $if (now < load_i64(signer + 40)) { $ret seal_fail(why, SEAL_EXPIRED, "the signer is not yet valid in the trust file"); }
+    $if (load_i64(signer + 48) != 0 && now >= load_i64(signer + 48)) { $ret seal_fail(why, SEAL_EXPIRED, "the signer has expired in the trust file"); }
+    $if (load_i64(box + BOX_COUNTER) < load_i64(signer + 56)) { $ret seal_fail(why, SEAL_ROLLBACK, "release counter below the one stored for the signer"); }
+    $ret SEAL_OK;
+}
+$fn: seal_check_trust(ptr cx, ptr box, ptr t, ptr why) -> int64 {
+    $var: ptr publisher <- load_i64(box + BOX_PUBLISHER) as ptr;
+    $var: int64 r <- SEAL_OK;
+    # seal_check_chain (policy/chain.vtra) is written but has no tests, so it is not called: certificates stay refused
+    $if (seal_le16(publisher + 104) != 0) { $ret seal_fail(why, SEAL_UNTRUSTED_SIGNER, "attached certificate chains are not accepted"); }
+    r <- seal_check_pinned(box, t, why);
+    $if (r != SEAL_OK) { $ret r; }
+    r <- seal_check_store(cx, box, t, why);
+    $if (r != SEAL_OK) { $ret r; }
+    $if (load_i64(box + BOX_COUNTER) < load_i64(t + TRUST_MIN_COUNTER)) { $ret seal_fail(why, SEAL_ROLLBACK, "release counter below the accepted minimum"); }
+    $var: int64 until <- load_i64(box + BOX_NOT_AFTER);
+    $if (until != 0 && load_i64(t + TRUST_NOW) >= until) { $ret seal_fail(why, SEAL_EXPIRED, "the container has expired"); }
+    $ret SEAL_OK;
+}

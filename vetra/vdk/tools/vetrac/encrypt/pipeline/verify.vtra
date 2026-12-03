@@ -1,7 +1,6 @@
 # verify.vtra : V4 to V10 in the order of the design. The first failing check decides the error. Nothing is decrypted here.
 
-# V5: every signature record must verify strictly; certificate attachments are refused because their chain and revocation cannot be
-# checked completely here
+# V5: every signature record must verify strictly
 $fn: seal_check_signatures(ptr cx, ptr box, ptr why) -> int64 {
     $var: ptr t <- (load_i64(box + BOX_BASE) + load_i64(box + BOX_SIG_OFF)) as ptr;
     $var: ptr publisher <- load_i64(box + BOX_PUBLISHER) as ptr;
@@ -22,18 +21,6 @@ $fn: seal_check_signatures(ptr cx, ptr box, ptr why) -> int64 {
         at <- at + seal_le16(e);
         i <- i + 1;
     }
-    $ret SEAL_OK;
-}
-# V6 to V8 for the publisher
-$fn: seal_check_trust(ptr box, ptr t, ptr why) -> int64 {
-    $var: ptr publisher <- load_i64(box + BOX_PUBLISHER) as ptr;
-    $if (seal_le16(publisher + 104) != 0) { $ret seal_fail(why, SEAL_UNTRUSTED_SIGNER, "attached certificate chains are not accepted"); }
-    $if (!seal_is_anchor(t, publisher + 8)) { $ret seal_fail(why, SEAL_UNTRUSTED_SIGNER, "the publisher key is not trusted"); }
-    $if (seal_is_revoked(t, publisher + 8)) { $ret seal_fail(why, SEAL_SIGNER_REVOKED, "the publisher key is revoked"); }
-    $if (load_i64(t + TRUST_STRICT) != 0 && load_i64(t + TRUST_FRESH_LISTS) == 0) { $ret seal_fail(why, SEAL_SIGNER_REVOKED, "revocation data unavailable"); }
-    $if (load_i64(box + BOX_COUNTER) < load_i64(t + TRUST_MIN_COUNTER)) { $ret seal_fail(why, SEAL_ROLLBACK, "release counter below the accepted minimum"); }
-    $var: int64 until <- load_i64(box + BOX_NOT_AFTER);
-    $if (until != 0 && load_i64(t + TRUST_NOW) >= until) { $ret seal_fail(why, SEAL_EXPIRED, "the container has expired"); }
     $ret SEAL_OK;
 }
 # V10: the digest of every stored section
@@ -60,7 +47,7 @@ $fn: seal_verify(ptr cx, ptr box, ptr file, ptr t, ptr why) -> int64 {
     $if ((load_i64(box + BOX_SCOPES) & wanted) != wanted) { $ret seal_fail(why, SEAL_SCOPE_DENIED, "the container is not intended for a scope that is switched on"); }
     r <- seal_check_signatures(cx, box, why);
     $if (r != SEAL_OK) { $ret r; }
-    r <- seal_check_trust(box, t, why);
+    r <- seal_check_trust(cx, box, t, why);
     $if (r != SEAL_OK) { $ret r; }
     $ret seal_check_stored(cx, box, why);
 }

@@ -182,6 +182,11 @@ $fn: seal_main(ptr cx, ptr line, int64 from) -> int64 {
         $if (load_i64(t + TRUST_ANCHOR_COUNT) != 0 || seal_has_revocation_data(run) || load_i64(run + RUN_SCOPES_SET) != 0) { $ret cmd_bad_flag("vetra seal inspect", "takes only --json"); }
         $if (load_i64(run + RUN_REVOCATION_SET) != 0 || load_i64(run + RUN_COUNTER_SET) != 0) { $ret cmd_bad_flag("vetra seal inspect", "takes only --json"); }
     }
+    # a trust file named in the environment may restrict trust, so it is not silently ignored
+    $if (verify && cmd_environment(line, "VETRA_SEAL_TRUST") as int64 != 0) {
+        seal_report("vetra seal verify", SEAL_UNTRUSTED_SIGNER, "VETRA_SEAL_TRUST names a trust file and trust files are not read");
+        $ret EXIT_REJECTED;
+    }
     $var: ptr env <- cmd_environment(line, "VETRA_SEAL");
     $if (env as int64 != 0 && load_i64(run + RUN_SCOPES_SET) == 0) {
         $var: int64 bits <- cmd_scopes(env);

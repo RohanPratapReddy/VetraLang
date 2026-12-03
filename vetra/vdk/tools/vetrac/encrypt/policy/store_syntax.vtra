@@ -1,0 +1,131 @@
+# store_syntax.vtra : the part of the YAML notation that a trust file may use, read strictly. Accepted: `key: value` lines, block lists
+# of entries (`- key: value` with further keys two columns deeper, or `- { key: value, ... }`), flow lists `[ a, b ]`, plain and double
+# quoted scalars without escapes, and comments. Tabs, carriage returns, control bytes, anchors, aliases, multi line scalars and every
+# other construct are refused, so that no line that restricts trust can be skipped.
+
+# one value: 0 pointer, 8 length, 16 kind (1 scalar, 2 list; for a list the pointer and length cover the text between the brackets)
+$const: int64 VALUE_SIZE <- 24;
+# the reader: 0 data, 8 length, 16 position of the next line, 24 current line start, 32 current line end, 40 current indent, 48 bad
+$const: int64 LINES_SIZE <- 56;
+
+$fn: store_lines_new(ptr cx, ptr data, int64 n) -> ptr {
+    $var: ptr r <- arena_alloc(cx, LINES_SIZE);
+    mem_zero(r, LINES_SIZE);
+    store_i64(r, data as int64);
+    store_i64(r + 8, n);
+    $ret r;
+}
+# the end of the content of the line that starts at s and ends at e: a comment starts at `#` outside quotes at the start or after a space
+$fn: store_content_end(ptr d, int64 s, int64 e) -> int64 {
+    $var: bool quoted <- false;
+    $var: int64 i <- s;
+    $while (i < e) {
+        $var: int64 c <- load_u8(d + i) as int64;
+        $if (c == 34) { quoted <- !quoted; }
+        $if (c == 35 && !quoted) { $if (i == s) { $break; } $if (load_u8(d + i - 1) == 32) { $break; } }
+        i <- i + 1;
+    }
+    $while (i > s) { $if (load_u8(d + i - 1) != 32) { $break; } i <- i - 1; }
+    $ret i;
+}
+# moves to the next line that has content; false at the end of the file or on a refused byte (slot 48 is then 1)
+$fn: store_next_line(ptr r) -> bool {
+    $var: ptr d <- load_i64(r) as ptr;
+    $var: int64 n <- load_i64(r + 8);
+    $while (load_i64(r + 16) < n) {
+        $var: int64 s <- load_i64(r + 16);
+        $var: int64 e <- s;
+        $while (e < n) {
+            $var: int64 c <- load_u8(d + e) as int64;
+            $if (c == 10) { $break; }
+            $if (c < 32 || c == 127) { store_i64(r + 48, 1); $ret false; }
+            e <- e + 1;
+        }
+        store_i64(r + 16, e + 1);
+        $var: int64 end <- store_content_end(d, s, e);
+        $var: int64 i <- s;
+        $while (i < end) { $if (load_u8(d + i) != 32) { $break; } i <- i + 1; }
+        $if (i < end) {
+            store_i64(r + 24, i);
+            store_i64(r + 32, end);
+            store_i64(r + 40, i - s);
+            $ret true;
+        }
+    }
+    $ret false;
+}
+$fn: store_skip_spaces(ptr d, int64 i, int64 e) -> int64 {
+    $while (i < e) { $if (load_u8(d + i) != 32) { $break; } i <- i + 1; }
+    $ret i;
+}
+# the length of the key word at i (lower case letters and underscores), 0 if there is none
+$fn: store_key_length(ptr d, int64 i, int64 e) -> int64 {
+    $var: int64 k <- i;
+    $while (k < e) {
+        $var: int64 c <- load_u8(d + k) as int64;
+        $if (!((c >= 97 && c <= 122) || c == 95)) { $break; }
+        k <- k + 1;
+    }
+    $ret k - i;
+}
+$fn: store_plain_byte(int64 c) -> bool {
+    $if (c == 34 || c == 39 || c == 92 || c == 123 || c == 125 || c == 91 || c == 93 || c == 44) { $ret false; }
+    $ret true;
+}
+# reads one scalar or list that starts at i; stop is 44 (inside a flow map or list) or 0 (to the end e). Returns the position behind it,
+# or -1. A plain scalar may not start with a character that YAML gives a meaning (& * ! | > % @ `).
+$fn: store_read_value(ptr d, int64 i, int64 e, ptr out) -> int64 {
+    i <- store_skip_spaces(d, i, e);
+    $if (i >= e) { $ret 0 - 1; }
+    $var: int64 c <- load_u8(d + i) as int64;
+    $if (c == 34) {
+        $var: int64 k <- i + 1;
+        $while (k < e) { $var: int64 q <- load_u8(d + k) as int64; $if (q == 92) { $ret 0 - 1; } $if (q == 34) { $break; } k <- k + 1; }
+        $if (k >= e) { $ret 0 - 1; }
+        store_i64(out, (d + i + 1) as int64); store_i64(out + 8, k - i - 1); store_i64(out + 16, 1);
+        $ret store_skip_spaces(d, k + 1, e);
+    }
+    $if (c == 91) {
+        $var: int64 k <- i + 1;
+        $var: bool quoted <- false;
+        $while (k < e) {
+            $var: int64 q <- load_u8(d + k) as int64;
+            $if (q == 34) { quoted <- !quoted; }
+            $if (!quoted && (q == 91 || q == 123 || q == 125)) { $ret 0 - 1; }
+            $if (!quoted && q == 93) { $break; }
+            k <- k + 1;
+        }
+        $if (k >= e) { $ret 0 - 1; }
+        store_i64(out, (d + i + 1) as int64); store_i64(out + 8, k - i - 1); store_i64(out + 16, 2);
+        $ret store_skip_spaces(d, k + 1, e);
+    }
+    $if (c == 38 || c == 42 || c == 33 || c == 124 || c == 62 || c == 37 || c == 64 || c == 96) { $ret 0 - 1; }
+    $var: int64 k <- i;
+    $while (k < e) {
+        $var: int64 q <- load_u8(d + k) as int64;
+        $if (!store_plain_byte(q)) { $break; }
+        k <- k + 1;
+    }
+    $var: int64 last <- k;
+    $while (last > i) { $if (load_u8(d + last - 1) != 32) { $break; } last <- last - 1; }
+    $if (last == i) { $ret 0 - 1; }
+    store_i64(out, (d + i) as int64); store_i64(out + 8, last - i); store_i64(out + 16, 1);
+    $ret k;
+}
+# the next element of a list value: at holds the position inside the text; out receives a scalar. 1 element, 0 end, -1 malformed
+$fn: store_list_next(ptr list, ptr at, ptr out) -> int64 {
+    $var: ptr d <- load_i64(list) as ptr;
+    $var: int64 e <- load_i64(list + 8);
+    $var: int64 i <- store_skip_spaces(d, load_i64(at), e);
+    $if (i >= e) { $ret 0; }
+    i <- store_read_value(d, i, e, out);
+    $if (i < 0) { $ret 0 - 1; }
+    $if (load_i64(out + 16) != 1) { $ret 0 - 1; }
+    $if (i < e) {
+        $if (load_u8(d + i) != 44) { $ret 0 - 1; }
+        i <- store_skip_spaces(d, i + 1, e);
+        $if (i >= e) { $ret 0 - 1; }
+    }
+    store_i64(at, i);
+    $ret 1;
+}

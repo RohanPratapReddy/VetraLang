@@ -1,0 +1,382 @@
+# NOT CONNECTED: compiled but no command loads a trust file, and without tests. `--seal-trust` is refused until it is tested.
+# store.vtra : the trust file (docs/platform/seal, trust store document, trust.yml version two). A file named on the command line is a
+# lower layer: it can only take trust away (revoke a key, narrow a signer or an organization). It never adds a trusted key. The
+# installation trust file and its signed digest need an installation key and are not built, so the file's own integrity is not checked,
+# and the stored release counters are read and enforced but never updated.
+
+# the parsed file: 0 signers, 8 revoked key ids, 16 organizations
+$const: int64 STORE_SIGNERS <- 0;
+$const: int64 STORE_REVOKED <- 8;
+$const: int64 STORE_ORGS <- 16;
+$const: int64 STORE_SIGNER_AT <- 24;        # 256 records of 64: 0 key, 32 scope bits, 40 not before, 48 not after, 56 release counter
+$const: int64 STORE_REVOKED_AT <- 16408;    # 1024 key ids of 16 bytes
+$const: int64 STORE_ORG_AT <- 32792;        # 64 records of 40: 0 key, 32 may certify bits
+$const: int64 STORE_SIZE <- 35352;
+$const: int64 STORE_SIGNER_LIMIT <- 256;
+$const: int64 STORE_REVOKED_MAX <- 1024;
+$const: int64 STORE_ORG_LIMIT <- 64;
+$const: int64 STORE_FILE_LIMIT <- 1048576;
+
+# sections
+$const: int64 PART_SIGNERS <- 1;
+$const: int64 PART_RECIPIENTS <- 2;
+$const: int64 PART_ORGS <- 3;
+$const: int64 PART_REVOKED <- 4;
+$const: int64 PART_ANCHORS <- 5;
+$const: int64 PART_LOCAL <- 6;
+$const: int64 PART_VERSION <- 7;
+
+$const: int64 ITEM_FIELDS <- 12;            # an entry: 0 seen bits, then one value of VALUE_SIZE per field
+$const: int64 ITEM_SIZE <- 296;
+
+# the field names of one section, space separated; the position is the field number
+$fn: store_field_names(int64 part) -> ptr {
+    $if (part == PART_SIGNERS) { $ret "id algorithm public_key key_id scope not_before not_after max_release_counter certified_by"; }
+    $if (part == PART_RECIPIENTS) { $ret "id public_key role purpose"; }
+    $if (part == PART_ORGS) { $ret "id public_key may_certify recovery_authority"; }
+    $if (part == PART_REVOKED) { $ret "id key_id reason revoked_at"; }
+    $ret "kind name key url max_age";
+}
+$fn: store_word_index(ptr words, ptr w, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 index <- 0;
+    $loop {
+        $var: int64 k <- i;
+        $while (load_u8(words + k) != 0) { $if (load_u8(words + k) == 32) { $break; } k <- k + 1; }
+        $if (k - i == n) { $if (mem_eq(words + i, w, n)) { $ret index; } }
+        $if (load_u8(words + k) == 0) { $ret 0 - 1; }
+        i <- k + 1;
+        index <- index + 1;
+    }
+    $ret 0 - 1;
+}
+$fn: store_part_of(ptr w, int64 n) -> int64 {
+    $var: int64 i <- store_word_index("signers recipients organizations revoked anchors local version", w, n);
+    $if (i < 0) { $ret 0; }
+    $ret i + 1;
+}
+# `key: value` at i into the entry; false on an unknown or repeated key or a malformed value
+$fn: store_pair(ptr lines, int64 i, int64 e, ptr item, ptr stop) -> bool {
+    $var: ptr d <- load_i64(lines) as ptr;
+    $var: int64 part <- load_i64(stop + 8);
+    $var: int64 n <- store_key_length(d, i, e);
+    $if (n == 0) { $ret false; }
+    $var: int64 field <- store_word_index(store_field_names(part), d + i, n);
+    $if (field < 0 || field >= ITEM_FIELDS) { $ret false; }
+    $if ((load_i64(item) & (1 <&s field)) != 0) { $ret false; }
+    i <- i + n;
+    $if (i + 1 >= e) { $ret false; }
+    $if (load_u8(d + i) != 58 || load_u8(d + i + 1) != 32) { $ret false; }
+    i <- store_read_value(d, i + 2, e, item + 8 + field * VALUE_SIZE);
+    $if (i < 0) { $ret false; }
+    store_i64(item, load_i64(item) | (1 <&s field));
+    store_i64(stop, i);
+    $ret true;
+}
+# the entry that starts at the current `- ` line. A block entry takes the following lines two columns deeper than its dash. Returns
+# 0 refused, 1 read with the next line current, 2 read and the file ended
+$fn: store_entry(ptr cx, ptr lines, ptr item, int64 part) -> int64 {
+    $var: ptr d <- load_i64(lines) as ptr;
+    $var: int64 i <- load_i64(lines + 24);
+    $var: int64 e <- load_i64(lines + 32);
+    $var: int64 dash <- load_i64(lines + 40);
+    $var: ptr stop <- arena_alloc(cx, 16);
+    store_i64(stop + 8, part);
+    mem_zero(item, ITEM_SIZE);
+    i <- i + 2;
+    $if (i >= e) { $ret 0; }
+    $if (load_u8(d + i) == 123) {
+        $if (load_u8(d + e - 1) != 125) { $ret 0; }
+        e <- e - 1;
+        i <- i + 1;
+        $loop {
+            i <- store_skip_spaces(d, i, e);
+            $if (!store_pair(lines, i, e, item, stop)) { $ret 0; }
+            i <- load_i64(stop);
+            $if (i >= e) { $break; }
+            $if (load_u8(d + i) != 44) { $ret 0; }
+            i <- i + 1;
+        }
+        $if (store_next_line(lines)) { $ret 1; }
+        $ret 2;
+    }
+    $if (!store_pair(lines, i, e, item, stop)) { $ret 0; }
+    $if (load_i64(stop) != e) { $ret 0; }
+    $loop {
+        $if (!store_next_line(lines)) { $ret 2; }
+        $if (load_i64(lines + 40) != dash + 2) { $ret 1; }
+        i <- load_i64(lines + 24);
+        e <- load_i64(lines + 32);
+        $if (load_u8(d + i) == 45) { $ret 0; }
+        $if (!store_pair(lines, i, e, item, stop)) { $ret 0; }
+        $if (load_i64(stop) != e) { $ret 0; }
+    }
+    $ret 0;
+}
+$fn: store_field(ptr item, int64 field) -> ptr {
+    $if ((load_i64(item) & (1 <&s field)) == 0) { $ret 0 as ptr; }
+    $ret item + 8 + field * VALUE_SIZE;
+}
+$fn: store_scalar(ptr item, int64 field) -> ptr {
+    $var: ptr v <- store_field(item, field);
+    $if (v as int64 == 0) { $ret v; }
+    $if (load_i64(v + 16) != 1) { $ret 0 as ptr; }
+    $ret v;
+}
+$fn: store_value_is(ptr v, ptr text) -> bool { $ret name_is(load_i64(v) as ptr, load_i64(v + 8), text); }
+# canonical standard base64 of exactly 32 bytes (a public key)
+$fn: store_base64_digit(int64 c) -> int64 {
+    $if (c >= 65 && c <= 90) { $ret c - 65; }
+    $if (c >= 97 && c <= 122) { $ret c - 71; }
+    $if (c >= 48 && c <= 57) { $ret c + 4; }
+    $if (c == 43) { $ret 62; }
+    $if (c == 47) { $ret 63; }
+    $ret 0 - 1;
+}
+$fn: store_public_key(ptr cx, ptr v, ptr out) -> bool {
+    $if (v as int64 == 0) { $ret false; }
+    $if (load_i64(v + 8) != 44) { $ret false; }
+    $var: ptr t <- load_i64(v) as ptr;
+    $if (load_u8(t + 43) != 61) { $ret false; }
+    $var: int64 bits <- 0;
+    $var: int64 held <- 0;
+    $var: int64 made <- 0;
+    $var: int64 i <- 0;
+    $while (i < 43) {
+        $var: int64 x <- store_base64_digit(load_u8(t + i) as int64);
+        $if (x < 0) { $ret false; }
+        held <- ((held <&s 6) | x) & 16777215;
+        bits <- bits + 6;
+        $if (bits >= 8) {
+            bits <- bits - 8;
+            store_u8(out + made, ((held >&s bits) & 255) as uint8);
+            made <- made + 1;
+        }
+        i <- i + 1;
+    }
+    $if (made != 32 || (held & ((1 <&s bits) - 1)) != 0) { $ret false; }
+    $ret ed_pub_valid(cx, out);
+}
+$fn: store_digits(ptr t, int64 n) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 c <- load_u8(t + i) as int64;
+        $if (c < 48 || c > 57) { $ret 0 - 1; }
+        v <- v * 10 + (c - 48);
+        i <- i + 1;
+    }
+    $ret v;
+}
+$fn: store_month_days(int64 year, int64 month) -> int64 {
+    $if (month == 2) {
+        $if (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) { $ret 29; }
+        $ret 28;
+    }
+    $if (month == 4 || month == 6 || month == 9 || month == 11) { $ret 30; }
+    $ret 31;
+}
+# `YYYY-MM-DDTHH:MM:SSZ` as Unix seconds, -1 for anything else (years from 1970)
+$fn: store_time(ptr v) -> int64 {
+    $if (v as int64 == 0) { $ret 0 - 1; }
+    $if (load_i64(v + 8) != 20) { $ret 0 - 1; }
+    $var: ptr t <- load_i64(v) as ptr;
+    $if (load_u8(t + 4) != 45 || load_u8(t + 7) != 45 || load_u8(t + 10) != 84 || load_u8(t + 13) != 58 || load_u8(t + 16) != 58 || load_u8(t + 19) != 90) { $ret 0 - 1; }
+    $var: int64 year <- store_digits(t, 4);
+    $var: int64 month <- store_digits(t + 5, 2);
+    $var: int64 day <- store_digits(t + 8, 2);
+    $var: int64 hour <- store_digits(t + 11, 2);
+    $var: int64 minute <- store_digits(t + 14, 2);
+    $var: int64 second <- store_digits(t + 17, 2);
+    $if (year < 1970 || month < 1 || month > 12 || day < 1 || hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) { $ret 0 - 1; }
+    $if (day > store_month_days(year, month)) { $ret 0 - 1; }
+    $var: int64 days <- day - 1;
+    $var: int64 y <- 1970;
+    $while (y < year) { days <- days + 365; $if (store_month_days(y, 2) == 29) { days <- days + 1; } y <- y + 1; }
+    $var: int64 m <- 1;
+    $while (m < month) { days <- days + store_month_days(year, m); m <- m + 1; }
+    $ret days * 86400 + hour * 3600 + minute * 60 + second;
+}
+# a list of scope names as bits (the certificate scope bits); -1 for an unknown name or a value that is not a list
+$fn: store_scope_bits(ptr cx, ptr v) -> int64 {
+    $if (v as int64 == 0) { $ret 0 - 1; }
+    $if (load_i64(v + 16) != 2) { $ret 0 - 1; }
+    $var: ptr at <- arena_alloc(cx, 8);
+    $var: ptr one <- arena_alloc(cx, VALUE_SIZE);
+    store_i64(at, 0);
+    $var: int64 bits <- 0;
+    $loop {
+        $var: int64 r <- store_list_next(v, at, one);
+        $if (r < 0) { $ret 0 - 1; }
+        $if (r == 0) { $break; }
+        $var: int64 bit <- vc_scope_bit(load_i64(one) as ptr, load_i64(one + 8));
+        $if (bit == 0) { $ret 0 - 1; }
+        bits <- bits | bit;
+    }
+    $ret bits;
+}
+# 32 hexadecimal digits as a key id
+$fn: store_key_id(ptr cx, ptr v, ptr out) -> bool {
+    $if (v as int64 == 0) { $ret false; }
+    $if (load_i64(v + 8) != 32) { $ret false; }
+    $var: ptr text <- arena_alloc(cx, 40);
+    mem_zero(text, 40);
+    mem_copy(text, load_i64(v) as ptr, 32);
+    $ret seal_hex_exact(text, out, 16);
+}
+$fn: store_add_signer(ptr cx, ptr store, ptr item) -> bool {
+    $var: int64 n <- load_i64(store + STORE_SIGNERS);
+    $if (n >= STORE_SIGNER_LIMIT || store_scalar(item, 0) as int64 == 0) { $ret false; }
+    $var: ptr r <- store + STORE_SIGNER_AT + n * 64;
+    $var: ptr algorithm <- store_field(item, 1);
+    $if (algorithm as int64 != 0) { $if (!store_value_is(algorithm, "ed25519")) { $ret false; } }
+    $if (!store_public_key(cx, store_scalar(item, 2), r)) { $ret false; }
+    $var: int64 i <- 0;
+    $while (i < n) { $if (mem_eq(store + STORE_SIGNER_AT + i * 64, r, 32)) { $ret false; } i <- i + 1; }
+    $if (store_field(item, 3) as int64 != 0) {
+        # the stated key id must be the derived one
+        $var: ptr stated <- arena_alloc(cx, 16);
+        $var: ptr derived <- arena_alloc(cx, 16);
+        $if (!store_key_id(cx, store_scalar(item, 3), stated)) { $ret false; }
+        dcv_key_id(cx, r, derived);
+        $if (!mem_eq(stated, derived, 16)) { $ret false; }
+    }
+    $var: int64 bits <- store_scope_bits(cx, store_field(item, 4));
+    $if (bits < 0) { $ret false; }
+    store_i64(r + 32, bits);
+    store_i64(r + 40, 0);
+    store_i64(r + 48, 0);
+    store_i64(r + 56, 0);
+    $if (store_field(item, 5) as int64 != 0) { $var: int64 t <- store_time(store_scalar(item, 5)); $if (t < 0) { $ret false; } store_i64(r + 40, t); }
+    $if (store_field(item, 6) as int64 != 0) { $var: int64 t <- store_time(store_scalar(item, 6)); $if (t <= 0) { $ret false; } store_i64(r + 48, t); }
+    $if (store_field(item, 7) as int64 != 0) {
+        $var: ptr v <- store_scalar(item, 7);
+        $if (v as int64 == 0) { $ret false; }
+        $if (load_i64(v + 8) > 18) { $ret false; }
+        $var: int64 c <- store_digits(load_i64(v) as ptr, load_i64(v + 8));
+        $if (c < 0) { $ret false; }
+        store_i64(r + 56, c);
+    }
+    store_i64(store + STORE_SIGNERS, n + 1);
+    $ret true;
+}
+# validates one entry of a section and keeps what restricts trust
+$fn: store_commit(ptr cx, ptr store, ptr item, int64 part) -> bool {
+    $if (part == PART_SIGNERS) { $ret store_add_signer(cx, store, item); }
+    $var: ptr key <- arena_alloc(cx, 32);
+    $if (part == PART_RECIPIENTS) { $ret store_scalar(item, 0) as int64 != 0 && store_public_key(cx, store_scalar(item, 1), key); }
+    $if (part == PART_ORGS) {
+        $var: int64 n <- load_i64(store + STORE_ORGS);
+        $if (n >= STORE_ORG_LIMIT) { $ret false; }
+        $var: ptr r <- store + STORE_ORG_AT + n * 40;
+        $if (!store_public_key(cx, store_scalar(item, 1), r)) { $ret false; }
+        $var: int64 bits <- store_scope_bits(cx, store_field(item, 2));
+        $if (bits < 0) { $ret false; }
+        store_i64(r + 32, bits);
+        store_i64(store + STORE_ORGS, n + 1);
+        $ret true;
+    }
+    $if (part == PART_REVOKED) {
+        $var: int64 n <- load_i64(store + STORE_REVOKED);
+        $if (n >= STORE_REVOKED_MAX) { $ret false; }
+        $if (!store_key_id(cx, store_scalar(item, 1), store + STORE_REVOKED_AT + n * 16)) { $ret false; }
+        store_i64(store + STORE_REVOKED, n + 1);
+        $ret true;
+    }
+    $ret store_scalar(item, 0) as int64 != 0;
+}
+# the whole file. Returns the parsed store, or 0 (with the 1 based refusal reason left to the caller): any line that is not understood
+# refuses the whole file
+$fn: store_parse(ptr cx, ptr data, int64 n) -> ptr {
+    $if (n <= 0 || n > STORE_FILE_LIMIT) { $ret 0 as ptr; }
+    $var: ptr store <- arena_alloc(cx, STORE_SIZE);
+    mem_zero(store, STORE_SIZE);
+    $var: ptr lines <- store_lines_new(cx, data, n);
+    $var: ptr item <- arena_alloc(cx, ITEM_SIZE);
+    $var: int64 seen <- 0;
+    $var: bool more <- store_next_line(lines);
+    $while (more) {
+        $var: int64 i <- load_i64(lines + 24);
+        $var: int64 e <- load_i64(lines + 32);
+        $if (load_i64(lines + 40) != 0) { $ret 0 as ptr; }
+        $var: int64 len <- store_key_length(data, i, e);
+        $var: int64 part <- store_part_of(data + i, len);
+        $if (part == 0 || (seen & (1 <&s part)) != 0) { $ret 0 as ptr; }
+        # the version line comes first
+        $if (seen == 0 && part != PART_VERSION) { $ret 0 as ptr; }
+        seen <- seen | (1 <&s part);
+        i <- i + len;
+        $if (i >= e) { $ret 0 as ptr; }
+        $if (load_u8(data + i) != 58) { $ret 0 as ptr; }
+        i <- store_skip_spaces(data, i + 1, e);
+        $if (part == PART_VERSION) {
+            $if (e - i != 1 || load_u8(data + i) != 50) { $ret 0 as ptr; }
+            more <- store_next_line(lines);
+        } $else $if (i < e) {
+            # only an empty list may follow a section name on the same line
+            $if (part == PART_LOCAL || e - i != 2) { $ret 0 as ptr; }
+            $if (load_u8(data + i) != 91 || load_u8(data + i + 1) != 93) { $ret 0 as ptr; }
+            more <- store_next_line(lines);
+        } $else $if (part == PART_LOCAL) {
+            more <- store_next_line(lines);
+            $if (!more) { $ret 0 as ptr; }
+            i <- load_i64(lines + 24);
+            e <- load_i64(lines + 32);
+            $if (load_i64(lines + 40) == 0 || e - i < 18) { $ret 0 as ptr; }
+            $if (!mem_eq(data + i, "installation_key: ", 18)) { $ret 0 as ptr; }
+            $var: ptr value <- arena_alloc(cx, VALUE_SIZE);
+            $if (store_read_value(data, i + 18, e, value) != e) { $ret 0 as ptr; }
+            more <- store_next_line(lines);
+        } $else {
+            more <- store_next_line(lines);
+            $var: int64 column <- 0 - 1;
+            $while (more) {
+                i <- load_i64(lines + 24);
+                e <- load_i64(lines + 32);
+                $if (load_u8(data + i) != 45) { $break; }
+                $if (e - i < 3) { $ret 0 as ptr; }
+                $if (load_u8(data + i + 1) != 32) { $ret 0 as ptr; }
+                $if (column < 0) { column <- load_i64(lines + 40); }
+                $if (load_i64(lines + 40) != column) { $ret 0 as ptr; }
+                $var: int64 r <- store_entry(cx, lines, item, part);
+                $if (r == 0) { $ret 0 as ptr; }
+                $if (!store_commit(cx, store, item, part)) { $ret 0 as ptr; }
+                more <- r == 1;
+            }
+            # a section without entries must have been written as []
+            $if (column < 0) { $ret 0 as ptr; }
+        }
+    }
+    $if (load_i64(lines + 48) != 0 || (seen & (1 <&s PART_VERSION)) == 0) { $ret 0 as ptr; }
+    $ret store;
+}
+$fn: store_signer(ptr store, ptr key) -> ptr {
+    $var: int64 i <- 0;
+    $while (i < load_i64(store + STORE_SIGNERS)) {
+        $var: ptr r <- store + STORE_SIGNER_AT + i * 64;
+        $if (mem_eq(r, key, 32)) { $ret r; }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+$fn: store_revokes(ptr cx, ptr store, ptr key) -> bool {
+    $var: ptr id <- arena_alloc(cx, 16);
+    dcv_key_id(cx, key, id);
+    $var: int64 i <- 0;
+    $while (i < load_i64(store + STORE_REVOKED)) {
+        $if (mem_eq(store + STORE_REVOKED_AT + i * 16, id, 16)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# what the organization entry for this anchor allows; all bits when the file does not name it
+$fn: store_may_certify(ptr store, ptr key) -> int64 {
+    $var: int64 mask <- 255;
+    $var: int64 i <- 0;
+    $while (i < load_i64(store + STORE_ORGS)) {
+        $var: ptr r <- store + STORE_ORG_AT + i * 40;
+        $if (mem_eq(r, key, 32)) { mask <- mask & load_i64(r + 32); }
+        i <- i + 1;
+    }
+    $ret mask;
+}

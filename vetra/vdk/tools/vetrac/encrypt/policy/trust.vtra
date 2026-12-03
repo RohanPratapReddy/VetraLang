@@ -1,26 +1,66 @@
-# trust.vtra : what the operator trusts for one verification. A key is never trusted because it is inside the container. The trust store
-# file of the design (trust.yml) and certificate chains are not read: there is no parser for the file yet and the compiler's chain check
-# does not enforce revocation, so only directly pinned keys count.
+# trust.vtra : what the operator trusts for one verification. A key is never trusted because it is inside the container. Trust comes from
+# keys pinned on the command line (a publisher key, or an organization key with the scopes it may certify); a trust file only narrows it.
 
 $const: int64 TRUST_ANCHOR_COUNT <- 0;
 $const: int64 TRUST_REVOKED_COUNT <- 8;
 $const: int64 TRUST_SCOPES <- 16;           # scopes switched on by the operator (bit 0 internal, 1 share, 2 cross)
 $const: int64 TRUST_NOW <- 24;              # verification time, Unix seconds
 $const: int64 TRUST_MIN_COUNTER <- 32;      # lowest acceptable release counter
-$const: int64 TRUST_STRICT <- 40;           # strict revocation: fresh revocation data is required
+$const: int64 TRUST_STRICT <- 40;           # strict revocation asked for: fresh revocation data is required
 $const: int64 TRUST_FRESH_LISTS <- 48;
+$const: int64 TRUST_SOFT_CHOSEN <- 56;      # soft revocation asked for; certificate chains are strict without it
 $const: int64 TRUST_ANCHORS <- 64;          # 16 keys of 32 bytes
 $const: int64 TRUST_REVOKED <- 576;         # 1024 keys
+$const: int64 TRUST_STORE <- 33344;         # the parsed trust file or 0
+$const: int64 TRUST_ORG <- 33352;           # the pinned organization key (32 bytes) or 0
+$const: int64 TRUST_MAY <- 33360;           # certificate scope bits the organization key may certify
+$const: int64 TRUST_DEFERRED <- 33368;      # lists of issuers that are not pinned keys, left to the certificate checker
+$const: int64 TRUST_CHAIN_COUNT <- 33376;
+$const: int64 TRUST_LIST_COUNT <- 33384;
+$const: int64 TRUST_CHAIN <- 33392;         # 8 certificate files: pointer, length
+$const: int64 TRUST_LISTS <- 33520;         # 8 revocation list paths
 $const: int64 TRUST_ANCHOR_LIMIT <- 16;
 $const: int64 TRUST_REVOKED_LIMIT <- 1024;
-$const: int64 TRUST_SIZE <- 33344;
+$const: int64 TRUST_CHAIN_LIMIT <- 8;
+$const: int64 TRUST_LIST_LIMIT <- 8;
+$const: int64 TRUST_SIZE <- 33584;
 
-$fn: seal_trust_new(ptr cx) -> ptr { $ret arena_alloc(cx, TRUST_SIZE); }
+$fn: seal_trust_new(ptr cx) -> ptr {
+    # the checker's settings are allocated first so that they outlive any later arena mark
+    vc_trust(cx);
+    $var: ptr t <- arena_alloc(cx, TRUST_SIZE);
+    mem_zero(t, TRUST_SIZE);
+    $ret t;
+}
 $fn: seal_trust_anchor(ptr cx, ptr t, ptr key) -> bool {
     $var: int64 n <- load_i64(t + TRUST_ANCHOR_COUNT);
     $if (n >= TRUST_ANCHOR_LIMIT || !ed_pub_valid(cx, key)) { $ret false; }
     mem_copy(t + TRUST_ANCHORS + n * 32, key, 32);
     store_i64(t + TRUST_ANCHOR_COUNT, n + 1);
+    $ret true;
+}
+# one organization key; a second one is refused
+$fn: seal_trust_organization(ptr cx, ptr t, ptr key) -> bool {
+    $if (load_i64(t + TRUST_ORG) != 0 || !ed_pub_valid(cx, key)) { $ret false; }
+    $var: ptr copy <- arena_alloc(cx, 32);
+    mem_copy(copy, key, 32);
+    store_i64(t + TRUST_ORG, copy as int64);
+    $ret true;
+}
+$fn: seal_trust_certificate(ptr t, ptr data, int64 n) -> bool {
+    $var: int64 k <- load_i64(t + TRUST_CHAIN_COUNT);
+    $if (k >= TRUST_CHAIN_LIMIT || n <= 0 || n > 65536) { $ret false; }
+    store_i64(t + TRUST_CHAIN + k * 16, data as int64);
+    store_i64(t + TRUST_CHAIN + k * 16 + 8, n);
+    store_i64(t + TRUST_CHAIN_COUNT, k + 1);
+    $ret true;
+}
+# the path of a revocation list, kept for the certificate checker (it verifies the list again for itself)
+$fn: seal_trust_list_path(ptr t, ptr path) -> bool {
+    $var: int64 k <- load_i64(t + TRUST_LIST_COUNT);
+    $if (k >= TRUST_LIST_LIMIT) { $ret false; }
+    store_i64(t + TRUST_LISTS + k * 8, path as int64);
+    store_i64(t + TRUST_LIST_COUNT, k + 1);
     $ret true;
 }
 $fn: seal_trust_revoke(ptr t, ptr key) -> bool {
