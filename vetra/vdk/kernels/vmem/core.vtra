@@ -131,6 +131,7 @@ $const: int64 VM_F_OVERLAY <- 268435456;
 $const: int64 VM_F_STATIC <- 536870912;
 $const: int64 VM_F_RAWOWNED <- 1073741824;
 $const: int64 VM_F_REGION <- 2147483648;
+$const: int64 VM_F_SHARED_IMM <- 4294967296;
 
 # ---------------------------------------------------------------------------
 # controller block (offsets)
@@ -1703,7 +1704,7 @@ $fn: vm_ctl_set(int64 key, int64 value) -> int64 {
     $if (key == CK_ZERO_ON_FREE) { vm_wr(c, VC_ZERO_ON_FREE, value & 1); $ret 0; }
     $if (key == CK_GUARD_PAGES) { vm_wr(c, VC_GUARD_PAGES, value & 1); $ret 0; }
     $if (key == CK_REKEY_INTERVAL) { $if (value < 1) { $ret vm_fail(VM_E_POLICY_INVALID); } vm_wr(c, VC_REKEY_INTERVAL, value); $ret 0; }
-    $if (key == CK_CKPT_INTERVAL) { $if (value < 1) { $ret vm_fail(VM_E_POLICY_INVALID); } vm_wr(c, VC_CKPT_INTERVAL, value); $ret 0; }
+    $if (key == CK_CKPT_INTERVAL) { $if (value < 250) { $ret vm_fail(VM_E_POLICY_INVALID); } vm_wr(c, VC_CKPT_INTERVAL, value); $ret 0; }
     $if (key == CK_ECC_SCRUB_INTERVAL) { $if (value < 1) { $ret vm_fail(VM_E_POLICY_INVALID); } vm_wr(c, VC_ECC_SCRUB_INTERVAL, value); $ret 0; }
     $if (key == CK_ECC_RETIRE) { $if (value < 1) { $ret vm_fail(VM_E_POLICY_INVALID); } vm_wr(c, VC_ECC_RETIRE_THRESHOLD, value); $ret 0; }
     $if (key == CK_ANTI_THRASH) { $if (value < 0) { $ret vm_fail(VM_E_POLICY_INVALID); } vm_wr(c, VC_ANTI_THRASH_US, value); $ret 0; }
@@ -1789,7 +1790,7 @@ $fn: vm_boot(int64 policy, int64 mode, int64 width, ptr caps) -> int64 {
     vm_wr(c, VC_EBR_EPOCH, 1);
     vm_wr(c, VC_PIN_QUOTA, 67108864);
     vm_wr(c, VC_LOCK_QUOTA, 134217728);
-    vm_wr(c, VC_REKEY_INTERVAL, 5000);
+    vm_wr(c, VC_REKEY_INTERVAL, 50);
     vm_wr(c, VC_CKPT_INTERVAL, 250);
     vm_wr(c, VC_ECC_SCRUB_INTERVAL, 100);
     vm_wr(c, VC_ECC_RETIRE_THRESHOLD, 8);

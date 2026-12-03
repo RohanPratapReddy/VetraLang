@@ -185,6 +185,46 @@ $fn: vm_ecc_rebuild_word(int64 t, int64 addr) -> int64 {
 $var: $fn(int64, int64) -> int64 vm_hook_retire_page;
 $var: int64 vm_hook_retire_set <- 0;
 $fn: vm_hook_retire_install($fn(int64, int64) -> int64 f) -> void { vm_hook_retire_page <- f; vm_hook_retire_set <- 1; }
+# correctable errors are counted per physical page inside a window (an hour by default); the page that reaches the threshold inside one window is moved away and retired
+$const: int64 RS_A_WINDOW_MS <- 568;
+$const: int64 RS_A_RETIRED <- 576;
+$const: int64 RS_A_REBUILT <- 584;
+$const: int64 RS_CE_PAGES <- 65536;
+$fn: vm_ecc_window_ms() -> int64 { $var: int64 w <- vm_rd(vm_ctl(), VC_AUX + RS_A_WINDOW_MS); $if (w == 0) { $ret 3600000; } $ret w; }
+$fn: vm_ecc_set_window_s(int64 s) -> int64 { $if (s < 1) { $ret vm_fail(VM_E_POLICY_INVALID); } vm_wr(vm_ctl(), VC_AUX + RS_A_WINDOW_MS, s * 1000); $ret 0; }
+# one table per tier, an entry of two words per page: the count and the start of the window
+$fn: rs_ce_table(int64 t) -> ptr {
+    $var: ptr c <- vm_ctl();
+    $var: int64 d <- vm_rd(c, VC_AUX + 248);
+    $if (d == 0) { d <- vm_map_chain(VM_TIER_COUNT * 8) as int64; vm_wr(c, VC_AUX + 248, d); }
+    $var: int64 e <- vm_rd(vm_p(d), t * 8);
+    $if (e == 0) { e <- vm_map_chain(RS_CE_PAGES * 16) as int64; vm_wr(vm_p(d), t * 8, e); }
+    $ret vm_p(e);
+}
+$fn: vm_ecc_page_count(int64 t, int64 p) -> int64 { $if (t < 0 || t >= VM_TIER_COUNT || p < 0 || p >= RS_CE_PAGES) { $ret 0; } $ret vm_rd(rs_ce_table(t), p * 16); }
+$fn: vm_ecc_account(int64 t, int64 p, int64 n, int64 base) -> void {
+    $var: ptr c <- vm_ctl();
+    $var: ptr e <- rs_ce_table(t) + p * 16;
+    $var: int64 now <- vm_rd(c, VC_NOW_MS);
+    $if (vm_rd(e, 0) == 0 || now - vm_rd(e, 8) >= vm_ecc_window_ms()) { vm_wr(e, 0, 0); vm_wr(e, 8, now); }
+    vm_wr(e, 0, vm_rd(e, 0) + n);
+    $if (vm_rd(e, 0) >= vm_rd(c, VC_ECC_RETIRE_THRESHOLD)) {
+        # too many corrected errors: the page is relocated and retired (the hook of the engine moves its objects)
+        $var: int64 r <- 0;
+        $if (vm_hook_retire_set == 1) {
+            $var: $fn(int64, int64) -> int64 hk <- vm_hook_retire_page;
+            r <- hk(t, p);
+        } $else { vm_ad_retire_frame(t, base + p * VM_PAGE); }
+        $if (r >= 0) { vm_wr(c, VC_AUX + RS_A_RETIRED, vm_rd(c, VC_AUX + RS_A_RETIRED) + 1); }
+        vm_wr(e, 0, 0);
+    }
+}
+# (ce_total, due_total, retired_pages, reconstructed_blocks)
+$fn: vm_ecc_failover_stats_record(ptr out) -> int64 {
+    $var: ptr c <- vm_ctl();
+    vm_wr(out, 0, vm_ecc_ce_total()); vm_wr(out, 8, vm_ecc_due_total()); vm_wr(out, 16, vm_rd(c, VC_AUX + RS_A_RETIRED)); vm_wr(out, 24, vm_rd(c, VC_AUX + RS_A_REBUILT));
+    $ret 0;
+}
 # scrubs up to maxpages pages that hold data: single errors are corrected, double errors are rebuilt from parity, pages with too many corrections are retired. returns the number of errors seen
 $fn: vm_ecc_scrub(int64 t, int64 first_page, int64 maxpages) -> int64 {
     $if (!vm_tier_present(t)) { $ret 0; }
@@ -195,8 +235,7 @@ $fn: vm_ecc_scrub(int64 t, int64 first_page, int64 maxpages) -> int64 {
     $var: int64 seen <- 0;
     $var: int64 p <- first_page;
     $var: int64 done <- 0;
-    $var: ptr cecount <- vm_p(vm_rd(c, VC_AUX + 248));
-    $if (cecount as int64 == 0) { vm_wr(c, VC_AUX + 248, vm_map_chain(65536 * 8) as int64); cecount <- vm_p(vm_rd(c, VC_AUX + 248)); }
+    $var: ptr cecount <- rs_ce_table(t);
     $while (p < total && done < maxpages) {
         $var: int64 m <- vm_tier_pm(t, p);
         $if (m == PM_RUN_HEAD || m == PM_RUN_TAIL || m == PM_SLAB) {
@@ -209,7 +248,9 @@ $fn: vm_ecc_scrub(int64 t, int64 first_page, int64 maxpages) -> int64 {
                 $if (st == RS_DETECTED) {
                     seen <- seen + 1;
                     vm_wr(c, VC_AUX + 120, vm_rd(c, VC_AUX + 120) + 1);
-                    $if (vm_ecc_rebuild_word(t, addr) < 0) {
+                    $var: int64 rebuilt <- vm_ecc_rebuild_word(t, addr);
+                    $if (rebuilt >= 0) { vm_wr(c, VC_AUX + RS_A_REBUILT, vm_rd(c, VC_AUX + RS_A_REBUILT) + 1); }
+                    $if (rebuilt < 0) {
                         vm_wr(vm_tier(t), TD_QUARANTINED, vm_rd(vm_tier(t), TD_QUARANTINED) + 1);
                         $ret vm_fail(VM_E_ECC_UNCORRECTABLE);
                     }
@@ -217,17 +258,7 @@ $fn: vm_ecc_scrub(int64 t, int64 first_page, int64 maxpages) -> int64 {
                 }
                 w <- w + 8;
             }
-            $if (page_ce > 0 && p < 65536) {
-                vm_wr(cecount, p * 8, vm_rd(cecount, p * 8) + page_ce);
-                $if (vm_rd(cecount, p * 8) >= vm_rd(c, VC_ECC_RETIRE_THRESHOLD)) {
-                    # too many corrected errors: the page is relocated and retired (the hook of the engine moves its objects)
-                    $if (vm_hook_retire_set == 1) {
-                        $var: $fn(int64, int64) -> int64 hk <- vm_hook_retire_page;
-                        hk(t, p);
-                    } $else { vm_ad_retire_frame(t, base + p * VM_PAGE); }
-                    vm_wr(cecount, p * 8, 0);
-                }
-            }
+            $if (page_ce > 0 && p < RS_CE_PAGES) { vm_ecc_account(t, p, page_ce, base); }
         }
         p <- p + 1;
         done <- done + 1;
