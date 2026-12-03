@@ -2684,6 +2684,8 @@ $fn:"sum_sq_csharp"(&Arr[int32:5] a) -> int64 {
 
 Base version: `javac` produces class files (major version of the installed JDK; 69 on the dev host); the engine reads class-file facts (constant pool, method descriptors, `Code` attributes, stack map frames) one method at a time and lowers the verified bytecode subset to VBF. The JVM (`java_vm`) is used only for the `vm_bridge` mode, never for L1 lowering. Source text is never evaluated; only the bytes produced by the pinned `javac` are consumed.
 
+End-to-end lowering of Java to VBF and DCVBF in the 64-bit word format (design, add-only; the base subset below stays normative, and the points where the design differs are listed there): [`../platform/vdk/translational/java-lowering/0-index.md`](../platform/vdk/translational/java-lowering/0-index.md).
+
 ### 26.4.1 Base subset
 
 | Construct | Level | Note |
