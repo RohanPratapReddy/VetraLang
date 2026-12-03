@@ -35,16 +35,19 @@ $struct:ConcHand { $fn(uint64) -> int64 entry; uint64 arg; uint64 thread; }
 
 $buf[uint8:1024] conc_detached;
 
-$fn:"conc_hand_ptr"() -> &ConcHand { $ret (conc_hand_mem + 16) as &ConcHand; }
+$fn:"conc_hand_ptr"() -> &ConcHand { $ret (&conc_hand_mem[16]) as &ConcHand; }
+
+# the lock word: the first eight bytes of the buffer
+$fn:"conc_hand_lock"() -> &uint8 { $ret &conc_hand_mem[0]; }
 
 $fn:"conc_thread_main"() {
     $var: &ConcHand ch <- conc_hand_ptr();
     $var: $fn(uint64) -> int64 entry <- ch.entry;
     $var: uint64 arg <- ch.arg;
-    $var: &ConcThread t <- ch.thread as &ConcThread;
+    $var: &ConcThread t <- ch.thread as ptr as &ConcThread;
     $var: int64 r <- 0;
     atomic_store_u64((((t as uint64) + 8) as ptr as &uint8), sync_gettid());
-    atomic_store_release_u64(conc_hand_mem, 0);
+    atomic_store_release_u64(conc_hand_lock(), 0);
     r <- entry(arg);
     atomic_store_u64((((t as uint64) + 24) as ptr as &uint8), r as uint64);
     $ret;
@@ -63,7 +66,7 @@ $fn:"conc_thread_spawn"(&ConcThread t, $fn(uint64) -> int64 entry, uint64 arg, u
     $sys_call(10, base, CONC_PAGE, 0);
     top <- (base as uint64) + len - 64;
     t.tid <- 1; t.thread_id <- 0; t.state <- 0; t.result <- 0; t.stack_base <- base as uint64; t.stack_len <- len;
-    $while (atomic_compare_exchange_u64(conc_hand_mem, 0, 1) != 0) { sync_yield(); }
+    $while (atomic_compare_exchange_u64(conc_hand_lock(), 0, 1) != 0) { sync_yield(); }
     ch.entry <- entry;
     ch.arg <- arg;
     ch.thread <- t as uint64;
@@ -72,11 +75,11 @@ $fn:"conc_thread_spawn"(&ConcThread t, $fn(uint64) -> int64 entry, uint64 arg, u
         $sys_call(60, 0);
     }
     $if (atomic_load_u64(t as &uint8) == 1) {
-        atomic_store_u64(conc_hand_mem, 0);
+        atomic_store_u64(conc_hand_lock(), 0);
         $sys_call(11, t.stack_base, t.stack_len);
         $ret CONC_E_THREAD_SPAWN_FAILED;
     }
-    $while (atomic_load_acquire_u64(conc_hand_mem) != 0) { sync_yield(); }
+    $while (atomic_load_acquire_u64(conc_hand_lock()) != 0) { sync_yield(); }
     atomic_store_u64((((t as uint64) + 16) as ptr as &uint8), 1);
     $ret CONC_OK;
 }
@@ -120,14 +123,14 @@ $fn:"conc_thread_detach"(&ConcThread t) -> int64 {
     $var: uint64 i <- 0;
     $if (atomic_compare_exchange_u64((((t as uint64) + 16) as ptr as &uint8), 1, 3) != 1) { $ret CONC_E_NOT_JOINABLE; }
     $while (i < 128) {
-        $if (atomic_compare_exchange_u64(conc_detached + i * 8, 0, t as uint64) == 0) { $ret CONC_OK; }
+        $if (atomic_compare_exchange_u64(&conc_detached[i * 8], 0, t as uint64) == 0) { $ret CONC_OK; }
         i += 1;
     }
     # the registry is full: reap what ended, then try once more; a still full registry leaves the stack to the process exit
     conc_threads_reap();
     i <- 0;
     $while (i < 128) {
-        $if (atomic_compare_exchange_u64(conc_detached + i * 8, 0, t as uint64) == 0) { $ret CONC_OK; }
+        $if (atomic_compare_exchange_u64(&conc_detached[i * 8], 0, t as uint64) == 0) { $ret CONC_OK; }
         i += 1;
     }
     $ret CONC_OK;
@@ -137,13 +140,12 @@ $fn:"conc_threads_reap"() -> uint64 {
     $var: uint64 i <- 0;
     $var: uint64 n <- 0;
     $var: uint64 p <- 0;
-    $var: &ConcThread t <- 0;
     $while (i < 128) {
-        p <- atomic_load_u64(conc_detached + i * 8);
+        p <- atomic_load_u64(&conc_detached[i * 8]);
         $if (p != 0) {
-            t <- p as &ConcThread;
-            $if (atomic_load_acquire_u64(p as &uint8) == 0) {
-                $if (atomic_compare_exchange_u64(conc_detached + i * 8, p, 0) == p) {
+            $var: &ConcThread t <- p as ptr as &ConcThread;
+            $if (atomic_load_acquire_u64(p as ptr as &uint8) == 0) {
+                $if (atomic_compare_exchange_u64(&conc_detached[i * 8], p, 0) == p) {
                     $sys_call(11, t.stack_base, t.stack_len);
                     n += 1;
                 }
