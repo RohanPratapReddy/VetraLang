@@ -1,0 +1,285 @@
+$lang: 6;
+# request.vtra : urllib.request pure logic (doc sections 5 and 6): header list helpers, path/URL conversion, proxy bypass, redirect decisions, password managers, request parts, scheme policy.
+#   ut_parse_http_list(&[uint8] s, &[uint8] out, &uint64 len) -> int64    items joined by LF (quotes kept, commas inside quotes kept); returns the item count
+#   ut_keqv_get(&[uint8] items_lf, &[uint8] key, &[uint8] out, &uint64 len) -> bool    parse_keqv_list lookup: "key=value" items, quotes of the value removed
+#   ut_pathname2url(&[uint8] path, &[uint8] out, &uint64 len) -> int64, ut_url2pathname(&[uint8] url, &[uint8] out, &uint64 len) -> int64
+#   ut_proxy_bypass(&[uint8] host, &[uint8] no_proxy) -> bool, ut_proxy_check(&[uint8] proxy_url) -> int64 (ERR_URL_PROXY_INVALID), ut_getproxies(...) -> ERR_URL_PLATFORM_UNSUPPORTED (no environment access)
+#   ut_redirect_decide(...) -> int64 wraps hc_redirect_decide; ut_redirect_target(&[uint8] from, &[uint8] location, out, &len) -> int64
+#   $struct:UtCred, $struct:UtCreds : HTTPPasswordMgr family. ut_creds_init, ut_creds_add(&UtCreds c, bool has_realm, realm, uri, user, passwd, bool authed) -> int64,
+#     ut_creds_find(&UtCreds c, bool has_realm, realm, authuri, bool default_realm_fallback) -> int64 (entry index or -1), ut_creds_user / ut_creds_passwd(&UtCreds c, uint64 i),
+#     ut_is_suburi(&[uint8] base, &[uint8] test, bool default_port) -> bool, ut_reduce_uri(&[uint8] uri, bool default_port, out, &alen, &plen) -> int64, ut_creds_prior_auth(&UtCreds c, authuri) -> bool
+#   ut_request_selector(&UtParts p) -> &[uint8]; ut_scheme_policy(&[uint8] scheme, bool allow_local, bool allow_ftp) -> int64
+#   ut_urlopen(...), ut_urlretrieve(...) return ERR_URL_TRANSPORT after validating the target (no network exists)
+
+$import: ../../../stdlib/net/bytes;
+$import: ../../../stdlib/net/http_client/url;
+$import: ../../../stdlib/net/http_client/policy;
+$import: ./errors;
+$import: ./parse;
+$import: ./quote;
+
+$fn:"ut_parse_http_list"(&[uint8] s, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 inq <- 0;
+    $var: uint64 esc <- 0;
+    $var: uint64 n <- 0;
+    $var: &[uint8] item <- s;
+    net_out_init(&w, out);
+    $while (i <= s.len) {
+        $if (i == s.len || (s[i] == ',' && inq == 0 && esc == 0)) {
+            item <- net_trim(s[start:i]);
+            $if (item.len > 0 || i < s.len || n > 0) {
+                $if (i < s.len || item.len > 0) {
+                    $if (n > 0) { net_out_byte(&w, 10); }
+                    net_out_str(&w, item); n += 1;
+                }
+            }
+            start <- i + 1;
+        } $else {
+            $if (esc == 1) { esc <- 0; }
+            $else $if (s[i] == 92 && inq == 1) { esc <- 1; }
+            $else $if (s[i] == '"') { inq <- 1 - inq; }
+        }
+        i += 1;
+    }
+    *len <- w.pos;
+    $if (net_out_status(&w) != 0) { $ret ERR_URL_SHORT_BUFFER; }
+    $ret n as int64;
+}
+
+$fn:"ut_keqv_get"(&[uint8] items, &[uint8] key, &[uint8] out, &uint64 len) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $var: int64 eq <- 0;
+    $var: &[uint8] it <- items;
+    $var: &[uint8] v <- items;
+    $var: uint64 k <- 0;
+    $while (i <= items.len) {
+        $if (i == items.len || items[i] == 10) {
+            it <- items[start:i];
+            eq <- net_find(it, "=", 0);
+            $if (eq > 0 && net_eq(it[0:eq as uint64], key)) {
+                v <- it[eq as uint64 + 1:it.len];
+                $if (v.len >= 2 && v[0] == '"' && v[v.len - 1] == '"') { v <- v[1:v.len - 1]; }
+                k <- 0;
+                $while (k < v.len && k < out.len) { out[k] <- v[k]; k += 1; }
+                *len <- k;
+                $ret true;
+            }
+            start <- i + 1;
+        }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"ut_pathname2url"(&[uint8] path, &[uint8] out, &uint64 len) -> int64 {
+    $ret ut_quote(path, "/", false, out, len);
+}
+
+$fn:"ut_url2pathname"(&[uint8] url, &[uint8] out, &uint64 len) -> int64 {
+    $ret ut_unquote(url, false, out, len);
+}
+
+$fn:"ut_proxy_bypass"(&[uint8] host, &[uint8] no_proxy) -> bool {
+    $ret hc_no_proxy_match(host, no_proxy);
+}
+
+$fn:"ut_proxy_check"(&[uint8] proxy_url) -> int64 {
+    $var: HcUrl u;
+    $if (hc_url_parse(proxy_url, &u) != 0 || u.has_auth == 0 || u.host_len == 0) { $ret ERR_URL_PROXY_INVALID; }
+    $ret UT_OK;
+}
+
+$fn:"ut_getproxies"(&[uint8] out, &uint64 len) -> int64 { *len <- 0; $ret ERR_URL_PLATFORM_UNSUPPORTED; }
+
+$fn:"ut_redirect_decide"(uint64 method, uint64 status, &[uint8] from_url, &[uint8] location, bool allow_downgrade, &RedirectDecision d, &[uint8] out_url, &uint64 len) -> int64 {
+    $var: int64 st <- hc_redirect_decide(method, status, from_url, location, allow_downgrade, d, out_url, len);
+    $if (st == 1) { $ret 1; }
+    $if (st != 0) { $ret ERR_URL_SCHEME_FORBIDDEN; }
+    $ret UT_OK;
+}
+
+# the target of a redirect: Location resolved against the request URL; only http, https and ftp may be followed
+$fn:"ut_redirect_target"(&[uint8] from_url, &[uint8] location, &[uint8] out, &uint64 len) -> int64 {
+    $var: HcUrl u;
+    $var: int64 st <- ut_urljoin(from_url, location, out, len);
+    $if (st != 0) { $ret st; }
+    $if (hc_url_parse(out[0:*len], &u) != 0) { $ret ERR_URL_INVALID; }
+    $if (!net_ieq(hc_url_scheme(&u), "http") && !net_ieq(hc_url_scheme(&u), "https") && !net_ieq(hc_url_scheme(&u), "ftp")) { $ret ERR_URL_SCHEME_FORBIDDEN; }
+    $ret UT_OK;
+}
+
+# password managers
+$struct:UtCred {
+    uint64 has_realm;
+    uint64 realm_off;
+    uint64 realm_len;
+    uint64 uri_off;
+    uint64 uri_len;
+    uint64 user_off;
+    uint64 user_len;
+    uint64 pw_off;
+    uint64 pw_len;
+    uint64 authed;
+}
+
+$struct:UtCreds {
+    &[UtCred] items;
+    uint64 count;
+    &[uint8] arena;
+    uint64 apos;
+}
+
+$fn:"ut_creds_init"(&UtCreds c, &[UtCred] items, &[uint8] arena) {
+    c.items <- items; c.count <- 0; c.arena <- arena; c.apos <- 0;
+    $ret;
+}
+
+$fn:"ut_creds_put"(&UtCreds c, &[uint8] s, &uint64 off) -> bool {
+    $var: uint64 k <- 0;
+    $if (c.apos + s.len > c.arena.len) { $ret false; }
+    *off <- c.apos;
+    $while (k < s.len) { c.arena[c.apos] <- s[k]; c.apos += 1; k += 1; }
+    $ret true;
+}
+
+$fn:"ut_creds_add"(&UtCreds c, bool has_realm, &[uint8] realm, &[uint8] uri, &[uint8] user, &[uint8] passwd, bool authed) -> int64 {
+    $var: uint64 i <- c.count;
+    $var: uint64 j <- 0;
+    $var: uint64 off <- 0;
+    $if (i >= c.items.len) { $ret ERR_URL_SHORT_BUFFER; }
+    # an entry with the same realm and uri is replaced in place
+    $while (j < c.count) {
+        $if (((c.items[j].has_realm == 1) == has_realm) && net_eq(c.arena[c.items[j].realm_off:c.items[j].realm_off + c.items[j].realm_len], realm)
+            && net_eq(c.arena[c.items[j].uri_off:c.items[j].uri_off + c.items[j].uri_len], uri)) { i <- j; $break; }
+        j += 1;
+    }
+    $if (!ut_creds_put(c, realm, &off)) { $ret ERR_URL_SHORT_BUFFER; }
+    c.items[i].realm_off <- off; c.items[i].realm_len <- realm.len;
+    $if (!ut_creds_put(c, uri, &off)) { $ret ERR_URL_SHORT_BUFFER; }
+    c.items[i].uri_off <- off; c.items[i].uri_len <- uri.len;
+    $if (!ut_creds_put(c, user, &off)) { $ret ERR_URL_SHORT_BUFFER; }
+    c.items[i].user_off <- off; c.items[i].user_len <- user.len;
+    $if (!ut_creds_put(c, passwd, &off)) { $ret ERR_URL_SHORT_BUFFER; }
+    c.items[i].pw_off <- off; c.items[i].pw_len <- passwd.len;
+    c.items[i].has_realm <- 0; $if (has_realm) { c.items[i].has_realm <- 1; }
+    c.items[i].authed <- 0; $if (authed) { c.items[i].authed <- 1; }
+    $if (i == c.count) { c.count <- c.count + 1; }
+    $ret UT_OK;
+}
+
+# reduce_uri: authority and path of a URI (without scheme the whole text is the authority and the path is "/"); out holds authority then path
+$fn:"ut_reduce_uri"(&[uint8] uri, bool default_port, &[uint8] out, &uint64 alen, &uint64 plen) -> int64 {
+    $var: UtParts p;
+    $var: NetOut w;
+    $var: int64 colon <- 0;
+    $var: &[uint8] auth <- uri;
+    $var: &[uint8] path <- "/";
+    $var: uint64 hasport <- 0;
+    $var: uint64 dport <- 0;
+    $var: int64 st <- ut_urlsplit(uri, true, &p);
+    net_out_init(&w, out);
+    $if (st != 0) { $ret st; }
+    $if (p.has_scheme == 1 && p.has_netloc == 1) {
+        auth <- uri[p.netloc_off:p.netloc_off + p.netloc_len];
+        path <- uri[p.path_off:p.path_off + p.path_len];
+        $if (path.len == 0) { path <- "/"; }
+        colon <- ut_split_port(auth);
+        $if (colon >= 0) { hasport <- 1; }
+        $if (hasport == 0 && default_port) {
+            $if (net_ieq(uri[0:p.scheme_len], "http")) { dport <- 80; }
+            $if (net_ieq(uri[0:p.scheme_len], "https")) { dport <- 443; }
+        }
+    }
+    net_out_str(&w, auth);
+    $if (dport > 0) { net_out_byte(&w, ':'); net_out_dec(&w, dport); }
+    *alen <- w.pos;
+    net_out_str(&w, path);
+    *plen <- w.pos - *alen;
+    $ret net_out_status(&w);
+}
+
+
+# is_suburi on reduced URIs (default_port picks the variant): same authority and the test path starts with the base path
+$fn:"ut_is_suburi"(&[uint8] base, &[uint8] test, bool default_port) -> bool {
+    $var: Arr[uint8:1024] a;
+    $var: Arr[uint8:1024] b;
+    $var: uint64 aa <- 0;
+    $var: uint64 ap <- 0;
+    $var: uint64 ba <- 0;
+    $var: uint64 bp <- 0;
+    $if (ut_reduce_uri(base, default_port, a[0:1024], &aa, &ap) != 0 || ut_reduce_uri(test, default_port, b[0:1024], &ba, &bp) != 0) { $ret false; }
+    $if (net_eq(a[0:aa + ap], b[0:ba + bp])) { $ret true; }
+    $if (!net_eq(a[0:aa], b[0:ba])) { $ret false; }
+    $ret bp >= ap && net_eq(a[aa:aa + ap], b[ba:ba + ap]);
+}
+
+$fn:"ut_creds_match_uri"(&UtCreds c, uint64 i, &[uint8] authuri) -> bool {
+    $var: &[uint8] stored <- c.arena[c.items[i].uri_off:c.items[i].uri_off + c.items[i].uri_len];
+    $ret ut_is_suburi(stored, authuri, true) || ut_is_suburi(stored, authuri, false);
+}
+
+# find_user_password: the index of the entry or -1; default_realm_fallback = HTTPPasswordMgrWithDefaultRealm (an entry without a realm matches any realm)
+$fn:"ut_creds_find"(&UtCreds c, bool has_realm, &[uint8] realm, &[uint8] authuri, bool default_realm_fallback) -> int64 {
+    $var: uint64 pass <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 want <- 0;
+    $if (has_realm) { want <- 1; }
+    $while (pass < 2) {
+        i <- 0;
+        $while (i < c.count) {
+            $if (pass == 0 && c.items[i].has_realm == want && (want == 0 || net_eq(c.arena[c.items[i].realm_off:c.items[i].realm_off + c.items[i].realm_len], realm))) {
+                $if (ut_creds_match_uri(c, i, authuri)) { $ret i as int64; }
+            }
+            $if (pass == 1 && default_realm_fallback && c.items[i].has_realm == 0) {
+                $if (ut_creds_match_uri(c, i, authuri)) { $ret i as int64; }
+            }
+            i += 1;
+        }
+        pass += 1;
+    }
+    $ret 0 - 1;
+}
+
+$fn:"ut_creds_user"(&UtCreds c, uint64 i) -> &[uint8] { $ret c.arena[c.items[i].user_off:c.items[i].user_off + c.items[i].user_len]; }
+$fn:"ut_creds_passwd"(&UtCreds c, uint64 i) -> &[uint8] { $ret c.arena[c.items[i].pw_off:c.items[i].pw_off + c.items[i].pw_len]; }
+
+# HTTPPasswordMgrWithPriorAuth.is_authenticated
+$fn:"ut_creds_prior_auth"(&UtCreds c, &[uint8] authuri) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < c.count) {
+        $if (c.items[i].authed == 1 && ut_creds_match_uri(c, i, authuri)) { $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"ut_request_selector"(&UtParts p) -> &[uint8] {
+    $var: uint64 e <- p.path_off + p.path_len;
+    $if (p.has_query == 1) { e <- p.query_off + p.query_len; }
+    $ret p.src[p.path_off:e];
+}
+
+# the opener scheme policy: http and https always; file and data need allow_local (data is inert and always allowed); ftp needs allow_ftp
+$fn:"ut_scheme_policy"(&[uint8] scheme, bool allow_local, bool allow_ftp) -> int64 {
+    $if (net_ieq(scheme, "http") || net_ieq(scheme, "https") || net_ieq(scheme, "data")) { $ret UT_OK; }
+    $if (net_ieq(scheme, "file")) { $if (allow_local) { $ret UT_OK; } $ret ERR_URL_SCHEME_FORBIDDEN; }
+    $if (net_ieq(scheme, "ftp")) { $if (allow_ftp) { $ret UT_OK; } $ret ERR_URL_SCHEME_FORBIDDEN; }
+    $ret ERR_URL_UNKNOWN_SCHEME;
+}
+
+$fn:"ut_urlopen"(&[uint8] url, bool allow_local, bool allow_ftp) -> int64 {
+    $var: UtParts p;
+    $var: int64 st <- ut_urlsplit(url, true, &p);
+    $if (st != 0) { $ret st; }
+    $if (p.has_scheme == 0) { $ret ERR_URL_UNKNOWN_SCHEME; }
+    st <- ut_scheme_policy(url[0:p.scheme_len], allow_local, allow_ftp);
+    $if (st != 0) { $ret st; }
+    $ret ERR_URL_TRANSPORT;
+}
+
+$fn:"ut_urlretrieve"(&[uint8] url, bool allow_local, bool allow_ftp) -> int64 { $ret ut_urlopen(url, allow_local, allow_ftp); }
+$fn:"ut_urlcleanup"() -> int64 { $ret UT_OK; }

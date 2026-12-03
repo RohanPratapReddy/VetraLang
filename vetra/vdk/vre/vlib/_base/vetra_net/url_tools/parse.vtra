@@ -1,0 +1,371 @@
+$lang: 6;
+# parse.vtra : urllib.parse constants, urlsplit/urlparse/urlunsplit/urlunparse/urlsplit cleaning, urldefrag, urljoin (RFC 3986 via http_client), unwrap, netloc accessors, deprecated split_* helpers (doc sections 2, 3, 4).
+#   $struct:UtParts { src has_scheme scheme_len has_netloc netloc_off netloc_len path_off path_len has_params params_off params_len has_query query_off query_len has_frag frag_off frag_len }
+#     every component is a range of src; the scheme is src[0 : scheme_len] (case kept, ut_scheme_lower lowercases it into a buffer)
+#   ut_url_clean(&[uint8] s, &[uint8] out, &uint64 len) -> int64    strips leading C0 and space, removes tab CR LF (the urlsplit preparation)
+#   ut_urlsplit(&[uint8] s, bool allow_fragments, &UtParts p) -> int64    s must be cleaned already; ERR_URL_INVALID_IPV6 for unbalanced brackets
+#   ut_urlparse(&[uint8] s, bool allow_fragments, &UtParts p) -> int64    as split, then ;params of the last path segment for schemes that use params
+#   ut_urlunparse(&UtParts p, &[uint8] out, &uint64 len) -> int64, ut_urlunsplit(same, params stay in the path)
+#   ut_urldefrag(&[uint8] s, &uint64 url_len, &uint64 frag_off)   url is s[0:url_len], fragment s[frag_off:]
+#   ut_urljoin(&[uint8] base, &[uint8] ref, &[uint8] out, &uint64 len) -> int64
+#   ut_unwrap_url(&[uint8] s) -> &[uint8]
+#   ut_netloc_username / password / hostname_range / port (&UtParts p, ...) and ut_hostname_lower(&UtParts p, out, &len)
+#   ut_in_set(&[uint8] name, uint64 set) -> bool    set: UT_SET_RELATIVE, NETLOC, PARAMS, NON_HIERARCHICAL, QUERY, FRAGMENT
+#   ut_split_* : positional forms of the deprecated helpers; they return the split index or -1 (see each)
+#   ut_url_to_bytes_ok(&[uint8] s) -> int64    ERR_URL_NOT_ASCII for a byte above 127
+
+$import: ../../../stdlib/net/bytes;
+$import: ../../../stdlib/net/http_client/url;
+$import: ./errors;
+
+$const: uint64 MAX_CACHE_SIZE <- 20;
+$const: uint64 UT_SET_RELATIVE <- 0;
+$const: uint64 UT_SET_NETLOC <- 1;
+$const: uint64 UT_SET_PARAMS <- 2;
+$const: uint64 UT_SET_NON_HIERARCHICAL <- 3;
+$const: uint64 UT_SET_QUERY <- 4;
+$const: uint64 UT_SET_FRAGMENT <- 5;
+
+$struct:UtParts {
+    &[uint8] src;
+    uint64 has_scheme;
+    uint64 scheme_len;
+    uint64 has_netloc;
+    uint64 netloc_off;
+    uint64 netloc_len;
+    uint64 path_off;
+    uint64 path_len;
+    uint64 has_params;
+    uint64 params_off;
+    uint64 params_len;
+    uint64 has_query;
+    uint64 query_off;
+    uint64 query_len;
+    uint64 has_frag;
+    uint64 frag_off;
+    uint64 frag_len;
+}
+
+$fn:"ut_scheme_chars_ok"(uint64 c) -> bool {
+    $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.';
+}
+
+$fn:"ut_in_set"(&[uint8] name, uint64 set) -> bool {
+    $if (set == UT_SET_RELATIVE) {
+        $ret net_ieq(name, "") || net_ieq(name, "ftp") || net_ieq(name, "http") || net_ieq(name, "gopher") || net_ieq(name, "nntp") || net_ieq(name, "imap") || net_ieq(name, "wais")
+            || net_ieq(name, "file") || net_ieq(name, "https") || net_ieq(name, "shttp") || net_ieq(name, "mms") || net_ieq(name, "prospero") || net_ieq(name, "rtsp") || net_ieq(name, "rtsps")
+            || net_ieq(name, "rtspu") || net_ieq(name, "sftp") || net_ieq(name, "svn") || net_ieq(name, "svn+ssh") || net_ieq(name, "ws") || net_ieq(name, "wss");
+    }
+    $if (set == UT_SET_NETLOC) {
+        $ret net_ieq(name, "") || net_ieq(name, "ftp") || net_ieq(name, "http") || net_ieq(name, "gopher") || net_ieq(name, "nntp") || net_ieq(name, "telnet") || net_ieq(name, "imap")
+            || net_ieq(name, "wais") || net_ieq(name, "file") || net_ieq(name, "mms") || net_ieq(name, "https") || net_ieq(name, "shttp") || net_ieq(name, "snews") || net_ieq(name, "prospero")
+            || net_ieq(name, "rtsp") || net_ieq(name, "rtsps") || net_ieq(name, "rtspu") || net_ieq(name, "rsync") || net_ieq(name, "svn") || net_ieq(name, "svn+ssh") || net_ieq(name, "sftp")
+            || net_ieq(name, "nfs") || net_ieq(name, "git") || net_ieq(name, "git+ssh") || net_ieq(name, "ws") || net_ieq(name, "wss");
+    }
+    $if (set == UT_SET_PARAMS) {
+        $ret net_ieq(name, "") || net_ieq(name, "ftp") || net_ieq(name, "hdl") || net_ieq(name, "prospero") || net_ieq(name, "http") || net_ieq(name, "imap") || net_ieq(name, "https")
+            || net_ieq(name, "shttp") || net_ieq(name, "rtsp") || net_ieq(name, "rtsps") || net_ieq(name, "rtspu") || net_ieq(name, "sip") || net_ieq(name, "sips") || net_ieq(name, "mms")
+            || net_ieq(name, "sftp") || net_ieq(name, "tel");
+    }
+    $if (set == UT_SET_NON_HIERARCHICAL) {
+        $ret net_ieq(name, "gopher") || net_ieq(name, "hdl") || net_ieq(name, "mailto") || net_ieq(name, "news") || net_ieq(name, "telnet") || net_ieq(name, "wais") || net_ieq(name, "imap")
+            || net_ieq(name, "snews") || net_ieq(name, "sip") || net_ieq(name, "sips");
+    }
+    $if (set == UT_SET_QUERY) {
+        $ret net_ieq(name, "") || net_ieq(name, "http") || net_ieq(name, "wais") || net_ieq(name, "imap") || net_ieq(name, "https") || net_ieq(name, "shttp") || net_ieq(name, "mms")
+            || net_ieq(name, "gopher") || net_ieq(name, "rtsp") || net_ieq(name, "rtsps") || net_ieq(name, "rtspu") || net_ieq(name, "sip") || net_ieq(name, "sips") || net_ieq(name, "ws") || net_ieq(name, "wss");
+    }
+    $if (set == UT_SET_FRAGMENT) {
+        $ret net_ieq(name, "") || net_ieq(name, "ftp") || net_ieq(name, "hdl") || net_ieq(name, "http") || net_ieq(name, "gopher") || net_ieq(name, "news") || net_ieq(name, "nntp")
+            || net_ieq(name, "wais") || net_ieq(name, "https") || net_ieq(name, "shttp") || net_ieq(name, "snews") || net_ieq(name, "file") || net_ieq(name, "prospero") || net_ieq(name, "ws") || net_ieq(name, "wss");
+    }
+    $ret false;
+}
+
+$fn:"ut_url_clean"(&[uint8] s, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < s.len && s[i] <= 32) { i += 1; }
+    $while (i < s.len) {
+        $if (s[i] != 9 && s[i] != 10 && s[i] != 13) {
+            $if (n >= out.len) { $ret ERR_URL_SHORT_BUFFER; }
+            out[n] <- s[i]; n += 1;
+        }
+        i += 1;
+    }
+    *len <- n;
+    $ret UT_OK;
+}
+
+$fn:"ut_urlsplit"(&[uint8] s, bool allow_fragments, &UtParts p) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 end <- s.len;
+    $var: uint64 k <- 0;
+    $var: uint64 ok <- 1;
+    $var: uint64 open <- 0;
+    $var: uint64 close <- 0;
+    p.src <- s; p.has_scheme <- 0; p.scheme_len <- 0; p.has_netloc <- 0; p.netloc_off <- 0; p.netloc_len <- 0;
+    p.path_off <- 0; p.path_len <- 0; p.has_params <- 0; p.params_off <- 0; p.params_len <- 0;
+    p.has_query <- 0; p.query_off <- 0; p.query_len <- 0; p.has_frag <- 0; p.frag_off <- 0; p.frag_len <- 0;
+    $while (i < s.len && s[i] != ':') { i += 1; }
+    $if (i > 0 && i < s.len) {
+        $if ((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z')) {
+            k <- 0;
+            $while (k < i) { $if (!ut_scheme_chars_ok(s[k] as uint64)) { ok <- 0; } k += 1; }
+            $if (ok == 1) { p.has_scheme <- 1; p.scheme_len <- i; pos <- i + 1; }
+        }
+    }
+    # the fragment and the query are cut from the end
+    $if (allow_fragments) {
+        k <- pos;
+        $while (k < end) { $if (s[k] == '#') { p.has_frag <- 1; p.frag_off <- k + 1; p.frag_len <- end - k - 1; end <- k; $break; } k += 1; }
+    }
+    k <- pos;
+    $while (k < end) { $if (s[k] == '?') { p.has_query <- 1; p.query_off <- k + 1; p.query_len <- end - k - 1; end <- k; $break; } k += 1; }
+    $if (end >= pos + 2 && s[pos] == '/' && s[pos + 1] == '/') {
+        k <- pos + 2;
+        $while (k < end && s[k] != '/') { k += 1; }
+        p.has_netloc <- 1; p.netloc_off <- pos + 2; p.netloc_len <- k - pos - 2;
+        pos <- k;
+        k <- p.netloc_off;
+        $while (k < p.netloc_off + p.netloc_len) {
+            $if (s[k] == '[') { open += 1; }
+            $if (s[k] == ']') { close += 1; }
+            k += 1;
+        }
+        $if (open != close) { $ret ERR_URL_INVALID_IPV6; }
+    }
+    p.path_off <- pos; p.path_len <- end - pos;
+    $ret UT_OK;
+}
+
+$fn:"ut_urlparse"(&[uint8] s, bool allow_fragments, &UtParts p) -> int64 {
+    $var: int64 st <- ut_urlsplit(s, allow_fragments, p);
+    $var: uint64 k <- 0;
+    $var: uint64 semi <- 0;
+    $var: uint64 found <- 0;
+    $var: uint64 last <- 0;
+    $if (st != 0) { $ret st; }
+    $if (ut_in_set(s[0:p.scheme_len], UT_SET_PARAMS)) {
+        k <- p.path_off;
+        $while (k < p.path_off + p.path_len) { $if (s[k] == '/') { last <- k + 1; } k += 1; }
+        k <- last;
+        $while (k < p.path_off + p.path_len) { $if (s[k] == ';') { semi <- k; found <- 1; $break; } k += 1; }
+        $if (found == 1) {
+            p.has_params <- 1; p.params_off <- semi + 1; p.params_len <- p.path_off + p.path_len - semi - 1;
+            p.path_len <- semi - p.path_off;
+        }
+    }
+    $ret UT_OK;
+}
+
+$fn:"ut_unsplit_core"(&UtParts p, bool with_params, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 params_on <- 0;
+    $var: uint64 empty <- 1;
+    $var: uint64 first <- 0;
+    $var: uint64 second <- 0;
+    $var: uint64 need <- 0;
+    net_out_init(&w, out);
+    $if (with_params && p.has_params == 1) { params_on <- 1; }
+    $if (p.path_len > 0) {
+        empty <- 0; first <- p.src[p.path_off] as uint64;
+        $if (p.path_len > 1) { second <- p.src[p.path_off + 1] as uint64; } $else $if (params_on == 1) { second <- ';'; }
+    } $else $if (params_on == 1) {
+        empty <- 0; first <- ';';
+        $if (p.params_len > 0) { second <- p.src[p.params_off] as uint64; }
+    }
+    $if (p.has_scheme == 1) { net_out_str(&w, p.src[0:p.scheme_len]); net_out_byte(&w, ':'); }
+    need <- 0;
+    $if (p.netloc_len > 0) { need <- 1; }
+    $if (need == 0 && p.has_scheme == 1 && ut_in_set(p.src[0:p.scheme_len], UT_SET_NETLOC) && !(first == '/' && second == '/')) { need <- 1; }
+    $if (need == 1) {
+        net_out_str(&w, "//"); net_out_str(&w, p.src[p.netloc_off:p.netloc_off + p.netloc_len]);
+        $if (empty == 0 && first != '/') { net_out_byte(&w, '/'); }
+    }
+    net_out_str(&w, p.src[p.path_off:p.path_off + p.path_len]);
+    $if (params_on == 1) { net_out_byte(&w, ';'); net_out_str(&w, p.src[p.params_off:p.params_off + p.params_len]); }
+    $if (p.has_query == 1 && p.query_len > 0) { net_out_byte(&w, '?'); net_out_str(&w, p.src[p.query_off:p.query_off + p.query_len]); }
+    $if (p.has_frag == 1 && p.frag_len > 0) { net_out_byte(&w, '#'); net_out_str(&w, p.src[p.frag_off:p.frag_off + p.frag_len]); }
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"ut_urlunparse"(&UtParts p, &[uint8] out, &uint64 len) -> int64 { $ret ut_unsplit_core(p, true, out, len); }
+$fn:"ut_urlunsplit"(&UtParts p, &[uint8] out, &uint64 len) -> int64 { $ret ut_unsplit_core(p, false, out, len); }
+
+$fn:"ut_scheme_lower"(&UtParts p, &[uint8] out, &uint64 len) {
+    $var: uint64 i <- 0;
+    $while (i < p.scheme_len && i < out.len) { out[i] <- net_lower(p.src[i] as uint64) as uint8; i += 1; }
+    *len <- i;
+    $ret;
+}
+
+$fn:"ut_urldefrag"(&[uint8] s, &uint64 url_len, &uint64 frag_off) {
+    $var: uint64 i <- 0;
+    $while (i < s.len && s[i] != '#') { i += 1; }
+    *url_len <- i;
+    $if (i < s.len) { *frag_off <- i + 1; } $else { *frag_off <- s.len; }
+    $ret;
+}
+
+$fn:"ut_urljoin"(&[uint8] base, &[uint8] ref, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $if (base.len == 0) { net_out_init(&w, out); net_out_str(&w, ref); *len <- w.pos; $ret net_out_status(&w); }
+    $if (ref.len == 0) { net_out_init(&w, out); net_out_str(&w, base); *len <- w.pos; $ret net_out_status(&w); }
+    $if (hc_url_resolve(base, ref, out, len) != 0) { $ret ERR_URL_INVALID; }
+    $ret UT_OK;
+}
+
+$fn:"ut_unwrap_url"(&[uint8] s) -> &[uint8] {
+    $var: &[uint8] t <- net_trim(s);
+    $if (t.len >= 2 && t[0] == '<' && t[t.len - 1] == '>') { t <- net_trim(t[1:t.len - 1]); }
+    $if (t.len >= 4 && net_istarts(t, "URL:")) { t <- net_trim(t[4:t.len]); }
+    $ret t;
+}
+
+# netloc accessors: ranges inside src
+$fn:"ut_netloc_at"(&UtParts p) -> int64 {
+    $var: uint64 i <- p.netloc_off + p.netloc_len;
+    $while (i > p.netloc_off) { i -= 1; $if (p.src[i] == '@') { $ret i as int64; } }
+    $ret 0 - 1;
+}
+
+$fn:"ut_netloc_username"(&UtParts p) -> &[uint8] {
+    $var: int64 at <- ut_netloc_at(p);
+    $var: uint64 i <- p.netloc_off;
+    $if (at < 0) { $ret p.src[0:0]; }
+    $while (i < at as uint64 && p.src[i] != ':') { i += 1; }
+    $ret p.src[p.netloc_off:i];
+}
+
+$fn:"ut_netloc_password"(&UtParts p) -> &[uint8] {
+    $var: int64 at <- ut_netloc_at(p);
+    $var: uint64 i <- p.netloc_off;
+    $if (at < 0) { $ret p.src[0:0]; }
+    $while (i < at as uint64 && p.src[i] != ':') { i += 1; }
+    $if (i >= at as uint64) { $ret p.src[0:0]; }
+    $ret p.src[i + 1:at as uint64];
+}
+
+# host part without userinfo and port; IPv6 brackets are removed
+$fn:"ut_netloc_hostname"(&UtParts p) -> &[uint8] {
+    $var: int64 at <- ut_netloc_at(p);
+    $var: uint64 s <- p.netloc_off;
+    $var: uint64 e <- p.netloc_off + p.netloc_len;
+    $var: uint64 i <- 0;
+    $if (at >= 0) { s <- at as uint64 + 1; }
+    $if (s < e && p.src[s] == '[') {
+        i <- s + 1;
+        $while (i < e && p.src[i] != ']') { i += 1; }
+        $ret p.src[s + 1:i];
+    }
+    i <- s;
+    $while (i < e && p.src[i] != ':') { i += 1; }
+    $ret p.src[s:i];
+}
+
+$fn:"ut_hostname_lower"(&UtParts p, &[uint8] out, &uint64 len) {
+    $var: &[uint8] h <- ut_netloc_hostname(p);
+    $var: uint64 i <- 0;
+    $while (i < h.len && i < out.len) { out[i] <- net_lower(h[i] as uint64) as uint8; i += 1; }
+    *len <- i;
+    $ret;
+}
+
+# port: 0 with has=0 when absent; ERR_URL_INVALID_PORT when not digits or above 65535
+$fn:"ut_netloc_port"(&UtParts p, &uint64 port, &uint64 has) -> int64 {
+    $var: int64 at <- ut_netloc_at(p);
+    $var: uint64 s <- p.netloc_off;
+    $var: uint64 e <- p.netloc_off + p.netloc_len;
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    *port <- 0; *has <- 0;
+    $if (at >= 0) { s <- at as uint64 + 1; }
+    $if (s < e && p.src[s] == '[') {
+        i <- s;
+        $while (i < e && p.src[i] != ']') { i += 1; }
+        i += 1;
+        $if (i >= e) { $ret UT_OK; }
+        $if (p.src[i] != ':') { $ret UT_OK; }
+    } $else {
+        i <- s;
+        $while (i < e && p.src[i] != ':') { i += 1; }
+        $if (i >= e) { $ret UT_OK; }
+    }
+    i += 1;
+    $if (i >= e) { $ret UT_OK; }
+    $while (i < e) {
+        $if (p.src[i] < '0' || p.src[i] > '9') { $ret ERR_URL_INVALID_PORT; }
+        v <- v * 10 + (p.src[i] as uint64 - '0');
+        $if (v > 65535) { $ret ERR_URL_INVALID_PORT; }
+        i += 1;
+    }
+    *port <- v; *has <- 1;
+    $ret UT_OK;
+}
+
+$fn:"ut_url_to_bytes_ok"(&[uint8] s) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { $if (s[i] > 127) { $ret ERR_URL_NOT_ASCII; } i += 1; }
+    $ret UT_OK;
+}
+
+# deprecated helpers, positional forms
+# split_type: index of the ':' that ends a valid scheme, else -1
+$fn:"ut_split_type"(&[uint8] s) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < s.len && s[i] != ':') {
+        $if (!ut_scheme_chars_ok(s[i] as uint64)) { $ret 0 - 1; }
+        i += 1;
+    }
+    $if (i == 0 || i >= s.len) { $ret 0 - 1; }
+    $ret i as int64;
+}
+
+# split_host: for "//host/path" returns the index of the first '/' after the host (s.len when none), else -1; the host is s[2:index]
+$fn:"ut_split_host"(&[uint8] s) -> int64 {
+    $var: uint64 i <- 2;
+    $if (s.len < 2 || s[0] != '/' || s[1] != '/') { $ret 0 - 1; }
+    $while (i < s.len && s[i] != '/') { i += 1; }
+    $ret i as int64;
+}
+
+# split_user: index of the last '@' (-1 when none); split_passwd / split_value: index of the first ':' / '='
+$fn:"ut_split_user"(&[uint8] s) -> int64 {
+    $var: uint64 i <- s.len;
+    $while (i > 0) { i -= 1; $if (s[i] == '@') { $ret i as int64; } }
+    $ret 0 - 1;
+}
+$fn:"ut_split_passwd"(&[uint8] s) -> int64 { $ret net_find(s, ":", 0); }
+$fn:"ut_split_value"(&[uint8] s) -> int64 { $ret net_find(s, "=", 0); }
+# split_attr: index of the first ';'
+$fn:"ut_split_attr"(&[uint8] s) -> int64 { $ret net_find(s, ";", 0); }
+# split_query: index of the last '?'; split_tag: index of the last '#'
+$fn:"ut_split_query"(&[uint8] s) -> int64 {
+    $var: uint64 i <- s.len;
+    $while (i > 0) { i -= 1; $if (s[i] == '?') { $ret i as int64; } }
+    $ret 0 - 1;
+}
+$fn:"ut_split_tag"(&[uint8] s) -> int64 {
+    $var: uint64 i <- s.len;
+    $while (i > 0) { i -= 1; $if (s[i] == '#') { $ret i as int64; } }
+    $ret 0 - 1;
+}
+
+# split_port: index of the ':' before a run of digits ending the string, else -1; split_nport: the port value, defval when absent, -1 when not numeric
+$fn:"ut_split_port"(&[uint8] s) -> int64 {
+    $var: uint64 i <- s.len;
+    $while (i > 0 && s[i - 1] >= '0' && s[i - 1] <= '9') { i -= 1; }
+    $if (i > 0 && i < s.len && s[i - 1] == ':') { $ret i as int64 - 1; }
+    $ret 0 - 1;
+}
+$fn:"ut_split_nport"(&[uint8] s, int64 defval) -> int64 {
+    $var: int64 c <- net_find(s, ":", 0);
+    $var: uint64 v <- 0;
+    $if (c < 0) { $ret defval; }
+    $if (c as uint64 + 1 >= s.len) { $ret defval; }
+    $if (!net_parse_dec(s[c as uint64 + 1:s.len], &v)) { $ret 0 - 1; }
+    $ret v as int64;
+}

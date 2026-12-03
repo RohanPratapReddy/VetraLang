@@ -1,0 +1,111 @@
+$lang: 6;
+# status.vtra : http.HTTPStatus and http.HTTPMethod (doc section 2); reason phrases come from http_client (hc_status_reason), the long descriptions of the common codes are here.
+#   hs_status_phrase(uint64 code) -> &[uint8], hs_status_description(uint64 code) -> &[uint8] ("" when none)
+#   hs_status_is_informational / success / redirection / client_error / server_error (uint64 code) -> bool
+#   hs_method_phrase(&[uint8] m) -> &[uint8], hs_method_description(&[uint8] m) -> &[uint8] ("" for an unknown method), hs_method_known(&[uint8] m) -> bool   CONNECT DELETE GET HEAD OPTIONS PATCH POST PUT TRACE
+#   hs_default_error_content_type() -> &[uint8]; hs_error_page(uint64 code, &[uint8] message, &[uint8] explain, &[uint8] out, &uint64 len) -> int64   DEFAULT_ERROR_MESSAGE with escaped fields
+#   hs_html_escape(&[uint8] s, &[uint8] out, &uint64 len) -> int64   & < > " ' escaped (the Python html.escape with quote)
+
+$import: ../../../stdlib/net/bytes;
+$import: ../../../stdlib/net/http_client/status;
+$import: ./errors;
+
+$fn:"hs_status_phrase"(uint64 code) -> &[uint8] { $ret hc_status_reason(code); }
+
+$fn:"hs_status_description"(uint64 code) -> &[uint8] {
+    $if (code == 100) { $ret "Request received, please continue"; }
+    $if (code == 101) { $ret "Switching to new protocol; obey Upgrade header"; }
+    $if (code == 200) { $ret "Request fulfilled, document follows"; }
+    $if (code == 201) { $ret "Document created, URL follows"; }
+    $if (code == 202) { $ret "Request accepted, processing continues off-line"; }
+    $if (code == 204) { $ret "Request fulfilled, nothing follows"; }
+    $if (code == 206) { $ret "Partial content follows"; }
+    $if (code == 301) { $ret "Object moved permanently -- see URI list"; }
+    $if (code == 302) { $ret "Object moved temporarily -- see URI list"; }
+    $if (code == 303) { $ret "Object moved -- see Method and URL list"; }
+    $if (code == 304) { $ret "Document has not changed since given time"; }
+    $if (code == 400) { $ret "Bad request syntax or unsupported method"; }
+    $if (code == 401) { $ret "No permission -- see authorization schemes"; }
+    $if (code == 403) { $ret "Request forbidden -- authorization will not help"; }
+    $if (code == 404) { $ret "Nothing matches the given URI"; }
+    $if (code == 405) { $ret "Specified method is invalid for this resource"; }
+    $if (code == 408) { $ret "Request timed out; try again later"; }
+    $if (code == 411) { $ret "Client must specify Content-Length"; }
+    $if (code == 413) { $ret "Entity body too large"; }
+    $if (code == 414) { $ret "URI is too long"; }
+    $if (code == 431) { $ret "Header fields too large"; }
+    $if (code == 500) { $ret "Server got itself in trouble"; }
+    $if (code == 501) { $ret "Server does not support this operation"; }
+    $if (code == 503) { $ret "The server cannot process the request due to a high load"; }
+    $if (code == 505) { $ret "Cannot fulfill request"; }
+    $ret "";
+}
+
+$fn:"hs_status_is_informational"(uint64 c) -> bool { $ret c >= 100 && c < 200; }
+$fn:"hs_status_is_success"(uint64 c) -> bool { $ret c >= 200 && c < 300; }
+$fn:"hs_status_is_redirection"(uint64 c) -> bool { $ret c >= 300 && c < 400; }
+$fn:"hs_status_is_client_error"(uint64 c) -> bool { $ret c >= 400 && c < 500; }
+$fn:"hs_status_is_server_error"(uint64 c) -> bool { $ret c >= 500 && c < 600; }
+
+$fn:"hs_method_known"(&[uint8] m) -> bool {
+    $ret net_eq(m, "CONNECT") || net_eq(m, "DELETE") || net_eq(m, "GET") || net_eq(m, "HEAD") || net_eq(m, "OPTIONS") || net_eq(m, "PATCH") || net_eq(m, "POST") || net_eq(m, "PUT") || net_eq(m, "TRACE");
+}
+
+$fn:"hs_method_phrase"(&[uint8] m) -> &[uint8] {
+    $if (net_eq(m, "CONNECT")) { $ret "Establish a connection to the server."; }
+    $if (net_eq(m, "DELETE")) { $ret "Remove the target."; }
+    $if (net_eq(m, "GET")) { $ret "Retrieve the target."; }
+    $if (net_eq(m, "HEAD")) { $ret "Same as GET, but only retrieve the status line and header section."; }
+    $if (net_eq(m, "OPTIONS")) { $ret "Describe the communication options for the target."; }
+    $if (net_eq(m, "PATCH")) { $ret "Apply partial modifications to a target."; }
+    $if (net_eq(m, "POST")) { $ret "Perform target-specific processing with the request payload."; }
+    $if (net_eq(m, "PUT")) { $ret "Replace the target with the request payload."; }
+    $if (net_eq(m, "TRACE")) { $ret "Perform a message loop-back test along the path to the target."; }
+    $ret "";
+}
+
+$fn:"hs_method_description"(&[uint8] m) -> &[uint8] { $ret hs_method_phrase(m); }
+
+$fn:"hs_default_error_content_type"() -> &[uint8] { $ret "text/html;charset=utf-8"; }
+
+$fn:"hs_html_escape"(&[uint8] s, &[uint8] out, &uint64 len) -> int64 { $ret hs_escape_core(s, out, len, true); }
+
+# quote false: only & < > are escaped (the form http.server uses for the error page fields)
+$fn:"hs_escape_core"(&[uint8] s, &[uint8] out, &uint64 len, bool quote) -> int64 {
+    $var: NetOut w;
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    net_out_init(&w, out);
+    $while (i < s.len) {
+        c <- s[i] as uint64;
+        $if (c == '&') { net_out_str(&w, "&amp;"); }
+        $else $if (c == '<') { net_out_str(&w, "&lt;"); }
+        $else $if (c == '>') { net_out_str(&w, "&gt;"); }
+        $else $if (quote && c == '"') { net_out_str(&w, "&quot;"); }
+        $else $if (quote && c == 39) { net_out_str(&w, "&#x27;"); }
+        $else { net_out_byte(&w, c); }
+        i += 1;
+    }
+    *len <- w.pos;
+    $ret net_out_status(&w) as int64;
+}
+
+$fn:"hs_error_page"(uint64 code, &[uint8] message, &[uint8] explain, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: Arr[uint8:512] tmp;
+    $var: uint64 n <- 0;
+    $var: &[uint8] msg <- message;
+    $var: &[uint8] exp <- explain;
+    $if (msg.len == 0) { msg <- hc_status_reason(code); }
+    net_out_init(&w, out);
+    net_out_str(&w, "<!DOCTYPE HTML>\n<html lang=\"en\">\n    <head>\n        <meta charset=\"utf-8\">\n        <title>Error response</title>\n    </head>\n    <body>\n        <h1>Error response</h1>\n        <p>Error code: ");
+    net_out_dec(&w, code);
+    net_out_str(&w, "</p>\n        <p>Message: ");
+    hs_escape_core(msg, tmp[0:512], &n, false); net_out_str(&w, tmp[0:n]);
+    net_out_str(&w, ".</p>\n        <p>Error code explanation: ");
+    net_out_dec(&w, code); net_out_str(&w, " - ");
+    hs_escape_core(exp, tmp[0:512], &n, false); net_out_str(&w, tmp[0:n]);
+    net_out_str(&w, ".</p>\n    </body>\n</html>\n");
+    *len <- w.pos;
+    $ret net_out_status(&w) as int64;
+}

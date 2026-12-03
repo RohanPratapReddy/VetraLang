@@ -1,0 +1,155 @@
+$lang: 6;
+# session.vtra : the line oriented connection the mail and legacy clients share: a TCP socket (or TLS over it) with a read buffer, CRLF line reading, exact reads, writes, STARTTLS and implicit TLS.
+#   $struct:MpSession { sock open secure rbuf rlen rpos timeout }      one connection; secure connections keep the TLS state in a module slot, so one TLS session of this module is driven at a time
+#   mp_session_connect(&MpSession s, &[uint8] host, uint64 port, int64 timeout_ms) -> int64       literal address, localhost or /etc/hosts name; ERR_MAIL_CONNECT on failure
+#   mp_session_tls_start(&MpSession s, &[uint8] server_name, &[uint8] anchors) -> int64            TLS handshake over the open connection (certificate and host name checked against the concatenated DER anchors);
+#                                                        ERR_MAIL_TLS on failure, and also when plain bytes are still buffered (a server must not inject data before the handshake: STARTTLS command injection)
+#   mp_session_write(&MpSession s, &[uint8] data) -> int64, mp_session_read_line(&MpSession s, &[uint8] out, &uint64 n) -> int64 (line without its CRLF or LF; ERR_MAIL_PROTOCOL for a line longer than out, ERR_MAIL_DISCONNECTED at the end of the stream)
+#   (a read that times out is ERR_MAIL_DISCONNECTED, except in mp_session_read_some, which answers 2 for a timeout and 0 with n = 0 at the end of the stream)
+#   mp_session_read_exact(&MpSession s, &[uint8] out) -> int64, mp_session_read_some(&MpSession s, &[uint8] out, &uint64 n) -> int64 (n = 0 at the end of the stream), mp_session_close(&MpSession s)
+$import: ../../../stdlib/net/socket;
+$import: ../../../stdlib/net/ip;
+$import: ../../../stdlib/crypto/secure_transport/session;
+$import: ./errors;
+
+$struct: MpSession {
+    NetSocket sock;
+    uint64 open;
+    uint64 secure;
+    Arr[uint8:8192] rbuf;
+    uint64 rlen;
+    uint64 rpos;
+    int64 timeout;
+    uint64 state;
+    uint64 counter;
+    uint64 peer_family;
+    Arr[uint8:16] peer;
+    uint64 peer_port;
+}
+
+$static: TlsConn mp_tls_slot;
+
+$fn:"mp_session_connect"(&MpSession s, &[uint8] host, uint64 port, int64 timeout_ms) -> int64 {
+    $var: Arr[uint8:16] a;
+    $var: uint64 fam <- 0;
+    s.open <- 0; s.secure <- 0; s.rlen <- 0; s.rpos <- 0; s.timeout <- timeout_ms; s.state <- 0; s.counter <- 0;
+    $if (port == 0 || port > 65535 || host.len == 0) { $ret ERR_MAIL_CONNECT; }
+    $if (net_resolve_address(host, a[0:16], &fam) != 0) { $ret ERR_MAIL_CONNECT; }
+    $var: uint64 pi <- 0;
+    $while (pi < 16) { s.peer[pi] <- a[pi]; pi += 1; }
+    s.peer_family <- fam; s.peer_port <- port;
+    $if (net_socket_open(&s.sock, fam, SOCK_STREAM) != 0) { $ret ERR_MAIL_CONNECT; }
+    $if (net_socket_connect_timeout(&s.sock, fam, a[0:16], port, timeout_ms) != 0) { net_socket_close(&s.sock); $ret ERR_MAIL_CONNECT; }
+    s.open <- 1;
+    $ret MP_OK;
+}
+
+$fn:"mp_session_close"(&MpSession s) {
+    $if (s.open == 1) {
+        $if (s.secure == 1) { tls_stream_close(&mp_tls_slot, s.sock.fd); }
+        net_socket_close(&s.sock);
+    }
+    s.open <- 0; s.secure <- 0;
+    $ret;
+}
+
+$fn:"mp_session_tls_start"(&MpSession s, &[uint8] server_name, &[uint8] anchors) -> int64 {
+    $if (s.open != 1 || s.secure == 1 || s.rpos != s.rlen) { $ret ERR_MAIL_TLS; }
+    s.rpos <- 0; s.rlen <- 0;
+    tls_conn_init(&mp_tls_slot, 0);
+    tls_conn_set_server_name(&mp_tls_slot, server_name);
+    tls_conn_set_anchors(&mp_tls_slot, anchors);
+    mp_tls_slot.fd <- s.sock.fd;
+    $if (tls_stream_handshake(&mp_tls_slot, s.sock.fd, s.timeout) != 0) { $ret ERR_MAIL_TLS; }
+    s.secure <- 1;
+    $ret MP_OK;
+}
+
+$fn:"mp_session_write"(&MpSession s, &[uint8] data) -> int64 {
+    $if (s.open != 1) { $ret ERR_MAIL_DISCONNECTED; }
+    $if (s.secure == 1) { $if (tls_stream_write(&mp_tls_slot, s.sock.fd, data, s.timeout) != 0) { $ret ERR_MAIL_DISCONNECTED; } $ret MP_OK; }
+    $if (net_socket_send_all(&s.sock, data, s.timeout) != 0) { $ret ERR_MAIL_DISCONNECTED; }
+    $ret MP_OK;
+}
+
+# more bytes into the read buffer (compacted first)
+$fn:"mp_session_fill"(&MpSession s) -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $if (s.rpos > 0) {
+        $while (s.rpos + i < s.rlen) { s.rbuf[i] <- s.rbuf[s.rpos + i]; i += 1; }
+        s.rlen <- i; s.rpos <- 0;
+    }
+    $if (s.rlen >= 8192) { $ret ERR_MAIL_PROTOCOL; }
+    $if (s.secure == 1) {
+        st <- tls_stream_read(&mp_tls_slot, s.sock.fd, s.rbuf[s.rlen:8192], &n, s.timeout);
+        $if (st == ERR_TLS_HANDSHAKE_TIMEOUT) { $ret 2; }
+        $if (st == ERR_SSL_ZERO_RETURN || st == ERR_SSL_UNEXPECTED_EOF) { $ret ERR_MAIL_DISCONNECTED; }
+        $if (st != 0) { $ret ERR_MAIL_DISCONNECTED; }
+    } $else {
+        st <- net_socket_recv_timeout(&s.sock, s.rbuf[s.rlen:8192], &n, s.timeout);
+        $if (st == ERR_NET_TIMED_OUT) { $ret 2; }
+        $if (st != 0) { $ret ERR_MAIL_DISCONNECTED; }
+        $if (n == 0) { $ret ERR_MAIL_DISCONNECTED; }
+    }
+    s.rlen += n;
+    $ret MP_OK;
+}
+
+$fn:"mp_session_read_line"(&MpSession s, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 le <- 0;
+    $var: int64 st <- 0;
+    *n <- 0;
+    $loop {
+        i <- s.rpos;
+        $while (i < s.rlen && s.rbuf[i] != 10) { i += 1; }
+        $if (i < s.rlen) {
+            le <- i;
+            $if (le > s.rpos && s.rbuf[le - 1] == 13) { le -= 1; }
+            $if (le - s.rpos > out.len) { $ret ERR_MAIL_PROTOCOL; }
+            i <- 0;
+            $while (s.rpos + i < le) { out[i] <- s.rbuf[s.rpos + i]; i += 1; }
+            *n <- i;
+            i <- s.rpos + i;
+            $while (i < s.rlen && s.rbuf[i] != 10) { i += 1; }
+            s.rpos <- i + 1;
+            $ret MP_OK;
+        }
+        st <- mp_session_fill(s);
+        $if (st == 2) { $ret ERR_MAIL_DISCONNECTED; }
+        $if (st != 0) { $ret st; }
+    }
+    $ret ERR_MAIL_PROTOCOL;
+}
+
+$fn:"mp_session_read_exact"(&MpSession s, &[uint8] out) -> int64 {
+    $var: uint64 at <- 0;
+    $var: int64 st <- 0;
+    $while (at < out.len) {
+        $if (s.rpos < s.rlen) {
+            out[at] <- s.rbuf[s.rpos]; at += 1; s.rpos += 1;
+        } $else {
+            st <- mp_session_fill(s);
+            $if (st == 2) { $ret ERR_MAIL_DISCONNECTED; }
+            $if (st != 0) { $ret st; }
+        }
+    }
+    $ret MP_OK;
+}
+
+# up to out.len bytes: what is buffered, else one read; n is 0 only at the end of the stream (status MP_OK)
+$fn:"mp_session_read_some"(&MpSession s, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    *n <- 0;
+    $if (s.rpos >= s.rlen) {
+        st <- mp_session_fill(s);
+        $if (st == ERR_MAIL_DISCONNECTED) { $ret MP_OK; }
+        $if (st != 0) { $ret st; }
+    }
+    $while (i < out.len && s.rpos < s.rlen) { out[i] <- s.rbuf[s.rpos]; i += 1; s.rpos += 1; }
+    *n <- i;
+    $ret MP_OK;
+}

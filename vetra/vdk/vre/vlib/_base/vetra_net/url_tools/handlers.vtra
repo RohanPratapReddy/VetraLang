@@ -1,0 +1,109 @@
+$lang: 6;
+# handlers.vtra : opener handlers without a transport (doc sections 6 and 11): data: URLs (RFC 2397), file: URLs, urllib.response models, HTTP status failure, webbrowser command logic.
+#   $struct:UtData { mt_off mt_len base64 data_off }   ut_data_parse(&[uint8] url, &UtData d) -> int64    media type range (default text/plain;charset=US-ASCII is applied by ut_data_media_type)
+#   ut_data_decode(&[uint8] url, &[uint8] out, &uint64 len) -> int64   percent decoding, or base64 when flagged
+#   ut_file_url_path(&[uint8] url, &[uint8] out, &uint64 len) -> int64   local file: only (empty host or localhost), else ERR_URL_FILE_HOST
+#   $struct:UtResponse { code url_off url_len }   ut_response_ok(&UtResponse r) -> bool, ut_status_failure(uint64 code) -> int64 (ERR_URL_HTTP_STATUS for 400 and above, else 0)
+#   ut_browser_scheme_ok(&[uint8] scheme, bool allow_any) -> int64, ut_browser_next(&[uint8] list, &uint64 at, &uint64 s, &uint64 e) -> bool (BROWSER entries split at ':'),
+#   ut_browser_subst(&[uint8] cmd, &[uint8] url, &[uint8] out, &uint64 len) -> int64 (%s replaced, the URL appended when absent), ut_browser_get/open/open_new/open_new_tab -> ERR_URL_BROWSER_NOT_FOUND
+
+$import: ../../../stdlib/net/bytes;
+$import: ../../encoding/codec/baseenc;
+$import: ../../encoding/codec/percent;
+$import: ./errors;
+$import: ./parse;
+$import: ./quote;
+
+$struct:UtData {
+    uint64 mt_off;
+    uint64 mt_len;
+    uint64 base64;
+    uint64 data_off;
+}
+
+$fn:"ut_data_parse"(&[uint8] url, &UtData d) -> int64 {
+    $var: uint64 comma <- 5;
+    $var: uint64 mt_end <- 0;
+    $if (url.len < 5 || !net_istarts(url, "data:")) { $ret ERR_URL_INVALID; }
+    $while (comma < url.len && url[comma] != ',') { comma += 1; }
+    $if (comma >= url.len) { $ret ERR_URL_INVALID; }
+    d.base64 <- 0; d.mt_off <- 5; mt_end <- comma; d.data_off <- comma + 1;
+    $if (comma - 5 >= 7 && net_ieq(url[comma - 7:comma], ";base64")) { d.base64 <- 1; mt_end <- comma - 7; }
+    d.mt_len <- mt_end - 5;
+    $ret UT_OK;
+}
+
+$fn:"ut_data_media_type"(&[uint8] url, &UtData d) -> &[uint8] {
+    $if (d.mt_len == 0) { $ret "text/plain;charset=US-ASCII"; }
+    $ret url[d.mt_off:d.mt_off + d.mt_len];
+}
+
+$fn:"ut_data_decode"(&[uint8] url, &[uint8] out, &uint64 len) -> int64 {
+    $var: UtData d;
+    $var: EncError e;
+    $var: int64 n <- 0;
+    $var: int64 st <- ut_data_parse(url, &d);
+    $if (st != 0) { $ret st; }
+    $if (d.base64 == 1) {
+        n <- enc_b64_decode(url[d.data_off:url.len], out, &e);
+        $if (n < 0) { $ret ERR_URL_INVALID; }
+        *len <- n as uint64;
+        $ret UT_OK;
+    }
+    $ret ut_unquote(url[d.data_off:url.len], false, out, len);
+}
+
+$fn:"ut_file_url_path"(&[uint8] url, &[uint8] out, &uint64 len) -> int64 {
+    $var: UtParts p;
+    $var: int64 st <- ut_urlsplit(url, false, &p);
+    $if (st != 0) { $ret st; }
+    $if (p.has_scheme == 0 || !net_ieq(url[0:p.scheme_len], "file")) { $ret ERR_URL_INVALID; }
+    $if (p.has_netloc == 1 && p.netloc_len > 0 && !net_ieq(url[p.netloc_off:p.netloc_off + p.netloc_len], "localhost")) { $ret ERR_URL_FILE_HOST; }
+    $ret ut_unquote(url[p.path_off:p.path_off + p.path_len], false, out, len);
+}
+
+$struct:UtResponse {
+    uint64 code;
+    uint64 url_off;
+    uint64 url_len;
+}
+
+$fn:"ut_response_ok"(&UtResponse r) -> bool { $ret r.code >= 200 && r.code < 300; }
+$fn:"ut_status_failure"(uint64 code) -> int64 {
+    $if (code >= 400) { $ret ERR_URL_HTTP_STATUS; }
+    $ret UT_OK;
+}
+
+$fn:"ut_browser_scheme_ok"(&[uint8] scheme, bool allow_any) -> int64 {
+    $if (allow_any || net_ieq(scheme, "http") || net_ieq(scheme, "https") || net_ieq(scheme, "file")) { $ret UT_OK; }
+    $ret ERR_URL_BROWSER_SCHEME;
+}
+
+$fn:"ut_browser_next"(&[uint8] list, &uint64 at, &uint64 s, &uint64 e) -> bool {
+    $var: uint64 i <- *at;
+    $if (i > list.len) { $ret false; }
+    *s <- i;
+    $while (i < list.len && list[i] != ':') { i += 1; }
+    *e <- i;
+    *at <- i + 1;
+    $ret true;
+}
+
+$fn:"ut_browser_subst"(&[uint8] cmd, &[uint8] url, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 i <- 0;
+    $var: uint64 used <- 0;
+    net_out_init(&w, out);
+    $while (i < cmd.len) {
+        $if (cmd[i] == '%' && i + 1 < cmd.len && cmd[i + 1] == 's') { net_out_str(&w, url); used <- 1; i += 2; }
+        $else { net_out_byte(&w, cmd[i] as uint64); i += 1; }
+    }
+    $if (used == 0) { net_out_byte(&w, ' '); net_out_str(&w, url); }
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"ut_browser_get"(&[uint8] name) -> int64 { $ret ERR_URL_BROWSER_NOT_FOUND; }
+$fn:"ut_browser_open"(&[uint8] url, uint64 new_kind, bool autoraise) -> int64 { $ret ERR_URL_BROWSER_NOT_FOUND; }
+$fn:"ut_browser_open_new"(&[uint8] url) -> int64 { $ret ERR_URL_BROWSER_NOT_FOUND; }
+$fn:"ut_browser_open_new_tab"(&[uint8] url) -> int64 { $ret ERR_URL_BROWSER_NOT_FOUND; }

@@ -1,0 +1,99 @@
+$lang: 6;
+# container.vtra : adapters of the records and messages of url_tools to the unified value container (docs/conventions/unified-value-container-format.md section 15).
+# Each record is one sequential struct (std/core/value_container/record): child 1 the schema name (text), child 2 the version (uint 1), then the fields in the order of the
+# parameter list; text fields are utf8 text, byte fields are opaque byte runs. Decoding verifies the whole value with the limits of the receiver first; a wrong schema, a
+# wrong field kind, missing or trailing children are refused. Statuses are ERR_VALUE_CONTAINER_* (band E14900 .. E14929). Sealing and encryption of the result:
+# value_container seal_value / envelope functions (crypto facing names in std/crypto/secure_transport/container).
+# encode: (&ValueLimits lim, fields..., &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> status
+# decode: (&ValueLimits lim, &[uint8] buf, uint64 start, outs (a byte or text field gives a slice and <field>_len), &uint64 end) -> status
+#   adapters: parts, response
+$import: ../../encoding/value_container/base/errors;
+$import: ../../encoding/value_container/base/format/limits;
+$import: ../../encoding/value_container/base/records/record;
+
+$fn:"url_tools_container_schema_put"(&ValueLimits lim, &RecordWriter w, &[uint8] body, &[uint8] name) {
+    value_container_record_put_text(lim, w, body, name);
+    value_container_record_put_uint(lim, w, body, 1);
+    $ret;
+}
+
+$fn:"url_tools_container_schema_check"(&ValueLimits lim, &[uint8] buf, &RecordReader rd, &[uint8] name) -> int64 {
+    $var: Arr[uint8:48] got;
+    $var: uint64 len <- 0;
+    $var: uint64 ver <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 s <- value_container_record_next_text(lim, buf, rd, got[0:48], &len);
+    $if (s != 0) { $ret s; }
+    $if (len != name.len) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+    $while (i < len) {
+        $if (got[i] != name[i]) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+        i += 1;
+    }
+    s <- value_container_record_next_uint(lim, buf, rd, &ver);
+    $if (s != 0) { $ret s; }
+    $if (ver != 1) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+    $ret VALUE_CONTAINER_OK;
+}
+
+$fn:"url_tools_container_parts_encode"(&ValueLimits lim, &[uint8] scheme, &[uint8] netloc, &[uint8] path, &[uint8] params, &[uint8] query, &[uint8] fragment, uint64 present, &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    url_tools_container_schema_put(lim, &w, scratch, "url_tools_parts");
+    value_container_record_put_text(lim, &w, scratch, scheme);
+    value_container_record_put_text(lim, &w, scratch, netloc);
+    value_container_record_put_text(lim, &w, scratch, path);
+    value_container_record_put_text(lim, &w, scratch, params);
+    value_container_record_put_text(lim, &w, scratch, query);
+    value_container_record_put_text(lim, &w, scratch, fragment);
+    value_container_record_put_uint(lim, &w, scratch, present);
+    $ret value_container_record_finish(lim, &w, scratch, dst, start, end);
+}
+
+$fn:"url_tools_container_parts_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &[uint8] scheme, &uint64 scheme_len, &[uint8] netloc, &uint64 netloc_len, &[uint8] path, &uint64 path_len, &[uint8] params, &uint64 params_len, &[uint8] query, &uint64 query_len, &[uint8] fragment, &uint64 fragment_len, &uint64 present, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- url_tools_container_schema_check(lim, buf, &rd, "url_tools_parts");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, scheme, scheme_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, netloc, netloc_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, path, path_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, params, params_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, query, query_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, fragment, fragment_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, present);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}
+
+$fn:"url_tools_container_response_encode"(&ValueLimits lim, &[uint8] url, uint64 status, &[uint8] body, &[uint8] scratch, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    url_tools_container_schema_put(lim, &w, scratch, "url_tools_response");
+    value_container_record_put_text(lim, &w, scratch, url);
+    value_container_record_put_uint(lim, &w, scratch, status);
+    value_container_record_put_bytes(lim, &w, scratch, body);
+    $ret value_container_record_finish(lim, &w, scratch, dst, start, end);
+}
+
+$fn:"url_tools_container_response_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &[uint8] url, &uint64 url_len, &uint64 status, &[uint8] body, &uint64 body_len, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- url_tools_container_schema_check(lim, buf, &rd, "url_tools_response");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, url, url_len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, status);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_bytes(lim, buf, &rd, body, body_len);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}
+

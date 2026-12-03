@@ -1,0 +1,228 @@
+$lang: 6;
+# codec.vtra : email.base64mime, email.quoprimime, encoded words, RFC 2231, charset encodings (doc section 2.2 and 2.1).
+#   CHARSET_NONE 0, CHARSET_QP 1, CHARSET_BASE64 2, CHARSET_SHORTEST 3; mp_charset_header_encoding(&[uint8] name) -> uint64, mp_charset_body_encoding(name) -> uint64, mp_charset_output(name) -> &[uint8] (canonical name)
+#   MAX_LINE_LEN 78
+#   mp_b64_header_length(uint64 n) -> uint64, mp_b64_header_encode(&[uint8] data, &[uint8] charset, &[uint8] out, &uint64 len) -> int64 ("=?charset?b?...?="), mp_b64_body_encode(&[uint8] data, &[uint8] out, &uint64 len) -> int64 (76 column lines, LF)
+#   mp_b64_decode(&[uint8] s, &[uint8] out, &uint64 len) -> int64
+#   mp_qp_header_check(uint64 c) -> bool, mp_qp_body_check(uint64 c) -> bool, mp_qp_header_length(&[uint8] s) -> uint64, mp_qp_body_length(&[uint8] s) -> uint64
+#   mp_qp_header_encode(&[uint8] s, &[uint8] charset, &[uint8] out, &uint64 len) -> int64 ("=?charset?q?...?="), mp_qp_body_encode(&[uint8] s, &[uint8] out, &uint64 len) -> int64 (soft breaks at 76), mp_qp_decode(&[uint8] s, bool header, &[uint8] out, &uint64 len) -> int64
+#   mp_ew_parse(&[uint8] w, &uint64 cs_end, &uint64 kind, &uint64 text_start, &uint64 text_end) -> bool    one encoded word =?cs?B|Q?text?=  (charset is w[2:cs_end])
+#   mp_ew_decode(&[uint8] w, &[uint8] out, &uint64 len) -> int64
+#   mp_rfc2231_split(&[uint8] s, &uint64 cs_end, &uint64 lang_s, &uint64 lang_e, &uint64 val_s) -> bool, mp_rfc2231_decode_value(&[uint8] v, &[uint8] out, &uint64 len) -> int64, mp_rfc2231_encode(&[uint8] v, &[uint8] charset, &[uint8] lang, &[uint8] out, &uint64 len) -> int64
+
+$import: ../../../stdlib/net/bytes;
+$import: ../../encoding/codec/baseenc;
+$import: ../url_tools/quote;
+$import: ./errors;
+
+$const: uint64 CHARSET_NONE <- 0;
+$const: uint64 CHARSET_QP <- 1;
+$const: uint64 CHARSET_BASE64 <- 2;
+$const: uint64 CHARSET_SHORTEST <- 3;
+$const: uint64 MAX_LINE_LEN <- 78;
+
+$fn:"mp_charset_header_encoding"(&[uint8] n) -> uint64 {
+    $if (net_ieq(n, "us-ascii") || net_ieq(n, "ascii")) { $ret CHARSET_NONE; }
+    $if (net_ieq(n, "utf-8") || net_ieq(n, "utf8")) { $ret CHARSET_SHORTEST; }
+    $if (net_istarts(n, "iso-8859-") || net_ieq(n, "latin_1") || net_ieq(n, "latin-1") || net_istarts(n, "windows-") || net_ieq(n, "koi8-r")) { $ret CHARSET_QP; }
+    $ret CHARSET_BASE64;
+}
+
+$fn:"mp_charset_body_encoding"(&[uint8] n) -> uint64 {
+    $if (net_ieq(n, "us-ascii") || net_ieq(n, "ascii")) { $ret CHARSET_NONE; }
+    $if (net_istarts(n, "iso-8859-") || net_ieq(n, "latin_1") || net_ieq(n, "latin-1") || net_istarts(n, "windows-") || net_ieq(n, "koi8-r")) { $ret CHARSET_QP; }
+    $ret CHARSET_BASE64;
+}
+
+$fn:"mp_charset_output"(&[uint8] n) -> &[uint8] {
+    $if (net_ieq(n, "ascii") || net_ieq(n, "us-ascii") || net_ieq(n, "646")) { $ret "us-ascii"; }
+    $if (net_ieq(n, "utf8") || net_ieq(n, "utf-8")) { $ret "utf-8"; }
+    $if (net_ieq(n, "latin_1") || net_ieq(n, "latin-1") || net_ieq(n, "latin1") || net_ieq(n, "iso8859-1") || net_ieq(n, "iso-8859-1")) { $ret "iso-8859-1"; }
+    $ret n;
+}
+
+$fn:"mp_b64_header_length"(uint64 n) -> uint64 { $ret ((n + 2) // 3) * 4; }
+
+$fn:"mp_b64_encode_raw"(&[uint8] data, &[uint8] out) -> int64 {
+    $var: EncError e;
+    $ret enc_b64_encode(data, false, out, &e);
+}
+
+$fn:"mp_b64_header_encode"(&[uint8] data, &[uint8] charset, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: Arr[uint8:1024] tmp;
+    $var: int64 n <- 0;
+    net_out_init(&w, out);
+    n <- mp_b64_encode_raw(data, tmp[0:1024]);
+    $if (n < 0) { $ret ERR_MAIL_SHORT_BUFFER; }
+    net_out_str(&w, "=?"); net_out_str(&w, charset); net_out_str(&w, "?b?"); net_out_str(&w, tmp[0:n as uint64]); net_out_str(&w, "?=");
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"mp_b64_body_encode"(&[uint8] data, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: Arr[uint8:128] tmp;
+    $var: uint64 i <- 0;
+    $var: uint64 take <- 0;
+    $var: int64 n <- 0;
+    net_out_init(&w, out);
+    $while (i < data.len) {
+        take <- data.len - i;
+        $if (take > 57) { take <- 57; }
+        n <- mp_b64_encode_raw(data[i:i + take], tmp[0:128]);
+        $if (n < 0) { $ret ERR_MAIL_SHORT_BUFFER; }
+        net_out_str(&w, tmp[0:n as uint64]); net_out_byte(&w, 10);
+        i += take;
+    }
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"mp_b64_decode"(&[uint8] s, &[uint8] out, &uint64 len) -> int64 {
+    $var: EncError e;
+    $var: int64 n <- enc_b64_decode(s, out, &e);
+    $if (n < 0) { $ret ERR_MAIL_CHARSET; }
+    *len <- n as uint64;
+    $ret MP_OK;
+}
+
+$fn:"mp_qp_header_check"(uint64 c) -> bool {
+    $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '!' || c == '*' || c == '+' || c == '/' || c == ' ';
+}
+
+$fn:"mp_qp_body_check"(uint64 c) -> bool {
+    $ret (c >= 32 && c <= 126 && c != '=');
+}
+
+$fn:"mp_qp_header_length"(&[uint8] s) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < s.len) { $if (mp_qp_header_check(s[i] as uint64)) { n += 1; } $else { n += 3; } i += 1; }
+    $ret n;
+}
+
+$fn:"mp_qp_body_length"(&[uint8] s) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < s.len) { $if (mp_qp_body_check(s[i] as uint64)) { n += 1; } $else { n += 3; } i += 1; }
+    $ret n;
+}
+
+$fn:"mp_qp_hex"(&NetOut w, uint64 c) {
+    net_out_byte(w, '=');
+    net_out_byte(w, ut_hex_digit(c >&s 4)); net_out_byte(w, ut_hex_digit(c & 15));
+    $ret;
+}
+
+$fn:"mp_qp_header_encode"(&[uint8] s, &[uint8] charset, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    net_out_init(&w, out);
+    net_out_str(&w, "=?"); net_out_str(&w, charset); net_out_str(&w, "?q?");
+    $while (i < s.len) {
+        c <- s[i] as uint64;
+        $if (c == ' ') { net_out_byte(&w, '_'); }
+        $else $if (mp_qp_header_check(c)) { net_out_byte(&w, c); }
+        $else { mp_qp_hex(&w, c); }
+        i += 1;
+    }
+    net_out_str(&w, "?=");
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"mp_qp_body_encode"(&[uint8] s, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 col <- 0;
+    $var: uint64 tok <- 0;
+    $var: uint64 eol <- 0;
+    net_out_init(&w, out);
+    $while (i < s.len) {
+        c <- s[i] as uint64;
+        eol <- 0;
+        $if (c == 10) { net_out_byte(&w, 10); col <- 0; i += 1; $continue; }
+        $if (c == 13 && i + 1 < s.len && s[i + 1] == 10) { net_out_byte(&w, 13); net_out_byte(&w, 10); col <- 0; i += 2; $continue; }
+        $if ((c == ' ' || c == 9) && (i + 1 == s.len || s[i + 1] == 10 || s[i + 1] == 13)) { eol <- 1; }
+        tok <- 1;
+        $if (eol == 1 || !(mp_qp_body_check(c) || c == ' ' || c == 9)) { tok <- 3; }
+        $if (col + tok > 75 && !(i + 1 < s.len && s[i + 1] == 10 && col + tok <= 76)) { net_out_byte(&w, '='); net_out_byte(&w, 10); col <- 0; }
+        $if (tok == 1) { net_out_byte(&w, c); } $else { mp_qp_hex(&w, c); }
+        col += tok; i += 1;
+    }
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"mp_qp_decode"(&[uint8] s, bool header, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 i <- 0;
+    $var: int64 h <- 0;
+    $var: int64 l <- 0;
+    net_out_init(&w, out);
+    $while (i < s.len) {
+        $if (s[i] == '=') {
+            $if (i + 1 < s.len && s[i + 1] == 10) { i += 2; $continue; }
+            $if (i + 2 < s.len && s[i + 1] == 13 && s[i + 2] == 10) { i += 3; $continue; }
+            $if (i + 2 < s.len) {
+                h <- net_hexval(s[i + 1] as uint64); l <- net_hexval(s[i + 2] as uint64);
+                $if (h >= 0 && l >= 0) { net_out_byte(&w, (h * 16 + l) as uint64); i += 3; $continue; }
+            }
+        }
+        $if (header && s[i] == '_') { net_out_byte(&w, ' '); } $else { net_out_byte(&w, s[i] as uint64); }
+        i += 1;
+    }
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+$fn:"mp_ew_parse"(&[uint8] w, &uint64 cs_end, &uint64 kind, &uint64 ts, &uint64 te) -> bool {
+    $var: uint64 i <- 2;
+    $if (w.len < 8 || w[0] != '=' || w[1] != '?' || w[w.len - 2] != '?' || w[w.len - 1] != '=') { $ret false; }
+    $while (i < w.len && w[i] != '?') { i += 1; }
+    $if (i + 3 >= w.len || w[i + 2] != '?') { $ret false; }
+    *cs_end <- i;
+    *kind <- net_upper(w[i + 1] as uint64);
+    $if (*kind != 'B' && *kind != 'Q') { $ret false; }
+    *ts <- i + 3; *te <- w.len - 2;
+    $ret *ts <= *te;
+}
+
+$fn:"mp_ew_decode"(&[uint8] w, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 ce <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 ts <- 0;
+    $var: uint64 te <- 0;
+    $if (!mp_ew_parse(w, &ce, &kind, &ts, &te)) { $ret ERR_MAIL_PARSE; }
+    $if (kind == 'B') { $ret mp_b64_decode(w[ts:te], out, len); }
+    $ret mp_qp_decode(w[ts:te], true, out, len);
+}
+
+# RFC 2231 value "charset'language'percent-text": cs is v[0:cs_end], language v[lang_s:lang_e], the text starts at val_s
+$fn:"mp_rfc2231_split"(&[uint8] s, &uint64 cs_end, &uint64 ls, &uint64 le, &uint64 vs) -> bool {
+    $var: int64 a <- net_find(s, "'", 0);
+    $var: int64 b <- 0;
+    $if (a < 0) { $ret false; }
+    b <- net_find(s, "'", a as uint64 + 1);
+    $if (b < 0) { $ret false; }
+    *cs_end <- a as uint64; *ls <- a as uint64 + 1; *le <- b as uint64; *vs <- b as uint64 + 1;
+    $ret true;
+}
+
+$fn:"mp_rfc2231_decode_value"(&[uint8] v, &[uint8] out, &uint64 len) -> int64 {
+    $ret ut_unquote(v, false, out, len);
+}
+
+$fn:"mp_rfc2231_encode"(&[uint8] v, &[uint8] charset, &[uint8] lang, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: Arr[uint8:1024] tmp;
+    $var: uint64 n <- 0;
+    net_out_init(&w, out);
+    $if (ut_quote(v, "", false, tmp[0:1024], &n) != 0) { $ret ERR_MAIL_SHORT_BUFFER; }
+    net_out_str(&w, charset); net_out_byte(&w, 39); net_out_str(&w, lang); net_out_byte(&w, 39); net_out_str(&w, tmp[0:n]);
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}

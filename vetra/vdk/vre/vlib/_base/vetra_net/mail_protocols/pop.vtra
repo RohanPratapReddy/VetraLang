@@ -1,0 +1,181 @@
+$lang: 6;
+# pop.vtra : poplib logic without a socket (doc section 4): ports, reply status, STAT and LIST lines, multi line bodies, command lines.
+#   POP_PORT 110, POPS_PORT 995
+#   mp_pop_status(&[uint8] line, &uint64 text_start) -> int64    0 for "+OK", ERR_MAIL_POP_ERR for "-ERR", ERR_MAIL_PROTOCOL otherwise
+#   mp_pop_stat(&[uint8] line, &uint64 count, &uint64 octets) -> int64    "+OK 2 320", mp_pop_list_item(&[uint8] line, &uint64 n, &uint64 octets) -> int64    "1 120"
+#   mp_pop_body(&[uint8] data, &[uint8] out, &uint64 len, &uint64 consumed) -> int64    multi line response after the status line: dot unstuffing, ends at ".\r\n" (1 when more data is needed)
+#   mp_pop_cmd(&[uint8] cmd, &[uint8] arg, &[uint8] out, &uint64 len) -> int64,
+#   client over an MpSession: mp_pop_connect(&MpSession s, host, port, timeout_ms) -> int64 (greeting must be +OK; its <timestamp> is kept for APOP), mp_pop_command(&MpSession s, cmd, arg, &[uint8] line, &uint64 n) -> int64 (status line), mp_pop_login(&MpSession s, user, password, bool allow_plaintext) -> int64
+#   (USER and PASS; ERR_MAIL_AUTH on a plaintext link without the grant), mp_pop_apop_allowed() -> int64 (policy refusal ERR_MAIL_AUTH: APOP needs MD5, which this library does not offer; USER and PASS over TLS is the login),
+#   mp_pop_client_stat(&MpSession s, &uint64 count, &uint64 octets) -> int64, mp_pop_retr(&MpSession s, uint64 which, &[uint8] out, &uint64 n) -> int64 (dot unstuffed, lines joined with CRLF), mp_pop_dele(&MpSession s, uint64 which) -> int64, mp_pop_quit(&MpSession s) -> int64
+
+$import: ../../../stdlib/net/bytes;
+$import: ./errors;
+$import: ./session;
+
+$const: uint64 POP_PORT <- 110;
+$const: uint64 POPS_PORT <- 995;
+
+$fn:"mp_pop_status"(&[uint8] line, &uint64 ts) -> int64 {
+    $if (line.len >= 3 && net_starts(line, "+OK")) { *ts <- 3; $if (line.len > 3 && line[3] == ' ') { *ts <- 4; } $ret MP_OK; }
+    $if (line.len >= 4 && net_starts(line, "-ERR")) { *ts <- 4; $if (line.len > 4 && line[4] == ' ') { *ts <- 5; } $ret ERR_MAIL_POP_ERR; }
+    $ret ERR_MAIL_PROTOCOL;
+}
+
+$fn:"mp_pop_two_numbers"(&[uint8] s, &uint64 a, &uint64 b) -> bool {
+    $var: &[uint8] t <- net_trim(s);
+    $var: uint64 i <- 0;
+    $while (i < t.len && t[i] != ' ') { i += 1; }
+    $if (i >= t.len) { $ret false; }
+    $ret net_parse_dec(t[0:i], a) && net_parse_dec(net_trim(t[i + 1:t.len]), b);
+}
+
+$fn:"mp_pop_stat"(&[uint8] line, &uint64 count, &uint64 octets) -> int64 {
+    $var: uint64 ts <- 0;
+    $var: int64 st <- mp_pop_status(line, &ts);
+    $var: uint64 e <- line.len;
+    $if (st != 0) { $ret st; }
+    $while (e > ts && (line[e - 1] == 13 || line[e - 1] == 10)) { e -= 1; }
+    $if (!mp_pop_two_numbers(line[ts:e], count, octets)) { $ret ERR_MAIL_PROTOCOL; }
+    $ret MP_OK;
+}
+
+$fn:"mp_pop_list_item"(&[uint8] line, &uint64 n, &uint64 octets) -> int64 {
+    $var: uint64 e <- line.len;
+    $while (e > 0 && (line[e - 1] == 13 || line[e - 1] == 10)) { e -= 1; }
+    $if (!mp_pop_two_numbers(line[0:e], n, octets)) { $ret ERR_MAIL_PROTOCOL; }
+    $ret MP_OK;
+}
+
+$fn:"mp_pop_body"(&[uint8] data, &[uint8] out, &uint64 len, &uint64 consumed) -> int64 {
+    $var: NetOut w;
+    $var: uint64 p <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 le <- 0;
+    $var: uint64 s <- 0;
+    net_out_init(&w, out);
+    $while (p < data.len) {
+        e <- p;
+        $while (e < data.len && data[e] != 10) { e += 1; }
+        $if (e >= data.len) { $ret 1; }
+        le <- e; $if (le > p && data[le - 1] == 13) { le -= 1; }
+        $if (le - p == 1 && data[p] == '.') { *len <- w.pos; *consumed <- e + 1; $ret net_out_status(&w); }
+        s <- p;
+        $if (le - p >= 2 && data[p] == '.' && data[p + 1] == '.') { s <- p + 1; }
+        net_out_str(&w, data[s:le]); net_out_byte(&w, 10);
+        p <- e + 1;
+    }
+    $ret 1;
+}
+
+$fn:"mp_pop_cmd"(&[uint8] cmd, &[uint8] arg, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 i <- 0;
+    $while (i < arg.len) { $if (arg[i] == 13 || arg[i] == 10) { $ret ERR_MAIL_PROTOCOL; } i += 1; }
+    net_out_init(&w, out);
+    net_out_str(&w, cmd);
+    $if (arg.len > 0) { net_out_byte(&w, ' '); net_out_str(&w, arg); }
+    net_out_str(&w, "\r\n");
+    *len <- w.pos;
+    $ret net_out_status(&w);
+}
+
+# APOP is refused by policy: it needs MD5, which is not part of this library; mp_pop_login (USER and PASS, with the plaintext rule) is the supported login
+$fn:"mp_pop_apop_allowed"() -> int64 { $ret ERR_MAIL_AUTH; }
+
+$fn:"mp_pop_read_status"(&MpSession s, &[uint8] line, &uint64 n) -> int64 {
+    $var: uint64 ts <- 0;
+    $var: int64 st <- mp_session_read_line(s, line, n);
+    $if (st != 0) { $ret st; }
+    $ret mp_pop_status(line[0:*n], &ts);
+}
+
+$fn:"mp_pop_connect"(&MpSession s, &[uint8] host, uint64 port, int64 timeout_ms) -> int64 {
+    $var: Arr[uint8:1024] line;
+    $var: uint64 n <- 0;
+    $var: int64 st <- mp_session_connect(s, host, port, timeout_ms);
+    $if (st != 0) { $ret st; }
+    st <- mp_pop_read_status(s, line[0:1024], &n);
+    $if (st != 0) { mp_session_close(s); $ret ERR_MAIL_CONNECT; }
+    s.state <- 1;
+    $ret MP_OK;
+}
+
+$fn:"mp_pop_command"(&MpSession s, &[uint8] cmd, &[uint8] arg, &[uint8] line, &uint64 n) -> int64 {
+    $var: Arr[uint8:600] out;
+    $var: uint64 len <- 0;
+    $var: int64 st <- mp_pop_cmd(cmd, arg, out[0:600], &len);
+    $if (st != 0) { $ret st; }
+    st <- mp_session_write(s, out[0:len]);
+    $if (st != 0) { $ret st; }
+    $ret mp_pop_read_status(s, line, n);
+}
+
+$fn:"mp_pop_login"(&MpSession s, &[uint8] user, &[uint8] password, bool allow_plaintext) -> int64 {
+    $var: Arr[uint8:1024] line;
+    $var: uint64 n <- 0;
+    $var: bool secure <- s.secure == 1;
+    $var: int64 st <- 0;
+    $if (!secure && !allow_plaintext) { $ret ERR_MAIL_AUTH; }
+    st <- mp_pop_command(s, "USER", user, line[0:1024], &n);
+    $if (st != 0) { $ret ERR_MAIL_AUTH; }
+    st <- mp_pop_command(s, "PASS", password, line[0:1024], &n);
+    $if (st != 0) { $ret ERR_MAIL_AUTH; }
+    s.state <- 2;
+    $ret MP_OK;
+}
+
+$fn:"mp_pop_client_stat"(&MpSession s, &uint64 count, &uint64 octets) -> int64 {
+    $var: Arr[uint8:1024] line;
+    $var: uint64 n <- 0;
+    $var: int64 st <- mp_pop_command(s, "STAT", "", line[0:1024], &n);
+    $if (st != 0) { $ret st; }
+    $ret mp_pop_stat(line[0:n], count, octets);
+}
+
+$fn:"mp_pop_retr"(&MpSession s, uint64 which, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:1024] line;
+    $var: Arr[uint8:24] num;
+    $var: NetOut w;
+    $var: uint64 ln <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $var: bool over <- false;
+    *n <- 0;
+    net_out_init(&w, num[0:24]); net_out_dec(&w, which);
+    st <- mp_pop_command(s, "RETR", num[0:w.pos], line[0:1024], &ln);
+    $if (st != 0) { $ret st; }
+    $loop {
+        st <- mp_session_read_line(s, line[0:1024], &ln);
+        $if (st != 0) { $ret st; }
+        $if (ln == 1 && line[0] == '.') { $break; }
+        i <- 0;
+        $if (ln >= 2 && line[0] == '.' && line[1] == '.') { i <- 1; }
+        $if (at + (ln - i) + 2 > out.len) { over <- true; }
+        $else {
+            $while (i < ln) { out[at] <- line[i]; at += 1; i += 1; }
+            out[at] <- 13; out[at + 1] <- 10; at += 2;
+        }
+    }
+    $if (over) { $ret ERR_MAIL_SHORT_BUFFER; }
+    *n <- at;
+    $ret MP_OK;
+}
+
+$fn:"mp_pop_dele"(&MpSession s, uint64 which) -> int64 {
+    $var: Arr[uint8:1024] line;
+    $var: Arr[uint8:24] num;
+    $var: NetOut w;
+    $var: uint64 n <- 0;
+    net_out_init(&w, num[0:24]); net_out_dec(&w, which);
+    $ret mp_pop_command(s, "DELE", num[0:w.pos], line[0:1024], &n);
+}
+
+$fn:"mp_pop_quit"(&MpSession s) -> int64 {
+    $var: Arr[uint8:1024] line;
+    $var: uint64 n <- 0;
+    $var: int64 st <- mp_pop_command(s, "QUIT", "", line[0:1024], &n);
+    mp_session_close(s);
+    $ret st;
+}
