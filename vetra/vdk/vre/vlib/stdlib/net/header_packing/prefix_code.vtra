@@ -1,0 +1,119 @@
+$lang: 6;
+# prefix_code.vtra : the canonical prefix code of header block compression (RFC 7541 appendix B). Only the code length
+# of each symbol is stored: the code is canonical (shorter codes first, equal lengths in symbol order), so the code
+# words follow from the lengths. Symbol 256 ends a string and may not appear inside one.
+
+$enum: PackError : uint8 { ERR_PACK_TRUNCATED = 0, ERR_PACK_FORMAT = 1, ERR_PACK_LIMIT = 2 }
+
+$const: $arr[uint8, 257] PACK_CODE_LENGTHS <- [
+    13, 23, 28, 28, 28, 28, 28, 28, 28, 24, 30, 28, 28, 30, 28, 28, 28, 28, 28, 28, 28, 28, 30, 28,
+    28, 28, 28, 28, 28, 28, 28, 28, 6, 10, 10, 12, 13, 6, 8, 11, 10, 10, 8, 11, 8, 6, 6, 6,
+    5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 7, 8, 15, 6, 12, 10, 13, 6, 7, 7, 7, 7, 7, 7,
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 8, 7, 8, 13, 19, 13, 14, 6,
+    15, 5, 6, 5, 6, 5, 6, 6, 6, 5, 7, 7, 6, 6, 6, 5, 6, 7, 6, 5, 5, 6, 7, 7,
+    7, 7, 7, 15, 11, 14, 13, 28, 20, 22, 20, 20, 22, 22, 22, 23, 22, 23, 23, 23, 23, 23, 24, 23,
+    24, 24, 22, 23, 24, 23, 23, 23, 23, 21, 22, 23, 22, 23, 23, 24, 22, 21, 20, 22, 22, 23, 23, 21,
+    23, 22, 22, 24, 21, 22, 23, 23, 21, 21, 22, 21, 23, 22, 23, 23, 20, 22, 22, 22, 23, 22, 22, 23,
+    26, 26, 20, 19, 22, 23, 22, 25, 26, 26, 26, 27, 27, 26, 24, 25, 19, 21, 26, 27, 27, 26, 27, 24,
+    21, 21, 26, 26, 28, 27, 27, 27, 20, 24, 20, 21, 22, 21, 21, 23, 22, 22, 25, 25, 24, 24, 26, 23,
+    26, 27, 26, 26, 27, 27, 27, 27, 27, 28, 27, 27, 27, 27, 27, 26, 30
+];
+
+# symbols in code order, and for each length how many symbols have it
+$struct: PackCode {
+    $list[uint64] counts;
+    $list[uint64] sorted;
+    $list[uint64] words;
+}
+
+$fn: pack_code_build() -> PackCode {
+    $var: PackCode c;
+    $var: uint64 n <- 0;
+    $for (i in 0..257) { c.words.push(0); }
+    $while (n <= 30) {
+        $var: uint64 here <- 0;
+        $for (s in 0..257) { $if (PACK_CODE_LENGTHS[s] as uint64 == n) { c.sorted.push(s as uint64); here <- here + 1; } }
+        c.counts.push(here);
+        n <- n + 1;
+    }
+    $var: uint64 word <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 bits <- 1;
+    $while (bits <= 30) {
+        word <- word <&s 1;
+        $var: uint64 k <- 0;
+        $while (k < c.counts[bits]) {
+            c.words[c.sorted[at]] <- word;
+            word <- word + 1;
+            at <- at + 1;
+            k <- k + 1;
+        }
+        bits <- bits + 1;
+    }
+    $ret c;
+}
+
+# decodes data[from .. from + count] and appends the bytes to out; limit bounds the output
+$fn: pack_text_decode(c: &PackCode, data: &[uint8], from: uint64, count: uint64, limit: uint64, out: &mut $list[uint8]) -> Result[bool, PackError] {
+    $if (from > data.len() || count > data.len() - from) { $ret Err(PackError::ERR_PACK_TRUNCATED); }
+    $var: uint64 word <- 0;
+    $var: uint64 bits <- 0;
+    $var: uint64 first <- 0;
+    $var: uint64 offset <- 0;
+    $var: uint64 ones <- 0;
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $var: uint64 octet <- data[from + i] as uint64;
+        $var: uint64 b <- 0;
+        $while (b < 8) {
+            $var: uint64 bit <- (octet >&s (7 - b)) & 1;
+            word <- (word <&s 1) | bit;
+            bits <- bits + 1;
+            ones <- ones + bit;
+            first <- first <&s 1;
+            $var: uint64 here <- c.counts[bits];
+            $if (word >= first && word - first < here) {
+                $var: uint64 symbol <- c.sorted[offset + (word - first)];
+                $if (symbol == 256) { $ret Err(PackError::ERR_PACK_FORMAT); }
+                $if (out.len() >= limit) { $ret Err(PackError::ERR_PACK_LIMIT); }
+                out.push(symbol as uint8);
+                word <- 0; bits <- 0; first <- 0; offset <- 0; ones <- 0;
+            } $else {
+                first <- first + here;
+                offset <- offset + here;
+                $if (bits >= 30) { $ret Err(PackError::ERR_PACK_FORMAT); }
+            }
+            b <- b + 1;
+        }
+        i <- i + 1;
+    }
+    # padding is at most seven bits, all of them ones (the start of the end symbol)
+    $if (bits > 7 || ones != bits) { $ret Err(PackError::ERR_PACK_FORMAT); }
+    $ret Ok(true);
+}
+
+$fn: pack_text_encoded_length(c: &PackCode, text: &[uint8]) -> uint64 {
+    $var: uint64 bits <- 0;
+    $var: uint64 i <- 0;
+    $while (i < text.len()) { bits <- bits + PACK_CODE_LENGTHS[text[i] as uint64] as uint64; i <- i + 1; }
+    $ret (bits + 7) // 8;
+}
+
+$fn: pack_text_encode(c: &PackCode, text: &[uint8], out: &mut $list[uint8]) -> void {
+    $var: uint64 held <- 0;
+    $var: uint64 bits <- 0;
+    $var: uint64 i <- 0;
+    $while (i < text.len()) {
+        $var: uint64 s <- text[i] as uint64;
+        $var: uint64 n <- PACK_CODE_LENGTHS[s] as uint64;
+        held <- (held <&s n) | c.words[s];
+        bits <- bits + n;
+        $while (bits >= 8) {
+            bits <- bits - 8;
+            out.push(((held >&s bits) & 255) as uint8);
+        }
+        held <- held & ((1 <&s bits) - 1);
+        i <- i + 1;
+    }
+    $if (bits > 0) { out.push((((held <&s (8 - bits)) | ((1 <&s (8 - bits)) - 1)) & 255) as uint8); }
+}
