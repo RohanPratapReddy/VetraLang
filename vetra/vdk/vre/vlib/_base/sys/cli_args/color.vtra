@@ -1,0 +1,69 @@
+$lang: 6;
+# cli_args/color.vtra : coloured help (doc 4.6, ArgumentParser color) with the rules of can_colorize: PYTHON_COLORS 0 or 1 decide first, then a non empty NO_COLOR is off,
+# a non empty FORCE_COLOR is on, TERM dumb is off, otherwise the descriptor must be a terminal.
+#   cli_color_decide(has_python_colors, python_colors_is_one, python_colors_is_zero, no_color_set, force_color_set, term_is_dumb, is_tty) -> bool
+#   cli_color_help(bool on, int64 fd) -> bool        on and the environment (read from the process) allow colour on fd
+#   cli_color_help_text(&DebugTx tx, &[uint8] plain)  copy of plain help with the usage label and the section headings in bold blue (ESC[1;34m ... ESC[0m)
+$import: ./errors;
+$import: ./text;
+$import: ../../stdio/direct;
+$import: ../../diag/debug/textout;
+
+$fn:"cli_color_decide"(bool has_python_colors, bool python_colors_one, bool python_colors_zero, bool no_color_set, bool force_color_set, bool term_dumb, bool is_tty) -> bool {
+    $if (has_python_colors && python_colors_zero) { $ret false; }
+    $if (has_python_colors && python_colors_one) { $ret true; }
+    $if (no_color_set) { $ret false; }
+    $if (force_color_set) { $ret true; }
+    $if (term_dumb) { $ret false; }
+    $ret is_tty;
+}
+
+$fn:"cli_color_help"(bool on, int64 fd) -> bool {
+    $var: Arr[uint8:64] v;
+    $var: uint64 n <- 0;
+    $var: bool hp <- false;
+    $var: bool one <- false;
+    $var: bool zero <- false;
+    $var: bool nc <- false;
+    $var: bool fc <- false;
+    $var: bool dumb <- false;
+    $if (!on) { $ret false; }
+    hp <- tty_env_value("PYTHON_COLORS", v[0:64], &n);
+    $if (hp && n == 1 && v[0] == '1') { one <- true; }
+    $if (hp && n == 1 && v[0] == '0') { zero <- true; }
+    nc <- tty_env_value("NO_COLOR", v[0:64], &n) && n > 0;
+    fc <- tty_env_value("FORCE_COLOR", v[0:64], &n) && n > 0;
+    $if (tty_env_value("TERM", v[0:64], &n) && n == 4 && v[0] == 'd' && v[1] == 'u' && v[2] == 'm' && v[3] == 'b') { dumb <- true; }
+    $ret cli_color_decide(hp, one, zero, nc, fc, dumb, io_is_tty(fd));
+}
+
+$fn:"cli_color_line_is_heading"(&[uint8] line) -> bool {
+    $if (line.len < 2 || line[line.len - 1] != ':') { $ret false; }
+    $if (line[0] == ' ') { $ret false; }
+    $ret true;
+}
+
+$fn:"cli_color_help_text"(&DebugTx tx, &[uint8] plain) {
+    $var: uint64 s <- 0;
+    $var: uint64 i <- 0;
+    $while (i <= plain.len) {
+        $if (i == plain.len || plain[i] == 10) {
+            $var: &[uint8] line <- plain[s:i];
+            $if (cli_starts(line, "usage:")) {
+                cli_color_open(tx); debug_tx_text(tx, "usage:"); cli_color_close(tx);
+                debug_tx_bytes(tx, line[6:line.len]);
+            } $else {
+                $if (cli_color_line_is_heading(line)) {
+                    cli_color_open(tx); debug_tx_bytes(tx, line); cli_color_close(tx);
+                } $else { debug_tx_bytes(tx, line); }
+            }
+            $if (i < plain.len) { debug_tx_nl(tx); }
+            s <- i + 1;
+        }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"cli_color_open"(&DebugTx tx) { debug_tx_byte(tx, 27); debug_tx_text(tx, "[1;34m"); $ret; }
+$fn:"cli_color_close"(&DebugTx tx) { debug_tx_byte(tx, 27); debug_tx_text(tx, "[0m"); $ret; }

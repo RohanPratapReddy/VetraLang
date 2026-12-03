@@ -1,0 +1,19 @@
+$lang: 6;
+# cli_args/intermixed.vtra : parse_intermixed_args and parse_known_intermixed_args (doc 4.1): positionals may interleave with options. The engine already
+# interleaves; the contract is checked: a positional with nargs REMAINDER or a sub parsers action, or a positional inside an exclusive group, is rejected as in argparse.
+#   cli_parse_intermixed(&CliParser, &[CliArg], argv, known, &[CliSlot], &[CliVal], &CliResult) -> status   CLI_E_BAD_NARGS or CLI_E_BAD_EXCLUSIVE_MEMBER before parsing
+$import: ./errors;
+$import: ./consts;
+$import: ./parser;
+
+$fn:"cli_parse_intermixed"(&CliParser p, &[CliArg] tbl, &[uint8] argv, bool known, &[CliSlot] slots, &[CliVal] pool, &CliResult res) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < p.count) {
+        $if (tbl[i].kind == CLI_K_POS) {
+            $if (tbl[i].nargs == CLI_N_REMAINDER || tbl[i].action == CLI_A_PARSERS) { res.status <- CLI_E_BAD_NARGS; $ret CLI_E_BAD_NARGS; }
+            $if (tbl[i].group > 0) { res.status <- CLI_E_BAD_EXCLUSIVE_MEMBER; $ret CLI_E_BAD_EXCLUSIVE_MEMBER; }
+        }
+        i += 1;
+    }
+    $ret cli_parse(p, tbl, argv, known, slots, pool, res);
+}

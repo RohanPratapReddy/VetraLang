@@ -1,0 +1,86 @@
+$lang: 6;
+# chain.vtra : the hook engine of std-hooks-library section 2 over any payload type T: registry ordered by (priority, registration sequence), dispatch policies, handles, reentrancy limit 16.
+# A callback is a closure `fn(T) -> T`: a replacing hook returns the new payload, an observer (replaces false) has its result ignored. Closures live in the frame of the registering function (no escape).
+# Policies: 0 ChainThrough (each hook sees the value the previous replacing hook produced), 1 StopOnFirstReplace, 2 Broadcast (every hook sees the original, replacements ignored).
+$const: int64 HOOK_CHAIN_CAP <- 16;
+$const: int64 HOOK_POLICY_CHAIN <- 0; $const: int64 HOOK_POLICY_FIRST <- 1; $const: int64 HOOK_POLICY_BROADCAST <- 2;
+$const: int64 HOOK_REENTRANCY_LIMIT <- 16;
+$struct: HookChain[T] {
+    Arr[fn(T) -> T:16] cb;
+    Arr[int64:16] prio; Arr[int64:16] seq; Arr[int64:16] id; Arr[int64:16] on; Arr[int64:16] rep;
+    int64 count; int64 next_seq; int64 next_id; int64 policy; int64 depth; int64 ran;
+}
+$fn:"hook_chain_init"[T](&HookChain[T] c, int64 policy) -> int64 {
+    $if (policy < 0 || policy > 2) { $ret 14461; }
+    c.count <- 0; c.next_seq <- 1; c.next_id <- 1; c.policy <- policy; c.depth <- 0; c.ran <- 0;
+    $ret 0;
+}
+$fn:"hook_chain_register"[T](&HookChain[T] c, fn(T) -> T f, int64 prio, bool replaces, &int64 handle) -> int64 {
+    $if (c.count >= 16) { $ret 14460; }
+    c.cb[c.count as uint64] <- f;
+    c.prio[c.count as uint64] <- prio; c.seq[c.count as uint64] <- c.next_seq; c.id[c.count as uint64] <- c.next_id; c.on[c.count as uint64] <- 1; $if (replaces) { c.rep[c.count as uint64] <- 1; } $else { c.rep[c.count as uint64] <- 0; }
+    *handle <- c.next_id;
+    c.count += 1; c.next_seq += 1; c.next_id += 1;
+    $ret 0;
+}
+$fn:"hook_chain_find"[T](&HookChain[T] c, int64 handle) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < c.count) { $if (c.id[i as uint64] == handle) { $ret i; } i += 1; }
+    $ret -1;
+}
+# removal keeps the other entries and their order; a second remove of one handle is ERR_HOOK_DETACHED_HANDLE
+$fn:"hook_chain_remove"[T](&HookChain[T] c, int64 handle) -> int64 {
+    $var: int64 i <- hook_chain_find[T](c, handle);
+    $if (i < 0) { $ret 14463; }
+    $while (i + 1 < c.count) {
+        c.cb[i as uint64] <- c.cb[(i + 1) as uint64]; c.prio[i as uint64] <- c.prio[(i + 1) as uint64]; c.seq[i as uint64] <- c.seq[(i + 1) as uint64];
+        c.id[i as uint64] <- c.id[(i + 1) as uint64]; c.on[i as uint64] <- c.on[(i + 1) as uint64]; c.rep[i as uint64] <- c.rep[(i + 1) as uint64];
+        i += 1;
+    }
+    c.count -= 1;
+    $ret 0;
+}
+$fn:"hook_chain_enable"[T](&HookChain[T] c, int64 handle, bool enabled) -> int64 {
+    $var: int64 i <- hook_chain_find[T](c, handle);
+    $if (i < 0) { $ret 14463; }
+    $if (enabled) { c.on[i as uint64] <- 1; } $else { c.on[i as uint64] <- 0; }
+    $ret 0;
+}
+# entry index with the smallest (priority, sequence) strictly after (lp, ls); -1 when none
+$fn:"hook_chain_next"[T](&HookChain[T] c, int64 lp, int64 ls) -> int64 {
+    $var: int64 i <- 0; $var: int64 best <- -1;
+    $while (i < c.count) {
+        $var: uint64 u <- i as uint64;
+        $if (c.prio[u] > lp || (c.prio[u] == lp && c.seq[u] > ls)) {
+            $if (best < 0) { best <- i; }
+            $else {
+                $var: uint64 b <- best as uint64;
+                $if (c.prio[u] < c.prio[b] || (c.prio[u] == c.prio[b] && c.seq[u] < c.seq[b])) { best <- i; }
+            }
+        }
+        i += 1;
+    }
+    $ret best;
+}
+$fn:"hook_chain_dispatch"[T](&HookChain[T] c, T payload, &T out) -> int64 {
+    $if (c.depth >= 16) { $ret 14462; }
+    c.depth += 1; c.ran <- 0;
+    $var: T cur <- payload; $var: T rep <- payload; $var: int64 lp <- -9223372036854775807; $var: int64 ls <- 0; $var: int64 i <- hook_chain_next[T](c, lp, ls);
+    $var: fn(T) -> T f <- c.cb[0];
+    $while (i >= 0) {
+        $var: uint64 u <- i as uint64;
+        lp <- c.prio[u]; ls <- c.seq[u];
+        $if (c.on[u] != 0) {
+            f <- c.cb[u]; c.ran += 1;
+            $if (c.rep[u] != 0) {
+                rep <- f(cur);
+                $if (c.policy == 0) { cur <- rep; }
+                $if (c.policy == 1) { cur <- rep; c.depth -= 1; *out <- cur; $ret 0; }
+            } $else { rep <- f(cur); }
+        }
+        i <- hook_chain_next[T](c, lp, ls);
+    }
+    c.depth -= 1;
+    *out <- cur;
+    $ret 0;
+}

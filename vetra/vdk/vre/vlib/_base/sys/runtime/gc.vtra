@@ -1,0 +1,283 @@
+$lang: 6;
+# gc.vtra : the gc mapping (doc section 8): the state record with thresholds and counts, and a real cycle collector over a registered object graph (GcGraph below).
+#   GcState { enabled debug thresholds[3] counts[3] frozen collections[3] collected[3] }; gc_state_init(&GcState)
+#   gc_enable / gc_disable / gc_is_enabled, gc_set_debug / gc_get_debug, gc_set_threshold(&GcState, t0, has1, t1, has2, t2), gc_threshold(&GcState, uint64 gen) -> uint64, gc_count(&GcState, gen)
+#   gc_collect(&GcState, uint64 generation, &uint64 freed) -> int64      ERR_SYSRT_GC_GENERATION_INVALID above 2; resets the counts of generations up to it, freed is 0 (nothing is tracked in a state alone)
+#   gc_freeze(&GcState, uint64 live) / gc_unfreeze / gc_freeze_count; gc_note_allocation(&GcState) raises generation 0 and promotes at the threshold
+#   the graph forms (gc_track, gc_add_edge, gc_graph_collect, gc_referrers, gc_referents, gc_objects ...) are documented above the GcGraph record
+$import: ./errors;
+
+$const: uint64 DEBUG_STATS <- 1;
+$const: uint64 DEBUG_COLLECTABLE <- 2;
+$const: uint64 DEBUG_UNCOLLECTABLE <- 4;
+$const: uint64 DEBUG_SAVEALL <- 32;
+$const: uint64 DEBUG_LEAK <- 38;
+
+$struct:GcState {
+    bool enabled; uint64 debug; uint64 frozen;
+    uint64 t0; uint64 t1; uint64 t2; uint64 c0; uint64 c1; uint64 c2; uint64 collections; 
+}
+
+$fn:"gc_state_init"(&GcState g) {
+    g.enabled <- true; g.debug <- 0; g.frozen <- 0; g.t0 <- 2000; g.t1 <- 10; g.t2 <- 10; g.c0 <- 0; g.c1 <- 0; g.c2 <- 0; g.collections <- 0;
+    $ret;
+}
+
+$fn:"gc_enable"(&GcState g) { g.enabled <- true; $ret; }
+$fn:"gc_disable"(&GcState g) { g.enabled <- false; $ret; }
+$fn:"gc_is_enabled"(&GcState g) -> bool { $ret g.enabled; }
+$fn:"gc_set_debug"(&GcState g, uint64 flags) { g.debug <- flags; $ret; }
+$fn:"gc_get_debug"(&GcState g) -> uint64 { $ret g.debug; }
+
+$fn:"gc_set_threshold"(&GcState g, uint64 a, bool has1, uint64 b, bool has2, uint64 c) {
+    g.t0 <- a;
+    $if (has1) { g.t1 <- b; }
+    $if (has2) { g.t2 <- c; }
+    $ret;
+}
+
+$fn:"gc_threshold"(&GcState g, uint64 gen) -> uint64 {
+    $if (gen == 0) { $ret g.t0; }
+    $if (gen == 1) { $ret g.t1; }
+    $ret g.t2;
+}
+
+$fn:"gc_count"(&GcState g, uint64 gen) -> uint64 {
+    $if (gen == 0) { $ret g.c0; }
+    $if (gen == 1) { $ret g.c1; }
+    $ret g.c2;
+}
+
+$fn:"gc_collect"(&GcState g, uint64 generation, &uint64 freed) -> int64 {
+    $if (generation > 2) { $ret ERR_SYSRT_GC_GENERATION_INVALID; }
+    g.c0 <- 0;
+    $if (generation >= 1) { g.c1 <- 0; }
+    $if (generation >= 2) { g.c2 <- 0; }
+    g.collections += 1;
+    *freed <- 0;
+    $ret ERR_SYSRT_OK;
+}
+
+$fn:"gc_note_allocation"(&GcState g) {
+    $if (!g.enabled) { $ret; }
+    g.c0 += 1;
+    $if (g.t0 > 0 && g.c0 > g.t0) {
+        g.c0 <- 0; g.c1 += 1;
+        $if (g.c1 > g.t1) { g.c1 <- 0; g.c2 += 1; }
+    }
+    $ret;
+}
+
+$fn:"gc_freeze"(&GcState g, uint64 live) { g.frozen <- live; $ret; }
+$fn:"gc_unfreeze"(&GcState g) { g.frozen <- 0; $ret; }
+$fn:"gc_freeze_count"(&GcState g) -> uint64 { $ret g.frozen; }
+
+# ---- the tracked object graph (doc section 8: only tracked graph nodes are listed, referred to and collected) -------------------------------
+#   GcGraph holds up to GC_MAX_NODES tracked objects (an object is an opaque uint64 id: a handle or an address) and GC_MAX_EDGES reference edges.
+#   A node flagged root is referenced from outside the graph and is never collected; frozen nodes are roots too (gc_graph_freeze).
+#   gc_graph_init(&GcGraph); gc_track(&GcGraph, obj, bool root) -> status (idempotent; ERR_SYSRT_TABLE_FULL when the table is full)
+#   gc_untrack(&GcGraph, obj) -> status (ERR_SYSRT_GC_OBJECT_UNKNOWN for an untracked object; its edges go with it)
+#   gc_set_root(&GcGraph, obj, bool) / gc_is_tracked(&GcGraph, obj) / gc_is_finalized(&GcGraph, obj) / gc_graph_count(&GcGraph)
+#   gc_add_edge(&GcGraph, from, to) / gc_remove_edge(&GcGraph, from, to): reference edges between tracked objects (one edge per call, removal takes one)
+#   gc_referents(&GcGraph, obj, &[uint64] out) / gc_referrers(...) -> the number of ids written, or 0 - status (negative: unknown object, or out too small)
+#   gc_objects(&GcGraph, int64 generation, &[uint64] out) -> number written; generation -1 lists every generation
+#   gc_graph_collect(&GcState, &GcGraph, uint64 generation, &uint64 freed) -> status: marks from the roots across every generation, frees the unreachable
+#     objects of the generations up to the given one (and their edges), promotes the survivors of those generations one generation up (at most 2).
+#     With DEBUG_SAVEALL set the unreachable objects are kept in the garbage list instead of being freed (gc_garbage_count, gc_garbage_get).
+$const: uint64 GC_MAX_NODES <- 256;
+$const: uint64 GC_MAX_EDGES <- 1024;
+$const: uint64 GC_MAX_GARBAGE <- 256;
+
+$struct:GcGraph {
+    uint64 n; uint64 ne; uint64 ngarbage; uint64 frozen_all;
+    Arr[uint64:256] id; Arr[uint64:256] gen; Arr[uint64:256] flags;
+    Arr[uint64:1024] from; Arr[uint64:1024] to;
+    Arr[uint64:256] garbage;
+}
+
+$fn:"gc_graph_init"(&GcGraph x) {
+    x.n <- 0; x.ne <- 0; x.ngarbage <- 0; x.frozen_all <- 0;
+    $ret;
+}
+
+# flag bits of a node: 1 root, 2 marked (during a collection), 4 finalized, 8 frozen
+$fn:"gc_find"(&GcGraph x, uint64 obj) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < x.n) { $if (x.id[i] == obj) { $ret i as int64; } i += 1; }
+    $ret -1;
+}
+
+$fn:"gc_track"(&GcGraph x, uint64 obj, bool root) -> int64 {
+    $var: int64 at <- gc_find(x, obj);
+    $if (at >= 0) { $ret ERR_SYSRT_OK; }
+    $if (x.n >= GC_MAX_NODES) { $ret ERR_SYSRT_TABLE_FULL; }
+    x.id[x.n] <- obj; x.gen[x.n] <- 0; x.flags[x.n] <- 0;
+    $if (root) { x.flags[x.n] <- 1; }
+    x.n += 1;
+    $ret ERR_SYSRT_OK;
+}
+
+$fn:"gc_drop_edges_of"(&GcGraph x, uint64 obj) {
+    $var: uint64 i <- 0;
+    $while (i < x.ne) {
+        $if (x.from[i] == obj || x.to[i] == obj) {
+            x.ne -= 1;
+            x.from[i] <- x.from[x.ne]; x.to[i] <- x.to[x.ne];
+        } $else { i += 1; }
+    }
+    $ret;
+}
+
+$fn:"gc_remove_at"(&GcGraph x, uint64 at) {
+    gc_drop_edges_of(x, x.id[at]);
+    x.n -= 1;
+    x.id[at] <- x.id[x.n]; x.gen[at] <- x.gen[x.n]; x.flags[at] <- x.flags[x.n];
+    $ret;
+}
+
+$fn:"gc_untrack"(&GcGraph x, uint64 obj) -> int64 {
+    $var: int64 at <- gc_find(x, obj);
+    $if (at < 0) { $ret ERR_SYSRT_GC_OBJECT_UNKNOWN; }
+    gc_remove_at(x, at as uint64);
+    $ret ERR_SYSRT_OK;
+}
+
+$fn:"gc_set_root"(&GcGraph x, uint64 obj, bool root) -> int64 {
+    $var: int64 at <- gc_find(x, obj);
+    $if (at < 0) { $ret ERR_SYSRT_GC_OBJECT_UNKNOWN; }
+    $if (root) { x.flags[at as uint64] <- x.flags[at as uint64] | 1; }
+    $else { x.flags[at as uint64] <- x.flags[at as uint64] & ~1; }
+    $ret ERR_SYSRT_OK;
+}
+
+$fn:"gc_is_tracked"(&GcGraph x, uint64 obj) -> bool { $ret gc_find(x, obj) >= 0; }
+$fn:"gc_is_finalized"(&GcGraph x, uint64 obj) -> bool {
+    $var: uint64 i <- 0;
+    $var: int64 at <- gc_find(x, obj);
+    $if (at >= 0) { $ret false; }
+    # an object that is no longer tracked is finalized when it sits in the garbage list or was collected: only the list is remembered
+    $while (i < x.ngarbage) { $if (x.garbage[i] == obj) { $ret true; } i += 1; }
+    $ret false;
+}
+$fn:"gc_graph_count"(&GcGraph x) -> uint64 { $ret x.n; }
+
+$fn:"gc_add_edge"(&GcGraph x, uint64 from, uint64 to) -> int64 {
+    $if (gc_find(x, from) < 0 || gc_find(x, to) < 0) { $ret ERR_SYSRT_GC_OBJECT_UNKNOWN; }
+    $if (x.ne >= GC_MAX_EDGES) { $ret ERR_SYSRT_TABLE_FULL; }
+    x.from[x.ne] <- from; x.to[x.ne] <- to; x.ne += 1;
+    $ret ERR_SYSRT_OK;
+}
+
+$fn:"gc_remove_edge"(&GcGraph x, uint64 from, uint64 to) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < x.ne) {
+        $if (x.from[i] == from && x.to[i] == to) {
+            x.ne -= 1;
+            x.from[i] <- x.from[x.ne]; x.to[i] <- x.to[x.ne];
+            $ret ERR_SYSRT_OK;
+        }
+        i += 1;
+    }
+    $ret ERR_SYSRT_GC_OBJECT_UNKNOWN;
+}
+
+$fn:"gc_neighbours"(&GcGraph x, uint64 obj, bool forward, &[uint64] out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $if (gc_find(x, obj) < 0) { $ret 0 - ERR_SYSRT_GC_OBJECT_UNKNOWN; }
+    $while (i < x.ne) {
+        $if (forward && x.from[i] == obj) {
+            $if (w >= out.len) { $ret 0 - ERR_SYSRT_TABLE_FULL; }
+            out[w] <- x.to[i]; w += 1;
+        }
+        $if (!forward && x.to[i] == obj) {
+            $if (w >= out.len) { $ret 0 - ERR_SYSRT_TABLE_FULL; }
+            out[w] <- x.from[i]; w += 1;
+        }
+        i += 1;
+    }
+    $ret w as int64;
+}
+
+$fn:"gc_referents"(&GcGraph x, uint64 obj, &[uint64] out) -> int64 { $ret gc_neighbours(x, obj, true, out); }
+$fn:"gc_referrers"(&GcGraph x, uint64 obj, &[uint64] out) -> int64 { $ret gc_neighbours(x, obj, false, out); }
+
+$fn:"gc_objects"(&GcGraph x, int64 generation, &[uint64] out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $while (i < x.n) {
+        $if (generation < 0 || x.gen[i] == (generation as uint64)) {
+            $if (w >= out.len) { $ret 0 - ERR_SYSRT_TABLE_FULL; }
+            out[w] <- x.id[i]; w += 1;
+        }
+        i += 1;
+    }
+    $ret w as int64;
+}
+
+# gc_graph_freeze: every tracked object becomes a root until gc_graph_unfreeze (the permanent generation of gc.freeze)
+$fn:"gc_graph_freeze"(&GcState g, &GcGraph x) {
+    $var: uint64 i <- 0;
+    $while (i < x.n) { x.flags[i] <- x.flags[i] | 8; i += 1; }
+    g.frozen <- x.n;
+    $ret;
+}
+
+$fn:"gc_graph_unfreeze"(&GcState g, &GcGraph x) {
+    $var: uint64 i <- 0;
+    $while (i < x.n) { x.flags[i] <- x.flags[i] & ~8; i += 1; }
+    g.frozen <- 0;
+    $ret;
+}
+
+$fn:"gc_graph_collect"(&GcState g, &GcGraph x, uint64 generation, &uint64 freed) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 j <- 0;
+    $var: bool changed <- true;
+    $var: uint64 count <- 0;
+    $if (generation > 2) { $ret ERR_SYSRT_GC_GENERATION_INVALID; }
+    $while (i < x.n) { x.flags[i] <- x.flags[i] & ~2; $if ((x.flags[i] & 9) != 0) { x.flags[i] <- x.flags[i] | 2; } i += 1; }
+    # mark: propagate from the marked nodes along the edges until nothing changes (at most nodes rounds)
+    $while (changed) {
+        changed <- false;
+        e <- 0;
+        $while (e < x.ne) {
+            i <- gc_find(x, x.from[e]) as uint64;
+            $if ((x.flags[i] & 2) != 0) {
+                j <- gc_find(x, x.to[e]) as uint64;
+                $if ((x.flags[j] & 2) == 0) { x.flags[j] <- x.flags[j] | 2; changed <- true; }
+            }
+            e += 1;
+        }
+    }
+    # sweep the unreachable nodes of the generations up to the requested one, promote the surviving ones
+    i <- 0;
+    $while (i < x.n) {
+        $if (x.gen[i] <= generation) {
+            $if ((x.flags[i] & 2) == 0) {
+                $if ((g.debug & DEBUG_SAVEALL) != 0 && x.ngarbage < GC_MAX_GARBAGE) {
+                    x.garbage[x.ngarbage] <- x.id[i]; x.ngarbage += 1;
+                }
+                count += 1;
+                gc_remove_at(x, i);
+            } $else {
+                $if (x.gen[i] < 2) { x.gen[i] <- x.gen[i] + 1; }
+                i += 1;
+            }
+        } $else { i += 1; }
+    }
+    g.c0 <- 0;
+    $if (generation >= 1) { g.c1 <- 0; }
+    $if (generation >= 2) { g.c2 <- 0; }
+    g.collections += 1;
+    *freed <- count;
+    $ret ERR_SYSRT_OK;
+}
+
+$fn:"gc_garbage_count"(&GcGraph x) -> uint64 { $ret x.ngarbage; }
+$fn:"gc_garbage_get"(&GcGraph x, uint64 at) -> uint64 {
+    $if (at >= x.ngarbage) { $ret 0; }
+    $ret x.garbage[at];
+}
+$fn:"gc_garbage_clear"(&GcGraph x) { x.ngarbage <- 0; $ret; }

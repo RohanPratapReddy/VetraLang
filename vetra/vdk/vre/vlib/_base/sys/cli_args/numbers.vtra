@@ -1,0 +1,31 @@
+$lang: 6;
+# numbers.vtra : the float argument type (doc 4.5): decimal text with sign, fraction and exponent parsed into float64. Values travel through the integer value pool as millionths (CLI_FLOAT_SCALE), `cli_float_value` reads them back.
+$import: ./errors;
+$const: int64 CLI_FLOAT_SCALE <- 1000000;
+$fn:"cli_parse_float"(&[uint8] s, &float64 out) -> int64 {
+    $var: uint64 i <- 0; $var: bool neg <- false; $var: float64 v <- 0.0; $var: float64 scale <- 1.0; $var: bool digits <- false; $var: int64 e <- 0; $var: bool eneg <- false;
+    $if (s.len > 0 && (s[0] == '-' || s[0] == '+')) { neg <- s[0] == '-'; i <- 1; }
+    $while (i < s.len && s[i] >= '0' && s[i] <= '9') { v <- v * 10.0 + ((s[i] - '0') as float64); digits <- true; i += 1; }
+    $if (i < s.len && s[i] == '.') {
+        i += 1;
+        $while (i < s.len && s[i] >= '0' && s[i] <= '9') { v <- v * 10.0 + ((s[i] - '0') as float64); scale <- scale * 10.0; digits <- true; i += 1; }
+    }
+    $if (!digits) { $ret CLI_E_INVALID_VALUE; }
+    $if (i < s.len && (s[i] == 'e' || s[i] == 'E')) {
+        i += 1;
+        $if (i < s.len && (s[i] == '-' || s[i] == '+')) { eneg <- s[i] == '-'; i += 1; }
+        $if (i >= s.len) { $ret CLI_E_INVALID_VALUE; }
+        $while (i < s.len && s[i] >= '0' && s[i] <= '9') { e <- e * 10 + (s[i] - '0') as int64; i += 1; $if (e > 400) { $ret CLI_E_INVALID_VALUE; } }
+    }
+    $if (i != s.len) { $ret CLI_E_INVALID_VALUE; }
+    v <- v / scale;
+    $while (e > 0) { $if (eneg) { v <- v / 10.0; } $else { v <- v * 10.0; } e -= 1; }
+    $if (neg) { v <- -v; }
+    *out <- v;
+    $ret 0;
+}
+$fn:"cli_float_to_scaled"(float64 x) -> int64 {
+    $if (x >= 0.0) { $ret (x * 1000000.0 + 0.5) as int64; }
+    $ret 0 - ((-x * 1000000.0 + 0.5) as int64);
+}
+$fn:"cli_float_value"(int64 scaled) -> float64 { $ret (scaled as float64) / 1000000.0; }

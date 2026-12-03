@@ -1,0 +1,160 @@
+$lang: 6;
+# cli_args/getopt.vtra : getopt and gnu_getopt (doc 6). Arguments come as one zero separated text (see text.vtra); results go to caller tables of spans into that text.
+#   CliPair { opt, canon, val, is_long }  (canon is the full option name without dashes: the typed text of an abbreviated long option expands to it; opt is the long name with dashes, or the single option character of a short option; val is empty when the option takes none), CliSpan { s }, CliGetopt { pairs, rest, status, err_opt, err_code }
+#   cli_getopt(argv, shortopts, longopts, gnu, &[CliPair], &[CliSpan] rest, &CliGetopt out) -> status (0 or CLI_E_GETOPT); longopts is zero separated, an entry ending in `=` takes a value
+#   cli_short_has_arg(shortopts, ch) -> -1 unknown, 0 flag, 1 takes a value;  cli_long_has_args(longopts, name, &CliLongMatch) -> status (unique prefix match; exact match wins)
+#   err_code of CliGetopt: CLI_GE_UNKNOWN, CLI_GE_NEEDS_ARG, CLI_GE_NO_ARG, CLI_GE_AMBIGUOUS, CLI_GE_FULL (table full)
+$import: ./errors;
+$import: ./text;
+
+$const: uint64 CLI_GE_UNKNOWN <- 1;
+$const: uint64 CLI_GE_NEEDS_ARG <- 2;
+$const: uint64 CLI_GE_NO_ARG <- 3;
+$const: uint64 CLI_GE_AMBIGUOUS <- 4;
+$const: uint64 CLI_GE_FULL <- 5;
+
+$struct:CliPair {
+    &[uint8] opt;
+    &[uint8] canon;
+    &[uint8] val;
+    bool is_long;
+}
+
+$struct:CliSpan {
+    &[uint8] s;
+}
+
+$struct:CliGetopt {
+    uint64 pairs;
+    uint64 rest;
+    int64 status;
+    &[uint8] err_opt;
+    uint64 err_code;
+}
+
+$struct:CliLongMatch {
+    bool has_arg;
+    &[uint8] full;
+    uint64 code;
+}
+
+$fn:"cli_short_has_arg"(&[uint8] shortopts, uint64 ch) -> int64 {
+    $var: uint64 i <- 0;
+    $if (shortopts.len > 0 && shortopts[0] == '+') { i <- 1; }
+    $while (i < shortopts.len) {
+        $if (shortopts[i] == ch && ch != ':') {
+            $if (i + 1 < shortopts.len && shortopts[i + 1] == ':') { $ret 1; }
+            $ret 0;
+        }
+        i += 1;
+    }
+    $ret 0 - 1;
+}
+
+$fn:"cli_long_has_args"(&[uint8] longopts, &[uint8] name, &CliLongMatch m) -> int64 {
+    $var: uint64 n <- cli_argc(longopts);
+    $var: uint64 k <- 0;
+    $var: uint64 hits <- 0;
+    $var: bool exact <- false;
+    m.has_arg <- false;
+    m.full <- name[0:0];
+    m.code <- 0;
+    $while (k < n) {
+        $var: &[uint8] e <- cli_argv_at(longopts, k);
+        $var: bool takes <- e.len > 0 && e[e.len - 1] == '=';
+        $var: &[uint8] bare <- e;
+        $if (takes) { bare <- e[0:e.len - 1]; }
+        $if (cli_same(bare, name)) {
+            m.has_arg <- takes; m.full <- bare; exact <- true;
+        }
+        $if (!exact && cli_starts(bare, name)) {
+            hits += 1;
+            m.has_arg <- takes; m.full <- bare;
+        }
+        k += 1;
+    }
+    $if (exact) { $ret 0; }
+    $if (hits == 0) { m.code <- CLI_GE_UNKNOWN; $ret CLI_E_GETOPT; }
+    $if (hits > 1) { m.code <- CLI_GE_AMBIGUOUS; $ret CLI_E_GETOPT; }
+    $ret 0;
+}
+
+$fn:"cli_getopt_fail"(&CliGetopt out, &[uint8] opt, uint64 code) -> int64 {
+    out.status <- CLI_E_GETOPT;
+    out.err_opt <- opt;
+    out.err_code <- code;
+    $ret CLI_E_GETOPT;
+}
+
+$fn:"cli_getopt"(&[uint8] argv, &[uint8] shortopts, &[uint8] longopts, bool gnu, &[CliPair] pairs, &[CliSpan] rest, &CliGetopt out) -> int64 {
+    $var: uint64 n <- cli_argc(argv);
+    $var: uint64 k <- 0;
+    $var: bool first_only <- !gnu || (shortopts.len > 0 && shortopts[0] == '+');
+    out.pairs <- 0; out.rest <- 0; out.status <- 0; out.err_opt <- argv[0:0]; out.err_code <- 0;
+    $while (k < n) {
+        $var: &[uint8] a <- cli_argv_at(argv, k);
+        $if (cli_eq(a, "--")) {
+            k += 1;
+            $while (k < n) {
+                $if (out.rest >= rest.len) { $ret cli_getopt_fail(out, a, CLI_GE_FULL); }
+                rest[out.rest].s <- cli_argv_at(argv, k); out.rest += 1; k += 1;
+            }
+            $break;
+        }
+        $if (a.len > 2 && a[0] == '-' && a[1] == '-') {
+            $var: uint64 eq <- 2;
+            $var: CliLongMatch lm;
+            $var: &[uint8] val <- a[0:0];
+            $var: bool has_val <- false;
+            $while (eq < a.len && a[eq] != '=') { eq += 1; }
+            $if (eq < a.len) { has_val <- true; val <- a[eq + 1:a.len]; }
+            $var: int64 st <- cli_long_has_args(longopts, a[2:eq], &lm);
+            $if (st != 0) { $ret cli_getopt_fail(out, a, lm.code); }
+            $if (lm.has_arg && !has_val) {
+                $if (k + 1 >= n) { $ret cli_getopt_fail(out, a, CLI_GE_NEEDS_ARG); }
+                k += 1;
+                val <- cli_argv_at(argv, k);
+            }
+            $if (!lm.has_arg && has_val) { $ret cli_getopt_fail(out, a, CLI_GE_NO_ARG); }
+            $if (out.pairs >= pairs.len) { $ret cli_getopt_fail(out, a, CLI_GE_FULL); }
+            pairs[out.pairs].opt <- a[0:eq]; pairs[out.pairs].canon <- lm.full; pairs[out.pairs].is_long <- true; pairs[out.pairs].val <- val; out.pairs += 1;
+            k += 1;
+            $continue;
+        }
+        $if (a.len >= 2 && a[0] == '-') {
+            $var: uint64 j <- 1;
+            $while (j < a.len) {
+                $var: int64 h <- cli_short_has_arg(shortopts, a[j] as uint64);
+                $if (h < 0) { $ret cli_getopt_fail(out, a[j:j + 1], CLI_GE_UNKNOWN); }
+                $if (out.pairs >= pairs.len) { $ret cli_getopt_fail(out, a, CLI_GE_FULL); }
+                pairs[out.pairs].opt <- a[j:j + 1]; pairs[out.pairs].canon <- a[j:j + 1]; pairs[out.pairs].is_long <- false;
+                pairs[out.pairs].val <- a[0:0];
+                $if (h == 1) {
+                    $if (j + 1 < a.len) { pairs[out.pairs].val <- a[j + 1:a.len]; }
+                    $else {
+                        $if (k + 1 >= n) { $ret cli_getopt_fail(out, a[j:j + 1], CLI_GE_NEEDS_ARG); }
+                        k += 1;
+                        pairs[out.pairs].val <- cli_argv_at(argv, k);
+                    }
+                    out.pairs += 1;
+                    $break;
+                }
+                out.pairs += 1;
+                j += 1;
+            }
+            k += 1;
+            $continue;
+        }
+        $if (first_only) {
+            $while (k < n) {
+                $if (out.rest >= rest.len) { $ret cli_getopt_fail(out, a, CLI_GE_FULL); }
+                rest[out.rest].s <- cli_argv_at(argv, k); out.rest += 1; k += 1;
+            }
+            $break;
+        }
+        $if (out.rest >= rest.len) { $ret cli_getopt_fail(out, a, CLI_GE_FULL); }
+        rest[out.rest].s <- a; out.rest += 1;
+        k += 1;
+    }
+    $ret 0;
+}

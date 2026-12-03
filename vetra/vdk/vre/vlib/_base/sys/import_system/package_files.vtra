@@ -1,0 +1,248 @@
+$lang: 6;
+# package_files.vtra : importlib.resources and pkgutil over package folders (doc 2.6, 2.7). A package is a folder with the unit file `vpi.vtra`; a module is a `name.vtra` file.
+# A search path is one text of folders separated by a zero byte. Missing resource: 0 - 14765; missing package: 0 - 14760; unreadable or oversized: 0 - 14769.
+#   imp_package_dir(str dirs, str package, &[uint8] out, &uint64 n) -> int64       dotted package name to its folder
+#   imp_read_binary(str pkg_dir, str resource, &[uint8] buf, &uint64 n) -> int64, imp_read_text(...) (UTF-8 checked), imp_get_data(...) same as read_binary
+#   imp_is_resource(str pkg_dir, str resource) -> bool      a plain file directly inside the package (no path separator in the name)
+#   imp_contents(str pkg_dir, &[uint8] out, &uint64 n) -> int64      names of the entries, zero separated, sorted
+#   imp_resource_path(str pkg_dir, str resource, &[uint8] out, &uint64 n) -> int64   the file path (the file system backed resource is its own file: as_file needs no copy)
+#   imp_open_resource(&IoFile f, str pkg_dir, str resource, bool binary) -> int64    open for reading
+#   imp_iter_modules(str dirs, str prefix, &[uint8] out, &uint64 n) -> int64       records: one byte (1 package, 0 module), the prefixed name, a zero byte; each name once
+#   imp_walk_packages(str dirs, str prefix, &[uint8] out, &uint64 n) -> int64      same records, descending into packages (depth at most eight)
+#   imp_extend_path(str path, str search_dirs, str name, &[uint8] out, &uint64 n) -> int64   path plus every folder search_dir/name that exists and is not yet in path
+$import: ./errors;
+$import: ./distributions;
+$import: ../../fs/native;
+$import: ../../stdio/direct;
+
+$buf[uint8:16384] imp_res_buf;
+
+$fn:"imp_package_dir"(str dirs, str package, &[uint8] out, &uint64 n) -> int64 {
+    $var: FsBackend b;
+    $var: Arr[uint8:512] rel;
+    $var: Arr[uint8:1024] cand;
+    $var: uint64 i <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 cn <- 0;
+    FsBackend_native(&b);
+    *n <- 0;
+    $if (package.len == 0 || package.len > 500) { $ret 0 - 14760; }
+    $while (i < package.len) { $if (package[i] == '.') { rel[i] <- '/'; } $else { rel[i] <- package[i]; } i += 1; }
+    $while (d < imp_path_count(dirs)) {
+        $if (imp_join(cand[0:1024], imp_path_at(dirs, d), rel[0:package.len], &cn) && fs_is_dir(&b, cand[0:cn])) {
+            $if (cn > out.len) { $ret 0 - 14769; }
+            i <- 0;
+            $while (i < cn) { out[i] <- cand[i]; i += 1; }
+            *n <- cn;
+            $ret 0;
+        }
+        d += 1;
+    }
+    $ret 0 - 14760;
+}
+
+$fn:"imp_has_sep"(str s) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { $if (s[i] == '/' || s[i] == 0) { $ret true; } i += 1; }
+    $ret false;
+}
+
+$fn:"imp_read_binary"(str pkg_dir, str resource, &[uint8] buf, &uint64 n) -> int64 {
+    $var: Arr[uint8:1024] path;
+    $var: uint64 pn <- 0;
+    $var: int64 st <- 0;
+    *n <- 0;
+    $if (resource.len == 0 || imp_has_sep(resource) || !imp_join(path[0:1024], pkg_dir, resource, &pn)) { $ret 0 - 14765; }
+    st <- fs_read_bytes(path[0:pn], buf, n);
+    $if (st == 0 - 2) { $ret 0 - 14765; }
+    $if (st < 0) { $ret 0 - 14769; }
+    $ret 0;
+}
+
+$fn:"imp_get_data"(str pkg_dir, str resource, &[uint8] buf, &uint64 n) -> int64 { $ret imp_read_binary(pkg_dir, resource, buf, n); }
+
+$fn:"imp_read_text"(str pkg_dir, str resource, &[uint8] buf, &uint64 n) -> int64 {
+    $var: Arr[uint8:1024] path;
+    $var: uint64 pn <- 0;
+    $var: int64 st <- 0;
+    *n <- 0;
+    $if (resource.len == 0 || imp_has_sep(resource) || !imp_join(path[0:1024], pkg_dir, resource, &pn)) { $ret 0 - 14765; }
+    st <- fs_read_string(path[0:pn], buf, n);
+    $if (st == 0 - 2) { $ret 0 - 14765; }
+    $if (st < 0) { $ret 0 - 14769; }
+    $ret 0;
+}
+
+$fn:"imp_is_resource"(str pkg_dir, str resource) -> bool {
+    $var: FsBackend b;
+    $var: Arr[uint8:1024] path;
+    $var: uint64 pn <- 0;
+    FsBackend_native(&b);
+    $if (resource.len == 0 || imp_has_sep(resource) || !imp_join(path[0:1024], pkg_dir, resource, &pn)) { $ret false; }
+    $ret fs_is_file(&b, path[0:pn]);
+}
+
+$fn:"imp_contents"(str pkg_dir, &[uint8] out, &uint64 n) -> int64 {
+    $var: FsBackend b;
+    $var: uint64 total <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 kind <- 0;
+    $var: str ent <- pkg_dir;
+    $var: uint64 w <- 0;
+    $var: uint64 i <- 0;
+    FsBackend_native(&b);
+    *n <- 0;
+    $if (fs_read_dir_sorted(&b, pkg_dir, imp_res_buf[0:16384], &total) < 0) { $ret 0 - 14769; }
+    $while (fs_dirent_next(imp_res_buf[0:16384], total, &at, &kind, &ent)) {
+        $if (w + ent.len + 1 > out.len) { $ret 0 - 14769; }
+        i <- 0;
+        $while (i < ent.len) { out[w] <- ent[i]; w += 1; i += 1; }
+        out[w] <- 0; w += 1;
+    }
+    *n <- w;
+    $ret 0;
+}
+
+$fn:"imp_resource_path"(str pkg_dir, str resource, &[uint8] out, &uint64 n) -> int64 {
+    $var: FsBackend b;
+    $var: uint64 pn <- 0;
+    FsBackend_native(&b);
+    *n <- 0;
+    $if (resource.len == 0 || imp_has_sep(resource) || !imp_join(out, pkg_dir, resource, &pn)) { $ret 0 - 14765; }
+    $if (!fs_is_file(&b, out[0:pn])) { $ret 0 - 14765; }
+    *n <- pn;
+    $ret 0;
+}
+
+$fn:"imp_open_resource"(&IoFile f, str pkg_dir, str resource, bool binary) -> int64 {
+    $var: Arr[uint8:1024] path;
+    $var: uint64 pn <- 0;
+    $if (resource.len == 0 || imp_has_sep(resource) || !imp_join(path[0:1024], pkg_dir, resource, &pn)) { $ret 0 - 14765; }
+    $if (File_open(f, path[0:pn], "r") < 0) { $ret 0 - 14765; }
+    $ret 0;
+}
+
+$fn:"imp_rec_has"(&[uint8] out, uint64 n, str name) -> bool {
+    $var: uint64 pos <- 0;
+    $var: uint64 e <- 0;
+    $while (pos < n) {
+        e <- pos + 1;
+        $while (e < n && out[e] != 0) { e += 1; }
+        $if (imp_same_bytes(out[pos + 1:e], name)) { $ret true; }
+        pos <- e + 1;
+    }
+    $ret false;
+}
+
+# one folder: its modules and packages as records
+$fn:"imp_scan_dir"(str dir, str prefix, &[uint8] out, &uint64 n, bool recurse, uint64 depth) -> int64 {
+    $var: FsBackend b;
+    $var: Arr[uint8:4096] list;
+    $var: Arr[uint8:1024] cand;
+    $var: Arr[uint8:512] pname;
+    $var: uint64 total <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 kind <- 0;
+    $var: str ent <- dir;
+    $var: uint64 cn <- 0;
+    $var: uint64 pl <- 0;
+    FsBackend_native(&b);
+    $if (fs_read_dir_sorted(&b, dir, list[0:4096], &total) < 0) { $ret 0; }
+    $while (fs_dirent_next(list[0:4096], total, &at, &kind, &ent)) {
+        $var: str stem <- ent;
+        $var: bool is_pkg <- false;
+        $var: bool ok <- false;
+        $if (imp_ends(ent, ".vtra") && ent.len > 5) {
+            stem <- ent[0:ent.len - 5];
+            $if (!imp_same_bytes(stem, "vpi")) { ok <- true; }
+        }
+        $if (imp_join(cand[0:1024], dir, ent, &cn) && fs_is_dir(&b, cand[0:cn])) {
+            $var: Arr[uint8:1024] unit;
+            $var: uint64 un <- 0;
+            $if (imp_join(unit[0:1024], cand[0:cn], "vpi.vtra", &un) && fs_is_file(&b, unit[0:un])) { ok <- true; is_pkg <- true; stem <- ent; }
+        }
+        $if (ok) {
+            pl <- 0;
+            $var: uint64 i <- 0;
+            $while (i < prefix.len && pl < 500) { pname[pl] <- prefix[i]; pl += 1; i += 1; }
+            i <- 0;
+            $while (i < stem.len && pl < 500) { pname[pl] <- stem[i]; pl += 1; i += 1; }
+            $if (!imp_rec_has(out, *n, pname[0:pl])) {
+                $if (*n + pl + 2 > out.len) { $ret 0 - 14769; }
+                $if (is_pkg) { out[*n] <- 1; } $else { out[*n] <- 0; }
+                *n += 1;
+                i <- 0;
+                $while (i < pl) { out[*n] <- pname[i]; *n += 1; i += 1; }
+                out[*n] <- 0; *n += 1;
+            }
+            $if (is_pkg && recurse && depth < 8) {
+                $var: Arr[uint8:512] sub;
+                $var: uint64 sl <- 0;
+                $var: uint64 j <- 0;
+                $while (j < pl) { sub[sl] <- pname[j]; sl += 1; j += 1; }
+                sub[sl] <- '.'; sl += 1;
+                $var: int64 st <- imp_scan_dir(cand[0:cn], sub[0:sl], out, n, true, depth + 1);
+                $if (st != 0) { $ret st; }
+            }
+        }
+    }
+    $ret 0;
+}
+
+$fn:"imp_iter_modules"(str dirs, str prefix, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 d <- 0;
+    $var: int64 st <- 0;
+    *n <- 0;
+    $while (d < imp_path_count(dirs)) {
+        st <- imp_scan_dir(imp_path_at(dirs, d), prefix, out, n, false, 0);
+        $if (st != 0) { $ret st; }
+        d += 1;
+    }
+    $ret 0;
+}
+
+$fn:"imp_walk_packages"(str dirs, str prefix, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 d <- 0;
+    $var: int64 st <- 0;
+    *n <- 0;
+    $while (d < imp_path_count(dirs)) {
+        st <- imp_scan_dir(imp_path_at(dirs, d), prefix, out, n, true, 0);
+        $if (st != 0) { $ret st; }
+        d += 1;
+    }
+    $ret 0;
+}
+
+$fn:"imp_path_has"(str path, str dir) -> bool {
+    $var: uint64 k <- 0;
+    $while (k < imp_path_count(path)) { $if (imp_same_bytes(imp_path_at(path, k), dir)) { $ret true; } k += 1; }
+    $ret false;
+}
+
+$fn:"imp_extend_path"(str path, str search_dirs, str name, &[uint8] out, &uint64 n) -> int64 {
+    $var: FsBackend b;
+    $var: Arr[uint8:1024] cand;
+    $var: uint64 w <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 cn <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 s <- name.len;
+    FsBackend_native(&b);
+    *n <- 0;
+    $if (path.len > out.len) { $ret 0 - 14769; }
+    $while (i < path.len) { out[i] <- path[i]; i += 1; }
+    w <- path.len;
+    $while (s > 0 && name[s - 1] != '.') { s -= 1; }
+    $var: str leaf <- name[s:name.len];
+    $while (d < imp_path_count(search_dirs)) {
+        $if (imp_join(cand[0:1024], imp_path_at(search_dirs, d), leaf, &cn) && fs_is_dir(&b, cand[0:cn]) && !imp_path_has(out[0:w], cand[0:cn])) {
+            $if (w + cn + 1 > out.len) { $ret 0 - 14769; }
+            $if (w > 0) { out[w] <- 0; w += 1; }
+            i <- 0;
+            $while (i < cn) { out[w] <- cand[i]; w += 1; i += 1; }
+        }
+        d += 1;
+    }
+    *n <- w;
+    $ret 0;
+}

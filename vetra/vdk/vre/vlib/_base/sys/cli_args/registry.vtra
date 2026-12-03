@@ -1,0 +1,66 @@
+$lang: 6;
+# cli_args/registry.vtra : ArgumentParser.register (doc 4.1): the registries "action" and "type" map a name to a numeric id supplied by the caller.
+# A later registration of the same name replaces the earlier one (as argparse does).
+#   CliRegEnt { kind (0 action, 1 type), name, id },  CliRegistry { count }
+#   cli_registry_init(&CliRegistry), cli_register(&CliRegistry, &[CliRegEnt] tbl, registry_name, name, id) -> status   CLI_E_BAD_ACTION for an unknown registry name, CLI_E_PARSE when the table is full
+#   cli_registry_get(&CliRegistry, &[CliRegEnt] tbl, registry_name, name, &int64 id) -> bool
+#   cli_resolve_action(&CliRegistry, &[CliRegEnt] tbl, name) -> int64   built in action id (cli_action_id), else a registered action id, else -1
+$import: ./errors;
+$import: ./text;
+$import: ./consts;
+
+$struct:CliRegEnt {
+    uint64 kind;
+    &[uint8] name;
+    int64 id;
+}
+
+$struct:CliRegistry {
+    uint64 count;
+}
+
+$fn:"cli_registry_init"(&CliRegistry r) { r.count <- 0; $ret; }
+
+$fn:"cli_registry_kind"(&[uint8] registry_name) -> int64 {
+    $if (cli_eq(registry_name, "action")) { $ret 0; }
+    $if (cli_eq(registry_name, "type")) { $ret 1; }
+    $ret 0 - 1;
+}
+
+$fn:"cli_registry_find"(&CliRegistry r, &[CliRegEnt] tbl, uint64 kind, &[uint8] name) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < r.count) {
+        $if (tbl[i].kind == kind && cli_same(tbl[i].name, name)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret 0 - 1;
+}
+
+$fn:"cli_register"(&CliRegistry r, &[CliRegEnt] tbl, &[uint8] registry_name, &[uint8] name, int64 id) -> int64 {
+    $var: int64 k <- cli_registry_kind(registry_name);
+    $var: int64 at <- 0;
+    $if (k < 0) { $ret CLI_E_BAD_ACTION; }
+    at <- cli_registry_find(r, tbl, k as uint64, name);
+    $if (at >= 0) { tbl[at as uint64].id <- id; $ret 0; }
+    $if (r.count >= tbl.len) { $ret CLI_E_PARSE; }
+    tbl[r.count].kind <- k as uint64; tbl[r.count].name <- name; tbl[r.count].id <- id;
+    r.count += 1;
+    $ret 0;
+}
+
+$fn:"cli_registry_get"(&CliRegistry r, &[CliRegEnt] tbl, &[uint8] registry_name, &[uint8] name, &int64 id) -> bool {
+    $var: int64 k <- cli_registry_kind(registry_name);
+    $var: int64 at <- 0 - 1;
+    $if (k >= 0) { at <- cli_registry_find(r, tbl, k as uint64, name); }
+    $if (at < 0) { *id <- 0 - 1; $ret false; }
+    *id <- tbl[at as uint64].id;
+    $ret true;
+}
+
+$fn:"cli_resolve_action"(&CliRegistry r, &[CliRegEnt] tbl, &[uint8] name) -> int64 {
+    $var: int64 b <- cli_action_id(name);
+    $var: int64 id <- 0;
+    $if (b >= 0) { $ret b; }
+    $if (cli_registry_get(r, tbl, "action", name, &id)) { $ret id; }
+    $ret 0 - 1;
+}

@@ -1,0 +1,56 @@
+$lang: 6;
+# cli_args/optparse.vtra : the optparse helpers that are not the parser (doc 5). OptionParser itself runs on the argparse engine of parser.vtra (arguments added with cli_add_argument).
+#   cli_match_abbrev(&[uint8] s, &[uint8] wordmap, &CliAbbrev out) -> status  wordmap is zero separated; exact match wins, a unique prefix is accepted, else CLI_E_OPT_BAD or CLI_E_OPT_AMBIGUOUS
+#   cli_check_choice(&[uint8] choices, &[uint8] value) -> status (CLI_E_OPT_VALUE), cli_check_builtin(vtype, &[uint8] value) -> status (CLI_E_OPT_VALUE)
+#   OptParseError ids: cli_opt_error_text(status) -> str, cli_no_default() -> str, cli_suppress_help_text() -> str, cli_suppress_usage_text() -> str
+$import: ./errors;
+$import: ./text;
+$import: ./numbers;
+$import: ./consts;
+
+$struct:CliAbbrev {
+    &[uint8] word;
+    uint64 hits;
+}
+
+$fn:"cli_match_abbrev"(&[uint8] s, &[uint8] wordmap, &CliAbbrev out) -> int64 {
+    $var: uint64 n <- cli_argc(wordmap);
+    $var: uint64 k <- 0;
+    out.word <- s[0:0];
+    out.hits <- 0;
+    $while (k < n) {
+        $var: &[uint8] w <- cli_argv_at(wordmap, k);
+        $if (cli_same(w, s)) { out.word <- w; out.hits <- 1; $ret 0; }
+        $if (cli_starts(w, s)) { out.word <- w; out.hits += 1; }
+        k += 1;
+    }
+    $if (out.hits == 1) { $ret 0; }
+    $if (out.hits == 0) { $ret CLI_E_OPT_BAD; }
+    $ret CLI_E_OPT_AMBIGUOUS;
+}
+
+$fn:"cli_check_choice"(&[uint8] choices, &[uint8] v) -> int64 {
+    $if (!cli_choice_ok(choices, v)) { $ret CLI_E_OPT_VALUE; }
+    $ret 0;
+}
+
+$fn:"cli_check_builtin"(uint64 vtype, &[uint8] v) -> int64 {
+    $var: CliNum n;
+    $if (vtype == CLI_T_INT && cli_parse_int(v, &n) != 0) { $ret CLI_E_OPT_VALUE; }
+    $if (vtype == CLI_T_UINT && cli_parse_uint(v, &n) != 0) { $ret CLI_E_OPT_VALUE; }
+    $if (vtype == CLI_T_BOOL && cli_parse_bool(v, &n) != 0) { $ret CLI_E_OPT_VALUE; }
+    $if (vtype == CLI_T_FLOAT) { $var: float64 fv <- 0.0; $if (cli_parse_float(v, &fv) != 0) { $ret CLI_E_OPT_VALUE; } }
+    $ret 0;
+}
+
+$fn:"cli_opt_error_text"(int64 status) -> str {
+    $if (status == CLI_E_OPT_CONFLICT) { $ret "conflicting option string"; }
+    $if (status == CLI_E_OPT_VALUE) { $ret "option value error"; }
+    $if (status == CLI_E_OPT_BAD) { $ret "no such option"; }
+    $if (status == CLI_E_OPT_AMBIGUOUS) { $ret "ambiguous option"; }
+    $ret "";
+}
+
+$fn:"cli_no_default"() -> str { $ret "NO_DEFAULT"; }
+$fn:"cli_suppress_help_text"() -> str { $ret "SUPPRESSHELP"; }
+$fn:"cli_suppress_usage_text"() -> str { $ret "SUPPRESSUSAGE"; }

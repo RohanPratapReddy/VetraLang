@@ -1,0 +1,205 @@
+$lang: 6;
+# util.vtra : importlib.util and importlib.machinery pure parts (doc 2.2, 2.3) and the in-flight import table.
+#   resolve_name(str name, str package, &str out) -> int64   absolute names pass; leading dots resolve against package: 0, or 0 - 14761 (ERR_IMPORT_BAD_RELATIVE)
+#   spec_parent(str name, bool is_package, &str out) -> int64   the parent package name ("" for a top level module); 0
+#   cache_from_source(str path, str optimization, &str out) -> int64   dir/vbc_cache/stem.vbc (stem.opt_N.vbc with optimization N); 0 - 14761 for a path without ".vtra"
+#   source_from_cache(str path, &str out) -> int64   inverse; 0 - 14760 when path is not a cache path
+#   source_hash(&uint8 p, uint64 len) -> uint64      FNV-1a (64 bit)
+#   decode_source_check(&uint8 p, uint64 len) -> int64   0 for valid UTF-8 (a BOM is accepted), else 0 - 14762
+#   is_source_suffix(str s) -> bool, is_bytecode_suffix(str s) -> bool, extension_suffix(int32 os) -> str (os 0 Linux .so, 1 Darwin .dylib, 2 Windows .dll)
+#   all_suffix_at(uint64 i) -> str (".vtra", ".vbc", ""), all_suffix_count() -> uint64 (2)
+#   import_begin(str name) -> int64 (0, or 0 - 14763 when the name is being imported), import_end(str name), import_inflight_count() -> uint64, import_reset()
+
+$buf[uint8:1024] imp_out;
+$buf[uint8:1024] imp_in_names;
+$buf[uint64:16] imp_in_off;
+$buf[uint64:16] imp_in_len;
+$static: uint64 imp_in_n;
+$static: uint64 imp_in_used;
+
+$fn:"imp_put"(str s, uint64 at) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < s.len && at + i < 1024) { imp_out[at + i] <- s[i]; i += 1; }
+    $ret at + i;
+}
+
+$fn:"resolve_name"(str name, str package, &str out) -> int64 {
+    $var: uint64 level <- 0;
+    $var: uint64 end <- package.len;
+    $var: uint64 n <- 0;
+    $var: str rest <- "";
+    $while (level < name.len && name[level] == '.') { level += 1; }
+    $if (level == 0) { *out <- name; $ret 0; }
+    $if (package.len == 0) { $ret 0 - 14761; }
+    rest <- name[level:name.len];
+    $var: uint64 drop <- level - 1;
+    $while (drop > 0) {
+        $while (end > 0 && package[end - 1] != '.') { end -= 1; }
+        $if (end == 0) { $ret 0 - 14761; }
+        end -= 1;
+        drop -= 1;
+    }
+    n <- imp_put(package[0:end], 0);
+    $if (rest.len > 0) {
+        $if (n > 0) { imp_out[n] <- '.'; n += 1; }
+        n <- imp_put(rest, n);
+    }
+    *out <- imp_out[0:n];
+    $ret 0;
+}
+
+$fn:"spec_parent"(str name, bool is_package, &str out) -> int64 {
+    $var: uint64 i <- name.len;
+    $if (is_package) { *out <- name; $ret 0; }
+    $while (i > 0 && name[i - 1] != '.') { i -= 1; }
+    $if (i == 0) { *out <- ""; $ret 0; }
+    *out <- name[0:i - 1];
+    $ret 0;
+}
+
+$fn:"imp_last_slash"(str p) -> uint64 {
+    $var: uint64 i <- p.len;
+    $while (i > 0 && p[i - 1] != '/') { i -= 1; }
+    $ret i;
+}
+
+$fn:"cache_from_source"(str path, str optimization, &str out) -> int64 {
+    $var: uint64 d <- imp_last_slash(path);
+    $var: str stem <- "";
+    $var: uint64 n <- 0;
+    $if (path.len < d + 6 || path[path.len - 5:path.len] != ".vtra") { $ret 0 - 14761; }
+    stem <- path[d:path.len - 5];
+    n <- imp_put(path[0:d], 0);
+    n <- imp_put("vbc_cache/", n);
+    n <- imp_put(stem, n);
+    $if (optimization.len > 0) {
+        n <- imp_put(".opt_", n);
+        n <- imp_put(optimization, n);
+    }
+    n <- imp_put(".vbc", n);
+    *out <- imp_out[0:n];
+    $ret 0;
+}
+
+$fn:"source_from_cache"(str path, &str out) -> int64 {
+    $var: uint64 d <- imp_last_slash(path);
+    $var: str dir <- path[0:d];
+    $var: str file <- path[d:path.len];
+    $var: uint64 n <- 0;
+    $var: uint64 e <- 0;
+    $if (dir.len < 10 || dir[dir.len - 10:dir.len] != "vbc_cache/" || file.len < 5 || file[file.len - 4:file.len] != ".vbc") { $ret 0 - 14760; }
+    e <- file.len - 4;
+    n <- 0;
+    $while (n < file.len && file[n] != '.') { n += 1; }
+    $if (n < e) { e <- n; }
+    n <- imp_put(dir[0:dir.len - 10], 0);
+    n <- imp_put(file[0:e], n);
+    n <- imp_put(".vtra", n);
+    *out <- imp_out[0:n];
+    $ret 0;
+}
+
+$fn:"source_hash"(&uint8 p, uint64 len) -> uint64 {
+    $var: uint64 h <- 0xcbf29ce484222325;
+    $var: uint64 i <- 0;
+    $while (i < len) {
+        h <- (h ^ (*(p + i) as uint64)) * 0x100000001b3;
+        i += 1;
+    }
+    $ret h;
+}
+
+$fn:"decode_source_check"(&uint8 p, uint64 len) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 need <- 0;
+    $var: uint8 c <- 0;
+    $if (len >= 3 && *p == 0xef && *(p + 1) == 0xbb && *(p + 2) == 0xbf) { i <- 3; }
+    $while (i < len) {
+        c <- *(p + i);
+        $if (c < 0x80) { need <- 0; }
+        $else { $if (c >= 0xc2 && c <= 0xdf) { need <- 1; } $else { $if (c >= 0xe0 && c <= 0xef) { need <- 2; } $else { $if (c >= 0xf0 && c <= 0xf4) { need <- 3; } $else { $ret 0 - 14762; } } } }
+        $if (i + need >= len && need > 0) { $ret 0 - 14762; }
+        # the second byte is narrowed after E0 (no overlong), ED (no surrogate), F0 (no overlong) and F4 (nothing above U+10FFFF)
+        $if (c == 0xe0 && *(p + i + 1) < 0xa0) { $ret 0 - 14762; }
+        $if (c == 0xed && *(p + i + 1) > 0x9f) { $ret 0 - 14762; }
+        $if (c == 0xf0 && *(p + i + 1) < 0x90) { $ret 0 - 14762; }
+        $if (c == 0xf4 && *(p + i + 1) > 0x8f) { $ret 0 - 14762; }
+        i += 1;
+        $while (need > 0) {
+            $if ((*(p + i) & 0xc0) != 0x80) { $ret 0 - 14762; }
+            i += 1;
+            need -= 1;
+        }
+    }
+    $ret 0;
+}
+
+$fn:"is_source_suffix"(str s) -> bool { $ret s == ".vtra"; }
+$fn:"is_bytecode_suffix"(str s) -> bool { $ret s == ".vbc"; }
+
+$fn:"extension_suffix"(int32 os) -> str {
+    $if (os == 1) { $ret ".dylib"; }
+    $if (os == 2) { $ret ".dll"; }
+    $ret ".so";
+}
+
+$fn:"all_suffix_count"() -> uint64 { $ret 2; }
+
+$fn:"all_suffix_at"(uint64 i) -> str {
+    $if (i == 0) { $ret ".vtra"; }
+    $if (i == 1) { $ret ".vbc"; }
+    $ret "";
+}
+
+$fn:"import_reset"() { imp_in_n <- 0; imp_in_used <- 0; $ret; }
+
+$fn:"imp_inflight_find"(str name) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: bool same <- true;
+    $while (i < imp_in_n) {
+        $if (imp_in_len[i] == name.len) {
+            same <- true;
+            j <- 0;
+            $while (j < name.len) {
+                $if (imp_in_names[imp_in_off[i] + j] != name[j]) { same <- false; }
+                j += 1;
+            }
+            $if (same) { $ret i as int64; }
+        }
+        i += 1;
+    }
+    $ret 0 - 1;
+}
+
+$fn:"import_begin"(str name) -> int64 {
+    $var: uint64 j <- 0;
+    $if (imp_inflight_find(name) >= 0) { $ret 0 - 14763; }
+    $if (imp_in_n >= 16 || imp_in_used + name.len > 1024) { $ret 0 - 14762; }
+    $while (j < name.len) { imp_in_names[imp_in_used + j] <- name[j]; j += 1; }
+    imp_in_off[imp_in_n] <- imp_in_used;
+    imp_in_len[imp_in_n] <- name.len;
+    imp_in_used += name.len;
+    imp_in_n += 1;
+    $ret 0;
+}
+
+$fn:"import_end"(str name) -> int64 {
+    $var: int64 k <- imp_inflight_find(name);
+    $if (k < 0) { $ret 0 - 14760; }
+    $if ((k as uint64) == imp_in_n - 1) {
+        imp_in_used <- imp_in_off[k];
+        imp_in_n -= 1;
+        $ret 0;
+    }
+    imp_in_len[k] <- 0xffffffff;
+    $ret 0;
+}
+
+# entries in flight: ended entries that are not the newest stay in the table as tombstones and do not count
+$fn:"import_inflight_count"() -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < imp_in_n) { $if (imp_in_len[i] != 0xffffffff) { n += 1; } i += 1; }
+    $ret n;
+}

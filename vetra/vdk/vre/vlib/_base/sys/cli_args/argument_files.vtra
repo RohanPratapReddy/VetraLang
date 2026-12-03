@@ -1,0 +1,84 @@
+$lang: 6;
+# cli_args/argument_files.vtra : fromfile_prefix_chars (doc 4.1): an argument that starts with a prefix character names a file; each line of the file is one argument
+# (an empty line is an empty argument, lines end at LF, CR LF or CR), expanded recursively.
+#   cli_expand_argument_files(&[uint8] argv, &[uint8] prefix_chars, &[uint8] out, &uint64 n) -> status   out receives the zero separated vector, n its length
+#   CLI_E_FILE_OPEN for an unreadable file, CLI_E_PARSE for output overflow, a file of more than 16384 bytes or nesting deeper than four files
+$import: ./errors;
+$import: ./text;
+$import: ../../fs/native;
+
+$buf[uint8:65536] cli_af_buf;
+
+$struct:CliAfOut {
+    uint64 n;
+    uint64 count;
+}
+
+$fn:"cli_af_has"(&[uint8] chars, uint64 c) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < chars.len) { $if (chars[i] == c) { $ret true; } i += 1; }
+    $ret false;
+}
+
+$fn:"cli_af_put"(&[uint8] out, &CliAfOut w, &[uint8] arg) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 need <- arg.len;
+    $if (w.count > 0) { need += 1; }
+    $if (w.n + need > out.len) { $ret CLI_E_PARSE; }
+    $if (w.count > 0) { out[w.n] <- 0; w.n += 1; }
+    $while (i < arg.len) { out[w.n] <- arg[i]; w.n += 1; i += 1; }
+    w.count += 1;
+    $ret 0;
+}
+
+$fn:"cli_af_expand"(&[uint8] argv, &[uint8] chars, &[uint8] out, &CliAfOut w, uint64 depth) -> int64 {
+    $var: uint64 argc <- cli_argc(argv);
+    $var: uint64 k <- 0;
+    $while (k < argc) {
+        $var: &[uint8] a <- cli_argv_at(argv, k);
+        $if (a.len > 0 && cli_af_has(chars, a[0] as uint64)) {
+            $if (depth >= 4) { $ret CLI_E_PARSE; }
+            $var: &[uint8] buf <- cli_af_buf[depth * 16384:depth * 16384 + 16384];
+            $var: uint64 got <- 0;
+            $if (fs_read_bytes(a[1:a.len], buf, &got) < 0) { $ret CLI_E_FILE_OPEN; }
+            $var: uint64 s <- 0;
+            $var: uint64 i <- 0;
+            $while (i <= got) {
+                $if (i == got) {
+                    $if (i > s) {
+                        $var: int64 r0 <- cli_af_expand_line(buf[s:i], chars, out, w, depth);
+                        $if (r0 != 0) { $ret r0; }
+                    }
+                    $break;
+                }
+                $if (buf[i] == 10 || buf[i] == 13) {
+                    $var: int64 r1 <- cli_af_expand_line(buf[s:i], chars, out, w, depth);
+                    $if (r1 != 0) { $ret r1; }
+                    $if (buf[i] == 13 && i + 1 < got && buf[i + 1] == 10) { i += 1; }
+                    s <- i + 1;
+                }
+                i += 1;
+            }
+        } $else {
+            $var: int64 r2 <- cli_af_put(out, w, a);
+            $if (r2 != 0) { $ret r2; }
+        }
+        k += 1;
+    }
+    $ret 0;
+}
+
+# one line is one argument; a line that itself starts with a prefix character is expanded again
+$fn:"cli_af_expand_line"(&[uint8] line, &[uint8] chars, &[uint8] out, &CliAfOut w, uint64 depth) -> int64 {
+    $if (line.len > 0 && cli_af_has(chars, line[0] as uint64)) { $ret cli_af_expand(line, chars, out, w, depth + 1); }
+    $ret cli_af_put(out, w, line);
+}
+
+$fn:"cli_expand_argument_files"(&[uint8] argv, &[uint8] prefix_chars, &[uint8] out, &uint64 n) -> int64 {
+    $var: CliAfOut w;
+    $var: int64 st <- 0;
+    w.n <- 0; w.count <- 0;
+    st <- cli_af_expand(argv, prefix_chars, out, &w, 0);
+    *n <- w.n;
+    $ret st;
+}

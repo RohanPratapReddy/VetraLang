@@ -1,0 +1,143 @@
+$lang: 6;
+# metadata.vtra : importlib.metadata and pkgutil pure parts (doc 2.5, 2.7) over metadata text held in memory.
+#   metadata_get(str text, str key, &str value) -> int64     first header "Key: value" of the header block (up to the first blank line), key without case;
+#                                                            0, or 0 - 14764 (ERR_IMPORT_PACKAGE_NOT_FOUND) when absent
+#   metadata_count(str text, str key) -> uint64              how many headers carry the key (get_all)
+#   metadata_get_nth(str text, str key, uint64 n, &str value) -> int64
+#   version_of(str text, &str value) -> int64                the Version header
+#   entry_point_split(str value, &str module, &str attr) -> int64   "pkg.mod:attr [extras]": module, attr ("" when none); 0 - 14760 for an empty module
+#   entry_point_extras(str value, &str extras) -> bool       the bracket text of the value, without brackets
+#   resolve_target(str name, &str module, &str attr) -> int64  pkgutil.resolve_name forms "pkg.mod:attr" and the dotted "pkg.mod.attr" (attr = last part, module the rest)
+
+$fn:"md_lower"(uint8 c) -> uint8 {
+    $if (c >= 'A' && c <= 'Z') { $ret c + 32; }
+    $ret c;
+}
+
+$fn:"md_line_key_is"(str text, uint64 at, uint64 eol, str key) -> bool {
+    $var: uint64 i <- 0;
+    $if (at + key.len + 1 > eol) { $ret false; }
+    $while (i < key.len) {
+        $if (md_lower(text[at + i]) != md_lower(key[i])) { $ret false; }
+        i += 1;
+    }
+    $ret text[at + key.len] == ':';
+}
+
+$fn:"metadata_get_nth"(str text, str key, uint64 n, &str value) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 eol <- 0;
+    $var: uint64 seen <- 0;
+    $var: uint64 v <- 0;
+    $while (at < text.len) {
+        eol <- at;
+        $while (eol < text.len && text[eol] != 10) { eol += 1; }
+        $if (eol == at) { $break; }
+        $if (md_line_key_is(text, at, eol, key)) {
+            $if (seen == n) {
+                v <- at + key.len + 1;
+                $while (v < eol && text[v] == ' ') { v += 1; }
+                *value <- text[v:eol];
+                $ret 0;
+            }
+            seen += 1;
+        }
+        at <- eol + 1;
+    }
+    $ret 0 - 14764;
+}
+
+$fn:"metadata_get"(str text, str key, &str value) -> int64 {
+    $ret metadata_get_nth(text, key, 0, value);
+}
+
+$fn:"metadata_count"(str text, str key) -> uint64 {
+    $var: str v <- "";
+    $var: uint64 n <- 0;
+    $while (metadata_get_nth(text, key, n, &v) == 0) { n += 1; }
+    $ret n;
+}
+
+$fn:"version_of"(str text, &str value) -> int64 {
+    $ret metadata_get_nth(text, "Version", 0, value);
+}
+
+$fn:"md_word_char"(uint8 c) -> bool {
+    $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.';
+}
+
+$fn:"md_skip_space"(str v, uint64 i) -> uint64 {
+    $var: uint64 k <- i;
+    $while (k < v.len && (v[k] == ' ' || v[k] == 9)) { k += 1; }
+    $ret k;
+}
+
+# the importlib.metadata pattern: module [ : attr ] [ [extras] ], words of letters, digits, underscore and dots, blanks allowed between the parts, nothing else
+# bracket_at receives the index of the "[" (value.len when absent); 0 - 14760 when the value does not match
+$fn:"md_entry_parse"(str value, &uint64 mod_end, &uint64 attr_start, &uint64 attr_end, &uint64 bracket_at) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 last <- 0;
+    $while (i < value.len && md_word_char(value[i])) { i += 1; }
+    $if (i == 0) { $ret 0 - 14760; }
+    *mod_end <- i; *attr_start <- i; *attr_end <- i; *bracket_at <- value.len;
+    i <- md_skip_space(value, i);
+    $if (i < value.len && value[i] == ':') {
+        i <- md_skip_space(value, i + 1);
+        *attr_start <- i;
+        $while (i < value.len && md_word_char(value[i])) { i += 1; }
+        $if (i == *attr_start) { $ret 0 - 14760; }
+        *attr_end <- i;
+        i <- md_skip_space(value, i);
+    }
+    $if (i < value.len && value[i] == '[') {
+        *bracket_at <- i;
+        last <- value.len;
+        $while (last > i && (value[last - 1] == ' ' || value[last - 1] == 9)) { last -= 1; }
+        $if (last <= i + 1 || value[last - 1] != ']') { $ret 0 - 14760; }
+        $ret 0;
+    }
+    $if (i != value.len) { $ret 0 - 14760; }
+    $ret 0;
+}
+
+$fn:"entry_point_split"(str value, &str module, &str attr) -> int64 {
+    $var: uint64 me <- 0;
+    $var: uint64 a_start <- 0;
+    $var: uint64 ae <- 0;
+    $var: uint64 br <- 0;
+    $var: int64 st <- md_entry_parse(value, &me, &a_start, &ae, &br);
+    $if (st != 0) { $ret st; }
+    *module <- value[0:me];
+    *attr <- value[a_start:ae];
+    $ret 0;
+}
+
+$fn:"entry_point_extras"(str value, &str extras) -> bool {
+    $var: uint64 me <- 0;
+    $var: uint64 a_start <- 0;
+    $var: uint64 ae <- 0;
+    $var: uint64 br <- 0;
+    $var: uint64 last <- value.len;
+    $if (md_entry_parse(value, &me, &a_start, &ae, &br) != 0 || br >= value.len) { $ret false; }
+    $while (last > br && (value[last - 1] == ' ' || value[last - 1] == 9)) { last -= 1; }
+    *extras <- value[br + 1:last - 1];
+    $ret true;
+}
+
+$fn:"resolve_target"(str name, &str module, &str attr) -> int64 {
+    $var: uint64 i <- 0;
+    $if (name.len == 0) { $ret 0 - 14760; }
+    $while (i < name.len && name[i] != ':') { i += 1; }
+    $if (i < name.len) {
+        $if (i == 0) { $ret 0 - 14760; }
+        *module <- name[0:i];
+        *attr <- name[i + 1:name.len];
+        $ret 0;
+    }
+    i <- name.len;
+    $while (i > 0 && name[i - 1] != '.') { i -= 1; }
+    $if (i <= 1) { *module <- name; *attr <- ""; $ret 0; }
+    *module <- name[0:i - 1];
+    *attr <- name[i:name.len];
+    $ret 0;
+}

@@ -1,0 +1,300 @@
+$lang: 6;
+# distributions.vtra : importlib.metadata over installed distribution folders (doc 2.5): a distribution is a folder `name-version.dist-info` holding METADATA (or PKG-INFO), entry_points.txt,
+# RECORD and top_level.txt. A search path is one text of folders separated by a zero byte. Not found: 0 - 14764; unreadable file: 0 - 14769.
+#   imp_norm_name(str name, &[uint8] out) -> uint64      lower case, every run of - _ . becomes one -
+#   imp_dist_find(str dirs, str name, &[uint8] out, &uint64 n) -> int64      the folder path of the distribution called name (normalised compare of the part before the first -)
+#   imp_dist_at(str dirs, uint64 index, &[uint8] out, &uint64 n) -> bool     the index-th distribution folder over the whole path (distributions())
+#   imp_dist_read(str dist_dir, str file, &[uint8] buf, &uint64 n) -> int64      read_text of one file of the folder
+#   imp_dist_metadata(str dist_dir, &[uint8] buf, &uint64 n) -> int64            METADATA, else PKG-INFO
+#   imp_dist_version(str dirs, str name, &[uint8] out, &uint64 n) -> int64       version(name)
+#   imp_entry_point_nth(str text, str group, uint64 k, &str name, &str value) -> bool    k-th entry of entry_points.txt text in the group (every group when group is empty)
+#   imp_record_nth(str text, uint64 k, &str path, &str hash, &str size) -> bool          k-th RECORD line (files())
+#   imp_dist_provides(str dirs, str top, &[uint8] out, &uint64 n) -> int64   packages_distributions: the first distribution whose top_level.txt (or RECORD) names the top level package
+$import: ./errors;
+$import: ./metadata;
+$import: ../../fs/native;
+
+$buf[uint8:8192] imp_dir_list;
+$buf[uint8:16384] imp_file_buf;
+
+$fn:"imp_is_sep"(uint8 c) -> bool { $ret c == '-' || c == '_' || c == '.'; }
+
+$fn:"imp_norm_name"(str name, &[uint8] out) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: bool prev <- false;
+    $while (i < name.len && n < out.len) {
+        $var: uint8 c <- name[i];
+        $if (imp_is_sep(c)) {
+            $if (!prev) { out[n] <- '-'; n += 1; prev <- true; }
+        } $else {
+            $if (c >= 'A' && c <= 'Z') { c <- c + 32; }
+            out[n] <- c; n += 1; prev <- false;
+        }
+        i += 1;
+    }
+    $ret n;
+}
+
+$fn:"imp_same_bytes"(str a, str b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"imp_ends"(str s, str suffix) -> bool {
+    $if (suffix.len > s.len) { $ret false; }
+    $ret imp_same_bytes(s[s.len - suffix.len:s.len], suffix);
+}
+
+# the k-th zero separated element
+$fn:"imp_path_at"(str dirs, uint64 k) -> str {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 seen <- 0;
+    $if (dirs.len == 0) { $ret dirs; }
+    $while (i <= dirs.len) {
+        $if (i == dirs.len || dirs[i] == 0) {
+            $if (seen == k) { $ret dirs[s:i]; }
+            seen += 1; s <- i + 1;
+        }
+        i += 1;
+    }
+    $ret dirs[0:0];
+}
+
+$fn:"imp_path_count"(str dirs) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 1;
+    $if (dirs.len == 0) { $ret 0; }
+    $while (i < dirs.len) { $if (dirs[i] == 0) { n += 1; } i += 1; }
+    $ret n;
+}
+
+$fn:"imp_join"(&[uint8] out, str dir, str name, &uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $if (dir.len + name.len + 1 > out.len) { $ret false; }
+    $while (i < dir.len) { out[w] <- dir[i]; w += 1; i += 1; }
+    $if (w > 0 && out[w - 1] != '/') { out[w] <- '/'; w += 1; }
+    i <- 0;
+    $while (i < name.len) { out[w] <- name[i]; w += 1; i += 1; }
+    *n <- w;
+    $ret true;
+}
+
+# the dist-info folder name at position index of the entries of one directory listing; false past the end
+$fn:"imp_dist_name_part"(str entry) -> str {
+    $var: uint64 i <- 0;
+    $while (i < entry.len && entry[i] != '-' && entry[i] != '.') { i += 1; }
+    $ret entry[0:i];
+}
+
+$fn:"imp_dist_find"(str dirs, str name, &[uint8] out, &uint64 n) -> int64 {
+    $var: FsBackend b;
+    $var: Arr[uint8:256] want;
+    $var: Arr[uint8:256] have;
+    $var: uint64 wn <- imp_norm_name(name, want[0:256]);
+    $var: uint64 d <- 0;
+    $var: uint64 total <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 kind <- 0;
+    $var: str ent <- name;
+    $var: uint64 hn <- 0;
+    FsBackend_native(&b);
+    *n <- 0;
+    $while (d < imp_path_count(dirs)) {
+        $var: str dir <- imp_path_at(dirs, d);
+        d += 1;
+        $if (fs_read_dir_sorted(&b, dir, imp_dir_list[0:8192], &total) < 0) { $continue; }
+        at <- 0;
+        $while (fs_dirent_next(imp_dir_list[0:8192], total, &at, &kind, &ent)) {
+            $if (imp_ends(ent, ".dist-info")) {
+                hn <- imp_norm_name(imp_dist_name_part(ent), have[0:256]);
+                $if (imp_same_bytes(have[0:hn], want[0:wn])) {
+                    $if (!imp_join(out, dir, ent, n)) { $ret 0 - 14769; }
+                    $ret 0;
+                }
+            }
+        }
+    }
+    $ret 0 - 14764;
+}
+
+$fn:"imp_dist_at"(str dirs, uint64 index, &[uint8] out, &uint64 n) -> bool {
+    $var: FsBackend b;
+    $var: uint64 d <- 0;
+    $var: uint64 total <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 kind <- 0;
+    $var: str ent <- dirs;
+    $var: uint64 seen <- 0;
+    FsBackend_native(&b);
+    *n <- 0;
+    $while (d < imp_path_count(dirs)) {
+        $var: str dir <- imp_path_at(dirs, d);
+        d += 1;
+        $if (fs_read_dir_sorted(&b, dir, imp_dir_list[0:8192], &total) < 0) { $continue; }
+        at <- 0;
+        $while (fs_dirent_next(imp_dir_list[0:8192], total, &at, &kind, &ent)) {
+            $if (imp_ends(ent, ".dist-info")) {
+                $if (seen == index) { $ret imp_join(out, dir, ent, n); }
+                seen += 1;
+            }
+        }
+    }
+    $ret false;
+}
+
+$fn:"imp_dist_read"(str dist_dir, str file, &[uint8] buf, &uint64 n) -> int64 {
+    $var: Arr[uint8:1024] path;
+    $var: uint64 pn <- 0;
+    *n <- 0;
+    $if (!imp_join(path[0:1024], dist_dir, file, &pn)) { $ret 0 - 14769; }
+    $if (fs_read_string(path[0:pn], buf, n) < 0) { $ret 0 - 14769; }
+    $ret 0;
+}
+
+$fn:"imp_dist_metadata"(str dist_dir, &[uint8] buf, &uint64 n) -> int64 {
+    $if (imp_dist_read(dist_dir, "METADATA", buf, n) == 0) { $ret 0; }
+    $ret imp_dist_read(dist_dir, "PKG-INFO", buf, n);
+}
+
+$fn:"imp_dist_version"(str dirs, str name, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:1024] dd;
+    $var: uint64 dn <- 0;
+    $var: uint64 got <- 0;
+    $var: str v <- name;
+    $var: uint64 i <- 0;
+    $var: int64 st <- imp_dist_find(dirs, name, dd[0:1024], &dn);
+    *n <- 0;
+    $if (st != 0) { $ret st; }
+    st <- imp_dist_metadata(dd[0:dn], imp_file_buf[0:16384], &got);
+    $if (st != 0) { $ret st; }
+    st <- version_of(imp_file_buf[0:got], &v);
+    $if (st != 0) { $ret st; }
+    $if (v.len > out.len) { $ret 0 - 14769; }
+    $while (i < v.len) { out[i] <- v[i]; i += 1; }
+    *n <- v.len;
+    $ret 0;
+}
+
+$fn:"imp_trim"(str s) -> str {
+    $var: uint64 a <- 0;
+    $var: uint64 b <- s.len;
+    $while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == 13)) { a += 1; }
+    $while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == 13)) { b -= 1; }
+    $ret s[a:b];
+}
+
+$fn:"imp_entry_point_nth"(str text, str group, uint64 k, &str name, &str value) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: bool in_group <- group.len == 0;
+    $var: uint64 seen <- 0;
+    $while (i <= text.len) {
+        $if (i == text.len || text[i] == 10) {
+            $var: str line <- imp_trim(text[s:i]);
+            s <- i + 1;
+            $if (line.len > 0 && line[0] != '#' && line[0] != ';') {
+                $if (line[0] == '[' && line[line.len - 1] == ']') {
+                    $if (group.len > 0) { in_group <- imp_same_bytes(line[1:line.len - 1], group); }
+                } $else {
+                    $if (in_group) {
+                        $var: uint64 q <- 0;
+                        $while (q < line.len && line[q] != '=') { q += 1; }
+                        $if (q < line.len) {
+                            $if (seen == k) { *name <- imp_trim(line[0:q]); *value <- imp_trim(line[q + 1:line.len]); $ret true; }
+                            seen += 1;
+                        }
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"imp_record_nth"(str text, uint64 k, &str path, &str hash, &str size) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 seen <- 0;
+    $while (i <= text.len) {
+        $if (i == text.len || text[i] == 10) {
+            $var: str line <- imp_trim(text[s:i]);
+            s <- i + 1;
+            $if (line.len > 0) {
+                $if (seen == k) {
+                    $var: uint64 c1 <- 0;
+                    $var: uint64 c2 <- 0;
+                    $while (c1 < line.len && line[c1] != ',') { c1 += 1; }
+                    c2 <- c1 + 1;
+                    $while (c2 < line.len && line[c2] != ',') { c2 += 1; }
+                    *path <- line[0:c1];
+                    $if (c1 < line.len) { *hash <- line[c1 + 1:c2]; } $else { *hash <- line[0:0]; }
+                    $if (c2 < line.len) { *size <- line[c2 + 1:line.len]; } $else { *size <- line[0:0]; }
+                    $ret true;
+                }
+                seen += 1;
+            }
+        }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"imp_dist_provides"(str dirs, str top, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:1024] dd;
+    $var: uint64 dn <- 0;
+    $var: uint64 got <- 0;
+    $var: uint64 idx <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: str p <- top;
+    $var: str h <- top;
+    $var: str sz <- top;
+    $var: bool hit <- false;
+    *n <- 0;
+    $while (imp_dist_at(dirs, idx, dd[0:1024], &dn)) {
+        idx += 1;
+        hit <- false;
+        $if (imp_dist_read(dd[0:dn], "top_level.txt", imp_file_buf[0:16384], &got) == 0) {
+            s <- 0; i <- 0;
+            $while (i <= got) {
+                $if (i == got || imp_file_buf[i] == 10) {
+                    $if (imp_same_bytes(imp_trim(imp_file_buf[s:i]), top)) { hit <- true; }
+                    s <- i + 1;
+                }
+                i += 1;
+            }
+        } $else {
+            $if (imp_dist_read(dd[0:dn], "RECORD", imp_file_buf[0:16384], &got) == 0) {
+                k <- 0;
+                $while (imp_record_nth(imp_file_buf[0:got], k, &p, &h, &sz)) {
+                    $var: uint64 e <- 0;
+                    $while (e < p.len && p[e] != '/') { e += 1; }
+                    $if (e < p.len && imp_same_bytes(p[0:e], top)) { hit <- true; }
+                    k += 1;
+                }
+            }
+        }
+        $if (hit) {
+            $var: str nm <- imp_dist_name_part(imp_path_leaf(dd[0:dn]));
+            $if (nm.len > out.len) { $ret 0 - 14769; }
+            $var: uint64 w <- 0;
+            $while (w < nm.len) { out[w] <- nm[w]; w += 1; }
+            *n <- nm.len;
+            $ret 0;
+        }
+    }
+    $ret 0 - 14764;
+}
+
+$fn:"imp_path_leaf"(str p) -> str {
+    $var: uint64 s <- p.len;
+    $while (s > 0 && p[s - 1] != '/') { s -= 1; }
+    $ret p[s:p.len];
+}

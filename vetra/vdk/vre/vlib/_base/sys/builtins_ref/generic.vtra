@@ -1,0 +1,97 @@
+$lang: 6;
+# generic.vtra : the builtins that need generics, closures or floats (doc 3): map, filter, zip, enumerate, iter and next, min and max with a closure order, sum, sorted with a closure order, abs, round (half even) and pow over float64.
+# Statuses 0 ok, 1 stop or empty, 2 destination too short.
+$struct: BiPair[A, B] { A first; B second; }
+$struct: BiIndexed[T] { uint64 index; T value; }
+$struct: BiIter[T] { &[T] src; uint64 pos; }
+$fn:"builtins_map"[T, U](&[T] s, &[U] dst, fn(T) -> U f) -> int64 {
+    $if (dst.len < s.len) { $ret 2; }
+    $var: uint64 i <- 0;
+    $while (i < s.len) { dst[i] <- f(s[i]); i += 1; }
+    $ret 0;
+}
+$fn:"builtins_filter"[T](&[T] s, &[T] dst, fn(T) -> bool pred, &uint64 n) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 k <- 0;
+    $while (i < s.len) {
+        $if (pred(s[i])) { $if (k >= dst.len) { $ret 2; } dst[k] <- s[i]; k += 1; }
+        i += 1;
+    }
+    *n <- k;
+    $ret 0;
+}
+# zip to the shorter length; strict forms use builtins_zip_strict_check first
+$fn:"builtins_zip"[A, B](&[A] a, &[B] b, &[BiPair[A, B]] dst, &uint64 n) -> int64 {
+    $var: uint64 m <- a.len;
+    $if (b.len < m) { m <- b.len; }
+    $if (dst.len < m) { $ret 2; }
+    $var: uint64 i <- 0;
+    $while (i < m) { dst[i].first <- a[i]; dst[i].second <- b[i]; i += 1; }
+    *n <- m;
+    $ret 0;
+}
+$fn:"builtins_enumerate"[T](&[T] s, uint64 start, &[BiIndexed[T]] dst) -> int64 {
+    $if (dst.len < s.len) { $ret 2; }
+    $var: uint64 i <- 0;
+    $while (i < s.len) { dst[i].index <- start + i; dst[i].value <- s[i]; i += 1; }
+    $ret 0;
+}
+$fn:"builtins_iter"[T](&BiIter[T] it, &[T] s) { it.src <- s; it.pos <- 0; $ret; }
+$fn:"builtins_next"[T](&BiIter[T] it, &T out) -> int64 {
+    $if (it.pos >= it.src.len) { $ret 1; }
+    *out <- it.src[it.pos]; it.pos += 1;
+    $ret 0;
+}
+$fn:"builtins_min_by"[T](&[T] s, fn(T, T) -> bool less, &T out) -> int64 {
+    $if (s.len == 0) { $ret 1; }
+    $var: uint64 i <- 1; $var: T m <- s[0];
+    $while (i < s.len) { $if (less(s[i], m)) { m <- s[i]; } i += 1; }
+    *out <- m;
+    $ret 0;
+}
+$fn:"builtins_max_by"[T](&[T] s, fn(T, T) -> bool less, &T out) -> int64 {
+    $if (s.len == 0) { $ret 1; }
+    $var: uint64 i <- 1; $var: T m <- s[0];
+    $while (i < s.len) { $if (less(m, s[i])) { m <- s[i]; } i += 1; }
+    *out <- m;
+    $ret 0;
+}
+$fn:"builtins_sum_by"[T, A](&[T] s, A start, fn(A, T) -> A add) -> A {
+    $var: A acc <- start; $var: uint64 i <- 0;
+    $while (i < s.len) { acc <- add(acc, s[i]); i += 1; }
+    $ret acc;
+}
+# stable sorted in place by `less`
+$fn:"builtins_sorted_by"[T](&[T] s, fn(T, T) -> bool less) {
+    $var: uint64 i <- 1; $var: uint64 j <- 0; $var: T v <- s[0];
+    $if (s.len < 2) { $ret; }
+    $while (i < s.len) {
+        v <- s[i]; j <- i;
+        $while (j > 0 && less(v, s[j - 1])) { s[j] <- s[j - 1]; j -= 1; }
+        s[j] <- v; i += 1;
+    }
+    $ret;
+}
+$fn:"builtins_abs_f"(float64 x) -> float64 { $ret fabs(x); }
+# round to the nearest integer, ties to even
+$fn:"builtins_round_f"(float64 x) -> float64 {
+    $var: float64 a <- fabs(x);
+    $if (a >= 4503599627370496.0) { $ret x; }
+    $var: int64 t <- a as int64; $var: float64 f <- a - (t as float64);
+    $if (f > 0.5 || (f == 0.5 && t % 2 == 1)) { t += 1; }
+    $if (x < 0.0) { $ret -(t as float64); }
+    $ret t as float64;
+}
+$fn:"builtins_divmod_f"(float64 a, float64 b, &float64 q, &float64 r) -> int64 {
+    $if (b == 0.0) { $ret 1; }
+    $var: float64 d <- a / b; $var: int64 t <- d as int64;
+    $if ((t as float64) > d) { t -= 1; }
+    *q <- t as float64; *r <- a - b * (t as float64);
+    $ret 0;
+}
+$fn:"builtins_pow_f"(float64 base, int64 exp) -> float64 {
+    $var: float64 r <- 1.0; $var: float64 b <- base; $var: int64 e <- exp;
+    $if (e < 0) { e <- 0 - e; }
+    $while (e > 0) { $if (e % 2 == 1) { r <- r * b; } b <- b * b; e <- e // 2; }
+    $if (exp < 0) { $ret 1.0 / r; }
+    $ret r;
+}

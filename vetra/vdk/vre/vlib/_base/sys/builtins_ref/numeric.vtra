@@ -1,0 +1,167 @@
+$lang: 6;
+# numeric.vtra : integer and sequence builtins of builtins_ref (doc section 3), over slices instead of iterables.
+#   builtins_abs(int64 x, &int64 out) -> int64          ERR_BUILTIN_OVERFLOW on the minimum value
+#   builtins_divmod(int64 a, int64 b, &int64 q, &int64 r) -> int64    floor semantics; ERR_BUILTIN_DIVISION_BY_ZERO, ERR_BUILTIN_OVERFLOW
+#   builtins_pow(int64 base, int64 exp, int64 modulus, &int64 out) -> int64   modulus 0 means none; exp below 0 is rejected as bad format spec
+#   builtins_sum / builtins_min / builtins_max / builtins_all / builtins_any over slices; builtins_sorted (stable, in place); builtins_reversed (in place)
+#   builtins_zip_strict_check(uint64 a, uint64 b) -> int64        ERR_BUILTIN_LENGTH_MISMATCH
+#   builtins_round_even(int64 x, int64 unit) -> int64             banker rounding of x to a multiple of unit (integer form of round)
+$import: ./format;
+
+$fn:"builtins_abs"(int64 x, &int64 out) -> int64 {
+    $if (x == -9223372036854775807 - 1) { $ret ERR_BUILTIN_OVERFLOW; }
+    $if (x < 0) { *out <- 0 - x; } $else { *out <- x; }
+    $ret BUILTIN_OK;
+}
+
+$fn:"builtins_divmod"(int64 a, int64 b, &int64 q, &int64 r) -> int64 {
+    $var: int64 qq <- 0;
+    $var: int64 rr <- 0;
+    $if (b == 0) { $ret ERR_BUILTIN_DIVISION_BY_ZERO; }
+    $if (b == -1 && a == -9223372036854775807 - 1) { $ret ERR_BUILTIN_OVERFLOW; }
+    qq <- a // b;
+    rr <- a - qq * b;
+    *q <- qq; *r <- rr;
+    $ret BUILTIN_OK;
+}
+
+$fn:"builtins_mulmod"(uint64 a, uint64 b, uint64 m) -> uint64 {
+    $var: uint64 res <- 0;
+    $var: uint64 x <- a % m;
+    $var: uint64 y <- b;
+    $while (y > 0) {
+        $if ((y & 1) == 1) { res <- (res + x) % m; }
+        x <- (x + x) % m;
+        y <- y >&s 1;
+    }
+    $ret res;
+}
+
+$fn:"builtins_mul_ok"(int64 a, int64 b, &int64 out) -> bool {
+    $var: int64 r <- 0;
+    $if (a == 0 || b == 0) { *out <- 0; $ret true; }
+    r <- a * b;
+    $if ((a == -1 && b == -9223372036854775807 - 1) || (b == -1 && a == -9223372036854775807 - 1)) { $ret false; }
+    $if (r // a != b) { $ret false; }
+    *out <- r;
+    $ret true;
+}
+
+$fn:"builtins_pow"(int64 base, int64 exp, int64 modulus, &int64 out) -> int64 {
+    $var: uint64 result <- 1;
+    $var: uint64 b <- 0;
+    $var: uint64 e <- exp as uint64;
+    $var: uint64 m <- 0;
+    $var: int64 sr <- 0;
+    $var: int64 sq <- 0;
+    $if (exp < 0) { $ret ERR_BUILTIN_BAD_FORMAT_SPEC; }
+    $if (modulus == 0) {
+        $var: int64 acc <- 1;
+        $var: int64 bs <- base;
+        $while (e > 0) {
+            $if ((e & 1) == 1) {
+                $if (!builtins_mul_ok(acc, bs, &acc)) { $ret ERR_BUILTIN_OVERFLOW; }
+            }
+            e <- e >&s 1;
+            $if (e > 0) {
+                $if (!builtins_mul_ok(bs, bs, &bs)) { $ret ERR_BUILTIN_OVERFLOW; }
+            }
+        }
+        *out <- acc;
+        $ret BUILTIN_OK;
+    }
+    $if (modulus < 0) { $ret ERR_BUILTIN_DIVISION_BY_ZERO; }
+    m <- modulus as uint64;
+    sq <- builtins_divmod(base, modulus, &sq, &sr);
+    b <- sr as uint64;
+    result <- 1 % m;
+    $while (e > 0) {
+        $if ((e & 1) == 1) { result <- builtins_mulmod(result, b, m); }
+        b <- builtins_mulmod(b, b, m);
+        e <- e >&s 1;
+    }
+    *out <- result as int64;
+    $ret BUILTIN_OK;
+}
+
+$fn:"builtins_sum"(&[int64] v, int64 start) -> int64 {
+    $var: int64 s <- start;
+    $var: uint64 i <- 0;
+    $while (i < v.len) { s += v[i]; i += 1; }
+    $ret s;
+}
+
+$fn:"builtins_min"(&[int64] v, &int64 out) -> bool {
+    $var: uint64 i <- 1;
+    $var: int64 m <- 0;
+    $if (v.len == 0) { $ret false; }
+    m <- v[0];
+    $while (i < v.len) { $if (v[i] < m) { m <- v[i]; } i += 1; }
+    *out <- m;
+    $ret true;
+}
+
+$fn:"builtins_max"(&[int64] v, &int64 out) -> bool {
+    $var: uint64 i <- 1;
+    $var: int64 m <- 0;
+    $if (v.len == 0) { $ret false; }
+    m <- v[0];
+    $while (i < v.len) { $if (v[i] > m) { m <- v[i]; } i += 1; }
+    *out <- m;
+    $ret true;
+}
+
+$fn:"builtins_all"(&[uint8] v) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < v.len) { $if (v[i] == 0) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"builtins_any"(&[uint8] v) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < v.len) { $if (v[i] != 0) { $ret true; } i += 1; }
+    $ret false;
+}
+
+$fn:"builtins_sorted"(&[int64] v) {
+    $var: uint64 i <- 1;
+    $var: uint64 j <- 0;
+    $var: int64 k <- 0;
+    $while (i < v.len) {
+        k <- v[i];
+        j <- i;
+        $while (j > 0 && v[j - 1] > k) { v[j] <- v[j - 1]; j -= 1; }
+        v[j] <- k;
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"builtins_reversed"(&[int64] v) {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- v.len;
+    $var: int64 t <- 0;
+    $while (j > i + 1) {
+        j -= 1;
+        t <- v[i]; v[i] <- v[j]; v[j] <- t;
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"builtins_zip_strict_check"(uint64 a, uint64 b) -> int64 {
+    $if (a != b) { $ret ERR_BUILTIN_LENGTH_MISMATCH; }
+    $ret BUILTIN_OK;
+}
+
+$fn:"builtins_round_even"(int64 x, int64 unit) -> int64 {
+    $var: int64 q <- 0;
+    $var: int64 r <- 0;
+    $var: int64 st <- 0;
+    $var: int64 twice <- 0;
+    $if (unit <= 0) { $ret x; }
+    st <- builtins_divmod(x, unit, &q, &r);
+    twice <- r * 2;
+    $if (twice > unit || (twice == unit && (q & 1) == 1)) { q += 1; }
+    $ret q * unit;
+}
