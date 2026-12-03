@@ -3,8 +3,9 @@
 State of the libraries designed in `docs/non-std/virt`. Code: `vetra/others/virt` (`docs/vetra/vetra-codebase-scaffolding.md` section 3.4), facade `vetra/others/virt/vpi.vtra`, one nested package per document plus `common`.
 
 ## What was verified
-- Every package was compiled with a private copy of `compl_stable` and its tests were run: `tests/vdk/virt/<package>_test.vtra` for memory, virtio, wasm, sandbox, cgroup, container, hypervisor and enclave, and `facade_test.vtra` importing all of them through one facade. All nine pass. The tests are not committed.
-- Only pure logic and parsing over values built in the tests ran. Nothing touched a namespace, control group, mount, device, `/proc`, `/sys` or hypervisor.
+- Every package was compiled with a private copy of `compl_stable` (copy of 2026-12-03 19:29) and its tests were run, one process at a time: `tests/vdk/virt/<package>_test.vtra` for memory, virtio, wasm, sandbox, cgroup, container, hypervisor and enclave, and `facade_test.vtra` importing all of them through one facade. All nine pass. The tests are not committed.
+- Library SHA-256, SHA-512, `process_sandbox/quota.vtra` and the tar reader now compile and are used. SHA-256 through the layer functions agrees with published vectors and with `sha256sum` at the padding boundaries; one key binding value agrees with `sha512sum`.
+- Only pure logic, parsing and writes to ordinary files in a scratch folder ran. Nothing touched a namespace, control group, mount, device, `/proc`, `/sys` or hypervisor. The control group writes have never run against a real hierarchy.
 - Seccomp programs were run only by the library's own evaluator, never loaded into a kernel. Evidence parsers (SGX, TDX, SEV-SNP) and KVM request numbers and records have not been checked against real hardware or captured data.
 
 ## Packages
@@ -13,32 +14,54 @@ State of the libraries designed in `docs/non-std/virt`. Code: `vetra/others/virt
 | :--- | :--- | :--- | :--- |
 | memory | guest memory map, software second level tables with EPT entry encoding, dirty bitmaps, balloon accounting, PCI addresses and DMA mapping bookkeeping | slot registration with a hypervisor, huge pages, device assignment, translation cache shootdown | IOMMU device manager and its violation handler, memory tiers and NUMA, migration and post copy, the documented state machine forms |
 | virtio | split and packed virtqueues, MMIO transport registers, status and feature negotiation, block requests over memory, network header | TAP, vhost-net, vhost-user, block image files | PCI transport, network transmit and receive, balloon, console, random and socket devices, buffer cycle state machine, memory barriers |
-| wasm | decoder, full validator and interpreter for the integer core with sign extension; fuel, depth and stack limits | floating point, vector, bulk memory, reference types, threads, multiple values, every import | WASI, linker and host functions, compiler tiers, serialization |
+| wasm | decoder, full validator and interpreter for the integer core with sign extension; fuel, depth, stack, memory and module size limits | floating point, vector, bulk memory, reference types, threads, multiple values, every import | WASI, linker and host functions, compiler tiers, serialization, UTF-8 checking of names |
 | sandbox | seccomp program compiler with argument conditions, evaluator, byte form; capability sets, Landlock negotiation, profile checks, jail state machine | filter loading, capability drop, no-new-privileges, Landlock restriction, mount jail, jail lock | filter text export, merging of rules with different actions per call, user notification, call name tables, network and namespace profile fields. A plain allow or deny loader already exists (`os_syscall_filter`, `_base/os/services/identity_security.vtra`) |
-| cgroup | limit validation and ordered write plan, CPU set parsing, device throttle lines, share to weight conversion, interface file and pressure parsers, state machine | create, apply, attach, freeze, kill, destroy, event subscription | writing to a hierarchy (see first blocker), CPU utilization clamps, per device I/O limit fields of the configuration, device controller, pressure triggers, systemd delegation |
-| container | configuration checks, identity maps and their file text, clone flags, image references, layer entry names and whiteouts, overlay mount data, lifecycle | create, start, exec, kill, delete, network setup | the configuration fields for devices, resource limits, masked paths, networking, ports and hooks; OCI bundle files; layer extraction and digest verification; link target checks |
+| cgroup | limit validation and ordered write plan, writes to an existing group through `QuotaController`, reading of interface files, CPU set parsing, device throttle lines, share to weight conversion, file and pressure parsers, state machine | create, attach, freeze, kill, destroy, event subscription | CPU utilization clamps, per device I/O limit fields of the configuration, device controller, pressure triggers, systemd delegation |
+| container | configuration checks, identity maps and their file text, clone flags, image references, layer size and SHA-256 verification (whole or in pieces), listing of a verified uncompressed tar with whiteouts, overlay mount data, lifecycle | create, start, exec, kill, delete, network setup | layer extraction; layers with links, devices or extended headers (the archive reader refuses them, so most real images are refused); compressed layers; the configuration fields for devices, resource limits, masked paths, networking, ports and hooks; OCI bundle files |
 | hypervisor | reset state, control field adjustment, fixed control register bits, region checks, event injection words, exit and qualification decoding, memory and device tables, KVM request numbers and region record, state machine | detection, machine creation, VMX and SVM enable, run, mapping commit, migration | the full register, control structure and capability records, SVM exit decoding, instruction decoder, CPUID and MSR emulation, interrupt controllers, any real backend |
-| enclave | SGX version 3, TDX version 4 and SEV-SNP report parsing, claim checks against a policy, launch, page and sealed envelope checks, state machine | evidence verification (always, even when claims match), quote generation, enclave creation, sealing, unsealing, secret release | signature and certificate chain verification, collateral and revocation, TCB status, report data derivation, Nitro and CCA evidence |
+| enclave | SGX version 3, TDX version 4 and SEV-SNP report parsing, claim checks against a policy, report data bound to a key and nonce (SHA-512), launch, page and sealed envelope checks, state machine | evidence verification (always, even when claims match), quote generation, enclave creation, sealing, unsealing, secret release | signature and certificate chain verification, collateral and revocation, TCB status, Nitro and CCA evidence |
 
 Across packages: the documents' classes are structs with `Type_method` functions, asynchronous operations are plain calls, error payloads are a fault struct beside the documented code, and the `*_error_message` and `*_error_is_retryable` functions are mostly not written. Several documented records are narrower here than in the document.
 
+## Vulnerability prevention
+`vulnerability-fixes.md` assigns no numbered finding to this area and lists virtualization as not looked at. The packages were read against the rules `VP-ALL-01` to `VP-ALL-07` (a self review, not independent; no fuzzing beyond the WebAssembly truncation and byte change tests). Found and fixed, each with a test in `tests/vdk/virt`:
+
+| Fault | Fix |
+| :--- | :--- |
+| a CPU period without a quota was written as `max <period>`, lifting an existing cap | refused; a quota without a period keeps the period in force |
+| a seccomp rule could carry any action word, including the error action with number zero, which answers success without running the call | only the named actions; error numbers 1 to 4095 |
+| the filter builder shared the caller's argument list, so it could change after being checked | the builder copies it |
+| a zero byte passed the path, hostname, mount and layer name checks | refused |
+| a small module could make the WebAssembly host allocate billions of locals; local zeroing cost no fuel; a large depth limit overflowed the native stack | module wide limits, fuel per local, ceilings on caller limits |
+| a block request copied all guest data before checking its range; a driver could overflow the count of outstanding chains and stop the device with a trap | header first; refusal at queue size |
+| guest slots had no backing size limit; reads of more than eight bytes truncated; address additions could overflow | explicit limits and refusals |
+
+Open, owned elsewhere:
+- VF-02 (compiler): lists inside structures are shared, not copied. Records here that hold lists (policies, configurations, device configuration bytes, maps) change if the caller changes the list; only the seccomp builder was made independent.
+- System libraries: `sys_quota_path` in `quota.vtra` copies the file name into a 300 byte array without a length check of its own (the wrapper here limits names to 99 bytes); the writer reports a missing file and a refused write alike.
+- Service libraries: the tar reader takes a zero limit as unlimited, as in VF-15 (the caller here refuses zero).
+
+## Choices the owner should confirm
+- `report_data_for_key`: the document writes `SHA-512(len(pk) || pk || nonce)` without the form of the length. Here: eight bytes, little endian; nonce of at least 16 bytes.
+
 ## Blockers
-1. The control group writer to reuse, `QuotaController` in `vlib/_base/sys/process_sandbox/quota.vtra` (system libraries item), does not compile with `compl_stable`; neither do `stdio/direct/raw.vtra`, `os/process/host/base.vtra` and `process_sandbox/table.vtra` which it reaches. No second writer was written.
-2. Library SHA-256 and SHA-512 do not compile (top level `$static`). Needed for layer digests and for enclave report data.
-3. Applying anything (control groups, containers, jails, virtual machines, enclaves) needs privileges or hardware that must not be used on this host.
-4. Compiler limits met: no `Result[void, E]` value (results carry `bool`), no repeated element list literals.
+1. Applying anything beyond the limit writes (groups, containers, jails, virtual machines, enclaves) needs privileges or hardware that must not be used on this host.
+2. Quote signatures need ECDSA P-256 and P-384 with certificate chains and vendor collateral; sealing needs hardware keys.
+3. Compiler limits met: no `Result[void, E]` value (results carry `bool`), no repeated element list literals.
 
 ## Resume list
-1. Once `quota.vtra` compiles, connect `cgroup/host.vtra` to it (root set to base and group name), feeding it the write plan; test on a disposable machine.
-2. Once the digests compile, add layer digest verification to `container/image.vtra`.
-3. On a disposable bare metal machine: load a compiled filter and compare with the evaluator; KVM backend over `machine.vtra`; check the evidence parsers against real quotes.
-4. WebAssembly: floating point, imports and a linker, then WASI.
-5. Virtio: network, console, random and balloon devices over the existing queues.
-6. Add the tests under `tests/vdk/virt` to a runner when tests are committed.
+1. On a disposable bare metal machine: run the control group writes against a real hierarchy; load a compiled filter and compare with the evaluator; KVM backend over `machine.vtra`; check the evidence parsers against real quotes.
+2. Create, attach, freeze, kill and destroy over `QuotaController`.
+3. Layers: links and extended headers (needs the archive reader to offer them), compressed layers, extraction confined to a root.
+4. Quote signature verification once elliptic curve verification is available to libraries.
+5. WebAssembly: floating point, imports and a linker, then WASI.
+6. Virtio: network, console, random and balloon devices over the existing queues; PCI transport.
+7. Error message and retry helpers.
+8. Add the tests under `tests/vdk/virt` to a runner when tests are committed.
 
 ## Network and system documents (report only)
-Every document of `docs/non-std/net` and `docs/non-std/sys` has an owner in `build-queue.md` (service libraries, system libraries). Searched by facade references, error enum names and error bands under `vetra/`:
+Every document of `docs/non-std/net` and `docs/non-std/sys` has an owner in `build-queue.md` (service libraries, system libraries). Searched on 2026-12-03 by facade references, error enum names and error bands under `vetra/`:
 - NAT: partial (`vlib/stdlib/net/address_translation`, gaps named in its facade).
 - IPC: facade and parts present (`vlib/_base/sys/ipc`); not compiled by this item.
-- Process sandbox: partial, section 4 (sandbox cells) not built, quota controller does not compile.
+- Process sandbox: partial, section 4 (sandbox cells) not built.
 - No implementation found: edge (E10660), cluster (E10700), message queue streaming (E10740; `stdlib/net/message_queue` implements the `docs/std` queue instead), observability and security (E10760), distributed storage (E10800).
