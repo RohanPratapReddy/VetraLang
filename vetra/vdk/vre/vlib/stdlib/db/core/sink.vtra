@@ -15,12 +15,12 @@ $struct:DbSink {
 }
 
 $fn:"dbs_init"(&DbSink s, &[uint8] buf) {
-    s.buf <- buf; s.len() <- 0; s.over <- 0;
+    s.buf <- buf; s.len <- 0; s.over <- 0;
     $ret;
 }
 
 $fn:"dbs_byte"(&DbSink s, uint64 b) {
-    $if (s.len() < s.buf.len()) { s.buf[s.len()] <- b as uint8; s.len() += 1; } $else { s.over <- 1; }
+    $if (s.len < s.buf.len()) { s.buf[s.len] <- b as uint8; s.len += 1; } $else { s.over <- 1; }
     $ret;
 }
 
@@ -60,21 +60,24 @@ $fn:"dbs_hex"(&DbSink s, &[uint8] t) {
 }
 
 $fn:"dbs_text"(&DbSink s) -> &[uint8] {
-    $ret s.buf[0:s.len()];
+    $ret s.buf[0:s.len];
 }
 
 $fn:"dbs_mark"(&DbSink s) -> uint64 {
-    $ret s.len();
+    $ret s.len;
 }
 
 $fn:"dbs_rewind"(&DbSink s, uint64 mark) {
-    $if (mark <= s.len()) { s.len() <- mark; }
+    $if (mark <= s.len) { s.len <- mark; }
     $ret;
 }
 
 # dbs_eq(&[uint8] a, &[uint8] b) -> bool       same length and bytes
 $fn:"dbs_eq"(&[uint8] a, &[uint8] b) -> bool {
-    $ret a == b;
+    $var: uint64 i <- 0;
+    $if (a.len() != b.len()) { $ret false; }
+    $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
 }
 
 # dbs_find(&[uint8] s, uint64 b) -> int64      index of the first byte b, or -1
