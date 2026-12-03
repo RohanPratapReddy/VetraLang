@@ -1,0 +1,330 @@
+$lang: 6;
+# presentation.vtra : numbers, dates, spans of time, lists and messages written for readers. The wording comes from a LocaleStyle; loc_style_english fills it with
+# English, which is the only language shipped. Another language fills the same record.
+#   loc_format_percent(&LocaleStyle s, int64 numerator, int64 denominator, uint64 digits, &[uint8] out) -> length
+#   loc_format_compact(&LocaleStyle s, int64 v, &[uint8] out) -> length                      12, 1.2K, 340K, 5.6M; rounded half away from zero
+#   loc_format_date(&LocaleStyle s, int64 year, uint64 month, uint64 day, uint64 length, &[uint8] out) -> length       LOC_DATE_SHORT (3/14/2026), MEDIUM, LONG, FULL
+#   loc_format_relative(&LocaleStyle s, int64 seconds, &[uint8] out) -> length               positive is ahead of now, negative behind; whole units, rounded down
+#   loc_format_list(&LocaleStyle s, &[str] items, bool either, &[uint8] out) -> length
+#   loc_message_format(&LocaleStyle s, str pattern, &[MessageArg] args, &[uint8] out) -> length
+#       {name}, {name, number}, {name, plural, =0 {..} one {..} other {..}} with # for the number, {name, select, key {..} other {..}}; '' is an apostrophe and
+#       an apostrophe in front of { } # starts literal text up to the next one. The plural category is "one" exactly for 1 (the English rule).
+# Results are the bytes written, or -22 (bad argument or pattern) or -28 (out too small).
+
+$const: uint64 LOC_DATE_SHORT <- 0;
+$const: uint64 LOC_DATE_MEDIUM <- 1;
+$const: uint64 LOC_DATE_LONG <- 2;
+$const: uint64 LOC_DATE_FULL <- 3;
+
+$struct:LocaleStyle {
+    Arr[str:12] months;
+    Arr[str:12] short_months;
+    Arr[str:7] weekdays;
+    Arr[str:7] units;
+    Arr[str:7] unit_plurals;
+    str before_future;
+    str after_past;
+    str present;
+    str comma;
+    str and_word;
+    str or_word;
+    str decimal_point;
+    str percent_sign;
+}
+
+$fn:"loc_style_english"(&LocaleStyle s) {
+    s.months <- ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    s.short_months <- ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    s.weekdays <- ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    s.units <- ["year", "month", "week", "day", "hour", "minute", "second"];
+    s.unit_plurals <- ["years", "months", "weeks", "days", "hours", "minutes", "seconds"];
+    s.before_future <- "in "; s.after_past <- " ago"; s.present <- "now";
+    s.comma <- ", "; s.and_word <- "and"; s.or_word <- "or"; s.decimal_point <- "."; s.percent_sign <- "%";
+    $ret;
+}
+
+$struct:LocText { &[uint8] out; uint64 n; uint64 full; }
+
+$fn:"loc_text_put"(&LocText t, str text) {
+    $var: uint64 i <- 0;
+    $if (t.full == 1 || text.len > t.out.len - t.n) { t.full <- 1; $ret; }
+    $while (i < text.len) { t.out[t.n] <- text[i]; t.n += 1; i += 1; }
+    $ret;
+}
+
+$fn:"loc_text_number"(&LocText t, uint64 v, uint64 width) {
+    $var: Arr[uint8:24] d;
+    $var: uint64 at <- 24;
+    $loop { at -= 1; d[at] <- ('0' + v % 10) as uint8; v <- v // 10; $if (v == 0) { $break; } }
+    $while (24 - at < width && at > 0) { at -= 1; d[at] <- '0'; }
+    loc_text_put(t, d[at:24]);
+    $ret;
+}
+
+$fn:"loc_text_signed"(&LocText t, int64 v) {
+    $if (v < 0) { loc_text_put(t, "-"); loc_text_number(t, 0 - (v as uint64), 0); }
+    $else { loc_text_number(t, v as uint64, 0); }
+    $ret;
+}
+
+$fn:"loc_text_end"(&LocText t) -> int64 { $if (t.full == 1) { $ret -28; } $ret t.n as int64; }
+
+$fn:"loc_format_percent"(&LocaleStyle s, int64 numerator, int64 denominator, uint64 digits, &[uint8] out) -> int64 {
+    $var: LocText t;
+    $var: uint64 a <- numerator as uint64;
+    $var: uint64 b <- denominator as uint64;
+    $var: uint64 scale <- 1;
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $var: bool minus <- false;
+    $if (denominator == 0 || digits > 6) { $ret -22; }
+    $if (numerator < 0) { a <- 0 - a; minus <- true; }
+    $if (denominator < 0) { b <- 0 - b; minus <- !minus; }
+    $while (i < digits) { scale <- scale * 10; i += 1; }
+    $if (a > 0xFFFFFFFFFFFFFFFF // (scale * 100) || b > 0x7FFFFFFFFFFFFFFF) { $ret -22; }
+    v <- a * scale * 100;
+    # half away from zero
+    $if (v % b >= b - v % b) { v <- v // b + 1; } $else { v <- v // b; }
+    t.out <- out; t.n <- 0; t.full <- 0;
+    $if (minus && v != 0) { loc_text_put(&t, "-"); }
+    loc_text_number(&t, v // scale, 0);
+    $if (digits > 0) { loc_text_put(&t, s.decimal_point); loc_text_number(&t, v % scale, digits); }
+    loc_text_put(&t, s.percent_sign);
+    $ret loc_text_end(&t);
+}
+
+$fn:"loc_format_compact"(&LocaleStyle s, int64 v, &[uint8] out) -> int64 {
+    $var: LocText t;
+    $var: Arr[str:7] suffix <- ["", "K", "M", "B", "T", "Qa", "Qi"];
+    $var: uint64 a <- v as uint64;
+    $var: uint64 unit <- 1;
+    $var: uint64 level <- 0;
+    $var: uint64 tenths <- 0;
+    t.out <- out; t.n <- 0; t.full <- 0;
+    $if (v < 0) { a <- 0 - a; loc_text_put(&t, "-"); }
+    $while (level < 6 && a // unit >= 1000) { unit <- unit * 1000; level += 1; }
+    $if (level == 0) { loc_text_number(&t, a, 0); $ret loc_text_end(&t); }
+    # one decimal below ten units, none above
+    $if (a // unit < 10) {
+        tenths <- (a + unit // 20) // (unit // 10);
+    } $else {
+        tenths <- ((a + unit // 2) // unit) * 10;
+        $if (tenths >= 10000 && level < 6) { tenths <- 10; level += 1; }
+    }
+    loc_text_number(&t, tenths // 10, 0);
+    $if (tenths % 10 != 0 && tenths < 100) { loc_text_put(&t, s.decimal_point); loc_text_number(&t, tenths % 10, 0); }
+    loc_text_put(&t, suffix[level]);
+    $ret loc_text_end(&t);
+}
+
+# days since 1970-01-01 of a date of the Gregorian calendar
+$fn:"loc_day_number"(int64 year, uint64 month, uint64 day) -> int64 {
+    $var: int64 y <- year;
+    $var: int64 era <- 0;
+    $var: int64 yoe <- 0;
+    $var: int64 m <- month as int64;
+    $var: int64 doy <- 0;
+    $if (m <= 2) { y <- y - 1; }
+    $if (y >= 0) { era <- y // 400; } $else { era <- 0 - ((399 - y) // 400); }
+    yoe <- y - era * 400;
+    $if (m > 2) { doy <- (153 * (m - 3) + 2) // 5 + day as int64 - 1; } $else { doy <- (153 * (m + 9) + 2) // 5 + day as int64 - 1; }
+    $ret era * 146097 + yoe * 365 + yoe // 4 - yoe // 100 + doy - 719468;
+}
+
+$fn:"loc_format_date"(&LocaleStyle s, int64 year, uint64 month, uint64 day, uint64 length, &[uint8] out) -> int64 {
+    $var: LocText t;
+    $var: int64 weekday <- 0;
+    $if (month < 1 || month > 12 || day < 1 || day > 31 || length > LOC_DATE_FULL || year < -1000000 || year > 1000000) { $ret -22; }
+    t.out <- out; t.n <- 0; t.full <- 0;
+    $if (length == LOC_DATE_SHORT) {
+        loc_text_number(&t, month, 0); loc_text_put(&t, "/"); loc_text_number(&t, day, 0); loc_text_put(&t, "/"); loc_text_signed(&t, year);
+        $ret loc_text_end(&t);
+    }
+    $if (length == LOC_DATE_FULL) {
+        # 1970-01-01 was a Thursday
+        weekday <- (loc_day_number(year, month, day) % 7 + 11) % 7;
+        loc_text_put(&t, s.weekdays[weekday as uint64]); loc_text_put(&t, s.comma);
+    }
+    $if (length == LOC_DATE_MEDIUM) { loc_text_put(&t, s.short_months[month - 1]); } $else { loc_text_put(&t, s.months[month - 1]); }
+    loc_text_put(&t, " "); loc_text_number(&t, day, 0); loc_text_put(&t, s.comma); loc_text_signed(&t, year);
+    $ret loc_text_end(&t);
+}
+
+$fn:"loc_format_relative"(&LocaleStyle s, int64 seconds, &[uint8] out) -> int64 {
+    $var: LocText t;
+    $var: Arr[uint64:7] size <- [31556952, 2629746, 604800, 86400, 3600, 60, 1];
+    $var: uint64 a <- seconds as uint64;
+    $var: uint64 i <- 0;
+    $var: uint64 count <- 0;
+    t.out <- out; t.n <- 0; t.full <- 0;
+    $if (seconds == 0) { loc_text_put(&t, s.present); $ret loc_text_end(&t); }
+    $if (seconds < 0) { a <- 0 - a; }
+    $while (i < 6 && a < size[i]) { i += 1; }
+    count <- a // size[i];
+    $if (seconds > 0) { loc_text_put(&t, s.before_future); }
+    loc_text_number(&t, count, 0); loc_text_put(&t, " ");
+    $if (count == 1) { loc_text_put(&t, s.units[i]); } $else { loc_text_put(&t, s.unit_plurals[i]); }
+    $if (seconds < 0) { loc_text_put(&t, s.after_past); }
+    $ret loc_text_end(&t);
+}
+
+$fn:"loc_format_list"(&LocaleStyle s, &[str] items, bool either, &[uint8] out) -> int64 {
+    $var: LocText t;
+    $var: uint64 i <- 0;
+    $var: str word <- s.and_word;
+    $if (either) { word <- s.or_word; }
+    t.out <- out; t.n <- 0; t.full <- 0;
+    $while (i < items.len) {
+        $if (i > 0) {
+            $if (items.len == 2) { loc_text_put(&t, " "); } $else { loc_text_put(&t, s.comma); }
+            $if (i + 1 == items.len) { loc_text_put(&t, word); loc_text_put(&t, " "); }
+        }
+        loc_text_put(&t, items[i]);
+        i += 1;
+    }
+    $ret loc_text_end(&t);
+}
+
+# kind 0 a text argument, 1 a number
+$struct:MessageArg { str name; uint64 kind; str text; int64 number; }
+
+$fn:"loc_msg_same"(str a, str b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"loc_msg_blank"(str p, uint64 i) -> uint64 {
+    $while (i < p.len && (p[i] == ' ' || p[i] == 10 || p[i] == 9 || p[i] == 13)) { i += 1; }
+    $ret i;
+}
+
+$fn:"loc_msg_word"(str p, uint64 i) -> uint64 {
+    $while (i < p.len && p[i] != ' ' && p[i] != ',' && p[i] != '{' && p[i] != '}' && p[i] != 10 && p[i] != 9 && p[i] != 13) { i += 1; }
+    $ret i;
+}
+
+# at an apostrophe: the number of bytes of a quoted run, 0 when the apostrophe stands for itself
+$fn:"loc_msg_quoted"(str p, uint64 i) -> uint64 {
+    $var: uint64 j <- i + 2;
+    $if (i + 1 >= p.len || (p[i + 1] != '{' && p[i + 1] != '}' && p[i + 1] != '#')) { $ret 0; }
+    $while (j < p.len && p[j] != 39) { j += 1; }
+    $if (j < p.len) { $ret j + 1 - i; }
+    $ret p.len - i;
+}
+
+# the position of the brace that closes the one at open, p.len when there is none
+$fn:"loc_msg_close"(str p, uint64 open) -> uint64 {
+    $var: uint64 i <- open;
+    $var: uint64 depth <- 0;
+    $var: uint64 q <- 0;
+    $while (i < p.len) {
+        $if (p[i] == 39) { q <- loc_msg_quoted(p, i); $if (q > 0) { i += q; $continue; } }
+        $if (p[i] == '{') { depth += 1; }
+        $if (p[i] == '}') { depth -= 1; $if (depth == 0) { $ret i; } }
+        i += 1;
+    }
+    $ret p.len;
+}
+
+$fn:"loc_msg_walk"(&LocaleStyle s, str p, &[MessageArg] args, &LocText t, uint64 depth, bool counting, int64 count) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 q <- 0;
+    $var: uint64 end <- 0;
+    $var: int64 st <- 0;
+    $if (depth > 8) { $ret -22; }
+    $while (i < p.len) {
+        $if (p[i] == 39) {
+            $if (i + 1 < p.len && p[i + 1] == 39) { loc_text_put(t, "'"); i += 2; $continue; }
+            q <- loc_msg_quoted(p, i);
+            $if (q > 0) {
+                end <- i + q;
+                $if (p[end - 1] == 39 && q > 2) { end -= 1; }
+                loc_text_put(t, p[i + 1 : end]);
+                i += q; $continue;
+            }
+        }
+        $if (p[i] == '#' && counting) { loc_text_signed(t, count); i += 1; $continue; }
+        $if (p[i] == '}') { $ret -22; }
+        $if (p[i] != '{') { loc_text_put(t, p[i : i + 1]); i += 1; $continue; }
+        end <- loc_msg_close(p, i);
+        $if (end == p.len) { $ret -22; }
+        st <- loc_msg_field(s, p[i + 1 : end], args, t, depth);
+        $if (st != 0) { $ret st; }
+        i <- end + 1;
+    }
+    $ret 0;
+}
+
+$fn:"loc_msg_field"(&LocaleStyle s, str f, &[MessageArg] args, &LocText t, uint64 depth) -> int64 {
+    $var: uint64 i <- loc_msg_blank(f, 0);
+    $var: uint64 e <- loc_msg_word(f, i);
+    $var: uint64 a <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 j <- 0;
+    $var: str key;
+    $var: str chosen;
+    $var: str fallback;
+    $var: bool plural <- false;
+    $var: bool found <- false;
+    $var: bool exact <- false;
+    $var: bool other <- false;
+    $while (a < args.len && !loc_msg_same(args[a].name, f[i:e])) { a += 1; }
+    $if (a == args.len) { $ret -22; }
+    i <- loc_msg_blank(f, e);
+    $if (i == f.len) {
+        $if (args[a].kind == 1) { loc_text_signed(t, args[a].number); } $else { loc_text_put(t, args[a].text); }
+        $ret 0;
+    }
+    $if (f[i] != ',') { $ret -22; }
+    i <- loc_msg_blank(f, i + 1);
+    e <- loc_msg_word(f, i);
+    $if (loc_msg_same(f[i:e], "number")) {
+        $if (args[a].kind != 1 || loc_msg_blank(f, e) != f.len) { $ret -22; }
+        loc_text_signed(t, args[a].number);
+        $ret 0;
+    }
+    plural <- loc_msg_same(f[i:e], "plural");
+    $if (!plural && !loc_msg_same(f[i:e], "select")) { $ret -22; }
+    $if ((plural && args[a].kind != 1) || (!plural && args[a].kind != 0)) { $ret -22; }
+    i <- loc_msg_blank(f, e);
+    $if (i >= f.len || f[i] != ',') { $ret -22; }
+    i <- loc_msg_blank(f, i + 1);
+    $while (i < f.len) {
+        e <- loc_msg_word(f, i);
+        key <- f[i:e];
+        k <- loc_msg_blank(f, e);
+        $if (key.len == 0 || k >= f.len || f[k] != '{') { $ret -22; }
+        end <- loc_msg_close(f, k);
+        $if (end == f.len) { $ret -22; }
+        other <- loc_msg_same(key, "other");
+        $if (other) { fallback <- f[k + 1 : end]; found <- true; }
+        $if (!exact) {
+            $if (plural && key[0] == '=') {
+                v <- 0; j <- 1;
+                $while (j < key.len && key[j] >= '0' && key[j] <= '9' && v < 100000000000000000) { v <- v * 10 + (key[j] - '0') as uint64; j += 1; }
+                $if (j != key.len || j == 1) { $ret -22; }
+                # an explicit value wins over a category
+                $if (args[a].number == v as int64) { chosen <- f[k + 1 : end]; exact <- true; }
+            } $else $if (plural && args[a].number == 1 && loc_msg_same(key, "one")) { chosen <- f[k + 1 : end]; }
+            $else $if (!plural && loc_msg_same(key, args[a].text)) { chosen <- f[k + 1 : end]; exact <- true; }
+        }
+        i <- loc_msg_blank(f, end + 1);
+    }
+    # every choice needs an "other" branch
+    $if (!found) { $ret -22; }
+    $if (chosen.len == 0 && !exact) { chosen <- fallback; }
+    $ret loc_msg_walk(s, chosen, args, t, depth + 1, plural, args[a].number);
+}
+
+$fn:"loc_message_format"(&LocaleStyle s, str pattern, &[MessageArg] args, &[uint8] out) -> int64 {
+    $var: LocText t;
+    $var: int64 st <- 0;
+    t.out <- out; t.n <- 0; t.full <- 0;
+    st <- loc_msg_walk(s, pattern, args, &t, 0, false, 0);
+    $if (st != 0) { $ret st; }
+    $ret loc_text_end(&t);
+}
