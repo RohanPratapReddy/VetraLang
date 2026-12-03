@@ -1,0 +1,172 @@
+$lang: 6;
+# form_data.vtra : reading a multipart/form-data body (RFC 7578) held whole in memory. The body is hostile input:
+# part count and header size are bounded, a part needs one form-data disposition with a name, and a body that is cut
+# short or has no closing delimiter is refused. Nothing is copied: a part is three views into the body. A file name
+# is whatever the sender wrote; hc_form_file_name_plain says whether it is a bare name before any use as one.
+#   hc_form_start(&HcFormReader r, &[uint8] boundary, &[uint8] body) -> int64
+#   hc_form_next(&HcFormReader r, &HcFormPart part) -> int64       0 a part, HC_FORM_END after the closing delimiter
+#   the names come from hc_param_get(part.disposition, "name" or "filename", ...)
+
+$import: ../bytes;
+$import: ./common;
+$import: ./policy;
+
+$const: int64 HC_FORM_END <- 1;
+$const: uint64 HC_FORM_PART_LIMIT <- 1000;
+$const: uint64 HC_FORM_HEADER_LIMIT <- 8192;
+$const: uint64 HC_FORM_BOUNDARY_LIMIT <- 70;
+
+$pub $struct: HcFormReader {
+    &[uint8] body;
+    Arr[uint8:74] delimiter;
+    uint64 delimiter_length;
+    uint64 position;
+    uint64 parts;
+    uint64 state;
+}
+
+$pub $struct: HcFormPart {
+    &[uint8] disposition;
+    &[uint8] content_type;
+    &[uint8] content;
+}
+
+$fn: _hc_form_boundary_octet(c: uint8) -> bool {
+    $if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) { $ret true; }
+    $ret c == '\'' || c == '(' || c == ')' || c == '+' || c == '_' || c == ',' || c == '-' || c == '.' || c == '/'
+        || c == ':' || c == '=' || c == '?' || c == ' ';
+}
+
+# Does the delimiter (CRLF, two hyphens, boundary) without its first skip octets stand at position at?
+$fn: _hc_form_delimiter_at(r: &HcFormReader, at: uint64, skip: uint64) -> bool {
+    $var: uint64 need <- r.delimiter_length - skip;
+    $if (at > r.body.len() || r.body.len() - at < need) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < need) {
+        $if (r.body[at + i] != r.delimiter[skip + i]) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+# After a delimiter ending at position at: 0 another part follows (position set), HC_FORM_END, or an error.
+$fn: _hc_form_after(r: &HcFormReader, at: uint64) -> int64 {
+    $var: uint64 size <- r.body.len();
+    $if (size - at >= 2 && r.body[at] == '-' && r.body[at + 1] == '-') {
+        r.state <- 2;
+        $ret HC_FORM_END;
+    }
+    $var: uint64 i <- at;
+    $while (i < size && (r.body[i] == ' ' || r.body[i] == '\t')) { i += 1; }
+    $if (size - i < 2 || r.body[i] != '\r' || r.body[i + 1] != '\n') { r.state <- 3; $ret ERR_HTTP_MULTIPART; }
+    r.position <- i + 2;
+    r.state <- 1;
+    $ret 0;
+}
+
+$pub $fn: hc_form_start(r: &HcFormReader, boundary: &[uint8], body: &[uint8]) -> int64 {
+    r.state <- 3;
+    r.parts <- 0;
+    r.position <- 0;
+    $var: uint64 length <- boundary.len();
+    $if (length == 0 || length > HC_FORM_BOUNDARY_LIMIT || boundary[length - 1] == ' ') { $ret ERR_HTTP_MULTIPART; }
+    r.delimiter[0] <- '\r';
+    r.delimiter[1] <- '\n';
+    r.delimiter[2] <- '-';
+    r.delimiter[3] <- '-';
+    $var: uint64 i <- 0;
+    $while (i < length) {
+        $if (!_hc_form_boundary_octet(boundary[i])) { $ret ERR_HTTP_MULTIPART; }
+        r.delimiter[4 + i] <- boundary[i];
+        i += 1;
+    }
+    r.delimiter_length <- 4 + length;
+    r.body <- body;
+    # the first delimiter stands at the very start, or after a preamble on a line of its own
+    $if (_hc_form_delimiter_at(r, 0, 2)) {
+        $var: int64 first <- _hc_form_after(r, r.delimiter_length - 2);
+        $if (first == ERR_HTTP_MULTIPART) { $ret first; }
+        $ret 0;
+    }
+    $var: uint64 at <- 0;
+    $while (at < body.len()) {
+        $if (_hc_form_delimiter_at(r, at, 0)) {
+            $var: int64 found <- _hc_form_after(r, at + r.delimiter_length);
+            $if (found == ERR_HTTP_MULTIPART) { $ret found; }
+            $ret 0;
+        }
+        at += 1;
+    }
+    $ret ERR_HTTP_MULTIPART;
+}
+
+$pub $fn: hc_form_next(r: &HcFormReader, part: &HcFormPart) -> int64 {
+    $if (r.state == 2) { $ret HC_FORM_END; }
+    $if (r.state != 1 || r.parts >= HC_FORM_PART_LIMIT) { r.state <- 3; $ret ERR_HTTP_MULTIPART; }
+    r.state <- 3;
+    $var: uint64 size <- r.body.len();
+    $var: uint64 line <- r.position;
+    $var: uint64 dispositions <- 0;
+    $var: uint64 types <- 0;
+    part.disposition <- r.body[0:0];
+    part.content_type <- r.body[0:0];
+    $var: uint64 content <- 0;
+    $while (content == 0) {
+        $var: uint64 end <- line;
+        $while (end + 1 < size && end - r.position < HC_FORM_HEADER_LIMIT && !(r.body[end] == '\r' && r.body[end + 1] == '\n')) {
+            $if (r.body[end] == '\n' || r.body[end] == '\r' || r.body[end] == 0) { $ret ERR_HTTP_MULTIPART; }
+            end += 1;
+        }
+        $if (end + 1 >= size || end - r.position >= HC_FORM_HEADER_LIMIT) { $ret ERR_HTTP_MULTIPART; }
+        $if (end == line) {
+            content <- end + 2;
+        } $else {
+            $var: &[uint8] text <- r.body[line:end];
+            $var: uint64 colon <- 0;
+            $while (colon < text.len() && text[colon] != ':') { colon += 1; }
+            $if (colon == 0 || colon >= text.len() || text[0] == ' ' || text[0] == '\t') { $ret ERR_HTTP_MULTIPART; }
+            $var: &[uint8] name <- text[0:colon];
+            $if (net_ieq(name, "content-disposition")) {
+                part.disposition <- net_trim(text[colon + 1:text.len()]);
+                dispositions += 1;
+            } $elif (net_ieq(name, "content-type")) {
+                part.content_type <- net_trim(text[colon + 1:text.len()]);
+                types += 1;
+            }
+            line <- end + 2;
+        }
+    }
+    $if (dispositions != 1 || types > 1 || !net_ieq(hc_media_type(part.disposition), "form-data")) { $ret ERR_HTTP_MULTIPART; }
+    $var: Arr[uint8:1024] field;
+    $var: uint64 field_length <- 0;
+    $if (!hc_param_get(part.disposition, "name", field[0:1024], &field_length)) { $ret ERR_HTTP_MULTIPART; }
+    # the content ends where the next delimiter, which begins with a line break of its own, stands
+    $var: uint64 at <- content;
+    $while (at < size) {
+        $if (_hc_form_delimiter_at(r, at, 0)) {
+            part.content <- r.body[content:at];
+            r.parts += 1;
+            $var: int64 after <- _hc_form_after(r, at + r.delimiter_length);
+            $if (after == ERR_HTTP_MULTIPART) { $ret after; }
+            $ret 0;
+        }
+        at += 1;
+    }
+    $ret ERR_HTTP_MULTIPART;
+}
+
+# A bare file name: not empty, no separator of any system, no control octet, and not a name of dots only.
+$pub $fn: hc_form_file_name_plain(name: &[uint8]) -> bool {
+    $if (name.len() == 0 || name.len() > 255) { $ret false; }
+    $var: uint64 dots <- 0;
+    $var: uint64 i <- 0;
+    $while (i < name.len()) {
+        $var: uint8 c <- name[i];
+        $if (c < ' ' || c == 127 || c == '/' || c == '\\' || c == ':') { $ret false; }
+        $if (c == '.') { dots += 1; }
+        i += 1;
+    }
+    $ret dots != name.len();
+}
+
+$export: $all;

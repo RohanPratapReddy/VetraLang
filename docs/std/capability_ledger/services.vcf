@@ -13,7 +13,7 @@
 # 1. brotli_codec: the decoder is built; the encoder, decoding in pieces and the large window extension are missing.
 # 2. network_authentication_ticket: stays missing until key distribution protocol support exists.
 # 3. Handed by the system owner, not yet built: property_list_codec (text form first), columnar_array_format, xml_tree_query (path language over xml_find_all), xml_transform, encoders for binary_document_codec, offset_table_buffer_codec builder, the sampling runner for benchmark_timing.
-# 4. Small rows still missing: console_grouping_and_tables, classified_system_message, logging_configuration_file, form data parser for multipart_form, parameters for media_type_parse, suffix matching over a caller supplied list for public_suffix_rules.
+# 4. Small rows still missing: console_grouping_and_tables, classified_system_message, logging_configuration_file.
 # 5. Larger missing rows: relational_catalog_metadata, relational_date_time_values, naming_directory_service, key_store_container, message_encryption_packets, signed_archive_verification, distributed_log_client, remote_procedure_streaming, datagram_multiplexed_transport, markup_document_view, styled_text_document_model, input_event_dispatch, list_selection_view_model, widget_decoration_painting, software_instrument_synthesis, embedded_ordered_key_store, disconnected_row_set, pluggable_login_flow, request_trace_hooks, web_authoring_extensions, documentation_example_testing, foreign_value_marshalling.
 # 6. Design rows (design_*): partial means only that some declared names are defined somewhere; each needs its bodies read and its missing names written. None was audited.
 # 7. Partial curated rows: see their notes.
@@ -26,12 +26,12 @@
 format = VCF/1
 owner = services
 rows = 979
-status_built = 1
+status_built = 3
 status_closed = 26
 status_excluded = 7
 status_handed = 86
 status_missing = 186
-status_partial = 359
+status_partial = 357
 status_present = 213
 status_written = 101
 
@@ -135,8 +135,8 @@ status_written = 101
 @row: cookie_jar_matching | stdlib/net/transport/http_client | hc_jar_cookie_header | (&HcJar j, &[uint8] request_url, bool top_level, int64 now, &[uint8] out, &uint64 len) -> int64 | python:http.cookiejar;go:net/http/cookiejar | present | stdlib/net/transport/http_client/cookie.vtra | area http
 @row: authorization_basic_credentials | stdlib/net/transport/http_client | hc_basic_auth | (&[uint8] user, &[uint8] password, &[uint8] out, &uint64 len) -> int64 | go:net/http.Request.BasicAuth | present | stdlib/net/transport/http_client/policy.vtra | matched by name and non empty body
 @row: http_date_format | stdlib/net/transport/http_client | hc_http_date_parse | (&[uint8] s, &int64 unix) -> bool | python:email.utils.formatdate;go:net/http.ParseTime | present | stdlib/net/transport/http_client/date.vtra | matched by name and non empty body
-@row: multipart_form | _base/vetra_net/mail_protocols | mp_multipart_part | (&[uint8] boundary, &[uint8] headers, &[uint8] body, &[uint8] out, &uint64 n) -> int64 | go:mime/multipart;python:email.mime.multipart | partial | _base/vetra_net/mail_protocols/multipart_write.vtra | writer and detection; no form data parser located
-@row: media_type_parse | stdlib/net/transport/http_client | hc_media_type | (&[uint8] value) -> &[uint8] | go:mime.ParseMediaType | partial | stdlib/net/transport/http_client/policy.vtra | returns the type without its parameters
+@row: multipart_form | stdlib/net/transport/http_client | hc_form_next | (&HcFormReader r, &HcFormPart part) -> int64 | go:mime/multipart;python:email.mime.multipart | built | stdlib/net/transport/http_client/form_data.vtra | form data reading over a whole body, tests/vdk/stdlib/form_data_test.vtra passes; writing and detection are in _base/vetra_net/mail_protocols (not tested here)
+@row: media_type_parse | stdlib/net/transport/http_client | hc_param_get | (&[uint8] value, &[uint8] name, &[uint8] out, &uint64 len) -> bool | go:mime.ParseMediaType | built | stdlib/net/transport/http_client/policy.vtra | type by hc_media_type, one parameter by name including quoted values, tests/vdk/stdlib/form_data_test.vtra passes; no extended (charset coded) parameter values
 @row: range_request | stdlib/backend/service/server | bke_range_parse | (&[uint8] h, uint64 size, &uint64 start, &uint64 end) -> int64 | go:net/http.ServeContent | present | stdlib/backend/service/server/files.vtra | matched by name and non empty body
 @row: content_negotiation | stdlib/backend/api | bapi_negotiate_accept | (&[uint8] accept, &[uint8] offered, bool lenient, &uint64 off, &uint64 len) -> int64 | java:jakarta.ws.rs | present | stdlib/backend/api/http_semantics.vtra | matched by name and non empty body
 @row: conditional_request | stdlib/backend/api | bapi_conditional_get | (bool method_safe, &ConditionalHeaders h, &[uint8] etag, uint64 modified_secs) -> uint64 | go:net/http.ServeContent | present | stdlib/backend/api/http_semantics.vtra | matched by name and non empty body
@@ -460,7 +460,7 @@ status_written = 101
 # area ml
 @row: pretrained_model_pipelines |  |  |  | python:transformers.Cache.batch_repeat_interleave;python:transformers.AutoModelForCausalLM | closed |  | needs model weights and an inference runtime
 # area net
-@row: public_suffix_rules | stdlib/net/transport/http_client | hc_is_public_suffix | (&[uint8] d) -> bool | go:golang.org/x/net/publicsuffix.EffectiveTLDPlusOne | partial | stdlib/net/transport/http_client/cookie.vtra | short built in list, not the maintained list
+@row: public_suffix_rules | stdlib/net/transport/http_client | hc_is_public_suffix | (&[uint8] d) -> bool | go:golang.org/x/net/publicsuffix.EffectiveTLDPlusOne | partial | stdlib/net/transport/http_client/public_suffix.vtra | hc_registrable_domain matches a list the caller supplies (tests/vdk/stdlib/form_data_test.vtra passes); the cookie jar still uses the short built in list of cookie.vtra
 # area sql
 @row: relational_catalog_metadata |  |  |  | java:java.sql.Connection.getMetaData;java:javax.sql.RowSetInternal.setMetaData | missing |  | area sql
 @row: relational_date_time_values |  |  |  | java:java.sql.CallableStatement.getDate;java:javax.sql.CommonDataSource.getLoginTimeout | missing |  | area sql

@@ -1,0 +1,89 @@
+$lang: 6;
+# public_suffix.vtra : matching a host name against a public suffix list that the caller supplies as text, one rule
+# per line; empty lines and lines starting with "//" are skipped, "*.rest" stands for every single label under rest,
+# and "!name" is an exception to such a rule. The list itself is not carried here (cookie.vtra has a short built in
+# one). Names are compared octet for octet without regard to ASCII case; the caller brings both to the same form.
+#   hc_suffix_length(&[uint8] host, &[uint8] list, &uint64 length) -> bool    octets of the public suffix at the end of host
+#   hc_registrable_domain(&[uint8] host, &[uint8] list, &uint64 start) -> bool   the suffix and one label more begins at start
+
+$import: ../bytes;
+
+$fn: _hc_suffix_host_ok(host: &[uint8]) -> bool {
+    $var: uint64 size <- host.len();
+    $if (size == 0 || size > 253 || host[0] == '.' || host[size - 1] == '.') { $ret false; }
+    $var: uint64 i <- 1;
+    $while (i < size) {
+        $if (host[i] == '.' && host[i - 1] == '.') { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+# The start of the label that follows the first dot at or after from, or the length when there is none.
+$fn: _hc_suffix_parent(host: &[uint8], from: uint64) -> uint64 {
+    $var: uint64 i <- from;
+    $while (i < host.len()) {
+        $if (host[i] == '.') { $ret i + 1; }
+        i += 1;
+    }
+    $ret host.len();
+}
+
+# Without a matching rule the last label is the suffix. An exception rule wins; otherwise the longest match does.
+$pub $fn: hc_suffix_length(host: &[uint8], list: &[uint8], length: &uint64) -> bool {
+    *length <- 0;
+    $if (!_hc_suffix_host_ok(host)) { $ret false; }
+    $var: uint64 size <- host.len();
+    $var: uint64 best <- 0;
+    $var: uint64 excepted <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 last <- size;
+    $while (last > 0 && host[last - 1] != '.') { last -= 1; }
+    best <- size - last;
+    $while (at < list.len()) {
+        $var: uint64 end <- at;
+        $while (end < list.len() && list[end] != '\n') { end += 1; }
+        $var: &[uint8] rule <- net_trim(list[at:end]);
+        at <- end + 1;
+        $if (rule.len() > 0 && rule[0] != '/') {
+            $var: bool exception <- rule[0] == '!';
+            $var: bool wild <- rule.len() > 2 && rule[0] == '*' && rule[1] == '.';
+            $if (exception) { rule <- rule[1:rule.len()]; }
+            $if (wild) { rule <- rule[2:rule.len()]; }
+            $if (rule.len() > 0 && rule.len() <= size) {
+                $var: uint64 start <- size - rule.len();
+                $if ((start == 0 || host[start - 1] == '.') && net_ieq(host[start:size], rule)) {
+                    $if (exception) {
+                        $var: uint64 parent <- _hc_suffix_parent(host, start);
+                        $if (size - parent > excepted) { excepted <- size - parent; }
+                    } $elif (wild) {
+                        $if (start >= 2) {
+                            $var: uint64 begin <- start - 1;
+                            $while (begin > 0 && host[begin - 1] != '.') { begin -= 1; }
+                            $if (size - begin > best) { best <- size - begin; }
+                        }
+                    } $elif (rule.len() > best) {
+                        best <- rule.len();
+                    }
+                }
+            }
+        }
+    }
+    $if (excepted > 0) { best <- excepted; }
+    *length <- best;
+    $ret true;
+}
+
+# False when the host is itself a public suffix (or no valid name), so no domain under it can be registered.
+$pub $fn: hc_registrable_domain(host: &[uint8], list: &[uint8], start: &uint64) -> bool {
+    *start <- 0;
+    $var: uint64 suffix <- 0;
+    $if (!hc_suffix_length(host, list, &suffix)) { $ret false; }
+    $if (suffix + 1 >= host.len()) { $ret false; }
+    $var: uint64 begin <- host.len() - suffix - 1;
+    $while (begin > 0 && host[begin - 1] != '.') { begin -= 1; }
+    *start <- begin;
+    $ret true;
+}
+
+$export: $all;

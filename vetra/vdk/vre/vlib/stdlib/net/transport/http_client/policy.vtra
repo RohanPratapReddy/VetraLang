@@ -255,22 +255,43 @@ $fn:"hc_param_get"(&[uint8] value, &[uint8] name, &[uint8] out, &uint64 len) -> 
     $var: &[uint8] d <- value;
     $var: &[uint8] v <- value;
     $var: uint64 j <- 0;
+    $var: uint64 n <- 0;
+    $var: bool quoted <- false;
+    $var: bool escaped <- false;
     $while (i < value.len() && value[i] != ';') { i += 1; }
     start <- i + 1;
     i <- start;
     $while (start <= value.len()) {
+        # a ';' inside a quoted value does not end the parameter
         i <- start;
-        $while (i < value.len() && value[i] != ';') { i += 1; }
+        quoted <- false;
+        $while (i < value.len() && (quoted || value[i] != ';')) {
+            $if (quoted && value[i] == '\\' && i + 1 < value.len()) { i += 1; }
+            $else $if (value[i] == '"') { quoted <- !quoted; }
+            i += 1;
+        }
         d <- net_trim(value[start:i]);
         k <- 0;
         $while (k < d.len() && d[k] != '=') { k += 1; }
         $if (k < d.len() && net_ieq(net_trim(d[0:k]), name)) {
             v <- net_trim(d[k + 1:d.len()]);
-            $if (v.len() >= 2 && v[0] == '"' && v[v.len() - 1] == '"') { v <- v[1:v.len() - 1]; }
-            $if (v.len() > out.len()) { $ret false; }
+            quoted <- v.len() >= 2 && v[0] == '"' && v[v.len() - 1] == '"';
+            $if (quoted) { v <- v[1:v.len() - 1]; }
             j <- 0;
-            $while (j < v.len()) { out[j] <- v[j]; j += 1; }
-            *len <- v.len();
+            n <- 0;
+            escaped <- false;
+            $while (j < v.len()) {
+                $if (quoted && !escaped && v[j] == '\\') {
+                    escaped <- true;
+                } $else {
+                    $if (n >= out.len()) { $ret false; }
+                    out[n] <- v[j];
+                    n += 1;
+                    escaped <- false;
+                }
+                j += 1;
+            }
+            *len <- n;
             $ret true;
         }
         start <- i + 1;
