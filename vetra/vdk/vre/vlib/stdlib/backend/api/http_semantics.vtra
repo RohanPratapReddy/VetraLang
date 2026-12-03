@@ -1,0 +1,164 @@
+$lang: 6;
+# http_semantics.vtra : content negotiation, conditional requests, idempotency decisions and version selection (library section 4, RFC 9110 13.2.2).
+#   bapi_negotiate_accept(accept, offered, lenient, &off, &len)   offered is a comma separated list; off and len select the chosen entry
+#   bapi_conditional_get(method_safe, &ConditionalHeaders, etag, modified_secs) -> 200 proceed, 304 not modified, 412 precondition failed
+#   bapi_idempotency_check(seen, finished, stored_fingerprint, fingerprint)     -> BAPI_IDEMPOTENCY_*
+#   bapi_version_resolve(path, &version, &rest)                                 a leading "/v<number>" segment
+$import: ./errors;
+
+$const: uint64 BAPI_IDEMPOTENCY_FIRST_SEEN <- 0;
+$const: uint64 BAPI_IDEMPOTENCY_IN_PROGRESS <- 1;
+$const: uint64 BAPI_IDEMPOTENCY_REPLAY <- 2;
+$const: uint64 BAPI_IDEMPOTENCY_FINGERPRINT_MISMATCH <- 3;
+
+# header values; an absent header is an empty slice, an absent date is 0
+$struct: ConditionalHeaders {
+    &[uint8] if_match;
+    &[uint8] if_none_match;
+    uint64 if_unmodified_since;
+    uint64 if_modified_since;
+}
+
+$fn:"bapi_trim"(&[uint8] s, &uint64 a, &uint64 b) {
+    $while (*a < *b && (s[*a] == 32 || s[*a] == 9)) { *a <- *a + 1; }
+    $while (*b > *a && (s[*b - 1] == 32 || s[*b - 1] == 9)) { *b <- *b - 1; }
+    $ret;
+}
+
+$fn:"bapi_lower"(uint8 c) -> uint8 { $if (c >= 65 && c <= 90) { $ret c + 32; } $ret c; }
+
+$fn:"bapi_range_equal"(&[uint8] a, uint64 a0, uint64 a1, &[uint8] b, uint64 b0, uint64 b1) -> bool {
+    $var: uint64 i <- 0;
+    $if (a1 - a0 != b1 - b0) { $ret false; }
+    $while (i < a1 - a0) { $if (bapi_lower(a[a0 + i]) != bapi_lower(b[b0 + i])) { $ret false; } i += 1; }
+    $ret true;
+}
+
+# quality of one "q=" value in thousandths; a malformed value counts as 0 (excluded)
+$fn:"bapi_quality"(&[uint8] s, uint64 a, uint64 b) -> uint64 {
+    $var: uint64 q <- 0; $var: uint64 i <- a; $var: uint64 scale <- 100;
+    $if (a >= b || (s[a] != 48 && s[a] != 49)) { $ret 0; }
+    q <- (s[a] as uint64 - 48) * 1000; i <- a + 1;
+    $if (i == b) { $ret q; }
+    $if (s[i] != 46 || b - i > 4) { $ret 0; }
+    i += 1;
+    $while (i < b) { $if (s[i] < 48 || s[i] > 57) { $ret 0; } q += (s[i] as uint64 - 48) * scale; scale <- scale // 10; i += 1; }
+    $if (q > 1000) { $ret 0; }
+    $ret q;
+}
+
+# specificity of range accept[a:b] against media type offered[c:d]: 0 no match, 1 any, 2 type any, 3 exact
+$fn:"bapi_media_match"(&[uint8] accept, uint64 a, uint64 b, &[uint8] offered, uint64 c, uint64 d) -> uint64 {
+    $var: uint64 sa <- a; $var: uint64 so <- c;
+    $while (sa < b && accept[sa] != 47) { sa += 1; }
+    $while (so < d && offered[so] != 47) { so += 1; }
+    $if (sa >= b || so >= d) { $ret 0; }
+    $if (b - sa == 2 && accept[sa + 1] == 42) {
+        $if (sa - a == 1 && accept[a] == 42) { $ret 1; }
+        $if (bapi_range_equal(accept, a, sa, offered, c, so)) { $ret 2; }
+        $ret 0;
+    }
+    $if (bapi_range_equal(accept, a, b, offered, c, d)) { $ret 3; }
+    $ret 0;
+}
+
+# quality the accept header gives one offered type: the most specific matching range decides
+$fn:"bapi_offer_quality"(&[uint8] accept, &[uint8] offered, uint64 c, uint64 d) -> uint64 {
+    $var: uint64 p <- 0; $var: uint64 e <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 s <- 0; $var: uint64 q <- 0;
+    $var: uint64 best <- 0; $var: uint64 best_q <- 0; $var: uint64 m <- 0; $var: uint64 pa <- 0; $var: uint64 pb <- 0;
+    $while (p <= accept.len()) {
+        e <- p; $while (e < accept.len() && accept[e] != 44) { e += 1; }
+        a <- p; b <- p; $while (b < e && accept[b] != 59) { b += 1; }
+        s <- b; q <- 1000;
+        bapi_trim(accept, &a, &b);
+        $while (s < e) {
+            pa <- s + 1; pb <- pa; $while (pb < e && accept[pb] != 59) { pb += 1; }
+            s <- pb;
+            bapi_trim(accept, &pa, &pb);
+            $if (pb - pa >= 2 && bapi_lower(accept[pa]) == 113 && accept[pa + 1] == 61) { q <- bapi_quality(accept, pa + 2, pb); }
+        }
+        $if (a < b) {
+            m <- bapi_media_match(accept, a, b, offered, c, d);
+            $if (m > best) { best <- m; best_q <- q; }
+        }
+        p <- e + 1;
+    }
+    $ret best_q;
+}
+
+$fn:"bapi_negotiate_accept"(&[uint8] accept, &[uint8] offered, bool lenient, &uint64 off, &uint64 len) -> int64 {
+    $var: uint64 p <- 0; $var: uint64 e <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 q <- 0; $var: uint64 best <- 0;
+    $var: uint64 first_off <- 0; $var: uint64 first_len <- 0;
+    $while (p < offered.len()) {
+        e <- p; $while (e < offered.len() && offered[e] != 44) { e += 1; }
+        a <- p; b <- e; bapi_trim(offered, &a, &b);
+        $if (a < b) {
+            $if (first_len == 0) { first_off <- a; first_len <- b - a; }
+            $if (accept.len() == 0) { q <- 1000; } $else { q <- bapi_offer_quality(accept, offered, a, b); }
+            $if (q > best) { best <- q; *off <- a; *len <- b - a; }
+        }
+        p <- e + 1;
+    }
+    $if (best > 0) { $ret 0; }
+    $if (lenient && first_len > 0) { *off <- first_off; *len <- first_len; $ret 0; }
+    $ret ERR_API_NOT_ACCEPTABLE;
+}
+
+# whether the entity tag list names etag; strong comparison refuses weak tags on either side; "*" names any current representation
+$fn:"bapi_etag_listed"(&[uint8] list, &[uint8] etag, bool strong) -> bool {
+    $var: uint64 p <- 0; $var: uint64 e <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 t <- 0;
+    $var: bool weak_item <- false; $var: bool weak_tag <- false;
+    $if (etag.len() == 0) { $ret false; }
+    $if (etag.len() >= 2 && etag[0] == 87 && etag[1] == 47) { weak_tag <- true; t <- 2; }
+    $while (p < list.len()) {
+        e <- p; $while (e < list.len() && list[e] != 44) { e += 1; }
+        a <- p; b <- e; bapi_trim(list, &a, &b);
+        $if (b - a == 1 && list[a] == 42) { $ret true; }
+        weak_item <- false;
+        $if (b - a >= 2 && list[a] == 87 && list[a + 1] == 47) { weak_item <- true; a += 2; }
+        $if (!(strong && (weak_item || weak_tag)) && b - a == etag.len() - t) {
+            $var: uint64 i <- 0; $var: bool same <- true;
+            $while (i < b - a) { $if (list[a + i] != etag[t + i]) { same <- false; } i += 1; }
+            $if (same) { $ret true; }
+        }
+        p <- e + 1;
+    }
+    $ret false;
+}
+
+$fn:"bapi_conditional_get"(bool method_safe, &ConditionalHeaders h, &[uint8] etag, uint64 modified_secs) -> uint64 {
+    $if (h.if_match.len() > 0) {
+        $if (!bapi_etag_listed(h.if_match, etag, true)) { $ret 412; }
+    } $else {
+        $if (h.if_unmodified_since != 0 && modified_secs > h.if_unmodified_since) { $ret 412; }
+    }
+    $if (h.if_none_match.len() > 0) {
+        $if (bapi_etag_listed(h.if_none_match, etag, false)) { $if (method_safe) { $ret 304; } $ret 412; }
+    } $else {
+        $if (method_safe && h.if_modified_since != 0 && modified_secs != 0 && modified_secs <= h.if_modified_since) { $ret 304; }
+    }
+    $ret 200;
+}
+
+# the caller holds the record of a key; a key reused for another request is a mismatch even while the first one still runs
+$fn:"bapi_idempotency_check"(bool seen, bool finished, &[uint8] stored_fingerprint, &[uint8] fingerprint) -> uint64 {
+    $var: uint64 i <- 0;
+    $if (!seen) { $ret BAPI_IDEMPOTENCY_FIRST_SEEN; }
+    $if (stored_fingerprint.len() != fingerprint.len()) { $ret BAPI_IDEMPOTENCY_FINGERPRINT_MISMATCH; }
+    $while (i < fingerprint.len()) { $if (stored_fingerprint[i] != fingerprint[i]) { $ret BAPI_IDEMPOTENCY_FINGERPRINT_MISMATCH; } i += 1; }
+    $if (finished) { $ret BAPI_IDEMPOTENCY_REPLAY; }
+    $ret BAPI_IDEMPOTENCY_IN_PROGRESS;
+}
+
+$fn:"bapi_version_resolve"(&[uint8] path, &uint64 version, &uint64 rest) -> int64 {
+    $var: uint64 i <- 2; $var: uint64 v <- 0;
+    $if (path.len() < 3 || path[0] != 47 || path[1] != 118) { $ret ERR_API_ROUTE_NOT_FOUND; }
+    $while (i < path.len() && path[i] >= 48 && path[i] <= 57) {
+        v <- v * 10 + (path[i] as uint64 - 48);
+        $if (v > 1000000) { $ret ERR_API_ROUTE_NOT_FOUND; }
+        i += 1;
+    }
+    $if (i == 2 || (i < path.len() && path[i] != 47)) { $ret ERR_API_ROUTE_NOT_FOUND; }
+    *version <- v; *rest <- i;
+    $ret 0;
+}

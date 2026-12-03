@@ -1,0 +1,102 @@
+$lang: 6;
+# signed_tokens.vtra : webhook signatures and pagination cursors of the programming interface library (sections 4 and 7). Both are HMAC-SHA-256 over a
+# message that starts with its own purpose label, so a tag made for one purpose never verifies for the other. Comparison is constant time. Every
+# failure is a status; a short key, a malformed tag or a stale timestamp is refused.
+#   bapi_webhook_sign(secret, timestamp, body, out_hex[64])                                   -> status
+#   bapi_webhook_verify(secret, signature_hex, timestamp, now, max_skew_secs, body)           -> status
+#   bapi_cursor_encode(key_bytes, hmac_key, out, &len)                                        -> status   base64url(key) "." base64url(tag)
+#   bapi_cursor_decode(cursor, hmac_key, out, &len)                                           -> status   out and len are written only on success
+$import: ./errors;
+$import: ../../crypto/core/ct;
+$import: ../../crypto/core/codec;
+$import: ../../crypto/primitives/hash/alg;
+$import: ../../crypto/primitives/hash/hmac;
+
+$const: uint64 BAPI_SIGNING_KEY_MIN <- 16;
+$const: uint64 BAPI_CURSOR_KEY_MAX <- 512;
+
+$fn:"bapi_decimal"(uint64 value, &[uint8] out) -> uint64 {
+    $var: Arr[uint8:20] rev;
+    $var: uint64 v <- value; $var: uint64 n <- 0; $var: uint64 i <- 0;
+    $if (v == 0) { rev[0] <- 48; n <- 1; }
+    $while (v > 0) { rev[n] <- (48 + v % 10) as uint8; v <- v // 10; n += 1; }
+    $while (i < n) { out[i] <- rev[n - 1 - i]; i += 1; }
+    $ret n;
+}
+
+$fn:"bapi_webhook_tag"(&[uint8] secret, uint64 timestamp, &[uint8] body, &[uint8] tag) -> bool {
+    $var: Hmac h;
+    $var: Arr[uint8:8] label; $var: Arr[uint8:20] stamp; $var: Arr[uint8:1] dot;
+    $var: uint64 n <- 0;
+    label[0] <- 119; label[1] <- 101; label[2] <- 98; label[3] <- 104; label[4] <- 111; label[5] <- 111; label[6] <- 107; label[7] <- 0;
+    dot[0] <- 46;
+    $if (hmac_init(&h, HashAlg::Sha256, secret) != 0) { $ret false; }
+    hmac_update(&h, label[0:8]);
+    n <- bapi_decimal(timestamp, stamp[0:20]);
+    hmac_update(&h, stamp[0:n]);
+    hmac_update(&h, dot[0:1]);
+    hmac_update(&h, body);
+    hmac_final(&h, tag);
+    $ret true;
+}
+
+$fn:"bapi_webhook_sign"(&[uint8] secret, uint64 timestamp, &[uint8] body, &[uint8] out_hex) -> int64 {
+    $var: Arr[uint8:32] tag;
+    $if (secret.len() < BAPI_SIGNING_KEY_MIN || out_hex.len() != 64) { $ret ERR_API_WEBHOOK_SIGNATURE_INVALID; }
+    $if (!bapi_webhook_tag(secret, timestamp, body, tag[0:32])) { $ret ERR_API_WEBHOOK_SIGNATURE_INVALID; }
+    $if (ct_hex_encode(tag[0:32], out_hex) != 0) { $ret ERR_API_WEBHOOK_SIGNATURE_INVALID; }
+    $ret 0;
+}
+
+# the signature is checked before the age, so the age of an unauthenticated request tells the sender nothing
+$fn:"bapi_webhook_verify"(&[uint8] secret, &[uint8] signature_hex, uint64 timestamp, uint64 now, uint64 max_skew_secs, &[uint8] body) -> int64 {
+    $var: Arr[uint8:32] tag; $var: Arr[uint8:32] given;
+    $var: uint64 n <- 0; $var: uint64 age <- 0;
+    $if (secret.len() < BAPI_SIGNING_KEY_MIN || signature_hex.len() != 64) { $ret ERR_API_WEBHOOK_SIGNATURE_INVALID; }
+    $if (ct_hex_decode(signature_hex, given[0:32], &n) != 0 || n != 32) { $ret ERR_API_WEBHOOK_SIGNATURE_INVALID; }
+    $if (!bapi_webhook_tag(secret, timestamp, body, tag[0:32])) { $ret ERR_API_WEBHOOK_SIGNATURE_INVALID; }
+    $if (!constant_time_compare(tag[0:32], given[0:32])) { $ret ERR_API_WEBHOOK_SIGNATURE_INVALID; }
+    $if (now >= timestamp) { age <- now - timestamp; } $else { age <- timestamp - now; }
+    $if (age > max_skew_secs) { $ret ERR_API_WEBHOOK_REPLAY_TIMESTAMP_SKEW; }
+    $ret 0;
+}
+
+$fn:"bapi_cursor_tag"(&[uint8] hmac_key, &[uint8] payload, &[uint8] tag) -> bool {
+    $var: Hmac h;
+    $var: Arr[uint8:7] label;
+    label[0] <- 99; label[1] <- 117; label[2] <- 114; label[3] <- 115; label[4] <- 111; label[5] <- 114; label[6] <- 0;
+    $if (hmac_init(&h, HashAlg::Sha256, hmac_key) != 0) { $ret false; }
+    hmac_update(&h, label[0:7]);
+    hmac_update(&h, payload);
+    hmac_final(&h, tag);
+    $ret true;
+}
+
+$fn:"bapi_cursor_encode"(&[uint8] key_bytes, &[uint8] hmac_key, &[uint8] out, &uint64 len) -> int64 {
+    $var: Arr[uint8:32] tag;
+    $var: uint64 n <- 0; $var: uint64 m <- 0;
+    $if (hmac_key.len() < BAPI_SIGNING_KEY_MIN || key_bytes.len() == 0 || key_bytes.len() > BAPI_CURSOR_KEY_MAX) { $ret ERR_API_CURSOR_INVALID; }
+    $if (!bapi_cursor_tag(hmac_key, key_bytes, tag[0:32])) { $ret ERR_API_CURSOR_INVALID; }
+    $if (ct_base64_encode(key_bytes, BASE64_URLSAFE_NO_PADDING, out, &n) != 0) { $ret ERR_API_CURSOR_INVALID; }
+    $if (n >= out.len()) { $ret ERR_API_CURSOR_INVALID; }
+    out[n] <- 46; n += 1;
+    $if (ct_base64_encode(tag[0:32], BASE64_URLSAFE_NO_PADDING, out[n:out.len()], &m) != 0) { $ret ERR_API_CURSOR_INVALID; }
+    *len <- n + m;
+    $ret 0;
+}
+
+$fn:"bapi_cursor_decode"(&[uint8] cursor, &[uint8] hmac_key, &[uint8] out, &uint64 len) -> int64 {
+    $var: Arr[uint8:512] payload; $var: Arr[uint8:32] tag; $var: Arr[uint8:32] given;
+    $var: uint64 dot <- 0; $var: uint64 n <- 0; $var: uint64 m <- 0; $var: uint64 i <- 0;
+    $if (hmac_key.len() < BAPI_SIGNING_KEY_MIN || cursor.len() > 1024) { $ret ERR_API_CURSOR_INVALID; }
+    $while (dot < cursor.len() && cursor[dot] != 46) { dot += 1; }
+    $if (dot == 0 || dot >= cursor.len() || cursor.len() - dot - 1 != 43) { $ret ERR_API_CURSOR_INVALID; }
+    $if (ct_base64_decode(cursor[0:dot], BASE64_URLSAFE_NO_PADDING, payload[0:512], &n) != 0) { $ret ERR_API_CURSOR_INVALID; }
+    $if (ct_base64_decode(cursor[dot + 1:cursor.len()], BASE64_URLSAFE_NO_PADDING, given[0:32], &m) != 0 || m != 32) { $ret ERR_API_CURSOR_INVALID; }
+    $if (!bapi_cursor_tag(hmac_key, payload[0:n], tag[0:32])) { $ret ERR_API_CURSOR_INVALID; }
+    $if (!constant_time_compare(tag[0:32], given[0:32])) { $ret ERR_API_CURSOR_INVALID; }
+    $if (n > out.len()) { $ret ERR_API_CURSOR_INVALID; }
+    $while (i < n) { out[i] <- payload[i]; i += 1; }
+    *len <- n;
+    $ret 0;
+}
