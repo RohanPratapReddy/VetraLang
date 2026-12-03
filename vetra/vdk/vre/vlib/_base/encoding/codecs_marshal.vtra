@@ -358,6 +358,63 @@ $impl: PunycodeCodec {
         }
         $ret Result[$list[uint8], EncodingErrorKind]::Ok(out);
     }
+
+    $mtd: decode_codepoints(text: $list[uint8]) -> Result[$list[uint32], EncodingErrorKind] {
+        $var: $list[uint32] out <- [];
+        $var: uint64 split <- 0;
+        $var: uint64 i <- 0;
+        $while (i < text.len()) {
+            $if (text[i] >= 128) { $ret Result[$list[uint32], EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_PUNYCODE_OVERFLOW); }
+            $if (text[i] == 45) { split <- i; }
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < split) { out.push(text[i] as uint32); i <- i + 1; }
+        $var: uint64 at <- 0;
+        $if (split > 0) { at <- split + 1; }
+        $var: uint32 n <- $cslf.initial_n;
+        $var: uint32 position <- 0;
+        $var: uint32 bias <- $cslf.initial_bias;
+        $while (at < text.len()) {
+            $var: uint32 old <- position;
+            $var: uint32 weight <- 1;
+            $var: uint32 k <- $cslf.base;
+            $var: bool done <- false;
+            $while (!done) {
+                $var: uint32 digit <- $cslf.base;
+                $if (at < text.len()) {
+                    $var: uint8 c <- text[at];
+                    $if (c >= 97 && c <= 122) { digit <- (c - 97) as uint32; }
+                    $else $if (c >= 65 && c <= 90) { digit <- (c - 65) as uint32; }
+                    $else $if (c >= 48 && c <= 57) { digit <- (c - 48) as uint32 + 26; }
+                    at <- at + 1;
+                }
+                $if (digit >= $cslf.base || digit > (0xFFFFFFFF - position) / weight) { $ret Result[$list[uint32], EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_PUNYCODE_OVERFLOW); }
+                position <- position + digit * weight;
+                $var: uint32 t <- $cslf.tmin;
+                $if (k > bias + $cslf.tmax) { t <- $cslf.tmax; }
+                $else $if (k > bias) { t <- k - bias; }
+                $if (digit < t) {
+                    done <- true;
+                } $else {
+                    $if (weight > 0xFFFFFFFF / ($cslf.base - t)) { $ret Result[$list[uint32], EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_PUNYCODE_OVERFLOW); }
+                    weight <- weight * ($cslf.base - t);
+                    k <- k + $cslf.base;
+                }
+            }
+            $var: uint32 count <- out.len() as uint32 + 1;
+            bias <- $cslf.adapt_bias(position - old, count, old == 0);
+            $if (position / count > 0x10FFFF - n) { $ret Result[$list[uint32], EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_PUNYCODE_OVERFLOW); }
+            n <- n + position / count;
+            position <- position % count;
+            out.push(0);
+            $var: uint64 j <- out.len() - 1;
+            $while (j > position as uint64) { out[j] <- out[j - 1]; j <- j - 1; }
+            out[position as uint64] <- n;
+            position <- position + 1;
+        }
+        $ret Result[$list[uint32], EncodingErrorKind]::Ok(out);
+    }
 }
 
 $struct: VarintCodec {
