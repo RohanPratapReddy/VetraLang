@@ -1,0 +1,225 @@
+$lang: 6;
+# split.vtra : the split virtqueue (virtio 1.2 section 2.7) read and written through guest memory.
+$import: ./errors;
+$import: ../memory/guest;
+$import: ../memory/errors;
+
+$const: uint64 VRING_DESC_F_NEXT <- 1;
+$const: uint64 VRING_DESC_F_WRITE <- 2;
+$const: uint64 VRING_DESC_F_INDIRECT <- 4;
+$const: uint64 VRING_AVAIL_F_NO_INTERRUPT <- 1;
+$const: uint64 VRING_USED_F_NO_NOTIFY <- 1;
+$const: uint64 VIRTQUEUE_MAX_SIZE <- 32768;
+
+$struct: IoVec {
+    uint64 gpa;
+    uint32 len;
+    bool device_writable;
+}
+
+$struct: DescriptorChain {
+    uint16 head;
+    $list[IoVec] readable;
+    $list[IoVec] writable;
+    uint64 total_readable;
+    uint64 total_writable;
+}
+
+$struct: QueueConfig {
+    uint16 queue_size;
+    bool event_idx;
+    bool indirect;
+    uint64 desc_table_gpa;
+    uint64 avail_ring_gpa;
+    uint64 used_ring_gpa;
+}
+
+$struct: SplitVirtqueue {
+    QueueConfig cfg;
+    uint16 last_avail_idx;
+    uint16 used_idx;
+    uint16 signalled_used;
+    uint16 in_flight;
+}
+
+# 16 bit modular arithmetic of the ring indices
+$fn: virtio_wrap(a: uint64, b: uint64) -> uint16 {
+    $ret ((a + 65536 - b) & 65535) as uint16;
+}
+
+$fn: vring_need_event(event_idx: uint16, new_idx: uint16, old_idx: uint16) -> bool {
+    $ret virtio_wrap(virtio_wrap(new_idx as uint64, event_idx as uint64) as uint64, 1) < virtio_wrap(new_idx as uint64, old_idx as uint64);
+}
+
+$fn: virtio_bad_address(f: MemFault) -> VirtioFault {
+    $ret virtio_fault(VirtioError::ERR_VIRTIO_GUEST_ADDRESS_TRANSLATION_FAILED, f.at);
+}
+
+$fn: virtio_load(mem: &GuestMemoryMap, gpa: uint64, n: uint64) -> Result[uint64, VirtioFault] {
+    $match: GuestMemoryMap_read(mem, gpa, n) {
+        Result::Ok(v) => { $ret Result[uint64, VirtioFault]::Ok(v); }
+        Result::Err(f) => { $ret Result[uint64, VirtioFault]::Err(virtio_bad_address(f)); }
+    }
+    $ret Result[uint64, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_INTERNAL, gpa));
+}
+
+$fn: virtio_store(mem: &mut GuestMemoryMap, gpa: uint64, n: uint64, v: uint64) -> Result[bool, VirtioFault] {
+    $match: GuestMemoryMap_write(mem, gpa, n, v) {
+        Result::Ok(b) => { $ret Result[bool, VirtioFault]::Ok(b); }
+        Result::Err(f) => { $ret Result[bool, VirtioFault]::Err(virtio_bad_address(f)); }
+    }
+    $ret Result[bool, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_INTERNAL, gpa));
+}
+
+# the whole buffer must be mapped, and writable when the device writes it
+$fn: virtio_check_buffer(mem: &GuestMemoryMap, gpa: uint64, len: uint64, write: bool) -> Result[bool, VirtioFault] {
+    $match: GuestMemoryMap_span(mem, gpa, len, write) {
+        Result::Ok(p) => { $ret Result[bool, VirtioFault]::Ok(true); }
+        Result::Err(f) => { $ret Result[bool, VirtioFault]::Err(virtio_bad_address(f)); }
+    }
+    $ret Result[bool, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_INTERNAL, gpa));
+}
+
+$fn: SplitVirtqueue_new(cfg: QueueConfig, mem: &GuestMemoryMap) -> Result[SplitVirtqueue, VirtioFault] {
+    $var: uint64 size <- cfg.queue_size as uint64;
+    $if (size == 0 || size > VIRTQUEUE_MAX_SIZE || (size & (size - 1)) != 0) {
+        $ret Result[SplitVirtqueue, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_INVALID_QUEUE_SIZE, size));
+    }
+    $if (cfg.desc_table_gpa % 16 != 0 || cfg.avail_ring_gpa % 2 != 0 || cfg.used_ring_gpa % 4 != 0) {
+        $ret Result[SplitVirtqueue, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_GUEST_ADDRESS_TRANSLATION_FAILED, cfg.desc_table_gpa));
+    }
+    virtio_check_buffer(mem, cfg.desc_table_gpa, 16 * size, false)?;
+    virtio_check_buffer(mem, cfg.avail_ring_gpa, 6 + 2 * size, false)?;
+    virtio_check_buffer(mem, cfg.used_ring_gpa, 6 + 8 * size, true)?;
+    $ret Result[SplitVirtqueue, VirtioFault]::Ok(SplitVirtqueue { cfg: cfg, last_avail_idx: 0, used_idx: 0, signalled_used: 0, in_flight: 0 });
+}
+
+$fn: SplitVirtqueue_pending(q: &SplitVirtqueue, mem: &GuestMemoryMap) -> Result[uint16, VirtioFault] {
+    $var: uint64 idx <- virtio_load(mem, q.cfg.avail_ring_gpa + 2, 2)?;
+    $var: uint16 n <- virtio_wrap(idx, q.last_avail_idx as uint64);
+    $if (n > q.cfg.queue_size) { $ret Result[uint16, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_DESCRIPTOR_OUT_OF_BOUNDS, idx)); }
+    $ret Result[uint16, VirtioFault]::Ok(n);
+}
+
+# appends one buffer to the chain: readable buffers must come before writable ones
+$fn: virtio_chain_add(chain: &mut DescriptorChain, mem: &GuestMemoryMap, gpa: uint64, len: uint64, flags: uint64) -> Result[bool, VirtioFault] {
+    $var: bool write <- (flags & VRING_DESC_F_WRITE) != 0;
+    virtio_check_buffer(mem, gpa, len, write)?;
+    $if (write) {
+        chain.writable.push(IoVec { gpa: gpa, len: len as uint32, device_writable: true });
+        chain.total_writable <- chain.total_writable + len;
+    } $else {
+        $if (chain.writable.len() != 0) { $ret Result[bool, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, gpa)); }
+        chain.readable.push(IoVec { gpa: gpa, len: len as uint32, device_writable: false });
+        chain.total_readable <- chain.total_readable + len;
+    }
+    $if (chain.total_readable + chain.total_writable > 0xFFFFFFFF) { $ret Result[bool, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, gpa)); }
+    $ret Result[bool, VirtioFault]::Ok(true);
+}
+
+# an indirect table: chained by next from entry 0, never nested, at most queue_size entries
+$fn: virtio_walk_indirect(chain: &mut DescriptorChain, mem: &GuestMemoryMap, table: uint64, bytes: uint64, limit: uint64) -> Result[bool, VirtioFault] {
+    $var: uint64 count <- bytes // 16;
+    $if (bytes == 0 || bytes % 16 != 0 || count > limit) { $ret Result[bool, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_INDIRECT_TABLE_INVALID, table)); }
+    virtio_check_buffer(mem, table, bytes, false)?;
+    $var: uint64 index <- 0;
+    $var: uint64 seen <- 0;
+    $loop {
+        $if (seen >= count) { $ret Result[bool, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_DESCRIPTOR_CHAIN_LOOP, index)); }
+        seen <- seen + 1;
+        $var: uint64 d <- table + index * 16;
+        $var: uint64 addr <- virtio_load(mem, d, 8)?;
+        $var: uint64 len <- virtio_load(mem, d + 8, 4)?;
+        $var: uint64 flags <- virtio_load(mem, d + 12, 2)?;
+        $var: uint64 next <- virtio_load(mem, d + 14, 2)?;
+        $if ((flags & VRING_DESC_F_INDIRECT) != 0) { $ret Result[bool, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_INDIRECT_TABLE_INVALID, d)); }
+        virtio_chain_add(chain, mem, addr, len, flags)?;
+        $if ((flags & VRING_DESC_F_NEXT) == 0) { $break; }
+        $if (next >= count) { $ret Result[bool, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_DESCRIPTOR_OUT_OF_BOUNDS, next)); }
+        index <- next;
+    }
+    $ret Result[bool, VirtioFault]::Ok(true);
+}
+
+$fn: virtio_walk_chain(q: &SplitVirtqueue, mem: &GuestMemoryMap, head: uint64) -> Result[DescriptorChain, VirtioFault] {
+    $var: DescriptorChain chain <- DescriptorChain { head: head as uint16, readable: [], writable: [], total_readable: 0, total_writable: 0 };
+    $var: uint64 size <- q.cfg.queue_size as uint64;
+    $var: uint64 index <- head;
+    $var: uint64 seen <- 0;
+    $loop {
+        $if (index >= size) { $ret Result[DescriptorChain, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_DESCRIPTOR_OUT_OF_BOUNDS, index)); }
+        $if (seen >= size) { $ret Result[DescriptorChain, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_DESCRIPTOR_CHAIN_LOOP, index)); }
+        seen <- seen + 1;
+        $var: uint64 d <- q.cfg.desc_table_gpa + index * 16;
+        $var: uint64 addr <- virtio_load(mem, d, 8)?;
+        $var: uint64 len <- virtio_load(mem, d + 8, 4)?;
+        $var: uint64 flags <- virtio_load(mem, d + 12, 2)?;
+        $var: uint64 next <- virtio_load(mem, d + 14, 2)?;
+        $if ((flags & VRING_DESC_F_INDIRECT) != 0) {
+            $if (!q.cfg.indirect || (flags & VRING_DESC_F_NEXT) != 0) {
+                $ret Result[DescriptorChain, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_INDIRECT_TABLE_INVALID, d));
+            }
+            virtio_walk_indirect(&mut chain, mem, addr, len, size)?;
+            $break;
+        }
+        virtio_chain_add(&mut chain, mem, addr, len, flags)?;
+        $if ((flags & VRING_DESC_F_NEXT) == 0) { $break; }
+        index <- next;
+    }
+    $ret Result[DescriptorChain, VirtioFault]::Ok(chain);
+}
+
+# the next available chain, None when the ring is empty
+$fn: SplitVirtqueue_pop(q: &mut SplitVirtqueue, mem: &GuestMemoryMap) -> Result[Option[DescriptorChain], VirtioFault] {
+    $var: uint16 n <- SplitVirtqueue_pending(q, mem)?;
+    $if (n == 0) { $ret Result[Option[DescriptorChain], VirtioFault]::Ok(Option[DescriptorChain]::None); }
+    $var: uint64 slot <- (q.last_avail_idx as uint64) % (q.cfg.queue_size as uint64);
+    $var: uint64 head <- virtio_load(mem, q.cfg.avail_ring_gpa + 4 + slot * 2, 2)?;
+    $var: DescriptorChain chain <- virtio_walk_chain(q, mem, head)?;
+    q.last_avail_idx <- virtio_wrap(q.last_avail_idx as uint64 + 1, 0);
+    q.in_flight <- q.in_flight + 1;
+    $ret Result[Option[DescriptorChain], VirtioFault]::Ok(Option[DescriptorChain]::Some(chain));
+}
+
+$fn: SplitVirtqueue_push_used(q: &mut SplitVirtqueue, mem: &mut GuestMemoryMap, head: uint16, written: uint32) -> Result[bool, VirtioFault] {
+    $if (q.in_flight == 0) { $ret Result[bool, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_QUEUE_FULL, head as uint64)); }
+    $if (head >= q.cfg.queue_size) { $ret Result[bool, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_DESCRIPTOR_OUT_OF_BOUNDS, head as uint64)); }
+    $var: uint64 slot <- (q.used_idx as uint64) % (q.cfg.queue_size as uint64);
+    $var: uint64 e <- q.cfg.used_ring_gpa + 4 + slot * 8;
+    virtio_store(mem, e, 4, head as uint64)?;
+    virtio_store(mem, e + 4, 4, written as uint64)?;
+    q.used_idx <- virtio_wrap(q.used_idx as uint64 + 1, 0);
+    virtio_store(mem, q.cfg.used_ring_gpa + 2, 2, q.used_idx as uint64)?;
+    q.in_flight <- q.in_flight - 1;
+    $ret Result[bool, VirtioFault]::Ok(true);
+}
+
+# whether the driver wants an interrupt for the used entries published since the last call that answered true
+$fn: SplitVirtqueue_should_notify(q: &mut SplitVirtqueue, mem: &GuestMemoryMap) -> Result[bool, VirtioFault] {
+    $var: bool wanted <- false;
+    $if (q.cfg.event_idx) {
+        $var: uint64 event <- virtio_load(mem, q.cfg.avail_ring_gpa + 4 + 2 * (q.cfg.queue_size as uint64), 2)?;
+        wanted <- vring_need_event(event as uint16, q.used_idx, q.signalled_used);
+        q.signalled_used <- q.used_idx;
+    } $else {
+        $var: uint64 flags <- virtio_load(mem, q.cfg.avail_ring_gpa, 2)?;
+        wanted <- (flags & VRING_AVAIL_F_NO_INTERRUPT) == 0 && q.used_idx != q.signalled_used;
+        q.signalled_used <- q.used_idx;
+    }
+    $ret Result[bool, VirtioFault]::Ok(wanted);
+}
+
+# asks the driver for kicks (or not): the used ring flag, or avail_event under event indices
+$fn: SplitVirtqueue_enable_notifications(q: &SplitVirtqueue, mem: &mut GuestMemoryMap, enable: bool) -> Result[bool, VirtioFault] {
+    $if (q.cfg.event_idx) {
+        $var: uint64 at <- q.cfg.used_ring_gpa + 4 + 8 * (q.cfg.queue_size as uint64);
+        $var: uint16 event <- q.last_avail_idx;
+        $if (!enable) { event <- virtio_wrap(q.last_avail_idx as uint64, 1); }
+        virtio_store(mem, at, 2, event as uint64)?;
+    } $else {
+        $var: uint64 flags <- 0;
+        $if (!enable) { flags <- VRING_USED_F_NO_NOTIFY; }
+        virtio_store(mem, q.cfg.used_ring_gpa, 2, flags)?;
+    }
+    $ret Result[bool, VirtioFault]::Ok(true);
+}

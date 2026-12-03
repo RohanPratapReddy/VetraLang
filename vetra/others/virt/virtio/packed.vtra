@@ -1,0 +1,88 @@
+$lang: 6;
+# packed.vtra : the packed virtqueue (virtio 1.2 section 2.8). Chains use consecutive ring entries; the buffer id of the last entry identifies the chain. Event
+# suppression structures are not interpreted.
+$import: ./errors;
+$import: ./split;
+$import: ../memory/guest;
+
+$const: uint64 VRING_PACKED_F_AVAIL <- 128;
+$const: uint64 VRING_PACKED_F_USED <- 32768;
+
+$struct: PackedChain {
+    uint16 id;
+    uint16 slots;
+    DescriptorChain buffers;
+}
+
+$struct: PackedVirtqueue {
+    uint16 queue_size;
+    uint64 ring_gpa;
+    uint16 next_avail;
+    uint16 next_used;
+    bool avail_wrap;
+    bool used_wrap;
+    uint16 in_flight;
+}
+
+$fn: PackedVirtqueue_new(queue_size: uint16, ring_gpa: uint64, mem: &GuestMemoryMap) -> Result[PackedVirtqueue, VirtioFault] {
+    $if (queue_size == 0 || queue_size as uint64 > VIRTQUEUE_MAX_SIZE) {
+        $ret Result[PackedVirtqueue, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_INVALID_QUEUE_SIZE, queue_size as uint64));
+    }
+    $if (ring_gpa % 16 != 0) { $ret Result[PackedVirtqueue, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_GUEST_ADDRESS_TRANSLATION_FAILED, ring_gpa)); }
+    virtio_check_buffer(mem, ring_gpa, 16 * (queue_size as uint64), true)?;
+    $ret Result[PackedVirtqueue, VirtioFault]::Ok(PackedVirtqueue {
+        queue_size: queue_size, ring_gpa: ring_gpa, next_avail: 0, next_used: 0, avail_wrap: true, used_wrap: true, in_flight: 0
+    });
+}
+
+$fn: virtio_packed_available(flags: uint64, wrap: bool) -> bool {
+    $ret ((flags & VRING_PACKED_F_AVAIL) != 0) == wrap && ((flags & VRING_PACKED_F_USED) != 0) != wrap;
+}
+
+$fn: PackedVirtqueue_pop(q: &mut PackedVirtqueue, mem: &GuestMemoryMap) -> Result[Option[PackedChain], VirtioFault] {
+    $var: DescriptorChain chain <- DescriptorChain { head: q.next_avail, readable: [], writable: [], total_readable: 0, total_writable: 0 };
+    $var: uint64 index <- q.next_avail as uint64;
+    $var: bool wrap <- q.avail_wrap;
+    $var: uint64 slots <- 0;
+    $var: uint64 id <- 0;
+    $var: uint64 free <- (q.queue_size - q.in_flight) as uint64;
+    $loop {
+        $var: uint64 d <- q.ring_gpa + index * 16;
+        $var: uint64 flags <- virtio_load(mem, d + 14, 2)?;
+        $if (!virtio_packed_available(flags, wrap)) {
+            $if (slots == 0) { $ret Result[Option[PackedChain], VirtioFault]::Ok(Option[PackedChain]::None); }
+            $ret Result[Option[PackedChain], VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, index));
+        }
+        $if (slots >= free) { $ret Result[Option[PackedChain], VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_DESCRIPTOR_CHAIN_LOOP, index)); }
+        $var: uint64 addr <- virtio_load(mem, d, 8)?;
+        $var: uint64 len <- virtio_load(mem, d + 8, 4)?;
+        id <- virtio_load(mem, d + 12, 2)?;
+        slots <- slots + 1;
+        index <- index + 1;
+        $if (index == q.queue_size as uint64) { index <- 0; wrap <- !wrap; }
+        $if ((flags & VRING_DESC_F_INDIRECT) != 0) { $ret Result[Option[PackedChain], VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_INDIRECT_TABLE_INVALID, d)); }
+        virtio_chain_add(&mut chain, mem, addr, len, flags)?;
+        $if ((flags & VRING_DESC_F_NEXT) == 0) { $break; }
+    }
+    q.next_avail <- index as uint16;
+    q.avail_wrap <- wrap;
+    q.in_flight <- q.in_flight + (slots as uint16);
+    $ret Result[Option[PackedChain], VirtioFault]::Ok(Option[PackedChain]::Some(PackedChain { id: id as uint16, slots: slots as uint16, buffers: chain }));
+}
+
+# writes the used descriptor of a chain and skips the entries the chain occupied
+$fn: PackedVirtqueue_push_used(q: &mut PackedVirtqueue, mem: &mut GuestMemoryMap, id: uint16, slots: uint16, written: uint32) -> Result[bool, VirtioFault] {
+    $if (slots == 0 || slots > q.in_flight) { $ret Result[bool, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_QUEUE_FULL, id as uint64)); }
+    $var: uint64 d <- q.ring_gpa + (q.next_used as uint64) * 16;
+    $var: uint64 flags <- 0;
+    $if (q.used_wrap) { flags <- VRING_PACKED_F_AVAIL | VRING_PACKED_F_USED; }
+    $if (written != 0) { flags <- flags | VRING_DESC_F_WRITE; }
+    virtio_store(mem, d + 8, 4, written as uint64)?;
+    virtio_store(mem, d + 12, 2, id as uint64)?;
+    virtio_store(mem, d + 14, 2, flags)?;
+    $var: uint64 next <- (q.next_used as uint64) + (slots as uint64);
+    $if (next >= q.queue_size as uint64) { next <- next - (q.queue_size as uint64); q.used_wrap <- !q.used_wrap; }
+    q.next_used <- next as uint16;
+    q.in_flight <- q.in_flight - slots;
+    $ret Result[bool, VirtioFault]::Ok(true);
+}

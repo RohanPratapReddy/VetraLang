@@ -1,0 +1,197 @@
+$lang: 6;
+# device.vtra : the device status sequence (virtio 1.2 section 3.1), feature negotiation and the register file of the MMIO transport, version 2 (section 4.2).
+# Register accesses are 32 bit; the interrupt line itself belongs to the monitor and is only recorded in interrupt_status.
+$import: ./errors;
+$import: ./split;
+$import: ../memory/guest;
+
+$const: uint64 VIRTIO_STATUS_ACKNOWLEDGE <- 1;
+$const: uint64 VIRTIO_STATUS_DRIVER <- 2;
+$const: uint64 VIRTIO_STATUS_DRIVER_OK <- 4;
+$const: uint64 VIRTIO_STATUS_FEATURES_OK <- 8;
+$const: uint64 VIRTIO_STATUS_NEEDS_RESET <- 64;
+$const: uint64 VIRTIO_STATUS_FAILED <- 128;
+
+$const: uint64 VIRTIO_F_RING_INDIRECT_DESC <- 28;
+$const: uint64 VIRTIO_F_RING_EVENT_IDX <- 29;
+$const: uint64 VIRTIO_F_VERSION_1 <- 32;
+
+$const: uint64 VIRTIO_MMIO_MAGIC <- 0x74726976;
+$const: uint64 VIRTIO_MMIO_CONFIG <- 0x100;
+
+$struct: MmioQueue {
+    uint64 size;
+    uint64 ready;
+    uint64 desc;
+    uint64 driver;
+    uint64 device;
+}
+
+$struct: VirtioMmioDevice {
+    uint32 device_id;
+    uint32 vendor_id;
+    uint64 device_features;
+    uint64 driver_features;
+    uint32 device_features_sel;
+    uint32 driver_features_sel;
+    uint32 queue_sel;
+    uint64 queue_max;
+    $list[MmioQueue] queues;
+    uint64 status;
+    uint64 interrupt_status;
+    uint32 config_generation;
+    uint64 notified;
+    $list[uint8] config;
+}
+
+$fn: VirtioMmioDevice_new(device_id: uint32, features: uint64, queue_count: uint64, queue_max: uint64, config: $list[uint8]) -> VirtioMmioDevice {
+    $var: $list[MmioQueue] qs <- [];
+    $var: uint64 i <- 0;
+    $while (i < queue_count) { qs.push(MmioQueue { size: 0, ready: 0, desc: 0, driver: 0, device: 0 }); i <- i + 1; }
+    $ret VirtioMmioDevice {
+        device_id: device_id, vendor_id: 0x554D4551, device_features: features | ((1 as uint64) <&s VIRTIO_F_VERSION_1), driver_features: 0,
+        device_features_sel: 0, driver_features_sel: 0, queue_sel: 0, queue_max: queue_max, queues: qs, status: 0, interrupt_status: 0,
+        config_generation: 0, notified: 0, config: config
+    };
+}
+
+$fn: VirtioMmioDevice_reset(d: &mut VirtioMmioDevice) -> void {
+    $var: uint64 i <- 0;
+    $while (i < d.queues.len()) { d.queues[i] <- MmioQueue { size: 0, ready: 0, desc: 0, driver: 0, device: 0 }; i <- i + 1; }
+    d.status <- 0; d.driver_features <- 0; d.device_features_sel <- 0; d.driver_features_sel <- 0; d.queue_sel <- 0;
+    d.interrupt_status <- 0; d.config_generation <- 0; d.notified <- 0;
+}
+
+# the features accepted must be a subset of those offered and include VERSION_1
+$fn: virtio_features_acceptable(offered: uint64, accepted: uint64) -> bool {
+    $ret (accepted & ~offered) == 0 && (accepted & ((1 as uint64) <&s VIRTIO_F_VERSION_1)) != 0;
+}
+
+# one status write. Bits are only added, in the order ACKNOWLEDGE, DRIVER, FEATURES_OK, DRIVER_OK; zero resets; FAILED is allowed at any time. FEATURES_OK stays
+# clear when the feature set is refused, which the driver sees on reading the status back.
+$fn: VirtioMmioDevice_write_status(d: &mut VirtioMmioDevice, value: uint64) -> Result[bool, VirtioFault] {
+    $if (value == 0) { VirtioMmioDevice_reset(d); $ret Result[bool, VirtioFault]::Ok(true); }
+    $if ((value & VIRTIO_STATUS_FAILED) != 0) { d.status <- d.status | VIRTIO_STATUS_FAILED; $ret Result[bool, VirtioFault]::Ok(true); }
+    $var: Result[bool, VirtioFault] refused <- Result[bool, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_INVALID_STATUS_TRANSITION, value));
+    $if (value > 255 || (value & d.status) != d.status || (d.status & (VIRTIO_STATUS_FAILED | VIRTIO_STATUS_NEEDS_RESET)) != 0) { $ret refused; }
+    $var: uint64 added <- value & ~d.status;
+    $if (added == 0) { $ret Result[bool, VirtioFault]::Ok(true); }
+    $if (added == VIRTIO_STATUS_ACKNOWLEDGE && d.status == 0) { d.status <- value; $ret Result[bool, VirtioFault]::Ok(true); }
+    $if (added == VIRTIO_STATUS_DRIVER && d.status == VIRTIO_STATUS_ACKNOWLEDGE) { d.status <- value; $ret Result[bool, VirtioFault]::Ok(true); }
+    $if (added == VIRTIO_STATUS_FEATURES_OK && d.status == (VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER)) {
+        $if (!virtio_features_acceptable(d.device_features, d.driver_features)) {
+            $ret Result[bool, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_FEATURE_NEGOTIATION_FAILED, d.driver_features));
+        }
+        d.status <- value;
+        $ret Result[bool, VirtioFault]::Ok(true);
+    }
+    $if (added == VIRTIO_STATUS_DRIVER_OK && d.status == (VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER | VIRTIO_STATUS_FEATURES_OK)) {
+        d.status <- value;
+        $ret Result[bool, VirtioFault]::Ok(true);
+    }
+    $ret refused;
+}
+
+$fn: VirtioMmioDevice_set_needs_reset(d: &mut VirtioMmioDevice) -> void {
+    d.status <- d.status | VIRTIO_STATUS_NEEDS_RESET;
+    d.interrupt_status <- d.interrupt_status | 2;
+}
+
+$fn: VirtioMmioDevice_signal_config_change(d: &mut VirtioMmioDevice) -> void {
+    d.config_generation <- (((d.config_generation as uint64) + 1) & 0xFFFFFFFF) as uint32;
+    d.interrupt_status <- d.interrupt_status | 2;
+}
+
+$fn: virtio_transport_fault(offset: uint64) -> Result[uint64, VirtioFault] {
+    $ret Result[uint64, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_TRANSPORT_ERROR, offset));
+}
+
+$fn: VirtioMmioDevice_read(d: &VirtioMmioDevice, offset: uint64, width: uint64) -> Result[uint64, VirtioFault] {
+    $if (offset >= VIRTIO_MMIO_CONFIG) {
+        $var: uint64 at <- offset - VIRTIO_MMIO_CONFIG;
+        $if ((width != 1 && width != 2 && width != 4) || at % width != 0 || at + width > d.config.len()) { $ret virtio_transport_fault(offset); }
+        $var: uint64 v <- 0;
+        $var: uint64 i <- width;
+        $while (i > 0) { i <- i - 1; v <- (v <&s 8) | (d.config[at + i] as uint64); }
+        $ret Result[uint64, VirtioFault]::Ok(v);
+    }
+    $if (width != 4) { $ret virtio_transport_fault(offset); }
+    $var: uint64 v <- 0;
+    $var: bool known <- true;
+    $var: bool selected <- (d.queue_sel as uint64) < d.queues.len();
+    $if (offset == 0x00) { v <- VIRTIO_MMIO_MAGIC; }
+    $else if (offset == 0x04) { v <- 2; }
+    $else if (offset == 0x08) { v <- d.device_id as uint64; }
+    $else if (offset == 0x0C) { v <- d.vendor_id as uint64; }
+    $else if (offset == 0x10) { $if (d.device_features_sel < 2) { v <- (d.device_features >&s (32 * (d.device_features_sel as uint64))) & 0xFFFFFFFF; } }
+    $else if (offset == 0x34) { $if (selected) { v <- d.queue_max; } }
+    $else if (offset == 0x44) { $if (selected) { v <- d.queues[d.queue_sel as uint64].ready; } }
+    $else if (offset == 0x60) { v <- d.interrupt_status; }
+    $else if (offset == 0x70) { v <- d.status; }
+    $else if (offset == 0xFC) { v <- d.config_generation as uint64; }
+    $else { known <- false; }
+    $if (!known) { $ret virtio_transport_fault(offset); }
+    $ret Result[uint64, VirtioFault]::Ok(v);
+}
+
+$fn: virtio_half(old: uint64, high: bool, v: uint64) -> uint64 {
+    $if (high) { $ret (old & 0xFFFFFFFF) | (v <&s 32); }
+    $ret (old & 0xFFFFFFFF00000000) | v;
+}
+
+$fn: virtio_write_queue(d: &mut VirtioMmioDevice, offset: uint64, v: uint64) -> Result[uint64, VirtioFault] {
+    $if ((d.queue_sel as uint64) >= d.queues.len()) { $ret virtio_transport_fault(offset); }
+    $var: MmioQueue q <- d.queues[d.queue_sel as uint64];
+    $if (offset == 0x44) {
+        $if (v > 1) { $ret virtio_transport_fault(offset); }
+        $if (v == 1 && (q.size == 0 || q.size > d.queue_max || (q.size & (q.size - 1)) != 0)) {
+            $ret Result[uint64, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_INVALID_QUEUE_SIZE, q.size));
+        }
+        q.ready <- v;
+    } $else {
+        # a live queue is not reconfigured
+        $if (q.ready != 0 || (d.status & VIRTIO_STATUS_DRIVER_OK) != 0) { $ret virtio_transport_fault(offset); }
+        $if (offset == 0x38) { q.size <- v; }
+        $else if (offset == 0x80 || offset == 0x84) { q.desc <- virtio_half(q.desc, offset == 0x84, v); }
+        $else if (offset == 0x90 || offset == 0x94) { q.driver <- virtio_half(q.driver, offset == 0x94, v); }
+        $else { q.device <- virtio_half(q.device, offset == 0xA4, v); }
+    }
+    d.queues[d.queue_sel as uint64] <- q;
+    $ret Result[uint64, VirtioFault]::Ok(v);
+}
+
+$fn: VirtioMmioDevice_write(d: &mut VirtioMmioDevice, offset: uint64, width: uint64, value: uint64) -> Result[uint64, VirtioFault] {
+    $if (width != 4 || value > 0xFFFFFFFF) { $ret virtio_transport_fault(offset); }
+    $if (offset == 0x14) { d.device_features_sel <- value as uint32; }
+    $else if (offset == 0x20) {
+        $if ((d.status & VIRTIO_STATUS_FEATURES_OK) != 0 || d.driver_features_sel > 1) { $ret virtio_transport_fault(offset); }
+        d.driver_features <- virtio_half(d.driver_features, d.driver_features_sel == 1, value);
+    }
+    $else if (offset == 0x24) { d.driver_features_sel <- value as uint32; }
+    $else if (offset == 0x30) { d.queue_sel <- value as uint32; }
+    $else if (offset == 0x38 || offset == 0x44 || offset == 0x80 || offset == 0x84 || offset == 0x90 || offset == 0x94 || offset == 0xA0 || offset == 0xA4) {
+        $ret virtio_write_queue(d, offset, value);
+    }
+    $else if (offset == 0x50) {
+        $if ((d.status & VIRTIO_STATUS_DRIVER_OK) == 0 || value >= d.queues.len()) { $ret virtio_transport_fault(offset); }
+        d.notified <- d.notified | ((1 as uint64) <&s (value % 64));
+    }
+    $else if (offset == 0x64) { d.interrupt_status <- d.interrupt_status & ~value; }
+    $else if (offset == 0x70) { VirtioMmioDevice_write_status(d, value)?; }
+    $else { $ret virtio_transport_fault(offset); }
+    $ret Result[uint64, VirtioFault]::Ok(value);
+}
+
+# the queue of an index, only after it was enabled and the driver reported DRIVER_OK
+$fn: VirtioMmioDevice_queue(d: &VirtioMmioDevice, index: uint64, mem: &GuestMemoryMap) -> Result[SplitVirtqueue, VirtioFault] {
+    $if ((d.status & VIRTIO_STATUS_DRIVER_OK) == 0 || (d.status & VIRTIO_STATUS_NEEDS_RESET) != 0 || index >= d.queues.len() || d.queues[index].ready == 0) {
+        $ret Result[SplitVirtqueue, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_DEVICE_RESET_REQUIRED, index));
+    }
+    $var: MmioQueue q <- d.queues[index];
+    $ret SplitVirtqueue_new(QueueConfig {
+        queue_size: q.size as uint16,
+        event_idx: (d.driver_features & ((1 as uint64) <&s VIRTIO_F_RING_EVENT_IDX)) != 0,
+        indirect: (d.driver_features & ((1 as uint64) <&s VIRTIO_F_RING_INDIRECT_DESC)) != 0,
+        desc_table_gpa: q.desc, avail_ring_gpa: q.driver, used_ring_gpa: q.device
+    }, mem);
+}

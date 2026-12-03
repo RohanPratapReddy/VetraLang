@@ -1,0 +1,38 @@
+$lang: 6;
+# net.vtra : the 12 byte virtio_net_hdr of modern devices.
+$import: ./errors;
+$import: ../common/bytes;
+
+$const: uint64 VIRTIO_NET_HDR_SIZE <- 12;
+
+$struct: VirtioNetHeader {
+    uint8 flags;
+    uint8 gso_type;
+    uint16 hdr_len;
+    uint16 gso_size;
+    uint16 csum_start;
+    uint16 csum_offset;
+    uint16 num_buffers;
+}
+
+$fn: VirtioNetHeader_decode(data: &$list[uint8]) -> Result[VirtioNetHeader, VirtioFault] {
+    $if (data.len() < VIRTIO_NET_HDR_SIZE) { $ret Result[VirtioNetHeader, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, data.len())); }
+    $ret Result[VirtioNetHeader, VirtioFault]::Ok(VirtioNetHeader {
+        flags: data[0], gso_type: data[1],
+        hdr_len: virt_get_le(data, 2, 2) as uint16, gso_size: virt_get_le(data, 4, 2) as uint16,
+        csum_start: virt_get_le(data, 6, 2) as uint16, csum_offset: virt_get_le(data, 8, 2) as uint16,
+        num_buffers: virt_get_le(data, 10, 2) as uint16
+    });
+}
+
+$fn: VirtioNetHeader_encode(h: &VirtioNetHeader) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    out.push(h.flags);
+    out.push(h.gso_type);
+    virt_push_le(&mut out, 2, h.hdr_len as uint64);
+    virt_push_le(&mut out, 2, h.gso_size as uint64);
+    virt_push_le(&mut out, 2, h.csum_start as uint64);
+    virt_push_le(&mut out, 2, h.csum_offset as uint64);
+    virt_push_le(&mut out, 2, h.num_buffers as uint64);
+    $ret out;
+}
