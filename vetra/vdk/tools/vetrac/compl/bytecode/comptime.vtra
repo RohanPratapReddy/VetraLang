@@ -1,0 +1,300 @@
+# ============================================================================
+# SECTION: compile-time evaluation
+# ============================================================================
+# compl: the value of a constant expression that calls a function ("$const: int64 K <- fact(5);", "$comptime"). The body of every function with integer, bool and no
+# aggregate parameters is kept after it is compiled (the instruction records, the temporary types and the label table); a call in a constant context runs that body in an
+# interpreter over the instruction records. The frames of the run live in a private block, so loads and stores that a function makes on its own arrays work;
+# any address outside the block is refused. A run stops with a diagnostic when it overflows a checked operation, divides by zero, traps, uses an operation that has no
+# meaning at compile time (system calls, indirect calls, addresses of data) or exceeds the step budget.
+$const: int64 C_CTLO <- 3272;
+$const: int64 C_CTHI <- 3280;
+$const: int64 C_CTSP <- 3288;
+$const: int64 C_CTSTEP <- 3296;
+$const: int64 C_CTFAIL <- 3304;
+$const: int64 C_CTAT <- 3312;
+$const: int64 CT_BLOCK <- 8388608;
+$const: int64 CT_STEPS <- 20000000;
+$const: int64 CT_DEPTH <- 3000;
+$const: int64 CT_RETAIN_MAX <- 4000;
+
+# retained body: 0 count of records, 8 temporaries, 16 slots, 24 records, 32 temporary types, 40 label positions, 48 label count
+$fn: ct_retain(ptr cx, int64 fi) -> void {
+    $var: ptr fr <- fn_rec(cx, fi);
+    $if (rd(fr, 112) != 0 || rd(fr, 248) != 0) { $ret; }
+    $var: int64 np <- rd(fr, 24);
+    $var: int64 k <- 0;
+    $if (!(ty_is_int(ty_mach(cx, rd(fr, 16))) || ty_mach(cx, rd(fr, 16)) == T_BOOL || rd(fr, 16) == T_VOID)) { $ret; }
+    $while (k < np) {
+        $var: int64 pt <- ty_mach(cx, fn_ptype(fr, k));
+        $if (!(ty_is_int(pt) || pt == T_BOOL)) { $ret; }
+        k <- k + 1;
+    }
+    $var: int64 n <- rd(cx, V_COUNT);
+    $if (n > CT_RETAIN_MAX || n == 0) { $ret; }
+    $var: ptr blob <- perm_alloc(cx, 64);
+    $var: int64 nt <- rd(cx, V_NTEMP);
+    $var: int64 nl <- rd(cx, V_NLABEL);
+    $var: ptr recs <- perm_alloc(cx, n * V_REC);
+    mem_copy(recs, rd(cx, V_BUF) as ptr, n * V_REC);
+    $var: ptr tys <- perm_alloc(cx, (nt + 1) * 8);
+    mem_copy(tys, rd(cx, V_TEMPTY) as ptr, (nt + 1) * 8);
+    $var: ptr labs <- perm_alloc(cx, (nl + 1) * 8);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- recs + i * V_REC;
+        $if (rd(r, 0) == VO_LABEL && rd(r, 40) >= 0 && rd(r, 40) <= nl) { wr(labs, rd(r, 40) * 8, i); }
+        i <- i + 1;
+    }
+    wr(blob, 0, n); wr(blob, 8, nt); wr(blob, 16, rd(cx, V_NSLOT)); wr(blob, 24, recs as int64); wr(blob, 32, tys as int64); wr(blob, 40, labs as int64); wr(blob, 48, nl);
+    wr(fr, 248, blob as int64);
+}
+
+$fn: ct_fail(ptr cx, ptr why) -> void {
+    $if (rd(cx, C_CTFAIL) == 0) { diag_emit(cx, E_BAD_OPERAND, rd(cx, C_CTAT), why); }
+    wr(cx, C_CTFAIL, 1);
+}
+# the value normalised to the machine type
+$fn: ct_norm(int64 v, int64 ty) -> int64 {
+    $match (ty) {
+        2 => { $ret ((v & 255) ^ 128) - 128; }
+        3 => { $ret ((v & 65535) ^ 32768) - 32768; }
+        4 => { $ret ((v & 4294967295) ^ 2147483648) - 2147483648; }
+        6 => { $ret v & 255; }
+        1 => { $ret v & 255; }
+        7 => { $ret v & 65535; }
+        8 => { $ret v & 4294967295; }
+        _ => { $ret v; }
+    }
+    $ret v;
+}
+$fn: ct_inside(ptr cx, int64 addr, int64 n) -> bool { $ret addr >= rd(cx, C_CTLO) && addr + n <= rd(cx, C_CTHI) && n >= 0; }
+$fn: ct_load(ptr cx, int64 addr, int64 ty) -> int64 {
+    $var: int64 w <- ty_bits(ty) / 8;
+    $if (!ct_inside(cx, addr, w)) { ct_fail(cx, "an address outside the compile-time frames"); $ret 0; }
+    $var: int64 v <- 0;
+    $var: int64 i <- w - 1;
+    $while (i >= 0) { v <- (v <&s 8) | (load_u8(addr as ptr + i) as int64); i <- i - 1; }
+    $ret ct_norm(v, ty);
+}
+$fn: ct_store(ptr cx, int64 addr, int64 ty, int64 v) -> void {
+    $var: int64 w <- ty_bits(ty) / 8;
+    $if (!ct_inside(cx, addr, w)) { ct_fail(cx, "an address outside the compile-time frames"); $ret; }
+    $var: int64 i <- 0;
+    $while (i < w) { store_u8(addr as ptr + i, ((v >&s (8 * i)) & 255) as uint8); i <- i + 1; }
+}
+# a checked or wrapping integer operation; ok is cleared on overflow of a checked one
+$fn: ct_arith(int64 op, int64 ty, int64 chk, int64 x, int64 y, ptr ok) -> int64 {
+    $var: int64 bits <- ty_bits(ty);
+    $var: int64 r <- 0;
+    $var: uint64 ux <- x as uint64;
+    $var: uint64 uy <- y as uint64;
+    $if (op == VO_ADD) { r <- x + y; }
+    $else $if (op == VO_SUB) { r <- x - y; }
+    $else $if (op == VO_MUL) { r <- x * y; }
+    $else $if (op == VO_AND) { $ret x & y; }
+    $else $if (op == VO_OR) { $ret x | y; }
+    $else { $ret x ^ y; }
+    $if (chk == 1) {
+        $if (bits == 64) {
+            $if (ty_is_signed(ty)) {
+                $if (op == VO_ADD && (((x ^ r) & (y ^ r)) < 0)) { store_i64(ok, 0); }
+                $if (op == VO_SUB && (((x ^ y) & (x ^ r)) < 0)) { store_i64(ok, 0); }
+                $if (op == VO_MUL && x != 0 && ((r / x != y) || (x == -1 && y == -9223372036854775807 - 1))) { store_i64(ok, 0); }
+            } $else {
+                $var: uint64 ur <- r as uint64;
+                $if (op == VO_ADD && ur < ux) { store_i64(ok, 0); }
+                $if (op == VO_SUB && ux < uy) { store_i64(ok, 0); }
+                $if (op == VO_MUL && ux != 0 && (ur / ux != uy)) { store_i64(ok, 0); }
+            }
+        } $else { $if (ct_norm(r, ty) != r) { store_i64(ok, 0); } }
+        $ret r;
+    }
+    $ret ct_norm(r, ty);
+}
+
+# runs function fi on the arguments in args (nargs of them); depth counts the calls in progress
+$fn: ct_run(ptr cx, int64 fi, ptr args, int64 nargs, int64 depth) -> int64 {
+    $var: ptr fr <- fn_rec(cx, fi);
+    $var: ptr blob <- rd(fr, 248) as ptr;
+    $if (blob as int64 == 0) { ct_fail(cx, "a function called at compile time must be defined earlier and have integer parameters"); $ret 0; }
+    $if (depth > CT_DEPTH) { ct_fail(cx, "compile-time recursion is too deep"); $ret 0; }
+    $var: int64 n <- rd(blob, 0);
+    $var: int64 nt <- rd(blob, 8);
+    $var: int64 ns <- rd(blob, 16);
+    $var: ptr recs <- rd(blob, 24) as ptr;
+    $var: ptr tys <- rd(blob, 32) as ptr;
+    $var: ptr labs <- rd(blob, 40) as ptr;
+    $var: int64 sp0 <- rd(cx, C_CTSP);
+    $var: int64 fsz <- (ns + 2) * 8;
+    $var: int64 tsz <- (nt + 2) * 8;
+    $if (sp0 + fsz + tsz + 64 > rd(cx, C_CTHI)) { ct_fail(cx, "compile-time stack exhausted"); $ret 0; }
+    # slots lie below the frame base (slot k at base - 8 * (k + 1)); the temporaries are a separate array above
+    $var: int64 base <- sp0 + fsz;
+    $var: ptr tmp <- (sp0 + fsz + 8) as ptr;
+    wr(cx, C_CTSP, sp0 + fsz + tsz + 16);
+    $var: int64 k <- 0;
+    $while (k < ns + 2) { store_i64((base - 8 * (k + 1)) as ptr, 0); k <- k + 1; }
+    k <- 0;
+    $while (k < nt + 1) { store_i64(tmp + k * 8, 0); k <- k + 1; }
+    k <- 0;
+    $while (k < nargs && k < ns) { store_i64((base - 8 * (k + 1)) as ptr, rd(args, k * 8)); k <- k + 1; }
+    $var: ptr cargs <- arena_alloc(cx, 8 * 64);
+    $var: int64 ncargs <- 0;
+    $var: int64 result <- 0;
+    $var: int64 pc <- 0;
+    $var: int64 done <- 0;
+    $var: ptr okp <- arena_alloc(cx, 16);
+    $while (pc < n && done == 0 && rd(cx, C_CTFAIL) == 0) {
+        wr(cx, C_CTSTEP, rd(cx, C_CTSTEP) + 1);
+        $if (rd(cx, C_CTSTEP) > CT_STEPS) { ct_fail(cx, "the compile-time step budget is used up"); $break; }
+        $var: ptr r <- recs + pc * V_REC;
+        $var: int64 op <- rd(r, 0);
+        $var: int64 ty <- ty_mach(cx, rd(r, 8));
+        $var: int64 dst <- rd(r, 16);
+        $var: int64 a <- rd(r, 24);
+        $var: int64 b <- rd(r, 32);
+        $var: int64 imm <- rd(r, 40);
+        $var: int64 x <- 0;
+        $var: int64 y <- 0;
+        $if (a > 0 && a <= nt) { x <- rd(tmp, a * 8); }
+        $if (b > 0 && b <= nt) { y <- rd(tmp, b * 8); }
+        pc <- pc + 1;
+        $if (op == VO_CONST) { wr(tmp, dst * 8, imm); }
+        $else $if (op == VO_COPY) { wr(tmp, dst * 8, x); }
+        $else $if (op == VO_LDLOC) { wr(tmp, dst * 8, rd((base - 8 * (imm + 1)) as ptr, 0)); }
+        $else $if (op == VO_STLOC) { wr((base - 8 * (imm + 1)) as ptr, 0, x); }
+        $else $if (ty_is_float(ty)) { ct_fail(cx, "floating point is not evaluated at compile time"); }
+        $else $if ((op >= VO_ADD && op <= VO_MUL) || (op >= VO_AND && op <= VO_XOR)) {
+            store_i64(okp, 1);
+            $var: int64 v <- ct_arith(op, ty, imm, x, y, okp);
+            $if (load_i64(okp) == 0) { ct_fail(cx, "overflow in a constant expression"); } $else { wr(tmp, dst * 8, v); }
+        }
+        $else $if (op >= VO_DIV && op <= VO_FDIV) {
+            $if (y == 0) { ct_fail(cx, "division by zero in a constant expression"); }
+            $else {
+                $var: int64 q <- 0;
+                $if (ty_is_signed(ty)) {
+                    $if (y == -1) { $if (op == VO_REM) { q <- 0; } $else { q <- 0 - x; $if (ct_norm(q, ty) != q || (ty_bits(ty) == 64 && x == -9223372036854775807 - 1)) { ct_fail(cx, "overflow in a constant expression"); } } }
+                    $else {
+                        $var: int64 qq <- x / y;
+                        $var: int64 rr <- x % y;
+                        $if (op == VO_REM) { q <- rr; $if (rr != 0 && ((rr ^ y) < 0)) { q <- rr + y; } }
+                        $else $if (op == VO_FDIV) { q <- qq; $if (rr != 0 && ((rr ^ y) < 0)) { q <- qq - 1; } }
+                        $else { q <- qq; }
+                    }
+                } $else {
+                    $var: uint64 ux <- x as uint64;
+                    $var: uint64 uy <- y as uint64;
+                    $if (op == VO_REM) { q <- (ux % uy) as int64; } $else { q <- (ux / uy) as int64; }
+                }
+                wr(tmp, dst * 8, ct_norm(q, ty));
+            }
+        }
+        $else $if (op >= VO_SHL && op <= VO_ROR) {
+            $var: int64 bits <- ty_bits(ty);
+            $var: uint64 ux2 <- x as uint64;
+            $var: int64 sh <- y;
+            $var: int64 v2 <- 0;
+            $if (op == VO_SHL || op == VO_SHR) {
+                $if (sh < 0 || sh >= bits) { $if (op == VO_SHR && ty_is_signed(ty) && x < 0) { v2 <- -1; } $else { v2 <- 0; } }
+                $else $if (op == VO_SHL) { v2 <- ct_norm(x <&s sh, ty); }
+                $else $if (ty_is_signed(ty)) { v2 <- x >&s sh; }
+                $else { v2 <- ct_norm(x, ty); $if (bits == 64) { v2 <- (ux2 >&s sh) as int64; } $else { v2 <- v2 >&s sh; } }
+            } $else {
+                $var: int64 m <- sh % bits;
+                $if (m < 0) { m <- m + bits; }
+                $var: uint64 mask <- 0xFFFFFFFFFFFFFFFF;
+                $if (bits < 64) { mask <- (1 <&s bits) - 1; }
+                $var: uint64 ux3 <- (x as uint64) & mask;
+                $if (op == VO_ROR) { m <- (bits - m) % bits; }
+                $if (m == 0) { v2 <- ct_norm(ux3 as int64, ty); }
+                $else { v2 <- ct_norm((((ux3 <&s m) | (ux3 >&s (bits - m))) & mask) as int64, ty); }
+            }
+            wr(tmp, dst * 8, v2);
+        }
+        $else $if (op == VO_NEG) { wr(tmp, dst * 8, ct_norm(0 - x, ty)); }
+        $else $if (op == VO_NOT) { wr(tmp, dst * 8, ct_norm(x ^ -1, ty)); }
+        $else $if (op == VO_LNOT) { wr(tmp, dst * 8, x ^ 1); }
+        $else $if (op >= VO_EQ && op <= VO_GE) {
+            $var: int64 res <- 0;
+            $var: uint64 cx1 <- x as uint64;
+            $var: uint64 cy1 <- y as uint64;
+            $if (ty_is_signed(ty)) {
+                $if (op == VO_EQ) { $if (x == y) { res <- 1; } } $else $if (op == VO_NE) { $if (x != y) { res <- 1; } }
+                $else $if (op == VO_LT) { $if (x < y) { res <- 1; } } $else $if (op == VO_LE) { $if (x <= y) { res <- 1; } }
+                $else $if (op == VO_GT) { $if (x > y) { res <- 1; } } $else { $if (x >= y) { res <- 1; } }
+            } $else {
+                $if (op == VO_EQ) { $if (cx1 == cy1) { res <- 1; } } $else $if (op == VO_NE) { $if (cx1 != cy1) { res <- 1; } }
+                $else $if (op == VO_LT) { $if (cx1 < cy1) { res <- 1; } } $else $if (op == VO_LE) { $if (cx1 <= cy1) { res <- 1; } }
+                $else $if (op == VO_GT) { $if (cx1 > cy1) { res <- 1; } } $else { $if (cx1 >= cy1) { res <- 1; } }
+            }
+            wr(tmp, dst * 8, res);
+        }
+        $else $if (op == VO_CAST) { wr(tmp, dst * 8, ct_norm(x, ty)); }
+        $else $if (op == VO_LEASLOT) { wr(tmp, dst * 8, base - 8 * (imm + b)); }
+        $else $if (op == VO_LOAD) { wr(tmp, dst * 8, ct_load(cx, x, ty)); }
+        $else $if (op == VO_STORE) { ct_store(cx, x, ty, y); }
+        $else $if (op == VO_MEMZERO) {
+            $var: int64 zi <- 0;
+            $if (!ct_inside(cx, x, imm)) { ct_fail(cx, "an address outside the compile-time frames"); }
+            $else { $while (zi < imm) { store_u8((x + zi) as ptr, 0); zi <- zi + 1; } }
+        }
+        $else $if (op == VO_MEMCPY) {
+            $var: int64 mi <- 0;
+            $if (!ct_inside(cx, x, imm) || !ct_inside(cx, y, imm)) { ct_fail(cx, "an address outside the compile-time frames"); }
+            $else { $while (mi < imm) { store_u8((x + mi) as ptr, load_u8((y + mi) as ptr)); mi <- mi + 1; } }
+        }
+        $else $if (op == VO_ARG) { $if (imm >= 0 && imm < 64) { wr(cargs, imm * 8, x); $if (imm + 1 > ncargs) { ncargs <- imm + 1; } } }
+        $else $if (op == VO_CALL) {
+            wr(tmp, dst * 8, ct_run(cx, imm, cargs, ncargs, depth + 1));
+            ncargs <- 0;
+        }
+        $else $if (op == VO_RET) { result <- x; done <- 1; }
+        $else $if (op == VO_LABEL) { }
+        $else $if (op == VO_JMP) { pc <- rd(labs, imm * 8) + 1; }
+        $else $if (op == VO_BRZ) { $if (x == 0) { pc <- rd(labs, imm * 8) + 1; } }
+        $else $if (op == VO_BRNZ) { $if (x != 0) { pc <- rd(labs, imm * 8) + 1; } }
+        $else $if (op == VO_TRAP) { ct_fail(cx, "the function traps (overflow, division by zero, no matching arm or unreachable code)"); }
+        $else { ct_fail(cx, "an operation without a compile-time meaning (system call, address of data or indirect call)"); }
+    }
+    wr(cx, C_CTSP, sp0);
+    $ret result;
+}
+
+# a call in a constant context: the arguments are constants, the value is the result of the run
+$fn: comptime_call(ptr cx, int64 fidx, int64 at) -> void {
+    $var: ptr fr <- fn_rec(cx, fidx);
+    $var: int64 np <- rd(fr, 24);
+    $var: ptr args <- arena_alloc(cx, 64 * 8);
+    $if (rd(fr, 248) == 0) { p_fail(cx, E_BAD_OPERAND, "a call is not a constant expression (the function must be defined earlier and have integer parameters)"); $ret; }
+    $if (!expect_op(cx, op1(40), "(")) { p_err(cx); $ret; }
+    $var: int64 k <- 0;
+    $if (!tok_is_op(cx, op1(41))) {
+        $loop {
+            $var: int64 pt <- T_I64;
+            $if (k < np) { pt <- fn_ptype(fr, k); }
+            parse_expr_want(cx, pt);
+            $if (rd(cx, P_T) == T_ERR) { $ret; }
+            $if (rd(cx, P_K) != 0) { p_fail(cx, E_BAD_OPERAND, "an argument of a compile-time call must be a constant"); $ret; }
+            $if (k < np) { $if (!coerce(cx, pt)) { $ret; } }
+            $if (k < 64) { wr(args, k * 8, rd(cx, P_V)); }
+            k <- k + 1;
+            $if (!accept_op(cx, op1(44))) { $break; }
+        }
+    }
+    $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+    $if (k != np) { diag_emit(cx, E_ARG_COUNT, at, 0); p_err(cx); $ret; }
+    wr(cx, C_CTAT, at);
+    wr(cx, C_CTFAIL, 0);
+    wr(cx, C_CTSTEP, 0);
+    $var: int64 mk <- arena_mark(cx);
+    wr(cx, C_CTLO, arena_alloc(cx, CT_BLOCK) as int64);
+    wr(cx, C_CTHI, rd(cx, C_CTLO) + CT_BLOCK);
+    wr(cx, C_CTSP, rd(cx, C_CTLO) + 64);
+    $var: int64 v <- ct_run(cx, fidx, args, np, 0);
+    arena_release(cx, mk);
+    $if (rd(cx, C_CTFAIL) != 0) { p_err(cx); $ret; }
+    $var: int64 rt <- rd(fr, 16);
+    $if (rt == T_VOID) { p_fail(cx, E_BAD_OPERAND, "a call without a value is not a constant expression"); $ret; }
+    p_set(cx, 0, rt, v);
+}

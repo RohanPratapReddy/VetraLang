@@ -1239,7 +1239,7 @@ $const: int64 MAX_FNS <- 65536;
 $const: int64 MAX_CONSTS <- 1048576;
 $const: int64 MAX_LOCALS <- 4096;
 $const: int64 MAX_SLOTS <- 8192;
-$const: int64 FN_REC <- 248;
+$const: int64 FN_REC <- 256;
 $const: int64 MAX_PARAMS <- 24;
 $const: int64 CONST_REC <- 64;
 $const: int64 Y_GSIZE <- 1704;
@@ -2578,6 +2578,7 @@ $fn: vbf_begin(ptr cx) -> void {
 # appends the function being compiled (its VIR is current) to the function section
 $fn: vbf_add_function(ptr cx, int64 fi) -> void {
     $var: ptr fr <- fn_rec(cx, fi);
+    ct_retain(cx, fi);
     wr(rd(cx, Y_EMIT) as ptr, rd(cx, B_NFN) * 8, fi);
     bw_uleb(cx, fi);
     $var: int64 sret <- rd(fr, 112);
@@ -5332,7 +5333,10 @@ $fn: parse_call_recv(ptr cx, int64 fidx, int64 at, int64 recv) -> void {
     $var: int64 skip <- 0;
     $if (recv != 0) { skip <- 1; wr(regs, 0, recv); }
     $while (k < np) { wr(types, k * 8, fn_ptype(fr, k)); k <- k + 1; }
-    $if (rd(cx, P_CTX) == 1) { p_fail(cx, E_BAD_OPERAND, "a call is not a constant expression"); $ret; }
+    $if (rd(cx, P_CTX) == 1) {
+        $if (recv == 0 && rd(fr, 120) == 0) { comptime_call(cx, fidx, at); $ret; }
+        p_fail(cx, E_BAD_OPERAND, "a call is not a constant expression"); $ret;
+    }
     $if (recv == 0 && rd(fr, 120) == 1) {
         # a method whose body never mentions $cslf may be called as Type::name(args): the receiver is a null pointer
         $if (rd(fr, 192) != 1) { diag_emit(cx, E_ARG_COUNT, at, "this method needs an instance"); skip_group(cx); p_err(cx); $ret; }
@@ -5634,6 +5638,15 @@ $fn: parse_primary(ptr cx) -> void {
     wr(cx, P_WANT, 0);
     $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$if")) { parse_if_expr(cx, want); $ret; }
     $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$proceed")) { parse_proceed(cx, rd(cx, L_START)); $ret; }
+    $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$comptime")) {
+        # "$comptime expr": the expression is evaluated by the compiler (calls run the compile-time interpreter)
+        lex_next(cx);
+        $var: int64 sctx <- rd(cx, P_CTX);
+        wr(cx, P_CTX, 1);
+        parse_unary(cx);
+        wr(cx, P_CTX, sctx);
+        $ret;
+    }
     $if (k == K_DOLLAR && !at_word(cx, "$cslf") && loc_find(cx, tok_ptr(cx), tok_len(cx)) >= 0) { k <- K_IDENT; }
     $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$lambda")) {
         $if (rd(cx, P_CTX) == 1) { diag_emit(cx, E_BAD_OPERAND, rd(cx, L_START), "a lambda is not a constant expression"); skip_const_init(cx); p_err(cx); $ret; }
