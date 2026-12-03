@@ -8,26 +8,26 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
 | virtualization | virtualization | `docs/non-std/virt` | `vetra/others/virt` |
 | key | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` |
+| structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
 
 ## Queued, in order
-Sealing is passed over while it waits on the owner.
+Sealing is passed over while it waits on the owner; `vetra` command line was passed over once for structures and mathematics, which blocks engines.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
 | 2 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 3 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 4 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 5 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 6 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 7 | `mvc`: run the ARM64 and RISC-V output, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
-| 8 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 9 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 10 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 11 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 3 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 4 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 5 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 6 | `mvc`: run the ARM64 and RISC-V output, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
+| 7 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 8 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 9 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 10 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 11 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -53,7 +53,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - One system call number with two argument lists (`E1-1302 $throw`); derived `==` error location; `fabric.vtra` `PipelineKernel`.
 - Needed by lowering: importable VBF writer, foreign records, `META` language byte, external imports, saturating float to int and truncating signed remainder, data relocations, compare and branch fusion fault, word form writer; registry rows listed in `translational-lowering.md`.
 
-### M: structures and mathematics (`structures.vcf`, `.dmp/.audit/build-base-algorithms-progress.md`)
+### M: structures and mathematics (running; `structures.vcf`, `.dmp/.audit/build-base-algorithms-progress.md`)
 - Engines are blocked by `algorithm/sort/efficient.vtra` and 43 errors in `probabilistic.vtra` (engines pass 2).
 - From the compiler pass: no built in `Hash`; trait impls for scalar types now work, so containers calling `key.hash()` can use a library trait.
 - Pass of 2026-12-03 (278532a9e; replaces the older counts below): 166 of 200 files compile, 34 fail; math containers check; development profile traps in the shared hashers fixed. Open: generic key hashing needs compiler support or hash functions in constructors; `sort/efficient`, `container/byte`, unqualified `Option`/`Result`, named functions as callables; about 100 more lines may trap in development builds; `docs/std/math` surfaces unbuilt.
@@ -132,7 +132,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Error registry cannot be assembled: `E_BUDGET_EXCEEDED` and `E_SHRINK_BLOCKED` have two numbers each; three codes have two names; scan peaks near 3.7 GB; generated tables differ from conventions 8.16.
 - Pass of 2026-12-03 (VF-18 fixed, `$drop` repairs): first compile and commit `vre/distribution/artifacts.vtra` with the changed `archive.vtra`, `vpi.vtra` and its test (never compiled); rerun the 17 tests on the newer compiler; update `runtime-environment.md`; mark VF-18 fixed in `vulnerability-fixes.md`.
 
-### L: service libraries (running; resume list at the top of `services.vcf`)
+### L: service libraries (resume list at the top of `services.vcf`)
 - Passes of 2026-12-03 (c742824bc, a82fb72be, 77bf0b65d, 046ceb6c9, 9e7bc11d1 and the dialog fix after it): VF-15 fixed; XML path, property list reader, console and benchmark pieces; the `file`, `devtools`, `net` and `net/transport` facades compile. Waits on transport, hub and session models are now stepped functions (the old `$await` on a polled struct is gone). Tests under `tests/vdk/stdlib` and `tests/vulnerability/stdlib` pass in both profiles (uncommitted).
 - Facades still refused: `db/vpi` (`db/core` returns the `uint64` `ERR_DB_*` constants as `int64`, about 70 sites: decide the constant type), `backend/vpi` (through `db/core`), `loom/vpi` (`loom/blueprints` `$await` without a `$handle`, `loom/sysdgn` narrowing).
 - At the last whole check (without `crypto`, before these fixes) 293 `stdlib` files were refused (939 accepted); not re-run. Not rechecked since: `ml_dl`, `science`, `math/linalg`, `linalg_float`, `matrix_tensor`, `numerics`, `backend/workers/{cache/store,queue/snapshot}`, `db/nosql/{collection,container}`.
