@@ -1,0 +1,256 @@
+$lang: 6;
+# decode.vtra : PNG decoder (all colour types and bit depths, tRNS, Adam7 interlace, 16 bit reduced to 8) into RGBA, eight bits per channel.
+#   mf_png_decode(&[uint8] src, &[uint8] work, &[uint8] dst, uint64 max_bytes, &uint64 w, &uint64 h) -> int64
+#     dst receives w*h*4 bytes (R G B A, row by row, not premultiplied); work must hold the unfiltered scanlines plus the joined IDAT data
+#     (work needed: png_work_size(w, h, ...) , or simply: raw size + src.len()). Every chunk CRC-32 is verified (ERR_MEDIA_CHECKSUM_MISMATCH),
+#     the zlib Adler-32 too; sizes beyond max_bytes or dst are ERR_MEDIA_DECODE_BOMB_BLOCKED; short data ERR_MEDIA_TRUNCATED.
+#   mf_png_info(&[uint8] src, &uint64 w, &uint64 h, &uint64 bit_depth, &uint64 colour_type, &uint64 interlace) -> int64   header only
+$import: ../../../../../_base/encoding/compression/flate/zlib_gzip;
+$import: ../../../../../_base/encoding/compression/support/checksum;
+$import: ../../errors;
+$import: ../../core;
+$import: ../common;
+$import: ../../../../../_base/encoding/compression/errors;
+
+$struct: PngInfo { uint64 w; uint64 h; uint64 bd; uint64 ct; uint64 il; uint64 npal; uint64 ntrns; uint64 idat; uint64 has_key; uint64 key_r; uint64 key_g; uint64 key_b; Arr[uint8:768] pal; Arr[uint8:256] trns; }
+
+# samples per pixel of a colour type, 0 when the type is invalid
+$fn:"png_channels"(uint64 ct) -> uint64 {
+    $if (ct == 0 || ct == 3) { $ret 1; }
+    $if (ct == 2) { $ret 3; }
+    $if (ct == 4) { $ret 2; }
+    $if (ct == 6) { $ret 4; }
+    $ret 0;
+}
+$fn:"png_row_bytes"(uint64 w, uint64 bits_per_pixel) -> uint64 { $ret (w * bits_per_pixel + 7) // 8; }
+
+# one header chunk of the IHDR payload checked into the info record
+$fn:"png_read_header"(&[uint8] b, &PngInfo p) -> int64 {
+    $var: uint64 ch <- 0;
+    $if (b.len() < 33) { $ret ERR_MEDIA_TRUNCATED; }
+    $if (b[0] != 0x89 || !mf_starts(b, 1, "PNG\r\n") || b[6] != 0x1a || b[7] != 10) { $ret ERR_MEDIA_INVALID_MAGIC; }
+    $if (mf_be32(b, 8) != 13 || !mf_starts(b, 12, "IHDR")) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    $if (compress_crc32(0, b[12:29]) != mf_be32(b, 29)) { $ret ERR_MEDIA_CHECKSUM_MISMATCH; }
+    p.w <- mf_be32(b, 16); p.h <- mf_be32(b, 20);
+    p.bd <- b[24] as uint64; p.ct <- b[25] as uint64; p.il <- b[28] as uint64;
+    ch <- png_channels(p.ct);
+    $if (ch == 0 || p.w == 0 || p.h == 0 || p.w > 2147483647 || p.h > 2147483647) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    $if (b[26] != 0 || b[27] != 0 || p.il > 1) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    $if (p.bd != 1 && p.bd != 2 && p.bd != 4 && p.bd != 8 && p.bd != 16) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    $if (p.ct == 3 && p.bd == 16) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    $if ((p.ct == 2 || p.ct == 4 || p.ct == 6) && p.bd < 8) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    p.npal <- 0; p.ntrns <- 0; p.idat <- 0; p.has_key <- 0;
+    $ret 0;
+}
+$fn:"mf_png_info"(&[uint8] src, &uint64 w, &uint64 h, &uint64 bit_depth, &uint64 colour_type, &uint64 interlace) -> int64 {
+    $var: PngInfo p; $var: int64 st <- png_read_header(src, &p);
+    $if (st != 0) { $ret st; }
+    *w <- p.w; *h <- p.h; *bit_depth <- p.bd; *colour_type <- p.ct; *interlace <- p.il;
+    $ret 0;
+}
+# raw (filtered) byte count of the image: all passes with their filter bytes
+$fn:"png_pass_dim"(uint64 pass, uint64 w, uint64 h, &uint64 pw, &uint64 ph) {
+    $var: uint64 x0 <- 0; $var: uint64 y0 <- 0; $var: uint64 dx <- 1; $var: uint64 dy <- 1;
+    $if (pass == 0) { dx <- 8; dy <- 8; }
+    $if (pass == 1) { x0 <- 4; dx <- 8; dy <- 8; }
+    $if (pass == 2) { y0 <- 4; dx <- 4; dy <- 8; }
+    $if (pass == 3) { x0 <- 2; dx <- 4; dy <- 4; }
+    $if (pass == 4) { y0 <- 2; dx <- 2; dy <- 4; }
+    $if (pass == 5) { x0 <- 1; dx <- 2; dy <- 2; }
+    $if (pass == 6) { y0 <- 1; dy <- 2; }
+    $if (w > x0) { *pw <- (w - x0 + dx - 1) // dx; } $else { *pw <- 0; }
+    $if (h > y0) { *ph <- (h - y0 + dy - 1) // dy; } $else { *ph <- 0; }
+}
+$fn:"png_raw_size"(&PngInfo p) -> uint64 {
+    $var: uint64 bpp <- png_channels(p.ct) * p.bd; $var: uint64 pw <- 0; $var: uint64 ph <- 0; $var: uint64 t <- 0; $var: uint64 k <- 0;
+    $if (p.il == 0) { $ret p.h * (1 + png_row_bytes(p.w, bpp)); }
+    $while (k < 7) {
+        png_pass_dim(k, p.w, p.h, &pw, &ph);
+        $if (pw > 0 && ph > 0) { t += ph * (1 + png_row_bytes(pw, bpp)); }
+        k += 1;
+    }
+    $ret t;
+}
+$fn:"png_paeth"(uint64 a, uint64 b, uint64 c) -> uint64 {
+    $var: uint64 pa <- 0; $var: uint64 pb <- 0; $var: uint64 pc <- 0;
+    $if (b > c) { pa <- b - c; } $else { pa <- c - b; }
+    $if (a > c) { pb <- a - c; } $else { pb <- c - a; }
+    $if (a + b > c + c) { pc <- a + b - c - c; } $else { pc <- c + c - a - b; }
+    $if (pa <= pb && pa <= pc) { $ret a; }
+    $if (pb <= pc) { $ret b; }
+    $ret c;
+}
+# undoes the filter of `rows` scanlines of rb bytes (plus the filter byte) starting at off, in place
+$fn:"png_unfilter"(&[uint8] w, uint64 off, uint64 rb, uint64 bpp, uint64 rows) -> int64 {
+    $var: uint64 r <- 0; $var: uint64 s <- 0; $var: uint64 i <- 0; $var: uint64 ft <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 c <- 0; $var: uint64 x <- 0; $var: uint64 v <- 0;
+    $while (r < rows) {
+        s <- off + r * (rb + 1);
+        ft <- w[s] as uint64;
+        $if (ft > 4) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+        i <- 0;
+        $while (i < rb) {
+            x <- w[s + 1 + i] as uint64;
+            a <- 0; b <- 0; c <- 0;
+            $if (i >= bpp) { a <- w[s + 1 + i - bpp] as uint64; }
+            $if (r > 0) {
+                b <- w[s - rb - 1 + 1 + i] as uint64;
+                $if (i >= bpp) { c <- w[s - rb - 1 + 1 + i - bpp] as uint64; }
+            }
+            v <- x;
+            $if (ft == 1) { v <- x + a; }
+            $if (ft == 2) { v <- x + b; }
+            $if (ft == 3) { v <- x + (a + b) // 2; }
+            $if (ft == 4) { v <- x + png_paeth(a, b, c); }
+            w[s + 1 + i] <- (v & 255) as uint8;
+            i += 1;
+        }
+        r += 1;
+    }
+    $ret 0;
+}
+# raw sample number k (0 based) of a scanline whose data starts at base
+$fn:"png_sample"(&[uint8] w, uint64 base, uint64 bd, uint64 k) -> uint64 {
+    $var: uint64 bit <- 0;
+    $if (bd == 8) { $ret w[base + k] as uint64; }
+    $if (bd == 16) { $ret (w[base + 2 * k] as uint64) * 256 + (w[base + 2 * k + 1] as uint64); }
+    bit <- k * bd;
+    $ret ((w[base + bit // 8] as uint64) >&s (8 - bd - bit % 8)) & ((1 <&s bd) - 1);
+}
+$fn:"png_scale"(uint64 v, uint64 bd) -> uint64 {
+    $if (bd == 8) { $ret v; }
+    $if (bd == 16) { $ret v >&s 8; }
+    $ret v * 255 // ((1 <&s bd) - 1);
+}
+# the pixel x of a scanline as packed R G B A (r in the top byte)
+$fn:"png_pixel"(&[uint8] w, uint64 base, &PngInfo p, uint64 x) -> uint64 {
+    $var: uint64 r <- 0; $var: uint64 g <- 0; $var: uint64 b <- 0; $var: uint64 a <- 255; $var: uint64 s <- 0; $var: uint64 t <- 0; $var: uint64 i <- 0;
+    $if (p.ct == 0) {
+        s <- png_sample(w, base, p.bd, x); r <- png_scale(s, p.bd); g <- r; b <- r;
+        $if (p.has_key == 1 && s == p.key_r) { a <- 0; }
+    }
+    $if (p.ct == 2) {
+        r <- png_sample(w, base, p.bd, 3 * x); g <- png_sample(w, base, p.bd, 3 * x + 1); b <- png_sample(w, base, p.bd, 3 * x + 2);
+        $if (p.has_key == 1 && r == p.key_r && g == p.key_g && b == p.key_b) { a <- 0; }
+        r <- png_scale(r, p.bd); g <- png_scale(g, p.bd); b <- png_scale(b, p.bd);
+    }
+    $if (p.ct == 3) {
+        i <- png_sample(w, base, p.bd, x);
+        $if (i >= p.npal) { $ret 0x1000000000; }
+        r <- p.pal[i * 3] as uint64; g <- p.pal[i * 3 + 1] as uint64; b <- p.pal[i * 3 + 2] as uint64;
+        $if (i < p.ntrns) { a <- p.trns[i] as uint64; }
+    }
+    $if (p.ct == 4) { s <- png_sample(w, base, p.bd, 2 * x); r <- png_scale(s, p.bd); g <- r; b <- r; a <- png_scale(png_sample(w, base, p.bd, 2 * x + 1), p.bd); }
+    $if (p.ct == 6) {
+        r <- png_scale(png_sample(w, base, p.bd, 4 * x), p.bd); g <- png_scale(png_sample(w, base, p.bd, 4 * x + 1), p.bd);
+        b <- png_scale(png_sample(w, base, p.bd, 4 * x + 2), p.bd); a <- png_scale(png_sample(w, base, p.bd, 4 * x + 3), p.bd);
+    }
+    t <- (r <&s 24) | (g <&s 16) | (b <&s 8) | a;
+    $ret t;
+}
+
+$fn:"mf_png_decode"(&[uint8] src, &[uint8] work, &[uint8] dst, uint64 max_bytes, &uint64 w, &uint64 h) -> int64 {
+    $var: PngInfo p;
+    $var: int64 st <- png_read_header(src, &p);
+    $var: uint64 pos <- 33; $var: uint64 n <- 0; $var: uint64 raw <- 0; $var: uint64 need <- 0; $var: uint64 ct <- 0; $var: uint64 got_end <- 0;
+    $var: uint64 k <- 0; $var: uint64 cp <- 0; $var: uint64 ol <- 0; $var: uint64 ie <- 0; $var: uint64 bpp <- 0; $var: uint64 rb <- 0;
+    $var: uint64 pw <- 0; $var: uint64 ph <- 0; $var: uint64 off <- 0; $var: uint64 pass <- 0; $var: uint64 y <- 0; $var: uint64 x <- 0; $var: uint64 px <- 0;
+    $var: uint64 ox <- 0; $var: uint64 oy <- 0; $var: uint64 sx <- 1; $var: uint64 sy <- 1; $var: uint64 o <- 0; $var: uint64 seen_idat <- 0; $var: uint64 idat_done <- 0;
+    $if (st != 0) { $ret st; }
+    $if (p.w * p.h > max_bytes // 4 || p.w * p.h * 4 > dst.len()) { $ret ERR_MEDIA_DECODE_BOMB_BLOCKED; }
+    # pass one over the chunks: checksums, palette, transparency, joined size
+    $while (pos + 12 <= src.len() && got_end == 0) {
+        n <- mf_be32(src, pos);
+        $if (pos + 12 + n > src.len()) { $ret ERR_MEDIA_TRUNCATED; }
+        $if (compress_crc32(0, src[pos + 4:pos + 8 + n]) != mf_be32(src, pos + 8 + n)) { $ret ERR_MEDIA_CHECKSUM_MISMATCH; }
+        $if (mf_starts(src, pos + 4, "PLTE")) {
+            $if (n % 3 != 0 || n == 0 || n > 768 || p.ct == 0 || p.ct == 4) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+            k <- 0; $while (k < n) { p.pal[k] <- src[pos + 8 + k]; k += 1; }
+            p.npal <- n // 3;
+        }
+        $if (mf_starts(src, pos + 4, "tRNS")) {
+            $if (p.ct == 3) { $if (n > 256) { $ret ERR_MEDIA_CORRUPT_STREAM; } k <- 0; $while (k < n) { p.trns[k] <- src[pos + 8 + k]; k += 1; } p.ntrns <- n; }
+            $if (p.ct == 0) { $if (n != 2) { $ret ERR_MEDIA_CORRUPT_STREAM; } p.key_r <- mf_be16(src, pos + 8); p.has_key <- 1; }
+            $if (p.ct == 2) { $if (n != 6) { $ret ERR_MEDIA_CORRUPT_STREAM; } p.key_r <- mf_be16(src, pos + 8); p.key_g <- mf_be16(src, pos + 10); p.key_b <- mf_be16(src, pos + 12); p.has_key <- 1; }
+        }
+        $if (mf_starts(src, pos + 4, "IDAT")) {
+            $if (idat_done == 1) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+            p.idat += n; seen_idat <- 1;
+        } $else {
+            $if (seen_idat == 1) { idat_done <- 1; }
+        }
+        $if (mf_starts(src, pos + 4, "IEND")) { got_end <- 1; }
+        pos += 12 + n;
+    }
+    $if (seen_idat == 0 || got_end == 0) { $ret ERR_MEDIA_TRUNCATED; }
+    $if (p.ct == 3 && p.npal == 0) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    raw <- png_raw_size(&p);
+    $if (raw + p.idat > work.len() || raw > max_bytes) { $ret ERR_MEDIA_DECODE_BOMB_BLOCKED; }
+    # pass two: join the IDAT payloads behind the raw area
+    pos <- 33; cp <- raw;
+    $while (pos + 12 <= src.len()) {
+        n <- mf_be32(src, pos);
+        $if (mf_starts(src, pos + 4, "IDAT")) { k <- 0; $while (k < n) { work[cp + k] <- src[pos + 8 + k]; k += 1; } cp += n; }
+        $if (mf_starts(src, pos + 4, "IEND")) { pos <- src.len(); } $else { pos += 12 + n; }
+    }
+    st <- compress_zlib_decompress(work[raw:raw + p.idat], work[0:raw], "", raw, &ie, &ol);
+    $if (st != 0) {
+        $if (st == ERR_COMP_CHECKSUM_MISMATCH) { $ret ERR_MEDIA_CHECKSUM_MISMATCH; }
+        $if (st == ERR_COMP_TRUNCATED_STREAM) { $ret ERR_MEDIA_TRUNCATED; }
+        $if (st == ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED || st == ERR_COMP_DST_BUFFER_TOO_SMALL) { $ret ERR_MEDIA_DECODE_BOMB_BLOCKED; }
+        $ret ERR_MEDIA_CORRUPT_STREAM;
+    }
+    $if (ol != raw) { $ret ERR_MEDIA_TRUNCATED; }
+    bpp <- png_channels(p.ct) * p.bd;
+    $if (bpp < 8) { k <- 1; } $else { k <- bpp // 8; }
+    $if (p.il == 0) {
+        rb <- png_row_bytes(p.w, bpp);
+        st <- png_unfilter(work, 0, rb, k, p.h);
+        $if (st != 0) { $ret st; }
+        y <- 0;
+        $while (y < p.h) {
+            x <- 0;
+            $while (x < p.w) {
+                px <- png_pixel(work, y * (rb + 1) + 1, &p, x);
+                $if (px >= 0x1000000000) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+                o <- (y * p.w + x) * 4;
+                dst[o] <- ((px >&s 24) & 255) as uint8; dst[o + 1] <- ((px >&s 16) & 255) as uint8; dst[o + 2] <- ((px >&s 8) & 255) as uint8; dst[o + 3] <- (px & 255) as uint8;
+                x += 1;
+            }
+            y += 1;
+        }
+    } $else {
+        off <- 0; pass <- 0;
+        $while (pass < 7) {
+            png_pass_dim(pass, p.w, p.h, &pw, &ph);
+            $if (pw > 0 && ph > 0) {
+                rb <- png_row_bytes(pw, bpp);
+                st <- png_unfilter(work, off, rb, k, ph);
+                $if (st != 0) { $ret st; }
+                ox <- 0; oy <- 0; sx <- 1; sy <- 1;
+                $if (pass == 0) { sx <- 8; sy <- 8; }
+                $if (pass == 1) { ox <- 4; sx <- 8; sy <- 8; }
+                $if (pass == 2) { oy <- 4; sx <- 4; sy <- 8; }
+                $if (pass == 3) { ox <- 2; sx <- 4; sy <- 4; }
+                $if (pass == 4) { oy <- 2; sx <- 2; sy <- 4; }
+                $if (pass == 5) { ox <- 1; sx <- 2; sy <- 2; }
+                $if (pass == 6) { oy <- 1; sy <- 2; }
+                y <- 0;
+                $while (y < ph) {
+                    x <- 0;
+                    $while (x < pw) {
+                        px <- png_pixel(work, off + y * (rb + 1) + 1, &p, x);
+                        $if (px >= 0x1000000000) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+                        o <- ((oy + y * sy) * p.w + ox + x * sx) * 4;
+                        dst[o] <- ((px >&s 24) & 255) as uint8; dst[o + 1] <- ((px >&s 16) & 255) as uint8; dst[o + 2] <- ((px >&s 8) & 255) as uint8; dst[o + 3] <- (px & 255) as uint8;
+                        x += 1;
+                    }
+                    y += 1;
+                }
+                off += ph * (rb + 1);
+            }
+            pass += 1;
+        }
+    }
+    *w <- p.w; *h <- p.h;
+    $ret 0;
+}

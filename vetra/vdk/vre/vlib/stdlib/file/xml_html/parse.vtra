@@ -1,0 +1,613 @@
+$lang: 6;
+# parse.vtra : tokenizer and tree builder over a byte buffer (doc sections 2 to 4, 8).
+#   xml_parse(&XDoc d, &[uint8] src, &XError e) -> int64      builds the tree under node 1 in the mode given to xml_doc_init
+#       XML_STRICT: well-formedness is enforced: matching end tags, one root element, quoted unique attributes, valid names, no text outside the root, character and
+#         entity references checked (the five predefined entities and numeric references; an XML character range check), no control characters, `<` not in attribute
+#         values, a byte order mark skipped, `<?xml` only at the start, CRLF and CR become LF, attribute whitespace becomes a space. A DOCTYPE with an internal subset that
+#         declares an entity is ERR_XML_HTML_XXE_BLOCKED (no external or custom entity is ever read or expanded, so expansion bombs cannot occur); d.forbid_dtd = 1 rejects any
+#         DOCTYPE with ERR_XML_HTML_DTD_FORBIDDEN. Errors: _MALFORMED, _TREE_DEPTH_EXCEEDED, _ATTRIBUTE_LIMIT, _SIZE_LIMIT (tables or arena full), with e.offset.
+#       XML_HTML: tolerant, never malformed: names lowercased, void elements (br, hr, img, input, meta, link, area, base, col, embed, source, track, wbr, param) have no content,
+#         raw text elements (script, style) and escapable raw text (textarea, title) end at their own end tag, unquoted and valueless attributes, first of duplicate attributes
+#         wins, an end tag closes the nearest open element of that name (stray end tags are ignored), p, li, dt, dd, tr, td, th, option, thead, tbody, tfoot close their
+#         predecessors implicitly, a lone `<` and unknown entities stay text, open elements are closed at the end. Only limits fail (_PARSE_LIMIT for depth, _SIZE_LIMIT).
+#   xml_entity(&[uint8] name) -> uint64     code point of a named entity of the small HTML table (the five predefined plus nbsp copy reg hellip mdash ndash laquo raquo euro trade lsquo rsquo
+#                                           ldquo rdquo bull middot times divide deg plusmn), 0 when unknown
+
+$import: ./common;
+
+$struct:XP {
+    &[uint8] src;
+    uint64 pos;
+    &XDoc d;
+    &XError e;
+    int64 st;
+    uint64 wn;
+}
+
+$fn:"x_err"(&XP p, int64 kind, uint64 at) -> uint64 {
+    $if (p.st == 0) { p.st <- kind; p.e.kind <- kind as uint64; p.e.offset <- at; }
+    $ret 0;
+}
+
+$fn:"x_put"(&XP p, uint64 c) {
+    $var: &XDoc d <- p.d;
+    $if (d.apos + p.wn >= d.arena.len()) { x_err(p, ERR_XML_HTML_SIZE_LIMIT, p.pos); $ret; }
+    d.arena[d.apos + p.wn] <- c as uint8;
+    p.wn += 1;
+    $ret;
+}
+
+$fn:"x_put_cp"(&XP p, uint64 cp) {
+    $var: uint64 n <- 0;
+    $if (cp < 0x80) { x_put(p, cp); $ret; }
+    $if (cp < 0x800) { x_put(p, 0xC0 | (cp >&s 6)); x_put(p, 0x80 | (cp & 63)); $ret; }
+    $if (cp < 0x10000) { x_put(p, 0xE0 | (cp >&s 12)); x_put(p, 0x80 | ((cp >&s 6) & 63)); x_put(p, 0x80 | (cp & 63)); $ret; }
+    x_put(p, 0xF0 | (cp >&s 18)); x_put(p, 0x80 | ((cp >&s 12) & 63)); x_put(p, 0x80 | ((cp >&s 6) & 63)); x_put(p, 0x80 | (cp & 63));
+    $ret;
+}
+
+# the bytes written since the last commit become a range of the arena
+$fn:"x_commit"(&XP p, &uint64 off, &uint64 len) {
+    *off <- p.d.apos;
+    *len <- p.wn;
+    p.d.apos += p.wn;
+    p.wn <- 0;
+    $ret;
+}
+
+$fn:"x_lower"(uint64 c) -> uint64 {
+    $if (c >= 'A' && c <= 'Z') { $ret c + 32; }
+    $ret c;
+}
+
+$fn:"xml_entity"(&[uint8] n) -> uint64 {
+    $if (cfg_eq(n, "lt")) { $ret 60; }
+    $if (cfg_eq(n, "gt")) { $ret 62; }
+    $if (cfg_eq(n, "amp")) { $ret 38; }
+    $if (cfg_eq(n, "quot")) { $ret 34; }
+    $if (cfg_eq(n, "apos")) { $ret 39; }
+    $if (cfg_eq(n, "nbsp")) { $ret 0xA0; }
+    $if (cfg_eq(n, "copy")) { $ret 0xA9; }
+    $if (cfg_eq(n, "reg")) { $ret 0xAE; }
+    $if (cfg_eq(n, "hellip")) { $ret 0x2026; }
+    $if (cfg_eq(n, "mdash")) { $ret 0x2014; }
+    $if (cfg_eq(n, "ndash")) { $ret 0x2013; }
+    $if (cfg_eq(n, "laquo")) { $ret 0xAB; }
+    $if (cfg_eq(n, "raquo")) { $ret 0xBB; }
+    $if (cfg_eq(n, "euro")) { $ret 0x20AC; }
+    $if (cfg_eq(n, "trade")) { $ret 0x2122; }
+    $if (cfg_eq(n, "lsquo")) { $ret 0x2018; }
+    $if (cfg_eq(n, "rsquo")) { $ret 0x2019; }
+    $if (cfg_eq(n, "ldquo")) { $ret 0x201C; }
+    $if (cfg_eq(n, "rdquo")) { $ret 0x201D; }
+    $if (cfg_eq(n, "bull")) { $ret 0x2022; }
+    $if (cfg_eq(n, "middot")) { $ret 0xB7; }
+    $if (cfg_eq(n, "times")) { $ret 0xD7; }
+    $if (cfg_eq(n, "divide")) { $ret 0xF7; }
+    $if (cfg_eq(n, "deg")) { $ret 0xB0; }
+    $if (cfg_eq(n, "plusmn")) { $ret 0xB1; }
+    $ret 0;
+}
+
+$fn:"cfg_eq"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len() != b.len()) { $ret false; }
+    $while (i < a.len()) {
+        $if (a[i] != b[i]) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+# lowercase comparison of src[s:e) with a lower case word
+$fn:"x_ieq"(&XP p, uint64 s, uint64 e, &[uint8] w) -> bool {
+    $var: uint64 i <- 0;
+    $if (e - s != w.len()) { $ret false; }
+    $while (i < w.len()) {
+        $if (x_lower(p.src[s + i] as uint64) != w[i]) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"x_xml_char_ok"(uint64 cp) -> bool {
+    $ret cp == 9 || cp == 10 || cp == 13 || (cp >= 32 && cp <= 0xD7FF) || (cp >= 0xE000 && cp <= 0xFFFD) || (cp >= 0x10000 && cp <= 0x10FFFF);
+}
+
+# decodes src[s:e) into the pending arena bytes: references, newline normalisation; in_attr turns tab, LF and CR into a space
+$fn:"x_decode"(&XP p, uint64 s, uint64 e, uint64 in_attr) {
+    $var: &[uint8] src <- p.src;
+    $var: uint64 strict <- (p.d.mode == XML_STRICT) as uint64;
+    $var: uint64 i <- s;
+    $var: uint64 c <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 cp <- 0;
+    $var: uint64 ok <- 0;
+    $var: uint64 dg <- 0;
+    $var: uint64 base <- 10;
+    $var: uint64 t <- 0;
+    $while (i < e && p.st == 0) {
+        c <- src[i] as uint64;
+        $if (c == '&') {
+            j <- i + 1;
+            $while (j < e && j < i + 40 && src[j] != ';') { j += 1; }
+            ok <- 0; cp <- 0;
+            $if (j < e && src[j] == ';' && j > i + 1) {
+                $if (src[i + 1] == '#') {
+                    t <- i + 2; base <- 10;
+                    $if (t < j && (src[t] == 'x' || (src[t] == 'X' && strict == 0))) { base <- 16; t += 1; }
+                    dg <- 0; ok <- 1;
+                    $while (t < j) {
+                        c <- src[t] as uint64;
+                        $if (c >= '0' && c <= '9') { cp <- cp * base + (c - '0'); }
+                        $else $if (base == 16 && c >= 'a' && c <= 'f') { cp <- cp * base + (c - 'a' + 10); }
+                        $else $if (base == 16 && c >= 'A' && c <= 'F') { cp <- cp * base + (c - 'A' + 10); }
+                        $else { ok <- 0; $break; }
+                        dg += 1; t += 1;
+                        $if (cp > 0x10FFFF) { ok <- 0; $break; }
+                    }
+                    $if (dg == 0) { ok <- 0; }
+                    $if (ok == 1 && strict == 1 && !x_xml_char_ok(cp)) { ok <- 0; }
+                    $if (ok == 1 && strict == 0 && (cp == 0 || (cp >= 0xD800 && cp <= 0xDFFF))) { cp <- 0xFFFD; }
+                } $else {
+                    cp <- xml_entity(src[i + 1:j]);
+                    $if (cp != 0 && (strict == 0 || cp < 128)) { ok <- 1; }
+                }
+            }
+            $if (ok == 1) { x_put_cp(p, cp); i <- j + 1; }
+            $else $if (strict == 1) { x_err(p, ERR_XML_HTML_MALFORMED, i); }
+            $else { x_put(p, '&'); i += 1; }
+        } $else $if (c == 13) {
+            $if (in_attr == 1) { x_put(p, ' '); } $else { x_put(p, 10); }
+            $if (i + 1 < e && src[i + 1] == 10) { i += 1; }
+            i += 1;
+        } $else $if (in_attr == 1 && (c == 9 || c == 10)) { x_put(p, ' '); i += 1; }
+        $else $if (strict == 1 && c < 32 && c != 9 && c != 10) { x_err(p, ERR_XML_HTML_MALFORMED, i); }
+        $else { x_put(p, c); i += 1; }
+    }
+    $ret;
+}
+
+$fn:"x_name_start"(uint64 c) -> bool {
+    $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == ':' || c >= 128;
+}
+
+$fn:"x_name_char"(uint64 c) -> bool {
+    $ret x_name_start(c) || (c >= '0' && c <= '9') || c == '-' || c == '.';
+}
+
+$fn:"x_is_ws"(uint64 c) -> bool {
+    $ret c == ' ' || c == 9 || c == 10 || c == 13 || c == 12;
+}
+
+# end of the name starting at s: XML names or, in HTML, anything up to blank, slash, > and =
+$fn:"x_scan_name"(&XP p, uint64 s) -> uint64 {
+    $var: uint64 i <- s;
+    $var: uint64 c <- 0;
+    $while (i < p.src.len()) {
+        c <- p.src[i] as uint64;
+        $if (p.d.mode == XML_STRICT) {
+            $if (i == s) { $if (!x_name_start(c)) { $break; } } $else { $if (!x_name_char(c)) { $break; } }
+        } $else $if (x_is_ws(c) || c == '/' || c == '>' || c == '=') { $break; }
+        i += 1;
+    }
+    $ret i;
+}
+
+# copies src[s:e) lowercased (HTML) or as is into a new range
+$fn:"x_name_range"(&XP p, uint64 s, uint64 e, &uint64 off, &uint64 len) {
+    $var: uint64 i <- s;
+    $while (i < e) {
+        $if (p.d.mode == XML_HTML) { x_put(p, x_lower(p.src[i] as uint64)); } $else { x_put(p, p.src[i] as uint64); }
+        i += 1;
+    }
+    x_commit(p, off, len);
+    $ret;
+}
+
+$fn:"x_void"(&XP p, uint64 s, uint64 e) -> bool {
+    $ret x_ieq(p, s, e, "br") || x_ieq(p, s, e, "hr") || x_ieq(p, s, e, "img") || x_ieq(p, s, e, "input") || x_ieq(p, s, e, "meta") || x_ieq(p, s, e, "link")
+        || x_ieq(p, s, e, "area") || x_ieq(p, s, e, "base") || x_ieq(p, s, e, "col") || x_ieq(p, s, e, "embed") || x_ieq(p, s, e, "source")
+        || x_ieq(p, s, e, "track") || x_ieq(p, s, e, "wbr") || x_ieq(p, s, e, "param");
+}
+
+# true when an open element named o (a node) is closed by a start tag named n (HTML)
+$fn:"x_closes"(&XDoc d, uint64 o, &[uint8] n) -> bool {
+    $var: &[uint8] on <- xml_name(d, o);
+    $if (cfg_eq(on, "p")) {
+        $ret cfg_eq(n, "p") || cfg_eq(n, "div") || cfg_eq(n, "ul") || cfg_eq(n, "ol") || cfg_eq(n, "table") || cfg_eq(n, "pre") || cfg_eq(n, "blockquote")
+            || cfg_eq(n, "h1") || cfg_eq(n, "h2") || cfg_eq(n, "h3") || cfg_eq(n, "h4") || cfg_eq(n, "h5") || cfg_eq(n, "h6") || cfg_eq(n, "hr") || cfg_eq(n, "form");
+    }
+    $if (cfg_eq(on, "li")) { $ret cfg_eq(n, "li"); }
+    $if (cfg_eq(on, "dt") || cfg_eq(on, "dd")) { $ret cfg_eq(n, "dt") || cfg_eq(n, "dd"); }
+    $if (cfg_eq(on, "option")) { $ret cfg_eq(n, "option"); }
+    $if (cfg_eq(on, "td") || cfg_eq(on, "th")) { $ret cfg_eq(n, "td") || cfg_eq(n, "th") || cfg_eq(n, "tr") || cfg_eq(n, "tbody") || cfg_eq(n, "thead") || cfg_eq(n, "tfoot"); }
+    $if (cfg_eq(on, "tr")) { $ret cfg_eq(n, "tr") || cfg_eq(n, "tbody") || cfg_eq(n, "thead") || cfg_eq(n, "tfoot"); }
+    $if (cfg_eq(on, "thead") || cfg_eq(on, "tbody") || cfg_eq(on, "tfoot")) { $ret cfg_eq(n, "tbody") || cfg_eq(n, "thead") || cfg_eq(n, "tfoot"); }
+    $ret false;
+}
+
+$fn:"x_add_text"(&XP p, uint64 parent, uint64 kind, uint64 off, uint64 len) {
+    $var: uint64 n <- xml_new(p.d, kind);
+    $if (n == 0) { x_err(p, ERR_XML_HTML_SIZE_LIMIT, p.pos); $ret; }
+    p.d.nodes[n].text_off <- off; p.d.nodes[n].text_len <- len;
+    xml_append(p.d, parent, n);
+    $ret;
+}
+
+# finds the first occurrence of w in src from s, or src.len()
+$fn:"x_find"(&XP p, uint64 s, &[uint8] w) -> uint64 {
+    $var: uint64 i <- s;
+    $var: uint64 k <- 0;
+    $while (i + w.len() <= p.src.len()) {
+        k <- 0;
+        $while (k < w.len() && p.src[i + k] == w[k]) { k += 1; }
+        $if (k == w.len()) { $ret i; }
+        i += 1;
+    }
+    $ret p.src.len();
+}
+
+# start tag at p.pos ('<' then a name start); returns the new element and sets *selfclose; 0 on error
+$fn:"x_start_tag"(&XP p, &uint64 selfclose) -> uint64 {
+    $var: &[uint8] s <- p.src;
+    $var: &XDoc d <- p.d;
+    $var: uint64 strict <- (d.mode == XML_STRICT) as uint64;
+    $var: uint64 ne <- x_scan_name(p, p.pos + 1);
+    $var: uint64 el <- xml_new(d, XML_ELEMENT);
+    $var: uint64 an <- 0;
+    $var: uint64 ae <- 0;
+    $var: uint64 vs <- 0;
+    $var: uint64 ve <- 0;
+    $var: uint64 q <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 f <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 dup <- 0;
+    $var: uint64 maxa <- d.max_attrs;
+    $var: uint64 off <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 had_ws <- 1;
+    *selfclose <- 0;
+    $if (maxa == 0) { maxa <- 256; }
+    $if (el == 0) { $ret x_err(p, ERR_XML_HTML_SIZE_LIMIT, p.pos); }
+    x_name_range(p, p.pos + 1, ne, &off, &len);
+    d.nodes[el].name_off <- off; d.nodes[el].name_len <- len;
+    p.pos <- ne;
+    $while (p.st == 0) {
+        had_ws <- 0;
+        $while (p.pos < s.len() && x_is_ws(s[p.pos] as uint64)) { p.pos += 1; had_ws <- 1; }
+        $if (p.pos >= s.len()) { $if (strict == 1) { $ret x_err(p, ERR_XML_HTML_MALFORMED, p.pos); } $ret el; }
+        c <- s[p.pos] as uint64;
+        $if (c == '>') { p.pos += 1; $ret el; }
+        $if (c == '/' && p.pos + 1 < s.len() && s[p.pos + 1] == '>') { *selfclose <- 1; p.pos += 2; $ret el; }
+        $if (c == '/' && strict == 0) { p.pos += 1; $continue; }
+        $if (strict == 1 && had_ws == 0) { $ret x_err(p, ERR_XML_HTML_MALFORMED, p.pos); }
+        an <- p.pos;
+        ae <- x_scan_name(p, an);
+        $if (ae == an) {
+            $if (strict == 1) { $ret x_err(p, ERR_XML_HTML_MALFORMED, p.pos); }
+            p.pos += 1; $continue;
+        }
+        p.pos <- ae;
+        $while (p.pos < s.len() && x_is_ws(s[p.pos] as uint64)) { p.pos += 1; }
+        vs <- p.pos; ve <- p.pos;
+        $if (p.pos < s.len() && s[p.pos] == '=') {
+            p.pos += 1;
+            $while (p.pos < s.len() && x_is_ws(s[p.pos] as uint64)) { p.pos += 1; }
+            $if (p.pos < s.len() && (s[p.pos] == '"' || s[p.pos] == '\'')) {
+                q <- s[p.pos] as uint64;
+                vs <- p.pos + 1; ve <- vs;
+                $while (ve < s.len() && s[ve] != q) {
+                    $if (strict == 1 && s[ve] == '<') { $ret x_err(p, ERR_XML_HTML_MALFORMED, ve); }
+                    ve += 1;
+                }
+                $if (ve >= s.len()) { $if (strict == 1) { $ret x_err(p, ERR_XML_HTML_MALFORMED, ve); } }
+                p.pos <- ve + 1;
+                $if (ve >= s.len()) { p.pos <- s.len(); }
+            } $else $if (strict == 1) { $ret x_err(p, ERR_XML_HTML_MALFORMED, p.pos); }
+            $else {
+                vs <- p.pos; ve <- vs;
+                $while (ve < s.len() && !x_is_ws(s[ve] as uint64) && s[ve] != '>') { ve += 1; }
+                p.pos <- ve;
+            }
+        } $else $if (strict == 1) { $ret x_err(p, ERR_XML_HTML_MALFORMED, p.pos); }
+        # duplicate check against the attributes so far
+        dup <- 0; f <- d.nodes[el].attrs;
+        $while (f != 0) {
+            $if (d.attrs[f].name_len == ae - an) {
+                a <- 0; dup <- 1;
+                $while (a < ae - an) {
+                    $if (d.arena[d.attrs[f].name_off + a] as uint64 != x_lower(s[an + a] as uint64) && !(strict == 1 && d.arena[d.attrs[f].name_off + a] == s[an + a])) { dup <- 0; $break; }
+                    a += 1;
+                }
+                $if (dup == 1) { $break; }
+            }
+            f <- d.attrs[f].next;
+        }
+        $if (dup == 1 && strict == 1) { $ret x_err(p, ERR_XML_HTML_MALFORMED, an); }
+        $if (dup == 0) {
+            $if (d.nodes[el].nattr >= maxa) { $ret x_err(p, ERR_XML_HTML_ATTRIBUTE_LIMIT, an); }
+            $if (d.acount >= d.attrs.len()) { $ret x_err(p, ERR_XML_HTML_SIZE_LIMIT, an); }
+            f <- d.acount; d.acount += 1;
+            x_name_range(p, an, ae, &off, &len);
+            d.attrs[f].name_off <- off; d.attrs[f].name_len <- len; d.attrs[f].next <- 0;
+            x_decode(p, vs, ve, 1);
+            x_commit(p, &off, &len);
+            d.attrs[f].val_off <- off; d.attrs[f].val_len <- len;
+            $if (d.nodes[el].alast == 0) { d.nodes[el].attrs <- f; } $else { d.attrs[d.nodes[el].alast].next <- f; }
+            d.nodes[el].alast <- f;
+            d.nodes[el].nattr += 1;
+        }
+    }
+    $ret 0;
+}
+
+# the offset of the first byte of s that is not part of well formed UTF-8, or s.len()
+$fn:"x_utf8_bad"(&[uint8] s) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 b1 <- 0;
+    $while (i < s.len()) {
+        b <- s[i] as uint64;
+        $if (b < 0x80) { i += 1; $continue; }
+        $if (b >= 0xC2 && b <= 0xDF) { n <- 1; } $else $if (b >= 0xE0 && b <= 0xEF) { n <- 2; } $else $if (b >= 0xF0 && b <= 0xF4) { n <- 3; }
+        $else { $ret i; }
+        $if (i + n >= s.len()) { $ret i; }
+        b1 <- s[i + 1] as uint64;
+        $if (b == 0xE0 && b1 < 0xA0) { $ret i; }
+        $if (b == 0xED && b1 > 0x9F) { $ret i; }
+        $if (b == 0xF0 && b1 < 0x90) { $ret i; }
+        $if (b == 0xF4 && b1 > 0x8F) { $ret i; }
+        k <- 1;
+        $while (k <= n) {
+            $if ((s[i + k] as uint64 & 0xC0) != 0x80) { $ret i; }
+            k += 1;
+        }
+        i += n + 1;
+    }
+    $ret s.len();
+}
+
+$fn:"xml_parse"(&XDoc d, &[uint8] src, &XError e) -> int64 {
+    $var: XP p;
+    $var: uint64 strict <- (d.mode == XML_STRICT) as uint64;
+    $var: uint64 cur <- d.root;
+    $var: uint64 depth <- 0;
+    $var: uint64 roots <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 sc <- 0;
+    $var: uint64 ne <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 ok <- 0;
+    $var: uint64 depthlim <- 0;
+    $var: uint64 inbr <- 0;
+    $var: uint64 q <- 0;
+    $var: uint64 saw_doctype <- 0;
+    p.src <- src; p.pos <- 0; p.d <- d; p.e <- e; p.st <- 0; p.wn <- 0;
+    e.kind <- 0; e.offset <- 0;
+    $if (d.root == 0) { $ret x_fail(&p, ERR_XML_HTML_SIZE_LIMIT, 0); }
+    $if (src.len() >= 3 && src[0] == 0xEF && src[1] == 0xBB && src[2] == 0xBF) { p.pos <- 3; }
+    $if (strict == 1) {
+        j <- x_utf8_bad(src[p.pos:src.len()]);
+        $if (p.pos + j < src.len()) { $ret x_fail(&p, ERR_XML_HTML_MALFORMED, p.pos + j); }
+    }
+    $while (p.pos < src.len() && p.st == 0) {
+        c <- src[p.pos] as uint64;
+        # a text run (also a lone '<' in HTML)
+        $if (c != '<' || (p.pos + 1 >= src.len()) || (strict == 0 && !(src[p.pos + 1] == '!' || src[p.pos + 1] == '?' || src[p.pos + 1] == '/' || x_name_start(src[p.pos + 1] as uint64) || (src[p.pos + 1] >= 'A' && src[p.pos + 1] <= 'Z')))) {
+            $if (c == '<' && strict == 1) { $ret x_fail(&p, ERR_XML_HTML_MALFORMED, p.pos); }
+            s <- p.pos; t <- s;
+            $if (c == '<') { t <- t + 1; }
+            $while (t < src.len() && src[t] != '<') { t += 1; }
+            $if (strict == 1 && cur == d.root) {
+                j <- s;
+                $while (j < t) { $if (!x_is_ws(src[j] as uint64)) { $ret x_fail(&p, ERR_XML_HTML_MALFORMED, j); } j += 1; }
+            } $else {
+                $if (strict == 1) {
+                    j <- s;
+                    $while (j + 2 < t) {
+                        $if (src[j] == ']' && src[j + 1] == ']' && src[j + 2] == '>') { $ret x_fail(&p, ERR_XML_HTML_MALFORMED, j); }
+                        j += 1;
+                    }
+                }
+                x_decode(&p, s, t, 0);
+                x_commit(&p, &off, &len);
+                $if (len > 0 && p.st == 0) { x_add_text(&p, cur, XML_TEXT, off, len); }
+            }
+            p.pos <- t;
+            $continue;
+        }
+        c <- src[p.pos + 1] as uint64;
+        $if (c == '!') {
+            $if (x_find(&p, p.pos, "<!--") == p.pos) {
+                t <- x_find(&p, p.pos + 4, "-->");
+                $if (t >= src.len()) { $if (strict == 1) { $ret x_fail(&p, ERR_XML_HTML_MALFORMED, p.pos); } t <- src.len(); }
+                s <- p.pos + 4; $if (s > t) { s <- t; }
+                $if (strict == 1) {
+                    j <- s;
+                    $while (j < t) {
+                        $if (src[j] == '-' && (j + 1 == t || src[j + 1] == '-')) { $ret x_fail(&p, ERR_XML_HTML_MALFORMED, j); }
+                        j += 1;
+                    }
+                }
+                x_decode_raw(&p, s, t);
+                x_commit(&p, &off, &len);
+                x_add_text(&p, cur, XML_COMMENT, off, len);
+                p.pos <- t + 3; $if (p.pos > src.len()) { p.pos <- src.len(); }
+            } $else $if (x_find(&p, p.pos, "<![CDATA[") == p.pos) {
+                t <- x_find(&p, p.pos + 9, "]]>");
+                $if (t >= src.len()) { $ret x_fail(&p, ERR_XML_HTML_MALFORMED, p.pos); }
+                $if (strict == 1 && cur == d.root) { $ret x_fail(&p, ERR_XML_HTML_MALFORMED, p.pos); }
+                x_decode_raw(&p, p.pos + 9, t);
+                x_commit(&p, &off, &len);
+                x_add_text(&p, cur, XML_CDATA, off, len);
+                p.pos <- t + 3;
+            } $else $if (x_ieq(&p, p.pos + 2, p.pos + 9, "doctype")) {
+                $if (strict == 1 && d.forbid_dtd == 1) { $ret x_fail(&p, ERR_XML_HTML_DTD_FORBIDDEN, p.pos); }
+                $if (strict == 1 && (roots > 0 || saw_doctype == 1 || cur != d.root)) { $ret x_fail(&p, ERR_XML_HTML_MALFORMED, p.pos); }
+                saw_doctype <- 1;
+                j <- p.pos + 9; inbr <- 0; q <- 0;
+                $while (j < src.len()) {
+                    k <- src[j] as uint64;
+                    $if (q != 0) { $if (k == q) { q <- 0; } }
+                    $else $if (k == '"' || k == '\'') { q <- k; }
+                    $else $if (k == '[') { inbr <- 1; }
+                    $else $if (k == ']') { inbr <- 0; }
+                    $else $if (k == '>' && inbr == 0) { $break; }
+                    $else $if (inbr == 1 && k == '<' && x_ieq(&p, j, j + 8, "<!entity")) { $ret x_fail(&p, ERR_XML_HTML_XXE_BLOCKED, j); }
+                    j += 1;
+                }
+                $if (j >= src.len()) { $ret x_fail(&p, ERR_XML_HTML_MALFORMED, p.pos); }
+                s <- p.pos + 9;
+                $while (s < j && x_is_ws(src[s] as uint64)) { s += 1; }
+                x_decode_raw(&p, s, j);
+                x_commit(&p, &off, &len);
+                x_add_text(&p, cur, XML_DOCTYPE, off, len);
+                p.pos <- j + 1;
+            } $else $if (strict == 1) { $ret x_fail(&p, ERR_XML_HTML_MALFORMED, p.pos); }
+            $else {
+                t <- x_find(&p, p.pos, ">");
+                $if (t >= src.len()) { t <- src.len(); }
+                x_decode_raw(&p, p.pos + 2, t);
+                x_commit(&p, &off, &len);
+                x_add_text(&p, cur, XML_COMMENT, off, len);
+                p.pos <- t + 1; $if (p.pos > src.len()) { p.pos <- src.len(); }
+            }
+        } $else $if (c == '?') {
+            t <- x_find(&p, p.pos, "?>");
+            $if (t >= src.len()) { $if (strict == 1) { $ret x_fail(&p, ERR_XML_HTML_MALFORMED, p.pos); } t <- x_find(&p, p.pos, ">"); }
+            $if (strict == 0) {
+                x_decode_raw(&p, p.pos + 1, t);
+                x_commit(&p, &off, &len);
+                x_add_text(&p, cur, XML_COMMENT, off, len);
+                p.pos <- t + 1; $if (p.pos > src.len()) { p.pos <- src.len(); }
+            } $else {
+                ne <- x_scan_name(&p, p.pos + 2);
+                $if (ne == p.pos + 2 || ne > t) { $ret x_fail(&p, ERR_XML_HTML_MALFORMED, p.pos); }
+                $if (x_ieq(&p, p.pos + 2, ne, "xml") && p.pos != 0 && !(p.pos == 3 && src[0] == 0xEF)) { $ret x_fail(&p, ERR_XML_HTML_MALFORMED, p.pos); }
+                n <- xml_new(d, XML_PI);
+                $if (n == 0) { $ret x_fail(&p, ERR_XML_HTML_SIZE_LIMIT, p.pos); }
+                x_name_range(&p, p.pos + 2, ne, &off, &len);
+                d.nodes[n].name_off <- off; d.nodes[n].name_len <- len;
+                s <- ne;
+                $while (s < t && x_is_ws(src[s] as uint64)) { s += 1; }
+                x_decode_raw(&p, s, t);
+                x_commit(&p, &off, &len);
+                d.nodes[n].text_off <- off; d.nodes[n].text_len <- len;
+                xml_append(d, cur, n);
+                p.pos <- t + 2;
+            }
+        } $else $if (c == '/') {
+            ne <- x_scan_name(&p, p.pos + 2);
+            $if (strict == 1) {
+                $if (ne == p.pos + 2 || cur == d.root) { $ret x_fail(&p, ERR_XML_HTML_MALFORMED, p.pos); }
+                $if (!x_name_is(&p, cur, p.pos + 2, ne)) { $ret x_fail(&p, ERR_XML_HTML_MALFORMED, p.pos); }
+                j <- ne;
+                $while (j < src.len() && x_is_ws(src[j] as uint64)) { j += 1; }
+                $if (j >= src.len() || src[j] != '>') { $ret x_fail(&p, ERR_XML_HTML_MALFORMED, j); }
+                p.pos <- j + 1;
+                cur <- d.nodes[cur].parent; depth -= 1;
+            } $else {
+                t <- x_find(&p, p.pos, ">");
+                $if (t >= src.len()) { t <- src.len(); }
+                # nearest open element of that name
+                j <- cur; k <- 0; ok <- 0;
+                $while (j != d.root) {
+                    $if (x_name_is(&p, j, p.pos + 2, ne)) { ok <- 1; $break; }
+                    j <- d.nodes[j].parent; k += 1;
+                }
+                $if (ok == 1) { cur <- d.nodes[j].parent; depth -= k + 1; }
+                p.pos <- t + 1; $if (p.pos > src.len()) { p.pos <- src.len(); }
+            }
+        } $else {
+            # start tag; HTML implicit closing first
+            $if (strict == 0) {
+                ne <- x_scan_name(&p, p.pos + 1);
+                $while (cur != d.root && x_closes_src(&p, cur, p.pos + 1, ne)) { cur <- d.nodes[cur].parent; depth -= 1; }
+            }
+            $if (strict == 1 && cur == d.root && roots > 0) { $ret x_fail(&p, ERR_XML_HTML_MALFORMED, p.pos); }
+            s <- p.pos;
+            n <- x_start_tag(&p, &sc);
+            $if (n == 0) { $break; }
+            xml_append(d, cur, n);
+            $if (cur == d.root) { roots += 1; }
+            $if (depth + 1 > d.max_depth) {
+                $if (strict == 1) { $ret x_fail(&p, ERR_XML_HTML_TREE_DEPTH_EXCEEDED, s); }
+                $ret x_fail(&p, ERR_XML_HTML_PARSE_LIMIT, s);
+            }
+            $if (strict == 1) {
+                $if (sc == 0) { cur <- n; depth += 1; }
+            } $else $if (sc == 0 && !x_void_node(&p, n)) {
+                cur <- n; depth += 1;
+                # raw text content
+                $if (x_name_eq(d, n, "script") || x_name_eq(d, n, "style") || x_name_eq(d, n, "textarea") || x_name_eq(d, n, "title")) {
+                    t <- p.pos; ok <- 0;
+                    $while (t + 1 < src.len() && ok == 0) {
+                        $if (src[t] == '<' && src[t + 1] == '/' && x_ieq(&p, t + 2, t + 2 + d.nodes[n].name_len, xml_name(d, n))) { ok <- 1; } $else { t += 1; }
+                    }
+                    $if (ok == 0) { t <- src.len(); }
+                    $if (t > p.pos) {
+                        $if (x_name_eq(d, n, "script") || x_name_eq(d, n, "style")) { x_decode_raw(&p, p.pos, t); } $else { x_decode(&p, p.pos, t, 0); }
+                        x_commit(&p, &off, &len);
+                        $if (p.st == 0) { x_add_text(&p, n, XML_TEXT, off, len); }
+                    }
+                    p.pos <- t;
+                }
+            }
+        }
+    }
+    $if (p.st != 0) { $ret p.st; }
+    $if (strict == 1 && (cur != d.root || roots != 1)) { $ret x_fail(&p, ERR_XML_HTML_MALFORMED, src.len()); }
+    $ret XML_OK;
+}
+
+$fn:"x_decode_raw"(&XP p, uint64 s, uint64 e) {
+    $var: uint64 i <- s;
+    $while (i < e) { x_put(p, p.src[i] as uint64); i += 1; }
+    $ret;
+}
+
+$fn:"x_name_eq"(&XDoc d, uint64 n, &[uint8] w) -> bool {
+    $ret cfg_eq(xml_name(d, n), w);
+}
+
+$fn:"x_void_node"(&XP p, uint64 n) -> bool {
+    $var: &[uint8] nm <- xml_name(p.d, n);
+    $ret cfg_eq(nm, "br") || cfg_eq(nm, "hr") || cfg_eq(nm, "img") || cfg_eq(nm, "input") || cfg_eq(nm, "meta") || cfg_eq(nm, "link") || cfg_eq(nm, "area")
+        || cfg_eq(nm, "base") || cfg_eq(nm, "col") || cfg_eq(nm, "embed") || cfg_eq(nm, "source") || cfg_eq(nm, "track") || cfg_eq(nm, "wbr") || cfg_eq(nm, "param");
+}
+
+# the element n is named like src[s:e) (exactly in XML, case insensitive in HTML)
+$fn:"x_name_is"(&XP p, uint64 n, uint64 s, uint64 e) -> bool {
+    $var: &[uint8] nm <- xml_name(p.d, n);
+    $var: uint64 i <- 0;
+    $if (nm.len() != e - s) { $ret false; }
+    $while (i < nm.len()) {
+        $if (p.d.mode == XML_HTML) { $if (nm[i] != x_lower(p.src[s + i] as uint64)) { $ret false; } }
+        $else $if (nm[i] != p.src[s + i]) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"x_closes_src"(&XP p, uint64 o, uint64 s, uint64 e) -> bool {
+    $var: Arr[uint8:16] t;
+    $var: uint64 i <- 0;
+    $if (e - s > 16 || e == s) { $ret false; }
+    $while (i < e - s) { t[i] <- x_lower(p.src[s + i] as uint64) as uint8; i += 1; }
+    $ret x_closes(p.d, o, t[0:e - s]);
+}
+
+$fn:"x_fail"(&XP p, int64 kind, uint64 at) -> int64 {
+    x_err(p, kind, at);
+    $ret p.st;
+}

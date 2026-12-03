@@ -1,0 +1,86 @@
+$lang: 6;
+# header.vtra : MPEG audio frame header and Layer III side information.
+#   mf_mp3_header(&[uint8] b, uint64 o, &MfMp3Hdr h) -> int64      0, ERR_MEDIA_TRUNCATED (fewer than four bytes), ERR_MEDIA_SYNC_LOST (no sync, reserved version/layer/rate/bitrate),
+#                                                                  ERR_MEDIA_UNSUPPORTED_CODEC (free format bitrate). Fills version (1, 2 or 25 for 2.5), layer, bitrate_kbps, rate, padding,
+#                                                                  channels, mode (0 stereo 1 joint 2 dual 3 mono), mode_ext, crc (1 when a CRC-16 follows the header), frame_len, samples, side_len.
+#   mf_mp3_side(&[uint8] b, uint64 o, &MfMp3Hdr h, &MfMp3Side s) -> int64   Layer III side information: main_data_begin, per granule and channel part2_3_length, big_values, global_gain, block_type.
+$import: ../../errors;
+$struct: MfMp3Hdr { uint64 version; uint64 layer; uint64 bitrate_kbps; uint64 rate; uint64 padding; uint64 channels; uint64 mode; uint64 mode_ext; uint64 crc; uint64 frame_len; uint64 samples; uint64 side_len; }
+$struct: MfMp3Side { uint64 main_data_begin; uint64 granules; Arr[uint64:4] part23; Arr[uint64:4] big_values; Arr[uint64:4] global_gain; Arr[uint64:4] block_type; Arr[uint64:2] scfsi; }
+
+# kilobits per second by [table][index]: 0 MPEG1 layer 1, 1 MPEG1 layer 2, 2 MPEG1 layer 3, 3 MPEG2 layer 1, 4 MPEG2 layers 2 and 3
+$static: Arr[uint16:75] mf_mp3_bitrates <- [
+    0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448,
+    0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384,
+    0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+    0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256,
+    0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+$fn:"mf_mp3_header"(&[uint8] b, uint64 o, &MfMp3Hdr h) -> int64 {
+    $var: uint64 b1 <- 0; $var: uint64 b2 <- 0; $var: uint64 b3 <- 0; $var: uint64 ver <- 0; $var: uint64 lay <- 0; $var: uint64 bi <- 0; $var: uint64 ri <- 0;
+    $var: uint64 tab <- 0; $var: uint64 rate <- 0; $var: uint64 kb <- 0;
+    $if (o + 4 > b.len()) { $ret ERR_MEDIA_TRUNCATED; }
+    b1 <- b[o + 1] as uint64; b2 <- b[o + 2] as uint64; b3 <- b[o + 3] as uint64;
+    $if (b[o] != 0xff || (b1 & 0xe0) != 0xe0) { $ret ERR_MEDIA_SYNC_LOST; }
+    ver <- (b1 >&s 3) & 3; lay <- (b1 >&s 1) & 3;
+    $if (ver == 1 || lay == 0) { $ret ERR_MEDIA_SYNC_LOST; }
+    bi <- b2 >&s 4; ri <- (b2 >&s 2) & 3;
+    $if (ri == 3 || bi == 15) { $ret ERR_MEDIA_SYNC_LOST; }
+    $if (bi == 0) { $ret ERR_MEDIA_UNSUPPORTED_CODEC; }
+    lay <- 4 - lay;
+    $if (ver == 3) { h.version <- 1; tab <- lay - 1; } $else { h.version <- 2; $if (ver == 0) { h.version <- 25; } $if (lay == 1) { tab <- 3; } $else { tab <- 4; } }
+    kb <- mf_mp3_bitrates[tab * 15 + bi] as uint64;
+    $if (ri == 0) { rate <- 44100; } $else $if (ri == 1) { rate <- 48000; } $else { rate <- 32000; }
+    $if (h.version == 2) { rate <- rate // 2; } $else $if (h.version == 25) { rate <- rate // 4; }
+    h.layer <- lay; h.bitrate_kbps <- kb; h.rate <- rate; h.padding <- (b2 >&s 1) & 1;
+    h.mode <- b3 >&s 6; h.mode_ext <- (b3 >&s 4) & 3; h.crc <- 1 - (b1 & 1);
+    $if (h.mode == 3) { h.channels <- 1; } $else { h.channels <- 2; }
+    $if (lay == 1) { h.samples <- 384; h.frame_len <- (12 * kb * 1000 // rate + h.padding) * 4; }
+    $else $if (lay == 2) { h.samples <- 1152; h.frame_len <- 144 * kb * 1000 // rate + h.padding; }
+    $else $if (h.version == 1) { h.samples <- 1152; h.frame_len <- 144 * kb * 1000 // rate + h.padding; }
+    $else { h.samples <- 576; h.frame_len <- 72 * kb * 1000 // rate + h.padding; }
+    $if (h.version == 1) { $if (h.channels == 1) { h.side_len <- 17; } $else { h.side_len <- 32; } }
+    $else { $if (h.channels == 1) { h.side_len <- 9; } $else { h.side_len <- 17; } }
+    $ret 0;
+}
+
+$fn:"mf_mp3_bits"(&[uint8] b, uint64 pos, uint64 n) -> uint64 {
+    $var: uint64 v <- 0; $var: uint64 i <- 0;
+    $while (i < n) { v <- v * 2 + (((b[(pos + i) // 8] as uint64) >&s (7 - (pos + i) % 8)) & 1); i += 1; }
+    $ret v;
+}
+$fn:"mf_mp3_side"(&[uint8] b, uint64 o, &MfMp3Hdr h, &MfMp3Side s) -> int64 {
+    $var: uint64 at <- o + 4; $var: uint64 pos <- 0; $var: uint64 g <- 0; $var: uint64 c <- 0; $var: uint64 ng <- 1; $var: uint64 nc <- h.channels;
+    $var: uint64 idx <- 0;
+    $if (h.layer != 3) { $ret ERR_MEDIA_UNSUPPORTED_CODEC; }
+    $if (h.crc == 1) { at += 2; }
+    $if (at + h.side_len > b.len()) { $ret ERR_MEDIA_TRUNCATED; }
+    pos <- at * 8;
+    $if (h.version == 1) {
+        ng <- 2;
+        s.main_data_begin <- mf_mp3_bits(b, pos, 9); pos += 9;
+        $if (nc == 1) { pos += 5; } $else { pos += 3; }
+        c <- 0;
+        $while (c < nc) { s.scfsi[c] <- mf_mp3_bits(b, pos, 4); pos += 4; c += 1; }
+    } $else {
+        s.main_data_begin <- mf_mp3_bits(b, pos, 8); pos += 8;
+        $if (nc == 1) { pos += 1; } $else { pos += 2; }
+    }
+    s.granules <- ng;
+    g <- 0;
+    $while (g < ng) {
+        c <- 0;
+        $while (c < nc) {
+            idx <- g * 2 + c;
+            s.part23[idx] <- mf_mp3_bits(b, pos, 12); pos += 12;
+            s.big_values[idx] <- mf_mp3_bits(b, pos, 9); pos += 9;
+            s.global_gain[idx] <- mf_mp3_bits(b, pos, 8); pos += 8;
+            $if (h.version == 1) { pos += 4; } $else { pos += 9; }
+            $if (mf_mp3_bits(b, pos, 1) == 1) { s.block_type[idx] <- mf_mp3_bits(b, pos + 1, 2); } $else { s.block_type[idx] <- 0; }
+            pos += 1 + 22;
+            $if (h.version == 1) { pos += 3; } $else { pos += 2; }
+            c += 1;
+        }
+        g += 1;
+    }
+    $ret 0;
+}

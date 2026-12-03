@@ -1,0 +1,53 @@
+$lang: 6;
+# journal.vtra : rollback journal: header (magic, record count, nonce, original size, sector size, page size), page records with their checksum, rollback into an image.
+# Record checksum: the nonce plus the bytes at offsets pagesize-200, pagesize-400 .. while positive (the sqlite scheme).
+$import: ../errors;
+$import: ./common;
+$import: ./btree;
+
+$struct: BfSqJournal { &[uint8] j; uint64 pos; uint64 ps; uint64 nonce; uint64 count; uint64 orig_pages; }
+
+$fn:"bfs_journal_sum"(&[uint8] page, uint64 nonce) -> uint64 {
+    $var: uint64 s <- nonce; $var: uint64 i <- page.len();
+    $while (i > 200) { i -= 200; s <- (s + (page[i] as uint64)) % 4294967296; }
+    $ret s;
+}
+$fn:"bfs_journal_begin"(&BfSqJournal jr, &[uint8] j, &BfSqDb db, uint64 nonce) -> int64 {
+    $var: uint64 i <- 0; $var: &[uint8] m <- "\xd9\xd5\x05\xf9\x20\xa1\x63\xd7";
+    $if (j.len() < 512) { $ret ERR_BIN_SQLITE_MISUSE; }
+    $while (i < 512) { j[i] <- 0; i += 1; }
+    i <- 0; $while (i < 8) { j[i] <- m[i]; i += 1; }
+    bfs_wr(j, 8, 0, 4); bfs_wr(j, 12, nonce, 4); bfs_wr(j, 16, db.pages, 4); bfs_wr(j, 20, 512, 4); bfs_wr(j, 24, db.ps, 4);
+    jr.j <- j; jr.pos <- 512; jr.ps <- db.ps; jr.nonce <- nonce; jr.count <- 0; jr.orig_pages <- db.pages;
+    $ret 0;
+}
+# saves the current content of page pno (call before the page changes)
+$fn:"bfs_journal_save"(&BfSqJournal jr, &BfSqDb db, uint64 pno) -> int64 {
+    $var: uint64 o <- jr.pos; $var: uint64 i <- 0; $var: &[uint8] pg <- db.img;
+    $if (pno == 0 || pno > jr.orig_pages || o + 8 + jr.ps > jr.j.len()) { $ret ERR_BIN_SQLITE_FULL; }
+    pg <- bfs_page(db, pno);
+    bfs_wr(jr.j, o, pno, 4);
+    $while (i < jr.ps) { jr.j[o + 4 + i] <- pg[i]; i += 1; }
+    bfs_wr(jr.j, o + 4 + jr.ps, bfs_journal_sum(pg, jr.nonce), 4);
+    jr.pos <- o + 8 + jr.ps; jr.count += 1;
+    bfs_wr(jr.j, 8, jr.count, 4);
+    $ret 0;
+}
+# restores the saved pages and the original size; a record with a bad checksum ends the replay (a torn tail); returns the records applied in *applied
+$fn:"bfs_journal_rollback"(&[uint8] j, &BfSqDb db, &uint64 applied) -> int64 {
+    $var: uint64 ps <- 0; $var: uint64 nonce <- 0; $var: uint64 cnt <- 0; $var: uint64 o <- 512; $var: uint64 n <- 0; $var: uint64 pno <- 0; $var: uint64 i <- 0; $var: uint64 orig <- 0; $var: &[uint8] pg <- j; $var: &[uint8] m <- "\xd9\xd5\x05\xf9\x20\xa1\x63\xd7";
+    $if (j.len() < 512) { $ret ERR_BIN_SQLITE_CORRUPT; }
+    $while (i < 8) { $if (j[i] != m[i]) { $ret ERR_BIN_SQLITE_CORRUPT; } i += 1; }
+    cnt <- bfs_rd(j, 8, 4); nonce <- bfs_rd(j, 12, 4); orig <- bfs_rd(j, 16, 4); ps <- bfs_rd(j, 24, 4);
+    $if (ps != db.ps || orig == 0 || orig * ps > db.img.len()) { $ret ERR_BIN_SQLITE_CORRUPT; }
+    $while (n < cnt && o + 8 + ps <= j.len()) {
+        pno <- bfs_rd(j, o, 4);
+        $if (pno == 0 || pno > orig || bfs_journal_sum(j[o + 4:o + 4 + ps], nonce) != bfs_rd(j, o + 4 + ps, 4)) { $break; }
+        pg <- bfs_page(db, pno);
+        i <- 0; $while (i < ps) { pg[i] <- j[o + 4 + i]; i += 1; }
+        o += 8 + ps; n += 1;
+    }
+    db.pages <- orig; bfs_hdr_pages(db);
+    *applied <- n;
+    $ret 0;
+}

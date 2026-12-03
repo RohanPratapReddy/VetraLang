@@ -1,0 +1,79 @@
+$lang: 6;
+# kvstore.vtra : key-value store files read straight from a buffer: RocksDB block-based tables and LMDB data files.
+#   es_rocksdb_sst_read(&[uint8] b, &EsInfo info) -> int64    footer (legacy 48 bytes with the legacy magic, or 53 bytes with the table magic and format version), both block handles inside the file, and the index and metaindex block checksums (crc32c, masked)
+#         checked when the checksum type byte says crc32c; version = format version (0 legacy), count_a = restart points of the index block, count_b = metaindex block size; damage is ERR_EXT_CORRUPTED
+#   es_lmdb_read(&[uint8] b, &EsInfo info) -> int64           both meta pages (magic 0xBEEFC0DE, data version 1, page size from the free database record, power of two 512..65536); the newer valid meta wins;
+#         version = page size, count_a = entries of the main database, count_b = its depth; last page past the file end, a root that is not a branch or leaf page, or no valid meta is ERR_EXT_CORRUPTED
+$import: ../errors;
+$import: ../models;
+$import: ../../../../_base/encoding/compression/support/checksum;
+
+$fn:"es_masked_crc"(&[uint8] b, uint64 from, uint64 to) -> uint64 {
+    $var: uint64 c <- compress_crc32c(0, b[from:to]);
+    $ret ((c // 32768 + (c % 32768) * 131072) + 0xa282ead8) % 4294967296;
+}
+$fn:"es_rocks_block_ok"(&[uint8] b, uint64 off, uint64 size, uint64 limit, uint64 cks) -> bool {
+    $if (off > limit || size > limit - off || limit - off - size < 5) { $ret false; }
+    $if (cks == 1) { $ret es_le(b, off + size + 1, 4) == es_masked_crc(b, off, off + size + 1); }
+    $ret true;
+}
+$fn:"es_rocksdb_sst_read"(&[uint8] b, &EsInfo info) -> int64 {
+    $var: uint64 magic <- 0; $var: uint64 fstart <- 0; $var: uint64 hp <- 0; $var: uint64 mo <- 0; $var: uint64 ms <- 0; $var: uint64 io <- 0; $var: uint64 isz <- 0; $var: uint64 u <- 0; $var: uint64 cks <- 0; $var: uint64 nr <- 0; $var: bool legacy <- false;
+    info.kind <- 0; info.version <- 0; info.count_a <- 0; info.count_b <- 0;
+    $if (b.len() < 48) { $ret ERR_EXT_CORRUPTED; }
+    magic <- es_le(b, b.len() - 8, 8);
+    $if (magic == 0xdb4775248b80fb57) { legacy <- true; }
+    $else { $if (magic != 0x88e241b785f4cff7) { $ret ERR_EXT_CORRUPTED; } }
+    $if (legacy) { fstart <- b.len() - 48; hp <- fstart; cks <- 1; }
+    $else {
+        $if (b.len() < 53) { $ret ERR_EXT_CORRUPTED; }
+        fstart <- b.len() - 53; hp <- fstart + 1; cks <- b[fstart] as uint64;
+        info.version <- es_le(b, b.len() - 12, 4);
+        $if (info.version == 0 || info.version > 10 || cks > 4) { $ret ERR_EXT_CORRUPTED; }
+    }
+    u <- es_varint_at(b[0:b.len() - 8], hp, &mo); $if (u == 0) { $ret ERR_EXT_CORRUPTED; } hp += u;
+    u <- es_varint_at(b[0:b.len() - 8], hp, &ms); $if (u == 0) { $ret ERR_EXT_CORRUPTED; } hp += u;
+    u <- es_varint_at(b[0:b.len() - 8], hp, &io); $if (u == 0) { $ret ERR_EXT_CORRUPTED; } hp += u;
+    u <- es_varint_at(b[0:b.len() - 8], hp, &isz); $if (u == 0) { $ret ERR_EXT_CORRUPTED; }
+    $if (!es_rocks_block_ok(b, mo, ms, fstart, cks) || !es_rocks_block_ok(b, io, isz, fstart, cks)) { $ret ERR_EXT_CORRUPTED; }
+    $if (isz < 4) { $ret ERR_EXT_CORRUPTED; }
+    nr <- es_le(b, io + isz - 4, 4) % 2147483648;
+    $if (nr == 0 || nr > (isz - 4) // 4) { $ret ERR_EXT_CORRUPTED; }
+    info.count_a <- nr; info.count_b <- ms;
+    $ret 0;
+}
+# LMDB: one meta page at page index pi; fills the fields and returns 0 when valid, else 1
+$fn:"es_lmdb_meta"(&[uint8] b, uint64 base, &uint64 psz, &uint64 txn, &uint64 entries, &uint64 depth, &uint64 root, &uint64 lastpg) -> int64 {
+    $var: uint64 m <- base + 16;
+    $if (b.len() < m + 136) { $ret 1; }
+    $if (es_le(b, m, 4) != 0xBEEFC0DE || es_le(b, m + 4, 4) != 1) { $ret 1; }
+    $if ((es_le(b, base + 10, 2) % 16) // 8 != 1) { $ret 1; }
+    *psz <- es_le(b, m + 24, 4);
+    *depth <- es_le(b, m + 78, 2); *entries <- es_le(b, m + 104, 8); *root <- es_le(b, m + 112, 8);
+    *lastpg <- es_le(b, m + 120, 8); *txn <- es_le(b, m + 128, 8);
+    $ret 0;
+}
+$fn:"es_lmdb_read"(&[uint8] b, &EsInfo info) -> int64 {
+    $var: uint64 psz <- 0; $var: uint64 t0 <- 0; $var: uint64 e0 <- 0; $var: uint64 d0 <- 0; $var: uint64 r0 <- 0; $var: uint64 l0 <- 0;
+    $var: uint64 t1 <- 0; $var: uint64 e1 <- 0; $var: uint64 d1 <- 0; $var: uint64 r1 <- 0; $var: uint64 l1 <- 0; $var: uint64 p1 <- 0;
+    $var: bool ok0 <- false; $var: bool ok1 <- false; $var: uint64 root <- 0; $var: uint64 lastpg <- 0; $var: uint64 fl <- 0;
+    info.kind <- 0; info.version <- 0; info.count_a <- 0; info.count_b <- 0;
+    ok0 <- es_lmdb_meta(b, 0, &psz, &t0, &e0, &d0, &r0, &l0) == 0;
+    $if (!ok0) { $ret ERR_EXT_CORRUPTED; }
+    $if (psz < 512 || psz > 65536 || psz % 2 != 0 || (psz // 2) * 2 != psz) { $ret ERR_EXT_CORRUPTED; }
+    $if ((psz & (psz - 1)) != 0) { $ret ERR_EXT_CORRUPTED; }
+    ok1 <- es_lmdb_meta(b, psz, &p1, &t1, &e1, &d1, &r1, &l1) == 0 && p1 == psz;
+    $if (ok1 && t1 > t0) { root <- r1; lastpg <- l1; info.count_a <- e1; info.count_b <- d1; }
+    $else { root <- r0; lastpg <- l0; info.count_a <- e0; info.count_b <- d0; }
+    info.version <- psz;
+    $if (lastpg < 1 || lastpg > b.len() // psz - 1) { $ret ERR_EXT_CORRUPTED; }
+    $if (info.count_b > 32) { $ret ERR_EXT_CORRUPTED; }
+    $if (root + 1 != 0) {
+        $if (root < 2 || root > lastpg) { $ret ERR_EXT_CORRUPTED; }
+        fl <- es_le(b, root * psz + 10, 2);
+        $if (fl % 4 == 0) { $ret ERR_EXT_CORRUPTED; }
+    } $else {
+        $if (info.count_a != 0) { $ret ERR_EXT_CORRUPTED; }
+    }
+    $ret 0;
+}

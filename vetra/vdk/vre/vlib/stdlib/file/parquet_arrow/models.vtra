@@ -1,0 +1,171 @@
+$lang: 6;
+$import: ./errors;
+$import: ./core;
+# models.vtra : decoders and planners over caller buffers: RLE/bit-packed hybrid, dictionary lookup, PLAIN pages, statistics (generic over the value type), predicate pushdown over row group min/max, split block bloom probe, schema merge, batch slice, buffer view, hive partition walk with a closure, snappy.
+$struct: PaStats { int64 min; int64 max; uint64 count; }
+$fn:"pa_rle_hybrid_decode"(&[uint8] b, uint64 width, uint64 count, &[uint64] out) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0; $var: uint64 h <- 0; $var: uint64 u <- 0; $var: uint64 run <- 0; $var: uint64 bytes <- (width + 7) // 8; $var: uint64 v <- 0; $var: uint64 k <- 0; $var: uint64 bit <- 0; $var: uint64 j <- 0; $var: uint64 p2 <- 1;
+    $if (width > 32 || out.len() < count) { $ret ERR_PARQUET_ARROW_LEVEL_DECODE_FAILED; }
+    $while (k < width) { p2 <- p2 * 2; k += 1; }
+    $while (n < count) {
+        u <- pa_varint(b, i, &h);
+        $if (u == 0) { $ret ERR_PARQUET_ARROW_LEVEL_DECODE_FAILED; }
+        i += u;
+        $if (h % 2 == 0) {
+            run <- h // 2; v <- 0; k <- 0;
+            $if (i + bytes > b.len()) { $ret ERR_PARQUET_ARROW_LEVEL_DECODE_FAILED; }
+            $while (k < bytes) { v <- v + (b[i + k] as uint64) * pa_pow256(k); k += 1; }
+            i += bytes;
+            k <- 0;
+            $while (k < run && n < count) { out[n] <- v; n += 1; k += 1; }
+        } $else {
+            run <- (h // 2) * 8; bit <- 0; k <- 0;
+            $if (i + (run * width + 7) // 8 > b.len()) { $ret ERR_PARQUET_ARROW_LEVEL_DECODE_FAILED; }
+            $while (k < run && n < count) {
+                v <- 0; j <- 0;
+                $while (j < width) { v <- v + (((b[i + (bit + j) // 8] as uint64) // pa_pow2((bit + j) % 8)) % 2) * pa_pow2(j); j += 1; }
+                out[n] <- v; n += 1; bit += width; k += 1;
+            }
+            i += (run * width + 7) // 8;
+        }
+    }
+    $ret 0;
+}
+$fn:"pa_pow2"(uint64 n) -> uint64 { $var: uint64 v <- 1; $var: uint64 i <- 0; $while (i < n) { v <- v * 2; i += 1; } $ret v; }
+$fn:"pa_pow256"(uint64 n) -> uint64 { $var: uint64 v <- 1; $var: uint64 i <- 0; $while (i < n) { v <- v * 256; i += 1; } $ret v; }
+$fn:"pa_dictionary_decode"(&[uint64] idx, &[int64] dict, &[int64] out) -> int64 {
+    $var: uint64 i <- 0;
+    $if (out.len() < idx.len()) { $ret ERR_PARQUET_ARROW_INVALID_ARRAY; }
+    $while (i < idx.len()) {
+        $if (idx[i] >= dict.len()) { $ret ERR_PARQUET_ARROW_DICTIONARY_OVERFLOW; }
+        out[i] <- dict[idx[i]]; i += 1;
+    }
+    $ret 0;
+}
+# PLAIN INT32 (type 1) and INT64 (type 2) little endian values, sign extended
+$fn:"pa_page_decode"(&[uint8] b, uint64 ptype, uint64 count, &[int64] out) -> int64 {
+    $var: uint64 sz <- pa_type_size(ptype); $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 u <- 0;
+    $if (ptype != 1 && ptype != 2) { $ret ERR_PARQUET_ARROW_UNSUPPORTED_ENCODING; }
+    $if (b.len() < count * sz || out.len() < count) { $ret ERR_PARQUET_ARROW_INVALID_ARRAY; }
+    $while (i < count) {
+        u <- 0; k <- sz;
+        $while (k > 0) { k -= 1; u <- u * 256 + (b[i * sz + k] as uint64); }
+        $if (sz == 4 && u >= 2147483648) { out[i] <- (u as int64) - 4294967296; } $else { out[i] <- u as int64; }
+        i += 1;
+    }
+    $ret 0;
+}
+$fn:"pa_statistics_read"(&[int64] v, &PaStats s) -> int64 {
+    $var: uint64 i <- 1;
+    $if (v.len() == 0) { $ret ERR_PARQUET_ARROW_INVALID_ARRAY; }
+    s.min <- v[0]; s.max <- v[0]; s.count <- v.len();
+    $while (i < v.len()) { $if (v[i] < s.min) { s.min <- v[i]; } $if (v[i] > s.max) { s.max <- v[i]; } i += 1; }
+    $ret 0;
+}
+# generic min and max of any ordered element type
+$fn:"pa_min_max"[T](&[T] v, &T lo, &T hi) -> int64 {
+    $var: uint64 i <- 1;
+    $if (v.len() == 0) { $ret ERR_PARQUET_ARROW_INVALID_ARRAY; }
+    *lo <- v[0]; *hi <- v[0];
+    $while (i < v.len()) { $if (v[i] < *lo) { *lo <- v[i]; } $if (v[i] > *hi) { *hi <- v[i]; } i += 1; }
+    $ret 0;
+}
+# row groups with [mins[i], maxs[i]] overlapping [lo, hi] get keep[i] = 1; returns the number kept
+$fn:"pa_predicate_pushdown"[T](&[T] mins, &[T] maxs, T lo, T hi, &[uint8] keep) -> int64 {
+    $var: uint64 i <- 0; $var: int64 n <- 0;
+    $if (mins.len() != maxs.len() || keep.len() < mins.len() || lo > hi) { $ret 0 - (ERR_PARQUET_ARROW_PREDICATE_TYPE_ERROR as int64); }
+    $while (i < mins.len()) {
+        $if (maxs[i] < lo || mins[i] > hi) { keep[i] <- 0; } $else { keep[i] <- 1; n += 1; }
+        i += 1;
+    }
+    $ret n;
+}
+# split block bloom filter: blocks of eight 32 bit words (32 bytes); returns 1 when maybe present, 0 when absent
+$fn:"pa_bloom_filter_probe"(&[uint8] bits, uint64 hash) -> int64 {
+    $var: uint64 nb <- bits.len() // 32; $var: uint64 blk <- 0; $var: uint64 i <- 0; $var: uint64 salt <- 0; $var: uint64 bit <- 0; $var: uint64 w <- 0; $var: uint64 o <- 0;
+    $if (nb == 0) { $ret 0 - (ERR_PARQUET_ARROW_INVALID_ARRAY as int64); }
+    blk <- ((hash // 4294967296) * nb) // 4294967296;
+    $while (i < 8) {
+        $if (i == 0) { salt <- 0x47b6137b; } $if (i == 1) { salt <- 0x44974d91; } $if (i == 2) { salt <- 0x8824ad5b; } $if (i == 3) { salt <- 0xa2b7289d; }
+        $if (i == 4) { salt <- 0x705495c7; } $if (i == 5) { salt <- 0x2df1424b; } $if (i == 6) { salt <- 0x9efc4947; } $if (i == 7) { salt <- 0x5c6bfb31; }
+        bit <- (((hash % 4294967296) * salt) % 4294967296) // 134217728;
+        o <- blk * 32 + i * 4;
+        w <- (bits[o] as uint64) + (bits[o + 1] as uint64) * 256 + (bits[o + 2] as uint64) * 65536 + (bits[o + 3] as uint64) * 16777216;
+        $if ((w // pa_pow2(bit)) % 2 == 0) { $ret 0; }
+        i += 1;
+    }
+    $ret 1;
+}
+# schema as type codes per column (0 null promotes to the other side); merged length is the longer one
+$fn:"pa_schema_merge"(&[uint64] a, &[uint64] b, &[uint64] out) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 n <- a.len();
+    $if (b.len() > n) { n <- b.len(); }
+    $if (out.len() < n) { $ret ERR_PARQUET_ARROW_SCHEMA_MISMATCH; }
+    $while (i < n) {
+        $if (i >= a.len()) { out[i] <- b[i]; } $else { $if (i >= b.len()) { out[i] <- a[i]; } $else {
+            $if (a[i] == 0) { out[i] <- b[i]; } $else { $if (b[i] == 0 || a[i] == b[i]) { out[i] <- a[i]; } $else { $ret ERR_PARQUET_ARROW_SCHEMA_MISMATCH; } }
+        } }
+        i += 1;
+    }
+    $ret n as int64;
+}
+$fn:"pa_record_batch_slice"(uint64 rows, uint64 off, uint64 len, &uint64 first, &uint64 count) -> int64 {
+    $if (off > rows) { $ret ERR_PARQUET_ARROW_ROW_GROUP_OUT_OF_RANGE; }
+    *first <- off; *count <- len;
+    $if (off + len > rows) { *count <- rows - off; }
+    $ret 0;
+}
+# validity or value buffer view: [off, off + len) inside the buffer, off aligned to align (power of two)
+$fn:"pa_buffer_view"(&[uint8] b, uint64 off, uint64 len, uint64 align) -> int64 {
+    $if (align == 0 || off % align != 0 || off + len > b.len()) { $ret ERR_PARQUET_ARROW_INVALID_ARRAY; }
+    $ret 0;
+}
+$fn:"pa_bit_get"(&[uint8] valid, uint64 i) -> bool { $ret ((valid[i // 8] as uint64) // pa_pow2(i % 8)) % 2 == 1; }
+# hive partitions "k=v/k=v/file": f(key_start, key_end, value_start, value_end) per directory level; returns the number of levels
+$fn:"pa_partition_discover"(&[uint8] path, fn(uint64, uint64, uint64, uint64) -> int64 f) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 s <- 0; $var: uint64 eq <- 0; $var: int64 n <- 0; $var: bool has <- false; $var: uint64 j <- 0; $var: int64 st <- 0;
+    $while (i < path.len()) {
+        s <- i; has <- false;
+        $while (i < path.len() && path[i] != '/') { $if (path[i] == '=' && !has) { eq <- i; has <- true; } i += 1; }
+        $if (i < path.len() && has && eq > s) { st <- f(s, eq, eq + 1, i); $if (st != 0) { $ret st; } n += 1; }
+        i += 1;
+    }
+    $ret n;
+}
+# codec 0 uncompressed, 1 snappy (raw format: varint length, then literals and copies); returns the output length or a negative status
+$fn:"pa_compression_codec"(uint64 codec, &[uint8] src, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0; $var: uint64 total <- 0; $var: uint64 tag <- 0; $var: uint64 len <- 0; $var: uint64 off <- 0; $var: uint64 u <- 0; $var: uint64 k <- 0; $var: uint64 nb <- 0;
+    $if (codec == 0) {
+        $if (out.len() < src.len()) { $ret 0 - (ERR_PARQUET_ARROW_DECOMPRESSION_FAILED as int64); }
+        $while (i < src.len()) { out[i] <- src[i]; i += 1; }
+        $ret src.len() as int64;
+    }
+    $if (codec != 1) { $ret 0 - (ERR_PARQUET_ARROW_UNSUPPORTED_ENCODING as int64); }
+    u <- pa_varint(src, 0, &total);
+    $if (u == 0 || total > out.len()) { $ret 0 - (ERR_PARQUET_ARROW_DECOMPRESSION_FAILED as int64); }
+    i <- u;
+    $while (i < src.len()) {
+        tag <- src[i] as uint64; i += 1;
+        $if (tag % 4 == 0) {
+            len <- tag // 4;
+            $if (len >= 60) {
+                nb <- len - 59; len <- 0; k <- 0;
+                $if (i + nb > src.len()) { $ret 0 - (ERR_PARQUET_ARROW_DECOMPRESSION_FAILED as int64); }
+                $while (k < nb) { len <- len + (src[i + k] as uint64) * pa_pow256(k); k += 1; }
+                i += nb;
+            }
+            len += 1;
+            $if (i + len > src.len() || n + len > total) { $ret 0 - (ERR_PARQUET_ARROW_DECOMPRESSION_FAILED as int64); }
+            k <- 0; $while (k < len) { out[n + k] <- src[i + k]; k += 1; }
+            i += len; n += len;
+        } $else {
+            $if (tag % 4 == 1) { $if (i >= src.len()) { $ret 0 - (ERR_PARQUET_ARROW_DECOMPRESSION_FAILED as int64); } len <- 4 + (tag // 4) % 8; off <- (tag // 32) * 256 + (src[i] as uint64); i += 1; }
+            $else { $if (i + 2 > src.len()) { $ret 0 - (ERR_PARQUET_ARROW_DECOMPRESSION_FAILED as int64); } len <- 1 + tag // 4; off <- (src[i] as uint64) + (src[i + 1] as uint64) * 256; i += 2; }
+            $if (off == 0 || off > n || n + len > total) { $ret 0 - (ERR_PARQUET_ARROW_DECOMPRESSION_FAILED as int64); }
+            k <- 0; $while (k < len) { out[n + k] <- out[n - off + k]; k += 1; }
+            n += len;
+        }
+    }
+    $if (n != total) { $ret 0 - (ERR_PARQUET_ARROW_DECOMPRESSION_FAILED as int64); }
+    $ret n as int64;
+}

@@ -1,0 +1,674 @@
+$lang: 6;
+# yaml.vtra : YAML 1.2 block subset (doc section 3).
+#   cfg_yaml_parse(&SerDoc d, &[uint64] scratch, &[uint8] src, &SerError e) -> int64      d.root is the value; scratch holds four words per source line
+#       Built: one document (an optional leading `---`, `...` ends it), comments, block mappings and block sequences (a sequence may sit at the indent of its key),
+#       `- key: v` items, plain, single and double quoted scalars (single line), `|` and `>` block scalars with `-` `+` chomping, flow sequences and mappings on one line,
+#       core schema resolution: null ~ and empty, true and false, decimal, 0x and 0o integers (SER_INT), every other number (floats, inf, nan, integers over int64)
+#       kept as SER_NUMTEXT, all else SER_STR. Mapping keys are always strings.
+#       Blocked: anchors and aliases and merge keys (ERR_CFG_UNSUPPORTED_FEATURE), tags (ERR_CFG_YAML_UNSAFE_TAG), complex `?` keys, multi line plain, quoted and
+#       flow scalars, several documents (ERR_CFG_YAML_SYNTAX), directives.
+#       Errors: ERR_CFG_YAML_SYNTAX (indentation, tab in indent, bad structure), _YAML_DUPLICATE_KEY, _LIMIT_EXCEEDED (tables full, depth over 64, too many lines).
+#   cfg_yaml_write(&SerDoc d, &[uint8] out, &uint64 len) -> int64      block style, two space indent, strings quoted only when needed (or when they would read as another type),
+#       SER_NUMTEXT verbatim, empty collections as {} and []; a too small out is ERR_CFG_LIMIT_EXCEEDED
+
+$import: ./tree;
+
+$const: uint64 YAML_SKIP <- 0xFFFFFFFF;
+
+$struct:YamlP {
+    &[uint8] src;
+    &[uint64] ln;
+    uint64 nl;
+    uint64 li;
+    &SerDoc d;
+    &SerError e;
+    int64 st;
+    uint64 wn;
+}
+
+$fn:"y_err"(&YamlP p, int64 kind, uint64 at) -> uint64 {
+    $if (p.st == 0) { p.st <- cfg_fail(p.e, kind, at); }
+    $ret 0;
+}
+
+$fn:"y_start"(&YamlP p, uint64 i) -> uint64 { $ret p.ln[4 * i]; }
+$fn:"y_cs"(&YamlP p, uint64 i) -> uint64 { $ret p.ln[4 * i + 1]; }
+$fn:"y_end"(&YamlP p, uint64 i) -> uint64 { $ret p.ln[4 * i + 2]; }
+$fn:"y_ind"(&YamlP p, uint64 i) -> uint64 { $ret p.ln[4 * i + 3]; }
+
+# the index of the next line that carries content, or nl
+$fn:"y_sig"(&YamlP p) -> uint64 {
+    $while (p.li < p.nl && y_ind(p, p.li) == YAML_SKIP) { p.li += 1; }
+    $ret p.li;
+}
+
+# the end of the content of a line without a trailing comment and trailing blanks
+$fn:"y_content_end"(&YamlP p, uint64 s, uint64 e) -> uint64 {
+    $var: uint64 i <- s;
+    $var: uint64 q <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 end <- e;
+    $while (i < e) {
+        c <- p.src[i] as uint64;
+        $if (q == 0 && c == '#' && (i == s || p.src[i - 1] == ' ' || p.src[i - 1] == 9)) { end <- i; $break; }
+        $if (q == 0 && (c == '"' || c == '\'') && (i == s || p.src[i - 1] == ' ' || p.src[i - 1] == '[' || p.src[i - 1] == '{' || p.src[i - 1] == ',' || p.src[i - 1] == ':')) { q <- c; }
+        $else $if (q == '"' && c == '\\') { i += 1; }
+        $else $if (q != 0 && c == q) { $if (q == '\'' && i + 1 < e && p.src[i + 1] == '\'') { i += 1; } $else { q <- 0; } }
+        i += 1;
+    }
+    $while (end > s && (p.src[end - 1] == ' ' || p.src[end - 1] == 9)) { end -= 1; }
+    $ret end;
+}
+
+$fn:"y_put"(&YamlP p, uint64 c) {
+    $var: &SerDoc d <- p.d;
+    $if (d.apos + p.wn >= d.arena.len()) { y_err(p, ERR_CFG_LIMIT_EXCEEDED, 0); $ret; }
+    d.arena[d.apos + p.wn] <- c as uint8;
+    p.wn += 1;
+    $ret;
+}
+
+$fn:"y_finish"(&YamlP p) -> uint64 {
+    $var: uint64 start <- p.d.apos;
+    $var: uint64 n <- p.wn;
+    $if (p.st != 0) { $ret 0; }
+    p.d.apos += n; p.wn <- 0;
+    $ret cfg_commit(p.d, start, n);
+}
+
+$fn:"y_hexv"(&YamlP p, uint64 s, uint64 n) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $while (i < n) {
+        c <- p.src[s + i] as uint64;
+        $if (c >= '0' && c <= '9') { v <- v * 16 + (c - '0'); }
+        $else $if (c >= 'a' && c <= 'f') { v <- v * 16 + (c - 'a' + 10); }
+        $else $if (c >= 'A' && c <= 'F') { v <- v * 16 + (c - 'A' + 10); }
+        $else { $ret 0xFFFFFFFFFF; }
+        i += 1;
+    }
+    $ret v;
+}
+
+# quoted scalar starting at *at (the quote); *at ends after the closing quote; the node or 0
+$fn:"y_quoted"(&YamlP p, &uint64 at, uint64 e) -> uint64 {
+    $var: uint64 q <- p.src[*at] as uint64;
+    $var: uint64 i <- *at + 1;
+    $var: uint64 c <- 0;
+    $var: uint64 cp <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 hn <- 0;
+    $var: Arr[uint8:4] tmp;
+    $while (true) {
+        $if (i >= e) { $ret y_err(p, ERR_CFG_YAML_SYNTAX, i); }
+        c <- p.src[i] as uint64;
+        $if (c == q) {
+            $if (q == '\'' && i + 1 < e && p.src[i + 1] == '\'') { y_put(p, '\''); i += 2; $continue; }
+            i += 1; $break;
+        }
+        $if (q == '"' && c == '\\') {
+            i += 1;
+            $if (i >= e) { $ret y_err(p, ERR_CFG_YAML_SYNTAX, i); }
+            c <- p.src[i] as uint64;
+            cp <- 0xFFFFFFFFFF;
+            $if (c == 'n') { cp <- 10; } $else $if (c == 't') { cp <- 9; } $else $if (c == 'r') { cp <- 13; } $else $if (c == '0') { cp <- 0; }
+            $else $if (c == 'e') { cp <- 27; } $else $if (c == '"' || c == '\\' || c == '/' || c == ' ') { cp <- c; }
+            $else $if (c == 'x' || c == 'u' || c == 'U') {
+                hn <- 2;
+                $if (c == 'u') { hn <- 4; } $else $if (c == 'U') { hn <- 8; }
+                $if (i + hn >= e) { $ret y_err(p, ERR_CFG_YAML_SYNTAX, i); }
+                cp <- y_hexv(p, i + 1, hn);
+                i += hn;
+            }
+            $if (cp == 0xFFFFFFFFFF) { $ret y_err(p, ERR_CFG_YAML_SYNTAX, i); }
+            w <- cfg_utf8(tmp[0:4], 0, cp);
+            $if (w == 0) { $ret y_err(p, ERR_CFG_YAML_SYNTAX, i); }
+            hn <- 0;
+            $while (hn < w) { y_put(p, tmp[hn] as uint64); hn += 1; }
+            i += 1;
+        } $else { y_put(p, c); i += 1; }
+    }
+    *at <- i;
+    $ret y_finish(p);
+}
+
+$fn:"y_is_word"(&[uint8] t, &[uint8] a, &[uint8] b, &[uint8] c) -> bool {
+    $ret cfg_bytes_eq(t, a) || cfg_bytes_eq(t, b) || cfg_bytes_eq(t, c);
+}
+
+# core schema resolution of a plain scalar
+$fn:"y_resolve"(&YamlP p, &[uint8] t) -> uint64 {
+    $var: &SerDoc d <- p.d;
+    $var: uint64 i <- 0;
+    $var: uint64 dig <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 base <- 10;
+    $var: uint64 neg <- 0;
+    $var: uint64 num <- 1;
+    $var: uint64 big <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 tt <- 0;
+    $var: uint64 off <- 0;
+    $if (t.len() == 0 || y_is_word(t, "~", "null", "Null") || cfg_bytes_eq(t, "NULL")) { $ret ser_new(d, SER_NULL, 0, 0); }
+    $if (y_is_word(t, "true", "True", "TRUE")) { $ret ser_new(d, SER_TRUE, 0, 0); }
+    $if (y_is_word(t, "false", "False", "FALSE")) { $ret ser_new(d, SER_FALSE, 0, 0); }
+    $if (t[0] == '+' || t[0] == '-') { i <- 1; neg <- (t[0] == '-') as uint64; }
+    $if (t.len() >= i + 2 && t[i] == '0' && (t[i + 1] == 'x' || t[i + 1] == 'o') && i == 0) {
+        $if (t[1] == 'x') { base <- 16; } $else { base <- 8; }
+        i <- 2;
+    }
+    $while (i < t.len()) {
+        c <- t[i] as uint64;
+        $if (c >= '0' && c <= '9') { tt <- c - '0'; }
+        $else $if (base == 16 && c >= 'a' && c <= 'f') { tt <- c - 'a' + 10; }
+        $else $if (base == 16 && c >= 'A' && c <= 'F') { tt <- c - 'A' + 10; }
+        $else { num <- 0; $break; }
+        $if (tt >= base) { num <- 0; $break; }
+        $if (v > (0x7FFFFFFFFFFFFFFF - tt) // base) { big <- 1; }
+        v <- v * base + tt; dig += 1; i += 1;
+    }
+    $if (num == 1 && dig > 0) {
+        $if (big == 0) {
+            $if (neg == 1) { v <- 0 - v; }
+            $ret ser_new(d, SER_INT, v, 0);
+        }
+        off <- ser_stash(d, t);
+        $if (off == SER_NO_OFFSET) { $ret y_err(p, ERR_CFG_LIMIT_EXCEEDED, 0); }
+        $ret ser_new(d, SER_NUMTEXT, off, t.len());
+    }
+    # floats: [-+]?(.[0-9]+|[0-9]+(.[0-9]*)?)([eE][-+]?[0-9]+)?  and .inf .nan
+    $if (y_is_float(t)) {
+        off <- ser_stash(d, t);
+        $if (off == SER_NO_OFFSET) { $ret y_err(p, ERR_CFG_LIMIT_EXCEEDED, 0); }
+        $ret ser_new(d, SER_NUMTEXT, off, t.len());
+    }
+    $ret cfg_str(d, t);
+}
+
+$fn:"y_is_float"(&[uint8] t) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 ds <- 0;
+    $var: uint64 de <- 0;
+    $var: uint64 c <- 0;
+    $if (t.len() > 0 && (t[0] == '+' || t[0] == '-')) { i <- 1; }
+    $if (cfg_bytes_eq(t[i:t.len()], ".inf") || cfg_bytes_eq(t[i:t.len()], ".Inf") || cfg_bytes_eq(t[i:t.len()], ".INF")) { $ret true; }
+    $if (i == 0 && (cfg_bytes_eq(t, ".nan") || cfg_bytes_eq(t, ".NaN") || cfg_bytes_eq(t, ".NAN"))) { $ret true; }
+    $while (i < t.len() && t[i] >= '0' && t[i] <= '9') { i += 1; ds += 1; }
+    $if (i < t.len() && t[i] == '.') {
+        i += 1;
+        $while (i < t.len() && t[i] >= '0' && t[i] <= '9') { i += 1; de += 1; }
+    }
+    $if (ds + de == 0) { $ret false; }
+    $if (i < t.len() && (t[i] == 'e' || t[i] == 'E')) {
+        i += 1;
+        $if (i < t.len() && (t[i] == '+' || t[i] == '-')) { i += 1; }
+        c <- 0;
+        $while (i < t.len() && t[i] >= '0' && t[i] <= '9') { i += 1; c += 1; }
+        $if (c == 0) { $ret false; }
+    }
+    $ret i == t.len();
+}
+
+# a value inside [*at, e) in flow context (single line): sets *at after it
+$fn:"y_flow"(&YamlP p, &uint64 at, uint64 e, uint64 depth) -> uint64 {
+    $var: &[uint8] s <- p.src;
+    $var: uint64 c <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 closer <- 0;
+    $var: uint64 st <- 0;
+    $if (depth > 64) { $ret y_err(p, ERR_CFG_LIMIT_EXCEEDED, *at); }
+    $while (*at < e && (s[*at] == ' ' || s[*at] == 9)) { *at += 1; }
+    $if (*at >= e) { $ret y_err(p, ERR_CFG_YAML_SYNTAX, *at); }
+    c <- s[*at] as uint64;
+    $if (c == '"' || c == '\'') { $ret y_quoted(p, at, e); }
+    $if (c == '&' || c == '*') { $ret y_err(p, ERR_CFG_UNSUPPORTED_FEATURE, *at); }
+    $if (c == '!') { $ret y_err(p, ERR_CFG_YAML_UNSAFE_TAG, *at); }
+    $if (c == '[' || c == '{') {
+        n <- ser_new(p.d, SER_ARRAY, 0, 0);
+        closer <- ']';
+        $if (c == '{') { n <- ser_new(p.d, SER_MAP, 0, 0); closer <- '}'; }
+        *at += 1;
+        $while (true) {
+            $while (*at < e && (s[*at] == ' ' || s[*at] == 9)) { *at += 1; }
+            $if (*at >= e) { $ret y_err(p, ERR_CFG_YAML_SYNTAX, *at); }
+            $if (s[*at] == closer) { *at += 1; $break; }
+            $if (s[*at] == ',') { $ret y_err(p, ERR_CFG_YAML_SYNTAX, *at); }
+            v <- y_flow_item(p, at, e, depth + 1, c == '{');
+            $if (v == 0) { $ret 0; }
+            $if (c == '{') {
+                k <- v;
+                $while (*at < e && s[*at] == ' ') { *at += 1; }
+                $if (*at < e && s[*at] == ':') {
+                    *at += 1;
+                    v <- y_flow(p, at, e, depth + 1);
+                    $if (v == 0) { $ret 0; }
+                } $else { v <- ser_new(p.d, SER_NULL, 0, 0); }
+                $if (d_dup(p, n, k)) { $ret y_err(p, ERR_CFG_YAML_DUPLICATE_KEY, *at); }
+                $if (cfg_map_add(p.d, n, k, v) == 0) { $ret y_err(p, ERR_CFG_LIMIT_EXCEEDED, *at); }
+            } $else {
+                $if (cfg_arr_add(p.d, n, v) == 0) { $ret y_err(p, ERR_CFG_LIMIT_EXCEEDED, *at); }
+            }
+            $while (*at < e && s[*at] == ' ') { *at += 1; }
+            $if (*at < e && s[*at] == ',') { *at += 1; }
+            $else $if (*at < e && s[*at] == closer) { }
+            $else { $ret y_err(p, ERR_CFG_YAML_SYNTAX, *at); }
+        }
+        $ret n;
+    }
+    $ret y_flow_plain(p, at, e, 0);
+}
+
+$fn:"d_dup"(&YamlP p, uint64 map, uint64 key) -> bool {
+    $var: uint64 f <- cfg_map_find(p.d, map, ser_text(p.d, key));
+    $ret f != 0 && f != key;
+}
+
+# a plain scalar in flow context ends at , ] } or (for keys) : followed by a blank
+$fn:"y_flow_plain"(&YamlP p, &uint64 at, uint64 e, uint64 as_key) -> uint64 {
+    $var: &[uint8] s <- p.src;
+    $var: uint64 i <- *at;
+    $var: uint64 c <- 0;
+    $var: uint64 te <- 0;
+    $while (i < e) {
+        c <- s[i] as uint64;
+        $if (c == ',' || c == ']' || c == '}') { $break; }
+        $if (c == ':' && (i + 1 >= e || s[i + 1] == ' ' || s[i + 1] == ',' || s[i + 1] == '}' || s[i + 1] == ']')) { $break; }
+        i += 1;
+    }
+    te <- i;
+    $while (te > *at && (s[te - 1] == ' ' || s[te - 1] == 9)) { te -= 1; }
+    c <- *at;
+    *at <- i;
+    $if (as_key == 1) { $ret cfg_str(p.d, s[c:te]); }
+    $ret y_resolve(p, s[c:te]);
+}
+
+$fn:"y_flow_item"(&YamlP p, &uint64 at, uint64 e, uint64 depth, bool key) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 c <- 0;
+    $while (*at < e && (p.src[*at] == ' ' || p.src[*at] == 9)) { *at += 1; }
+    $if (*at >= e) { $ret y_err(p, ERR_CFG_YAML_SYNTAX, *at); }
+    $if (!key) { $ret y_flow(p, at, e, depth); }
+    c <- p.src[*at] as uint64;
+    $if (c == '"' || c == '\'') { $ret y_quoted(p, at, e); }
+    $ret y_flow_plain(p, at, e, 1);
+}
+
+# the value of a one line scalar or flow collection in [s, e)
+$fn:"y_inline"(&YamlP p, uint64 s, uint64 e) -> uint64 {
+    $var: uint64 at <- s;
+    $var: uint64 c <- p.src[s] as uint64;
+    $var: uint64 n <- 0;
+    $if (c == '"' || c == '\'' || c == '[' || c == '{') {
+        n <- y_flow(p, &at, e, 0);
+        $if (n != 0 && at != e) { $ret y_err(p, ERR_CFG_YAML_SYNTAX, at); }
+        $ret n;
+    }
+    $if (c == '&' || c == '*') { $ret y_err(p, ERR_CFG_UNSUPPORTED_FEATURE, s); }
+    $if (c == '!') { $ret y_err(p, ERR_CFG_YAML_UNSAFE_TAG, s); }
+    $if (c == '%' || c == '@' || c == '`') { $ret y_err(p, ERR_CFG_YAML_SYNTAX, s); }
+    $if (c == '-' && (e == s + 1 || p.src[s + 1] == ' ')) { $ret y_err(p, ERR_CFG_YAML_SYNTAX, s); }
+    at <- s;
+    $while (at < e) {
+        $if (p.src[at] == ':' && (at + 1 == e || p.src[at + 1] == ' ')) { $ret y_err(p, ERR_CFG_YAML_SYNTAX, at); }
+        at += 1;
+    }
+    $ret y_resolve(p, p.src[s:e]);
+}
+
+# position of the colon that ends a block mapping key in [s, e), or e when the line is not a mapping entry
+$fn:"y_key_colon"(&YamlP p, uint64 s, uint64 e) -> uint64 {
+    $var: uint64 i <- s;
+    $var: uint64 c <- p.src[s] as uint64;
+    $var: uint64 q <- 0;
+    $if (c == '"' || c == '\'') {
+        q <- c; i <- s + 1;
+        $while (i < e) {
+            $if (q == '"' && p.src[i] == '\\') { i += 2; $continue; }
+            $if (p.src[i] == q) {
+                $if (q == '\'' && i + 1 < e && p.src[i + 1] == '\'') { i += 2; $continue; }
+                i += 1; $break;
+            }
+            i += 1;
+        }
+        $while (i < e && p.src[i] == ' ') { i += 1; }
+        $if (i < e && p.src[i] == ':' && (i + 1 >= e || p.src[i + 1] == ' ')) { $ret i; }
+        $ret e;
+    }
+    $if (c == '[' || c == '{') { $ret e; }
+    $while (i < e) {
+        $if (p.src[i] == ':' && (i + 1 >= e || p.src[i + 1] == ' ')) { $ret i; }
+        i += 1;
+    }
+    $ret e;
+}
+
+$fn:"y_block_scalar"(&YamlP p, uint64 parent, uint64 hs, uint64 he) -> uint64 {
+    $var: uint64 fold <- (p.src[hs] == '>') as uint64;
+    $var: uint64 chomp <- 0;
+    $var: uint64 i <- hs + 1;
+    $var: uint64 bi <- 0xFFFFFFFF;
+    $var: uint64 li <- p.li;
+    $var: uint64 raw <- 0;
+    $var: uint64 blank <- 0;
+    $var: uint64 pend <- 0;
+    $var: uint64 any <- 0;
+    $var: uint64 prev_more <- 0;
+    $var: uint64 more <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 le <- 0;
+    $var: uint64 last_text <- 0;
+    $while (i < he) {
+        $if (p.src[i] == '-') { chomp <- 1; } $else $if (p.src[i] == '+') { chomp <- 2; }
+        $else $if (p.src[i] >= '1' && p.src[i] <= '9') { bi <- parent + (p.src[i] - '0') as uint64; }
+        $else { $ret y_err(p, ERR_CFG_YAML_SYNTAX, i); }
+        i += 1;
+    }
+    $while (li < p.nl) {
+        raw <- 0; le <- y_end(p, li);
+        $while (y_start(p, li) + raw < le && p.src[y_start(p, li) + raw] == ' ') { raw += 1; }
+        blank <- (y_start(p, li) + raw >= le) as uint64;
+        $if (blank == 0 && bi == 0xFFFFFFFF) {
+            $if (raw <= parent + 0 && !(parent == 0xFFFFFFFF)) { $break; }
+            bi <- raw;
+        }
+        $if (blank == 0 && raw < bi) { $break; }
+        $if (blank == 1) { pend += 1; li += 1; $continue; }
+        # a content line
+        more <- (raw > bi || p.src[y_start(p, li) + raw] == 9) as uint64;
+        $if (any == 1) {
+            $if (fold == 1 && pend == 0 && more == 0 && prev_more == 0) { y_put(p, ' '); }
+            $else $if (fold == 1 && pend > 0 && more == 0 && prev_more == 0) { k <- 0; $while (k < pend) { y_put(p, 10); k += 1; } }
+            $else { k <- 0; $while (k < pend + 1) { y_put(p, 10); k += 1; } }
+        } $else { k <- 0; $while (k < pend) { y_put(p, 10); k += 1; } }
+        pend <- 0; any <- 1; prev_more <- more;
+        k <- y_start(p, li) + bi;
+        $while (k < le) { y_put(p, p.src[k] as uint64); k += 1; }
+        last_text <- li;
+        li += 1;
+    }
+    $if (any == 1 && chomp != 1 && y_end(p, last_text) < p.src.len()) { y_put(p, 10); }
+    $if (any == 1 && chomp == 2) { k <- 0; $while (k < pend) { y_put(p, 10); k += 1; } }
+    $if (any == 0 && chomp == 2) { k <- 0; $while (k < pend) { y_put(p, 10); k += 1; } }
+    p.li <- li;
+    $ret y_finish(p);
+}
+
+$fn:"y_block"(&YamlP p, uint64 parent, uint64 depth) -> uint64 {
+    $var: uint64 li <- y_sig(p);
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 ind <- 0;
+    $var: uint64 colon <- 0;
+    $var: uint64 n <- 0;
+    $if (depth > 64) { $ret y_err(p, ERR_CFG_LIMIT_EXCEEDED, 0); }
+    $if (li >= p.nl) { $ret ser_new(p.d, SER_NULL, 0, 0); }
+    ind <- y_ind(p, li);
+    $if (parent != 0xFFFFFFFF && ind <= parent) { $ret ser_new(p.d, SER_NULL, 0, 0); }
+    s <- y_cs(p, li); e <- y_content_end(p, s, y_end(p, li));
+    $if (p.src[s] == '-' && (s + 1 >= e || p.src[s + 1] == ' ')) { $ret y_seq(p, ind, depth); }
+    $if (p.src[s] == '?' && (s + 1 >= e || p.src[s + 1] == ' ')) { $ret y_err(p, ERR_CFG_UNSUPPORTED_FEATURE, s); }
+    colon <- y_key_colon(p, s, e);
+    $if (colon < e) { $ret y_map(p, ind, depth); }
+    p.li += 1;
+    n <- y_inline(p, s, e);
+    $if (n != 0) {
+        li <- y_sig(p);
+        $if (li < p.nl && y_ind(p, li) > parent + 0 && parent != 0xFFFFFFFF) { $ret y_err(p, ERR_CFG_YAML_SYNTAX, y_cs(p, li)); }
+        $if (li < p.nl && parent == 0xFFFFFFFF) { $ret y_err(p, ERR_CFG_YAML_SYNTAX, y_cs(p, li)); }
+    }
+    $ret n;
+}
+
+$fn:"y_seq"(&YamlP p, uint64 ind, uint64 depth) -> uint64 {
+    $var: uint64 arr <- ser_new(p.d, SER_ARRAY, 0, 0);
+    $var: uint64 li <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 ns <- 0;
+    $var: uint64 item <- 0;
+    $while (true) {
+        li <- y_sig(p);
+        $if (li >= p.nl) { $break; }
+        $if (y_ind(p, li) < ind) { $break; }
+        s <- y_cs(p, li); e <- y_content_end(p, s, y_end(p, li));
+        $if (!(p.src[s] == 45 && (s + 1 >= e || p.src[s + 1] == 32))) { $break; }
+        $if (y_ind(p, li) > ind) { $ret y_err(p, ERR_CFG_YAML_SYNTAX, s); }
+        ns <- s + 1;
+        $while (ns < e && p.src[ns] == ' ') { ns += 1; }
+        $if (ns >= e) {
+            p.li += 1;
+            item <- y_block(p, ind, depth + 1);
+        } $else {
+            p.ln[4 * li + 1] <- ns;
+            p.ln[4 * li + 3] <- ns - y_start(p, li);
+            item <- y_block(p, ind, depth + 1);
+        }
+        $if (item == 0) { $ret 0; }
+        $if (cfg_arr_add(p.d, arr, item) == 0) { $ret y_err(p, ERR_CFG_LIMIT_EXCEEDED, s); }
+    }
+    $ret arr;
+}
+
+$fn:"y_map"(&YamlP p, uint64 ind, uint64 depth) -> uint64 {
+    $var: uint64 map <- ser_new(p.d, SER_MAP, 0, 0);
+    $var: uint64 li <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 colon <- 0;
+    $var: uint64 key <- 0;
+    $var: uint64 val <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 vs <- 0;
+    $var: uint64 nx <- 0;
+    $while (true) {
+        li <- y_sig(p);
+        $if (li >= p.nl) { $break; }
+        $if (y_ind(p, li) < ind) { $break; }
+        s <- y_cs(p, li); e <- y_content_end(p, s, y_end(p, li));
+        colon <- y_key_colon(p, s, e);
+        $if (y_ind(p, li) > ind || colon >= e) { $ret y_err(p, ERR_CFG_YAML_SYNTAX, s); }
+        $if (p.src[s] == '"' || p.src[s] == '\'') { at <- s; key <- y_quoted(p, &at, colon); }
+        $else $if (p.src[s] == '&' || p.src[s] == '*') { $ret y_err(p, ERR_CFG_UNSUPPORTED_FEATURE, s); }
+        $else $if (p.src[s] == '<' && colon == s + 2 && p.src[s + 1] == '<') { $ret y_err(p, ERR_CFG_UNSUPPORTED_FEATURE, s); }
+        $else {
+            at <- colon;
+            $while (at > s && p.src[at - 1] == ' ') { at -= 1; }
+            key <- cfg_str(p.d, p.src[s:at]);
+        }
+        $if (key == 0) { $if (p.st == 0) { y_err(p, ERR_CFG_LIMIT_EXCEEDED, s); } $ret 0; }
+        $if (cfg_map_find(p.d, map, ser_text(p.d, key)) != 0) { $ret y_err(p, ERR_CFG_YAML_DUPLICATE_KEY, s); }
+        vs <- colon + 1;
+        $while (vs < e && p.src[vs] == ' ') { vs += 1; }
+        $if (vs >= e) {
+            p.li += 1;
+            nx <- y_sig(p);
+            $if (nx < p.nl && y_ind(p, nx) == ind && p.src[y_cs(p, nx)] == '-' && (y_cs(p, nx) + 1 >= y_end(p, nx) || p.src[y_cs(p, nx) + 1] == ' ')) {
+                val <- y_seq(p, ind, depth + 1);
+            } $else { val <- y_block(p, ind, depth + 1); }
+        } $else $if (p.src[vs] == '|' || p.src[vs] == '>') {
+            p.li += 1;
+            val <- y_block_scalar(p, ind, vs, e);
+        } $else {
+            p.li += 1;
+            val <- y_inline(p, vs, e);
+        }
+        $if (val == 0) { $ret 0; }
+        $if (cfg_map_add(p.d, map, key, val) == 0) { $ret y_err(p, ERR_CFG_LIMIT_EXCEEDED, s); }
+    }
+    $ret map;
+}
+
+$fn:"cfg_yaml_parse"(&SerDoc d, &[uint64] scratch, &[uint8] src, &SerError e) -> int64 {
+    $var: YamlP p;
+    $var: uint64 pos <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 le <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 docs <- 0;
+    $var: uint64 cs <- 0;
+    $var: uint64 ce <- 0;
+    $var: uint64 root <- 0;
+    p.src <- src; p.ln <- scratch; p.nl <- 0; p.li <- 0; p.d <- d; p.e <- e; p.st <- 0; p.wn <- 0;
+    $if (src.len() >= 3 && src[0] == 0xEF && src[1] == 0xBB && src[2] == 0xBF) { pos <- 3; }
+    $while (pos < src.len()) {
+        s <- pos; le <- pos;
+        $while (le < src.len() && src[le] != 10) { le += 1; }
+        pos <- le + 1;
+        ce <- le;
+        $if (ce > s && src[ce - 1] == 13) { ce -= 1; }
+        $if ((n + 1) * 4 > scratch.len()) { $ret cfg_fail(e, ERR_CFG_LIMIT_EXCEEDED, s); }
+        i <- s;
+        $while (i < ce && src[i] == ' ') { i += 1; }
+        cs <- i;
+        scratch[4 * n] <- s; scratch[4 * n + 1] <- cs; scratch[4 * n + 2] <- ce; scratch[4 * n + 3] <- i - s;
+        $if (i < ce && src[i] == 9) { $ret cfg_fail(e, ERR_CFG_YAML_SYNTAX, i); }
+        $if (i >= ce || src[i] == '#') { scratch[4 * n + 3] <- YAML_SKIP; }
+        $else $if (i == s && ce - s >= 3 && src[s] == '-' && src[s + 1] == '-' && src[s + 2] == '-' && (ce - s == 3 || src[s + 3] == ' ')) {
+            $if (docs > 0) { $ret cfg_fail(e, ERR_CFG_YAML_SYNTAX, s); }
+            $if (ce - s > 3) { $ret cfg_fail(e, ERR_CFG_UNSUPPORTED_FEATURE, s); }
+            docs += 1;
+            scratch[4 * n + 3] <- YAML_SKIP;
+        }
+        $else $if (i == s && ce - s >= 3 && src[s] == '.' && src[s + 1] == '.' && src[s + 2] == '.') { $break; }
+        $else { docs += 1; }
+        n += 1;
+    }
+    p.nl <- n;
+    root <- y_block(&p, 0xFFFFFFFF, 0);
+    $if (p.st != 0) { $ret p.st; }
+    $if (root == 0) { $ret cfg_fail(e, ERR_CFG_LIMIT_EXCEEDED, 0); }
+    $if (y_sig(&p) < p.nl) { $ret cfg_fail(e, ERR_CFG_YAML_SYNTAX, y_cs(&p, p.li)); }
+    d.root <- root;
+    $ret CFG_OK;
+}
+
+$fn:"y_is_int"(&[uint8] t) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 dg <- 0;
+    $var: uint64 c <- 0;
+    $if (t.len() > 0 && (t[0] == '+' || t[0] == '-')) { i <- 1; }
+    $if (i == 0 && t.len() > 2 && t[0] == '0' && (t[1] == 'x' || t[1] == 'o')) { $ret true; }
+    $while (i < t.len()) {
+        c <- t[i] as uint64;
+        $if (c < '0' || c > '9') { $ret false; }
+        dg += 1; i += 1;
+    }
+    $ret dg > 0;
+}
+
+# true when the text reads back as a string if written without quotes
+$fn:"y_plain_ok"(&[uint8] t) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $if (t.len() == 0 || t[0] == ' ' || t[t.len() - 1] == ' ' || t[t.len() - 1] == ':') { $ret false; }
+    $if (y_is_word(t, "~", "null", "Null") || cfg_bytes_eq(t, "NULL") || y_is_word(t, "true", "True", "TRUE") || y_is_word(t, "false", "False", "FALSE")) { $ret false; }
+    $if (y_is_int(t) || y_is_float(t)) { $ret false; }
+    c <- t[0] as uint64;
+    $if (c == '-' || c == '?' || c == ':' || c == ',' || c == '[' || c == ']' || c == '{' || c == '}' || c == '#' || c == '&' || c == '*' || c == '!' || c == '|' || c == '>' || c == '\'' || c == '"' || c == '%' || c == '@' || c == '`') { $ret false; }
+    $while (i < t.len()) {
+        c <- t[i] as uint64;
+        $if (c < 32 || c == 127) { $ret false; }
+        $if (c == ':' && i + 1 < t.len() && t[i + 1] == ' ') { $ret false; }
+        $if (c == '#' && i > 0 && t[i - 1] == ' ') { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"y_put_text"(&SerOut w, &[uint8] t) {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $if (y_plain_ok(t)) { ser_out_raw(w, t); $ret; }
+    ser_out_put(w, '"');
+    $while (i < t.len()) {
+        c <- t[i] as uint64;
+        $if (c == '"' || c == '\\') { ser_out_put(w, 92); ser_out_put(w, c); }
+        $else $if (c == 10) { ser_out_put(w, 92); ser_out_put(w, 'n'); }
+        $else $if (c == 9) { ser_out_put(w, 92); ser_out_put(w, 't'); }
+        $else $if (c == 13) { ser_out_put(w, 92); ser_out_put(w, 'r'); }
+        $else $if (c < 32 || c == 127) {
+            ser_out_raw(w, "\\x");
+            ser_out_put(w, '0' + (c >&s 4));
+            $if ((c & 15) < 10) { ser_out_put(w, '0' + (c & 15)); } $else { ser_out_put(w, 'A' + (c & 15) - 10); }
+        }
+        $else { ser_out_put(w, c); }
+        i += 1;
+    }
+    ser_out_put(w, '"');
+    $ret;
+}
+
+$fn:"y_put_indent"(&SerOut w, uint64 n) {
+    $var: uint64 i <- 0;
+    $while (i < n) { ser_out_put(w, ' '); i += 1; }
+    $ret;
+}
+
+# writes a scalar or an empty collection; false when n is a non empty collection
+$fn:"y_put_leaf"(&SerDoc d, uint64 n, &SerOut w) -> bool {
+    $var: uint64 k <- d.nodes[n].kind;
+    $if (k == SER_MAP) { $if (d.nodes[n].first != 0) { $ret false; } ser_out_raw(w, "{}"); $ret true; }
+    $if (k == SER_ARRAY) { $if (d.nodes[n].first != 0) { $ret false; } ser_out_raw(w, "[]"); $ret true; }
+    $if (k == SER_NULL) { ser_out_raw(w, "null"); }
+    $else $if (k == SER_TRUE) { ser_out_raw(w, "true"); }
+    $else $if (k == SER_FALSE) { ser_out_raw(w, "false"); }
+    $else $if (k == SER_INT) { ser_out_dec(w, d.nodes[n].a, (d.nodes[n].a as int64) < 0); }
+    $else $if (k == SER_UINT) { ser_out_dec(w, d.nodes[n].a, false); }
+    $else $if (k == SER_NUMTEXT) { ser_out_raw(w, ser_text(d, n)); }
+    $else $if (k == SER_STR) { y_put_text(w, ser_text(d, n)); }
+    $else { w.failed <- SER_ERR_UNSUPPORTED; }
+    $ret true;
+}
+
+$fn:"y_emit"(&SerDoc d, uint64 n, uint64 ind, uint64 first_inline, &SerOut w, uint64 depth) {
+    $var: uint64 c <- d.nodes[n].first;
+    $var: uint64 v <- 0;
+    $var: uint64 first <- first_inline;
+    $var: uint64 big <- 0;
+    $var: uint64 is_map <- (d.nodes[n].kind == SER_MAP) as uint64;
+    $if (depth > 64) { w.failed <- SER_ERR_DEPTH; $ret; }
+    $while (c != 0 && w.failed == 0) {
+        $if (first == 0) { y_put_indent(w, ind); }
+        first <- 0;
+        $if (is_map == 1) {
+            y_put_text(w, ser_text(d, c)); ser_out_put(w, ':');
+            v <- d.nodes[c].next;
+            c <- d.nodes[v].next;
+        } $else {
+            ser_out_put(w, '-');
+            v <- c;
+            c <- d.nodes[c].next;
+        }
+        big <- 0;
+        $if ((d.nodes[v].kind == SER_MAP || d.nodes[v].kind == SER_ARRAY) && d.nodes[v].first != 0) { big <- 1; }
+        $if (big == 1 && is_map == 1) {
+            ser_out_put(w, 10);
+            y_emit(d, v, ind + 2, 0, w, depth + 1);
+        } $else $if (big == 1) {
+            ser_out_put(w, ' ');
+            y_emit(d, v, ind + 2, 1, w, depth + 1);
+        } $else {
+            ser_out_put(w, ' ');
+            y_put_leaf(d, v, w);
+            ser_out_put(w, 10);
+        }
+    }
+    $ret;
+}
+
+$fn:"cfg_yaml_write"(&SerDoc d, &[uint8] out, &uint64 len) -> int64 {
+    $var: SerOut w;
+    w.out <- out; w.pos <- 0; w.failed <- 0;
+    *len <- 0;
+    $if (y_put_leaf(d, d.root, &w)) { ser_out_put(&w, 10); } $else { y_emit(d, d.root, 0, 0, &w, 0); }
+    $if (w.failed == SER_ERR_UNSUPPORTED) { $ret ERR_CFG_TYPE_MISMATCH; }
+    $if (w.failed != 0) { $ret ERR_CFG_LIMIT_EXCEEDED; }
+    *len <- w.pos;
+    $ret CFG_OK;
+}

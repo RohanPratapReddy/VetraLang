@@ -1,0 +1,26 @@
+$lang: 6;
+# npz.vtra : npz archives (a zip of .npy members, stored or deflated): find the member name.npy and decode its header; the member bytes land in the caller's buffer.
+$import: ../errors;
+$import: ../core;
+$import: ../models;
+$import: ../../archive_bundle;
+
+# loads the array `name` (without the .npy suffix) of the archive: the npy file into out, its header summary into r; *len the npy length.
+# Errors: ERR_BIN_BOUNDS_EXCEEDED (out too small, entry sizes above max_total), ERR_BIN_NPY_HEADER_INVALID, ERR_BIN_GROUP... not found as ERR_BIN_HDF5_GROUP_NOT_FOUND is not used: a missing member is ERR_BIN_BOUNDS_EXCEEDED
+$fn:"bf_npz_load"(&[uint8] npz, &[uint8] name, &[uint8] out, &BfNpy r, &uint64 len) -> int64 {
+    $var: ZipReader z; $var: ArcEntry e; $var: Arr[uint8:256] nb; $var: int64 st <- arc_zip_open(&z, npz, 4096, out.len(), 100000); $var: uint64 i <- 0; $var: bool same <- true;
+    $if (st != 0) { $ret ERR_BIN_NPY_HEADER_INVALID; }
+    $while (true) {
+        st <- arc_zip_next(&z, nb[0:256], &e);
+        $if (st == 1) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+        $if (st != 0) { $ret ERR_BIN_NPY_HEADER_INVALID; }
+        $if (e.kind == ARC_FILE && e.name_len == name.len() + 4 && nb[name.len()] == '.' && nb[name.len() + 1] == 'n' && nb[name.len() + 2] == 'p' && nb[name.len() + 3] == 'y') {
+            same <- true; i <- 0;
+            $while (i < name.len()) { $if (nb[i] != name[i]) { same <- false; } i += 1; }
+            $if (same) { $break; }
+        }
+    }
+    st <- arc_zip_extract(&z, &e, out, len);
+    $if (st != 0) { $ret ERR_BIN_NPY_HEADER_INVALID; }
+    $ret bf_npy_load(out[0:*len], r);
+}

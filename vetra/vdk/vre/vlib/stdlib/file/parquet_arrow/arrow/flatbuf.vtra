@@ -1,0 +1,83 @@
+$lang: 6;
+# flatbuf.vtra : FlatBuffers reader (bounds checked) and forward writer for the Arrow IPC messages.
+#   $struct:PaFr { b err }       reader over the whole buffer; positions are absolute; every access outside b sets err (ERR_PARQUET_ARROW_IPC_METADATA_INVALID) and yields zero
+#   pa_fr_u8 pa_fr_u16 pa_fr_u32 pa_fr_i32 pa_fr_i64(&PaFr r, uint64 at)      little endian reads
+#   pa_fr_field(&PaFr r, uint64 table, uint64 slot) -> uint64         absolute position of a table field, 0 when absent (vtable checked against the buffer)
+#   pa_fr_ref(&PaFr r, uint64 at) -> uint64                          position that the offset stored at `at` points to
+#   $struct:PaFb { b pos base err }     writer: tables, strings and offsets are placed forward; positions are measured from base for alignment
+#   pa_fb_pad pa_fb_put pa_fb_set pa_fb_table pa_fb_ref pa_fb_string
+$import: ../errors;
+
+$struct: PaFr { &[uint8] b; int64 err; }
+$fn:"pa_fr_fail"(&PaFr r) { r.err <- ERR_PARQUET_ARROW_IPC_METADATA_INVALID; }
+$fn:"pa_fr_get"(&PaFr r, uint64 at, uint64 n) -> uint64 {
+    $var: uint64 v <- 0; $var: uint64 i <- n;
+    $if (at > r.b.len() || n > r.b.len() - at) { pa_fr_fail(r); $ret 0; }
+    $while (i > 0) { i -= 1; v <- v * 256 + (r.b[at + i] as uint64); }
+    $ret v;
+}
+$fn:"pa_fr_u8"(&PaFr r, uint64 at) -> uint64 { $ret pa_fr_get(r, at, 1); }
+$fn:"pa_fr_u16"(&PaFr r, uint64 at) -> uint64 { $ret pa_fr_get(r, at, 2); }
+$fn:"pa_fr_u32"(&PaFr r, uint64 at) -> uint64 { $ret pa_fr_get(r, at, 4); }
+$fn:"pa_fr_i32"(&PaFr r, uint64 at) -> int64 {
+    $var: uint64 v <- pa_fr_get(r, at, 4);
+    $if (v >= 2147483648) { $ret (v as int64) - 4294967296; }
+    $ret v as int64;
+}
+$fn:"pa_fr_i64"(&PaFr r, uint64 at) -> int64 { $ret pa_fr_get(r, at, 8) as int64; }
+$fn:"pa_fr_field"(&PaFr r, uint64 table, uint64 slot) -> uint64 {
+    $var: int64 so <- pa_fr_i32(r, table); $var: uint64 vt <- 0; $var: uint64 vs <- 0; $var: uint64 off <- 0;
+    $if (r.err != 0) { $ret 0; }
+    $if (so > (table as int64) || so < (table as int64) - (r.b.len() as int64)) { pa_fr_fail(r); $ret 0; }
+    vt <- ((table as int64) - so) as uint64;
+    vs <- pa_fr_u16(r, vt);
+    $if (r.err != 0) { $ret 0; }
+    $if (4 + 2 * slot + 2 > vs) { $ret 0; }
+    off <- pa_fr_u16(r, vt + 4 + 2 * slot);
+    $if (off == 0 || r.err != 0) { $ret 0; }
+    $if (table + off > r.b.len()) { pa_fr_fail(r); $ret 0; }
+    $ret table + off;
+}
+$fn:"pa_fr_ref"(&PaFr r, uint64 at) -> uint64 {
+    $var: uint64 o <- pa_fr_u32(r, at);
+    $if (r.err != 0 || o == 0 || at + o > r.b.len()) { pa_fr_fail(r); $ret 0; }
+    $ret at + o;
+}
+
+$struct: PaFb { &[uint8] b; uint64 pos; uint64 base; int64 err; }
+$fn:"pa_fb_put"(&PaFb f, uint64 v, uint64 n) {
+    $var: uint64 i <- 0; $var: uint64 x <- v;
+    $if (f.pos + n > f.b.len()) { f.err <- ERR_PARQUET_ARROW_IO; $ret; }
+    $while (i < n) { f.b[f.pos + i] <- (x % 256) as uint8; x <- x // 256; i += 1; }
+    f.pos += n;
+}
+$fn:"pa_fb_set"(&PaFb f, uint64 at, uint64 v, uint64 n) {
+    $var: uint64 i <- 0; $var: uint64 x <- v;
+    $if (at + n > f.b.len()) { f.err <- ERR_PARQUET_ARROW_IO; $ret; }
+    $while (i < n) { f.b[at + i] <- (x % 256) as uint8; x <- x // 256; i += 1; }
+}
+$fn:"pa_fb_pad"(&PaFb f, uint64 align) { $while ((f.pos - f.base) % align != 0 && f.err == 0) { pa_fb_put(f, 0, 1); } }
+# vtable then table; voffs holds nslots field offsets inside the table (0 = absent); the table is zero filled and returned by position
+$fn:"pa_fb_table"(&PaFb f, uint64 nslots, uint64 tsize, uint64 align, &[uint64] voffs) -> uint64 {
+    $var: uint64 vpos <- 0; $var: uint64 tpos <- 0; $var: uint64 i <- 0;
+    pa_fb_pad(f, 2);
+    vpos <- f.pos;
+    pa_fb_put(f, 4 + 2 * nslots, 2); pa_fb_put(f, tsize, 2);
+    $while (i < nslots) { pa_fb_put(f, voffs[i], 2); i += 1; }
+    pa_fb_pad(f, align);
+    tpos <- f.pos;
+    pa_fb_put(f, tpos - vpos, 4);
+    i <- 4; $while (i < tsize) { pa_fb_put(f, 0, 1); i += 1; }
+    $ret tpos;
+}
+$fn:"pa_fb_ref"(&PaFb f, uint64 at, uint64 target) { pa_fb_set(f, at, target - at, 4); }
+$fn:"pa_fb_string"(&PaFb f, &[uint8] s) -> uint64 {
+    $var: uint64 p <- 0; $var: uint64 i <- 0;
+    pa_fb_pad(f, 4);
+    p <- f.pos;
+    pa_fb_put(f, s.len(), 4);
+    $while (i < s.len()) { pa_fb_put(f, s[i] as uint64, 1); i += 1; }
+    pa_fb_put(f, 0, 1);
+    pa_fb_pad(f, 4);
+    $ret p;
+}

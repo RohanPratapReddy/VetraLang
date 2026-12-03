@@ -1,0 +1,464 @@
+$lang: 6;
+# document.vtra : the PDF file as a table of objects (ISO 32000 sections 7.5 and 7.4): cross reference tables and streams (with /Prev chains, hybrid /XRefStm and a loop guard), object streams, repair by scanning, object loading and stream decoding.
+#   $struct:PdfDoc          caller buffers: offs, kind (0 absent, 1 at byte offset, 2 in object stream offs = stream number aux = index, 3 free), aux; work and work2 are scratch (work2 caches one decoded object stream)
+#   pdf_doc_init(&PdfDoc d, &[uint8] src, &[uint64] offs, &[uint64] kind, &[uint64] aux, &[uint8] work, &[uint8] work2)
+#   pdf_doc_open(&PdfDoc d) -> int64      header, startxref chain; when the chain is broken (bad offsets, loops, missing trailer) the file is repaired by scanning; d.repaired is 1 then
+#   pdf_obj_load(&PdfDoc d, uint64 num) -> int64    value span of object num in d.cur[d.cs : d.ce] (decrypting is separate); ERR_DOC_OBJECT_NOT_FOUND when absent or mismatching
+#   pdf_stream_decode(&PdfDoc d, uint64 num, &[uint8] dst, &uint64 len) -> int64   the fully filtered stream data in dst (work is scratch)
+#   pdf_stream_decode_cur(&PdfDoc d, &[uint8] dst, &uint64 len) -> int64   same for the object already loaded into d.cur
+#   pdf_trailer_get(&PdfDoc d, &[uint8] key, &uint64 vs, &uint64 ve) -> bool    value span of a key of the newest trailer inside d.src
+#   Limits: object numbers must be below offs.len() (ERR_DOC_RESOURCE_LIMIT_EXCEEDED), at most PDF_XREF_SECTIONS sections, nesting PDF_MAX_DEPTH.
+$import: ../errors;
+$import: ../core;
+$import: ./objects;
+$import: ./filters;
+$import: ./crypt;
+
+$const: uint64 PDF_XREF_SECTIONS <- 64;
+
+$struct:PdfDoc {
+    &[uint8] src;
+    &[uint64] offs;
+    &[uint64] kind;
+    &[uint64] aux;
+    uint64 size;
+    uint64 trailer_s;
+    uint64 trailer_e;
+    uint64 root;
+    &[uint8] cur;
+    uint64 cs;
+    uint64 ce;
+    uint64 cnum;
+    &[uint8] work;
+    &[uint8] work2;
+    uint64 cache_num;
+    uint64 repaired;
+    uint64 cmode;
+    uint64 keylen;
+    Arr[uint8:32] key;
+}
+
+$fn:"pdf_doc_init"(&PdfDoc d, &[uint8] src, &[uint64] offs, &[uint64] kind, &[uint64] aux, &[uint8] work, &[uint8] work2) {
+    $var: uint64 i <- 0;
+    d.src <- src; d.offs <- offs; d.kind <- kind; d.aux <- aux; d.work <- work; d.work2 <- work2; d.cur <- src;
+    d.size <- 0; d.trailer_s <- 0; d.trailer_e <- 0; d.root <- 0; d.cs <- 0; d.ce <- 0; d.cnum <- 0; d.cache_num <- 0; d.repaired <- 0; d.cmode <- 0; d.keylen <- 0;
+    $while (i < offs.len()) { offs[i] <- 0; kind[i] <- 0; aux[i] <- 0; i += 1; }
+    $ret;
+}
+$fn:"pdf_xref_set"(&PdfDoc d, uint64 n, uint64 k, uint64 off, uint64 ax) -> int64 {
+    $if (n >= d.offs.len()) { $ret ERR_DOC_RESOURCE_LIMIT_EXCEEDED; }
+    $if (d.kind[n] == 0) { d.kind[n] <- k; d.offs[n] <- off; d.aux[n] <- ax; }
+    $if (n + 1 > d.size) { d.size <- n + 1; }
+    $ret 0;
+}
+# ---- stream decoding -------------------------------------------------------------------------------------------------------------------
+$fn:"pdf_resolve_uint"(&PdfDoc d, &[uint8] b, uint64 vs, &uint64 out) -> bool {
+    $var: int64 v <- 0; $var: uint64 n <- 0; $var: uint64 g <- 0; $var: &[uint8] sc <- d.cur; $var: uint64 scs <- d.cs; $var: uint64 sce <- d.ce; $var: uint64 scn <- d.cnum; $var: bool ok <- false;
+    $if (pdf_int_at(b, vs, &v)) { $if (v < 0) { $ret false; } *out <- v as uint64; $ret true; }
+    $if (pdf_ref_at(b, vs, &n, &g)) {
+        $if (pdf_obj_load(d, n) == 0 && pdf_int_at(d.cur, d.cs, &v) && v >= 0) { *out <- v as uint64; ok <- true; }
+        d.cur <- sc; d.cs <- scs; d.ce <- sce; d.cnum <- scn;
+    }
+    $ret ok;
+}
+$fn:"pdf_find_endstream"(&[uint8] b, uint64 from) -> uint64 {
+    $var: uint64 i <- from;
+    $while (i + 9 <= b.len()) { $if (pd_starts(b, i, "endstream")) { $ret i; } i += 1; }
+    $ret b.len() + 1;
+}
+$fn:"pdf_stream_span"(&PdfDoc d, &uint64 ds, &uint64 de) -> int64 {
+    $var: &[uint8] b <- d.cur; $var: uint64 p <- pdf_skip(b, d.ce); $var: uint64 vs <- 0; $var: uint64 ve <- 0; $var: uint64 ln <- 0; $var: uint64 q <- 0; $var: bool good <- false; $var: uint64 e <- 0;
+    $if (!pd_starts(b, p, "stream")) { $ret ERR_DOC_OBJECT_NOT_FOUND; }
+    p += 6;
+    $if (p < b.len() && b[p] == 13) { p += 1; $if (p < b.len() && b[p] == 10) { p += 1; } }
+    $else $if (p < b.len() && b[p] == 10) { p += 1; }
+    $if (pdf_dict_get(b, d.cs, "Length", &vs, &ve) && pdf_resolve_uint(d, b, vs, &ln)) {
+        $if (ln <= b.len() && p + ln <= b.len()) {
+            q <- pdf_skip(b, p + ln);
+            $if (pd_starts(b, q, "endstream")) { good <- true; }
+        }
+    }
+    $if (good) { *ds <- p; *de <- p + ln; $ret 0; }
+    e <- pdf_find_endstream(b, p);
+    $if (e > b.len()) { $ret ERR_DOC_OBJECT_NOT_FOUND; }
+    $if (e > p && b[e - 1] == 10) { e -= 1; }
+    $if (e > p && b[e - 1] == 13) { e -= 1; }
+    *ds <- p; *de <- e;
+    $ret 0;
+}
+$fn:"pdf_parm_uint"(&[uint8] b, uint64 pd, &[uint8] key, uint64 dflt) -> uint64 {
+    $var: uint64 vs <- 0; $var: uint64 ve <- 0; $var: int64 v <- 0;
+    $if (pd == 0) { $ret dflt; }
+    $if (pdf_dict_get(b, pd, key, &vs, &ve) && pdf_int_at(b, vs, &v) && v >= 0) { $ret v as uint64; }
+    $ret dflt;
+}
+$fn:"pdf_apply_one"(&[uint8] b, uint64 name_at, uint64 parm_at, &[uint8] inp, &[uint8] outb, &uint64 len) -> int64 {
+    $var: int64 st <- 0; $var: uint64 n <- 0; $var: uint64 pr <- 0;
+    $if (pdf_name_is(b, name_at, "FlateDecode") || pdf_name_is(b, name_at, "Fl")) { st <- pdf_filter_flate(inp, outb, &n); }
+    $else $if (pdf_name_is(b, name_at, "LZWDecode") || pdf_name_is(b, name_at, "LZW")) { st <- pdf_filter_lzw(inp, outb, pdf_parm_uint(b, parm_at, "EarlyChange", 1), &n); }
+    $else $if (pdf_name_is(b, name_at, "ASCIIHexDecode") || pdf_name_is(b, name_at, "AHx")) { st <- pdf_filter_hex(inp, outb, &n); pr <- 1; }
+    $else $if (pdf_name_is(b, name_at, "ASCII85Decode") || pdf_name_is(b, name_at, "A85")) { st <- pdf_filter_ascii_eighty_five(inp, outb, &n); pr <- 1; }
+    $else $if (pdf_name_is(b, name_at, "RunLengthDecode") || pdf_name_is(b, name_at, "RL")) { st <- pdf_filter_run_length(inp, outb, &n); pr <- 1; }
+    $else { $ret ERR_DOC_UNSUPPORTED_FILTER; }
+    $if (st != 0) { $ret st; }
+    $if (pr == 0) {
+        st <- pdf_predictor_apply(outb[0:n], n, pdf_parm_uint(b, parm_at, "Predictor", 1), pdf_parm_uint(b, parm_at, "Colors", 1), pdf_parm_uint(b, parm_at, "BitsPerComponent", 8), pdf_parm_uint(b, parm_at, "Columns", 1), &n);
+        $if (st != 0) { $ret st; }
+    }
+    *len <- n;
+    $ret 0;
+}
+$fn:"pdf_stream_decode_cur"(&PdfDoc d, &[uint8] dst, &uint64 len) -> int64 {
+    $var: &[uint8] b <- d.cur; $var: uint64 ds <- 0; $var: uint64 de <- 0; $var: int64 st <- 0; $var: uint64 vs <- 0; $var: uint64 ve <- 0;
+    $var: Arr[uint64:8] fn; $var: Arr[uint64:8] fp; $var: uint64 k <- 0; $var: uint64 i <- 0; $var: uint64 p <- 0; $var: uint64 e <- 0; $var: uint64 ps <- 0; $var: uint64 pe <- 0;
+    $var: bool have_p <- false; $var: uint64 ln <- 0; $var: &[uint8] inp <- b; $var: &[uint8] outb <- dst; $var: uint64 j <- 0;
+    st <- pdf_stream_span(d, &ds, &de);
+    $if (st != 0) { $ret st; }
+    inp <- b[ds:de];
+    $if (d.cmode != 0) {
+        $if (de - ds > dst.len()) { $ret ERR_DOC_RESOURCE_LIMIT_EXCEEDED; }
+        j <- 0;
+        $while (j < de - ds) { dst[j] <- b[ds + j]; j += 1; }
+        st <- pdf_crypt_stream(d.cmode, d.key[0:d.keylen], d.cnum, d.aux[d.cnum], dst[0:de - ds], &ln);
+        $if (st != 0) { $ret st; }
+        inp <- dst[0:ln];
+    }
+    $if (pdf_dict_get(b, d.cs, "Filter", &vs, &ve)) {
+        $if (b[vs] == '/') { fn[0] <- vs; k <- 1; }
+        $else $if (b[vs] == '[') {
+            p <- pdf_skip(b, vs + 1);
+            $while (p < ve && b[p] == '/') {
+                $if (k >= 8) { $ret ERR_DOC_RESOURCE_LIMIT_EXCEEDED; }
+                fn[k] <- p; k += 1;
+                $if (pdf_value_end(b, p, 1, &e) != 0) { $ret ERR_DOC_INVALID_PDF_HEADER; }
+                p <- pdf_skip(b, e);
+            }
+        }
+        $else { $ret ERR_DOC_INVALID_PDF_HEADER; }
+    }
+    i <- 0;
+    $while (i < 8) { fp[i] <- 0; i += 1; }
+    have_p <- pdf_dict_get(b, d.cs, "DecodeParms", &ps, &pe);
+    $if (!have_p) { have_p <- pdf_dict_get(b, d.cs, "DP", &ps, &pe); }
+    $if (have_p) {
+        $if (b[ps] == '<') { fp[0] <- ps; }
+        $else $if (b[ps] == '[') {
+            p <- pdf_skip(b, ps + 1); i <- 0;
+            $while (p < pe && b[p] != ']' && i < 8) {
+                $if (b[p] == '<') { fp[i] <- p; }
+                $if (pdf_value_end(b, p, 1, &e) != 0) { $ret ERR_DOC_INVALID_PDF_HEADER; }
+                p <- pdf_skip(b, e); i += 1;
+            }
+        }
+    }
+    $if (k == 0) {
+        $if (inp.len() > dst.len()) { $ret ERR_DOC_RESOURCE_LIMIT_EXCEEDED; }
+        i <- 0;
+        $while (i < inp.len()) { dst[i] <- inp[i]; i += 1; }
+        *len <- inp.len(); $ret 0;
+    }
+    i <- 0;
+    $while (i < k) {
+        $if ((k - 1 - i) % 2 == 0) { outb <- dst; } $else { outb <- d.work; }
+        st <- pdf_apply_one(b, fn[i], fp[i], inp, outb, &ln);
+        $if (st != 0) { $ret st; }
+        inp <- outb[0:ln];
+        i += 1;
+    }
+    *len <- ln;
+    $ret 0;
+}
+# ---- object loading --------------------------------------------------------------------------------------------------------------------
+$fn:"pdf_objstm_load"(&PdfDoc d, uint64 stm, uint64 index, uint64 num) -> int64 {
+    $var: uint64 vs <- 0; $var: uint64 ve <- 0; $var: uint64 cnt <- 0; $var: uint64 first <- 0; $var: uint64 len <- 0; $var: int64 st <- 0;
+    $var: &[uint8] w <- d.work2; $var: uint64 p <- 0; $var: uint64 i <- 0; $var: uint64 on <- 0; $var: uint64 oo <- 0; $var: uint64 e <- 0; $var: int64 t <- 0; $var: uint64 nx <- 0;
+    $if (d.cache_num != stm) {
+        st <- pdf_obj_load(d, stm);
+        $if (st != 0) { $ret st; }
+        $if (!pdf_dict_get(d.cur, d.cs, "N", &vs, &ve) || !pdf_int_at(d.cur, vs, &t) || t < 0) { $ret ERR_DOC_OBJECT_NOT_FOUND; }
+        st <- pdf_stream_decode_cur(d, w, &len);
+        $if (st != 0) { $ret st; }
+        d.cache_num <- 0;
+        $if (len < w.len()) { w <- w[0:len]; }
+        # keep the decoded length: the slice of the cached stream is rebuilt below from aux of the stream number
+        d.aux[stm] <- len;
+        d.cache_num <- stm;
+    }
+    st <- pdf_obj_load_plain(d, stm);
+    $if (st != 0) { $ret st; }
+    $if (!pdf_dict_get(d.cur, d.cs, "N", &vs, &ve) || !pdf_int_at(d.cur, vs, &t) || t < 0) { $ret ERR_DOC_OBJECT_NOT_FOUND; }
+    cnt <- t as uint64;
+    $if (!pdf_dict_get(d.cur, d.cs, "First", &vs, &ve) || !pdf_int_at(d.cur, vs, &t) || t < 0) { $ret ERR_DOC_OBJECT_NOT_FOUND; }
+    first <- t as uint64;
+    len <- d.aux[stm];
+    w <- d.work2[0:len];
+    $if (index >= cnt || first > len) { $ret ERR_DOC_OBJECT_NOT_FOUND; }
+    p <- 0; i <- 0;
+    $while (i <= index) {
+        p <- pdf_skip(w, p);
+        $if (!pdf_uint_at(w, p, &on, &e)) { $ret ERR_DOC_OBJECT_NOT_FOUND; }
+        p <- pdf_skip(w, e);
+        $if (!pdf_uint_at(w, p, &oo, &e)) { $ret ERR_DOC_OBJECT_NOT_FOUND; }
+        p <- e; i += 1;
+    }
+    $if (on != num) { $ret ERR_DOC_OBJECT_NOT_FOUND; }
+    nx <- first + oo;
+    $if (nx >= len) { $ret ERR_DOC_OBJECT_NOT_FOUND; }
+    nx <- pdf_skip(w, nx);
+    $if (pdf_value_end(w, nx, 0, &e) != 0) { $ret ERR_DOC_INVALID_PDF_HEADER; }
+    d.cur <- w; d.cs <- nx; d.ce <- e; d.cnum <- num;
+    $ret 0;
+}
+$fn:"pdf_obj_load_plain"(&PdfDoc d, uint64 num) -> int64 {
+    $var: uint64 p <- 0; $var: uint64 n <- 0; $var: uint64 g <- 0; $var: uint64 e <- 0; $var: &[uint8] b <- d.src;
+    $if (num >= d.offs.len() || d.kind[num] != 1) { $ret ERR_DOC_OBJECT_NOT_FOUND; }
+    p <- d.offs[num];
+    $if (p >= b.len()) { $ret ERR_DOC_OBJECT_NOT_FOUND; }
+    $if (!pdf_uint_at(b, p, &n, &e) || n != num) { $ret ERR_DOC_OBJECT_NOT_FOUND; }
+    p <- pdf_skip(b, e);
+    $if (!pdf_uint_at(b, p, &g, &e)) { $ret ERR_DOC_OBJECT_NOT_FOUND; }
+    p <- pdf_skip(b, e);
+    $if (!pd_starts(b, p, "obj")) { $ret ERR_DOC_OBJECT_NOT_FOUND; }
+    p <- pdf_skip(b, p + 3);
+    $if (pdf_value_end(b, p, 0, &e) != 0) { $ret ERR_DOC_INVALID_PDF_HEADER; }
+    d.cur <- b; d.cs <- p; d.ce <- e; d.cnum <- num;
+    $ret 0;
+}
+$fn:"pdf_obj_load"(&PdfDoc d, uint64 num) -> int64 {
+    $if (num >= d.offs.len()) { $ret ERR_DOC_OBJECT_NOT_FOUND; }
+    $if (d.kind[num] == 1) { $ret pdf_obj_load_plain(d, num); }
+    $if (d.kind[num] == 2) { $ret pdf_objstm_load(d, d.offs[num], d.aux[num], num); }
+    $ret ERR_DOC_OBJECT_NOT_FOUND;
+}
+$fn:"pdf_stream_decode"(&PdfDoc d, uint64 num, &[uint8] dst, &uint64 len) -> int64 {
+    $var: int64 st <- pdf_obj_load(d, num);
+    $if (st != 0) { $ret st; }
+    $ret pdf_stream_decode_cur(d, dst, len);
+}
+# ---- cross reference loading -----------------------------------------------------------------------------------------------------------
+$fn:"pdf_trailer_note"(&PdfDoc d, uint64 ts, uint64 te, bool first) {
+    $var: uint64 vs <- 0; $var: uint64 ve <- 0; $var: uint64 n <- 0; $var: uint64 g <- 0;
+    $if (first) { d.trailer_s <- ts; d.trailer_e <- te; }
+    $if (d.root == 0 && pdf_dict_get(d.src, ts, "Root", &vs, &ve) && pdf_ref_at(d.src, vs, &n, &g)) { d.root <- n; }
+    $ret;
+}
+$fn:"pdf_xref_table"(&PdfDoc d, uint64 at, bool first, &uint64 prev, &uint64 stm) -> int64 {
+    $var: &[uint8] b <- d.src; $var: uint64 p <- pdf_skip(b, at + 4); $var: uint64 s <- 0; $var: uint64 c <- 0; $var: uint64 e <- 0; $var: uint64 k <- 0;
+    $var: uint64 off <- 0; $var: uint64 gen <- 0; $var: int64 st <- 0; $var: int64 v <- 0; $var: uint64 vs <- 0; $var: uint64 ve <- 0; $var: uint64 te <- 0;
+    *prev <- 0; *stm <- 0;
+    $while (true) {
+        p <- pdf_skip(b, p);
+        $if (pd_starts(b, p, "trailer")) { $break; }
+        $if (!pdf_uint_at(b, p, &s, &e)) { $ret ERR_DOC_INVALID_PDF_HEADER; }
+        p <- pdf_skip(b, e);
+        $if (!pdf_uint_at(b, p, &c, &e)) { $ret ERR_DOC_INVALID_PDF_HEADER; }
+        p <- e;
+        $if (c > d.offs.len() || s > d.offs.len() || s + c > d.offs.len()) { $ret ERR_DOC_RESOURCE_LIMIT_EXCEEDED; }
+        k <- 0;
+        $while (k < c) {
+            p <- pdf_skip(b, p);
+            $if (!pdf_uint_at(b, p, &off, &e)) { $ret ERR_DOC_INVALID_PDF_HEADER; }
+            p <- pdf_skip(b, e);
+            $if (!pdf_uint_at(b, p, &gen, &e)) { $ret ERR_DOC_INVALID_PDF_HEADER; }
+            p <- pdf_skip(b, e);
+            $if (p >= b.len() || (b[p] != 'n' && b[p] != 'f')) { $ret ERR_DOC_INVALID_PDF_HEADER; }
+            $if (b[p] == 'n' && off != 0) { st <- pdf_xref_set(d, s + k, 1, off, gen); } $else { st <- pdf_xref_set(d, s + k, 3, 0, 0); }
+            $if (st != 0) { $ret st; }
+            p += 1; k += 1;
+        }
+    }
+    p <- pdf_skip(b, p + 7);
+    $if (pdf_value_end(b, p, 0, &te) != 0) { $ret ERR_DOC_INVALID_PDF_HEADER; }
+    pdf_trailer_note(d, p, te, first);
+    $if (pdf_dict_get(b, p, "Size", &vs, &ve) && pdf_int_at(b, vs, &v) && v > 0 && (v as uint64) > d.size && (v as uint64) <= d.offs.len()) { d.size <- v as uint64; }
+    $if (pdf_dict_get(b, p, "XRefStm", &vs, &ve) && pdf_int_at(b, vs, &v) && v > 0) { *stm <- v as uint64; }
+    $if (pdf_dict_get(b, p, "Prev", &vs, &ve) && pdf_int_at(b, vs, &v) && v > 0) { *prev <- v as uint64; }
+    $ret 0;
+}
+$fn:"pdf_be_field"(&[uint8] b, uint64 p, uint64 w) -> uint64 {
+    $var: uint64 v <- 0; $var: uint64 i <- 0;
+    $while (i < w) { v <- v * 256 + (b[p + i] as uint64); i += 1; }
+    $ret v;
+}
+$fn:"pdf_xref_stream"(&PdfDoc d, uint64 at, bool first, &uint64 prev) -> int64 {
+    $var: &[uint8] b <- d.src; $var: uint64 p <- pdf_skip(b, at); $var: uint64 n <- 0; $var: uint64 e <- 0; $var: uint64 vs <- 0; $var: uint64 ve <- 0; $var: int64 st <- 0; $var: int64 v <- 0;
+    $var: Arr[uint64:3] w; $var: Arr[uint64:32] idx; $var: uint64 ni <- 0; $var: uint64 rl <- 0; $var: uint64 len <- 0; $var: uint64 row <- 0; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 q <- 0;
+    $var: uint64 t <- 0; $var: uint64 f2 <- 0; $var: uint64 f3 <- 0; $var: uint64 num <- 0; $var: uint64 cnt <- 0; $var: uint64 g <- 0;
+    *prev <- 0;
+    $if (!pdf_uint_at(b, p, &n, &e)) { $ret ERR_DOC_INVALID_PDF_HEADER; }
+    p <- pdf_skip(b, e);
+    $if (!pdf_uint_at(b, p, &g, &e)) { $ret ERR_DOC_INVALID_PDF_HEADER; }
+    p <- pdf_skip(b, e);
+    $if (!pd_starts(b, p, "obj")) { $ret ERR_DOC_INVALID_PDF_HEADER; }
+    p <- pdf_skip(b, p + 3);
+    $if (pdf_value_end(b, p, 0, &e) != 0) { $ret ERR_DOC_INVALID_PDF_HEADER; }
+    $if (!pdf_dict_get(b, p, "W", &vs, &ve) || b[vs] != '[') { $ret ERR_DOC_INVALID_PDF_HEADER; }
+    q <- pdf_skip(b, vs + 1); i <- 0;
+    $while (i < 3) {
+        $if (!pdf_int_at(b, q, &v) || v < 0 || v > 8) { $ret ERR_DOC_INVALID_PDF_HEADER; }
+        w[i] <- v as uint64;
+        $if (pdf_value_end(b, q, 1, &g) != 0) { $ret ERR_DOC_INVALID_PDF_HEADER; }
+        q <- pdf_skip(b, g); i += 1;
+    }
+    rl <- w[0] + w[1] + w[2];
+    $if (rl == 0) { $ret ERR_DOC_INVALID_PDF_HEADER; }
+    $if (pdf_dict_get(b, p, "Index", &vs, &ve) && b[vs] == '[') {
+        q <- pdf_skip(b, vs + 1);
+        $while (q < ve && b[q] != ']' && ni < 32) {
+            $if (!pdf_int_at(b, q, &v) || v < 0) { $ret ERR_DOC_INVALID_PDF_HEADER; }
+            idx[ni] <- v as uint64; ni += 1;
+            $if (pdf_value_end(b, q, 1, &g) != 0) { $ret ERR_DOC_INVALID_PDF_HEADER; }
+            q <- pdf_skip(b, g);
+        }
+    } $else {
+        $if (!pdf_dict_get(b, p, "Size", &vs, &ve) || !pdf_int_at(b, vs, &v) || v < 0) { $ret ERR_DOC_INVALID_PDF_HEADER; }
+        idx[0] <- 0; idx[1] <- v as uint64; ni <- 2;
+    }
+    d.cur <- b; d.cs <- p; d.ce <- e; d.cnum <- n;
+    st <- pdf_stream_decode_cur(d, d.work2, &len);
+    d.cache_num <- 0;
+    $if (st != 0) { $ret st; }
+    row <- 0; i <- 0;
+    $while (i + 1 < ni) {
+        num <- idx[i]; cnt <- idx[i + 1];
+        $if (num + cnt > d.offs.len()) { $ret ERR_DOC_RESOURCE_LIMIT_EXCEEDED; }
+        j <- 0;
+        $while (j < cnt) {
+            $if ((row + 1) * rl > len) { $ret ERR_DOC_INVALID_PDF_HEADER; }
+            q <- row * rl;
+            t <- 1;
+            $if (w[0] > 0) { t <- pdf_be_field(d.work2, q, w[0]); }
+            f2 <- pdf_be_field(d.work2, q + w[0], w[1]);
+            f3 <- pdf_be_field(d.work2, q + w[0] + w[1], w[2]);
+            $if (t == 1) { st <- pdf_xref_set(d, num + j, 1, f2, f3); }
+            $else $if (t == 2) { st <- pdf_xref_set(d, num + j, 2, f2, f3); }
+            $else { st <- pdf_xref_set(d, num + j, 3, 0, 0); }
+            $if (st != 0) { $ret st; }
+            row += 1; j += 1;
+        }
+        i += 2;
+    }
+    pdf_trailer_note(d, p, e, first);
+    $if (pdf_dict_get(b, p, "Size", &vs, &ve) && pdf_int_at(b, vs, &v) && v > 0 && (v as uint64) > d.size && (v as uint64) <= d.offs.len()) { d.size <- v as uint64; }
+    $if (pdf_dict_get(b, p, "Prev", &vs, &ve) && pdf_int_at(b, vs, &v) && v > 0) { *prev <- v as uint64; }
+    $ret 0;
+}
+$fn:"pdf_xref_chain"(&PdfDoc d, uint64 start) -> int64 {
+    $var: uint64 at <- start; $var: uint64 sec <- 0; $var: Arr[uint64:64] seen; $var: uint64 prev <- 0; $var: uint64 stm <- 0; $var: int64 st <- 0; $var: uint64 i <- 0; $var: uint64 p <- 0; $var: uint64 pp <- 0;
+    $var: &[uint8] b <- d.src;
+    $while (at != 0) {
+        $if (sec >= PDF_XREF_SECTIONS) { $ret ERR_DOC_INVALID_PDF_HEADER; }
+        i <- 0;
+        $while (i < sec) { $if (seen[i] == at) { $ret ERR_DOC_INVALID_PDF_HEADER; } i += 1; }
+        seen[sec] <- at;
+        $if (at >= b.len()) { $ret ERR_DOC_INVALID_PDF_HEADER; }
+        p <- pdf_skip(b, at);
+        $if (pd_starts(b, p, "xref")) {
+            st <- pdf_xref_table(d, p, sec == 0, &prev, &stm);
+            $if (st != 0) { $ret st; }
+            $if (stm != 0 && stm < b.len()) {
+                st <- pdf_xref_stream(d, stm, false, &pp);
+                $if (st != 0) { $ret st; }
+            }
+        } $else {
+            st <- pdf_xref_stream(d, p, sec == 0, &prev);
+            $if (st != 0) { $ret st; }
+        }
+        at <- prev; sec += 1;
+    }
+    $ret 0;
+}
+# ---- repair ---------------------------------------------------------------------------------------------------------------------------
+$fn:"pdf_repair_scan"(&PdfDoc d) -> int64 {
+    $var: &[uint8] b <- d.src; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 n <- 0; $var: uint64 g <- 0; $var: uint64 e <- 0; $var: uint64 p <- 0; $var: uint64 q <- 0;
+    $var: uint64 te <- 0; $var: uint64 vs <- 0; $var: uint64 ve <- 0; $var: uint64 found <- 0; $var: int64 st <- 0; $var: uint64 ln <- 0; $var: uint64 k <- 0; $var: uint64 on <- 0; $var: uint64 oo <- 0; $var: int64 t <- 0;
+    $var: uint64 cnt <- 0; $var: uint64 x <- 0;
+    d.size <- 0; d.root <- 0; d.trailer_s <- 0; d.trailer_e <- 0; d.cache_num <- 0;
+    i <- 0;
+    $while (i < d.offs.len()) { d.offs[i] <- 0; d.kind[i] <- 0; d.aux[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < b.len()) {
+        $if ((i == 0 || pdf_is_ws(b[i - 1] as uint64)) && b[i] >= '0' && b[i] <= '9') {
+            $if (pdf_uint_at(b, i, &n, &e)) {
+                p <- pdf_skip(b, e);
+                $if (p > e && pdf_uint_at(b, p, &g, &q)) {
+                    p <- pdf_skip(b, q);
+                    $if (p > q && pd_starts(b, p, "obj") && (p + 3 >= b.len() || pdf_is_ws(b[p + 3] as uint64) || pdf_is_delim(b[p + 3] as uint64))) {
+                        $if (n < d.offs.len()) { d.kind[n] <- 1; d.offs[n] <- i; $if (n + 1 > d.size) { d.size <- n + 1; } found += 1; }
+                        i <- p + 3; $continue;
+                    }
+                }
+                i <- e; $continue;
+            }
+        }
+        $if (b[i] == 't' && pd_starts(b, i, "trailer")) {
+            p <- pdf_skip(b, i + 7);
+            $if (p + 1 < b.len() && b[p] == '<' && pdf_value_end(b, p, 0, &te) == 0 && pdf_dict_get(b, p, "Root", &vs, &ve)) {
+                d.trailer_s <- p; d.trailer_e <- te; d.root <- 0;
+                $if (pdf_ref_at(b, vs, &n, &g)) { d.root <- n; }
+            }
+            i += 7; $continue;
+        }
+        i += 1;
+    }
+    $if (found == 0) { $ret ERR_DOC_INVALID_PDF_HEADER; }
+    # object streams and cross reference streams: every object that holds a /Type /ObjStm gives its members; a /Type /XRef dictionary or a /Root holder is a trailer
+    n <- 1;
+    $while (n < d.size) {
+        $if (d.kind[n] == 1 && pdf_obj_load_plain(d, n) == 0 && d.cs + 1 < d.cur.len() && d.cur[d.cs] == '<') {
+            $if (pdf_dict_get(d.cur, d.cs, "Root", &vs, &ve) && pdf_dict_get(d.cur, d.cs, "Type", &x, &ve) && pdf_name_is(d.cur, x, "XRef")) {
+                d.trailer_s <- d.cs; d.trailer_e <- d.ce;
+                $if (pdf_ref_at(d.cur, vs, &g, &q)) { d.root <- g; }
+            }
+            $if (pdf_dict_get(d.cur, d.cs, "Type", &vs, &ve) && pdf_name_is(d.cur, vs, "ObjStm")) {
+                $if (pdf_objstm_register(d, n) != 0) { }
+            }
+        }
+        n += 1;
+    }
+    $if (d.root == 0 || d.root >= d.offs.len() || d.kind[d.root] == 0) {
+        d.root <- 0; n <- 1;
+        $while (n < d.size) {
+            $if (d.kind[n] != 0 && pdf_obj_load(d, n) == 0 && d.cs + 1 < d.cur.len() && d.cur[d.cs] == '<' && pdf_dict_get(d.cur, d.cs, "Type", &vs, &ve) && pdf_name_is(d.cur, vs, "Catalog")) { d.root <- n; $break; }
+            n += 1;
+        }
+    }
+    $if (d.root == 0) { $ret ERR_DOC_OBJECT_NOT_FOUND; }
+    d.repaired <- 1;
+    $ret 0;
+}
+# registers the members of an object stream whose number is stm (loaded in d.cur) when they are not known yet
+$fn:"pdf_objstm_register"(&PdfDoc d, uint64 stm) -> int64 {
+    $var: uint64 vs <- 0; $var: uint64 ve <- 0; $var: int64 t <- 0; $var: uint64 cnt <- 0; $var: uint64 len <- 0; $var: int64 st <- 0; $var: uint64 i <- 0; $var: uint64 p <- 0; $var: uint64 e <- 0;
+    $var: uint64 on <- 0; $var: uint64 oo <- 0; $var: &[uint8] w <- d.work2;
+    $if (!pdf_dict_get(d.cur, d.cs, "N", &vs, &ve) || !pdf_int_at(d.cur, vs, &t) || t < 0) { $ret ERR_DOC_OBJECT_NOT_FOUND; }
+    cnt <- t as uint64;
+    st <- pdf_stream_decode_cur(d, d.work2, &len);
+    d.cache_num <- 0;
+    $if (st != 0) { $ret st; }
+    w <- d.work2[0:len];
+    $while (i < cnt) {
+        p <- pdf_skip(w, p);
+        $if (!pdf_uint_at(w, p, &on, &e)) { $ret ERR_DOC_OBJECT_NOT_FOUND; }
+        p <- pdf_skip(w, e);
+        $if (!pdf_uint_at(w, p, &oo, &e)) { $ret ERR_DOC_OBJECT_NOT_FOUND; }
+        p <- e;
+        $if (on < d.offs.len() && d.kind[on] == 0) { d.kind[on] <- 2; d.offs[on] <- stm; d.aux[on] <- i; $if (on + 1 > d.size) { d.size <- on + 1; } }
+        i += 1;
+    }
+    $ret 0;
+}
+$fn:"pdf_doc_open"(&PdfDoc d) -> int64 {
+    $var: uint64 ver <- 0; $var: uint64 sx <- 0; $var: int64 st <- pd_header(d.src, &ver);
+    $if (st != 0) { $ret st; }
+    st <- pd_startxref(d.src, &sx);
+    $if (st == 0) { st <- pdf_xref_chain(d, sx); }
+    $if (st == 0 && (d.root == 0 || d.root >= d.offs.len() || d.kind[d.root] == 0 || d.kind[d.root] == 3)) { st <- ERR_DOC_OBJECT_NOT_FOUND; }
+    $if (st == 0 && pdf_obj_load(d, d.root) != 0) { st <- ERR_DOC_OBJECT_NOT_FOUND; }
+    $if (st != 0) { $ret pdf_repair_scan(d); }
+    $ret 0;
+}
+$fn:"pdf_trailer_get"(&PdfDoc d, &[uint8] key, &uint64 vs, &uint64 ve) -> bool {
+    $if (d.trailer_e == 0) { $ret false; }
+    $ret pdf_dict_get(d.src, d.trailer_s, key, vs, ve);
+}

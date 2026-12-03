@@ -1,0 +1,151 @@
+$lang: 6;
+# write.vtra : serializer and tree queries (doc sections 5 and 6).
+#   xml_write(&XDoc d, uint64 node, uint64 mode, &[uint8] out, &uint64 len) -> int64
+#       serializes the children of node (the document node 1 for everything) or, for an element, the element itself; text escapes & < >, attribute values escape & < " and
+#       tab and line feed as references; XML_STRICT writes empty elements as `<a/>`, CDATA as sections, comments and processing instructions as they are;
+#       XML_HTML writes void elements without end tag, script and style content unescaped. ERR_XML_HTML_SIZE_LIMIT when out is too small.
+#   xml_attr(&XDoc d, uint64 n, &[uint8] name) -> uint64      the attribute record index, 0 when absent; xml_attr_value(&XDoc d, uint64 a) -> &[uint8]
+#   xml_child(&XDoc d, uint64 n, &[uint8] name) -> uint64     first child element of that name, 0 when none
+#   xml_text_content(&XDoc d, uint64 n, &[uint8] out) -> int64    the concatenated text and CDATA of the subtree, its length, or ERR_XML_HTML_SIZE_LIMIT
+
+$import: ./common;
+
+$struct:XOut {
+    &[uint8] out;
+    uint64 pos;
+    uint64 failed;
+}
+
+$fn:"xo_put"(&XOut w, uint64 c) {
+    $if (w.pos < w.out.len()) { w.out[w.pos] <- c as uint8; w.pos += 1; } $else { w.failed <- 1; }
+    $ret;
+}
+
+$fn:"xo_raw"(&XOut w, &[uint8] s) {
+    $var: uint64 i <- 0;
+    $while (i < s.len()) { xo_put(w, s[i] as uint64); i += 1; }
+    $ret;
+}
+
+$fn:"xo_esc"(&XOut w, &[uint8] s, uint64 attr) {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $while (i < s.len()) {
+        c <- s[i] as uint64;
+        $if (c == '&') { xo_raw(w, "&amp;"); }
+        $else $if (c == '<') { xo_raw(w, "&lt;"); }
+        $else $if (c == '>' && attr == 0) { xo_raw(w, "&gt;"); }
+        $else $if (c == '"' && attr == 1) { xo_raw(w, "&quot;"); }
+        $else $if (c == 10 && attr == 1) { xo_raw(w, "&#10;"); }
+        $else $if (c == 9 && attr == 1) { xo_raw(w, "&#9;"); }
+        $else { xo_put(w, c); }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"xw_is_void"(&[uint8] nm) -> bool {
+    $var: uint64 i <- 0;
+    $ret xw_eq(nm, "br") || xw_eq(nm, "hr") || xw_eq(nm, "img") || xw_eq(nm, "input") || xw_eq(nm, "meta") || xw_eq(nm, "link") || xw_eq(nm, "area")
+        || xw_eq(nm, "base") || xw_eq(nm, "col") || xw_eq(nm, "embed") || xw_eq(nm, "source") || xw_eq(nm, "track") || xw_eq(nm, "wbr") || xw_eq(nm, "param");
+}
+
+$fn:"xw_eq"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len() != b.len()) { $ret false; }
+    $while (i < a.len()) {
+        $if (a[i] != b[i]) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"xw_node"(&XDoc d, uint64 n, uint64 mode, &XOut w, uint64 raw, uint64 depth) {
+    $var: uint64 k <- d.nodes[n].kind;
+    $var: uint64 c <- 0;
+    $var: uint64 a <- 0;
+    $var: &[uint8] nm <- xml_name(d, n);
+    $var: uint64 rawc <- 0;
+    $if (depth > d.max_depth + 1) { w.failed <- 1; $ret; }
+    $if (k == XML_TEXT) { $if (raw == 1) { xo_raw(w, xml_text_of(d, n)); } $else { xo_esc(w, xml_text_of(d, n), 0); } }
+    $else $if (k == XML_COMMENT) { xo_raw(w, "<!--"); xo_raw(w, xml_text_of(d, n)); xo_raw(w, "-->"); }
+    $else $if (k == XML_CDATA) { xo_raw(w, "<![CDATA["); xo_raw(w, xml_text_of(d, n)); xo_raw(w, "]]>"); }
+    $else $if (k == XML_PI) {
+        xo_raw(w, "<?"); xo_raw(w, nm);
+        $if (d.nodes[n].text_len > 0) { xo_put(w, ' '); xo_raw(w, xml_text_of(d, n)); }
+        xo_raw(w, "?>");
+    }
+    $else $if (k == XML_DOCTYPE) { xo_raw(w, "<!DOCTYPE "); xo_raw(w, xml_text_of(d, n)); xo_put(w, '>'); }
+    $else $if (k == XML_ELEMENT) {
+        xo_put(w, '<'); xo_raw(w, nm);
+        a <- d.nodes[n].attrs;
+        $while (a != 0) {
+            xo_put(w, ' ');
+            xo_raw(w, d.arena[d.attrs[a].name_off:d.attrs[a].name_off + d.attrs[a].name_len]);
+            xo_raw(w, "=\"");
+            xo_esc(w, d.arena[d.attrs[a].val_off:d.attrs[a].val_off + d.attrs[a].val_len], 1);
+            xo_put(w, '"');
+            a <- d.attrs[a].next;
+        }
+        $if (mode == XML_HTML && xw_is_void(nm)) { xo_put(w, '>'); $ret; }
+        $if (d.nodes[n].first == 0 && mode == XML_STRICT) { xo_raw(w, "/>"); $ret; }
+        xo_put(w, '>');
+        rawc <- (mode == XML_HTML && (xw_eq(nm, "script") || xw_eq(nm, "style"))) as uint64;
+        c <- d.nodes[n].first;
+        $while (c != 0 && w.failed == 0) { xw_node(d, c, mode, w, rawc, depth + 1); c <- d.nodes[c].next; }
+        xo_raw(w, "</"); xo_raw(w, nm); xo_put(w, '>');
+    }
+    $else {
+        c <- d.nodes[n].first;
+        $while (c != 0 && w.failed == 0) { xw_node(d, c, mode, w, 0, depth + 1); c <- d.nodes[c].next; }
+    }
+    $ret;
+}
+
+$fn:"xml_write"(&XDoc d, uint64 node, uint64 mode, &[uint8] out, &uint64 len) -> int64 {
+    $var: XOut w;
+    w.out <- out; w.pos <- 0; w.failed <- 0;
+    *len <- 0;
+    xw_node(d, node, mode, &w, 0, 0);
+    $if (w.failed != 0) { $ret ERR_XML_HTML_SIZE_LIMIT; }
+    *len <- w.pos;
+    $ret XML_OK;
+}
+
+$fn:"xml_attr"(&XDoc d, uint64 n, &[uint8] name) -> uint64 {
+    $var: uint64 a <- d.nodes[n].attrs;
+    $while (a != 0) {
+        $if (xw_eq(d.arena[d.attrs[a].name_off:d.attrs[a].name_off + d.attrs[a].name_len], name)) { $ret a; }
+        a <- d.attrs[a].next;
+    }
+    $ret 0;
+}
+
+$fn:"xml_attr_value"(&XDoc d, uint64 a) -> &[uint8] {
+    $ret d.arena[d.attrs[a].val_off:d.attrs[a].val_off + d.attrs[a].val_len];
+}
+
+$fn:"xml_child"(&XDoc d, uint64 n, &[uint8] name) -> uint64 {
+    $var: uint64 c <- d.nodes[n].first;
+    $while (c != 0) {
+        $if (d.nodes[c].kind == XML_ELEMENT && xw_eq(xml_name(d, c), name)) { $ret c; }
+        c <- d.nodes[c].next;
+    }
+    $ret 0;
+}
+
+$fn:"xt_collect"(&XDoc d, uint64 n, &XOut w) {
+    $var: uint64 c <- d.nodes[n].first;
+    $var: uint64 k <- d.nodes[n].kind;
+    $if (k == XML_TEXT || k == XML_CDATA) { xo_raw(w, xml_text_of(d, n)); $ret; }
+    $while (c != 0) { xt_collect(d, c, w); c <- d.nodes[c].next; }
+    $ret;
+}
+
+$fn:"xml_text_content"(&XDoc d, uint64 n, &[uint8] out) -> int64 {
+    $var: XOut w;
+    w.out <- out; w.pos <- 0; w.failed <- 0;
+    xt_collect(d, n, &w);
+    $if (w.failed != 0) { $ret ERR_XML_HTML_SIZE_LIMIT; }
+    $ret w.pos as int64;
+}

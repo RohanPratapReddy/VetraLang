@@ -1,0 +1,54 @@
+$lang: 6;
+# cells.vtra : notebooks as ordered cells. Text form: the percent format used by jupytext, Spyder, VS Code and marimo exports (`# %%` starts a cell, `# %% [markdown]` a markdown
+# cell, `# %% [raw]` a raw cell). Execution model of papermill and nbconvert --execute: run the code cells in order, stop at the first failure.
+# Statuses: 0 ok, 1 = ERR_NB_FULL, 2 = ERR_NB_FAILED (a cell failed; *failed holds its index and the cell status is returned through *cell_status).
+$const: int64 NB_OK <- 0;
+$const: int64 NB_ERR_FULL <- 1;
+$const: int64 NB_ERR_FAILED <- 2;
+$const: uint64 NB_CODE <- 0;
+$const: uint64 NB_MARKDOWN <- 1;
+$const: uint64 NB_RAW <- 2;
+$fn:"nb_starts"(&[uint8] s, uint64 at, &[uint8] p) -> bool {
+    $var: uint64 i <- 0;
+    $if (at + p.len() > s.len()) { $ret false; }
+    $while (i < p.len()) { $if (s[at + i] != p[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+# nb_split: the cells of a script. Each cell has a kind and the range of its body (the lines after its marker, up to the next marker); text before the first marker is a code cell.
+$fn:"nb_split"(&[uint8] t, &[uint64] kinds, &[uint64] offs, &[uint64] lens, &uint64 count) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0; $var: uint64 ls <- 0; $var: uint64 le <- 0; $var: uint64 kind <- 0; $var: uint64 body <- 0; $var: bool real <- false; $var: uint64 blen <- 0;
+    *count <- 0;
+    $while (i < t.len()) {
+        ls <- i; le <- i; $while (le < t.len() && t[le] != 10) { le += 1; }
+        $if (nb_starts(t, ls, "# %%")) {
+            $if (real || ls > body) {
+                $if (n >= kinds.len() || n >= offs.len() || n >= lens.len()) { $ret NB_ERR_FULL; }
+                kinds[n] <- kind; offs[n] <- body; lens[n] <- ls - body; n += 1;
+            }
+            kind <- NB_CODE;
+            $if (nb_starts(t, ls, "# %% [markdown]") || nb_starts(t, ls, "# %% [md]")) { kind <- NB_MARKDOWN; }
+            $if (nb_starts(t, ls, "# %% [raw]")) { kind <- NB_RAW; }
+            body <- le + 1; real <- true;
+        }
+        i <- le + 1;
+    }
+    $if (real || t.len() > body) {
+        $if (n >= kinds.len() || n >= offs.len() || n >= lens.len()) { $ret NB_ERR_FULL; }
+        blen <- 0; $if (t.len() > body) { blen <- t.len() - body; }
+        kinds[n] <- kind; offs[n] <- body; lens[n] <- blen; n += 1;
+    }
+    *count <- n;
+    $ret NB_OK;
+}
+# nb_run: runs the code cells in order through `runner(index) -> status` (0 ok); markdown and raw cells are skipped; stops at the first failing cell
+$fn:"nb_run"(&[uint64] kinds, uint64 count, $fn(uint64) -> int64 runner, &uint64 failed, &int64 cell_status) -> int64 {
+    $var: uint64 i <- 0; $var: int64 st <- 0;
+    $while (i < count && i < kinds.len()) {
+        $if (kinds[i] == NB_CODE) {
+            st <- runner(i);
+            $if (st != 0) { *failed <- i; *cell_status <- st; $ret NB_ERR_FAILED; }
+        }
+        i += 1;
+    }
+    $ret NB_OK;
+}

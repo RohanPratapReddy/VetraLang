@@ -1,0 +1,242 @@
+$lang: 6;
+# ipc_write.vtra : Arrow IPC writer (stream and file format, Feather version two) for the PaTable columns: boolean, int32, int64, float, double, utf8, binary; one record batch, no body compression.
+#   pa_arrow_ipc_write(&PaTable t, uint64 as_file, &[uint8] out, &uint64 out_len) -> int64
+#         as_file 1: "ARROW1" file with footer, 0: stream (schema message, record batch, end of stream marker)
+#         ERR_PARQUET_ARROW_WRITE_SCHEMA_MISMATCH (a type the table cannot hold), _IO (out too small)
+#   t.ctype 0 boolean, 1 int32, 2 int64, 4 float, 5 double, 6 utf8 (t.utf8 1) or binary (t.utf8 0)
+$import: ../errors;
+$import: ../parquet/writer;
+$import: ./flatbuf;
+
+$fn:"pa_arrow_nulls"(&PaTable t, uint64 c) -> uint64 {
+    $var: uint64 r <- 0; $var: uint64 n <- 0;
+    $if (t.nullable[c] == 0) { $ret 0; }
+    $while (r < t.nrows) { $if (t.valid[c * t.nrows + r] == 0) { n += 1; } r += 1; }
+    $ret n;
+}
+$fn:"pa_arrow_nbuf"(&PaTable t, uint64 c) -> uint64 { $if (t.ctype[c] == 6) { $ret 3; } $ret 2; }
+$fn:"pa_arrow_pad8"(uint64 n) -> uint64 { $ret (n + 7) // 8 * 8; }
+# buffer byte lengths (three slots per column) and the padded body size
+$fn:"pa_arrow_layout"(&PaTable t, &[uint64] bl) -> uint64 {
+    $var: uint64 c <- 0; $var: uint64 r <- 0; $var: uint64 tot <- 0; $var: uint64 nb <- 0; $var: uint64 k <- 0; $var: uint64 d <- 0; $var: uint64 bb <- 0;
+    $while (c < t.ncols) {
+        bl[c * 3] <- 0; bl[c * 3 + 1] <- 0; bl[c * 3 + 2] <- 0;
+        $if (pa_arrow_nulls(t, c) > 0) { bl[c * 3] <- (t.nrows + 7) // 8; }
+        $if (t.ctype[c] == 0) { bl[c * 3 + 1] <- (t.nrows + 7) // 8; }
+        $if (t.ctype[c] == 1 || t.ctype[c] == 4) { bl[c * 3 + 1] <- 4 * t.nrows; }
+        $if (t.ctype[c] == 2 || t.ctype[c] == 5) { bl[c * 3 + 1] <- 8 * t.nrows; }
+        $if (t.ctype[c] == 6) {
+            bl[c * 3 + 1] <- 4 * (t.nrows + 1); d <- 0; r <- 0; bb <- c * (t.nrows + 1);
+            $while (r < t.nrows) { $if (t.nullable[c] == 0 || t.valid[c * t.nrows + r] == 1) { d += t.boff[bb + r + 1] - t.boff[bb + r]; } r += 1; }
+            bl[c * 3 + 2] <- d;
+        }
+        k <- 0; $while (k < pa_arrow_nbuf(t, c)) { tot += pa_arrow_pad8(bl[c * 3 + k]); k += 1; }
+        c += 1;
+    }
+    $ret tot;
+}
+$fn:"pa_arrow_type_ok"(&PaTable t) -> bool {
+    $var: uint64 c <- 0; $var: uint64 y <- 0;
+    $while (c < t.ncols) { y <- t.ctype[c]; $if (!(y == 0 || y == 1 || y == 2 || y == 4 || y == 5 || y == 6)) { $ret false; } c += 1; }
+    $ret t.ncols > 0 && t.ncols <= 32;
+}
+# message table (version five, header type, header offset slot, body length); returns the table position
+$fn:"pa_arrow_message_table"(&PaFb f, uint64 htype, uint64 body_len, &uint64 header_field) -> uint64 {
+    $var: Arr[uint64:5] vo; $var: uint64 tp <- 0;
+    vo[0] <- 4; vo[1] <- 6; vo[2] <- 8; vo[3] <- 16; vo[4] <- 0;
+    tp <- pa_fb_table(f, 5, 24, 8, vo[0:5]);
+    pa_fb_set(f, tp + 4, 4, 2); pa_fb_set(f, tp + 6, htype, 1);
+    pa_fb_set(f, tp + 16, body_len, 8);
+    *header_field <- tp + 8;
+    $ret tp;
+}
+$fn:"pa_arrow_begin"(&PaFb f, &[uint8] out, uint64 at) {
+    f.b <- out; f.pos <- at; f.err <- 0;
+    pa_fb_put(f, 4294967295, 4); pa_fb_put(f, 0, 4);
+    f.base <- f.pos;
+    pa_fb_put(f, 0, 4);
+}
+# patches the root offset and the metadata length; the flatbuffer is padded so that the body starts 8 aligned
+$fn:"pa_arrow_end"(&PaFb f, uint64 at, uint64 root) {
+    pa_fb_pad(f, 8);
+    pa_fb_set(f, f.base, root - f.base, 4);
+    pa_fb_set(f, at + 4, f.pos - at - 8, 4);
+}
+$fn:"pa_arrow_schema_table"(&PaTable t, &PaFb f) -> uint64 {
+    $var: uint64 mt <- 0; $var: uint64 hf <- 0; $var: Arr[uint64:7] vo; $var: Arr[uint64:4] so; $var: Arr[uint64:2] to; $var: uint64 st <- 0; $var: uint64 vec <- 0; $var: uint64 c <- 0; $var: uint64 ft <- 0; $var: uint64 s <- 0; $var: uint64 ty <- 0; $var: uint64 y <- 0;
+    $var: Arr[uint64:1] fo; $var: Arr[uint64:1] fo2;
+    so[0] <- 0; so[1] <- 4; so[2] <- 0; so[3] <- 0;
+    st <- pa_fb_table(f, 4, 8, 4, so[0:4]);
+    pa_fb_pad(f, 4);
+    vec <- f.pos;
+    pa_fb_put(f, t.ncols, 4);
+    c <- 0; $while (c < t.ncols) { pa_fb_put(f, 0, 4); c += 1; }
+    pa_fb_ref(f, st + 4, vec);
+    c <- 0;
+    $while (c < t.ncols) {
+        vo[0] <- 4; vo[1] <- 8; vo[2] <- 9; vo[3] <- 12; vo[4] <- 0; vo[5] <- 0; vo[6] <- 0;
+        ft <- pa_fb_table(f, 7, 16, 4, vo[0:7]);
+        pa_fb_ref(f, vec + 4 + 4 * c, ft);
+        pa_fb_set(f, ft + 8, t.nullable[c], 1);
+        y <- t.ctype[c];
+        $if (y == 0) { pa_fb_set(f, ft + 9, 6, 1); }
+        $if (y == 1 || y == 2) { pa_fb_set(f, ft + 9, 2, 1); }
+        $if (y == 4 || y == 5) { pa_fb_set(f, ft + 9, 3, 1); }
+        $if (y == 6) { $if (t.utf8[c] == 1) { pa_fb_set(f, ft + 9, 5, 1); } $else { pa_fb_set(f, ft + 9, 4, 1); } }
+        s <- pa_fb_string(f, t.names[t.noff[c]:t.noff[c] + t.nlen[c]]);
+        pa_fb_ref(f, ft + 4, s);
+        $if (y == 1 || y == 2) {
+            to[0] <- 4; to[1] <- 8;
+            ty <- pa_fb_table(f, 2, 12, 4, to[0:2]);
+            $if (y == 1) { pa_fb_set(f, ty + 4, 32, 4); } $else { pa_fb_set(f, ty + 4, 64, 4); }
+            pa_fb_set(f, ty + 8, 1, 1);
+        } $else { $if (y == 4 || y == 5) {
+            fo[0] <- 4;
+            ty <- pa_fb_table(f, 1, 8, 4, fo[0:1]);
+            $if (y == 4) { pa_fb_set(f, ty + 4, 1, 2); } $else { pa_fb_set(f, ty + 4, 2, 2); }
+        } $else {
+            ty <- pa_fb_table(f, 0, 4, 4, fo2[0:0]);
+        } }
+        pa_fb_ref(f, ft + 12, ty);
+        c += 1;
+    }
+    $ret st;
+}
+$fn:"pa_arrow_schema_flat"(&PaTable t, &PaFb f) -> uint64 {
+    $var: uint64 mt <- 0; $var: uint64 hf <- 0; $var: uint64 st <- 0;
+    mt <- pa_arrow_message_table(f, 1, 0, &hf);
+    st <- pa_arrow_schema_table(t, f);
+    pa_fb_ref(f, hf, st);
+    $ret mt;
+}
+$fn:"pa_arrow_batch_flat"(&PaTable t, &PaFb f, &[uint64] bl, uint64 body) -> uint64 {
+    $var: uint64 mt <- 0; $var: uint64 hf <- 0; $var: Arr[uint64:4] vo; $var: uint64 rb <- 0; $var: uint64 c <- 0; $var: uint64 k <- 0; $var: uint64 nbuf <- 0; $var: uint64 off <- 0; $var: uint64 nv <- 0; $var: uint64 bv <- 0;
+    mt <- pa_arrow_message_table(f, 3, body, &hf);
+    vo[0] <- 16; vo[1] <- 4; vo[2] <- 8; vo[3] <- 0;
+    rb <- pa_fb_table(f, 4, 24, 8, vo[0:4]);
+    pa_fb_ref(f, hf, rb);
+    pa_fb_set(f, rb + 16, t.nrows, 8);
+    # nodes vector: struct elements need eight byte alignment (the count word comes four bytes before)
+    $while ((f.pos - f.base) % 8 != 4 && f.err == 0) { pa_fb_put(f, 0, 1); }
+    nv <- f.pos;
+    pa_fb_put(f, t.ncols, 4);
+    c <- 0; $while (c < t.ncols) { pa_fb_put(f, t.nrows, 8); pa_fb_put(f, pa_arrow_nulls(t, c), 8); c += 1; }
+    pa_fb_ref(f, rb + 4, nv);
+    bv <- f.pos;
+    c <- 0; nbuf <- 0; $while (c < t.ncols) { nbuf += pa_arrow_nbuf(t, c); c += 1; }
+    pa_fb_put(f, nbuf, 4);
+    c <- 0; off <- 0;
+    $while (c < t.ncols) {
+        k <- 0;
+        $while (k < pa_arrow_nbuf(t, c)) { pa_fb_put(f, off, 8); pa_fb_put(f, bl[c * 3 + k], 8); off += pa_arrow_pad8(bl[c * 3 + k]); k += 1; }
+        c += 1;
+    }
+    pa_fb_ref(f, rb + 8, bv);
+    $ret mt;
+}
+$fn:"pa_arrow_body_write"(&PaTable t, &[uint8] out, uint64 at, &[uint64] bl) {
+    $var: uint64 c <- 0; $var: uint64 r <- 0; $var: uint64 pos <- at; $var: uint64 i <- 0; $var: uint64 y <- 0; $var: uint64 w <- 0; $var: uint64 bb <- 0; $var: uint64 d <- 0; $var: uint64 v <- 0; $var: uint64 n <- 0;
+    c <- 0;
+    $while (c < t.ncols) {
+        y <- t.ctype[c]; bb <- c * (t.nrows + 1);
+        # validity
+        $if (bl[c * 3] > 0) {
+            i <- 0; $while (i < bl[c * 3]) { out[pos + i] <- 0; i += 1; }
+            r <- 0; $while (r < t.nrows) { $if (t.valid[c * t.nrows + r] == 1) { out[pos + r // 8] <- out[pos + r // 8] | ((1 <&s (r % 8)) as uint8); } r += 1; }
+        }
+        pos += pa_arrow_pad8(bl[c * 3]);
+        i <- 0; $while (i < pa_arrow_pad8(bl[c * 3 + 1]) + 0) { out[pos + i] <- 0; i += 1; }
+        $if (y == 0) {
+            r <- 0; $while (r < t.nrows) { $if (t.ival[c * t.nrows + r] != 0) { out[pos + r // 8] <- out[pos + r // 8] | ((1 <&s (r % 8)) as uint8); } r += 1; }
+        }
+        $if (y == 1 || y == 2 || y == 4 || y == 5) {
+            $if (y == 1 || y == 4) { w <- 4; } $else { w <- 8; }
+            r <- 0;
+            $while (r < t.nrows) {
+                v <- t.ival[c * t.nrows + r] as uint64; i <- 0;
+                $while (i < w) { out[pos + r * w + i] <- (v % 256) as uint8; v <- v // 256; i += 1; }
+                r += 1;
+            }
+        }
+        $if (y == 6) {
+            d <- 0; r <- 0;
+            $while (r <= t.nrows) {
+                v <- d; i <- 0;
+                $while (i < 4) { out[pos + r * 4 + i] <- (v % 256) as uint8; v <- v // 256; i += 1; }
+                $if (r < t.nrows && (t.nullable[c] == 0 || t.valid[c * t.nrows + r] == 1)) { d += t.boff[bb + r + 1] - t.boff[bb + r]; }
+                r += 1;
+            }
+        }
+        pos += pa_arrow_pad8(bl[c * 3 + 1]);
+        $if (y == 6) {
+            i <- 0; $while (i < pa_arrow_pad8(bl[c * 3 + 2])) { out[pos + i] <- 0; i += 1; }
+            n <- 0; r <- 0;
+            $while (r < t.nrows) {
+                $if (t.nullable[c] == 0 || t.valid[c * t.nrows + r] == 1) {
+                    i <- t.boff[bb + r];
+                    $while (i < t.boff[bb + r + 1]) { out[pos + n] <- t.bdata[i]; n += 1; i += 1; }
+                }
+                r += 1;
+            }
+            pos += pa_arrow_pad8(bl[c * 3 + 2]);
+        }
+        c += 1;
+    }
+}
+$fn:"pa_arrow_ipc_write"(&PaTable t, uint64 as_file, &[uint8] out, &uint64 out_len) -> int64 {
+    $var: PaFb f; $var: Arr[uint64:96] bl; $var: uint64 body <- 0; $var: uint64 at <- 0; $var: uint64 root <- 0; $var: uint64 m1 <- 0; $var: uint64 m2 <- 0; $var: uint64 m2len <- 0; $var: uint64 m1len <- 0; $var: uint64 foot <- 0;
+    $var: uint64 mt <- 0; $var: uint64 hf <- 0; $var: Arr[uint64:5] vo; $var: Arr[uint64:2] so; $var: uint64 ft <- 0; $var: uint64 sc <- 0; $var: uint64 vec <- 0; $var: uint64 bodypos <- 0; $var: uint64 i <- 0; $var: uint64 flen <- 0;
+    $var: Arr[uint64:1] fo;
+    $if (!pa_arrow_type_ok(t)) { $ret ERR_PARQUET_ARROW_WRITE_SCHEMA_MISMATCH; }
+    $if (out.len() < 64) { $ret ERR_PARQUET_ARROW_IO; }
+    body <- pa_arrow_layout(t, bl[0:96]);
+    $if (as_file == 1) {
+        i <- 0; $while (i < 8) { out[i] <- 0; i += 1; }
+        out[0] <- 'A'; out[1] <- 'R'; out[2] <- 'R'; out[3] <- 'O'; out[4] <- 'W'; out[5] <- '1';
+        at <- 8;
+    }
+    m1 <- at;
+    pa_arrow_begin(&f, out, at);
+    root <- pa_arrow_schema_flat(t, &f);
+    pa_arrow_end(&f, at, root);
+    $if (f.err != 0) { $ret f.err; }
+    m1len <- f.pos - at;
+    at <- f.pos; m2 <- at;
+    pa_arrow_begin(&f, out, at);
+    root <- pa_arrow_batch_flat(t, &f, bl[0:96], body);
+    pa_arrow_end(&f, at, root);
+    $if (f.err != 0) { $ret f.err; }
+    m2len <- f.pos - at;
+    bodypos <- f.pos;
+    $if (bodypos + body + 8 > out.len()) { $ret ERR_PARQUET_ARROW_IO; }
+    pa_arrow_body_write(t, out, bodypos, bl[0:96]);
+    f.pos <- bodypos + body;
+    pa_fb_put(&f, 4294967295, 4); pa_fb_put(&f, 0, 4);
+    $if (as_file == 1) {
+        foot <- f.pos; f.base <- foot;
+        pa_fb_put(&f, 0, 4);
+        vo[0] <- 4; vo[1] <- 8; vo[2] <- 12; vo[3] <- 16; vo[4] <- 0;
+        ft <- pa_fb_table(&f, 5, 20, 4, vo[0:5]);
+        pa_fb_set(&f, ft + 4, 4, 2);
+        sc <- pa_arrow_schema_table(t, &f);
+        pa_fb_ref(&f, ft + 8, sc);
+        pa_fb_pad(&f, 4);
+        vec <- f.pos;
+        pa_fb_put(&f, 0, 4);
+        pa_fb_ref(&f, ft + 12, vec);
+        $while ((f.pos - f.base) % 8 != 4 && f.err == 0) { pa_fb_put(&f, 0, 1); }
+        vec <- f.pos;
+        pa_fb_put(&f, 2, 4);
+        pa_fb_put(&f, m1, 8); pa_fb_put(&f, m1len, 4); pa_fb_put(&f, 0, 4); pa_fb_put(&f, 0, 8);
+        pa_fb_put(&f, m2, 8); pa_fb_put(&f, m2len, 4); pa_fb_put(&f, 0, 4); pa_fb_put(&f, body, 8);
+        pa_fb_ref(&f, ft + 16, vec);
+        pa_fb_set(&f, foot, ft - foot, 4);
+        pa_fb_pad(&f, 4);
+        flen <- f.pos - foot;
+        pa_fb_put(&f, flen, 4);
+        pa_fb_put(&f, 'A', 1); pa_fb_put(&f, 'R', 1); pa_fb_put(&f, 'R', 1); pa_fb_put(&f, 'O', 1); pa_fb_put(&f, 'W', 1); pa_fb_put(&f, '1', 1);
+    }
+    $if (f.err != 0) { $ret f.err; }
+    *out_len <- f.pos;
+    $ret 0;
+}

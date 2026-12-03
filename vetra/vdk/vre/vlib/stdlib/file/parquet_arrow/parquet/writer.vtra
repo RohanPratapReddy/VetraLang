@@ -1,0 +1,255 @@
+$lang: 6;
+# writer.vtra : Parquet writer and whole-file reader for flat tables (docs/.vetra/std/file/parquet_arrow/parquet/INTERFACES.md).
+#   $struct:PaTable   ncols nrows, per column: ctype (physical type 0 boolean, 1 int32, 2 int64, 4 float, 5 double, 6 byte array), nullable, utf8 (byte array text), name (noff, nlen into names)
+#         ival column c row r at c * nrows + r (floats and doubles as raw bit patterns); valid the same index; boff column c at c * (nrows + 1) + r with absolute offsets into bdata
+#   pa_parquet_write(&PaTable t, uint64 rg_rows, uint64 codec, int64 level, &PaWriteWs ws, &[uint8] out, &uint64 out_len) -> int64
+#         one data page (version one, PLAIN values, RLE definition levels, page crc) per column chunk; codec 0 none, 1 snappy, 2 gzip, 6 zstd; int32 and int64 columns carry statistics;
+#         ERR_PARQUET_ARROW_WRITE_SCHEMA_MISMATCH (type not writable, rg_rows zero, or too many columns / row groups), _IO (out too small), _UNSUPPORTED_ENCODING (codec)
+#   $struct:PaWriteWs { raw comp }    two byte workspaces of at least the largest page and its compressed bound
+#   pa_parquet_read(&[uint8] f, &PaMeta m, &PaTable t, &PaColumn ws) -> int64    every column of every row group into t (t.ival, t.valid, t.boff, t.bdata must be large enough; names point into f)
+#   The writer keeps its footer tables in a module static: it is not reentrant.
+$import: ../errors;
+$import: ../core;
+$import: ../../../../_base/encoding/compression/support/checksum;
+$import: ../../../../_base/encoding/compression/block/snappy;
+$import: ../../../../_base/encoding/compression/flate/zlib_gzip;
+$import: ../../../../_base/encoding/compression/flate/deflate;
+$import: ../../../../_base/encoding/compression/zstd/encoder;
+$import: ./thrift_compact;
+$import: ./footer;
+$import: ./encodings;
+$import: ./pages;
+
+$struct: PaTable {
+    uint64 ncols; uint64 nrows; Arr[uint64:32] ctype; Arr[uint64:32] nullable; Arr[uint64:32] utf8; Arr[uint64:32] noff; Arr[uint64:32] nlen;
+    &[uint8] names; &[int64] ival; &[uint8] valid; &[uint64] boff; &[uint8] bdata;
+}
+$struct: PaWriteWs { &[uint8] raw; &[uint8] comp; &[uint64] lev; }
+$static: PaMeta pa_wm;
+$static: CompDeflate pa_wdeflate;
+$static: CompSnappy pa_wsnappy;
+
+$fn:"pa_put_le"(&[uint8] o, uint64 at, uint64 v, uint64 n) { $var: uint64 i <- 0; $var: uint64 x <- v; $while (i < n) { o[at + i] <- (x % 256) as uint8; x <- x // 256; i += 1; } }
+$fn:"pa_compress"(uint64 codec, int64 level, &[uint8] src, &[uint8] dst, &uint64 n) -> int64 {
+    $var: uint64 i <- 0; $var: int64 st <- 0;
+    $if (codec == 0) {
+        $if (src.len() > dst.len()) { $ret ERR_PARQUET_ARROW_IO; }
+        $while (i < src.len()) { dst[i] <- src[i]; i += 1; }
+        *n <- src.len(); $ret 0;
+    }
+    $if (codec == 1) { st <- compress_snappy_compress(&pa_wsnappy, src, dst, n); }
+    $else { $if (codec == 2) { st <- compress_gzip_compress(&pa_wdeflate, src, dst, level, 0, n); }
+    $else { $if (codec == 6) { st <- compress_zstd_compress(src, dst, level, false, n); }
+    $else { $ret ERR_PARQUET_ARROW_UNSUPPORTED_ENCODING; } } }
+    $if (st != 0) { $ret ERR_PARQUET_ARROW_IO; }
+    $ret 0;
+}
+# builds the raw page of rows r0 .. r1 of column c in ws.raw; returns the length, 0 on error (status in *st)
+$fn:"pa_page_build"(&PaTable t, uint64 c, uint64 r0, uint64 r1, &PaWriteWs ws, &int64 st, &uint64 nnull) -> uint64 {
+    $var: uint64 n <- 0; $var: uint64 r <- 0; $var: uint64 pos <- 0; $var: uint64 ty <- t.ctype[c]; $var: uint64 nv <- r1 - r0; $var: uint64 ll <- 0; $var: int64 v <- 0; $var: uint64 bi <- 0;
+    $var: uint64 bo <- 0; $var: uint64 len <- 0; $var: uint64 j <- 0; $var: uint64 base <- c * t.nrows; $var: uint64 bb <- c * (t.nrows + 1);
+    *st <- 0; *nnull <- 0;
+    $if (ws.lev.len() < nv) { *st <- ERR_PARQUET_ARROW_IO; $ret 0; }
+    $if (t.nullable[c] == 1) {
+        r <- 0; $while (r < nv) { ws.lev[r] <- t.valid[base + r0 + r] as uint64; $if (t.valid[base + r0 + r] == 0) { *nnull += 1; } r += 1; }
+        *st <- pa_hybrid_encode(ws.lev, nv, 1, ws.raw[4:ws.raw.len()], &ll);
+        $if (*st != 0) { $ret 0; }
+        pa_put_le(ws.raw, 0, ll, 4);
+        pos <- 4 + ll;
+    }
+    r <- 0;
+    $while (r < nv) {
+        $if (t.nullable[c] == 1 && t.valid[base + r0 + r] == 0) { r += 1; $continue; }
+        $if (ty == 0) {
+            $if (pos + 1 + (bi // 8) >= ws.raw.len()) { *st <- ERR_PARQUET_ARROW_IO; $ret 0; }
+            $if (bi % 8 == 0) { ws.raw[pos + bi // 8] <- 0; }
+            $if (t.ival[base + r0 + r] != 0) { ws.raw[pos + bi // 8] <- ws.raw[pos + bi // 8] | ((1 <&s (bi % 8)) as uint8); }
+            bi += 1;
+        } $else { $if (ty == 6) {
+            bo <- t.boff[bb + r0 + r]; len <- t.boff[bb + r0 + r + 1] - bo;
+            $if (pos + 4 + len > ws.raw.len() || bo + len > t.bdata.len()) { *st <- ERR_PARQUET_ARROW_IO; $ret 0; }
+            pa_put_le(ws.raw, pos, len, 4); pos += 4;
+            j <- 0; $while (j < len) { ws.raw[pos + j] <- t.bdata[bo + j]; j += 1; }
+            pos += len;
+        } $else {
+            $if (ty == 1 || ty == 4) { len <- 4; } $else { len <- 8; }
+            $if (pos + len > ws.raw.len()) { *st <- ERR_PARQUET_ARROW_IO; $ret 0; }
+            pa_put_le(ws.raw, pos, t.ival[base + r0 + r] as uint64, len); pos += len;
+        } }
+        r += 1;
+    }
+    $if (ty == 0) { pos += (bi + 7) // 8; }
+    $ret pos;
+}
+$fn:"pa_write_stats"(&PaTw w, &PaMeta m, uint64 k, uint64 ty) {
+    $var: uint64 last <- 0; $var: Arr[uint8:8] b; $var: uint64 n <- 0;
+    pa_tw_field(w, &last, 3, 6); pa_tw_ivar(w, m.k_nulls[k] as int64);
+    $if (m.k_has[k] == 3) {
+        $if (ty == 1) { n <- 4; } $else { n <- 8; }
+        pa_put_le(b[0:8], 0, m.k_max[k] as uint64, n);
+        pa_tw_field(w, &last, 5, 8); pa_tw_binary(w, b[0:n]);
+        pa_put_le(b[0:8], 0, m.k_min[k] as uint64, n);
+        pa_tw_field(w, &last, 6, 8); pa_tw_binary(w, b[0:n]);
+    }
+    pa_tw_stop(w);
+}
+$fn:"pa_parquet_write"(&PaTable t, uint64 rg_rows, uint64 codec, int64 level, &PaWriteWs ws, &[uint8] out, &uint64 out_len) -> int64 {
+    $var: PaTw w; $var: uint64 c <- 0; $var: uint64 g <- 0; $var: uint64 r0 <- 0; $var: uint64 r1 <- 0; $var: uint64 plen <- 0; $var: uint64 clen <- 0; $var: int64 st <- 0; $var: uint64 nnull <- 0;
+    $var: uint64 k <- 0; $var: uint64 ty <- 0; $var: uint64 last <- 0; $var: uint64 l2 <- 0; $var: uint64 start <- 0; $var: uint64 r <- 0; $var: int64 v <- 0; $var: uint64 crc <- 0; $var: int64 scrc <- 0;
+    $var: uint64 hdr0 <- 0; $var: uint64 base <- 0; $var: uint64 nrg <- 0; $var: uint64 foot0 <- 0; $var: uint64 pos0 <- 0; $var: uint64 gr <- 0; $var: uint64 i <- 0;
+    $if (rg_rows == 0 || t.ncols == 0 || t.ncols > 32 || t.nrows > 4294967295) { $ret ERR_PARQUET_ARROW_WRITE_SCHEMA_MISMATCH; }
+    c <- 0;
+    $while (c < t.ncols) {
+        ty <- t.ctype[c];
+        $if (!(ty == 0 || ty == 1 || ty == 2 || ty == 4 || ty == 5 || ty == 6)) { $ret ERR_PARQUET_ARROW_WRITE_SCHEMA_MISMATCH; }
+        c += 1;
+    }
+    $if (t.nrows > 0) { nrg <- (t.nrows + rg_rows - 1) // rg_rows; }
+    $if (nrg > 16) { $ret ERR_PARQUET_ARROW_WRITE_SCHEMA_MISMATCH; }
+    $if (codec != 0 && codec != 1 && codec != 2 && codec != 6) { $ret ERR_PARQUET_ARROW_UNSUPPORTED_ENCODING; }
+    $if (out.len() < 8) { $ret ERR_PARQUET_ARROW_IO; }
+    out[0] <- 'P'; out[1] <- 'A'; out[2] <- 'R'; out[3] <- '1';
+    pa_tw_open(&w, out, 4);
+    pa_wm.ncols <- t.ncols; pa_wm.nrg <- nrg; pa_wm.num_rows <- t.nrows;
+    g <- 0;
+    $while (g < nrg) {
+        r0 <- g * rg_rows; r1 <- r0 + rg_rows; $if (r1 > t.nrows) { r1 <- t.nrows; }
+        pa_wm.rg_rows[g] <- r1 - r0; pa_wm.rg_bytes[g] <- 0;
+        c <- 0;
+        $while (c < t.ncols) {
+            k <- g * t.ncols + c; ty <- t.ctype[c]; base <- c * t.nrows;
+            plen <- pa_page_build(t, c, r0, r1, ws, &st, &nnull);
+            $if (st != 0) { $ret st; }
+            st <- pa_compress(codec, level, ws.raw[0:plen], ws.comp, &clen);
+            $if (st != 0) { $ret st; }
+            crc <- compress_crc32(0, ws.comp[0:clen]);
+            hdr0 <- w.pos;
+            last <- 0;
+            pa_tw_field(&w, &last, 1, 5); pa_tw_ivar(&w, 0);
+            pa_tw_field(&w, &last, 2, 5); pa_tw_ivar(&w, plen as int64);
+            pa_tw_field(&w, &last, 3, 5); pa_tw_ivar(&w, clen as int64);
+            $if (crc >= 2147483648) { scrc <- (crc as int64) - 4294967296; } $else { scrc <- crc as int64; }
+            pa_tw_field(&w, &last, 4, 5); pa_tw_ivar(&w, scrc);
+            pa_tw_field(&w, &last, 5, 12);
+            l2 <- 0;
+            pa_tw_field(&w, &l2, 1, 5); pa_tw_ivar(&w, (r1 - r0) as int64);
+            pa_tw_field(&w, &l2, 2, 5); pa_tw_ivar(&w, 0);
+            pa_tw_field(&w, &l2, 3, 5); pa_tw_ivar(&w, 3);
+            pa_tw_field(&w, &l2, 4, 5); pa_tw_ivar(&w, 3);
+            pa_tw_stop(&w);
+            pa_tw_stop(&w);
+            $if (w.err != 0) { $ret w.err; }
+            $if (w.pos + clen > out.len()) { $ret ERR_PARQUET_ARROW_IO; }
+            i <- 0; $while (i < clen) { out[w.pos + i] <- ws.comp[i]; i += 1; }
+            pa_wm.k_data[k] <- hdr0; pa_wm.k_dict[k] <- 0; pa_wm.k_codec[k] <- codec; pa_wm.k_nvals[k] <- r1 - r0; pa_wm.k_nulls[k] <- nnull;
+            pa_wm.k_type[k] <- ty;
+            w.pos += clen;
+            pa_wm.k_csize[k] <- w.pos - hdr0; pa_wm.k_usize[k] <- (w.pos - hdr0 - clen) + plen;
+            pa_wm.rg_bytes[g] += pa_wm.k_csize[k];
+            pa_wm.k_has[k] <- 0;
+            $if ((ty == 1 || ty == 2) && nnull < r1 - r0) {
+                r <- r0; i <- 0;
+                $while (r < r1) {
+                    $if (t.nullable[c] == 0 || t.valid[base + r] == 1) {
+                        v <- t.ival[base + r];
+                        $if (i == 0) { pa_wm.k_min[k] <- v; pa_wm.k_max[k] <- v; i <- 1; }
+                        $if (v < pa_wm.k_min[k]) { pa_wm.k_min[k] <- v; }
+                        $if (v > pa_wm.k_max[k]) { pa_wm.k_max[k] <- v; }
+                    }
+                    r += 1;
+                }
+                pa_wm.k_has[k] <- 3;
+            }
+            c += 1;
+        }
+        g += 1;
+    }
+    $if (w.err != 0) { $ret w.err; }
+    foot0 <- w.pos;
+    last <- 0;
+    pa_tw_field(&w, &last, 1, 5); pa_tw_ivar(&w, 1);
+    pa_tw_field(&w, &last, 2, 9); pa_tw_list(&w, 12, t.ncols + 1);
+    # root element
+    l2 <- 0;
+    pa_tw_field(&w, &l2, 4, 8); pa_tw_binary(&w, "schema");
+    pa_tw_field(&w, &l2, 5, 5); pa_tw_ivar(&w, t.ncols as int64);
+    pa_tw_stop(&w);
+    c <- 0;
+    $while (c < t.ncols) {
+        l2 <- 0;
+        pa_tw_field(&w, &l2, 1, 5); pa_tw_ivar(&w, t.ctype[c] as int64);
+        pa_tw_field(&w, &l2, 3, 5); pa_tw_ivar(&w, t.nullable[c] as int64);
+        pa_tw_field(&w, &l2, 4, 8); pa_tw_binary(&w, t.names[t.noff[c]:t.noff[c] + t.nlen[c]]);
+        $if (t.ctype[c] == 6 && t.utf8[c] == 1) { pa_tw_field(&w, &l2, 6, 5); pa_tw_ivar(&w, 0); }
+        pa_tw_stop(&w);
+        c += 1;
+    }
+    pa_tw_field(&w, &last, 3, 6); pa_tw_ivar(&w, t.nrows as int64);
+    pa_tw_field(&w, &last, 4, 9); pa_tw_list(&w, 12, nrg);
+    g <- 0;
+    $while (g < nrg) {
+        l2 <- 0;
+        pa_tw_field(&w, &l2, 1, 9); pa_tw_list(&w, 12, t.ncols);
+        c <- 0;
+        $while (c < t.ncols) {
+            k <- g * t.ncols + c; ty <- t.ctype[c];
+            gr <- 0;
+            pa_tw_field(&w, &gr, 2, 6); pa_tw_ivar(&w, pa_wm.k_data[k] as int64);
+            pa_tw_field(&w, &gr, 3, 12);
+            i <- 0;
+            pa_tw_field(&w, &i, 1, 5); pa_tw_ivar(&w, ty as int64);
+            pa_tw_field(&w, &i, 2, 9); pa_tw_list(&w, 5, 2); pa_tw_ivar(&w, 0); pa_tw_ivar(&w, 3);
+            pa_tw_field(&w, &i, 3, 9); pa_tw_list(&w, 8, 1); pa_tw_binary(&w, t.names[t.noff[c]:t.noff[c] + t.nlen[c]]);
+            pa_tw_field(&w, &i, 4, 5); pa_tw_ivar(&w, codec as int64);
+            pa_tw_field(&w, &i, 5, 6); pa_tw_ivar(&w, pa_wm.k_nvals[k] as int64);
+            pa_tw_field(&w, &i, 6, 6); pa_tw_ivar(&w, pa_wm.k_usize[k] as int64);
+            pa_tw_field(&w, &i, 7, 6); pa_tw_ivar(&w, pa_wm.k_csize[k] as int64);
+            pa_tw_field(&w, &i, 9, 6); pa_tw_ivar(&w, pa_wm.k_data[k] as int64);
+            pa_tw_field(&w, &i, 12, 12); pa_write_stats(&w, &pa_wm, k, ty);
+            pa_tw_stop(&w);
+            pa_tw_stop(&w);
+            c += 1;
+        }
+        pa_tw_field(&w, &l2, 2, 6); pa_tw_ivar(&w, pa_wm.rg_bytes[g] as int64);
+        pa_tw_field(&w, &l2, 3, 6); pa_tw_ivar(&w, pa_wm.rg_rows[g] as int64);
+        pa_tw_stop(&w);
+        g += 1;
+    }
+    pa_tw_field(&w, &last, 6, 8); pa_tw_binary(&w, "vetra parquet_arrow writer");
+    pa_tw_stop(&w);
+    $if (w.err != 0) { $ret w.err; }
+    $if (w.pos + 8 > out.len()) { $ret ERR_PARQUET_ARROW_IO; }
+    pa_put_le(out, w.pos, w.pos - foot0, 4);
+    out[w.pos + 4] <- 'P'; out[w.pos + 5] <- 'A'; out[w.pos + 6] <- 'R'; out[w.pos + 7] <- '1';
+    *out_len <- w.pos + 8;
+    $ret 0;
+}
+$fn:"pa_parquet_read"(&[uint8] f, &PaMeta m, &PaTable t, &PaColumn ws) -> int64 {
+    $var: int64 st <- pa_footer_parse(f, m); $var: uint64 c <- 0; $var: uint64 g <- 0; $var: uint64 rowbase <- 0; $var: uint64 bpos <- 0; $var: uint64 s <- 0; $var: uint64 i <- 0; $var: PaColumn o;
+    $var: uint64 nr <- 0;
+    $if (st != 0) { $ret st; }
+    nr <- m.num_rows;
+    $if (m.ncols > 32 || t.ival.len() < m.ncols * nr || t.valid.len() < m.ncols * nr || t.boff.len() < m.ncols * (nr + 1)) { $ret ERR_PARQUET_ARROW_INVALID_ARRAY; }
+    t.ncols <- m.ncols; t.nrows <- nr; t.names <- f;
+    c <- 0;
+    $while (c < m.ncols) {
+        s <- m.c_schema[c];
+        t.ctype[c] <- m.s_type[s]; t.nullable[c] <- m.s_rep[s]; t.utf8[c] <- (m.s_conv[s] == 0 && m.s_type[s] == 6) as uint64;
+        t.noff[c] <- m.s_noff[s]; t.nlen[c] <- m.s_nlen[s];
+        rowbase <- 0; g <- 0;
+        $while (g < m.nrg) {
+            o.verify_crc <- ws.verify_crc; o.page <- ws.page; o.dictbuf <- ws.dictbuf; o.dint <- ws.dint; o.doff <- ws.doff; o.lev <- ws.lev;
+            o.ival <- t.ival[c * nr + rowbase:c * nr + nr]; o.valid <- t.valid[c * nr + rowbase:c * nr + nr];
+            o.boff <- t.boff[c * (nr + 1) + rowbase:c * (nr + 1) + nr + 1]; o.bdata <- t.bdata[bpos:t.bdata.len()];
+            st <- pa_column_chunk_decode(f, m, g, c, &o);
+            $if (st != 0) { $ret st; }
+            $if (m.s_type[s] == 6 || m.s_type[s] == 7) {
+                i <- 0; $while (i <= m.rg_rows[g]) { t.boff[c * (nr + 1) + rowbase + i] <- t.boff[c * (nr + 1) + rowbase + i] + bpos; i += 1; }
+                bpos += o.blen;
+            }
+            rowbase += m.rg_rows[g]; g += 1;
+        }
+        c += 1;
+    }
+    $ret 0;
+}

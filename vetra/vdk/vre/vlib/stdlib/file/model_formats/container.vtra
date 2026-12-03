@@ -1,0 +1,147 @@
+$lang: 6;
+# model_formats_container.vtra : model_formats values as unified value container records (docs/conventions/unified-value-container-format.md section 15).
+# Generic wrap of an external image: record [text "model_formats_image", uint version, text "model_file", byte run of the image, content hash address of the image].
+# The image bytes stay exact; decoding recomputes sha256 of the bytes against the address and refuses a mismatch with ERR_VALUE_CONTAINER_INVALID_VALUE.
+#   model_image_to_container(&ValueLimits lim, &[uint8] image, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end) -> int64
+#   model_image_from_container(&ValueLimits lim, &[uint8] buf, uint64 start, &[uint8] out, &uint64 out_len, &uint64 end) -> int64
+$import: ../../../_base/encoding/value_container/base;
+$import: ../../../_base/crypto/hash/digest/sha256;
+
+$fn:"model_image_digest_same"(&[uint8] data, &[uint8] want) -> bool {
+    $var: Arr[uint8:32] got;
+    $var: uint64 i <- 0;
+    hash_sha256_digest(data, got[0:32]);
+    $while (i < 32) { $if (got[i] != want[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"model_image_to_container"(&ValueLimits lim, &[uint8] image, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    value_container_record_put_text(lim, &w, body, "model_formats_image");
+    value_container_record_put_uint(lim, &w, body, 1);
+    value_container_record_put_text(lim, &w, body, "model_file");
+    value_container_record_put_bytes(lim, &w, body, image);
+    value_container_record_put_address_hash(lim, &w, body, image);
+    $ret value_container_record_finish(lim, &w, body, dst, start, end);
+}
+
+$fn:"model_image_from_container"(&ValueLimits lim, &[uint8] buf, uint64 start, &[uint8] out, &uint64 out_len, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: Arr[uint8:64] t;
+    $var: Arr[uint8:32] dg;
+    $var: uint64 len <- 0;
+    $var: uint64 ver <- 0;
+    $var: uint64 alen <- 0;
+    $var: int64 s <- 0;
+    s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, t[0:64], &len);
+    $if (s != 0) { $ret s; }
+    $if (t[0:len] != "model_formats_image") { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_uint(lim, buf, &rd, &ver);
+    $if (s != 0) { $ret s; }
+    $if (ver != 1) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_text(lim, buf, &rd, t[0:64], &len);
+    $if (s != 0) { $ret s; }
+    $if (t[0:len] != "model_file") { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_bytes(lim, buf, &rd, out, &len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_address_hash(lim, buf, &rd, dg[0:32], &alen);
+    $if (s != 0) { $ret s; }
+    $if (alen != len || !model_image_digest_same(out[0:len], dg[0:32])) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    *out_len <- len;
+    $ret value_container_record_close(&rd);
+}
+
+# Tier two: weights as tensors in a record of name and tensor pairs (all tensors of one call share the element type esub, en; en a multiple of 8).
+# Float weights are passed as bit patterns; the container refuses non canonical NaN.
+#   model_weights_to_container(&ValueLimits lim, uint64 esub, uint64 en, uint64 count, &[uint8] names, &[uint64] name_lens, &[uint64] ranks, &[uint64] dims,
+#       &[uint8] payload, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end) -> int64
+#       names are back to back, dims are the dims of all tensors back to back, payload the elements of all tensors back to back in the profile byte order
+#       record [text "model_formats_weights", uint version, uint count, uint esub, uint en, then per tensor text name and tensor of scalar domain 0]
+#   model_weights_from_container(&ValueLimits lim, &[uint8] buf, uint64 start, &uint64 esub, &uint64 en, &uint64 count, &[uint8] names, &[uint64] name_lens,
+#       &[uint64] ranks, &[uint64] dims, &[uint8] payload, &uint64 end) -> int64
+$fn:"model_weights_to_container"(&ValueLimits lim, uint64 esub, uint64 en, uint64 count, &[uint8] names, &[uint64] name_lens, &[uint64] ranks, &[uint64] dims, &[uint8] payload, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 nb <- 0;
+    $var: uint64 nd <- 0;
+    $var: uint64 np <- 0;
+    $var: uint64 prod <- 0;
+    $if (en == 0 || en % 8 != 0 || count > name_lens.len() || count > ranks.len()) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    value_container_record_begin(&w);
+    value_container_record_put_text(lim, &w, body, "model_formats_weights");
+    value_container_record_put_uint(lim, &w, body, 1);
+    value_container_record_put_uint(lim, &w, body, count);
+    value_container_record_put_uint(lim, &w, body, esub);
+    value_container_record_put_uint(lim, &w, body, en);
+    $while (i < count) {
+        $if (name_lens[i] > names.len() - nb || ranks[i] > dims.len() - nd) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+        prod <- 1;
+        j <- 0;
+        $while (j < ranks[i]) {
+            $if (dims[nd + j] != 0 && prod > payload.len() // dims[nd + j]) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+            prod <- prod * dims[nd + j];
+            j += 1;
+        }
+        $if (prod > (payload.len() - np) // (en // 8)) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+        value_container_record_put_text(lim, &w, body, names[nb:nb + name_lens[i]]);
+        value_container_record_put_tensor(lim, &w, body, 0, esub, en, ranks[i], dims[nd:nd + ranks[i]], payload[np:np + prod * (en // 8)], prod);
+        nb += name_lens[i];
+        nd += ranks[i];
+        np += prod * (en // 8);
+        i += 1;
+    }
+    $ret value_container_record_finish(lim, &w, body, dst, start, end);
+}
+
+$fn:"model_weights_from_container"(&ValueLimits lim, &[uint8] buf, uint64 start, &uint64 esub, &uint64 en, &uint64 count, &[uint8] names, &[uint64] name_lens, &[uint64] ranks, &[uint64] dims, &[uint8] payload, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: ContainerHeader e;
+    $var: Arr[uint8:32] t;
+    $var: uint64 len <- 0;
+    $var: uint64 ver <- 0;
+    $var: uint64 es <- 0;
+    $var: uint64 eb <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 nb <- 0;
+    $var: uint64 nd <- 0;
+    $var: uint64 np <- 0;
+    $var: uint64 rank <- 0;
+    $var: int64 s <- 0;
+    s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, t[0:32], &len);
+    $if (s != 0) { $ret s; }
+    $if (t[0:len] != "model_formats_weights") { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_uint(lim, buf, &rd, &ver);
+    $if (s != 0) { $ret s; }
+    $if (ver != 1) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_uint(lim, buf, &rd, &n);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, &es);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, &eb);
+    $if (s != 0) { $ret s; }
+    $if (n > name_lens.len() || n > ranks.len()) { $ret ERR_VALUE_CONTAINER_LIMIT_EXCEEDED; }
+    $while (i < n) {
+        s <- value_container_record_next_text(lim, buf, &rd, names[nb:names.len()], &len);
+        $if (s != 0) { $ret s; }
+        s <- value_container_record_next_tensor(lim, buf, &rd, dims[nd:dims.len()], payload[np:payload.len()], &e, &rank);
+        $if (s != 0) { $ret s; }
+        $if (e.domain != 0 || e.subtype != es || e.elem_bits != eb) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+        name_lens[i] <- len;
+        ranks[i] <- rank;
+        nb += len;
+        nd += rank;
+        np += e.count * (eb // 8);
+        i += 1;
+    }
+    *esub <- es;
+    *en <- eb;
+    *count <- n;
+    $ret value_container_record_close(&rd);
+}

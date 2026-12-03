@@ -1,0 +1,161 @@
+$lang: 6;
+# archive_bundle_container.vtra : the module image stored in the unified value container (docs/conventions/unified-value-container-format.md section 15), generic wrap.
+# Tier two (native entry list of a tar archive): `arc_entries_to_container` / `arc_entries_from_container`. Record children: text "archive_bundle_entries", uint version (one),
+# uint entry count, then per entry: text name, uint kind (ARC_FILE or ARC_DIR), uint size, uint mode, uint mtime, byte run of the entry data, content hash address of the data.
+#   arc_entries_to_container(&ValueLimits lim, &[uint8] tar, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end) -> int64     a module error of arc_tar_next is returned as is
+#   arc_entries_from_container(&ValueLimits lim, &[uint8] buf, uint64 start, &[uint8] out, &uint64 out_len, &[uint8] datab, &uint64 end) -> int64
+#       rebuilds a ustar archive with the writer into out (datab holds one entry data at a time); the writer stores uid and gid as zero and the type as file or directory,
+#       so an archive made by the writer round trips byte exact, other archives keep names, kinds, sizes, modes, times and data only
+# The record is: text "archive_bundle_image", uint version (one), text "archive_file_image", the image as a byte run, content hash address of the image. The image bytes are unchanged.
+#   arc_to_container(&ValueLimits lim, &[uint8] image, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end) -> int64      status 0 or an ERR_VALUE_CONTAINER_* code
+#   arc_from_container(&ValueLimits lim, &[uint8] buf, uint64 start, &[uint8] out, &uint64 out_len, &uint64 end) -> int64
+#       the image is copied into out; the schema text, the version and the sha256 of the bytes against the address are checked (ERR_VALUE_CONTAINER_INVALID_VALUE on mismatch)
+$import: ../../../_base/encoding/value_container/base;
+$import: ../../../_base/crypto/hash/digest/sha256;
+$import: ./common;
+$import: ./tar;
+
+$fn:"arc_container_same"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len() != b.len()) { $ret false; }
+    $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"arc_to_container"(&ValueLimits lim, &[uint8] image, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    value_container_record_put_text(lim, &w, body, "archive_bundle_image");
+    value_container_record_put_uint(lim, &w, body, 1);
+    value_container_record_put_text(lim, &w, body, "archive_file_image");
+    value_container_record_put_bytes(lim, &w, body, image);
+    value_container_record_put_address_hash(lim, &w, body, image);
+    $ret value_container_record_finish(lim, &w, body, dst, start, end);
+}
+
+$fn:"arc_from_container"(&ValueLimits lim, &[uint8] buf, uint64 start, &[uint8] out, &uint64 out_len, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: Arr[uint8:64] t;
+    $var: Arr[uint8:32] dg;
+    $var: Arr[uint8:32] d2;
+    $var: uint64 len <- 0;
+    $var: uint64 ver <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 hl <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 s <- 0;
+    s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, t[0:64], &len);
+    $if (s != 0) { $ret s; }
+    $if (!arc_container_same(t[0:len], "archive_bundle_image")) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_uint(lim, buf, &rd, &ver);
+    $if (s != 0) { $ret s; }
+    $if (ver != 1) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_text(lim, buf, &rd, t[0:64], &len);
+    $if (s != 0) { $ret s; }
+    $if (!arc_container_same(t[0:len], "archive_file_image")) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_bytes(lim, buf, &rd, out, &n);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_address_hash(lim, buf, &rd, dg[0:32], &hl);
+    $if (s != 0) { $ret s; }
+    $if (hl != n) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    hash_sha256_digest(out[0:n], d2[0:32]);
+    $while (i < 32) { $if (dg[i] != d2[i]) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; } i += 1; }
+    *out_len <- n;
+    $ret value_container_record_close(&rd);
+}
+
+$fn:"arc_entries_to_container"(&ValueLimits lim, &[uint8] tar, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    $var: TarReader r;
+    $var: ArcEntry e;
+    $var: Arr[uint8:4096] nm;
+    $var: uint64 count <- 0;
+    $var: int64 st <- 0;
+    arc_tar_open(&r, tar, 0, 0);
+    $while (true) {
+        st <- arc_tar_next(&r, nm[0:4096], &e);
+        $if (st == 1) { $break; }
+        $if (st != 0) { $ret st; }
+        count += 1;
+    }
+    value_container_record_begin(&w);
+    value_container_record_put_text(lim, &w, body, "archive_bundle_entries");
+    value_container_record_put_uint(lim, &w, body, 1);
+    value_container_record_put_uint(lim, &w, body, count);
+    arc_tar_open(&r, tar, 0, 0);
+    $while (true) {
+        st <- arc_tar_next(&r, nm[0:4096], &e);
+        $if (st != 0) { $break; }
+        value_container_record_put_text(lim, &w, body, nm[0:e.name_len]);
+        value_container_record_put_uint(lim, &w, body, e.kind);
+        value_container_record_put_uint(lim, &w, body, e.size);
+        value_container_record_put_uint(lim, &w, body, e.mode);
+        value_container_record_put_uint(lim, &w, body, e.mtime);
+        value_container_record_put_bytes(lim, &w, body, tar[e.data_off:e.data_off + e.size]);
+        value_container_record_put_address_hash(lim, &w, body, tar[e.data_off:e.data_off + e.size]);
+    }
+    $ret value_container_record_finish(lim, &w, body, dst, start, end);
+}
+
+$fn:"arc_entries_from_container"(&ValueLimits lim, &[uint8] buf, uint64 start, &[uint8] out, &uint64 out_len, &[uint8] datab, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: TarWriter tw;
+    $var: Arr[uint8:4096] nm;
+    $var: Arr[uint8:32] dg;
+    $var: Arr[uint8:32] d2;
+    $var: uint64 len <- 0;
+    $var: uint64 ver <- 0;
+    $var: uint64 count <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 size <- 0;
+    $var: uint64 mode <- 0;
+    $var: uint64 mtime <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 hl <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 s <- 0;
+    s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, nm[0:4096], &len);
+    $if (s != 0) { $ret s; }
+    $if (!arc_container_same(nm[0:len], "archive_bundle_entries")) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_uint(lim, buf, &rd, &ver);
+    $if (s != 0) { $ret s; }
+    $if (ver != 1) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_uint(lim, buf, &rd, &count);
+    $if (s != 0) { $ret s; }
+    arc_tar_writer(&tw, out);
+    $while (k < count) {
+        s <- value_container_record_next_text(lim, buf, &rd, nm[0:4096], &len);
+        $if (s != 0) { $ret s; }
+        s <- value_container_record_next_uint(lim, buf, &rd, &kind);
+        $if (s != 0) { $ret s; }
+        s <- value_container_record_next_uint(lim, buf, &rd, &size);
+        $if (s != 0) { $ret s; }
+        s <- value_container_record_next_uint(lim, buf, &rd, &mode);
+        $if (s != 0) { $ret s; }
+        s <- value_container_record_next_uint(lim, buf, &rd, &mtime);
+        $if (s != 0) { $ret s; }
+        s <- value_container_record_next_bytes(lim, buf, &rd, datab, &n);
+        $if (s != 0) { $ret s; }
+        s <- value_container_record_next_address_hash(lim, buf, &rd, dg[0:32], &hl);
+        $if (s != 0) { $ret s; }
+        $if (hl != n || n != size) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+        $if (kind != ARC_FILE && kind != ARC_DIR) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+        hash_sha256_digest(datab[0:n], d2[0:32]);
+        i <- 0;
+        $while (i < 32) { $if (dg[i] != d2[i]) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; } i += 1; }
+        s <- arc_tar_add(&tw, nm[0:len], datab[0:n], kind, mode, mtime);
+        $if (s != 0) { $ret s; }
+        k += 1;
+    }
+    s <- value_container_record_close(&rd);
+    $if (s != 0) { $ret s; }
+    s <- arc_tar_finish(&tw);
+    $if (s != 0) { $ret s; }
+    *out_len <- tw.pos;
+    $ret 0;
+}

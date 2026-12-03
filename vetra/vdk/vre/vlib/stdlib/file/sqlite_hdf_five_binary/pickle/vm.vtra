@@ -1,0 +1,376 @@
+$lang: 6;
+# vm.vtra : a restricted pickle machine (protocols zero to five). It builds a node tree and never calls anything: the only globals accepted are builtins set, frozenset,
+# bytearray and collections OrderedDict, and only through REDUCE with plain arguments. Every other global, BUILD, INST, OBJ, NEWOBJ, EXT, PERSID and buffer opcode is ERR_BIN_UNSAFE_OBJECT_REJECTED.
+# Limits (ERR_BIN_BOUNDS_EXCEEDED): 512 nodes, 1024 container cells, 8192 pool bytes, 128 stack entries, 32 open marks, 256 memo slots, the opcode budget, lengths past the end of the data.
+# Node kinds: 1 none 2 true 3 false 4 int (v) 5 float (v holds the bits) 6 str (utf8 in pool at off, len) 7 bytes 8 list 9 tuple 10 dict (cells alternate key, value) 11 set 12 frozenset 13 global 14 bytearray
+$import: ../errors;
+
+$struct: BfPk {
+    Arr[uint64:512] kind; Arr[int64:512] v; Arr[uint64:512] off; Arr[uint64:512] len; Arr[uint64:512] head; Arr[uint64:512] tail; Arr[uint64:512] cnt; uint64 nn;
+    Arr[uint64:1024] cid; Arr[uint64:1024] cnext; uint64 nc;
+    Arr[uint8:8192] pool; uint64 pp;
+    Arr[uint64:128] stk; uint64 sp; Arr[uint64:32] mk; uint64 nm; Arr[uint64:256] memo; Arr[uint8:256] memo_set;
+    uint64 root; int64 err; uint64 ops;
+}
+
+$fn:"bfpk_fail"(&BfPk o, int64 e) { $if (o.err == 0) { o.err <- e; } }
+$fn:"bfpk_new"(&BfPk o, uint64 kind) -> uint64 {
+    $var: uint64 i <- o.nn;
+    $if (i >= 512) { bfpk_fail(o, ERR_BIN_BOUNDS_EXCEEDED); $ret 0; }
+    o.kind[i] <- kind; o.v[i] <- 0; o.off[i] <- 0; o.len()[i] <- 0; o.head[i] <- 0; o.tail[i] <- 0; o.cnt[i] <- 0;
+    o.nn += 1;
+    $ret i;
+}
+$fn:"bfpk_push"(&BfPk o, uint64 id) { $if (o.sp >= 128) { bfpk_fail(o, ERR_BIN_BOUNDS_EXCEEDED); $ret; } o.stk[o.sp] <- id; o.sp += 1; }
+$fn:"bfpk_pop"(&BfPk o) -> uint64 {
+    $var: uint64 floor <- 0;
+    $if (o.nm > 0) { floor <- o.mk[o.nm - 1]; }
+    $if (o.sp <= floor) { bfpk_fail(o, ERR_BIN_BOUNDS_EXCEEDED); $ret 0; }
+    o.sp -= 1;
+    $ret o.stk[o.sp];
+}
+$fn:"bfpk_top"(&BfPk o) -> uint64 {
+    $if (o.sp == 0) { bfpk_fail(o, ERR_BIN_BOUNDS_EXCEEDED); $ret 0; }
+    $ret o.stk[o.sp - 1];
+}
+$fn:"bfpk_add"(&BfPk o, uint64 c, uint64 child) {
+    $var: uint64 cell <- o.nc;
+    $if (cell >= 1023) { bfpk_fail(o, ERR_BIN_BOUNDS_EXCEEDED); $ret; }
+    o.nc += 1;
+    o.cid[cell + 1] <- child; o.cnext[cell + 1] <- 0;
+    $if (o.cnt[c] == 0) { o.head[c] <- cell + 1; } $else { o.cnext[o.tail[c]] <- cell + 1; }
+    o.tail[c] <- cell + 1; o.cnt[c] += 1;
+}
+# the i-th child of a container (cells are numbered from one; 0 and an error flag are never returned for a valid index)
+$fn:"bfpk_child"(&BfPk o, uint64 c, uint64 i) -> uint64 {
+    $var: uint64 cell <- o.head[c]; $var: uint64 k <- 0;
+    $while (k < i && cell != 0) { cell <- o.cnext[cell]; k += 1; }
+    $if (cell == 0) { $ret 0; }
+    $ret o.cid[cell];
+}
+$fn:"bfpk_text"(&BfPk o, &[uint8] s, uint64 kind) -> uint64 {
+    $var: uint64 id <- 0; $var: uint64 i <- 0;
+    $if (o.pp + s.len() > 8192) { bfpk_fail(o, ERR_BIN_BOUNDS_EXCEEDED); $ret 0; }
+    id <- bfpk_new(o, kind);
+    $if (o.err != 0) { $ret 0; }
+    o.off[id] <- o.pp; o.len()[id] <- s.len();
+    $while (i < s.len()) { o.pool[o.pp + i] <- s[i]; i += 1; }
+    o.pp += s.len();
+    $ret id;
+}
+$fn:"bfpk_int"(&BfPk o, int64 x) -> uint64 { $var: uint64 id <- bfpk_new(o, 4); $if (o.err == 0) { o.v[id] <- x; } $ret id; }
+$fn:"bfpk_le"(&[uint8] d, uint64 at, uint64 n) -> uint64 {
+    $var: uint64 v <- 0; $var: uint64 i <- 0;
+    $while (i < n) { v <- v * 256 + (d[at + n - 1 - i] as uint64); i += 1; }
+    $ret v;
+}
+$fn:"bfpk_be"(&[uint8] d, uint64 at, uint64 n) -> uint64 {
+    $var: uint64 v <- 0; $var: uint64 i <- 0;
+    $while (i < n) { v <- v * 256 + (d[at + i] as uint64); i += 1; }
+    $ret v;
+}
+# a little endian two's complement integer of n <= 8 bytes
+$fn:"bfpk_signed"(&[uint8] d, uint64 at, uint64 n) -> int64 {
+    $var: uint64 u <- bfpk_le(d, at, n); $var: uint64 k <- 0;
+    $if (n == 0) { $ret 0; }
+    $if (n < 8 && d[at + n - 1] >= 128) { k <- n; $while (k < 8) { u <- u + 255 * bfpk_p256(k); k += 1; } }
+    $ret u as int64;
+}
+$fn:"bfpk_p256"(uint64 n) -> uint64 { $var: uint64 v <- 1; $var: uint64 i <- 0; $while (i < n) { v <- v * 256; i += 1; } $ret v; }
+$fn:"bfpk_f64_from_bits"(uint64 b) -> float64 { $var: uint64 t <- b; $ret *((&t) as &float64); }
+$fn:"bfpk_f64_bits"(float64 f) -> uint64 { $var: float64 t <- f; $ret *((&t) as &uint64); }
+# end of the text line at pos (the index of the line feed), or the length when there is none
+$fn:"bfpk_eol"(&[uint8] d, uint64 pos) -> uint64 { $var: uint64 i <- pos; $while (i < d.len() && d[i] != 10) { i += 1; } $ret i; }
+$fn:"bfpk_dec"(&[uint8] s, &int64 out) -> bool {
+    $var: uint64 i <- 0; $var: bool neg <- false; $var: uint64 v <- 0;
+    $if (s.len() > 0 && s[0] == '-') { neg <- true; i <- 1; }
+    $if (i >= s.len()) { $ret false; }
+    $while (i < s.len()) {
+        $if (s[i] < '0' || s[i] > '9' || v > 922337203685477580) { $ret false; }
+        v <- v * 10 + ((s[i] - '0') as uint64); i += 1;
+    }
+    $if (neg) { *out <- 0 - (v as int64); } $else { $if (v > 9223372036854775807) { $ret false; } *out <- v as int64; }
+    $ret true;
+}
+$fn:"bfpk_decimal_float"(&[uint8] s, &uint64 bits) -> bool {
+    $var: uint64 i <- 0; $var: bool neg <- false; $var: float64 f <- 0.0; $var: float64 sc <- 0.1; $var: uint64 nd <- 0;
+    $if (s.len() > 0 && (s[0] == '-' || s[0] == '+')) { neg <- (s[0] == '-'); i <- 1; }
+    $while (i < s.len() && s[i] >= '0' && s[i] <= '9') { f <- f * 10.0 + ((s[i] - '0') as float64); i += 1; nd += 1; }
+    $if (i < s.len() && s[i] == '.') { i += 1; $while (i < s.len() && s[i] >= '0' && s[i] <= '9') { f <- f + ((s[i] - '0') as float64) * sc; sc <- sc / 10.0; i += 1; nd += 1; } }
+    $if (nd == 0 || i != s.len()) { $ret false; }
+    $if (neg) { f <- 0.0 - f; }
+    *bits <- bfpk_f64_bits(f);
+    $ret true;
+}
+# pops down to the last mark and returns the first stacked index above it
+$fn:"bfpk_mark_pop"(&BfPk o) -> uint64 {
+    $var: uint64 m <- 0;
+    $if (o.nm == 0) { bfpk_fail(o, ERR_BIN_BOUNDS_EXCEEDED); $ret 0; }
+    o.nm -= 1; m <- o.mk[o.nm];
+    $ret m;
+}
+$fn:"bfpk_memo_put"(&BfPk o, uint64 slot, uint64 id) {
+    $if (slot >= 256) { bfpk_fail(o, ERR_BIN_BOUNDS_EXCEEDED); $ret; }
+    o.memo[slot] <- id; o.memo_set[slot] <- 1;
+}
+$fn:"bfpk_memo_get"(&BfPk o, uint64 slot) {
+    $if (slot >= 256 || o.memo_set[slot] == 0) { bfpk_fail(o, ERR_BIN_BOUNDS_EXCEEDED); $ret; }
+    bfpk_push(o, o.memo[slot]);
+}
+# a global is accepted only for the four safe names; the node keeps "module name" in the pool
+$fn:"bfpk_same"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len() != b.len()) { $ret false; }
+    $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"bfpk_global"(&BfPk o, &[uint8] module, &[uint8] name) -> uint64 {
+    $var: uint64 id <- 0; $var: uint64 which <- 0;
+    $if ((bfpk_same(module, "builtins") || bfpk_same(module, "__builtin__")) && bfpk_same(name, "set")) { which <- 1; }
+    $if ((bfpk_same(module, "builtins") || bfpk_same(module, "__builtin__")) && bfpk_same(name, "frozenset")) { which <- 2; }
+    $if ((bfpk_same(module, "builtins") || bfpk_same(module, "__builtin__")) && bfpk_same(name, "bytearray")) { which <- 3; }
+    $if (bfpk_same(module, "collections") && bfpk_same(name, "OrderedDict")) { which <- 4; }
+    $if (which == 0) { bfpk_fail(o, ERR_BIN_UNSAFE_OBJECT_REJECTED); $ret 0; }
+    id <- bfpk_new(o, 13);
+    $if (o.err == 0) { o.v[id] <- which as int64; }
+    $ret id;
+}
+$fn:"bfpk_reduce"(&BfPk o) {
+    $var: uint64 args <- bfpk_pop(o); $var: uint64 g <- bfpk_pop(o); $var: uint64 r <- 0; $var: uint64 i <- 0; $var: uint64 src <- 0; $var: uint64 k <- 0;
+    $if (o.err != 0) { $ret; }
+    $if (o.kind[g] != 13 || o.kind[args] != 9) { bfpk_fail(o, ERR_BIN_UNSAFE_OBJECT_REJECTED); $ret; }
+    $if (o.v[g] == 1 || o.v[g] == 2) {
+        r <- bfpk_new(o, 11); $if (o.v[g] == 2) { o.kind[r] <- 12; }
+        $if (o.err != 0) { $ret; }
+        $if (o.cnt[args] > 1) { bfpk_fail(o, ERR_BIN_UNSAFE_OBJECT_REJECTED); $ret; }
+        $if (o.cnt[args] == 1) {
+            src <- bfpk_child(o, args, 0);
+            $if (o.kind[src] != 8 && o.kind[src] != 9 && o.kind[src] != 11 && o.kind[src] != 12) { bfpk_fail(o, ERR_BIN_UNSAFE_OBJECT_REJECTED); $ret; }
+            i <- 0; $while (i < o.cnt[src]) { bfpk_add(o, r, bfpk_child(o, src, i)); i += 1; }
+        }
+        bfpk_push(o, r); $ret;
+    }
+    $if (o.v[g] == 4) {
+        $if (o.cnt[args] != 0) { bfpk_fail(o, ERR_BIN_UNSAFE_OBJECT_REJECTED); $ret; }
+        r <- bfpk_new(o, 10); bfpk_push(o, r); $ret;
+    }
+    # bytearray(bytes) or bytearray(str, "latin1")
+    $if (o.cnt[args] == 1) {
+        src <- bfpk_child(o, args, 0);
+        $if (o.kind[src] != 7) { bfpk_fail(o, ERR_BIN_UNSAFE_OBJECT_REJECTED); $ret; }
+        r <- bfpk_new(o, 14); o.off[r] <- o.off[src]; o.len()[r] <- o.len()[src]; bfpk_push(o, r); $ret;
+    }
+    $if (o.cnt[args] == 2) {
+        src <- bfpk_child(o, args, 0);
+        $if (o.kind[src] != 6 || o.kind[bfpk_child(o, args, 1)] != 6) { bfpk_fail(o, ERR_BIN_UNSAFE_OBJECT_REJECTED); $ret; }
+        # latin1 text of code points below 256 is utf8 of one or two bytes: rewrite into the pool as single bytes
+        $if (o.pp + o.len()[src] > 8192) { bfpk_fail(o, ERR_BIN_BOUNDS_EXCEEDED); $ret; }
+        r <- bfpk_new(o, 14); o.off[r] <- o.pp;
+        i <- 0; k <- 0;
+        $while (i < o.len()[src]) {
+            $var: uint64 c <- o.pool[o.off[src] + i] as uint64;
+            $if (c < 128) { o.pool[o.pp + k] <- c as uint8; i += 1; }
+            $else { $if (c == 0xc2 || c == 0xc3) {
+                $if (i + 1 >= o.len()[src]) { bfpk_fail(o, ERR_BIN_UNSAFE_OBJECT_REJECTED); $ret; }
+                o.pool[o.pp + k] <- (((c & 3) * 64) + ((o.pool[o.off[src] + i + 1] as uint64) & 63)) as uint8; i += 2;
+            } $else { bfpk_fail(o, ERR_BIN_UNSAFE_OBJECT_REJECTED); $ret; } }
+            k += 1;
+        }
+        o.len()[r] <- k; o.pp += k; bfpk_push(o, r); $ret;
+    }
+    bfpk_fail(o, ERR_BIN_UNSAFE_OBJECT_REJECTED);
+}
+# text opcodes: the python two quoted string 'abc' with \\ \' \n \r \t \xNN escapes, and the unicode raw escape form (\uNNNN as utf8)
+$fn:"bfpk_unquote"(&BfPk o, &[uint8] s, uint64 kind) -> uint64 {
+    $var: Arr[uint8:512] tmp; $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 c <- 0; $var: uint64 cp <- 0;
+    $if (kind == 7 || kind == 6 && s.len() >= 2 && (s[0] == '\'' || s[0] == '"')) {
+        $if (s.len() < 2 || s[0] != s[s.len() - 1]) { bfpk_fail(o, ERR_BIN_BOUNDS_EXCEEDED); $ret 0; }
+        i <- 1;
+        $while (i + 1 < s.len()) {
+            $if (k + 4 > 512) { bfpk_fail(o, ERR_BIN_BOUNDS_EXCEEDED); $ret 0; }
+            c <- s[i] as uint64;
+            $if (c == 92 && i + 2 < s.len() + 0) {
+                i += 1; c <- s[i] as uint64;
+                $if (c == 'n') { c <- 10; } $if (c == 'r') { c <- 13; } $if (c == 't') { c <- 9; }
+                $if (c == 'x' && i + 2 < s.len()) { c <- tk_h(s[i + 1] as uint64) * 16 + tk_h(s[i + 2] as uint64); i += 2; }
+            }
+            tmp[k] <- c as uint8; k += 1; i += 1;
+        }
+        $ret bfpk_text(o, tmp[0:k], kind);
+    }
+    # unicode raw escape: ascii bytes plus \uNNNN
+    i <- 0;
+    $while (i < s.len()) {
+        $if (k + 4 > 512) { bfpk_fail(o, ERR_BIN_BOUNDS_EXCEEDED); $ret 0; }
+        $if (s[i] == 92 && i + 5 < s.len() + 0 && s[i + 1] == 'u') {
+            cp <- tk_h(s[i + 2] as uint64) * 4096 + tk_h(s[i + 3] as uint64) * 256 + tk_h(s[i + 4] as uint64) * 16 + tk_h(s[i + 5] as uint64);
+            i += 6;
+            $if (cp < 128) { tmp[k] <- cp as uint8; k += 1; }
+            $else { $if (cp < 2048) { tmp[k] <- (192 + cp // 64) as uint8; tmp[k + 1] <- (128 + cp % 64) as uint8; k += 2; }
+            $else { tmp[k] <- (224 + cp // 4096) as uint8; tmp[k + 1] <- (128 + (cp // 64) % 64) as uint8; tmp[k + 2] <- (128 + cp % 64) as uint8; k += 3; } }
+        } $else { tmp[k] <- s[i]; k += 1; i += 1; }
+    }
+    $ret bfpk_text(o, tmp[0:k], 6);
+}
+$fn:"tk_h"(uint64 c) -> uint64 {
+    $if (c >= '0' && c <= '9') { $ret c - '0'; }
+    $if (c >= 'a' && c <= 'f') { $ret c - 'a' + 10; }
+    $if (c >= 'A' && c <= 'F') { $ret c - 'A' + 10; }
+    $ret 0;
+}
+# runs the pickle in d; the result is o.root. max_ops bounds the executed opcodes.
+$fn:"bf_pickle_loads_safe"(&[uint8] d, &BfPk o, uint64 max_ops) -> int64 {
+    $var: uint64 p <- 0; $var: uint64 op <- 0; $var: uint64 n <- 0; $var: uint64 e <- 0; $var: uint64 id <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 m <- 0; $var: uint64 i <- 0; $var: int64 x <- 0; $var: uint64 bits <- 0;
+    o.nn <- 1; o.nc <- 0; o.pp <- 0; o.sp <- 0; o.nm <- 0; o.err <- 0; o.ops <- 0; o.root <- 0;
+    i <- 0; $while (i < 256) { o.memo_set[i] <- 0; i += 1; }
+    $while (true) {
+        $if (o.err != 0) { $ret o.err; }
+        $if (p >= d.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+        o.ops += 1;
+        $if (o.ops > max_ops) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+        op <- d[p] as uint64; p += 1;
+        $if (op == '.') { id <- bfpk_pop(o); $if (o.err != 0) { $ret o.err; } o.root <- id; $ret 0; }
+        $if (op == 0x80) { $if (p >= d.len() || d[p] > 5) { $ret ERR_BIN_BOUNDS_EXCEEDED; } p += 1; $continue; }
+        $if (op == 0x95) { $if (p + 8 > d.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; } p += 8; $continue; }
+        $if (op == '(') { $if (o.nm >= 32) { $ret ERR_BIN_BOUNDS_EXCEEDED; } o.mk[o.nm] <- o.sp; o.nm += 1; $continue; }
+        $if (op == '0') { bfpk_pop(o); $continue; }
+        $if (op == '1') { m <- bfpk_mark_pop(o); $if (o.err == 0) { o.sp <- m; } $continue; }
+        $if (op == '2') { id <- bfpk_top(o); bfpk_push(o, id); $continue; }
+        $if (op == 'N') { bfpk_push(o, bfpk_new(o, 1)); $continue; }
+        $if (op == 0x88) { bfpk_push(o, bfpk_new(o, 2)); $continue; }
+        $if (op == 0x89) { bfpk_push(o, bfpk_new(o, 3)); $continue; }
+        $if (op == 'I' || op == 'L') {
+            e <- bfpk_eol(d, p);
+            $if (e >= d.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+            $var: uint64 le <- e; $if (op == 'L' && le > p && d[le - 1] == 'L') { le -= 1; }
+            $if (op == 'I' && le - p == 2 && d[p] == '0' && (d[p + 1] == '0' || d[p + 1] == '1')) {
+                $if (d[p + 1] == '0') { bfpk_push(o, bfpk_new(o, 3)); } $else { bfpk_push(o, bfpk_new(o, 2)); }
+            } $else {
+                $if (!bfpk_dec(d[p:le], &x)) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+                bfpk_push(o, bfpk_int(o, x));
+            }
+            p <- e + 1; $continue;
+        }
+        $if (op == 'J') { $if (p + 4 > d.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; } bfpk_push(o, bfpk_int(o, bfpk_signed(d, p, 4))); p += 4; $continue; }
+        $if (op == 'K') { $if (p + 1 > d.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; } bfpk_push(o, bfpk_int(o, d[p] as int64)); p += 1; $continue; }
+        $if (op == 'M') { $if (p + 2 > d.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; } bfpk_push(o, bfpk_int(o, bfpk_le(d, p, 2) as int64)); p += 2; $continue; }
+        $if (op == 0x8a) {
+            $if (p >= d.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+            n <- d[p] as uint64; p += 1;
+            $if (n > 8 || p + n > d.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+            $if (n == 8 && d[p + 7] >= 128) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+            bfpk_push(o, bfpk_int(o, bfpk_signed(d, p, n))); p += n; $continue;
+        }
+        $if (op == 0x8b) {
+            $if (p + 4 > d.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+            n <- bfpk_le(d, p, 4); p += 4;
+            $if (n > 8 || p + n > d.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+            bfpk_push(o, bfpk_int(o, bfpk_signed(d, p, n))); p += n; $continue;
+        }
+        $if (op == 'G') {
+            $if (p + 8 > d.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+            id <- bfpk_new(o, 5); $if (o.err == 0) { o.v[id] <- bfpk_be(d, p, 8) as int64; }
+            bfpk_push(o, id); p += 8; $continue;
+        }
+        $if (op == 'F') {
+            e <- bfpk_eol(d, p); $if (e >= d.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+            $if (!bfpk_decimal_float(d[p:e], &bits)) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+            id <- bfpk_new(o, 5); $if (o.err == 0) { o.v[id] <- bits as int64; }
+            bfpk_push(o, id); p <- e + 1; $continue;
+        }
+        # length prefixed strings and bytes
+        $if (op == 'T' || op == 'U' || op == 'X' || op == 'B' || op == 'C' || op == 0x8c || op == 0x8d || op == 0x8e || op == 0x96) {
+            $if (op == 'U' || op == 'C' || op == 0x8c) { $if (p + 1 > d.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; } n <- d[p] as uint64; p += 1; }
+            $else { $if (op == 'T' || op == 'X' || op == 'B') { $if (p + 4 > d.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; } n <- bfpk_le(d, p, 4); p += 4; }
+            $else { $if (p + 8 > d.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; } n <- bfpk_le(d, p, 8); p += 8; } }
+            $if (n > d.len() || p + n > d.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+            $if (op == 'X' || op == 0x8c || op == 0x8d) { id <- bfpk_text(o, d[p:p + n], 6); }
+            $else { $if (op == 0x96) { id <- bfpk_text(o, d[p:p + n], 14); } $else { id <- bfpk_text(o, d[p:p + n], 7); } }
+            bfpk_push(o, id); p += n; $continue;
+        }
+        $if (op == 'S' || op == 'V') {
+            e <- bfpk_eol(d, p); $if (e >= d.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+            $if (op == 'S') { id <- bfpk_unquote(o, d[p:e], 7); } $else { id <- bfpk_unquote(o, d[p:e], 2); }
+            bfpk_push(o, id); p <- e + 1; $continue;
+        }
+        $if (op == ']') { bfpk_push(o, bfpk_new(o, 8)); $continue; }
+        $if (op == '}') { bfpk_push(o, bfpk_new(o, 10)); $continue; }
+        $if (op == ')') { bfpk_push(o, bfpk_new(o, 9)); $continue; }
+        $if (op == 0x8f) { bfpk_push(o, bfpk_new(o, 11)); $continue; }
+        $if (op == 'l' || op == 't' || op == 'd' || op == 0x91) {
+            m <- bfpk_mark_pop(o);
+            $if (o.err != 0) { $ret o.err; }
+            id <- bfpk_new(o, 8);
+            $if (op == 't') { o.kind[id] <- 9; } $if (op == 'd') { o.kind[id] <- 10; } $if (op == 0x91) { o.kind[id] <- 12; }
+            $if (op == 'd' && (o.sp - m) % 2 != 0) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+            i <- m; $while (i < o.sp) { bfpk_add(o, id, o.stk[i]); i += 1; }
+            o.sp <- m; bfpk_push(o, id); $continue;
+        }
+        $if (op == 0x85 || op == 0x86 || op == 0x87) {
+            n <- op - 0x84;
+            id <- bfpk_new(o, 9);
+            $if (o.sp < n) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+            i <- o.sp - n; $while (i < o.sp) { bfpk_add(o, id, o.stk[i]); i += 1; }
+            o.sp -= n; bfpk_push(o, id); $continue;
+        }
+        $if (op == 'a') { b <- bfpk_pop(o); a <- bfpk_top(o); $if (o.err == 0 && o.kind[a] != 8) { $ret ERR_BIN_UNSAFE_OBJECT_REJECTED; } bfpk_add(o, a, b); $continue; }
+        $if (op == 'e' || op == 0x90) {
+            m <- bfpk_mark_pop(o);
+            $if (o.err != 0) { $ret o.err; }
+            $if (m == 0) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+            a <- o.stk[m - 1];
+            $if ((op == 'e' && o.kind[a] != 8) || (op == 0x90 && o.kind[a] != 11)) { $ret ERR_BIN_UNSAFE_OBJECT_REJECTED; }
+            i <- m; $while (i < o.sp) { bfpk_add(o, a, o.stk[i]); i += 1; }
+            o.sp <- m; $continue;
+        }
+        $if (op == 's') {
+            b <- bfpk_pop(o); a <- bfpk_pop(o); id <- bfpk_top(o);
+            $if (o.err == 0 && o.kind[id] != 10) { $ret ERR_BIN_UNSAFE_OBJECT_REJECTED; }
+            bfpk_add(o, id, a); bfpk_add(o, id, b); $continue;
+        }
+        $if (op == 'u') {
+            m <- bfpk_mark_pop(o);
+            $if (o.err != 0) { $ret o.err; }
+            $if (m == 0 || (o.sp - m) % 2 != 0) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+            a <- o.stk[m - 1];
+            $if (o.kind[a] != 10) { $ret ERR_BIN_UNSAFE_OBJECT_REJECTED; }
+            i <- m; $while (i < o.sp) { bfpk_add(o, a, o.stk[i]); i += 1; }
+            o.sp <- m; $continue;
+        }
+        $if (op == 'q') { $if (p + 1 > d.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; } id <- bfpk_top(o); bfpk_memo_put(o, d[p] as uint64, id); p += 1; $continue; }
+        $if (op == 'r') { $if (p + 4 > d.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; } id <- bfpk_top(o); bfpk_memo_put(o, bfpk_le(d, p, 4), id); p += 4; $continue; }
+        $if (op == 0x94) { id <- bfpk_top(o); bfpk_memo_put(o, o.nn * 0 + bfpk_memo_next(o), id); $continue; }
+        $if (op == 'h') { $if (p + 1 > d.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; } bfpk_memo_get(o, d[p] as uint64); p += 1; $continue; }
+        $if (op == 'j') { $if (p + 4 > d.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; } bfpk_memo_get(o, bfpk_le(d, p, 4)); p += 4; $continue; }
+        $if (op == 'p' || op == 'g') {
+            e <- bfpk_eol(d, p); $if (e >= d.len() || !bfpk_dec(d[p:e], &x) || x < 0) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+            $if (op == 'p') { id <- bfpk_top(o); bfpk_memo_put(o, x as uint64, id); } $else { bfpk_memo_get(o, x as uint64); }
+            p <- e + 1; $continue;
+        }
+        $if (op == 'c') {
+            e <- bfpk_eol(d, p); $if (e >= d.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+            n <- bfpk_eol(d, e + 1); $if (n >= d.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+            id <- bfpk_global(o, d[p:e], d[e + 1:n]);
+            $if (o.err != 0) { $ret o.err; }
+            bfpk_push(o, id); p <- n + 1; $continue;
+        }
+        $if (op == 0x93) {
+            b <- bfpk_pop(o); a <- bfpk_pop(o);
+            $if (o.err != 0) { $ret o.err; }
+            $if (o.kind[a] != 6 || o.kind[b] != 6) { $ret ERR_BIN_UNSAFE_OBJECT_REJECTED; }
+            id <- bfpk_global(o, o.pool[o.off[a]:o.off[a] + o.len()[a]], o.pool[o.off[b]:o.off[b] + o.len()[b]]);
+            $if (o.err != 0) { $ret o.err; }
+            bfpk_push(o, id); $continue;
+        }
+        $if (op == 'R') { bfpk_reduce(o); $continue; }
+        # BUILD, INST, OBJ, NEWOBJ, NEWOBJ_EX, EXT1..4, PERSID, BINPERSID, buffers and anything unknown
+        $ret ERR_BIN_UNSAFE_OBJECT_REJECTED;
+    }
+    $ret 0;
+}
+# next free memo slot for MEMOIZE: the number of filled slots below the first empty one
+$fn:"bfpk_memo_next"(&BfPk o) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < 256 && o.memo_set[i] != 0) { i += 1; }
+    $ret i;
+}

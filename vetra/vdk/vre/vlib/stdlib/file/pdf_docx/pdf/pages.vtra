@@ -1,0 +1,88 @@
+$lang: 6;
+# pages.vtra : the page tree (ISO 32000 section 7.7.3): counting, locating page n, inherited attributes. Spans live in d.cur, which any object load replaces, so every step reloads the node it needs.
+#   pdf_page_count(&PdfDoc d, &uint64 n) -> int64            /Count of the root /Pages node
+#   pdf_page_get(&PdfDoc d, uint64 index, &uint64 page) -> int64      object number of page `index` (zero based); ERR_DOC_PAGE_OUT_OF_RANGE past the end; depth is limited to PDF_PAGE_DEPTH and visits to PDF_PAGE_VISITS (cycles)
+#   pdf_inherited_holder(&PdfDoc d, uint64 page, &[uint8] key, &uint64 holder) -> bool     the object (the page or an ancestor through /Parent) whose dictionary has /key
+$import: ../errors;
+$import: ../core;
+$import: ./objects;
+$import: ./document;
+
+$const: uint64 PDF_PAGE_DEPTH <- 32;
+$const: uint64 PDF_PAGE_VISITS <- 200000;
+$struct:PdfPageWalk { uint64 skip; uint64 found; uint64 visited; }
+
+$fn:"pdf_pages_root"(&PdfDoc d, &uint64 root_pages) -> int64 {
+    $var: uint64 vs <- 0; $var: uint64 ve <- 0; $var: uint64 g <- 0; $var: int64 st <- pdf_obj_load(d, d.root);
+    $if (st != 0) { $ret st; }
+    $if (!pdf_dict_get(d.cur, d.cs, "Pages", &vs, &ve) || !pdf_ref_at(d.cur, vs, root_pages, &g)) { $ret ERR_DOC_OBJECT_NOT_FOUND; }
+    $ret 0;
+}
+$fn:"pdf_page_count"(&PdfDoc d, &uint64 n) -> int64 {
+    $var: uint64 pr <- 0; $var: uint64 vs <- 0; $var: uint64 ve <- 0; $var: int64 v <- 0; $var: int64 st <- pdf_pages_root(d, &pr);
+    $if (st != 0) { $ret st; }
+    st <- pdf_obj_load(d, pr);
+    $if (st != 0) { $ret st; }
+    $if (!pdf_dict_get(d.cur, d.cs, "Count", &vs, &ve) || !pdf_int_at(d.cur, vs, &v) || v < 0) { $ret ERR_DOC_OBJECT_NOT_FOUND; }
+    *n <- v as uint64;
+    $ret 0;
+}
+# the k-th element of the array at the value span (vs) of the loaded object as a reference; false when out of range or not a reference
+$fn:"pdf_array_ref"(&[uint8] b, uint64 vs, uint64 k, &uint64 num) -> bool {
+    $var: uint64 p <- pdf_skip(b, vs + 1); $var: uint64 e <- 0; $var: uint64 g <- 0; $var: uint64 i <- 0;
+    $if (vs >= b.len() || b[vs] != '[') { $ret false; }
+    $while (p < b.len() && b[p] != ']') {
+        $if (i == k) { $ret pdf_ref_at(b, p, num, &g); }
+        $if (pdf_value_end(b, p, 1, &e) != 0) { $ret false; }
+        p <- pdf_skip(b, e); i += 1;
+    }
+    $ret false;
+}
+$fn:"pdf_page_walk"(&PdfDoc d, uint64 node, uint64 depth, &PdfPageWalk w) -> int64 {
+    $var: uint64 vs <- 0; $var: uint64 ve <- 0; $var: uint64 k <- 0; $var: uint64 kid <- 0; $var: int64 st <- 0; $var: int64 c <- 0; $var: uint64 cs2 <- 0; $var: uint64 ce2 <- 0; $var: bool isnode <- false;
+    $if (depth > PDF_PAGE_DEPTH || w.visited >= PDF_PAGE_VISITS) { $ret ERR_DOC_RESOURCE_LIMIT_EXCEEDED; }
+    w.visited += 1;
+    st <- pdf_obj_load(d, node);
+    $if (st != 0) { $ret st; }
+    $if (!pdf_dict_get(d.cur, d.cs, "Kids", &vs, &ve)) {
+        $if (w.skip == 0) { w.found <- node; $ret 0; }
+        w.skip -= 1; $ret 0;
+    }
+    k <- 0;
+    $while (true) {
+        st <- pdf_obj_load(d, node);
+        $if (st != 0) { $ret st; }
+        $if (!pdf_dict_get(d.cur, d.cs, "Kids", &vs, &ve)) { $ret ERR_DOC_OBJECT_NOT_FOUND; }
+        $if (!pdf_array_ref(d.cur, vs, k, &kid)) { $ret 0; }
+        # a subtree whose /Count is not above the skip count is passed over
+        st <- pdf_obj_load(d, kid);
+        $if (st != 0) { $ret st; }
+        isnode <- pdf_dict_get(d.cur, d.cs, "Kids", &cs2, &ce2);
+        $if (isnode && pdf_dict_get(d.cur, d.cs, "Count", &cs2, &ce2) && pdf_int_at(d.cur, cs2, &c) && c >= 0 && (c as uint64) <= w.skip) { w.skip -= c as uint64; k += 1; $continue; }
+        st <- pdf_page_walk(d, kid, depth + 1, w);
+        $if (st != 0) { $ret st; }
+        $if (w.found != 0) { $ret 0; }
+        k += 1;
+    }
+    $ret 0;
+}
+$fn:"pdf_page_get"(&PdfDoc d, uint64 index, &uint64 page) -> int64 {
+    $var: uint64 pr <- 0; $var: PdfPageWalk w; $var: int64 st <- pdf_pages_root(d, &pr);
+    $if (st != 0) { $ret st; }
+    w.skip <- index; w.found <- 0; w.visited <- 0;
+    st <- pdf_page_walk(d, pr, 0, &w);
+    $if (st != 0) { $ret st; }
+    $if (w.found == 0) { $ret ERR_DOC_PAGE_OUT_OF_RANGE; }
+    *page <- w.found;
+    $ret 0;
+}
+$fn:"pdf_inherited_holder"(&PdfDoc d, uint64 page, &[uint8] key, &uint64 holder) -> bool {
+    $var: uint64 cur <- page; $var: uint64 i <- 0; $var: uint64 vs <- 0; $var: uint64 ve <- 0; $var: uint64 g <- 0; $var: uint64 par <- 0;
+    $while (i < PDF_PAGE_DEPTH) {
+        $if (pdf_obj_load(d, cur) != 0) { $ret false; }
+        $if (pdf_dict_get(d.cur, d.cs, key, &vs, &ve)) { *holder <- cur; $ret true; }
+        $if (!pdf_dict_get(d.cur, d.cs, "Parent", &vs, &ve) || !pdf_ref_at(d.cur, vs, &par, &g)) { $ret false; }
+        cur <- par; i += 1;
+    }
+    $ret false;
+}

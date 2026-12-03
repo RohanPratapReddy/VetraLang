@@ -1,0 +1,208 @@
+$lang: 6;
+# text.vtra : byte output buffer, XML scan helpers and float64 text conversion shared by the xlsx, ods and xlsb parts.
+#   $struct:XlOut { b n over }     xo_put/xo_str/xo_u64/xo_esc/xo_f64 append; over becomes 1 when the buffer is full (nothing is written past it)
+#   xx_find(&[uint8] s, uint64 from, &[uint8] pat) -> int64     index of the first match at or after from, -1 when none
+#   xx_attr(&[uint8] s, uint64 ts, uint64 te, &[uint8] name, &uint64 vs, &uint64 ve) -> bool     value bounds of name="..." inside the tag s[ts:te]
+#   xx_unescape(&[uint8] s, uint64 vs, uint64 ve, &[uint8] out, uint64 at) -> uint64     decodes the five entities and numeric references (to UTF-8), returns the new end in out
+#   xl_f64_text(float64 v, &XlOut o) -> bool        fifteen significant digits, shortest form, E notation outside 1e-5 .. 1e15; false for NaN and infinity
+#   xl_text_f64(&[uint8] s, &float64 out) -> bool   decimal or E notation, optional sign; false for anything else
+
+$struct:XlOut { &[uint8] b; uint64 n; uint64 over; }
+
+$fn:"xo_begin"(&XlOut o, &[uint8] b) { o.b <- b; o.n <- 0; o.over <- 0; }
+$fn:"xo_put"(&XlOut o, uint8 c) {
+    $if (o.n < o.b.len()) { o.b[o.n] <- c; o.n += 1; } $else { o.over <- 1; }
+}
+$fn:"xo_str"(&XlOut o, &[uint8] s) {
+    $var: uint64 i <- 0;
+    $while (i < s.len()) { xo_put(o, s[i]); i += 1; }
+}
+$fn:"xo_u64"(&XlOut o, uint64 v) {
+    $var: uint64 p <- 1; $var: uint64 t <- v;
+    $while (t >= 10) { t <- t // 10; p <- p * 10; }
+    $while (p > 0) { xo_put(o, ('0' + (v // p) % 10) as uint8); p <- p // 10; }
+}
+$fn:"xo_esc"(&XlOut o, &[uint8] s) {
+    $var: uint64 i <- 0; $var: uint8 c <- 0;
+    $while (i < s.len()) {
+        c <- s[i];
+        $if (c == '&') { xo_str(o, "&amp;"); }
+        $else $if (c == '<') { xo_str(o, "&lt;"); }
+        $else $if (c == '>') { xo_str(o, "&gt;"); }
+        $else $if (c == '"') { xo_str(o, "&quot;"); }
+        $else { xo_put(o, c); }
+        i += 1;
+    }
+}
+$fn:"xx_find"(&[uint8] s, uint64 from, &[uint8] pat) -> int64 {
+    $var: uint64 i <- from; $var: uint64 k <- 0;
+    $if (pat.len() == 0 || s.len() < pat.len()) { $ret -1; }
+    $while (i + pat.len() <= s.len()) {
+        k <- 0;
+        $while (k < pat.len() && s[i + k] == pat[k]) { k += 1; }
+        $if (k == pat.len()) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+$fn:"xx_attr"(&[uint8] s, uint64 ts, uint64 te, &[uint8] name, &uint64 vs, &uint64 ve) -> bool {
+    $var: uint64 i <- ts; $var: uint64 k <- 0; $var: uint64 j <- 0;
+    $while (i + name.len() + 2 < te) {
+        $if (s[i] == ' ' || s[i] == 10 || s[i] == 9 || s[i] == 13) {
+            k <- 0;
+            $while (k < name.len() && s[i + 1 + k] == name[k]) { k += 1; }
+            $if (k == name.len() && s[i + 1 + k] == '=' && (s[i + 2 + k] == '"' || s[i + 2 + k] == 39)) {
+                j <- i + 3 + k;
+                $while (j < te && s[j] != s[i + 2 + k]) { j += 1; }
+                $if (j >= te) { $ret false; }
+                *vs <- i + 3 + k; *ve <- j;
+                $ret true;
+            }
+        }
+        i += 1;
+    }
+    $ret false;
+}
+$fn:"xx_utf8"(&[uint8] out, uint64 at, uint64 cp) -> uint64 {
+    $if (cp < 128) { $if (at + 1 > out.len()) { $ret at; } out[at] <- cp as uint8; $ret at + 1; }
+    $if (cp < 2048) { $if (at + 2 > out.len()) { $ret at; } out[at] <- (192 + cp // 64) as uint8; out[at + 1] <- (128 + cp % 64) as uint8; $ret at + 2; }
+    $if (cp < 65536) {
+        $if (at + 3 > out.len()) { $ret at; }
+        out[at] <- (224 + cp // 4096) as uint8; out[at + 1] <- (128 + (cp // 64) % 64) as uint8; out[at + 2] <- (128 + cp % 64) as uint8; $ret at + 3;
+    }
+    $if (cp > 1114111 || at + 4 > out.len()) { $ret at; }
+    out[at] <- (240 + cp // 262144) as uint8; out[at + 1] <- (128 + (cp // 4096) % 64) as uint8;
+    out[at + 2] <- (128 + (cp // 64) % 64) as uint8; out[at + 3] <- (128 + cp % 64) as uint8;
+    $ret at + 4;
+}
+$fn:"xx_hexdigit"(uint8 c) -> int64 {
+    $if (c >= '0' && c <= '9') { $ret (c - '0') as int64; }
+    $if (c >= 'a' && c <= 'f') { $ret (c - 'a' + 10) as int64; }
+    $if (c >= 'A' && c <= 'F') { $ret (c - 'A' + 10) as int64; }
+    $ret -1;
+}
+$fn:"xx_entity_match"(&[uint8] s, uint64 i, uint64 ve, &[uint8] pat) -> bool {
+    $var: uint64 k <- 0;
+    $if (i + pat.len() > ve) { $ret false; }
+    $while (k < pat.len()) { $if (s[i + k] != pat[k]) { $ret false; } k += 1; }
+    $ret true;
+}
+$fn:"xx_unescape"(&[uint8] s, uint64 vs, uint64 ve, &[uint8] out, uint64 at) -> uint64 {
+    $var: uint64 i <- vs; $var: uint64 o <- at; $var: uint64 j <- 0; $var: uint64 cp <- 0; $var: bool hex <- false; $var: int64 d <- 0; $var: bool ok <- true; $var: uint64 nd <- 0;
+    $while (i < ve) {
+        $if (s[i] != '&') { $if (o < out.len()) { out[o] <- s[i]; o += 1; } i += 1; $continue; }
+        $if (xx_entity_match(s, i, ve, "&amp;")) { $if (o < out.len()) { out[o] <- '&'; o += 1; } i += 5; $continue; }
+        $if (xx_entity_match(s, i, ve, "&lt;")) { $if (o < out.len()) { out[o] <- '<'; o += 1; } i += 4; $continue; }
+        $if (xx_entity_match(s, i, ve, "&gt;")) { $if (o < out.len()) { out[o] <- '>'; o += 1; } i += 4; $continue; }
+        $if (xx_entity_match(s, i, ve, "&quot;")) { $if (o < out.len()) { out[o] <- '"'; o += 1; } i += 6; $continue; }
+        $if (xx_entity_match(s, i, ve, "&apos;")) { $if (o < out.len()) { out[o] <- 39; o += 1; } i += 6; $continue; }
+        $if (i + 3 < ve && s[i + 1] == '#') {
+            hex <- false; j <- i + 2;
+            $if (s[j] == 'x' || s[j] == 'X') { hex <- true; j += 1; }
+            cp <- 0; ok <- true; nd <- 0;
+            $while (j < ve && s[j] != ';' && nd < 8) {
+                d <- xx_hexdigit(s[j]);
+                $if (d < 0 || (!hex && d > 9)) { ok <- false; $break; }
+                $if (hex) { cp <- cp * 16 + (d as uint64); } $else { cp <- cp * 10 + (d as uint64); }
+                j += 1; nd += 1;
+            }
+            $if (ok && j < ve && s[j] == ';' && nd > 0) { o <- xx_utf8(out, o, cp); i <- j + 1; $continue; }
+        }
+        $if (o < out.len()) { out[o] <- '&'; o += 1; }
+        i += 1;
+    }
+    $ret o;
+}
+$fn:"xl_pow_ten"(uint64 e) -> float64 {
+    $var: float64 p <- 1.0; $var: uint64 i <- 0;
+    $while (i < e) { p <- p * 10.0; i += 1; }
+    $ret p;
+}
+$fn:"xl_f64_text"(float64 v, &XlOut o) -> bool {
+    $var: float64 a <- v; $var: int64 e <- 0; $var: uint64 dg <- 0; $var: uint64 nd <- 15; $var: uint64 p <- 0; $var: uint64 i <- 0; $var: uint64 ae <- 0;
+    $var: uint64 digs <- 0;
+    $if (v != v) { $ret false; }
+    $if (v == 0.0) { xo_put(o, '0'); $ret true; }
+    $if (v < 0.0) { xo_put(o, '-'); a <- 0.0 - v; }
+    $if ((a - a) != 0.0) { $ret false; }
+    $while (a >= 10.0) { a <- a / 10.0; e += 1; }
+    $while (a < 1.0) { a <- a * 10.0; e -= 1; }
+    dg <- (a * 100000000000000.0 + 0.5) as uint64;
+    $if (dg >= 1000000000000000) { dg <- dg // 10; e += 1; }
+    # strip trailing zeros
+    digs <- 15;
+    $while (digs > 1 && dg % 10 == 0) { dg <- dg // 10; digs -= 1; }
+    $if (e < -5 || e >= 15) {
+        p <- xl_pow_ten(digs - 1) as uint64;
+        xo_put(o, ('0' + dg // p) as uint8);
+        $if (digs > 1) { xo_put(o, '.'); i <- 1; $while (i < digs) { p <- p // 10; xo_put(o, ('0' + (dg // p) % 10) as uint8); i += 1; } }
+        xo_put(o, 'E');
+        $if (e < 0) { xo_put(o, '-'); ae <- (0 - e) as uint64; } $else { xo_put(o, '+'); ae <- e as uint64; }
+        xo_u64(o, ae);
+        $ret true;
+    }
+    $if (e >= 0) {
+        # integer digits: e + 1
+        i <- 0; p <- xl_pow_ten(digs - 1) as uint64;
+        $while (i <= (e as uint64)) {
+            $if (i < digs) { xo_put(o, ('0' + (dg // p) % 10) as uint8); p <- p // 10; } $else { xo_put(o, '0'); }
+            i += 1;
+        }
+        $if ((e as uint64) + 1 < digs) {
+            xo_put(o, '.');
+            $while (i < digs) { xo_put(o, ('0' + (dg // p) % 10) as uint8); p <- p // 10; i += 1; }
+        }
+        $ret true;
+    }
+    xo_put(o, '0'); xo_put(o, '.');
+    i <- 1; $while (i < ((0 - e) as uint64)) { xo_put(o, '0'); i += 1; }
+    p <- xl_pow_ten(digs - 1) as uint64; i <- 0;
+    $while (i < digs) { xo_put(o, ('0' + (dg // p) % 10) as uint8); p <- p // 10; i += 1; }
+    $ret true;
+}
+$fn:"xl_text_f64"(&[uint8] s, &float64 out) -> bool {
+    $var: uint64 i <- 0; $var: bool neg <- false; $var: uint64 mant <- 0; $var: uint64 nd <- 0; $var: int64 ex <- 0; $var: bool any <- false;
+    $var: int64 ee <- 0; $var: bool eneg <- false; $var: bool eany <- false; $var: float64 r <- 0.0; $var: uint64 ue <- 0;
+    $if (s.len() == 0) { $ret false; }
+    $if (s[0] == '-') { neg <- true; i <- 1; } $else $if (s[0] == '+') { i <- 1; }
+    $while (i < s.len() && s[i] >= '0' && s[i] <= '9') {
+        any <- true;
+        $if (nd < 18) { mant <- mant * 10 + ((s[i] - '0') as uint64); $if (mant != 0) { nd += 1; } } $else { ex += 1; }
+        i += 1;
+    }
+    $if (i < s.len() && s[i] == '.') {
+        i += 1;
+        $while (i < s.len() && s[i] >= '0' && s[i] <= '9') {
+            any <- true;
+            $if (nd < 18) { mant <- mant * 10 + ((s[i] - '0') as uint64); $if (mant != 0) { nd += 1; } ex -= 1; }
+            i += 1;
+        }
+    }
+    $if (!any) { $ret false; }
+    $if (i < s.len() && (s[i] == 'e' || s[i] == 'E')) {
+        i += 1;
+        $if (i < s.len() && s[i] == '-') { eneg <- true; i += 1; } $else $if (i < s.len() && s[i] == '+') { i += 1; }
+        $while (i < s.len() && s[i] >= '0' && s[i] <= '9') { eany <- true; $if (ee < 100000) { ee <- ee * 10 + ((s[i] - '0') as int64); } i += 1; }
+        $if (!eany) { $ret false; }
+        $if (eneg) { ee <- 0 - ee; }
+    }
+    $if (i != s.len()) { $ret false; }
+    ex <- ex + ee;
+    r <- mant as float64;
+    $if (mant != 0) {
+        $if (ex > 330) { $ret false; }
+        $if (ex < -400) { r <- 0.0; }
+        $else $if (ex > 0) {
+            ue <- ex as uint64;
+            $while (ue > 22) { r <- r * 10000000000000000000000.0; ue -= 22; }
+            r <- r * xl_pow_ten(ue);
+        } $else $if (ex < 0) {
+            ue <- (0 - ex) as uint64;
+            $while (ue > 22) { r <- r / 10000000000000000000000.0; ue -= 22; }
+            r <- r / xl_pow_ten(ue);
+        }
+    }
+    $if (neg) { r <- 0.0 - r; }
+    *out <- r;
+    $ret true;
+}

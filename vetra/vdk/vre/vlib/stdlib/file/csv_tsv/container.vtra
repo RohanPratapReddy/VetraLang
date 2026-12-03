@@ -1,0 +1,200 @@
+$lang: 6;
+# csv_tsv_container.vtra : the module image stored in the unified value container (docs/conventions/unified-value-container-format.md section 15), generic wrap.
+# Tier two (a table as columns): `csv_table_to_container` / `csv_table_from_container`. The first record of the text is the header. Record children: text "csv_text_table", uint version (one),
+# uint column count, uint row count (header excluded), then per column: text header cell, one unsigned run of row count 64 bit cell lengths (domain scalar, subtype uint), byte run of the
+# cells back to back. Every cell is text; typing (CsvIntCell and friends) stays with the caller. The dialect is not stored; a table written by csv_write_field in the same dialect round trips byte exact.
+#   csv_table_to_container(&ValueLimits lim, &[uint8] src, &CsvDialect d, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end,
+#       &[uint64] lens, &[uint8] tmp, &[uint8] scratch, &[uint64] ends) -> int64
+#       lens: one slot per row; tmp: the cell bytes of the largest column; scratch and ends: the buffers of csv_next; csv errors are returned as is, a row with another field count is ERR_CSV_RAGGED_ROW
+#   csv_table_from_container(&ValueLimits lim, &[uint8] buf, uint64 start, &CsvDialect d, &[uint8] out, &uint64 out_len, &[uint64] lens, &[uint8] cells, &uint64 end) -> int64
+#       lens: columns times rows slots; cells: every cell and header byte; at most sixty four columns (else ERR_VALUE_CONTAINER_LIMIT_EXCEEDED); out receives the text, a too small out is ERR_CSV_FIELD_TOO_LARGE
+# The record is: text "csv_table_image", uint version (one), text "csv_text_image", the image as a byte run, content hash address of the image. The image bytes are unchanged.
+#   csv_to_container(&ValueLimits lim, &[uint8] image, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end) -> int64      status 0 or an ERR_VALUE_CONTAINER_* code
+#   csv_from_container(&ValueLimits lim, &[uint8] buf, uint64 start, &[uint8] out, &uint64 out_len, &uint64 end) -> int64
+#       the image is copied into out; the schema text, the version and the sha256 of the bytes against the address are checked (ERR_VALUE_CONTAINER_INVALID_VALUE on mismatch)
+$import: ../../../_base/encoding/value_container/base;
+$import: ../../../_base/crypto/hash/digest/sha256;
+$import: ./dialect;
+$import: ./reader;
+$import: ./writer;
+
+$fn:"csv_container_same"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len() != b.len()) { $ret false; }
+    $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"csv_to_container"(&ValueLimits lim, &[uint8] image, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    value_container_record_put_text(lim, &w, body, "csv_table_image");
+    value_container_record_put_uint(lim, &w, body, 1);
+    value_container_record_put_text(lim, &w, body, "csv_text_image");
+    value_container_record_put_bytes(lim, &w, body, image);
+    value_container_record_put_address_hash(lim, &w, body, image);
+    $ret value_container_record_finish(lim, &w, body, dst, start, end);
+}
+
+$fn:"csv_from_container"(&ValueLimits lim, &[uint8] buf, uint64 start, &[uint8] out, &uint64 out_len, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: Arr[uint8:64] t;
+    $var: Arr[uint8:32] dg;
+    $var: Arr[uint8:32] d2;
+    $var: uint64 len <- 0;
+    $var: uint64 ver <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 hl <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 s <- 0;
+    s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, t[0:64], &len);
+    $if (s != 0) { $ret s; }
+    $if (!csv_container_same(t[0:len], "csv_table_image")) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_uint(lim, buf, &rd, &ver);
+    $if (s != 0) { $ret s; }
+    $if (ver != 1) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_text(lim, buf, &rd, t[0:64], &len);
+    $if (s != 0) { $ret s; }
+    $if (!csv_container_same(t[0:len], "csv_text_image")) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_bytes(lim, buf, &rd, out, &n);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_address_hash(lim, buf, &rd, dg[0:32], &hl);
+    $if (s != 0) { $ret s; }
+    $if (hl != n) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    hash_sha256_digest(out[0:n], d2[0:32]);
+    $while (i < 32) { $if (dg[i] != d2[i]) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; } i += 1; }
+    *out_len <- n;
+    $ret value_container_record_close(&rd);
+}
+
+$fn:"csv_table_to_container"(&ValueLimits lim, &[uint8] src, &CsvDialect d, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end, &[uint64] lens, &[uint8] tmp, &[uint8] scratch, &[uint64] ends) -> int64 {
+    $var: RecordWriter w;
+    $var: CsvReader r;
+    $var: uint64 ncols <- 0;
+    $var: uint64 nrows <- 0;
+    $var: uint64 nf <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 row <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 j <- 0;
+    $var: &[uint8] f <- "";
+    $var: int64 st <- 0;
+    st <- csv_reader_init(&r, src, d);
+    $if (st != 0) { $ret st; }
+    st <- csv_next(&r, scratch, ends, &ncols);
+    $if (st == 1) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    $if (st != 0) { $ret st; }
+    $while (true) {
+        st <- csv_next(&r, scratch, ends, &nf);
+        $if (st == 1) { $break; }
+        $if (st != 0) { $ret st; }
+        $if (nf != ncols) { $ret ERR_CSV_RAGGED_ROW; }
+        nrows += 1;
+    }
+    $if (lens.len() < nrows) { $ret ERR_VALUE_CONTAINER_DESTINATION_TOO_SMALL; }
+    value_container_record_begin(&w);
+    value_container_record_put_text(lim, &w, body, "csv_text_table");
+    value_container_record_put_uint(lim, &w, body, 1);
+    value_container_record_put_uint(lim, &w, body, ncols);
+    value_container_record_put_uint(lim, &w, body, nrows);
+    c <- 0;
+    $while (c < ncols) {
+        csv_reader_init(&r, src, d);
+        csv_next(&r, scratch, ends, &nf);
+        value_container_record_put_text(lim, &w, body, csv_field(scratch, ends, c));
+        pos <- 0;
+        row <- 0;
+        $while (row < nrows) {
+            csv_next(&r, scratch, ends, &nf);
+            f <- csv_field(scratch, ends, c);
+            $if (tmp.len() - pos < f.len()) { $ret ERR_VALUE_CONTAINER_DESTINATION_TOO_SMALL; }
+            lens[row] <- f.len();
+            j <- 0;
+            $while (j < f.len()) { tmp[pos + j] <- f[j]; j += 1; }
+            pos += f.len();
+            row += 1;
+        }
+        value_container_record_put_run(lim, &w, body, 0, 3, 64, lens[0:nrows]);
+        value_container_record_put_bytes(lim, &w, body, tmp[0:pos]);
+        c += 1;
+    }
+    $ret value_container_record_finish(lim, &w, body, dst, start, end);
+}
+
+$fn:"csv_table_from_container"(&ValueLimits lim, &[uint8] buf, uint64 start, &CsvDialect d, &[uint8] out, &uint64 out_len, &[uint64] lens, &[uint8] cells, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: CsvWriter w;
+    $var: Arr[uint64:64] noff;
+    $var: Arr[uint64:64] nlen;
+    $var: Arr[uint64:64] cur;
+    $var: uint64 len <- 0;
+    $var: uint64 ver <- 0;
+    $var: uint64 ncols <- 0;
+    $var: uint64 nrows <- 0;
+    $var: uint64 cnt <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 base <- 0;
+    $var: uint64 total <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 row <- 0;
+    $var: uint64 j <- 0;
+    $var: int64 s <- 0;
+    s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, cells[0:cells.len()], &len);
+    $if (s != 0) { $ret s; }
+    $if (len != 14) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_uint(lim, buf, &rd, &ver);
+    $if (s != 0) { $ret s; }
+    $if (ver != 1) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_uint(lim, buf, &rd, &ncols);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, &nrows);
+    $if (s != 0) { $ret s; }
+    $if (ncols == 0 || ncols > 64 || nrows > lens.len() // ncols) { $ret ERR_VALUE_CONTAINER_LIMIT_EXCEEDED; }
+    c <- 0;
+    $while (c < ncols) {
+        $if (pos > cells.len()) { $ret ERR_VALUE_CONTAINER_LIMIT_EXCEEDED; }
+        s <- value_container_record_next_text(lim, buf, &rd, cells[pos:cells.len()], &len);
+        $if (s != 0) { $ret s; }
+        noff[c] <- pos; nlen[c] <- len; pos += len;
+        base <- c * nrows;
+        s <- value_container_record_next_run(lim, buf, &rd, lens[base:lens.len()], &cnt);
+        $if (s != 0) { $ret s; }
+        $if (cnt != nrows) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+        s <- value_container_record_next_bytes(lim, buf, &rd, cells[pos:cells.len()], &len);
+        $if (s != 0) { $ret s; }
+        cur[c] <- pos;
+        total <- 0;
+        row <- 0;
+        $while (row < nrows) { $if (lens[base + row] > len - total) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; } total += lens[base + row]; row += 1; }
+        $if (total != len) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+        pos += len;
+        c += 1;
+    }
+    s <- value_container_record_close(&rd);
+    $if (s != 0) { $ret s; }
+    s <- csv_writer_init(&w, out, d);
+    $if (s != 0) { $ret s; }
+    c <- 0;
+    $while (c < ncols) { csv_write_field(&w, cells[noff[c]:noff[c] + nlen[c]]); c += 1; }
+    csv_write_end(&w);
+    row <- 0;
+    $while (row < nrows) {
+        c <- 0;
+        $while (c < ncols) {
+            len <- lens[c * nrows + row];
+            csv_write_field(&w, cells[cur[c]:cur[c] + len]);
+            cur[c] += len;
+            c += 1;
+        }
+        csv_write_end(&w);
+        row += 1;
+    }
+    s <- csv_writer_len(&w);
+    $if (s < 0) { $ret s; }
+    *out_len <- s as uint64;
+    $ret 0;
+}

@@ -1,0 +1,37 @@
+$lang: 6;
+# func.vtra : user functions of the SQL subset: up to four functions of one integer argument, registered with a closure and called from SELECT lists and WHERE terms as name(column).
+$import: ../errors;
+$import: ./schema;
+
+$struct: BfSqFuncs { Arr[uint8:128] names; Arr[uint64:4] noff; Arr[uint64:4] nlen; uint64 n; fn(int64) -> int64 f0; fn(int64) -> int64 f1; fn(int64) -> int64 f2; fn(int64) -> int64 f3; }
+$static: BfSqFuncs bfs_funcs;
+
+$fn:"bfs_func_clear"() { bfs_funcs.n <- 0; }
+$fn:"bfs_func_find"(&[uint8] name) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < bfs_funcs.n) { $if (bfs_same_nocase(bfs_funcs.names[bfs_funcs.noff[i]:bfs_funcs.noff[i] + bfs_funcs.nlen[i]], name)) { $ret i as int64; } i += 1; }
+    $ret -1;
+}
+# registers name; ERR_BIN_SQLITE_MISUSE for an empty or already used name, ERR_BIN_SQLITE_FULL beyond four functions
+$fn:"bfs_create_function"(&[uint8] name, fn(int64) -> int64 f) -> int64 {
+    $var: uint64 np <- 0; $var: uint64 i <- 0; $var: uint64 k <- 0;
+    $if (name.len() == 0 || bfs_func_find(name) >= 0) { $ret ERR_BIN_SQLITE_MISUSE; }
+    $if (bfs_funcs.n >= 4) { $ret ERR_BIN_SQLITE_FULL; }
+    $while (i < bfs_funcs.n) { np += bfs_funcs.nlen[i]; i += 1; }
+    $if (np + name.len() > 128) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+    bfs_funcs.noff[bfs_funcs.n] <- np; bfs_funcs.nlen[bfs_funcs.n] <- name.len();
+    k <- 0; $while (k < name.len()) { bfs_funcs.names[np + k] <- name[k]; k += 1; }
+    $if (bfs_funcs.n == 0) { bfs_funcs.f0 <- f; }
+    $if (bfs_funcs.n == 1) { bfs_funcs.f1 <- f; }
+    $if (bfs_funcs.n == 2) { bfs_funcs.f2 <- f; }
+    $if (bfs_funcs.n == 3) { bfs_funcs.f3 <- f; }
+    bfs_funcs.n += 1;
+    $ret 0;
+}
+$fn:"bfs_func_call"(uint64 slot, int64 x) -> int64 {
+    $var: fn(int64) -> int64 g <- bfs_funcs.f0;
+    $if (slot == 1) { g <- bfs_funcs.f1; }
+    $if (slot == 2) { g <- bfs_funcs.f2; }
+    $if (slot == 3) { g <- bfs_funcs.f3; }
+    $ret g(x);
+}

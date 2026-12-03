@@ -1,0 +1,288 @@
+$lang: 6;
+# sql.vtra : a small SQL subset over the file format: CREATE TABLE name (cols), INSERT INTO name VALUES (...),(...), SELECT * | cols FROM name [WHERE col op literal [AND ...]] with op = != < <= > >=.
+# Literals: NULL, integers, decimal reals, 'text' with doubled quotes. Column names resolve against the stored CREATE TABLE text; INTEGER PRIMARY KEY is the row id.
+$import: ../errors;
+$import: ./common;
+$import: ./btree;
+$import: ./schema;
+$import: ./func;
+
+$struct: BfSqP { &[uint8] s; uint64 pos; }
+$struct: BfSqCond { Arr[uint64:4] col; Arr[uint64:4] fn; Arr[uint64:4] op; uint64 n; BfSqRow lit; }
+$static: BfSqRow bfs_out_row;
+$static: BfSqRow bfs_ins_row;
+$static: BfSqRow bfs_fnrow;
+$static: BfSqCond bfs_cond;
+$static: BfSqTable bfs_tab;
+$static: Arr[uint64:16] bfs_selfn;
+
+$fn:"bfs_ws"(&BfSqP p) { $while (p.pos < p.s.len() && (p.s[p.pos] == ' ' || p.s[p.pos] == 10 || p.s[p.pos] == 9 || p.s[p.pos] == 13)) { p.pos += 1; } }
+# keyword (case insensitive, followed by a non identifier byte); advances on a match
+$fn:"bfs_kw"(&BfSqP p, &[uint8] w) -> bool {
+    bfs_ws(p);
+    $if (p.pos + w.len() > p.s.len() || !bfs_same_nocase(p.s[p.pos:p.pos + w.len()], w)) { $ret false; }
+    $if (p.pos + w.len() < p.s.len() && bfs_ident_char(p.s[p.pos + w.len()] as uint64)) { $ret false; }
+    p.pos += w.len();
+    $ret true;
+}
+$fn:"bfs_sym"(&BfSqP p, uint8 c) -> bool {
+    bfs_ws(p);
+    $if (p.pos < p.s.len() && p.s[p.pos] == c) { p.pos += 1; $ret true; }
+    $ret false;
+}
+# identifier (plain or double quoted): start and length in *s and *l
+$fn:"bfs_ident"(&BfSqP p, &uint64 s, &uint64 l) -> bool {
+    $var: uint64 a <- 0;
+    bfs_ws(p);
+    $if (p.pos < p.s.len() && p.s[p.pos] == '"') {
+        p.pos += 1; a <- p.pos;
+        $while (p.pos < p.s.len() && p.s[p.pos] != '"') { p.pos += 1; }
+        $if (p.pos >= p.s.len()) { $ret false; }
+        *s <- a; *l <- p.pos - a; p.pos += 1; $ret true;
+    }
+    a <- p.pos;
+    $while (p.pos < p.s.len() && bfs_ident_char(p.s[p.pos] as uint64)) { p.pos += 1; }
+    $if (p.pos == a) { $ret false; }
+    *s <- a; *l <- p.pos - a;
+    $ret true;
+}
+$fn:"bfs_f64_bits"(float64 f) -> uint64 { $var: float64 t <- f; $ret *((&t) as &uint64); }
+$fn:"bfs_bits_f64"(uint64 b) -> float64 { $var: uint64 t <- b; $ret *((&t) as &float64); }
+# literal appended to the row r
+$fn:"bfs_literal"(&BfSqP p, &BfSqRow r) -> int64 {
+    $var: uint64 c <- 0; $var: bool neg <- false; $var: uint64 v <- 0; $var: uint64 nd <- 0; $var: bool real <- false; $var: float64 f <- 0.0; $var: float64 sc <- 0.1; $var: uint64 a <- 0; $var: int64 st <- 0;
+    bfs_ws(p);
+    $if (bfs_kw(p, "null")) { $ret bfs_row_put_null(r); }
+    $if (p.pos >= p.s.len()) { $ret ERR_BIN_SQLITE_MISUSE; }
+    c <- p.s[p.pos] as uint64;
+    $if (c == '\'') {
+        p.pos += 1; a <- r.hp;
+        $if (r.n >= 16) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+        $while (true) {
+            $if (p.pos >= p.s.len()) { $ret ERR_BIN_SQLITE_MISUSE; }
+            $if (p.s[p.pos] == '\'') {
+                $if (p.pos + 1 < p.s.len() && p.s[p.pos + 1] == '\'') { p.pos += 2; $if (r.hp >= 4096) { $ret ERR_BIN_BOUNDS_EXCEEDED; } r.heap[r.hp] <- '\''; r.hp += 1; $continue; }
+                p.pos += 1; $break;
+            }
+            $if (r.hp >= 4096) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+            r.heap[r.hp] <- p.s[p.pos]; r.hp += 1; p.pos += 1;
+        }
+        r.kind[r.n] <- BFS_TEXT; r.iv[r.n] <- 0; r.off[r.n] <- a; r.len()[r.n] <- r.hp - a; r.n += 1;
+        $ret 0;
+    }
+    $if (c == '-' || c == '+') { neg <- (c == '-'); p.pos += 1; }
+    $while (p.pos < p.s.len() && p.s[p.pos] >= '0' && p.s[p.pos] <= '9') {
+        $if (v > 922337203685477580) { $ret ERR_BIN_SQLITE_MISUSE; }
+        v <- v * 10 + ((p.s[p.pos] - '0') as uint64); f <- f * 10.0 + ((p.s[p.pos] - '0') as float64); nd += 1; p.pos += 1;
+    }
+    $if (p.pos < p.s.len() && p.s[p.pos] == '.') {
+        real <- true; p.pos += 1;
+        $while (p.pos < p.s.len() && p.s[p.pos] >= '0' && p.s[p.pos] <= '9') { f <- f + ((p.s[p.pos] - '0') as float64) * sc; sc <- sc / 10.0; nd += 1; p.pos += 1; }
+    }
+    $if (nd == 0) { $ret ERR_BIN_SQLITE_MISUSE; }
+    $if (real) { $if (neg) { f <- 0.0 - f; } $ret bfs_row_put_real_bits(r, bfs_f64_bits(f)); }
+    $if (neg) { st <- bfs_row_put_int(r, 0 - (v as int64)); } $else { $if (v > 9223372036854775807) { $ret ERR_BIN_SQLITE_MISUSE; } st <- bfs_row_put_int(r, v as int64); }
+    $ret st;
+}
+# -1, 0, 1; 2 when either side is null (no comparison holds). Order of kinds: numbers, text, blob.
+$fn:"bfs_cmp"(&BfSqRow a, uint64 i, &BfSqRow b, uint64 j) -> int64 {
+    $var: uint64 ka <- a.kind[i]; $var: uint64 kb <- b.kind[j]; $var: float64 x <- 0.0; $var: float64 y <- 0.0; $var: uint64 k <- 0; $var: uint64 la <- a.len()[i]; $var: uint64 lb <- b.len()[j]; $var: uint64 ca <- 0; $var: uint64 cb <- 0;
+    $if (ka == BFS_NULL || kb == BFS_NULL) { $ret 2; }
+    $if (ka <= BFS_REAL && kb <= BFS_REAL) {
+        $if (ka == BFS_INT && kb == BFS_INT) { $if (a.iv[i] < b.iv[j]) { $ret -1; } $if (a.iv[i] > b.iv[j]) { $ret 1; } $ret 0; }
+        $if (ka == BFS_INT) { x <- a.iv[i] as float64; } $else { x <- bfs_bits_f64(a.iv[i] as uint64); }
+        $if (kb == BFS_INT) { y <- b.iv[j] as float64; } $else { y <- bfs_bits_f64(b.iv[j] as uint64); }
+        $if (x < y) { $ret -1; } $if (x > y) { $ret 1; } $ret 0;
+    }
+    $if (ka != kb) { $if (ka < kb) { $ret -1; } $ret 1; }
+    $while (k < la && k < lb) {
+        ca <- a.heap[a.off[i] + k] as uint64; cb <- b.heap[b.off[j] + k] as uint64;
+        $if (ca != cb) { $if (ca < cb) { $ret -1; } $ret 1; }
+        k += 1;
+    }
+    $if (la < lb) { $ret -1; } $if (la > lb) { $ret 1; }
+    $ret 0;
+}
+$fn:"bfs_normalize"(&BfSqRow r, &BfSqTable t) {
+    $while (r.n < t.ncols) { bfs_row_put_null(r); }
+    $if (t.ipk != 0 && r.kind[t.ipk - 1] == BFS_NULL) { r.kind[t.ipk - 1] <- BFS_INT; r.iv[t.ipk - 1] <- r.rowid; }
+    $if (r.n == t.ncols) { bfs_row_put_int(r, r.rowid); }
+}
+$fn:"bfs_cond_ok"(&BfSqRow r, &BfSqCond c) -> bool {
+    $var: uint64 i <- 0; $var: int64 k <- 0; $var: uint64 o <- 0;
+    $while (i < c.n) {
+        $if (c.fn[i] != 0) {
+            $if (r.kind[c.col[i]] != BFS_INT) { $ret false; }
+            bfs_fnrow.kind[0] <- BFS_INT; bfs_fnrow.iv[0] <- bfs_func_call(c.fn[i] - 1, r.iv[c.col[i]]);
+            k <- bfs_cmp(&bfs_fnrow, 0, &c.lit, i);
+        } $else { k <- bfs_cmp(r, c.col[i], &c.lit, i); }
+        o <- c.op[i];
+        $if (k == 2) { $ret false; }
+        $if (o == 1 && k != 0) { $ret false; }
+        $if (o == 2 && k == 0) { $ret false; }
+        $if (o == 3 && k >= 0) { $ret false; }
+        $if (o == 4 && k > 0) { $ret false; }
+        $if (o == 5 && k <= 0) { $ret false; }
+        $if (o == 6 && k < 0) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+# the table name at the cursor; the table is looked up into bfs_tab
+$fn:"bfs_table_ref"(&BfSqDb db, &BfSqP p) -> int64 {
+    $var: uint64 s <- 0; $var: uint64 l <- 0;
+    $if (!bfs_ident(p, &s, &l)) { $ret ERR_BIN_SQLITE_MISUSE; }
+    $ret bfs_table_find(db, p.s[s:s + l], &bfs_tab);
+}
+$fn:"bfs_exec_create"(&BfSqDb db, &BfSqP p) -> int64 {
+    $var: uint64 s <- 0; $var: uint64 l <- 0; $var: uint64 st0 <- p.pos; $var: int64 st <- 0; $var: uint64 root <- 0; $var: uint64 e <- 0; $var: BfSqTable t;
+    $if (!bfs_kw(p, "table") || !bfs_ident(p, &s, &l)) { $ret ERR_BIN_SQLITE_MISUSE; }
+    $if (bfs_table_find(db, p.s[s:s + l], &t) == 0) { $ret ERR_BIN_SQLITE_CONSTRAINT; }
+    $if (!bfs_sym(p, '(')) { $ret ERR_BIN_SQLITE_MISUSE; }
+    $var: uint64 depth <- 1;
+    $while (p.pos < p.s.len() && depth > 0) { $if (p.s[p.pos] == '(') { depth += 1; } $if (p.s[p.pos] == ')') { depth -= 1; } p.pos += 1; }
+    $if (depth != 0) { $ret ERR_BIN_SQLITE_MISUSE; }
+    e <- p.pos;
+    st <- bfs_new_leaf(db, &root);
+    $if (st != 0) { $ret st; }
+    # the stored text is the statement from the keyword table, prefixed as sqlite does
+    $var: Arr[uint8:1024] txt; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: &[uint8] pre <- "CREATE TABLE ";
+    $if (e - (st0 - 0) + 13 > 1024) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+    $while (i < 13) { txt[n] <- pre[i]; n += 1; i += 1; }
+    i <- s; $while (i < e) { txt[n] <- p.s[i]; n += 1; i += 1; }
+    st <- bfs_schema_add(db, p.s[s:s + l], root, txt[0:n]);
+    $if (st != 0) { $ret st; }
+    $ret bfs_parse_columns(txt[0:n], &t);
+}
+$fn:"bfs_exec_insert"(&BfSqDb db, &BfSqP p, &uint64 changes) -> int64 {
+    $var: int64 st <- 0; $var: uint64 n <- 0; $var: int64 mx <- 0; $var: int64 rid <- 0; $var: uint64 i <- 0; $var: Arr[uint8:8192] rec;
+    $if (!bfs_kw(p, "into")) { $ret ERR_BIN_SQLITE_MISUSE; }
+    st <- bfs_table_ref(db, p);
+    $if (st != 0) { $ret st; }
+    $if (!bfs_kw(p, "values")) { $ret ERR_BIN_SQLITE_MISUSE; }
+    $while (true) {
+        $if (!bfs_sym(p, '(')) { $ret ERR_BIN_SQLITE_MISUSE; }
+        bfs_row_clear(&bfs_ins_row);
+        $while (true) {
+            st <- bfs_literal(p, &bfs_ins_row);
+            $if (st != 0) { $ret st; }
+            $if (bfs_sym(p, ',')) { $continue; }
+            $break;
+        }
+        $if (!bfs_sym(p, ')') || bfs_ins_row.n > bfs_tab.ncols) { $ret ERR_BIN_SQLITE_MISUSE; }
+        $while (bfs_ins_row.n < bfs_tab.ncols) { bfs_row_put_null(&bfs_ins_row); }
+        st <- bfs_max_rowid(db, bfs_tab.root, &mx);
+        $if (st != 0) { $ret st; }
+        rid <- mx + 1;
+        $if (bfs_tab.ipk != 0) {
+            i <- bfs_tab.ipk - 1;
+            $if (bfs_ins_row.kind[i] == BFS_INT) { rid <- bfs_ins_row.iv[i]; }
+            $else { $if (bfs_ins_row.kind[i] != BFS_NULL) { $ret ERR_BIN_SQLITE_MISUSE; } }
+            bfs_ins_row.kind[i] <- BFS_NULL; bfs_ins_row.iv[i] <- 0;
+        }
+        n <- bfs_record_encode(&bfs_ins_row, rec[0:8192]);
+        $if (n == 0) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+        st <- bfs_tbl_insert(db, bfs_tab.root, rid, rec[0:n]);
+        $if (st != 0) { $ret st; }
+        *changes <- *changes + 1;
+        $if (bfs_sym(p, ',')) { $continue; }
+        $break;
+    }
+    $ret 0;
+}
+$fn:"bfs_exec_select"(&BfSqDb db, &BfSqP p, fn(&BfSqRow) -> int64 f) -> int64 {
+    $var: Arr[uint64:16] sel; $var: Arr[uint64:16] seln; $var: Arr[uint64:16] sell; $var: uint64 ns <- 0; $var: bool star <- false; $var: uint64 s <- 0; $var: uint64 l <- 0; $var: int64 st <- 0; $var: int64 c <- 0; $var: uint64 i <- 0;
+    $if (bfs_sym(p, '*')) { star <- true; }
+    $else {
+        $while (true) {
+            $if (!bfs_ident(p, &s, &l) || ns >= 16) { $ret ERR_BIN_SQLITE_MISUSE; }
+            bfs_selfn[ns] <- 0;
+            $if (bfs_sym(p, '(')) {
+                $var: int64 slot <- bfs_func_find(p.s[s:s + l]);
+                $if (slot < 0 || !bfs_ident(p, &s, &l) || !bfs_sym(p, ')')) { $ret ERR_BIN_SQLITE_MISUSE; }
+                bfs_selfn[ns] <- (slot as uint64) + 1;
+            }
+            seln[ns] <- s; sell[ns] <- l; ns += 1;
+            $if (bfs_sym(p, ',')) { $continue; }
+            $break;
+        }
+    }
+    $if (!bfs_kw(p, "from")) { $ret ERR_BIN_SQLITE_MISUSE; }
+    st <- bfs_table_ref(db, p);
+    $if (st != 0) { $ret st; }
+    $if (star) { i <- 0; $while (i < bfs_tab.ncols) { bfs_selfn[i] <- 0; i += 1; } i <- 0; }
+    $if (star) { $while (i < bfs_tab.ncols) { sel[i] <- i; i += 1; } ns <- bfs_tab.ncols; }
+    $else {
+        i <- 0;
+        $while (i < ns) {
+            c <- bfs_col_find(&bfs_tab, p.s[seln[i]:seln[i] + sell[i]]);
+            $if (c < 0) { $ret ERR_BIN_SQLITE_MISUSE; }
+            sel[i] <- c as uint64; i += 1;
+        }
+    }
+    bfs_cond.n <- 0; bfs_row_clear(&bfs_cond.lit);
+    $if (bfs_kw(p, "where")) {
+        $while (true) {
+            $if (!bfs_ident(p, &s, &l) || bfs_cond.n >= 4) { $ret ERR_BIN_SQLITE_MISUSE; }
+            bfs_cond.fn[bfs_cond.n] <- 0;
+            $if (bfs_sym(p, '(')) {
+                $var: int64 fs <- bfs_func_find(p.s[s:s + l]);
+                $if (fs < 0 || !bfs_ident(p, &s, &l) || !bfs_sym(p, ')')) { $ret ERR_BIN_SQLITE_MISUSE; }
+                bfs_cond.fn[bfs_cond.n] <- (fs as uint64) + 1;
+            }
+            c <- bfs_col_find(&bfs_tab, p.s[s:s + l]);
+            $if (c < 0) { $ret ERR_BIN_SQLITE_MISUSE; }
+            bfs_cond.col[bfs_cond.n] <- c as uint64;
+            bfs_ws(p);
+            $if (bfs_sym(p, '=')) { bfs_cond.op[bfs_cond.n] <- 1; }
+            $else { $if (bfs_sym(p, '!')) { $if (!bfs_sym(p, '=')) { $ret ERR_BIN_SQLITE_MISUSE; } bfs_cond.op[bfs_cond.n] <- 2; }
+            $else { $if (bfs_sym(p, '<')) { $if (bfs_sym(p, '=')) { bfs_cond.op[bfs_cond.n] <- 4; } $else { bfs_cond.op[bfs_cond.n] <- 3; } }
+            $else { $if (bfs_sym(p, '>')) { $if (bfs_sym(p, '=')) { bfs_cond.op[bfs_cond.n] <- 6; } $else { bfs_cond.op[bfs_cond.n] <- 5; } }
+            $else { $ret ERR_BIN_SQLITE_MISUSE; } } } }
+            st <- bfs_literal(p, &bfs_cond.lit);
+            $if (st != 0) { $ret st; }
+            bfs_cond.n += 1;
+            $if (bfs_kw(p, "and")) { $continue; }
+            $break;
+        }
+    }
+    $ret bfs_scan(db, bfs_tab.root, |&BfSqRow r| -> int64 bfs_select_row(r, sel[0:16], ns, f));
+}
+$fn:"bfs_select_row"(&BfSqRow r, &[uint64] sel, uint64 ns, fn(&BfSqRow) -> int64 f) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 c <- 0; $var: uint64 k <- 0;
+    bfs_normalize(r, &bfs_tab);
+    $if (!bfs_cond_ok(r, &bfs_cond)) { $ret 0; }
+    bfs_out_row.n <- 0; bfs_out_row.hp <- 0; bfs_out_row.rowid <- r.rowid;
+    $while (i < ns) {
+        c <- sel[i];
+        $if (bfs_selfn[i] != 0) {
+            bfs_out_row.len()[i] <- 0; bfs_out_row.off[i] <- bfs_out_row.hp;
+            $if (r.kind[c] == BFS_INT) { bfs_out_row.kind[i] <- BFS_INT; bfs_out_row.iv[i] <- bfs_func_call(bfs_selfn[i] - 1, r.iv[c]); } $else { bfs_out_row.kind[i] <- BFS_NULL; bfs_out_row.iv[i] <- 0; }
+            i += 1; $continue;
+        }
+        bfs_out_row.kind[i] <- r.kind[c]; bfs_out_row.iv[i] <- r.iv[c]; bfs_out_row.len()[i] <- r.len()[c]; bfs_out_row.off[i] <- bfs_out_row.hp;
+        k <- 0; $while (k < r.len()[c]) { bfs_out_row.heap[bfs_out_row.hp + k] <- r.heap[r.off[c] + k]; k += 1; }
+        bfs_out_row.hp += r.len()[c]; i += 1;
+    }
+    bfs_out_row.n <- ns;
+    $ret f(&bfs_out_row);
+}
+# runs the statements of sql; rows of SELECT go to f; *changes counts inserted rows
+$fn:"bfs_execute"(&BfSqDb db, &[uint8] sql, fn(&BfSqRow) -> int64 f, &uint64 changes) -> int64 {
+    $var: BfSqP p; $var: int64 st <- 0; $var: uint64 did <- 0;
+    p.s <- sql; p.pos <- 0; *changes <- 0;
+    $while (true) {
+        bfs_ws(&p);
+        $if (p.pos >= p.s.len()) { $break; }
+        $if (bfs_kw(&p, "create")) { st <- bfs_exec_create(db, &p); }
+        $else { $if (bfs_kw(&p, "insert")) { st <- bfs_exec_insert(db, &p, changes); }
+        $else { $if (bfs_kw(&p, "select")) { st <- bfs_exec_select(db, &p, f); }
+        $else { $ret ERR_BIN_SQLITE_MISUSE; } } }
+        $if (st != 0) { $ret st; }
+        did += 1;
+        $if (!bfs_sym(&p, ';')) { bfs_ws(&p); $if (p.pos < p.s.len()) { $ret ERR_BIN_SQLITE_MISUSE; } }
+    }
+    $if (did == 0) { $ret ERR_BIN_SQLITE_MISUSE; }
+    bfs_bump_counter(db);
+    $ret 0;
+}

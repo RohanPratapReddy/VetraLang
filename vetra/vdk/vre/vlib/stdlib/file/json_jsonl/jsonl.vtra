@@ -1,0 +1,66 @@
+$lang: 6;
+# jsonl.vtra : JSON Lines reader and writer (doc section 6).
+#   $struct:JsonlReader { src pos line }
+#   jsonl_init(&JsonlReader r, &[uint8] src)
+#   jsonl_next(&JsonlReader r, &SerDoc d, &SerError e) -> int64
+#         0: the next non blank line was parsed into d (the document is reset first; d.root is the value); 1: end of input;
+#         ERR_JSON_TORN_LINE when the last line has no line feed and does not parse (cut by a crash; truncate the input at r.pos to recover);
+#         else the ERR_JSON_* code of the line. A CR before the LF is part of the line terminator. r.line is the 1 based number of the line read.
+#   jsonl_write(&SerDoc d, &[uint8] out, &uint64 pos) -> int64     appends the compact value and a line feed at *pos, advances *pos
+
+$import: ./json;
+
+$struct:JsonlReader {
+    &[uint8] src;
+    uint64 pos;
+    uint64 line;
+}
+
+$fn:"jsonl_init"(&JsonlReader r, &[uint8] src) {
+    r.src <- src; r.pos <- 0; r.line <- 0;
+    $ret;
+}
+
+$fn:"jsonl_next"(&JsonlReader r, &SerDoc d, &SerError e) -> int64 {
+    $var: uint64 s <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 blank <- 1;
+    $var: uint64 nl <- 0;
+    $var: int64 st <- 0;
+    $while (r.pos < r.src.len()) {
+        s <- r.pos; t <- s; blank <- 1;
+        $while (t < r.src.len() && r.src[t] != 10) {
+            $if (r.src[t] != ' ' && r.src[t] != 9 && r.src[t] != 13) { blank <- 0; }
+            t += 1;
+        }
+        nl <- 0;
+        $if (t < r.src.len()) { nl <- 1; }
+        end <- t;
+        $if (end > s && r.src[end - 1] == 13) { end -= 1; }
+        r.pos <- t + nl;
+        r.line += 1;
+        $if (blank == 0) {
+            ser_doc_init(d, d.nodes, d.arena, d.maxdepth);
+            st <- ser_json_parse(d, r.src[s:end], e);
+            $if (st != 0) {
+                $if (nl == 0) { $ret ERR_JSON_TORN_LINE; }
+                $ret json_error_code(e);
+            }
+            $ret JSON_OK;
+        }
+    }
+    $ret 1;
+}
+
+$fn:"jsonl_write"(&SerDoc d, &[uint8] out, &uint64 pos) -> int64 {
+    $var: SerError e;
+    $var: int64 n <- 0;
+    $if (*pos >= out.len()) { $ret ERR_JSON_SIZE_LIMIT; }
+    n <- ser_json_write(d, out[*pos:out.len()], &e);
+    $if (n < 0) { $ret json_error_code(&e); }
+    $if (*pos + n as uint64 >= out.len()) { $ret ERR_JSON_SIZE_LIMIT; }
+    out[*pos + n as uint64] <- 10;
+    *pos <- *pos + n as uint64 + 1;
+    $ret JSON_OK;
+}

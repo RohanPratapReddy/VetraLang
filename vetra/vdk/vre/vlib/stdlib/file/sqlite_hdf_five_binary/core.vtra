@@ -1,0 +1,93 @@
+$lang: 6;
+# core.vtra : pure logic and tables of the sqlite_hdf_five_binary module (doc: SQLite header, npy, safetensors, varints); see docs/.vetra/std/file/sqlite_hdf_five_binary/INTERFACES.md.
+$import: ./errors;
+
+# SQLite header, HDF5 signature, npy header, safetensors guards, varints (doc 2, 5, 6, 7).
+$fn:"bf_starts"(&[uint8] b, uint64 off, &[uint8] m) -> bool {
+    $var: uint64 i <- 0;
+    $if (off + m.len() > b.len()) { $ret false; }
+    $while (i < m.len()) { $if (b[off + i] != m[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+# "SQLite format 3" plus a zero byte; page size (big endian u16 at 16, 1 means 65536) must be a power of two 512..65536; text encoding at 56 in 1..3
+$fn:"bf_sqlite_header"(&[uint8] f, &uint64 page_size, &uint64 encoding) -> int64 {
+    $var: uint64 ps <- 0; $var: uint64 p <- 512;
+    $if (f.len() < 100 || !bf_starts(f, 0, "SQLite format 3") || f[15] != 0) { $ret ERR_BIN_SQLITE_CORRUPT; }
+    ps <- (f[16] as uint64) * 256 + (f[17] as uint64);
+    $if (ps == 1) { ps <- 65536; }
+    $while (p <= 65536 && p != ps) { p *= 2; }
+    $if (p != ps) { $ret ERR_BIN_SQLITE_CORRUPT; }
+    $var: uint64 enc <- (f[56] as uint64) * 16777216 + (f[57] as uint64) * 65536 + (f[58] as uint64) * 256 + (f[59] as uint64);
+    $if (enc < 1 || enc > 3) { $ret ERR_BIN_SQLITE_CORRUPT; }
+    *page_size <- ps; *encoding <- enc;
+    $ret 0;
+}
+# SQLite record varint: big endian groups of seven bits, nine bytes at most (the ninth contributes eight bits)
+$fn:"bf_sqlite_varint"(&[uint8] b, uint64 off, &uint64 val) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 v <- 0; $var: uint64 c <- 0;
+    $while (i < 9 && off + i < b.len()) {
+        c <- b[off + i] as uint64;
+        $if (i == 8) { *val <- v * 256 + c; $ret 9; }
+        v <- v * 128 + (c & 127);
+        i += 1;
+        $if ((c & 128) == 0) { *val <- v; $ret i; }
+    }
+    $ret 0;
+}
+$fn:"bf_hdf5_signature"(&[uint8] f) -> bool { $ret f.len() >= 8 && f[0] == 0x89 && bf_starts(f, 1, "HDF") && f[4] == 13 && f[5] == 10 && f[6] == 26 && f[7] == 10; }
+# .npy magic \x93NUMPY, version bytes 1..3, header length (u16 for version one, u32 otherwise); returns the data offset
+$fn:"bf_npy_header"(&[uint8] f, &uint64 data_off) -> int64 {
+    $var: uint64 hl <- 0; $var: uint64 pre <- 10;
+    $if (f.len() < 10 || f[0] != 0x93 || !bf_starts(f, 1, "NUMPY") || f[6] < 1 || f[6] > 3) { $ret ERR_BIN_NPY_HEADER_INVALID; }
+    $if (f[6] == 1) { hl <- (f[8] as uint64) + (f[9] as uint64) * 256; }
+    $else {
+        $if (f.len() < 12) { $ret ERR_BIN_NPY_HEADER_INVALID; }
+        hl <- (f[8] as uint64) + (f[9] as uint64) * 256 + (f[10] as uint64) * 65536 + (f[11] as uint64) * 16777216; pre <- 12;
+    }
+    $if (pre + hl > f.len()) { $ret ERR_BIN_NPY_HEADER_INVALID; }
+    *data_off <- pre + hl;
+    $ret 0;
+}
+# safetensors: first eight bytes are the little endian JSON header length, at most 100000000 and inside the file, JSON starts with an opening brace
+$fn:"bf_safetensors_header"(&[uint8] f, &uint64 hlen) -> int64 {
+    $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 mul <- 1;
+    $if (f.len() < 9) { $ret ERR_BIN_SAFE_TENSOR_HEADER_INVALID; }
+    $while (i < 8) { n <- n + (f[i] as uint64) * mul; mul *= 256; i += 1; }
+    $if (n > 100000000 || 8 + n > f.len() || f[8] != '{') { $ret ERR_BIN_SAFE_TENSOR_HEADER_INVALID; }
+    *hlen <- n;
+    $ret 0;
+}
+# tensor byte ranges [b0, e0) and [b1, e1) of one file must not overlap and must lie inside the data area
+$fn:"bf_tensor_overlap"(uint64 b0, uint64 e0, uint64 b1, uint64 e1) -> int64 {
+    $if (b0 < e1 && b1 < e0 && b0 != e0 && b1 != e1) { $ret ERR_BIN_SAFE_TENSOR_OVERLAP; }
+    $ret 0;
+}
+$fn:"bf_tensor_bounds"(uint64 b, uint64 e, uint64 data_len) -> int64 {
+    $if (b > e || e > data_len) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+    $ret 0;
+}
+# element bytes of a safetensors / struct dtype code: 1 for b B c ?, 2 for h H e, 4 for i I f l L, 8 for q Q d, 0 unknown
+$fn:"bf_dtype_size"(uint64 ch) -> uint64 {
+    $if (ch == 'b' || ch == 'B' || ch == 'c' || ch == '?') { $ret 1; }
+    $if (ch == 'h' || ch == 'H' || ch == 'e') { $ret 2; }
+    $if (ch == 'i' || ch == 'I' || ch == 'f' || ch == 'l' || ch == 'L') { $ret 4; }
+    $if (ch == 'q' || ch == 'Q' || ch == 'd') { $ret 8; }
+    $ret 0;
+}
+# unsigned LEB128 with the canonical rule: a final group of zero (non-minimal) is rejected when canonical is 1; returns bytes used or 0
+$fn:"bf_leb128"(&[uint8] b, uint64 off, uint64 canonical, &uint64 val) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 v <- 0; $var: uint64 mul <- 1; $var: uint64 c <- 0;
+    $while (off + i < b.len() && i < 10) {
+        c <- b[off + i] as uint64;
+        $if (i == 9 && c > 1) { $ret 0; }
+        v <- v + (c & 127) * mul; i += 1;
+        $if ((c & 128) == 0) {
+            $if (canonical == 1 && i > 1 && c == 0) { $ret 0; }
+            *val <- v; $ret i;
+        }
+        mul *= 128;
+    }
+    $ret 0;
+}
+# TFRecord frame: u64 little endian length, u32 length crc, data, u32 data crc; total bytes of the frame
+$fn:"bf_tfrecord_frame"(uint64 data_len) -> uint64 { $ret 8 + 4 + data_len + 4; }

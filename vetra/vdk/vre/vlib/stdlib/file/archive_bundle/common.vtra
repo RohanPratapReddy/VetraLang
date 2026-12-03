@@ -1,0 +1,85 @@
+$lang: 6;
+# common.vtra : shared pieces of the archive parts.
+#   Status values: 0 success, else the band number ERR_ARCHIVE_* (8740 .. 8759).
+#   $struct:ArcEntry { kind size mode mtime crc method data_off csize name_len }
+#     kind ARC_FILE 0, ARC_DIR 1; the name (name_len bytes) is copied into the caller's name buffer; data_off and csize locate the stored bytes in the archive
+#     method ARC_STORED 0 or ARC_DEFLATE 8 (tar entries are always stored); size is the uncompressed size
+#   arc_path_check(&[uint8] name) -> int64      ERR_ARCHIVE_ZIP_SLIP_ATTEMPT for an absolute path, a drive letter or a `..` component (`/` and `\` both separate);
+#                                               ERR_ARCHIVE_NAME_ENCODING_INVALID for an empty name, a NUL or control byte, or a name over 4096 bytes
+#   arc_le16/arc_le32(&[uint8] b, uint64 at) -> uint64, arc_put_le16/arc_put_le32(&[uint8] b, uint64 at, uint64 v)    the caller guarantees the range
+
+$const: int64 ARC_OK <- 0;
+$const: int64 ERR_ARCHIVE_CORRUPT_HEADER <- 8740;
+$const: int64 ERR_ARCHIVE_ZIP_SLIP_ATTEMPT <- 8741;
+$const: int64 ERR_ARCHIVE_ZIP_BOMB_EXCEEDED <- 8742;
+$const: int64 ERR_ARCHIVE_SYMLINK_REJECTED <- 8743;
+$const: int64 ERR_ARCHIVE_ENTRY_LIMIT_EXCEEDED <- 8744;
+$const: int64 ERR_ARCHIVE_CRC_MISMATCH <- 8745;
+$const: int64 ERR_ARCHIVE_UNSUPPORTED_CODEC <- 8746;
+$const: int64 ERR_ARCHIVE_ENCRYPTED_ENTRY <- 8747;
+$const: int64 ERR_ARCHIVE_DEVICE_ENTRY_REJECTED <- 8748;
+$const: int64 ERR_ARCHIVE_HEADER_MISMATCH <- 8751;
+$const: int64 ERR_ARCHIVE_TRUNCATED_ARCHIVE <- 8752;
+$const: int64 ERR_ARCHIVE_UNSUPPORTED_FEATURE <- 8753;
+$const: int64 ERR_ARCHIVE_NAME_ENCODING_INVALID <- 8757;
+$const: uint64 ARC_FILE <- 0;
+$const: uint64 ARC_DIR <- 1;
+$const: uint64 ARC_STORED <- 0;
+$const: uint64 ARC_DEFLATE <- 8;
+$const: uint64 ARC_MAX_NAME <- 4096;
+
+$struct:ArcEntry {
+    uint64 kind;
+    uint64 size;
+    uint64 mode;
+    uint64 mtime;
+    uint64 crc;
+    uint64 method;
+    uint64 data_off;
+    uint64 csize;
+    uint64 name_len;
+}
+
+$fn:"arc_le16"(&[uint8] b, uint64 at) -> uint64 {
+    $ret (b[at] as uint64) | ((b[at + 1] as uint64) <&s 8);
+}
+
+$fn:"arc_le32"(&[uint8] b, uint64 at) -> uint64 {
+    $ret arc_le16(b, at) | (arc_le16(b, at + 2) <&s 16);
+}
+
+$fn:"arc_put_le16"(&[uint8] b, uint64 at, uint64 v) {
+    b[at] <- (v & 255) as uint8;
+    b[at + 1] <- ((v >&s 8) & 255) as uint8;
+    $ret;
+}
+
+$fn:"arc_put_le32"(&[uint8] b, uint64 at, uint64 v) {
+    arc_put_le16(b, at, v & 65535);
+    arc_put_le16(b, at + 2, (v >&s 16) & 65535);
+    $ret;
+}
+
+$fn:"arc_path_check"(&[uint8] name) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 comp <- 0;
+    $var: uint64 dots <- 0;
+    $var: uint64 len <- 0;
+    $if (name.len() == 0 || name.len() > ARC_MAX_NAME) { $ret ERR_ARCHIVE_NAME_ENCODING_INVALID; }
+    $if (name[0] == '/' || name[0] == '\\') { $ret ERR_ARCHIVE_ZIP_SLIP_ATTEMPT; }
+    $if (name.len() >= 2 && name[1] == ':') { $ret ERR_ARCHIVE_ZIP_SLIP_ATTEMPT; }
+    $while (i <= name.len()) {
+        $if (i < name.len()) { c <- name[i] as uint64; } $else { c <- '/'; }
+        $if (i < name.len() && c < 32) { $ret ERR_ARCHIVE_NAME_ENCODING_INVALID; }
+        $if (c == '/' || c == '\\') {
+            $if (len == 2 && dots == 2) { $ret ERR_ARCHIVE_ZIP_SLIP_ATTEMPT; }
+            len <- 0; dots <- 0;
+        } $else {
+            len += 1;
+            $if (c == '.') { dots += 1; }
+        }
+        i += 1;
+    }
+    $ret ARC_OK;
+}

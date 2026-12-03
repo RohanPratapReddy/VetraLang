@@ -1,0 +1,150 @@
+$lang: 6;
+# ini.vtra : INI files (doc section 5).
+#   cfg_ini_parse(&SerDoc d, &[uint8] src, uint64 strict, &SerError e) -> int64
+#       d.root becomes a map: section name -> map of option -> SER_STR. Sections [name]; options `key = value` or `key: value` (first delimiter wins, key and value trimmed,
+#       case kept); full line comments start with # or ;; an indented line after an option continues its value with a line feed; an option without delimiter gets
+#       the empty value; a blank line ends a continuation. Errors: ERR_CFG_INI_SECTION_MISSING (option before the first header), ERR_CFG_INI_DUPLICATE (strict: a
+#       section or option twice; not strict: sections merge and the last option wins), ERR_CFG_LIMIT_EXCEEDED (tables full), ERR_CFG_YAML_SYNTAX is never used here
+#       (a malformed header `[x` is ERR_CFG_INI_SECTION_MISSING). No interpolation (raw values).
+#   cfg_ini_write(&SerDoc d, &[uint8] out, &uint64 len) -> int64       sections in order, `key = value`, a line feed inside a value continues with a tab; other node
+#       kinds: ints, true and false, SER_NUMTEXT verbatim, null empty; maps or arrays as values are ERR_CFG_TYPE_MISMATCH; a too small out is ERR_CFG_LIMIT_EXCEEDED
+
+$import: ./tree;
+
+$fn:"cfg_trim_end"(&[uint8] s, uint64 from, uint64 to) -> uint64 {
+    $var: uint64 e <- to;
+    $while (e > from && (s[e - 1] == ' ' || s[e - 1] == 9 || s[e - 1] == 13)) { e -= 1; }
+    $ret e;
+}
+
+$fn:"cfg_ini_parse"(&SerDoc d, &[uint8] src, uint64 strict, &SerError e) -> int64 {
+    $var: uint64 root <- ser_new(d, SER_MAP, 0, 0);
+    $var: uint64 cur <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 le <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 ind <- 0;
+    $var: uint64 ce <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 ks <- 0;
+    $var: uint64 ke <- 0;
+    $var: uint64 vs <- 0;
+    $var: uint64 node <- 0;
+    $var: uint64 lastval <- 0;
+    $var: uint64 found <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 blanks <- 0;
+    $if (root == 0) { $ret cfg_fail(e, ERR_CFG_LIMIT_EXCEEDED, 0); }
+    d.root <- root;
+    $while (pos < src.len()) {
+        s <- pos; le <- pos;
+        $while (le < src.len() && src[le] != 10) { le += 1; }
+        pos <- le + 1;
+        ce <- cfg_trim_end(src, s, le);
+        i <- s;
+        $while (i < ce && (src[i] == ' ' || src[i] == 9)) { i += 1; }
+        ind <- i - s;
+        $if (i >= ce) { blanks += 1; $continue; }
+        $if (src[i] == '#' || src[i] == ';') { $continue; }
+        $if (ind > 0 && lastval != 0) {
+            # continuation of the last value (blank lines in between are kept): it is the last thing in the arena
+            $if (d.apos + 1 + blanks + (ce - i) > d.arena.len()) { $ret cfg_fail(e, ERR_CFG_LIMIT_EXCEEDED, i); }
+            k <- 0;
+            $while (k <= blanks) { d.arena[d.apos + k] <- 10; k += 1; }
+            d.apos += 1 + blanks;
+            k <- 0;
+            $while (k < ce - i) { d.arena[d.apos + k] <- src[i + k]; k += 1; }
+            d.apos += ce - i;
+            d.nodes[lastval].b += 1 + blanks + (ce - i);
+            blanks <- 0;
+            $continue;
+        }
+        lastval <- 0; blanks <- 0;
+        $if (src[i] == '[') {
+            ks <- i + 1; ke <- ks;
+            $while (ke < ce && src[ke] != ']') { ke += 1; }
+            $if (ke >= ce) { $ret cfg_fail(e, ERR_CFG_INI_SECTION_MISSING, i); }
+            found <- cfg_map_find(d, root, src[ks:ke]);
+            $if (found != 0) {
+                $if (strict == 1) { $ret cfg_fail(e, ERR_CFG_INI_DUPLICATE, i); }
+                cur <- d.nodes[found].next;
+            } $else {
+                cur <- ser_new(d, SER_MAP, 0, 0);
+                $if (cfg_map_add(d, root, cfg_str(d, src[ks:ke]), cur) == 0) { $ret cfg_fail(e, ERR_CFG_LIMIT_EXCEEDED, i); }
+            }
+            $continue;
+        }
+        $if (cur == 0) { $ret cfg_fail(e, ERR_CFG_INI_SECTION_MISSING, i); }
+        k <- i;
+        $while (k < ce && src[k] != '=' && src[k] != ':') { k += 1; }
+        ke <- cfg_trim_end(src, i, k);
+        vs <- k + 1;
+        $if (k >= ce) { vs <- ce; }
+        $while (vs < ce && (src[vs] == ' ' || src[vs] == 9)) { vs += 1; }
+        found <- cfg_map_find(d, cur, src[i:ke]);
+        $if (found != 0 && strict == 1) { $ret cfg_fail(e, ERR_CFG_INI_DUPLICATE, i); }
+        $if (found == 0) { k <- cfg_str(d, src[i:ke]); $if (k == 0) { $ret cfg_fail(e, ERR_CFG_LIMIT_EXCEEDED, i); } }
+        off <- ser_stash(d, src[vs:ce]);
+        $if (off == SER_NO_OFFSET) { $ret cfg_fail(e, ERR_CFG_LIMIT_EXCEEDED, i); }
+        node <- ser_new(d, SER_STR, off, ce - vs);
+        $if (found != 0) {
+            d.nodes[d.nodes[found].next].a <- off;
+            d.nodes[d.nodes[found].next].b <- ce - vs;
+            lastval <- d.nodes[found].next;
+        } $else {
+            $if (cfg_map_add(d, cur, k, node) == 0) { $ret cfg_fail(e, ERR_CFG_LIMIT_EXCEEDED, i); }
+            lastval <- node;
+        }
+    }
+    $ret CFG_OK;
+}
+
+$fn:"cfg_out_put_text"(&SerOut w, &[uint8] t) {
+    $var: uint64 i <- 0;
+    $while (i < t.len()) {
+        ser_out_put(w, t[i] as uint64);
+        $if (t[i] == 10) { ser_out_put(w, 9); }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"cfg_ini_value"(&SerDoc d, uint64 v, &SerOut w) -> int64 {
+    $var: uint64 k <- d.nodes[v].kind;
+    $if (k == SER_STR) { cfg_out_put_text(w, ser_text(d, v)); }
+    $else $if (k == SER_INT) { ser_out_dec(w, d.nodes[v].a, (d.nodes[v].a as int64) < 0); }
+    $else $if (k == SER_UINT) { ser_out_dec(w, d.nodes[v].a, false); }
+    $else $if (k == SER_TRUE) { ser_out_raw(w, "true"); }
+    $else $if (k == SER_FALSE) { ser_out_raw(w, "false"); }
+    $else $if (k == SER_NUMTEXT) { ser_out_raw(w, ser_text(d, v)); }
+    $else $if (k != SER_NULL) { $ret ERR_CFG_TYPE_MISMATCH; }
+    $ret CFG_OK;
+}
+
+$fn:"cfg_ini_write"(&SerDoc d, &[uint8] out, &uint64 len) -> int64 {
+    $var: SerOut w;
+    $var: uint64 sec <- d.nodes[d.root].first;
+    $var: uint64 o <- 0;
+    $var: int64 st <- 0;
+    w.out <- out; w.pos <- 0; w.failed <- 0;
+    *len <- 0;
+    $if (d.nodes[d.root].kind != SER_MAP) { $ret ERR_CFG_TYPE_MISMATCH; }
+    $while (sec != 0) {
+        $if (d.nodes[d.nodes[sec].next].kind != SER_MAP) { $ret ERR_CFG_TYPE_MISMATCH; }
+        ser_out_put(&w, '['); ser_out_raw(&w, ser_text(d, sec)); ser_out_put(&w, ']'); ser_out_put(&w, 10);
+        o <- d.nodes[d.nodes[sec].next].first;
+        $while (o != 0) {
+            ser_out_raw(&w, ser_text(d, o)); ser_out_raw(&w, " = ");
+            st <- cfg_ini_value(d, d.nodes[o].next, &w);
+            $if (st != 0) { $ret st; }
+            ser_out_put(&w, 10);
+            o <- d.nodes[d.nodes[o].next].next;
+        }
+        ser_out_put(&w, 10);
+        sec <- d.nodes[d.nodes[sec].next].next;
+    }
+    $if (w.failed != 0) { $ret ERR_CFG_LIMIT_EXCEEDED; }
+    *len <- w.pos;
+    $ret CFG_OK;
+}

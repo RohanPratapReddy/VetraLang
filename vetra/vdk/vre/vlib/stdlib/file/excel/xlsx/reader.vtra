@@ -1,0 +1,447 @@
+$lang: 6;
+$import: ../errors;
+$import: ../core;
+$import: ./text;
+$import: ./model;
+$import: ../../archive_bundle;
+# reader.vtra : the xlsx package reader (zip parts, SpreadsheetML xml) into the XlWb / XlExt tables.
+#   xl_workbook_open(&[uint8] pkg, &XlWb wb, &XlExt e, &[uint8] scratch) -> int64
+#       wb and e are reset first. scratch must hold the shared strings part followed by the largest worksheet part (uncompressed sizes);
+#       zip limits: 512 entries, 1000 to one expansion ratio, so a bomb is refused before it is inflated.
+#       Reads: workbook (sheet names and order, defined names, date system), styles (number formats, bold, solid fills), shared strings (also rich runs),
+#       cells (numbers, shared and inline strings, formula text with the cached number, booleans, errors, styled blanks) and merged ranges.
+#       Not read: conditional formats, data validations, charts, pictures, formula cached strings (the formula is kept, the result becomes 0).
+#       0, ERR_EXCEL_INVALID_WORKBOOK (not a zip or no workbook part), ERR_EXCEL_ENCRYPTED_WORKBOOK (OLE2 container: an encrypted package),
+#       ERR_EXCEL_MACRO_REJECTED (a vba project part), ERR_EXCEL_UNTRUSTED_INPUT_REJECTED (bomb or damaged part), ERR_EXCEL_LIMIT_EXCEEDED, ERR_EXCEL_INVALID_CELL_COORD
+#   xr_next_tag(&[uint8] x, uint64 from, uint64 to, &[uint8] name, &uint64 ts, &uint64 te) -> bool      the next `<name` tag inside x[from:to]; te is the index of its `>`
+#   xr_part(&[uint8] pkg, &[uint8] name, &[uint8] dst, &uint64 len) -> int64      extracts the part into dst; 1 when absent
+
+$fn:"xr_next_tag"(&[uint8] x, uint64 from, uint64 to, &[uint8] name, &uint64 ts, &uint64 te) -> bool {
+    $var: uint64 i <- from; $var: uint64 k <- 0; $var: uint64 j <- 0; $var: uint8 c <- 0;
+    $while (i + name.len() + 2 <= to) {
+        $if (x[i] == '<') {
+            k <- 0;
+            $while (k < name.len() && x[i + 1 + k] == name[k]) { k += 1; }
+            $if (k == name.len()) {
+                c <- x[i + 1 + k];
+                $if (c == ' ' || c == '>' || c == '/' || c == 10 || c == 13 || c == 9) {
+                    j <- i;
+                    $while (j < to && x[j] != '>') { j += 1; }
+                    $if (j >= to) { $ret false; }
+                    *ts <- i; *te <- j; $ret true;
+                }
+            }
+        }
+        i += 1;
+    }
+    $ret false;
+}
+$fn:"xr_part"(&[uint8] pkg, &[uint8] name, &[uint8] dst, &uint64 len) -> int64 {
+    $var: ZipReader z; $var: ArcEntry e; $var: Arr[uint8:512] nb; $var: int64 st <- 0;
+    st <- arc_zip_open(&z, pkg, 512, 0, 1000);
+    $if (st != 0) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+    $while (true) {
+        st <- arc_zip_next(&z, nb[0:512], &e);
+        $if (st == 1) { $ret 1; }
+        $if (st != 0) { $ret ERR_EXCEL_UNTRUSTED_INPUT_REJECTED; }
+        $if (e.kind == ARC_FILE && xl_same_bytes(nb[0:e.name_len], name)) {
+            st <- arc_zip_extract(&z, &e, dst, len);
+            $if (st != 0) { $ret ERR_EXCEL_UNTRUSTED_INPUT_REJECTED; }
+            $ret 0;
+        }
+    }
+    $ret 1;
+}
+$fn:"xr_part_size"(&[uint8] pkg, &[uint8] name, &uint64 size) -> int64 {
+    $var: ZipReader z; $var: ArcEntry e; $var: Arr[uint8:512] nb; $var: int64 st <- 0;
+    st <- arc_zip_open(&z, pkg, 512, 0, 1000);
+    $if (st != 0) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+    $while (true) {
+        st <- arc_zip_next(&z, nb[0:512], &e);
+        $if (st == 1) { $ret 1; }
+        $if (st != 0) { $ret ERR_EXCEL_UNTRUSTED_INPUT_REJECTED; }
+        $if (e.kind == ARC_FILE && xl_same_bytes(nb[0:e.name_len], name)) { *size <- e.size; $ret 0; }
+    }
+    $ret 1;
+}
+$fn:"xr_has_prefix_part"(&[uint8] pkg, &[uint8] prefix) -> bool {
+    $var: ZipReader z; $var: ArcEntry e; $var: Arr[uint8:512] nb; $var: int64 st <- 0; $var: uint64 k <- 0;
+    st <- arc_zip_open(&z, pkg, 512, 0, 1000);
+    $if (st != 0) { $ret false; }
+    $while (true) {
+        st <- arc_zip_next(&z, nb[0:512], &e);
+        $if (st != 0) { $ret false; }
+        $if (e.name_len >= prefix.len()) {
+            k <- 0;
+            $while (k < prefix.len() && nb[k] == prefix[k]) { k += 1; }
+            $if (k == prefix.len()) { $ret true; }
+        }
+    }
+    $ret false;
+}
+# resolves a relationship target against the directory of the owning part (base, e.g. "xl/") into out; returns the length
+$fn:"xr_resolve"(&[uint8] base, &[uint8] target, &[uint8] out) -> uint64 {
+    $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 b <- base.len(); $var: uint64 t <- 0;
+    $if (target.len() > 0 && target[0] == '/') { t <- 1; b <- 0; }
+    $while (t + 3 <= target.len() && target[t] == '.' && target[t + 1] == '.' && target[t + 2] == '/') {
+        t += 3;
+        $if (b > 0) { b -= 1; $while (b > 0 && base[b - 1] != '/') { b -= 1; } }
+    }
+    i <- 0;
+    $while (i < b && n < out.len()) { out[n] <- base[i]; n += 1; i += 1; }
+    $while (t < target.len() && n < out.len()) { out[n] <- target[t]; n += 1; t += 1; }
+    $ret n;
+}
+# target of the relationship whose Id equals key (by_id) or whose Type ends with key; the raw attribute bytes go to out
+$fn:"xr_rel_find"(&[uint8] x, &[uint8] key, bool by_id, &[uint8] out, &uint64 olen) -> bool {
+    $var: uint64 pos <- 0; $var: uint64 ts <- 0; $var: uint64 te <- 0; $var: uint64 vs <- 0; $var: uint64 ve <- 0; $var: uint64 ts2 <- 0; $var: uint64 ve2 <- 0; $var: bool hit <- false;
+    $while (xr_next_tag(x, pos, x.len(), "Relationship", &ts, &te)) {
+        pos <- te + 1; hit <- false;
+        $if (by_id) {
+            $if (xx_attr(x, ts, te, "Id", &vs, &ve) && xl_same_bytes(x[vs:ve], key)) { hit <- true; }
+        } $else {
+            $if (xx_attr(x, ts, te, "Type", &vs, &ve) && ve - vs >= key.len() && xl_same_bytes(x[ve - key.len():ve], key)) { hit <- true; }
+        }
+        $if (hit && xx_attr(x, ts, te, "Target", &ts2, &ve2)) {
+            *olen <- xx_unescape(x, ts2, ve2, out, 0);
+            $ret true;
+        }
+    }
+    $ret false;
+}
+# the text of a shared string item: every `<t>` outside phonetic runs, entities decoded, appended to out at `at`
+$fn:"xr_si_text"(&[uint8] x, uint64 from, uint64 to, &[uint8] out, uint64 at) -> uint64 {
+    $var: uint64 pos <- from; $var: uint64 ts <- 0; $var: uint64 te <- 0; $var: int64 ce <- 0; $var: uint64 o <- at; $var: int64 ph <- 0; $var: uint64 rs <- 0; $var: uint64 re <- 0;
+    $while (xr_next_tag(x, pos, to, "t", &ts, &te)) {
+        # skip text that sits inside an rPh element
+        ph <- xx_find(x, pos, "<rPh");
+        $if (ph >= 0 && (ph as uint64) < ts) {
+            ce <- xx_find(x, ph as uint64, "</rPh>");
+            $if (ce >= 0 && (ce as uint64) > ts) { pos <- (ce as uint64) + 6; $continue; }
+        }
+        $if (x[te - 1] == '/') { pos <- te + 1; $continue; }
+        ce <- xx_find(x, te + 1, "</t>");
+        $if (ce < 0 || (ce as uint64) > to) { $ret o; }
+        o <- xx_unescape(x, te + 1, ce as uint64, out, o);
+        pos <- (ce as uint64) + 4;
+    }
+    $ret o;
+}
+# the n-th shared string item (0 based) of the sst xml: bounds of its `<si>` element
+$fn:"xr_sst_item"(&[uint8] x, uint64 n, &uint64 a, &uint64 b) -> bool {
+    $var: uint64 pos <- 0; $var: uint64 ts <- 0; $var: uint64 te <- 0; $var: uint64 k <- 0; $var: int64 ce <- 0;
+    $while (xr_next_tag(x, pos, x.len(), "si", &ts, &te)) {
+        $if (x[te - 1] == '/') { $if (k == n) { *a <- te; *b <- te; $ret true; } k += 1; pos <- te + 1; $continue; }
+        ce <- xx_find(x, te + 1, "</si>");
+        $if (ce < 0) { $ret false; }
+        $if (k == n) { *a <- te + 1; *b <- ce as uint64; $ret true; }
+        k += 1; pos <- (ce as uint64) + 5;
+    }
+    $ret false;
+}
+$fn:"xr_u64"(&[uint8] s, &uint64 v) -> bool {
+    $var: uint64 i <- 0; $var: uint64 r <- 0;
+    $if (s.len() == 0 || s.len() > 18) { $ret false; }
+    $while (i < s.len()) { $if (s[i] < '0' || s[i] > '9') { $ret false; } r <- r * 10 + ((s[i] - '0') as uint64); i += 1; }
+    *v <- r; $ret true;
+}
+$fn:"xr_styles"(&[uint8] x, &XlWb wb) -> int64 {
+    $var: uint64 ts <- 0; $var: uint64 te <- 0; $var: uint64 vs <- 0; $var: uint64 ve <- 0; $var: uint64 pos <- 0; $var: int64 ce <- 0; $var: uint64 id <- 0;
+    $var: Arr[uint8:256] code; $var: uint64 cl <- 0; $var: Arr[uint64:64] fmt_map; $var: Arr[uint64:64] fmt_ids; $var: uint64 nmap <- 0;
+    $var: Arr[uint64:64] fbold; $var: uint64 nfont <- 0; $var: Arr[uint64:64] ffill; $var: uint64 nfill <- 0; $var: uint64 xs <- 0; $var: uint64 xe <- 0;
+    $var: uint64 fid <- 0; $var: uint64 fo <- 0; $var: uint64 fl <- 0; $var: uint64 k <- 0; $var: uint64 rgb <- 0; $var: int64 st <- 0; $var: uint64 gid <- 0; $var: uint64 j <- 0; $var: uint64 d <- 0;
+    wb.nstyle <- 0; wb.nfmt <- 0; wb.fused <- 0;
+    # custom number formats
+    pos <- 0;
+    $while (nmap < 64 && xr_next_tag(x, pos, x.len(), "numFmt", &ts, &te)) {
+        pos <- te + 1;
+        $if (xx_attr(x, ts, te, "numFmtId", &vs, &ve) && xr_u64(x[vs:ve], &id) && xx_attr(x, ts, te, "formatCode", &vs, &ve)) {
+            cl <- xx_unescape(x, vs, ve, code[0:256], 0);
+            fmt_ids[nmap] <- id;
+            st <- xl_wb_format_id(wb, code[0:cl], &gid);
+            $if (st == 0) { fmt_map[nmap] <- gid; } $else { fmt_map[nmap] <- 0; }
+            nmap += 1;
+        }
+    }
+    # fonts: bold flag
+    ce <- xx_find(x, 0, "<fonts");
+    $if (ce >= 0) {
+        xs <- ce as uint64; ce <- xx_find(x, xs, "</fonts>"); xe <- x.len(); $if (ce >= 0) { xe <- ce as uint64; }
+        pos <- xs;
+        $while (nfont < 64 && xr_next_tag(x, pos, xe, "font", &ts, &te)) {
+            pos <- te + 1;
+            ce <- xx_find(x, te, "</font>");
+            $if (x[te - 1] == '/' || ce < 0) { fbold[nfont] <- 0; nfont += 1; $continue; }
+            fbold[nfont] <- 0;
+            $if (xr_next_tag(x, te, ce as uint64, "b", &vs, &ve) && (x[vs + 2] == '/' || x[vs + 2] == ' ' || x[vs + 2] == '>')) { fbold[nfont] <- 1; }
+            nfont += 1; pos <- (ce as uint64) + 7;
+        }
+    }
+    # fills: solid foreground colour (0 none, else 1<<24 + rgb)
+    ce <- xx_find(x, 0, "<fills");
+    $if (ce >= 0) {
+        xs <- ce as uint64; ce <- xx_find(x, xs, "</fills>"); xe <- x.len(); $if (ce >= 0) { xe <- ce as uint64; }
+        pos <- xs;
+        $while (nfill < 64 && xr_next_tag(x, pos, xe, "fill", &ts, &te)) {
+            pos <- te + 1;
+            ce <- xx_find(x, te, "</fill>");
+            ffill[nfill] <- 0;
+            $if (x[te - 1] != '/' && ce >= 0) {
+                $if (xr_next_tag(x, te, ce as uint64, "fgColor", &vs, &ve) && xx_attr(x, vs, ve, "rgb", &k, &d) && d - k == 8) {
+                    rgb <- 0; j <- k + 2;
+                    $while (j < d) { rgb <- rgb * 16 + (xx_hexdigit(x[j]) as uint64); j += 1; }
+                    $if (rgb < 16777216) { ffill[nfill] <- 16777216 + rgb; }
+                }
+                pos <- (ce as uint64) + 7;
+            }
+            nfill += 1;
+        }
+    }
+    # cell formats
+    ce <- xx_find(x, 0, "<cellXfs");
+    $if (ce < 0) { $ret 0; }
+    xs <- ce as uint64; ce <- xx_find(x, xs, "</cellXfs>"); xe <- x.len(); $if (ce >= 0) { xe <- ce as uint64; }
+    pos <- xs; k <- 0;
+    $while (xr_next_tag(x, pos, xe, "xf", &ts, &te)) {
+        pos <- te + 1;
+        $if (k > 0 && wb.nstyle < 32) {
+            id <- 0; fid <- 0; gid <- 0;
+            $if (xx_attr(x, ts, te, "numFmtId", &vs, &ve)) { xr_u64(x[vs:ve], &id); }
+            $if (id >= 164) {
+                j <- 0; gid <- 0;
+                $while (j < nmap) { $if (fmt_ids[j] == id) { gid <- fmt_map[j]; } j += 1; }
+                id <- gid;
+            }
+            wb.sfmt[wb.nstyle] <- id; wb.sbold[wb.nstyle] <- 0; wb.sfill[wb.nstyle] <- 0;
+            $if (xx_attr(x, ts, te, "fontId", &vs, &ve) && xr_u64(x[vs:ve], &fid) && fid < nfont) { wb.sbold[wb.nstyle] <- fbold[fid]; }
+            $if (xx_attr(x, ts, te, "fillId", &vs, &ve) && xr_u64(x[vs:ve], &fid) && fid < nfill) { wb.sfill[wb.nstyle] <- ffill[fid]; }
+            wb.nstyle += 1;
+        }
+        k += 1;
+    }
+    $ret 0;
+}
+$fn:"xr_style_of"(&[uint8] x, uint64 ts, uint64 te, uint64 nstyle) -> uint64 {
+    $var: uint64 vs <- 0; $var: uint64 ve <- 0; $var: uint64 s <- 0;
+    $if (xx_attr(x, ts, te, "s", &vs, &ve) && xr_u64(x[vs:ve], &s) && s >= 1 && s <= nstyle) { $ret s; }
+    $ret 0;
+}
+# decodes the cell whose `<c` tag is x[ts:te]: coordinates, kind, number (numbers, booleans, cached formula results), text (strings, errors, formula text, in tb)
+# and the index after the cell in *next; 0 or an ERR_EXCEL_* status
+$fn:"xr_cell_decode"(&[uint8] x, uint64 ts, uint64 te, &[uint8] sst, bool has_sst, &uint64 col, &uint64 row, &uint64 kind, &float64 num, &[uint8] tb, &uint64 tl, &uint64 next) -> int64 {
+    $var: uint64 vs <- 0; $var: uint64 ve <- 0; $var: uint64 ty <- 0; $var: int64 ce <- 0; $var: uint64 cb <- 0; $var: uint64 idx <- 0;
+    $var: uint64 fs <- 0; $var: uint64 fe <- 0; $var: bool hasf <- false; $var: bool hasv <- false; $var: uint64 vs2 <- 0; $var: uint64 ve2 <- 0;
+    $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 ts3 <- 0; $var: uint64 te3 <- 0;
+    *num <- 0.0; *tl <- 0; *kind <- XL_KIND_BLANK; *next <- te + 1;
+    $if (!xx_attr(x, ts, te, "r", &vs, &ve) || !xl_a1_parse(x[vs:ve], col, row)) { $ret ERR_EXCEL_INVALID_CELL_COORD; }
+    ty <- 0;
+    $if (xx_attr(x, ts, te, "t", &vs, &ve)) {
+        $if (xl_same_bytes(x[vs:ve], "s")) { ty <- 1; } $else $if (xl_same_bytes(x[vs:ve], "str")) { ty <- 2; } $else $if (xl_same_bytes(x[vs:ve], "inlineStr")) { ty <- 3; }
+        $else $if (xl_same_bytes(x[vs:ve], "b")) { ty <- 4; } $else $if (xl_same_bytes(x[vs:ve], "e")) { ty <- 5; } $else $if (xl_same_bytes(x[vs:ve], "n")) { ty <- 0; }
+        $else { ty <- 6; }
+    }
+    $if (x[te - 1] == '/') { $ret 0; }
+    ce <- xx_find(x, te + 1, "</c>");
+    $if (ce < 0) { $ret ERR_EXCEL_UNTRUSTED_INPUT_REJECTED; }
+    cb <- ce as uint64; *next <- cb + 4;
+    $if (xr_next_tag(x, te + 1, cb, "f", &ts3, &te3)) {
+        hasf <- true;
+        $if (x[te3 - 1] == '/') { fs <- te3; fe <- te3; } $else {
+            fs <- te3 + 1;
+            ce <- xx_find(x, fs, "</f>");
+            $if (ce < 0 || (ce as uint64) > cb) { $ret ERR_EXCEL_UNTRUSTED_INPUT_REJECTED; }
+            fe <- ce as uint64;
+        }
+    }
+    $if (xr_next_tag(x, te + 1, cb, "v", &ts3, &te3) && x[te3 - 1] != '/') {
+        vs2 <- te3 + 1; ce <- xx_find(x, vs2, "</v>");
+        $if (ce < 0 || (ce as uint64) > cb) { $ret ERR_EXCEL_UNTRUSTED_INPUT_REJECTED; }
+        ve2 <- ce as uint64; hasv <- true;
+    }
+    *kind <- XL_KIND_NUMBER;
+    $if (ty == 3) {
+        *tl <- xr_si_text(x, te + 1, cb, tb, 0);
+        *kind <- XL_KIND_TEXT;
+    } $else $if (ty == 1) {
+        $if (!hasv || !has_sst || !xr_u64(x[vs2:ve2], &idx)) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+        $if (!xr_sst_item(sst, idx, &a, &b)) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+        *tl <- xr_si_text(sst, a, b, tb, 0);
+        *kind <- XL_KIND_TEXT;
+    } $else $if (ty == 2) {
+        $if (hasv) { *tl <- xx_unescape(x, vs2, ve2, tb, 0); }
+        *kind <- XL_KIND_TEXT;
+    } $else $if (ty == 4) {
+        *kind <- XL_KIND_BOOL;
+        $if (hasv && ve2 > vs2 && x[vs2] == '1') { *num <- 1.0; }
+    } $else $if (ty == 5) {
+        *kind <- XL_KIND_ERROR;
+        $if (hasv) { *tl <- xx_unescape(x, vs2, ve2, tb, 0); }
+    } $else $if (ty == 6) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+    $else {
+        $if (hasv && !xl_text_f64(x[vs2:ve2], num)) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+        $if (!hasv) { *kind <- XL_KIND_BLANK; }
+    }
+    $if (*tl >= tb.len()) { $ret ERR_EXCEL_LIMIT_EXCEEDED; }
+    $if (hasf) {
+        *tl <- xx_unescape(x, fs, fe, tb, 0);
+        $if (*tl >= tb.len()) { $ret ERR_EXCEL_LIMIT_EXCEEDED; }
+        $if (ty == 2 || ty == 1 || ty == 3 || ty == 5) { *num <- 0.0; }
+        *kind <- XL_KIND_FORMULA;
+        $if (*tl == 0) { *kind <- XL_KIND_NUMBER; }
+    }
+    $ret 0;
+}
+$fn:"xr_sheet_cells"(&[uint8] x, &[uint8] sst, bool has_sst, uint64 sheet, &XlWb wb, &XlExt e) -> int64 {
+    $var: uint64 pos <- 0; $var: uint64 ts <- 0; $var: uint64 te <- 0; $var: uint64 vs <- 0; $var: uint64 ve <- 0; $var: uint64 col <- 0; $var: uint64 row <- 0;
+    $var: Arr[uint8:4096] tb; $var: uint64 tl <- 0; $var: int64 st <- 0; $var: uint64 ci <- 0; $var: uint64 style <- 0; $var: uint64 kind <- 0; $var: float64 num <- 0.0;
+    $var: uint64 pk <- 0; $var: uint64 ab <- 0; $var: uint64 c2 <- 0; $var: uint64 r2 <- 0; $var: uint64 nx <- 0;
+    $while (xr_next_tag(x, pos, x.len(), "c", &ts, &te)) {
+        style <- xr_style_of(x, ts, te, wb.nstyle);
+        st <- xr_cell_decode(x, ts, te, sst, has_sst, &col, &row, &kind, &num, tb[0:4096], &tl, &nx);
+        $if (st != 0) { $ret st; }
+        pos <- nx;
+        st <- xl_wb_cell_slot(wb, sheet, col, row, &ci);
+        $if (st != 0) { $ret st; }
+        $if (kind == XL_KIND_TEXT || kind == XL_KIND_ERROR || kind == XL_KIND_FORMULA) {
+            st <- xl_wb_pool_put(wb, tb[0:tl], &pk);
+            $if (st != 0) { $ret st; }
+            wb.cstr[ci] <- pk;
+        }
+        wb.ca[ci] <- xl_cell_pack(sheet, col, kind, style); wb.cnum[ci] <- num;
+    }
+    # merged ranges
+    pos <- 0;
+    $while (xr_next_tag(x, pos, x.len(), "mergeCell", &ts, &te)) {
+        pos <- te + 1;
+        $if (xx_attr(x, ts, te, "ref", &vs, &ve)) {
+            ab <- vs;
+            $while (ab < ve && x[ab] != ':') { ab += 1; }
+            $if (ab == ve || !xl_a1_parse(x[vs:ab], &col, &row) || !xl_a1_parse(x[ab + 1:ve], &c2, &r2)) { $ret ERR_EXCEL_INVALID_CELL_COORD; }
+            st <- xl_wb_merge(wb, e, sheet, col, row, c2, r2);
+            $if (st != 0) { $ret st; }
+        }
+    }
+    $ret 0;
+}
+$fn:"xl_workbook_open"(&[uint8] pkg, &XlWb wb, &XlExt e, &[uint8] scratch) -> int64 {
+    $var: uint64 n <- 0; $var: int64 st <- 0; $var: Arr[uint8:256] rel; $var: uint64 rl <- 0; $var: Arr[uint8:256] path; $var: uint64 pl <- 0; $var: Arr[uint8:256] wbrel; $var: uint64 wl <- 0;
+    $var: uint64 wsz <- 0; $var: uint64 sst_len <- 0; $var: bool has_sst <- false; $var: uint64 ts <- 0; $var: uint64 te <- 0; $var: uint64 vs <- 0; $var: uint64 ve <- 0; $var: uint64 pos <- 0;
+    $var: uint64 ssz <- 0; $var: uint64 nsh <- 0; $var: Arr[uint8:256] nm; $var: uint64 nl <- 0; $var: Arr[uint64:8] sheet_at; $var: Arr[uint64:8] sheet_len; $var: uint64 s <- 0; $var: uint64 pk <- 0;
+    $var: Arr[uint8:256] rid; $var: uint64 rn <- 0; $var: Arr[uint8:256] base; $var: uint64 bl <- 0; $var: int64 ce <- 0; $var: uint64 dsz <- 0; $var: uint64 b1 <- 0; $var: uint64 b2 <- 0;
+    xl_wb_init(wb); xl_ext_init(e);
+    $if (pkg.len() >= 8 && pkg[0] == 0xD0 && pkg[1] == 0xCF && pkg[2] == 0x11 && pkg[3] == 0xE0) { $ret ERR_EXCEL_ENCRYPTED_WORKBOOK; }
+    $if (pkg.len() < 22 || pkg[0] != 'P' || pkg[1] != 'K') { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+    $if (xr_has_prefix_part(pkg, "xl/vbaProject")) { $ret ERR_EXCEL_MACRO_REJECTED; }
+    # the workbook part through the package relationships
+    st <- xr_part_size(pkg, "_rels/.rels", &n);
+    $if (st != 0) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+    $if (n > scratch.len()) { $ret ERR_EXCEL_LIMIT_EXCEEDED; }
+    st <- xr_part(pkg, "_rels/.rels", scratch, &n);
+    $if (st != 0) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+    $if (!xr_rel_find(scratch[0:n], "/officeDocument", false, rel[0:256], &rl)) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+    pl <- xr_resolve("", rel[0:rl], path[0:256]);
+    # directory of the workbook part
+    bl <- pl; $while (bl > 0 && path[bl - 1] != '/') { bl -= 1; }
+    $var: uint64 i <- 0; $while (i < bl) { base[i] <- path[i]; i += 1; }
+    st <- xr_part_size(pkg, path[0:pl], &wsz);
+    $if (st != 0) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+    $if (wsz > scratch.len()) { $ret ERR_EXCEL_LIMIT_EXCEEDED; }
+    st <- xr_part(pkg, path[0:pl], scratch, &n);
+    $if (st != 0) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+    # workbook relationships part name: dir/_rels/file.rels
+    $var: uint64 fnstart <- bl; $var: uint64 wi <- 0;
+    $while (wi < bl) { wbrel[wi] <- path[wi]; wi += 1; }
+    $var: Arr[uint8:8] relp; relp[0] <- '_'; relp[1] <- 'r'; relp[2] <- 'e'; relp[3] <- 'l'; relp[4] <- 's'; relp[5] <- '/';
+    i <- 0; $while (i < 6) { wbrel[wi] <- relp[i]; wi += 1; i += 1; }
+    $while (fnstart < pl) { wbrel[wi] <- path[fnstart]; wi += 1; fnstart += 1; }
+    wbrel[wi] <- '.'; wbrel[wi + 1] <- 'r'; wbrel[wi + 2] <- 'e'; wbrel[wi + 3] <- 'l'; wbrel[wi + 4] <- 's'; wl <- wi + 5;
+    # date system
+    $if (xr_next_tag(scratch[0:n], 0, n, "workbookPr", &ts, &te) && xx_attr(scratch[0:n], ts, te, "date1904", &vs, &ve) && (scratch[vs] == '1' || scratch[vs] == 't')) { wb.date1904 <- 1; }
+    # sheets: names and relationship ids are kept in scratch tail copies (names in the model, rel ids resolved later)
+    $var: Arr[uint8:2048] ridp; $var: Arr[uint64:8] rid_at; $var: Arr[uint64:8] rid_len; $var: uint64 rpos <- 0;
+    pos <- 0;
+    $while (xr_next_tag(scratch[0:n], pos, n, "sheet", &ts, &te)) {
+        pos <- te + 1;
+        $if (!xx_attr(scratch[0:n], ts, te, "name", &vs, &ve)) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+        nl <- xx_unescape(scratch[0:n], vs, ve, nm[0:256], 0);
+        st <- xl_wb_sheet_add(wb, nm[0:nl]);
+        $if (st != 0) { $ret st; }
+        $if (!xx_attr(scratch[0:n], ts, te, "r:id", &vs, &ve) || rpos + (ve - vs) > 2048) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+        rid_at[wb.nsheet - 1] <- rpos; rid_len[wb.nsheet - 1] <- ve - vs;
+        i <- 0; $while (i < ve - vs) { ridp[rpos + i] <- scratch[vs + i]; i += 1; }
+        rpos += ve - vs;
+    }
+    $if (wb.nsheet == 0) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+    # defined names
+    pos <- 0;
+    $while (xr_next_tag(scratch[0:n], pos, n, "definedName", &ts, &te)) {
+        pos <- te + 1;
+        $if (scratch[te - 1] == '/') { $continue; }
+        ce <- xx_find(scratch[0:n], te + 1, "</definedName>");
+        $if (ce < 0 || !xx_attr(scratch[0:n], ts, te, "name", &vs, &ve)) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+        $if (wb.ndn < 16) {
+            nl <- xx_unescape(scratch[0:n], vs, ve, nm[0:256], 0);
+            st <- xl_wb_pool_put(wb, nm[0:nl], &b1); $if (st != 0) { $ret st; }
+            ve <- ce as uint64;
+            $var: Arr[uint8:512] dtext; dsz <- xx_unescape(scratch[0:n], te + 1, ve, dtext[0:512], 0);
+            st <- xl_wb_pool_put(wb, dtext[0:dsz], &b2); $if (st != 0) { $ret st; }
+            wb.dn_name[wb.ndn] <- b1; wb.dn_ref[wb.ndn] <- b2; wb.ndn += 1;
+        }
+        pos <- (ce as uint64) + 14;
+    }
+    # resolve the sheet part names through the workbook relationships (kept in the model pool as a table of names)
+    st <- xr_part_size(pkg, wbrel[0:wl], &ssz);
+    $if (st != 0) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+    $if (ssz > scratch.len() - n) { $ret ERR_EXCEL_LIMIT_EXCEEDED; }
+    st <- xr_part(pkg, wbrel[0:wl], scratch[n:scratch.len()], &i);
+    $if (st != 0) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+    $var: uint64 relo <- n; $var: uint64 rell <- i;
+    $var: Arr[uint8:2048] sp; $var: uint64 spn <- 0;
+    s <- 0;
+    $while (s < wb.nsheet) {
+        $if (!xr_rel_find(scratch[relo:relo + rell], ridp[rid_at[s]:rid_at[s] + rid_len[s]], true, rel[0:256], &rl)) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+        pl <- xr_resolve(base[0:bl], rel[0:rl], path[0:256]);
+        $if (spn + pl > 2048) { $ret ERR_EXCEL_LIMIT_EXCEEDED; }
+        sheet_at[s] <- spn; sheet_len[s] <- pl;
+        i <- 0; $while (i < pl) { sp[spn + i] <- path[i]; i += 1; }
+        spn += pl; s += 1;
+    }
+    # styles and shared strings: both paths first (the relationship bytes are overwritten by the parts)
+    $var: Arr[uint8:256] stp; $var: uint64 stl <- 0; $var: Arr[uint8:256] ssp; $var: uint64 ssl <- 0;
+    $if (xr_rel_find(scratch[relo:relo + rell], "/styles", false, rel[0:256], &rl)) { stl <- xr_resolve(base[0:bl], rel[0:rl], stp[0:256]); }
+    $if (xr_rel_find(scratch[relo:relo + rell], "/sharedStrings", false, rel[0:256], &rl)) { ssl <- xr_resolve(base[0:bl], rel[0:rl], ssp[0:256]); }
+    $if (stl > 0) {
+        st <- xr_part_size(pkg, stp[0:stl], &dsz);
+        $if (st == 0) {
+            $if (dsz > scratch.len()) { $ret ERR_EXCEL_LIMIT_EXCEEDED; }
+            st <- xr_part(pkg, stp[0:stl], scratch, &n);
+            $if (st != 0) { $ret st; }
+            st <- xr_styles(scratch[0:n], wb);
+            $if (st != 0) { $ret st; }
+        }
+    }
+    sst_len <- 0; has_sst <- false;
+    $if (ssl > 0) {
+        st <- xr_part_size(pkg, ssp[0:ssl], &dsz);
+        $if (st == 0) {
+            $if (dsz > scratch.len()) { $ret ERR_EXCEL_LIMIT_EXCEEDED; }
+            st <- xr_part(pkg, ssp[0:ssl], scratch, &sst_len);
+            $if (st != 0) { $ret st; }
+            has_sst <- true;
+        }
+    }
+    s <- 0;
+    $while (s < wb.nsheet) {
+        $var: Arr[uint8:256] sname_path; i <- 0;
+        $while (i < sheet_len[s]) { sname_path[i] <- sp[sheet_at[s] + i]; i += 1; }
+        st <- xr_part_size(pkg, sname_path[0:sheet_len[s]], &dsz);
+        $if (st != 0) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+        $if (dsz > scratch.len() - sst_len) { $ret ERR_EXCEL_LIMIT_EXCEEDED; }
+        st <- xr_part(pkg, sname_path[0:sheet_len[s]], scratch[sst_len:scratch.len()], &n);
+        $if (st != 0) { $ret st; }
+        st <- xr_sheet_cells(scratch[sst_len:sst_len + n], scratch[0:sst_len], has_sst, s, wb, e);
+        $if (st != 0) { $ret st; }
+        s += 1;
+    }
+    $ret 0;
+}

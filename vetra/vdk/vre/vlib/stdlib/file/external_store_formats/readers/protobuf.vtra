@@ -1,0 +1,67 @@
+$lang: 6;
+# protobuf.vtra : model files that are protobuf messages. es_pb_next walks one level of fields inside [pos, end); es_onnx_read and es_coreml_read read the fields that identify the file.
+#   es_pb_next(&[uint8] b, &uint64 pos, uint64 end, &uint64 field, &uint64 wt, &uint64 val, &uint64 at) -> int64    0 end of the message, 1 a field (val: varint, fixed value or payload length; at: payload start), 2 malformed
+#   es_onnx_read(&[uint8] b, &EsInfo info) -> int64    ModelProto: version = ir_version (1..20), count_a = graph nodes, count_b = initializers; a missing graph is ERR_EXT_GRAPH_INVALID, bad wire data ERR_EXT_WIRE_FORMAT_INVALID
+#   es_coreml_read(&[uint8] b, &EsInfo info) -> int64  Model: version = specification version (1..20), count_a = fields of the model, count_b = field number of the model kind (200..1000 oneof) or 0
+$import: ../errors;
+$import: ../models;
+
+$fn:"es_pb_next"(&[uint8] b, &uint64 pos, uint64 end, &uint64 field, &uint64 wt, &uint64 val, &uint64 at) -> int64 {
+    $var: uint64 tag <- 0; $var: uint64 used <- 0; $var: uint64 v <- 0;
+    $if (end > b.len()) { $ret 2; }
+    $if (*pos >= end) { $ret 0; }
+    used <- es_varint_at(b[0:end], *pos, &tag);
+    $if (used == 0 || tag < 8) { $ret 2; }
+    *pos += used; *field <- tag // 8; *wt <- tag % 8; *at <- 0;
+    $if (*wt == 0) {
+        used <- es_varint_at(b[0:end], *pos, &v); $if (used == 0) { $ret 2; }
+        *pos += used; *val <- v; $ret 1;
+    }
+    $if (*wt == 1) { $if (*pos + 8 > end) { $ret 2; } *val <- es_le(b, *pos, 8); *pos += 8; $ret 1; }
+    $if (*wt == 5) { $if (*pos + 4 > end) { $ret 2; } *val <- es_le(b, *pos, 4); *pos += 4; $ret 1; }
+    $if (*wt == 2) {
+        used <- es_varint_at(b[0:end], *pos, &v); $if (used == 0) { $ret 2; }
+        *pos += used;
+        $if (v > end - *pos) { $ret 2; }
+        *val <- v; *at <- *pos; *pos += v; $ret 1;
+    }
+    $ret 2;
+}
+$fn:"es_onnx_read"(&[uint8] b, &EsInfo info) -> int64 {
+    $var: uint64 pos <- 0; $var: uint64 f <- 0; $var: uint64 w <- 0; $var: uint64 v <- 0; $var: uint64 at <- 0; $var: int64 r <- 1;
+    $var: uint64 gpos <- 0; $var: uint64 gend <- 0; $var: bool have_graph <- false; $var: bool have_ir <- false;
+    info.kind <- 13; info.version <- 0; info.count_a <- 0; info.count_b <- 0;
+    $if (b.len() == 0) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    $while (true) {
+        r <- es_pb_next(b, &pos, b.len(), &f, &w, &v, &at);
+        $if (r == 2) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+        $if (r == 0) { $break; }
+        $if (f == 1 && w == 0) { info.version <- v; have_ir <- true; }
+        $if (f == 7 && w == 2) { gpos <- at; gend <- at + v; have_graph <- true; }
+    }
+    $if (!have_ir || info.version < 1 || info.version > 20) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    $if (!have_graph) { $ret ERR_EXT_GRAPH_INVALID; }
+    $while (true) {
+        r <- es_pb_next(b, &gpos, gend, &f, &w, &v, &at);
+        $if (r == 2) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+        $if (r == 0) { $break; }
+        $if (f == 1 && w == 2) { info.count_a += 1; }
+        $if (f == 5 && w == 2) { info.count_b += 1; }
+    }
+    $ret 0;
+}
+$fn:"es_coreml_read"(&[uint8] b, &EsInfo info) -> int64 {
+    $var: uint64 pos <- 0; $var: uint64 f <- 0; $var: uint64 w <- 0; $var: uint64 v <- 0; $var: uint64 at <- 0; $var: int64 r <- 1; $var: bool have <- false;
+    info.kind <- 0; info.version <- 0; info.count_a <- 0; info.count_b <- 0;
+    $if (b.len() == 0) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    $while (true) {
+        r <- es_pb_next(b, &pos, b.len(), &f, &w, &v, &at);
+        $if (r == 2) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+        $if (r == 0) { $break; }
+        info.count_a += 1;
+        $if (f == 1 && w == 0) { info.version <- v; have <- true; }
+        $if (f >= 200 && f <= 1000 && w == 2) { info.count_b <- f; }
+    }
+    $if (!have || info.version < 1 || info.version > 20) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    $ret 0;
+}

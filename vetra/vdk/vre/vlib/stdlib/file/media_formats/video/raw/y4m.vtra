@@ -1,0 +1,86 @@
+$lang: 6;
+# y4m.vtra : YUV4MPEG2 streams (a text header, then FRAME records of planar samples).
+#   mf_y4m_open(&[uint8] b, &MfY4m y) -> int64      parses the header line: W, H, F (fraction), I, A, C (420jpeg 420mpeg two 420paldv 411 422 444 mono); counts the frames.
+#       ERR_MEDIA_INVALID_MAGIC, ERR_MEDIA_TRUNCATED (header without line end, frame cut short), ERR_MEDIA_CORRUPT_STREAM (missing W or H, bad FRAME marker),
+#       ERR_MEDIA_UNSUPPORTED_CODEC (colour space tag outside the list, eight bit samples only), ERR_MEDIA_DECODE_BOMB_BLOCKED (W * H above the allowance of the caller).
+#   mf_y4m_frame(&[uint8] b, &MfY4m y, uint64 n, &[uint8] rgb) -> int64     frame n to three bytes per pixel RGB (rgb must hold W * H * 3).
+$import: ../../errors;
+$import: ../../core;
+$import: ./yuv;
+$struct: MfY4m { uint64 width; uint64 height; uint64 fps_num; uint64 fps_den; uint64 chroma; uint64 frames; uint64 data_off; uint64 frame_bytes; uint64 first_marker; }
+# chroma codes: 0 mono, 1 420, 2 422, 3 444, 4 411
+
+$fn:"mf_y4m_num"(&[uint8] b, uint64 o, uint64 end, &uint64 v) -> uint64 {
+    $var: uint64 i <- o; $var: uint64 r <- 0;
+    $while (i < end && b[i] >= '0' && b[i] <= '9') { r <- r * 10 + (b[i] - '0'); i += 1; $if (r > 4294967295) { r <- 4294967295; } }
+    *v <- r;
+    $ret i;
+}
+$fn:"mf_y4m_open"(&[uint8] b, &MfY4m y) -> int64 {
+    $var: uint64 o <- 9; $var: uint64 le <- 0; $var: uint64 ch <- 0; $var: uint64 p <- 0; $var: uint64 fb <- 0; $var: uint64 cw <- 0; $var: uint64 chh <- 0; $var: uint64 q <- 0; $var: uint64 mk <- 0;
+    $if (b.len() < 10 || !mf_starts(b, 0, "YUV4MPEG2")) { $ret ERR_MEDIA_INVALID_MAGIC; }
+    y.width <- 0; y.height <- 0; y.fps_num <- 25; y.fps_den <- 1; y.chroma <- 1; y.frames <- 0;
+    le <- o; $while (le < b.len() && b[le] != 10) { le += 1; }
+    $if (le >= b.len()) { $ret ERR_MEDIA_TRUNCATED; }
+    $while (o < le) {
+        $if (b[o] == ' ') { o += 1; }
+        $else {
+            ch <- b[o] as uint64; o += 1;
+            $if (ch == 'W') { o <- mf_y4m_num(b, o, le, &y.width); }
+            $else $if (ch == 'H') { o <- mf_y4m_num(b, o, le, &y.height); }
+            $else $if (ch == 'F') { o <- mf_y4m_num(b, o, le, &y.fps_num); $if (o < le && b[o] == ':') { o <- mf_y4m_num(b, o + 1, le, &y.fps_den); } }
+            $else $if (ch == 'C') {
+                p <- o; $while (o < le && b[o] != ' ') { o += 1; }
+                $if (mf_starts(b, p, "mono") && o - p == 4) { y.chroma <- 0; }
+                $else $if (mf_starts(b, p, "420")) { y.chroma <- 1; }
+                $else $if (mf_starts(b, p, "422") && o - p == 3) { y.chroma <- 2; }
+                $else $if (mf_starts(b, p, "444") && o - p == 3) { y.chroma <- 3; }
+                $else $if (mf_starts(b, p, "411") && o - p == 3) { y.chroma <- 4; }
+                $else { $ret ERR_MEDIA_UNSUPPORTED_CODEC; }
+            } $else { $while (o < le && b[o] != ' ') { o += 1; } }
+        }
+    }
+    $if (y.width == 0 || y.height == 0 || y.fps_den == 0) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    $if (y.width > 65535 || y.height > 65535) { $ret ERR_MEDIA_DECODE_BOMB_BLOCKED; }
+    cw <- y.width; chh <- y.height;
+    $if (y.chroma == 0) { cw <- 0; chh <- 0; }
+    $else $if (y.chroma == 1) { cw <- (y.width + 1) // 2; chh <- (y.height + 1) // 2; }
+    $else $if (y.chroma == 2) { cw <- (y.width + 1) // 2; }
+    $else $if (y.chroma == 4) { cw <- (y.width + 3) // 4; }
+    fb <- y.width * y.height + 2 * cw * chh;
+    y.frame_bytes <- fb; y.data_off <- le + 1;
+    # count the frames: FRAME [params] LF then fb bytes
+    q <- le + 1; mk <- 0;
+    $while (q < b.len()) {
+        $if (!mf_starts(b, q, "FRAME")) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+        p <- q + 5; $while (p < b.len() && b[p] != 10) { p += 1; }
+        $if (p >= b.len() || p + 1 + fb > b.len()) { $ret ERR_MEDIA_TRUNCATED; }
+        y.frames += 1; q <- p + 1 + fb;
+    }
+    $ret 0;
+}
+$fn:"mf_y4m_frame"(&[uint8] b, &MfY4m y, uint64 n, &[uint8] rgb) -> int64 {
+    $var: uint64 q <- y.data_off; $var: uint64 k <- 0; $var: uint64 p <- 0; $var: uint64 w <- y.width; $var: uint64 h <- y.height; $var: uint64 cw <- 0; $var: uint64 chh <- 0;
+    $var: uint64 ys <- 0; $var: uint64 us <- 0; $var: uint64 vs <- 0; $var: uint64 x <- 0; $var: uint64 yy <- 0; $var: uint64 cx <- 0; $var: uint64 cy <- 0; $var: uint64 u <- 128; $var: uint64 v <- 128;
+    $if (n >= y.frames) { $ret ERR_MEDIA_OUT_OF_BOUNDS_REGION; }
+    $if (rgb.len() < w * h * 3) { $ret ERR_MEDIA_OUT_OF_BOUNDS_REGION; }
+    $while (k < n) { p <- q + 5; $while (b[p] != 10) { p += 1; } q <- p + 1 + y.frame_bytes; k += 1; }
+    p <- q + 5; $while (b[p] != 10) { p += 1; }
+    ys <- p + 1;
+    $if (y.chroma == 1) { cw <- (w + 1) // 2; chh <- (h + 1) // 2; } $else $if (y.chroma == 2) { cw <- (w + 1) // 2; chh <- h; } $else $if (y.chroma == 3) { cw <- w; chh <- h; } $else $if (y.chroma == 4) { cw <- (w + 3) // 4; chh <- h; }
+    us <- ys + w * h; vs <- us + cw * chh;
+    yy <- 0;
+    $while (yy < h) {
+        x <- 0;
+        $while (x < w) {
+            $if (y.chroma != 0) {
+                $if (y.chroma == 1) { cx <- x // 2; cy <- yy // 2; } $else $if (y.chroma == 2) { cx <- x // 2; cy <- yy; } $else $if (y.chroma == 3) { cx <- x; cy <- yy; } $else { cx <- x // 4; cy <- yy; }
+                u <- b[us + cy * cw + cx] as uint64; v <- b[vs + cy * cw + cx] as uint64;
+            }
+            mf_yuv_rgb(b[ys + yy * w + x] as uint64, u, v, rgb, (yy * w + x) * 3);
+            x += 1;
+        }
+        yy += 1;
+    }
+    $ret 0;
+}

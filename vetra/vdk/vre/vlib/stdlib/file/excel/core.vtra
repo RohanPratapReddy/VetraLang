@@ -1,0 +1,71 @@
+$lang: 6;
+# core.vtra : pure logic and tables of the excel module (doc: A1 references, sheet names, serial dates); see docs/.vetra/std/file/excel/INTERFACES.md.
+$import: ./errors;
+
+# A1 references, sheet names, serial dates (doc 2, 4). Column letters A..XFD (1..16384), rows 1..1048576.
+$fn:"xl_col_index"(&[uint8] s, &uint64 col) -> bool {
+    $var: uint64 i <- 0; $var: uint64 v <- 0; $var: uint64 c <- 0;
+    $if (s.len() == 0 || s.len() > 3) { $ret false; }
+    $while (i < s.len()) {
+        c <- s[i] as uint64;
+        $if (c >= 'a' && c <= 'z') { c <- c - 32; }
+        $if (c < 'A' || c > 'Z') { $ret false; }
+        v <- v * 26 + (c - 'A' + 1); i += 1;
+    }
+    $if (v > 16384) { $ret false; }
+    *col <- v;
+    $ret true;
+}
+# writes the letters of col (1 based) into out, returns the length (0 when col is 0 or above 16384)
+$fn:"xl_col_name"(uint64 col, &[uint8] out) -> uint64 {
+    $var: uint64 n <- 0; $var: uint64 v <- col; $var: uint64 t <- 0; $var: uint64 i <- 0; $var: uint8 tmp <- 0;
+    $if (col == 0 || col > 16384 || out.len() < 3) { $ret 0; }
+    $while (v > 0) { t <- (v - 1) % 26; out[n] <- ('A' + t) as uint8; n += 1; v <- (v - 1) // 26; }
+    $while (i < n // 2) { tmp <- out[i]; out[i] <- out[n - 1 - i]; out[n - 1 - i] <- tmp; i += 1; }
+    $ret n;
+}
+# "B12" -> col 2, row 12 (absolute markers $ are skipped)
+$fn:"xl_a1_parse"(&[uint8] s, &uint64 col, &uint64 row) -> bool {
+    $var: uint64 i <- 0; $var: uint64 st <- 0; $var: uint64 r <- 0; $var: uint64 digits <- 0;
+    $if (i < s.len() && s[i] == '$') { i += 1; }
+    st <- i;
+    $while (i < s.len() && ((s[i] >= 'A' && s[i] <= 'Z') || (s[i] >= 'a' && s[i] <= 'z'))) { i += 1; }
+    $if (!xl_col_index(s[st:i], col)) { $ret false; }
+    $if (i < s.len() && s[i] == '$') { i += 1; }
+    $while (i < s.len() && s[i] >= '0' && s[i] <= '9') { r <- r * 10 + (s[i] - '0'); digits += 1; i += 1; }
+    $if (digits == 0 || i != s.len() || r == 0 || r > 1048576) { $ret false; }
+    *row <- r;
+    $ret true;
+}
+# sheet name rules: 1..31 bytes, none of [ ] : * ? / \, no leading or trailing apostrophe
+$fn:"xl_sheet_name_check"(&[uint8] n) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 c <- 0;
+    $if (n.len() == 0 || n.len() > 31) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+    $if (n[0] == 39 || n[n.len() - 1] == 39) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+    $while (i < n.len()) {
+        c <- n[i] as uint64;
+        $if (c == '[' || c == ']' || c == ':' || c == '*' || c == '?' || c == '/' || c == 92) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+        i += 1;
+    }
+    $ret 0;
+}
+# serial day number to civil date. date1904 0: the 1900 system with the false leap day (serial 60 = 1900-02-29), 1: the 1904 system.
+$fn:"xl_serial_to_date"(uint64 serial, uint64 date1904, &uint64 y, &uint64 m, &uint64 d) -> bool {
+    $var: uint64 z <- 0; $var: uint64 era <- 0; $var: uint64 doe <- 0; $var: uint64 yoe <- 0; $var: uint64 doy <- 0; $var: uint64 mp <- 0; $var: uint64 yy <- 0; $var: uint64 mm <- 0;
+    $if (date1904 == 1) { z <- serial + 1462; } $else { z <- serial; }
+    $if (date1904 == 0 && serial == 60) { *y <- 1900; *m <- 2; *d <- 29; $ret true; }
+    $if (date1904 == 0 && serial >= 1 && serial < 60) { z <- serial + 1; }
+    $if (date1904 == 0 && serial == 0) { $ret false; }
+    # days since 1899-12-30 shifted to the 0000-03-01 epoch: 693899
+    z <- z + 693899;
+    era <- z // 146097; doe <- z - era * 146097;
+    yoe <- (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365;
+    yy <- yoe + era * 400;
+    doy <- doe - (365 * yoe + yoe // 4 - yoe // 100);
+    mp <- (5 * doy + 2) // 153;
+    *d <- doy - (153 * mp + 2) // 5 + 1;
+    $if (mp < 10) { mm <- mp + 3; } $else { mm <- mp - 9; }
+    $if (mm <= 2) { yy += 1; }
+    *y <- yy; *m <- mm;
+    $ret true;
+}

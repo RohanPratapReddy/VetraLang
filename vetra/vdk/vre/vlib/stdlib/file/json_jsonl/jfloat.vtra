@@ -1,0 +1,97 @@
+$lang: 6;
+# jfloat.vtra : JSON numbers as float64 and the generic result type of the module.
+#   $enum: JsonResult[T] { Ok(T), Err(int64) }
+#   json_f64_parse(&[uint8] text, &float64 out) -> int64     0 or ERR_JSON_INVALID_NUMBER; grammar of RFC 8259; exact when at most fifteen digits and a decimal exponent within 22
+#   json_node_f64(&SerDoc d, uint64 n) -> JsonResult[float64]   SER_INT, SER_UINT, SER_FLOAT-free: SER_NUMTEXT is parsed; any other kind is Err(ERR_JSON_INVALID_NUMBER)
+#   json_f64_text(float64 v, &[uint8] out, &uint64 pos) -> int64   shortest-of-nine-fraction-digits decimal form appended at *pos; 0 or ERR_JSON_SIZE_LIMIT; nan and inf are ERR_JSON_ENCODE
+#   json_map_numbers(&SerDoc d, uint64 root, fn(float64) -> float64 f) -> uint64   count of numeric nodes visited (closure sees each value; result is not stored)
+
+$import: ./json;
+
+$enum: JsonResult[T] { Ok(T), Err(int64) }
+
+$fn:"json_pow_ten"(int64 e) -> float64 {
+    $var: float64 r <- 1.0; $var: int64 i <- 0;
+    $while (i < e) { r <- r * 10.0; i += 1; }
+    $ret r;
+}
+
+$fn:"json_f64_parse"(&[uint8] t, &float64 out) -> int64 {
+    $var: uint64 i <- 0; $var: bool neg <- false; $var: float64 m <- 0.0; $var: int64 scale <- 0;
+    $var: uint64 digits <- 0; $var: int64 ex <- 0; $var: bool eneg <- false; $var: uint64 edig <- 0;
+    $if (t.len() == 0) { $ret ERR_JSON_INVALID_NUMBER; }
+    $if (t[0] == '-') { neg <- true; i <- 1; }
+    $if (i >= t.len() || t[i] < '0' || t[i] > '9') { $ret ERR_JSON_INVALID_NUMBER; }
+    $if (t[i] == '0' && i + 1 < t.len() && t[i + 1] >= '0' && t[i + 1] <= '9') { $ret ERR_JSON_INVALID_NUMBER; }
+    $while (i < t.len() && t[i] >= '0' && t[i] <= '9') { m <- m * 10.0 + ((t[i] - '0') as float64); digits += 1; i += 1; }
+    $if (i < t.len() && t[i] == '.') {
+        i += 1; $var: uint64 fd <- 0;
+        $while (i < t.len() && t[i] >= '0' && t[i] <= '9') { m <- m * 10.0 + ((t[i] - '0') as float64); scale -= 1; fd += 1; i += 1; }
+        $if (fd == 0) { $ret ERR_JSON_INVALID_NUMBER; }
+    }
+    $if (i < t.len() && (t[i] == 'e' || t[i] == 'E')) {
+        i += 1;
+        $if (i < t.len() && (t[i] == '+' || t[i] == '-')) { eneg <- t[i] == '-'; i += 1; }
+        $while (i < t.len() && t[i] >= '0' && t[i] <= '9') { $if (ex < 100000) { ex <- ex * 10 + ((t[i] - '0') as int64); } edig += 1; i += 1; }
+        $if (edig == 0) { $ret ERR_JSON_INVALID_NUMBER; }
+        $if (eneg) { ex <- 0 - ex; }
+    }
+    $if (i != t.len()) { $ret ERR_JSON_INVALID_NUMBER; }
+    $var: int64 e10 <- scale + ex; $var: float64 r <- m;
+    $while (e10 > 22) { r <- r * 1e22; e10 -= 22; }
+    $while (e10 < -22) { r <- r / 1e22; e10 += 22; }
+    $if (e10 >= 0) { r <- r * json_pow_ten(e10); } $else { r <- r / json_pow_ten(0 - e10); }
+    $if (neg) { r <- -r; }
+    *out <- r;
+    $ret 0;
+}
+
+$fn:"json_node_f64"(&SerDoc d, uint64 n) -> JsonResult[float64] {
+    $var: uint64 k <- d.nodes[n].kind; $var: float64 v <- 0.0;
+    $if (k == SER_INT) { $ret JsonResult[float64]::Ok((d.nodes[n].a as int64) as float64); }
+    $if (k == SER_UINT) { $ret JsonResult[float64]::Ok(d.nodes[n].a as float64); }
+    $if (k == SER_NUMTEXT) {
+        $var: int64 st <- json_f64_parse(ser_text(d, n), &v);
+        $if (st != 0) { $ret JsonResult[float64]::Err(st); }
+        $ret JsonResult[float64]::Ok(v);
+    }
+    $ret JsonResult[float64]::Err(ERR_JSON_INVALID_NUMBER);
+}
+
+$fn:"json_f64_text"(float64 v, &[uint8] out, &uint64 pos) -> int64 {
+    $if (v != v || v > 1e18 || v < -1e18) { $ret ERR_JSON_ENCODE; }
+    $var: uint64 p <- *pos; $var: float64 a <- v;
+    $if (a < 0.0) { $if (p >= out.len()) { $ret ERR_JSON_SIZE_LIMIT; } out[p] <- '-'; p += 1; a <- -a; }
+    $if (a >= 1e18) { $ret ERR_JSON_ENCODE; }
+    $var: uint64 ip <- a as uint64; $var: float64 fr <- a - (ip as float64);
+    $var: uint64 fi <- (fr * 1000000000.0 + 0.5) as uint64;
+    $if (fi >= 1000000000) { ip += 1; fi <- 0; }
+    $var: Arr[uint8:20] tmp; $var: uint64 n <- 0; $var: uint64 q <- ip;
+    $if (q == 0) { tmp[0] <- '0'; n <- 1; }
+    $while (q > 0) { tmp[n] <- ('0' + (q % 10)) as uint8; q <- q // 10; n += 1; }
+    $if (p + n > out.len()) { $ret ERR_JSON_SIZE_LIMIT; }
+    $while (n > 0) { n -= 1; out[p] <- tmp[n]; p += 1; }
+    $if (fi > 0) {
+        $var: Arr[uint8:9] fd; $var: uint64 j <- 9; $var: uint64 z <- fi;
+        $while (j > 0) { j -= 1; fd[j] <- ('0' + (z % 10)) as uint8; z <- z // 10; }
+        $var: uint64 last <- 9;
+        $while (last > 0 && fd[last - 1] == '0') { last -= 1; }
+        $if (p + 1 + last > out.len()) { $ret ERR_JSON_SIZE_LIMIT; }
+        out[p] <- '.'; p += 1; j <- 0;
+        $while (j < last) { out[p] <- fd[j]; p += 1; j += 1; }
+    }
+    *pos <- p;
+    $ret 0;
+}
+
+$fn:"json_map_numbers"(&SerDoc d, uint64 root, fn(float64) -> float64 f) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 c <- 0; $var: float64 v <- 0.0;
+    $while (i < d.count) {
+        $var: uint64 k <- d.nodes[i].kind;
+        $if (k == SER_INT || k == SER_UINT || k == SER_NUMTEXT) {
+            $match: json_node_f64(d, i) { JsonResult[float64]::Ok(x) => { v <- f(x); c += 1; }, JsonResult[float64]::Err(e) => { } }
+        }
+        i += 1;
+    }
+    $ret c;
+}
