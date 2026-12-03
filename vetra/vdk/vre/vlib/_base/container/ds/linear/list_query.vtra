@@ -1,0 +1,202 @@
+$lang: 6;
+# ============================================================================
+# Read-only queries and derived copies of lists.
+# ============================================================================
+$import: ./list_ops;
+
+$fn: list_index_of[T](xs: &$list[T], value: T) -> Option[uint64] {
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) { $if (xs[i] == value) { $ret Option[uint64]::Some(i); } i <- i + 1; }
+    $ret Option[uint64]::None;
+}
+$fn: list_last_index_of[T](xs: &$list[T], value: T) -> Option[uint64] {
+    $var: uint64 i <- xs.len();
+    $while (i > 0) { i <- i - 1; $if (xs[i] == value) { $ret Option[uint64]::Some(i); } }
+    $ret Option[uint64]::None;
+}
+$fn: list_find_index[T](xs: &$list[T], pred: Fn(T) -> bool) -> Option[uint64] {
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) { $if (pred(xs[i])) { $ret Option[uint64]::Some(i); } i <- i + 1; }
+    $ret Option[uint64]::None;
+}
+$fn: list_find_index_from_end[T](xs: &$list[T], pred: Fn(T) -> bool) -> Option[uint64] {
+    $var: uint64 i <- xs.len();
+    $while (i > 0) { i <- i - 1; $if (pred(xs[i])) { $ret Option[uint64]::Some(i); } }
+    $ret Option[uint64]::None;
+}
+$fn: list_equal_by[A, B](a: &$list[A], b: &$list[B], same: Fn(A, B) -> bool) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { $if (!same(a[i], b[i])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: list_equal[T](a: &$list[T], b: &$list[T]) -> bool { $ret list_equal_by[T, T](a, b, $lambda(x: T, y: T) -> bool: x == y); }
+# lexicographic order with a three-way element comparison
+$fn: list_compare_by[T](a: &$list[T], b: &$list[T], order: Fn(T, T) -> int64) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < a.len() && i < b.len()) {
+        $var: int64 c <- order(a[i], b[i]);
+        $if (c < 0) { $ret -1; }
+        $if (c > 0) { $ret 1; }
+        i <- i + 1;
+    }
+    $if (a.len() < b.len()) { $ret -1; }
+    $if (a.len() > b.len()) { $ret 1; }
+    $ret 0;
+}
+$fn: list_compare[T](a: &$list[T], b: &$list[T]) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < a.len() && i < b.len()) {
+        $if (a[i] < b[i]) { $ret -1; }
+        $if (b[i] < a[i]) { $ret 1; }
+        i <- i + 1;
+    }
+    $if (a.len() < b.len()) { $ret -1; }
+    $if (a.len() > b.len()) { $ret 1; }
+    $ret 0;
+}
+# first of the greatest items under the ordering
+$fn: list_max_by[T](xs: &$list[T], less: Fn(T, T) -> bool) -> Option[T] {
+    $if (xs.len() == 0) { $ret Option[T]::None; }
+    $var: T best <- xs[0];
+    $var: uint64 i <- 1;
+    $while (i < xs.len()) { $if (less(best, xs[i])) { best <- xs[i]; } i <- i + 1; }
+    $ret Option[T]::Some(best);
+}
+$fn: list_min_by[T](xs: &$list[T], less: Fn(T, T) -> bool) -> Option[T] {
+    $if (xs.len() == 0) { $ret Option[T]::None; }
+    $var: T best <- xs[0];
+    $var: uint64 i <- 1;
+    $while (i < xs.len()) { $if (less(xs[i], best)) { best <- xs[i]; } i <- i + 1; }
+    $ret Option[T]::Some(best);
+}
+$fn: list_reduce_from_end[T, A](xs: &$list[T], initial: A, step: Fn(A, T) -> A) -> A {
+    $var: A acc <- initial;
+    $var: uint64 i <- xs.len();
+    $while (i > 0) { i <- i - 1; acc <- step(acc, xs[i]); }
+    $ret acc;
+}
+$fn: list_reversed[T](xs: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- list_duplicate[T](xs);
+    list_reverse[T](&mut out);
+    $ret out;
+}
+$fn: list_sorted_by[T](xs: &$list[T], less: Fn(T, T) -> bool) -> $list[T] {
+    $var: $list[T] out <- list_duplicate[T](xs);
+    list_sort_by[T](&mut out, less);
+    $ret out;
+}
+$fn: list_spliced[T](xs: &$list[T], from: uint64, to: uint64, replacement: &$list[T]) -> Result[$list[T], ListFault] {
+    $var: $list[T] out <- list_duplicate[T](xs);
+    $var: Result[$list[T], ListFault] r <- list_splice[T](&mut out, from, to, replacement);
+    $match: r { Result::Ok(removed) => { $ret Result[$list[T], ListFault]::Ok(out); } Result::Err(e) => { $ret Result[$list[T], ListFault]::Err(e); } }
+}
+$fn: list_with_item[T](xs: &$list[T], index: uint64, value: T) -> Result[$list[T], ListFault] {
+    $if (index >= xs.len()) { $ret Result[$list[T], ListFault]::Err(ListFault::OutOfRange); }
+    $var: $list[T] out <- list_duplicate[T](xs);
+    out[index] <- value;
+    $ret Result[$list[T], ListFault]::Ok(out);
+}
+$fn: list_prepend[T](xs: &mut $list[T], front: &$list[T]) -> void {
+    $var: $list[T] none <- list_duplicate[T](front);
+    list_splice[T](xs, 0, 0, &none);
+}
+$fn: list_insert_sorted_by[T](xs: &mut $list[T], value: T, less: Fn(T, T) -> bool) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- xs.len();
+    $while (lo < hi) { $var: uint64 mid <- lo + (hi - lo) / 2; $if (less(value, xs[mid])) { hi <- mid; } $else { lo <- mid + 1; } }
+    list_insert_at[T](xs, lo, value);
+    $ret lo;
+}
+$fn: list_dedup[T](xs: &mut $list[T]) -> void { list_dedup_by[T](xs, $lambda(a: T, b: T) -> bool: a == b); }
+$fn: list_partition_dedup[T](xs: &mut $list[T]) -> uint64 { $ret list_partition_dedup_by[T](xs, $lambda(a: T, b: T) -> bool: a == b); }
+# stable sort by a derived key
+$fn: list_sort_by_key[T, K](xs: &mut $list[T], key: Fn(T) -> K) -> void {
+    list_sort_by_cached_key[T, K](xs, key);
+}
+# computes every key once, then orders the items by the keys, keeping ties in place
+$fn: list_sort_by_cached_key[T, K](xs: &mut $list[T], key: Fn(T) -> K) -> void {
+    $var: uint64 n <- xs.len();
+    $if (n < 2) { $ret; }
+    $var: $list[K] keys <- $list[K]::new();
+    $var: $list[uint64] order <- $list[uint64]::new();
+    $var: $list[uint64] spare <- $list[uint64]::new();
+    $var: uint64 i <- 0;
+    $while (i < n) { keys.push(key(xs[i])); order.push(i); spare.push(i); i <- i + 1; }
+    $var: uint64 width <- 1;
+    $while (width < n) {
+        $var: uint64 lo <- 0;
+        $while (lo < n) {
+            $var: uint64 mid <- lo + width;
+            $if (mid > n) { mid <- n; }
+            $var: uint64 hi <- mid + width;
+            $if (hi > n) { hi <- n; }
+            $var: uint64 p <- lo;
+            $var: uint64 q <- mid;
+            $var: uint64 k <- lo;
+            $while (k < hi) {
+                $var: bool right <- false;
+                $if (p >= mid) { right <- true; }
+                $else $if (q < hi) { right <- keys[order[q]] < keys[order[p]]; }
+                $if (right) { spare[k] <- order[q]; q <- q + 1; } $else { spare[k] <- order[p]; p <- p + 1; }
+                k <- k + 1;
+            }
+            lo <- hi;
+        }
+        i <- 0;
+        $while (i < n) { order[i] <- spare[i]; i <- i + 1; }
+        width <- width * 2;
+    }
+    $var: $list[T] items <- list_duplicate[T](xs);
+    i <- 0;
+    $while (i < n) { xs[i] <- items[order[i]]; i <- i + 1; }
+}
+$fn: list_select_nth_by_key[T, K](xs: &mut $list[T], rank: uint64, key: Fn(T) -> K) -> Result[T, ListFault] {
+    $if (rank >= xs.len()) { $ret Result[T, ListFault]::Err(ListFault::OutOfRange); }
+    list_sort_by_cached_key[T, K](xs, key);
+    $ret Result[T, ListFault]::Ok(xs[rank]);
+}
+# whole chunks of the size and the items left over
+$fn: list_exact_chunks[T](xs: &$list[T], size: uint64) -> Result[($list[$list[T]], $list[T]), ListFault] {
+    $if (size == 0) { $ret Result[($list[$list[T]], $list[T]), ListFault]::Err(ListFault::InvalidArgument); }
+    $var: $list[$list[T]] out <- $list[$list[T]]::new();
+    $var: uint64 i <- 0;
+    $while (i + size <= xs.len()) { out.push(list_copy_range[T](xs, i, i + size)); i <- i + size; }
+    $ret Result[($list[$list[T]], $list[T]), ListFault]::Ok((out, list_copy_range[T](xs, i, xs.len())));
+}
+# the same counted from the back; the leftover comes from the front
+$fn: list_exact_chunks_from_end[T](xs: &$list[T], size: uint64) -> Result[($list[$list[T]], $list[T]), ListFault] {
+    $if (size == 0) { $ret Result[($list[$list[T]], $list[T]), ListFault]::Err(ListFault::InvalidArgument); }
+    $var: $list[$list[T]] out <- $list[$list[T]]::new();
+    $var: uint64 end <- xs.len();
+    $while (end >= size) { out.push(list_copy_range[T](xs, end - size, end)); end <- end - size; }
+    $ret Result[($list[$list[T]], $list[T]), ListFault]::Ok((out, list_copy_range[T](xs, 0, end)));
+}
+$fn: list_check_range(length: uint64, from: uint64, to: uint64) -> Result[(uint64, uint64), ListFault] {
+    $if (from > to || to > length) { $ret Result[(uint64, uint64), ListFault]::Err(ListFault::OutOfRange); }
+    $ret Result[(uint64, uint64), ListFault]::Ok((from, to));
+}
+# exchanges two equally long ranges that do not overlap
+$fn: list_swap_ranges[T](xs: &mut $list[T], first_at: uint64, second_at: uint64, count: uint64) -> Result[bool, ListFault] {
+    $if (first_at + count > xs.len() || second_at + count > xs.len()) { $ret Result[bool, ListFault]::Err(ListFault::OutOfRange); }
+    $if (first_at < second_at + count && second_at < first_at + count && count > 0) { $ret Result[bool, ListFault]::Err(ListFault::InvalidArgument); }
+    $var: uint64 i <- 0;
+    $while (i < count) { list_exchange[T](xs, first_at + i, second_at + i); i <- i + 1; }
+    $ret Result[bool, ListFault]::Ok(true);
+}
+# the values at several positions, all in range and pairwise different
+$fn: list_get_disjoint[T](xs: &$list[T], indices: &$list[uint64]) -> Result[$list[T], ListFault] {
+    $var: $list[T] out <- $list[T]::new();
+    $var: $set[uint64] seen <- $set[uint64]::new();
+    $var: uint64 i <- 0;
+    $while (i < indices.len()) {
+        $if (indices[i] >= xs.len()) { $ret Result[$list[T], ListFault]::Err(ListFault::OutOfRange); }
+        $if (seen.contains(indices[i])) { $ret Result[$list[T], ListFault]::Err(ListFault::InvalidArgument); }
+        seen.insert(indices[i]);
+        out.push(xs[indices[i]]);
+        i <- i + 1;
+    }
+    $ret Result[$list[T], ListFault]::Ok(out);
+}
+
+$export: $all;

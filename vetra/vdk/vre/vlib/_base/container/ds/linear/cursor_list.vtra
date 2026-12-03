@@ -170,6 +170,50 @@ $impl: CursorList[T] {
         }
     }
     $mtd: clear() -> void { $while ($cslf.count > 0) { $cslf.pop_back(); } }
+    # relinks an existing item ahead of the anchor slot without changing its slot
+    $mtd: _relink_before(slot: uint64, anchor: uint64) -> void {
+        $if (slot == anchor) { $ret; }
+        $var: uint64 p <- $cslf.nodes[slot].prev;
+        $var: uint64 n <- $cslf.nodes[slot].next;
+        $cslf.nodes[p].next <- n;
+        $cslf.nodes[n].prev <- p;
+        $var: uint64 q <- $cslf.nodes[anchor].prev;
+        $cslf.nodes[slot].prev <- q;
+        $cslf.nodes[slot].next <- anchor;
+        $cslf.nodes[q].next <- slot;
+        $cslf.nodes[anchor].prev <- slot;
+    }
+    $mtd: move_to_front(at: &ListCursor) -> bool {
+        $if (at.slot == 0) { $ret false; }
+        $cslf._relink_before(at.slot, $cslf.nodes[0].next);
+        $ret true;
+    }
+    $mtd: move_to_back(at: &ListCursor) -> bool {
+        $if (at.slot == 0) { $ret false; }
+        $cslf._relink_before(at.slot, 0);
+        $ret true;
+    }
+    $mtd: move_before(item: &ListCursor, mark: &ListCursor) -> bool {
+        $if (item.slot == 0 || mark.slot == 0) { $ret false; }
+        $cslf._relink_before(item.slot, mark.slot);
+        $ret true;
+    }
+    $mtd: move_after(item: &ListCursor, mark: &ListCursor) -> bool {
+        $if (item.slot == 0 || mark.slot == 0 || item.slot == mark.slot) { $ret false; }
+        $cslf._relink_before(item.slot, $cslf.nodes[mark.slot].next);
+        $ret true;
+    }
+    # copies of the items of the other list, which keeps them
+    $mtd: push_back_list(other: &CursorList[T]) -> void {
+        $var: $list[T] xs <- other.to_list();
+        $var: uint64 i <- 0;
+        $while (i < xs.len()) { $cslf.push_back(xs[i]); i <- i + 1; }
+    }
+    $mtd: push_front_list(other: &CursorList[T]) -> void {
+        $var: $list[T] xs <- other.to_list();
+        $var: uint64 i <- xs.len();
+        $while (i > 0) { i <- i - 1; $cslf.push_front(xs[i]); }
+    }
 }
 
 $export: $all;

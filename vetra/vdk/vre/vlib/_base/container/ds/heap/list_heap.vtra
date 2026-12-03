@@ -1,0 +1,143 @@
+$lang: 6;
+# ============================================================================
+# Binary heap operations on a plain list and a priority queue over them. The
+# ordering function says which of two items must leave the heap first.
+# ============================================================================
+$import: ../linear/list_ops;
+
+$fn: _heap_raise[T](xs: &mut $list[T], start: uint64, first: Fn(T, T) -> bool) -> uint64 {
+    $var: uint64 i <- start;
+    $var: T item <- xs[i];
+    $while (i > 0) {
+        $var: uint64 p <- (i - 1) / 2;
+        $if (!first(item, xs[p])) { $break; }
+        xs[i] <- xs[p];
+        i <- p;
+    }
+    xs[i] <- item;
+    $ret i;
+}
+$fn: _heap_lower[T](xs: &mut $list[T], start: uint64, count: uint64, first: Fn(T, T) -> bool) -> uint64 {
+    $var: uint64 i <- start;
+    $var: T item <- xs[i];
+    $while (i < count / 2) {
+        $var: uint64 c <- i * 2 + 1;
+        $if (c + 1 < count && first(xs[c + 1], xs[c])) { c <- c + 1; }
+        $if (!first(xs[c], item)) { $break; }
+        xs[i] <- xs[c];
+        i <- c;
+    }
+    xs[i] <- item;
+    $ret i;
+}
+$fn: list_heapify[T](xs: &mut $list[T], first: Fn(T, T) -> bool) -> void {
+    $var: uint64 i <- xs.len() / 2;
+    $while (i > 0) { i <- i - 1; _heap_lower[T](xs, i, xs.len(), first); }
+}
+$fn: list_heap_push[T](xs: &mut $list[T], value: T, first: Fn(T, T) -> bool) -> void {
+    xs.push(value);
+    _heap_raise[T](xs, xs.len() - 1, first);
+}
+$fn: list_heap_pop[T](xs: &mut $list[T], first: Fn(T, T) -> bool) -> Option[T] {
+    $if (xs.len() == 0) { $ret Option[T]::None; }
+    $var: T top <- xs[0];
+    $var: T tail <- xs.pop().unwrap();
+    $if (xs.len() > 0) { xs[0] <- tail; _heap_lower[T](xs, 0, xs.len(), first); }
+    $ret Option[T]::Some(top);
+}
+# push followed by pop, doing a single pass
+$fn: list_heap_push_pop[T](xs: &mut $list[T], value: T, first: Fn(T, T) -> bool) -> T {
+    $if (xs.len() == 0 || !first(xs[0], value)) { $ret value; }
+    $var: T top <- xs[0];
+    xs[0] <- value;
+    _heap_lower[T](xs, 0, xs.len(), first);
+    $ret top;
+}
+# pop followed by push
+$fn: list_heap_replace[T](xs: &mut $list[T], value: T, first: Fn(T, T) -> bool) -> Option[T] {
+    $if (xs.len() == 0) { $ret Option[T]::None; }
+    $var: T top <- xs[0];
+    xs[0] <- value;
+    _heap_lower[T](xs, 0, xs.len(), first);
+    $ret Option[T]::Some(top);
+}
+# restores the order around one changed position and returns where the item went
+$fn: list_heap_fix[T](xs: &mut $list[T], index: uint64, first: Fn(T, T) -> bool) -> uint64 {
+    $var: uint64 up <- _heap_raise[T](xs, index, first);
+    $if (up != index) { $ret up; }
+    $ret _heap_lower[T](xs, index, xs.len(), first);
+}
+$fn: list_heap_remove_at[T](xs: &mut $list[T], index: uint64, first: Fn(T, T) -> bool) -> Option[T] {
+    $if (index >= xs.len()) { $ret Option[T]::None; }
+    $var: T gone <- xs[index];
+    $var: T tail <- xs.pop().unwrap();
+    $if (index < xs.len()) { xs[index] <- tail; list_heap_fix[T](xs, index, first); }
+    $ret Option[T]::Some(gone);
+}
+$fn: list_is_heap[T](xs: &$list[T], first: Fn(T, T) -> bool) -> bool {
+    $var: uint64 i <- 1;
+    $while (i < xs.len()) { $if (first(xs[i], xs[(i - 1) / 2])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+$struct: PriorityList[T] {
+    $list[T] items;
+    Fn(T, T) -> bool first;
+}
+$impl: PriorityList[T] {
+    $fn: new(first: Fn(T, T) -> bool) -> PriorityList[T] { $ret PriorityList[T] { items: $list[T]::new(), first: first }; }
+    $fn: from_list(xs: &$list[T], first: Fn(T, T) -> bool) -> PriorityList[T] {
+        $var: $list[T] copy <- list_duplicate[T](xs);
+        list_heapify[T](&mut copy, first);
+        $ret PriorityList[T] { items: copy, first: first };
+    }
+    $mtd: len() -> uint64 { $ret $cslf.items.len(); }
+    $mtd: is_empty() -> bool { $ret $cslf.items.len() == 0; }
+    $mtd: peek() -> Option[T] { $ret list_first[T](&$cslf.items); }
+    $mtd: push(value: T) -> void { list_heap_push[T](&mut $cslf.items, value, $cslf.first); }
+    $mtd: pop() -> Option[T] { $ret list_heap_pop[T](&mut $cslf.items, $cslf.first); }
+    $mtd: push_pop(value: T) -> T { $ret list_heap_push_pop[T](&mut $cslf.items, value, $cslf.first); }
+    $mtd: replace_top(value: T) -> Option[T] { $ret list_heap_replace[T](&mut $cslf.items, value, $cslf.first); }
+    # rewrites the top item in place and restores the order
+    $mtd: modify_top(change: Fn(T) -> T) -> bool {
+        $if ($cslf.items.len() == 0) { $ret false; }
+        $cslf.items[0] <- change($cslf.items[0]);
+        list_heap_fix[T](&mut $cslf.items, 0, $cslf.first);
+        $ret true;
+    }
+    $mtd: pop_if(pred: Fn(T) -> bool) -> Option[T] {
+        $if ($cslf.items.len() == 0 || !pred($cslf.items[0])) { $ret Option[T]::None; }
+        $ret $cslf.pop();
+    }
+    # empties the queue in priority order
+    $mtd: drain_sorted() -> $list[T] {
+        $var: $list[T] out <- $list[T]::new();
+        $while ($cslf.items.len() > 0) { out.push($cslf.pop().unwrap()); }
+        $ret out;
+    }
+    $mtd: drain() -> $list[T] {
+        $var: $list[T] out <- list_duplicate[T](&$cslf.items);
+        list_clear[T](&mut $cslf.items);
+        $ret out;
+    }
+    $mtd: to_list() -> $list[T] { $ret list_duplicate[T](&$cslf.items); }
+    $mtd: to_sorted_list() -> $list[T] {
+        $var: $list[T] out <- list_duplicate[T](&$cslf.items);
+        list_sort_by[T](&mut out, $cslf.first);
+        $ret out;
+    }
+    $mtd: retain(keep: Fn(T) -> bool) -> void {
+        list_retain[T](&mut $cslf.items, keep);
+        list_heapify[T](&mut $cslf.items, $cslf.first);
+    }
+    $mtd: extend(more: &$list[T]) -> void { $var: uint64 i <- 0; $while (i < more.len()) { $cslf.push(more[i]); i <- i + 1; } }
+    # moves every item of the other queue in
+    $mtd: append(other: &mut PriorityList[T]) -> void {
+        list_extend[T](&mut $cslf.items, &other.items);
+        list_clear[T](&mut other.items);
+        list_heapify[T](&mut $cslf.items, $cslf.first);
+    }
+    $mtd: clear() -> void { list_clear[T](&mut $cslf.items); }
+}
+
+$export: $all;

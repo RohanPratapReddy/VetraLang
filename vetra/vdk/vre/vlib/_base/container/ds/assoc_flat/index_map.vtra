@@ -186,6 +186,129 @@ $impl: IndexedMap[K, V] {
         $var: uint64 i <- 0;
         $while (i < more.keys.len()) { $cslf.insert(more.keys[i], more.values[i]); i <- i + 1; }
     }
+    # position, key and value together
+    $mtd: get_full(key: K) -> Option[(uint64, K, V)] {
+        $match: $cslf.slots.get(key) { Option::Some(i) => { $ret Option[(uint64, K, V)]::Some((i, $cslf.keys[i], $cslf.values[i])); } _ => { $ret Option[(uint64, K, V)]::None; } }
+    }
+    $mtd: get_key_value(key: K) -> Option[(K, V)] {
+        $match: $cslf.slots.get(key) { Option::Some(i) => { $ret $cslf.entry_at(i); } _ => { $ret Option[(K, V)]::None; } }
+    }
+    $mtd: shift_remove_full(key: K) -> Option[(uint64, K, V)] {
+        $var: Option[(uint64, K, V)] found <- $cslf.get_full(key);
+        $if (found.is_some()) { $cslf.shift_remove(key); }
+        $ret found;
+    }
+    $mtd: swap_remove_full(key: K) -> Option[(uint64, K, V)] {
+        $var: Option[(uint64, K, V)] found <- $cslf.get_full(key);
+        $if (found.is_some()) { $cslf.swap_remove(key); }
+        $ret found;
+    }
+    # changes the key stored at a position; fails when the new key belongs to another position
+    $mtd: replace_key_at(index: uint64, key: K) -> Result[K, ListFault] {
+        $if (index >= $cslf.keys.len()) { $ret Result[K, ListFault]::Err(ListFault::OutOfRange); }
+        $match: $cslf.slots.get(key) {
+            Option::Some(i) => { $if (i != index) { $ret Result[K, ListFault]::Err(ListFault::InvalidArgument); } }
+            _ => {}
+        }
+        $var: K old <- $cslf.keys[index];
+        $cslf.slots.remove(old);
+        $cslf.keys[index] <- key;
+        $cslf.slots.put(key, index);
+        $ret Result[K, ListFault]::Ok(old);
+    }
+    # position of the key among entries that are already sorted by key
+    $mtd: search_keys(key: K) -> Result[uint64, uint64] {
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.keys.len();
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + (hi - lo) / 2;
+            $if ($cslf.keys[mid] < key) { lo <- mid + 1; }
+            $else $if (key < $cslf.keys[mid]) { hi <- mid; }
+            $else { $ret Result[uint64, uint64]::Ok(mid); }
+        }
+        $ret Result[uint64, uint64]::Err(lo);
+    }
+    $mtd: search_by(probe: Fn(K, V) -> int64) -> Result[uint64, uint64] {
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.keys.len();
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + (hi - lo) / 2;
+            $var: int64 c <- probe($cslf.keys[mid], $cslf.values[mid]);
+            $if (c < 0) { lo <- mid + 1; }
+            $else $if (c > 0) { hi <- mid; }
+            $else { $ret Result[uint64, uint64]::Ok(mid); }
+        }
+        $ret Result[uint64, uint64]::Err(lo);
+    }
+    $mtd: partition_point(pred: Fn(K, V) -> bool) -> uint64 {
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.keys.len();
+        $while (lo < hi) { $var: uint64 mid <- lo + (hi - lo) / 2; $if (pred($cslf.keys[mid], $cslf.values[mid])) { lo <- mid + 1; } $else { hi <- mid; } }
+        $ret lo;
+    }
+    # puts a new entry where the key order wants it in a sorted map; an existing key only changes its value
+    $mtd: insert_sorted(key: K, value: V) -> (uint64, Option[V]) {
+        $if ($cslf.slots.get(key).is_some()) { $ret $cslf.insert(key, value); }
+        $var: uint64 at <- 0;
+        $match: $cslf.search_keys(key) { Result::Ok(i) => { at <- i; } Result::Err(i) => { at <- i; } }
+        $cslf.insert_at(at, key, value);
+        $ret (at, Option[V]::None);
+    }
+    $mtd: range(from: uint64, to: uint64) -> IndexedMap[K, V] {
+        $var: IndexedMap[K, V] out <- IndexedMap[K, V]::new();
+        $var: uint64 i <- from;
+        $while (i < to && i < $cslf.keys.len()) { out.insert($cslf.keys[i], $cslf.values[i]); i <- i + 1; }
+        $ret out;
+    }
+    # stable reordering by a comparison of whole entries
+    $mtd: sort_by(less: Fn(K, V, K, V) -> bool) -> void {
+        $var: $list[uint64] order <- $list[uint64]::new();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.keys.len()) { order.push(i); i <- i + 1; }
+        i <- 1;
+        $while (i < order.len()) {
+            $var: uint64 x <- order[i];
+            $var: uint64 j <- i;
+            $while (j > 0 && less($cslf.keys[x], $cslf.values[x], $cslf.keys[order[j - 1]], $cslf.values[order[j - 1]])) { order[j] <- order[j - 1]; j <- j - 1; }
+            order[j] <- x;
+            i <- i + 1;
+        }
+        $cslf._permute(&order);
+    }
+    $mtd: entry(key: K) -> IndexedEntry[K, V] { $ret IndexedEntry[K, V] { owner: $cslf, key: key }; }
+    # conditional removal and bulk rewrite
+    $mtd: remove_if(key: K, pred: Fn(K, V) -> bool) -> Option[V] {
+        $match: $cslf.slots.get(key) {
+            Option::Some(i) => { $if (pred($cslf.keys[i], $cslf.values[i])) { $ret $cslf.swap_remove(key); } $ret Option[V]::None; }
+            _ => { $ret Option[V]::None; }
+        }
+    }
+    $mtd: modify_all(change: Fn(K, V) -> V) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.keys.len()) { $cslf.values[i] <- change($cslf.keys[i], $cslf.values[i]); i <- i + 1; }
+    }
+}
+
+# a handle on one key of a map, present or not
+$struct: IndexedEntry[K, V] {
+    &mut IndexedMap[K, V] owner;
+    K key;
+}
+$impl: IndexedEntry[K, V] {
+    $mtd: occupied() -> bool { $ret $cslf.owner.contains_key($cslf.key); }
+    $mtd: index() -> uint64 {
+        $match: $cslf.owner.index_of($cslf.key) { Option::Some(i) => { $ret i; } _ => { $ret $cslf.owner.len(); } }
+    }
+    $mtd: get() -> Option[V] { $ret $cslf.owner.get($cslf.key); }
+    $mtd: or_insert(value: V) -> V { $ret $cslf.owner.get_or_insert($cslf.key, value); }
+    $mtd: or_insert_with(make: Fn() -> V) -> V { $ret $cslf.owner.get_or_insert_with($cslf.key, make); }
+    $mtd: or_insert_with_key(make: Fn(K) -> V) -> V {
+        $match: $cslf.owner.get($cslf.key) { Option::Some(v) => { $ret v; } _ => { $var: V v <- make($cslf.key); $cslf.owner.insert($cslf.key, v); $ret v; } }
+    }
+    $mtd: and_modify(change: Fn(V) -> V) -> IndexedEntry[K, V] { $cslf.owner.modify($cslf.key, change); $ret IndexedEntry[K, V] { owner: $cslf.owner, key: $cslf.key }; }
+    $mtd: insert(value: V) -> Option[V] { $var: (uint64, Option[V]) r <- $cslf.owner.insert($cslf.key, value); $ret r.1; }
+    $mtd: shift_remove() -> Option[V] { $ret $cslf.owner.shift_remove($cslf.key); }
+    $mtd: swap_remove() -> Option[V] { $ret $cslf.owner.swap_remove($cslf.key); }
 }
 
 $struct: IndexedSet[T] {
