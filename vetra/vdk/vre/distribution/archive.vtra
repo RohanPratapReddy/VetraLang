@@ -37,11 +37,9 @@ $fn: vre_archive_name(str version, str triple, str profile) -> str {
     $ret vre_text_join(vre_text_join(s, profile), ".tar.zst");
 }
 
-# the archive of every regular file below the directory tree; links and other entries are refused
-$fn: vre_pack_into(int64 tree, &[uint8] plain, &[uint8] frame, &mut $list[uint8] out) -> int64 {
-    $var: $list[str] found;
-    $if (!vre_at_walk(tree, "", 0, &mut found) || found.len() == 0) { $ret VRE_E_VERIFY_REJECT; }
-    $var: $list[str] paths <- vre_text_sorted(&found);
+# the archive of the named files below the directory tree, in the order given
+$fn: vre_pack_paths(int64 tree, &$list[str] paths, &[uint8] plain, &[uint8] frame, &mut $list[uint8] out) -> int64 {
+    $if (paths.len() == 0) { $ret VRE_E_VERIFY_REJECT; }
     $var: TarWriter w;
     arc_tar_writer(&w, plain);
     $var: uint64 i <- 0;
@@ -68,10 +66,25 @@ $fn: vre_pack_into(int64 tree, &[uint8] plain, &[uint8] frame, &mut $list[uint8]
     $ret VRE_OK;
 }
 
-$fn: vre_archive_pack(int64 tree, &mut $list[uint8] out) -> int64 {
+# every regular file below the directory tree, in byte order of the paths; false when the tree holds a link or another entry that is no file
+$fn: vre_tree_files(int64 tree, &mut $list[str] out) -> bool {
+    $var: $list[str] found;
+    $if (!vre_at_walk(tree, "", 0, &mut found)) { $ret false; }
+    *out <- vre_text_sorted(&found);
+    $ret true;
+}
+
+$fn: vre_archive_pack_paths(int64 tree, &$list[str] paths, &mut $list[uint8] out) -> int64 {
     $var: str plain <- vre_archive_room(VRE_ARCHIVE_UNPACKED);
     $var: str frame <- vre_archive_room(VRE_ARCHIVE_PACKED);
-    $ret vre_pack_into(tree, plain, frame, out);
+    $ret vre_pack_paths(tree, paths, plain, frame, out);
+}
+
+# the archive of a whole tree; links and other entries are refused
+$fn: vre_archive_pack(int64 tree, &mut $list[uint8] out) -> int64 {
+    $var: $list[str] paths;
+    $if (!vre_tree_files(tree, &mut paths)) { $ret VRE_E_VERIFY_REJECT; }
+    $ret vre_archive_pack_paths(tree, &paths, out);
 }
 
 # every entry of an archive below the existing empty directory target; unsafe names, links, devices and repeated names are refused

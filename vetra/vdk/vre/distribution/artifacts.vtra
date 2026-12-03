@@ -1,0 +1,66 @@
+$lang: 6;
+# artifacts.vtra : the partial distribution artifacts of docs/platform/vre/7 section 1, packed from an unpacked runtime tree with the archive rules of
+# archive.vtra:
+#   vre-std-<version>.tar.zst               runtime.yml and the library files below lib/std, no native library and no engine
+#   vre-native-<version>-<triple>.tar.zst   the files below lib/native/<triple> only
+#   vre-device-<target>-<version>.tar.zst   the files below lib/native/<target> only (the layout file section 4.5 puts device libraries there)
+# A tree that holds none of the files an artifact is made of gives no artifact. No signature format for these artifacts is settled, so none is written
+# and nothing installs them.
+$import: ../layout/status;
+$import: ../layout/text;
+$import: ../files/confined;
+$import: ../modules/versions;
+$import: ./archive;
+$import: ../../vlib/vndi/foundation;
+
+$const: uint64 VRE_ARTIFACT_STD <- 1;
+$const: uint64 VRE_ARTIFACT_NATIVE <- 2;
+$const: uint64 VRE_ARTIFACT_DEVICE <- 3;
+
+# a host triple or device target as it appears in a file name: one component of letters, digits, '-' and '_'
+$fn: vre_target_name_ok(str s) -> bool {
+    $var: uint64 i <- 0;
+    $if (s.len() == 0 || s.len() > 128) { $ret false; }
+    $while (i < s.len()) {
+        $var: uint8 c <- s.byte_at(i);
+        $if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# the file name of an artifact, empty when the version or the target is not usable; the std bundle takes no target
+$fn: vre_artifact_name(uint64 kind, str version, str target) -> str {
+    $var: VreVer parsed;
+    $if (!vre_ver_parse(version, &parsed) || version.contains("/")) { $ret ""; }
+    $if (kind == VRE_ARTIFACT_STD) { $ret vre_text_join(vre_text_join("vre-std-", version), ".tar.zst"); }
+    $if (!vre_target_name_ok(target)) { $ret ""; }
+    $if (kind == VRE_ARTIFACT_NATIVE) { $ret vre_text_join(vre_text_join("vre-native-", version), vre_text_join(vre_text_join("-", target), ".tar.zst")); }
+    $if (kind == VRE_ARTIFACT_DEVICE) { $ret vre_text_join(vre_text_join("vre-device-", target), vre_text_join(vre_text_join("-", version), ".tar.zst")); }
+    $ret "";
+}
+
+$fn: vre_artifact_holds(uint64 kind, str target, str rel) -> bool {
+    $if (kind == VRE_ARTIFACT_STD) { $ret rel == "runtime.yml" || (rel.starts_with("lib/std/") && rel.ends_with(".vlib")); }
+    $ret rel.starts_with(vre_text_join(vre_text_join("lib/native/", target), "/"));
+}
+
+# VRE_E_INSTALL_CONFLICT for an unknown kind or an unusable target, VRE_E_MODULE_NOT_FOUND when the tree holds no library the artifact would carry
+$fn: vre_artifact_pack(int64 tree, uint64 kind, str target, &mut $list[uint8] out) -> int64 {
+    $if (kind < VRE_ARTIFACT_STD || kind > VRE_ARTIFACT_DEVICE) { $ret VRE_E_INSTALL_CONFLICT; }
+    $if (kind != VRE_ARTIFACT_STD && !vre_target_name_ok(target)) { $ret VRE_E_INSTALL_CONFLICT; }
+    $var: $list[str] files;
+    $if (!vre_tree_files(tree, &mut files)) { $ret VRE_E_VERIFY_REJECT; }
+    $var: $list[str] kept;
+    $var: uint64 libraries <- 0;
+    $var: uint64 i <- 0;
+    $while (i < files.len()) {
+        $if (vre_artifact_holds(kind, target, files[i])) {
+            kept.push(files[i]);
+            $if (files[i] != "runtime.yml") { libraries <- libraries + 1; }
+        }
+        i <- i + 1;
+    }
+    $if (libraries == 0) { $ret VRE_E_MODULE_NOT_FOUND; }
+    $ret vre_archive_pack_paths(tree, &kept, out);
+}
