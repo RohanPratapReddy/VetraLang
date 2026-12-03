@@ -6,13 +6,13 @@ $lang: 6;
 # Engine Backing: ../../../engines/re (parser.vtra / vpi.vtra)
 #
 # Python `re` compatibility ($std::regex::pyre, §18) symbol mapping:
-#   pyre.PyFlags   -> PyFlags       | pyre.compile   -> pyre_compile
+#   pyre.DialectFlags   -> DialectFlags       | pyre.compile   -> pyre_compile
 #   pyre.Match     -> PyreMatch     | pyre.match_    -> pyre_match_
 #   pyre.Pattern   -> PyrePattern   | pyre.search    -> pyre_search
 #   pyre.Scanner   -> PyreScanner   | pyre.fullmatch -> pyre_fullmatch
-#   pyre.GroupRef  -> PyGroupRef    | pyre.split     -> pyre_split
-#   pyre.Repl      -> PyRepl        | pyre.findall   -> pyre_findall
-#   pyre.PyFindall -> PyFindall     | pyre.finditer  -> pyre_finditer
+#   pyre.GroupRef  -> GroupReference    | pyre.split     -> pyre_split
+#   pyre.Repl      -> Replacement        | pyre.findall   -> pyre_findall
+#   pyre.FindAllItem -> FindAllItem     | pyre.finditer  -> pyre_finditer
 #   pyre.sub       -> pyre_sub      | pyre.subn      -> pyre_subn
 #   pyre.escape    -> pyre_escape   | pyre.purge     -> pyre_purge
 #
@@ -1884,7 +1884,7 @@ $pl: ($name <- "regex_simd_dfsa_pipeline"; $pipelining <- "parallel"; $paralleli
 # SECTION 6: PYTHON `re` COMPATIBILITY MODULE ($std::regex::pyre, §18)
 # ============================================================================
 
-$enum: PyFlags : uint32 {
+$enum: DialectFlags : uint32 {
     NOFLAG     = 0,
     IGNORECASE = 2,
     LOCALE     = 4,
@@ -1896,37 +1896,37 @@ $enum: PyFlags : uint32 {
     ASCII      = 256
 }
 
-$struct: PyGroupRef {
+$struct: GroupReference {
     bool is_named;
     uint32 index;
     str name;
 }
 
-$struct: PyRepl {
+$struct: Replacement {
     bool is_template;
     str template;
 }
 
-$struct: PyFindall {
+$struct: FindAllItem {
     uint32 group_count;
     $list[str] flat;
     $list[$list[str]] tuples;
 }
 
-$fn: pyre_flags_to_regex_flags(py_flags: uint32, rm: bool) -> Result[uint32, RegexError] {
-    $if ((py_flags & (PyFlags::LOCALE as uint32)) != 0) {
+$fn: pyre_flags_to_regex_flags(dialect_flags: uint32, rm: bool) -> Result[uint32, RegexError] {
+    $if ((dialect_flags & (DialectFlags::LOCALE as uint32)) != 0) {
         $ret Result[uint32, RegexError]::Err(RegexError::ERR_RE_UNSUPPORTED_FEATURE);
     }
-    $if ((py_flags & (PyFlags::ASCII as uint32)) != 0 && (py_flags & (PyFlags::UNICODE as uint32)) != 0) {
+    $if ((dialect_flags & (DialectFlags::ASCII as uint32)) != 0 && (dialect_flags & (DialectFlags::UNICODE as uint32)) != 0) {
         $ret Result[uint32, RegexError]::Err(RegexError::ERR_RE_CONFLICTING_FLAGS);
     }
     $var: uint32 out <- RegexFlags::PythonRe as uint32;
     $if (rm) { out <- out | (RegexFlags::RecurrentMemory as uint32); }
-    $if ((py_flags & (PyFlags::IGNORECASE as uint32)) != 0) { out <- out | (RegexFlags::IgnoreCase as uint32); }
-    $if ((py_flags & (PyFlags::MULTILINE as uint32)) != 0) { out <- out | (RegexFlags::Multiline as uint32); }
-    $if ((py_flags & (PyFlags::DOTALL as uint32)) != 0) { out <- out | (RegexFlags::DotAll as uint32); }
-    $if ((py_flags & (PyFlags::VERBOSE as uint32)) != 0) { out <- out | (RegexFlags::Extended as uint32); }
-    $if ((py_flags & (PyFlags::ASCII as uint32)) != 0) { out <- out | (RegexFlags::AsciiOnly as uint32); }
+    $if ((dialect_flags & (DialectFlags::IGNORECASE as uint32)) != 0) { out <- out | (RegexFlags::IgnoreCase as uint32); }
+    $if ((dialect_flags & (DialectFlags::MULTILINE as uint32)) != 0) { out <- out | (RegexFlags::Multiline as uint32); }
+    $if ((dialect_flags & (DialectFlags::DOTALL as uint32)) != 0) { out <- out | (RegexFlags::DotAll as uint32); }
+    $if ((dialect_flags & (DialectFlags::VERBOSE as uint32)) != 0) { out <- out | (RegexFlags::Extended as uint32); }
+    $if ((dialect_flags & (DialectFlags::ASCII as uint32)) != 0) { out <- out | (RegexFlags::AsciiOnly as uint32); }
     $ret Result[uint32, RegexError]::Ok(out);
 }
 
@@ -1945,7 +1945,7 @@ $cls: ($name <- "PyreMatch") {
         $cslf.pat_str <- pat_str;
     }
 
-    $mtd: group(args: $list[PyGroupRef]) -> $list[Option[str]] {
+    $mtd: group(args: $list[GroupReference]) -> $list[Option[str]] {
         $var: $list[Option[str]] out <- [];
         $var: uint64 i <- 0;
         $while (i < args.len()) {
@@ -1989,7 +1989,7 @@ $cls: ($name <- "PyreMatch") {
         $ret out;
     }
 
-    $mtd: span(g: PyGroupRef) -> (int64, int64) {
+    $mtd: span(g: GroupReference) -> (int64, int64) {
         $if (!g.is_named) {
             $var: Option[(uint64, uint64)] sp <- $cslf.inner.group_span(g.index);
             $match: sp {
@@ -2004,12 +2004,12 @@ $cls: ($name <- "PyreMatch") {
         $ret (-1, -1);
     }
 
-    $mtd: start(g: PyGroupRef) -> int64 {
+    $mtd: start(g: GroupReference) -> int64 {
         $var: (int64, int64) sp <- $cslf.span(g);
         $ret sp.0;
     }
 
-    $mtd: end(g: PyGroupRef) -> int64 {
+    $mtd: end(g: GroupReference) -> int64 {
         $var: (int64, int64) sp <- $cslf.span(g);
         $ret sp.1;
     }
@@ -2093,11 +2093,11 @@ $cls: ($name <- "PyreScanner") {
 
 $cls: ($name <- "PyrePattern") {
     $attr: Pattern inner;
-    $attr: uint32 py_flags;
+    $attr: uint32 dialect_flags;
 
-    $build: (inner: Pattern, py_flags: uint32) {
+    $build: (inner: Pattern, dialect_flags: uint32) {
         $cslf.inner <- inner;
-        $cslf.py_flags <- py_flags;
+        $cslf.dialect_flags <- dialect_flags;
     }
 
     $mtd: match_(s: str, pos: int64, endpos: Option[int64]) -> Option[PyreMatch] {
@@ -2152,7 +2152,7 @@ $cls: ($name <- "PyrePattern") {
         }
     }
 
-    $mtd: findall(s: str, pos: int64, endpos: Option[int64]) -> PyFindall {
+    $mtd: findall(s: str, pos: int64, endpos: Option[int64]) -> FindAllItem {
         $var: $list[Match] ms <- $cslf.inner.findall(s);
         $var: uint32 ng <- $cslf.inner.compiled.ngroups;
         $var: $list[str] flat <- [];
@@ -2170,7 +2170,7 @@ $cls: ($name <- "PyrePattern") {
             }
             i <- i + 1;
         }
-        $ret PyFindall { group_count: ng, flat: flat, tuples: tups };
+        $ret FindAllItem { group_count: ng, flat: flat, tuples: tups };
     }
 
     $mtd: finditer(s: str, pos: int64, endpos: Option[int64]) -> $list[PyreMatch] {
@@ -2195,11 +2195,11 @@ $cls: ($name <- "PyrePattern") {
         $ret out;
     }
 
-    $mtd: sub(repl: PyRepl, s: str, count: uint32) -> Result[str, RegexError] {
+    $mtd: sub(repl: Replacement, s: str, count: uint32) -> Result[str, RegexError] {
         $ret $cslf.inner.sub(repl.template, s, count);
     }
 
-    $mtd: subn(repl: PyRepl, s: str, count: uint32) -> Result[(str, uint64), RegexError] {
+    $mtd: subn(repl: Replacement, s: str, count: uint32) -> Result[(str, uint64), RegexError] {
         $ret $cslf.inner.subn(repl.template, s, count);
     }
 
@@ -2214,7 +2214,7 @@ $cls: ($name <- "PyrePattern") {
         $ret PyreScanner { pat: $cslf.inner, subject: s, cursor: st, endpos_val: en };
     }
 
-    $mtd: flags() -> uint32 { $ret $cslf.py_flags; }
+    $mtd: flags() -> uint32 { $ret $cslf.dialect_flags; }
     $mtd: groups() -> uint32 { $ret $cslf.inner.compiled.ngroups; }
     $mtd: groupindex() -> $dict[str, uint32] {
         $var: $dict[str, uint32] out <- {};
@@ -2240,7 +2240,7 @@ $fn: pyre_compile(pattern: str, flags: uint32, rm: bool) -> Result[PyrePattern, 
             $var: Result[Pattern, RegexError] pr <- Pattern::compile_with(pattern, opts);
             $match: pr {
                 Result[Pattern, RegexError]::Err(e2) => { $ret Result[PyrePattern, RegexError]::Err(e2); },
-                Result[Pattern, RegexError]::Ok(p) => { $ret Result[PyrePattern, RegexError]::Ok(PyrePattern { inner: p, py_flags: flags }); }
+                Result[Pattern, RegexError]::Ok(p) => { $ret Result[PyrePattern, RegexError]::Ok(PyrePattern { inner: p, dialect_flags: flags }); }
             }
         }
     }
@@ -2278,11 +2278,11 @@ $fn: pyre_split(pattern: str, s: str, maxsplit: uint32, flags: uint32) -> Result
     }
 }
 
-$fn: pyre_findall(pattern: str, s: str, flags: uint32) -> Result[PyFindall, RegexError] {
+$fn: pyre_findall(pattern: str, s: str, flags: uint32) -> Result[FindAllItem, RegexError] {
     $var: Result[PyrePattern, RegexError] pr <- pyre_compile(pattern, flags, true);
     $match: pr {
-        Result[PyrePattern, RegexError]::Err(e) => { $ret Result[PyFindall, RegexError]::Err(e); },
-        Result[PyrePattern, RegexError]::Ok(p) => { $ret Result[PyFindall, RegexError]::Ok(p.findall(s, 0, Option[int64]::None)); }
+        Result[PyrePattern, RegexError]::Err(e) => { $ret Result[FindAllItem, RegexError]::Err(e); },
+        Result[PyrePattern, RegexError]::Ok(p) => { $ret Result[FindAllItem, RegexError]::Ok(p.findall(s, 0, Option[int64]::None)); }
     }
 }
 
@@ -2294,7 +2294,7 @@ $fn: pyre_finditer(pattern: str, s: str, flags: uint32) -> Result[$list[PyreMatc
     }
 }
 
-$fn: pyre_sub(pattern: str, repl: PyRepl, s: str, count: uint32, flags: uint32) -> Result[str, RegexError] {
+$fn: pyre_sub(pattern: str, repl: Replacement, s: str, count: uint32, flags: uint32) -> Result[str, RegexError] {
     $var: Result[PyrePattern, RegexError] pr <- pyre_compile(pattern, flags, true);
     $match: pr {
         Result[PyrePattern, RegexError]::Err(e) => { $ret Result[str, RegexError]::Err(e); },
@@ -2302,7 +2302,7 @@ $fn: pyre_sub(pattern: str, repl: PyRepl, s: str, count: uint32, flags: uint32) 
     }
 }
 
-$fn: pyre_subn(pattern: str, repl: PyRepl, s: str, count: uint32, flags: uint32) -> Result[(str, uint64), RegexError] {
+$fn: pyre_subn(pattern: str, repl: Replacement, s: str, count: uint32, flags: uint32) -> Result[(str, uint64), RegexError] {
     $var: Result[PyrePattern, RegexError] pr <- pyre_compile(pattern, flags, true);
     $match: pr {
         Result[PyrePattern, RegexError]::Err(e) => { $ret Result[(str, uint64), RegexError]::Err(e); },
