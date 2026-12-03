@@ -9,21 +9,21 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | mvc | minimal systems compiler and executor | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` |
-| structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
 | command | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` except `build_compl.sh` |
+| virtualization | virtualization libraries | `docs/non-std/virt` | `vetra/others/virt` |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 2 | system libraries and library faults | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` | Y list |
-| 3 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 4 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 5 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 6 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 7 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 8 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
-| 9 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 1 | system libraries and library faults | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` | Y list |
+| 2 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 3 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 4 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 5 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 6 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 7 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
+| 8 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 9 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -49,11 +49,12 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - One system call number with two argument lists (`E1-1302 $throw`); derived `==` error location; `fabric.vtra` `PipelineKernel`.
 - Needed by lowering: importable VBF writer, foreign records, `META` language byte, external imports, saturating float to int and truncating signed remainder, data relocations, compare and branch fusion fault, word form writer; registry rows listed in `translational-lowering.md`.
 
-### M: structures and mathematics (running; `structures.vcf`)
-- 11 `docs/std/math` documents largely unbuilt (2,110 of 3,033 declared names unmatched); 78 core names missing; unreviewed per-name rows.
-- `MATH_HUGE_F64` used as infinity in 187 `calculus/grad` and 12 catalog places; 18 catalog sites give not-a-number at a singular point (fix in `tools/adv_math_gen`).
-- Math engines: self test case 10 fails; repeated and complex poles and many planned algorithms unbuilt (`docs/engines/math-linking-plan/10-fix-status.md`).
-- Never modify `derivatives.xlsx`; add no workbooks or sheets.
+### M: structures and mathematics (`structures.vcf`, `.dmp/.audit/build-base-algorithms-progress.md`)
+- Stopped by two permission denials; waiting for the owner. Uncommitted in the shared tree, not to be staged or reverted: `tools/adv_math_gen/gen_adv_math.py` and 73 regenerated files under `vlib/_base/math` (the new `x ln x` helper never ran).
+- `vlib/_base/concurrency/execution/threads.vtra` line 38: `(conc_hand_mem + 16) as &ConcHand` is refused; blocks `algorithm/parallel`.
+- `_base/algorithm` and `_base/container`: 121 of 199 files pass `--lib --check`; 78 fail.
+- `stdlib/numerics` generators multiply with plain `*` and trap in the dev profile (service libraries).
+- 11 `docs/std/math` documents still largely unbuilt; 187 `calculus/grad` uses of `MATH_HUGE_F64`; unresolved catalog externals (`gs_a_1`); math self test case 10; `structures.vcf` compile status stale.
 
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Scale on 2026-12-03: engines 342 files, 43,987 lines; lookups 531 files, 560,596 lines. In engines 175 files use lists, 230 strings, 98 `Result` or `Option`, 161 `$impl`: none of these exist in `mvc`, so they are rewritten with its types, structures, arrays and library.
@@ -65,7 +66,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Pass order: gap report and lookup generators; `pipe` and `re` with their importers; math with its lookups; the other engines; the large unbuilt designs.
 - Unbuilt designs: networking and TLS, database SQL and storage, parts of Raft, neural compression, parallel execution, most compiler targets; key exchange in `engines/security` needs a security review.
 
-### V: virtualization (`virtualization.md`)
+### V: virtualization (running; `virtualization.md`)
 - WASI, imports, floats and compiler tiers; further virtio devices and PCI; hypervisor records and back ends; container devices, networking, hooks, layer extraction; enclave cryptography; error message helpers.
 - `docs/non-std/net` edge library has no implementation; NAT partial.
 - No host changes: nothing needing privileges or hardware is run on this machine.
@@ -127,6 +128,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Not checked yet: virtual machine, executor, interpreter, debugger, most libraries, naming and network clients, kernels, sealing and curve tools, seed, translation front ends, most engines, lookups, virtualization, most back ends; no fuzzing.
 
 ## For the owner (no agent can settle these)
+- Structures: allow the denied `threads.vtra` edit, and the denied test, commit and push of the regenerated catalogs?
 - VF-09: `mvc` has no borrow checking, so engines moved to it (including `engines/security`) lose that protection: add a check to `mvc`, or keep security code on `compl`.
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).
 - Mathematics: self test case 10, 4,726 placeholder rows, workbook Rules rows 7 and 14 and Expressions row 30007.
