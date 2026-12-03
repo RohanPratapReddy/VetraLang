@@ -272,11 +272,11 @@ $cls: ($name <- "Cmplx64") {
     }
 
     $mtd: lerp(end: Cmplx64, weight: float64) -> Cmplx64 {
-        $ret $cslf.add(end.sub(*this).scale(weight));
+        $ret $cslf.add(end.sub(*$cslf).scale(weight));
     }
 
     # --- Powers, Roots, Exponentials & Logs (§6) ---
-    $mtd: square() -> Cmplx64 { $ret $cslf.mul(*this); }
+    $mtd: square() -> Cmplx64 { $ret $cslf.mul(*$cslf); }
 
     $mtd: sqrt() -> Cmplx64 {
         $var: float64 r <- _sqrt_f64($cslf.mag());
@@ -397,7 +397,7 @@ $cls: ($name <- "Cmplx64") {
     $mtd: acosh() -> Cmplx64 { $ret $cslf.add($cslf.square().sub(Cmplx64::one()).sqrt()).log(); }
 
     $mtd: atanh() -> Cmplx64 {
-        $ret Cmplx64::one().add(*this).div(Cmplx64::one().sub(*this)).log().scale(0.5);
+        $ret Cmplx64::one().add(*$cslf).div(Cmplx64::one().sub(*$cslf)).log().scale(0.5);
     }
 
     $mtd: arccoth() -> Cmplx64   { $ret $cslf.inv().atanh(); }
@@ -412,7 +412,7 @@ $cls: ($name <- "Cmplx64") {
     }
 
     $mtd: z_relu() -> Cmplx64 {
-        $if ($cslf.real >= 0.0 && $cslf.imag >= 0.0) { $ret *this; }
+        $if ($cslf.real >= 0.0 && $cslf.imag >= 0.0) { $ret *$cslf; }
         $ret Cmplx64::zero();
     }
 
@@ -439,7 +439,7 @@ $cls: ($name <- "Cmplx64") {
     $mtd: clamp_mag(max_mag: float64) -> Cmplx64 {
         $var: float64 m <- $cslf.mag();
         $if (m > max_mag && m > 0.0) { $ret $cslf.scale(max_mag / m); }
-        $ret *this;
+        $ret *$cslf;
     }
 }
 

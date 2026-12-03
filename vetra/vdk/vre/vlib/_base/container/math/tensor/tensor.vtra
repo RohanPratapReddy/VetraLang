@@ -129,8 +129,8 @@ $fn: _ten_exp(x: float64) -> float64 {
 # ============================================================================
 
 $cls: ($name <- "TensorF64") {
-    $var: TensorViewDesc desc;
-    $var: $list[float64] storage;
+    TensorViewDesc desc;
+    $list[float64] storage;
 
     # --- Factories (§4.1) ---
     $mtd: full(shape: $list[uint64], val: float64) -> TensorF64 {
@@ -228,7 +228,7 @@ $cls: ($name <- "TensorF64") {
             nstrides.push($cslf.desc.strides[ax]);
             i <- i + 1;
         }
-        $var: TensorF64 out <- *this;
+        $var: TensorF64 out <- *$cslf;
         out.desc.shape <- nshape;
         out.desc.strides <- nstrides;
         $ret Result[TensorF64, AlgebraFailure]::Ok(out);
@@ -238,7 +238,7 @@ $cls: ($name <- "TensorF64") {
         $if (tensor_shape_numel(&new_shape) != $cslf.numel()) {
             $ret Result[TensorF64, AlgebraFailure]::Err(algebra_err_ext(ContainerAlgebraError::ERR_TENSOR_RESHAPE_SIZE_MISMATCH, "reshape element count mismatch"));
         }
-        $var: TensorF64 out <- *this;
+        $var: TensorF64 out <- *$cslf;
         out.desc.rank <- new_shape.len();
         out.desc.strides <- tensor_compute_row_major_strides(&new_shape);
         out.desc.shape <- new_shape;
@@ -264,7 +264,7 @@ $cls: ($name <- "TensorF64") {
             }
             i <- i + 1;
         }
-        $var: TensorF64 out <- *this;
+        $var: TensorF64 out <- *$cslf;
         out.desc.rank <- nshape.len();
         out.desc.shape <- nshape;
         out.desc.strides <- nstrides;
@@ -285,7 +285,7 @@ $cls: ($name <- "TensorF64") {
             }
             i <- i + 1;
         }
-        $var: TensorF64 out <- *this;
+        $var: TensorF64 out <- *$cslf;
         out.desc.rank <- nshape.len();
         out.desc.shape <- nshape;
         out.desc.strides <- nstrides;
@@ -296,7 +296,7 @@ $cls: ($name <- "TensorF64") {
         $if (axis >= $cslf.desc.rank) {
             $ret Result[TensorF64, AlgebraFailure]::Err(algebra_err_ext(ContainerAlgebraError::ERR_TENSOR_AXIS_OUT_OF_RANGE, "flip axis out of range"));
         }
-        $var: TensorF64 out <- *this;
+        $var: TensorF64 out <- *$cslf;
         $if (out.desc.shape[axis] > 0) {
             $var: int64 shift <- ((out.desc.shape[axis] - 1) as int64) * out.desc.strides[axis];
             out.desc.offset <- ((out.desc.offset as int64) + shift) as uint64;
@@ -322,7 +322,7 @@ $cls: ($name <- "TensorF64") {
             }
             i <- i + 1;
         }
-        $var: TensorF64 out <- *this;
+        $var: TensorF64 out <- *$cslf;
         out.desc.rank <- nshape.len();
         out.desc.shape <- nshape;
         out.desc.strides <- nstrides;
@@ -374,14 +374,14 @@ $cls: ($name <- "TensorF64") {
     }
 
     $mtd: scale(alpha: float64) -> TensorF64 {
-        $var: TensorF64 out <- *this;
+        $var: TensorF64 out <- *$cslf;
         $var: uint64 i <- 0;
         $while (i < out.storage.len()) { out.storage[i] <- out.storage[i] * alpha; i <- i + 1; }
         $ret out;
     }
 
     $mtd: exp_elem() -> TensorF64 {
-        $var: TensorF64 out <- *this;
+        $var: TensorF64 out <- *$cslf;
         $var: uint64 i <- 0;
         $while (i < out.storage.len()) { out.storage[i] <- _ten_exp(out.storage[i]); i <- i + 1; }
         $ret out;

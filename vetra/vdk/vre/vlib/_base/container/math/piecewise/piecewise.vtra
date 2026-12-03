@@ -1214,7 +1214,9 @@ $fn: pw_from_samples_isotonic(pts: &$list[float64], vals: &$list[float64]) -> Re
 }
 
 # ============================================================================
-# SECTION 7: LIFECYCLE STATE MACHINE ($stmac: piecewise_lifecycle_fsm, §6.3)
+# SECTION 7: LIFECYCLE STATE RECORDS (§6.3)
+# The transition table of the design, with guard calls on its edges, is not declared: the compiler does not
+# accept that form, so nothing enforces the lifecycle.
 # ============================================================================
 
 $struct: $state_pw_uninit       { uint64 epoch; }
@@ -1223,19 +1225,6 @@ $struct: $state_pw_monotonizing { uint64 split_count; uint32 method; }
 $struct: $state_pw_valid_ro     { uint64 region_count; uint64 epoch; }
 $struct: $state_pw_mutating     { uint64 pending_epoch; }
 $struct: $state_pw_fault        { uint32 err_code; uint64 offending_region; }
-
-$stmac: piecewise_lifecycle_fsm {
-    $init: $state_pw_uninit;
-    $state_pw_uninit       -> $state_pw_building     : begin_build(arms);
-    $state_pw_building     -> $state_pw_valid_ro     : verify_disjoint_and_sort() == $true && is_monotonic() == $true;
-    $state_pw_building     -> $state_pw_monotonizing : self_test_non_monotonic();
-    $state_pw_monotonizing -> $state_pw_valid_ro     : monotonic_subranges_certified();
-    $state_pw_building     -> $state_pw_fault        : overlap_or_nan_detected();
-    $state_pw_valid_ro     -> $state_pw_valid_ro     : eval() | eval_vec() | eval_mat() | eval_tensor();
-    $state_pw_valid_ro     -> $state_pw_mutating     : @piecewise.add() | .chg() | .rm();
-    $state_pw_mutating     -> $state_pw_valid_ro     : commit_atomic_epoch();
-    $state_pw_mutating     -> $state_pw_fault        : overlap_or_dim_mismatch();
-}
 
 # ============================================================================
 # SECTION 8: SELF-TEST SMOKE HARNESS

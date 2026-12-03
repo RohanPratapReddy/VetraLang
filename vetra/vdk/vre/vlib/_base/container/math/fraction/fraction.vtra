@@ -275,7 +275,7 @@ $cls: ($name <- "Frac64") {
         $if (max_denom == 0) {
             $ret Result[Frac64, FracFailure]::Err(FracFailure { kind: FracErrKind::DivByZero, message: "max_denom must be >= 1" });
         }
-        $if ($cslf.denom <= max_denom) { $ret Result[Frac64, FracFailure]::Ok(*this); }
+        $if ($cslf.denom <= max_denom) { $ret Result[Frac64, FracFailure]::Ok(*$cslf); }
         $var: uint64 p0 <- 0;
         $var: uint64 q0 <- 1;
         $var: uint64 p1 <- 1;
@@ -362,7 +362,7 @@ $cls: ($name <- "Frac64") {
     # --- Overflow-safe pre-cancelled binary arithmetic (Part I §3) ---
     $mtd: add(other: Frac64) -> Frac64 {
         $if ($cslf.num == 0) { $ret other; }
-        $if (other.num == 0) { $ret *this; }
+        $if (other.num == 0) { $ret *$cslf; }
         $var: uint64 d <- frac_gcd($cslf.denom, other.denom);
         $var: uint64 a_scaled <- $cslf.num * (other.denom / d);
         $var: uint64 b_scaled <- other.num * ($cslf.denom / d);

@@ -2469,15 +2469,6 @@ $stmac: ($name <- "tc_worker_dispatch_fsm"; $model <- "finite-state-machines") {
     $transition: ($from <- &$state_tc_drain_recover, $to <- &$state_tc_nominal, $guard <- (workers_balanced == true)) { $current_state <- &$state_tc_nominal; }
 }
 
-# 10.1 Lock-Free Hierarchical State Machine Event Dispatch Pipeline ($pl, §10.1)
-$pl: ($name <- "stmac_event_dispatch_pipeline"; $threading <- SISE; $pipelining <- serial; $issue_width <- 1) {
-    $stage: "IF"  <- $nano_routine: "pop_event_ring"()            |> $latch[IF_ID];
-    $stage: "ID"  <- $nano_routine: "lookup_jump_table_slot"()    |> $latch[ID_EX];
-    $stage: "EX"  <- $nano_routine: "evaluate_transition_guard"() |> $latch[EX_MEM];
-    $stage: "MEM" <- $micro_routine: "run_exit_entry_actions"()   |> $latch[MEM_WB];
-    $stage: "WB"  <- $nano_routine: "commit_active_state_tag"();
-}
-
 # ============================================================================
 # SECTION 10: EXHAUSTIVE END-TO-END SMOKE TEST
 # ============================================================================

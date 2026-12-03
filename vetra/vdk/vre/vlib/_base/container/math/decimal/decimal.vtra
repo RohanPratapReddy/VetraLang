@@ -363,10 +363,10 @@ $cls: ($name <- "DecimalVal") {
     }
 
     $mtd: round_to_precision(prec: uint32, mode: DecimalRounding) -> DecimalVal {
-        $if ($cslf.kind != DecimalKind::Finite || prec == 0) { $ret *this; }
+        $if ($cslf.kind != DecimalKind::Finite || prec == 0) { $ret *$cslf; }
         $var: $list[uint8] m <- _nib_trim_leading(&$cslf.mantissa);
         $var: uint64 n <- m.len();
-        $if (n <= (prec as uint64)) { $ret *this; }
+        $if (n <= (prec as uint64)) { $ret *$cslf; }
         $var: uint64 drop <- n - (prec as uint64);
         $var: uint8 first_drop <- m[drop - 1];
         $var: bool sticky <- false;
@@ -395,8 +395,8 @@ $cls: ($name <- "DecimalVal") {
     }
 
     $mtd: rescale(target_exp: int64, mode: DecimalRounding) -> DecimalVal {
-        $if ($cslf.kind != DecimalKind::Finite && $cslf.kind != DecimalKind::Zero) { $ret *this; }
-        $if ($cslf.exp == target_exp) { $ret *this; }
+        $if ($cslf.kind != DecimalKind::Finite && $cslf.kind != DecimalKind::Zero) { $ret *$cslf; }
+        $if ($cslf.exp == target_exp) { $ret *$cslf; }
         $if ($cslf.exp > target_exp) {
             $var: uint64 shift <- ($cslf.exp - target_exp) as uint64;
             $var: $list[uint8] shifted <- _nib_shift_left(&$cslf.mantissa, shift);
@@ -426,7 +426,7 @@ $cls: ($name <- "DecimalVal") {
     }
 
     $mtd: scaleb(n: int64) -> DecimalVal {
-        $var: DecimalVal out <- *this;
+        $var: DecimalVal out <- *$cslf;
         $if (out.kind == DecimalKind::Finite || out.kind == DecimalKind::Zero) {
             out.exp <- out.exp + n;
         }
@@ -435,19 +435,19 @@ $cls: ($name <- "DecimalVal") {
 
     # --- Sign-Bit Operations (No rounding, no sNaN trap) ---
     $mtd: neg() -> DecimalVal {
-        $var: DecimalVal out <- *this;
+        $var: DecimalVal out <- *$cslf;
         out.sign <- !out.sign;
         $ret out;
     }
 
     $mtd: abs() -> DecimalVal {
-        $var: DecimalVal out <- *this;
+        $var: DecimalVal out <- *$cslf;
         out.sign <- false;
         $ret out;
     }
 
     $mtd: copy_sign(other: DecimalVal) -> DecimalVal {
-        $var: DecimalVal out <- *this;
+        $var: DecimalVal out <- *$cslf;
         out.sign <- other.sign;
         $ret out;
     }
@@ -459,11 +459,11 @@ $cls: ($name <- "DecimalVal") {
         }
         $if ($cslf.kind == DecimalKind::Inf) {
             $if (other.kind == DecimalKind::Inf && $cslf.sign != other.sign) { $ret DecimalVal::qnan(); }
-            $ret *this;
+            $ret *$cslf;
         }
         $if (other.kind == DecimalKind::Inf) { $ret other; }
         $if ($cslf.kind == DecimalKind::Zero) { $ret other; }
-        $if (other.kind == DecimalKind::Zero) { $ret *this; }
+        $if (other.kind == DecimalKind::Zero) { $ret *$cslf; }
 
         $var: int64 min_exp <- $cslf.exp;
         $if (other.exp < min_exp) { min_exp <- other.exp; }
@@ -597,7 +597,7 @@ $cls: ($name <- "DecimalVal") {
             precision: ctx.precision + 4, rounding: DecimalRounding::RoundHalfEven, emax: ctx.emax, emin: ctx.emin
         };
         $var: DecimalVal half <- DecimalVal::from_parts(false, -1, [5], $cslf.esize, work.precision);
-        $var: DecimalVal x <- *this;
+        $var: DecimalVal x <- *$cslf;
         $var: uint32 it <- 0;
         $while (it < 40) {
             $match: $cslf.div_ctx(x, work) {
