@@ -1,7 +1,7 @@
 # supervisor_sync/gate.vtra : commit gates (std-ring0-synchronizers-library section 3). A word is the address of 8 naturally aligned bytes.
 # gate_cas_once_word never loops (wait-free, one attempt); gate_update_bounded_word retries at most min(budget, SSYNC_GATE_OPS_MAX) times and then
 # returns ERR_SSYNC_BOUND_EXCEEDED so the caller falls back to the asynchronous path. The update is data (kind, operand), pure by construction.
-# The double-word forms are the guarded wide cell at the end (no 128 bit instruction at this rung); the packed form (32 bit index, 32 bit generation) is provided.
+# The double-word forms are the guarded wide cell at the end (no 128 bit instruction yet); the packed form (32 bit index, 32 bit generation) is provided.
 $import: ./errors;
 
 $const: int64 GATE_UPD_SET <- 0;
@@ -86,7 +86,7 @@ $fn:"tagged_index_cas_once"(&uint8 word, uint64 expected, uint64 desired_index, 
     $ret gate_outcome::lost_race as int64;
 }
 
-# Wide (two word) cell. This rung has no 128 bit compare and swap instruction (compiler_requests.table, docs/std/language-feature-requests.md), so the cell is a
+# Wide (two word) cell. This language step has no 128 bit compare and swap instruction (compiler_requests.table, docs/std/language-feature-requests.md), so the cell is a
 # guarded record that is atomic for every thread that goes through these functions: guard word at 0 (even: idle, odd: one writer inside; each write section
 # adds 2 to it in total), low word at 8, high word at 16. The writer section is a few instructions and is entered with a bounded number of attempts
 # (GATE_RETRY_MAX * 4); a busy guard answers ERR_SSYNC_BOUND_EXCEEDED (retryable), nothing waits. A thread that dies inside the section leaves the cell busy.
