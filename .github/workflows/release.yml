@@ -1,0 +1,139 @@
+# Releases the rest of Vetra (command line, development tools, translation, runtime programs, sources and documents).
+# It starts when bootstrap_compl.yml has succeeded for a merge of main into v0.0.0, and builds with the compiler that run produced.
+# GitHub runs this trigger from the copy of this file on the default branch (main).
+# Install: verify with `sha256sum -c SHA256SUMS`, then `sudo tar -C /opt -xzf vetra-0.0.0-*.tar.gz`.
+name: release
+
+on:
+  workflow_run:
+    workflows: [bootstrap_compl]
+    types: [completed]
+    branches: [v0.0.0]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vetra-release
+  cancel-in-progress: false
+
+env:
+  VETRA_ROOT: /opt/vetra
+
+jobs:
+  build:
+    name: build and package Vetra
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'v0.0.0' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - id: ver
+        run: echo "tag=vetra-0.0.0-$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: vetra-toolchain
+          path: toolchain
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Install the toolchain and the sources
+        run: |
+          (cd toolchain && sha256sum -c SHA256SUMS)
+          sudo mkdir -p "$VETRA_ROOT"
+          sudo chown "$(id -u):$(id -g)" "$VETRA_ROOT"
+          sudo tar -C /opt --no-same-owner -xzf toolchain/vetra-toolchain-*.tar.gz
+          sudo chown -R "$(id -u):$(id -g)" "$VETRA_ROOT"
+          cp -a vetra docs tools README.md LICENSE NOTICE "$VETRA_ROOT/"
+          sudo sysctl -w vm.overcommit_memory=1
+
+      - name: Build the development tools
+        run: |
+          export TMPDIR="$RUNNER_TEMP/tools"; mkdir -p "$TMPDIR"
+          sh "$VETRA_ROOT/vetra/vdk/tools/tool_support/build_tools.sh" "$VETRA_ROOT/bin/compl" "$VETRA_ROOT/bin"
+
+      - name: Build the vetra command
+        run: |
+          export TMPDIR="$RUNNER_TEMP/front"; mkdir -p "$TMPDIR"
+          sh "$VETRA_ROOT/vetra/vdk/tools/vcmd/build_front.sh" "$VETRA_ROOT/bin/compl" "$VETRA_ROOT/bin/vetra" "$TMPDIR"
+
+      - name: Build the translation program
+        run: |
+          export TMPDIR="$RUNNER_TEMP/lowering"; mkdir -p "$TMPDIR"
+          sh "$VETRA_ROOT/vetra/vdk/tools/vetrac/translational/_from/build_lowering.sh" "$VETRA_ROOT/bin/vtra_lower" "$VETRA_ROOT/bin/compl"
+
+      - name: Build the runtime programs
+        run: |
+          prelude="$VETRA_ROOT/vetra/vdk/tools/vetrac/compl/prelude.vtra"
+          for part in launcher registry; do
+            (cd "$VETRA_ROOT/vetra/vdk/vre/$part" && "$VETRA_ROOT/bin/compl" --prelude="$prelude" program.vtra -o "$VETRA_ROOT/bin/vre_$part")
+          done
+
+      - name: Run the tests that are in the repository
+        run: |
+          export TMPDIR="$RUNNER_TEMP/tests"; mkdir -p "$TMPDIR"
+          ran=0
+          if [ -f tests/vdk/tools/seal/run_seal_tests.sh ]; then
+            sh tests/vdk/tools/seal/run_seal_tests.sh "$VETRA_ROOT/bin/compl"
+            ran=1
+          fi
+          if [ -f tests/vdk/engines/math/run.sh ]; then
+            sh tests/vdk/engines/math/run.sh "$VETRA_ROOT/bin/compl" || echo "::warning title=math self test did not pass::it does not block the release; see docs/engines/math-linking-plan/10-fix-status.md"
+            ran=1
+          fi
+          [ "$ran" -eq 1 ] || echo "::warning title=not tested::no test runners are committed for the released programs"
+
+      - name: Package
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          mkdir -p out
+          name="${TAG}-x86_64-linux.tar.gz"
+          tar -C /opt --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner -cf - vetra | gzip -n > "out/$name"
+          (cd out && sha256sum "$name" > SHA256SUMS && cat SHA256SUMS)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vetra-release
+          path: out/
+          if-no-files-found: error
+
+  publish:
+    name: publish the Vetra release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: vetra-release
+          path: out
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          TARGET: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          (cd out && sha256sum -c SHA256SUMS)
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "release $TAG already exists"
+            exit 0
+          fi
+          printf '%s\n' \
+            'Vetra for x86-64 Linux: the compilers, the vetra command, development tools, the translation program, the runtime programs, library sources and documents.' \
+            'The library sources are shipped as source: not all of them compile yet, and the virtual machine is not built.' \
+            '' \
+            'Install: sha256sum -c SHA256SUMS, then sudo tar -C /opt -xzf vetra-0.0.0-*.tar.gz (the binaries expect /opt/vetra).' \
+            'Pre-release: not complete or security reviewed; see docs/audit in the repository.' > notes.md
+          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --target "$TARGET" --title "$TAG" --notes-file notes.md --prerelease

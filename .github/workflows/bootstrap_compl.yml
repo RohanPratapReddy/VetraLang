@@ -1,0 +1,145 @@
+# Builds and releases the two compilers: compl (the main compiler) and mvc (the minimal systems compiler).
+# Branch model: dev -> main (CI and tests) -> v0.0.0 (releases). This workflow runs when main is merged into v0.0.0.
+# A manual run on v0.0.0 does the same. release.yml releases the rest of Vetra after this workflow succeeds.
+#
+# Both compilers record the folder of their sources (prelude, libraries) in the binary, so they are built in, and installed to, /opt/vetra.
+# Install: verify with `sha256sum -c SHA256SUMS`, then `sudo tar -C /opt -xzf vetra-toolchain-*.tar.gz`.
+name: bootstrap_compl
+
+on:
+  push:
+    branches: [v0.0.0]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bootstrap-compl
+  cancel-in-progress: false
+
+env:
+  VETRA_ROOT: /opt/vetra
+
+jobs:
+  build:
+    name: bootstrap, check and package
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Releases come from main merged into v0.0.0
+        id: ver
+        run: |
+          test "$GITHUB_REF" = "refs/heads/v0.0.0" || { echo "run this on the branch v0.0.0 (ref: $GITHUB_REF)"; exit 1; }
+          git fetch -q origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            second=$(git rev-parse -q --verify "$GITHUB_SHA^2") || { echo "this commit did not come from main"; exit 1; }
+            git merge-base --is-ancestor "$second" origin/main || { echo "the merged commit is not on main"; exit 1; }
+          fi
+          echo "tag=toolchain-0.0.0-$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare the install root
+        run: |
+          sudo mkdir -p "$VETRA_ROOT"
+          sudo chown "$(id -u):$(id -g)" "$VETRA_ROOT"
+          cp -a vetra LICENSE NOTICE "$VETRA_ROOT/"
+          mkdir -p "$VETRA_ROOT/bin"
+          as --version | head -1
+          ld --version | head -1
+          free -h
+
+      - name: Allow the compiler's large address space reservation
+        run: sudo sysctl -w vm.overcommit_memory=1
+
+      - name: Build compl from the assembly seed, twice, with its own fixpoint check
+        run: |
+          export TMPDIR="$RUNNER_TEMP/compl"; mkdir -p "$TMPDIR"
+          build="$VETRA_ROOT/vetra/vdk/tools/vcmd/build_compl.sh"
+          sh "$build" "$VETRA_ROOT/bin/compl"
+          rm -rf "$TMPDIR"/compl_toolchain_*
+          sh "$build" "$RUNNER_TEMP/compl_again"
+          cmp "$VETRA_ROOT/bin/compl" "$RUNNER_TEMP/compl_again"
+
+      - name: Check compl on a program
+        run: |
+          work="$RUNNER_TEMP/smoke"; mkdir -p "$work"; cd "$work"
+          printf '$lang: 6;\n\n$fn: main(int64 argc, ptr argv) -> int64 {\n    $sys_write(1, "release check\\n", 14);\n    $ret 42;\n}\n' > check.vtra
+          "$VETRA_ROOT/bin/compl" check.vtra -o check
+          status=0; ./check > out.txt || status=$?
+          test "$status" -eq 42
+          grep -qx 'release check' out.txt
+
+      - name: Build mvc by both bootstrap routes and compare
+        run: |
+          export TMPDIR="$RUNNER_TEMP/mvc"; mkdir -p "$TMPDIR"
+          build="$VETRA_ROOT/vetra/vdk/tools/vetrac/mvc/build_mvc.sh"
+          test -f "$build" || { echo "mvc has no build script at this commit"; exit 1; }
+          sh "$build" "$VETRA_ROOT/bin/mvc"
+          sh "$build" "$RUNNER_TEMP/mvc_from_compl" "$VETRA_ROOT/bin/compl"
+          cmp "$VETRA_ROOT/bin/mvc" "$RUNNER_TEMP/mvc_from_compl"
+
+      - name: Run the mvc tests that are in the repository
+        run: |
+          export TMPDIR="$RUNNER_TEMP/mvc_tests"; mkdir -p "$TMPDIR"
+          if [ -f tests/vdk/tools/mvc/run_tests.sh ]; then
+            sh tests/vdk/tools/mvc/run_tests.sh
+          else
+            echo "::warning title=mvc not tested::tests/vdk/tools/mvc is not committed; only the bootstrap checks ran"
+          fi
+
+      - name: Package
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          mkdir -p out
+          name="vetra-toolchain-${TAG#toolchain-}-x86_64-linux.tar.gz"
+          tar -C /opt --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner -cf - \
+            vetra/LICENSE vetra/NOTICE vetra/bin/compl vetra/bin/mvc \
+            vetra/vetra/vdk/tools/vcmd/build_compl.sh vetra/vetra/vdk/tools/vfmt \
+            vetra/vetra/vdk/tools/vetrac/compl vetra/vetra/vdk/tools/vetrac/mvc vetra/vetra/vdk/tools/vetrac/seed \
+            | gzip -n > "out/$name"
+          cp "$VETRA_ROOT/bin/compl" out/compl-x86_64-linux
+          cp "$VETRA_ROOT/bin/mvc" out/mvc-x86_64-linux
+          (cd out && sha256sum "$name" compl-x86_64-linux mvc-x86_64-linux > SHA256SUMS && cat SHA256SUMS)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vetra-toolchain
+          path: out/
+          if-no-files-found: error
+
+  publish:
+    name: publish the toolchain release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: vetra-toolchain
+          path: out
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          (cd out && sha256sum -c SHA256SUMS)
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "release $TAG already exists"
+            exit 0
+          fi
+          printf '%s\n' \
+            'Vetra compilers for x86-64 Linux: compl (main compiler) and mvc (minimal compiler for firmware, kernels and system software).' \
+            'Both were bootstrapped from the assembly seed and rebuild themselves byte for byte.' \
+            '' \
+            'Install: sha256sum -c SHA256SUMS, then sudo tar -C /opt -xzf vetra-toolchain-*.tar.gz (the binaries expect /opt/vetra).' \
+            'Pre-release: not a complete or security reviewed toolchain; see docs/audit in the repository.' > notes.md
+          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md --prerelease
