@@ -1,0 +1,110 @@
+$lang: 6;
+# stdio/newline_text : universal newline translation (std-io-library section 6.3, IncrementalNewlineDecoder and the text wrapper) and the open mode string.
+
+$import: ./direct/errors;
+$import: ./direct/raw;
+$import: ./direct/stream;
+
+$const: uint64 NEWLINE_SEEN_CR <- 1;
+$const: uint64 NEWLINE_SEEN_LF <- 2;
+$const: uint64 NEWLINE_SEEN_CRLF <- 4;
+
+$struct:IncrementalNewlineDecoder { uint64 pending_cr; uint64 translate; uint64 seen; }
+
+$fn:"IncrementalNewlineDecoder_new"(&IncrementalNewlineDecoder d, bool translate) {
+    d.pending_cr <- 0;
+    d.translate <- 0;
+    $if (translate) { d.translate <- 1; }
+    d.seen <- 0;
+    $ret;
+}
+
+$fn:"IncrementalNewlineDecoder_reset"(&IncrementalNewlineDecoder d) {
+    d.pending_cr <- 0;
+    d.seen <- 0;
+    $ret;
+}
+
+$fn:"newline_put"(&[uint8] out, &uint64 n, uint8 c) -> int64 {
+    $if (*n >= out.len) { $ret IO_E_NOSPC; }
+    out[*n] <- c;
+    *n <- *n + 1;
+    $ret 0;
+}
+
+# decode(&d, input, is_final, out, &n) : a trailing carriage return is held back until the next call so that a pair split between two chunks is recognised
+$fn:"IncrementalNewlineDecoder_decode"(&IncrementalNewlineDecoder d, str input, bool is_final, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint8 c <- 0;
+    *n <- 0;
+    $if (out.len < input.len + 1) { $ret IO_E_NOSPC; }
+    $if (d.pending_cr == 1 && (input.len > 0 || is_final)) {
+        d.pending_cr <- 0;
+        $if (input.len > 0 && input[0] == 10) {
+            d.seen <- d.seen | NEWLINE_SEEN_CRLF;
+            $if (d.translate == 0) { newline_put(out, n, 13); }
+            newline_put(out, n, 10);
+            i <- 1;
+        } $else {
+            d.seen <- d.seen | NEWLINE_SEEN_CR;
+            $if (d.translate == 1) { newline_put(out, n, 10); } $else { newline_put(out, n, 13); }
+        }
+    }
+    $while (i < input.len) {
+        c <- input[i];
+        $if (c == 13) {
+            $if (i + 1 >= input.len) {
+                $if (!is_final) { d.pending_cr <- 1; $ret 0; }
+                d.seen <- d.seen | NEWLINE_SEEN_CR;
+                $if (d.translate == 1) { newline_put(out, n, 10); } $else { newline_put(out, n, 13); }
+            } $else $if (input[i + 1] == 10) {
+                d.seen <- d.seen | NEWLINE_SEEN_CRLF;
+                $if (d.translate == 0) { newline_put(out, n, 13); }
+                newline_put(out, n, 10);
+                i += 1;
+            } $else {
+                d.seen <- d.seen | NEWLINE_SEEN_CR;
+                $if (d.translate == 1) { newline_put(out, n, 10); } $else { newline_put(out, n, 13); }
+            }
+        } $else {
+            $if (c == 10) { d.seen <- d.seen | NEWLINE_SEEN_LF; }
+            newline_put(out, n, c);
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+# open_mode_flags(mode) : the open flags of a mode string made of one of r, w, a, x with optional +, b, t; IO_E_INVAL for anything else
+$fn:"open_mode_flags"(str mode) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 kinds <- 0;
+    $var: uint64 flags <- 0;
+    $var: bool plus <- false;
+    $var: bool binary <- false;
+    $var: bool textual <- false;
+    $while (i < mode.len) {
+        $var: uint8 c <- mode[i];
+        $if (c == 114) { kinds += 1; flags <- IO_O_RDONLY; }
+        $else $if (c == 119) { kinds += 1; flags <- IO_O_WRONLY | IO_O_CREAT | IO_O_TRUNC; }
+        $else $if (c == 97) { kinds += 1; flags <- IO_O_WRONLY | IO_O_CREAT | IO_O_APPEND; }
+        $else $if (c == 120) { kinds += 1; flags <- IO_O_WRONLY | IO_O_CREAT | IO_O_EXCL; }
+        $else $if (c == 43 && !plus) { plus <- true; }
+        $else $if (c == 98 && !binary) { binary <- true; }
+        $else $if (c == 116 && !textual) { textual <- true; }
+        $else { $ret IO_E_INVAL; }
+        i += 1;
+    }
+    $if (kinds != 1 || (binary && textual)) { $ret IO_E_INVAL; }
+    $if (plus) { flags <- (flags & (0xFFFFFFFFFFFFFFFF ^ 3)) | IO_O_RDWR; }
+    $ret flags as int64;
+}
+
+# open(&file, path, mode) : 0 or the negated errno; new files get permission bits 0o666 reduced by the process mask
+$fn:"open"(&IoFile f, str path, str mode) -> int64 {
+    $var: int64 flags <- open_mode_flags(mode);
+    $if (flags < 0) { f.open <- 0; $ret flags; }
+    $ret IoFile_open(f, path, flags as uint64, 0x1B6);
+}
+
+$export: $all;

@@ -1,0 +1,180 @@
+$lang: 6;
+# stdio/scan : bounds checked formatted input (std-io-library section 2.3). The format is read like the C scanf family: white space in the format matches any run of
+# white space, "%%" matches a percent sign, "%d" a signed decimal, "%u" an unsigned decimal, "%i" a number with an optional 0x or 0o or 0b prefix, "%x" hexadecimal,
+# "%o" octal, "%s" a word, "%c" one byte (or width bytes), "%*" suppresses assignment and a decimal width bounds the field.
+# Results are written into caller records; a word is returned as a view of the source.
+
+$import: ./direct/errors;
+$import: ./direct/console;
+
+$const: int64 SCAN_E_EOF <- 0 - 13220;
+$const: int64 SCAN_E_PARSE_MISMATCH <- 0 - 13221;
+$const: int64 SCAN_E_OVERFLOW <- 0 - 13222;
+$const: int64 SCAN_E_BUFFER_TOO_SMALL <- 0 - 13223;
+$const: int64 SCAN_E_INVALID_FORMAT <- 0 - 13224;
+
+$const: uint8 SCAN_SIGNED <- 0;
+$const: uint8 SCAN_UNSIGNED <- 1;
+$const: uint8 SCAN_WORD <- 2;
+$const: uint8 SCAN_BYTES <- 3;
+
+$struct:ScanValue {
+    uint8 kind;
+    int64 signed_value;
+    uint64 unsigned_value;
+    str text;
+}
+
+$fn:"scan_is_space"(uint8 c) -> bool { $ret c == 32 || (c >= 9 && c <= 13); }
+
+$fn:"scan_skip_space"(str src, uint64 at) -> uint64 {
+    $while (at < src.len && scan_is_space(src[at])) { at += 1; }
+    $ret at;
+}
+
+# the value of a digit in bases up to 36, 99 for any other byte
+$fn:"scan_digit"(uint8 c) -> uint64 {
+    $if (c >= 48 && c <= 57) { $ret (c - 48) as uint64; }
+    $if (c >= 65 && c <= 90) { $ret (c - 55) as uint64; }
+    $if (c >= 97 && c <= 122) { $ret (c - 87) as uint64; }
+    $ret 99;
+}
+
+# scan_integer(src, &at, end, base, want_sign, &magnitude, &negative) : base 0 detects the prefix
+$fn:"scan_integer"(str src, &uint64 at, uint64 end, uint64 base, &uint64 magnitude, &bool negative) -> int64 {
+    $var: uint64 p <- *at;
+    *negative <- false;
+    *magnitude <- 0;
+    $if (p < end && (src[p] == 43 || src[p] == 45)) {
+        *negative <- src[p] == 45;
+        p += 1;
+    }
+    $if ((base == 0 || base == 16 || base == 8 || base == 2) && p + 1 < end && src[p] == 48) {
+        $var: uint8 mark <- src[p + 1] | 32;
+        $if (mark == 120 && (base == 0 || base == 16)) { base <- 16; p += 2; }
+        $else $if (mark == 111 && (base == 0 || base == 8)) { base <- 8; p += 2; }
+        $else $if (mark == 98 && (base == 0 || base == 2)) { base <- 2; p += 2; }
+    }
+    $if (base == 0) { base <- 10; }
+    $var: uint64 digits <- 0;
+    $var: uint64 v <- 0;
+    $while (p < end && scan_digit(src[p]) < base) {
+        $var: uint64 d <- scan_digit(src[p]);
+        $if (v > (0xFFFFFFFFFFFFFFFF - d) / base) { $ret SCAN_E_OVERFLOW; }
+        v <- v * base + d;
+        digits += 1;
+        p += 1;
+    }
+    $if (digits == 0) { $ret SCAN_E_PARSE_MISMATCH; }
+    *magnitude <- v;
+    *at <- p;
+    $ret 0;
+}
+
+# sscanf(src, format, results, &consumed) : the number of fields assigned, or a SCAN_E value when the first conversion fails
+$fn:"sscanf"(str src, str format, &[ScanValue] results, &uint64 consumed) -> int64 {
+    $var: uint64 s <- 0;
+    $var: uint64 f <- 0;
+    $var: uint64 count <- 0;
+    $var: int64 failure <- 0;
+    *consumed <- 0;
+    $while (f < format.len && failure == 0) {
+        $var: uint8 fc <- format[f];
+        $if (scan_is_space(fc)) {
+            f <- scan_skip_space(format, f);
+            s <- scan_skip_space(src, s);
+            $continue;
+        }
+        $if (fc != 37) {
+            $if (s >= src.len) { failure <- SCAN_E_EOF; $continue; }
+            $if (src[s] != fc) { failure <- SCAN_E_PARSE_MISMATCH; $continue; }
+            s += 1;
+            f += 1;
+            $continue;
+        }
+        f += 1;
+        $if (f >= format.len) { $ret SCAN_E_INVALID_FORMAT; }
+        $var: bool suppress <- false;
+        $if (format[f] == 42) { suppress <- true; f += 1; }
+        $var: uint64 width <- 0;
+        $while (f < format.len && format[f] >= 48 && format[f] <= 57) {
+            width <- width * 10 + (format[f] - 48) as uint64;
+            f += 1;
+        }
+        # length modifiers are accepted and have no effect on the 64 bit result record
+        $while (f < format.len && (format[f] == 104 || format[f] == 108 || format[f] == 76 || format[f] == 122 || format[f] == 106 || format[f] == 116)) { f += 1; }
+        $if (f >= format.len) { $ret SCAN_E_INVALID_FORMAT; }
+        $var: uint8 conv <- format[f];
+        f += 1;
+        $if (conv == 37) {
+            s <- scan_skip_space(src, s);
+            $if (s >= src.len || src[s] != 37) { failure <- SCAN_E_PARSE_MISMATCH; $continue; }
+            s += 1;
+            $continue;
+        }
+        $if (conv != 99) { s <- scan_skip_space(src, s); }
+        $if (s >= src.len) { failure <- SCAN_E_EOF; $continue; }
+        $var: uint64 end <- src.len;
+        $if (width > 0 && width < src.len - s) { end <- s + width; }
+        $if (!suppress && count >= results.len) { $ret SCAN_E_BUFFER_TOO_SMALL; }
+        $if (conv == 115) {
+            $var: uint64 start <- s;
+            $while (s < end && !scan_is_space(src[s])) { s += 1; }
+            $if (!suppress) {
+                results[count].kind <- SCAN_WORD;
+                results[count].text <- src[start:s];
+                count += 1;
+            }
+        } $else $if (conv == 99) {
+            $var: uint64 take <- 1;
+            $if (width > 0) { take <- width; }
+            $if (take > src.len - s) { failure <- SCAN_E_EOF; $continue; }
+            $if (!suppress) {
+                results[count].kind <- SCAN_BYTES;
+                results[count].text <- src[s:s + take];
+                results[count].unsigned_value <- src[s] as uint64;
+                count += 1;
+            }
+            s += take;
+        } $else {
+            $var: uint64 base <- 10;
+            $if (conv == 105) { base <- 0; }
+            $else $if (conv == 120 || conv == 88) { base <- 16; }
+            $else $if (conv == 111) { base <- 8; }
+            $else $if (conv != 100 && conv != 117) { $ret SCAN_E_INVALID_FORMAT; }
+            $var: uint64 magnitude <- 0;
+            $var: bool negative <- false;
+            $var: int64 st <- scan_integer(src, &s, end, base, &magnitude, &negative);
+            $if (st != 0) { failure <- st; $continue; }
+            $if (!suppress) {
+                $if (conv == 100 || conv == 105) {
+                    $var: uint64 limit <- 0x7FFFFFFFFFFFFFFF;
+                    $if (negative) { limit <- 0x8000000000000000; }
+                    $if (magnitude > limit) { failure <- SCAN_E_OVERFLOW; $continue; }
+                    results[count].kind <- SCAN_SIGNED;
+                    $if (negative) { results[count].signed_value <- (0 -w magnitude) as int64; }
+                    $else { results[count].signed_value <- magnitude as int64; }
+                } $else {
+                    results[count].kind <- SCAN_UNSIGNED;
+                    $if (negative) { results[count].unsigned_value <- 0 -w magnitude; }
+                    $else { results[count].unsigned_value <- magnitude; }
+                }
+                count += 1;
+            }
+        }
+    }
+    *consumed <- s;
+    $if (count == 0 && failure != 0) { $ret failure; }
+    $ret count as int64;
+}
+
+# scanf(format, line, results) : reads one line of standard input into line and scans it
+$fn:"scanf"(str format, &[uint8] line, &[ScanValue] results) -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 consumed <- 0;
+    $var: int64 st <- io_read_line(line, &n);
+    $if (st < 0) { $ret st; }
+    $ret sscanf(line[0:n], format, results, &consumed);
+}
+
+$export: $all;

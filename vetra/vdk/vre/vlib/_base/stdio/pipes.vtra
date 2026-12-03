@@ -1,0 +1,87 @@
+$lang: 6;
+# stdio/pipes : anonymous pipes over the pipe2 call (std-io-library section 3.1). Every function answers a count or 0 on success and the negated errno on failure.
+
+$import: ./byte_words;
+$import: ./direct/errors;
+$import: ./direct/raw;
+$import: ./direct/stream;
+
+$const: uint64 PIPE_FLAG_CLOEXEC <- 0x80000;
+$const: uint64 PIPE_FLAG_NONBLOCK <- 0x800;
+$const: uint64 PIPE_FLAG_DIRECT <- 0x4000;
+
+$struct:PipeReader { int64 fd; uint64 open; }
+$struct:PipeWriter { int64 fd; uint64 open; }
+$struct:PipePair { PipeReader reader; PipeWriter writer; }
+
+$fn:"pipe_with_flags"(&PipePair p, uint64 flags) -> int64 {
+    $var: Arr[uint8:8] fds;
+    p.reader.open <- 0;
+    p.writer.open <- 0;
+    $var: int64 r <- $sys_call(293, fds.ptr, flags);
+    $if (r < 0) { $ret r; }
+    p.reader.fd <- io_load_u32(fds[0:8], 0) as int64;
+    p.writer.fd <- io_load_u32(fds[0:8], 4) as int64;
+    p.reader.open <- 1;
+    p.writer.open <- 1;
+    $ret 0;
+}
+
+# pipe(&pair) : both ends close on exec
+$fn:"pipe"(&PipePair p) -> int64 {
+    $ret pipe_with_flags(p, PIPE_FLAG_CLOEXEC);
+}
+
+$fn:"PipeReader_read"(&PipeReader r, &[uint8] dst) -> int64 {
+    $if (r.open == 0) { $ret IO_E_BADF; }
+    $ret io_read_retry(r.fd, dst);
+}
+
+$fn:"PipeWriter_write"(&PipeWriter w, str data) -> int64 {
+    $if (w.open == 0) { $ret IO_E_BADF; }
+    $ret io_write(w.fd, data);
+}
+
+$fn:"PipeWriter_write_all"(&PipeWriter w, str data) -> int64 {
+    $if (w.open == 0) { $ret IO_E_BADF; }
+    $ret io_write_all(w.fd, data);
+}
+
+$fn:"PipeReader_close"(&PipeReader r) -> int64 {
+    $if (r.open == 0) { $ret IO_E_BADF; }
+    r.open <- 0;
+    $ret io_close(r.fd);
+}
+
+$fn:"PipeWriter_close"(&PipeWriter w) -> int64 {
+    $if (w.open == 0) { $ret IO_E_BADF; }
+    w.open <- 0;
+    $ret io_close(w.fd);
+}
+
+# a pipe is not seekable
+$fn:"pipe_reader_seek"(&PipeReader r, int64 offset, uint64 whence) -> int64 {
+    $if (r.open == 0) { $ret IO_E_BADF; }
+    $ret $sys_call(8, r.fd, offset, whence);
+}
+
+# capacity of the kernel buffer (fcntl F_GETPIPE_SZ and F_SETPIPE_SZ)
+$fn:"pipe_capacity"(int64 fd) -> int64 {
+    $ret $sys_call(72, fd, 1032, 0);
+}
+
+$fn:"pipe_set_capacity"(int64 fd, uint64 bytes) -> int64 {
+    $ret $sys_call(72, fd, 1031, bytes);
+}
+
+# moves up to count bytes between two descriptors without a user space copy; at least one of them is a pipe (splice)
+$fn:"pipe_splice"(int64 fd_in, int64 fd_out, uint64 count, uint64 flags) -> int64 {
+    $ret $sys_call(275, fd_in, 0, fd_out, 0, count, flags);
+}
+
+# duplicates up to count bytes of one pipe into another without consuming them (tee)
+$fn:"pipe_tee"(int64 fd_in, int64 fd_out, uint64 count, uint64 flags) -> int64 {
+    $ret $sys_call(276, fd_in, fd_out, count, flags);
+}
+
+$export: $all;

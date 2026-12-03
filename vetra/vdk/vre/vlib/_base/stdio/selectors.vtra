@@ -1,0 +1,238 @@
+$lang: 6;
+# stdio/selectors : readiness notification (std-io-library sections 6, 8.6.2, 8.6.3): poll, select, epoll and the selector classes built on them.
+# Descriptor records live in caller storage. Every function answers a count or 0 on success and the negated errno on failure.
+
+$import: ./byte_words;
+$import: ./event_flags;
+$import: ./direct/errors;
+$import: ./direct/raw;
+
+# ---- poll ------------------------------------------------------------------------------------------------------
+# a poll set is a byte buffer of 8 byte pollfd records: descriptor (4), requested events (2), returned events (2)
+$const: uint64 POLL_RECORD_BYTES <- 8;
+
+$struct:Poll { &[uint8] records; uint64 count; }
+
+$fn:"Poll_new"(&Poll p, &[uint8] storage) {
+    p.records <- storage;
+    p.count <- 0;
+    $ret;
+}
+
+$fn:"Poll_capacity"(&Poll p) -> uint64 { $ret p.records.len / POLL_RECORD_BYTES; }
+
+$fn:"Poll_find"(&Poll p, int64 fd) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < p.count) {
+        $if (io_load_u32(p.records, i * 8) == (fd as uint64)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret 0 - 1;
+}
+
+$fn:"Poll_register"(&Poll p, int64 fd, uint64 events) -> int64 {
+    $if (fd < 0) { $ret IO_E_BADF; }
+    $if (Poll_find(p, fd) >= 0) { $ret IO_E_EXIST; }
+    $if (p.count >= Poll_capacity(p)) { $ret IO_E_NOSPC; }
+    io_store_u32(p.records, p.count * 8, fd as uint64);
+    io_store_u16(p.records, p.count * 8 + 4, events);
+    io_store_u16(p.records, p.count * 8 + 6, 0);
+    p.count += 1;
+    $ret 0;
+}
+
+$fn:"Poll_modify"(&Poll p, int64 fd, uint64 events) -> int64 {
+    $var: int64 i <- Poll_find(p, fd);
+    $if (i < 0) { $ret IO_E_NOENT; }
+    io_store_u16(p.records, (i as uint64) * 8 + 4, events);
+    $ret 0;
+}
+
+$fn:"Poll_unregister"(&Poll p, int64 fd) -> int64 {
+    $var: int64 i <- Poll_find(p, fd);
+    $if (i < 0) { $ret IO_E_NOENT; }
+    $var: uint64 at <- (i as uint64) * 8;
+    $var: uint64 last <- (p.count - 1) * 8;
+    $var: uint64 k <- 0;
+    $while (k < 8) {
+        p.records[at + k] <- p.records[last + k];
+        k += 1;
+    }
+    p.count -= 1;
+    $ret 0;
+}
+
+# Poll_poll(&p, timeout_ms) : the number of records with returned events; a negative timeout waits forever
+$fn:"Poll_poll"(&Poll p, int64 timeout_ms) -> int64 {
+    $ret $sys_call(7, p.records.ptr, p.count, timeout_ms);
+}
+
+$fn:"Poll_fd_at"(&Poll p, uint64 i) -> int64 { $ret io_load_u32(p.records, i * 8) as int64; }
+$fn:"Poll_events_at"(&Poll p, uint64 i) -> uint64 { $ret io_load_u16(p.records, i * 8 + 4); }
+$fn:"Poll_revents_at"(&Poll p, uint64 i) -> uint64 { $ret io_load_u16(p.records, i * 8 + 6); }
+
+# poll one descriptor: the returned event bits (0 on timeout) or the negated errno
+$fn:"poll_one"(int64 fd, uint64 events, int64 timeout_ms) -> int64 {
+    $var: Arr[uint8:8] rec;
+    io_store_u32(rec[0:8], 0, fd as uint64);
+    io_store_u16(rec[0:8], 4, events);
+    io_store_u16(rec[0:8], 6, 0);
+    $var: int64 r <- $sys_call(7, rec.ptr, 1, timeout_ms);
+    $if (r <= 0) { $ret r; }
+    $ret io_load_u16(rec[0:8], 6) as int64;
+}
+
+# ---- select ----------------------------------------------------------------------------------------------------
+# a descriptor set is 128 bytes, one bit for each descriptor below 1024
+$const: uint64 FD_SETSIZE <- 1024;
+
+$fn:"fd_set_zero"(&[uint8] set) {
+    $var: uint64 i <- 0;
+    $while (i < 128) { set[i] <- 0; i += 1; }
+    $ret;
+}
+
+$fn:"fd_set_add"(&[uint8] set, uint64 fd) -> int64 {
+    $if (fd >= FD_SETSIZE) { $ret IO_E_INVAL; }
+    set[fd >&s 3] <- set[fd >&s 3] | ((1 <&s (fd & 7)) as uint8);
+    $ret 0;
+}
+
+$fn:"fd_set_has"(&[uint8] set, uint64 fd) -> bool {
+    $if (fd >= FD_SETSIZE) { $ret false; }
+    $ret (((set[fd >&s 3] as uint64) >&s (fd & 7)) & 1) == 1;
+}
+
+$fn:"fd_set_remove"(&[uint8] set, uint64 fd) {
+    $if (fd < FD_SETSIZE && fd_set_has(set, fd)) {
+        set[fd >&s 3] <- set[fd >&s 3] ^ ((1 <&s (fd & 7)) as uint8);
+    }
+    $ret;
+}
+
+# select(nfds, read, write, except, timeout_ns) : the sets are updated in place; a negative timeout waits forever
+$fn:"select"(uint64 nfds, &[uint8] readable, &[uint8] writable, &[uint8] exceptional, int64 timeout_ns) -> int64 {
+    $var: Arr[uint8:16] tv;
+    $if (nfds > FD_SETSIZE || readable.len < 128 || writable.len < 128 || exceptional.len < 128) { $ret IO_E_INVAL; }
+    $if (timeout_ns < 0) {
+        $ret $sys_call(23, nfds, readable.ptr, writable.ptr, exceptional.ptr, 0);
+    }
+    io_store_u64(tv[0:16], 0, (timeout_ns as uint64) / 1000000000);
+    io_store_u64(tv[0:16], 8, ((timeout_ns as uint64) % 1000000000) / 1000);
+    $ret $sys_call(23, nfds, readable.ptr, writable.ptr, exceptional.ptr, tv.ptr);
+}
+
+# ---- epoll -----------------------------------------------------------------------------------------------------
+# on x86_64 an epoll_event record is 12 bytes: events (4), user data (8)
+$const: uint64 EPOLL_RECORD_BYTES <- 12;
+$const: uint64 EPOLL_OP_ADD <- 1;
+$const: uint64 EPOLL_OP_DEL <- 2;
+$const: uint64 EPOLL_OP_MOD <- 3;
+
+$struct:Epoll { int64 epfd; uint64 open; }
+
+$fn:"Epoll_new"(&Epoll e) -> int64 {
+    $var: int64 fd <- $sys_call(291, EPOLL_CLOEXEC);
+    $if (fd < 0) { e.open <- 0; $ret fd; }
+    e.epfd <- fd;
+    e.open <- 1;
+    $ret 0;
+}
+
+$fn:"Epoll_from_fd"(&Epoll e, int64 fd) {
+    e.epfd <- fd;
+    e.open <- 1;
+    $ret;
+}
+
+$fn:"Epoll_fileno"(&Epoll e) -> int64 { $ret e.epfd; }
+
+$fn:"Epoll_control"(&Epoll e, uint64 op, int64 fd, uint64 events, uint64 data) -> int64 {
+    $var: Arr[uint8:12] rec;
+    $if (e.open == 0) { $ret IO_E_BADF; }
+    io_store_u32(rec[0:12], 0, events);
+    io_store_u64(rec[0:12], 4, data);
+    $ret $sys_call(233, e.epfd, op, fd, rec.ptr);
+}
+
+$fn:"Epoll_register"(&Epoll e, int64 fd, uint64 events, uint64 data) -> int64 { $ret Epoll_control(e, EPOLL_OP_ADD, fd, events, data); }
+$fn:"Epoll_modify"(&Epoll e, int64 fd, uint64 events, uint64 data) -> int64 { $ret Epoll_control(e, EPOLL_OP_MOD, fd, events, data); }
+$fn:"Epoll_unregister"(&Epoll e, int64 fd) -> int64 { $ret Epoll_control(e, EPOLL_OP_DEL, fd, 0, 0); }
+
+# Epoll_poll(&e, records, timeout_ms) : the number of events written into records (capacity records.len / 12)
+$fn:"Epoll_poll"(&Epoll e, &[uint8] records, int64 timeout_ms) -> int64 {
+    $if (e.open == 0) { $ret IO_E_BADF; }
+    $if (records.len < EPOLL_RECORD_BYTES) { $ret IO_E_INVAL; }
+    $ret $sys_call(232, e.epfd, records.ptr, records.len / EPOLL_RECORD_BYTES, timeout_ms);
+}
+
+$fn:"epoll_event_flags"(&[uint8] records, uint64 i) -> uint64 { $ret io_load_u32(records, i * 12); }
+$fn:"epoll_event_data"(&[uint8] records, uint64 i) -> uint64 { $ret io_load_u64(records, i * 12 + 4); }
+
+$fn:"Epoll_close"(&Epoll e) -> int64 {
+    $if (e.open == 0) { $ret IO_E_BADF; }
+    e.open <- 0;
+    $ret io_close(e.epfd);
+}
+
+# ---- selector --------------------------------------------------------------------------------------------------
+# the selector of section 8.6.2: EVENT_READ and EVENT_WRITE over epoll, the most efficient mechanism of Linux; the user data of a key is the descriptor in the
+# low word and the caller's tag in the high word
+$struct:DefaultSelector { Epoll poller; uint64 keys; }
+
+$fn:"selector_epoll_bits"(uint64 events) -> uint64 {
+    $var: uint64 bits <- 0;
+    $if ((events & 1) != 0) { bits <- bits | 0x001; }
+    $if ((events & 2) != 0) { bits <- bits | 0x004; }
+    $ret bits;
+}
+
+$fn:"DefaultSelector_new"(&DefaultSelector s) -> int64 {
+    s.keys <- 0;
+    $ret Epoll_new(&s.poller);
+}
+
+$fn:"DefaultSelector_register"(&DefaultSelector s, int64 fd, uint64 events, uint64 tag) -> int64 {
+    $if (events == 0 || (events & 3) != events || tag > 0xFFFFFFFF) { $ret IO_E_INVAL; }
+    $var: int64 r <- Epoll_register(&s.poller, fd, selector_epoll_bits(events), (fd as uint64) | (tag <&s 32));
+    $if (r == 0) { s.keys += 1; }
+    $ret r;
+}
+
+$fn:"DefaultSelector_modify"(&DefaultSelector s, int64 fd, uint64 events, uint64 tag) -> int64 {
+    $if (events == 0 || (events & 3) != events || tag > 0xFFFFFFFF) { $ret IO_E_INVAL; }
+    $ret Epoll_modify(&s.poller, fd, selector_epoll_bits(events), (fd as uint64) | (tag <&s 32));
+}
+
+$fn:"DefaultSelector_unregister"(&DefaultSelector s, int64 fd) -> int64 {
+    $var: int64 r <- Epoll_unregister(&s.poller, fd);
+    $if (r == 0 && s.keys > 0) { s.keys -= 1; }
+    $ret r;
+}
+
+$fn:"DefaultSelector_select"(&DefaultSelector s, &[uint8] records, int64 timeout_ms) -> int64 {
+    $ret Epoll_poll(&s.poller, records, timeout_ms);
+}
+
+$fn:"selector_ready_fd"(&[uint8] records, uint64 i) -> int64 { $ret (epoll_event_data(records, i) & 0xFFFFFFFF) as int64; }
+$fn:"selector_ready_tag"(&[uint8] records, uint64 i) -> uint64 { $ret epoll_event_data(records, i) >&s 32; }
+
+# errors and hang ups are reported as ready for both directions, as the selectors module does
+$fn:"selector_ready_events"(&[uint8] records, uint64 i) -> uint64 {
+    $var: uint64 bits <- epoll_event_flags(records, i);
+    $var: uint64 ev <- 0;
+    $if ((bits & 0x019) != 0) { ev <- ev | 1; }
+    $if ((bits & 0x01C) != 0) { ev <- ev | 2; }
+    $ret ev;
+}
+
+$fn:"DefaultSelector_close"(&DefaultSelector s) -> int64 {
+    s.keys <- 0;
+    $ret Epoll_close(&s.poller);
+}
+
+# kqueue and the dev poll device do not exist on Linux
+$fn:"kqueue_open"() -> int64 { $ret IO_E_NOSYS; }
+$fn:"devpoll_open"() -> int64 { $ret IO_E_NOSYS; }
+
+$export: $all;

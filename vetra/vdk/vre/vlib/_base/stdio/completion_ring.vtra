@@ -1,0 +1,197 @@
+$lang: 6;
+# stdio/completion_ring : the kernel completion queue of std-io-library section 4 over io_uring_setup (425), io_uring_enter (426) and the three shared mappings.
+# Submissions are written into the submission entry array and published through the ring tail; completions are consumed from the completion ring.
+# Every function answers a count or 0 on success and the negated errno on failure. The head and tail words are shared with the kernel: they are read after a
+# compiler and cpu fence and published with one.
+
+$import: ./byte_words;
+$import: ./direct/errors;
+$import: ./direct/raw;
+
+$const: uint8 RING_OP_NOP <- 0;
+$const: uint8 RING_OP_READV <- 1;
+$const: uint8 RING_OP_WRITEV <- 2;
+$const: uint8 RING_OP_FSYNC <- 3;
+$const: uint8 RING_OP_POLL_ADD <- 6;
+$const: uint8 RING_OP_POLL_REMOVE <- 7;
+$const: uint8 RING_OP_SENDMSG <- 9;
+$const: uint8 RING_OP_RECVMSG <- 10;
+$const: uint8 RING_OP_TIMEOUT <- 11;
+$const: uint8 RING_OP_ACCEPT <- 13;
+$const: uint8 RING_OP_CONNECT <- 16;
+$const: uint8 RING_OP_OPENAT <- 18;
+$const: uint8 RING_OP_CLOSE <- 19;
+$const: uint8 RING_OP_READ <- 22;
+$const: uint8 RING_OP_WRITE <- 23;
+$const: uint8 RING_OP_SEND <- 26;
+$const: uint8 RING_OP_RECV <- 27;
+
+$const: uint64 RING_ENTER_GETEVENTS <- 1;
+$const: uint64 RING_SQE_BYTES <- 64;
+$const: uint64 RING_CQE_BYTES <- 16;
+
+$struct:AsyncIoRing {
+    int64 fd;
+    uint64 open;
+    uint64 sq_entries;
+    uint64 cq_entries;
+    &[uint8] sq_ring;
+    &[uint8] cq_ring;
+    &[uint8] sqes;
+    uint64 sq_head_at;
+    uint64 sq_tail_at;
+    uint64 sq_mask;
+    uint64 sq_array_at;
+    uint64 cq_head_at;
+    uint64 cq_tail_at;
+    uint64 cq_mask;
+    uint64 cqes_at;
+    uint64 pending;
+}
+
+$fn:"ring_map"(int64 fd, uint64 bytes, uint64 offset) -> int64 {
+    $ret $sys_call(9, 0, bytes, 3, 0x8001, fd, offset);
+}
+
+$fn:"AsyncIoRing_close"(&AsyncIoRing r) -> int64 {
+    $if (r.open == 0) { $ret IO_E_BADF; }
+    r.open <- 0;
+    $if (r.sq_ring.len > 0) { $sys_call(11, r.sq_ring.ptr, r.sq_ring.len); }
+    $if (r.cq_ring.len > 0) { $sys_call(11, r.cq_ring.ptr, r.cq_ring.len); }
+    $if (r.sqes.len > 0) { $sys_call(11, r.sqes.ptr, r.sqes.len); }
+    $ret io_close(r.fd);
+}
+
+# AsyncIoRing_new(&r, depth, flags) : depth is rounded up to a power of two by the kernel
+$fn:"AsyncIoRing_new"(&AsyncIoRing r, uint64 depth, uint64 flags) -> int64 {
+    $var: Arr[uint8:120] params;
+    $var: uint64 i <- 0;
+    r.open <- 0;
+    r.pending <- 0;
+    $if (depth == 0 || depth > 4096) { $ret IO_E_INVAL; }
+    $while (i < 120) { params[i] <- 0; i += 1; }
+    io_store_u32(params[0:120], 8, flags);
+    $var: int64 fd <- $sys_call(425, depth, params.ptr);
+    $if (fd < 0) { $ret fd; }
+    r.fd <- fd;
+    r.sq_entries <- io_load_u32(params[0:120], 0);
+    r.cq_entries <- io_load_u32(params[0:120], 4);
+    # submission ring offsets start at byte 40, completion ring offsets at byte 80
+    r.sq_head_at <- io_load_u32(params[0:120], 40);
+    r.sq_tail_at <- io_load_u32(params[0:120], 44);
+    r.sq_array_at <- io_load_u32(params[0:120], 64);
+    r.cq_head_at <- io_load_u32(params[0:120], 80);
+    r.cq_tail_at <- io_load_u32(params[0:120], 84);
+    r.cqes_at <- io_load_u32(params[0:120], 100);
+    $var: uint64 sq_bytes <- r.sq_array_at + r.sq_entries * 4;
+    $var: uint64 cq_bytes <- r.cqes_at + r.cq_entries * RING_CQE_BYTES;
+    $var: int64 sq <- ring_map(fd, sq_bytes, 0);
+    $var: int64 cq <- ring_map(fd, cq_bytes, 0x8000000);
+    $var: int64 es <- ring_map(fd, r.sq_entries * RING_SQE_BYTES, 0x10000000);
+    $if (sq < 0 || cq < 0 || es < 0) {
+        $if (sq >= 0) { $sys_call(11, sq, sq_bytes); }
+        $if (cq >= 0) { $sys_call(11, cq, cq_bytes); }
+        $if (es >= 0) { $sys_call(11, es, r.sq_entries * RING_SQE_BYTES); }
+        io_close(fd);
+        $ret IO_E_NOMEM;
+    }
+    r.sq_ring <- $slice(sq as ptr, sq_bytes);
+    r.cq_ring <- $slice(cq as ptr, cq_bytes);
+    r.sqes <- $slice(es as ptr, r.sq_entries * RING_SQE_BYTES);
+    r.sq_mask <- io_load_u32(r.sq_ring, io_load_u32(params[0:120], 48));
+    r.cq_mask <- io_load_u32(r.cq_ring, io_load_u32(params[0:120], 88));
+    r.open <- 1;
+    $ret 0;
+}
+
+# AsyncIoRing_submit_op(&r, opcode, fd, address, length, offset, op_flags, user_data) : queues one entry; IO_E_BUSY when the submission ring is full
+$fn:"AsyncIoRing_submit_op"(&AsyncIoRing r, uint8 opcode, int64 fd, uint64 address, uint64 length, uint64 offset, uint64 op_flags, uint64 user_data) -> int64 {
+    $if (r.open == 0) { $ret IO_E_BADF; }
+    $fence(acquire);
+    $var: uint64 head <- io_load_u32(r.sq_ring, r.sq_head_at);
+    $var: uint64 tail <- io_load_u32(r.sq_ring, r.sq_tail_at);
+    $if (((tail - head) & 0xFFFFFFFF) >= r.sq_entries) { $ret IO_E_BUSY; }
+    $var: uint64 slot <- tail & r.sq_mask;
+    $var: uint64 at <- slot * RING_SQE_BYTES;
+    $var: uint64 i <- 0;
+    $while (i < RING_SQE_BYTES) { r.sqes[at + i] <- 0; i += 1; }
+    r.sqes[at] <- opcode;
+    io_store_u32(r.sqes, at + 4, (fd as uint64) & 0xFFFFFFFF);
+    io_store_u64(r.sqes, at + 8, offset);
+    io_store_u64(r.sqes, at + 16, address);
+    io_store_u32(r.sqes, at + 24, length);
+    io_store_u32(r.sqes, at + 28, op_flags);
+    io_store_u64(r.sqes, at + 32, user_data);
+    io_store_u32(r.sq_ring, r.sq_array_at + slot * 4, slot);
+    $fence(release);
+    io_store_u32(r.sq_ring, r.sq_tail_at, (tail + 1) & 0xFFFFFFFF);
+    r.pending += 1;
+    $ret 0;
+}
+
+$fn:"AsyncIoRing_submit_read"(&AsyncIoRing r, int64 fd, &[uint8] dst, uint64 offset, uint64 user_data) -> int64 {
+    $ret AsyncIoRing_submit_op(r, RING_OP_READ, fd, dst.ptr as uint64, dst.len, offset, 0, user_data);
+}
+
+$fn:"AsyncIoRing_submit_write"(&AsyncIoRing r, int64 fd, str data, uint64 offset, uint64 user_data) -> int64 {
+    $ret AsyncIoRing_submit_op(r, RING_OP_WRITE, fd, data.ptr as uint64, data.len, offset, 0, user_data);
+}
+
+$fn:"AsyncIoRing_submit_fsync"(&AsyncIoRing r, int64 fd, bool datasync, uint64 user_data) -> int64 {
+    $var: uint64 f <- 0;
+    $if (datasync) { f <- 1; }
+    $ret AsyncIoRing_submit_op(r, RING_OP_FSYNC, fd, 0, 0, 0, f, user_data);
+}
+
+$fn:"AsyncIoRing_submit_recv"(&AsyncIoRing r, int64 sock, &[uint8] dst, uint64 user_data) -> int64 {
+    $ret AsyncIoRing_submit_op(r, RING_OP_RECV, sock, dst.ptr as uint64, dst.len, 0, 0, user_data);
+}
+
+$fn:"AsyncIoRing_submit_send"(&AsyncIoRing r, int64 sock, str data, uint64 user_data) -> int64 {
+    $ret AsyncIoRing_submit_op(r, RING_OP_SEND, sock, data.ptr as uint64, data.len, 0, 0, user_data);
+}
+
+$fn:"AsyncIoRing_submit_accept"(&AsyncIoRing r, int64 sock, uint64 user_data) -> int64 {
+    $ret AsyncIoRing_submit_op(r, RING_OP_ACCEPT, sock, 0, 0, 0, 0, user_data);
+}
+
+$fn:"AsyncIoRing_submit_close"(&AsyncIoRing r, int64 fd, uint64 user_data) -> int64 {
+    $ret AsyncIoRing_submit_op(r, RING_OP_CLOSE, fd, 0, 0, 0, 0, user_data);
+}
+
+# a relative timeout: spec holds seconds and nanoseconds (two 8 byte words) and must stay valid until the completion
+$fn:"AsyncIoRing_submit_timeout"(&AsyncIoRing r, &[uint8] spec, uint64 nanos, uint64 user_data) -> int64 {
+    $if (spec.len < 16) { $ret IO_E_INVAL; }
+    io_store_u64(spec, 0, nanos / 1000000000);
+    io_store_u64(spec, 8, nanos % 1000000000);
+    $ret AsyncIoRing_submit_op(r, RING_OP_TIMEOUT, 0 - 1, spec.ptr as uint64, 1, 0, 0, user_data);
+}
+
+# AsyncIoRing_enter(&r, wait_for) : submits the queued entries and waits until wait_for completions exist; the number of entries the kernel consumed
+$fn:"AsyncIoRing_enter"(&AsyncIoRing r, uint64 wait_for) -> int64 {
+    $if (r.open == 0) { $ret IO_E_BADF; }
+    $var: uint64 flags <- 0;
+    $if (wait_for > 0) { flags <- RING_ENTER_GETEVENTS; }
+    $var: int64 n <- $sys_call(426, r.fd, r.pending, wait_for, flags, 0, 0);
+    $if (n > 0) { r.pending -= n as uint64; }
+    $ret n;
+}
+
+# AsyncIoRing_next_completion(&r, &user_data, &result, &flags) : 1 when a completion was consumed, 0 when the ring is empty
+$fn:"AsyncIoRing_next_completion"(&AsyncIoRing r, &uint64 user_data, &int64 result, &uint64 flags) -> int64 {
+    $if (r.open == 0) { $ret IO_E_BADF; }
+    $var: uint64 head <- io_load_u32(r.cq_ring, r.cq_head_at);
+    $fence(acquire);
+    $var: uint64 tail <- io_load_u32(r.cq_ring, r.cq_tail_at);
+    $if (head == tail) { $ret 0; }
+    $var: uint64 at <- r.cqes_at + (head & r.cq_mask) * RING_CQE_BYTES;
+    *user_data <- io_load_u64(r.cq_ring, at);
+    $var: uint64 raw <- io_load_u32(r.cq_ring, at + 8);
+    $if (raw >= 0x80000000) { *result <- (raw as int64) - 0x100000000; } $else { *result <- raw as int64; }
+    *flags <- io_load_u32(r.cq_ring, at + 12);
+    $fence(release);
+    io_store_u32(r.cq_ring, r.cq_head_at, (head + 1) & 0xFFFFFFFF);
+    $ret 1;
+}
+
+$export: $all;
