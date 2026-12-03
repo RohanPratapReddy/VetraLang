@@ -1,0 +1,357 @@
+# mem/smart.vtra : Unique, Shared, Weak and Pinned (std-mem-library section 4) over the Allocator interface, untyped.
+# A value is described by its size, its alignment and an optional drop function $fn(&uint8) that runs on the value in place (the $drop
+# of the doc). The handle structs are plain values; a handle must not be used after it was consumed (drop, into_raw, leak, into_inner).
+# Reference counts are plain integers: the atomic read-modify-write intrinsics do not exist yet, so Shared and Weak are correct for one
+$import: ../errors;
+$import: ./support;
+$import: ./interface;
+
+# ---- Unique -----------------------------------------------------------------------------------------------------------------------------
+
+$struct:Unique {
+    &uint8 raw_ptr;
+    uint64 size;
+    uint64 align;
+    &Allocator alloc;
+    $fn(&uint8) drop;
+}
+
+$fn:"Unique_nop_drop"(&uint8 p) {
+    $ret;
+}
+
+# Unique_new(u, alloc, size, align, drop) -> status: allocates the box; the value bytes are uninitialised (write through Unique_get)
+$fn:"Unique_new"(&Unique u, &Allocator alloc, uint64 size, uint64 align, $fn(&uint8) drop) -> int64 {
+    $var: &uint8 p <- 0;
+    $var: int64 st <- Allocator_allocate(alloc, size, align, &p);
+    $if (st != 0) {
+        $ret st;
+    }
+    u.raw_ptr <- p;
+    u.size <- size;
+    u.align <- align;
+    u.alloc <- alloc;
+    u.drop <- drop;
+    $ret MEM_OK;
+}
+
+$fn:"Unique_get"(&Unique u) -> &uint8 {
+    $ret u.raw_ptr;
+}
+
+$fn:"Unique_get_mut"(&Unique u) -> &uint8 {
+    $ret u.raw_ptr;
+}
+
+$fn:"Unique_is_live"(&Unique u) -> bool {
+    $ret u.raw_ptr != 0;
+}
+
+# Unique_into_raw(u) -> the pointer; u no longer owns it
+$fn:"Unique_into_raw"(&Unique u) -> &uint8 {
+    $var: &uint8 p <- u.raw_ptr;
+    u.raw_ptr <- 0;
+    $ret p;
+}
+
+# Unique_leak(u) -> the pointer, never freed (process lifetime singletons)
+$fn:"Unique_leak"(&Unique u) -> &uint8 {
+    $ret Unique_into_raw(u);
+}
+
+# Unique_from_raw(u, raw, alloc, size, align, drop): adopt a pointer that came from into_raw of the same allocator
+$fn:"Unique_from_raw"(&Unique u, &uint8 raw, &Allocator alloc, uint64 size, uint64 align, $fn(&uint8) drop) {
+    u.raw_ptr <- raw;
+    u.size <- size;
+    u.align <- align;
+    u.alloc <- alloc;
+    u.drop <- drop;
+    $ret;
+}
+
+# Unique_into_inner(u, dst): moves the value bytes to dst (size bytes) and frees the box without running the drop function
+$fn:"Unique_into_inner"(&Unique u, &uint8 dst) -> int64 {
+    $var: &uint8 p <- u.raw_ptr;
+    $if (p == 0) {
+        $ret MEM_E_FOREIGN;
+    }
+    memi_copy(dst, p, u.size);
+    u.raw_ptr <- 0;
+    $ret Allocator_deallocate(u.alloc, p, u.size, u.align);
+}
+
+# Unique_drop(u) -> status: runs the drop function once, then frees; a second call is a no-op
+$fn:"Unique_drop"(&Unique u) -> int64 {
+    $var: &uint8 p <- u.raw_ptr;
+    $if (p == 0) {
+        $ret MEM_OK;
+    }
+    u.raw_ptr <- 0;
+    u.drop(p);
+    $ret Allocator_deallocate(u.alloc, p, u.size, u.align);
+}
+
+# Unique_drop_secret(u) -> status: drop, then a wipe of the bytes before they are released (the block is zeroed, then freed)
+$fn:"Unique_drop_secret"(&Unique u) -> int64 {
+    $var: &uint8 p <- u.raw_ptr;
+    $if (p == 0) {
+        $ret MEM_OK;
+    }
+    u.raw_ptr <- 0;
+    u.drop(p);
+    memi_zero(p, u.size);
+    $ret Allocator_deallocate(u.alloc, p, u.size, u.align);
+}
+
+# ---- Shared and Weak ---------------------------------------------------------------------------------------------------------------------
+# One allocation: [strong: uint64][weak: uint64] then padding up to the value alignment, then the value. The weak count includes one
+# implicit weak held by all the strong references together; it is hidden from weak_count().
+
+$const: uint64 SHARED_HEADER <- 16;
+$const: uint64 SHARED_COUNT_LIMIT <- 0x7FFFFFFFFFFFFFFF;
+
+$struct:Shared {
+    &uint8 block;
+    uint64 offset;
+    uint64 size;
+    uint64 align;
+    &Allocator alloc;
+    $fn(&uint8) drop;
+}
+
+$struct:Weak {
+    &uint8 block;
+    uint64 offset;
+    uint64 size;
+    uint64 align;
+    &Allocator alloc;
+    $fn(&uint8) drop;
+}
+
+$fn:"Shared_block_bytes"(uint64 size, uint64 align, &uint64 offset, &uint64 total) -> bool {
+    $var: uint64 off <- SHARED_HEADER;
+    $if (align > off) {
+        off <- align;
+    }
+    $if (size > 0xFFFFFFFFFFFFFFFF - off) {
+        $ret false;
+    }
+    *offset <- off;
+    *total <- off + size;
+    $ret true;
+}
+
+$fn:"Shared_block_align"(uint64 align) -> uint64 {
+    $if (align > 16) {
+        $ret align;
+    }
+    $ret 16;
+}
+
+# Shared_new(s, alloc, size, align, drop) -> status: strong 1, weak 1 (the implicit one); the value bytes are uninitialised
+$fn:"Shared_new"(&Shared s, &Allocator alloc, uint64 size, uint64 align, $fn(&uint8) drop) -> int64 {
+    $var: uint64 off <- 0;
+    $var: uint64 total <- 0;
+    $var: &uint8 blk <- 0;
+    $var: int64 st <- 0;
+    $if (!memi_is_pow2(align) || !Shared_block_bytes(size, align, &off, &total)) {
+        $ret MEM_E_ALIGN;
+    }
+    st <- Allocator_allocate(alloc, total, Shared_block_align(align), &blk);
+    $if (st != 0) {
+        $ret st;
+    }
+    memi_store64(blk, 1);
+    memi_store64(blk + 8, 1);
+    s.block <- blk;
+    s.offset <- off;
+    s.size <- size;
+    s.align <- align;
+    s.alloc <- alloc;
+    s.drop <- drop;
+    $ret MEM_OK;
+}
+
+$fn:"Shared_value"(&Shared s) -> &uint8 {
+    $ret s.block + s.offset;
+}
+
+$fn:"Weak_value"(&Weak w) -> &uint8 {
+    $ret w.block + w.offset;
+}
+
+$fn:"Shared_strong_count"(&Shared s) -> uint64 {
+    $ret memi_load64(s.block);
+}
+
+# weak_count excludes the implicit weak
+$fn:"Shared_weak_count"(&Shared s) -> uint64 {
+    $ret memi_load64(s.block + 8) - 1;
+}
+
+# Shared_clone(s, out) -> status: ERR_MEM_SHARED_REFCOUNT_OVERFLOW above 2^63 - 1 references; out is a second handle on the same block
+$fn:"Shared_clone"(&Shared s, &Shared out) -> int64 {
+    $var: uint64 n <- memi_load64(s.block);
+    $if (n >= SHARED_COUNT_LIMIT) {
+        $ret MEM_E_REFCOUNT;
+    }
+    memi_store64(s.block, n + 1);
+    *out <- *s;
+    $ret MEM_OK;
+}
+
+$fn:"Shared_ptr_eq"(&Shared a, &Shared b) -> bool {
+    $ret a.block == b.block;
+}
+
+# Shared_downgrade(s, out): a weak handle; the weak count grows by one
+$fn:"Shared_downgrade"(&Shared s, &Weak out) {
+    memi_store64(s.block + 8, memi_load64(s.block + 8) + 1);
+    out.block <- s.block;
+    out.offset <- s.offset;
+    out.size <- s.size;
+    out.align <- s.align;
+    out.alloc <- s.alloc;
+    out.drop <- s.drop;
+    $ret;
+}
+
+# release one reference to the block (an explicit weak, or the implicit weak after the last strong dropped): the block is freed at zero
+$fn:"Shared_release_weak"(&uint8 block, &Allocator alloc, uint64 total, uint64 align) -> int64 {
+    $var: uint64 w <- memi_load64(block + 8) - 1;
+    memi_store64(block + 8, w);
+    $if (w == 0) {
+        $ret Allocator_deallocate(alloc, block, total, Shared_block_align(align));
+    }
+    $ret MEM_OK;
+}
+
+# Shared_drop(s) -> status: the last strong reference runs the drop function on the value, then releases the implicit weak
+$fn:"Shared_drop"(&Shared s) -> int64 {
+    $var: uint64 n <- memi_load64(s.block);
+    $var: uint64 total <- s.offset + s.size;
+    $var: &uint8 blk <- s.block;
+    $if (n == 0) {
+        $ret MEM_E_FOREIGN;
+    }
+    memi_store64(blk, n - 1);
+    $if (n == 1) {
+        s.drop(blk + s.offset);
+        $ret Shared_release_weak(blk, s.alloc, total, s.align);
+    }
+    $ret MEM_OK;
+}
+
+$fn:"Weak_clone"(&Weak w, &Weak out) {
+    memi_store64(w.block + 8, memi_load64(w.block + 8) + 1);
+    *out <- *w;
+    $ret;
+}
+
+$fn:"Weak_strong_count"(&Weak w) -> uint64 {
+    $ret memi_load64(w.block);
+}
+
+# Weak_upgrade(w, out) -> true and a new strong handle when the value is still alive; never resurrects a dropped value
+$fn:"Weak_upgrade"(&Weak w, &Shared out) -> bool {
+    $var: uint64 n <- memi_load64(w.block);
+    $if (n == 0 || n >= SHARED_COUNT_LIMIT) {
+        $ret false;
+    }
+    memi_store64(w.block, n + 1);
+    out.block <- w.block;
+    out.offset <- w.offset;
+    out.size <- w.size;
+    out.align <- w.align;
+    out.alloc <- w.alloc;
+    out.drop <- w.drop;
+    $ret true;
+}
+
+$fn:"Weak_drop"(&Weak w) -> int64 {
+    $ret Shared_release_weak(w.block, w.alloc, w.offset + w.size, w.align);
+}
+
+# Shared_get_mut(s) -> the value pointer only when this is the sole reference (strong 1 and no weak), else 0
+$fn:"Shared_get_mut"(&Shared s) -> &uint8 {
+    $if (memi_load64(s.block) == 1 && memi_load64(s.block + 8) == 1) {
+        $ret s.block + s.offset;
+    }
+    $ret 0;
+}
+
+# Shared_try_unwrap(s, dst) -> true when s was the sole strong reference: the value bytes moved to dst, the strong count is 0 and the
+# implicit weak is released (the block is freed when no weak handle remains); false leaves s untouched
+$fn:"Shared_try_unwrap"(&Shared s, &uint8 dst) -> bool {
+    $var: &uint8 blk <- s.block;
+    $if (memi_load64(blk) != 1) {
+        $ret false;
+    }
+    memi_copy(dst, blk + s.offset, s.size);
+    memi_store64(blk, 0);
+    Shared_release_weak(blk, s.alloc, s.offset + s.size, s.align);
+    $ret true;
+}
+
+# Shared_make_mut(s) -> status: clone on write. When the value is shared (another strong or a weak handle) the bytes are copied into a
+# new block and s is repointed (the old block loses one strong); afterwards s is the sole owner and Shared_value(s) may be written.
+$fn:"Shared_make_mut"(&Shared s) -> int64 {
+    $var: Shared fresh;
+    $var: int64 st <- 0;
+    $if (memi_load64(s.block) == 1 && memi_load64(s.block + 8) == 1) {
+        $ret MEM_OK;
+    }
+    st <- Shared_new(&fresh, s.alloc, s.size, s.align, s.drop);
+    $if (st != 0) {
+        $ret st;
+    }
+    memi_copy(Shared_value(&fresh), Shared_value(s), s.size);
+    st <- 0;
+    memi_store64(s.block, memi_load64(s.block) - 1);
+    $if (memi_load64(s.block) == 0) {
+        Shared_release_weak(s.block, s.alloc, s.offset + s.size, s.align);
+    }
+    *s <- fresh;
+    $ret MEM_OK;
+}
+
+# Shared_new_cyclic(s, alloc, size, align, drop, build) -> status. build(weak, slot) receives a weak handle to the block under
+# construction and the value storage; the strong count is 0 while it runs (upgrade fails) and becomes 1 afterwards.
+$fn:"Shared_new_cyclic"(&Shared s, &Allocator alloc, uint64 size, uint64 align, $fn(&Weak, &uint8) -> void build, $fn(&uint8) drop) -> int64 {
+    $var: int64 st <- Shared_new(s, alloc, size, align, drop);
+    $var: Weak w;
+    $if (st != 0) {
+        $ret st;
+    }
+    memi_store64(s.block, 0);
+    Shared_downgrade(s, &w);
+    build(&w, Shared_value(s));
+    memi_store64(s.block, 1);
+    memi_store64(s.block + 8, memi_load64(s.block + 8) - 1);
+    $ret MEM_OK;
+}
+
+# ---- Pinned: a box whose address never changes -----------------------------------------------------------------------------------------
+
+$struct:Pinned { Unique inner; }
+
+$fn:"Pinned_pin"(&Pinned p, &Allocator alloc, uint64 size, uint64 align, $fn(&uint8) drop) -> int64 {
+    $ret Unique_new(&p.inner, alloc, size, align, drop);
+}
+
+$fn:"Pinned_as_ref"(&Pinned p) -> &uint8 {
+    $ret p.inner.raw_ptr;
+}
+
+$fn:"Pinned_as_mut"(&Pinned p) -> &uint8 {
+    $ret p.inner.raw_ptr;
+}
+
+# Pinned_into_unpinned(p, dst) -> true: the value bytes move out (every value is Unpin at this rung, there is no self reference check)
+$fn:"Pinned_into_unpinned"(&Pinned p, &uint8 dst) -> bool {
+    $ret Unique_into_inner(&p.inner, dst) == 0;
+}
+
+$fn:"Pinned_drop"(&Pinned p) -> int64 {
+    $ret Unique_drop(&p.inner);
+}

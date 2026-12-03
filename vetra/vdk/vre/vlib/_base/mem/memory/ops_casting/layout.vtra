@@ -1,0 +1,160 @@
+# memory/ops_casting/layout.vtra : Layout, alignment helpers, offsets and the 16 bit slab pointers (std-memory-ops-and-casting-library 3).
+# size_of and align_of are the language intrinsics $sizeof and $alignof; a type's Layout is Layout_of($sizeof(T), $alignof(T)).
+$import: ./errors;
+$import: ./support;
+
+$const: uint64 LAYOUT_SIZE_MAX <- 0x7FFFFFFFFFFFFFFF;
+
+$struct:Layout {
+    uint64 size_bytes;
+    uint64 align_bytes;
+}
+
+# Layout_from_size_align(size, align, out) -> status: ERR_MEM_LAYOUT_INVALID when align is not a power of two or the size rounded up to
+# align exceeds isize::MAX
+$fn:"Layout_from_size_align"(uint64 size, uint64 align, &Layout out) -> int64 {
+    $if (!opsi_is_pow2(align)) {
+        $ret OPS_E_LAYOUT;
+    }
+    $if (size > LAYOUT_SIZE_MAX - (align - 1)) {
+        $ret OPS_E_LAYOUT;
+    }
+    out.size_bytes <- size;
+    out.align_bytes <- align;
+    $ret OPS_OK;
+}
+
+# Layout_of(size, align) -> the layout of a type whose size and alignment are known to be valid (Layout::new[T])
+$fn:"Layout_of"(uint64 size, uint64 align) -> Layout {
+    $var: Layout l;
+    l.size_bytes <- size;
+    l.align_bytes <- align;
+    $ret l;
+}
+
+$fn:"Layout_size"(&Layout l) -> uint64 {
+    $ret l.size_bytes;
+}
+
+$fn:"Layout_align"(&Layout l) -> uint64 {
+    $ret l.align_bytes;
+}
+
+# Layout_array(elem_size, elem_align, count, out) -> status: count elements with the padding of the element stride
+$fn:"Layout_array"(uint64 elem_size, uint64 elem_align, uint64 count, &Layout out) -> int64 {
+    $var: uint64 stride <- 0;
+    $var: uint64 total <- 0;
+    $if (!opsi_is_pow2(elem_align)) {
+        $ret OPS_E_LAYOUT;
+    }
+    stride <- (elem_size + elem_align - 1) & ~(elem_align - 1);
+    $if (stride < elem_size) {
+        $ret OPS_E_LAYOUT;
+    }
+    $if (stride != 0 && count > LAYOUT_SIZE_MAX // stride) {
+        $ret OPS_E_LAYOUT;
+    }
+    total <- stride * count;
+    $ret Layout_from_size_align(total, elem_align, out);
+}
+
+# Layout_extend(self, next, out, offset) -> status: the layout of self followed by next, and the offset of next in it
+$fn:"Layout_extend"(&Layout self, Layout next, &Layout out, &uint64 offset) -> int64 {
+    $var: uint64 off <- 0;
+    $var: uint64 align <- self.align_bytes;
+    $if (!opsi_is_pow2(next.align_bytes)) {
+        $ret OPS_E_LAYOUT;
+    }
+    $if (next.align_bytes > align) {
+        align <- next.align_bytes;
+    }
+    off <- (self.size_bytes + next.align_bytes - 1) & ~(next.align_bytes - 1);
+    $if (off < self.size_bytes || off > LAYOUT_SIZE_MAX - next.size_bytes) {
+        $ret OPS_E_LAYOUT;
+    }
+    *offset <- off;
+    $ret Layout_from_size_align(off + next.size_bytes, align, out);
+}
+
+$fn:"Layout_pad_to_align"(&Layout l) -> Layout {
+    $var: Layout r;
+    r.align_bytes <- l.align_bytes;
+    r.size_bytes <- (l.size_bytes + l.align_bytes - 1) & ~(l.align_bytes - 1);
+    $ret r;
+}
+
+# Layout_dangling(l) -> the non null, never dereferenceable address that equals the alignment
+$fn:"Layout_dangling"(&Layout l) -> &uint8 {
+    $ret l.align_bytes as &uint8;
+}
+
+# stride_of(size, align): size rounded up to the alignment
+$fn:"stride_of"(uint64 size, uint64 align) -> uint64 {
+    $ret (size + align - 1) & ~(align - 1);
+}
+
+# align_up(addr, align, out) -> status: ERR_MEM_ALIGNMENT for an align that is not a power of two or when the result would wrap
+$fn:"align_up"(uint64 addr, uint64 align, &uint64 out) -> int64 {
+    $var: uint64 pad <- 0;
+    $if (!opsi_is_pow2(align)) {
+        $ret OPS_E_ALIGNMENT;
+    }
+    pad <- (align - (addr & (align - 1))) & (align - 1);
+    $if (pad > 0xFFFFFFFFFFFFFFFF - addr) {
+        $ret OPS_E_ALIGNMENT;
+    }
+    *out <- addr + pad;
+    $ret OPS_OK;
+}
+
+$fn:"align_down"(uint64 addr, uint64 align, &uint64 out) -> int64 {
+    $if (!opsi_is_pow2(align)) {
+        $ret OPS_E_ALIGNMENT;
+    }
+    *out <- addr & ~(align - 1);
+    $ret OPS_OK;
+}
+
+$fn:"is_aligned_to"(uint64 addr, uint64 align) -> bool {
+    $ret opsi_is_pow2(align) && (addr & (align - 1)) == 0;
+}
+
+# align_offset(ptr, target_align) -> the number of bytes to add to ptr to reach target_align; 0xFFFFFFFFFFFFFFFF when target_align is invalid
+$fn:"align_offset"(&uint8 ptr, uint64 target_align) -> uint64 {
+    $if (!opsi_is_pow2(target_align)) {
+        $ret 0xFFFFFFFFFFFFFFFF;
+    }
+    $ret (target_align - ((ptr as uint64) & (target_align - 1))) & (target_align - 1);
+}
+
+# assume_aligned(ptr, n, out) -> status: ERR_MEM_ALIGNMENT unless ptr is a multiple of n (a power of two); *out is ptr
+$fn:"assume_aligned"(&uint8 ptr, uint64 n, &&uint8 out) -> int64 {
+    $if (!is_aligned_to(ptr as uint64, n)) {
+        $ret OPS_E_ALIGNMENT;
+    }
+    *out <- ptr;
+    $ret OPS_OK;
+}
+
+# launder(p): the identity (the bootstrap compiler caches no placement aliases)
+$fn:"launder"(&uint8 p) -> &uint8 {
+    $ret p;
+}
+
+# container_of(field_ptr, field_offset) -> the address of the enclosing struct; the offset is passed (offset_of needs reflection)
+$fn:"container_of"(&uint8 field_ptr, uint64 field_offset) -> &uint8 {
+    $ret field_ptr - field_offset;
+}
+
+# tny_ptr_narrow(full_addr, slab_base, out) -> status: the 16 bit offset of an address inside the 64 KiB slab at slab_base
+$fn:"tny_ptr_narrow"(uint64 full_addr, uint64 slab_base_64k, &uint64 out) -> int64 {
+    $if ((slab_base_64k & 0xFFFF) != 0 || full_addr < slab_base_64k || full_addr - slab_base_64k > 0xFFFF) {
+        $ret OPS_E_RANGE;
+    }
+    *out <- full_addr - slab_base_64k;
+    $ret OPS_OK;
+}
+
+$fn:"tny_ptr_widen"(uint16 compact_offset, uint64 slab_base_64k) -> uint64 {
+    $ret slab_base_64k + (compact_offset as uint64);
+}

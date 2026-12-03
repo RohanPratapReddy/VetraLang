@@ -1,0 +1,165 @@
+# memory/resources/newops.vtra : the <new> surface, std::align, relocation and the scoped allocator adaptor
+# (std-memory-resources-library sections 2.5, 3 and 5.1). allocate_raw uses the default resource and the new-handler protocol. launder,
+# construct_at, destroy_at, destroy_n, uninitialized_* and assume_aligned are defined once, in memory_ops_casting (layout, bulk), and are
+# available to every user of this module through the imports below.
+$import: ../../allocation;
+$import: ./errors;
+$import: ./resource;
+$import: ../ops_casting/layout;
+$import: ../ops_casting/bulk;
+
+$const: uint64 hardware_destructive_interference_size <- 64;
+$const: uint64 hardware_constructive_interference_size <- 64;
+
+$struct:AlignVal { uint64 align_bytes; }
+$struct:NoThrow { uint64 unused; }
+$struct:BadAlloc { str message; uint64 requested_bytes; uint64 requested_align; }
+$struct:BadArrayNewLength { str message; uint64 element_count; uint64 element_size; }
+
+$fn:"AlignVal_default"() -> AlignVal {
+    $var: AlignVal a;
+    a.align_bytes <- 16;
+    $ret a;
+}
+
+# the new handler: a function returning the NewHandlerAction value (0 Retry, 1 GiveUp); none installed at start
+$struct:NewHandlerSlot {
+    $fn() -> uint64 handler;
+    bool installed;
+}
+
+$static: NewHandlerSlot memres_new_handler;
+
+# set_new_handler(h) -> true when a previous handler existed (get_new_handler_installed); h 0 is not representable, use clear_new_handler
+$fn:"set_new_handler"($fn() -> uint64 handler) -> bool {
+    $var: bool had <- memres_new_handler.installed;
+    memres_new_handler.handler <- handler;
+    memres_new_handler.installed <- true;
+    $ret had;
+}
+
+$fn:"clear_new_handler"() {
+    memres_new_handler.installed <- false;
+    $ret;
+}
+
+$fn:"get_new_handler_installed"() -> bool {
+    $ret memres_new_handler.installed;
+}
+
+# allocate_raw(bytes, alignment, out) -> status. On exhaustion the new handler runs in a loop: Retry tries again (at most 8 times, then
+# ERR_MEMRES_NEW_HANDLER_LIVELOCK), GiveUp or no handler ends with ERR_MEMRES_BAD_ALLOC.
+$fn:"allocate_raw"(uint64 bytes, uint64 alignment, &&uint8 out) -> int64 {
+    $var: int64 st <- 0;
+    $var: uint64 tries <- 0;
+    $var: uint64 action <- 0;
+    $loop {
+        st <- MemoryResource_allocate(get_default_resource(), bytes, alignment, out);
+        $if (st != MEMRES_E_BAD_ALLOC) {
+            $ret st;
+        }
+        $if (!memres_new_handler.installed) {
+            $ret st;
+        }
+        action <- memres_new_handler.handler();
+        $if (action != 0) {
+            $ret st;
+        }
+        tries += 1;
+        $if (tries > 8) {
+            $ret MEMRES_E_LIVELOCK;
+        }
+    }
+    $ret st;
+}
+
+# allocate_raw_nothrow(bytes) -> the address or 0 on failure; the new handler is not invoked
+$fn:"allocate_raw_nothrow"(uint64 bytes) -> &uint8 {
+    $var: &uint8 p <- 0;
+    $if (MemoryResource_allocate(get_default_resource(), bytes, 16, &p) != 0) {
+        $ret 0;
+    }
+    $ret p;
+}
+
+# allocate_array(count, elem_size, elem_align, out) -> status: checked count * elem_size (ERR_MEMRES_BAD_ARRAY_NEW_LENGTH)
+$fn:"allocate_array"(uint64 count, uint64 elem_size, uint64 elem_align, &&uint8 out) -> int64 {
+    $var: uint64 total <- 0;
+    $if (elem_size != 0 && count > 0xFFFFFFFFFFFFFFFF // elem_size) {
+        $ret MEMRES_E_ARRAY_LENGTH;
+    }
+    total <- count * elem_size;
+    $ret allocate_raw(total, elem_align, out);
+}
+
+$fn:"deallocate_raw"(&uint8 ptr, uint64 bytes, uint64 alignment) -> int64 {
+    $ret MemoryResource_deallocate(get_default_resource(), ptr, bytes, alignment);
+}
+
+$fn:"deallocate_raw_sized"(&uint8 ptr, uint64 bytes) -> int64 {
+    $ret MemoryResource_deallocate(get_default_resource(), ptr, bytes, 16);
+}
+
+# align(alignment, size, ptr, space) -> the aligned address, or 0 when size does not fit in space after padding; ptr and space change only on success
+$fn:"align"(uint64 alignment, uint64 size, &&uint8 ptr, &uint64 space) -> &uint8 {
+    $var: uint64 pad <- 0;
+    $if (!memres_is_pow2(alignment)) {
+        $ret 0;
+    }
+    pad <- ((alignment - ((*ptr) as uint64 & (alignment - 1))) & (alignment - 1));
+    $if (pad > *space || size > *space - pad) {
+        $ret 0;
+    }
+    *ptr <- (*ptr) + pad;
+    *space <- *space - pad;
+    $ret *ptr;
+}
+
+# uninitialized_relocate(src, n, elem_size, dst): a bitwise move of n elements (trivially relocatable types); the ranges may overlap
+$fn:"uninitialized_relocate"(&uint8 src, uint64 n, uint64 elem_size, &uint8 dst) {
+    memi_copy(dst, src, n * elem_size);
+    $ret;
+}
+
+# ---- ScopedAllocatorAdaptor: a chain of allocators; the outermost allocates the element storage, inner_allocator peels one level and the
+# last level repeats itself ------------------------------------------------------------------------------------------------------------
+
+$struct:ScopedAllocatorAdaptor {
+    &MemoryResource outer;
+    &ScopedAllocatorAdaptor inner;
+}
+
+# ScopedAllocatorAdaptor_new(s, outer, inner): inner 0 makes the last level
+$fn:"ScopedAllocatorAdaptor_new"(&ScopedAllocatorAdaptor s, &MemoryResource outer, &ScopedAllocatorAdaptor inner) {
+    s.outer <- outer;
+    s.inner <- inner;
+    $ret;
+}
+
+$fn:"ScopedAllocatorAdaptor_outer_allocator"(&ScopedAllocatorAdaptor s) -> &MemoryResource {
+    $ret s.outer;
+}
+
+$fn:"ScopedAllocatorAdaptor_inner_allocator"(&ScopedAllocatorAdaptor s) -> &ScopedAllocatorAdaptor {
+    $if (s.inner == 0) {
+        $ret s;
+    }
+    $ret s.inner;
+}
+
+$fn:"ScopedAllocatorAdaptor_allocate"(&ScopedAllocatorAdaptor s, uint64 n, &&uint8 out) -> int64 {
+    $ret MemoryResource_allocate(s.outer, n, 8, out);
+}
+
+$fn:"ScopedAllocatorAdaptor_deallocate"(&ScopedAllocatorAdaptor s, &uint8 p, uint64 n) -> int64 {
+    $ret MemoryResource_deallocate(s.outer, p, n, 8);
+}
+
+# nothrow: the tag value of allocate_raw_nothrow (the function takes no tag argument at this rung; the name is kept for porting parity)
+$static: NoThrow nothrow;
+
+# get_new_handler(out) -> true when a handler is installed; *out is the slot (handler and flag)
+$fn:"get_new_handler"(&NewHandlerSlot out) -> bool {
+    *out <- memres_new_handler;
+    $ret memres_new_handler.installed;
+}

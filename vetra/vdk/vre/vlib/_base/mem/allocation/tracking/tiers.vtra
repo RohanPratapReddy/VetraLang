@@ -1,0 +1,58 @@
+# mem/tiers.vtra : the non dram tiers and the compressed store hook (docs/engines/vmem-compressed-succinct-store-note.md sections 2 and 7), plus the C heap reference rules of std-mem-library 11.7.
+# Tiers: MEM_TIER_CACHE 0, MEM_TIER_VRAM 1, MEM_TIER_DRAM 2, MEM_TIER_CXL 3, MEM_TIER_ZRAM 4, MEM_TIER_STORAGE 5.
+#   MemTier_available(t) -> bool            only dram exists on this host;  MemTier_check(t) -> status   0 for dram, MEM_E_TIER for the others, MEM_E_ALIGN for t above 5
+#   MemTier_cold(t) -> bool                 zram and storage hold cold pages;  MemTier_spill_target(t) -> uint64   the colder tier a full tier spills to (dram -> zram, cxl -> zram, zram -> storage, storage -> storage)
+#   $struct:CompressedStoreHook { kind lanes_width secret }   the registration record of a compressed store: kind 0 none, 1 frame of reference, 2 delta, 3 codebook, 4 bool bits, 5 columnar, 6 louds, 7 csr, 8 wavelet, 9 fm index
+#   MemCompress_check(&CompressedStoreHook h, uint64 tier) -> status   MEM_E_POLICY_VIOLATION (13972, the note's ERR_VMEM_POLICY_VIOLATION) for a secret allocation, tier checks as MemTier_check, MEM_E_ALIGN for a kind above 9
+#   MemCompress_register(&CompressedStoreHook h) -> status            declaration only: answers MEM_E_TIER until a backend registers (the engine vmem_succinct_store holds the codecs)
+# C heap reference (verified on glibc, 11.7):
+#   MemHeap_usable_size(uint64 req) -> uint64        24 up to 24, then 8 + 16k
+#   MemHeap_aligned_alloc_ok(uint64 align, uint64 size) -> bool     power of two alignment and size a multiple of it (the portable rule)
+#   MemHeap_posix_memalign_status(uint64 align) -> uint64          0, or 22 (EINVAL) for a non power of two or a multiple of eight violation
+#   MemHeap_uses_mmap(uint64 req) -> bool            chunk (request + 8 rounded to 16) at or above 131072
+$import: ../errors;
+$const: uint64 MEM_TIER_CACHE <- 0;
+$const: uint64 MEM_TIER_VRAM <- 1;
+$const: uint64 MEM_TIER_DRAM <- 2;
+$const: uint64 MEM_TIER_CXL <- 3;
+$const: uint64 MEM_TIER_ZRAM <- 4;
+$const: uint64 MEM_TIER_STORAGE <- 5;
+$const: int64 MEM_E_POLICY_VIOLATION <- 13972;
+
+$struct:CompressedStoreHook { uint64 kind; uint64 lanes_width; bool secret; }
+
+$fn:"MemTier_available"(uint64 t) -> bool { $ret t == MEM_TIER_DRAM; }
+$fn:"MemTier_check"(uint64 t) -> int64 {
+    $if (t > MEM_TIER_STORAGE) { $ret MEM_E_ALIGN; }
+    $if (t != MEM_TIER_DRAM) { $ret MEM_E_TIER; }
+    $ret 0;
+}
+$fn:"MemTier_cold"(uint64 t) -> bool { $ret t >= MEM_TIER_ZRAM; }
+$fn:"MemTier_spill_target"(uint64 t) -> uint64 {
+    $if (t == MEM_TIER_STORAGE || t == MEM_TIER_ZRAM) { $ret MEM_TIER_STORAGE; }
+    $if (t == MEM_TIER_DRAM || t == MEM_TIER_CXL) { $ret MEM_TIER_ZRAM; }
+    $ret MEM_TIER_DRAM;
+}
+$fn:"MemCompress_check"(&CompressedStoreHook h, uint64 tier) -> int64 {
+    $if (h.secret) { $ret MEM_E_POLICY_VIOLATION; }
+    $if (h.kind > 9) { $ret MEM_E_ALIGN; }
+    $ret MemTier_check(tier);
+}
+$fn:"MemCompress_register"(&CompressedStoreHook h) -> int64 {
+    $if (h.secret) { $ret MEM_E_POLICY_VIOLATION; }
+    $ret MEM_E_TIER;
+}
+
+$fn:"MemHeap_usable_size"(uint64 req) -> uint64 {
+    $if (req <= 24) { $ret 24; }
+    $ret 8 + ((req - 8 + 15) // 16) * 16;
+}
+$fn:"MemHeap_aligned_alloc_ok"(uint64 align, uint64 size) -> bool {
+    $if (align == 0 || (align & (align - 1)) != 0) { $ret false; }
+    $ret size % align == 0;
+}
+$fn:"MemHeap_posix_memalign_status"(uint64 align) -> uint64 {
+    $if (align == 0 || (align & (align - 1)) != 0 || align % 8 != 0) { $ret 22; }
+    $ret 0;
+}
+$fn:"MemHeap_uses_mmap"(uint64 req) -> bool { $ret ((req + 8 + 15) // 16) * 16 >= 131072; }

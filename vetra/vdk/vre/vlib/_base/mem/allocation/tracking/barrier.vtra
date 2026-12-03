@@ -1,0 +1,117 @@
+# mem/barrier.vtra : fences, cache controls and DMA descriptors (std-mem-library sections 5 and 6).
+# The system interface has no fence, cache or lock instructions yet (compiler_requests.table): the functions below keep the documented
+# names and are exact for what the target guarantees without them. On x86-64 (total store order) the acquire and release fences are
+# compiler barriers only, which the bootstrap compiler needs no code for (it never reorders memory operations); cache line flush,
+# write-back and prefetch change no observable value, so they are hints that do nothing here; memory_fence_full would be an mfence and is
+# compiler_fence and spin_loop_hint are defined once, in sync/orders (std-sync-library section 2.1), and imported here.
+$import: ../errors;
+$import: ../composition/support;
+$import: ../../../sync/primitives/base/orders;
+
+
+$fn:"memory_fence_acquire"() {
+    $ret;
+}
+
+$fn:"memory_fence_release"() {
+    $ret;
+}
+
+$fn:"memory_fence_full"() {
+    $ret;
+}
+
+$fn:"cache_line_flush"(&uint8 address) {
+    $ret;
+}
+
+$fn:"cache_line_writeback"(&uint8 address) {
+    $ret;
+}
+
+# cache_line_flush_range(address, len): the lines a range touches are ceil((address % line + len) / line); returns that count
+$fn:"cache_line_flush_range"(&uint8 address, uint64 len) -> uint64 {
+    $var: uint64 line <- cache_line_size();
+    $if (len == 0) {
+        $ret 0;
+    }
+    $ret ((address as uint64) % line + len + line - 1) // line;
+}
+
+$fn:"cache_line_prefetch"(&uint8 address, Locality locality) {
+    $ret;
+}
+
+$fn:"cache_line_size"() -> uint64 {
+    $ret 64;
+}
+
+# store_non_temporal(dst, value): a plain 64 bit store (the non temporal hint changes no value)
+$fn:"store_non_temporal"(&uint8 dst, uint64 value) {
+    memi_store64(dst, value);
+    $ret;
+}
+
+# ---- DMA descriptors (section 5). Locking pages needs system calls that do not exist at this rung: PageLockedBuffer_alloc reports the
+
+$struct:PageLockDescriptor {
+    uint64 virtual_address;
+    uint64 physical_bus_address;
+    uint64 size_bytes;
+    bool is_hugepage;
+    uint32 numa_node;
+    bool iommu_mapped;
+}
+
+$struct:SgEntry { uint64 bus_address; uint32 length; }
+
+$struct:PageLockedBuffer {
+    &uint8 memory_ptr;
+    PageLockDescriptor descriptor;
+}
+
+$fn:"PageLockedBuffer_alloc"(&PageLockedBuffer b, uint64 size_bytes, bool use_2mb_hugepages) -> int64 {
+    b.memory_ptr <- 0;
+    b.descriptor.virtual_address <- 0;
+    b.descriptor.physical_bus_address <- 0;
+    b.descriptor.size_bytes <- 0;
+    b.descriptor.is_hugepage <- false;
+    b.descriptor.numa_node <- 0;
+    b.descriptor.iommu_mapped <- false;
+    $ret MEM_E_LOCK;
+}
+
+# no bus address without a locked buffer
+$fn:"PageLockedBuffer_get_bus_address"(&PageLockedBuffer b, &uint64 out) -> int64 {
+    $ret MEM_E_BUS;
+}
+
+# x86-64 PCIe DMA is cache coherent: the sync calls have nothing to do
+$fn:"PageLockedBuffer_sync_for_device"(&PageLockedBuffer b, DmaDirection dir, uint64 offset, uint64 len) {
+    $ret;
+}
+
+$fn:"PageLockedBuffer_sync_for_cpu"(&PageLockedBuffer b, DmaDirection dir, uint64 offset, uint64 len) {
+    $ret;
+}
+
+$fn:"PageLockedBuffer_free"(&PageLockedBuffer b) {
+    b.memory_ptr <- 0;
+    $ret;
+}
+
+# HugePagePool: huge page reservation needs hugetlb system interfaces that do not exist at this rung; nothing can be reserved, so the pool
+# reports zero pages available and reserve returns 0 pages actually reserved (the documented partial result).
+$struct:HugePagePool { uint64 reserved; }
+
+$fn:"HugePagePool_reserve"(&HugePagePool pool, uint64 pages_2mb, uint32 numa_node) -> uint64 {
+    $ret 0;
+}
+
+$fn:"HugePagePool_available"(&HugePagePool pool, uint32 numa_node) -> uint64 {
+    $ret 0;
+}
+
+$fn:"HugePagePool_release"(&HugePagePool pool, uint64 pages_2mb) {
+    $ret;
+}

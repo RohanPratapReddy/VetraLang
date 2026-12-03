@@ -1,0 +1,74 @@
+# mem/errors.vtra : the error and kind enumerations of $stdlib::mem (std-mem-library sections 2 and 11.4).
+# Status convention of this module (language level 1c, no Result type yet): a function that can fail returns int64, 0 on success and
+# the registered code (13960..13971) on failure; a value result travels through an out parameter. At the generic rung the signatures
+
+$enum: MemError : uint16 {
+    ERR_MEM_INVALID_BUDDY_BOUNDS = 13960,
+    ERR_MEM_INVALID_ALIGNMENT = 13961,
+    ERR_MEM_ALLOCATOR_OUT_OF_MEMORY = 13962,
+    ERR_MEM_DMA_PAGE_LOCK_FAILED = 13963,
+    ERR_MEM_INVALID_STACK_MARKER = 13964,
+    ERR_MEM_DOUBLE_FREE_OR_FOREIGN_PTR = 13965,
+    ERR_MEM_SHARED_REFCOUNT_OVERFLOW = 13966,
+    ERR_MEM_DMA_BUS_ADDR_UNAVAILABLE = 13967,
+    ERR_MEM_HEAP_CORRUPTION = 13968,
+    ERR_MEM_LEAK_DETECTED = 13969,
+    ERR_MEM_TIER_UNAVAILABLE = 13970,
+    ERR_MEM_POOL_INTEGRITY = 13971
+}
+
+$enum: AllocatorKind : uint8 { Arena = 0, Slab = 1, Buddy = 2, Pool = 3, Stack = 4, Tlsf = 5, Fallback = 6, Stats = 7, Guarded = 8 }
+
+$enum: DmaDirection : uint8 { ToDevice = 0, FromDevice = 1, Bidirectional = 2 }
+$enum: DmaCoherence : uint8 { Coherent = 0, Streaming = 1 }
+$enum: Locality : uint8 { NonTemporal = 0, L3 = 1, L2 = 2, L1 = 3 }
+
+$const: int64 MEM_OK <- 0;
+$const: int64 MEM_E_BUDDY_BOUNDS <- MemError::ERR_MEM_INVALID_BUDDY_BOUNDS as int64;
+$const: int64 MEM_E_ALIGN <- MemError::ERR_MEM_INVALID_ALIGNMENT as int64;
+$const: int64 MEM_E_OOM <- MemError::ERR_MEM_ALLOCATOR_OUT_OF_MEMORY as int64;
+$const: int64 MEM_E_LOCK <- MemError::ERR_MEM_DMA_PAGE_LOCK_FAILED as int64;
+$const: int64 MEM_E_MARKER <- MemError::ERR_MEM_INVALID_STACK_MARKER as int64;
+$const: int64 MEM_E_FOREIGN <- MemError::ERR_MEM_DOUBLE_FREE_OR_FOREIGN_PTR as int64;
+$const: int64 MEM_E_REFCOUNT <- MemError::ERR_MEM_SHARED_REFCOUNT_OVERFLOW as int64;
+$const: int64 MEM_E_BUS <- MemError::ERR_MEM_DMA_BUS_ADDR_UNAVAILABLE as int64;
+$const: int64 MEM_E_CORRUPT <- MemError::ERR_MEM_HEAP_CORRUPTION as int64;
+$const: int64 MEM_E_LEAK <- MemError::ERR_MEM_LEAK_DETECTED as int64;
+$const: int64 MEM_E_TIER <- MemError::ERR_MEM_TIER_UNAVAILABLE as int64;
+$const: int64 MEM_E_POOL <- MemError::ERR_MEM_POOL_INTEGRITY as int64;
+
+# MemError_name(code) -> the symbolic name of a registered code, "" for any other value
+$fn:"MemError_name"(int64 code) -> str {
+    $switch (code) {
+        $case 13960: { $ret "ERR_MEM_INVALID_BUDDY_BOUNDS"; }
+        $case 13961: { $ret "ERR_MEM_INVALID_ALIGNMENT"; }
+        $case 13962: { $ret "ERR_MEM_ALLOCATOR_OUT_OF_MEMORY"; }
+        $case 13963: { $ret "ERR_MEM_DMA_PAGE_LOCK_FAILED"; }
+        $case 13964: { $ret "ERR_MEM_INVALID_STACK_MARKER"; }
+        $case 13965: { $ret "ERR_MEM_DOUBLE_FREE_OR_FOREIGN_PTR"; }
+        $case 13966: { $ret "ERR_MEM_SHARED_REFCOUNT_OVERFLOW"; }
+        $case 13967: { $ret "ERR_MEM_DMA_BUS_ADDR_UNAVAILABLE"; }
+        $case 13968: { $ret "ERR_MEM_HEAP_CORRUPTION"; }
+        $case 13969: { $ret "ERR_MEM_LEAK_DETECTED"; }
+        $case 13970: { $ret "ERR_MEM_TIER_UNAVAILABLE"; }
+        $case 13971: { $ret "ERR_MEM_POOL_INTEGRITY"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+# MemError_legacy(code) -> the legacy ordinal name of section 11.4 ("ERR_MEM_001" ..), "" for a code that has none
+$fn:"MemError_legacy"(int64 code) -> str {
+    $switch (code) {
+        $case 13960: { $ret "ERR_MEM_001"; }
+        $case 13961: { $ret "ERR_MEM_002"; }
+        $case 13962: { $ret "ERR_MEM_003"; }
+        $case 13963: { $ret "ERR_MEM_004"; }
+        $case 13964: { $ret "ERR_MEM_005"; }
+        $case 13965: { $ret "ERR_MEM_006"; }
+        $case 13966: { $ret "ERR_MEM_007"; }
+        $case 13967: { $ret "ERR_MEM_008"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}

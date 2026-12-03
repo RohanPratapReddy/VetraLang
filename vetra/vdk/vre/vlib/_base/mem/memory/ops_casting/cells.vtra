@@ -1,0 +1,282 @@
+# memory/ops_casting/cells.vtra : checked interior mutability, borrow splitting and sanitizer hooks (std-memory-ops-and-casting-library 6).
+# RefCell, OnceCell and LazyCell are untyped over caller storage (pointer and size); the scalar Cell lives in scalars (stamped).
+# Borrow guards are explicit values that must be released (Ref_drop, RefMut_drop): the RAII drop of the doc written out.
+$import: ./errors;
+$import: ./support;
+$import: ./bulk;
+$import: ../../allocation/composition/interface;
+
+# ---- RefCell ---------------------------------------------------------------------------------------------------------------------------
+$struct:RefCell {
+    &uint8 data;
+    uint64 size;
+    uint64 readers;
+    bool writer;
+}
+
+$struct:Ref { &RefCell cell; &uint8 ptr; }
+$struct:RefMut { &RefCell cell; &uint8 ptr; }
+
+$fn:"RefCell_new"(&RefCell c, &uint8 data, uint64 size) {
+    c.data <- data;
+    c.size <- size;
+    c.readers <- 0;
+    c.writer <- false;
+    $ret;
+}
+
+# RefCell_try_borrow(c, out, err) -> status: ERR_MEM_BORROW_CONFLICT when a mutable borrow is active (err.active_readers is filled)
+$fn:"RefCell_try_borrow"(&RefCell c, &Ref out, &BorrowError err) -> int64 {
+    $if (c.writer) {
+        err.active_readers <- c.readers;
+        $ret OPS_E_BORROW;
+    }
+    c.readers += 1;
+    out.cell <- c;
+    out.ptr <- c.data;
+    $ret OPS_OK;
+}
+
+# RefCell_try_borrow_mut(c, out, err) -> status: any active borrow, shared or mutable, is a conflict
+$fn:"RefCell_try_borrow_mut"(&RefCell c, &RefMut out, &BorrowMutError err) -> int64 {
+    $if (c.writer || c.readers != 0) {
+        err.writer_active <- c.writer;
+        err.active_readers <- c.readers;
+        $ret OPS_E_BORROW;
+    }
+    c.writer <- true;
+    out.cell <- c;
+    out.ptr <- c.data;
+    $ret OPS_OK;
+}
+
+# RefCell_borrow / RefCell_borrow_mut: the panicking forms
+$fn:"RefCell_borrow"(&RefCell c, &Ref out) {
+    $var: BorrowError e;
+    $if (RefCell_try_borrow(c, out, &e) != 0) {
+        $panic("RefCell: already mutably borrowed");
+    }
+    $ret;
+}
+
+$fn:"RefCell_borrow_mut"(&RefCell c, &RefMut out) {
+    $var: BorrowMutError e;
+    $if (RefCell_try_borrow_mut(c, out, &e) != 0) {
+        $panic("RefCell: already borrowed");
+    }
+    $ret;
+}
+
+$fn:"Ref_drop"(&Ref r) {
+    $if (r.cell != 0 && r.cell.readers > 0) {
+        r.cell.readers -= 1;
+    }
+    r.cell <- 0;
+    $ret;
+}
+
+$fn:"RefMut_drop"(&RefMut r) {
+    $if (r.cell != 0) {
+        r.cell.writer <- false;
+    }
+    r.cell <- 0;
+    $ret;
+}
+
+$fn:"RefCell_borrow_state"(&RefCell c) -> int64 {
+    $if (c.writer) {
+        $ret 0 - 1;
+    }
+    $ret c.readers as int64;
+}
+
+# RefCell_replace(c, src): swaps the stored bytes with src (size bytes); the old value ends up in src. Panics when borrowed.
+$fn:"RefCell_replace"(&RefCell c, &uint8 src) {
+    $if (c.writer || c.readers != 0) {
+        $panic("RefCell: replace while borrowed");
+    }
+    mem_swap_nonoverlapping(c.data, src, c.size);
+    $ret;
+}
+
+# ---- OnceCell and LazyCell ---------------------------------------------------------------------------------------------------------------
+# state 0 empty, 1 initialising, 2 set
+$struct:OnceCell {
+    &uint8 data;
+    uint64 size;
+    uint64 state;
+}
+
+$fn:"OnceCell_new"(&OnceCell c, &uint8 data, uint64 size) {
+    c.data <- data;
+    c.size <- size;
+    c.state <- 0;
+    $ret;
+}
+
+# OnceCell_get(c) -> the value pointer, 0 while empty
+$fn:"OnceCell_get"(&OnceCell c) -> &uint8 {
+    $if (c.state == 2) {
+        $ret c.data;
+    }
+    $ret 0;
+}
+
+# OnceCell_set(c, val) -> true when the value was stored; false when the cell was already set (val is untouched, the caller keeps it)
+$fn:"OnceCell_set"(&OnceCell c, &uint8 val) -> bool {
+    $if (c.state != 0) {
+        $ret false;
+    }
+    mem_move(c.data, val, c.size);
+    c.state <- 2;
+    $ret true;
+}
+
+# OnceCell_get_or_try_init(c, init, out) -> status. init(slot) -> int64 fills the storage and returns 0, or a status that is passed on
+# and leaves the cell empty. A re-entrant call from inside init is ERR_MEM_ONCE_REENTRANT.
+$fn:"OnceCell_get_or_try_init"(&OnceCell c, $fn(&uint8) -> int64 init, &&uint8 out) -> int64 {
+    $var: int64 st <- 0;
+    $if (c.state == 2) {
+        *out <- c.data;
+        $ret OPS_OK;
+    }
+    $if (c.state == 1) {
+        $ret OPS_E_ONCE;
+    }
+    c.state <- 1;
+    st <- init(c.data);
+    $if (st != 0) {
+        c.state <- 0;
+        $ret st;
+    }
+    c.state <- 2;
+    *out <- c.data;
+    $ret OPS_OK;
+}
+
+# OnceCell_get_or_init(c, init) -> the value pointer; a re-entrant call panics
+$fn:"OnceCell_get_or_init"(&OnceCell c, $fn(&uint8) -> int64 init) -> &uint8 {
+    $var: &uint8 p <- 0;
+    $if (OnceCell_get_or_try_init(c, init, &p) != 0) {
+        $panic("OnceCell: initialiser failed or re-entered");
+    }
+    $ret p;
+}
+
+$fn:"OnceCell_take"(&OnceCell c, &uint8 dst) -> bool {
+    $if (c.state != 2) {
+        $ret false;
+    }
+    mem_move(dst, c.data, c.size);
+    c.state <- 0;
+    $ret true;
+}
+
+$struct:LazyCell {
+    OnceCell cell;
+    $fn(&uint8) -> int64 init;
+    bool failed;
+}
+
+$fn:"LazyCell_new"(&LazyCell l, &uint8 data, uint64 size, $fn(&uint8) -> int64 init) {
+    OnceCell_new(&l.cell, data, size);
+    l.init <- init;
+    l.failed <- false;
+    $ret;
+}
+
+# LazyCell_force(l) -> the value pointer; an initialiser that failed poisons the cell and later forces panic
+$fn:"LazyCell_force"(&LazyCell l) -> &uint8 {
+    $var: &uint8 p <- 0;
+    $if (l.failed) {
+        $panic("LazyCell: poisoned by a failed initialiser");
+    }
+    $if (OnceCell_get_or_try_init(&l.cell, l.init, &p) != 0) {
+        l.failed <- true;
+        $panic("LazyCell: initialiser failed or re-entered");
+    }
+    $ret p;
+}
+
+$fn:"LazyCell_get"(&LazyCell l) -> &uint8 {
+    $ret OnceCell_get(&l.cell);
+}
+
+# ---- disjoint borrows ------------------------------------------------------------------------------------------------------------------
+
+$struct:SplitPair {
+    &uint8 a_ptr;
+    uint64 a_len;
+    &uint8 b_ptr;
+    uint64 b_len;
+}
+
+# split_at_mut(base, len, mid, out) -> status: [0, mid) and [mid, len); ERR_MEM_OUT_OF_RANGE for mid > len
+$fn:"split_at_mut"(&uint8 base, uint64 len, uint64 mid, &SplitPair out) -> int64 {
+    $if (mid > len) {
+        $ret OPS_E_RANGE;
+    }
+    out.a_ptr <- base;
+    out.a_len <- mid;
+    out.b_ptr <- base + mid;
+    out.b_len <- len - mid;
+    $ret OPS_OK;
+}
+
+# split_disjoint_mut(base, count, elem_size, idx_a, idx_b, pa, pb) -> status: ERR_MEM_INVALID_ARGUMENT for equal indices,
+# ERR_MEM_OUT_OF_RANGE for an index at or above count; *pa and *pb are the element addresses
+$fn:"split_disjoint_mut"(&uint8 base, uint64 count, uint64 elem_size, uint64 idx_a, uint64 idx_b, &&uint8 pa, &&uint8 pb) -> int64 {
+    $if (idx_a == idx_b) {
+        $ret OPS_E_ARGUMENT;
+    }
+    $if (idx_a >= count || idx_b >= count) {
+        $ret OPS_E_RANGE;
+    }
+    *pa <- base + idx_a * elem_size;
+    *pb <- base + idx_b * elem_size;
+    $ret OPS_OK;
+}
+
+# ---- sanitizer and leak hooks (no-ops while the sanitizers are off, which is the only mode at this rung) --------------------------------
+
+$fn:"asan_poison_region"(&[uint8] dead_region) {
+    $ret;
+}
+
+$fn:"asan_unpoison_region"(&[uint8] live_region) {
+    $ret;
+}
+
+$fn:"asan_region_is_poisoned"(&[uint8] region, &uint64 first) -> bool {
+    $ret false;
+}
+
+$fn:"guard_page_probe"(uint64 stack_headroom_bytes) -> bool {
+    $ret true;
+}
+
+# mem_poison_pattern(dst, pattern): fills freed or uninitialised memory with a 0xDD / 0xCD style pattern
+$fn:"mem_poison_pattern"(&[uint8] dst, uint8 pattern) {
+    mem_set_explicit(dst, pattern);
+    $ret;
+}
+
+# LeakSnapshot over an Allocator of $std::mem: capture and delta_bytes
+$struct:LeakSnapshot {
+    uint64 live_allocations;
+    uint64 live_bytes;
+}
+
+$fn:"LeakSnapshot_capture"(&Allocator a) -> LeakSnapshot {
+    $var: LeakSnapshot s;
+    $var: AllocStats st;
+    Allocator_stats(a, &st);
+    s.live_allocations <- st.live_objects;
+    s.live_bytes <- st.bytes_in_use;
+    $ret s;
+}
+
+# LeakSnapshot_delta_bytes(now, baseline) -> signed difference of live bytes
+$fn:"LeakSnapshot_delta_bytes"(&LeakSnapshot now, &LeakSnapshot baseline) -> int64 {
+    $ret (now.live_bytes as int64) - (baseline.live_bytes as int64);
+}
