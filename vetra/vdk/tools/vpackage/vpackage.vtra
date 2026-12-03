@@ -8,14 +8,19 @@ $lang: 6;
 #   vpackage tree
 #   vpackage verify
 #   vpackage publish [--key=<hex> --signature=<hex>]    into the folder registry; without a signature it prints the text to sign and writes nothing
+#   vpackage snapshot <name> [--key=<hex> --signature=<hex>]   signs the index of a package (printed first, written when the signature holds)
+#   vpackage yank <name> <version>   unyank <name> <version>   withdraws a version of the folder registry, or takes that back
+#   vpackage search <text>   info <name>                        listings of the folder registry; they verify nothing
+# A trust file may restrict a key to names and may name index keys (registry.vtra). sync records accepted snapshots in pkg.seen beside
+# pkg.lock; keep that file, it is what refuses an older index. The verifier is named on the command line only.
 # Options: --project=<folder>  --registry=[<name>=]<folder>  --trust=<file>  --verifier=<compiler>  --cache=<folder>
 # Exit: 0 done, 2 usage, 3 manifest, resolution or lock, 8 registry, signature, checksum or archive.
-# Built with --profile=release (see tool_support/digest.vtra).
 # ============================================================================
 
 $import: ../tool_support/digest::*;
 $import: ../tool_support/host_io::*;
 $import: ../var/archive::*;
+$import: ./maintain::*;
 $import: ./manifest::*;
 $import: ./registry::*;
 $import: ./resolve::*;
@@ -47,7 +52,7 @@ $fn: vp_usage(why: str) -> int64 {
     $if (why.length > 0) {
         h_err("vpackage: " + why + "\n");
     }
-    h_err("usage: vpackage new|init|check|sync|tree|verify|publish [--project=F] [--registry=[N=]F] [--trust=F] [--verifier=COMPILER] [--cache=F] [--locked|--frozen] [--name=N] [--lib] [--publish] [--key=HEX --signature=HEX]\n");
+    h_err("usage: vpackage new|init|check|sync|tree|verify|publish|snapshot|yank|unyank|search|info [--project=F] [--registry=[N=]F] [--trust=F] [--verifier=COMPILER] [--cache=F] [--locked|--frozen] [--name=N] [--lib] [--publish] [--key=HEX --signature=HEX]\n");
     $ret 2;
 }
 
@@ -170,6 +175,68 @@ $fn: vp_publish_rules(m: &Manifest) -> str {
     $ret "";
 }
 
+$fn: vp_seen_path(o: &Options) -> str {
+    $ret h_join(o.project, "pkg.seen");
+}
+# the lines of pkg.seen, and its text as it was read
+$fn: vp_read_seen(o: &Options, seen: &mut $list[str], text: &mut str) -> str {
+    $if (h_stat(vp_seen_path(o)).kind == H_MISSING) {
+        $ret "";
+    }
+    $var: $list[uint8] bytes <- [];
+    $if (h_read_file(vp_seen_path(o), 1048576, &mut bytes) != H_READ_OK) {
+        $ret "ERR_PKG_010: cannot read pkg.seen";
+    }
+    *text <- h_str_range(&bytes, 0, bytes.len());
+    $var: $list[str] lines <- h_split(h_str_range(&bytes, 0, bytes.len()), 10);
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $if (lines[i].length > 0) {
+            seen.push(lines[i]);
+        }
+        i <- i + 1;
+    }
+    $ret "";
+}
+$fn: vp_write_seen(o: &Options, seen: &$list[str], before: str) -> str {
+    $var: $list[uint8] bytes <- [];
+    $var: uint64 i <- 0;
+    $while (i < seen.len()) {
+        h_push_str(&mut bytes, seen[i] + "\n");
+        i <- i + 1;
+    }
+    $if (bytes.len() == 0 || h_str_range(&bytes, 0, bytes.len()) == before) {
+        $ret "";
+    }
+    $if (!h_write_atomic(vp_seen_path(o), &bytes, 420)) {
+        $ret "cannot write pkg.seen";
+    }
+    $ret "";
+}
+
+# the commands of a folder registry that take names
+$fn: vp_registry_command(o: &Options, command: str) -> str {
+    $var: Resolution res <- rs_new();
+    $var: str fault <- vp_registries(o, &mut res);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: str folder <- rs_registry_folder(&res, "default");
+    $if (folder.length == 0) {
+        $ret "ERR_PKG_009: " + command + " needs --registry=<folder>";
+    }
+    $if (command == "snapshot") {
+        $ret mn_snapshot(folder, o.words[1], o.key, o.signature, o.verifier);
+    }
+    $if (command == "search") {
+        $ret mn_search(folder, o.words[1]);
+    }
+    $if (command == "info") {
+        $ret mn_info(folder, o.words[1]);
+    }
+    $ret mn_yank(folder, o.words[1], o.words[2], command == "yank");
+}
+
 $fn: vp_lock_path(o: &Options) -> str {
     $ret h_join(o.project, "pkg.lock");
 }
@@ -200,6 +267,21 @@ $fn: vp_sync(o: &Options) -> str {
             $ret "ERR_PKG_007: --locked and there is no pkg.lock";
         }
     }
+    $if (!h_mkdir_all(o.cache)) {
+        $ret "cannot make the cache folder " + o.cache;
+    }
+    res.trust <- rg_trust_new(o.verifier, h_join(o.cache, "work"));
+    $if (o.trust.length > 0) {
+        fault <- rg_load_trust(o.trust, &mut res.trust);
+        $if (fault.length > 0) {
+            $ret "ERR_PKG_010: " + fault;
+        }
+    }
+    $var: str accepted <- "";
+    fault <- vp_read_seen(o, &mut res.seen, &mut accepted);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
     fault <- rs_resolve(&mut res, o.project, &m);
     $if (fault.length > 0) {
         $ret fault;
@@ -212,16 +294,9 @@ $fn: vp_sync(o: &Options) -> str {
     $if (!h_mkdir_all(o.cache)) {
         $ret "cannot make the cache folder " + o.cache;
     }
-    $var: $list[str] keys <- [];
-    $if (o.trust.length > 0) {
-        fault <- rg_load_trust(o.trust, &mut keys);
-        $if (fault.length > 0) {
-            $ret "ERR_PKG_010: " + fault;
-        }
-    }
-    $var: Trust trust <- Trust { verifier: o.verifier, keys: keys, scratch: h_join(o.cache, "work") };
     $var: uint64 i <- 0;
     $var: uint64 count <- 0;
+    $var: uint64 registry <- 0;
     $while (i < res.packages.len()) {
         $var: Package p <- res.packages[i];
         i <- i + 1;
@@ -230,7 +305,8 @@ $fn: vp_sync(o: &Options) -> str {
         }
         count <- count + 1;
         $if (p.local == 0) {
-            fault <- rs_fetch(&res, &p, &trust, o.cache);
+            registry <- registry + 1;
+            fault <- rs_fetch(&res, &p, &res.trust, o.cache);
             $if (fault.length > 0) {
                 $ret fault;
             }
@@ -241,6 +317,13 @@ $fn: vp_sync(o: &Options) -> str {
         $if (!h_write_atomic(vp_lock_path(o), &bytes, 420)) {
             $ret "cannot write pkg.lock";
         }
+    }
+    fault <- vp_write_seen(o, &res.seen, accepted);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $if (res.trust.index_keys.len() == 0 && registry > 0) {
+        h_err("vpackage: warning: the trust file names no index key, so hidden or replayed versions of a registry cannot be noticed\n");
     }
     h_out("vpackage: " + str_from_u64(count) + " packages in the build list\n");
     $ret "";
@@ -384,8 +467,9 @@ $fn: vp_publish(o: &Options) -> str {
         h_out("archive " + checksum + "\nsign this text (Ed25519): " + message + "\nin hexadecimal: " + h_hex(message.data, message.length) + "\nnothing was written\n");
         $ret "";
     }
-    $var: $list[str] keys <- [o.key];
-    $var: Trust trust <- Trust { verifier: o.verifier, keys: keys, scratch: h_join(folder, "work") };
+    $var: Trust trust <- rg_trust_new(o.verifier, h_join(folder, "work"));
+    trust.keys.push(o.key);
+    trust.scopes.push("");
     $if (!h_mkdir_all(folder)) {
         $ret "cannot make the registry folder";
     }
@@ -419,7 +503,7 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] args <- h_args(argc, argv);
     $var: $list[str] registries <- [];
     $var: $list[str] words <- [];
-    $var: Options o <- Options { project: ".", cache: "", trust: "", verifier: h_env(argc, argv, "VETRA_VERIFIER"), name: "", key: "", signature: "", registries: registries, words: words, locked: 0, library: 0, publishing: 0 };
+    $var: Options o <- Options { project: ".", cache: "", trust: "", verifier: "", name: "", key: "", signature: "", registries: registries, words: words, locked: 0, library: 0, publishing: 0 };
     $var: str fault <- vp_options(&args, &mut o);
     $if (fault.length > 0) {
         $ret vp_usage(fault);
@@ -448,6 +532,20 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
         $if (fault.length > 0) {
             h_err("vpackage: " + fault + "\n");
             $ret 2;
+        }
+        $ret 0;
+    }
+    $if (command == "snapshot" || command == "search" || command == "info" || command == "yank" || command == "unyank") {
+        $var: uint64 wanted <- 2;
+        $if (command == "yank" || command == "unyank") {
+            wanted <- 3;
+        }
+        $if (o.words.len() != wanted) {
+            $ret vp_usage(command + " takes " + str_from_u64(wanted - 1) + " words");
+        }
+        fault <- vp_registry_command(&o, command);
+        $if (fault.length > 0) {
+            $ret vp_fail(fault);
         }
         $ret 0;
     }

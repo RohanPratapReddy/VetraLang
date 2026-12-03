@@ -47,6 +47,9 @@ $struct: Resolution {
     $list[Record] visited;
     $list[Registry] registries;
     $list[Locked] locked;
+    # the keys of the reader, and the lines of pkg.seen
+    Trust trust;
+    $list[str] seen;
 }
 
 $fn: rs_no_record() -> Record {
@@ -58,7 +61,8 @@ $fn: rs_new() -> Resolution {
     $var: $list[Record] v <- [];
     $var: $list[Registry] r <- [];
     $var: $list[Locked] l <- [];
-    $ret Resolution { packages: p, visited: v, registries: r, locked: l };
+    $var: $list[str] s <- [];
+    $ret Resolution { packages: p, visited: v, registries: r, locked: l, trust: rg_trust_new("", ""), seen: s };
 }
 $fn: rs_registry_folder(res: &Resolution, name: str) -> str {
     $var: uint64 i <- 0;
@@ -112,7 +116,7 @@ $fn: rs_pick(res: &mut Resolution, d: Dependency, out: &mut Record) -> str {
         $ret "ERR_PKG_009: no registry named " + label + " was given (--registry)";
     }
     $var: $list[Record] records <- [];
-    $var: str fault <- rg_load(folder, d.name, &mut records);
+    $var: str fault <- rg_load_trusted(folder, label, d.name, &res.trust, &mut res.seen, &mut records);
     $if (fault.length > 0) {
         $ret fault;
     }
@@ -196,7 +200,7 @@ $fn: rs_tree_hash(folder: str, out: &mut str) -> str {
 }
 # what is never part of a package
 $fn: rs_excluded() -> $list[str] {
-    $var: $list[str] l <- [".git", ".vetra", "target", "pkg.lock"];
+    $var: $list[str] l <- [".git", ".vetra", "target", "pkg.lock", "pkg.seen"];
     $ret l;
 }
 

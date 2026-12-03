@@ -1,0 +1,205 @@
+$lang: 6;
+# ============================================================================
+# maintain: work on a folder registry by its keeper and questions of a reader: signed index snapshots, withdrawal, listing.
+# Nothing here signs: a text is printed, and the signature that was made elsewhere is checked before anything is written.
+# Withdrawal changes the index file; a reader who trusts an index key notices it as authentic only through a new snapshot.
+# ============================================================================
+
+$import: ../tool_support/digest::*;
+$import: ../tool_support/host_io::*;
+$import: ./manifest::*;
+$import: ./registry::*;
+$import: ./version::*;
+
+$const: uint64 MN_MAX_NAMES <- 10000;
+
+# prints the text to sign for the next snapshot of a package, or writes the snapshot when its signature holds
+$fn: mn_snapshot(folder: str, name: str, key: str, signature: str, verifier: str) -> str {
+    $if (!mf_name_ok(name)) {
+        $ret "ERR_PKG_003: not a package name: " + name;
+    }
+    $var: $list[uint8] text <- [];
+    $var: str fault <- rg_read_index(folder, name, &mut text);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: $list[Record] records <- [];
+    fault <- rg_parse(&text, name, &mut records);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: int64 sequence <- 1;
+    $var: str path <- rg_snapshot_path(folder, name);
+    $if (h_stat(path).kind != H_MISSING) {
+        $var: Snapshot old <- Snapshot { sequence: 0, digest: "", key: "", signature: "" };
+        fault <- rg_read_snapshot(folder, name, &mut old);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+        sequence <- old.sequence + 1;
+    }
+    $var: str digest <- digest_sha256(&text);
+    $var: str message <- rg_snapshot_message(name, sequence, digest);
+    $if (signature.length == 0) {
+        h_out("index sha256:" + digest + " sequence " + str_from_i64(sequence) + "\nsign this text (Ed25519): " + message + "\nin hexadecimal: " + h_hex(message.data, message.length) + "\nnothing was written\n");
+        $ret "";
+    }
+    $var: Trust trust <- rg_trust_new(verifier, h_join(folder, "work"));
+    $if (!rg_verify(&trust, key, message, signature)) {
+        $ret "ERR_PKG_010: the signature does not verify (or no --verifier was named); nothing was written";
+    }
+    $var: str line <- "vpkg-index " + name + " " + str_from_i64(sequence) + " sha256:" + digest + " " + key + " " + signature + "\n";
+    $var: $list[uint8] bytes <- h_bytes(line);
+    $if (!h_write_atomic(path, &bytes, 420)) {
+        $ret "ERR_PKG_009: cannot write the snapshot of " + name;
+    }
+    h_out("snapshot " + str_from_i64(sequence) + " of " + name + " written\n");
+    $ret "";
+}
+
+# marks a published version withdrawn, or takes the mark away; the line keeps every other byte
+$fn: mn_yank(folder: str, name: str, version: str, withdrawn: bool) -> str {
+    $if (!mf_name_ok(name)) {
+        $ret "ERR_PKG_003: not a package name: " + name;
+    }
+    $var: $list[uint8] text <- [];
+    $var: str fault <- rg_read_index(folder, name, &mut text);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: str from <- "\"yanked\":false";
+    $var: str to <- "\"yanked\":true";
+    $if (!withdrawn) {
+        from <- "\"yanked\":true";
+        to <- "\"yanked\":false";
+    }
+    $var: $list[str] lines <- h_split(h_str_range(&text, 0, text.len()), 10);
+    $var: $list[uint8] out <- [];
+    $var: uint64 changed <- 0;
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: str line <- lines[i];
+        i <- i + 1;
+        $if (line.length == 0) {
+            $continue;
+        }
+        $var: $list[uint8] one <- h_bytes(line);
+        $var: $list[Record] records <- [];
+        fault <- rg_parse(&one, name, &mut records);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+        $if (records.len() == 1 && records[0].version.text == version) {
+            $var: int64 at <- line.find(from);
+            $if (at < 0) {
+                $var: str state <- "not withdrawn";
+                $if (withdrawn) {
+                    state <- "withdrawn already";
+                }
+                $ret "ERR_PKG_011: " + name + " " + version + " is " + state + " (or its record is of another form)";
+            }
+            line <- line.slice(0, at as uint64) + to + line.slice(at as uint64 + from.length, line.length);
+            changed <- changed + 1;
+        }
+        h_push_str(&mut out, line + "\n");
+    }
+    $if (changed != 1) {
+        $ret "ERR_PKG_005: the registry holds no version " + version + " of " + name;
+    }
+    $var: $list[Record] after <- [];
+    fault <- rg_parse(&out, name, &mut after);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    i <- 0;
+    $while (i < after.len()) {
+        $if (after[i].version.text == version && (after[i].yanked == 1) != withdrawn) {
+            $ret "ERR_PKG_027: the record of " + version + " cannot be changed safely";
+        }
+        i <- i + 1;
+    }
+    $if (!h_write_atomic(rg_index_path(folder, name), &out, 420)) {
+        $ret "ERR_PKG_009: cannot write the index of " + name;
+    }
+    h_out(name + " " + version + ": the index changed");
+    $if (h_stat(rg_snapshot_path(folder, name)).kind != H_MISSING) {
+        h_out("; its snapshot is stale until a new one is signed");
+    }
+    h_out("\n");
+    $ret "";
+}
+
+# the versions of a package as the index states them; no signature is checked by a listing
+$fn: mn_info(folder: str, name: str) -> str {
+    $if (!mf_name_ok(name)) {
+        $ret "ERR_PKG_003: not a package name: " + name;
+    }
+    $var: $list[Record] records <- [];
+    $var: str fault <- rg_load(folder, name, &mut records);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    h_out("listing of the index (nothing verified)\n");
+    $var: uint64 i <- 0;
+    $while (i < records.len()) {
+        $var: str mark <- "";
+        $if (records[i].yanked == 1) {
+            mark <- " (withdrawn)";
+        }
+        h_out(name + " " + records[i].version.text + " " + records[i].checksum + mark + "\n");
+        i <- i + 1;
+    }
+    $ret "";
+}
+
+$fn: mn_walk(folder: str, depth: uint64, text: str, found: &mut $list[str]) -> str {
+    $var: $list[str] names <- [];
+    $if (!h_list_dir(folder, MN_MAX_NAMES, &mut names)) {
+        $ret "ERR_PKG_009: cannot list " + folder + " (or it holds too much)";
+    }
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $var: str n <- names[i];
+        i <- i + 1;
+        $var: str path <- h_join(folder, n);
+        $var: int64 kind <- h_stat(path).kind;
+        $if (kind == H_DIR && depth < 3) {
+            $var: str fault <- mn_walk(path, depth + 1, text, found);
+            $if (fault.length > 0) {
+                $ret fault;
+            }
+        } $elif (kind == H_FILE) {
+            $var: $list[str] parts <- h_split(n, 126);
+            $var: str name <- parts[0];
+            $if (parts.len() == 2) {
+                name <- parts[0] + "/" + parts[1];
+            }
+            $if (parts.len() <= 2 && mf_name_ok(name) && name.contains(text)) {
+                $if (found.len() >= MN_MAX_NAMES) {
+                    $ret "ERR_PKG_009: too many packages match";
+                }
+                found.push(name);
+            }
+        }
+    }
+    $ret "";
+}
+
+# the packages of the registry whose name holds text
+$fn: mn_search(folder: str, text: str) -> str {
+    $var: $list[str] found <- [];
+    $var: str fault <- mn_walk(h_join(folder, "index"), 0, text, &mut found);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    h_sort(&mut found);
+    h_out("listing of the index (nothing verified)\n");
+    $var: uint64 i <- 0;
+    $while (i < found.len()) {
+        h_out(found[i] + "\n");
+        i <- i + 1;
+    }
+    $ret "";
+}
+
+$export: $all;

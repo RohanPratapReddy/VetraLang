@@ -30,10 +30,55 @@ $struct: Record {
     str unsupported;
 }
 
+# keys sign records, index_keys sign index snapshots; scopes[i] holds the names that keys[i] may sign, separated by spaces ("" : every name)
 $struct: Trust {
     str verifier;
     $list[str] keys;
+    $list[str] scopes;
+    $list[str] index_keys;
+    $list[str] index_scopes;
     str scratch;
+}
+
+$fn: rg_trust_new(verifier: str, scratch: str) -> Trust {
+    $var: $list[str] keys <- [];
+    $var: $list[str] scopes <- [];
+    $var: $list[str] index_keys <- [];
+    $var: $list[str] index_scopes <- [];
+    $ret Trust { verifier: verifier, keys: keys, scopes: scopes, index_keys: index_keys, index_scopes: index_scopes, scratch: scratch };
+}
+
+# whether a scope covers a package name: a pattern is the name itself, or a beginning followed by "*"
+$fn: rg_covers(scope: str, name: str) -> bool {
+    $if (scope.length == 0) {
+        $ret true;
+    }
+    $var: $list[str] patterns <- h_split(scope, 32);
+    $var: uint64 i <- 0;
+    $while (i < patterns.len()) {
+        $var: str p <- patterns[i];
+        i <- i + 1;
+        $if (p.length == 0) {
+            $continue;
+        }
+        $if (p.ends_with("*")) {
+            $if (name.starts_with(p.slice(0, p.length - 1))) {
+                $ret true;
+            }
+        } $elif (p == name) {
+            $ret true;
+        }
+    }
+    $ret false;
+}
+$fn: rg_key_for(keys: &$list[str], scopes: &$list[str], key: str, name: str) -> bool {
+    $var: bool found <- false;
+    $var: uint64 i <- 0;
+    $while (i < keys.len()) {
+        found <- found || (keys[i] == key && rg_covers(scopes[i], name));
+        i <- i + 1;
+    }
+    $ret found;
 }
 
 $fn: rg_file_name(name: str) -> str {
@@ -185,12 +230,21 @@ $fn: rg_record(line: &$list[uint8], expected: str, out: &mut Record) -> str {
 }
 
 # every record of a package; "" or the reason. A damaged line refuses the whole index file.
-$fn: rg_load(folder: str, name: str, records: &mut $list[Record]) -> str {
-    $var: str path <- rg_index_path(folder, name);
-    $var: $list[uint8] text <- [];
-    $if (h_read_file(path, RG_MAX_INDEX, &mut text) != H_READ_OK) {
+$fn: rg_read_index(folder: str, name: str, text: &mut $list[uint8]) -> str {
+    $if (h_read_file(rg_index_path(folder, name), RG_MAX_INDEX, text) != H_READ_OK) {
         $ret "ERR_PKG_009: the registry holds no readable index of " + name;
     }
+    $ret "";
+}
+$fn: rg_load(folder: str, name: str, records: &mut $list[Record]) -> str {
+    $var: $list[uint8] text <- [];
+    $var: str fault <- rg_read_index(folder, name, &mut text);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $ret rg_parse(&text, name, records);
+}
+$fn: rg_parse(text: &$list[uint8], name: str, records: &mut $list[Record]) -> str {
     $var: uint64 from <- 0;
     $var: uint64 i <- 0;
     $while (i <= text.len()) {
@@ -245,14 +299,8 @@ $fn: rg_check_signature(trust: &Trust, r: &Record) -> str {
     $if (r.signature.length == 0 || r.key.length == 0) {
         $ret "ERR_PKG_010: " + r.name + " " + r.version.text + " is not signed";
     }
-    $var: bool trusted <- false;
-    $var: uint64 i <- 0;
-    $while (i < trust.keys.len()) {
-        trusted <- trusted || trust.keys[i] == r.key;
-        i <- i + 1;
-    }
-    $if (!trusted) {
-        $ret "ERR_PKG_010: " + r.name + " " + r.version.text + " is signed by a key that is not trusted";
+    $if (!rg_key_for(&trust.keys, &trust.scopes, r.key, r.name)) {
+        $ret "ERR_PKG_010: " + r.name + " " + r.version.text + " is signed by a key that is not trusted for this name";
     }
     $if (trust.verifier.length == 0) {
         $ret "ERR_PKG_010: no verifier was named (--verifier=<compiler>), so no signature can be checked";
@@ -263,8 +311,10 @@ $fn: rg_check_signature(trust: &Trust, r: &Record) -> str {
     }
     $ret "";
 }
-# the trusted keys: lines "ed25519 <64 hex digits>"; empty lines and lines that start with "#" are passed over
-$fn: rg_load_trust(path: str, keys: &mut $list[str]) -> str {
+# the trusted keys, one a line; empty lines and lines that start with "#" are passed over
+#   ed25519 <64 hex digits> [pattern ...]          a key that signs records, of the names that the patterns cover (none: every name)
+#   index ed25519 <64 hex digits> [pattern ...]    a key that signs index snapshots; with one such line every index read must be signed
+$fn: rg_load_trust(path: str, trust: &mut Trust) -> str {
     $var: $list[uint8] text <- [];
     $if (h_read_file(path, 65536, &mut text) != H_READ_OK) {
         $ret "cannot read the trust file " + path;
@@ -277,12 +327,145 @@ $fn: rg_load_trust(path: str, keys: &mut $list[str]) -> str {
         $if (l.length == 0 || l.starts_with("#")) {
             $continue;
         }
-        $if (!l.starts_with("ed25519 ") || !h_is_hex(l.slice(8, l.length), 64)) {
-            $ret "a line of the trust file is not 'ed25519 <64 hex digits>'";
+        $var: bool index <- l.starts_with("index ");
+        $if (index) {
+            l <- l.slice(6, l.length);
         }
-        keys.push(l.slice(8, l.length));
+        $if (!l.starts_with("ed25519 ") || l.length < 72 || !h_is_hex(l.slice(8, 72), 64) || (l.length > 72 && l.byte_at(72) != 32)) {
+            $ret "a line of the trust file is not '[index] ed25519 <64 hex digits> [pattern ...]'";
+        }
+        $var: str scope <- "";
+        $if (l.length > 72) {
+            scope <- l.slice(73, l.length);
+            $var: $list[str] patterns <- h_split(scope, 32);
+            $var: uint64 named <- 0;
+            $var: uint64 k <- 0;
+            $while (k < patterns.len()) {
+                $var: int64 star <- patterns[k].find("*");
+                $if (star >= 0 && star as uint64 + 1 != patterns[k].length) {
+                    $ret "a pattern of the trust file holds '*' only at its end";
+                }
+                $if (patterns[k].length > 0) {
+                    named <- named + 1;
+                }
+                k <- k + 1;
+            }
+            # a space at the end of a line must not turn a restricted key into one of every name
+            $if (named == 0) {
+                $ret "a line of the trust file ends in a space and names no pattern";
+            }
+        }
+        $if (index) {
+            trust.index_keys.push(l.slice(8, 72));
+            trust.index_scopes.push(scope);
+        } $else {
+            trust.keys.push(l.slice(8, 72));
+            trust.scopes.push(scope);
+        }
     }
     $ret "";
+}
+
+# ---- signed index snapshots ----------------------------------------------------------------------------------
+# <index file>.vsnap holds one line "vpkg-index <name> <sequence> sha256:<hex of the index file> <key> <signature>". The signature is over the
+# text of rg_snapshot_message. A reader keeps the highest sequence it has accepted ("seen"), so that an older snapshot is refused later.
+$fn: rg_snapshot_path(folder: str, name: str) -> str {
+    $ret rg_index_path(folder, name) + ".vsnap";
+}
+$fn: rg_snapshot_message(name: str, sequence: int64, digest: str) -> str {
+    $ret "vetra-vpkg-index name:" + name + " seq:" + str_from_i64(sequence) + " sha256:" + digest;
+}
+
+$struct: Snapshot {
+    int64 sequence;
+    str digest;
+    str key;
+    str signature;
+}
+
+$fn: rg_read_snapshot(folder: str, name: str, out: &mut Snapshot) -> str {
+    $var: $list[uint8] text <- [];
+    $if (h_read_file(rg_snapshot_path(folder, name), 1024, &mut text) != H_READ_OK || text.len() < 2 || text[text.len() - 1] != 10) {
+        $ret "ERR_PKG_010: the index of " + name + " has no readable signed snapshot";
+    }
+    $var: $list[str] w <- h_split(h_str_range(&text, 0, text.len() - 1), 32);
+    $if (w.len() != 6 || !(w[0] == "vpkg-index") || !(w[1] == name) || w[2].length > 15 || h_parse_count(w[2]) <= 0 || !w[3].starts_with("sha256:") || !h_is_hex(w[3].slice(7, w[3].length), 64) || !h_is_hex(w[4], 64) || !h_is_hex(w[5], 128)) {
+        $ret "ERR_PKG_010: the snapshot of " + name + " is damaged or of another package";
+    }
+    out.sequence <- h_parse_count(w[2]);
+    out.digest <- w[3].slice(7, w[3].length);
+    out.key <- w[4];
+    out.signature <- w[5];
+    $ret "";
+}
+
+# the seen lines are "<registry>/<name> <sequence> <digest>"; "" when the snapshot is not older than the one seen; the line is updated
+$fn: rg_seen(seen: &mut $list[str], entry: str, sequence: int64, digest: str) -> str {
+    $var: str line <- entry + " " + str_from_i64(sequence) + " " + digest;
+    $var: uint64 i <- 0;
+    $while (i < seen.len()) {
+        $var: $list[str] w <- h_split(seen[i], 32);
+        $if (w.len() != 3 || h_parse_count(w[1]) <= 0) {
+            $ret "ERR_PKG_010: pkg.seen is damaged";
+        }
+        $if (w[0] == entry) {
+            $if (sequence < h_parse_count(w[1])) {
+                $ret "ERR_PKG_010: the index of " + entry + " is older (sequence " + str_from_i64(sequence) + ") than one accepted before (" + w[1] + ")";
+            }
+            $if (sequence == h_parse_count(w[1]) && !(w[2] == digest)) {
+                $ret "ERR_PKG_010: two different indexes of " + entry + " carry the sequence " + w[1];
+            }
+            seen[i] <- line;
+            $ret "";
+        }
+        i <- i + 1;
+    }
+    seen.push(line);
+    $ret "";
+}
+
+# the records of a package for a reader: with index keys in the trust file the bytes that are parsed are the bytes that the snapshot signs
+$fn: rg_load_trusted(folder: str, label: str, name: str, trust: &Trust, seen: &mut $list[str], records: &mut $list[Record]) -> str {
+    $var: $list[uint8] text <- [];
+    $var: str fault <- rg_read_index(folder, name, &mut text);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $if (trust.index_keys.len() > 0) {
+        $var: Snapshot s <- Snapshot { sequence: 0, digest: "", key: "", signature: "" };
+        fault <- rg_read_snapshot(folder, name, &mut s);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+        $if (!rg_key_for(&trust.index_keys, &trust.index_scopes, s.key, name)) {
+            $ret "ERR_PKG_010: the snapshot of " + name + " is signed by a key that is not trusted for this index";
+        }
+        $if (!digest_same(digest_sha256(&text), s.digest)) {
+            $ret "ERR_PKG_010: the index of " + name + " is not the one that its snapshot signs";
+        }
+        $var: $list[str] before <- [];
+        $var: uint64 i <- 0;
+        $while (i < seen.len()) {
+            before.push(seen[i]);
+            i <- i + 1;
+        }
+        # refused as older before any program is run; recorded only after the signature holds
+        fault <- rg_seen(&mut before, label + "/" + name, s.sequence, s.digest);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+        $if (trust.verifier.length == 0) {
+            $ret "ERR_PKG_010: no verifier was named (--verifier=<compiler>), so no signature can be checked";
+        }
+        $if (!rg_verify(trust, s.key, rg_snapshot_message(name, s.sequence, s.digest), s.signature)) {
+            $ret "ERR_PKG_010: the signature of the snapshot of " + name + " does not verify";
+        }
+        fault <- rg_seen(seen, label + "/" + name, s.sequence, s.digest);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+    }
+    $ret rg_parse(&text, name, records);
 }
 
 $export: $all;

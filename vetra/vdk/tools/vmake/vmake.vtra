@@ -222,12 +222,17 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
         $while (i < b.cleanup.len()) {
             $if (o.dry == 1) {
                 h_out("remove " + b.cleanup[i] + "\n");
+            } $elif (!gr_reached_directly(b.cleanup[i])) {
+                $ret fail("ERR_CLI_OUTPUT_PATH_INVALID: " + b.cleanup[i] + " lies behind a link; nothing of it is removed");
             } $elif (h_stat(b.cleanup[i]).kind == H_DIR && !h_remove_tree(b.cleanup[i], 0)) {
                 $ret fail("ERR_CLI_RULE_FAILED: cannot remove " + b.cleanup[i]);
             }
             i <- i + 1;
         }
         $var: str state <- gr_artifacts(&b) + "/.vtramk";
+        $if (o.dry == 0 && !gr_reached_directly(state)) {
+            $ret fail("ERR_CLI_OUTPUT_PATH_INVALID: " + state + " lies behind a link; nothing of it is removed");
+        }
         $if (o.dry == 0 && h_stat(state).kind == H_DIR && !h_remove_tree(state, 0)) {
             $ret fail("ERR_CLI_RULE_FAILED: cannot remove " + state);
         }

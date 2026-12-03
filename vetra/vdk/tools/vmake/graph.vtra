@@ -384,6 +384,25 @@ $fn: mk_walk(folder: str, parts: &$list[str], at: uint64, depth: uint64, found: 
     $ret true;
 }
 
+# whether no folder above the last part of the path is a link or a file: parts that are missing are allowed
+$fn: gr_reached_directly(path: str) -> bool {
+    $var: $list[str] parts <- h_split(path, 47);
+    $var: str at <- "";
+    $var: uint64 i <- 0;
+    $while (i + 1 < parts.len()) {
+        $if (i > 0) {
+            at <- at + "/";
+        }
+        at <- at + parts[i];
+        $var: int64 kind <- h_stat(at).kind;
+        $if (!(kind == H_DIR || kind == H_MISSING)) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
 # ---- the graph -----------------------------------------------------------------------------------------------
 $fn: mk_stem_of(pattern: str, name: str, stem: &mut str) -> bool {
     $var: $list[str] parts <- h_split(pattern, 37);
