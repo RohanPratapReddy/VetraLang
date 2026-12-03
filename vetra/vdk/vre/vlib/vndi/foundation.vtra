@@ -3399,3 +3399,1944 @@ $fn: vndi_signature_verifies(&$list[uint8] public_key, &$list[uint8] message, &$
     $var: $list[uint8] packed <- vndi_point_pack(&total);
     $ret vndi_bytes_equal(&packed, &commitment);
 }
+
+# ----------------------------------------------------------------------------
+# the subset of the unified value container used by records and statements: byte aligned layout, big endian, no
+# transforms. Segments: bool, unsigned sixty four bit, utf8 text, byte string, sequential struct. The reader accepts a
+# segment only in its one canonical form.
+# ----------------------------------------------------------------------------
+
+$const: uint32 vndi_domain_scalar <- 0;
+$const: uint32 vndi_domain_text <- 2;
+$const: uint32 vndi_domain_struct <- 5;
+$const: uint64 vndi_run_meta_bytes <- 8192;
+
+$struct: pack_segment { uint32 domain; uint32 subtype; uint64 width; uint64 count; uint64 payload_at; uint64 payload_bytes; uint64 end; }
+
+$fn: vndi_pack_put(&mut $list[uint8] out, uint32 domain, uint32 subtype, uint64 width, uint64 count, &$list[uint8] payload) -> void {
+    $var: uint64 count_bytes <- 1;
+    $var: uint64 rest <- count >&s 8;
+    $while (rest != 0) { count_bytes <- count_bytes + 1; rest <- rest >&s 8; }
+    vndi_push_u16(out, vndi_run_meta_bytes as uint16);
+    vndi_push_u16(out, (count_bytes * 8) as uint16);
+    $var: uint64 word <- ((domain as uint64) <&s 28) | ((subtype as uint64) <&s 24) | width;
+    $if (width > 65535) { word <- word | 2147483648; }
+    vndi_push_u32(out, word as uint32);
+    $var: uint64 shift <- count_bytes * 8;
+    $while (shift > 0) { shift <- shift - 8; out.push(((count >&s shift) & 255) as uint8); }
+    vndi_bytes_append(out, payload);
+}
+
+$fn: vndi_pack_text(&mut $list[uint8] out, str s) -> void {
+    $var: $list[uint8] b <- vndi_bytes_of(s);
+    vndi_pack_put(out, vndi_domain_text, 0, 8, b.len(), &b);
+}
+$fn: vndi_pack_blob(&mut $list[uint8] out, &$list[uint8] b) -> void { vndi_pack_put(out, vndi_domain_text, 4, 8, b.len(), b); }
+$fn: vndi_pack_number(&mut $list[uint8] out, uint64 v) -> void {
+    $var: $list[uint8] b;
+    vndi_push_u64(&mut b, v);
+    vndi_pack_put(out, vndi_domain_scalar, 3, 64, 1, &b);
+}
+$fn: vndi_pack_flag(&mut $list[uint8] out, bool v) -> void {
+    $var: $list[uint8] b;
+    $if (v) { b.push(128); } $else { b.push(0); }
+    vndi_pack_put(out, vndi_domain_scalar, 0, 1, 1, &b);
+}
+$fn: vndi_pack_struct(&mut $list[uint8] out, &$list[uint8] body) -> void { vndi_pack_put(out, vndi_domain_struct, 0, body.len() * 8, 1, body); }
+
+# reads one segment header at *position inside data[0..limit] and proves the payload lies inside before use
+$fn: vndi_pack_segment_at(&$list[uint8] data, uint64 position, uint64 limit) -> Option[pack_segment] {
+    $if (limit > data.len() || position > limit || limit - position < 8) { $ret None; }
+    $if (vndi_read_u16(data, position) != vndi_run_meta_bytes) { $ret None; }
+    $var: uint64 count_bits <- vndi_read_u16(data, position + 2);
+    $if (count_bits == 0 || count_bits > 64 || count_bits % 8 != 0) { $ret None; }
+    $var: uint64 word <- vndi_read_u32(data, position + 4);
+    $var: pack_segment s;
+    s.domain <- ((word >&s 28) & 7) as uint32;
+    s.subtype <- ((word >&s 24) & 15) as uint32;
+    $if ((word & 2147483648) != 0) {
+        s.width <- word & 16777215;
+        $if (s.width <= 65535) { $ret None; }
+    } $else {
+        # domain extension and flags must be zero for the types of this subset
+        $if (((word >&s 16) & 255) != 0) { $ret None; }
+        s.width <- word & 65535;
+    }
+    $var: uint64 count_bytes <- count_bits / 8;
+    $if (limit - position - 8 < count_bytes) { $ret None; }
+    $var: uint64 count <- 0;
+    $var: uint64 i <- 0;
+    $while (i < count_bytes) { count <- (count <&s 8) | data[position + 8 + i] as uint64; i <- i + 1; }
+    $if (count_bytes > 1 && data[position + 8] == 0) { $ret None; }
+    s.count <- count;
+    s.payload_at <- position + 8 + count_bytes;
+    $var: uint64 room <- limit - s.payload_at;
+    $if (s.width == 0 || count > room * 8) { $if (count != 0) { $ret None; } }
+    $if (count != 0 && s.width != 0 && count > (room * 8) / s.width) { $ret None; }
+    $var: uint64 bits <- count * s.width;
+    s.payload_bytes <- (bits + 7) / 8;
+    $if (s.payload_bytes > room) { $ret None; }
+    s.end <- s.payload_at + s.payload_bytes;
+    $ret Some(s);
+}
+
+$struct: pack_reader { $list[uint8] data; uint64 position; uint64 limit; uint32 depth; }
+
+$fn: vndi_pack_refuse() -> naming_fault { $ret vndi_fail(vndi_error::ERR_VNDI_SCHEMA_MISMATCH); }
+
+$fn: vndi_pack_open(&$list[uint8] data) -> pack_reader {
+    $var: pack_reader r;
+    r.data <- vndi_bytes_copy(data);
+    r.limit <- r.data.len();
+    $ret r;
+}
+
+$impl: pack_reader {
+    $mtd: finished() -> bool { $ret $cslf.position == $cslf.limit; }
+    $mtd: expect(uint32 domain, uint32 subtype, uint64 width) -> Result[pack_segment, naming_fault] {
+        $var: Option[pack_segment] s <- vndi_pack_segment_at(&$cslf.data, $cslf.position, $cslf.limit);
+        $if (s.is_none()) { $ret Err(vndi_pack_refuse()); }
+        $var: pack_segment g <- s.unwrap();
+        $if (g.domain != domain || g.subtype != subtype || (width != 0 && g.width != width)) { $ret Err(vndi_pack_refuse()); }
+        $ret Ok(g);
+    }
+    $mtd: blob(uint64 ceiling) -> Result[$list[uint8], naming_fault] {
+        $var: pack_segment s <- $cslf.expect(vndi_domain_text, 4, 8)?;
+        $if (s.count > ceiling) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+        $var: $list[uint8] out <- vndi_bytes_slice(&$cslf.data, s.payload_at, s.payload_bytes);
+        $cslf.position <- s.end;
+        $ret Ok(out);
+    }
+    # utf8 text; control characters are refused in every text field
+    $mtd: text(uint64 ceiling) -> Result[str, naming_fault] {
+        $var: pack_segment s <- $cslf.expect(vndi_domain_text, 0, 8)?;
+        $if (s.count > ceiling) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+        $var: $list[uint8] out <- vndi_bytes_slice(&$cslf.data, s.payload_at, s.payload_bytes);
+        $if (!vndi_utf8_valid(&out)) { $ret Err(vndi_pack_refuse()); }
+        $var: uint64 i <- 0;
+        $while (i < out.len()) { $if (out[i] < 32 || out[i] == 127) { $ret Err(vndi_pack_refuse()); } i <- i + 1; }
+        $cslf.position <- s.end;
+        $ret Ok(vndi_list_str(&out));
+    }
+    $mtd: number() -> Result[uint64, naming_fault] {
+        $var: pack_segment s <- $cslf.expect(vndi_domain_scalar, 3, 64)?;
+        $if (s.count != 1) { $ret Err(vndi_pack_refuse()); }
+        $var: uint64 v <- vndi_read_u64(&$cslf.data, s.payload_at);
+        $cslf.position <- s.end;
+        $ret Ok(v);
+    }
+    $mtd: flag() -> Result[bool, naming_fault] {
+        $var: pack_segment s <- $cslf.expect(vndi_domain_scalar, 0, 1)?;
+        $if (s.count != 1 || ($cslf.data[s.payload_at] != 0 && $cslf.data[s.payload_at] != 128)) { $ret Err(vndi_pack_refuse()); }
+        $var: bool v <- $cslf.data[s.payload_at] == 128;
+        $cslf.position <- s.end;
+        $ret Ok(v);
+    }
+    # enters one struct; the child reader covers exactly its body and this reader moves past it
+    $mtd: group() -> Result[pack_reader, naming_fault] {
+        $var: pack_segment s <- $cslf.expect(vndi_domain_struct, 0, 0)?;
+        $if (s.count != 1 || s.width % 8 != 0) { $ret Err(vndi_pack_refuse()); }
+        $if ($cslf.depth + 1 >= vndi_limit_record_depth) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+        $var: pack_reader child;
+        child.data <- $cslf.data;
+        child.position <- s.payload_at;
+        child.limit <- s.end;
+        child.depth <- $cslf.depth + 1;
+        $cslf.position <- s.end;
+        $ret Ok(child);
+    }
+    $mtd: require_finished() -> Result[bool, naming_fault] {
+        $if ($cslf.position != $cslf.limit) { $ret Err(vndi_pack_refuse()); }
+        $ret Ok(true);
+    }
+}
+
+# ----------------------------------------------------------------------------
+# binding schemas, records and codecs. The receiver names the type; stored bytes can only make a decode fail.
+# ----------------------------------------------------------------------------
+
+$enum: field_kind : uint8 { text_field = 0, bytes_field = 1, uint_field = 2, bool_field = 3 }
+
+$struct: schema_field { str field_name; field_kind kind; uint64 least; uint64 most; }
+$struct: schema_descriptor { uint32 number; str schema_name; uint32 version; $list[schema_field] fields; bool broken; }
+
+$const: uint32 vndi_schema_service_reference <- 1;
+$const: uint32 vndi_schema_reserved_last <- 999;
+$const: uint32 vndi_schema_last <- 999999;
+$const: uint64 vndi_limit_fields <- 128;
+$const: uint64 vndi_limit_schemas <- 4096;
+
+$fn: vndi_schema_copy(&schema_descriptor s) -> schema_descriptor {
+    $var: schema_descriptor r;
+    r.number <- s.number;
+    r.schema_name <- s.schema_name;
+    r.version <- s.version;
+    r.broken <- s.broken;
+    $var: uint64 i <- 0;
+    $while (i < s.fields.len()) { r.fields.push(s.fields[i]); i <- i + 1; }
+    $ret r;
+}
+
+$fn: vndi_schema_with(&schema_descriptor s, str name, field_kind kind, uint64 least, uint64 most) -> schema_descriptor {
+    $var: schema_descriptor r <- vndi_schema_copy(s);
+    $if (!vndi_snake_identifier(name, 64) || least > most || r.fields.len() >= vndi_limit_fields) { r.broken <- true; }
+    $if ((kind == field_kind::text_field || kind == field_kind::bytes_field) && most > vndi_limit_record_bytes) { r.broken <- true; }
+    $var: uint64 i <- 0;
+    $while (i < r.fields.len()) { $if (r.fields[i].field_name == name) { r.broken <- true; } i <- i + 1; }
+    $var: schema_field f;
+    f.field_name <- name;
+    f.kind <- kind;
+    f.least <- least;
+    f.most <- most;
+    r.fields.push(f);
+    $ret r;
+}
+
+$impl: schema_descriptor {
+    $fn: new(uint32 number, str name, uint32 version) -> schema_descriptor {
+        $var: schema_descriptor s;
+        s.number <- number;
+        s.schema_name <- name;
+        s.version <- version;
+        s.broken <- number == 0 || number > vndi_schema_last || version == 0 || !vndi_snake_identifier(name, 64);
+        $ret s;
+    }
+    $mtd: text(str name, uint64 most) -> schema_descriptor { $ret vndi_schema_with($cslf, name, field_kind::text_field, 0, most); }
+    $mtd: bytes(str name, uint64 most) -> schema_descriptor { $ret vndi_schema_with($cslf, name, field_kind::bytes_field, 0, most); }
+    $mtd: uint(str name, uint64 least, uint64 most) -> schema_descriptor { $ret vndi_schema_with($cslf, name, field_kind::uint_field, least, most); }
+    $mtd: flag(str name) -> schema_descriptor { $ret vndi_schema_with($cslf, name, field_kind::bool_field, 0, 1); }
+    $mtd: equals(&schema_descriptor o) -> bool {
+        $if ($cslf.number != o.number || $cslf.schema_name != o.schema_name || $cslf.version != o.version || $cslf.fields.len() != o.fields.len()) { $ret false; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.fields.len()) {
+            $if ($cslf.fields[i].field_name != o.fields[i].field_name || $cslf.fields[i].kind != o.fields[i].kind || $cslf.fields[i].least != o.fields[i].least || $cslf.fields[i].most != o.fields[i].most) { $ret false; }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+}
+
+# the table of a session: filled while the configuration is built, then frozen
+$struct: schema_table { $list[schema_descriptor] rows; bool frozen; }
+
+$impl: schema_table {
+    $fn: empty() -> schema_table { $var: schema_table t; $ret t; }
+    $mtd: find(uint32 number, uint32 version) -> Option[uint64] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.rows.len()) { $if ($cslf.rows[i].number == number && $cslf.rows[i].version == version) { $ret Some(i); } i <- i + 1; }
+        $ret None;
+    }
+    # one number belongs to one name inside a session (open question R17-VNDI-05, default taken)
+    $mtd: add(&schema_descriptor s) -> Result[bool, naming_fault] {
+        $if ($cslf.frozen || s.broken || s.fields.len() == 0 || s.number <= vndi_schema_reserved_last || $cslf.rows.len() >= vndi_limit_schemas) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_CONFIGURATION_INVALID)); }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.rows.len()) {
+            $var: bool same_number <- $cslf.rows[i].number == s.number;
+            $var: bool same_name <- $cslf.rows[i].schema_name == s.schema_name;
+            $if (same_number != same_name) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_CONFIGURATION_INVALID)); }
+            $if (same_number && $cslf.rows[i].version == s.version) {
+                $if ($cslf.rows[i].equals(s)) { $ret Ok(true); }
+                $ret Err(vndi_fail(vndi_error::ERR_VNDI_CONFIGURATION_INVALID));
+            }
+            i <- i + 1;
+        }
+        $cslf.rows.push(vndi_schema_copy(s));
+        $ret Ok(true);
+    }
+    $mtd: freeze() -> schema_table {
+        $var: schema_table t;
+        $var: schema_descriptor reserved <- vndi_service_reference_schema();
+        t.rows.push(reserved);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.rows.len()) { t.rows.push(vndi_schema_copy(&$cslf.rows[i])); i <- i + 1; }
+        t.frozen <- true;
+        $ret t;
+    }
+}
+
+$struct: record_value { uint32 schema_number; uint32 schema_version; $list[uint8] encoded; }
+
+$fn: vndi_record_copy(&record_value r) -> record_value {
+    $var: record_value c;
+    c.schema_number <- r.schema_number;
+    c.schema_version <- r.schema_version;
+    c.encoded <- vndi_bytes_copy(&r.encoded);
+    $ret c;
+}
+
+$fn: vndi_record_equal(&record_value a, &record_value b) -> bool { $ret a.schema_number == b.schema_number && a.schema_version == b.schema_version && vndi_bytes_equal(&a.encoded, &b.encoded); }
+
+$struct: record_writer { schema_descriptor schema; uint64 position; $list[uint8] body; bool broken; }
+
+$impl: record_writer {
+    $fn: begin(&schema_descriptor s) -> record_writer {
+        $var: record_writer w;
+        w.schema <- vndi_schema_copy(s);
+        w.broken <- s.broken;
+        $ret w;
+    }
+    $mtd: slot(field_kind kind) -> Result[uint64, naming_fault] {
+        $if ($cslf.broken || $cslf.position >= $cslf.schema.fields.len() || $cslf.schema.fields[$cslf.position].kind != kind) {
+            $cslf.broken <- true;
+            $ret Err(vndi_pack_refuse());
+        }
+        $ret Ok($cslf.position);
+    }
+    $mtd: text(str v) -> Result[bool, naming_fault] {
+        $var: uint64 at <- $cslf.slot(field_kind::text_field)?;
+        $var: $list[uint8] b <- vndi_bytes_of(v);
+        $var: bool bad <- b.len() > $cslf.schema.fields[at].most || !vndi_utf8_valid(&b);
+        $var: uint64 i <- 0;
+        $while (i < b.len()) { $if (b[i] < 32 || b[i] == 127) { bad <- true; } i <- i + 1; }
+        $if (bad) { $cslf.broken <- true; $ret Err(vndi_pack_refuse()); }
+        vndi_pack_put(&mut $cslf.body, vndi_domain_text, 0, 8, b.len(), &b);
+        $cslf.position <- at + 1;
+        $ret Ok(true);
+    }
+    $mtd: bytes(&$list[uint8] v) -> Result[bool, naming_fault] {
+        $var: uint64 at <- $cslf.slot(field_kind::bytes_field)?;
+        $if (v.len() > $cslf.schema.fields[at].most) { $cslf.broken <- true; $ret Err(vndi_pack_refuse()); }
+        vndi_pack_blob(&mut $cslf.body, v);
+        $cslf.position <- at + 1;
+        $ret Ok(true);
+    }
+    $mtd: uint(uint64 v) -> Result[bool, naming_fault] {
+        $var: uint64 at <- $cslf.slot(field_kind::uint_field)?;
+        $if (v < $cslf.schema.fields[at].least || v > $cslf.schema.fields[at].most) { $cslf.broken <- true; $ret Err(vndi_pack_refuse()); }
+        vndi_pack_number(&mut $cslf.body, v);
+        $cslf.position <- at + 1;
+        $ret Ok(true);
+    }
+    $mtd: flag(bool v) -> Result[bool, naming_fault] {
+        $var: uint64 at <- $cslf.slot(field_kind::bool_field)?;
+        vndi_pack_flag(&mut $cslf.body, v);
+        $cslf.position <- at + 1;
+        $ret Ok(true);
+    }
+    $mtd: finish() -> Result[record_value, naming_fault] {
+        $if ($cslf.broken || $cslf.position != $cslf.schema.fields.len()) { $ret Err(vndi_pack_refuse()); }
+        $var: $list[uint8] inner;
+        vndi_pack_text(&mut inner, $cslf.schema.schema_name);
+        vndi_pack_number(&mut inner, $cslf.schema.version as uint64);
+        vndi_bytes_append(&mut inner, &$cslf.body);
+        $var: record_value r;
+        r.schema_number <- $cslf.schema.number;
+        r.schema_version <- $cslf.schema.version;
+        vndi_pack_struct(&mut r.encoded, &inner);
+        $if (r.encoded.len() > vndi_limit_record_bytes) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+        $ret Ok(r);
+    }
+}
+
+$struct: record_field { field_kind kind; uint64 number; $list[uint8] content; }
+$struct: record_view { $list[record_field] fields; }
+
+$impl: record_view {
+    $mtd: count() -> uint64 { $ret $cslf.fields.len(); }
+    $mtd: text(uint64 i) -> Result[str, naming_fault] {
+        $if (i >= $cslf.fields.len() || $cslf.fields[i].kind != field_kind::text_field) { $ret Err(vndi_pack_refuse()); }
+        $ret Ok(vndi_list_str(&$cslf.fields[i].content));
+    }
+    $mtd: bytes(uint64 i) -> Result[$list[uint8], naming_fault] {
+        $if (i >= $cslf.fields.len() || $cslf.fields[i].kind != field_kind::bytes_field) { $ret Err(vndi_pack_refuse()); }
+        $ret Ok(vndi_bytes_copy(&$cslf.fields[i].content));
+    }
+    $mtd: uint(uint64 i) -> Result[uint64, naming_fault] {
+        $if (i >= $cslf.fields.len() || $cslf.fields[i].kind != field_kind::uint_field) { $ret Err(vndi_pack_refuse()); }
+        $ret Ok($cslf.fields[i].number);
+    }
+    $mtd: flag(uint64 i) -> Result[bool, naming_fault] {
+        $if (i >= $cslf.fields.len() || $cslf.fields[i].kind != field_kind::bool_field) { $ret Err(vndi_pack_refuse()); }
+        $ret Ok($cslf.fields[i].number == 1);
+    }
+}
+
+# verifies the bytes against one frozen row: name, version, every kind and bound, exact consumption
+$fn: vndi_record_verify(&schema_descriptor s, &record_value value) -> Result[record_view, naming_fault] {
+    $if (value.encoded.len() > vndi_limit_record_bytes) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+    $if (s.broken || value.schema_number != s.number || value.schema_version != s.version) { $ret Err(vndi_pack_refuse()); }
+    $var: pack_reader outer <- vndi_pack_open(&value.encoded);
+    $var: pack_reader inner <- outer.group()?;
+    outer.require_finished()?;
+    $var: str name <- inner.text(64)?;
+    $var: uint64 version <- inner.number()?;
+    $if (name != s.schema_name || version != s.version as uint64) { $ret Err(vndi_pack_refuse()); }
+    $var: record_view view;
+    $var: uint64 i <- 0;
+    $while (i < s.fields.len()) {
+        $var: record_field f;
+        f.kind <- s.fields[i].kind;
+        $if (f.kind == field_kind::text_field) {
+            $var: str t <- inner.text(s.fields[i].most)?;
+            f.content <- vndi_bytes_of(t);
+        } $else $if (f.kind == field_kind::bytes_field) {
+            f.content <- inner.blob(s.fields[i].most)?;
+        } $else $if (f.kind == field_kind::uint_field) {
+            f.number <- inner.number()?;
+            $if (f.number < s.fields[i].least || f.number > s.fields[i].most) { $ret Err(vndi_pack_refuse()); }
+        } $else {
+            $var: bool b <- inner.flag()?;
+            $if (b) { f.number <- 1; }
+        }
+        view.fields.push(f);
+        i <- i + 1;
+    }
+    inner.require_finished()?;
+    $ret Ok(view);
+}
+
+# checks a record against the frozen table of a session
+$fn: vndi_record_check(&schema_table table, &record_value value) -> Result[record_view, naming_fault] {
+    $match (table.find(value.schema_number, value.schema_version)) {
+        Some(i) => { $ret vndi_record_verify(&table.rows[i], value); }
+        None => { $ret Err(vndi_pack_refuse()); }
+    }
+}
+
+# the record trait in its closed form (needs VC-02 and VC-03 for static trait methods and derivation): the program
+# passes the codec of the type it chose
+$struct: record_codec[T] {
+    schema_descriptor schema;
+    $fn(&T, &mut record_writer) -> Result[bool, naming_fault] encode;
+    $fn(&record_view) -> Result[T, naming_fault] decode;
+}
+
+$fn: record_encode[T](&record_codec[T] codec, &T value) -> Result[record_value, naming_fault] {
+    $var: record_writer w <- record_writer::begin(&codec.schema);
+    $var: Result[bool, naming_fault] done <- codec.encode(value, &mut w);
+    $match (done) {
+        Ok(_) => { }
+        Err(f) => { $ret Err(f); }
+    }
+    $ret w.finish();
+}
+
+$fn: record_decode[T](&record_codec[T] codec, &record_value value) -> Result[T, naming_fault] {
+    $var: record_view view <- vndi_record_verify(&codec.schema, value)?;
+    $ret codec.decode(&view);
+}
+
+# ----------------------------------------------------------------------------
+# service references (reserved schema one). No field names code; endpoints are never contacted by this library.
+# ----------------------------------------------------------------------------
+
+$enum: service_protocol : uint16 { opaque_protocol = 0, https_protocol = 1, grpc_protocol = 2, sql_protocol = 3, queue_protocol = 4, directory_protocol = 5, unix_stream_protocol = 6 }
+$enum: transport_security : uint8 { cleartext_transport = 0, tls_transport = 1, mutual_tls_transport = 2 }
+
+$struct: service_endpoint { str host; uint16 port; transport_security security; uint16 priority; uint16 weight; }
+$struct: service_property { str property_name; $list[uint8] content; }
+$struct: service_reference {
+    str service_name;
+    service_protocol protocol;
+    $list[service_endpoint] endpoints;
+    Option[str] catalog_name <- None;
+    $list[uint8] semantic_hash;
+    $list[service_property] properties;
+}
+
+$fn: vndi_service_reference_schema() -> schema_descriptor {
+    $var: schema_descriptor s <- schema_descriptor::new(vndi_schema_service_reference, "service_reference", 1);
+    s <- s.text("service_name", 128);
+    s <- s.uint("protocol", 0, 6);
+    s <- s.bytes("endpoints", 16384);
+    s <- s.text("catalog_name", 64);
+    s <- s.bytes("semantic_hash", 32);
+    s <- s.bytes("properties", 32768);
+    $ret s;
+}
+
+$fn: vndi_protocol_of(uint64 v) -> service_protocol {
+    $if (v == 1) { $ret service_protocol::https_protocol; }
+    $if (v == 2) { $ret service_protocol::grpc_protocol; }
+    $if (v == 3) { $ret service_protocol::sql_protocol; }
+    $if (v == 4) { $ret service_protocol::queue_protocol; }
+    $if (v == 5) { $ret service_protocol::directory_protocol; }
+    $if (v == 6) { $ret service_protocol::unix_stream_protocol; }
+    $ret service_protocol::opaque_protocol;
+}
+
+$fn: vndi_endpoint_host_valid(str host, service_protocol protocol) -> bool {
+    $if (protocol == service_protocol::unix_stream_protocol) { $ret vndi_absolute_path_valid(host); }
+    $match (vndi_canonical_host(host)) {
+        Some(h) => { $ret h == host; }
+        None => { $ret false; }
+    }
+}
+
+$fn: vndi_property_name_valid(str s) -> bool { $ret vndi_attribute_type_valid(s) || vndi_snake_identifier(s, 128); }
+
+$impl: service_reference {
+    $mtd: to_record() -> Result[record_value, naming_fault] {
+        $if (!vndi_snake_identifier($cslf.service_name, 128) || $cslf.endpoints.len() > vndi_limit_service_endpoints || $cslf.properties.len() > vndi_limit_service_properties) { $ret Err(vndi_pack_refuse()); }
+        $var: $list[uint8] list;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.endpoints.len()) {
+            $if (!vndi_endpoint_host_valid($cslf.endpoints[i].host, $cslf.protocol)) { $ret Err(vndi_pack_refuse()); }
+            $var: $list[uint8] one;
+            vndi_pack_text(&mut one, $cslf.endpoints[i].host);
+            vndi_pack_number(&mut one, $cslf.endpoints[i].port as uint64);
+            vndi_pack_number(&mut one, $cslf.endpoints[i].security as uint64);
+            vndi_pack_number(&mut one, $cslf.endpoints[i].priority as uint64);
+            vndi_pack_number(&mut one, $cslf.endpoints[i].weight as uint64);
+            vndi_pack_struct(&mut list, &one);
+            i <- i + 1;
+        }
+        $var: $list[uint8] props;
+        i <- 0;
+        $while (i < $cslf.properties.len()) {
+            $if (!vndi_property_name_valid($cslf.properties[i].property_name) || $cslf.properties[i].content.len() > vndi_limit_value_bytes) { $ret Err(vndi_pack_refuse()); }
+            $var: $list[uint8] one;
+            vndi_pack_text(&mut one, $cslf.properties[i].property_name);
+            vndi_pack_blob(&mut one, &$cslf.properties[i].content);
+            vndi_pack_struct(&mut props, &one);
+            i <- i + 1;
+        }
+        $var: str catalog <- "";
+        $match ($cslf.catalog_name) {
+            Some(c) => { $if (!vndi_authority_identifier(c, 64)) { $ret Err(vndi_pack_refuse()); } catalog <- c; }
+            None => { }
+        }
+        $if ($cslf.semantic_hash.len() != 0 && $cslf.semantic_hash.len() != 32) { $ret Err(vndi_pack_refuse()); }
+        $var: schema_descriptor s <- vndi_service_reference_schema();
+        $var: record_writer w <- record_writer::begin(&s);
+        w.text($cslf.service_name)?;
+        w.uint($cslf.protocol as uint64)?;
+        w.bytes(&list)?;
+        w.text(catalog)?;
+        w.bytes(&$cslf.semantic_hash)?;
+        w.bytes(&props)?;
+        $ret w.finish();
+    }
+    $fn: from_record(&record_value value) -> Result[service_reference, naming_fault] {
+        $var: schema_descriptor s <- vndi_service_reference_schema();
+        $var: record_view view <- vndi_record_verify(&s, value)?;
+        $var: service_reference r;
+        r.service_name <- view.text(0)?;
+        $if (!vndi_snake_identifier(r.service_name, 128)) { $ret Err(vndi_pack_refuse()); }
+        r.protocol <- vndi_protocol_of(view.uint(1)?);
+        $var: $list[uint8] list <- view.bytes(2)?;
+        $var: pack_reader l <- vndi_pack_open(&list);
+        $while (!l.finished()) {
+            $if (r.endpoints.len() >= vndi_limit_service_endpoints) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+            $var: pack_reader one <- l.group()?;
+            $var: service_endpoint e;
+            e.host <- one.text(4000)?;
+            $var: uint64 port <- one.number()?;
+            $var: uint64 security <- one.number()?;
+            $var: uint64 priority <- one.number()?;
+            $var: uint64 weight <- one.number()?;
+            one.require_finished()?;
+            $if (port > 65535 || security > 2 || priority > 65535 || weight > 65535 || !vndi_endpoint_host_valid(e.host, r.protocol)) { $ret Err(vndi_pack_refuse()); }
+            e.port <- port as uint16;
+            e.security <- transport_security::cleartext_transport;
+            $if (security == 1) { e.security <- transport_security::tls_transport; }
+            $if (security == 2) { e.security <- transport_security::mutual_tls_transport; }
+            e.priority <- priority as uint16;
+            e.weight <- weight as uint16;
+            r.endpoints.push(e);
+        }
+        $var: str catalog <- view.text(3)?;
+        $if (catalog.len() > 0) {
+            $if (!vndi_authority_identifier(catalog, 64)) { $ret Err(vndi_pack_refuse()); }
+            r.catalog_name <- Some(catalog);
+        }
+        r.semantic_hash <- view.bytes(4)?;
+        $if (r.semantic_hash.len() != 0 && r.semantic_hash.len() != 32) { $ret Err(vndi_pack_refuse()); }
+        $var: $list[uint8] props <- view.bytes(5)?;
+        $var: pack_reader p <- vndi_pack_open(&props);
+        $while (!p.finished()) {
+            $if (r.properties.len() >= vndi_limit_service_properties) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+            $var: pack_reader one <- p.group()?;
+            $var: service_property q;
+            q.property_name <- one.text(128)?;
+            q.content <- one.blob(vndi_limit_value_bytes)?;
+            one.require_finished()?;
+            $if (!vndi_property_name_valid(q.property_name)) { $ret Err(vndi_pack_refuse()); }
+            r.properties.push(q);
+        }
+        $ret Ok(r);
+    }
+}
+
+# ----------------------------------------------------------------------------
+# untrusted values crossing into program types
+# ----------------------------------------------------------------------------
+
+
+$impl: untrusted_url {
+    # a url taken from data becomes usable only when it parses and the grant already names its authority
+    $mtd: accept(&naming_grant grant) -> Result[naming_url, naming_fault] {
+        $var: str s <- vndi_list_str(&$cslf.content);
+        $var: naming_url u <- naming_url::parse(s)?;
+        $if (!grant.names_authority(u.kind, u.authority_text())) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_CAPABILITY_DENIED)); }
+        $ret Ok(u);
+    }
+}
+
+# ----------------------------------------------------------------------------
+# credentials: opaque, copied only on purpose, wiped on discard. Secrets are never configuration text.
+# ----------------------------------------------------------------------------
+
+$enum: authentication_method : uint8 { anonymous_method = 0, simple_method = 1, external_certificate_method = 2, scram_sha_method = 3 }
+
+$struct: credential { authentication_method method; str principal; $list[uint8] secret; bool wiped; }
+
+# the program's key store: writes the secret of a key into the output and reports success
+$struct: secret_source { $fn(str, &mut $list[uint8]) -> bool fetch; }
+
+$impl: credential {
+    $fn: anonymous() -> credential { $var: credential c; $ret c; }
+    $fn: simple(str principal, &$list[uint8] secret) -> Result[credential, naming_fault] {
+        # an empty password is an anonymous bind in disguise and is refused
+        $if (principal.len() == 0 || principal.len() > vndi_limit_name_bytes || secret.len() == 0 || secret.len() > vndi_limit_value_bytes) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_AUTHENTICATION_FAILED)); }
+        $var: credential c;
+        c.method <- authentication_method::simple_method;
+        c.principal <- vndi_str_copy(principal);
+        c.secret <- vndi_bytes_copy(secret);
+        $ret Ok(c);
+    }
+    $fn: scram(str principal, &$list[uint8] secret) -> Result[credential, naming_fault] {
+        $var: credential c <- credential::simple(principal, secret)?;
+        c.method <- authentication_method::scram_sha_method;
+        $ret Ok(c);
+    }
+    $fn: external_certificate() -> credential { $var: credential c; c.method <- authentication_method::external_certificate_method; $ret c; }
+    # only a credential identifier listed in policy can be fetched, and only through the program's key store handle
+    $fn: from_store(&naming_policy policy, str credential_id, &secret_source store) -> Result[credential, naming_fault] {
+        $var: uint64 i <- 0;
+        $while (i < policy.credentials.len()) {
+            $if (policy.credentials[i].credential_id == credential_id) {
+                $var: $list[uint8] secret;
+                $if (!store.fetch(policy.credentials[i].key, &mut secret)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_AUTHENTICATION_FAILED)); }
+                $var: Result[credential, naming_fault] c <- credential::simple(credential_id, &secret);
+                vndi_secure_zero(&mut secret);
+                $ret c;
+            }
+            i <- i + 1;
+        }
+        $ret Err(vndi_fail(vndi_error::ERR_VNDI_AUTHENTICATION_FAILED));
+    }
+    $mtd: kind() -> authentication_method { $ret $cslf.method; }
+    $mtd: duplicate() -> credential {
+        $var: credential c;
+        c.method <- $cslf.method;
+        c.principal <- $cslf.principal;
+        c.secret <- vndi_bytes_copy(&$cslf.secret);
+        c.wiped <- $cslf.wiped;
+        $ret c;
+    }
+    $mtd: discard() -> void { vndi_secure_zero(&mut $cslf.secret); $cslf.wiped <- true; }
+    # identity of the principal for cache partitioning; the secret is digested, never stored beside the cache
+    $mtd: identity_digest() -> $list[uint8] {
+        $var: $list[uint8] m;
+        m.push($cslf.method as uint8);
+        vndi_bytes_append_str(&mut m, $cslf.principal);
+        m.push(0);
+        vndi_bytes_append(&mut m, &$cslf.secret);
+        $var: $list[uint8] d <- vndi_digest(&m);
+        vndi_secure_zero(&mut m);
+        $ret d;
+    }
+}
+
+# ----------------------------------------------------------------------------
+# attributes. Identifiers compare with ascii case folding, values are opaque bytes, no name is special.
+# ----------------------------------------------------------------------------
+
+$enum: value_order : uint8 { unordered = 0, ordered = 1 }
+$struct: attribute { str id; value_order order; $list[$list[uint8]] values; }
+$struct: attribute_set { $list[attribute] entries; }
+$enum: change_kind : uint8 { add_change = 1, replace_change = 2, remove_change = 3 }
+$struct: attribute_change { change_kind kind; attribute value; }
+
+$const: uint8 vndi_select_user <- 0;
+$const: uint8 vndi_select_named <- 1;
+$const: uint8 vndi_select_nothing <- 2;
+$const: uint8 vndi_select_everything <- 3;
+$struct: attribute_selection { uint8 kind; $list[str] names; }
+
+$impl: attribute_selection {
+    $fn: all_user() -> attribute_selection { $var: attribute_selection s; $ret s; }
+    $fn: named(&$list[str] names) -> attribute_selection { $var: attribute_selection s; s.kind <- vndi_select_named; s.names <- vndi_strings_copy(names); $ret s; }
+    $fn: nothing() -> attribute_selection { $var: attribute_selection s; s.kind <- vndi_select_nothing; $ret s; }
+    $fn: all_user_and_operational() -> attribute_selection { $var: attribute_selection s; s.kind <- vndi_select_everything; $ret s; }
+    $mtd: key_text() -> str {
+        $var: str out <- ($cslf.kind as uint64) as str;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.names.len()) { out <- out + "," + vndi_lower_str($cslf.names[i]); i <- i + 1; }
+        $ret out;
+    }
+}
+
+# attribute description: a type with optional options separated by semicolons
+$fn: vndi_description_valid(str s) -> bool {
+    $if (s.len() == 0 || s.len() > 255) { $ret false; }
+    $var: $list[str] parts <- vndi_split(s, 59);
+    $if (!vndi_attribute_type_valid(parts[0])) { $ret false; }
+    $var: uint64 i <- 1;
+    $while (i < parts.len()) {
+        $var: str o <- parts[i];
+        $if (o.len() == 0) { $ret false; }
+        $var: uint64 k <- 0;
+        $while (k < o.len()) { $if (!vndi_is_alnum(o.byte_at(k)) && o.byte_at(k) != 45) { $ret false; } k <- k + 1; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: vndi_description_type(str s) -> str {
+    $match (vndi_index_of(s, 59, 0)) { Some(at) => { $ret vndi_sub(s, 0, at); } None => { $ret s; } }
+}
+
+# names whose values are never cached or logged and need the read secret action
+$fn: vndi_secret_attribute_name(str id) -> bool {
+    $var: str t <- vndi_lower_str(vndi_description_type(id));
+    $if (t == "userpassword" || t == "unicodepwd" || t == "authpassword" || t == "userpkcs12" || t == "krbprincipalkey") { $ret true; }
+    $if (t == "sambantpassword" || t == "sambalmpassword" || t == "pwdhistory" || t == "unixuserpassword" || t == "olcrootpw") { $ret true; }
+    $ret t == "2.5.4.35";
+}
+
+$fn: vndi_values_copy(&$list[$list[uint8]] v) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] r;
+    $var: uint64 i <- 0;
+    $while (i < v.len()) { r.push(vndi_bytes_copy(&v[i])); i <- i + 1; }
+    $ret r;
+}
+
+$fn: vndi_attribute_copy(&attribute a) -> attribute {
+    $var: attribute r;
+    r.id <- a.id;
+    r.order <- a.order;
+    r.values <- vndi_values_copy(&a.values);
+    $ret r;
+}
+
+$fn: vndi_value_position(&$list[$list[uint8]] values, &$list[uint8] v) -> Option[uint64] {
+    $var: uint64 i <- 0;
+    $while (i < values.len()) { $if (vndi_bytes_equal(&values[i], v)) { $ret Some(i); } i <- i + 1; }
+    $ret None;
+}
+
+$impl: attribute {
+    $fn: of(str id, &$list[uint8] value) -> Result[attribute, naming_fault] {
+        $var: attribute a;
+        a.id <- vndi_str_copy(id);
+        a.values.push(vndi_bytes_copy(value));
+        vndi_attribute_check(&a)?;
+        $ret Ok(a);
+    }
+    $fn: text(str id, str value) -> Result[attribute, naming_fault] {
+        $var: $list[uint8] b <- vndi_bytes_of(value);
+        $ret attribute::of(id, &b);
+    }
+    $fn: empty(str id) -> Result[attribute, naming_fault] {
+        $var: attribute a;
+        a.id <- vndi_str_copy(id);
+        vndi_attribute_check(&a)?;
+        $ret Ok(a);
+    }
+    $mtd: also(&$list[uint8] value) -> Result[bool, naming_fault] {
+        $if (value.len() > vndi_limit_value_bytes || $cslf.values.len() >= vndi_limit_values_per_attribute || vndi_value_position(&$cslf.values, value).is_some()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_ATTRIBUTE_INVALID)); }
+        $cslf.values.push(vndi_bytes_copy(value));
+        $ret Ok(true);
+    }
+}
+
+$fn: vndi_attribute_check(&attribute a) -> Result[bool, naming_fault] {
+    $if (!vndi_description_valid(a.id) || a.values.len() > vndi_limit_values_per_attribute) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_ATTRIBUTE_INVALID)); }
+    $var: uint64 i <- 0;
+    $while (i < a.values.len()) {
+        $if (a.values[i].len() > vndi_limit_value_bytes) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+        $var: uint64 k <- 0;
+        $while (k < i) { $if (vndi_bytes_equal(&a.values[i], &a.values[k])) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_ATTRIBUTE_INVALID)); } k <- k + 1; }
+        i <- i + 1;
+    }
+    $ret Ok(true);
+}
+
+$impl: attribute_set {
+    $fn: empty() -> attribute_set { $var: attribute_set s; $ret s; }
+    $mtd: count() -> uint64 { $ret $cslf.entries.len(); }
+    $mtd: position(str id) -> Option[uint64] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) { $if (vndi_equal_fold($cslf.entries[i].id, id)) { $ret Some(i); } i <- i + 1; }
+        $ret None;
+    }
+    $mtd: get(str id) -> Option[attribute] {
+        $match ($cslf.position(id)) {
+            Some(i) => { $ret Some(vndi_attribute_copy(&$cslf.entries[i])); }
+            None => { $ret None; }
+        }
+    }
+    $mtd: first_text(str id) -> Option[str] {
+        $match ($cslf.position(id)) {
+            Some(i) => { $if ($cslf.entries[i].values.len() == 0) { $ret None; } $ret Some(vndi_list_str(&$cslf.entries[i].values[0])); }
+            None => { $ret None; }
+        }
+    }
+    # adds a whole attribute; a second attribute of the same identifier is refused
+    $mtd: put(&attribute a) -> Result[bool, naming_fault] {
+        vndi_attribute_check(a)?;
+        $if ($cslf.position(a.id).is_some() || $cslf.entries.len() >= vndi_limit_attributes) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_ATTRIBUTE_INVALID)); }
+        $cslf.entries.push(vndi_attribute_copy(a));
+        $ret Ok(true);
+    }
+    $mtd: put_text(str id, str value) -> Result[bool, naming_fault] {
+        $match ($cslf.position(id)) {
+            Some(i) => {
+                $var: $list[uint8] b <- vndi_bytes_of(value);
+                $var: attribute a <- vndi_attribute_copy(&$cslf.entries[i]);
+                a.also(&b)?;
+                $cslf.entries[i] <- a;
+                $ret Ok(true);
+            }
+            None => {
+                $var: attribute a <- attribute::text(id, value)?;
+                $ret $cslf.put(&a);
+            }
+        }
+    }
+    $mtd: copy() -> attribute_set {
+        $var: attribute_set r;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) { r.entries.push(vndi_attribute_copy(&$cslf.entries[i])); i <- i + 1; }
+        $ret r;
+    }
+    $mtd: byte_size() -> uint64 {
+        $var: uint64 n <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            n <- n + $cslf.entries[i].id.len() + 16;
+            $var: uint64 k <- 0;
+            $while (k < $cslf.entries[i].values.len()) { n <- n + $cslf.entries[i].values[k].len() + 8; k <- k + 1; }
+            i <- i + 1;
+        }
+        $ret n;
+    }
+    $mtd: check() -> Result[bool, naming_fault] {
+        $if ($cslf.entries.len() > vndi_limit_attributes) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            vndi_attribute_check(&$cslf.entries[i])?;
+            $if ($cslf.entries[i].values.len() == 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_ATTRIBUTE_INVALID)); }
+            $var: uint64 k <- 0;
+            $while (k < i) { $if (vndi_equal_fold($cslf.entries[i].id, $cslf.entries[k].id)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_ATTRIBUTE_INVALID)); } k <- k + 1; }
+            i <- i + 1;
+        }
+        $ret Ok(true);
+    }
+    $mtd: has_secret() -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) { $if (vndi_secret_attribute_name($cslf.entries[i].id)) { $ret true; } i <- i + 1; }
+        $ret false;
+    }
+    $mtd: without_secrets() -> attribute_set {
+        $var: attribute_set r;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) { $if (!vndi_secret_attribute_name($cslf.entries[i].id)) { r.entries.push(vndi_attribute_copy(&$cslf.entries[i])); } i <- i + 1; }
+        $ret r;
+    }
+}
+
+# all or none: the changes are applied in order to a copy, which is returned only when every change holds
+$fn: vndi_apply_changes(&attribute_set current, &$list[attribute_change] changes) -> Result[attribute_set, naming_fault] {
+    $if (changes.len() > vndi_limit_attributes) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+    $var: attribute_set next <- current.copy();
+    $var: uint64 c <- 0;
+    $while (c < changes.len()) {
+        $var: attribute value <- vndi_attribute_copy(&changes[c].value);
+        vndi_attribute_check(&value)?;
+        $var: Option[uint64] at <- next.position(value.id);
+        $var: change_kind kind <- changes[c].kind;
+        $if (kind == change_kind::add_change) {
+            $if (value.values.len() == 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_ATTRIBUTE_INVALID)); }
+            $if (at.is_none()) { next.put(&value)?; }
+            $else {
+                $var: uint64 i <- at.unwrap();
+                $var: attribute merged <- vndi_attribute_copy(&next.entries[i]);
+                $var: uint64 k <- 0;
+                $while (k < value.values.len()) { merged.also(&value.values[k])?; k <- k + 1; }
+                next.entries[i] <- merged;
+            }
+        } $else $if (kind == change_kind::replace_change) {
+            $if (value.values.len() == 0) {
+                $if (at.is_some()) { next <- vndi_set_without(&next, at.unwrap()); }
+            } $else $if (at.is_some()) { next.entries[at.unwrap()] <- value; }
+            $else { next.put(&value)?; }
+        } $else {
+            $if (at.is_none()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_ATTRIBUTE_NOT_FOUND)); }
+            $var: uint64 i <- at.unwrap();
+            $if (value.values.len() == 0) { next <- vndi_set_without(&next, i); }
+            $else {
+                $var: attribute kept;
+                kept.id <- next.entries[i].id;
+                kept.order <- next.entries[i].order;
+                $var: uint64 k <- 0;
+                $while (k < value.values.len()) {
+                    $if (vndi_value_position(&next.entries[i].values, &value.values[k]).is_none()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_ATTRIBUTE_NOT_FOUND)); }
+                    k <- k + 1;
+                }
+                k <- 0;
+                $while (k < next.entries[i].values.len()) {
+                    $if (vndi_value_position(&value.values, &next.entries[i].values[k]).is_none()) { kept.values.push(vndi_bytes_copy(&next.entries[i].values[k])); }
+                    k <- k + 1;
+                }
+                $if (kept.values.len() == 0) { next <- vndi_set_without(&next, i); }
+                $else { next.entries[i] <- kept; }
+            }
+        }
+        c <- c + 1;
+    }
+    $ret Ok(next);
+}
+
+$fn: vndi_set_without(&attribute_set s, uint64 position) -> attribute_set {
+    $var: attribute_set r;
+    $var: uint64 i <- 0;
+    $while (i < s.entries.len()) { $if (i != position) { r.entries.push(vndi_attribute_copy(&s.entries[i])); } i <- i + 1; }
+    $ret r;
+}
+
+# the attributes a reader receives: selection, operational attributes and secrets
+$fn: vndi_select_attributes(&attribute_set all, &attribute_selection pick, &$list[str] operational, bool allow_secret) -> attribute_set {
+    $var: attribute_set r;
+    $if (pick.kind == vndi_select_nothing) { $ret r; }
+    $var: uint64 i <- 0;
+    $while (i < all.entries.len()) {
+        $var: str id <- all.entries[i].id;
+        $var: bool is_operational <- false;
+        $var: uint64 k <- 0;
+        $while (k < operational.len()) { $if (vndi_equal_fold(operational[k], vndi_description_type(id))) { is_operational <- true; } k <- k + 1; }
+        $var: bool named <- false;
+        k <- 0;
+        $while (k < pick.names.len()) { $if (vndi_equal_fold(pick.names[k], id) || vndi_equal_fold(pick.names[k], vndi_description_type(id))) { named <- true; } k <- k + 1; }
+        $var: bool take <- false;
+        $if (pick.kind == vndi_select_user) { take <- !is_operational; }
+        $else $if (pick.kind == vndi_select_everything) { take <- true; }
+        $else { take <- named; }
+        $if (take && (allow_secret || !vndi_secret_attribute_name(id))) { r.entries.push(vndi_attribute_copy(&all.entries[i])); }
+        i <- i + 1;
+    }
+    $ret r;
+}
+
+# ----------------------------------------------------------------------------
+# directory schema (describes entries; distinct from binding schemas)
+# ----------------------------------------------------------------------------
+
+$enum: class_kind : uint8 { abstract_class = 0, structural = 1, auxiliary = 2 }
+$struct: attribute_type { str oid; $list[str] names; str syntax_oid; bool single_value; bool operational; bool secret; str equality_rule; str ordering_rule; str substring_rule; }
+$struct: object_class { str oid; $list[str] names; class_kind kind; $list[str] superiors; $list[str] required; $list[str] optional; }
+$struct: directory_schema { $list[attribute_type] attributes; $list[object_class] classes; Option[composite_name] context_name <- None; uint64 skipped; }
+
+$const: uint64 vndi_limit_schema_definitions <- 8192;
+$const: uint64 vndi_limit_definition_bytes <- 4096;
+$const: uint64 vndi_limit_class_depth <- 32;
+
+$impl: directory_schema {
+    $fn: empty() -> directory_schema { $var: directory_schema s; $ret s; }
+    $mtd: attribute_position(str name) -> Option[uint64] {
+        $var: str t <- vndi_description_type(name);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.attributes.len()) {
+            $if ($cslf.attributes[i].oid == t) { $ret Some(i); }
+            $var: uint64 k <- 0;
+            $while (k < $cslf.attributes[i].names.len()) { $if (vndi_equal_fold($cslf.attributes[i].names[k], t)) { $ret Some(i); } k <- k + 1; }
+            i <- i + 1;
+        }
+        $ret None;
+    }
+    $mtd: class_position(str name) -> Option[uint64] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.classes.len()) {
+            $if ($cslf.classes[i].oid == name) { $ret Some(i); }
+            $var: uint64 k <- 0;
+            $while (k < $cslf.classes[i].names.len()) { $if (vndi_equal_fold($cslf.classes[i].names[k], name)) { $ret Some(i); } k <- k + 1; }
+            i <- i + 1;
+        }
+        $ret None;
+    }
+    $mtd: operational_names() -> $list[str] {
+        $var: $list[str] out;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.attributes.len()) {
+            $if ($cslf.attributes[i].operational) {
+                $var: uint64 k <- 0;
+                $while (k < $cslf.attributes[i].names.len()) { out.push($cslf.attributes[i].names[k]); k <- k + 1; }
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+    $mtd: is_secret(str id) -> bool {
+        $if (vndi_secret_attribute_name(id)) { $ret true; }
+        $match ($cslf.attribute_position(id)) { Some(i) => { $ret $cslf.attributes[i].secret; } None => { $ret false; } }
+    }
+    # K2: an enforced schema refuses unknown classes and attributes, missing required ones and surplus values
+    $mtd: validate_entry(&attribute_set entry) -> Result[bool, naming_fault] {
+        $var: Option[uint64] classes_at <- entry.position("objectClass");
+        $if (classes_at.is_none()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SCHEMA_VIOLATION)); }
+        $var: $list[uint64] pending;
+        $var: uint64 at <- classes_at.unwrap();
+        $var: uint64 i <- 0;
+        $while (i < entry.entries[at].values.len()) {
+            $match ($cslf.class_position(vndi_list_str(&entry.entries[at].values[i]))) {
+                Some(c) => { pending.push(c); }
+                None => { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SCHEMA_VIOLATION)); }
+            }
+            i <- i + 1;
+        }
+        $var: bool has_structural <- false;
+        $var: $list[str] required;
+        $var: $list[str] allowed;
+        allowed.push("objectClass");
+        $var: uint64 next <- 0;
+        $while (next < pending.len()) {
+            $if (pending.len() > vndi_limit_class_depth * 4) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SCHEMA_VIOLATION)); }
+            $var: uint64 c <- pending[next];
+            $if ($cslf.classes[c].kind == class_kind::structural) { has_structural <- true; }
+            $var: uint64 k <- 0;
+            $while (k < $cslf.classes[c].required.len()) { required.push($cslf.classes[c].required[k]); allowed.push($cslf.classes[c].required[k]); k <- k + 1; }
+            k <- 0;
+            $while (k < $cslf.classes[c].optional.len()) { allowed.push($cslf.classes[c].optional[k]); k <- k + 1; }
+            k <- 0;
+            $while (k < $cslf.classes[c].superiors.len()) {
+                $match ($cslf.class_position($cslf.classes[c].superiors[k])) {
+                    Some(s) => {
+                        $var: bool seen <- false;
+                        $var: uint64 m <- 0;
+                        $while (m < pending.len()) { $if (pending[m] == s) { seen <- true; } m <- m + 1; }
+                        $if (!seen) { pending.push(s); }
+                    }
+                    None => { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SCHEMA_VIOLATION)); }
+                }
+                k <- k + 1;
+            }
+            next <- next + 1;
+        }
+        $if (!has_structural) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SCHEMA_VIOLATION)); }
+        i <- 0;
+        $while (i < required.len()) {
+            $if (!vndi_set_has_type($cslf, entry, required[i])) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SCHEMA_VIOLATION)); }
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < entry.entries.len()) {
+            $var: Option[uint64] t <- $cslf.attribute_position(entry.entries[i].id);
+            $if (t.is_none()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SCHEMA_VIOLATION)); }
+            $var: uint64 type_at <- t.unwrap();
+            $if ($cslf.attributes[type_at].single_value && entry.entries[i].values.len() > 1) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SCHEMA_VIOLATION)); }
+            $if (!$cslf.attributes[type_at].operational) {
+                $var: bool ok <- false;
+                $var: uint64 k <- 0;
+                $while (k < allowed.len()) {
+                    $match ($cslf.attribute_position(allowed[k])) { Some(a) => { $if (a == type_at) { ok <- true; } } None => { $if (vndi_equal_fold(allowed[k], vndi_description_type(entry.entries[i].id))) { ok <- true; } } }
+                    k <- k + 1;
+                }
+                $if (!ok) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SCHEMA_VIOLATION)); }
+            }
+            i <- i + 1;
+        }
+        $ret Ok(true);
+    }
+    # K3: server schema text is parsed strictly and bounded; a definition that does not parse is skipped and counted
+    $mtd: add_attribute_definition(&$list[uint8] source) -> void {
+        $var: Option[$list[str]] tokens <- vndi_definition_tokens(source);
+        $if (tokens.is_none() || $cslf.attributes.len() >= vndi_limit_schema_definitions) { $cslf.skipped <- $cslf.skipped + 1; $ret; }
+        $var: $list[str] t <- tokens.unwrap();
+        $var: attribute_type a;
+        a.oid <- t[1];
+        $var: uint64 i <- 2;
+        $while (i + 1 < t.len()) {
+            $var: str word <- t[i];
+            i <- i + 1;
+            $if (word == "NAME") { a.names <- vndi_definition_list(&t, &mut i); }
+            $else $if (word == "SYNTAX") { a.syntax_oid <- vndi_definition_word(&t, &mut i); }
+            $else $if (word == "SINGLE-VALUE") { a.single_value <- true; }
+            $else $if (word == "EQUALITY") { a.equality_rule <- vndi_definition_word(&t, &mut i); }
+            $else $if (word == "ORDERING") { a.ordering_rule <- vndi_definition_word(&t, &mut i); }
+            $else $if (word == "SUBSTR") { a.substring_rule <- vndi_definition_word(&t, &mut i); }
+            $else $if (word == "USAGE") { a.operational <- vndi_definition_word(&t, &mut i) != "userApplications"; }
+            $else $if (word == "DESC" || word == "SUP") { $drop vndi_definition_list(&t, &mut i); }
+            $else $if (word != "OBSOLETE" && word != "COLLECTIVE" && word != "NO-USER-MODIFICATION") {
+                $if (word.starts_with("X-")) { $drop vndi_definition_list(&t, &mut i); }
+                $else { $cslf.skipped <- $cslf.skipped + 1; $ret; }
+            }
+        }
+        $if (a.names.len() > 0) { a.secret <- vndi_secret_attribute_name(a.names[0]); }
+        $cslf.attributes.push(a);
+    }
+    $mtd: add_class_definition(&$list[uint8] source) -> void {
+        $var: Option[$list[str]] tokens <- vndi_definition_tokens(source);
+        $if (tokens.is_none() || $cslf.classes.len() >= vndi_limit_schema_definitions) { $cslf.skipped <- $cslf.skipped + 1; $ret; }
+        $var: $list[str] t <- tokens.unwrap();
+        $var: object_class c;
+        c.oid <- t[1];
+        c.kind <- class_kind::structural;
+        $var: uint64 i <- 2;
+        $while (i + 1 < t.len()) {
+            $var: str word <- t[i];
+            i <- i + 1;
+            $if (word == "NAME") { c.names <- vndi_definition_list(&t, &mut i); }
+            $else $if (word == "SUP") { c.superiors <- vndi_definition_list(&t, &mut i); }
+            $else $if (word == "MUST") { c.required <- vndi_definition_list(&t, &mut i); }
+            $else $if (word == "MAY") { c.optional <- vndi_definition_list(&t, &mut i); }
+            $else $if (word == "ABSTRACT") { c.kind <- class_kind::abstract_class; }
+            $else $if (word == "STRUCTURAL") { c.kind <- class_kind::structural; }
+            $else $if (word == "AUXILIARY") { c.kind <- class_kind::auxiliary; }
+            $else $if (word == "DESC") { $drop vndi_definition_list(&t, &mut i); }
+            $else $if (word != "OBSOLETE") {
+                $if (word.starts_with("X-")) { $drop vndi_definition_list(&t, &mut i); }
+                $else { $cslf.skipped <- $cslf.skipped + 1; $ret; }
+            }
+        }
+        $cslf.classes.push(c);
+    }
+}
+
+$fn: vndi_set_has_type(&directory_schema schema, &attribute_set entry, str name) -> bool {
+    $var: Option[uint64] wanted <- schema.attribute_position(name);
+    $var: uint64 i <- 0;
+    $while (i < entry.entries.len()) {
+        $if (vndi_equal_fold(vndi_description_type(entry.entries[i].id), name)) { $ret true; }
+        $if (wanted.is_some()) {
+            $match (schema.attribute_position(entry.entries[i].id)) { Some(a) => { $if (a == wanted.unwrap()) { $ret true; } } None => { } }
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+# tokens of one parenthesised definition; quoted strings keep a leading quote mark so that they are never keywords
+$fn: vndi_definition_tokens(&$list[uint8] source) -> Option[$list[str]] {
+    $if (source.len() < 3 || source.len() > vndi_limit_definition_bytes || !vndi_utf8_valid(source)) { $ret None; }
+    $var: str s <- vndi_list_str(source);
+    $var: $list[str] out;
+    $var: uint64 i <- 0;
+    $var: int64 depth <- 0;
+    $while (i < s.len()) {
+        $var: uint8 c <- s.byte_at(i);
+        $if (c == 32) { i <- i + 1; $continue; }
+        $if (c < 32) { $ret None; }
+        $if (c == 40) { depth <- depth + 1; out.push("("); i <- i + 1; }
+        $else $if (c == 41) { depth <- depth - 1; out.push(")"); i <- i + 1; $if (depth < 0 || (depth == 0 && i != s.len())) { $ret None; } }
+        $else $if (c == 39) {
+            $var: Option[uint64] close <- vndi_index_of(s, 39, i + 1);
+            $if (close.is_none()) { $ret None; }
+            out.push(vndi_sub(s, i, close.unwrap()));
+            i <- close.unwrap() + 1;
+        } $else $if (c == 36) { i <- i + 1; }
+        $else {
+            $var: uint64 first <- i;
+            $while (i < s.len() && s.byte_at(i) != 32 && s.byte_at(i) != 40 && s.byte_at(i) != 41 && s.byte_at(i) != 36 && s.byte_at(i) != 39) { i <- i + 1; }
+            out.push(vndi_sub(s, first, i));
+        }
+        $if (out.len() > 1024) { $ret None; }
+    }
+    $if (depth != 0 || out.len() < 3 || out[0] != "(" || out[out.len() - 1] != ")") { $ret None; }
+    $ret Some(out);
+}
+
+$fn: vndi_definition_unquoted(str t) -> str {
+    $if (t.len() > 0 && t.byte_at(0) == 39) { $ret vndi_sub(t, 1, t.len()); }
+    $ret t;
+}
+
+$fn: vndi_definition_word(&$list[str] t, &mut uint64 position) -> str {
+    $if (*position + 1 >= t.len()) { $ret ""; }
+    $var: str w <- vndi_definition_unquoted(t[*position]);
+    *position <- *position + 1;
+    $ret w;
+}
+
+$fn: vndi_definition_list(&$list[str] t, &mut uint64 position) -> $list[str] {
+    $var: $list[str] out;
+    $var: uint64 i <- *position;
+    $if (i + 1 >= t.len()) { $ret out; }
+    $if (t[i] == "(") {
+        i <- i + 1;
+        $while (i + 1 < t.len() && t[i] != ")") { out.push(vndi_definition_unquoted(t[i])); i <- i + 1; }
+        $if (i + 1 < t.len()) { i <- i + 1; }
+    } $else { out.push(vndi_definition_unquoted(t[i])); i <- i + 1; }
+    *position <- i;
+    $ret out;
+}
+
+# ----------------------------------------------------------------------------
+# search filters: a typed tree built from strict rfc 4515 text or by constructors. User input only ever becomes one
+# assertion value; it can never change the structure (requirement PI8).
+# ----------------------------------------------------------------------------
+
+$const: uint8 vndi_filter_and <- 0;
+$const: uint8 vndi_filter_or <- 1;
+$const: uint8 vndi_filter_not <- 2;
+$const: uint8 vndi_filter_equality <- 3;
+$const: uint8 vndi_filter_substrings <- 4;
+$const: uint8 vndi_filter_greater <- 5;
+$const: uint8 vndi_filter_less <- 6;
+$const: uint8 vndi_filter_present <- 7;
+$const: uint8 vndi_filter_approximate <- 8;
+$const: uint8 vndi_filter_extensible <- 9;
+
+$const: uint8 vndi_truth_false <- 0;
+$const: uint8 vndi_truth_true <- 1;
+$const: uint8 vndi_truth_undefined <- 2;
+
+$const: uint64 vndi_limit_filter_nodes <- 256;
+
+# children are indexes of earlier nodes, so the arena is acyclic by construction
+$struct: filter_node {
+    uint8 operator_code;
+    str id;
+    str rule;
+    $list[uint8] content;
+    $list[uint8] initial;
+    $list[uint8] tail;
+    bool has_initial;
+    bool has_tail;
+    bool dn_parts;
+    $list[$list[uint8]] middle;
+    $list[uint64] children;
+    uint32 depth;
+}
+
+$struct: filter { $list[filter_node] nodes; bool broken; }
+$struct: filter_argument { $list[uint8] content; }
+
+$impl: filter_argument {
+    $fn: text(str s) -> filter_argument { $var: filter_argument a; a.content <- vndi_bytes_of(s); $ret a; }
+    $fn: bytes(&$list[uint8] b) -> filter_argument { $var: filter_argument a; a.content <- vndi_bytes_copy(b); $ret a; }
+}
+
+$fn: vndi_filter_node_copy(&filter_node n) -> filter_node {
+    $var: filter_node r;
+    r.operator_code <- n.operator_code;
+    r.id <- n.id;
+    r.rule <- n.rule;
+    r.content <- vndi_bytes_copy(&n.content);
+    r.initial <- vndi_bytes_copy(&n.initial);
+    r.tail <- vndi_bytes_copy(&n.tail);
+    r.has_initial <- n.has_initial;
+    r.has_tail <- n.has_tail;
+    r.dn_parts <- n.dn_parts;
+    r.middle <- vndi_values_copy(&n.middle);
+    $var: uint64 i <- 0;
+    $while (i < n.children.len()) { r.children.push(n.children[i]); i <- i + 1; }
+    r.depth <- n.depth;
+    $ret r;
+}
+
+$fn: vndi_filter_leaf(uint8 operator_code, str id, &$list[uint8] content) -> filter_node {
+    $var: filter_node n;
+    n.operator_code <- operator_code;
+    n.id <- vndi_str_copy(id);
+    n.content <- vndi_bytes_copy(content);
+    n.depth <- 1;
+    $ret n;
+}
+
+$fn: vndi_filter_single(&filter_node n) -> filter {
+    $var: filter f;
+    f.broken <- (n.id.len() > 0 && !vndi_description_valid(n.id)) || n.content.len() > vndi_limit_assertion_bytes;
+    f.nodes.push(vndi_filter_node_copy(n));
+    $ret f;
+}
+
+# appends a whole filter to an arena and returns the new index of its root
+$fn: vndi_filter_graft(&mut filter target, &filter part) -> uint64 {
+    $var: uint64 base <- target.nodes.len();
+    $if (part.broken || part.nodes.len() == 0 || base + part.nodes.len() > vndi_limit_filter_nodes) { target.broken <- true; $ret 0; }
+    $var: uint64 i <- 0;
+    $while (i < part.nodes.len()) {
+        $var: filter_node n <- vndi_filter_node_copy(&part.nodes[i]);
+        $var: uint64 k <- 0;
+        $while (k < n.children.len()) { n.children[k] <- n.children[k] + base; k <- k + 1; }
+        target.nodes.push(n);
+        i <- i + 1;
+    }
+    $ret target.nodes.len() - 1;
+}
+
+$fn: vndi_filter_join(uint8 operator_code, &$list[filter] parts) -> filter {
+    $var: filter f;
+    $var: filter_node n;
+    n.operator_code <- operator_code;
+    n.depth <- 1;
+    f.broken <- parts.len() == 0;
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $var: uint64 at <- vndi_filter_graft(&mut f, &parts[i]);
+        $if (!f.broken) {
+            n.children.push(at);
+            $if (f.nodes[at].depth + 1 > n.depth) { n.depth <- f.nodes[at].depth + 1; }
+        }
+        i <- i + 1;
+    }
+    $if (n.depth as uint64 > vndi_limit_filter_depth || f.nodes.len() >= vndi_limit_filter_nodes) { f.broken <- true; }
+    f.nodes.push(n);
+    $ret f;
+}
+
+$impl: filter {
+    $fn: equals(str id, &$list[uint8] value) -> filter { $var: filter_node n <- vndi_filter_leaf(vndi_filter_equality, id, value); $ret vndi_filter_single(&n); }
+    $fn: present(str id) -> filter { $var: $list[uint8] none; $var: filter_node n <- vndi_filter_leaf(vndi_filter_present, id, &none); $ret vndi_filter_single(&n); }
+    $fn: at_least(str id, &$list[uint8] value) -> filter { $var: filter_node n <- vndi_filter_leaf(vndi_filter_greater, id, value); $ret vndi_filter_single(&n); }
+    $fn: at_most(str id, &$list[uint8] value) -> filter { $var: filter_node n <- vndi_filter_leaf(vndi_filter_less, id, value); $ret vndi_filter_single(&n); }
+    $fn: approximate(str id, &$list[uint8] value) -> filter { $var: filter_node n <- vndi_filter_leaf(vndi_filter_approximate, id, value); $ret vndi_filter_single(&n); }
+    $fn: substring(str id, Option[$list[uint8]] initial, &$list[$list[uint8]] middle, Option[$list[uint8]] tail) -> filter {
+        $var: $list[uint8] none;
+        $var: filter_node n <- vndi_filter_leaf(vndi_filter_substrings, id, &none);
+        $var: uint64 total <- 0;
+        $match (initial) { Some(v) => { n.initial <- vndi_bytes_copy(&v); n.has_initial <- true; total <- total + v.len(); } None => { } }
+        $match (tail) { Some(v) => { n.tail <- vndi_bytes_copy(&v); n.has_tail <- true; total <- total + v.len(); } None => { } }
+        $var: bool bad <- middle.len() > vndi_limit_substring_parts;
+        $var: uint64 i <- 0;
+        $while (i < middle.len()) { $if (middle[i].len() == 0) { bad <- true; } total <- total + middle[i].len(); i <- i + 1; }
+        n.middle <- vndi_values_copy(middle);
+        $if (!n.has_initial && !n.has_tail && middle.len() == 0) { bad <- true; }
+        $var: filter f <- vndi_filter_single(&n);
+        $if (bad || total > vndi_limit_assertion_bytes) { f.broken <- true; }
+        $ret f;
+    }
+    $fn: extensible(str id, str rule, &$list[uint8] value, bool dn_parts) -> filter {
+        $var: filter_node n <- vndi_filter_leaf(vndi_filter_extensible, id, value);
+        n.rule <- vndi_str_copy(rule);
+        n.dn_parts <- dn_parts;
+        $var: filter f <- vndi_filter_single(&n);
+        $if ((id.len() == 0 && rule.len() == 0) || (rule.len() > 0 && !vndi_attribute_type_valid(rule))) { f.broken <- true; }
+        $ret f;
+    }
+    $fn: all_of(&$list[filter] parts) -> filter { $ret vndi_filter_join(vndi_filter_and, parts); }
+    $fn: any_of(&$list[filter] parts) -> filter { $ret vndi_filter_join(vndi_filter_or, parts); }
+    $fn: negate(&filter part) -> filter {
+        $var: $list[filter] one;
+        one.push(vndi_filter_copy(part));
+        $ret vndi_filter_join(vndi_filter_not, &one);
+    }
+    # strict text of program origin, consumed exactly
+    $fn: parse(str constant_text) -> Result[filter, naming_fault] {
+        $var: $list[filter_argument] none;
+        $ret vndi_filter_from_text(constant_text, &none, false);
+    }
+    # placeholders stand only for whole assertion values or whole substring parts
+    $fn: template(str constant_text, &$list[filter_argument] args) -> Result[filter, naming_fault] { $ret vndi_filter_from_text(constant_text, args, true); }
+    $mtd: check() -> Result[bool, naming_fault] {
+        $if ($cslf.broken || $cslf.nodes.len() == 0 || $cslf.nodes.len() > vndi_limit_filter_nodes || $cslf.nodes[$cslf.nodes.len() - 1].depth as uint64 > vndi_limit_filter_depth) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_FILTER_INVALID)); }
+        $ret Ok(true);
+    }
+    $mtd: root() -> uint64 { $ret $cslf.nodes.len() - 1; }
+    # the structure without any value, for logs and traces
+    $mtd: shape() -> str {
+        $if ($cslf.broken || $cslf.nodes.len() == 0) { $ret "(invalid)"; }
+        $ret vndi_filter_shape($cslf, $cslf.nodes.len() - 1, 0);
+    }
+}
+
+$fn: vndi_filter_copy(&filter f) -> filter {
+    $var: filter r;
+    r.broken <- f.broken;
+    $var: uint64 i <- 0;
+    $while (i < f.nodes.len()) { r.nodes.push(vndi_filter_node_copy(&f.nodes[i])); i <- i + 1; }
+    $ret r;
+}
+
+$fn: vndi_filter_shape(&filter f, uint64 at, uint32 depth) -> str {
+    $if (depth as uint64 > vndi_limit_filter_depth) { $ret "(too deep)"; }
+    $var: uint8 op <- f.nodes[at].operator_code;
+    $if (op == vndi_filter_and || op == vndi_filter_or || op == vndi_filter_not) {
+        $var: str out <- "(&";
+        $if (op == vndi_filter_or) { out <- "(|"; }
+        $if (op == vndi_filter_not) { out <- "(!"; }
+        $var: uint64 i <- 0;
+        $while (i < f.nodes[at].children.len()) { out <- out + vndi_filter_shape(f, f.nodes[at].children[i], depth + 1); i <- i + 1; }
+        $ret out + ")";
+    }
+    $var: str mark <- "=?";
+    $if (op == vndi_filter_substrings) { mark <- "=?*?"; }
+    $if (op == vndi_filter_greater) { mark <- ">=?"; }
+    $if (op == vndi_filter_less) { mark <- "<=?"; }
+    $if (op == vndi_filter_present) { mark <- "=*"; }
+    $if (op == vndi_filter_approximate) { mark <- "~=?"; }
+    $if (op == vndi_filter_extensible) { mark <- ":=?"; }
+    $ret "(" + f.nodes[at].id + mark + ")";
+}
+
+$fn: vndi_filter_refuse() -> naming_fault { $ret vndi_fail(vndi_error::ERR_VNDI_FILTER_INVALID); }
+
+$struct: filter_text_state { str source; uint64 position; bool templated; $list[bool] used; filter built; }
+
+# resolves one raw segment (between asterisks) to its bytes: either escapes, or a whole placeholder
+$fn: vndi_filter_segment(&mut filter_text_state s, &$list[filter_argument] args, uint64 first, uint64 past) -> Result[$list[uint8], naming_fault] {
+    $if (s.templated && past > first + 2 && s.source.byte_at(first) == 123 && s.source.byte_at(past - 1) == 125) {
+        $var: Option[uint64] n <- vndi_parse_u64(vndi_sub(s.source, first + 1, past - 1), 63);
+        $if (n.is_none() || n.unwrap() >= args.len()) { $ret Err(vndi_filter_refuse()); }
+        $var: uint64 index <- n.unwrap();
+        $if (args[index].content.len() > vndi_limit_assertion_bytes) { $ret Err(vndi_filter_refuse()); }
+        s.used[index] <- true;
+        $ret Ok(vndi_bytes_copy(&args[index].content));
+    }
+    $var: $list[uint8] out;
+    $var: uint64 i <- first;
+    $while (i < past) {
+        $var: uint8 c <- s.source.byte_at(i);
+        $if (c == 0 || c == 40) { $ret Err(vndi_filter_refuse()); }
+        $if (s.templated && (c == 123 || c == 125)) { $ret Err(vndi_filter_refuse()); }
+        $if (c == 92) {
+            $if (i + 2 >= past) { $ret Err(vndi_filter_refuse()); }
+            $var: Option[uint8] h <- vndi_hex_value(s.source.byte_at(i + 1));
+            $var: Option[uint8] l <- vndi_hex_value(s.source.byte_at(i + 2));
+            $if (h.is_none() || l.is_none()) { $ret Err(vndi_filter_refuse()); }
+            out.push((h.unwrap() <&s 4) | l.unwrap());
+            i <- i + 3;
+        } $else { out.push(c); i <- i + 1; }
+        $if (out.len() > vndi_limit_assertion_bytes) { $ret Err(vndi_filter_refuse()); }
+    }
+    $ret Ok(out);
+}
+
+$fn: vndi_filter_item(&mut filter_text_state s, &$list[filter_argument] args) -> Result[uint64, naming_fault] {
+    $var: str src <- s.source;
+    $var: uint64 p <- s.position;
+    $var: uint64 first <- p;
+    $while (p < src.len()) {
+        $var: uint8 c <- src.byte_at(p);
+        $if (c == 61 || c == 126 || c == 62 || c == 60 || c == 58 || c == 40 || c == 41) { $break; }
+        p <- p + 1;
+    }
+    $if (p >= src.len()) { $ret Err(vndi_filter_refuse()); }
+    $var: filter_node n;
+    n.id <- vndi_sub(src, first, p);
+    n.depth <- 1;
+    $var: uint8 c <- src.byte_at(p);
+    $if (c == 58) {
+        n.operator_code <- vndi_filter_extensible;
+        $while (true) {
+            p <- p + 1;
+            $if (p >= src.len()) { $ret Err(vndi_filter_refuse()); }
+            $if (src.byte_at(p) == 61) { p <- p + 1; $break; }
+            $var: uint64 word_first <- p;
+            $while (p < src.len() && src.byte_at(p) != 58 && src.byte_at(p) != 61 && src.byte_at(p) != 40 && src.byte_at(p) != 41) { p <- p + 1; }
+            $if (p >= src.len() || src.byte_at(p) != 58 || p == word_first) { $ret Err(vndi_filter_refuse()); }
+            $var: str word <- vndi_sub(src, word_first, p);
+            $if (vndi_equal_fold(word, "dn") && !n.dn_parts && n.rule.len() == 0) { n.dn_parts <- true; }
+            $else {
+                $if (n.rule.len() != 0 || !vndi_attribute_type_valid(word)) { $ret Err(vndi_filter_refuse()); }
+                n.rule <- word;
+            }
+        }
+        $if (n.id.len() == 0 && n.rule.len() == 0) { $ret Err(vndi_filter_refuse()); }
+        $if (n.id.len() > 0 && !vndi_description_valid(n.id)) { $ret Err(vndi_filter_refuse()); }
+    } $else {
+        $if (!vndi_description_valid(n.id)) { $ret Err(vndi_filter_refuse()); }
+        $if (c == 61) { n.operator_code <- vndi_filter_equality; p <- p + 1; }
+        $else {
+            $if (p + 1 >= src.len() || src.byte_at(p + 1) != 61) { $ret Err(vndi_filter_refuse()); }
+            $if (c == 126) { n.operator_code <- vndi_filter_approximate; }
+            $else $if (c == 62) { n.operator_code <- vndi_filter_greater; }
+            $else $if (c == 60) { n.operator_code <- vndi_filter_less; }
+            $else { $ret Err(vndi_filter_refuse()); }
+            p <- p + 2;
+        }
+    }
+    # the raw value ends at the closing parenthesis; asterisks split substring parts
+    $var: $list[uint64] stars;
+    $var: uint64 value_first <- p;
+    $while (p < src.len() && src.byte_at(p) != 41) {
+        $if (src.byte_at(p) == 42) {
+            $if (n.operator_code != vndi_filter_equality || stars.len() > vndi_limit_substring_parts) { $ret Err(vndi_filter_refuse()); }
+            stars.push(p);
+        }
+        p <- p + 1;
+    }
+    $if (p >= src.len()) { $ret Err(vndi_filter_refuse()); }
+    $if (stars.len() == 0) {
+        n.content <- vndi_filter_segment(s, args, value_first, p)?;
+    } $else $if (stars.len() == 1 && value_first == stars[0] && p == stars[0] + 1) {
+        n.operator_code <- vndi_filter_present;
+    } $else {
+        n.operator_code <- vndi_filter_substrings;
+        $if (stars[0] > value_first) { n.initial <- vndi_filter_segment(s, args, value_first, stars[0])?; n.has_initial <- true; }
+        $var: uint64 i <- 1;
+        $while (i < stars.len()) {
+            $if (stars[i] == stars[i - 1] + 1) { $ret Err(vndi_filter_refuse()); }
+            n.middle.push(vndi_filter_segment(s, args, stars[i - 1] + 1, stars[i])?);
+            i <- i + 1;
+        }
+        $var: uint64 last <- stars[stars.len() - 1];
+        $if (p > last + 1) { n.tail <- vndi_filter_segment(s, args, last + 1, p)?; n.has_tail <- true; }
+    }
+    s.position <- p;
+    $if (s.built.nodes.len() >= vndi_limit_filter_nodes) { $ret Err(vndi_filter_refuse()); }
+    s.built.nodes.push(n);
+    $ret Ok(s.built.nodes.len() - 1);
+}
+
+$fn: vndi_filter_group(&mut filter_text_state s, &$list[filter_argument] args, uint32 depth) -> Result[uint64, naming_fault] {
+    $if (depth as uint64 > vndi_limit_filter_depth || s.position >= s.source.len() || s.source.byte_at(s.position) != 40) { $ret Err(vndi_filter_refuse()); }
+    s.position <- s.position + 1;
+    $if (s.position >= s.source.len()) { $ret Err(vndi_filter_refuse()); }
+    $var: uint8 c <- s.source.byte_at(s.position);
+    $var: uint64 result <- 0;
+    $if (c == 38 || c == 124 || c == 33) {
+        s.position <- s.position + 1;
+        $var: filter_node n;
+        n.operator_code <- vndi_filter_and;
+        $if (c == 124) { n.operator_code <- vndi_filter_or; }
+        $if (c == 33) { n.operator_code <- vndi_filter_not; }
+        n.depth <- 1;
+        $while (s.position < s.source.len() && s.source.byte_at(s.position) == 40) {
+            $var: uint64 child <- vndi_filter_group(s, args, depth + 1)?;
+            n.children.push(child);
+            $if (s.built.nodes[child].depth + 1 > n.depth) { n.depth <- s.built.nodes[child].depth + 1; }
+        }
+        $if (n.children.len() == 0 || (c == 33 && n.children.len() != 1) || s.built.nodes.len() >= vndi_limit_filter_nodes) { $ret Err(vndi_filter_refuse()); }
+        s.built.nodes.push(n);
+        result <- s.built.nodes.len() - 1;
+    } $else { result <- vndi_filter_item(s, args)?; }
+    $if (s.position >= s.source.len() || s.source.byte_at(s.position) != 41) { $ret Err(vndi_filter_refuse()); }
+    s.position <- s.position + 1;
+    $ret Ok(result);
+}
+
+$fn: vndi_filter_from_text(str source, &$list[filter_argument] args, bool templated) -> Result[filter, naming_fault] {
+    $if (source.len() == 0 || source.len() > vndi_limit_filter_bytes || args.len() > 64) { $ret Err(vndi_filter_refuse()); }
+    $var: filter_text_state s;
+    s.source <- source;
+    s.templated <- templated;
+    $var: uint64 i <- 0;
+    $while (i < args.len()) { s.used.push(false); i <- i + 1; }
+    $drop vndi_filter_group(&mut s, args, 1)?;
+    $if (s.position != source.len()) { $ret Err(vndi_filter_refuse()); }
+    i <- 0;
+    $while (i < args.len()) { $if (!s.used[i]) { $ret Err(vndi_filter_refuse()); } i <- i + 1; }
+    $ret Ok(s.built);
+}
+
+# ordering and equality over raw bytes: mode zero equal, one not smaller, two not greater
+$fn: vndi_filter_compare(&$list[uint8] a, &$list[uint8] b, uint8 mode, bool fold) -> bool {
+    $if (mode == 0 && a.len() != b.len()) { $ret false; }
+    $var: uint64 n <- a.len();
+    $if (b.len() < n) { n <- b.len(); }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint8 x <- a[i];
+        $var: uint8 y <- b[i];
+        $if (fold) { x <- vndi_ascii_lower(x); y <- vndi_ascii_lower(y); }
+        $if (x != y) {
+            $if (mode == 1) { $ret x > y; }
+            $if (mode == 2) { $ret x < y; }
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $if (mode == 1) { $ret a.len() >= b.len(); }
+    $if (mode == 2) { $ret a.len() <= b.len(); }
+    $ret true;
+}
+
+$fn: vndi_filter_found_at(&$list[uint8] value, &$list[uint8] part, uint64 at, bool fold) -> bool {
+    $var: $list[uint8] window <- vndi_bytes_slice(value, at, part.len());
+    $ret vndi_filter_compare(&window, part, 0, fold);
+}
+
+$fn: vndi_filter_substring_matches(&filter_node n, &$list[uint8] value, bool fold, &mut uint64 steps) -> bool {
+    $var: uint64 position <- 0;
+    $var: uint64 end <- value.len();
+    $if (n.has_initial) {
+        $if (n.initial.len() > end || !vndi_filter_found_at(value, &n.initial, 0, fold)) { $ret false; }
+        position <- n.initial.len();
+    }
+    $if (n.has_tail) {
+        $if (n.tail.len() > end - position || !vndi_filter_found_at(value, &n.tail, end - n.tail.len(), fold)) { $ret false; }
+        end <- end - n.tail.len();
+    }
+    $var: uint64 k <- 0;
+    $while (k < n.middle.len()) {
+        $var: bool hit <- false;
+        $while (!hit && position + n.middle[k].len() <= end) {
+            $if (*steps == 0) { $ret false; }
+            *steps <- *steps - 1;
+            $if (vndi_filter_found_at(value, &n.middle[k], position, fold)) { hit <- true; position <- position + n.middle[k].len(); }
+            $else { position <- position + 1; }
+        }
+        $if (!hit) { $ret false; }
+        k <- k + 1;
+    }
+    $ret true;
+}
+
+# three valued evaluation (rfc 4511); steps bounds the work and running out is a limit fault
+$fn: vndi_filter_truth(&filter f, uint64 at, &attribute_set entry, &directory_schema schema, uint32 depth, &mut uint64 steps) -> Result[uint8, naming_fault] {
+    $if (*steps == 0 || depth as uint64 > vndi_limit_filter_depth) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+    *steps <- *steps - 1;
+    $var: uint8 op <- f.nodes[at].operator_code;
+    $if (op == vndi_filter_and || op == vndi_filter_or) {
+        $var: bool undefined <- false;
+        $var: uint64 i <- 0;
+        $while (i < f.nodes[at].children.len()) {
+            $var: uint8 t <- vndi_filter_truth(f, f.nodes[at].children[i], entry, schema, depth + 1, steps)?;
+            $if (op == vndi_filter_and && t == vndi_truth_false) { $ret Ok(vndi_truth_false); }
+            $if (op == vndi_filter_or && t == vndi_truth_true) { $ret Ok(vndi_truth_true); }
+            $if (t == vndi_truth_undefined) { undefined <- true; }
+            i <- i + 1;
+        }
+        $if (undefined) { $ret Ok(vndi_truth_undefined); }
+        $if (op == vndi_filter_and) { $ret Ok(vndi_truth_true); }
+        $ret Ok(vndi_truth_false);
+    }
+    $if (op == vndi_filter_not) {
+        $var: uint8 t <- vndi_filter_truth(f, f.nodes[at].children[0], entry, schema, depth + 1, steps)?;
+        $if (t == vndi_truth_undefined) { $ret Ok(t); }
+        $if (t == vndi_truth_true) { $ret Ok(vndi_truth_false); }
+        $ret Ok(vndi_truth_true);
+    }
+    $var: filter_node n <- vndi_filter_node_copy(&f.nodes[at]);
+    $var: bool fold <- true;
+    $if (n.id.len() > 0) {
+        $match (schema.attribute_position(n.id)) {
+            Some(k) => { $var: str rule <- schema.attributes[k].equality_rule; $if (rule == "caseExactMatch" || rule == "octetStringMatch") { fold <- false; } }
+            None => { }
+        }
+        # a secret value is never probed through a filter
+        $if (op != vndi_filter_present && schema.is_secret(n.id)) { $ret Ok(vndi_truth_undefined); }
+    }
+    $if (op == vndi_filter_extensible) {
+        $if (n.dn_parts) { $ret Ok(vndi_truth_undefined); }
+        $if (n.rule.len() > 0) {
+            $if (vndi_equal_fold(n.rule, "caseExactMatch") || n.rule == "2.5.13.5") { fold <- false; }
+            $else $if (vndi_equal_fold(n.rule, "caseIgnoreMatch") || n.rule == "2.5.13.2") { fold <- true; }
+            $else { $ret Ok(vndi_truth_undefined); }
+        }
+    }
+    $var: uint64 i <- 0;
+    $while (i < entry.entries.len()) {
+        $var: bool named <- n.id.len() == 0 || vndi_equal_fold(entry.entries[i].id, n.id) || vndi_equal_fold(vndi_description_type(entry.entries[i].id), n.id);
+        $if (named && !(n.id.len() == 0 && schema.is_secret(entry.entries[i].id))) {
+            $if (op == vndi_filter_present) { $ret Ok(vndi_truth_true); }
+            $var: uint64 k <- 0;
+            $while (k < entry.entries[i].values.len()) {
+                $if (*steps == 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+                *steps <- *steps - 1;
+                $var: bool hit <- false;
+                $if (op == vndi_filter_substrings) { hit <- vndi_filter_substring_matches(&n, &entry.entries[i].values[k], fold, steps); }
+                $else {
+                    $var: uint8 mode <- 0;
+                    $if (op == vndi_filter_greater) { mode <- 1; }
+                    $if (op == vndi_filter_less) { mode <- 2; }
+                    hit <- vndi_filter_compare(&entry.entries[i].values[k], &n.content, mode, fold);
+                }
+                $if (hit) { $ret Ok(vndi_truth_true); }
+                k <- k + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret Ok(vndi_truth_false);
+}
+
+$fn: vndi_filter_matches(&filter f, &attribute_set entry, &directory_schema schema, &mut uint64 steps) -> Result[bool, naming_fault] {
+    f.check()?;
+    $var: uint8 t <- vndi_filter_truth(f, f.root(), entry, schema, 1, steps)?;
+    $ret Ok(t == vndi_truth_true);
+}
+
+# the attribute matching search: every wanted attribute present and each wanted value equal to one of its values
+$fn: vndi_matches_wanted(&attribute_set entry, &attribute_set wanted) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < wanted.entries.len()) {
+        $match (entry.position(wanted.entries[i].id)) {
+            Some(at) => {
+                $var: uint64 k <- 0;
+                $while (k < wanted.entries[i].values.len()) {
+                    $if (vndi_value_position(&entry.entries[at].values, &wanted.entries[i].values[k]).is_none()) { $ret false; }
+                    k <- k + 1;
+                }
+            }
+            None => { $ret false; }
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# ----------------------------------------------------------------------------
+# values shared by the provider interface and the session surface
+# ----------------------------------------------------------------------------
+
+$enum: value_kind : uint8 { record_kind = 1, context_kind = 2, link_kind = 3 }
+
+# what a provider stores under a name: a closed set; no variant holds an object, a function or an address
+$struct: provider_value { value_kind kind; record_value record; composite_name link; }
+
+$fn: vndi_value_of_record(&record_value r) -> provider_value {
+    $var: provider_value v;
+    v.kind <- value_kind::record_kind;
+    v.record <- vndi_record_copy(r);
+    $ret v;
+}
+$fn: vndi_value_of_context() -> provider_value { $var: provider_value v; v.kind <- value_kind::context_kind; $ret v; }
+$fn: vndi_value_of_link(&composite_name target) -> provider_value {
+    $var: provider_value v;
+    v.kind <- value_kind::link_kind;
+    v.link <- target.copy();
+    $ret v;
+}
+$fn: vndi_value_copy(&provider_value s) -> provider_value {
+    $var: provider_value v;
+    v.kind <- s.kind;
+    v.record <- vndi_record_copy(&s.record);
+    v.link <- s.link.copy();
+    $ret v;
+}
+
+$struct: binding_version { uint64 generation; uint64 incarnation; }
+$fn: vndi_version(uint64 generation, uint64 incarnation) -> binding_version { $var: binding_version v; v.generation <- generation; v.incarnation <- incarnation; $ret v; }
+$fn: vndi_version_equal(binding_version a, binding_version b) -> bool { $ret a.generation == b.generation && a.incarnation == b.incarnation; }
+
+$const: uint8 vndi_expect_any <- 0;
+$const: uint8 vndi_expect_absent <- 1;
+$const: uint8 vndi_expect_present <- 2;
+$const: uint8 vndi_expect_version <- 3;
+$struct: expectation { uint8 kind; binding_version wanted; }
+
+# the unconditional form is named so because the design word is a type keyword
+$impl: expectation {
+    $fn: unconditional() -> expectation { $var: expectation e; $ret e; }
+    $fn: absent() -> expectation { $var: expectation e; e.kind <- vndi_expect_absent; $ret e; }
+    $fn: present() -> expectation { $var: expectation e; e.kind <- vndi_expect_present; $ret e; }
+    $fn: version(binding_version v) -> expectation { $var: expectation e; e.kind <- vndi_expect_version; e.wanted <- v; $ret e; }
+    $mtd: test(bool bound, binding_version actual) -> Result[bool, naming_fault] {
+        $if ($cslf.kind == vndi_expect_any) { $ret Ok(true); }
+        $if ($cslf.kind == vndi_expect_absent) { $if (bound) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_ALREADY_BOUND)); } $ret Ok(true); }
+        $if (!bound) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_VERSION_CONFLICT)); }
+        $if ($cslf.kind == vndi_expect_version && !vndi_version_equal($cslf.wanted, actual)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_VERSION_CONFLICT)); }
+        $ret Ok(true);
+    }
+}
+
+$const: uint8 vndi_fresh_live <- 0;
+$const: uint8 vndi_fresh_cached <- 1;
+$const: uint8 vndi_fresh_revalidated <- 2;
+$const: uint8 vndi_fresh_stale <- 3;
+$struct: freshness { uint8 kind; uint64 age_ns; }
+
+$const: uint8 vndi_origin_local <- 0;
+$const: uint8 vndi_origin_signed <- 1;
+$const: uint8 vndi_origin_transport <- 2;
+$const: uint8 vndi_origin_unauthenticated <- 3;
+$struct: provenance { uint8 kind; str authority; uint64 sequence; }
+
+$fn: vndi_provenance(uint8 kind, str authority, uint64 sequence) -> provenance {
+    $var: provenance p;
+    p.kind <- kind;
+    p.authority <- authority;
+    p.sequence <- sequence;
+    $ret p;
+}
+
+$enum: completeness : uint8 { complete = 0, more = 1, partial = 2 }
+
+# an opaque position; its bytes mean something only to the session that issued them
+$struct: cursor { $list[uint8] token; }
+$struct: page_request { uint32 size; Option[cursor] after <- None; }
+$struct: name_entry { composite_name name; value_kind kind; uint32 schema_number; }
+$struct: name_page { $list[name_entry] entries; Option[cursor] next <- None; completeness state; Option[naming_fault] cause <- None; }
+
+$enum: search_scope : uint8 { object = 0, one_level = 1, subtree = 2 }
+$enum: alias_mode : uint8 { never = 0, when_searching = 1, when_finding_base = 2, always = 3 }
+
+$struct: search_controls {
+    search_scope scope;
+    uint32 count_limit;
+    attribute_selection pick;
+    bool with_value;
+    bool follow_links;
+    bool cross_mounts;
+    alias_mode aliases;
+    page_request page;
+}
+
+$impl: search_controls {
+    $fn: default() -> search_controls { $var: search_controls c; c.scope <- search_scope::one_level; $ret c; }
+}
+
+$struct: search_entry { composite_name name; attribute_set attributes; Option[record_value] record <- None; binding_version version; provenance origin; }
+$struct: referral { $list[untrusted_url] urls; composite_name at_name; }
+$struct: search_page { $list[search_entry] entries; $list[referral] referrals; Option[cursor] next <- None; completeness state; Option[naming_fault] cause <- None; $list[uint32] dropped_controls; }
+
+$const: uint8 vndi_update_keep <- 0;
+$const: uint8 vndi_update_replace_all <- 1;
+$struct: attribute_update { uint8 kind; attribute_set replacement; }
+
+$impl: attribute_update {
+    $fn: keep() -> attribute_update { $var: attribute_update u; $ret u; }
+    $fn: replace_all(&attribute_set s) -> attribute_update { $var: attribute_update u; u.kind <- vndi_update_replace_all; u.replacement <- s.copy(); $ret u; }
+}
+
+$enum: referral_mode : uint8 { report = 0, follow_same_authority = 1 }
+$enum: tls_mode : uint8 { required = 0, cleartext_where_policy_allows = 1 }
+$enum: read_consistency : uint8 { cached = 0, revalidate = 1, authoritative = 2 }
+
+$struct: naming_limits { uint32 count_limit; uint32 step_limit; uint32 link_depth; uint32 referral_depth; uint32 batch_size; uint32 max_in_flight; uint64 max_response_bytes; }
+
+$impl: naming_limits {
+    $fn: default() -> naming_limits {
+        $var: naming_limits l;
+        l.count_limit <- 1000;
+        l.step_limit <- 1000000;
+        l.link_depth <- 8;
+        l.referral_depth <- 3;
+        l.batch_size <- 256;
+        l.max_in_flight <- 64;
+        l.max_response_bytes <- 1048576;
+        $ret l;
+    }
+}
+
+$struct: retry_policy { uint32 attempts; uint64 first_backoff_ns; uint64 max_backoff_ns; bool jitter; }
+$impl: retry_policy {
+    $fn: default() -> retry_policy {
+        $var: retry_policy r;
+        r.attempts <- 3;
+        r.first_backoff_ns <- 100000000;
+        r.max_backoff_ns <- 2000000000;
+        r.jitter <- true;
+        $ret r;
+    }
+    $mtd: backoff_ns(uint32 attempt, uint64 noise) -> uint64 {
+        $var: uint64 wait <- $cslf.first_backoff_ns;
+        $var: uint32 i <- 1;
+        $while (i < attempt && wait < $cslf.max_backoff_ns) { wait <- wait * 2; i <- i + 1; }
+        $if (wait > $cslf.max_backoff_ns) { wait <- $cslf.max_backoff_ns; }
+        $if ($cslf.jitter && wait > 1) { wait <- wait / 2 + noise % (wait / 2 + 1); }
+        $ret wait;
+    }
+}
+
+$struct: cache_policy { bool enable; uint32 entries; uint64 bytes; uint64 ttl_max_ns; uint64 ttl_negative_ns; bool stale_on_error; }
+$impl: cache_policy {
+    $fn: default() -> cache_policy {
+        $var: cache_policy c;
+        c.enable <- true;
+        c.entries <- 4096;
+        c.bytes <- 16777216;
+        c.ttl_max_ns <- 300000000000;
+        c.ttl_negative_ns <- 5000000000;
+        $ret c;
+    }
+}
+
+# ----------------------------------------------------------------------------
+# directory protocol controls and extended operations: a closed set, never built from a class name or raw bytes
+# ----------------------------------------------------------------------------
+
+$enum: event_kind : uint8 { added = 0, removed = 1, renamed = 2, changed = 3, lost = 4, closed = 5 }
+$struct: resume_token { $list[uint8] opaque_bytes; }
+
+$struct: sort_key { str attribute_id; bool descending; str ordering_rule; }
+
+$const: uint8 vndi_control_paged <- 0;
+$const: uint8 vndi_control_sort <- 1;
+$const: uint8 vndi_control_manage_referral <- 2;
+$const: uint8 vndi_control_content_sync <- 3;
+$const: uint8 vndi_control_persistent_search <- 4;
+$const: uint8 vndi_control_password_policy <- 5;
+
+$struct: request_control { uint8 kind; bool critical; uint32 page_size; $list[sort_key] keys; Option[resume_token] resume <- None; $list[event_kind] kinds; bool changes_only; }
+
+$impl: request_control {
+    $fn: paged(uint32 size, bool critical) -> request_control { $var: request_control c; c.kind <- vndi_control_paged; c.page_size <- size; c.critical <- critical; $ret c; }
+    $fn: sort(&$list[sort_key] keys, bool critical) -> request_control {
+        $var: request_control c;
+        c.kind <- vndi_control_sort;
+        $var: uint64 i <- 0;
+        $while (i < keys.len()) { c.keys.push(keys[i]); i <- i + 1; }
+        c.critical <- critical;
+        $ret c;
+    }
+    $fn: manage_referral(bool critical) -> request_control { $var: request_control c; c.kind <- vndi_control_manage_referral; c.critical <- critical; $ret c; }
+    $fn: password_policy() -> request_control { $var: request_control c; c.kind <- vndi_control_password_policy; $ret c; }
+}
+
+$const: uint8 vndi_reply_paged <- 0;
+$const: uint8 vndi_reply_sort <- 1;
+$const: uint8 vndi_reply_sync_state <- 2;
+$const: uint8 vndi_reply_password_policy <- 3;
+$const: uint8 vndi_reply_unknown <- 4;
+# of an unknown response control only identifier and criticality are kept; its value is discarded unread
+$struct: response_control { uint8 kind; Option[uint64] estimate <- None; uint32 result_code; str identifier; bool critical; Option[uint64] expires_seconds <- None; Option[uint32] grace_logins <- None; Option[uint32] policy_error <- None; Option[resume_token] resume <- None; uint32 sync_action; }
+
+$const: uint8 vndi_extended_who_am_i <- 0;
+$const: uint8 vndi_extended_password_modify <- 1;
+$const: uint8 vndi_extended_cancel <- 2;
+$struct: extended_request { uint8 kind; Option[str] identity <- None; $list[uint8] old_secret; $list[uint8] new_secret; uint32 message_number; }
+$struct: extended_response { uint8 kind; str identity; $list[uint8] generated_secret; }
+$struct: rename_options { bool keep_old_level; }
+
+# ----------------------------------------------------------------------------
+# per call options. They are values; nothing stores or inherits them.
+# ----------------------------------------------------------------------------
+
+$struct: trace_context { $list[uint8] trace_id; $list[uint8] span_id; bool sampled; }
+$struct: idempotency_key { $list[uint8] token; }
+
+$impl: idempotency_key {
+    $fn: fresh() -> Result[idempotency_key, naming_fault] {
+        $match (vndi_random(16)) {
+            Some(b) => { $var: idempotency_key k; k.token <- b; $ret Ok(k); }
+            None => { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SERVICE_UNAVAILABLE)); }
+        }
+    }
+}
+
+$struct: operation_options {
+    Option[uint64] deadline_ns <- None;
+    Option[cancel_token] cancel <- None;
+    Option[read_consistency] consistency <- None;
+    $list[request_control] controls;
+    Option[idempotency_key] key <- None;
+    Option[trace_context] trace <- None;
+}
+
+$impl: operation_options {
+    $fn: default() -> operation_options { $var: operation_options o; $ret o; }
+}
+
+# ----------------------------------------------------------------------------
+# watch values
+# ----------------------------------------------------------------------------
+
+$enum: watch_scope : uint8 { object = 0, one_level = 1, subtree = 2 }
+$enum: watch_start : uint8 { new_changes = 0, snapshot_then_changes = 1 }
+
+$struct: watch_request {
+    watch_scope scope;
+    $list[event_kind] kinds;
+    Option[filter] matching <- None;
+    watch_start start;
+    uint32 queue;
+    bool with_values;
+    Option[resume_token] resume <- None;
+}
+
+$impl: watch_request {
+    $fn: default() -> watch_request { $var: watch_request r; $ret r; }
+    $mtd: wants(event_kind k) -> bool {
+        $if (k == event_kind::lost || k == event_kind::closed) { $ret true; }
+        $if ($cslf.kinds.len() == 0) { $ret true; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.kinds.len()) { $if ($cslf.kinds[i] == k) { $ret true; } i <- i + 1; }
+        $ret false;
+    }
+}
+
+$struct: binding_snapshot { composite_name name; value_kind kind; Option[record_value] record <- None; Option[attribute_set] attributes <- None; binding_version version; provenance origin; }
+
+$struct: naming_event {
+    event_kind kind;
+    uint64 sequence;
+    Option[binding_snapshot] before <- None;
+    Option[binding_snapshot] after <- None;
+    Option[naming_fault] cause <- None;
+    Option[resume_token] resume <- None;
+}
