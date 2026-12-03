@@ -35,6 +35,10 @@ CORRECTIONS = {
         "$fn: r_14_d" + SIG + " { $ret fs[1]((p[0] + x)); }",
         "Rules 14, translation of input: the workbook repeats f(C + x), the derivative is f'(C + x)",
     ),
+    "grad_nf": (
+        "$fn: grad_nf" + SIG + " { $ret 0.0 / 0.0; }",
+        "unknown kernel index: nan, not a silent zero",
+    ),
     "x_30007_d": (
         '$fn: x_30007_d() -> GradText { $ret GradText { kind: 7, text: "d/dx[noncentral_chi_square_mgf(x)]", var: "x" }; }',
         "Expressions 30007: the workbook cells are mangled; recorded as a placeholder",

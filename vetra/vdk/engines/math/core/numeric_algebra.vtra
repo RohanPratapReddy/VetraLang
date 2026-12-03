@@ -202,6 +202,25 @@ $fn: num_poly_roots_aberth(c: &$list[float64], max_iter: uint64) -> $list[Comple
         $if (max_step < 1.0e-12) { $break; }
         it <- it + 1;
     }
+    # backward error check: the empty list when any point is not a root of a polynomial
+    # close to the given one (repeated roots pass with the accuracy such roots allow)
+    k <- 0;
+    $while (k < deg) {
+        $var: float64 mag <- 0.0;
+        $var: float64 power <- 1.0;
+        $var: float64 az <- c_abs(roots[k]);
+        $var: uint64 m <- 0;
+        $while (m < n) {
+            mag <- mag + math_abs_f64(c[m]) * power;
+            power <- power * az;
+            m <- m + 1;
+        }
+        $if (!(c_abs(num_poly_eval_c(c, roots[k])) <= 0.00000001 * mag)) {
+            $var: $list[Complex64] failed <- [];
+            $ret failed;
+        }
+        k <- k + 1;
+    }
     $ret roots;
 }
 

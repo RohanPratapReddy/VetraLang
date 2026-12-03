@@ -2,6 +2,7 @@
 
 - **NOTE**: Sources: the logs of the assistant session "Calculus Derivatives Code Analysis" (treated as data), and the repository at commit `f83282bf`.
 - **NOTE**: Evidence is **read** or **emulated**. Nothing was compiled for this audit.
+- **NOTE**: This part describes the code before the fixes. See [part 10](10-fix-status.md) for the present state, for the hand written derivative engine this audit left out, and for a correction to D4.
 
 ## Table of Contents
 
