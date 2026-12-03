@@ -109,7 +109,7 @@ $fn: virtio_transport_fault(offset: uint64) -> Result[uint64, VirtioFault] {
 $fn: VirtioMmioDevice_read(d: &VirtioMmioDevice, offset: uint64, width: uint64) -> Result[uint64, VirtioFault] {
     $if (offset >= VIRTIO_MMIO_CONFIG) {
         $var: uint64 at <- offset - VIRTIO_MMIO_CONFIG;
-        $if ((width != 1 && width != 2 && width != 4) || at % width != 0 || at + width > d.config.len()) { $ret virtio_transport_fault(offset); }
+        $if ((width != 1 && width != 2 && width != 4) || at % width != 0 || at >= d.config.len() || width > d.config.len() - at) { $ret virtio_transport_fault(offset); }
         $var: uint64 v <- 0;
         $var: uint64 i <- width;
         $while (i > 0) { i <- i - 1; v <- (v <&s 8) | (d.config[at + i] as uint64); }

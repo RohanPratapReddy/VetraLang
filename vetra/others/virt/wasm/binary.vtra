@@ -1,0 +1,86 @@
+$lang: 6;
+# binary.vtra : a cursor over the module bytes with the variable length integers of the binary format.
+$import: ./errors;
+
+$struct: WasmCursor {
+    uint64 pos;
+    uint64 end;
+}
+
+$fn: wasm_malformed(at: uint64) -> WasmFault {
+    $ret wasm_fault(VirtWasmError::ERR_VIRT_WASM_MALFORMED_MODULE, at);
+}
+
+$fn: wasm_u8(d: &$list[uint8], c: &mut WasmCursor) -> Result[uint64, WasmFault] {
+    $if (c.pos >= c.end) { $ret Result[uint64, WasmFault]::Err(wasm_malformed(c.pos)); }
+    $var: uint64 v <- d[c.pos] as uint64;
+    c.pos <- c.pos + 1;
+    $ret Result[uint64, WasmFault]::Ok(v);
+}
+
+$fn: wasm_peek(d: &$list[uint8], c: &WasmCursor) -> Result[uint64, WasmFault] {
+    $if (c.pos >= c.end) { $ret Result[uint64, WasmFault]::Err(wasm_malformed(c.pos)); }
+    $ret Result[uint64, WasmFault]::Ok(d[c.pos] as uint64);
+}
+
+# unsigned LEB128 of at most `bits` bits (32 or 64); unused bits of the last byte must be zero
+$fn: wasm_uleb(d: &$list[uint8], c: &mut WasmCursor, bits: uint64) -> Result[uint64, WasmFault] {
+    $var: uint64 v <- 0;
+    $var: uint64 shift <- 0;
+    $loop {
+        $var: uint64 b <- wasm_u8(d, c)?;
+        $var: uint64 payload <- b & 127;
+        $if (bits - shift < 7 && (payload >&s (bits - shift)) != 0) { $ret Result[uint64, WasmFault]::Err(wasm_malformed(c.pos)); }
+        v <- v | (payload <&s shift);
+        $if ((b & 128) == 0) { $break; }
+        shift <- shift + 7;
+        $if (shift >= bits) { $ret Result[uint64, WasmFault]::Err(wasm_malformed(c.pos)); }
+    }
+    $ret Result[uint64, WasmFault]::Ok(v);
+}
+
+$fn: wasm_u32(d: &$list[uint8], c: &mut WasmCursor) -> Result[uint64, WasmFault] {
+    $ret wasm_uleb(d, c, 32);
+}
+
+# signed LEB128 of `bits` bits, answered as the two's complement pattern of that width
+$fn: wasm_sleb(d: &$list[uint8], c: &mut WasmCursor, bits: uint64) -> Result[uint64, WasmFault] {
+    $var: uint64 v <- 0;
+    $var: uint64 shift <- 0;
+    $loop {
+        $var: uint64 b <- wasm_u8(d, c)?;
+        $var: uint64 payload <- b & 127;
+        $if (bits - shift < 7) {
+            # the bits above the width must repeat the sign bit, and no further byte may follow
+            $var: uint64 used <- bits - shift;
+            $var: uint64 top <- payload >&s (used - 1);
+            $if ((b & 128) != 0 || (top != 0 && top != (127 >&s (used - 1)))) { $ret Result[uint64, WasmFault]::Err(wasm_malformed(c.pos)); }
+        }
+        v <- v | (payload <&s shift);
+        shift <- shift + 7;
+        $if ((b & 128) == 0) {
+            $if (shift < 64 && (payload & 64) != 0) { v <- v | (0xFFFFFFFFFFFFFFFF <&s shift); }
+            $break;
+        }
+        $if (shift >= bits) { $ret Result[uint64, WasmFault]::Err(wasm_malformed(c.pos)); }
+    }
+    $if (bits < 64) { v <- v & (((1 as uint64) <&s bits) - 1); }
+    $ret Result[uint64, WasmFault]::Ok(v);
+}
+
+# a vector count, which can never exceed the bytes left
+$fn: wasm_count(d: &$list[uint8], c: &mut WasmCursor) -> Result[uint64, WasmFault] {
+    $var: uint64 n <- wasm_u32(d, c)?;
+    $if (n > c.end - c.pos) { $ret Result[uint64, WasmFault]::Err(wasm_malformed(c.pos)); }
+    $ret Result[uint64, WasmFault]::Ok(n);
+}
+
+$fn: wasm_name(d: &$list[uint8], c: &mut WasmCursor) -> Result[str, WasmFault] {
+    $var: uint64 n <- wasm_count(d, c)?;
+    $var: str s <- str_alloc(n);
+    $var: uint64 i <- 0;
+    $while (i < n) { store_u8(s.data + i, d[c.pos + i]); i <- i + 1; }
+    s.length <- n;
+    c.pos <- c.pos + n;
+    $ret Result[str, WasmFault]::Ok(s);
+}

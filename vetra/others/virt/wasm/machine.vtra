@@ -1,0 +1,374 @@
+$lang: 6;
+# machine.vtra : instantiation of a validated module and its execution. Operands are 64 bit words; an i32 is kept zero extended. Every instruction costs one
+# unit of fuel; calls nest at most max_depth deep; the operand stack and linear memory are bounded by the limits.
+$import: ./errors;
+$import: ./module;
+$import: ./validate;
+$import: ../common/bytes;
+
+$struct: ResourceLimits {
+    uint64 fuel;
+    uint64 max_depth;
+    uint64 max_memory_pages;
+    uint64 max_stack;
+}
+
+$struct: WasmInstance {
+    WasmModule module;
+    $list[CompiledFunction] functions;
+    $list[uint8] memory;
+    $list[uint64] globals;
+    $list[uint64] table;
+    $list[uint64] stack;
+    ResourceLimits limits;
+    uint64 fuel;
+    uint64 depth;
+}
+
+$fn: ResourceLimits_default() -> ResourceLimits {
+    $ret ResourceLimits { fuel: 1000000, max_depth: 256, max_memory_pages: 256, max_stack: 65536 };
+}
+
+$fn: wasm_trap(code: VirtWasmError, at: uint64) -> Result[bool, WasmFault] {
+    $ret Result[bool, WasmFault]::Err(wasm_fault(code, at));
+}
+
+$fn: wasm_pop(inst: &mut WasmInstance) -> uint64 {
+    $var: uint64 v <- inst.stack[inst.stack.len() - 1];
+    inst.stack.pop();
+    $ret v;
+}
+
+# keeps the top `keep` (0 or 1) operands and cuts the stack back to `height`
+$fn: wasm_unwind(inst: &mut WasmInstance, height: uint64, keep: uint64) -> void {
+    $var: uint64 kept <- 0;
+    $if (keep == 1) { kept <- inst.stack[inst.stack.len() - 1]; }
+    $while (inst.stack.len() > height) { inst.stack.pop(); }
+    $if (keep == 1) { inst.stack.push(kept); }
+}
+
+$fn: wasm_sign_extend(v: uint64, bits: uint64) -> uint64 {
+    $var: uint64 mask <- 0xFFFFFFFFFFFFFFFF >&s (64 - bits);
+    $var: uint64 low <- v & mask;
+    $if (bits < 64 && (low >&s (bits - 1)) != 0) { $ret low | ~mask; }
+    $ret low;
+}
+
+$fn: wasm_flag(b: bool) -> uint64 {
+    $if (b) { $ret 1; }
+    $ret 0;
+}
+
+# comparisons in the order eq ne lt_s lt_u gt_s gt_u le_s le_u ge_s ge_u
+$fn: wasm_compare(kind: uint64, a: uint64, b: uint64, width: uint64) -> uint64 {
+    $var: int64 x <- wasm_sign_extend(a, width) as int64;
+    $var: int64 y <- wasm_sign_extend(b, width) as int64;
+    $if (kind == 0) { $ret wasm_flag(a == b); }
+    $if (kind == 1) { $ret wasm_flag(a != b); }
+    $if (kind == 2) { $ret wasm_flag(x < y); }
+    $if (kind == 3) { $ret wasm_flag(a < b); }
+    $if (kind == 4) { $ret wasm_flag(x > y); }
+    $if (kind == 5) { $ret wasm_flag(a > b); }
+    $if (kind == 6) { $ret wasm_flag(x <= y); }
+    $if (kind == 7) { $ret wasm_flag(a <= b); }
+    $if (kind == 8) { $ret wasm_flag(x >= y); }
+    $ret wasm_flag(a >= b);
+}
+
+# count leading zeros, count trailing zeros, population count
+$fn: wasm_unary(kind: uint64, a: uint64, width: uint64) -> uint64 {
+    $var: uint64 n <- 0;
+    $if (kind == 0) {
+        $while (n < width && ((a >&s (width - 1 - n)) & 1) == 0) { n <- n + 1; }
+        $ret n;
+    }
+    $if (kind == 1) {
+        $while (n < width && ((a >&s n) & 1) == 0) { n <- n + 1; }
+        $ret n;
+    }
+    $ret virt_popcount(a);
+}
+
+# signed division and remainder over magnitudes, so that the most negative value never reaches a signed machine division
+$fn: wasm_divide_signed(remainder: bool, a: uint64, b: uint64, width: uint64, at: uint64) -> Result[uint64, WasmFault] {
+    $var: uint64 mask <- 0xFFFFFFFFFFFFFFFF >&s (64 - width);
+    $var: uint64 x <- wasm_sign_extend(a, width);
+    $var: uint64 y <- wasm_sign_extend(b, width);
+    $var: bool nx <- (x >&s 63) != 0;
+    $var: bool ny <- (y >&s 63) != 0;
+    $if (nx) { x <- wrapping_sub(0 as uint64, x); }
+    $if (ny) { y <- wrapping_sub(0 as uint64, y); }
+    $var: uint64 r <- 0;
+    $if (remainder) {
+        r <- x % y;
+        $if (nx) { r <- wrapping_sub(0 as uint64, r); }
+    } $else {
+        r <- x // y;
+        $if (nx == ny && r > (mask >&s 1)) { $ret Result[uint64, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_INTEGER_OVERFLOW, at)); }
+        $if (nx != ny) { r <- wrapping_sub(0 as uint64, r); }
+    }
+    $ret Result[uint64, WasmFault]::Ok(r & mask);
+}
+
+# shifts and rotations in the order shl shr_s shr_u rotl rotr (kinds 10 to 14)
+$fn: wasm_shift(kind: uint64, a: uint64, shift: uint64, width: uint64) -> uint64 {
+    $var: uint64 mask <- 0xFFFFFFFFFFFFFFFF >&s (64 - width);
+    $if (shift == 0) { $ret a & mask; }
+    $if (kind == 10) { $ret (a <&s shift) & mask; }
+    $if (kind == 11) {
+        $var: uint64 x <- wasm_sign_extend(a, width);
+        $var: uint64 r <- x >&s shift;
+        $if ((x >&s 63) != 0) { r <- r | (0xFFFFFFFFFFFFFFFF <&s (64 - shift)); }
+        $ret r & mask;
+    }
+    $if (kind == 12) { $ret a >&s shift; }
+    $if (kind == 13) { $ret ((a <&s shift) | (a >&s (width - shift))) & mask; }
+    $ret ((a >&s shift) | (a <&s (width - shift))) & mask;
+}
+
+# binary operators in the order add sub mul div_s div_u rem_s rem_u and or xor shl shr_s shr_u rotl rotr
+$fn: wasm_binary(kind: uint64, a: uint64, b: uint64, width: uint64, at: uint64) -> Result[uint64, WasmFault] {
+    $var: uint64 mask <- 0xFFFFFFFFFFFFFFFF >&s (64 - width);
+    $if (kind >= 3 && kind <= 6 && b == 0) { $ret Result[uint64, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_INTEGER_DIVIDE_BY_ZERO, at)); }
+    $if (kind == 3 || kind == 5) { $ret wasm_divide_signed(kind == 5, a, b, width, at); }
+    $var: uint64 r <- 0;
+    $if (kind == 0) { r <- wrapping_add(a, b); }
+    $else if (kind == 1) { r <- wrapping_sub(a, b); }
+    $else if (kind == 2) { r <- wrapping_mul(a, b); }
+    $else if (kind == 4) { r <- a // b; }
+    $else if (kind == 6) { r <- a % b; }
+    $else if (kind == 7) { r <- a & b; }
+    $else if (kind == 8) { r <- a | b; }
+    $else if (kind == 9) { r <- a ^ b; }
+    $else { r <- wasm_shift(kind, a, b & (width - 1), width); }
+    $ret Result[uint64, WasmFault]::Ok(r & mask);
+}
+
+$fn: wasm_numeric(inst: &mut WasmInstance, op: uint64, at: uint64) -> Result[bool, WasmFault] {
+    $var: uint64 b <- wasm_pop(inst);
+    $var: uint64 r <- 0;
+    $if (op == 0x45 || op == 0x50) { r <- wasm_flag(b == 0); }
+    $else if (op >= 0x46 && op <= 0x4F) { $var: uint64 a <- wasm_pop(inst); r <- wasm_compare(op - 0x46, a, b, 32); }
+    $else if (op >= 0x51 && op <= 0x5A) { $var: uint64 a <- wasm_pop(inst); r <- wasm_compare(op - 0x51, a, b, 64); }
+    $else if (op >= 0x67 && op <= 0x69) { r <- wasm_unary(op - 0x67, b, 32); }
+    $else if (op >= 0x6A && op <= 0x78) { $var: uint64 a <- wasm_pop(inst); r <- wasm_binary(op - 0x6A, a, b, 32, at)?; }
+    $else if (op >= 0x79 && op <= 0x7B) { r <- wasm_unary(op - 0x79, b, 64); }
+    $else if (op >= 0x7C && op <= 0x8A) { $var: uint64 a <- wasm_pop(inst); r <- wasm_binary(op - 0x7C, a, b, 64, at)?; }
+    $else if (op == 0xA7 || op == 0xAD) { r <- b & 0xFFFFFFFF; }
+    $else if (op == 0xAC) { r <- wasm_sign_extend(b, 32); }
+    $else if (op == 0xC0) { r <- wasm_sign_extend(b, 8) & 0xFFFFFFFF; }
+    $else if (op == 0xC1) { r <- wasm_sign_extend(b, 16) & 0xFFFFFFFF; }
+    $else if (op == 0xC2) { r <- wasm_sign_extend(b, 8); }
+    $else if (op == 0xC3) { r <- wasm_sign_extend(b, 16); }
+    $else if (op == 0xC4) { r <- wasm_sign_extend(b, 32); }
+    $else { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_INTERNAL, at); }
+    inst.stack.push(r);
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
+# the previous size in pages, or the i32 value -1 when the limits do not allow the growth
+$fn: wasm_grow(inst: &mut WasmInstance, pages: uint64) -> uint64 {
+    $var: uint64 old <- inst.memory.len() // 65536;
+    $var: uint64 ceiling <- inst.module.memory.maximum;
+    $if (inst.limits.max_memory_pages < ceiling) { ceiling <- inst.limits.max_memory_pages; }
+    $if (old > ceiling || pages > ceiling - old) { $ret 0xFFFFFFFF; }
+    $var: uint64 i <- 0;
+    $while (i < pages * 65536) { inst.memory.push(0); i <- i + 1; }
+    $ret old;
+}
+
+$fn: wasm_memory_op(inst: &mut WasmInstance, op: uint64, offset: uint64, width: uint64) -> Result[bool, WasmFault] {
+    $if (op == 0x3F) { inst.stack.push(inst.memory.len() // 65536); $ret Result[bool, WasmFault]::Ok(true); }
+    $if (op == 0x40) {
+        $var: uint64 n <- wasm_pop(inst);
+        $var: uint64 old <- wasm_grow(inst, n);
+        inst.stack.push(old);
+        $ret Result[bool, WasmFault]::Ok(true);
+    }
+    $var: uint64 value <- 0;
+    $if (op >= 0x36) { value <- wasm_pop(inst); }
+    # both parts are below 2^32, so the sum cannot overflow
+    $var: uint64 address <- wasm_pop(inst) + offset;
+    $if (!virt_fits(inst.memory.len(), address, width)) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_LINEAR_MEMORY_OUT_OF_BOUNDS, address); }
+    $if (op >= 0x36) {
+        virt_set_le(&mut inst.memory, address, width, value);
+        $ret Result[bool, WasmFault]::Ok(true);
+    }
+    value <- virt_get_le(&inst.memory, address, width);
+    $if (op == 0x2C || op == 0x2E) { value <- wasm_sign_extend(value, width * 8) & 0xFFFFFFFF; }
+    $if (op == 0x30 || op == 0x32 || op == 0x34) { value <- wasm_sign_extend(value, width * 8); }
+    inst.stack.push(value);
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
+# the function a table slot calls, checked against the expected type
+$fn: wasm_indirect(inst: &mut WasmInstance, type_index: uint64) -> Result[uint64, WasmFault] {
+    $var: uint64 slot <- wasm_pop(inst);
+    $var: Result[uint64, WasmFault] fault <- Result[uint64, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_TABLE_ACCESS_FAULT, slot));
+    $if (slot >= inst.table.len()) { $ret fault; }
+    $if (inst.table[slot] == 0) { $ret fault; }
+    $var: uint64 callee <- inst.table[slot] - 1;
+    $var: FuncType want <- inst.module.types[type_index];
+    $var: FuncType have <- inst.module.types[inst.module.functions[callee]];
+    $if (!virt_bytes_equal(&want.params, &have.params) || !virt_bytes_equal(&want.results, &have.results)) { $ret fault; }
+    $ret Result[uint64, WasmFault]::Ok(callee);
+}
+
+$fn: wasm_variable_op(inst: &mut WasmInstance, op: uint64, a: uint64, base: uint64) -> void {
+    $if (op == 0x20) { $var: uint64 v <- inst.stack[base + a]; inst.stack.push(v); }
+    $else if (op == 0x21) { $var: uint64 v <- wasm_pop(inst); inst.stack[base + a] <- v; }
+    $else if (op == 0x22) { $var: uint64 v <- inst.stack[inst.stack.len() - 1]; inst.stack[base + a] <- v; }
+    $else if (op == 0x23) { $var: uint64 v <- inst.globals[a]; inst.stack.push(v); }
+    $else { $var: uint64 v <- wasm_pop(inst); inst.globals[a] <- v; }
+}
+
+# calls function `index`; its parameters are on top of the stack and are replaced by its result
+$fn: wasm_execute(inst: &mut WasmInstance, index: uint64) -> Result[bool, WasmFault] {
+    $if (inst.depth >= inst.limits.max_depth) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_CALL_STACK_OVERFLOW, index); }
+    $var: CompiledFunction f <- inst.functions[index];
+    $var: uint64 base <- inst.stack.len() - f.params.len();
+    $var: uint64 i <- f.params.len();
+    $if (inst.stack.len() + f.locals.len() > inst.limits.max_stack) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_CALL_STACK_OVERFLOW, index); }
+    $while (i < f.locals.len()) { inst.stack.push(0); i <- i + 1; }
+    $var: uint64 operands <- inst.stack.len();
+    inst.depth <- inst.depth + 1;
+    $var: uint64 pc <- 0;
+    $while (pc < f.code.len()) {
+        $if (inst.fuel == 0) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_FUEL_EXHAUSTED, index); }
+        inst.fuel <- inst.fuel - 1;
+        $if (inst.stack.len() >= inst.limits.max_stack) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_CALL_STACK_OVERFLOW, index); }
+        $var: Instr ins <- f.code[pc];
+        $var: uint64 op <- ins.op;
+        pc <- pc + 1;
+        $if (op == 0x00) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_UNREACHABLE_EXECUTED, index); }
+        $else if (op == 0x04) { $var: uint64 cond <- wasm_pop(inst); $if (cond == 0) { pc <- ins.a; } }
+        $else if (op == 0x0C) { wasm_unwind(inst, operands + ins.b, ins.c); pc <- ins.a; }
+        $else if (op == 0x0D) { $var: uint64 cond <- wasm_pop(inst); $if (cond != 0) { wasm_unwind(inst, operands + ins.b, ins.c); pc <- ins.a; } }
+        $else if (op == 0x0E) {
+            $var: uint64 pick <- wasm_pop(inst);
+            $if (pick > ins.b) { pick <- ins.b; }
+            $var: BranchTarget t <- f.table[ins.a + pick];
+            wasm_unwind(inst, operands + t.height, t.keep);
+            pc <- t.target;
+        }
+        $else if (op == 0x0F) { pc <- f.code.len(); }
+        $else if (op == 0x10) { wasm_execute(inst, ins.a)?; }
+        $else if (op == 0x11) {
+            $var: uint64 callee <- wasm_indirect(inst, ins.a)?;
+            wasm_execute(inst, callee)?;
+        }
+        $else if (op == 0x1A) { wasm_pop(inst); }
+        $else if (op == 0x1B) {
+            $var: uint64 cond <- wasm_pop(inst);
+            $var: uint64 second <- wasm_pop(inst);
+            $if (cond == 0) { wasm_pop(inst); inst.stack.push(second); }
+        }
+        $else if (op >= 0x20 && op <= 0x24) { wasm_variable_op(inst, op, ins.a, base); }
+        $else if (op >= 0x28 && op <= 0x40) { wasm_memory_op(inst, op, ins.a, ins.b)?; }
+        $else if (op == 0x41 || op == 0x42) { inst.stack.push(ins.a); }
+        $else { wasm_numeric(inst, op, index)?; }
+    }
+    $var: uint64 kept <- 0;
+    $if (f.results.len() == 1) { kept <- inst.stack[inst.stack.len() - 1]; }
+    $while (inst.stack.len() > base) { inst.stack.pop(); }
+    $if (f.results.len() == 1) { inst.stack.push(kept); }
+    inst.depth <- inst.depth - 1;
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
+$fn: wasm_run(inst: &mut WasmInstance, index: uint64) -> Result[bool, WasmFault] {
+    inst.depth <- 0;
+    inst.fuel <- inst.limits.fuel;
+    $ret wasm_execute(inst, index);
+}
+
+# decodes and validates every function; nothing of an invalid module runs
+$fn: wasm_check_module(m: &WasmModule) -> Result[$list[CompiledFunction], WasmFault] {
+    $var: $list[CompiledFunction] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < m.functions.len()) { out.push(wasm_check_function(m, i)?); i <- i + 1; }
+    $ret Result[$list[CompiledFunction], WasmFault]::Ok(out);
+}
+
+$fn: WasmModule_validate(image: $list[uint8]) -> Result[bool, WasmFault] {
+    $var: WasmModule m <- wasm_decode(image)?;
+    wasm_check_module(&m)?;
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
+# copies the element and data segments; all are range checked before any of them is written
+$fn: wasm_place_segments(inst: &mut WasmInstance) -> Result[bool, WasmFault] {
+    $var: uint64 i <- 0;
+    $while (i < inst.module.elements.len()) {
+        $var: WasmSegment s <- inst.module.elements[i];
+        $if (!virt_fits(inst.table.len(), s.offset, s.functions.len())) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_TABLE_ACCESS_FAULT, i); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < inst.module.data.len()) {
+        $var: WasmSegment s <- inst.module.data[i];
+        $if (!virt_fits(inst.memory.len(), s.offset, s.bytes.len())) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_LINEAR_MEMORY_OUT_OF_BOUNDS, i); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < inst.module.elements.len()) {
+        $var: WasmSegment s <- inst.module.elements[i];
+        $var: uint64 k <- 0;
+        $while (k < s.functions.len()) { inst.table[s.offset + k] <- s.functions[k] + 1; k <- k + 1; }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < inst.module.data.len()) {
+        $var: WasmSegment s <- inst.module.data[i];
+        $var: uint64 k <- 0;
+        $while (k < s.bytes.len()) { inst.memory[s.offset + k] <- s.bytes[k]; k <- k + 1; }
+        i <- i + 1;
+    }
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
+$fn: WasmInstance_new(image: $list[uint8], limits: ResourceLimits) -> Result[WasmInstance, WasmFault] {
+    $var: WasmModule m <- wasm_decode(image)?;
+    $var: $list[CompiledFunction] functions <- wasm_check_module(&m)?;
+    $var: WasmInstance inst <- WasmInstance { module: m, functions: functions, memory: [], globals: [], table: [], stack: [], limits: limits, fuel: 0, depth: 0 };
+    $if (inst.module.memory.present) {
+        $var: uint64 pages <- inst.module.memory.minimum;
+        $if (pages > limits.max_memory_pages) { $ret Result[WasmInstance, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED, pages)); }
+        wasm_grow(&mut inst, pages);
+    }
+    $var: uint64 i <- 0;
+    $while (i < inst.module.globals.len()) { $var: uint64 v <- inst.module.globals[i].initial; inst.globals.push(v); i <- i + 1; }
+    i <- 0;
+    $while (inst.module.table.present && i < inst.module.table.minimum) { inst.table.push(0); i <- i + 1; }
+    wasm_place_segments(&mut inst)?;
+    $match: inst.module.start {
+        Option::Some(f) => { wasm_run(&mut inst, f)?; }
+        Option::None => { }
+    }
+    $ret Result[WasmInstance, WasmFault]::Ok(inst);
+}
+
+# calls an exported function with raw argument words (an i32 argument is taken modulo 2^32); the result word, or 0 for a function without result
+$fn: WasmInstance_call(inst: &mut WasmInstance, name: str, args: &$list[uint64]) -> Result[uint64, WasmFault] {
+    $var: uint64 i <- 0;
+    $while (i < inst.module.exports.len()) {
+        $var: WasmExport e <- inst.module.exports[i];
+        $if (e.kind == 0 && e.name == name) {
+            $var: CompiledFunction f <- inst.functions[e.index];
+            $if (args.len() != f.params.len()) { $ret Result[uint64, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED, e.index)); }
+            $while (inst.stack.len() > 0) { inst.stack.pop(); }
+            $var: uint64 k <- 0;
+            $while (k < args.len()) {
+                $var: uint64 v <- args[k];
+                $if (f.params[k] as uint64 == WASM_I32) { v <- v & 0xFFFFFFFF; }
+                inst.stack.push(v);
+                k <- k + 1;
+            }
+            wasm_run(inst, e.index)?;
+            $if (f.results.len() == 1) { $var: uint64 r <- inst.stack[0]; $ret Result[uint64, WasmFault]::Ok(r); }
+            $ret Result[uint64, WasmFault]::Ok(0);
+        }
+        i <- i + 1;
+    }
+    $ret Result[uint64, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_EXPORT_NOT_FOUND, 0));
+}
