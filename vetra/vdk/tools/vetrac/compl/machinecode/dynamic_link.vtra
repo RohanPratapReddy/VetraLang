@@ -1,0 +1,191 @@
+# SECTION: foreign symbols and assembly blocks in the x86-64 ELF image
+# The records of bytecode/foreign.vtra lie in the initialized global data. For every record a piece of code is emitted and its address stored in the record.
+# A program with foreign symbols is dynamically linked against the C and math libraries: the image gets an interpreter, a dynamic section, one symbol and
+# one relocation per symbol (the loader writes the symbol's address into the record), and its exit flushes the C streams.
+
+# the offset of the next record at or after off, -1 when there is none
+$fn: ext_next(ptr cx, int64 off) -> int64 {
+    $var: ptr g <- rd(cx, Y_GDATA) as ptr;
+    $while (off + 40 <= rd(cx, Y_GINIT)) {
+        $if (rd(g, off) == EXT_MARK_A && rd(g, off + 24) == EXT_MARK_B) { $ret off; }
+        off <- off + 16;
+    }
+    $ret 0 - 1;
+}
+$fn: ext_symbols(ptr cx) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 o <- ext_next(cx, 0);
+    $while (o >= 0) { $if (rd(rd(cx, Y_GDATA) as ptr, o + 32) == 1) { n <- n + 1; } o <- ext_next(cx, o + 16); }
+    $ret n;
+}
+# the end of _start: the result of main is in rax; C streams are flushed first when the program uses foreign symbols
+$fn: x86_exit_path(ptr cx) -> void {
+    $if (ext_symbols(cx) > 0) {
+        ebytes3(cx, 0x48, 0x89, 0xC3);
+        ebytes2(cx, 0x31, 0xFF);
+        ebytes2(cx, 0xFF, 0x15); wr(cx, C_DYNFIX, x_pos(cx)); e32(cx, 0);
+        ebytes3(cx, 0x48, 0x89, 0xDF);
+    } $else { ebytes3(cx, 0x48, 0x89, 0xC7); }
+    eb(cx, 0xB8); e32(cx, 60);
+    ebytes2(cx, 0x0F, 0x05);
+}
+$fn: push_reg(ptr cx, int64 r) -> void { $if (r >= 8) { eb(cx, 0x41); } eb(cx, 0x50 | (r & 7)); }
+$fn: pop_reg(ptr cx, int64 r) -> void { $if (r >= 8) { eb(cx, 0x41); } eb(cx, 0x58 | (r & 7)); }
+# C expects signed narrow arguments extended to the register
+$fn: sign_extend(ptr cx, int64 r, int64 kind) -> void {
+    $var: int64 rex <- 0x48;
+    $if (r >= 8) { rex <- 0x4D; }
+    $var: int64 m <- 0xC0 | ((r & 7) <&s 3) | (r & 7);
+    $if (kind == 98) { eb(cx, rex); ebytes3(cx, 0x0F, 0xBE, m); }
+    $else $if (kind == 119) { eb(cx, rex); ebytes3(cx, 0x0F, 0xBF, m); }
+    $else $if (kind == 100) { ebytes3(cx, rex, 0x63, m); }
+}
+# from the compiler's convention (parameter i in the i-th integer register) to the C convention, the call, and the result in rax
+$fn: ext_thunk(ptr cx, ptr rec, int64 off) -> void {
+    $var: int64 n <- load_u8(rec + 40) as int64;
+    $var: int64 variadic <- load_u8(rec + 49) as int64;
+    $var: int64 k <- n - 1;
+    $var: int64 nf <- 0;
+    $if (variadic == 0) {
+        $while (k >= 0) { push_reg(cx, arg_reg(k)); k <- k - 1; }
+        $var: int64 ni <- 0;
+        k <- 0;
+        $while (k < n) {
+            $if (load_u8(rec + 41 + k) == 102) {
+                eb(cx, 0x58);
+                ebytes4(cx, 0x66, 0x48, 0x0F, 0x6E); eb(cx, 0xC0 | (nf <&s 3));
+                nf <- nf + 1;
+            } $else { pop_reg(cx, arg_reg(ni)); sign_extend(cx, arg_reg(ni), load_u8(rec + 41 + k) as int64); ni <- ni + 1; }
+            k <- k + 1;
+        }
+    }
+    ebytes4(cx, 0x48, 0x83, 0xEC, 0x08);
+    eb(cx, 0xB8); e32(cx, nf);
+    ebytes2(cx, 0xFF, 0x15);
+    $var: int64 g <- rd(cx, X_NGFIX);
+    $if (g >= FIX_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "foreign calls"); $sys_exit(1); }
+    wr(rd(cx, X_GFIX) as ptr, g * 16, x_pos(cx)); wr(rd(cx, X_GFIX) as ptr, g * 16 + 8, off + 16);
+    wr(cx, X_NGFIX, g + 1);
+    e32(cx, 0);
+    ebytes4(cx, 0x48, 0x83, 0xC4, 0x08);
+    $var: int64 r <- load_u8(rec + 48) as int64;
+    $if (r == 102) { ebytes4(cx, 0x66, 0x48, 0x0F, 0x7E); eb(cx, 0xC0); }
+    # integers stay as the compiler holds them: narrow values zero-extended
+    $else $if (r == 98 || r == 66) { ebytes3(cx, 0x0F, 0xB6, 0xC0); }
+    $else $if (r == 119 || r == 87) { ebytes3(cx, 0x0F, 0xB7, 0xC0); }
+    $else $if (r == 100 || r == 68) { ebytes2(cx, 0x89, 0xC0); }
+    $else $if (r == 111) { ebytes3(cx, 0x0F, 0xB6, 0xC0); ebytes3(cx, 0x83, 0xE0, 0x01); }
+    eb(cx, 0xC3);
+}
+# an assembly block keeps the preserved registers for its caller
+$fn: asm_thunk(ptr cx, ptr rec) -> void {
+    eb(cx, 0x53); ebytes4(cx, 0x41, 0x54, 0x41, 0x55); ebytes4(cx, 0x41, 0x56, 0x41, 0x57);
+    $var: int64 len <- rd(rec, 40);
+    $var: int64 i <- 0;
+    $while (i < len) { eb(cx, load_u8(rec + 48 + i) as int64); i <- i + 1; }
+    ebytes4(cx, 0x41, 0x5F, 0x41, 0x5E); ebytes4(cx, 0x41, 0x5D, 0x41, 0x5C); eb(cx, 0x5B);
+    $var: int64 w <- rd(rec, 16);
+    $if (w == 1) { ebytes3(cx, 0x0F, 0xB6, 0xC0); } $else $if (w == 2) { ebytes3(cx, 0x0F, 0xB7, 0xC0); } $else $if (w == 4) { ebytes2(cx, 0x89, 0xC0); }
+    eb(cx, 0xC3);
+}
+$fn: x86_foreign(ptr cx) -> void {
+    $var: int64 o <- ext_next(cx, 0);
+    $while (o >= 0) {
+        $var: ptr rec <- rd(cx, Y_GDATA) as ptr + o;
+        store_i64(rec + 8, ELF_BASE + x_pos(cx));
+        $if (rd(rec, 32) == 1) { ext_thunk(cx, rec, o); } $else { asm_thunk(cx, rec); }
+        o <- ext_next(cx, o + 16);
+    }
+}
+
+# ---- the dynamic part of the image -------------------------------------------------------------------------------
+$fn: dyn_str(ptr d, ptr at, ptr s, int64 n) -> int64 {
+    $var: int64 o <- rd(at, 0);
+    mem_copy(d + o, s, n); store_u8(d + o + n, 0);
+    wr(at, 0, o + n + 1);
+    $ret o;
+}
+$fn: dyn_tag(ptr d, ptr at, int64 tag, int64 val) -> void { put64(d, rd(at, 0), tag); put64(d, rd(at, 0) + 8, val); wr(at, 0, rd(at, 0) + 16); }
+$fn: phdr(ptr c, int64 i, int64 kind, int64 flags, int64 off, int64 vaddr, int64 filesz, int64 memsz, int64 align) -> void {
+    $var: int64 p <- 64 + i * 56;
+    put32(c, p, kind); put32(c, p + 4, flags); put64(c, p + 8, off); put64(c, p + 16, vaddr); put64(c, p + 24, vaddr);
+    put64(c, p + 32, filesz); put64(c, p + 40, memsz); put64(c, p + 48, align);
+}
+# appends the dynamic segment behind the image of total bytes and rewrites the program headers; returns the new size of the file
+$fn: elf_dynamic(ptr cx, ptr c, int64 ro_end, int64 data_off, int64 total) -> int64 {
+    $var: int64 n <- ext_symbols(cx) + 1;
+    $var: int64 off <- (total + 4095) & -4096;
+    $var: int64 memend <- (data_off + rd(cx, Y_GSIZE) + 4095) & -4096;
+    $var: int64 vseg <- ELF_BASE + memend;
+    $var: int64 cap <- 4096 + n * 160;
+    $if (off + cap > CODE_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, 0); $ret total; }
+    mem_zero(c + total, off + cap - total);
+    $var: ptr d <- c + off;
+    $var: ptr at <- arena_alloc(cx, 8);
+    $var: int64 interp <- dyn_str(d, at, "/lib64/ld-linux-x86-64.so.2", 27);
+    $var: int64 strtab <- rd(at, 0);
+    wr(at, 0, strtab + 1);
+    $var: int64 libc <- dyn_str(d, at, "libc.so.6", 9) - strtab;
+    $var: int64 libm <- dyn_str(d, at, "libm.so.6", 9) - strtab;
+    $var: ptr names <- arena_alloc(cx, n * 8);
+    $var: ptr slots <- arena_alloc(cx, n * 8);
+    wr(names, 0, dyn_str(d, at, "fflush", 6) - strtab);
+    $var: int64 i <- 1;
+    $var: int64 o <- ext_next(cx, 0);
+    $while (o >= 0) {
+        $var: ptr rec <- rd(cx, Y_GDATA) as ptr + o;
+        $if (rd(rec, 32) == 1) {
+            wr(names, i * 8, dyn_str(d, at, rec + 56, str_len(rec + 56)) - strtab);
+            wr(slots, i * 8, ELF_BASE + data_off + o + 16);
+            i <- i + 1;
+        }
+        o <- ext_next(cx, o + 16);
+    }
+    $var: int64 strsz <- rd(at, 0) - strtab;
+    $var: int64 symtab <- (rd(at, 0) + 7) & -8;
+    i <- 0;
+    $while (i < n) {
+        put32(d, symtab + (i + 1) * 24, rd(names, i * 8));
+        store_u8(d + symtab + (i + 1) * 24 + 4, 0x12);
+        i <- i + 1;
+    }
+    # an empty hash table: the executable defines nothing
+    $var: int64 hash <- symtab + (n + 1) * 24;
+    put32(d, hash, 1); put32(d, hash + 4, n + 1);
+    $var: int64 rela <- (hash + 12 + (n + 1) * 4 + 7) & -8;
+    $var: int64 fslot <- rela + n * 24;
+    wr(slots, 0, vseg + fslot);
+    i <- 0;
+    $while (i < n) {
+        put64(d, rela + i * 24, rd(slots, i * 8));
+        put64(d, rela + i * 24 + 8, ((i + 1) <&s 32) | 6);
+        put64(d, rela + i * 24 + 16, 0);
+        i <- i + 1;
+    }
+    $var: int64 dynamic <- (fslot + 8 + 15) & -16;
+    wr(at, 0, dynamic);
+    dyn_tag(d, at, 1, libc);
+    dyn_tag(d, at, 1, libm);
+    dyn_tag(d, at, 4, vseg + hash);
+    dyn_tag(d, at, 5, vseg + strtab);
+    dyn_tag(d, at, 6, vseg + symtab);
+    dyn_tag(d, at, 10, strsz);
+    dyn_tag(d, at, 11, 24);
+    dyn_tag(d, at, 7, vseg + rela);
+    dyn_tag(d, at, 8, n * 24);
+    dyn_tag(d, at, 9, 24);
+    dyn_tag(d, at, 30, 8);
+    dyn_tag(d, at, 0, 0);
+    $var: int64 size <- rd(at, 0);
+    patch32(cx, rd(cx, C_DYNFIX), (vseg + fslot) - (ELF_BASE + rd(cx, C_DYNFIX) + 4));
+    mem_zero(c + 64, CODE_BASE - 64);
+    put16(c, 56, 6);
+    phdr(c, 0, 3, 4, off + interp, vseg + interp, 28, 28, 1);
+    phdr(c, 1, 1, 5, 0, ELF_BASE, ro_end, ro_end, 4096);
+    phdr(c, 2, 1, 6, data_off, ELF_BASE + data_off, rd(cx, Y_GINIT), (rd(cx, Y_GSIZE) + 15) & -16, 4096);
+    phdr(c, 3, 1, 6, off, vseg, size, size, 4096);
+    phdr(c, 4, 2, 6, off + dynamic, vseg + dynamic, size - dynamic, size - dynamic, 8);
+    phdr(c, 5, 0x6474E551, 6, 0, 0, 0, 0, 16);
+    $ret off + size;
+}
+

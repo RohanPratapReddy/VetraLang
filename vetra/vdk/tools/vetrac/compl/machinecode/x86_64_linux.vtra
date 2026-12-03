@@ -20,7 +20,7 @@ $const: int64 X_GFIX <- 2408;
 $const: int64 X_NGFIX <- 2416;
 $const: int64 CODE_CAP <- 268435456;
 $const: int64 FIX_CAP <- 262144;
-$const: int64 CODE_BASE <- 256;
+$const: int64 CODE_BASE <- 512;
 
 $fn: eb(ptr cx, int64 b) -> void {
     $var: int64 n <- rd(cx, X_LEN);
@@ -658,9 +658,7 @@ $fn: x86_begin(ptr cx) -> void {
     wr(cx, X_NCFIX, 1);
     wr(rd(cx, X_CFIX) as ptr, 0, x_pos(cx)); wr(rd(cx, X_CFIX) as ptr, 8, 0 - 1);
     e32(cx, 0);
-    ebytes3(cx, 0x48, 0x89, 0xC7);
-    eb(cx, 0xB8); e32(cx, 60);
-    ebytes2(cx, 0x0F, 0x05);
+    x86_exit_path(cx);
     # trap stubs: exit code 133 after writing nothing (the message would need rodata); kinds 1..4
     $var: int64 k <- 1;
     $while (k <= 5) {
@@ -673,6 +671,7 @@ $fn: x86_begin(ptr cx) -> void {
 }
 
 $fn: x86_finish(ptr cx) -> void {
+    x86_foreign(cx);
     $var: int64 mi <- rd(cx, B_ENTRY) - 1;
     $if (mi < 0 || mi >= rd(cx, Y_FN_COUNT) || rd(fn_rec(cx, mi), 40) < 0) { diag_emit(cx, E_ENTRY_MISSING, 0, 0); $ret; }
     $var: ptr mr <- fn_rec(cx, mi);
@@ -793,6 +792,7 @@ $fn: elf_write(ptr cx) -> void {
     # PT_GNU_STACK, flags R+W
     put32(c, 176, 0x6474E551); put32(c, 180, 6); put64(c, 184, 0); put64(c, 192, 0); put64(c, 200, 0);
     put64(c, 208, 0); put64(c, 216, 0); put64(c, 224, 16);
+    $if (ext_symbols(cx) > 0) { total <- elf_dynamic(cx, c, ro_end, data_off, total); }
     $var: int64 fd <- $sys_open(rd(cx, C_OUT_PATH) as ptr, 0x241, 493);
     $if (fd < 0) { out_str(2, "compl: cannot create the output file\n"); wr(cx, C_ERRORS, rd(cx, C_ERRORS) + 1); $ret; }
     $var: int64 done <- 0;

@@ -1,0 +1,449 @@
+# SECTION: foreign code: "$unsafe", "$extern" functions of the platform's C libraries, "$asm" blocks
+# A foreign function or an assembly block is described by a record in the global data. The back end finds the records by their two marks: it writes a
+# piece of code for each (the C calling convention, or the assembled bytes) and puts its address into the record; the dynamic loader fills in the address of a
+# foreign symbol. A call goes through the address in the record.
+
+# ---- unsafe contexts --------------------------------------------------------------------------------------------
+$fn: ext_slot(ptr cx, int64 fi) -> ptr {
+    $if (rd(cx, C_EXTMAP) == 0) { wr(cx, C_EXTMAP, perm_alloc(cx, EXT_MAX * 16) as int64); }
+    $ret (rd(cx, C_EXTMAP) + (fi % EXT_MAX) * 16) as ptr;
+}
+$fn: fn_is_unsafe(ptr cx, int64 fi) -> bool { $ret rd(cx, C_EXTMAP) != 0 && rd(ext_slot(cx, fi), 0) != 0; }
+$fn: fn_foreign(ptr cx, int64 fi) -> ptr {
+    $if (rd(cx, C_EXTMAP) == 0) { $ret 0 as ptr; }
+    $ret rd(ext_slot(cx, fi), 8) as ptr;
+}
+# "$unsafe { ... }"
+$fn: stmt_unsafe(ptr cx) -> void {
+    lex_next(cx);
+    wr(cx, C_UNSAFE, rd(cx, C_UNSAFE) + 1);
+    parse_block(cx);
+    wr(cx, C_UNSAFE, rd(cx, C_UNSAFE) - 1);
+}
+# "$unsafe $fn ..." at the top level: sig_only registers the signature, otherwise the whole function is compiled in an unsafe context
+$fn: top_unsafe(ptr cx, int64 sig_only) -> void {
+    lex_next(cx);
+    accept_op(cx, op1(58));
+    $if (!at_word(cx, "$fn")) { $ret; }
+    lex_next(cx); accept_op(cx, op1(58));
+    $if (sig_only == 1) {
+        $var: int64 fi <- parse_signature(cx, 1);
+        $if (fi >= 0) { wr(ext_slot(cx, fi), 0, 1); }
+        skip_semis(cx);
+        $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
+    } $else {
+        wr(cx, C_UNSAFE, rd(cx, C_UNSAFE) + 1);
+        parse_function(cx);
+        wr(cx, C_UNSAFE, rd(cx, C_UNSAFE) - 1);
+    }
+}
+
+# ---- foreign declarations ---------------------------------------------------------------------------------------
+# one "$fn: name(params) -> R;" of an $extern block; link is the symbol name given with @link_name (0 when it is the function's own)
+$fn: extern_fn(ptr cx, ptr link, int64 linklen) -> void {
+    lex_next(cx); accept_op(cx, op1(58));
+    $var: ptr np <- tok_ptr(cx);
+    $var: int64 nl <- tok_len(cx);
+    $if (rd(cx, L_KIND) == K_STR) { np <- rd(cx, L_VAL) as ptr; nl <- rd(cx, L_SFX); }
+    $var: int64 at <- rd(cx, L_START);
+    wr(cx, C_CVAR, 0);
+    wr(cx, C_INEXT, 1);
+    $var: int64 fi <- parse_signature(cx, 1);
+    wr(cx, C_INEXT, 0);
+    skip_semis(cx);
+    $if (fi < 0 || fn_foreign(cx, fi) as int64 != 0) { $ret; }
+    $var: ptr info <- perm_alloc(cx, 160);
+    wr(info, 0, rd(cx, C_CVAR));
+    $if (link as int64 == 0) { link <- np; linklen <- nl; }
+    $if (linklen > 63) { diag_emit(cx, E_UNSUPPORTED, at, "a foreign symbol name longer than 63 bytes"); linklen <- 63; }
+    mem_copy(info + 16, link, linklen);
+    wr(ext_slot(cx, fi), 8, info as int64);
+}
+# "$extern: "C" { ... }" or "$extern: "C" $fn: ...;"
+$fn: decl_extern(ptr cx, int64 sig_only) -> void {
+    lex_next(cx);
+    accept_op(cx, op1(58));
+    $if (rd(cx, L_KIND) == K_STR) { lex_next(cx); }
+    $var: bool block <- accept_op(cx, op1(123));
+    $loop {
+        skip_semis(cx);
+        $var: ptr link <- 0 as ptr;
+        $var: int64 linklen <- 0;
+        $while (rd(cx, L_KIND) == K_ATTR) {
+            $var: bool named <- name_is(tok_ptr(cx), tok_len(cx), "@link_name");
+            lex_next(cx);
+            $if (named && tok_is_op(cx, op1(40))) {
+                lex_next(cx);
+                $if (rd(cx, L_KIND) == K_STR) { link <- rd(cx, L_VAL) as ptr; linklen <- rd(cx, L_SFX); lex_next(cx); }
+                accept_op(cx, op1(41));
+            } $else $if (tok_is_op(cx, op1(40))) { skip_group(cx); }
+            skip_semis(cx);
+        }
+        $if (!at_word(cx, "$fn")) { $break; }
+        $if (sig_only == 1) { extern_fn(cx, link, linklen); }
+        $else {
+            $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF || (block && tok_is_op(cx, op1(125)))) { $break; } lex_next(cx); }
+        }
+        $if (!block) { $break; }
+    }
+    skip_semis(cx);
+    $if (block && !expect_op(cx, op1(125), "}")) { skip_body(cx); }
+}
+
+# ---- records in the global data ---------------------------------------------------------------------------------
+# a zeroed record of size bytes with both marks; returns its offset in the data image (-1 when full)
+$fn: ext_record(ptr cx, int64 size, int64 kind) -> int64 {
+    $var: int64 off <- (rd(cx, Y_GSIZE) + 15) & -16;
+    $if (off + size > G_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "global data"); $ret 0 - 1; }
+    $if (rd(cx, Y_GDATA) == 0) { wr(cx, Y_GDATA, perm_alloc(cx, G_CAP) as int64); }
+    $var: ptr img <- rd(cx, Y_GDATA) as ptr;
+    mem_zero(img + rd(cx, Y_GINIT), off + size - rd(cx, Y_GINIT));
+    wr(img, off, EXT_MARK_A); wr(img, off + 24, EXT_MARK_B); wr(img, off + 32, kind);
+    wr(cx, Y_GSIZE, off + size);
+    wr(cx, Y_GINIT, off + size);
+    $ret off;
+}
+# the code address held by the record at off, as a temporary
+$fn: ext_target(ptr cx, int64 off) -> int64 {
+    $var: int64 ga <- vir_def(cx, VO_GADDR | (T_PTR <&s 8), T_PTR, 0, 0, off + 8);
+    $ret vir_def(cx, VO_LOAD | (T_PTR <&s 8), T_PTR, ga, 0, 0);
+}
+# the kind letter of a type in a foreign signature; 0 when it cannot cross
+$fn: ext_kind(ptr cx, int64 t) -> int64 {
+    $if (t == T_VOID) { $ret 118; }
+    $if (ty_is_aggr(cx, t)) { $ret 0; }
+    $var: int64 m <- ty_mach(cx, t);
+    $if (m == T_F64 || m == T_F32) { $ret 102; }
+    $if (m == T_BOOL) { $ret 111; }
+    $if (m == T_I8) { $ret 98; }
+    $if (m == T_I16) { $ret 119; }
+    $if (m == T_I32) { $ret 100; }
+    $if (m == T_U8) { $ret 66; }
+    $if (m == T_U16) { $ret 87; }
+    $if (m == T_U32) { $ret 68; }
+    $ret 105;
+}
+# the record of the foreign function fi, made at its first call
+$fn: ext_function(ptr cx, int64 fi, ptr info, int64 at) -> int64 {
+    $if (rd(info, 8) != 0) { $ret rd(info, 8) - 1; }
+    $var: ptr fr <- fn_rec(cx, fi);
+    $var: int64 n <- rd(fr, 24);
+    $if (rd(fr, 112) == 1 || n > 6) { diag_emit(cx, E_UNSUPPORTED, at, "a foreign function takes at most six scalar parameters and returns a scalar"); $ret 0 - 1; }
+    $var: int64 off <- ext_record(cx, 160, 1);
+    $if (off < 0) { $ret 0 - 1; }
+    $var: ptr rec <- rd(cx, Y_GDATA) as ptr + off;
+    store_u8(rec + 40, n as uint8);
+    $var: int64 k <- 0;
+    $while (k < n) {
+        $var: int64 c <- ext_kind(cx, fn_ptype(fr, k));
+        $if (c == 0) { diag_emit(cx, E_UNSUPPORTED, at, "an aggregate cannot be passed to a foreign function"); }
+        store_u8(rec + 41 + k, c as uint8);
+        k <- k + 1;
+    }
+    store_u8(rec + 48, ext_kind(cx, rd(fr, 16)) as uint8);
+    store_u8(rec + 49, rd(info, 0) as uint8);
+    mem_copy(rec + 56, info + 16, 64);
+    wr(info, 8, off + 1);
+    $ret off;
+}
+# a call of a foreign function at the current token "("
+$fn: extern_call(ptr cx, int64 fi, ptr info, int64 at) -> void {
+    $if (rd(cx, C_UNSAFE) == 0) { diag_emit(cx, E_BAD_STATEMENT, at, "a foreign function is called inside $unsafe only"); }
+    $var: ptr fr <- fn_rec(cx, fi);
+    $var: int64 n <- rd(fr, 24);
+    $var: int64 rty <- rd(fr, 16);
+    $var: ptr regs <- arena_alloc(cx, 16 * 8);
+    $var: ptr tys <- arena_alloc(cx, 16 * 8);
+    $var: int64 na <- 0;
+    $if (!expect_op(cx, op1(40), "(")) { p_err(cx); $ret; }
+    $if (!tok_is_op(cx, op1(41))) {
+        $loop {
+            $var: int64 t <- 0;
+            $if (na < n) { t <- fn_ptype(fr, na); parse_expr_want(cx, t); }
+            $else {
+                parse_expr(cx);
+                t <- rd(cx, P_T);
+                $if (t == T_ILIT) { t <- T_I64; }
+                $if (t == T_SLIT) { t <- T_PTR; }
+                $if (t != T_ERR && (ty_is_aggr(cx, t) || ty_is_float(t) || t == T_FLIT)) { p_fail(cx, E_UNSUPPORTED, "a variadic argument is an integer or a pointer"); }
+            }
+            $if (rd(cx, P_T) == T_ERR || !coerce(cx, t)) { skip_group(cx); p_err(cx); $ret; }
+            $if (na >= 6) { p_fail(cx, E_ARG_COUNT, "a foreign call takes at most six arguments"); skip_group(cx); $ret; }
+            wr(regs, na * 8, mat(cx)); wr(tys, na * 8, ty_mach(cx, t));
+            na <- na + 1;
+            $if (!accept_op(cx, op1(44))) { $break; }
+        }
+    }
+    $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+    $if (na < n || (na > n && rd(info, 0) == 0)) { diag_emit(cx, E_ARG_COUNT, at, 0); p_err(cx); $ret; }
+    $var: int64 off <- ext_function(cx, fi, info, at);
+    $if (off < 0) { p_err(cx); $ret; }
+    wr(cx, V_SRCOFF, at);
+    $var: int64 target <- ext_target(cx, off);
+    $var: int64 i <- 0;
+    $while (i < na) { vir_emit(cx, VO_ARG | (rd(tys, i * 8) <&s 8), 0, rd(regs, i * 8), 0, i); i <- i + 1; }
+    $if (rty == T_VOID) {
+        vir_def(cx, VO_CALLI | (T_U64 <&s 8), T_U64, target, na, 0);
+        p_set(cx, 1, T_VOID, 0);
+    } $else {
+        $var: int64 m <- ty_mach(cx, rty);
+        p_set(cx, 1, rty, vir_def(cx, VO_CALLI | (m <&s 8), m, target, na, 0));
+    }
+}
+
+# ---- inline assembly --------------------------------------------------------------------------------------------
+# state of the assembler: 0 output, 8 length, 16 source, 24 position, 32 end, 40 failed
+$fn: as_byte(ptr a, int64 b) -> void {
+    $var: int64 n <- rd(a, 8);
+    $if (n < ASM_MAX) { store_u8(rd(a, 0) as ptr + n, (b & 255) as uint8); wr(a, 8, n + 1); } $else { wr(a, 40, 1); }
+}
+$fn: as_peek(ptr a) -> int64 { $if (rd(a, 24) >= rd(a, 32)) { $ret 10; } $ret load_u8(rd(a, 16) as ptr + rd(a, 24)) as int64; }
+$fn: as_blank(ptr a) -> void { $while (as_peek(a) == 32 || as_peek(a) == 9 || as_peek(a) == 13) { wr(a, 24, rd(a, 24) + 1); } }
+# a word of letters and digits copied to w (at most 15 bytes); returns its length
+$fn: as_word(ptr a, ptr w) -> int64 {
+    as_blank(a);
+    $var: int64 n <- 0;
+    $loop {
+        $var: int64 c <- as_peek(a);
+        $if (!((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95)) { $break; }
+        $if (n < 15) { store_u8(w + n, c as uint8); n <- n + 1; }
+        wr(a, 24, rd(a, 24) + 1);
+    }
+    store_u8(w + n, 0);
+    $ret n;
+}
+$fn: as_reg_of(ptr w, int64 n) -> int64 {
+    $var: ptr names <- "rax rcx rdx rbx rsp rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15 ";
+    $var: int64 i <- 0;
+    $var: int64 idx <- 0;
+    $var: int64 s <- 0;
+    $while (load_u8(names + i) != 0) {
+        $if (load_u8(names + i) == 32) {
+            $if (i - s == n && mem_eq(names + s, w, n)) { $ret idx; }
+            idx <- idx + 1; s <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+# an operand: kind 1 register, 2 immediate, 3 memory [register]; value in out+8
+$fn: as_operand(ptr a, ptr out) -> void {
+    $var: ptr w <- out + 16;
+    as_blank(a);
+    wr(out, 0, 0);
+    $var: bool mem <- false;
+    $if (as_peek(a) == 91) { wr(a, 24, rd(a, 24) + 1); mem <- true; }
+    $var: bool neg <- false;
+    as_blank(a);
+    $if (as_peek(a) == 45) { neg <- true; wr(a, 24, rd(a, 24) + 1); }
+    $var: int64 n <- as_word(a, w);
+    $if (n == 0) { $ret; }
+    $var: int64 c <- load_u8(w) as int64;
+    $if (c >= 48 && c <= 57) {
+        $var: int64 base <- 10;
+        $var: int64 i <- 0;
+        $if (n > 2 && c == 48 && load_u8(w + 1) == 120) { base <- 16; i <- 2; }
+        $var: int64 v <- 0;
+        $while (i < n) {
+            $var: int64 d <- load_u8(w + i) as int64;
+            $if (d >= 48 && d <= 57) { d <- d - 48; } $else $if (d >= 97 && d <= 102) { d <- d - 87; } $else $if (d >= 65 && d <= 70) { d <- d - 55; } $else { d <- 99; }
+            $if (d >= base) { wr(a, 40, 1); $ret; }
+            v <- v * base + d; i <- i + 1;
+        }
+        $if (neg) { v <- 0 - v; }
+        $if (mem) { wr(a, 40, 1); $ret; }
+        wr(out, 0, 2); wr(out, 8, v); $ret;
+    }
+    $var: int64 r <- as_reg_of(w, n);
+    $if (r < 0 || neg) { wr(a, 40, 1); $ret; }
+    wr(out, 0, 1); wr(out, 8, r);
+    $if (mem) { as_blank(a); $if (as_peek(a) != 93) { wr(a, 40, 1); $ret; } wr(a, 24, rd(a, 24) + 1); wr(out, 0, 3); }
+}
+$fn: as_rex(ptr a, int64 reg, int64 rm) -> void { as_byte(a, 0x48 | ((reg >&s 3) <&s 2) | (rm >&s 3)); }
+$fn: as_modrm(ptr a, int64 mod, int64 reg, int64 rm) -> void { as_byte(a, (mod <&s 6) | ((reg & 7) <&s 3) | (rm & 7)); }
+# [register] with the forms that need a displacement or an index byte
+$fn: as_indirect(ptr a, int64 reg, int64 base) -> void {
+    $if ((base & 7) == 5) { as_modrm(a, 1, reg, base); as_byte(a, 0); }
+    $else { as_modrm(a, 0, reg, base); $if ((base & 7) == 4) { as_byte(a, 0x24); } }
+}
+$fn: as_imm32(ptr a, int64 v) -> void { as_byte(a, v); as_byte(a, v >&s 8); as_byte(a, v >&s 16); as_byte(a, v >&s 24); }
+# one instruction; false when the mnemonic or its operands are not supported
+$fn: as_instruction(ptr a, ptr m, int64 n, ptr x, ptr y) -> bool {
+    $var: ptr plain <- "nop:90;pause:f390;mfence:0faef0;lfence:0faee8;sfence:0faef8;syscall:0f05;rdtsc:0f31;cpuid:0fa2;hlt:f4;int3:cc;ud2:0f0b;cld:fc;std:fd;clc:f8;stc:f9;ret:c3;";
+    $var: int64 i <- 0;
+    $var: int64 s <- 0;
+    $while (load_u8(plain + i) != 0) {
+        $if (load_u8(plain + i) == 58) {
+            $var: bool hit <- i - s == n && mem_eq(plain + s, m, n);
+            i <- i + 1;
+            $var: int64 hi <- 0 - 1;
+            $while (load_u8(plain + i) != 59) {
+                $var: int64 d <- load_u8(plain + i) as int64;
+                $if (d >= 97) { d <- d - 87; } $else { d <- d - 48; }
+                $if (hi < 0) { hi <- d; } $else { $if (hit) { as_byte(a, hi * 16 + d); } hi <- 0 - 1; }
+                i <- i + 1;
+            }
+            $if (hit) { $ret true; }
+            s <- i + 1;
+        }
+        i <- i + 1;
+    }
+    as_operand(a, x);
+    $var: int64 xk <- rd(x, 0);
+    $var: int64 r <- rd(x, 8);
+    $if (xk == 1 && (name_is(m, n, "inc") || name_is(m, n, "dec") || name_is(m, n, "neg") || name_is(m, n, "not") || name_is(m, n, "push") || name_is(m, n, "pop") || name_is(m, n, "bswap"))) {
+        $if (name_is(m, n, "push")) { $if (r >= 8) { as_byte(a, 0x41); } as_byte(a, 0x50 | (r & 7)); }
+        $else $if (name_is(m, n, "pop")) { $if (r >= 8) { as_byte(a, 0x41); } as_byte(a, 0x58 | (r & 7)); }
+        $else $if (name_is(m, n, "bswap")) { as_rex(a, 0, r); as_byte(a, 0x0F); as_byte(a, 0xC8 | (r & 7)); }
+        $else {
+            as_rex(a, 0, r);
+            $var: int64 op <- 0xFF;
+            $var: int64 ext <- 0;
+            $if (name_is(m, n, "dec")) { ext <- 1; }
+            $if (name_is(m, n, "not")) { op <- 0xF7; ext <- 2; }
+            $if (name_is(m, n, "neg")) { op <- 0xF7; ext <- 3; }
+            as_byte(a, op); as_modrm(a, 3, ext, r);
+        }
+        $ret true;
+    }
+    as_blank(a);
+    $if (as_peek(a) != 44) { $ret false; }
+    wr(a, 24, rd(a, 24) + 1);
+    as_operand(a, y);
+    $var: int64 yk <- rd(y, 0);
+    $var: int64 v <- rd(y, 8);
+    $if (name_is(m, n, "mov")) {
+        $if (xk == 1 && yk == 1) { as_rex(a, v, r); as_byte(a, 0x89); as_modrm(a, 3, v, r); $ret true; }
+        $if (xk == 1 && yk == 2) {
+            as_rex(a, 0, r); as_byte(a, 0xB8 | (r & 7));
+            $var: int64 k <- 0;
+            $while (k < 8) { as_byte(a, v >&s (k * 8)); k <- k + 1; }
+            $ret true;
+        }
+        $if (xk == 1 && yk == 3) { as_rex(a, r, v); as_byte(a, 0x8B); as_indirect(a, r, v); $ret true; }
+        $if (xk == 3 && yk == 1) { as_rex(a, v, r); as_byte(a, 0x89); as_indirect(a, v, r); $ret true; }
+        $ret false;
+    }
+    $if (name_is(m, n, "imul") && xk == 1 && yk == 1) { as_rex(a, r, v); as_byte(a, 0x0F); as_byte(a, 0xAF); as_modrm(a, 3, r, v); $ret true; }
+    $if (name_is(m, n, "popcnt") && xk == 1 && yk == 1) { as_byte(a, 0xF3); as_rex(a, r, v); as_byte(a, 0x0F); as_byte(a, 0xB8); as_modrm(a, 3, r, v); $ret true; }
+    $if ((name_is(m, n, "shl") || name_is(m, n, "shr") || name_is(m, n, "sar")) && xk == 1 && yk == 2) {
+        $var: int64 ext <- 4;
+        $if (name_is(m, n, "shr")) { ext <- 5; }
+        $if (name_is(m, n, "sar")) { ext <- 7; }
+        as_rex(a, 0, r); as_byte(a, 0xC1); as_modrm(a, 3, ext, r); as_byte(a, v);
+        $ret true;
+    }
+    $var: int64 op <- 0 - 1;
+    $var: int64 ext <- 0;
+    $if (name_is(m, n, "add")) { op <- 0x01; ext <- 0; }
+    $if (name_is(m, n, "or")) { op <- 0x09; ext <- 1; }
+    $if (name_is(m, n, "and")) { op <- 0x21; ext <- 4; }
+    $if (name_is(m, n, "sub")) { op <- 0x29; ext <- 5; }
+    $if (name_is(m, n, "xor")) { op <- 0x31; ext <- 6; }
+    $if (name_is(m, n, "cmp")) { op <- 0x39; ext <- 7; }
+    $if (op < 0 || xk != 1) { $ret false; }
+    $if (yk == 1) { as_rex(a, v, r); as_byte(a, op); as_modrm(a, 3, v, r); $ret true; }
+    $if (yk == 2 && v >= -2147483647 && v <= 2147483647) { as_rex(a, 0, r); as_byte(a, 0x81); as_modrm(a, 3, ext, r); as_imm32(a, v); $ret true; }
+    $ret false;
+}
+# assembles the text src[0..len): instructions on their own lines or separated by ";", comments from "//" or "#"
+$fn: assemble(ptr cx, ptr a, int64 at) -> bool {
+    $var: ptr w <- arena_alloc(cx, 16);
+    $var: ptr x <- arena_alloc(cx, 64);
+    $var: ptr y <- arena_alloc(cx, 64);
+    $while (rd(a, 24) < rd(a, 32)) {
+        as_blank(a);
+        $var: int64 c <- as_peek(a);
+        $if (c == 10 || c == 59) { wr(a, 24, rd(a, 24) + 1); $continue; }
+        $if (c == 35 || c == 47) { $while (rd(a, 24) < rd(a, 32) && as_peek(a) != 10) { wr(a, 24, rd(a, 24) + 1); } $continue; }
+        $var: int64 n <- as_word(a, w);
+        $if (n == 0 || !as_instruction(a, w, n, x, y) || rd(a, 40) != 0) {
+            $var: ptr msg <- arena_alloc(cx, 64);
+            mem_copy(msg, "assembly instruction not supported: ", 36);
+            mem_copy(msg + 36, w, n);
+            diag_emit(cx, E_UNSUPPORTED, at, msg);
+            $ret false;
+        }
+    }
+    $ret true;
+}
+# "$asm: ($target <- "x86_64", $in <- (a, b), $out <- c) { ... }": the inputs arrive in rdi, rsi, rdx, rcx, r8, r9; the result is taken from rax
+$fn: stmt_asm(ptr cx) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    accept_op(cx, op1(58));
+    $var: bool here <- true;
+    $var: ptr ins <- arena_alloc(cx, 6 * 8);
+    $var: int64 ni <- 0;
+    $var: int64 out <- 0 - 1;
+    $var: ptr tys <- arena_alloc(cx, 6 * 8);
+    $if (accept_op(cx, op1(40))) {
+        $while (!tok_is_op(cx, op1(41)) && rd(cx, L_KIND) != K_EOF) {
+            $var: ptr kp <- tok_ptr(cx);
+            $var: int64 kn <- tok_len(cx);
+            lex_next(cx);
+            $if (!accept_op(cx, op2(60, 45)) && !accept_op(cx, op1(58))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "<-"); }
+            $if (name_is(kp, kn, "$target")) {
+                $if (rd(cx, L_KIND) == K_STR) { here <- name_is(rd(cx, L_VAL) as ptr, rd(cx, L_SFX), "x86_64"); lex_next(cx); }
+            } $else $if (name_is(kp, kn, "$in")) {
+                $var: bool paren <- accept_op(cx, op1(40));
+                $loop {
+                    parse_expr(cx);
+                    $var: int64 t <- rd(cx, P_T);
+                    $if (t == T_ILIT) { t <- T_I64; }
+                    $if (t != T_ERR && !ty_is_aggr(cx, t) && coerce(cx, t) && ni < 6) { wr(ins, ni * 8, mat(cx)); wr(tys, ni * 8, ty_mach(cx, t)); ni <- ni + 1; }
+                    $else { diag_emit(cx, E_BAD_OPERAND, at, "at most six scalar inputs"); }
+                    $if (!paren || !accept_op(cx, op1(44))) { $break; }
+                }
+                $if (paren) { expect_op(cx, op1(41), ")"); }
+            } $else $if (name_is(kp, kn, "$out") && rd(cx, L_KIND) == K_IDENT) {
+                out <- loc_find(cx, tok_ptr(cx), tok_len(cx));
+                $if (out < 0 || ty_is_aggr(cx, rd(loc_rec(cx, out), 16))) { diag_emit(cx, E_BAD_OPERAND, rd(cx, L_START), "the output is a scalar variable"); out <- 0 - 1; }
+                lex_next(cx);
+            } $else { diag_emit(cx, E_EXPECTED, at, "$target, $in or $out"); lex_next(cx); }
+            $if (!accept_op(cx, op1(44))) { $break; }
+        }
+        expect_op(cx, op1(41), ")");
+    }
+    $if (!tok_is_op(cx, op1(123))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "{"); sync_stmt(cx); end_stmt(cx); $ret; }
+    # the body is not tokenized: it ends at the brace that closes the first one
+    $var: ptr src <- lex_src(cx);
+    $var: int64 p <- rd(cx, L_START) + 1;
+    $var: int64 start <- p;
+    $var: int64 depth <- 1;
+    $while (p < lex_size(cx)) {
+        $var: int64 c <- load_u8(src + p) as int64;
+        $if (c == 123) { depth <- depth + 1; }
+        $if (c == 125) { depth <- depth - 1; $if (depth == 0) { $break; } }
+        p <- p + 1;
+    }
+    # the closing brace is read as a token so that the nesting of the lexer stays right
+    wr(cx, L_POS, p);
+    lex_next(cx);
+    lex_next(cx);
+    $if (rd(cx, C_UNSAFE) == 0) { diag_emit(cx, E_BAD_STATEMENT, at, "$asm is written inside $unsafe only"); }
+    $if (here) {
+        $var: ptr a <- arena_alloc(cx, 48);
+        wr(a, 0, arena_alloc(cx, ASM_MAX) as int64); wr(a, 16, src as int64); wr(a, 24, start); wr(a, 32, p);
+        $if (assemble(cx, a, at)) {
+            $var: int64 len <- rd(a, 8);
+            $var: int64 off <- ext_record(cx, (48 + len + 15) & -16, 2);
+            $if (off >= 0) {
+                $var: ptr rec <- rd(cx, Y_GDATA) as ptr + off;
+                wr(rec, 40, len);
+                $if (out >= 0) { wr(rec, 16, ty_size_of(cx, rd(loc_rec(cx, out), 16))); }
+                mem_copy(rec + 48, rd(a, 0) as ptr, len);
+                wr(cx, V_SRCOFF, at);
+                $var: int64 target <- ext_target(cx, off);
+                $var: int64 i <- 0;
+                $while (i < ni) { vir_emit(cx, VO_ARG | (rd(tys, i * 8) <&s 8), 0, rd(ins, i * 8), 0, i); i <- i + 1; }
+                $var: int64 m <- T_U64;
+                $if (out >= 0) { m <- ty_mach(cx, rd(loc_rec(cx, out), 16)); }
+                $var: int64 res <- vir_def(cx, VO_CALLI | (m <&s 8), m, target, ni, 0);
+                $if (out >= 0) { vir_emit(cx, VO_STLOC | (m <&s 8), 0, res, 0, rd(loc_rec(cx, out), 24)); }
+            }
+        }
+    }
+    end_stmt(cx);
+}
+

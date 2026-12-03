@@ -2574,6 +2574,16 @@ $const: int64 C_FALL <- 3208;
 $const: int64 C_HRET <- 3320;
 $const: int64 C_HRETL <- 3328;
 $const: int64 C_HRETD <- 3336;
+# foreign code (bytecode/foreign.vtra, machinecode)
+$const: int64 C_EXTMAP <- 3392;
+$const: int64 C_UNSAFE <- 3400;
+$const: int64 C_CVAR <- 3408;
+$const: int64 C_INEXT <- 3416;
+$const: int64 C_DYNFIX <- 3424;
+$const: int64 EXT_MAX <- 65536;
+$const: int64 EXT_MARK_A <- 0x7E1D5A93C4B02F6D;
+$const: int64 EXT_MARK_B <- 0x3B96E0D1752CA84F;
+$const: int64 ASM_MAX <- 4000;
 # offsets and kinds of the ownership checks (bytecode/ownership.vtra); constants stand before their first use
 $const: int64 C_OWN_EV <- 3344;
 $const: int64 C_OWN_NEV <- 3352;
@@ -3264,6 +3274,13 @@ $fn: parse_type(ptr cx) -> int64 {
     $ret t;
 }
 $fn: parse_type_raw(ptr cx) -> int64 {
+    $if (tok_is_op(cx, op1(42))) {
+        # a raw pointer of a foreign signature: *const T, *mut T
+        lex_next(cx);
+        $if (rd(cx, L_KIND) == K_IDENT && (name_is(tok_ptr(cx), tok_len(cx), "const") || name_is(tok_ptr(cx), tok_len(cx), "mut"))) { lex_next(cx); }
+        $if (rd(cx, L_KIND) == K_IDENT || rd(cx, L_KIND) == K_DOLLAR) { lex_next(cx); } $else { parse_type(cx); }
+        $ret T_PTR;
+    }
     $if (at_word(cx, "$own")) { lex_next(cx); accept_op(cx, op1(58)); $ret parse_type(cx); }
     $if (at_word(cx, "$ref") || at_word(cx, "$mut_ref")) {
         lex_next(cx);
@@ -5596,6 +5613,8 @@ $fn: parse_call(ptr cx, int64 fidx, int64 at) -> void { parse_call_recv(cx, fidx
 
 # recv != 0: the address of the receiver, already evaluated, which is the first declared parameter
 $fn: parse_call_recv(ptr cx, int64 fidx, int64 at, int64 recv) -> void {
+    $if (fn_foreign(cx, fidx) as int64 != 0) { extern_call(cx, fidx, fn_foreign(cx, fidx), at); $ret; }
+    $if (rd(cx, C_UNSAFE) == 0 && fn_is_unsafe(cx, fidx)) { diag_emit(cx, E_BAD_STATEMENT, at, "an unsafe function is called inside $unsafe only"); }
     $var: int64 vsl <- rd(cx, P_VSLOT);
     wr(cx, P_VSLOT, 0);
     $var: ptr fr <- fn_rec(cx, fidx);
@@ -8744,7 +8763,8 @@ $fn: parse_stmt(ptr cx) -> void {
         $if (name_is(p, n, "$assert") || name_is(p, n, "$debug_assert")) { stmt_panic(cx, 1, "assertion failed", 16); $ret; }
         $if (name_is(p, n, "$todo")) { stmt_panic(cx, 0, "not yet implemented", 19); $ret; }
         $if (name_is(p, n, "$unimplemented")) { stmt_panic(cx, 0, "not implemented", 15); $ret; }
-        $if (name_is(p, n, "$unsafe")) { lex_next(cx); parse_block(cx); $ret; }
+        $if (name_is(p, n, "$unsafe")) { stmt_unsafe(cx); $ret; }
+        $if (name_is(p, n, "$asm")) { stmt_asm(cx); $ret; }
         $if (name_is(p, n, "$error")) { stmt_error(cx); $ret; }
         $if (name_is(p, n, "$fallthrough")) { stmt_fallthrough(cx); $ret; }
         $if (name_is(p, n, "$unreachable")) {
@@ -8972,6 +8992,7 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
             }
             $var: bool variadic <- tok_is_op(cx, op3(46, 46, 46));
             $if (variadic) { lex_next(cx); }
+            $if (variadic && rd(cx, C_INEXT) == 1 && tok_is_op(cx, op1(41))) { wr(cx, C_CVAR, 1); $break; }
             $if (!parse_field_type_name(cx, tmp)) { $break; }
             $var: int64 ty <- rd(tmp, 0);
             $var: int64 pblob <- 0;
@@ -9726,6 +9747,8 @@ $fn: prescan_sigs(ptr cx) -> void {
             $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
             $continue;
         }
+        $if (depth == 0 && at_word(cx, "$extern")) { decl_extern(cx, 1); $continue; }
+        $if (depth == 0 && at_word(cx, "$unsafe")) { top_unsafe(cx, 1); $continue; }
         $if (depth == 0 && at_word(cx, "$impl")) { parse_impl(cx, 1); $continue; }
         $if (depth == 0 && at_word(cx, "$@") && skip_derive(cx)) { $continue; }
         $if (depth == 0 && at_word(cx, "$@")) { decorated_function(cx, 1); $continue; }
@@ -9750,6 +9773,8 @@ $fn: parse_top_level(ptr cx) -> void {
         $if (at_word(cx, "$@") && skip_derive(cx)) { $continue; }
         $if (at_word(cx, "$@")) { decorated_function(cx, 0); $continue; }
         $if (at_word(cx, "$fn")) { lex_next(cx); accept_op(cx, op1(58)); parse_function(cx); $continue; }
+        $if (at_word(cx, "$extern")) { decl_extern(cx, 0); $continue; }
+        $if (at_word(cx, "$unsafe")) { top_unsafe(cx, 0); $continue; }
         $if (at_word(cx, "$test")) { stmt_test(cx); $continue; }
         $if (at_word(cx, "$const")) { lex_next(cx); accept_op(cx, op1(58)); parse_top_const(cx); $continue; }
         $if (at_word(cx, "$lang")) { lex_next(cx); accept_op(cx, op1(58)); lex_next(cx); end_stmt(cx); $continue; }
