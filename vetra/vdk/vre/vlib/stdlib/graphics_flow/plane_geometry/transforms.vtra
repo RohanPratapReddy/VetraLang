@@ -1,0 +1,60 @@
+$lang: 6;
+# transforms.vtra : affine transforms of the plane. A point (x, y) maps to (xx*x + xy*y + dx, yx*x + yy*y + dy).
+
+$import: ../graphics/fmath::{gfx_sin, gfx_cos};
+
+$enum: PlaneError : uint16 {
+    ERR_PLANE_SINGULAR = 1,
+    ERR_PLANE_ARGUMENT = 2
+}
+
+$struct: PlaneTransform {
+    float64 xx;
+    float64 xy;
+    float64 dx;
+    float64 yx;
+    float64 yy;
+    float64 dy;
+}
+
+$struct: PlanePoint {
+    float64 x;
+    float64 y;
+}
+
+$fn: plane_identity() -> PlaneTransform { $ret PlaneTransform { xx: 1.0, xy: 0.0, dx: 0.0, yx: 0.0, yy: 1.0, dy: 0.0 }; }
+$fn: plane_translation(x: float64, y: float64) -> PlaneTransform { $ret PlaneTransform { xx: 1.0, xy: 0.0, dx: x, yx: 0.0, yy: 1.0, dy: y }; }
+$fn: plane_scaling(x: float64, y: float64) -> PlaneTransform { $ret PlaneTransform { xx: x, xy: 0.0, dx: 0.0, yx: 0.0, yy: y, dy: 0.0 }; }
+
+# counterclockwise when the vertical axis points up
+$fn: plane_rotation(radians: float64) -> PlaneTransform {
+    $var: float64 c <- gfx_cos(radians);
+    $var: float64 s <- gfx_sin(radians);
+    $ret PlaneTransform { xx: c, xy: -s, dx: 0.0, yx: s, yy: c, dy: 0.0 };
+}
+
+# the transform that applies first and then second
+$fn: plane_then(first: &PlaneTransform, second: &PlaneTransform) -> PlaneTransform {
+    $ret PlaneTransform {
+        xx: second.xx * first.xx + second.xy * first.yx,
+        xy: second.xx * first.xy + second.xy * first.yy,
+        dx: second.xx * first.dx + second.xy * first.dy + second.dx,
+        yx: second.yx * first.xx + second.yy * first.yx,
+        yy: second.yx * first.xy + second.yy * first.yy,
+        dy: second.yx * first.dx + second.yy * first.dy + second.dy
+    };
+}
+
+$fn: plane_apply(t: &PlaneTransform, x: float64, y: float64) -> PlanePoint {
+    $ret PlanePoint { x: t.xx * x + t.xy * y + t.dx, y: t.yx * x + t.yy * y + t.dy };
+}
+
+$fn: plane_inverse(t: &PlaneTransform) -> Result[PlaneTransform, PlaneError] {
+    $var: float64 det <- t.xx * t.yy - t.xy * t.yx;
+    $if (!(det > 1.0e-300 || det < -1.0e-300)) { $ret Err(PlaneError::ERR_PLANE_SINGULAR); }
+    $var: float64 a <- t.yy / det;
+    $var: float64 b <- -t.xy / det;
+    $var: float64 c <- -t.yx / det;
+    $var: float64 d <- t.xx / det;
+    $ret Ok(PlaneTransform { xx: a, xy: b, dx: -(a * t.dx + b * t.dy), yx: c, yy: d, dy: -(c * t.dx + d * t.dy) });
+}

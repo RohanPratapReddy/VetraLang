@@ -1,0 +1,68 @@
+$lang: 6;
+# layout.vtra : distributes a length among boxes in a row or column: each gets its minimum, the rest is shared by weight
+# up to the maximum of each box.
+
+$enum: InterfaceError : uint16 {
+    ERR_INTERFACE_ARGUMENT = 1,
+    ERR_INTERFACE_NO_SPACE = 2,
+    ERR_INTERFACE_EMPTY = 3
+}
+
+$struct: LayoutBox {
+    uint64 minimum;
+    uint64 maximum;
+    uint64 weight;
+}
+
+$struct: LayoutSpan {
+    uint64 offset;
+    uint64 length;
+}
+
+$fn: layout_boxes(boxes: &$list[LayoutBox], total: uint64, gap: uint64) -> Result[$list[LayoutSpan], InterfaceError] {
+    $var: uint64 n <- boxes.len();
+    $if (n == 0) { $ret Err(InterfaceError::ERR_INTERFACE_EMPTY); }
+    $if (n > 100000 || total > 1000000000 || gap > 1000000) { $ret Err(InterfaceError::ERR_INTERFACE_ARGUMENT); }
+    $var: uint64 need <- gap * (n - 1);
+    $var: $list[uint64] length <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (boxes[i].minimum > boxes[i].maximum || boxes[i].minimum > total || boxes[i].weight > 1000000) { $ret Err(InterfaceError::ERR_INTERFACE_ARGUMENT); }
+        need <- need + boxes[i].minimum;
+        length.push(boxes[i].minimum);
+        i <- i + 1;
+    }
+    $if (need > total) { $ret Err(InterfaceError::ERR_INTERFACE_NO_SPACE); }
+    $var: uint64 free <- total - need;
+    $while (free > 0) {
+        $var: uint64 weights <- 0;
+        i <- 0;
+        $while (i < n) {
+            $if (length[i] < boxes[i].maximum) { weights <- weights + boxes[i].weight; }
+            i <- i + 1;
+        }
+        $if (weights == 0) { $break; }
+        $var: uint64 pool <- free;
+        i <- 0;
+        $while (i < n && free > 0) {
+            $if (length[i] < boxes[i].maximum && boxes[i].weight > 0) {
+                $var: uint64 share <- pool * boxes[i].weight / weights;
+                $if (share == 0) { share <- 1; }
+                $if (share > boxes[i].maximum - length[i]) { share <- boxes[i].maximum - length[i]; }
+                $if (share > free) { share <- free; }
+                length[i] <- length[i] + share;
+                free <- free - share;
+            }
+            i <- i + 1;
+        }
+    }
+    $var: $list[LayoutSpan] spans <- [];
+    $var: uint64 offset <- 0;
+    i <- 0;
+    $while (i < n) {
+        spans.push(LayoutSpan { offset: offset, length: length[i] });
+        offset <- offset + length[i] + gap;
+        i <- i + 1;
+    }
+    $ret Ok(spans);
+}

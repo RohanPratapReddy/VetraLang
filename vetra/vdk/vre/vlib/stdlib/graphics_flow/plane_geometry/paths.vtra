@@ -1,0 +1,170 @@
+$lang: 6;
+# paths.vtra : outlines built from straight and curved segments, flattened to line points, and a pen cursor that
+# draws by distance and heading.
+
+$import: ./transforms::{PlaneError, PlanePoint, PlaneTransform, plane_apply};
+$import: ../graphics/fmath::{gfx_sin, gfx_cos, gfx_pi};
+
+$enum: PathVerb : uint8 {
+    Move = 0,
+    Line = 1,
+    Quadratic = 2,
+    Cubic = 3,
+    Close = 4
+}
+
+$struct: PathOutline {
+    $list[PathVerb] verbs;
+    $list[PlanePoint] points;
+    bool open;
+}
+
+$struct: PathPolyline {
+    $list[PlanePoint] points;
+    $list[uint64] starts;
+}
+
+$struct: PenState {
+    float64 x;
+    float64 y;
+    float64 heading;
+    bool down;
+}
+
+$fn: path_new() -> PathOutline {
+    $var: $list[PathVerb] verbs <- [];
+    $var: $list[PlanePoint] points <- [];
+    $ret PathOutline { verbs: verbs, points: points, open: false };
+}
+
+$fn: path_move(p: &mut PathOutline, x: float64, y: float64) -> void {
+    p.verbs.push(PathVerb::Move);
+    p.points.push(PlanePoint { x: x, y: y });
+    p.open <- true;
+}
+
+$fn: path_line(p: &mut PathOutline, x: float64, y: float64) -> Result[bool, PlaneError] {
+    $if (!p.open) { $ret Err(PlaneError::ERR_PLANE_ARGUMENT); }
+    p.verbs.push(PathVerb::Line);
+    p.points.push(PlanePoint { x: x, y: y });
+    $ret Ok(true);
+}
+
+$fn: path_quadratic(p: &mut PathOutline, cx: float64, cy: float64, x: float64, y: float64) -> Result[bool, PlaneError] {
+    $if (!p.open) { $ret Err(PlaneError::ERR_PLANE_ARGUMENT); }
+    p.verbs.push(PathVerb::Quadratic);
+    p.points.push(PlanePoint { x: cx, y: cy });
+    p.points.push(PlanePoint { x: x, y: y });
+    $ret Ok(true);
+}
+
+$fn: path_cubic(p: &mut PathOutline, ax: float64, ay: float64, bx: float64, by: float64, x: float64, y: float64) -> Result[bool, PlaneError] {
+    $if (!p.open) { $ret Err(PlaneError::ERR_PLANE_ARGUMENT); }
+    p.verbs.push(PathVerb::Cubic);
+    p.points.push(PlanePoint { x: ax, y: ay });
+    p.points.push(PlanePoint { x: bx, y: by });
+    p.points.push(PlanePoint { x: x, y: y });
+    $ret Ok(true);
+}
+
+$fn: path_close(p: &mut PathOutline) -> Result[bool, PlaneError] {
+    $if (!p.open) { $ret Err(PlaneError::ERR_PLANE_ARGUMENT); }
+    p.verbs.push(PathVerb::Close);
+    p.open <- false;
+    $ret Ok(true);
+}
+
+$fn: path_transform(p: &mut PathOutline, t: &PlaneTransform) -> void {
+    $var: uint64 i <- 0;
+    $while (i < p.points.len()) {
+        p.points[i] <- plane_apply(t, p.points[i].x, p.points[i].y);
+        i <- i + 1;
+    }
+}
+
+# each curve is replaced by segments equal parameter steps; starts holds the first point of every subpath
+$fn: path_flatten(p: &PathOutline, segments: uint64) -> Result[PathPolyline, PlaneError] {
+    $if (segments == 0 || segments > 4096) { $ret Err(PlaneError::ERR_PLANE_ARGUMENT); }
+    $var: $list[PlanePoint] out <- [];
+    $var: $list[uint64] starts <- [];
+    $var: PlanePoint here <- PlanePoint { x: 0.0, y: 0.0 };
+    $var: PlanePoint origin <- here;
+    $var: uint64 at <- 0;
+    $var: uint64 v <- 0;
+    $while (v < p.verbs.len()) {
+        $match: p.verbs[v] {
+            PathVerb::Move => {
+                here <- p.points[at];
+                origin <- here;
+                starts.push(out.len());
+                out.push(here);
+                at <- at + 1;
+            },
+            PathVerb::Line => {
+                here <- p.points[at];
+                out.push(here);
+                at <- at + 1;
+            },
+            PathVerb::Quadratic => {
+                $var: PlanePoint c <- p.points[at];
+                $var: PlanePoint e <- p.points[at + 1];
+                $var: uint64 s <- 1;
+                $while (s <= segments) {
+                    $var: float64 t <- (s as float64) / (segments as float64);
+                    $var: float64 u <- 1.0 - t;
+                    out.push(PlanePoint { x: u * u * here.x + 2.0 * u * t * c.x + t * t * e.x, y: u * u * here.y + 2.0 * u * t * c.y + t * t * e.y });
+                    s <- s + 1;
+                }
+                here <- e;
+                at <- at + 2;
+            },
+            PathVerb::Cubic => {
+                $var: PlanePoint a <- p.points[at];
+                $var: PlanePoint b <- p.points[at + 1];
+                $var: PlanePoint e <- p.points[at + 2];
+                $var: uint64 s <- 1;
+                $while (s <= segments) {
+                    $var: float64 t <- (s as float64) / (segments as float64);
+                    $var: float64 u <- 1.0 - t;
+                    out.push(PlanePoint { x: u * u * u * here.x + 3.0 * u * u * t * a.x + 3.0 * u * t * t * b.x + t * t * t * e.x,
+                        y: u * u * u * here.y + 3.0 * u * u * t * a.y + 3.0 * u * t * t * b.y + t * t * t * e.y });
+                    s <- s + 1;
+                }
+                here <- e;
+                at <- at + 3;
+            },
+            PathVerb::Close => {
+                out.push(origin);
+                here <- origin;
+            }
+        }
+        v <- v + 1;
+    }
+    $ret Ok(PathPolyline { points: out, starts: starts });
+}
+
+# heading in degrees, zero along the horizontal axis, counterclockwise positive
+$fn: pen_new() -> PenState { $ret PenState { x: 0.0, y: 0.0, heading: 0.0, down: true }; }
+
+$fn: pen_turn(pen: &mut PenState, degrees: float64) -> void {
+    $var: float64 h <- pen.heading + degrees;
+    $while (h >= 360.0 && h < 1.0e12) { h <- h - 360.0; }
+    $while (h < 0.0 && h > -1.0e12) { h <- h + 360.0; }
+    pen.heading <- h;
+}
+
+# moves along the heading and appends the stroke to the path when the pen is down
+$fn: pen_forward(pen: &mut PenState, path: &mut PathOutline, distance: float64) -> Result[bool, PlaneError] {
+    $var: float64 radians <- pen.heading * gfx_pi() / 180.0;
+    $var: float64 x <- pen.x + distance * gfx_cos(radians);
+    $var: float64 y <- pen.y + distance * gfx_sin(radians);
+    $if (pen.down) {
+        $if (!path.open) { path_move(path, pen.x, pen.y); }
+        path_line(path, x, y)?;
+    } $else {
+        path.open <- false;
+    }
+    pen.x <- x;
+    pen.y <- y;
+    $ret Ok(true);
+}

@@ -1,0 +1,161 @@
+$lang: 6;
+# samples.vtra : sixteen bit signed samples: companded octet coding (the two laws of telephone coding), conversion to
+# floating point, levels, channel mixing and sine tone generation.
+
+$import: ../../graphics_flow/graphics/fmath::{gfx_sin, gfx_pi, gfx_floor};
+
+$enum: SoundError : uint16 {
+    ERR_SOUND_ARGUMENT = 1,
+    ERR_SOUND_SHAPE = 2,
+    ERR_SOUND_MESSAGE = 3
+}
+
+$enum: CompandingLaw : uint8 {
+    MuLaw = 0,
+    ALaw = 1
+}
+
+$fn: sound_segment(value: int32, first: int32) -> int32 {
+    $var: int32 segment <- 0;
+    $var: int32 limit <- first;
+    $while (segment < 7 && value > limit) { segment <- segment + 1; limit <- limit * 2 + 1; }
+    $ret segment;
+}
+
+$fn: sound_compand(sample: int16, law: CompandingLaw) -> uint8 {
+    $var: int32 value <- sample as int32;
+    $var: int32 mask <- 0xFF;
+    $match: law {
+        CompandingLaw::MuLaw => {
+            $if (value < 0) { value <- -value; mask <- 0x7F; }
+            $if (value > 32635) { value <- 32635; }
+            value <- value + 132;
+            $var: int32 segment <- sound_segment(value, 0xFF);
+            $var: int32 code <- segment * 16 + ((value >&s (segment + 3)) & 15);
+            $ret ((code ^ mask) & 0xFF) as uint8;
+        },
+        CompandingLaw::ALaw => {
+            mask <- 0xD5;
+            value <- value / 8;
+            $if ((sample as int32) < 0) {
+                value <- (-(sample as int32) - 1) / 8;
+                mask <- 0x55;
+            }
+            $var: int32 segment <- sound_segment(value, 31);
+            $var: int32 shift <- segment;
+            $if (segment < 2) { shift <- 1; }
+            $var: int32 code <- segment * 16 + ((value >&s shift) & 15);
+            $ret ((code ^ mask) & 0xFF) as uint8;
+        }
+    }
+}
+
+$fn: sound_expand(code: uint8, law: CompandingLaw) -> int16 {
+    $match: law {
+        CompandingLaw::MuLaw => {
+            $var: int32 u <- (code as int32) ^ 0xFF;
+            $var: int32 t <- ((u & 15) * 8 + 132) << ((u >&s 4) & 7);
+            $if ((u & 0x80) != 0) { $ret (132 - t) as int16; }
+            $ret (t - 132) as int16;
+        },
+        CompandingLaw::ALaw => {
+            $var: int32 a <- (code as int32) ^ 0x55;
+            $var: int32 segment <- (a >&s 4) & 7;
+            $var: int32 t <- (a & 15) * 16 + 8;
+            $if (segment > 0) { t <- (t + 256) << (segment - 1); }
+            $if ((a & 0x80) != 0) { $ret t as int16; }
+            $ret (-t) as int16;
+        }
+    }
+}
+
+$fn: sound_to_float(samples: &$list[int16]) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < samples.len()) { out.push((samples[i] as float64) / 32768.0); i <- i + 1; }
+    $ret out;
+}
+
+# rounds to nearest and saturates; a value that is not a number becomes silence
+$fn: sound_from_float(values: &$list[float64]) -> $list[int16] {
+    $var: $list[int16] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < values.len()) {
+        $var: float64 v <- values[i] * 32768.0;
+        $if (v != v) { v <- 0.0; }
+        $if (v > 32767.0) { v <- 32767.0; }
+        $if (v < -32768.0) { v <- -32768.0; }
+        out.push((gfx_floor(v + 0.5) as int64) as int16);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: sound_peak(samples: &$list[int16]) -> uint32 {
+    $var: uint32 peak <- 0;
+    $var: uint64 i <- 0;
+    $while (i < samples.len()) {
+        $var: int32 v <- samples[i] as int32;
+        $if (v < 0) { v <- -v; }
+        $if ((v as uint32) > peak) { peak <- v as uint32; }
+        i <- i + 1;
+    }
+    $ret peak;
+}
+
+$fn: sound_root_mean_square(samples: &$list[int16]) -> Result[float64, SoundError] {
+    $if (samples.len() == 0) { $ret Err(SoundError::ERR_SOUND_SHAPE); }
+    $var: float64 sum <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < samples.len()) {
+        $var: float64 v <- samples[i] as float64;
+        sum <- sum + v * v;
+        i <- i + 1;
+    }
+    $ret Ok(sqrt(sum / (samples.len() as float64)));
+}
+
+# interleaved frames of channels samples averaged into one channel
+$fn: sound_mix_to_one(samples: &$list[int16], channels: uint64) -> Result[$list[int16], SoundError] {
+    $if (channels == 0 || channels > 64 || samples.len() % channels != 0) { $ret Err(SoundError::ERR_SOUND_SHAPE); }
+    $var: $list[int16] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < samples.len()) {
+        $var: int64 sum <- 0;
+        $var: uint64 c <- 0;
+        $while (c < channels) { sum <- sum + (samples[i + c] as int64); c <- c + 1; }
+        out.push((sum / (channels as int64)) as int16);
+        i <- i + channels;
+    }
+    $ret Ok(out);
+}
+
+# sum of two equally long signals with saturation
+$fn: sound_add(first: &$list[int16], second: &$list[int16]) -> Result[$list[int16], SoundError] {
+    $if (first.len() != second.len()) { $ret Err(SoundError::ERR_SOUND_SHAPE); }
+    $var: $list[int16] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < first.len()) {
+        $var: int32 v <- (first[i] as int32) + (second[i] as int32);
+        $if (v > 32767) { v <- 32767; }
+        $if (v < -32768) { v <- -32768; }
+        out.push(v as int16);
+        i <- i + 1;
+    }
+    $ret Ok(out);
+}
+
+$fn: sound_sine_tone(frequency: float64, rate: float64, count: uint64, amplitude: float64) -> Result[$list[int16], SoundError] {
+    $if (!(rate > 0.0) || !(frequency >= 0.0 && frequency <= 0.5 * rate) || !(amplitude >= 0.0 && amplitude <= 1.0) || count > 100000000) { $ret Err(SoundError::ERR_SOUND_ARGUMENT); }
+    $var: $list[int16] out <- [];
+    $var: float64 turn <- 2.0 * gfx_pi();
+    $var: float64 phase <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        out.push((gfx_floor(gfx_sin(phase * turn) * amplitude * 32767.0 + 0.5) as int64) as int16);
+        phase <- phase + frequency / rate;
+        $if (phase >= 1.0) { phase <- phase - 1.0; }
+        i <- i + 1;
+    }
+    $ret Ok(out);
+}

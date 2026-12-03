@@ -1,0 +1,80 @@
+$lang: 6;
+# instrument_messages.vtra : channel voice messages of the musical instrument digital interface, the variable length
+# quantity and the header chunk of the standard instrument file.
+
+$import: ./samples::{SoundError};
+
+$struct: InstrumentMessage {
+    uint8 status;
+    uint8 channel;
+    uint8 first;
+    uint8 second;
+    uint8 length;
+}
+
+$struct: InstrumentFileHeader {
+    uint16 format;
+    uint16 tracks;
+    uint16 division;
+}
+
+$struct: InstrumentQuantity {
+    uint32 value;
+    uint64 used;
+}
+
+# kind is the upper status nibble 0x8 .. 0xE; program change (0xC) and channel pressure (0xD) carry one data byte
+$fn: instrument_encode(kind: uint8, channel: uint8, first: uint8, second: uint8) -> Result[$list[uint8], SoundError] {
+    $if (kind < 8 || kind > 14 || channel > 15 || first > 127 || second > 127) { $ret Err(SoundError::ERR_SOUND_MESSAGE); }
+    $var: $list[uint8] out <- [kind * 16 + channel, first];
+    $if (kind != 12 && kind != 13) { out.push(second); }
+    $ret Ok(out);
+}
+
+# one message that starts with its status byte (running status is not accepted)
+$fn: instrument_decode(data: &[uint8]) -> Result[InstrumentMessage, SoundError] {
+    $if (data.len() < 2 || data[0] < 0x80 || data[0] >= 0xF0) { $ret Err(SoundError::ERR_SOUND_MESSAGE); }
+    $var: uint8 kind <- data[0] >&s 4;
+    $var: uint8 length <- 3;
+    $if (kind == 12 || kind == 13) { length <- 2; }
+    $if (data.len() < (length as uint64) || data[1] > 127) { $ret Err(SoundError::ERR_SOUND_MESSAGE); }
+    $var: uint8 second <- 0;
+    $if (length == 3) {
+        $if (data[2] > 127) { $ret Err(SoundError::ERR_SOUND_MESSAGE); }
+        second <- data[2];
+    }
+    $ret Ok(InstrumentMessage { status: kind, channel: data[0] & 15, first: data[1], second: second, length: length });
+}
+
+$fn: instrument_write_quantity(value: uint32) -> Result[$list[uint8], SoundError] {
+    $if (value > 0x0FFFFFFF) { $ret Err(SoundError::ERR_SOUND_ARGUMENT); }
+    $var: $list[uint8] out <- [];
+    $var: uint32 shift <- 21;
+    $while (shift > 0) {
+        $if ((value >&s shift) != 0) { out.push((((value >&s shift) & 127) | 128) as uint8); }
+        shift <- shift - 7;
+    }
+    out.push((value & 127) as uint8);
+    $ret Ok(out);
+}
+
+$fn: instrument_read_quantity(data: &[uint8], at: uint64) -> Result[InstrumentQuantity, SoundError] {
+    $var: uint32 value <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 4 && at + i < data.len()) {
+        value <- (value << 7) | ((data[at + i] & 127) as uint32);
+        $if (data[at + i] < 128) { $ret Ok(InstrumentQuantity { value: value, used: i + 1 }); }
+        i <- i + 1;
+    }
+    $ret Err(SoundError::ERR_SOUND_MESSAGE);
+}
+
+$fn: instrument_file_header(data: &[uint8]) -> Result[InstrumentFileHeader, SoundError] {
+    $if (data.len() < 14 || data[0] != 77 || data[1] != 84 || data[2] != 104 || data[3] != 100) { $ret Err(SoundError::ERR_SOUND_MESSAGE); }
+    $if (data[4] != 0 || data[5] != 0 || data[6] != 0 || data[7] != 6) { $ret Err(SoundError::ERR_SOUND_MESSAGE); }
+    $var: uint16 format <- (data[8] as uint16) * 256 + (data[9] as uint16);
+    $var: uint16 tracks <- (data[10] as uint16) * 256 + (data[11] as uint16);
+    $var: uint16 division <- (data[12] as uint16) * 256 + (data[13] as uint16);
+    $if (format > 2 || (format == 0 && tracks != 1) || division == 0) { $ret Err(SoundError::ERR_SOUND_MESSAGE); }
+    $ret Ok(InstrumentFileHeader { format: format, tracks: tracks, division: division });
+}

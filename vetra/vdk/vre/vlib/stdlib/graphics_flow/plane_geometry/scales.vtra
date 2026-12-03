@@ -1,0 +1,59 @@
+$lang: 6;
+# scales.vtra : linear mapping from data to screen coordinates, round axis ticks and greedy line breaking by measured widths.
+
+$import: ./transforms::{PlaneError};
+$import: ../graphics/fmath::{gfx_floor};
+
+$struct: ScaleTicks {
+    float64 first;
+    float64 step;
+    uint64 count;
+}
+
+$struct: ScaleLine {
+    uint64 first_word;
+    uint64 end_word;
+    uint64 width;
+}
+
+$fn: scale_map(value: float64, from_low: float64, from_high: float64, to_low: float64, to_high: float64) -> Result[float64, PlaneError] {
+    $if (!(from_high > from_low || from_high < from_low)) { $ret Err(PlaneError::ERR_PLANE_SINGULAR); }
+    $ret Ok(to_low + (value - from_low) / (from_high - from_low) * (to_high - to_low));
+}
+
+# ticks inside [low, high] at a step of one, two or five times a power of ten, about wanted of them
+$fn: scale_ticks(low: float64, high: float64, wanted: uint64) -> Result[ScaleTicks, PlaneError] {
+    $if (!(high > low) || !(high - low < 1.0e300) || wanted < 2 || wanted > 1000) { $ret Err(PlaneError::ERR_PLANE_ARGUMENT); }
+    $var: float64 raw <- (high - low) / (wanted as float64);
+    $var: float64 power <- 1.0;
+    $while (power > raw) { power <- power / 10.0; }
+    $while (power * 10.0 <= raw) { power <- power * 10.0; }
+    $var: float64 ratio <- raw / power;
+    $var: float64 step <- 10.0 * power;
+    $if (ratio <= 1.0) { step <- power; }
+    $else $if (ratio <= 2.0) { step <- 2.0 * power; }
+    $else $if (ratio <= 5.0) { step <- 5.0 * power; }
+    $var: float64 first <- gfx_floor(low / step) * step;
+    $if (first < low - step * 1.0e-9) { first <- first + step; }
+    $var: float64 count <- gfx_floor((high - first) / step + 1.0e-9) + 1.0;
+    $if (count < 0.0) { count <- 0.0; }
+    $ret Ok(ScaleTicks { first: first, step: step, count: count as uint64 });
+}
+
+# words are given by their widths; space separates neighbours. A word wider than limit stands alone on its line.
+$fn: scale_break_lines(widths: &$list[uint64], space: uint64, limit: uint64) -> Result[$list[ScaleLine], PlaneError] {
+    $if (limit == 0) { $ret Err(PlaneError::ERR_PLANE_ARGUMENT); }
+    $var: $list[ScaleLine] lines <- [];
+    $var: uint64 i <- 0;
+    $while (i < widths.len()) {
+        $var: uint64 used <- widths[i];
+        $var: uint64 j <- i + 1;
+        $while (j < widths.len() && used <= limit && space <= limit - used && widths[j] <= limit - used - space) {
+            used <- used + space + widths[j];
+            j <- j + 1;
+        }
+        lines.push(ScaleLine { first_word: i, end_word: j, width: used });
+        i <- j;
+    }
+    $ret Ok(lines);
+}

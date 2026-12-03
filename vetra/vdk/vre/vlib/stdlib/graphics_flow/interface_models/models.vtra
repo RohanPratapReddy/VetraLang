@@ -1,0 +1,65 @@
+$lang: 6;
+# models.vtra : a bounded undo history over caller defined edit identifiers, and the visible rows of a collapsible tree.
+
+$import: ./layout::{InterfaceError};
+
+$struct: EditHistory {
+    $list[uint64] edits;
+    uint64 applied;
+    uint64 capacity;
+}
+
+$struct: TreeNode {
+    uint64 depth;
+    bool expanded;
+}
+
+$fn: history_new(capacity: uint64) -> Result[EditHistory, InterfaceError] {
+    $if (capacity == 0 || capacity > 1000000) { $ret Err(InterfaceError::ERR_INTERFACE_ARGUMENT); }
+    $var: $list[uint64] edits <- [];
+    $ret Ok(EditHistory { edits: edits, applied: 0, capacity: capacity });
+}
+
+# recording discards everything that was undone; at capacity the oldest edit is forgotten
+$fn: history_record(h: &mut EditHistory, edit: uint64) -> void {
+    $while (h.edits.len() > h.applied) { h.edits.pop(); }
+    $if (h.edits.len() >= h.capacity) {
+        $var: uint64 i <- 1;
+        $while (i < h.edits.len()) { h.edits[i - 1] <- h.edits[i]; i <- i + 1; }
+        h.edits.pop();
+    }
+    h.edits.push(edit);
+    h.applied <- h.edits.len();
+}
+
+# returns the edit the caller must revert
+$fn: history_undo(h: &mut EditHistory) -> Result[uint64, InterfaceError] {
+    $if (h.applied == 0) { $ret Err(InterfaceError::ERR_INTERFACE_EMPTY); }
+    h.applied <- h.applied - 1;
+    $ret Ok(h.edits[h.applied]);
+}
+
+# returns the edit the caller must apply again
+$fn: history_redo(h: &mut EditHistory) -> Result[uint64, InterfaceError] {
+    $if (h.applied >= h.edits.len()) { $ret Err(InterfaceError::ERR_INTERFACE_EMPTY); }
+    h.applied <- h.applied + 1;
+    $ret Ok(h.edits[h.applied - 1]);
+}
+
+# nodes are listed parent before child; each depth is at most one more than the one before. Returns the indices of
+# the nodes whose every ancestor is expanded.
+$fn: tree_visible_rows(nodes: &$list[TreeNode]) -> Result[$list[uint64], InterfaceError] {
+    $var: $list[uint64] rows <- [];
+    $var: uint64 hidden_below <- 0xFFFFFFFFFFFFFFFF;
+    $var: uint64 i <- 0;
+    $while (i < nodes.len()) {
+        $if ((i == 0 && nodes[i].depth != 0) || (i > 0 && nodes[i].depth > nodes[i - 1].depth + 1)) { $ret Err(InterfaceError::ERR_INTERFACE_ARGUMENT); }
+        $if (nodes[i].depth <= hidden_below) {
+            hidden_below <- 0xFFFFFFFFFFFFFFFF;
+            rows.push(i);
+            $if (!nodes[i].expanded) { hidden_below <- nodes[i].depth; }
+        }
+        i <- i + 1;
+    }
+    $ret Ok(rows);
+}

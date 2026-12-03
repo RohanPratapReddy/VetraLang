@@ -1,0 +1,67 @@
+$lang: 6;
+# portable_map.vtra : the binary portable gray map ("P5") and pixel map ("P6") formats with maximum value 255.
+
+$import: ./pixels::{RasterImage, RasterError, RASTER_SIDE_LIMIT, raster_new, raster_check};
+
+$fn: map_is_space(c: uint8) -> bool { $ret c == 32 || c == 9 || c == 10 || c == 13 || c == 11 || c == 12; }
+
+# next decimal header field after white space and comment lines
+$fn: map_field(data: &[uint8], at: &mut uint64) -> Result[uint64, RasterError] {
+    $while (*at < data.len() && (map_is_space(data[*at]) || data[*at] == 35)) {
+        $if (data[*at] == 35) { $while (*at < data.len() && data[*at] != 10) { *at <- *at + 1; } }
+        $else { *at <- *at + 1; }
+    }
+    $if (*at >= data.len()) { $ret Err(RasterError::ERR_RASTER_TRUNCATED); }
+    $var: uint64 value <- 0;
+    $var: uint64 digits <- 0;
+    $while (*at < data.len() && data[*at] >= 48 && data[*at] <= 57) {
+        value <- value * 10 + ((data[*at] - 48) as uint64);
+        $if (value > RASTER_SIDE_LIMIT) { $ret Err(RasterError::ERR_RASTER_SIZE); }
+        digits <- digits + 1;
+        *at <- *at + 1;
+    }
+    $if (digits == 0) { $ret Err(RasterError::ERR_RASTER_FORMAT); }
+    $ret Ok(value);
+}
+
+$fn: map_decode(data: &[uint8]) -> Result[RasterImage, RasterError] {
+    $if (data.len() < 3 || data[0] != 80 || (data[1] != 53 && data[1] != 54)) { $ret Err(RasterError::ERR_RASTER_FORMAT); }
+    $var: uint64 channels <- 1;
+    $if (data[1] == 54) { channels <- 3; }
+    $var: uint64 at <- 2;
+    $var: uint64 width <- map_field(data, &mut at)?;
+    $var: uint64 height <- map_field(data, &mut at)?;
+    $var: uint64 top <- map_field(data, &mut at)?;
+    $if (top != 255) { $ret Err(RasterError::ERR_RASTER_FORMAT); }
+    $if (at >= data.len() || !map_is_space(data[at])) { $ret Err(RasterError::ERR_RASTER_FORMAT); }
+    at <- at + 1;
+    $if (width == 0 || height == 0 || width * height * channels > data.len() - at) { $ret Err(RasterError::ERR_RASTER_TRUNCATED); }
+    $var: RasterImage out <- raster_new(width, height, channels)?;
+    $var: uint64 i <- 0;
+    $while (i < width * height * channels) { out.samples[i] <- data[at + i]; i <- i + 1; }
+    $ret Ok(out);
+}
+
+$fn: map_push_number(out: &mut $list[uint8], value: uint64) -> void {
+    $var: uint64 scale <- 1;
+    $while (value / scale >= 10) { scale <- scale * 10; }
+    $while (scale > 0) { out.push((48 + (value / scale) % 10) as uint8); scale <- scale / 10; }
+}
+
+# one channel writes a gray map, three a pixel map; four channel images must be reduced first
+$fn: map_encode(image: &RasterImage) -> Result[$list[uint8], RasterError] {
+    raster_check(image)?;
+    $if (image.channels == 4) { $ret Err(RasterError::ERR_RASTER_FORMAT); }
+    $var: $list[uint8] out <- [80];
+    $if (image.channels == 1) { out.push(53); } $else { out.push(54); }
+    out.push(10);
+    map_push_number(&mut out, image.width);
+    out.push(32);
+    map_push_number(&mut out, image.height);
+    out.push(10);
+    map_push_number(&mut out, 255);
+    out.push(10);
+    $var: uint64 i <- 0;
+    $while (i < image.samples.len()) { out.push(image.samples[i]); i <- i + 1; }
+    $ret Ok(out);
+}

@@ -1,0 +1,79 @@
+$lang: 6;
+# detect.vtra : content type from the leading bytes of a file. This is a hint for routing, never proof that the
+# content is safe or well formed: the matching decoder must still validate everything.
+
+$enum: ContentKind : uint8 {
+    Unknown = 0,
+    NetworkGraphics = 1,
+    JointPhotographic = 2,
+    IndexedGraphics = 3,
+    Bitmap = 4,
+    TaggedImage = 5,
+    WebPicture = 6,
+    GrayMap = 7,
+    PixelMap = 8,
+    WaveSound = 9,
+    PortableDocument = 10,
+    ZipArchive = 11,
+    GzipStream = 12,
+    ZstandardStream = 13,
+    XzStream = 14,
+    BzipStream = 15,
+    TapeArchive = 16,
+    NativeExecutable = 17,
+    DatabaseFile = 18,
+    TaggedAudio = 19
+}
+
+$fn: detect_starts(data: &[uint8], at: uint64, magic: str) -> bool {
+    $if (data.len() < at + magic.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < magic.len()) {
+        $if (data[at + i] != magic.byte_at(i)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: detect_bytes(data: &[uint8], magic: &$list[uint8]) -> bool {
+    $if (data.len() < magic.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < magic.len()) {
+        $if (data[i] != magic[i]) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: detect_content_kind(data: &[uint8]) -> ContentKind {
+    $var: $list[uint8] png <- [137, 80, 78, 71, 13, 10, 26, 10];
+    $var: $list[uint8] jpeg <- [255, 216, 255];
+    $var: $list[uint8] tiff_little <- [73, 73, 42, 0];
+    $var: $list[uint8] tiff_big <- [77, 77, 0, 42];
+    $var: $list[uint8] gzip <- [31, 139];
+    $var: $list[uint8] zstd <- [40, 181, 47, 253];
+    $var: $list[uint8] xz <- [253, 55, 122, 88, 90, 0];
+    $var: $list[uint8] elf <- [127, 69, 76, 70];
+    $if (detect_bytes(data, &png)) { $ret ContentKind::NetworkGraphics; }
+    $if (detect_bytes(data, &jpeg)) { $ret ContentKind::JointPhotographic; }
+    $if (detect_starts(data, 0, "GIF87a") || detect_starts(data, 0, "GIF89a")) { $ret ContentKind::IndexedGraphics; }
+    $if (detect_bytes(data, &tiff_little) || detect_bytes(data, &tiff_big)) { $ret ContentKind::TaggedImage; }
+    $if (detect_starts(data, 0, "RIFF") && detect_starts(data, 8, "WEBP")) { $ret ContentKind::WebPicture; }
+    $if (detect_starts(data, 0, "RIFF") && detect_starts(data, 8, "WAVE")) { $ret ContentKind::WaveSound; }
+    $if (detect_starts(data, 0, "BM") && data.len() >= 26) { $ret ContentKind::Bitmap; }
+    $if (data.len() >= 3 && data[0] == 80 && (data[1] == 53 || data[1] == 54) && (data[2] == 10 || data[2] == 32)) {
+        $if (data[1] == 53) { $ret ContentKind::GrayMap; }
+        $ret ContentKind::PixelMap;
+    }
+    $if (detect_starts(data, 0, "%PDF-")) { $ret ContentKind::PortableDocument; }
+    $if (detect_starts(data, 0, "PK") && data.len() >= 4 && ((data[2] == 3 && data[3] == 4) || (data[2] == 5 && data[3] == 6))) { $ret ContentKind::ZipArchive; }
+    $if (detect_bytes(data, &gzip)) { $ret ContentKind::GzipStream; }
+    $if (detect_bytes(data, &zstd)) { $ret ContentKind::ZstandardStream; }
+    $if (detect_bytes(data, &xz)) { $ret ContentKind::XzStream; }
+    $if (detect_starts(data, 0, "BZh")) { $ret ContentKind::BzipStream; }
+    $if (detect_starts(data, 257, "ustar")) { $ret ContentKind::TapeArchive; }
+    $if (detect_bytes(data, &elf)) { $ret ContentKind::NativeExecutable; }
+    $if (detect_starts(data, 0, "SQLite format 3")) { $ret ContentKind::DatabaseFile; }
+    $if (detect_starts(data, 0, "ID3")) { $ret ContentKind::TaggedAudio; }
+    $ret ContentKind::Unknown;
+}

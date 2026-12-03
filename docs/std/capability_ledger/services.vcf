@@ -155,52 +155,52 @@ owner = services
 @row: write_ahead_log | stdlib/file/sqlite_hdf_five_binary/sqlite | bfs_wal_append | (&BfSqWal l, uint64 pno, &[uint8] page, uint64 commit) -> int64 | c:sqlite3_wal | present | stdlib/file/sqlite_hdf_five_binary/sqlite/wal.vtra | matched by name and non empty body
 # area graphics
 @row: color_space_conversion | stdlib/graphics_flow/graphics | gfx_color_rgb_to_hsv | (&[float64] c, &[float64] out) | python:colorsys | present | stdlib/graphics_flow/graphics/color.vtra | area graphics
-@row: affine_transform_matrix |  |  |  | java:java.awt.geom.AffineTransform | missing |  | area graphics
+@row: affine_transform_matrix | stdlib/graphics_flow/plane_geometry | plane_then | (first: &PlaneTransform, second: &PlaneTransform) -> PlaneTransform | java:java.awt.geom.AffineTransform | written | stdlib/graphics_flow/plane_geometry/transforms.vtra | never compiled
 @row: point_rectangle_geometry | stdlib/graphics_flow/disp | disp_rect_contains | (&DispRect r, int64 px, int64 py) -> bool | java:java.awt.geom.Rectangle2D | present | stdlib/graphics_flow/disp/core.vtra | matched by name and non empty body
 @row: bezier_curve_evaluation | stdlib/graphics_flow/graphics | gfx_bezier_cubic_q16 | (uint64 p0, uint64 p1, uint64 p2, uint64 p3, uint64 t) -> uint64 | java:java.awt.geom.CubicCurve2D | present | stdlib/graphics_flow/graphics/core.vtra | matched by name and non empty body
 @row: polygon_area_containment | _base/algorithm/geo | polygon_area | (polygon: &$list[Point2D]) -> float64 | java:java.awt.Polygon | present | _base/algorithm/geo/geometry.vtra | matched by name and non empty body
-@row: vector_path_building |  |  |  | java:java.awt.geom.Path2D;typescript:lib.dom.Path2D | missing |  | area graphics
+@row: vector_path_building | stdlib/graphics_flow/plane_geometry | path_flatten | (p: &PathOutline, segments: uint64) -> Result[PathPolyline, PlaneError] | java:java.awt.geom.Path2D;typescript:lib.dom.Path2D | written | stdlib/graphics_flow/plane_geometry/paths.vtra | never compiled
 @row: raster_canvas_drawing | stdlib/graphics_flow/disp | disp_canvas_fill_polygon | (int64 w, int64 h, &[float64] pts, int64 npts, bool evenodd, &[uint8] buf, uint8 value) -> int64 | typescript:lib.dom.CanvasRenderingContext2D | present | stdlib/graphics_flow/disp/canvas.vtra | matched by name and non empty body
-@row: gradient_paint |  |  |  | java:java.awt.LinearGradientPaint | missing |  | area graphics
-@row: alpha_compositing |  |  |  | java:java.awt.AlphaComposite | missing |  | area graphics
+@row: gradient_paint | stdlib/graphics_flow/plane_geometry | paint_gradient_color | (stops: &$list[PaintStop], position: float64) -> Result[PaintColor, PlaneError] | java:java.awt.LinearGradientPaint | written | stdlib/graphics_flow/plane_geometry/paint.vtra | never compiled
+@row: alpha_compositing | stdlib/graphics_flow/plane_geometry | paint_composite | (source: PaintColor, target: PaintColor, rule: PaintRule) -> PaintColor | java:java.awt.AlphaComposite | written | stdlib/graphics_flow/plane_geometry/paint.vtra | never compiled
 @row: font_glyph_metrics | stdlib/file/pdf_docx/pdf | pdf_font_width | (uint64 font, uint64 c) -> uint64 | java:java.awt.FontMetrics | partial | stdlib/file/pdf_docx/pdf/metrics.vtra | standard document fonts only
-@row: text_line_layout |  |  |  | java:java.awt.font.LineBreakMeasurer | missing |  | area graphics
-@row: chart_scales_ticks | stdlib/graphics_flow/charts | chart_line_svg | (&[int64] xs, &[int64] ys, int64 width, int64 height, &[uint8] out, &uint64 len) -> int64 | r:graphics.plot | partial | stdlib/graphics_flow/charts/svg.vtra | no shared tick scale
+@row: text_line_layout | stdlib/graphics_flow/plane_geometry | scale_break_lines | (widths: &$list[uint64], space: uint64, limit: uint64) -> Result[$list[ScaleLine], PlaneError] | java:java.awt.font.LineBreakMeasurer | written | stdlib/graphics_flow/plane_geometry/scales.vtra | never compiled
+@row: chart_scales_ticks | stdlib/graphics_flow/plane_geometry | scale_ticks | (low: float64, high: float64, wanted: uint64) -> Result[ScaleTicks, PlaneError] | r:graphics.plot | written | stdlib/graphics_flow/plane_geometry/scales.vtra | never compiled
 @row: scalable_vector_output | stdlib/graphics_flow/charts | chart_bar_svg | (&[int64] values, int64 width, int64 height, &[uint8] out, &uint64 len) -> int64 | r:grDevices.svg | present | stdlib/graphics_flow/charts/svg.vtra | matched by name and non empty body
-@row: turtle_pen_drawing |  |  |  | python:turtle | missing |  | area graphics
+@row: turtle_pen_drawing | stdlib/graphics_flow/plane_geometry | pen_forward | (pen: &mut PenState, path: &mut PathOutline, distance: float64) -> Result[bool, PlaneError] | python:turtle | written | stdlib/graphics_flow/plane_geometry/paths.vtra | never compiled
 @row: scene_geometry_three_d | stdlib/graphics_flow/graphics | gfx_ray_sphere | (&[float64] o, &[float64] d, &[float64] c, float64 r) -> float64 | java:java.awt | present | stdlib/graphics_flow/graphics/ray.vtra | matched by name and non empty body
-@row: widget_toolkit_layout |  |  |  | java:javax.swing;python:tkinter | missing |  | area graphics
-@row: undo_redo_history |  |  |  | java:javax.swing.undo | missing |  | area graphics
-@row: tree_table_view_model |  |  |  | java:javax.swing.tree | missing |  | area graphics
+@row: widget_toolkit_layout | stdlib/graphics_flow/interface_models | layout_boxes | (boxes: &$list[LayoutBox], total: uint64, gap: uint64) -> Result[$list[LayoutSpan], InterfaceError] | java:javax.swing;python:tkinter | written | stdlib/graphics_flow/interface_models/layout.vtra | never compiled
+@row: undo_redo_history | stdlib/graphics_flow/interface_models | history_record | (h: &mut EditHistory, edit: uint64) -> void | java:javax.swing.undo | written | stdlib/graphics_flow/interface_models/models.vtra | never compiled
+@row: tree_table_view_model | stdlib/graphics_flow/interface_models | tree_visible_rows | (nodes: &$list[TreeNode]) -> Result[$list[uint64], InterfaceError] | java:javax.swing.tree | written | stdlib/graphics_flow/interface_models/models.vtra | never compiled
 @row: accessibility_description | stdlib/devtools/gui | gui_a11y_audit | (&[uint8] out) -> int64 | java:javax.accessibility | closed | stdlib/devtools/gui/stubs.vtra | area graphics
 @row: window_system_surface | stdlib/graphics_flow/disp | disp_window_create | () -> int64 | java:java.awt.Frame | closed | stdlib/graphics_flow/disp/stubs.vtra | needs a window system
 @row: print_job_attributes |  |  |  | java:javax.print | closed |  | needs a print service
 # area image
-@row: portable_pixmap_codec |  |  |  | python:imghdr | missing |  | area image
+@row: portable_pixmap_codec | stdlib/file/raster_images | map_decode | (data: &[uint8]) -> Result[RasterImage, RasterError] | python:imghdr | written | stdlib/file/raster_images/portable_map.vtra | never compiled
 @row: bitmap_file_codec | stdlib/file/media_formats/image/bmp | bmp_mask_shift | (uint64 m) -> uint64 | java:javax.imageio | present | stdlib/file/media_formats/image/bmp/decode.vtra | matched by name and non empty body
 @row: portable_network_graphics_codec | stdlib/file/media_formats/image/png | png_read_header | (&[uint8] b, &PngInfo p) -> int64 | go:image/png | present | stdlib/file/media_formats/image/png/decode.vtra | matched by name and non empty body
 @row: joint_photographic_codec | stdlib/file/media_formats/image/jpeg | mf_jpeg_decode | (&[uint8] src, &[uint8] work, &[uint8] dst, uint64 max_bytes, &uint64 w, &uint64 h) -> int64 | go:image/jpeg | present | stdlib/file/media_formats/image/jpeg/decode.vtra | matched by name and non empty body
 @row: animated_indexed_codec | stdlib/file/media_formats/image/gif | mf_gif_decode | (&[uint8] src, &[uint8] work, &[uint8] dst, uint64 max_bytes, &[uint64] delay_cs, &uint64 w, &uint64 h, &uint64 frames) -> int64 | go:image/gif | partial | stdlib/file/media_formats/image/gif/decode.vtra | decode only
 @row: tagged_image_codec | stdlib/file/media_formats/image/tiff | mf_tiff_decode | (&[uint8] src, &[uint8] work, &[uint8] dst, uint64 max_bytes, &uint64 w, &uint64 h) -> int64 | python:PIL | present | stdlib/file/media_formats/image/tiff/decode.vtra | decode only
 @row: web_picture_codec | stdlib/file/media_formats | mf_webp_decode | () -> int64 | go:golang.org/x/image/webp | closed | stdlib/file/media_formats/stubs.vtra | area image
-@row: file_type_sniffing | stdlib/file/csv_tsv | csv_sniff | (&[uint8] src, &CsvDialect d) -> int64 | python:imghdr.what;go:net/http.DetectContentType | partial | stdlib/file/csv_tsv/dialect.vtra | no content signature detection
+@row: file_type_sniffing | stdlib/file/raster_images | detect_content_kind | (data: &[uint8]) -> ContentKind | python:imghdr.what;go:net/http.DetectContentType | written | stdlib/file/raster_images/detect.vtra | never compiled
 @row: resize_resample | stdlib/file/media_formats | mf_image_resize | (&[uint8] src, uint64 sw, uint64 sh, &[uint8] dst, uint64 dw, uint64 dh) -> int64 | java:java.awt.Image.getScaledInstance | present | stdlib/file/media_formats/models.vtra | matched by name and non empty body
-@row: crop_flip_rotate |  |  |  | python:PIL.Image | missing |  | area image
-@row: convolution_filter |  |  |  | java:java.awt.image.ConvolveOp | missing |  | area image
+@row: crop_flip_rotate | stdlib/file/raster_images | raster_crop | (image: &RasterImage, left: uint64, top: uint64, width: uint64, height: uint64) -> Result[RasterImage, RasterError] | python:PIL.Image | written | stdlib/file/raster_images/pixels.vtra | never compiled
+@row: convolution_filter | stdlib/file/raster_images | raster_convolve | (image: &RasterImage, kernel: &$list[int64], side: uint64, divisor: int64, bias: int64) -> Result[RasterImage, RasterError] | java:java.awt.image.ConvolveOp | written | stdlib/file/raster_images/pixels.vtra | never compiled
 @row: pixel_format_conversion | stdlib/file/media_formats | mf_image_convert | (&[uint8] rgb, &[uint8] gray, uint64 pixels) -> int64 | go:image/color | present | stdlib/file/media_formats/models.vtra | matched by name and non empty body
-@row: palette_quantization |  |  |  | go:image/color/palette | missing |  | area image
-@row: histogram_statistics |  |  |  | python:PIL.ImageStat | missing |  | area image
+@row: palette_quantization | stdlib/file/raster_images | palette_reduce | (image: &RasterImage, wanted: uint64) -> Result[RasterPalette, RasterError] | go:image/color/palette | written | stdlib/file/raster_images/palette.vtra | never compiled
+@row: histogram_statistics | stdlib/file/raster_images | raster_histogram | (image: &RasterImage, channel: uint64) -> Result[$list[uint64], RasterError] | python:PIL.ImageStat | written | stdlib/file/raster_images/pixels.vtra | never compiled
 @row: metadata_exchange_tags | stdlib/file/media_formats | mf_exif_read | (&[uint8] b, &bool little, &uint64 entries) -> int64 | python:PIL.ExifTags | present | stdlib/file/media_formats/models.vtra | matched by name and non empty body
 # area audio
 @row: waveform_container_read_write | stdlib/file/media_formats | mf_wav_format | (&[uint8] b, &uint64 channels, &uint64 rate, &uint64 bits) -> int64 | python:wave;java:javax.sound.sampled.AudioSystem | present | stdlib/file/media_formats/core.vtra | matched by name and non empty body
 @row: compressed_audio_frame_headers | stdlib/file/media_formats/audio/mp3 | mf_mp3_header | (&[uint8] b, uint64 o, &MfMp3Hdr h) -> int64 | python:mutagen | present | stdlib/file/media_formats/audio/mp3/header.vtra | matched by name and non empty body
-@row: companded_sample_coding |  |  |  | python:audioop.lin2ulaw | missing |  | area audio
-@row: sample_format_conversion |  |  |  | python:audioop.lin2lin | missing |  | area audio
+@row: companded_sample_coding | stdlib/file/sound_samples | sound_compand | (sample: int16, law: CompandingLaw) -> uint8 | python:audioop.lin2ulaw | written | stdlib/file/sound_samples/samples.vtra | never compiled
+@row: sample_format_conversion | stdlib/file/sound_samples | sound_from_float | (values: &$list[float64]) -> $list[int16] | python:audioop.lin2lin | written | stdlib/file/sound_samples/samples.vtra | never compiled
 @row: sample_rate_conversion | stdlib/ml_dl/deep_learning/base/domains | aud_resample_linear | (&[float64] x, &[float64] out) -> int64 | python:audioop.ratecv | present | stdlib/ml_dl/deep_learning/base/domains/floats.vtra | linear interpolation
-@row: amplitude_measurement |  |  |  | python:audioop.rms | missing |  | area audio
-@row: channel_mix |  |  |  | python:audioop.tomono | missing |  | area audio
-@row: tone_synthesis |  |  |  | java:javax.sound.midi.Synthesizer | missing |  | area audio
-@row: musical_instrument_messages |  |  |  | java:javax.sound.midi.ShortMessage | missing |  | area audio
+@row: amplitude_measurement | stdlib/file/sound_samples | sound_root_mean_square | (samples: &$list[int16]) -> Result[float64, SoundError] | python:audioop.rms | written | stdlib/file/sound_samples/samples.vtra | never compiled
+@row: channel_mix | stdlib/file/sound_samples | sound_mix_to_one | (samples: &$list[int16], channels: uint64) -> Result[$list[int16], SoundError] | python:audioop.tomono | written | stdlib/file/sound_samples/samples.vtra | never compiled
+@row: tone_synthesis | stdlib/file/sound_samples | sound_sine_tone | (frequency: float64, rate: float64, count: uint64, amplitude: float64) -> Result[$list[int16], SoundError] | java:javax.sound.midi.Synthesizer | written | stdlib/file/sound_samples/samples.vtra | never compiled
+@row: musical_instrument_messages | stdlib/file/sound_samples | instrument_encode | (kind: uint8, channel: uint8, first: uint8, second: uint8) -> Result[$list[uint8], SoundError] | java:javax.sound.midi.ShortMessage | written | stdlib/file/sound_samples/instrument_messages.vtra | never compiled
 @row: device_playback_capture |  |  |  | java:javax.sound.sampled.SourceDataLine | closed |  | needs an audio device interface
 @row: tag_metadata | stdlib/file/media_formats | mf_id3_read | (&[uint8] b, &uint64 ver, &uint64 tag_size) -> int64 | python:mutagen.id3 | present | stdlib/file/media_formats/models.vtra | matched by name and non empty body
 # area ml

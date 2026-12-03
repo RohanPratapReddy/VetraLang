@@ -1,0 +1,110 @@
+$lang: 6;
+# paint.vtra : compositing of eight bit colors with straight (not premultiplied) alpha, and linear and radial gradients.
+
+$import: ./transforms::{PlaneError};
+
+$struct: PaintColor {
+    uint8 red;
+    uint8 green;
+    uint8 blue;
+    uint8 alpha;
+}
+
+$struct: PaintStop {
+    float64 offset;
+    PaintColor color;
+}
+
+$enum: PaintRule : uint8 {
+    Clear = 0,
+    Source = 1,
+    Destination = 2,
+    SourceOver = 3,
+    DestinationOver = 4,
+    SourceIn = 5,
+    DestinationIn = 6,
+    SourceOut = 7,
+    DestinationOut = 8,
+    SourceAtop = 9,
+    DestinationAtop = 10,
+    ExclusiveOr = 11
+}
+
+$fn: paint_channel(s: uint64, d: uint64, ws: uint64, wd: uint64, total: uint64) -> uint8 {
+    $ret ((s * ws + d * wd + total / 2) / total) as uint8;
+}
+
+# the twelve Porter and Duff rules
+$fn: paint_composite(source: PaintColor, target: PaintColor, rule: PaintRule) -> PaintColor {
+    $var: uint64 sa <- source.alpha as uint64;
+    $var: uint64 da <- target.alpha as uint64;
+    $var: uint64 fs <- 0;
+    $var: uint64 fd <- 0;
+    $match: rule {
+        PaintRule::Clear => { fs <- 0; },
+        PaintRule::Source => { fs <- 255; },
+        PaintRule::Destination => { fd <- 255; },
+        PaintRule::SourceOver => { fs <- 255; fd <- 255 - sa; },
+        PaintRule::DestinationOver => { fs <- 255 - da; fd <- 255; },
+        PaintRule::SourceIn => { fs <- da; },
+        PaintRule::DestinationIn => { fd <- sa; },
+        PaintRule::SourceOut => { fs <- 255 - da; },
+        PaintRule::DestinationOut => { fd <- 255 - sa; },
+        PaintRule::SourceAtop => { fs <- da; fd <- 255 - sa; },
+        PaintRule::DestinationAtop => { fs <- 255 - da; fd <- sa; },
+        PaintRule::ExclusiveOr => { fs <- 255 - da; fd <- 255 - sa; }
+    }
+    $var: uint64 ws <- sa * fs;
+    $var: uint64 wd <- da * fd;
+    $var: uint64 total <- ws + wd;
+    $if (total == 0) { $ret PaintColor { red: 0, green: 0, blue: 0, alpha: 0 }; }
+    $var: uint64 alpha <- (total + 127) / 255;
+    $if (alpha > 255) { alpha <- 255; }
+    $ret PaintColor {
+        red: paint_channel(source.red as uint64, target.red as uint64, ws, wd, total),
+        green: paint_channel(source.green as uint64, target.green as uint64, ws, wd, total),
+        blue: paint_channel(source.blue as uint64, target.blue as uint64, ws, wd, total),
+        alpha: alpha as uint8
+    };
+}
+
+$fn: paint_mix_channel(a: uint8, b: uint8, t: float64) -> uint8 {
+    $ret ((a as float64) + ((b as float64) - (a as float64)) * t + 0.5) as uint8;
+}
+
+# color at position along stops with non decreasing offsets; positions outside take the end colors
+$fn: paint_gradient_color(stops: &$list[PaintStop], position: float64) -> Result[PaintColor, PlaneError] {
+    $if (stops.len() == 0 || position != position) { $ret Err(PlaneError::ERR_PLANE_ARGUMENT); }
+    $var: uint64 i <- 1;
+    $while (i < stops.len()) {
+        $if (!(stops[i].offset >= stops[i - 1].offset)) { $ret Err(PlaneError::ERR_PLANE_ARGUMENT); }
+        i <- i + 1;
+    }
+    $if (position <= stops[0].offset) { $ret Ok(stops[0].color); }
+    i <- 1;
+    $while (i < stops.len()) {
+        $if (position <= stops[i].offset) {
+            $var: float64 span <- stops[i].offset - stops[i - 1].offset;
+            $if (!(span > 0.0)) { $ret Ok(stops[i].color); }
+            $var: float64 t <- (position - stops[i - 1].offset) / span;
+            $var: PaintColor a <- stops[i - 1].color;
+            $var: PaintColor b <- stops[i].color;
+            $ret Ok(PaintColor { red: paint_mix_channel(a.red, b.red, t), green: paint_mix_channel(a.green, b.green, t),
+                blue: paint_mix_channel(a.blue, b.blue, t), alpha: paint_mix_channel(a.alpha, b.alpha, t) });
+        }
+        i <- i + 1;
+    }
+    $ret Ok(stops[stops.len() - 1].color);
+}
+
+# gradient position of (x, y): projection on the segment from (ax, ay) to (bx, by)
+$fn: paint_linear_position(x: float64, y: float64, ax: float64, ay: float64, bx: float64, by: float64) -> Result[float64, PlaneError] {
+    $var: float64 length <- (bx - ax) * (bx - ax) + (by - ay) * (by - ay);
+    $if (!(length > 0.0)) { $ret Err(PlaneError::ERR_PLANE_SINGULAR); }
+    $ret Ok(((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / length);
+}
+
+$fn: paint_radial_position(x: float64, y: float64, cx: float64, cy: float64, radius: float64) -> Result[float64, PlaneError] {
+    $if (!(radius > 0.0)) { $ret Err(PlaneError::ERR_PLANE_ARGUMENT); }
+    $ret Ok(sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy)) / radius);
+}

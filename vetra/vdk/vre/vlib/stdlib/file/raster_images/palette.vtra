@@ -1,0 +1,92 @@
+$lang: 6;
+# palette.vtra : reduces a three or four channel image to at most 256 colors by repeatedly halving the color box
+# with the widest channel at its median value (median cut). Alpha is ignored.
+
+$import: ./pixels::{RasterImage, RasterError, raster_check};
+
+$struct: RasterPalette {
+    $list[uint8] colors;
+    $list[uint8] indices;
+}
+
+$fn: palette_reduce(image: &RasterImage, wanted: uint64) -> Result[RasterPalette, RasterError] {
+    raster_check(image)?;
+    $if (image.channels == 1 || wanted < 1 || wanted > 256) { $ret Err(RasterError::ERR_RASTER_ARGUMENT); }
+    $var: uint64 pixels <- image.width * image.height;
+    $var: $list[uint64] order <- [];
+    $var: $list[uint64] spare <- [];
+    $var: uint64 i <- 0;
+    $while (i < pixels) { order.push(i); spare.push(0); i <- i + 1; }
+    $var: $list[uint64] starts <- [0];
+    $var: $list[uint64] ends <- [pixels];
+    $while (starts.len() < wanted) {
+        $var: uint64 best <- starts.len();
+        $var: uint64 best_channel <- 0;
+        $var: uint64 best_cut <- 0;
+        $var: uint64 best_score <- 0;
+        $var: uint64 box <- 0;
+        $while (box < starts.len()) {
+            $var: uint64 c <- 0;
+            $while (c < 3) {
+                $var: uint64 low <- 255;
+                $var: uint64 high <- 0;
+                $var: uint64 sum <- 0;
+                i <- starts[box];
+                $while (i < ends[box]) {
+                    $var: uint64 v <- image.samples[order[i] * image.channels + c] as uint64;
+                    $if (v < low) { low <- v; }
+                    $if (v > high) { high <- v; }
+                    sum <- sum + v;
+                    i <- i + 1;
+                }
+                $if (high > low) {
+                    $var: uint64 score <- (high - low) * (ends[box] - starts[box]);
+                    $if (score > best_score) {
+                        best_score <- score;
+                        best <- box;
+                        best_channel <- c;
+                        best_cut <- sum / (ends[box] - starts[box]);
+                        $if (best_cut >= high) { best_cut <- high - 1; }
+                    }
+                }
+                c <- c + 1;
+            }
+            box <- box + 1;
+        }
+        $if (best == starts.len()) { $break; }
+        $var: uint64 write <- starts[best];
+        $var: uint64 held <- 0;
+        i <- starts[best];
+        $while (i < ends[best]) {
+            $var: uint64 p <- order[i];
+            $if ((image.samples[p * image.channels + best_channel] as uint64) <= best_cut) { order[write] <- p; write <- write + 1; }
+            $else { spare[held] <- p; held <- held + 1; }
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < held) { order[write + i] <- spare[i]; i <- i + 1; }
+        starts.push(write);
+        ends.push(ends[best]);
+        ends[best] <- write;
+    }
+    $var: $list[uint8] colors <- [];
+    $var: $list[uint8] indices <- [];
+    i <- 0;
+    $while (i < pixels) { indices.push(0); i <- i + 1; }
+    $var: uint64 box <- 0;
+    $while (box < starts.len()) {
+        $var: uint64 count <- ends[box] - starts[box];
+        $var: uint64 c <- 0;
+        $while (c < 3) {
+            $var: uint64 sum <- 0;
+            i <- starts[box];
+            $while (i < ends[box]) { sum <- sum + (image.samples[order[i] * image.channels + c] as uint64); i <- i + 1; }
+            colors.push(((sum + count / 2) / count) as uint8);
+            c <- c + 1;
+        }
+        i <- starts[box];
+        $while (i < ends[box]) { indices[order[i]] <- box as uint8; i <- i + 1; }
+        box <- box + 1;
+    }
+    $ret Ok(RasterPalette { colors: colors, indices: indices });
+}
