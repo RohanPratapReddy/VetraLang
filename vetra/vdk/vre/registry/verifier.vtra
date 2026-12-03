@@ -1,0 +1,247 @@
+$lang: 6;
+# verifier.vtra : the complete check of a registry file err.vrg (docs/platform/vre/10 sections 10.3 and 10.4) and the lookups of the runtime. The
+# byte access, row checksum, six bit names, shape test and code search are the library's ($std::errors); this part adds what the library
+# check leaves out: the table offsets, both hashes, reserved bytes, modules, bands, band membership, the name index, links and schema table. The
+# library name search answers with the first row of an equal hash, so the name is compared here.
+$import: $std::errors;
+$import: ../integrity/digest;
+$import: ../../vlib/vndi/foundation;
+
+$struct: VreRegistryReport { uint64 modules; uint64 bands; uint64 rows; uint64 at; }
+$struct: VreRegistryRow {
+    uint64 code; str name; uint64 owner_module; uint64 band; uint64 severity; uint64 default_action; uint64 retry_class; uint64 raising_ring;
+    uint64 status; uint64 hot_flags; uint64 exit_status; uint64 category; uint64 trigger_targets; uint64 trigger_action; uint64 trigger_priority;
+}
+
+$fn: vre_zero_bytes($list[uint8] f, uint64 at, uint64 past) -> bool {
+    $var: uint64 i <- at;
+    $while (i < past) { $if (f[i] != 0) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+# the offsets follow one another in the documented order and end at the length of the file
+$fn: vre_registry_layout($list[uint8] f) -> int64 {
+    $var: int64 shape <- vrg_check_shape(f);
+    $if (shape != VRG_E_OK) { $ret shape; }
+    $var: uint64 n <- f.len();
+    $var: uint64 modules <- vrg_get(f, VRG_H_MODULES, 4);
+    $var: uint64 bands <- vrg_get(f, VRG_H_BANDS, 4);
+    $var: uint64 rows <- vrg_get(f, VRG_H_ROWS, 4);
+    $if (modules > n || bands > n || rows > n) { $ret VRG_E_COUNTS; }
+    $if (vrg_get(f, VRG_H_FLAGS, 4) != 0 || vrg_get(f, VRG_H_SIG_OFF, 8) != 0 || vrg_get(f, VRG_H_SIG_LEN, 8) != 0 || !vre_zero_bytes(f, 192, 256)) { $ret VRG_E_OFFSETS; }
+    $var: uint64 off <- VRG_HEADER_SIZE;
+    $if (vrg_get(f, VRG_H_MODULE_OFF, 8) != off) { $ret VRG_E_OFFSETS; }
+    off <- off + modules * VRG_MODULE_SIZE;
+    $if (vrg_get(f, VRG_H_BAND_OFF, 8) != off) { $ret VRG_E_OFFSETS; }
+    off <- off + bands * VRG_BAND_SIZE;
+    $if (vrg_get(f, VRG_H_ROW_OFF, 8) != off) { $ret VRG_E_OFFSETS; }
+    off <- off + rows * VRG_ROW_SIZE;
+    $if (vrg_get(f, VRG_H_INDEX_OFF, 8) != off) { $ret VRG_E_OFFSETS; }
+    off <- off + rows * VRG_INDEX_SIZE;
+    $var: uint64 links <- vrg_get(f, VRG_H_LINKS_LEN, 8);
+    $var: uint64 schema <- vrg_get(f, VRG_H_SCHEMA_LEN, 8);
+    $var: uint64 pool <- vrg_get(f, VRG_H_POOL_LEN, 8);
+    $if (links > n || schema > n || pool > n) { $ret VRG_E_OFFSETS; }
+    $if (vrg_get(f, VRG_H_LINKS_OFF, 8) != off) { $ret VRG_E_OFFSETS; }
+    off <- off + links;
+    $if (vrg_get(f, VRG_H_SCHEMA_OFF, 8) != off) { $ret VRG_E_OFFSETS; }
+    off <- off + schema;
+    $if (vrg_get(f, VRG_H_POOL_OFF, 8) != off || off + pool != n) { $ret VRG_E_OFFSETS; }
+    $if (pool == 0 || pool % 8 != 0 || f[off] != 0) { $ret VRG_E_NAME_REF; }
+    $ret VRG_E_OK;
+}
+
+$fn: vre_registry_digest_matches($list[uint8] f, &$list[uint8] input, uint64 at) -> bool {
+    $var: $list[uint8] d <- vre_digest_bytes(input);
+    $var: uint64 i <- 0;
+    $while (i < 32) { $if (d[i] != f[at + i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+$fn: vre_registry_append($list[uint8] f, uint64 at, uint64 count, &mut $list[uint8] out) -> void {
+    $var: uint64 i <- 0;
+    $while (i < count) { out.push(f[at + i]); i <- i + 1; }
+}
+
+$fn: vre_registry_hashes($list[uint8] f) -> int64 {
+    $var: $list[uint8] core;
+    vre_registry_append(f, 0, 128, &mut core);
+    $var: uint64 links_end <- vrg_get(f, VRG_H_LINKS_OFF, 8) + vrg_get(f, VRG_H_LINKS_LEN, 8);
+    vre_registry_append(f, VRG_HEADER_SIZE, links_end - VRG_HEADER_SIZE, &mut core);
+    $if (!vre_registry_digest_matches(f, &core, VRG_H_CORE_HASH)) { $ret VRG_E_CORE_HASH; }
+    $var: $list[uint8] full;
+    vre_registry_append(f, VRG_H_CORE_HASH, 32, &mut full);
+    vre_registry_append(f, vrg_get(f, VRG_H_SCHEMA_OFF, 8), vrg_get(f, VRG_H_SCHEMA_LEN, 8), &mut full);
+    vre_registry_append(f, vrg_get(f, VRG_H_POOL_OFF, 8), vrg_get(f, VRG_H_POOL_LEN, 8), &mut full);
+    $if (!vre_registry_digest_matches(f, &full, VRG_H_FULL_HASH)) { $ret VRG_E_FULL_HASH; }
+    $ret VRG_E_OK;
+}
+
+# a nul terminated text of the pool at a non zero reference
+$fn: vre_registry_text($list[uint8] f, uint64 ref, &mut str out) -> bool {
+    $var: uint64 pool <- vrg_get(f, VRG_H_POOL_OFF, 8);
+    $var: uint64 end <- pool + vrg_get(f, VRG_H_POOL_LEN, 8);
+    $if (ref == 0 || ref >= end - pool) { $ret false; }
+    $var: $list[uint8] b;
+    $var: uint64 i <- pool + ref;
+    $while (i < end && f[i] != 0) { b.push(f[i]); i <- i + 1; }
+    $if (i >= end) { $ret false; }
+    *out <- vndi_list_str(&b);
+    $ret true;
+}
+
+$fn: vre_registry_row_at($list[uint8] f, uint64 i) -> uint64 { $ret vrg_get(f, VRG_H_ROW_OFF, 8) + i * VRG_ROW_SIZE; }
+
+$fn: vre_registry_name($list[uint8] f, uint64 i) -> $list[uint8] {
+    $var: uint64 pool <- vrg_get(f, VRG_H_POOL_OFF, 8);
+    $var: uint64 length <- vrg_get(f, VRG_H_POOL_LEN, 8);
+    $var: uint64 ref <- vrg_get(f, vre_registry_row_at(f, i) + 32, 3);
+    $if (ref == 0 || ref >= length) { $var: $list[uint8] none; $ret none; }
+    $ret vrg_name_unpack(f, pool + ref, pool + length);
+}
+
+# The name hash of the format (FNV one a, section 10.3). The library's vrg_fnv multiplies with the trapping operator and stops at the first byte
+# under the current compiler; this is the same function with the wrapping product, to be dropped when the library is corrected.
+$fn: vre_registry_name_hash(&$list[uint8] name) -> uint64 {
+    $var: uint64 h <- 14695981039346656037;
+    $var: uint64 i <- 0;
+    $while (i < name.len()) { h <- wrapping_mul(h ^ (name[i] as uint64), 1099511628211); i <- i + 1; }
+    $ret h;
+}
+
+$fn: vre_registry_tables($list[uint8] f, &mut VreRegistryReport r) -> int64 {
+    $var: uint64 band_off <- vrg_get(f, VRG_H_BAND_OFF, 8);
+    $var: uint64 module_off <- vrg_get(f, VRG_H_MODULE_OFF, 8);
+    $var: uint64 index_off <- vrg_get(f, VRG_H_INDEX_OFF, 8);
+    $var: $list[uint64] owned;
+    $var: $list[uint64] held;
+    $var: str text <- "";
+    $var: uint64 i <- 0;
+    $while (i < r.modules) {
+        r.at <- i;
+        $var: uint64 at <- module_off + i * VRG_MODULE_SIZE;
+        $if (vrg_get(f, at, 4) != i + 1 || !vre_registry_text(f, vrg_get(f, at + 4, 4), &mut text)) { $ret VRG_E_MODULE_REF; }
+        owned.push(0);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < r.bands) {
+        r.at <- i;
+        $var: uint64 at <- band_off + i * VRG_BAND_SIZE;
+        $if (vrg_get(f, at, 8) > vrg_get(f, at + 8, 8)) { $ret VRG_E_BAND_RANGE; }
+        $if (i > 0 && vrg_get(f, at, 8) <= vrg_get(f, at - VRG_BAND_SIZE + 8, 8)) { $ret VRG_E_BAND_OVERLAP; }
+        $if (vrg_get(f, at + 16, 2) > r.modules || vrg_get(f, at + 18, 2) > 1) { $ret VRG_E_MODULE_REF; }
+        $if (!vre_registry_text(f, vrg_get(f, at + 20, 4), &mut text)) { $ret VRG_E_NAME_REF; }
+        held.push(0);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < r.rows) {
+        r.at <- i;
+        $var: uint64 at <- vre_registry_row_at(f, i);
+        $if (!vrg_row_sum_ok(f, at)) { $ret VRG_E_ROW_CHECK; }
+        $var: uint64 code <- vrg_get(f, at + 8, 8);
+        $if (!vrg_is_valid_error_word64(code)) { $ret VRG_E_BAD_MSB_CLASSIFIER; }
+        $if (i > 0 && code <= vrg_get(f, at - VRG_ROW_SIZE + 8, 8)) { $ret VRG_E_ROW_ORDER; }
+        $var: uint64 band <- vrg_get(f, at + 28, 2);
+        $if (band >= r.bands) { $ret VRG_E_BAND_REF; }
+        $var: uint64 b <- band_off + band * VRG_BAND_SIZE;
+        $if (code < vrg_get(f, b, 8) || code > vrg_get(f, b + 8, 8)) { $ret VRG_E_BAND_RANGE; }
+        held[band] <- held[band] + 1;
+        $var: uint64 owner <- vrg_get(f, at + 4, 2);
+        $if (owner > r.modules) { $ret VRG_E_MODULE_REF; }
+        $if (owner > 0) { owned[owner - 1] <- owned[owner - 1] + 1; }
+        $if (vrg_get(f, at + 24, 4) != 0 && vrg_get(f, VRG_H_LINKS_LEN, 8) == 0) { $var: uint64 count <- (vrg_get(f, at + 24, 4) >&s 2) & 63; $if (count != 0) { $ret VRG_E_LINKS; } }
+        $var: $list[uint8] name <- vre_registry_name(f, i);
+        $if (name.len() == 0) { $ret VRG_E_NAME_REF; }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < r.modules) { r.at <- i; $if (vrg_get(f, module_off + i * VRG_MODULE_SIZE + 8, 4) != owned[i]) { $ret VRG_E_COUNTS; } i <- i + 1; }
+    i <- 0;
+    $while (i < r.bands) { r.at <- i; $if (vrg_get(f, band_off + i * VRG_BAND_SIZE + 24, 4) != held[i]) { $ret VRG_E_COUNTS; } i <- i + 1; }
+    $var: $list[uint8] seen;
+    i <- 0;
+    $while (i < r.rows) { seen.push(0); i <- i + 1; }
+    i <- 0;
+    $while (i < r.rows) {
+        r.at <- i;
+        $var: uint64 at <- index_off + i * VRG_INDEX_SIZE;
+        $var: uint64 hash <- vrg_get(f, at, 8);
+        $var: uint64 row <- vrg_get(f, at + 8, 4);
+        $if (row >= r.rows || seen[row] != 0) { $ret VRG_E_NAME_INDEX; }
+        seen[row] <- 1;
+        $var: $list[uint8] named <- vre_registry_name(f, row);
+        $if (vre_registry_name_hash(&named) != hash) { $ret VRG_E_NAME_INDEX; }
+        $if (i > 0) {
+            $var: uint64 before <- vrg_get(f, at - VRG_INDEX_SIZE, 8);
+            $if (hash < before || (hash == before && row <= vrg_get(f, at - 8, 4))) { $ret VRG_E_NAME_INDEX; }
+        }
+        i <- i + 1;
+    }
+    $if (vrg_get(f, VRG_H_LINKS_LEN, 8) % 8 != 0) { $ret VRG_E_LINKS; }
+    $if (vrg_get(f, VRG_H_SCHEMA_LEN, 8) != 8 || vrg_get(f, vrg_get(f, VRG_H_SCHEMA_OFF, 8), 8) != 0) { $ret VRG_E_SCHEMA; }
+    $ret VRG_E_OK;
+}
+
+# VRG_E_OK only for a file that satisfies every rule; r.at is the failing entry of a table
+$fn: vre_registry_verify($list[uint8] f, &mut VreRegistryReport r) -> int64 {
+    r.modules <- 0; r.bands <- 0; r.rows <- 0; r.at <- 0;
+    $var: int64 st <- vre_registry_layout(f);
+    $if (st != VRG_E_OK) { $ret st; }
+    r.modules <- vrg_get(f, VRG_H_MODULES, 4);
+    r.bands <- vrg_get(f, VRG_H_BANDS, 4);
+    r.rows <- vrg_get(f, VRG_H_ROWS, 4);
+    st <- vre_registry_hashes(f);
+    $if (st != VRG_E_OK) { $ret st; }
+    $ret vre_registry_tables(f, r);
+}
+
+# the row of a code in a verified file, -1 when absent
+$fn: vre_registry_find_code($list[uint8] f, uint64 code) -> int64 { $ret vrg_find_code(f, code); }
+
+# the row of a name in a verified file, -1 when absent
+$fn: vre_registry_find_name($list[uint8] f, str name) -> int64 {
+    $var: $list[uint8] want <- vndi_bytes_of(name);
+    $var: uint64 hash <- vre_registry_name_hash(&want);
+    $var: uint64 index_off <- vrg_get(f, VRG_H_INDEX_OFF, 8);
+    $var: uint64 rows <- vrg_get(f, VRG_H_INDEX, 4);
+    $var: uint64 low <- 0;
+    $var: uint64 high <- rows;
+    $while (low < high) {
+        $var: uint64 middle <- (low + high) // 2;
+        $if (vrg_get(f, index_off + middle * VRG_INDEX_SIZE, 8) < hash) { low <- middle + 1; } $else { high <- middle; }
+    }
+    $while (low < rows && vrg_get(f, index_off + low * VRG_INDEX_SIZE, 8) == hash) {
+        $var: uint64 row <- vrg_get(f, index_off + low * VRG_INDEX_SIZE + 8, 4);
+        $var: $list[uint8] have <- vre_registry_name(f, row);
+        $if (vndi_bytes_equal(&have, &want)) { $ret row as int64; }
+        low <- low + 1;
+    }
+    $ret -1;
+}
+
+# the fields of row i of a verified file
+$fn: vre_registry_row($list[uint8] f, uint64 i) -> VreRegistryRow {
+    $var: uint64 at <- vre_registry_row_at(f, i);
+    $var: uint64 first <- vrg_get(f, at, 2);
+    $var: uint64 second <- vrg_get(f, at + 2, 2);
+    $var: $list[uint8] name <- vre_registry_name(f, i);
+    $var: VreRegistryRow r;
+    r.code <- vrg_get(f, at + 8, 8);
+    r.name <- vndi_list_str(&name);
+    r.owner_module <- vrg_get(f, at + 4, 2);
+    r.exit_status <- vrg_get(f, at + 6, 1);
+    r.category <- vrg_get(f, at + 7, 1) >&s 2;
+    r.band <- vrg_get(f, at + 28, 2);
+    r.trigger_targets <- first >&s 12;
+    r.trigger_action <- (first >&s 4) & 255;
+    r.trigger_priority <- first & 15;
+    r.severity <- second >&s 13;
+    r.default_action <- (second >&s 10) & 7;
+    r.retry_class <- (second >&s 8) & 3;
+    r.raising_ring <- (second >&s 6) & 3;
+    r.status <- (second >&s 4) & 3;
+    r.hot_flags <- second & 15;
+    $ret r;
+}
