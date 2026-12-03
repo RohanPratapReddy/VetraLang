@@ -1,0 +1,50 @@
+$lang: 6;
+# check.vtra : the tree against a registry file (docs/platform/vre/10 section 10.6), one finding per line: VERIFY, MISSING, UNPARSED, OUTBAND,
+# LOCALCODE and TABLE. Names shared by two codes and overlapping bands are refusals of the complete check and are reported as VERIFY.
+$import: ../../vlib/_base/errors/errors;
+$import: ../../vlib/vndi/foundation;
+$import: ../files/confined;
+$import: ./extract;
+$import: ./verifier;
+$import: ./view;
+
+$fn: vre_finding(&mut $list[str] out, str code, str detail) -> void { out.push(vre_text_join(vre_text_join(code, " "), detail)); }
+
+# the text between the marker lines of the document equals the generated tables
+$fn: vre_table_current(str document, str table) -> bool {
+    $var: int64 begin <- document.find("<!-- err.vrg table: begin -->\n");
+    $var: int64 end <- document.find("<!-- err.vrg table: end -->");
+    $if (begin < 0 || end < 0) { $ret false; }
+    $var: uint64 from <- begin as uint64 + 30;
+    $if (from > end as uint64) { $ret false; }
+    $ret vndi_sub(document, from, end as uint64) == table;
+}
+
+$fn: vre_registry_check($list[uint8] f, &VreScan s, &$list[uint8] document, &mut $list[str] out) -> void {
+    $var: VreRegistryReport r;
+    $var: int64 st <- vre_registry_verify(f, &mut r);
+    $if (st != VRG_E_OK) { vre_finding(out, "VERIFY", vre_text_join(vre_text_join(str_from_i64(st), " "), str_from_u64(r.at))); $ret; }
+    $var: uint64 i <- 0;
+    $while (i < s.constants.len()) {
+        $var: int64 row <- vre_registry_find_name(f, s.constants[i].name);
+        $var: bool held <- false;
+        $if (row >= 0) { $var: VreRegistryRow found <- vre_registry_row(f, row as uint64); held <- (found.code & 4294967295) == s.constants[i].value; }
+        $if (!held) { vre_finding(out, "MISSING", vre_place(s.constants[i].file, s.constants[i].line, vre_text_join(vre_text_join(s.constants[i].name, " "), str_from_u64(s.constants[i].value)))); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < s.unparsed.len()) { vre_finding(out, "UNPARSED", s.unparsed[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < s.wording.len()) { vre_finding(out, "LOCALCODE", s.wording[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < r.rows) {
+        $var: VreRegistryRow row <- vre_registry_row(f, i);
+        $if ((row.code & 4294967295) == 0) { vre_finding(out, "LOCALCODE", vre_text_join(row.name, " local number zero")); }
+        $var: uint64 band <- vrg_get(f, VRG_H_BAND_OFF, 8) + row.band * VRG_BAND_SIZE;
+        $if (vrg_get(f, band + 18, 2) == 1 && row.status == 0) { vre_finding(out, "OUTBAND", vre_text_join(row.name, " assigned in a reserved band")); }
+        i <- i + 1;
+    }
+    $var: $list[uint8] table;
+    st <- vre_registry_document_table(f, &mut table);
+    $if (st != VRG_E_OK || !vre_table_current(vndi_list_str(document), vndi_list_str(&table))) { vre_finding(out, "TABLE", "the generated tables are missing or out of date"); }
+}

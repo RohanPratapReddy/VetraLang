@@ -1,0 +1,240 @@
+$lang: 6;
+# assign.vtra : the assignment rules of docs/platform/vre/10 sections 10.2 and 10.5 over a scan, into the library's builder. A constant keeps
+# namespace zero when its number lies in an assigned master band that no other name holds (modules that declare a band over the number first,
+# then path order); every other constant gets the namespace of its module. Collisions are listed and stop the assignment.
+$import: ../../vlib/_base/errors/errors;
+$import: ../../vlib/vndi/foundation;
+$import: ../files/confined;
+$import: ./extract;
+
+$struct: VrePlan { str name; uint64 local; uint64 module; uint64 space; bool kept; bool repeated; bool reserved; }
+$struct: VreKey { uint64 key; uint64 item; }
+
+# sorts by key, then by item
+$fn: vre_keys_sort(&mut $list[VreKey] k) -> void {
+    $var: uint64 gap <- k.len() // 2;
+    $while (gap > 0) {
+        $var: uint64 i <- gap;
+        $while (i < k.len()) {
+            $var: VreKey held <- VreKey { key: k[i].key, item: k[i].item };
+            $var: uint64 j <- i;
+            $while (j >= gap && (held.key < k[j - gap].key || (held.key == k[j - gap].key && held.item < k[j - gap].item))) {
+                k[j] <- VreKey { key: k[j - gap].key, item: k[j - gap].item };
+                j <- j - gap;
+            }
+            k[j] <- held;
+            i <- i + 1;
+        }
+        gap <- gap // 2;
+    }
+}
+
+$fn: vre_modules_sorted(&VreScan s) -> $list[str] {
+    $var: $list[str] out;
+    $var: uint64 i <- 0;
+    $while (i < s.constants.len()) {
+        $var: str m <- s.constants[i].module;
+        $var: uint64 low <- 0;
+        $var: uint64 high <- out.len();
+        $while (low < high) {
+            $var: uint64 middle <- (low + high) // 2;
+            $if (vre_str_before(out[middle], m)) { low <- middle + 1; } $else { high <- middle; }
+        }
+        $if (low == out.len() || out[low] != m) {
+            $var: $list[str] next;
+            $var: uint64 j <- 0;
+            $while (j < low) { next.push(out[j]); j <- j + 1; }
+            next.push(vndi_str_copy(m));
+            $while (j < out.len()) { next.push(out[j]); j <- j + 1; }
+            out <- next;
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# the index of the assigned master band that holds x, or the number of bands
+$fn: vre_open_band(&VreScan s, uint64 x) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < s.bands.len()) { $if (!s.bands[i].reserved && x >= s.bands[i].low && x <= s.bands[i].high) { $ret i; } i <- i + 1; }
+    $ret s.bands.len();
+}
+
+$fn: vre_declares(&VreScan s, str module, uint64 x) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.declared.len()) { $if (s.declared[i].module == module && x >= s.declared[i].low && x <= s.declared[i].high) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+
+$fn: vre_collision(&mut $list[str] out, str what, str first, str second) -> void {
+    $var: str s <- vre_text_join(what, " ");
+    s <- vre_text_join(vre_text_join(s, first), " and ");
+    out.push(vre_text_join(s, second));
+}
+
+# the namespace, flags and defaults of one row (section 10.5); category from the top folder of its module
+$fn: vre_row_of(&VrePlan p, str module, uint64 band) -> VrgScannedError {
+    $var: uint8 severity <- 2;
+    $var: uint8 action <- 0;
+    $var: uint8 retry <- 0;
+    $var: uint8 hot <- 4;
+    $var: uint8 status <- 1;
+    $var: uint8 targets <- 2;
+    $var: uint8 trigger <- 1;
+    $var: uint8 priority <- 2;
+    $var: uint8 ring <- 3;
+    $var: str n <- p.name;
+    $if (n.contains("FATAL") || n.contains("PANIC") || n.contains("CORRUPT") || n.contains("TAMPER") || n.contains("UNRECOVERABLE") || n.contains("SEAL")) {
+        severity <- 3; action <- 2; status <- 70; targets <- 12; trigger <- 4; priority <- 12;
+    }
+    $if (n.contains("SEAL") || n.contains("TAMPER")) { hot <- 6; targets <- 14; trigger <- 10; }
+    $if (severity < 3 && (n.contains("TIMEOUT") || n.contains("AGAIN") || n.contains("BUSY") || n.contains("TRANSIENT") || n.contains("UNAVAILABLE") || n.contains("RETRY") || n.contains("WOULD_BLOCK"))) {
+        retry <- 2; action <- 4; targets <- 8; trigger <- 8; priority <- 4;
+    }
+    $if (severity < 3 && (n.contains("DEPRECATED") || n.contains("WARN"))) { severity <- 1; targets <- 2; trigger <- 2; priority <- 1; }
+    $if (severity < 3 && (n.contains("USAGE") || n.contains("BAD_FLAG") || n.contains("BAD_ARG"))) { status <- 64; }
+    $var: uint8 state <- 0;
+    $if (p.reserved) { state <- 1; severity <- 0; action <- 0; retry <- 0; hot <- 0; status <- 0; targets <- 0; trigger <- 0; priority <- 0; }
+    $var: uint8 category <- 0;
+    $if (module.starts_with("platform/") || module == "platform") { category <- 1; }
+    $if (module.starts_with("std/") || module == "std") { category <- 2; }
+    $if (module.starts_with("cli/") || module == "cli") { category <- 3; }
+    $if (module.starts_with("engines/") || module == "engines") { category <- 4; }
+    $if (module.starts_with("engine_controls/") || module == "engine_controls") { category <- 5; }
+    $if (module.starts_with("non_std/") || module == "non_std") { category <- 6; }
+    $var: VrgScannedError r;
+    r.module_path <- vndi_str_copy(module);
+    r.name <- vndi_str_copy(n);
+    r.namespace_id <- p.space as uint32;
+    r.local_code <- p.local as uint32;
+    r.status <- state; r.severity <- severity; r.default_action <- action; r.retry_class <- retry; r.raising_ring <- ring; r.hot_flags <- hot;
+    r.exit_status <- status; r.category <- category; r.trig_targets <- targets; r.trig_action <- trigger; r.trig_priority <- priority;
+    r.band_index <- band as uint16;
+    $ret r;
+}
+
+# VRG_E_OK with a filled builder, or the status of the first refusal with every collision listed
+$fn: vre_assign(&VreScan s, &mut VrgRegistryBuilder b, &mut $list[str] collisions) -> int64 {
+    $if (s.bands.len() == 0 || s.constants.len() == 0) { $ret VRG_E_SEED; }
+    $var: $list[str] modules <- vre_modules_sorted(s);
+    $var: $list[VrePlan] plan;
+    $var: uint64 i <- 0;
+    $while (i < s.constants.len()) {
+        $var: uint64 m <- 0;
+        $while (modules[m] != s.constants[i].module) { m <- m + 1; }
+        plan.push(VrePlan { name: s.constants[i].name, local: s.constants[i].value, module: m + 1, space: m + 1, kept: false, repeated: false, reserved: false });
+        i <- i + 1;
+    }
+    # one row per name: equal numbers merge into the first, different numbers collide
+    $var: $list[VreKey] named;
+    i <- 0;
+    $while (i < plan.len()) {
+        $var: $list[uint8] bytes <- vndi_bytes_of(plan[i].name);
+        named.push(VreKey { key: vrg_fnv(bytes), item: i });
+        i <- i + 1;
+    }
+    vre_keys_sort(&mut named);
+    i <- 1;
+    $while (i < named.len()) {
+        $var: uint64 here <- named[i].item;
+        $var: uint64 j <- i;
+        $while (j > 0 && named[j - 1].key == named[i].key) {
+            j <- j - 1;
+            $var: uint64 first <- named[j].item;
+            $if (!plan[first].repeated && plan[first].name == plan[here].name) {
+                $if (plan[first].local == plan[here].local) { plan[here].repeated <- true; }
+                $else { vre_collision(collisions, plan[here].name, str_from_u64(plan[first].local), str_from_u64(plan[here].local)); }
+                $break;
+            }
+        }
+        i <- i + 1;
+    }
+    # claims on namespace zero: declaring modules first
+    $var: $list[VreKey] claimed;
+    $var: uint64 pass <- 1;
+    $while (pass <= 2) {
+        i <- 0;
+        $while (i < plan.len()) {
+            $var: uint64 x <- plan[i].local;
+            $if (!plan[i].repeated && !plan[i].kept && vre_open_band(s, x) < s.bands.len() && (pass == 2 || vre_declares(s, modules[plan[i].module - 1], x))) {
+                $var: uint64 low <- 0;
+                $var: uint64 high <- claimed.len();
+                $while (low < high) { $var: uint64 middle <- (low + high) // 2; $if (claimed[middle].key < x) { low <- middle + 1; } $else { high <- middle; } }
+                $if (low == claimed.len() || claimed[low].key != x) {
+                    $var: $list[VreKey] next;
+                    $var: uint64 j <- 0;
+                    $while (j < low) { next.push(VreKey { key: claimed[j].key, item: claimed[j].item }); j <- j + 1; }
+                    next.push(VreKey { key: x, item: i });
+                    $while (j < claimed.len()) { next.push(VreKey { key: claimed[j].key, item: claimed[j].item }); j <- j + 1; }
+                    claimed <- next;
+                    plan[i].kept <- true;
+                    plan[i].space <- 0;
+                }
+            }
+            i <- i + 1;
+        }
+        pass <- pass + 1;
+    }
+    # a reserved row at the start of every reserved master band
+    i <- 0;
+    $while (i < s.bands.len()) {
+        $if (s.bands[i].reserved) {
+            $var: str n <- vre_text_join("BAND_RESERVED_", str_from_u64(s.bands[i].low));
+            plan.push(VrePlan { name: n, local: s.bands[i].low, module: 0, space: 0, kept: true, repeated: false, reserved: true });
+        }
+        i <- i + 1;
+    }
+    # the master bands in numeric order, then one band per module namespace
+    $var: $list[VreKey] order;
+    i <- 0;
+    $while (i < s.bands.len()) { order.push(VreKey { key: s.bands[i].low, item: i }); i <- i + 1; }
+    vre_keys_sort(&mut order);
+    $var: uint64 m <- 0;
+    $while (m < modules.len()) { b.register_module(vndi_str_copy(modules[m])); m <- m + 1; }
+    i <- 0;
+    $while (i < order.len()) {
+        $var: uint64 k <- order[i].item;
+        $var: uint16 state <- 0;
+        $if (s.bands[k].reserved) { state <- 1; }
+        b.register_band(s.bands[k].low, s.bands[k].high, 0, state, vndi_str_copy(s.bands[k].label));
+        i <- i + 1;
+    }
+    m <- 0;
+    $while (m < modules.len()) {
+        $var: uint64 space <- (m + 1) <&s 32;
+        b.register_band(space + 1, space + 4294967295, (m + 1) as uint16, 0, vndi_str_copy(modules[m]));
+        m <- m + 1;
+    }
+    $var: $list[VreKey] codes;
+    i <- 0;
+    $while (i < plan.len()) {
+        $if (!plan[i].repeated) { codes.push(VreKey { key: (plan[i].space <&s 32) | plan[i].local, item: i }); }
+        i <- i + 1;
+    }
+    vre_keys_sort(&mut codes);
+    i <- 0;
+    $while (i < codes.len()) {
+        $var: uint64 k <- codes[i].item;
+        $if (i > 0 && codes[i].key == codes[i - 1].key) {
+            vre_collision(collisions, vre_text_join("code ", str_from_u64(codes[i].key)), plan[codes[i - 1].item].name, plan[k].name);
+        }
+        i <- i + 1;
+    }
+    $if (collisions.len() > 0) { $ret VRG_E_DUPLICATE_NAME; }
+    i <- 0;
+    $while (i < codes.len()) {
+        $var: uint64 k <- codes[i].item;
+        $var: uint64 band <- 0;
+        $if (plan[k].space == 0) {
+            $while (band < order.len() && !(plan[k].local >= s.bands[order[band].item].low && plan[k].local <= s.bands[order[band].item].high)) { band <- band + 1; }
+            $if (band == order.len()) { $ret VRG_E_BAND_REF; }
+        } $else { band <- s.bands.len() + plan[k].space - 1; }
+        $var: str module <- "";
+        $if (plan[k].module > 0) { module <- modules[plan[k].module - 1]; }
+        $var: VrgScannedError row <- vre_row_of(&plan[k], module, band);
+        $var: int64 st <- b.register_error(row);
+        $if (st != VRG_E_OK) { $ret st; }
+        i <- i + 1;
+    }
+    $ret VRG_E_OK;
+}

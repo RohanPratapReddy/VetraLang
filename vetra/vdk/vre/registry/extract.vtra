@@ -1,0 +1,295 @@
+$lang: 6;
+# extract.vtra : reads the error constants and band comments of a source tree and the master band table of the conventions document
+# (docs/platform/vre/10 sections 10.1, 10.2 and 10.6). Reads only. An error constant is `$const: <type> NAME <- value;` where NAME starts with
+# ERR_ or E_ or holds _ERR_ or _E_, and the value is a decimal or hexadecimal literal, `0 - n`, `-n` or an alias of an enum member. A negative
+# value of at most two hundred whose name carries no ERR part mirrors an operating system number and is not collected.
+$import: ../../vlib/vndi/foundation;
+$import: ../files/confined;
+
+$struct: VreMasterBand { uint64 low; uint64 high; str label; bool reserved; }
+$struct: VreDeclared { str module; uint64 low; uint64 high; }
+$struct: VreConstant { str module; str file; uint64 line; str name; uint64 value; }
+$struct: VreScan {
+    $list[VreMasterBand] bands; $list[VreDeclared] declared; $list[VreConstant] constants;
+    # "file:line text" of constants whose value has no accepted form, and of comments that call an error number local or provisional
+    $list[str] unparsed; $list[str] wording; uint64 files;
+}
+
+$fn: vre_space(uint8 c) -> bool { $ret c == 32 || c == 9 || c == 13; }
+$fn: vre_digit(uint8 c) -> bool { $ret c >= 48 && c <= 57; }
+$fn: vre_word(uint8 c) -> bool { $ret c == 95 || vre_digit(c) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122); }
+
+$fn: vre_matches_at(str s, uint64 at, str what) -> bool {
+    $if (at + what.len() > s.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < what.len()) { $if (s.byte_at(at + i) != what.byte_at(i)) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+# a run of decimal digits at *at; false when there is none or it exceeds the ceiling of a local number
+$fn: vre_number_at(str s, &mut uint64 at, &mut uint64 out) -> bool {
+    $var: uint64 i <- *at;
+    $var: uint64 v <- 0;
+    $while (i < s.len() && vre_digit(s.byte_at(i))) {
+        $if (v > 429496729600) { $ret false; }
+        v <- v * 10 + (s.byte_at(i) - 48) as uint64;
+        i <- i + 1;
+    }
+    $if (i == *at) { $ret false; }
+    *at <- i;
+    *out <- v;
+    $ret true;
+}
+
+$fn: vre_hex_number(str s, &mut uint64 out) -> bool {
+    $if (s.len() < 3 || s.len() > 18 || s.byte_at(0) != 48 || (s.byte_at(1) != 120 && s.byte_at(1) != 88)) { $ret false; }
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 2;
+    $while (i < s.len()) {
+        $var: uint8 c <- s.byte_at(i);
+        $var: uint64 d <- 16;
+        $if (vre_digit(c)) { d <- (c - 48) as uint64; }
+        $else $if (c >= 97 && c <= 102) { d <- (c - 87) as uint64; }
+        $else $if (c >= 65 && c <= 70) { d <- (c - 55) as uint64; }
+        $if (d == 16) { $ret false; }
+        v <- v * 16 + d;
+        i <- i + 1;
+    }
+    *out <- v;
+    $ret true;
+}
+
+$fn: vre_error_name(str n) -> bool {
+    $if (n.ends_with("_BAND_FIRST") || n.ends_with("_BAND_LAST")) { $ret false; }
+    $ret n.starts_with("ERR_") || n.starts_with("E_") || n.contains("_ERR_") || n.contains("_E_");
+}
+
+# a name with an ERR part, which a small negative value does not turn into an errno mirror
+$fn: vre_err_prefixed(str n) -> bool {
+    $if (n.starts_with("ERR_")) { $ret true; }
+    $var: int64 at <- n.find("_ERR_");
+    $if (at <= 0) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < at as uint64) { $var: uint8 c <- n.byte_at(i); $if (!(vre_digit(c) || (c >= 65 && c <= 90))) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+$fn: vre_place(str file, uint64 line, str what) -> str {
+    $var: str s <- vre_text_join(file, ":");
+    s <- vre_text_join(s, str_from_u64(line));
+    s <- vre_text_join(s, " ");
+    $ret vre_text_join(s, what);
+}
+
+# 0 a registered number in *out, 1 nothing to register, 2 a form that is not accepted
+$fn: vre_value_of(str name, str value, &mut uint64 out) -> uint64 {
+    $if (value.len() == 0) { $ret 2; }
+    $var: bool negative <- false;
+    $var: str digits <- value;
+    $if (value.byte_at(0) == 45) { negative <- true; digits <- vndi_trim(vndi_sub(value, 1, value.len())); }
+    $else $if (value.len() > 2 && value.byte_at(0) == 48 && (value.byte_at(1) == 32 || value.byte_at(1) == 9 || value.byte_at(1) == 45)) {
+        $var: str rest <- vndi_trim(vndi_sub(value, 1, value.len()));
+        $if (rest.len() == 0 || rest.byte_at(0) != 45) { $ret 2; }
+        negative <- true;
+        digits <- vndi_trim(vndi_sub(rest, 1, rest.len()));
+    }
+    $var: uint64 at <- 0;
+    $var: uint64 v <- 0;
+    $if (!vre_number_at(digits, &mut at, &mut v) || at != digits.len()) {
+        $if (negative || !vre_hex_number(digits, &mut v)) {
+            $if (value.contains("::")) { $ret 1; }
+            $ret 2;
+        }
+    }
+    $if (v == 0) { $ret 1; }
+    $if (negative && v <= 200 && !vre_err_prefixed(name)) { $ret 1; }
+    # a local number has thirty two bits
+    $if (v > 4294967295) { $ret 2; }
+    *out <- v;
+    $ret 0;
+}
+
+# E<low>..E<high> or E<low>..<high> anywhere in a comment line
+$fn: vre_scan_comment(str module, str line, &mut VreScan s) -> void {
+    $var: uint64 i <- 0;
+    $while (i < line.len()) {
+        $if (line.byte_at(i) != 69) { i <- i + 1; $continue; }
+        $var: uint64 at <- i + 1;
+        $var: uint64 low <- 0;
+        $var: uint64 high <- 0;
+        $if (!vre_number_at(line, &mut at, &mut low) || !vre_matches_at(line, at, "..")) { i <- i + 1; $continue; }
+        at <- at + 2;
+        $if (at < line.len() && line.byte_at(at) == 69) { at <- at + 1; }
+        $if (!vre_number_at(line, &mut at, &mut high)) { i <- i + 1; $continue; }
+        $if (low <= high) { s.declared.push(VreDeclared { module: vndi_str_copy(module), low: low, high: high }); }
+        i <- at;
+    }
+}
+
+$fn: vre_provisional(str comment) -> bool {
+    $var: str low <- vndi_lower_str(comment);
+    $ret low.contains("local code") || low.contains("local slot") || low.contains("local number") || low.contains("are local until")
+        || low.contains("provisional e") || low.contains("provisional band") || low.contains("until the registry allots") || low.contains("until the registry owner allots");
+}
+
+# every constant declaration of one code line
+$fn: vre_scan_code(str module, str file, uint64 number, str line, &mut VreScan s) -> void {
+    $var: uint64 from <- 0;
+    $while (from < line.len()) {
+        $var: str rest <- vndi_sub(line, from, line.len());
+        $var: int64 hit <- rest.find("$const:");
+        $if (hit < 0) { $ret; }
+        $var: uint64 at <- from + hit as uint64 + 7;
+        from <- at;
+        $while (at < line.len() && vre_space(line.byte_at(at))) { at <- at + 1; }
+        $var: uint64 type_at <- at;
+        $while (at < line.len() && vre_word(line.byte_at(at))) { at <- at + 1; }
+        $if (at == type_at || at >= line.len() || !vre_space(line.byte_at(at))) { $continue; }
+        $while (at < line.len() && vre_space(line.byte_at(at))) { at <- at + 1; }
+        $var: uint64 name_at <- at;
+        $while (at < line.len() && vre_word(line.byte_at(at))) { at <- at + 1; }
+        $if (at == name_at) { $continue; }
+        $var: str name <- vndi_sub(line, name_at, at);
+        $while (at < line.len() && vre_space(line.byte_at(at))) { at <- at + 1; }
+        $if (!vre_matches_at(line, at, "<-")) { $continue; }
+        at <- at + 2;
+        $var: uint64 value_at <- at;
+        $while (at < line.len() && line.byte_at(at) != 59) { at <- at + 1; }
+        $if (at >= line.len()) { $continue; }
+        from <- at + 1;
+        $if (!vre_error_name(name)) { $continue; }
+        $var: str value <- vndi_trim(vndi_sub(line, value_at, at));
+        $var: uint64 v <- 0;
+        $var: uint64 form <- vre_value_of(name, value, &mut v);
+        $if (form == 0) { s.constants.push(VreConstant { module: vndi_str_copy(module), file: vndi_str_copy(file), line: number, name: vndi_str_copy(name), value: v }); }
+        $if (form == 2) { s.unparsed.push(vre_place(file, number, vre_text_join(vre_text_join(name, " "), value))); }
+    }
+}
+
+$fn: vre_line_str(&$list[uint8] text, uint64 from, uint64 to) -> str {
+    $var: str r <- str_alloc(to - from);
+    $var: uint64 i <- from;
+    $while (i < to) { store_u8(r.data + (i - from), text[i]); i <- i + 1; }
+    r.length <- to - from;
+    $ret r;
+}
+
+$fn: vre_line_end(&$list[uint8] text, uint64 from) -> uint64 {
+    $var: uint64 i <- from;
+    $while (i < text.len() && text[i] != 10) { i <- i + 1; }
+    $ret i;
+}
+
+# whether a line holds a capital E before a digit, and whether it holds a constant declaration; no text is built for other lines
+$fn: vre_line_has_band(&$list[uint8] text, uint64 from, uint64 to) -> bool {
+    $var: uint64 i <- from;
+    $while (i + 1 < to) { $if (text[i] == 69 && vre_digit(text[i + 1])) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: vre_line_has_const(&$list[uint8] text, uint64 from, uint64 to) -> bool {
+    $var: uint64 i <- from;
+    $while (i + 7 <= to) {
+        $if (text[i] == 36 && text[i + 1] == 99 && text[i + 2] == 111 && text[i + 3] == 110 && text[i + 4] == 115 && text[i + 5] == 116 && text[i + 6] == 58) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: vre_scan_file(str module, str file, &$list[uint8] text, &mut VreScan s) -> void {
+    $var: uint64 before <- s.constants.len();
+    $var: uint64 pass <- 1;
+    $while (pass <= 2) {
+        $var: uint64 number <- 1;
+        $var: uint64 from <- 0;
+        $while (from < text.len()) {
+            $var: uint64 to <- vre_line_end(text, from);
+            $var: uint64 k <- from;
+            $while (k < to && vre_space(text[k])) { k <- k + 1; }
+            $var: bool comment <- k < to && text[k] == 35;
+            $if (pass == 1 && comment && vre_line_has_band(text, k, to)) { vre_scan_comment(module, vre_line_str(text, from, to), s); }
+            $if (pass == 1 && !comment && vre_line_has_const(text, k, to)) { vre_scan_code(module, file, number, vre_line_str(text, from, to), s); }
+            $if (pass == 2 && comment && vre_provisional(vre_line_str(text, from, to))) { s.wording.push(vre_place(file, number, "")); }
+            number <- number + 1;
+            from <- to + 1;
+        }
+        # wording counts only in files that hold error constants
+        $if (s.constants.len() == before) { $break; }
+        pass <- pass + 1;
+    }
+    s.files <- s.files + 1;
+}
+
+# the nearest ancestor folder that holds vpi.vtra, else the file path without its ending
+$fn: vre_module_of(str file, &$list[str] packages) -> str {
+    $var: uint64 cut <- file.len();
+    $while (cut > 0) {
+        cut <- cut - 1;
+        $if (file.byte_at(cut) != 47) { $continue; }
+        $var: str folder <- vndi_sub(file, 0, cut);
+        $var: uint64 p <- 0;
+        $while (p < packages.len()) { $if (packages[p] == folder) { $ret folder; } p <- p + 1; }
+    }
+    $ret vndi_sub(file, 0, file.len() - 5);
+}
+
+# every .vtra file below the directory root, in path order
+$fn: vre_scan_tree(int64 root, &mut VreScan s) -> bool {
+    $var: $list[str] all;
+    $if (!vre_at_walk(root, "", 0, &mut all)) { $ret false; }
+    $var: $list[str] packages;
+    $var: uint64 i <- 0;
+    $while (i < all.len()) {
+        $if (all[i].ends_with("/vpi.vtra")) { packages.push(vndi_sub(all[i], 0, all[i].len() - 9)); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < all.len()) {
+        $if (all[i].ends_with(".vtra")) {
+            $var: $list[uint8] text;
+            $if (!vre_at_load(root, all[i], 16777216, &mut text)) { $ret false; }
+            vre_scan_file(vre_module_of(all[i], &packages), all[i], &text, s);
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# a cell of the master table without emphasis and code marks, cut to a hundred bytes
+$fn: vre_cell(str s) -> str {
+    $var: $list[uint8] out;
+    $var: uint64 i <- 0;
+    $while (i < s.len() && out.len() < 100) {
+        $var: uint8 c <- s.byte_at(i);
+        $if (c == 9) { out.push(32); }
+        $else $if (c != 42 && c != 96) { out.push(c); }
+        i <- i + 1;
+    }
+    $ret vndi_trim(vndi_list_str(&out));
+}
+
+# lines "| `E<low>`<dash>`E<high>` | Domain | ..." before the heading of the namespace table
+$fn: vre_scan_document(&$list[uint8] document, &mut VreScan s) -> void {
+    $var: str text <- vndi_list_str(document);
+    $var: $list[str] lines <- vndi_split(text, 10);
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: str line <- lines[i];
+        i <- i + 1;
+        $if (line.starts_with("### 8.2.1")) { $ret; }
+        $if (!line.starts_with("| `E")) { $continue; }
+        $var: uint64 at <- 4;
+        $var: uint64 low <- 0;
+        $var: uint64 high <- 0;
+        # a closing mark, a dash of three bytes, an opening mark
+        $if (!vre_number_at(line, &mut at, &mut low) || !vre_matches_at(line, at, "`–`E")) { $continue; }
+        at <- at + 6;
+        $if (!vre_number_at(line, &mut at, &mut high) || !vre_matches_at(line, at, "` |")) { $continue; }
+        at <- at + 3;
+        $var: uint64 start <- at;
+        $while (at < line.len() && line.byte_at(at) != 124) { at <- at + 1; }
+        $var: str label <- vre_cell(vndi_trim(vndi_sub(line, start, at)));
+        $var: bool reserved <- vndi_lower_str(label).starts_with("reserved");
+        $if (reserved) { label <- "-"; }
+        s.bands.push(VreMasterBand { low: low, high: high, label: label, reserved: reserved });
+    }
+}

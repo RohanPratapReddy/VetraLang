@@ -6,6 +6,8 @@ $lang: 6;
 #   build SEED OUT      the registry file OUT from a text view or seed text SEED
 #   code FILE CODE      the name of the row with that code
 #   name FILE NAME      the namespace and local number of the row with that name
+#   assemble TREE DOCUMENT OUT   extract and assign over the source tree TREE with the band table of DOCUMENT, then build OUT
+#   check TREE DOCUMENT FILE     the findings of the tree against FILE
 # Exit status zero, one for a refusal or an absent row, two for a usage error, three for an unreadable or unwritable file.
 $import: ../../vlib/_base/errors/errors;
 $import: ../../vlib/vndi/foundation;
@@ -14,6 +16,9 @@ $import: ../launcher/process;
 $import: ./verifier;
 $import: ./writer;
 $import: ./view;
+$import: ./extract;
+$import: ./assign;
+$import: ./check;
 
 $const: uint64 VRE_REGISTRY_CEILING <- 16777216;
 
@@ -60,6 +65,52 @@ $fn: vre_tool_build(str seed, str target) -> int64 {
     $ret 0;
 }
 
+$fn: vre_tool_scan(str tree, str document, &mut VreScan s, &mut $list[uint8] text) -> bool {
+    $if (!vre_file_load(document, VRE_REGISTRY_CEILING, text)) { $ret false; }
+    vre_scan_document(text, s);
+    $var: int64 d <- vre_dir_open(tree);
+    $if (d < 0) { $ret false; }
+    $var: bool read <- vre_scan_tree(d, s);
+    vre_dir_close(d);
+    $ret read;
+}
+
+# extract, assign and build: the new file replaces OUT only when it passes the complete check
+$fn: vre_tool_assemble(str tree, str document, str target) -> int64 {
+    $var: VreScan s;
+    $var: $list[uint8] text;
+    $if (!vre_tool_scan(tree, document, &mut s, &mut text)) { vre_emit(2, "unreadable tree or document\n"); $ret 3; }
+    $var: VrgRegistryBuilder b <- VrgRegistryBuilder::new();
+    $var: $list[str] collisions;
+    $var: int64 st <- vre_assign(&s, &mut b, &mut collisions);
+    $var: uint64 i <- 0;
+    $while (i < collisions.len()) { vre_emit(2, "collision "); vre_emit(2, collisions[i]); vre_emit(2, "\n"); i <- i + 1; }
+    $if (st != VRG_E_OK) { $ret vre_tool_refuse("assign", st); }
+    $var: $list[uint8] image;
+    st <- vre_registry_build(&b, &mut image);
+    $if (st != VRG_E_OK) { $ret vre_tool_refuse("build", st); }
+    $if (!vre_tool_store(target, &image)) { $ret 3; }
+    vre_tool_say("files ", str_from_u64(s.files));
+    vre_tool_say("modules ", str_from_u64(b.modules.len()));
+    vre_tool_say("rows ", str_from_u64(b.rows.len()));
+    vre_tool_say("unparsed ", str_from_u64(s.unparsed.len()));
+    $ret 0;
+}
+
+$fn: vre_tool_check(str tree, str document, str registry) -> int64 {
+    $var: VreScan s;
+    $var: $list[uint8] text;
+    $var: $list[uint8] f;
+    $if (!vre_tool_scan(tree, document, &mut s, &mut text) || !vre_file_load(registry, VRE_REGISTRY_CEILING, &mut f)) { vre_emit(2, "unreadable tree, document or file\n"); $ret 3; }
+    $var: $list[str] findings;
+    vre_registry_check(f, &s, &text, &mut findings);
+    $var: uint64 i <- 0;
+    $while (i < findings.len()) { vre_tool_say(findings[i], ""); i <- i + 1; }
+    vre_tool_say("findings ", str_from_u64(findings.len()));
+    $if (findings.len() > 0) { $ret 1; }
+    $ret 0;
+}
+
 $fn: main(int64 argc, ptr argv) -> int64 {
     $var: str command <- "";
     $var: uint64 dropped <- 0;
@@ -68,8 +119,10 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     # the text of the arguments ends with a separator
     $var: uint64 n <- a.len();
     $while (n > 0 && a[n - 1].len() == 0) { n <- n - 1; }
-    $if (n < 3) { vre_emit(2, "usage: verify|dump|doctable FILE, build SEED OUT, code FILE CODE, name FILE NAME\n"); $ret 2; }
+    $if (n < 3) { vre_emit(2, "usage: verify|dump|doctable FILE, build SEED OUT, code FILE CODE, name FILE NAME, assemble TREE DOCUMENT OUT, check TREE DOCUMENT FILE\n"); $ret 2; }
     $var: str verb <- a[1];
+    $if (verb == "assemble") { $if (n != 5) { $ret 2; } $ret vre_tool_assemble(a[2], a[3], a[4]); }
+    $if (verb == "check") { $if (n != 5) { $ret 2; } $ret vre_tool_check(a[2], a[3], a[4]); }
     $if (verb == "build") { $if (n != 4) { $ret 2; } $ret vre_tool_build(a[2], a[3]); }
     $var: $list[uint8] f;
     $if (!vre_file_load(a[2], VRE_REGISTRY_CEILING, &mut f)) { vre_emit(2, "unreadable file\n"); $ret 3; }
