@@ -3471,8 +3471,10 @@ $fn: vndi_pack_segment_at(&$list[uint8] data, uint64 position, uint64 limit) -> 
     s.count <- count;
     s.payload_at <- position + 8 + count_bytes;
     $var: uint64 room <- limit - s.payload_at;
-    $if (s.width == 0 || count > room * 8) { $if (count != 0) { $ret None; } }
-    $if (count != 0 && s.width != 0 && count > (room * 8) / s.width) { $ret None; }
+    # a segment of no width holds nothing, except the one struct whose body is empty
+    $if (s.width == 0) {
+        $if (count != 0 && !(s.domain == vndi_domain_struct && count == 1)) { $ret None; }
+    } $else $if (count > (room * 8) / s.width) { $ret None; }
     $var: uint64 bits <- count * s.width;
     s.payload_bytes <- (bits + 7) / 8;
     $if (s.payload_bytes > room) { $ret None; }
