@@ -2454,6 +2454,20 @@ $fn: vndi_registry_owned(&mut registry_table t, &registry_caller who, &composite
     }
 }
 
+# the replacement is checked completely before the old binding is touched
+$fn: vndi_registry_replace(&mut registry_table t, &registry_caller who, &composite_name name, &record_value record, &signed_envelope envelope, uint64 now_ns) -> Result[binding_version, naming_fault] {
+    $var: uint64 i <- vndi_registry_owned(t, who, name, now_ns)?;
+    $if (!vndi_zone_may_write(who.level, who.program_identity, name)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_PERMISSION_DENIED)); }
+    $if (record.encoded.len() > vndi_limit_record_bytes) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+    $if (envelope.statement.len() == 0 || envelope.signature.len() == 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_INTEGRITY_REQUIRED)); }
+    t.generation <- t.generation + 1;
+    t.rows[i].record <- vndi_record_copy(record);
+    t.rows[i].envelope <- *envelope;
+    t.rows[i].expires_ns <- now_ns + t.rows[i].lease_ns;
+    t.rows[i].version.generation <- t.generation;
+    $ret Ok(t.rows[i].version);
+}
+
 $fn: vndi_registry_renew(&mut registry_table t, &registry_caller who, &composite_name name, uint64 now_ns) -> Result[bool, naming_fault] {
     $var: uint64 i <- vndi_registry_owned(t, who, name, now_ns)?;
     t.rows[i].expires_ns <- now_ns + t.rows[i].lease_ns;
@@ -2790,7 +2804,8 @@ $async $fn: vndi_broker_mutate(ptr cell, &mutation m, &call_budget budget) -> Re
     $if (m.operation == vndi_mutate_bind) { operation <- vndi_broker_op_bind; }
     $if (m.operation == vndi_mutate_rebind) { operation <- vndi_broker_op_rebind; }
     $if (m.operation == vndi_mutate_unbind) { operation <- vndi_broker_op_unbind; }
-    $if (operation == 0 || m.attributes.is_some() || m.expect.kind == vndi_expect_version) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
+    # no expectation can be carried, and none is emulated
+    $if (operation == 0 || m.attributes.is_some() || m.expect.kind != vndi_expect_any) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
     $var: $list[uint8] argument;
     $match (m.record) {
         Some(v) => {
@@ -2902,8 +2917,11 @@ $fn: vndi_registry_write(&mut registry_table t, &registry_caller who, uint64 ope
         $var: provider_entry e <- vndi_broker_read_entry(&mut a)?;
         a.require_finished()?;
         $if (e.value.kind != value_kind::record_kind || !e.name.equals(name)) { $ret Err(vndi_broker_fault()); }
-        $if (operation == vndi_broker_op_rebind && vndi_registry_find(t, name).is_some()) { $drop vndi_registry_unbind(t, who, name, now_ns)?; }
-        version <- vndi_registry_bind(t, who, name, &e.value.record, &e.envelope, 0, now_ns)?;
+        $if (operation == vndi_broker_op_rebind && vndi_registry_find(t, name).is_some()) {
+            version <- vndi_registry_replace(t, who, name, &e.value.record, &e.envelope, now_ns)?;
+        } $else {
+            version <- vndi_registry_bind(t, who, name, &e.value.record, &e.envelope, 0, now_ns)?;
+        }
         existed <- operation == vndi_broker_op_rebind;
     } $else { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
     $var: $list[uint8] out;

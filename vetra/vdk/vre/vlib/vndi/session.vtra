@@ -1207,7 +1207,16 @@ $fn: vndi_budget(&context c, &operation_options opt) -> Result[call_budget, nami
 # the allowance of both configuration and policy. No transport security facility exists here, so protocols that need
 # it fail closed.
 $fn: vndi_mount_connection(&mut session_state st, uint64 mount) -> Result[provider_connection, naming_fault] {
-    $match (st.mounts[mount].connection) { Some(c) => { $ret Ok(c); } None => { } }
+    $match (st.mounts[mount].connection) {
+        Some(c) => {
+            # a broker channel that was shut is not used again; the next request verifies the peer anew
+            $var: bool dead <- false;
+            $match (c.broker) { Some(b) => { dead <- vndi_broker_link_of(b).closed; } None => { } }
+            $if (!dead) { $ret Ok(c); }
+            st.mounts[mount].connection <- None;
+        }
+        None => { }
+    }
     $var: mount_entry m <- st.mounts[mount].entry;
     $var: provider_setup setup;
     setup.url <- m.url.copy();
