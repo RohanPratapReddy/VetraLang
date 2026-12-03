@@ -535,12 +535,12 @@ column_names = capability | package | name | signature | sources | status | file
 @row: option_parsing_simple | _base/sys/cli_args | cli_getopt | (&[uint8] argv, &[uint8] shortopts, &[uint8] longopts, bool gnu, &[CliPair] pairs, &[CliSpan] rest, &CliGetopt out) -> int64 | c:unistd.getopt, python:getopt | present | _base/sys/cli_args/getopt.vtra | 
 @row: argument_parser | _base/sys/cli_args | cli_parse_int | (&[uint8] s, &CliNum out) -> int64 | python:argparse, rust:clap | present | _base/sys/cli_args/text.vtra | 
 @row: subcommands | _base/sys/cli_args | cli_add_subparsers | (&CliParser p, &[CliArg] tbl, &[uint8] dest, &[uint8] names_csv, bool required) -> int64 | go:spf13/cobra, python:argparse.add_subparsers | present | _base/sys/cli_args/subcommands.vtra | 
-@row: flag_set | sys/cli_args | FlagSet_parse |  | go:flag.FlagSet | missing |  | 
+@row: flag_set | _base/sys/cli_args | cli_parse | (&CliParser p, &[CliArg] tbl, &[uint8] argv, bool known, &[CliSlot] slots, &[CliVal] pool, &CliResult res) -> int64 | go:flag.FlagSet | present | _base/sys/cli_args/parser.vtra | option sets parsed over caller storage
 @row: usage_help_text | _base/sys/cli_args | cli_format_help | (&CliParser p, &[CliArg] tbl, &DebugTx tx) | python:argparse.HelpFormatter | present | _base/sys/cli_args/help.vtra | 
-@row: shell_completion_script | sys/cli_args | completion_script |  | python:argcomplete, go:cobra | missing |  | 
-@row: environment_option_binding | sys/cli_args | env_binding |  | rust:clap::env | missing |  | 
-@row: mime_multipart | sys/cli_args | multipart_read |  | go:mime/multipart, python:email | missing |  | 
-@row: exported_runtime_variables | sys/cli_args | expvar_publish |  | go:expvar | missing |  | 
+@row: shell_completion_script | _base/sys/cli_args | cli_completion_script | (&CliParser p, &[CliArg] tbl, uint64 shell, &[uint8] out, &uint64 n) -> int64 | python:argcomplete, go:cobra | written | _base/sys/cli_args/shell_support.vtra | option names only
+@row: environment_option_binding | _base/sys/cli_args | cli_apply_environment | (&CliParser p, &[CliArg] tbl, &[uint8] prefix, &[uint8] env, &[CliSlot] slots, &[CliVal] pool, &CliResult res) -> int64 | rust:clap::env | written | _base/sys/cli_args/shell_support.vtra | 
+@row: mime_multipart | _base/vetra_net/mail_protocols | mp_multipart_part | (&[uint8] boundary, &[uint8] headers, &[uint8] body, &[uint8] out, &uint64 n) -> int64 | go:mime/multipart, python:email | written | _base/vetra_net/mail_protocols/multipart_write.vtra | reading is mp_mime_part_next
+@row: exported_runtime_variables | _base/sys/runtime | ExportedVars_publish | (&ExportedVars e, str name, &uint64 cell) -> int64 | go:expvar | written | _base/sys/runtime/exported.vtra | 
 @row: interactive_command_loop | _base/diag/interactive_shell | sh_cmdloop | (&ShLoop l, &ShReader r, &[uint8] line_buf) -> int64 | python:cmd.Cmd | present | _base/diag/interactive_shell/loops.vtra | 
 # area locale
 @row: locale_identifier | _base/encoding/text_locale | loc_normalize_locale | (&[uint8] name, &[uint8] out) -> int64 | java:java.util.Locale, javascript:Intl.Locale | partial | _base/encoding/text_locale/locale.vtra | name normalisation only
