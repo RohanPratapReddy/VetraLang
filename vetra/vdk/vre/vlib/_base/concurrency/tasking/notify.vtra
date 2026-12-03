@@ -1,0 +1,151 @@
+$lang: 6;
+# notify.vtra : telling interested parties.
+#   Emitter_init(&Emitter e), Emitter_on(&Emitter e, uint64 event, $fn(uint64, uint64) -> int64 listener, uint64 context, bool once, &uint64 id) -> int64,
+#   Emitter_off(&Emitter e, uint64 id) -> bool, Emitter_emit(&Emitter e, uint64 event, uint64 payload) -> int64      listeners of the event run in order of registration
+#       with (context, payload); the result is how many ran, or the first negative value a listener returned
+#   Emitter_listener_count(&Emitter e, uint64 event) -> uint64
+#   AbortSignal_init(&AbortSignal a, uint64 timeout_ns)     timeout_ns 0: only an explicit abort
+#   AbortSignal_abort(&AbortSignal a, uint64 reason) -> bool (false when it was aborted already), AbortSignal_aborted(&AbortSignal a) -> bool (a passed deadline aborts),
+#   AbortSignal_reason(&AbortSignal a) -> uint64 (ABORT_TIMED_OUT for the deadline), AbortSignal_on_abort(&AbortSignal a, $fn(uint64, uint64) -> int64 listener, uint64 context) -> int64
+#   ContextNode_root(&ContextNode c), ContextNode_with_value(&ContextNode child, &ContextNode parent, uint64 key, uint64 value),
+#   ContextNode_with_deadline(&ContextNode child, &ContextNode parent, uint64 timeout_ns), ContextNode_value(&ContextNode c, uint64 key, &uint64 value) -> bool,
+#   ContextNode_deadline(&ContextNode c) -> uint64 (monotonic nanoseconds, 0 none: the earliest of the chain), ContextNode_expired(&ContextNode c) -> bool
+# The records are not shared between threads without a lock of the caller.
+$import: ../execution/errors;
+$import: ../../sync/primitives/base;
+
+$const: uint64 EMITTER_SLOTS <- 64;
+$struct:Listener { uint64 id; uint64 event; uint64 once; $fn(uint64, uint64) -> int64 run; uint64 context; }
+$struct:Emitter { Arr[Listener:64] slots; uint64 next_id; }
+
+$fn:"Emitter_init"(&Emitter e) {
+    $var: uint64 i <- 0;
+    $while (i < EMITTER_SLOTS) { e.slots[i].id <- 0; i += 1; }
+    e.next_id <- 1;
+    $ret;
+}
+
+$fn:"Emitter_on"(&Emitter e, uint64 event, $fn(uint64, uint64) -> int64 listener, uint64 context, bool once, &uint64 id) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < EMITTER_SLOTS) {
+        $if (e.slots[i].id == 0) {
+            e.slots[i].id <- e.next_id; e.slots[i].event <- event; e.slots[i].run <- listener; e.slots[i].context <- context;
+            e.slots[i].once <- 0;
+            $if (once) { e.slots[i].once <- 1; }
+            *id <- e.next_id; e.next_id += 1;
+            $ret CONC_OK;
+        }
+        i += 1;
+    }
+    $ret CONC_E_EXECUTOR_REJECTED;
+}
+
+$fn:"Emitter_off"(&Emitter e, uint64 id) -> bool {
+    $var: uint64 i <- 0;
+    $if (id == 0) { $ret false; }
+    $while (i < EMITTER_SLOTS) {
+        $if (e.slots[i].id == id) { e.slots[i].id <- 0; $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"Emitter_listener_count"(&Emitter e, uint64 event) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < EMITTER_SLOTS) { $if (e.slots[i].id != 0 && e.slots[i].event == event) { n += 1; } i += 1; }
+    $ret n;
+}
+
+$fn:"Emitter_emit"(&Emitter e, uint64 event, uint64 payload) -> int64 {
+    $var: uint64 horizon <- e.next_id;
+    $var: uint64 last <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 best <- 0;
+    $var: uint64 found <- 0;
+    $var: int64 ran <- 0;
+    $var: int64 r <- 0;
+    $var: $fn(uint64, uint64) -> int64 run;
+    $var: uint64 context <- 0;
+    $loop {
+        # the next registration after the one just run; listeners added while emitting wait for the next emit
+        best <- horizon; i <- 0;
+        $while (i < EMITTER_SLOTS) {
+            $if (e.slots[i].id > last && e.slots[i].id < best && e.slots[i].event == event) { best <- e.slots[i].id; found <- i; }
+            i += 1;
+        }
+        $if (best == horizon) { $break; }
+        last <- best;
+        run <- e.slots[found].run; context <- e.slots[found].context;
+        $if (e.slots[found].once == 1) { e.slots[found].id <- 0; }
+        r <- run(context, payload);
+        $if (r < 0) { $ret r; }
+        ran += 1;
+    }
+    $ret ran;
+}
+
+$const: uint64 ABORT_TIMED_OUT <- 0xFFFFFFFFFFFFFFFF;
+$struct:AbortSignal { uint64 aborted; uint64 reason; uint64 deadline; Emitter listeners; }
+
+$fn:"AbortSignal_init"(&AbortSignal a, uint64 timeout_ns) {
+    a.aborted <- 0; a.reason <- 0; a.deadline <- sync_deadline(timeout_ns);
+    Emitter_init(&a.listeners);
+    $ret;
+}
+
+$fn:"AbortSignal_abort"(&AbortSignal a, uint64 reason) -> bool {
+    $if (atomic_compare_exchange_u64(&a.aborted as &uint8, 0, 1) != 0) { $ret false; }
+    a.reason <- reason;
+    Emitter_emit(&a.listeners, 0, reason);
+    $ret true;
+}
+
+$fn:"AbortSignal_aborted"(&AbortSignal a) -> bool {
+    $if (atomic_load_u64(&a.aborted as &uint8) == 0 && sync_expired(a.deadline)) { AbortSignal_abort(a, ABORT_TIMED_OUT); }
+    $ret atomic_load_u64(&a.aborted as &uint8) != 0;
+}
+
+$fn:"AbortSignal_reason"(&AbortSignal a) -> uint64 { $ret a.reason; }
+
+$fn:"AbortSignal_on_abort"(&AbortSignal a, $fn(uint64, uint64) -> int64 listener, uint64 context) -> int64 {
+    $var: uint64 id <- 0;
+    $if (AbortSignal_aborted(a)) { $ret listener(context, a.reason); }
+    $ret Emitter_on(&a.listeners, 0, listener, context, true, &id);
+}
+
+$struct:ContextNode { &ContextNode parent; uint64 has_parent; uint64 has_value; uint64 key; uint64 value; uint64 deadline; }
+
+$fn:"ContextNode_root"(&ContextNode c) { c.has_parent <- 0; c.has_value <- 0; c.key <- 0; c.value <- 0; c.deadline <- 0; $ret; }
+
+$fn:"ContextNode_derive"(&ContextNode child, &ContextNode parent) {
+    ContextNode_root(child);
+    child.parent <- parent; child.has_parent <- 1; child.deadline <- parent.deadline;
+    $ret;
+}
+
+$fn:"ContextNode_with_value"(&ContextNode child, &ContextNode parent, uint64 key, uint64 value) {
+    ContextNode_derive(child, parent);
+    child.has_value <- 1; child.key <- key; child.value <- value;
+    $ret;
+}
+
+$fn:"ContextNode_with_deadline"(&ContextNode child, &ContextNode parent, uint64 timeout_ns) {
+    $var: uint64 own <- sync_now_ns() + timeout_ns;
+    ContextNode_derive(child, parent);
+    $if (child.deadline == 0 || own < child.deadline) { child.deadline <- own; }
+    $ret;
+}
+
+$fn:"ContextNode_value"(&ContextNode c, uint64 key, &uint64 value) -> bool {
+    $var: &ContextNode at <- c;
+    $loop {
+        $if (at.has_value == 1 && at.key == key) { *value <- at.value; $ret true; }
+        $if (at.has_parent == 0) { $break; }
+        at <- at.parent;
+    }
+    $ret false;
+}
+
+$fn:"ContextNode_deadline"(&ContextNode c) -> uint64 { $ret c.deadline; }
+$fn:"ContextNode_expired"(&ContextNode c) -> bool { $ret sync_expired(c.deadline); }

@@ -1,0 +1,156 @@
+$lang: 6;
+# loop_sync.vtra : coordination between callbacks of one event loop, and reading, writing and child processes without blocking it.
+#   LoopSemaphore_init(&LoopSemaphore s, &EventLoop l, uint64 permits), LoopSemaphore_acquire(&LoopSemaphore s, $fn(uint64) -> int64 run, uint64 arg) -> int64
+#       run is queued on the loop as soon as a permit is its own, in order of asking; LoopSemaphore_release(&LoopSemaphore s) -> int64. With one permit this is the lock.
+#   LoopQueue_init(&LoopQueue q, &EventLoop l, &[uint64] storage), LoopQueue_put(&LoopQueue q, uint64 item) -> int64 (SYNC_E_CHANNEL_FULL),
+#   LoopQueue_get(&LoopQueue q, &uint64 slot, $fn(uint64) -> int64 run, uint64 arg) -> int64     run is queued once *slot holds an item
+#   LoopTransfer_read(&LoopTransfer t, &EventLoop l, int64 fd, &[uint8] into, &Promise done) -> int64      fulfills done with the byte count of one read (0 at end of file)
+#   LoopTransfer_write(&LoopTransfer t, &EventLoop l, int64 fd, &[uint8] from, &Promise done) -> int64     fulfills done once every byte was written
+#   LoopChild_watch(&LoopChild c, &EventLoop l, int64 pid, &Promise done) -> int64     fulfills done with the wait status when the child ends
+# Descriptors given to the transfers must be non blocking. The records stay with the caller until the promise settled.
+$import: ../execution/errors;
+$import: ../../sync/primitives/base;
+$import: ../../stdio/direct/raw;
+$import: ../../stdio/direct/errors;
+$import: ../../os/process/host/sys;
+$import: ./promise;
+$import: ./event_loop;
+
+$const: uint64 LOOP_WAITERS <- 64;
+
+$struct:LoopSemaphore { &EventLoop owner; uint64 permits; Arr[LoopCall:64] waiting; uint64 head; uint64 count; }
+
+$fn:"LoopSemaphore_init"(&LoopSemaphore s, &EventLoop l, uint64 permits) { s.owner <- l; s.permits <- permits; s.head <- 0; s.count <- 0; $ret; }
+
+$fn:"LoopSemaphore_acquire"(&LoopSemaphore s, $fn(uint64) -> int64 run, uint64 arg) -> int64 {
+    $var: int64 st <- 0;
+    $var: uint64 at <- 0;
+    $if (s.permits > 0 && s.count == 0) {
+        st <- EventLoop_call_soon(s.owner, run, arg);
+        $if (st == CONC_OK) { s.permits -= 1; }
+        $ret st;
+    }
+    $if (s.count == LOOP_WAITERS) { $ret CONC_E_EXECUTOR_REJECTED; }
+    at <- (s.head + s.count) % LOOP_WAITERS;
+    s.waiting[at].run <- run; s.waiting[at].arg <- arg;
+    s.count += 1;
+    $ret CONC_OK;
+}
+
+$fn:"LoopSemaphore_release"(&LoopSemaphore s) -> int64 {
+    $var: int64 st <- 0;
+    $if (s.count == 0) { s.permits += 1; $ret CONC_OK; }
+    st <- EventLoop_call_soon(s.owner, s.waiting[s.head].run, s.waiting[s.head].arg);
+    $if (st != CONC_OK) { $ret st; }
+    s.head <- (s.head + 1) % LOOP_WAITERS;
+    s.count -= 1;
+    $ret CONC_OK;
+}
+
+$struct:LoopGetter { &uint64 slot; $fn(uint64) -> int64 run; uint64 arg; }
+$struct:LoopQueue { &EventLoop owner; &uint64 items; uint64 capacity; uint64 head; uint64 count; Arr[LoopGetter:64] getters; uint64 first; uint64 waiting; }
+
+$fn:"LoopQueue_init"(&LoopQueue q, &EventLoop l, &[uint64] storage) {
+    q.owner <- l; q.items <- storage.ptr as &uint64; q.capacity <- storage.len; q.head <- 0; q.count <- 0; q.first <- 0; q.waiting <- 0;
+    $ret;
+}
+
+$fn:"LoopQueue_put"(&LoopQueue q, uint64 item) -> int64 {
+    $var: int64 st <- 0;
+    $if (q.waiting > 0) {
+        st <- EventLoop_call_soon(q.owner, q.getters[q.first].run, q.getters[q.first].arg);
+        $if (st != CONC_OK) { $ret st; }
+        *(q.getters[q.first].slot) <- item;
+        q.first <- (q.first + 1) % LOOP_WAITERS;
+        q.waiting -= 1;
+        $ret CONC_OK;
+    }
+    $if (q.count == q.capacity) { $ret SYNC_E_CHANNEL_FULL; }
+    q.items[(q.head + q.count) % q.capacity] <- item;
+    q.count += 1;
+    $ret CONC_OK;
+}
+
+$fn:"LoopQueue_get"(&LoopQueue q, &uint64 slot, $fn(uint64) -> int64 run, uint64 arg) -> int64 {
+    $var: int64 st <- 0;
+    $var: uint64 at <- 0;
+    $if (q.count > 0) {
+        st <- EventLoop_call_soon(q.owner, run, arg);
+        $if (st != CONC_OK) { $ret st; }
+        *slot <- q.items[q.head];
+        q.head <- (q.head + 1) % q.capacity;
+        q.count -= 1;
+        $ret CONC_OK;
+    }
+    $if (q.waiting == LOOP_WAITERS) { $ret CONC_E_EXECUTOR_REJECTED; }
+    at <- (q.first + q.waiting) % LOOP_WAITERS;
+    q.getters[at].slot <- slot; q.getters[at].run <- run; q.getters[at].arg <- arg;
+    q.waiting += 1;
+    $ret CONC_OK;
+}
+
+$struct:LoopTransfer { &EventLoop owner; int64 fd; &uint8 data; uint64 len; uint64 done; &Promise result; }
+
+$fn:"LoopTransfer_finish"(&LoopTransfer t, int64 status) {
+    EventLoop_unwatch(t.owner, t.fd);
+    $if (status < 0) { Promise_reject(t.result, status); } $else { Promise_fulfill(t.result, status); }
+    $ret;
+}
+
+$fn:"LoopTransfer_on_readable"(uint64 record) -> int64 {
+    $var: &LoopTransfer t <- record as &LoopTransfer;
+    $var: int64 n <- $sys_call(0, t.fd, t.data, t.len);
+    $if (n == IO_E_AGAIN || n == IO_E_INTR) { $ret 0; }
+    LoopTransfer_finish(t, n);
+    $ret 0;
+}
+
+$fn:"LoopTransfer_on_writable"(uint64 record) -> int64 {
+    $var: &LoopTransfer t <- record as &LoopTransfer;
+    $var: int64 n <- $sys_call(1, t.fd, t.data + t.done, t.len - t.done);
+    $if (n == IO_E_AGAIN || n == IO_E_INTR) { $ret 0; }
+    $if (n < 0) { LoopTransfer_finish(t, n); $ret 0; }
+    t.done += n as uint64;
+    $if (t.done == t.len) { LoopTransfer_finish(t, t.len as int64); }
+    $ret 0;
+}
+
+$fn:"LoopTransfer_start"(&LoopTransfer t, &EventLoop l, int64 fd, &[uint8] bytes, &Promise done) {
+    t.owner <- l; t.fd <- fd; t.data <- bytes.ptr as &uint8; t.len <- bytes.len; t.done <- 0; t.result <- done;
+    Promise_init(done);
+    $ret;
+}
+
+$fn:"LoopTransfer_read"(&LoopTransfer t, &EventLoop l, int64 fd, &[uint8] into, &Promise done) -> int64 {
+    LoopTransfer_start(t, l, fd, into, done);
+    $ret EventLoop_watch(l, fd, EVENTLOOP_READABLE, &LoopTransfer_on_readable, t as uint64);
+}
+
+$fn:"LoopTransfer_write"(&LoopTransfer t, &EventLoop l, int64 fd, &[uint8] from, &Promise done) -> int64 {
+    LoopTransfer_start(t, l, fd, from, done);
+    $ret EventLoop_watch(l, fd, EVENTLOOP_WRITABLE, &LoopTransfer_on_writable, t as uint64);
+}
+
+$struct:LoopChild { &EventLoop owner; int64 pid; int64 handle; &Promise result; }
+
+$fn:"LoopChild_on_exit"(uint64 record) -> int64 {
+    $var: &LoopChild c <- record as &LoopChild;
+    $var: int64 status <- 0;
+    $var: int64 r <- proc_sys_wait4(c.pid, &status, 1, 0 as ptr);
+    $if (r == 0) { $ret 0; }
+    EventLoop_unwatch(c.owner, c.handle);
+    proc_sys_close(c.handle);
+    $if (r < 0) { Promise_reject(c.result, r); } $else { Promise_fulfill(c.result, status); }
+    $ret 0;
+}
+
+$fn:"LoopChild_watch"(&LoopChild c, &EventLoop l, int64 pid, &Promise done) -> int64 {
+    $var: int64 handle <- proc_sys_pidfd_open(pid);
+    $var: int64 st <- 0;
+    $if (handle < 0) { $ret handle; }
+    c.owner <- l; c.pid <- pid; c.handle <- handle; c.result <- done;
+    Promise_init(done);
+    st <- EventLoop_watch(l, handle, EVENTLOOP_READABLE, &LoopChild_on_exit, c as uint64);
+    $if (st != CONC_OK) { proc_sys_close(handle); }
+    $ret st;
+}

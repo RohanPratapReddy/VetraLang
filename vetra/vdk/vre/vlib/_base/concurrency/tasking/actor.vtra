@@ -1,0 +1,96 @@
+$lang: 6;
+# actor.vtra : a thread that owns its state and is reached only through its mailbox; and a publisher whose subscribers say how much they can take.
+#   Actor_start(&Actor a, $fn(uint64, uint64) -> int64 handle, uint64 state, &[uint64] mailbox) -> int64     handle(state, message) runs for one message at a time;
+#       a negative return stops the actor with that status
+#   Actor_send(&Actor a, uint64 message, uint64 timeout_ns) -> int64        waits while the mailbox is full
+#   Actor_stop(&Actor a, uint64 timeout_ns, &int64 status) -> int64         closes the mailbox, lets the queued messages run and joins
+#   FlowPublisher_init(&FlowPublisher p), FlowPublisher_subscribe(&FlowPublisher p, $fn(uint64, uint64) -> int64 receive, uint64 context, &uint64 id) -> int64,
+#   FlowPublisher_request(&FlowPublisher p, uint64 id, uint64 more) -> int64, FlowPublisher_cancel(&FlowPublisher p, uint64 id) -> bool,
+#   FlowPublisher_offer(&FlowPublisher p, uint64 item) -> int64     delivers to every subscriber when all of them have demand and answers how many received it;
+#       otherwise nobody receives it and SYNC_E_CHANNEL_FULL tells the producer to wait
+$import: ../execution/errors;
+$import: ../execution/threads;
+$import: ../../sync/primitives/base;
+$import: ../../sync/primitives/waiting;
+
+$struct:Actor { Channel mailbox; ConcThread thread; $fn(uint64, uint64) -> int64 handle; uint64 state; }
+
+$fn:"Actor_main"(uint64 record) -> int64 {
+    $var: &Actor a <- record as &Actor;
+    $var: uint64 message <- 0;
+    $var: int64 r <- 0;
+    $while (Channel_recv(&a.mailbox, &message, 0) == SYNC_OK) {
+        r <- a.handle(a.state, message);
+        $if (r < 0) { Channel_close(&a.mailbox); $ret r; }
+    }
+    $ret 0;
+}
+
+$fn:"Actor_start"(&Actor a, $fn(uint64, uint64) -> int64 handle, uint64 state, &[uint64] mailbox) -> int64 {
+    Channel_init(&a.mailbox, mailbox);
+    a.handle <- handle; a.state <- state;
+    $ret conc_thread_spawn(&a.thread, &Actor_main, a as uint64, 0);
+}
+
+$fn:"Actor_send"(&Actor a, uint64 message, uint64 timeout_ns) -> int64 { $ret Channel_send(&a.mailbox, message, timeout_ns); }
+
+$fn:"Actor_stop"(&Actor a, uint64 timeout_ns, &int64 status) -> int64 {
+    Channel_close(&a.mailbox);
+    $ret conc_thread_join(&a.thread, timeout_ns, status);
+}
+
+$const: uint64 FLOW_SUBSCRIBERS <- 32;
+$struct:FlowSubscriber { uint64 live; uint64 demand; $fn(uint64, uint64) -> int64 receive; uint64 context; }
+$struct:FlowPublisher { Arr[FlowSubscriber:32] subscribers; }
+
+$fn:"FlowPublisher_init"(&FlowPublisher p) {
+    $var: uint64 i <- 0;
+    $while (i < FLOW_SUBSCRIBERS) { p.subscribers[i].live <- 0; i += 1; }
+    $ret;
+}
+
+$fn:"FlowPublisher_subscribe"(&FlowPublisher p, $fn(uint64, uint64) -> int64 receive, uint64 context, &uint64 id) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < FLOW_SUBSCRIBERS) {
+        $if (p.subscribers[i].live == 0) {
+            p.subscribers[i].live <- 1; p.subscribers[i].demand <- 0; p.subscribers[i].receive <- receive; p.subscribers[i].context <- context;
+            *id <- i;
+            $ret CONC_OK;
+        }
+        i += 1;
+    }
+    $ret CONC_E_EXECUTOR_REJECTED;
+}
+
+$fn:"FlowPublisher_request"(&FlowPublisher p, uint64 id, uint64 more) -> int64 {
+    $if (id >= FLOW_SUBSCRIBERS || p.subscribers[id].live == 0 || more == 0) { $ret CONC_E_INVALID_ARGUMENT; }
+    $if (p.subscribers[id].demand > 0xFFFFFFFFFFFFFFFF - more) { p.subscribers[id].demand <- 0xFFFFFFFFFFFFFFFF; }
+    $else { p.subscribers[id].demand += more; }
+    $ret CONC_OK;
+}
+
+$fn:"FlowPublisher_cancel"(&FlowPublisher p, uint64 id) -> bool {
+    $if (id >= FLOW_SUBSCRIBERS || p.subscribers[id].live == 0) { $ret false; }
+    p.subscribers[id].live <- 0;
+    $ret true;
+}
+
+$fn:"FlowPublisher_offer"(&FlowPublisher p, uint64 item) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 n <- 0;
+    $while (i < FLOW_SUBSCRIBERS) {
+        $if (p.subscribers[i].live == 1 && p.subscribers[i].demand == 0) { $ret SYNC_E_CHANNEL_FULL; }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < FLOW_SUBSCRIBERS) {
+        $if (p.subscribers[i].live == 1) {
+            p.subscribers[i].demand -= 1;
+            # a subscriber that fails is dropped
+            $if (p.subscribers[i].receive(p.subscribers[i].context, item) < 0) { p.subscribers[i].live <- 0; }
+            $else { n += 1; }
+        }
+        i += 1;
+    }
+    $ret n;
+}

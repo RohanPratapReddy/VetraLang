@@ -1,0 +1,235 @@
+$lang: 6;
+# event_loop.vtra : one thread that runs callbacks when their time has come: queued callbacks first, then due timers, then descriptors that became ready.
+# A callback is $fn(uint64) -> int64 with the word given at registration; a negative return is counted in the loop's error count.
+#   EventLoop_init(&EventLoop l) -> int64, EventLoop_close(&EventLoop l)
+#   EventLoop_call_soon(&EventLoop l, $fn(uint64) -> int64 run, uint64 arg) -> int64       in order of registration, before any timer or descriptor work
+#   EventLoop_call_later(&EventLoop l, uint64 delay_ns, $fn(uint64) -> int64 run, uint64 arg, &uint64 id) -> int64        once; a pause is this with the continuation as run
+#   EventLoop_call_every(&EventLoop l, uint64 interval_ns, $fn(uint64) -> int64 run, uint64 arg, &uint64 id) -> int64     until cancelled
+#   EventLoop_cancel(&EventLoop l, uint64 id) -> bool
+#   EventLoop_watch(&EventLoop l, int64 fd, uint64 events, $fn(uint64) -> int64 run, uint64 arg) -> int64     EVENTLOOP_READABLE, EVENTLOOP_WRITABLE; stays until unwatched
+#   EventLoop_unwatch(&EventLoop l, int64 fd) -> int64
+#   EventLoop_run_once(&EventLoop l, bool may_sleep) -> int64      the number of callbacks run, or a negative status
+#   EventLoop_run(&EventLoop l) -> int64                           until nothing is queued, scheduled or watched, or EventLoop_stop
+#   EventLoop_run_until(&EventLoop l, &Promise p, uint64 timeout_ns, &int64 value) -> int64      runs until p settles; the status of Promise_wait,
+#       CONC_E_DEADLOCK_WOULD_OCCUR when nothing remains that could settle it
+#   EventLoop_stop(&EventLoop l), EventLoop_errors(&EventLoop l) -> uint64
+# The loop belongs to one thread; other threads reach it through descriptors it watches.
+$import: ../execution/errors;
+$import: ../../sync/primitives/base;
+$import: ../../stdio/selectors;
+$import: ../../stdio/direct/errors;
+$import: ./promise;
+
+$const: uint64 EVENTLOOP_READABLE <- 1;
+$const: uint64 EVENTLOOP_WRITABLE <- 4;
+$const: uint64 LOOP_QUEUE <- 256;
+$const: uint64 LOOP_TIMERS <- 128;
+$const: uint64 LOOP_WATCHES <- 128;
+
+$struct:LoopCall { $fn(uint64) -> int64 run; uint64 arg; }
+$struct:LoopTimer { uint64 id; uint64 due; uint64 every; $fn(uint64) -> int64 run; uint64 arg; }
+$struct:LoopWatch { int64 fd; uint64 live; $fn(uint64) -> int64 run; uint64 arg; }
+
+$struct:EventLoop {
+    Epoll poller;
+    Arr[LoopCall:256] queue;
+    uint64 head;
+    uint64 count;
+    Arr[LoopTimer:128] timers;
+    Arr[LoopWatch:128] watches;
+    uint64 watching;
+    uint64 next_id;
+    uint64 stopped;
+    uint64 errors;
+}
+
+$fn:"EventLoop_init"(&EventLoop l) -> int64 {
+    $var: uint64 i <- 0;
+    l.head <- 0; l.count <- 0; l.watching <- 0; l.next_id <- 1; l.stopped <- 0; l.errors <- 0;
+    $while (i < LOOP_TIMERS) { l.timers[i].id <- 0; i += 1; }
+    i <- 0;
+    $while (i < LOOP_WATCHES) { l.watches[i].live <- 0; i += 1; }
+    $ret Epoll_new(&l.poller);
+}
+
+$fn:"EventLoop_close"(&EventLoop l) { Epoll_close(&l.poller); l.count <- 0; l.watching <- 0; $ret; }
+$fn:"EventLoop_stop"(&EventLoop l) { l.stopped <- 1; $ret; }
+$fn:"EventLoop_errors"(&EventLoop l) -> uint64 { $ret l.errors; }
+
+$fn:"EventLoop_call_soon"(&EventLoop l, $fn(uint64) -> int64 run, uint64 arg) -> int64 {
+    $var: uint64 at <- 0;
+    $if (l.count == LOOP_QUEUE) { $ret CONC_E_EXECUTOR_REJECTED; }
+    at <- (l.head + l.count) % LOOP_QUEUE;
+    l.queue[at].run <- run; l.queue[at].arg <- arg;
+    l.count += 1;
+    $ret CONC_OK;
+}
+
+$fn:"EventLoop_schedule"(&EventLoop l, uint64 delay_ns, uint64 every, $fn(uint64) -> int64 run, uint64 arg, &uint64 id) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < LOOP_TIMERS) {
+        $if (l.timers[i].id == 0) {
+            l.timers[i].id <- l.next_id; l.timers[i].due <- sync_now_ns() + delay_ns; l.timers[i].every <- every;
+            l.timers[i].run <- run; l.timers[i].arg <- arg;
+            *id <- l.next_id; l.next_id += 1;
+            $ret CONC_OK;
+        }
+        i += 1;
+    }
+    $ret CONC_E_EXECUTOR_REJECTED;
+}
+
+$fn:"EventLoop_call_later"(&EventLoop l, uint64 delay_ns, $fn(uint64) -> int64 run, uint64 arg, &uint64 id) -> int64 {
+    $ret EventLoop_schedule(l, delay_ns, 0, run, arg, id);
+}
+
+$fn:"EventLoop_call_every"(&EventLoop l, uint64 interval_ns, $fn(uint64) -> int64 run, uint64 arg, &uint64 id) -> int64 {
+    $if (interval_ns == 0) { $ret CONC_E_INVALID_ARGUMENT; }
+    $ret EventLoop_schedule(l, interval_ns, interval_ns, run, arg, id);
+}
+
+$fn:"EventLoop_cancel"(&EventLoop l, uint64 id) -> bool {
+    $var: uint64 i <- 0;
+    $if (id == 0) { $ret false; }
+    $while (i < LOOP_TIMERS) {
+        $if (l.timers[i].id == id) { l.timers[i].id <- 0; $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"EventLoop_watch"(&EventLoop l, int64 fd, uint64 events, $fn(uint64) -> int64 run, uint64 arg) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $while (i < LOOP_WATCHES) {
+        $if (l.watches[i].live == 0) {
+            st <- Epoll_register(&l.poller, fd, events, i);
+            $if (st < 0) { $ret st; }
+            l.watches[i].fd <- fd; l.watches[i].live <- 1; l.watches[i].run <- run; l.watches[i].arg <- arg;
+            l.watching += 1;
+            $ret CONC_OK;
+        }
+        i += 1;
+    }
+    $ret CONC_E_EXECUTOR_REJECTED;
+}
+
+$fn:"EventLoop_unwatch"(&EventLoop l, int64 fd) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < LOOP_WATCHES) {
+        $if (l.watches[i].live == 1 && l.watches[i].fd == fd) {
+            l.watches[i].live <- 0; l.watching -= 1;
+            $ret Epoll_unregister(&l.poller, fd);
+        }
+        i += 1;
+    }
+    $ret CONC_E_INVALID_ARGUMENT;
+}
+
+$fn:"EventLoop_invoke"(&EventLoop l, $fn(uint64) -> int64 run, uint64 arg) { $if (run(arg) < 0) { l.errors += 1; } $ret; }
+
+# the earliest due time among the timers, 0 when none is scheduled
+$fn:"EventLoop_next_due"(&EventLoop l) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 best <- 0;
+    $while (i < LOOP_TIMERS) {
+        $if (l.timers[i].id != 0 && (best == 0 || l.timers[i].due < best)) { best <- l.timers[i].due; }
+        i += 1;
+    }
+    $ret best;
+}
+
+$fn:"EventLoop_run_once"(&EventLoop l, bool may_sleep) -> int64 {
+    $var: int64 ran <- 0;
+    $var: uint64 batch <- l.count;
+    $var: LoopCall call;
+    $var: uint64 i <- 0;
+    $var: uint64 now <- 0;
+    $var: uint64 due <- 0;
+    $var: int64 wait_ms <- 0;
+    $var: int64 n <- 0;
+    $var: uint64 at <- 0;
+    $var: Arr[uint8:384] records;
+    $var: $fn(uint64) -> int64 run;
+    $var: uint64 arg <- 0;
+    # only what was queued before this round, so a callback that queues itself cannot keep timers waiting
+    $while (batch > 0 && l.count > 0) {
+        call.run <- l.queue[l.head].run; call.arg <- l.queue[l.head].arg;
+        l.head <- (l.head + 1) % LOOP_QUEUE; l.count -= 1; batch -= 1;
+        EventLoop_invoke(l, call.run, call.arg);
+        ran += 1;
+    }
+    now <- sync_now_ns();
+    $while (i < LOOP_TIMERS) {
+        $if (l.timers[i].id != 0 && l.timers[i].due <= now) {
+            run <- l.timers[i].run; arg <- l.timers[i].arg;
+            $if (l.timers[i].every == 0) { l.timers[i].id <- 0; } $else { l.timers[i].due <- now + l.timers[i].every; }
+            EventLoop_invoke(l, run, arg);
+            ran += 1;
+        }
+        i += 1;
+    }
+    due <- EventLoop_next_due(l);
+    wait_ms <- 0;
+    $if (may_sleep && ran == 0 && l.count == 0 && l.stopped == 0) {
+        $if (due == 0) {
+            $if (l.watching > 0) { wait_ms <- -1; }
+        } $else {
+            now <- sync_now_ns();
+            $if (due > now) { wait_ms <- ((due - now + 999999) // 1000000) as int64; }
+        }
+    }
+    $if (l.watching > 0 || wait_ms > 0) {
+        n <- Epoll_poll(&l.poller, records[0:384], wait_ms);
+        # an interrupted sleep is an empty round
+        $if (n == IO_E_INTR) { $ret ran; }
+        $if (n < 0) { $ret n; }
+        i <- 0;
+        $while (i < n as uint64) {
+            at <- epoll_event_data(records[0:384], i);
+            $if (at < LOOP_WATCHES && l.watches[at].live == 1) {
+                EventLoop_invoke(l, l.watches[at].run, l.watches[at].arg);
+                ran += 1;
+            }
+            i += 1;
+        }
+    }
+    $ret ran;
+}
+
+$fn:"EventLoop_idle"(&EventLoop l) -> bool { $ret l.count == 0 && l.watching == 0 && EventLoop_next_due(l) == 0; }
+
+$fn:"EventLoop_run"(&EventLoop l) -> int64 {
+    $var: int64 n <- 0;
+    l.stopped <- 0;
+    $while (l.stopped == 0 && !EventLoop_idle(l)) {
+        n <- EventLoop_run_once(l, true);
+        $if (n < 0) { $ret n; }
+    }
+    $ret CONC_OK;
+}
+
+$fn:"EventLoop_expire"(uint64 record) -> int64 {
+    atomic_store_u64(record as &uint8, 1);
+    $ret 0;
+}
+
+$fn:"EventLoop_run_until"(&EventLoop l, &Promise p, uint64 timeout_ns, &int64 value) -> int64 {
+    $var: uint64 expired <- 0;
+    $var: uint64 id <- 0;
+    $var: int64 n <- 0;
+    $var: int64 st <- 0;
+    $if (timeout_ns != 0) {
+        st <- EventLoop_call_later(l, timeout_ns, &EventLoop_expire, &expired as uint64, &id);
+        $if (st != CONC_OK) { $ret st; }
+    }
+    l.stopped <- 0;
+    $while (Promise_state(p) == PROMISE_PENDING && atomic_load_u64(&expired as &uint8) == 0 && l.stopped == 0) {
+        $if (EventLoop_idle(l)) { $ret CONC_E_DEADLOCK_WOULD_OCCUR; }
+        n <- EventLoop_run_once(l, true);
+        $if (n < 0) { EventLoop_cancel(l, id); $ret n; }
+    }
+    EventLoop_cancel(l, id);
+    $if (Promise_state(p) == PROMISE_PENDING) { $ret CONC_E_OPERATION_TIMED_OUT; }
+    $ret Promise_wait(p, 0, value);
+}

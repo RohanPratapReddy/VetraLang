@@ -1,0 +1,112 @@
+$lang: 6;
+# promise.vtra : a result that arrives later. One producer settles it once; any number of threads wait.
+#   Promise_init(&Promise p)
+#   Promise_fulfill(&Promise p, int64 value) -> int64, Promise_reject(&Promise p, int64 error) -> int64, Promise_cancel(&Promise p) -> int64
+#       the first of the three wins; the others answer CONC_E_PROMISE_ALREADY_SATISFIED
+#   Promise_state(&Promise p) -> uint64           PROMISE_PENDING, PROMISE_FULFILLED, PROMISE_REJECTED, PROMISE_CANCELLED
+#   Promise_wait(&Promise p, uint64 timeout_ns, &int64 value) -> int64   CONC_OK with the value, CONC_E_TASK_PANICKED never, CONC_E_BROKEN_PROMISE with the error in
+#       *value when rejected, CONC_E_CANCELLED, CONC_E_OPERATION_TIMED_OUT
+#   promise_join_all(&[&Promise] set, uint64 timeout_ns, &uint64 failed) -> int64       all fulfilled, or the status of the first one found failed (its index in *failed)
+#   promise_wait_first(&[&Promise] set, uint64 timeout_ns, &uint64 which) -> int64      the index of one that settled, whatever its outcome
+#   promise_settle_all(&[&Promise] set, uint64 timeout_ns, &uint64 fulfilled) -> int64  waits until none is pending and counts the successful ones
+# timeout_ns 0 waits for ever.
+$import: ../execution/errors;
+$import: ../../sync/primitives/base;
+
+$const: uint64 PROMISE_PENDING <- 0;
+$const: uint64 PROMISE_FULFILLED <- 1;
+$const: uint64 PROMISE_REJECTED <- 2;
+$const: uint64 PROMISE_CANCELLED <- 3;
+$const: uint64 PROMISE_SETTLING <- 4;
+
+$struct:Promise { uint32 state; uint32 pad; int64 value; }
+
+# bumped whenever any promise settles; threads waiting for the first of several sleep on it
+$buf[uint8:64] promise_activity;
+
+$fn:"Promise_init"(&Promise p) { p.state <- 0; p.pad <- 0; p.value <- 0; $ret; }
+
+$fn:"Promise_state"(&Promise p) -> uint64 {
+    $var: uint64 s <- atomic_load_acquire_u32(p as &uint8);
+    $if (s == PROMISE_SETTLING) { $ret PROMISE_PENDING; }
+    $ret s;
+}
+
+$fn:"promise_settle"(&Promise p, uint64 outcome, int64 value) -> int64 {
+    $if (atomic_compare_exchange_u32(p as &uint8, PROMISE_PENDING, PROMISE_SETTLING) != PROMISE_PENDING) { $ret CONC_E_PROMISE_ALREADY_SATISFIED; }
+    p.value <- value;
+    atomic_store_release_u32(p as &uint8, outcome);
+    sync_futex_wake(p as &uint8, 0x7FFFFFFF);
+    atomic_fetch_add_u32(promise_activity, 1);
+    sync_futex_wake(promise_activity, 0x7FFFFFFF);
+    $ret CONC_OK;
+}
+
+$fn:"Promise_fulfill"(&Promise p, int64 value) -> int64 { $ret promise_settle(p, PROMISE_FULFILLED, value); }
+$fn:"Promise_reject"(&Promise p, int64 error) -> int64 { $ret promise_settle(p, PROMISE_REJECTED, error); }
+$fn:"Promise_cancel"(&Promise p) -> int64 { $ret promise_settle(p, PROMISE_CANCELLED, 0); }
+
+$fn:"Promise_wait"(&Promise p, uint64 timeout_ns, &int64 value) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    $var: uint64 s <- 0;
+    $loop {
+        s <- atomic_load_acquire_u32(p as &uint8);
+        $if (s != PROMISE_PENDING && s != PROMISE_SETTLING) { $break; }
+        $if (sync_expired(deadline)) { $ret CONC_E_OPERATION_TIMED_OUT; }
+        sync_futex_wait(p as &uint8, s, sync_remaining_ns(deadline));
+    }
+    *value <- p.value;
+    $if (s == PROMISE_REJECTED) { $ret CONC_E_BROKEN_PROMISE; }
+    $if (s == PROMISE_CANCELLED) { $ret CONC_E_CANCELLED; }
+    $ret CONC_OK;
+}
+
+$fn:"promise_join_all"(&[&Promise] set, uint64 timeout_ns, &uint64 failed) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    $var: uint64 i <- 0;
+    $var: int64 v <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 left <- 0;
+    $while (i < set.len) {
+        left <- sync_remaining_ns(deadline);
+        $if (deadline != 0 && sync_expired(deadline)) { left <- 1; }
+        st <- Promise_wait(set[i], left, &v);
+        $if (st != CONC_OK) { *failed <- i; $ret st; }
+        i += 1;
+    }
+    $ret CONC_OK;
+}
+
+$fn:"promise_wait_first"(&[&Promise] set, uint64 timeout_ns, &uint64 which) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    $var: uint64 seen <- 0;
+    $var: uint64 i <- 0;
+    $if (set.len == 0) { $ret CONC_E_INVALID_ARGUMENT; }
+    $loop {
+        seen <- atomic_load_u32(promise_activity);
+        i <- 0;
+        $while (i < set.len) {
+            $if (Promise_state(set[i]) != PROMISE_PENDING) { *which <- i; $ret CONC_OK; }
+            i += 1;
+        }
+        $if (sync_expired(deadline)) { $ret CONC_E_OPERATION_TIMED_OUT; }
+        sync_futex_wait(promise_activity, seen, sync_remaining_ns(deadline));
+    }
+    $ret CONC_OK;
+}
+
+$fn:"promise_settle_all"(&[&Promise] set, uint64 timeout_ns, &uint64 fulfilled) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    $var: uint64 i <- 0;
+    $var: int64 v <- 0;
+    $var: uint64 left <- 0;
+    *fulfilled <- 0;
+    $while (i < set.len) {
+        left <- sync_remaining_ns(deadline);
+        $if (deadline != 0 && sync_expired(deadline)) { left <- 1; }
+        $if (Promise_wait(set[i], left, &v) == CONC_E_OPERATION_TIMED_OUT) { $ret CONC_E_OPERATION_TIMED_OUT; }
+        $if (Promise_state(set[i]) == PROMISE_FULFILLED) { *fulfilled <- *fulfilled + 1; }
+        i += 1;
+    }
+    $ret CONC_OK;
+}
