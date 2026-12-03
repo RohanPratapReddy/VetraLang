@@ -740,7 +740,7 @@ $fn: vndi_c_text(str s) -> ptr {
     store_u8(m + s.len(), 0);
     $ret m;
 }
-$fn: vndi_c_release(ptr p, uint64 bytes) -> void { $if (p as uint64 != 0) { $drop $sys_munmap(p, (bytes + 17) as int64); } }
+$fn: vndi_c_release(ptr p, uint64 bytes) -> void { $if (p as uint64 != 0) { $sys_munmap(p, (bytes + 17) as int64); } }
 
 $fn: vndi_clock_ns(int64 clock) -> uint64 {
     $var: Arr[uint64:2] ts;
@@ -2004,7 +2004,7 @@ $fn: vndi_descriptor_state(int64 descriptor) -> Option[vndi_file_state] {
     $ret Some(s);
 }
 
-$fn: vndi_close_descriptor(int64 descriptor) -> void { $if (descriptor >= 0) { $drop vndi_os_call(vndi_os_close, descriptor, 0, 0, 0, 0); } }
+$fn: vndi_close_descriptor(int64 descriptor) -> void { $if (descriptor >= 0) { vndi_os_call(vndi_os_close, descriptor, 0, 0, 0, 0); } }
 
 $fn: vndi_read_descriptor(int64 descriptor, uint64 ceiling) -> Result[$list[uint8], naming_fault] {
     $var: $list[uint8] out;
@@ -2119,7 +2119,7 @@ $fn: vndi_yaml_lines(&$list[uint8] source, &mut $list[yaml_line] out) -> Result[
             k <- k + 1;
         }
         $if (quote != 0) { $ret Err(vndi_yaml_refuse(number)); }
-        $while (kept.len() > 0 && kept[kept.len() - 1] == 32) { $drop kept.pop(); }
+        $while (kept.len() > 0 && kept[kept.len() - 1] == 32) { kept.pop(); }
         $if (joined.len() == 0) {
             $if (kept.len() == 0) { $continue; }
             joined_indent <- indent;
@@ -4457,9 +4457,9 @@ $impl: directory_schema {
             $else $if (word == "ORDERING") { a.ordering_rule <- vndi_definition_word(&t, &mut i); }
             $else $if (word == "SUBSTR") { a.substring_rule <- vndi_definition_word(&t, &mut i); }
             $else $if (word == "USAGE") { a.operational <- vndi_definition_word(&t, &mut i) != "userApplications"; }
-            $else $if (word == "DESC" || word == "SUP") { $drop vndi_definition_list(&t, &mut i); }
+            $else $if (word == "DESC" || word == "SUP") { vndi_definition_list(&t, &mut i); }
             $else $if (word != "OBSOLETE" && word != "COLLECTIVE" && word != "NO-USER-MODIFICATION") {
-                $if (word.starts_with("X-")) { $drop vndi_definition_list(&t, &mut i); }
+                $if (word.starts_with("X-")) { vndi_definition_list(&t, &mut i); }
                 $else { $cslf.skipped <- $cslf.skipped + 1; $ret; }
             }
         }
@@ -4484,9 +4484,9 @@ $impl: directory_schema {
             $else $if (word == "ABSTRACT") { c.kind <- class_kind::abstract_class; }
             $else $if (word == "STRUCTURAL") { c.kind <- class_kind::structural; }
             $else $if (word == "AUXILIARY") { c.kind <- class_kind::auxiliary; }
-            $else $if (word == "DESC") { $drop vndi_definition_list(&t, &mut i); }
+            $else $if (word == "DESC") { vndi_definition_list(&t, &mut i); }
             $else $if (word != "OBSOLETE") {
-                $if (word.starts_with("X-")) { $drop vndi_definition_list(&t, &mut i); }
+                $if (word.starts_with("X-")) { vndi_definition_list(&t, &mut i); }
                 $else { $cslf.skipped <- $cslf.skipped + 1; $ret; }
             }
         }
@@ -4905,7 +4905,7 @@ $fn: vndi_filter_from_text(str source, &$list[filter_argument] args, bool templa
     s.templated <- templated;
     $var: uint64 i <- 0;
     $while (i < args.len()) { s.used.push(false); i <- i + 1; }
-    $drop vndi_filter_group(&mut s, args, 1)?;
+    vndi_filter_group(&mut s, args, 1)?;
     $if (s.position != source.len()) { $ret Err(vndi_filter_refuse()); }
     i <- 0;
     $while (i < args.len()) { $if (!s.used[i]) { $ret Err(vndi_filter_refuse()); } i <- i + 1; }

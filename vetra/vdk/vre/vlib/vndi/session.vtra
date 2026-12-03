@@ -153,7 +153,7 @@ $fn: vndi_config_mount(&yaml_document d, uint64 node) -> Result[mount_entry, nam
         Some(n) => {
             vndi_yaml_closed(d, n, "root base identity initial_timeout retries recursion redact_names")?;
             $match (vndi_yaml_member(d, n, "root")) { Some(x) => { m.file_root <- vndi_yaml_string(d, x)?; } None => { } }
-            $match (vndi_yaml_member(d, n, "base")) { Some(x) => { m.base <- vndi_yaml_string(d, x)?; $drop distinguished_name::parse(m.base)?; } None => { } }
+            $match (vndi_yaml_member(d, n, "base")) { Some(x) => { m.base <- vndi_yaml_string(d, x)?; distinguished_name::parse(m.base)?; } None => { } }
             $match (vndi_yaml_member(d, n, "identity")) { Some(x) => { m.identity <- vndi_yaml_string(d, x)?; } None => { } }
             vndi_config_duration(d, n, "initial_timeout", 60000000000, &mut m.initial_timeout_ns)?;
             vndi_config_u32(d, n, "retries", 0, 8, &mut m.retries)?;
@@ -346,7 +346,7 @@ $impl: naming_config {
     }
     $mtd: add_mount(&mount_entry m) -> Result[bool, naming_fault] {
         $cslf.mounts.push(*m);
-        $match ($cslf.validate()) { Ok(_) => { $ret Ok(true); } Err(f) => { $drop $cslf.mounts.pop(); $ret Err(f); } }
+        $match ($cslf.validate()) { Ok(_) => { $ret Ok(true); } Err(f) => { $cslf.mounts.pop(); $ret Err(f); } }
     }
 }
 
@@ -818,7 +818,7 @@ $fn: vndi_revocation_decode(&$list[uint8] source) -> Result[revocation_state, na
 $fn: vndi_revocation_check(&mut session_state st, str signer_id, &$list[uint8] digest) -> Result[bool, naming_fault] {
     $if (st.environment.policy.revocation_file.len() == 0) { $ret Ok(true); }
     $var: uint64 now <- st.environment.clock.monotonic_ns();
-    $if (!st.revocation.loaded || now - st.revocation.read_at_ns >= 60000000000) { $drop vndi_revocation_read(st); }
+    $if (!st.revocation.loaded || now - st.revocation.read_at_ns >= 60000000000) { vndi_revocation_read(st); }
     $var: uint64 unix <- st.environment.clock.unix_seconds();
     $if (!st.revocation.loaded || unix > st.revocation.valid_until || unix > st.revocation.issued_at + st.environment.policy.revocation_max_age_ns / vndi_ns_per_second) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_REVOKED)); }
     $if (vndi_strings_contain(&st.revocation.signers, signer_id) || vndi_value_position(&st.revocation.digests, digest).is_some()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_REVOKED)); }
@@ -994,7 +994,7 @@ $fn: vndi_verify_statement(&mut session_state st, &mount_entry m, &composite_nam
     vndi_revocation_check(st, s.signer_id, &key_digest)?;
     vndi_trust_accept(st, m.identity, s.full_name, s.sequence, digest)?;
     $if (s.schema_number != record.schema_number as uint64 || s.schema_version != record.schema_version as uint64) { $ret Err(vndi_pack_refuse()); }
-    $drop vndi_record_check(&st.schemas, record)?;
+    vndi_record_check(&st.schemas, record)?;
     $ret Ok(vndi_provenance(vndi_origin_signed, s.signer_id, s.sequence));
 }
 
@@ -1177,7 +1177,7 @@ $fn: vndi_authorize(&context c, uint64 mount, &composite_name provider_name, nam
     $if (writes && st.mounts[mount].entry.mode == mount_mode::read_only) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
     $if (c.session.grant.permits(action, &t)) { $ret Ok(true); }
     vndi_count(st, "vndi_denials_total");
-    $drop vndi_audit(st, &c.session.grant, operation, vndi_scheme_text(st.mounts[mount].entry.url.kind), st.mounts[mount].entry.url.authority_text(), provider_name, vndi_error::ERR_VNDI_CAPABILITY_DENIED as uint64, None, st.mounts[mount].entry.redact_names);
+    vndi_audit(st, &c.session.grant, operation, vndi_scheme_text(st.mounts[mount].entry.url.kind), st.mounts[mount].entry.url.authority_text(), provider_name, vndi_error::ERR_VNDI_CAPABILITY_DENIED as uint64, None, st.mounts[mount].entry.redact_names);
     $ret Err(vndi_fail(vndi_error::ERR_VNDI_CAPABILITY_DENIED));
 }
 
@@ -1448,13 +1448,13 @@ $async $fn: vndi_lookup_inner(&context c, &composite_name name, bool follow_term
     $if (out.kind == value_kind::record_kind) {
         $if (vndi_needs_signature(st.mounts[r.mount].entry.url.kind)) {
             out.origin <- vndi_verify_record(st, &st.mounts[r.mount].entry, &l.provider_name, &l.entry.value.record, &l.entry.envelope)?;
-        } $else { $drop vndi_record_check(&st.schemas, &l.entry.value.record)?; }
+        } $else { vndi_record_check(&st.schemas, &l.entry.value.record)?; }
         out.record <- vndi_record_copy(&l.entry.value.record);
     } $else $if (out.kind == value_kind::context_kind) {
         $match (vndi_visible_name(st, r.mount, &l.provider_name)) { Some(v) => { out.child <- Some(vndi_child_context(c, &v)); } None => { } }
     } $else { out.link <- l.entry.value.link.copy(); }
     $if (st.config.audit == audit_mode::all) {
-        $drop vndi_audit(st, &c.session.grant, "lookup", vndi_scheme_text(st.mounts[r.mount].entry.url.kind), st.mounts[r.mount].entry.url.authority_text(), &l.provider_name, 0, None, st.mounts[r.mount].entry.redact_names);
+        vndi_audit(st, &c.session.grant, "lookup", vndi_scheme_text(st.mounts[r.mount].entry.url.kind), st.mounts[r.mount].entry.url.authority_text(), &l.provider_name, 0, None, st.mounts[r.mount].entry.redact_names);
     }
     vndi_count(st, "vndi_operations_total{operation=lookup}");
     $ret Ok(out);
@@ -1506,7 +1506,7 @@ $async $fn: vndi_commit(&context c, &write_site w, &mutation given, str operatio
     $var: str authority <- st.mounts[w.mount].entry.url.authority_text();
     $var: bool redact <- st.mounts[w.mount].entry.redact_names;
     $if (st.config.audit != audit_mode::off && !vndi_audit(st, &c.session.grant, operation, scheme, authority, &w.provider_name, 0, None, redact)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_RESOURCE_EXHAUSTED)); }
-    $drop $await vndi_check_enforced(c, w, &mut m, budget)?;
+    $await vndi_check_enforced(c, w, &mut m, budget)?;
     $var: uint64 started <- budget.clock.monotonic_ns();
     $await vndi_enter(st, w.mount, budget)?;
     $var: Result[mutation_result, naming_fault] r <- Err(vndi_fail(vndi_error::ERR_VNDI_COMMUNICATION_FAILED));
@@ -1519,7 +1519,7 @@ $async $fn: vndi_commit(&context c, &write_site w, &mutation given, str operatio
     $match (r) { Ok(_) => { } Err(f) => { outcome <- f.code as uint64; } }
     vndi_span(st, operation, w.mount, started, budget, outcome, w.provider_name.size() as uint64);
     $var: composite_name above <- w.full.prefix(w.full.size() - 1).unwrap();
-    $drop vndi_cache_drop(st, above.to_text());
+    vndi_cache_drop(st, above.to_text());
     $match (r) {
         Ok(x) => {
             vndi_leave(st, w.mount, 0);
@@ -1529,7 +1529,7 @@ $async $fn: vndi_commit(&context c, &write_site w, &mutation given, str operatio
         Err(f) => {
             vndi_leave(st, w.mount, f.code as uint64);
             $if (f.code == vndi_error::ERR_VNDI_OUTCOME_UNKNOWN) { vndi_count(st, "vndi_unknown_outcomes_total"); }
-            $if (st.config.audit != audit_mode::off) { $drop vndi_audit(st, &c.session.grant, operation, scheme, authority, &w.provider_name, f.code as uint64, None, redact); }
+            $if (st.config.audit != audit_mode::off) { vndi_audit(st, &c.session.grant, operation, scheme, authority, &w.provider_name, f.code as uint64, None, redact); }
             $ret Err(f);
         }
     }
@@ -1538,7 +1538,7 @@ $async $fn: vndi_commit(&context c, &write_site w, &mutation given, str operatio
 # schema check and, where the mount needs it, the signature of a record to be written
 $fn: vndi_prepare_record(&context c, &write_site w, &record_value record, &mut mutation m) -> Result[bool, naming_fault] {
     $var: &mut session_state st <- vndi_state(&c.session);
-    $drop vndi_record_check(&st.schemas, record)?;
+    vndi_record_check(&st.schemas, record)?;
     m.record <- Some(vndi_record_copy(record));
     $if (vndi_needs_signature(st.mounts[w.mount].entry.url.kind)) { m.envelope <- vndi_sign_record(st, &st.mounts[w.mount].entry, &w.provider_name, record)?; }
     $ret Ok(true);
@@ -1606,7 +1606,7 @@ $async $fn: vndi_create_entry_context(&context c, &composite_name name, &attribu
     $var: write_site w <- $await vndi_write_site(c, name, naming_action::bind_action, "create_subcontext", &budget)?;
     $var: mutation m <- mutation::of(vndi_mutate_create_context, &w.provider_name);
     $if (attributes.count() > 0) { m.attributes <- Some(attributes.copy()); }
-    $drop $await vndi_commit(c, &w, &m, "create_subcontext", &budget)?;
+    $await vndi_commit(c, &w, &m, "create_subcontext", &budget)?;
     $ret Ok(vndi_child_context(c, &w.full));
 }
 
@@ -1693,6 +1693,8 @@ $async $fn: vndi_list_bindings(&context c, &composite_name name, &page_request p
     $var: binding_page out;
     $var: $list[str] points <- vndi_synthetic_children(st, &full);
     $if (r.synthetic) {
+        # a synthetic context is answered in one page and never issues a cursor, so any presented one is foreign
+        $if (page.after.is_some()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_CURSOR_EXPIRED)); }
         $var: uint64 i <- 0;
         $while (i < points.len()) {
             $var: binding_row row;
@@ -2132,7 +2134,7 @@ $async $fn: vndi_watch_next(&mut watch w, &operation_options opt) -> Result[nami
             $ret Ok(e);
         }
         $if (w.polled) {
-            $drop $await vndi_watch_poll(w, opt)?;
+            $await vndi_watch_poll(w, opt)?;
             $if (w.pending_at < w.pending.len()) { $continue; }
             $if (until != 0 && st.environment.clock.monotonic_ns() >= until) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_TIME_LIMIT)); }
             sleep_ns(vndi_poll_pause_ns);
@@ -2266,7 +2268,7 @@ $fn: vndi_import_lines(&$list[uint8] source, &mut $list[str] lines) -> Result[bo
     $var: uint64 i <- 0;
     $while (i <= source.len()) {
         $if (i == source.len() || source[i] == 10) {
-            $if (line.len() > 0 && line[line.len() - 1] == 13) { $drop line.pop(); }
+            $if (line.len() > 0 && line[line.len() - 1] == 13) { line.pop(); }
             $if (i < source.len() || line.len() > 0) { lines.push(vndi_list_str(&line)); }
             $var: $list[uint8] fresh;
             line <- fresh;
@@ -2822,20 +2824,20 @@ $async $fn: vndi_command_run(&naming_session s, &command_line c, &operation_opti
     $if (verb == "unbind" || verb == "rmctx") {
         $var: composite_name n <- vndi_argument(c, 1)?;
         $if (vndi_flag(c, "--dry-run").is_some()) { out.lines.push("would remove " + n.to_log_text()); $ret Ok(out); }
-        $if (verb == "unbind") { $var: expectation any_state; $drop $await vndi_unbind(&root, &n, &any_state, opt)?; }
-        $else { $drop $await vndi_destroy_subcontext(&root, &n, opt)?; }
+        $if (verb == "unbind") { $var: expectation any_state; $await vndi_unbind(&root, &n, &any_state, opt)?; }
+        $else { $await vndi_destroy_subcontext(&root, &n, opt)?; }
         $ret Ok(out);
     }
     $if (verb == "mkctx") {
         $var: composite_name n <- vndi_argument(c, 1)?;
-        $drop $await vndi_create_subcontext(&root, &n, opt)?;
+        $await vndi_create_subcontext(&root, &n, opt)?;
         $ret Ok(out);
     }
     $if (verb == "rename" || verb == "link") {
         $var: composite_name first <- vndi_argument(c, 1)?;
         $var: composite_name other <- vndi_argument(c, 2)?;
-        $if (verb == "rename") { $drop $await vndi_rename(&root, &first, &other, opt)?; }
-        $else { $drop $await vndi_bind_link(&root, &first, &other, opt)?; }
+        $if (verb == "rename") { $await vndi_rename(&root, &first, &other, opt)?; }
+        $else { $await vndi_bind_link(&root, &first, &other, opt)?; }
         $ret Ok(out);
     }
     $if (verb == "modify") {
@@ -2843,7 +2845,7 @@ $async $fn: vndi_command_run(&naming_session s, &command_line c, &operation_opti
         $var: $list[attribute_change] changes <- vndi_command_changes(c)?;
         $if (changes.len() == 0) { $ret Ok(vndi_usage()); }
         $var: expectation any_state;
-        $drop $await vndi_modify_attributes(&root, &n, &changes, &any_state, opt)?;
+        $await vndi_modify_attributes(&root, &n, &changes, &any_state, opt)?;
         $ret Ok(out);
     }
     # an import writes only after an explicit confirmation
@@ -2973,14 +2975,14 @@ $async $fn: vndi_check_enforced(&context c, &write_site w, &mut mutation m, &cal
     $var: directory_schema rules;
     $match (st.mounts[w.mount].enforced) { Some(held) => { rules <- held; } None => { $ret Ok(true); } }
     $if (m.operation == vndi_mutate_bind || m.operation == vndi_mutate_create_context) {
-        $match (m.attributes) { Some(a) => { $drop rules.validate_entry(&a)?; } None => { $var: attribute_set none; $drop rules.validate_entry(&none)?; } }
+        $match (m.attributes) { Some(a) => { rules.validate_entry(&a)?; } None => { $var: attribute_set none; rules.validate_entry(&none)?; } }
         $ret Ok(true);
     }
     $if (m.operation == vndi_mutate_modify) {
         $var: provider_answer a <- $await vndi_read_once(c, w.mount, &w.provider_name, false, budget)?;
         $var: attribute_set next <- vndi_apply_changes(&a.entry.attributes, &m.changes)?;
-        $drop rules.validate_entry(&next)?;
-        $if (m.expect.kind == vndi_expect_version) { $drop m.expect.test(true, a.entry.version)?; }
+        rules.validate_entry(&next)?;
+        $if (m.expect.kind == vndi_expect_version) { m.expect.test(true, a.entry.version)?; }
         m.expect <- expectation::version(a.entry.version);
         $ret Ok(true);
     }
@@ -3228,7 +3230,7 @@ $fn: vndi_sync_ingest(&context c, &$list[sync_entry] batch, &$list[uint8] resume
                     Ok(origin) => { out.accepted.push(batch[i]); out.origins.push(origin); taken <- true; }
                     Err(_) => { }
                 }
-                $drop vndi_cache_drop(st, full.to_text());
+                vndi_cache_drop(st, full.to_text());
             }
         }
         $if (!taken) { out.refused <- out.refused + 1; }
@@ -3453,13 +3455,13 @@ $async $fn: vndi_command_more(&naming_session s, &command_line c, &operation_opt
         $while (i < count.unwrap()) {
             $var: Result[naming_event, naming_fault] got <- $await vndi_watch_next(&mut w, opt);
             $match (got) {
+                Err(f) => { vndi_watch_close(&mut w); $ret Err(f); }
                 Ok(e) => {
                     $var: str line <- "event " + (e.kind as uint64 as str);
                     $match (e.after) { Some(a) => { line <- line + " " + a.name.to_log_text(); } None => { } }
                     out.lines.push(line);
                     $if (e.kind == event_kind::closed) { $break; }
                 }
-                Err(f) => { vndi_watch_close(&mut w); $ret Err(f); }
             }
             i <- i + 1;
         }
@@ -3505,13 +3507,13 @@ $async $fn: vndi_command_more(&naming_session s, &command_line c, &operation_opt
             $var: str label <- st.mounts[i].entry.prefix.to_log_text();
             $var: Result[lookup_result, naming_fault] got <- $await vndi_lookup(&root, &st.mounts[i].entry.prefix, opt);
             $match (got) {
+                Err(f) => { out.lines.push(label + " connect fault " + (f.code as uint64 as str)); out.exit_code <- 1; $ret Ok(out); }
                 Ok(_) => {
                     $var: page_request first;
                     first.size <- 1;
                     $var: Result[binding_page, naming_fault] page <- $await vndi_list_bindings(&root, &st.mounts[i].entry.prefix, &first, opt);
                     $match (page) { Ok(_) => { out.lines.push(label + " ok"); } Err(f) => { out.lines.push(label + " read fault " + (f.code as uint64 as str)); out.exit_code <- 1; $ret Ok(out); } }
                 }
-                Err(f) => { out.lines.push(label + " connect fault " + (f.code as uint64 as str)); out.exit_code <- 1; $ret Ok(out); }
             }
             i <- i + 1;
         }
