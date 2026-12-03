@@ -266,8 +266,8 @@ column_names = capability | package | name | signature | sources | status | file
 @row: thread_sleep | _base/concurrency/execution | conc_this_thread_sleep_ns | (uint64 ns) -> int64 | rust:std::thread.sleep | present | _base/concurrency/execution/threads.vtra | 
 @row: thread_name | _base/concurrency/execution | conc_this_thread_set_name | (str name) -> int64 | c:pthread.pthread_setname_np | present | _base/concurrency/execution/threads.vtra | 
 @row: thread_parallelism_hint | _base/concurrency/execution | conc_hardware_concurrency | () -> uint64 | rust:std::thread.available_parallelism | present | _base/concurrency/execution/threads.vtra | 
-@row: thread_park_unpark | sync/primitives | thread_park |  | rust:std::thread.park | missing |  | 
-@row: thread_local_storage | sync/primitives | ThreadLocal_new |  | c:pthread.pthread_key_create, java:java.lang.ThreadLocal | missing |  | 
+@row: thread_park_unpark | _base/sync/primitives/waiting | Parker_park | (&Parker p, uint64 timeout_ns) -> int64 | rust:std::thread.park | written | _base/sync/primitives/waiting/signalling.vtra | 
+@row: thread_local_storage | _base/sync/primitives/waiting | ThreadSlots_set | (&ThreadSlots t, uint64 value) -> int64 | c:pthread.pthread_key_create, java:java.lang.ThreadLocal | written | _base/sync/primitives/waiting/thread_slots.vtra | 
 @row: scoped_threads | sync/primitives | ThreadScope_new |  | rust:std::thread.scope | missing |  | 
 @row: thread_pool | _base/concurrency/execution | conc_pool_new | (&ConcPool p, uint64 threads, uint64 queue_capacity, bool caller_runs) -> int64 | java:java.util.concurrent.ThreadPoolExecutor, python:concurrent.futures | present | _base/concurrency/execution/exec.vtra | 
 @row: work_stealing_pool | _base/routines | WorkStealingScheduler |  | java:java.util.concurrent.ForkJoinPool | partial | _base/routines/scheduler_tc.vtra | scheduling model, does not run threads
@@ -306,41 +306,41 @@ column_names = capability | package | name | signature | sources | status | file
 @row: reactive_publisher | concurrency | Publisher_subscribe |  | java:java.util.concurrent.Flow | missing |  | 
 # area sync
 @row: mutex_lock | _base/sync/primitives/base | Mutex_lock | (&Mutex m) | c:pthread.pthread_mutex_lock, go:sync.Mutex | present | _base/sync/primitives/base/mutex.vtra | 
-@row: recursive_mutex | sync/primitives | ReentrantLock_lock |  | python:threading.RLock, cpp:recursive_mutex | missing |  | 
-@row: timed_lock | sync/primitives | Mutex_try_lock_for |  | cpp:timed_mutex | missing |  | 
-@row: read_write_lock | sync/primitives | RwLock_read |  | go:sync.RWMutex | missing |  | 
+@row: recursive_mutex | _base/sync/primitives/waiting | ReentrantMutex_lock | (&ReentrantMutex r, uint64 timeout_ns) -> int64 | python:threading.RLock, cpp:recursive_mutex | written | _base/sync/primitives/waiting/reentrant.vtra | 
+@row: timed_lock | _base/sync/primitives/base | Mutex_lock_wait | (&Mutex m, uint64 timeout_ns) -> int64 | cpp:timed_mutex | present | _base/sync/primitives/base/mutex.vtra | 
+@row: read_write_lock | _base/sync/primitives/waiting | RwLock_read | (&RwLock l, uint64 timeout_ns) -> int64 | go:sync.RWMutex | written | _base/sync/primitives/waiting/rwlock.vtra | 
 @row: condition_variable | _base/sync/primitives/base | Condvar_wait | (&Condvar c, &Mutex m, uint64 timeout_ns) -> int64 | c:pthread.pthread_cond_wait | present | _base/sync/primitives/base/mutex.vtra | 
 @row: counting_semaphore | _base/sync/primitives/base | CountingSemaphore_acquire | (&CountingSemaphore s, uint64 n, uint64 timeout_ns) -> int64 | python:threading.Semaphore | present | _base/sync/primitives/base/primitives.vtra | 
 @row: barrier | _base/sync/primitives/base | Barrier_arrive_and_wait | (&Barrier b, uint64 timeout_ns, &uint64 index, &uint64 released) -> int64 | c:pthread.pthread_barrier_wait | present | _base/sync/primitives/base/primitives.vtra | 
 @row: countdown_latch | _base/sync/primitives/base | CountDownLatch_new | (uint64 count) -> CountDownLatch | java:java.util.concurrent.CountDownLatch, cpp:latch | present | _base/sync/primitives/base/primitives.vtra | 
-@row: wait_group | sync/primitives | WaitGroup_wait |  | go:sync.WaitGroup | missing |  | 
-@row: event_signal | sync/primitives | Event_wait |  | python:threading.Event | missing |  | 
+@row: wait_group | _base/sync/primitives/waiting | WaitGroup_wait | (&WaitGroup g, uint64 timeout_ns) -> int64 | go:sync.WaitGroup | written | _base/sync/primitives/waiting/signalling.vtra | 
+@row: event_signal | _base/sync/primitives/waiting | Event_wait | (&Event e, uint64 timeout_ns) -> int64 | python:threading.Event | written | _base/sync/primitives/waiting/signalling.vtra | 
 @row: once_initialization | _base/sync/primitives/base | Once_call_once | (&Once o, $fn() -> bool init) -> int64 | go:sync.Once, c:pthread.pthread_once | present | _base/sync/primitives/base/primitives.vtra | 
 @row: once_value_cell | _base/mem/memory/ops_casting | OnceCell_get_or_init | (&OnceCell c, $fn(&uint8) -> int64 init) -> &uint8 | rust:std::sync::OnceLock | present | _base/mem/memory/ops_casting/cells.vtra | 
 @row: lazy_value | _base/mem/memory/ops_casting | LazyCell_force | (&LazyCell l) -> &uint8 | rust:std::sync::LazyLock | present | _base/mem/memory/ops_casting/cells.vtra | 
 @row: spin_lock | _base/sync/primitives/base | SpinLock_lock | (&SpinLock l) -> int64 | c:pthread.pthread_spin_lock | present | _base/sync/primitives/base/primitives.vtra | 
 @row: sequence_lock | _base/sync/primitives/base | SeqLock_new | (uint64 initial) -> SeqLock | c:linux.seqlock | present | _base/sync/primitives/base/primitives.vtra | 
-@row: phaser | sync/primitives | Phaser_arrive |  | java:java.util.concurrent.Phaser | missing |  | 
-@row: exchanger | sync/primitives | Exchanger_exchange |  | java:java.util.concurrent.Exchanger | missing |  | 
+@row: phaser | _base/sync/primitives/waiting | Phaser_arrive_and_wait | (&Phaser p, uint64 timeout_ns, &uint64 next) -> int64 | java:java.util.concurrent.Phaser | written | _base/sync/primitives/waiting/meeting.vtra | 
+@row: exchanger | _base/sync/primitives/waiting | Exchanger_exchange | (&Exchanger x, uint64 give, &uint64 take, uint64 timeout_ns) -> int64 | java:java.util.concurrent.Exchanger | written | _base/sync/primitives/waiting/meeting.vtra | 
 @row: object_pool | sync/primitives | SyncPool_get |  | go:sync.Pool | handed |  | container owner
 @row: concurrent_map | sync/primitives | ConcurrentMap_load |  | go:sync.Map, java:java.util.concurrent.ConcurrentHashMap | handed |  | container owner
-@row: single_flight | sync/primitives | SingleFlight_do |  | go:golang.org/x/sync/singleflight | missing |  | 
-@row: channel_bounded | _base/routines/engine | BoundedChan |  | go:chan, rust:std::sync::mpsc | partial | _base/routines/engine/chan.vtra | container of messages without blocking threads
-@row: channel_rendezvous | sync/primitives | Rendezvous |  | java:java.util.concurrent.SynchronousQueue | missing |  | 
-@row: channel_broadcast | sync/primitives | Broadcast_send |  | rust:tokio::sync::broadcast | missing |  | 
-@row: channel_latest_value | sync/primitives | Watch_send |  | rust:tokio::sync::watch | missing |  | 
-@row: channel_select | sync/primitives | select_channels |  | go:select | missing |  | 
+@row: single_flight | _base/sync/primitives/waiting | SingleFlight_run | (&SingleFlight s, uint64 key, $fn(uint64) -> int64 work, uint64 arg, &int64 result, &bool shared) -> int64 | go:golang.org/x/sync/singleflight | written | _base/sync/primitives/waiting/single_flight.vtra | 
+@row: channel_bounded | _base/sync/primitives/waiting | Channel_send | (&Channel c, uint64 item, uint64 timeout_ns) -> int64 | go:chan, rust:std::sync::mpsc | written | _base/sync/primitives/waiting/channel.vtra | 
+@row: channel_rendezvous | _base/sync/primitives/waiting | Channel_send | (&Channel c, uint64 item, uint64 timeout_ns) -> int64 | java:java.util.concurrent.SynchronousQueue | written | _base/sync/primitives/waiting/channel.vtra | rendezvous when the storage is empty
+@row: channel_broadcast | _base/sync/primitives/waiting | Broadcast_send | (&Broadcast b, uint64 item) -> int64 | rust:tokio::sync::broadcast | written | _base/sync/primitives/waiting/publish.vtra | 
+@row: channel_latest_value | _base/sync/primitives/waiting | LatestValue_publish | (&LatestValue v, uint64 value) -> int64 | rust:tokio::sync::watch | written | _base/sync/primitives/waiting/publish.vtra | 
+@row: channel_select | _base/sync/primitives/waiting | Channel_select_recv | (&[&Channel] set, &uint64 item, &uint64 which, uint64 timeout_ns) -> int64 | go:select | written | _base/sync/primitives/waiting/channel.vtra | receive side only
 @row: atomic_integer | _base/sync/primitives/base/stamped | Atomic_u64_load | (&Atomic_u64 a, MemoryOrder order) -> uint64 | c:stdatomic.atomic_load, go:sync/atomic | present | _base/sync/primitives/base/stamped/atomics.vtra | 
 @row: atomic_compare_exchange | _base/sync/primitives/base/stamped | Atomic_i32_compare_exchange | (&Atomic_i32 a, int32 expected, int32 desired, MemoryOrder success, MemoryOrder failure, &uint64 prev) -> int64 | c:stdatomic.atomic_compare_exchange_strong | present | _base/sync/primitives/base/stamped/atomics.vtra | 
 @row: atomic_fetch_ops | _base/sync/primitives/base/stamped | Atomic_i32_fetch_add | (&Atomic_i32 a, int32 delta, MemoryOrder order) -> int32 | c:stdatomic.atomic_fetch_add | present | _base/sync/primitives/base/stamped/atomics.vtra | 
-@row: atomic_wide | sync/primitives | AtomicU128 |  | rust:core::sync::atomic, c:__int128 | missing |  | 
-@row: atomic_striped_counter | sync/primitives | LongAdder_add |  | java:java.util.concurrent.atomic.LongAdder | missing |  | 
+@row: atomic_wide | _base/sync/primitives/waiting | Wide_compare_exchange | (ptr p, &uint64 lo, &uint64 hi, uint64 new_lo, uint64 new_hi, &bool done) -> int64 | rust:core::sync::atomic, c:__int128 | written | _base/sync/primitives/waiting/counters.vtra | 
+@row: atomic_striped_counter | _base/sync/primitives/waiting | StripedCounter_add | (&StripedCounter c, uint64 delta) | java:java.util.concurrent.atomic.LongAdder | written | _base/sync/primitives/waiting/counters.vtra | 
 @row: memory_fence | _base/sync/primitives/base | memory_fence | (MemoryOrder order) | c:stdatomic.atomic_thread_fence | present | _base/sync/primitives/base/orders.vtra | 
 @row: address_wait_wake | _base/sync/primitives/base | sync_futex_wait | (&uint8 word, uint64 expected, uint64 timeout_ns) -> int64 | c:linux.futex, cpp:atomic.wait | present | _base/sync/primitives/base/futex.vtra | 
-@row: hazard_pointer_reclaim | sync/primitives | HazardPointer |  | cpp:hazard_pointer | missing |  | 
-@row: read_copy_update | sync/primitives | rcu_read_lock |  | cpp:rcu | missing |  | 
+@row: hazard_pointer_reclaim | _base/sync/primitives/waiting | HazardDomain_protect | (&HazardDomain d, uint64 slot, &uint64 source) -> uint64 | cpp:hazard_pointer | written | _base/sync/primitives/waiting/reclaim.vtra | 
+@row: read_copy_update | _base/sync/primitives/waiting | GraceDomain_synchronize | (&GraceDomain g, uint64 timeout_ns) -> int64 | cpp:rcu | written | _base/sync/primitives/waiting/reclaim.vtra | 
 @row: epoch_reclaim | _base/sync/supervisor_sync | epoch_pin | (&uint8 dom, uint64 cpu) -> uint64 | rust:crossbeam_epoch | present | _base/sync/supervisor_sync/reclaim.vtra | 
-@row: interprocess_lock | sync/primitives | NamedMutex |  | python:multiprocessing.Lock | missing |  | 
+@row: interprocess_lock | _base/sync/primitives/waiting | ProcessMutex_lock | (&ProcessMutex m, uint64 timeout_ns) -> int64 | python:multiprocessing.Lock | written | _base/sync/primitives/waiting/shared_memory.vtra | 
 @row: rate_limiter | _base/errors/runtime | RateLimiter_try_acquire | (&RateLimiter r, uint64 permits, uint64 now_ns, &uint64 wait_ns) -> int64 | go:golang.org/x/time/rate | present | _base/errors/runtime/resilience.vtra | 
 # area memory
 @row: heap_allocate | mem | mem_alloc |  | c:stdlib.malloc | missing |  | 
