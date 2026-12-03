@@ -1,0 +1,328 @@
+$lang: 6;
+# Comparing and presenting text: nearest candidates, edit groups between line lists, unified difference text,
+# substitution of named fields, ordering that reads digit runs as numbers, sizes and ordinal words.
+$import: ../../algorithm/string_algo/alignment_compress;
+$import: ../../algorithm/ecosystem/python_algo_ecosystem;
+$import: ../../algorithm/core;
+$import: ../ds/linear/list_ops;
+
+$enum: DiffTag { Equal, Replace, Delete, Insert }
+$enum: TemplateFault { MissingName, BadPlaceholder, LengthMismatch }
+
+$struct: DiffGroup {
+    DiffTag tag;
+    uint64 a_start;
+    uint64 a_end;
+    uint64 b_start;
+    uint64 b_end;
+}
+
+$struct: _ScoredText {
+    float64 score;
+    uint64 index;
+}
+
+# up to limit candidates whose similarity to the word is at least cutoff, most similar first
+$fn: text_close_matches(word: str, candidates: &$list[str], limit: uint64, cutoff: float64) -> $list[str] {
+    $var: $list[_ScoredText] scored <- [];
+    $var: uint64 i <- 0;
+    $while (i < candidates.len()) {
+        $var: float64 s <- difflib_sequence_ratio(candidates[i], word);
+        $if (s >= cutoff) { scored.push(_ScoredText { score: s, index: i }); }
+        i <- i + 1;
+    }
+    list_sort_by[_ScoredText](&mut scored, $lambda(a: _ScoredText, b: _ScoredText) -> bool: a.score > b.score);
+    $var: $list[str] out <- [];
+    i <- 0;
+    $while (i < scored.len() && i < limit) { out.push(candidates[scored[i].index]); i <- i + 1; }
+    $ret out;
+}
+
+# maximal runs of equal, replaced, deleted and inserted items covering both inputs in order
+$fn: text_diff_groups(a: &$list[str], b: &$list[str]) -> $list[DiffGroup] {
+    $var: $list[DiffOp] ops <- myers_diff(a, b);
+    $var: $list[DiffGroup] out <- [];
+    $var: uint64 ai <- 0;
+    $var: uint64 bi <- 0;
+    $var: uint64 i <- 0;
+    $while (i < ops.len()) {
+        $var: uint64 kept <- 0;
+        $while (i < ops.len() && ops[i].kind == DiffOpKind::Keep) { kept <- kept + 1; i <- i + 1; }
+        $if (kept > 0) {
+            out.push(DiffGroup { tag: DiffTag::Equal, a_start: ai, a_end: ai + kept, b_start: bi, b_end: bi + kept });
+            ai <- ai + kept;
+            bi <- bi + kept;
+        }
+        $var: uint64 removed <- 0;
+        $var: uint64 added <- 0;
+        $while (i < ops.len() && ops[i].kind != DiffOpKind::Keep) {
+            $if (ops[i].kind == DiffOpKind::Delete) { removed <- removed + 1; } $else { added <- added + 1; }
+            i <- i + 1;
+        }
+        $if (removed > 0 || added > 0) {
+            $var: DiffTag tag <- DiffTag::Replace;
+            $if (added == 0) { tag <- DiffTag::Delete; }
+            $if (removed == 0) { tag <- DiffTag::Insert; }
+            out.push(DiffGroup { tag: tag, a_start: ai, a_end: ai + removed, b_start: bi, b_end: bi + added });
+            ai <- ai + removed;
+            bi <- bi + added;
+        }
+    }
+    $ret out;
+}
+
+$fn: _text_put(out: &mut $list[uint8], text: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < text.len()) { out.push(text[i]); i <- i + 1; }
+}
+
+$fn: _text_put_number(out: &mut $list[uint8], value: uint64) -> void {
+    $var: $list[uint8] reversed <- [];
+    $var: uint64 v <- value;
+    $loop {
+        reversed.push('0' + ((v % 10) as uint8));
+        v <- v / 10;
+        $if (v == 0) { $break; }
+    }
+    $var: uint64 i <- reversed.len();
+    $while (i > 0) { i <- i - 1; out.push(reversed[i]); }
+}
+
+$fn: _text_put_range(out: &mut $list[uint8], start: uint64, end: uint64) -> void {
+    $var: uint64 length <- end - start;
+    $var: uint64 first <- start + 1;
+    $if (length == 0) { first <- start; }
+    _text_put_number(out, first);
+    $if (length != 1) {
+        out.push(',');
+        _text_put_number(out, length);
+    }
+}
+
+$fn: _text_line(lines: &mut $list[$list[uint8]], mark: str, text: str) -> void {
+    $var: $list[uint8] line <- [];
+    _text_put(&mut line, mark);
+    _text_put(&mut line, text);
+    lines.push(line);
+}
+
+# unified difference between two line lists with the given number of context lines; equal inputs give no lines
+$fn: text_unified_diff(a: &$list[str], b: &$list[str], from_name: str, to_name: str, context: uint64) -> $list[$list[uint8]] {
+    $var: $list[DiffGroup] groups <- text_diff_groups(a, b);
+    $var: $list[$list[uint8]] out <- [];
+    $var: uint64 i <- 0;
+    $var: bool headed <- false;
+    $while (i < groups.len()) {
+        $if (groups[i].tag == DiffTag::Equal) { i <- i + 1; }
+        $else {
+            # a hunk joins changes separated by at most twice the context
+            $var: uint64 last <- i;
+            $var: uint64 k <- i + 1;
+            $while (k < groups.len()) {
+                $if (groups[k].tag != DiffTag::Equal) { last <- k; k <- k + 1; }
+                $else {
+                    $if (groups[k].a_end - groups[k].a_start > context * 2) { $break; }
+                    k <- k + 1;
+                }
+            }
+            $var: uint64 before <- 0;
+            $if (i > 0) { before <- groups[i - 1].a_end - groups[i - 1].a_start; }
+            $if (before > context) { before <- context; }
+            $var: uint64 after <- 0;
+            $if (last + 1 < groups.len()) { after <- groups[last + 1].a_end - groups[last + 1].a_start; }
+            $if (after > context) { after <- context; }
+            $var: uint64 a_start <- groups[i].a_start - before;
+            $var: uint64 b_start <- groups[i].b_start - before;
+            $var: uint64 a_end <- groups[last].a_end + after;
+            $var: uint64 b_end <- groups[last].b_end + after;
+            $if (!headed) {
+                _text_line(&mut out, "--- ", from_name);
+                _text_line(&mut out, "+++ ", to_name);
+                headed <- true;
+            }
+            $var: $list[uint8] head <- [];
+            _text_put(&mut head, "@@ -");
+            _text_put_range(&mut head, a_start, a_end);
+            _text_put(&mut head, " +");
+            _text_put_range(&mut head, b_start, b_end);
+            _text_put(&mut head, " @@");
+            out.push(head);
+            $var: uint64 line <- a_start;
+            $while (line < groups[i].a_start) { _text_line(&mut out, " ", a[line]); line <- line + 1; }
+            k <- i;
+            $while (k <= last) {
+                $var: DiffGroup g <- groups[k];
+                $if (g.tag == DiffTag::Equal) {
+                    line <- g.a_start;
+                    $while (line < g.a_end) { _text_line(&mut out, " ", a[line]); line <- line + 1; }
+                } $else {
+                    line <- g.a_start;
+                    $while (line < g.a_end) { _text_line(&mut out, "-", a[line]); line <- line + 1; }
+                    line <- g.b_start;
+                    $while (line < g.b_end) { _text_line(&mut out, "+", b[line]); line <- line + 1; }
+                }
+                k <- k + 1;
+            }
+            line <- groups[last].a_end;
+            $while (line < a_end) { _text_line(&mut out, " ", a[line]); line <- line + 1; }
+            i <- last + 1;
+        }
+    }
+    $ret out;
+}
+
+$fn: _text_name_start(c: uint8) -> bool { $ret c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+$fn: _text_name_part(c: uint8) -> bool { $ret _text_name_start(c) || (c >= '0' && c <= '9'); }
+
+$fn: _text_span_equals(text: str, start: uint64, end: uint64, name: str) -> bool {
+    $if (name.len() != end - start) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < name.len()) {
+        $if (text[start + i] != name[i]) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# replaces $name and ${name} with the value of that name and $$ with $; when lenient, unknown names and stray
+# markers are copied unchanged, otherwise they are faults
+$fn: text_substitute(template: str, names: &$list[str], values: &$list[str], lenient: bool) -> Result[$list[uint8], TemplateFault] {
+    $if (names.len() != values.len()) { $ret Result[$list[uint8], TemplateFault]::Err(TemplateFault::LengthMismatch); }
+    $var: $list[uint8] out <- [];
+    $var: uint64 n <- template.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (template[i] != '$') { out.push(template[i]); i <- i + 1; }
+        $else {
+            $if (i + 1 < n && template[i + 1] == '$') { out.push('$'); i <- i + 2; }
+            $else {
+                $var: bool braced <- i + 1 < n && template[i + 1] == '{';
+                $var: uint64 start <- i + 1;
+                $if (braced) { start <- i + 2; }
+                $var: uint64 end <- start;
+                $if (end < n && _text_name_start(template[end])) {
+                    $while (end < n && _text_name_part(template[end])) { end <- end + 1; }
+                }
+                $var: bool formed <- end > start && (!braced || (end < n && template[end] == '}'));
+                $if (!formed) {
+                    $if (!lenient) { $ret Result[$list[uint8], TemplateFault]::Err(TemplateFault::BadPlaceholder); }
+                    out.push('$');
+                    i <- i + 1;
+                } $else {
+                    $var: uint64 after <- end;
+                    $if (braced) { after <- end + 1; }
+                    $var: bool found <- false;
+                    $var: uint64 k <- 0;
+                    $while (k < names.len() && !found) {
+                        $if (_text_span_equals(template, start, end, names[k])) {
+                            _text_put(&mut out, values[k]);
+                            found <- true;
+                        }
+                        k <- k + 1;
+                    }
+                    $if (!found) {
+                        $if (!lenient) { $ret Result[$list[uint8], TemplateFault]::Err(TemplateFault::MissingName); }
+                        $while (i < after) { out.push(template[i]); i <- i + 1; }
+                    }
+                    i <- after;
+                }
+            }
+        }
+    }
+    $ret Result[$list[uint8], TemplateFault]::Ok(out);
+}
+
+$fn: _text_digit(c: uint8) -> bool { $ret c >= '0' && c <= '9'; }
+
+# negative, zero or positive as a sorts before, with or after b; digit runs compare by numeric value,
+# and between equal values the run with fewer leading zeros comes first when nothing else differs
+$fn: text_natural_compare(a: str, b: str) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: int64 zeros <- 0;
+    $while (i < a.len() && j < b.len()) {
+        $if (_text_digit(a[i]) && _text_digit(b[j])) {
+            $var: uint64 si <- i;
+            $var: uint64 sj <- j;
+            $while (si < a.len() && a[si] == '0') { si <- si + 1; }
+            $while (sj < b.len() && b[sj] == '0') { sj <- sj + 1; }
+            $var: uint64 ei <- si;
+            $var: uint64 ej <- sj;
+            $while (ei < a.len() && _text_digit(a[ei])) { ei <- ei + 1; }
+            $while (ej < b.len() && _text_digit(b[ej])) { ej <- ej + 1; }
+            $if (ei - si != ej - sj) {
+                $if (ei - si < ej - sj) { $ret -1; }
+                $ret 1;
+            }
+            $var: uint64 k <- 0;
+            $while (si + k < ei) {
+                $if (a[si + k] != b[sj + k]) {
+                    $if (a[si + k] < b[sj + k]) { $ret -1; }
+                    $ret 1;
+                }
+                k <- k + 1;
+            }
+            $if (zeros == 0 && si - i != sj - j) {
+                zeros <- 1;
+                $if (si - i < sj - j) { zeros <- -1; }
+            }
+            i <- ei;
+            j <- ej;
+        } $else {
+            $if (a[i] != b[j]) {
+                $if (a[i] < b[j]) { $ret -1; }
+                $ret 1;
+            }
+            i <- i + 1;
+            j <- j + 1;
+        }
+    }
+    $if (i < a.len()) { $ret 1; }
+    $if (j < b.len()) { $ret -1; }
+    $ret zeros;
+}
+
+# a byte count with one rounded decimal in steps of 1000 (kB, MB) or 1024 (KiB, MiB)
+$fn: text_byte_size(count: uint64, binary: bool) -> $list[uint8] {
+    $var: uint64 step <- 1000;
+    $if (binary) { step <- 1024; }
+    $var: $list[uint8] out <- [];
+    $if (count < step) {
+        _text_put_number(&mut out, count);
+        _text_put(&mut out, " B");
+        $ret out;
+    }
+    $var: uint64 unit <- step;
+    $var: uint64 level <- 0;
+    $while (level < 5 && count / unit >= step) { unit <- unit * step; level <- level + 1; }
+    $var: uint64 whole <- count / unit;
+    $var: uint64 tenth <- ((count % unit) * 10 + unit / 2) / unit;
+    $if (tenth == 10) { tenth <- 0; whole <- whole + 1; }
+    $if (whole == step && level < 5) { whole <- 1; level <- level + 1; }
+    _text_put_number(&mut out, whole);
+    out.push('.');
+    _text_put_number(&mut out, tenth);
+    out.push(' ');
+    $var: str letters <- "kMGTPE";
+    $if (binary) { letters <- "KMGTPE"; }
+    out.push(letters[level]);
+    $if (binary) { out.push('i'); }
+    out.push('B');
+    $ret out;
+}
+
+# English ordinal form of a whole number
+$fn: text_ordinal(value: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    _text_put_number(&mut out, value);
+    $var: uint64 last <- value % 10;
+    $var: uint64 teen <- value % 100;
+    $var: str suffix <- "th";
+    $if (teen < 11 || teen > 13) {
+        $if (last == 1) { suffix <- "st"; }
+        $if (last == 2) { suffix <- "nd"; }
+        $if (last == 3) { suffix <- "rd"; }
+    }
+    _text_put(&mut out, suffix);
+    $ret out;
+}
