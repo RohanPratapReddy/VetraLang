@@ -1,0 +1,77 @@
+$lang: 6;
+# prefixes.vtra : stateless address mapping: IPv4 addresses inside an IPv6 prefix (RFC 6052) and the checksum neutral
+# exchange of IPv6 prefixes (RFC 6296). Addresses are sixteen and four octets in network order.
+
+$import: ./errors;
+$import: ./checksum;
+$import: ../transport/ip;
+
+$fn:"nat_prefix_length_ok"(uint64 bits) -> bool { $ret bits == 32 || bits == 40 || bits == 48 || bits == 56 || bits == 64 || bits == 96; }
+
+$fn:"nat_prefix_is_well_known"(&[uint8] prefix, uint64 bits) -> bool {
+    $var: uint64 i <- 4;
+    $if (bits != 96 || prefix[0] != 0 || prefix[1] != 0x64 || prefix[2] != 0xff || prefix[3] != 0x9b) { $ret false; }
+    $while (i < 12) { $if (prefix[i] != 0) { $ret false; } i += 1; }
+    $ret true;
+}
+
+# the sixteen octet address of an IPv4 address under the prefix; bits 64 to 71 stay zero. The well known prefix
+# carries only globally routable addresses.
+$fn:"nat_embed_four"(&[uint8] prefix, uint64 bits, &[uint8] four, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 at <- bits // 8;
+    $if (!nat_prefix_length_ok(bits) || prefix.len() != 16 || four.len() != 4 || out.len() != 16) { $ret ERR_NAT_INVALID_CONFIG; }
+    $if (bits == 96 && prefix[8] != 0) { $ret ERR_NAT_INVALID_CONFIG; }
+    $if (nat_prefix_is_well_known(prefix, bits) && !net_ip_is_global(four, 4)) { $ret ERR_NAT_TRANSLATION64_FAILED; }
+    $while (i < 16) { out[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < at) { out[i] <- prefix[i]; i += 1; }
+    $while (k < 4) {
+        $if (at == 8) { at += 1; }
+        out[at] <- four[k];
+        at += 1; k += 1;
+    }
+    $ret 0;
+}
+
+$fn:"nat_extract_four"(&[uint8] address, &[uint8] prefix, uint64 bits, &[uint8] four) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 at <- bits // 8;
+    $if (!nat_prefix_length_ok(bits) || prefix.len() != 16 || address.len() != 16 || four.len() != 4) { $ret ERR_NAT_INVALID_CONFIG; }
+    $while (i < at) { $if (address[i] != prefix[i]) { $ret ERR_NAT_TRANSLATION64_FAILED; } i += 1; }
+    $if (address[8] != 0) { $ret ERR_NAT_TRANSLATION64_FAILED; }
+    $while (k < 4) {
+        $if (at == 8) { at += 1; }
+        four[k] <- address[at];
+        at += 1; k += 1;
+    }
+    $ret 0;
+}
+
+# replaces the prefix from by the prefix to (both of bits length, 48 to 64 in steps of 16) and repairs the sum in one
+# word outside the prefix, so transport checksums stay valid. Used in both directions with the prefixes exchanged.
+$fn:"nat_exchange_prefix"(&[uint8] address, &[uint8] from, &[uint8] to, uint64 bits) -> int64 {
+    $var: uint64 n <- bits // 8;
+    $var: uint64 i <- 0;
+    $var: uint64 at <- 6;
+    $var: uint64 adjust <- 0;
+    $var: uint64 v <- 0;
+    $if ((bits != 48 && bits != 64) || address.len() != 16 || from.len() < n || to.len() < n) { $ret ERR_NAT_INVALID_CONFIG; }
+    $while (i < n) { $if (address[i] != from[i]) { $ret ERR_NAT_TRANSLATION64_FAILED; } i += 1; }
+    $if (bits == 64) {
+        at <- 8;
+        $while (at < 16 && nat_word(address, at) == 0xFFFF) { at += 2; }
+        $if (at >= 16) { $ret ERR_NAT_TRANSLATION64_FAILED; }
+    }
+    v <- nat_word(address, at);
+    $if (v == 0xFFFF) { $ret ERR_NAT_TRANSLATION64_FAILED; }
+    adjust <- nat_fold(nat_sum(from[0:n]) + (0xFFFF - nat_sum(to[0:n])));
+    v <- nat_fold(v + adjust);
+    $if (v == 0xFFFF) { v <- 0; }
+    nat_put_word(address, at, v);
+    i <- 0;
+    $while (i < n) { address[i] <- to[i]; i += 1; }
+    $ret 0;
+}

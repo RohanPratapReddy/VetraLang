@@ -1,0 +1,32 @@
+$lang: 6;
+# checksum.vtra : the ones complement checksum of internet headers: full computation and the incremental update of
+# RFC 1624 equation three, which changes a checksum for one replaced sixteen bit word without reading the packet.
+
+$fn:"nat_fold"(uint64 sum) -> uint64 {
+    $while (sum > 0xFFFF) { sum <- (sum & 0xFFFF) + (sum >&s 16); }
+    $ret sum;
+}
+
+$fn:"nat_word"(&[uint8] b, uint64 at) -> uint64 { $ret ((b[at] as uint64) <&s 8) | (b[at + 1] as uint64); }
+
+$fn:"nat_put_word"(&[uint8] b, uint64 at, uint64 v) {
+    b[at] <- ((v >&s 8) & 255) as uint8;
+    b[at + 1] <- (v & 255) as uint8;
+    $ret;
+}
+
+# the ones complement sum of the words of data, an odd last octet padded with zero
+$fn:"nat_sum"(&[uint8] data) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $while (i + 1 < data.len()) { s <- nat_fold(s + nat_word(data, i)); i += 2; }
+    $if (i < data.len()) { s <- nat_fold(s + ((data[i] as uint64) <&s 8)); }
+    $ret s;
+}
+
+$fn:"nat_checksum"(&[uint8] data) -> uint64 { $ret 0xFFFF - nat_sum(data); }
+
+# the checksum after the word old became new
+$fn:"nat_checksum_update"(uint64 checksum, uint64 old, uint64 new) -> uint64 {
+    $ret 0xFFFF - nat_fold((0xFFFF - checksum) + (0xFFFF - old) + new);
+}

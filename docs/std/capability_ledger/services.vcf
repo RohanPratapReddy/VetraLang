@@ -8,11 +8,12 @@
 # Dialect check of the newer stdlib files: method names used on lists, strings and dictionaries exist in the compiler prelude and shifts use the compiler operators; whole-file acceptance is unknown without compiling.
 # The per name crypto and testing rows that the structures owner filed under _base/algorithm are included in services_sources.vcf (all rows of those areas are accounted there).
 #
-# Resume list (in this order):
+# Resume list (build queue item services; in this order):
+# 0. docs/non-std/net: address_translation_engine (binding table with forward and reverse keys, connection tracking timeouts, port mapping messages, error message translation), then edge_ingress_library (audit existing parts first).
 # 1. brotli_codec, missing: write the stream decoder (RFC 7932: window bits, meta block headers, simple and complex prefix codes, block type and count codes, context modes and maps, distance codes, word transforms). The static dictionary of 122784 octets must be supplied by the caller and checked by length and digest; dictionary references fail closed without it. No encoder.
 # 2. network_authentication_ticket: stays missing until key distribution protocol support exists.
 # 3. Handed by the system owner, not yet built: property_list_codec (text form first), json_schema_validation (over the SerDoc tree), columnar_array_format, xml_tree_query (path language over xml_find_all), xml_transform, encoders for binary_document_codec, offset_table_buffer_codec builder, the sampling runner for benchmark_timing.
-# 4. Small protocol and format rows still missing: line_protocol_reader_writer (dot stuffing, reply lines), socks_proxy_protocol, baggage list for trace_context_propagation, console_grouping_and_tables, classified_system_message, stream_copy_archive, logging_configuration_file, form data parser for multipart_form, parameters for media_type_parse, suffix matching over a caller supplied list for public_suffix_rules.
+# 4. Small protocol and format rows still missing: baggage list for trace_context_propagation, console_grouping_and_tables, classified_system_message, stream_copy_archive, logging_configuration_file, form data parser for multipart_form, parameters for media_type_parse, suffix matching over a caller supplied list for public_suffix_rules.
 # 5. Larger missing rows: relational_catalog_metadata, relational_date_time_values, naming_directory_service, key_store_container, message_encryption_packets, signed_archive_verification, distributed_log_client, remote_procedure_streaming, datagram_multiplexed_transport, markup_document_view, styled_text_document_model, input_event_dispatch, list_selection_view_model, widget_decoration_painting, software_instrument_synthesis, embedded_ordered_key_store, disconnected_row_set, pluggable_login_flow, request_trace_hooks, web_authoring_extensions, documentation_example_testing, foreign_value_marshalling.
 # 6. Design rows (design_*): partial means only that some declared names are defined somewhere; each needs its bodies read and its missing names written. None was audited.
 # 7. Partial curated rows: see their notes.
@@ -21,14 +22,14 @@
 [meta]
 format = VCF/1
 owner = services
-rows = 976
+rows = 979
 status_closed = 26
 status_excluded = 7
 status_handed = 86
 status_missing = 188
 status_partial = 360
-status_present = 212
-status_written = 97
+status_present = 213
+status_written = 99
 
 [capabilities]
 # capability | package | name | signature | sources | status | file | notes
@@ -437,7 +438,7 @@ status_written = 97
 # area db
 @row: key_value_server_command_set | stdlib/db/core/wire | dbrs_command | (&[DbVal] args, &[uint8] out, &uint64 n) -> int64 | go:github.com/redis/go-redis/v9.ClusterClient.ACLDryRun;go:github.com/redis/go-redis/v9.Ring.ACLDryRun;go:github.com/redis/go-redis/v9.Client.ACLDryRun;go:github.com/redis/go-redis/v9.Tx.ACLDryRun | partial | stdlib/db/core/wire/resp.vtra | generic command transport; typed command helpers missing
 # area net
-@row: line_protocol_reader_writer |  |  |  | go:net/textproto.CanonicalMIMEHeaderKey;go:net/textproto.Reader.DotReader;go:net/textproto.MIMEHeader.Add;go:net/textproto.Pipeline.EndRequest | missing |  | area net
+@row: line_protocol_reader_writer | _base/vetra_net/mail_protocols | mp_smtp_quote_data | (&[uint8] d, &[uint8] out, &uint64 len) -> int64 | go:net/textproto.CanonicalMIMEHeaderKey;go:net/textproto.Reader.DotReader;go:net/textproto.MIMEHeader.Add;go:net/textproto.Pipeline.EndRequest | present | _base/vetra_net/mail_protocols/smtp.vtra | dot stuffing and numbered replies live in the mail protocols; not a separate module
 # area graphics
 @row: list_selection_view_model |  |  |  | java:javax.swing.AbstractButton.AccessibleAbstractButton.getSelectionEnd | missing |  | area graphics
 # area logging
@@ -475,7 +476,7 @@ status_written = 97
 # area compression
 @row: signed_archive_verification |  |  |  | java:java.util.jar.JarEntry.getCertificates | missing |  | area compression
 # area net
-@row: socks_proxy_protocol |  |  |  | go:golang.org/x/net/proxy.Auth;go:golang.org/x/net/proxy.PerHost.AddFromString;go:golang.org/x/net/http/httpproxy.Config.CGI;go:golang.org/x/net/http/httpproxy.Config | missing |  | area net
+@row: socks_proxy_protocol | stdlib/net/proxy_negotiation | socks_connect_request | (uint64 kind, &[uint8] address, uint64 port, &[uint8] out, &uint64 n) -> int64 | go:golang.org/x/net/proxy.Auth;go:golang.org/x/net/proxy.PerHost.AddFromString;go:golang.org/x/net/http/httpproxy.Config.CGI;go:golang.org/x/net/http/httpproxy.Config | written | stdlib/net/proxy_negotiation/socks.vtra | never compiled; connect command only
 # area audio
 @row: software_instrument_synthesis |  |  |  | java:javax.sound.midi.Instrument | missing |  | area audio
 # area compression
@@ -516,6 +517,10 @@ status_written = 97
 @row: persistent_key_value_file | stdlib/file/sqlite_hdf_five_binary | bf_dbm_open | (&KvFile s, str path, &[uint8] image, bool create) -> int64 | python:shelve;python:dbm | written | stdlib/file/sqlite_hdf_five_binary/key_value_file.vtra | never compiled
 @row: table_display | stdlib/devtools/terminal_ui/terminal/render | terminal_render_table_render | (&[uint8] spec, &[uint8] out, &uint64 len) -> int64 | python:tabulate | written | stdlib/devtools/terminal_ui/terminal/render/table.vtra | never compiled
 @row: interactive_prompt | stdlib/devtools/cli | cli_prompt_confirm | (str question, &uint64 answer) -> int64 | python:inquirer | written | stdlib/devtools/cli/prompts.vtra | never compiled
+# area net
+@row: address_translation_primitives | stdlib/net/address_translation | nat_rewrite_four | (&[uint8] packet, uint64 side, &[uint8] address, uint64 port) -> int64 | document:lib-net-nat-library | written | stdlib/net/address_translation/rewrite.vtra | never compiled; checksums, prefix mappings, port allocation, packet rewrite
+@row: address_translation_engine |  |  |  | document:lib-net-nat-library | missing |  | binding table, connection tracking, port mapping protocol, error message translation, state machine (design sections 3, 5, 7, 8.4, 9 to 12)
+@row: edge_ingress_library |  |  |  | document:lib-net-edge-library | missing |  | docs/non-std/net edge design: load balancing, gateway, rate limiting, cache, firewall; parts exist in net transport and backend service and must be reused; not audited
 # area design backend
 @row: design_backend_api_api_schema | _base/algorithm/core |  |  | document:std-backend-api-library#1 | partial | _base/algorithm/core/core.vtra | 1 of 17 declared names have a definition somewhere in the library (by name only)
 @row: design_backend_api_api_rest | _base/generics |  |  | document:std-backend-api-library#2 | partial | _base/generics/higher_order_decorators.vtra | 4 of 17 declared names have a definition somewhere in the library (by name only)
@@ -557,7 +562,7 @@ status_written = 97
 @row: design_backend_workers_workers_queue_canvas | _base/errors |  |  | document:std-backend-workers-library#3 | partial | _base/errors/errors.vtra | 3 of 11 declared names have a definition somewhere in the library (by name only)
 @row: design_backend_workers_worker_pool | _base/routines |  |  | document:std-backend-workers-library#4 | partial | _base/routines/routines_ext.vtra | 2 of 14 declared names have a definition somewhere in the library (by name only)
 @row: design_backend_workers_workers_workflow | _base/routines |  |  | document:std-backend-workers-library#5 | partial | _base/routines/async_context.vtra | 7 of 24 declared names have a definition somewhere in the library (by name only)
-@row: design_backend_workers_workers_cron | _base/errors |  |  | document:std-backend-workers-library#6 | partial | _base/errors/errors.vtra | 8 of 18 declared names have a definition somewhere in the library (by name only)
+@row: design_backend_workers_workers_cron | _base/errors |  |  | document:std-backend-workers-library#6 | partial | _base/errors/errors.vtra | 9 of 18 declared names have a definition somewhere in the library (by name only)
 @row: design_backend_workers_workers_outbox |  |  |  | document:std-backend-workers-library#7 | missing |  | 0 of 9 declared names have a definition somewhere in the library (by name only)
 @row: design_backend_workers_singleflightcache_bm_search_email_templates | _base/container/ds/ecosystem |  |  | document:std-backend-workers-library#8 | partial | _base/container/ds/ecosystem/java_ecosystem.vtra | 10 of 38 declared names have a definition somewhere in the library (by name only)
 @row: design_backend_workers_workerserror |  |  |  | document:std-backend-workers-library#9 | missing |  | 0 of 3 declared names have a definition somewhere in the library (by name only)
@@ -841,7 +846,7 @@ status_written = 97
 @row: design_file_sqlite_hdf_binary_datatypes_filters_links_swmr_vds |  |  |  | document:std-file-sqlite-hdf5-binary-library#6 | missing |  | 0 of 5 declared names have a definition somewhere in the library (by name only)
 @row: design_file_sqlite_hdf_binary_end_to_end_worked_examples |  |  |  | document:std-file-sqlite-hdf5-binary-library#8 | missing |  | 0 of 5 declared names have a definition somewhere in the library (by name only)
 @row: design_file_sqlite_hdf_binary_binarystoreerror |  |  |  | document:std-file-sqlite-hdf5-binary-library#9 | missing |  | 0 of 1 declared names have a definition somewhere in the library (by name only)
-@row: design_file_text_markdown_text_files | _base/container/string |  |  | document:std-file-text-markdown-library#2 | partial | _base/container/string/text_methods.vtra | 14 of 55 declared names have a definition somewhere in the library (by name only)
+@row: design_file_text_markdown_text_files | _base/container/string |  |  | document:std-file-text-markdown-library#2 | partial | _base/container/string/text_methods.vtra | 15 of 55 declared names have a definition somewhere in the library (by name only)
 @row: design_file_text_markdown_log_tailer_log_line_parsers | _base/container/ds/adaptor |  |  | document:std-file-text-markdown-library#3 | partial | _base/container/ds/adaptor/stack_queue.vtra | 1 of 23 declared names have a definition somewhere in the library (by name only)
 @row: design_file_text_markdown_commonmark_gfm_markdown | _base/errors |  |  | document:std-file-text-markdown-library#4 | partial | _base/errors/errors.vtra | 7 of 54 declared names have a definition somewhere in the library (by name only)
 @row: design_file_text_markdown_algorithms_output_formats_patch_merge | _base/container/ds/ecosystem |  |  | document:std-file-text-markdown-library#5 | partial | _base/container/ds/ecosystem/python_ecosystem.vtra | 4 of 43 declared names have a definition somewhere in the library (by name only)
@@ -964,7 +969,7 @@ status_written = 97
 @row: design_deep_learning_dl_training_mactf_rl |  |  |  | document:std-deep-learning-library#72 | missing |  | 0 of 6 declared names have a definition somewhere in the library (by name only)
 @row: design_deep_learning_t_t |  |  |  | document:std-deep-learning-library#73 | missing |  | 0 of 4 declared names have a definition somewhere in the library (by name only)
 @row: design_deep_learning_sandbox_cli_http_api_sdk | _base/container/ds/adaptor |  |  | document:std-deep-learning-library#74 | partial | _base/container/ds/adaptor/ring_deque.vtra | 1 of 5 declared names have a definition somewhere in the library (by name only)
-@row: design_deep_learning_translated_vetra_module_symbol_implementations | _base/container/math/complex |  |  | document:std-deep-learning-library#76 | partial | _base/container/math/complex/complex.vtra | 374 of 3875 declared names have a definition somewhere in the library (by name only)
+@row: design_deep_learning_translated_vetra_module_symbol_implementations | _base/container/math/complex |  |  | document:std-deep-learning-library#76 | partial | _base/container/math/complex/complex.vtra | 375 of 3875 declared names have a definition somewhere in the library (by name only)
 @row: design_deep_learning_worked_examples_test_bench_suites |  |  |  | document:std-deep-learning-library#77,114 | missing |  | 0 of 4 declared names have a definition somewhere in the library (by name only)
 @row: design_deep_learning_indexing_succinct_vmem_layer_store | _base/algorithm/core |  |  | document:std-deep-learning-library#81 | partial | _base/algorithm/core/core.vtra | 1 of 10 declared names have a definition somewhere in the library (by name only)
 @row: design_deep_learning_airllmvmemringarena | _base/algorithm/core |  |  | document:std-deep-learning-library#82 | partial | _base/algorithm/core/core.vtra | 1 of 9 declared names have a definition somewhere in the library (by name only)
@@ -983,7 +988,7 @@ status_written = 97
 @row: design_deep_learning_attention_text_vision_decoder_models | _base/container/ds/ecosystem |  |  | document:std-deep-learning-library#98 | partial | _base/container/ds/ecosystem/cpp_systems_containers.vtra | 42 of 386 declared names have a definition somewhere in the library (by name only)
 @row: design_deep_learning_pipeline_inference | _base/container/ds/assoc_flat |  |  | document:std-deep-learning-library#99 | partial | _base/container/ds/assoc_flat/pseudo_views.vtra | 35 of 330 declared names have a definition somewhere in the library (by name only)
 @row: design_deep_learning_policy_serving_adaptive_temperature_routing | _base/algorithm/core |  |  | document:std-deep-learning-library#100 | partial | _base/algorithm/core/core.vtra | 1 of 4 declared names have a definition somewhere in the library (by name only)
-@row: design_deep_learning_all_core_mactf_python_files | _base/errors |  |  | document:std-deep-learning-library#101 | partial | _base/errors/errors.vtra | 176 of 1465 declared names have a definition somewhere in the library (by name only)
+@row: design_deep_learning_all_core_mactf_python_files | _base/errors |  |  | document:std-deep-learning-library#101 | partial | _base/errors/errors.vtra | 177 of 1465 declared names have a definition somewhere in the library (by name only)
 @row: design_deep_learning_vetra_s_native_pipeline_containers |  |  |  | document:std-deep-learning-library#106 | missing |  | 0 of 3 declared names have a definition somewhere in the library (by name only)
 @row: design_deep_learning_dl_pipeline_utils | _base/generics |  |  | document:std-deep-learning-library#107 | partial | _base/generics/generics_ext.vtra | 6 of 44 declared names have a definition somewhere in the library (by name only)
 @row: design_deep_learning_dl_pipeline_utils_permissions_moe |  |  |  | document:std-deep-learning-library#108 | missing |  | 0 of 8 declared names have a definition somewhere in the library (by name only)

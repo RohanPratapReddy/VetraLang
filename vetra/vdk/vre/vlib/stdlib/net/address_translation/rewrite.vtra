@@ -1,0 +1,63 @@
+$lang: 6;
+# rewrite.vtra : replaces one endpoint of an IPv4 packet in place and keeps the checksums right (design document
+# section 6.1): stream (6), datagram (17) and echo messages of the control protocol (1, where the identifier is the
+# port). Error messages of the control protocol, other protocols and later fragments are refused: forwarding them
+# untranslated would show internal addresses.
+
+$import: ./errors;
+$import: ./checksum;
+
+$const: uint64 NAT_SOURCE <- 0;
+$const: uint64 NAT_DESTINATION <- 1;
+
+$fn:"nat_rewrite_four"(&[uint8] packet, uint64 side, &[uint8] address, uint64 port) -> int64 {
+    $var: uint64 header <- 0;
+    $var: uint64 total <- 0;
+    $var: uint64 protocol <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 port_at <- 0;
+    $var: uint64 sum_at <- 0;
+    $var: uint64 need <- 0;
+    $var: uint64 header_sum <- 0;
+    $var: uint64 sum <- 0;
+    $var: uint64 old <- 0;
+    $var: uint64 new <- 0;
+    $var: uint64 i <- 0;
+    $var: bool pseudo <- true;
+    $if (side > NAT_DESTINATION || address.len() != 4 || port > 65535) { $ret ERR_NAT_INVALID_CONFIG; }
+    $if (packet.len() < 20 || (packet[0] >&s 4) != 4) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+    header <- ((packet[0] & 15) as uint64) * 4;
+    total <- nat_word(packet, 2);
+    $if (header < 20 || total < header || total > packet.len()) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+    $if (nat_sum(packet[0:header]) != 0xFFFF) { $ret ERR_NAT_CHECKSUM_INVALID; }
+    $if ((nat_word(packet, 6) & 0x1FFF) != 0) { $ret ERR_NAT_FRAGMENT_REASSEMBLY_FAILED; }
+    protocol <- packet[9] as uint64;
+    $if (protocol == 6) { need <- 20; port_at <- header + side * 2; sum_at <- header + 16; }
+    $else $if (protocol == 17) { need <- 8; port_at <- header + side * 2; sum_at <- header + 6; }
+    $else $if (protocol == 1) { need <- 8; port_at <- header + 4; sum_at <- header + 2; pseudo <- false; }
+    $else { $ret ERR_NAT_UNSUPPORTED_PROTOCOL; }
+    $if (total - header < need) { $ret ERR_NAT_MALFORMED_PACKET_HEADER; }
+    $if (protocol == 1 && packet[header] != 0 && packet[header] != 8) { $ret ERR_NAT_NOT_SUPPORTED; }
+    at <- 12 + side * 4;
+    header_sum <- nat_word(packet, 10);
+    sum <- nat_word(packet, sum_at);
+    $while (i < 4) {
+        old <- nat_word(packet, at + i);
+        new <- nat_word(address, i);
+        header_sum <- nat_checksum_update(header_sum, old, new);
+        $if (pseudo) { sum <- nat_checksum_update(sum, old, new); }
+        nat_put_word(packet, at + i, new);
+        i += 2;
+    }
+    old <- nat_word(packet, port_at);
+    sum <- nat_checksum_update(sum, old, port);
+    nat_put_word(packet, port_at, port);
+    nat_put_word(packet, 10, header_sum);
+    # a datagram checksum of zero means none was computed and stays; a computed zero is sent as all ones
+    $if (protocol == 17) {
+        $if (nat_word(packet, sum_at) == 0) { $ret 0; }
+        $if (sum == 0) { sum <- 0xFFFF; }
+    }
+    nat_put_word(packet, sum_at, sum);
+    $ret 0;
+}

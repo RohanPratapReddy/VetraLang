@@ -1,0 +1,97 @@
+$lang: 6;
+# socks.vtra : the messages of the version five proxy protocol (RFC 1928) with user name and password sign in
+# (RFC 1929). Messages are built and read here; the caller moves the bytes. Sign in sends the password in the clear,
+# so use it only on a protected path. Only the connect command is built.
+#   Status: 0 ok, SOCKS_NEED_MORE when the reply is not complete yet, otherwise one of the codes below.
+
+$const: int64 SOCKS_NEED_MORE <- 1;
+$const: int64 ERR_SOCKS_FORMAT <- 7940;
+$const: int64 ERR_SOCKS_SPACE <- 7941;
+$const: int64 ERR_SOCKS_METHOD <- 7942;
+$const: int64 ERR_SOCKS_SIGN_IN <- 7943;
+$const: int64 ERR_SOCKS_REFUSED <- 7944;
+
+$const: uint64 SOCKS_NO_SIGN_IN <- 0;
+$const: uint64 SOCKS_NAME_PASSWORD <- 2;
+$const: uint64 SOCKS_FOUR <- 1;
+$const: uint64 SOCKS_NAME <- 3;
+$const: uint64 SOCKS_SIX <- 4;
+
+# offers exactly one method, so the proxy cannot choose a weaker one
+$fn:"socks_greeting"(uint64 method, &[uint8] out, &uint64 n) -> int64 {
+    *n <- 0;
+    $if (method != SOCKS_NO_SIGN_IN && method != SOCKS_NAME_PASSWORD) { $ret ERR_SOCKS_METHOD; }
+    $if (out.len() < 3) { $ret ERR_SOCKS_SPACE; }
+    out[0] <- 5; out[1] <- 1; out[2] <- method as uint8;
+    *n <- 3;
+    $ret 0;
+}
+
+$fn:"socks_method_reply"(&[uint8] data, uint64 offered) -> int64 {
+    $if (data.len() < 2) { $ret SOCKS_NEED_MORE; }
+    $if (data[0] != 5) { $ret ERR_SOCKS_FORMAT; }
+    $if (data[1] as uint64 != offered) { $ret ERR_SOCKS_METHOD; }
+    $ret 0;
+}
+
+$fn:"socks_sign_in"(&[uint8] user, &[uint8] password, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    *n <- 0;
+    $if (user.len() == 0 || user.len() > 255 || password.len() == 0 || password.len() > 255) { $ret ERR_SOCKS_FORMAT; }
+    $if (out.len() < 3 + user.len() + password.len()) { $ret ERR_SOCKS_SPACE; }
+    out[0] <- 1; out[1] <- user.len() as uint8; w <- 2;
+    $while (i < user.len()) { out[w] <- user[i]; w += 1; i += 1; }
+    out[w] <- password.len() as uint8; w += 1; i <- 0;
+    $while (i < password.len()) { out[w] <- password[i]; w += 1; i += 1; }
+    *n <- w;
+    $ret 0;
+}
+
+$fn:"socks_sign_in_reply"(&[uint8] data) -> int64 {
+    $if (data.len() < 2) { $ret SOCKS_NEED_MORE; }
+    $if (data[0] != 1) { $ret ERR_SOCKS_FORMAT; }
+    $if (data[1] != 0) { $ret ERR_SOCKS_SIGN_IN; }
+    $ret 0;
+}
+
+# address: four octets, sixteen octets, or the bytes of a host name that the proxy resolves
+$fn:"socks_connect_request"(uint64 kind, &[uint8] address, uint64 port, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 4;
+    *n <- 0;
+    $if (port == 0 || port > 65535) { $ret ERR_SOCKS_FORMAT; }
+    $if ((kind == SOCKS_FOUR && address.len() != 4) || (kind == SOCKS_SIX && address.len() != 16)) { $ret ERR_SOCKS_FORMAT; }
+    $if (kind == SOCKS_NAME && (address.len() == 0 || address.len() > 255)) { $ret ERR_SOCKS_FORMAT; }
+    $if (kind != SOCKS_FOUR && kind != SOCKS_SIX && kind != SOCKS_NAME) { $ret ERR_SOCKS_FORMAT; }
+    $if (out.len() < address.len() + 7) { $ret ERR_SOCKS_SPACE; }
+    out[0] <- 5; out[1] <- 1; out[2] <- 0; out[3] <- kind as uint8;
+    $if (kind == SOCKS_NAME) { out[w] <- address.len() as uint8; w += 1; }
+    $while (i < address.len()) { out[w] <- address[i]; w += 1; i += 1; }
+    out[w] <- ((port >&s 8) & 255) as uint8; out[w + 1] <- (port & 255) as uint8;
+    *n <- w + 2;
+    $ret 0;
+}
+
+# reads the reply to a request. *used is its length: bytes after it already belong to the tunnel. *reason is the reply
+# code of the proxy; the bound address is data[*at : *at + *length].
+$fn:"socks_connect_reply"(&[uint8] data, &uint64 used, &uint64 reason, &uint64 kind, &uint64 at, &uint64 length, &uint64 port) -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 start <- 4;
+    *used <- 0;
+    $if (data.len() < 5) { $ret SOCKS_NEED_MORE; }
+    $if (data[0] != 5 || data[2] != 0) { $ret ERR_SOCKS_FORMAT; }
+    *reason <- data[1] as uint64;
+    *kind <- data[3] as uint64;
+    $if (*kind == SOCKS_FOUR) { n <- 4; }
+    $else $if (*kind == SOCKS_SIX) { n <- 16; }
+    $else $if (*kind == SOCKS_NAME) { n <- data[4] as uint64; start <- 5; }
+    $else { $ret ERR_SOCKS_FORMAT; }
+    $if (data.len() < start + n + 2) { $ret SOCKS_NEED_MORE; }
+    *at <- start;
+    *length <- n;
+    *port <- ((data[start + n] as uint64) <&s 8) | (data[start + n + 1] as uint64);
+    *used <- start + n + 2;
+    $if (*reason != 0) { $ret ERR_SOCKS_REFUSED; }
+    $ret 0;
+}

@@ -1,0 +1,89 @@
+$lang: 6;
+# ports.vtra : the ports of one external address and protocol as a bit set, with the allocation rules of the design
+# document section 4.2. Randomness is handed in by the caller from a secure source: it decides which port is tried
+# first, so predictable values make mapped ports predictable.
+
+$import: ./errors;
+
+$struct:NatPorts {
+    Arr[uint64:1024] taken;
+    uint64 low;
+    uint64 high;
+    uint64 used;
+}
+
+$fn:"nat_ports_init"(&NatPorts p, uint64 low, uint64 high) -> int64 {
+    $var: uint64 i <- 0;
+    $if (low == 0 || low > high || high > 65535) { $ret ERR_NAT_INVALID_CONFIG; }
+    $while (i < 1024) { p.taken[i] <- 0; i += 1; }
+    p.low <- low; p.high <- high; p.used <- 0;
+    $ret 0;
+}
+
+$fn:"nat_port_is_taken"(&NatPorts p, uint64 port) -> bool { $ret ((p.taken[port // 64] >&s (port % 64)) & 1) == 1; }
+
+# takes one given port
+$fn:"nat_port_claim"(&NatPorts p, uint64 port) -> int64 {
+    $if (port < p.low || port > p.high) { $ret ERR_NAT_INVALID_CONFIG; }
+    $if (nat_port_is_taken(p, port)) { $ret ERR_NAT_BINDING_COLLISION; }
+    p.taken[port // 64] <- p.taken[port // 64] | (1 <&s (port % 64));
+    p.used += 1;
+    $ret 0;
+}
+
+$fn:"nat_port_release"(&NatPorts p, uint64 port) -> bool {
+    $if (port > 65535 || !nat_port_is_taken(p, port)) { $ret false; }
+    p.taken[port // 64] <- p.taken[port // 64] ^ (1 <&s (port % 64));
+    p.used -= 1;
+    $ret true;
+}
+
+# scans [low, high] once from a random start; step two keeps the parity of the start
+$fn:"nat_port_scan"(&NatPorts p, uint64 low, uint64 high, uint64 random, uint64 step, uint64 parity, &uint64 port) -> bool {
+    $var: uint64 first <- low;
+    $var: uint64 count <- 0;
+    $var: uint64 offset <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 candidate <- 0;
+    $if (step == 2 && first % 2 != parity) { first += 1; }
+    $if (first > high) { $ret false; }
+    count <- (high - first) // step + 1;
+    offset <- random % count;
+    $while (i < count) {
+        candidate <- first + ((offset + i) % count) * step;
+        $if (nat_port_claim(p, candidate) == 0) { *port <- candidate; $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"nat_port_random"(&NatPorts p, uint64 random, &uint64 port) -> int64 {
+    $if (nat_port_scan(p, p.low, p.high, random, 1, 0, port)) { $ret 0; }
+    $ret ERR_NAT_PORT_EXHAUSTED;
+}
+
+# the internal port when free; otherwise a random one of the same parity and the same side of 1024 (RFC 4787 REQ-3
+# and REQ-4)
+$fn:"nat_port_preserving"(&NatPorts p, uint64 internal, uint64 random, &uint64 port) -> int64 {
+    $var: uint64 low <- p.low;
+    $var: uint64 high <- p.high;
+    $if (internal > 65535) { $ret ERR_NAT_INVALID_CONFIG; }
+    $if (nat_port_claim(p, internal) == 0) { *port <- internal; $ret 0; }
+    $if (internal < 1024) { $if (high > 1023) { high <- 1023; } }
+    $else { $if (low < 1024) { low <- 1024; } }
+    $if (low <= high && nat_port_scan(p, low, high, random, 2, internal % 2, port)) { $ret 0; }
+    $ret ERR_NAT_PORT_EXHAUSTED;
+}
+
+# the fixed block of a subscriber: external address number and port range (RFC 7422)
+$fn:"nat_port_block"(uint64 subscriber, uint64 addresses, uint64 low, uint64 high, uint64 size, &uint64 address, &uint64 first, &uint64 last) -> int64 {
+    $var: uint64 blocks <- 0;
+    $if (size == 0 || low > high || high > 65535 || addresses == 0) { $ret ERR_NAT_INVALID_CONFIG; }
+    blocks <- (high - low + 1) // size;
+    $if (blocks == 0) { $ret ERR_NAT_INVALID_CONFIG; }
+    $if (subscriber // blocks >= addresses) { $ret ERR_NAT_PORT_BLOCK_QUOTA_EXCEEDED; }
+    *address <- subscriber // blocks;
+    *first <- low + (subscriber % blocks) * size;
+    *last <- *first + size - 1;
+    $ret 0;
+}
