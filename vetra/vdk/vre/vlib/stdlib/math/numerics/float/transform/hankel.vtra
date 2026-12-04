@@ -45,7 +45,7 @@ $fn:"tr_fhtcoeff"(int64 n, float64 dln, float64 mu, float64 offset, float64 bias
 }
 $fn:"tr_fhtq"(&[float64] a, int64 n, bool inverse, &[float64] out) -> int64 {
     $var: int64 i <- 0; $var: int64 st <- 0;
-    $while (i < n) { fh_wr[i] <- a[i]; fh_wi[i] <- 0.0; i <- i + 1; }
+    $while (i < n) { fh_wr[i] <- a[i as uint64]; fh_wi[i] <- 0.0; i <- i + 1; }
     st <- tr_fft_core(fh_wr[0:n], fh_wi[0:n], n, false); $if (st != ADV_OK) { $ret st; }
     i <- 0;
     $while (i <= n // 2) {
@@ -59,33 +59,33 @@ $fn:"tr_fhtq"(&[float64] a, int64 n, bool inverse, &[float64] out) -> int64 {
         i <- i + 1;
     }
     st <- tr_irfft(fh_wr[0:n], fh_wi[0:n], n, fh_ta[0:n]); $if (st != ADV_OK) { $ret st; }
-    i <- 0; $while (i < n) { out[i] <- fh_ta[n - 1 - i]; i <- i + 1; }
+    i <- 0; $while (i < n) { out[i as uint64] <- fh_ta[n - 1 - i]; i <- i + 1; }
     $ret ADV_OK;
 }
 $fn:"tr_fht_check"(&[float64] a, int64 n, float64 dln, float64 mu, float64 offset, float64 bias, &[float64] out) -> int64 {
-    $if (n < 2 || n > 4096 || (n & (n - 1)) != 0 || a.len() < n || out.len() < n) { $ret ADV_E_LENGTH; }
+    $if (n < 2 || n > 4096 || (n & (n - 1)) != 0 || (a.len() as int64) < n || (out.len() as int64) < n) { $ret ADV_E_LENGTH; }
     $if (num_isnan(dln) || num_isinf(dln) || dln <= 0.0 || num_isnan(mu) || num_isinf(mu) || num_isnan(offset) || num_isinf(offset) || num_isnan(bias) || num_isinf(bias)) { $ret ADV_E_ARGUMENT; }
     $ret ADV_OK;
 }
 # forward transform of the samples a (length n) into out (length n)
 $fn:"tr_fht"(&[float64] a, float64 dln, float64 mu, float64 offset, float64 bias, &[float64] out) -> int64 {
-    $var: int64 n <- a.len(); $var: int64 st <- tr_fht_check(a, n, dln, mu, offset, bias, out); $var: int64 j <- 0; $var: float64 jc <- ((n - 1) as float64) / 2.0;
+    $var: int64 n <- a.len() as int64; $var: int64 st <- tr_fht_check(a, n, dln, mu, offset, bias, out); $var: int64 j <- 0; $var: float64 jc <- ((n - 1) as float64) / 2.0;
     $if (st != ADV_OK) { $ret st; }
-    $if (bias != 0.0) { $while (j < n) { fh_tb[j] <- a[j] * num_exp(0.0 - bias * ((j as float64) - jc) * dln); j <- j + 1; } }
-    $else { $while (j < n) { fh_tb[j] <- a[j]; j <- j + 1; } }
+    $if (bias != 0.0) { $while (j < n) { fh_tb[j] <- a[j as uint64] * num_exp(0.0 - bias * ((j as float64) - jc) * dln); j <- j + 1; } }
+    $else { $while (j < n) { fh_tb[j] <- a[j as uint64]; j <- j + 1; } }
     st <- tr_fhtcoeff(n, dln, mu, offset, bias); $if (st != ADV_OK) { $ret st; }
     st <- tr_fhtq(fh_tb[0:n], n, false, out); $if (st != ADV_OK) { $ret st; }
-    $if (bias != 0.0) { j <- 0; $while (j < n) { out[j] <- out[j] * num_exp(0.0 - bias * (((j as float64) - jc) * dln + offset)); j <- j + 1; } }
+    $if (bias != 0.0) { j <- 0; $while (j < n) { out[j as uint64] <- out[j as uint64] * num_exp(0.0 - bias * (((j as float64) - jc) * dln + offset)); j <- j + 1; } }
     $ret ADV_OK;
 }
 $fn:"tr_ifht"(&[float64] big_a, float64 dln, float64 mu, float64 offset, float64 bias, &[float64] out) -> int64 {
-    $var: int64 n <- big_a.len(); $var: int64 st <- tr_fht_check(big_a, n, dln, mu, offset, bias, out); $var: int64 j <- 0; $var: float64 jc <- ((n - 1) as float64) / 2.0;
+    $var: int64 n <- big_a.len() as int64; $var: int64 st <- tr_fht_check(big_a, n, dln, mu, offset, bias, out); $var: int64 j <- 0; $var: float64 jc <- ((n - 1) as float64) / 2.0;
     $if (st != ADV_OK) { $ret st; }
-    $if (bias != 0.0) { $while (j < n) { fh_tb[j] <- big_a[j] * num_exp(bias * (((j as float64) - jc) * dln + offset)); j <- j + 1; } }
-    $else { $while (j < n) { fh_tb[j] <- big_a[j]; j <- j + 1; } }
+    $if (bias != 0.0) { $while (j < n) { fh_tb[j] <- big_a[j as uint64] * num_exp(bias * (((j as float64) - jc) * dln + offset)); j <- j + 1; } }
+    $else { $while (j < n) { fh_tb[j] <- big_a[j as uint64]; j <- j + 1; } }
     st <- tr_fhtcoeff(n, dln, mu, offset, bias); $if (st != ADV_OK) { $ret st; }
     st <- tr_fhtq(fh_tb[0:n], n, true, out); $if (st != ADV_OK) { $ret st; }
-    $if (bias != 0.0) { j <- 0; $while (j < n) { out[j] <- out[j] / num_exp(0.0 - bias * ((j as float64) - jc) * dln); j <- j + 1; } }
+    $if (bias != 0.0) { j <- 0; $while (j < n) { out[j as uint64] <- out[j as uint64] / num_exp(0.0 - bias * ((j as float64) - jc) * dln); j <- j + 1; } }
     $ret ADV_OK;
 }
 # the offset closest to `initial` that makes the last kernel coefficient real (low ringing)
