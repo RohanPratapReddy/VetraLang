@@ -66,7 +66,18 @@ $fn: mod_in(ptr cx, int64 m, ptr part, int64 pl) -> bool {
 # the ownership rules for containers hold for program sources and, although they lie in the toolchain tree, for the cryptographic libraries (a second name
 # for the storage of a list made key material change under its owner)
 $fn: own_strict(ptr cx) -> bool {
-    $ret rd(cx, P_MOD) != rd(cx, P_PRELUDE) && (rd(cx, C_FLAGS) & F_SEED) == 0 && (!mod_trusted(cx, rd(cx, P_MOD)) || mod_in(cx, rd(cx, P_MOD), "/vlib/stdlib/crypto/", 20) || mod_in(cx, rd(cx, P_MOD), "/vlib/_base/crypto/", 19));
+    $var: int64 m <- rd(cx, P_MOD);
+    $ret m != rd(cx, P_PRELUDE) && (rd(cx, C_FLAGS) & F_SEED) == 0 && (!mod_trusted(cx, m) || mod_crypto(cx, m));
+}
+$fn: mod_crypto(ptr cx, int64 m) -> bool {
+    $if (m < 0 || m >= rd(cx, M_COUNT)) { $ret false; }
+    $var: int64 known <- rd(mod_flags(cx), m * 8);
+    $if ((known & 4) != 0) { $ret (known & 8) != 0; }
+    $var: bool c <- mod_in(cx, m, "/vlib/stdlib/crypto/", 20) || mod_in(cx, m, "/vlib/_base/crypto/", 19);
+    known <- known | 4;
+    $if (c) { known <- known | 8; }
+    wr(mod_flags(cx), m * 8, known);
+    $ret c;
 }
 # a container that owns growable storage: a second name for it would see that storage released by growth through the first
 $fn: own_is_container(ptr cx, int64 t) -> bool { $ret own_holds_container(cx, t, 0); }

@@ -1360,7 +1360,7 @@ $const: int64 Y_LOC_COUNT <- 1320;
 $const: int64 Y_STR_BASE <- 1328;
 $const: int64 Y_STR_LEN <- 1336;
 $const: int64 Y_STR_CAP <- 1344;
-$const: int64 MAX_FNS <- 65536;
+$const: int64 MAX_FNS <- 1048576;
 $const: int64 MAX_CONSTS <- 1048576;
 $const: int64 MAX_LOCALS <- 4096;
 $const: int64 MAX_SLOTS <- 65536;
@@ -1402,7 +1402,7 @@ $const: int64 RELOC_GLOBAL <- 4294967296;
 $const: int64 RELOC_FN <- 8589934592;
 $const: int64 RELOC_DATA <- 17179869184;
 $const: int64 RELOC_LATE <- 34359738368;
-$const: int64 LATE_MAX <- 4096;
+$const: int64 LATE_MAX <- 1048576;
 $const: int64 LATE_REC <- 56;
 $const: int64 LOC_REC <- 64;
 # 1 for a variable declared "&[T]"
@@ -1419,10 +1419,12 @@ $fn: sym_init(ptr cx) -> void {
     wr(cx, Y_STR_BASE, arena_alloc(cx, rd(cx, Y_STR_CAP)) as int64);
 }
 $fn: fn_rec(ptr cx, int64 i) -> ptr { $ret (rd(cx, Y_FN_TABLE) + i * FN_REC) as ptr; }
+# empties the records in use (the ones beyond the count were never written), before a module's own table is built
+$fn: fn_table_clear(ptr cx) -> void { mem_zero(rd(cx, Y_FN_TABLE) as ptr, rd(cx, Y_FN_COUNT) * FN_REC); }
 # exact lookup inside one module
 # the lookup index of the function table: 0 number of records indexed, then FN_BUCKETS chain heads (record + 1), then the next link of every record.
 # Records are added at the end and keep their name and module; a table that shrank is indexed again
-$const: int64 FN_BUCKETS <- 16384;
+$const: int64 FN_BUCKETS <- 262144;
 $fn: fn_index(ptr cx) -> ptr {
     $if (rd(cx, C_FNIDX) == 0) { wr(cx, C_FNIDX, perm_alloc(cx, (1 + FN_BUCKETS + MAX_FNS) * 8) as int64); }
     $var: ptr x <- rd(cx, C_FNIDX) as ptr;
@@ -1770,6 +1772,7 @@ $fn: mod_init(ptr cx) -> void {
     wr(cx, C_IMPIDX, arena_alloc(cx, 8 + MAX_MODULES * 16 + MAX_IMPORTS * 8) as int64);
     wr(cx, M_ORDER, arena_alloc(cx, MAX_MODULES * 8) as int64);
     wr(cx, M_COUNT, 0); wr(cx, M_NIMPORTS, 0); wr(cx, M_NORDER, 0);
+    wr(cx, 1496, 0);
 }
 
 # makes module i the current source: the lexer reads it and diagnostics name it
@@ -1846,13 +1849,25 @@ $fn: trust_root_set(ptr cx, ptr prelude) -> void {
     store_u8(r + keep, 0);
     wr(cx, C_TRUSTROOT, r as int64);
 }
+# what is known of each module's path, so that it is compared once: 1 the trust answer is known, 2 trusted, 4 the crypto answer is known, 8 crypto
+$const: int64 C_MFLAGS <- 1496;
+$fn: mod_flags(ptr cx) -> ptr {
+    $if (rd(cx, C_MFLAGS) == 0) { wr(cx, C_MFLAGS, perm_alloc(cx, MAX_MODULES * 8) as int64); }
+    $ret rd(cx, C_MFLAGS) as ptr;
+}
 $fn: mod_trusted(ptr cx, int64 m) -> bool {
     $var: ptr r <- rd(cx, C_TRUSTROOT) as ptr;
     $if (r as int64 == 0 || m < 0 || m >= rd(cx, M_COUNT) || rd(cx, C_MCAN) == 0) { $ret false; }
+    $var: int64 known <- rd(mod_flags(cx), m * 8);
+    $if ((known & 1) != 0) { $ret (known & 2) != 0; }
     $var: ptr p <- rd(rd(cx, C_MCAN) as ptr, m * 8) as ptr;
     $if (p as int64 == 0) { $ret false; }
     $var: int64 n <- str_len(r);
-    $ret str_len(p) > n && mem_eq(p, r, n);
+    $var: bool t <- str_len(p) > n && mem_eq(p, r, n);
+    known <- known | 1;
+    $if (t) { known <- known | 2; }
+    wr(mod_flags(cx), m * 8, known);
+    $ret t;
 }
 $fn: path_find(ptr cx, ptr path) -> int64 {
     $var: int64 n <- rd(cx, M_COUNT);
@@ -3499,7 +3514,7 @@ $fn: module_open(ptr cx, ptr file, int64 len) -> int64 {
     $if (!read_meta(cx, meta, meta_len)) { $ret 1; }
     # the function table is rebuilt from the module alone
     wr(cx, C_FNIDX, 0);
-    mem_zero(rd(cx, Y_FN_TABLE) as ptr, MAX_FNS * FN_REC);
+    fn_table_clear(cx);
     wr(cx, Y_FN_COUNT, 0);
     $var: int64 nf <- virb_open(cx, virb, virb_len);
     $if (nf < 0) { $ret 1; }
@@ -3919,6 +3934,7 @@ $fn: complete_enum(ptr cx, int64 t) -> void {
     $var: int64 under <- 0 - 1;
     $if (accept_op(cx, op1(58))) { under <- parse_type(cx); $if (under != T_ERR && !ty_is_int(under)) { diag_emit(cx, E_TYPE_MISMATCH, rd(cx, L_START), "an enum is based on an integer type"); under <- T_ERR; } }
     $var: ptr vars <- perm_alloc(cx, 1024 * 64);
+    $var: int64 room <- 1024;
     $var: int64 n <- 0;
     $var: int64 next <- 0;
     $var: int64 maxv <- 0;
@@ -3973,7 +3989,13 @@ $fn: complete_enum(ptr cx, int64 t) -> void {
             }
             tagged <- 1;
         }
-        $if (n >= 1024) { diag_emit(cx, E_UNSUPPORTED, at, "more than 1024 variants"); }
+        $if (n == room && room < 16384) {
+            $var: ptr more <- perm_alloc(cx, 2 * room * 64);
+            mem_copy(more, vars, n * 64);
+            vars <- more;
+            room <- 2 * room;
+        }
+        $if (n >= room) { diag_emit(cx, E_UNSUPPORTED, at, "more than 16384 variants"); }
         $else {
             $if (ty_enum_find_in(vars, n, np, nl) >= 0) { diag_emit(cx, E_DUPLICATE, at, "variant"); }
             wr(vars, n * 64, np as int64); wr(vars, n * 64 + 8, nl); wr(vars, n * 64 + 16, next);
@@ -7298,6 +7320,11 @@ $fn: parse_path_tid(ptr cx, int64 tid, int64 at) -> void {
     $var: int64 mat_ <- rd(cx, L_START);
     lex_next(cx);
     $if (!ty_need(cx, tid, at)) { p_err(cx); $ret; }
+    # a function of "$impl: E" is called as E::name(...) where E has no variant of that name
+    $if ((ty_is_tagged(cx, tid) || ty_is_enum(cx, tid)) && tok_is_op(cx, op1(40)) && ty_enum_find(cx, tid, mp, ml) < 0) {
+        $var: int64 af <- find_method(cx, tid, mp, ml);
+        $if (af >= 0) { parse_call(cx, af, mat_); $ret; }
+    }
     $if (ty_is_tagged(cx, tid)) { construct_variant(cx, tid, mp, ml, mat_); $ret; }
     $if (ty_is_enum(cx, tid)) {
         $var: int64 vi <- ty_enum_find(cx, tid, mp, ml);
@@ -9846,6 +9873,11 @@ $fn: stmt_match(ptr cx) -> void {
         p_set(cx, 2, ty_pointee(cx, st), rv);
         st <- rd(cx, P_T);
     }
+    # a reference to a plain enum ($cslf in its methods) matches as its value
+    $if (st != T_ERR && ty_is_ref(cx, st) && ty_is_enum(cx, ty_pointee(cx, st))) {
+        enum_ref_load(cx, ty_pointee(cx, st));
+        st <- rd(cx, P_T);
+    }
     $if (st != T_ERR && ty_is_tagged(cx, st)) {
         $var: int64 sa <- mat(cx);
         $var: int64 sslot <- vir_new_slot(cx, T_PTR);
@@ -11048,11 +11080,27 @@ $fn: parse_const_array(ptr cx, int64 ty, ptr np, int64 nl, int64 at) -> void {
     $var: ptr strs <- perm_alloc(cx, want * 8 + 16);
     $var: int64 n <- 0;
     $var: int64 bad <- 0;
+    # function names as elements: their addresses are entered after every signature is known
+    $var: bool fresh <- rd(cx, P_GREAL) == 0 && const_find_mod(cx, np, nl, rd(cx, P_MOD)) < 0;
+    $var: ptr pend <- 0 as ptr;
+    $var: ptr npend <- arena_alloc(cx, 16);
+    $if (et == T_PTR || ty_is_fnptr(cx, et)) { pend <- perm_alloc(cx, want * 16 + 16); }
     wr(cx, P_CTX, 1);
     $loop {
         skip_semis(cx);
         $if (tok_is_op(cx, op1(93))) { $break; }
         $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "]"); wr(cx, P_CTX, 0); $ret; }
+        $if (pend as int64 != 0 && function_name_follows(cx, et)) {
+            $if (fresh && n < want) {
+                wr(cx, C_INGLOB, 1);
+                const_address(cx, et, n * esz, pend, npend);
+                wr(cx, C_INGLOB, 0);
+            } $else { lex_next(cx); }
+            n <- n + 1;
+            skip_semis(cx);
+            $if (!accept_op(cx, op1(44))) { skip_semis(cx); $break; }
+            $continue;
+        }
         parse_expr_want(cx, et);
         $if (is_str == 1 && rd(cx, P_T) == T_SLIT) {
             $if (n < want) {
@@ -11073,10 +11121,12 @@ $fn: parse_const_array(ptr cx, int64 ty, ptr np, int64 nl, int64 at) -> void {
     wr(cx, P_CTX, 0);
     expect_op(cx, op1(93), "]");
     $if (n != want) { diag_emit(cx, E_ARG_COUNT, at, "the literal has a different number of elements than the array"); bad <- 1; }
-    $if (bad == 0 && rd(cx, P_GREAL) == 0 && const_find_mod(cx, np, nl, rd(cx, P_MOD)) < 0) {
+    $if (bad == 0 && fresh) {
         $var: int64 off <- (rd(cx, Y_STR_LEN) + 15) & -16;
         $if (off + want * esz + 1 > rd(cx, Y_STR_CAP)) { fatal(cx, "string pool exhausted", 20); }
         mem_copy(rd(cx, Y_STR_BASE) as ptr + off, buf, want * esz);
+        $var: int64 pk <- 0;
+        $while (pk < rd(npend, 0)) { reloc_add(cx, off + rd(pend, pk * 16), rd(pend, pk * 16 + 8)); pk <- pk + 1; }
         $if (is_str == 1) {
             $var: int64 ri <- 0;
             $while (ri < want) { $if (rd(strs, ri * 8) != 0) { reloc_add(cx, off + ri * esz, rd(strs, ri * 8) - 1); } ri <- ri + 1; }

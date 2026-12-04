@@ -2303,10 +2303,18 @@ $fn: fl_str(ptr fx, int64 off) -> int64 {
     # a string pool address: a constant pool entry per distinct offset
     $var: ptr mx <- rd(fx, 88) as ptr;
     $var: int64 n <- rd(mx, 8);
-    $var: int64 i <- 0;
-    $while (i < n) { $if (rd(rd(mx, 0) as ptr, i * 8) == off) { $ret i; } i <- i + 1; }
+    $var: ptr tab <- rd(mx, 232) as ptr;
+    $var: int64 mask <- rd(mx, 240);
+    $var: int64 h <- off & mask;
+    $while (rd(tab, h * 8) != 0) {
+        $var: int64 i <- rd(tab, h * 8) - 1;
+        $if (rd(rd(mx, 0) as ptr, i * 8) == off) { $ret i; }
+        h <- (h + 1) & mask;
+    }
+    $if (n >= rd(mx, 248)) { fatal(rd(fx, 80) as ptr, "too many distinct strings", 25); }
     wr(rd(mx, 0) as ptr, n * 8, off);
     wr(mx, 8, n + 1);
+    wr(tab, h * 8, n + 1);
     $ret n;
 }
 # the core type of a struct or array type of the language (fields in C order, natural alignment): the struct (TYPS tag 7) or array (tag 6) entry
@@ -4147,7 +4155,7 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
     }
     wr(cx, C_FORG, forg as int64); wr(cx, C_FORGM, forgm as int64);
     $if (rd(cx, C_TREE) == 1) { $var: ptr spn <- perm_alloc(cx, (nfn0 + 1) * 8); mem_zero(spn, (nfn0 + 1) * 8); wr(cx, C_SPANS, spn as int64); }
-    mem_zero(rd(cx, Y_FN_TABLE) as ptr, MAX_FNS * FN_REC);
+    fn_table_clear(cx);
     wr(cx, Y_FN_COUNT, 0);
     $var: int64 nfr <- virb_open(cx, virb, vlen);
     $if (nfr < 0) { $ret 0 - 1; }
@@ -4163,7 +4171,13 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
     mem_zero(rd(mx, 24) as ptr, 16384); mem_zero(rd(mx, 40) as ptr, 16384);
     $var: int64 uz <- 0;
     $while (uz < 2048) { wr(rd(mx, 48) as ptr, uz * 8, 0 - 1); uz <- uz + 1; }
-    wr(mx, 0, arena_alloc(cx, 65536 * 8) as int64); wr(mx, 8, 0);
+    # the distinct string offsets (at most the length of the pool) and a table from offset to entry
+    $var: int64 scap <- rd(cx, Y_STR_LEN) + 65536;
+    $if (scap > 4194304) { scap <- 4194304; }
+    $var: int64 slots <- 1024;
+    $while (slots < 2 * scap) { slots <- 2 * slots; }
+    wr(mx, 0, arena_alloc(cx, scap * 8) as int64); wr(mx, 8, 0);
+    wr(mx, 232, arena_alloc(cx, slots * 8) as int64); wr(mx, 240, slots - 1); wr(mx, 248, scap);
     wr(mx, 16, arena_alloc(cx, 64 * 8) as int64);
     $var: int64 z <- 0;
     $while (z < 64) { wr(rd(mx, 16) as ptr, z * 8, 0); z <- z + 1; }
@@ -4248,9 +4262,9 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
     }
     wr(mx, 88, arena_alloc(cx, 8388608 * 8) as int64); wr(mx, 96, 0);
     wr(mx, 104, arena_alloc(cx, VC_MAX * 8) as int64);
-    wr(mx, 112, arena_alloc(cx, 65536 * 8) as int64); wr(mx, 120, arena_alloc(cx, 65536 * 8) as int64); wr(mx, 128, ninit);
+    wr(mx, 112, arena_alloc(cx, rd(mx, 248) * 8) as int64); wr(mx, 120, arena_alloc(cx, (rd(mx, 248) + ninit) * 8) as int64); wr(mx, 128, ninit);
     $var: int64 q0 <- 0;
-    $while (q0 < 65536) { wr(rd(mx, 112) as ptr, q0 * 8, 0 - 1); q0 <- q0 + 1; }
+    $while (q0 < rd(mx, 248)) { wr(rd(mx, 112) as ptr, q0 * 8, 0 - 1); q0 <- q0 + 1; }
     $var: ptr flow <- bw_new(cx, 268435456);
     wr(cx, Y_NVALS, perm_alloc(cx, nfr * 8 + 8) as int64); wr(cx, Y_NBLKS, perm_alloc(cx, nfr * 8 + 8) as int64);
     $var: int64 ok <- 1;
@@ -6934,7 +6948,7 @@ $fn: core_backend(ptr cx, ptr file, int64 len) -> int64 {
         }
     }
     # the function table and the string pool
-    mem_zero(rd(cx, Y_FN_TABLE) as ptr, MAX_FNS * FN_REC);
+    fn_table_clear(cx);
     wr(cx, Y_FN_COUNT, nloc);
     $var: int64 f <- 0;
     r <- nimp;

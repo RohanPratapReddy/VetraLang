@@ -71,6 +71,7 @@ $fn: arena_release(ptr cx, int64 mark) -> void {
     $var: ptr p <- mark as ptr;
     $var: int64 i <- 0;
     $var: int64 n <- cur - mark;
+    $while (i + 32 <= n) { store_i64(p + i, 0); store_i64(p + i + 8, 0); store_i64(p + i + 16, 0); store_i64(p + i + 24, 0); i <- i + 32; }
     $while (i + 8 <= n) { store_i64(p + i, 0); i <- i + 8; }
     $while (i < n) { store_u8(p + i, 0); i <- i + 1; }
     wr(cx, C_ARENA_NEXT, mark);
@@ -96,9 +97,13 @@ $fn: mem_zero(ptr p, int64 n) -> void {
 }
 # a name is (pointer, length); zero-terminated literals are compared with name_is
 $fn: name_is(ptr p, int64 len, ptr lit) -> bool {
-    $var: int64 n <- str_len(lit);
-    $if (n != len) { $ret false; }
-    $ret mem_eq(p, lit, n);
+    $var: int64 i <- 0;
+    $while (i < len) {
+        $var: uint8 c <- load_u8(lit + i);
+        $if (c == 0 || c != load_u8(p + i)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret len >= 0 && load_u8(lit + len) == 0;
 }
 # FNV-1a, 64 bit (wraps by definition)
 $fn: hash_bytes(ptr p, int64 n) -> int64 {
