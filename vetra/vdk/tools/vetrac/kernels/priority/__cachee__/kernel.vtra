@@ -62,16 +62,9 @@ $struct: CacheeDunderKernel {
 }
 
 $impl: CacheeDunderKernel {
-    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[CacheeDunderKernel, DunderError] {
-        $var: $list[str] names <- $list[str]::new();
-        names.push("__cachee_l1_memo_arena__");
-        names.push("__cachee_evict_policy__");
-        names.push("__cachee_disk_shards__");
-        names.push("__cachee_dist_wire__");
-        names.push("__cachee_state_paged_vram__");
-        names.push("__cachee_state_quant_mode__");
-        names.push("__cachee_state_offload_dma__");
-        names.push("__cachee_rope_guard__");
+    $fn: bootstrap_singletons(reg: &mut Phase0DunderRegistry) -> Result[CacheeDunderKernel, DunderError] {
+        $var: Arr[str:8] names <- ["__cachee_l1_memo_arena__", "__cachee_evict_policy__", "__cachee_disk_shards__", "__cachee_dist_wire__",
+            "__cachee_state_paged_vram__", "__cachee_state_quant_mode__", "__cachee_state_offload_dma__", "__cachee_rope_guard__"];
 
         $for (n in names) {
             $match: reg.bind_singleton(n, true) {

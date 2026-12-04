@@ -54,15 +54,9 @@ $struct: MeshDunderKernel {
 }
 
 $impl: MeshDunderKernel {
-    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[MeshDunderKernel, DunderError] {
-        $var: $list[str] names <- $list[str]::new();
-        names.push("__engine_id__");
-        names.push("__engine_version__");
-        names.push("__hardware_targets__");
-        names.push("__memory_tiers__");
-        names.push("__init_engine__");
-        names.push("__shutdown_engine__");
-        names.push("__dispatch_kernel__");
+    $fn: bootstrap_singletons(reg: &mut Phase0DunderRegistry) -> Result[MeshDunderKernel, DunderError] {
+        $var: Arr[str:7] names <- ["__engine_id__", "__engine_version__", "__hardware_targets__", "__memory_tiers__", "__init_engine__",
+            "__shutdown_engine__", "__dispatch_kernel__"];
 
         $for (n in names) {
             $match: reg.bind_singleton(n, true) {

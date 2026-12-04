@@ -105,7 +105,7 @@ $struct: VmmuKernel {
 }
 
 $impl: VmmuKernel {
-    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[VmmuKernel, DunderError] {
+    $fn: bootstrap_singletons(reg: &mut Phase0DunderRegistry) -> Result[VmmuKernel, DunderError] {
         $match: reg.bind_singleton("__stackpointer__", true) {
             Result[Phase0DunderEntry, DunderError]::Err(e) => { $ret Result[VmmuKernel, DunderError]::Err(e); },
             Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
@@ -207,15 +207,9 @@ $struct: VmemDunderKernel {
 }
 
 $impl: VmemDunderKernel {
-    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[VmemDunderKernel, DunderError] {
-        $var: $list[str] names <- $list[str]::new();
-        names.push("__vmem_tiers__");
-        names.push("__vmem_addrs__");
-        names.push("__vmem_slabs__");
-        names.push("__vmem_numa__");
-        names.push("__vmem_dfrag__");
-        names.push("__vmem_addr_partition_map__");
-        names.push("__vmem_tier5_nvme_direct_io_partition_table__");
+    $fn: bootstrap_singletons(reg: &mut Phase0DunderRegistry) -> Result[VmemDunderKernel, DunderError] {
+        $var: Arr[str:7] names <- ["__vmem_tiers__", "__vmem_addrs__", "__vmem_slabs__", "__vmem_numa__", "__vmem_dfrag__",
+            "__vmem_addr_partition_map__", "__vmem_tier5_nvme_direct_io_partition_table__"];
         $var: ptr u <- vmmu_host_default(ARCH_X86_4);
         $var: int64 tok <- vmmu_host_token();
         $var: uint8 bound <- 0;

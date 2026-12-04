@@ -87,7 +87,7 @@
 | A sliced local list was never released (VF-59) | fixed where the views are provably local | views are followed through the function: element access, `len`, sub-slices, copies into other variables, and functions that keep the slice (or `&$list`) parameter private; facts now hold across modules (dependencies are compiled first), so lists returned by library functions are released too: 20,000 `Sha256Hasher::oneshot` and `HmacSha256::compute` pairs peak at 0.4 MB (160 MB before). A list stays (leaks, safely) when a view is stored outside the frame, returned, captured, passed to a function judged later or not private, walked by `$for`, or when the list is filled more than once or a view variable is declared before the list. `lang/list_sliced_released`, `lang/list_view_escapes_kept`. **Found:** the borrow checker accepts a slice of a local list that is stored in a static, returned or boxed (the program is only safe because such a list is not released); refusing these is open |
 | A constant changed through a field, element or `&mut`; an element of a constant array assigned (faulted at run time) | fixed | refused (E11207); what lies behind a pointer, reference or slice held by a constant is not part of it; `lang/err_const_*`, `lang/const_holds_pointer`. Methods that change their receiver are not judged against constants (open) |
 | `at_exit` races and forked children | fixed | places are claimed and filled by compare and exchange; one thread runs the hooks and another one ending the process waits; a hook belongs to the process that registered it; `lang/at_exit_fork` |
-| Feature switches (owner, 2026-12-04) | built; the kernel preset is applied to the tree's kernels once their containers are gone | below; `lang/err_switch_*`, `lang/switch_kernel_allowed` |
+| Feature switches and the kernel profile (owner, 2026-12-04) | built and applied to the tree's kernels | below; `lang/err_switch_*`, `lang/switch_kernel_allowed` |
 | Work at the end of a process (library plan, phase B, layer 0): buffered output was lost | built | `at_exit(hook)` and `process_exit(code)` in the prelude; use below. `lang/at_exit_order`, `lang/at_exit_process_exit`, `lang/at_exit_not_after_panic`, `lang/err_at_exit_capturing_closure`. A program using neither is byte for byte unchanged in size |
 
 Library causes fixed: float members `to_bits()`, `is_nan()`, `is_infinite()`, `is_finite()`, `abs()`; text and byte slices convert both ways (one type in the level one B rules); `$await call()?` waits before it tries; `&function`; `$slice(pointer, count)`; `$buf[T:n]` types; `$fence(...)`; the wrapping operators `+% -% *%` and their compound forms; arguments of the numbered system call builtins take any integer.
@@ -137,8 +137,16 @@ switches.
 | `python_layout` | the python style layout (not built) | off | off |
 | `dynamic_values` | values without static type: interpreter only, refused by native compilation | off | off |
 
-The kernel preset is meant to apply by itself to `vdk/tools/vetrac/kernels`; this is switched on in the commit that removes the `$list` tables of the priority
-kernels. Limits: a container reached only through an inferred or imported result type is not refused.
+The kernel preset applies by itself to `vdk/tools/vetrac/kernels`. Limits: a container reached only through an inferred or imported result type is not refused.
+
+Kernel inventory when the preset was switched on: of the switched off kinds the kernels used only `$list`, in the priority registry (the 109 entries, now a fixed
+table of 128 slots inside the registry) and in twelve priority kernels (name lists, now fixed arrays; the tables of `__nete__`, `__autograd__`, `__comp__`,
+`__exec__` and `__tc__`, now fixed arrays of 256 entries that refuse further entries with `E_DUNDER_NORMAL_USAGE_VIOLATION`; before they grew without bound).
+Because a copy of a registry is now a registry of its own, the `bootstrap_singleton(s)` functions take `reg: &mut Phase0DunderRegistry`. Tests:
+`tests/vdk/kernels/priority/boot*.vtra` (new `boot_tables`), `vmmu/registry_boot`, `vetragot/t_kernel`. Kept kinds in use: state machines, async routines, plain
+methods on structures; generics only for sizes. Kept kinds `compl` does not offer in full: **GPU communication calls have no construct in `compl`** (the kernels hold
+none that compile to device work). Not standalone before and after (`--lib --check`, errors unchanged): `callback`, `combin`, `crypto`, `elementary`, `modular`,
+`numerical`, `reduce`, `sets`, `vpi` directly in `kernels`.
 
 ## Bypass and sync tags in `vetrac/kernels` (outside `vmem`)
 

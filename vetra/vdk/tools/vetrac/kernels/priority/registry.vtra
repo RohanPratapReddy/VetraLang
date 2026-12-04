@@ -198,14 +198,31 @@ $fn: make_entry(
     };
 }
 
+# the closed set has a fixed size: the entries lie in the registry itself, so a copy of a registry is a registry of its own
+# and the functions that bind take it as "&mut"
+$const: uint64 DUNDER_TABLE_SLOTS <- 128;
+
+$struct: DunderTable {
+    Arr[Phase0DunderEntry:128] slot;
+    uint64                     count;
+}
+
+$impl: DunderTable {
+    $mtd: push(e: Phase0DunderEntry) -> void {
+        $cslf.slot[$cslf.count] <- e;
+        $cslf.count <- $cslf.count + 1;
+    }
+}
+
 $struct: Phase0DunderRegistry {
-    $list[Phase0DunderEntry] entries;
-    bool                     sealed;
+    DunderTable entries;
+    bool        sealed;
 }
 
 $impl: Phase0DunderRegistry {
     $fn: new_closed() -> Phase0DunderRegistry {
-        $var: $list[Phase0DunderEntry] list <- $list[Phase0DunderEntry]::new();
+        $var: DunderTable list;
+        list.count <- 0;
 
         # Bank 0x0: Compiler (9 entries: 6 x 128b + 2 x 256b + 1 x 512b)
         list.push(make_entry(0x0001, "__comp_opt__",    8,  DunderWidthClass::Bits128, DunderSubsystem::Compiler, DunderPrivScope::Phase0Config, false, false, 0));
@@ -352,23 +369,27 @@ $impl: Phase0DunderRegistry {
     }
 
     $fn: count($cslf) -> uint64 {
-        $ret $cslf.entries.len();
+        $ret $cslf.entries.count;
     }
 
     $fn: find_by_name($cslf, name: str) -> Result[Phase0DunderEntry, DunderError] {
-        $for (e in $cslf.entries) {
-            $if (e.name == name) {
-                $ret Result[Phase0DunderEntry, DunderError]::Ok(e);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.count) {
+            $if ($cslf.entries.slot[i].name == name) {
+                $ret Result[Phase0DunderEntry, DunderError]::Ok($cslf.entries.slot[i]);
             }
+            i <- i + 1;
         }
         $ret Result[Phase0DunderEntry, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
     }
 
     $fn: find_by_id($cslf, id: uint16) -> Result[Phase0DunderEntry, DunderError] {
-        $for (e in $cslf.entries) {
-            $if (e.id == id) {
-                $ret Result[Phase0DunderEntry, DunderError]::Ok(e);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.count) {
+            $if ($cslf.entries.slot[i].id == id) {
+                $ret Result[Phase0DunderEntry, DunderError]::Ok($cslf.entries.slot[i]);
             }
+            i <- i + 1;
         }
         $ret Result[Phase0DunderEntry, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
     }
@@ -411,8 +432,8 @@ $impl: Phase0DunderRegistry {
             $ret Result[Phase0DunderEntry, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
         }
         $var: uint64 i <- 0;
-        $while (i < $cslf.entries.len()) {
-            $var: Phase0DunderEntry e <- $cslf.entries[i];
+        $while (i < $cslf.entries.count) {
+            $var: Phase0DunderEntry e <- $cslf.entries.slot[i];
             $if (e.name == name) {
                 $if ((e.priv_scope == DunderPrivScope::Ring0Sealed) && (!caller_is_ring0)) {
                     $ret Result[Phase0DunderEntry, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
@@ -421,7 +442,7 @@ $impl: Phase0DunderRegistry {
                     $ret Result[Phase0DunderEntry, DunderError]::Err(DunderError::E_DUNDER_DUPLICATE_OR_ALIAS);
                 }
                 e.bound <- true;
-                $cslf.entries[i] <- e;
+                $cslf.entries.slot[i] <- e;
                 $ret Result[Phase0DunderEntry, DunderError]::Ok(e);
             }
             i <- i + 1;
@@ -430,10 +451,12 @@ $impl: Phase0DunderRegistry {
     }
 
     $fn: verify_and_seal($cslf) -> Result[bool, DunderError] {
-        $for (e in $cslf.entries) {
-            $if (e.mandatory && (!e.bound)) {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.count) {
+            $if ($cslf.entries.slot[i].mandatory && (!$cslf.entries.slot[i].bound)) {
                 $ret Result[bool, DunderError]::Err(DunderError::E_MISSING_REQUIRED_ENGINE_DUNDER);
             }
+            i <- i + 1;
         }
         $cslf.sealed <- true;
         $ret Result[bool, DunderError]::Ok(true);

@@ -49,21 +49,18 @@ $struct: NeteDunderKernel {
     uint64                   domain_id;
     uint64                   domain_flags;
     uint64                   dispatch_count;
-    $list[NeteVmemRingEntry]  vmem_rings;
-    $list[NeteJitParserEntry] jit_parsers;
+    Arr[NeteVmemRingEntry:256]  vmem_rings;
+    uint64                      vmem_ring_count;
+    Arr[NeteJitParserEntry:256] jit_parsers;
+    uint64                      jit_parser_count;
 }
 
 $impl: NeteDunderKernel {
-    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[NeteDunderKernel, DunderError] {
-        $var: $list[str] names <- $list[str]::new();
-        names.push("__nete_io__");
-        names.push("__nete_slab__");
-        names.push("__nete_h2__");
-        names.push("__nete_tls__");
-        names.push("__nete_jit__");
-        names.push("__nete_dom__");
-        names.push("__nete_vmem_ring_map__");
-        names.push("__nete_jit_parser_table__");
+    $fn: bootstrap_singletons(reg: &mut Phase0DunderRegistry) -> Result[NeteDunderKernel, DunderError] {
+        $var: Arr[str:8] names <- ["__nete_io__", "__nete_slab__", "__nete_h2__", "__nete_tls__", "__nete_jit__", "__nete_dom__",
+            "__nete_vmem_ring_map__", "__nete_jit_parser_table__"];
+        $var: Arr[NeteVmemRingEntry:256] no_rings;
+        $var: Arr[NeteJitParserEntry:256] no_parsers;
 
         $var: uint8 bound <- 0;
         $for (n in names) {
@@ -92,8 +89,10 @@ $impl: NeteDunderKernel {
             domain_id:       0,
             domain_flags:    1,
             dispatch_count:  0,
-            vmem_rings:      $list[NeteVmemRingEntry]::new(),
-            jit_parsers:     $list[NeteJitParserEntry]::new()
+            vmem_rings:      no_rings,
+            vmem_ring_count: 0,
+            jit_parsers:     no_parsers,
+            jit_parser_count: 0
         });
     }
 
@@ -140,18 +139,27 @@ $impl: NeteDunderKernel {
             $ret Result[uint64, DunderError]::Ok($cslf.domain_id);
         }
         $if (id == 0x0807) {
-            $cslf.vmem_rings.push(NeteVmemRingEntry {
+            # a full table refuses further entries
+            $if ($cslf.vmem_ring_count >= 256) {
+                $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+            }
+            $cslf.vmem_rings[$cslf.vmem_ring_count] <- NeteVmemRingEntry {
                 ring_id:   arg0,
                 vmem_addr: arg1
-            });
-            $ret Result[uint64, DunderError]::Ok($cslf.vmem_rings.len());
+            };
+            $cslf.vmem_ring_count <- $cslf.vmem_ring_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.vmem_ring_count);
         }
         $if (id == 0x0808) {
-            $cslf.jit_parsers.push(NeteJitParserEntry {
+            $if ($cslf.jit_parser_count >= 256) {
+                $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+            }
+            $cslf.jit_parsers[$cslf.jit_parser_count] <- NeteJitParserEntry {
                 proto_id:      arg0,
                 parser_fn_ptr: arg1
-            });
-            $ret Result[uint64, DunderError]::Ok($cslf.jit_parsers.len());
+            };
+            $cslf.jit_parser_count <- $cslf.jit_parser_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.jit_parser_count);
         }
         $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
     }
@@ -173,11 +181,11 @@ $impl: NeteDunderKernel {
     }
 
     $fn: ring_count($cslf) -> uint64 {
-        $ret $cslf.vmem_rings.len();
+        $ret $cslf.vmem_ring_count;
     }
 
     $fn: parser_count($cslf) -> uint64 {
-        $ret $cslf.jit_parsers.len();
+        $ret $cslf.jit_parser_count;
     }
 }
 

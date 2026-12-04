@@ -49,21 +49,18 @@ $struct: AutogradDunderKernel {
     uint64                       jit_level;
     uint64                       jit_max_nodes;
     uint64                       dispatch_count;
-    $list[AutogradPregSlot]       preg_slots;
-    $list[AutogradJitKernelEntry] jit_kernels;
+    Arr[AutogradPregSlot:256]       preg_slots;
+    uint64                          preg_slot_count;
+    Arr[AutogradJitKernelEntry:256] jit_kernels;
+    uint64                          jit_kernel_total;
 }
 
 $impl: AutogradDunderKernel {
-    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[AutogradDunderKernel, DunderError] {
-        $var: $list[str] names <- $list[str]::new();
-        names.push("__ag_mode__");
-        names.push("__ag_clip__");
-        names.push("__ag_ckpt__");
-        names.push("__autograd_dni__");
-        names.push("__autograd_ff__");
-        names.push("__autograd_jit__");
-        names.push("__autograd_preg_slot_map__");
-        names.push("__autograd_jit_kernel_table__");
+    $fn: bootstrap_singletons(reg: &mut Phase0DunderRegistry) -> Result[AutogradDunderKernel, DunderError] {
+        $var: Arr[str:8] names <- ["__ag_mode__", "__ag_clip__", "__ag_ckpt__", "__autograd_dni__", "__autograd_ff__", "__autograd_jit__",
+            "__autograd_preg_slot_map__", "__autograd_jit_kernel_table__"];
+        $var: Arr[AutogradPregSlot:256] no_slots;
+        $var: Arr[AutogradJitKernelEntry:256] no_kernels;
 
         $var: uint8 bound <- 0;
         $for (n in names) {
@@ -92,8 +89,10 @@ $impl: AutogradDunderKernel {
             jit_level:      2,
             jit_max_nodes:  4096,
             dispatch_count: 0,
-            preg_slots:     $list[AutogradPregSlot]::new(),
-            jit_kernels:    $list[AutogradJitKernelEntry]::new()
+            preg_slots:     no_slots,
+            preg_slot_count: 0,
+            jit_kernels:    no_kernels,
+            jit_kernel_total: 0
         });
     }
 
@@ -140,18 +139,27 @@ $impl: AutogradDunderKernel {
             $ret Result[uint64, DunderError]::Ok($cslf.jit_level);
         }
         $if (id == 0x0707) {
-            $cslf.preg_slots.push(AutogradPregSlot {
+            # a full table refuses further entries
+            $if ($cslf.preg_slot_count >= 256) {
+                $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+            }
+            $cslf.preg_slots[$cslf.preg_slot_count] <- AutogradPregSlot {
                 slot_id:    arg0,
                 tensor_ptr: arg1
-            });
-            $ret Result[uint64, DunderError]::Ok($cslf.preg_slots.len());
+            };
+            $cslf.preg_slot_count <- $cslf.preg_slot_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.preg_slot_count);
         }
         $if (id == 0x0708) {
-            $cslf.jit_kernels.push(AutogradJitKernelEntry {
+            $if ($cslf.jit_kernel_total >= 256) {
+                $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+            }
+            $cslf.jit_kernels[$cslf.jit_kernel_total] <- AutogradJitKernelEntry {
                 kernel_uid: arg0,
                 code_ptr:   arg1
-            });
-            $ret Result[uint64, DunderError]::Ok($cslf.jit_kernels.len());
+            };
+            $cslf.jit_kernel_total <- $cslf.jit_kernel_total + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.jit_kernel_total);
         }
         $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
     }
@@ -173,11 +181,11 @@ $impl: AutogradDunderKernel {
     }
 
     $fn: slot_count($cslf) -> uint64 {
-        $ret $cslf.preg_slots.len();
+        $ret $cslf.preg_slot_count;
     }
 
     $fn: jit_kernel_count($cslf) -> uint64 {
-        $ret $cslf.jit_kernels.len();
+        $ret $cslf.jit_kernel_total;
     }
 }
 

@@ -67,21 +67,15 @@ $struct: CompDunderKernel {
     uint64               ir_lowering_flags;
     uint64               vector_ext_override;
     uint64               applied_count;
-    $list[CompPassRecord] passes;
+    Arr[CompPassRecord:256] passes;
+    uint64               pass_count;
 }
 
 $impl: CompDunderKernel {
-    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[CompDunderKernel, DunderError] {
-        $var: $list[str] names <- $list[str]::new();
-        names.push("__comp_opt__");
-        names.push("__comp_isa__");
-        names.push("__comp_passes__");
-        names.push("__comp_gates__");
-        names.push("__par_dep__");
-        names.push("__dep_delta__");
-        names.push("__comp_pass_schedule__");
-        names.push("__comp_ir_lowering_flags__");
-        names.push("__comp_target_isa_vector_extension_override__");
+    $fn: bootstrap_singletons(reg: &mut Phase0DunderRegistry) -> Result[CompDunderKernel, DunderError] {
+        $var: Arr[str:9] names <- ["__comp_opt__", "__comp_isa__", "__comp_passes__", "__comp_gates__", "__par_dep__", "__dep_delta__",
+            "__comp_pass_schedule__", "__comp_ir_lowering_flags__", "__comp_target_isa_vector_extension_override__"];
+        $var: Arr[CompPassRecord:256] no_passes;
 
         $var: uint8 bound <- 0;
         $for (n in names) {
@@ -107,7 +101,8 @@ $impl: CompDunderKernel {
             ir_lowering_flags:   0,
             vector_ext_override: 0,
             applied_count:       0,
-            passes:              $list[CompPassRecord]::new()
+            passes:              no_passes,
+            pass_count:          0
         });
     }
 
@@ -146,13 +141,18 @@ $impl: CompDunderKernel {
             $ret Result[uint64, DunderError]::Ok(arg0 & 0xFF);
         }
         $if (id == DUNDER_COMP_PASSES) {
+            # a full table refuses further records
+            $if ($cslf.pass_count >= 256) {
+                $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+            }
             $cslf.pass_mask <- arg0;
-            $cslf.passes.push(CompPassRecord {
+            $cslf.passes[$cslf.pass_count] <- CompPassRecord {
                 pass_id:        (arg1 & 0xFFFF) as uint16,
-                schedule_order: $cslf.passes.len() as uint32,
+                schedule_order: $cslf.pass_count as uint32,
                 gate_mask:      $cslf.gate_mask,
                 enabled:        arg0 != 0
-            });
+            };
+            $cslf.pass_count <- $cslf.pass_count + 1;
             $cslf.applied_count <- $cslf.applied_count + 1;
             $ret Result[uint64, DunderError]::Ok($cslf.pass_mask);
         }

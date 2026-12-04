@@ -56,16 +56,9 @@ $struct: DsaeDunderKernel {
 }
 
 $impl: DsaeDunderKernel {
-    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[DsaeDunderKernel, DunderError] {
-        $var: $list[str] names <- $list[str]::new();
-        names.push("__dsae_slab_pool__");
-        names.push("__dsae_simd_isa__");
-        names.push("__dsae_hash_seed__");
-        names.push("__dsae_sort_net__");
-        names.push("__dsae_graph_csr__");
-        names.push("__dsae_dp_arena__");
-        names.push("__dsae_vmem_tier_layout__");
-        names.push("__dsae_work_steal_pool__");
+    $fn: bootstrap_singletons(reg: &mut Phase0DunderRegistry) -> Result[DsaeDunderKernel, DunderError] {
+        $var: Arr[str:8] names <- ["__dsae_slab_pool__", "__dsae_simd_isa__", "__dsae_hash_seed__", "__dsae_sort_net__",
+            "__dsae_graph_csr__", "__dsae_dp_arena__", "__dsae_vmem_tier_layout__", "__dsae_work_steal_pool__"];
 
         $for (n in names) {
             $match: reg.bind_singleton(n, true) {

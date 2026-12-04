@@ -52,11 +52,13 @@ $struct: ExecDunderKernel {
     uint64                quantum_ns;
     uint64                steal_threshold;
     uint64                applied_count;
-    $list[ExecWorkerSlot] workers;
+    Arr[ExecWorkerSlot:256] workers;
+    uint64                worker_total;
 }
 
 $impl: ExecDunderKernel {
-    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[ExecDunderKernel, DunderError] {
+    $fn: bootstrap_singletons(reg: &mut Phase0DunderRegistry) -> Result[ExecDunderKernel, DunderError] {
+        $var: Arr[ExecWorkerSlot:256] no_workers;
         $match: reg.bind_singleton("__exec_sched__", true) {
             Result[Phase0DunderEntry, DunderError]::Err(e) => {
                 $ret Result[ExecDunderKernel, DunderError]::Err(e);
@@ -77,7 +79,8 @@ $impl: ExecDunderKernel {
             quantum_ns:      50000,
             steal_threshold: 4,
             applied_count:   0,
-            workers:         $list[ExecWorkerSlot]::new()
+            workers:         no_workers,
+            worker_total:    0
         });
     }
 
@@ -110,16 +113,21 @@ $impl: ExecDunderKernel {
             $ret Result[uint64, DunderError]::Ok($cslf.quantum_ns);
         }
         $if (id == DUNDER_EXEC_STEAL) {
+            # a full table refuses further workers
+            $if ($cslf.worker_total >= 256) {
+                $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+            }
             $cslf.steal_mode <- ExecDunderKernel::decode_steal_mode(arg0);
             $if (arg1 > 0) {
                 $cslf.steal_threshold <- arg1;
             }
-            $cslf.workers.push(ExecWorkerSlot {
-                worker_id:    $cslf.workers.len() as uint32,
+            $cslf.workers[$cslf.worker_total] <- ExecWorkerSlot {
+                worker_id:    $cslf.worker_total as uint32,
                 numa_node:    ((arg0 >&s 8) & 0xFF) as uint32,
                 queued_tasks: 0,
                 stolen_tasks: 0
-            });
+            };
+            $cslf.worker_total <- $cslf.worker_total + 1;
             $cslf.applied_count <- $cslf.applied_count + 1;
             $ret Result[uint64, DunderError]::Ok($cslf.steal_threshold);
         }

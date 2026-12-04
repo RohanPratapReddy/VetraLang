@@ -44,11 +44,12 @@ $struct: TcDunderKernel {
     uint32                  active_ring_count;
     uint64                  topology_epoch;
     uint64                  applied_count;
-    $list[TcRingDescriptor] rings;
+    Arr[TcRingDescriptor:256] rings;
 }
 
 $impl: TcDunderKernel {
-    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[TcDunderKernel, DunderError] {
+    $fn: bootstrap_singletons(reg: &mut Phase0DunderRegistry) -> Result[TcDunderKernel, DunderError] {
+        $var: Arr[TcRingDescriptor:256] no_rings;
         $match: reg.bind_singleton("__tc_rings__", true) {
             Result[Phase0DunderEntry, DunderError]::Err(e) => {
                 $ret Result[TcDunderKernel, DunderError]::Err(e);
@@ -67,7 +68,7 @@ $impl: TcDunderKernel {
             active_ring_count: 0,
             topology_epoch:    1,
             applied_count:     0,
-            rings:             $list[TcRingDescriptor]::new()
+            rings:             no_rings
         });
     }
 
@@ -87,14 +88,18 @@ $impl: TcDunderKernel {
             $var: uint16 rid <- (arg0 & 0xFFFF) as uint16;
             $var: uint32 depth <- ((arg0 >&s 16) & 0xFFFF) as uint32;
             $if (depth == 0) { depth <- 256; }
-            $cslf.rings.push(TcRingDescriptor {
+            # a full table refuses further rings; "active_ring_count" is the number of entries held
+            $if ($cslf.active_ring_count >= 256) {
+                $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+            }
+            $cslf.rings[$cslf.active_ring_count] <- TcRingDescriptor {
                 ring_id:        rid,
                 ring_class:     TcDunderKernel::decode_ring_class(arg0 >&s 32),
                 depth:          depth,
                 peer_ring_id:   (arg1 & 0xFFFF) as uint32,
                 bandwidth_mbps: (arg1 >&s 16)
-            });
-            $cslf.active_ring_count <- $cslf.rings.len() as uint32;
+            };
+            $cslf.active_ring_count <- $cslf.active_ring_count + 1;
             $cslf.applied_count <- $cslf.applied_count + 1;
             $ret Result[uint64, DunderError]::Ok($cslf.active_ring_count as uint64);
         }
@@ -102,7 +107,7 @@ $impl: TcDunderKernel {
             $cslf.topology_epoch <- arg0;
             $var: uint32 peer <- (arg1 & 0xFFFF) as uint32;
             $var: uint64 i <- 0;
-            $while (i < $cslf.rings.len()) {
+            $while (i < $cslf.active_ring_count as uint64) {
                 $var: TcRingDescriptor r <- $cslf.rings[i];
                 r.peer_ring_id <- peer;
                 $cslf.rings[i] <- r;

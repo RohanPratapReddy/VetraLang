@@ -57,16 +57,9 @@ $struct: AgceDunderKernel {
 }
 
 $impl: AgceDunderKernel {
-    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[AgceDunderKernel, DunderError] {
-        $var: $list[str] names <- $list[str]::new();
-        names.push("__agce_lcel_jit__");
-        names.push("__agce_pregel_bsp__");
-        names.push("__agce_ckpt_cow_vmem__");
-        names.push("__agce_tool_sandbox__");
-        names.push("__agce_rag_hnsw_rrf__");
-        names.push("__agce_stream_mux__");
-        names.push("__agce_interrupt_gate__");
-        names.push("__agce_swarm_router__");
+    $fn: bootstrap_singletons(reg: &mut Phase0DunderRegistry) -> Result[AgceDunderKernel, DunderError] {
+        $var: Arr[str:8] names <- ["__agce_lcel_jit__", "__agce_pregel_bsp__", "__agce_ckpt_cow_vmem__", "__agce_tool_sandbox__",
+            "__agce_rag_hnsw_rrf__", "__agce_stream_mux__", "__agce_interrupt_gate__", "__agce_swarm_router__"];
 
         $for (n in names) {
             $match: reg.bind_singleton(n, true) {
