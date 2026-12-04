@@ -76,3 +76,5 @@ Every document of `docs/non-std/net` and `docs/non-std/sys` has an owner in `bui
 - IPC: facade and parts present (`vlib/_base/sys/ipc`); not compiled by this item.
 - Process sandbox: partial, section 4 (sandbox cells) not built.
 - No implementation found: edge (E10660), cluster (E10700), message queue streaming (E10740; `stdlib/net/message_queue` implements the `docs/std` queue instead), observability and security (E10760), distributed storage (E10800).
+
+- 2026-12-04: `tests/vdk/virt/wasm_test.vtra`, with the assertion changed in the whiteout and bulk memory pass (e1024825d), passes in the development and release profiles (run by the coordinating session after reading the file).
