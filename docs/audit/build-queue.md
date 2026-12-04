@@ -9,7 +9,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | cli | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` |
-| vulnerability | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns |
+| mvc | `mvc`: VF-46 virtqueue barriers | `docs/audit/vulnerability-fixes.md` | `vlib/mvc` |
 | engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
 
 ## Queued, in order
@@ -27,6 +27,7 @@ Items with new owner decisions come first.
 | 8 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (seventh pass 3dc0de15f: program source and integer `/` done; the 66 ownership errors and the providers copy item are fixed) |
 | 9 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (`container/byte` and integer `/` done, a7723c6a3) |
 | 10 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (integer `/` done, 5f1030c5a) |
+| 11 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (seventh pass 8447ce499; VF-46 with `mvc`) |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
