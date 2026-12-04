@@ -42,8 +42,8 @@ $fn:"steal_take"(&StealWorker w, bool newest, &ConcTask out) -> bool {
 }
 
 $fn:"StealPool_worker"(uint64 record) -> int64 {
-    $var: &StealWorker w <- record as &StealWorker;
-    $var: &StealPool p <- w.pool as &StealPool;
+    $var: &StealWorker w <- record as ptr as &StealWorker;
+    $var: &StealPool p <- w.pool as ptr as &StealPool;
     $var: ConcTask task;
     $var: uint64 i <- 0;
     $var: bool got <- false;
@@ -115,7 +115,6 @@ $fn:"StealPool_new"(&StealPool p, uint64 workers, uint64 stack_bytes) -> int64 {
 
 $fn:"StealPool_submit"(&StealPool p, $fn(uint64) -> int64 task, uint64 arg) -> int64 {
     $var: uint64 i <- 0;
-    $if (task == 0) { $ret CONC_E_INVALID_ARGUMENT; }
     Mutex_lock(&p.lock);
     $if (p.stop != 0 || p.count == 0) { Mutex_unlock(&p.lock); $ret CONC_E_EXECUTOR_SHUTDOWN; }
     $while (i < p.count) {

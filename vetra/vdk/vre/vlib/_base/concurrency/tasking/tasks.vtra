@@ -19,7 +19,7 @@ $import: ./promise;
 $struct:AsyncTask { Promise result; $fn(uint64) -> int64 work; uint64 arg; uint64 cancel; uint64 started; }
 
 $fn:"AsyncTask_run"(uint64 record) -> int64 {
-    $var: &AsyncTask t <- record as &AsyncTask;
+    $var: &AsyncTask t <- record as ptr as &AsyncTask;
     $var: int64 r <- 0;
     $if (atomic_compare_exchange_u64((&t.started) as &uint8, 0, 1) != 0) { $ret 0; }
     r <- t.work(t.arg);

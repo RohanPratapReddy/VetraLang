@@ -37,8 +37,8 @@ $fn:"promise_settle"(&Promise p, uint64 outcome, int64 value) -> int64 {
     p.value <- value;
     atomic_store_release_u32(p as &uint8, outcome);
     sync_futex_wake(p as &uint8, 0x7FFFFFFF);
-    atomic_fetch_add_u32(promise_activity, 1);
-    sync_futex_wake(promise_activity, 0x7FFFFFFF);
+    atomic_fetch_add_u32(&promise_activity[0], 1);
+    sync_futex_wake(&promise_activity[0], 0x7FFFFFFF);
     $ret CONC_OK;
 }
 
@@ -83,14 +83,14 @@ $fn:"promise_wait_first"(&[&Promise] set, uint64 timeout_ns, &uint64 which) -> i
     $var: uint64 i <- 0;
     $if (set.len == 0) { $ret CONC_E_INVALID_ARGUMENT; }
     $loop {
-        seen <- atomic_load_u32(promise_activity);
+        seen <- atomic_load_u32(&promise_activity[0]);
         i <- 0;
         $while (i < set.len) {
             $if (Promise_state(set[i]) != PROMISE_PENDING) { *which <- i; $ret CONC_OK; }
             i += 1;
         }
         $if (sync_expired(deadline)) { $ret CONC_E_OPERATION_TIMED_OUT; }
-        sync_futex_wait(promise_activity, seen, sync_remaining_ns(deadline));
+        sync_futex_wait(&promise_activity[0], seen,sync_remaining_ns(deadline));
     }
     $ret CONC_OK;
 }

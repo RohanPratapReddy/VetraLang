@@ -210,7 +210,7 @@ $fn:"EventLoop_run"(&EventLoop l) -> int64 {
 }
 
 $fn:"EventLoop_expire"(uint64 record) -> int64 {
-    atomic_store_u64(record as &uint8, 1);
+    atomic_store_u64(record as ptr as &uint8, 1);
     $ret 0;
 }
 
@@ -224,7 +224,7 @@ $fn:"EventLoop_run_until"(&EventLoop l, &Promise p, uint64 timeout_ns, &int64 va
         $if (st != CONC_OK) { $ret st; }
     }
     l.stopped <- 0;
-    $while (Promise_state(p) == PROMISE_PENDING && atomic_load_u64(&expired as &uint8) == 0 && l.stopped == 0) {
+    $while (Promise_state(p) == PROMISE_PENDING && atomic_load_u64((&expired) as &uint8) == 0 && l.stopped == 0) {
         $if (EventLoop_idle(l)) { $ret CONC_E_DEADLOCK_WOULD_OCCUR; }
         n <- EventLoop_run_once(l, true);
         $if (n < 0) { EventLoop_cancel(l, id); $ret n; }

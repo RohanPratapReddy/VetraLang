@@ -48,10 +48,10 @@ $fn:"LoopSemaphore_release"(&LoopSemaphore s) -> int64 {
 }
 
 $struct:LoopGetter { &uint64 slot; $fn(uint64) -> int64 run; uint64 arg; }
-$struct:LoopQueue { &EventLoop owner; &uint64 items; uint64 capacity; uint64 head; uint64 count; Arr[LoopGetter:64] getters; uint64 first; uint64 waiting; }
+$struct:LoopQueue { &EventLoop owner; &[uint64] items; uint64 capacity; uint64 head; uint64 count; Arr[LoopGetter:64] getters; uint64 first; uint64 waiting; }
 
 $fn:"LoopQueue_init"(&LoopQueue q, &EventLoop l, &[uint64] storage) {
-    q.owner <- l; q.items <- storage.ptr as &uint64; q.capacity <- storage.len; q.head <- 0; q.count <- 0; q.first <- 0; q.waiting <- 0;
+    q.owner <- l; q.items <- storage; q.capacity <- storage.len; q.head <- 0; q.count <- 0; q.first <- 0; q.waiting <- 0;
     $ret;
 }
 
@@ -98,7 +98,7 @@ $fn:"LoopTransfer_finish"(&LoopTransfer t, int64 status) {
 }
 
 $fn:"LoopTransfer_on_readable"(uint64 record) -> int64 {
-    $var: &LoopTransfer t <- record as &LoopTransfer;
+    $var: &LoopTransfer t <- record as ptr as &LoopTransfer;
     $var: int64 n <- $sys_call(0, t.fd, t.data, t.len);
     $if (n == IO_E_AGAIN || n == IO_E_INTR) { $ret 0; }
     LoopTransfer_finish(t, n);
@@ -106,8 +106,8 @@ $fn:"LoopTransfer_on_readable"(uint64 record) -> int64 {
 }
 
 $fn:"LoopTransfer_on_writable"(uint64 record) -> int64 {
-    $var: &LoopTransfer t <- record as &LoopTransfer;
-    $var: int64 n <- $sys_call(1, t.fd, t.data + t.done, t.len - t.done);
+    $var: &LoopTransfer t <- record as ptr as &LoopTransfer;
+    $var: int64 n <- $sys_call(1, t.fd, atomic_at(t.data, t.done), t.len - t.done);
     $if (n == IO_E_AGAIN || n == IO_E_INTR) { $ret 0; }
     $if (n < 0) { LoopTransfer_finish(t, n); $ret 0; }
     t.done += n as uint64;
@@ -134,7 +134,7 @@ $fn:"LoopTransfer_write"(&LoopTransfer t, &EventLoop l, int64 fd, &[uint8] from,
 $struct:LoopChild { &EventLoop owner; int64 pid; int64 handle; &Promise result; }
 
 $fn:"LoopChild_on_exit"(uint64 record) -> int64 {
-    $var: &LoopChild c <- record as &LoopChild;
+    $var: &LoopChild c <- record as ptr as &LoopChild;
     $var: int64 status <- 0;
     $var: int64 r <- proc_sys_wait4(c.pid, &status, 1, 0 as ptr);
     $if (r == 0) { $ret 0; }
