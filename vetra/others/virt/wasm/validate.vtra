@@ -349,7 +349,36 @@ $fn: check_numeric(k: &mut Checker, m: &WasmModule, c: &mut WasmCursor, op: uint
     $ret Result[bool, WasmFault]::Ok(true);
 }
 
+# the instructions behind the 0xFC prefix: saturating truncation (0 to 7), memory.copy (10) and memory.fill (11). They are kept as 0xFC00 plus the number.
+# Passive segments and tables (the other numbers) are refused.
+$fn: check_prefixed(k: &mut Checker, m: &WasmModule, c: &mut WasmCursor) -> Result[bool, WasmFault] {
+    $var: uint64 sub <- wasm_u32(&m.image, c)?;
+    $if (sub <= 7) {
+        $var: uint64 plain <- wasm_truncation_opcode(sub);
+        check_op(k, wasm_conversion_source(plain), 1, wasm_conversion_result(plain))?;
+    } $else if (sub == 10 || sub == 11) {
+        # each names memory zero, memory.copy twice
+        $var: uint64 zero <- wasm_u8(&m.image, c)?;
+        $if (sub == 10) { zero <- zero | wasm_u8(&m.image, c)?; }
+        $if (!m.memory.present || zero != 0) { $ret Result[bool, WasmFault]::Err(wasm_type_error(k.at)); }
+        check_pop(k, WASM_I32)?;
+        check_pop(k, WASM_I32)?;
+        check_pop(k, WASM_I32)?;
+    } $else {
+        $ret Result[bool, WasmFault]::Err(wasm_unsupported(k.at));
+    }
+    check_emit(k, 0xFC00 + sub, 0, 0, 0);
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
+# the trapping conversion with the operand and result of saturating truncation `sub` (0 to 7)
+$fn: wasm_truncation_opcode(sub: uint64) -> uint64 {
+    $if (sub < 4) { $ret 0xA8 + sub; }
+    $ret 0xAE + (sub - 4);
+}
+
 $fn: check_instruction(k: &mut Checker, m: &WasmModule, c: &mut WasmCursor, op: uint64) -> Result[bool, WasmFault] {
+    $if (op == 0xFC) { $ret check_prefixed(k, m, c); }
     $if (op == 0x01) {
         $ret Result[bool, WasmFault]::Ok(true);
     }

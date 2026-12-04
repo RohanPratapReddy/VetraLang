@@ -252,6 +252,38 @@ $fn: wasm_memory_op(inst: &mut WasmInstance, op: uint64, offset: uint64, width: 
     $ret Result[bool, WasmFault]::Ok(true);
 }
 
+# the instructions kept as 0xFC00 plus their number: saturating truncation, memory.copy and memory.fill. A range outside the memory traps before anything is
+# written; the bytes moved cost fuel.
+$fn: wasm_prefixed(inst: &mut WasmInstance, op: uint64, at: uint64) -> Result[bool, WasmFault] {
+    $var: uint64 sub <- op - 0xFC00;
+    $if (sub <= 7) {
+        $var: uint64 a <- wasm_pop(inst);
+        $var: uint64 width <- 32;
+        $if ((sub & 3) >= 2) { width <- 64; }
+        $var: uint64 bits <- 32;
+        $if (sub >= 4) { bits <- 64; }
+        inst.stack.push(wasm_float_to_int_saturate(a, width, bits, (sub & 1) == 0));
+        $ret Result[bool, WasmFault]::Ok(true);
+    }
+    $var: uint64 n <- wasm_pop(inst);
+    $var: uint64 from <- wasm_pop(inst);
+    $var: uint64 to <- wasm_pop(inst);
+    $if (!virt_fits(inst.memory.len(), to, n) || (sub == 10 && !virt_fits(inst.memory.len(), from, n))) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_LINEAR_MEMORY_OUT_OF_BOUNDS, to); }
+    wasm_charge(inst, n // 64, at)?;
+    $var: uint64 i <- 0;
+    $if (sub == 11) {
+        # the middle operand is the byte
+        $while (i < n) { inst.memory[to + i] <- (from & 255) as uint8; i <- i + 1; }
+    } $else if (to <= from) {
+        $while (i < n) { $var: uint8 b <- inst.memory[from + i]; inst.memory[to + i] <- b; i <- i + 1; }
+    } $else {
+        # the ranges may overlap: from the end
+        i <- n;
+        $while (i > 0) { i <- i - 1; $var: uint8 b <- inst.memory[from + i]; inst.memory[to + i] <- b; }
+    }
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
 # the function a table slot calls, checked against the expected type
 $fn: wasm_indirect(inst: &mut WasmInstance, type_index: uint64) -> Result[uint64, WasmFault] {
     $var: uint64 slot <- wasm_pop(inst);
@@ -381,6 +413,7 @@ $fn: wasm_resume(inst: &mut WasmInstance) -> Result[uint64, WasmFault] {
         $else if (op >= 0x20 && op <= 0x24) { wasm_variable_op(inst, op, ins.a, base); }
         $else if (op >= 0x28 && op <= 0x40) { wasm_memory_op(inst, op, ins.a, ins.b)?; }
         $else if (op >= 0x41 && op <= 0x44) { inst.stack.push(ins.a); }
+        $else if (op >= 0xFC00) { wasm_prefixed(inst, op, index)?; }
         $else { wasm_numeric(inst, op, index)?; }
     }
     $ret Result[uint64, WasmFault]::Ok(0);

@@ -222,6 +222,21 @@ $fn: wasm_float_to_int(a: uint64, width: uint64, bits: uint64, signed: bool, at:
     $ret Result[uint64, WasmFault]::Ok(mag & mask);
 }
 
+# truncation that never traps: not a number gives 0, a value out of range the nearest end of the integer type
+$fn: wasm_float_to_int_saturate(a: uint64, width: uint64, bits: uint64, signed: bool) -> uint64 {
+    $var: Result[uint64, WasmFault] exact <- wasm_float_to_int(a, width, bits, signed, 0);
+    $if (exact.is_ok()) { $ret exact.unwrap(); }
+    $if (wasm_is_nan(a, width)) { $ret 0; }
+    $var: bool negative <- (wasm_wide(a, width) >&s 63) != 0;
+    $var: uint64 mask <- 0xFFFFFFFFFFFFFFFF >&s (64 - bits);
+    $if (!signed) {
+        $if (negative) { $ret 0; }
+        $ret mask;
+    }
+    $if (negative) { $ret (mask >&s 1) + 1; }
+    $ret mask >&s 1;
+}
+
 # an integer of `bits` bits as a float of `width` bits
 $fn: wasm_int_to_float(a: uint64, bits: uint64, signed: bool, width: uint64) -> uint64 {
     $var: uint64 mask <- 0xFFFFFFFFFFFFFFFF >&s (64 - bits);
