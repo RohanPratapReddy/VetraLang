@@ -2461,3 +2461,271 @@ $fn: ct_wipe_bytes(ptr p, uint64 n) -> void {
     $while (n - i >= 8) { store_i64(p + i, 0); i <- i + 8; }
     $while (i < n) { store_u8(p + i, 0); i <- i + 1; }
 }
+
+# ---- work at the end of a process -----------------------------------------------------------------------------------------------------------
+# at_exit(hook) registers work that runs once, the last registered first, when the entry function returns or process_exit(code) is called.
+# Nothing runs after a panic, a trap, a signal or a bare $sys_exit. A program that uses neither pays nothing. The first word of the page is
+# the number of hooks held; the addresses follow.
+$fn: at_exit[](hook: $fn() -> void) -> bool {
+    $var: ptr cell <- __exit_cell__();
+    $if (__atomic_load64__(cell) == 0) {
+        $var: uint64 seen <- __atomic_cas64__(cell, 0, task_alloc(4096) as uint64);
+    }
+    $var: ptr page <- __atomic_load64__(cell) as ptr;
+    $while (true) {
+        $var: uint64 n <- __atomic_load64__(page);
+        $if (n >= 511) { $break; }
+        $if (__atomic_cas64__(page, n, n + 1) == n) {
+            store_i64(page + 8 + n * 8, (hook as uint64) as int64);
+            $ret true;
+        }
+    }
+    $ret false;
+}
+$fn: exit_hooks_run[]() -> void {
+    $var: ptr cell <- __exit_cell__();
+    $if (__atomic_load64__(cell) == 0) { $ret; }
+    $var: ptr page <- __atomic_load64__(cell) as ptr;
+    $while (true) {
+        $var: uint64 n <- __atomic_load64__(page);
+        $if (n == 0) { $break; }
+        # the hook is taken off before it runs: it runs once, also when it calls process_exit itself
+        $if (__atomic_cas64__(page, n, n - 1) == n) {
+            $var: ptr word <- load_i64(page + n * 8) as ptr;
+            $if (word as int64 != 0) {
+                $var: $fn() -> void hook <- word as $fn() -> void;
+                hook();
+            }
+        }
+    }
+}
+$fn: process_exit[](code: int64) -> void { exit_hooks_run(); $sys_exit(code); $unreachable; }
+
+# ---- integers of 128 bits --------------------------------------------------------------------------------------------------------------------
+# two words, the low one first. The compiler turns the operators and "as" on these types into the calls below.
+$struct: uint128 { uint64 lo; uint64 hi; }
+$struct: int128 { uint64 lo; uint64 hi; }
+
+$fn: wide_make(uint64 lo, uint64 hi) -> uint128 { $var: uint128 r; r.lo <- lo; r.hi <- hi; $ret r; }
+$fn: wide_signed(uint128 a) -> int128 { $var: int128 r; r.lo <- a.lo; r.hi <- a.hi; $ret r; }
+$fn: swide_unsigned(int128 a) -> uint128 { $ret wide_make(a.lo, a.hi); }
+$fn: wide_from_unsigned(uint64 v) -> uint128 { $ret wide_make(v, 0); }
+$fn: wide_from_signed(int64 v) -> uint128 {
+    $var: uint64 hi <- 0;
+    $if (v < 0) { hi <- ~(0 as uint64); }
+    $ret wide_make(v as uint64, hi);
+}
+$fn: swide_from_unsigned(uint64 v) -> int128 { $ret wide_signed(wide_from_unsigned(v)); }
+$fn: swide_from_signed(int64 v) -> int128 { $ret wide_signed(wide_from_signed(v)); }
+$fn: wide_low(uint128 a) -> uint64 { $ret a.lo; }
+$fn: swide_low(int128 a) -> uint64 { $ret a.lo; }
+
+$fn: wide_negative(uint128 a) -> bool { $ret (a.hi >&s 63) != 0; }
+$fn: wide_is_zero(uint128 a) -> bool { $ret a.lo == 0 && a.hi == 0; }
+# unsigned order: -1, 0 or 1
+$fn: wide_cmp(uint128 a, uint128 b) -> int64 {
+    $if (a.hi < b.hi) { $ret -1; }
+    $if (a.hi > b.hi) { $ret 1; }
+    $if (a.lo < b.lo) { $ret -1; }
+    $if (a.lo > b.lo) { $ret 1; }
+    $ret 0;
+}
+$fn: swide_cmp(int128 a, int128 b) -> int64 {
+    $var: uint128 x <- swide_unsigned(a);
+    $var: uint128 y <- swide_unsigned(b);
+    # flipping the sign bit turns the signed order into the unsigned one
+    x.hi <- x.hi ^ ((1 as uint64) <&s 63);
+    y.hi <- y.hi ^ ((1 as uint64) <&s 63);
+    $ret wide_cmp(x, y);
+}
+
+$fn: wide_add_wrapping(uint128 a, uint128 b) -> uint128 {
+    $var: uint64 lo <- a.lo +% b.lo;
+    $var: uint64 carry <- 0;
+    $if (lo < a.lo) { carry <- 1; }
+    $ret wide_make(lo, a.hi +% b.hi +% carry);
+}
+$fn: wide_sub_wrapping(uint128 a, uint128 b) -> uint128 {
+    $var: uint64 borrow <- 0;
+    $if (a.lo < b.lo) { borrow <- 1; }
+    $ret wide_make(a.lo -% b.lo, a.hi -% b.hi -% borrow);
+}
+$fn: wide_neg_wrapping(uint128 a) -> uint128 { $ret wide_sub_wrapping(wide_make(0, 0), a); }
+$fn: wide_overflow() -> void { panic("integer overflow in 128 bit arithmetic", 38); $unreachable; }
+$fn: wide_add(uint128 a, uint128 b) -> uint128 {
+    $var: uint128 r <- wide_add_wrapping(a, b);
+    $if (wide_cmp(r, a) < 0) { wide_overflow(); }
+    $ret r;
+}
+$fn: wide_sub(uint128 a, uint128 b) -> uint128 {
+    $if (wide_cmp(a, b) < 0) { wide_overflow(); }
+    $ret wide_sub_wrapping(a, b);
+}
+# the whole product in eight digits of 32 bits; the result says whether anything stands above 128 bits
+$fn: wide_product(uint128 a, uint128 b, &mut uint128 out) -> bool {
+    $var: Arr[uint64:4] x;
+    $var: Arr[uint64:4] y;
+    $var: Arr[uint64:9] col;
+    $var: uint64 low <- 4294967295;
+    x[0] <- a.lo & low; x[1] <- a.lo >&s 32; x[2] <- a.hi & low; x[3] <- a.hi >&s 32;
+    y[0] <- b.lo & low; y[1] <- b.lo >&s 32; y[2] <- b.hi & low; y[3] <- b.hi >&s 32;
+    $var: uint64 i <- 0;
+    $while (i < 4) {
+        $var: uint64 j <- 0;
+        $while (j < 4) {
+            $var: uint64 p <- x[i] *% y[j];
+            col[i + j] <- col[i + j] + (p & low);
+            col[i + j + 1] <- col[i + j + 1] + (p >&s 32);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < 8) {
+        col[i + 1] <- col[i + 1] + (col[i] >&s 32);
+        col[i] <- col[i] & low;
+        i <- i + 1;
+    }
+    out.lo <- col[0] | (col[1] <&s 32);
+    out.hi <- col[2] | (col[3] <&s 32);
+    $ret (col[4] | col[5] | col[6] | col[7] | col[8]) != 0;
+}
+$fn: wide_mul_wrapping(uint128 a, uint128 b) -> uint128 { $var: uint128 r; wide_product(a, b, &mut r); $ret r; }
+$fn: wide_mul(uint128 a, uint128 b) -> uint128 {
+    $var: uint128 r;
+    $if (wide_product(a, b, &mut r)) { wide_overflow(); }
+    $ret r;
+}
+# quotient and remainder, one bit of the quotient per step
+$fn: wide_divide(uint128 a, uint128 b, &mut uint128 quot, &mut uint128 rest) -> void {
+    $if (wide_is_zero(b)) { panic("integer division by zero", 24); $unreachable; }
+    $var: uint128 q;
+    $var: uint128 r;
+    $if (a.hi == 0 && b.hi == 0) {
+        q.lo <- a.lo // b.lo;
+        r.lo <- a.lo % b.lo;
+    } $else {
+        $var: uint64 n <- 128;
+        $while (n > 0) {
+            n <- n - 1;
+            $var: bool carry <- wide_negative(r);
+            r.hi <- (r.hi <&s 1) | (r.lo >&s 63);
+            r.lo <- r.lo <&s 1;
+            $if (n >= 64) { r.lo <- r.lo | ((a.hi >&s (n - 64)) & 1); } $else { r.lo <- r.lo | ((a.lo >&s n) & 1); }
+            $if (carry || wide_cmp(r, b) >= 0) {
+                r <- wide_sub_wrapping(r, b);
+                $if (n >= 64) { q.hi <- q.hi | ((1 as uint64) <&s (n - 64)); } $else { q.lo <- q.lo | ((1 as uint64) <&s n); }
+            }
+        }
+    }
+    *quot <- q;
+    *rest <- r;
+}
+$fn: wide_quot(uint128 a, uint128 b) -> uint128 { $var: uint128 q; $var: uint128 r; wide_divide(a, b, &mut q, &mut r); $ret q; }
+$fn: wide_rem(uint128 a, uint128 b) -> uint128 { $var: uint128 q; $var: uint128 r; wide_divide(a, b, &mut q, &mut r); $ret r; }
+
+$fn: wide_and(uint128 a, uint128 b) -> uint128 { $ret wide_make(a.lo & b.lo, a.hi & b.hi); }
+$fn: wide_or(uint128 a, uint128 b) -> uint128 { $ret wide_make(a.lo | b.lo, a.hi | b.hi); }
+$fn: wide_xor(uint128 a, uint128 b) -> uint128 { $ret wide_make(a.lo ^ b.lo, a.hi ^ b.hi); }
+$fn: wide_not(uint128 a) -> uint128 { $ret wide_make(~a.lo, ~a.hi); }
+$fn: wide_count_check(uint64 n) -> void { $if (n >= 128) { panic("shift count out of range for 128 bits", 37); $unreachable; } }
+$fn: wide_shl(uint128 a, uint64 n) -> uint128 {
+    wide_count_check(n);
+    $if (n == 0) { $ret a; }
+    $if (n < 64) { $ret wide_make(a.lo <&s n, (a.hi <&s n) | (a.lo >&s (64 - n))); }
+    $ret wide_make(0, a.lo <&s (n - 64));
+}
+$fn: wide_shr(uint128 a, uint64 n) -> uint128 {
+    wide_count_check(n);
+    $if (n == 0) { $ret a; }
+    $if (n < 64) { $ret wide_make((a.lo >&s n) | (a.hi <&s (64 - n)), a.hi >&s n); }
+    $ret wide_make(a.hi >&s (n - 64), 0);
+}
+$fn: wide_float(uint128 a) -> float64 { $ret (a.hi as float64) * 18446744073709551616.0 + (a.lo as float64); }
+$fn: wide_from_float(float64 f) -> uint128 {
+    $if (!(f > -1.0 && f < 340282366920938463463374607431768211456.0)) { panic("a float outside the range of uint128", 36); $unreachable; }
+    $if (f < 1.0) { $ret wide_make(0, 0); }
+    $var: uint64 hi <- (f / 18446744073709551616.0) as uint64;
+    $var: float64 left <- f - (hi as float64) * 18446744073709551616.0;
+    $ret wide_make(left as uint64, hi);
+}
+
+# ---- signed
+$fn: swide_magnitude(int128 a) -> uint128 {
+    $var: uint128 u <- swide_unsigned(a);
+    $if (wide_negative(u)) { $ret wide_neg_wrapping(u); }
+    $ret u;
+}
+$fn: swide_add_wrapping(int128 a, int128 b) -> int128 { $ret wide_signed(wide_add_wrapping(swide_unsigned(a), swide_unsigned(b))); }
+$fn: swide_sub_wrapping(int128 a, int128 b) -> int128 { $ret wide_signed(wide_sub_wrapping(swide_unsigned(a), swide_unsigned(b))); }
+$fn: swide_mul_wrapping(int128 a, int128 b) -> int128 { $ret wide_signed(wide_mul_wrapping(swide_unsigned(a), swide_unsigned(b))); }
+$fn: swide_neg_wrapping(int128 a) -> int128 { $ret wide_signed(wide_neg_wrapping(swide_unsigned(a))); }
+$fn: swide_add(int128 a, int128 b) -> int128 {
+    $var: int128 r <- swide_add_wrapping(a, b);
+    $var: bool an <- wide_negative(swide_unsigned(a));
+    $if (an == wide_negative(swide_unsigned(b)) && an != wide_negative(swide_unsigned(r))) { wide_overflow(); }
+    $ret r;
+}
+$fn: swide_sub(int128 a, int128 b) -> int128 {
+    $var: int128 r <- swide_sub_wrapping(a, b);
+    $var: bool an <- wide_negative(swide_unsigned(a));
+    $if (an != wide_negative(swide_unsigned(b)) && an != wide_negative(swide_unsigned(r))) { wide_overflow(); }
+    $ret r;
+}
+# the signed value with magnitude m; checked: whether it fits
+$fn: swide_signed_value(uint128 m, bool minus, bool checked) -> int128 {
+    $if (checked && wide_negative(m) && !(minus && m.lo == 0 && m.hi == ((1 as uint64) <&s 63))) { wide_overflow(); }
+    $if (minus) { $ret wide_signed(wide_neg_wrapping(m)); }
+    $ret wide_signed(m);
+}
+$fn: swide_mul(int128 a, int128 b) -> int128 {
+    $var: uint128 r;
+    $if (wide_product(swide_magnitude(a), swide_magnitude(b), &mut r)) { wide_overflow(); }
+    $var: bool minus <- wide_negative(swide_unsigned(a)) != wide_negative(swide_unsigned(b)) && !wide_is_zero(r);
+    $ret swide_signed_value(r, minus, true);
+}
+$fn: swide_neg(int128 a) -> int128 {
+    $var: uint128 u <- swide_unsigned(a);
+    $if (u.lo == 0 && u.hi == ((1 as uint64) <&s 63)) { wide_overflow(); }
+    $ret wide_signed(wide_neg_wrapping(u));
+}
+# floored quotient: "%" takes the sign of the divisor, as for the shorter integers
+$fn: swide_quot(int128 a, int128 b) -> int128 {
+    $var: uint128 q;
+    $var: uint128 r;
+    wide_divide(swide_magnitude(a), swide_magnitude(b), &mut q, &mut r);
+    $var: bool minus <- wide_negative(swide_unsigned(a)) != wide_negative(swide_unsigned(b));
+    $if (minus && !wide_is_zero(r)) { q <- wide_add_wrapping(q, wide_make(1, 0)); }
+    $ret swide_signed_value(q, minus && !wide_is_zero(q), true);
+}
+$fn: swide_rem(int128 a, int128 b) -> int128 {
+    $var: uint128 q;
+    $var: uint128 r;
+    $var: uint128 d <- swide_magnitude(b);
+    wide_divide(swide_magnitude(a), d, &mut q, &mut r);
+    $if (wide_is_zero(r)) { $ret wide_signed(r); }
+    $var: bool bn <- wide_negative(swide_unsigned(b));
+    $if (wide_negative(swide_unsigned(a)) != bn) { r <- wide_sub_wrapping(d, r); }
+    $ret swide_signed_value(r, bn, false);
+}
+$fn: swide_and(int128 a, int128 b) -> int128 { $ret wide_signed(wide_and(swide_unsigned(a), swide_unsigned(b))); }
+$fn: swide_or(int128 a, int128 b) -> int128 { $ret wide_signed(wide_or(swide_unsigned(a), swide_unsigned(b))); }
+$fn: swide_xor(int128 a, int128 b) -> int128 { $ret wide_signed(wide_xor(swide_unsigned(a), swide_unsigned(b))); }
+$fn: swide_not(int128 a) -> int128 { $ret wide_signed(wide_not(swide_unsigned(a))); }
+$fn: swide_shl(int128 a, uint64 n) -> int128 { $ret wide_signed(wide_shl(swide_unsigned(a), n)); }
+$fn: swide_shr(int128 a, uint64 n) -> int128 {
+    $var: uint128 u <- swide_unsigned(a);
+    $if (!wide_negative(u)) { $ret wide_signed(wide_shr(u, n)); }
+    $ret wide_signed(wide_not(wide_shr(wide_not(u), n)));
+}
+$fn: swide_float(int128 a) -> float64 {
+    $var: float64 m <- wide_float(swide_magnitude(a));
+    $if (wide_negative(swide_unsigned(a))) { $ret -m; }
+    $ret m;
+}
+$fn: swide_from_float(float64 f) -> int128 {
+    $var: float64 m <- f;
+    $if (f < 0.0) { m <- -f; }
+    $if (!(m < 170141183460469231731687303715884105728.0) && f != -170141183460469231731687303715884105728.0) { panic("a float outside the range of int128", 35); $unreachable; }
+    $ret swide_signed_value(wide_from_float(m), f <= -1.0, false);
+}

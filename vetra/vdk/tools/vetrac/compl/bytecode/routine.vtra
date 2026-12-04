@@ -395,6 +395,14 @@ $fn: task_intrinsic(ptr cx, int64 kind, int64 at) -> void {
         p_set(cx, 1, T_PTR, vir_def(cx, VO_GADDR | (T_PTR <&s 8), T_PTR, 0, 0, rd(cx, C_TASKCELL) - 1));
         $ret;
     }
+    $if (kind == 1407) {
+        $if (rd(cx, C_EXITCELL) == 0) {
+            global_add(cx, "$exit_cell", 10, T_I64, 0, 0);
+            wr(cx, C_EXITCELL, rd(const_rec(cx, rd(cx, Y_CONST_COUNT) - 1), 24) + 1);
+        }
+        p_set(cx, 1, T_PTR, vir_def(cx, VO_GADDR | (T_PTR <&s 8), T_PTR, 0, 0, rd(cx, C_EXITCELL) - 1));
+        $ret;
+    }
     $if (kind == 1403) { p_set(cx, 1, T_I64, sys_sched_yield(cx)); $ret; }
     $if (kind == 1404) {
         # exchanges the head of the chain of exception handlers (the machine back end carries it out; without handlers in the program it gives 0)

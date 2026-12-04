@@ -78,11 +78,32 @@
 | Closures in lists: a closure without captures lives in static data; one with captures that would leave its frame through `push`/`insert` | fixed (was a crash) | `lang/closure_list`, `lang/err_closure_list_escape`; a list of capturing closures cannot yet be built across functions |
 | A named function where an `Fn(..)` type of the same signature is declared (E11202 `fn`) | fixed (compiler gap) | `lang/fn_as_closure`, `lang/err_fn_as_closure_sig`; `engines/network/crawl_frontier.vtra` and `_base/encoding/cache_policies.vtra` check clean |
 | Unary operators before `as` (owner, 2026-12-04, in stages) | all three stages built | `compl` first refused the unparenthesised forms (57cf10aa9); no tracked source wrote one (one untracked compiler test was given parentheses; 904 units checked, no new refusal); `compl` now reads `-x as T`, `~x as T`, `!x as T`, `*r as T`, `&x as T` as the conventions table does, the operator first (`lang/unary_before_cast`, `lang/unary_with_parentheses`) |
-| Large tables in `vlib/_base`: `E::name()` for a function of `$impl: E`, `$match` on a reference to a plain enum, more than 1024 variants, function names in constant arrays, more than 65536 functions or distinct strings | fixed | 16384 variants, 1048576 functions; the string table of the writer was fixed at 65536 entries without a check. `calculus/grad/ft1` checks in about 300 s and 2.8 GB. `lang/enum_associated_function`, `lang/enum_many_variants`, `lang/const_function_table`. Open: `uint128`/`int128` are not built; the list push costs about 80 ns |
+| Large tables in `vlib/_base`: `E::name()` for a function of `$impl: E`, `$match` on a reference to a plain enum, more than 1024 variants, function names in constant arrays, more than 65536 functions or distinct strings | fixed | 16384 variants, 1048576 functions; the string table of the writer was fixed at 65536 entries without a check. `calculus/grad/ft1` checks in about 300 s and 2.8 GB. `lang/enum_associated_function`, `lang/enum_many_variants`, `lang/const_function_table`. Open: the list push costs about 80 ns |
+| `uint128` and `int128` | fixed | two prelude structures of two words; `+ - * // %` (checked, with the wrapping forms `+% -% *%`), comparisons, `& \| ^ ~ <&s >&s`, unary `-`, `as` to and from integers and floats, integer literals up to 64 bits. Compiled into a program only when used. No 128 bit constants or literals above 64 bits. `lang/wide_integers`, `lang/wide_overflow_trap` |
+| Work at the end of a process (library plan, phase B, layer 0): buffered output was lost | built | `at_exit(hook)` and `process_exit(code)` in the prelude; use below. `lang/at_exit_order`, `lang/at_exit_process_exit`, `lang/at_exit_not_after_panic`, `lang/err_at_exit_capturing_closure`. A program using neither is byte for byte unchanged in size |
 
 Library causes fixed: float members `to_bits()`, `is_nan()`, `is_infinite()`, `is_finite()`, `abs()`; text and byte slices convert both ways (one type in the level one B rules); `$await call()?` waits before it tries; `&function`; `$slice(pointer, count)`; `$buf[T:n]` types; `$fence(...)`; the wrapping operators `+% -% *%` and their compound forms; arguments of the numbered system call builtins take any integer.
 
 Library sources reported, not edited: `_base/ucf/ucf.vtra` imports standard library modules that do not exist (`core::value_container`, `core::hash::digest`, ...); `_base/stdio/direct/terminal.vtra` calls `io_is_tty` without importing `console`; `_base/stdio/scan.vtra` and `_base/crypto/os_entropy.vtra` use `-w`, which is no operator (`-%` is).
+
+## Work at the end of a process (`at_exit`, `process_exit`)
+
+For libraries that hold output back (stdio) and others that must finish work. No import is needed.
+
+```vetra
+$fn: flush_at_end() -> void { io_flush_all(); }     # a plain function: no parameters, no result
+...
+$if (!registered) { registered <- at_exit(flush_at_end); }   # for example on the first buffered write
+```
+
+| Point | Rule |
+| :--- | :--- |
+| `at_exit(hook) -> bool` | registers `hook`; false when 511 hooks are already held. A closure that captures variables is refused; a library that needs data keeps it in its own variables |
+| When hooks run | once each, the last registered first, when the entry function (`main` or `$main`) returns, or in `process_exit(code)`. A hook registered while they run runs next; `process_exit` inside a hook runs the remaining ones and ends with its code |
+| When they do not run | after `panic`, a failed check or trap, a signal, or `$sys_exit` (the raw system call, as `_exit` in C). Nothing is known to be safe after a crash, so nothing runs then |
+| Explicit exit in libraries | an `exit` function of a library must call `process_exit`, not `$sys_exit` |
+| Threads | registration may come from any thread; the hooks run on the thread that ends the program |
+| Cost | none for a program that registers nothing and calls neither |
 
 ## Bypass and sync tags in `vetrac/kernels` (outside `vmem`)
 

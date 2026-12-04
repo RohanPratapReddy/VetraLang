@@ -1363,7 +1363,7 @@ $const: int64 Y_STR_CAP <- 1344;
 $const: int64 MAX_FNS <- 1048576;
 $const: int64 MAX_CONSTS <- 1048576;
 $const: int64 MAX_LOCALS <- 4096;
-$const: int64 MAX_SLOTS <- 65536;
+$const: int64 MAX_SLOTS <- 262144;
 $const: int64 FN_REC <- 312;
 # per function: what a later caller may rely on about its lists (bit 0 the result is a new list, bit k + 1 parameter k is kept private)
 $const: int64 FN_LREL <- 296;
@@ -2849,6 +2849,9 @@ $const: int64 C_ASYNCW <- 3432;
 $const: int64 C_SPAWN <- 3440;
 $const: int64 C_SPAWNTY <- 3448;
 $const: int64 C_TASKCELL <- 3456;
+# the word that holds the work registered for the end of the process (global number + 1), and the instance that runs it (function + 1)
+$const: int64 C_EXITCELL <- 1520;
+$const: int64 C_EXITRUN <- 1528;
 $const: int64 C_CHANCAP <- 3464;
 $const: int64 C_PBASE <- 3472;
 $const: int64 C_ASYNCLF <- 3480;
@@ -4531,6 +4534,7 @@ $fn: coerce(ptr cx, int64 want) -> bool {
     $var: int64 t <- rd(cx, P_T);
     $if (t == T_ERR || want == T_ERR) { p_err(cx); $ret true; }
     $if (t == want) { $ret true; }
+    $if (want >= T_USER && (t == T_ILIT || ty_is_int(t)) && wide_kind(cx, want) != 0) { $ret wide_widen(cx, want); }
     $if (want >= T_USER && t >= T_USER && fnptr_fits(cx, t, want)) { wr(cx, P_T, want); $ret true; }
     $if (want >= T_USER && t >= T_USER && ty_is_dyn(cx, want) && ty_is_ref(cx, t)) {
         # a reference to a value converts to the trait object of a trait it implements
@@ -4650,6 +4654,139 @@ $fn: cast_to_str(ptr cx, int64 t) -> bool {
     $ret call_helper(cx, "str_from_i64", 12, regs, at);
 }
 
+# ---- integers of 128 bits: the two structures of the prelude; operators and "as" on them are calls into the prelude ------------------------
+# 1 uint128, 2 int128, else 0
+$fn: wide_kind(ptr cx, int64 t) -> int64 {
+    $if (t < T_USER || rd(cx, P_PRELUDE) < 0 || !ty_is_struct(cx, t)) { $ret 0; }
+    $var: ptr r <- ty_rec(cx, t);
+    $if (rd(r, 80) != rd(cx, P_PRELUDE)) { $ret 0; }
+    $if (name_is(rd(r, 24) as ptr, rd(r, 32), "uint128")) { $ret 1; }
+    $if (name_is(rd(r, 24) as ptr, rd(r, 32), "int128")) { $ret 2; }
+    $ret 0;
+}
+# "unsigned_name" for uint128, "signed_name" for int128: the prelude's function with the argument words in regs
+$fn: wide_call(ptr cx, int64 k, ptr unsigned_name, ptr signed_name, ptr regs) -> bool {
+    $var: ptr name <- unsigned_name;
+    $if (k == 2) { name <- signed_name; }
+    $var: int64 fi <- fn_find_mod(cx, name, str_len(name), rd(cx, P_PRELUDE));
+    $if (fi < 0) { p_fail(cx, E_UNSUPPORTED, "this operation needs the prelude"); $ret false; }
+    $var: int64 at <- rd(cx, V_SRCOFF);
+    $if (rd(fn_rec(cx, fi), 136) == 1 && rd(fn_rec(cx, fi), 152) == 0) { fi <- fn_instantiate(cx, fi, arena_alloc(cx, 8), 0, 0 - 1, at); $if (fi < 0) { p_err(cx); $ret false; } }
+    wr(fn_rec(cx, fi), 184, 1);
+    emit_call(cx, fi, regs, at);
+    $ret true;
+}
+# the helpers of the 128 bit integers are compiled when a program needs them, like the prelude's functions declared with empty brackets
+$fn: wide_helper(ptr np, int64 nl) -> bool { $ret (nl > 5 && mem_eq(np, "wide_", 5)) || (nl > 6 && mem_eq(np, "swide_", 6)); }
+# the current number (an integer, a literal, a truth value or a float) becomes the wide type "to"
+$fn: wide_from(ptr cx, int64 to) -> bool {
+    $var: int64 k <- wide_kind(cx, to);
+    $if (rd(cx, P_CTX) == 1) { p_fail(cx, E_BAD_OPERAND, "a 128 bit value is not a constant"); $ret false; }
+    $var: ptr regs <- arena_alloc(cx, 16);
+    $if (rd(cx, P_T) == T_FLIT && !coerce(cx, T_F64)) { $ret false; }
+    $if (rd(cx, P_T) == T_ILIT) {
+        $var: int64 as_type <- T_I64;
+        $if (rd(cx, P_BIG) == 1) { as_type <- T_U64; }
+        $if (!coerce(cx, as_type)) { $ret false; }
+    }
+    $var: int64 t <- rd(cx, P_T);
+    $if (ty_is_float(t)) {
+        $if (t != T_F64 && !cast_to(cx, T_F64)) { $ret false; }
+        wr(regs, 0, mat(cx));
+        $ret wide_call(cx, k, "wide_from_float", "swide_from_float", regs);
+    }
+    $if (ty_is_int(t) && ty_is_signed(t)) {
+        $if (t != T_I64 && !cast_to(cx, T_I64)) { $ret false; }
+        wr(regs, 0, mat(cx));
+        $ret wide_call(cx, k, "wide_from_signed", "swide_from_signed", regs);
+    }
+    $if (!ty_is_int(t) && t != T_BOOL) { p_fail(cx, E_TYPE_MISMATCH, "no such conversion"); $ret false; }
+    $if (t != T_U64 && !cast_to(cx, T_U64)) { $ret false; }
+    wr(regs, 0, mat(cx));
+    $ret wide_call(cx, k, "wide_from_unsigned", "swide_from_unsigned", regs);
+}
+# "as" where the value or the target is a wide integer
+$fn: wide_cast(ptr cx, int64 to) -> bool {
+    $var: int64 t <- rd(cx, P_T);
+    $var: int64 from <- wide_kind(cx, t);
+    $var: int64 k <- wide_kind(cx, to);
+    $if (from == 0) {
+        $if (t >= T_USER && ty_is_enum(cx, t)) { wr(cx, P_T, ty_mach(cx, t)); }
+        $ret wide_from(cx, to);
+    }
+    $if (from == k) { $ret true; }
+    $if (!(k != 0 || ty_is_float(to) || ty_is_int(to))) { p_fail(cx, E_TYPE_MISMATCH, "no such conversion"); $ret false; }
+    $var: ptr regs <- arena_alloc(cx, 16);
+    wr(regs, 0, agg_copy(cx));
+    $if (k != 0) { $ret wide_call(cx, from, "wide_signed", "swide_unsigned", regs); }
+    $if (ty_is_float(to)) {
+        $if (!wide_call(cx, from, "wide_float", "swide_float", regs)) { $ret false; }
+        $ret to == T_F64 || cast_to(cx, to);
+    }
+    $if (!wide_call(cx, from, "wide_low", "swide_low", regs)) { $ret false; }
+    $ret to == T_U64 || cast_to(cx, to);
+}
+# an integer where a wide one is wanted: a literal that fits, or a value no conversion can change
+$fn: wide_widen(ptr cx, int64 want) -> bool {
+    $var: int64 t <- rd(cx, P_T);
+    $if (wide_kind(cx, want) == 1) {
+        $if (t == T_ILIT && rd(cx, P_BIG) == 0 && rd(cx, P_V) < 0) { p_fail(cx, E_CONST_RANGE, "uint128"); $ret false; }
+        $if (t != T_ILIT && ty_is_signed(t)) { p_fail(cx, E_NARROWING, "uint128"); $ret false; }
+    }
+    $ret wide_from(cx, want);
+}
+# a binary operator with a wide operand on either side
+$fn: wide_combine(ptr cx, int64 op) -> void {
+    $var: int64 lt <- rd(cx, P_L_T);
+    $var: int64 rt <- rd(cx, P_T);
+    $var: bool checked <- rd(cx, P_DEV) == 1 && !bare_off(cx, 2);
+    $var: ptr regs <- arena_alloc(cx, 32);
+    $if (op == VO_SHL || op == VO_SHR) {
+        $if (wide_kind(cx, lt) == 0) { p_fail(cx, E_BAD_OPERAND, "a shift count is not a 128 bit value"); $ret; }
+        $if (!(ty_is_int(rt) || rt == T_ILIT || wide_kind(cx, rt) != 0)) { p_fail(cx, E_BAD_OPERAND, "shift needs integers"); $ret; }
+        $if (rt == T_ILIT) { $if (!coerce(cx, T_U64)) { $ret; } } $else $if (rt != T_U64 && !cast_to(cx, T_U64)) { $ret; }
+        wr(regs, 8, mat(cx));
+        swap_lp(cx);
+        $var: int64 sk <- wide_kind(cx, rd(cx, P_T));
+        wr(regs, 0, agg_copy(cx));
+        $if (op == VO_SHL) { wide_call(cx, sk, "wide_shl", "swide_shl", regs); } $else { wide_call(cx, sk, "wide_shr", "swide_shr", regs); }
+        $ret;
+    }
+    $if (wide_kind(cx, rt) == 0) {
+        $if (!coerce(cx, lt)) { $ret; }
+    } $else $if (wide_kind(cx, lt) == 0) {
+        swap_lp(cx);
+        $var: bool fits <- coerce(cx, rt);
+        swap_lp(cx);
+        $if (!fits) { $ret; }
+    }
+    $if (rd(cx, P_T) == T_ERR || rd(cx, P_L_T) == T_ERR) { p_err(cx); $ret; }
+    $if (rd(cx, P_T) != rd(cx, P_L_T)) { p_fail(cx, E_TYPE_MISMATCH, "operand types differ"); $ret; }
+    $var: int64 k <- wide_kind(cx, rd(cx, P_T));
+    wr(regs, 8, agg_copy(cx));
+    swap_lp(cx);
+    wr(regs, 0, agg_copy(cx));
+    $if (is_cmp_op(op)) {
+        $if (!wide_call(cx, k, "wide_cmp", "swide_cmp", regs)) { $ret; }
+        $var: int64 order <- mat(cx);
+        $var: int64 zero <- vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, 0);
+        p_set(cx, 1, T_BOOL, vir_def(cx, op | (T_I64 <&s 8), T_BOOL, order, zero, 0));
+        $ret;
+    }
+    $if (op == VO_ADD) {
+        $if (checked) { wide_call(cx, k, "wide_add", "swide_add", regs); } $else { wide_call(cx, k, "wide_add_wrapping", "swide_add_wrapping", regs); }
+    } $else $if (op == VO_SUB) {
+        $if (checked) { wide_call(cx, k, "wide_sub", "swide_sub", regs); } $else { wide_call(cx, k, "wide_sub_wrapping", "swide_sub_wrapping", regs); }
+    } $else $if (op == VO_MUL) {
+        $if (checked) { wide_call(cx, k, "wide_mul", "swide_mul", regs); } $else { wide_call(cx, k, "wide_mul_wrapping", "swide_mul_wrapping", regs); }
+    } $else $if (op == VO_FDIV) { wide_call(cx, k, "wide_quot", "swide_quot", regs); }
+    $else $if (op == VO_REM) { wide_call(cx, k, "wide_rem", "swide_rem", regs); }
+    $else $if (op == VO_AND) { wide_call(cx, k, "wide_and", "swide_and", regs); }
+    $else $if (op == VO_OR) { wide_call(cx, k, "wide_or", "swide_or", regs); }
+    $else $if (op == VO_XOR) { wide_call(cx, k, "wide_xor", "swide_xor", regs); }
+    $else { p_fail(cx, E_BAD_OPERAND, "this operator does not apply to 128 bit integers (floor division is written //)"); }
+}
+
 # the current function value as the 64-bit word of its address
 $fn: fn_as_word(ptr cx) -> void {
     $var: int64 v <- mat(cx);
@@ -4658,6 +4795,7 @@ $fn: fn_as_word(ptr cx) -> void {
 $fn: cast_to(ptr cx, int64 to) -> bool {
     $var: int64 t <- rd(cx, P_T);
     $if (t == T_ERR || to == T_ERR) { p_err(cx); $ret true; }
+    $if (wide_kind(cx, to) != 0 || wide_kind(cx, t) != 0) { $ret wide_cast(cx, to); }
     $if (to >= T_USER && to == str_type(cx)) { $ret cast_to_str(cx, t); }
     # a function pointer and a plain address convert into each other (foreign code and run-time stubs)
     $if (to >= T_USER && ty_is_fnptr(cx, to) && t == T_PTR) { $var: int64 fv <- mat(cx); p_set(cx, 1, to, fv); $ret true; }
@@ -5115,6 +5253,7 @@ $fn: combine(ptr cx, int64 op) -> void {
     $var: int64 lt <- rd(cx, P_L_T);
     $var: int64 rt <- rd(cx, P_T);
     $if (lt == T_ERR || rt == T_ERR) { p_err(cx); $ret; }
+    $if (wide_kind(cx, lt) != 0 || wide_kind(cx, rt) != 0) { wide_combine(cx, op); $ret; }
     $if (lt >= T_USER && ty_is_struct(cx, lt) && rd(cx, P_L_K) == 2) {
         # an operator defined for the type: a method named by the operator ("+" ...) takes the right operand
         $var: ptr otx <- op_text(op);
@@ -5469,6 +5608,13 @@ $fn: parse_prefix(ptr cx, int64 at) -> void {
         lex_next(cx); parse_unary(cx);
         $var: int64 t <- rd(cx, P_T);
         $if (t == T_ERR) { $ret; }
+        $if (wide_kind(cx, t) == 2) {
+            $var: ptr nregs <- arena_alloc(cx, 16);
+            wr(nregs, 0, agg_copy(cx));
+            wr(cx, V_SRCOFF, at);
+            $if (rd(cx, P_DEV) == 1 && !bare_off(cx, 2)) { wide_call(cx, 2, "swide_neg", "swide_neg", nregs); } $else { wide_call(cx, 2, "swide_neg_wrapping", "swide_neg_wrapping", nregs); }
+            $ret;
+        }
         $if (t == T_FLIT) { $var: int64 nb <- rd(cx, P_BIG); p_set(cx, 0, T_FLIT, rd(cx, P_V) ^ (1 <&s 63)); wr(cx, P_BIG, nb ^ (1 <&s 31)); $ret; }
         $if (ty_is_float(t)) {
             $if (rd(cx, P_K) == 0) {
@@ -5550,6 +5696,13 @@ $fn: parse_prefix(ptr cx, int64 at) -> void {
         lex_next(cx); parse_unary(cx);
         $var: int64 t2 <- rd(cx, P_T);
         $if (t2 == T_ERR) { $ret; }
+        $if (wide_kind(cx, t2) != 0) {
+            $var: ptr cregs <- arena_alloc(cx, 16);
+            wr(cregs, 0, agg_copy(cx));
+            wr(cx, V_SRCOFF, at);
+            wide_call(cx, wide_kind(cx, t2), "wide_not", "swide_not", cregs);
+            $ret;
+        }
         $if (!(ty_is_int(t2) || t2 == T_ILIT)) { p_fail(cx, E_BAD_OPERAND, "~ needs an integer"); $ret; }
         $if (rd(cx, P_K) == 0) {
             $var: int64 plain <- rd(cx, P_V);
@@ -5893,6 +6046,7 @@ $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
     $if (name_is(p, n, "__atomic_load128__")) { $ret 1302; }
     $if (name_is(p, n, "__atomic_store128__")) { $ret 1303; }
     $if (name_is(p, n, "__task_cell__")) { $ret 1400; }
+    $if (name_is(p, n, "__exit_cell__")) { $ret 1407; }
     $if (name_is(p, n, "__sys_nanosleep__")) { $ret 1401; }
     $if (name_is(p, n, "__sys_clock_ns__")) { $ret 1402; }
     $if (name_is(p, n, "__sched_yield__")) { $ret 1403; }
@@ -6405,7 +6559,7 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
     }
     $if (kind == 1405) { hash_intrinsic(cx, at); $ret; }
     $if (kind == 1406) { raw_syscall(cx, at); $ret; }
-    $if (kind >= 1400 && kind <= 1404) { task_intrinsic(cx, kind, at); $ret; }
+    $if ((kind >= 1400 && kind <= 1404) || kind == 1407) { task_intrinsic(cx, kind, at); $ret; }
     $if (kind >= 1300 && kind <= 1303) {
         # 128-bit atomics (lock cmpxchg16b; the pointer must be 16-byte aligned, otherwise the program traps):
         #   __atomic_cas128__(p, exp_lo, exp_hi, new_lo, new_hi) -> bool          1300  (processor service 3)
@@ -8596,6 +8750,13 @@ $fn: compile_instances(ptr cx) -> void {
         $var: int64 fi <- rd(rd(cx, G_QUEUE) as ptr, head * 8);
         head <- head + 1;
         run_instance(cx, fi, 2);
+        # a program that holds work for its end also needs the function that runs it
+        $if (head >= rd(cx, G_NQ) && rd(cx, C_EXITCELL) != 0 && rd(cx, C_EXITRUN) == 0) {
+            $var: int64 tf <- fn_find_mod(cx, "exit_hooks_run", 14, rd(cx, P_PRELUDE));
+            $var: int64 run <- 0 - 1;
+            $if (tf >= 0) { run <- fn_instantiate(cx, tf, arena_alloc(cx, 8), 0, 0 - 1, 0); }
+            $if (run >= 0) { wr(fn_rec(cx, run), 184, 1); wr(cx, C_EXITRUN, run + 1); }
+        }
     }
 }
 
@@ -10302,6 +10463,7 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
         $if (gcount < 0) { gcount <- 0; }
     }
     $if (impl_t >= 0 && forced < 0 && fill == 0) { np <- mangle_member(cx, impl_t, np, nl); nl <- rd(cx, P_MANGLED_LEN); }
+    $if (gcount < 0 && impl_t < 0 && rd(cx, P_MOD) == rd(cx, P_PRELUDE) && wide_helper(np, nl)) { gcount <- 0; }
     $if (forced < 0 && fill == 0 && (gcount > 0 || (gcount == 0 && rd(cx, P_MOD) == rd(cx, P_PRELUDE)) || rd(cx, P_IMPLNP) > 0)) {
         # a template: remember where it is and skip the rest of the declaration
         $var: int64 total <- rd(cx, P_IMPLNP);
@@ -10549,7 +10711,7 @@ $fn: gen_main_entry(ptr cx, int64 fi, int64 root) -> int64 {
     $var: int64 np <- rd(user, 24);
     $var: int64 rt <- rd(user, 16);
     $var: bool args <- np == 2 && fn_ptype(user, 0) == T_I64 && fn_ptype(user, 1) == T_PTR;
-    $if (args && rt == T_I64) { $ret fi; }
+    $if (args && rt == T_I64 && rd(cx, C_EXITRUN) == 0) { $ret fi; }
     $var: int64 at <- rd(user, 104);
     $if ((np != 0 && !args) || (rt != T_VOID && !ty_is_int(rt))) {
         diag_emit(cx, E_MAIN_SIG, at, "main takes no parameters or (int64 argc, ptr argv) and returns nothing or an integer; a Result is not supported yet");
@@ -10577,6 +10739,12 @@ $fn: gen_main_entry(ptr cx, int64 fi, int64 root) -> int64 {
     } $else {
         v <- vir_def(cx, VO_CALL | (rt <&s 8), rt, 0, np, fi);
         $if (rt != T_I64) { v <- vir_def(cx, VO_CAST | (T_I64 <&s 8), T_I64, v, 0, rt); }
+    }
+    $if (rd(cx, C_EXITRUN) != 0) {
+        $var: int64 sv <- vir_new_slot(cx, T_I64);
+        vir_emit(cx, VO_STLOC | (T_I64 <&s 8), 0, v, 0, sv);
+        vir_def(cx, VO_CALL | (T_VOID <&s 8), T_VOID, 0, 0, rd(cx, C_EXITRUN) - 1);
+        v <- vir_def(cx, VO_LDLOC | (T_I64 <&s 8), T_I64, 0, 0, sv);
     }
     vir_emit(cx, VO_RET | (T_I64 <&s 8), 0, v, 0, 0);
     $if (vir_verify(cx, mi) == 0) { vbf_add_function(cx, mi); }
