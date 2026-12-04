@@ -57,7 +57,7 @@ Refused, and nothing is done:
 | Rule | How it is met |
 | :--- | :--- |
 | arguments as vectors, helpers from the installation only (`VP-VDK-05`) | `execve` of `vetra_libexec/<name>` beside `/proc/self/exe`; no shell, no `PATH`, no current folder |
-| verifier not selectable (`VF-14`, `VP-SUP-04`) | `--verifier` is refused, the installed compiler is always passed, `VETRA_VERIFIER` is removed from the environment of every helper |
+| verifier not selectable (`VF-14`, `VP-SUP-04`) | `--verifier` is refused; `vpackage` verifies signatures itself with the standard library and runs no helper for it; `VETRA_VERIFIER` is removed from the environment of every helper |
 | the environment cannot weaken a compile (`VF-21`) | `VETRAC_FLAGS` may add only `-O0` to `-O3`, `-C opt-level=N`, `-C lto=off`, `--lto=off`, `--profile=dev`, `--check`, `--deterministic`, `--poison`, `--stats`, `--ssa`, `--dump-tokens`, `--bypass=refuse`; any other word is refused (`E9230`) and has to stand on the command line. The command line page calls the variable "extra flags" without this limit |
 | environment of helpers | `LD_*`, `DYLD_*`, `PYTHON*`, `VETRA_VERIFIER`, `VETRA_REGISTRY_TOKEN*` removed; `PWD` set |
 | bounded, traversal safe files | argument and configuration files are size limited; outputs never replace sources, build files, manifests, locks, `pkg.seen` or links; `clean` stays below the workspace, follows no link and removes no folder that holds a package, repository or sources |

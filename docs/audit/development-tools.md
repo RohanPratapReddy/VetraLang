@@ -29,7 +29,7 @@ Build all tools: `sh vetra/vdk/tools/tool_support/build_tools.sh <compiler> <out
 `vlint`, `vetradoc` and `vtest` work through each source or test in a child process, because the memory of a list is not returned before a process ends.
 
 ## Choices made here that the design does not fix
-- A registry record carries `key` and `sig`: Ed25519 over `vetra-vpkg-record sha256:<hex of the canonical record text>` (see `vpackage/registry.vtra`). Verification runs the compiler's `--crypto edverify`, named by `--verifier` on the command line only; without it registry packages are refused.
+- A registry record carries `key` and `sig`: Ed25519 over `vetra-vpkg-record sha256:<hex of the canonical record text>` (see `vpackage/registry.vtra`). Verification is the standard library's strict Ed25519 verifier inside `vpackage` (a key or commitment of small order is refused); no helper is run. `--verifier=`, which earlier callers passed, is accepted and has no effect.
 - A package archive is plain ustar. The design asks for tar with zstd.
 - The manifest is read in its JSON form only; block YAML is refused.
 - `vfmt`: a file path in an import is kept joined as written. The specification has no rule for this form and should gain one.
@@ -39,7 +39,7 @@ Build all tools: `sh vetra/vdk/tools/tool_support/build_tools.sh <compiler> <out
 ## Tool findings of the vulnerability list
 | Finding | State | Left open |
 | :--- | :--- | :--- |
-| VF-14 (`VP-SUP-04`) | fixed: `VETRA_VERIFIER` is no longer read; the verifier comes from `--verifier=` only | none known |
+| VF-14 (`VP-SUP-04`) | fixed: neither the environment nor the command line chooses a verifier; signatures are verified inside `vpackage` | none known |
 | VF-13 (`VP-SUP-02`) | closed (the owner decided the default on 2026-12-04): a registry index is read only when a snapshot (`<index>.vsnap`) signs its exact bytes and a sequence under a key of an `index ed25519 KEY` trust line, so a missing or changed index is refused; `pkg.seen` beside `pkg.lock` refuses an older or a second index of a sequence; `snapshot --until=SECONDS` signs an end after which the snapshot is refused, and `index ends` refuses a snapshot without one. The opt out is the trust line `index unsigned`; `sync` then warns | the first read of a package, or a deleted `pkg.seen`, accepts any signed snapshot that has not ended; the end is judged by the host clock; `publish` and `yank` leave the snapshot stale until `snapshot` is signed; `search` and `info` list an index without verifying it, and `add` without a requirement proposes a version from such a listing before `sync` verifies it |
 | VF-13 (`VP-SUP-03`) | closed for restricted keys: a trust line may list name patterns after the key, for record and index keys | a key line without patterns still signs every name |
 | `VP-VDK-03` | `tests/vdk/tools/vmake/no_shell.vtra`: values never become more words; `--clean` now refuses a folder reached through a link | rules reach files without a sandbox; sockets are refused only under `--sandbox=on` |
@@ -59,14 +59,14 @@ The tests of these tools are Vetra code (`tests/vdk/tools/{support,source,var,vd
 - `vetrap`: nothing; it needs the held profiler and disassembler.
 
 ## Library units
-SHA-256 and CRC-32C compile and are used. The TOML, YAML, zstd and Ed25519 units were not verified in this pass, so the manifest, archive and verifier choices above are unchanged.
+SHA-256, CRC-32C and Ed25519 are used. Ed25519 was checked with `tests/vulnerability/crypto/{eddsa_openssl_vectors,ed25519_strict}.vtra` in both profiles, and signatures made by the compiler's `--crypto edsign` verify in the package tool tests. The TOML, YAML and zstd units are not yet used, so the manifest and archive choices above are unchanged.
 
 ## Open points in `vfmt`
 The earlier eight failures are fixed. Sources that put `//` or `/*` comments where a statement begins (the seed tests, the held debugger sources, some of `vre/vlib`) are refused. `--write` over the repository has still not been run and stays the owner's decision; the corpus check covered `vdk` only.
 
 ## Resume list
 1. Package `update --aggressive` (also raises transitive packages of the named ones) and `--breaking` (needs manifest edits). `vetra pkg` forwards add, remove, update (with `--dry-run` and `--precise`), sync, search, info, yank and unyank; `snapshot` has no word in `docs/cli` and none was added. Keep network commands refused.
-2. Verify the library Ed25519, zstd and YAML units; then drop the verifier subprocess, accept zstd and block YAML.
+2. Verify the library zstd and YAML units; then accept zstd package archives and block YAML manifests.
 3. `vmake`: parallel rules on a worker set, `$mk_pre` and `$mk_post`, `$mk_toolchain`.
 4. HTML output and doctests (`vetradoc`, `vtest`), automatic fix of legacy spellings (`vlint`), benchmarks and fuzzing.
 5. Image tools, linker, `vetrap` and the debugger after the compiler is complete and the object layout is fixed.

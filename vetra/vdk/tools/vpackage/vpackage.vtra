@@ -22,8 +22,9 @@ $lang: 6;
 #   vpackage search <text>   info <name>                        listings of the folder registry; they verify nothing
 # A trust file may restrict a key to names and names the keys of the index (registry.vtra). An index is read only when a snapshot signed by
 # such a key covers it, unless the trust file opts out with the line "index unsigned". sync records accepted snapshots in pkg.seen beside
-# pkg.lock; keep that file, it is what refuses an older index. The verifier is named on the command line only.
-# Options: --project=<folder>  --registry=[<name>=]<folder>  --trust=<file>  --verifier=<compiler>  --cache=<folder>
+# pkg.lock; keep that file, it is what refuses an older index. Signatures are verified in this program by the standard library; neither the
+# environment nor the command line chooses a verifier (--verifier=, which earlier callers passed, is accepted and has no effect).
+# Options: --project=<folder>  --registry=[<name>=]<folder>  --trust=<file>  --cache=<folder>
 # Exit: 0 done, 2 usage, 3 manifest, resolution or lock, 8 registry, signature, checksum or archive.
 # ============================================================================
 
@@ -41,7 +42,6 @@ $struct: Options {
     str project;
     str cache;
     str trust;
-    str verifier;
     str name;
     str key;
     str signature;
@@ -70,7 +70,7 @@ $fn: vp_usage(why: str) -> int64 {
     $if (why.length > 0) {
         h_err("vpackage: " + why + "\n");
     }
-    h_err("usage: vpackage new|init|check|add|remove|update|sync|tree|verify|publish|snapshot|yank|unyank|search|info [--project=F] [--registry=[N=]F] [--trust=F] [--verifier=COMPILER] [--cache=F] [--locked|--frozen] [--dev] [--name=N] [--lib] [--publish] [--until=SECONDS] [--key=HEX --signature=HEX] [--member=FOLDER ...] [--edit=FOLDER] [--precise=VERSION]\n");
+    h_err("usage: vpackage new|init|check|add|remove|update|sync|tree|verify|publish|snapshot|yank|unyank|search|info [--project=F] [--registry=[N=]F] [--trust=F] [--cache=F] [--locked|--frozen] [--dev] [--name=N] [--lib] [--publish] [--until=SECONDS] [--key=HEX --signature=HEX] [--member=FOLDER ...] [--edit=FOLDER] [--precise=VERSION]\n");
     $ret 2;
 }
 
@@ -95,7 +95,8 @@ $fn: vp_options(args: &$list[str], o: &mut Options) -> str {
         } $elif (vp_value(a, "--trust=", &mut v)) {
             o.trust <- v;
         } $elif (vp_value(a, "--verifier=", &mut v)) {
-            o.verifier <- v;
+            # nothing outside this program verifies
+            $continue;
         } $elif (vp_value(a, "--name=", &mut v)) {
             o.name <- v;
         } $elif (vp_value(a, "--key=", &mut v)) {
@@ -262,7 +263,7 @@ $fn: vp_registry_command(o: &Options, command: str) -> str {
         $ret "ERR_PKG_009: " + command + " needs --registry=<folder>";
     }
     $if (command == "snapshot") {
-        $ret mn_snapshot(folder, o.words[1], o.until, o.key, o.signature, o.verifier);
+        $ret mn_snapshot(folder, o.words[1], o.until, o.key, o.signature);
     }
     $if (command == "search") {
         $ret mn_search(folder, o.words[1]);
@@ -538,7 +539,7 @@ $fn: vp_sync(o: &Options) -> str {
     $if (!h_mkdir_all(o.cache)) {
         $ret "cannot make the cache folder " + o.cache;
     }
-    res.trust <- rg_trust_new(o.verifier, h_join(o.cache, "work"));
+    res.trust <- rg_trust_new();
     $if (o.trust.length > 0) {
         fault <- rg_load_trust(o.trust, &mut res.trust);
         $if (fault.length > 0) {
@@ -762,14 +763,11 @@ $fn: vp_publish(o: &Options) -> str {
         h_out("archive " + checksum + "\nsign this text (Ed25519): " + message + "\nin hexadecimal: " + h_hex(message.data, message.length) + "\nnothing was written\n");
         $ret "";
     }
-    $var: Trust trust <- rg_trust_new(o.verifier, h_join(folder, "work"));
-    trust.keys.push(o.key);
-    trust.scopes.push("");
+    $if (!rg_verify(o.key, message, o.signature)) {
+        $ret "ERR_PKG_010: the signature does not verify; nothing was written";
+    }
     $if (!h_mkdir_all(folder)) {
         $ret "cannot make the registry folder";
-    }
-    $if (!rg_verify(&trust, o.key, message, o.signature)) {
-        $ret "ERR_PKG_010: the signature does not verify (or no --verifier was named); nothing was written";
     }
     $var: str target <- rg_archive_path(folder, m.name, m.version);
     $if (!h_mkdir_all(h_parent(target)) || !h_mkdir_all(h_parent(index))) {
@@ -799,7 +797,7 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] registries <- [];
     $var: $list[str] words <- [];
     $var: $list[str] members <- [];
-    $var: Options o <- Options { project: ".", cache: "", trust: "", verifier: "", name: "", key: "", signature: "", until: "", registries: registries, words: words, locked: 0, library: 0, publishing: 0, development: 0, updating: 0, dry: 0, members: members, precise: "", edit: "" };
+    $var: Options o <- Options { project: ".", cache: "", trust: "", name: "", key: "", signature: "", until: "", registries: registries, words: words, locked: 0, library: 0, publishing: 0, development: 0, updating: 0, dry: 0, members: members, precise: "", edit: "" };
     $var: str fault <- vp_options(&args, &mut o);
     $if (fault.length > 0) {
         $ret vp_usage(fault);

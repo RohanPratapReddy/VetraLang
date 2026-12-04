@@ -6,9 +6,10 @@ $lang: 6;
 # <file> is the package name with "/" written as "~".
 # Every record that is used must carry an Ed25519 signature of a trusted key. The convention names no signature format of a record, so this tool
 # signs the text "vetra-vpkg-record sha256:<hex>", the hex being the digest of the canonical form of rg_canonical. The verification is the
-# compiler's (its --crypto edverify command, run with the compiler the caller names); without it every record is refused.
+# standard library's strict Ed25519 verifier, in this program: no helper is run and nothing outside it can decide a verdict.
 # ============================================================================
 
+$import: ../../vre/vlib/stdlib/crypto/primitives/curve/edwards;
 $import: ../../vre/vlib/_base/encoding/codec/json::*;
 $import: ../tool_support/digest::*;
 $import: ../tool_support/host_io::*;
@@ -32,24 +33,22 @@ $struct: Record {
 
 # keys sign records, index_keys sign index snapshots; scopes[i] holds the names that keys[i] may sign, separated by spaces ("" : every name)
 $struct: Trust {
-    str verifier;
     $list[str] keys;
     $list[str] scopes;
     $list[str] index_keys;
     $list[str] index_scopes;
-    str scratch;
     # 1 : a snapshot that states no end is refused
     uint64 index_ends;
     # 1 : the reader accepts indexes that no snapshot signs; without it a trust that names no index key reads no registry
     uint64 index_unsigned;
 }
 
-$fn: rg_trust_new(verifier: str, scratch: str) -> Trust {
+$fn: rg_trust_new() -> Trust {
     $var: $list[str] keys <- [];
     $var: $list[str] scopes <- [];
     $var: $list[str] index_keys <- [];
     $var: $list[str] index_scopes <- [];
-    $ret Trust { verifier: verifier, keys: keys, scopes: scopes, index_keys: index_keys, index_scopes: index_scopes, scratch: scratch, index_ends: 0, index_unsigned: 0 };
+    $ret Trust { keys: keys, scopes: scopes, index_keys: index_keys, index_scopes: index_scopes, index_ends: 0, index_unsigned: 0 };
 }
 
 # whether a scope covers a package name: a pattern is the name itself, or a beginning followed by "*"
@@ -285,19 +284,42 @@ $fn: rg_parse(text: &$list[uint8], name: str, records: &mut $list[Record]) -> st
     $ret "";
 }
 
-# true only when the verifier ran and answered exactly "1": anything else is a refusal
-$fn: rg_verify(trust: &Trust, key: str, message: str, signature: str) -> bool {
-    $if (trust.verifier.length == 0 || !h_is_hex(key, 64) || !h_is_hex(signature, 128) || message.length == 0 || message.length > 4096) {
+# the value of a lowercase hexadecimal digit
+$fn: rg_digit(c: uint8) -> uint8 {
+    $if (c >= 97) {
+        $ret c - 87;
+    }
+    $ret c - 48;
+}
+# the byte that the two digits at position i of the text stand for
+$fn: rg_hex_byte(text: str, i: uint64) -> uint8 {
+    $ret rg_digit(text.byte_at(2 * i)) * 16 + rg_digit(text.byte_at(2 * i + 1));
+}
+
+# true only for a signature of the message under the key by the strict verifier (a key or a commitment of small order is refused)
+$fn: rg_verify(key: str, message: str, signature: str) -> bool {
+    $if (!h_is_hex(key, 64) || !h_is_hex(signature, 128) || message.length == 0 || message.length > 4096) {
         $ret false;
     }
-    $var: str capture <- trust.scratch + ".verdict." + str_from_i64(h_pid());
-    h_unlink(capture);
-    $var: $list[str] args <- [trust.verifier, "--crypto", "edverify", key, h_hex(message.data, message.length), signature];
-    $var: int64 status <- h_run(&args, capture, 60);
-    $var: $list[uint8] answer <- [];
-    $var: int64 read <- h_read_file(capture, 16, &mut answer);
-    h_unlink(capture);
-    $ret status == 0 && read == H_READ_OK && answer.len() == 2 && answer[0] == 49 && answer[1] == 10;
+    $var: Arr[uint8:32] public;
+    $var: Arr[uint8:64] mark;
+    $var: Arr[uint8:4096] text;
+    $var: uint64 i <- 0;
+    $while (i < 32) {
+        public[i] <- rg_hex_byte(key, i);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < 64) {
+        mark[i] <- rg_hex_byte(signature, i);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < message.length) {
+        text[i] <- message.byte_at(i);
+        i <- i + 1;
+    }
+    $ret ed25519_verify_strict(public[0:32], text[0:message.length], mark[0:64]) == 0;
 }
 $fn: rg_check_signature(trust: &Trust, r: &Record) -> str {
     $if (r.signature.length == 0 || r.key.length == 0) {
@@ -306,11 +328,8 @@ $fn: rg_check_signature(trust: &Trust, r: &Record) -> str {
     $if (!rg_key_for(&trust.keys, &trust.scopes, r.key, r.name)) {
         $ret "ERR_PKG_010: " + r.name + " " + r.version.text + " is signed by a key that is not trusted for this name";
     }
-    $if (trust.verifier.length == 0) {
-        $ret "ERR_PKG_010: no verifier was named (--verifier=<compiler>), so no signature can be checked";
-    }
     $var: str message <- rg_signed_message(rg_canonical(r.name, r.version.text, r.checksum, &r.dependencies));
-    $if (!rg_verify(trust, r.key, message, r.signature)) {
+    $if (!rg_verify(r.key, message, r.signature)) {
         $ret "ERR_PKG_010: the signature of " + r.name + " " + r.version.text + " does not verify";
     }
     $ret "";
@@ -499,15 +518,12 @@ $fn: rg_load_trusted(folder: str, label: str, name: str, trust: &Trust, seen: &m
             before.push(seen[i]);
             i <- i + 1;
         }
-        # refused as older before any program is run; recorded only after the signature holds
+        # refused as older before the signature is checked; recorded only after it holds
         fault <- rg_seen(&mut before, label + "/" + name, s.sequence, s.digest);
         $if (fault.length > 0) {
             $ret fault;
         }
-        $if (trust.verifier.length == 0) {
-            $ret "ERR_PKG_010: no verifier was named (--verifier=<compiler>), so no signature can be checked";
-        }
-        $if (!rg_verify(trust, s.key, rg_snapshot_message(name, s.sequence, s.digest, s.until), s.signature)) {
+        $if (!rg_verify(s.key, rg_snapshot_message(name, s.sequence, s.digest, s.until), s.signature)) {
             $ret "ERR_PKG_010: the signature of the snapshot of " + name + " does not verify";
         }
         fault <- rg_seen(seen, label + "/" + name, s.sequence, s.digest);

@@ -14,7 +14,7 @@ $import: ./version::*;
 $const: uint64 MN_MAX_NAMES <- 10000;
 
 # prints the text to sign for the next snapshot of a package, or writes the snapshot when its signature holds
-$fn: mn_snapshot(folder: str, name: str, until_text: str, key: str, signature: str, verifier: str) -> str {
+$fn: mn_snapshot(folder: str, name: str, until_text: str, key: str, signature: str) -> str {
     $if (!mf_name_ok(name)) {
         $ret "ERR_PKG_003: not a package name: " + name;
     }
@@ -55,9 +55,8 @@ $fn: mn_snapshot(folder: str, name: str, until_text: str, key: str, signature: s
         h_out("index sha256:" + digest + " sequence " + str_from_i64(sequence) + "\nsign this text (Ed25519): " + message + "\nin hexadecimal: " + h_hex(message.data, message.length) + "\nnothing was written\n");
         $ret "";
     }
-    $var: Trust trust <- rg_trust_new(verifier, h_join(folder, "work"));
-    $if (!rg_verify(&trust, key, message, signature)) {
-        $ret "ERR_PKG_010: the signature does not verify (or no --verifier was named); nothing was written";
+    $if (!rg_verify(key, message, signature)) {
+        $ret "ERR_PKG_010: the signature does not verify; nothing was written";
     }
     $var: str line <- "vpkg-index " + name + " " + str_from_i64(sequence) + " sha256:" + digest + limit + " " + key + " " + signature + "\n";
     $var: $list[uint8] bytes <- h_bytes(line);
