@@ -15,26 +15,27 @@ $import: ../linalg/decompositions_solvers/exact;
 $import: ../elementary/int_wide;
 
 $fn:"ctl_tf_series"(&[int64] n1, &[int64] d1, &[int64] n2, &[int64] d2, &[int64] n, &[int64] d) -> int64 {
-    $var: int64 st <- poly_mul(n1, n1.len(), n2, n2.len(), n);
+    $var: int64 st <- poly_mul(n1, n1.len() as int64, n2, n2.len() as int64, n);
     $if (st != 0) { $ret st; }
-    $ret poly_mul(d1, d1.len(), d2, d2.len(), d);
+    $ret poly_mul(d1, d1.len() as int64, d2, d2.len() as int64, d);
 }
 
 $fn:"ctl_tf_parallel"(&[int64] n1, &[int64] d1, &[int64] n2, &[int64] d2, &[int64] n, &[int64] d, &[int64] w) -> int64 {
-    $var: int64 st <- 0; $var: int64 l1 <- n1.len() + d2.len() - 1; $var: int64 l2 <- n2.len() + d1.len() - 1;
-    $if (w.len() < l1 + l2) { $ret ADV_E_LENGTH; }
-    st <- poly_mul(n1, n1.len(), d2, d2.len(), w[0:l1]); $if (st != 0) { $ret st; }
-    st <- poly_mul(n2, n2.len(), d1, d1.len(), w[l1:l1 + l2]); $if (st != 0) { $ret st; }
-    st <- poly_add(w[0:l1], l1, w[l1:l1 + l2], l2, n); $if (st != 0) { $ret st; }
-    $ret poly_mul(d1, d1.len(), d2, d2.len(), d);
+    $var: int64 st <- 0; $var: int64 l1 <- (n1.len() as int64) + (d2.len() as int64) - 1; $var: int64 l2 <- (n2.len() as int64) + (d1.len() as int64) - 1;
+    $if ((w.len() as int64) < l1 + l2) { $ret ADV_E_LENGTH; }
+    $var: uint64 m <- l1 as uint64; $var: uint64 e <- (l1 + l2) as uint64;
+    st <- poly_mul(n1, n1.len() as int64, d2, d2.len() as int64, w[0:m]); $if (st != 0) { $ret st; }
+    st <- poly_mul(n2, n2.len() as int64, d1, d1.len() as int64, w[m:e]); $if (st != 0) { $ret st; }
+    st <- poly_add(w[0:m], l1, w[m:e], l2, n); $if (st != 0) { $ret st; }
+    $ret poly_mul(d1, d1.len() as int64, d2, d2.len() as int64, d);
 }
 
 # closed loop of n / d with unity negative feedback: numerator n, denominator d + n (n no longer than d)
 $fn:"ctl_tf_feedback"(&[int64] n, &[int64] d, &[int64] cn, &[int64] cd) -> int64 {
-    $var: int64 i <- 0;
+    $var: uint64 i <- 0;
     $if (n.len() > d.len() || cn.len() < n.len() || cd.len() < d.len()) { $ret ADV_E_LENGTH; }
     $while (i < n.len()) { cn[i] <- n[i]; i <- i + 1; }
-    $ret poly_add(d, d.len(), n, n.len(), cd);
+    $ret poly_add(d, d.len() as int64, n, n.len() as int64, cd);
 }
 
 $fn:"ctl_dc_gain"(&[int64] n, &[int64] d, &Rat out) -> int64 {
@@ -43,7 +44,7 @@ $fn:"ctl_dc_gain"(&[int64] n, &[int64] d, &Rat out) -> int64 {
 }
 
 $fn:"ctl_dc_gain_z"(&[int64] n, &[int64] d, &Rat out) -> int64 {
-    $var: int64 a <- 0; $var: int64 b <- 0; $var: int64 i <- 0;
+    $var: int64 a <- 0; $var: int64 b <- 0; $var: uint64 i <- 0;
     $while (i < n.len()) { a <- a + n[i]; i <- i + 1; }
     i <- 0; $while (i < d.len()) { b <- b + d[i]; i <- i + 1; }
     $ret rat_make(a, b, out);
@@ -51,39 +52,39 @@ $fn:"ctl_dc_gain_z"(&[int64] n, &[int64] d, &Rat out) -> int64 {
 
 # Routh array in rationals: first column of the table of a polynomial p (high degree first); stable iff no sign change and no zero
 $fn:"ctl_routh_stable"(&[int64] p, int64 np, &[int64] w, &[int64] w2) -> int64 {
-    $var: int64 deg <- np - 1; $var: int64 cols <- 0; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 st <- 0;
+    $var: int64 cols <- 0; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 st <- 0;
     $var: Rat a; $var: Rat b; $var: Rat c; $var: Rat d; $var: Rat t1; $var: Rat t2; $var: Rat r;
-    $var: int64 sgn <- 0;
     $if (np < 2 || p[0] == 0) { $ret ADV_E_ARGUMENT; }
     cols <- (np + 1) // 2 + 1;
-    $if (w.len() < np * np || w2.len() < np * np) { $ret ADV_E_LENGTH; }
+    $if ((w.len() as int64) < np * np || (w2.len() as int64) < np * np) { $ret ADV_E_LENGTH; }
     # rows hold numerators in w and denominators in w2, row r in [r * cols, (r + 1) * cols)
-    $if (np * cols > w.len()) { $ret ADV_E_LENGTH; }
-    i <- 0; $while (i < np * cols) { w[i] <- 0; w2[i] <- 1; i <- i + 1; }
-    i <- 0; $while (i < np) { w[(i % 2) * cols + i // 2] <- p[i]; i <- i + 1; }
+    $if (np * cols > (w.len() as int64)) { $ret ADV_E_LENGTH; }
+    i <- 0; $while (i < np * cols) { w[i as uint64] <- 0; w2[i as uint64] <- 1; i <- i + 1; }
+    i <- 0; $while (i < np) { w[((i % 2) * cols + i // 2) as uint64] <- p[i as uint64]; i <- i + 1; }
     i <- 2;
     $while (i < np) {
-        a.num <- w[(i - 2) * cols]; a.den <- w2[(i - 2) * cols];
-        b.num <- w[(i - 1) * cols]; b.den <- w2[(i - 1) * cols];
+        $var: uint64 two <- ((i - 2) * cols) as uint64; $var: uint64 one <- ((i - 1) * cols) as uint64;
+        a.num <- w[two]; a.den <- w2[two];
+        b.num <- w[one]; b.den <- w2[one];
         $if (b.num == 0) { $ret ADV_E_INEXACT; }
         j <- 0;
         $while (j < cols - 1) {
-            c.num <- w[(i - 2) * cols + j + 1]; c.den <- w2[(i - 2) * cols + j + 1];
-            d.num <- w[(i - 1) * cols + j + 1]; d.den <- w2[(i - 1) * cols + j + 1];
+            $var: uint64 up <- ((i - 2) * cols + j + 1) as uint64; $var: uint64 lo <- ((i - 1) * cols + j + 1) as uint64;
+            c.num <- w[up]; c.den <- w2[up];
+            d.num <- w[lo]; d.den <- w2[lo];
             st <- rat_mul(a, d, &t1); st <- st + rat_mul(b, c, &t2);
             st <- st + rat_sub(t2, t1, &r);
             st <- st + rat_div(r, b, &r);
             $if (st != 0) { $ret ADV_E_OVERFLOW; }
-            w[i * cols + j] <- r.num; w2[i * cols + j] <- r.den;
+            w[(i * cols + j) as uint64] <- r.num; w2[(i * cols + j) as uint64] <- r.den;
             j <- j + 1;
         }
         i <- i + 1;
     }
-    sgn <- 0;
     i <- 0;
     $while (i < np) {
-        $if (w[i * cols] == 0) { $ret ADV_E_INEXACT; }
-        $if (i > 0 && ((w[i * cols] > 0) != (w[(i - 1) * cols] > 0))) { $ret ADV_E_DOMAIN; }
+        $if (w[(i * cols) as uint64] == 0) { $ret ADV_E_INEXACT; }
+        $if (i > 0 && ((w[(i * cols) as uint64] > 0) != (w[((i - 1) * cols) as uint64] > 0))) { $ret ADV_E_DOMAIN; }
         i <- i + 1;
     }
     $ret ADV_OK;
@@ -94,19 +95,19 @@ $fn:"ctl_routh_stable"(&[int64] p, int64 np, &[int64] w, &[int64] w2) -> int64 {
 $fn:"ctl_jury_stable"(&[int64] p, int64 np, &[int64] w) -> int64 {
     $var: int64 n <- np - 1; $var: int64 i <- 0; $var: int64 an <- 0; $var: int64 a0 <- 0; $var: int64 j <- 0; $var: int64 k <- 0;
     $var: int64 uj <- 0; $var: int64 uk <- 0; $var: int64 uj1 <- 0; $var: int64 tr <- 0; $var: int64 x <- 0; $var: int64 y <- 0; $var: int64 nj <- 0; $var: int64 nk <- 0;
-    $if (np < 2 || w.len() < np || p[np - 1] == 0) { $ret ADV_E_ARGUMENT; }
-    $while (i < np) { w[i] <- p[i]; i <- i + 1; }
+    $if (np < 2 || (w.len() as int64) < np || p[(np - 1) as uint64] == 0) { $ret ADV_E_ARGUMENT; }
+    $while (i < np) { w[i as uint64] <- p[i as uint64]; i <- i + 1; }
     $while (n > 0) {
-        an <- w[n]; a0 <- w[0];
+        an <- w[n as uint64]; a0 <- w[0];
         $if (an < 0) { an <- 0 - an; } $if (a0 < 0) { a0 <- 0 - a0; }
         $if (a0 >= an) { $ret ADV_E_DOMAIN; }
-        an <- w[n]; a0 <- w[0]; tr <- w[n]; j <- 0;
+        an <- w[n as uint64]; a0 <- w[0]; tr <- w[n as uint64]; j <- 0;
         $while (j <= n - 1 - j) {
-            k <- n - 1 - j; uj <- w[j]; uk <- w[k]; uj1 <- tr;
-            $if (j != k) { uj1 <- w[j + 1]; }
+            k <- n - 1 - j; uj <- w[j as uint64]; uk <- w[k as uint64]; uj1 <- tr;
+            $if (j != k) { uj1 <- w[(j + 1) as uint64]; }
             $if (math_checked_mul_i64(an, uj1, &x) != 0 || math_checked_mul_i64(a0, uk, &y) != 0 || math_checked_sub_i64(x, y, &nj) != 0) { $ret ADV_E_OVERFLOW; }
             $if (math_checked_mul_i64(an, tr, &x) != 0 || math_checked_mul_i64(a0, uj, &y) != 0 || math_checked_sub_i64(x, y, &nk) != 0) { $ret ADV_E_OVERFLOW; }
-            tr <- uk; w[j] <- nj; w[k] <- nk;
+            tr <- uk; w[j as uint64] <- nj; w[k as uint64] <- nk;
             j <- j + 1;
         }
         n <- n - 1;
@@ -116,25 +117,25 @@ $fn:"ctl_jury_stable"(&[int64] p, int64 np, &[int64] w) -> int64 {
 
 $fn:"ctl_ss_step_fx"(&[int64] a, &[int64] b, int64 n, &[int64] x, int64 u, &[int64] out) -> int64 {
     $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 acc <- 0;
-    $if (n <= 0 || a.len() < n * n || b.len() < n || x.len() < n || out.len() < n) { $ret ADV_E_LENGTH; }
+    $if (n <= 0 || (a.len() as int64) < n * n || (b.len() as int64) < n || (x.len() as int64) < n || (out.len() as int64) < n) { $ret ADV_E_LENGTH; }
     $while (i < n) {
-        acc <- fx_mul(b[i], u); j <- 0;
-        $while (j < n) { acc <- acc + fx_mul(a[i * n + j], x[j]); j <- j + 1; }
-        out[i] <- acc; i <- i + 1;
+        acc <- fx_mul(b[i as uint64], u); j <- 0;
+        $while (j < n) { acc <- acc + fx_mul(a[(i * n + j) as uint64], x[j as uint64]); j <- j + 1; }
+        out[i as uint64] <- acc; i <- i + 1;
     }
     $ret ADV_OK;
 }
 
 # simulate len(u) steps from x0: y[k] = c x[k]; x and w hold n entries, y holds len(u)
 $fn:"ctl_ss_simulate_fx"(&[int64] a, &[int64] b, &[int64] c, int64 n, &[int64] x0, &[int64] u, &[int64] x, &[int64] y, &[int64] w) -> int64 {
-    $var: int64 k <- 0; $var: int64 i <- 0; $var: int64 st <- 0; $var: int64 acc <- 0;
-    $if (y.len() < u.len() || x.len() < n || w.len() < n || c.len() < n || x0.len() < n) { $ret ADV_E_LENGTH; }
-    $while (i < n) { x[i] <- x0[i]; i <- i + 1; }
+    $var: uint64 k <- 0; $var: int64 i <- 0; $var: int64 st <- 0; $var: int64 acc <- 0;
+    $if (y.len() < u.len() || (x.len() as int64) < n || (w.len() as int64) < n || (c.len() as int64) < n || (x0.len() as int64) < n) { $ret ADV_E_LENGTH; }
+    $while (i < n) { x[i as uint64] <- x0[i as uint64]; i <- i + 1; }
     $while (k < u.len()) {
-        acc <- 0; i <- 0; $while (i < n) { acc <- acc + fx_mul(c[i], x[i]); i <- i + 1; }
+        acc <- 0; i <- 0; $while (i < n) { acc <- acc + fx_mul(c[i as uint64], x[i as uint64]); i <- i + 1; }
         y[k] <- acc;
         st <- ctl_ss_step_fx(a, b, n, x, u[k], w); $if (st != 0) { $ret st; }
-        i <- 0; $while (i < n) { x[i] <- w[i]; i <- i + 1; }
+        i <- 0; $while (i < n) { x[i as uint64] <- w[i as uint64]; i <- i + 1; }
         k <- k + 1;
     }
     $ret ADV_OK;
@@ -143,20 +144,20 @@ $fn:"ctl_ss_simulate_fx"(&[int64] a, &[int64] b, &[int64] c, int64 n, &[int64] x
 # columns of the controllability matrix: out[i * n + j] = (A^j b)[i]; w holds n entries
 $fn:"ctl_ctrb"(&[int64] a, &[int64] b, int64 n, &[int64] out, &[int64] w) -> int64 {
     $var: int64 j <- 0; $var: int64 i <- 0; $var: int64 k <- 0; $var: int64 acc <- 0; $var: int64 p <- 0;
-    $if (n <= 0 || a.len() < n * n || b.len() < n || out.len() < n * n || w.len() < n) { $ret ADV_E_LENGTH; }
-    i <- 0; $while (i < n) { out[i * n] <- b[i]; i <- i + 1; }
+    $if (n <= 0 || (a.len() as int64) < n * n || (b.len() as int64) < n || (out.len() as int64) < n * n || (w.len() as int64) < n) { $ret ADV_E_LENGTH; }
+    i <- 0; $while (i < n) { out[(i * n) as uint64] <- b[i as uint64]; i <- i + 1; }
     j <- 1;
     $while (j < n) {
         i <- 0;
         $while (i < n) {
             acc <- 0; k <- 0;
             $while (k < n) {
-                $if (math_checked_mul_i64(a[i * n + k], out[k * n + j - 1], &p) != 0 || math_checked_add_i64(acc, p, &acc) != 0) { $ret ADV_E_OVERFLOW; }
+                $if (math_checked_mul_i64(a[(i * n + k) as uint64], out[(k * n + j - 1) as uint64], &p) != 0 || math_checked_add_i64(acc, p, &acc) != 0) { $ret ADV_E_OVERFLOW; }
                 k <- k + 1;
             }
-            w[i] <- acc; i <- i + 1;
+            w[i as uint64] <- acc; i <- i + 1;
         }
-        i <- 0; $while (i < n) { out[i * n + j] <- w[i]; i <- i + 1; }
+        i <- 0; $while (i < n) { out[(i * n + j) as uint64] <- w[i as uint64]; i <- i + 1; }
         j <- j + 1;
     }
     $ret ADV_OK;
@@ -165,18 +166,19 @@ $fn:"ctl_ctrb"(&[int64] a, &[int64] b, int64 n, &[int64] out, &[int64] w) -> int
 $fn:"ctl_is_controllable"(&[int64] a, &[int64] b, int64 n, &[int64] out, &[int64] w, &[int64] w2) -> int64 {
     $var: int64 st <- ctl_ctrb(a, b, n, out, w); $var: int64 r <- 0;
     $if (st != 0) { $ret st; }
-    $if (w2.len() < n * n + 1) { $ret ADV_E_LENGTH; }
-    st <- ldec_rank(out, n, n, w2[1:n * n + 1], &r);
+    $if ((w2.len() as int64) < n * n + 1) { $ret ADV_E_LENGTH; }
+    st <- ldec_rank(out, n, n, w2[1:(n * n + 1) as uint64], &r);
     w2[0] <- r;
     $ret st;
 }
 
 $fn:"ctl_discretize_euler_fx"(&[int64] a, int64 n, int64 dt, &[int64] out) -> int64 {
     $var: int64 i <- 0; $var: int64 j <- 0;
-    $if (n <= 0 || a.len() < n * n || out.len() < n * n) { $ret ADV_E_LENGTH; }
+    $if (n <= 0 || (a.len() as int64) < n * n || (out.len() as int64) < n * n) { $ret ADV_E_LENGTH; }
     $while (i < n) { j <- 0; $while (j < n) {
-        out[i * n + j] <- fx_mul(a[i * n + j], dt);
-        $if (i == j) { out[i * n + j] <- out[i * n + j] + 4294967296; }
+        $var: uint64 at <- (i * n + j) as uint64;
+        out[at] <- fx_mul(a[at], dt);
+        $if (i == j) { out[at] <- out[at] + 4294967296; }
         j <- j + 1; } i <- i + 1; }
     $ret ADV_OK;
 }
