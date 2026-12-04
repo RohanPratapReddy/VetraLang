@@ -2,9 +2,9 @@
 
 Code: `vetra/vdk/vre/<folder>` with a `vpi.vtra` facade each and `vetra/vdk/vre/vpi.vtra` above them (design: `docs/platform/vre` pages one to ten). `vlib`, `vvm` and the compiler are not edited from this item.
 
-## State on 2026-12-03
+## State on 2026-12-04
 
-Checked with a private copy of the stable compiler (build of 22:25) and the repository prelude, with other sessions' uncommitted `vlib` files present in the working tree: the top facade (through an importing program), `launcher/program.vtra` and `registry/program.vtra` compile, and the eighteen runtime tests below pass.
+Checked with a private copy of the stable compiler (build of 00:04) on a scratch export of commit 9c7291db0 with the changes of this pass laid over it: the top facade (through an importing program), `launcher/program.vtra` and `registry/program.vtra` compile, and the eighteen runtime tests below pass. The working tree itself did not compile at 01:53: another session was in the middle of changing `_base/crypto/hash` (type mismatches in `digest/sha256.vtra` and at its use in `integrity/digest.vtra`). Check `integrity/digest.vtra` again once that change is committed.
 
 | Test (`tests/vdk/vre` unless stated) | Result |
 | :--- | :--- |
@@ -18,6 +18,9 @@ Checked with a private copy of the stable compiler (build of 22:25) and the repo
 
 Changes of this pass:
 
+- Every string the language makes takes its own pages and is not given back, and lists are not released at scope end (VF-19). The tree scan of `registry` now reads lines and names into reused buffers and releases each file, directory listing sorts in place, and path walking returns its parts. Registry assembly over `vetra` peaks at 0.24 GB (it was 3.5 GB on this tree) with the same result.
+- `archive_cycle` wrote through a shared reference, which the compiler now refuses; the test was corrected.
+- VF-01 and VF-18 regression tests (`install_conf`, `release_trust`) pass. The owner confirmed the release label.
 - VF-18 is fixed (f1c5103c1) and its regression test passes.
 - A `$drop` of a call now defers the call to the end of the scope. The places that relied on it running where written were repaired.
 - `distribution/artifacts.vtra` packs the shipped module bundle, the native libraries of one target and a device add-on from a runtime tree. It is compiled, tested and committed. The archives carry no signature and nothing installs them.
@@ -69,11 +72,11 @@ Reused: the library registry byte access and builder, SHA-256, ustar and zstanda
 ## Faults elsewhere still recorded
 
 - the `vndi` Ed25519 and SHA-512 are recorded by their own audit as not independently reviewed
-- `_base/ucf/ucf.vtra` failed on the 20:40 compiler with constant time errors in `stdlib/crypto/primitives/cipher/aes/key_wrap.vtra`; not checked since
+- `_base/ucf/ucf.vtra` compiles again (checked on the export above)
 
 ## Registry against the current tree
 
-Assembly is refused: names with two numbers (`E_BUDGET_EXCEEDED`, `E_SHRINK_BLOCKED`) and three pairs of names on one code (`E_FORBIDDEN_GOT` with `ERR_FORBIDDEN_VETRAGOT_ACCESS`, `E_EPOCH_EXPIRED` with `ERR_GOT_EPOCH_EXPIRED`, `E_ECC_DUE` with `ERR_GOT_TMR_CORRUPTION`). The definitions were still present on this pass (searched, not assembled again). The last assembly run needed about 3.7 GB resident. `vdk/lookups/errors.vrg` verifies and is reproduced byte for byte from its text view; the tables of conventions section 8.16 differed from the ones generated from it, and neither file was changed.
+Assembly is refused: names with two numbers (`E_BUDGET_EXCEEDED`, `E_SHRINK_BLOCKED`) and three pairs of names on one code (`E_FORBIDDEN_GOT` with `ERR_FORBIDDEN_VETRAGOT_ACCESS`, `E_EPOCH_EXPIRED` with `ERR_GOT_EPOCH_EXPIRED`, `E_ECC_DUE` with `ERR_GOT_TMR_CORRUPTION`). Assembled again on 2026-12-04 with these five collisions. `vdk/lookups/errors.vrg` verifies and is reproduced byte for byte from its text view, but it is behind the tree: the check reports 3107 constants missing from it, two values it cannot read, and out of date tables in conventions section 8.16. Neither file was changed (lookups are written elsewhere, and assembly is refused until the collisions are gone).
 
 ## Document faults and choices
 
@@ -84,4 +87,4 @@ Assembly is refused: names with two numbers (`E_BUDGET_EXCEEDED`, `E_SHRINK_BLOC
 
 ## Next
 
-lower the memory use of the tree scan; larger archives by streaming; the earlier differential tests; commit the tests when asked.
+larger archives by streaming; the earlier differential tests; commit the tests when asked.
