@@ -1,0 +1,36 @@
+$lang: 6;
+# ============================================================================
+# engines/security/slots
+# ============================================================================
+# Sessions and exchanges are held in tables of this package, and what a caller has is a handle. A copy of a handle names
+# the same state, so revoking, wiping, rotating and the invocation limit bind every copy. A handle carries the serial
+# number its slot had when it was given out; a slot that is set up again gets a new one and the old handles are refused.
+#
+# One gate guards both tables, so handles may be used from several threads; an operation holds it from beginning to end.
+
+$const: uint64 SECENG_SLOT_SPAN <- 256;
+
+$var: $atomic[uint32] seceng_gate;
+$var: uint64 seceng_serial_count;
+
+$fn: seceng_lock() -> void {
+    $unsafe { $while (seceng_gate.exchange(1) != 0) { } }
+}
+
+$fn: seceng_unlock() -> void {
+    $unsafe { seceng_gate.store(0); }
+}
+
+# a serial number never given out before; called with the gate held
+$fn: seceng_next_serial() -> uint64 {
+    $var: uint64 serial <- 0;
+    $unsafe {
+        seceng_serial_count <- seceng_serial_count + 1;
+        serial <- seceng_serial_count;
+    }
+    $ret serial;
+}
+
+$fn: seceng_handle(serial: uint64, slot: uint64) -> uint64 { $ret serial * SECENG_SLOT_SPAN + slot; }
+
+$export: $all;

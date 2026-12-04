@@ -7,10 +7,14 @@ $lang: 6;
 #
 # The session never gives out its key. It seals, opens, tags and checks messages itself, with separate keys derived for
 # encryption and for tags, and the sender's role bound into each, so a message cannot be reflected to its sender.
-# Every such operation counts against the invocation limit and a wiped session refuses them all. A session is a
-# structure of the caller; session_init sets one up.
+# Every such operation counts against the invocation limit and a wiped session refuses them all.
+#
+# A CryptoSession is a handle; the state is in the table of this package (./slots), so a copy of a handle is the same
+# session: revocation, rotation and the limit bind it too. session_init gives a handle a session, session_release gives
+# the slot back. The table holds SECENG_SESSION_SLOTS sessions; when none is free a revoked one is taken over.
 $import: ./types;
 $import: ./bytes;
+$import: ./slots;
 $import: ./attestation;
 $import: ../../vre/vlib/_base/crypto/fixed/wipe_compare;
 $import: ../../vre/vlib/_base/crypto/fixed/mac_derive;
@@ -26,8 +30,15 @@ $const: uint64 SESSION_MAC_BYTES <- 32;
 $const: uint64 SESSION_AAD_CAPACITY <- 4096;
 $const: uint8 SESSION_PURPOSE_SEAL <- 1;
 $const: uint8 SESSION_PURPOSE_MAC <- 2;
+$const: uint64 SECENG_SESSION_SLOTS <- 64;
 
+# the handle a caller holds; zero names nothing
 $struct: CryptoSession {
+    uint64 id;
+}
+
+$struct: SecSessionSlot {
+    uint64        serial;
     SessionState  state;
     KexRole       role;
     Arr[uint8:32] key;
@@ -38,7 +49,12 @@ $struct: CryptoSession {
     uint64        max_invocations;
 }
 
-$fn: session_init(s: &mut CryptoSession, max_invocations: uint64) -> void {
+$var: Arr[SecSessionSlot:64] seceng_sessions;
+
+# ---- the operations on one slot; the gate is held --------------------------------------------------------------------
+
+$fn: sec_slot_reset(s: &mut SecSessionSlot, serial: uint64, max_invocations: uint64) -> void {
+    s.serial <- serial;
     s.state <- SessionState::Uninitialized;
     s.role <- KexRole::Initiator;
     crypto_bytes_wipe(&mut s.key[0:32]);
@@ -49,12 +65,11 @@ $fn: session_init(s: &mut CryptoSession, max_invocations: uint64) -> void {
     s.max_invocations <- max_invocations;
 }
 
-$fn: session_live(s: &CryptoSession) -> bool {
+$fn: sec_slot_live(s: &SecSessionSlot) -> bool {
     $ret s.state == SessionState::Authenticated || s.state == SessionState::EnclaveAttested || s.state == SessionState::KeyRotated;
 }
 
-# A key established by other means (pre shared); it is copied. The two ends take opposite roles.
-$fn: session_authenticate(s: &mut CryptoSession, key: &[uint8], role: KexRole) -> SecurityEngineError {
+$fn: sec_slot_authenticate(s: &mut SecSessionSlot, key: &[uint8], role: KexRole) -> SecurityEngineError {
     $if (s.state != SessionState::Uninitialized) { $ret SecurityEngineError::ERR_SECENG_BAD_TRANSITION; }
     $if (key.len() != SESSION_KEY_BYTES || sec_all_zero(key)) { $ret SecurityEngineError::ERR_SECENG_BAD_KEY; }
     sec_copy_bytes(&mut s.key[0:32], key);
@@ -63,19 +78,7 @@ $fn: session_authenticate(s: &mut CryptoSession, key: &[uint8], role: KexRole) -
     $ret SecurityEngineError::Ok;
 }
 
-# Used by kex_open_session: the binding names the exchange and is what an attestation quote must report.
-$fn: session_authenticate_exchange(s: &mut CryptoSession, key: &[uint8], role: KexRole, binding: &[uint8]) -> SecurityEngineError {
-    $if (binding.len() != 32) { $ret SecurityEngineError::ERR_SECENG_BAD_KEY; }
-    $var: SecurityEngineError e <- session_authenticate(s, key, role);
-    $if (e != SecurityEngineError::Ok) { $ret e; }
-    sec_copy_bytes(&mut s.binding[0:32], binding);
-    s.binding_length <- 32;
-    $ret SecurityEngineError::Ok;
-}
-
-# Runs the verifier on the quote against this session's own binding; the caller cannot hand in a verdict. The verifier
-# cannot check signatures yet, so no session becomes attested.
-$fn: session_attest(s: &mut CryptoSession, q: &AttestationQuote, expected_measurement: &[uint8], now_epoch: uint64, max_age: uint64) -> SecurityEngineError {
+$fn: sec_slot_attest(s: &mut SecSessionSlot, q: &AttestationQuote, expected_measurement: &[uint8], now_epoch: uint64, max_age: uint64) -> SecurityEngineError {
     $if (s.state != SessionState::Authenticated) { $ret SecurityEngineError::ERR_SECENG_BAD_TRANSITION; }
     $var: uint64 bound <- s.binding_length;
     $var: SecurityEngineError e <- verify_attestation_quote(q, expected_measurement, &s.binding[0:bound], now_epoch, max_age);
@@ -84,15 +87,15 @@ $fn: session_attest(s: &mut CryptoSession, q: &AttestationQuote, expected_measur
 }
 
 # Counts one use of the key; refuses the use that would pass the limit until the key is rotated.
-$fn: session_spend(s: &mut CryptoSession) -> SecurityEngineError {
-    $if (!session_live(s)) { $ret SecurityEngineError::ERR_SECENG_BAD_TRANSITION; }
+$fn: sec_slot_spend(s: &mut SecSessionSlot) -> SecurityEngineError {
+    $if (!sec_slot_live(s)) { $ret SecurityEngineError::ERR_SECENG_BAD_TRANSITION; }
     $if (s.invocations >= s.max_invocations) { $ret SecurityEngineError::ERR_SECENG_RATE_LIMITED; }
     s.invocations <- s.invocations + 1;
     $ret SecurityEngineError::Ok;
 }
 
 # a key of its own for one purpose, 32 bytes into out; the caller wipes it
-$fn: session_subkey(s: &CryptoSession, purpose: uint8, out: &mut [uint8]) -> bool {
+$fn: sec_slot_subkey(s: &SecSessionSlot, purpose: uint8, out: &mut [uint8]) -> bool {
     $var: Arr[uint8:64] info;
     $var: Arr[uint8:1] no_salt <- [0];
     $var: Arr[uint8:32] prk;
@@ -113,15 +116,12 @@ $fn: session_with_role(role: KexRole, data: &[uint8], out: &mut [uint8]) -> uint
     $ret at;
 }
 
-# XChaCha20-Poly1305: the nonce, the cipher text and the tag go to out, which holds at least the plain text and 40
-# bytes; written receives how many.
-$fn: session_seal(s: &mut CryptoSession, plain: &[uint8], aad: &[uint8], out: &mut [uint8], written: &mut uint64) -> SecurityEngineError {
-    *written <- 0;
+$fn: sec_slot_seal(s: &mut SecSessionSlot, plain: &[uint8], aad: &[uint8], out: &mut [uint8], written: &mut uint64) -> SecurityEngineError {
     $if (aad.len() > SESSION_AAD_CAPACITY) { $ret SecurityEngineError::ERR_SECENG_UNSUPPORTED; }
     $if (out.len() < SESSION_NONCE_BYTES + SESSION_TAG_BYTES || out.len() - (SESSION_NONCE_BYTES + SESSION_TAG_BYTES) < plain.len()) {
         $ret SecurityEngineError::ERR_SECENG_UNSUPPORTED;
     }
-    $var: SecurityEngineError e <- session_spend(s);
+    $var: SecurityEngineError e <- sec_slot_spend(s);
     $if (e != SecurityEngineError::Ok) { $ret e; }
     # a random nonce; its length makes repetition negligible, so no counter has to survive a restart
     $var: Arr[uint8:24] nonce;
@@ -130,7 +130,7 @@ $fn: session_seal(s: &mut CryptoSession, plain: &[uint8], aad: &[uint8], out: &m
     $var: uint64 full_length <- session_with_role(s.role, aad, &mut full);
     $var: Arr[uint8:32] k;
     $var: uint64 total <- SESSION_NONCE_BYTES + plain.len() + SESSION_TAG_BYTES;
-    $var: bool done <- session_subkey(s, SESSION_PURPOSE_SEAL, &mut k[0:32]);
+    $var: bool done <- sec_slot_subkey(s, SESSION_PURPOSE_SEAL, &mut k[0:32]);
     $if (done) {
         done <- crypto_xchacha20_poly1305_seal(&k[0:32], &nonce[0:24], &full[0:full_length], plain, &mut out[24:total]) == 0;
     }
@@ -141,12 +141,9 @@ $fn: session_seal(s: &mut CryptoSession, plain: &[uint8], aad: &[uint8], out: &m
     $ret SecurityEngineError::Ok;
 }
 
-# Opens a message the peer sealed; anything else, a message of this end included, is refused as tampered. out holds at
-# least the message less 40 bytes.
-$fn: session_open(s: &mut CryptoSession, message: &[uint8], aad: &[uint8], out: &mut [uint8], written: &mut uint64) -> SecurityEngineError {
-    *written <- 0;
+$fn: sec_slot_open(s: &mut SecSessionSlot, message: &[uint8], aad: &[uint8], out: &mut [uint8], written: &mut uint64) -> SecurityEngineError {
     $if (aad.len() > SESSION_AAD_CAPACITY) { $ret SecurityEngineError::ERR_SECENG_UNSUPPORTED; }
-    $var: SecurityEngineError e <- session_spend(s);
+    $var: SecurityEngineError e <- sec_slot_spend(s);
     $if (e != SecurityEngineError::Ok) { $ret e; }
     $var: uint64 length <- message.len();
     $if (length < SESSION_NONCE_BYTES + SESSION_TAG_BYTES) { $ret SecurityEngineError::ERR_SECENG_TAMPER; }
@@ -155,7 +152,7 @@ $fn: session_open(s: &mut CryptoSession, message: &[uint8], aad: &[uint8], out: 
     $var: Arr[uint8:4097] full;
     $var: uint64 full_length <- session_with_role(sec_other_role(s.role), aad, &mut full);
     $var: Arr[uint8:32] k;
-    $var: bool done <- session_subkey(s, SESSION_PURPOSE_SEAL, &mut k[0:32]);
+    $var: bool done <- sec_slot_subkey(s, SESSION_PURPOSE_SEAL, &mut k[0:32]);
     $if (done) {
         done <- crypto_xchacha20_poly1305_open(&k[0:32], &message[0:24], &full[0:full_length], &message[24:length], &mut out[0:plain]) == 0;
     }
@@ -179,29 +176,27 @@ $fn: sec_tag_with_first(key: &[uint8], first: uint8, data: &[uint8], out: &mut [
     crypto_hmac_sha256_wipe(&mut h);
 }
 
-$fn: session_mac_for(s: &CryptoSession, role: KexRole, message: &[uint8], out: &mut [uint8]) -> SecurityEngineError {
+$fn: sec_slot_mac_for(s: &SecSessionSlot, role: KexRole, message: &[uint8], out: &mut [uint8]) -> SecurityEngineError {
     $var: Arr[uint8:32] k;
-    $var: bool done <- session_subkey(s, SESSION_PURPOSE_MAC, &mut k[0:32]);
+    $var: bool done <- sec_slot_subkey(s, SESSION_PURPOSE_MAC, &mut k[0:32]);
     $if (done) { sec_tag_with_first(&k[0:32], role as uint8, message, out); }
     crypto_bytes_wipe(&mut k[0:32]);
     $if (!done) { $ret SecurityEngineError::ERR_SECENG_BAD_KEY; }
     $ret SecurityEngineError::Ok;
 }
 
-# the 32 byte HMAC-SHA256 tag of a message this end sends
-$fn: session_tag(s: &mut CryptoSession, message: &[uint8], out: &mut [uint8]) -> SecurityEngineError {
+$fn: sec_slot_tag(s: &mut SecSessionSlot, message: &[uint8], out: &mut [uint8]) -> SecurityEngineError {
     $if (out.len() < SESSION_MAC_BYTES) { $ret SecurityEngineError::ERR_SECENG_UNSUPPORTED; }
-    $var: SecurityEngineError e <- session_spend(s);
+    $var: SecurityEngineError e <- sec_slot_spend(s);
     $if (e != SecurityEngineError::Ok) { $ret e; }
-    $ret session_mac_for(s, s.role, message, &mut out[0:32]);
+    $ret sec_slot_mac_for(s, s.role, message, &mut out[0:32]);
 }
 
-# Checks the peer's tag in constant time.
-$fn: session_check_tag(s: &mut CryptoSession, message: &[uint8], given: &[uint8]) -> SecurityEngineError {
-    $var: SecurityEngineError e <- session_spend(s);
+$fn: sec_slot_check_tag(s: &mut SecSessionSlot, message: &[uint8], given: &[uint8]) -> SecurityEngineError {
+    $var: SecurityEngineError e <- sec_slot_spend(s);
     $if (e != SecurityEngineError::Ok) { $ret e; }
     $var: Arr[uint8:32] want;
-    e <- session_mac_for(s, sec_other_role(s.role), message, &mut want[0:32]);
+    e <- sec_slot_mac_for(s, sec_other_role(s.role), message, &mut want[0:32]);
     $if (e != SecurityEngineError::Ok) { $ret e; }
     $var: bool same <- crypto_bytes_equal(&want[0:32], given);
     crypto_bytes_wipe(&mut want[0:32]);
@@ -209,9 +204,8 @@ $fn: session_check_tag(s: &mut CryptoSession, message: &[uint8], given: &[uint8]
     $ret SecurityEngineError::Ok;
 }
 
-# Both ends rotate in step; the old key is wiped once the new one exists.
-$fn: session_rotate(s: &mut CryptoSession) -> SecurityEngineError {
-    $if (!session_live(s)) { $ret SecurityEngineError::ERR_SECENG_BAD_TRANSITION; }
+$fn: sec_slot_rotate(s: &mut SecSessionSlot) -> SecurityEngineError {
+    $if (!sec_slot_live(s)) { $ret SecurityEngineError::ERR_SECENG_BAD_TRANSITION; }
     $var: uint64 next <- s.key_epoch + 1;
     $var: Arr[uint8:8] salt;
     $var: uint64 salted <- 0;
@@ -234,20 +228,209 @@ $fn: session_rotate(s: &mut CryptoSession) -> SecurityEngineError {
     $ret SecurityEngineError::Ok;
 }
 
-# Revocation wipes the key at once.
-$fn: session_revoke(s: &mut CryptoSession) -> SecurityEngineError {
-    $if (!session_live(s)) { $ret SecurityEngineError::ERR_SECENG_BAD_TRANSITION; }
+$fn: sec_slot_revoke(s: &mut SecSessionSlot) -> SecurityEngineError {
+    $if (!sec_slot_live(s)) { $ret SecurityEngineError::ERR_SECENG_BAD_TRANSITION; }
     crypto_bytes_wipe(&mut s.key[0:32]);
     s.state <- SessionState::Revoked;
     $ret SecurityEngineError::Ok;
 }
 
-# Terminal state, entered only after reading the wiped key back as all zero.
-$fn: session_halt(s: &mut CryptoSession) -> SecurityEngineError {
+$fn: sec_slot_halt(s: &mut SecSessionSlot) -> SecurityEngineError {
     $if (s.state != SessionState::Revoked) { $ret SecurityEngineError::ERR_SECENG_BAD_TRANSITION; }
     $if (!sec_all_zero(&s.key[0:32])) { $ret SecurityEngineError::ERR_SECENG_TAMPER; }
     s.state <- SessionState::ZeroizedHalted;
     $ret SecurityEngineError::Ok;
+}
+
+# the slot a handle names, or SECENG_SESSION_SLOTS when it names none; the gate is held
+$fn: sec_session_find(id: uint64) -> uint64 {
+    $var: uint64 at <- id % SECENG_SLOT_SPAN;
+    $var: uint64 serial <- id // SECENG_SLOT_SPAN;
+    $if (serial == 0 || at >= SECENG_SESSION_SLOTS) { $ret SECENG_SESSION_SLOTS; }
+    $var: bool named <- false;
+    $unsafe { named <- seceng_sessions[at].serial == serial; }
+    $if (!named) { $ret SECENG_SESSION_SLOTS; }
+    $ret at;
+}
+
+# Gives s a new session in a slot of its own: the one s named before (whose other handles are then refused), a free one,
+# or one that was revoked. The gate is held.
+$fn: sec_session_claim(s: &mut CryptoSession, max_invocations: uint64) -> SecurityEngineError {
+    $var: uint64 at <- sec_session_find(s.id);
+    s.id <- 0;
+    $unsafe {
+        $var: uint64 i <- 0;
+        $while (at >= SECENG_SESSION_SLOTS && i < SECENG_SESSION_SLOTS) {
+            $if (seceng_sessions[i].serial == 0) { at <- i; }
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (at >= SECENG_SESSION_SLOTS && i < SECENG_SESSION_SLOTS) {
+            $if (seceng_sessions[i].state == SessionState::Revoked || seceng_sessions[i].state == SessionState::ZeroizedHalted) { at <- i; }
+            i <- i + 1;
+        }
+    }
+    $if (at >= SECENG_SESSION_SLOTS) { $ret SecurityEngineError::ERR_SECENG_UNSUPPORTED; }
+    $var: uint64 serial <- seceng_next_serial();
+    $unsafe { sec_slot_reset(&mut seceng_sessions[at], serial, max_invocations); }
+    s.id <- seceng_handle(serial, at);
+    $ret SecurityEngineError::Ok;
+}
+
+# ---- what callers use ------------------------------------------------------------------------------------------------
+
+# A new, unauthenticated session; ERR_SECENG_UNSUPPORTED when SECENG_SESSION_SLOTS sessions are in use.
+$fn: session_init(s: &mut CryptoSession, max_invocations: uint64) -> SecurityEngineError {
+    seceng_lock();
+    $var: SecurityEngineError e <- sec_session_claim(s, max_invocations);
+    seceng_unlock();
+    $ret e;
+}
+
+# Wipes the session and frees its slot; every handle to it is refused from then on.
+$fn: session_release(s: &mut CryptoSession) -> void {
+    seceng_lock();
+    $var: uint64 at <- sec_session_find(s.id);
+    $if (at < SECENG_SESSION_SLOTS) { $unsafe { sec_slot_reset(&mut seceng_sessions[at], 0, 0); } }
+    seceng_unlock();
+    s.id <- 0;
+}
+
+# Uninitialized for a handle that names nothing.
+$fn: session_state(s: &CryptoSession) -> SessionState {
+    $var: SessionState state <- SessionState::Uninitialized;
+    seceng_lock();
+    $var: uint64 at <- sec_session_find(s.id);
+    $if (at < SECENG_SESSION_SLOTS) { $unsafe { state <- seceng_sessions[at].state; } }
+    seceng_unlock();
+    $ret state;
+}
+
+$fn: session_live(s: &CryptoSession) -> bool {
+    $var: SessionState state <- session_state(s);
+    $ret state == SessionState::Authenticated || state == SessionState::EnclaveAttested || state == SessionState::KeyRotated;
+}
+
+# whether no key is held: true after revocation and for a handle that names nothing
+$fn: session_wiped(s: &CryptoSession) -> bool {
+    $var: bool wiped <- true;
+    seceng_lock();
+    $var: uint64 at <- sec_session_find(s.id);
+    $if (at < SECENG_SESSION_SLOTS) { $unsafe { wiped <- sec_all_zero(&seceng_sessions[at].key[0:32]); } }
+    seceng_unlock();
+    $ret wiped;
+}
+
+# The binding of the exchange the session came from, 32 bytes into out; the length written, 0 for a session without one.
+$fn: session_binding(s: &CryptoSession, out: &mut [uint8]) -> uint64 {
+    $var: uint64 length <- 0;
+    seceng_lock();
+    $var: uint64 at <- sec_session_find(s.id);
+    $if (at < SECENG_SESSION_SLOTS) {
+        $unsafe {
+            $if (seceng_sessions[at].binding_length == 32 && out.len() >= 32) {
+                sec_copy_bytes(&mut out[0:32], &seceng_sessions[at].binding[0:32]);
+                length <- 32;
+            }
+        }
+    }
+    seceng_unlock();
+    $ret length;
+}
+
+# A key established by other means (pre shared); it is copied. The two ends take opposite roles.
+$fn: session_authenticate(s: &mut CryptoSession, key: &[uint8], role: KexRole) -> SecurityEngineError {
+    $var: SecurityEngineError e <- SecurityEngineError::ERR_SECENG_BAD_TRANSITION;
+    seceng_lock();
+    $var: uint64 at <- sec_session_find(s.id);
+    $if (at < SECENG_SESSION_SLOTS) { $unsafe { e <- sec_slot_authenticate(&mut seceng_sessions[at], key, role); } }
+    seceng_unlock();
+    $ret e;
+}
+
+# Runs the verifier on the quote against this session's own binding; the caller cannot hand in a verdict. The verifier
+# cannot check signatures yet, so no session becomes attested.
+$fn: session_attest(s: &mut CryptoSession, q: &AttestationQuote, expected_measurement: &[uint8], now_epoch: uint64, max_age: uint64) -> SecurityEngineError {
+    $var: SecurityEngineError e <- SecurityEngineError::ERR_SECENG_BAD_TRANSITION;
+    seceng_lock();
+    $var: uint64 at <- sec_session_find(s.id);
+    $if (at < SECENG_SESSION_SLOTS) { $unsafe { e <- sec_slot_attest(&mut seceng_sessions[at], q, expected_measurement, now_epoch, max_age); } }
+    seceng_unlock();
+    $ret e;
+}
+
+# XChaCha20-Poly1305: the nonce, the cipher text and the tag go to out, which holds at least the plain text and 40
+# bytes; written receives how many.
+$fn: session_seal(s: &mut CryptoSession, plain: &[uint8], aad: &[uint8], out: &mut [uint8], written: &mut uint64) -> SecurityEngineError {
+    *written <- 0;
+    $var: SecurityEngineError e <- SecurityEngineError::ERR_SECENG_BAD_TRANSITION;
+    seceng_lock();
+    $var: uint64 at <- sec_session_find(s.id);
+    $if (at < SECENG_SESSION_SLOTS) { $unsafe { e <- sec_slot_seal(&mut seceng_sessions[at], plain, aad, out, written); } }
+    seceng_unlock();
+    $ret e;
+}
+
+# Opens a message the peer sealed; anything else, a message of this end included, is refused as tampered. out holds at
+# least the message less 40 bytes.
+$fn: session_open(s: &mut CryptoSession, message: &[uint8], aad: &[uint8], out: &mut [uint8], written: &mut uint64) -> SecurityEngineError {
+    *written <- 0;
+    $var: SecurityEngineError e <- SecurityEngineError::ERR_SECENG_BAD_TRANSITION;
+    seceng_lock();
+    $var: uint64 at <- sec_session_find(s.id);
+    $if (at < SECENG_SESSION_SLOTS) { $unsafe { e <- sec_slot_open(&mut seceng_sessions[at], message, aad, out, written); } }
+    seceng_unlock();
+    $ret e;
+}
+
+# the 32 byte HMAC-SHA256 tag of a message this end sends
+$fn: session_tag(s: &mut CryptoSession, message: &[uint8], out: &mut [uint8]) -> SecurityEngineError {
+    $var: SecurityEngineError e <- SecurityEngineError::ERR_SECENG_BAD_TRANSITION;
+    seceng_lock();
+    $var: uint64 at <- sec_session_find(s.id);
+    $if (at < SECENG_SESSION_SLOTS) { $unsafe { e <- sec_slot_tag(&mut seceng_sessions[at], message, out); } }
+    seceng_unlock();
+    $ret e;
+}
+
+# Checks the peer's tag in constant time.
+$fn: session_check_tag(s: &mut CryptoSession, message: &[uint8], given: &[uint8]) -> SecurityEngineError {
+    $var: SecurityEngineError e <- SecurityEngineError::ERR_SECENG_BAD_TRANSITION;
+    seceng_lock();
+    $var: uint64 at <- sec_session_find(s.id);
+    $if (at < SECENG_SESSION_SLOTS) { $unsafe { e <- sec_slot_check_tag(&mut seceng_sessions[at], message, given); } }
+    seceng_unlock();
+    $ret e;
+}
+
+# Both ends rotate in step; the old key is wiped once the new one exists.
+$fn: session_rotate(s: &mut CryptoSession) -> SecurityEngineError {
+    $var: SecurityEngineError e <- SecurityEngineError::ERR_SECENG_BAD_TRANSITION;
+    seceng_lock();
+    $var: uint64 at <- sec_session_find(s.id);
+    $if (at < SECENG_SESSION_SLOTS) { $unsafe { e <- sec_slot_rotate(&mut seceng_sessions[at]); } }
+    seceng_unlock();
+    $ret e;
+}
+
+# Revocation wipes the key at once.
+$fn: session_revoke(s: &mut CryptoSession) -> SecurityEngineError {
+    $var: SecurityEngineError e <- SecurityEngineError::ERR_SECENG_BAD_TRANSITION;
+    seceng_lock();
+    $var: uint64 at <- sec_session_find(s.id);
+    $if (at < SECENG_SESSION_SLOTS) { $unsafe { e <- sec_slot_revoke(&mut seceng_sessions[at]); } }
+    seceng_unlock();
+    $ret e;
+}
+
+# Terminal state, entered only after reading the wiped key back as all zero.
+$fn: session_halt(s: &mut CryptoSession) -> SecurityEngineError {
+    $var: SecurityEngineError e <- SecurityEngineError::ERR_SECENG_BAD_TRANSITION;
+    seceng_lock();
+    $var: uint64 at <- sec_session_find(s.id);
+    $if (at < SECENG_SESSION_SLOTS) { $unsafe { e <- sec_slot_halt(&mut seceng_sessions[at]); } }
+    seceng_unlock();
+    $ret e;
 }
 
 $export: $all;
