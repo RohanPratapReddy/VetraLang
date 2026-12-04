@@ -9,8 +9,8 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | mvc | `mvc`: run the `cross` job, open items | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` |
-| services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
 | tools | development tools | `docs/platform/vdk` tool pages | `vdk/tools` |
+| system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
 
 ## Queued, in order
 Items with new owner decisions come first.
@@ -18,9 +18,9 @@ Items with new owner decisions come first.
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
-| 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 4 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | VF-42 (certificate extensions and revocation lists), then Y list |
+| 2 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | `math`, `ml_dl`, `science` refusals (76 files), then L list |
+| 3 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 4 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
 | 5 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
 | 6 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list; secret attribute names are a fixed list |
 | 7 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
@@ -173,7 +173,8 @@ Narrow pass (74d42aaaa): B8 built (initial files are a cpio "newc" archive under
 - Container cases in `release-key.yml` never run; virtual machine and WSL steps untried; exact clones that keep every mark stay undetected.
 - Key tests in `tests/vdk/tools/seal_key` are uncommitted, so `release-key.yml` only warns on GitHub.
 
-### Y: system libraries (pass ended 2026-12-04; resume list at the top of `system.vcf`)
+### Y: system libraries (running; pass ended 2026-12-04; resume list at the top of `system.vcf`)
+- Goal (owner question, 2026-12-04): every `_base` package compiles. Survey of top facades: 13 of 27 accepted; refused: concurrency, container, diag, mem, os, pipe, re, stdio, sync, sys, time, ucf, uda, vetra_lang.
 - Later pass of 2026-12-04 (5dec705cd, fb5e234f8, 9f6cc6575, bee6b4fa7): the 56,333 folder-only ledger rewrites are reverted (ledger still uncommitted); the SipHash rounds of `_base/crypto` no longer trap in development builds; certificates and revocation lists verify with ECDSA P-256 and P-384 and RSA 2048 to 4096 bits, PKCS#1 v1.5 or PSS (`x509_verify_issued`, `x509_crl_verify_issued`, `x509_chain_verify`; chains of the AMD and Intel shapes made with openssl pass), so virtualization can build quote chain checks (vendor roots, collateral and real quotes are not covered, and the TLS leaf stays Ed25519); modular add and subtract wipe their temporaries.
 - Pass of 2026-12-04 (213db27c5, b71f02bb2): directly written `&T` parameters of `_base/crypto` and `stdlib/crypto` are `&mut T`; text is a hash key; SHA-2 finishes, HKDF, PBKDF2, the stdlib field product and the Edwards group operations wipe their states; `ed25519_verify_strict` refuses a small order key or `R` (`ed25519_verify` is unchanged; the sealing port can call the strict form); the four generated tests were rewritten with the file tools; the `algorithm`, `encoding` and `vetra_net` facades compile. 213db27c5 also took two half edited `stdlib/db/orm` error files of the service libraries pass by mistake.
 - VF-10: the X25519 and Ed25519 ladder bits of `_base/crypto` are `$secret`; the release code of the swap has one conditional branch, on the loop counter. The field arithmetic is not `$const_time`; no timing measurement.
@@ -218,7 +219,7 @@ Narrow pass (74d42aaaa): B8 built (initial files are a cpio "newc" archive under
 - Error registry cannot be assembled: `E_BUDGET_EXCEEDED` and `E_SHRINK_BLOCKED` have two numbers each; three codes have two names; scan peaks near 3.7 GB; generated tables differ from conventions 8.16.
 - Pass of 2026-12-03 (VF-18 fixed, `$drop` repairs): first compile and commit `vre/distribution/artifacts.vtra` with the changed `archive.vtra`, `vpi.vtra` and its test (never compiled); rerun the 17 tests on the newer compiler; update `runtime-environment.md`; mark VF-18 fixed in `vulnerability-fixes.md`.
 
-### L: service libraries (running; resume list at the top of `services.vcf`)
+### L: service libraries (resume list at the top of `services.vcf`)
 - Passes of 2026-12-03 (c742824bc, a82fb72be, 77bf0b65d, 046ceb6c9, 9e7bc11d1 and the dialog fix after it): VF-15 fixed; XML path, property list reader, console and benchmark pieces; the `file`, `devtools`, `net` and `net/transport` facades compile. Waits on transport, hub and session models are now stepped functions (the old `$await` on a polled struct is gone). Tests under `tests/vdk/stdlib` and `tests/vulnerability/stdlib` pass in both profiles (uncommitted).
 - Pass of 2026-12-04: error kinds returned as statuses are `int64` (`ERR_DB_*`, `ERR_DF_*`, `ERR_NOSQL_*`, `ERR_ORM_*`, `ERR_SQL_BUILDER_*`); the `db` and `loom` facades compile; render contexts are made with `sql_ctx_new`. Commit 213db27c5 (system libraries) carried the two ORM error files half edited; repaired and compiled. New tests pass in both profiles (uncommitted).
 - Next pass of 2026-12-04: the `backend` and `backend/workers` facades compile (dependency container, certificate renewal, worker pool, cache, snapshot). Queue snapshots are bounded before use, oversized renewal replies are refused, and seven byte hashes now wrap instead of trapping in development builds.
