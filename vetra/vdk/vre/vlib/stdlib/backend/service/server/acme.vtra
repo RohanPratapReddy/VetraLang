@@ -5,6 +5,7 @@ $lang: 6;
 #   transport: $fn(uint64 method, &[uint8] url, &[uint8] body, &[uint8] out, &BkeAcmeReply r) -> int64    method 0 GET, 1 POST (application/jose+json), 2 HEAD; 0 or an ERR_ status
 #   signer:    $fn(&[uint8] message, &[uint8] sig, &uint64 sig_len) -> int64                               the signature of the JWS signing input with the account key
 #   $struct:BkeAcme { directory alg jwk_x thumbprint signer transport sleeper kid nonce account_url order_url finalize_url ... }   bke_acme_init(&BkeAcme a, &[uint8] directory_url, &[uint8] alg, &[uint8] jwk_json, $fn signer, $fn transport)
+#   bke_acme_set_sleeper(&BkeAcme a, $fn(uint64) -> int64 sleeper)
 #   bke_acme_jwk_ed25519(&[uint8] x_base64url, &[uint8] out, &uint64 len) -> int64     {"crv":"Ed25519","kty":"OKP","x":"..."} in the canonical member order of RFC 7638
 #   bke_acme_thumbprint(&[uint8] jwk_canonical, &[uint8] out, &uint64 len) -> int64   base64url (unpadded) of the SHA-256 of the canonical JWK: 43 characters
 #   bke_acme_key_authorization(&[uint8] token, &[uint8] thumb, &[uint8] out, &uint64 len) -> int64   token "." thumbprint
@@ -14,7 +15,7 @@ $lang: 6;
 #   bke_acme_challenge_serve(&BkeCtx c) -> int64      answers GET /.well-known/acme-challenge/<token> with the key authorization (text/plain) when the token is known: 1 answered, 0 not applicable
 #   bke_acme_renew(&BkeAcme a, &[uint8] domain, &[uint8] csr_der, &[uint8] cert_out, &uint64 cert_len) -> int64
 #         the whole order: directory, nonce, account (the account URL is a.account_url afterwards; an existing account is reused), order for the domain, http-01 authorization (the token is published with
-#         bke_acme_challenge_set before the challenge is triggered), polling with bke_acme_poll_ms (the sleeper is called, 0 means a real sleep), finalize with the CSR, certificate download (the PEM chain in cert_out).
+#         bke_acme_challenge_set before the challenge is triggered), polling with bke_acme_poll_ms (the sleeper set by the caller is called, otherwise a real sleep), finalize with the CSR, certificate download (the PEM chain in cert_out).
 #         ERR_BACKEND_ACME_FAILED for any other failure, ERR_BACKEND_ACME_CHALLENGE_FAILED when the authorization becomes invalid, after 12 polls ERR_BACKEND_ACME_FAILED
 #   the real HTTPS transport to a public authority needs ECDSA P-256 or RSA account keys and TLS to an RSA or ECDSA server certificate: the TLS engine and the signature primitives of std/crypto handle Ed25519 only (GAPS)
 $import: ../../../net/transport;
@@ -57,6 +58,7 @@ $struct:BkeAcme {
     $fn(&[uint8], &[uint8], &uint64) -> int64 signer;
     $fn(uint64, &[uint8], &[uint8], &[uint8], &BkeAcmeReply) -> int64 transport;
     $fn(uint64) -> int64 sleeper;
+    uint64 own_sleeper;
     Arr[uint8:512] kid;
     uint64 kid_len;
     Arr[uint8:128] nonce;
@@ -74,10 +76,24 @@ $struct:BkeAcme {
 }
 
 $fn:"bke_acme_init"(&BkeAcme a, &[uint8] directory, &[uint8] alg, &[uint8] jwk, $fn(&[uint8], &[uint8], &uint64) -> int64 signer, $fn(uint64, &[uint8], &[uint8], &[uint8], &BkeAcmeReply) -> int64 transport) {
-    a.directory <- directory; a.alg <- alg; a.jwk <- jwk; a.signer <- signer; a.transport <- transport; a.sleeper <- 0;
+    a.directory <- directory; a.alg <- alg; a.jwk <- jwk; a.signer <- signer; a.transport <- transport; a.own_sleeper <- 0;
     a.thumb_len <- 0; a.kid_len <- 0; a.nonce_len <- 0; a.order_len <- 0; a.finalize_len <- 0;
     bke_acme_thumbprint(jwk, a.thumb[0:64], &a.thumb_len);
     $ret;
+}
+
+# the caller's sleeper replaces the real sleep between polls
+$fn:"bke_acme_set_sleeper"(&BkeAcme a, $fn(uint64) -> int64 sleeper) {
+    a.sleeper <- sleeper; a.own_sleeper <- 1;
+    $ret;
+}
+
+# one transport call; a reply that claims more bytes than its buffers hold is a failure
+$fn:"bke_acme_call"(&BkeAcme a, uint64 method, &[uint8] url, &[uint8] body, &BkeAcmeReply r) -> int64 {
+    r.status <- 0; r.nonce_len <- 0; r.location_len <- 0; r.body_len <- 0;
+    $var: int64 st <- a.transport(method, url, body, bke_acme_resp[0:32768], r);
+    $if (st != 0 || r.nonce_len > 128 || r.location_len > 512 || r.body_len > 32768) { $ret ERR_BACKEND_ACME_FAILED; }
+    $ret 0;
 }
 
 $fn:"bke_b64url"(&[uint8] data, &[uint8] out, &uint64 len) -> int64 {
@@ -186,7 +202,7 @@ $fn:"bke_acme_post"(&BkeAcme a, &[uint8] url, &[uint8] payload, bool use_jwk, &B
     $var: int64 st <- bke_acme_jws(a, url, payload, use_jwk, bke_acme_msg[0:16384], &ml);
     $var: uint64 k <- 0;
     $if (st != 0) { $ret st; }
-    st <- a.transport(1, url, bke_acme_msg[0:ml], bke_acme_resp[0:32768], r);
+    st <- bke_acme_call(a, 1, url, bke_acme_msg[0:ml], r);
     $if (st != 0 || r.status < 200 || r.status >= 300) { $ret ERR_BACKEND_ACME_FAILED; }
     $if (r.nonce_len > 0) {
         k <- 0; $while (k < r.nonce_len) { a.nonce[k] <- r.nonce[k]; k += 1; }
@@ -202,7 +218,7 @@ $fn:"bke_acme_pick"(&[uint8] json, &[uint8] path, &[uint8] out, &uint64 len) -> 
 
 $fn:"bke_acme_sleep"(&BkeAcme a, uint64 attempt) {
     $var: uint64 ms <- bke_acme_poll_ms(attempt);
-    $if (a.sleeper != 0) { a.sleeper(ms); }
+    $if (a.own_sleeper == 1) { a.sleeper(ms); }
     $else { os_sys_sleep_ns(ms * 1000000); }
     $ret;
 }
@@ -234,7 +250,7 @@ $fn:"bke_acme_renew"(&BkeAcme a, &[uint8] domain, &[uint8] csr, &[uint8] cert_ou
     $var: &[uint8] body <- bke_acme_resp[0:0];
     $if (domain.len() == 0 || domain.len() > 253 || csr.len() == 0 || csr.len() > 1700) { $ret ERR_BACKEND_ACME_FAILED; }
     # directory
-    st <- a.transport(0, a.directory, "", bke_acme_resp[0:32768], &r);
+    st <- bke_acme_call(a, 0, a.directory, "", &r);
     $if (st != 0 || r.status != 200) { $ret ERR_BACKEND_ACME_FAILED; }
     body <- bke_acme_resp[0:r.body_len];
     $if (!bke_json_valid(body)) { $ret ERR_BACKEND_ACME_FAILED; }
@@ -242,7 +258,7 @@ $fn:"bke_acme_renew"(&BkeAcme a, &[uint8] domain, &[uint8] csr, &[uint8] cert_ou
     st <- bke_acme_pick(body, "newAccount", a.new_account[0:512], &a.new_account_len); $if (st != 0) { $ret st; }
     st <- bke_acme_pick(body, "newOrder", a.new_order[0:512], &a.new_order_len); $if (st != 0) { $ret st; }
     # nonce
-    st <- a.transport(2, a.new_nonce[0:a.new_nonce_len], "", bke_acme_resp[0:32768], &r);
+    st <- bke_acme_call(a, 2, a.new_nonce[0:a.new_nonce_len], "", &r);
     $if (st != 0 || r.nonce_len == 0) { $ret ERR_BACKEND_ACME_FAILED; }
     k <- 0; $while (k < r.nonce_len) { a.nonce[k] <- r.nonce[k]; k += 1; }
     a.nonce_len <- r.nonce_len;
