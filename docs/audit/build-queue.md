@@ -8,9 +8,9 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
 | mvc | `mvc`: run the `cross` job, open items | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` |
 | translation | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
+| engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
 
 ## Queued, in order
 Items with new owner decisions come first.
@@ -24,10 +24,10 @@ Items with new owner decisions come first.
 | 5 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list; quote chains unblocked (X.509 now takes ECDSA and RSA), update its pages |
 | 6 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
 | 7 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 8 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list: emit the row kernels into `vlib` (folder now free) and regenerate the old kernels with one argument layout per row |
-| 9 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 10 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 11 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 8 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 9 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 10 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 11 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -125,7 +125,7 @@ Done: probes in firmware and kernel code only by `--stack-probe`, `--gc-sections
 
 `docs/platform/boot/1-machine-boot.md`, recommendations B1 to B16 accepted under the standing instruction: loader pieces (SHA-256, Ed25519 verification, ELF reader, detached signature check), hand over record, UEFI loader tested against an imitation system table, first kernel entry. Emulator and hardware runs (B16) are started by the owner only.
 
-### E: engines and lookups on `mvc` (`engines-audit.md`)
+### E: engines and lookups on `mvc` (running; `engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
 - Scale on 2026-12-03: engines 342 files, 43,987 lines; lookups 531 files, 560,596 lines. In engines 175 files use lists, 230 strings, 98 `Result` or `Option`, 161 `$impl`: none of these exist in `mvc`, so they are rewritten with its types, structures, arrays and library.
 - Lookups: change the generators under `tools/` and regenerate where a file is generated; never modify `derivatives.xlsx`, add no workbooks or sheets.
@@ -212,7 +212,8 @@ Done: probes in firmware and kernel code only by `--stack-probe`, `--gc-sections
 - At the last whole check (without `crypto`, before these fixes) 293 `stdlib` files were refused (939 accepted); not re-run. Not rechecked since: `ml_dl`, `science`, `math/linalg`, `linalg_float`, `matrix_tensor`, `numerics`, `backend/workers/{cache/store,queue/snapshot}`, `db/nosql/{collection,container}`.
 - Unbuilt: Brotli encoder, piecewise decoding, large window; parts of address translation and edge ingress; the rest of property lists and the XML path language; columnar array format, XML transform, binary document encoders, offset table builder, logging configuration; `network_authentication_ticket`; missing and partial rows.
 
-### N: naming and directory (running; `.dmp/.audit/build-vndi-progress.md`)
+### N: naming and directory (`.dmp/.audit/build-vndi-progress.md`)
+- Round six (c0b69fbc5): exit 139 fixed; refused context watches, a remaining VF-37 gap (directory filters) and an empty zone fault fixed; registry host, broker and manifests run in process. Older lines on those and on the `vulnerability-fixes.md` ordering list are stale. Open: 66 ownership errors when `vndi` is checked as program source; whole entry removal undetected; first bind deeper than a zone fails.
 - Round five (2026-12-04): VF-24 fixed, shared trust state lock, revocation reaches watches; nine tests reported passing. Open: removal of a whole entry undetected; directory attributes only transport authenticated; one level watch on a refused context fails; registry host, broker, LDAP, DNS and provider paths never executed; `vulnerability-fixes.md` ordering list still names VF-24.
 - Pass of 2026-12-03 (755bcbf7a, 16135148f): VF-23 fixed (the finding row still reads open, for the vulnerability item), signed links, quarantine and revocation sequence faults fixed, no process creation. Open: attributes and contexts are not signed (new finding, needs a design decision); no lock on a shared trust state file; revocation purge of caches and watches unverified; LDAP, DNS, registry host and broker paths never executed.
 - Compiles, links and runs; 221 checks reported passing. 32 rows partial, 1 absent (a runtime duty).
