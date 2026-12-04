@@ -103,9 +103,9 @@ $fn: vre_sums_build(int64 root, &mut $list[uint8] out) -> bool {
     $var: uint64 i <- 0;
     $while (i < files.len()) {
         $if (!vre_sums_unlisted(files[i])) {
-            $var: $list[uint8] content;
-            $if (!vre_at_load(root, files[i], VRE_FILE_CEILING, &mut content)) { $ret false; }
-            vre_line_push(&mut list, vre_digest_hex(&content), files[i]);
+            $var: str digest <- "";
+            $if (!vre_at_digest(root, files[i], VRE_FILE_CEILING, &mut digest)) { $ret false; }
+            vre_line_push(&mut list, digest, files[i]);
         }
         i <- i + 1;
     }
@@ -132,11 +132,11 @@ $fn: vre_tree_compare(int64 root, &VreSumsList s, &mut VreTreeReport r) -> int64
     $var: uint64 i <- 0;
     $while (i < s.paths.len()) {
         $var: bool configuration <- s.paths[i].starts_with("conf/");
-        $var: $list[uint8] content;
-        $if (vre_at_kind(root, s.paths[i]) != VRE_KIND_FILE || !vre_at_load(root, s.paths[i], VRE_FILE_CEILING, &mut content)) {
+        $var: str digest <- "";
+        $if (!vre_at_digest(root, s.paths[i], VRE_FILE_CEILING, &mut digest)) {
             r.missing <- r.missing + 1;
             vre_report_note(r, s.paths[i]);
-        } $else $if (vre_digest_hex(&content) != s.digests[i]) {
+        } $else $if (digest != s.digests[i]) {
             $if (configuration) { r.conf_modified <- r.conf_modified + 1; }
             $else { r.changed <- r.changed + 1; vre_report_note(r, s.paths[i]); }
         }

@@ -1,6 +1,7 @@
 $lang: 6;
 # remove.vtra : copying and removing below a root, with the confinement of confined.vtra.
 $import: ./confined;
+$import: ./pieces;
 $import: ../../vlib/vndi/foundation;
 
 # removes rel and everything below it; a link is removed, never followed
@@ -49,7 +50,21 @@ $fn: vre_file_mode(str rel) -> int64 {
 }
 
 $fn: vre_at_copy(int64 from, str from_rel, int64 to, str to_rel, uint64 ceiling) -> bool {
-    $var: $list[uint8] content;
-    $if (!vre_at_load(from, from_rel, ceiling, &mut content)) { $ret false; }
-    $ret vre_at_store_deep(to, to_rel, &content, vre_file_mode(to_rel));
+    $var: uint64 size <- 0;
+    $var: int64 source <- vre_at_read_open(from, from_rel, &mut size);
+    $if (source < 0) { $ret false; }
+    $var: int64 target <- vre_at_write_begin(to, to_rel, vre_file_mode(to_rel));
+    $if (target < 0) { vndi_close_descriptor(source); $ret false; }
+    $var: Arr[uint8:65536] piece;
+    $var: uint64 total <- 0;
+    $var: bool ok <- true;
+    $while (ok) {
+        $var: int64 got <- vre_fd_read(source, piece[0:65536]);
+        $if (got == 0) { $break; }
+        $if (got < 0) { ok <- false; $break; }
+        total <- total + got as uint64;
+        ok <- total <= ceiling && vre_fd_write(target, piece[0:got as uint64]);
+    }
+    vndi_close_descriptor(source);
+    $ret vre_at_write_end(to, to_rel, target, ok);
 }

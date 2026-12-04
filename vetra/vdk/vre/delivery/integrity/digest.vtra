@@ -1,7 +1,38 @@
 $lang: 6;
 # digest.vtra : SHA-256 of runtime files through the library implementation ($std::crypto::hash::digest::sha256); no second hash is written here.
 $import: $std::crypto::hash::digest::sha256;
+$import: ../../foundation/files/pieces;
 $import: ../../vlib/vndi/foundation;
+
+# the digest in hexadecimal of the regular file rel below root, read a piece at a time; false when rel is no regular file, cannot be read or is
+# larger than ceiling
+$fn: vre_at_digest(int64 root, str rel, uint64 ceiling, &mut str hex) -> bool {
+    $var: uint64 size <- 0;
+    $var: int64 f <- vre_at_read_open(root, rel, &mut size);
+    $if (f < 0) { $ret false; }
+    $var: Sha256 state;
+    hash_sha256_init(&mut state);
+    $var: Arr[uint8:65536] piece;
+    $var: uint64 total <- 0;
+    $var: bool ok <- true;
+    $while (ok) {
+        $var: int64 got <- vre_fd_read(f, piece[0:65536]);
+        $if (got == 0) { $break; }
+        $if (got < 0) { ok <- false; $break; }
+        total <- total + got as uint64;
+        $if (total > ceiling) { ok <- false; $break; }
+        hash_sha256_update(&mut state, piece[0:got as uint64]);
+    }
+    vndi_close_descriptor(f);
+    $var: Arr[uint8:32] raw;
+    hash_sha256_finish(&mut state, raw[0:32]);
+    $if (!ok) { $ret false; }
+    $var: $list[uint8] bytes;
+    $var: uint64 k <- 0;
+    $while (k < 32) { bytes.push(raw[k]); k <- k + 1; }
+    *hex <- vndi_hex(&bytes);
+    $ret true;
+}
 
 $fn: vre_digest_bytes(&$list[uint8] data) -> $list[uint8] {
     $var: Sha256 state;

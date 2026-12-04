@@ -1,0 +1,65 @@
+$lang: 6;
+# pieces.vtra : files below a root read and written a piece at a time, with the confinement of confined.vtra, so that the memory of an operation
+# does not grow with the size of a file.
+#   vre_fd_read(descriptor, into) -> int64      the bytes read, 0 at the end, negative on failure
+#   vre_fd_write(descriptor, from) -> bool      all of from
+#   vre_at_read_open(root, rel, &size)          a regular file open for reading and its size, negative when rel is none; close with vndi_close_descriptor
+#   vre_at_write_begin(root, rel, mode)         a temporary file beside rel, missing directories made; negative on failure
+#   vre_at_write_end(root, rel, descriptor, ok) flushes and renames over rel when ok, removes the temporary file otherwise; true when rel was replaced
+$import: ./confined;
+$import: ../../vlib/vndi/foundation;
+
+$const: uint64 VRE_PIECE <- 65536;
+
+$fn: vre_fd_read(int64 f, &[uint8] into) -> int64 {
+    $while (true) {
+        $var: int64 got <- vndi_os_call(vndi_os_read, f, into.ptr as ptr as int64, into.len as int64, 0, 0);
+        $if (got != vndi_errno_intr) { $ret got; }
+    }
+    $ret vndi_errno_inval;
+}
+
+$fn: vre_fd_write(int64 f, &[uint8] from) -> bool {
+    $var: uint64 done <- 0;
+    $while (done < from.len) {
+        $var: int64 put <- vndi_os_call(vndi_os_write, f, from[done:from.len].ptr as ptr as int64, (from.len - done) as int64, 0, 0);
+        $if (put == vndi_errno_intr) { $continue; }
+        $if (put <= 0) { $ret false; }
+        done <- done + put as uint64;
+    }
+    $ret true;
+}
+
+$fn: vre_at_read_open(int64 root, str rel, &mut uint64 size) -> int64 {
+    *size <- 0;
+    $if (vre_at_kind(root, rel) != VRE_KIND_FILE) { $ret vndi_errno_inval; }
+    $var: int64 f <- vre_at_open(root, rel, vndi_open_read | vndi_open_nonblock, 0);
+    $if (f < 0) { $ret f; }
+    $var: Option[vndi_file_state] s <- vndi_descriptor_state(f);
+    $if (s.is_none()) { vndi_close_descriptor(f); $ret vndi_errno_inval; }
+    $var: vndi_file_state state <- s.unwrap();
+    $if ((state.mode & vndi_mode_type_mask) != vndi_mode_regular) { vndi_close_descriptor(f); $ret vndi_errno_inval; }
+    *size <- state.size;
+    $ret f;
+}
+
+$fn: vre_at_write_begin(int64 root, str rel, int64 mode) -> int64 {
+    $var: uint64 n <- rel.len();
+    $while (n > 0 && rel.byte_at(n - 1) != 47) { n <- n - 1; }
+    $if (n > 1 && !vre_at_mkdirs(root, vndi_sub(rel, 0, n - 1))) { $ret vndi_errno_inval; }
+    $var: str temporary <- vre_text_join(rel, ".pending");
+    vre_at_unlink(root, temporary, false);
+    $var: int64 f <- vre_at_open(root, temporary, vndi_open_write | vndi_open_create | vndi_open_exclusive, mode);
+    vre_text_drop(temporary);
+    $ret f;
+}
+
+$fn: vre_at_write_end(int64 root, str rel, int64 f, bool ok) -> bool {
+    $var: bool good <- ok && vndi_os_call(vndi_os_fsync, f, 0, 0, 0, 0) == 0;
+    vndi_close_descriptor(f);
+    $var: str temporary <- vre_text_join(rel, ".pending");
+    $if (good) { good <- vre_at_move(root, temporary, rel); }
+    $if (!good) { vre_at_unlink(root, temporary, false); }
+    vre_text_drop(temporary);
+    $ret good;
+}

@@ -2,6 +2,7 @@ $lang: 6;
 # archive.vtra : the runtime archive vre-<version>-<triple>-<profile>.tar.zst, .zip for Windows (docs/platform/vre/7 sections 1 and 4.1), with the
 # library's ustar, zstandard and zip parts. Packing is deterministic: entries in byte order of their paths, modification time fixed, normalized modes, one
 # fixed level. Unpacking takes either form and tells them apart by the first bytes.
+# A tar stream is packed and unpacked a frame at a time and its files are read and written in pieces; a zip archive is handled in memory.
 # Unpacking goes into a fresh folder below the installation scope and the ordinary installation verifies that folder before anything is kept.
 # Frames are written with the zstandard content checksum; every checksum a frame carries is compared by the decoder, and the signed release list
 # covers the content whether a frame carries one or not.
@@ -16,11 +17,14 @@ $import: ../../foundation/layout/status;
 $import: ../../foundation/layout/text;
 $import: ../../foundation/files/confined;
 $import: ../../foundation/files/remove;
+$import: ../../foundation/files/pieces;
 $import: ../integrity/sums;
 $import: ../install/executor;
 
-# the largest unpacked archive and the largest compressed one. One file inside is limited like a file of a release list (VRE_FILE_CEILING). An archive
-# is handled in memory: the buffers are fresh pages of these sizes, of which only the ones written take memory.
+# the largest unpacked archive and the largest compressed one. One file inside is limited like a file of a release list (VRE_FILE_CEILING). The
+# compressed archive is held in memory; the buffers are fresh pages of these sizes, of which only the ones written take memory.
+# VRE_ARCHIVE_CHUNK is the content of one frame of a tar stream written here.
+$const: uint64 VRE_ARCHIVE_CHUNK <- 4194304;
 $const: uint64 VRE_ARCHIVE_UNPACKED <- 536870912;
 $const: uint64 VRE_ARCHIVE_PACKED <- 541065216;
 $const: int64 VRE_ARCHIVE_LEVEL <- 9;
@@ -43,31 +47,107 @@ $fn: vre_archive_name(str version, str triple, str profile) -> str {
     $ret vre_text_join(vre_text_join(s, profile), ".tar.zst");
 }
 
-# the archive of the named files below the directory tree, in the order given
-$fn: vre_pack_paths(int64 tree, &$list[str] paths, &[uint8] plain, &[uint8] frame, &mut $list[uint8] out) -> int64 {
-    $if (paths.len() == 0) { $ret VRE_E_VERIFY_REJECT; }
+# the part of the tar stream not yet compressed: used bytes of the chunk buffer; total counts the whole stream
+$struct: VrePacker { uint64 used; uint64 total; }
+
+# compresses the filled part of the chunk as one zstandard frame behind the frames in out
+$fn: vre_pack_flush(&mut VrePacker p, &[uint8] chunk, &[uint8] frame, &mut $list[uint8] out) -> int64 {
+    $if (p.used == 0) { $ret VRE_OK; }
+    $var: uint64 size <- 0;
+    $if (compress_zstd_compress(chunk[0:p.used], frame, VRE_ARCHIVE_LEVEL, true, &size) != 0) { $ret VRE_E_INTERNAL; }
+    $if (out.len() + size > VRE_ARCHIVE_PACKED) { $ret VRE_E_VERIFY_REJECT; }
+    $var: uint64 k <- 0;
+    $while (k < size) { out.push(frame[k]); k <- k + 1; }
+    p.used <- 0;
+    $ret VRE_OK;
+}
+
+$fn: vre_pack_bytes(&mut VrePacker p, &[uint8] chunk, &[uint8] frame, &[uint8] data, &mut $list[uint8] out) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < data.len) {
+        chunk[p.used] <- data[i];
+        p.used <- p.used + 1;
+        p.total <- p.total + 1;
+        i <- i + 1;
+        $if (p.used == VRE_ARCHIVE_CHUNK) { $var: int64 st <- vre_pack_flush(&mut *p, chunk, frame, out); $if (st != VRE_OK) { $ret st; } }
+    }
+    $ret VRE_OK;
+}
+
+# exactly size bytes of the open file into the stream; a file that is shorter or longer than it said is refused
+$fn: vre_pack_file(&mut VrePacker p, &[uint8] chunk, &[uint8] frame, int64 f, uint64 size, &mut $list[uint8] out) -> int64 {
+    $var: uint64 left <- size;
+    $while (left > 0) {
+        $var: uint64 want <- VRE_ARCHIVE_CHUNK - p.used;
+        $if (want > left) { want <- left; }
+        $var: int64 got <- vre_fd_read(f, chunk[p.used:p.used + want]);
+        $if (got <= 0) { $ret VRE_E_IMAGE_UNREADABLE; }
+        p.used <- p.used + got as uint64;
+        p.total <- p.total + got as uint64;
+        left <- left - got as uint64;
+        $if (p.used == VRE_ARCHIVE_CHUNK) { $var: int64 st <- vre_pack_flush(&mut *p, chunk, frame, out); $if (st != VRE_OK) { $ret st; } }
+    }
+    $var: Arr[uint8:1] more;
+    $if (vre_fd_read(f, more[0:1]) != 0) { $ret VRE_E_IMAGE_UNREADABLE; }
+    $ret VRE_OK;
+}
+
+# the ustar header of a file of size bytes: the library writes the header of an empty file, then size and checksum are set
+$fn: vre_pack_header(str path, uint64 size, &[uint8] header) -> bool {
+    $var: $list[uint8] name <- vndi_bytes_of(path);
+    $var: Arr[uint8:512] namebuf;
+    $if (name.len() > 255) { $ret false; }
+    $var: uint64 k <- 0;
+    $while (k < name.len()) { namebuf[k] <- name[k]; k <- k + 1; }
     $var: TarWriter w;
-    arc_tar_writer(&w, plain);
+    arc_tar_writer(&w, header);
+    $if (arc_tar_add(&w, namebuf[0:name.len()], namebuf[0:0], ARC_FILE, vre_file_mode(path) as uint64, 0) != ARC_OK) { $ret false; }
+    arc_tar_put_octal(header, 124, 12, size);
+    k <- 0;
+    $while (k < 8) { header[148 + k] <- 32; k <- k + 1; }
+    $var: uint64 sum <- 0;
+    k <- 0;
+    $while (k < 512) { sum <- sum + header[k] as uint64; k <- k + 1; }
+    arc_tar_put_octal(header, 148, 7, sum);
+    header[154] <- 0;
+    header[155] <- 32;
+    $ret true;
+}
+
+# the archive of the named files below the directory tree, in the order given. The tar stream is compressed a chunk of VRE_ARCHIVE_CHUNK bytes at a
+# time, one frame each, so a stream that fits one chunk is one frame. chunk holds VRE_ARCHIVE_CHUNK bytes, frame compress_zstd_bound of that
+$fn: vre_pack_paths(int64 tree, &$list[str] paths, &[uint8] chunk, &[uint8] frame, &mut $list[uint8] out) -> int64 {
+    $if (paths.len() == 0) { $ret VRE_E_VERIFY_REJECT; }
+    $var: $list[uint8] bytes;
+    $var: VrePacker p;
+    p.used <- 0;
+    p.total <- 0;
+    $var: Arr[uint8:1024] zeros;
+    $var: uint64 z <- 0;
+    $while (z < 1024) { zeros[z] <- 0; z <- z + 1; }
     $var: uint64 i <- 0;
     $while (i < paths.len()) {
-        $var: $list[uint8] content;
-        $if (!vre_at_load(tree, paths[i], VRE_FILE_CEILING, &mut content)) { $ret VRE_E_IMAGE_UNREADABLE; }
-        $var: uint64 k <- 0;
-        $while (k < content.len()) { frame[k] <- content[k]; k <- k + 1; }
-        $var: $list[uint8] name <- vndi_bytes_of(paths[i]);
-        $var: Arr[uint8:512] namebuf;
-        $if (name.len() > 255) { $ret VRE_E_VERIFY_REJECT; }
-        k <- 0;
-        $while (k < name.len()) { namebuf[k] <- name[k]; k <- k + 1; }
-        $if (arc_tar_add(&w, namebuf[0:name.len()], frame[0:content.len()], ARC_FILE, vre_file_mode(paths[i]) as uint64, 0) != ARC_OK) { $ret VRE_E_VERIFY_REJECT; }
+        $var: uint64 size <- 0;
+        $var: int64 f <- vre_at_read_open(tree, paths[i], &mut size);
+        $if (f < 0) { $ret VRE_E_IMAGE_UNREADABLE; }
+        $if (size > VRE_FILE_CEILING) { vndi_close_descriptor(f); $ret VRE_E_IMAGE_UNREADABLE; }
+        $var: uint64 padding <- (512 - size % 512) % 512;
+        $var: Arr[uint8:512] header;
+        # the two closing blocks have to fit behind the last file
+        $if (p.total + 512 + size + padding + 1024 > VRE_ARCHIVE_UNPACKED || !vre_pack_header(paths[i], size, header[0:512])) {
+            vndi_close_descriptor(f);
+            $ret VRE_E_VERIFY_REJECT;
+        }
+        $var: int64 st <- vre_pack_bytes(&mut p, chunk, frame, header[0:512], &mut bytes);
+        $if (st == VRE_OK) { st <- vre_pack_file(&mut p, chunk, frame, f, size, &mut bytes); }
+        vndi_close_descriptor(f);
+        $if (st == VRE_OK) { st <- vre_pack_bytes(&mut p, chunk, frame, zeros[0:padding], &mut bytes); }
+        $if (st != VRE_OK) { $ret st; }
         i <- i + 1;
     }
-    $if (arc_tar_finish(&w) != ARC_OK) { $ret VRE_E_VERIFY_REJECT; }
-    $var: uint64 size <- 0;
-    $if (compress_zstd_compress(plain[0:w.pos], frame, VRE_ARCHIVE_LEVEL, true, &size) != 0) { $ret VRE_E_INTERNAL; }
-    $var: $list[uint8] bytes;
-    $var: uint64 k <- 0;
-    $while (k < size) { bytes.push(frame[k]); k <- k + 1; }
+    $var: int64 st <- vre_pack_bytes(&mut p, chunk, frame, zeros[0:1024], &mut bytes);
+    $if (st == VRE_OK) { st <- vre_pack_flush(&mut p, chunk, frame, &mut bytes); }
+    $if (st != VRE_OK) { $ret st; }
     *out <- bytes;
     $ret VRE_OK;
 }
@@ -81,9 +161,12 @@ $fn: vre_tree_files(int64 tree, &mut $list[str] out) -> bool {
 }
 
 $fn: vre_archive_pack_paths(int64 tree, &$list[str] paths, &mut $list[uint8] out) -> int64 {
-    $var: str plain <- vre_archive_room(VRE_ARCHIVE_UNPACKED);
-    $var: str frame <- vre_archive_room(VRE_ARCHIVE_PACKED);
-    $ret vre_pack_paths(tree, paths, plain, frame, out);
+    $var: str chunk <- vre_archive_room(VRE_ARCHIVE_CHUNK);
+    $var: str frame <- vre_archive_room(compress_zstd_bound(VRE_ARCHIVE_CHUNK) + 64);
+    $var: int64 st <- vre_pack_paths(tree, paths, chunk, frame, out);
+    vre_text_drop(chunk);
+    vre_text_drop(frame);
+    $ret st;
 }
 
 # the archive of a whole tree; links and other entries are refused
@@ -126,7 +209,10 @@ $fn: vre_zip_pack_into(int64 tree, &$list[str] paths, &[uint8] plain, &[uint8] f
 $fn: vre_zip_pack_paths(int64 tree, &$list[str] paths, &mut $list[uint8] out) -> int64 {
     $var: str plain <- vre_archive_room(VRE_ARCHIVE_UNPACKED);
     $var: str frame <- vre_archive_room(VRE_ARCHIVE_PACKED);
-    $ret vre_zip_pack_into(tree, paths, plain, frame, out);
+    $var: int64 st <- vre_zip_pack_into(tree, paths, plain, frame, out);
+    vre_text_drop(plain);
+    vre_text_drop(frame);
+    $ret st;
 }
 
 # the zip archive of a whole tree; links and other entries are refused
@@ -182,44 +268,185 @@ $fn: vre_is_zip(&$list[uint8] packed) -> bool {
     $ret packed.len() >= 4 && packed[0] == 'P' && packed[1] == 'K' && packed[2] == 3 && packed[3] == 4;
 }
 
-# every entry of an archive below the existing empty directory target; unsafe names, links, devices and repeated names are refused
+# the length of the zstandard or skippable frame at at, found from its header and block headers without decoding; 0 when it is cut or malformed.
+# The decoder checks the frame itself.
+$fn: vre_frame_span(&[uint8] src, uint64 at) -> uint64 {
+    $var: uint64 room <- src.len - at;
+    $if (room < 8) { $ret 0; }
+    $var: uint64 magic <- vre_le(src, at, 4);
+    $if ((magic & 0xFFFFFFF0) == 0x184D2A50) {
+        $var: uint64 n <- vre_le(src, at + 4, 4);
+        $if (n > room - 8) { $ret 0; }
+        $ret 8 + n;
+    }
+    $if (magic != 0xFD2FB528) { $ret 0; }
+    $var: uint64 window <- 0;
+    $var: uint64 content <- 0;
+    $var: uint64 flags <- 0;
+    $var: uint64 dictionary <- 0;
+    $var: int64 fault <- 0;
+    $var: uint64 p <- compress_zs_header(src, at, &window, &content, &flags, &dictionary, &fault);
+    $if (p == 0) { $ret 0; }
+    $while (true) {
+        $if (p + 3 > room) { $ret 0; }
+        $var: uint64 block <- vre_le(src, at + p, 3);
+        $var: uint64 step <- block >&s 3;
+        $if (((block >&s 1) & 3) == 1) { step <- 1; }
+        p <- p + 3;
+        $if (step > room - p) { $ret 0; }
+        p <- p + step;
+        $if ((block & 1) != 0) { $break; }
+    }
+    $if ((flags & 1) != 0) {
+        $if (4 > room - p) { $ret 0; }
+        p <- p + 4;
+    }
+    $ret p;
+}
+
+$fn: vre_le(&[uint8] src, uint64 at, uint64 n) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- n;
+    $while (i > 0) { i <- i - 1; v <- v * 256 + src[at + i] as uint64; }
+    $ret v;
+}
+
+# the tar stream as it arrives: phase 0 collects a header, 1 writes the data of a file, 2 skips its padding, 3 is behind the closing block
+$struct: VreUntar { uint64 phase; uint64 have; uint64 left; uint64 padding; int64 file; str name; uint64 entries; uint64 total; }
+
+# the entry whose header is complete. header is long enough for the largest file, so that the library's reader, which checks the whole entry against
+# its input, judges the header alone; only the first 512 bytes are read
+$fn: vre_untar_header(&mut VreUntar u, &[uint8] header, int64 target, &mut uint64 files) -> int64 {
+    $var: TarReader r;
+    $var: uint64 entries_left <- VRE_ARCHIVE_ENTRIES - u.entries;
+    $if (entries_left == 0) { entries_left <- 1; }
+    arc_tar_open(&r, header, entries_left, VRE_ARCHIVE_UNPACKED - u.total + 1);
+    $var: Arr[uint8:4096] namebuf;
+    $var: ArcEntry e;
+    $var: int64 st <- arc_tar_next(&r, namebuf[0:4096], &e);
+    $if (st == 1) { u.phase <- 3; $ret VRE_OK; }
+    $if (st != ARC_OK || u.entries >= VRE_ARCHIVE_ENTRIES || e.size > VRE_ARCHIVE_UNPACKED - u.total) { $ret VRE_E_VERIFY_REJECT; }
+    u.entries <- u.entries + 1;
+    u.total <- u.total + e.size;
+    u.have <- 0;
+    $var: str name <- vre_entry_name(namebuf[0:4096], e.name_len);
+    $if (e.kind == ARC_DIR) {
+        $if (name.len() == 0 || name == ".") { $ret VRE_OK; }
+        $if (!vre_rel_ok(name) || !vre_at_mkdirs(target, name)) { $ret VRE_E_VERIFY_REJECT; }
+        $ret VRE_OK;
+    }
+    $if (e.size > VRE_FILE_CEILING || !vre_rel_ok(name) || vre_at_kind(target, name) != VRE_KIND_ABSENT) { $ret VRE_E_VERIFY_REJECT; }
+    u.file <- vre_at_write_begin(target, name, vre_file_mode(name));
+    $if (u.file < 0) { $ret VRE_E_INTERNAL; }
+    u.name <- name;
+    u.left <- e.size;
+    u.padding <- (512 - e.size % 512) % 512;
+    u.phase <- 1;
+    $if (e.size == 0) { $ret vre_untar_close(&mut *u, target, files); }
+    $ret VRE_OK;
+}
+
+$fn: vre_untar_close(&mut VreUntar u, int64 target, &mut uint64 files) -> int64 {
+    $var: int64 f <- u.file;
+    u.file <- vndi_errno_inval;
+    $if (!vre_at_write_end(target, u.name, f, true)) { $ret VRE_E_INTERNAL; }
+    *files <- *files + 1;
+    u.phase <- 2;
+    $if (u.padding == 0) { u.phase <- 0; }
+    $ret VRE_OK;
+}
+
+# the next piece of the stream
+$fn: vre_untar_feed(&mut VreUntar u, &[uint8] piece, &[uint8] header, int64 target, &mut uint64 files) -> int64 {
+    $var: uint64 at <- 0;
+    $while (at < piece.len && u.phase != 3) {
+        $if (u.phase == 0) {
+            $while (at < piece.len && u.have < 512) { header[u.have] <- piece[at]; u.have <- u.have + 1; at <- at + 1; }
+            $if (u.have == 512) { $var: int64 st <- vre_untar_header(&mut *u, header, target, files); $if (st != VRE_OK) { $ret st; } }
+        } $else $if (u.phase == 1) {
+            $var: uint64 n <- piece.len - at;
+            $if (n > u.left) { n <- u.left; }
+            $if (!vre_fd_write(u.file, piece[at:at + n])) { $ret VRE_E_INTERNAL; }
+            at <- at + n;
+            u.left <- u.left - n;
+            $if (u.left == 0) { $var: int64 st <- vre_untar_close(&mut *u, target, files); $if (st != VRE_OK) { $ret st; } }
+        } $else {
+            $var: uint64 n <- piece.len - at;
+            $if (n > u.padding) { n <- u.padding; }
+            at <- at + n;
+            u.padding <- u.padding - n;
+            $if (u.padding == 0) { u.phase <- 0; }
+        }
+    }
+    $ret VRE_OK;
+}
+
+# decodes the frame at at into window; its length is returned in span and its content in size, unpacked counts the stream
+$fn: vre_frame_decode(&[uint8] packed, uint64 at, &[uint8] window, &mut uint64 unpacked, &mut uint64 span, &mut uint64 size) -> bool {
+    $var: uint64 n <- vre_frame_span(packed, at);
+    $if (n == 0) { $ret false; }
+    $var: uint64 got <- 0;
+    $if (compress_zstd_decompress(&vre_archive_decoder, packed[at:at + n], window, VRE_ARCHIVE_UNPACKED - *unpacked + 1, &got) != 0) { $ret false; }
+    $if (got > VRE_ARCHIVE_UNPACKED - *unpacked) { $ret false; }
+    *unpacked <- *unpacked + got;
+    *span <- n;
+    *size <- got;
+    $ret true;
+}
+
+# the frames of a compressed tar stream one after the other, each decoded into window, so the memory taken is the content of the largest frame. A
+# stream of several frames is decoded twice: once so that every frame, its checksum and the unpacked size are checked before anything is written, then
+# again to write the entries
+$fn: vre_untar_frames(&mut VreUntar u, &[uint8] packed, &[uint8] window, &[uint8] header, int64 target, &mut uint64 files) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 unpacked <- 0;
+    $var: uint64 span <- 0;
+    $var: uint64 size <- 0;
+    $if (vre_frame_span(packed, 0) != packed.len) {
+        $while (at < packed.len) {
+            $if (!vre_frame_decode(packed, at, window, &mut unpacked, &mut span, &mut size)) { $ret VRE_E_VERIFY_REJECT; }
+            at <- at + span;
+        }
+    }
+    at <- 0;
+    unpacked <- 0;
+    $while (at < packed.len) {
+        $if (!vre_frame_decode(packed, at, window, &mut unpacked, &mut span, &mut size)) { $ret VRE_E_VERIFY_REJECT; }
+        $var: int64 st <- vre_untar_feed(&mut *u, window[0:size], header, target, files);
+        $if (st != VRE_OK) { $ret st; }
+        at <- at + span;
+    }
+    # the stream may end at an entry boundary without a closing block, or inside the padding of the last file
+    $if (u.phase == 1 || (u.phase == 0 && u.have != 0)) { $ret VRE_E_VERIFY_REJECT; }
+    $ret VRE_OK;
+}
+
+# every entry of an archive below the existing empty directory target; unsafe names, links, devices and repeated names are refused. plain holds
+# VRE_ARCHIVE_UNPACKED + 1 bytes, frame VRE_ARCHIVE_PACKED. A broken frame is refused before anything is written; after a refused entry the target
+# holds the files written before it, and the caller removes it
 $fn: vre_unpack_into(&$list[uint8] packed, &[uint8] plain, &[uint8] frame, int64 target, &mut uint64 files) -> int64 {
     *files <- 0;
     $if (packed.len() == 0 || packed.len() > VRE_ARCHIVE_PACKED) { $ret VRE_E_IMAGE_UNREADABLE; }
     $if (vre_is_zip(packed)) { $ret vre_zip_unpack_into(packed, plain, frame, target, files); }
     $var: uint64 k <- 0;
     $while (k < packed.len()) { frame[k] <- packed[k]; k <- k + 1; }
-    $var: uint64 size <- 0;
-    $if (compress_zstd_decompress(&vre_archive_decoder, frame[0:packed.len()], plain, VRE_ARCHIVE_UNPACKED, &size) != 0) { $ret VRE_E_VERIFY_REJECT; }
-    $var: TarReader r;
-    arc_tar_open(&r, plain[0:size], VRE_ARCHIVE_ENTRIES, VRE_ARCHIVE_UNPACKED);
-    $var: Arr[uint8:4096] namebuf;
-    $while (true) {
-        $var: ArcEntry e;
-        $var: int64 st <- arc_tar_next(&r, namebuf[0:4096], &e);
-        $if (st == 1) { $break; }
-        $if (st != ARC_OK) { $ret VRE_E_VERIFY_REJECT; }
-        $var: str name <- vre_entry_name(namebuf[0:4096], e.name_len);
-        $if (e.kind == ARC_DIR) {
-            $if (name.len() == 0 || name == ".") { $continue; }
-            $if (!vre_rel_ok(name) || !vre_at_mkdirs(target, name)) { $ret VRE_E_VERIFY_REJECT; }
-            $continue;
-        }
-        $if (!vre_rel_ok(name) || vre_at_kind(target, name) != VRE_KIND_ABSENT) { $ret VRE_E_VERIFY_REJECT; }
-        $var: $list[uint8] content;
-        k <- 0;
-        $while (k < e.size) { content.push(plain[e.data_off + k]); k <- k + 1; }
-        $if (!vre_at_store_deep(target, name, &content, vre_file_mode(name))) { $ret VRE_E_INTERNAL; }
-        *files <- *files + 1;
-    }
-    $if (*files == 0) { $ret VRE_E_VERIFY_REJECT; }
-    $ret VRE_OK;
+    $var: str header <- vre_archive_room(VRE_ARCHIVE_UNPACKED + 1024);
+    $var: VreUntar u;
+    u.phase <- 0; u.have <- 0; u.left <- 0; u.padding <- 0; u.file <- vndi_errno_inval; u.name <- ""; u.entries <- 0; u.total <- 0;
+    $var: int64 st <- vre_untar_frames(&mut u, frame[0:packed.len()], plain, header, target, files);
+    $if (u.file >= 0) { vre_at_write_end(target, u.name, u.file, false); }
+    vre_text_drop(header);
+    $if (st == VRE_OK && *files == 0) { st <- VRE_E_VERIFY_REJECT; }
+    $ret st;
 }
 
 $fn: vre_archive_unpack(&$list[uint8] packed, int64 target, &mut uint64 files) -> int64 {
-    $var: str plain <- vre_archive_room(VRE_ARCHIVE_UNPACKED);
+    $var: str plain <- vre_archive_room(VRE_ARCHIVE_UNPACKED + 1);
     $var: str frame <- vre_archive_room(VRE_ARCHIVE_PACKED);
-    $ret vre_unpack_into(packed, plain, frame, target, files);
+    $var: int64 st <- vre_unpack_into(packed, plain, frame, target, files);
+    vre_text_drop(plain);
+    vre_text_drop(frame);
+    $ret st;
 }
 
 # unpacks the archive file into scope/.unpack.partial, installs from there under the rules of the request (its source is set here) and removes it

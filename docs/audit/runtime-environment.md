@@ -18,6 +18,14 @@ Design question (page seven): the package name carries only the major version, s
 
 Integer `/`: the compiler's `--integer-slash` report over every runtime module names no place in this area; the three it names are in `vlib/_base/errors/errors.vtra` (system libraries).
 
+## Archive streaming
+
+- Profile, before the change (8 MB library, default profile, loaded host): time went to the library zstandard compressor (about 1 to 3 microseconds a byte), SHA-256 (about 0.5 to 1 a byte for every pass: sealing makes two, installing two) and copying files byte by byte through lists (65 to 200 nanoseconds a byte for each copy); 116 s and 364 MB peak, of which the test fixture alone takes 193 MB.
+- Now: release lists, tree verification and copies read files in pieces of 64 KiB (`foundation/files/pieces.vtra`, `vre_at_digest`); a tar archive is written and read a frame of 4 MiB at a time, with the library writing and judging each ustar header. A stream of one chunk is the same single frame as before; a longer one is several frames, which the host `zstd` and `tar` read (checked once on the 8 MB tree). The reader takes any framing, one large frame included. A stream of several frames is decoded twice, so every frame and checksum is checked before anything is written. The same 8 MB run: 79 s, 275 MB.
+- `large_archive` (80 MB library, under a 4 GB address space cap): 550 s and 0.48 GB peak (605 s and 1.3 GB before), of which about 1.8 minutes sealing the fixture, 4.7 packing and 2.4 installing. The time left is the library's compression and hashing; making them faster belongs to the system libraries or the compiler.
+- Still in memory: the compressed archive as one list, the `.zip` form, Debian packages, and `release.sums` itself.
+- All runtime tests of this list passed after the change (`archive_stream`, 21 checks, is new and uncommitted). While the run went on, another pass was in the middle of editing `vlib/_base/encoding/compression/flate`, so the last archive tests and `large_archive` were compiled on an export of commit 8095de130 with this change laid over it.
+
 ## Index anchors, hosting session, older test families, newer compiler
 
 - The twenty runtime tests of this list passed with the stable compiler of 2026-12-04 10:15, and the runtime modules and both programs check.
@@ -74,7 +82,7 @@ Vetra only, in the layout of the header of `.github/workflows/testing.yml`, not 
 | settings/profiles | membership, closure, add-on sets, profile defaults, trimming |
 | delivery/integrity | `release.sums`, build id, labelled Ed25519 release signature, tree verification, release counter read from the signed release, signed registry index snapshots against the trust anchors |
 | delivery/install | step lists; install, default selection, rollback, removal, removal of a scope and recovery below a scope directory |
-| delivery/distribution | deterministic `.tar.zst` runtime archive with checksummed frames and its `.zip` form, unpacking, installation from an archive; module bundle, native and device add-on archives; Debian packages |
+| delivery/distribution | deterministic `.tar.zst` runtime archive with checksummed frames, written and read a frame at a time, and its `.zip` form, unpacking, installation from an archive; module bundle, native and device add-on archives; Debian packages |
 | operation/launcher | options, environment, launch sequence, `help version info list-modules config verify check-policy` |
 | operation/hosting | runtime handle, build id, info, host service table, frozen capability set, live reload, session state machine |
 | operation/diagnostics | log records with redaction, crash dump directories, read only host probes |
@@ -96,7 +104,8 @@ Reused: the library registry byte access and builder, SHA-256, ustar and zstanda
 - the package manager forms `.rpm`, `.pkg` and `.msi`
 - signing and installing the add-on and bundle archives (their signed form is not settled)
 - a `current` link and the executable memory probe (the host call gate offers neither)
-- fetching a registry index; streaming of archives (they are handled in memory, up to 512 MiB unpacked and 256 MiB a file)
+- fetching a registry index
+- streaming of the `.zip` form and of Debian packages (both are built in memory), and of the compressed archive itself (the packed bytes are held as one list)
 
 ## Faults elsewhere still recorded
 
@@ -116,4 +125,4 @@ Assembly is refused: names with two numbers (`E_BUDGET_EXCEEDED`, `E_SHRINK_BLOC
 
 ## Next
 
-streaming of archives and less memory per archive operation; commit the tests when asked.
+A `current` link and `/usr/bin` style links need `symlinkat` and `readlinkat` in the allow list of `vlib/vndi` (not edited from this item; the default stays a plain file); commit the tests when asked.
