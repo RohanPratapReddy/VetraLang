@@ -1,9 +1,72 @@
 $lang: 6;
-# net.vtra : the 12 byte virtio_net_hdr of modern devices.
+# net.vtra : the 12 byte virtio_net_hdr of modern devices, and one transmit or receive chain of a virtio-net device that offers no checksum or segmentation
+# offload and no merged receive buffers. Frames are handed to and taken from the caller; no host interface is opened.
 $import: ./errors;
+$import: ./split;
+$import: ./block;
+$import: ../memory/guest;
 $import: ../common/bytes;
 
 $const: uint64 VIRTIO_NET_HDR_SIZE <- 12;
+$const: uint64 VIRTIO_ID_NETWORK <- 1;
+$const: uint64 VIRTIO_NET_F_MAC <- 5;
+$const: uint64 VIRTIO_NET_F_STATUS <- 16;
+# an Ethernet header at least; the largest frame a device without segmentation can meet
+$const: uint64 VIRTIO_NET_MIN_FRAME <- 14;
+$const: uint64 VIRTIO_NET_MAX_FRAME <- 65550;
+
+$struct: VirtioNetDevice {
+    $list[uint8] mac;
+    bool link_up;
+    uint64 tx_packets;
+    uint64 rx_packets;
+    uint64 rx_dropped;
+}
+
+$fn: VirtioNetDevice_new(mac: $list[uint8]) -> Result[VirtioNetDevice, VirtioFault] {
+    $if (mac.len() != 6) { $ret Result[VirtioNetDevice, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, mac.len())); }
+    $ret Result[VirtioNetDevice, VirtioFault]::Ok(VirtioNetDevice { mac: mac, link_up: true, tx_packets: 0, rx_packets: 0, rx_dropped: 0 });
+}
+
+# the configuration space: the hardware address and the link status word
+$fn: VirtioNetDevice_config(d: &VirtioNetDevice) -> $list[uint8] {
+    $var: $list[uint8] out <- d.mac.clone();
+    $var: uint8 up <- 0;
+    $if (d.link_up) { up <- 1; }
+    out.push(up);
+    out.push(0);
+    $ret out;
+}
+
+# the frame of one transmit chain; a header that asks for an offload the device never offered is refused
+$fn: VirtioNetDevice_transmit(d: &mut VirtioNetDevice, chain: &DescriptorChain, mem: &GuestMemoryMap) -> Result[$list[uint8], VirtioFault] {
+    $if (chain.total_writable != 0 || chain.total_readable < VIRTIO_NET_HDR_SIZE + VIRTIO_NET_MIN_FRAME || chain.total_readable > VIRTIO_NET_HDR_SIZE + VIRTIO_NET_MAX_FRAME) {
+        $ret Result[$list[uint8], VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, chain.head as uint64));
+    }
+    $var: $list[uint8] head <- virtio_gather(mem, &chain.readable, 0, VIRTIO_NET_HDR_SIZE)?;
+    $if (head[0] != 0 || head[1] != 0) { $ret Result[$list[uint8], VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_UNSUPPORTED_REQUEST, chain.head as uint64)); }
+    $var: $list[uint8] frame <- virtio_gather(mem, &chain.readable, VIRTIO_NET_HDR_SIZE, chain.total_readable - VIRTIO_NET_HDR_SIZE)?;
+    d.tx_packets <- d.tx_packets + 1;
+    $ret Result[$list[uint8], VirtioFault]::Ok(frame);
+}
+
+# writes a header and the frame into one receive chain; the used length. A chain too small for them counts as a drop.
+$fn: VirtioNetDevice_receive(d: &mut VirtioNetDevice, chain: &DescriptorChain, mem: &mut GuestMemoryMap, frame: &$list[uint8]) -> Result[uint32, VirtioFault] {
+    $if (frame.len() < VIRTIO_NET_MIN_FRAME || frame.len() > VIRTIO_NET_MAX_FRAME || chain.total_readable != 0) {
+        $ret Result[uint32, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, frame.len()));
+    }
+    $if (!d.link_up || chain.total_writable < VIRTIO_NET_HDR_SIZE + frame.len()) {
+        d.rx_dropped <- d.rx_dropped + 1;
+        $ret Result[uint32, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_QUEUE_FULL, chain.head as uint64));
+    }
+    $var: $list[uint8] out <- virt_zeros(VIRTIO_NET_HDR_SIZE);
+    out[10] <- 1;
+    $var: uint64 i <- 0;
+    $while (i < frame.len()) { out.push(frame[i]); i <- i + 1; }
+    virtio_scatter(mem, &chain.writable, 0, &out)?;
+    d.rx_packets <- d.rx_packets + 1;
+    $ret Result[uint32, VirtioFault]::Ok(out.len() as uint32);
+}
 
 $struct: VirtioNetHeader {
     uint8 flags;

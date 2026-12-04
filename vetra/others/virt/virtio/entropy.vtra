@@ -1,0 +1,47 @@
+$lang: 6;
+# entropy.vtra : virtio-rng. A request chain is filled from the kernel's random source. The device holds an allowance of bytes that the monitor refills at its
+# own rate, so a guest cannot draw without bound.
+$import: ./errors;
+$import: ./split;
+$import: ./block;
+$import: ../memory/guest;
+$import: ../../../vdk/vre/vlib/_base/crypto/os_entropy;
+
+$const: uint64 VIRTIO_ID_ENTROPY <- 4;
+$const: uint64 VIRTIO_ENTROPY_MAX_CHAIN <- 65536;
+$const: uint64 VIRTIO_ENTROPY_MAX_ALLOWANCE <- 1048576;
+
+$struct: VirtioRngDevice {
+    uint64 allowance;
+    uint64 served;
+}
+
+$fn: VirtioRngDevice_new() -> VirtioRngDevice {
+    $ret VirtioRngDevice { allowance: VIRTIO_ENTROPY_MAX_CHAIN, served: 0 };
+}
+
+# adds to the allowance, up to its ceiling
+$fn: VirtioRngDevice_refill(d: &mut VirtioRngDevice, bytes: uint64) -> void {
+    $if (bytes >= VIRTIO_ENTROPY_MAX_ALLOWANCE - d.allowance) { d.allowance <- VIRTIO_ENTROPY_MAX_ALLOWANCE; }
+    $else { d.allowance <- d.allowance + bytes; }
+}
+
+# fills the writable buffers as far as the allowance and the chain ceiling reach; the used length
+$fn: VirtioRngDevice_handle(d: &mut VirtioRngDevice, chain: &DescriptorChain, mem: &mut GuestMemoryMap) -> Result[uint32, VirtioFault] {
+    $if (chain.total_readable != 0 || chain.total_writable == 0) { $ret Result[uint32, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, chain.head as uint64)); }
+    $if (d.allowance == 0) { $ret Result[uint32, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_QUEUE_FULL, chain.head as uint64)); }
+    $var: uint64 n <- chain.total_writable;
+    $if (n > VIRTIO_ENTROPY_MAX_CHAIN) { n <- VIRTIO_ENTROPY_MAX_CHAIN; }
+    $if (n > d.allowance) { n <- d.allowance; }
+    $var: $list[uint8] data <- [];
+    $while (data.len() < n) {
+        $var: Arr[uint8:64] block;
+        $if (crypto_os_random(block[0:64]) != 0) { $ret Result[uint32, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_BACKEND_IO_ERROR, 0)); }
+        $var: uint64 k <- 0;
+        $while (k < 64 && data.len() < n) { data.push(block[k]); k <- k + 1; }
+    }
+    virtio_scatter(mem, &chain.writable, 0, &data)?;
+    d.allowance <- d.allowance - n;
+    d.served <- d.served + n;
+    $ret Result[uint32, VirtioFault]::Ok(n as uint32);
+}

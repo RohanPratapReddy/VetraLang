@@ -1,0 +1,183 @@
+$lang: 6;
+# pci.vtra : the PCI transport of virtio 1.2 section 4.1: the configuration space with its vendor capabilities, and one memory region holding the common
+# configuration, the interrupt status byte, the device configuration and the notification words. The device state, status sequence, feature negotiation and
+# queue rules are those of the MMIO transport. Address register (BAR) programming and interrupt delivery belong to the monitor; there is no MSI-X table, so
+# every vector reads as none.
+$import: ./errors;
+$import: ./split;
+$import: ./device;
+$import: ../common/bytes;
+$import: ../memory/guest;
+
+$const: uint64 VIRTIO_PCI_VENDOR <- 0x1AF4;
+$const: uint64 VIRTIO_PCI_DEVICE_BASE <- 0x1040;
+$const: uint64 VIRTIO_PCI_NO_VECTOR <- 0xFFFF;
+$const: uint64 VIRTIO_PCI_COMMON <- 0x0000;
+$const: uint64 VIRTIO_PCI_COMMON_SIZE <- 0x38;
+$const: uint64 VIRTIO_PCI_ISR <- 0x1000;
+$const: uint64 VIRTIO_PCI_DEVICE <- 0x2000;
+$const: uint64 VIRTIO_PCI_NOTIFY <- 0x3000;
+$const: uint64 VIRTIO_PCI_NOTIFY_MULTIPLIER <- 4;
+$const: uint64 VIRTIO_PCI_MAX_QUEUES <- 64;
+$const: uint64 VIRTIO_PCI_MAX_CONFIG <- 4096;
+
+$struct: VirtioPciTransport {
+    VirtioMmioDevice core;
+}
+
+$fn: VirtioPciTransport_new(device_id: uint32, features: uint64, queue_count: uint64, queue_max: uint64, config: $list[uint8]) -> Result[VirtioPciTransport, VirtioFault] {
+    $if (device_id == 0 || device_id as uint64 > 63 || queue_count == 0 || queue_count > VIRTIO_PCI_MAX_QUEUES || config.len() > VIRTIO_PCI_MAX_CONFIG) {
+        $ret Result[VirtioPciTransport, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_TRANSPORT_ERROR, device_id as uint64));
+    }
+    $if (queue_max == 0 || queue_max > VIRTQUEUE_MAX_SIZE || (queue_max & (queue_max - 1)) != 0) {
+        $ret Result[VirtioPciTransport, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_INVALID_QUEUE_SIZE, queue_max));
+    }
+    $ret Result[VirtioPciTransport, VirtioFault]::Ok(VirtioPciTransport { core: VirtioMmioDevice_new(device_id, features, queue_count, queue_max, config) });
+}
+
+$fn: virtio_pci_capability(out: &mut $list[uint8], at: uint64, next: uint64, length: uint64, kind: uint64, offset: uint64, size: uint64) -> void {
+    out[at] <- 0x09;
+    out[at + 1] <- next as uint8;
+    out[at + 2] <- length as uint8;
+    out[at + 3] <- kind as uint8;
+    virt_set_le(out, at + 8, 4, offset);
+    virt_set_le(out, at + 12, 4, size);
+}
+
+# the 256 bytes of configuration space; all capabilities point into address register 0
+$fn: VirtioPciTransport_config_space(t: &VirtioPciTransport) -> $list[uint8] {
+    $var: $list[uint8] out <- virt_zeros(256);
+    $var: uint64 id <- t.core.device_id as uint64;
+    virt_set_le(&mut out, 0x00, 2, VIRTIO_PCI_VENDOR);
+    virt_set_le(&mut out, 0x02, 2, VIRTIO_PCI_DEVICE_BASE + id);
+    # status: a capability list is present; revision 1 marks a modern device
+    virt_set_le(&mut out, 0x06, 2, 0x10);
+    out[0x08] <- 1;
+    $var: uint64 class <- 0xFF;
+    $if (id == 1) { class <- 0x02; }
+    $else if (id == 2) { class <- 0x01; }
+    $else if (id == 3) { class <- 0x07; }
+    out[0x0B] <- class as uint8;
+    virt_set_le(&mut out, 0x2C, 2, VIRTIO_PCI_VENDOR);
+    virt_set_le(&mut out, 0x2E, 2, id);
+    out[0x34] <- 0x40;
+    virtio_pci_capability(&mut out, 0x40, 0x50, 16, 1, VIRTIO_PCI_COMMON, VIRTIO_PCI_COMMON_SIZE);
+    virtio_pci_capability(&mut out, 0x50, 0x64, 20, 2, VIRTIO_PCI_NOTIFY, t.core.queues.len() * VIRTIO_PCI_NOTIFY_MULTIPLIER);
+    virt_set_le(&mut out, 0x60, 4, VIRTIO_PCI_NOTIFY_MULTIPLIER);
+    virtio_pci_capability(&mut out, 0x64, 0x74, 16, 3, VIRTIO_PCI_ISR, 1);
+    virtio_pci_capability(&mut out, 0x74, 0, 16, 4, VIRTIO_PCI_DEVICE, t.core.config.len());
+    $ret out;
+}
+
+# the width a common configuration register is accessed with, 0 for an offset that starts none
+$fn: virtio_pci_width(offset: uint64) -> uint64 {
+    $if (offset == 0x00 || offset == 0x04 || offset == 0x08 || offset == 0x0C) { $ret 4; }
+    $if (offset == 0x14 || offset == 0x15) { $ret 1; }
+    $if (offset == 0x10 || offset == 0x12 || (offset >= 0x16 && offset <= 0x1E && offset % 2 == 0)) { $ret 2; }
+    $if (offset >= 0x20 && offset <= 0x34 && offset % 4 == 0) { $ret 4; }
+    $ret 0;
+}
+
+# a queue address register: which of the three, and whether its upper half
+$fn: virtio_pci_address(t: &VirtioPciTransport, offset: uint64) -> uint64 {
+    $if ((t.core.queue_sel as uint64) >= t.core.queues.len()) { $ret 0; }
+    $var: MmioQueue q <- t.core.queues[t.core.queue_sel as uint64];
+    $var: uint64 v <- q.desc;
+    $if (offset >= 0x30) { v <- q.device; }
+    $else if (offset >= 0x28) { v <- q.driver; }
+    $if (offset % 8 == 4) { $ret v >&s 32; }
+    $ret v & 0xFFFFFFFF;
+}
+
+$fn: virtio_pci_read_common(t: &VirtioPciTransport, offset: uint64, width: uint64) -> Result[uint64, VirtioFault] {
+    # a 64 bit address may be read at once
+    $if (width == 8 && (offset == 0x20 || offset == 0x28 || offset == 0x30)) {
+        $ret Result[uint64, VirtioFault]::Ok(virtio_pci_address(t, offset) | (virtio_pci_address(t, offset + 4) <&s 32));
+    }
+    $if (virtio_pci_width(offset) != width || width == 0) { $ret virtio_transport_fault(offset); }
+    $var: bool selected <- (t.core.queue_sel as uint64) < t.core.queues.len();
+    $var: uint64 v <- 0;
+    $if (offset == 0x00) { v <- t.core.device_features_sel as uint64; }
+    $else if (offset == 0x04) { $ret VirtioMmioDevice_read(&t.core, 0x10, 4); }
+    $else if (offset == 0x08) { v <- t.core.driver_features_sel as uint64; }
+    $else if (offset == 0x0C) { $if (t.core.driver_features_sel < 2) { v <- (t.core.driver_features >&s (32 * (t.core.driver_features_sel as uint64))) & 0xFFFFFFFF; } }
+    $else if (offset == 0x10 || offset == 0x1A) { v <- VIRTIO_PCI_NO_VECTOR; }
+    $else if (offset == 0x12) { v <- t.core.queues.len(); }
+    $else if (offset == 0x14) { v <- t.core.status; }
+    $else if (offset == 0x15) { v <- (t.core.config_generation as uint64) & 255; }
+    $else if (offset == 0x16) { v <- t.core.queue_sel as uint64; }
+    $else if (offset == 0x18) {
+        # a queue the driver has not sized offers its largest size; one that does not exist reads 0
+        $if (selected) {
+            v <- t.core.queues[t.core.queue_sel as uint64].size;
+            $if (v == 0) { v <- t.core.queue_max; }
+        }
+    }
+    $else if (offset == 0x1C) { $if (selected) { v <- t.core.queues[t.core.queue_sel as uint64].ready; } }
+    $else if (offset == 0x1E) { $if (selected) { v <- t.core.queue_sel as uint64; } }
+    $else { v <- virtio_pci_address(t, offset); }
+    $ret Result[uint64, VirtioFault]::Ok(v);
+}
+
+$fn: virtio_pci_write_common(t: &mut VirtioPciTransport, offset: uint64, width: uint64, value: uint64) -> Result[uint64, VirtioFault] {
+    $if (width == 8 && (offset == 0x20 || offset == 0x28 || offset == 0x30)) {
+        virtio_pci_write_common(t, offset, 4, value & 0xFFFFFFFF)?;
+        $ret virtio_pci_write_common(t, offset + 4, 4, value >&s 32);
+    }
+    $if (virtio_pci_width(offset) != width || width == 0) { $ret virtio_transport_fault(offset); }
+    $if (width < 8 && (value >&s (width * 8)) != 0) { $ret virtio_transport_fault(offset); }
+    $if (offset == 0x00) { $ret VirtioMmioDevice_write(&mut t.core, 0x14, 4, value); }
+    $if (offset == 0x08) { $ret VirtioMmioDevice_write(&mut t.core, 0x24, 4, value); }
+    $if (offset == 0x0C) { $ret VirtioMmioDevice_write(&mut t.core, 0x20, 4, value); }
+    # the vector is not kept: reading it back answers none
+    $if (offset == 0x10 || offset == 0x1A) { $ret Result[uint64, VirtioFault]::Ok(value); }
+    $if (offset == 0x14) {
+        VirtioMmioDevice_write_status(&mut t.core, value)?;
+        $ret Result[uint64, VirtioFault]::Ok(value);
+    }
+    $if (offset == 0x16) { $ret VirtioMmioDevice_write(&mut t.core, 0x30, 4, value); }
+    $if (offset == 0x18) { $ret VirtioMmioDevice_write(&mut t.core, 0x38, 4, value); }
+    $if (offset == 0x1C) {
+        # without ring reset a driver only enables
+        $if (value != 1 || (t.core.queue_sel as uint64) >= t.core.queues.len()) { $ret virtio_transport_fault(offset); }
+        $if (t.core.queues[t.core.queue_sel as uint64].ready == 0 && t.core.queues[t.core.queue_sel as uint64].size == 0) {
+            VirtioMmioDevice_write(&mut t.core, 0x38, 4, t.core.queue_max)?;
+        }
+        $ret VirtioMmioDevice_write(&mut t.core, 0x44, 4, 1);
+    }
+    $if (offset >= 0x20) {
+        $var: uint64 mmio <- 0x80;
+        $if (offset >= 0x30) { mmio <- 0xA0; }
+        $else if (offset >= 0x28) { mmio <- 0x90; }
+        $ret VirtioMmioDevice_write(&mut t.core, mmio + offset % 8, 4, value);
+    }
+    $ret virtio_transport_fault(offset);
+}
+
+# a read of the memory region; reading the interrupt status clears it
+$fn: VirtioPciTransport_read(t: &mut VirtioPciTransport, offset: uint64, width: uint64) -> Result[uint64, VirtioFault] {
+    $if (offset < VIRTIO_PCI_COMMON_SIZE) { $ret virtio_pci_read_common(t, offset, width); }
+    $if (offset == VIRTIO_PCI_ISR && width == 1) {
+        $var: uint64 v <- t.core.interrupt_status & 3;
+        t.core.interrupt_status <- 0;
+        $ret Result[uint64, VirtioFault]::Ok(v);
+    }
+    $if (offset >= VIRTIO_PCI_DEVICE && offset < VIRTIO_PCI_DEVICE + VIRTIO_PCI_MAX_CONFIG) {
+        $ret VirtioMmioDevice_read(&t.core, VIRTIO_MMIO_CONFIG + (offset - VIRTIO_PCI_DEVICE), width);
+    }
+    $ret virtio_transport_fault(offset);
+}
+
+$fn: VirtioPciTransport_write(t: &mut VirtioPciTransport, offset: uint64, width: uint64, value: uint64) -> Result[uint64, VirtioFault] {
+    $if (offset < VIRTIO_PCI_COMMON_SIZE) { $ret virtio_pci_write_common(t, offset, width, value); }
+    $if (offset >= VIRTIO_PCI_NOTIFY && offset < VIRTIO_PCI_NOTIFY + t.core.queues.len() * VIRTIO_PCI_NOTIFY_MULTIPLIER) {
+        # the word written names the queue of the notification address
+        $if (width != 2 || (offset - VIRTIO_PCI_NOTIFY) % VIRTIO_PCI_NOTIFY_MULTIPLIER != 0 || value != (offset - VIRTIO_PCI_NOTIFY) // VIRTIO_PCI_NOTIFY_MULTIPLIER) { $ret virtio_transport_fault(offset); }
+        $ret VirtioMmioDevice_write(&mut t.core, 0x50, 4, value);
+    }
+    $ret virtio_transport_fault(offset);
+}
+
+$fn: VirtioPciTransport_queue(t: &VirtioPciTransport, index: uint64, mem: &GuestMemoryMap) -> Result[SplitVirtqueue, VirtioFault] {
+    $ret VirtioMmioDevice_queue(&t.core, index, mem);
+}

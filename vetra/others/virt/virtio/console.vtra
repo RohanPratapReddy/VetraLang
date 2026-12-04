@@ -1,0 +1,73 @@
+$lang: 6;
+# console.vtra : virtio-console without multiple ports (receive queue 0, transmit queue 1) over buffers in memory. Both directions are bounded: a transmit that
+# does not fit is refused before the chain is read, so the caller keeps it until the output was taken.
+$import: ./errors;
+$import: ./split;
+$import: ./block;
+$import: ../memory/guest;
+
+$const: uint64 VIRTIO_ID_CONSOLE <- 3;
+$const: uint64 VIRTIO_CONSOLE_F_SIZE <- 0;
+$const: uint64 VIRTIO_CONSOLE_MAX_BUFFER <- 1048576;
+$const: uint64 VIRTIO_CONSOLE_MAX_CHAIN <- 65536;
+
+$struct: VirtioConsoleDevice {
+    uint16 cols;
+    uint16 rows;
+    # from the host, waiting for receive buffers
+    $list[uint8] input;
+    # from the guest, waiting for the host
+    $list[uint8] output;
+}
+
+$fn: VirtioConsoleDevice_new(cols: uint16, rows: uint16) -> VirtioConsoleDevice {
+    $ret VirtioConsoleDevice { cols: cols, rows: rows, input: [], output: [] };
+}
+
+# the configuration space: columns and rows
+$fn: VirtioConsoleDevice_config(d: &VirtioConsoleDevice) -> $list[uint8] {
+    $var: uint64 c <- d.cols as uint64;
+    $var: uint64 r <- d.rows as uint64;
+    $ret [(c & 255) as uint8, (c >&s 8) as uint8, (r & 255) as uint8, (r >&s 8) as uint8];
+}
+
+# queues bytes for the guest; refused as a whole when they do not fit
+$fn: VirtioConsoleDevice_host_write(d: &mut VirtioConsoleDevice, bytes: &$list[uint8]) -> Result[bool, VirtioFault] {
+    $if (bytes.len() > VIRTIO_CONSOLE_MAX_BUFFER - d.input.len()) { $ret Result[bool, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_QUEUE_FULL, bytes.len())); }
+    $var: uint64 i <- 0;
+    $while (i < bytes.len()) { d.input.push(bytes[i]); i <- i + 1; }
+    $ret Result[bool, VirtioFault]::Ok(true);
+}
+
+# one transmit chain; the used length is 0
+$fn: VirtioConsoleDevice_transmit(d: &mut VirtioConsoleDevice, chain: &DescriptorChain, mem: &GuestMemoryMap) -> Result[uint32, VirtioFault] {
+    $if (chain.total_writable != 0 || chain.total_readable > VIRTIO_CONSOLE_MAX_CHAIN) { $ret Result[uint32, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, chain.head as uint64)); }
+    $if (chain.total_readable > VIRTIO_CONSOLE_MAX_BUFFER - d.output.len()) { $ret Result[uint32, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_QUEUE_FULL, chain.head as uint64)); }
+    $var: $list[uint8] data <- virtio_gather(mem, &chain.readable, 0, chain.total_readable)?;
+    $var: uint64 i <- 0;
+    $while (i < data.len()) { d.output.push(data[i]); i <- i + 1; }
+    $ret Result[uint32, VirtioFault]::Ok(0);
+}
+
+# one receive chain: as many waiting bytes as fit; the used length (0 when nothing waits)
+$fn: VirtioConsoleDevice_receive(d: &mut VirtioConsoleDevice, chain: &DescriptorChain, mem: &mut GuestMemoryMap) -> Result[uint32, VirtioFault] {
+    $if (chain.total_readable != 0 || chain.total_writable == 0) { $ret Result[uint32, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, chain.head as uint64)); }
+    $var: uint64 n <- d.input.len();
+    $if (chain.total_writable < n) { n <- chain.total_writable; }
+    $if (n > VIRTIO_CONSOLE_MAX_CHAIN) { n <- VIRTIO_CONSOLE_MAX_CHAIN; }
+    $var: $list[uint8] data <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { data.push(d.input[i]); i <- i + 1; }
+    virtio_scatter(mem, &chain.writable, 0, &data)?;
+    $var: $list[uint8] rest <- [];
+    $while (i < d.input.len()) { rest.push(d.input[i]); i <- i + 1; }
+    d.input <- rest;
+    $ret Result[uint32, VirtioFault]::Ok(n as uint32);
+}
+
+# the guest's output so far; the buffer is empty afterwards
+$fn: VirtioConsoleDevice_take_output(d: &mut VirtioConsoleDevice) -> $list[uint8] {
+    $var: $list[uint8] out <- d.output.clone();
+    $while (d.output.len() > 0) { d.output.pop(); }
+    $ret out;
+}

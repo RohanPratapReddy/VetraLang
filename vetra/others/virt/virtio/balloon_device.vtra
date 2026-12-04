@@ -1,0 +1,74 @@
+$lang: 6;
+# balloon_device.vtra : the inflate and deflate queues of virtio-balloon over the accounting of $lib::virt::memory. A chain lists page frame numbers of 4 KiB
+# units as 32 bit words. The whole list is judged before any page is accounted. Giving the host pages back to the system needs the monitor and is not done.
+$import: ./errors;
+$import: ./split;
+$import: ./block;
+$import: ../common/bytes;
+$import: ../memory/guest;
+$import: ../memory/balloon;
+
+$const: uint64 VIRTIO_ID_BALLOON <- 5;
+$const: uint64 VIRTIO_BALLOON_MAX_PAGES <- 1024;
+
+# the frames of one request
+$fn: virtio_balloon_frames(chain: &DescriptorChain, mem: &GuestMemoryMap) -> Result[$list[uint64], VirtioFault] {
+    $var: uint64 n <- chain.total_readable;
+    $if (chain.total_writable != 0 || n % 4 != 0 || n == 0 || n > VIRTIO_BALLOON_MAX_PAGES * 4) {
+        $ret Result[$list[uint64], VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, chain.head as uint64));
+    }
+    $var: $list[uint8] data <- virtio_gather(mem, &chain.readable, 0, n)?;
+    $var: $list[uint64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(virt_get_le(&data, i, 4)); i <- i + 4; }
+    $ret Result[$list[uint64], VirtioFault]::Ok(out);
+}
+
+$fn: virtio_balloon_repeats(frames: &$list[uint64], i: uint64) -> bool {
+    $var: uint64 k <- 0;
+    $while (k < i) { $if (frames[k] == frames[i]) { $ret true; } k <- k + 1; }
+    $ret false;
+}
+
+# every frame must be inside the guest, named once, and given up (inflate) or held back (deflate)
+$fn: virtio_balloon_apply(b: &mut MemoryBalloonController, chain: &DescriptorChain, mem: &GuestMemoryMap, inflate: bool) -> Result[uint32, VirtioFault] {
+    $var: $list[uint64] frames <- virtio_balloon_frames(chain, mem)?;
+    $var: uint64 i <- 0;
+    $while (i < frames.len()) {
+        $if (frames[i] >= b.guest_pages || virtio_balloon_repeats(&frames, i) || balloon_find(b, frames[i]).is_some() == inflate) {
+            $ret Result[uint32, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, frames[i]));
+        }
+        i <- i + 1;
+    }
+    $if (inflate && (b.guest_pages - b.inflated.len() < b.minimum_pages || frames.len() > b.guest_pages - b.inflated.len() - b.minimum_pages)) {
+        $ret Result[uint32, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_CAPABILITY_DENIED, frames.len()));
+    }
+    i <- 0;
+    $while (i < frames.len()) {
+        $var: uint64 pfn <- frames[i];
+        $var: bool done <- false;
+        $if (inflate) { done <- MemoryBalloonController_inflate(b, pfn).is_ok(); }
+        $else { done <- MemoryBalloonController_deflate(b, pfn).is_ok(); }
+        $if (!done) { $ret Result[uint32, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_INTERNAL, pfn)); }
+        i <- i + 1;
+    }
+    $ret Result[uint32, VirtioFault]::Ok(frames.len() as uint32);
+}
+
+# the number of pages given up
+$fn: VirtioBalloonDevice_inflate(b: &mut MemoryBalloonController, chain: &DescriptorChain, mem: &GuestMemoryMap) -> Result[uint32, VirtioFault] {
+    $ret virtio_balloon_apply(b, chain, mem, true);
+}
+
+# the number of pages taken back
+$fn: VirtioBalloonDevice_deflate(b: &mut MemoryBalloonController, chain: &DescriptorChain, mem: &GuestMemoryMap) -> Result[uint32, VirtioFault] {
+    $ret virtio_balloon_apply(b, chain, mem, false);
+}
+
+# the configuration space: the wanted balloon size and the size reached, in pages
+$fn: VirtioBalloonDevice_config(b: &MemoryBalloonController) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    virt_push_le(&mut out, 4, b.target_pages);
+    virt_push_le(&mut out, 4, b.inflated.len());
+    $ret out;
+}
