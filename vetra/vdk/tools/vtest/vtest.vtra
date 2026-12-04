@@ -3,11 +3,16 @@ $lang: 6;
 # vtest: runs the $test blocks of sources (docs/platform/vdk/8), each test in a program of its own: the compiler's --test build of a copy of
 # the source in which the other tests and main are blanked, line numbers unchanged, relative imports made absolute.
 #   vtest --compiler=<path> [--list] [--exact] [--skip=<text>] [--timeout=<seconds>] [--ignored|--include-ignored]
-#         [--fail-fast|--no-fail-fast] [--fail-if-empty] [--nocapture] [--message-format=human|json] [--junit=<path>]
+#         [--fail-fast|--no-fail-fast] [--fail-if-empty] [--nocapture] [--message-format=human|json] [--tap] [--sarif]
+#         [--sarif-out=<path>] [--junit=<path>] [--shuffle] [--seed=<count>] [--test-threads=<count|auto>]
 #         [--scratch=<folder>] [--profile=dev|release] [-O0..-O3] [--doc] <file or folder>... [filter]  profile and level go to the compiler
 # --ignored runs only the ignored tests, --include-ignored runs them too. --message-format=json prints one record a line (suite_started,
 # test_started, test_ok, test_failed, test_ignored, suite_finished) in place of the text; --junit= writes the outcomes as JUnit XML and
-# replaces a file of that name.
+# replaces a file of that name. --tap prints the Test Anything Protocol in place of the text. --sarif gives the failures as one SARIF
+# 2.1.0 document: on the standard output in place of the text, or with --sarif-out= into a file beside whatever is printed.
+# --shuffle runs the files, and the tests of each file, in an order that follows from the seed, which is always printed; --seed= repeats
+# it. --test-threads= is the number of tests that are built and run at once (default 1: the tests of a run share the working folder, so
+# running them beside each other is asked for, "auto" being the number of processors); the outcomes are told in the order of the schedule.
 # --doc runs the ```vetra fences of docstrings instead of the $test blocks, named doc::<item> (a second fence of an item: doc::<item>#2).
 # Each fence is added to a copy of its source without tests and main: a fence that begins with $fn:, $struct:, $import: or $test: stands at
 # the top level, any other becomes the body of a test.
@@ -28,6 +33,16 @@ $const: uint64 OC_IGNORED <- 3;
 # the most of the output of one test that goes into a record
 $const: uint64 OC_LOG <- 65536;
 $const: uint64 OC_REPORT <- 67108864;
+# what is printed on the standard output
+$const: uint64 FM_TEXT <- 0;
+$const: uint64 FM_JSON <- 1;
+$const: uint64 FM_TAP <- 2;
+$const: uint64 FM_NONE <- 3;
+# what is to be done with one test of the schedule
+$const: uint64 JOB_RUN <- 0;
+$const: uint64 JOB_IGNORED <- 1;
+$const: uint64 JOB_REFUSED <- 2;
+$const: uint64 MAX_THREADS <- 32;
 
 $struct: Run {
     str compiler;
@@ -52,10 +67,39 @@ $struct: Run {
     uint64 doc;
     str fence;
     uint64 only_ignored;
-    uint64 json;
+    uint64 form;
     # --junit=, and the file that the test processes add their cases to
     str junit;
     str part;
+    # --sarif, --sarif-out= and the file of the results
+    uint64 sarif;
+    str sarif_out;
+    str results;
+    # the TAP number and the source line (0 unknown) of the outcome that is told next
+    uint64 number;
+    uint64 line;
+    # --shuffle: the seed and the state of the generator
+    uint64 shuffle;
+    uint64 seed;
+    uint64 state;
+    uint64 threads;
+}
+
+# one entry of the schedule of a file
+$struct: Job {
+    str name;
+    uint64 keep;
+    uint64 kind;
+    str note;
+    str body;
+    uint64 line;
+}
+
+# a test that runs beside others
+$struct: Slot {
+    int64 pid;
+    uint64 job;
+    uint64 place;
 }
 
 # one ```vetra fence of a docstring
@@ -308,9 +352,93 @@ $fn: add_to_part(part: str, text: str) -> bool {
     $ret done;
 }
 
+# a text as the description of a TAP line: "#" and "\" escaped, control characters as spaces
+$fn: tap_text(s: str) -> str {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint8 c <- s.byte_at(i);
+        $if (c == 35 || c == 92) {
+            out.push(92);
+        }
+        $if (c < 32) {
+            out.push(32);
+        } $else {
+            out.push(c);
+        }
+        i <- i + 1;
+    }
+    $ret h_str_range(&out, 0, out.len());
+}
+# the lines of a text as TAP diagnostics
+$fn: tap_notes(text: str) -> void {
+    $var: $list[str] lines <- h_split(text, 10);
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $if (i + 1 < lines.len() || lines[i].length > 0) {
+            h_out("# " + lines[i] + "\n");
+        }
+        i <- i + 1;
+    }
+}
+$fn: tell_tap(r: &Run, kind: uint64, path: str, name: str, how: str, log: str) -> void {
+    $var: str word <- "ok ";
+    $if (kind == OC_FAILED || kind == OC_ERROR) {
+        word <- "not ok ";
+    }
+    $var: str line <- word + str_from_u64(r.number) + " - " + tap_text(path + ": " + name);
+    $if (kind == OC_IGNORED) {
+        line <- line + " # SKIP " + tap_text(how);
+    }
+    h_out(line + "\n");
+    $if (kind == OC_FAILED || kind == OC_ERROR) {
+        tap_notes(how);
+        tap_notes(log_text(log));
+    } $elif (kind == OC_OK && r.show == 1) {
+        tap_notes(log_text(log));
+    }
+}
+
+# a path as a URI reference: bytes other than letters, digits, "/", ".", "_" and "-" are percent encoded
+$fn: uri_text(path: str) -> str {
+    $var: str digits <- "0123456789ABCDEF";
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < path.length) {
+        $var: uint8 c <- path.byte_at(i);
+        $if ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 46 || c == 47 || c == 95) {
+            out.push(c);
+        } $else {
+            out.push(37);
+            out.push(digits.byte_at((c as uint64) >&s 4));
+            out.push(digits.byte_at((c as uint64) & 15));
+        }
+        i <- i + 1;
+    }
+    $ret h_str_range(&out, 0, out.len());
+}
+# one failure as a SARIF result, on one line
+$fn: sarif_result(r: &Run, kind: uint64, path: str, name: str, how: str, log: str) -> str {
+    $var: str rule <- "test_failed";
+    $if (kind == OC_ERROR) {
+        rule <- "test_error";
+    }
+    $var: str region <- "";
+    $if (r.line > 0) {
+        region <- ",\"region\":{\"startLine\":" + str_from_u64(r.line) + "}";
+    }
+    $ret "{\"ruleId\":\"" + rule + "\",\"level\":\"error\",\"message\":{\"text\":" + rt_json(name + ": " + how) + "},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":" + rt_json(uri_text(path)) + "}" + region + "}}],\"properties\":{\"output\":" + rt_json(log_text(log)) + "}}\n";
+}
+
 # tells the outcome of one test in the forms that were asked for; log names the file with its output, or is ""
 $fn: outcome(r: &mut Run, kind: uint64, path: str, name: str, how: str, log: str) -> void {
-    $if (r.json == 1) {
+    $if (r.sarif == 1 && (kind == OC_FAILED || kind == OC_ERROR) && !add_to_part(r.results, sarif_result(r, kind, path, name, how, log))) {
+        h_err("vtest: cannot add to " + r.results + "\n");
+        r.broken <- r.broken + 1;
+    }
+    $if (r.form == FM_TAP) {
+        tell_tap(r, kind, path, name, how, log);
+    } $elif (r.form == FM_JSON) {
         $var: str where <- ",\"file\":" + rt_json(path) + ",\"name\":" + rt_json(name);
         $if (kind == OC_OK) {
             h_out("{\"event\":\"test_ok\"" + where + "}\n");
@@ -319,14 +447,14 @@ $fn: outcome(r: &mut Run, kind: uint64, path: str, name: str, how: str, log: str
         } $else {
             h_out("{\"event\":\"test_failed\"" + where + ",\"message\":" + rt_json(how) + ",\"stdout\":" + rt_json(log_text(log)) + "}\n");
         }
-    } $elif (kind == OC_OK) {
+    } $elif (r.form == FM_TEXT && kind == OC_OK) {
         h_out("ok    " + path + ": " + name + "\n");
         $if (r.show == 1) {
             show_log(log);
         }
-    } $elif (kind == OC_IGNORED) {
+    } $elif (r.form == FM_TEXT && kind == OC_IGNORED) {
         h_out("skip  " + path + ": " + name + " (ignored: " + how + ")\n");
-    } $else {
+    } $elif (r.form == FM_TEXT) {
         $var: str word <- "FAIL  ";
         $if (kind == OC_ERROR) {
             word <- "error ";
@@ -370,11 +498,45 @@ $fn: write_junit(r: &Run) -> bool {
         i <- i + 1;
     }
     h_push_str(&mut text, "</testsuite>\n");
-    $var: int64 kind <- h_stat(r.junit).kind;
+    $ret replace_file(r.junit, &text);
+}
+# a report takes the place of a regular file of its name, never of anything else
+$fn: replace_file(path: str, text: &$list[uint8]) -> bool {
+    $var: int64 kind <- h_stat(path).kind;
     $if (kind != H_MISSING && kind != H_FILE) {
         $ret false;
     }
-    $ret h_write_atomic(r.junit, &text, 420);
+    $ret h_write_atomic(path, text, 420);
+}
+
+# the SARIF document of the whole run, on the standard output or into --sarif-out=
+$fn: write_sarif(r: &Run) -> bool {
+    $var: $list[uint8] results <- [];
+    $if (h_read_file(r.results, OC_REPORT, &mut results) != H_READ_OK) {
+        $ret false;
+    }
+    $var: $list[uint8] text <- [];
+    h_push_str(&mut text, "{\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"vtest\",\"rules\":[{\"id\":\"test_failed\"},{\"id\":\"test_error\"}]}}");
+    $if (r.shuffle == 1) {
+        h_push_str(&mut text, ",\"properties\":{\"seed\":" + str_from_u64(r.seed) + "}");
+    }
+    h_push_str(&mut text, ",\"results\":[");
+    $var: uint64 i <- 0;
+    $while (i < results.len()) {
+        # each result is one line: a text in it holds no line break
+        $if (results[i] != 10) {
+            text.push(results[i]);
+        } $elif (i + 1 < results.len()) {
+            text.push(44);
+        }
+        i <- i + 1;
+    }
+    h_push_str(&mut text, "]}]}\n");
+    $if (r.sarif_out.length == 0) {
+        h_out_bytes(&text);
+        $ret true;
+    }
+    $ret replace_file(r.sarif_out, &text);
 }
 
 # ---- doctests ------------------------------------------------------------------------------------------------
@@ -498,7 +660,7 @@ $fn: run_case(r: &mut Run, f: &mut VfFmt, path: str, name: str, serial: uint64, 
         build.push(r.compile_words[w]);
         w <- w + 1;
     }
-    $if (r.json == 1) {
+    $if (r.form == FM_JSON) {
         h_out("{\"event\":\"test_started\",\"file\":" + rt_json(path) + ",\"name\":" + rt_json(name) + "}\n");
     }
     $var: int64 status <- h_run(&build, stem + ".build", 600);
@@ -542,27 +704,254 @@ $fn: run_case(r: &mut Run, f: &mut VfFmt, path: str, name: str, serial: uint64, 
     h_unlink(stem + ".build");
     h_unlink(stem + ".log");
 }
-# one test in a child, so that its memory is returned; the counts come back through the shared page
-$fn: run_apart(r: &mut Run, f: &mut VfFmt, path: str, name: str, serial: uint64, keep: uint64, cases: &$list[Case], mains: &$list[Case], page: ptr) -> void {
-    $var: int64 child <- h_fork();
-    $if (child == 0) {
-        run_case(r, f, path, name, serial, keep, cases, mains);
-        store_i64(page, r.passed as int64);
-        store_i64(page + 8, r.failed as int64);
-        store_i64(page + 16, r.broken as int64);
-        $sys_exit(0);
+# ---- the schedule --------------------------------------------------------------------------------------------
+# the generator of --shuffle (Park and Miller): the same seed gives the same order
+$fn: next_random(r: &mut Run) -> uint64 {
+    r.state <- (r.state * 48271) % 2147483647;
+    $ret r.state;
+}
+$fn: shuffle_jobs(r: &mut Run, jobs: &mut $list[Job]) -> void {
+    $var: uint64 i <- jobs.len();
+    $while (i > 1) {
+        i <- i - 1;
+        $var: uint64 j <- next_random(r) % (i + 1);
+        $var: Job a <- jobs[i];
+        $var: Job b <- jobs[j];
+        jobs[i] <- b;
+        jobs[j] <- a;
     }
-    $if (h_wait(child) != 0) {
-        r.broken <- r.broken + 1;
-        outcome(r, OC_ERROR, path, name, "the test could not be run", "");
-        $ret;
+}
+$fn: shuffle_files(r: &mut Run, files: &mut $list[str]) -> void {
+    $var: uint64 i <- files.len();
+    $while (i > 1) {
+        i <- i - 1;
+        $var: uint64 j <- next_random(r) % (i + 1);
+        $var: str a <- files[i];
+        $var: str b <- files[j];
+        files[i] <- b;
+        files[j] <- a;
     }
-    r.passed <- load_i64(page) as uint64;
-    r.failed <- load_i64(page + 8) as uint64;
-    r.broken <- load_i64(page + 16) as uint64;
 }
 
-$fn: run_fences(r: &mut Run, f: &mut VfFmt, path: str, serial: uint64, cases: &$list[Case], mains: &$list[Case], page: ptr) -> void {
+# an outcome that needs no run
+$fn: tell_unrun(r: &mut Run, path: str, one: &Job) -> void {
+    r.line <- one.line;
+    $if (one.kind == JOB_IGNORED) {
+        r.ignored <- r.ignored + 1;
+        outcome(r, OC_IGNORED, path, one.name, one.note, "");
+        $ret;
+    }
+    r.broken <- r.broken + 1;
+    outcome(r, OC_ERROR, path, one.name, one.note + "; the test was not run", "");
+}
+
+# whether nothing further of the file is to be started, given the counts before a run
+$fn: halts(r: &Run, broken: uint64, failed: uint64) -> bool {
+    $ret (r.doc == 0 && r.broken > broken) || (r.fail_fast == 1 && r.failed > failed);
+}
+
+# one test in a child, so that its memory is returned; its counts come back through the shared page at the place
+$fn: start_apart(r: &mut Run, f: &mut VfFmt, path: str, one: &Job, serial: uint64, capture: str, cases: &$list[Case], mains: &$list[Case], page: ptr, place: uint64) -> int64 {
+    r.fence <- one.body;
+    r.line <- one.line;
+    $var: int64 child <- h_fork();
+    $if (child != 0) {
+        $ret child;
+    }
+    r.passed <- 0;
+    r.failed <- 0;
+    r.broken <- 0;
+    $if (capture.length > 0) {
+        # write only, create, truncate, no link; then in place of the standard output
+        $var: int64 fd <- $sys_open(h_cstr(capture + ".out"), 131649, 384);
+        $if (fd < 0 || $sys_call(33, fd, 1) != 1) {
+            $sys_exit(1);
+        }
+        $sys_close(fd);
+        $if (r.junit.length > 0) {
+            r.part <- capture + ".junit";
+        }
+        $if (r.sarif == 1) {
+            r.results <- capture + ".sarif";
+        }
+    }
+    run_case(r, f, path, one.name, serial, one.keep, cases, mains);
+    store_i64(page + place * 24, r.passed as int64);
+    store_i64(page + place * 24 + 8, r.failed as int64);
+    store_i64(page + place * 24 + 16, r.broken as int64);
+    $sys_exit(0);
+    $ret 0;
+}
+$fn: take_counts(r: &mut Run, page: ptr, place: uint64) -> void {
+    r.passed <- r.passed + load_i64(page + place * 24) as uint64;
+    r.failed <- r.failed + load_i64(page + place * 24 + 8) as uint64;
+    r.broken <- r.broken + load_i64(page + place * 24 + 16) as uint64;
+}
+
+$fn: run_in_turn(r: &mut Run, f: &mut VfFmt, path: str, jobs: &$list[Job], serial: uint64, cases: &$list[Case], mains: &$list[Case], page: ptr) -> void {
+    $var: uint64 i <- 0;
+    $while (i < jobs.len()) {
+        $var: Job one <- jobs[i];
+        i <- i + 1;
+        r.number <- r.number + 1;
+        $if (one.kind != JOB_RUN) {
+            tell_unrun(r, path, &one);
+            $continue;
+        }
+        $var: uint64 broken <- r.broken;
+        $var: uint64 failed <- r.failed;
+        $var: int64 child <- start_apart(r, f, path, &one, serial, "", cases, mains, page, 0);
+        $if (h_wait(child) != 0) {
+            r.broken <- r.broken + 1;
+            outcome(r, OC_ERROR, path, one.name, "the test could not be run", "");
+        } $else {
+            take_counts(r, page, 0);
+        }
+        $if (halts(r, broken, failed)) {
+            $ret;
+        }
+    }
+}
+
+# the files that a test running beside others writes into: its output and its share of the reports
+$fn: capture_of(r: &Run, serial: uint64, job: uint64) -> str {
+    $ret h_join(r.scratch, "job_" + str_from_i64(h_pid()) + "_" + str_from_u64(serial) + "_" + str_from_u64(job));
+}
+$fn: fresh_file(path: str) -> bool {
+    $var: str empty <- "";
+    h_unlink(path);
+    $ret h_write_new(path, empty.data, 0, 384);
+}
+# the share of a report of one test is added to that of the run
+$fn: pass_on(r: &mut Run, from: str, to: str) -> void {
+    $var: $list[uint8] bytes <- [];
+    $if (h_read_file(from, OC_REPORT, &mut bytes) != H_READ_OK || (bytes.len() > 0 && !add_to_part(to, h_str_range(&bytes, 0, bytes.len())))) {
+        h_err("vtest: cannot add to " + to + "\n");
+        r.broken <- r.broken + 1;
+    }
+    h_unlink(from);
+}
+$fn: relay(r: &mut Run, capture: str) -> void {
+    $var: $list[uint8] bytes <- [];
+    $if (h_read_file(capture + ".out", OC_REPORT, &mut bytes) == H_READ_OK) {
+        h_out_bytes(&bytes);
+    } $else {
+        h_err("vtest: the output of a test is lost: " + capture + ".out\n");
+        r.broken <- r.broken + 1;
+    }
+    h_unlink(capture + ".out");
+    $if (r.junit.length > 0) {
+        pass_on(r, capture + ".junit", r.part);
+    }
+    $if (r.sarif == 1) {
+        pass_on(r, capture + ".sarif", r.results);
+    }
+}
+
+# up to r.threads tests at once. What is told is a beginning of the schedule, in its order: an outcome waits for those before it, and after a
+# fault that halts the file nothing further is started while the running ones are awaited and told.
+$fn: run_beside(r: &mut Run, f: &mut VfFmt, path: str, jobs: &$list[Job], serial: uint64, cases: &$list[Case], mains: &$list[Case], page: ptr) -> void {
+    # 1 : running, 2 : ready to be told, 3 : lost
+    $var: $list[uint64] state <- [];
+    $var: $list[Slot] running <- [];
+    $var: uint64 base <- r.number;
+    $var: uint64 next <- 0;
+    $var: uint64 head <- 0;
+    $var: bool halted <- false;
+    $loop {
+        $while (!halted && next < jobs.len() && (jobs[next].kind != JOB_RUN || running.len() < r.threads)) {
+            $var: Job one <- jobs[next];
+            $if (one.kind != JOB_RUN) {
+                state.push(2);
+                next <- next + 1;
+                $continue;
+            }
+            $var: uint64 place <- 0;
+            $var: uint64 k <- 0;
+            $while (k < running.len()) {
+                $if (running[k].place == place) {
+                    place <- place + 1;
+                    k <- 0;
+                    $continue;
+                }
+                k <- k + 1;
+            }
+            $var: str capture <- capture_of(r, serial, next);
+            $var: int64 child <- 0 - 1;
+            r.number <- base + next + 1;
+            $if ((r.junit.length == 0 || fresh_file(capture + ".junit")) && (r.sarif == 0 || fresh_file(capture + ".sarif"))) {
+                child <- start_apart(r, f, path, &one, serial, capture, cases, mains, page, place);
+            }
+            $if (child <= 0) {
+                state.push(3);
+                halted <- true;
+            } $else {
+                state.push(1);
+                running.push(Slot { pid: child, job: next, place: place });
+            }
+            next <- next + 1;
+        }
+        $while (head < next && state[head] != 1) {
+            $var: Job one <- jobs[head];
+            r.number <- base + head + 1;
+            $if (one.kind != JOB_RUN) {
+                tell_unrun(r, path, &one);
+            } $elif (state[head] == 3) {
+                r.line <- one.line;
+                r.broken <- r.broken + 1;
+                outcome(r, OC_ERROR, path, one.name, "the test could not be run", "");
+                h_unlink(capture_of(r, serial, head) + ".out");
+                h_unlink(capture_of(r, serial, head) + ".junit");
+                h_unlink(capture_of(r, serial, head) + ".sarif");
+            } $else {
+                relay(r, capture_of(r, serial, head));
+            }
+            head <- head + 1;
+        }
+        $if (running.len() == 0) {
+            $if (halted || next >= jobs.len()) {
+                $if (head >= next) {
+                    $break;
+                }
+            }
+            $continue;
+        }
+        $var: int64 code <- 0;
+        $var: int64 ended <- h_wait_any(&mut code);
+        $if (ended < 0) {
+            h_err("vtest: the test processes were lost\n");
+            r.broken <- r.broken + 1;
+            $break;
+        }
+        $var: $list[Slot] left <- [];
+        $var: uint64 k <- 0;
+        $while (k < running.len()) {
+            $var: Slot s <- running[k];
+            k <- k + 1;
+            $if (s.pid != ended) {
+                left.push(s);
+                $continue;
+            }
+            $if (code != 0) {
+                state[s.job] <- 3;
+                halted <- halted || r.doc == 0;
+            } $else {
+                $var: uint64 broken <- r.broken;
+                $var: uint64 failed <- r.failed;
+                take_counts(r, page, s.place);
+                state[s.job] <- 2;
+                halted <- halted || halts(r, broken, failed);
+            }
+        }
+        running <- left;
+    }
+    r.number <- base + head;
+}
+
+$fn: new_job(name: str, keep: uint64, kind: uint64, note: str, body: str, line: uint64) -> Job {
+    $ret Job { name: name, keep: keep, kind: kind, note: note, body: body, line: line };
+}
+$fn: fence_jobs(r: &mut Run, f: &mut VfFmt, jobs: &mut $list[Job]) -> void {
     $var: $list[Fence] found <- [];
     find_fences(f, &mut found);
     $var: uint64 i <- 0;
@@ -570,31 +959,16 @@ $fn: run_fences(r: &mut Run, f: &mut VfFmt, path: str, serial: uint64, cases: &$
         $var: Fence one <- found[i];
         $var: uint64 keep <- i;
         i <- i + 1;
-        $if (!selected(r, one.name)) {
+        # a fence cannot be marked as ignored
+        $if (!selected(r, one.name) || (r.only_ignored == 1 && r.list == 0)) {
             r.left_out <- r.left_out + 1;
             $continue;
         }
         r.found <- r.found + 1;
-        $if (r.list == 1) {
-            h_out(path + ": " + one.name + "\n");
-            $continue;
-        }
-        $if (r.only_ignored == 1) {
-            # a fence cannot be marked as ignored
-            r.found <- r.found - 1;
-            r.left_out <- r.left_out + 1;
-            $continue;
-        }
         $if (one.refused.length > 0) {
-            r.broken <- r.broken + 1;
-            outcome(r, OC_ERROR, path, one.name, one.refused + "; the test was not run", "");
-            $continue;
-        }
-        r.fence <- one.body;
-        $var: uint64 failed <- r.failed;
-        run_apart(r, f, path, one.name, serial, keep, cases, mains, page);
-        $if (r.fail_fast == 1 && r.failed > failed) {
-            $ret;
+            jobs.push(new_job(one.name, keep, JOB_REFUSED, one.refused, "", 0));
+        } $else {
+            jobs.push(new_job(one.name, keep, JOB_RUN, "", one.body, 0));
         }
     }
 }
@@ -613,48 +987,72 @@ $fn: run_file(r: &mut Run, path: str, serial: uint64, page: ptr) -> void {
     $var: $list[Case] cases <- [];
     $var: $list[Case] mains <- [];
     find_cases(&mut f, &mut cases, &mut mains);
+    $var: $list[Job] jobs <- [];
     $if (r.doc == 1) {
-        run_fences(r, &mut f, path, serial, &cases, &mains, page);
-        $ret;
+        fence_jobs(r, &mut f, &mut jobs);
     }
     $var: uint64 i <- 0;
-    $while (i < cases.len()) {
-        $var: str name <- cases[i].name;
+    $while (r.doc == 0 && i < cases.len()) {
+        $var: Case one <- cases[i];
         $var: uint64 keep <- i;
         i <- i + 1;
-        $if (!selected(r, name) || (r.only_ignored == 1 && cases[keep].ignored == 0)) {
+        $if (!selected(r, one.name) || (r.only_ignored == 1 && one.ignored == 0)) {
             r.left_out <- r.left_out + 1;
             $continue;
         }
         r.found <- r.found + 1;
-        $if (r.list == 0 && cases[keep].refused.length > 0) {
-            r.broken <- r.broken + 1;
-            outcome(r, OC_ERROR, path, name, cases[keep].refused + "; the test was not run", "");
-            $continue;
-        }
-        $if (r.list == 0 && cases[keep].ignored == 1 && r.with_ignored == 0) {
-            r.ignored <- r.ignored + 1;
-            outcome(r, OC_IGNORED, path, name, cases[keep].note, "");
-            $continue;
-        }
-        $var: uint64 broken <- r.broken;
-        $var: uint64 failed <- r.failed;
-        $if (r.list == 1) {
-            h_out(path + ": " + name + "\n");
-            $continue;
-        }
-        run_apart(r, &mut f, path, name, serial, keep, &cases, &mains, page);
-        $if (r.broken > broken || (r.fail_fast == 1 && r.failed > failed)) {
-            $ret;
+        $var: uint64 line <- s.line_of[one.first as uint64] as uint64;
+        $if (one.refused.length > 0) {
+            jobs.push(new_job(one.name, keep, JOB_REFUSED, one.refused, "", line));
+        } $elif (one.ignored == 1 && r.with_ignored == 0) {
+            jobs.push(new_job(one.name, keep, JOB_IGNORED, one.note, "", line));
+        } $else {
+            jobs.push(new_job(one.name, keep, JOB_RUN, "", "", line));
         }
     }
+    $if (r.shuffle == 1) {
+        shuffle_jobs(r, &mut jobs);
+    }
+    $if (r.list == 1) {
+        i <- 0;
+        $while (i < jobs.len()) {
+            h_out(path + ": " + jobs[i].name + "\n");
+            i <- i + 1;
+        }
+        $ret;
+    }
+    $if (r.threads > 1) {
+        run_beside(r, &mut f, path, &jobs, serial, &cases, &mains, page);
+    } $else {
+        run_in_turn(r, &mut f, path, &jobs, serial, &cases, &mains, page);
+    }
+}
+
+# a seed of the host's random numbers, below 2^32
+$fn: chosen_seed() -> uint64 {
+    $var: int64 buf <- $sys_mmap(4096);
+    $if ($sys_call(318, buf as ptr, 4, 0) != 4) {
+        $ret h_now() as uint64;
+    }
+    $var: uint64 seed <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 4) {
+        seed <- seed * 256 + load_u8((buf as ptr) + i) as uint64;
+        i <- i + 1;
+    }
+    $ret seed;
+}
+# an empty file in the scratch folder for the parts of a report
+$fn: report_part(r: &Run, kind: str, out: &mut str) -> bool {
+    *out <- h_join(r.scratch, "report_" + str_from_i64(h_pid()) + "." + kind);
+    $ret fresh_file(*out);
 }
 
 $fn: usage(why: str) -> int64 {
     $if (why.length > 0) {
         h_err("vtest: " + why + "\n");
     }
-    h_err("usage: vtest --compiler=<path> [--profile=dev|release] [-O0..-O3] [--list] [--exact] [--skip=<text>] [--timeout=<s>] [--ignored|--include-ignored] [--fail-fast|--no-fail-fast] [--fail-if-empty] [--nocapture] [--message-format=human|json] [--junit=<path>] [--scratch=<folder>] [--doc] <file or folder>... [filter]\n");
+    h_err("usage: vtest --compiler=<path> [--profile=dev|release] [-O0..-O3] [--list] [--exact] [--skip=<text>] [--timeout=<s>] [--ignored|--include-ignored] [--fail-fast|--no-fail-fast] [--fail-if-empty] [--nocapture] [--message-format=human|json] [--tap] [--sarif] [--sarif-out=<path>] [--junit=<path>] [--shuffle] [--seed=<count>] [--test-threads=<count|auto>] [--scratch=<folder>] [--doc] <file or folder>... [filter]\n");
     $ret 2;
 }
 
@@ -662,7 +1060,10 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] args <- h_args(argc, argv);
     $var: $list[str] skips <- [];
     $var: $list[str] compile_words <- [];
-    $var: Run r <- Run { compiler: h_env(argc, argv, "VETRA_COMPILER"), scratch: "target/test", filter: "", skips: skips, seconds: 60, list: 0, exact: 0, fail_fast: 0, show: 0, found: 0, passed: 0, failed: 0, broken: 0, left_out: 0, with_ignored: 0, ignored: 0, compile_words: compile_words, doc: 0, fence: "", only_ignored: 0, json: 0, junit: "", part: "" };
+    $var: Run r <- Run { compiler: h_env(argc, argv, "VETRA_COMPILER"), scratch: "target/test", filter: "", skips: skips, seconds: 60, list: 0, exact: 0, fail_fast: 0, show: 0, found: 0, passed: 0, failed: 0, broken: 0, left_out: 0, with_ignored: 0, ignored: 0, compile_words: compile_words, doc: 0, fence: "", only_ignored: 0, form: FM_TEXT, junit: "", part: "", sarif: 0, sarif_out: "", results: "", number: 0, line: 0, shuffle: 0, seed: 0, state: 0, threads: 1 };
+    $var: bool tap <- false;
+    $var: bool json <- false;
+    $var: bool seeded <- false;
     $var: bool need_one <- false;
     $var: $list[str] inputs <- [];
     $var: uint64 i <- 1;
@@ -698,9 +1099,41 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
         } $elif (a == "--no-fail-fast") {
             r.fail_fast <- 0;
         } $elif (a == "--message-format=human") {
-            r.json <- 0;
+            json <- false;
         } $elif (a == "--message-format=json") {
-            r.json <- 1;
+            json <- true;
+        } $elif (a == "--tap") {
+            tap <- true;
+        } $elif (a == "--sarif") {
+            r.sarif <- 1;
+        } $elif (a.starts_with("--sarif-out=") && a.length > 12) {
+            r.sarif <- 1;
+            r.sarif_out <- a.slice(12, a.length);
+        } $elif (a == "--shuffle") {
+            r.shuffle <- 1;
+        } $elif (a.starts_with("--seed=")) {
+            $var: int64 seed <- h_parse_count(a.slice(7, a.length));
+            $if (seed < 0) {
+                $ret usage("--seed takes a count");
+            }
+            r.shuffle <- 1;
+            r.seed <- seed as uint64;
+            seeded <- true;
+        } $elif (a.starts_with("--test-threads=")) {
+            $var: str many <- a.slice(15, a.length);
+            $if (many == "auto") {
+                r.threads <- h_processors();
+            } $elif (h_parse_count(many) > 0) {
+                r.threads <- h_parse_count(many) as uint64;
+            } $else {
+                $ret usage("--test-threads takes a positive count or auto");
+            }
+            $if (r.threads > MAX_THREADS) {
+                r.threads <- MAX_THREADS;
+            }
+            $if (r.threads == 0) {
+                r.threads <- 1;
+            }
         } $elif (a.starts_with("--junit=") && a.length > 8) {
             r.junit <- a.slice(8, a.length);
         } $elif (a == "--nocapture") {
@@ -738,19 +1171,57 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
         }
         i <- i + 1;
     }
-    $if (r.list == 1 && (r.json == 1 || r.junit.length > 0)) {
+    $if (r.list == 1 && (json || tap || r.sarif == 1 || r.junit.length > 0)) {
         $ret usage("--list runs nothing, so it writes no records");
     }
-    $if (r.junit.length > 0) {
-        r.part <- h_join(r.scratch, "report_" + str_from_i64(h_pid()) + ".part");
-        h_unlink(r.part);
-        $var: str empty <- "";
-        $if (!h_write_new(r.part, empty.data, 0, 384)) {
-            $ret usage("cannot write into " + r.scratch);
-        }
+    $if (json && tap) {
+        $ret usage("--tap and --message-format=json both take the standard output");
     }
-    $if (r.json == 1) {
-        h_out("{\"event\":\"suite_started\",\"files\":" + str_from_u64(files.len()) + "}\n");
+    $if (r.sarif == 1 && r.sarif_out.length == 0 && (json || tap)) {
+        $ret usage("name a file with --sarif-out=, the standard output is taken");
+    }
+    $if (json) {
+        r.form <- FM_JSON;
+    } $elif (tap) {
+        r.form <- FM_TAP;
+    } $elif (r.sarif == 1 && r.sarif_out.length == 0) {
+        r.form <- FM_NONE;
+    }
+    $if (r.junit.length > 0 && !report_part(&r, "junit", &mut r.part)) {
+        $ret usage("cannot write into " + r.scratch);
+    }
+    $if (r.sarif == 1 && !report_part(&r, "sarif", &mut r.results)) {
+        $ret usage("cannot write into " + r.scratch);
+    }
+    $var: str seed_text <- "";
+    $if (r.shuffle == 1) {
+        $if (!seeded) {
+            r.seed <- chosen_seed();
+        }
+        seed_text <- str_from_u64(r.seed);
+        r.state <- r.seed % 2147483646 + 1;
+        i <- 0;
+        $while (i < 4) {
+            next_random(&mut r);
+            i <- i + 1;
+        }
+        shuffle_files(&mut r, &mut files);
+    }
+    $if (r.form == FM_JSON) {
+        $var: str told <- "";
+        $if (r.shuffle == 1) {
+            told <- ",\"seed\":" + seed_text;
+        }
+        h_out("{\"event\":\"suite_started\",\"files\":" + str_from_u64(files.len()) + told + "}\n");
+    } $elif (r.form == FM_TAP) {
+        h_out("TAP version 13\n");
+        $if (r.shuffle == 1) {
+            h_out("# seed " + seed_text + "\n");
+        }
+    } $elif (r.shuffle == 1 && r.form == FM_TEXT) {
+        h_out("shuffled with seed " + seed_text + "\n");
+    } $elif (r.shuffle == 1) {
+        h_err("vtest: shuffled with seed " + seed_text + "\n");
     }
     $var: ptr page <- h_shared_page();
     i <- 0;
@@ -769,10 +1240,21 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
             r.broken <- r.broken + 1;
         }
     }
-    $if (r.json == 1) {
+    $if (r.sarif == 1) {
+        $var: bool written <- write_sarif(&r);
+        h_unlink(r.results);
+        $if (!written) {
+            h_err("vtest: cannot write the SARIF report\n");
+            r.broken <- r.broken + 1;
+        }
+    }
+    $var: str counts <- str_from_u64(r.passed) + " passed, " + str_from_u64(r.failed) + " failed, " + str_from_u64(r.broken) + " not built, " + str_from_u64(r.ignored) + " ignored, " + str_from_u64(r.left_out) + " filtered out\n";
+    $if (r.form == FM_JSON) {
         h_out("{\"event\":\"suite_finished\",\"passed\":" + str_from_u64(r.passed) + ",\"failed\":" + str_from_u64(r.failed) + ",\"not_built\":" + str_from_u64(r.broken) + ",\"ignored\":" + str_from_u64(r.ignored) + ",\"filtered_out\":" + str_from_u64(r.left_out) + "}\n");
-    } $elif (r.list == 0) {
-        h_out(str_from_u64(r.passed) + " passed, " + str_from_u64(r.failed) + " failed, " + str_from_u64(r.broken) + " not built, " + str_from_u64(r.ignored) + " ignored, " + str_from_u64(r.left_out) + " filtered out\n");
+    } $elif (r.form == FM_TAP) {
+        h_out("1.." + str_from_u64(r.number) + "\n# " + counts);
+    } $elif (r.form == FM_TEXT && r.list == 0) {
+        h_out(counts);
     }
     $if (r.broken > 0) {
         $ret 1;
