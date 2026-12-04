@@ -305,19 +305,43 @@ $const: int64 OW_NLEN <- 56;
 $const: int64 OW_AT <- 64;
 $const: int64 OW_SLICE <- 72;    # rooted at a variable declared "&[T]"
 $const: int64 OW_PARAM <- 80;    # rooted at a plain "[T]" parameter (or a copy of one): its number plus one
-# walks "[*] root (.name | [..])*" from the current token and leaves the lexer behind it; false when there is no variable at the root
+# from a "(" to behind its ")"
+$fn: own_skip_group(ptr cx) -> void {
+    $var: int64 d <- 0;
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (tok_is_op(cx, op1(40))) { d <- d + 1; }
+        $if (tok_is_op(cx, op1(41))) { d <- d - 1; $if (d == 0) { lex_next(cx); $break; } }
+        lex_next(cx);
+    }
+}
+# walks "[*] root (.name | [..])*" from the current token and leaves the lexer behind it; false when there is no variable (and no call that gives a
+# reading reference) at the root
 $fn: own_walk(ptr cx, ptr w) -> bool {
     mem_zero(w, 88);
     $while (tok_is_op(cx, op1(42)) || tok_is_op(cx, op1(40))) { $if (tok_is_op(cx, op1(42))) { wr(w, OW_INNER, 1); } lex_next(cx); }
     $if (rd(cx, L_KIND) != K_IDENT && !at_word(cx, "$cslf")) { $ret false; }
     $var: int64 li <- loc_find(cx, tok_ptr(cx), tok_len(cx));
-    $if (li < 0) { $ret false; }
-    $if (at_word(cx, "$cslf")) { wr(w, OW_SELF, 1); }
-    $var: int64 mark <- rd(loc_rec(cx, li), LOC_SHSLICE);
-    $if (mark == 1) { wr(w, OW_SLICE, 1); }
-    $if (mark >= 2) { wr(w, OW_PARAM, mark - 1); }
-    $var: int64 t <- rd(loc_rec(cx, li), 16);
-    lex_next(cx);
+    $var: int64 t <- T_ERR;
+    $if (li >= 0) {
+        $if (at_word(cx, "$cslf")) { wr(w, OW_SELF, 1); }
+        $var: int64 mark <- rd(loc_rec(cx, li), LOC_SHSLICE);
+        $if (mark == 1) { wr(w, OW_SLICE, 1); }
+        $if (mark >= 2) { wr(w, OW_PARAM, mark - 1); }
+        t <- rd(loc_rec(cx, li), 16);
+        lex_next(cx);
+    } $else {
+        # the result of a function declared to give a reading reference ("-> &T", "-> &[T]") is a root too
+        $var: int64 fi <- fn_find(cx, tok_ptr(cx), tok_len(cx));
+        $if (fi < 0) { $ret false; }
+        lex_next(cx);
+        $if (!tok_is_op(cx, op1(40))) { $ret false; }
+        $var: ptr fr <- fn_rec(cx, fi);
+        t <- rd(fr, 16);
+        $if (t >= T_USER && ty_is_slice(cx, t) && ((rd(fr, FN_SHSLICES) >&s FN_RET_SHARED) & 1) != 0) { wr(w, OW_SLICE, 1); }
+        $else $if (!ty_is_shared_ref(cx, t)) { $ret false; }
+        own_skip_group(cx);
+    }
     $while (tok_is_op(cx, op1(46)) || tok_is_op(cx, op1(91))) {
         $if (rd(w, OW_HOPS) == 0 && rd(w, OW_SLICE) != 0) { wr(w, OW_SHARED, 1); }
         $if (t >= T_USER && ty_is_ref(cx, t)) {
@@ -331,7 +355,19 @@ $fn: own_walk(ptr cx, ptr w) -> bool {
             $var: int64 nl <- tok_len(cx);
             $var: int64 at <- rd(cx, L_START);
             lex_next(cx);
-            $if (tok_is_op(cx, op1(40))) { wr(w, OW_NAME, np as int64); wr(w, OW_NLEN, nl); wr(w, OW_AT, at); $break; }
+            $if (tok_is_op(cx, op1(40))) {
+                # a part of what a method declared to give a reading reference returns is read only as well
+                $var: int64 mi <- 0 - 1;
+                $if (t >= T_USER) { mi <- find_method(cx, t, np, nl); }
+                $if (mi >= 0 && ty_is_shared_ref(cx, rd(fn_rec(cx, mi), 16))) {
+                    $var: ptr back <- arena_alloc(cx, LEX_SAVE_BYTES);
+                    lex_save(cx, back);
+                    own_skip_group(cx);
+                    $if (tok_is_op(cx, op1(46)) || tok_is_op(cx, op1(91))) { t <- rd(fn_rec(cx, mi), 16); wr(w, OW_HOPS, rd(w, OW_HOPS) + 1); $continue; }
+                    lex_restore(cx, back);
+                }
+                wr(w, OW_NAME, np as int64); wr(w, OW_NLEN, nl); wr(w, OW_AT, at); $break;
+            }
             $var: int64 next <- T_ERR;
             $if (t >= T_USER && ty_is_struct(cx, t)) {
                 $var: int64 fi <- ty_field_find(cx, t, np, nl);

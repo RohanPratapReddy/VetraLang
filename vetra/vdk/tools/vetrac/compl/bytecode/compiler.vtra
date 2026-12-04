@@ -1320,6 +1320,8 @@ $const: int64 FN_SLW <- 304;
 # per function: parameters declared "&[T]" (reading only) and "&mut [T]", a bit per parameter; the slice types themselves do not differ
 $const: int64 FN_SHSLICES <- 280;
 $const: int64 FN_MUTSLICES <- 288;
+# bit of FN_SHSLICES (above every parameter): the result is declared "&[T]"
+$const: int64 FN_RET_SHARED <- 62;
 # what the last slice type written was: 0 by value, 1 "&[T]", 2 "&mut [T]"
 $const: int64 C_SLKIND <- 1376;
 $const: int64 MAX_PARAMS <- 24;
@@ -10169,7 +10171,17 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
     expect_op(cx, op1(41), ")");
     $var: int64 rty <- T_VOID;
     wr(cx, C_SAWLT, 0);
-    $if (accept_op(cx, op2(45, 62))) { rty <- parse_type(cx); }
+    wr(cx, C_SLKIND, 0);
+    $if (accept_op(cx, op2(45, 62))) {
+        $var: ptr rsv <- arena_alloc(cx, LEX_SAVE_BYTES);
+        lex_save(cx, rsv);
+        $var: bool amp <- tok_is_op(cx, op1(38));
+        lex_next(cx);
+        $var: bool slice <- amp && tok_is_op(cx, op1(91));
+        lex_restore(cx, rsv);
+        rty <- parse_type(cx);
+        $if (slice && rty != T_ERR && ty_is_slice(cx, rty)) { shsl <- shsl | (1 <&s FN_RET_SHARED); }
+    }
     $else $if (rd(cx, P_MTD) == 2 && rd(cx, P_LAMBDA) == 0 && impl_t >= 0) { rty <- impl_t; }
     elision_check(cx, rty, types, n, has_recv, at);
     $var: ptr ainfo <- arena_alloc(cx, 8);
