@@ -17,16 +17,17 @@ Items with new owner decisions come first.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | development tools: trust file patterns (owner, 2026-12-04) | `docs/platform/vdk` tool pages | `vdk/tools` | a trust file key line without name patterns is refused (VF-13); then the T list |
-| 2 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
-| 3 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 4 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 8 5971e1f74: `pipe`, `re`, numeric routes; rest of `math/core`, router, `calculus/grad`; `compression` and `security` wait) |
-| 5 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (f86a74786: block scalars fixed, document and property list dates); compressing Brotli, address translation, edge ingress |
-| 6 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (ninth round 44c7d7b63: directory protocol faults fixed, loopback pairs); removals behind the library in searches and watches |
-| 7 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (tenth pass 2df40f80e: VF-54, shallow clone accepted in library sources) |
-| 8 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (filter designs, 365baa39e); remaining signal library items |
-| 9 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (streaming, 842ba36c8); `current` link waits on `vndi` host calls; `.rpm`, `.pkg`, `.msi`, add-on installation |
-| 10 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (ninth pass 6d7eb4b20); `vcmd` unit tests wait for the owner; from development tools (b3a6c1b4c): rerun the matrix after the lint level and test changes, forward `--trust` for `pkg search` and `info`, and the new `vtest` options |
+| 1 | `mvc`: system operation toolkit (owner, 2026-12-04) | `docs/audit/syscall-common-operations.md` | `vlib/mvc`, `vdk/tools/vetrac/mvc` | helpers for the 74 jobs common to all kernels, replaceable by users; takes the next free slot |
+| 2 | development tools: trust file patterns (owner, 2026-12-04) | `docs/platform/vdk` tool pages | `vdk/tools` | a trust file key line without name patterns is refused (VF-13); then the T list |
+| 3 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
+| 4 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 5 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 8 5971e1f74: `pipe`, `re`, numeric routes; rest of `math/core`, router, `calculus/grad`; `compression` and `security` wait) |
+| 6 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (f86a74786: block scalars fixed, document and property list dates); compressing Brotli, address translation, edge ingress |
+| 7 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (ninth round 44c7d7b63: directory protocol faults fixed, loopback pairs); removals behind the library in searches and watches |
+| 8 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (tenth pass 2df40f80e: VF-54, shallow clone accepted in library sources) |
+| 9 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (filter designs, 365baa39e); remaining signal library items |
+| 10 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (streaming, 842ba36c8); `current` link waits on `vndi` host calls; `.rpm`, `.pkg`, `.msi`, add-on installation |
+| 11 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (ninth pass 6d7eb4b20); `vcmd` unit tests wait for the owner; from development tools (b3a6c1b4c): rerun the matrix after the lint level and test changes, forward `--trust` for `pkg search` and `info`, and the new `vtest` options |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -224,6 +225,15 @@ Done by the coordinating session: `syscall-common-operations.md` (74 jobs on all
 - The earlier `engines/{pipe,re}/parser.vtra` drafts are removed; the narrower `pipe` and `re` surface stays.
 - `_base/uda`: the imports of the math packages that do not exist are dropped (sent to the system libraries pass); the 203 rows from `docs/adv-math-calc` stay unsupplied.
 - Package trust: a key line without name patterns is to be refused (first in the queue).
+
+### `mvc`: system operation toolkit (owner, 2026-12-04)
+
+"start mvc agent do include and build basic functions for 74 syscalls generic as a kernel or os developer toolkit so that it will be convenient for users instead of coding them by them manually, and also allow them to update and modify these syscalls according to their use cases".
+
+- In `vetra/vdk/vre/vlib/mvc/`, under the toolkit scope rule (types, structures, functions and helpers; no software). One function for each of the 74 neutral names of `syscall-common-operations.md`.
+- Users can replace or change any operation for their own use without editing the shipped files: a replaceable operation table (or the form `mvc` supports), with the default call numbers and argument layouts visible and overridable.
+- Backends: Linux first and tested on this host; other kernels from the lists in `/root/projects/.docs/` as far as numbers and argument forms are known, marked as never run. Windows service numbers change between builds: no fixed numbers presented as stable. Where a job has no safe default, the operation answers "not supported".
+- Testing on this host never really restarts the machine, sets the clock, adds paging space, changes system or credential settings or traces the kernel: those are tested against an imitation backend. Only own processes and own scratch files.
 
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
