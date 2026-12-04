@@ -2,7 +2,7 @@ $lang: 6;
 # lifetime.vtra : bytes that are copied only when changed, and actions owed when something is given up.
 #   CowBytes_borrow(&CowBytes c, &[uint8] source)              reads the source until the first change
 #   CowBytes_view(&CowBytes c) -> &[uint8], CowBytes_is_owned(&CowBytes c) -> bool
-#   CowBytes_to_mut(&CowBytes c, &&uint8 out) -> int64         copies into a heap block on the first call; *out is the writable bytes
+#   CowBytes_to_mut(&CowBytes c, & &uint8 out) -> int64        copies into a heap block on the first call; *out is the writable bytes
 #   CowBytes_release(&CowBytes c) -> int64
 #   Finalizers_init(&Finalizers f), Finalizers_register(&Finalizers f, uint64 owner, $fn(uint64) -> int64 action, uint64 arg, &uint64 id) -> int64,
 #   Finalizers_cancel(&Finalizers f, uint64 id) -> bool, Finalizers_release(&Finalizers f, uint64 owner) -> uint64       runs the actions of one owner, newest first
@@ -10,21 +10,21 @@ $lang: 6;
 # Nothing here watches memory: the program says when an owner is given up.
 $import: ./errors;
 $import: ./heap;
+$import: ./composition/support;
 
 $struct:CowBytes { &uint8 data; uint64 len; uint64 owned; }
 
-$fn:"CowBytes_borrow"(&CowBytes c, &[uint8] source) { c.data <- source.ptr as &uint8; c.len <- source.len; c.owned <- 0; $ret; }
+$fn:"CowBytes_borrow"(&CowBytes c, &[uint8] source) { c.data <- memi_ref(source.ptr as uint64); c.len <- source.len; c.owned <- 0; $ret; }
 $fn:"CowBytes_view"(&CowBytes c) -> &[uint8] { $ret $slice(c.data as ptr, c.len); }
 $fn:"CowBytes_is_owned"(&CowBytes c) -> bool { $ret c.owned == 1; }
 
-$fn:"CowBytes_to_mut"(&CowBytes c, &&uint8 out) -> int64 {
-    $var: &uint8 copy <- 0;
+$fn:"CowBytes_to_mut"(&CowBytes c, & &uint8 out) -> int64 {
+    $var: &uint8 copy <- memi_null();
     $var: int64 st <- 0;
-    $var: uint64 i <- 0;
     $if (c.owned == 0) {
         st <- heap_allocate(c.len, &copy);
         $if (st != MEM_OK) { $ret st; }
-        $while (i < c.len) { *(copy + i) <- *(c.data + i); i += 1; }
+        memi_copy(copy, c.data, c.len);
         c.data <- copy; c.owned <- 1;
     }
     *out <- c.data;
@@ -34,7 +34,7 @@ $fn:"CowBytes_to_mut"(&CowBytes c, &&uint8 out) -> int64 {
 $fn:"CowBytes_release"(&CowBytes c) -> int64 {
     $var: int64 st <- MEM_OK;
     $if (c.owned == 1 && c.len > 0) { st <- heap_free(c.data); }
-    c.owned <- 0; c.len <- 0; c.data <- 0;
+    c.owned <- 0; c.len <- 0; c.data <- memi_null();
     $ret st;
 }
 

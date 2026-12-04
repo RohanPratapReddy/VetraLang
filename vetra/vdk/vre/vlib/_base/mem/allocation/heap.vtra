@@ -1,9 +1,9 @@
 $lang: 6;
 # heap.vtra : the general purpose heap of a process: a two level segregated fit allocator behind one lock, growing by mapping further regions.
-#   heap_allocate(uint64 size, &&uint8 out) -> int64                      16 byte aligned
-#   heap_allocate_aligned(uint64 size, uint64 align, &&uint8 out) -> int64     align a power of two
-#   heap_allocate_zeroed(uint64 size, &&uint8 out) -> int64
-#   heap_reallocate(&uint8 block, uint64 size, &&uint8 out) -> int64      on failure the old block stays valid
+#   heap_allocate(uint64 size, & &uint8 out) -> int64                     16 byte aligned
+#   heap_allocate_aligned(uint64 size, uint64 align, & &uint8 out) -> int64    align a power of two
+#   heap_allocate_zeroed(uint64 size, & &uint8 out) -> int64
+#   heap_reallocate(&uint8 block, uint64 size, & &uint8 out) -> int64     on failure the old block stays valid
 #   heap_free(&uint8 block) -> int64                                      MEM_E_FOREIGN for a pointer the heap does not hold
 #   heap_usable_size(&uint8 block) -> uint64
 #   Tracing: heap_trace_start(), heap_trace_stop(), heap_trace_read(&HeapTrace t)     counts and bytes of the calls made while tracing
@@ -34,11 +34,11 @@ $fn:"heap_prepare"() -> int64 {
 
 $fn:"heap_grow"(uint64 need) -> bool {
     $var: uint64 bytes <- HEAP_REGION;
-    $var: &uint8 region <- 0;
+    $var: &uint8 region <- memi_null();
     $if (need > 0x10000000000) { $ret false; }
     $if (need + 65536 > bytes) { bytes <- ((need + 65536 + 4095) // 4096) * 4096; }
     region <- memi_map(bytes);
-    $if (region == 0) { $ret false; }
+    $if (memi_is_null(region)) { $ret false; }
     $ret TlsfAllocator_add_pool(&heap_state, region, bytes) == MEM_OK;
 }
 
@@ -59,7 +59,7 @@ $fn:"heap_note_free"(uint64 bytes) {
     $ret;
 }
 
-$fn:"heap_allocate_aligned"(uint64 size, uint64 align, &&uint8 out) -> int64 {
+$fn:"heap_allocate_aligned"(uint64 size, uint64 align, & &uint8 out) -> int64 {
     $var: int64 st <- 0;
     $var: uint64 a <- align;
     $if (a < 16) { a <- 16; }
@@ -77,17 +77,16 @@ $fn:"heap_allocate_aligned"(uint64 size, uint64 align, &&uint8 out) -> int64 {
     $ret st;
 }
 
-$fn:"heap_allocate"(uint64 size, &&uint8 out) -> int64 { $ret heap_allocate_aligned(size, 16, out); }
+$fn:"heap_allocate"(uint64 size, & &uint8 out) -> int64 { $ret heap_allocate_aligned(size, 16, out); }
 
-$fn:"heap_allocate_zeroed"(uint64 size, &&uint8 out) -> int64 {
+$fn:"heap_allocate_zeroed"(uint64 size, & &uint8 out) -> int64 {
     $var: int64 st <- heap_allocate_aligned(size, 16, out);
-    $var: uint64 i <- 0;
     $if (st != MEM_OK) { $ret st; }
-    $while (i < size) { *(*out + i) <- 0; i += 1; }
+    $if (size != 0) { memi_zero(*out, size); }
     $ret MEM_OK;
 }
 
-$fn:"heap_reallocate"(&uint8 block, uint64 size, &&uint8 out) -> int64 {
+$fn:"heap_reallocate"(&uint8 block, uint64 size, & &uint8 out) -> int64 {
     $var: int64 st <- 0;
     $var: uint64 before <- 0;
     Mutex_lock(&heap_lock);
