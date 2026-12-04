@@ -1,0 +1,180 @@
+$lang: 6;
+# status: 0
+# toolkit connection states of TCP and the retransmission timer: two records exchange the numbers their steps ask for, opening, data,
+# closing from both sides, simultaneous opening, resets, challenges and the time wait. Numbers only; nothing is sent anywhere.
+$import: user;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/network/segments;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/network/connections;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/network/retransmission;
+
+$var: int32 wrong;
+$fn: expect(bool holds, int32 number) -> void { $if (!holds && wrong == 0) { wrong <- number; } }
+
+# hands the segment one step asked for, with length data bytes, to the other record
+$fn: deliver(&mut Connection to, &ConnectionStep from, uint64 length, uint64 now, &mut ConnectionStep answer) -> void {
+    connection_receive(to, from.sequence, from.acknowledgement, from.send, 1000, length, now, answer);
+}
+
+$fn: open_both(&mut Connection a, &mut Connection b) -> void {
+    $var: ConnectionStep one;
+    $var: ConnectionStep two;
+    $var: ConnectionStep three;
+    $var: ConnectionStep four;
+    expect(connection_start(&mut *a, 4096, 100) && connection_start(&mut *b, 4096, 100) && connection_listen(&mut *b, 9000), 1);
+    expect(connection_open(&mut *a, 0xFFFFFFF0, &mut one) && one.send == SEGMENT_SYNCHRONIZE, 2);
+    deliver(&mut *b, &one, 0, 1, &mut two);
+    expect(b.state == CONNECTION_SYNCHRONIZE_RECEIVED && two.send == (SEGMENT_SYNCHRONIZE | SEGMENT_ACKNOWLEDGE) && two.acknowledgement == 0xFFFFFFF1, 3);
+    deliver(&mut *a, &two, 0, 2, &mut three);
+    expect(a.state == CONNECTION_ESTABLISHED && (three.events & CONNECTION_OPENED) != 0 && three.send == SEGMENT_ACKNOWLEDGE && three.acknowledgement == 9001, 4);
+    deliver(&mut *b, &three, 0, 3, &mut four);
+    expect(b.state == CONNECTION_ESTABLISHED && (four.events & CONNECTION_OPENED) != 0 && four.send == 0, 5);
+}
+
+$fn: data_and_closing() -> void {
+    $var: Connection a;
+    $var: Connection b;
+    open_both(&mut a, &mut b);
+    $var: ConnectionStep sent;
+    $var: ConnectionStep got;
+    $var: ConnectionStep back;
+    # data across the wrap of the sequence numbers
+    expect(connection_may_send(&a) == 1000 && connection_send(&mut a, 40, &mut sent) && a.send_next == 25 && !connection_send(&mut a, 961, &mut back), 10);
+    deliver(&mut b, &sent, 40, 4, &mut got);
+    expect(got.count == 40 && got.skip == 0 && got.send == SEGMENT_ACKNOWLEDGE && got.acknowledgement == 25, 11);
+    # the same again: had already
+    deliver(&mut b, &sent, 40, 5, &mut back);
+    expect(back.count == 0 && back.send == SEGMENT_ACKNOWLEDGE && b.receive_next == 25, 12);
+    # half old, half new
+    connection_receive(&mut b, 5, 9001, SEGMENT_ACKNOWLEDGE, 1000, 40, 5, &mut back);
+    expect(back.skip == 20 && back.count == 20 && b.receive_next == 45, 13);
+    # beyond what is expected: dropped and acknowledged
+    connection_receive(&mut b, 100, 9001, SEGMENT_ACKNOWLEDGE, 1000, 10, 5, &mut back);
+    expect(back.count == 0 && back.send == SEGMENT_ACKNOWLEDGE && back.acknowledgement == 45, 14);
+    a.send_next <- 45;
+    deliver(&mut a, &got, 0, 6, &mut back);
+    expect(a.unacknowledged == 25 && (back.events & CONNECTION_ACKNOWLEDGED) != 0 && back.send == 0, 15);
+    connection_receive(&mut a, 9001, 45, SEGMENT_ACKNOWLEDGE, 1000, 0, 6, &mut back);
+    # an acknowledgement of what was never sent
+    connection_receive(&mut a, 9001, 500, SEGMENT_ACKNOWLEDGE, 1000, 0, 6, &mut back);
+    expect(a.unacknowledged == 45 && back.send == SEGMENT_ACKNOWLEDGE, 16);
+
+    $var: ConnectionStep finish;
+    expect(connection_close(&mut a, &mut finish) && a.state == CONNECTION_FINISH_WAIT_FIRST && finish.send == (SEGMENT_FINISH | SEGMENT_ACKNOWLEDGE) && !connection_close(&mut a, &mut back), 17);
+    deliver(&mut b, &finish, 0, 7, &mut got);
+    expect(b.state == CONNECTION_CLOSE_WAIT && (got.events & CONNECTION_PEER_FINISHED) != 0 && got.acknowledgement == 46, 18);
+    deliver(&mut a, &got, 0, 8, &mut back);
+    expect(a.state == CONNECTION_FINISH_WAIT_SECOND, 19);
+    $var: ConnectionStep last;
+    expect(connection_close(&mut b, &mut last) && b.state == CONNECTION_LAST_ACKNOWLEDGE, 20);
+    deliver(&mut a, &last, 0, 9, &mut back);
+    expect(a.state == CONNECTION_TIME_WAIT && a.deadline == 109 && back.send == SEGMENT_ACKNOWLEDGE, 21);
+    deliver(&mut b, &back, 0, 10, &mut got);
+    expect(b.state == CONNECTION_CLOSED && (got.events & CONNECTION_ENDED) != 0, 22);
+    # the finish once more restarts the wait
+    deliver(&mut a, &last, 0, 50, &mut back);
+    expect(a.deadline == 150 && back.send == SEGMENT_ACKNOWLEDGE && connection_tick(&mut a, 149) == 0 && connection_tick(&mut a, 150) == CONNECTION_ENDED && a.state == CONNECTION_CLOSED, 23);
+}
+
+$fn: both_at_once() -> void {
+    $var: Connection a;
+    $var: Connection b;
+    $var: ConnectionStep one;
+    $var: ConnectionStep two;
+    $var: ConnectionStep three;
+    $var: ConnectionStep four;
+    $var: ConnectionStep five;
+    connection_start(&mut a, 100, 10);
+    connection_start(&mut b, 100, 10);
+    connection_open(&mut a, 10, &mut one);
+    connection_open(&mut b, 20, &mut two);
+    deliver(&mut a, &two, 0, 1, &mut three);
+    deliver(&mut b, &one, 0, 1, &mut four);
+    expect(a.state == CONNECTION_SYNCHRONIZE_RECEIVED && b.state == CONNECTION_SYNCHRONIZE_RECEIVED, 30);
+    connection_receive(&mut a, 21, 11, SEGMENT_ACKNOWLEDGE, 100, 0, 2, &mut five);
+    connection_receive(&mut b, 11, 21, SEGMENT_ACKNOWLEDGE, 100, 0, 2, &mut five);
+    expect(a.state == CONNECTION_ESTABLISHED && b.state == CONNECTION_ESTABLISHED, 31);
+    # both close at once
+    connection_close(&mut a, &mut one);
+    connection_close(&mut b, &mut two);
+    deliver(&mut a, &two, 0, 3, &mut three);
+    deliver(&mut b, &one, 0, 3, &mut four);
+    expect(a.state == CONNECTION_CLOSING && b.state == CONNECTION_CLOSING, 32);
+    deliver(&mut a, &four, 0, 4, &mut five);
+    deliver(&mut b, &three, 0, 4, &mut five);
+    expect(a.state == CONNECTION_TIME_WAIT && b.state == CONNECTION_TIME_WAIT, 33);
+}
+
+$fn: resets() -> void {
+    $var: Connection a;
+    $var: Connection b;
+    $var: ConnectionStep s;
+    $var: ConnectionStep t;
+    open_both(&mut a, &mut b);
+    # inside the window but not exact: a challenge; outside: nothing
+    $var: uint32 next <- b.receive_next;
+    connection_receive(&mut b, next +% 5, 0, SEGMENT_RESET, 0, 0, 5, &mut s);
+    expect(b.state == CONNECTION_ESTABLISHED && s.send == SEGMENT_ACKNOWLEDGE, 40);
+    connection_receive(&mut b, next -% 5000, 0, SEGMENT_RESET, 0, 0, 5, &mut s);
+    expect(b.state == CONNECTION_ESTABLISHED && s.send == 0, 41);
+    connection_receive(&mut b, next, 0, SEGMENT_SYNCHRONIZE, 0, 0, 5, &mut s);
+    expect(b.state == CONNECTION_ESTABLISHED && s.send == SEGMENT_ACKNOWLEDGE, 42);
+    connection_receive(&mut b, next, 0, SEGMENT_RESET, 0, 0, 5, &mut s);
+    expect(b.state == CONNECTION_CLOSED && s.events == (CONNECTION_WAS_RESET | CONNECTION_ENDED), 43);
+    # a closed record answers with a reset, which ends the other
+    connection_receive(&mut b, a.send_next, a.receive_next, SEGMENT_ACKNOWLEDGE, 100, 0, 6, &mut s);
+    expect(s.send == SEGMENT_RESET && s.sequence == a.receive_next, 44);
+    deliver(&mut a, &s, 0, 6, &mut t);
+    expect(a.state == CONNECTION_CLOSED, 45);
+    # refusing an opening
+    connection_start(&mut a, 100, 10);
+    connection_start(&mut b, 100, 10);
+    connection_open(&mut a, 77, &mut s);
+    deliver(&mut b, &s, 0, 7, &mut t);
+    expect(t.send == (SEGMENT_RESET | SEGMENT_ACKNOWLEDGE) && t.acknowledgement == 78, 46);
+    deliver(&mut a, &t, 0, 7, &mut s);
+    expect(a.state == CONNECTION_CLOSED && s.events == (CONNECTION_REFUSED | CONNECTION_ENDED), 47);
+    # a wrong acknowledgement while opening
+    connection_open(&mut a, 500, &mut s);
+    connection_receive(&mut a, 1, 400, SEGMENT_SYNCHRONIZE | SEGMENT_ACKNOWLEDGE, 100, 0, 8, &mut t);
+    expect(a.state == CONNECTION_SYNCHRONIZE_SENT && t.send == SEGMENT_RESET && t.sequence == 400, 48);
+    connection_abort(&mut a, &mut t);
+    expect(a.state == CONNECTION_CLOSED && t.send == 0, 49);
+    # a reset sends a passive opening back to listening
+    connection_start(&mut b, 100, 10);
+    connection_listen(&mut b, 3);
+    connection_receive(&mut b, 1000, 0, SEGMENT_SYNCHRONIZE, 100, 0, 9, &mut t);
+    connection_receive(&mut b, 1001, 0, SEGMENT_RESET, 0, 0, 9, &mut t);
+    expect(b.state == CONNECTION_LISTEN, 50);
+}
+
+$fn: timer() -> void {
+    $var: RetransmitTimer t;
+    retransmit_start(&mut t, 1000);
+    expect(t.wait == 1000000, 60);
+    retransmit_sample(&mut t, 2000000);
+    expect(t.smoothed == 2000000 && t.variation == 1000000 && t.wait == 6000000, 61);
+    retransmit_sample(&mut t, 1000000);
+    expect(t.smoothed == 1875000 && t.variation == 1000000 && t.wait == 5875000, 62);
+    retransmit_start(&mut t, 1000);
+    retransmit_sample(&mut t, 10);
+    expect(t.wait == RETRANSMIT_LEAST, 63);
+    retransmit_sent(&mut t, 100);
+    retransmit_sent(&mut t, 500);
+    expect(t.due == 1000100 && !retransmit_expired(&mut t, 1000099) && retransmit_expired(&mut t, 1000100) && t.wait == 2000000 && t.tries == 1, 64);
+    $var: uint64 i <- 0;
+    $while (i < 10) { $var: uint64 due <- t.due; retransmit_expired(&mut t, due); i += 1; }
+    expect(t.wait == RETRANSMIT_MOST, 65);
+    retransmit_acknowledged(&mut t, 5, false);
+    expect(!retransmit_expired(&mut t, 0xFFFFFFFFFFFF) && t.tries == 0, 66);
+    retransmit_start(&mut t, 1000);
+    retransmit_opened(&mut t, true);
+    expect(t.wait == RETRANSMIT_AFTER_OPENING, 67);
+}
+
+$fn: main() -> int32 {
+    data_and_closing();
+    both_at_once();
+    resets();
+    timer();
+    $ret wrong;
+}

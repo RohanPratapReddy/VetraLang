@@ -1,0 +1,321 @@
+$lang: 6;
+# mvc toolkit, network: the states of one TCP connection and what an arriving segment does to them (RFC 9293 section 3.10, with the checks
+# of RFC 5961 on resets, synchronize flags and acknowledgements), over a record of the caller. Only numbers are handled: the program keeps
+# the bytes, sends the segments a call asks for, chooses the initial sequence number, scales windows and guards the record. Data is taken in
+# order only: a segment that starts beyond what is expected is acknowledged and dropped. The window the record offers stays what the program
+# last set. Urgent data, security compartments, selective acknowledgement, congestion control and the persist and keep alive timers are not
+# here. Times are numbers of one clock of the program. Plain logic for every profile.
+$import: segments;
+
+$const: uint64 CONNECTION_CLOSED <- 0;
+$const: uint64 CONNECTION_LISTEN <- 1;
+$const: uint64 CONNECTION_SYNCHRONIZE_SENT <- 2;
+$const: uint64 CONNECTION_SYNCHRONIZE_RECEIVED <- 3;
+$const: uint64 CONNECTION_ESTABLISHED <- 4;
+$const: uint64 CONNECTION_FINISH_WAIT_FIRST <- 5;
+$const: uint64 CONNECTION_FINISH_WAIT_SECOND <- 6;
+$const: uint64 CONNECTION_CLOSE_WAIT <- 7;
+$const: uint64 CONNECTION_CLOSING <- 8;
+$const: uint64 CONNECTION_LAST_ACKNOWLEDGE <- 9;
+$const: uint64 CONNECTION_TIME_WAIT <- 10;
+
+# what happened, as bits
+$const: uint64 CONNECTION_OPENED <- 1;
+$const: uint64 CONNECTION_WAS_RESET <- 2;
+$const: uint64 CONNECTION_REFUSED <- 4;
+$const: uint64 CONNECTION_PEER_FINISHED <- 8;
+$const: uint64 CONNECTION_ENDED <- 16;
+$const: uint64 CONNECTION_ACKNOWLEDGED <- 32;
+
+$struct: Connection {
+    uint64 state;
+    uint32 initial_send;
+    uint32 initial_receive;
+    # the oldest number not yet acknowledged, and the next to be sent
+    uint32 unacknowledged;
+    uint32 send_next;
+    uint64 send_window;
+    uint64 largest_window;
+    uint32 window_sequence;
+    uint32 window_acknowledgement;
+    uint32 receive_next;
+    uint64 receive_window;
+    bool passive;
+    bool finish_sent;
+    uint64 linger;
+    uint64 deadline;
+}
+# what the program has to do after a call. send holds the flags of a segment to send, 0 for none, with sequence and acknowledgement. count
+# bytes of the arriving data from offset skip on are the next bytes of the stream
+$struct: ConnectionStep { uint64 send; uint32 sequence; uint32 acknowledgement; uint64 skip; uint64 count; uint64 events; }
+
+$fn: connection_step_clear(&mut ConnectionStep s) -> void {
+    s.send <- 0;
+    s.sequence <- 0;
+    s.acknowledgement <- 0;
+    s.skip <- 0;
+    s.count <- 0;
+    s.events <- 0;
+}
+$fn: connection_ask(&mut ConnectionStep s, uint64 flags, uint32 sequence, uint32 acknowledgement) -> void {
+    s.send <- flags;
+    s.sequence <- sequence;
+    s.acknowledgement <- acknowledgement;
+}
+$fn: connection_acknowledge(&Connection c, &mut ConnectionStep s) -> void { connection_ask(s, SEGMENT_ACKNOWLEDGE, c.send_next, c.receive_next); }
+$fn: connection_synchronized(uint64 state) -> bool { $ret state >= CONNECTION_ESTABLISHED && state <= CONNECTION_TIME_WAIT; }
+
+# a closed record. receive_window is what is offered (at most 2^30), linger how long the time wait state lasts (twice the longest life of
+# a segment, in the program's clock)
+$fn: connection_start(&mut Connection c, uint64 receive_window, uint64 linger) -> bool {
+    c.state <- CONNECTION_CLOSED;
+    c.initial_send <- 0;
+    c.initial_receive <- 0;
+    c.unacknowledged <- 0;
+    c.send_next <- 0;
+    c.send_window <- 0;
+    c.largest_window <- 0;
+    c.window_sequence <- 0;
+    c.window_acknowledgement <- 0;
+    c.receive_next <- 0;
+    c.receive_window <- 0;
+    c.passive <- false;
+    c.finish_sent <- false;
+    c.linger <- linger;
+    c.deadline <- 0;
+    $if (receive_window > 0x40000000) { $ret false; }
+    c.receive_window <- receive_window;
+    $ret true;
+}
+# waits for a peer; initial is the sequence number the answer will begin with
+$fn: connection_listen(&mut Connection c, uint32 initial) -> bool {
+    $if (c.state != CONNECTION_CLOSED) { $ret false; }
+    c.state <- CONNECTION_LISTEN;
+    c.passive <- true;
+    c.finish_sent <- false;
+    c.initial_send <- initial;
+    $ret true;
+}
+$fn: connection_open(&mut Connection c, uint32 initial, &mut ConnectionStep s) -> bool {
+    connection_step_clear(&mut *s);
+    $if (c.state != CONNECTION_CLOSED) { $ret false; }
+    c.state <- CONNECTION_SYNCHRONIZE_SENT;
+    c.passive <- false;
+    c.finish_sent <- false;
+    c.initial_send <- initial;
+    c.unacknowledged <- initial;
+    c.send_next <- initial +% 1;
+    connection_ask(s, SEGMENT_SYNCHRONIZE, initial, 0);
+    $ret true;
+}
+# how many new bytes may be sent now
+$fn: connection_may_send(&Connection c) -> uint64 {
+    $if (c.finish_sent || (c.state != CONNECTION_ESTABLISHED && c.state != CONNECTION_CLOSE_WAIT)) { $ret 0; }
+    $var: uint64 flying <- (c.send_next -% c.unacknowledged) as uint64;
+    $if (flying >= c.send_window) { $ret 0; }
+    $ret c.send_window - flying;
+}
+# records that count new bytes are being sent and asks for their segment; false when the window does not allow them
+$fn: connection_send(&mut Connection c, uint64 count, &mut ConnectionStep s) -> bool {
+    connection_step_clear(&mut *s);
+    $if (count == 0 || count > connection_may_send(&*c)) { $ret false; }
+    connection_ask(s, SEGMENT_ACKNOWLEDGE, c.send_next, c.receive_next);
+    c.send_next <- c.send_next +% (count as uint32);
+    $ret true;
+}
+# the program has no more to send. Every byte it wants delivered has to be recorded with connection_send before. False when the connection
+# is not there or already closing
+$fn: connection_close(&mut Connection c, &mut ConnectionStep s) -> bool {
+    connection_step_clear(&mut *s);
+    $if (c.state == CONNECTION_LISTEN || c.state == CONNECTION_SYNCHRONIZE_SENT) {
+        c.state <- CONNECTION_CLOSED;
+        s.events <- CONNECTION_ENDED;
+        $ret true;
+    }
+    $if (c.finish_sent || (c.state != CONNECTION_SYNCHRONIZE_RECEIVED && c.state != CONNECTION_ESTABLISHED && c.state != CONNECTION_CLOSE_WAIT)) { $ret false; }
+    connection_ask(s, SEGMENT_FINISH | SEGMENT_ACKNOWLEDGE, c.send_next, c.receive_next);
+    c.send_next <- c.send_next +% 1;
+    c.finish_sent <- true;
+    $if (c.state == CONNECTION_CLOSE_WAIT) { c.state <- CONNECTION_LAST_ACKNOWLEDGE; }
+    $else { c.state <- CONNECTION_FINISH_WAIT_FIRST; }
+    $ret true;
+}
+# gives the connection up at once, asking for a reset where the peer holds a connection
+$fn: connection_abort(&mut Connection c, &mut ConnectionStep s) -> void {
+    connection_step_clear(&mut *s);
+    $if (c.state == CONNECTION_SYNCHRONIZE_RECEIVED || c.state == CONNECTION_ESTABLISHED || c.state == CONNECTION_FINISH_WAIT_FIRST || c.state == CONNECTION_FINISH_WAIT_SECOND || c.state == CONNECTION_CLOSE_WAIT) {
+        connection_ask(s, SEGMENT_RESET, c.send_next, 0);
+    }
+    c.state <- CONNECTION_CLOSED;
+    s.events <- CONNECTION_ENDED;
+}
+# ends the time wait state when its time has come
+$fn: connection_tick(&mut Connection c, uint64 now) -> uint64 {
+    $if (c.state != CONNECTION_TIME_WAIT || now < c.deadline) { $ret 0; }
+    c.state <- CONNECTION_CLOSED;
+    $ret CONNECTION_ENDED;
+}
+# the reset that answers a segment for which there is no connection; nothing is asked for a segment that is itself a reset
+$fn: connection_refuse(uint32 sequence, uint32 acknowledgement, uint64 flags, uint64 length, &mut ConnectionStep s) -> void {
+    connection_step_clear(&mut *s);
+    $if ((flags & SEGMENT_RESET) != 0) { $ret; }
+    $if ((flags & SEGMENT_ACKNOWLEDGE) != 0) { connection_ask(s, SEGMENT_RESET, acknowledgement, 0); $ret; }
+    $var: uint64 numbers <- length;
+    $if ((flags & SEGMENT_SYNCHRONIZE) != 0) { numbers += 1; }
+    $if ((flags & SEGMENT_FINISH) != 0) { numbers += 1; }
+    connection_ask(s, SEGMENT_RESET | SEGMENT_ACKNOWLEDGE, 0, sequence +% (numbers as uint32));
+}
+
+$fn: connection_take_window(&mut Connection c, uint32 sequence, uint32 acknowledgement, uint64 window) -> void {
+    c.send_window <- window;
+    c.window_sequence <- sequence;
+    c.window_acknowledgement <- acknowledgement;
+    $if (window > c.largest_window) { c.largest_window <- window; }
+}
+$fn: connection_peer_begins(&mut Connection c, uint32 sequence) -> void {
+    c.initial_receive <- sequence;
+    c.receive_next <- sequence +% 1;
+}
+$fn: connection_in_listen(&mut Connection c, uint32 sequence, uint32 acknowledgement, uint64 flags, uint64 window, &mut ConnectionStep s) -> void {
+    $if ((flags & SEGMENT_RESET) != 0) { $ret; }
+    $if ((flags & SEGMENT_ACKNOWLEDGE) != 0) { connection_ask(s, SEGMENT_RESET, acknowledgement, 0); $ret; }
+    $if ((flags & SEGMENT_SYNCHRONIZE) == 0) { $ret; }
+    connection_peer_begins(&mut *c, sequence);
+    c.unacknowledged <- c.initial_send;
+    c.send_next <- c.initial_send +% 1;
+    c.largest_window <- 0;
+    $var: uint32 own <- c.initial_send;
+    connection_take_window(&mut *c, sequence, own, window);
+    c.state <- CONNECTION_SYNCHRONIZE_RECEIVED;
+    connection_ask(s, SEGMENT_SYNCHRONIZE | SEGMENT_ACKNOWLEDGE, c.initial_send, c.receive_next);
+}
+$fn: connection_in_synchronize_sent(&mut Connection c, uint32 sequence, uint32 acknowledgement, uint64 flags, uint64 window, &mut ConnectionStep s) -> void {
+    $var: bool acknowledges <- (flags & SEGMENT_ACKNOWLEDGE) != 0;
+    $if (acknowledges && !sequence_within(acknowledgement, c.initial_send +% 1, (c.send_next -% c.initial_send) as uint64)) {
+        $if ((flags & SEGMENT_RESET) == 0) { connection_ask(s, SEGMENT_RESET, acknowledgement, 0); }
+        $ret;
+    }
+    $if ((flags & SEGMENT_RESET) != 0) {
+        $if (acknowledges) { c.state <- CONNECTION_CLOSED; s.events <- CONNECTION_REFUSED | CONNECTION_ENDED; }
+        $ret;
+    }
+    $if ((flags & SEGMENT_SYNCHRONIZE) == 0) { $ret; }
+    connection_peer_begins(&mut *c, sequence);
+    c.largest_window <- 0;
+    $if (acknowledges) {
+        c.unacknowledged <- acknowledgement;
+        connection_take_window(&mut *c, sequence, acknowledgement, window);
+        c.state <- CONNECTION_ESTABLISHED;
+        s.events <- CONNECTION_OPENED;
+        connection_acknowledge(&*c, &mut *s);
+        $ret;
+    }
+    # both sides opened at once
+    $var: uint32 own <- c.initial_send;
+    connection_take_window(&mut *c, sequence, own, window);
+    c.state <- CONNECTION_SYNCHRONIZE_RECEIVED;
+    connection_ask(s, SEGMENT_SYNCHRONIZE | SEGMENT_ACKNOWLEDGE, c.initial_send, c.receive_next);
+}
+$fn: connection_wait_out(&mut Connection c, uint64 now) -> void {
+    c.state <- CONNECTION_TIME_WAIT;
+    c.deadline <- 0xFFFFFFFFFFFFFFFF;
+    $if (c.linger < 0xFFFFFFFFFFFFFFFF - now) { c.deadline <- now + c.linger; }
+}
+# the acknowledgement of a segment in a synchronized state. False when the segment is to be dropped
+$fn: connection_in_acknowledgement(&mut Connection c, uint32 sequence, uint32 acknowledgement, uint64 window, uint64 now, &mut ConnectionStep s) -> bool {
+    $var: uint32 oldest <- c.unacknowledged -% (c.largest_window as uint32);
+    $if (!sequence_within(acknowledgement, oldest, ((c.send_next -% oldest) as uint64) + 1)) { connection_acknowledge(&*c, &mut *s); $ret false; }
+    $var: bool fresh <- sequence_within(acknowledgement, c.unacknowledged +% 1, (c.send_next -% c.unacknowledged) as uint64);
+    $if (c.state == CONNECTION_SYNCHRONIZE_RECEIVED) {
+        $if (!fresh) { connection_ask(s, SEGMENT_RESET, acknowledgement, 0); $ret false; }
+        c.state <- CONNECTION_ESTABLISHED;
+        s.events <- s.events | CONNECTION_OPENED;
+        connection_take_window(&mut *c, sequence, acknowledgement, window);
+    }
+    $if (fresh) {
+        c.unacknowledged <- acknowledgement;
+        s.events <- s.events | CONNECTION_ACKNOWLEDGED;
+    }
+    $if (acknowledgement == c.unacknowledged) {
+        $if (sequence_before(c.window_sequence, sequence) || (c.window_sequence == sequence && !sequence_before(acknowledgement, c.window_acknowledgement))) {
+            connection_take_window(&mut *c, sequence, acknowledgement, window);
+        }
+    }
+    # a finish is the last number sent, so it is acknowledged when everything is
+    $var: bool done <- c.finish_sent && c.unacknowledged == c.send_next;
+    $if (c.state == CONNECTION_FINISH_WAIT_FIRST && done) { c.state <- CONNECTION_FINISH_WAIT_SECOND; }
+    $else $if (c.state == CONNECTION_CLOSING) {
+        $if (!done) { $ret false; }
+        connection_wait_out(&mut *c, now);
+    } $else $if (c.state == CONNECTION_LAST_ACKNOWLEDGE && done) {
+        c.state <- CONNECTION_CLOSED;
+        s.events <- s.events | CONNECTION_ENDED;
+        $ret false;
+    }
+    $ret true;
+}
+# the data and finish of a segment that is in the window and carries an acceptable acknowledgement
+$fn: connection_in_text(&mut Connection c, uint32 sequence, uint64 flags, uint64 length, uint64 now, &mut ConnectionStep s) -> void {
+    $var: bool finish <- (flags & SEGMENT_FINISH) != 0;
+    $if (length == 0 && !finish) { $ret; }
+    # what lies before the expected number was had already
+    $var: uint64 old <- 0;
+    $if (sequence != c.receive_next) {
+        $if (!sequence_before(sequence, c.receive_next)) { connection_acknowledge(&*c, &mut *s); $ret; }
+        old <- (c.receive_next -% sequence) as uint64;
+        $if (old > length) { connection_acknowledge(&*c, &mut *s); $ret; }
+    }
+    $var: uint64 fresh <- length - old;
+    $if (fresh > c.receive_window) { fresh <- c.receive_window; finish <- false; }
+    $var: bool reading <- c.state == CONNECTION_ESTABLISHED || c.state == CONNECTION_FINISH_WAIT_FIRST || c.state == CONNECTION_FINISH_WAIT_SECOND;
+    $if (!reading) { connection_acknowledge(&*c, &mut *s); $ret; }
+    s.skip <- old;
+    s.count <- fresh;
+    c.receive_next <- c.receive_next +% (fresh as uint32);
+    $if (finish) {
+        c.receive_next <- c.receive_next +% 1;
+        s.events <- s.events | CONNECTION_PEER_FINISHED;
+        $if (c.state == CONNECTION_ESTABLISHED) { c.state <- CONNECTION_CLOSE_WAIT; }
+        $else $if (c.state == CONNECTION_FINISH_WAIT_FIRST) { c.state <- CONNECTION_CLOSING; }
+        $else { connection_wait_out(&mut *c, now); }
+    }
+    connection_acknowledge(&*c, &mut *s);
+}
+# a segment for this connection that segment_read answered good for. window is the one of the segment, already scaled; length counts its
+# data bytes
+$fn: connection_receive(&mut Connection c, uint32 sequence, uint32 acknowledgement, uint64 flags, uint64 window, uint64 length, uint64 now, &mut ConnectionStep s) -> void {
+    connection_step_clear(&mut *s);
+    $if (length > 65535 || window > 0x40000000) { $ret; }
+    $if (c.state == CONNECTION_CLOSED) { connection_refuse(sequence, acknowledgement, flags, length, &mut *s); $ret; }
+    $if (c.state == CONNECTION_LISTEN) { connection_in_listen(&mut *c, sequence, acknowledgement, flags, window, &mut *s); $ret; }
+    $if (c.state == CONNECTION_SYNCHRONIZE_SENT) { connection_in_synchronize_sent(&mut *c, sequence, acknowledgement, flags, window, &mut *s); $ret; }
+    $var: bool reset <- (flags & SEGMENT_RESET) != 0;
+    $var: uint64 numbers <- length;
+    $if ((flags & SEGMENT_SYNCHRONIZE) != 0) { numbers += 1; }
+    $if ((flags & SEGMENT_FINISH) != 0) { numbers += 1; }
+    # with no window open, a segment at the expected number still brings its reset or acknowledgement
+    $var: bool fits <- segment_acceptable(sequence, numbers, c.receive_next, c.receive_window) || (c.receive_window == 0 && sequence == c.receive_next);
+    $if (!fits) {
+        $if (reset) { $ret; }
+        # the finish of the peer arriving again starts the wait anew
+        $if (c.state == CONNECTION_TIME_WAIT && (flags & SEGMENT_FINISH) != 0 && sequence +% (numbers as uint32) == c.receive_next) { connection_wait_out(&mut *c, now); }
+        connection_acknowledge(&*c, &mut *s);
+        $ret;
+    }
+    $if (reset) {
+        $if (sequence != c.receive_next) { connection_acknowledge(&*c, &mut *s); $ret; }
+        $if (c.state == CONNECTION_SYNCHRONIZE_RECEIVED && c.passive) { c.state <- CONNECTION_LISTEN; $ret; }
+        s.events <- CONNECTION_WAS_RESET | CONNECTION_ENDED;
+        $if (c.state == CONNECTION_SYNCHRONIZE_RECEIVED) { s.events <- CONNECTION_REFUSED | CONNECTION_ENDED; }
+        c.state <- CONNECTION_CLOSED;
+        $ret;
+    }
+    $if ((flags & SEGMENT_SYNCHRONIZE) != 0) {
+        $if (c.state == CONNECTION_SYNCHRONIZE_RECEIVED && c.passive) { c.state <- CONNECTION_LISTEN; $ret; }
+        connection_acknowledge(&*c, &mut *s);
+        $ret;
+    }
+    $if ((flags & SEGMENT_ACKNOWLEDGE) == 0) { $ret; }
+    $if (!connection_in_acknowledgement(&mut *c, sequence, acknowledgement, window, now, &mut *s)) { $ret; }
+    connection_in_text(&mut *c, sequence, flags, length, now, &mut *s);
+}

@@ -1,0 +1,76 @@
+$lang: 6;
+# mvc toolkit, network: the retransmission timer of RFC 6298: the smoothed round trip time, its variation and the time to wait, over a
+# record of the caller, in microseconds of the program's clock. Which segments are timed is the program's: never one that was sent again
+# (Karn's algorithm), unless its time stamp tells the copies apart. Plain logic for every profile.
+
+$const: uint64 RETRANSMIT_FIRST <- 1000000;
+$const: uint64 RETRANSMIT_LEAST <- 1000000;
+$const: uint64 RETRANSMIT_MOST <- 60000000;
+$const: uint64 RETRANSMIT_AFTER_OPENING <- 3000000;
+# a longer sample is counted as this
+$const: uint64 RETRANSMIT_SAMPLE_MOST <- 60000000;
+
+$struct: RetransmitTimer { uint64 smoothed; uint64 variation; uint64 wait; uint64 grain; uint64 due; uint64 tries; bool measured; bool running; }
+
+$fn: retransmit_start(&mut RetransmitTimer t, uint64 grain) -> void {
+    t.smoothed <- 0;
+    t.variation <- 0;
+    t.wait <- RETRANSMIT_FIRST;
+    t.grain <- grain;
+    $if (grain > RETRANSMIT_LEAST) { t.grain <- RETRANSMIT_LEAST; }
+    t.due <- 0;
+    t.tries <- 0;
+    t.measured <- false;
+    t.running <- false;
+}
+$fn: retransmit_bound(uint64 wait) -> uint64 {
+    $if (wait < RETRANSMIT_LEAST) { $ret RETRANSMIT_LEAST; }
+    $if (wait > RETRANSMIT_MOST) { $ret RETRANSMIT_MOST; }
+    $ret wait;
+}
+$fn: retransmit_after(uint64 now, uint64 wait) -> uint64 {
+    $if (wait >= 0xFFFFFFFFFFFFFFFF - now) { $ret 0xFFFFFFFFFFFFFFFF; }
+    $ret now + wait;
+}
+$fn: retransmit_sample(&mut RetransmitTimer t, uint64 round_trip) -> void {
+    $var: uint64 r <- round_trip;
+    $if (r > RETRANSMIT_SAMPLE_MOST) { r <- RETRANSMIT_SAMPLE_MOST; }
+    $if (!t.measured) {
+        t.smoothed <- r;
+        t.variation <- r // 2;
+        t.measured <- true;
+    } $else {
+        $var: uint64 apart <- 0;
+        $if (r > t.smoothed) { apart <- r - t.smoothed; }
+        $else { apart <- t.smoothed - r; }
+        t.variation <- (3 * t.variation + apart) // 4;
+        t.smoothed <- (7 * t.smoothed + r) // 8;
+    }
+    $var: uint64 spread <- 4 * t.variation;
+    $if (spread < t.grain) { spread <- t.grain; }
+    t.wait <- retransmit_bound(t.smoothed + spread);
+}
+# call for every segment with data or an opening or closing flag that is sent
+$fn: retransmit_sent(&mut RetransmitTimer t, uint64 now) -> void {
+    $if (t.running) { $ret; }
+    t.running <- true;
+    t.due <- retransmit_after(now, t.wait);
+}
+# an acknowledgement of new data arrived; outstanding tells whether anything is still unacknowledged
+$fn: retransmit_acknowledged(&mut RetransmitTimer t, uint64 now, bool outstanding) -> void {
+    t.tries <- 0;
+    t.running <- outstanding;
+    t.due <- retransmit_after(now, t.wait);
+}
+# true when the time has come: the program sends the oldest unacknowledged segment again. The wait doubles
+$fn: retransmit_expired(&mut RetransmitTimer t, uint64 now) -> bool {
+    $if (!t.running || now < t.due) { $ret false; }
+    $if (t.tries < 0xFFFFFFFF) { t.tries <- t.tries + 1; }
+    t.wait <- retransmit_bound(t.wait * 2);
+    t.due <- retransmit_after(now, t.wait);
+    $ret true;
+}
+# call when the opening exchange is done: if the opening segment had to be sent again, data starts with a wait of at least three seconds
+$fn: retransmit_opened(&mut RetransmitTimer t, bool opening_was_repeated) -> void {
+    $if (opening_was_repeated && t.wait < RETRANSMIT_AFTER_OPENING) { t.wait <- RETRANSMIT_AFTER_OPENING; }
+}
