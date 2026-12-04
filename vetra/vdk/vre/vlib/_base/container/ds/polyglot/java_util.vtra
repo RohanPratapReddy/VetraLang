@@ -912,7 +912,7 @@ $impl: JavaHashMap[K, V] {
         $ret JavaHashMap[K, V] {
             nodes: [], buckets: bk, bucket_lens: bl, bucket_treeified: bt,
             free_head: DSA_NIL_U64, count_len: 0, treeified_count: 0,
-            hasher: SplitMix64Hasher::new(0x9E3779B97F4A7C15)
+            hasher: SplitMix64Hasher::for_table()
         };
     }
 
@@ -1321,7 +1321,7 @@ $impl: JavaConcurrentHashMap[K, V] {
         $var: $list[JavaHashMap[K, V]] segs <- [];
         $var: uint64 i <- 0;
         $while (i < 16) { segs.push(JavaHashMap[K, V]::new(8)); i <- i + 1; }
-        $ret JavaConcurrentHashMap[K, V] { segments: segs, hasher: SplitMix64Hasher::new(0x517CC1B727220A95) };
+        $ret JavaConcurrentHashMap[K, V] { segments: segs, hasher: SplitMix64Hasher::for_table() };
     }
     $mtd: _seg_idx(k: K) -> uint64 { $ret $cslf.hasher.hash_u64(k.hash() as uint64) & 15; }
     $mtd: put(k: K, v: V) -> Option[V] { $ret $cslf.segments[$cslf._seg_idx(k)].put(k, v); }

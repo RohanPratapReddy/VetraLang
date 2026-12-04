@@ -109,7 +109,7 @@ $impl: RustIndexMap[K, V] {
         $while (i < 8) { idx.push(-1); i <- i + 1; }
         $ret RustIndexMap[K, V] {
             indices: idx, entries: [], used_slots: 0,
-            hasher: SplitMix64Hasher::new(0x9E3779B97F4A7C15)
+            hasher: SplitMix64Hasher::for_table()
         };
     }
 
@@ -442,7 +442,7 @@ $impl: RustDashMap[K, V] {
         $while (i < sc) { sh.push(RustHashBrownTable[K, V]::new()); i <- i + 1; }
         $ret RustDashMap[K, V] {
             shards: sh, shard_mask: sc - 1,
-            hasher: SplitMix64Hasher::new(0x9E3779B97F4A7C15)
+            hasher: SplitMix64Hasher::for_table()
         };
     }
 
@@ -1119,7 +1119,7 @@ $impl: RustImHashMap[K, V] {
         };
         $ret RustImHashMap[K, V] {
             nodes: [r], root: 0, count_len: 0,
-            hasher: SplitMix64Hasher::new(0x9E3779B97F4A7C15)
+            hasher: SplitMix64Hasher::for_table()
         };
     }
 
@@ -2270,7 +2270,7 @@ $impl: RustFstMap {
         pool: &$list[_RustEcoFstState],
         dedup: &mut RustIndexMap[uint64, $list[uint64]]
     ) -> uint64 {
-        $var: SplitMix64Hasher h <- SplitMix64Hasher::new(0x9E3779B97F4A7C15);
+        $var: SplitMix64Hasher h <- SplitMix64Hasher::for_table();
         $var: uint64 sig <- h.hash_u64(st.final_output);
         $if (st.is_final) { sig <- sig ^ 0xA5A5A5A5A5A5A5A5; }
         $var: uint64 i <- 0;

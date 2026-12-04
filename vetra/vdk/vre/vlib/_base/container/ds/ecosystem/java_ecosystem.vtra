@@ -36,10 +36,7 @@ $fn: _ej_popcnt_u32(x: uint32) -> uint64 {
     $ret c;
 }
 
-$fn: _ej_phi_mix(x: int64) -> uint64 {
-    $var: uint64 h <- (x as uint64) *% 0x9E3779B97F4A7C15;
-    $ret h ^ (h >&s 16);
-}
+$fn: _ej_phi_mix(x: int64) -> uint64 { $ret dsa_table_hash(x as uint64); }
 
 $fn: _ej_lb[K](arr: &$list[K], k: K) -> uint64 {
     $var: uint64 lo <- 0;
@@ -123,7 +120,7 @@ $impl: _EjHashCore[K, V] {
         $while (i < cap) { bk.push(DSA_NIL_U64); i <- i + 1; }
         $ret _EjHashCore[K, V] {
             nodes: [], buckets: bk, free_head: DSA_NIL_U64, count_len: 0,
-            hasher: SplitMix64Hasher::new(0x9E3779B97F4A7C15)
+            hasher: SplitMix64Hasher::for_table()
         };
     }
 
@@ -255,7 +252,7 @@ $impl: _EjStrHashCore[V] {
         $while (i < cap) { bk.push(DSA_NIL_U64); i <- i + 1; }
         $ret _EjStrHashCore[V] {
             nodes: [], buckets: bk, free_head: DSA_NIL_U64, count_len: 0,
-            hasher: SplitMix64Hasher::new(0x9E3779B97F4A7C15)
+            hasher: SplitMix64Hasher::for_table()
         };
     }
 
@@ -3005,7 +3002,7 @@ $impl: EclipseUnifiedSet[K] {
             i <- i + 1;
         }
         $ret EclipseUnifiedSet[K] {
-            table: tbl, size_len: 0, hasher: SplitMix64Hasher::new(0x9E3779B97F4A7C15)
+            table: tbl, size_len: 0, hasher: SplitMix64Hasher::for_table()
         };
     }
 
@@ -3513,7 +3510,7 @@ $impl: CaffeineWindowTinyLfuCache[K, V] {
             prot_head: DSA_NIL_U64, prot_tail: DSA_NIL_U64, prot_len: 0, prot_cap: pcap, main_cap: mcap,
             sketch: sk, sketch_width: sw, sample_cnt: 0, sample_limit: cap * 10,
             hits: 0, misses: 0, evictions: 0, admitted: 0, rejected: 0,
-            hasher: SplitMix64Hasher::new(0x9E3779B97F4A7C15)
+            hasher: SplitMix64Hasher::for_table()
         };
     }
 
@@ -3813,7 +3810,7 @@ $impl: VavrPersistentHashMap[K, V] {
         };
         $ret VavrPersistentHashMap[K, V] {
             nodes: [rn], entries: [], root: 0, count_len: 0,
-            hasher: SplitMix64Hasher::new(0x9E3779B97F4A7C15)
+            hasher: SplitMix64Hasher::for_table()
         };
     }
 

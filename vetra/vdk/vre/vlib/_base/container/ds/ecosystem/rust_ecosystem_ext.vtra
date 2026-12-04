@@ -178,7 +178,7 @@ $struct: RustLassoRodeo {
 
 $impl: RustLassoRodeo {
     $fn: new() -> RustLassoRodeo {
-        $ret RustLassoRodeo { strings: [], hashes: [], hasher: SplitMix64Hasher::new(0x517CC1B727220A95) };
+        $ret RustLassoRodeo { strings: [], hashes: [], hasher: SplitMix64Hasher::for_table() };
     }
 
     $mtd: get_or_intern(s: str) -> uint64 {
@@ -311,7 +311,7 @@ $impl: RustFlurryHashMap {
         $var: $list[bool] oc <- [];
         $var: uint64 i <- 0;
         $while (i < cap) { ks.push(0); vs.push(0); oc.push(false); i <- i + 1; }
-        $ret RustFlurryHashMap { keys: ks, vals: vs, occupied: oc, epoch: 1, size_len: 0, hasher: SplitMix64Hasher::new(0x1111222233334444) };
+        $ret RustFlurryHashMap { keys: ks, vals: vs, occupied: oc, epoch: 1, size_len: 0, hasher: SplitMix64Hasher::for_table() };
     }
 
     $mtd: pin_insert(k: uint64, v: int64) -> void {
@@ -363,7 +363,7 @@ $impl: RustSccHashMap {
         $var: $list[bool] oc <- [];
         $var: uint64 i <- 0;
         $while (i < cap) { ks.push(0); vs.push(0); oc.push(false); i <- i + 1; }
-        $ret RustSccHashMap { keys: ks, vals: vs, occupied: oc, size_len: 0, hasher: SplitMix64Hasher::new(0x2222333344445555) };
+        $ret RustSccHashMap { keys: ks, vals: vs, occupied: oc, size_len: 0, hasher: SplitMix64Hasher::for_table() };
     }
 
     $mtd: upsert(k: uint64, v: int64) -> void {
@@ -798,7 +798,7 @@ $struct: RustPhfMap {
 
 $impl: RustPhfMap {
     $fn: build(keys: $list[str], vals: $list[int64]) -> RustPhfMap {
-        $var: SplitMix64Hasher h <- SplitMix64Hasher::new(0x76543210FEDCBA98);
+        $var: SplitMix64Hasher h <- SplitMix64Hasher::for_table();
         $var: $list[uint64] hs <- [];
         $var: uint64 i <- 0;
         $while (i < keys.len()) { hs.push(h.hash_str(keys[i])); i <- i + 1; }

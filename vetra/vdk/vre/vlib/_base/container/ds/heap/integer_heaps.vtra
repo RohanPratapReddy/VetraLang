@@ -47,7 +47,8 @@ $struct: _XfPrefixMap {
 }
 
 $impl: _XfPrefixMap {
-    $fn: new(seed: uint64) -> _XfPrefixMap {
+    # the salt tells the maps of one trie apart; the state also holds the process seed
+    $fn: new(salt: uint64) -> _XfPrefixMap {
         $var: $list[_XfSlot] s <- [];
         $var: uint64 i <- 0;
         $while (i < 16) {
@@ -58,7 +59,7 @@ $impl: _XfPrefixMap {
             slots: s,
             count: 0,
             used: 0,
-            hasher: SplitMix64Hasher::new(seed)
+            hasher: SplitMix64Hasher::new(dsa_process_seed() +% salt)
         };
     }
 

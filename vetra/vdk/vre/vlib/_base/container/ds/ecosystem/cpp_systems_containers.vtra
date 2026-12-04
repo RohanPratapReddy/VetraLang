@@ -190,7 +190,7 @@ $impl: _ScpDenseCore[K, V] {
             slots: sl,
             num_entries: 0,
             num_tombstones: 0,
-            hasher: SplitMix64Hasher::new(0x9E3779B97F4A7C15)
+            hasher: SplitMix64Hasher::for_table()
         };
     }
 
@@ -592,9 +592,7 @@ $impl: LlvmSmallPtrSet {
     }
 
     $mtd: _hash_ptr(p: uint64) -> uint64 {
-        $var: uint64 x <- (p >&s 4) ^ (p >&s 9);
-        x <- (x ^ (x >&s 30)) *% 0xBF58476D1CE4E5B9;
-        $ret x ^ (x >&s 31);
+        $ret dsa_table_hash(p);
     }
 
     $mtd: _rehash_large(new_cap: uint64) -> void {
@@ -837,7 +835,7 @@ $impl: LlvmStringMap[V] {
         }
         $ret LlvmStringMap[V] {
             buckets: b, num_items: 0, num_tombs: 0,
-            hasher: SplitMix64Hasher::new(0x517CC1B727220A95)
+            hasher: SplitMix64Hasher::for_table()
         };
     }
 
@@ -1592,7 +1590,7 @@ $impl: LlvmFoldingSet {
         $while (i < cap) { bk.push(DSA_NIL_U64); i <- i + 1; }
         $ret LlvmFoldingSet {
             entries: [], buckets: bk, count_len: 0,
-            hasher: SplitMix64Hasher::new(0xA4093822299F31D0)
+            hasher: SplitMix64Hasher::for_table()
         };
     }
 
@@ -3302,7 +3300,7 @@ $impl: LinuxHlist[K, V] {
         $while (i < nb) { hs.push(DSA_NIL_U64); i <- i + 1; }
         $ret LinuxHlist[K, V] {
             heads: hs, nodes: [], free_head: DSA_NIL_U64, count_len: 0,
-            hasher: SplitMix64Hasher::new(0x13198A2E03707344)
+            hasher: SplitMix64Hasher::for_table()
         };
     }
 
@@ -4119,7 +4117,7 @@ $impl: LevelDbLruCache[K, V] {
         $var: uint64 i <- 0;
         $while (i < ns) { sh.push(_ScpLruShard[K, V]::new(per_shard)); i <- i + 1; }
         $ret LevelDbLruCache[K, V] {
-            shards: sh, shard_mask: ns - 1, hasher: SplitMix64Hasher::new(0xC6BC279692B5C323)
+            shards: sh, shard_mask: ns - 1, hasher: SplitMix64Hasher::for_table()
         };
     }
 
@@ -5135,7 +5133,7 @@ $impl: ClickHouseHashMapTable[K, V] {
         }
         $ret ClickHouseHashMapTable[K, V] {
             slots: sl, has_zero: false, zero_val: Option[V]::None, count_len: 0,
-            hasher: SplitMix64Hasher::new(0x94D049BB133111EB)
+            hasher: SplitMix64Hasher::for_table()
         };
     }
 

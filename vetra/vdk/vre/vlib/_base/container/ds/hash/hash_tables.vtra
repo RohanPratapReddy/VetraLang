@@ -22,6 +22,10 @@ $const: uint8  _HT_OA_EMPTY        <- 0;
 $const: uint8  _HT_OA_OCCUPIED     <- 1;
 $const: uint8  _HT_OA_TOMBSTONE    <- 2;
 
+# Each table mixes the word of the caller's key hash with a seed that defaults to the process seed; a
+# caller that wants the same placement in every run passes its own. The seed cannot separate keys whose
+# caller supplied hash words are already equal.
+
 $enum: ProbePolicy : uint8 {
     Linear     = 0,
     Quadratic  = 1,
@@ -92,7 +96,7 @@ $impl: SeparateChainingHashTable[K, V, H] {
         cap: uint64,
         hasher: H,
         key_hash: Fn(K) -> uint64,
-        seed: uint64 = 0x9E3779B97F4A7C15
+        seed: uint64 = dsa_process_seed()
     ) -> SeparateChainingHashTable[K, V, H] {
         $var: uint64 bcap <- _ht_normalize_pow2(cap, _HT_DEFAULT_CAP);
         $var: $list[uint64] b <- [];
@@ -116,7 +120,7 @@ $impl: SeparateChainingHashTable[K, V, H] {
     $fn: new(
         hasher: H,
         key_hash: Fn(K) -> uint64,
-        seed: uint64 = 0x9E3779B97F4A7C15
+        seed: uint64 = dsa_process_seed()
     ) -> SeparateChainingHashTable[K, V, H] {
         $ret SeparateChainingHashTable[K, V, H]::with_capacity(_HT_DEFAULT_CAP, hasher, key_hash, seed);
     }
@@ -308,7 +312,7 @@ $impl: OpenAddressingHashTable[K, V, Probe] {
         policy: ProbePolicy,
         probe_cfg: Probe,
         key_hash: Fn(K) -> uint64,
-        seed: uint64 = 0x9E3779B97F4A7C15
+        seed: uint64 = dsa_process_seed()
     ) -> OpenAddressingHashTable[K, V, Probe] {
         $var: uint64 cp <- _ht_normalize_pow2(cap, _HT_DEFAULT_CAP);
         $var: $list[_OaSlot[K, V]] arr <- [];
@@ -340,7 +344,7 @@ $impl: OpenAddressingHashTable[K, V, Probe] {
         probe_cfg: Probe,
         key_hash: Fn(K) -> uint64
     ) -> OpenAddressingHashTable[K, V, Probe] {
-        $ret OpenAddressingHashTable[K, V, Probe]::with_policy(_HT_DEFAULT_CAP, policy, probe_cfg, key_hash, 0x9E3779B97F4A7C15);
+        $ret OpenAddressingHashTable[K, V, Probe]::with_policy(_HT_DEFAULT_CAP, policy, probe_cfg, key_hash, dsa_process_seed());
     }
 
     $mtd: len() -> uint64 { $ret $cslf.size_len; }
@@ -518,7 +522,7 @@ $impl: RobinHoodHashMap[K, V, H] {
         cap: uint64,
         hasher: H,
         key_hash: Fn(K) -> uint64,
-        seed: uint64 = 0x9E3779B97F4A7C15
+        seed: uint64 = dsa_process_seed()
     ) -> RobinHoodHashMap[K, V, H] {
         $var: uint64 cp <- _ht_normalize_pow2(cap, _HT_DEFAULT_CAP);
         $var: $list[_RhSlot[K, V]] tbl <- [];
@@ -541,7 +545,7 @@ $impl: RobinHoodHashMap[K, V, H] {
     $fn: new(
         hasher: H,
         key_hash: Fn(K) -> uint64,
-        seed: uint64 = 0x9E3779B97F4A7C15
+        seed: uint64 = dsa_process_seed()
     ) -> RobinHoodHashMap[K, V, H] {
         $ret RobinHoodHashMap[K, V, H]::with_capacity(_HT_DEFAULT_CAP, hasher, key_hash, seed);
     }
@@ -744,8 +748,8 @@ $impl: CuckooHashTable[K, V, H1, H2] {
         hasher2: H2,
         hash_fn1: Fn(K) -> uint64,
         hash_fn2: Fn(K) -> uint64,
-        seed1: uint64 = 0x9E3779B97F4A7C15,
-        seed2: uint64 = 0xBF58476D1CE4E5B9
+        seed1: uint64 = dsa_process_seed(),
+        seed2: uint64 = dsa_process_seed_second()
     ) -> CuckooHashTable[K, V, H1, H2] {
         $var: uint64 cp <- _ht_normalize_pow2(cap, _HT_DEFAULT_CAP);
         $var: $list[_CuckooEntry[K, V]] a1 <- [];
@@ -1024,7 +1028,7 @@ $impl: HopscotchHashTable[K, V, H, W] {
         hasher: H,
         width_tag: W,
         key_hash: Fn(K) -> uint64,
-        seed: uint64 = 0x9E3779B97F4A7C15
+        seed: uint64 = dsa_process_seed()
     ) -> HopscotchHashTable[K, V, H, W] {
         $var: uint64 cp <- _ht_normalize_pow2(cap, 64);
         $var: $list[_HopSlot[K, V]] arr <- [];
@@ -1278,7 +1282,7 @@ $impl: SwissTable[K, V, H] {
         cap: uint64,
         hasher: H,
         key_hash: Fn(K) -> uint64,
-        seed: uint64 = 0x9E3779B97F4A7C15
+        seed: uint64 = dsa_process_seed()
     ) -> SwissTable[K, V, H] {
         $var: uint64 cp <- _ht_normalize_pow2(cap, _HT_SWISS_GROUP_SZ);
         $var: uint64 ng <- cp / _HT_SWISS_GROUP_SZ;
@@ -1306,7 +1310,7 @@ $impl: SwissTable[K, V, H] {
     $fn: new(
         hasher: H,
         key_hash: Fn(K) -> uint64,
-        seed: uint64 = 0x9E3779B97F4A7C15
+        seed: uint64 = dsa_process_seed()
     ) -> SwissTable[K, V, H] {
         $ret SwissTable[K, V, H]::with_capacity(_HT_SWISS_GROUP_SZ, hasher, key_hash, seed);
     }
@@ -1552,7 +1556,7 @@ $impl: ExtendibleHashTable[K, V] {
     $fn: new(
         bucket_cap: uint64,
         key_hash: Fn(K) -> uint64,
-        seed: uint64 = 0x9E3779B97F4A7C15
+        seed: uint64 = dsa_process_seed()
     ) -> ExtendibleHashTable[K, V] {
         $var: uint64 bc <- bucket_cap;
         $if (bc < 2) { bc <- 2; }
@@ -1705,7 +1709,7 @@ $impl: LinearHashTable[K, V] {
         base_cap: uint64,
         bucket_target: uint64,
         key_hash: Fn(K) -> uint64,
-        seed: uint64 = 0x9E3779B97F4A7C15
+        seed: uint64 = dsa_process_seed()
     ) -> LinearHashTable[K, V] {
         $var: uint64 bc <- _ht_normalize_pow2(base_cap, 4);
         $var: uint64 bt <- bucket_target;

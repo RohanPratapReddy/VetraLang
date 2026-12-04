@@ -3,6 +3,7 @@ $lang: 6;
 # edge kept as the text the file held, so no precision is lost. Also the byte helpers the format readers share.
 $import: ../routing_graph;
 $import: ../../core/core;
+$import: ../../../container/ds/core::{ dsa_table_hash_bytes };
 
 $enum: GraphTextFault { Malformed, Unsupported, MissingNode }
 
@@ -131,17 +132,10 @@ $fn: markup_words(line: &$list[uint8]) -> $list[$list[uint8]] {
     $ret out;
 }
 
-$fn: _document_hash(name: &$list[uint8]) -> uint64 {
-    $var: uint64 h <- 14695981039346656037;
-    $var: uint64 i <- 0;
-    $while (i < name.len()) { h <- (h ^ (name[i] as uint64)) *% 1099511628211; i <- i + 1; }
-    $ret h;
-}
-
 # always makes a new node, even when the name is already present
 $fn: graph_document_add_node(doc: &mut GraphDocument, name: &$list[uint8]) -> uint64 {
     $var: uint64 at <- doc.names.len();
-    $var: uint64 h <- _document_hash(name);
+    $var: uint64 h <- dsa_table_hash_bytes(name);
     $var: uint64 older <- 0;
     $match: doc.heads.get(h) {
         Option[uint64]::Some(i) => { older <- i + 1; },
@@ -154,7 +148,7 @@ $fn: graph_document_add_node(doc: &mut GraphDocument, name: &$list[uint8]) -> ui
 }
 
 $fn: graph_document_find(doc: &GraphDocument, name: &$list[uint8]) -> Option[uint64] {
-    $match: doc.heads.get(_document_hash(name)) {
+    $match: doc.heads.get(dsa_table_hash_bytes(name)) {
         Option[uint64]::None => { $ret Option[uint64]::None; },
         Option[uint64]::Some(first) => {
             $var: uint64 next <- first + 1;

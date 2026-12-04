@@ -8,6 +8,9 @@ $lang: 6;
 # Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export:$all
 # ============================================================================
 
+$import: ../../../crypto/os_entropy;
+$import: ../../../sync/primitives/base/word_ops;
+
 # ============================================================================
 # SECTION 1: CONSTANTS & SENTINELS
 # ============================================================================
@@ -283,7 +286,7 @@ $struct: DsaConfig {
 $impl: DsaConfig {
     $fn: default_config() -> DsaConfig {
         $ret DsaConfig {
-            hash_seed: 0x9E3779B97F4A7C15,
+            hash_seed: dsa_process_seed(),
             default_capacity: DSA_DEFAULT_ARRAY_CAP,
             max_load_factor: DSA_DEFAULT_LOAD_FACTOR,
             default_tier: VmemTier::Tier2Dram,
@@ -292,10 +295,114 @@ $impl: DsaConfig {
     }
 }
 
+# Process seed of the library hash tables. Two words are drawn from the operating system random source
+# on first use and then stay fixed, so equal keys keep equal hashes for the life of the process while
+# whoever chooses the keys cannot know where they fall. Zero marks a word that is not drawn yet. Without
+# the random source the program stops: no constant takes its place. Table order and timing may differ
+# between runs, so no value derived from these words may be stored or signed.
+$buf[uint8:16] dsa_seed_words;
+
+$fn: _dsa_seed_word(at: &uint8) -> uint64 {
+    $var: uint64 held <- atomic_load_u64(at);
+    $if (held != 0) { $ret held; }
+    $var: uint64 fresh <- 0;
+    $var: int64 st <- crypto_os_random_u64(&mut fresh);
+    $if (st != 0) { $panic("hash seed: the operating system random source is unavailable"); }
+    $if (fresh == 0) { fresh <- 1; }
+    held <- atomic_compare_exchange_u64(at, 0, fresh);
+    $if (held == 0) { $ret fresh; }
+    $ret held;
+}
+
+$fn: dsa_process_seed() -> uint64 { $ret _dsa_seed_word(&dsa_seed_words[0]); }
+
+$fn: dsa_process_seed_second() -> uint64 { $ret _dsa_seed_word(&dsa_seed_words[8]); }
+
+$fn: _dsa_finalise(x: uint64) -> uint64 {
+    $var: uint64 z <- (x ^ (x >&s 30)) *% 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >&s 27)) *% 0x94D049BB133111EB;
+    $ret z ^ (z >&s 31);
+}
+
+# the table position word of an integer key under the process seed; all bits depend on all key bits
+$fn: dsa_table_hash(x: uint64) -> uint64 {
+    $ret _dsa_finalise(_dsa_finalise(x ^ dsa_process_seed()) +% dsa_process_seed_second());
+}
+
+$fn: _dsa_rotl(x: uint64, by: uint64) -> uint64 { $ret (x <&s by) | (x >&s (64 - by)); }
+
+$fn: _dsa_sip_rounds(v: &mut Arr[uint64:4], rounds: uint64) {
+    $var: uint64 i <- 0;
+    $while (i < rounds) {
+        v[0] <- v[0] +% v[1]; v[1] <- _dsa_rotl(v[1], 13) ^ v[0]; v[0] <- _dsa_rotl(v[0], 32);
+        v[2] <- v[2] +% v[3]; v[3] <- _dsa_rotl(v[3], 16) ^ v[2];
+        v[0] <- v[0] +% v[3]; v[3] <- _dsa_rotl(v[3], 21) ^ v[0];
+        v[2] <- v[2] +% v[1]; v[1] <- _dsa_rotl(v[1], 17) ^ v[2]; v[2] <- _dsa_rotl(v[2], 32);
+        i <- i + 1;
+    }
+}
+
+$fn: _dsa_sip_start(v: &mut Arr[uint64:4], k0: uint64, k1: uint64) {
+    v[0] <- k0 ^ 0x736F6D6570736575;
+    v[1] <- k1 ^ 0x646F72616E646F6D;
+    v[2] <- k0 ^ 0x6C7967656E657261;
+    v[3] <- k1 ^ 0x7465646279746573;
+}
+
+$fn: _dsa_sip_word(v: &mut Arr[uint64:4], word: uint64, rounds: uint64) {
+    v[3] <- v[3] ^ word;
+    _dsa_sip_rounds(v, rounds);
+    v[0] <- v[0] ^ word;
+}
+
+# takes the unfinished last word and the whole length
+$fn: _dsa_sip_end(v: &mut Arr[uint64:4], word: uint64, length: uint64, crounds: uint64, drounds: uint64) -> uint64 {
+    _dsa_sip_word(v, word | ((length & 255) <&s 56), crounds);
+    v[2] <- v[2] ^ 0xFF;
+    _dsa_sip_rounds(v, drounds);
+    $ret v[0] ^ v[1] ^ v[2] ^ v[3];
+}
+
+# SipHash of the bytes of a text under the key (k0, k1) with the given compression and finishing rounds
+$fn: dsa_siphash(s: str, k0: uint64, k1: uint64, crounds: uint64, drounds: uint64) -> uint64 {
+    $var: Arr[uint64:4] v;
+    _dsa_sip_start(&mut v, k0, k1);
+    $var: uint64 word <- 0;
+    $var: uint64 i <- 0;
+    $while (i < s.len) {
+        word <- word | ((s[i] as uint64) <&s ((i % 8) * 8));
+        i <- i + 1;
+        $if (i % 8 == 0) {
+            _dsa_sip_word(&mut v, word, crounds);
+            word <- 0;
+        }
+    }
+    $ret _dsa_sip_end(&mut v, word, s.len, crounds, drounds);
+}
+
+# the table position word of a byte string under the process seed
+$fn: dsa_table_hash_bytes(b: &$list[uint8]) -> uint64 {
+    $var: Arr[uint64:4] v;
+    _dsa_sip_start(&mut v, dsa_process_seed(), dsa_process_seed_second());
+    $var: uint64 n <- b.len();
+    $var: uint64 word <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        word <- word | ((b[i] as uint64) <&s ((i % 8) * 8));
+        i <- i + 1;
+        $if (i % 8 == 0) {
+            _dsa_sip_word(&mut v, word, 1);
+            word <- 0;
+        }
+    }
+    $ret _dsa_sip_end(&mut v, word, n, 1, 3);
+}
+
 # What a hashed container asks of its key: a word that is equal for equal keys. The word need not be
 # spread out, because the container passes it through its seeded hasher. Floating point types have no
-# implementation, since equality does not hold for values that are not numbers. Text hashes its bytes
-# (FNV-1a). A key type of a program gets its own implementation.
+# implementation, since equality does not hold for values that are not numbers. Text is hashed as a
+# whole under the process seed (SipHash-1-3), since a fixed text hash would let colliding keys be
+# prepared in advance. A key type of a program gets its own implementation.
 $trait: KeyHash { $mtd: hash() -> uint64; }
 $impl: KeyHash for uint8 { $mtd: hash() -> uint64 { $ret (*$cslf) as uint64; } }
 $impl: KeyHash for uint16 { $mtd: hash() -> uint64 { $ret (*$cslf) as uint64; } }
@@ -307,13 +414,7 @@ $impl: KeyHash for int32 { $mtd: hash() -> uint64 { $ret ((*$cslf) as int64) as 
 $impl: KeyHash for int64 { $mtd: hash() -> uint64 { $ret (*$cslf) as uint64; } }
 $impl: KeyHash for bool { $mtd: hash() -> uint64 { $if (*$cslf) { $ret 1; } $ret 0; } }
 $impl: KeyHash for str {
-    $mtd: hash() -> uint64 {
-        $var: str s <- *$cslf;
-        $var: uint64 h <- 0xCBF29CE484222325;
-        $var: uint64 i <- 0;
-        $while (i < s.len) { h <- wrapping_mul(h ^ (s[i] as uint64), 0x100000001B3); i <- i + 1; }
-        $ret h;
-    }
+    $mtd: hash() -> uint64 { $ret dsa_siphash(*$cslf, dsa_process_seed(), dsa_process_seed_second(), 1, 3); }
 }
 
 # a text holding a copy of the bytes
@@ -334,13 +435,20 @@ $fn: dsa_byte_text(b: uint8) -> str {
     $ret r;
 }
 
+# A hasher and random sequence with one word of state. new(seed) gives the same values in every run and
+# is for a caller that asks for repeatable behaviour; a hash table takes for_table(), whose state is the
+# process seed.
 $struct: SplitMix64Hasher {
     uint64 state;
 }
 
 $impl: SplitMix64Hasher {
-    $fn: new(seed: uint64 = 0x9E3779B97F4A7C15) -> SplitMix64Hasher {
+    $fn: new(seed: uint64) -> SplitMix64Hasher {
         $ret SplitMix64Hasher { state: seed };
+    }
+
+    $fn: for_table() -> SplitMix64Hasher {
+        $ret SplitMix64Hasher { state: dsa_process_seed() };
     }
 
     $mtd: next_u64() -> uint64 {
@@ -363,15 +471,8 @@ $impl: SplitMix64Hasher {
     }
 
     $mtd: hash_str(s: str) -> uint64 {
-        # FNV-1a seeded + SplitMix64 finalizer
-        $var: uint64 h <- 0xCBF29CE484222325 ^ $cslf.state;
-        $var: uint64 i <- 0;
-        $while (i < s.len()) {
-            h <- h ^ (s.byte_at(i) as uint64);
-            h <- h *% 0x100000001B3;
-            i <- i + 1;
-        }
-        $ret $cslf.hash_u64(h);
+        # keyed by the state, so colliding texts cannot be found without it
+        $ret dsa_siphash(s, $cslf.state, _dsa_finalise($cslf.state +% 0x9E3779B97F4A7C15), 1, 3);
     }
 }
 

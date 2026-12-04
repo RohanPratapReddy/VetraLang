@@ -470,7 +470,7 @@ $impl: ChronicleOffHeapMap[K, V] {
         $var: uint64 i <- 0;
         $while (i < ns) { segs.push(_SjvChSeg[K, V]::new(per_seg)); i <- i + 1; }
         $ret ChronicleOffHeapMap[K, V] {
-            segments: segs, seg_mask: ns - 1, hasher: SplitMix64Hasher::new(0x9E3779B97F4A7C15)
+            segments: segs, seg_mask: ns - 1, hasher: SplitMix64Hasher::for_table()
         };
     }
 
@@ -871,8 +871,7 @@ $impl: TroveTIntIntHashMap {
     }
 
     $mtd: _hash(k: int32) -> uint64 {
-        $var: uint64 x <- ((k as int64) as uint64) *% 0x9E3779B97F4A7C15;
-        $ret x ^ (x >&s 32);
+        $ret dsa_table_hash((k as int64) as uint64);
     }
 
     $mtd: _rehash(new_cap: uint64) -> void {
@@ -1021,9 +1020,7 @@ $impl: TroveTLongIntHashMap {
     }
 
     $mtd: _hash(k: int64) -> uint64 {
-        $var: uint64 z <- (k as uint64) +% 0x9E3779B97F4A7C15;
-        z <- (z ^ (z >&s 30)) *% 0xBF58476D1CE4E5B9;
-        $ret z ^ (z >&s 31);
+        $ret dsa_table_hash(k as uint64);
     }
 
     $mtd: _rehash(new_cap: uint64) -> void {
@@ -1192,8 +1189,7 @@ $impl: TroveTIntObjectHashMap[V] {
     }
 
     $mtd: _hash(k: int32) -> uint64 {
-        $var: uint64 x <- ((k as int64) as uint64) *% 0xBF58476D1CE4E5B9;
-        $ret x ^ (x >&s 31);
+        $ret dsa_table_hash((k as int64) as uint64);
     }
 
     $mtd: _rehash(new_cap: uint64) -> void {
@@ -1356,8 +1352,7 @@ $impl: KolobokeIntIntMap {
     }
 
     $mtd: _hash(k: int32) -> uint64 {
-        $var: uint64 h <- ((k as int64) as uint64) *% 0x9E3779B9;
-        $ret h ^ (h >&s 16);
+        $ret dsa_table_hash((k as int64) as uint64);
     }
 
     $mtd: _rehash(new_cap: uint64) -> void {
@@ -1510,8 +1505,7 @@ $impl: KolobokeLongLongMap {
     }
 
     $mtd: _hash(k: int64) -> uint64 {
-        $var: uint64 z <- (k as uint64) *% 0x9E3779B97F4A7C15;
-        $ret z ^ (z >&s 32);
+        $ret dsa_table_hash(k as uint64);
     }
 
     $mtd: _rehash(new_cap: uint64) -> void {
@@ -1917,7 +1911,7 @@ $impl: NettyIntObjectHashMap[V] {
     }
 
     $mtd: _hash_idx(k: int32, mask: uint64) -> uint64 {
-        $ret (((k as int64) as uint64) *% 0x9E3779B9) & mask;
+        $ret dsa_table_hash((k as int64) as uint64) & mask;
     }
 
     $mtd: _grow() -> void {
@@ -2040,8 +2034,7 @@ $impl: NettyLongObjectHashMap[V] {
     }
 
     $mtd: _hash_idx(k: int64, mask: uint64) -> uint64 {
-        $var: uint64 u <- k as uint64;
-        $ret ((u ^ (u >&s 32)) *% 0x9E3779B97F4A7C15) & mask;
+        $ret dsa_table_hash(k as uint64) & mask;
     }
 
     $mtd: _grow() -> void {

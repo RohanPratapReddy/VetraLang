@@ -639,15 +639,7 @@ $impl: RustHeaplessFnvIndexMap[K, V, N] {
     }
 
     $mtd: _fnv_hash(k: K) -> uint64 {
-        $var: uint64 raw <- k.hash() as uint64;
-        $var: uint64 h <- 0xCBF29CE484222325;
-        $var: uint64 i <- 0;
-        $while (i < 8) {
-            h <- h ^ ((raw >&s (i * 8)) & 0xFF);
-            h <- h *% 0x100000001B3;
-            i <- i + 1;
-        }
-        $ret h;
+        $ret dsa_table_hash(k.hash() as uint64);
     }
 
     $mtd: _find_slot(k: K, hv: uint64) -> uint64 {
@@ -1019,7 +1011,7 @@ $impl: RustcFxHashMap[K, V] {
             $if (($cslf.count_len * 2) >= tgt) { tgt <- tgt * 2; }
             $cslf._rehash(tgt);
         }
-        $var: uint64 hv <- _srs_fxhash_step(0, k.hash() as uint64);
+        $var: uint64 hv <- dsa_table_hash(k.hash() as uint64);
         $var: uint64 pos <- $cslf._find_slot(k, hv);
         $if ($cslf.states[pos] == 1) {
             $var: Option[V] old <- $cslf.vals[pos];
@@ -1036,14 +1028,14 @@ $impl: RustcFxHashMap[K, V] {
     }
 
     $mtd: get(k: K) -> Option[V] {
-        $var: uint64 hv <- _srs_fxhash_step(0, k.hash() as uint64);
+        $var: uint64 hv <- dsa_table_hash(k.hash() as uint64);
         $var: uint64 pos <- $cslf._find_slot(k, hv);
         $if ($cslf.states[pos] == 1) { $ret $cslf.vals[pos]; }
         $ret Option[V]::None;
     }
 
     $mtd: remove(k: K) -> Option[V] {
-        $var: uint64 hv <- _srs_fxhash_step(0, k.hash() as uint64);
+        $var: uint64 hv <- dsa_table_hash(k.hash() as uint64);
         $var: uint64 pos <- $cslf._find_slot(k, hv);
         $if ($cslf.states[pos] != 1) { $ret Option[V]::None; }
         $var: Option[V] out <- $cslf.vals[pos];
@@ -1120,7 +1112,7 @@ $impl: RustcFxIndexMap[K, V] {
             $if (($cslf.entries.len() * 2) >= tgt) { tgt <- tgt * 2; }
             $cslf._rebuild(tgt);
         }
-        $var: uint64 hv <- _srs_fxhash_step(0, k.hash() as uint64);
+        $var: uint64 hv <- dsa_table_hash(k.hash() as uint64);
         $var: uint64 slot <- $cslf._find_slot(k, hv);
         $var: int64 cur <- $cslf.indices[slot];
         $if (cur >= 0) {
@@ -1136,7 +1128,7 @@ $impl: RustcFxIndexMap[K, V] {
     }
 
     $mtd: get(k: K) -> Option[V] {
-        $var: uint64 hv <- _srs_fxhash_step(0, k.hash() as uint64);
+        $var: uint64 hv <- dsa_table_hash(k.hash() as uint64);
         $var: uint64 slot <- $cslf._find_slot(k, hv);
         $var: int64 cur <- $cslf.indices[slot];
         $if (cur >= 0) { $ret Option[V]::Some($cslf.entries[cur as uint64].val); }
@@ -1149,7 +1141,7 @@ $impl: RustcFxIndexMap[K, V] {
     }
 
     $mtd: swap_remove(k: K) -> Option[V] {
-        $var: uint64 hv <- _srs_fxhash_step(0, k.hash() as uint64);
+        $var: uint64 hv <- dsa_table_hash(k.hash() as uint64);
         $var: uint64 slot <- $cslf._find_slot(k, hv);
         $var: int64 cur <- $cslf.indices[slot];
         $if (cur < 0) { $ret Option[V]::None; }
@@ -1168,7 +1160,7 @@ $impl: RustcFxIndexMap[K, V] {
     }
 
     $mtd: shift_remove(k: K) -> Option[V] {
-        $var: uint64 hv <- _srs_fxhash_step(0, k.hash() as uint64);
+        $var: uint64 hv <- dsa_table_hash(k.hash() as uint64);
         $var: uint64 slot <- $cslf._find_slot(k, hv);
         $var: int64 cur <- $cslf.indices[slot];
         $if (cur < 0) { $ret Option[V]::None; }
@@ -1558,7 +1550,7 @@ $impl: RustcSsoHashSet[T] {
         $var: uint64 i <- 0;
         $while (i < $cslf.inline_items.len()) {
             $var: T v <- $cslf.inline_items[i];
-            $var: uint64 hv <- _srs_fxhash_step(0, v.hash() as uint64);
+            $var: uint64 hv <- dsa_table_hash(v.hash() as uint64);
             $var: uint64 pos <- hv & mask;
             $while ($cslf.states[pos] == 1) { pos <- (pos + 1) & mask; }
             $cslf.states[pos] <- 1; $cslf.hashes[pos] <- hv; $cslf.slots[pos] <- Option[T]::Some(v);
@@ -1579,7 +1571,7 @@ $impl: RustcSsoHashSet[T] {
             $ret false;
         }
         $var: uint64 mask <- $cslf.states.len() - 1;
-        $var: uint64 hv <- _srs_fxhash_step(0, v.hash() as uint64);
+        $var: uint64 hv <- dsa_table_hash(v.hash() as uint64);
         $var: uint64 pos <- hv & mask;
         $var: uint64 step <- 0;
         $while (step < $cslf.states.len()) {
@@ -1610,7 +1602,7 @@ $impl: RustcSsoHashSet[T] {
             $cslf._init_or_rehash($cslf.states.len() * 2);
         }
         $var: uint64 mask <- $cslf.states.len() - 1;
-        $var: uint64 hv <- _srs_fxhash_step(0, v.hash() as uint64);
+        $var: uint64 hv <- dsa_table_hash(v.hash() as uint64);
         $var: uint64 pos <- hv & mask;
         $while ($cslf.states[pos] == 1) { pos <- (pos + 1) & mask; }
         $cslf.states[pos] <- 1; $cslf.hashes[pos] <- hv; $cslf.slots[pos] <- Option[T]::Some(v);
@@ -1634,7 +1626,7 @@ $impl: RustcSsoHashSet[T] {
             $ret false;
         }
         $var: uint64 mask <- $cslf.states.len() - 1;
-        $var: uint64 hv <- _srs_fxhash_step(0, v.hash() as uint64);
+        $var: uint64 hv <- dsa_table_hash(v.hash() as uint64);
         $var: uint64 pos <- hv & mask;
         $var: uint64 step <- 0;
         $while (step < $cslf.states.len()) {

@@ -113,7 +113,7 @@ $impl: _CeHashCore[K, V] {
             buckets: bk,
             free_head: DSA_NIL_U64,
             count_len: 0,
-            hasher: SplitMix64Hasher::new(0xC6BC279692B5C323)
+            hasher: SplitMix64Hasher::for_table()
         };
     }
 
@@ -1525,13 +1525,13 @@ $impl: BoostLockfreeSpscQueue[T] {
         $if (cap < 2) { cap <- 2; }
         $var: $list[Option[T]] b <- [];
         $var: uint64 i <- 0;
-        $while (i < cap) { b.push(Option::None); i <- i + 1; }
+        $while (i < cap) { b.push(Option[T]::None); i <- i + 1; }
         $ret BoostLockfreeSpscQueue[T] { buf: b, mask: cap - 1, head: 0, tail: 0 };
     }
 
     $mtd: push(val: T) -> bool {
         $if ($cslf.tail - $cslf.head >= $cslf.buf.len()) { $ret false; }
-        $cslf.buf[$cslf.tail & $cslf.mask] <- Option::Some(val);
+        $cslf.buf[$cslf.tail & $cslf.mask] <- Option[T]::Some(val);
         $cslf.tail <- $cslf.tail + 1;
         $ret true;
     }
@@ -1540,7 +1540,7 @@ $impl: BoostLockfreeSpscQueue[T] {
         $if ($cslf.head == $cslf.tail) { $ret Option[T]::None; }
         $var: uint64 idx <- $cslf.head & $cslf.mask;
         $var: Option[T] out <- $cslf.buf[idx];
-        $cslf.buf[idx] <- Option::None;
+        $cslf.buf[idx] <- Option[T]::None;
         $cslf.head <- $cslf.head + 1;
         $ret out;
     }
@@ -1620,7 +1620,7 @@ $impl: BoostUnorderedFlatMap[K, V] {
         }
         $ret BoostUnorderedFlatMap[K, V] {
             slots: sl, count_len: 0, tombstones: 0,
-            hasher: SplitMix64Hasher::new(0x1B873593E6546B64), zero_k: zero_k, zero_v: zero_v
+            hasher: SplitMix64Hasher::for_table(), zero_k: zero_k, zero_v: zero_v
         };
     }
 
@@ -1741,7 +1741,7 @@ $impl: BoostConcurrentFlatMap[K, V] {
         }
         $ret BoostConcurrentFlatMap[K, V] {
             shards: sh, shard_epochs: ep, shard_mask: n - 1,
-            hasher: SplitMix64Hasher::new(0x517CC1B727220A95)
+            hasher: SplitMix64Hasher::for_table()
         };
     }
 
@@ -2013,13 +2013,13 @@ $impl: TbbConcurrentBoundedQueue[T] {
         $if (cap < 1) { cap <- 1; }
         $var: $list[Option[T]] r <- [];
         $var: uint64 i <- 0;
-        $while (i < cap) { r.push(Option::None); i <- i + 1; }
+        $while (i < cap) { r.push(Option[T]::None); i <- i + 1; }
         $ret TbbConcurrentBoundedQueue[T] { ring: r, cap_limit: cap, head: 0, tail: 0, count_len: 0 };
     }
 
     $mtd: try_push(val: T) -> bool {
         $if ($cslf.count_len >= $cslf.cap_limit) { $ret false; }
-        $cslf.ring[$cslf.tail] <- Option::Some(val);
+        $cslf.ring[$cslf.tail] <- Option[T]::Some(val);
         $cslf.tail <- ($cslf.tail + 1) % $cslf.cap_limit;
         $cslf.count_len <- $cslf.count_len + 1;
         $ret true;
@@ -2028,7 +2028,7 @@ $impl: TbbConcurrentBoundedQueue[T] {
     $mtd: try_pop() -> Option[T] {
         $if ($cslf.count_len == 0) { $ret Option[T]::None; }
         $var: Option[T] out <- $cslf.ring[$cslf.head];
-        $cslf.ring[$cslf.head] <- Option::None;
+        $cslf.ring[$cslf.head] <- Option[T]::None;
         $cslf.head <- ($cslf.head + 1) % $cslf.cap_limit;
         $cslf.count_len <- $cslf.count_len - 1;
         $ret out;
@@ -2054,7 +2054,7 @@ $impl: TbbConcurrentHashMap[K, V] {
         $var: uint64 i <- 0;
         $while (i < n) { segs.push(_CeHashCore[K, V]::new(16)); i <- i + 1; }
         $ret TbbConcurrentHashMap[K, V] {
-            segments: segs, seg_mask: n - 1, hasher: SplitMix64Hasher::new(0xA24BAED4963EE407)
+            segments: segs, seg_mask: n - 1, hasher: SplitMix64Hasher::for_table()
         };
     }
 
@@ -2187,13 +2187,13 @@ $impl: MoodycamelReaderWriterQueue[T] {
         $if (cap < 2) { cap <- 2; }
         $var: $list[Option[T]] b <- [];
         $var: uint64 i <- 0;
-        $while (i < cap) { b.push(Option::None); i <- i + 1; }
+        $while (i < cap) { b.push(Option[T]::None); i <- i + 1; }
         $ret MoodycamelReaderWriterQueue[T] { buf: b, mask: cap - 1, read_idx: 0, write_idx: 0 };
     }
 
     $mtd: try_enqueue(val: T) -> bool {
         $if ($cslf.write_idx - $cslf.read_idx >= $cslf.buf.len()) { $ret false; }
-        $cslf.buf[$cslf.write_idx & $cslf.mask] <- Option::Some(val);
+        $cslf.buf[$cslf.write_idx & $cslf.mask] <- Option[T]::Some(val);
         $cslf.write_idx <- $cslf.write_idx + 1;
         $ret true;
     }
@@ -2202,7 +2202,7 @@ $impl: MoodycamelReaderWriterQueue[T] {
         $if ($cslf.read_idx == $cslf.write_idx) { $ret Option[T]::None; }
         $var: uint64 idx <- $cslf.read_idx & $cslf.mask;
         $var: Option[T] out <- $cslf.buf[idx];
-        $cslf.buf[idx] <- Option::None;
+        $cslf.buf[idx] <- Option[T]::None;
         $cslf.read_idx <- $cslf.read_idx + 1;
         $ret out;
     }
@@ -2239,7 +2239,7 @@ $impl: AnkerlDenseMap[K, V] {
             i <- i + 1;
         }
         $ret AnkerlDenseMap[K, V] {
-            values: [], buckets: bk, hasher: SplitMix64Hasher::new(0x9FB21C651E98DF25)
+            values: [], buckets: bk, hasher: SplitMix64Hasher::for_table()
         };
     }
 
@@ -2390,7 +2390,7 @@ $impl: TslRobinMap[K, V] {
             i <- i + 1;
         }
         $ret TslRobinMap[K, V] {
-            slots: sl, count_len: 0, hasher: SplitMix64Hasher::new(0xD6E8FEB86659FD93),
+            slots: sl, count_len: 0, hasher: SplitMix64Hasher::for_table(),
             zero_k: zero_k, zero_v: zero_v
         };
     }
@@ -2513,7 +2513,7 @@ $impl: TslHopscotchMap[K, V] {
             i <- i + 1;
         }
         $ret TslHopscotchMap[K, V] {
-            slots: sl, count_len: 0, hasher: SplitMix64Hasher::new(0x2545F4914F6CDD1D),
+            slots: sl, count_len: 0, hasher: SplitMix64Hasher::for_table(),
             zero_k: zero_k, zero_v: zero_v
         };
     }
@@ -2708,7 +2708,7 @@ $impl: PhmapParallelFlatMap[K, V] {
         $var: uint64 i <- 0;
         $while (i < n) { subs.push(_CeHashCore[K, V]::new(16)); i <- i + 1; }
         $ret PhmapParallelFlatMap[K, V] {
-            submaps: subs, submap_mask: n - 1, hasher: SplitMix64Hasher::new(0x4CF5AD432745937F)
+            submaps: subs, submap_mask: n - 1, hasher: SplitMix64Hasher::for_table()
         };
     }
 
@@ -2781,14 +2781,14 @@ $impl: EastlFixedMap[K, V] {
         $if (pos < $cslf.keys.len() && $cslf.keys[pos] == k) {
             $var: V old <- $cslf.vals[pos];
             $cslf.vals[pos] <- v;
-            $ret Result[Option[V], DataStructureError]::Ok(Option::Some(old));
+            $ret Result[Option[V], DataStructureError]::Ok(Option[V]::Some(old));
         }
         $if (!$cslf.allow_overflow && $cslf.keys.len() >= $cslf.fixed_cap) {
             $ret Result[Option[V], DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_CAPACITY_OVERFLOW);
         }
         _ce_ins_at(&$cslf.keys, pos, k);
         _ce_ins_at(&$cslf.vals, pos, v);
-        $ret Result[Option[V], DataStructureError]::Ok(Option::None);
+        $ret Result[Option[V], DataStructureError]::Ok(Option[V]::None);
     }
 
     $mtd: get(k: K) -> Option[V] {
@@ -2814,14 +2814,14 @@ $impl: EastlRingBuffer[T] {
         $if (cap < 1) { cap <- 1; }
         $var: $list[Option[T]] b <- [];
         $var: uint64 i <- 0;
-        $while (i < cap) { b.push(Option::None); i <- i + 1; }
+        $while (i < cap) { b.push(Option[T]::None); i <- i + 1; }
         $ret EastlRingBuffer[T] { buf: b, head: 0, count_len: 0 };
     }
 
     $mtd: push_back(val: T) -> void {
         $var: uint64 cap <- $cslf.buf.len();
         $var: uint64 tail <- ($cslf.head + $cslf.count_len) % cap;
-        $cslf.buf[tail] <- Option::Some(val);
+        $cslf.buf[tail] <- Option[T]::Some(val);
         $if ($cslf.count_len == cap) {
             $cslf.head <- ($cslf.head + 1) % cap;
         } $else {
@@ -2832,7 +2832,7 @@ $impl: EastlRingBuffer[T] {
     $mtd: pop_front() -> Option[T] {
         $if ($cslf.count_len == 0) { $ret Option[T]::None; }
         $var: Option[T] out <- $cslf.buf[$cslf.head];
-        $cslf.buf[$cslf.head] <- Option::None;
+        $cslf.buf[$cslf.head] <- Option[T]::None;
         $cslf.head <- ($cslf.head + 1) % $cslf.buf.len();
         $cslf.count_len <- $cslf.count_len - 1;
         $ret out;
