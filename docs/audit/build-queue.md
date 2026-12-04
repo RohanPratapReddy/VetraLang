@@ -160,7 +160,7 @@ Open: for the sealing item, writing a `.vsig` (the needs are listed in section 8
 
 ### K: installation key limits (third pass ended 2026-12-04, partly open; `installation-key.md`)
 - Done in the third pass: `VF-34` key half (no default root, `strip` fails when it cannot confirm), strict Ed25519 verification from the library, the key record also hashes the programs in `bin/vetra_libexec`.
-- `vcmd/matrix/protect.vtra` comment above `key_words` still speaks of a default root in `vetra_key` (command line item).
+- Done (command line item, fifth pass): the comment above `key_words` in `vcmd/matrix/protect.vtra` no longer speaks of a default root in `vetra_key`.
 - Done in the second pass: password commands work in both profiles; new protection uses Argon2id 46 MiB, 1 pass (keys protected earlier stay readable); VF-20 fixed.
 - Hybrid suite 2 is not wired into `vetrac/encrypt` writer, parser, trust store or commands (waits for the owner); hybrid certificates undefined.
 - Stronger Argon2 parameters wait for faster generated code.
@@ -237,6 +237,7 @@ Open: for the sealing item, writing a `.vsig` (the needs are listed in section 8
 - Compiler: `vc_narrowing` does not hold a child authority's `name_permit` or `product_prefixes` to its issuer's (VF-11, still open for the compiler's certificate commands).
 
 ### C: `vetra` command line (running; resume list in `command-line.md`) (`docs/cli`, owner 2026-12-03)
+- Pass of 2026-12-04 (fifth): `test` at a workspace root runs over members (`-p`, `--all`, else default members); `pkg add`/`remove` inside a member edit it under the root lock (`vpackage --edit`); shell matrix runner 339 of 339 with all helpers built. Open: installation not relocatable; strict sandbox; `fmt`/`lint`/`doc` over members; the remaining `$workspace` keys; `run_matrix_tests.sh` has no Vetra replacement.
 - Pass of 2026-12-04 (fourth): VF-34 (command line part) and VF-35 fixed after the owner's decision: `vetra keys` adds the root of its own installation or refuses; the seal policy is read from `<runtime-home>/conf/policy` and a file left in `bin/conf/policy` stops the command. `pkg update`, one workspace lock (`vpackage --member`), `test` takes profiles (`vtest --profile/-O`). Open: `strip` on an absent key folder (installation key); `pkg snapshot` has no documented word; installation not relocatable; strict sandbox; `run_matrix_tests.sh` has no Vetra replacement.
 - VF-34: `vetra keys` does not pass its installation root to `vetra_key` (default `/opt/vetra`), and `strip` succeeds on an absent key folder. VF-35: the seal policy is read from `bin/conf/policy` in the release layout, the architecture page says `<runtime-home>/conf/policy` (owner question).
 - Pass of 2026-12-04: `pkg add/remove`, the installation seal policy (`conf/policy/seal.yml`), manifest `$profiles`, `build`/`check` over `$workspace` members, `make --sandbox=on` (no sockets for rules). Open: installation not relocatable; one shared lock of a workspace; strict sandbox; `run_matrix_tests.sh` has no Vetra replacement. Key word forwarding is not done: this pass had the approval only as relayed by an agent, after a permission denial, and did not act on it.

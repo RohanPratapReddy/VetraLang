@@ -7,6 +7,7 @@ $lang: 6;
 #   vpackage sync [--locked | --frozen]
 #   vpackage sync|update --member=<folder> ...                 one lock at --project for the members of a workspace, each a folder below it;
 #                                                      the manifest of the root itself is not read
+#   vpackage add|remove ... --member=<folder> ... --edit=<folder>    the same, editing the manifest of the member named by --edit
 #   vpackage tree
 #   vpackage verify
 #   vpackage publish [--key=<hex> --signature=<hex>]    into the folder registry; without a signature it prints the text to sign and writes nothing
@@ -55,6 +56,7 @@ $struct: Options {
     uint64 dry;
     $list[str] members;
     str precise;
+    str edit;
 }
 
 $fn: vp_fail(fault: str) -> int64 {
@@ -68,7 +70,7 @@ $fn: vp_usage(why: str) -> int64 {
     $if (why.length > 0) {
         h_err("vpackage: " + why + "\n");
     }
-    h_err("usage: vpackage new|init|check|add|remove|update|sync|tree|verify|publish|snapshot|yank|unyank|search|info [--project=F] [--registry=[N=]F] [--trust=F] [--verifier=COMPILER] [--cache=F] [--locked|--frozen] [--dev] [--name=N] [--lib] [--publish] [--until=SECONDS] [--key=HEX --signature=HEX] [--member=FOLDER ...] [--precise=VERSION]\n");
+    h_err("usage: vpackage new|init|check|add|remove|update|sync|tree|verify|publish|snapshot|yank|unyank|search|info [--project=F] [--registry=[N=]F] [--trust=F] [--verifier=COMPILER] [--cache=F] [--locked|--frozen] [--dev] [--name=N] [--lib] [--publish] [--until=SECONDS] [--key=HEX --signature=HEX] [--member=FOLDER ...] [--edit=FOLDER] [--precise=VERSION]\n");
     $ret 2;
 }
 
@@ -115,6 +117,11 @@ $fn: vp_options(args: &$list[str], o: &mut Options) -> str {
             o.registries.push(v);
         } $elif (vp_value(a, "--member=", &mut v)) {
             o.members.push(v);
+        } $elif (vp_value(a, "--edit=", &mut v)) {
+            $if (v.length == 0 || o.edit.length > 0) {
+                $ret "--edit takes one member folder, once";
+            }
+            o.edit <- v;
         } $elif (a == "--locked" || a == "--frozen" || a == "--frozen-lockfile") {
             o.locked <- 1;
         } $elif (a == "--offline") {
@@ -391,7 +398,28 @@ $fn: vp_change(o: &Options, command: str, spec: str) -> str {
     $if (!mf_name_ok(name) || mf_reserved(name)) {
         $ret "ERR_PKG_003: bad or reserved package name " + name;
     }
-    $var: str path <- h_join(o.project, "registrar.pkg.yml");
+    $var: str folder <- o.project;
+    $if (o.members.len() > 0) {
+        # the members are checked before anything is written; the edited one has to be one of them
+        $var: $list[Manifest] checked <- [];
+        $var: str refused <- vp_members(o, &mut checked);
+        $if (refused.length > 0) {
+            $ret refused;
+        }
+        $var: bool listed <- false;
+        $var: uint64 i <- 0;
+        $while (i < o.members.len()) {
+            $if (o.members[i] == o.edit) {
+                listed <- true;
+            }
+            i <- i + 1;
+        }
+        $if (!listed) {
+            $ret "ERR_PKG_014: --edit names none of the members";
+        }
+        folder <- h_join(o.project, o.edit);
+    }
+    $var: str path <- h_join(folder, "registrar.pkg.yml");
     $var: $list[uint8] old <- [];
     $if (h_stat(path).kind != H_FILE || h_read_file(path, MF_MAX_BYTES, &mut old) != H_READ_OK) {
         $ret "ERR_PKG_001: cannot read " + path;
@@ -771,7 +799,7 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] registries <- [];
     $var: $list[str] words <- [];
     $var: $list[str] members <- [];
-    $var: Options o <- Options { project: ".", cache: "", trust: "", verifier: "", name: "", key: "", signature: "", until: "", registries: registries, words: words, locked: 0, library: 0, publishing: 0, development: 0, updating: 0, dry: 0, members: members, precise: "" };
+    $var: Options o <- Options { project: ".", cache: "", trust: "", verifier: "", name: "", key: "", signature: "", until: "", registries: registries, words: words, locked: 0, library: 0, publishing: 0, development: 0, updating: 0, dry: 0, members: members, precise: "", edit: "" };
     $var: str fault <- vp_options(&args, &mut o);
     $if (fault.length > 0) {
         $ret vp_usage(fault);
@@ -786,8 +814,15 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $if (o.dry == 1 && !(command == "update")) {
         $ret vp_usage("--dry-run is built for update only");
     }
-    $if (o.members.len() > 0 && !(command == "sync" || command == "update")) {
-        $ret vp_usage("--member belongs to sync and update");
+    $var: bool changing <- command == "add" || command == "remove";
+    $if (o.members.len() > 0 && !(changing || command == "sync" || command == "update")) {
+        $ret vp_usage("--member belongs to sync, update, add and remove");
+    }
+    $if (o.edit.length > 0 && !(changing && o.members.len() > 0)) {
+        $ret vp_usage("--edit belongs to add and remove with --member");
+    }
+    $if (changing && o.members.len() > 0 && o.edit.length == 0) {
+        $ret vp_usage("add and remove with --member need --edit=<folder>");
     }
     $if (o.precise.length > 0) {
         $var: Version exact <- ver_zero();

@@ -36,6 +36,13 @@ $fn: default_folders(c: &Ctx, with_tests: bool, inputs: &mut $list[str]) -> void
         inputs.push(t);
     }
 }
+# nothing is named and the folders taken by default hold nothing to take
+$fn: no_sources(c: &mut Ctx, word: str) -> int64 {
+    $if (c.root.length > 0) {
+        $ret bad_flag(c, word + ": no input, and the package here has none of the folders taken by default; name the sources");
+    }
+    $ret bad_flag(c, word + ": no input and no registrar.pkg.yml here");
+}
 $fn: append(to: &mut $list[str], from: &$list[str]) -> void {
     $var: uint64 i <- 0;
     $while (i < from.len()) {
@@ -155,7 +162,7 @@ $fn: fmt_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         default_folders(c, true, &mut inputs);
     }
     $if (inputs.len() == 0) {
-        $ret bad_flag(c, "fmt: no input and no registrar.pkg.yml here");
+        $ret no_sources(c, "fmt");
     }
     $if (expanded && !(check || write || emit.length > 0)) {
         $ret bad_flag(c, "fmt over folders needs --check, --write or --emit");
@@ -272,7 +279,7 @@ $fn: lint_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     }
     $if (inputs.len() == 0) {
         c.passthrough <- 0;
-        $ret bad_flag(c, "lint: no input and no registrar.pkg.yml here");
+        $ret no_sources(c, "lint");
     }
     k <- 0;
     $while (k < inputs.len()) {
@@ -340,7 +347,7 @@ $fn: doc_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         default_folders(c, false, &mut inputs);
     }
     $if (inputs.len() == 0) {
-        $ret bad_flag(c, "doc: no input and no registrar.pkg.yml here");
+        $ret no_sources(c, "doc");
     }
     $var: $list[str] full <- ["--format=" + format];
     $if (private) {
@@ -399,7 +406,69 @@ $fn: test_profile_words(c: &mut Ctx, out: &mut $list[str]) -> int64 {
     $ret ST_OK;
 }
 
+# the sources vetra test takes at a workspace root when none is named: src and tests of the members that named lists, of all with every,
+# else of the default members. Elsewhere nothing is added, and naming a member is refused.
+$fn: member_sources(c: &mut Ctx, named: &$list[str], every: bool, is: &mut bool, inputs: &mut $list[str]) -> int64 {
+    $var: Workspace w <- mn_workspace_new();
+    $if (c.root.length > 0) {
+        $var: str fault <- mn_workspace(c.root, is, &mut w);
+        $if (fault.length > 0) {
+            $ret fail(c, "ERR_CLI_MANIFEST_INVALID", fault);
+        }
+    }
+    $if (!(*is)) {
+        $if (named.len() > 0) {
+            $ret bad_flag(c, "--package belongs to vetra test at a workspace root");
+        }
+        $ret ST_OK;
+    }
+    $if (every && named.len() > 0) {
+        $ret bad_flag(c, "--all and --package contradict each other");
+    }
+    $var: uint64 i <- 0;
+    $while (i < named.len()) {
+        $if (!mn_holds(&w.names, named[i])) {
+            $ret fail(c, "ERR_CLI_WORKSPACE_MEMBER_MISSING", "no member of the workspace is named " + named[i]);
+        }
+        i <- i + 1;
+    }
+    $var: $list[uint64] chosen <- [];
+    i <- 0;
+    $while (i < w.names.len()) {
+        $if (every || mn_holds(named, w.names[i])) {
+            chosen.push(i);
+        }
+        i <- i + 1;
+    }
+    $if (!every && named.len() == 0) {
+        i <- 0;
+        $while (i < w.chosen.len()) {
+            chosen.push(w.chosen[i]);
+            i <- i + 1;
+        }
+    }
+    i <- 0;
+    $while (i < chosen.len()) {
+        $var: str member <- w.paths[chosen[i]];
+        i <- i + 1;
+        $if (member == ".") {
+            member <- "";
+        } $else {
+            member <- member + "/";
+        }
+        $if (real_folders(c.root, member + "src")) {
+            inputs.push(below_root(c, member + "src"));
+        }
+        $if (real_folders(c.root, member + "tests")) {
+            inputs.push(below_root(c, member + "tests"));
+        }
+    }
+    $ret ST_OK;
+}
+
 $fn: test_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: $list[str] members <- [];
+    $var: bool every <- false;
     $var: $list[str] pass <- [];
     $var: $list[str] words <- [];
     $var: str timeout <- "";
@@ -426,14 +495,27 @@ $fn: test_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         $if (got == 2) {
             $ret ST_USAGE;
         }
+        got <- take_value(args, &mut i, "--package", &mut v);
+        $if (got == 0) {
+            got <- take_value(args, &mut i, "-p", &mut v);
+        }
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) {
+                $ret bad_flag(c, "--package needs a member name");
+            }
+            members.push(v);
+            $continue;
+        }
         $if (a == "--list" || a == "--exact" || a == "--fail-fast" || a == "--fail-if-empty" || a == "--nocapture") {
             pass.push(a);
         } $elif (a == "--include-ignored") {
             pass.push("--ignored");
-        } $elif (a == "--no-fail-fast" || a == "--all") {
-            # every test of every source runs by default
+        } $elif (a == "--all") {
+            # every test of every source runs by default; at a workspace root it takes every member
+            every <- true;
+        } $elif (a == "--no-fail-fast") {
             i <- i;
-        } $elif (a == "--ignored" || a == "--shuffle" || a == "--coverage" || a == "--sarif" || a == "--doc" || a == "--sched-fuzz" || a == "--deadlock-check" || a == "--vmem-ecc-inject" || a == "--ckpt-roundtrip" || a == "--junit" || a.starts_with("--junit=") || a == "--seed" || a.starts_with("--seed=") || a == "--package" || a.starts_with("--package=")) {
+        } $elif (a == "--ignored" || a == "--shuffle" || a == "--coverage" || a == "--sarif" || a == "--doc" || a == "--sched-fuzz" || a == "--deadlock-check" || a == "--vmem-ecc-inject" || a == "--ckpt-roundtrip" || a == "--junit" || a.starts_with("--junit=") || a == "--seed" || a.starts_with("--seed=")) {
             $ret unbuilt_flag(c, a);
         } $else {
             got <- global_flag(c, args, &mut i);
@@ -488,11 +570,23 @@ $fn: test_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         }
         k <- k + 1;
     }
+    $var: bool workspace <- false;
     $if (inputs.len() == 0) {
-        default_folders(c, true, &mut inputs);
+        status <- member_sources(c, &members, every, &mut workspace, &mut inputs);
+        $if (status != ST_OK) {
+            $ret status;
+        }
+        $if (!workspace) {
+            default_folders(c, true, &mut inputs);
+        }
+    } $elif (members.len() > 0) {
+        $ret bad_flag(c, "--package and named sources contradict each other");
     }
     $if (inputs.len() == 0) {
-        $ret bad_flag(c, "test: no input and no registrar.pkg.yml here");
+        $if (workspace) {
+            $ret bad_flag(c, "test: no chosen member of the workspace has a src or tests folder");
+        }
+        $ret no_sources(c, "test");
     }
     $var: str base <- target_folder(c, "");
     $var: str scratch <- absolute_path(below_root(c, h_join(base, "test")));

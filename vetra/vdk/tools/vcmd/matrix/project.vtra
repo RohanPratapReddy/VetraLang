@@ -243,8 +243,33 @@ $fn: change_word(c: &mut Ctx, sub: str, words: &$list[str], requirement: str, sp
     $ret ST_OK;
 }
 
+# add and remove inside a member of the workspace at owner: the manifest of the member is edited, and the one lock and the package cache
+# are those of the workspace. full starts with the word, --project, --verifier and --cache.
+$fn: member_words(c: &mut Ctx, owner: str, full: &mut $list[str]) -> int64 {
+    $var: bool is <- false;
+    $var: Workspace w <- mn_workspace_new();
+    $var: str fault <- mn_workspace(owner, &mut is, &mut w);
+    $if (fault.length > 0) {
+        $ret fail(c, "ERR_CLI_MANIFEST_INVALID", "workspace at " + owner + ": " + fault);
+    }
+    $var: uint64 skip <- owner.length + 1;
+    $if (owner == "/") {
+        skip <- 1;
+    }
+    $var: str target <- target_folder(c, "");
+    $if (!target.starts_with("/")) {
+        target <- h_join(owner, target);
+    }
+    full[1] <- "--project=" + owner;
+    full[3] <- "--cache=" + h_join(target, "packages");
+    mn_member_words(&w, full);
+    full.push("--edit=" + c.root.slice(skip, c.root.length));
+    $ret ST_OK;
+}
+
 # the package words in a workspace: sync and update at its root resolve every member into the one lock there, tree and verify read that
-# lock. A member has no lock of its own, so only publish runs inside one.
+# lock. A member has no lock of its own: add and remove inside one edit it and bring the lock of the root up to date, publish runs there,
+# and the other words run at the root.
 $fn: workspace_words(c: &mut Ctx, sub: str, full: &mut $list[str]) -> int64 {
     $var: bool is <- false;
     $var: Workspace w <- mn_workspace_new();
@@ -255,13 +280,16 @@ $fn: workspace_words(c: &mut Ctx, sub: str, full: &mut $list[str]) -> int64 {
     $if (!is) {
         $var: str above <- "";
         $var: str owner <- mn_profile_root(c.root, &mut above);
-        $if (owner != c.root && sub != "publish") {
-            $ret bad_flag(c, "this package lies in the workspace at " + owner + ", which holds the lock: run vetra pkg " + sub + " there");
+        $if (owner == c.root || sub == "publish") {
+            $ret ST_OK;
         }
-        $ret ST_OK;
+        $if (sub == "add" || sub == "remove") {
+            $ret member_words(c, owner, full);
+        }
+        $ret bad_flag(c, "this package lies in the workspace at " + owner + ", which holds the lock: run vetra pkg " + sub + " there");
     }
     $if (sub == "add" || sub == "remove" || sub == "publish") {
-        $ret bad_flag(c, "vetra pkg " + sub + " is not built at a workspace root: edit the manifest of a member, then run pkg sync here; publish from the member");
+        $ret bad_flag(c, "vetra pkg " + sub + " does not run at a workspace root, which has no dependencies of its own: run it in the folder of a member");
     }
     $if (sub == "sync" || sub == "update") {
         $var: uint64 before <- full.len();
