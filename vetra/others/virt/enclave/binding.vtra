@@ -16,8 +16,10 @@ $fn: enclave_report_data_for_key(public_key: &$list[uint8], nonce: &$list[uint8]
     $if (public_key.len() == 0 || public_key.len() > ENCLAVE_MAX_KEY_BYTES || nonce.len() < ENCLAVE_MIN_NONCE_BYTES || nonce.len() > ENCLAVE_MAX_KEY_BYTES) {
         $ret Result[$list[uint8], EnclaveFault]::Err(enclave_fault(EnclaveError::ERR_ENCLAVE_REPORT_DATA_MISMATCH, public_key.len()));
     }
-    $var: $list[uint8] prefix <- [];
-    virt_push_le(&mut prefix, 8, public_key.len());
+    # a fixed array, because a sliced list would not be released
+    $var: Arr[uint8:8] prefix;
+    $var: uint64 b <- 0;
+    $while (b < 8) { prefix[b] <- ((public_key.len() >&s (8 * b)) & 255) as uint8; b <- b + 1; }
     $var: Sha512 s;
     hash_sha512_init(&mut s);
     hash_sha512_update(&mut s, prefix[0:8]);

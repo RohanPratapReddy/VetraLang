@@ -184,12 +184,17 @@ $fn: wasi_random(w: &mut WasiState, at: uint64, n: uint64, mem: &mut $list[uint8
     $while (done < n) {
         $var: Arr[uint8:32] block;
         $if (w.config.deterministic) {
-            $var: $list[uint8] input <- [];
-            virt_push_le(&mut input, 8, w.config.random_seed);
-            virt_push_le(&mut input, 8, w.draws);
+            # seed and draw count, eight bytes each, little endian; a fixed array, because a sliced list would not be released
+            $var: Arr[uint8:16] input;
+            $var: uint64 b <- 0;
+            $while (b < 8) {
+                input[b] <- ((w.config.random_seed >&s (8 * b)) & 255) as uint8;
+                input[8 + b] <- ((w.draws >&s (8 * b)) & 255) as uint8;
+                b <- b + 1;
+            }
             $var: Sha256 s;
             hash_sha256_init(&mut s);
-            hash_sha256_update(&mut s, input[0:input.len()]);
+            hash_sha256_update(&mut s, input[0:16]);
             hash_sha256_finish(&mut s, block[0:32]);
             w.draws <- w.draws + 1;
         } $else {
