@@ -1,0 +1,245 @@
+$lang: 6;
+# Sampling of docs/std/math/std-signals-library.md: alias folding and sampling zones, the valid rates for sampling a
+# band below twice its highest frequency, rate changes, reconstruction between samples and the periodogram of
+# unevenly spaced samples.
+$import: ../kernel/real;
+$import: ./windows;
+$import: ./finite;
+
+$const: float64 _SM_PI <- 3.141592653589793;
+# a band so narrow against its frequency that it has more zones than this is refused
+$const: float64 _SM_MOST_ZONES <- 4096.0;
+
+$struct: AliasReport {
+    float64 apparent;       # the frequency seen, from zero to half the rate
+    uint64 zone;            # from one; each zone is half the rate wide
+    bool inverted;          # an even zone arrives mirrored
+}
+
+$fn: alias_report(frequency: float64, rate: float64) -> Result[AliasReport, ShapeFault] {
+    $if (!(rate > 0.0) || !(frequency >= 0.0) || !(2.0 * frequency / rate < 1000000000000.0)) {
+        $ret Result[AliasReport, ShapeFault]::Err(ShapeFault::InvalidArgument);
+    }
+    $var: float64 apparent <- r_abs(frequency - rate * r_round(frequency / rate));
+    $var: uint64 zone <- (r_floor(2.0 * frequency / rate) as uint64) + 1;
+    $ret Result[AliasReport, ShapeFault]::Ok(AliasReport { apparent: apparent, zone: zone, inverted: zone % 2 == 0 });
+}
+
+# rates from low to high sample the band without overlap; the first zone has no upper limit
+$struct: RateRange {
+    uint64 zones;
+    float64 low;
+    float64 high;
+    bool unbounded;
+}
+
+# every range of valid rates for a band from low to high, from the unbounded one down to the lowest rates
+$fn: band_sampling_ranges(low: float64, high: float64) -> Result[$list[RateRange], ShapeFault] {
+    $if (!(low >= 0.0) || !(high > low) || !(high / (high - low) < _SM_MOST_ZONES)) {
+        $ret Result[$list[RateRange], ShapeFault]::Err(ShapeFault::InvalidArgument);
+    }
+    $var: uint64 most <- r_floor(high / (high - low)) as uint64;
+    $var: $list[RateRange] out <- [];
+    $var: uint64 k <- 1;
+    $while (k <= most) {
+        $var: float64 from <- 2.0 * high / (k as float64);
+        $if (k == 1) {
+            out.push(RateRange { zones: k, low: from, high: from, unbounded: true });
+        } $else {
+            $var: float64 to <- 2.0 * low / ((k - 1) as float64);
+            $if (from <= to) { out.push(RateRange { zones: k, low: from, high: to, unbounded: false }); }
+        }
+        k <- k + 1;
+    }
+    $ret Result[$list[RateRange], ShapeFault]::Ok(out);
+}
+
+$fn: band_sampling_is_valid(low: float64, high: float64, rate: float64) -> Result[bool, ShapeFault] {
+    $var: Result[$list[RateRange], ShapeFault] found <- band_sampling_ranges(low, high);
+    $if (found.is_err()) { $ret Result[bool, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: $list[RateRange] ranges <- found.unwrap().clone();
+    $var: uint64 i <- 0;
+    $while (i < ranges.len()) {
+        $if (rate >= ranges[i].low && (ranges[i].unbounded || rate <= ranges[i].high)) { $ret Result[bool, ShapeFault]::Ok(true); }
+        i <- i + 1;
+    }
+    $ret Result[bool, ShapeFault]::Ok(false);
+}
+
+$fn: band_sampling_lowest_rate(low: float64, high: float64) -> Result[float64, ShapeFault] {
+    $var: Result[$list[RateRange], ShapeFault] found <- band_sampling_ranges(low, high);
+    $if (found.is_err()) { $ret Result[float64, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: $list[RateRange] ranges <- found.unwrap().clone();
+    $ret Result[float64, ShapeFault]::Ok(ranges[ranges.len() - 1].low);
+}
+
+# factor - 1 zeros after every sample
+$fn: insert_zeros(x: &$list[float64], factor: uint64) -> Result[$list[float64], ShapeFault] {
+    $if (factor == 0) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < x.len()) {
+        out.push(x[i]);
+        $var: uint64 k <- 1;
+        $while (k < factor) { out.push(0.0); k <- k + 1; }
+        i <- i + 1;
+    }
+    $ret Result[$list[float64], ShapeFault]::Ok(out);
+}
+
+# every factor-th sample from the offset, without filtering
+$fn: keep_every(x: &$list[float64], factor: uint64, offset: uint64) -> Result[$list[float64], ShapeFault] {
+    $if (factor == 0 || offset >= factor) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- offset;
+    $while (i < x.len()) { out.push(x[i]); i <- i + factor; }
+    $ret Result[$list[float64], ShapeFault]::Ok(out);
+}
+
+# the rate times up / down through one windowed filter of ten periods of the slower rate on each side, its delay
+# taken out; the result has the length of x times up / down rounded up. shape is the parameter of the Bessel window.
+$fn: change_rate(x: &$list[float64], up: uint64, down: uint64, shape: float64) -> Result[$list[float64], ShapeFault] {
+    $if (up == 0 || down == 0 || up > 4096 || down > 4096 || x.len() == 0 || x.len() > 1000000000) {
+        $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument);
+    }
+    $var: uint64 a <- up;
+    $var: uint64 b <- down;
+    $while (b != 0) { $var: uint64 t <- a % b; a <- b; b <- t; }
+    $var: uint64 rise <- up // a;
+    $var: uint64 fall <- down // a;
+    $if (rise == 1 && fall == 1) { $ret Result[$list[float64], ShapeFault]::Ok(x.clone()); }
+    $var: uint64 wider <- rise;
+    $if (fall > wider) { wider <- fall; }
+    $var: uint64 half <- 10 * wider;
+    $var: $list[float64] window <- window_bessel(2 * half + 1, shape, false);
+    $var: Result[$list[float64], ShapeFault] designed <- finite_low_pass(1.0 / (wider as float64), 2.0, &window);
+    $if (designed.is_err()) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+    $var: $list[float64] taps <- designed.unwrap().clone();
+    $var: uint64 i <- 0;
+    $while (i < taps.len()) { taps[i] <- taps[i] * (rise as float64); i <- i + 1; }
+    $var: uint64 count <- (x.len() * rise + fall - 1) // fall;
+    $var: $list[float64] out <- [];
+    $var: uint64 m <- 0;
+    $while (m < count) {
+        $var: uint64 n <- half + m * fall;
+        $var: float64 acc <- 0.0;
+        $var: uint64 k <- 0;
+        $if (n >= taps.len()) { k <- (n - (taps.len() - 1) + rise - 1) // rise; }
+        $while (k < x.len() && k * rise <= n) { acc <- acc + x[k] * taps[n - k * rise]; k <- k + 1; }
+        out.push(acc);
+        m <- m + 1;
+    }
+    $ret Result[$list[float64], ShapeFault]::Ok(out);
+}
+
+# ---------------------------------------------------------------- values between samples
+# positions are in samples from the first; outside the record the nearest end holds
+
+$fn: _sm_clamped(x: &$list[float64], position: float64) -> float64 {
+    $if (!(position > 0.0)) { $ret 0.0; }
+    $var: float64 last <- (x.len() - 1) as float64;
+    $if (position > last) { $ret last; }
+    $ret position;
+}
+
+$fn: value_held(x: &$list[float64], position: float64) -> Result[float64, ShapeFault] {
+    $if (x.len() == 0 || r_is_nan(position)) { $ret Result[float64, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $ret Result[float64, ShapeFault]::Ok(x[r_floor(_sm_clamped(x, position)) as uint64]);
+}
+
+$fn: value_linear(x: &$list[float64], position: float64) -> Result[float64, ShapeFault] {
+    $if (x.len() == 0 || r_is_nan(position)) { $ret Result[float64, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: float64 p <- _sm_clamped(x, position);
+    $var: uint64 i <- r_floor(p) as uint64;
+    $if (i + 1 >= x.len()) { $ret Result[float64, ShapeFault]::Ok(x[x.len() - 1]); }
+    $var: float64 part <- p - (i as float64);
+    $ret Result[float64, ShapeFault]::Ok(x[i] + (x[i + 1] - x[i]) * part);
+}
+
+$fn: _sm_bessel_zero(v: float64) -> float64 {
+    $var: float64 term <- 1.0;
+    $var: float64 total <- 1.0;
+    $var: uint64 k <- 1;
+    $while (k < 200) {
+        $var: float64 step <- v / (2.0 * (k as float64));
+        term <- term * step * step;
+        total <- total + term;
+        $if (term < total * 0.00000000000000001) { $ret total; }
+        k <- k + 1;
+    }
+    $ret total;
+}
+
+# the band limited value: sinc interpolation over half_length samples on each side under a Bessel window of the
+# given shape. Samples outside the record count as zero.
+$fn: value_band_limited(x: &$list[float64], position: float64, half_length: uint64, shape: float64) -> Result[float64, ShapeFault] {
+    $if (x.len() == 0 || half_length == 0 || !(shape >= 0.0 && shape <= 100.0) || !(position >= 0.0) || !(position <= ((x.len() - 1) as float64))) {
+        $ret Result[float64, ShapeFault]::Err(ShapeFault::InvalidArgument);
+    }
+    $var: uint64 base <- r_floor(position) as uint64;
+    $if (position == (base as float64)) { $ret Result[float64, ShapeFault]::Ok(x[base]); }
+    $var: uint64 first <- 0;
+    $if (base + 1 > half_length) { first <- base + 1 - half_length; }
+    $var: float64 whole <- _sm_bessel_zero(shape);
+    $var: float64 acc <- 0.0;
+    $var: uint64 n <- first;
+    $while (n < x.len() && n <= base + half_length) {
+        $var: float64 d <- position - (n as float64);
+        $var: float64 at <- d / (half_length as float64);
+        $var: float64 inside <- 1.0 - at * at;
+        $if (inside > 0.0) {
+            $var: float64 weight <- _sm_bessel_zero(shape * r_sqrt(inside)) / whole;
+            acc <- acc + x[n] * weight * r_sin(_SM_PI * d) / (_SM_PI * d);
+        }
+        n <- n + 1;
+    }
+    $ret Result[float64, ShapeFault]::Ok(acc);
+}
+
+# the periodogram of samples taken at arbitrary times, at angular frequencies in radians per time unit; a frequency
+# of zero gives the mean square
+$fn: uneven_periodogram(times: &$list[float64], values: &$list[float64], frequencies: &$list[float64]) -> Result[$list[float64], ShapeFault] {
+    $if (times.len() == 0 || times.len() != values.len()) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: $list[float64] out <- [];
+    $var: uint64 f <- 0;
+    $while (f < frequencies.len()) {
+        $var: float64 w <- frequencies[f];
+        $var: uint64 i <- 0;
+        $if (w == 0.0) {
+            $var: float64 squares <- 0.0;
+            $while (i < values.len()) { squares <- squares + values[i] * values[i]; i <- i + 1; }
+            out.push(squares / (values.len() as float64));
+        } $else {
+            $var: float64 s2 <- 0.0;
+            $var: float64 c2 <- 0.0;
+            $while (i < times.len()) {
+                s2 <- s2 + r_sin(2.0 * w * times[i]);
+                c2 <- c2 + r_cos(2.0 * w * times[i]);
+                i <- i + 1;
+            }
+            $var: float64 shift <- r_angle(s2, c2) / (2.0 * w);
+            $var: float64 xc <- 0.0;
+            $var: float64 xs <- 0.0;
+            $var: float64 cc <- 0.0;
+            $var: float64 ss <- 0.0;
+            i <- 0;
+            $while (i < times.len()) {
+                $var: float64 c <- r_cos(w * (times[i] - shift));
+                $var: float64 s <- r_sin(w * (times[i] - shift));
+                xc <- xc + values[i] * c;
+                xs <- xs + values[i] * s;
+                cc <- cc + c * c;
+                ss <- ss + s * s;
+                i <- i + 1;
+            }
+            $var: float64 power <- 0.0;
+            $if (cc > 0.000000000001) { power <- power + xc * xc / cc; }
+            $if (ss > 0.000000000001) { power <- power + xs * xs / ss; }
+            out.push(power / 2.0);
+        }
+        f <- f + 1;
+    }
+    $ret Result[$list[float64], ShapeFault]::Ok(out);
+}
+
+$export: $all;

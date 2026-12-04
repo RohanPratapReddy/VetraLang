@@ -1,0 +1,382 @@
+$lang: 6;
+# Recursive filters of docs/std/math/std-signals-library.md: second order sections and their cascades, filtering with
+# state, forward and backward filtering without phase shift, the maximally flat and equal ripple low and high pass
+# designs through the bilinear map with the cutoff prewarped, order estimates and the audio equalizer sections.
+$import: ../kernel/real;
+$import: ../kernel/cplx;
+
+$const: float64 _RF_PI <- 3.141592653589793;
+$const: uint64 _RF_HIGHEST_ORDER <- 64;
+
+$enum: FilterFault { InvalidArgument, SpecInfeasible, Unstable }
+
+# (b0 + b1 z^-1 + b2 z^-2) / (1 + a1 z^-1 + a2 z^-2); a first order section has b2 and a2 zero
+$struct: FilterSection {
+    float64 b0; float64 b1; float64 b2;
+    float64 a1; float64 a2;
+}
+
+$struct: SectionCascade {
+    $list[FilterSection] sections;
+    float64 gain;
+}
+
+# the output and the state that continues the filtering
+$struct: Filtered {
+    $list[float64] output;
+    $list[float64] state;
+}
+
+# both poles lie strictly inside the unit circle
+$fn: section_is_stable(s: FilterSection) -> bool {
+    $ret r_abs(s.a2) < 1.0 && r_abs(s.a1) < 1.0 + s.a2;
+}
+
+$fn: cascade_is_stable(c: &SectionCascade) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < c.sections.len()) {
+        $if (!section_is_stable(c.sections[i])) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: _rf_quotient(s: FilterSection, omega: float64) -> Cplx {
+    $var: Cplx one <- cx_polar(1.0, -omega);
+    $var: Cplx two <- cx_polar(1.0, -2.0 * omega);
+    $var: Cplx above <- cx_add(cx_real(s.b0), cx_add(cx_scale(one, s.b1), cx_scale(two, s.b2)));
+    $var: Cplx below <- cx_add(cx_one(), cx_add(cx_scale(one, s.a1), cx_scale(two, s.a2)));
+    $ret cx_div(above, below);
+}
+
+# the response at an angular frequency in radians per sample
+$fn: cascade_response(c: &SectionCascade, omega: float64) -> Cplx {
+    $var: Cplx total <- cx_real(c.gain);
+    $var: uint64 i <- 0;
+    $while (i < c.sections.len()) {
+        total <- cx_mul(total, _rf_quotient(c.sections[i], omega));
+        i <- i + 1;
+    }
+    $ret total;
+}
+
+# transposed second form; state holds two values for each section, or is empty for a filter at rest
+$fn: cascade_filter_from(c: &SectionCascade, x: &$list[float64], state: &$list[float64]) -> Result[Filtered, FilterFault] {
+    $if (state.len() != 0 && state.len() != 2 * c.sections.len()) { $ret Result[Filtered, FilterFault]::Err(FilterFault::InvalidArgument); }
+    $var: $list[float64] z <- [];
+    $var: uint64 i <- 0;
+    $while (i < 2 * c.sections.len()) {
+        $if (state.len() == 0) { z.push(0.0); } $else { z.push(state[i]); }
+        i <- i + 1;
+    }
+    $var: $list[float64] out <- [];
+    $var: uint64 n <- 0;
+    $while (n < x.len()) {
+        $var: float64 v <- x[n] * c.gain;
+        $var: uint64 k <- 0;
+        $while (k < c.sections.len()) {
+            $var: FilterSection s <- c.sections[k];
+            $var: float64 y <- s.b0 * v + z[2 * k];
+            z[2 * k] <- s.b1 * v - s.a1 * y + z[2 * k + 1];
+            z[2 * k + 1] <- s.b2 * v - s.a2 * y;
+            v <- y;
+            k <- k + 1;
+        }
+        out.push(v);
+        n <- n + 1;
+    }
+    $ret Result[Filtered, FilterFault]::Ok(Filtered { output: out, state: z });
+}
+
+$fn: cascade_filter(c: &SectionCascade, x: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] rest <- [];
+    $var: Filtered done <- cascade_filter_from(c, x, &rest).unwrap();
+    $ret done.output.clone();
+}
+
+# a general recursive filter b / a in powers of z^-1; the state has one value fewer than the longer list, or is empty
+$fn: direct_filter(b: &$list[float64], a: &$list[float64], x: &$list[float64], state: &$list[float64]) -> Result[Filtered, FilterFault] {
+    $if (b.len() == 0 || a.len() == 0 || a[0] == 0.0) { $ret Result[Filtered, FilterFault]::Err(FilterFault::InvalidArgument); }
+    $var: uint64 width <- b.len();
+    $if (a.len() > width) { width <- a.len(); }
+    $if (state.len() != 0 && state.len() != width - 1) { $ret Result[Filtered, FilterFault]::Err(FilterFault::InvalidArgument); }
+    $var: $list[float64] top <- [];
+    $var: $list[float64] low <- [];
+    $var: $list[float64] z <- [];
+    $var: uint64 i <- 0;
+    $while (i < width) {
+        $if (i < b.len()) { top.push(b[i] / a[0]); } $else { top.push(0.0); }
+        $if (i < a.len()) { low.push(a[i] / a[0]); } $else { low.push(0.0); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i + 1 < width) {
+        $if (state.len() == 0) { z.push(0.0); } $else { z.push(state[i]); }
+        i <- i + 1;
+    }
+    $var: $list[float64] out <- [];
+    $var: uint64 n <- 0;
+    $while (n < x.len()) {
+        $var: float64 y <- top[0] * x[n];
+        $if (width > 1) { y <- y + z[0]; }
+        $var: uint64 k <- 0;
+        $while (k + 1 < width) {
+            $var: float64 carried <- 0.0;
+            $if (k + 2 < width) { carried <- z[k + 1]; }
+            z[k] <- top[k + 1] * x[n] - low[k + 1] * y + carried;
+            k <- k + 1;
+        }
+        out.push(y);
+        n <- n + 1;
+    }
+    $ret Result[Filtered, FilterFault]::Ok(Filtered { output: out, state: z });
+}
+
+# the state of direct_filter that has already settled on a constant input of one
+$fn: direct_filter_settled(b: &$list[float64], a: &$list[float64]) -> Result[$list[float64], FilterFault] {
+    $if (b.len() == 0 || a.len() == 0 || a[0] == 0.0) { $ret Result[$list[float64], FilterFault]::Err(FilterFault::InvalidArgument); }
+    $var: uint64 width <- b.len();
+    $if (a.len() > width) { width <- a.len(); }
+    $var: float64 above <- 0.0;
+    $var: float64 below <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < b.len()) { above <- above + b[i] / a[0]; i <- i + 1; }
+    i <- 0;
+    $while (i < a.len()) { below <- below + a[i] / a[0]; i <- i + 1; }
+    $if (below == 0.0) { $ret Result[$list[float64], FilterFault]::Err(FilterFault::Unstable); }
+    $var: float64 level <- above / below;
+    $var: $list[float64] z <- [];
+    i <- 0;
+    $while (i + 1 < width) { z.push(0.0); i <- i + 1; }
+    $var: float64 carried <- 0.0;
+    i <- width - 1;
+    $while (i > 0) {
+        $var: float64 top <- 0.0;
+        $var: float64 low <- 0.0;
+        $if (i < b.len()) { top <- b[i] / a[0]; }
+        $if (i < a.len()) { low <- a[i] / a[0]; }
+        carried <- top - low * level + carried;
+        z[i - 1] <- carried;
+        i <- i - 1;
+    }
+    $ret Result[$list[float64], FilterFault]::Ok(z);
+}
+
+# the cascade state that has already settled on the given constant input
+$fn: _rf_settled(c: &SectionCascade, input: float64) -> $list[float64] {
+    $var: $list[float64] z <- [];
+    $var: float64 level <- input * c.gain;
+    $var: uint64 k <- 0;
+    $while (k < c.sections.len()) {
+        $var: FilterSection s <- c.sections[k];
+        $var: float64 through <- (s.b0 + s.b1 + s.b2) / (1.0 + s.a1 + s.a2);
+        $var: float64 second <- s.b2 - s.a2 * through;
+        z.push(level * (s.b1 - s.a1 * through + second));
+        z.push(level * second);
+        level <- level * through;
+        k <- k + 1;
+    }
+    $ret z;
+}
+
+$fn: _rf_reversed(x: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- x.len();
+    $while (i > 0) { i <- i - 1; out.push(x[i]); }
+    $ret out;
+}
+
+# forward then backward over the input extended at both ends by its odd reflection, so the phase cancels and the
+# magnitude is the square of the filter's. pad must be smaller than the input length; the cascade must be stable.
+$fn: cascade_filter_both_ways(c: &SectionCascade, x: &$list[float64], pad: uint64) -> Result[$list[float64], FilterFault] {
+    $if (x.len() == 0 || pad >= x.len()) { $ret Result[$list[float64], FilterFault]::Err(FilterFault::InvalidArgument); }
+    $if (!cascade_is_stable(c)) { $ret Result[$list[float64], FilterFault]::Err(FilterFault::Unstable); }
+    $var: uint64 n <- x.len();
+    $var: $list[float64] wide <- [];
+    $var: uint64 i <- pad;
+    $while (i > 0) { wide.push(2.0 * x[0] - x[i]); i <- i - 1; }
+    i <- 0;
+    $while (i < n) { wide.push(x[i]); i <- i + 1; }
+    i <- 1;
+    $while (i <= pad) { wide.push(2.0 * x[n - 1] - x[n - 1 - i]); i <- i + 1; }
+    $var: $list[float64] start <- _rf_settled(c, wide[0]);
+    $var: Filtered forward <- cascade_filter_from(c, &wide, &start).unwrap();
+    $var: $list[float64] turned <- _rf_reversed(&forward.output);
+    $var: $list[float64] again <- _rf_settled(c, turned[0]);
+    $var: Filtered backward <- cascade_filter_from(c, &turned, &again).unwrap();
+    $var: $list[float64] whole <- _rf_reversed(&backward.output);
+    $var: $list[float64] out <- [];
+    i <- 0;
+    $while (i < n) { out.push(whole[pad + i]); i <- i + 1; }
+    $ret Result[$list[float64], FilterFault]::Ok(out);
+}
+
+# ---------------------------------------------------------------- designs
+
+$fn: _rf_band_ok(frequency: float64, rate: float64) -> bool {
+    $ret rate > 0.0 && frequency > 0.0 && 2.0 * frequency < rate;
+}
+
+$fn: _rf_prewarp(frequency: float64, rate: float64) -> float64 { $ret r_tan(_RF_PI * frequency / rate); }
+
+# the digital section of a pole pair of natural frequency w (already prewarped) and quality q
+$fn: _rf_pair(w: float64, q: float64, high: bool) -> FilterSection {
+    $var: float64 lead <- 1.0 + w / q + w * w;
+    $var: float64 b0 <- w * w / lead;
+    $var: float64 b1 <- 2.0 * b0;
+    $if (high) { b0 <- 1.0 / lead; b1 <- -2.0 * b0; }
+    $ret FilterSection { b0: b0, b1: b1, b2: b0, a1: 2.0 * (w * w - 1.0) / lead, a2: (1.0 - w / q + w * w) / lead };
+}
+
+$fn: _rf_single(w: float64, high: bool) -> FilterSection {
+    $var: float64 lead <- 1.0 + w;
+    $var: float64 b0 <- w / lead;
+    $var: float64 b1 <- b0;
+    $if (high) { b0 <- 1.0 / lead; b1 <- -b0; }
+    $ret FilterSection { b0: b0, b1: b1, b2: 0.0, a1: (w - 1.0) / lead, a2: 0.0 };
+}
+
+$fn: _rf_flat(order: uint64, cutoff: float64, rate: float64, high: bool) -> Result[SectionCascade, FilterFault] {
+    $if (order == 0 || order > _RF_HIGHEST_ORDER || !_rf_band_ok(cutoff, rate)) {
+        $ret Result[SectionCascade, FilterFault]::Err(FilterFault::InvalidArgument);
+    }
+    $var: float64 k <- _rf_prewarp(cutoff, rate);
+    $var: $list[FilterSection] sections <- [];
+    $if (order % 2 == 1) { sections.push(_rf_single(k, high)); }
+    # lowest quality first
+    $var: uint64 i <- order // 2;
+    $while (i > 0) {
+        i <- i - 1;
+        $var: float64 angle <- _RF_PI * ((2 * i + 1) as float64) / (2.0 * (order as float64));
+        sections.push(_rf_pair(k, 1.0 / (2.0 * r_sin(angle)), high));
+    }
+    $ret Result[SectionCascade, FilterFault]::Ok(SectionCascade { sections: sections, gain: 1.0 });
+}
+
+# the maximally flat designs: three decibels down at the cutoff for every order
+$fn: maximally_flat_low_pass(order: uint64, cutoff: float64, rate: float64) -> Result[SectionCascade, FilterFault] {
+    $ret _rf_flat(order, cutoff, rate, false);
+}
+
+$fn: maximally_flat_high_pass(order: uint64, cutoff: float64, rate: float64) -> Result[SectionCascade, FilterFault] {
+    $ret _rf_flat(order, cutoff, rate, true);
+}
+
+$fn: _rf_ripple(order: uint64, ripple: float64, cutoff: float64, rate: float64, high: bool) -> Result[SectionCascade, FilterFault] {
+    $if (order == 0 || order > _RF_HIGHEST_ORDER || !(ripple > 0.0) || !_rf_band_ok(cutoff, rate)) {
+        $ret Result[SectionCascade, FilterFault]::Err(FilterFault::InvalidArgument);
+    }
+    $var: float64 k <- _rf_prewarp(cutoff, rate);
+    $var: float64 size <- r_sqrt(r_pow(10.0, ripple / 10.0) - 1.0);
+    $var: float64 spread <- r_asinh(1.0 / size) / (order as float64);
+    $var: $list[FilterSection] sections <- [];
+    $if (order % 2 == 1) {
+        $var: float64 pole <- r_sinh(spread);
+        $var: float64 w <- k * pole;
+        $if (high) { w <- k / pole; }
+        sections.push(_rf_single(w, high));
+    }
+    $var: uint64 i <- order // 2;
+    $while (i > 0) {
+        i <- i - 1;
+        $var: float64 angle <- _RF_PI * ((2 * i + 1) as float64) / (2.0 * (order as float64));
+        $var: float64 decay <- r_sinh(spread) * r_sin(angle);
+        $var: float64 swing <- r_cosh(spread) * r_cos(angle);
+        $var: float64 natural <- r_sqrt(decay * decay + swing * swing);
+        $var: float64 w <- k * natural;
+        $if (high) { w <- k / natural; }
+        sections.push(_rf_pair(w, natural / (2.0 * decay), high));
+    }
+    $var: float64 gain <- 1.0;
+    $if (order % 2 == 0) { gain <- r_pow(10.0, -ripple / 20.0); }
+    $ret Result[SectionCascade, FilterFault]::Ok(SectionCascade { sections: sections, gain: gain });
+}
+
+# equal ripple in the pass band, ripple in decibels, which is also the loss at the cutoff
+$fn: equal_ripple_low_pass(order: uint64, ripple: float64, cutoff: float64, rate: float64) -> Result[SectionCascade, FilterFault] {
+    $ret _rf_ripple(order, ripple, cutoff, rate, false);
+}
+
+$fn: equal_ripple_high_pass(order: uint64, ripple: float64, cutoff: float64, rate: float64) -> Result[SectionCascade, FilterFault] {
+    $ret _rf_ripple(order, ripple, cutoff, rate, true);
+}
+
+# how much further out the stop edge is than the pass edge after prewarping, for a low or a high pass requirement
+$fn: _rf_selectivity(pass_edge: float64, stop_edge: float64, pass_loss: float64, stop_loss: float64, rate: float64) -> Result[(float64, float64), FilterFault] {
+    $if (!_rf_band_ok(pass_edge, rate) || !_rf_band_ok(stop_edge, rate) || !(pass_loss > 0.0)) {
+        $ret Result[(float64, float64), FilterFault]::Err(FilterFault::InvalidArgument);
+    }
+    $if (pass_edge == stop_edge || !(stop_loss > pass_loss)) { $ret Result[(float64, float64), FilterFault]::Err(FilterFault::SpecInfeasible); }
+    $var: float64 ratio <- _rf_prewarp(stop_edge, rate) / _rf_prewarp(pass_edge, rate);
+    $if (stop_edge < pass_edge) { ratio <- 1.0 / ratio; }
+    $var: float64 depth <- (r_pow(10.0, stop_loss / 10.0) - 1.0) / (r_pow(10.0, pass_loss / 10.0) - 1.0);
+    $ret Result[(float64, float64), FilterFault]::Ok((ratio, depth));
+}
+
+$fn: _rf_whole_order(estimate: float64) -> Result[uint64, FilterFault] {
+    $if (!(estimate <= (_RF_HIGHEST_ORDER as float64))) { $ret Result[uint64, FilterFault]::Err(FilterFault::SpecInfeasible); }
+    $var: uint64 order <- r_ceil(estimate) as uint64;
+    $if (order == 0) { order <- 1; }
+    $ret Result[uint64, FilterFault]::Ok(order);
+}
+
+# the smallest order losing at most pass_loss decibels at pass_edge and at least stop_loss decibels at stop_edge
+$fn: maximally_flat_order(pass_edge: float64, stop_edge: float64, pass_loss: float64, stop_loss: float64, rate: float64) -> Result[uint64, FilterFault] {
+    $var: Result[(float64, float64), FilterFault] s <- _rf_selectivity(pass_edge, stop_edge, pass_loss, stop_loss, rate);
+    $if (s.is_err()) { $ret Result[uint64, FilterFault]::Err(s.unwrap_err()); }
+    $var: (float64, float64) found <- s.unwrap();
+    $ret _rf_whole_order(r_ln(found.1) / (2.0 * r_ln(found.0)));
+}
+
+$fn: equal_ripple_order(pass_edge: float64, stop_edge: float64, pass_loss: float64, stop_loss: float64, rate: float64) -> Result[uint64, FilterFault] {
+    $var: Result[(float64, float64), FilterFault] s <- _rf_selectivity(pass_edge, stop_edge, pass_loss, stop_loss, rate);
+    $if (s.is_err()) { $ret Result[uint64, FilterFault]::Err(s.unwrap_err()); }
+    $var: (float64, float64) found <- s.unwrap();
+    $ret _rf_whole_order(r_acosh(r_sqrt(found.1)) / r_acosh(found.0));
+}
+
+# ---------------------------------------------------------------- audio equalizer sections
+
+$enum: EqualizerKind { LowPass, HighPass, BandPass, Notch, AllPass, Peaking, LowShelf, HighShelf }
+
+$fn: _rf_normalized(b0: float64, b1: float64, b2: float64, a0: float64, a1: float64, a2: float64) -> FilterSection {
+    $ret FilterSection { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 };
+}
+
+# gain in decibels is used by the peaking and shelving kinds only; the band pass has a peak of zero decibels
+$fn: equalizer_section(kind: EqualizerKind, frequency: float64, quality: float64, gain: float64, rate: float64) -> Result[FilterSection, FilterFault] {
+    $if (!_rf_band_ok(frequency, rate) || !(quality > 0.0)) { $ret Result[FilterSection, FilterFault]::Err(FilterFault::InvalidArgument); }
+    $var: float64 w <- 2.0 * _RF_PI * frequency / rate;
+    $var: float64 c <- r_cos(w);
+    $var: float64 al <- r_sin(w) / (2.0 * quality);
+    $var: float64 amp <- r_pow(10.0, gain / 40.0);
+    $var: float64 root <- 2.0 * r_sqrt(amp) * al;
+    $var: float64 up <- amp + 1.0;
+    $var: float64 down <- amp - 1.0;
+    $var: FilterSection s <- FilterSection { b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0 };
+    $match: kind {
+        EqualizerKind::LowPass => { s <- _rf_normalized((1.0 - c) / 2.0, 1.0 - c, (1.0 - c) / 2.0, 1.0 + al, -2.0 * c, 1.0 - al); },
+        EqualizerKind::HighPass => { s <- _rf_normalized((1.0 + c) / 2.0, -(1.0 + c), (1.0 + c) / 2.0, 1.0 + al, -2.0 * c, 1.0 - al); },
+        EqualizerKind::BandPass => { s <- _rf_normalized(al, 0.0, -al, 1.0 + al, -2.0 * c, 1.0 - al); },
+        EqualizerKind::Notch => { s <- _rf_normalized(1.0, -2.0 * c, 1.0, 1.0 + al, -2.0 * c, 1.0 - al); },
+        EqualizerKind::AllPass => { s <- _rf_normalized(1.0 - al, -2.0 * c, 1.0 + al, 1.0 + al, -2.0 * c, 1.0 - al); },
+        EqualizerKind::Peaking => { s <- _rf_normalized(1.0 + al * amp, -2.0 * c, 1.0 - al * amp, 1.0 + al / amp, -2.0 * c, 1.0 - al / amp); },
+        EqualizerKind::LowShelf => {
+            s <- _rf_normalized(amp * (up - down * c + root), 2.0 * amp * (down - up * c), amp * (up - down * c - root),
+                                up + down * c + root, -2.0 * (down + up * c), up + down * c - root);
+        },
+        EqualizerKind::HighShelf => {
+            s <- _rf_normalized(amp * (up + down * c + root), -2.0 * amp * (down + up * c), amp * (up + down * c - root),
+                                up - down * c + root, 2.0 * (down - up * c), up - down * c - root);
+        },
+    }
+    $ret Result[FilterSection, FilterFault]::Ok(s);
+}
+
+# y[n] = x[n] - x[n-1] + radius * y[n-1]
+$fn: constant_blocking_section(radius: float64) -> Result[FilterSection, FilterFault] {
+    $if (!(radius >= 0.0 && radius < 1.0)) { $ret Result[FilterSection, FilterFault]::Err(FilterFault::InvalidArgument); }
+    $ret Result[FilterSection, FilterFault]::Ok(FilterSection { b0: 1.0, b1: -1.0, b2: 0.0, a1: -radius, a2: 0.0 });
+}
+
+$export: $all;

@@ -1,0 +1,316 @@
+$lang: 6;
+# Convolution, correlation and finite response filters of docs/std/math/std-signals-library.md: the three output
+# shapes, windowed truncated ideal filters (the window is supplied by the caller), half band and pulse shaping
+# filters, symmetry classes, running medians, rate changing filtering and deconvolution by long division.
+$import: ../kernel/real;
+$import: ../kernel/cplx;
+
+$const: float64 _FF_PI <- 3.141592653589793;
+
+$enum: ShapeFault { InvalidArgument, SpecInfeasible }
+
+$enum: ConvolveShape { Full, Same, Valid }
+
+$enum: TapSymmetry { OddSymmetric, EvenSymmetric, OddAntisymmetric, EvenAntisymmetric, General }
+
+$fn: _ff_full(x: &$list[float64], h: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $if (x.len() == 0 || h.len() == 0) { $ret out; }
+    $var: uint64 total <- x.len() + h.len() - 1;
+    $var: uint64 n <- 0;
+    $while (n < total) {
+        $var: float64 acc <- 0.0;
+        $var: uint64 k <- 0;
+        $if (n >= h.len()) { k <- n - (h.len() - 1); }
+        $while (k < x.len() && k <= n) { acc <- acc + x[k] * h[n - k]; k <- k + 1; }
+        out.push(acc);
+        n <- n + 1;
+    }
+    $ret out;
+}
+
+$fn: _ff_part(x: &$list[float64], from: uint64, count: uint64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < count) { out.push(x[from + i]); i <- i + 1; }
+    $ret out;
+}
+
+# direct convolution. Same keeps the middle of the full result with the length of x; Valid keeps the positions where
+# the shorter list lies wholly inside the longer one. An empty argument gives an empty result.
+$fn: signal_convolve(x: &$list[float64], h: &$list[float64], shape: ConvolveShape) -> $list[float64] {
+    $var: $list[float64] full <- _ff_full(x, h);
+    $if (full.len() == 0) { $ret full; }
+    $var: uint64 short <- h.len();
+    $var: uint64 long <- x.len();
+    $if (x.len() < h.len()) { short <- x.len(); long <- h.len(); }
+    $match: shape {
+        ConvolveShape::Full => { $ret full; },
+        ConvolveShape::Same => { $ret _ff_part(&full, (h.len() - 1) // 2, x.len()); },
+        ConvolveShape::Valid => { $ret _ff_part(&full, short - 1, long - short + 1); },
+    }
+}
+
+# convolution of period count; both arguments are taken to that length by dropping or by adding zeros
+$fn: signal_convolve_circular(x: &$list[float64], h: &$list[float64], period: uint64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 n <- 0;
+    $while (n < period) {
+        $var: float64 acc <- 0.0;
+        $var: uint64 k <- 0;
+        $while (k < period && k < x.len()) {
+            $var: uint64 j <- (n + period - k) % period;
+            $if (j < h.len()) { acc <- acc + x[k] * h[j]; }
+            k <- k + 1;
+        }
+        out.push(acc);
+        n <- n + 1;
+    }
+    $ret out;
+}
+
+# sums of x[n + lag] * y[n]; the first entry belongs to the lag one minus the length of y
+$fn: signal_correlate(x: &$list[float64], y: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] turned <- [];
+    $var: uint64 i <- y.len();
+    $while (i > 0) { i <- i - 1; turned.push(y[i]); }
+    $ret _ff_full(x, &turned);
+}
+
+# the correlation divided by the square root of the product of the energies, so it stays within minus one and one
+$fn: signal_correlation_coefficients(x: &$list[float64], y: &$list[float64]) -> Result[$list[float64], ShapeFault] {
+    $var: float64 ex <- 0.0;
+    $var: float64 ey <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < x.len()) { ex <- ex + x[i] * x[i]; i <- i + 1; }
+    i <- 0;
+    $while (i < y.len()) { ey <- ey + y[i] * y[i]; i <- i + 1; }
+    $if (!(ex > 0.0) || !(ey > 0.0)) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: $list[float64] out <- signal_correlate(x, y);
+    $var: float64 scale <- r_sqrt(ex) * r_sqrt(ey);
+    i <- 0;
+    $while (i < out.len()) { out[i] <- out[i] / scale; i <- i + 1; }
+    $ret Result[$list[float64], ShapeFault]::Ok(out);
+}
+
+# ---------------------------------------------------------------- windowed truncated ideal filters
+
+# the response at an angular frequency in radians per sample
+$fn: taps_response(taps: &$list[float64], omega: float64) -> Cplx {
+    $var: Cplx total <- cx_zero();
+    $var: uint64 n <- 0;
+    $while (n < taps.len()) {
+        total <- cx_add(total, cx_polar(taps[n], -omega * (n as float64)));
+        n <- n + 1;
+    }
+    $ret total;
+}
+
+# the ideal low pass of cutoff w radians per sample, d samples from its centre
+$fn: _ff_ideal(w: float64, d: float64) -> float64 {
+    $if (d == 0.0) { $ret w / _FF_PI; }
+    $ret r_sin(w * d) / (_FF_PI * d);
+}
+
+# ideal responses between two edges, an edge of zero standing for no lower part, shaped by the window
+$fn: _ff_band(low: float64, high: float64, window: &$list[float64], inverted: bool) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: float64 middle <- ((window.len() - 1) as float64) / 2.0;
+    $var: uint64 n <- 0;
+    $while (n < window.len()) {
+        $var: float64 d <- (n as float64) - middle;
+        $var: float64 v <- _ff_ideal(high, d);
+        $if (low > 0.0) { v <- v - _ff_ideal(low, d); }
+        $if (inverted) {
+            v <- -v;
+            $if (d == 0.0) { v <- v + 1.0; }
+        }
+        out.push(v * window[n]);
+        n <- n + 1;
+    }
+    $ret out;
+}
+
+# scales the filter so that its zero phase amplitude at omega is one
+$fn: _ff_unit_at(taps: $list[float64], omega: float64) -> Result[$list[float64], ShapeFault] {
+    $var: float64 middle <- ((taps.len() - 1) as float64) / 2.0;
+    $var: float64 total <- 0.0;
+    $var: uint64 n <- 0;
+    $while (n < taps.len()) { total <- total + taps[n] * r_cos(omega * ((n as float64) - middle)); n <- n + 1; }
+    $if (!(r_abs(total) > 0.000000000001)) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+    $var: $list[float64] out <- [];
+    n <- 0;
+    $while (n < taps.len()) { out.push(taps[n] / total); n <- n + 1; }
+    $ret Result[$list[float64], ShapeFault]::Ok(out);
+}
+
+$fn: _ff_edge_ok(frequency: float64, rate: float64) -> bool { $ret rate > 0.0 && frequency > 0.0 && 2.0 * frequency < rate; }
+
+$fn: finite_low_pass(cutoff: float64, rate: float64, window: &$list[float64]) -> Result[$list[float64], ShapeFault] {
+    $if (window.len() == 0 || !_ff_edge_ok(cutoff, rate)) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: float64 w <- 2.0 * _FF_PI * cutoff / rate;
+    $ret _ff_unit_at(_ff_band(0.0, w, window, false), 0.0);
+}
+
+# an even count of taps forces a zero at half the rate, so a high pass needs an odd count
+$fn: finite_high_pass(cutoff: float64, rate: float64, window: &$list[float64]) -> Result[$list[float64], ShapeFault] {
+    $if (window.len() == 0 || !_ff_edge_ok(cutoff, rate)) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $if (window.len() % 2 == 0) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+    $var: float64 w <- 2.0 * _FF_PI * cutoff / rate;
+    $ret _ff_unit_at(_ff_band(0.0, w, window, true), _FF_PI);
+}
+
+$fn: finite_band_pass(low: float64, high: float64, rate: float64, window: &$list[float64]) -> Result[$list[float64], ShapeFault] {
+    $if (window.len() == 0 || !_ff_edge_ok(low, rate) || !_ff_edge_ok(high, rate) || !(low < high)) {
+        $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument);
+    }
+    $var: float64 a <- 2.0 * _FF_PI * low / rate;
+    $var: float64 b <- 2.0 * _FF_PI * high / rate;
+    $ret _ff_unit_at(_ff_band(a, b, window, false), (a + b) / 2.0);
+}
+
+$fn: finite_band_stop(low: float64, high: float64, rate: float64, window: &$list[float64]) -> Result[$list[float64], ShapeFault] {
+    $if (window.len() == 0 || !_ff_edge_ok(low, rate) || !_ff_edge_ok(high, rate) || !(low < high)) {
+        $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument);
+    }
+    $if (window.len() % 2 == 0) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+    $var: float64 a <- 2.0 * _FF_PI * low / rate;
+    $var: float64 b <- 2.0 * _FF_PI * high / rate;
+    $ret _ff_unit_at(_ff_band(a, b, window, true), 0.0);
+}
+
+# cutoff at a quarter of the rate: every second tap from the centre is exactly zero and the centre is one half
+$fn: finite_half_band(window: &$list[float64]) -> Result[$list[float64], ShapeFault] {
+    $if (window.len() < 3 || window.len() % 2 == 0) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+    $var: $list[float64] out <- _ff_band(0.0, _FF_PI / 2.0, window, false);
+    $var: uint64 middle <- (window.len() - 1) // 2;
+    $var: float64 sides <- 0.0;
+    $var: uint64 n <- 0;
+    $while (n < out.len()) {
+        $var: uint64 away <- 0;
+        $if (n < middle) { away <- middle - n; } $else { away <- n - middle; }
+        $if (away % 2 == 0) { out[n] <- 0.0; } $else { sides <- sides + out[n]; }
+        n <- n + 1;
+    }
+    $if (!(r_abs(sides) > 0.000000000001)) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+    n <- 0;
+    $while (n < out.len()) { out[n] <- out[n] * (0.5 / sides); n <- n + 1; }
+    out[middle] <- 0.5;
+    $ret Result[$list[float64], ShapeFault]::Ok(out);
+}
+
+$fn: _ff_sinc(t: float64) -> float64 {
+    $if (t == 0.0) { $ret 1.0; }
+    $ret r_sin(_FF_PI * t) / (_FF_PI * t);
+}
+
+# raised cosine pulse with per_symbol samples between symbols and a roll off from zero to one; one at the centre and
+# zero at every other symbol instant
+$fn: raised_cosine_taps(count: uint64, roll_off: float64, per_symbol: uint64) -> Result[$list[float64], ShapeFault] {
+    $if (count == 0 || per_symbol == 0 || !(roll_off >= 0.0 && roll_off <= 1.0)) {
+        $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument);
+    }
+    $var: $list[float64] out <- [];
+    $var: float64 middle <- ((count - 1) as float64) / 2.0;
+    $var: uint64 n <- 0;
+    $while (n < count) {
+        $var: float64 t <- ((n as float64) - middle) / (per_symbol as float64);
+        $var: float64 u <- 2.0 * roll_off * t;
+        $var: float64 below <- 1.0 - u * u;
+        $if (r_abs(below) < 0.000000001) {
+            out.push(_FF_PI / 4.0 * _ff_sinc(1.0 / (2.0 * roll_off)));
+        } $else {
+            out.push(_ff_sinc(t) * r_cos(_FF_PI * roll_off * t) / below);
+        }
+        n <- n + 1;
+    }
+    $ret Result[$list[float64], ShapeFault]::Ok(out);
+}
+
+# the symmetry about the centre, within the tolerance; the four regular classes have a linear phase
+$fn: tap_symmetry(taps: &$list[float64], tolerance: float64) -> TapSymmetry {
+    $if (taps.len() == 0) { $ret TapSymmetry::General; }
+    $var: bool even <- true;
+    $var: bool odd <- true;
+    $var: uint64 n <- 0;
+    $while (n < taps.len()) {
+        $var: float64 mirror <- taps[taps.len() - 1 - n];
+        $if (r_abs(taps[n] - mirror) > tolerance) { even <- false; }
+        $if (r_abs(taps[n] + mirror) > tolerance) { odd <- false; }
+        n <- n + 1;
+    }
+    $if (even) {
+        $if (taps.len() % 2 == 1) { $ret TapSymmetry::OddSymmetric; }
+        $ret TapSymmetry::EvenSymmetric;
+    }
+    $if (odd) {
+        $if (taps.len() % 2 == 1) { $ret TapSymmetry::OddAntisymmetric; }
+        $ret TapSymmetry::EvenAntisymmetric;
+    }
+    $ret TapSymmetry::General;
+}
+
+# the middle value of the width samples around each position, positions outside the input counting as zero
+$fn: running_median(x: &$list[float64], width: uint64) -> Result[$list[float64], ShapeFault] {
+    $if (width % 2 == 0) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: uint64 half <- width // 2;
+    $var: $list[float64] out <- [];
+    $var: uint64 n <- 0;
+    $while (n < x.len()) {
+        $var: $list[float64] near <- [];
+        $var: uint64 k <- 0;
+        $while (k < width) {
+            $var: float64 v <- 0.0;
+            $if (n + k >= half && n + k - half < x.len()) { v <- x[n + k - half]; }
+            $var: uint64 at <- near.len();
+            near.push(v);
+            $while (at > 0 && near[at - 1] > v) { near[at] <- near[at - 1]; at <- at - 1; }
+            near[at] <- v;
+            k <- k + 1;
+        }
+        out.push(near[half]);
+        n <- n + 1;
+    }
+    $ret Result[$list[float64], ShapeFault]::Ok(out);
+}
+
+# puts up - 1 zeros between the samples, filters with h and keeps every down-th result from the first
+$fn: expand_filter_keep(h: &$list[float64], x: &$list[float64], up: uint64, down: uint64) -> Result[$list[float64], ShapeFault] {
+    $if (h.len() == 0 || x.len() == 0 || up == 0 || down == 0) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: uint64 total <- (x.len() - 1) * up + h.len();
+    $var: $list[float64] out <- [];
+    $var: uint64 n <- 0;
+    $while (n < total) {
+        $var: float64 acc <- 0.0;
+        $var: uint64 k <- 0;
+        $if (n >= h.len()) { k <- (n - (h.len() - 1) + up - 1) // up; }
+        $while (k < x.len() && k * up <= n) { acc <- acc + x[k] * h[n - k * up]; k <- k + 1; }
+        out.push(acc);
+        n <- n + down;
+    }
+    $ret Result[$list[float64], ShapeFault]::Ok(out);
+}
+
+$struct: Deconvolved {
+    $list[float64] quotient;
+    $list[float64] remainder;
+}
+
+# long division: y equals the convolution of the quotient with h, plus the remainder, which has the length of y
+$fn: signal_deconvolve(y: &$list[float64], h: &$list[float64]) -> Result[Deconvolved, ShapeFault] {
+    $if (h.len() == 0 || h[0] == 0.0 || y.len() < h.len()) { $ret Result[Deconvolved, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: $list[float64] rest <- y.clone();
+    $var: $list[float64] quotient <- [];
+    $var: uint64 i <- 0;
+    $while (i <= y.len() - h.len()) {
+        $var: float64 q <- rest[i] / h[0];
+        quotient.push(q);
+        $var: uint64 k <- 0;
+        $while (k < h.len()) { rest[i + k] <- rest[i + k] - q * h[k]; k <- k + 1; }
+        rest[i] <- 0.0;
+        i <- i + 1;
+    }
+    $ret Result[Deconvolved, ShapeFault]::Ok(Deconvolved { quotient: quotient, remainder: rest });
+}
+
+$export: $all;

@@ -1,0 +1,104 @@
+$lang: 6;
+# Converter relations of docs/std/math/std-signals-library.md: the ideal quantization ratio, effective bits, the
+# limit set by sampling instant jitter, oversampling gains, the droop of a held output, the two uniform quantizers
+# and the step errors of a converter found from its code transition levels.
+$import: ../kernel/real;
+$import: ./finite;
+
+$const: float64 _CV_PI <- 3.141592653589793;
+$const: uint64 _CV_MOST_BITS <- 52;
+
+# signal to quantization noise in decibels for a full scale sine
+$fn: quantization_ratio_ideal(bits: uint64) -> float64 { $ret 6.020599913279624 * (bits as float64) + 1.7609125905568124; }
+
+# the bits an ideal converter would need for this ratio of signal to noise and distortion in decibels
+$fn: effective_bits(ratio: float64) -> float64 { $ret (ratio - 1.7609125905568124) / 6.020599913279624; }
+
+# the ratio in decibels that jitter alone allows for an input frequency and a deviation of the sampling instant in seconds
+$fn: jitter_ratio_limit(frequency: float64, deviation: float64) -> Result[float64, ShapeFault] {
+    $if (!(frequency > 0.0) || !(deviation > 0.0)) { $ret Result[float64, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $ret Result[float64, ShapeFault]::Ok(-20.0 * r_log_base(2.0 * _CV_PI * frequency * deviation, 10.0));
+}
+
+# decibels gained by sampling ratio times faster than needed, without noise shaping
+$fn: oversampling_gain(ratio: float64) -> Result[float64, ShapeFault] {
+    $if (!(ratio >= 1.0)) { $ret Result[float64, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $ret Result[float64, ShapeFault]::Ok(10.0 * r_log_base(ratio, 10.0));
+}
+
+# decibels gained over the unshaped converter by noise shaping of the given order; order zero is plain oversampling
+$fn: shaped_oversampling_gain(order: uint64, ratio: float64) -> Result[float64, ShapeFault] {
+    $if (!(ratio >= 1.0) || order > 16) { $ret Result[float64, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: float64 twice <- (2 * order + 1) as float64;
+    $var: float64 passed <- twice / r_pow_int(_CV_PI, (2 * order) as int64);
+    $ret Result[float64, ShapeFault]::Ok(10.0 * r_log_base(passed, 10.0) + 10.0 * twice * r_log_base(ratio, 10.0));
+}
+
+# the loss in decibels of an output held for one sample period, for frequencies below the rate
+$fn: held_output_droop(frequency: float64, rate: float64) -> Result[float64, ShapeFault] {
+    $if (!(rate > 0.0) || !(frequency >= 0.0) || !(frequency < rate)) { $ret Result[float64, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $if (frequency == 0.0) { $ret Result[float64, ShapeFault]::Ok(0.0); }
+    $var: float64 a <- _CV_PI * frequency / rate;
+    $ret Result[float64, ShapeFault]::Ok(20.0 * r_log_base(r_abs(r_sin(a) / a), 10.0));
+}
+
+# a code at zero, or a transition at zero
+$enum: QuantizerKind { MidTread, MidRise }
+
+$struct: Quantized {
+    int64 code;
+    float64 value;      # the level the code stands for
+    bool clipped;
+}
+
+# codes run from minus two to the bits less one up to one below its opposite and span twice the full scale; input
+# beyond them saturates
+$fn: quantize_uniform(x: float64, bits: uint64, full_scale: float64, kind: QuantizerKind) -> Result[Quantized, ShapeFault] {
+    $if (bits == 0 || bits > _CV_MOST_BITS || !(full_scale > 0.0) || r_is_nan(x)) { $ret Result[Quantized, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: int64 top <- (1 as int64) <&s (bits - 1);
+    $var: float64 step <- full_scale / (top as float64);
+    $var: float64 scaled <- x / step;
+    $var: float64 whole <- 0.0;
+    $var: float64 offset <- 0.0;
+    $match: kind {
+        QuantizerKind::MidTread => { whole <- r_floor(scaled + 0.5); },
+        QuantizerKind::MidRise => { whole <- r_floor(scaled); offset <- 0.5; },
+    }
+    $var: int64 code <- 0;
+    $var: bool clipped <- false;
+    $if (whole >= (top as float64)) {
+        code <- top - 1;
+        clipped <- true;
+    } $elif (whole < -(top as float64)) {
+        code <- -top;
+        clipped <- true;
+    } $else {
+        code <- whole as int64;
+    }
+    $ret Result[Quantized, ShapeFault]::Ok(Quantized { code: code, value: ((code as float64) + offset) * step, clipped: clipped });
+}
+
+$struct: StepErrors {
+    float64 step;                       # the average width of a code
+    $list[float64] differential;        # width of each inner code against the average, in steps
+    $list[float64] integral;            # each transition against the straight line between the first and last, in steps
+}
+
+# transitions are the input levels at which the output moves to the next code, in rising code order
+$fn: converter_step_errors(transitions: &$list[float64]) -> Result[StepErrors, ShapeFault] {
+    $if (transitions.len() < 2) { $ret Result[StepErrors, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: uint64 last <- transitions.len() - 1;
+    $var: float64 step <- (transitions[last] - transitions[0]) / (last as float64);
+    $if (!(step > 0.0)) { $ret Result[StepErrors, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: $list[float64] differential <- [];
+    $var: $list[float64] integral <- [];
+    $var: uint64 i <- 0;
+    $while (i <= last) {
+        $if (i < last) { differential.push((transitions[i + 1] - transitions[i]) / step - 1.0); }
+        integral.push((transitions[i] - transitions[0]) / step - (i as float64));
+        i <- i + 1;
+    }
+    $ret Result[StepErrors, ShapeFault]::Ok(StepErrors { step: step, differential: differential, integral: integral });
+}
+
+$export: $all;
