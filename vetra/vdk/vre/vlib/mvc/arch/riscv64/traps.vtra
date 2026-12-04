@@ -1,0 +1,52 @@
+$lang: 6;
+# mvc toolkit, riscv64: causes of traps, the status bits of supervisor mode, the trap vector value, the check of a return to a program and
+# the registers of the system call convention. Values as in the kernel header asm/csr.h. The trap handler is the program's. Plain logic for
+# every profile; nothing was run on such a processor.
+
+$const: uint64 RISCV_CAUSE_INTERRUPT <- 0x8000000000000000;
+$const: uint64 RISCV_INTERRUPT_SOFTWARE <- 1;
+$const: uint64 RISCV_INTERRUPT_TIMER <- 5;
+$const: uint64 RISCV_INTERRUPT_EXTERNAL <- 9;
+$const: uint64 RISCV_FETCH_MISALIGNED <- 0;
+$const: uint64 RISCV_FETCH_REFUSED <- 1;
+$const: uint64 RISCV_ILLEGAL <- 2;
+$const: uint64 RISCV_BREAKPOINT <- 3;
+$const: uint64 RISCV_LOAD_MISALIGNED <- 4;
+$const: uint64 RISCV_LOAD_REFUSED <- 5;
+$const: uint64 RISCV_STORE_MISALIGNED <- 6;
+$const: uint64 RISCV_STORE_REFUSED <- 7;
+$const: uint64 RISCV_CALL_FROM_PROGRAM <- 8;
+$const: uint64 RISCV_CALL_FROM_SUPERVISOR <- 10;
+$const: uint64 RISCV_FETCH_PAGE_FAULT <- 12;
+$const: uint64 RISCV_LOAD_PAGE_FAULT <- 13;
+$const: uint64 RISCV_STORE_PAGE_FAULT <- 15;
+
+$const: uint64 RISCV_STATUS_INTERRUPTS <- 0x2;
+$const: uint64 RISCV_STATUS_INTERRUPTS_BEFORE <- 0x20;
+$const: uint64 RISCV_STATUS_FROM_SUPERVISOR <- 0x100;
+$const: uint64 RISCV_STATUS_FLOATING <- 0x6000;
+$const: uint64 RISCV_STATUS_PROGRAM_MEMORY <- 0x40000;
+
+# the Linux convention: the number in a7, up to six arguments from a0, the answer in a0; the saved address points at the call itself
+$const: uint64 RISCV_CALL_NUMBER_REGISTER <- 17;
+$const: uint64 RISCV_CALL_FIRST_ARGUMENT <- 10;
+$const: uint64 RISCV_CALL_LENGTH <- 4;
+
+$fn: riscv_is_interrupt(uint64 cause) -> bool { $ret (cause & RISCV_CAUSE_INTERRUPT) != 0; }
+$fn: riscv_cause_number(uint64 cause) -> uint64 { $ret cause & ~RISCV_CAUSE_INTERRUPT; }
+$fn: riscv_is_page_fault(uint64 cause) -> bool { $ret cause == RISCV_FETCH_PAGE_FAULT || cause == RISCV_LOAD_PAGE_FAULT || cause == RISCV_STORE_PAGE_FAULT; }
+# the value of stvec: a handler on a multiple of 4, with vectored one entry of 4 bytes for each interrupt number
+$fn: riscv_vector_value(uint64 handler, bool vectored, &mut uint64 value) -> bool {
+    $if (handler == 0 || (handler & 3) != 0) { $ret false; }
+    $if (vectored) { *value <- handler | 1; }
+    $else { *value <- handler; }
+    $ret true;
+}
+# whether a saved status and address may be returned to as a program: not to supervisor mode, interrupts on afterwards, no access to
+# program memory left on, an aligned address in the lower half of the translated range
+$fn: riscv_program_return_good(uint64 status, uint64 address, uint64 levels) -> bool {
+    $if (levels != 3 && levels != 4) { $ret false; }
+    $if ((status & (RISCV_STATUS_FROM_SUPERVISOR | RISCV_STATUS_INTERRUPTS | RISCV_STATUS_PROGRAM_MEMORY)) != 0) { $ret false; }
+    $if ((status & RISCV_STATUS_INTERRUPTS_BEFORE) == 0) { $ret false; }
+    $ret (address & 1) == 0 && (address >&s (11 + 9 * levels)) == 0;
+}

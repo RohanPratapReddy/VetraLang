@@ -1,0 +1,100 @@
+$lang: 6;
+# mvc toolkit, arm64: the descriptors of translation tables with pages of 4 KiB and four levels (0 the root, 3 the pages), and the values of
+# the registers that govern translation. Descriptor bits and memory attribute bytes as in the kernel headers (asm/pgtable-hwdef.h,
+# asm/sysreg.h); the field positions of the translation control register as the architecture manual gives them, which the headers here do
+# not carry. Plain logic for every profile; nothing was run on such a processor.
+
+$const: uint64 ARM_TABLE_ADDRESS <- 0x0000FFFFFFFFF000;
+$const: uint64 ARM_ENTRY_VALID <- 0x1;
+# with ARM_ENTRY_VALID: a table at levels 0 to 2, a page at level 3; without it a block (levels 1 and 2)
+$const: uint64 ARM_ENTRY_TABLE <- 0x2;
+$const: uint64 ARM_ENTRY_PROGRAM <- 0x40;
+$const: uint64 ARM_ENTRY_READ_ONLY <- 0x80;
+$const: uint64 ARM_ENTRY_OUTER_SHARED <- 0x200;
+$const: uint64 ARM_ENTRY_INNER_SHARED <- 0x300;
+$const: uint64 ARM_ENTRY_ACCESSED <- 0x400;
+$const: uint64 ARM_ENTRY_NOT_GLOBAL <- 0x800;
+$const: uint64 ARM_ENTRY_KERNEL_NEVER_RUNS <- 0x20000000000000;
+$const: uint64 ARM_ENTRY_PROGRAM_NEVER_RUNS <- 0x40000000000000;
+
+# bytes of the memory attribute register
+$const: uint64 ARM_MEMORY_DEVICE_STRICT <- 0x00;
+$const: uint64 ARM_MEMORY_DEVICE <- 0x04;
+$const: uint64 ARM_MEMORY_UNCACHED <- 0x44;
+$const: uint64 ARM_MEMORY_NORMAL <- 0xFF;
+
+$struct: ArmPageUse {
+    bool writable;
+    bool program;
+    bool executable;
+    bool global;
+    # which byte of the memory attribute register, 0 to 7
+    uint64 memory;
+    # 0 none, 2 outer, 3 inner
+    uint64 shared;
+}
+
+# the index of an address in the table of a level
+$fn: arm_table_index(uint64 address, uint64 level) -> uint64 { $ret (address >&s (39 - 9 * (level & 3))) & 511; }
+# the bytes one entry of a level covers
+$fn: arm_level_span(uint64 level) -> uint64 { $ret (1 as uint64) <&s (39 - 9 * (level & 3)); }
+# whether the address belongs to the lower or the upper half of 48 bits
+$fn: arm_address_lower(uint64 address) -> bool { $ret (address >&s 48) == 0; }
+$fn: arm_address_upper(uint64 address) -> bool { $ret (address >&s 48) == 0xFFFF; }
+# the descriptor that points to the next table; false for an address that is no page of 48 bits
+$fn: arm_table_entry(uint64 table, &mut uint64 entry) -> bool {
+    $if (table == 0 || (table & ~ARM_TABLE_ADDRESS) != 0) { $ret false; }
+    *entry <- table | ARM_ENTRY_VALID | ARM_ENTRY_TABLE;
+    $ret true;
+}
+# the descriptor of a page (level 3) or a block (levels 1 and 2). Whoever may not use it also may not run it: a program page never runs in
+# the kernel, a kernel page never in a program. False for level 0, an output address not on the span of the level or beyond 48 bits, or
+# fields out of range
+$fn: arm_leaf_entry(uint64 output, uint64 level, &ArmPageUse use, &mut uint64 entry) -> bool {
+    $if (level < 1 || level > 3 || use.memory > 7 || use.shared == 1 || use.shared > 3) { $ret false; }
+    $if ((output & ~ARM_TABLE_ADDRESS) != 0 || (output & (arm_level_span(level) - 1)) != 0) { $ret false; }
+    $var: uint64 e <- output | ARM_ENTRY_VALID | ARM_ENTRY_ACCESSED | (use.memory <&s 2) | (use.shared <&s 8);
+    $if (level == 3) { e <- e | ARM_ENTRY_TABLE; }
+    $if (!use.writable) { e <- e | ARM_ENTRY_READ_ONLY; }
+    $if (!use.global) { e <- e | ARM_ENTRY_NOT_GLOBAL; }
+    $if (use.program) {
+        e <- e | ARM_ENTRY_PROGRAM | ARM_ENTRY_KERNEL_NEVER_RUNS;
+        $if (!use.executable) { e <- e | ARM_ENTRY_PROGRAM_NEVER_RUNS; }
+    } $else {
+        e <- e | ARM_ENTRY_PROGRAM_NEVER_RUNS;
+        $if (!use.executable) { e <- e | ARM_ENTRY_KERNEL_NEVER_RUNS; }
+    }
+    *entry <- e;
+    $ret true;
+}
+$fn: arm_entry_present(uint64 entry) -> bool { $ret (entry & ARM_ENTRY_VALID) != 0; }
+$fn: arm_entry_is_table(uint64 entry, uint64 level) -> bool { $ret level < 3 && (entry & 3) == 3; }
+$fn: arm_entry_is_leaf(uint64 entry, uint64 level) -> bool {
+    $if (level == 3) { $ret (entry & 3) == 3; }
+    $ret level != 0 && (entry & 3) == 1;
+}
+$fn: arm_entry_address(uint64 entry) -> uint64 { $ret entry & ARM_TABLE_ADDRESS; }
+# the memory attribute register with byte index replaced
+$fn: arm_memory_attributes(uint64 register_value, uint64 index, uint64 attribute) -> uint64 {
+    $var: uint64 at <- 8 * (index & 7);
+    $ret (register_value & (0xFFFFFFFFFFFFFFFF ^ ((255 as uint64) <&s at))) | ((attribute & 255) <&s at);
+}
+# the translation control register for pages of 4 KiB in both halves, walks cached write back and inner shared: low_bits and high_bits are
+# the bits of address of each half (25 to 48), range the encoded size of output addresses (0 to 5: 32 to 48 bits), wide for identifiers of
+# 16 bits
+$fn: arm_translation_control(uint64 low_bits, uint64 high_bits, uint64 range, bool wide, &mut uint64 value) -> bool {
+    $if (low_bits < 25 || low_bits > 48 || high_bits < 25 || high_bits > 48 || range > 5) { $ret false; }
+    # 0x3500: walks write back, inner shared, pages of 4 KiB (0 for the lower half, 2 in bits 30 and 31 for the upper)
+    $var: uint64 v <- (64 - low_bits) | 0x3500 | ((64 - high_bits) <&s 16) | 0x35000000 | 0x80000000 | (range <&s 32);
+    $if (wide) { v <- v | ((1 as uint64) <&s 36); }
+    *value <- v;
+    $ret true;
+}
+# the value of a translation table base register: the root table and the identifier of the address space
+$fn: arm_table_base(uint64 table, uint64 identifier, &mut uint64 value) -> bool {
+    $if (table == 0 || (table & ~ARM_TABLE_ADDRESS) != 0 || identifier > 0xFFFF) { $ret false; }
+    *value <- table | (identifier <&s 48);
+    $ret true;
+}
+# the operand of an invalidation by address and identifier
+$fn: arm_invalidate_operand(uint64 address, uint64 identifier) -> uint64 { $ret ((address >&s 12) & 0xFFFFFFFFFFF) | ((identifier & 0xFFFF) <&s 48); }

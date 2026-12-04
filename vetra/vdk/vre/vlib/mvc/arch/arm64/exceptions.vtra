@@ -1,0 +1,85 @@
+$lang: 6;
+# mvc toolkit, arm64: reading the syndrome of an exception, the places of the vector table, saved processor states and the registers of the
+# system call convention. Classes and state bits as in the kernel headers (asm/esr.h, uapi/asm/ptrace.h). The vector table and its entry
+# code are the program's. Plain logic for every profile; nothing was run on such a processor.
+
+$const: uint64 ARM_CLASS_UNKNOWN <- 0x00;
+$const: uint64 ARM_CLASS_WAIT <- 0x01;
+$const: uint64 ARM_CLASS_SCALAR_TRAP <- 0x07;
+$const: uint64 ARM_CLASS_SYSTEM_CALL <- 0x15;
+$const: uint64 ARM_CLASS_HYPERVISOR_CALL <- 0x16;
+$const: uint64 ARM_CLASS_MONITOR_CALL <- 0x17;
+$const: uint64 ARM_CLASS_REGISTER_TRAP <- 0x18;
+$const: uint64 ARM_CLASS_FETCH_LOWER <- 0x20;
+$const: uint64 ARM_CLASS_FETCH_SAME <- 0x21;
+$const: uint64 ARM_CLASS_COUNTER_ALIGNMENT <- 0x22;
+$const: uint64 ARM_CLASS_DATA_LOWER <- 0x24;
+$const: uint64 ARM_CLASS_DATA_SAME <- 0x25;
+$const: uint64 ARM_CLASS_STACK_ALIGNMENT <- 0x26;
+$const: uint64 ARM_CLASS_SYSTEM_ERROR <- 0x2F;
+$const: uint64 ARM_CLASS_BREAKPOINT <- 0x3C;
+
+# what an abort was about
+$const: int64 ARM_ABORT_OTHER <- 0;
+$const: int64 ARM_ABORT_ADDRESS_SIZE <- 1;
+$const: int64 ARM_ABORT_TRANSLATION <- 2;
+$const: int64 ARM_ABORT_ACCESS_FLAG <- 3;
+$const: int64 ARM_ABORT_PERMISSION <- 4;
+
+# where an exception came from and of which kind it is, for the vector table
+$const: uint64 ARM_FROM_SAME_FIRST_STACK <- 0;
+$const: uint64 ARM_FROM_SAME_OWN_STACK <- 1;
+$const: uint64 ARM_FROM_LOWER_WIDE <- 2;
+$const: uint64 ARM_FROM_LOWER_NARROW <- 3;
+$const: uint64 ARM_KIND_SYNCHRONOUS <- 0;
+$const: uint64 ARM_KIND_INTERRUPT <- 1;
+$const: uint64 ARM_KIND_FAST_INTERRUPT <- 2;
+$const: uint64 ARM_KIND_SYSTEM_ERROR <- 3;
+$const: uint64 ARM_VECTOR_ALIGNMENT <- 2048;
+$const: uint64 ARM_VECTOR_ENTRY <- 128;
+
+$const: uint64 ARM_STATE_MODE <- 0x1F;
+$const: uint64 ARM_STATE_PROGRAM <- 0x00;
+$const: uint64 ARM_STATE_KERNEL_FIRST_STACK <- 0x04;
+$const: uint64 ARM_STATE_KERNEL <- 0x05;
+$const: uint64 ARM_STATE_FAST_MASKED <- 0x40;
+$const: uint64 ARM_STATE_INTERRUPT_MASKED <- 0x80;
+$const: uint64 ARM_STATE_ERROR_MASKED <- 0x100;
+$const: uint64 ARM_STATE_DEBUG_MASKED <- 0x200;
+$const: uint64 ARM_STATE_CONDITIONS <- 0xF0000000;
+
+# the Linux convention: the number in x8, up to six arguments from x0, the answer in x0
+$const: uint64 ARM_CALL_NUMBER_REGISTER <- 8;
+$const: uint64 ARM_CALL_ARGUMENTS <- 6;
+
+$fn: arm_class(uint64 syndrome) -> uint64 { $ret (syndrome >&s 26) & 0x3F; }
+$fn: arm_details(uint64 syndrome) -> uint64 { $ret syndrome & 0x1FFFFFF; }
+$fn: arm_long_instruction(uint64 syndrome) -> bool { $ret (syndrome & 0x2000000) != 0; }
+$fn: arm_is_abort(uint64 syndrome) -> bool {
+    $var: uint64 c <- arm_class(syndrome);
+    $ret c == ARM_CLASS_DATA_LOWER || c == ARM_CLASS_DATA_SAME || c == ARM_CLASS_FETCH_LOWER || c == ARM_CLASS_FETCH_SAME;
+}
+$fn: arm_abort_kind(uint64 syndrome) -> int64 {
+    $if (!arm_is_abort(syndrome)) { $ret ARM_ABORT_OTHER; }
+    $var: uint64 status <- syndrome & 0x3C;
+    $if (status == 0x00) { $ret ARM_ABORT_ADDRESS_SIZE; }
+    $if (status == 0x04) { $ret ARM_ABORT_TRANSLATION; }
+    $if (status == 0x08) { $ret ARM_ABORT_ACCESS_FLAG; }
+    $if (status == 0x0C) { $ret ARM_ABORT_PERMISSION; }
+    $ret ARM_ABORT_OTHER;
+}
+# the level of the table for the four kinds above
+$fn: arm_abort_level(uint64 syndrome) -> uint64 { $ret syndrome & 3; }
+# whether a data abort was a write
+$fn: arm_abort_write(uint64 syndrome) -> bool {
+    $var: uint64 c <- arm_class(syndrome);
+    $ret (c == ARM_CLASS_DATA_LOWER || c == ARM_CLASS_DATA_SAME) && (syndrome & 0x40) != 0;
+}
+# whether the fault address register holds the address of the abort
+$fn: arm_abort_address_known(uint64 syndrome) -> bool { $ret arm_is_abort(syndrome) && (syndrome & 0x400) == 0; }
+$fn: arm_vector_offset(uint64 from, uint64 kind) -> uint64 { $ret (from & 3) * 4 * ARM_VECTOR_ENTRY + (kind & 3) * ARM_VECTOR_ENTRY; }
+# whether a saved state and address may be returned to as a program: the 64 bit program mode, nothing masked, no bit but the conditions, an
+# aligned address in the lower half
+$fn: arm_program_return_good(uint64 state, uint64 address) -> bool {
+    $ret (state & ~ARM_STATE_CONDITIONS) == ARM_STATE_PROGRAM && (address & 3) == 0 && (address >&s 48) == 0;
+}

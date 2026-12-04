@@ -1,0 +1,125 @@
+$lang: 6;
+# flags: --profile=kernel --link
+# status: 0
+# toolkit arm64 and riscv64 pieces that are plain logic, run on the build host: translation table entries, exception and trap values, and
+# the interrupt controllers over ordinary memory. Their instructions are only assembled (every_module_builds); nothing runs on those
+# processors and no controller is reached.
+$import: parts/host;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/core/vpi;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/hardware/vpi;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/arch/arm64/table_descriptors;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/arch/arm64/exceptions;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/arch/arm64/general_controller;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/arch/riscv64/table_entries;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/arch/riscv64/traps;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/arch/riscv64/platform_controllers;
+
+$fn: arm_use(&mut ArmPageUse u, bool writable, bool program, bool executable, bool global, uint64 memory, uint64 shared) -> void {
+    u.writable <- writable;
+    u.program <- program;
+    u.executable <- executable;
+    u.global <- global;
+    u.memory <- memory;
+    u.shared <- shared;
+}
+$fn: arm_table_checks() -> void {
+    expect(arm_table_index(0x8040201000, 0) == 1 && arm_table_index(0x8040201000, 1) == 1 && arm_table_index(0x8040201000, 2) == 1 && arm_table_index(0x8040201000, 3) == 1 && arm_level_span(1) == 0x40000000 && arm_level_span(3) == 4096, 1);
+    expect(arm_address_lower(0xFFFFFFFFFFFF) && !arm_address_lower(0x1000000000000) && arm_address_upper(0xFFFF000000000000), 2);
+    $var: uint64 e <- 0;
+    expect(arm_table_entry(0x1000, &mut e) && e == 0x1003 && !arm_table_entry(0x1001, &mut e) && !arm_table_entry(0, &mut e) && arm_entry_is_table(e, 0) && !arm_entry_is_leaf(e, 0), 3);
+    $var: ArmPageUse u;
+    arm_use(&mut u, true, false, true, true, 0, 3);
+    expect(arm_leaf_entry(0x200000, 3, &u, &mut e) && e == 0x40000000200703 && arm_entry_is_leaf(e, 3) && arm_entry_address(e) == 0x200000, 4);
+    arm_use(&mut u, false, true, false, false, 1, 2);
+    expect(arm_leaf_entry(0x400000, 2, &u, &mut e) && e == 0x60000000400EC5 && arm_entry_is_leaf(e, 2) && !arm_entry_is_table(e, 2), 5);
+    expect(!arm_leaf_entry(0x200000, 1, &u, &mut e) && !arm_leaf_entry(0, 0, &u, &mut e) && !arm_leaf_entry(0x1000000000000, 3, &u, &mut e), 6);
+    arm_use(&mut u, false, false, false, false, 8, 0);
+    expect(!arm_leaf_entry(0x1000, 3, &u, &mut e), 7);
+    expect(arm_memory_attributes(0, 1, ARM_MEMORY_NORMAL) == 0xFF00 && arm_memory_attributes(0xFFFF, 1, ARM_MEMORY_DEVICE) == 0x04FF, 8);
+    expect(arm_translation_control(48, 48, 5, true, &mut e) && e == 0x15B5103510 && !arm_translation_control(49, 48, 5, true, &mut e) && !arm_translation_control(48, 48, 6, true, &mut e), 9);
+    expect(arm_table_base(0x1000, 5, &mut e) && e == 0x0005000000001000 && !arm_table_base(0x1000, 0x10000, &mut e) && arm_invalidate_operand(0x7000, 3) == 0x0003000000000007, 10);
+}
+$fn: arm_exception_checks() -> void {
+    $var: uint64 s <- 0x92000047;
+    expect(arm_class(s) == ARM_CLASS_DATA_LOWER && arm_long_instruction(s) && arm_details(s) == 0x47, 20);
+    expect(arm_abort_kind(s) == ARM_ABORT_TRANSLATION && arm_abort_level(s) == 3 && arm_abort_write(s) && arm_abort_address_known(s), 21);
+    expect(arm_abort_kind(0x9600000F) == ARM_ABORT_PERMISSION && !arm_abort_write(0x8200004F) && arm_abort_kind(0x56000000) == ARM_ABORT_OTHER && !arm_abort_address_known(0x92000447), 22);
+    expect(arm_vector_offset(ARM_FROM_LOWER_WIDE, ARM_KIND_INTERRUPT) == 0x480 && arm_vector_offset(ARM_FROM_SAME_FIRST_STACK, ARM_KIND_SYNCHRONOUS) == 0 && arm_vector_offset(3, 3) == 0x780, 23);
+    expect(arm_program_return_good(0, 0x400000) && arm_program_return_good(0x60000000, 0x400000), 24);
+    expect(!arm_program_return_good(ARM_STATE_KERNEL, 0x400000) && !arm_program_return_good(ARM_STATE_INTERRUPT_MASKED, 0x400000) && !arm_program_return_good(0x10, 0x400000) && !arm_program_return_good(0, 0x400002) && !arm_program_return_good(0, 0xFFFF000000000000), 25);
+}
+
+$var: Arr[uint64:3200] shared_page;
+$var: Arr[uint64:8] own_page;
+$fn: arm_controller_checks() -> void {
+    $var: RegisterBus shared;
+    $var: RegisterBus own;
+    expect(mmio_start(&mut shared, &shared_page[0] as uint64, 25600) && mmio_start(&mut own, &own_page[0] as uint64, 64), 30);
+    shared_page[0] <- (1 as uint64) <&s 32;
+    expect(controller_lines(&mut shared) == 64, 31);
+    expect(controller_enable(&mut shared, 40) && shared_page[32] == 0x10000000000 && controller_disable(&mut shared, 3) && shared_page[48] == 8 && !controller_enable(&mut shared, 1020), 32);
+    expect(controller_priority(&mut shared, 33, 0xA0) && shared_page[132] == 0xA000 && !controller_priority(&mut shared, 33, 256), 33);
+    expect(controller_targets(&mut shared, 32, 5) && shared_page[260] == 5 && !controller_targets(&mut shared, 31, 1), 34);
+    expect(controller_shape(&mut shared, 34, true) && shared_page[385] == 0x20 && controller_shape(&mut shared, 34, false) && shared_page[385] == 0, 35);
+    expect(controller_route(&mut shared, 32, 0x0100020304, false) && shared_page[3104] == 0x0100020304 && controller_route(&mut shared, 32, 0, true) && shared_page[3104] == 0x80000000, 36);
+    $var: uint64 source <- 0;
+    own_page[1] <- (0xC2A as uint64) <&s 32;
+    expect(controller_acknowledge(&mut own, &mut source) == 42 && source == 3, 37);
+    expect(controller_finish(&mut own, 42, 3) && (own_page[2] & 0xFFFFFFFF) == 0xC2A && !controller_finish(&mut own, CONTROLLER_NOTHING, 0), 38);
+    own_page[1] <- (1023 as uint64) <&s 32;
+    expect(controller_acknowledge(&mut own, &mut source) == CONTROLLER_NOTHING, 39);
+    $var: uint64 word <- 0;
+    expect(controller_raise_word(5, 0x0F, false, false, &mut word) && word == 0x0F0005 && controller_raise_word(5, 0, true, false, &mut word) && word == 0x1000005 && !controller_raise_word(16, 0, true, false, &mut word) && !controller_raise_word(1, 0, true, true, &mut word), 40);
+    expect(controller_raise_affine(1, 0x0400030200, 0, 5, false, &mut word) && word == 0x0004000301020005 && controller_raise_affine(2, 0, 0, 0, true, &mut word) && word == 0x10002000000, 41);
+    own_page[2] <- (2 as uint64) <&s 32;
+    expect(controller_wake(&mut own, 3), 42);
+    own_page[2] <- (6 as uint64) <&s 32;
+    expect(!controller_wake(&mut own, 3), 43);
+}
+
+$fn: riscv_table_checks() -> void {
+    expect(riscv_table_index(0x40201000, 0) == 1 && riscv_table_index(0x40201000, 1) == 1 && riscv_table_index(0x40201000, 2) == 1 && riscv_level_span(2) == 0x40000000, 50);
+    expect(riscv_address_good(0x3FFFFFFFFF, 3) && !riscv_address_good(0x4000000000, 3) && riscv_address_good(0x4000000000, 4) && riscv_address_good(0xFFFFFFC000000000, 3) && !riscv_address_good(0, 5), 51);
+    $var: uint64 e <- 0;
+    expect(riscv_table_entry(0x80200000, &mut e) && e == 0x20080001 && riscv_entry_is_table(e) && !riscv_entry_is_leaf(e) && riscv_entry_address(e) == 0x80200000, 52);
+    expect(riscv_leaf_entry(0x200000, 1, RISCV_ENTRY_READ | RISCV_ENTRY_WRITE, &mut e) && e == 0x800C7 && riscv_entry_is_leaf(e) && riscv_entry_address(e) == 0x200000, 53);
+    expect(riscv_leaf_entry(0x1000, 0, RISCV_ENTRY_EXECUTE | RISCV_ENTRY_PROGRAM, &mut e) && e == 0x459, 54);
+    expect(!riscv_leaf_entry(0x1000, 1, RISCV_ENTRY_READ, &mut e) && !riscv_leaf_entry(0, 0, 0, &mut e) && !riscv_leaf_entry(0, 0, RISCV_ENTRY_WRITE | RISCV_ENTRY_EXECUTE, &mut e) && !riscv_leaf_entry(0, 0, RISCV_ENTRY_READ | RISCV_ENTRY_VALID, &mut e), 55);
+    expect(riscv_translation_value(0x80000000, 5, 3, &mut e) && e == 0x8000500000080000 && riscv_translation_value(0x80000000, 0, 4, &mut e) && e == 0x9000000000080000 && !riscv_translation_value(0x80000001, 0, 3, &mut e), 56);
+}
+$fn: riscv_trap_checks() -> void {
+    $var: uint64 v <- 0;
+    expect(riscv_is_interrupt(0x8000000000000005) && riscv_cause_number(0x8000000000000005) == RISCV_INTERRUPT_TIMER && !riscv_is_interrupt(13) && riscv_is_page_fault(13) && !riscv_is_page_fault(8), 60);
+    expect(riscv_vector_value(0x1000, true, &mut v) && v == 0x1001 && !riscv_vector_value(0x1002, false, &mut v), 61);
+    expect(riscv_program_return_good(0x20, 0x10000, 3) && !riscv_program_return_good(0x120, 0x10000, 3) && !riscv_program_return_good(0x22, 0x10000, 3) && !riscv_program_return_good(0, 0x10000, 3) && !riscv_program_return_good(0x20, 0x10001, 3) && !riscv_program_return_good(0x20, 0x4000000000, 3), 62);
+}
+
+$var: Arr[uint64:263168] platform_page;
+$var: Arr[uint64:6144] core_page;
+$var: Arr[uint64:4096] advanced_page;
+$fn: riscv_controller_checks() -> void {
+    $var: RegisterBus p;
+    $var: RegisterBus c;
+    $var: RegisterBus a;
+    expect(mmio_start(&mut p, &platform_page[0] as uint64, 2105344) && mmio_start(&mut c, &core_page[0] as uint64, 49152) && mmio_start(&mut a, &advanced_page[0] as uint64, 32768), 70);
+    expect(platform_priority(&mut p, 3, 7) && platform_page[1] == 0x700000000 && !platform_priority(&mut p, 0, 1) && !platform_priority(&mut p, 1024, 1), 71);
+    expect(platform_enable(&mut p, 1, 35, true) && platform_page[1040] == 0x800000000 && platform_enable(&mut p, 1, 35, false) && platform_page[1040] == 0, 72);
+    expect(platform_threshold(&mut p, 1, 2) && platform_page[262656] == 2, 73);
+    platform_page[262656] <- (35 as uint64) <&s 32;
+    expect(platform_claim(&mut p, 1) == 35 && platform_complete(&mut p, 1, 35) && !platform_complete(&mut p, 1, 0) && platform_claim(&mut p, 0) == 0, 74);
+    expect(core_raise(&mut c, 1, true) && core_page[0] == 0x100000000 && core_deadline(&mut c, 0, 0x123456789) && core_page[2048] == 0x123456789 && !core_raise(&mut c, 4095, true), 75);
+    expect(advanced_source(&mut a, 2, ADVANCED_HIGH, 3, 9) && advanced_page[1] == 6 && advanced_page[1537] == 0xC0009, 76);
+    expect(!advanced_source(&mut a, 2, 2, 3, 9) && !advanced_source(&mut a, 2, ADVANCED_HIGH, 3, 0) && !advanced_source(&mut a, 0, 1, 0, 1), 77);
+    expect(advanced_enable(&mut a, 2, true) && advanced_page[987] == 0x200000000, 78);
+    advanced_page[2055] <- (0x230009 as uint64) <&s 32;
+    expect(advanced_claim(&mut a, 1) == 35 && advanced_claim(&mut a, 0) == 0, 79);
+}
+$fn: main() -> int32 {
+    arm_table_checks();
+    arm_exception_checks();
+    arm_controller_checks();
+    riscv_table_checks();
+    riscv_trap_checks();
+    riscv_controller_checks();
+    $ret host_wrong;
+}

@@ -1,0 +1,69 @@
+$lang: 6;
+# mvc toolkit, riscv64: reading and writing the supervisor's control and status registers, fences and waiting. The instructions exist in
+# builds for riscv64 only; they have been assembled and never run.
+
+@cfg(target_arch = "riscv64")
+$fn: riscv_status_read() -> uint64 {
+    $var: uint64 v <- 0;
+    $unsafe { $asm: ($target <- "riscv64", $out <- v) { csrr a0, sstatus } }
+    $ret v;
+}
+@cfg(target_arch = "riscv64")
+$fn: riscv_status_set(uint64 bits) -> void { $unsafe { $asm: ($target <- "riscv64", $in <- (bits)) { csrs sstatus, a0 } } }
+@cfg(target_arch = "riscv64")
+$fn: riscv_status_clear(uint64 bits) -> void { $unsafe { $asm: ($target <- "riscv64", $in <- (bits)) { csrc sstatus, a0 } } }
+# the enable bits are 1 shifted by the interrupt numbers of the traps module
+@cfg(target_arch = "riscv64")
+$fn: riscv_interrupts_enable(uint64 bits) -> void { $unsafe { $asm: ($target <- "riscv64", $in <- (bits)) { csrs sie, a0 } } }
+@cfg(target_arch = "riscv64")
+$fn: riscv_interrupts_disable(uint64 bits) -> void { $unsafe { $asm: ($target <- "riscv64", $in <- (bits)) { csrc sie, a0 } } }
+@cfg(target_arch = "riscv64")
+$fn: riscv_vector_write(uint64 v) -> void { $unsafe { $asm: ($target <- "riscv64", $in <- (v)) { csrw stvec, a0 } } }
+@cfg(target_arch = "riscv64")
+$fn: riscv_cause_read() -> uint64 {
+    $var: uint64 v <- 0;
+    $unsafe { $asm: ($target <- "riscv64", $out <- v) { csrr a0, scause } }
+    $ret v;
+}
+@cfg(target_arch = "riscv64")
+$fn: riscv_trap_value_read() -> uint64 {
+    $var: uint64 v <- 0;
+    $unsafe { $asm: ($target <- "riscv64", $out <- v) { csrr a0, stval } }
+    $ret v;
+}
+@cfg(target_arch = "riscv64")
+$fn: riscv_return_address_read() -> uint64 {
+    $var: uint64 v <- 0;
+    $unsafe { $asm: ($target <- "riscv64", $out <- v) { csrr a0, sepc } }
+    $ret v;
+}
+@cfg(target_arch = "riscv64")
+$fn: riscv_return_address_write(uint64 v) -> void { $unsafe { $asm: ($target <- "riscv64", $in <- (v)) { csrw sepc, a0 } } }
+# the value a kernel parks while a program runs, usually where its own state is
+@cfg(target_arch = "riscv64")
+$fn: riscv_scratch_write(uint64 v) -> void { $unsafe { $asm: ($target <- "riscv64", $in <- (v)) { csrw sscratch, a0 } } }
+# the value is that of riscv_translation_value; translations are fenced afterwards
+@cfg(target_arch = "riscv64")
+$fn: riscv_translation_write(uint64 v) -> void { $unsafe { $asm: ($target <- "riscv64", $in <- (v)) {
+    sfence.vma
+    csrw satp, a0
+    sfence.vma
+} } }
+@cfg(target_arch = "riscv64")
+$fn: riscv_translation_fence_page(uint64 address, uint64 identifier) -> void { $unsafe { $asm: ($target <- "riscv64", $in <- (address, identifier)) { sfence.vma a0, a1 } } }
+@cfg(target_arch = "riscv64")
+$fn: riscv_translation_fence_space(uint64 identifier) -> void { $unsafe { $asm: ($target <- "riscv64", $in <- (identifier)) { sfence.vma x0, a0 } } }
+@cfg(target_arch = "riscv64")
+$fn: riscv_translation_fence_all() -> void { $unsafe { $asm: ($target <- "riscv64") { sfence.vma } } }
+@cfg(target_arch = "riscv64")
+$fn: riscv_memory_fence() -> void { $unsafe { $asm: ($target <- "riscv64") { fence iorw, iorw } } }
+@cfg(target_arch = "riscv64")
+$fn: riscv_instruction_fence() -> void { $unsafe { $asm: ($target <- "riscv64") { fence.i } } }
+@cfg(target_arch = "riscv64")
+$fn: riscv_wait_for_interrupt() -> void { $unsafe { $asm: ($target <- "riscv64") { wfi } } }
+@cfg(target_arch = "riscv64")
+$fn: riscv_time_read() -> uint64 {
+    $var: uint64 v <- 0;
+    $unsafe { $asm: ($target <- "riscv64", $out <- v) { rdtime a0 } }
+    $ret v;
+}

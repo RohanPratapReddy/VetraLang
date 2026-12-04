@@ -1,0 +1,150 @@
+$lang: 6;
+# mvc toolkit, arm64: reading and writing the system registers a kernel or firmware needs, barriers, waiting, invalidation of translations
+# and the registers of the virtual timer. The instructions exist in builds for arm64 only; they have been assembled and never run. Writing a
+# register is followed by an instruction barrier.
+
+# bits of the timer's control register (clocksource/arm_arch_timer.h)
+$const: uint64 ARM_TIMER_ENABLE <- 0x1;
+$const: uint64 ARM_TIMER_MASKED <- 0x2;
+$const: uint64 ARM_TIMER_FIRED <- 0x4;
+
+# the level of privilege (0 to 3) in the value of CurrentEL
+$fn: arm_level_of(uint64 current) -> uint64 { $ret (current >&s 2) & 3; }
+
+@cfg(target_arch = "aarch64")
+$fn: arm_current_level() -> uint64 {
+    $var: uint64 v <- 0;
+    $unsafe { $asm: ($target <- "arm64", $out <- v) { mrs x0, CurrentEL } }
+    $ret arm_level_of(v);
+}
+@cfg(target_arch = "aarch64")
+$fn: arm_processor_affinity() -> uint64 {
+    $var: uint64 v <- 0;
+    $unsafe { $asm: ($target <- "arm64", $out <- v) { mrs x0, mpidr_el1 } }
+    $ret v;
+}
+@cfg(target_arch = "aarch64")
+$fn: arm_system_control_read() -> uint64 {
+    $var: uint64 v <- 0;
+    $unsafe { $asm: ($target <- "arm64", $out <- v) { mrs x0, sctlr_el1 } }
+    $ret v;
+}
+@cfg(target_arch = "aarch64")
+$fn: arm_system_control_write(uint64 v) -> void { $unsafe { $asm: ($target <- "arm64", $in <- (v)) {
+    msr sctlr_el1, x0
+    isb
+} } }
+@cfg(target_arch = "aarch64")
+$fn: arm_table_base0_write(uint64 v) -> void { $unsafe { $asm: ($target <- "arm64", $in <- (v)) {
+    msr ttbr0_el1, x0
+    isb
+} } }
+@cfg(target_arch = "aarch64")
+$fn: arm_table_base1_write(uint64 v) -> void { $unsafe { $asm: ($target <- "arm64", $in <- (v)) {
+    msr ttbr1_el1, x0
+    isb
+} } }
+@cfg(target_arch = "aarch64")
+$fn: arm_translation_control_write(uint64 v) -> void { $unsafe { $asm: ($target <- "arm64", $in <- (v)) {
+    msr tcr_el1, x0
+    isb
+} } }
+@cfg(target_arch = "aarch64")
+$fn: arm_memory_attributes_write(uint64 v) -> void { $unsafe { $asm: ($target <- "arm64", $in <- (v)) {
+    msr mair_el1, x0
+    isb
+} } }
+# the table of vectors, on a multiple of 2048
+@cfg(target_arch = "aarch64")
+$fn: arm_vector_base_write(uint64 v) -> void { $unsafe { $asm: ($target <- "arm64", $in <- (v)) {
+    msr vbar_el1, x0
+    isb
+} } }
+@cfg(target_arch = "aarch64")
+$fn: arm_syndrome_read() -> uint64 {
+    $var: uint64 v <- 0;
+    $unsafe { $asm: ($target <- "arm64", $out <- v) { mrs x0, esr_el1 } }
+    $ret v;
+}
+@cfg(target_arch = "aarch64")
+$fn: arm_fault_address_read() -> uint64 {
+    $var: uint64 v <- 0;
+    $unsafe { $asm: ($target <- "arm64", $out <- v) { mrs x0, far_el1 } }
+    $ret v;
+}
+@cfg(target_arch = "aarch64")
+$fn: arm_return_set(uint64 address, uint64 state) -> void { $unsafe { $asm: ($target <- "arm64", $in <- (address, state)) {
+    msr elr_el1, x0
+    msr spsr_el1, x1
+} } }
+# the pointer a kernel keeps for the processor it runs on
+@cfg(target_arch = "aarch64")
+$fn: arm_processor_pointer_write(uint64 v) -> void { $unsafe { $asm: ($target <- "arm64", $in <- (v)) { msr tpidr_el1, x0 } } }
+@cfg(target_arch = "aarch64")
+$fn: arm_processor_pointer_read() -> uint64 {
+    $var: uint64 v <- 0;
+    $unsafe { $asm: ($target <- "arm64", $out <- v) { mrs x0, tpidr_el1 } }
+    $ret v;
+}
+
+@cfg(target_arch = "aarch64")
+$fn: arm_memory_barrier() -> void { $unsafe { $asm: ($target <- "arm64") { dmb sy } } }
+@cfg(target_arch = "aarch64")
+$fn: arm_completion_barrier() -> void { $unsafe { $asm: ($target <- "arm64") { dsb sy } } }
+@cfg(target_arch = "aarch64")
+$fn: arm_instruction_barrier() -> void { $unsafe { $asm: ($target <- "arm64") { isb } } }
+@cfg(target_arch = "aarch64")
+$fn: arm_wait_for_interrupt() -> void { $unsafe { $asm: ($target <- "arm64") { wfi } } }
+@cfg(target_arch = "aarch64")
+$fn: arm_wait_hint() -> void { $unsafe { $asm: ($target <- "arm64") { yield } } }
+@cfg(target_arch = "aarch64")
+$fn: arm_interrupts_allow() -> void { $unsafe { $asm: ($target <- "arm64") { msr daifclr, #2 } } }
+@cfg(target_arch = "aarch64")
+$fn: arm_interrupts_mask() -> void { $unsafe { $asm: ($target <- "arm64") { msr daifset, #2 } } }
+
+# the operands are those of arm_invalidate_operand; each waits until every processor of the inner shared domain has seen it
+@cfg(target_arch = "aarch64")
+$fn: arm_invalidate_page(uint64 operand) -> void { $unsafe { $asm: ($target <- "arm64", $in <- (operand)) {
+    dsb ishst
+    tlbi vae1is, x0
+    dsb ish
+    isb
+} } }
+@cfg(target_arch = "aarch64")
+$fn: arm_invalidate_space(uint64 identifier) -> void { $unsafe { $asm: ($target <- "arm64", $in <- (identifier)) {
+    lsl x0, x0, #48
+    dsb ishst
+    tlbi aside1is, x0
+    dsb ish
+    isb
+} } }
+@cfg(target_arch = "aarch64")
+$fn: arm_invalidate_everything() -> void { $unsafe { $asm: ($target <- "arm64") {
+    dsb ishst
+    tlbi vmalle1is
+    dsb ish
+    isb
+} } }
+
+@cfg(target_arch = "aarch64")
+$fn: arm_counter_frequency() -> uint64 {
+    $var: uint64 v <- 0;
+    $unsafe { $asm: ($target <- "arm64", $out <- v) { mrs x0, cntfrq_el0 } }
+    $ret v;
+}
+@cfg(target_arch = "aarch64")
+$fn: arm_counter_read() -> uint64 {
+    $var: uint64 v <- 0;
+    $unsafe { $asm: ($target <- "arm64", $out <- v) {
+        isb
+        mrs x0, cntvct_el0
+    } }
+    $ret v;
+}
+# the virtual timer fires when the counter reaches deadline
+@cfg(target_arch = "aarch64")
+$fn: arm_timer_set(uint64 deadline, uint64 control) -> void { $unsafe { $asm: ($target <- "arm64", $in <- (deadline, control)) {
+    msr cntv_cval_el0, x0
+    msr cntv_ctl_el0, x1
+    isb
+} } }

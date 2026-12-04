@@ -149,7 +149,7 @@ State after the first toolkit pass (10b3fc0cf to 0ccc58632): built and tested on
 
 Second toolkit pass (3f2b3d04f to b9498dea9), helpers only: the scope rule applied to the first pass, file system pieces with second extended layouts, the boot helpers kept and the boot software removed (cc5b80638), `space_unmap` of the `mvc` kernel library now names what forgets the translation (017f10f58), areas of address spaces, stale translation records, identifiers, shootdown, wait sets, futex pieces, permits, message boxes, run queues, local socket records, Ethernet to TCP header readers, ACPI tables and the device tree. Built with `mvc` and tested hosted; nothing privileged was run. The bootstrap fixed point at 70df6020a is good (compiler test layer left out).
 
-Third toolkit pass: `mvc` now refuses a function whose `$asm` blocks are all for other targets, and its libraries carry `@cfg`; x86_64 registers, port bus and interrupt controllers, event timer, keyboard, frame buffer and virtio queue helpers, tested hosted against memory and imitations. Next: ARM64 and RISC-V pieces, checklist gaps, VP-MVC-01.
+Third toolkit pass: `mvc` now refuses a function whose `$asm` blocks are all for other targets, and its libraries carry `@cfg`; x86_64 registers, port bus and interrupt controllers, event timer, keyboard, frame buffer and virtio queue helpers, tested hosted against memory and imitations. ARM64 and RISC-V encodings, controllers and register instructions (assembled, never run). Next: checklist gaps, VP-MVC-01.
 
 First toolkit pass (last a55d5517a): core, memory, hardware, several kernel blocks, serial and PCI, supervision logic; 364 tests reported passing; hardware unproven. `mvc` resumed on the file system, virtual memory, synchronisation and sockets.
 

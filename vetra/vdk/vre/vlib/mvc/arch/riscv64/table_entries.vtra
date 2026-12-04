@@ -1,0 +1,57 @@
+$lang: 6;
+# mvc toolkit, riscv64: the entries of page tables of the three and four level forms (Sv39, Sv48) and the value of the address translation
+# register satp. Bits as in the kernel headers (asm/pgtable-bits.h, asm/csr.h). Level 0 holds the pages. Plain logic for every profile;
+# nothing was run on such a processor.
+
+$const: uint64 RISCV_ENTRY_VALID <- 0x01;
+$const: uint64 RISCV_ENTRY_READ <- 0x02;
+$const: uint64 RISCV_ENTRY_WRITE <- 0x04;
+$const: uint64 RISCV_ENTRY_EXECUTE <- 0x08;
+$const: uint64 RISCV_ENTRY_PROGRAM <- 0x10;
+$const: uint64 RISCV_ENTRY_GLOBAL <- 0x20;
+$const: uint64 RISCV_ENTRY_ACCESSED <- 0x40;
+$const: uint64 RISCV_ENTRY_WRITTEN <- 0x80;
+$const: uint64 RISCV_ENTRY_PAGE <- 0x003FFFFFFFFFFC00;
+$const: uint64 RISCV_PHYSICAL_MOST <- 0x00FFFFFFFFFFFFFF;
+
+$const: uint64 RISCV_TRANSLATION_THREE <- 0x8000000000000000;
+$const: uint64 RISCV_TRANSLATION_FOUR <- 0x9000000000000000;
+
+# levels is 3 or 4
+$fn: riscv_table_index(uint64 address, uint64 level) -> uint64 { $ret (address >&s (12 + 9 * (level & 3))) & 511; }
+$fn: riscv_level_span(uint64 level) -> uint64 { $ret (4096 as uint64) <&s (9 * (level & 3)); }
+# whether the bits above the translated ones repeat the highest of them
+$fn: riscv_address_good(uint64 address, uint64 levels) -> bool {
+    $if (levels != 3 && levels != 4) { $ret false; }
+    $var: uint64 top <- address >&s (11 + 9 * levels);
+    $ret top == 0 || top == (0xFFFFFFFFFFFFFFFF >&s (11 + 9 * levels));
+}
+# the entry that points to the next table
+$fn: riscv_table_entry(uint64 table, &mut uint64 entry) -> bool {
+    $if (table == 0 || table > RISCV_PHYSICAL_MOST || (table & 4095) != 0) { $ret false; }
+    *entry <- (table >&s 2) | RISCV_ENTRY_VALID;
+    $ret true;
+}
+# the entry of a page (level 0) or a larger page: permissions are any of read, write, execute, program and global. Accessed and, for a
+# writable page, written are set, so that hardware without those updates does not fault. False for an output not on the span of the level,
+# for no permission at all, or for write without read, which the architecture reserves
+$fn: riscv_leaf_entry(uint64 output, uint64 level, uint64 permissions, &mut uint64 entry) -> bool {
+    $if (level > 3 || output > RISCV_PHYSICAL_MOST || (output & (riscv_level_span(level) - 1)) != 0) { $ret false; }
+    $if ((permissions & ~(0x3E as uint64)) != 0 || (permissions & (RISCV_ENTRY_READ | RISCV_ENTRY_EXECUTE)) == 0) { $ret false; }
+    $if ((permissions & RISCV_ENTRY_WRITE) != 0 && (permissions & RISCV_ENTRY_READ) == 0) { $ret false; }
+    $var: uint64 e <- (output >&s 2) | permissions | RISCV_ENTRY_VALID | RISCV_ENTRY_ACCESSED;
+    $if ((permissions & RISCV_ENTRY_WRITE) != 0) { e <- e | RISCV_ENTRY_WRITTEN; }
+    *entry <- e;
+    $ret true;
+}
+$fn: riscv_entry_present(uint64 entry) -> bool { $ret (entry & RISCV_ENTRY_VALID) != 0; }
+$fn: riscv_entry_is_table(uint64 entry) -> bool { $ret (entry & 0xF) == RISCV_ENTRY_VALID; }
+$fn: riscv_entry_is_leaf(uint64 entry) -> bool { $ret (entry & RISCV_ENTRY_VALID) != 0 && (entry & (RISCV_ENTRY_READ | RISCV_ENTRY_EXECUTE)) != 0; }
+$fn: riscv_entry_address(uint64 entry) -> uint64 { $ret (entry & RISCV_ENTRY_PAGE) <&s 2; }
+$fn: riscv_translation_value(uint64 table, uint64 identifier, uint64 levels, &mut uint64 value) -> bool {
+    $if (table == 0 || table > RISCV_PHYSICAL_MOST || (table & 4095) != 0 || identifier > 0xFFFF || (levels != 3 && levels != 4)) { $ret false; }
+    $var: uint64 mode <- RISCV_TRANSLATION_THREE;
+    $if (levels == 4) { mode <- RISCV_TRANSLATION_FOUR; }
+    *value <- mode | (identifier <&s 44) | (table >&s 12);
+    $ret true;
+}

@@ -1,0 +1,107 @@
+$lang: 6;
+# mvc toolkit, riscv64: the interrupt controllers of a platform over register buses: the platform level controller (PLIC), the timer and
+# software interrupt block of a core (CLINT) and the direct delivery side of the advanced controller (APLIC). The offsets of the advanced
+# controller are those of the kernel header linux/irqchip/riscv-aplic.h; those of the other two are as their specifications give them,
+# which the headers here do not carry. Which context belongs to which processor comes from the platform's description. Tested against
+# memory; no controller has been programmed.
+$import: ../../hardware/bus;
+
+$const: uint64 PLATFORM_SOURCES <- 1024;
+$const: uint64 PLATFORM_CONTEXTS <- 15872;
+$const: uint64 PLATFORM_PENDING <- 0x1000;
+$const: uint64 PLATFORM_ENABLES <- 0x2000;
+$const: uint64 PLATFORM_ENABLE_STRIDE <- 0x80;
+$const: uint64 PLATFORM_CONTEXT <- 0x200000;
+$const: uint64 PLATFORM_CONTEXT_STRIDE <- 0x1000;
+
+$const: uint64 CORE_SOFTWARE <- 0x0000;
+$const: uint64 CORE_COMPARE <- 0x4000;
+$const: uint64 CORE_TIME <- 0xBFF8;
+$const: uint64 CORE_HARTS <- 4095;
+
+$const: uint64 ADVANCED_DOMAIN <- 0x0000;
+$const: uint64 ADVANCED_DOMAIN_ENABLE <- 0x100;
+$const: uint64 ADVANCED_DOMAIN_MESSAGES <- 0x4;
+$const: uint64 ADVANCED_SOURCES <- 0x0004;
+$const: uint64 ADVANCED_ENABLE_NUMBER <- 0x1EDC;
+$const: uint64 ADVANCED_DISABLE_NUMBER <- 0x1FDC;
+$const: uint64 ADVANCED_TARGETS <- 0x3004;
+$const: uint64 ADVANCED_DELIVERY <- 0x4000;
+$const: uint64 ADVANCED_DELIVERY_SIZE <- 32;
+$const: uint64 ADVANCED_THRESHOLD <- 0x08;
+$const: uint64 ADVANCED_CLAIM <- 0x1C;
+# how a source of the advanced controller is sensed
+$const: uint64 ADVANCED_INACTIVE <- 0;
+$const: uint64 ADVANCED_DETACHED <- 1;
+$const: uint64 ADVANCED_RISING <- 4;
+$const: uint64 ADVANCED_FALLING <- 5;
+$const: uint64 ADVANCED_HIGH <- 6;
+$const: uint64 ADVANCED_LOW <- 7;
+
+# source 0 means none
+$fn: platform_source_good(uint64 source) -> bool { $ret source != 0 && source < PLATFORM_SOURCES; }
+# priority 0 keeps a source from ever interrupting
+$fn: platform_priority(&mut RegisterBus b, uint64 source, uint64 priority) -> bool {
+    $if (!platform_source_good(source) || priority > 0xFFFFFFFF) { $ret false; }
+    $ret bus_write32(b, 4 * source, priority as uint32);
+}
+$fn: platform_enable(&mut RegisterBus b, uint64 context, uint64 source, bool on) -> bool {
+    $if (!platform_source_good(source) || context >= PLATFORM_CONTEXTS) { $ret false; }
+    $var: uint64 offset <- PLATFORM_ENABLES + PLATFORM_ENABLE_STRIDE * context + 4 * (source // 32);
+    $var: uint64 bit <- (1 as uint64) <&s (source % 32);
+    $var: uint64 value <- bus_read32(&mut *b, offset) as uint64;
+    value <- value & (0xFFFFFFFF ^ bit);
+    $if (on) { value <- value | bit; }
+    $ret bus_write32(b, offset, value as uint32);
+}
+# only priorities above the threshold reach the context
+$fn: platform_threshold(&mut RegisterBus b, uint64 context, uint64 threshold) -> bool {
+    $if (context >= PLATFORM_CONTEXTS || threshold > 0xFFFFFFFF) { $ret false; }
+    $ret bus_write32(b, PLATFORM_CONTEXT + PLATFORM_CONTEXT_STRIDE * context, threshold as uint32);
+}
+# the source now claimed, 0 for none
+$fn: platform_claim(&mut RegisterBus b, uint64 context) -> uint64 {
+    $if (context >= PLATFORM_CONTEXTS) { $ret 0; }
+    $var: uint64 source <- bus_read32(b, PLATFORM_CONTEXT + PLATFORM_CONTEXT_STRIDE * context + 4) as uint64;
+    $if (!platform_source_good(source)) { $ret 0; }
+    $ret source;
+}
+$fn: platform_complete(&mut RegisterBus b, uint64 context, uint64 source) -> bool {
+    $if (context >= PLATFORM_CONTEXTS || !platform_source_good(source)) { $ret false; }
+    $ret bus_write32(b, PLATFORM_CONTEXT + PLATFORM_CONTEXT_STRIDE * context + 4, source as uint32);
+}
+
+$fn: core_raise(&mut RegisterBus b, uint64 hart, bool on) -> bool {
+    $if (hart >= CORE_HARTS) { $ret false; }
+    $var: uint32 value <- 0;
+    $if (on) { value <- 1; }
+    $ret bus_write32(b, CORE_SOFTWARE + 4 * hart, value);
+}
+# the timer interrupts while the time is at least deadline. Written as two halves of which neither order can fire early
+$fn: core_deadline(&mut RegisterBus b, uint64 hart, uint64 deadline) -> bool {
+    $if (hart >= CORE_HARTS) { $ret false; }
+    $var: uint64 offset <- CORE_COMPARE + 8 * hart;
+    bus_write32(&mut *b, offset, 0xFFFFFFFF);
+    bus_write32(&mut *b, offset + 4, (deadline >&s 32) as uint32);
+    $ret bus_write32(b, offset, (deadline & 0xFFFFFFFF) as uint32);
+}
+
+# a source of the advanced controller delivered directly: how it is sensed, and which processor takes it with which priority (1 to 255)
+$fn: advanced_source(&mut RegisterBus b, uint64 source, uint64 sensed, uint64 hart, uint64 priority) -> bool {
+    $if (!platform_source_good(source) || sensed > ADVANCED_LOW || sensed == 2 || sensed == 3 || hart > 0x3FFF || priority < 1 || priority > 255) { $ret false; }
+    bus_write32(&mut *b, ADVANCED_SOURCES + 4 * (source - 1), sensed as uint32);
+    $ret bus_write32(b, ADVANCED_TARGETS + 4 * (source - 1), ((hart <&s 18) | priority) as uint32);
+}
+$fn: advanced_enable(&mut RegisterBus b, uint64 source, bool on) -> bool {
+    $if (!platform_source_good(source)) { $ret false; }
+    $var: uint64 offset <- ADVANCED_DISABLE_NUMBER;
+    $if (on) { offset <- ADVANCED_ENABLE_NUMBER; }
+    $ret bus_write32(b, offset, source as uint32);
+}
+# reading the claim register takes the interrupt: the source, 0 for none
+$fn: advanced_claim(&mut RegisterBus b, uint64 hart) -> uint64 {
+    $if (hart > 0x3FFF) { $ret 0; }
+    $var: uint64 value <- bus_read32(b, ADVANCED_DELIVERY + ADVANCED_DELIVERY_SIZE * hart + ADVANCED_CLAIM) as uint64;
+    $var: uint64 source <- (value >&s 16) & 0x3FF;
+    $ret source;
+}

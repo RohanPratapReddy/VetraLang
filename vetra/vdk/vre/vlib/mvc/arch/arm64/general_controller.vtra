@@ -1,0 +1,124 @@
+$lang: 6;
+# mvc toolkit, arm64: the general interrupt controller (GIC): the distributor and the processor interface of version 2 over register buses,
+# the routing and wake up of version 3, and the words that raise interrupts in other processors. Offsets and bits as in the kernel headers
+# (linux/irqchip/arm-gic.h, arm-gic-v3.h). Group choice, priorities in use and the dispatch are the program's. Tested against memory and
+# imitations; no controller has been programmed.
+$import: ../../hardware/bus;
+
+$const: uint64 SHARED_CONTROL <- 0x000;
+$const: uint64 SHARED_KIND <- 0x004;
+$const: uint64 SHARED_GROUPS <- 0x080;
+$const: uint64 SHARED_ENABLE <- 0x100;
+$const: uint64 SHARED_DISABLE <- 0x180;
+$const: uint64 SHARED_PENDING <- 0x200;
+$const: uint64 SHARED_UNPEND <- 0x280;
+$const: uint64 SHARED_PRIORITY <- 0x400;
+$const: uint64 SHARED_TARGETS <- 0x800;
+$const: uint64 SHARED_SHAPE <- 0xC00;
+$const: uint64 SHARED_RAISE <- 0xF00;
+$const: uint64 SHARED_ROUTES <- 0x6000;
+$const: uint64 SHARED_ENABLE_GROUP1 <- 0x1;
+$const: uint64 SHARED_ENABLE_GROUP1_AFFINE <- 0x2;
+$const: uint64 SHARED_AFFINITY <- 0x10;
+$const: uint64 SHARED_WRITE_PENDING <- 0x80000000;
+
+$const: uint64 OWN_CONTROL <- 0x00;
+$const: uint64 OWN_PRIORITY_MASK <- 0x04;
+$const: uint64 OWN_BINARY_POINT <- 0x08;
+$const: uint64 OWN_ACKNOWLEDGE <- 0x0C;
+$const: uint64 OWN_END <- 0x10;
+
+$const: uint64 REDISTRIBUTOR_WAKER <- 0x14;
+$const: uint64 REDISTRIBUTOR_SLEEP <- 0x2;
+$const: uint64 REDISTRIBUTOR_CHILDREN_ASLEEP <- 0x4;
+
+# interrupts 0 to 15 are raised by processors, 16 to 31 private, from 32 shared; 1020 and above mean none
+$const: uint64 CONTROLLER_FIRST_SHARED <- 32;
+$const: uint64 CONTROLLER_LIMIT <- 1020;
+$const: uint64 CONTROLLER_NOTHING <- 1023;
+
+$fn: controller_lines(&mut RegisterBus shared) -> uint64 {
+    $var: uint64 kind <- bus_read32(shared, SHARED_KIND) as uint64;
+    $if (kind == 0xFFFFFFFF) { $ret 0; }
+    $var: uint64 lines <- 32 * ((kind & 31) + 1);
+    $if (lines > CONTROLLER_LIMIT) { lines <- CONTROLLER_LIMIT; }
+    $ret lines;
+}
+$fn: controller_set_bit(&mut RegisterBus shared, uint64 first, uint64 line) -> bool {
+    $if (line >= CONTROLLER_LIMIT) { $ret false; }
+    $var: uint64 offset <- first + 4 * (line // 32);
+    # writing 0 to the other bits changes nothing in these registers
+    $ret bus_write32(shared, offset, ((1 as uint64) <&s (line % 32)) as uint32);
+}
+$fn: controller_enable(&mut RegisterBus shared, uint64 line) -> bool { $ret controller_set_bit(shared, SHARED_ENABLE, line); }
+$fn: controller_disable(&mut RegisterBus shared, uint64 line) -> bool { $ret controller_set_bit(shared, SHARED_DISABLE, line); }
+$fn: controller_clear_pending(&mut RegisterBus shared, uint64 line) -> bool { $ret controller_set_bit(shared, SHARED_UNPEND, line); }
+# a smaller number is more urgent
+$fn: controller_priority(&mut RegisterBus shared, uint64 line, uint64 priority) -> bool {
+    $if (line >= CONTROLLER_LIMIT || priority > 255) { $ret false; }
+    $ret bus_write8(shared, SHARED_PRIORITY + line, priority as uint8);
+}
+# the processors of version 2 a shared interrupt goes to, a bit each
+$fn: controller_targets(&mut RegisterBus shared, uint64 line, uint64 processors) -> bool {
+    $if (line < CONTROLLER_FIRST_SHARED || line >= CONTROLLER_LIMIT || processors > 255) { $ret false; }
+    $ret bus_write8(shared, SHARED_TARGETS + line, processors as uint8);
+}
+# edge or level for a shared interrupt, which has to be disabled meanwhile
+$fn: controller_shape(&mut RegisterBus shared, uint64 line, bool edge) -> bool {
+    $if (line < CONTROLLER_FIRST_SHARED || line >= CONTROLLER_LIMIT) { $ret false; }
+    $var: uint64 offset <- SHARED_SHAPE + 4 * (line // 16);
+    $var: uint64 bit <- (2 as uint64) <&s (2 * (line % 16));
+    $var: uint64 value <- bus_read32(&mut *shared, offset) as uint64;
+    value <- value & (0xFFFFFFFF ^ bit);
+    $if (edge) { value <- value | bit; }
+    $ret bus_write32(shared, offset, value as uint32);
+}
+# version 3 with affinity routing: a shared interrupt goes to the processor with this affinity (as in the multiprocessor affinity
+# register), or to any when any is set
+$fn: controller_route(&mut RegisterBus shared, uint64 line, uint64 affinity, bool any) -> bool {
+    $if (line < CONTROLLER_FIRST_SHARED || line >= CONTROLLER_LIMIT) { $ret false; }
+    $var: uint64 route <- affinity & 0xFF00FFFFFF;
+    $if (any) { route <- 0x80000000; }
+    $ret bus_write(shared, SHARED_ROUTES + 8 * line, 8, route);
+}
+# version 2: the interrupt now due, CONTROLLER_NOTHING when there is none; source takes the raising processor of the first sixteen
+$fn: controller_acknowledge(&mut RegisterBus own, &mut uint64 source) -> uint64 {
+    $var: uint64 value <- bus_read32(own, OWN_ACKNOWLEDGE) as uint64;
+    $var: uint64 line <- value & 0x3FF;
+    *source <- (value >&s 10) & 7;
+    $if (line >= CONTROLLER_LIMIT) { $ret CONTROLLER_NOTHING; }
+    $ret line;
+}
+$fn: controller_finish(&mut RegisterBus own, uint64 line, uint64 source) -> bool {
+    $if (line >= CONTROLLER_LIMIT) { $ret false; }
+    $ret bus_write32(own, OWN_END, (line | ((source & 7) <&s 10)) as uint32);
+}
+# version 2: the word for SHARED_RAISE. to_list sends to the processors in list, otherwise to all others, or to the sender with own
+$fn: controller_raise_word(uint64 line, uint64 list, bool others, bool own, &mut uint64 word) -> bool {
+    $if (line > 15 || list > 255 || (others && own)) { $ret false; }
+    $var: uint64 w <- line;
+    $if (others) { w <- w | 0x1000000; }
+    $else $if (own) { w <- w | 0x2000000; }
+    $else { w <- w | (list <&s 16); }
+    *word <- w;
+    $ret true;
+}
+# version 3: the value of ICC_SGI1R_EL1 that raises interrupt line in the processors of list (bits of the low affinity, in sixteens named
+# by range) within the cluster of cluster (levels 1 to 3 as in the affinity register), or in all others with others
+$fn: controller_raise_affine(uint64 line, uint64 cluster, uint64 range, uint64 list, bool others, &mut uint64 word) -> bool {
+    $if (line > 15 || list > 0xFFFF || range > 15) { $ret false; }
+    $var: uint64 w <- line <&s 24;
+    $if (others) {
+        w <- w | ((1 as uint64) <&s 40);
+    } $else {
+        w <- w | list | (((cluster >&s 8) & 255) <&s 16) | (((cluster >&s 16) & 255) <&s 32) | (((cluster >&s 32) & 255) <&s 48) | (range <&s 44);
+    }
+    *word <- w;
+    $ret true;
+}
+# version 3: marks the processor of this redistributor awake and waits for its interface; false after attempts reads
+$fn: controller_wake(&mut RegisterBus redistributor, uint64 attempts) -> bool {
+    $var: uint64 waker <- bus_read32(&mut *redistributor, REDISTRIBUTOR_WAKER) as uint64;
+    bus_write32(&mut *redistributor, REDISTRIBUTOR_WAKER, (waker & (0xFFFFFFFF ^ REDISTRIBUTOR_SLEEP)) as uint32);
+    $ret bus_wait(redistributor, REDISTRIBUTOR_WAKER, 4, REDISTRIBUTOR_CHILDREN_ASLEEP, 0, attempts);
+}

@@ -74,14 +74,15 @@ every effect on hardware is **unproven**, including where the logic is tested. "
 | System calls | table with Linux numbers, unknown calls, claims | tested | `kernel/system_calls` | calls bound to processes, files and signals |
 | System calls | checked copies of program addresses | tested | `kernel/user_memory`, `arch/x86_64/page_tables` | page faults while copying; several processors |
 | System calls | entry and exit | built, unproven (x86_64) | mvc libraries `kernel/privilege` | ARM64, RISC-V |
-| Virtual memory | frames, heap, map, translate, unmap; table pools, large pages, one to one ranges, program pages, unmapping and permission changes (x86_64) | tested (without privilege) | mvc libraries `kernel/frames`, `heap`, `paging`; `arch/x86_64/page_tables` | freeing empty tables; ARM64 and RISC-V table encodings |
+| Virtual memory | frames, heap, map, translate, unmap; table pools, large pages, one to one ranges, program pages, unmapping and permission changes (x86_64) | tested (without privilege) | mvc libraries `kernel/frames`, `heap`, `paging`; `arch/x86_64/page_tables`; encodings in `arch/arm64/table_descriptors`, `arch/riscv64/table_entries` | freeing empty tables; walking and mapping helpers for ARM64 and RISC-V |
 | Virtual memory | areas of an address space: add, remove, protect, free gap, answer to a fault | tested against a table of pages | `memory/areas` | helpers for demand paging, copy on write and swapping |
 | Translation lookaside buffer | record of stale pages demanded by unmapping and permission changes; removal in the `mvc` library names what forgets the page | tested | `memory/translation`; `arch/x86_64/page_tables`; mvc libraries `kernel/paging` | |
 | Translation lookaside buffer | address space identifiers in rounds; shootdown record over atomics | tested on one processor | `memory/translation`, `memory/shootdown` | never run between processors; keeping running spaces across a round is the program's |
-| Translation lookaside buffer | `invlpg`, `invpcid`, control register 3 and its identifier values (x86_64) | encodings tested by disassembly and header values; unproven | `arch/x86_64/translation_registers` | ARM64 and RISC-V |
+| Translation lookaside buffer | `invlpg`, `invpcid`, control register 3 and its identifier values (x86_64) | encodings tested by disassembly and header values; unproven | `arch/x86_64/translation_registers`; `arch/arm64/system_registers`; `arch/riscv64/status_registers` | |
 | Interrupts | registration, masking, nesting limit, stuck lines, deferred work | tested | `kernel/interrupt_lines`, `deferred` | priorities |
-| Interrupts | vector tables and entry (x86_64); old controller pair and timer writes | tested encodings, unproven | mvc libraries `core/interrupts`; `arch/x86_64/legacy_interrupts` | vectors on ARM64 and RISC-V |
-| Interrupts | local and line controllers (x86_64 APIC): registers, commands, line entries, timer start | tested over memory and imitations, unproven | `arch/x86_64/local_controller`, `io_controller` | GIC, PLIC and APLIC; message signalled interrupts |
+| Interrupts | vector tables and entry (x86_64); old controller pair and timer writes | tested encodings, unproven | mvc libraries `core/interrupts`; `arch/x86_64/legacy_interrupts` | entry code on ARM64 and RISC-V |
+| Interrupts | local and line controllers (x86_64 APIC): registers, commands, line entries, timer start | tested over memory and imitations, unproven | `arch/x86_64/local_controller`, `io_controller` | message signalled interrupts |
+| Interrupts | general controller (ARM64 GIC), platform, core and advanced controllers (RISC-V); syndrome and cause reading, vector places, return checks | tested over memory, unproven; offsets of the platform and core blocks are from their specifications, not headers | `arch/arm64/general_controller`, `exceptions`; `arch/riscv64/platform_controllers`, `traps` | entry code; interrupt translation service; message controller |
 | Privilege rings | segments and task state segment (x86_64), SMEP and SMAP | tested encodings, unproven | `arch/x86_64/descriptors`, `protections` | per processor data |
 | Privilege rings | into a program and back, checked return registers | tested checks; transitions unproven | mvc libraries `kernel/privilege`; `arch/x86_64/user_return` | ARM64 exception levels and RISC-V privilege modes |
 | I/O | register bus, memory mapped registers, port bus (x86_64) | bus tested, ports unproven | `hardware/bus`, `mmio`; `arch/x86_64/port_bus` | barriers per architecture |
@@ -125,7 +126,9 @@ builds the facades for their profiles and targets.
 | `kernel/` (rest) | time keeping, per processor records | planned |
 | `arch/x86_64/` | return registers, page tables, descriptors and task state, vector names, old interrupt controllers and timer, protection bits | built (`kernel_calls`, `page_tables`, `processor_tables`) |
 | `arch/x86_64/` registers | control and model specific registers, processor identification, port bus, local and line interrupt controllers | built, kernel and firmware (`controllers_and_devices`) |
-| `arch/arm64/`, `arch/riscv64/` | system registers, barriers, generic and platform interrupt controllers, timers, translation table encodings, system call entry | planned |
+| `arch/arm64/` | translation table descriptors and control values, syndromes, vector places, general controller, system registers, barriers, invalidation, virtual timer | built, every profile (`arm_and_riscv_pieces`); instructions assembled only |
+| `arch/riscv64/` | page table entries, causes, trap vector and return checks, platform, core and advanced controllers, status registers, fences, firmware calls | built, every profile (`arm_and_riscv_pieces`); instructions assembled only |
+| `arch/arm64/`, `arch/riscv64/` (rest) | entry and exit code, per processor records, firmware interfaces of ARM64 | planned |
 | `kernel/byte_ring`, `pipes`, `files` | ring of bytes, pipe state, descriptor table | built (`input_and_output`) |
 | `kernel/processes`, `services/rules` | process rules; service rules | built (`processes_and_services`) |
 | `filesystem/` | block device and cache, index node types and permissions, paths, second extended layouts and checks | built (`filesystem_pieces`, `second_extended`) |
@@ -151,4 +154,4 @@ Found while building and fixed: an `$asm` block that names another target was le
 one did nothing there. `mvc` now refuses a function whose blocks are all for other targets (`unsupported_target`); the toolkit and the `mvc`
 libraries put `@cfg` on their one architecture functions.
 
-1. `arch/arm64/`, `arch/riscv64/`.
+1. Gaps of the checklist above.

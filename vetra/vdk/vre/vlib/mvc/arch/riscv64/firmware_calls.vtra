@@ -1,0 +1,34 @@
+$lang: 6;
+# mvc toolkit, riscv64: calls into the supervisor binary interface (SBI) of the firmware below a kernel. Extension and error numbers as in
+# the kernel header asm/sbi.h. The call exists in builds for riscv64 only; it has been assembled and never run.
+
+$const: uint64 INTERFACE_BASE <- 0x10;
+$const: uint64 INTERFACE_TIMER <- 0x54494D45;
+$const: uint64 INTERFACE_PROCESSOR_INTERRUPT <- 0x735049;
+$const: uint64 INTERFACE_REMOTE_FENCE <- 0x52464E43;
+$const: uint64 INTERFACE_HARTS <- 0x48534D;
+$const: uint64 INTERFACE_RESET <- 0x53525354;
+$const: uint64 INTERFACE_CONSOLE <- 0x4442434E;
+$const: int64 INTERFACE_SUCCESS <- 0;
+$const: int64 INTERFACE_FAILED <- -1;
+$const: int64 INTERFACE_NOT_SUPPORTED <- -2;
+$const: int64 INTERFACE_BAD_ARGUMENT <- -3;
+$const: int64 INTERFACE_DENIED <- -4;
+$const: int64 INTERFACE_BAD_ADDRESS <- -5;
+$const: int64 INTERFACE_ALREADY_AVAILABLE <- -6;
+
+# one call: the answer is the error, the value comes back through value
+@cfg(target_arch = "riscv64")
+$fn: interface_call(uint64 extension, uint64 function, uint64 first, uint64 second, *uint64 value) -> int64 {
+    $var: int64 error <- 0;
+    $unsafe { $asm: ($target <- "riscv64", $in <- (extension, function, first, second, value), $out <- error) {
+        mv t0, a4
+        mv a7, a0
+        mv a6, a1
+        mv a0, a2
+        mv a1, a3
+        ecall
+        sd a1, 0(t0)
+    } }
+    $ret error;
+}
