@@ -8,7 +8,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| system | system libraries: library plan A and B, then own list | [library-plan.md](library-plan.md), `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
+| command | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` |
 | structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
 | runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
 
@@ -19,14 +19,14 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (ninth pass 6d7eb4b20); `vcmd` unit tests wait for the owner; from development tools (b3a6c1b4c): rerun the matrix after the lint level and test changes, forward `--trust` for `pkg search` and `info`, and the new `vtest` options; forward the new `vtest` options and rerun the matrix (key lines changed, 8f4ceab12) |
-| 4 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list; stopped by the owner mid pass: 8 files under `vetra/others/virt` hold uncommitted, unverified edits to finish first |
-| 5 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (Go strings and structures, LLVM atomics and fixed point division, 3b294e724); Go slices wait on a heap |
-| 6 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (trust patterns ed02ebac8, build pools, test reports, 8f4ceab12) |
-| 7 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (security fixed form 73efd326d, math solvers cb002aeda); complex math, router, `grad` rows and index, `gst`, `ag`; owner decision 2026-12-04: engines compile with `compl` |
-| 8 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-55 open: a session can be copied past revocation, engines and compiler) |
-| 9 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (69b897826) |
-| 10 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (links and removals, fb84b7687) |
+| 3 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list; stopped by the owner mid pass: 8 files under `vetra/others/virt` hold uncommitted, unverified edits to finish first |
+| 4 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (Go strings and structures, LLVM atomics and fixed point division, 3b294e724); Go slices wait on a heap |
+| 5 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (trust patterns ed02ebac8, build pools, test reports, 8f4ceab12) |
+| 6 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (security fixed form 73efd326d, math solvers cb002aeda); complex math, router, `grad` rows and index, `gst`, `ag`; owner decision 2026-12-04: engines compile with `compl` |
+| 7 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-55 open: a session can be copied past revocation, engines and compiler) |
+| 8 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (69b897826) |
+| 9 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (links and removals, fb84b7687) |
+| 10 | system libraries: finish library plan B when the compiler exit hook lands | [library-plan.md](library-plan.md), `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | stdio flush wiring and exit, trap and file tests (A done ffaf2a3ee, `print` family 1d2f0365c); then Y list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
