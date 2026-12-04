@@ -1,8 +1,10 @@
 $lang: 6;
 # ============================================================================
 # graph: the rules of a build file as an acyclic graph, rule keys over contents, and the run of the rules (Section 2.7 and 2.10).
-# A rule is run without a shell, with an environment of the declared names only, one rule at a time. Its outputs are written to temporary
-# siblings and renamed when every one exists. Nothing here keeps a rule away from the network or from other files.
+# A rule is run without a shell, with an environment of the declared names only. With more than one job, rules that declare
+# $mk_parallel_safe: true run beside each other, each in a worker process; every other rule runs alone. Outputs are written to temporary
+# siblings and renamed when every one exists; $mk_pre steps run before the commands, $mk_post steps after the outputs are in place.
+# Nothing here keeps a rule away from the network or from other files.
 # ============================================================================
 
 $import: ../tool_support/host_io::*;
@@ -47,6 +49,7 @@ $struct: Options {
     uint64 silent;
     uint64 explain;
     uint64 sandbox;
+    uint64 jobs;
 }
 
 $fn: gr_new() -> Graph {
@@ -713,6 +716,64 @@ $fn: gr_program(name: str) -> str {
     $ret "";
 }
 
+# the text of one toolchain entry with names looked up, or the fallback
+$fn: gr_tool_entry(b: &Build, o: &Options, name: str, fallback: str, out: &mut str) -> str {
+    *out <- fallback;
+    $var: int64 at <- mk_find(&b.toolchain, name);
+    $if (at < 0) {
+        $ret "";
+    }
+    $var: Value v <- b.toolchain[at as uint64].value;
+    $if (v.kind == "name" && !v.text.starts_with("$")) {
+        $var: Value found <- mk_text_value("", "");
+        $var: str fault <- mk_lookup(b, o, v.text, 0, &mut found);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+        v <- found;
+    }
+    *out <- v.text;
+    $ret "";
+}
+
+# resolves $mk_toolchain: the compiler is a path, or a name in /usr/bin or /bin; the target is x86_64; a profile is a known one
+$fn: gr_toolchain(b: &mut Build, o: &Options) -> str {
+    $if (b.toolchain.len() == 0) {
+        $ret "";
+    }
+    $var: str name <- "";
+    $var: str target <- "";
+    $var: str profile <- "";
+    $var: str fault <- gr_tool_entry(b, o, "$compiler", "", &mut name);
+    $if (fault.length == 0) {
+        fault <- gr_tool_entry(b, o, "$target", "x86_64", &mut target);
+    }
+    $if (fault.length == 0) {
+        fault <- gr_tool_entry(b, o, "$profile", "$dev", &mut profile);
+    }
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $if (!(target == "x86_64")) {
+        $ret "ERR_MK_021: the target " + target + " is not supported; only x86_64 is";
+    }
+    $var: str plain <- profile;
+    $if (plain.starts_with("$")) {
+        plain <- plain.slice(1, plain.length);
+    }
+    $if (!(plain == "dev" || plain == "release" || plain == "bootstrap")) {
+        $ret "ERR_MK_021: the profile " + profile + " is not known";
+    }
+    $var: str path <- gr_program(name);
+    $var: str digest <- "";
+    $if (path.length == 0 || h_stat(path).kind != H_FILE || !gr_file_digest(path, &mut digest)) {
+        $ret "ERR_MK_021: the compiler " + name + " is not found; give a path, or a name in /usr/bin or /bin";
+    }
+    b.compiler <- path;
+    b.toolchain_id <- digest + " " + target + " " + plain;
+    $ret "";
+}
+
 $fn: gr_expand(b: &Build, o: &Options, n: &Node, inputs: &$list[str], outputs: &$list[str], lines: &mut $list[$list[str]]) -> str {
     $if (n.rule < 0) {
         $ret "";
@@ -731,8 +792,25 @@ $fn: gr_expand(b: &Build, o: &Options, n: &Node, inputs: &$list[str], outputs: &
     $ret "";
 }
 
-$fn: gr_key(b: &Build, o: &Options, lines: &$list[$list[str]], inputs: &$list[str], key: &mut str) -> str {
+# the steps of $mk_pre or $mk_post as they are written, for the rule key
+$fn: gr_key_steps(text: &mut $list[uint8], head: str, steps: &$list[str], forms: &$list[uint64]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < steps.len()) {
+        h_push_str(text, head + " " + str_from_u64(forms[i]) + " " + str_from_u64(steps[i].length) + ":" + steps[i] + "\n");
+        i <- i + 1;
+    }
+}
+
+$fn: gr_key(b: &Build, o: &Options, n: &Node, lines: &$list[$list[str]], inputs: &$list[str], key: &mut str) -> str {
     $var: $list[uint8] text <- [];
+    $if (b.toolchain_id.length > 0) {
+        h_push_str(&mut text, "toolchain " + b.toolchain_id + "\n");
+    }
+    $if (n.rule >= 0) {
+        $var: Rule r <- b.rules[n.rule as uint64];
+        gr_key_steps(&mut text, "before", &r.before, &r.before_forms);
+        gr_key_steps(&mut text, "after", &r.after, &r.after_forms);
+    }
     $var: uint64 i <- 0;
     $while (i < lines.len()) {
         $var: uint64 k <- 0;
@@ -787,7 +865,86 @@ $fn: gr_show(words: &$list[str]) -> void {
     h_out(h_join_words(words) + "\n");
 }
 
-# runs the commands of a node with the outputs replaced by temporary siblings, then renames them
+# runs one command of a node; "" or why the node failed
+$fn: gr_command(b: &Build, o: &Options, name: str, words: &mut $list[str], env: &$list[str]) -> str {
+    $if (words.len() == 0) {
+        $ret "ERR_MK_021: " + name + ": an empty command";
+    }
+    $if (o.silent == 0) {
+        gr_show(words);
+    }
+    # the compiler of the toolchain is run where it was resolved, under the name the build file gives it
+    $var: str program <- "";
+    $var: int64 declared <- mk_find(&b.toolchain, "$compiler");
+    $if (declared >= 0 && b.compiler.length > 0 && words[0] == b.toolchain[declared as uint64].value.text) {
+        program <- b.compiler;
+    } $else {
+        program <- gr_program(words[0]);
+    }
+    $if (program.length == 0) {
+        $ret "ERR_MK_021: no program " + words[0] + " in /usr/bin or /bin; give a path";
+    }
+    words[0] <- program;
+    $var: int64 status <- 0;
+    $if (o.sandbox == 1) {
+        status <- sb_run(words, env);
+    } $else {
+        status <- h_run_env(words, env, "", 0);
+    }
+    $if (status >= 128) {
+        $ret "ERR_CLI_RULE_SIGNALED: " + name + ": " + h_join_words(words) + " ended by signal " + str_from_i64(status - 128);
+    }
+    $if (status != 0) {
+        $ret "ERR_CLI_RULE_FAILED: " + name + ": " + h_join_words(words) + " ended with " + str_from_i64(status);
+    }
+    $ret "";
+}
+
+$fn: gr_replaced(text: str, part: str, other: str) -> str {
+    $var: str made <- "";
+    $var: str rest <- text;
+    $loop {
+        $var: int64 at <- rest.find(part);
+        $if (at < 0) {
+            $break;
+        }
+        made <- made + rest.slice(0, at as uint64) + other;
+        rest <- rest.slice(at as uint64 + part.length, rest.length);
+    }
+    $ret made + rest;
+}
+
+# runs or prints the steps of $mk_pre or $mk_post. digest is the content hash of the first output, which only $mk_post has ("" before).
+$fn: gr_steps(b: &Build, o: &Options, n: &Node, inputs: &$list[str], steps: &$list[str], forms: &$list[uint64], digest: str, env: &$list[str]) -> str {
+    $var: str fault <- "";
+    $var: uint64 i <- 0;
+    $while (fault.length == 0 && i < steps.len()) {
+        $var: str text <- steps[i];
+        $var: uint64 formatted <- forms[i] % 2;
+        $if (formatted == MK_FORMAT && digest.length > 0) {
+            text <- gr_replaced(text, "{$mk_sha256}", digest);
+        }
+        $if (forms[i] >= MK_PRINT) {
+            $var: str line <- text;
+            $if (formatted == MK_FORMAT) {
+                fault <- mk_fill(b, o, text, inputs, &n.outputs, n.stem, 0, &mut line);
+            }
+            $if (fault.length == 0) {
+                h_out(line + "\n");
+            }
+        } $else {
+            $var: $list[str] words <- [];
+            fault <- mk_words(b, o, text, formatted, inputs, &n.outputs, n.stem, &mut words);
+            $if (fault.length == 0) {
+                fault <- gr_command(b, o, n.name, &mut words, env);
+            }
+        }
+        i <- i + 1;
+    }
+    $ret fault;
+}
+
+# runs $mk_pre, the commands of a node with the outputs replaced by temporary siblings, renames them, and runs $mk_post
 $fn: gr_execute(b: &Build, o: &Options, n: &Node, inputs: &$list[str]) -> str {
     $var: $list[str] temporary <- [];
     $var: str mark <- ".tmp." + str_from_i64(h_pid());
@@ -807,30 +964,13 @@ $fn: gr_execute(b: &Build, o: &Options, n: &Node, inputs: &$list[str]) -> str {
     }
     $var: $list[str] env <- [];
     gr_environment(b, o, &mut env);
+    $var: Rule r <- b.rules[n.rule as uint64];
+    fault <- gr_steps(b, o, n, inputs, &r.before, &r.before_forms, "", &env);
     i <- 0;
     $while (fault.length == 0 && i < lines.len()) {
         $var: $list[str] words <- lines[i];
         i <- i + 1;
-        $if (o.silent == 0) {
-            gr_show(&words);
-        }
-        $var: str program <- gr_program(words[0]);
-        $if (program.length == 0) {
-            fault <- "ERR_MK_021: no program " + words[0] + " in /usr/bin or /bin; give a path";
-            $break;
-        }
-        words[0] <- program;
-        $var: int64 status <- 0;
-        $if (o.sandbox == 1) {
-            status <- sb_run(&words, &env);
-        } $else {
-            status <- h_run_env(&words, &env, "", 0);
-        }
-        $if (status >= 128) {
-            fault <- "ERR_CLI_RULE_SIGNALED: " + n.name + ": " + h_join_words(&words) + " ended by signal " + str_from_i64(status - 128);
-        } $elif (status != 0) {
-            fault <- "ERR_CLI_RULE_FAILED: " + n.name + ": " + h_join_words(&words) + " ended with " + str_from_i64(status);
-        }
+        fault <- gr_command(b, o, n.name, &mut words, &env);
     }
     $if (fault.length == 0 && n.phony == 0 && lines.len() > 0) {
         i <- 0;
@@ -853,6 +993,13 @@ $fn: gr_execute(b: &Build, o: &Options, n: &Node, inputs: &$list[str]) -> str {
         h_unlink(temporary[i]);
         i <- i + 1;
     }
+    $if (fault.length == 0 && r.after.len() > 0) {
+        $var: str digest <- "";
+        $if (n.phony == 0 && n.outputs.len() > 0 && !gr_file_digest(n.outputs[0], &mut digest)) {
+            $ret "ERR_MK_018: " + n.name + ": the output " + n.outputs[0] + " cannot be read for $mk_post";
+        }
+        fault <- gr_steps(b, o, n, inputs, &r.after, &r.after_forms, digest, &env);
+    }
     $ret fault;
 }
 
@@ -863,8 +1010,23 @@ $struct: Tally {
     uint64 failed;
 }
 
-# decides and runs one node; "" or a fault that stops the run
-$fn: gr_node(b: &Build, o: &Options, g: &mut Graph, at: uint64, journal: &$list[str], t: &mut Tally) -> str {
+# what is left to do for a node after it was looked at
+$struct: Plan {
+    uint64 run;
+    str key;
+    $list[str] inputs;
+}
+
+$fn: gr_hooked(b: &Build, n: &Node) -> bool {
+    $if (n.rule < 0) {
+        $ret false;
+    }
+    $var: Rule r <- b.rules[n.rule as uint64];
+    $ret r.before.len() + r.after.len() > 0;
+}
+
+# decides about one node and fills the plan; plan.run is 1 when its steps have to be executed. "" or a fault that stops the run
+$fn: gr_prepare(b: &Build, o: &Options, g: &mut Graph, at: uint64, journal: &$list[str], t: &mut Tally, plan: &mut Plan) -> str {
     $var: Node n <- g.nodes[at];
     $var: uint64 i <- 0;
     $var: bool pending <- false;
@@ -894,7 +1056,7 @@ $fn: gr_node(b: &Build, o: &Options, g: &mut Graph, at: uint64, journal: &$list[
     # a run that writes nothing cannot hash the outputs that an earlier rule would first write
     $var: bool unwritten <- (o.dry == 1 || o.question == 1) && pending;
     $if (n.phony == 1) {
-        $if (lines.len() == 0) {
+        $if (lines.len() == 0 && !gr_hooked(b, &n)) {
             $ret "";
         }
         reason <- "phony";
@@ -903,7 +1065,7 @@ $fn: gr_node(b: &Build, o: &Options, g: &mut Graph, at: uint64, journal: &$list[
     } $elif (unwritten) {
         reason <- "input-changed";
     } $else {
-        fault <- gr_key(b, o, &lines, &inputs, &mut key);
+        fault <- gr_key(b, o, &n, &lines, &inputs, &mut key);
         $if (fault.length > 0) {
             $ret fault;
         }
@@ -941,7 +1103,19 @@ $fn: gr_node(b: &Build, o: &Options, g: &mut Graph, at: uint64, journal: &$list[
         }
         $ret "";
     }
-    fault <- gr_execute(b, o, &n, &inputs);
+    # a $mk_post that fails must not leave an earlier record that calls the outputs good
+    $if (n.phony == 0 && gr_hooked(b, &n) && !gr_record(b, n.name + "\tunfinished")) {
+        $ret "ERR_CLI_OUTPUT_PATH_INVALID: cannot record " + n.name;
+    }
+    plan.run <- 1;
+    plan.key <- key;
+    plan.inputs <- inputs;
+    $ret "";
+}
+
+# takes up the result of the execution of a node
+$fn: gr_finish(b: &Build, o: &Options, g: &mut Graph, at: uint64, key: str, fault: str, t: &mut Tally) -> str {
+    $var: Node n <- g.nodes[at];
     $if (fault.length > 0) {
         g.nodes[at].failed <- 1;
         t.failed <- t.failed + 1;
@@ -961,6 +1135,167 @@ $fn: gr_node(b: &Build, o: &Options, g: &mut Graph, at: uint64, journal: &$list[
     $ret "";
 }
 
+$fn: gr_plan() -> Plan {
+    $var: $list[str] none <- [];
+    $ret Plan { run: 0, key: "", inputs: none };
+}
+
+# decides and runs one node in this process; "" or a fault that stops the run
+$fn: gr_node(b: &Build, o: &Options, g: &mut Graph, at: uint64, journal: &$list[str], t: &mut Tally) -> str {
+    $var: Plan plan <- gr_plan();
+    $var: str fault <- gr_prepare(b, o, g, at, journal, t, &mut plan);
+    $if (fault.length > 0 || plan.run == 0) {
+        $ret fault;
+    }
+    $var: Node n <- g.nodes[at];
+    fault <- gr_execute(b, o, &n, &plan.inputs);
+    $ret gr_finish(b, o, g, at, plan.key, fault, t);
+}
+
+# ---- workers ---------------------------------------------------------------------------------------------
+$struct: Worker {
+    int64 pid;
+    uint64 node;
+    uint64 alone;
+    str key;
+}
+
+$fn: gr_fault_path(b: &Build, pid: int64) -> str {
+    $ret gr_artifacts(b) + "/.vtramk/fault." + str_from_i64(pid);
+}
+
+# whether everything a node waits for is done
+$fn: gr_ready(g: &Graph, at: uint64, state: &$list[uint64]) -> bool {
+    $var: Node n <- g.nodes[at];
+    $var: uint64 i <- 0;
+    $while (i < n.needs.len()) {
+        $if (state[n.needs[i]] != 2) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < n.first.len()) {
+        $if (state[n.first[i]] != 2) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# a worker process that executes the node; its fault text travels through a file
+$fn: gr_start(b: &Build, o: &Options, n: &Node, inputs: &$list[str]) -> int64 {
+    $var: int64 child <- h_fork();
+    $if (child != 0) {
+        $ret child;
+    }
+    $var: str fault <- gr_execute(b, o, n, inputs);
+    $if (fault.length == 0) {
+        $sys_exit(0);
+    }
+    $var: $list[uint8] text <- h_bytes(fault);
+    $var: str path <- gr_fault_path(b, h_pid());
+    h_unlink(path);
+    h_write_new(path, text.data, text.len(), 384);
+    $sys_exit(1);
+    $ret 0;
+}
+
+# runs the graph with up to o.jobs workers. After a fault that stops the run no further node is started; the running ones are awaited.
+$fn: gr_run_workers(b: &Build, o: &Options, g: &mut Graph, journal: &$list[str], t: &mut Tally) -> str {
+    $var: $list[uint64] state <- [];
+    $var: uint64 i <- 0;
+    $while (i < g.nodes.len()) {
+        $if (g.nodes[i].kind == ND_SOURCE) {
+            state.push(2);
+        } $else {
+            state.push(0);
+        }
+        i <- i + 1;
+    }
+    $if (!h_mkdir_all(gr_artifacts(b) + "/.vtramk")) {
+        $ret "ERR_CLI_OUTPUT_PATH_INVALID: cannot make the journal folder";
+    }
+    $var: $list[Worker] running <- [];
+    $var: str stop <- "";
+    $loop {
+        i <- 0;
+        $while (stop.length == 0 && i < g.order.len()) {
+            $var: uint64 at <- g.order[i];
+            i <- i + 1;
+            $if (state[at] != 0 || !gr_ready(g, at, &state)) {
+                $continue;
+            }
+            $if (running.len() >= o.jobs || (running.len() == 1 && running[0].alone == 1)) {
+                $break;
+            }
+            $var: Node n <- g.nodes[at];
+            $var: uint64 alone <- 1;
+            $if (n.rule >= 0 && b.rules[n.rule as uint64].together == 1) {
+                alone <- 0;
+            }
+            # a rule that runs alone is not passed over while others finish: nothing further starts before it
+            $if (alone == 1 && n.rule >= 0 && running.len() > 0) {
+                $break;
+            }
+            $var: Plan plan <- gr_plan();
+            stop <- gr_prepare(b, o, g, at, journal, t, &mut plan);
+            $if (stop.length > 0) {
+                $break;
+            }
+            $if (plan.run == 0) {
+                state[at] <- 2;
+                $continue;
+            }
+            $var: Node ready <- g.nodes[at];
+            $var: int64 child <- gr_start(b, o, &ready, &plan.inputs);
+            $if (child <= 0) {
+                stop <- "ERR_CLI_RULE_FAILED: " + ready.name + ": no worker process could be started";
+                $break;
+            }
+            state[at] <- 1;
+            running.push(Worker { pid: child, node: at, alone: alone, key: plan.key });
+        }
+        $if (running.len() == 0) {
+            $break;
+        }
+        $var: int64 code <- 0;
+        $var: int64 ended <- h_wait_any(&mut code);
+        $if (ended < 0) {
+            $ret "ERR_CLI_RULE_FAILED: the worker processes were lost";
+        }
+        $var: $list[Worker] left <- [];
+        $var: uint64 k <- 0;
+        $while (k < running.len()) {
+            $var: Worker w <- running[k];
+            k <- k + 1;
+            $if (w.pid != ended) {
+                left.push(w);
+                $continue;
+            }
+            $var: str fault <- "";
+            $if (code != 0) {
+                $var: str path <- gr_fault_path(b, w.pid);
+                $var: $list[uint8] text <- [];
+                $if (h_read_file(path, 65536, &mut text) == H_READ_OK && text.len() > 0) {
+                    fault <- h_str_range(&text, 0, text.len());
+                } $else {
+                    fault <- "ERR_CLI_RULE_FAILED: " + g.nodes[w.node].name + ": the worker ended with " + str_from_i64(code);
+                }
+                h_unlink(path);
+            }
+            $var: str halt <- gr_finish(b, o, g, w.node, w.key, fault, t);
+            $if (halt.length > 0 && stop.length == 0) {
+                stop <- halt;
+            }
+            state[w.node] <- 2;
+        }
+        running <- left;
+    }
+    $ret stop;
+}
+
 $fn: gr_run(b: &Build, o: &Options, g: &mut Graph, t: &mut Tally) -> str {
     $var: $list[str] journal <- [];
     $var: str path <- gr_journal(b);
@@ -970,6 +1305,9 @@ $fn: gr_run(b: &Build, o: &Options, g: &mut Graph, t: &mut Tally) -> str {
             $ret "ERR_CLI_OUTPUT_PATH_INVALID: cannot read " + path;
         }
         journal <- h_split(h_str_range(&text, 0, text.len()), 10);
+    }
+    $if (o.jobs > 1 && o.dry == 0 && o.question == 0) {
+        $ret gr_run_workers(b, o, g, &journal, t);
     }
     $var: uint64 i <- 0;
     $while (i < g.order.len()) {

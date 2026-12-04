@@ -3,8 +3,9 @@ $lang: 6;
 # vmake: the command line of the build driver (vetra make).
 #   vmake [TARGET...] [KEY=VALUE...] [-f <file.vtramk>] [-C <folder>] [-j <n|auto>] [-B] [-n] [-q] [-k] [-s] [--explain-rebuild]
 #         [--clean] [--dump-dag=dot|json] [--sandbox=on|off]
-# Rules run one at a time whatever -j says. --sandbox=on refuses every socket to the rules (sandbox.vtra) and runs nothing where that
-# cannot be arranged; files are not confined, so strict is refused. Without the flag there is no sandbox.
+# With -j (or __mk_jobs__) above one, rules that declare $mk_parallel_safe: true run beside each other; every other rule runs alone.
+# --sandbox=on refuses every socket to the rules (sandbox.vtra) and runs nothing where that cannot be arranged; files are not confined, so
+# strict is refused. Without the flag there is no sandbox.
 # Exit: 0, 1 a rule failed, a cycle, or -q found work, 2 usage, 3 no usable build file.
 # Built with --profile=release (see tool_support/digest.vtra).
 # ============================================================================
@@ -21,6 +22,32 @@ $struct: Command {
     $list[str] targets;
     $list[str] given;
     uint64 clean;
+    str jobs;
+}
+
+# the number of workers: -j, else __mk_jobs__, else one; "auto" is the number of processors; never more than 32
+$fn: job_count(b: &Build, given: str) -> uint64 {
+    $var: str text <- given;
+    $if (text.length == 0) {
+        $var: int64 at <- mk_find(&b.phase, "__mk_jobs__");
+        $if (at < 0) {
+            $ret 1;
+        }
+        text <- b.phase[at as uint64].value.text;
+    }
+    $var: uint64 count <- 0;
+    $if (text == "auto") {
+        count <- h_processors();
+    } $else {
+        count <- h_parse_count(text) as uint64;
+    }
+    $if (count > 32) {
+        $ret 32;
+    }
+    $if (count == 0) {
+        $ret 1;
+    }
+    $ret count;
 }
 
 $fn: usage(why: str) -> int64 {
@@ -145,10 +172,10 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] args <- h_args(argc, argv);
     $var: $list[str] targets <- [];
     $var: $list[str] pairs <- [];
-    $var: Command c <- Command { file: "", folder: "", dump: "", targets: targets, given: pairs, clean: 0 };
+    $var: Command c <- Command { file: "", folder: "", dump: "", targets: targets, given: pairs, clean: 0, jobs: "" };
     $var: $list[Setting] given <- [];
     $var: $list[str] host <- [];
-    $var: Options o <- Options { given: given, host: host, always: 0, dry: 0, question: 0, keep: 0, silent: 0, explain: 0, sandbox: 0 };
+    $var: Options o <- Options { given: given, host: host, always: 0, dry: 0, question: 0, keep: 0, silent: 0, explain: 0, sandbox: 0, jobs: 1 };
     $var: uint64 i <- 1;
     $while (i < args.len()) {
         $var: str a <- args[i];
@@ -165,6 +192,8 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
                 c.folder <- v;
             } $elif (!(v == "auto" || h_parse_count(v) > 0)) {
                 $ret usage("ERR_MK_023: -j takes a positive count or auto");
+            } $else {
+                c.jobs <- v;
             }
         } $elif (a == "-B") {
             o.always <- 1;
@@ -216,6 +245,7 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $if (fault.length > 0) {
         $ret fail(fault);
     }
+    o.jobs <- job_count(&b, c.jobs);
     i <- 0;
     $while (i < b.allow.len()) {
         $var: str value <- h_env(argc, argv, b.allow[i]);
@@ -269,6 +299,10 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $if (c.dump.length > 0) {
         dump(&g, c.dump);
         $ret 0;
+    }
+    fault <- gr_toolchain(&mut b, &o);
+    $if (fault.length > 0) {
+        $ret fail(fault);
     }
     $var: Tally t <- Tally { ran: 0, fresh: 0, stale: 0, failed: 0 };
     fault <- gr_run(&b, &o, &mut g, &mut t);

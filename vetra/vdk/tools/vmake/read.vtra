@@ -32,7 +32,17 @@ $struct: Rule {
     $list[str] outputs;
     $list[str] commands;
     $list[uint64] formatted;
+    # $mk_pre and $mk_post: the steps and their forms (MK_FORMAT: a format literal, MK_PRINT: printed instead of run)
+    $list[str] before;
+    $list[uint64] before_forms;
+    $list[str] after;
+    $list[uint64] after_forms;
+    # 1 : $mk_parallel_safe: true, the rule may run beside other such rules
+    uint64 together;
 }
+
+$const: uint64 MK_FORMAT <- 1;
+$const: uint64 MK_PRINT <- 2;
 
 $struct: Build {
     $list[Setting] phase;
@@ -44,6 +54,10 @@ $struct: Build {
     $list[str] cleanup;
     $list[str] files;
     uint64 started;
+    # $mk_toolchain as written, and after gr_toolchain the compiler it names: its path and an identity for the rule keys
+    $list[Setting] toolchain;
+    str compiler;
+    str toolchain_id;
 }
 
 $struct: Cursor {
@@ -65,7 +79,8 @@ $fn: mk_new() -> Build {
     $var: $list[Rule] rules <- [];
     $var: $list[str] cleanup <- [];
     $var: $list[str] files <- [];
-    $ret Build { phase: phase, vars: vars, environment: environment, allow: allow, phony: phony, rules: rules, cleanup: cleanup, files: files, started: 0 };
+    $var: $list[Setting] toolchain <- [];
+    $ret Build { phase: phase, vars: vars, environment: environment, allow: allow, phony: phony, rules: rules, cleanup: cleanup, files: files, started: 0, toolchain: toolchain, compiler: "", toolchain_id: "" };
 }
 $fn: mk_has(list: &$list[str], text: str) -> bool {
     $var: uint64 i <- 0;
@@ -340,8 +355,8 @@ $fn: mk_paths(list: &mut $list[str], where: str) -> str {
     $ret "";
 }
 
-# `{ $exec: "..."; ... }`
-$fn: mk_commands(c: &mut Cursor, f: &mut VfFmt, r: &mut Rule) -> str {
+# `{ $exec: "..."; ... }`; with printing (in $mk_pre and $mk_post) also `$std::io::println("...");`
+$fn: mk_commands(c: &mut Cursor, f: &mut VfFmt, steps: &mut $list[str], forms: &mut $list[uint64], printing: bool) -> str {
     $if (!mk_take(c, f, "{")) {
         $ret mk_where(c, f) + ": { expected";
     }
@@ -349,9 +364,17 @@ $fn: mk_commands(c: &mut Cursor, f: &mut VfFmt, r: &mut Rule) -> str {
         $if (mk_take(c, f, "}")) {
             $ret "";
         }
-        $var: str key <- mk_word(c, f);
-        $if (!(key == "$exec") || !mk_take(c, f, ":")) {
-            $ret mk_where(c, f) + ": a rule holds $exec: statements only (other statements are not run)";
+        $var: uint64 form <- 0;
+        $if (printing && mk_take(c, f, "$std")) {
+            $if (!(mk_take(c, f, "::") && mk_take(c, f, "io") && mk_take(c, f, "::") && mk_take(c, f, "println") && mk_take(c, f, "("))) {
+                $ret mk_where(c, f) + ": of the library only $std::io::println is built here";
+            }
+            form <- MK_PRINT;
+        } $else {
+            $var: str key <- mk_word(c, f);
+            $if (!(key == "$exec") || !mk_take(c, f, ":")) {
+                $ret mk_where(c, f) + ": a rule holds $exec: statements only (other statements are not run)";
+            }
         }
         $var: Value v <- mk_text_value("", "");
         $var: str fault <- mk_value(c, f, &mut v);
@@ -359,14 +382,16 @@ $fn: mk_commands(c: &mut Cursor, f: &mut VfFmt, r: &mut Rule) -> str {
             $ret fault;
         }
         $if (!(v.kind == "text" || v.kind == "format")) {
-            $ret mk_where(c, f) + ": $exec takes a literal";
+            $ret mk_where(c, f) + ": a literal expected";
         }
-        r.commands.push(v.text);
+        $if (form == MK_PRINT && !mk_take(c, f, ")")) {
+            $ret mk_where(c, f) + ": ) expected";
+        }
         $if (v.kind == "format") {
-            r.formatted.push(1);
-        } $else {
-            r.formatted.push(0);
+            form <- form + MK_FORMAT;
         }
+        steps.push(v.text);
+        forms.push(form);
         mk_take(c, f, ";");
     }
     $ret "";
@@ -395,13 +420,20 @@ $fn: mk_rule_body(c: &mut Cursor, f: &mut VfFmt, r: &mut Rule) -> str {
         } $elif (key == "$mk_outputs") {
             fault <- mk_text_list(c, f, &mut r.outputs);
         } $elif (key == "$mk_rule") {
-            fault <- mk_commands(c, f, r);
+            fault <- mk_commands(c, f, &mut r.commands, &mut r.formatted, false);
+        } $elif (key == "$mk_pre") {
+            fault <- mk_commands(c, f, &mut r.before, &mut r.before_forms, true);
+        } $elif (key == "$mk_post") {
+            fault <- mk_commands(c, f, &mut r.after, &mut r.after_forms, true);
         } $elif (key == "$mk_inputs_sha256" || key == "$mk_parallel_safe") {
-            # inputs are always compared by content, and rules run one at a time: both are accepted with either value
+            # inputs are always compared by content, so either value of $mk_inputs_sha256 is accepted
             $var: Value v <- mk_text_value("", "");
             fault <- mk_value(c, f, &mut v);
             $if (fault.length == 0 && !(v.kind == "flag")) {
                 fault <- mk_where(c, f) + ": true or false expected";
+            }
+            $if (fault.length == 0 && key == "$mk_parallel_safe" && v.text == "true") {
+                r.together <- 1;
             }
         } $else {
             fault <- mk_where(c, f) + ": " + key + " is not built";
@@ -427,7 +459,11 @@ $fn: mk_empty_rule(name: str, pattern: uint64, source: str) -> Rule {
     $var: $list[str] outputs <- [];
     $var: $list[str] commands <- [];
     $var: $list[uint64] formatted <- [];
-    $ret Rule { name: name, pattern: pattern, source: source, depends: depends, order_only: order_only, outputs: outputs, commands: commands, formatted: formatted };
+    $var: $list[str] before <- [];
+    $var: $list[uint64] before_forms <- [];
+    $var: $list[str] after <- [];
+    $var: $list[uint64] after_forms <- [];
+    $ret Rule { name: name, pattern: pattern, source: source, depends: depends, order_only: order_only, outputs: outputs, commands: commands, formatted: formatted, before: before, before_forms: before_forms, after: after, after_forms: after_forms, together: 0 };
 }
 
 $fn: mk_name_text(c: &mut Cursor, f: &mut VfFmt, out: &mut str) -> str {
@@ -465,6 +501,45 @@ $fn: mk_cleanup(c: &mut Cursor, f: &mut VfFmt, b: &mut Build) -> str {
         }
         b.cleanup.push(folder);
         mk_take(c, f, ";");
+    }
+    $ret "";
+}
+
+# `{ $compiler: "..."; $target: ...; $profile: ...; }`, declared once. What cannot be met is refused rather than passed over.
+$fn: mk_toolchain_block(c: &mut Cursor, f: &mut VfFmt, b: &mut Build) -> str {
+    $if (b.toolchain.len() > 0) {
+        $ret "ERR_MK_021: " + mk_where(c, f) + ": the toolchain is declared twice";
+    }
+    $if (!mk_take(c, f, "{")) {
+        $ret mk_where(c, f) + ": { expected";
+    }
+    $while (!mk_take(c, f, "}")) {
+        $var: str name <- mk_word(c, f);
+        $if (name == "$vetrac_version") {
+            $ret "ERR_MK_021: " + mk_where(c, f) + ": a compiler cannot be asked for its version yet, so $vetrac_version cannot be met";
+        }
+        $if (!(name == "$compiler" || name == "$target" || name == "$profile")) {
+            $ret "ERR_MK_021: " + mk_where(c, f) + ": the toolchain entry " + name + " is not built";
+        }
+        $if (!mk_take(c, f, ":")) {
+            $ret mk_where(c, f) + ": : expected after " + name;
+        }
+        $var: Value v <- mk_text_value("", "");
+        $var: str fault <- mk_value(c, f, &mut v);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+        $if (!(v.kind == "text" || (v.kind == "name" && !(name == "$compiler")))) {
+            $ret "ERR_MK_021: " + mk_where(c, f) + ": " + name + " cannot take this value";
+        }
+        $if (mk_find(&b.toolchain, name) >= 0) {
+            $ret "ERR_MK_021: " + mk_where(c, f) + ": " + name + " is set twice";
+        }
+        mk_set(&mut b.toolchain, name, v);
+        mk_take(c, f, ";");
+    }
+    $if (mk_find(&b.toolchain, "$compiler") < 0) {
+        $ret "ERR_MK_021: " + mk_where(c, f) + ": a toolchain names its $compiler";
     }
     $ret "";
 }
@@ -585,6 +660,8 @@ $fn: mk_load(path: str, b: &mut Build, depth: uint64) -> str {
                 fault <- mk_rule_body(&mut c, &mut f, &mut r);
             }
             b.rules.push(r);
+        } $elif (w == "$mk_toolchain") {
+            fault <- mk_toolchain_block(&mut c, &mut f, b);
         } $elif (w == "$mk_clean") {
             fault <- mk_cleanup(&mut c, &mut f, b);
         } $else {

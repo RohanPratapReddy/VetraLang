@@ -400,6 +400,43 @@ $fn: h_wait(child: int64) -> int64 {
     $ret (status >&s 8) & 255;
 }
 
+# whichever child ends first: its pid, with the exit status or 128 + the signal in code; -1 when there is no child
+$fn: h_wait_any(code: &mut int64) -> int64 {
+    $var: int64 word <- $sys_mmap(4096);
+    $var: int64 got <- $sys_call(61, 0 - 1, word as ptr, 0, 0);
+    $var: int64 status <- load_u32(word as ptr) as int64;
+    $sys_munmap(word as ptr, 4096);
+    $if (got <= 0) {
+        $ret 0 - 1;
+    }
+    $if ((status & 127) != 0) {
+        *code <- 128 + (status & 127);
+    } $else {
+        *code <- (status >&s 8) & 255;
+    }
+    $ret got;
+}
+# the processors this process may run on, at least 1
+$fn: h_processors() -> uint64 {
+    $var: int64 mask <- $sys_mmap(4096);
+    $var: int64 got <- $sys_call(204, 0, 512, mask as ptr);
+    $var: uint64 count <- 0;
+    $var: uint64 i <- 0;
+    $while (got > 0 && i < got as uint64) {
+        $var: uint8 byte <- load_u8((mask as ptr) + i);
+        $while (byte != 0) {
+            count <- count + (byte % 2) as uint64;
+            byte <- byte / 2;
+        }
+        i <- i + 1;
+    }
+    $sys_munmap(mask as ptr, 4096);
+    $if (count == 0) {
+        $ret 1;
+    }
+    $ret count;
+}
+
 # ---- processes -----------------------------------------------------------------------------------------------
 # runs a program by its path (no search, no shell, an empty environment); capture names a new file that receives the standard output and the
 # standard error when it is not empty. seconds bounds the run (0: no bound). The result is the exit status, 128 + the signal, or -1.
