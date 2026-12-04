@@ -2237,3 +2237,43 @@ $import: core::{ bitmap_init as start };
 $import: core::{ };
 === module_list | unsupported_construct |
 $module: core::{ bitmap_init };
+=== sub_slice_as_value | slice_value |
+$fn: go() -> void { $var: Arr[uint8:4] a; $var: uint8 x <- a[0:2]; }
+=== sub_slice_reversed_constants | index_out_of_range |
+$fn: take(&[uint8] s) -> void { }
+$fn: go() -> void { $var: Arr[uint8:4] a; take(a[3:2]); }
+=== sub_slice_beyond_array | index_out_of_range |
+$fn: take(&[uint8] s) -> void { }
+$fn: go() -> void { $var: Arr[uint8:4] a; take(a[0:5]); }
+=== sub_slice_of_pointer | bad_operand |
+$fn: take(&[uint8] s) -> void { }
+$fn: go(ptr p) -> void { take(p[0:2]); }
+=== sub_slice_element_type | type_mismatch |
+$fn: take(&[uint8] s) -> void { }
+$fn: go() -> void { $var: Arr[uint32:4] a; take(a[0:2]); }
+=== sub_slices_of_one_array_conflict | E0502 |
+$fn: take(&mut [uint8] d, &[uint8] s) -> void { }
+$fn: go() -> void { $var: Arr[uint8:4] a; take(a[0:2], a[2:4]); }
+=== sub_slice_of_shared_slice_written | E0502 |
+$fn: put(&mut [uint8] d) -> void { }
+$fn: go(&[uint8] s) -> void { put(s[0:1]); }
+=== sub_slice_shared_mark_for_exclusive | E0502 |
+$fn: put(&mut [uint8] d) -> void { }
+$fn: go() -> void { $var: Arr[uint8:4] a; put(&a[0:1]); }
+=== sub_slice_of_module_array | borrow_static |
+$var: Arr[uint8:4] g;
+$fn: take(&[uint8] s) -> void { }
+$fn: go() -> void { take(g[0:2]); }
+=== two_references_still_conflict | E0502 |
+$struct: S { uint64 n; }
+$fn: both(&mut S a, &S b) -> void { }
+$fn: go() -> void { $var: S s; both(&mut s, &s); }
+=== public_in_package | unsupported_construct |
+$pub(pkg) $fn: go() -> void { }
+=== export_list | unsupported_construct |
+$fn: go() -> void { }
+$export: { go };
+=== static_immutable_form | unsupported_construct |
+$static $var: uint32 g <- 5;
+=== wrapping_of_float | bad_operand | --float=scalar
+$fn: go() -> void { $var: float64 x <- wrapping_add(1.5, 2.5); }

@@ -57,7 +57,7 @@ $fn: operand_mask(ptr n) -> int64 {
     $var: int64 k <- rd(n, N_KIND);
     $if (k == NS_ASSIGN || k == NS_WHILE || k == NE_INDEX || k == NE_BINARY || k == NE_REPEAT || k == NE_CALL || k == NS_ASM || k == NS_MATCH) { $ret 3; }
     $if (k == NS_BLOCK || k == NE_LIST || k == NS_EXPR || k == NS_RET || k == NE_FIELD || k == NE_UNARY || k == NE_CAST || k == NE_ITEM || k == NE_MOVE) { $ret 1; }
-    $if (k == NS_IF) { $ret 7; }
+    $if (k == NS_IF || k == NE_SLICE) { $ret 7; }
     $if (k == NS_LOOP || k == NS_UNSAFE) { $ret 2; }
     $if (k == NS_ARM) { $if ((rd(n, N_FLAGS) & FL_WILDCARD) != 0) { $ret 2; } $ret 3; }
     $if (k == ND_VAR || k == ND_CONST) { $ret 4; }
@@ -305,10 +305,22 @@ $fn: reference_value(ptr cx, ptr bf, ptr n, int64 kind, bool transfer) -> ptr {
     $var: int64 k <- rd(n, N_KIND);
     $var: int64 use <- USE_SHARE;
     $if (kind == REF_EXCLUSIVE) { use <- USE_EXCLUSIVE; }
+    $var: ptr target <- 0 as ptr;
     $if (k == NE_UNARY && rd(n, N_C) == 38) {
         $if (kind == REF_EXCLUSIVE && rd(n, N_FLAGS) == 0) { fail(cx, at, "E0502", "an exclusive reference is borrowed with &mut"); }
-        $if (reference_name(bf, rdp(n, N_A)) >= 0) { fail(cx, at, "borrow_stored", "there are no references to references"); }
-        $var: int64 place <- place_of(cx, bf, rdp(n, N_A));
+        $if (rd(rdp(n, N_A), N_KIND) == NE_SLICE) { $ret reference_value(cx, bf, rdp(n, N_A), kind, transfer); }
+        target <- rdp(n, N_A);
+        $if (reference_name(bf, target) >= 0) { fail(cx, at, "borrow_stored", "there are no references to references"); }
+    }
+    # "a[lo:hi]" borrows the whole of a, written bare or after & or &mut; of a slice or a referenced array it borrows again
+    $if (k == NE_SLICE) {
+        look(cx, bf, rdp(n, N_B));
+        look(cx, bf, rdp(n, N_C));
+        $if (reference_name(bf, rdp(n, N_A)) >= 0) { $ret reference_value(cx, bf, rdp(n, N_A), kind, false); }
+        target <- rdp(n, N_A);
+    }
+    $if (target as int64 != 0) {
+        $var: int64 place <- place_of(cx, bf, target);
         $if (place < 0) {
             $if (rd(bf, BF_UNSAFE) == 0) {
                 $if (place == PLACE_STATIC) { fail(cx, at, "borrow_static", "a variable of a module is borrowed only inside $unsafe: any function may change it"); }

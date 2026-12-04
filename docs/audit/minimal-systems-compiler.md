@@ -274,6 +274,7 @@ assignment; a counted block table. All twelve rewritten packages and `re/linear`
 Not rewritten: `compression` (needs the DEFLATE, LZ4 and CRC32C codecs of `_base/encoding/compression`, which `mvc` stops at on
 `$switch` and `$static`) and `security` (needs the primitives of `_base/crypto`, `$pub` in its facade; they are not to be copied
 into an engine), `pipe` and the old surface of `re`. `compl` builds every engine facade but `pipe` and `re` into one program.
+(`$static:` and `$pub` are read since; what remains is under "Codec and crypto units" below.)
 
 `pipe` and old `re`: the missing `$stdlib` modules are only the first failure. With those import lines removed and the
 `$if:` and `$while:` forms parenthesized in a scratch copy, `compl` still refuses both parsers (`str` methods, `match` on other
@@ -301,8 +302,8 @@ The three cases are built (`run/slices_and_imports`, `run/trap_slice_bounds`, `r
   `&array`, `&mut array`, a reference to an array, or a slice handed on by its name. Writing and handing on follow the borrow check as
   for other references; `.len()` conflicts with no borrow, so `f(s, s.len())` is accepted. Refused: a slice as a variable, field, result,
   module variable or function pointer type (`slice_stored`, `borrow_stored`), in `$extern`, `@abi("win64")`, `@naked` or `@interrupt`
-  functions, and as a value. **Not added**, to stay small: sub-slices (`&a[i..j]`), slices of `str`, lists or raw pointers, `for` over a
-  slice, `fill` and other methods. So a part of an array cannot be handed on as a slice; pass the whole array and a count.
+  functions, and as a value. **Not added**, to stay small: range forms (`a[i..j]`), slices of `str`, lists or raw pointers, `for` over a
+  slice, `fill` and other methods. A part of an array is handed on as `a[lo:hi]` (next section but one).
 * **References to arrays**: `r[i]` on a parameter or local declared as a reference is an element, bounds checked, also inside `$unsafe`
   (a raw `*Arr[T:N]` still steps over whole arrays; `(*r)[i]` still works). `.len()` on an array or a reference to one is its length.
 * **Selective import** `$import: path::{ a, b };`: `mvc` has one namespace, so the list hides nothing. It is checked that the module
@@ -321,6 +322,48 @@ probed with the published `compl`, `~x as uint64` of a zero `uint8` is all ones 
 200 builds and gives -200, while `*r as int64` of a reference `r` is refused. The first two differ **silently** between the
 compilers. Until `compl` follows the table (its owner's change), shared sources write the parentheses: `(&x) as ptr`,
 `(~x) as uint64`, `(*r) as int64`; both read those alike.
+
+#### Codec and crypto units (2026-12-04)
+
+`compression` imports `_base/encoding/compression` (`errors`, `support/checksum`, `flate/deflate`, `flate/inflate`, `block/lz_four`)
+and `ct_bytes_eq` of `_base/crypto`; `security` imports `_base/crypto/vpi`. `vlib/_base` was not edited. What follows was found by
+compiling **scratch copies** and rewriting each refused line until the next one showed.
+
+**Added to `mvc`** (`run/sub_slices`, `run/trap_sub_slice`, `run/trap_sub_slice_reversed`, `refuse/cases.txt` `sub_slice*`,
+`public_*`, `export_list`, `static_*`, `wrapping_*`):
+
+* `$pub` before a declaration or `$module`, and `$export: $all;`. Names are one flat space, so visibility is not enforced. Refused:
+  `$pub(pkg)`, `$pub(super)` (the published `compl` refuses `$pub(pkg)` too), export lists, `$reexport`.
+* `$static: T name` (with or without `<- value`) at module level, the same as a module `$var`. This is the libraries' spelling; the
+  conventions describe only `$static $var`, which is immutable, and `mvc` refuses that form (so does `compl`).
+* **Sub-slices** `a[lo:hi]` as the argument of a slice parameter, written bare or after `&` or `&mut`, of an array, a reference to an
+  array or a slice. `lo <= hi <= count` or the bounds trap; constant bounds are checked at compile time. The borrow check takes the
+  whole of `a`. Not a value anywhere else; no `[:n]`, `[n:]` or `..` forms; not of raw pointers.
+* `wrapping_add`, `wrapping_sub`, `wrapping_mul`: the operators `+%`, `-%`, `*%` under their names.
+
+**What the codec units still need, and the recommended form** (a request to system libraries; each form is one `compl` accepts):
+
+| Unit | Stops `mvc` | Write instead | Scratch result |
+| :--- | :--- | :--- | :--- |
+| `errors` | `compress_error_name` returns `str`, through `$switch` | move that function to its own file that the codecs do not import | constants build |
+| `support/checksum` | `$for (x in d)`; output slices declared `&[uint64]`; `d.len` without `()` | `$while` with an index; `&mut [uint64]`; `d.len()` | builds; CRC-32, CRC-32C and `compress_crc32_combine` of "123456789" give the published values under `mvc` and `compl` |
+| `block/lz_four` | the two above; outputs through `&` (about 20 parameters); `""` as an empty slice; `put32(dst, op, xxh32(0, dst[op - clen:op]))` | `&mut`; `src[0:0]`; the checksum in a local first | builds; a frame round trip of 4096 bytes with both checksums passes under `mvc` and `compl` |
+| `flate/bitio` | slices **stored in structures** (`CompBits.data`, `CompBitOut.dst`, `CompBitsMsb.data`) | the structure keeps positions only; every call takes the slice as a parameter | compile probe only, with the stored slice faked |
+| `flate/huffman`, `inflate`, `deflate` | outputs through `&` (about 40 signatures in the four flate files); a module table borrowed without `$unsafe` (3 lines of `inflate`); two fields of one structure in a call, one written (6 calls in `deflate`); a field read beside the exclusive reference (`drop(b, b.cnt % 8)`) | `&mut`; `$unsafe`; separate arrays or a local copy; a local first | the rewritten copies compile; **not run** |
+
+Not added to `mvc` for these, as more than a minimal compiler should carry or because they would loosen its borrow check: stored
+slices (lifetimes), `str`, `$switch`, `$for`, field-wise borrows, reading arguments before an exclusive borrow, writing through `&`
+(`compl` allows it to the libraries of the toolchain tree only, as a transition), and a string literal as a slice. The `flate` change
+is the large one; the CRC and LZ4 changes are mechanical.
+
+**Crypto** is not a matter of small additions: the facade and the files behind it (over 4,500 lines) use `$list`, `$impl` with
+`$cslf`, structure literals, `$stmac`, `str` constants and `@error_band`; `mvc` stops first at that attribute. The `security` engine
+itself is also still written with lists. Recommendation to system libraries: put the primitives the engines use in files of their own
+in fixed form over caller buffers, import them directly and not through `vpi`, and let the present classes wrap them, so there is one
+copy of each: constant-time compare and wipe over `&[uint8]`; HMAC-SHA-256 and HKDF-SHA-256 (`hash/digest/sha256` is already in this
+shape); XChaCha20-Poly1305 seal and open; X25519; random bytes from the system. **Owner decision needed**: such code carries `$secret`
+and `$const_time` (`hash/bytes`, `sha256`), which `mvc` refuses. Accepting them in `mvc` as marks it does not check is little work, but
+then a build by `mvc` alone proves nothing about timing; until decided they stay refused.
 
 ### Math in the new form: measurement (2026-12-04, owner decision: rewrite without `str`, lists, `Result`, `Option`, `$impl`)
 
