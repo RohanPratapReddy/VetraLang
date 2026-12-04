@@ -27,6 +27,34 @@ The library cryptography now compiles (`_base/crypto` and the `curve`, `cipher` 
 suite 2 signature records. Seed dialect units cannot call it, and it has not had a review that would let it replace the unit above.
 The commands of the front end other than `seal` and `keys` are described in [`command-line.md`](command-line.md).
 
+## Review of the library cryptography for sealing (2026-12-04)
+
+Owner decision of 2026-12-04: move `vetrac/encrypt` to the full language after this review. Looked at: the units suite 1 needs, in
+`vre/vlib/stdlib/crypto` and the SHA-2 units of `_base/crypto/hash`. This is a reading and an answer check, not an independent audit.
+
+Answers: `tests/vdk/tools/seal/library_primitive_answers.vtra` (not committed) passes in both profiles: SHA-256 and SHA-512 of the standard
+three byte message, HKDF-SHA256 (RFC 5869 case 1), HChaCha20 and XChaCha20-Poly1305 (published answers, damaged tag releases nothing),
+X25519 (RFC 7748 vectors, the thousand round answer, all zero secret refused), Ed25519 (RFC 8032 tests 1 to 3, flipped signature and
+`S + L` refused), small order and non canonical keys, two Ed25519 to X25519 conversions of the design. A scratch comparison with OpenSSL
+3.5.5 over 24 derived inputs found no difference for Ed25519 public keys and signatures, X25519, SHA-256, SHA-512 and HKDF-SHA256.
+
+| Unit | Secrets | Result |
+| :--- | :--- | :--- |
+| `curve/edwards.vtra` | signing: fixed 256 step ladder, masked select, no secret branch or index; verification is cofactorless and byte compares `R`, refuses `S >= L` and non canonical or undecodable keys, but **accepts small order points**: sealing must also refuse them (`ed25519_is_small_order` on key and `R`) | usable with that wrapper |
+| `curve/montgomery.vtra` | fixed 255 step ladder, masked swap, public exponents | usable; the shared secret must go through the all zero check |
+| `number/{field,bignum}.vtra` | carries by constant time compare, masked selects, no secret branch; the functions themselves are not `$const_time`, so the compiler does not check them | usable, checked by reading only |
+| `cipher/chacha`, `cipher/poly_mac` | additions, rotations, masks; tag compared in constant time before any plaintext is written; output wiped on refusal | usable |
+| `hash/{alg,hmac,kdf}`, SHA-2 digests | no secret branch or index | usable; wipe gaps below |
+| `core/{ct,secret}` | `$const_time` selects and compare, `secure_zero` that is not removed | usable |
+| `_base/crypto/os_entropy.vtra` | kernel random bytes, fails closed | usable |
+
+Wipe gaps (library, not fatal, not fixed): the SHA-2 streaming state and message schedule are not cleared by `hash_sha256_finish` or
+`hash_sha512_finish`, so `hash_sha512_digest` of an Ed25519 seed (signing, public key, seed to X25519) leaves it on the stack;
+`hkdf_expand` does not clear its keyed HMAC state; the point and field temporaries of the ladders are partly left.
+Not established: constant time behaviour of the generated machine code.
+**Not used:** `_base/crypto/ciphers_signatures_rng.vtra` (VF-10 open there), `argon_kdf.vtra` in development builds (traps), anything for
+certificates (the libraries have no certificate checker). ML-DSA (`advanced_schemes/lattice_sign`) was not part of this review.
+
 ## Verified (2026-12-03, private copy of `compl_stable` of 21:21, one process at a time)
 
 - The front end unit (compiler parts plus the seal and front units) builds with `build_front.sh`. The test runner builds the whole
