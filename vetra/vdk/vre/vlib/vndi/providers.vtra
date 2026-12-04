@@ -153,18 +153,56 @@ $fn: vndi_envelope_copy(&signed_envelope e) -> signed_envelope {
     $ret r;
 }
 
+# The signed form of a whole attribute set: attributes in the order of their identifiers, each with its ordering flag and
+# its values as stored. Two sets that differ in anything a reader can see have different forms.
+$fn: vndi_attributes_digest(&attribute_set s) -> $list[uint8] {
+    $var: $list[uint64] order;
+    $var: uint64 i <- 0;
+    $while (i < s.entries.len()) {
+        $var: $list[uint64] next;
+        $var: bool placed <- false;
+        $var: uint64 j <- 0;
+        $while (j < order.len()) {
+            $if (!placed && vndi_str_before(s.entries[i].id, s.entries[order[j]].id)) { next.push(i); placed <- true; }
+            next.push(order[j]);
+            j <- j + 1;
+        }
+        $if (!placed) { next.push(i); }
+        order <- next;
+        i <- i + 1;
+    }
+    $var: $list[uint8] body;
+    vndi_pack_text(&mut body, "vndi_attributes");
+    i <- 0;
+    $while (i < order.len()) {
+        $var: uint64 at <- order[i];
+        $var: $list[uint8] one;
+        vndi_pack_text(&mut one, s.entries[at].id);
+        vndi_pack_number(&mut one, s.entries[at].order as uint64);
+        $var: uint64 k <- 0;
+        $while (k < s.entries[at].values.len()) { vndi_pack_blob(&mut one, &s.entries[at].values[k]); k <- k + 1; }
+        vndi_pack_struct(&mut body, &one);
+        i <- i + 1;
+    }
+    $var: $list[uint8] out;
+    vndi_pack_struct(&mut out, &body);
+    $ret vndi_digest(&out);
+}
+
 # The version of a signed binding is not chosen by the store: it is the sequence of the signed statement and a number
 # taken from its digest. A reader works it out again, so a stored version that was altered fails verification.
 $fn: vndi_signed_version(&$list[uint8] statement) -> Result[binding_version, naming_fault] {
     $var: pack_reader outer <- vndi_pack_open(statement);
     $var: pack_reader b <- outer.group()?;
     $var: str tag <- b.text(64)?;
-    $if (tag != "vndi_record_statement") { $ret Err(vndi_pack_refuse()); }
+    $if (tag != "vndi_binding_statement") { $ret Err(vndi_pack_refuse()); }
     $var: str mount <- b.text(vndi_limit_name_bytes)?;
     $var: str name <- b.text(vndi_limit_name_bytes)?;
+    $var: uint64 kind <- b.number()?;
     $var: uint64 schema <- b.number()?;
     $var: uint64 schema_version <- b.number()?;
     $var: $list[uint8] value <- b.blob(64)?;
+    $var: $list[uint8] attributes <- b.blob(64)?;
     $var: uint64 sequence <- b.number()?;
     $var: $list[uint8] whole <- vndi_digest(statement);
     $ret Ok(vndi_version(sequence, vndi_read_u64(&whole, 0) >&s 1));
@@ -1485,12 +1523,13 @@ $fn: vndi_file_apply(&file_connection c, &mutation m, int64 holder) -> Result[mu
         $if (bound) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_ALREADY_BOUND)); }
         e.value <- vndi_value_of_context();
         e.version <- vndi_version(1, incarnation);
-        $if (m.operation == vndi_mutate_bind_link) { e.value <- vndi_value_of_link(&m.second); e.envelope <- vndi_envelope_copy(&m.envelope); }
+        $if (m.operation == vndi_mutate_bind_link) { e.value <- vndi_value_of_link(&m.second); }
         $if (m.operation == vndi_mutate_bind) {
-            $match (m.record) { Some(r) => { e.value <- vndi_value_of_record(&r); e.envelope <- vndi_envelope_copy(&m.envelope); } None => { } }
+            $match (m.record) { Some(r) => { e.value <- vndi_value_of_record(&r); } None => { } }
         }
         $match (m.attributes) { Some(a) => { a.check()?; e.attributes <- a.copy(); } None => { } }
-        $if (e.value.kind != value_kind::context_kind && e.envelope.statement.len() > 0) { e.version <- vndi_signed_version(&e.envelope.statement)?; }
+        e.envelope <- vndi_envelope_copy(&m.envelope);
+        $if (e.envelope.statement.len() > 0) { e.version <- vndi_signed_version(&e.envelope.statement)?; }
         out.version <- e.version;
         $var: $list[uint8] packed <- vndi_file_pack(&e);
         $if (e.value.kind == value_kind::context_kind) {
@@ -1522,8 +1561,8 @@ $fn: vndi_file_apply(&file_connection c, &mutation m, int64 holder) -> Result[mu
             $if (m.update.kind == vndi_update_replace_all) { m.update.replacement.check()?; e.attributes <- m.update.replacement.copy(); }
         }
         e.version.generation <- e.version.generation + 1;
-        # a signed binding that changes comes with a new statement, which also gives the new version
-        $if (e.value.kind != value_kind::context_kind && m.envelope.statement.len() > 0) {
+        # a signed entry that changes comes with a new statement, which also gives the new version
+        $if (m.envelope.statement.len() > 0) {
             e.envelope <- vndi_envelope_copy(&m.envelope);
             e.version <- vndi_signed_version(&e.envelope.statement)?;
         }
@@ -2954,6 +2993,8 @@ $fn: vndi_registry_write(&mut registry_table t, &registry_caller who, uint64 ope
         $var: provider_entry e <- vndi_broker_read_entry(&mut a)?;
         a.require_finished()?;
         $if (e.value.kind != value_kind::record_kind || !e.name.equals(name)) { $ret Err(vndi_broker_fault()); }
+        # the registry keeps no attributes, so it never accepts a statement that promises some
+        $if (e.attributes.entries.len() > 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
         $if (operation == vndi_broker_op_rebind && vndi_registry_find(t, name).is_some()) {
             version <- vndi_registry_replace(t, who, name, &e.value.record, &e.envelope, now_ns)?;
         } $else {

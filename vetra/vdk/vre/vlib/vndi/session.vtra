@@ -395,7 +395,7 @@ $impl: session_environment {
 
 $struct: trust_row { str mount_identity; str full_name; uint64 sequence; $list[uint8] digest; }
 $struct: quarantine_row { $list[uint8] digest; str full_name; str source; vndi_error reason; uint64 at_unix_ns; }
-$struct: revocation_state { bool loaded; bool valid; uint64 sequence; uint64 issued_at; uint64 valid_until; uint64 read_at_ns; $list[str] signers; $list[$list[uint8]] digests; }
+$struct: revocation_state { bool loaded; bool valid; uint64 sequence; uint64 issued_at; uint64 valid_until; uint64 read_at_ns; $list[str] signers; $list[$list[uint8]] digests; $list[uint8] mark; }
 $struct: cache_row { str key; str name_key; Option[provider_entry] entry <- None; uint64 stored_ns; uint64 expires_ns; uint64 used; uint64 charge; }
 $struct: metric_row { str series; uint64 total; }
 $struct: span_record { str operation; str mount; str scheme; uint64 start_ns; uint64 duration_ns; uint64 code; uint64 depth; $list[uint8] trace_id; }
@@ -427,6 +427,7 @@ $struct: session_state {
     $list[trust_row] trust;
     $list[quarantine_row] quarantine;
     revocation_state revocation;
+    uint64 revocation_epoch;                   # counts the accepted lists that said something new
     $list[cache_row] cache;
     uint64 cache_bytes;
     uint64 cache_clock;
@@ -682,9 +683,11 @@ $fn: vndi_audit_chain_holds(&$list[audit_record] records) -> bool {
 $struct: record_statement {
     str mount_identity;
     str full_name;
+    uint64 kind;
     uint64 schema_number;
     uint64 schema_version;
     $list[uint8] value_digest;
+    $list[uint8] attributes_digest;
     uint64 sequence;
     uint64 issued_at;
     uint64 expires_at;
@@ -693,12 +696,14 @@ $struct: record_statement {
 
 $fn: vndi_statement_bytes(&record_statement s) -> $list[uint8] {
     $var: $list[uint8] body;
-    vndi_pack_text(&mut body, "vndi_record_statement");
+    vndi_pack_text(&mut body, "vndi_binding_statement");
     vndi_pack_text(&mut body, s.mount_identity);
     vndi_pack_text(&mut body, s.full_name);
+    vndi_pack_number(&mut body, s.kind);
     vndi_pack_number(&mut body, s.schema_number);
     vndi_pack_number(&mut body, s.schema_version);
     vndi_pack_blob(&mut body, &s.value_digest);
+    vndi_pack_blob(&mut body, &s.attributes_digest);
     vndi_pack_number(&mut body, s.sequence);
     vndi_pack_number(&mut body, s.issued_at);
     vndi_pack_number(&mut body, s.expires_at);
@@ -713,13 +718,15 @@ $fn: vndi_statement_decode(&$list[uint8] source) -> Result[record_statement, nam
     $var: pack_reader b <- outer.group()?;
     outer.require_finished()?;
     $var: str tag <- b.text(64)?;
-    $if (tag != "vndi_record_statement") { $ret Err(vndi_pack_refuse()); }
+    $if (tag != "vndi_binding_statement") { $ret Err(vndi_pack_refuse()); }
     $var: record_statement s;
     s.mount_identity <- b.text(vndi_limit_name_bytes)?;
     s.full_name <- b.text(vndi_limit_name_bytes)?;
+    s.kind <- b.number()?;
     s.schema_number <- b.number()?;
     s.schema_version <- b.number()?;
     s.value_digest <- b.blob(64)?;
+    s.attributes_digest <- b.blob(64)?;
     s.sequence <- b.number()?;
     s.issued_at <- b.number()?;
     s.expires_at <- b.number()?;
@@ -782,9 +789,11 @@ $fn: vndi_revocation_read(&mut session_state st) -> bool {
             $if (st.revocation.loaded && next.sequence < st.revocation.sequence) { $ret false; }
             $var: $list[uint8] mark <- vndi_digest(&body);
             $match (vndi_trust_accept(st, "", "vndi_revocation_list", next.sequence, &mark)) { Ok(_) => { } Err(_) => { $ret false; } }
+            $if (!st.revocation.loaded || !vndi_bytes_equal(&st.revocation.mark, &mark)) { st.revocation_epoch <- st.revocation_epoch + 1; }
             $var: revocation_state fresh <- next;
             fresh.loaded <- true;
             fresh.valid <- true;
+            fresh.mark <- vndi_bytes_copy(&mark);
             fresh.read_at_ns <- st.environment.clock.monotonic_ns();
             st.revocation <- fresh;
             $ret true;
@@ -817,17 +826,39 @@ $fn: vndi_revocation_decode(&$list[uint8] source) -> Result[revocation_state, na
     $ret Ok(r);
 }
 
+# the list is read again when none is held or the refresh interval of policy has passed
+$fn: vndi_revocation_refresh(&mut session_state st) -> void {
+    $if (st.environment.policy.revocation_file.len() == 0) { $ret; }
+    $var: uint64 now <- st.environment.clock.monotonic_ns();
+    $if (!st.revocation.loaded || now - st.revocation.read_at_ns >= st.environment.policy.revocation_refresh_ns) { vndi_revocation_read(st); }
+}
+
+$fn: vndi_revocation_usable(&session_state st) -> bool {
+    $if (st.environment.policy.revocation_file.len() == 0) { $ret true; }
+    $var: uint64 unix <- st.environment.clock.unix_seconds();
+    $ret st.revocation.loaded && unix <= st.revocation.valid_until && unix <= st.revocation.issued_at + st.environment.policy.revocation_max_age_ns / vndi_ns_per_second;
+}
+
+# changes whenever what a verification would answer about revocation may have changed
+$fn: vndi_revocation_view(&mut session_state st) -> uint64 {
+    $if (st.environment.policy.revocation_file.len() == 0) { $ret 0; }
+    vndi_revocation_refresh(st);
+    $var: uint64 view <- st.revocation_epoch * 2;
+    $if (vndi_revocation_usable(st)) { view <- view + 1; }
+    $ret view;
+}
+
 # QR4: when policy names a list, reads that depend on it fail unless a signed list inside its validity is present
 $fn: vndi_revocation_check(&mut session_state st, str signer_id, &$list[uint8] digest) -> Result[bool, naming_fault] {
     $if (st.environment.policy.revocation_file.len() == 0) { $ret Ok(true); }
-    $var: uint64 now <- st.environment.clock.monotonic_ns();
-    $if (!st.revocation.loaded || now - st.revocation.read_at_ns >= 60000000000) { vndi_revocation_read(st); }
-    $var: uint64 unix <- st.environment.clock.unix_seconds();
-    $if (!st.revocation.loaded || unix > st.revocation.valid_until || unix > st.revocation.issued_at + st.environment.policy.revocation_max_age_ns / vndi_ns_per_second) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_REVOKED)); }
+    vndi_revocation_refresh(st);
+    $if (!vndi_revocation_usable(st)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_REVOKED)); }
     $if (vndi_strings_contain(&st.revocation.signers, signer_id) || vndi_value_position(&st.revocation.digests, digest).is_some()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_REVOKED)); }
     $ret Ok(true);
 }
 
+# the marks of the state file join those already held; for each name the higher sequence wins, and of two statements
+# with one sequence the one in the file, which was there first
 $fn: vndi_trust_load(&mut session_state st) -> Result[bool, naming_fault] {
     $var: str path <- st.environment.policy.trust_state_file;
     $if (path.len() == 0) { $ret Ok(true); }
@@ -839,8 +870,9 @@ $fn: vndi_trust_load(&mut session_state st) -> Result[bool, naming_fault] {
     $var: pack_reader outer <- vndi_pack_open(&content);
     $var: pack_reader rows <- outer.group()?;
     outer.require_finished()?;
+    # rows written by this library keep their order, so the search for a name usually ends at once
+    $var: uint64 expected <- 0;
     $while (!rows.finished()) {
-        $if (st.trust.len() >= vndi_limit_trust_rows) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
         $var: pack_reader one <- rows.group()?;
         $var: trust_row r;
         r.mount_identity <- one.text(vndi_limit_name_bytes)?;
@@ -848,9 +880,45 @@ $fn: vndi_trust_load(&mut session_state st) -> Result[bool, naming_fault] {
         r.sequence <- one.number()?;
         r.digest <- one.blob(64)?;
         one.require_finished()?;
-        st.trust.push(r);
+        $var: Option[uint64] held <- vndi_trust_find(st, r.mount_identity, r.full_name, expected);
+        $match (held) {
+            Some(i) => {
+                $if (r.sequence >= st.trust[i].sequence) { st.trust[i].sequence <- r.sequence; st.trust[i].digest <- vndi_bytes_copy(&r.digest); }
+                expected <- i + 1;
+            }
+            None => {
+                $if (st.trust.len() >= vndi_limit_trust_rows) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+                st.trust.push(r);
+                expected <- st.trust.len();
+            }
+        }
     }
     $ret Ok(true);
+}
+
+$fn: vndi_trust_find(&session_state st, str mount_identity, str full_name, uint64 expected) -> Option[uint64] {
+    $if (expected < st.trust.len() && st.trust[expected].mount_identity == mount_identity && st.trust[expected].full_name == full_name) { $ret Some(expected); }
+    $var: uint64 i <- 0;
+    $while (i < st.trust.len()) {
+        $if (st.trust[i].mount_identity == mount_identity && st.trust[i].full_name == full_name) { $ret Some(i); }
+        i <- i + 1;
+    }
+    $ret None;
+}
+
+# sessions and processes that share a state file take turns: an exclusive advisory lock on a file beside it, asked for
+# without waiting in the kernel and given up after about two seconds. Closing the descriptor releases it.
+$fn: vndi_trust_lock(str path) -> Result[int64, naming_fault] {
+    $var: int64 d <- vndi_open_at(vndi_at_working_directory, path + ".lock", vndi_open_write | vndi_open_create | vndi_open_nofollow | vndi_open_nonblock, 384);
+    $if (d < 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SERVICE_UNAVAILABLE)); }
+    $var: uint64 attempt <- 0;
+    $while (attempt < 400) {
+        $if (vndi_os_call(vndi_os_flock, d, 6, 0, 0, 0) == 0) { $ret Ok(d); }
+        sleep_ns(5000000);
+        attempt <- attempt + 1;
+    }
+    vndi_close_descriptor(d);
+    $ret Err(vndi_fail(vndi_error::ERR_VNDI_SERVICE_UNAVAILABLE));
 }
 
 $fn: vndi_trust_save(&mut session_state st) -> Result[bool, naming_fault] {
@@ -881,6 +949,20 @@ $fn: vndi_trust_save(&mut session_state st) -> Result[bool, naming_fault] {
 # the high water mark per mount and name: a lower sequence is rollback, an equal one with other bytes is equivocation.
 # A full table refuses names it cannot protect.
 $fn: vndi_trust_accept(&mut session_state st, str mount_identity, str full_name, uint64 sequence, &$list[uint8] digest) -> Result[bool, naming_fault] {
+    $var: str path <- st.environment.policy.trust_state_file;
+    $if (path.len() == 0) { $ret vndi_trust_compare(st, mount_identity, full_name, sequence, digest); }
+    $var: int64 held <- vndi_trust_lock(path)?;
+    # what others have accepted since this session last looked counts before this answer
+    $var: Result[bool, naming_fault] verdict <- vndi_trust_load(st);
+    $match (verdict) {
+        Err(_) => { }
+        Ok(_) => { verdict <- vndi_trust_compare(st, mount_identity, full_name, sequence, digest); }
+    }
+    vndi_close_descriptor(held);
+    $ret verdict;
+}
+
+$fn: vndi_trust_compare(&mut session_state st, str mount_identity, str full_name, uint64 sequence, &$list[uint8] digest) -> Result[bool, naming_fault] {
     $var: uint64 i <- 0;
     $while (i < st.trust.len()) {
         $if (st.trust[i].mount_identity == mount_identity && st.trust[i].full_name == full_name) {
@@ -964,9 +1046,12 @@ $fn: vndi_unsigned_origin(&mount_entry m) -> provenance {
     $ret vndi_provenance(vndi_origin_local, "", 0);
 }
 
-# A link redirects a name, so on a mount that needs signatures it is signed like a record: otherwise whoever can write
-# the store could point a trusted name at another validly signed record. The signed bytes are a canonical form of the
-# target under schema number zero, which no record schema can claim.
+# a store that naming itself writes: every entry in it is signed, with its attributes
+$fn: vndi_signed_store(naming_scheme kind) -> bool { $ret kind == naming_scheme::file_scheme || kind == naming_scheme::registry_scheme; }
+
+# A link redirects a name and a context holds attributes and other names, so both are signed like records: otherwise
+# whoever can write the store could redirect a trusted name or plant a context. The signed bytes of the two are their
+# own canonical forms under schema number zero, which no record schema can claim, and the statement names the kind.
 $fn: vndi_link_record(&composite_name target) -> record_value {
     $var: $list[uint8] body;
     vndi_pack_text(&mut body, "vndi_link");
@@ -976,35 +1061,76 @@ $fn: vndi_link_record(&composite_name target) -> record_value {
     $ret r;
 }
 
-# SG1 in its stated order. The record and envelope are the private copy that is later decoded (requirement PI11).
-$fn: vndi_verify_record(&mut session_state st, &mount_entry m, &composite_name name, &record_value record, &signed_envelope envelope, binding_version stored) -> Result[provenance, naming_fault] {
-    $ret vndi_verify_signed(st, m, name, record, envelope, false, Some(stored));
+# the marker names the attributes, so contexts with different attributes are different data to revocation and quarantine
+$fn: vndi_context_record(&$list[uint8] attributes_digest) -> record_value {
+    $var: $list[uint8] body;
+    vndi_pack_text(&mut body, "vndi_context");
+    vndi_pack_blob(&mut body, attributes_digest);
+    $var: record_value r;
+    vndi_pack_struct(&mut r.encoded, &body);
+    $ret r;
 }
 
-# name is the name of the link itself, target the name it points at as the store holds it
-$fn: vndi_verify_link(&mut session_state st, &mount_entry m, &composite_name name, &composite_name target, &signed_envelope envelope, binding_version stored) -> Result[provenance, naming_fault] {
-    $var: record_value r <- vndi_link_record(target);
-    $ret vndi_verify_signed(st, m, name, &r, envelope, true, Some(stored));
+# what a statement about this value signs as its value
+$fn: vndi_subject(&provider_value v, &$list[uint8] attributes_digest) -> record_value {
+    $if (v.kind == value_kind::link_kind) { $ret vndi_link_record(&v.link); }
+    $if (v.kind == value_kind::context_kind) { $ret vndi_context_record(attributes_digest); }
+    $ret vndi_record_copy(&v.record);
 }
 
-# stored is the version the store reports for a binding; a delivery that carries no version has none to compare
-$fn: vndi_verify_signed(&mut session_state st, &mount_entry m, &composite_name name, &record_value record, &signed_envelope envelope, bool is_link, Option[binding_version] stored) -> Result[provenance, naming_fault] {
-    $if (record.encoded.len() > vndi_limit_record_bytes || envelope.statement.len() > 4096) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+# SG1 in its stated order. The data and envelope are the private copy that is later decoded (requirement PI11). A
+# directory server keeps the attributes of its entries itself: only its records carry a statement, and an empty
+# attributes digest is not compared. stored is the version the source reports; a delivery without one has none.
+$fn: vndi_verify_signed(&mut session_state st, &mount_entry m, &composite_name name, value_kind kind, &record_value subject, &signed_envelope envelope, &$list[uint8] attributes_digest, Option[binding_version] stored) -> Result[provenance, naming_fault] {
+    $if (subject.encoded.len() > vndi_limit_record_bytes || envelope.statement.len() > 4096) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
     $if (envelope.statement.len() == 0 || envelope.signature.len() == 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_INTEGRITY_REQUIRED)); }
-    $var: $list[uint8] digest <- vndi_digest(&record.encoded);
+    # a statement of the earlier format covered no attributes: such a store is refused until it is written again
+    $if (vndi_statement_is_earlier(&envelope.statement)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_INTEGRITY_REQUIRED)); }
+    $var: $list[uint8] digest <- vndi_digest(&subject.encoded);
     $if (vndi_quarantined(st, &digest, name.to_text(), m.identity)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_RECORD_QUARANTINED)); }
-    $var: Result[provenance, naming_fault] verdict <- vndi_verify_statement(st, m, name, record, envelope, &digest, is_link, stored);
+    $var: Result[provenance, naming_fault] verdict <- vndi_verify_statement(st, m, name, kind, subject, envelope, &digest, attributes_digest, stored);
     $match (verdict) {
         Ok(p) => { $ret Ok(p); }
         Err(f) => {
             vndi_count(st, "vndi_decode_refusals_total");
-            $if (f.code != vndi_error::ERR_VNDI_RECORD_EXPIRED) { vndi_quarantine_add(st, &digest, name.to_text(), m.identity, f.code); }
+            $if (vndi_refusal_blames_data(st, f.code)) { vndi_quarantine_add(st, &digest, name.to_text(), m.identity, f.code); }
             $ret Err(f);
         }
     }
 }
 
-$fn: vndi_verify_statement(&mut session_state st, &mount_entry m, &composite_name name, &record_value record, &signed_envelope envelope, &$list[uint8] digest, bool is_link, Option[binding_version] stored) -> Result[provenance, naming_fault] {
+# QR7: expiry and the state of the reader itself are no reason to quarantine what was read
+$fn: vndi_refusal_blames_data(&session_state st, vndi_error code) -> bool {
+    $if (code == vndi_error::ERR_VNDI_RECORD_EXPIRED || code == vndi_error::ERR_VNDI_SERVICE_UNAVAILABLE || code == vndi_error::ERR_VNDI_RESOURCE_EXHAUSTED) { $ret false; }
+    $ret !(code == vndi_error::ERR_VNDI_REVOKED && !vndi_revocation_usable(st));
+}
+
+$fn: vndi_statement_is_earlier(&$list[uint8] statement) -> bool {
+    $var: pack_reader outer <- vndi_pack_open(statement);
+    $match (outer.group()) {
+        Err(_) => { $ret false; }
+        Ok(g) => {
+            $var: pack_reader b <- g;
+            $match (b.text(64)) { Err(_) => { $ret false; } Ok(tag) => { $ret tag == "vndi_record_statement"; } }
+        }
+    }
+}
+
+# one entry as a source holds it, on a mount that needs signatures. SS7: only the root of a mount and a context that
+# the registry implies from the names below it are stored nowhere, and neither may carry anything.
+$fn: vndi_verify_entry(&mut session_state st, &mount_entry m, &composite_name name, &provider_entry e) -> Result[provenance, naming_fault] {
+    $var: bool store <- vndi_signed_store(m.url.kind);
+    $if (e.value.kind == value_kind::context_kind) {
+        $if (!store) { $ret Ok(vndi_unsigned_origin(m)); }
+        $if (e.attributes.entries.len() == 0 && e.envelope.statement.len() == 0 && (name.parts.len() == 0 || m.url.kind == naming_scheme::registry_scheme)) { $ret Ok(vndi_unsigned_origin(m)); }
+    }
+    $var: $list[uint8] attributes;
+    $if (store) { attributes <- vndi_attributes_digest(&e.attributes); }
+    $var: record_value subject <- vndi_subject(&e.value, &attributes);
+    $ret vndi_verify_signed(st, m, name, e.value.kind, &subject, &e.envelope, &attributes, Some(e.version));
+}
+
+$fn: vndi_verify_statement(&mut session_state st, &mount_entry m, &composite_name name, value_kind kind, &record_value subject, &signed_envelope envelope, &$list[uint8] digest, &$list[uint8] attributes_digest, Option[binding_version] stored) -> Result[provenance, naming_fault] {
     $var: record_statement s <- vndi_statement_decode(&envelope.statement)?;
     $var: Option[uint64] rule <- None;
     $var: uint64 i <- 0;
@@ -1018,6 +1144,7 @@ $fn: vndi_verify_statement(&mut session_state st, &mount_entry m, &composite_nam
     $var: $list[uint8] k <- key.unwrap();
     $if (!vndi_signature_verifies(&k, &envelope.statement, &envelope.signature) || !vndi_bytes_equal(&s.value_digest, digest)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIGNATURE_INVALID)); }
     $if (s.mount_identity != m.identity || s.full_name != name.to_text()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIGNATURE_INVALID)); }
+    $if (s.kind != kind as uint64 || (attributes_digest.len() > 0 && !vndi_bytes_equal(&s.attributes_digest, attributes_digest))) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIGNATURE_INVALID)); }
     $match (stored) {
         Some(v) => {
             $var: binding_version signed_version <- vndi_signed_version(&envelope.statement)?;
@@ -1030,29 +1157,30 @@ $fn: vndi_verify_statement(&mut session_state st, &mount_entry m, &composite_nam
     vndi_revocation_check(st, s.signer_id, digest)?;
     $var: $list[uint8] key_digest <- vndi_digest(&k);
     vndi_revocation_check(st, s.signer_id, &key_digest)?;
-    vndi_trust_accept(st, m.identity, s.full_name, s.sequence, digest)?;
-    $if (s.schema_number != record.schema_number as uint64 || s.schema_version != record.schema_version as uint64) { $ret Err(vndi_pack_refuse()); }
-    # a record is always checked against a schema, so a signed link can never be read back as a record
-    $if (!is_link) { vndi_record_check(&st.schemas, record)?; }
+    # the mark names the whole statement: two statements with one sequence are equivocation whatever differs
+    $var: $list[uint8] mark <- vndi_digest(&envelope.statement);
+    vndi_trust_accept(st, m.identity, s.full_name, s.sequence, &mark)?;
+    $if (s.schema_number != subject.schema_number as uint64 || s.schema_version != subject.schema_version as uint64) { $ret Err(vndi_pack_refuse()); }
+    # a record is always checked against a schema; a signed link or context can never be read back as a record
+    $if (kind == value_kind::record_kind) { vndi_record_check(&st.schemas, subject)?; }
     $ret Ok(vndi_provenance(vndi_origin_signed, s.signer_id, s.sequence));
 }
 
-# builds the envelope of a write on a mount that needs one
-$fn: vndi_sign_record(&mut session_state st, &mount_entry m, &composite_name name, &record_value record) -> Result[signed_envelope, naming_fault] {
-    $ret vndi_sign_until(st, m, name, record, None);
-}
-
-# expires keeps the end of an earlier statement, so signing a binding again never makes it live longer
-$fn: vndi_sign_until(&mut session_state st, &mount_entry m, &composite_name name, &record_value record, Option[uint64] expires) -> Result[signed_envelope, naming_fault] {
+# builds the envelope of a write on a mount that needs one: the whole new state of the entry. expires keeps the end of
+# an earlier statement, so signing a stored entry again never makes it live longer.
+$fn: vndi_sign_entry(&mut session_state st, &mount_entry m, &composite_name name, &provider_value value, &attribute_set attributes, Option[uint64] expires) -> Result[signed_envelope, naming_fault] {
     $var: signed_envelope out;
     $var: record_signer signer;
     $match (st.environment.signer) { Some(x) => { signer <- x; } None => { $ret Err(vndi_fail(vndi_error::ERR_VNDI_INTEGRITY_REQUIRED)); } }
     $var: record_statement s;
     s.mount_identity <- m.identity;
     s.full_name <- name.to_text();
-    s.schema_number <- record.schema_number as uint64;
-    s.schema_version <- record.schema_version as uint64;
-    s.value_digest <- vndi_digest(&record.encoded);
+    s.attributes_digest <- vndi_attributes_digest(attributes);
+    $var: record_value subject <- vndi_subject(value, &s.attributes_digest);
+    s.kind <- value.kind as uint64;
+    s.schema_number <- subject.schema_number as uint64;
+    s.schema_version <- subject.schema_version as uint64;
+    s.value_digest <- vndi_digest(&subject.encoded);
     s.sequence <- st.environment.clock.unix_ns();
     s.issued_at <- st.environment.clock.unix_seconds();
     s.expires_at <- s.issued_at + vndi_default_record_lifetime_seconds;
@@ -1432,7 +1560,9 @@ $async $fn: vndi_locate(&context c, uint64 mount, &composite_name start, bool fo
             # an unsigned or transplanted link is never followed where records must be signed
             $if (vndi_needs_signature(st.mounts[mount].entry.url.kind)) {
                 $var: composite_name link_name <- current.prefix(a.resolved_components as uint32).unwrap();
-                vndi_verify_link(st, &st.mounts[mount].entry, &link_name, &a.link_target, &a.entry.envelope, a.entry.version)?;
+                $var: provider_entry held <- vndi_entry_copy(&a.entry);
+                held.value <- vndi_value_of_link(&a.link_target);
+                vndi_verify_entry(st, &st.mounts[mount].entry, &link_name, &held)?;
             }
             $var: composite_name rest <- current.suffix(a.resolved_components as uint32).unwrap();
             $var: composite_name next <- vndi_join_names(&a.link_target, &rest)?;
@@ -1448,8 +1578,9 @@ $async $fn: vndi_locate(&context c, uint64 mount, &composite_name start, bool fo
             $var: uint64 ttl <- out.entry.ttl_ns;
             $if (ttl > st.config.cache.ttl_max_ns) { ttl <- st.config.cache.ttl_max_ns; }
             $if (cacheable) { vndi_cache_put(st, key, shown, Some(out.entry), ttl); }
-        } $else $if (kind == naming_scheme::file_scheme) {
-            out.origin <- vndi_provenance(vndi_origin_transport, "file", 0);
+        } $else $if (vndi_signed_store(kind)) {
+            # SS4: what is returned, listed, searched or written into is verified here; nothing of it is cached
+            out.origin <- vndi_verify_entry(st, &st.mounts[mount].entry, &current, &out.entry)?;
         } $else {
             out.origin <- vndi_provenance(vndi_origin_local, "", 0);
         }
@@ -1495,17 +1626,17 @@ $async $fn: vndi_lookup_inner(&context c, &composite_name name, bool follow_term
     out.version <- l.entry.version;
     out.age <- l.age;
     out.origin <- l.origin;
+    # an entry of a signed store was verified where it was found; a directory signs its records only
+    $var: naming_scheme kind <- st.mounts[r.mount].entry.url.kind;
+    $var: bool directory <- vndi_needs_signature(kind) && !vndi_signed_store(kind);
     $if (out.kind == value_kind::record_kind) {
-        $if (vndi_needs_signature(st.mounts[r.mount].entry.url.kind)) {
-            out.origin <- vndi_verify_record(st, &st.mounts[r.mount].entry, &l.provider_name, &l.entry.value.record, &l.entry.envelope, l.entry.version)?;
-        } $else { vndi_record_check(&st.schemas, &l.entry.value.record)?; }
+        $if (directory) { out.origin <- vndi_verify_entry(st, &st.mounts[r.mount].entry, &l.provider_name, &l.entry)?; }
+        $else $if (!vndi_signed_store(kind)) { vndi_record_check(&st.schemas, &l.entry.value.record)?; }
         out.record <- vndi_record_copy(&l.entry.value.record);
     } $else $if (out.kind == value_kind::context_kind) {
         $match (vndi_visible_name(st, r.mount, &l.provider_name)) { Some(v) => { out.child <- Some(vndi_child_context(c, &v)); } None => { } }
     } $else {
-        $if (vndi_needs_signature(st.mounts[r.mount].entry.url.kind)) {
-            out.origin <- vndi_verify_link(st, &st.mounts[r.mount].entry, &l.provider_name, &l.entry.value.link, &l.entry.envelope, l.entry.version)?;
-        }
+        $if (directory) { out.origin <- vndi_verify_entry(st, &st.mounts[r.mount].entry, &l.provider_name, &l.entry)?; }
         out.link <- l.entry.value.link.copy();
     }
     $if (st.config.audit == audit_mode::all) {
@@ -1553,36 +1684,92 @@ $async $fn: vndi_write_site(&context c, &composite_name name, naming_action acti
     $ret Ok(w);
 }
 
-# every attempted write is recorded before it is sent; a full sink blocks writes; no automatic retry after sending
-# On a mount that needs signatures the version of a record or link comes from its statement, so a change that carries no
-# new value signs the stored one again. What is signed is checked first, and the change is made only against the very
-# version that was read. Contexts carry no statement.
-$async $fn: vndi_sign_again(&context c, &write_site w, &mut mutation m, &call_budget budget) -> Result[bool, naming_fault] {
+# On a mount that needs signatures every write carries a statement about the complete new state of the entry (SS1, SS6),
+# and the version of an entry comes from that statement. A write that keeps any stored part verifies the stored entry
+# first and is then made only against the very version that was read. A directory server keeps contexts and attributes
+# itself, so there only records and links are signed.
+$async $fn: vndi_sign_write(&context c, &write_site w, &mut mutation m, &call_budget budget) -> Result[bool, naming_fault] {
     $var: &mut session_state st <- vndi_state(&c.session);
-    $if (!vndi_needs_signature(st.mounts[w.mount].entry.url.kind) || m.envelope.statement.len() > 0) { $ret Ok(false); }
-    $if (m.operation != vndi_mutate_modify && (m.operation != vndi_mutate_rebind || m.record.is_some())) { $ret Ok(false); }
-    $var: Result[provider_answer, naming_fault] got <- $await vndi_read_once(c, w.mount, &w.provider_name, false, budget);
-    $var: provider_answer a;
-    $match (got) {
-        Ok(found) => { a <- found; }
-        Err(f) => { $if (f.code == vndi_error::ERR_VNDI_NAME_NOT_FOUND) { $ret Ok(false); } $ret Err(f); }
+    $var: naming_scheme kind <- st.mounts[w.mount].entry.url.kind;
+    $if (!vndi_needs_signature(kind) || m.envelope.statement.len() > 0) { $ret Ok(false); }
+    $var: bool creates <- m.operation == vndi_mutate_bind || m.operation == vndi_mutate_create_context || m.operation == vndi_mutate_bind_link;
+    $if (!creates && m.operation != vndi_mutate_rebind && m.operation != vndi_mutate_modify) { $ret Ok(false); }
+    $var: bool store <- vndi_signed_store(kind);
+    $var: bool replaces <- m.operation == vndi_mutate_rebind && m.update.kind == vndi_update_replace_all;
+    $var: provider_value value <- vndi_value_of_context();
+    $var: attribute_set attributes;
+    $var: Option[uint64] expires <- None;
+    $var: bool read <- !creates;
+    $if (creates) {
+        $if (m.operation == vndi_mutate_bind_link) { value <- vndi_value_of_link(&m.second); }
+        $if (m.operation == vndi_mutate_bind) { $match (m.record) { Some(r) => { value <- vndi_value_of_record(&r); } None => { } } }
+        $if (store) { $match (m.attributes) { Some(a) => { attributes <- a.copy(); } None => { } } }
     }
-    $if (a.status == vndi_answer_link || a.entry.value.kind == value_kind::context_kind) { $ret Ok(false); }
-    $var: record_value value;
-    $if (a.entry.value.kind == value_kind::link_kind) {
-        value <- vndi_link_record(&a.entry.value.link);
-        vndi_verify_link(st, &st.mounts[w.mount].entry, &w.provider_name, &a.entry.value.link, &a.entry.envelope, a.entry.version)?;
-    } $else {
-        value <- vndi_record_copy(&a.entry.value.record);
-        vndi_verify_record(st, &st.mounts[w.mount].entry, &w.provider_name, &value, &a.entry.envelope, a.entry.version)?;
+    # a record that comes with its whole attribute set keeps nothing
+    $if (m.operation == vndi_mutate_rebind) {
+        $match (m.record) {
+            Some(r) => {
+                $if (replaces || !store) { value <- vndi_value_of_record(&r); read <- false; $if (store) { attributes <- m.update.replacement.copy(); } }
+            }
+            None => { }
+        }
     }
-    m.expect.test(true, a.entry.version)?;
-    m.expect <- expectation::version(a.entry.version);
-    $var: record_statement old <- vndi_statement_decode(&a.entry.envelope.statement)?;
-    m.envelope <- vndi_sign_until(st, &st.mounts[w.mount].entry, &w.provider_name, &value, Some(old.expires_at))?;
+    # the registry keeps no attributes, holds only records and carries no expectation
+    $if (kind == naming_scheme::registry_scheme && !creates) {
+        $if (m.operation != vndi_mutate_rebind || m.record.is_none() || (replaces && m.update.replacement.count() > 0)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
+        $match (m.record) { Some(r) => { value <- vndi_value_of_record(&r); } None => { } }
+        read <- false;
+    }
+    $if (read) {
+        $var: Result[provider_answer, naming_fault] got <- $await vndi_read_once(c, w.mount, &w.provider_name, false, budget);
+        $var: provider_answer a;
+        $var: bool bound <- true;
+        $match (got) {
+            Ok(found) => { a <- found; }
+            Err(f) => {
+                $if (f.code != vndi_error::ERR_VNDI_NAME_NOT_FOUND || m.operation == vndi_mutate_modify) { $ret Err(f); }
+                bound <- false;
+            }
+        }
+        $if (!bound) {
+            m.expect.test(false, vndi_version(0, 0))?;
+            m.expect <- expectation::absent();
+            $match (m.record) { Some(r) => { value <- vndi_value_of_record(&r); } None => { } }
+            $if (replaces) { attributes <- m.update.replacement.copy(); }
+        } $else {
+            $var: provider_entry held <- vndi_entry_copy(&a.entry);
+            $if (a.status == vndi_answer_link) { held.value <- vndi_value_of_link(&a.link_target); }
+            $if (!store && held.value.kind == value_kind::context_kind) { $ret Ok(false); }
+            m.expect.test(true, held.version)?;
+            m.expect <- expectation::version(held.version);
+            # new attributes for a context replace everything its statement says: how a context is renewed
+            $if (store && replaces && m.record.is_none() && held.value.kind == value_kind::context_kind) { attributes <- m.update.replacement.copy(); }
+            $else {
+                vndi_verify_entry(st, &st.mounts[w.mount].entry, &w.provider_name, &held)?;
+                $if (store) { attributes <- held.attributes.copy(); }
+                $match (m.record) {
+                    Some(r) => { value <- vndi_value_of_record(&r); }
+                    None => {
+                        value <- vndi_value_copy(&held.value);
+                        $if (store && replaces) { attributes <- m.update.replacement.copy(); }
+                        $if (store && m.operation == vndi_mutate_modify) { attributes <- vndi_apply_changes(&held.attributes, &m.changes)?; }
+                        # signing what is kept never makes it live longer
+                        $if (held.envelope.statement.len() > 0) {
+                            $var: record_statement old <- vndi_statement_decode(&held.envelope.statement)?;
+                            expires <- Some(old.expires_at);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    $if (!store && value.kind == value_kind::context_kind) { $ret Ok(false); }
+    attributes.check()?;
+    m.envelope <- vndi_sign_entry(st, &st.mounts[w.mount].entry, &w.provider_name, &value, &attributes, expires)?;
     $ret Ok(true);
 }
 
+# every attempted write is recorded before it is sent; a full sink blocks writes; no automatic retry after sending
 $async $fn: vndi_commit(&context c, &write_site w, &mutation given, str operation, &call_budget budget) -> Result[mutation_result, naming_fault] {
     $var: mutation m <- *given;
     $var: &mut session_state st <- vndi_state(&c.session);
@@ -1591,7 +1778,7 @@ $async $fn: vndi_commit(&context c, &write_site w, &mutation given, str operatio
     $var: bool redact <- st.mounts[w.mount].entry.redact_names;
     $if (st.config.audit != audit_mode::off && !vndi_audit(st, &c.session.grant, operation, scheme, authority, &w.provider_name, 0, None, redact)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_RESOURCE_EXHAUSTED)); }
     $await vndi_check_enforced(c, w, &mut m, budget)?;
-    $await vndi_sign_again(c, w, &mut m, budget)?;
+    $await vndi_sign_write(c, w, &mut m, budget)?;
     $var: uint64 started <- budget.clock.monotonic_ns();
     $await vndi_enter(st, w.mount, budget)?;
     $var: Result[mutation_result, naming_fault] r <- Err(vndi_fail(vndi_error::ERR_VNDI_COMMUNICATION_FAILED));
@@ -1620,12 +1807,11 @@ $async $fn: vndi_commit(&context c, &write_site w, &mutation given, str operatio
     }
 }
 
-# schema check and, where the mount needs it, the signature of a record to be written
-$fn: vndi_prepare_record(&context c, &write_site w, &record_value record, &mut mutation m) -> Result[bool, naming_fault] {
+# schema check of a record to be written; it is signed when the write is committed
+$fn: vndi_prepare_record(&context c, &record_value record, &mut mutation m) -> Result[bool, naming_fault] {
     $var: &mut session_state st <- vndi_state(&c.session);
     vndi_record_check(&st.schemas, record)?;
     m.record <- Some(vndi_record_copy(record));
-    $if (vndi_needs_signature(st.mounts[w.mount].entry.url.kind)) { m.envelope <- vndi_sign_record(st, &st.mounts[w.mount].entry, &w.provider_name, record)?; }
     $ret Ok(true);
 }
 
@@ -1633,7 +1819,7 @@ $async $fn: vndi_bind(&context c, &composite_name name, &record_value record, &o
     $var: call_budget budget <- vndi_budget(c, opt)?;
     $var: write_site w <- $await vndi_write_site(c, name, naming_action::bind_action, "bind", &budget)?;
     $var: mutation m <- mutation::of(vndi_mutate_bind, &w.provider_name);
-    vndi_prepare_record(c, &w, record, &mut m)?;
+    vndi_prepare_record(c, record, &mut m)?;
     $var: mutation_result r <- $await vndi_commit(c, &w, &m, "bind", &budget)?;
     $ret Ok(r.version);
 }
@@ -1648,7 +1834,7 @@ $async $fn: vndi_rebind(&context c, &composite_name name, &record_value record, 
     $var: write_site w <- $await vndi_write_site(c, name, naming_action::bind_action, "rebind", &budget)?;
     $var: mutation m <- mutation::of(vndi_mutate_rebind, &w.provider_name);
     m.expect <- *expect;
-    vndi_prepare_record(c, &w, record, &mut m)?;
+    vndi_prepare_record(c, record, &mut m)?;
     $var: mutation_result r <- $await vndi_commit(c, &w, &m, "rebind", &budget)?;
     $ret Ok(r.version);
 }
@@ -1712,10 +1898,6 @@ $async $fn: vndi_bind_link(&context c, &composite_name name, &composite_name tar
     vndi_authorize(c, r.mount, &r.provider_name, naming_action::lookup_action, "bind_link")?;
     $var: mutation m <- mutation::of(vndi_mutate_bind_link, &w.provider_name);
     m.second <- r.provider_name.copy();
-    $if (vndi_needs_signature(st.mounts[w.mount].entry.url.kind)) {
-        $var: record_value signed_target <- vndi_link_record(&r.provider_name);
-        m.envelope <- vndi_sign_record(st, &st.mounts[w.mount].entry, &w.provider_name, &signed_target)?;
-    }
     $var: mutation_result done <- $await vndi_commit(c, &w, &m, "bind_link", &budget)?;
     $ret Ok(done.version);
 }
@@ -1827,19 +2009,12 @@ $async $fn: vndi_list_bindings(&context c, &composite_name name, &page_request p
             row.binding.link <- p.entries[i].value.link.copy();
             row.binding.origin <- vndi_unsigned_origin(&st.mounts[r.mount].entry);
             $var: bool shown <- true;
-            $if (p.entries[i].value.kind == value_kind::record_kind && vndi_needs_signature(st.mounts[r.mount].entry.url.kind)) {
+            $var: naming_scheme kind <- st.mounts[r.mount].entry.url.kind;
+            $if (vndi_signed_store(kind) || (vndi_needs_signature(kind) && p.entries[i].value.kind != value_kind::context_kind)) {
                 $var: composite_name child <- target.copy();
                 child.parts.push(leaf);
                 # data that fails its checks is never returned; the page says that it is partial
-                $match (vndi_verify_record(st, &st.mounts[r.mount].entry, &child, &p.entries[i].value.record, &p.entries[i].envelope, p.entries[i].version)) {
-                    Ok(origin) => { row.binding.origin <- origin; }
-                    Err(f) => { shown <- false; out.state <- completeness::partial; out.cause <- Some(f); }
-                }
-            }
-            $if (p.entries[i].value.kind == value_kind::link_kind && vndi_needs_signature(st.mounts[r.mount].entry.url.kind)) {
-                $var: composite_name holder <- target.copy();
-                holder.parts.push(leaf);
-                $match (vndi_verify_link(st, &st.mounts[r.mount].entry, &holder, &p.entries[i].value.link, &p.entries[i].envelope, p.entries[i].version)) {
+                $match (vndi_verify_entry(st, &st.mounts[r.mount].entry, &child, &p.entries[i])) {
                     Ok(origin) => { row.binding.origin <- origin; }
                     Err(f) => { shown <- false; out.state <- completeness::partial; out.cause <- Some(f); }
                 }
@@ -1951,8 +2126,9 @@ $async $fn: vndi_bind_entry(&context c, &composite_name name, Option[record_valu
     $var: call_budget budget <- vndi_budget(c, opt)?;
     $var: write_site w <- $await vndi_write_site(c, name, naming_action::bind_action, "bind_entry", &budget)?;
     $var: mutation m <- mutation::of(vndi_mutate_bind, &w.provider_name);
-    $match (record) { Some(v) => { vndi_prepare_record(c, &w, &v, &mut m)?; } None => { } }
-    m.attributes <- Some(attributes.copy());
+    $match (record) { Some(v) => { vndi_prepare_record(c, &v, &mut m)?; } None => { } }
+    # an empty set is no set: the registry refuses attributes
+    $if (attributes.count() > 0) { m.attributes <- Some(attributes.copy()); }
     $var: mutation_result r <- $await vndi_commit(c, &w, &m, "bind_entry", &budget)?;
     $ret Ok(r.version);
 }
@@ -1962,7 +2138,7 @@ $async $fn: vndi_rebind_entry(&context c, &composite_name name, Option[record_va
     $var: write_site w <- $await vndi_write_site(c, name, naming_action::bind_action, "rebind_entry", &budget)?;
     $var: mutation m <- mutation::of(vndi_mutate_rebind, &w.provider_name);
     m.expect <- *expect;
-    $match (record) { Some(v) => { vndi_prepare_record(c, &w, &v, &mut m)?; } None => { } }
+    $match (record) { Some(v) => { vndi_prepare_record(c, &v, &mut m)?; } None => { } }
     m.update <- *attributes;
     $var: mutation_result r <- $await vndi_commit(c, &w, &m, "rebind_entry", &budget)?;
     $ret Ok(r.version);
@@ -1987,13 +2163,25 @@ $async $fn: vndi_run_search(&context c, &composite_name base, &search_request re
     $while (n < request.query.nodes.len()) { mark <- mark + "|" + vndi_hex(&request.query.nodes[n].content); n <- n + 1; }
     $var: $list[uint8] after <- vndi_cursor_open(st, mark, &request.controls.page)?;
     $await vndi_enter(st, r.mount, &budget)?;
+    # SS5: a signed store is not trusted to filter. It is asked for everything in scope, and the filter of the caller is
+    # applied here to attributes that were verified.
+    $var: bool store <- vndi_signed_store(st.mounts[r.mount].entry.url.kind);
+    $var: search_request asked <- *request;
+    $if (store) {
+        request.query.check()?;
+        $var: attribute_set everything;
+        asked.matching <- true;
+        asked.wanted <- everything;
+    }
     $var: Result[provider_page, naming_fault] got <- Err(vndi_fail(vndi_error::ERR_VNDI_COMMUNICATION_FAILED));
     $match (vndi_mount_connection(st, r.mount)) {
-        Ok(connection) => { got <- $await vndi_provider_search(&connection, &target, request, &after, &budget); }
+        Ok(connection) => { got <- $await vndi_provider_search(&connection, &target, &asked, &after, &budget); }
         Err(f) => { got <- Err(f); }
     }
     vndi_leave(st, r.mount, 0);
     $var: provider_page p <- got?;
+    $var: uint64 steps <- budget.step_limit;
+    $var: directory_schema no_rules;
     $var: search_page out;
     out.state <- p.state;
     out.cause <- p.cause;
@@ -2018,15 +2206,19 @@ $async $fn: vndi_run_search(&context c, &composite_name base, &search_request re
             $var: bool secret <- c.session.grant.permits(naming_action::read_secret_action, &t);
             e.attributes <- vndi_select_attributes(&p.entries[i].attributes, &request.controls.pick, &operational, secret);
             $var: bool keep <- true;
-            # a signed record is checked whether or not its value was asked for, so its version is not taken on trust
-            $if (p.entries[i].value.kind == value_kind::record_kind) {
-                $if (vndi_needs_signature(st.mounts[r.mount].entry.url.kind)) {
-                    $match (vndi_verify_record(st, &st.mounts[r.mount].entry, &entry_name, &p.entries[i].value.record, &p.entries[i].envelope, p.entries[i].version)) {
-                        Ok(origin) => { e.origin <- origin; $if (request.controls.with_value) { e.record <- Some(vndi_record_copy(&p.entries[i].value.record)); } }
-                        Err(f) => { keep <- false; out.state <- completeness::partial; out.cause <- Some(f); }
-                    }
-                } $else $if (request.controls.with_value) { e.record <- Some(vndi_record_copy(&p.entries[i].value.record)); }
+            # a signed entry is checked whether or not anything of it was asked for, so its version is not taken on trust
+            $var: naming_scheme kind <- st.mounts[r.mount].entry.url.kind;
+            $if (store || (vndi_needs_signature(kind) && p.entries[i].value.kind == value_kind::record_kind)) {
+                $match (vndi_verify_entry(st, &st.mounts[r.mount].entry, &entry_name, &p.entries[i])) {
+                    Ok(origin) => { e.origin <- origin; }
+                    Err(f) => { keep <- false; out.state <- completeness::partial; out.cause <- Some(f); }
+                }
             }
+            $if (keep && store) {
+                $if (request.matching) { keep <- vndi_matches_wanted(&p.entries[i].attributes, &request.wanted); }
+                $else { keep <- vndi_filter_matches(&request.query, &p.entries[i].attributes, &no_rules, &mut steps)?; }
+            }
+            $if (keep && request.controls.with_value && p.entries[i].value.kind == value_kind::record_kind) { e.record <- Some(vndi_record_copy(&p.entries[i].value.record)); }
             $if (keep) { out.entries.push(e); }
         }
         i <- i + 1;
@@ -2113,6 +2305,7 @@ $struct: watch {
     bool polled;
     $list[poll_row] seen;
     uint64 scanned_ns;
+    uint64 view;                               # the revocation view the held verdicts were reached under
 }
 
 $fn: vndi_watch_relative(&watch w, &composite_name provider_name) -> Option[composite_name] {
@@ -2224,6 +2417,11 @@ $async $fn: vndi_watch_next(&mut watch w, &operation_options opt) -> Result[nami
         $match (vndi_session_alive(&w.origin.session)) { Ok(_) => { } Err(_) => { $ret Ok(vndi_closed_event(w, vndi_error::ERR_VNDI_SESSION_CLOSED)); } }
         $if (w.stop.is_cancelled()) { $ret Ok(vndi_closed_event(w, vndi_error::ERR_VNDI_CANCELLED)); }
         $match (opt.cancel) { Some(t) => { $if (t.is_cancelled()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_CANCELLED)); } } None => { } }
+        # QR6: nothing more is delivered under a verdict that the revocation list may have overturned
+        $if (w.polled) {
+            $var: uint64 view <- vndi_revocation_view(st);
+            $if (view != w.view) { vndi_watch_recheck(w, view); }
+        }
         $if (w.pending_at < w.pending.len()) {
             $var: naming_event e <- w.pending[w.pending_at];
             w.pending_at <- w.pending_at + 1;
@@ -3140,6 +3338,8 @@ $async $fn: vndi_check_enforced(&context c, &write_site w, &mut mutation m, &cal
     }
     $if (m.operation == vndi_mutate_modify) {
         $var: provider_answer a <- $await vndi_read_once(c, w.mount, &w.provider_name, false, budget)?;
+        # stored attributes that are not what was signed decide nothing, not even whether a change fits the schema
+        $if (vndi_signed_store(st.mounts[w.mount].entry.url.kind)) { vndi_verify_entry(st, &st.mounts[w.mount].entry, &w.provider_name, &a.entry)?; }
         $var: attribute_set next <- vndi_apply_changes(&a.entry.attributes, &m.changes)?;
         rules.validate_entry(&next)?;
         $if (m.expect.kind == vndi_expect_version) { m.expect.test(true, a.entry.version)?; }
@@ -3158,7 +3358,62 @@ $async $fn: vndi_check_enforced(&context c, &write_site w, &mut mutation m, &cal
 
 $const: uint64 vndi_watch_poll_ns <- 200000000;
 
-$struct: poll_row { composite_name name; provider_entry entry; }
+# one entry a polled watch holds: what was read, its packed form for comparison, and the verdict reached about it.
+# A refused entry keeps the cause; its content decides nothing and is never delivered.
+$struct: poll_row { composite_name name; provider_entry entry; $list[uint8] image; Option[naming_fault] refusal <- None; provenance origin; uint64 expires; }
+
+$fn: vndi_row_code(&poll_row r) -> uint64 {
+    $match (r.refusal) { Some(f) => { $ret f.code as uint64; } None => { $ret 0; } }
+}
+
+$fn: vndi_row_of(&composite_name name, &provider_entry e) -> poll_row {
+    $var: poll_row r;
+    r.name <- name.copy();
+    r.entry <- vndi_entry_copy(e);
+    r.image <- vndi_file_pack(e);
+    $ret r;
+}
+
+$fn: vndi_row_copy(&poll_row s) -> poll_row {
+    $var: poll_row r <- vndi_row_of(&s.name, &s.entry);
+    r.refusal <- s.refusal;
+    r.origin <- s.origin;
+    r.expires <- s.expires;
+    $ret r;
+}
+
+$fn: vndi_row_verify(&mut session_state st, uint64 mount, &mut poll_row r) -> void {
+    r.expires <- 0;
+    $var: Option[naming_fault] clear <- None;
+    r.refusal <- clear;
+    $match (vndi_verify_entry(st, &st.mounts[mount].entry, &r.name, &r.entry)) {
+        Ok(p) => {
+            r.origin <- p;
+            $if (r.entry.envelope.statement.len() > 0) {
+                $match (vndi_statement_decode(&r.entry.envelope.statement)) { Ok(s) => { r.expires <- s.expires_at; } Err(_) => { } }
+            }
+        }
+        Err(f) => { r.refusal <- Some(f); r.origin <- vndi_unsigned_origin(&st.mounts[mount].entry); }
+    }
+}
+
+# an entry that did not change keeps its verdict while neither the revocation view nor its end of life moved
+$fn: vndi_row_judge(&mut watch w, &mut poll_row r) -> void {
+    $var: &mut session_state st <- vndi_state(&w.origin.session);
+    $var: bool same_view <- vndi_revocation_view(st) == w.view;
+    $match (vndi_poll_find(&w.seen, &r.name)) {
+        Some(k) => {
+            $if (same_view && vndi_bytes_equal(&w.seen[k].image, &r.image) && (w.seen[k].expires == 0 || st.environment.clock.unix_seconds() < w.seen[k].expires)) {
+                r.refusal <- w.seen[k].refusal;
+                r.origin <- w.seen[k].origin;
+                r.expires <- w.seen[k].expires;
+                $ret;
+            }
+        }
+        None => { }
+    }
+    vndi_row_verify(st, w.mount, r);
+}
 
 $fn: vndi_watch_matches(&watch w, &Option[provider_entry] after, &Option[provider_entry] before) -> bool {
     $match (w.request.matching) {
@@ -3173,17 +3428,31 @@ $fn: vndi_watch_matches(&watch w, &Option[provider_entry] after, &Option[provide
     }
 }
 
-$async $fn: vndi_watch_scan(&watch w, &call_budget budget) -> Result[$list[poll_row], naming_fault] {
+$async $fn: vndi_watch_scan(&mut watch w, &call_budget budget) -> Result[$list[poll_row], naming_fault] {
     $var: &mut session_state st <- vndi_state(&w.origin.session);
     $var: $list[poll_row] out;
     $var: provider_connection x <- vndi_mount_connection(st, w.mount)?;
     $if (w.request.scope == watch_scope::object) {
         $var: Result[provider_answer, naming_fault] got <- $await vndi_provider_lookup(&x, &w.target, false, budget);
         $match (got) {
-            Ok(a) => { $var: poll_row r; r.name <- w.target.copy(); r.entry <- vndi_entry_copy(&a.entry); out.push(r); }
+            Ok(a) => {
+                $var: provider_entry held <- vndi_entry_copy(&a.entry);
+                $if (a.status == vndi_answer_link) { held.value <- vndi_value_of_link(&a.link_target); }
+                $var: poll_row r <- vndi_row_of(&w.target, &held);
+                vndi_row_judge(w, &mut r);
+                out.push(r);
+            }
             Err(f) => { $if (f.code != vndi_error::ERR_VNDI_NAME_NOT_FOUND) { $ret Err(f); } }
         }
         $ret Ok(out);
+    }
+    # SS4: the context whose bindings are watched is verified like one that is listed
+    $if (w.target.parts.len() > 0) {
+        $var: Result[provider_answer, naming_fault] got <- $await vndi_provider_lookup(&x, &w.target, false, budget);
+        $match (got) {
+            Ok(a) => { vndi_verify_entry(st, &st.mounts[w.mount].entry, &w.target, &a.entry)?; }
+            Err(f) => { $if (f.code == vndi_error::ERR_VNDI_NAME_NOT_FOUND) { $ret Ok(out); } $ret Err(f); }
+        }
     }
     $var: $list[uint8] after;
     $while (true) {
@@ -3196,10 +3465,10 @@ $async $fn: vndi_watch_scan(&watch w, &call_budget budget) -> Result[$list[poll_
         $var: uint64 i <- 0;
         $while (i < p.entries.len()) {
             $if (out.len() >= st.config.limits.count_limit as uint64) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
-            $var: poll_row r;
-            r.name <- w.target.copy();
-            r.name.parts.push(p.entries[i].name.parts[0]);
-            r.entry <- vndi_entry_copy(&p.entries[i]);
+            $var: composite_name child <- w.target.copy();
+            child.parts.push(p.entries[i].name.parts[0]);
+            $var: poll_row r <- vndi_row_of(&child, &p.entries[i]);
+            vndi_row_judge(w, &mut r);
             out.push(r);
             i <- i + 1;
         }
@@ -3209,35 +3478,113 @@ $async $fn: vndi_watch_scan(&watch w, &call_budget budget) -> Result[$list[poll_
     $ret Ok(out);
 }
 
-# values of a polled provider are verified like any read before they ride on an event
-$fn: vndi_polled_snapshot(&mut watch w, &composite_name provider_name, &composite_name relative, &provider_entry e) -> binding_snapshot {
-    $var: binding_snapshot s <- vndi_snapshot(w, relative, e);
-    $var: &mut session_state st <- vndi_state(&w.origin.session);
-    s.origin <- vndi_unsigned_origin(&st.mounts[w.mount].entry);
-    $match (s.record) {
-        Some(v) => {
-            $match (vndi_verify_record(st, &st.mounts[w.mount].entry, provider_name, &v, &e.envelope, e.version)) {
-                Ok(origin) => { s.origin <- origin; }
-                Err(_) => { s.record <- None; }
-            }
-        }
-        None => { }
-    }
+# what is left of a snapshot whose content may not be handed out: the name, the kind and the version
+$fn: vndi_withheld(&mut binding_snapshot s) -> void {
+    $var: Option[record_value] no_record <- None;
+    $var: Option[attribute_set] no_attributes <- None;
+    s.record <- no_record;
+    s.attributes <- no_attributes;
+    s.origin <- vndi_provenance(vndi_origin_unauthenticated, "", 0);
+}
+
+# the content of an event is that of entries as they were verified, never of what the store merely says
+$fn: vndi_polled_snapshot(&watch w, &composite_name relative, &poll_row r) -> binding_snapshot {
+    $var: binding_snapshot s <- vndi_snapshot(w, relative, &r.entry);
+    s.origin <- r.origin;
+    $if (r.refusal.is_some()) { vndi_withheld(&mut s); }
     $ret s;
 }
 
-$fn: vndi_polled_event(&mut watch w, event_kind kind, &composite_name provider_name, Option[provider_entry] before, Option[provider_entry] after) -> void {
-    $if (!w.request.wants(kind) || !vndi_watch_matches(w, &after, &before)) { $ret; }
-    $match (vndi_watch_relative(w, provider_name)) {
+# SS5: the filter sees verified attributes only. A refused entry is reported whatever the filter says, without content.
+$fn: vndi_polled_event(&mut watch w, event_kind kind, Option[poll_row] before, Option[poll_row] after) -> void {
+    $if (!w.request.wants(kind)) { $ret; }
+    $var: composite_name name;
+    $var: Option[naming_fault] cause <- None;
+    $var: Option[provider_entry] old_entry <- None;
+    $var: Option[provider_entry] new_entry <- None;
+    $match (before) { Some(b) => { name <- b.name.copy(); cause <- b.refusal; old_entry <- Some(vndi_entry_copy(&b.entry)); } None => { } }
+    $match (after) { Some(a) => { name <- a.name.copy(); cause <- a.refusal; new_entry <- Some(vndi_entry_copy(&a.entry)); } None => { } }
+    $if (cause.is_none() && !vndi_watch_matches(w, &new_entry, &old_entry)) { $ret; }
+    $match (vndi_watch_relative(w, &name)) {
         Some(relative) => {
             $var: naming_event e;
             e.kind <- kind;
-            $match (after) { Some(a) => { e.after <- Some(vndi_polled_snapshot(w, provider_name, &relative, &a)); } None => { } }
-            $match (before) { Some(b) => { e.before <- Some(vndi_polled_snapshot(w, provider_name, &relative, &b)); } None => { } }
+            $match (after) { Some(a) => { e.after <- Some(vndi_polled_snapshot(w, &relative, &a)); } None => { } }
+            $match (before) { Some(b) => { e.before <- Some(vndi_polled_snapshot(w, &relative, &b)); } None => { } }
+            e.cause <- cause;
             w.pending.push(e);
         }
         None => { }
     }
+}
+
+# more events than the queue holds are replaced by one that says so
+$fn: vndi_watch_bound(&mut watch w) -> void {
+    $var: &mut session_state st <- vndi_state(&w.origin.session);
+    $var: uint32 limit <- w.request.queue;
+    $if (limit == 0) { limit <- st.config.watch_queue; }
+    $if (w.pending.len() - w.pending_at <= limit as uint64) { $ret; }
+    $var: $list[naming_event] one;
+    $var: naming_event e;
+    e.kind <- event_kind::lost;
+    e.cause <- Some(vndi_fail(vndi_error::ERR_VNDI_WATCH_LOST));
+    one.push(e);
+    w.pending <- one;
+    w.pending_at <- 0;
+    vndi_count(st, "vndi_watch_lost_total");
+}
+
+# QR6: everything held is checked again. An event not yet delivered keeps content only for an entry that is still
+# accepted; earlier states cannot be checked again and are withheld. Entries whose verdict changed are reported.
+$fn: vndi_watch_recheck(&mut watch w, uint64 view) -> void {
+    $var: &mut session_state st <- vndi_state(&w.origin.session);
+    w.view <- view;
+    $var: $list[poll_row] again;
+    $var: uint64 i <- 0;
+    $while (i < w.seen.len()) {
+        $var: poll_row r <- vndi_row_copy(&w.seen[i]);
+        vndi_row_verify(st, w.mount, &mut r);
+        again.push(r);
+        i <- i + 1;
+    }
+    $var: $list[naming_event] kept;
+    i <- w.pending_at;
+    $while (i < w.pending.len()) {
+        $var: naming_event e <- w.pending[i];
+        $match (e.before) { Some(b) => { $var: binding_snapshot s <- b; vndi_withheld(&mut s); e.before <- Some(s); } None => { } }
+        $match (e.after) {
+            Some(a) => {
+                $var: binding_snapshot s <- a;
+                $var: bool held <- false;
+                $var: uint64 k <- 0;
+                $while (k < again.len()) {
+                    $match (vndi_watch_relative(w, &again[k].name)) {
+                        Some(relative) => {
+                            $if (relative.equals(&s.name) && vndi_version_equal(again[k].entry.version, s.version)) {
+                                $if (again[k].refusal.is_none()) { held <- true; } $else { e.cause <- again[k].refusal; }
+                            }
+                        }
+                        None => { }
+                    }
+                    k <- k + 1;
+                }
+                $if (!held) { vndi_withheld(&mut s); }
+                e.after <- Some(s);
+            }
+            None => { }
+        }
+        kept.push(e);
+        i <- i + 1;
+    }
+    w.pending <- kept;
+    w.pending_at <- 0;
+    i <- 0;
+    $while (i < again.len()) {
+        $if (vndi_row_code(&again[i]) != vndi_row_code(&w.seen[i])) { vndi_polled_event(w, event_kind::changed, None, Some(vndi_row_copy(&again[i]))); }
+        i <- i + 1;
+    }
+    w.seen <- again;
+    vndi_watch_bound(w);
 }
 
 $fn: vndi_poll_find(&$list[poll_row] rows, &composite_name name) -> Option[uint64] {
@@ -3257,11 +3604,12 @@ $async $fn: vndi_watch_polled(&context c, uint64 mount, &composite_name target, 
     w.request <- *request;
     w.stop <- cancel_token::new();
     w.polled <- true;
-    w.seen <- $await vndi_watch_scan(&w, budget)?;
+    w.view <- vndi_revocation_view(st);
+    w.seen <- $await vndi_watch_scan(&mut w, budget)?;
     w.scanned_ns <- st.environment.clock.monotonic_ns();
     $if (request.start == watch_start::snapshot_then_changes) {
         $var: uint64 i <- 0;
-        $while (i < w.seen.len()) { vndi_polled_event(&mut w, event_kind::added, &w.seen[i].name, None, Some(vndi_entry_copy(&w.seen[i].entry))); i <- i + 1; }
+        $while (i < w.seen.len()) { vndi_polled_event(&mut w, event_kind::added, None, Some(vndi_row_copy(&w.seen[i]))); i <- i + 1; }
     }
     st.watches <- st.watches + 1;
     $ret Ok(w);
@@ -3280,29 +3628,21 @@ $async $fn: vndi_watch_poll(&mut watch w, &operation_options opt) -> Result[bool
     $while (i < now.len()) {
         $match (vndi_poll_find(&w.seen, &now[i].name)) {
             Some(k) => {
-                $if (!vndi_version_equal(w.seen[k].entry.version, now[i].entry.version)) { vndi_polled_event(w, event_kind::changed, &now[i].name, Some(vndi_entry_copy(&w.seen[k].entry)), Some(vndi_entry_copy(&now[i].entry))); }
+                # the whole stored form is compared: a version alone says nothing about data that was altered under it
+                $if (!vndi_bytes_equal(&w.seen[k].image, &now[i].image) || vndi_row_code(&w.seen[k]) != vndi_row_code(&now[i])) { vndi_polled_event(w, event_kind::changed, Some(vndi_row_copy(&w.seen[k])), Some(vndi_row_copy(&now[i]))); }
             }
-            None => { vndi_polled_event(w, event_kind::added, &now[i].name, None, Some(vndi_entry_copy(&now[i].entry))); }
+            None => { vndi_polled_event(w, event_kind::added, None, Some(vndi_row_copy(&now[i]))); }
         }
         i <- i + 1;
     }
     i <- 0;
     $while (i < w.seen.len()) {
-        $if (vndi_poll_find(&now, &w.seen[i].name).is_none()) { vndi_polled_event(w, event_kind::removed, &w.seen[i].name, Some(vndi_entry_copy(&w.seen[i].entry)), None); }
+        # what is gone is reported with the verdict reached while it was there
+        $if (vndi_poll_find(&now, &w.seen[i].name).is_none()) { vndi_polled_event(w, event_kind::removed, Some(vndi_row_copy(&w.seen[i])), None); }
         i <- i + 1;
     }
     w.seen <- now;
-    $var: uint32 limit <- w.request.queue;
-    $if (limit == 0) { limit <- st.config.watch_queue; }
-    $if (w.pending.len() > limit as uint64) {
-        $var: $list[naming_event] one;
-        $var: naming_event e;
-        e.kind <- event_kind::lost;
-        e.cause <- Some(vndi_fail(vndi_error::ERR_VNDI_WATCH_LOST));
-        one.push(e);
-        w.pending <- one;
-        vndi_count(st, "vndi_watch_lost_total");
-    }
+    vndi_watch_bound(w);
     $ret Ok(true);
 }
 
@@ -3370,7 +3710,8 @@ $async $fn: vndi_extended(&context c, &extended_request request, &operation_opti
 # entries are quarantined and counted, never returned; the resume token stays opaque bounded bytes
 # ----------------------------------------------------------------------------
 
-$struct: sync_entry { composite_name name; record_value record; signed_envelope envelope; }
+# a delivery brings the attributes its statement covers; it carries no version
+$struct: sync_entry { composite_name name; record_value record; signed_envelope envelope; attribute_set attributes; }
 $struct: sync_result { $list[sync_entry] accepted; $list[provenance] origins; uint64 refused; $list[uint8] resume; }
 
 $fn: vndi_sync_ingest(&context c, &$list[sync_entry] batch, &$list[uint8] resume) -> Result[sync_result, naming_fault] {
@@ -3386,7 +3727,9 @@ $fn: vndi_sync_ingest(&context c, &$list[sync_entry] batch, &$list[uint8] resume
         $if (!r.synthetic) {
             $var: naming_target t <- vndi_target_of(st, r.mount, &r.provider_name);
             $if (c.session.grant.permits(naming_action::watch_action, &t)) {
-                $match (vndi_verify_signed(st, &st.mounts[r.mount].entry, &r.provider_name, &batch[i].record, &batch[i].envelope, false, None)) {
+                $var: $list[uint8] attributes;
+                $if (st.mounts[r.mount].entry.url.kind != naming_scheme::ldap_scheme) { attributes <- vndi_attributes_digest(&batch[i].attributes); }
+                $match (vndi_verify_signed(st, &st.mounts[r.mount].entry, &r.provider_name, value_kind::record_kind, &batch[i].record, &batch[i].envelope, &attributes, None)) {
                     Ok(origin) => { out.accepted.push(batch[i]); out.origins.push(origin); taken <- true; }
                     Err(_) => { }
                 }

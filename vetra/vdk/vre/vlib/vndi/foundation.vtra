@@ -2636,6 +2636,7 @@ $struct: naming_policy {
     $list[str] deny;
     str revocation_file;
     uint64 revocation_max_age_ns;
+    uint64 revocation_refresh_ns;
     str trust_state_file;
 }
 
@@ -2744,7 +2745,12 @@ $fn: vndi_yaml_required_string(&yaml_document d, uint64 node, str key) -> Result
 
 $impl: naming_policy {
     # the empty policy permits memory and local and nothing else
-    $fn: deny_all() -> naming_policy { $var: naming_policy p; p.revocation_max_age_ns <- 86400 * vndi_ns_per_second; $ret p; }
+    $fn: deny_all() -> naming_policy {
+        $var: naming_policy p;
+        p.revocation_max_age_ns <- 86400 * vndi_ns_per_second;
+        p.revocation_refresh_ns <- 60 * vndi_ns_per_second;
+        $ret p;
+    }
     $fn: from_text(&$list[uint8] source) -> Result[naming_policy, naming_fault] {
         $var: yaml_document d <- vndi_yaml_parse(source)?;
         $var: uint64 top <- d.root;
@@ -2813,7 +2819,16 @@ $impl: naming_policy {
         }
         $match (vndi_yaml_member(&d, top, "revocation")) {
             Some(n) => {
-                vndi_yaml_closed(&d, n, "file max_age")?;
+                vndi_yaml_closed(&d, n, "file max_age refresh")?;
+                $match (vndi_yaml_member(&d, n, "refresh")) {
+                    Some(a) => {
+                        $match (vndi_parse_duration_ns(vndi_yaml_string(&d, a)?)) {
+                            Some(v) => { p.revocation_refresh_ns <- v; }
+                            None => { $ret Err(vndi_yaml_refuse(d.nodes[a].line)); }
+                        }
+                    }
+                    None => { }
+                }
                 p.revocation_file <- vndi_yaml_required_string(&d, n, "file")?;
                 $match (vndi_yaml_member(&d, n, "max_age")) {
                     Some(a) => {

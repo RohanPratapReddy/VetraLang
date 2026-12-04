@@ -168,7 +168,7 @@
 | VNDI-R151 | [`21`](21-execution-and-ingestion-security.md) section 6.4, SS7 | security MUST | only the mount root and registry implied contexts are unsigned, and neither carries attributes | `trust/signature` | DESIGN | `security/planted_context_refused` | |
 | VNDI-R152 | [`21`](21-execution-and-ingestion-security.md) section 6.4, SS8 | security MUST | synchronized deliveries carry their attributes and pass the checks of a read | `ingest` | DESIGN | `security/altered_attributes_refused` | |
 | VNDI-R153 | [`21`](21-execution-and-ingestion-security.md) section 6.3, QR5 | security MUST | data of a signed store is not cached | `trust/quarantine` | DESIGN | `security/revocation_reaches_watches` | |
-| VNDI-R154 | [`21`](21-execution-and-ingestion-security.md) section 6.3, QR6 | security MUST | a change of the revocation view makes watches recheck what they hold and discard undelivered events | `trust/quarantine` | DESIGN | `security/revocation_reaches_watches` | |
+| VNDI-R154 | [`21`](21-execution-and-ingestion-security.md) section 6.3, QR6 | security MUST | a change of the revocation view makes watches recheck what they hold before delivering anything more and withhold what can no longer be accepted | `trust/quarantine` | DESIGN | `security/revocation_reaches_watches` | |
 | VNDI-R155 | [`21`](21-execution-and-ingestion-security.md) section 6.3, QR7 | security MUST | a refusal from the verifier's own state does not quarantine data | `trust/quarantine` | DESIGN | `security/shared_marks_hold` | |
 
 # 2. Coverage

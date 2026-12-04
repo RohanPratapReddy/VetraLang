@@ -189,7 +189,7 @@ The session keeps a high-water mark `(mount_identity, full_name) -> sequence` wi
 | QR3 | release needs capability `administer` and is audited; release re-runs every check and overrides none |
 | QR4 | revocation lists name signer ids, key ids and record digests; they are signed, themselves sequence protected, refreshed at a configured interval (policy `revocation.refresh`, default 60 s) and applied to cache and watches at once. When a list is older than its stated validity, reads that depend on it MUST fail (`ERR_VNDI_REVOKED`) |
 | QR5 | data of a signed store MUST NOT be cached: every read verifies it, so a new list applies to the next read |
-| QR6 | when the accepted list changes, becomes usable or stops being usable, a watch MUST discard its undelivered events, check everything it holds again and report each entry whose verdict changed (`changed`, without content and with the cause when refused). Values already handed to the program cannot be recalled |
+| QR6 | when the accepted list changes, becomes usable or stops being usable, a watch MUST check everything it holds again before it delivers anything more: an undelivered event loses the content of earlier states and of entries now refused (and carries the cause), and each entry whose verdict changed is reported (`changed`, without content and with the cause when refused). Values already handed to the program cannot be recalled |
 | QR7 | a refusal that comes from the verifier's own state (no usable list, trust state busy) MUST NOT quarantine the data |
 
 ## 6.4 Signed stores: records, links, contexts and attributes
