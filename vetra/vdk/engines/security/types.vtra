@@ -3,9 +3,10 @@ $lang: 6;
 # engines/security/types
 # ============================================================================
 # Error band E9860..E9879 (docs/engines/security-and-cryptography.md Section 12). Codes 9860..9875 are the names of the
-# document; 9876..9879 are used here for the key exchange and for operations this package does not implement.
+# document; 9876..9879 are used here for the key exchange and for operations or sizes this package does not take.
 
 $enum: SecurityEngineError : uint16 {
+    Ok <- 0,
     ERR_SECENG_SECRET_BRANCH <- 9860,
     ERR_SECENG_SECRET_INDEX <- 9861,
     ERR_SECENG_VARIABLE_LATENCY <- 9862,
@@ -60,12 +61,16 @@ $enum: SessionState : uint8 {
     ZeroizedHalted <- 5
 }
 
+$const: uint64 QUOTE_FIELD_CAPACITY <- 64;
+
+# A field longer than its capacity makes the quote untrusted. The signature is not read by anything here.
 $struct: AttestationQuote {
     EnclaveKind kind;
-    $list[uint8] measurement;
-    $list[uint8] signature;
+    uint64 measurement_length;
+    Arr[uint8:64] measurement;
     # what the enclave was asked to sign over: the binding of the session being attested
-    $list[uint8] report_data;
+    uint64 report_length;
+    Arr[uint8:64] report_data;
     uint64 timestamp_epoch;
 }
 

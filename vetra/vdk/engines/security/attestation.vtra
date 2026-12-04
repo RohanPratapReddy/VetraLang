@@ -2,11 +2,11 @@ $lang: 6;
 # ============================================================================
 # engines/security/attestation
 # ============================================================================
-# Checks of an attestation quote. The measurement, the reported session binding and the age are checked here. Verifying the signature needs the
-# vendor certificate chain or a public key signature check, which no library here provides, so a quote that passes the
-# other checks is still refused with ERR_SECENG_UNSUPPORTED. Nothing returns success.
+# Checks of an attestation quote. The measurement, the reported session binding and the age are checked here. Verifying
+# the signature needs the vendor certificate chain or a public key signature check, which no library here provides, so a
+# quote that passes the other checks is still refused with ERR_SECENG_UNSUPPORTED. Nothing returns Ok.
 $import: ./types;
-$import: ../../vre/vlib/_base/crypto/vpi::{ ct_bytes_eq };
+$import: ../../vre/vlib/_base/crypto/fixed/wipe_compare;
 
 $struct: EnclaveSandboxPolicy {
     EnclaveKind kind;
@@ -16,17 +16,17 @@ $struct: EnclaveSandboxPolicy {
     uint64 max_mem_bytes;
 }
 
-$fn: verify_attestation_quote(q: &AttestationQuote, expected_measurement: &$list[uint8], expected_binding: &$list[uint8], now_epoch: uint64, max_age: uint64) -> Result[void, SecurityEngineError] {
+$fn: verify_attestation_quote(q: &AttestationQuote, expected_measurement: &[uint8], expected_binding: &[uint8], now_epoch: uint64, max_age: uint64) -> SecurityEngineError {
     $if (q.kind == EnclaveKind::None || expected_measurement.len() == 0 || expected_binding.len() == 0) {
-        $ret Result[void, SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_ATTEST_UNTRUSTED);
+        $ret SecurityEngineError::ERR_SECENG_ATTEST_UNTRUSTED;
     }
-    $if (!ct_bytes_eq(&q.measurement, expected_measurement) || !ct_bytes_eq(&q.report_data, expected_binding)) {
-        $ret Result[void, SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_ATTEST_UNTRUSTED);
-    }
-    $if (q.timestamp_epoch > now_epoch || now_epoch - q.timestamp_epoch > max_age) {
-        $ret Result[void, SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_ATTEST_STALE);
-    }
-    $ret Result[void, SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_UNSUPPORTED);
+    $var: uint64 measured <- q.measurement_length;
+    $var: uint64 reported <- q.report_length;
+    $if (measured > QUOTE_FIELD_CAPACITY || reported > QUOTE_FIELD_CAPACITY) { $ret SecurityEngineError::ERR_SECENG_ATTEST_UNTRUSTED; }
+    $if (!crypto_bytes_equal(&q.measurement[0:measured], expected_measurement)) { $ret SecurityEngineError::ERR_SECENG_ATTEST_UNTRUSTED; }
+    $if (!crypto_bytes_equal(&q.report_data[0:reported], expected_binding)) { $ret SecurityEngineError::ERR_SECENG_ATTEST_UNTRUSTED; }
+    $if (q.timestamp_epoch > now_epoch || now_epoch - q.timestamp_epoch > max_age) { $ret SecurityEngineError::ERR_SECENG_ATTEST_STALE; }
+    $ret SecurityEngineError::ERR_SECENG_UNSUPPORTED;
 }
 
 $export: $all;

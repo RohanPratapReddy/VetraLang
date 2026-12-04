@@ -2,42 +2,64 @@ $lang: 6;
 # ============================================================================
 # engines/security/bytes
 # ============================================================================
-# Byte list helpers of this package. Assigning a list, or returning one held in a field, gives a second name of the
-# same storage; wherever a key or a transcript changes hands it goes through sec_copy.
+# Writing into transcript and key buffers. Keys are arrays held by value, so no two holders share one.
 $import: ./types;
 
-$fn: sec_append(out: &mut $list[uint8], src: &$list[uint8]) -> void {
+# the byte at a position of a text of the stated length
+$fn: sec_text_byte(text: ptr, length: uint64, at: uint64) -> uint8 {
+    $if (at >= length) { $ret 0; }
+    $var: uint8 b <- 0;
+    $unsafe { b <- load_u8(text + (at as int64)); }
+    $ret b;
+}
+
+# the callers have checked that out has room
+$fn: sec_put(out: &mut [uint8], at: &mut uint64, src: &[uint8]) -> void {
     $var: uint64 i <- 0;
-    $while (i < src.len()) { out.push(src[i]); i <- i + 1; }
+    $var: uint64 to <- *at;
+    $while (i < src.len()) { out[to] <- src[i]; to <- to + 1; i <- i + 1; }
+    *at <- to;
 }
 
-$fn: sec_copy(src: &$list[uint8]) -> $list[uint8] {
-    $var: $list[uint8] out <- [];
-    sec_append(&mut out, src);
-    $ret out;
+$fn: sec_put_byte(out: &mut [uint8], at: &mut uint64, value: uint8) -> void {
+    $var: uint64 to <- *at;
+    out[to] <- value;
+    *at <- to + 1;
 }
 
-$fn: sec_append_u64(out: &mut $list[uint8], n: uint64) -> void {
+# eight bytes, least significant first
+$fn: sec_put_u64(out: &mut [uint8], at: &mut uint64, n: uint64) -> void {
     $var: uint32 b <- 0;
     $while (b < 8) {
-        out.push(((n >&s (b * 8)) & 255) as uint8);
+        sec_put_byte(out, at, ((n >&s (b * 8)) & 255) as uint8);
         b <- b + 1;
     }
 }
 
 # length, then the bytes of the text
-$fn: sec_append_framed_text(out: &mut $list[uint8], text: str) -> void {
-    sec_append_u64(out, text.length);
+$fn: sec_put_framed_text(out: &mut [uint8], at: &mut uint64, text: ptr, length: uint64) -> void {
+    sec_put_u64(out, at, length);
     $var: uint64 i <- 0;
-    $while (i < text.length) { out.push(text.byte_at(i) as uint8); i <- i + 1; }
+    $while (i < length) { sec_put_byte(out, at, sec_text_byte(text, length, i)); i <- i + 1; }
+}
+
+# length, then the bytes, so that none can move between two neighbouring fields
+$fn: sec_put_framed(out: &mut [uint8], at: &mut uint64, src: &[uint8]) -> void {
+    sec_put_u64(out, at, src.len());
+    sec_put(out, at, src);
 }
 
 # looks at every byte, whatever the earlier ones were
-$fn: sec_all_zero(b: &$list[uint8]) -> bool {
+$fn: sec_all_zero(b: &[uint8]) -> bool {
     $var: uint8 any <- 0;
     $var: uint64 i <- 0;
     $while (i < b.len()) { any <- any | b[i]; i <- i + 1; }
     $ret any == 0;
+}
+
+$fn: sec_copy_bytes(out: &mut [uint8], src: &[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < src.len()) { out[i] <- src[i]; i <- i + 1; }
 }
 
 $fn: sec_other_role(role: KexRole) -> KexRole {

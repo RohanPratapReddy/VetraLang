@@ -4,222 +4,189 @@ $lang: 6;
 # ============================================================================
 # X25519 key exchange with HKDF-SHA256 key derivation and mutual key confirmation. The exchange on its own does not
 # authenticate the peer: the caller must authenticate the public keys (signature, pinned key or certificate), for
-# example by putting the authenticated identities into `context`.
+# example by putting the authenticated identities into context.
 #
-# Key buffers are never shared: every list that comes in is copied, every list that goes out is a copy, and the session
-# key leaves only as the private copy of a CryptoSession (open_session), after which the exchange is wiped.
+# Every key is an array held by value in the exchange: what comes in is copied, what goes out is a copy, and the session
+# key leaves only into a CryptoSession (kex_open_session), after which the exchange is wiped. An exchange is a structure
+# of the caller; kex_init sets one up.
 $import: ./types;
 $import: ./bytes;
 $import: ./session;
-$import: ../../vre/vlib/_base/crypto/vpi::{ ct_bytes_eq, zeroize_bytes, HkdfSha256, HmacSha256, X25519KeyExchange, ChaCha20Csprng, MathRngError, DhEccError, HashKdfError };
+$import: ../../vre/vlib/_base/crypto/fixed/wipe_compare;
+$import: ../../vre/vlib/_base/crypto/fixed/mac_derive;
+$import: ../../vre/vlib/_base/crypto/fixed/curve;
+$import: ../../vre/vlib/_base/crypto/os_entropy;
 
 $const: uint64 KEX_KEY_BYTES <- 32;
-# the transcript opens with the protocol name and its revision, so keys of another protocol or revision differ
-$const: str KEX_PROTOCOL_LABEL <- "vetra kex x25519 hkdf sha256";
-$const: str KEX_BINDING_LABEL <- "vetra kex attestation binding";
+$const: uint64 KEX_TAG_BYTES <- 32;
+# bytes of context a derivation takes
+$const: uint64 KEX_CONTEXT_CAPACITY <- 512;
 $const: uint8 KEX_PROTOCOL_REVISION <- 1;
 
 $struct: KexSession {
-    KexState     state;
-    KexRole      role;
-    uint64       epoch;
-    $list[uint8] secret_scalar;
-    $list[uint8] local_public;
-    $list[uint8] transcript;
-    $list[uint8] confirm_key;
-    $list[uint8] session_key;
+    KexState        state;
+    KexRole         role;
+    uint64          epoch;
+    Arr[uint8:32]   secret_scalar;
+    Arr[uint8:32]   local_public;
+    Arr[uint8:32]   confirm_key;
+    Arr[uint8:32]   session_key;
+    uint64          transcript_length;
+    Arr[uint8:1024] transcript;
 }
 
-# 32 bytes from the operating system entropy pool through the ChaCha20 generator, whose key is wiped afterwards.
-$fn: kex_fresh_scalar() -> Result[$list[uint8], SecurityEngineError] {
-    $match: ChaCha20Csprng::from_os() {
-        Result[ChaCha20Csprng, MathRngError]::Ok(rng) => {
-            $var: ChaCha20Csprng g <- rng;
-            $match: g.next_bytes(KEX_KEY_BYTES) {
-                Result[$list[uint8], MathRngError]::Ok(bytes) => {
-                    zeroize_bytes(&mut g.key32);
-                    $ret Result[$list[uint8], SecurityEngineError]::Ok(bytes);
-                },
-                Result[$list[uint8], MathRngError]::Err(_) => { zeroize_bytes(&mut g.key32); }
-            }
-        },
-        Result[ChaCha20Csprng, MathRngError]::Err(_) => {}
-    }
-    $ret Result[$list[uint8], SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_ENTROPY_UNAVAILABLE);
+# 32 bytes from the operating system.
+$fn: kex_fresh_scalar(out: &mut [uint8]) -> SecurityEngineError {
+    $if (out.len() != KEX_KEY_BYTES) { $ret SecurityEngineError::ERR_SECENG_BAD_KEY; }
+    $if (crypto_os_random(out) != 0) { $ret SecurityEngineError::ERR_SECENG_ENTROPY_UNAVAILABLE; }
+    $ret SecurityEngineError::Ok;
 }
 
-# Length framed append, so that no byte can move between two neighbouring transcript fields.
-$fn: kex_append_framed(out: &mut $list[uint8], src: &$list[uint8]) -> void {
-    sec_append_u64(out, src.len());
-    sec_append(out, src);
+$fn: kex_wipe_keys(k: &mut KexSession) -> void {
+    crypto_bytes_wipe(&mut k.secret_scalar[0:32]);
+    crypto_bytes_wipe(&mut k.confirm_key[0:32]);
+    crypto_bytes_wipe(&mut k.session_key[0:32]);
 }
 
-$impl: KexSession {
-    # The scalar is copied; the caller keeps, and should wipe, its own buffer.
-    $fn: new(role: KexRole, secret_scalar: &$list[uint8], epoch: uint64) -> Result[KexSession, SecurityEngineError] {
-        $if (secret_scalar.len() != KEX_KEY_BYTES || sec_all_zero(secret_scalar)) {
-            $ret Result[KexSession, SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_BAD_KEY);
-        }
-        $ret Result[KexSession, SecurityEngineError]::Ok(KexSession {
-            state: KexState::Init, role: role, epoch: epoch, secret_scalar: sec_copy(secret_scalar),
-            local_public: [], transcript: [], confirm_key: [], session_key: []
-        });
-    }
+$fn: kex_zeroize(k: &mut KexSession) -> void {
+    kex_wipe_keys(k);
+    k.state <- KexState::Zeroized;
+}
 
-    $mtd: fault(e: SecurityEngineError) -> SecurityEngineError {
-        $cslf.wipe_keys();
-        $cslf.state <- KexState::Faulted;
-        $ret e;
-    }
+$fn: kex_fault(k: &mut KexSession, e: SecurityEngineError) -> SecurityEngineError {
+    kex_wipe_keys(k);
+    k.state <- KexState::Faulted;
+    $ret e;
+}
 
-    $mtd: wipe_keys() -> void {
-        zeroize_bytes(&mut $cslf.secret_scalar);
-        zeroize_bytes(&mut $cslf.confirm_key);
-        zeroize_bytes(&mut $cslf.session_key);
+# The scalar is copied; the caller keeps, and should wipe, its own buffer. A refused scalar leaves a faulted exchange.
+$fn: kex_init(k: &mut KexSession, role: KexRole, secret_scalar: &[uint8], epoch: uint64) -> SecurityEngineError {
+    kex_wipe_keys(k);
+    crypto_bytes_wipe(&mut k.local_public[0:32]);
+    k.role <- role;
+    k.epoch <- epoch;
+    k.transcript_length <- 0;
+    $if (secret_scalar.len() != KEX_KEY_BYTES || sec_all_zero(secret_scalar)) {
+        $ret kex_fault(k, SecurityEngineError::ERR_SECENG_BAD_KEY);
     }
+    sec_copy_bytes(&mut k.secret_scalar[0:32], secret_scalar);
+    k.state <- KexState::Init;
+    $ret SecurityEngineError::Ok;
+}
 
-    # The public key to send to the peer.
-    $mtd: hello() -> Result[$list[uint8], SecurityEngineError] {
-        $if ($cslf.state != KexState::Init) {
-            $ret Result[$list[uint8], SecurityEngineError]::Err($cslf.fault(SecurityEngineError::ERR_SECENG_BAD_TRANSITION));
-        }
-        $match: X25519KeyExchange::from_secret(&$cslf.secret_scalar) {
-            Result[X25519KeyExchange, DhEccError]::Ok(made) => {
-                $var: X25519KeyExchange kx <- made;
-                $match: kx.public_key() {
-                    Result[$list[uint8], DhEccError]::Ok(pk) => {
-                        zeroize_bytes(&mut kx.secret_key);
-                        $cslf.local_public <- sec_copy(&pk);
-                        $cslf.state <- KexState::HelloSent;
-                        $ret Result[$list[uint8], SecurityEngineError]::Ok(pk);
-                    },
-                    Result[$list[uint8], DhEccError]::Err(_) => { zeroize_bytes(&mut kx.secret_key); }
-                }
-            },
-            Result[X25519KeyExchange, DhEccError]::Err(_) => {}
-        }
-        $ret Result[$list[uint8], SecurityEngineError]::Err($cslf.fault(SecurityEngineError::ERR_SECENG_BAD_KEY));
-    }
+# The public key to send to the peer, 32 bytes into out.
+$fn: kex_hello(k: &mut KexSession, out: &mut [uint8]) -> SecurityEngineError {
+    $if (out.len() < KEX_KEY_BYTES) { $ret SecurityEngineError::ERR_SECENG_UNSUPPORTED; }
+    $if (k.state != KexState::Init) { $ret kex_fault(k, SecurityEngineError::ERR_SECENG_BAD_TRANSITION); }
+    # a structure that was never set up holds a zero scalar
+    $if (sec_all_zero(&k.secret_scalar[0:32])) { $ret kex_fault(k, SecurityEngineError::ERR_SECENG_BAD_KEY); }
+    $var: Arr[uint8:32] mine;
+    $if (crypto_x25519_public(&k.secret_scalar[0:32], &mut mine[0:32]) != 0) { $ret kex_fault(k, SecurityEngineError::ERR_SECENG_BAD_KEY); }
+    sec_copy_bytes(&mut k.local_public[0:32], &mine[0:32]);
+    sec_copy_bytes(&mut out[0:32], &mine[0:32]);
+    k.state <- KexState::HelloSent;
+    $ret SecurityEngineError::Ok;
+}
 
-    # Computes the shared secret and derives the confirmation key and the session key. An all zero shared secret
-    # (a low order peer point) is refused. Both sides must pass the same salt, context and epoch.
-    $mtd: derive(peer_public: &$list[uint8], salt: &$list[uint8], context: &$list[uint8]) -> Result[void, SecurityEngineError] {
-        $if ($cslf.state != KexState::HelloSent) {
-            $ret Result[void, SecurityEngineError]::Err($cslf.fault(SecurityEngineError::ERR_SECENG_BAD_TRANSITION));
-        }
-        $var: $list[uint8] shared <- [];
-        $match: X25519KeyExchange::from_secret(&$cslf.secret_scalar) {
-            Result[X25519KeyExchange, DhEccError]::Ok(made) => {
-                $var: X25519KeyExchange kx <- made;
-                $match: kx.diffie_hellman(peer_public) {
-                    Result[$list[uint8], DhEccError]::Ok(s) => { sec_append(&mut shared, &s); zeroize_bytes(&mut s); },
-                    Result[$list[uint8], DhEccError]::Err(_) => {}
-                }
-                zeroize_bytes(&mut kx.secret_key);
-            },
-            Result[X25519KeyExchange, DhEccError]::Err(_) => {}
-        }
-        $if (shared.len() != KEX_KEY_BYTES || sec_all_zero(&shared)) {
-            zeroize_bytes(&mut shared);
-            $ret Result[void, SecurityEngineError]::Err($cslf.fault(SecurityEngineError::ERR_SECENG_BAD_KEY));
-        }
-        # transcript: protocol label, revision, epoch, initiator public key, responder public key, context
-        $var: $list[uint8] t <- [];
-        sec_append_framed_text(&mut t, KEX_PROTOCOL_LABEL);
-        t.push(KEX_PROTOCOL_REVISION);
-        sec_append_u64(&mut t, $cslf.epoch);
-        $if ($cslf.role == KexRole::Initiator) {
-            kex_append_framed(&mut t, &$cslf.local_public);
-            kex_append_framed(&mut t, peer_public);
-        } $else {
-            kex_append_framed(&mut t, peer_public);
-            kex_append_framed(&mut t, &$cslf.local_public);
-        }
-        kex_append_framed(&mut t, context);
-        $var: $list[uint8] ck <- [];
-        $var: $list[uint8] sk <- [];
-        $match: HkdfSha256::derive(salt, &shared, &t, 2 * KEX_KEY_BYTES) {
-            Result[$list[uint8], HashKdfError]::Ok(okm) => {
-                $if (okm.len() == 2 * KEX_KEY_BYTES) {
-                    $var: uint64 i <- 0;
-                    $while (i < KEX_KEY_BYTES) { ck.push(okm[i]); sk.push(okm[KEX_KEY_BYTES + i]); i <- i + 1; }
-                }
-                zeroize_bytes(&mut okm);
-            },
-            Result[$list[uint8], HashKdfError]::Err(_) => {}
-        }
-        zeroize_bytes(&mut shared);
-        $if (ck.len() != KEX_KEY_BYTES || sk.len() != KEX_KEY_BYTES) {
-            zeroize_bytes(&mut ck);
-            zeroize_bytes(&mut sk);
-            $ret Result[void, SecurityEngineError]::Err($cslf.fault(SecurityEngineError::ERR_SECENG_BAD_KEY));
-        }
-        zeroize_bytes(&mut $cslf.secret_scalar);
-        $cslf.confirm_key <- sec_copy(&ck);
-        $cslf.session_key <- sec_copy(&sk);
-        zeroize_bytes(&mut ck);
-        zeroize_bytes(&mut sk);
-        $cslf.transcript <- sec_copy(&t);
-        $cslf.state <- KexState::KeyDerived;
-        $ret Result[void, SecurityEngineError]::Ok(void);
+# protocol label, revision, epoch, initiator public key, responder public key, context
+$fn: kex_transcript(k: &mut KexSession, peer_public: &[uint8], context: &[uint8]) -> void {
+    $var: Arr[uint8:32] mine;
+    sec_copy_bytes(&mut mine[0:32], &k.local_public[0:32]);
+    $var: uint64 at <- 0;
+    # the transcript opens with the protocol name and its revision, so keys of another protocol or revision differ
+    sec_put_framed_text(&mut k.transcript, &mut at, "vetra kex x25519 hkdf sha256", 28);
+    sec_put_byte(&mut k.transcript, &mut at, KEX_PROTOCOL_REVISION);
+    $var: uint64 epoch <- k.epoch;
+    sec_put_u64(&mut k.transcript, &mut at, epoch);
+    $if (k.role == KexRole::Initiator) {
+        sec_put_framed(&mut k.transcript, &mut at, &mine[0:32]);
+        sec_put_framed(&mut k.transcript, &mut at, peer_public);
+    } $else {
+        sec_put_framed(&mut k.transcript, &mut at, peer_public);
+        sec_put_framed(&mut k.transcript, &mut at, &mine[0:32]);
     }
+    sec_put_framed(&mut k.transcript, &mut at, context);
+    k.transcript_length <- at;
+}
 
-    $mtd: tag_for(role: KexRole) -> $list[uint8] {
-        $var: $list[uint8] m <- [];
-        m.push(role as uint8);
-        sec_append(&mut m, &$cslf.transcript);
-        $ret HmacSha256::compute(&$cslf.confirm_key, &m);
+# Computes the shared secret and derives the confirmation key and the session key. An all zero shared secret (a low
+# order peer point) is refused. Both sides must pass the same salt, context and epoch.
+$fn: kex_derive(k: &mut KexSession, peer_public: &[uint8], salt: &[uint8], context: &[uint8]) -> SecurityEngineError {
+    $if (context.len() > KEX_CONTEXT_CAPACITY) { $ret SecurityEngineError::ERR_SECENG_UNSUPPORTED; }
+    $if (k.state != KexState::HelloSent) { $ret kex_fault(k, SecurityEngineError::ERR_SECENG_BAD_TRANSITION); }
+    $if (peer_public.len() != KEX_KEY_BYTES) { $ret kex_fault(k, SecurityEngineError::ERR_SECENG_BAD_KEY); }
+    $var: Arr[uint8:32] shared;
+    $var: int64 st <- crypto_x25519(&k.secret_scalar[0:32], peer_public, &mut shared[0:32]);
+    $if (st != 0 || sec_all_zero(&shared[0:32])) {
+        crypto_bytes_wipe(&mut shared[0:32]);
+        $ret kex_fault(k, SecurityEngineError::ERR_SECENG_BAD_KEY);
     }
+    kex_transcript(k, peer_public, context);
+    $var: uint64 length <- k.transcript_length;
+    $var: Arr[uint8:32] prk;
+    $var: Arr[uint8:64] okm;
+    crypto_hkdf_sha256_extract(salt, &shared[0:32], &mut prk[0:32]);
+    st <- crypto_hkdf_sha256_expand(&prk[0:32], &k.transcript[0:length], &mut okm[0:64]);
+    crypto_bytes_wipe(&mut shared[0:32]);
+    crypto_bytes_wipe(&mut prk[0:32]);
+    $if (st != 0) {
+        crypto_bytes_wipe(&mut okm[0:64]);
+        $ret kex_fault(k, SecurityEngineError::ERR_SECENG_BAD_KEY);
+    }
+    crypto_bytes_wipe(&mut k.secret_scalar[0:32]);
+    sec_copy_bytes(&mut k.confirm_key[0:32], &okm[0:32]);
+    sec_copy_bytes(&mut k.session_key[0:32], &okm[32:64]);
+    crypto_bytes_wipe(&mut okm[0:64]);
+    k.state <- KexState::KeyDerived;
+    $ret SecurityEngineError::Ok;
+}
 
-    # The confirmation tag to send to the peer.
-    $mtd: confirm_tag() -> Result[$list[uint8], SecurityEngineError] {
-        $if ($cslf.state != KexState::KeyDerived && $cslf.state != KexState::Established) {
-            $ret Result[$list[uint8], SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_BAD_TRANSITION);
-        }
-        $ret Result[$list[uint8], SecurityEngineError]::Ok($cslf.tag_for($cslf.role));
-    }
+$fn: kex_tag_for(k: &KexSession, role: KexRole, out: &mut [uint8]) -> void {
+    $var: uint64 length <- k.transcript_length;
+    sec_tag_with_first(&k.confirm_key[0:32], role as uint8, &k.transcript[0:length], out);
+}
 
-    # Verifies the peer's tag in constant time; only then is the exchange established.
-    $mtd: establish(peer_tag: &$list[uint8]) -> Result[void, SecurityEngineError] {
-        $if ($cslf.state != KexState::KeyDerived) {
-            $ret Result[void, SecurityEngineError]::Err($cslf.fault(SecurityEngineError::ERR_SECENG_BAD_TRANSITION));
-        }
-        $var: KexRole other <- sec_other_role($cslf.role);
-        $var: $list[uint8] want <- $cslf.tag_for(other);
-        $var: bool same <- ct_bytes_eq(&want, peer_tag);
-        zeroize_bytes(&mut want);
-        $if (!same) {
-            $ret Result[void, SecurityEngineError]::Err($cslf.fault(SecurityEngineError::ERR_SECENG_CONFIRM_MISMATCH));
-        }
-        $cslf.state <- KexState::Established;
-        $ret Result[void, SecurityEngineError]::Ok(void);
-    }
+# The confirmation tag to send to the peer, 32 bytes into out.
+$fn: kex_confirm_tag(k: &KexSession, out: &mut [uint8]) -> SecurityEngineError {
+    $if (out.len() < KEX_TAG_BYTES) { $ret SecurityEngineError::ERR_SECENG_UNSUPPORTED; }
+    $if (k.state != KexState::KeyDerived && k.state != KexState::Established) { $ret SecurityEngineError::ERR_SECENG_BAD_TRANSITION; }
+    kex_tag_for(k, k.role, &mut out[0:32]);
+    $ret SecurityEngineError::Ok;
+}
 
-    # The one way the session key leaves an established exchange: the new session gets its own copy and the exchange
-    # is wiped, so it can give out nothing a second time.
-    $mtd: open_session(max_invocations: uint64) -> Result[CryptoSession, SecurityEngineError] {
-        $if ($cslf.state != KexState::Established) {
-            $ret Result[CryptoSession, SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_BAD_TRANSITION);
-        }
-        $var: $list[uint8] m <- [];
-        sec_append_framed_text(&mut m, KEX_BINDING_LABEL);
-        sec_append(&mut m, &$cslf.transcript);
-        $var: $list[uint8] binding <- HmacSha256::compute(&$cslf.session_key, &m);
-        $var: CryptoSession s <- CryptoSession::new(max_invocations);
-        $match: s.authenticate_exchange(&$cslf.session_key, $cslf.role, &binding) {
-            Result[void, SecurityEngineError]::Ok(_) => {},
-            Result[void, SecurityEngineError]::Err(e) => {
-                $ret Result[CryptoSession, SecurityEngineError]::Err($cslf.fault(e));
-            }
-        }
-        $cslf.zeroize();
-        $ret Result[CryptoSession, SecurityEngineError]::Ok(s);
-    }
+# Verifies the peer's tag in constant time; only then is the exchange established.
+$fn: kex_establish(k: &mut KexSession, peer_tag: &[uint8]) -> SecurityEngineError {
+    $if (k.state != KexState::KeyDerived) { $ret kex_fault(k, SecurityEngineError::ERR_SECENG_BAD_TRANSITION); }
+    $var: Arr[uint8:32] want;
+    kex_tag_for(k, sec_other_role(k.role), &mut want[0:32]);
+    $var: bool same <- crypto_bytes_equal(&want[0:32], peer_tag);
+    crypto_bytes_wipe(&mut want[0:32]);
+    $if (!same) { $ret kex_fault(k, SecurityEngineError::ERR_SECENG_CONFIRM_MISMATCH); }
+    k.state <- KexState::Established;
+    $ret SecurityEngineError::Ok;
+}
 
-    $mtd: zeroize() -> void {
-        $cslf.wipe_keys();
-        $cslf.state <- KexState::Zeroized;
-    }
+# HMAC-SHA256 under the session key of the framed binding label and the transcript
+$fn: kex_binding(k: &KexSession, out: &mut [uint8]) -> void {
+    $var: Arr[uint8:1100] m;
+    $var: uint64 at <- 0;
+    $var: uint64 length <- k.transcript_length;
+    sec_put_framed_text(&mut m, &mut at, "vetra kex attestation binding", 29);
+    sec_put(&mut m, &mut at, &k.transcript[0:length]);
+    crypto_hmac_sha256(&k.session_key[0:32], &m[0:at], out);
+}
+
+# The one way the session key leaves an established exchange: the session gets its own copy and the exchange is wiped,
+# so it can give out nothing a second time. s is set up anew.
+$fn: kex_open_session(k: &mut KexSession, s: &mut CryptoSession, max_invocations: uint64) -> SecurityEngineError {
+    $if (k.state != KexState::Established) { $ret SecurityEngineError::ERR_SECENG_BAD_TRANSITION; }
+    $var: Arr[uint8:32] binding;
+    kex_binding(k, &mut binding[0:32]);
+    session_init(s, max_invocations);
+    $var: SecurityEngineError e <- session_authenticate_exchange(s, &k.session_key[0:32], k.role, &binding[0:32]);
+    $if (e != SecurityEngineError::Ok) { $ret kex_fault(k, e); }
+    kex_zeroize(k);
+    $ret SecurityEngineError::Ok;
 }
 
 $export: $all;
