@@ -1,14 +1,20 @@
 $lang: 6;
 # ============================================================================
 # vetradoc: the declarations of sources with the comments and doc strings that precede them (docs/platform/vdk/9 Section 7).
-#   vetradoc [--format=md|json] [--document-private-items] [--output=<new file>] <file or folder>...
-# Names that start with _ are private. Doctests (--test) and HTML are not built and are refused.
-# Exit: 0, 1 a file that cannot be scanned, 2 usage.
+#   vetradoc [--format=md|json|html] [--theme=light|dark|auto] [--document-private-items] [--output=<new file>] <file or folder>...
+#   vetradoc --test [--compiler=<path>] [--scratch=<folder>] [--profile=dev|release] <file or folder>...
+# Names that start with _ are private. The HTML form is one page with an index; it holds no script and loads nothing, and comments are shown
+# as plain text. --test runs the doctests with the vtest that lies beside this program (its --doc); nothing is written then.
+# Exit: 0, 1 a file that cannot be scanned (or, with --test, a source that does not compile), 2 usage, 11 a failed doctest.
 # ============================================================================
 
 $import: ../tool_support/host_io::*;
 $import: ../tool_support/source_units::*;
 $import: ../vfmt/format::*;
+
+$const: uint64 FORMAT_TEXT <- 0;
+$const: uint64 FORMAT_RECORD <- 1;
+$const: uint64 FORMAT_PAGE <- 2;
 
 $struct: Item {
     str file;
@@ -260,12 +266,100 @@ $fn: usage(why: str) -> int64 {
     $if (why.length > 0) {
         h_err("vetradoc: " + why + "\n");
     }
-    h_err("usage: vetradoc [--format=md|json] [--document-private-items] [--output=<new file>] <file or folder>...\n");
+    h_err("usage: vetradoc [--format=md|json|html] [--theme=light|dark|auto] [--document-private-items] [--output=<new file>] <file or folder>...\n       vetradoc --test [--compiler=<path>] [--scratch=<folder>] [--profile=dev|release] <file or folder>...\n");
     $ret 2;
 }
 
-# the module of one file, written to fd; first is false when a module stands before it in a JSON list; true when the file could be read
-$fn: document_file(path: str, json: bool, private: bool, first: bool, fd: int64) -> bool {
+# ---- the page -----------------------------------------------------------------------------------------------
+# a text as it may stand inside an element or a quoted attribute; control characters other than line ends and tabs become "?"
+$fn: page_text(s: str) -> str {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint8 c <- s.byte_at(i);
+        $if (c == 38) {
+            h_push_str(&mut out, "&amp;");
+        } $elif (c == 60) {
+            h_push_str(&mut out, "&lt;");
+        } $elif (c == 62) {
+            h_push_str(&mut out, "&gt;");
+        } $elif (c == 34) {
+            h_push_str(&mut out, "&quot;");
+        } $elif (c == 39) {
+            h_push_str(&mut out, "&#39;");
+        } $elif ((c < 32 && c != 10 && c != 9) || c == 127) {
+            out.push(63);
+        } $else {
+            out.push(c);
+        }
+        i <- i + 1;
+    }
+    $ret h_str_range(&out, 0, out.len());
+}
+$fn: page_colours(theme: str) -> str {
+    $var: str light <- ":root{--ink:#1a1c20;--paper:#ffffff;--shade:#f2f3f5;--link:#0b57a4}";
+    $var: str dark <- ":root{--ink:#e4e6ea;--paper:#16181c;--shade:#22252b;--link:#8cc2ff}";
+    $if (theme == "light") {
+        $ret light;
+    }
+    $if (theme == "dark") {
+        $ret dark;
+    }
+    $ret light + "@media (prefers-color-scheme:dark){" + dark + "}";
+}
+# everything before the first module: the head and the list of modules
+$fn: page_opening(files: &$list[str], theme: str) -> str {
+    $var: str page <- "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Documentation</title>\n<style>" + page_colours(theme) + "body{color:var(--ink);background:var(--paper);font-family:sans-serif;max-width:60rem;margin:0 auto;padding:1rem}a{color:var(--link)}pre{background:var(--shade);padding:.6rem;overflow-x:auto}.doc{white-space:pre-wrap}</style>\n</head>\n<body>\n<h1>Documentation</h1>\n<nav>\n<ul>\n";
+    $var: uint64 i <- 0;
+    $while (i < files.len()) {
+        page <- page + "<li><a href=\"#m" + str_from_u64(i) + "\">" + page_text(files[i]) + "</a></li>\n";
+        i <- i + 1;
+    }
+    $ret page + "</ul>\n</nav>\n";
+}
+# the anchor of item k: the module and the name, with a count behind it for a name that appeared before
+$fn: page_anchor(items: &$list[Item], k: uint64, place: uint64) -> str {
+    $var: uint64 before <- 0;
+    $var: uint64 i <- 0;
+    $while (i < k) {
+        $if (items[i].name == items[k].name) {
+            before <- before + 1;
+        }
+        i <- i + 1;
+    }
+    $var: str anchor <- "m" + str_from_u64(place) + "." + items[k].name;
+    $if (before > 0) {
+        anchor <- anchor + "." + str_from_u64(before + 1);
+    }
+    $ret page_text(anchor);
+}
+$fn: page_module(out: &mut $list[uint8], path: str, head: str, items: &$list[Item], place: uint64) -> void {
+    h_push_str(out, "<section id=\"m" + str_from_u64(place) + "\">\n<h2>" + page_text(path) + "</h2>\n");
+    $if (head.length > 0) {
+        h_push_str(out, "<div class=\"doc\">" + page_text(head) + "</div>\n");
+    }
+    h_push_str(out, "<ul>\n");
+    $var: uint64 k <- 0;
+    $while (k < items.len()) {
+        h_push_str(out, "<li><a href=\"#" + page_anchor(items, k, place) + "\">" + page_text(items[k].kind + " " + items[k].name) + "</a></li>\n");
+        k <- k + 1;
+    }
+    h_push_str(out, "</ul>\n");
+    k <- 0;
+    $while (k < items.len()) {
+        $var: Item t <- items[k];
+        h_push_str(out, "<h3 id=\"" + page_anchor(items, k, place) + "\">" + page_text(t.kind + " " + t.name) + "</h3>\n<pre><code>" + page_text(t.signature) + "</code></pre>\n");
+        $if (t.doc.length > 0) {
+            h_push_str(out, "<div class=\"doc\">" + page_text(t.doc) + "</div>\n");
+        }
+        k <- k + 1;
+    }
+    h_push_str(out, "</section>\n");
+}
+
+# the module of one file, written to fd; place is its number in the page, first is false when a module stands before it in a JSON list; true
+# when the file could be read
+$fn: document_file(path: str, format: uint64, private: bool, first: bool, place: uint64, fd: int64) -> bool {
     $var: VfFmt f <- vf_new([], 0);
     $var: $list[int64] a <- [];
     $var: $list[int64] b <- [];
@@ -280,7 +374,9 @@ $fn: document_file(path: str, json: bool, private: bool, first: bool, fd: int64)
     $var: str head <- module_doc(&mut f, &s);
     $var: $list[uint8] out <- [];
     $var: uint64 k <- 0;
-    $if (json) {
+    $if (format == FORMAT_PAGE) {
+        page_module(&mut out, path, head, &items, place);
+    } $elif (format == FORMAT_RECORD) {
         $if (!first) {
             h_push_str(&mut out, ",");
         }
@@ -316,26 +412,74 @@ $fn: emit(fd: int64, text: str) -> bool {
     $ret h_write_fd(fd, text.data, text.length);
 }
 
+# the doctests: the vtest beside this program with --doc, under the environment of this one; a failed doctest is exit 11
+$fn: run_doctests(argc: int64, argv: ptr, words: &$list[str], inputs: &$list[str]) -> int64 {
+    $var: str folder <- h_program_folder();
+    $var: str runner <- h_join(folder, "vtest");
+    $if (folder.length == 0 || h_stat(runner).kind != H_FILE) {
+        h_err("vetradoc: --test needs vtest beside vetradoc\n");
+        $ret 2;
+    }
+    $var: $list[str] full <- [runner, "--doc"];
+    $var: uint64 i <- 0;
+    $while (i < words.len()) {
+        full.push(words[i]);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < inputs.len()) {
+        # a name that begins with "-" must not be read as an option
+        $var: str input <- inputs[i];
+        $if (input.starts_with("-")) {
+            input <- "./" + input;
+        }
+        full.push(input);
+        i <- i + 1;
+    }
+    $var: $list[str] environment <- h_environment(argc, argv);
+    $var: int64 status <- h_run_env(&full, &environment, "", 0);
+    $if (status == 4) {
+        $ret 11;
+    }
+    $if (status < 0 || status > 2) {
+        $ret 1;
+    }
+    $ret status;
+}
+
 $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] args <- h_args(argc, argv);
     $var: $list[str] inputs <- [];
-    $var: bool json <- false;
+    $var: $list[str] words <- [];
+    $var: uint64 format <- FORMAT_TEXT;
+    $var: bool stated <- false;
+    $var: bool test <- false;
     $var: bool private <- false;
     $var: str output <- "";
+    $var: str theme <- "";
     $var: uint64 i <- 1;
     $while (i < args.len()) {
         $var: str a <- args[i];
         i <- i + 1;
         $if (a == "--format=json") {
-            json <- true;
+            format <- FORMAT_RECORD;
+            stated <- true;
         } $elif (a == "--format=md") {
-            json <- false;
+            format <- FORMAT_TEXT;
+            stated <- true;
+        } $elif (a == "--format=html") {
+            format <- FORMAT_PAGE;
+            stated <- true;
+        } $elif (a == "--theme=light" || a == "--theme=dark" || a == "--theme=auto") {
+            theme <- a.slice(8, a.length);
         } $elif (a == "--document-private-items") {
             private <- true;
         } $elif (a.starts_with("--output=")) {
             output <- a.slice(9, a.length);
         } $elif (a == "--test") {
-            $ret usage("doctests are not built");
+            test <- true;
+        } $elif (a.starts_with("--compiler=") || a.starts_with("--scratch=") || a == "--profile=dev" || a == "--profile=release") {
+            words.push(a);
         } $elif (a.starts_with("-")) {
             $ret usage("unknown or unbuilt option " + a);
         } $else {
@@ -344,6 +488,18 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     }
     $if (inputs.len() == 0) {
         $ret usage("no input");
+    }
+    $if (test) {
+        $if (stated || private || output.length > 0 || theme.length > 0) {
+            $ret usage("--test writes no documentation: no --format, --theme, --output or --document-private-items");
+        }
+        $ret run_doctests(argc, argv, &words, &inputs);
+    }
+    $if (words.len() > 0) {
+        $ret usage(words[0] + " belongs to --test");
+    }
+    $if (theme.length > 0 && format != FORMAT_PAGE) {
+        $ret usage("--theme belongs to --format=html");
     }
     $var: $list[str] files <- [];
     i <- 0;
@@ -367,8 +523,10 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
         }
     }
     $var: bool written <- true;
-    $if (json) {
+    $if (format == FORMAT_RECORD) {
         written <- emit(fd, "{\"format_version\":1,\"modules\":[");
+    } $elif (format == FORMAT_PAGE) {
+        written <- emit(fd, page_opening(&files, theme));
     }
     $var: bool broken <- false;
     $var: uint64 modules <- 0;
@@ -377,7 +535,7 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
         # each file in a child, so that its memory is returned
         $var: int64 child <- h_fork();
         $if (child == 0) {
-            $if (document_file(files[i], json, private, modules == 0, fd)) {
+            $if (document_file(files[i], format, private, modules == 0, i, fd)) {
                 $sys_exit(0);
             }
             $sys_exit(1);
@@ -386,11 +544,17 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
             modules <- modules + 1;
         } $else {
             broken <- true;
+            # the index names every file, so the page says which one is missing
+            $if (format == FORMAT_PAGE) {
+                written <- emit(fd, "<section id=\"m" + str_from_u64(i) + "\">\n<h2>" + page_text(files[i]) + "</h2>\n<p>This file could not be documented.</p>\n</section>\n") && written;
+            }
         }
         i <- i + 1;
     }
-    $if (json) {
+    $if (format == FORMAT_RECORD) {
         written <- emit(fd, "]}\n") && written;
+    } $elif (format == FORMAT_PAGE) {
+        written <- emit(fd, "</body>\n</html>\n") && written;
     }
     $if (broken || !written) {
         $ret 1;

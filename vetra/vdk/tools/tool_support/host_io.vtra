@@ -90,6 +90,35 @@ $fn: h_env(argc: int64, argv: ptr, name: str) -> str {
     }
     $ret "";
 }
+# every NAME=value text of the environment block that follows the arguments
+$fn: h_environment(argc: int64, argv: ptr) -> $list[str] {
+    $var: $list[str] found <- [];
+    $var: int64 i <- argc + 1;
+    $loop {
+        $var: int64 p <- load_i64(argv + i * 8);
+        $if (p == 0) {
+            $break;
+        }
+        found.push(h_str(p as ptr));
+        i <- i + 1;
+    }
+    $ret found;
+}
+# the folder of the running program; "" when the system does not tell it
+$fn: h_program_folder() -> str {
+    $var: Arr[uint8:4096] path;
+    $var: int64 got <- $sys_call(89, h_cstr("/proc/self/exe"), &path[0], 4096);
+    $if (got < 1 || got >= 4096) {
+        $ret "";
+    }
+    $var: $list[uint8] bytes <- [];
+    $var: uint64 i <- 0;
+    $while (i < got as uint64) {
+        bytes.push(path[i]);
+        i <- i + 1;
+    }
+    $ret h_parent(h_str_range(&bytes, 0, bytes.len()));
+}
 $fn: h_write_fd(fd: int64, p: ptr, n: uint64) -> bool {
     $var: uint64 done <- 0;
     $while (done < n) {
