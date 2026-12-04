@@ -1,0 +1,120 @@
+$lang: 6;
+# ============================================================================
+# report_text: texts as they are put into records that other programs read. Whatever the bytes of a name, a path or the output of a
+# program are, the result is well formed UTF-8; a byte that belongs to no character becomes "?".
+#   rt_json(s) -> str   a JSON string with its quotes
+#   rt_xml(s) -> str    XML character data, also fit for an attribute in double quotes; control characters XML cannot hold become "?"
+# ============================================================================
+
+$import: ./host_io::*;
+
+# the length of the UTF-8 character that starts at the byte, 0 when none does
+$fn: rt_width(s: str, at: uint64) -> uint64 {
+    $var: uint64 c <- s.byte_at(at) as uint64;
+    $if (c < 128) {
+        $ret 1;
+    }
+    $var: uint64 n <- 0;
+    $var: uint64 low <- 128;
+    $var: uint64 high <- 191;
+    $if (c >= 194 && c <= 223) {
+        n <- 2;
+    } $elif (c >= 224 && c <= 239) {
+        n <- 3;
+        $if (c == 224) {
+            low <- 160;
+        } $elif (c == 237) {
+            high <- 159;
+        }
+    } $elif (c >= 240 && c <= 244) {
+        n <- 4;
+        $if (c == 240) {
+            low <- 144;
+        } $elif (c == 244) {
+            high <- 143;
+        }
+    }
+    $if (n == 0 || at + n > s.length) {
+        $ret 0;
+    }
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $var: uint64 next <- s.byte_at(at + i) as uint64;
+        $if (next < low || next > high) {
+            $ret 0;
+        }
+        low <- 128;
+        high <- 191;
+        i <- i + 1;
+    }
+    # the two code points that XML does not hold
+    $if (c == 239 && s.byte_at(at + 1) == 191 && s.byte_at(at + 2) >= 190) {
+        $ret 0;
+    }
+    $ret n;
+}
+
+$fn: rt_json(s: str) -> str {
+    $var: $list[uint8] out <- [34];
+    $var: str digits <- "0123456789abcdef";
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint64 n <- rt_width(s, i);
+        $var: uint8 c <- s.byte_at(i);
+        $if (n == 0) {
+            out.push(63);
+            n <- 1;
+        } $elif (c == 34 || c == 92) {
+            out.push(92);
+            out.push(c);
+        } $elif (c == 10) {
+            h_push_str(&mut out, "\\n");
+        } $elif (c < 32) {
+            h_push_str(&mut out, "\\u00");
+            out.push(digits.byte_at((c as uint64) >&s 4));
+            out.push(digits.byte_at((c as uint64) & 15));
+        } $else {
+            $var: uint64 k <- 0;
+            $while (k < n) {
+                out.push(s.byte_at(i + k));
+                k <- k + 1;
+            }
+        }
+        i <- i + n;
+    }
+    out.push(34);
+    $ret h_str_range(&out, 0, out.len());
+}
+
+$fn: rt_xml(s: str) -> str {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint64 n <- rt_width(s, i);
+        $var: uint8 c <- s.byte_at(i);
+        $if (n == 0 || (c < 32 && c != 9 && c != 10 && c != 13)) {
+            out.push(63);
+            n <- 1;
+        } $elif (c == 38) {
+            h_push_str(&mut out, "&amp;");
+        } $elif (c == 60) {
+            h_push_str(&mut out, "&lt;");
+        } $elif (c == 62) {
+            h_push_str(&mut out, "&gt;");
+        } $elif (c == 34) {
+            h_push_str(&mut out, "&quot;");
+        } $elif (c == 9 || c == 10 || c == 13) {
+            h_push_str(&mut out, "&#" + str_from_u64(c as uint64) + ";");
+        } $else {
+            $var: uint64 k <- 0;
+            $while (k < n) {
+                out.push(s.byte_at(i + k));
+                k <- k + 1;
+            }
+        }
+        i <- i + n;
+    }
+    $ret h_str_range(&out, 0, out.len());
+}
+
+$export: $all;

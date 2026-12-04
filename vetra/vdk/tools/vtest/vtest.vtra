@@ -2,8 +2,12 @@ $lang: 6;
 # ============================================================================
 # vtest: runs the $test blocks of sources (docs/platform/vdk/8), each test in a program of its own: the compiler's --test build of a copy of
 # the source in which the other tests and main are blanked, line numbers unchanged, relative imports made absolute.
-#   vtest --compiler=<path> [--list] [--exact] [--skip=<text>] [--timeout=<seconds>] [--ignored] [--fail-fast] [--fail-if-empty] [--nocapture]
+#   vtest --compiler=<path> [--list] [--exact] [--skip=<text>] [--timeout=<seconds>] [--ignored|--include-ignored]
+#         [--fail-fast|--no-fail-fast] [--fail-if-empty] [--nocapture] [--message-format=human|json] [--junit=<path>]
 #         [--scratch=<folder>] [--profile=dev|release] [-O0..-O3] [--doc] <file or folder>... [filter]  profile and level go to the compiler
+# --ignored runs only the ignored tests, --include-ignored runs them too. --message-format=json prints one record a line (suite_started,
+# test_started, test_ok, test_failed, test_ignored, suite_finished) in place of the text; --junit= writes the outcomes as JUnit XML and
+# replaces a file of that name.
 # --doc runs the ```vetra fences of docstrings instead of the $test blocks, named doc::<item> (a second fence of an item: doc::<item>#2).
 # Each fence is added to a copy of its source without tests and main: a fence that begins with $fn:, $struct:, $import: or $test: stands at
 # the top level, any other becomes the body of a test.
@@ -13,8 +17,17 @@ $lang: 6;
 # ============================================================================
 
 $import: ../tool_support/host_io::*;
+$import: ../tool_support/report_text::*;
 $import: ../tool_support/source_units::*;
 $import: ../vfmt/format::*;
+
+$const: uint64 OC_OK <- 0;
+$const: uint64 OC_FAILED <- 1;
+$const: uint64 OC_ERROR <- 2;
+$const: uint64 OC_IGNORED <- 3;
+# the most of the output of one test that goes into a record
+$const: uint64 OC_LOG <- 65536;
+$const: uint64 OC_REPORT <- 67108864;
 
 $struct: Run {
     str compiler;
@@ -38,6 +51,11 @@ $struct: Run {
     # --doc, and the body of the fence at hand
     uint64 doc;
     str fence;
+    uint64 only_ignored;
+    uint64 json;
+    # --junit=, and the file that the test processes add their cases to
+    str junit;
+    str part;
 }
 
 # one ```vetra fence of a docstring
@@ -266,6 +284,98 @@ $fn: show_log(path: str) -> void {
         h_out_bytes(&log);
     }
 }
+# the beginning of the output of a test; "" when there is none
+$fn: log_text(path: str) -> str {
+    $var: $list[uint8] log <- [];
+    $if (path.length == 0 || h_read_file(path, 1048576, &mut log) != H_READ_OK) {
+        $ret "";
+    }
+    $var: uint64 n <- log.len();
+    $if (n > OC_LOG) {
+        n <- OC_LOG;
+    }
+    $ret h_str_range(&log, 0, n);
+}
+
+$fn: add_to_part(part: str, text: str) -> bool {
+    # write only, append
+    $var: int64 fd <- $sys_open(h_cstr(part), 1025, 0);
+    $if (fd < 0) {
+        $ret false;
+    }
+    $var: bool done <- h_write_fd(fd, text.data, text.length);
+    $sys_close(fd);
+    $ret done;
+}
+
+# tells the outcome of one test in the forms that were asked for; log names the file with its output, or is ""
+$fn: outcome(r: &mut Run, kind: uint64, path: str, name: str, how: str, log: str) -> void {
+    $if (r.json == 1) {
+        $var: str where <- ",\"file\":" + rt_json(path) + ",\"name\":" + rt_json(name);
+        $if (kind == OC_OK) {
+            h_out("{\"event\":\"test_ok\"" + where + "}\n");
+        } $elif (kind == OC_IGNORED) {
+            h_out("{\"event\":\"test_ignored\"" + where + ",\"message\":" + rt_json(how) + "}\n");
+        } $else {
+            h_out("{\"event\":\"test_failed\"" + where + ",\"message\":" + rt_json(how) + ",\"stdout\":" + rt_json(log_text(log)) + "}\n");
+        }
+    } $elif (kind == OC_OK) {
+        h_out("ok    " + path + ": " + name + "\n");
+        $if (r.show == 1) {
+            show_log(log);
+        }
+    } $elif (kind == OC_IGNORED) {
+        h_out("skip  " + path + ": " + name + " (ignored: " + how + ")\n");
+    } $else {
+        $var: str word <- "FAIL  ";
+        $if (kind == OC_ERROR) {
+            word <- "error ";
+        }
+        h_out(word + path + ": " + name + " (" + how + ")\n");
+        $if (log.length > 0) {
+            show_log(log);
+        }
+    }
+    $if (r.junit.length == 0) {
+        $ret;
+    }
+    $var: str head <- "<testcase classname=\"" + rt_xml(path) + "\" name=\"" + rt_xml(name) + "\"";
+    $var: str body <- "/>\n";
+    $if (kind == OC_IGNORED) {
+        body <- "><skipped message=\"" + rt_xml(how) + "\"/></testcase>\n";
+    } $elif (kind != OC_OK) {
+        $var: str tag <- "failure";
+        $if (kind == OC_ERROR) {
+            tag <- "error";
+        }
+        body <- "><" + tag + " message=\"" + rt_xml(how) + "\">" + rt_xml(log_text(log)) + "</" + tag + "></testcase>\n";
+    }
+    $if (!add_to_part(r.part, head + body)) {
+        h_err("vtest: cannot add to " + r.part + "\n");
+        r.broken <- r.broken + 1;
+    }
+}
+
+# the report of the whole run, in place of any file of the name
+$fn: write_junit(r: &Run) -> bool {
+    $var: $list[uint8] cases <- [];
+    $if (h_read_file(r.part, OC_REPORT, &mut cases) != H_READ_OK) {
+        $ret false;
+    }
+    $var: $list[uint8] text <- [];
+    h_push_str(&mut text, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuite name=\"vtest\" tests=\"" + str_from_u64(r.passed + r.failed + r.broken + r.ignored) + "\" failures=\"" + str_from_u64(r.failed) + "\" errors=\"" + str_from_u64(r.broken) + "\" skipped=\"" + str_from_u64(r.ignored) + "\">\n");
+    $var: uint64 i <- 0;
+    $while (i < cases.len()) {
+        text.push(cases[i]);
+        i <- i + 1;
+    }
+    h_push_str(&mut text, "</testsuite>\n");
+    $var: int64 kind <- h_stat(r.junit).kind;
+    $if (kind != H_MISSING && kind != H_FILE) {
+        $ret false;
+    }
+    $ret h_write_atomic(r.junit, &text, 420);
+}
 
 # ---- doctests ------------------------------------------------------------------------------------------------
 # the name of the item whose block opens at the unit, or "module"
@@ -388,13 +498,13 @@ $fn: run_case(r: &mut Run, f: &mut VfFmt, path: str, name: str, serial: uint64, 
         build.push(r.compile_words[w]);
         w <- w + 1;
     }
+    $if (r.json == 1) {
+        h_out("{\"event\":\"test_started\",\"file\":" + rt_json(path) + ",\"name\":" + rt_json(name) + "}\n");
+    }
     $var: int64 status <- h_run(&build, stem + ".build", 600);
-    $var: bool stop <- false;
     $if (status != 0) {
-        h_out("error " + path + ": " + name + " (the compiler ended with " + str_from_i64(status) + ")\n");
-        show_log(stem + ".build");
         r.broken <- r.broken + 1;
-        stop <- true;
+        outcome(r, OC_ERROR, path, name, "the compiler ended with " + str_from_i64(status), stem + ".build");
     } $else {
         h_unlink(stem + ".log");
         $var: $list[str] program <- [stem + ".bin"];
@@ -412,11 +522,8 @@ $fn: run_case(r: &mut Run, f: &mut VfFmt, path: str, name: str, serial: uint64, 
             good <- result == 101 && (this.expected.length == 0 || log_holds(stem + ".log", this.expected));
         }
         $if (good) {
-            h_out("ok    " + path + ": " + name + "\n");
             r.passed <- r.passed + 1;
-            $if (r.show == 1) {
-                show_log(stem + ".log");
-            }
+            outcome(r, OC_OK, path, name, "", stem + ".log");
         } $else {
             $var: str how <- "exit " + str_from_i64(result);
             $if (result == 142) {
@@ -426,10 +533,8 @@ $fn: run_case(r: &mut Run, f: &mut VfFmt, path: str, name: str, serial: uint64, 
             } $elif (this.panics == 1 && result == 101) {
                 how <- "panicked without the expected text";
             }
-            h_out("FAIL  " + path + ": " + name + " (" + how + ")\n");
-            show_log(stem + ".log");
             r.failed <- r.failed + 1;
-            stop <- r.fail_fast == 1;
+            outcome(r, OC_FAILED, path, name, how, stem + ".log");
         }
     }
     h_unlink(stem + ".vtra");
@@ -448,8 +553,8 @@ $fn: run_apart(r: &mut Run, f: &mut VfFmt, path: str, name: str, serial: uint64,
         $sys_exit(0);
     }
     $if (h_wait(child) != 0) {
-        h_out("error " + path + ": " + name + " (the test could not be run)\n");
         r.broken <- r.broken + 1;
+        outcome(r, OC_ERROR, path, name, "the test could not be run", "");
         $ret;
     }
     r.passed <- load_i64(page) as uint64;
@@ -474,9 +579,15 @@ $fn: run_fences(r: &mut Run, f: &mut VfFmt, path: str, serial: uint64, cases: &$
             h_out(path + ": " + one.name + "\n");
             $continue;
         }
+        $if (r.only_ignored == 1) {
+            # a fence cannot be marked as ignored
+            r.found <- r.found - 1;
+            r.left_out <- r.left_out + 1;
+            $continue;
+        }
         $if (one.refused.length > 0) {
-            h_out("error " + path + ": " + one.name + " (" + one.refused + "; the test was not run)\n");
             r.broken <- r.broken + 1;
+            outcome(r, OC_ERROR, path, one.name, one.refused + "; the test was not run", "");
             $continue;
         }
         r.fence <- one.body;
@@ -511,19 +622,19 @@ $fn: run_file(r: &mut Run, path: str, serial: uint64, page: ptr) -> void {
         $var: str name <- cases[i].name;
         $var: uint64 keep <- i;
         i <- i + 1;
-        $if (!selected(r, name)) {
+        $if (!selected(r, name) || (r.only_ignored == 1 && cases[keep].ignored == 0)) {
             r.left_out <- r.left_out + 1;
             $continue;
         }
         r.found <- r.found + 1;
         $if (r.list == 0 && cases[keep].refused.length > 0) {
-            h_out("error " + path + ": " + name + " (" + cases[keep].refused + "; the test was not run)\n");
             r.broken <- r.broken + 1;
+            outcome(r, OC_ERROR, path, name, cases[keep].refused + "; the test was not run", "");
             $continue;
         }
         $if (r.list == 0 && cases[keep].ignored == 1 && r.with_ignored == 0) {
-            h_out("skip  " + path + ": " + name + " (ignored: " + cases[keep].note + ")\n");
             r.ignored <- r.ignored + 1;
+            outcome(r, OC_IGNORED, path, name, cases[keep].note, "");
             $continue;
         }
         $var: uint64 broken <- r.broken;
@@ -543,7 +654,7 @@ $fn: usage(why: str) -> int64 {
     $if (why.length > 0) {
         h_err("vtest: " + why + "\n");
     }
-    h_err("usage: vtest --compiler=<path> [--profile=dev|release] [-O0..-O3] [--list] [--exact] [--skip=<text>] [--timeout=<s>] [--ignored] [--fail-fast] [--fail-if-empty] [--nocapture] [--scratch=<folder>] [--doc] <file or folder>... [filter]\n");
+    h_err("usage: vtest --compiler=<path> [--profile=dev|release] [-O0..-O3] [--list] [--exact] [--skip=<text>] [--timeout=<s>] [--ignored|--include-ignored] [--fail-fast|--no-fail-fast] [--fail-if-empty] [--nocapture] [--message-format=human|json] [--junit=<path>] [--scratch=<folder>] [--doc] <file or folder>... [filter]\n");
     $ret 2;
 }
 
@@ -551,7 +662,7 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] args <- h_args(argc, argv);
     $var: $list[str] skips <- [];
     $var: $list[str] compile_words <- [];
-    $var: Run r <- Run { compiler: h_env(argc, argv, "VETRA_COMPILER"), scratch: "target/test", filter: "", skips: skips, seconds: 60, list: 0, exact: 0, fail_fast: 0, show: 0, found: 0, passed: 0, failed: 0, broken: 0, left_out: 0, with_ignored: 0, ignored: 0, compile_words: compile_words, doc: 0, fence: "" };
+    $var: Run r <- Run { compiler: h_env(argc, argv, "VETRA_COMPILER"), scratch: "target/test", filter: "", skips: skips, seconds: 60, list: 0, exact: 0, fail_fast: 0, show: 0, found: 0, passed: 0, failed: 0, broken: 0, left_out: 0, with_ignored: 0, ignored: 0, compile_words: compile_words, doc: 0, fence: "", only_ignored: 0, json: 0, junit: "", part: "" };
     $var: bool need_one <- false;
     $var: $list[str] inputs <- [];
     $var: uint64 i <- 1;
@@ -578,9 +689,20 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
         } $elif (a == "--exact") {
             r.exact <- 1;
         } $elif (a == "--ignored") {
+            r.only_ignored <- 1;
+            r.with_ignored <- 1;
+        } $elif (a == "--include-ignored") {
             r.with_ignored <- 1;
         } $elif (a == "--fail-fast") {
             r.fail_fast <- 1;
+        } $elif (a == "--no-fail-fast") {
+            r.fail_fast <- 0;
+        } $elif (a == "--message-format=human") {
+            r.json <- 0;
+        } $elif (a == "--message-format=json") {
+            r.json <- 1;
+        } $elif (a.starts_with("--junit=") && a.length > 8) {
+            r.junit <- a.slice(8, a.length);
         } $elif (a == "--nocapture") {
             r.show <- 1;
         } $elif (a == "--fail-if-empty") {
@@ -616,6 +738,20 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
         }
         i <- i + 1;
     }
+    $if (r.list == 1 && (r.json == 1 || r.junit.length > 0)) {
+        $ret usage("--list runs nothing, so it writes no records");
+    }
+    $if (r.junit.length > 0) {
+        r.part <- h_join(r.scratch, "report_" + str_from_i64(h_pid()) + ".part");
+        h_unlink(r.part);
+        $var: str empty <- "";
+        $if (!h_write_new(r.part, empty.data, 0, 384)) {
+            $ret usage("cannot write into " + r.scratch);
+        }
+    }
+    $if (r.json == 1) {
+        h_out("{\"event\":\"suite_started\",\"files\":" + str_from_u64(files.len()) + "}\n");
+    }
     $var: ptr page <- h_shared_page();
     i <- 0;
     $while (i < files.len()) {
@@ -625,7 +761,17 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
             $break;
         }
     }
-    $if (r.list == 0) {
+    $if (r.junit.length > 0) {
+        $var: bool written <- write_junit(&r);
+        h_unlink(r.part);
+        $if (!written) {
+            h_err("vtest: cannot write the report " + r.junit + "\n");
+            r.broken <- r.broken + 1;
+        }
+    }
+    $if (r.json == 1) {
+        h_out("{\"event\":\"suite_finished\",\"passed\":" + str_from_u64(r.passed) + ",\"failed\":" + str_from_u64(r.failed) + ",\"not_built\":" + str_from_u64(r.broken) + ",\"ignored\":" + str_from_u64(r.ignored) + ",\"filtered_out\":" + str_from_u64(r.left_out) + "}\n");
+    } $elif (r.list == 0) {
         h_out(str_from_u64(r.passed) + " passed, " + str_from_u64(r.failed) + " failed, " + str_from_u64(r.broken) + " not built, " + str_from_u64(r.ignored) + " ignored, " + str_from_u64(r.left_out) + " filtered out\n");
     }
     $if (r.broken > 0) {

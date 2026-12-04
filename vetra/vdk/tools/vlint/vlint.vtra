@@ -14,6 +14,7 @@ $lang: 6;
 # ============================================================================
 
 $import: ../tool_support/host_io::*;
+$import: ../tool_support/report_text::*;
 $import: ../tool_support/source_units::*;
 $import: ../vfmt/format::*;
 
@@ -162,7 +163,7 @@ $fn: report(l: &mut Lint, s: &Source, unit: int64, rule: uint64, message: str) -
     $var: str line <- str_from_i64(s.line_of[unit as uint64]);
     $var: str column <- str_from_i64(s.column_of[unit as uint64]);
     $if (l.json == 1) {
-        h_out("{\"code\":\"" + rule_name(rule) + "\",\"severity\":\"" + severity + "\",\"message\":\"" + message + "\",\"file\":\"" + s.path + "\",\"line\":" + line + ",\"col\":" + column + "}\n");
+        h_out("{\"code\":\"" + rule_name(rule) + "\",\"severity\":\"" + severity + "\",\"message\":" + rt_json(message) + ",\"file\":" + rt_json(s.path) + ",\"line\":" + line + ",\"col\":" + column + "}\n");
     } $else {
         h_out(s.path + ":" + line + ":" + column + ": " + severity + "[" + rule_name(rule) + "]: " + message + "\n");
     }
