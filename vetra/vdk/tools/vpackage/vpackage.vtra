@@ -17,7 +17,8 @@ $lang: 6;
 #                                                      the signature holds); --until (seconds since 1970) makes it expire
 #   vpackage yank <name> <version>   unyank <name> <version>   withdraws a version of the folder registry, or takes that back
 #   vpackage search <text>   info <name>                        listings of the folder registry; they verify nothing
-# A trust file may restrict a key to names and may name index keys (registry.vtra). sync records accepted snapshots in pkg.seen beside
+# A trust file may restrict a key to names and names the keys of the index (registry.vtra). An index is read only when a snapshot signed by
+# such a key covers it, unless the trust file opts out with the line "index unsigned". sync records accepted snapshots in pkg.seen beside
 # pkg.lock; keep that file, it is what refuses an older index. The verifier is named on the command line only.
 # Options: --project=<folder>  --registry=[<name>=]<folder>  --trust=<file>  --verifier=<compiler>  --cache=<folder>
 # Exit: 0 done, 2 usage, 3 manifest, resolution or lock, 8 registry, signature, checksum or archive.
@@ -565,7 +566,7 @@ $fn: vp_sync(o: &Options) -> str {
         $ret fault;
     }
     $if (res.trust.index_keys.len() == 0 && registry > 0) {
-        h_err("vpackage: warning: the trust file names no index key, so hidden or replayed versions of a registry cannot be noticed\n");
+        h_err("vpackage: warning: the trust file says 'index unsigned', so missing, hidden or replayed versions of a registry cannot be noticed\n");
     }
     h_out("vpackage: " + str_from_u64(count) + " packages in the build list\n");
     $ret "";
