@@ -13,18 +13,18 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | cli | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` |
 
 ## Queued, in order
-Sealing is passed over while it waits on the owner; `vetra` command line was passed over once for structures and mathematics.
+Items with new owner decisions come first.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
 | 2 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 3 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 4 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 3 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 4 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
 | 5 | `mvc`: run the ARM64 and RISC-V output, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
-| 6 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 7 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 8 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 6 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 7 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 8 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
 | 9 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
 | 10 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
 | 11 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` | K list |
@@ -169,17 +169,20 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Each owning item takes its findings on its next pass; compiler findings VF-02 to VF-06 (borrow checking, memory safety) and VF-08 were sent to the running compiler agent first.
 - Engines findings: engines item. VF-10 (X25519 branches on secrets) and library cryptography: system and service items.
 
+## Owner decisions of 2026-12-04 ("follow recommended" for the questions asked with a recommendation)
+- `vetra` forwards the key words (`vcmd`): approved, with the file tools; sent to the running command line pass.
+- The two refused test runs: approved after the files are read. `wasm_test.vtra`: sent to the running virtualization pass. Compiler regression programs of `tests/vetrac/compl/lang`: next vulnerability pass.
+- Sealing: move `vetrac/encrypt` to the full language, after a review of the library cryptography it needs (front end build change in `vcmd`).
+- Naming: sign attributes and contexts (design page first, then format and code).
+- Runtime: the release signature label `vetra-seal/v1/release` stays.
+- `mvc` ARM64 and RISC-V: run the output on the GitHub runner (user mode emulator installed there, not on this host).
+- Engines: `mvc` stays minimal; engines are rewritten without `str`, lists, `Result`, `Option` and `$impl`, a few math engines first to measure the effort.
+- Installation key: replacement on copies stays automatic.
+- Tests: clean up `tests/` and commit the Vetra tests once the running passes stop writing there.
+
 ## For the owner
-- Engines: every math engine file uses `str`, lists, `Result`, `Option` or `$impl`, which `mvc` does not have. Extend `mvc`, or rewrite the engines without them? `engines/pipe` and the old `engines/re` surface need a rewrite (they import modules that do not exist).
-- `mvc` ARM64 and RISC-V back ends (a29781b59) have never run: there is no emulator on this host and nothing was installed. Run them on your machines or the GitHub runner, or allow installing user mode `qemu` here (not recommended on this virtual server).
 - `__boot__` priority kernel (15447d962) was added to the closed dunder set (add only paragraph in the dunder conventions). No design exists: it only boots `__pipeline__` then `__vctrl__` and answers status; firmware, image verification, memory maps, interrupts and devices are neither specified nor built. Say what it should do.
-- Naming: attributes and contexts are not signed (the design signs records only), so a store writer can alter or add them unnoticed. Sign them too?
-- WebAssembly: the VF-22 fix has not been run against the existing tests; running `tests/vdk/virt/wasm_test.vtra` was refused by the permission check. The compiler regression programs in `tests/vetrac/compl/lang` were likewise refused for the vulnerability pass. Run them, or allow it.
-- Sealing: move `vetrac/encrypt` to the full language (needs a review of the library cryptography and a front end build change in `vcmd`), or keep suite 1 in the seed dialect? Until then hybrid suite 2, password protection and the installation key stay out of its reach.
-- Key words in `vetra`: allow the `vcmd` edits the permission check denied (forwarding in `matrix/protect.vtra`, a build line in `build_front.sh`, help in `utility.vtra`, rows in `command-line.md`, and the matrix test expecting `keys init` to be refused)?
-- Runtime: confirm the release signature label "vetra-seal/v1/release" (zero byte, SHA-256 of `release.sums`), chosen by the agent for VF-18.
 - Installation key (owner choice 2026-12-03: made at install time): built (`vetra_key`, `release-key.yml`, wired into `release.yml` and `bootstrap.yml`). Open, see `installation-key.md` section 7; an exact clone with identical marks cannot be detected (`strip` or `renew`); the workflows have not run on GitHub.
-- Tests: clean up `tests/` and commit the Vetra tests (only 6 of 553 `.vtra` files are tracked; tracked Python and shell files fail the `testing.yml` folder check)? (no agent can settle these)
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).
 - Mathematics: self test case 10, 4,726 placeholder rows, workbook Rules rows 7 and 14 and Expressions row 30007.
 - `docs/platform/vre` page 4 dependency table breaks its own layering rule and its lazy counts disagree; page 5 section 13.1 `engine: { jit: tiered }` contradicts the boolean key.

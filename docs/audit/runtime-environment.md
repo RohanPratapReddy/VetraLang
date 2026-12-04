@@ -80,7 +80,7 @@ Assembly is refused: names with two numbers (`E_BUDGET_EXCEEDED`, `E_SHRINK_BLOC
 - page four: the dependency column breaks its own section eight (eight upward layer edges; twenty modules on or behind eager cycles), so conformance requirement four fails for every tree until the table is corrected
 - page four: lazy count in section 2.2 differs from the table; the table has more rows than the matrix of page eight
 - page five section 13.1: the example `engine: { jit: tiered }` contradicts the boolean key
-- chosen here, for the owner to confirm: the release signature covers `vetra-seal/v1/release`, a zero byte and the digest of the release list; an optional `RELEASE_COUNTER` line of the signed `release` file carries the rollback counter; `BUILD_ID` hashes the release list without the `release` line; the signature file is `release.sums.sig`; `--allow-superuser` is an added flag; archives are limited to 64 MiB unpacked
+- chosen here (the owner confirmed the label `vetra-seal/v1/release` on 2026-12-04; the other choices are still to be confirmed): the release signature covers `vetra-seal/v1/release`, a zero byte and the digest of the release list; an optional `RELEASE_COUNTER` line of the signed `release` file carries the rollback counter; `BUILD_ID` hashes the release list without the `release` line; the signature file is `release.sums.sig`; `--allow-superuser` is an added flag; archives are limited to 64 MiB unpacked
 
 ## Next
 
