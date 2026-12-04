@@ -2,57 +2,80 @@ $lang: 6;
 # ============================================================================
 # engines/compilation/ir_passes
 # ============================================================================
-# Verification, constant folding, dead code removal and live ranges for a straight line block that ends in its only
-# Ret. Value lookups scan the block.
+# Verification, constant folding, dead code removal, live ranges and linear scan register assignment for a straight
+# line block that ends in its only Ret. Value lookups scan the block. Every pass but ir_verify requires a verified
+# block.
 $import: ./types;
-$import: ../../vre/vlib/_base/algorithm/ecosystem/cpp_systems_algo::{ LlvmLiveInterval };
+
+$fn: ir_init(b: &mut IrBlock) -> void { b.count <- 0; }
+
+$fn: ir_push(b: &mut IrBlock, op: IrOp, dst: uint32, lhs: uint32, rhs: uint32, imm: int64) -> CompileError {
+    $var: uint64 at <- b.count;
+    $if (at >= IR_CAPACITY) { $ret CompileError::CapacityReached; }
+    b.code[at].op <- op;
+    b.code[at].dst <- dst;
+    b.code[at].lhs <- lhs;
+    b.code[at].rhs <- rhs;
+    b.code[at].imm <- imm;
+    b.count <- at + 1;
+    $ret CompileError::Ok;
+}
 
 $fn: ir_is_binary(op: IrOp) -> bool { $ret op == IrOp::Add || op == IrOp::Sub || op == IrOp::Mul; }
 
 $fn: ir_defines(op: IrOp) -> bool { $ret op == IrOp::ConstI64 || ir_is_binary(op); }
 
 # Index of the instruction before `before` that defines the value, or `before` when there is none.
-$fn: ir_def_of(code: &$list[IrInstr], vreg: uint32, before: uint64) -> uint64 {
+$fn: ir_def_of(b: &IrBlock, vreg: uint32, before: uint64) -> uint64 {
     $var: uint64 i <- 0;
     $while (i < before) {
-        $if (ir_defines(code[i].op) && code[i].dst == vreg) { $ret i; }
+        $if (ir_defines(b.code[i].op) && b.code[i].dst == vreg) { $ret i; }
         i <- i + 1;
     }
     $ret before;
 }
 
-$fn: ir_verify(code: &$list[IrInstr]) -> CompileError {
-    $if (code.len() == 0 || code[code.len() - 1].op != IrOp::Ret) { $ret CompileError::MalformedIr; }
+$fn: ir_verify(b: &IrBlock) -> CompileError {
+    $if (b.count > IR_CAPACITY) { $ret CompileError::CapacityReached; }
+    $if (b.count == 0) { $ret CompileError::MalformedIr; }
+    $if (b.code[b.count - 1].op != IrOp::Ret) { $ret CompileError::MalformedIr; }
     $var: uint64 i <- 0;
-    $while (i < code.len()) {
-        $var: IrInstr c <- code[i];
-        $if (c.op == IrOp::Ret && i + 1 != code.len()) { $ret CompileError::MalformedIr; }
-        $if (ir_defines(c.op) && ir_def_of(code, c.dst, i) < i) { $ret CompileError::MalformedIr; }
-        $if ((ir_is_binary(c.op) || c.op == IrOp::Ret) && ir_def_of(code, c.lhs, i) == i) { $ret CompileError::MalformedIr; }
-        $if (ir_is_binary(c.op) && ir_def_of(code, c.rhs, i) == i) { $ret CompileError::MalformedIr; }
+    $while (i < b.count) {
+        $var: IrOp op <- b.code[i].op;
+        $if (op == IrOp::Ret && i + 1 != b.count) { $ret CompileError::MalformedIr; }
+        $if (ir_defines(op) && ir_def_of(b, b.code[i].dst, i) < i) { $ret CompileError::MalformedIr; }
+        $if ((ir_is_binary(op) || op == IrOp::Ret) && ir_def_of(b, b.code[i].lhs, i) == i) { $ret CompileError::MalformedIr; }
+        $if (ir_is_binary(op) && ir_def_of(b, b.code[i].rhs, i) == i) { $ret CompileError::MalformedIr; }
         i <- i + 1;
     }
     $ret CompileError::Ok;
 }
 
 # Replaces every operator whose operands are constants by its value (two's complement wrap around). One forward pass
-# folds whole chains. Requires verified code; returns the number of instructions folded.
-$fn: ir_const_fold(code: &mut $list[IrInstr]) -> uint64 {
+# folds whole chains. Returns the number of instructions folded.
+$fn: ir_const_fold(b: &mut IrBlock) -> uint64 {
     $var: uint64 folded <- 0;
     $var: uint64 i <- 0;
-    $while (i < code.len()) {
-        $var: IrInstr c <- code[i];
-        $if (ir_is_binary(c.op)) {
-            $var: uint64 a <- ir_def_of(code, c.lhs, i);
-            $var: uint64 b <- ir_def_of(code, c.rhs, i);
-            $if (a < i && b < i && code[a].op == IrOp::ConstI64 && code[b].op == IrOp::ConstI64) {
-                $var: uint64 x <- code[a].imm as uint64;
-                $var: uint64 y <- code[b].imm as uint64;
-                $var: uint64 v <- x + y;
-                $if (c.op == IrOp::Sub) { v <- x - y; }
-                $if (c.op == IrOp::Mul) { v <- x * y; }
-                code[i] <- IrInstr { op: IrOp::ConstI64, dst: c.dst, lhs: 0, rhs: 0, imm: v as int64 };
-                folded <- folded + 1;
+    $while (i < b.count) {
+        $var: IrOp op <- b.code[i].op;
+        $if (ir_is_binary(op)) {
+            $var: uint32 lhs <- b.code[i].lhs;
+            $var: uint32 rhs <- b.code[i].rhs;
+            $var: uint64 l <- ir_def_of(b, lhs, i);
+            $var: uint64 r <- ir_def_of(b, rhs, i);
+            $if (l < i && r < i) {
+                $if (b.code[l].op == IrOp::ConstI64 && b.code[r].op == IrOp::ConstI64) {
+                    $var: uint64 x <- b.code[l].imm as uint64;
+                    $var: uint64 y <- b.code[r].imm as uint64;
+                    $var: uint64 v <- x +% y;
+                    $if (op == IrOp::Sub) { v <- x -% y; }
+                    $if (op == IrOp::Mul) { v <- x *% y; }
+                    b.code[i].op <- IrOp::ConstI64;
+                    b.code[i].lhs <- 0;
+                    b.code[i].rhs <- 0;
+                    b.code[i].imm <- v as int64;
+                    folded <- folded + 1;
+                }
             }
         }
         i <- i + 1;
@@ -61,50 +84,89 @@ $fn: ir_const_fold(code: &mut $list[IrInstr]) -> uint64 {
 }
 
 # Keeps Ret and the instructions its value depends on; Nop and unused definitions are dropped.
-$fn: ir_remove_dead(code: &$list[IrInstr]) -> $list[IrInstr] {
-    $var: $list[bool] live <- [];
+$fn: ir_remove_dead(b: &mut IrBlock) -> void {
+    $var: Arr[bool:1024] live <- [false; 1024];
     $var: uint64 i <- 0;
-    $while (i < code.len()) { live.push(code[i].op == IrOp::Ret); i <- i + 1; }
+    $while (i < b.count) { live[i] <- b.code[i].op == IrOp::Ret; i <- i + 1; }
     $while (i > 0) {
         i <- i - 1;
         $if (live[i]) {
-            $var: IrInstr c <- code[i];
-            $if (ir_is_binary(c.op) || c.op == IrOp::Ret) {
-                $var: uint64 a <- ir_def_of(code, c.lhs, i);
-                $if (a < i) { live[a] <- true; }
+            $var: IrOp op <- b.code[i].op;
+            $var: uint32 lhs <- b.code[i].lhs;
+            $var: uint32 rhs <- b.code[i].rhs;
+            $if (ir_is_binary(op) || op == IrOp::Ret) {
+                $var: uint64 l <- ir_def_of(b, lhs, i);
+                $if (l < i) { live[l] <- true; }
             }
-            $if (ir_is_binary(c.op)) {
-                $var: uint64 b <- ir_def_of(code, c.rhs, i);
-                $if (b < i) { live[b] <- true; }
+            $if (ir_is_binary(op)) {
+                $var: uint64 r <- ir_def_of(b, rhs, i);
+                $if (r < i) { live[r] <- true; }
             }
         }
     }
-    $var: $list[IrInstr] out <- [];
-    $while (i < code.len()) {
-        $if (live[i]) { out.push(code[i]); }
+    $var: uint64 kept <- 0;
+    $while (i < b.count) {
+        $if (live[i]) {
+            $var: IrOp op <- b.code[i].op;
+            $var: uint32 dst <- b.code[i].dst;
+            $var: uint32 lhs <- b.code[i].lhs;
+            $var: uint32 rhs <- b.code[i].rhs;
+            $var: int64 imm <- b.code[i].imm;
+            b.code[kept].op <- op;
+            b.code[kept].dst <- dst;
+            b.code[kept].lhs <- lhs;
+            b.code[kept].rhs <- rhs;
+            b.code[kept].imm <- imm;
+            kept <- kept + 1;
+        }
         i <- i + 1;
     }
-    $ret out;
+    b.count <- kept;
 }
 
-# One interval per definition, from its instruction to its last use, in instruction order.
-$fn: ir_live_intervals(code: &$list[IrInstr]) -> $list[LlvmLiveInterval] {
-    $var: $list[LlvmLiveInterval] out <- [];
+# One interval per definition, in instruction order, and so ordered by start.
+$fn: ir_live_intervals(b: &IrBlock, out: &mut IrIntervals) -> void {
+    out.count <- 0;
     $var: uint64 i <- 0;
-    $while (i < code.len()) {
-        $if (ir_defines(code[i].op)) {
+    $while (i < b.count) {
+        $if (ir_defines(b.code[i].op)) {
+            $var: uint32 vreg <- b.code[i].dst;
             $var: uint64 last <- i;
             $var: uint64 j <- i + 1;
-            $while (j < code.len()) {
-                $var: IrInstr u <- code[j];
-                $if (((ir_is_binary(u.op) || u.op == IrOp::Ret) && u.lhs == code[i].dst) || (ir_is_binary(u.op) && u.rhs == code[i].dst)) { last <- j; }
+            $while (j < b.count) {
+                $var: IrOp op <- b.code[j].op;
+                $if ((ir_is_binary(op) || op == IrOp::Ret) && b.code[j].lhs == vreg) { last <- j; }
+                $if (ir_is_binary(op) && b.code[j].rhs == vreg) { last <- j; }
                 j <- j + 1;
             }
-            out.push(LlvmLiveInterval { vreg: code[i].dst as uint64, start: i, end: last });
+            $var: uint64 at <- out.count;
+            out.at[at].vreg <- vreg;
+            out.at[at].slot <- 0;
+            out.at[at].start <- i;
+            out.at[at].end <- last;
+            out.count <- at + 1;
         }
         i <- i + 1;
     }
-    $ret out;
 }
 
-$export: $all;
+# Linear scan over intervals ordered by start: each takes the lowest of the registers slots that no earlier interval
+# still live at its start holds; one that ends there is free again. Spilling is not implemented: SpillUnsupported when
+# none is free. At most 32 registers.
+$fn: ir_assign_registers(iv: &mut IrIntervals, registers: uint32) -> CompileError {
+    $if (registers == 0 || registers > 32 || iv.count > IR_CAPACITY) { $ret CompileError::AllocationFailed; }
+    $var: Arr[uint64:32] held_until <- [0; 32];
+    $var: Arr[bool:32] held <- [false; 32];
+    $var: uint64 i <- 0;
+    $while (i < iv.count) {
+        $var: uint64 start <- iv.at[i].start;
+        $var: uint64 slot <- 0;
+        $while (slot < (registers as uint64) && held[slot] && held_until[slot] > start) { slot <- slot + 1; }
+        $if (slot == (registers as uint64)) { $ret CompileError::SpillUnsupported; }
+        held[slot] <- true;
+        held_until[slot] <- iv.at[i].end;
+        iv.at[i].slot <- slot as uint32;
+        i <- i + 1;
+    }
+    $ret CompileError::Ok;
+}

@@ -2,7 +2,7 @@ $lang: 6;
 # ============================================================================
 # engines/compilation/types
 # ============================================================================
-# Error bands E7640..E7659, E9202..E9269
+# Error bands E7640..E7659, E9202..E9269. Fixed capacities: a block that would pass one is refused.
 
 $enum: TargetArch : uint8 {
     X86_64 <- 0,
@@ -19,6 +19,9 @@ $enum: IrOp : uint8 {
     Nop <- 5
 }
 
+$const: uint64 IR_CAPACITY <- 1024;
+$const: uint64 CODE_CAPACITY <- 12288;
+
 # Static single assignment over virtual registers: dst for ConstI64, Add, Sub and Mul; lhs and rhs for the three
 # operators; lhs for Ret.
 $struct: IrInstr {
@@ -29,12 +32,34 @@ $struct: IrInstr {
     int64  imm;
 }
 
+$struct: IrBlock {
+    uint64             count;
+    Arr[IrInstr:1024]  code;
+}
+
+# The life of one definition, from its instruction to its last use, and the register slot given to it.
+$struct: IrInterval {
+    uint32 vreg;
+    uint32 slot;
+    uint64 start;
+    uint64 end;
+}
+
+$struct: IrIntervals {
+    uint64                count;
+    Arr[IrInterval:1024]  at;
+}
+
+$struct: CodeBytes {
+    uint64             length;
+    Arr[uint8:12288]   at;
+}
+
 $enum: CompileError : uint16 {
     Ok <- 0,
     MalformedIr <- 7640,
     UnsupportedTarget <- 7641,
     SpillUnsupported <- 7642,
-    AllocationFailed <- 7643
+    AllocationFailed <- 7643,
+    CapacityReached <- 7644
 }
-
-$export: $all;

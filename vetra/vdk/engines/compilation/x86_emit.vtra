@@ -3,13 +3,11 @@ $lang: 6;
 # engines/compilation/x86_emit
 # ============================================================================
 # x86-64 machine code for a block: a function without arguments that returns the Ret value in rax. Registers come
-# from the linear scan allocator of _base/algorithm over the caller saved set rax, rcx, rdx, rsi, rdi, r8, r9, r10;
-# r11 is the scratch register. Blocks that would need spilling and other targets are refused. The code is returned as
-# bytes; mapping and running it is the caller's concern.
+# from the linear scan of ./ir_passes over the caller saved set rax, rcx, rdx, rsi, rdi, r8, r9, r10; r11 is the
+# scratch register. Blocks that would need spilling and other targets are refused. The code is bytes in storage of the
+# caller; mapping and running it is the caller's concern.
 $import: ./types;
 $import: ./ir_passes;
-$import: ../../vre/vlib/_base/algorithm/core::{ AlgoError };
-$import: ../../vre/vlib/_base/algorithm/ecosystem/cpp_systems_algo::{ LlvmLiveInterval, LlvmRegAllocResult, llvm_linear_scan_regalloc };
 
 $const: uint32 X86_ALLOCATABLE <- 8;
 $const: uint8 X86_SCRATCH <- 11;
@@ -19,118 +17,107 @@ $fn: x86_register(slot: uint32) -> uint8 {
     $ret (slot as uint8) + 3;            # 3..7 -> rsi, rdi, r8, r9, r10
 }
 
+# The capacity holds the longest code a block of full length can give.
+$fn: x86_byte(out: &mut CodeBytes, b: uint8) -> void {
+    $var: uint64 at <- out.length;
+    out.at[at] <- b;
+    out.length <- at + 1;
+}
+
 $fn: x86_rex(reg: uint8, rm: uint8) -> uint8 { $ret 0x48 | ((reg >&s 3) <&s 2) | (rm >&s 3); }
 
 $fn: x86_modrm(reg: uint8, rm: uint8) -> uint8 { $ret 0xC0 | ((reg & 7) <&s 3) | (rm & 7); }
 
-$fn: x86_mov_imm(out: &mut $list[uint8], dst: uint8, imm: uint64) -> void {
-    out.push(x86_rex(0, dst));
-    out.push(0xB8 + (dst & 7));
+$fn: x86_mov_imm(out: &mut CodeBytes, dst: uint8, imm: uint64) -> void {
+    x86_byte(out, x86_rex(0, dst));
+    x86_byte(out, 0xB8 + (dst & 7));
     $var: uint64 i <- 0;
-    $while (i < 8) { out.push(((imm >&s (8 * i)) & 0xFF) as uint8); i <- i + 1; }
+    $while (i < 8) { x86_byte(out, ((imm >&s (8 * i)) & 0xFF) as uint8); i <- i + 1; }
 }
 
 # opcode 0x89 mov, 0x01 add, 0x29 sub: destination in r/m, source in reg
-$fn: x86_rm_reg(out: &mut $list[uint8], opcode: uint8, dst: uint8, src: uint8) -> void {
-    out.push(x86_rex(src, dst));
-    out.push(opcode);
-    out.push(x86_modrm(src, dst));
+$fn: x86_rm_reg(out: &mut CodeBytes, opcode: uint8, dst: uint8, src: uint8) -> void {
+    x86_byte(out, x86_rex(src, dst));
+    x86_byte(out, opcode);
+    x86_byte(out, x86_modrm(src, dst));
 }
 
-$fn: x86_imul(out: &mut $list[uint8], dst: uint8, src: uint8) -> void {
-    out.push(x86_rex(dst, src));
-    out.push(0x0F);
-    out.push(0xAF);
-    out.push(x86_modrm(dst, src));
+$fn: x86_imul(out: &mut CodeBytes, dst: uint8, src: uint8) -> void {
+    x86_byte(out, x86_rex(dst, src));
+    x86_byte(out, 0x0F);
+    x86_byte(out, 0xAF);
+    x86_byte(out, x86_modrm(dst, src));
 }
 
-$fn: x86_move(out: &mut $list[uint8], dst: uint8, src: uint8) -> void {
+$fn: x86_move(out: &mut CodeBytes, dst: uint8, src: uint8) -> void {
     $if (dst != src) { x86_rm_reg(out, 0x89, dst, src); }
 }
 
-$fn: x86_apply(out: &mut $list[uint8], op: IrOp, dst: uint8, src: uint8) -> void {
+$fn: x86_apply(out: &mut CodeBytes, op: IrOp, dst: uint8, src: uint8) -> void {
     $if (op == IrOp::Add) { x86_rm_reg(out, 0x01, dst, src); }
     $if (op == IrOp::Sub) { x86_rm_reg(out, 0x29, dst, src); }
     $if (op == IrOp::Mul) { x86_imul(out, dst, src); }
 }
 
-# Physical register of a value; the allocation lists one entry per interval.
-$fn: x86_home(iv: &$list[LlvmLiveInterval], alloc: &LlvmRegAllocResult, vreg: uint32) -> Result[uint8, CompileError] {
+# Physical register of a value; false when no interval defines it.
+$fn: x86_home(iv: &IrIntervals, vreg: uint32, out: &mut uint8) -> bool {
     $var: uint64 i <- 0;
-    $while (i < iv.len()) {
-        $if (iv[i].vreg == (vreg as uint64)) {
-            $match: alloc.assigned_reg[i] {
-                Option[uint32]::Some(s) => { $ret Result[uint8, CompileError]::Ok(x86_register(s)); },
-                Option[uint32]::None => { $ret Result[uint8, CompileError]::Err(CompileError::SpillUnsupported); }
-            }
-        }
+    $while (i < iv.count) {
+        $if (iv.at[i].vreg == vreg) { *out <- x86_register(iv.at[i].slot); $ret true; }
         i <- i + 1;
     }
-    $ret Result[uint8, CompileError]::Err(CompileError::MalformedIr);
+    $ret false;
 }
 
-$fn: x86_lower(code: &$list[IrInstr], iv: &$list[LlvmLiveInterval], alloc: &LlvmRegAllocResult) -> Result[$list[uint8], CompileError] {
-    $var: $list[uint8] out <- [];
+# Emits a verified block whose intervals have registers assigned with at most X86_ALLOCATABLE slots.
+$fn: x86_lower(b: &IrBlock, iv: &IrIntervals, out: &mut CodeBytes) -> CompileError {
+    out.length <- 0;
+    $if (b.count > IR_CAPACITY) { $ret CompileError::CapacityReached; }
     $var: uint64 i <- 0;
-    $while (i < code.len()) {
-        $var: IrInstr c <- code[i];
+    $while (i < b.count) {
+        $var: IrOp op <- b.code[i].op;
         $var: uint8 d <- 0;
-        $var: uint8 a <- 0;
-        $var: uint8 b <- 0;
-        $if (ir_defines(c.op)) {
-            $match: x86_home(iv, alloc, c.dst) {
-                Result[uint8, CompileError]::Ok(r) => { d <- r; },
-                Result[uint8, CompileError]::Err(e) => { $ret Result[$list[uint8], CompileError]::Err(e); }
-            }
+        $var: uint8 l <- 0;
+        $var: uint8 r <- 0;
+        $if (ir_defines(op)) {
+            $if (!x86_home(iv, b.code[i].dst, &mut d)) { $ret CompileError::MalformedIr; }
         }
-        $if (ir_is_binary(c.op) || c.op == IrOp::Ret) {
-            $match: x86_home(iv, alloc, c.lhs) {
-                Result[uint8, CompileError]::Ok(r) => { a <- r; },
-                Result[uint8, CompileError]::Err(e) => { $ret Result[$list[uint8], CompileError]::Err(e); }
-            }
+        $if (ir_is_binary(op) || op == IrOp::Ret) {
+            $if (!x86_home(iv, b.code[i].lhs, &mut l)) { $ret CompileError::MalformedIr; }
         }
-        $if (ir_is_binary(c.op)) {
-            $match: x86_home(iv, alloc, c.rhs) {
-                Result[uint8, CompileError]::Ok(r) => { b <- r; },
-                Result[uint8, CompileError]::Err(e) => { $ret Result[$list[uint8], CompileError]::Err(e); }
-            }
+        $if (ir_is_binary(op)) {
+            $if (!x86_home(iv, b.code[i].rhs, &mut r)) { $ret CompileError::MalformedIr; }
         }
-        $if (c.op == IrOp::ConstI64) { x86_mov_imm(&mut out, d, c.imm as uint64); }
-        $if (ir_is_binary(c.op)) {
-            $if (d == a) { x86_apply(&mut out, c.op, d, b); }
+        $if (op == IrOp::ConstI64) { x86_mov_imm(out, d, b.code[i].imm as uint64); }
+        $if (ir_is_binary(op)) {
+            $if (d == l) { x86_apply(out, op, d, r); }
             $else {
-                $if (d != b) { x86_move(&mut out, d, a); x86_apply(&mut out, c.op, d, b); }
-                $else {
-                    x86_move(&mut out, X86_SCRATCH, a);
-                    x86_apply(&mut out, c.op, X86_SCRATCH, b);
-                    x86_move(&mut out, d, X86_SCRATCH);
+                $if (d != r) {
+                    x86_move(out, d, l);
+                    x86_apply(out, op, d, r);
+                } $else {
+                    x86_move(out, X86_SCRATCH, l);
+                    x86_apply(out, op, X86_SCRATCH, r);
+                    x86_move(out, d, X86_SCRATCH);
                 }
             }
         }
-        $if (c.op == IrOp::Ret) { x86_move(&mut out, 0, a); out.push(0xC3); }
+        $if (op == IrOp::Ret) { x86_move(out, 0, l); x86_byte(out, 0xC3); }
         i <- i + 1;
     }
-    $ret Result[$list[uint8], CompileError]::Ok(out);
+    $ret CompileError::Ok;
 }
 
-# Verify, fold, drop dead code, allocate registers and emit.
-$fn: compile_block(source: &$list[IrInstr], arch: TargetArch) -> Result[$list[uint8], CompileError] {
-    $if (arch != TargetArch::X86_64) { $ret Result[$list[uint8], CompileError]::Err(CompileError::UnsupportedTarget); }
-    $var: CompileError v <- ir_verify(source);
-    $if (v != CompileError::Ok) { $ret Result[$list[uint8], CompileError]::Err(v); }
-    $var: $list[IrInstr] work <- [];
-    $var: uint64 i <- 0;
-    $while (i < source.len()) { work.push(source[i]); i <- i + 1; }
-    ir_const_fold(&mut work);
-    $var: $list[IrInstr] code <- ir_remove_dead(&work);
-    $var: $list[LlvmLiveInterval] iv <- ir_live_intervals(&code);
-    $match: llvm_linear_scan_regalloc(&iv, X86_ALLOCATABLE) {
-        Result[LlvmRegAllocResult, AlgoError]::Ok(alloc) => {
-            $if (alloc.spilled_vregs.len() > 0) { $ret Result[$list[uint8], CompileError]::Err(CompileError::SpillUnsupported); }
-            $ret x86_lower(&code, &iv, &alloc);
-        },
-        Result[LlvmRegAllocResult, AlgoError]::Err(_) => { $ret Result[$list[uint8], CompileError]::Err(CompileError::AllocationFailed); }
-    }
+# Verify, fold, drop dead code, assign registers and emit. The block is changed by the passes.
+$fn: compile_block(b: &mut IrBlock, arch: TargetArch, iv: &mut IrIntervals, out: &mut CodeBytes) -> CompileError {
+    out.length <- 0;
+    $if (arch != TargetArch::X86_64) { $ret CompileError::UnsupportedTarget; }
+    $var: CompileError e <- ir_verify(b);
+    $if (e != CompileError::Ok) { $ret e; }
+    ir_const_fold(b);
+    ir_remove_dead(b);
+    ir_live_intervals(b, iv);
+    e <- ir_assign_registers(iv, X86_ALLOCATABLE);
+    $if (e != CompileError::Ok) { $ret e; }
+    $ret x86_lower(b, iv, out);
 }
-
-$export: $all;
