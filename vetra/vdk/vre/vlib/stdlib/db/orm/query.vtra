@@ -60,7 +60,7 @@ $struct:OrmQuery {
     uint64 njoin;
     &[uint8] scratch;
     uint64 spos;
-    uint64 err;
+    int64 err;
 }
 
 $fn:"orm_lookup_code"(&[uint8] n) -> uint64 {
@@ -160,7 +160,7 @@ $fn:"orm_resolve"(&OrmQuery q, &[uint8] key, &uint64 col, &uint64 qj, &uint64 lk
             g <- orm_field_by_name(q.reg, tm as uint64, seg);
             $if (g < 0) { $ret ERR_ORM_LOOKUP_INVALID; }
             alias <- orm_join_alias(q, f as uint64);
-            $if (q.err != 0) { $ret q.err as int64; }
+            $if (q.err != 0) { $ret q.err; }
             jx <- 0; i <- 0;
             $while (i < q.njoin) { $if (q.jfk[i] == f as uint64) { jx <- i + 1; } i += 1; }
             *qj <- jx; f <- g;
@@ -208,7 +208,7 @@ $fn:"orm_cond"(&OrmQuery q, &[uint8] key, uint64 val) -> uint64 {
     $var: int64 st <- 0;
     $var: uint64 second <- 0;
     st <- orm_resolve(q, key, &col, &qj, &lk);
-    $if (st != 0) { $if (q.err == 0) { q.err <- st as uint64; } $ret 0; }
+    $if (st != 0) { $if (q.err == 0) { q.err <- st; } $ret 0; }
     cn <- sql_col(q.ast, orm_qual(q, qj), q.reg.meta.cols[col].name);
     $if (lk == OL_ISNULL) { $ret sql_un(q.ast, SQL_ISNULL, cn); }
     $if (lk == OL_NOT_ISNULL) { $ret sql_un(q.ast, SQL_NOTNULL, cn); }
@@ -221,7 +221,7 @@ $fn:"orm_cond"(&OrmQuery q, &[uint8] key, uint64 val) -> uint64 {
     $if (lk == OL_LTE) { $ret sql_bin(q.ast, SQL_LE, cn, val); }
     $if (lk == OL_IN || lk == OL_NOT_IN) {
         $if (vk != SQL_LIST) { q.err <- ERR_ORM_LOOKUP_INVALID; $ret 0; }
-        $ret sql_in(q.ast, cn, val, lk == OL_NOT_IN);
+        $ret sql_in(q.ast, cn, val, (lk == OL_NOT_IN) as uint64);
     }
     $if (lk == OL_RANGE) {
         $if (vk != SQL_LIST || q.ast.nodes[val].n != 2) { q.err <- ERR_ORM_LOOKUP_INVALID; $ret 0; }
@@ -241,7 +241,7 @@ $fn:"orm_cond"(&OrmQuery q, &[uint8] key, uint64 val) -> uint64 {
 }
 
 $fn:"orm_where"(&OrmQuery q, uint64 cond) -> int64 {
-    $if (cond == 0) { $if (q.err != 0) { $ret q.err as int64; } $ret ERR_ORM_LOOKUP_INVALID; }
+    $if (cond == 0) { $if (q.err != 0) { $ret q.err; } $ret ERR_ORM_LOOKUP_INVALID; }
     sql_sel_where(q.ast, q.sel, cond);
     $ret 0;
 }
@@ -265,7 +265,7 @@ $fn:"orm_order"(&OrmQuery q, &[uint8] key) -> int64 {
     $var: int64 st <- 0;
     $if (k.len() > 0 && k[0] == '-') { desc <- SQL_ORD_DESC; k <- key[1:key.len()]; }
     st <- orm_resolve(q, k, &col, &qj, &lk);
-    $if (st != 0) { $if (q.err != 0) { $ret q.err as int64; } $ret st; }
+    $if (st != 0) { $if (q.err != 0) { $ret q.err; } $ret st; }
     $if (lk != OL_EXACT) { $ret ERR_ORM_LOOKUP_INVALID; }
     sql_sel_order(q.ast, q.sel, sql_col(q.ast, orm_qual(q, qj), q.reg.meta.cols[col].name), desc);
     $ret 0;

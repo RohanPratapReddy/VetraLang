@@ -15,6 +15,7 @@ $lang: 6;
 #   orm_pk_count(&OrmReg r, uint64 model) -> uint64, orm_pk_field(&OrmReg r, uint64 model) -> int64 (first primary key column)
 #   orm_fk_target(&OrmReg r, int64 col) -> int64 (model the column points to, -1), orm_reverse_count(&OrmReg r, uint64 model) -> uint64 (foreign keys pointing to the model)
 
+$import: ../core;
 $import: ./sql/errors;
 $import: ./sql/ast;
 $import: ./sql/render;
@@ -65,7 +66,7 @@ $fn:"orm_model_version"(&OrmReg r, int64 col) {
 
 $fn:"orm_model_by_name"(&OrmReg r, &[uint8] name) -> int64 {
     $var: uint64 i <- 0;
-    $while (i < r.nmodels) { $if (r.models[i].name == name) { $ret i as int64; } i += 1; }
+    $while (i < r.nmodels) { $if (dbs_eq(r.models[i].name, name)) { $ret i as int64; } i += 1; }
     $ret -1;
 }
 
@@ -97,7 +98,7 @@ $fn:"orm_reverse_count"(&OrmReg r, uint64 model) -> uint64 {
     $var: uint64 i <- 0;
     $var: uint64 n <- 0;
     $while (i < r.meta.ncols) {
-        $if (r.meta.cols[i].fk_table.len() > 0 && r.meta.cols[i].fk_table == r.meta.tables[model].name) { n += 1; }
+        $if (r.meta.cols[i].fk_table.len() > 0 && dbs_eq(r.meta.cols[i].fk_table, r.meta.tables[model].name)) { n += 1; }
         i += 1;
     }
     $ret n;
@@ -116,7 +117,7 @@ $fn:"orm_validate"(&OrmReg r) -> int64 {
         $if (r.meta.tables[m].ncols == 0) { $ret ERR_ORM_MAPPING_INVALID; }
         u <- m + 1;
         $while (u < r.nmodels) {
-            $if (r.models[u].name == r.models[m].name) { $ret ERR_ORM_MAPPING_INVALID; }
+            $if (dbs_eq(r.models[u].name, r.models[m].name)) { $ret ERR_ORM_MAPPING_INVALID; }
             u += 1;
         }
         haspk <- 0; i <- r.meta.tables[m].first; e <- i + r.meta.tables[m].ncols;
