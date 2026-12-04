@@ -460,13 +460,21 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         words <- [spec];
     }
     $if (sub == "search" || sub == "info" || sub == "yank") {
-        $if (dry || frozen_lock || key.length > 0 || signature.length > 0 || trust.length > 0 || format.length > 0) {
-            $ret bad_flag(c, "vetra pkg " + sub + " takes a name and --registry=<folder> only");
+        $if (dry || frozen_lock || key.length > 0 || signature.length > 0 || format.length > 0 || (trust.length > 0 && sub == "yank")) {
+            $ret bad_flag(c, "vetra pkg " + sub + " takes a name and --registry=<folder>; search and info also --trust=<file>");
         }
         $var: $list[str] listing <- [];
         status <- registry_words(c, sub, &words, undo, &pass, &mut listing);
         $if (status != ST_OK) {
             $ret status;
+        }
+        # a listing under --trust verifies the index, against the sequence that the project here has seen when there is one
+        $if (trust.length > 0) {
+            listing.push("--trust=" + trust);
+            $if (c.root.length > 0) {
+                $var: str above <- "";
+                listing.push("--project=" + mn_profile_root(c.root, &mut above));
+            }
         }
         # the listing is the output of the command
         $if (c.json == 0) {

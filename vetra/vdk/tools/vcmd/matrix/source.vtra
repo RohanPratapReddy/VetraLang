@@ -714,6 +714,10 @@ $fn: test_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $var: $list[str] words <- [];
     $var: str timeout <- "";
     $var: str threads <- "";
+    $var: str seed <- "";
+    $var: str junit <- "";
+    $var: str findings <- "";
+    $var: bool tap <- false;
     $var: uint64 i <- 0;
     $while (i < args.len()) {
         $var: str a <- args[i];
@@ -729,6 +733,15 @@ $fn: test_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         got <- string_flag(c, args, &mut i, "--timeout", "--timeout", &mut timeout);
         $if (got == 0) {
             got <- string_flag(c, args, &mut i, "--test-threads", "--test-threads", &mut threads);
+        }
+        $if (got == 0) {
+            got <- string_flag(c, args, &mut i, "--seed", "--seed", &mut seed);
+        }
+        $if (got == 0) {
+            got <- string_flag(c, args, &mut i, "--junit", "--junit", &mut junit);
+        }
+        $if (got == 0) {
+            got <- string_flag(c, args, &mut i, "--sarif-out", "--sarif-out", &mut findings);
         }
         $if (got == 1) {
             $continue;
@@ -747,18 +760,15 @@ $fn: test_command(c: &mut Ctx, args: &$list[str]) -> int64 {
             members.push(v);
             $continue;
         }
-        $if (a == "--list" || a == "--exact" || a == "--fail-fast" || a == "--fail-if-empty" || a == "--nocapture") {
+        $if (a == "--list" || a == "--exact" || a == "--fail-fast" || a == "--no-fail-fast" || a == "--fail-if-empty" || a == "--nocapture" || a == "--ignored" || a == "--include-ignored" || a == "--shuffle" || a == "--doc") {
             pass.push(a);
-        } $elif (a == "--include-ignored") {
-            pass.push("--ignored");
+        } $elif (a == "--tap") {
+            tap <- true;
+            pass.push(a);
         } $elif (a == "--all") {
             # every test of every source runs by default; at a workspace root it takes every member
             every <- true;
-        } $elif (a == "--no-fail-fast") {
-            i <- i;
-        } $elif (a == "--doc") {
-            pass.push(a);
-        } $elif (a == "--ignored" || a == "--shuffle" || a == "--coverage" || a == "--sarif" || a == "--sched-fuzz" || a == "--deadlock-check" || a == "--vmem-ecc-inject" || a == "--ckpt-roundtrip" || a == "--junit" || a.starts_with("--junit=") || a == "--seed" || a.starts_with("--seed=")) {
+        } $elif (a == "--coverage" || a == "--sched-fuzz" || a == "--deadlock-check" || a == "--vmem-ecc-inject" || a == "--ckpt-roundtrip") {
             $ret unbuilt_flag(c, a);
         } $else {
             got <- global_flag(c, args, &mut i);
@@ -775,6 +785,12 @@ $fn: test_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         }
         i <- i + 1;
     }
+    # SARIF is a report of the tests here, which vtest writes; elsewhere ctx_finish refuses it
+    $var: bool sarif <- findings.length > 0 || c.sarif == 1 || c.format == "sarif";
+    c.sarif <- 0;
+    $if (c.format == "sarif") {
+        c.format <- "";
+    }
     $var: int64 status <- ctx_finish(c);
     $if (status != ST_OK) {
         $ret status;
@@ -786,8 +802,32 @@ $fn: test_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $if (status != ST_OK) {
         $ret status;
     }
-    $if (!(threads == "" || threads == "1")) {
-        $ret bad_flag(c, "tests run one at a time: only --test-threads=1");
+    # with --json the standard output carries the records of vetra, so a report needs a file
+    $if (c.json == 1 && (tap || (sarif && findings.length == 0))) {
+        $ret bad_flag(c, "--json takes the standard output: no --tap, and SARIF goes to --sarif-out=<file>");
+    }
+    $if (junit.length > 0) {
+        status <- output_allowed(c, junit);
+        $if (status != ST_OK) {
+            $ret status;
+        }
+        pass.push("--junit=" + junit);
+    }
+    $if (findings.length > 0) {
+        status <- output_allowed(c, findings);
+        $if (status != ST_OK) {
+            $ret status;
+        }
+        pass.push("--sarif-out=" + findings);
+    } $elif (sarif) {
+        pass.push("--sarif");
+    }
+    # one test at a time unless more are asked for; vtest judges the count and the seed
+    $if (threads.length > 0) {
+        pass.push("--test-threads=" + threads);
+    }
+    $if (seed.length > 0) {
+        pass.push("--seed=" + seed);
     }
     $if (timeout.length == 0) {
         timeout <- config_get(c, "test.timeout");
