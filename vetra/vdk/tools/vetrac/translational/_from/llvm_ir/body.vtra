@@ -41,7 +41,6 @@ $fn: llf_refused_operation(ptr f) -> void {
     $var: ptr l <- llf_l(f);
     $if (llv_is_word(l, "invoke") || llv_is_word(l, "landingpad") || llv_is_word(l, "resume") || llv_is_word(l, "cleanupret") || llv_is_word(l, "catchret") || llv_is_word(l, "catchswitch") || llv_is_word(l, "catchpad") || llv_is_word(l, "cleanuppad")) { llv_error(l, TE_UNSUPPORTED, "exception handling:"); }
     $if (llv_is_word(l, "indirectbr") || llv_is_word(l, "callbr")) { llv_error(l, TE_UNSUPPORTED, "a computed branch:"); }
-    $if (llv_is_word(l, "cmpxchg") || llv_is_word(l, "atomicrmw") || llv_is_word(l, "fence")) { llv_error(l, LE_ATOMIC, "an atomic operation:"); }
     $if (llv_is_word(l, "va_arg")) { llv_error(l, TE_UNSUPPORTED, "a variable argument read:"); }
     $if (llv_is_word(l, "extractelement") || llv_is_word(l, "insertelement") || llv_is_word(l, "shufflevector")) { llv_error(l, LE_VECTOR, "a vector operation:"); }
     $if (llv_is_word(l, "addrspacecast")) { llv_error(l, LE_ADDRESS_SPACE, "a conversion between address spaces:"); }
@@ -319,8 +318,14 @@ $fn: llf_instruction(ptr f) -> void {
         v <- em_def(f, VO_NEG, llt_mach(m, t, llv_off(l)), llf_operand(f, t, 0), 0, 0);
     }
     $else $if (llv_eat_word(l, "freeze")) { t <- llt_parse(m, 0); v <- llf_operand(f, t, 0); }
-    $else $if (llv_eat_word(l, "load")) { v <- llf_load(f, type_out); t <- rd(type_out, 0); }
-    $else $if (llv_eat_word(l, "store")) { llf_store(f); }
+    $else $if (llv_eat_word(l, "load")) {
+        $if (llv_eat_word(l, "atomic")) { v <- llf_atomic_load(f, type_out); } $else { v <- llf_load(f, type_out); }
+        t <- rd(type_out, 0);
+    }
+    $else $if (llv_eat_word(l, "store")) { $if (llv_eat_word(l, "atomic")) { llf_atomic_store(f); } $else { llf_store(f); } }
+    $else $if (llv_eat_word(l, "atomicrmw")) { v <- llf_atomic_update(f, type_out); t <- rd(type_out, 0); }
+    $else $if (llv_eat_word(l, "cmpxchg")) { v <- llf_atomic_exchange_if(f, type_out); t <- rd(type_out, 0); }
+    $else $if (llv_eat_word(l, "fence")) { llf_fence(f); }
     $else $if (llv_eat_word(l, "alloca")) { v <- llf_alloca(f); t <- LY_ID_PTR; }
     $else $if (llv_eat_word(l, "getelementptr")) {
         $while (llv_eat_word(l, "inbounds") || llv_eat_word(l, "nuw") || llv_eat_word(l, "nusw")) { }

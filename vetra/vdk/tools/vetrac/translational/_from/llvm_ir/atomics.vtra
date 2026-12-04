@@ -1,0 +1,179 @@
+# ============================================================================
+# LLVM IR atomic operations on 32 and 64 bit integers and on pointers: `load atomic`, `store atomic`, `atomicrmw`, `cmpxchg`, `fence`.
+# Every ordering is lowered to the sequentially consistent operations of the intermediate form, which is at least as strong. The read and
+# modify operations it has no operation for are compare and exchange loops. A weak compare and exchange never fails without a difference.
+# ============================================================================
+$const: int64 LLA_EXCHANGE <- 1;
+$const: int64 LLA_ADD <- 2;
+$const: int64 LLA_SUB <- 3;
+$const: int64 LLA_AND <- 4;
+$const: int64 LLA_OR <- 5;
+$const: int64 LLA_XOR <- 6;
+$const: int64 LLA_NAND <- 7;
+$const: int64 LLA_MAXIMUM <- 8;
+$const: int64 LLA_MINIMUM <- 9;
+$const: int64 LLA_UNSIGNED_MAXIMUM <- 10;
+$const: int64 LLA_UNSIGNED_MINIMUM <- 11;
+
+# the ordering, possibly after a synchronisation scope
+$fn: llf_ordering(ptr f) -> void {
+    $var: ptr l <- llf_l(f);
+    $if (llv_eat_word(l, "syncscope")) { llv_skip_group(l); }
+    $if (!(llv_eat_word(l, "unordered") || llv_eat_word(l, "monotonic") || llv_eat_word(l, "acquire") || llv_eat_word(l, "release") || llv_eat_word(l, "acq_rel") || llv_eat_word(l, "seq_cst"))) {
+        llv_error(l, LE_INVALID, "a memory ordering is expected:");
+    }
+}
+# the unsigned machine type of an atomic operation on the type t
+$fn: llf_atomic_width(ptr f, int64 t, int64 off) -> int64 {
+    $var: ptr m <- llf_m(f);
+    $if (t == LY_ID_PTR) { $ret T_U64; }
+    $if (llt_is_int(m, t) && llt_width(m, t) == 32) { $ret T_U32; }
+    $if (llt_is_int(m, t) && llt_width(m, t) == 64) { $ret T_U64; }
+    trl_fail(rd(m, LM_TL) as ptr, off, LE_ATOMIC, "an atomic operation on a type other than a 32 or 64 bit integer or a pointer");
+    $ret 0;
+}
+$fn: llf_atomic_alignment(ptr f, int64 wt) -> void {
+    $var: int64 bytes <- 4;
+    $if (wt == T_U64) { bytes <- 8; }
+    $if (llf_alignment(f, bytes)) { llv_error(llf_l(f), LE_ATOMIC, "an atomic access below its natural alignment, near"); }
+}
+# one operation of the intermediate form with up to three operands: the address and values of the type wt
+$fn: llf_atomic_operation(ptr f, int64 sub, int64 wt, int64 count, int64 p, int64 a, int64 b) -> int64 {
+    em_emit(f, VO_ARG, T_PTR, p, 0, 0);
+    $if (count > 1) { em_emit(f, VO_ARG, wt, a, 0, 1); }
+    $if (count > 2) { em_emit(f, VO_ARG, wt, b, 0, 2); }
+    $if (vir_atomic_result(sub)) { $ret em_def(f, VO_ATOMIC, wt, 0, count, sub); }
+    em_emit(f, VO_ATOMIC, wt, 0, count, sub);
+    $ret 0;
+}
+$fn: llf_atomic_load(ptr f, ptr out_type) -> int64 {
+    $var: ptr m <- llf_m(f);
+    $var: ptr l <- llf_l(f);
+    $if (llv_is_word(l, "volatile")) { llv_error(l, LE_VOLATILE, "a volatile access:"); }
+    $var: int64 off <- llv_off(l);
+    $var: int64 t <- llt_parse(m, 0);
+    $var: int64 wt <- llf_atomic_width(f, t, off);
+    llv_expect_punct(l, 44);
+    $var: int64 p <- llf_pointer_operand(f);
+    llf_ordering(f);
+    llf_atomic_alignment(f, wt);
+    wr(out_type, 0, t);
+    $ret em_cast(f, llt_mach(m, t, off), wt, llf_atomic_operation(f, 1, wt, 1, p, 0, 0));
+}
+$fn: llf_atomic_store(ptr f) -> void {
+    $var: ptr m <- llf_m(f);
+    $var: ptr l <- llf_l(f);
+    $if (llv_is_word(l, "volatile")) { llv_error(l, LE_VOLATILE, "a volatile access:"); }
+    $var: int64 off <- llv_off(l);
+    $var: int64 t <- llt_parse(m, 0);
+    $var: int64 wt <- llf_atomic_width(f, t, off);
+    $var: int64 v <- llf_operand(f, t, 0);
+    llv_expect_punct(l, 44);
+    $var: int64 p <- llf_pointer_operand(f);
+    llf_ordering(f);
+    llf_atomic_alignment(f, wt);
+    llf_atomic_operation(f, 2, wt, 2, p, em_cast(f, wt, llt_mach(m, t, off), v), 0);
+}
+$fn: llf_update_code(ptr f) -> int64 {
+    $var: ptr l <- llf_l(f);
+    $if (llv_eat_word(l, "xchg")) { $ret LLA_EXCHANGE; } $if (llv_eat_word(l, "add")) { $ret LLA_ADD; } $if (llv_eat_word(l, "sub")) { $ret LLA_SUB; }
+    $if (llv_eat_word(l, "and")) { $ret LLA_AND; } $if (llv_eat_word(l, "or")) { $ret LLA_OR; } $if (llv_eat_word(l, "xor")) { $ret LLA_XOR; }
+    $if (llv_eat_word(l, "nand")) { $ret LLA_NAND; } $if (llv_eat_word(l, "max")) { $ret LLA_MAXIMUM; } $if (llv_eat_word(l, "min")) { $ret LLA_MINIMUM; }
+    $if (llv_eat_word(l, "umax")) { $ret LLA_UNSIGNED_MAXIMUM; } $if (llv_eat_word(l, "umin")) { $ret LLA_UNSIGNED_MINIMUM; }
+    llv_error(l, LE_ATOMIC, "an atomic update that is not lowered:");
+    $ret 0;
+}
+# the new value an update writes when it finds `old`
+$fn: llf_updated(ptr f, int64 code, int64 wt, int64 old, int64 v) -> int64 {
+    $if (code == LLA_AND) { $ret em_def(f, VO_AND, wt, old, v, 0); }
+    $if (code == LLA_OR) { $ret em_def(f, VO_OR, wt, old, v, 0); }
+    $if (code == LLA_XOR) { $ret em_def(f, VO_XOR, wt, old, v, 0); }
+    $if (code == LLA_NAND) {
+        $var: int64 both <- em_def(f, VO_AND, wt, old, v, 0);
+        $var: int64 ones <- em_const(f, wt, 0 - 1);
+        $if (wt == T_U32) { ones <- em_const(f, wt, 0xFFFFFFFF); }
+        $ret em_def(f, VO_XOR, wt, both, ones, 0);
+    }
+    $var: int64 ct <- wt;
+    $if (code == LLA_MAXIMUM || code == LLA_MINIMUM) { ct <- T_I64; $if (wt == T_U32) { ct <- T_I32; } }
+    $var: int64 order <- VO_GT;
+    $if (code == LLA_MINIMUM || code == LLA_UNSIGNED_MINIMUM) { order <- VO_LT; }
+    $var: int64 x <- em_cast(f, ct, wt, old);
+    $var: int64 y <- em_cast(f, ct, wt, v);
+    $ret em_choose(f, wt, em_cmp(f, order, ct, x, y), old, v);
+}
+$fn: llf_atomic_update(ptr f, ptr out_type) -> int64 {
+    $var: ptr m <- llf_m(f);
+    $var: ptr l <- llf_l(f);
+    $if (llv_is_word(l, "volatile")) { llv_error(l, LE_VOLATILE, "a volatile access:"); }
+    $var: int64 code <- llf_update_code(f);
+    $var: int64 p <- llf_pointer_operand(f);
+    llv_expect_punct(l, 44);
+    $var: int64 off <- llv_off(l);
+    $var: int64 t <- llt_parse(m, 0);
+    $var: int64 wt <- llf_atomic_width(f, t, off);
+    $if (t == LY_ID_PTR && code != LLA_EXCHANGE) { llv_error(l, LE_ATOMIC, "arithmetic on a pointer in an atomic update, near"); }
+    $var: int64 ty <- llt_mach(m, t, off);
+    $var: int64 v <- em_cast(f, wt, ty, llf_operand(f, t, 0));
+    llf_ordering(f);
+    llf_atomic_alignment(f, wt);
+    wr(out_type, 0, t);
+    $if (code == LLA_EXCHANGE) { $ret em_cast(f, ty, wt, llf_atomic_operation(f, 4, wt, 2, p, v, 0)); }
+    $if (code == LLA_ADD) { $ret em_cast(f, ty, wt, llf_atomic_operation(f, 3, wt, 2, p, v, 0)); }
+    $if (code == LLA_SUB) {
+        $var: int64 zero <- em_const(f, wt, 0);
+        $var: int64 negated <- em_def(f, VO_SUB, wt, zero, v, 0);
+        $ret em_cast(f, ty, wt, llf_atomic_operation(f, 3, wt, 2, p, negated, 0));
+    }
+    $var: int64 seen <- em_slot(f, wt);
+    em_store_slot(f, wt, seen, llf_atomic_operation(f, 1, wt, 1, p, 0, 0));
+    $var: int64 head <- em_label(f);
+    $var: int64 done <- em_label(f);
+    em_jump(f, head);
+    em_place(f, head);
+    $var: int64 old <- em_load_slot(f, wt, seen);
+    $var: int64 new <- llf_updated(f, code, wt, old, v);
+    $var: int64 found <- llf_atomic_operation(f, 5, wt, 3, p, old, new);
+    em_store_slot(f, wt, seen, found);
+    em_branch(f, VO_BRNZ, em_cmp(f, VO_EQ, wt, found, old), done);
+    em_jump(f, head);
+    em_place(f, done);
+    $ret em_cast(f, ty, wt, em_load_slot(f, wt, seen));
+}
+# `cmpxchg`: the result is the pair of the value found and whether it was the expected one
+$fn: llf_atomic_exchange_if(ptr f, ptr out_type) -> int64 {
+    $var: ptr m <- llf_m(f);
+    $var: ptr l <- llf_l(f);
+    llv_eat_word(l, "weak");
+    $if (llv_is_word(l, "volatile")) { llv_error(l, LE_VOLATILE, "a volatile access:"); }
+    $var: int64 p <- llf_pointer_operand(f);
+    llv_expect_punct(l, 44);
+    $var: int64 off <- llv_off(l);
+    $var: int64 t <- llt_parse(m, 0);
+    $var: int64 wt <- llf_atomic_width(f, t, off);
+    $var: int64 ty <- llt_mach(m, t, off);
+    $var: int64 expected <- em_cast(f, wt, ty, llf_operand(f, t, 0));
+    llv_expect_punct(l, 44);
+    $var: int64 again <- llt_parse(m, 0);
+    $if (!llt_same(m, again, t, 0)) { llv_error(l, LE_TYPE, "the two values of a compare and exchange differ in type, near"); }
+    $var: int64 new <- em_cast(f, wt, ty, llf_operand(f, t, 0));
+    llf_ordering(f);
+    llf_ordering(f);
+    llf_atomic_alignment(f, wt);
+    $var: ptr members <- perm_alloc(em_cx(f), 16);
+    wr(members, 0, t); wr(members, 8, LY_ID_I1);
+    $var: int64 pair <- llt_new(m, LY_STRUCT, 0, 0);
+    wr(llt_rec(m, pair), 24, members as int64); wr(llt_rec(m, pair), 32, 2);
+    $var: int64 found <- llf_atomic_operation(f, 5, wt, 3, p, expected, new);
+    $var: int64 object <- llf_object(f, pair, off);
+    em_emit(f, VO_MEMZERO, 0, object, 0, llt_size(m, pair, off));
+    llf_put_value(f, t, object, em_cast(f, ty, wt, found), off);
+    $var: int64 at <- llf_place_of(f, object, llt_member_offset(m, pair, 1, off));
+    llf_put_value(f, LY_ID_I1, at, em_cmp(f, VO_EQ, wt, found, expected), off);
+    wr(out_type, 0, pair);
+    $ret object;
+}
+$fn: llf_fence(ptr f) -> void {
+    llf_ordering(f);
+    em_emit(f, VO_ATOMIC, T_U64, 0, 0, 6);
+}
