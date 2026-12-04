@@ -17,16 +17,16 @@ Items with new owner decisions come first. Installation key limits is passed ove
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 2 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 3 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
-| 4 | `mvc`: commit tests, run the `cross` job, fix findings | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` | `minimal-systems-compiler.md` |
-| 5 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 6 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 7 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 8 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 9 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 10 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 1 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 2 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 3 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 4 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 5 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
+| 6 | `mvc`: commit tests, run the `cross` job, fix findings | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` | `minimal-systems-compiler.md` |
+| 7 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 8 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 9 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 10 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
 | 11 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
 
 ## Held until the compiler is complete
@@ -197,18 +197,17 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Engines: `mvc` stays minimal; engines are rewritten without `str`, lists, `Result`, `Option` and `$impl`, a few math engines first to measure the effort.
 - Installation key: replacement on copies stays automatic.
 - Tests: clean up `tests/` and commit the Vetra tests once the running passes stop writing there.
+- VF-34: `vetra keys` uses its own installation folder and refuses when it cannot be determined (sent to the running command line pass).
+- VF-35: the seal policy is read from `<runtime-home>/conf/policy`; a policy file in the old location is refused (sent to the running command line pass).
+- VF-31: WASI random is not predictable by default; the deterministic mode is switched on explicitly (virtualization).
+- VF-13: a missing or replayed package index is refused by default, with an explicit opt out line in the trust file (development tools).
+- Engines: `gen_adv_math.py` may emit the row kernels in `vlib/_base/math` in the list free form beside the old form; the fixed capacities are accepted (engines and lookups, after structures and mathematics).
 
 ## For the owner
-- VF-13: refuse a missing or replayed package index by default (opt out by an explicit trust file line)? Trust files with record keys only would then fail.
-- VF-34: until `vetra keys` passes the installation root, key words without `--root` use `/opt/vetra`.
-- Engines: may the generator `gen_adv_math.py` emit the row kernels in `vlib/_base/math` in the new list free form (beside the old form until importers move)? Without it no engine can solve a request under `mvc`. Fixed capacities of the rewritten units (4096 elements) acceptable?
-- VF-31: may guest randomness in WASI be deterministic by default?
-- VF-35: where should the installation seal policy live?
 - `__boot__` priority kernel (15447d962) was added to the closed dunder set (add only paragraph in the dunder conventions). No design exists: it only boots `__pipeline__` then `__vctrl__` and answers status; firmware, image verification, memory maps, interrupts and devices are neither specified nor built. Say what it should do.
 - Installation key (owner choice 2026-12-03: made at install time): built (`vetra_key`, `release-key.yml`, wired into `release.yml` and `bootstrap.yml`). Open, see `installation-key.md` section 7; an exact clone with identical marks cannot be detected (`strip` or `renew`); the workflows have not run on GitHub.
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).
 - Mathematics: self test case 10, 4,726 placeholder rows, workbook Rules rows 7 and 14 and Expressions row 30007.
 - `docs/platform/vre` page 4 dependency table breaks its own layering rule and its lazy counts disagree; page 5 section 13.1 `engine: { jit: tiered }` contradicts the boolean key.
-- Vulnerability prevention: where the installation seal policy lives (VF-35), and whether guest randomness may be deterministic by default (VF-31).
 - Open decisions in `next-steps.md`.
 - Review of uncommitted `docs/std/ledger` edits and uncommitted tests.
