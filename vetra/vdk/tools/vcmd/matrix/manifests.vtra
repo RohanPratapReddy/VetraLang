@@ -136,6 +136,10 @@ $fn: mn_plan(tree: &Tree, name: str, plan: &mut Plan) -> str {
                 $var: uint64 value <- tree.nodes[n].items[i];
                 i <- i + 1;
                 $if (key == "inherits") {
+                    # dev and release mean what they are named: a manifest may set their options but not turn one into another
+                    $if (current == "dev" || current == "release") {
+                        $ret "the built-in profile " + current + " cannot inherit another";
+                    }
                     $if (tree.nodes[value].kind == JSON_STRING) {
                         parent <- mf_word(tree.nodes[value].text);
                     }
