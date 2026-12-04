@@ -450,8 +450,11 @@ $fn: vndi_state(&naming_session s) -> &mut session_state {
     $ret p;
 }
 
+# a session value that no open_session made has no state: it counts as closed and nothing behind it is touched
+$fn: vndi_session_unmade(&naming_session s) -> bool { $ret s.state as uint64 == 0 || s.closed_flag as uint64 == 0; }
+
 $fn: vndi_session_alive(&naming_session s) -> Result[bool, naming_fault] {
-    $if (load_i64(s.closed_flag) != 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SESSION_CLOSED)); }
+    $if (vndi_session_unmade(s) || load_i64(s.closed_flag) != 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SESSION_CLOSED)); }
     # closing any session it was restricted from closes it too
     $var: uint64 i <- 0;
     $while (i < s.ancestors.len()) { $if (load_i64(s.ancestors[i]) != 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SESSION_CLOSED)); } i <- i + 1; }
@@ -569,7 +572,7 @@ $impl: naming_session {
     }
     # idempotent
     $mtd: close() -> void {
-        $if (load_i64($cslf.closed_flag) != 0) { $ret; }
+        $if (vndi_session_unmade($cslf) || load_i64($cslf.closed_flag) != 0) { $ret; }
         store_i64($cslf.closed_flag, 1);
         $if ($cslf.ancestors.len() > 0) { $ret; }
         $var: &mut session_state st <- vndi_state($cslf);
@@ -588,10 +591,12 @@ $impl: naming_session {
     }
     # drops cached answers at and below the prefix and reports how many
     $mtd: invalidate(&composite_name prefix) -> uint64 {
+        $if (vndi_session_unmade($cslf)) { $ret 0; }
         $ret vndi_cache_drop(vndi_state($cslf), prefix.to_text());
     }
     # the audit records collected so far, oldest first; reading them frees the room mutations need
     $mtd: drain_audit() -> $list[audit_record] {
+        $if (vndi_session_unmade($cslf)) { $var: $list[audit_record] nothing; $ret nothing; }
         $var: &mut session_state st <- vndi_state($cslf);
         $var: $list[audit_record] out <- st.audit;
         $var: $list[audit_record] none;
@@ -599,6 +604,7 @@ $impl: naming_session {
         $ret out;
     }
     $mtd: metrics() -> $list[metric_row] {
+        $if (vndi_session_unmade($cslf)) { $var: $list[metric_row] nothing; $ret nothing; }
         $var: &mut session_state st <- vndi_state($cslf);
         $var: $list[metric_row] out;
         $var: uint64 i <- 0;
@@ -841,8 +847,8 @@ $fn: vndi_revocation_usable(&session_state st) -> bool {
 
 # changes whenever what a verification would answer about revocation may have changed
 $fn: vndi_revocation_view(&mut session_state st) -> uint64 {
-    $if (st.environment.policy.revocation_file.len() == 0) { $ret 0; }
     vndi_revocation_refresh(st);
+    # a release from quarantine moves the epoch as a new list does
     $var: uint64 view <- st.revocation_epoch * 2;
     $if (vndi_revocation_usable(st)) { view <- view + 1; }
     $ret view;
@@ -1034,6 +1040,8 @@ $fn: vndi_quarantine_release(&naming_session s, &composite_name name, &$list[uin
         i <- i + 1;
     }
     st.quarantine <- kept;
+    # watches look again at what they hold
+    $if (found) { st.revocation_epoch <- st.revocation_epoch + 1; }
     $ret Ok(found);
 }
 
@@ -2065,6 +2073,7 @@ $async $fn: vndi_list(&context c, &composite_name name, &page_request page, &ope
 # ----------------------------------------------------------------------------
 
 $fn: vndi_features(&context c) -> provider_features {
+    $if (vndi_session_unmade(&c.session)) { $var: provider_features nothing; $ret nothing; }
     $var: &mut session_state st <- vndi_state(&c.session);
     $match (vndi_mount_of(st, &c.base)) {
         Some(i) => { $ret vndi_describe(vndi_provider_number(st.mounts[i].entry.url.kind)).features; }
@@ -2144,6 +2153,20 @@ $async $fn: vndi_rebind_entry(&context c, &composite_name name, Option[record_va
     $ret Ok(r.version);
 }
 
+# an assertion on the value of a secret attribute, or a rule applied to every attribute whatever its name
+$fn: vndi_filter_probes_secret(&filter f) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < f.nodes.len()) {
+        $var: uint8 op <- f.nodes[i].operator_code;
+        $if (op != vndi_filter_and && op != vndi_filter_or && op != vndi_filter_not && op != vndi_filter_present) {
+            $if (op == vndi_filter_extensible && f.nodes[i].id.len() == 0) { $ret true; }
+            $if (vndi_secret_attribute_name(f.nodes[i].id)) { $ret true; }
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
 # one provider search of one mount; secrets are removed and records verified before anything leaves
 $async $fn: vndi_run_search(&context c, &composite_name base, &search_request request, &operation_options opt) -> Result[search_page, naming_fault] {
     $var: call_budget budget <- vndi_budget(c, opt)?;
@@ -2166,6 +2189,11 @@ $async $fn: vndi_run_search(&context c, &composite_name base, &search_request re
     # SS5: a signed store is not trusted to filter. It is asked for everything in scope, and the filter of the caller is
     # applied here to attributes that were verified.
     $var: bool store <- vndi_signed_store(st.mounts[r.mount].entry.url.kind);
+    # a directory server matches for itself: a filter that could probe a secret is not even sent for a caller who may not read it
+    $if (st.mounts[r.mount].entry.url.kind == naming_scheme::ldap_scheme && !request.matching && vndi_filter_probes_secret(&request.query)) {
+        $var: naming_target below <- vndi_target_of(st, r.mount, &target);
+        $if (!c.session.grant.permits(naming_action::read_secret_action, &below)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_CAPABILITY_DENIED)); }
+    }
     $var: search_request asked <- *request;
     $if (store) {
         request.query.check()?;
@@ -2308,6 +2336,8 @@ $struct: watch {
     $list[poll_row] seen;
     uint64 scanned_ns;
     uint64 view;                               # the revocation view the held verdicts were reached under
+    $list[poll_row] holder;                    # the watched context of a one level watch, with its verdict
+    uint64 holder_code;                        # the refusal of the watched context already reported, zero when none
 }
 
 $fn: vndi_watch_relative(&watch w, &composite_name provider_name) -> Option[composite_name] {
@@ -2395,6 +2425,7 @@ $async $fn: vndi_watch(&context c, &composite_name name, &watch_request request,
 $fn: vndi_watch_close(&mut watch w) -> void {
     $if (w.finished) { $ret; }
     w.finished <- true;
+    $if (vndi_session_unmade(&w.origin.session)) { $ret; }
     $var: &mut session_state st <- vndi_state(&w.origin.session);
     $if (st.watches > 0) { st.watches <- st.watches - 1; }
 }
@@ -2411,7 +2442,7 @@ $fn: vndi_closed_event(&mut watch w, vndi_error cause) -> naming_event {
 
 # the next event; closed is always the last one, and asking again afterwards is a fault
 $async $fn: vndi_watch_next(&mut watch w, &operation_options opt) -> Result[naming_event, naming_fault] {
-    $if (w.finished) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_WATCH_LOST)); }
+    $if (w.finished || vndi_session_unmade(&w.origin.session)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_WATCH_LOST)); }
     $var: &mut session_state st <- vndi_state(&w.origin.session);
     $var: uint64 until <- 0;
     $match (opt.deadline_ns) { Some(d) => { until <- st.environment.clock.monotonic_ns() + d; } None => { } }
@@ -2505,6 +2536,7 @@ $fn: vndi_resolve_url(&naming_session s, &naming_url url) -> Result[context, nam
 }
 
 $fn: vndi_name_parser(&context c, &composite_name name) -> Result[name_parser, naming_fault] {
+    vndi_session_alive(&c.session)?;
     $var: &mut session_state st <- vndi_state(&c.session);
     $var: composite_name full <- vndi_join_names(&c.base, name)?;
     $var: name_parser p;
@@ -2981,6 +3013,7 @@ $fn: vndi_mount_lines(&session_state st) -> $list[str] {
 
 # explains a decision without contacting anything
 $fn: vndi_policy_check(&naming_session s, str action, &composite_name name) -> Result[str, naming_fault] {
+    vndi_session_alive(s)?;
     $var: &mut session_state st <- vndi_state(s);
     $var: naming_action a <- naming_action::lookup_action;
     $if (action == "list") { a <- naming_action::list_action; }
@@ -3296,6 +3329,7 @@ $fn: vndi_span(&mut session_state st, str operation, uint64 mount, uint64 start_
 }
 
 $fn: vndi_drain_spans(&naming_session s) -> $list[span_record] {
+    $if (vndi_session_unmade(s)) { $var: $list[span_record] nothing; $ret nothing; }
     $var: &mut session_state st <- vndi_state(s);
     $var: $list[span_record] out <- st.spans;
     $var: $list[span_record] none;
@@ -3430,6 +3464,43 @@ $fn: vndi_watch_matches(&watch w, &Option[provider_entry] after, &Option[provide
     }
 }
 
+$fn: vndi_holder_judge(&mut watch w, &mut poll_row r) -> void {
+    $var: &mut session_state st <- vndi_state(&w.origin.session);
+    $if (w.holder.len() == 1 && vndi_revocation_view(st) == w.view && vndi_bytes_equal(&w.holder[0].image, &r.image) && (w.holder[0].expires == 0 || st.environment.clock.unix_seconds() < w.holder[0].expires)) {
+        r.refusal <- w.holder[0].refusal;
+        r.origin <- w.holder[0].origin;
+        r.expires <- w.holder[0].expires;
+        $ret;
+    }
+    vndi_row_verify(st, w.mount, r);
+}
+
+# the watched context became refused, or is accepted again: one event under its own name, without content when refused
+$fn: vndi_holder_report(&mut watch w) -> void {
+    $var: uint64 code <- 0;
+    $if (w.holder.len() == 1) { code <- vndi_row_code(&w.holder[0]); }
+    $if (code == w.holder_code) { $ret; }
+    w.holder_code <- code;
+    $if (w.holder.len() != 1 || !w.request.wants(event_kind::changed)) { $ret; }
+    $var: &mut session_state st <- vndi_state(&w.origin.session);
+    $match (vndi_visible_name(st, w.mount, &w.holder[0].name)) {
+        Some(v) => {
+            $if (!v.starts_with(&w.origin.base)) { $ret; }
+            $match (v.suffix(w.origin.base.size())) {
+                Some(relative) => {
+                    $var: naming_event e;
+                    e.kind <- event_kind::changed;
+                    e.after <- Some(vndi_polled_snapshot(w, &relative, &w.holder[0]));
+                    e.cause <- w.holder[0].refusal;
+                    w.pending.push(e);
+                }
+                None => { }
+            }
+        }
+        None => { }
+    }
+}
+
 $async $fn: vndi_watch_scan(&mut watch w, &call_budget budget) -> Result[$list[poll_row], naming_fault] {
     $var: &mut session_state st <- vndi_state(&w.origin.session);
     $var: $list[poll_row] out;
@@ -3448,12 +3519,37 @@ $async $fn: vndi_watch_scan(&mut watch w, &call_budget budget) -> Result[$list[p
         }
         $ret Ok(out);
     }
-    # SS4: the context whose bindings are watched is verified like one that is listed
+    # SS4: the context whose bindings are watched is verified like one that is listed. While it is refused nothing below it
+    # is read: what was held stays as it was and the refusal is reported for the context itself.
     $if (w.target.parts.len() > 0) {
         $var: Result[provider_answer, naming_fault] got <- $await vndi_provider_lookup(&x, &w.target, false, budget);
+        $var: poll_row holder;
         $match (got) {
-            Ok(a) => { vndi_verify_entry(st, &st.mounts[w.mount].entry, &w.target, &a.entry)?; }
-            Err(f) => { $if (f.code == vndi_error::ERR_VNDI_NAME_NOT_FOUND) { $ret Ok(out); } $ret Err(f); }
+            Ok(a) => {
+                $var: provider_entry held <- vndi_entry_copy(&a.entry);
+                $if (a.status == vndi_answer_link) { held.value <- vndi_value_of_link(&a.link_target); }
+                holder <- vndi_row_of(&w.target, &held);
+                vndi_holder_judge(w, &mut holder);
+            }
+            Err(f) => {
+                $if (f.code == vndi_error::ERR_VNDI_NAME_NOT_FOUND) { $var: $list[poll_row] gone; w.holder <- gone; $ret Ok(out); }
+                $if (f.code != vndi_error::ERR_VNDI_INTEGRITY_REQUIRED) { $ret Err(f); }
+                holder.name <- w.target.copy();
+                holder.entry.value <- vndi_value_of_context();
+                holder.refusal <- Some(f);
+                holder.origin <- vndi_unsigned_origin(&st.mounts[w.mount].entry);
+            }
+        }
+        # a refusal that is only the state of this reader says nothing about the context
+        $var: uint64 code <- vndi_row_code(&holder);
+        $if (code == vndi_error::ERR_VNDI_SERVICE_UNAVAILABLE as uint64 || code == vndi_error::ERR_VNDI_RESOURCE_EXHAUSTED as uint64) { $match (holder.refusal) { Some(f) => { $ret Err(f); } None => { } } }
+        $var: $list[poll_row] kept;
+        kept.push(vndi_row_copy(&holder));
+        w.holder <- kept;
+        $if (code != 0) {
+            $var: uint64 k <- 0;
+            $while (k < w.seen.len()) { out.push(vndi_row_copy(&w.seen[k])); k <- k + 1; }
+            $ret Ok(out);
         }
     }
     $var: $list[uint8] after;
@@ -3541,6 +3637,9 @@ $fn: vndi_watch_bound(&mut watch w) -> void {
 $fn: vndi_watch_recheck(&mut watch w, uint64 view) -> void {
     $var: &mut session_state st <- vndi_state(&w.origin.session);
     w.view <- view;
+    # the verdict about the watched context is reached anew at the next look
+    $var: $list[poll_row] forgotten;
+    w.holder <- forgotten;
     $var: $list[poll_row] again;
     $var: uint64 i <- 0;
     $while (i < w.seen.len()) {
@@ -3608,6 +3707,8 @@ $async $fn: vndi_watch_polled(&context c, uint64 mount, &composite_name target, 
     w.polled <- true;
     w.view <- vndi_revocation_view(st);
     w.seen <- $await vndi_watch_scan(&mut w, budget)?;
+    # a watch is not opened on a context that is refused
+    $if (w.holder.len() == 1) { $match (w.holder[0].refusal) { Some(f) => { $ret Err(f); } None => { } } }
     w.scanned_ns <- st.environment.clock.monotonic_ns();
     $if (request.start == watch_start::snapshot_then_changes) {
         $var: uint64 i <- 0;
@@ -3626,6 +3727,7 @@ $async $fn: vndi_watch_poll(&mut watch w, &operation_options opt) -> Result[bool
     $var: $list[naming_event] fresh;
     w.pending <- fresh;
     w.pending_at <- 0;
+    vndi_holder_report(w);
     $var: uint64 i <- 0;
     $while (i < now.len()) {
         $match (vndi_poll_find(&w.seen, &now[i].name)) {

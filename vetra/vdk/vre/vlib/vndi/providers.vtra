@@ -2913,6 +2913,13 @@ $async $fn: vndi_broker_mutate(ptr cell, &mutation m, &call_budget budget) -> Re
 
 # ------------------------------ registry host ---------------------------------
 
+# the root, the four zones and the zone of one program below "application"
+$fn: vndi_registry_zone(&composite_name name) -> bool {
+    $if (name.parts.len() == 0) { $ret true; }
+    $if (name.parts.len() == 2) { $ret name.parts[0] == "application"; }
+    $ret name.parts.len() == 1 && (name.parts[0] == "runtime" || name.parts[0] == "system" || name.parts[0] == "application" || name.parts[0] == "shared");
+}
+
 # one request of a connected program. The caller's identity and level come from the host's channel; the request
 # carries none. Writes are authorised here again, whatever the client's grant allowed.
 $fn: vndi_registry_answer(&mut registry_table t, &registry_caller who, uint64 operation, &composite_name name, &$list[uint8] argument, uint64 now_ns) -> Result[$list[uint8], naming_fault] {
@@ -2921,19 +2928,16 @@ $fn: vndi_registry_answer(&mut registry_table t, &registry_caller who, uint64 op
         $match (vndi_registry_lookup(t, name, now_ns)) {
             Ok(e) => { vndi_broker_pack_entry(&mut out, &e); $ret Ok(out); }
             Err(f) => {
-                # a prefix of bound names is a context
+                # the zones always exist, so that a first name can be bound in them; a prefix of bound names is a context
+                $var: bool context_here <- vndi_registry_zone(name);
                 $var: uint64 i <- 0;
-                $while (i < t.rows.len()) {
-                    $if (t.rows[i].name.starts_with(name)) {
-                        $var: provider_entry c;
-                        c.name <- name.copy();
-                        c.value <- vndi_value_of_context();
-                        vndi_broker_pack_entry(&mut out, &c);
-                        $ret Ok(out);
-                    }
-                    i <- i + 1;
-                }
-                $ret Err(f);
+                $while (!context_here && i < t.rows.len()) { context_here <- t.rows[i].name.starts_with(name); i <- i + 1; }
+                $if (!context_here) { $ret Err(f); }
+                $var: provider_entry c;
+                c.name <- name.copy();
+                c.value <- vndi_value_of_context();
+                vndi_broker_pack_entry(&mut out, &c);
+                $ret Ok(out);
             }
         }
     }

@@ -186,7 +186,7 @@ The session keeps a high-water mark `(mount_identity, full_name) -> sequence` wi
 | :--- | :--- |
 | QR1 | quarantine stores digest, name, source, reason and time, optionally the raw bytes encrypted; it never decodes them. Bounded; oldest evicted |
 | QR2 | further reads of a quarantined digest fail `ERR_VNDI_RECORD_QUARANTINED` without re-processing |
-| QR3 | release needs capability `administer` and is audited; release re-runs every check and overrides none |
+| QR3 | release needs capability `administer` and is audited; release re-runs every check and overrides none. Watches of the session check what they hold again, as for QR6 |
 | QR4 | revocation lists name signer ids, key ids and record digests; they are signed, themselves sequence protected, refreshed at a configured interval (policy `revocation.refresh`, default 60 s) and applied to cache and watches at once. When a list is older than its stated validity, reads that depend on it MUST fail (`ERR_VNDI_REVOKED`) |
 | QR5 | data of a signed store MUST NOT be cached: every read verifies it, so a new list applies to the next read |
 | QR6 | when the accepted list changes, becomes usable or stops being usable, a watch MUST check everything it holds again before it delivers anything more: an undelivered event loses the content of earlier states and of entries now refused (and carries the cause), and each entry whose verdict changed is reported (`changed`, without content and with the cause when refused). Values already handed to the program cannot be recalled |
@@ -201,7 +201,7 @@ A **signed store** is a store VNDI itself writes and that others may be able to 
 | SS1 | every stored entry of a signed store, whether record, link or context, MUST carry a statement (Section 6.1) that covers its kind, value and complete attribute set. An entry without one, a folder without context metadata, or a statement of the earlier format (tag `vndi_record_statement`) is `ERR_VNDI_INTEGRITY_REQUIRED` |
 | SS2 | canonical attribute encoding: attributes ordered by the bytes of their identifiers; for each the identifier, the ordering flag and the values in stored order. The empty set has a digest too |
 | SS3 | the version of a stored entry is worked out from its statement: the generation is the sequence, the incarnation is the first 63 bits of the SHA-512 of the statement. A stored version that differs fails verification (`ERR_VNDI_SIGNATURE_INVALID`) |
-| SS4 | verification applies to every entry whose data is returned or relied on: lookup, attribute read, list rows, search entries, watch snapshots, followed links, the context being listed or searched and the context written into. Ancestors that a name merely passes through contribute no data and are not read |
+| SS4 | verification applies to every entry whose data is returned or relied on: lookup, attribute read, list rows, search entries, watch snapshots, followed links, the context being listed or searched and the context written into. Ancestors that a name merely passes through contribute no data and are not read. A watch is not opened on a refused context; while the context of an open one level watch is refused, nothing below it is read, the watch reports `changed` for the context with the cause and without content, once per verdict, and keeps what it held |
 | SS5 | a search or watch filter MUST be evaluated in the session over verified attributes only; the selection made by a provider is not trusted. A refused entry makes a page `partial`; a watch reports it with the cause and without content |
 | SS6 | a write that keeps any part of a stored entry MUST verify that entry first, sign the complete new state and commit only against the version read. A write of attribute changes keeps the end of life of the earlier statement. A write that replaces all attributes and either gives a new record or applies to a context adopts nothing stored and starts a new lifetime |
 | SS7 | the only unsigned entries are those no one stores: the root of a mount, and a context that the registry implies from the names below it. Neither may carry attributes, and an implied context is never reported as signed |
@@ -299,6 +299,7 @@ Test names are planned cases under `tests/platform/vndi/security/` (none exist).
 | 40 | context added, altered, moved to another name or replaced by an older one | SS1, SS3, Section 6.2 | `INTEGRITY_REQUIRED`, `SIGNATURE_INVALID` or `ROLLBACK_DETECTED` | `planted_context_refused` |
 | 41 | processes sharing a trust state lower each other's marks | Section 6.2 | marks merged under a lock | `shared_marks_hold` |
 | 42 | value revoked while watched | QR6 | event without content, cause `REVOKED` | `revocation_reaches_watches` |
+| 43 | watched context altered, put back and released from quarantine | QR3, SS4 | `changed` for the context, the watch stays open | `refused_context_reported` |
 
 Requirements not named in the table above have these further cases.
 

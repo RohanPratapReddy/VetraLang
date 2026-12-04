@@ -46,7 +46,7 @@ Names running services on **one host**. It stores service references and records
 | url | `registry:///` (host default) or `registry://label/`; local socket only; no network listener in version 1 (**R17-VNDI-08**) |
 | server | a host daemon speaking the broker messages of file 10; who starts it and its socket path are **R17-VNDI-09** |
 | identity | the peer credential of the socket; no passwords |
-| zones | first component is a privilege zone (file 13 Section 5): `runtime`, `system`, `application/<program identity>`, `shared` |
+| zones | first component is a privilege zone (file 13 Section 5): `runtime`, `system`, `application/<program identity>`, `shared`. The zones exist even while empty; below them a context exists only while a name is bound under it |
 | lease | every binding of a service has a lease, default 30 s, range 5 s to 3600 s, renewed by the owner; expiry removes the binding and emits `removed` |
 | ownership | only the owner (or an administrator) rebinds or unbinds; a second owner binding the name gets `ERR_VNDI_ALREADY_BOUND` |
 | limits | 10000 bindings per host, 64 KiB per record, 1000 per program identity |

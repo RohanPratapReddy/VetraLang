@@ -58,6 +58,7 @@ $enum: attribute_selection {
 | A4 | operational attributes are returned only when named or with `all_user_and_operational` |
 | A5 | a nonexistent requested identifier is absent from the result, not an error |
 | A6 | attributes marked secret by schema or by name list (`userPassword` and the provider's list) are never cached or logged and need the capability action `read_secret` |
+| A6a | without `read_secret` nothing may be learned about a secret value by matching: where the session evaluates a filter, an assertion on it is undefined; a filter that a directory server would evaluate and that asserts on a secret attribute (any operator but presence), or applies a rule without naming an attribute, MUST be refused (`ERR_VNDI_CAPABILITY_DENIED`) before anything is sent |
 | A7 | no attribute name has special meaning to the client: `javaClassName`, `javaCodeBase`, `javaSerializedData`, `javaFactory`, `javaRemoteLocation` and `javaReferenceAddress` are ordinary attributes whose bytes are returned unread |
 
 # 3. Modification
