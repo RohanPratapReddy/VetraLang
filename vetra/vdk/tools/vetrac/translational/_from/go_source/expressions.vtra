@@ -55,17 +55,20 @@ $fn: gof_type(ptr f) -> int64 {
     gof_enter(f);
     $var: int64 t <- 0;
     $if (gof_eat(f, "[")) {
-        $if (gof_is(f, "]")) { gof_refuse(f, "a slice type, near"); }
-        $var: int64 len <- gof_array_length(f);
-        gof_expect(f, "]");
-        $var: int64 elem <- gof_type(f);
-        t <- gof_array_type(f, elem, len);
+        $if (gof_eat(f, "]")) {
+            t <- gof_slice_type(f, gof_type(f));
+        } $else {
+            $var: int64 len <- gof_array_length(f);
+            gof_expect(f, "]");
+            $var: int64 elem <- gof_type(f);
+            t <- gof_array_type(f, elem, len);
+        }
     } $else {
         $if (gof_kind(f) == GK_NAME) {
             t <- gof_predeclared(gof_text(f), gof_length(f));
             $if (t == 0) { t <- gof_find_struct(f, gof_text(f), gof_length(f)); }
         }
-        $if (t == 0) { gof_refuse(f, "a type that is not lowered (integers, bool, strings, arrays and structures declared before this are), namely"); }
+        $if (t == 0) { gof_refuse(f, "a type that is not lowered (integers, bool, strings, arrays, slices and structures declared before this are), namely"); }
         gof_advance(f);
     }
     gof_leave(f);
@@ -214,6 +217,7 @@ $fn: gof_binary(ptr f, int64 off, ptr p, int64 n, ptr x, ptr y) -> ptr {
     $var: int64 xt <- rd(x, 0);
     $var: int64 yt <- rd(y, 0);
     $if (xt == GT_NONE || yt == GT_NONE) { gof_fail_at(f, off, TE_INVALID, "a call without a result used as a value"); }
+    $if (xt == GT_NIL || yt == GT_NIL) { $ret gof_nil_comparison(f, off, gof_comparison(p, n), x, y); }
     $var: int64 t <- xt;
     $if (xt != yt) {
         $if (gof_untyped(xt) && gof_untyped(yt)) { t <- GT_CHARACTER; }
@@ -225,6 +229,7 @@ $fn: gof_binary(ptr f, int64 off, ptr p, int64 n, ptr x, ptr y) -> ptr {
     $var: bool both <- rd(x, 8) == 1 && rd(y, 8) == 1;
     $var: int64 cmp <- gof_comparison(p, n);
     $if (cmp != 0) {
+        $if (gof_is_slice(f, t)) { gof_fail_at(f, off, TE_INVALID, "a slice can only be compared with nil"); }
         $if (t >= GT_ARRAYS) { gof_fail_at(f, off, TE_UNSUPPORTED, "a comparison of arrays or structures"); }
         $if (t == GT_BOOL && cmp != VO_EQ && cmp != VO_NE) { gof_fail_at(f, off, TE_INVALID, "an ordering of truth values"); }
         $if (both) {
@@ -434,6 +439,7 @@ $fn: gof_composite(ptr f, int64 t) -> int64 {
     $var: int64 r <- 0;
     $if (gof_is_struct(f, t)) { r <- gof_struct_literal(f, t); }
     $else $if (gof_is_array(f, t)) { r <- gof_literal(f, t); }
+    $else $if (gof_is_slice(f, t)) { r <- gof_slice_literal(f, t); }
     $else { gof_invalid(f, "braces for a value of a type that has no composite literal, near"); }
     gof_leave(f);
     $ret r;
@@ -473,26 +479,12 @@ $fn: gof_array_literal(ptr f) -> ptr {
     $if (gof_is_at(f, 1, "...")) {
         gof_advance(f); gof_advance(f); gof_expect(f, "]");
         $var: int64 elem <- gof_type(f);
-        # the length is the number of elements: count the commas of the literal
-        $if (!gof_is(f, "{")) { gof_syntax(f, "a composite literal is expected, near"); }
-        $var: int64 depth <- 0;
-        $var: int64 k <- 0;
-        $var: int64 count <- 0;
-        $var: bool filled <- false;
-        $loop {
-            $var: ptr t <- gof_ahead(f, k);
-            $if (rd(t, 0) == GK_END) { gof_syntax(f, "an unfinished composite literal, near"); }
-            $if (gof_is_at(f, k, "{") || gof_is_at(f, k, "(") || gof_is_at(f, k, "[")) { $if (depth == 1) { filled <- true; } depth <- depth + 1; }
-            $else $if (gof_is_at(f, k, "}") || gof_is_at(f, k, ")") || gof_is_at(f, k, "]")) { depth <- depth - 1; $if (depth == 0) { $break; } }
-            $else $if (depth == 1 && gof_is_at(f, k, ",")) { count <- count + 1; filled <- false; }
-            $else $if (depth == 1) { filled <- true; }
-            k <- k + 1;
-        }
-        $if (filled) { count <- count + 1; }
-        $var: int64 t <- gof_array_type(f, elem, count);
+        # the length is the number of elements
+        $var: int64 t <- gof_array_type(f, elem, gof_count_elements(f));
         $ret gof_computed(f, t, gof_composite(f, t));
     }
     $var: int64 t <- gof_type(f);
+    $if (gof_is_slice(f, t) && gof_is(f, "(")) { $ret gof_slice_conversion(f, t); }
     $if (!gof_is(f, "{")) { gof_refuse(f, "a conversion to an array type, near"); }
     $ret gof_computed(f, t, gof_composite(f, t));
 }
@@ -507,6 +499,7 @@ $fn: gof_conversion(ptr f, int64 t) -> ptr {
     gof_outside(f, saved);
     $var: int64 from <- rd(x, 0);
     $if (t == GT_STRING && from == GT_STRING) { $ret x; }
+    $if (t == GT_STRING && gof_is_slice(f, from) && rd(gof_array(f, from), 0) == GT_UINT8) { $ret gof_string_of_bytes(f, x); }
     $if (t == GT_BOOL && from == GT_BOOL) { $if (rd(x, 8) == 1) { $ret gof_constant(f, t, rd(x, 16)); } $ret x; }
     $if (!gof_is_integer(t) || !gof_is_integer(from)) { gof_fail_at(f, off, TE_UNSUPPORTED, "a conversion between these types"); }
     $if (rd(x, 8) == 1) { $ret gof_checked(f, off, t, rd(x, 16)); }
@@ -520,6 +513,11 @@ $fn: gof_call(ptr f, int64 index, int64 off) -> ptr {
     $var: int64 np <- rd(r, 24);
     $var: ptr params <- rd(r, 32) as ptr;
     $var: ptr values <- arena_alloc(gof_cx(f), MAX_PARAMS * 8);
+    $var: bool writer <- false;
+    $var: int64 p <- 0;
+    $while (p < np) { $if (gof_shares(f, rd(params, p * 32 + 24))) { writer <- true; } p <- p + 1; }
+    $var: int64 before <- rd(f, GF_READ);
+    $if (writer) { gof_writer_starts(f, off); }
     gof_expect(f, "(");
     $var: int64 saved <- gof_inside(f);
     $var: int64 k <- 0;
@@ -546,6 +544,7 @@ $fn: gof_call(ptr f, int64 index, int64 off) -> ptr {
     $var: int64 machine <- gof_mach(rt);
     $if (hidden == 1) { machine <- T_VOID; }
     $var: int64 result <- em_def(f, VO_CALL, machine, 0, np + hidden, rd(r, 16));
+    gof_writer_ends(f, before);
     $if (hidden == 1) { $ret gof_computed(f, rt, object); }
     $ret gof_computed(f, rt, result);
 }
@@ -564,7 +563,8 @@ $fn: gof_len(ptr f, int64 off) -> ptr {
     $var: ptr x <- gof_expression(f);
     gof_expect(f, ")");
     gof_outside(f, saved);
-    $if (rd(x, 0) != GT_STRING) { gof_fail_at(f, off, TE_UNSUPPORTED, "len of anything but a string or an array variable"); }
+    $if (gof_is_slice(f, rd(x, 0))) { $ret gof_computed(f, GT_INT, gof_slice_length(f, rd(x, 16))); }
+    $if (rd(x, 0) != GT_STRING) { gof_fail_at(f, off, TE_UNSUPPORTED, "len of anything but a string, a slice or an array variable"); }
     $if (rd(x, 8) == 1) { $ret gof_constant(f, GT_INT, rd(rd(x, 16) as ptr, 8)); }
     $ret gof_computed(f, GT_INT, gof_string_length(f, rd(x, 16)));
 }
@@ -588,6 +588,11 @@ $fn: gof_named(ptr f) -> ptr {
     $if (name_is(p, n, "true")) { $ret gof_constant(f, GT_BOOL, 1); }
     $if (name_is(p, n, "false")) { $ret gof_constant(f, GT_BOOL, 0); }
     $if (name_is(p, n, "len") && gof_is(f, "(")) { $ret gof_len(f, off); }
+    $if (name_is(p, n, "cap") && gof_is(f, "(")) { $ret gof_capacity_call(f, off); }
+    $if (name_is(p, n, "make") && gof_is(f, "(")) { $ret gof_make(f, off); }
+    $if (name_is(p, n, "append") && gof_is(f, "(")) { $ret gof_append(f, off); }
+    $if (name_is(p, n, "copy") && gof_is(f, "(")) { $ret gof_copy_call(f, off); }
+    $if (name_is(p, n, "nil")) { $ret gof_constant(f, GT_NIL, 0); }
     $var: int64 t <- gof_predeclared(p, n);
     $if (t != 0 && gof_is(f, "(")) { $ret gof_conversion(f, t); }
     t <- gof_find_struct(f, p, n);
@@ -630,10 +635,12 @@ $fn: gof_postfix(ptr f) -> ptr {
         $if (gof_eat(f, "[")) {
             $var: int64 t <- rd(x, 0);
             $if (t == GT_STRING) { x <- gof_string_index(f, off, x); $continue; }
-            $if (!gof_is_array(f, t)) { gof_fail_at(f, off, TE_UNSUPPORTED, "an index of a value that is neither an array nor a string"); }
+            $if (gof_is_slice(f, t)) { x <- gof_slice_index(f, off, x); $continue; }
+            $if (!gof_is_array(f, t)) { gof_fail_at(f, off, TE_UNSUPPORTED, "an index of a value that is not an array, a slice or a string"); }
             $var: int64 saved <- gof_inside(f);
+            $if (gof_is(f, ":")) { gof_refuse(f, "a cut of an array (it would have to move to the heap), near"); }
             $var: ptr index <- gof_expression(f);
-            $if (gof_is(f, ":")) { gof_refuse(f, "a cut of an array (a slice), near"); }
+            $if (gof_is(f, ":")) { gof_refuse(f, "a cut of an array (it would have to move to the heap), near"); }
             gof_expect(f, "]");
             gof_outside(f, saved);
             x <- gof_load(f, rd(gof_array(f, t), 0), gof_element(f, off, t, rd(x, 16), index));

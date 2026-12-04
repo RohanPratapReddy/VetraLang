@@ -52,7 +52,9 @@ $fn: gof_has_call(ptr f, int64 from, int64 to) -> bool {
     $while (k < to) {
         $if (gof_is_at(f, k, "(")) {
             $var: ptr t <- gof_ahead(f, k - 1);
-            $if (rd(t, 0) == GK_NAME || gof_is_at(f, k - 1, ")") || gof_is_at(f, k - 1, "]")) { $ret true; }
+            # len and cap change nothing and cannot fail
+            $var: bool measure <- gof_word_at(f, k - 1, "len") || gof_word_at(f, k - 1, "cap");
+            $if (!measure && (rd(t, 0) == GK_NAME || gof_is_at(f, k - 1, ")") || gof_is_at(f, k - 1, "]"))) { $ret true; }
         }
         k <- k + 1;
     }
@@ -96,12 +98,13 @@ $fn: gof_target(ptr f) -> ptr {
         }
         gof_advance(f);
         $if (t == GT_STRING) { gof_invalid(f, "an assignment into a string, near"); }
-        $if (!gof_is_array(f, t)) { gof_invalid(f, "an index of a value that is not an array, near"); }
+        $if (!gof_is_array(f, t) && !gof_is_slice(f, t)) { gof_invalid(f, "an index of a value that is neither an array nor a slice, near"); }
         $var: int64 saved <- gof_inside(f);
         $var: ptr index <- gof_expression(f);
         gof_expect(f, "]");
         gof_outside(f, saved);
-        address <- gof_element(f, at, t, address, index);
+        $if (gof_is_slice(f, t)) { address <- gof_slice_element(f, at, t, address, index); }
+        $else { address <- gof_element(f, at, t, address, index); }
         t <- rd(gof_array(f, t), 0);
     }
     wr(r, 0, GA_ELEMENT); wr(r, 8, address); wr(r, 16, t);
@@ -308,6 +311,7 @@ $fn: gof_exit_call(ptr f) -> void {
 
 # ---- one simple statement; returns whether it is terminating ----
 $fn: gof_simple(ptr f) -> bool {
+    gof_fresh_order(f);
     $var: int64 op <- gof_look(f, 0);
     $if (op >= 0) {
         $if (gof_is_at(f, op, ":=")) { gof_define(f, gof_offset(f)); }
@@ -317,6 +321,13 @@ $fn: gof_simple(ptr f) -> bool {
         $ret false;
     }
     $if (gof_word(f, "panic") && gof_is_at(f, 1, "(")) { gof_panic_call(f); $ret true; }
+    $if (gof_word(f, "copy") && gof_is_at(f, 1, "(")) {
+        $var: int64 off <- gof_offset(f);
+        gof_advance(f);
+        gof_copy_call(f, off);
+        $if (!gof_is(f, ";") && !gof_is(f, "{") && !gof_is(f, "}")) { gof_refuse(f, "an expression that goes on after a call used as a statement:"); }
+        $ret false;
+    }
     $if (gof_word(f, "os") && gof_is_at(f, 1, ".") && gof_find_local(f, gof_text(f), 2) < 0) { gof_exit_call(f); $ret false; }
     $if (gof_kind(f) == GK_NAME && gof_is_at(f, 1, "(")) {
         $var: ptr p <- gof_text(f);
@@ -417,6 +428,7 @@ $fn: gof_header_statement(ptr f) -> void {
     wr(f, GF_HEADER, saved);
 }
 $fn: gof_condition(ptr f) -> int64 {
+    gof_fresh_order(f);
     $var: int64 off <- gof_offset(f);
     $var: ptr c <- gof_header(f);
     $if (rd(c, 0) != GT_BOOL) { gof_fail_at(f, off, TE_INVALID, "a condition that is not a truth value"); }
@@ -473,7 +485,7 @@ $fn: gof_range_string(ptr f, ptr names, int64 n, int64 source) -> bool {
     $var: int64 value <- 0 - 1;
     $if (n > 0 && !name_is(rd(names, 0) as ptr, rd(names, 8), "_")) { key <- gof_declare_local(f, rd(names, 0) as ptr, rd(names, 8), rd(names, 16), GT_INT, 0 - 1); }
     $if (n > 1 && !name_is(rd(names, 24) as ptr, rd(names, 32), "_")) { value <- gof_declare_local(f, rd(names, 24) as ptr, rd(names, 32), rd(names, 40), GT_INT32, 0 - 1); }
-    $var: int64 decode <- gof_decode_function(f);
+    $var: int64 decode <- gof_made(f, GM_DECODE);
     $var: ptr leave <- gof_breakable(f);
     $var: int64 head <- em_label(f);
     $var: int64 again <- em_label(f);
@@ -529,7 +541,14 @@ $fn: gof_range(ptr f, int64 range_at) -> bool {
     $var: int64 bound <- 0;
     $var: int64 elem <- 0;
     $var: int64 copy <- 0;
-    $if (xt >= GT_ARRAYS) {
+    $var: bool sliced <- gof_is_slice(f, xt);
+    $if (sliced) {
+        # the header is taken once; the elements are read as the loop reaches them
+        elem <- rd(gof_array(f, xt), 0);
+        copy <- gof_region(f, xt);
+        gof_copy(f, xt, gof_region_address(f, xt, copy), rd(x, 16));
+        bound <- gof_slice_length(f, gof_region_address(f, xt, copy));
+    } $else $if (xt >= GT_ARRAYS) {
         $if (!gof_is_array(f, xt)) { gof_fail_at(f, off, TE_UNSUPPORTED, "a range over a structure"); }
         $if (n < 2 && !plain) { gof_fail_at(f, off, TE_UNSUPPORTED, "a range over the indexes of an array that is not a variable"); }
         elem <- rd(gof_array(f, xt), 0);
@@ -564,6 +583,7 @@ $fn: gof_range(ptr f, int64 range_at) -> bool {
     $if (key >= 0) { gof_write_local(f, key, em_load_slot(f, m, counter)); }
     $if (value >= 0) {
         $var: int64 base <- gof_region_address(f, xt, copy);
+        $if (sliced) { base <- gof_slice_data(f, base); }
         $var: int64 size <- em_const(f, T_I64, gof_size(f, elem));
         $var: int64 at_byte <- em_def(f, VO_MUL, T_I64, em_load_slot(f, m, counter), size, 0);
         $var: ptr item <- gof_load(f, elem, em_offset(f, base, at_byte));
@@ -637,8 +657,11 @@ $fn: gof_switch(ptr f) -> bool {
         $var: int64 off <- gof_offset(f);
         tag <- gof_header(f);
         $if (rd(tag, 0) == GT_NONE) { gof_fail_at(f, off, TE_INVALID, "a call without a result used as a value"); }
-        $if (rd(tag, 0) >= GT_ARRAYS && rd(tag, 0) != GT_STRING) { gof_fail_at(f, off, TE_UNSUPPORTED, "a switch over an array or a structure"); }
+        $if (rd(tag, 0) >= GT_ARRAYS && rd(tag, 0) != GT_STRING) { gof_fail_at(f, off, TE_UNSUPPORTED, "a switch over an array, a slice or a structure"); }
+        $if (rd(tag, 0) == GT_NIL) { gof_fail_at(f, off, TE_INVALID, "nil without a type"); }
         $if (rd(tag, 8) == 1) { tag <- gof_checked(f, off, gof_default_type(rd(tag, 0)), rd(tag, 16)); }
+        # the tag is taken once, whatever the cases do
+        tag <- gof_detach(f, tag);
     }
     gof_expect(f, "{");
     $var: ptr leave <- gof_breakable(f);
@@ -657,6 +680,7 @@ $fn: gof_switch(ptr f) -> bool {
             em_place(f, pending);
             $loop {
                 $var: int64 off <- gof_offset(f);
+                gof_fresh_order(f);
                 $var: ptr c <- gof_expression(f);
                 $if (tag as int64 != 0) {
                     $if (rd(c, 8) == 1) {
@@ -729,6 +753,7 @@ $fn: gof_return(ptr f) -> void {
     gof_new_block(f);
 }
 $fn: gof_statement(ptr f) -> bool {
+    gof_fresh_order(f);
     $if (gof_is(f, "{")) { $ret gof_block(f); }
     $if (gof_eat_word(f, "if")) { $ret gof_if(f); }
     $if (gof_eat_word(f, "for")) { $ret gof_for(f); }

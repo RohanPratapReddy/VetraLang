@@ -21,6 +21,8 @@ $const: int64 GT_BOOL <- 11;
 # untyped integer and rune constants
 $const: int64 GT_NUMBER <- 12;
 $const: int64 GT_CHARACTER <- 13;
+# the untyped nil
+$const: int64 GT_NIL <- 14;
 $const: int64 GT_ARRAYS <- 100;
 # the string is the first object type
 $const: int64 GT_STRING <- 100;
@@ -31,6 +33,7 @@ $const: int64 GY_REC <- 64;
 $const: int64 GY_ARRAY <- 0;
 $const: int64 GY_STRING <- 1;
 $const: int64 GY_STRUCT <- 2;
+$const: int64 GY_SLICE <- 3;
 $const: int64 GO_MAX_FIELDS <- 128;
 $const: int64 GO_MAX_OBJECT <- 262144;
 $const: int64 GO_MAX_LOCALS <- 4096;
@@ -80,7 +83,7 @@ $fn: gof_align(ptr f, int64 t) -> int64 {
 # a new object type
 $fn: gof_new_type(ptr f, int64 kind, int64 first, int64 len, int64 size, int64 align) -> int64 {
     $var: int64 n <- rd(f, GF_NARRAYS);
-    $if (n >= GO_MAX_ARRAY_TYPES) { gof_fail(f, TE_COUNT, "too many array and structure types, near"); }
+    $if (n >= GO_MAX_ARRAY_TYPES) { gof_fail(f, TE_COUNT, "too many array, slice and structure types, near"); }
     wr(f, GF_NARRAYS, n + 1);
     $var: ptr r <- gof_array(f, GT_ARRAYS + n);
     wr(r, 0, first); wr(r, 8, len); wr(r, 16, size); wr(r, 24, kind); wr(r, 32, 0); wr(r, 40, align);
@@ -149,12 +152,14 @@ $fn: gof_as(ptr f, ptr x, int64 t, int64 off) -> ptr {
         $ret gof_constant(f, t, rd(x, 16));
     }
     $if (from == GT_NONE) { gof_fail_at(f, off, TE_INVALID, "a call without a result used as a value"); }
+    $if (from == GT_NIL && gof_is_slice(f, t)) { $ret gof_nil_slice(f, t); }
     gof_fail_at(f, off, TE_INVALID, "mismatched types");
     $ret x;
 }
 # the temporary that holds the value (an untyped constant takes its default type)
 $fn: gof_temp(ptr f, ptr x) -> int64 {
     $if (rd(x, 0) == GT_NONE) { gof_invalid(f, "a call without a result used as a value, near"); }
+    $if (rd(x, 0) == GT_NIL) { gof_invalid(f, "nil where it has no type, near"); }
     $if (rd(x, 8) == 0) { $ret rd(x, 16); }
     $if (rd(f, GF_BODY) == 0) { gof_invalid(f, "code outside a function, near"); }
     $if (rd(x, 0) == GT_STRING) { $ret gof_string_object(f, rd(x, 16) as ptr); }

@@ -96,7 +96,7 @@ $fn: gof_constant_line(ptr f) -> void {
     $if (!gof_eat(f, "=")) { gof_refuse(f, "a constant that repeats the line before it, near"); }
     $var: int64 at <- gof_offset(f);
     $var: ptr x <- gof_expression(f);
-    $if (rd(x, 8) != 1) { gof_fail_at(f, at, TE_INVALID, "a value that is not constant"); }
+    $if (rd(x, 8) != 1 || rd(x, 0) == GT_NIL) { gof_fail_at(f, at, TE_INVALID, "a value that is not constant"); }
     $if (t != 0) { x <- gof_as(f, x, t, at); }
     $var: int64 n <- rd(f, GF_NCONSTS);
     $if (n >= GO_MAX_CONSTANTS) { gof_fail_at(f, off, TE_COUNT, "more constants than a file may have"); }
@@ -232,6 +232,7 @@ $fn: go_lower(ptr tl, ptr vis_out) -> int64 {
     wr(f, GF_CONSTS, perm_alloc(cx, GO_MAX_CONSTANTS * 32) as int64);
     wr(f, GF_LOCALS, perm_alloc(cx, GO_MAX_LOCALS * GL_REC) as int64);
     wr(f, GF_ARRAYS, perm_alloc(cx, GO_MAX_ARRAY_TYPES * GY_REC) as int64);
+    wr(f, GF_MADE, perm_alloc(cx, GO_MADE_KINDS * 16) as int64);
     # the first object type is the string
     gof_new_type(f, GY_STRING, GT_UINT8, 0, 16, 8);
     gof_lex(f);
@@ -261,13 +262,7 @@ $fn: go_lower(ptr tl, ptr vis_out) -> int64 {
     $while (i < rd(f, GF_NFNS)) { gof_body(f, gof_function_record(f, i)); i <- i + 1; }
     # the functions that the bodies asked for, in the order of their declaration
     wr(f, GF_BODY, 1);
-    $if (rd(f, GF_DECODE) != 0 && (rd(f, GF_ORDER) == 0 || rd(f, GF_DECODE) < rd(f, GF_ORDER))) {
-        gof_decode_body(f);
-        $if (rd(f, GF_ORDER) != 0) { gof_order_body(f); }
-    } $else {
-        $if (rd(f, GF_ORDER) != 0) { gof_order_body(f); }
-        $if (rd(f, GF_DECODE) != 0) { gof_decode_body(f); }
-    }
+    gof_made_bodies(f);
     wr(f, GF_BODY, 0);
     $if (rd(f, GF_OS_IMPORT) != 0 && rd(f, GF_OS_USED) == 0) { trl_fail(tl, rd(f, GF_OS_IMPORT), TE_INVALID, "an import that is not used"); }
     $var: int64 entry <- trl_declare(tl, "main", 4, 0, T_I64, 2);

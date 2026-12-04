@@ -1,7 +1,7 @@
 # ============================================================================
-# Go source: strings. A string is never written to; comparing, indexing, cutting and decoding need no allocation. Joining strings at run
-# time would need the collected heap and is refused; constant strings are joined here. The two loops a program needs (ordering two strings
-# and decoding a rune) are functions made in the module when they are used.
+# Go source: strings. A string is never written to; comparing, indexing, cutting and decoding need no allocation. Constant strings are
+# joined here, others at run time into new memory of the heap. The two loops a program needs (ordering two strings and decoding a rune)
+# are functions made in the module when they are used.
 # ============================================================================
 # the order of two constant strings: -1, 0 or 1
 $fn: gof_constant_order(ptr a, ptr b) -> int64 {
@@ -16,31 +16,17 @@ $fn: gof_constant_order(ptr a, ptr b) -> int64 {
     $if (rd(a, 8) < rd(b, 8)) { $ret 0 - 1; }
     $ret 1;
 }
-# the function of the module that orders two strings, declared at its first use
-$fn: gof_order_function(ptr f) -> int64 {
-    $if (rd(f, GF_ORDER) == 0) {
-        $var: int64 fi <- trl_declare(gof_tl(f), "go.string_order", 15, 0, T_I64, 2);
-        trl_param(gof_tl(f), fi, 0, T_PTR);
-        trl_param(gof_tl(f), fi, 1, T_PTR);
-        wr(f, GF_ORDER, fi + 1);
-    }
-    $ret rd(f, GF_ORDER) - 1;
-}
-$fn: gof_decode_function(ptr f) -> int64 {
-    $if (rd(f, GF_DECODE) == 0) {
-        $var: int64 fi <- trl_declare(gof_tl(f), "go.decode_rune", 14, 0, T_I64, 2);
-        trl_param(gof_tl(f), fi, 0, T_PTR);
-        trl_param(gof_tl(f), fi, 1, T_I64);
-        wr(f, GF_DECODE, fi + 1);
-    }
-    $ret rd(f, GF_DECODE) - 1;
-}
 $fn: gof_string_binary(ptr f, int64 off, ptr p, int64 n, ptr x, ptr y) -> ptr {
     $var: int64 cmp <- gof_comparison(p, n);
     $var: bool both <- rd(x, 8) == 1 && rd(y, 8) == 1;
     $if (cmp == 0) {
         $if (!name_is(p, n, "+")) { gof_fail_at(f, off, TE_INVALID, "an operator that strings do not have"); }
-        $if (!both) { gof_fail_at(f, off, TE_UNSUPPORTED, "joining strings at run time (it needs the collected heap)"); }
+        $if (!both) {
+            $if (rd(f, GF_BODY) == 0) { gof_fail_at(f, off, TE_INVALID, "a constant expression is expected"); }
+            $var: int64 first <- gof_temp(f, x);
+            $var: int64 second <- gof_temp(f, y);
+            $ret gof_join(f, first, second);
+        }
         $var: ptr a <- rd(x, 16) as ptr;
         $var: ptr b <- rd(y, 16) as ptr;
         $var: int64 total <- rd(a, 8) + rd(b, 8);
@@ -59,7 +45,7 @@ $fn: gof_string_binary(ptr f, int64 off, ptr p, int64 n, ptr x, ptr y) -> ptr {
     }
     $var: int64 a <- gof_temp(f, x);
     $var: int64 b <- gof_temp(f, y);
-    $var: int64 fi <- gof_order_function(f);
+    $var: int64 fi <- gof_made(f, GM_ORDER);
     em_emit(f, VO_ARG, T_PTR, a, 0, 0);
     em_emit(f, VO_ARG, T_PTR, b, 0, 1);
     $var: int64 order <- em_def(f, VO_CALL, T_I64, 0, 2, fi);
@@ -129,8 +115,7 @@ $fn: gof_string_index(ptr f, int64 off, ptr x) -> ptr {
 
 # ---- the made functions --------------------------------------------------------------------------------------
 $fn: gof_made_return(ptr f, int64 v) -> void { em_emit(f, VO_RET, T_I64, v, 0, 0); }
-$fn: gof_order_body(ptr f) -> void {
-    $var: int64 fi <- rd(f, GF_ORDER) - 1;
+$fn: gof_order_body(ptr f, int64 fi) -> void {
     $var: int64 mark <- trl_body_begin(gof_tl(f), fi);
     $var: int64 index <- em_slot(f, T_I64);
     $var: int64 shorter <- em_slot(f, T_I64);
@@ -190,8 +175,7 @@ $fn: gof_byte_at(ptr f, int64 i) -> int64 {
 }
 # the rune that starts at the position (second parameter, below the length): its value plus its width times 2 to the 32. A byte sequence
 # that is not UTF-8 gives U+FFFD of width 1.
-$fn: gof_decode_body(ptr f) -> void {
-    $var: int64 fi <- rd(f, GF_DECODE) - 1;
+$fn: gof_decode_body(ptr f, int64 fi) -> void {
     $var: int64 mark <- trl_body_begin(gof_tl(f), fi);
     $var: int64 need <- em_slot(f, T_I64);
     $var: int64 value <- em_slot(f, T_I64);
