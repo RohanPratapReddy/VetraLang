@@ -603,6 +603,42 @@ Unknown keys or values are `ERR_CLI_BAD_CODEGEN_OPTION`.
 | `-fmax-errors <n>` (`--max-errors`) | stop after `n` errors (default `100`) | `-fmax-errors`, `-Xmaxerrs` |
 | `--fix` / `--fix-dry-run` | apply machine-applicable suggestions | `cargo fix`, `clang-tidy --fix` |
 
+### 3.3.4a Feature switches
+
+Language features that a program can be compiled without. The switches are the compiler's ([`../audit/compiler-and-kernels.md`](../audit/compiler-and-kernels.md), "Feature switches"); `vetra compile`, `build`, `check` and `emit-vbf` take them and `vetrac` takes the same words.
+
+| Flag | Effect |
+| :--- | :--- |
+| `--disable=<name,...>` | switch features off; may be repeated, the lists add up |
+| `--enable=<name,...>` | ask for features to be on; every feature that is on by default already is, and the two that are off by default cannot be switched on yet (below) |
+| `--preset=kernel` | the kernel rules for the program |
+
+| Switch | Refuses | Default | Kernel preset |
+| :--- | :--- | :--- | :--- |
+| `exceptions` | `$try`, `$throw` | on | off |
+| `classes` | `$cls`, `$class` | on | off |
+| `inheritance` | a class with a parent | on | off |
+| `dynamic_dispatch` | `&dyn Trait`, classes with overridden methods | on | off |
+| `containers` | the types `$list`, `$dict`, `$set` | on | off |
+| `generics` | generic declarations | on | only declarations with a size parameter (`const N: uint64`) |
+| `state_machines` | `$stmac` | on | on |
+| `async` | `$async`, `$spawn`, `$await`, routines, `$chan` | on | on |
+| `floats` | float types and literals | on | on |
+| `simd` | vector types and `__simd_*__` | on | on |
+| `tensors` | `$tensor` | on | on |
+| `gpu` | nothing yet: the compiler has no GPU call construct | on | on |
+| `python_layout` | the python style layout (not built) | off | off |
+| `dynamic_values` | values without a static type: python style sources run by the interpreter only; native compilation refuses them | off | off |
+
+Borrow checking and memory safety are not switches and cannot be switched off.
+
+- Switches act on the file named on the command line and on every file outside the toolchain tree, dependencies and every chosen workspace member included; the prelude is never restricted. The kernels of the toolchain tree (`vdk/tools/vetrac/kernels`) are under the kernel preset by themselves, and `--enable` does not lift it there.
+- A use of a switched off feature is a compile error that names the switch (`E11302`, status 1). A container reached only through an inferred or imported result type is not refused.
+- `vetra print feature-switches` lists one switch per line: `<name> default=<on|off> kernel=<on|off|sized>`.
+- Refused before anything is read or written, with status 2 (`ERR_CLI_BAD_FLAG`): an unknown or empty name; a name both enabled and disabled; `--preset` with another value than `kernel`; `--preset=kernel` with `--enable` of a feature the preset switches off or of `generics`; `--enable=python_layout` (not built) and `--enable=dynamic_values` (the interpreter is not built); any switch with `--from-vbf`, since a module holds no source.
+- `--disable=python_layout` and `--disable=dynamic_values` are accepted and change nothing: both are off.
+- Not taken from the environment: `VETRAC_FLAGS` refuses the three flags. Not taken by `vetra test`, because the test runner passes no compiler words. There is no manifest key for them: the manifest key `$features` is the optional features of a package ([`../conventions/modules-and-package-manager.md`](../conventions/modules-and-package-manager.md), Section 1.3), which is something else.
+
 ### 3.3.5 Instrumentation, sanitizers and profile data
 
 | Flag | Values | Effect |
@@ -616,7 +652,7 @@ Unknown keys or values are `ERR_CLI_BAD_CODEGEN_OPTION`.
 
 ### 3.3.6 `vetrac print` keys
 
-`cfg` (all active `@cfg` predicates for the target), `target-list`, `target-features`, `target-cpus`, `sysroot`, `file-names` (artifact names for the chosen `--emit`), `native-static-libs` (extra `-l` needed to link a `staticlib`), `diagnostic-codes` (registry dump of [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) §8.2). An unknown key is `ERR_CLI_UNKNOWN_PRINT_KEY`.
+`cfg` (all active `@cfg` predicates for the target), `target-list`, `target-features`, `target-cpus`, `sysroot`, `file-names` (artifact names for the chosen `--emit`), `native-static-libs` (extra `-l` needed to link a `staticlib`), `diagnostic-codes` (registry dump of [`error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md) §8.2), `feature-switches` (Section 3.3.4a). An unknown key is `ERR_CLI_UNKNOWN_PRINT_KEY`.
 
 ### 3.3.7 Environment variables
 

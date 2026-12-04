@@ -9,6 +9,7 @@ $import: ./report::*;
 $import: ./install::*;
 $import: ./globals::*;
 $import: ./manifests::*;
+$import: ./switches::*;
 
 $const: uint64 CM_COMPILE <- 0;
 $const: uint64 CM_BUILD <- 1;
@@ -30,6 +31,11 @@ $struct: Unit {
     uint64 all;
     str member;
     $list[str] excluded;
+    # the feature switches as written, and the compiler words they become
+    $list[str] disabled;
+    $list[str] enabled;
+    uint64 kernel;
+    $list[str] switches;
 }
 
 $fn: compiler_pass_flag(a: str) -> bool {
@@ -169,6 +175,30 @@ $fn: parse_unit(c: &mut Ctx, args: &$list[str], mode: uint64, u: &mut Unit) -> i
             }
             $continue;
         }
+        got <- take_value(args, &mut i, "--disable", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) {
+                $ret bad_flag(c, "--disable needs switch names separated by commas");
+            }
+            u.disabled.push(v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--enable", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) {
+                $ret bad_flag(c, "--enable needs switch names separated by commas");
+            }
+            u.enabled.push(v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--preset", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v != "kernel") {
+                $ret bad_flag(c, "--preset takes kernel");
+            }
+            u.kernel <- 1;
+            $continue;
+        }
         got <- take_value(args, &mut i, "--lto", &mut v);
         $if (got != 0) {
             $if (v != "off") {
@@ -267,7 +297,23 @@ $fn: common_arguments(c: &mut Ctx, u: &mut Unit, mode: uint64, out: &mut $list[s
         out.push(u.pass[i]);
         i <- i + 1;
     }
+    i <- 0;
+    $while (i < u.switches.len()) {
+        out.push(u.switches[i]);
+        i <- i + 1;
+    }
     $ret ST_OK;
+}
+
+# judges the feature switches before anything is read or written; both ways into build_unit call it
+$fn: unit_switches(c: &mut Ctx, u: &mut Unit) -> int64 {
+    $if (u.disabled.len() == 0 && u.enabled.len() == 0 && u.kernel == 0) {
+        $ret ST_OK;
+    }
+    $if (u.from.length > 0) {
+        $ret bad_flag(c, "feature switches act on sources: a module read with --from-vbf holds none");
+    }
+    $ret sw_arguments(c, &u.disabled, &u.enabled, u.kernel, &mut u.switches);
 }
 
 # "$name" of the manifest of the workspace; empty when it is not a plain package name
@@ -752,7 +798,10 @@ $fn: unit_new() -> Unit {
     $var: $list[str] inputs <- [];
     $var: $list[str] pass <- [];
     $var: $list[str] excluded <- [];
-    $ret Unit { inputs: inputs, pass: pass, output: "", emit: "", vbf: "", from: "", level: "", check: 0, library: 0, deterministic: 0, all: 0, member: "", excluded: excluded };
+    $var: $list[str] disabled <- [];
+    $var: $list[str] enabled <- [];
+    $var: $list[str] switches <- [];
+    $ret Unit { inputs: inputs, pass: pass, output: "", emit: "", vbf: "", from: "", level: "", check: 0, library: 0, deterministic: 0, all: 0, member: "", excluded: excluded, disabled: disabled, enabled: enabled, kernel: 0, switches: switches };
 }
 
 # the words that VETRAC_FLAGS may add: none of them removes a check, reads another source, replaces the prelude, widens trust or changes
@@ -808,6 +857,10 @@ $fn: compile_command(c: &mut Ctx, args: &$list[str], mode: uint64) -> int64 {
     $if (status != ST_OK) {
         $ret status;
     }
+    status <- unit_switches(c, &mut u);
+    $if (status != ST_OK) {
+        $ret status;
+    }
     $ret build_unit(c, &mut u, mode);
 }
 
@@ -850,6 +903,10 @@ $fn: print_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         $ret bad_flag(c, "print needs a key");
     }
     $var: str key <- words[0];
+    $if (key == "feature-switches" && words.len() == 1) {
+        sw_print();
+        $ret ST_OK;
+    }
     $if (key == "target-list" && words.len() == 1) {
         h_out("x86_64-linux\n");
         $ret ST_OK;
@@ -866,7 +923,7 @@ $fn: print_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         }
         $ret ST_OK;
     }
-    $if (key == "target-list" || key == "file-names") {
+    $if (key == "target-list" || key == "file-names" || key == "feature-switches") {
         $ret bad_flag(c, "print " + key + ": wrong number of arguments");
     }
     $if (key == "cfg" || key == "target-features" || key == "target-cpus" || key == "sysroot" || key == "crate-name" || key == "native-static-libs" || key == "diagnostic-codes") {

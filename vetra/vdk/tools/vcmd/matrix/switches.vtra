@@ -1,0 +1,155 @@
+$lang: 6;
+# ============================================================================
+# switches: the feature switches of the compiler on the command line of vetra: "--disable=name,name", "--enable=name" and
+# "--preset=kernel", with the names, defaults and kernel preset of docs/audit/compiler-and-kernels.md, "Feature switches". The compiler
+# does the refusing; here unknown and contradicting requests are refused before anything runs. Borrow checking and memory safety are
+# not switches.
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+$import: ./report::*;
+
+# "<name> <default> <under the kernel preset>", in the order of the compiler; "sized": only generic declarations with a size parameter
+$fn: sw_table() -> $list[str] {
+    $var: $list[str] t <- [];
+    t.push("exceptions on off");
+    t.push("classes on off");
+    t.push("inheritance on off");
+    t.push("dynamic_dispatch on off");
+    t.push("containers on off");
+    t.push("generics on sized");
+    t.push("state_machines on on");
+    t.push("async on on");
+    t.push("floats on on");
+    t.push("simd on on");
+    t.push("tensors on on");
+    t.push("gpu on on");
+    t.push("python_layout off off");
+    t.push("dynamic_values off off");
+    $ret t;
+}
+
+# the row of a name as its three words; false for a name that is no switch
+$fn: sw_row(name: str, row: &mut $list[str]) -> bool {
+    $var: $list[str] t <- sw_table();
+    $var: uint64 i <- 0;
+    $while (i < t.len()) {
+        $var: $list[str] words <- h_split(t[i], 32);
+        $if (words[0] == name) {
+            row.push(words[0]);
+            row.push(words[1]);
+            row.push(words[2]);
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: sw_names() -> str {
+    $var: $list[str] t <- sw_table();
+    $var: str out <- "";
+    $var: uint64 i <- 0;
+    $while (i < t.len()) {
+        $var: $list[str] words <- h_split(t[i], 32);
+        out <- out + " " + words[0];
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# the names of every "--disable" or "--enable" value; an unknown or empty name is refused
+$fn: sw_split(c: &mut Ctx, flag: str, values: &$list[str], out: &mut $list[str]) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < values.len()) {
+        $var: $list[str] names <- h_split(values[i], 44);
+        $var: uint64 k <- 0;
+        $while (k < names.len()) {
+            $var: $list[str] row <- [];
+            $if (names[k].length == 0) {
+                $ret bad_flag(c, flag + " takes switch names separated by single commas");
+            }
+            $if (!sw_row(names[k], &mut row)) {
+                $ret bad_flag(c, flag + ": unknown feature switch '" + names[k] + "'; the switches are:" + sw_names() + " (vetra print feature-switches; borrow checking and memory safety are not switches)");
+            }
+            out.push(names[k]);
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+    $ret ST_OK;
+}
+
+$fn: sw_has(names: &$list[str], name: str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $if (names[i] == name) {
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+# the arguments of the compiler for the requested switches, appended to "out"; "disable" and "enable" hold the values as written
+$fn: sw_arguments(c: &mut Ctx, disable: &$list[str], enable: &$list[str], kernel: uint64, out: &mut $list[str]) -> int64 {
+    $var: $list[str] off <- [];
+    $var: int64 status <- sw_split(c, "--disable", disable, &mut off);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $var: $list[str] on <- [];
+    status <- sw_split(c, "--enable", enable, &mut on);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $var: uint64 i <- 0;
+    $while (i < on.len()) {
+        $var: str name <- on[i];
+        $var: $list[str] row <- [];
+        sw_row(name, &mut row);
+        $if (sw_has(&off, name)) {
+            $ret bad_flag(c, "feature switch " + name + " is both enabled and disabled");
+        }
+        # the compiler would keep the preset and say nothing
+        $if (kernel == 1 && row[2] == "off") {
+            $ret bad_flag(c, "--enable=" + name + ": the kernel preset switches it off");
+        }
+        $if (kernel == 1 && row[2] == "sized") {
+            $ret bad_flag(c, "--enable=" + name + ": the kernel preset allows only generic declarations with a size parameter, and --enable does not lift that");
+        }
+        # the two switches that are off by default: the compiler refuses to switch them on
+        $if (name == "python_layout") {
+            $ret unbuilt_flag(c, "--enable=python_layout (the python style layout is not built)");
+        }
+        $if (name == "dynamic_values") {
+            $ret bad_flag(c, "--enable=dynamic_values: values without a static type belong to python style sources run by the interpreter, which is not built; native compilation refuses them");
+        }
+        i <- i + 1;
+    }
+    $if (kernel == 1) {
+        out.push("--preset=kernel");
+    }
+    $var: uint64 k <- 0;
+    $while (k < disable.len()) {
+        out.push("--disable=" + disable[k]);
+        k <- k + 1;
+    }
+    k <- 0;
+    $while (k < enable.len()) {
+        out.push("--enable=" + enable[k]);
+        k <- k + 1;
+    }
+    $ret ST_OK;
+}
+
+# "vetra print feature-switches": one switch per line
+$fn: sw_print() -> void {
+    $var: $list[str] t <- sw_table();
+    $var: uint64 i <- 0;
+    $while (i < t.len()) {
+        $var: $list[str] words <- h_split(t[i], 32);
+        h_out(words[0] + " default=" + words[1] + " kernel=" + words[2] + "\n");
+        i <- i + 1;
+    }
+}

@@ -770,6 +770,9 @@ $fn: test_command(c: &mut Ctx, args: &$list[str]) -> int64 {
             every <- true;
         } $elif (a == "--coverage" || a == "--sched-fuzz" || a == "--deadlock-check" || a == "--vmem-ecc-inject" || a == "--ckpt-roundtrip") {
             $ret unbuilt_flag(c, a);
+        } $elif (a == "--disable" || a == "--enable" || a == "--preset" || a.starts_with("--disable=") || a.starts_with("--enable=") || a.starts_with("--preset=")) {
+            # the test runner starts the compiler itself and takes no compiler words
+            $ret unbuilt_flag(c, a + " (vtest passes no feature switches to the compiler)");
         } $else {
             got <- global_flag(c, args, &mut i);
             $if (got == 1) {
@@ -938,6 +941,10 @@ $fn: check_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         $ret status;
     }
     # everything that would refuse the check is refused before a source is written
+    status <- unit_switches(c, &mut u);
+    $if (status != ST_OK) {
+        $ret status;
+    }
     $if (c.seal.length > 0 || config_get(c, "seal.require").length > 0) {
         $ret sealing_refused(c, "vetra check --fix", "a protection scope is on or required, and sources cannot be verified yet");
     }
