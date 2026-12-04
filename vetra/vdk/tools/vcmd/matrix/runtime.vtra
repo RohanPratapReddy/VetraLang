@@ -9,6 +9,7 @@ $import: ../../tool_support/host_io::*;
 $import: ./report::*;
 $import: ./install::*;
 $import: ./globals::*;
+$import: ./manifests::*;
 
 # flags of the run and debug documents whose values are not examined, because nothing is started
 $fn: execution_command(c: &mut Ctx, word: str, args: &$list[str]) -> int64 {
@@ -78,7 +79,8 @@ $fn: execution_command(c: &mut Ctx, word: str, args: &$list[str]) -> int64 {
     $if (words.len() > 0 && engine == "native" && (words[0].ends_with(".vmar") || words[0].ends_with(".vcnt"))) {
         $ret bad_flag(c, "--engine=native contradicts a virtual machine image");
     }
-    $if (c.profile == "baremetal") {
+    $var: str above <- "";
+    $if (c.profile.length > 0 && mn_descends(mn_profile_root(c.root, &mut above), c.profile, "baremetal")) {
         $ret fail(c, "ERR_CLI_BAREMETAL_NOT_RUNNABLE", "a baremetal build cannot be run on a hosted system");
     }
     $if (folder.length > 0 && h_stat(folder).kind != H_DIR) {

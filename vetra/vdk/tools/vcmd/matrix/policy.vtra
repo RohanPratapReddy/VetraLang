@@ -1,9 +1,10 @@
 $lang: 6;
 # ============================================================================
-# policy: the administrator's seal policy of an installation, conf/policy/seal.yml beside the running `vetra` (docs/cli, seal keys and VBF
-# document, Section 5.2; docs/platform/seal, command line document, Section 6). The floor turns scopes on that no flag, variable or
-# configuration turns off; the ceiling only forbids. A file that is there and cannot be trusted or understood stops the command: it is
-# never read as "no policy".
+# policy: the administrator's seal policy of an installation, <runtime-home>/conf/policy/seal.yml (docs/cli, architecture document, Section
+# 8.3; seal keys and VBF document, Section 5.2). The runtime home is the folder above the "bin" folder that holds the running `vetra`, as
+# for the runtime launcher; no flag or variable moves it. The floor turns scopes on that no flag, variable or configuration turns off; the
+# ceiling only forbids. A file that is there and cannot be trusted or understood stops the command: it is never read as "no policy", and a
+# file left beside `vetra`, where it was read before, stops it too.
 # ============================================================================
 
 $import: ../../tool_support/host_io::*;
@@ -245,13 +246,43 @@ $fn: policy_owner(path: str) -> uint64 {
     $ret uid;
 }
 
-# reads the policy of the installation folder; "" (with present 0 when there is none) or why the command must stop
-$fn: policy_load(install: str, p: &mut Policy) -> str {
-    $if (install.length == 0) {
+# the runtime home of the folder that holds `vetra`: the folder above it when it is named "bin" (the release layout <home>/bin/vetra),
+# "" otherwise
+$fn: policy_home(beside: str) -> str {
+    $if (!(beside == "bin" || beside.ends_with("/bin"))) {
         $ret "";
     }
-    $var: uint64 owner <- policy_owner(install);
-    $var: str conf <- h_join(install, "conf");
+    $ret h_parent(beside);
+}
+
+# false only when the kernel says that nothing is at the path
+$fn: policy_occupied(path: str) -> bool {
+    $var: int64 buf <- $sys_mmap(4096);
+    $var: int64 r <- $sys_call(262, 0 - 100, h_cstr(path), buf as ptr, 256);
+    $sys_munmap(buf as ptr, 4096);
+    # ENOENT, ENOTDIR
+    $ret !(r == 0 - 2 || r == 0 - 20);
+}
+
+# reads the policy for the `vetra` that lies in the folder beside; "" (with present 0 when there is none) or why the command must stop
+$fn: policy_load(beside: str, p: &mut Policy) -> str {
+    $if (beside.length == 0) {
+        $ret "";
+    }
+    $var: str home <- policy_home(beside);
+    $var: str old <- h_join(h_join(h_join(beside, "conf"), "policy"), "seal.yml");
+    $if (policy_occupied(old)) {
+        $var: str there <- "<installation>/conf/policy/seal.yml of an installation that has vetra in its bin folder";
+        $if (home.length > 0) {
+            there <- h_join(h_join(h_join(home, "conf"), "policy"), "seal.yml");
+        }
+        $ret old + ": a seal policy is no longer read beside vetra; move it to " + there;
+    }
+    $if (home.length == 0) {
+        $ret "";
+    }
+    $var: uint64 owner <- policy_owner(home);
+    $var: str conf <- h_join(home, "conf");
     $var: str folder <- h_join(conf, "policy");
     $var: str path <- h_join(folder, "seal.yml");
     $var: int64 state <- policy_entry(conf, true, owner);

@@ -3,7 +3,7 @@ $lang: 6;
 # vtest: runs the $test blocks of sources (docs/platform/vdk/8), each test in a program of its own: the compiler's --test build of a copy of
 # the source in which the other tests and main are blanked, line numbers unchanged, relative imports made absolute.
 #   vtest --compiler=<path> [--list] [--exact] [--skip=<text>] [--timeout=<seconds>] [--ignored] [--fail-fast] [--fail-if-empty] [--nocapture]
-#         [--scratch=<folder>] <file or folder>... [filter]
+#         [--scratch=<folder>] [--profile=dev|release] [-O0..-O3] <file or folder>... [filter]       profile and level go to the compiler
 # Exit: 0, 1 a source that does not compile or cannot be read, 2 usage, 4 a failed or timed out test.
 # Attributes before a block: @ignore("why") (run with --ignored), @timeout(5s), @should_panic or @should_panic(expected: "text"); others are refused.
 # Benchmarks, fuzzing, doctests, coverage and sanitizers are not built.
@@ -30,6 +30,8 @@ $struct: Run {
     uint64 left_out;
     uint64 with_ignored;
     uint64 ignored;
+    # --profile=dev|release and -O0..-O3, given to the compiler with --test
+    $list[str] compile_words;
 }
 
 # first and last unit of the block; lead is the first unit of the attributes before it
@@ -265,6 +267,11 @@ $fn: run_case(r: &mut Run, f: &mut VfFmt, path: str, name: str, serial: uint64, 
     }
     h_unlink(stem + ".build");
     $var: $list[str] build <- [r.compiler, "--test", stem + ".vtra", "-o", stem + ".bin"];
+    $var: uint64 w <- 0;
+    $while (w < r.compile_words.len()) {
+        build.push(r.compile_words[w]);
+        w <- w + 1;
+    }
     $var: int64 status <- h_run(&build, stem + ".build", 600);
     $var: bool stop <- false;
     $if (status != 0) {
@@ -382,14 +389,15 @@ $fn: usage(why: str) -> int64 {
     $if (why.length > 0) {
         h_err("vtest: " + why + "\n");
     }
-    h_err("usage: vtest --compiler=<path> [--list] [--exact] [--skip=<text>] [--timeout=<s>] [--ignored] [--fail-fast] [--fail-if-empty] [--nocapture] [--scratch=<folder>] <file or folder>... [filter]\n");
+    h_err("usage: vtest --compiler=<path> [--profile=dev|release] [-O0..-O3] [--list] [--exact] [--skip=<text>] [--timeout=<s>] [--ignored] [--fail-fast] [--fail-if-empty] [--nocapture] [--scratch=<folder>] <file or folder>... [filter]\n");
     $ret 2;
 }
 
 $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] args <- h_args(argc, argv);
     $var: $list[str] skips <- [];
-    $var: Run r <- Run { compiler: h_env(argc, argv, "VETRA_COMPILER"), scratch: "target/test", filter: "", skips: skips, seconds: 60, list: 0, exact: 0, fail_fast: 0, show: 0, found: 0, passed: 0, failed: 0, broken: 0, left_out: 0, with_ignored: 0, ignored: 0 };
+    $var: $list[str] compile_words <- [];
+    $var: Run r <- Run { compiler: h_env(argc, argv, "VETRA_COMPILER"), scratch: "target/test", filter: "", skips: skips, seconds: 60, list: 0, exact: 0, fail_fast: 0, show: 0, found: 0, passed: 0, failed: 0, broken: 0, left_out: 0, with_ignored: 0, ignored: 0, compile_words: compile_words };
     $var: bool need_one <- false;
     $var: $list[str] inputs <- [];
     $var: uint64 i <- 1;
@@ -407,6 +415,8 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
             $if (r.seconds <= 0) {
                 $ret usage("--timeout takes a count of seconds");
             }
+        } $elif (a == "--profile=dev" || a == "--profile=release" || a == "-O0" || a == "-O1" || a == "-O2" || a == "-O3") {
+            r.compile_words.push(a);
         } $elif (a == "--list") {
             r.list <- 1;
         } $elif (a == "--exact") {

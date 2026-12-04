@@ -111,8 +111,9 @@ $fn: mn_setting(tree: &Tree, key: str, node: uint64, done: &mut $list[str], plan
     $ret "the compiler cannot be given " + key + " with this value (built: opt_level 0 to 3, lto \"off\", deterministic)";
 }
 
-# follows the chain of inherits from the selected profile down to dev or release; "" or why the profile cannot be built
-$fn: mn_plan(tree: &Tree, name: str, plan: &mut Plan) -> str {
+# follows the chain of inherits from the selected profile down to dev or release; "" or why the profile cannot be built. With testing,
+# the implied profile test may stand in the chain; it inherits dev unless the manifest says otherwise.
+$fn: mn_plan(tree: &Tree, name: str, testing: bool, plan: &mut Plan) -> str {
     $var: str current <- name;
     $var: $list[str] done <- [];
     $var: $list[str] visited <- [];
@@ -125,6 +126,9 @@ $fn: mn_plan(tree: &Tree, name: str, plan: &mut Plan) -> str {
             i <- i + 1;
         }
         visited.push(current);
+        $if (current == "test" && !testing) {
+            $ret "the profile test is implied by vetra test and cannot be built otherwise";
+        }
         $var: bool builtin <- current == "dev" || current == "release" || current == "bootstrap" || current == "baremetal" || current == "realtime" || current == "size_opt";
         $var: int64 node <- mn_profile_node(tree, current);
         $var: str parent <- "";
@@ -154,6 +158,9 @@ $fn: mn_plan(tree: &Tree, name: str, plan: &mut Plan) -> str {
                 }
             }
         }
+        $if (parent.length == 0 && current == "test") {
+            parent <- "dev";
+        }
         $if (parent.length > 0) {
             current <- parent;
             $continue;
@@ -173,30 +180,86 @@ $fn: mn_plan(tree: &Tree, name: str, plan: &mut Plan) -> str {
     $ret "";
 }
 
-# the plan of a profile for the manifest of the root (an empty root, or no declaration, leaves a built-in as it is)
-$fn: mn_profile(root: str, name: str, plan: &mut Plan) -> str {
+# the manifest of a root with its profiles checked; the tree stays empty where there is none to read
+$fn: mn_profiled(root: str, tree: &mut Tree) -> str {
+    $if (root.length == 0) {
+        $ret "";
+    }
+    $var: str fault <- "";
+    $var: uint64 state <- mn_read(root, tree, &mut fault);
+    $if (state == MN_FAULT) {
+        $ret fault;
+    }
+    $if (state == MN_READ) {
+        $ret mf_profiles(tree);
+    }
+    $ret "";
+}
+
+$fn: mn_planned(root: str, name: str, testing: bool, plan: &mut Plan) -> str {
     $var: Tree tree <- mn_new();
-    $if (root.length > 0) {
-        $var: str fault <- "";
-        $var: uint64 state <- mn_read(root, &mut tree, &mut fault);
-        $if (state == MN_FAULT) {
-            $ret fault;
-        }
-        $if (state == MN_READ) {
-            fault <- mf_profiles(&tree);
-            $if (fault.length > 0) {
-                $ret fault;
-            }
-        }
+    $var: str fault <- mn_profiled(root, &mut tree);
+    $if (fault.length > 0) {
+        $ret fault;
     }
     $if (tree.nodes.len() == 0) {
         $if (name == "dev" || name == "release") {
             plan.base <- name;
             $ret "";
         }
+        $if (testing && name == "test") {
+            plan.base <- "dev";
+            $ret "";
+        }
         $ret "the compiler builds dev and release only, and " + name + " is neither";
     }
-    $ret mn_plan(&tree, name, plan);
+    $ret mn_plan(&tree, name, testing, plan);
+}
+
+# the plan of a profile for the manifest of the root (an empty root, or no declaration, leaves a built-in as it is)
+$fn: mn_profile(root: str, name: str, plan: &mut Plan) -> str {
+    $ret mn_planned(root, name, false, plan);
+}
+
+# the same for vetra test, where the profile test is the one taken when none is named
+$fn: mn_test_profile(root: str, name: str, plan: &mut Plan) -> str {
+    $ret mn_planned(root, name, true, plan);
+}
+
+# whether wanted is the profile or stands in its chain of inherits, whether or not that chain can be built
+$fn: mn_descends(root: str, name: str, wanted: str) -> bool {
+    $var: Tree tree <- mn_new();
+    $if (name == wanted) {
+        $ret true;
+    }
+    $if (mn_profiled(root, &mut tree).length > 0 || tree.nodes.len() == 0) {
+        $ret false;
+    }
+    $var: str current <- name;
+    $var: uint64 steps <- 0;
+    $while (steps < 64) {
+        $var: int64 node <- mn_profile_node(&tree, current);
+        $var: str parent <- "";
+        $if (node >= 0 && current != "dev" && current != "release") {
+            $var: uint64 n <- node as uint64;
+            $var: uint64 i <- 0;
+            $while (i < tree.nodes[n].keys.len()) {
+                $if (mf_word(tree.nodes[n].keys[i]) == "inherits" && tree.nodes[tree.nodes[n].items[i]].kind == JSON_STRING) {
+                    parent <- mf_word(tree.nodes[tree.nodes[n].items[i]].text);
+                }
+                i <- i + 1;
+            }
+        }
+        $if (parent.length == 0) {
+            $ret false;
+        }
+        $if (parent == wanted) {
+            $ret true;
+        }
+        current <- parent;
+        steps <- steps + 1;
+    }
+    $ret false;
 }
 
 # ---- workspaces ---------------------------------------------------------------------------------------------
@@ -204,6 +267,7 @@ $struct: Workspace {
     $list[str] paths;
     $list[str] names;
     $list[uint64] chosen;
+    uint64 dependent;
 }
 
 # a member path without "./" and a closing "/"; "" when it is empty, absolute, holds ".." or an empty step, or names the root
@@ -338,7 +402,7 @@ $fn: mn_member(root: str, path: str, w: &mut Workspace) -> str {
         $ret "member " + path + ": " + fault;
     }
     $if (m.dependencies.len() > 0) {
-        $ret "member " + path + " has dependencies, and the one shared lock of a workspace is not built";
+        w.dependent <- 1;
     }
     $if (mn_holds(&w.names, m.name)) {
         $ret "ERR_PKG_015: two members are named " + m.name;
@@ -448,7 +512,18 @@ $fn: mn_workspace_new() -> Workspace {
     $var: $list[str] paths <- [];
     $var: $list[str] names <- [];
     $var: $list[uint64] chosen <- [];
-    $ret Workspace { paths: paths, names: names, chosen: chosen };
+    $ret Workspace { paths: paths, names: names, chosen: chosen, dependent: 0 };
+}
+
+# the --member words that give the package tool the one lock of a workspace: every member below the root
+$fn: mn_member_words(w: &Workspace, out: &mut $list[str]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < w.paths.len()) {
+        $if (w.paths[i] != ".") {
+            out.push("--member=" + w.paths[i]);
+        }
+        i <- i + 1;
+    }
 }
 
 # the root whose profiles, lock and target folder a package uses: the nearest workspace above the absolute folder that has it as a member,

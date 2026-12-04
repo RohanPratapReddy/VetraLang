@@ -20,8 +20,44 @@ $fn: installation_key_word(word: str) -> bool {
     $ret word == "init" || word == "status" || word == "renew" || word == "strip" || word == "public" || word == "protect" || word == "unprotect" || word == "sign" || word == "verify";
 }
 
-# seal and keys: the installation key words go to `vetra_key` unchanged (its --root, --keys and --password-file included); the remaining words are given to the seal units unchanged. Of the flags before the command word, -C, --json and --seal
-# are honoured; any other one is refused.
+# the words of an installation key word as `vetra_key` gets them: unchanged when they name --root (--keys and --password-file stay as
+# given), else with the root of this installation added. The root is the runtime home above the "bin" folder that holds `vetra`, and it has
+# to hold the sources of the key tool, as a release does (<root>/bin/vetra, <root>/vetra/vdk/tools/vetrac/seal). vetra_key's own default
+# is never reached from here. "" or why nothing is started.
+$fn: key_words(c: &Ctx, args: &$list[str], out: &mut $list[str]) -> str {
+    $var: bool named <- false;
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $if (args[i].starts_with("--root=")) {
+            $if (args[i].length == 7) {
+                $ret "--root= names no folder";
+            }
+            named <- true;
+        }
+        i <- i + 1;
+    }
+    $var: str home <- "";
+    $if (!named) {
+        $if (c.tools.length > 0) {
+            home <- policy_home(h_parent(c.tools));
+        }
+        $if (home.length == 0 || h_stat(h_join(home, "vetra/vdk/tools/vetrac/seal")).kind != H_DIR) {
+            $ret "the installation root cannot be determined (a release holds <root>/bin/vetra and <root>/vetra); give --root=<folder>; nothing was done";
+        }
+    }
+    i <- 0;
+    $while (i < args.len()) {
+        out.push(args[i]);
+        $if (i == 0 && !named) {
+            out.push("--root=" + home);
+        }
+        i <- i + 1;
+    }
+    $ret "";
+}
+
+# seal and keys: the installation key words go to `vetra_key` (see key_words); the remaining words are given to the seal units unchanged.
+# Of the flags before the command word, -C, --json and --seal are honoured; any other one is refused.
 $fn: seal_forward(c: &mut Ctx, word: str, args: &$list[str]) -> int64 {
     $var: uint64 i <- 0;
     $while (i < c.seen.len()) {
@@ -45,8 +81,13 @@ $fn: seal_forward(c: &mut Ctx, word: str, args: &$list[str]) -> int64 {
         $if (c.json == 1 || c.seal_given == 1) {
             $ret bad_flag(c, "--json and --seal are not honoured by keys " + args[0]);
         }
+        $var: $list[str] words <- [];
+        $var: str fault <- key_words(c, args, &mut words);
+        $if (fault.length > 0) {
+            $ret bad_flag(c, "keys " + args[0] + ": " + fault);
+        }
         c.passthrough <- 1;
-        $ret run_tool(c, "vetra_key", args, false);
+        $ret run_tool(c, "vetra_key", &words, false);
     }
     $var: $list[str] full <- [word];
     $if (p.present == 1 && word == "seal" && args.len() > 0 && args[0] == "verify") {

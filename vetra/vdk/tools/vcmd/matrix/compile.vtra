@@ -342,6 +342,18 @@ $fn: build_workspace(c: &mut Ctx, u: &mut Unit, mode: uint64, common: &mut $list
         $if (made != ST_OK) {
             $ret made;
         }
+        # members with dependencies share the one lock of the root, brought up to date before anything is built
+        $if (w.dependent == 1) {
+            $var: $list[str] sync <- ["sync", "--project=" + c.root, "--verifier=" + tool_path(c, "compl")];
+            mn_member_words(w, &mut sync);
+            $if (c.locked == 1 || c.frozen == 1) {
+                sync.push("--locked");
+            }
+            made <- run_tool(c, "vpackage", &sync, c.json == 1 || c.quiet == 1);
+            $if (made != ST_OK) {
+                $ret made;
+            }
+        }
     }
     i <- 0;
     $while (i < chosen.len()) {

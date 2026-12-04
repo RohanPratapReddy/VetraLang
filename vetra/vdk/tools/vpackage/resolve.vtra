@@ -428,6 +428,33 @@ $fn: rs_resolve(res: &mut Resolution, root: str, m: &Manifest) -> str {
     $ret rs_reach(res, &m.dependencies, &mut state, true);
 }
 
+# one build list for the members of a workspace at root: folders[i] is the folder of members[i] below the root. The requirements of all
+# members are selected together, their development dependencies included, so that one lock serves them all.
+$fn: rs_resolve_members(res: &mut Resolution, root: str, folders: &$list[str], members: &$list[Manifest]) -> str {
+    $var: $list[Pending] queue <- [];
+    $var: uint64 i <- 0;
+    $while (i < members.len()) {
+        rs_queue(&mut queue, &members[i].dependencies, folders[i], members[i].name, 1, true);
+        i <- i + 1;
+    }
+    $var: str fault <- rs_select(res, &mut queue, root);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: $list[uint64] state <- [];
+    i <- 0;
+    $while (i < res.packages.len()) {
+        state.push(0);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (fault.length == 0 && i < members.len()) {
+        fault <- rs_reach(res, &members[i].dependencies, &mut state, true);
+        i <- i + 1;
+    }
+    $ret fault;
+}
+
 # ---- the lock file ------------------------------------------------------------------------------------------
 $fn: rs_order(res: &Resolution) -> $list[uint64] {
     $var: $list[str] keys <- [];

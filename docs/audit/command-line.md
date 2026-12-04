@@ -23,19 +23,20 @@ The installation is not relocatable: the compiler inside it reads `prelude.vtra`
 | Words | State |
 | :--- | :--- |
 | `compile`, `build`, `check`, `emit-vbf`, `print target-list/file-names` | run the compiler; target `x86_64-linux`; emit `bin`/`elf64`/`vbf`; `--deterministic` compiles twice and compares |
-| profiles | `dev`, `release`, and profiles of the manifest's `$profiles` whose `inherits` chain ends in one of them; honoured keys: `inherits`, `opt_level` 0 to 3, `lto: "off"`, `deterministic`. Any other key refuses the build; `-O` on the command line wins. `run` and `test` do not read `$profiles` |
-| workspaces | `build` and `check` at a root with `$workspace` (`$members`, `$exclude`, `$default_members`; folders or a closing `/*`), `-p`/`--package <name>`, one target folder, the root's `$profiles`. Members with dependencies are refused (no shared lock), as are other `$workspace` keys and building from inside a member |
+| profiles | `dev`, `release`, and profiles of the manifest's `$profiles` whose `inherits` chain ends in one of them; honoured keys: `inherits`, `opt_level` 0 to 3, `lto: "off"`, `deterministic`. Any other key refuses the build; `-O` on the command line wins. `test` takes the implied profile `test` (it inherits `dev`) or the one named, and gives its base and level to `vtest`; `deterministic` is not checked for tests (`W_CLI_PROFILE_PARTLY`). `test` cannot be built or inherited elsewhere. `run` refuses a profile that is or inherits `baremetal` (`E9264`); it starts nothing in any case |
+| workspaces | `build` and `check` at a root with `$workspace` (`$members`, `$exclude`, `$default_members`; folders or a closing `/*`), `-p`/`--package <name>`, one target folder, the root's `$profiles`. One `pkg.lock` at the root serves all members: `build` brings it up to date when a member has dependencies, and `pkg sync`, `update`, `tree` and `verify` work on it there. `pkg add`, `remove` and `publish` at the root, and `pkg` words other than `publish` inside a member, are refused, as are other `$workspace` keys and building from inside a member. Imports are not resolved through the lock |
 | `make` | `vmake`; `--sandbox=off` (default) or `on` |
 | `new`, `init` | `vpackage new`; templates `app` and `lib` |
 | `pkg sync/tree/verify/publish` | `vpackage`, folder registries only; publishing needs `--dry-run` or a key and signature made elsewhere |
 | `pkg add <name>[@<req>]` (or `--version=<req>`), `pkg remove <name>`, both with `--dev` | `vpackage add/remove`: one name, the manifest keeps its layout and is put back when the sync fails; `--dry-run`, `--build`, `--git`, `--path` and several names are refused. The exit status is that of `vpackage` (3 or 8); `E1-923000013` is not told apart. `vpackage snapshot --until` has no word in `docs/cli` and none was added |
+| `pkg update [<name>...] [--dry-run]` | `vpackage update`: raises locked registry versions within the compatibility class; `--locked` and `--frozen` allow `--dry-run` only. `--precise`, `--aggressive` and `--breaking` are refused. `pkg snapshot` has no word in `docs/cli` and none was added (`vpackage snapshot` is run directly) |
 | `pkg search <text>`, `pkg info <name>`, `pkg yank <name>@<version> [--undo]` | `vpackage` on a folder registry (`--registry=<folder>`), no manifest needed; listings verify nothing; `--limit` and `info <name>@<version>` are refused |
 | `clean`, `cache --list-translate/--clean-translate` | built in the dispatcher |
 | `fmt`, `lint`, `doc` (`md`, `json`), `test` | `vfmt`, `vlint`, `vetradoc`, `vtest` |
 | `translate ... -o x.vbf` | `vtra_lower` (llvm, c, cpp, java, rust) |
 | `vbf verify/lower/diff --level=bytes`, `dcvbf inspect/verify/strip-recovery` | compiler and `vdigest` |
 | `seal verify/inspect`, `keys fingerprint`, `inspect` of a sealed container | `vetra_core` |
-| `keys init/status/renew/strip/public/protect/unprotect/sign/verify` | the installation key tool `vetra_key`, words unchanged (see [`installation-key.md`](installation-key.md); its `--root` defaults to `/opt/vetra`); `--json` and `--seal` are refused. Owner approved 2026-12-04 |
+| `keys init/status/renew/strip/public/protect/unprotect/sign/verify` | the installation key tool `vetra_key` (see [`installation-key.md`](installation-key.md)). Without `--root` the root of this installation is added (Section 3); when it cannot be determined nothing is started (exit 2), so the tool's own default `/opt/vetra` is never reached from `vetra`. `--json` and `--seal` are refused. Owner approved 2026-12-04 |
 | `vre`, `runtime verify`, `mvc` | forwarded to the installed product |
 | `image sha256/crc32c`, `tools`, `env`, `explain`, `completions`, `version`, help | built |
 
@@ -49,7 +50,7 @@ Refused, and nothing is done:
 | `vvm`, `asm`, `image verify/dis/canon/finalize/fuzz` | `E9262` or `E9231`, exit 2 | virtual machine |
 | signing, decryption and key words: `seal` of a file, `keys trust`, `vc issue/csr/revoke/import/vrl`, `dcvbf emit/decompile/rewrap/approve`, `--seed`, `emit-dcvbf`, any scope on `compile/build/check/test/make/pkg publish` | `E7652`, exit 1 (`keys export-private`: 2) | password hashing in the library, a key store |
 | `emit-ir`, `emit-asm`, `link`, `bench`, `fuzz`, `bootstrap`, `metadata`, `repl`, `install`, `uninstall` | `E9231` or the emit code | not built |
-| `vc verify/show/export/list`, `vbf inspect/dis/asm/canon/strip/hash/link/patch/upgrade`, `pkg update/audit/why/outdated/vendor/fetch/owner/login/logout/cache/facades`, `runtime install/list/use/remove` | `E9231`, exit 2 | not built |
+| `vc verify/show/export/list`, `vbf inspect/dis/asm/canon/strip/hash/link/patch/upgrade`, `pkg audit/why/outdated/vendor/fetch/owner/login/logout/cache/facades`, `runtime install/list/use/remove` | `E9231`, exit 2 | not built |
 
 ## 3. Security
 
@@ -62,7 +63,8 @@ Refused, and nothing is done:
 | bounded, traversal safe files | argument and configuration files are size limited; outputs never replace sources, build files, manifests, locks, `pkg.seen` or links; `clean` stays below the workspace, follows no link and removes no folder that holds a package, repository or sources |
 | no network publishing | registry addresses with a scheme are refused (exit 8) |
 | scopes only narrow | a project file cannot turn on `share` or `cross`; an alias cannot change a scope or hide a built in word |
-| installation seal policy | `<installation>/conf/policy/seal.yml`. Absent: no policy. Present: it and both folders must be real, owned by root or the installation's owner and writable by the owner only, and every key must be understood, else every command that reads scopes stops (`E7651`). The floor joins the scopes of `build`, `check`, `make`, `test`, `pkg publish` and `seal verify` (every `--seal` there is rewritten); `vre` and `vvm` are refused while a floor is set; `allow_cross: false` refuses the cross scope; `allow_no_seal_flag: false` drops `--no-seal` and `--seal=off`; `revocation: strict` is passed to `seal verify`. `allow_export`, `allow_key_backup` and `recovery_recipient` are read, and the words they govern refuse regardless. `min_suite` above 1 is refused. The policy binds this installation only: a copy of the programs elsewhere has none |
+| installation root | in the release layout (`.github/workflows/bootstrap.yml` and `release.yml`) `vetra` lies in `<root>/bin` beside `<root>/vetra` (sources) and `<root>/docs`. The root, which is also the runtime home, is the folder above the `bin` folder that holds the running `vetra`; no flag or environment variable of `vetra` moves the policy. `keys` additionally needs `<root>/vetra/vdk/tools/vetrac/seal` |
+| installation seal policy | `<runtime-home>/conf/policy/seal.yml`, the file the runtime launcher reads. A file left at the earlier place `<root>/bin/conf/policy/seal.yml` stops the command and names the new place. A `vetra` outside a `bin` folder has no runtime home and reads none. Absent: no policy. Present: it and both folders must be real, owned by root or the owner of the root and writable by the owner only, and every key must be understood, else every command that reads scopes stops (`E7651`). The floor joins the scopes of `build`, `check`, `make`, `test`, `pkg publish` and `seal verify` (every `--seal` there is rewritten); `vre` and `vvm` are refused while a floor is set; `allow_cross: false` refuses the cross scope; `allow_no_seal_flag: false` drops `--no-seal` and `--seal=off`; `revocation: strict` is passed to `seal verify`. `allow_export`, `allow_key_backup` and `recovery_recipient` are read, and the words they govern refuse regardless. `min_suite` above 1 is refused. The policy binds this installation only: a copy of the programs elsewhere has none |
 | build sandbox (`make --sandbox=on`) | a system call filter on each rule and what it starts: no socket, `ptrace`, `process_vm_writev`, `io_uring` or `pidfd_getfd`; descriptors above 2 are closed; the host's `PATH` is not passed on. No privilege or host change. Files are not confined, so `strict` is refused, and it is no boundary against a hostile rule |
 
 ## 4. Differences from the documents
@@ -75,13 +77,14 @@ Refused, and nothing is done:
 
 ## 5. Verification
 
-Checked on 2026-12-04. Compiler: a private copy of the stable compiler (Dec 3 23:19). Compiler sources of the installation: a snapshot of the committed tree (another change was in progress in `vetrac/compl`). The dispatcher and all helpers including `vtra_lower`, `vre` and `mvc` built.
+Checked on 2026-12-04. Compiler: a private copy of the stable compiler (Dec 4 02:25). Compiler sources of the installation: a snapshot of the committed tree (another change was in progress in `vetrac/compl`). The dispatcher and all helpers including `vtra_lower`, `vre`, `vetra_key` and `mvc` built.
 
 | Run | Result |
 | :--- | :--- |
-| `$test` files, dev and release, not committed: `tests/vdk/tools/vcmd/` `environment_flags`, `registry_words`, `seal_policy`, `manifest_features`; `tests/vdk/tools/vmake/` `build`, `sandbox`; `tests/vdk/tools/vpackage/` `commands`, `index_trust` | passed |
-| the earlier shell runner `tests/vdk/tools/vcmd/run_matrix_tests.sh` (not committed, not in the layout of `testing.yml`) | 329 passed, 0 failed |
-| by hand on the installation: `pkg add` and `remove` on a folder registry; a two member workspace with a custom profile; a seal policy with a floor and a ceiling, then a malformed one; `make --sandbox=on` | as described above |
+| `$test` files, dev and release, not committed: `tests/vdk/tools/vcmd/` `environment_flags`, `registry_words`, `seal_policy`, `manifest_features`, `key_root`; `tests/vdk/tools/vmake/` `build`, `no_shell`, `sandbox`; `tests/vdk/tools/vpackage/` `commands`, `index_trust`, `members`; `tests/vdk/tools/source/runner`; `tests/vulnerability/vcmd/profile_builtin` | passed |
+| the earlier shell runner `tests/vdk/tools/vcmd/run_matrix_tests.sh` (not committed, not in the layout of `testing.yml`), from a scratch copy without its two `keys` lines that name no `--root` (`export-private`, `fingerprint`) | 332 passed, 0 failed |
+| by hand on scratch installations: a two member workspace with a path dependency (`build`, `pkg sync/tree/verify/update`, refusals at the root and in a member); `test` with and without `--profile` (the words reaching `vtest` read from a stand-in); `run` with a profile inheriting `baremetal`; a seal policy in the runtime home, one left beside `vetra`, one beside a `vetra` outside a `bin` folder | as described above |
+| the root that `keys` adds | checked on the words it builds (`key_root`); no key word was run without `--root` |
 | `tests/vdk/tools/seal/run_seal_tests.sh` | not run again; the seal units and the seed unit's sources in `vcmd` did not change. Last run: library 58, trust 96, command line 79 passed |
 
 Not covered by a test: `translate` of C, C++, Java and Rust; `completions --install` for zsh and fish; `inspect` of a sealed container through the new dispatcher (the seal runner covers `seal inspect`).
@@ -89,9 +92,10 @@ Not covered by a test: `translate` of C, C++, Java and Rust; `completions --inst
 ## 6. Open, resume here
 
 1. End to end tests of the matrix as Vetra tests: a `.vtra` test cannot yet build an installation; the shell runner has to be replaced.
-2. Workspaces: one shared `pkg.lock` and resolution over all members (needs `vpackage`), so members with dependencies and `pkg` words at the root are refused; `$shared_settings`, `$workspace_dependencies`, `$workspace_package`, `$workspace_lints`, `--exclude`, `test`/`run` over members. Profiles: the other keys need compiler switches.
-3. Registries over a network, `--sanitize`, LTO, other targets, SARIF, HTML documentation, doctests, coverage: not built.
+2. Workspaces: `$shared_settings`, `$workspace_dependencies`, `$workspace_package`, `$workspace_lints`, `--exclude`, `pkg add`/`remove` at the root, `test`/`run` over members (`vetra test` at a root without `src` or `tests` answers that it has no input and no manifest). Profiles: the other keys need compiler switches.3. Registries over a network, `--sanitize`, LTO, other targets, SARIF, HTML documentation, doctests, coverage: not built.
 4. Sandbox: `--sandbox=strict` (confining reads), `__mk_shell_sandbox__`/`$allow_net`, `$mk_toolchain`. Without `--sandbox=on`, `make` runs rules unconfined; `test` always does.
 5. Outputs are checked before the helper writes them; someone who can write in the output folder could still swap in a link between the two.
 6. Installation: not relocatable. The compiler takes the trusted tree (raw memory without `$unsafe`) from the place of its prelude, so moving the prelude into the installation also needs the libraries installed there and a decision on what is trusted (owner, with the compiler and the runtime install). The build has no version number.
-7. `docs/audit/vulnerability-fixes.md` still lists `VF-21` as open; the vulnerability item records it.
+7. `docs/audit/vulnerability-fixes.md` still lists `VF-21`, `VF-34` and `VF-35` as open; the vulnerability item records them.
+8. `vetra_key strip` reports success on an absent key folder (the other half of `VF-34`, installation key item).
+9. When `vpackage` refuses a record key that no trust line restricts (`VF-13`, development tools), the shell runner's trust file needs the opt out line. Its two `keys` lines without `--root` should get one or go.

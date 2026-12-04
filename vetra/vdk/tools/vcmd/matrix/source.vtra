@@ -10,6 +10,7 @@ $import: ./report::*;
 $import: ./install::*;
 $import: ./globals::*;
 $import: ./compile::*;
+$import: ./manifests::*;
 
 # the sources named on the command line, folders expanded; links are never followed
 $fn: gather(c: &mut Ctx, inputs: &$list[str], files: &mut $list[str]) -> int64 {
@@ -373,6 +374,31 @@ $fn: doc_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $ret run_tool(c, "vetradoc", &full, !data && c.json == 1);
 }
 
+# the words that give vtest the profile of the tests: the selected one, else the implied profile test, which inherits dev and so takes
+# what the manifest sets there
+$fn: test_profile_words(c: &mut Ctx, out: &mut $list[str]) -> int64 {
+    $var: str selected <- c.profile;
+    $if (selected.length == 0) {
+        selected <- "test";
+    }
+    $var: Plan plan <- Plan { base: "", level: "", deterministic: 0 };
+    $var: str above <- "";
+    $var: str fault <- mn_test_profile(mn_profile_root(c.root, &mut above), selected, &mut plan);
+    $if (fault.length > 0) {
+        $ret bad_flag(c, "--profile " + selected + ": " + fault);
+    }
+    $if (plan.base == "release") {
+        out.push("--profile=release");
+    }
+    $if (plan.level.length > 0) {
+        out.push(plan.level);
+    }
+    $if (plan.deterministic == 1) {
+        warn(c, "W_CLI_PROFILE_PARTLY", "tests are not built twice: deterministic of the profile is checked by vetra build only");
+    }
+    $ret ST_OK;
+}
+
 $fn: test_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $var: $list[str] pass <- [];
     $var: $list[str] words <- [];
@@ -431,8 +457,9 @@ $fn: test_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $if (c.seal.length > 0) {
         $ret sealing_refused(c, "vetra test", "a protection scope is on and sources cannot be verified yet");
     }
-    $if (!(c.profile == "" || c.profile == "test" || c.profile == "dev")) {
-        $ret bad_flag(c, "vtest builds with the test profile of the compiler only");
+    status <- test_profile_words(c, &mut pass);
+    $if (status != ST_OK) {
+        $ret status;
     }
     $if (!(threads == "" || threads == "1")) {
         $ret bad_flag(c, "tests run one at a time: only --test-threads=1");

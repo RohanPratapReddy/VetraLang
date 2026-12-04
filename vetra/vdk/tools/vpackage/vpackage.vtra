@@ -5,6 +5,8 @@ $lang: 6;
 #   vpackage new <folder> [--name=<name>] [--lib]        init <folder> --name=<name>
 #   vpackage check [--publish]
 #   vpackage sync [--locked | --frozen]
+#   vpackage sync|update --member=<folder> ...                 one lock at --project for the members of a workspace, each a folder below it;
+#                                                      the manifest of the root itself is not read
 #   vpackage tree
 #   vpackage verify
 #   vpackage publish [--key=<hex> --signature=<hex>]    into the folder registry; without a signature it prints the text to sign and writes nothing
@@ -48,6 +50,7 @@ $struct: Options {
     uint64 development;
     uint64 updating;
     uint64 dry;
+    $list[str] members;
 }
 
 $fn: vp_fail(fault: str) -> int64 {
@@ -61,7 +64,7 @@ $fn: vp_usage(why: str) -> int64 {
     $if (why.length > 0) {
         h_err("vpackage: " + why + "\n");
     }
-    h_err("usage: vpackage new|init|check|add|remove|update|sync|tree|verify|publish|snapshot|yank|unyank|search|info [--project=F] [--registry=[N=]F] [--trust=F] [--verifier=COMPILER] [--cache=F] [--locked|--frozen] [--dev] [--name=N] [--lib] [--publish] [--until=SECONDS] [--key=HEX --signature=HEX]\n");
+    h_err("usage: vpackage new|init|check|add|remove|update|sync|tree|verify|publish|snapshot|yank|unyank|search|info [--project=F] [--registry=[N=]F] [--trust=F] [--verifier=COMPILER] [--cache=F] [--locked|--frozen] [--dev] [--name=N] [--lib] [--publish] [--until=SECONDS] [--key=HEX --signature=HEX] [--member=FOLDER ...]\n");
     $ret 2;
 }
 
@@ -101,6 +104,8 @@ $fn: vp_options(args: &$list[str], o: &mut Options) -> str {
             o.dry <- 1;
         } $elif (vp_value(a, "--registry=", &mut v)) {
             o.registries.push(v);
+        } $elif (vp_value(a, "--member=", &mut v)) {
+            o.members.push(v);
         } $elif (a == "--locked" || a == "--frozen" || a == "--frozen-lockfile") {
             o.locked <- 1;
         } $elif (a == "--offline") {
@@ -419,9 +424,44 @@ $fn: vp_change(o: &Options, command: str, spec: str) -> str {
     $ret "";
 }
 
+# the manifests of the --member folders: each a folder below the project, each with its own package name
+$fn: vp_members(o: &Options, out: &mut $list[Manifest]) -> str {
+    $if (o.members.len() > 128) {
+        $ret "ERR_PKG_014: more than 128 members";
+    }
+    $var: uint64 i <- 0;
+    $while (i < o.members.len()) {
+        $var: str folder <- o.members[i];
+        $if (!mf_path_ok(folder) || !(rs_join_path(".", folder) == folder) || folder == "." || folder == ".." || folder.starts_with("../")) {
+            $ret "ERR_PKG_014: the member " + folder + " is no folder below the workspace";
+        }
+        $var: Manifest m <- mf_empty();
+        $var: str fault <- mf_load(h_join(o.project, folder), &mut m);
+        $if (fault.length > 0) {
+            $ret "member " + folder + ": " + fault;
+        }
+        $var: uint64 k <- 0;
+        $while (k < out.len()) {
+            $if (out[k].name == m.name) {
+                $ret "ERR_PKG_015: two members are named " + m.name;
+            }
+            k <- k + 1;
+        }
+        out.push(m);
+        i <- i + 1;
+    }
+    $ret "";
+}
+
 $fn: vp_sync(o: &Options) -> str {
     $var: Manifest m <- mf_empty();
-    $var: str fault <- mf_load(o.project, &mut m);
+    $var: $list[Manifest] members <- [];
+    $var: str fault <- "";
+    $if (o.members.len() > 0) {
+        fault <- vp_members(o, &mut members);
+    } $else {
+        fault <- mf_load(o.project, &mut m);
+    }
     $if (fault.length > 0) {
         $ret fault;
     }
@@ -470,7 +510,11 @@ $fn: vp_sync(o: &Options) -> str {
             res.raise_all <- 1;
         }
     }
-    fault <- rs_resolve(&mut res, o.project, &m);
+    $if (o.members.len() > 0) {
+        fault <- rs_resolve_members(&mut res, o.project, &o.members, &members);
+    } $else {
+        fault <- rs_resolve(&mut res, o.project, &m);
+    }
     $if (fault.length > 0) {
         $ret fault;
     }
@@ -701,7 +745,8 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] args <- h_args(argc, argv);
     $var: $list[str] registries <- [];
     $var: $list[str] words <- [];
-    $var: Options o <- Options { project: ".", cache: "", trust: "", verifier: "", name: "", key: "", signature: "", until: "", registries: registries, words: words, locked: 0, library: 0, publishing: 0, development: 0, updating: 0, dry: 0 };
+    $var: $list[str] members <- [];
+    $var: Options o <- Options { project: ".", cache: "", trust: "", verifier: "", name: "", key: "", signature: "", until: "", registries: registries, words: words, locked: 0, library: 0, publishing: 0, development: 0, updating: 0, dry: 0, members: members };
     $var: str fault <- vp_options(&args, &mut o);
     $if (fault.length > 0) {
         $ret vp_usage(fault);
@@ -715,6 +760,9 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     }
     $if (o.dry == 1 && !(command == "update")) {
         $ret vp_usage("--dry-run is built for update only");
+    }
+    $if (o.members.len() > 0 && !(command == "sync" || command == "update")) {
+        $ret vp_usage("--member belongs to sync and update");
     }
     $if (command == "update") {
         $if (o.locked == 1 && o.dry == 0) {
