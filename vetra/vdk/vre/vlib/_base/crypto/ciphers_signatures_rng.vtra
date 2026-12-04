@@ -580,54 +580,95 @@ $fn: _crycip_gf_copy(a: &$list[uint64]) -> $list[uint64] {
     $ret o;
 }
 
-# the list forms of the field arithmetic of crypto/fixed/curve (used by Ed25519 below)
-$fn: _crycip_gf_carry(o: &mut $list[uint64]) -> void {
-    crypto_gf_carry(&mut o[0:16]);
+# The list forms of the field arithmetic of crypto/fixed/curve (used by Ed25519 below). The limbs go through frame arrays: a list that a slice was
+# ever taken of is not released when its function ends, and a signature makes many thousands of them. The arrays are wiped before each return.
+$fn: _crycip_gf_load(r: &mut Arr[uint64:16], a: &$list[uint64]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < 16) { r[i] <- a[i]; i <- i + 1; }
+}
+
+# the list of the limbs in r, which is wiped
+$fn: _crycip_gf_take(r: &mut Arr[uint64:16]) -> $list[uint64] {
+    $var: $list[uint64] o <- _crycip_gf_zero();
+    $var: uint64 i <- 0;
+    $while (i < 16) { o[i] <- r[i]; i <- i + 1; }
+    secure_zero(r[0:16].ptr, 128);
+    $ret o;
+}
+
+# which: 0 sum, 1 difference, 2 product
+$fn: _crycip_gf_two(which: uint8, a: &$list[uint64], b: &$list[uint64]) -> $list[uint64] {
+    $var: Arr[uint64:16] x;
+    $var: Arr[uint64:16] y;
+    $var: Arr[uint64:16] r;
+    _crycip_gf_load(&mut x, a);
+    _crycip_gf_load(&mut y, b);
+    $if (which == 0) { crypto_gf_add(&mut r[0:16], x[0:16], y[0:16]); }
+    $else $if (which == 1) { crypto_gf_sub(&mut r[0:16], x[0:16], y[0:16]); }
+    $else { crypto_gf_mul(&mut r[0:16], x[0:16], y[0:16]); }
+    secure_zero(x[0:16].ptr, 128);
+    secure_zero(y[0:16].ptr, 128);
+    $ret _crycip_gf_take(&mut r);
 }
 
 $fn: _crycip_gf_add(a: &$list[uint64], b: &$list[uint64]) -> $list[uint64] {
-    $var: $list[uint64] o <- _crycip_gf_zero();
-    crypto_gf_add(&mut o[0:16], a[0:16], b[0:16]);
-    $ret o;
+    $ret _crycip_gf_two(0, a, b);
 }
 
 $fn: _crycip_gf_sub(a: &$list[uint64], b: &$list[uint64]) -> $list[uint64] {
-    $var: $list[uint64] o <- _crycip_gf_zero();
-    crypto_gf_sub(&mut o[0:16], a[0:16], b[0:16]);
-    $ret o;
+    $ret _crycip_gf_two(1, a, b);
 }
 
 $fn: _crycip_gf_mul(a: &$list[uint64], b: &$list[uint64]) -> $list[uint64] {
-    $var: $list[uint64] o <- _crycip_gf_zero();
-    crypto_gf_mul(&mut o[0:16], a[0:16], b[0:16]);
-    $ret o;
+    $ret _crycip_gf_two(2, a, b);
 }
 
 $fn: _crycip_gf_sq(a: &$list[uint64]) -> $list[uint64] {
-    $ret _crycip_gf_mul(a, a);
+    $ret _crycip_gf_two(2, a, a);
 }
 
 $fn: _crycip_gf_inv(z: &$list[uint64]) -> $list[uint64] {
-    $var: $list[uint64] o <- _crycip_gf_zero();
-    crypto_gf_invert(&mut o[0:16], z[0:16]);
-    $ret o;
+    $var: Arr[uint64:16] x;
+    $var: Arr[uint64:16] r;
+    _crycip_gf_load(&mut x, z);
+    crypto_gf_invert(&mut r[0:16], x[0:16]);
+    secure_zero(x[0:16].ptr, 128);
+    $ret _crycip_gf_take(&mut r);
 }
 
 $fn: _crycip_gf_unpack(b32: &$list[uint8]) -> $list[uint64] {
-    $var: $list[uint64] o <- _crycip_gf_zero();
-    crypto_gf_unpack(&mut o[0:16], b32[0:32]);
-    $ret o;
+    $var: Arr[uint8:32] x;
+    $var: Arr[uint64:16] r;
+    $var: uint64 i <- 0;
+    $while (i < 32) { x[i] <- b32[i]; i <- i + 1; }
+    crypto_gf_unpack(&mut r[0:16], x[0:32]);
+    secure_zero(x[0:32].ptr, 32);
+    $ret _crycip_gf_take(&mut r);
 }
 
 $fn: _crycip_gf_pack(n: &$list[uint64]) -> $list[uint8] {
+    $var: Arr[uint64:16] x;
+    $var: Arr[uint8:32] r;
+    _crycip_gf_load(&mut x, n);
+    crypto_gf_pack(&mut r[0:32], x[0:16]);
     $var: $list[uint8] out <- _cryhk_zeros(32);
-    crypto_gf_pack(&mut out[0:32], n[0:16]);
+    $var: uint64 i <- 0;
+    $while (i < 32) { out[i] <- r[i]; i <- i + 1; }
+    secure_zero(x[0:16].ptr, 128);
+    secure_zero(r[0:32].ptr, 32);
     $ret out;
 }
 
+# the swap of crypto_gf_cswap written over the lists themselves, so that no copy of the limbs is made; bit is 0 or 1
 $const_time $fn: _crycip_gf_cswap(p: &mut $list[uint64], q: &mut $list[uint64], $secret uint64 bit) -> void {
-    # bit is 0 or 1
-    crypto_gf_cswap(&mut p[0:16], &mut q[0:16], bit);
+    $var: uint64 mask <- wrapping_sub(0, bit & 1);
+    $var: uint64 i <- 0;
+    $while (i < 16) {
+        $var: uint64 t <- mask & (p[i] ^ q[i]);
+        p[i] <- p[i] ^ t;
+        q[i] <- q[i] ^ t;
+        i <- i + 1;
+    }
 }
 
 $struct: X25519KeyExchange {
