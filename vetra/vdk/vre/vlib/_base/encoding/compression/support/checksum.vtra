@@ -45,27 +45,33 @@ $fn:"compress_tables_init"() {
 
 $fn:"compress_crc32"(uint64 prev, &[uint8] d) -> uint64 {
     $var: uint64 r <- prev ^ 0xFFFFFFFF;
+    $var: uint64 i <- 0;
     compress_tables_init();
-    $for (x in d) {
-        r <- (compress_t_crc32[(r ^ (x as uint64)) & 255] as uint64) ^ (r >&s 8);
+    $while (i < d.len()) {
+        r <- (compress_t_crc32[(r ^ (d[i] as uint64)) & 255] as uint64) ^ (r >&s 8);
+        i += 1;
     }
     $ret r ^ 0xFFFFFFFF;
 }
 
 $fn:"compress_crc32c"(uint64 prev, &[uint8] d) -> uint64 {
     $var: uint64 r <- prev ^ 0xFFFFFFFF;
+    $var: uint64 i <- 0;
     compress_tables_init();
-    $for (x in d) {
-        r <- (compress_t_crc32c[(r ^ (x as uint64)) & 255] as uint64) ^ (r >&s 8);
+    $while (i < d.len()) {
+        r <- (compress_t_crc32c[(r ^ (d[i] as uint64)) & 255] as uint64) ^ (r >&s 8);
+        i += 1;
     }
     $ret r ^ 0xFFFFFFFF;
 }
 
 $fn:"compress_crc64"(uint64 prev, &[uint8] d) -> uint64 {
     $var: uint64 r <- prev ^ 0xFFFFFFFFFFFFFFFF;
+    $var: uint64 i <- 0;
     compress_tables_init();
-    $for (x in d) {
-        r <- compress_t_crc64[(r ^ (x as uint64)) & 255] ^ (r >&s 8);
+    $while (i < d.len()) {
+        r <- compress_t_crc64[(r ^ (d[i] as uint64)) & 255] ^ (r >&s 8);
+        i += 1;
     }
     $ret r ^ 0xFFFFFFFFFFFFFFFF;
 }
@@ -74,7 +80,7 @@ $fn:"compress_adler32"(uint64 prev, &[uint8] d) -> uint64 {
     $var: uint64 a <- prev & 0xFFFF;
     $var: uint64 b <- (prev >&s 16) & 0xFFFF;
     $var: uint64 i <- 0;
-    $var: uint64 n <- d.len;
+    $var: uint64 n <- d.len();
     $var: uint64 k <- 0;
     $while (i < n) {
         k <- n - i;
@@ -93,9 +99,11 @@ $fn:"compress_adler32"(uint64 prev, &[uint8] d) -> uint64 {
 
 $fn:"compress_bzcrc_update"(uint64 reg, &[uint8] d) -> uint64 {
     $var: uint64 r <- reg;
+    $var: uint64 i <- 0;
     compress_tables_init();
-    $for (x in d) {
-        r <- ((r <&s 8) & 0xFFFFFFFF) ^ (compress_t_bz[((r >&s 24) ^ (x as uint64)) & 255] as uint64);
+    $while (i < d.len()) {
+        r <- ((r <&s 8) & 0xFFFFFFFF) ^ (compress_t_bz[((r >&s 24) ^ (d[i] as uint64)) & 255] as uint64);
+        i += 1;
     }
     $ret r;
 }
@@ -113,7 +121,7 @@ $fn:"compress_gf2_times"(&[uint64] mat, uint64 vec) -> uint64 {
     $ret sum;
 }
 
-$fn:"compress_gf2_square"(&[uint64] sq, &[uint64] mat) {
+$fn:"compress_gf2_square"(&mut [uint64] sq, &[uint64] mat) {
     $var: uint64 n <- 0;
     $while (n < 32) {
         sq[n] <- compress_gf2_times(mat, mat[n]);
@@ -136,14 +144,14 @@ $fn:"compress_crc32_combine"(uint64 crc1, uint64 crc2, uint64 len2) -> uint64 {
         row <- row <&s 1;
         n += 1;
     }
-    compress_gf2_square(even[0:32], odd[0:32]);
-    compress_gf2_square(odd[0:32], even[0:32]);
+    compress_gf2_square(&mut even[0:32], odd[0:32]);
+    compress_gf2_square(&mut odd[0:32], even[0:32]);
     $while (true) {
-        compress_gf2_square(even[0:32], odd[0:32]);
+        compress_gf2_square(&mut even[0:32], odd[0:32]);
         $if ((l & 1) != 0) { c1 <- compress_gf2_times(even[0:32], c1); }
         l <- l >&s 1;
         $if (l == 0) { $break; }
-        compress_gf2_square(odd[0:32], even[0:32]);
+        compress_gf2_square(&mut odd[0:32], even[0:32]);
         $if ((l & 1) != 0) { c1 <- compress_gf2_times(odd[0:32], c1); }
         l <- l >&s 1;
         $if (l == 0) { $break; }
@@ -198,7 +206,7 @@ $fn:"compress_xxh32_round"(uint64 acc, uint64 inp) -> uint64 {
 }
 
 $fn:"compress_xxh32"(uint64 seed, &[uint8] d) -> uint64 {
-    $var: uint64 n <- d.len;
+    $var: uint64 n <- d.len();
     $var: uint64 p <- 0;
     $var: uint64 h <- 0;
     $var: uint64 v1 <- 0;
@@ -253,7 +261,7 @@ $fn:"compress_xxh64_merge"(uint64 acc, uint64 v) -> uint64 {
 }
 
 $fn:"compress_xxh64"(uint64 seed, &[uint8] d) -> uint64 {
-    $var: uint64 n <- d.len;
+    $var: uint64 n <- d.len();
     $var: uint64 p <- 0;
     $var: uint64 h <- 0;
     $var: uint64 v1 <- 0;

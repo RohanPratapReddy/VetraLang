@@ -30,7 +30,7 @@ $fn:"compress_lz4_bound"(uint64 n) -> uint64 {
     $ret n + n // 255 + 16;
 }
 
-$fn:"compress_lz4_block_decode"(&[uint8] src, uint64 s0, uint64 s1, &[uint8] dst, uint64 dst_at, &[uint8] dict, uint64 max_out, &uint64 out_end) -> int64 {
+$fn:"compress_lz4_block_decode"(&[uint8] src, uint64 s0, uint64 s1, &mut [uint8] dst, uint64 dst_at, &[uint8] dict, uint64 max_out, &mut uint64 out_end) -> int64 {
     $var: uint64 ip <- s0;
     $var: uint64 op <- dst_at;
     $var: uint64 tok <- 0;
@@ -42,9 +42,9 @@ $fn:"compress_lz4_block_decode"(&[uint8] src, uint64 s0, uint64 s1, &[uint8] dst
     $var: uint64 p <- 0;
     $var: uint64 hist <- 0;
     $var: uint64 back <- 0;
-    $if (s1 > src.len || s0 > s1) { $ret ERR_COMP_TRUNCATED_STREAM; }
+    $if (s1 > src.len() || s0 > s1) { $ret ERR_COMP_TRUNCATED_STREAM; }
     $if (s0 == s1) { $ret ERR_COMP_TRUNCATED_STREAM; }
-    $if (dst_at > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+    $if (dst_at > dst.len()) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
     *out_end <- dst_at;
     $while (true) {
         $if (ip >= s1) { $ret ERR_COMP_TRUNCATED_STREAM; }
@@ -63,7 +63,7 @@ $fn:"compress_lz4_block_decode"(&[uint8] src, uint64 s0, uint64 s1, &[uint8] dst
         }
         $if (lit > s1 - ip) { $ret ERR_COMP_TRUNCATED_STREAM; }
         $if (max_out != 0 && op - dst_at + lit > max_out) { $ret ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED; }
-        $if (lit > dst.len - op) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+        $if (lit > dst.len() - op) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
         k <- 0;
         $while (k < lit) { dst[op + k] <- src[ip + k]; k += 1; }
         ip += lit;
@@ -85,9 +85,9 @@ $fn:"compress_lz4_block_decode"(&[uint8] src, uint64 s0, uint64 s1, &[uint8] dst
             }
         }
         mlen += 4;
-        $if (off > op + dict.len) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+        $if (off > op + dict.len()) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
         $if (max_out != 0 && op - dst_at + mlen > max_out) { $ret ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED; }
-        $if (mlen > dst.len - op) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+        $if (mlen > dst.len() - op) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
         k <- 0;
         $while (k < mlen) {
             p <- op + k;
@@ -95,7 +95,7 @@ $fn:"compress_lz4_block_decode"(&[uint8] src, uint64 s0, uint64 s1, &[uint8] dst
                 dst[p] <- dst[p - off];
             } $else {
                 back <- off - p;
-                dst[p] <- dict[dict.len - back];
+                dst[p] <- dict[dict.len() - back];
             }
             k += 1;
         }
@@ -106,15 +106,15 @@ $fn:"compress_lz4_block_decode"(&[uint8] src, uint64 s0, uint64 s1, &[uint8] dst
     $ret 0;
 }
 
-$fn:"compress_lz4_decompress"(&[uint8] src, &[uint8] dst, uint64 max_out, &uint64 out_len) -> int64 {
+$fn:"compress_lz4_decompress"(&[uint8] src, &mut [uint8] dst, uint64 max_out, &mut uint64 out_len) -> int64 {
     $var: uint64 e <- 0;
-    $var: int64 st <- compress_lz4_block_decode(src, 0, src.len, dst, 0, "", max_out, &e);
+    $var: int64 st <- compress_lz4_block_decode(src, 0, src.len(), dst, 0, src[0:0], max_out, &mut e);
     *out_len <- e;
     $ret st;
 }
 
 # partial decode: a copy of the block decoder that stops as soon as `target` bytes exist
-$fn:"compress_lz4_decompress_partial"(&[uint8] src, &[uint8] dst, uint64 target, &uint64 out_len) -> int64 {
+$fn:"compress_lz4_decompress_partial"(&[uint8] src, &mut [uint8] dst, uint64 target, &mut uint64 out_len) -> int64 {
     $var: uint64 ip <- 0;
     $var: uint64 op <- 0;
     $var: uint64 tok <- 0;
@@ -123,9 +123,9 @@ $fn:"compress_lz4_decompress_partial"(&[uint8] src, &[uint8] dst, uint64 target,
     $var: uint64 off <- 0;
     $var: uint64 b <- 255;
     $var: uint64 k <- 0;
-    $var: uint64 n <- src.len;
+    $var: uint64 n <- src.len();
     *out_len <- 0;
-    $if (target > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+    $if (target > dst.len()) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
     $if (n == 0) { $ret ERR_COMP_TRUNCATED_STREAM; }
     $while (op < target) {
         $if (ip >= n) { $ret ERR_COMP_TRUNCATED_STREAM; }
@@ -177,7 +177,7 @@ $fn:"compress_lz4_hash"(&[uint8] s, uint64 i) -> uint64 {
 }
 
 # emits one sequence: literals s[lit0 .. lit1] and (when mlen >= 4) a match; returns the new output position, 0 on overflow
-$fn:"compress_lz4_emit"(&[uint8] s, uint64 lit0, uint64 lit1, uint64 off, uint64 mlen, &[uint8] dst, uint64 op0) -> uint64 {
+$fn:"compress_lz4_emit"(&[uint8] s, uint64 lit0, uint64 lit1, uint64 off, uint64 mlen, &mut [uint8] dst, uint64 op0) -> uint64 {
     $var: uint64 op <- op0;
     $var: uint64 lit <- lit1 - lit0;
     $var: uint64 ml <- 0;
@@ -186,7 +186,7 @@ $fn:"compress_lz4_emit"(&[uint8] s, uint64 lit0, uint64 lit1, uint64 off, uint64
     $var: uint64 k <- 0;
     $var: uint64 need <- 1 + lit + lit // 255 + 1;
     $if (mlen >= 4) { need += 2 + (mlen - 4) // 255 + 1; }
-    $if (op + need > dst.len) { $ret 0; }
+    $if (op + need > dst.len()) { $ret 0; }
     $if (lit >= 15) { tok <- 15 <&s 4; } $else { tok <- lit <&s 4; }
     $if (mlen >= 4) {
         ml <- mlen - 4;
@@ -219,7 +219,7 @@ $fn:"compress_lz4_emit"(&[uint8] s, uint64 lit0, uint64 lit1, uint64 off, uint64
 
 # compresses s[bs .. be] into dst[op0 ..] (fast mode when depth == 0, hash chain mode otherwise); lo is the lowest position a match may reference.
 # returns the new output position, or 0 on overflow
-$fn:"compress_lz4_block"(&CompLz4 ws, &[uint8] s, uint64 bs, uint64 be, uint64 lo, &[uint8] dst, uint64 op0, uint64 accel, uint64 depth) -> uint64 {
+$fn:"compress_lz4_block"(&mut CompLz4 ws, &[uint8] s, uint64 bs, uint64 be, uint64 lo, &mut [uint8] dst, uint64 op0, uint64 accel, uint64 depth) -> uint64 {
     $var: uint64 i <- bs;
     $var: uint64 anchor <- bs;
     $var: uint64 op <- op0;
@@ -294,7 +294,7 @@ $fn:"compress_lz4_block"(&CompLz4 ws, &[uint8] s, uint64 bs, uint64 be, uint64 l
     $ret op;
 }
 
-$fn:"compress_lz4_clear"(&CompLz4 ws) {
+$fn:"compress_lz4_clear"(&mut CompLz4 ws) {
     $var: uint64 i <- 0;
     $while (i < 16384) { ws.table[i] <- 0; i += 1; }
     i <- 0;
@@ -302,12 +302,12 @@ $fn:"compress_lz4_clear"(&CompLz4 ws) {
     $ret;
 }
 
-$fn:"compress_lz4_compress"(&CompLz4 ws, &[uint8] src, &[uint8] dst, int64 accel, &uint64 out_len) -> int64 {
+$fn:"compress_lz4_compress"(&mut CompLz4 ws, &[uint8] src, &mut [uint8] dst, int64 accel, &mut uint64 out_len) -> int64 {
     $var: uint64 op <- 0;
     *out_len <- 0;
     $if (accel < 1) { $ret ERR_COMP_INVALID_LEVEL_OR_WBITS; }
     compress_lz4_clear(ws);
-    op <- compress_lz4_block(ws, src, 0, src.len, 0, dst, 0, accel as uint64, 0);
+    op <- compress_lz4_block(ws, src, 0, src.len(), 0, dst, 0, accel as uint64, 0);
     $if (op == 0) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
     *out_len <- op;
     $ret 0;
@@ -321,18 +321,18 @@ $fn:"compress_lz4_depth"(int64 level) -> uint64 {
     $ret d;
 }
 
-$fn:"compress_lz4_compress_hc"(&CompLz4 ws, &[uint8] src, &[uint8] dst, int64 level, &uint64 out_len) -> int64 {
+$fn:"compress_lz4_compress_hc"(&mut CompLz4 ws, &[uint8] src, &mut [uint8] dst, int64 level, &mut uint64 out_len) -> int64 {
     $var: uint64 op <- 0;
     *out_len <- 0;
     $if (level < 2 || level > 12) { $ret ERR_COMP_INVALID_LEVEL_OR_WBITS; }
     compress_lz4_clear(ws);
-    op <- compress_lz4_block(ws, src, 0, src.len, 0, dst, 0, 1, compress_lz4_depth(level));
+    op <- compress_lz4_block(ws, src, 0, src.len(), 0, dst, 0, 1, compress_lz4_depth(level));
     $if (op == 0) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
     *out_len <- op;
     $ret 0;
 }
 
-$fn:"compress_lz4_put32"(&[uint8] d, uint64 at, uint64 v) {
+$fn:"compress_lz4_put32"(&mut [uint8] d, uint64 at, uint64 v) {
     d[at] <- (v & 255) as uint8;
     d[at + 1] <- ((v >&s 8) & 255) as uint8;
     d[at + 2] <- ((v >&s 16) & 255) as uint8;
@@ -340,7 +340,7 @@ $fn:"compress_lz4_put32"(&[uint8] d, uint64 at, uint64 v) {
     $ret;
 }
 
-$fn:"compress_lz4_frame_compress"(&CompLz4 ws, &[uint8] src, &[uint8] dst, uint64 block_id, bool linked, bool content_sum, bool block_sum, bool with_size, int64 level, &uint64 out_len) -> int64 {
+$fn:"compress_lz4_frame_compress"(&mut CompLz4 ws, &[uint8] src, &mut [uint8] dst, uint64 block_id, bool linked, bool content_sum, bool block_sum, bool with_size, int64 level, &mut uint64 out_len) -> int64 {
     $var: uint64 bsz <- 0;
     $var: uint64 flg <- 0x40;
     $var: uint64 op <- 7;
@@ -352,7 +352,8 @@ $fn:"compress_lz4_frame_compress"(&CompLz4 ws, &[uint8] src, &[uint8] dst, uint6
     $var: uint64 depth <- 0;
     $var: uint64 lo <- 0;
     $var: uint64 raw <- 0;
-    $var: uint64 n <- src.len;
+    $var: uint64 n <- src.len();
+    $var: uint64 sum <- 0;
     *out_len <- 0;
     $if (block_id < 4 || block_id > 7) { $ret ERR_COMP_INVALID_LEVEL_OR_WBITS; }
     $if (level < 0 || level > 12) { $ret ERR_COMP_INVALID_LEVEL_OR_WBITS; }
@@ -361,7 +362,7 @@ $fn:"compress_lz4_frame_compress"(&CompLz4 ws, &[uint8] src, &[uint8] dst, uint6
     $if (block_sum) { flg <- flg | 0x10; }
     $if (with_size) { flg <- flg | 0x08; }
     $if (content_sum) { flg <- flg | 0x04; }
-    $if (dst.len < 19) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+    $if (dst.len() < 19) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
     compress_lz4_put32(dst, 0, 0x184D2204);
     dst[4] <- flg as uint8;
     dst[5] <- (block_id <&s 4) as uint8;
@@ -384,8 +385,8 @@ $fn:"compress_lz4_frame_compress"(&CompLz4 ws, &[uint8] src, &[uint8] dst, uint6
         } $else {
             $if (pos > 65535) { lo <- pos - 65535; } $else { lo <- 0; }
         }
-        $if (op + 4 > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
-        q <- compress_lz4_block(ws, src, pos, be, lo, dst[0:dst.len], op + 4, 1, depth);
+        $if (op + 4 > dst.len()) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+        q <- compress_lz4_block(ws, src, pos, be, lo, dst, op + 4, 1, depth);
         raw <- 0;
         $if (q == 0) { raw <- 1; } $else {
             clen <- q - (op + 4);
@@ -393,7 +394,7 @@ $fn:"compress_lz4_frame_compress"(&CompLz4 ws, &[uint8] src, &[uint8] dst, uint6
         }
         $if (raw != 0) {
             clen <- be - pos;
-            $if (op + 4 + clen > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+            $if (op + 4 + clen > dst.len()) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
             compress_lz4_put32(dst, op, clen | 0x80000000);
             q <- 0;
             $while (q < clen) { dst[op + 4 + q] <- src[pos + q]; q += 1; }
@@ -402,17 +403,18 @@ $fn:"compress_lz4_frame_compress"(&CompLz4 ws, &[uint8] src, &[uint8] dst, uint6
         }
         op += 4 + clen;
         $if (block_sum) {
-            $if (op + 4 > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
-            compress_lz4_put32(dst, op, compress_xxh32(0, dst[op - clen:op]));
+            $if (op + 4 > dst.len()) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+            sum <- compress_xxh32(0, dst[op - clen:op]);
+            compress_lz4_put32(dst, op, sum);
             op += 4;
         }
         pos <- be;
     }
-    $if (op + 4 > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+    $if (op + 4 > dst.len()) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
     compress_lz4_put32(dst, op, 0);
     op += 4;
     $if (content_sum) {
-        $if (op + 4 > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+        $if (op + 4 > dst.len()) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
         compress_lz4_put32(dst, op, compress_xxh32(0, src));
         op += 4;
     }
@@ -420,7 +422,7 @@ $fn:"compress_lz4_frame_compress"(&CompLz4 ws, &[uint8] src, &[uint8] dst, uint6
     $ret 0;
 }
 
-$fn:"compress_lz4_frame_decompress"(&[uint8] src, &[uint8] dst, &[uint8] dict, uint64 max_out, &uint64 out_len) -> int64 {
+$fn:"compress_lz4_frame_decompress"(&[uint8] src, &mut [uint8] dst, &[uint8] dict, uint64 max_out, &mut uint64 out_len) -> int64 {
     $var: uint64 at <- 0;
     $var: uint64 oe <- 0;
     $var: uint64 magic <- 0;
@@ -441,21 +443,21 @@ $fn:"compress_lz4_frame_decompress"(&[uint8] src, &[uint8] dst, &[uint8] dict, u
     $var: uint64 lim <- 0;
     $var: int64 st <- 0;
     *out_len <- 0;
-    $if (src.len == 0) { $ret ERR_COMP_TRUNCATED_STREAM; }
-    $while (at < src.len) {
-        $if (at + 4 > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+    $if (src.len() == 0) { $ret ERR_COMP_TRUNCATED_STREAM; }
+    $while (at < src.len()) {
+        $if (at + 4 > src.len()) { $ret ERR_COMP_TRUNCATED_STREAM; }
         magic <- compress_le32(src, at);
         $if ((magic & 0xFFFFFFF0) == 0x184D2A50) {
-            $if (at + 8 > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+            $if (at + 8 > src.len()) { $ret ERR_COMP_TRUNCATED_STREAM; }
             k <- compress_le32(src, at + 4);
-            $if (k > src.len - at - 8) { $ret ERR_COMP_TRUNCATED_STREAM; }
+            $if (k > src.len() - at - 8) { $ret ERR_COMP_TRUNCATED_STREAM; }
             at += 8 + k;
             frames += 1;
             $continue;
         }
         $if (magic != 0x184D2204) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
         fstart <- at + 4;
-        $if (fstart + 3 > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+        $if (fstart + 3 > src.len()) { $ret ERR_COMP_TRUNCATED_STREAM; }
         flg <- src[fstart] as uint64;
         bd <- src[fstart + 1] as uint64;
         $if ((flg >&s 6) != 1 || (flg & 2) != 0 || (bd & 0x8F) != 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
@@ -465,31 +467,31 @@ $fn:"compress_lz4_frame_decompress"(&[uint8] src, &[uint8] dst, &[uint8] dict, u
         hdr <- fstart + 2;
         have_size <- 0;
         $if ((flg & 8) != 0) {
-            $if (hdr + 8 > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+            $if (hdr + 8 > src.len()) { $ret ERR_COMP_TRUNCATED_STREAM; }
             csize <- compress_le64(src, hdr);
             have_size <- 1;
             hdr += 8;
         }
         $if ((flg & 1) != 0) {
-            $if (hdr + 4 > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
-            $if (dict.len == 0) { $ret ERR_COMP_DICTIONARY_MISMATCH; }
+            $if (hdr + 4 > src.len()) { $ret ERR_COMP_TRUNCATED_STREAM; }
+            $if (dict.len() == 0) { $ret ERR_COMP_DICTIONARY_MISMATCH; }
             hdr += 4;
         }
-        $if (hdr + 1 > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+        $if (hdr + 1 > src.len()) { $ret ERR_COMP_TRUNCATED_STREAM; }
         $if (((compress_xxh32(0, src[fstart:hdr]) >&s 8) & 255) != (src[hdr] as uint64)) { $ret ERR_COMP_CHECKSUM_MISMATCH; }
         at <- hdr + 1;
         fo <- oe;
         $while (true) {
-            $if (at + 4 > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+            $if (at + 4 > src.len()) { $ret ERR_COMP_TRUNCATED_STREAM; }
             bs <- compress_le32(src, at);
             at += 4;
             $if (bs == 0) { $break; }
             raw <- bs >&s 31;
             bs <- bs & 0x7FFFFFFF;
             $if (bs > bmax) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
-            $if (at + bs > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+            $if (at + bs > src.len()) { $ret ERR_COMP_TRUNCATED_STREAM; }
             $if ((flg & 16) != 0) {
-                $if (at + bs + 4 > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+                $if (at + bs + 4 > src.len()) { $ret ERR_COMP_TRUNCATED_STREAM; }
                 $if (compress_xxh32(0, src[at:at + bs]) != compress_le32(src, at + bs)) { $ret ERR_COMP_CHECKSUM_MISMATCH; }
             }
             $if (max_out != 0 && oe >= max_out && bs > 0) { $ret ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED; }
@@ -497,12 +499,12 @@ $fn:"compress_lz4_frame_decompress"(&[uint8] src, &[uint8] dst, &[uint8] dict, u
             $if (max_out != 0) { lim <- max_out - oe; }
             $if (raw != 0) {
                 $if (max_out != 0 && bs > lim) { $ret ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED; }
-                $if (oe + bs > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+                $if (oe + bs > dst.len()) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
                 k <- 0;
                 $while (k < bs) { dst[oe + k] <- src[at + k]; k += 1; }
                 oe += bs;
             } $else {
-                st <- compress_lz4_block_decode(src, at, at + bs, dst, oe, dict, lim, &e);
+                st <- compress_lz4_block_decode(src, at, at + bs, dst, oe, dict, lim, &mut e);
                 $if (st != 0) { $ret st; }
                 oe <- e;
             }
@@ -510,7 +512,7 @@ $fn:"compress_lz4_frame_decompress"(&[uint8] src, &[uint8] dst, &[uint8] dict, u
             $if ((flg & 16) != 0) { at += 4; }
         }
         $if ((flg & 4) != 0) {
-            $if (at + 4 > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+            $if (at + 4 > src.len()) { $ret ERR_COMP_TRUNCATED_STREAM; }
             want <- compress_le32(src, at);
             at += 4;
             $if (compress_xxh32(0, dst[fo:oe]) != want) { $ret ERR_COMP_CHECKSUM_MISMATCH; }

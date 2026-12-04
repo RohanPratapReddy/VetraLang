@@ -333,22 +333,22 @@ $fn:"WireCodec_decode_response"(&[uint8] buffer, uint64 max_frame, &ControlRespo
 
 # compressed payload form: u32 decompressed size, then one LZ4 block. Returns the length written to out, or 0 when the body is under 512 bytes or does not shrink
 # (send it uncompressed). out needs at least 4 + compress_lz4_bound(body.len) bytes.
-$fn:"ipc_payload_compress"(&CompLz4 workspace, &[uint8] body, &[uint8] out) -> uint64 {
+$fn:"ipc_payload_compress"(&mut CompLz4 workspace, &[uint8] body, &mut [uint8] out) -> uint64 {
     $var: uint64 n <- 0;
     $if (body.len < IPC_COMPRESS_MIN || body.len > 0xFFFFFFFF || out.len < 4 + compress_lz4_bound(body.len)) { $ret 0; }
-    $if (compress_lz4_compress(workspace, body, out[4:out.len], 1, &n) != 0) { $ret 0; }
+    $if (compress_lz4_compress(workspace, body, &mut out[4:out.len], 1, &mut n) != 0) { $ret 0; }
     $if (n + 4 >= body.len) { $ret 0; }
     ipc_put_u32(out, 0, body.len);
     $ret n + 4;
 }
 
 # the decompressed length of a compressed payload; the claimed size is bounded by max_frame and out before decoding
-$fn:"ipc_payload_decompress"(&[uint8] body, uint64 max_frame, &[uint8] out) -> int64 {
+$fn:"ipc_payload_decompress"(&[uint8] body, uint64 max_frame, &mut [uint8] out) -> int64 {
     $var: uint64 want <- 0;
     $var: uint64 n <- 0;
     $if (body.len < 5) { $ret IPC_E_INVALID_CONFIG; }
     want <- ipc_get_u32(body, 0);
     $if (want > max_frame || want > out.len) { $ret IPC_E_FRAME_TOO_LARGE; }
-    $if (compress_lz4_decompress(body[4:body.len], out[0:want], want, &n) != 0 || n != want) { $ret IPC_E_CHECKSUM_MISMATCH; }
+    $if (compress_lz4_decompress(body[4:body.len], &mut out[0:want], want, &mut n) != 0 || n != want) { $ret IPC_E_CHECKSUM_MISMATCH; }
     $ret n as int64;
 }
