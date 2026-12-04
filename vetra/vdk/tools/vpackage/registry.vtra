@@ -53,9 +53,7 @@ $fn: rg_trust_new() -> Trust {
 
 # whether a scope covers a package name: a pattern is the name itself, or a beginning followed by "*"
 $fn: rg_covers(scope: str, name: str) -> bool {
-    $if (scope.length == 0) {
-        $ret true;
-    }
+    # a scope without a pattern covers nothing
     $var: $list[str] patterns <- h_split(scope, 32);
     $var: uint64 i <- 0;
     $while (i < patterns.len()) {
@@ -335,8 +333,10 @@ $fn: rg_check_signature(trust: &Trust, r: &Record) -> str {
     $ret "";
 }
 # the trusted keys, one a line; empty lines and lines that start with "#" are passed over
-#   ed25519 <64 hex digits> [pattern ...]          a key that signs records, of the names that the patterns cover (none: every name)
-#   index ed25519 <64 hex digits> [pattern ...]    a key that signs index snapshots; with one such line every index read must be signed
+#   ed25519 <64 hex digits> <pattern> [...]        a key that signs records, of the names that the patterns cover
+#   index ed25519 <64 hex digits> <pattern> [...]  a key that signs index snapshots of the names that the patterns cover; with one such
+#                                                  line every index read must be signed
+#   A pattern is a name, or a beginning followed by "*" ("*" alone: every name). A key line without a pattern is refused.
 #   index ends                                     every snapshot must state an end ("until"), so that a frozen mirror cannot stay unnoticed
 #   index unsigned                                 the opt out: indexes that no snapshot signs are read, and a missing or replayed index is
 #                                                  not noticed; without this line and without an index key no index of a registry is read
@@ -366,28 +366,32 @@ $fn: rg_load_trust(path: str, trust: &mut Trust) -> str {
             l <- l.slice(6, l.length);
         }
         $if (!l.starts_with("ed25519 ") || l.length < 72 || !h_is_hex(l.slice(8, 72), 64) || (l.length > 72 && l.byte_at(72) != 32)) {
-            $ret "a line of the trust file is not '[index] ed25519 <64 hex digits> [pattern ...]'";
+            $ret "line " + str_from_u64(i) + " of the trust file is not '[index] ed25519 <64 hex digits> <pattern> [...]'";
         }
         $var: str scope <- "";
-        $if (l.length > 72) {
+        $if (l.length > 73) {
             scope <- l.slice(73, l.length);
-            $var: $list[str] patterns <- h_split(scope, 32);
-            $var: uint64 named <- 0;
-            $var: uint64 k <- 0;
-            $while (k < patterns.len()) {
-                $var: int64 star <- patterns[k].find("*");
-                $if (star >= 0 && star as uint64 + 1 != patterns[k].length) {
-                    $ret "a pattern of the trust file holds '*' only at its end";
-                }
-                $if (patterns[k].length > 0) {
-                    named <- named + 1;
-                }
-                k <- k + 1;
+        }
+        $var: $list[str] patterns <- h_split(scope, 32);
+        $var: uint64 named <- 0;
+        $var: uint64 k <- 0;
+        $while (k < patterns.len()) {
+            $var: int64 star <- patterns[k].find("*");
+            $if (star >= 0 && star as uint64 + 1 != patterns[k].length) {
+                $ret "line " + str_from_u64(i) + " of the trust file: a pattern holds '*' only at its end";
             }
-            # a space at the end of a line must not turn a restricted key into one of every name
-            $if (named == 0) {
-                $ret "a line of the trust file ends in a space and names no pattern";
+            $if (patterns[k].length > 0) {
+                named <- named + 1;
             }
+            k <- k + 1;
+        }
+        # a key says which names it may sign; nothing is trusted for every name by silence
+        $if (named == 0) {
+            $var: str kind <- "ed25519";
+            $if (index) {
+                kind <- "index ed25519";
+            }
+            $ret "line " + str_from_u64(i) + " of the trust file names a key and no package: state after the key the names that it may sign, as in '" + kind + " <key> alpha acme/*' (each pattern is a name, or a beginning followed by '*'; the single pattern '*' states every name)";
         }
         $if (index) {
             trust.index_keys.push(l.slice(8, 72));
