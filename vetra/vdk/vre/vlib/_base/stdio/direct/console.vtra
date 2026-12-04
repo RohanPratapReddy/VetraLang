@@ -3,7 +3,9 @@ $lang: 6;
 # readers, the printf family over the typed argument pack of strings_format (doc 2.3, 8.8, 9), and the terminal queries.
 #
 # stdout is LineBuffered (64 KiB) on a terminal and BlockBuffered otherwise (chosen at the first use through ioctl TCGETS, doc 9.3; io_set_buffer_mode picks the mode explicitly) and stderr Unbuffered.
-# Reading stdin while it is tied flushes stdout first (doc 8.2). Nothing is flushed at process end: a program that
+# Reading stdin while it is tied flushes stdout first (doc 8.2). Nothing is flushed at process end yet: a program that
+# writes through these streams has to call io_flush_all() before main returns or the process exits, or what is still buffered is lost.
+# The names of the design page (print, println, flush and relatives) are in printing.vtra.
 #   io_print(str s) -> int64, io_println(str s) -> int64, io_eprint(str s) -> int64, io_eprintln(str s) -> int64, io_print_u64(uint64 v) -> int64, io_print_i64(int64 v) -> int64
 #   io_puts(str s) -> int64 (adds the line feed), io_putchar(uint64 byte) -> int64, io_write_stream(int64 fd, str data) -> int64
 #   io_flush() -> int64 (stdout), io_flush_stream(int64 fd) -> int64, io_flush_all() -> int64

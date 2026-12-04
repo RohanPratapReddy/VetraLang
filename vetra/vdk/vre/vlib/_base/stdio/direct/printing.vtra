@@ -1,0 +1,104 @@
+$lang: 6;
+# io/printing.vtra : the print family under the names of the design page (docs/std/core/std-io-library.md section 2.2), over the buffered streams of console.
+#
+#   print(text, end <- "", file <- 1, flush <- false), println(text, end <- "\n", file <- 1, flush <- false)
+#   eprint(text, end <- "", flush <- true), eprintln(text, end <- "\n", flush <- true)
+#   print_parts(sep, end, parts...), println_parts(sep, parts...)           several strings joined by sep on stdout
+#   print_format(format, args...), println_format(format, args...)           the {} mini-language over FmtArg values on stdout
+#   flush(), flush_stream(file), flush_all(), is_tty(file)
+# Every write answers the number of bytes taken (text and end), or a negative status (IO_E_*); a failed flush stays reported by later flushes of that stream.
+#
+# Where this differs from the design page, and why:
+#   - there is no argument of any type: text is one str; several strings go through print_parts, other values through print_format with FmtArg values
+#     (the compiler has no "any" variadic).
+#   - a variadic parameter has to be the last one, so sep and end of print_parts are positional and come first; they cannot default.
+#   - file is a descriptor number, not "&mut Writer" defaulting to stdout (a Writer record cannot be a parameter default); print_to writes to a Writer.
+#   - the format string is not checked at compile time; a bad format answers a negative status.
+#   - input, read_line, read_until_delim, read_all_stdin and read_password keep their io_ and tty_ names: they fill a caller buffer, not a string.
+
+$import: ./errors;
+$import: ./stream;
+$import: ./console;
+$import: ../../encoding/strings_format/braceformat;
+
+$fn:"print"(str text <- "", str end <- "", int64 file <- 1, bool flush <- false) -> int64 {
+    $var: int64 st <- 0;
+    $var: int64 total <- 0;
+    $if (text.len > 0) {
+        st <- io_write_stream(file, text);
+        $if (st < 0) { $ret st; }
+        total += st;
+    }
+    $if (end.len > 0) {
+        st <- io_write_stream(file, end);
+        $if (st < 0) { $ret st; }
+        total += st;
+    }
+    $if (flush) {
+        st <- io_flush_stream(file);
+        $if (st < 0) { $ret st; }
+    }
+    $ret total;
+}
+
+$fn:"println"(str text <- "", str end <- "\n", int64 file <- 1, bool flush <- false) -> int64 {
+    $ret print(text, end, file, flush);
+}
+
+$fn:"eprint"(str text <- "", str end <- "", bool flush <- true) -> int64 {
+    $ret print(text, end, 2, flush);
+}
+
+$fn:"eprintln"(str text <- "", str end <- "\n", bool flush <- true) -> int64 {
+    $ret print(text, end, 2, flush);
+}
+
+# print_to(&out, text, end) -> bytes taken by the writer, or a negative status
+$fn:"print_to"(&Writer out, str text, str end <- "") -> int64 {
+    $var: int64 a <- Writer_write_all(out, text);
+    $if (a < 0) { $ret a; }
+    $var: int64 b <- Writer_write_all(out, end);
+    $if (b < 0) { $ret b; }
+    $ret text.len as int64 + end.len as int64;
+}
+
+$fn:"print_parts"(str sep, str end, ...str parts) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 total <- 0;
+    $var: int64 st <- 0;
+    $while (i < parts.len) {
+        $if (i > 0) {
+            st <- print(sep);
+            $if (st < 0) { $ret st; }
+            total += st;
+        }
+        st <- print(parts[i]);
+        $if (st < 0) { $ret st; }
+        total += st;
+        i += 1;
+    }
+    st <- print(end);
+    $if (st < 0) { $ret st; }
+    $ret total + st;
+}
+
+$fn:"println_parts"(str sep, ...str parts) -> int64 {
+    $ret print_parts(sep, "\n", *parts);
+}
+
+$fn:"print_format"(str format, ...FmtArg args) -> int64 {
+    $ret io_print_format(format, args);
+}
+
+$fn:"println_format"(str format, ...FmtArg args) -> int64 {
+    $var: int64 st <- io_print_format(format, args);
+    $if (st < 0) { $ret st; }
+    $var: int64 nl <- print("\n");
+    $if (nl < 0) { $ret nl; }
+    $ret st + nl;
+}
+
+$fn:"flush"() -> int64 { $ret io_flush_stream(1); }
+$fn:"flush_stream"(int64 file) -> int64 { $ret io_flush_stream(file); }
+$fn:"flush_all"() -> int64 { $ret io_flush_all(); }
+$fn:"is_tty"(int64 file) -> bool { $ret io_is_tty(file); }
