@@ -13,6 +13,7 @@ $import: ./notify;
 $import: ./privilege;
 $import: ../../process;
 $import: ../../services;
+$import: ../../../stdio/direct/console;
 
 $const: uint64 DAEMON_ROLE_PARENT <- 1;
 $const: uint64 DAEMON_ROLE_CHILD <- 0;
@@ -198,12 +199,15 @@ $fn:"daemon_supervisor_run_supervised"(&HostNotifier n, fn() -> int64 worker, ui
     set <- proc_sigset_add(proc_sigset_add(proc_sigset_add(proc_sigset_add(proc_sigset_add(0, 15), 2), 1), 10), 12);
     r <- host_signal_stream_open(set, &s);
     $if (r < 0) { $ret 0 - ERR_DAEMON_SIGNAL_MASK_FAILED; }
+    # the worker starts without a copy of pending console output; it ends with the raw call, so what it printed is written here
+    io_flush_all();
     pid <- os_sys_fork();
     $if (pid < 0) { host_signal_stream_close(&s); $ret 0 - ERR_DAEMON_SPAWN_FAILED; }
     $if (pid == 0) {
         restore_signal_mask(s.old_mask);
         proc_sys_close(s.fd);
         r <- worker();
+        $if (io_flush_all() < 0) { r <- 120; }
         proc_sys_exit_now(r & 255);
     }
     pidfd <- proc_sys_pidfd_open(pid);

@@ -8,6 +8,7 @@ $import: ./base;
 $import: ./sys;
 $import: ./command;
 $import: ../../services;
+$import: ../../../stdio/direct/console;
 
 $struct: HostChild { int64 pid; int64 stdin_fd; int64 stdout_fd; int64 stderr_fd; int64 pidfd; bool reaped; uint64 raw; bool kill_on_drop; int64 pgid; }
 $struct: HostExit { int64 code; bool success; int64 signal; bool core_dumped; uint64 raw; }
@@ -270,6 +271,8 @@ $fn:"command_host_spawn"(&HostCommand c, &HostChild ch) -> int64 {
         proc_host_close_fd(pin[0]); proc_host_close_fd(pin[1]); proc_host_close_fd(pout[0]); proc_host_close_fd(pout[1]); proc_host_close_fd(perr[0]); proc_host_close_fd(perr[1]);
         $ret proc_host_status(r);
     }
+    # pending console output goes out before anything the new program writes; a failure stays reported by later flushes
+    io_flush_all();
     pid <- os_sys_fork();
     $if (pid < 0) {
         proc_host_close_fd(pin[0]); proc_host_close_fd(pin[1]); proc_host_close_fd(pout[0]); proc_host_close_fd(pout[1]); proc_host_close_fd(perr[0]); proc_host_close_fd(perr[1]);

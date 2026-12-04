@@ -10,6 +10,7 @@ $lang: 6;
 $import: ./errors;
 $import: ../services;
 $import: ./termios;
+$import: ../../stdio/direct/console;
 $const: int64 STDIN_FILENO <- 0; $const: int64 STDOUT_FILENO <- 1; $const: int64 STDERR_FILENO <- 2; $const: uint64 CHILD <- 0;
 $const: uint64 PTY_TIOCGPTN <- 0x80045430;
 $const: uint64 PTY_TIOCSPTLCK <- 0x40045431;
@@ -72,6 +73,8 @@ $fn:"pty_fork"(&uint64 pid, &int64 master) -> int64 {
     $var: int64 r <- pty_openpty(&m, &s);
     $var: int64 p <- 0;
     $if (r != 0) { $ret r; }
+    # both sides go on running: pending console output is written before, so that the child does not hold a copy
+    io_flush_all();
     p <- os_sys_fork();
     $if (p < 0) { os_sys_close(m); os_sys_close(s); $ret unix_status_from_sys(p); }
     $if (p == 0) {

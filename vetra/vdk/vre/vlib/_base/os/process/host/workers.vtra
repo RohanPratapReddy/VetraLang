@@ -10,8 +10,11 @@ $lang: 6;
 #   ForkServer_start(&ForkServer s, $fn(uint64) -> int64 entry)      start early, while the process is small and has one thread
 #   ForkServer_spawn(&ForkServer s, uint64 arg) -> pid, ForkServer_wait(&ForkServer s, int64 pid) -> wait status, ForkServer_stop(&ForkServer s)
 # The job runs in a child with a copy of the parent's memory; only the number it returns comes back (a fork server child exits with its low 8 bits).
-# Children end with the raw system call, so nothing inherited from the parent runs twice: a job that writes through buffered streams flushes before it
-# returns, and the parent flushes before it starts workers.
+# Children end with the raw system call, so no hook inherited from the parent runs twice. The console buffers are written before each fork, so a
+# child holds no copy of pending output, and again when a job or entry returns; a pool worker whose output cannot be written ends (its ticket comes back
+# as -32), a fork server child ends with 120. Other buffered writers are the job's to flush. A job or entry that calls process_exit itself runs the
+# hooks it inherited from the parent: it returns instead.
+$import: ../../../stdio/direct/console;
 
 $struct:ProcessChannel { int64 fd; }
 
@@ -67,6 +70,7 @@ $fn:"proc_pool_loop"(&ProcessChannel c, $fn(uint64) -> int64 job) {
         r <- ProcessChannel_receive(c, $slice((&message[0]) as ptr, 16));
         $if (r != 16) { $break; }
         result <- job(message[1]);
+        $if (io_flush_all() < 0) { $break; }
         message[1] <- result as uint64;
         $if (ProcessChannel_send(c, $slice((&message[0]) as ptr, 16)) != 0) { $break; }
     }
@@ -101,6 +105,8 @@ $fn:"ProcessPool_start"(&ProcessPool p, uint64 workers, $fn(uint64) -> int64 job
     $while (i < workers) {
         r <- proc_channel_pair(&mine, &theirs);
         $if (r < 0) { ProcessPool_stop(p); $ret r; }
+        # a failure stays reported by the parent's later flushes
+        io_flush_all();
         pid <- $sys_call(57);
         $if (pid < 0) { ProcessChannel_close(&mine); ProcessChannel_close(&theirs); ProcessPool_stop(p); $ret pid; }
         $if (pid == 0) {
@@ -194,6 +200,7 @@ $fn:"proc_fork_server_loop"(&ProcessChannel c, $fn(uint64) -> int64 entry) {
             $if (pid == 0) {
                 ProcessChannel_close(c);
                 status <- entry(request[1]);
+                $if (io_flush_all() < 0) { status <- 120; }
                 $sys_call(231, status & 255);
             }
             reply[0] <- pid;
@@ -215,6 +222,7 @@ $fn:"ForkServer_start"(&ForkServer s, $fn(uint64) -> int64 entry) -> int64 {
     $var: int64 pid <- 0;
     s.pid <- 0; s.channel.fd <- -1;
     $if (r < 0) { $ret r; }
+    io_flush_all();
     pid <- $sys_call(57);
     $if (pid < 0) { ProcessChannel_close(&mine); ProcessChannel_close(&theirs); $ret pid; }
     $if (pid == 0) { ProcessChannel_close(&mine); proc_fork_server_loop(&theirs, entry); }
