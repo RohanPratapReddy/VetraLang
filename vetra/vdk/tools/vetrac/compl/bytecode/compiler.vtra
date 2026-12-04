@@ -1312,7 +1312,12 @@ $const: int64 MAX_FNS <- 65536;
 $const: int64 MAX_CONSTS <- 1048576;
 $const: int64 MAX_LOCALS <- 4096;
 $const: int64 MAX_SLOTS <- 65536;
-$const: int64 FN_REC <- 280;
+$const: int64 FN_REC <- 296;
+# per function: parameters declared "&[T]" (reading only) and "&mut [T]", a bit per parameter; the slice types themselves do not differ
+$const: int64 FN_SHSLICES <- 280;
+$const: int64 FN_MUTSLICES <- 288;
+# what the last slice type written was: 0 by value, 1 "&[T]", 2 "&mut [T]"
+$const: int64 C_SLKIND <- 1376;
 $const: int64 MAX_PARAMS <- 24;
 $const: int64 CONST_REC <- 64;
 $const: int64 Y_GSIZE <- 1704;
@@ -1331,7 +1336,9 @@ $const: int64 RELOC_DATA <- 17179869184;
 $const: int64 RELOC_LATE <- 34359738368;
 $const: int64 LATE_MAX <- 4096;
 $const: int64 LATE_REC <- 56;
-$const: int64 LOC_REC <- 56;
+$const: int64 LOC_REC <- 64;
+# 1 for a variable declared "&[T]"
+$const: int64 LOC_SHSLICE <- 56;
 
 # function record: 0 name ptr, 8 name len, 16 return type, 24 parameter count, 32 state (1 declared, 2 defined), 40 code offset,
 # 48 hash, 56..103 parameter types (6), 104 declaration offset, 216 expansion origin (offset + 1 of the invocation site, 0 for none), 224 module of the site, 232 module of the source text of the body + 1 (a decorator wrapper reads its body from the decorator's module), 0 for the module of the function
@@ -1403,6 +1410,7 @@ $fn: fn_add(ptr cx, ptr name, int64 len, int64 off) -> int64 {
     $if (n >= MAX_FNS) { fatal(cx, "too many functions", 18); }
     $var: ptr r <- fn_rec(cx, n);
     wr(r, 0, name as int64); wr(r, 8, len); wr(r, 16, T_VOID); wr(r, 24, 0); wr(r, 32, 1); wr(r, 40, -1);
+    wr(r, FN_SHSLICES, 0); wr(r, FN_MUTSLICES, 0);
     wr(r, 48, hash_bytes(name, len)); wr(r, 104, off); wr(r, 216, rd(cx, P_ORG)); wr(r, 224, rd(cx, P_ORGMOD)); wr(r, 232, 0); wr(r, 128, rd(cx, P_MOD)); wr(r, 112, 0); wr(r, 120, 0); wr(r, 136, 0); wr(r, 144, 0); wr(r, 152, 0); wr(r, 160, 0); wr(r, 168, 0); wr(r, 176, 0); wr(r, 264, 0);
     wr(cx, Y_FN_COUNT, n + 1);
     $ret n;
@@ -1467,7 +1475,7 @@ $fn: loc_add(ptr cx, ptr name, int64 len, int64 type, int64 is_const, int64 dept
     $var: int64 n <- rd(cx, Y_LOC_COUNT);
     $if (n >= MAX_LOCALS) { $ret -1; }
     $var: ptr r <- loc_rec(cx, n);
-    wr(r, 0, name as int64); wr(r, 8, len); wr(r, 16, type); wr(r, 24, -1); wr(r, 32, is_const); wr(r, 40, depth); wr(r, 48, 0);
+    wr(r, 0, name as int64); wr(r, 8, len); wr(r, 16, type); wr(r, 24, -1); wr(r, 32, is_const); wr(r, 40, depth); wr(r, 48, 0); wr(r, LOC_SHSLICE, 0);
     wr(cx, Y_LOC_COUNT, n + 1);
     $ret n;
 }
@@ -4279,6 +4287,103 @@ $fn: dyn_table(ptr cx, int64 trait_id, int64 t) -> int64 {
     }
     $ret off;
 }
+# a word of the data image that holds the code address of function fi: the object of a closure that captures nothing
+$fn: closure_word(ptr cx, int64 fi) -> int64 {
+    $var: int64 off <- global_place(cx, 8, 8, false);
+    $if (off < 0) { $ret 0; }
+    $if (off + 8 > rd(cx, Y_GINIT)) { wr(cx, Y_GINIT, off + 8); }
+    reloc_add(cx, RELOC_GLOBAL + off, RELOC_FN + fi);
+    $ret vir_def(cx, VO_GADDR | (T_PTR <&s 8), T_PTR, 0, 0, off);
+}
+# functions used where a closure type is declared: per function one function that takes the closure object and calls it (made after all bodies)
+$const: int64 FNTHUNKS <- 1384;
+$const: int64 FNTHUNK_CAP <- 4096;
+$fn: fn_thunk(ptr cx, int64 fi) -> int64 {
+    $if (rd(cx, FNTHUNKS) == 0) {
+        $var: ptr p <- perm_alloc(cx, 8 + FNTHUNK_CAP * 16);
+        wr(p, 0, 0);
+        wr(cx, FNTHUNKS, p as int64);
+    }
+    $var: ptr l <- rd(cx, FNTHUNKS) as ptr;
+    $var: int64 n <- rd(l, 0);
+    $var: int64 i <- 0;
+    $while (i < n) { $if (rd(l, 8 + i * 16) == fi) { $ret rd(l, 16 + i * 16); } i <- i + 1; }
+    $var: ptr fr <- fn_rec(cx, fi);
+    $var: int64 np <- rd(fr, 24);
+    $if (n >= FNTHUNK_CAP || np + 1 + rd(fr, 112) > MAX_PARAMS) { $ret 0 - 1; }
+    $var: int64 th <- fn_add(cx, "$fnthunk", 8, rd(fr, 104));
+    $var: ptr tr <- fn_rec(cx, th);
+    wr(tr, 16, rd(fr, 16)); wr(tr, 24, np + 1); wr(tr, 112, rd(fr, 112)); wr(tr, 32, 2); wr(tr, 184, 1); wr(tr, 128, rd(fr, 128));
+    fn_set_ptype(cx, tr, 0, T_PTR);
+    i <- 0;
+    $while (i < np) { fn_set_ptype(cx, tr, i + 1, fn_ptype(fr, i)); i <- i + 1; }
+    wr(l, 8 + n * 16, fi); wr(l, 16 + n * 16, th);
+    wr(l, 0, n + 1);
+    $ret th;
+}
+$fn: gen_thunks(ptr cx) -> void {
+    $if (rd(cx, FNTHUNKS) == 0 || rd(cx, C_ERRORS) > 0) { $ret; }
+    $var: ptr l <- rd(cx, FNTHUNKS) as ptr;
+    $var: int64 n <- 0;
+    $while (n < rd(l, 0)) {
+        $var: int64 fi <- rd(l, 8 + n * 16);
+        $var: int64 th <- rd(l, 16 + n * 16);
+        $var: ptr fr <- fn_rec(cx, fi);
+        $var: int64 np <- rd(fr, 24);
+        $var: int64 sret <- rd(fr, 112);
+        $var: int64 rty <- rd(fr, 16);
+        mod_select(cx, rd(fr, 128));
+        $var: int64 mark <- vir_begin(cx, th);
+        $var: int64 s0 <- 0;
+        $if (sret == 1) { s0 <- vir_new_slot(cx, T_PTR); }
+        vir_new_slot(cx, T_PTR);
+        $var: ptr slots <- arena_alloc(cx, (np + 1) * 8);
+        $var: int64 k <- 0;
+        $while (k < np) { wr(slots, k * 8, vir_new_slot(cx, ty_mach(cx, fn_ptype(fr, k)))); k <- k + 1; }
+        $var: ptr vals <- arena_alloc(cx, (np + 2) * 8);
+        $if (sret == 1) { wr(vals, 0, vir_def(cx, VO_LDLOC | (T_PTR <&s 8), T_PTR, 0, 0, s0)); }
+        k <- 0;
+        $while (k < np) {
+            $var: int64 m <- ty_mach(cx, fn_ptype(fr, k));
+            wr(vals, (sret + k) * 8, vir_def(cx, VO_LDLOC | (m <&s 8), m, 0, 0, rd(slots, k * 8)));
+            k <- k + 1;
+        }
+        $if (sret == 1) { vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, rd(vals, 0), 0, 0); }
+        k <- 0;
+        $while (k < np) { vir_emit(cx, VO_ARG | ((ty_mach(cx, fn_ptype(fr, k))) <&s 8), 0, rd(vals, (sret + k) * 8), 0, sret + k); k <- k + 1; }
+        $var: int64 dt <- rty;
+        $if (sret == 1) { dt <- T_PTR; }
+        $var: int64 v <- vir_def(cx, VO_CALL | (dt <&s 8), dt, 0, np + sret, fi);
+        $if (dt == T_VOID) { vir_emit(cx, VO_RET | ((0) <&s 8), 0, 0, 0, 0); }
+        $else { vir_emit(cx, VO_RET | (dt <&s 8), 0, v, 0, 0); }
+        $if (vir_verify(cx, th) == 0) { vbf_add_function(cx, th); }
+        vir_end(cx, mark);
+        n <- n + 1;
+    }
+}
+# a function named where a closure type of the same signature is declared becomes the closure that calls it
+$fn: closure_of_function(ptr cx, int64 want) -> bool {
+    $var: int64 t <- rd(cx, P_T);
+    $var: ptr w <- ty_rec(cx, want);
+    $var: ptr h <- ty_rec(cx, t);
+    $if (rd(w, 40) != rd(h, 40) || rd(w, 48) != rd(h, 48)) { $ret false; }
+    $var: int64 k <- 0;
+    $while (k < rd(w, 48)) { $if (rd(rd(w, 56) as ptr, k * 8) != rd(rd(h, 56) as ptr, k * 8)) { $ret false; } k <- k + 1; }
+    $var: int64 temp <- mat(cx);
+    $var: int64 i <- rd(cx, V_COUNT) - 1;
+    $while (i >= 0) {
+        $var: ptr r <- vir_rec(cx, i);
+        $if (rd(r, 16) == temp) {
+            $if (rd(r, 0) != VO_FNADDR) { $ret false; }
+            $var: int64 th <- fn_thunk(cx, rd(r, 40));
+            $if (th < 0) { $ret false; }
+            p_set(cx, 1, want, closure_word(cx, th));
+            $ret true;
+        }
+        i <- i - 1;
+    }
+    $ret false;
+}
 $fn: coerce(ptr cx, int64 want) -> bool {
     $var: int64 t <- rd(cx, P_T);
     $if (t == T_ERR || want == T_ERR) { p_err(cx); $ret true; }
@@ -4369,6 +4474,8 @@ $fn: coerce(ptr cx, int64 want) -> bool {
     $if (ty_is_ref(cx, t) && ty_is_ref(cx, want)) {
         $if (ty_pointee(cx, t) == ty_pointee(cx, want) && (rd(ty_rec(cx, t), 48) == 1 || rd(ty_rec(cx, want), 48) == 0)) { wr(cx, P_T, want); $ret true; }
         $if (cls_derives(cx, ty_pointee(cx, t), ty_pointee(cx, want)) && (rd(ty_rec(cx, t), 48) == 1 || rd(ty_rec(cx, want), 48) == 0)) { wr(cx, P_T, want); $ret true; }
+        # the libraries of the toolchain tree may pass "&x" where "&mut" is taken: their output parameters move from "&T" to "&mut T" one signature at a time
+        $if (ty_pointee(cx, t) == ty_pointee(cx, want) && mod_trusted(cx, rd(cx, P_MOD))) { wr(cx, P_T, want); $ret true; }
         p_fail(cx, E_TYPE_MISMATCH, "reference types differ"); $ret false;
     }
     $if (ty_is_ref(cx, t) && want == T_PTR) { wr(cx, P_T, want); $ret true; }
@@ -4378,6 +4485,7 @@ $fn: coerce(ptr cx, int64 want) -> bool {
         $var: int64 d <- vir_def(cx, VO_CAST | ((want) <&s 8), want, rd(cx, P_V), 0, t);
         p_set(cx, 1, want, d); $ret true;
     }
+    $if (want >= T_USER && t >= T_USER && ty_is_closure(cx, want) && ty_is_fnptr(cx, t) && !ty_is_closure(cx, t) && closure_of_function(cx, want)) { $ret true; }
     $if (ty_is_int(t) && ty_is_int(want)) { p_fail(cx, E_NARROWING, ty_name(want)); $ret false; }
     p_fail(cx, E_TYPE_MISMATCH, ty_display(cx, want));
     $ret false;
@@ -5816,6 +5924,7 @@ $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
             $var: int64 gone <- 0 - 1;
             $if (slot < n && !(rd(types, slot * 8) >= T_USER && ty_is_ref(cx, rd(types, slot * 8)))) { gone <- own_whole(cx); }
             $if (slot < n && rd(types, slot * 8) >= T_USER && ty_is_ref(cx, rd(types, slot * 8)) && rd(ty_rec(cx, rd(types, slot * 8)), 48) == 1) { $if (own_shared_root(cx, false)) { own_shared_diag(cx, rd(cx, L_START)); } own_self_write(cx); }
+            $if (afr as int64 != 0 && slot < n && ((rd(afr, FN_MUTSLICES) >&s (askip + slot)) & 1) != 0) { own_mut_slice_check(cx); }
             $var: bool placed <- own_place(cx);
             $var: int64 gone_at <- rd(cx, L_START);
             $if (slot < n) { parse_expr_want(cx, rd(types, slot * 8)); } $else { parse_expr(cx); }
@@ -8207,17 +8316,66 @@ $fn: any_method_named(ptr cx, ptr name, int64 len) -> bool {
     }
     $ret false;
 }
+# methods that an "$impl" adds to a type of another module: they are compiled in the module of the block and found from the type wherever it is used
+$const: int64 FOREIGN_IMPLS <- 1368;
+$const: int64 FOREIGN_CAP <- 8192;
+$fn: foreign_add(ptr cx, int64 fi, int64 t, int64 at) -> void {
+    $if (rd(cx, FOREIGN_IMPLS) == 0) {
+        $var: ptr p <- perm_alloc(cx, 8 + FOREIGN_CAP * 16);
+        wr(p, 0, 0);
+        wr(cx, FOREIGN_IMPLS, p as int64);
+    }
+    $var: ptr l <- rd(cx, FOREIGN_IMPLS) as ptr;
+    $var: int64 n <- rd(l, 0);
+    $var: ptr fr <- fn_rec(cx, fi);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr o <- fn_rec(cx, rd(l, 8 + i * 16));
+        $if (rd(l, 16 + i * 16) == t && rd(o, 8) == rd(fr, 8) && mem_eq(rd(o, 0) as ptr, rd(fr, 0) as ptr, rd(fr, 8))) {
+            $if (rd(l, 8 + i * 16) != fi) {
+                # signatures are read quietly; this finding is not repeated later, so it is said now
+                $var: int64 quiet <- rd(cx, C_QUIET);
+                wr(cx, C_QUIET, 0);
+                diag_emit(cx, E_DUPLICATE, at, "a method of this name was already added to the type by another module");
+                wr(cx, C_QUIET, quiet);
+            }
+            $ret;
+        }
+        i <- i + 1;
+    }
+    $if (n >= FOREIGN_CAP) { diag_emit(cx, E_UNSUPPORTED, at, "more methods added to types of other modules than can be recorded"); $ret; }
+    wr(l, 8 + n * 16, fi); wr(l, 16 + n * 16, t);
+    wr(l, 0, n + 1);
+}
+$fn: foreign_find(ptr cx, int64 t, ptr name, int64 len) -> int64 {
+    $if (rd(cx, FOREIGN_IMPLS) == 0) { $ret 0 - 1; }
+    $var: ptr l <- rd(cx, FOREIGN_IMPLS) as ptr;
+    $var: ptr mn <- mangle_member(cx, t, name, len);
+    $var: int64 ml <- rd(cx, P_MANGLED_LEN);
+    $var: int64 i <- 0;
+    $while (i < rd(l, 0)) {
+        $if (rd(l, 16 + i * 16) == t) {
+            $var: ptr fr <- fn_rec(cx, rd(l, 8 + i * 16));
+            $if (rd(fr, 8) == ml && mem_eq(rd(fr, 0) as ptr, mn, ml)) { $ret rd(l, 8 + i * 16); }
+        }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
 $fn: find_method(ptr cx, int64 t, ptr name, int64 len) -> int64 {
     $if (t < T_USER) { $ret scalar_method(cx, t, name, len); }
     $var: ptr rec <- ty_rec(cx, t);
     $var: ptr mn <- mangle_member(cx, t, name, len);
     $var: int64 f <- fn_find_mod(cx, mn, rd(cx, P_MANGLED_LEN), rd(rec, 80));
     $if (f >= 0) { $ret f; }
+    $var: int64 xf <- foreign_find(cx, t, name, len);
+    $if (xf >= 0) { $ret xf; }
     $if (rd(rec, 128) > 0) { $var: int64 pf <- find_method(cx, rd(rec, 128) - 1, name, len); $if (pf >= 0) { $ret pf; } }
     $if (rd(rec, 96) == 2) {
         $var: int64 g <- rd(rec, 104);
         $var: ptr gm <- mangle_member(cx, g, name, len);
         $var: int64 tf <- fn_find_mod(cx, gm, rd(cx, P_MANGLED_LEN), rd(ty_rec(cx, g), 80));
+        $if (tf < 0) { tf <- foreign_find(cx, g, name, len); }
         $if (tf >= 0 && rd(fn_rec(cx, tf), 136) == 3) {
             $ret fn_instantiate(cx, tf, rd(rec, 112) as ptr, rd(rec, 120), t, rd(cx, L_START));
         }
@@ -9160,7 +9318,10 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     $var: int64 from <- 0 - 1;
     accept_op(cx, op1(58));
     wr(cx, C_SECOK, 1); wr(cx, C_SAWSEC, 0);
+    wr(cx, C_SLKIND, 0);
     $var: int64 ty <- parse_type(cx);
+    $var: int64 slk <- rd(cx, C_SLKIND);
+    $if (ty == T_ERR || !ty_is_slice(cx, ty)) { slk <- 0; }
     $var: int64 secret <- rd(cx, C_SAWSEC);
     wr(cx, C_SECOK, 0);
     $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a variable name"); sync_stmt(cx); end_stmt(cx); $ret; }
@@ -9180,6 +9341,7 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
         region <- vir_new_region(cx, nsl);
         raddr <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, region);
         $if (accept_op(cx, op2(60, 45)) || (owned != 0 && accept_op(cx, op1(61)))) {
+            $if (slk == 2) { own_mut_slice_check(cx); }
             from <- own_whole(cx);
             $var: bool dplace <- own_place(cx);
             $var: int64 dat <- rd(cx, L_START);
@@ -9216,6 +9378,7 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     $if (li < 0 || slot < 0) { diag_emit(cx, E_TOO_MANY_LOCALS, at, 0); }
     $else {
         wr(loc_rec(cx, li), 24, slot);
+        $if (slk == 1) { wr(loc_rec(cx, li), LOC_SHSLICE, 1); }
         $if (secret == 1 && ty != T_ERR) { sec_mark(cx, rd(cx, P_FN), slot, sec_kind(cx, ty)); }
         $if (region >= 0 && ty >= T_USER && is_const == 0) { drop_register(cx, ty, region); }
         $if (val != 0 && ty != T_ERR && region < 0) { vir_emit(cx, VO_STLOC | ((ty) <&s 8), 0, val, 0, slot); }
@@ -9811,6 +9974,7 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
                 $var: ptr tr <- fn_rec(cx, tf);
                 wr(tr, 136, 1); wr(tr, 144, allnames as int64); wr(tr, 152, total); wr(tr, 176, rd(cx, P_MTD));
                 $if (rd(cx, P_IMPLNP) > 0) { wr(tr, 136, 3); }
+                $if (rd(cx, P_IMPLNP) > 0 && impl_t >= T_USER && rd(ty_rec(cx, impl_t), 80) != rd(cx, P_MOD)) { foreign_add(cx, tf, impl_t, at); }
                 $if (rd(cx, C_ASYNCW) == 1) { wr(tr, 264, ASYNC_GENERIC); }
                 wr(tr, FN_CTF, ctmark);
             }
@@ -9838,6 +10002,8 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
     }
     $var: ptr pdefs <- rd(cx, P_PDEFS) as ptr;
     $var: int64 smask <- 0;
+    $var: int64 shsl <- 0;
+    $var: int64 musl <- 0;
     mem_zero(pdefs, MAX_PARAMS * 8);
     expect_op(cx, op1(40), "(");
     $if (!tok_is_op(cx, op1(41))) {
@@ -9857,9 +10023,15 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
             $if (variadic) { lex_next(cx); }
             $if (variadic && rd(cx, C_INEXT) == 1 && tok_is_op(cx, op1(41))) { wr(cx, C_CVAR, 1); $break; }
             wr(cx, C_SECOK, 1); wr(cx, C_SAWSEC, 0);
+            wr(cx, C_SLKIND, 0);
             $var: bool gotp <- parse_field_type_name(cx, tmp);
             wr(cx, C_SECOK, 0);
             $if (!gotp) { $break; }
+            $var: int64 slk <- rd(cx, C_SLKIND);
+            $if (!variadic && n < MAX_PARAMS && rd(tmp, 0) != T_ERR && ty_is_slice(cx, rd(tmp, 0))) {
+                $if (slk == 1) { shsl <- shsl | (1 <&s n); }
+                $if (slk == 2) { musl <- musl | (1 <&s n); }
+            }
             $if (rd(cx, C_SAWSEC) == 1 && n < MAX_PARAMS) { smask <- smask | (1 <&s n); }
             $var: int64 ty <- rd(tmp, 0);
             $var: int64 pblob <- 0;
@@ -9921,6 +10093,7 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
     $if (fill == 1) {
         $var: ptr ir <- fn_rec(cx, forced);
         wr(ir, 16, rty); wr(ir, 24, n); wr(ir, 112, sret); wr(ir, 120, has_recv);
+        wr(ir, FN_SHSLICES, shsl); wr(ir, FN_MUTSLICES, musl);
         sec_signature(ir, ctmark, smask);
         $if (rd(ir, 264) != 0) { wr(ir, 264, rd(ainfo, 0)); }
         $var: int64 q <- 0;
@@ -9934,6 +10107,7 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
         fi <- fn_add(cx, np, nl, at);
         $var: ptr fr <- fn_rec(cx, fi);
         wr(fr, 16, rty); wr(fr, 24, n); wr(fr, 112, sret); wr(fr, 120, has_recv);
+        wr(fr, FN_SHSLICES, shsl); wr(fr, FN_MUTSLICES, musl);
         sec_signature(fr, ctmark, smask);
         wr(fr, 264, rd(ainfo, 0));
         $var: int64 k <- 0;
@@ -10206,7 +10380,7 @@ $fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
             pslot <- reg;
         }
         $var: int64 li <- loc_add(cx, pn, pl, pty, 0, 0);
-        $if (li >= 0) { wr(loc_rec(cx, li), 24, pslot); }
+        $if (li >= 0) { wr(loc_rec(cx, li), 24, pslot); wr(loc_rec(cx, li), LOC_SHSLICE, (rd(fr, FN_SHSLICES) >&s k) & 1); }
         $if (pty != T_ERR && k < MAX_PARAMS && (rd(fr, FN_CTF) & (1 <&s (FN_CTPARAMS + k))) != 0) { sec_mark(cx, fi, pslot, sec_kind(cx, pty)); }
         k <- k + 1;
     }
@@ -10295,6 +10469,8 @@ $fn: outer_restore(ptr cx, ptr save1, ptr save2) -> void {
 # the closure object: the code address, then the captured values; heap 1 when it outlives the frame (a mapping of its own, never released). An aggregate
 # captured by value is copied into a mapping of its own; its field holds the address.
 $fn: closure_object(ptr cx, int64 fi, ptr caps, int64 ncaps, int64 byref, int64 heap) -> int64 {
+    # a closure that captures nothing has nothing that could die: its object is one word of the data image that holds the code address, wherever it is kept
+    $if (ncaps == 0) { $ret closure_word(cx, fi); }
     $var: int64 nsl <- 1 + ncaps;
     $var: int64 obj <- 0;
     $if (heap == 1) { obj <- map_pages(cx, 4096); }
@@ -10426,7 +10602,7 @@ $fn: parse_lambda(ptr cx, int64 want) -> void {
     $var: int64 heap <- 0;
     $if (ty_is_closure(cx, rd(cx, P_RETTY))) { heap <- 1; }
     $var: int64 obj <- closure_object(cx, fi, caps, ncaps, byref, heap);
-    $if (byref == 1 && ncaps > 0) { clos_note(cx, obj); }
+    $if (heap == 0 && ncaps > 0) { clos_note(cx, obj); }
     $if (moved == 1) { own_moved_captures(cx, caps, ncaps, at); }
     p_set(cx, 1, want, obj);
 }
@@ -11273,6 +11449,7 @@ $fn: impl_body(ptr cx, int64 tid, int64 prescan_mode, int64 in_struct) -> void {
             wr(cx, P_MTD, is_mtd);
             $if (prescan_mode == 1) {
                 $var: int64 pfi <- parse_signature(cx, 1);
+                $if (pfi >= 0 && tid >= T_USER && rd(ty_rec(cx, tid), 80) != rd(cx, P_MOD)) { foreign_add(cx, pfi, tid, rd(fn_rec(cx, pfi), 104)); }
                 skip_semis(cx);
                 $if (tok_is_op(cx, op1(123))) {
                     $var: int64 uses <- skip_body_scan(cx);

@@ -36,7 +36,10 @@ $fn: parse_bracket_type(ptr cx, int64 behind, int64 is_mut) -> int64 {
         $ret arr;
     }
     $if (!expect_op(cx, op1(93), "]")) { $ret T_ERR; }
-    $ret ty_slice(cx, elem, at);
+    $var: int64 st <- ty_slice(cx, elem, at);
+    wr(cx, C_SLKIND, 0);
+    $if (behind == 1) { wr(cx, C_SLKIND, 1 + is_mut); }
+    $ret st;
 }
 
 # the current token follows "[": is there a "..", "..=" or ":" before the matching "]"

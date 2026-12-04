@@ -54,7 +54,7 @@
 | Lists are not released (VF-19) | partly | `release()` added; automatic release pending |
 | Class constructors `$build`, `Type.$build()` (used by `_base/ucf`, `_base/uda`) | fixed | `lang/cls_build`; `_base/ucf` compiles. Generic classes with `$build` and a bare `$ret;` in one are refused. `uda` and `re` stop at missing library modules |
 | Container ownership rules in the cryptographic libraries | fixed | 10 second names in `_base/crypto` found and corrected, the BLAKE3 round function trapped in the dev profile; `tests/vulnerability/crypto/base_list_ownership.vtra` |
-| Writing through a shared reference (E0596) | fixed for program sources | `lang/err_shared_*`; not followed through reference fields or user methods; the libraries declare output parameters `&T` and are not held to it |
+| Writing through a shared reference (E0596) | fixed for program sources | `lang/err_shared_*`; fields, elements, changing methods and `&[T]` slices are followed (rows below); the libraries declare output parameters `&T` and are not held to it |
 | `$impl: Trait for` a scalar type, methods on scalar values, inference through `&K` and `&[T]`, trait functions called by name in generic code | fixed | `lang/trait_scalar`; `concept_traits` compiles. No built in `Hash`: containers calling `key.hash()` need a library trait with impls |
 | Certificate name and product constraints down a chain (VF-11) | fixed | `vc_check.py` (68 checks) |
 | `authentication/challenge_response.vtra` constant time refusals | pending (library) | a secret password reaches PBKDF2, HMAC and SHA-256, which are not `$const_time`, and a printable check branches on it |
@@ -63,6 +63,12 @@
 | Frames larger than the guard page of a thread or routine stack (VF-27) | fixed in `compl` | pages are read in order; `lang/frame_probe`, `lang/frame_guard` |
 | Writes through shared references held in fields; methods that change their receiver (VF-29) | fixed for program sources | `lang/err_shared_through_field`, `err_shared_method`; calls through results, trait objects and function values are not followed |
 | Two callers of `boot_boot` | fixed | claim word, busy status; `tests/vdk/kernels/priority/boot_busy` |
+| Methods added by `$impl` to a type of another module, also `$impl: Trait for str` | fixed | `lang/foreign_impl_use`, `lang/trait_str`; a second method of one name added by another module is refused (`lang/err_foreign_impl_twice`) |
+| Writing through a `&[T]` slice, text or a shared reference passed as `&mut [T]` | fixed for program sources | `lang/err_shared_slice*`, `lang/mutable_slices`; a `&[T]` struct field loses the distinction; function values and trait objects do not carry it |
+| `&x` where `&mut T` is taken | accepted in the toolchain tree only | so that library output parameters can move to `&mut` one signature at a time; program sources still refuse it |
+| `secure_zero` | stores 8 byte words, then bytes | not the `rep stosb` of the documented decision (needs a new operation); `lang/secure_wipe` |
+| Closures in lists: a closure without captures lives in static data; one with captures that would leave its frame through `push`/`insert` | fixed (was a crash) | `lang/closure_list`, `lang/err_closure_list_escape`; a list of capturing closures cannot yet be built across functions |
+| A named function where an `Fn(..)` type of the same signature is declared (E11202 `fn`) | fixed (compiler gap) | `lang/fn_as_closure`, `lang/err_fn_as_closure_sig`; `engines/network/crawl_frontier.vtra` and `_base/encoding/cache_policies.vtra` check clean |
 
 Library causes fixed: float members `to_bits()`, `is_nan()`, `is_infinite()`, `is_finite()`, `abs()`; text and byte slices convert both ways (one type in the level one B rules); `$await call()?` waits before it tries; `&function`; `$slice(pointer, count)`; `$buf[T:n]` types; `$fence(...)`; the wrapping operators `+% -% *%` and their compound forms; arguments of the numbered system call builtins take any integer.
 

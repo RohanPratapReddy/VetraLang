@@ -2446,5 +2446,7 @@ $impl: $tensor[T] {
 # the wipe behind secure_zero(p, n): the count is public, every byte is stored
 $fn: ct_wipe_bytes(ptr p, uint64 n) -> void {
     $var: uint64 i <- 0;
+    # whole words where eight bytes remain, then the rest byte by byte; which stores run depends on the count alone
+    $while (n - i >= 8) { store_i64(p + i, 0); i <- i + 8; }
     $while (i < n) { store_u8(p + i, 0); i <- i + 1; }
 }
