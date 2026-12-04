@@ -55,7 +55,7 @@ The tests of these tools are Vetra code (`tests/vdk/tools/{support,source,var,vd
 - Page five: the strict sandbox, `$vetrac_version`, `$linker` and `$assembler` of a toolchain, `$mk_verify`, `$mk_var_lazy`, pools, depfiles, restat, remote cache, watch, touch, `compile_commands`, timings, Phase-0 controls other than those listed. All are refused.
 - Page six: `--breaking` for record form dependencies and workspaces, audit, login, owner, network registries, features, workspaces; `add` takes registry dependencies only (a path dependency is written by hand).
 - Page eight: benchmarks, fuzzing, coverage, other test attributes, fixtures, parallel runs, machine readable reports.
-- Page nine: HTML documentation and `vetra doc --test` (doctests run under `vtest --doc` only, with its exit statuses); lints that need types; fixes of other rules; `fixits` in JSON diagnostics. `vetra lint --fix` is still not forwarded by the command line.
+- Page nine: HTML documentation; lints that need types; fixes of other rules; `fixits` in JSON diagnostics. `vlint` does not report a legacy statement that directly follows a docstring (seen by the command line item, which now forwards `lint --fix`, `test --doc` and `doc --test`).
 - Page two: the single `vetra` front that dispatches to these tools (command line item).
 - `vetrap`: nothing; it needs the held profiler and disassembler.
 

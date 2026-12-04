@@ -50,6 +50,27 @@ $fn: append(to: &mut $list[str], from: &$list[str]) -> void {
         i <- i + 1;
     }
 }
+# the sources fmt, lint and doc take when none is named: the default folders of the package here, and at a workspace root also those of
+# the default members
+$fn: default_sources(c: &mut Ctx, with_tests: bool, inputs: &mut $list[str]) -> int64 {
+    default_folders(c, with_tests, inputs);
+    $var: $list[str] none <- [];
+    $var: $list[str] found <- [];
+    $var: bool is <- false;
+    $var: int64 status <- member_sources(c, &none, false, with_tests, &mut is, &mut found);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $var: uint64 i <- 0;
+    $while (i < found.len()) {
+        # a root that is itself a member is listed once
+        $if (!listed(inputs, found[i])) {
+            inputs.push(found[i]);
+        }
+        i <- i + 1;
+    }
+    $ret ST_OK;
+}
 
 $fn: fmt_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $var: $list[str] pass <- [];
@@ -159,7 +180,10 @@ $fn: fmt_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         k <- k + 1;
     }
     $if (inputs.len() == 0) {
-        default_folders(c, true, &mut inputs);
+        status <- default_sources(c, true, &mut inputs);
+        $if (status != ST_OK) {
+            $ret status;
+        }
     }
     $if (inputs.len() == 0) {
         $ret no_sources(c, "fmt");
@@ -194,6 +218,8 @@ $fn: lint_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $var: $list[str] pass <- [];
     $var: $list[str] inputs <- [];
     $var: bool info <- false;
+    $var: bool fix <- false;
+    $var: bool dirty <- false;
     $var: uint64 i <- 0;
     $while (i < args.len()) {
         $var: str a <- args[i];
@@ -225,7 +251,13 @@ $fn: lint_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         } $elif (a == "--list-rules") {
             pass.push(a);
             info <- true;
-        } $elif (a == "--fix" || a == "--allow-dirty" || a == "--cap-lints" || a.starts_with("--cap-lints=")) {
+        } $elif (a == "--fix") {
+            fix <- true;
+            pass.push(a);
+        } $elif (a == "--allow-dirty") {
+            dirty <- true;
+            pass.push(a);
+        } $elif (a == "--cap-lints" || a.starts_with("--cap-lints=")) {
             $ret unbuilt_flag(c, a);
         } $else {
             got <- global_flag(c, args, &mut i);
@@ -262,6 +294,12 @@ $fn: lint_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         }
         k <- k + 1;
     }
+    $if (dirty && !fix) {
+        $ret bad_flag(c, "--allow-dirty belongs to --fix");
+    }
+    $if (fix && info) {
+        $ret bad_flag(c, "--fix goes with sources, not with --list-rules or --explain");
+    }
     append(&mut full, &pass);
     $if (c.json == 1) {
         full.push("--message-format=json");
@@ -275,7 +313,10 @@ $fn: lint_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         $ret run_tool(c, "vlint", &full, false);
     }
     $if (inputs.len() == 0) {
-        default_folders(c, true, &mut inputs);
+        status <- default_sources(c, true, &mut inputs);
+        $if (status != ST_OK) {
+            $ret status;
+        }
     }
     $if (inputs.len() == 0) {
         c.passthrough <- 0;
@@ -283,6 +324,10 @@ $fn: lint_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     }
     k <- 0;
     $while (k < inputs.len()) {
+        $if (fix && h_stat(inputs[k]).kind == H_OTHER) {
+            c.passthrough <- 0;
+            $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", inputs[k] + ": a link is never written through");
+        }
         full.push(as_path(inputs[k]));
         k <- k + 1;
     }
@@ -293,6 +338,7 @@ $fn: doc_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $var: str format <- "";
     $var: str output <- "";
     $var: bool private <- false;
+    $var: bool testing <- false;
     $var: $list[str] inputs <- [];
     $var: uint64 i <- 0;
     $while (i < args.len()) {
@@ -312,7 +358,9 @@ $fn: doc_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         } $elif (a == "--no-deps") {
             # dependencies are never documented
             private <- private;
-        } $elif (a == "--open" || a == "--test" || a == "--theme" || a.starts_with("--theme=")) {
+        } $elif (a == "--test") {
+            testing <- true;
+        } $elif (a == "--open" || a == "--theme" || a.starts_with("--theme=")) {
             $ret unbuilt_flag(c, a);
         } $else {
             got <- global_flag(c, args, &mut i);
@@ -333,6 +381,35 @@ $fn: doc_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $if (status != ST_OK) {
         $ret status;
     }
+    $if (testing) {
+        # doctests compile and run code, so they stand under the rules of vetra test
+        $if (c.seal.length > 0) {
+            $ret sealing_refused(c, "vetra doc --test", "a protection scope is on and sources cannot be verified yet");
+        }
+        $if (format.length > 0 || output.length > 0 || private) {
+            $ret bad_flag(c, "--test runs the doctests and writes no documentation: no --format, --output or --document-private-items");
+        }
+        $if (inputs.len() == 0) {
+            status <- default_sources(c, false, &mut inputs);
+            $if (status != ST_OK) {
+                $ret status;
+            }
+        }
+        $if (inputs.len() == 0) {
+            $ret no_sources(c, "doc");
+        }
+        $var: $list[str] words <- ["--doc"];
+        status <- test_profile_words(c, &mut words);
+        $if (status != ST_OK) {
+            $ret status;
+        }
+        status <- run_tests(c, &words, &inputs, "");
+        # a failed doctest has its own exit status here
+        $if (status == 4) {
+            $ret 11;
+        }
+        $ret status;
+    }
     $if (c.seal.length > 0) {
         warn(c, "W_CLI_SEAL_IGNORED", "vetra doc has no seal behaviour");
     }
@@ -344,7 +421,10 @@ $fn: doc_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     }
     $var: bool packaged <- inputs.len() == 0;
     $if (packaged) {
-        default_folders(c, false, &mut inputs);
+        status <- default_sources(c, false, &mut inputs);
+        $if (status != ST_OK) {
+            $ret status;
+        }
     }
     $if (inputs.len() == 0) {
         $ret no_sources(c, "doc");
@@ -407,8 +487,8 @@ $fn: test_profile_words(c: &mut Ctx, out: &mut $list[str]) -> int64 {
 }
 
 # the sources vetra test takes at a workspace root when none is named: src and tests of the members that named lists, of all with every,
-# else of the default members. Elsewhere nothing is added, and naming a member is refused.
-$fn: member_sources(c: &mut Ctx, named: &$list[str], every: bool, is: &mut bool, inputs: &mut $list[str]) -> int64 {
+# else of the default members. Elsewhere nothing is added, and naming a member is refused. Without with_tests only src is taken.
+$fn: member_sources(c: &mut Ctx, named: &$list[str], every: bool, with_tests: bool, is: &mut bool, inputs: &mut $list[str]) -> int64 {
     $var: Workspace w <- mn_workspace_new();
     $if (c.root.length > 0) {
         $var: str fault <- mn_workspace(c.root, is, &mut w);
@@ -459,7 +539,7 @@ $fn: member_sources(c: &mut Ctx, named: &$list[str], every: bool, is: &mut bool,
         $if (real_folders(c.root, member + "src")) {
             inputs.push(below_root(c, member + "src"));
         }
-        $if (real_folders(c.root, member + "tests")) {
+        $if (with_tests && real_folders(c.root, member + "tests")) {
             inputs.push(below_root(c, member + "tests"));
         }
     }
@@ -515,7 +595,9 @@ $fn: test_command(c: &mut Ctx, args: &$list[str]) -> int64 {
             every <- true;
         } $elif (a == "--no-fail-fast") {
             i <- i;
-        } $elif (a == "--ignored" || a == "--shuffle" || a == "--coverage" || a == "--sarif" || a == "--doc" || a == "--sched-fuzz" || a == "--deadlock-check" || a == "--vmem-ecc-inject" || a == "--ckpt-roundtrip" || a == "--junit" || a.starts_with("--junit=") || a == "--seed" || a.starts_with("--seed=")) {
+        } $elif (a == "--doc") {
+            pass.push(a);
+        } $elif (a == "--ignored" || a == "--shuffle" || a == "--coverage" || a == "--sarif" || a == "--sched-fuzz" || a == "--deadlock-check" || a == "--vmem-ecc-inject" || a == "--ckpt-roundtrip" || a == "--junit" || a.starts_with("--junit=") || a == "--seed" || a.starts_with("--seed=")) {
             $ret unbuilt_flag(c, a);
         } $else {
             got <- global_flag(c, args, &mut i);
@@ -572,7 +654,7 @@ $fn: test_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     }
     $var: bool workspace <- false;
     $if (inputs.len() == 0) {
-        status <- member_sources(c, &members, every, &mut workspace, &mut inputs);
+        status <- member_sources(c, &members, every, true, &mut workspace, &mut inputs);
         $if (status != ST_OK) {
             $ret status;
         }
@@ -588,14 +670,19 @@ $fn: test_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         }
         $ret no_sources(c, "test");
     }
+    $ret run_tests(c, &pass, &inputs, filter);
+}
+
+# vtest with the compiler of this installation, its scratch folder below the target folder
+$fn: run_tests(c: &mut Ctx, pass: &$list[str], inputs: &$list[str], filter: str) -> int64 {
     $var: str base <- target_folder(c, "");
     $var: str scratch <- absolute_path(below_root(c, h_join(base, "test")));
     $var: $list[str] full <- ["--compiler=" + tool_path(c, "compl"), "--scratch=" + scratch];
     $if (!tool_present(c, "compl")) {
         $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", "the compiler (compl) is not part of this installation");
     }
-    append(&mut full, &pass);
-    k <- 0;
+    append(&mut full, pass);
+    $var: uint64 k <- 0;
     $while (k < inputs.len()) {
         full.push(as_path(inputs[k]));
         k <- k + 1;

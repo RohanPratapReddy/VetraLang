@@ -29,6 +29,7 @@ $struct: Unit {
     uint64 deterministic;
     uint64 all;
     str member;
+    $list[str] excluded;
 }
 
 $fn: compiler_pass_flag(a: str) -> bool {
@@ -146,6 +147,16 @@ $fn: parse_unit(c: &mut Ctx, args: &$list[str], mode: uint64, u: &mut Unit) -> i
             u.member <- v;
             $continue;
         }
+        $if (mode == CM_BUILD || mode == CM_CHECK) {
+            got <- take_value(args, &mut i, "--exclude", &mut v);
+            $if (got != 0) {
+                $if (got == 2 || v.length == 0) {
+                    $ret bad_flag(c, "--exclude needs a member name");
+                }
+                u.excluded.push(v);
+                $continue;
+            }
+        }
         got <- take_value(args, &mut i, "--emit", &mut v);
         $if (got != 0) {
             $if (got == 2 || v.length == 0) {
@@ -195,7 +206,7 @@ $fn: parse_unit(c: &mut Ctx, args: &$list[str], mode: uint64, u: &mut Unit) -> i
             $ret sealing_refused(c, "vetra compile", "sealed output was requested and no supported key store can sign it");
         } $elif (a.starts_with("--vc-") || a.starts_with("--dcv-") || a == "--crypto" || a == "--verify-core" || a == "--tree-check") {
             $ret bad_flag(c, a + ": not a compile option");
-        } $elif (unbuilt_compile_flag(a) || (mode == CM_CHECK && (a == "--exclude" || a == "--strict-phase0" || a == "--strict-stmac" || a == "--emit-diagnostics" || a.starts_with("--emit-diagnostics=") || a.starts_with("--exclude=") || a == "--allow-dirty"))) {
+        } $elif (unbuilt_compile_flag(a) || (mode == CM_CHECK && (a == "--strict-phase0" || a == "--strict-stmac" || a == "--emit-diagnostics" || a.starts_with("--emit-diagnostics=") || a == "--allow-dirty"))) {
             $ret unbuilt_flag(c, a);
         } $else {
             got <- global_flag(c, args, &mut i);
@@ -298,18 +309,20 @@ $fn: name_valid(name: str) -> bool {
     }
     $ret !name.ends_with("__");
 }
-# build and check of a workspace: the chosen members, or the one --package names, in the order of the manifest; the first failure ends it.
-# Every member writes into the one target folder of the root.
-$fn: build_workspace(c: &mut Ctx, u: &mut Unit, mode: uint64, common: &mut $list[str], w: &Workspace) -> int64 {
-    $if (!(mode == CM_BUILD || mode == CM_CHECK)) {
-        $ret bad_flag(c, "in a workspace only vetra build and vetra check take no input");
+# the members build and check take: the one --package names, all with --all, else the default members; --exclude leaves some out
+$fn: chosen_members(c: &mut Ctx, u: &Unit, w: &Workspace, chosen: &mut $list[uint64]) -> int64 {
+    $if (u.member.length > 0 && (u.all == 1 || u.excluded.len() > 0)) {
+        $ret bad_flag(c, "--package names one member: it goes without --all and --exclude");
     }
-    $if (u.output.length > 0 || u.emit.length > 0 || u.vbf.length > 0 || u.from.length > 0) {
-        $ret bad_flag(c, "-o, --emit and --emit-vbf are not built for a workspace");
+    $var: uint64 k <- 0;
+    $while (k < u.excluded.len()) {
+        $if (!mn_holds(&w.names, u.excluded[k])) {
+            $ret fail(c, "ERR_CLI_WORKSPACE_MEMBER_MISSING", "no member of the workspace is named " + u.excluded[k]);
+        }
+        k <- k + 1;
     }
-    $var: $list[uint64] chosen <- [];
-    $var: uint64 i <- 0;
     $if (u.member.length > 0) {
+        $var: uint64 i <- 0;
         $while (i < w.names.len()) {
             $if (w.names[i] == u.member) {
                 chosen.push(i);
@@ -319,12 +332,46 @@ $fn: build_workspace(c: &mut Ctx, u: &mut Unit, mode: uint64, common: &mut $list
         $if (chosen.len() == 0) {
             $ret fail(c, "ERR_CLI_WORKSPACE_MEMBER_MISSING", "no member of the workspace is named " + u.member);
         }
-    } $else {
-        $while (i < w.chosen.len()) {
-            chosen.push(w.chosen[i]);
-            i <- i + 1;
-        }
+        $ret ST_OK;
     }
+    $var: $list[uint64] from <- [];
+    $var: uint64 i <- 0;
+    $while (u.all == 1 && i < w.names.len()) {
+        from.push(i);
+        i <- i + 1;
+    }
+    $while (u.all == 0 && i < w.chosen.len()) {
+        from.push(w.chosen[i]);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < from.len()) {
+        $if (!mn_holds(&u.excluded, w.names[from[i]])) {
+            chosen.push(from[i]);
+        }
+        i <- i + 1;
+    }
+    $if (chosen.len() == 0) {
+        $ret bad_flag(c, "--exclude leaves no member");
+    }
+    $ret ST_OK;
+}
+
+# build and check of a workspace: the chosen members in the order of the manifest; the first failure ends it.
+# Every member writes into the one target folder of the root.
+$fn: build_workspace(c: &mut Ctx, u: &mut Unit, mode: uint64, common: &mut $list[str], w: &Workspace) -> int64 {
+    $if (!(mode == CM_BUILD || mode == CM_CHECK)) {
+        $ret bad_flag(c, "in a workspace only vetra build and vetra check take no input");
+    }
+    $if (u.output.length > 0 || u.emit.length > 0 || u.vbf.length > 0 || u.from.length > 0) {
+        $ret bad_flag(c, "-o, --emit and --emit-vbf are not built for a workspace");
+    }
+    $var: $list[uint64] chosen <- [];
+    $var: int64 selected <- chosen_members(c, u, w, &mut chosen);
+    $if (selected != ST_OK) {
+        $ret selected;
+    }
+    $var: uint64 i <- 0;
     $var: bool checking <- mode == CM_CHECK || u.check == 1;
     $var: str folder <- "";
     $if (checking) {
@@ -591,6 +638,9 @@ $fn: build_unit(c: &mut Ctx, u: &mut Unit, mode: uint64) -> int64 {
     $if (u.member.length > 0) {
         $ret bad_flag(c, "--package selects a member of a workspace, built from its root without an input");
     }
+    $if (u.excluded.len() > 0) {
+        $ret bad_flag(c, "--exclude leaves members of a workspace out, at its root without an input");
+    }
     $if (!packaged) {
         input <- u.inputs[0];
         name <- stem(input);
@@ -717,7 +767,8 @@ $fn: build_unit(c: &mut Ctx, u: &mut Unit, mode: uint64) -> int64 {
 $fn: unit_new() -> Unit {
     $var: $list[str] inputs <- [];
     $var: $list[str] pass <- [];
-    $ret Unit { inputs: inputs, pass: pass, output: "", emit: "", vbf: "", from: "", level: "", check: 0, library: 0, deterministic: 0, all: 0, member: "" };
+    $var: $list[str] excluded <- [];
+    $ret Unit { inputs: inputs, pass: pass, output: "", emit: "", vbf: "", from: "", level: "", check: 0, library: 0, deterministic: 0, all: 0, member: "", excluded: excluded };
 }
 
 # the words that VETRAC_FLAGS may add: none of them removes a check, reads another source, replaces the prelude, widens trust or changes
