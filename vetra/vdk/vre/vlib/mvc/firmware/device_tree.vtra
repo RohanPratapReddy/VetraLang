@@ -1,0 +1,222 @@
+$lang: 6;
+# mvc toolkit, firmware: a flattened device tree (version 17, scripts/dtc/libfdt/fdt.h of the kernel headers) read from bytes that are not
+# trusted. tree_open walks the whole structure before it answers good, so that a tree that is wrong anywhere gives nothing; afterwards
+# nodes are found by path, properties by name, and cells and string lists are read from their values. Nothing is copied or changed.
+# Plain logic for every profile.
+$import: ../core/span;
+
+$const: int64 TREE_GOOD <- 0;
+$const: int64 TREE_SHORT <- 1;
+$const: int64 TREE_BAD <- 2;
+$const: int64 TREE_UNSUPPORTED <- 3;
+$const: int64 TREE_TOO_DEEP <- 4;
+
+$const: uint64 TREE_MAGIC <- 0xD00DFEED;
+$const: uint64 TREE_HEADER <- 40;
+$const: uint64 TREE_DEEPEST <- 64;
+$const: uint64 TREE_NODE_BEGINS <- 1;
+$const: uint64 TREE_NODE_ENDS <- 2;
+$const: uint64 TREE_PROPERTY <- 3;
+$const: uint64 TREE_NOTHING <- 4;
+$const: uint64 TREE_ENDS <- 9;
+
+$struct: DeviceTree {
+    uint64 total;
+    uint64 structure;
+    uint64 structure_size;
+    uint64 strings;
+    uint64 strings_size;
+    uint64 reservations;
+    uint64 version;
+    uint64 boot_processor;
+}
+# name and value are offsets in the span; name_length leaves out the closing zero
+$struct: TreeToken { uint64 kind; uint64 name; uint64 name_length; uint64 value; uint64 length; }
+
+# the length of the text at from that ends with a zero before limit, or -1
+$fn: tree_text_length(&mut Span s, uint64 from, uint64 limit) -> int64 {
+    $var: uint64 n <- 0;
+    $while (from + n < limit) {
+        $if (span_u8(&mut *s, from + n) == 0) { $ret n as int64; }
+        n += 1;
+    }
+    $ret -1;
+}
+# the token at cursor, an offset in the structure block, which moves past it; empty tokens are stepped over. False for a token that is
+# unknown, cut short or names a text that does not end in its block
+$fn: tree_token(&mut Span s, &DeviceTree t, &mut uint64 cursor, &mut TreeToken k) -> bool {
+    $var: uint64 at <- *cursor;
+    $var: uint64 end <- t.structure + t.structure_size;
+    $loop {
+        $if ((at & 3) != 0 || at > t.structure_size || t.structure_size - at < 4) { $ret false; }
+        $if (span_be32(&mut *s, t.structure + at) as uint64 != TREE_NOTHING) { $break; }
+        at += 4;
+    }
+    $var: uint64 here <- t.structure + at;
+    k.kind <- span_be32(&mut *s, here) as uint64;
+    k.name <- 0;
+    k.name_length <- 0;
+    k.value <- 0;
+    k.length <- 0;
+    at += 4;
+    $if (k.kind == TREE_NODE_BEGINS) {
+        k.name <- t.structure + at;
+        $var: int64 n <- tree_text_length(&mut *s, k.name, end);
+        $if (n < 0) { $ret false; }
+        k.name_length <- n as uint64;
+        at += (n as uint64 + 4) & ~(3 as uint64);
+    } $else $if (k.kind == TREE_PROPERTY) {
+        $if (t.structure_size - at < 8) { $ret false; }
+        k.length <- span_be32(&mut *s, t.structure + at) as uint64;
+        $var: uint64 offset <- span_be32(&mut *s, t.structure + at + 4) as uint64;
+        at += 8;
+        $if (k.length > t.structure_size - at || offset >= t.strings_size) { $ret false; }
+        k.value <- t.structure + at;
+        at += (k.length + 3) & ~(3 as uint64);
+        k.name <- t.strings + offset;
+        $var: int64 n <- tree_text_length(&mut *s, k.name, t.strings + t.strings_size);
+        $if (n <= 0) { $ret false; }
+        k.name_length <- n as uint64;
+    } $else $if (k.kind != TREE_NODE_ENDS && k.kind != TREE_ENDS) {
+        $ret false;
+    }
+    $if (at > t.structure_size || !span_good(&*s)) { $ret false; }
+    *cursor <- at;
+    $ret true;
+}
+$fn: tree_block(uint64 total, uint64 offset, uint64 size) -> bool { $ret offset >= TREE_HEADER && offset <= total && size <= total - offset; }
+$fn: tree_open(&mut Span s, &mut DeviceTree t) -> int64 {
+    $if (span_length(&*s) < TREE_HEADER) { $ret TREE_SHORT; }
+    $if (span_be32(&mut *s, 0) as uint64 != TREE_MAGIC) { $ret TREE_BAD; }
+    t.total <- span_be32(&mut *s, 4) as uint64;
+    t.structure <- span_be32(&mut *s, 8) as uint64;
+    t.strings <- span_be32(&mut *s, 12) as uint64;
+    t.reservations <- span_be32(&mut *s, 16) as uint64;
+    t.version <- span_be32(&mut *s, 20) as uint64;
+    t.boot_processor <- span_be32(&mut *s, 28) as uint64;
+    t.strings_size <- span_be32(&mut *s, 32) as uint64;
+    t.structure_size <- span_be32(&mut *s, 36) as uint64;
+    $if (t.version < 17 || span_be32(&mut *s, 24) as uint64 > 17) { $ret TREE_UNSUPPORTED; }
+    $if (t.total < TREE_HEADER) { $ret TREE_BAD; }
+    $if (t.total > span_length(&*s)) { $ret TREE_SHORT; }
+    $if (!tree_block(t.total, t.structure, t.structure_size) || !tree_block(t.total, t.strings, t.strings_size) || !tree_block(t.total, t.reservations, 16)) { $ret TREE_BAD; }
+    $if ((t.structure & 3) != 0 || (t.structure_size & 3) != 0 || (t.reservations & 7) != 0) { $ret TREE_BAD; }
+    $var: uint64 cursor <- 0;
+    $var: uint64 depth <- 0;
+    # whether a property may still come in the node that is open: not after its first child
+    $var: bool properties <- false;
+    $var: bool rooted <- false;
+    $loop {
+        $var: TreeToken k;
+        $if (!tree_token(&mut *s, &*t, &mut cursor, &mut k)) { $ret TREE_BAD; }
+        $if (k.kind == TREE_NODE_BEGINS) {
+            $if (depth == 0) {
+                $if (rooted || k.name_length != 0) { $ret TREE_BAD; }
+                rooted <- true;
+            } $else $if (k.name_length == 0) {
+                $ret TREE_BAD;
+            }
+            $if (depth >= TREE_DEEPEST) { $ret TREE_TOO_DEEP; }
+            depth += 1;
+            properties <- true;
+        } $else $if (k.kind == TREE_NODE_ENDS) {
+            $if (depth == 0) { $ret TREE_BAD; }
+            depth -= 1;
+            properties <- false;
+        } $else $if (k.kind == TREE_PROPERTY) {
+            $if (depth == 0 || !properties) { $ret TREE_BAD; }
+        } $else {
+            $if (depth != 0 || !rooted || cursor != t.structure_size) { $ret TREE_BAD; }
+            $ret TREE_GOOD;
+        }
+    }
+}
+# whether the name of a node answers the length bytes of wanted: exactly, or, when wanted names no unit address, before the node's "@"
+$fn: tree_name_answers(&mut Span s, &TreeToken k, ptr wanted, uint64 length) -> bool {
+    $if (k.name_length < length || !span_equal(&mut *s, k.name, wanted, length)) { $ret false; }
+    $if (k.name_length == length) { $ret true; }
+    $var: uint64 i <- 0;
+    $while (i < length) {
+        $if (load_u8(wanted + i as int64) == 64) { $ret false; }
+        i += 1;
+    }
+    $ret span_u8(&mut *s, k.name + length) == 64;
+}
+# moves the cursor, which stands right after the token that began a node, past the end of that node
+$fn: tree_skip(&mut Span s, &DeviceTree t, &mut uint64 cursor) -> bool {
+    $var: uint64 depth <- 1;
+    $while (depth > 0) {
+        $var: TreeToken k;
+        $if (!tree_token(&mut *s, t, &mut *cursor, &mut k) || k.kind == TREE_ENDS) { $ret false; }
+        $if (k.kind == TREE_NODE_BEGINS) { depth += 1; }
+        $if (k.kind == TREE_NODE_ENDS) { depth -= 1; }
+    }
+    $ret true;
+}
+# moves the cursor from right inside a node to right inside its first child that answers the name
+$fn: tree_child(&mut Span s, &DeviceTree t, &mut uint64 cursor, ptr wanted, uint64 length) -> bool {
+    $var: uint64 at <- *cursor;
+    $loop {
+        $var: TreeToken k;
+        $if (!tree_token(&mut *s, t, &mut at, &mut k) || k.kind == TREE_NODE_ENDS || k.kind == TREE_ENDS) { $ret false; }
+        $if (k.kind == TREE_NODE_BEGINS) {
+            $if (tree_name_answers(&mut *s, &k, wanted, length)) { *cursor <- at; $ret true; }
+            $if (!tree_skip(&mut *s, t, &mut at)) { $ret false; }
+        }
+    }
+}
+# the node at a path such as "/soc/serial@1000", a zero terminated text: node becomes the cursor right inside it
+$fn: tree_find(&mut Span s, &DeviceTree t, ptr path, &mut uint64 node) -> bool {
+    $if (load_u8(path) != 47) { $ret false; }
+    $var: uint64 cursor <- 0;
+    $var: TreeToken k;
+    $if (!tree_token(&mut *s, t, &mut cursor, &mut k) || k.kind != TREE_NODE_BEGINS) { $ret false; }
+    $var: int64 at <- 1;
+    $while (load_u8(path + at) != 0) {
+        $var: int64 n <- 0;
+        $while (load_u8(path + at + n) != 0 && load_u8(path + at + n) != 47) { n += 1; }
+        $if (n == 0 || !tree_child(&mut *s, t, &mut cursor, path + at, n as uint64)) { $ret false; }
+        at += n;
+        $if (load_u8(path + at) == 47) { at += 1; }
+    }
+    *node <- cursor;
+    $ret true;
+}
+# the value of a property of the node whose inside begins at the cursor node
+$fn: tree_property(&mut Span s, &DeviceTree t, uint64 node, ptr name, &mut TreeToken k) -> bool {
+    $var: uint64 length <- 0;
+    $while (load_u8(name + length as int64) != 0) { length += 1; }
+    $var: uint64 cursor <- node;
+    $loop {
+        $if (!tree_token(&mut *s, t, &mut cursor, &mut *k) || k.kind != TREE_PROPERTY) { $ret false; }
+        $if (k.name_length == length && span_equal(&mut *s, k.name, name, length)) { $ret true; }
+    }
+}
+# one number of one or two cells at cell number index of a value; false outside it
+$fn: tree_cells(&mut Span s, &TreeToken k, uint64 index, uint64 cells, &mut uint64 value) -> bool {
+    $if (cells < 1 || cells > 2 || index > k.length // 4 || cells > k.length // 4 - index) { $ret false; }
+    $if (cells == 1) { *value <- span_be32(&mut *s, k.value + index * 4) as uint64; }
+    $else { *value <- span_be64(&mut *s, k.value + index * 4); }
+    $ret span_good(&*s);
+}
+# whether a value that is a list of zero terminated texts, such as "compatible", holds wanted
+$fn: tree_lists(&mut Span s, &TreeToken k, ptr wanted) -> bool {
+    $var: uint64 at <- 0;
+    $while (at < k.length) {
+        $var: int64 n <- tree_text_length(&mut *s, k.value + at, k.value + k.length);
+        $if (n < 0) { $ret false; }
+        $var: uint64 i <- 0;
+        $while (i < n as uint64 && load_u8(wanted + i as int64) == span_u8(&mut *s, k.value + at + i)) { i += 1; }
+        $if (i == n as uint64 && load_u8(wanted + i as int64) == 0) { $ret true; }
+        at += n as uint64 + 1;
+    }
+    $ret false;
+}
+# reserved memory number i: 1 with it, 0 at the closing pair of zeros, -1 when the list runs out of the tree before that
+$fn: tree_reservation(&mut Span s, &DeviceTree t, uint64 i, &mut uint64 address, &mut uint64 size) -> int64 {
+    $if (i > (t.total - t.reservations) // 16 || (t.total - t.reservations) // 16 - i == 0) { $ret -1; }
+    *address <- span_be64(&mut *s, t.reservations + i * 16);
+    *size <- span_be64(&mut *s, t.reservations + i * 16 + 8);
+    $if (*address == 0 && *size == 0) { $ret 0; }
+    $ret 1;
+}

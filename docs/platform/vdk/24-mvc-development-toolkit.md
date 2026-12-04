@@ -62,7 +62,7 @@ every effect on hardware is **unproven**, including where the logic is tested. "
 | Item | Sub part | State | Where | Missing |
 | :--- | :--- | :--- | :--- | :--- |
 | Bootloader | hash and signature checks, executable and archive readers, hand over record and command line, filling from UEFI answers, UEFI layouts | tested against made up input; UEFI layouts unproven | `verify/`, `formats/`, `handover/`, `firmware/uefi_tables` | disk and partition layouts; ARM64 and RISC-V firmware interfaces |
-| Bootloader | firmware tables (ACPI, device tree, SMBIOS) | planned | `firmware/` | all |
+| Bootloader | firmware tables: ACPI root pointer, table headers, root tables, interrupt controller and PCI configuration tables; flattened device tree | tested against tables built by the test, and damaged ones | `firmware/acpi_tables`, `device_tree` | other ACPI tables (fixed, timers, ARM64 and RISC-V entries), SMBIOS |
 | Kernels | descriptor tables, fault names, protection bits, page tables | tested encodings, unproven | `arch/x86_64/` | vector and entry helpers, per processor data |
 | PIDs | numbers: choosing a free one, numbers held by groups | tested | `kernel/processes` | sessions, thread numbers |
 | Processes | rules of parents and children, statuses, what a wait and a signal select, groups, orphans | tested | `kernel/processes` | helpers for address spaces, files and registers behind fork and exec; stops; sessions; permission to signal |
@@ -134,7 +134,7 @@ builds the facades for their profiles and targets.
 | `drivers/` | driver matching, 16550 serial registers, PCI configuration space | built (`drivers_serial_and_pci`) |
 | `mvc` user library `clock`, `directory` | clocks, sleeping, reading directories, renaming, saving | built (`tests/vdk/tools/mvc/run/library_clock_and_directories`) |
 | `drivers/` (rest) | interrupt controllers, timers, keyboard, frame buffer, block devices | planned |
-| `firmware/` | UEFI layouts built (x86_64); ACPI tables, flattened device tree, SMBIOS planned | built (`handover_record`) in part |
+| `firmware/` | UEFI layouts (x86_64); ACPI tables and flattened device tree (every target); SMBIOS planned | built (`handover_record`, `firmware_tables`) |
 | `verify/`, `formats/`, `handover/` | digests, Ed25519 and detached signature checks; executable and archive readers; hand over record, command line, filling from UEFI answers | built (`signature_vectors`, `sealed_file`, `executable_file`, `archive_reader`, `handover_record`) |
 | `mvc` user library `signal` | handlers with the way back from them, masks, sending to one process, waiting for a request to terminate | built, x86_64 Linux (`tests/vdk/tools/mvc/run/library_signals`, real signals to the test's own processes) |
 | `mvc` user library, still missing | sockets, message queues, file metadata, signal information records | planned |
@@ -144,11 +144,10 @@ builds the facades for their profiles and targets.
 Done: `core/`, `memory/`, `hardware/` bus and transfer lists; signals on both sides; interrupt lines and deferred work; user memory and system
 call table; pipes and descriptor table; process and service rules; driver matching, serial, PCI; user clocks and directories; `filesystem/`;
 the boot helpers (`verify/`, `formats/`, `handover/`, UEFI layouts, x86_64 tables); areas of address spaces, translation invalidation, waiting, message and scheduling structures; local
-sockets and network headers (`communication/`, `network/`). All as helpers under the scope rule.
+sockets and network headers (`communication/`, `network/`); ACPI tables and the device tree. All as helpers under the scope rule.
 
 Found while building: an `$asm` block that names another target is left out of the build without a message, so a function made of one does nothing
 there. The toolkit puts `@cfg` on such functions. The `mvc` libraries `kernel/paging`, `core/ports` and others do not yet.
 
-1. `firmware/`: ACPI, then the device tree.
-2. `arch/x86_64/`, then register helpers for interrupt controllers, timers, keyboard, frame buffer and block devices.
-3. `arch/arm64/`, `arch/riscv64/`.
+1. `arch/x86_64/`, then register helpers for interrupt controllers, timers, keyboard, frame buffer and block devices.
+2. `arch/arm64/`, `arch/riscv64/`.

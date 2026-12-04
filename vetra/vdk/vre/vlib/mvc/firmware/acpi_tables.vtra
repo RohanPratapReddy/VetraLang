@@ -1,0 +1,186 @@
+$lang: 6;
+# mvc toolkit, firmware: the tables of ACPI read from bytes that are not trusted: the root pointer, the header every table begins with, the
+# two root tables, the interrupt controller table (MADT) and the table of configuration space regions of PCI (MCFG). Layouts and values as
+# in the kernel headers (acpi/actbl.h, actbl1.h, actbl2.h). The program finds the root pointer, maps each table and gives a span of it; a
+# span that is shorter than the table says is refused. No byte code of ACPI is run. Plain logic for every profile.
+$import: ../core/span;
+
+$const: int64 ACPI_GOOD <- 0;
+$const: int64 ACPI_SHORT <- 1;
+$const: int64 ACPI_BAD <- 2;
+$const: int64 ACPI_BAD_SUM <- 3;
+
+$const: uint64 ACPI_HEADER <- 36;
+$const: uint64 ACPI_POINTER_FIRST <- 20;
+$const: uint64 ACPI_POINTER_WHOLE <- 36;
+# signatures as the number their four bytes give, the first byte lowest
+$const: uint64 ACPI_ROOT32 <- 0x54445352;
+$const: uint64 ACPI_ROOT64 <- 0x54445358;
+$const: uint64 ACPI_INTERRUPTS <- 0x43495041;
+$const: uint64 ACPI_CONFIGURATION <- 0x4746434D;
+$const: uint64 ACPI_FIXED <- 0x50434146;
+
+# xsdt is 0 before revision 2
+$struct: AcpiPointer { uint64 revision; uint64 rsdt; uint64 xsdt; }
+
+$fn: acpi_pointer_read(&mut Span s, &mut AcpiPointer p) -> int64 {
+    $if (span_length(&*s) < ACPI_POINTER_FIRST) { $ret ACPI_SHORT; }
+    # "RSD PTR "
+    $if (span_le64(&mut *s, 0) != 0x2052545020445352) { $ret ACPI_BAD; }
+    $if (span_sum(&mut *s, 0, ACPI_POINTER_FIRST) != 0) { $ret ACPI_BAD_SUM; }
+    p.revision <- span_u8(&mut *s, 15) as uint64;
+    p.rsdt <- span_le32(&mut *s, 16) as uint64;
+    p.xsdt <- 0;
+    $if (p.revision < 2) { $ret ACPI_GOOD; }
+    $if (span_length(&*s) < ACPI_POINTER_WHOLE) { $ret ACPI_SHORT; }
+    $var: uint64 length <- span_le32(&mut *s, 20) as uint64;
+    $if (length < ACPI_POINTER_WHOLE) { $ret ACPI_BAD; }
+    $if (length > span_length(&*s)) { $ret ACPI_SHORT; }
+    $if (span_sum(&mut *s, 0, length) != 0) { $ret ACPI_BAD_SUM; }
+    p.xsdt <- span_le64(&mut *s, 24);
+    $ret ACPI_GOOD;
+}
+
+$struct: AcpiTable { uint64 signature; uint64 length; uint64 revision; }
+
+# the header of the table at the start of s, with the length inside s and the sum of the whole table checked. The other readers take a
+# header that this one answered good for, with the same span
+$fn: acpi_table_read(&mut Span s, &mut AcpiTable t) -> int64 {
+    $if (span_length(&*s) < ACPI_HEADER) { $ret ACPI_SHORT; }
+    $var: uint64 length <- span_le32(&mut *s, 4) as uint64;
+    $if (length < ACPI_HEADER) { $ret ACPI_BAD; }
+    $if (length > span_length(&*s)) { $ret ACPI_SHORT; }
+    $if (span_sum(&mut *s, 0, length) != 0) { $ret ACPI_BAD_SUM; }
+    t.signature <- span_le32(&mut *s, 0) as uint64;
+    t.length <- length;
+    t.revision <- span_u8(&mut *s, 8) as uint64;
+    $ret ACPI_GOOD;
+}
+
+# how many tables a root table names; -1 when it is no root table or its length leaves a piece over
+$fn: acpi_root_count(&AcpiTable t) -> int64 {
+    $var: uint64 width <- 0;
+    $if (t.signature == ACPI_ROOT32) { width <- 4; }
+    $if (t.signature == ACPI_ROOT64) { width <- 8; }
+    $if (width == 0 || t.length < ACPI_HEADER || (t.length - ACPI_HEADER) % width != 0) { $ret -1; }
+    $ret ((t.length - ACPI_HEADER) // width) as int64;
+}
+# the physical address of table number i
+$fn: acpi_root_entry(&mut Span s, &AcpiTable t, uint64 i, &mut uint64 address) -> bool {
+    $var: int64 count <- acpi_root_count(t);
+    $if (count < 0 || i >= count as uint64) { $ret false; }
+    $if (t.signature == ACPI_ROOT32) { *address <- span_le32(&mut *s, ACPI_HEADER + i * 4) as uint64; }
+    $else { *address <- span_le64(&mut *s, ACPI_HEADER + i * 8); }
+    $ret span_good(&*s);
+}
+
+# ---- interrupt controllers ----
+$const: uint64 ACPI_PROCESSOR <- 0;
+$const: uint64 ACPI_CONTROLLER <- 1;
+$const: uint64 ACPI_OVERRIDE <- 2;
+$const: uint64 ACPI_PROCESSOR_LINE <- 4;
+$const: uint64 ACPI_LOCAL_ADDRESS <- 5;
+$const: uint64 ACPI_PROCESSOR_WIDE <- 9;
+# flags of a processor entry
+$const: uint64 ACPI_PROCESSOR_ENABLED <- 1;
+$const: uint64 ACPI_PROCESSOR_CAN_COME <- 2;
+# flags of the table: the old controller pair is there too
+$const: uint64 ACPI_HAS_OLD_CONTROLLERS <- 1;
+
+# what the fields hold depends on type: processor is the number ACPI gives a processor, identifier that of its or the controller's
+# interrupt unit, line the line of the old bus or of the unit, interrupt the global interrupt number, address a physical address
+$struct: AcpiInterruptEntry {
+    uint64 type;
+    uint64 length;
+    uint64 processor;
+    uint64 identifier;
+    uint64 line;
+    uint64 interrupt;
+    uint64 flags;
+    uint64 address;
+}
+
+$fn: acpi_interrupts_head(&mut Span s, &AcpiTable t, &mut uint64 local_address, &mut uint64 flags) -> bool {
+    $if (t.signature != ACPI_INTERRUPTS || t.length < 44) { $ret false; }
+    *local_address <- span_le32(&mut *s, 36) as uint64;
+    *flags <- span_le32(&mut *s, 40) as uint64;
+    $ret span_good(&*s);
+}
+$fn: acpi_entry_length(uint64 type) -> uint64 {
+    $if (type == ACPI_PROCESSOR) { $ret 8; }
+    $if (type == ACPI_CONTROLLER || type == ACPI_LOCAL_ADDRESS) { $ret 12; }
+    $if (type == ACPI_OVERRIDE) { $ret 10; }
+    $if (type == ACPI_PROCESSOR_LINE) { $ret 6; }
+    $if (type == ACPI_PROCESSOR_WIDE) { $ret 16; }
+    $ret 0;
+}
+# cursor starts at 0. 1: an entry, 0: no more, -1: an entry that runs out of the table or has the wrong length for its type. An entry of
+# another type comes with its type and length only
+$fn: acpi_interrupts_next(&mut Span s, &AcpiTable t, &mut uint64 cursor, &mut AcpiInterruptEntry e) -> int64 {
+    $if (t.signature != ACPI_INTERRUPTS || t.length < 44) { $ret -1; }
+    $var: uint64 at <- *cursor;
+    $if (at == 0) { at <- 44; }
+    $if (at == t.length) { $ret 0; }
+    $if (at < 44 || at > t.length || t.length - at < 2) { $ret -1; }
+    e.type <- span_u8(&mut *s, at) as uint64;
+    e.length <- span_u8(&mut *s, at + 1) as uint64;
+    $if (e.length < 2 || e.length > t.length - at) { $ret -1; }
+    $var: uint64 wanted <- acpi_entry_length(e.type);
+    $if (wanted != 0 && e.length != wanted) { $ret -1; }
+    e.processor <- 0;
+    e.identifier <- 0;
+    e.line <- 0;
+    e.interrupt <- 0;
+    e.flags <- 0;
+    e.address <- 0;
+    $if (e.type == ACPI_PROCESSOR) {
+        e.processor <- span_u8(&mut *s, at + 2) as uint64;
+        e.identifier <- span_u8(&mut *s, at + 3) as uint64;
+        e.flags <- span_le32(&mut *s, at + 4) as uint64;
+    } $else $if (e.type == ACPI_CONTROLLER) {
+        e.identifier <- span_u8(&mut *s, at + 2) as uint64;
+        e.address <- span_le32(&mut *s, at + 4) as uint64;
+        e.interrupt <- span_le32(&mut *s, at + 8) as uint64;
+    } $else $if (e.type == ACPI_OVERRIDE) {
+        e.line <- span_u8(&mut *s, at + 3) as uint64;
+        e.interrupt <- span_le32(&mut *s, at + 4) as uint64;
+        e.flags <- span_le16(&mut *s, at + 8) as uint64;
+    } $else $if (e.type == ACPI_PROCESSOR_LINE) {
+        e.processor <- span_u8(&mut *s, at + 2) as uint64;
+        e.flags <- span_le16(&mut *s, at + 3) as uint64;
+        e.line <- span_u8(&mut *s, at + 5) as uint64;
+    } $else $if (e.type == ACPI_LOCAL_ADDRESS) {
+        e.address <- span_le64(&mut *s, at + 4);
+    } $else $if (e.type == ACPI_PROCESSOR_WIDE) {
+        e.identifier <- span_le32(&mut *s, at + 4) as uint64;
+        e.flags <- span_le32(&mut *s, at + 8) as uint64;
+        e.processor <- span_le32(&mut *s, at + 12) as uint64;
+    }
+    $if (!span_good(&*s)) { $ret -1; }
+    *cursor <- at + e.length;
+    $ret 1;
+}
+
+# ---- configuration space of PCI ----
+$struct: AcpiRegion { uint64 base; uint64 segment; uint64 first_bus; uint64 last_bus; }
+
+$fn: acpi_regions_count(&AcpiTable t) -> int64 {
+    $if (t.signature != ACPI_CONFIGURATION || t.length < 44 || (t.length - 44) % 16 != 0) { $ret -1; }
+    $ret ((t.length - 44) // 16) as int64;
+}
+# false also for a region whose last bus comes before its first or whose base is not on a megabyte
+$fn: acpi_region(&mut Span s, &AcpiTable t, uint64 i, &mut AcpiRegion r) -> bool {
+    $var: int64 count <- acpi_regions_count(t);
+    $if (count < 0 || i >= count as uint64) { $ret false; }
+    $var: uint64 at <- 44 + i * 16;
+    r.base <- span_le64(&mut *s, at);
+    r.segment <- span_le16(&mut *s, at + 8) as uint64;
+    r.first_bus <- span_u8(&mut *s, at + 10) as uint64;
+    r.last_bus <- span_u8(&mut *s, at + 11) as uint64;
+    $ret span_good(&*s) && r.first_bus <= r.last_bus && (r.base & 0xFFFFF) == 0 && r.base <= 0x000FFFFFEFFFFFFF;
+}
+# the physical address of a register of a function: the base stands for bus 0. 0 outside the region
+$fn: acpi_region_address(&AcpiRegion r, uint64 bus, uint64 device, uint64 function, uint64 offset) -> uint64 {
+    $if (bus < r.first_bus || bus > r.last_bus || bus > 255 || device > 31 || function > 7 || offset > 4095) { $ret 0; }
+    $ret r.base + (bus <&s 20) + (device <&s 15) + (function <&s 12) + offset;
+}

@@ -1,0 +1,328 @@
+$lang: 6;
+# status: 0
+# ACPI tables and a flattened device tree that this program builds itself, read back by the toolkit; what each reader refuses; and many
+# rounds of damage, with the bytes ending exactly where memory ends. No table of the host is read. Exit status 0, or the number of the
+# first wrong answer.
+$import: user;
+$import: parts/guarded;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/core/span;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/firmware/acpi_tables;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/firmware/device_tree;
+
+$fn: expect(bool good, int64 number) -> void { $if (!good) { process_leave(number); } }
+
+$var: Arr[uint8:1024] built;
+$var: int64 length;
+$fn: clear() -> void {
+    $var: int64 i <- 0;
+    $while (i < 1024) { built[i] <- 0; i += 1; }
+    length <- 0;
+}
+$fn: little(int64 at, int64 count, uint64 value) -> void {
+    $var: int64 i <- 0;
+    $while (i < count) { built[at + i] <- ((value >&s (8 * i) as uint64) & 255) as uint8; i += 1; }
+}
+$fn: big(int64 at, int64 count, uint64 value) -> void {
+    $var: int64 i <- 0;
+    $while (i < count) { built[at + i] <- ((value >&s (8 * (count - 1 - i)) as uint64) & 255) as uint8; i += 1; }
+}
+$fn: text(int64 at, ptr t) -> int64 {
+    $var: int64 i <- 0;
+    $while (load_u8(t + i) != 0) { built[at + i] <- load_u8(t + i); i += 1; }
+    built[at + i] <- 0;
+    $ret i + 1;
+}
+# makes the bytes from from on add up to 0 by the byte at at
+$fn: settle(int64 from, int64 count, int64 at) -> void {
+    built[at] <- 0;
+    $var: uint8 sum <- 0;
+    $var: int64 i <- 0;
+    $while (i < count) { sum <- sum +% built[from + i]; i += 1; }
+    built[at] <- (0 as uint8) -% sum;
+}
+$fn: header(ptr signature, int64 bytes) -> void {
+    clear();
+    $var: int64 i <- 0;
+    $while (i < 4) { built[i] <- load_u8(signature + i); i += 1; }
+    little(4, 4, bytes as uint64);
+    little(8, 1, 3);
+    length <- bytes;
+}
+$fn: guarded(&mut Span s, uint64 bytes) -> void { span_start(s, guarded_copy(&built[0] as *uint8, bytes) as ptr, bytes); }
+
+$fn: pointers_and_roots() -> void {
+    clear();
+    text(0, "RSD PTR");
+    built[7] <- 32;
+    little(15, 1, 2);
+    little(16, 4, 0x1000);
+    little(20, 4, 36);
+    little(24, 8, 0x123456000);
+    settle(0, 20, 8);
+    settle(0, 36, 32);
+    $var: Span s;
+    $var: AcpiPointer p;
+    guarded(&mut s, 36);
+    expect(acpi_pointer_read(&mut s, &mut p) == ACPI_GOOD && p.revision == 2 && p.rsdt == 0x1000 && p.xsdt == 0x123456000, 1);
+    guarded(&mut s, 35);
+    expect(acpi_pointer_read(&mut s, &mut p) == ACPI_SHORT, 2);
+    built[33] <- 1;
+    guarded(&mut s, 36);
+    expect(acpi_pointer_read(&mut s, &mut p) == ACPI_BAD_SUM, 3);
+    built[16] <- 1;
+    guarded(&mut s, 36);
+    expect(acpi_pointer_read(&mut s, &mut p) == ACPI_BAD_SUM, 4);
+    built[0] <- 114;
+    guarded(&mut s, 36);
+    expect(acpi_pointer_read(&mut s, &mut p) == ACPI_BAD, 5);
+
+    header("XSDT", 52);
+    little(36, 8, 0x2000);
+    little(44, 8, 0x300000000);
+    settle(0, 52, 9);
+    $var: AcpiTable t;
+    guarded(&mut s, 52);
+    expect(acpi_table_read(&mut s, &mut t) == ACPI_GOOD && t.signature == ACPI_ROOT64 && acpi_root_count(&t) == 2, 6);
+    $var: uint64 address <- 0;
+    expect(acpi_root_entry(&mut s, &t, 1, &mut address) && address == 0x300000000 && !acpi_root_entry(&mut s, &t, 2, &mut address), 7);
+    guarded(&mut s, 51);
+    expect(acpi_table_read(&mut s, &mut t) == ACPI_SHORT, 8);
+    header("RSDT", 46);
+    settle(0, 46, 9);
+    guarded(&mut s, 46);
+    expect(acpi_table_read(&mut s, &mut t) == ACPI_GOOD && acpi_root_count(&t) == -1, 9);
+}
+$fn: interrupt_table() -> void {
+    header("APIC", 44 + 8 + 12 + 10 + 6 + 12 + 16 + 5);
+    little(36, 4, 0xFEE00000);
+    little(40, 4, 1);
+    $var: int64 at <- 44;
+    little(at, 1, 0); little(at + 1, 1, 8); little(at + 2, 1, 4); little(at + 3, 1, 5); little(at + 4, 4, 1); at += 8;
+    little(at, 1, 1); little(at + 1, 1, 12); little(at + 2, 1, 2); little(at + 4, 4, 0xFEC00000); little(at + 8, 4, 24); at += 12;
+    little(at, 1, 2); little(at + 1, 1, 10); little(at + 3, 1, 9); little(at + 4, 4, 20); little(at + 8, 2, 13); at += 10;
+    little(at, 1, 4); little(at + 1, 1, 6); little(at + 2, 1, 255); little(at + 3, 2, 5); little(at + 5, 1, 1); at += 6;
+    little(at, 1, 5); little(at + 1, 1, 12); little(at + 4, 8, 0x1FEE00000); at += 12;
+    little(at, 1, 9); little(at + 1, 1, 16); little(at + 4, 4, 300); little(at + 8, 4, 3); little(at + 12, 4, 77); at += 16;
+    little(at, 1, 200); little(at + 1, 1, 5);
+    settle(0, length, 9);
+    $var: Span s;
+    $var: AcpiTable t;
+    guarded(&mut s, length as uint64);
+    expect(acpi_table_read(&mut s, &mut t) == ACPI_GOOD && t.signature == ACPI_INTERRUPTS, 20);
+    $var: uint64 local <- 0;
+    $var: uint64 flags <- 0;
+    expect(acpi_interrupts_head(&mut s, &t, &mut local, &mut flags) && local == 0xFEE00000 && flags == ACPI_HAS_OLD_CONTROLLERS, 21);
+    $var: uint64 cursor <- 0;
+    $var: AcpiInterruptEntry e;
+    expect(acpi_interrupts_next(&mut s, &t, &mut cursor, &mut e) == 1 && e.type == 0 && e.processor == 4 && e.identifier == 5 && e.flags == 1, 22);
+    expect(acpi_interrupts_next(&mut s, &t, &mut cursor, &mut e) == 1 && e.type == 1 && e.identifier == 2 && e.address == 0xFEC00000 && e.interrupt == 24, 23);
+    expect(acpi_interrupts_next(&mut s, &t, &mut cursor, &mut e) == 1 && e.type == 2 && e.line == 9 && e.interrupt == 20 && e.flags == 13, 24);
+    expect(acpi_interrupts_next(&mut s, &t, &mut cursor, &mut e) == 1 && e.type == 4 && e.processor == 255 && e.flags == 5 && e.line == 1, 25);
+    expect(acpi_interrupts_next(&mut s, &t, &mut cursor, &mut e) == 1 && e.type == 5 && e.address == 0x1FEE00000, 26);
+    expect(acpi_interrupts_next(&mut s, &t, &mut cursor, &mut e) == 1 && e.type == 9 && e.identifier == 300 && e.processor == 77 && e.flags == 3, 27);
+    expect(acpi_interrupts_next(&mut s, &t, &mut cursor, &mut e) == 1 && e.type == 200 && e.length == 5, 28);
+    expect(acpi_interrupts_next(&mut s, &t, &mut cursor, &mut e) == 0, 29);
+    little(45, 1, 0);
+    settle(0, length, 9);
+    guarded(&mut s, length as uint64);
+    cursor <- 0;
+    expect(acpi_table_read(&mut s, &mut t) == ACPI_GOOD && acpi_interrupts_next(&mut s, &t, &mut cursor, &mut e) == -1, 30);
+}
+$fn: region_table() -> void {
+    header("MCFG", 60);
+    little(44, 8, 0xE0000000); little(52, 2, 0); little(54, 1, 0); little(55, 1, 63);
+    settle(0, 60, 9);
+    $var: Span s;
+    $var: AcpiTable t;
+    $var: AcpiRegion r;
+    guarded(&mut s, 60);
+    expect(acpi_table_read(&mut s, &mut t) == ACPI_GOOD && acpi_regions_count(&t) == 1 && acpi_region(&mut s, &t, 0, &mut r) && !acpi_region(&mut s, &t, 1, &mut r), 40);
+    expect(acpi_region_address(&r, 1, 2, 3, 0x10) == 0xE0000000 + 0x100000 + 0x10000 + 0x3000 + 0x10, 41);
+    expect(acpi_region_address(&r, 64, 0, 0, 0) == 0 && acpi_region_address(&r, 0, 32, 0, 0) == 0 && acpi_region_address(&r, 0, 0, 8, 0) == 0 && acpi_region_address(&r, 0, 0, 0, 4096) == 0, 42);
+    little(54, 1, 64);
+    settle(0, 60, 9);
+    guarded(&mut s, 60);
+    expect(acpi_table_read(&mut s, &mut t) == ACPI_GOOD && !acpi_region(&mut s, &t, 0, &mut r), 43);
+}
+
+# ---- the device tree ----
+$var: int64 at;
+$var: int64 strings_used;
+$const: int64 STRUCTURE <- 72;
+$const: int64 STRINGS <- 600;
+$fn: token(uint64 kind) -> void { big(at, 4, kind); at += 4; }
+$fn: begin(ptr name) -> void {
+    token(1);
+    $var: int64 n <- text(at, name);
+    at += (n + 3) // 4 * 4;
+}
+# a property whose value is the count bytes that follow, which the caller writes at the answered place
+$fn: property(ptr name, int64 count) -> int64 {
+    token(3);
+    big(at, 4, count as uint64);
+    big(at + 4, 4, strings_used as uint64);
+    strings_used += text(STRINGS + strings_used, name);
+    at += 8;
+    $var: int64 value <- at;
+    at += (count + 3) // 4 * 4;
+    $ret value;
+}
+$fn: build_tree() -> void {
+    clear();
+    at <- STRUCTURE;
+    strings_used <- 0;
+    begin("");
+    $var: int64 v <- property("#address-cells", 4);
+    big(v, 4, 2);
+    token(4);
+    begin("soc");
+    begin("serial@1000");
+    v <- property("compatible", 16);
+    text(v, "ns16550a");
+    text(v + 9, "ns8250");
+    v <- property("reg", 16);
+    big(v, 8, 0x100001000);
+    big(v + 8, 8, 0x100);
+    property("ranges", 0);
+    token(2);
+    begin("serial@2000");
+    token(2);
+    token(2);
+    begin("chosen");
+    token(2);
+    token(2);
+    token(9);
+    big(0, 4, 0xD00DFEED);
+    big(4, 4, 800);
+    big(8, 4, STRUCTURE as uint64);
+    big(12, 4, STRINGS as uint64);
+    big(16, 4, 40);
+    big(20, 4, 17);
+    big(24, 4, 16);
+    big(28, 4, 3);
+    big(32, 4, strings_used as uint64);
+    big(36, 4, (at - STRUCTURE) as uint64);
+    big(40, 8, 0x80000000);
+    big(48, 8, 0x10000);
+}
+$fn: tree() -> void {
+    build_tree();
+    $var: Span s;
+    $var: DeviceTree t;
+    guarded(&mut s, 800);
+    expect(tree_open(&mut s, &mut t) == TREE_GOOD && t.boot_processor == 3, 50);
+    $var: uint64 node <- 0;
+    $var: TreeToken k;
+    $var: uint64 value <- 0;
+    expect(tree_find(&mut s, &t, "/", &mut node) && tree_property(&mut s, &t, node, "#address-cells", &mut k) && tree_cells(&mut s, &k, 0, 1, &mut value) && value == 2, 51);
+    expect(tree_find(&mut s, &t, "/soc/serial@1000", &mut node) && tree_property(&mut s, &t, node, "reg", &mut k) && k.length == 16, 52);
+    expect(tree_cells(&mut s, &k, 0, 2, &mut value) && value == 0x100001000 && tree_cells(&mut s, &k, 2, 2, &mut value) && value == 0x100, 53);
+    expect(!tree_cells(&mut s, &k, 3, 2, &mut value) && !tree_cells(&mut s, &k, 4, 1, &mut value) && !tree_cells(&mut s, &k, 0, 3, &mut value) && !tree_cells(&mut s, &k, 0xFFFFFFFFFFFFFFFF, 1, &mut value), 54);
+    expect(tree_property(&mut s, &t, node, "compatible", &mut k) && tree_lists(&mut s, &k, "ns8250") && tree_lists(&mut s, &k, "ns16550a") && !tree_lists(&mut s, &k, "ns825") && !tree_lists(&mut s, &k, "ns82500"), 55);
+    expect(!tree_property(&mut s, &t, node, "status", &mut k) && !tree_property(&mut s, &t, node, "re", &mut k), 56);
+    # without a unit address the first of the name answers
+    expect(tree_find(&mut s, &t, "/soc/serial", &mut node) && tree_property(&mut s, &t, node, "reg", &mut k), 57);
+    expect(tree_find(&mut s, &t, "/soc/serial@2000", &mut node) && !tree_property(&mut s, &t, node, "reg", &mut k), 58);
+    expect(tree_find(&mut s, &t, "/chosen", &mut node) && !tree_find(&mut s, &t, "/soc/chosen", &mut node) && !tree_find(&mut s, &t, "/soc/serial@10", &mut node) && !tree_find(&mut s, &t, "/so", &mut node) && !tree_find(&mut s, &t, "soc", &mut node), 59);
+    $var: uint64 address <- 0;
+    $var: uint64 size <- 0;
+    expect(tree_reservation(&mut s, &t, 0, &mut address, &mut size) == 1 && address == 0x80000000 && size == 0x10000 && tree_reservation(&mut s, &t, 1, &mut address, &mut size) == 0, 60);
+    expect(tree_reservation(&mut s, &t, 0xFFFFFFFFFFFFFFFF, &mut address, &mut size) == -1, 61);
+    guarded(&mut s, 799);
+    expect(tree_open(&mut s, &mut t) == TREE_SHORT, 62);
+    big(20, 4, 16);
+    guarded(&mut s, 800);
+    expect(tree_open(&mut s, &mut t) == TREE_UNSUPPORTED, 63);
+    # one end too few
+    build_tree();
+    big(at - 8, 4, 4);
+    guarded(&mut s, 800);
+    expect(tree_open(&mut s, &mut t) == TREE_BAD, 64);
+    # a chain of nodes one deeper than is read
+    clear();
+    at <- STRUCTURE;
+    begin("");
+    $var: int64 i <- 0;
+    $while (i < 64) { begin("a"); i += 1; }
+    i <- 0;
+    $while (i < 65) { token(2); i += 1; }
+    token(9);
+    big(0, 4, 0xD00DFEED); big(4, 4, 1024); big(8, 4, STRUCTURE as uint64); big(12, 4, 40); big(16, 4, 40); big(20, 4, 17); big(24, 4, 16); big(36, 4, (at - STRUCTURE) as uint64);
+    guarded(&mut s, 1024);
+    expect(tree_open(&mut s, &mut t) == TREE_TOO_DEEP, 65);
+}
+$fn: damaged_trees() -> void {
+    $var: int64 round <- 0;
+    $var: int64 good <- 0;
+    $while (round < 6000) {
+        build_tree();
+        $var: uint64 changes <- 1 + chance(4);
+        $var: uint64 i <- 0;
+        $while (i < changes) {
+            $var: int64 place <- chance(240) as int64;
+            $if (chance(4) == 0) { place <- STRINGS + chance(60) as int64; }
+            $if (chance(2) == 0) { built[place] <- chance(256) as uint8; }
+            $else { built[place] <- chance(12) as uint8; }
+            i += 1;
+        }
+        $var: uint64 bytes <- 800;
+        $if (chance(8) == 0) { bytes <- chance(800); }
+        $var: Span s;
+        $var: DeviceTree t;
+        guarded(&mut s, bytes);
+        $if (tree_open(&mut s, &mut t) == TREE_GOOD) {
+            good += 1;
+            $var: uint64 node <- 0;
+            $var: TreeToken k;
+            $var: uint64 value <- 0;
+            $var: uint64 other <- 0;
+            $if (tree_find(&mut s, &t, "/soc/serial", &mut node) && tree_property(&mut s, &t, node, "compatible", &mut k)) {
+                tree_lists(&mut s, &k, "ns8250");
+                tree_cells(&mut s, &k, 0, 2, &mut value);
+            }
+            tree_reservation(&mut s, &t, chance(4), &mut value, &mut other);
+            expect(span_good(&s), 70);
+        }
+        round += 1;
+    }
+    expect(good > 0, 71);
+}
+$fn: damaged_tables() -> void {
+    $var: int64 round <- 0;
+    $var: int64 walked <- 0;
+    $while (round < 6000) {
+        header("APIC", 90);
+        $var: int64 i <- 36;
+        $while (i < 90) { built[i] <- chance(14) as uint8; i += 1; }
+        $if (chance(4) == 0) { little(4, 4, chance(200)); }
+        $var: uint64 bytes <- 90;
+        $if (chance(8) == 0) { bytes <- chance(90); }
+        settle(0, 90, 9);
+        $var: Span s;
+        $var: AcpiTable t;
+        guarded(&mut s, bytes);
+        $if (acpi_table_read(&mut s, &mut t) == ACPI_GOOD) {
+            $var: uint64 cursor <- 0;
+            $var: AcpiInterruptEntry e;
+            $var: int64 n <- 0;
+            $while (acpi_interrupts_next(&mut s, &t, &mut cursor, &mut e) == 1) {
+                n += 1;
+                expect(n < 60 && cursor <= t.length, 80);
+            }
+            walked += n;
+            expect(span_good(&s), 81);
+        }
+        round += 1;
+    }
+    expect(walked > 0, 82);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    pointers_and_roots();
+    interrupt_table();
+    region_table();
+    tree();
+    damaged_trees();
+    damaged_tables();
+    print_line("firmware tables good");
+    $ret 0;
+}
