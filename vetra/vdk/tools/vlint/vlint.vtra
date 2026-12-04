@@ -4,8 +4,9 @@ $lang: 6;
 #   vlint [--deny-warnings] [--allow=<rule>] [--warn=<rule>] [--deny=<rule>] [--forbid=<rule>] [--message-format=short|json]
 #         [--fix [--allow-dirty]] [--list-rules] [--explain=<rule>] <file or folder>...
 # A rule is named by its lint name (unreachable_code, unused_variables, non_snake_case), its rule id (FLOW-L01, UNUSED-L01, NAME-L01) or
-# its tag (L_UNREACHABLE_CODE, L_UNUSED_VARIABLES, L_NON_SNAKE_CASE); the legacy statement audit is E0811. Other lints that the conventions
-# name are not checked here: allow is accepted, warn is noted, deny and forbid are refused.
+# its tag (L_UNREACHABLE_CODE, L_UNUSED_VARIABLES, L_NON_SNAKE_CASE). unreachable_code is denied by default, the other two warn;
+# "warnings" stands for every lint at warn. The legacy statement audit E0811 is no lint: it has no level, cannot be allowed and is always
+# an error. Other lints that the conventions name are not checked here: allow is accepted, warn is noted, deny and forbid are refused.
 # --fix rewrites legacy spellings of statements (E0811) where the unit that follows shows that a statement is meant, never inside $asm; no
 # other rule has a fix. No version control program is run, so whether a working tree is clean is not known: in one, --fix asks for
 # --allow-dirty. Without --fix the tool never writes.
@@ -125,7 +126,7 @@ $fn: rule_documented(name: str) -> bool {
 }
 $fn: rule_text(r: uint64) -> str {
     $if (r == RL_LEGACY) {
-        $ret "a legacy spelling of a statement (ret, yld, yield, $return); write $ret or $yield";
+        $ret "an audit, always an error: a legacy spelling of a statement (ret, yld, yield, $return); write $ret or $yield";
     }
     $if (r == RL_UNREACHABLE) {
         $ret "a statement follows $ret, $break or $continue in the same block and can never run";
@@ -188,7 +189,7 @@ $fn: starts_statement(f: &mut VfFmt, i: int64) -> bool {
 # a legacy spelling is reported, or noted for rewriting when --fix is given and the rewrite cannot change what the text means.
 # (The body of $asm is one unit of the scanner, so the instructions inside it are never seen here.)
 $fn: legacy(l: &mut Lint, f: &mut VfFmt, s: &Source, i: int64, message: str) -> void {
-    $if (l.fix == 1 && l.level[RL_LEGACY] != LV_ALLOW) {
+    $if (l.fix == 1) {
         $var: int64 n <- su_next(f, i);
         $if (su_is(f, i, "$return") || su_is(f, n, ";") || (n < su_count(f) && (su_kind(f, n) == VF_K_WORD || su_kind(f, n) == VF_K_NUM || su_kind(f, n) == VF_K_STR))) {
             l.edits.push(i);
@@ -462,9 +463,14 @@ $fn: set_level(l: &mut Lint, name: str, level: uint64) -> bool {
         set_absent(l, name, level);
         $ret true;
     }
+    # an audit has no level
+    $if (!all && one == RL_LEGACY as int64) {
+        $ret false;
+    }
     $var: uint64 r <- 0;
     $while (r < RL_COUNT) {
-        $if ((all || r as int64 == one) && l.level[r] != LV_FORBID && !(all && l.level[r] == LV_ALLOW)) {
+        # "warnings" is the group of the lints that stand at warn
+        $if (r != RL_LEGACY && ((all && l.level[r] == LV_WARN) || (!all && r as int64 == one && l.level[r] != LV_FORBID))) {
             l.level[r] <- level;
         }
         r <- r + 1;
@@ -474,7 +480,8 @@ $fn: set_level(l: &mut Lint, name: str, level: uint64) -> bool {
 
 $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] args <- h_args(argc, argv);
-    $var: $list[uint64] levels <- [LV_WARN, LV_WARN, LV_WARN, LV_WARN];
+    # the audit is an error; the lints stand at the defaults of the lint catalogue
+    $var: $list[uint64] levels <- [LV_DENY, LV_DENY, LV_WARN, LV_WARN];
     $var: $list[int64] edits <- [];
     $var: $list[str] absent <- [];
     $var: $list[uint64] absent_level <- [];
@@ -506,6 +513,9 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
             value <- a.slice(eq as uint64 + 1, a.length);
         }
         $var: bool ok <- true;
+        $if ((key == "--allow" || key == "--warn" || key == "--deny" || key == "--forbid") && rule_find(value) == RL_LEGACY as int64) {
+            $ret usage(value + " is an audit and no lint: it has no level and cannot be allowed");
+        }
         $if (a == "--fix") {
             l.fix <- 1;
         } $elif (a == "--allow-dirty") {
