@@ -8,9 +8,9 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
 | naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
 | mvc | `mvc`: run the `cross` job, open items | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` |
+| system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
 
 ## Queued, in order
 Items with new owner decisions come first.
@@ -18,16 +18,16 @@ Items with new owner decisions come first.
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
-| 2 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list; ledger revert with a kept copy (owner) |
-| 3 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 4 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 5 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 6 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-36, VF-38, VF-29 residual open) |
-| 7 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 8 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 9 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 10 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 11 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list: emit the row kernels into `vlib` once structures is done |
+| 2 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 3 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 4 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 5 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-36, VF-38, VF-29 residual open) |
+| 6 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 7 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 8 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 9 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 10 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list: emit the row kernels into `vlib` (folder now free) and regenerate the old kernels with one argument layout per row |
+| 11 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -53,7 +53,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - One system call number with two argument lists (`E1-1302 $throw`); derived `==` error location; `fabric.vtra` `PipelineKernel`.
 - Needed by lowering: importable VBF writer, foreign records, `META` language byte, external imports, saturating float to int and truncating signed remainder, data relocations, compare and branch fusion fault, word form writer; registry rows listed in `translational-lowering.md`.
 
-### M: structures and mathematics (running; pass ended 2026-12-04, partly open; `structures.vcf`, `.dmp/.audit/build-base-algorithms-progress.md`)
+### M: structures and mathematics (pass ended 2026-12-04, partly open; `structures.vcf`, `.dmp/.audit/build-base-algorithms-progress.md`)
 - Second pass of 2026-12-04 (38fd27dad): of the 200 files under `_base/{algorithm,container}` and the `_base/math` facade, 197 pass `--lib --check` (full run, then the fixed units re-checked). The 3 failures are `container/byte` and the 2 facades above it. `byte.vtra` is written in a dialect the compiler does not accept: besides 120 `$let` lines, a scratch copy with those rewritten still shows unknown `&$cslf` return types and faults in its impl blocks, so the unit needs a rewrite.
 - `adaptor/stack_queue`: the stack mode is now chosen at construction (`Stack[T]::new_mode`, `with_capacity_mode`, `with_tier_mode`), because the language takes no enum value as a generic argument.
 - Third pass of 2026-12-04 (938492a19, 282efc857): the same full run gives 197 of 200 again, the same 3 failures.
@@ -146,7 +146,7 @@ No new language features; backend and link output only.
 - Container cases in `release-key.yml` never run; virtual machine and WSL steps untried; exact clones that keep every mark stay undetected.
 - Key tests in `tests/vdk/tools/seal_key` are uncommitted, so `release-key.yml` only warns on GitHub.
 
-### Y: system libraries (pass ended 2026-12-04; resume list at the top of `system.vcf`)
+### Y: system libraries (running; pass ended 2026-12-04; resume list at the top of `system.vcf`)
 - Pass of 2026-12-04 (213db27c5, b71f02bb2): directly written `&T` parameters of `_base/crypto` and `stdlib/crypto` are `&mut T`; text is a hash key; SHA-2 finishes, HKDF, PBKDF2, the stdlib field product and the Edwards group operations wipe their states; `ed25519_verify_strict` refuses a small order key or `R` (`ed25519_verify` is unchanged; the sealing port can call the strict form); the four generated tests were rewritten with the file tools; the `algorithm`, `encoding` and `vetra_net` facades compile. 213db27c5 also took two half edited `stdlib/db/orm` error files of the service libraries pass by mistake.
 - VF-10: the X25519 and Ed25519 ladder bits of `_base/crypto` are `$secret`; the release code of the swap has one conditional branch, on the loop counter. The field arithmetic is not `$const_time`; no timing measurement.
 - Writing through `&T`: about 150 parameters in `_base/crypto` and `stdlib/crypto` still only pass on to a writer (`secure_transport/session`, `certificate/validation`, `group_proofs`, hash traits, cSHAKE).
