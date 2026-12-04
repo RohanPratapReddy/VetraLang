@@ -1,0 +1,57 @@
+$lang: 6;
+# mvc toolkit, kernel: work an interrupt handler leaves for later: a queue over storage of the caller of functions with one argument, run
+# outside the handlers in the order they were left. Work that does not fit is refused and counted, never overwritten. One processor per queue:
+# work is added with interrupts off (a handler has them off), and run from one place. A run does not enter itself again. For the kernel
+# profile.
+
+$struct: DeferredWork { $fn(ptr) run; ptr argument; }
+$struct: DeferredQueue {
+    *DeferredWork slots;
+    uint64 capacity;
+    uint64 added;
+    uint64 taken;
+    uint64 lost;
+    bool running;
+}
+
+# false, with a queue that takes nothing, for storage that is not there
+$fn: deferred_start(&mut DeferredQueue q, *DeferredWork slots, uint64 capacity) -> bool {
+    q.slots <- slots;
+    q.capacity <- 0;
+    q.lost <- 0;
+    q.running <- false;
+    write_volatile(&q.added, 0);
+    write_volatile(&q.taken, 0);
+    $if (slots as ptr as uint64 == 0 || capacity == 0 || capacity > 0x100000) { $ret false; }
+    q.capacity <- capacity;
+    $ret true;
+}
+$fn: deferred_waiting(&mut DeferredQueue q) -> uint64 { $ret read_volatile(&q.added) -% read_volatile(&q.taken); }
+$fn: deferred_add(&mut DeferredQueue q, $fn(ptr) run, ptr argument) -> bool {
+    $var: uint64 added <- read_volatile(&q.added);
+    $if (added -% read_volatile(&q.taken) >= q.capacity) { q.lost <- q.lost +% 1; $ret false; }
+    $var: *DeferredWork slot <- &q.slots[(added % q.capacity) as int64];
+    slot.run <- run;
+    slot.argument <- argument;
+    write_volatile(&q.added, added +% 1);
+    $ret true;
+}
+# runs at most most pieces and answers how many ran; none when called from inside a run
+$fn: deferred_run(&mut DeferredQueue q, uint64 most) -> uint64 {
+    $if (q.running) { $ret 0; }
+    q.running <- true;
+    $var: uint64 ran <- 0;
+    $while (ran < most) {
+        $var: uint64 taken <- read_volatile(&q.taken);
+        $if (taken == read_volatile(&q.added)) { $break; }
+        $var: *DeferredWork slot <- &q.slots[(taken % q.capacity) as int64];
+        $var: $fn(ptr) run <- slot.run;
+        $var: ptr argument <- slot.argument;
+        # the slot is free before the work runs, so that work may leave more work
+        write_volatile(&q.taken, taken +% 1);
+        run(argument);
+        ran += 1;
+    }
+    q.running <- false;
+    $ret ran;
+}

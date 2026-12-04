@@ -1,0 +1,139 @@
+$lang: 6;
+# status: 0
+# toolkit kernel: the signal state of a process (posting, masking, order of delivery, handlers and what they run under, copies and new
+# programs) and the order of a shutdown. Run as a user program; no process is signalled.
+$import: user;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/kernel/signals;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/kernel/shutdown;
+
+$var: int32 wrong;
+$fn: expect(bool holds, int32 number) -> void { $if (!holds && wrong == 0) { wrong <- number; } }
+
+$fn: defaults() -> void {
+    $var: KsignalState state;
+    ksignal_start(&mut state);
+    $var: KsignalDelivery d;
+    expect(!ksignal_ready(&state) && !ksignal_next(&mut state, &mut d), 1);
+    expect(ksignal_post(&mut state, 0) == KSIGNAL_REFUSED && ksignal_post(&mut state, 32) == KSIGNAL_REFUSED && ksignal_post(&mut state, -1) == KSIGNAL_REFUSED, 2);
+    # what has no effect is dropped when it is sent
+    expect(ksignal_post(&mut state, SIGNAL_CHILD) == 0 && ksignal_post(&mut state, SIGNAL_WINDOW) == 0 && state.pending == 0, 3);
+    ksignal_post(&mut state, SIGNAL_TERMINATE);
+    ksignal_post(&mut state, SIGNAL_MEMORY);
+    expect(ksignal_next(&mut state, &mut d) && d.number == SIGNAL_MEMORY && d.effect == KSIGNAL_END_WITH_IMAGE, 4);
+    expect(ksignal_next(&mut state, &mut d) && d.number == SIGNAL_TERMINATE && d.effect == KSIGNAL_END && !ksignal_next(&mut state, &mut d), 5);
+    # a kill goes before any lower number
+    ksignal_post(&mut state, SIGNAL_HANGUP);
+    ksignal_post(&mut state, SIGNAL_KILL);
+    expect(ksignal_next(&mut state, &mut d) && d.number == SIGNAL_KILL && d.effect == KSIGNAL_END, 6);
+}
+$fn: masks() -> void {
+    $var: KsignalState state;
+    ksignal_start(&mut state);
+    $var: KsignalDelivery d;
+    $var: uint64 before <- 5;
+    expect(ksignal_mask(&mut state, 0, 0xFFFFFFFFFFFFFFFF, &mut before) == 0 && before == 0 && (state.blocked & (signal_bit(SIGNAL_KILL) | signal_bit(SIGNAL_STOP))) == 0, 10);
+    expect(ksignal_mask(&mut state, 3, 0, &mut before) == KSIGNAL_REFUSED && ksignal_mask(&mut state, -1, 0, &mut before) == KSIGNAL_REFUSED, 11);
+    ksignal_post(&mut state, SIGNAL_TERMINATE);
+    ksignal_post(&mut state, SIGNAL_CHILD);
+    # held back: both wait, the one without effect is dropped when it comes through
+    expect(!ksignal_next(&mut state, &mut d) && state.pending == (signal_bit(SIGNAL_TERMINATE) | signal_bit(SIGNAL_CHILD)), 12);
+    expect(ksignal_mask(&mut state, 2, 0, &mut before) == 0 && ksignal_next(&mut state, &mut d) && d.number == SIGNAL_TERMINATE, 13);
+    expect(!ksignal_next(&mut state, &mut d) && state.pending == 0, 14);
+    ksignal_mask(&mut state, 0, signal_bit(SIGNAL_HANGUP) | signal_bit(SIGNAL_INTERRUPT), &mut before);
+    ksignal_mask(&mut state, 1, signal_bit(SIGNAL_HANGUP), &mut before);
+    expect(state.blocked == signal_bit(SIGNAL_INTERRUPT), 15);
+}
+$fn: handlers() -> void {
+    $var: KsignalState state;
+    ksignal_start(&mut state);
+    $var: KsignalDelivery d;
+    $var: KsignalDelivery inner;
+    expect(ksignal_set_action(&mut state, SIGNAL_KILL, 0x1000, 0, 0) == KSIGNAL_REFUSED && ksignal_set_action(&mut state, SIGNAL_STOP, KSIGNAL_IGNORE, 0, 0) == KSIGNAL_REFUSED && ksignal_set_action(&mut state, 40, 0x1000, 0, 0) == KSIGNAL_REFUSED, 20);
+    expect(ksignal_set_action(&mut state, SIGNAL_TERMINATE, 0x1000, signal_bit(SIGNAL_HANGUP) | signal_bit(SIGNAL_KILL), 0) == 0, 21);
+    ksignal_post(&mut state, SIGNAL_TERMINATE);
+    expect(ksignal_next(&mut state, &mut d) && d.effect == KSIGNAL_RUN && d.handler == 0x1000 && d.restore == 0, 22);
+    expect(state.blocked == (signal_bit(SIGNAL_TERMINATE) | signal_bit(SIGNAL_HANGUP)), 23);
+    # inside the handler: the same signal and the ones asked for wait, a kill does not
+    ksignal_post(&mut state, SIGNAL_TERMINATE);
+    ksignal_post(&mut state, SIGNAL_HANGUP);
+    expect(!ksignal_next(&mut state, &mut inner), 24);
+    ksignal_returned(&mut state, d.restore);
+    expect(ksignal_next(&mut state, &mut inner) && inner.number == SIGNAL_HANGUP && inner.effect == KSIGNAL_END, 25);
+    # a return that brings back a mask holding the fixed signals
+    ksignal_returned(&mut state, 0xFFFFFFFFFFFFFFFF);
+    expect((state.blocked & signal_bit(SIGNAL_KILL)) == 0 && (state.blocked & signal_bit(SIGNAL_STOP)) == 0, 26);
+    # not deferred and only once
+    ksignal_start(&mut state);
+    ksignal_set_action(&mut state, SIGNAL_FIRST_OF_USER, 0x2000, 0, KSIGNAL_FLAG_NOT_DEFERRED | KSIGNAL_FLAG_ONCE);
+    ksignal_post(&mut state, SIGNAL_FIRST_OF_USER);
+    expect(ksignal_next(&mut state, &mut d) && d.effect == KSIGNAL_RUN && state.blocked == 0, 27);
+    ksignal_post(&mut state, SIGNAL_FIRST_OF_USER);
+    expect(ksignal_next(&mut state, &mut d) && d.effect == KSIGNAL_END, 28);
+    # ignoring drops what waits
+    ksignal_start(&mut state);
+    $var: uint64 before <- 0;
+    ksignal_mask(&mut state, 0, signal_bit(SIGNAL_INTERRUPT), &mut before);
+    ksignal_post(&mut state, SIGNAL_INTERRUPT);
+    ksignal_set_action(&mut state, SIGNAL_INTERRUPT, KSIGNAL_IGNORE, 0, 0);
+    expect(state.pending == 0, 29);
+}
+$fn: stopping() -> void {
+    $var: KsignalState state;
+    ksignal_start(&mut state);
+    $var: KsignalDelivery d;
+    ksignal_post(&mut state, SIGNAL_TERMINAL_STOP);
+    expect(ksignal_next(&mut state, &mut d) && d.effect == KSIGNAL_HOLD && state.stopped, 40);
+    ksignal_post(&mut state, SIGNAL_TERMINATE);
+    expect(!ksignal_next(&mut state, &mut d), 41);
+    ksignal_post(&mut state, SIGNAL_CONTINUE);
+    expect(!state.stopped && ksignal_next(&mut state, &mut d) && d.number == SIGNAL_TERMINATE, 42);
+    ksignal_post(&mut state, SIGNAL_STOP);
+    ksignal_next(&mut state, &mut d);
+    ksignal_post(&mut state, SIGNAL_KILL);
+    expect(ksignal_next(&mut state, &mut d) && d.number == SIGNAL_KILL && d.effect == KSIGNAL_END, 43);
+    # a continue and a stop drop each other while they wait
+    ksignal_start(&mut state);
+    $var: uint64 before <- 0;
+    ksignal_mask(&mut state, 0, signal_bit(SIGNAL_TERMINAL_STOP) | signal_bit(SIGNAL_CONTINUE), &mut before);
+    ksignal_post(&mut state, SIGNAL_TERMINAL_STOP);
+    ksignal_post(&mut state, SIGNAL_CONTINUE);
+    expect(state.pending == signal_bit(SIGNAL_CONTINUE), 44);
+    ksignal_post(&mut state, SIGNAL_TERMINAL_STOP);
+    expect(state.pending == signal_bit(SIGNAL_TERMINAL_STOP), 45);
+}
+$fn: copies() -> void {
+    $var: KsignalState state;
+    $var: KsignalState other;
+    ksignal_start(&mut state);
+    $var: uint64 before <- 0;
+    ksignal_set_action(&mut state, SIGNAL_TERMINATE, 0x3000, 0, 0);
+    ksignal_set_action(&mut state, SIGNAL_HANGUP, KSIGNAL_IGNORE, 0, 0);
+    ksignal_mask(&mut state, 0, signal_bit(SIGNAL_INTERRUPT), &mut before);
+    ksignal_post(&mut state, SIGNAL_INTERRUPT);
+    ksignal_inherit(&mut other, &state);
+    expect(other.pending == 0 && other.blocked == signal_bit(SIGNAL_INTERRUPT) && other.actions[SIGNAL_TERMINATE].handler == 0x3000, 50);
+    ksignal_replaced(&mut other);
+    expect(other.actions[SIGNAL_TERMINATE].handler == KSIGNAL_DEFAULT && other.actions[SIGNAL_HANGUP].handler == KSIGNAL_IGNORE && state.actions[SIGNAL_TERMINATE].handler == 0x3000, 51);
+}
+$fn: shutting_down() -> void {
+    $var: Shutdown s;
+    shutdown_start(&mut s, 100, 50);
+    expect(shutdown_step(&mut s, 3, 0) == SHUTDOWN_NOTHING, 60);
+    expect(shutdown_request(&mut s, 1000) == SHUTDOWN_ASK && shutdown_request(&mut s, 1090) == SHUTDOWN_NOTHING, 61);
+    expect(shutdown_step(&mut s, 3, 1099) == SHUTDOWN_NOTHING && shutdown_step(&mut s, 3, 1100) == SHUTDOWN_KILL, 62);
+    expect(shutdown_step(&mut s, 1, 1149) == SHUTDOWN_NOTHING && shutdown_step(&mut s, 1, 1150) == SHUTDOWN_WRITE_OUT && s.abandoned == 1, 63);
+    expect(shutdown_step(&mut s, 1, 1150) == SHUTDOWN_STOP_DEVICES && shutdown_step(&mut s, 1, 1150) == SHUTDOWN_SWITCH_OFF && shutdown_step(&mut s, 1, 1150) == SHUTDOWN_NOTHING, 64);
+    # all gone at once, and a clock that wraps
+    shutdown_start(&mut s, 100, 50);
+    shutdown_request(&mut s, 0xFFFFFFFFFFFFFFF0);
+    expect(shutdown_step(&mut s, 2, 5) == SHUTDOWN_NOTHING && shutdown_step(&mut s, 0, 6) == SHUTDOWN_WRITE_OUT && s.abandoned == 0, 65);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    defaults();
+    masks();
+    handlers();
+    stopping();
+    copies();
+    shutting_down();
+    $ret wrong as int64;
+}

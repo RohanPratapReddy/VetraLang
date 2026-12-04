@@ -1,0 +1,152 @@
+$lang: 6;
+# mvc toolkit, kernel: the interrupt lines of a controller: who handles each, masking that nests, and the dispatch. The controller is reached
+# through three functions of its driver, so the same logic runs over any of them and over an imitation.
+# Rules: dispatch runs with the processor's interrupts off or at a higher priority, as the entry of the architecture leaves them. A line that
+# comes again while its handler runs is not entered twice: it is counted and left masked until the running handler has finished. Handlers of
+# different lines may nest up to the depth the table was started with; deeper arrivals are refused and the line stays masked until the
+# nesting is over. A line nobody claims LINES_STRAY_LIMIT times in a row is masked for good, so a stuck line cannot take the processor.
+# One processor per table. For the kernel profile (and hosted tests); no controller has been reached.
+
+$const: int64 LINES_GOOD <- 0;
+$const: int64 LINES_REFUSED <- -22;
+$const: int64 LINES_BUSY <- -16;
+$const: uint64 LINES_STRAY_LIMIT <- 100;
+
+# the handler answers whether the interrupt was its device's
+$struct: InterruptLine {
+    $fn(ptr, int64) -> bool handler;
+    ptr context;
+    bool taken;
+    bool running;
+    bool again;
+    bool dead;
+    uint64 masks;
+    uint64 count;
+    uint64 stray;
+}
+$struct: InterruptController {
+    $fn(ptr, int64) -> void mask;
+    $fn(ptr, int64) -> void unmask;
+    $fn(ptr, int64) -> void finished;
+    ptr context;
+}
+$struct: InterruptTable {
+    *InterruptLine lines;
+    int64 count;
+    int64 depth;
+    int64 deepest;
+    uint64 refused;
+    InterruptController controller;
+}
+
+# lines is storage of count entries of the caller. Every line starts masked and without a handler
+$fn: lines_start(&mut InterruptTable t, *InterruptLine lines, int64 count, &InterruptController controller, int64 deepest) -> int64 {
+    t.lines <- lines;
+    t.count <- 0;
+    t.depth <- 0;
+    t.deepest <- deepest;
+    t.refused <- 0;
+    t.controller.mask <- controller.mask;
+    t.controller.unmask <- controller.unmask;
+    t.controller.finished <- controller.finished;
+    t.controller.context <- controller.context;
+    $if (lines as ptr as uint64 == 0 || count < 1 || count > 4096 || deepest < 1) { $ret LINES_REFUSED; }
+    t.count <- count;
+    $var: int64 i <- 0;
+    $while (i < count) {
+        $var: *InterruptLine l <- &lines[i];
+        l.taken <- false;
+        l.running <- false;
+        l.again <- false;
+        l.dead <- false;
+        l.masks <- 1;
+        l.count <- 0;
+        l.stray <- 0;
+        t.controller.mask(t.controller.context, i);
+        i += 1;
+    }
+    $ret LINES_GOOD;
+}
+$fn: lines_known(&InterruptTable t, int64 line) -> bool { $ret line >= 0 && line < t.count; }
+# the line stays masked until lines_enable
+$fn: lines_claim(&mut InterruptTable t, int64 line, $fn(ptr, int64) -> bool handler, ptr context) -> int64 {
+    $if (!lines_known(&*t, line)) { $ret LINES_REFUSED; }
+    $var: *InterruptLine l <- &t.lines[line];
+    $if (l.taken) { $ret LINES_BUSY; }
+    l.handler <- handler;
+    l.context <- context;
+    l.taken <- true;
+    l.dead <- false;
+    l.stray <- 0;
+    $ret LINES_GOOD;
+}
+$fn: lines_release(&mut InterruptTable t, int64 line) -> int64 {
+    $if (!lines_known(&*t, line)) { $ret LINES_REFUSED; }
+    $var: *InterruptLine l <- &t.lines[line];
+    $if (!l.taken) { $ret LINES_REFUSED; }
+    $if (l.running) { $ret LINES_BUSY; }
+    l.taken <- false;
+    l.masks <- 1;
+    t.controller.mask(t.controller.context, line);
+    $ret LINES_GOOD;
+}
+# masking nests: a line is open when every lines_disable has had its lines_enable
+$fn: lines_disable(&mut InterruptTable t, int64 line) -> int64 {
+    $if (!lines_known(&*t, line)) { $ret LINES_REFUSED; }
+    $var: *InterruptLine l <- &t.lines[line];
+    $if (l.masks == 0) { t.controller.mask(t.controller.context, line); }
+    l.masks += 1;
+    $ret LINES_GOOD;
+}
+# refused for a line that is open already, that nobody has claimed or that was given up as stuck
+$fn: lines_enable(&mut InterruptTable t, int64 line) -> int64 {
+    $if (!lines_known(&*t, line)) { $ret LINES_REFUSED; }
+    $var: *InterruptLine l <- &t.lines[line];
+    $if (l.masks == 0 || !l.taken || l.dead) { $ret LINES_REFUSED; }
+    l.masks -= 1;
+    $if (l.masks == 0 && !l.running) { t.controller.unmask(t.controller.context, line); }
+    $ret LINES_GOOD;
+}
+$fn: lines_reopen(&mut InterruptTable t, int64 line) -> void {
+    $var: *InterruptLine l <- &t.lines[line];
+    $if (l.masks == 0 && l.taken && !l.dead) { t.controller.unmask(t.controller.context, line); }
+}
+# the entry of an interrupt: true when a handler took it
+$fn: lines_dispatch(&mut InterruptTable t, int64 line) -> bool {
+    $if (!lines_known(&*t, line)) { t.refused <- t.refused +% 1; $ret false; }
+    $var: *InterruptLine l <- &t.lines[line];
+    l.count <- l.count +% 1;
+    $if (l.running || t.depth >= t.deepest) {
+        l.again <- true;
+        t.controller.mask(t.controller.context, line);
+        t.controller.finished(t.controller.context, line);
+        $ret false;
+    }
+    $var: bool mine <- false;
+    $if (l.taken && !l.dead) {
+        l.running <- true;
+        t.depth += 1;
+        mine <- l.handler(l.context, line);
+        t.depth -= 1;
+        l.running <- false;
+    }
+    $if (mine) { l.stray <- 0; }
+    $else {
+        l.stray += 1;
+        $if (l.stray >= LINES_STRAY_LIMIT || !l.taken) {
+            l.dead <- true;
+            t.controller.mask(t.controller.context, line);
+        }
+    }
+    t.controller.finished(t.controller.context, line);
+    $if (l.again) { l.again <- false; lines_reopen(t, line); }
+    # the outermost handler has finished: the lines refused for depth are opened again
+    $if (t.depth == 0) {
+        $var: int64 i <- 0;
+        $while (i < t.count) {
+            $if (t.lines[i].again && !t.lines[i].running) { t.lines[i].again <- false; lines_reopen(&mut *t, i); }
+            i += 1;
+        }
+    }
+    $ret mine;
+}

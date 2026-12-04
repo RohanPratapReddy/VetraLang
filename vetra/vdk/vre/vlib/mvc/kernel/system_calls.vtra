@@ -1,0 +1,74 @@
+$lang: 6;
+# mvc toolkit, kernel: the table of system calls and the dispatch. The numbers and error values are those of Linux on x86_64 (compared with
+# asm/unistd_64.h and asm-generic/errno-base.h), as the first kernel and the mvc user library use them (B3); a kernel claims the ones it
+# answers, every other is "not implemented". A handler gets the six words of the call as the program gave them and has to treat each as
+# hostile: addresses go through user_memory.vtra. Entry and exit are the architecture's: on x86_64 system_install of the mvc kernel library,
+# with the checks of arch/x86_64/user_return.vtra on the way back. Plain logic for the kernel and user profiles.
+
+$const: uint64 LINUX_CALL_READ <- 0;
+$const: uint64 LINUX_CALL_WRITE <- 1;
+$const: uint64 LINUX_CALL_CLOSE <- 3;
+$const: uint64 LINUX_CALL_SEEK <- 8;
+$const: uint64 LINUX_CALL_MAP <- 9;
+$const: uint64 LINUX_CALL_PROTECT <- 10;
+$const: uint64 LINUX_CALL_UNMAP <- 11;
+$const: uint64 LINUX_CALL_SIGNAL_ACTION <- 13;
+$const: uint64 LINUX_CALL_SIGNAL_MASK <- 14;
+$const: uint64 LINUX_CALL_SIGNAL_RETURN <- 15;
+$const: uint64 LINUX_CALL_YIELD <- 24;
+$const: uint64 LINUX_CALL_SLEEP <- 35;
+$const: uint64 LINUX_CALL_PROCESS_ID <- 39;
+$const: uint64 LINUX_CALL_FORK <- 57;
+$const: uint64 LINUX_CALL_EXECUTE <- 59;
+$const: uint64 LINUX_CALL_EXIT <- 60;
+$const: uint64 LINUX_CALL_WAIT <- 61;
+$const: uint64 LINUX_CALL_KILL <- 62;
+$const: uint64 LINUX_CALL_THREAD_ID <- 186;
+$const: uint64 LINUX_CALL_CLOCK_TIME <- 228;
+$const: uint64 LINUX_CALL_EXIT_GROUP <- 231;
+$const: uint64 LINUX_CALL_OPEN_AT <- 257;
+$const: uint64 LINUX_CALL_PIPE <- 293;
+
+$const: int64 SYSTEM_CALL_UNKNOWN <- -38;
+$const: int64 SYSTEM_CALL_REFUSED <- -22;
+$const: int64 SYSTEM_CALL_BUSY <- -16;
+$const: uint64 SYSTEM_CALL_MOST <- 4096;
+
+$struct: SystemCall {
+    $fn(ptr, *uint64) -> int64 run;
+    bool taken;
+}
+$struct: SystemCallTable {
+    *SystemCall calls;
+    uint64 count;
+    ptr context;
+    uint64 unknown;
+}
+
+# calls is storage of the caller, one entry for every number below count; context is given to every handler
+$fn: system_calls_start(&mut SystemCallTable t, *SystemCall calls, uint64 count, ptr context) -> bool {
+    t.calls <- calls;
+    t.count <- 0;
+    t.context <- context;
+    t.unknown <- 0;
+    $if (calls as ptr as uint64 == 0 || count == 0 || count > SYSTEM_CALL_MOST) { $ret false; }
+    t.count <- count;
+    $var: uint64 i <- 0;
+    $while (i < count) { calls[i].taken <- false; i += 1; }
+    $ret true;
+}
+$fn: system_call_claim(&mut SystemCallTable t, uint64 number, $fn(ptr, *uint64) -> int64 run) -> int64 {
+    $if (number >= t.count) { $ret SYSTEM_CALL_REFUSED; }
+    $var: *SystemCall c <- &t.calls[number];
+    $if (c.taken) { $ret SYSTEM_CALL_BUSY; }
+    c.run <- run;
+    c.taken <- true;
+    $ret 0;
+}
+# words are the six arguments, already in the kernel's memory
+$fn: system_call_dispatch(&mut SystemCallTable t, uint64 number, *uint64 words) -> int64 {
+    $if (number >= t.count) { t.unknown <- t.unknown +% 1; $ret SYSTEM_CALL_UNKNOWN; }
+    $var: *SystemCall c <- &t.calls[number];
+    $if (!c.taken) { t.unknown <- t.unknown +% 1; $ret SYSTEM_CALL_UNKNOWN; }
+    $ret c.run(t.context, words);
+}

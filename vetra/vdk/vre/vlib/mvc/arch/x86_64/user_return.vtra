@@ -1,0 +1,22 @@
+$lang: 6;
+# mvc toolkit, x86_64: the registers the processor is given back when the kernel returns into a program from a saved state that went through
+# the program's memory, as the return from a signal handler does. The instruction and stack addresses have to lie in the program's range,
+# and of the flags the program only chooses its own: carry, parity, auxiliary, zero, sign, trap, direction, overflow, resume and alignment
+# check (the bit numbers compared with asm/processor-flags.h). Interrupts are on and the privilege over ports is none, whatever it asked.
+# The code and stack segments are not taken from the program at all. Plain logic; no processor has been returned with it.
+
+$const: uint64 USER_FLAGS_OWN <- 0x50DD5;
+# the bit that is always one, and interrupts on
+$const: uint64 USER_FLAGS_FIXED <- 0x202;
+
+$struct: UserReturn { uint64 instruction; uint64 stack; uint64 flags; }
+
+# false, leaving the record as it was, when the program asks to continue outside its own range [low, high). high has to be no more than the
+# first address that is not canonical (0x0000800000000000), which no address of a program reaches
+$fn: user_return_check(&mut UserReturn r, uint64 low, uint64 high) -> bool {
+    $if (low >= high || high > 0x0000800000000000) { $ret false; }
+    $if (r.instruction < low || r.instruction >= high) { $ret false; }
+    $if (r.stack < low || r.stack > high) { $ret false; }
+    r.flags <- (r.flags & USER_FLAGS_OWN) | USER_FLAGS_FIXED;
+    $ret true;
+}

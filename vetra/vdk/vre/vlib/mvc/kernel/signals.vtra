@@ -1,0 +1,153 @@
+$lang: 6;
+# mvc toolkit, kernel: the signal state of a process and the order of delivery, with the numbers and default effects of Linux (the mvc core
+# library's signal_numbers): what is pending, what is held back, what each signal does, what a handler runs under and what comes back when it
+# returns. It changes no registers and builds no frame: the kernel does that with what a delivery says, and checks the registers a handler
+# return brings back (arch/x86_64/user_return.vtra). Standard signals only: a signal that waits is held once. One processor at a time per
+# state; the caller locks. Plain logic for the kernel and user profiles.
+$import: core/signal_numbers;
+
+$const: uint64 KSIGNAL_DEFAULT <- 0;
+$const: uint64 KSIGNAL_IGNORE <- 1;
+$const: uint64 KSIGNAL_FLAG_NOT_DEFERRED <- 0x40000000;
+$const: uint64 KSIGNAL_FLAG_ONCE <- 0x80000000;
+$const: int64 KSIGNAL_REFUSED <- -22;
+
+# what a delivery asks of the kernel
+$const: int64 KSIGNAL_RUN <- 1;
+$const: int64 KSIGNAL_END <- 2;
+$const: int64 KSIGNAL_END_WITH_IMAGE <- 3;
+$const: int64 KSIGNAL_HOLD <- 4;
+
+$struct: KsignalAction { uint64 handler; uint64 blocked; uint64 flags; }
+$struct: KsignalState {
+    uint64 pending;
+    uint64 blocked;
+    bool stopped;
+    Arr[KsignalAction:32] actions;
+}
+$struct: KsignalDelivery { int64 number; int64 effect; uint64 handler; uint64 restore; }
+
+$fn: ksignal_fixed_set() -> uint64 { $ret signal_bit(SIGNAL_KILL) | signal_bit(SIGNAL_STOP); }
+$fn: ksignal_stop_set() -> uint64 { $ret signal_bit(SIGNAL_STOP) | signal_bit(SIGNAL_TERMINAL_STOP) | signal_bit(SIGNAL_TERMINAL_INPUT) | signal_bit(SIGNAL_TERMINAL_OUTPUT); }
+
+$fn: ksignal_clear_action(&mut KsignalState s, int64 number) -> void {
+    s.actions[number].handler <- KSIGNAL_DEFAULT;
+    s.actions[number].blocked <- 0;
+    s.actions[number].flags <- 0;
+}
+$fn: ksignal_start(&mut KsignalState s) -> void {
+    s.pending <- 0;
+    s.blocked <- 0;
+    s.stopped <- false;
+    $var: int64 n <- 0;
+    $while (n < 32) { ksignal_clear_action(&mut *s, n); n += 1; }
+}
+# whether the signal would have no effect at all if it were delivered now
+$fn: ksignal_ignored(&KsignalState s, int64 number) -> bool {
+    $if (!signal_standard(number)) { $ret true; }
+    $var: uint64 handler <- s.actions[number].handler;
+    $if (handler == KSIGNAL_IGNORE) { $ret true; }
+    $if (handler != KSIGNAL_DEFAULT) { $ret false; }
+    $var: int64 effect <- signal_default_effect(number);
+    $ret effect == SIGNAL_NOTHING || effect == SIGNAL_CONTINUES;
+}
+# what the process asks for a signal: KSIGNAL_DEFAULT, KSIGNAL_IGNORE or the address of its handler. The two fixed signals keep the default.
+# A signal that now has no effect stops waiting
+$fn: ksignal_set_action(&mut KsignalState s, int64 number, uint64 handler, uint64 blocked, uint64 flags) -> int64 {
+    $if (!signal_standard(number) || (signal_fixed(number) && handler != KSIGNAL_DEFAULT)) { $ret KSIGNAL_REFUSED; }
+    s.actions[number].handler <- handler;
+    s.actions[number].blocked <- blocked & ~ksignal_fixed_set();
+    s.actions[number].flags <- flags;
+    $if (ksignal_ignored(&*s, number)) { s.pending <- s.pending & ~signal_bit(number); }
+    $ret 0;
+}
+# a signal sent to the process. A continue ends a stop at once and drops waiting stops; a stop drops a waiting continue. What has no effect
+# and is not held back is dropped here
+$fn: ksignal_post(&mut KsignalState s, int64 number) -> int64 {
+    $if (!signal_standard(number)) { $ret KSIGNAL_REFUSED; }
+    $if (number == SIGNAL_CONTINUE) {
+        s.pending <- s.pending & ~ksignal_stop_set();
+        s.stopped <- false;
+    }
+    $if (signal_default_effect(number) == SIGNAL_STOPS) { s.pending <- s.pending & ~signal_bit(SIGNAL_CONTINUE); }
+    # a kill also ends a stop, so that it can be delivered
+    $if (number == SIGNAL_KILL) { s.stopped <- false; }
+    $if (ksignal_ignored(&*s, number) && (s.blocked & signal_bit(number)) == 0) { $ret 0; }
+    s.pending <- s.pending | signal_bit(number);
+    $ret 0;
+}
+# how: 0 holds the signals of set back as well, 1 lets them through, 2 makes set the mask; before takes the mask as it was
+$fn: ksignal_mask(&mut KsignalState s, int64 how, uint64 set, &mut uint64 before) -> int64 {
+    $var: uint64 old <- s.blocked;
+    $var: uint64 next <- 0;
+    $match how {
+        0 => { next <- old | set; }
+        1 => { next <- old & ~set; }
+        2 => { next <- set; }
+        _ => { $ret KSIGNAL_REFUSED; }
+    }
+    *before <- old;
+    s.blocked <- next & ~ksignal_fixed_set();
+    $ret 0;
+}
+$fn: ksignal_ready(&KsignalState s) -> bool { $ret (s.pending & ~s.blocked) != 0; }
+# the next signal to act on: a kill first, then the lowest number that is not held back. False when nothing is to be done. While the process
+# is stopped only a kill is delivered. For a handler, d.restore is the mask to give back to ksignal_returned
+$fn: ksignal_next(&mut KsignalState s, &mut KsignalDelivery d) -> bool {
+    d.number <- 0;
+    d.effect <- 0;
+    d.handler <- 0;
+    d.restore <- 0;
+    $loop {
+        $var: uint64 ready <- s.pending & ~s.blocked;
+        $if (s.stopped) { ready <- ready & signal_bit(SIGNAL_KILL); }
+        $if (ready == 0) { $ret false; }
+        $var: int64 number <- SIGNAL_KILL;
+        $if ((ready & signal_bit(SIGNAL_KILL)) == 0) {
+            number <- 1;
+            $while ((ready & signal_bit(number)) == 0) { number += 1; }
+        }
+        s.pending <- s.pending & ~signal_bit(number);
+        $if (ksignal_ignored(&*s, number)) { $continue; }
+        d.number <- number;
+        $var: uint64 handler <- s.actions[number].handler;
+        $if (handler == KSIGNAL_DEFAULT) {
+            $var: int64 effect <- signal_default_effect(number);
+            $if (effect == SIGNAL_STOPS) { s.stopped <- true; d.effect <- KSIGNAL_HOLD; }
+            $else $if (effect == SIGNAL_ENDS_WITH_IMAGE) { d.effect <- KSIGNAL_END_WITH_IMAGE; }
+            $else { d.effect <- KSIGNAL_END; }
+            $ret true;
+        }
+        d.effect <- KSIGNAL_RUN;
+        d.handler <- handler;
+        d.restore <- s.blocked;
+        $var: uint64 held <- s.actions[number].blocked;
+        $if ((s.actions[number].flags & KSIGNAL_FLAG_NOT_DEFERRED) == 0) { held <- held | signal_bit(number); }
+        s.blocked <- (s.blocked | held) & ~ksignal_fixed_set();
+        $if ((s.actions[number].flags & KSIGNAL_FLAG_ONCE) != 0) { ksignal_clear_action(&mut *s, number); }
+        $ret true;
+    }
+}
+# the handler has returned with the mask it brought back, which came through memory of the program: the fixed signals are never held back
+$fn: ksignal_returned(&mut KsignalState s, uint64 restore) -> void { s.blocked <- restore & ~ksignal_fixed_set(); }
+# a new process that is a copy: actions and mask, nothing waiting
+$fn: ksignal_inherit(&mut KsignalState child, &KsignalState parent) -> void {
+    child.pending <- 0;
+    child.blocked <- parent.blocked;
+    child.stopped <- false;
+    $var: int64 n <- 0;
+    $while (n < 32) {
+        child.actions[n].handler <- parent.actions[n].handler;
+        child.actions[n].blocked <- parent.actions[n].blocked;
+        child.actions[n].flags <- parent.actions[n].flags;
+        n += 1;
+    }
+}
+# the process runs a new program: handlers are gone with the old one, what was ignored stays ignored
+$fn: ksignal_replaced(&mut KsignalState s) -> void {
+    $var: int64 n <- 1;
+    $while (n < 32) {
+        $if (s.actions[n].handler != KSIGNAL_IGNORE) { ksignal_clear_action(&mut *s, n); }
+        n += 1;
+    }
+}

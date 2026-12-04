@@ -1,0 +1,107 @@
+$lang: 6;
+# flags: --profile=kernel --link
+# status: 0
+# toolkit kernel: interrupt lines over an imitation controller (claims, nested masking, a line that comes again inside its handler, the
+# limit on nesting, a stuck line) and work left by handlers for later. Handlers are called as ordinary functions; no interrupt happens.
+$import: parts/host;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/kernel/interrupt_lines;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/kernel/deferred;
+
+$var: Arr[InterruptLine:8] lines;
+$var: InterruptTable table;
+$var: Arr[uint64:8] open;
+$var: Arr[uint64:8] finished;
+$var: Arr[uint64:8] runs;
+$var: int64 raise_inside;
+$var: bool claimed_by_device;
+
+$fn: controller_mask(ptr context, int64 line) -> void { open[line] <- 0; }
+$fn: controller_unmask(ptr context, int64 line) -> void { open[line] <- 1; }
+$fn: controller_finished(ptr context, int64 line) -> void { finished[line] += 1; }
+
+$fn: device(ptr context, int64 line) -> bool {
+    runs[line] += 1;
+    $if (raise_inside >= 0) {
+        $var: int64 next <- raise_inside;
+        raise_inside <- -1;
+        $unsafe {
+            $var: bool taken <- lines_dispatch(&mut table, next);
+            # the same line or one beyond the depth is not entered: it waits behind its mask
+            expect(!taken && open[next] == 0 && lines[next].again, 30);
+        }
+    }
+    $ret claimed_by_device;
+}
+$fn: outer(ptr context, int64 line) -> bool {
+    runs[line] += 1;
+    $if (line == 1) { $unsafe { expect(lines_dispatch(&mut table, 2) && table.depth == 1, 31); } }
+    $ret true;
+}
+$fn: line_checks() -> void { $unsafe {
+    $var: InterruptController c;
+    c.mask <- controller_mask;
+    c.unmask <- controller_unmask;
+    c.finished <- controller_finished;
+    c.context <- 0 as ptr;
+    $var: int64 i <- 0;
+    $while (i < 8) { open[i] <- 1; i += 1; }
+    expect(lines_start(&mut table, 0 as *InterruptLine, 8, &c, 2) == LINES_REFUSED && lines_start(&mut table, &lines[0], 0, &c, 2) == LINES_REFUSED && lines_start(&mut table, &lines[0], 8, &c, 0) == LINES_REFUSED, 1);
+    expect(lines_start(&mut table, &lines[0], 8, &c, 2) == LINES_GOOD && open[0] == 0 && open[7] == 0, 2);
+    expect(lines_enable(&mut table, 3) == LINES_REFUSED && lines_claim(&mut table, 8, device, 0 as ptr) == LINES_REFUSED && lines_claim(&mut table, -1, device, 0 as ptr) == LINES_REFUSED, 3);
+    expect(lines_claim(&mut table, 3, device, 0 as ptr) == LINES_GOOD && lines_claim(&mut table, 3, device, 0 as ptr) == LINES_BUSY && open[3] == 0, 4);
+    expect(lines_enable(&mut table, 3) == LINES_GOOD && open[3] == 1 && lines_enable(&mut table, 3) == LINES_REFUSED, 5);
+    expect(lines_disable(&mut table, 3) == LINES_GOOD && lines_disable(&mut table, 3) == LINES_GOOD && lines_enable(&mut table, 3) == LINES_GOOD && open[3] == 0 && lines_enable(&mut table, 3) == LINES_GOOD && open[3] == 1, 6);
+    raise_inside <- -1;
+    claimed_by_device <- true;
+    expect(lines_dispatch(&mut table, 3) && runs[3] == 1 && finished[3] == 1 && table.depth == 0, 7);
+    expect(!lines_dispatch(&mut table, 8) && !lines_dispatch(&mut table, -1) && table.refused == 2, 8);
+    # again inside its own handler: not entered, open again afterwards
+    raise_inside <- 3;
+    expect(lines_dispatch(&mut table, 3) && runs[3] == 2 && finished[3] == 3 && open[3] == 1 && !lines[3].again, 9);
+    # a line nobody claims is masked at once
+    open[5] <- 1;
+    expect(!lines_dispatch(&mut table, 5) && open[5] == 0 && lines[5].dead && lines_enable(&mut table, 5) == LINES_REFUSED, 10);
+    # a claimed line that its device never raised is given up after the limit
+    claimed_by_device <- false;
+    $var: uint64 n <- 0;
+    $while (n < LINES_STRAY_LIMIT - 1) { lines_dispatch(&mut table, 3); n += 1; }
+    expect(open[3] == 1 && !lines[3].dead, 11);
+    lines_dispatch(&mut table, 3);
+    expect(open[3] == 0 && lines[3].dead && lines_enable(&mut table, 3) == LINES_REFUSED, 12);
+    expect(lines_release(&mut table, 3) == LINES_GOOD && lines_release(&mut table, 3) == LINES_REFUSED && lines_claim(&mut table, 3, device, 0 as ptr) == LINES_GOOD && lines_enable(&mut table, 3) == LINES_GOOD, 13);
+    # nesting of different lines, and the limit of two
+    expect(lines_claim(&mut table, 1, outer, 0 as ptr) == 0 && lines_claim(&mut table, 2, outer, 0 as ptr) == 0 && lines_enable(&mut table, 1) == 0 && lines_enable(&mut table, 2) == 0, 14);
+    expect(lines_dispatch(&mut table, 1) && runs[1] == 1 && runs[2] == 1, 15);
+    table.deepest <- 1;
+    claimed_by_device <- true;
+    raise_inside <- 2;
+    expect(lines_dispatch(&mut table, 3) && runs[2] == 1 && open[2] == 1 && !lines[2].again, 16);
+} }
+
+$var: Arr[DeferredWork:4] slots;
+$var: DeferredQueue queue;
+$var: Arr[uint64:16] order;
+$var: uint64 done;
+$fn: work(ptr argument) -> void {
+    order[done] <- argument as uint64;
+    done += 1;
+    # work that leaves more work, and a run from inside a run
+    $if (argument as uint64 == 1) { $unsafe { expect(deferred_add(&mut queue, work, 9 as ptr), 50); expect(deferred_run(&mut queue, 10) == 0, 51); } }
+}
+$fn: deferred_checks() -> void { $unsafe {
+    expect(!deferred_start(&mut queue, 0 as *DeferredWork, 4) && !deferred_add(&mut queue, work, 0 as ptr) && !deferred_start(&mut queue, &slots[0], 0), 40);
+    expect(deferred_start(&mut queue, &slots[0], 4) && deferred_run(&mut queue, 10) == 0, 41);
+    $var: uint64 i <- 1;
+    $while (i <= 4) { expect(deferred_add(&mut queue, work, i as ptr), 42); i += 1; }
+    expect(!deferred_add(&mut queue, work, 5 as ptr) && queue.lost == 1 && deferred_waiting(&mut queue) == 4, 43);
+    expect(deferred_run(&mut queue, 2) == 2 && deferred_waiting(&mut queue) == 3, 44);
+    expect(deferred_run(&mut queue, 10) == 3 && done == 5 && order[0] == 1 && order[1] == 2 && order[2] == 3 && order[3] == 4 && order[4] == 9, 45);
+    # many rounds over the same four places
+    i <- 100;
+    $while (i < 140) { deferred_add(&mut queue, work, i as ptr); done <- 0; expect(deferred_run(&mut queue, 1) == 1 && order[0] == i, 46); i += 1; }
+} }
+$fn: main() -> int32 {
+    line_checks();
+    deferred_checks();
+    $ret host_wrong;
+}

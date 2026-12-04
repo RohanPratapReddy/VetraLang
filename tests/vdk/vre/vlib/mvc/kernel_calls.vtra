@@ -1,0 +1,111 @@
+$lang: 6;
+# status: 0
+# toolkit kernel: the checks on the addresses of a program over an imitation of its pages, the table of system calls, and the registers a
+# return into a program is allowed. The block that stands for the program's memory ends at a page this process may not touch.
+$import: user;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/kernel/user_memory;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/kernel/system_calls;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/arch/x86_64/user_return;
+
+$var: int32 wrong;
+$fn: expect(bool holds, int32 number) -> void { $if (!holds && wrong == 0) { wrong <- number; } }
+
+# four pages of the program at LOW; behind[i] is where page i lies, rights[i] 0 none, 1 read, 3 read and write
+$const: uint64 LOW <- 0x40000000;
+$const: uint64 HIGH <- 0x40004000;
+$var: uint64 memory;
+$var: Arr[uint64:4] behind;
+$var: Arr[uint64:4] rights;
+$var: uint64 asked;
+$fn: translate(ptr context, uint64 page, bool writing) -> uint64 {
+    asked += 1;
+    expect(page >= LOW && page < HIGH && (page & 4095) == 0, 90);
+    $var: uint64 i <- (page - LOW) // 4096;
+    $if (i >= 4 || rights[i] == 0 || (writing && rights[i] != 3)) { $ret 0; }
+    $ret behind[i];
+}
+$var: Arr[uint8:12288] mine;
+$fn: copies() -> void {
+    $var: int64 r <- $sys_mmap(5 * 4096);
+    expect(!failed(r) && $sys_mprotect((r + 4 * 4096) as ptr, 4096, 0) == 0, 1);
+    memory <- r as uint64;
+    # the pages lie in another order than the program sees them
+    behind[0] <- memory + 8192;
+    behind[1] <- memory;
+    behind[2] <- memory + 12288;
+    behind[3] <- memory + 4096;
+    rights[0] <- 3;
+    rights[1] <- 1;
+    rights[2] <- 3;
+    rights[3] <- 0;
+    $var: UserSpace u;
+    expect(!user_start(&mut u, 0, HIGH, translate, 0 as ptr) && !user_start(&mut u, LOW + 1, HIGH, translate, 0 as ptr) && !user_start(&mut u, HIGH, LOW, translate, 0 as ptr) && !user_inside(&u, LOW, 0), 2);
+    expect(user_start(&mut u, LOW, HIGH, translate, 0 as ptr), 3);
+    expect(user_inside(&u, LOW, 0x4000) && !user_inside(&u, LOW, 0x4001) && !user_inside(&u, LOW - 1, 1) && !user_inside(&u, HIGH, 0) && !user_inside(&u, LOW + 8, 0xFFFFFFFFFFFFFFF8), 4);
+    store_u8((behind[0] + 4095) as ptr, 65);
+    store_u8(behind[1] as ptr, 66);
+    asked <- 0;
+    expect(user_copy_in(&u, &mine[0] as ptr, LOW + 4095, 2) == 0 && mine[0] == 65 && mine[1] == 66, 5);
+    # writing into a page that may only be read moves nothing, not even into the writable page before it
+    mine[0] <- 90;
+    mine[1] <- 91;
+    expect(user_copy_out(&u, LOW + 4095, &mine[0] as ptr, 2) == USER_BAD_ADDRESS && load_u8((behind[0] + 4095) as ptr) == 65, 6);
+    expect(user_copy_out(&u, LOW + 8192, &mine[0] as ptr, 2) == 0 && load_u8(behind[2] as ptr) == 90, 7);
+    # a range running into a page that is not there
+    mine[0] <- 7;
+    expect(user_copy_in(&u, &mine[0] as ptr, LOW, 12289) == USER_BAD_ADDRESS && mine[0] == 7 && user_copy_in(&u, &mine[0] as ptr, LOW, 12288) == 0, 8);
+    expect(user_copy_in(&u, &mine[0] as ptr, 0xFFFFFFFFFFFFFFFF, 2) == USER_BAD_ADDRESS && user_copy_in(&u, &mine[0] as ptr, 0, 0) == USER_BAD_ADDRESS && user_copy_in(&u, &mine[0] as ptr, LOW + 5, 0) == 0, 9);
+    $var: uint64 n <- 99;
+    store_u8((behind[0] + 4094) as ptr, 104);
+    store_u8((behind[0] + 4095) as ptr, 105);
+    store_u8(behind[1] as ptr, 0);
+    expect(user_text_in(&u, &mine[0] as ptr, 8, LOW + 4094, &mut n) == 0 && n == 2 && mine[0] == 104 && mine[1] == 105 && mine[2] == 0, 10);
+    expect(user_text_in(&u, &mine[0] as ptr, 2, LOW + 4094, &mut n) == USER_TOO_LONG && n == 0 && mine[0] == 0, 11);
+    expect(user_text_in(&u, &mine[0] as ptr, 0, LOW + 4094, &mut n) == USER_TOO_LONG, 12);
+    # no end before the page that is missing, and none before the end of the range
+    $var: uint64 i <- 0;
+    $while (i < 4096) { store_u8((behind[2] + i) as ptr, 1); i += 1; }
+    expect(user_text_in(&u, &mine[0] as ptr, 12288, LOW + 8192, &mut n) == USER_BAD_ADDRESS && mine[0] == 0, 13);
+    rights[3] <- 1;
+    i <- 0;
+    $while (i < 4096) { store_u8((behind[3] + i) as ptr, 1); i += 1; }
+    expect(user_text_in(&u, &mine[0] as ptr, 12288, LOW + 8192, &mut n) == USER_BAD_ADDRESS && mine[0] == 0, 14);
+}
+$fn: add_two(ptr context, *uint64 words) -> int64 { $ret (words[0] + words[1]) as int64; }
+$var: Arr[SystemCall:64] calls;
+$fn: dispatching() -> void {
+    $var: SystemCallTable t;
+    expect(!system_calls_start(&mut t, 0 as *SystemCall, 64, 0 as ptr) && !system_calls_start(&mut t, &calls[0], 0, 0 as ptr) && !system_calls_start(&mut t, &calls[0], 5000, 0 as ptr), 20);
+    expect(system_call_claim(&mut t, 0, add_two) == SYSTEM_CALL_REFUSED, 21);
+    expect(system_calls_start(&mut t, &calls[0], 64, 0 as ptr) && system_call_claim(&mut t, LINUX_CALL_WRITE, add_two) == 0 && system_call_claim(&mut t, LINUX_CALL_WRITE, add_two) == SYSTEM_CALL_BUSY && system_call_claim(&mut t, 64, add_two) == SYSTEM_CALL_REFUSED, 22);
+    $var: Arr[uint64:6] words;
+    words[0] <- 40;
+    words[1] <- 2;
+    expect(system_call_dispatch(&mut t, LINUX_CALL_WRITE, &words[0]) == 42, 23);
+    expect(system_call_dispatch(&mut t, 0, &words[0]) == SYSTEM_CALL_UNKNOWN && system_call_dispatch(&mut t, 64, &words[0]) == SYSTEM_CALL_UNKNOWN && system_call_dispatch(&mut t, 0xFFFFFFFFFFFFFFFF, &words[0]) == SYSTEM_CALL_UNKNOWN && t.unknown == 3, 24);
+    # the numbers are those the host answers to
+    expect($sys_call(39) == process_identity() && LINUX_CALL_PROCESS_ID == 39 && LINUX_CALL_EXIT_GROUP == 231, 25);
+}
+$fn: returning() -> void {
+    $var: UserReturn r;
+    r.instruction <- LOW;
+    r.stack <- HIGH;
+    r.flags <- 0xFFFFFFFFFFFFFFFF;
+    expect(user_return_check(&mut r, LOW, HIGH) && r.flags == 0x50FD7, 30);
+    r.flags <- 0;
+    expect(user_return_check(&mut r, LOW, HIGH) && r.flags == 0x202, 31);
+    r.instruction <- HIGH;
+    r.flags <- 0x3000;
+    expect(!user_return_check(&mut r, LOW, HIGH) && r.flags == 0x3000, 32);
+    r.instruction <- LOW;
+    r.stack <- 0xFFFFFFFF80000000;
+    expect(!user_return_check(&mut r, LOW, HIGH), 33);
+    r.stack <- LOW;
+    expect(!user_return_check(&mut r, LOW, 0xFFFFFFFF80000000) && !user_return_check(&mut r, HIGH, LOW), 34);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    copies();
+    dispatching();
+    returning();
+    $ret wrong as int64;
+}

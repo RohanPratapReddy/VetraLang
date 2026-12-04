@@ -1,0 +1,92 @@
+$lang: 6;
+# mvc toolkit, kernel: every address a program hands to the kernel. A program has one range of addresses; the kernel reaches a page of it
+# only through a function that walks the program's tables and answers where that page lies in the kernel's own view, or nothing. A copy first
+# asks for every page it needs and moves nothing when one is missing or may not be written. The kernel works on its own copy afterwards,
+# never on the program's bytes. The tables must not change during a call: one processor, or the caller locks the program's memory. Plain
+# logic for the kernel and user profiles; no tables of a processor are involved in the hosted test.
+$import: ../core/bits;
+$import: ../core/region;
+
+$const: uint64 USER_PAGE <- 4096;
+$const: int64 USER_BAD_ADDRESS <- -14;
+$const: int64 USER_TOO_LONG <- -36;
+
+# translate(context, page, writing): the kernel's address of that page of the program, or 0 when the program may not use it so
+$struct: UserSpace {
+    uint64 low;
+    uint64 high;
+    $fn(ptr, uint64, bool) -> uint64 translate;
+    ptr context;
+}
+
+# low and high are the first address of the program and the first one after it, both on a page. False, with a range that admits nothing, else
+$fn: user_start(&mut UserSpace u, uint64 low, uint64 high, $fn(ptr, uint64, bool) -> uint64 translate, ptr context) -> bool {
+    u.translate <- translate;
+    u.context <- context;
+    u.low <- 0;
+    u.high <- 0;
+    $if (low == 0 || low >= high || (low & (USER_PAGE - 1)) != 0 || (high & (USER_PAGE - 1)) != 0) { $ret false; }
+    u.low <- low;
+    u.high <- high;
+    $ret true;
+}
+# whether the range lies inside the program's addresses; no sum that could wrap is formed
+$fn: user_inside(&UserSpace u, uint64 address, uint64 length) -> bool { $ret address >= u.low && address < u.high && length <= u.high - address; }
+# whether every page of the range can be used so; an empty range asks nothing of any page but has to lie inside
+$fn: user_reachable(&UserSpace u, uint64 address, uint64 length, bool writing) -> bool {
+    $if (!user_inside(u, address, length)) { $ret false; }
+    $if (length == 0) { $ret true; }
+    $var: uint64 page <- address & ~(USER_PAGE - 1);
+    $var: uint64 last <- (address + length - 1) & ~(USER_PAGE - 1);
+    $loop {
+        $if (u.translate(u.context, page, writing) == 0) { $ret false; }
+        $if (page == last) { $break; }
+        page += USER_PAGE;
+    }
+    $ret true;
+}
+$fn: user_move(&UserSpace u, ptr mine, uint64 address, uint64 length, bool outward) -> int64 {
+    $if (!user_reachable(u, address, length, outward)) { $ret USER_BAD_ADDRESS; }
+    $var: uint64 done <- 0;
+    $while (done < length) {
+        $var: uint64 at <- address + done;
+        $var: uint64 offset <- at & (USER_PAGE - 1);
+        $var: uint64 piece <- USER_PAGE - offset;
+        $if (piece > length - done) { piece <- length - done; }
+        $var: uint64 page <- u.translate(u.context, at - offset, outward);
+        $if (page == 0) { $ret USER_BAD_ADDRESS; }
+        $if (outward) { region_move((page + offset) as ptr, mine + done as int64, piece); }
+        $else { region_move(mine + done as int64, (page + offset) as ptr, piece); }
+        done += piece;
+    }
+    $ret 0;
+}
+# length bytes of the program into the kernel's target: 0 or USER_BAD_ADDRESS
+$fn: user_copy_in(&UserSpace u, ptr target, uint64 address, uint64 length) -> int64 { $ret user_move(u, target, address, length, false); }
+$fn: user_copy_out(&UserSpace u, uint64 address, ptr source, uint64 length) -> int64 { $ret user_move(u, source, address, length, true); }
+# a zero terminated text of the program, at most capacity bytes with its end, into target; length takes the length without the end. On a
+# failure target holds the empty text. Each byte is read once
+$fn: user_text_in(&UserSpace u, ptr target, uint64 capacity, uint64 address, &mut uint64 length) -> int64 {
+    *length <- 0;
+    $if (capacity == 0) { $ret USER_TOO_LONG; }
+    store_u8(target, 0);
+    $var: uint64 n <- 0;
+    $var: uint64 page <- 0;
+    $var: uint64 known <- 0;
+    $while (n < capacity) {
+        $if (!user_inside(u, address, n + 1)) { store_u8(target, 0); $ret USER_BAD_ADDRESS; }
+        $var: uint64 at <- address + n;
+        $var: uint64 offset <- at & (USER_PAGE - 1);
+        $if (page == 0 || known != at - offset) {
+            known <- at - offset;
+            page <- u.translate(u.context, known, false);
+            $if (page == 0) { store_u8(target, 0); $ret USER_BAD_ADDRESS; }
+        }
+        $var: uint8 c <- load_u8((page + offset) as ptr);
+        store_u8(target + n as int64, c);
+        $if (c == 0) { *length <- n; $ret 0; }
+        n += 1;
+    }
+    store_u8(target, 0);
+    $ret USER_TOO_LONG;
+}
