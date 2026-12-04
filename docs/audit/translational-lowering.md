@@ -94,16 +94,19 @@ The input is the textual MIR that `rustc` prints with `-C panic=abort`; the comp
 | Construct | State |
 | :--- | :--- |
 | `package main` in one file; `import "os"` for `os.Exit` | supported; other packages, other imports, package variables, `init`, compiler directives and build constraints refused |
-| `int`, `int8` to `int64`, `uint`, `uint8` to `uint64`, `byte`, `rune`, `bool`, arrays of these (also nested, up to 262144 bytes) | supported; floating, slices, maps, pointers, channels, interfaces refused |
-| Strings: constants, escaped and raw literals, variables, arrays and fields of strings, comparisons, `len`, bytes, cuts, `for range` over runes, `switch` | supported without joining at run time (it needs the collected heap); writes into a string and conversions to or from strings refused |
-| Structure types of the file (nested with arrays and strings), composite literals, fields, assignment, parameters and results by value, `range` over an array of them | supported; types are declared before use; other type declarations, embedded fields, tags and structure comparison refused |
+| `int`, `int8` to `int64`, `uint`, `uint8` to `uint64`, `byte`, `rune`, `bool`, arrays of these (also nested, up to 262144 bytes) | supported; floating, maps, pointers, channels, interfaces refused |
+| Slices of any lowered type with a size: `nil` and comparison with it, `make`, literals, `append` (values, a spread slice, a string onto bytes), `copy`, `len`, `cap`, indexing, cuts with two and three bounds, `for range`, in fields, arrays, parameters and results | supported over the heap described below; cutting an array, keyed elements, comparison of slices refused; something that can write elements (a call given a slice, `append`, `copy`) after an element was read in the same statement is refused, since `gc` may read afterwards |
+| Strings: constants, escaped and raw literals, variables, arrays and fields of strings, comparisons, `len`, bytes, cuts, `for range` over runes, `switch`, joining, `[]byte(s)`, `string(b)` | supported; writes into a string and conversions to or from runes refused |
+| Structure types of the file (nested with arrays, slices and strings), composite literals, fields, assignment, parameters and results by value, `range` over an array of them | supported; types are declared before use; other type declarations, embedded fields, tags and structure comparison refused |
 | Constants of the file, typed and untyped | supported as signed 64 bit numbers; a larger constant (also in between) is refused; `iota`, repeated lines and constants inside functions refused |
 | Functions with named parameters and at most one result, recursion; arrays, structures and strings passed and returned by value | supported; methods, generics, function values and literals, variadic and several results refused |
 | `var`, `:=`, assignment of lists, update operators, `++`, `--`, blocks, scopes | supported; an assignment with calls on both sides refused; a declaration that hides a predeclared name refused |
 | Integer, bit, shift, comparison and logical operators, integer conversions, array literals, indexing, `len` of an array variable | supported; comparison of arrays refused |
 | `if`, the three forms of `for`, `for range` over integers and arrays, `switch` with and without a value, `break`, `continue`, `return` | supported; labels, `goto`, `fallthrough`, type switches, `go`, `defer`, `select` refused |
 | Checks of the language: types, constant ranges, unused variables and imports, missing return | refused as invalid; the checker is this front end's own and covers only the subset |
-| Division by zero, index out of range, negative shift count, `panic` of a constant string, string index and cut bounds | message on standard error, status 2; only the start of the runtime's text (no index values, no stack trace) |
+| Division by zero, index out of range, negative shift count, `panic` of a constant string, index and cut bounds of strings and slices, lengths of `make` | message on standard error, status 2; only the start of the runtime's text (no index values, no stack trace) |
+
+The heap is **not collected**, unlike the design set's (precise mark and sweep over shadow frames, not built): 1 GiB of address space is reserved at the first allocation and only grows, so a program whose allocations add up to more ends with `fatal error: runtime: out of memory` and status 2 where `gc` would go on; joining strings in a long loop reaches this soonest. The capacity of a grown slice and of `[]byte(s)` follows the heap path of the 1.26.8 runtime (compared with a build without optimisation; an optimised `gc` build keeps some slices on the stack and gives them other capacities, which the language allows).
 
 Known differences: the stack is the process's, so a recursion deep enough to need a growing goroutine stack ends by a signal; where an expression holds both a check that can panic and a call that ends the process, the order is the textual one (the language leaves it open, `gc` may run the call first). The design set asks for more: the `go` provider is not probed or run, the unit word names no provider tool, and refusals carry the shared translation codes, not the Go band.
 
@@ -173,11 +176,11 @@ Compiler used: a private copy of the stable build, which compiled the compiler s
 | :--- | :--- | :--- |
 | `c_accepted`, `c_refused` | 14 and 25 checks passed | C samples: status as native, recovery byte for byte; refused sources, damaged and foreign trees |
 | `cpp_accepted`, `cpp_refused` | 2 and 11 passed | two C++ samples, eleven refused sources |
-| `go_accepted`, `go_refused` | 24 and 21 passed | twelve programs (six end in a panic): status and first panic line as native `go`, recovery byte for byte; eighteen refused or invalid sources, 900 damaged sources without a crash. Further small programs, valid and invalid, were compared with `go` in scratch only |
+| `go_accepted`, `go_refused` | 36 and 23 passed | eighteen programs (eight end in a panic): status and first panic line as native `go`, recovery byte for byte; nineteen refused or invalid sources, 1200 damaged sources without a crash. Further small programs, valid and invalid, were compared with `go` in scratch only |
 | `llvm_accepted`, `llvm_refused` | 43 and 32 passed | modules at `-O0`, `-Os`, `-O3` from the C samples plus hand written modules (odd widths as values and in memory, `llvm.trap`, aggregate values and their parameters, merges and selections, under aligned accesses, integer intrinsics, fixed point products and quotients, atomics, the last two also compared with `lli`), recovery, refused languages; refused modules. Every recorded sample is lowered. Modules printed by clang from samples of the integer built-ins and of bit fields at three levels were also lowered and matched the native status, in scratch only (not recorded) |
 | `java_accepted`, `java_refused` | 6 and 11 passed | three classes against the recorded behaviour of `java`, recovery refused; ten refused classes, 300 damaged class files without a crash |
 | `rust_accepted`, `rust_refused` | 12 and 10 passed | six programs (three abort on a failed check), recovery; eight refused dumps, 600 damaged dumps without a crash |
-| `emit_samples` | 61 passed | emitted C of the accepted C, C++, Java, Rust and Go samples at `-O0` and `-O2` against the back end; 200 damaged modules without a crash |
+| `emit_samples` | 73 passed | emitted C of the accepted C, C++, Java, Rust and Go samples at `-O0` and `-O2` against the back end; 200 damaged modules without a crash |
 | `emit_programs_*` (seven files) | 416 passed, 17 refused by name (printed, not failures; the set of programs is the compiler's and changes) | the same over the compiler's language programs (`tests/vetrac/compl/lang`); `-O2` only below 400 kB of C |
 
 The router library was compiled with the same compiler and its smoke test returned true (an earlier pass).
@@ -199,7 +202,7 @@ Damaged inputs that were still accepted were not judged for meaning.
 
 ## Resume list
 
-1. Go: slices and the collected heap (then joining strings), pointers, methods, several results, package variables, other packages and the runtime they need; the provider probe and the Go diagnostics band. JavaScript and TypeScript (Vetra reader and runtime model), Python (provider and runtime model), Ruby (reader; no toolchain here): refused by the program today.
+1. Go: collection of the heap, cuts of arrays (with escape to the heap), pointers, maps, methods, several results, package variables, other packages and the runtime they need; the provider probe and the Go diagnostics band. JavaScript and TypeScript (Vetra reader and runtime model), Python (provider and runtime model), Ruby (reader; no toolchain here): refused by the program today.
 2. VBF to source: C only. Open: exception handling, vectors, 128 bit atomics, foreign functions in the C emitter; other targets; structured output; the emission tables of engine Part 25.
 3. Rust: structures and tuples across calls, array results and nested arrays, slices and references, enumerations and `match` on them; generics need either substitution or the exporter of the full profile.
 4. Java: arrays, objects and fields, virtual calls, exceptions, strings; a collector decision comes first.
