@@ -1202,7 +1202,7 @@ $impl: RustImHashMap[K, V] {
                 $else { nes.push(e); }
                 i <- i + 1;
             }
-            $if (!found) { nes.push(_RustEcoHamtEntry[K, V] { hv: hv, key: k, val: v }); added <- true; }
+            $if (!found) { nes.push(_RustEcoHamtEntry[K, V] { hv: hv, key: k, val: v }); *added <- true; }
             $var: uint64 nid <- pool.len();
             pool.push(_RustEcoHamtNode[K, V] { data_map: 0, node_map: 0, entries: nes, children: [], is_collision: true });
             $ret nid;
@@ -1273,7 +1273,7 @@ $impl: RustImHashMap[K, V] {
         $var: $list[uint64] nch3 <- [];
         i <- 0;
         $while (i < pool[cur].children.len()) { nch3.push(pool[cur].children[i]); i <- i + 1; }
-        added <- true;
+        *added <- true;
         $var: uint64 nid3 <- pool.len();
         pool.push(_RustEcoHamtNode[K, V] { data_map: dm | bit, node_map: nm, entries: nes3, children: nch3, is_collision: false });
         $ret nid3;
@@ -1448,7 +1448,7 @@ $impl: RustImOrdMap[K, V] {
 
     $mtd: _ins(p: &$list[_RustEcoOrdNode[K, V]], cur: uint64, k: K, v: V, added: &mut bool) -> uint64 {
         $if (cur == DSA_NIL_U64) {
-            added <- true;
+            *added <- true;
             $ret $cslf._mk(p, k, v, DSA_NIL_U64, DSA_NIL_U64);
         }
         $if (k < p[cur].key) {
@@ -2450,8 +2450,7 @@ $impl: RustFstMap {
         $var: uint64 i <- 0;
         $while (i < $cslf.states[sid].edges.len()) {
             $var: _RustEcoFstEdge e <- $cslf.states[sid].edges[i];
-            $var: $list[uint8] ch_b <- [e.ch];
-            $var: str next_s <- cur_str + (ch_b as str);
+            $var: str next_s <- cur_str + dsa_byte_text(e.ch);
             $cslf._collect_from(e.target, next_s, acc + e.output, out);
             i <- i + 1;
         }
@@ -2903,7 +2902,7 @@ $impl: RustRStarTree[T] {
             $var: uint64 i <- 0;
             $while (i < $cslf.nodes[nid].entries.len()) {
                 $var: float64 d2 <- $cslf.nodes[nid].entries[i].box.min_dist_sq(qx, qy);
-                $if (d2 < best_d) { best_d <- d2; best_item <- Option[T]::Some($cslf.nodes[nid].entries[i].item); }
+                $if (d2 < *best_d) { *best_d <- d2; *best_item <- Option[T]::Some($cslf.nodes[nid].entries[i].item); }
                 i <- i + 1;
             }
             $ret;
@@ -2911,7 +2910,7 @@ $impl: RustRStarTree[T] {
         $var: uint64 i <- 0;
         $while (i < $cslf.nodes[nid].children.len()) {
             $var: uint64 cid <- $cslf.nodes[nid].children[i];
-            $if ($cslf.nodes[cid].mbr.min_dist_sq(qx, qy) < best_d) {
+            $if ($cslf.nodes[cid].mbr.min_dist_sq(qx, qy) < *best_d) {
                 $cslf._nn_rec(cid, qx, qy, best_d, best_item);
             }
             i <- i + 1;

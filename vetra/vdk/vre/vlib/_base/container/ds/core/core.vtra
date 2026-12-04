@@ -308,6 +308,24 @@ $impl: KeyHash for int32 { $mtd: hash() -> uint64 { $ret ((*$cslf) as int64) as 
 $impl: KeyHash for int64 { $mtd: hash() -> uint64 { $ret (*$cslf) as uint64; } }
 $impl: KeyHash for bool { $mtd: hash() -> uint64 { $if (*$cslf) { $ret 1; } $ret 0; } }
 
+# a text holding a copy of the bytes
+$fn: dsa_list_text(bytes: &$list[uint8]) -> str {
+    $var: uint64 n <- bytes.len();
+    $var: str r <- str_alloc(n);
+    r.length <- n;
+    $var: uint64 i <- 0;
+    $while (i < n) { store_u8(r.data + i, bytes[i]); i <- i + 1; }
+    $ret r;
+}
+
+# a text holding one byte
+$fn: dsa_byte_text(b: uint8) -> str {
+    $var: str r <- str_alloc(1);
+    r.length <- 1;
+    store_u8(r.data, b);
+    $ret r;
+}
+
 $struct: SplitMix64Hasher {
     uint64 state;
 }

@@ -905,12 +905,12 @@ $fn: _py_sift_down[T](heap: &$list[T], idx_in: uint64, is_max: bool) -> void {
 $fn: py_heapify[T](heap: &$list[T]) -> void {
     $if (heap.len() <= 1) { $ret; }
     $var: uint64 i <- heap.len() >&s 1;
-    $while (i > 0) { i <- i - 1; _py_sift_down(heap, i, false); }
+    $while (i > 0) { i <- i - 1; _py_sift_down[T](heap,i, false); }
 }
 
 $fn: py_heappush[T](heap: &$list[T], item: T) -> void {
     heap.push(item);
-    _py_sift_up(heap, heap.len() - 1, false);
+    _py_sift_up[T](heap,heap.len() - 1, false);
 }
 
 $fn: py_heappop[T](heap: &$list[T]) -> Result[T, CollectionError] {
@@ -919,7 +919,7 @@ $fn: py_heappop[T](heap: &$list[T]) -> Result[T, CollectionError] {
     $var: uint64 last <- heap.len() - 1;
     heap[0] <- heap[last];
     heap.pop();
-    $if (heap.len() > 0) { _py_sift_down(heap, 0, false); }
+    $if (heap.len() > 0) { _py_sift_down[T](heap,0, false); }
     $ret Result[T, CollectionError]::Ok(out);
 }
 
@@ -927,7 +927,7 @@ $fn: py_heapreplace[T](heap: &$list[T], item: T) -> Result[T, CollectionError] {
     $if (heap.len() == 0) { $ret Result[T, CollectionError]::Err(CollectionError::ERR_COLL_EMPTY); }
     $var: T out <- heap[0];
     heap[0] <- item;
-    _py_sift_down(heap, 0, false);
+    _py_sift_down[T](heap,0, false);
     $ret Result[T, CollectionError]::Ok(out);
 }
 
@@ -935,7 +935,7 @@ $fn: py_heappushpop[T](heap: &$list[T], item: T) -> T {
     $if (heap.len() > 0 && heap[0] < item) {
         $var: T out <- heap[0];
         heap[0] <- item;
-        _py_sift_down(heap, 0, false);
+        _py_sift_down[T](heap,0, false);
         $ret out;
     }
     $ret item;
@@ -944,12 +944,12 @@ $fn: py_heappushpop[T](heap: &$list[T], item: T) -> T {
 $fn: py_heapify_max[T](heap: &$list[T]) -> void {
     $if (heap.len() <= 1) { $ret; }
     $var: uint64 i <- heap.len() >&s 1;
-    $while (i > 0) { i <- i - 1; _py_sift_down(heap, i, true); }
+    $while (i > 0) { i <- i - 1; _py_sift_down[T](heap,i, true); }
 }
 
 $fn: py_heappush_max[T](heap: &$list[T], item: T) -> void {
     heap.push(item);
-    _py_sift_up(heap, heap.len() - 1, true);
+    _py_sift_up[T](heap,heap.len() - 1, true);
 }
 
 $fn: py_heappop_max[T](heap: &$list[T]) -> Result[T, CollectionError] {
@@ -958,7 +958,7 @@ $fn: py_heappop_max[T](heap: &$list[T]) -> Result[T, CollectionError] {
     $var: uint64 last <- heap.len() - 1;
     heap[0] <- heap[last];
     heap.pop();
-    $if (heap.len() > 0) { _py_sift_down(heap, 0, true); }
+    $if (heap.len() > 0) { _py_sift_down[T](heap,0, true); }
     $ret Result[T, CollectionError]::Ok(out);
 }
 
@@ -966,7 +966,7 @@ $fn: py_heappushpop_max[T](heap: &$list[T], item: T) -> T {
     $if (heap.len() > 0 && item < heap[0]) {
         $var: T out <- heap[0];
         heap[0] <- item;
-        _py_sift_down(heap, 0, true);
+        _py_sift_down[T](heap,0, true);
         $ret out;
     }
     $ret item;
@@ -976,7 +976,7 @@ $fn: py_heapreplace_max[T](heap: &$list[T], item: T) -> Result[T, CollectionErro
     $if (heap.len() == 0) { $ret Result[T, CollectionError]::Err(CollectionError::ERR_COLL_EMPTY); }
     $var: T out <- heap[0];
     heap[0] <- item;
-    _py_sift_down(heap, 0, true);
+    _py_sift_down[T](heap,0, true);
     $ret Result[T, CollectionError]::Ok(out);
 }
 
@@ -1032,8 +1032,8 @@ $impl: PyMinHeap[T] {
         py_heapify[T](&h);
         $ret PyMinHeap[T] { items: h };
     }
-    $mtd: push(v: T) -> void { py_heappush(&$cslf.items, v); }
-    $mtd: pop() -> Result[T, CollectionError] { $ret py_heappop(&$cslf.items); }
+    $mtd: push(v: T) -> void { py_heappush[T](&$cslf.items, v); }
+    $mtd: pop() -> Result[T, CollectionError] { $ret py_heappop[T](&$cslf.items); }
     $mtd: peek() -> Option[T] {
         $if ($cslf.items.len() == 0) { $ret Option[T]::None; }
         $ret Option[T]::Some($cslf.items[0]);

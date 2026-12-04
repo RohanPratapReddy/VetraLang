@@ -3865,7 +3865,7 @@ $impl: VavrPersistentHashMap[K, V] {
         node_id: uint64,
         shift: uint32,
         ei_new: uint64,
-        added: &bool
+        added: &mut bool
     ) -> uint64 {
         $var: _EjHamtNode nd <- ns[node_id];
         $var: uint64 hv <- es[ei_new].hv;
@@ -3882,7 +3882,7 @@ $impl: VavrPersistentHashMap[K, V] {
                 i <- i + 1;
             }
             nd.kv_idx.push(ei_new);
-            added <- true;
+            *added <- true;
             $var: uint64 nid2 <- ns.len();
             ns.push(nd);
             $ret nid2;
@@ -3899,7 +3899,7 @@ $impl: VavrPersistentHashMap[K, V] {
                 $ret nid3;
             }
             # Split data slot into sub-node pushing both entries down
-            added <- true;
+            *added <- true;
             $var: uint64 sub_id <- DSA_NIL_U64;
             $if (shift + 5 >= 60) {
                 sub_id <- ns.len();
@@ -3911,8 +3911,8 @@ $impl: VavrPersistentHashMap[K, V] {
                 ns.push(_EjHamtNode { is_collision: false, data_map: 0, node_map: 0, kv_idx: [], sub_idx: [] });
                 $var: bool d1 <- false;
                 $var: bool d2 <- false;
-                $var: uint64 s1 <- $cslf._put_node(ns, es, empty_sub, shift + 5, ei_old, &d1);
-                sub_id <- $cslf._put_node(ns, es, s1, shift + 5, ei_new, &d2);
+                $var: uint64 s1 <- $cslf._put_node(ns, es, empty_sub, shift + 5, ei_old, &mut d1);
+                sub_id <- $cslf._put_node(ns, es, s1, shift + 5, ei_new, &mut d2);
             }
             nd.data_map <- nd.data_map & (~bit);
             _ej_del_at[uint64](&nd.kv_idx, di);
@@ -3931,7 +3931,7 @@ $impl: VavrPersistentHashMap[K, V] {
             ns.push(nd);
             $ret nid5;
         }
-        added <- true;
+        *added <- true;
         $var: uint64 di2 <- _ej_popcnt_u32(nd.data_map & (bit - 1));
         nd.data_map <- nd.data_map | bit;
         _ej_ins_at(&nd.kv_idx, di2, ei_new);
@@ -3947,7 +3947,7 @@ $impl: VavrPersistentHashMap[K, V] {
         $var: uint64 ei_new <- es.len();
         es.push(_EjHamtEntry[K, V] { key: k, val: v, hv: hv });
         $var: bool added <- false;
-        $var: uint64 new_root <- $cslf._put_node(&ns, &es, $cslf.root, 0, ei_new, &added);
+        $var: uint64 new_root <- $cslf._put_node(&ns, &es, $cslf.root, 0, ei_new, &mut added);
         $var: uint64 ncnt <- $cslf.count_len;
         $if (added) { ncnt <- ncnt + 1; }
         $ret VavrPersistentHashMap[K, V] {

@@ -2053,7 +2053,7 @@ $impl: PyPMap[K, V] {
             }
             $if (!found) {
                 nes.push(_PyEcoHamtEntry[K, V] { hv: hv, key: k, val: v });
-                added <- true;
+                *added <- true;
             }
             $var: uint64 nid <- pool.len();
             pool.push(_PyEcoHamtNode[K, V] {
@@ -2142,7 +2142,7 @@ $impl: PyPMap[K, V] {
         $var: $list[uint64] nch3 <- [];
         i <- 0;
         $while (i < pool[cur].children.len()) { nch3.push(pool[cur].children[i]); i <- i + 1; }
-        added <- true;
+        *added <- true;
         $var: uint64 nid3 <- pool.len();
         pool.push(_PyEcoHamtNode[K, V] {
             data_map: dm | bit, node_map: nm, entries: nes3, children: nch3, is_collision: false
@@ -2173,7 +2173,7 @@ $impl: PyPMap[K, V] {
             $var: uint64 i <- 0;
             $while (i < pool[cur].entries.len()) {
                 $var: _PyEcoHamtEntry[K, V] e <- pool[cur].entries[i];
-                $if (e.hv == hv && e.key == k) { removed <- true; } $else { nes.push(e); }
+                $if (e.hv == hv && e.key == k) { *removed <- true; } $else { nes.push(e); }
                 i <- i + 1;
             }
             $var: uint64 nid <- pool.len();
@@ -2189,7 +2189,7 @@ $impl: PyPMap[K, V] {
         $if ((dm & bit) != 0) {
             $var: uint64 idx <- _py_eco_popcnt_u32(dm & (bit - 1));
             $if (pool[cur].entries[idx].hv == hv && pool[cur].entries[idx].key == k) {
-                removed <- true;
+                *removed <- true;
                 $var: $list[_PyEcoHamtEntry[K, V]] nes2 <- [];
                 $var: uint64 i <- 0;
                 $while (i < pool[cur].entries.len()) {
@@ -2210,7 +2210,7 @@ $impl: PyPMap[K, V] {
         $if ((nm & bit) != 0) {
             $var: uint64 cpos <- _py_eco_popcnt_u32(nm & (bit - 1));
             $var: uint64 sub_new <- $cslf._remove_node(pool, pool[cur].children[cpos], shift + 4, hv, k, removed);
-            $if (!removed) { $ret cur; }
+            $if (!*removed) { $ret cur; }
             $var: $list[_PyEcoHamtEntry[K, V]] nes3 <- [];
             $var: uint64 i <- 0;
             $while (i < pool[cur].entries.len()) { nes3.push(pool[cur].entries[i]); i <- i + 1; }
