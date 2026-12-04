@@ -15,9 +15,8 @@ $import: ../errors;
 $import: ../core;
 
 $fn:"boa_render"(&SqlAst x, uint64 node, uint64 dialect, &DbSink s, &[DbParam] binds, &uint64 nbinds) -> int64 {
-    $var: SqlCtx c;
+    $var: SqlCtx c <- sql_ctx_new(x, s, dialect, binds);
     $var: int64 st <- 0;
-    sql_ctx_init(&c, x, s, dialect, binds);
     st <- sql_render(&c, node);
     *nbinds <- c.nbinds;
     $if (st != 0) { $ret st; }
