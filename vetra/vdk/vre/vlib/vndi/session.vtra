@@ -1132,6 +1132,18 @@ $fn: vndi_unsigned_origin(&mount_entry m) -> provenance {
     $ret vndi_provenance(vndi_origin_local, "", 0);
 }
 
+# whether a directory entry hands over anything beside the four attributes that carry its signed record. Names of
+# directory attributes match without regard to case
+$fn: vndi_unsigned_attributes(&attribute_set a) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < a.entries.len()) {
+        $var: str id <- vndi_lower_str(a.entries[i].id);
+        $if (id != "vetra-record" && id != "vetra-record-schema" && id != "vetra-record-statement" && id != "vetra-record-signature") { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
 # a store that naming itself writes: every entry in it is signed, with its attributes
 $fn: vndi_signed_store(naming_scheme kind) -> bool { $ret kind == naming_scheme::file_scheme || kind == naming_scheme::registry_scheme; }
 
@@ -2520,6 +2532,9 @@ $fn: vndi_search_take(&context c, &resolved_name r, &composite_name target, &sea
                     Err(f) => { keep <- false; *refusal <- Some(f); }
                 }
             }
+            # SG4: a directory signs its record only. An entry has one origin, so one that also hands over attributes
+            # nobody signed takes theirs
+            $if (!store && vndi_needs_signature(kind) && vndi_unsigned_attributes(&e.attributes)) { e.origin <- vndi_unsigned_origin(&st.mounts[r.mount].entry); }
             $if (keep && store) {
                 $if (request.matching) { keep <- vndi_matches_wanted(&p.entries[i].attributes, &request.wanted); }
                 $else { keep <- vndi_filter_matches(&request.query, &p.entries[i].attributes, &no_rules, &mut steps)?; }

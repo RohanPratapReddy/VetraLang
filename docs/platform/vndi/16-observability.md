@@ -71,6 +71,8 @@ $struct: audit_record {
 
 Denials are always recorded; mutations when `naming.observe.audit` is `mutations` (default) or `all`; reads when `all`. The audit sink is bounded; when it is full, mutations fail with `ERR_VNDI_RESOURCE_EXHAUSTED` before being sent, and denial records are counted.
 
+The sink is held in memory: the program takes the records (`drain_audit`), and records not taken are gone when the process ends. The library holds no output of its own to finish at exit (files are written and synchronised inside the operation that changes them), so it registers no exit hook.
+
 # 5. Redaction
 
 Values, secret attribute values, credentials, filter assertion values and server diagnostic text above debug level are never emitted. Filters appear as shapes (`(&(objectClass=?)(mail=?))`). Names can be personal data: a mount option `redact_names` replaces them with a keyed digest.
