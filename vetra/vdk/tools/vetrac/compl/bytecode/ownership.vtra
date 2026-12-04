@@ -164,9 +164,10 @@ $fn: own_slot_holds_element(ptr cx, int64 slot, int64 u) -> bool {
     }
     $ret false;
 }
-# "c.clone()" of a list, dictionary or set copies one level: elements that own storage themselves would be shared by both
+# "c.clone()" of a list, dictionary or set copies one level: elements that own storage themselves would be shared by both. The libraries and tools
+# of the tree are held to this too; only the prelude and the seed stage are not
 $fn: own_clone_check(ptr cx, int64 t, ptr np, int64 nl, int64 at) -> void {
-    $if (!own_strict(cx) || !name_is(np, nl, "clone")) { $ret; }
+    $if ((rd(cx, C_FLAGS) & F_SEED) != 0 || rd(cx, P_MOD) == rd(cx, P_PRELUDE) || !name_is(np, nl, "clone")) { $ret; }
     $if (t >= T_USER && ty_is_ref(cx, t)) { t <- ty_pointee(cx, t); }
     $if (t < T_USER || !(ty_instance_of(cx, t, "$list") || ty_instance_of(cx, t, "$dict") || ty_instance_of(cx, t, "$set"))) { $ret; }
     $var: int64 n <- rd(ty_rec(cx, t), 120);
@@ -186,7 +187,7 @@ $fn: own_place(ptr cx) -> bool {
 # "<- *reference" of a value that holds containers (the compiler's own sources aside); existing library sources still do this, so it is asked for
 $const: int64 F_LIBCOPY <- 2048;
 $fn: own_place_stored(ptr cx) -> bool {
-    $if (!own_strict(cx) && !((rd(cx, C_FLAGS) & F_LIBCOPY) != 0 && tok_is_op(cx, op1(42)) && (rd(cx, C_FLAGS) & F_SEED) == 0 && !mod_in(cx, rd(cx, P_MOD), "/vetrac/compl/", 14))) { $ret false; }
+    $if (!own_strict(cx) && !((rd(cx, C_FLAGS) & F_LIBCOPY) != 0 && tok_is_op(cx, op1(42)) && (rd(cx, C_FLAGS) & F_SEED) == 0 && rd(cx, P_MOD) != rd(cx, P_PRELUDE) && !mod_in(cx, rd(cx, P_MOD), "/vetrac/compl/", 14))) { $ret false; }
     $ret own_place_shape(cx);
 }
 $fn: own_place_shape(ptr cx) -> bool {

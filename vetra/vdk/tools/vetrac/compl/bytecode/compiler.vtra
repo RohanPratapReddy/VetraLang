@@ -5440,6 +5440,13 @@ $fn: parse_expr(ptr cx) -> void {
     }
 }
 
+# "as" and the unary operators: whether the value just read ends in an unparenthesised cast
+$const: int64 C_CASTTAIL <- 1504;
+# "-x as T" and its like read differently by the documented precedence table, so a unary operator over a cast needs parentheses
+$fn: unary_cast_check(ptr cx, int64 at) -> void {
+    $if (rd(cx, C_CASTTAIL) == 1 && (rd(cx, C_FLAGS) & F_SEED) == 0) { diag_emit(cx, E_BAD_OPERAND, at, "a unary operator before \"as\" needs parentheses: (op x) as T or op (x as T)"); }
+    wr(cx, C_CASTTAIL, 0);
+}
 $fn: parse_unary(ptr cx) -> void {
     $if (at_word(cx, "$move")) { parse_move(cx, rd(cx, P_WANT)); $ret; }
     $var: int64 at <- rd(cx, L_START);
@@ -5447,7 +5454,7 @@ $fn: parse_unary(ptr cx) -> void {
     $if (at_word(cx, "$spawn") || tok_is_op(cx, op2(126, 62))) { lex_next(cx); spawn_expr(cx); $ret; }
     $if (at_word(cx, "$routine") || at_word(cx, "$micro_routine") || at_word(cx, "$nano_routine")) { spawn_expr(cx); $ret; }
     $if (tok_is_op(cx, op1(45))) {
-        lex_next(cx); parse_unary(cx);
+        lex_next(cx); parse_unary(cx); unary_cast_check(cx, at);
         $var: int64 t <- rd(cx, P_T);
         $if (t == T_ERR) { $ret; }
         $if (t == T_FLIT) { $var: int64 nb <- rd(cx, P_BIG); p_set(cx, 0, T_FLIT, rd(cx, P_V) ^ (1 <&s 63)); wr(cx, P_BIG, nb ^ (1 <&s 31)); $ret; }
@@ -5496,6 +5503,7 @@ $fn: parse_unary(ptr cx) -> void {
         # the whole variable taken as "&mut" while a reference to an element behind its fields is held
         $if (m == 1 && own_whole_root(cx) >= 0 && bor_shape(cx, own_whole_root(cx))) { diag_emit(cx, E_BORROW, at, "the variable is already borrowed"); }
         parse_unary(cx);
+        unary_cast_check(cx, at);
         $var: int64 t0 <- rd(cx, P_T);
         $if (t0 == T_ERR) { $ret; }
         # a slice is already a borrowed view, unless a reference to the slice variable itself is expected
@@ -5516,19 +5524,19 @@ $fn: parse_unary(ptr cx) -> void {
         $ret;
     }
     $if (tok_is_op(cx, op1(42))) {
-        lex_next(cx); parse_unary(cx);
+        lex_next(cx); parse_unary(cx); unary_cast_check(cx, at);
         deref_current(cx);
         $ret;
     }
     $if (tok_is_op(cx, op2(42, 42))) {
         # "**p" as a prefix is two dereferences
-        lex_next(cx); parse_unary(cx);
+        lex_next(cx); parse_unary(cx); unary_cast_check(cx, at);
         deref_current(cx);
         deref_current(cx);
         $ret;
     }
     $if (tok_is_op(cx, op1(126))) {
-        lex_next(cx); parse_unary(cx);
+        lex_next(cx); parse_unary(cx); unary_cast_check(cx, at);
         $var: int64 t2 <- rd(cx, P_T);
         $if (t2 == T_ERR) { $ret; }
         $if (!(ty_is_int(t2) || t2 == T_ILIT)) { p_fail(cx, E_BAD_OPERAND, "~ needs an integer"); $ret; }
@@ -5545,7 +5553,7 @@ $fn: parse_unary(ptr cx) -> void {
         $ret;
     }
     $if (tok_is_op(cx, op1(33))) {
-        lex_next(cx); parse_unary(cx);
+        lex_next(cx); parse_unary(cx); unary_cast_check(cx, at);
         $if (rd(cx, P_T) == T_ERR) { $ret; }
         $if (!coerce(cx, T_BOOL)) { $ret; }
         $if (rd(cx, P_K) == 0) { p_const(cx, T_BOOL, 1 - rd(cx, P_V)); $ret; }
@@ -5632,8 +5640,10 @@ $fn: parse_postfix(ptr cx) -> void {
 }
 # the operators that follow a value; stop 1 leaves "?" in place
 $fn: postfix_tail(ptr cx, int64 stop) -> void {
+    $var: int64 casted <- 0;
     $loop {
         $if ((rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "as")) || at_word(cx, "$as")) {
+            casted <- 1;
             lex_next(cx);
             $var: int64 cat <- rd(cx, L_START);
             $var: int64 to <- parse_type(cx);
@@ -5646,6 +5656,8 @@ $fn: postfix_tail(ptr cx, int64 stop) -> void {
         $if (tok_is_op(cx, op1(91))) { parse_index(cx); $continue; }
         $break;
     }
+    # written last, so it describes this chain and not the expressions inside it
+    wr(cx, C_CASTTAIL, casted);
 }
 
 # address of base + a constant byte offset
