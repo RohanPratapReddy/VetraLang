@@ -3,6 +3,9 @@ $lang: 6;
 # vlint: the static lints of docs/platform/vdk/9 Section 4 that can be decided on the units of a source without types.
 #   vlint [--deny-warnings] [--allow=<rule>] [--warn=<rule>] [--deny=<rule>] [--forbid=<rule>] [--message-format=short|json]
 #         [--fix [--allow-dirty]] [--list-rules] [--explain=<rule>] <file or folder>...
+# A rule is named by its lint name (unreachable_code, unused_variables, non_snake_case), its rule id (FLOW-L01, UNUSED-L01, NAME-L01) or
+# its tag (L_UNREACHABLE_CODE, L_UNUSED_VARIABLES, L_NON_SNAKE_CASE); the legacy statement audit is E0811. Other lints that the conventions
+# name are not checked here: allow is accepted, warn is noted, deny and forbid are refused.
 # --fix rewrites legacy spellings of statements (E0811) where the unit that follows shows that a statement is meant, never inside $asm; no
 # other rule has a fix. No version control program is run, so whether a working tree is clean is not known: in one, --fix asks for
 # --allow-dirty. Without --fix the tool never writes.
@@ -34,8 +37,45 @@ $struct: Lint {
     # the units of the file at hand that --fix rewrites, and how many were rewritten so far
     $list[int64] edits;
     uint64 fixed;
+    # documented lints that are not checked here, with the levels given for them
+    $list[str] absent;
+    $list[uint64] absent_level;
+}
+# the level of a lint that is not checked, remembered until all levels are known; forbid cannot be lowered again
+$fn: set_absent(l: &mut Lint, name: str, level: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < l.absent.len()) {
+        $if (l.absent[i] == name) {
+            $if (l.absent_level[i] != LV_FORBID) {
+                l.absent_level[i] <- level;
+            }
+            $ret;
+        }
+        i <- i + 1;
+    }
+    l.absent.push(name);
+    l.absent_level.push(level);
+}
+# nothing can enforce a lint that is not checked: deny and forbid are refused, warn is noted. "" or the refused name
+$fn: judge_absent(l: &Lint) -> str {
+    $var: uint64 i <- 0;
+    $while (i < l.absent.len()) {
+        $if (l.absent_level[i] >= LV_DENY) {
+            $ret l.absent[i];
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < l.absent.len()) {
+        $if (l.absent_level[i] == LV_WARN) {
+            h_err("vlint: note: the lint " + l.absent[i] + " is not built, so nothing warns of it\n");
+        }
+        i <- i + 1;
+    }
+    $ret "";
 }
 
+# the diagnostic tag of a rule, as it is printed (the E0811 audit keeps its code)
 $fn: rule_name(r: uint64) -> str {
     $if (r == RL_LEGACY) {
         $ret "E0811";
@@ -44,9 +84,44 @@ $fn: rule_name(r: uint64) -> str {
         $ret "L_UNREACHABLE_CODE";
     }
     $if (r == RL_UNUSED) {
-        $ret "L_UNUSED_VAR";
+        $ret "L_UNUSED_VARIABLES";
     }
-    $ret "L_NAMING";
+    $ret "L_NON_SNAKE_CASE";
+}
+# the lint name: the spelling of --allow, --deny, $lints and the like
+$fn: rule_lint(r: uint64) -> str {
+    $if (r == RL_LEGACY) {
+        $ret "E0811";
+    }
+    $if (r == RL_UNREACHABLE) {
+        $ret "unreachable_code";
+    }
+    $if (r == RL_UNUSED) {
+        $ret "unused_variables";
+    }
+    $ret "non_snake_case";
+}
+# the rule id of the lint catalogue; and the two tags that earlier versions printed, which are still read
+$fn: rule_other(r: uint64, spelled: str) -> bool {
+    $if (r == RL_UNREACHABLE) {
+        $ret spelled == "FLOW-L01";
+    }
+    $if (r == RL_UNUSED) {
+        $ret spelled == "UNUSED-L01" || spelled == "L_UNUSED_VAR";
+    }
+    $ret r == RL_NAMING && (spelled == "NAME-L01" || spelled == "L_NAMING");
+}
+# a lint that the conventions name and this tool does not check: its level can be allow, or warn with a notice, and nothing stronger
+$fn: rule_documented(name: str) -> bool {
+    $var: $list[str] named <- ["unused_must_use", "overlapping_patterns", "invalid_cast", "mutable_transmute", "non_upper_case_globals", "non_snake_case_types", "non_snake_case_variants", "non_snake_case_type_params", "acronym_run", "trailing_underscore_misuse", "identifier_length", "shadows_builtin", "confusable_case", "foreign_name_unmapped", "generated_code_naming", "non_snake_case_file", "unused_imports", "float_equality", "unsafe_pointer_cast", "unsafe_block_without_comment", "missing_docs", "broken_intra_doc_link", "docstring_unterminated", "unfulfilled_lint_expectation"];
+    $var: uint64 i <- 0;
+    $while (i < named.len()) {
+        $if (named[i] == name) {
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
 }
 $fn: rule_text(r: uint64) -> str {
     $if (r == RL_LEGACY) {
@@ -63,7 +138,7 @@ $fn: rule_text(r: uint64) -> str {
 $fn: rule_find(name: str) -> int64 {
     $var: uint64 r <- 0;
     $while (r < RL_COUNT) {
-        $if (rule_name(r) == name) {
+        $if (rule_name(r) == name || rule_lint(r) == name || rule_other(r, name)) {
             $ret r as int64;
         }
         r <- r + 1;
@@ -381,7 +456,11 @@ $fn: set_level(l: &mut Lint, name: str, level: uint64) -> bool {
     $var: bool all <- name == "warnings";
     $var: int64 one <- rule_find(name);
     $if (!all && one < 0) {
-        $ret false;
+        $if (!rule_documented(name)) {
+            $ret false;
+        }
+        set_absent(l, name, level);
+        $ret true;
     }
     $var: uint64 r <- 0;
     $while (r < RL_COUNT) {
@@ -397,7 +476,9 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] args <- h_args(argc, argv);
     $var: $list[uint64] levels <- [LV_WARN, LV_WARN, LV_WARN, LV_WARN];
     $var: $list[int64] edits <- [];
-    $var: Lint l <- Lint { level: levels, json: 0, warnings: 0, denied: 0, broken: 0, fix: 0, edits: edits, fixed: 0 };
+    $var: $list[str] absent <- [];
+    $var: $list[uint64] absent_level <- [];
+    $var: Lint l <- Lint { level: levels, json: 0, warnings: 0, denied: 0, broken: 0, fix: 0, edits: edits, fixed: 0, absent: absent, absent_level: absent_level };
     $var: $list[str] inputs <- [];
     $var: bool deny_all <- false;
     $var: bool allow_dirty <- false;
@@ -412,7 +493,7 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
         $if (a == "--list-rules") {
             $var: uint64 r <- 0;
             $while (r < RL_COUNT) {
-                h_out(rule_name(r) + "  " + rule_text(r) + "\n");
+                h_out(rule_lint(r) + "  " + rule_name(r) + "  " + rule_text(r) + "\n");
                 r <- r + 1;
             }
             $ret 0;
@@ -441,6 +522,10 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
             ok <- set_level(&mut l, value, LV_FORBID);
         } $elif (key == "--explain") {
             $var: int64 r <- rule_find(value);
+            $if (r < 0 && rule_documented(value)) {
+                h_out(value + ": a lint that the conventions name and this tool does not check\n");
+                $ret 0;
+            }
             $if (r < 0) {
                 $ret usage("unknown rule " + value);
             }
@@ -459,6 +544,10 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     }
     $if (deny_all) {
         set_level(&mut l, "warnings", LV_DENY);
+    }
+    $var: str refused <- judge_absent(&l);
+    $if (refused.length > 0) {
+        $ret usage("the lint " + refused + " is not built, so deny and forbid of it cannot be enforced");
     }
     $if (inputs.len() == 0) {
         $ret usage("no input");

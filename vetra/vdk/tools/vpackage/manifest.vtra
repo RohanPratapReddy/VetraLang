@@ -651,7 +651,7 @@ $fn: mf_workspace(src: &$list[uint8], shared: &mut Shared, declared: &mut $list[
     $if (node < 0 || shared.tree.nodes[node as uint64].kind != JSON_BEGIN_OBJECT) {
         $ret "ERR_PKG_001: $workspace is missing or not a map";
     }
-    $var: $list[str] top <- ["$workspace", "$package", "$profiles"];
+    $var: $list[str] top <- ["$workspace", "$package", "$profiles", "$lints"];
     fault <- mf_only(&shared.tree, 0, &top, "a workspace root");
     $if (fault.length > 0) {
         $ret fault;
@@ -691,9 +691,37 @@ $fn: mf_workspace(src: &$list[uint8], shared: &mut Shared, declared: &mut $list[
     table <- tree_get(&shared.tree, n, "$workspace_lints");
     $if (table >= 0) {
         $var: Manifest scratch <- mf_empty();
-        $ret mf_levels(&shared.tree, table as uint64, "$workspace_lints", &mut scratch);
+        fault <- mf_levels(&shared.tree, table as uint64, "$workspace_lints", &mut scratch);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
     }
-    $ret "";
+    $var: Manifest own <- mf_empty();
+    $ret mf_own_lints(shared, &mut own);
+}
+
+# the levels of the $lints that the root of a workspace states for itself (its own package, when it is a rooted one), appended to m
+$fn: mf_own_lints(shared: &Shared, m: &mut Manifest) -> str {
+    $var: int64 lints <- tree_get(&shared.tree, 0, "$lints");
+    $if (lints < 0) {
+        $ret "";
+    }
+    $if (tree_get(&shared.tree, 0, "$package") < 0) {
+        $ret "ERR_PKG_001: $lints of a workspace root belongs to its own package, and it has no $package; use $workspace_lints";
+    }
+    $if (!mf_taken(&shared.tree, lints as uint64)) {
+        $ret mf_levels(&shared.tree, lints as uint64, "$lints", m);
+    }
+    $var: $list[str] flag <- ["workspace"];
+    $var: str fault <- mf_taken_form(&shared.tree, lints as uint64, &flag, "$lints");
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: int64 table <- mf_shared_table(shared, "$workspace_lints");
+    $if (table < 0) {
+        $ret "ERR_PKG_001: the workspace states no $workspace_lints";
+    }
+    $ret mf_levels(&shared.tree, table as uint64, "$workspace_lints", m);
 }
 
 # a pattern of $members or $exclude without "./" in front and "/" behind
