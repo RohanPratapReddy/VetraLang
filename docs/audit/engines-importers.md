@@ -6,7 +6,7 @@ Each must keep working through the rewrite of those folders for `mvc`, or be lis
 
 | File | Targets | State after the first pass |
 | :--- | :--- | :--- |
-| `tests/vdk/engines/math/selftest.vtra` | `engines/math/core/vpi`, `engines/math/router/vpi` | compiles with `compl` after one `str` parameter became `ptr` (change not committed); runs to the end and reports only the expected failure of case 10. The case on the derivative catalog moved to `catalog_reciprocal.vtra` beside it, which stops at load: `vlib/_base/math/calculus/grad/bd.vtra` declares externals that nothing defines (`gs_abs_2` first) |
+| `tests/vdk/engines/math/selftest.vtra` | `engines/math/core/vpi`, `engines/math/router/vpi` | compiles with `compl` after one `str` parameter became `ptr` (change not committed); runs to the end and reports only the expected failure of case 10. The case on the derivative catalog moved to `catalog_reciprocal.vtra` beside it, which passes since the binding layers declare no externals (3fb7b17a8) |
 | `vetra/vdk/vre/vlib/_base/pipe/pipe.vtra` | `engines/pipe` | broken before and after: neither the engine nor this file compiles |
 | `vetra/vdk/vre/vlib/_base/pipe/vpi.vtra` | `engines/pipe` | broken, same reason |
 | `vetra/vdk/vre/vlib/_base/re/re.vtra` | `engines/re` | broken before and after: unknown `$stdlib` modules, then `$pl`, `$cls` and parse errors |

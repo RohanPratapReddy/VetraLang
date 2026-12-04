@@ -1,0 +1,163 @@
+$lang: 6;
+# Elementary functions and the fixed capacity vector of the math kernels that mvc and compl both build.
+# The functions answer what those of vlib stdlib/math/core answer; they are repeated here because mvc does not read that
+# unit. They go when it does.
+
+$const: float64 PLAIN_PI      <- 3.14159265358979323846;
+$const: float64 PLAIN_TAU     <- 6.28318530717958647692;
+$const: float64 PLAIN_LN2     <- 0.69314718055994530942;
+$const: float64 PLAIN_EPS     <- 0.0000000000000002220446049250313;
+$const: float64 PLAIN_TINY    <- 0.000000000000000000000000000001;
+$const: float64 PLAIN_HUGE    <- 1000000000000000000000000000000.0;
+
+# elements a vector holds; a longer input is refused
+$const: uint64 PLAIN_CAP <- 4096;
+
+$struct: PlainSeq {
+    Arr[float64:PLAIN_CAP] at;
+    uint64 len;
+}
+
+# len zeros; false when len is above the capacity, and the vector is then empty
+$fn: plain_seq_zero(s: &mut PlainSeq, len: uint64) -> bool {
+    $if (len > PLAIN_CAP) { s.len <- 0; $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < len) { s.at[i] <- 0.0; i <- i + 1; }
+    s.len <- len;
+    $ret true;
+}
+
+$fn: plain_seq_push(s: &mut PlainSeq, x: float64) -> bool {
+    $if (s.len >= PLAIN_CAP) { $ret false; }
+    s.at[s.len] <- x;
+    s.len <- s.len + 1;
+    $ret true;
+}
+
+$fn: plain_abs(x: float64) -> float64 {
+    $if (x < 0.0) { $ret -x; }
+    $ret x;
+}
+
+$fn: plain_min(a: float64, b: float64) -> float64 {
+    $if (a < b) { $ret a; }
+    $ret b;
+}
+
+$fn: plain_max(a: float64, b: float64) -> float64 {
+    $if (a > b) { $ret a; }
+    $ret b;
+}
+
+$fn: plain_floor(x: float64) -> float64 {
+    $if (!(x < 4503599627370496.0 && x > -4503599627370496.0)) { $ret x; }
+    $var: int64 iv <- x as int64;
+    $var: float64 fv <- iv as float64;
+    $if (x < 0.0 && fv != x) { $ret fv - 1.0; }
+    $ret fv;
+}
+
+$fn: plain_nan() -> float64 { $var: float64 zero <- 0.0; $ret zero / zero; }
+
+$fn: plain_inf() -> float64 { $var: float64 zero <- 0.0; $ret 1.0 / zero; }
+
+$fn: plain_is_finite(x: float64) -> bool { $ret x - x == 0.0; }
+
+$fn: plain_sqrt(x: float64) -> float64 {
+    $if (x != x || x == 0.0) { $ret x; }
+    $if (x < 0.0) { $ret plain_nan(); }
+    $if (!plain_is_finite(x)) { $ret x; }
+    # the argument is brought into [0.25, 4) by powers of four
+    $var: float64 v <- x;
+    $var: float64 scale <- 1.0;
+    $while (v >= 4.0) { v <- v * 0.25; scale <- scale * 2.0; }
+    $while (v < 0.25) { v <- v * 4.0; scale <- scale * 0.5; }
+    $var: float64 g <- 1.0;
+    $var: uint64 i <- 0;
+    $while (i < 48) {
+        $var: float64 nxt <- 0.5 * (g + v / g);
+        $if (plain_abs(nxt - g) <= PLAIN_EPS * nxt) { $ret nxt * scale; }
+        g <- nxt;
+        i <- i + 1;
+    }
+    $ret g * scale;
+}
+
+$fn: plain_exp(x: float64) -> float64 {
+    $if (x != x) { $ret x; }
+    $if (x > 709.782712893384) { $ret plain_inf(); }
+    $if (x < -745.1332191019412) { $ret 0.0; }
+    $var: float64 kf <- plain_floor(x / PLAIN_LN2 + 0.5);
+    $var: int64 k <- kf as int64;
+    $var: float64 r <- x - kf * PLAIN_LN2;
+    $var: float64 term <- 1.0;
+    $var: float64 sum <- 1.0;
+    $var: uint64 n <- 1;
+    $while (n < 28) {
+        term <- term * r / (n as float64);
+        sum <- sum + term;
+        $if (plain_abs(term) < PLAIN_EPS) { n <- 28; } $else { n <- n + 1; }
+    }
+    $var: int64 j <- 0;
+    $while (j < k) { sum <- sum * 2.0; j <- j + 1; }
+    $while (j > k) { sum <- sum * 0.5; j <- j - 1; }
+    $ret sum;
+}
+
+# an angle of two to the fiftieth or more answers not-a-number
+$fn: plain_wrap_angle(x: float64) -> float64 {
+    $if (!(x < 1125899906842624.0 && x > -1125899906842624.0)) { $ret plain_nan(); }
+    $var: float64 k <- plain_floor((x + PLAIN_PI) / PLAIN_TAU);
+    $ret x - k * PLAIN_TAU;
+}
+
+$fn: plain_sin(x: float64) -> float64 {
+    $var: float64 z <- plain_wrap_angle(x);
+    $var: float64 z2 <- z * z;
+    $var: float64 term <- z;
+    $var: float64 sum <- z;
+    $var: uint64 n <- 1;
+    $while (n < 16) {
+        $var: float64 d <- ((2 * n) * (2 * n + 1)) as float64;
+        term <- -term * z2 / d;
+        sum <- sum + term;
+        n <- n + 1;
+    }
+    $ret sum;
+}
+
+$fn: plain_cos(x: float64) -> float64 {
+    $var: float64 z <- plain_wrap_angle(x);
+    $var: float64 z2 <- z * z;
+    $var: float64 term <- 1.0;
+    $var: float64 sum <- 1.0;
+    $var: uint64 n <- 1;
+    $while (n < 16) {
+        $var: float64 d <- ((2 * n - 1) * (2 * n)) as float64;
+        term <- -term * z2 / d;
+        sum <- sum + term;
+        n <- n + 1;
+    }
+    $ret sum;
+}
+
+# sinh without cancellation for small arguments
+$fn: plain_sinh(x: float64) -> float64 {
+    $if (plain_abs(x) < 0.5) {
+        $var: float64 x2 <- x * x;
+        $var: float64 term <- x;
+        $var: float64 sum <- x;
+        $var: uint64 n <- 1;
+        $while (n < 9) {
+            term <- term * x2 / (((2 * n) * (2 * n + 1)) as float64);
+            sum <- sum + term;
+            n <- n + 1;
+        }
+        $ret sum;
+    }
+    $ret 0.5 * (plain_exp(x) - plain_exp(0.0 - x));
+}
+
+$fn: plain_cosh(x: float64) -> float64 {
+    $ret 0.5 * (plain_exp(x) + plain_exp(0.0 - x));
+}

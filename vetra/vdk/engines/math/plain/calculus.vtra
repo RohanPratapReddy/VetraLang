@@ -1,0 +1,339 @@
+$lang: 6;
+# Guarded differentiation and adaptive quadrature of ../core/numeric_calculus for mvc and compl.
+# Results are filled through a reference. The status numbers are those of DiffStatus in ../core/types.
+$import: ./elem;
+
+$enum: PlainDiffStatus : uint8 {
+    Smooth <- 0,
+    CornerNonDiff <- 1,
+    CuspOrJump <- 2,
+    Indeterminate <- 3,
+    InfiniteSlope <- 4,
+    NoLimit <- 5,
+    Undefined <- 6
+}
+
+$struct: PlainDiff {
+    float64 value;
+    float64 g_left;
+    float64 g_right;
+    float64 gap;
+    float64 err_bound;
+    PlainDiffStatus status;
+}
+
+$struct: PlainQuad {
+    float64 value;
+    float64 err_bound;
+    uint64 evals;
+    bool converged;
+}
+
+# levels of the halving ladder and columns of the extrapolation table
+$const: uint64 PLAIN_LADDER <- 40;
+$const: uint64 PLAIN_COLUMNS <- 5;
+
+# tag: 0 converged, 1 non finite, 2 jump, 3 infinite slope, 4 no limit, 5 noisy or too slow
+$struct: PlainSide {
+    uint8 tag;
+    float64 val;
+    float64 err;
+}
+
+$fn: plain_side_set(out: &mut PlainSide, tag: uint8, val: float64, err: float64) -> void {
+    out.tag <- tag;
+    out.val <- val;
+    out.err <- err;
+}
+
+# one sided analysis of (f(x0 + sg h) - f(x0)) / h over a halving ladder of representable steps
+$fn: plain_diff_side(f: $fn(float64) -> float64, x0: float64, f0: float64, sg: float64, s: float64, eta: float64, out: &mut PlainSide) -> void {
+    $var: Arr[float64:PLAIN_LADDER] hs;
+    $var: Arr[float64:PLAIN_LADDER] q;
+    $var: Arr[float64:PLAIN_LADDER] nz;
+    $var: Arr[float64:PLAIN_LADDER] df;
+    $var: float64 step <- s * 0.0625 * 0.913;
+    $var: uint64 n <- 0;
+    $while (n < PLAIN_LADDER) {
+        $var: float64 x <- x0 + sg * step;
+        $var: float64 hh <- x - x0;
+        $if (hh == 0.0) { $break; }
+        $var: float64 v <- f(x);
+        $if (!plain_is_finite(v)) { plain_side_set(out, 1, 0.0, 0.0); $ret; }
+        $var: float64 ah <- plain_abs(hh);
+        hs[n] <- ah;
+        q[n] <- (v - f0) / hh;
+        df[n] <- plain_abs(v - f0);
+        nz[n] <- eta * (plain_abs(v) + plain_abs(f0)) / ah;
+        step <- step * 0.5;
+        n <- n + 1;
+    }
+    $if (n < 10) { plain_side_set(out, 5, 0.0, 0.0); $ret; }
+
+    # Neville extrapolation; the entry whose disagreement with its neighbours plus amplified noise is smallest is kept
+    $var: Arr[float64:PLAIN_COLUMNS] prev <- [0.0, 0.0, 0.0, 0.0, 0.0];
+    $var: float64 tot <- PLAIN_HUGE;
+    $var: float64 val <- 0.0;
+    $var: uint64 best_k <- 1;
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $var: Arr[float64:PLAIN_COLUMNS] row <- [0.0, 0.0, 0.0, 0.0, 0.0];
+        row[0] <- q[k];
+        $var: uint64 top <- k;
+        $if (top > 4) { top <- 4; }
+        $var: uint64 j <- 1;
+        $while (j <= top) {
+            row[j] <- row[j - 1] + (row[j - 1] - prev[j - 1]) * hs[k] / (hs[k - j] - hs[k]);
+            j <- j + 1;
+        }
+        j <- 1;
+        $var: float64 amp <- 3.0;
+        $while (j <= top) {
+            $var: float64 e <- plain_max(plain_abs(row[j] - row[j - 1]), plain_abs(row[j] - prev[j - 1]));
+            $var: float64 t <- e + nz[k] * amp;
+            $if (t < tot) { tot <- t; val <- row[j]; best_k <- k; }
+            amp <- amp * 3.0;
+            j <- j + 1;
+        }
+        j <- 0;
+        $while (j < PLAIN_COLUMNS) { prev[j] <- row[j]; j <- j + 1; }
+        k <- k + 1;
+    }
+
+    # steady growth of the quotient over the clean levels: infinite slope, or a jump
+    $var: Arr[uint64:PLAIN_LADDER] clean;
+    $var: uint64 count <- 0;
+    k <- 0;
+    $while (k < n) {
+        $if (nz[k] < 0.01 * plain_abs(q[k])) { clean[count] <- k; count <- count + 1; }
+        k <- k + 1;
+    }
+    $var: uint64 run <- 0;
+    k <- 1;
+    $while (k < count) {
+        $var: uint64 a <- clean[k - 1];
+        $var: uint64 b <- clean[k];
+        $if (plain_abs(q[b]) > 1.15 * plain_abs(q[a]) && q[a] * q[b] > 0.0) { run <- run + 1; }
+        $else { run <- 0; }
+        k <- k + 1;
+    }
+    $if (run >= 8) {
+        $var: uint64 last <- clean[count - 1];
+        $var: uint64 back <- clean[count - 9];
+        $if (df[last] > 0.5 * df[back]) { plain_side_set(out, 2, q[last], 0.0); $ret; }
+        plain_side_set(out, 3, q[last], 0.0);
+        $ret;
+    }
+
+    # probes off the geometric ladder resist aliasing
+    $var: uint64 before <- best_k;
+    $if (before > 0) { before <- before - 1; }
+    $var: float64 slope <- plain_abs(q[before] - q[best_k]) / plain_max(plain_abs(hs[before] - hs[best_k]), PLAIN_TINY);
+    $var: float64 shift <- 0.0;
+    $if (sg < 0.0) { shift <- 0.5; }
+    $var: uint64 i <- 1;
+    $while (i <= 12) {
+        $var: float64 frac <- (i as float64) * 0.6180339887498949 + shift;
+        frac <- frac - plain_floor(frac);
+        $var: float64 t <- hs[best_k] * (1.0 + 3.0 * frac);
+        $var: float64 x <- x0 + sg * t;
+        $var: float64 hh <- x - x0;
+        $if (hh != 0.0) {
+            $var: float64 v <- f(x);
+            $if (!plain_is_finite(v)) { plain_side_set(out, 1, 0.0, 0.0); $ret; }
+            $var: float64 ah <- plain_abs(hh);
+            $var: float64 allow <- 4.0 * slope * plain_abs(ah - hs[best_k]) + 10.0 * (tot + eta * (plain_abs(v) + plain_abs(f0)) / ah) + 8.0 * plain_abs(q[best_k] - val);
+            $if (plain_abs((v - f0) / hh - val) > allow) { plain_side_set(out, 4, val, tot); $ret; }
+        }
+        i <- i + 1;
+    }
+    $if (tot > 0.0001 * plain_max(plain_abs(val), 1.0)) { plain_side_set(out, 5, val, tot); $ret; }
+    plain_side_set(out, 0, val, tot);
+}
+
+# when a ladder shows a change of behaviour, it is tried again below it
+$fn: plain_diff_side_scaled(f: $fn(float64) -> float64, x0: float64, f0: float64, sg: float64, s: float64, out: &mut PlainSide) -> void {
+    $var: float64 eta <- 4.0 * 0.5 * PLAIN_EPS;
+    plain_diff_side(f, x0, f0, sg, s, eta, out);
+    $var: float64 sc <- s;
+    $var: uint64 tries <- 0;
+    $while (tries < 2 && out.tag == 4) {
+        sc <- sc * 0.00000095367431640625;
+        $if (x0 + sg * sc * 0.00000095367431640625 == x0) { $break; }
+        $var: PlainSide again;
+        plain_diff_side(f, x0, f0, sg, sc, eta, &mut again);
+        $if (again.tag == 0) { plain_side_set(out, 0, again.val, again.err); }
+        tries <- tries + 1;
+    }
+}
+
+$fn: plain_diff_set(out: &mut PlainDiff, value: float64, gl: float64, gr: float64, gap: float64, err: float64, status: PlainDiffStatus) -> void {
+    out.value <- value;
+    out.g_left <- gl;
+    out.g_right <- gr;
+    out.gap <- gap;
+    out.err_bound <- err;
+    out.status <- status;
+}
+
+$fn: plain_diff_none(out: &mut PlainDiff, status: PlainDiffStatus, gl: float64, gr: float64) -> void {
+    plain_diff_set(out, plain_nan(), gl, gr, plain_abs(gl - gr), PLAIN_HUGE, status);
+}
+
+# Differentiability gate. scale <= 0, rtol <= 0 and atol <= 0 select the defaults (max(|x0|, 1), 1e-6, 1e-12).
+# Smooth means the two one sided derivatives agree within their error estimates at the sampled scales.
+$fn: plain_grad(f: $fn(float64) -> float64, x0: float64, scale: float64, rtol: float64, atol: float64, out: &mut PlainDiff) -> void {
+    $var: float64 rt <- rtol;
+    $if (rt <= 0.0) { rt <- 0.000001; }
+    $var: float64 at <- atol;
+    $if (at <= 0.0) { at <- 0.000000000001; }
+    $var: float64 s <- scale;
+    $if (s <= 0.0) { s <- plain_max(plain_abs(x0), 1.0); }
+    $var: float64 f0 <- f(x0);
+    $if (!plain_is_finite(f0)) { plain_diff_none(out, PlainDiffStatus::Undefined, 0.0, 0.0); $ret; }
+    $var: PlainSide l;
+    $var: PlainSide r;
+    plain_diff_side_scaled(f, x0, f0, -1.0, s, &mut l);
+    plain_diff_side_scaled(f, x0, f0, 1.0, s, &mut r);
+    $if (l.tag == 1 || r.tag == 1) { plain_diff_none(out, PlainDiffStatus::Indeterminate, l.val, r.val); $ret; }
+    $if (l.tag == 2 || r.tag == 2) { plain_diff_none(out, PlainDiffStatus::CuspOrJump, l.val, r.val); $ret; }
+    $if (l.tag == 3 || r.tag == 3) { plain_diff_none(out, PlainDiffStatus::InfiniteSlope, l.val, r.val); $ret; }
+    $if (l.tag == 4 || r.tag == 4) { plain_diff_none(out, PlainDiffStatus::NoLimit, l.val, r.val); $ret; }
+    $if (l.tag == 5 || r.tag == 5) { plain_diff_none(out, PlainDiffStatus::Indeterminate, l.val, r.val); $ret; }
+    $var: float64 gap <- plain_abs(r.val - l.val);
+    $var: float64 e <- l.err + r.err;
+    $var: float64 tol <- at + rt * plain_max(plain_abs(l.val), plain_abs(r.val));
+    $if (gap <= 4.0 * e + tol) {
+        plain_diff_set(out, 0.5 * (l.val + r.val), l.val, r.val, gap, plain_max(e, gap), PlainDiffStatus::Smooth);
+        $ret;
+    }
+    $if (gap > 16.0 * e + 4.0 * tol) {
+        plain_diff_set(out, plain_nan(), l.val, r.val, gap, gap, PlainDiffStatus::CornerNonDiff);
+        $ret;
+    }
+    plain_diff_set(out, 0.5 * (l.val + r.val), l.val, r.val, gap, plain_max(e, gap), PlainDiffStatus::Indeterminate);
+}
+
+# second derivative; not-a-number when two step sizes disagree
+$fn: plain_grad_second(f: $fn(float64) -> float64, x0: float64, h: float64) -> float64 {
+    $var: float64 hh <- h;
+    $if (hh <= 0.0) { hh <- 0.001 * plain_max(plain_abs(x0), 1.0); }
+    $var: float64 f0 <- f(x0);
+    $var: float64 d1 <- (f(x0 + hh) - 2.0 * f0 + f(x0 - hh)) / (hh * hh);
+    $var: float64 h2 <- 0.5 * hh;
+    $var: float64 d2 <- (f(x0 + h2) - 2.0 * f0 + f(x0 - h2)) / (h2 * h2);
+    $var: float64 rich <- (4.0 * d2 - d1) / 3.0;
+    $if (!plain_is_finite(rich) || plain_abs(d2 - d1) > 0.001 * plain_max(plain_abs(rich), 1.0)) { $ret plain_nan(); }
+    $ret rich;
+}
+
+$fn: plain_quad_set(out: &mut PlainQuad, value: float64, err: float64, evals: uint64, converged: bool) -> void {
+    out.value <- value;
+    out.err_bound <- err;
+    out.evals <- evals;
+    out.converged <- converged;
+}
+
+# Gauss-Kronrod G7/K15 on one interval
+$fn: plain_quad_gk15(f: $fn(float64) -> float64, a: float64, b: float64, out: &mut PlainQuad) -> void {
+    $var: Arr[float64:8] xgk <- [
+        0.9914553711208126, 0.9491079123427585, 0.8648644233597691, 0.7415311855993944,
+        0.5860872354676911, 0.4058451513773972, 0.2077849550078985, 0.0
+    ];
+    $var: Arr[float64:8] wgk <- [
+        0.02293532201052922, 0.06309209262997855, 0.1047900103222502, 0.1406532597155259,
+        0.1690047266392679, 0.1903505780647854, 0.2044329400752989, 0.2094821410847278
+    ];
+    $var: Arr[float64:8] wg <- [
+        0.0, 0.1294849661688697, 0.0, 0.2797053914892767,
+        0.0, 0.3818300505051189, 0.0, 0.4179591836734694
+    ];
+    $var: float64 center <- 0.5 * (a + b);
+    $var: float64 half_len <- 0.5 * (b - a);
+    $var: float64 f_center <- f(center);
+    $var: float64 res_g <- f_center * wg[7];
+    $var: float64 res_k <- f_center * wgk[7];
+    $var: uint64 j <- 0;
+    $while (j < 7) {
+        $var: float64 dx <- half_len * xgk[j];
+        $var: float64 fsum <- f(center - dx) + f(center + dx);
+        res_k <- res_k + wgk[j] * fsum;
+        $if ((j % 2) == 1) { res_g <- res_g + wg[j] * fsum; }
+        j <- j + 1;
+    }
+    $var: float64 k_val <- res_k * half_len;
+    $var: float64 g_val <- res_g * half_len;
+    $var: float64 err <- plain_abs(k_val - g_val);
+    $var: bool ok <- plain_is_finite(k_val) && err <= 0.0000000149 * plain_max(plain_abs(k_val), 1.0);
+    plain_quad_set(out, k_val, err, 15, ok);
+}
+
+# depth counts down; the first forced levels are subdivided whatever the estimate says
+$fn: plain_quad_split(f: $fn(float64) -> float64, a: float64, b: float64, tol: float64, depth: uint64, forced: uint64, out: &mut PlainQuad) -> void {
+    $var: PlainQuad q;
+    plain_quad_gk15(f, a, b, &mut q);
+    $var: bool fine <- plain_is_finite(q.value) && q.err_bound <= tol;
+    $if ((fine && forced == 0) || depth == 0) {
+        plain_quad_set(out, q.value, q.err_bound, 15, fine);
+        $ret;
+    }
+    $var: float64 mid <- 0.5 * (a + b);
+    $var: uint64 next <- forced;
+    $if (next > 0) { next <- next - 1; }
+    $var: PlainQuad ql;
+    $var: PlainQuad qr;
+    plain_quad_split(f, a, mid, tol * 0.5, depth - 1, next, &mut ql);
+    plain_quad_split(f, mid, b, tol * 0.5, depth - 1, next, &mut qr);
+    plain_quad_set(out, ql.value + qr.value, ql.err_bound + qr.err_bound, 15 + ql.evals + qr.evals, ql.converged && qr.converged);
+}
+
+$fn: plain_quad_adaptive(f: $fn(float64) -> float64, a: float64, b: float64, tol: float64, max_depth: uint64, out: &mut PlainQuad) -> void {
+    $var: uint64 forced <- 3;
+    $if (max_depth < forced) { forced <- max_depth; }
+    plain_quad_split(f, a, b, tol, max_depth, forced, out);
+}
+
+# Tanh-sinh quadrature for end point singularities: nodes are placed by their distance to the end points. The error
+# estimate adds the difference to the half density rule and the cut off tails.
+$fn: plain_quad_tanh_sinh(f: $fn(float64) -> float64, a: float64, b: float64, n_half: uint64, h: float64, out: &mut PlainQuad) -> void {
+    $var: float64 mid <- 0.5 * (a + b);
+    $var: float64 half <- 0.5 * (b - a);
+    $var: float64 half_pi <- 0.5 * PLAIN_PI;
+    $var: float64 sum <- f(mid) * half_pi;
+    $var: float64 sum2 <- sum;
+    $var: uint64 evals <- 1;
+    $var: float64 tail_l <- 0.0;
+    $var: float64 tail_r <- 0.0;
+    $var: uint64 k <- 1;
+    $while (k <= 4 * n_half) {
+        $var: float64 t <- (k as float64) * h;
+        $if (t > 5.5) { $break; }
+        $var: float64 u <- half_pi * plain_sinh(t);
+        $var: float64 cu <- plain_cosh(u);
+        $var: float64 wk <- (half_pi * plain_cosh(t)) / (cu * cu);
+        $var: float64 dist <- half * 2.0 / (plain_exp(2.0 * u) + 1.0);
+        $var: float64 term <- 0.0;
+        $var: float64 xl <- a + dist;
+        $var: float64 xr <- b - dist;
+        $if (xl != a) {
+            $var: float64 v <- f(xl);
+            term <- term + wk * v;
+            tail_l <- 2.0 * dist * plain_abs(v);
+            evals <- evals + 1;
+        }
+        $if (xr != b) {
+            $var: float64 v <- f(xr);
+            term <- term + wk * v;
+            tail_r <- 2.0 * dist * plain_abs(v);
+            evals <- evals + 1;
+        }
+        sum <- sum + term;
+        $if ((k % 2) == 0) { sum2 <- sum2 + term; }
+        k <- k + 1;
+    }
+    $var: float64 val <- half * h * sum;
+    $var: float64 coarse <- half * 2.0 * h * sum2;
+    $var: float64 err <- plain_abs(val - coarse) * plain_abs(val - coarse) / plain_max(plain_abs(val), 1.0) + tail_l + tail_r + 8.0 * PLAIN_EPS * plain_abs(val);
+    $var: bool ok <- plain_is_finite(val) && err <= 0.00000001 * plain_max(plain_abs(val), 1.0);
+    plain_quad_set(out, val, err, evals, ok);
+}

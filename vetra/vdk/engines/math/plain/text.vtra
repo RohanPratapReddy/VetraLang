@@ -1,0 +1,41 @@
+$lang: 6;
+# Expression text for the catalog searches: bytes with a length, held in the structure.
+
+# bytes a normalised expression holds; a longer one is refused
+$const: uint64 PLAIN_TEXT_CAP <- 4096;
+
+$struct: PlainText {
+    Arr[uint8:PLAIN_TEXT_CAP] at;
+    uint64 len;
+}
+
+# the text without blanks, tabs and line ends, as eng_norm_expr leaves it; false when it does not fit, and the result is
+# then empty. The caller states the length of data.
+$fn: plain_text_normalise(data: ptr, length: uint64, out: &mut PlainText) -> bool {
+    out.len <- 0;
+    $var: uint64 kept <- 0;
+    $var: uint64 i <- 0;
+    $while (i < length) {
+        $var: uint8 b <- 0;
+        $unsafe { b <- load_u8(data + (i as int64)); }
+        $if (b != 32 && b != 9 && b != 10 && b != 13) {
+            $if (kept >= PLAIN_TEXT_CAP) { $ret false; }
+            out.at[kept] <- b;
+            kept <- kept + 1;
+        }
+        i <- i + 1;
+    }
+    out.len <- kept;
+    $ret true;
+}
+
+# FNV-1a with the seed, equal to eng_hash64 and to lk_hash_bytes of the same bytes
+$fn: plain_text_hash(t: &PlainText, seed: uint64) -> uint64 {
+    $var: uint64 h <- 14695981039346656037 ^ seed;
+    $var: uint64 i <- 0;
+    $while (i < t.len) {
+        h <- (h ^ (t.at[i] as uint64)) *% 1099511628211;
+        i <- i + 1;
+    }
+    $ret h;
+}

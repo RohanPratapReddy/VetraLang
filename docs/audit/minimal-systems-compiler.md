@@ -178,6 +178,41 @@ After the lookups and regex pass:
 * Math engines still use `str`. The ones tried with the new lookups compile under `compl` (`ntt`, `ode`, `integral`);
   `calculus/grad/cn.vtra` fails on `str` methods that `compl` does not know.
 
+### Math in the new form: measurement (2026-12-04, owner decision: rewrite without `str`, lists, `Result`, `Option`, `$impl`)
+
+Written beside the old code, built by `mvc` and `compl`, which keeps the old engines working until they switch:
+
+| Unit (under `vdk/engines/math`) | Rewritten from | Old lines | New lines |
+| :--- | :--- | ---: | ---: |
+| `plain/discrete.vtra` | all of `core/numeric_discrete` | 267 | 284 |
+| `plain/transforms.vtra` | FFT, chirp-z, DFT, convolution, DCT-II, Walsh-Hadamard, Haar of `core/numeric_transforms` | about 220 | 240 |
+| `plain/calculus.vtra` | guarded derivatives, G7/K15 adaptive and tanh-sinh quadrature of `core/numeric_calculus` | about 330 | 339 |
+| `plain/text.vtra`, `discrete/math/number-theory/plain.vtra` | text normalising, catalog searches and shadow tree of the number theory engine | about 60 | 103 |
+| `plain/elem.vtra` | the `vlib` elementary functions these need (repeated: `mvc` stops at an attribute in `stdlib/math/core`) | | 163 |
+
+* Results: the kernels answer bit for bit what the old ones answer (`tests/vdk/engines/math/plain_matches_core.vtra`, `compl`); known
+  answers pass under `mvc` and `compl` (`mvc/plain_kernels.vtra`, `mvc/plain_catalog.vtra`); the number theory head and symbol searches
+  match the engine for every head name (`plain_catalog_matches.vtra`; no catalog expression text is at hand, so expression hits were
+  not compared). Tests are not committed.
+* `mvc` builds the kernel test in under 1 s with 12 MB, the number theory searches with their lookups in under 1 s with 30 MB.
+* Form: a list becomes a structure of a fixed array and a count (`PlainSeq`, `PlainSignal`, 4096 elements; graphs 64 nodes, trees 256
+  nodes, texts 4096 bytes). Longer input is refused; this is the change in behaviour. A returned structure or list becomes a `&mut`
+  parameter, a refusal a `false`. There is no common form for views of any length: `mvc` has no slices and `compl` does not index
+  typed pointers.
+* Found on the way: `mvc` has `as` and not `$as`; neither compiler passes a bit pattern of a float in a shared form (the memo signature
+  of `core/types` needs one).
+* **Not covered: evaluating catalog rows.** The row kernels of `vlib/_base/math` take `$list` parameters and the text carriers hold
+  `str`. No engine can solve a request under `mvc` until `tools/adv_math_gen/gen_adv_math.py` emits them in this form, which changes
+  `vlib` (owner).
+* Estimate for the whole set (28,088 lines of math engines; guesses from this pass, in passes of this size): rest of `core` and
+  `router`, about 2,000 lines, 2 to 3 passes (complex-valued callbacks change signature; matrices and polynomials need capacities);
+  the 61 `engine` and `shadow` shells, one change of `gen_engines.py`, 1 pass once rows can be evaluated; row kernels and text
+  carriers, generator change and regeneration, 1 to 2 passes, with `mvc` memory for the large catalogs unmeasured; the hand written
+  `calculus/grad` packages `gst` and `ag`, about 10,300 lines using generics, lists, methods and async, 4 to 6 passes and a design of
+  their own for trees without containers.
+* Generator: yes for the shells and the row kernels, which are repeated text; first settle the row signature and the capacities. Emit
+  beside the old form until the importers have moved, then remove the old form. `core` and `grad` are rewritten by hand.
+
 ### mvc forms compl rejects
 
 `_base/pipe`, `_base/re` and the math self test import the engines (`engines-importers.md`), so a rewritten engine should also build with compl.

@@ -1,0 +1,284 @@
+$lang: 6;
+# Number theory, recurrences and shortest paths: the kernels of ../core/numeric_discrete for mvc and compl.
+# A function that answered a list there takes the vector to fill and answers false where the input is refused.
+$import: ./elem;
+
+# nodes of a graph given as an n by n matrix of weights
+$const: uint64 PLAIN_NODES <- 64;
+
+# a + b mod m for a, b < m, without overflow for any 64 bit modulus
+$fn: plain_add_mod(a: uint64, b: uint64, m: uint64) -> uint64 {
+    $if (a >= m - b) { $ret a - (m - b); }
+    $ret a + b;
+}
+
+$fn: plain_mul_mod(a: uint64, b: uint64, m: uint64) -> uint64 {
+    $var: uint64 res <- 0;
+    $var: uint64 x <- a % m;
+    $var: uint64 y <- b % m;
+    $while (y > 0) {
+        $if ((y & 1) != 0) { res <- plain_add_mod(res, x, m); }
+        x <- plain_add_mod(x, x, m);
+        y <- y >&s 1;
+    }
+    $ret res;
+}
+
+$fn: plain_pow_mod(base: uint64, exp: uint64, m: uint64) -> uint64 {
+    $if (m == 1) { $ret 0; }
+    $var: uint64 res <- 1;
+    $var: uint64 b <- base % m;
+    $var: uint64 e <- exp;
+    $while (e > 0) {
+        $if ((e & 1) != 0) { res <- plain_mul_mod(res, b, m); }
+        b <- plain_mul_mod(b, b, m);
+        e <- e >&s 1;
+    }
+    $ret res;
+}
+
+$fn: plain_gcd(a_in: uint64, b_in: uint64) -> uint64 {
+    $var: uint64 a <- a_in;
+    $var: uint64 b <- b_in;
+    $while (b != 0) { $var: uint64 t <- a % b; a <- b; b <- t; }
+    $ret a;
+}
+
+$struct: PlainBezout {
+    int64 gcd;
+    int64 s;
+    int64 t;
+}
+
+$fn: plain_ext_gcd(a: int64, b: int64, out: &mut PlainBezout) -> void {
+    $if (b == 0) { out.gcd <- a; out.s <- 1; out.t <- 0; $ret; }
+    $var: int64 old_r <- a;
+    $var: int64 r <- b;
+    $var: int64 old_s <- 1;
+    $var: int64 s <- 0;
+    $var: int64 old_t <- 0;
+    $var: int64 t <- 1;
+    $while (r != 0) {
+        $var: int64 q <- old_r // r;
+        $var: int64 nr <- old_r - q * r;
+        old_r <- r; r <- nr;
+        $var: int64 ns <- old_s - q * s;
+        old_s <- s; s <- ns;
+        $var: int64 nt <- old_t - q * t;
+        old_t <- t; t <- nt;
+    }
+    out.gcd <- old_r;
+    out.s <- old_s;
+    out.t <- old_t;
+}
+
+# -1 when a has no inverse modulo m
+$fn: plain_inverse_mod(a: int64, m: int64) -> int64 {
+    $var: PlainBezout g;
+    plain_ext_gcd(a, m, &mut g);
+    $if (g.gcd != 1) { $ret -1; }
+    $var: int64 res <- g.s % m;
+    $if (res < 0) { res <- res + m; }
+    $ret res;
+}
+
+$fn: plain_is_prime(n: uint64) -> bool {
+    $if (n < 2) { $ret false; }
+    $if (n == 2 || n == 3 || n == 5 || n == 7) { $ret true; }
+    $if ((n % 2) == 0 || (n % 3) == 0 || (n % 5) == 0) { $ret false; }
+    $var: uint64 d <- n - 1;
+    $var: uint64 s <- 0;
+    $while ((d & 1) == 0) { d <- d >&s 1; s <- s + 1; }
+    $var: Arr[uint64:12] bases <- [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37];
+    $var: uint64 i <- 0;
+    $while (i < 12) {
+        $var: uint64 a <- bases[i];
+        $if (a >= n) { $break; }
+        $var: uint64 x <- plain_pow_mod(a, d, n);
+        $if (x != 1 && x != n - 1) {
+            $var: bool witness <- true;
+            $var: uint64 r <- 1;
+            $while (r < s) {
+                x <- plain_mul_mod(x, x, n);
+                $if (x == n - 1) { witness <- false; $break; }
+                r <- r + 1;
+            }
+            $if (witness) { $ret false; }
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: plain_pollard_rho(n: uint64) -> uint64 {
+    $if (n < 4) { $ret n; }
+    $if ((n % 2) == 0) { $ret 2; }
+    $if (plain_is_prime(n)) { $ret n; }
+    $var: uint64 c <- 1;
+    $while (c < 20) {
+        $var: uint64 x <- 2;
+        $var: uint64 y <- 2;
+        $var: uint64 d <- 1;
+        $while (d == 1) {
+            x <- plain_add_mod(plain_mul_mod(x, x, n), c % n, n);
+            y <- plain_add_mod(plain_mul_mod(y, y, n), c % n, n);
+            y <- plain_add_mod(plain_mul_mod(y, y, n), c % n, n);
+            $var: uint64 diff <- 0;
+            $if (x > y) { diff <- x - y; } $else { diff <- y - x; }
+            d <- plain_gcd(diff, n);
+        }
+        $if (d != n) { $ret d; }
+        c <- c + 1;
+    }
+    $ret n;
+}
+
+# a square root of n modulo the prime p; -1 where there is none or p is composite
+$fn: plain_sqrt_mod(n_in: uint64, p: uint64) -> int64 {
+    $if (!plain_is_prime(p)) { $ret -1; }
+    $var: uint64 n <- n_in % p;
+    $if (n == 0) { $ret 0; }
+    $if (p == 2) { $ret n as int64; }
+    $if (plain_pow_mod(n, (p - 1) >&s 1, p) != 1) { $ret -1; }
+    $var: uint64 q <- p - 1;
+    $var: uint64 s <- 0;
+    $while ((q & 1) == 0) { q <- q >&s 1; s <- s + 1; }
+    $var: uint64 z <- 2;
+    $while (plain_pow_mod(z, (p - 1) >&s 1, p) != p - 1) { z <- z + 1; }
+    $var: uint64 m <- s;
+    $var: uint64 c <- plain_pow_mod(z, q, p);
+    $var: uint64 t <- plain_pow_mod(n, q, p);
+    $var: uint64 r <- plain_pow_mod(n, (q + 1) >&s 1, p);
+    $while (t != 1) {
+        $var: uint64 tt <- t;
+        $var: uint64 i <- 0;
+        $while (tt != 1 && i < m) {
+            tt <- plain_mul_mod(tt, tt, p);
+            i <- i + 1;
+        }
+        $var: uint64 b <- plain_pow_mod(c, (1 as uint64) <&s (m - i - 1), p);
+        m <- i;
+        c <- plain_mul_mod(b, b, p);
+        t <- plain_mul_mod(t, c, p);
+        r <- plain_mul_mod(r, b, p);
+    }
+    $ret r as int64;
+}
+
+# Berlekamp-Massey: rec receives a_1..a_L with s[k] = sum of a_i * s[k - i]. False when the sequence fills the vector,
+# where the working polynomial would not fit.
+$fn: plain_find_recurrence(seq: &PlainSeq, tol: float64, rec: &mut PlainSeq) -> bool {
+    rec.len <- 0;
+    $var: uint64 n <- seq.len;
+    $if (n >= PLAIN_CAP) { $ret false; }
+    $var: PlainSeq cur;
+    $var: PlainSeq old;
+    $var: PlainSeq keep;
+    cur.len <- 1; cur.at[0] <- 1.0;
+    old.len <- 1; old.at[0] <- 1.0;
+    $var: uint64 order <- 0;
+    $var: uint64 m <- 1;
+    $var: float64 b <- 1.0;
+    $var: uint64 idx <- 0;
+    $while (idx < n) {
+        $var: float64 d <- seq.at[idx];
+        $var: uint64 i <- 1;
+        $while (i <= order) {
+            d <- d + cur.at[i] * seq.at[idx - i];
+            i <- i + 1;
+        }
+        $if (plain_abs(d) <= tol) {
+            m <- m + 1;
+        } $else {
+            i <- 0;
+            $while (i < cur.len) { keep.at[i] <- cur.at[i]; i <- i + 1; }
+            keep.len <- cur.len;
+            $var: float64 coef <- d / b;
+            $while (cur.len < old.len + m) {
+                $if (!plain_seq_push(&mut cur, 0.0)) { $ret false; }
+            }
+            i <- 0;
+            $while (i < old.len) {
+                cur.at[i + m] <- cur.at[i + m] - coef * old.at[i];
+                i <- i + 1;
+            }
+            $if (2 * order <= idx) {
+                order <- idx + 1 - order;
+                i <- 0;
+                $while (i < keep.len) { old.at[i] <- keep.at[i]; i <- i + 1; }
+                old.len <- keep.len;
+                b <- d;
+                m <- 1;
+            } $else {
+                m <- m + 1;
+            }
+        }
+        idx <- idx + 1;
+    }
+    $var: uint64 k <- 1;
+    $while (k <= order) {
+        $if (!plain_seq_push(rec, 0.0 - cur.at[k])) { $ret false; }
+        k <- k + 1;
+    }
+    $ret true;
+}
+
+# term n of the sequence that starts with init and continues by coeffs; false when init is shorter than the order and
+# does not reach n
+$fn: plain_recurrence_term(coeffs: &PlainSeq, init: &PlainSeq, n: uint64, out: &mut float64) -> bool {
+    $var: uint64 k <- coeffs.len;
+    $if (n < init.len) { *out <- init.at[n]; $ret true; }
+    $if (k == 0) { *out <- 0.0; $ret true; }
+    $if (init.len < k) { $ret false; }
+    $var: PlainSeq win;
+    win.len <- k;
+    $var: uint64 i <- 0;
+    $while (i < k) { win.at[i] <- init.at[i]; i <- i + 1; }
+    $var: uint64 step <- k;
+    $while (step <= n) {
+        $var: float64 nxt <- 0.0;
+        i <- 0;
+        $while (i < k) {
+            nxt <- nxt + coeffs.at[i] * win.at[k - 1 - i];
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i + 1 < k) { win.at[i] <- win.at[i + 1]; i <- i + 1; }
+        win.at[k - 1] <- nxt;
+        step <- step + 1;
+    }
+    *out <- win.at[k - 1];
+    $ret true;
+}
+
+# distances from src in the graph of n nodes; a negative weight is a missing edge, an unreached node keeps 1e30
+$fn: plain_shortest_paths(adj: &PlainSeq, n: uint64, src: uint64, dist: &mut PlainSeq) -> bool {
+    dist.len <- 0;
+    $if (n > PLAIN_NODES || src >= n || adj.len < n * n) { $ret false; }
+    $var: Arr[bool:PLAIN_NODES] vis;
+    $var: uint64 i <- 0;
+    $while (i < n) { dist.at[i] <- PLAIN_HUGE; vis[i] <- false; i <- i + 1; }
+    dist.len <- n;
+    dist.at[src] <- 0.0;
+    $var: uint64 it <- 0;
+    $while (it < n) {
+        $var: int64 u <- -1;
+        $var: float64 best <- PLAIN_HUGE;
+        i <- 0;
+        $while (i < n) {
+            $if (!vis[i] && dist.at[i] < best) { best <- dist.at[i]; u <- i as int64; }
+            i <- i + 1;
+        }
+        $if (u < 0) { $break; }
+        $var: uint64 uu <- u as uint64;
+        vis[uu] <- true;
+        $var: uint64 v <- 0;
+        $while (v < n) {
+            $var: float64 w <- adj.at[uu * n + v];
+            $if (w >= 0.0 && dist.at[uu] + w < dist.at[v]) { dist.at[v] <- dist.at[uu] + w; }
+            v <- v + 1;
+        }
+        it <- it + 1;
+    }
+    $ret true;
+}

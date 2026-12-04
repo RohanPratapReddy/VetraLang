@@ -176,8 +176,9 @@ names is not a type check.
   later faults in the engines would not show), `network` (`_base/container/ds/hash/probabilistic.vtra`, and the one error in
   `network/crawl_frontier.vtra` is the same function type mismatch), `swarm_dcompute` (`stdlib/loom/sysdgn/dcompute.vtra`).
 - The other packages report only the missing `main` of a check without a program.
-- `mvc`: every math engine file uses `str`, lists, `Result`, `Option` or `$impl`, so removing `str` alone would make none of
-  them build. Not started; it waits for the owner's decision on those types.
+- `mvc`: every math engine file of that day used `str`, lists, `Result`, `Option` or `$impl`. The owner decided on
+  2026-12-04 that engines are rewritten without them; the first kernels and one engine's catalog searches are in
+  `math/plain` and `math/discrete/math/number-theory/plain.vtra`, measured in `minimal-systems-compiler.md`.
 
 ## Key exchange (`engines/security`, VF-07)
 

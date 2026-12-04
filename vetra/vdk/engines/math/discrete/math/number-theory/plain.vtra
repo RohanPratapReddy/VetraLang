@@ -1,0 +1,62 @@
+$lang: 6;
+# The number theory engine's catalog searches and shadow tree for mvc and compl. Rows are found, not evaluated: the row
+# kernels of vlib take lists, which mvc does not read.
+$import: ../../../plain/text;
+$import: ../../../../../lookups/math/discrete/math/number-theory/vpi;
+
+$const: uint64 NUMTH_PLAIN_NODES <- 256;
+
+$struct: NumthPlainNode {
+    uint32 ast_id;
+    uint32 parent_id;
+    uint64 head_hash;
+    uint32 matched_row;
+    bool is_expr_sheet;
+}
+
+$struct: NumthPlainTree {
+    Arr[NumthPlainNode:NUMTH_PLAIN_NODES] nodes;
+    uint64 len;
+}
+
+# the encoded row of an expression, with the top bit for the expression sheet; 0 when absent or too long
+$fn: numth_plain_row(data: ptr, length: uint64) -> uint32 {
+    $var: PlainText t;
+    $if (!plain_text_normalise(data, length, &mut t)) { $ret 0; }
+    $ret numth_lk_find_expr(plain_text_hash(&t, LK_SEED));
+}
+
+$fn: numth_plain_head(data: ptr, length: uint64) -> uint32 {
+    $ret numth_lk_find_head_text(data, length);
+}
+
+$fn: numth_plain_symbol(data: ptr, length: uint64) -> uint32 {
+    $ret numth_lk_find_canon_text(data, length);
+}
+
+$fn: numth_plain_tree_clear(tree: &mut NumthPlainTree) -> void {
+    tree.len <- 0;
+}
+
+# the index of the new node, or -1 when the tree is full or the expression does not fit
+$fn: numth_plain_add_node(tree: &mut NumthPlainTree, ast_id: uint32, parent_id: uint32, data: ptr, length: uint64) -> int64 {
+    $if (tree.len >= NUMTH_PLAIN_NODES) { $ret -1; }
+    $var: PlainText t;
+    $if (!plain_text_normalise(data, length, &mut t)) { $ret -1; }
+    $var: uint64 h <- plain_text_hash(&t, LK_SEED);
+    $var: uint32 encoded <- numth_lk_find_expr(h);
+    $var: uint64 at <- tree.len;
+    tree.nodes[at].ast_id <- ast_id;
+    tree.nodes[at].parent_id <- parent_id;
+    tree.nodes[at].head_hash <- h;
+    tree.nodes[at].matched_row <- encoded & 2147483647;
+    tree.nodes[at].is_expr_sheet <- (encoded & 2147483648) != 0;
+    tree.len <- at + 1;
+    $ret at as int64;
+}
+
+# rows lo up to but not hi below a node of the catalog tree
+$fn: numth_plain_range(tree_node: uint64, lo: &mut uint32, hi: &mut uint32) -> void {
+    *lo <- numth_lk_tree_lo(tree_node);
+    *hi <- numth_lk_tree_hi(tree_node);
+}
