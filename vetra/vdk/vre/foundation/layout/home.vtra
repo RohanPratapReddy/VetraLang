@@ -1,7 +1,8 @@
 $lang: 6;
 # home.vtra : runtime home discovery (docs/platform/vre/1 and 2): the explicit flag, the environment, the parent of the launcher binary, the current
 # runtime of the toolchain home, the system location. A home is valid when it holds a release file that parses. An invalid flag does not fall through.
-# The current runtime of a toolchain home is named by the file runtimes/current (one version); the host call gate of the library creates no links.
+# The current runtime of a toolchain home is named by the link runtimes/current, whose target is a version beside it. A location whose last
+# component is current is that link followed once, so a discovered home stays the same tree when the default changes afterwards.
 $import: ./status;
 $import: ./text;
 $import: ./release;
@@ -27,18 +28,36 @@ $fn: vre_home_release(str path, &mut str out) -> bool {
     $ret true;
 }
 
-# the first line of <toolchain>/runtimes/current, "" when there is none
-$fn: vre_home_current(str toolchain) -> str {
-    $var: int64 d <- vre_dir_open(vre_text_join(toolchain, "/runtimes"));
-    $if (d < 0) { $ret ""; }
-    $var: $list[uint8] source;
-    $var: bool ok <- vre_at_load(d, "current", 256, &mut source);
-    vre_dir_close(d);
-    $if (!ok) { $ret ""; }
-    $var: str version <- vndi_trim(vndi_list_str(&source));
+# the version that the link current in the folder names, "" when there is no such link or its target is no version beside it
+$fn: vre_link_version(int64 folder) -> str {
+    $var: str version <- "";
+    $if (vndi_link_read(folder, "current", &mut version) != 0) { $ret ""; }
     $var: VreVer v;
-    $if (!vre_rel_ok(version) || !vre_ver_parse(version, &v) || version.contains("/")) { $ret ""; }
-    $ret vre_text_join(vre_text_join(toolchain, "/runtimes/"), version);
+    $if (!vre_rel_ok(version) || version.contains("/") || !vre_ver_parse(version, &v)) { $ret ""; }
+    $ret version;
+}
+
+# <toolchain>/runtimes/<version> of the link <toolchain>/runtimes/current, "" when there is none
+$fn: vre_home_current(str toolchain) -> str {
+    $var: str runtimes <- vre_text_join(toolchain, "/runtimes");
+    $var: int64 d <- vre_dir_open(runtimes);
+    $if (d < 0) { $ret ""; }
+    $var: str version <- vre_link_version(d);
+    vre_dir_close(d);
+    $if (version.len() == 0) { $ret ""; }
+    $ret vre_text_join(vre_text_join(runtimes, "/"), version);
+}
+
+# <scope>/current replaced by the version it links to; every other path, and one whose link cannot be followed, as given
+$fn: vre_follow_current(str path) -> str {
+    $if (path.len() <= 8 || vndi_sub(path, path.len() - 8, path.len()) != "/current") { $ret path; }
+    $var: str scope <- vndi_sub(path, 0, path.len() - 8);
+    $var: int64 d <- vre_dir_open(scope);
+    $if (d < 0) { $ret path; }
+    $var: str version <- vre_link_version(d);
+    vre_dir_close(d);
+    $if (version.len() == 0) { $ret path; }
+    $ret vre_text_join(vre_text_join(scope, "/"), version);
 }
 
 # a location that does not depend on the current directory: an absolute path as given, "" for everything else
@@ -65,10 +84,13 @@ $fn: vre_home_of_binary(str binary) -> str {
 $fn: vre_home_find(bool flag_given, &$list[str] candidates, &mut VreHome out) -> int64 {
     $var: uint64 valid <- 0;
     $var: $list[str] texts;
+    $var: $list[str] paths;
     $var: uint64 i <- 0;
     $while (i < candidates.len() && i < 5) {
         $var: str text <- "";
-        $if (candidates[i].len() > 0 && vre_home_release(candidates[i], &mut text)) { valid <- valid | (1 <&s i); }
+        $var: str path <- vre_follow_current(candidates[i]);
+        $if (path.len() > 0 && vre_home_release(path, &mut text)) { valid <- valid | (1 <&s i); }
+        paths.push(path);
         texts.push(text);
         i <- i + 1;
     }
@@ -78,7 +100,7 @@ $fn: vre_home_find(bool flag_given, &$list[str] candidates, &mut VreHome out) ->
         $ret VRE_E_NO_HOME;
     }
     out.rank <- rank;
-    out.path <- candidates[rank - 1];
+    out.path <- paths[rank - 1];
     out.release_text <- texts[rank - 1];
     $ret VRE_OK;
 }

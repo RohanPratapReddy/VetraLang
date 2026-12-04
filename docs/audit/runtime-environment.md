@@ -8,7 +8,7 @@ Regrouped on 2026-12-04 (approved by the owner): `foundation` (layout, files, mo
 
 ## Launcher locations (VP-VRE-09)
 
-The launcher read `.vetra/config.yml` from the current directory although the design honors the project layer only through a workspace, and a relative `argv[0]`, `VETRA_RUNTIME_HOME` or `VETRA_HOME` was searched below the current directory. `program.vtra` now passes no workspace (the launcher has no `--workspace` flag yet), only absolute program names and environment locations are used (relative ones are ignored with a warning), and a relative runtime home in `VETRA_RUNTIME_OPTIONS` is refused; `--runtime-home` on the command line may stay relative. Open: the executable's own path cannot be read through the library host call gate (no link reading), so home rank 3 trusts an absolute `argv[0]` and does not resolve links; module path entries have no consumer yet. Test: `launcher_locations` (7 checks, uncommitted); the built program was also run from a directory holding a broken `.vetra/config.yml` and a `release` file.
+The launcher read `.vetra/config.yml` from the current directory although the design honors the project layer only through a workspace, and a relative `argv[0]`, `VETRA_RUNTIME_HOME` or `VETRA_HOME` was searched below the current directory. `program.vtra` now passes no workspace (the launcher has no `--workspace` flag yet), only absolute program names and environment locations are used (relative ones are ignored with a warning), and a relative runtime home in `VETRA_RUNTIME_OPTIONS` is refused; `--runtime-home` on the command line may stay relative. Open: the executable's own path cannot be read through the library host call gate (it hands out no absolute link target), so home rank 3 trusts an absolute `argv[0]` and does not resolve links; module path entries have no consumer yet. Test: `launcher_locations` (7 checks, uncommitted); the built program was also run from a directory holding a broken `.vetra/config.yml` and a `release` file.
 
 ## Packaging forms
 
@@ -17,6 +17,13 @@ The launcher read `.vetra/config.yml` from the current directory although the de
 Design question (page seven): the package name carries only the major version, so a package manager upgrade within a major replaces the older version's files, while sections 5 and 6.1 want versions side by side until `--purge-old`.
 
 Integer `/`: the compiler's `--integer-slash` report over every runtime module names no place in this area; the three it names are in `vlib/_base/errors/errors.vtra` (system libraries).
+
+## The current link
+
+- `<scope>/current` is now a link whose target is the default version, made with `vndi_link_make` and changed by renaming a fresh `current.pending` over it; `previous` stays a file. A link whose target goes up or is absolute, a target that is no version name, and a plain file at that name all mean no default; the next switch replaces them. Removing a scope removes the link.
+- Home discovery reads `runtimes/current` of a toolchain home through the link, and any location whose last component is `current` (the system location, a flag, the parent of a binary) is followed once, so the home found stays the same tree when the default changes later.
+- Not possible through the gate: the `PATH` links of page seven section 2 (see Not built). The executable's own path still cannot be read, since `/proc/self/exe` names an absolute target.
+- With the compiler of 2026-12-04 21:12 (parentheses before `as`, no clone of owning elements) the runtime modules check, and the runtime tests pass (`install_cycle` 52 checks, `launcher_locations` 13; both uncommitted). `large_archive` was checked, not run again.
 
 ## Archive streaming
 
@@ -103,12 +110,14 @@ Reused: the library registry byte access and builder, SHA-256, ustar and zstanda
 
 - the package manager forms `.rpm`, `.pkg` and `.msi`
 - signing and installing the add-on and bundle archives (their signed form is not settled)
-- a `current` link and the executable memory probe (the host call gate offers neither)
+- the `PATH` link of the user scope (`~/.vetra/bin/vre` -> `runtimes/current/bin/vre`) and the `/usr/bin` links: the host gate refuses a target that goes up or is absolute, and a link target through `current`
+- the executable memory probe (the host call gate offers none)
 - fetching a registry index
 - streaming of the `.zip` form and of Debian packages (both are built in memory), and of the compressed archive itself (the packed bytes are held as one list)
 
 ## Faults elsewhere still recorded
 
+- library Ed25519 signing keeps far more memory since the crypto changes between commits 842ba36c8 and 145b08a1e: ten signatures through `Ed25519Signer` leave about 780 MB resident (170 MB before, same compiler). The runtime tests that build signed fixture trees now peak at 0.46 to 1.9 GB (about 0.2 to 0.7 GB before); the runtime itself only verifies (system libraries)
 - the `vndi` Ed25519 and SHA-512 are recorded by their own audit as not independently reviewed
 - `_base/ucf/ucf.vtra` compiles again (checked on the export above)
 
@@ -121,8 +130,8 @@ Assembly is refused: names with two numbers (`E_BUDGET_EXCEEDED`, `E_SHRINK_BLOC
 - page four: the dependency column breaks its own section eight (eight upward layer edges; twenty modules on or behind eager cycles), so conformance requirement four fails for every tree until the table is corrected
 - page four: lazy count in section 2.2 differs from the table; the table has more rows than the matrix of page eight
 - page five section 13.1: the example `engine: { jit: tiered }` contradicts the boolean key
-- chosen here and confirmed by the owner on 2026-12-04: the release signature covers `vetra-seal/v1/release`, a zero byte and the digest of the release list; an optional `RELEASE_COUNTER` line of the signed `release` file carries the rollback counter; `BUILD_ID` hashes the release list without the `release` line; the signature file is `release.sums.sig`; `--allow-superuser` is an added flag; archives were limited to 64 MiB unpacked when this was confirmed and are now limited to 512 MiB
+- chosen here and confirmed by the owner on 2026-12-04: the release signature covers `vetra-seal/v1/release`, a zero byte and the digest of the release list; an optional `RELEASE_COUNTER` line of the signed `release` file carries the rollback counter; `BUILD_ID` hashes the release list without the `release` line; the signature file is `release.sums.sig`; `--allow-superuser` is an added flag; archives were limited to 64 MiB unpacked when this was confirmed; the owner has since confirmed keeping the limit of 512 MiB
 
 ## Next
 
-A `current` link and `/usr/bin` style links need `symlinkat` and `readlinkat` in the allow list of `vlib/vndi` (not edited from this item; the default stays a plain file); commit the tests when asked.
+Commit the tests when asked.

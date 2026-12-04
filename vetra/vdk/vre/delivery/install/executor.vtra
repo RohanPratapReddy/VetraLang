@@ -2,11 +2,11 @@ $lang: 6;
 # executor.vtra : installation, default selection, rollback and removal below one scope directory (docs/platform/vre/7 sections 4 to 7). Nothing outside
 # the scope directory is written: no system path, link, package database or service is touched.
 #   <scope>/<version>/            one runtime home        <scope>/<version>.partial/   an installation that is not finished
-#   <scope>/current               the default version     <scope>/previous             the default before it
+#   <scope>/current               link to the default     <scope>/previous             file: the default before it
 #   <scope>/.vre-journal          the operation in flight <scope>/.install.yml         the record of the installed homes
 # The source is an unpacked runtime tree. It must match its release list and, unless the caller says otherwise, carry a release signature that a
 # signer of the given trust policy verifies. Reading distribution archives and building the boot image are not done here (the first needs the archive
-# format, the second the virtual machine). The default is a file, not a link: the host call gate of the library creates none.
+# format, the second the virtual machine). The default is changed by renaming a fresh link over current.
 $import: ../../foundation/layout/status;
 $import: ../../foundation/layout/text;
 $import: ../../foundation/layout/release;
@@ -49,6 +49,13 @@ $fn: vre_first_text(str s) -> str {
     $ret vndi_sub(s, 0, at as uint64);
 }
 
+# the default version of the scope, "" when none is linked
+$fn: vre_scope_current(int64 scope) -> str {
+    $var: str version <- vre_link_version(scope);
+    $if (!vre_version_name_ok(version)) { $ret ""; }
+    $ret version;
+}
+
 $fn: vre_scope_write(int64 scope, str leaf, str content) -> bool {
     $var: $list[uint8] b <- vndi_bytes_of(content);
     $ret vre_at_store(scope, leaf, &b, 420);
@@ -84,7 +91,7 @@ $fn: vre_scope_installed(int64 scope) -> str {
 
 $fn: vre_scope_record(int64 scope, str scope_path) -> bool {
     $var: str installed <- vre_scope_installed(scope);
-    $var: str current <- vre_scope_pointer(scope, "current");
+    $var: str current <- vre_scope_current(scope);
     $var: $list[uint8] out;
     $if (installed.len() == 0) { vre_put_text(&mut out, "runtimes: []\n"); }
     $else {
@@ -140,10 +147,15 @@ $fn: vre_scope_end(int64 scope, str scope_path, int64 status) -> int64 {
 }
 
 $fn: vre_scope_default(int64 scope, str version) -> bool {
-    $var: str current <- vre_scope_pointer(scope, "current");
+    $var: str current <- vre_scope_current(scope);
     $if (current == version) { $ret true; }
     $if (current.len() > 0 && !vre_scope_write(scope, "previous", current)) { $ret false; }
-    $ret vre_scope_write(scope, "current", version);
+    # a link is not replaced in place: a fresh one is renamed over it, so current always names one home
+    vre_at_unlink(scope, "current.pending", false);
+    $if (vndi_link_make(scope, "current.pending", version) != 0) { $ret false; }
+    $if (vre_at_move(scope, "current.pending", "current")) { $ret true; }
+    vre_at_unlink(scope, "current.pending", false);
+    $ret false;
 }
 
 # configuration of the new home against the home that is the default now (section 6.2): an operator file that differs from what its release shipped is
@@ -251,7 +263,7 @@ $fn: vre_install_into(int64 source, int64 scope, str scope_path, &VreInstallRequ
     st <- VRE_OK;
     $if (!vre_stage(source, scope, staged, &list, &copied)) { st <- VRE_E_INTERNAL; }
     $if (st == VRE_OK) { st <- vre_staged_check(scope, staged, q, version, check.build_id); }
-    $var: str old <- vre_scope_pointer(scope, "current");
+    $var: str old <- vre_scope_current(scope);
     $var: uint64 kept <- 0;
     $if (st == VRE_OK && old.len() > 0 && vre_at_kind(scope, old) == VRE_KIND_DIR && !vre_carry_configuration(scope, old, staged, &list, &kept)) { st <- VRE_E_INTERNAL; }
     $if (st == VRE_OK && present) { $if (!vre_at_move(scope, version, vre_text_join(version, ".replaced"))) { st <- VRE_E_INTERNAL; } }
@@ -309,7 +321,7 @@ $fn: vre_remove_from(int64 scope, str scope_path, str version, bool purge, bool 
     *left <- 0;
     $if (!vre_scope_recover(scope, scope_path)) { $ret VRE_E_INTERNAL; }
     $if (!vre_version_name_ok(version) || !vre_installed_has(vre_scope_installed(scope), version)) { $ret VRE_E_INSTALL_CONFLICT; }
-    $if (vre_scope_pointer(scope, "current") == version) { $ret VRE_E_INSTALL_CONFLICT; }
+    $if (vre_scope_current(scope) == version) { $ret VRE_E_INSTALL_CONFLICT; }
     $var: $list[uint8] sums;
     $var: VreSumsList list;
     $if (!vre_at_load(scope, vre_text_join(version, "/release.sums"), VRE_SUMS_CEILING, &mut sums) || !vre_sums_parse(&sums, &mut list)) { $ret VRE_E_VERIFY_REJECT; }

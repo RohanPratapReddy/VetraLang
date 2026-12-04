@@ -12,7 +12,8 @@ $fn: vre_uninstall_from(int64 scope, str scope_path, bool purge, bool purge_stat
     $var: str installed <- vre_scope_installed(scope);
     $if (installed.len() == 0) { $ret VRE_E_NOT_INSTALLED; }
     # the default is withdrawn first: a single removal refuses it
-    $if (vre_at_kind(scope, "current") == VRE_KIND_FILE && !vre_at_unlink(scope, "current", false)) { $ret VRE_E_INTERNAL; }
+    $var: uint64 pointer <- vre_at_kind(scope, "current");
+    $if (pointer != VRE_KIND_ABSENT && pointer != VRE_KIND_DIR && !vre_at_unlink(scope, "current", false)) { $ret VRE_E_INTERNAL; }
     $var: $list[str] versions <- vndi_split(installed, 44);
     $var: uint64 i <- 0;
     $while (i < versions.len()) {
