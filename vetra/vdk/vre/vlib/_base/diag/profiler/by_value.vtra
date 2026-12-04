@@ -1,0 +1,19 @@
+$lang: 6;
+# diag/profiler/by_value : the profiler records that hold references, as values (a program cannot declare one empty). The allocator, the clock
+# and the tables given here have to stay alive and in place as long as the value is used. The compiler refuses to return a value out of the
+# function of a local record it holds, but it does not see this for the tables (slices): keeping those is the caller's duty alone.
+#   prof_alloc_make(inner, sites, live), prof_session_make(clock, spans, counters)
+$import: ./memprof;
+$import: ./spans;
+
+$fn:"prof_alloc_make"(&Allocator inner, &[AllocSite] sites, &[LiveBlock] live) -> AllocProf {
+    $var: AllocProf p;
+    prof_alloc_new(&p, inner, sites, live);
+    $ret p;
+}
+
+$fn:"prof_session_make"(&ProfClock clock, &[ProfSpan] spans, &[ProfCounter] counters) -> ProfSession {
+    $var: ProfSession s;
+    prof_session_new(&s, clock, spans, counters);
+    $ret s;
+}

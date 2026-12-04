@@ -1,0 +1,13 @@
+$lang: 6;
+# sync/primitives/base/by_value : the bounded ring as a value (a program cannot declare one empty). The storage has to stay alive and in place as
+# long as the ring is used; put the ring into its variable before a second thread sees it.
+#   MpmcRing_make(storage, requested)      Err with the status of MpmcRing_init, and then no ring
+$import: ./enums;
+$import: ./primitives;
+
+$fn:"MpmcRing_make"(&uint8 storage, uint64 requested) -> Result[MpmcRing, int64] {
+    $var: MpmcRing r;
+    $var: int64 st <- MpmcRing_init(&r, storage, requested);
+    $if (st != SYNC_OK) { $ret Result[MpmcRing, int64]::Err(st); }
+    $ret Result[MpmcRing, int64]::Ok(r);
+}

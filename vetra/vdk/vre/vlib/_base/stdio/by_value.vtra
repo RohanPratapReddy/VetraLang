@@ -1,0 +1,35 @@
+$lang: 6;
+# stdio/by_value : the composed streams that hold references, as values (a program cannot declare one empty). The file and the storage given
+# here have to stay alive and in place as long as the value is used. The compiler refuses to return a value out of the function of a local file
+# it holds when the value is the result itself; it does not see this through a Result or for the storage (a slice): the caller's duty alone.
+#   OffsetWriter_make(file, base), SectionReader_make(file, start, len)
+#   ReverseLines_make(file, storage), MemPipe_make(storage)      Err with the status of the initializer, and then no value; a MemPipe is shared
+#       between threads only after it is in its variable
+$import: ./composed;
+$import: ./tokens;
+
+$fn:"OffsetWriter_make"(&IoFile file, uint64 base) -> OffsetWriter {
+    $var: OffsetWriter o;
+    OffsetWriter_init(&o, file, base);
+    $ret o;
+}
+
+$fn:"SectionReader_make"(&IoFile file, uint64 start, uint64 len) -> SectionReader {
+    $var: SectionReader s;
+    SectionReader_init(&s, file, start, len);
+    $ret s;
+}
+
+$fn:"ReverseLines_make"(&IoFile file, &[uint8] storage) -> Result[ReverseLines, int64] {
+    $var: ReverseLines r;
+    $var: int64 st <- ReverseLines_init(&r, file, storage);
+    $if (st < 0) { $ret Result[ReverseLines, int64]::Err(st); }
+    $ret Result[ReverseLines, int64]::Ok(r);
+}
+
+$fn:"MemPipe_make"(&[uint8] storage) -> Result[MemPipe, int64] {
+    $var: MemPipe p;
+    $var: int64 st <- MemPipe_init(&p, storage);
+    $if (st < 0) { $ret Result[MemPipe, int64]::Err(st); }
+    $ret Result[MemPipe, int64]::Ok(p);
+}

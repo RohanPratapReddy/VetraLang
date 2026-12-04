@@ -1,0 +1,64 @@
+$lang: 6;
+# mem/allocation/composition/by_value : the composed allocators and the owning handles, as values. A program cannot declare a record with a
+# reference field empty, so it takes one from here. What a record is given by reference has to stay alive and in place as long as the record,
+# and everything made through it, is used. The compiler refuses to return a record out of the function of a local it holds only where the
+# record is the result itself; through a Result it does not see it.
+#   StatsAllocator_make(inner), FallbackAllocator_make(primary, secondary)
+#   GuardedAllocator_make(inner, canary_bytes, max_live), Unique_make(alloc, size, align, drop), Shared_make(alloc, size, align, drop)
+#       Err with the status of the initializer, and then no record
+$import: ../errors;
+$import: ./interface;
+$import: ./combinators;
+$import: ./smart;
+
+$fn:"StatsAllocator_make"(&Allocator inner) -> StatsAllocator {
+    $var: StatsAllocator s;
+    StatsAllocator_new(&s, inner);
+    $ret s;
+}
+
+$fn:"FallbackAllocator_make"(&Allocator primary, &Allocator secondary) -> FallbackAllocator {
+    $var: FallbackAllocator f;
+    FallbackAllocator_new(&f, primary, secondary);
+    $ret f;
+}
+
+# the Allocator over a composed record, as a value: it holds the address of the record
+$fn:"StatsAllocator_allocator"(&StatsAllocator s) -> Allocator {
+    $var: Allocator out;
+    StatsAllocator_as_allocator(s, &out);
+    $ret out;
+}
+
+$fn:"FallbackAllocator_allocator"(&FallbackAllocator f) -> Allocator {
+    $var: Allocator out;
+    FallbackAllocator_as_allocator(f, &out);
+    $ret out;
+}
+
+$fn:"GuardedAllocator_allocator"(&GuardedAllocator g) -> Allocator {
+    $var: Allocator out;
+    GuardedAllocator_as_allocator(g, &out);
+    $ret out;
+}
+
+$fn:"GuardedAllocator_make"(&Allocator inner, uint64 canary_bytes, uint64 max_live) -> Result[GuardedAllocator, int64] {
+    $var: GuardedAllocator g;
+    $var: int64 st <- GuardedAllocator_new(&g, inner, canary_bytes, max_live);
+    $if (st != MEM_OK) { $ret Result[GuardedAllocator, int64]::Err(st); }
+    $ret Result[GuardedAllocator, int64]::Ok(g);
+}
+
+$fn:"Unique_make"(&Allocator alloc, uint64 size, uint64 align, $fn(&uint8) drop) -> Result[Unique, int64] {
+    $var: Unique u;
+    $var: int64 st <- Unique_new(&u, alloc, size, align, drop);
+    $if (st != MEM_OK) { $ret Result[Unique, int64]::Err(st); }
+    $ret Result[Unique, int64]::Ok(u);
+}
+
+$fn:"Shared_make"(&Allocator alloc, uint64 size, uint64 align, $fn(&uint8) drop) -> Result[Shared, int64] {
+    $var: Shared s;
+    $var: int64 st <- Shared_new(&s, alloc, size, align, drop);
+    $if (st != MEM_OK) { $ret Result[Shared, int64]::Err(st); }
+    $ret Result[Shared, int64]::Ok(s);
+}

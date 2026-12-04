@@ -1,0 +1,13 @@
+$lang: 6;
+# streams/iostreams/by_value : the synchronised output stream as a value (a program cannot declare one empty). The target and the holding bytes
+# have to stay alive and in place as long as the stream is used. The compiler refuses to return a stream out of the function of a local target
+# it holds, but it does not see this for the holding bytes (a slice): keeping those is the caller's duty alone. TeeStream has no value form: its initializer gives out the address of the record, so a program holds it as a $static variable.
+#   OSyncStream_make(target, holding)
+$import: ./state;
+$import: ./adapt;
+
+$fn:"OSyncStream_make"(&OStream target, &[uint8] holding) -> OSyncStream {
+    $var: OSyncStream s;
+    OSyncStream_new(&s, target, holding);
+    $ret s;
+}

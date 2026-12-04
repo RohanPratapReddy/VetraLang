@@ -1,0 +1,88 @@
+$lang: 6;
+# mem/allocation/allocators/by_value : the allocator records that hold references, as values. A program cannot declare such a record empty
+# ("a reference needs an initial value"), so it takes one from here and keeps it in a variable. Each answers Err with the status of the
+# initializer it calls and then gives no record. Ownership is that of the initializer: copies of one record share its memory.
+#   ArenaAllocator_make(capacity), StackAllocator_make(capacity_bytes), PoolAllocator_make(chunk_bytes, chunk_count),
+#   SlabAllocator_make(object_size, object_align, initial_slabs), BuddyAllocator_make(min_size, max_size)
+#   GrowingArena_make(chunk_bytes, upstream)      upstream is copied; what the copy points at has to outlive the arena
+# An Allocator taken with one of the _as_allocator functions holds the address of the variable: the variable stays in place while that is used.
+$import: ../errors;
+$import: ../composition/interface;
+$import: ./arena;
+$import: ./stack;
+$import: ./pool;
+$import: ./slab;
+$import: ./buddy;
+
+$fn:"ArenaAllocator_make"(uint64 capacity) -> Result[ArenaAllocator, int64] {
+    $var: ArenaAllocator a;
+    $var: int64 st <- ArenaAllocator_new(&a, capacity);
+    $if (st != MEM_OK) { $ret Result[ArenaAllocator, int64]::Err(st); }
+    $ret Result[ArenaAllocator, int64]::Ok(a);
+}
+
+$fn:"StackAllocator_make"(uint64 capacity_bytes) -> Result[StackAllocator, int64] {
+    $var: StackAllocator s;
+    $var: int64 st <- StackAllocator_new(&s, capacity_bytes);
+    $if (st != MEM_OK) { $ret Result[StackAllocator, int64]::Err(st); }
+    $ret Result[StackAllocator, int64]::Ok(s);
+}
+
+$fn:"PoolAllocator_make"(uint64 chunk_bytes, uint64 chunk_count) -> Result[PoolAllocator, int64] {
+    $var: PoolAllocator p;
+    $var: int64 st <- PoolAllocator_new(&p, chunk_bytes, chunk_count);
+    $if (st != MEM_OK) { $ret Result[PoolAllocator, int64]::Err(st); }
+    $ret Result[PoolAllocator, int64]::Ok(p);
+}
+
+$fn:"SlabAllocator_make"(uint64 object_size, uint64 object_align, uint64 initial_slabs) -> Result[SlabAllocator, int64] {
+    $var: SlabAllocator s;
+    $var: int64 st <- SlabAllocator_new(&s, object_size, object_align, initial_slabs);
+    $if (st != MEM_OK) { $ret Result[SlabAllocator, int64]::Err(st); }
+    $ret Result[SlabAllocator, int64]::Ok(s);
+}
+
+$fn:"BuddyAllocator_make"(uint64 min_size, uint64 max_size) -> Result[BuddyAllocator, int64] {
+    $var: BuddyAllocator b;
+    $var: int64 st <- BuddyAllocator_new(&b, min_size, max_size);
+    $if (st != MEM_OK) { $ret Result[BuddyAllocator, int64]::Err(st); }
+    $ret Result[BuddyAllocator, int64]::Ok(b);
+}
+
+$fn:"GrowingArena_make"(uint64 chunk_bytes, &Allocator upstream) -> GrowingArena {
+    $var: GrowingArena g;
+    GrowingArena_new(&g, chunk_bytes, upstream);
+    $ret g;
+}
+
+# the Allocator over a record, as a value: it holds the address of the record, which stays alive and in place while the Allocator or a copy of it
+# is used
+$fn:"ArenaAllocator_allocator"(&ArenaAllocator a) -> Allocator {
+    $var: Allocator out;
+    ArenaAllocator_as_allocator(a, &out);
+    $ret out;
+}
+
+$fn:"StackAllocator_allocator"(&StackAllocator s) -> Allocator {
+    $var: Allocator out;
+    StackAllocator_as_allocator(s, &out);
+    $ret out;
+}
+
+$fn:"PoolAllocator_allocator"(&PoolAllocator p) -> Allocator {
+    $var: Allocator out;
+    PoolAllocator_as_allocator(p, &out);
+    $ret out;
+}
+
+$fn:"SlabAllocator_allocator"(&SlabAllocator s) -> Allocator {
+    $var: Allocator out;
+    SlabAllocator_as_allocator(s, &out);
+    $ret out;
+}
+
+$fn:"BuddyAllocator_allocator"(&BuddyAllocator b) -> Allocator {
+    $var: Allocator out;
+    BuddyAllocator_as_allocator(b, &out);
+    $ret out;
+}

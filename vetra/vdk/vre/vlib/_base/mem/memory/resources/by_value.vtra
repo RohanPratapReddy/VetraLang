@@ -1,0 +1,68 @@
+$lang: 6;
+# mem/memory/resources/by_value : the handles of this package that hold references, as values (a program cannot declare one empty). What is
+# given by reference has to stay alive and in place as long as the value is used. The compiler refuses to return a value out of the function of
+# a local it holds only where the value is the result itself; through a Result it does not see it. Copies share ownership state: use one of them.
+#   PolymorphicAllocator_make(r), ResourceAllocator_make(res)
+#   ScopedAllocatorAdaptor_leaf(outer), ScopedAllocatorAdaptor_make(outer, inner)
+#   WeakPtr_make()                                                an empty weak pointer
+#   UniquePtr_make(p, size, align, res, deleter)
+#   SharedPtr_make(res, size, align, deleter), UniquePtrArray_make(res, n, elem_size, align)      Err with the status, and then no value
+#       a SharedPtr keeps the address of res in its control block, where the compiler does not see it: res has to outlive every copy
+# The resources that put their own address into their res field (AllocatorResource, StatsResource, GuardResource, SynchronizedResource,
+# TierResource, MonotonicBufferResource, UnsynchronizedPoolResource) have no value form, because moving one would leave that address behind:
+# a program holds them as $static variables.
+$import: ./errors;
+$import: ./resource;
+$import: ./newops;
+$import: ./smartptr;
+$import: ./decorators;
+
+$fn:"PolymorphicAllocator_make"(&MemoryResource r) -> PolymorphicAllocator {
+    $var: PolymorphicAllocator a;
+    PolymorphicAllocator_new(&a, r);
+    $ret a;
+}
+
+$fn:"ResourceAllocator_make"(&MemoryResource res) -> ResourceAllocator {
+    $var: ResourceAllocator ra;
+    ResourceAllocator_new(&ra, res);
+    $ret ra;
+}
+
+$fn:"ScopedAllocatorAdaptor_leaf"(&MemoryResource outer) -> ScopedAllocatorAdaptor {
+    $var: ScopedAllocatorAdaptor s;
+    ScopedAllocatorAdaptor_new(&s, outer, (0 as uint64) as ptr as &ScopedAllocatorAdaptor);
+    $ret s;
+}
+
+$fn:"ScopedAllocatorAdaptor_make"(&MemoryResource outer, &ScopedAllocatorAdaptor inner) -> ScopedAllocatorAdaptor {
+    $var: ScopedAllocatorAdaptor s;
+    ScopedAllocatorAdaptor_new(&s, outer, inner);
+    $ret s;
+}
+
+$fn:"WeakPtr_make"() -> WeakPtr {
+    $var: WeakPtr w;
+    WeakPtr_new(&w);
+    $ret w;
+}
+
+$fn:"UniquePtr_make"(&uint8 p, uint64 size, uint64 align, &MemoryResource res, $fn(&uint8) deleter) -> UniquePtr {
+    $var: UniquePtr u;
+    UniquePtr_new(&u, p, size, align, res, deleter);
+    $ret u;
+}
+
+$fn:"SharedPtr_make"(&MemoryResource res, uint64 size, uint64 align, $fn(&uint8) deleter) -> Result[SharedPtr, int64] {
+    $var: SharedPtr s;
+    $var: int64 st <- make_shared(&s, res, size, align, deleter);
+    $if (st != MEMRES_OK) { $ret Result[SharedPtr, int64]::Err(st); }
+    $ret Result[SharedPtr, int64]::Ok(s);
+}
+
+$fn:"UniquePtrArray_make"(&MemoryResource res, uint64 n, uint64 elem_size, uint64 align) -> Result[UniquePtrArray, int64] {
+    $var: UniquePtrArray a;
+    $var: int64 st <- make_unique_array(&a, res, n, elem_size, align);
+    $if (st != MEMRES_OK) { $ret Result[UniquePtrArray, int64]::Err(st); }
+    $ret Result[UniquePtrArray, int64]::Ok(a);
+}

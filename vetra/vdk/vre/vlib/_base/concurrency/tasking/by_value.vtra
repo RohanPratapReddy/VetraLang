@@ -1,0 +1,35 @@
+$lang: 6;
+# concurrency/tasking/by_value : the records of this package that hold references, as values (a program cannot declare one empty). The pool,
+# the loop, the storage, the bytes and the promise given here have to stay alive and in place as long as the value is used. The compiler refuses
+# to return a value out of the function of a local record it holds, but it does not see this for slices (storage, bytes): keeping those is the
+# caller's duty alone. Take the value into a variable once and use it there: what the loop is given later is the address of that variable.
+#   ConcTaskGroup_make(pool, fail_fast), LoopQueue_make(loop, storage), LoopSemaphore_make(loop, permits), LoopTransfer_make(loop, fd, bytes, done)
+$import: ./errors;
+$import: ./promise;
+$import: ./tasks;
+$import: ./event_loop;
+$import: ./loop_sync;
+
+$fn:"ConcTaskGroup_make"(&ConcPool pool, bool fail_fast) -> ConcTaskGroup {
+    $var: ConcTaskGroup g;
+    ConcTaskGroup_init(&g, pool, fail_fast);
+    $ret g;
+}
+
+$fn:"LoopQueue_make"(&EventLoop l, &[uint64] storage) -> LoopQueue {
+    $var: LoopQueue q;
+    LoopQueue_init(&q, l, storage);
+    $ret q;
+}
+
+$fn:"LoopSemaphore_make"(&EventLoop l, uint64 permits) -> LoopSemaphore {
+    $var: LoopSemaphore s;
+    LoopSemaphore_init(&s, l, permits);
+    $ret s;
+}
+
+$fn:"LoopTransfer_make"(&EventLoop l, int64 fd, &[uint8] bytes, &Promise done) -> LoopTransfer {
+    $var: LoopTransfer t;
+    LoopTransfer_start(&t, l, fd, bytes, done);
+    $ret t;
+}

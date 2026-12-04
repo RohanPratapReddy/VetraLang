@@ -1,0 +1,20 @@
+$lang: 6;
+# diag/testing/by_value : the test context and the runner as values (a program cannot declare one empty). Everything given by reference has to
+# stay alive and in place as long as the value is used. The compiler refuses to return a value out of the function of a local record it holds,
+# but it does not see this for slices (the tables and the message bytes): keeping those is the caller's duty alone.
+#   testing_ctx_make(out, seed), testing_runner_make(reg, fixtures, values, results, order, messages, clock, seed)
+$import: ./assert;
+$import: ./registry;
+$import: ./runner;
+
+$fn:"testing_ctx_make"(&DebugTx out, uint64 seed) -> TestCtx {
+    $var: TestCtx c;
+    testing_ctx_new(&c, out, seed);
+    $ret c;
+}
+
+$fn:"testing_runner_make"(&TestRegistry reg, &[Fixture] fx, &[int64] values, &[TestResult] results, &[uint64] order, &[uint8] msgs, &ProfClock clock, uint64 seed) -> TestRunner {
+    $var: TestRunner t;
+    testing_runner_new(&t, reg, fx, values, results, order, msgs, clock, seed);
+    $ret t;
+}
