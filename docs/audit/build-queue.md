@@ -8,26 +8,26 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| cli | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` |
 | structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
 | mvc | `mvc`: no AVX/SIMD, systems feature checklist (owner, 2026-12-04), commit tests, run the `cross` job, fix findings | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` |
+| virtualization | virtualization | `docs/non-std/virt` | `vetra/others/virt` |
 
 ## Queued, in order
 Items with new owner decisions come first. Installation key limits is passed over while its open points wait on the owner and GitHub.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 2 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 3 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 4 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 5 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
-| 6 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 7 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 8 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 9 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 10 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 11 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-36, VF-38, VF-29 residual open) |
+| 1 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 2 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 3 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 4 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
+| 5 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 6 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 7 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 8 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 9 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 10 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-36, VF-38, VF-29 residual open) |
+| 11 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -111,7 +111,7 @@ Must be absent:
 - Pass 3 (2026-12-04, measurement for the owner's rewrite decision): number theory and recurrence kernels, FFT family, guarded derivatives and quadrature (`math/plain`) and the number theory catalog searches (`math/discrete/math/number-theory/plain.vtra`) built by `mvc` and `compl`; answers match the old kernels bit for bit. Old code stays until importers move. Effort and the generator question: `minimal-systems-compiler.md`, "Math in the new form". For the owner: row kernels in `vlib/_base/math` take lists, so no engine solves under `mvc` until the generator emits them in the new form (changes `vlib`). The math self test shows only case 10; `catalog_reciprocal.vtra` passes since 3fb7b17a8.
 - For the owner: non-math engines depend on `vlib` units using `str`, lists, `Result` and generics, which `mvc` cannot read; `mvc` needs about 2.6 GB for grad plus one small package.
 
-### V: virtualization (`virtualization.md`)
+### V: virtualization (running; `virtualization.md`)
 - Pass of 2026-12-04: VF-30 and VF-32 fixed, quote signature checks (`enclave/signatures.vtra`, only on test built quotes); `wasm_test.vtra` passes in both profiles. Open: VF-31 (owner); Zstandard workspace shared per process; certificate chains and collateral (system libraries: X.509 knows only Ed25519); layer extraction; more WebAssembly and virtio.
 - VF-30 (WebAssembly interpreter recursion exhausts the host stack: execute iteratively; routine stacks hold about 32 guest levels), VF-31 (WASI random deterministic with seed 0 by default; owner question), VF-32 (deep layer paths expensive).
 - Pass of 2026-12-04: WebAssembly floating point, imports and host free WASI, virtio PCI and devices, error predicates, container layer formats; 74 files compile. Open: development build stack exhaustion in `wasm_test.vtra` (release passes); layer extraction; quote verification can now use `curve/nist.vtra`; for the owner: WASI random uses SHA-256 not ChaCha20, host functions are plain pointers, absolute symlink targets in layers are refused, no MSI-X vectors.
@@ -192,7 +192,7 @@ Must be absent:
 - `--org-anchor`, `--may-certify`, `--chain` are not flags in `docs/cli`.
 - Compiler: `vc_narrowing` does not hold a child authority's `name_permit` or `product_prefixes` to its issuer's (VF-11, still open for the compiler's certificate commands).
 
-### C: `vetra` command line (running; resume list in `command-line.md`) (`docs/cli`, owner 2026-12-03)
+### C: `vetra` command line (resume list in `command-line.md`) (`docs/cli`, owner 2026-12-03)
 - Pass of 2026-12-04 (fourth): VF-34 (command line part) and VF-35 fixed after the owner's decision: `vetra keys` adds the root of its own installation or refuses; the seal policy is read from `<runtime-home>/conf/policy` and a file left in `bin/conf/policy` stops the command. `pkg update`, one workspace lock (`vpackage --member`), `test` takes profiles (`vtest --profile/-O`). Open: `strip` on an absent key folder (installation key); `pkg snapshot` has no documented word; installation not relocatable; strict sandbox; `run_matrix_tests.sh` has no Vetra replacement.
 - VF-34: `vetra keys` does not pass its installation root to `vetra_key` (default `/opt/vetra`), and `strip` succeeds on an absent key folder. VF-35: the seal policy is read from `bin/conf/policy` in the release layout, the architecture page says `<runtime-home>/conf/policy` (owner question).
 - Pass of 2026-12-04: `pkg add/remove`, the installation seal policy (`conf/policy/seal.yml`), manifest `$profiles`, `build`/`check` over `$workspace` members, `make --sandbox=on` (no sockets for rules). Open: installation not relocatable; one shared lock of a workspace; strict sandbox; `run_matrix_tests.sh` has no Vetra replacement. Key word forwarding is not done: this pass had the approval only as relayed by an agent, after a permission denial, and did not act on it.
@@ -224,8 +224,8 @@ Must be absent:
 - Engines: `mvc` stays minimal; engines are rewritten without `str`, lists, `Result`, `Option` and `$impl`, a few math engines first to measure the effort.
 - Installation key: replacement on copies stays automatic.
 - Tests: clean up `tests/` and commit the Vetra tests once the running passes stop writing there.
-- VF-34: `vetra keys` uses its own installation folder and refuses when it cannot be determined (sent to the running command line pass).
-- VF-35: the seal policy is read from `<runtime-home>/conf/policy`; a policy file in the old location is refused (sent to the running command line pass).
+- VF-34: `vetra keys` uses its own installation folder and refuses when it cannot be determined (done, 3295323c6; the key tool half of VF-34 is with installation key limits).
+- VF-35: the seal policy is read from `<runtime-home>/conf/policy`; a policy file in the old location is refused (done, 3295323c6; the key tool half of VF-34 is with installation key limits).
 - VF-31: WASI random is not predictable by default; the deterministic mode is switched on explicitly (virtualization).
 - VF-13: a missing or replayed package index is refused by default, with an explicit opt out line in the trust file (development tools).
 - Engines: `gen_adv_math.py` may emit the row kernels in `vlib/_base/math` in the list free form beside the old form; the fixed capacities are accepted (engines and lookups, after structures and mathematics).
