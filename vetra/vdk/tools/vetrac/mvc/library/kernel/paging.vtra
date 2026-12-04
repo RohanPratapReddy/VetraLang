@@ -70,10 +70,12 @@ $fn: space_unmap(*Space s, uint64 virtual, $fn(uint64) forget) -> bool {
     $ret true;
 }
 # loads the root and drops stale translations; needs privilege, not run on the build host
+@cfg(target_arch = "x86_64")
 $fn: space_activate(*Space s) -> void {
     $var: uint64 root <- s.root;
     $unsafe { $asm: ($target <- "x86_64", $in <- (root)) { mov cr3, rdi } }
 }
+@cfg(target_arch = "x86_64")
 $fn: page_forget(uint64 virtual) -> void {
     $unsafe { $asm: ($target <- "x86_64", $in <- (virtual)) { invlpg [rdi] } }
 }

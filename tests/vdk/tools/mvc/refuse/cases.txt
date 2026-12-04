@@ -2161,6 +2161,12 @@ $fn: go() -> void { $asm: ($target <- "x86_64") { ret } }
 === riscv_naked_without_instructions | unsupported_target | --profile=firmware --target=riscv64
 @naked
 $fn: go() -> void { $asm: ($target <- "x86_64") { ret } }
+=== arm_assembly_elsewhere | unsupported_target | --profile=kernel --target=arm64
+$fn: go() -> void { $unsafe { $asm: ($target <- "x86_64") { hlt } } }
+=== riscv_assembly_elsewhere | unsupported_target | --profile=firmware --target=riscv64
+$fn: go(bool wait) -> void { $if (wait) { $unsafe { $asm: ($target <- "x86_64") { pause } $asm: ($target <- "arm64") { yield } } } }
+=== assembly_elsewhere | unsupported_target | --profile=kernel
+$fn: go() -> uint64 { $var: uint64 v <- 0; $unsafe { $asm: ($target <- "arm64", $out <- v) { mrs x0, cntvct_el0 } } $ret v; }
 === arm_error_code | bad_interrupt | --profile=kernel --target=arm64
 @interrupt
 $fn: fault(ptr frame, uint64 code) -> void { }
@@ -2173,7 +2179,7 @@ $fn: go() -> int64 { $ret $sys_time(0); }
 === arm_user_library | unsupported_target | --target=arm64
 $import: user;
 $fn: go() -> void { print("x"); }
-=== riscv_port_library | unsupported_target | --profile=kernel --target=riscv64
+=== riscv_port_library | unknown_name | --profile=kernel --target=riscv64
 $import: core;
 $fn: go() -> void { port_write_byte(1, 2); }
 === arm_scheduler_library | unsupported_target | --profile=kernel --target=arm64

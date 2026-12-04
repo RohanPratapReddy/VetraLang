@@ -5,7 +5,12 @@ $fn: spinlock_init(*Spinlock l) -> void { atomic_store(&l.next, 0, MemoryOrder::
 $fn: spinlock_lock(*Spinlock l) -> void {
     $var: uint32 ticket <- atomic_fetch_add(&l.next, 1, MemoryOrder::Relaxed);
     $while (atomic_load(&l.serving, MemoryOrder::Acquire) != ticket) {
-        $unsafe { $asm: ($target <- "x86_64") { pause } }
+        # the processor's hint that this is a wait; a block of every target, since a function may not have only other targets' blocks
+        $unsafe {
+            $asm: ($target <- "x86_64") { pause }
+            $asm: ($target <- "arm64") { yield }
+            $asm: ($target <- "riscv64") { nop }
+        }
     }
 }
 $fn: spinlock_try(*Spinlock l) -> bool {

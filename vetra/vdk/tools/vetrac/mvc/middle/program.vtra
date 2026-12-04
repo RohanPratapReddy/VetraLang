@@ -327,6 +327,8 @@ $fn: lower_function(ptr cx, ptr g) -> void {
         wr(cx, X_TEMP, 0);
         ir_emit(cx, at, IR_RETURN, 0, 0 - 1, 0, 0, 8);
     }
+    # a function whose instructions are all for other targets would silently do none of them
+    $if (rd(f, IF_ASSEMBLY) == 1) { fail(cx, at, "unsupported_target", "every $asm block of this function is for another target: write one for the build target, empty when nothing is needed, or put @cfg on the function"); }
     list_push(cx, rdp(cx, X_FUNCTIONS), f as int64);
 }
 

@@ -360,8 +360,10 @@ $fn: lower_match(ptr cx, ptr n) -> bool {
 # ---- inline assembly --------------------------------------------------------------------------------------------------------------------
 $fn: lower_assembly(ptr cx, ptr n) -> void {
     $var: ptr at <- rdp(n, N_TOK);
-    # a block written for another target is not part of this build
-    $if ((rd(n, N_FLAGS) & 1) == 0) { $ret; }
+    # a block written for another target is not part of this build; lower_function refuses a function that has no other kind
+    $var: ptr f <- rdp(cx, X_FN);
+    $if ((rd(n, N_FLAGS) & 1) == 0) { wr(f, IF_ASSEMBLY, rd(f, IF_ASSEMBLY) | 1); $ret; }
+    wr(f, IF_ASSEMBLY, rd(f, IF_ASSEMBLY) | 2);
     $if (rd(cx, X_UNSAFE) == 0) { fail(cx, at, "unsafe_required", "$asm needs $unsafe"); }
     $var: ptr r <- alloc(cx, AS_BYTES);
     wr(r, AS_BODY, rd(n, N_C));
@@ -389,7 +391,6 @@ $fn: lower_assembly(ptr cx, ptr n) -> void {
     }
     $var: int64 saved <- rd(n, N_FLAGS) >&s 1;
     wr(r, AS_SAVED, saved);
-    $var: ptr f <- rdp(cx, X_FN);
     wr(f, IF_SAVED, rd(f, IF_SAVED) | saved);
     ir_emit(cx, at, IR_ASSEMBLY, 0, r as int64, 0, 0, 8);
 }
