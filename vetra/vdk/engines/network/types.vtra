@@ -2,7 +2,7 @@ $lang: 6;
 # ============================================================================
 # engines/network/types
 # ============================================================================
-# Error bands E7120..E7139, E7230..E7259
+# Error bands E7120..E7139, E7230..E7259. Fixed capacities: a record that would pass one is refused.
 
 $enum: NetError : uint16 {
     Ok <- 0,
@@ -17,6 +17,11 @@ $enum: NetError : uint16 {
     FrontierEmpty <- 7234
 }
 
+$const: uint64 CONN_CAPACITY <- 256;
+$const: uint64 FRONTIER_HOST_CAPACITY <- 256;
+$const: uint64 FRONTIER_QUEUE_CAPACITY <- 4096;
+$const: uint64 FRONTIER_BUCKET_CAPACITY <- 16384;
+
 $struct: PooledConn {
     uint64 host_key;      # hash of host, port and protocol
     uint64 conn_fd;
@@ -26,8 +31,6 @@ $struct: PooledConn {
 
 $struct: FrontierItem {
     uint64 url_hash;
-    uint32 host;          # index returned by CrawlFrontier::add_host
+    uint32 host;          # index given by frontier_add_host
     uint32 depth;
 }
-
-$export: $all;

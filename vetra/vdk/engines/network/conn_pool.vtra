@@ -3,98 +3,127 @@ $lang: 6;
 # engines/network/conn_pool
 # ============================================================================
 # Idle connection reuse by host key, with a per host limit and an idle time to live. Records only: the caller opens
-# and closes the descriptors. Lookups scan the list.
+# and closes the descriptors. Lookups scan the records. The pool lives in storage of the caller.
 $import: ./types;
 
 $struct: ConnPool {
-    $list[PooledConn] conns;
-    uint32            max_idle_per_host;
-    uint64            idle_ttl_ms;
-    uint64            hits;
-    uint64            misses;
+    uint64                count;
+    uint32                max_idle_per_host;
+    uint64                idle_ttl_ms;
+    uint64                hits;
+    uint64                misses;
+    Arr[PooledConn:256]   conns;
 }
 
-$impl: ConnPool {
-    $fn: new(max_idle_per_host: uint32, idle_ttl_ms: uint64) -> ConnPool {
-        $ret ConnPool { conns: [], max_idle_per_host: max_idle_per_host, idle_ttl_ms: idle_ttl_ms, hits: 0, misses: 0 };
-    }
-
-    $mtd: find_fd(conn_fd: uint64) -> uint64 {
-        $var: uint64 i <- 0;
-        $while (i < $cslf.conns.len()) {
-            $if ($cslf.conns[i].conn_fd == conn_fd) { $ret i; }
-            i <- i + 1;
-        }
-        $ret $cslf.conns.len();
-    }
-
-    $mtd: remove_at(at: uint64) -> void {
-        $cslf.conns[at] <- $cslf.conns[$cslf.conns.len() - 1];
-        $cslf.conns.pop();
-    }
-
-    # Records a freshly opened connection as in use.
-    $mtd: adopt(host_key: uint64, conn_fd: uint64) -> NetError {
-        $if ($cslf.find_fd(conn_fd) < $cslf.conns.len()) { $ret NetError::InvalidArgument; }
-        $cslf.conns.push(PooledConn { host_key: host_key, conn_fd: conn_fd, idle_since_ms: 0, leased: true });
-        $ret NetError::Ok;
-    }
-
-    # The most recently used idle connection of the host that has not outlived its time to live.
-    $mtd: acquire(host_key: uint64, now_ms: uint64) -> Option[uint64] {
-        $var: uint64 best <- $cslf.conns.len();
-        $var: uint64 i <- 0;
-        $while (i < $cslf.conns.len()) {
-            $var: PooledConn c <- $cslf.conns[i];
-            $if (!c.leased && c.host_key == host_key && now_ms >= c.idle_since_ms && now_ms - c.idle_since_ms < $cslf.idle_ttl_ms) {
-                $if (best == $cslf.conns.len() || c.idle_since_ms > $cslf.conns[best].idle_since_ms) { best <- i; }
-            }
-            i <- i + 1;
-        }
-        $if (best == $cslf.conns.len()) { $cslf.misses <- $cslf.misses + 1; $ret Option[uint64]::None; }
-        $cslf.conns[best].leased <- true;
-        $cslf.hits <- $cslf.hits + 1;
-        $ret Option[uint64]::Some($cslf.conns[best].conn_fd);
-    }
-
-    # Returns a leased connection. PoolExhausted means the host already has its limit of idle connections: the record
-    # is dropped and the caller must close the descriptor.
-    $mtd: release(conn_fd: uint64, now_ms: uint64) -> NetError {
-        $var: uint64 at <- $cslf.find_fd(conn_fd);
-        $if (at == $cslf.conns.len() || !$cslf.conns[at].leased) { $ret NetError::NotLeased; }
-        $var: uint64 host <- $cslf.conns[at].host_key;
-        $var: uint32 idle <- 0;
-        $var: uint64 i <- 0;
-        $while (i < $cslf.conns.len()) {
-            $if (!$cslf.conns[i].leased && $cslf.conns[i].host_key == host) { idle <- idle + 1; }
-            i <- i + 1;
-        }
-        $if (idle >= $cslf.max_idle_per_host) { $cslf.remove_at(at); $ret NetError::PoolExhausted; }
-        $cslf.conns[at].leased <- false;
-        $cslf.conns[at].idle_since_ms <- now_ms;
-        $ret NetError::Ok;
-    }
-
-    $mtd: discard(conn_fd: uint64) -> NetError {
-        $var: uint64 at <- $cslf.find_fd(conn_fd);
-        $if (at == $cslf.conns.len()) { $ret NetError::NotLeased; }
-        $cslf.remove_at(at);
-        $ret NetError::Ok;
-    }
-
-    # Descriptors whose idle time is over; their records are removed and the caller closes them.
-    $mtd: evict_expired(now_ms: uint64) -> $list[uint64] {
-        $var: $list[uint64] out <- [];
-        $var: uint64 i <- 0;
-        $while (i < $cslf.conns.len()) {
-            $var: PooledConn c <- $cslf.conns[i];
-            $if (!c.leased && now_ms >= c.idle_since_ms && now_ms - c.idle_since_ms >= $cslf.idle_ttl_ms) {
-                out.push(c.conn_fd);
-                $cslf.remove_at(i);
-            } $else { i <- i + 1; }
-        }
-        $ret out;
-    }
+$fn: pool_init(p: &mut ConnPool, max_idle_per_host: uint32, idle_ttl_ms: uint64) -> void {
+    p.count <- 0;
+    p.max_idle_per_host <- max_idle_per_host;
+    p.idle_ttl_ms <- idle_ttl_ms;
+    p.hits <- 0;
+    p.misses <- 0;
 }
 
-$export: $all;
+# count when no record has this descriptor
+$fn: pool_find(p: &ConnPool, conn_fd: uint64) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < p.count) {
+        $if (p.conns[i].conn_fd == conn_fd) { $ret i; }
+        i <- i + 1;
+    }
+    $ret p.count;
+}
+
+$fn: pool_remove_at(p: &mut ConnPool, at: uint64) -> void {
+    $var: uint64 last <- p.count - 1;
+    $var: uint64 key <- p.conns[last].host_key;
+    $var: uint64 fd <- p.conns[last].conn_fd;
+    $var: uint64 since <- p.conns[last].idle_since_ms;
+    $var: bool leased <- p.conns[last].leased;
+    p.conns[at].host_key <- key;
+    p.conns[at].conn_fd <- fd;
+    p.conns[at].idle_since_ms <- since;
+    p.conns[at].leased <- leased;
+    p.count <- last;
+}
+
+# Records a freshly opened connection as in use.
+$fn: pool_adopt(p: &mut ConnPool, host_key: uint64, conn_fd: uint64) -> NetError {
+    $var: uint64 at <- p.count;
+    $if (pool_find(p, conn_fd) < at) { $ret NetError::InvalidArgument; }
+    $if (at >= CONN_CAPACITY) { $ret NetError::PoolExhausted; }
+    p.conns[at].host_key <- host_key;
+    p.conns[at].conn_fd <- conn_fd;
+    p.conns[at].idle_since_ms <- 0;
+    p.conns[at].leased <- true;
+    p.count <- at + 1;
+    $ret NetError::Ok;
+}
+
+$fn: pool_idle_age_within(p: &ConnPool, at: uint64, now_ms: uint64) -> bool {
+    $if (p.conns[at].leased || now_ms < p.conns[at].idle_since_ms) { $ret false; }
+    $ret now_ms - p.conns[at].idle_since_ms < p.idle_ttl_ms;
+}
+
+# Leases the most recently used idle connection of the host that has not outlived its time to live. False when there
+# is none, and conn_fd is then untouched.
+$fn: pool_acquire(p: &mut ConnPool, host_key: uint64, now_ms: uint64, conn_fd: &mut uint64) -> bool {
+    $var: uint64 best <- p.count;
+    $var: uint64 i <- 0;
+    $while (i < p.count) {
+        $if (p.conns[i].host_key == host_key && pool_idle_age_within(p, i, now_ms)) {
+            $if (best == p.count) { best <- i; }
+            $if (p.conns[i].idle_since_ms > p.conns[best].idle_since_ms) { best <- i; }
+        }
+        i <- i + 1;
+    }
+    $if (best == p.count) { p.misses <- p.misses +% 1; $ret false; }
+    p.conns[best].leased <- true;
+    p.hits <- p.hits +% 1;
+    *conn_fd <- p.conns[best].conn_fd;
+    $ret true;
+}
+
+# Returns a leased connection. PoolExhausted means the host already has its limit of idle connections: the record is
+# dropped and the caller must close the descriptor.
+$fn: pool_release(p: &mut ConnPool, conn_fd: uint64, now_ms: uint64) -> NetError {
+    $var: uint64 at <- pool_find(p, conn_fd);
+    $if (at == p.count) { $ret NetError::NotLeased; }
+    $if (!p.conns[at].leased) { $ret NetError::NotLeased; }
+    $var: uint64 host <- p.conns[at].host_key;
+    $var: uint32 idle <- 0;
+    $var: uint64 i <- 0;
+    $while (i < p.count) {
+        $if (!p.conns[i].leased && p.conns[i].host_key == host) { idle <- idle + 1; }
+        i <- i + 1;
+    }
+    $if (idle >= p.max_idle_per_host) { pool_remove_at(p, at); $ret NetError::PoolExhausted; }
+    p.conns[at].leased <- false;
+    p.conns[at].idle_since_ms <- now_ms;
+    $ret NetError::Ok;
+}
+
+$fn: pool_discard(p: &mut ConnPool, conn_fd: uint64) -> NetError {
+    $var: uint64 at <- pool_find(p, conn_fd);
+    $if (at == p.count) { $ret NetError::NotLeased; }
+    pool_remove_at(p, at);
+    $ret NetError::Ok;
+}
+
+# Removes records whose idle time is over and writes their descriptors to out for the caller to close; returns how
+# many. When out is full the rest stay for the next call.
+$fn: pool_evict_expired(p: &mut ConnPool, now_ms: uint64, out: &mut [uint64]) -> uint64 {
+    $var: uint64 written <- 0;
+    $var: uint64 i <- 0;
+    $while (i < p.count && written < out.len()) {
+        $var: bool over <- false;
+        $if (!p.conns[i].leased && now_ms >= p.conns[i].idle_since_ms) {
+            over <- now_ms - p.conns[i].idle_since_ms >= p.idle_ttl_ms;
+        }
+        $if (over) {
+            out[written] <- p.conns[i].conn_fd;
+            written <- written + 1;
+            pool_remove_at(p, i);
+        } $else { i <- i + 1; }
+    }
+    $ret written;
+}

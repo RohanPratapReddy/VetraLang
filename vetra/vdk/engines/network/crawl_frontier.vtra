@@ -4,10 +4,9 @@ $lang: 6;
 # ============================================================================
 # Crawler frontier of docs/engines/network-engine.md Section 14: duplicate detection with a cuckoo filter over the
 # hash of the canonical URL (the caller canonicalizes and hashes), a token bucket per host and ordering by depth. A
-# filter false positive skips a new URL. Selection scans the queue.
+# filter false positive skips a new URL. Selection scans the queue. The frontier lives in storage of the caller.
 $import: ./types;
-$import: ../../vre/vlib/_base/container/ds/core::{ DataStructureError };
-$import: ../../vre/vlib/_base/container/ds/hash/probabilistic::{ CuckooFilter };
+$import: ./cuckoo;
 
 $struct: HostBudget {
     float64 tokens;
@@ -16,70 +15,92 @@ $struct: HostBudget {
     uint64  refilled_ms;
 }
 
-$fn: _net_url_identity(h: uint64) -> uint64 { $ret h; }
-
 $struct: CrawlFrontier {
-    CuckooFilter[uint64] seen;
-    $list[HostBudget]    hosts;
-    $list[FrontierItem]  queue;
-    bool                 filter_full;
+    uint64                    host_count;
+    uint64                    queued;
+    bool                      filter_full;
+    Arr[HostBudget:256]       hosts;
+    Arr[FrontierItem:4096]    queue;
+    CuckooSet                 seen;
 }
 
-$impl: CrawlFrontier {
-    $fn: new(expected_urls: uint64) -> CrawlFrontier {
-        $ret CrawlFrontier { seen: CuckooFilter[uint64]::new(expected_urls, _net_url_identity), hosts: [], queue: [], filter_full: false };
-    }
-
-    # Defaults of the document: one request per second with a burst of two.
-    $mtd: add_host(per_second: float64, burst: float64, now_ms: uint64) -> Result[uint32, NetError] {
-        $if (!(per_second > 0.0 && burst >= 1.0)) { $ret Result[uint32, NetError]::Err(NetError::InvalidArgument); }
-        $cslf.hosts.push(HostBudget { tokens: burst, burst: burst, per_second: per_second, refilled_ms: now_ms });
-        $ret Result[uint32, NetError]::Ok(($cslf.hosts.len() - 1) as uint32);
-    }
-
-    $mtd: offer(url_hash: uint64, host: uint32, depth: uint32) -> NetError {
-        $if ((host as uint64) >= $cslf.hosts.len()) { $ret NetError::InvalidArgument; }
-        # a failed insert loses one fingerprint of the filter, so nothing more is accepted afterwards
-        $if ($cslf.filter_full) { $ret NetError::FrontierFull; }
-        $if ($cslf.seen.might_contain(url_hash)) { $ret NetError::FrontierDuplicate; }
-        $match: $cslf.seen.insert(url_hash) {
-            Result[void, DataStructureError]::Ok(_) => {},
-            Result[void, DataStructureError]::Err(_) => { $cslf.filter_full <- true; $ret NetError::FrontierFull; }
-        }
-        $cslf.queue.push(FrontierItem { url_hash: url_hash, host: host, depth: depth });
-        $ret NetError::Ok;
-    }
-
-    $mtd: refill(host: uint64, now_ms: uint64) -> void {
-        $var: HostBudget b <- $cslf.hosts[host];
-        $if (now_ms <= b.refilled_ms) { $ret; }
-        $var: float64 t <- b.tokens + ((now_ms - b.refilled_ms) as float64) * b.per_second / 1000.0;
-        $if (t > b.burst) { t <- b.burst; }
-        $cslf.hosts[host].tokens <- t;
-        $cslf.hosts[host].refilled_ms <- now_ms;
-    }
-
-    # The shallowest queued URL (oldest first among equals) whose host has a token; the token is spent.
-    $mtd: next(now_ms: uint64) -> Result[FrontierItem, NetError] {
-        $if ($cslf.queue.len() == 0) { $ret Result[FrontierItem, NetError]::Err(NetError::FrontierEmpty); }
-        $var: uint64 h <- 0;
-        $while (h < $cslf.hosts.len()) { $cslf.refill(h, now_ms); h <- h + 1; }
-        $var: uint64 best <- $cslf.queue.len();
-        $var: uint64 i <- 0;
-        $while (i < $cslf.queue.len()) {
-            $if ($cslf.hosts[$cslf.queue[i].host as uint64].tokens >= 1.0) {
-                $if (best == $cslf.queue.len() || $cslf.queue[i].depth < $cslf.queue[best].depth) { best <- i; }
-            }
-            i <- i + 1;
-        }
-        $if (best == $cslf.queue.len()) { $ret Result[FrontierItem, NetError]::Err(NetError::PolitenessWait); }
-        $var: FrontierItem item <- $cslf.queue[best];
-        i <- best;
-        $while (i + 1 < $cslf.queue.len()) { $cslf.queue[i] <- $cslf.queue[i + 1]; i <- i + 1; }
-        $cslf.queue.pop();
-        $cslf.hosts[item.host as uint64].tokens <- $cslf.hosts[item.host as uint64].tokens - 1.0;
-        $ret Result[FrontierItem, NetError]::Ok(item);
-    }
+# InvalidArgument for more expected URLs than the filter can be made for; the frontier then takes no URL.
+$fn: frontier_init(f: &mut CrawlFrontier, expected_urls: uint64) -> NetError {
+    f.host_count <- 0;
+    f.queued <- 0;
+    f.filter_full <- false;
+    $if (!cuckoo_init(&mut f.seen, expected_urls)) { f.filter_full <- true; $ret NetError::InvalidArgument; }
+    $ret NetError::Ok;
 }
 
-$export: $all;
+# The defaults of the document are one request per second with a burst of two. host receives the index.
+$fn: frontier_add_host(f: &mut CrawlFrontier, per_second: float64, burst: float64, now_ms: uint64, host: &mut uint32) -> NetError {
+    $if (!(per_second > 0.0 && burst >= 1.0)) { $ret NetError::InvalidArgument; }
+    $var: uint64 at <- f.host_count;
+    $if (at >= FRONTIER_HOST_CAPACITY) { $ret NetError::FrontierFull; }
+    f.hosts[at].tokens <- burst;
+    f.hosts[at].burst <- burst;
+    f.hosts[at].per_second <- per_second;
+    f.hosts[at].refilled_ms <- now_ms;
+    f.host_count <- at + 1;
+    *host <- at as uint32;
+    $ret NetError::Ok;
+}
+
+$fn: frontier_offer(f: &mut CrawlFrontier, url_hash: uint64, host: uint32, depth: uint32) -> NetError {
+    $if ((host as uint64) >= f.host_count) { $ret NetError::InvalidArgument; }
+    # a failed insert loses one fingerprint of the filter, so nothing more is accepted afterwards
+    $if (f.filter_full) { $ret NetError::FrontierFull; }
+    $if (cuckoo_might_contain(&f.seen, url_hash)) { $ret NetError::FrontierDuplicate; }
+    $var: uint64 at <- f.queued;
+    $if (at >= FRONTIER_QUEUE_CAPACITY) { $ret NetError::FrontierFull; }
+    $if (!cuckoo_insert(&mut f.seen, url_hash)) { f.filter_full <- true; $ret NetError::FrontierFull; }
+    f.queue[at].url_hash <- url_hash;
+    f.queue[at].host <- host;
+    f.queue[at].depth <- depth;
+    f.queued <- at + 1;
+    $ret NetError::Ok;
+}
+
+$fn: frontier_refill(f: &mut CrawlFrontier, host: uint64, now_ms: uint64) -> void {
+    $if (now_ms <= f.hosts[host].refilled_ms) { $ret; }
+    $var: float64 elapsed <- (now_ms - f.hosts[host].refilled_ms) as float64;
+    $var: float64 t <- f.hosts[host].tokens + elapsed * f.hosts[host].per_second / 1000.0;
+    $if (t > f.hosts[host].burst) { t <- f.hosts[host].burst; }
+    f.hosts[host].tokens <- t;
+    f.hosts[host].refilled_ms <- now_ms;
+}
+
+# The shallowest queued URL (oldest first among equals) whose host has a token; the token is spent.
+$fn: frontier_next(f: &mut CrawlFrontier, now_ms: uint64, out: &mut FrontierItem) -> NetError {
+    $if (f.queued == 0) { $ret NetError::FrontierEmpty; }
+    $var: uint64 h <- 0;
+    $while (h < f.host_count) { frontier_refill(f, h, now_ms); h <- h + 1; }
+    $var: uint64 best <- f.queued;
+    $var: uint64 i <- 0;
+    $while (i < f.queued) {
+        $if (f.hosts[f.queue[i].host as uint64].tokens >= 1.0) {
+            $if (best == f.queued) { best <- i; }
+            $if (f.queue[i].depth < f.queue[best].depth) { best <- i; }
+        }
+        i <- i + 1;
+    }
+    $if (best == f.queued) { $ret NetError::PolitenessWait; }
+    out.url_hash <- f.queue[best].url_hash;
+    out.host <- f.queue[best].host;
+    out.depth <- f.queue[best].depth;
+    i <- best;
+    $while (i + 1 < f.queued) {
+        $var: uint64 url <- f.queue[i + 1].url_hash;
+        $var: uint32 host <- f.queue[i + 1].host;
+        $var: uint32 depth <- f.queue[i + 1].depth;
+        f.queue[i].url_hash <- url;
+        f.queue[i].host <- host;
+        f.queue[i].depth <- depth;
+        i <- i + 1;
+    }
+    f.queued <- f.queued - 1;
+    $var: uint64 spent <- out.host as uint64;
+    f.hosts[spent].tokens <- f.hosts[spent].tokens - 1.0;
+    $ret NetError::Ok;
+}

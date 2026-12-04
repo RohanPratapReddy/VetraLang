@@ -1,0 +1,111 @@
+$lang: 6;
+# ============================================================================
+# engines/network/cuckoo
+# ============================================================================
+# Cuckoo filter over 64 bit hashes: buckets of four 16 bit fingerprints, partner bucket by exclusive or. The same
+# scheme as the one of _base/container/ds/hash/probabilistic, which mvc cannot read.
+$import: ./types;
+
+$const: uint32 CUCKOO_KICKS <- 500;
+$const: uint64 CUCKOO_SEED <- 0x9E3779B97F4A7C15;
+
+$struct: CuckooSet {
+    uint64            buckets;      # a power of two
+    uint64            items;
+    uint64            random;
+    Arr[uint16:65536] slots;        # bucket b holds slots 4b to 4b+3; 0 is empty
+}
+
+$fn: cuckoo_mix(x: uint64, seed: uint64) -> uint64 {
+    $var: uint64 z <- x +% seed +% 0x9E3779B97F4A7C15;
+    z <- (z ^ (z >&s 30)) *% 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >&s 27)) *% 0x94D049BB133111EB;
+    $ret z ^ (z >&s 31);
+}
+
+# Room for expected items. False when that is past the capacity.
+$fn: cuckoo_init(s: &mut CuckooSet, expected: uint64) -> bool {
+    s.buckets <- 0;
+    s.items <- 0;
+    $if (expected > 4 * FRONTIER_BUCKET_CAPACITY) { $ret false; }
+    $var: uint64 needed <- (expected + 3) // 4;
+    $var: uint64 n <- 16;
+    $while (n < needed) { n <- n * 2; }
+    $var: uint64 i <- 0;
+    $while (i < 4 * n) { s.slots[i] <- 0; i <- i + 1; }
+    s.buckets <- n;
+    s.random <- CUCKOO_SEED ^ 0xA0761D6478BD642F;
+    $ret true;
+}
+
+# never 0
+$fn: cuckoo_print(h: uint64) -> uint16 {
+    $var: uint16 p <- ((h >&s 48) & 0xFFFF) as uint16;
+    $if (p == 0) { $ret 1; }
+    $ret p;
+}
+
+$fn: cuckoo_partner(s: &CuckooSet, bucket: uint64, print: uint16) -> uint64 {
+    $ret bucket ^ (cuckoo_mix(print as uint64, 0x517CC1B727220A95) & (s.buckets - 1));
+}
+
+# Writes new in the first slot of the bucket that holds old.
+$fn: cuckoo_swap_in(s: &mut CuckooSet, bucket: uint64, old: uint16, new: uint16) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < 4) {
+        $if (s.slots[4 * bucket + i] == old) {
+            s.slots[4 * bucket + i] <- new;
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: cuckoo_holds(s: &CuckooSet, bucket: uint64, print: uint16) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < 4) {
+        $if (s.slots[4 * bucket + i] == print) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: cuckoo_might_contain(s: &CuckooSet, item: uint64) -> bool {
+    $if (s.buckets == 0) { $ret false; }
+    $var: uint64 h <- cuckoo_mix(item, CUCKOO_SEED);
+    $var: uint16 print <- cuckoo_print(h);
+    $var: uint64 first <- h & (s.buckets - 1);
+    $if (cuckoo_holds(s, first, print)) { $ret true; }
+    $ret cuckoo_holds(s, cuckoo_partner(s, first, print), print);
+}
+
+# False when no place was found: one fingerprint, not always that of item, is then lost.
+$fn: cuckoo_insert(s: &mut CuckooSet, item: uint64) -> bool {
+    $if (s.buckets == 0) { $ret false; }
+    $var: uint64 h <- cuckoo_mix(item, CUCKOO_SEED);
+    $var: uint16 print <- cuckoo_print(h);
+    $var: uint64 first <- h & (s.buckets - 1);
+    $var: uint64 second <- cuckoo_partner(s, first, print);
+    $if (cuckoo_swap_in(s, first, 0, print) || cuckoo_swap_in(s, second, 0, print)) {
+        s.items <- s.items + 1;
+        $ret true;
+    }
+    $var: uint64 at <- first;
+    $var: uint16 held <- print;
+    $var: uint32 kick <- 0;
+    $while (kick < CUCKOO_KICKS) {
+        s.random <- cuckoo_mix(s.random, kick as uint64);
+        $var: uint64 slot <- 4 * at + (s.random & 3);
+        $var: uint16 evicted <- s.slots[slot];
+        s.slots[slot] <- held;
+        held <- evicted;
+        at <- cuckoo_partner(s, at, held);
+        $if (cuckoo_swap_in(s, at, 0, held)) {
+            s.items <- s.items + 1;
+            $ret true;
+        }
+        kick <- kick + 1;
+    }
+    $ret false;
+}
