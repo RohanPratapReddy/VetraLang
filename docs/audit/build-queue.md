@@ -147,6 +147,8 @@ State after the first toolkit pass (10b3fc0cf to 0ccc58632): built and tested on
 
 Next passes, in the plan's order: file system (index nodes, virtual file system, block layer, ext2 with hostile images); virtual memory regions with translation invalidation, wait queues and futex, message queues, semaphores, preemptive scheduling; local sockets and the network path; firmware tables; per architecture pieces and more drivers; ARM64 and RISC-V; boot. Noted for the virtual memory pass: `space_unmap` of the `mvc` kernel library does not forget the cached translation itself.
 
+First toolkit pass (last a55d5517a): core, memory, hardware, several kernel blocks, serial and PCI, supervision logic; 364 tests reported passing; hardware unproven. `mvc` resumed on the file system, virtual memory, synchronisation and sockets.
+
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
 - Scale on 2026-12-03: engines 342 files, 43,987 lines; lookups 531 files, 560,596 lines. In engines 175 files use lists, 230 strings, 98 `Result` or `Option`, 161 `$impl`: none of these exist in `mvc`, so they are rewritten with its types, structures, arrays and library.
