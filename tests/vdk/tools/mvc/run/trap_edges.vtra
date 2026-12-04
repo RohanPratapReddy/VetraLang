@@ -1,0 +1,158 @@
+$lang: 6;
+# status: 0
+# checked arithmetic at the edges of every narrow integer type: each operation runs in a child process, and whether it traps (status 101) and
+# what it answers are compared with the same operation computed in 64 bits
+$import: user;
+$const: int64 POINTS <- 11;
+$var: int64 wrong;
+$var: int64 cases;
+$var: *int64 answer;
+
+$fn: point(int64 i, int64 low, int64 high) -> int64 {
+    $match i {
+        0 => { $ret low; }
+        1 => { $ret low + 1; }
+        2 => { $ret high; }
+        3 => { $ret high - 1; }
+        4 => { $ret high // 2; }
+        5 => { $ret high // 2 + 1; }
+        6 => { $ret 0; }
+        7 => { $ret 1; }
+        8 => { $ret 2; }
+        9 => { $if (low < 0) { $ret -1; } $ret 3; }
+        _ => { $ret 7; }
+    }
+}
+$fn: byte_signed(int64 op, int64 x, int64 y) -> int64 {
+    $var: int8 a <- x as int8;
+    $var: int8 b <- y as int8;
+    $if (op == 0) { $ret (a + b) as int64; }
+    $if (op == 1) { $ret (a - b) as int64; }
+    $if (op == 2) { $ret (a * b) as int64; }
+    $if (op == 3) { $ret (a // b) as int64; }
+    $ret (a % b) as int64;
+}
+$fn: byte_unsigned(int64 op, int64 x, int64 y) -> int64 {
+    $var: uint8 a <- x as uint8;
+    $var: uint8 b <- y as uint8;
+    $if (op == 0) { $ret (a + b) as int64; }
+    $if (op == 1) { $ret (a - b) as int64; }
+    $if (op == 2) { $ret (a * b) as int64; }
+    $if (op == 3) { $ret (a // b) as int64; }
+    $ret (a % b) as int64;
+}
+$fn: half_signed(int64 op, int64 x, int64 y) -> int64 {
+    $var: int16 a <- x as int16;
+    $var: int16 b <- y as int16;
+    $if (op == 0) { $ret (a + b) as int64; }
+    $if (op == 1) { $ret (a - b) as int64; }
+    $if (op == 2) { $ret (a * b) as int64; }
+    $if (op == 3) { $ret (a // b) as int64; }
+    $ret (a % b) as int64;
+}
+$fn: half_unsigned(int64 op, int64 x, int64 y) -> int64 {
+    $var: uint16 a <- x as uint16;
+    $var: uint16 b <- y as uint16;
+    $if (op == 0) { $ret (a + b) as int64; }
+    $if (op == 1) { $ret (a - b) as int64; }
+    $if (op == 2) { $ret (a * b) as int64; }
+    $if (op == 3) { $ret (a // b) as int64; }
+    $ret (a % b) as int64;
+}
+$fn: word_signed(int64 op, int64 x, int64 y) -> int64 {
+    $var: int32 a <- x as int32;
+    $var: int32 b <- y as int32;
+    $if (op == 0) { $ret (a + b) as int64; }
+    $if (op == 1) { $ret (a - b) as int64; }
+    $if (op == 2) { $ret (a * b) as int64; }
+    $if (op == 3) { $ret (a // b) as int64; }
+    $ret (a % b) as int64;
+}
+$fn: word_unsigned(int64 op, int64 x, int64 y) -> int64 {
+    $var: uint32 a <- x as uint32;
+    $var: uint32 b <- y as uint32;
+    $if (op == 0) { $ret (a + b) as int64; }
+    $if (op == 1) { $ret (a - b) as int64; }
+    $if (op == 2) { $ret (a * b) as int64; }
+    $if (op == 3) { $ret (a // b) as int64; }
+    $ret (a % b) as int64;
+}
+# floored quotient and remainder computed with unsigned magnitudes, independent of the signed instructions under test
+$fn: expected(int64 op, int64 a, int64 b) -> int64 {
+    $if (op == 0) { $ret a + b; }
+    $if (op == 1) { $ret a - b; }
+    $if (op == 2) { $ret a *% b; }
+    $var: uint64 m <- a as uint64;
+    $if (a < 0) { m <- (0 -% a) as uint64; }
+    $var: uint64 n <- b as uint64;
+    $if (b < 0) { n <- (0 -% b) as uint64; }
+    $var: int64 q <- (m // n) as int64;
+    $if ((a < 0) != (b < 0)) {
+        q <- -q;
+        $if (m % n != 0) { q -= 1; }
+    }
+    $if (op == 3) { $ret q; }
+    $ret a - q * b;
+}
+$fn: one(int64 op, int64 a, int64 b, int64 low, int64 high, $fn(int64, int64, int64) -> int64 run) -> void {
+    $var: bool traps <- op >= 3 && b == 0;
+    $var: int64 want <- 0;
+    $if (!traps) {
+        # a product of two 32 bit values can leave 64 bits only upwards of 2 to the 63, which unsigned types reach
+        $if (op == 2 && a > 0 && b > 0 && a > high // b) { traps <- true; }
+        $else {
+            want <- expected(op, a, b);
+            traps <- want < low || want > high;
+        }
+    }
+    cases += 1;
+    $var: int64 child <- process_fork();
+    $if (child == 0) {
+        handle_close(ERRORS);
+        *answer <- run(op, a, b);
+        process_leave(0);
+    }
+    $var: int64 status <- process_wait(child);
+    $var: bool good <- false;
+    $if (traps) { good <- status == 101; }
+    $else { good <- status == 0 && *answer == want; }
+    $if (!good) {
+        wrong += 1;
+        print("wrong: operation ");
+        print_integer(op);
+        print(" of ");
+        print_integer(a);
+        print(" and ");
+        print_integer(b);
+        print(" below ");
+        print_integer(high);
+        print_line("");
+    }
+}
+$fn: all(int64 low, int64 high, $fn(int64, int64, int64) -> int64 run) -> void {
+    $var: int64 op <- 0;
+    $while (op < 5) {
+        $var: int64 i <- 0;
+        $while (i < POINTS) {
+            $var: int64 j <- 0;
+            $while (j < POINTS) {
+                one(op, point(i, low, high), point(j, low, high), low, high, run);
+                j += 1;
+            }
+            i += 1;
+        }
+        op += 1;
+    }
+}
+$fn: main() -> int64 {
+    answer <- shared_map(4096) as *int64;
+    all(-128, 127, byte_signed);
+    all(0, 255, byte_unsigned);
+    all(-32768, 32767, half_signed);
+    all(0, 65535, half_unsigned);
+    all(-2147483648, 2147483647, word_signed);
+    all(0, 4294967295, word_unsigned);
+    print_integer(cases);
+    print_line(" cases");
+    $ret wrong;
+}

@@ -1,0 +1,21 @@
+$lang: 6;
+# flags: --bypass=permit
+# status: 101
+# stderr: integer overflow
+# inside the region the index and overflow guards are gone; after it they are back
+$var: Arr[int64:2] pair <- [1, 2];
+$var: int64 after <- 40;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 i <- argc + 1;
+    $var: int64 seen <- 0;
+    $var: int32 x <- 2147483647;
+    # <BYPASS::$checks:$bounds>
+    seen <- pair[i];
+    # </BYPASS::$checks:$bounds>
+    # <BYPASS::$checks:$overflow>
+    x += 1;
+    # </BYPASS::$checks:$overflow>
+    $if (x > 0 || seen != after) { $ret 1; }
+    x -= 1;
+    $ret 0;
+}

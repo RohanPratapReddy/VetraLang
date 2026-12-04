@@ -1,0 +1,17 @@
+$lang: 6;
+# a firmware image: a vector table in its own section, a reset entry, weak and used symbols, linked by a script
+@section(".vectors") @used
+$const: Arr[$fn() -> void:2] vectors <- [reset, spare];
+@used
+$var: uint64 marker <- 0x5152535455565758;
+$var: uint32 ticks;
+@weak
+$fn: spare() -> void { $loop { } }
+@section(".boot")
+$fn: reset() -> void {
+    write_volatile(0xB8000 as *uint16, 0x0741);
+    ticks += 1;
+    $loop {
+        $unsafe { $asm: ($target <- "x86_64") { hlt } }
+    }
+}

@@ -1,0 +1,130 @@
+$lang: 6;
+# flags: --float=scalar
+# floating arithmetic, comparisons and conversions, and the calling convention in both directions, against clang
+$extern: "C" {
+    $fn: c_arithmetic(float64 a, float64 b, float32 c, float32 d, float80 e, float80 f, ptr out);
+    $fn: c_from_integers(int64 s, uint64 u, int32 w, uint32 x, ptr out);
+    $fn: c_to_integers(float64 a, float32 c, float80 e, float64 big, float80 wide_big, ptr out);
+    $fn: c_mixed(int64 a, float64 x, int32 b, float32 y, float80 z, int64 c, float64 q, int64 d, int64 e, int64 f, int64 g, float64 r, float64 s, float64 t, float64 u, float64 v, float64 w, float64 m, float80 k, int8 tail) -> float64;
+    $fn: c_calls_back() -> float64;
+    $fn: c_narrow(int8 a, uint16 b) -> int8;
+}
+$var: Arr[uint64:64] mine;
+$var: Arr[uint64:64] theirs;
+$var: int64 failures <- 0;
+$var: int64 count <- 0;
+$fn: say(ptr s) -> void { $var: int64 n <- 0; $while (load_u8(s + n) != 0) { n <- n + 1; } $sys_write(1, s, n); }
+$fn: number(int64 v) -> void {
+    $var: Arr[uint8:32] text <- [0; 32];
+    $var: int64 k <- 30;
+    $var: int64 x <- v;
+    $if (x > 0) { x <- 0 - x; }
+    $loop {
+        $var: int64 r <- x % 10;
+        $if (r > 0) { r <- r - 10; }
+        text[k] <- (48 - r) as uint8;
+        x <- (x - r) // 10;
+        k <- k - 1;
+        $if (x == 0) { $break; }
+    }
+    $if (v < 0) { text[k] <- 45; k <- k - 1; }
+    say(&text[0] + (k + 1));
+}
+$fn: put_d(float64 v) -> void { $var: float64 h <- v; mine[count] <- load_u64(&h); count += 1; }
+$fn: put_f(float32 v) -> void { $var: float32 h <- v; mine[count] <- load_u32(&h) as uint64; count += 1; }
+$fn: put_l(float80 v) -> void {
+    $var: float80 h <- v;
+    mine[count] <- load_u64(&h);
+    mine[count + 1] <- load_u16((&h as ptr) + 8) as uint64;
+    count += 2;
+}
+$fn: put_w(uint64 v) -> void { mine[count] <- v; count += 1; }
+$fn: flags(bool a, bool b, bool c, bool d, bool e, bool f) -> uint64 {
+    $var: uint64 r <- 0;
+    $if (a) { r |= 1; }
+    $if (b) { r |= 2; }
+    $if (c) { r |= 4; }
+    $if (d) { r |= 8; }
+    $if (e) { r |= 16; }
+    $if (f) { r |= 32; }
+    $ret r;
+}
+$fn: check(ptr name) -> void {
+    $var: int64 i <- 0;
+    $while (i < count) {
+        $if (mine[i] != theirs[i]) { say(name); say(" differs at "); number(i); say("\n"); failures += 1; }
+        theirs[i] <- 0;
+        i += 1;
+    }
+    count <- 0;
+}
+$fn: arithmetic(float64 a, float64 b, float32 c, float32 d, float80 e, float80 f) -> void {
+    put_d(a + b); put_d(a - b); put_d(a * b); put_d(a / b); put_d(-a);
+    put_f(c + d); put_f(c - d); put_f(c * d); put_f(c / d); put_f(-c);
+    put_l(e + f); put_l(e - f); put_l(e * f); put_l(e / f); put_l(-e);
+    put_w(flags(a < b, a <= b, a > b, a >= b, a == b, a != b));
+    put_w(flags(c < d, c <= d, c > d, c >= d, c == d, c != d));
+    put_w(flags(e < f, e <= f, e > f, e >= f, e == f, e != f));
+    put_f(a as float32); put_d(c as float64); put_l(a as float80); put_l(c);
+    put_d(e as float64); put_f(e as float32);
+    put_d(a + c); put_l(e + a);
+    $unsafe { c_arithmetic(a, b, c, d, e, f, &theirs[0]); }
+    check("arithmetic");
+}
+$fn: from_integers(int64 s, uint64 u, int32 w, uint32 x) -> void {
+    put_d(s as float64); put_d(u as float64); put_f(s as float32); put_f(u as float32);
+    put_l(s as float80); put_l(u as float80);
+    put_d(w); put_d(x); put_f(w as float32); put_l(x);
+    $unsafe { c_from_integers(s, u, w, x, &theirs[0]); }
+    check("from integers");
+}
+$fn: to_integers(float64 a, float32 c, float80 e, float64 big, float80 wide_big) -> void {
+    put_w((a as int64) as uint64); put_w(((a as int32) as int64) as uint64); put_w((c as int64) as uint64); put_w(((c as int32) as int64) as uint64);
+    put_w((e as int64) as uint64); put_w(((e as int32) as int64) as uint64);
+    put_w(big as uint64); put_w(wide_big as uint64);
+    $var: float64 m <- a;
+    $if (m < 0.0) { m <- -m; }
+    put_w((m as uint32) as uint64);
+    $var: float32 n <- c;
+    $if (n < 0.0) { n <- -n; }
+    put_w((n as uint8) as uint64);
+    $unsafe { c_to_integers(a, c, e, big, wide_big, &theirs[0]); }
+    check("to integers");
+}
+@used
+$fn: v_mixed(int64 a, float64 x, int32 b, float32 y, float80 z, int64 c, float64 q, int64 d, int64 e, int64 f, int64 g, float64 r, float64 s, float64 t, float64 u, float64 v, float64 w, float64 m, float80 k, int8 tail) -> float64 {
+    $ret (a as float64) + 2.0 * x + (3 * b) as float64 + 4.0 * y + 5.0 * (z as float64) + (6 * c) as float64 + 7.0 * q + (8 * d) as float64 + (9 * e) as float64 + (10 * f) as float64 + (11 * g) as float64 + 12.0 * r + 13.0 * s + 14.0 * t + 15.0 * u + 16.0 * v + 17.0 * w + 18.0 * m + 19.0 * (k as float64) + (20 * (tail as int64)) as float64;
+}
+$fn: v_wide(float80 a, float80 b) -> float80 { $ret a / b + a; }
+$fn: v_single(float32 a, int32 b) -> float32 { $ret a * (b as float32); }
+$fn: v_narrow(int8 a, uint16 b) -> int8 { $ret a +% (b as int8); }
+$var: float64 zero <- 0.0;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    arithmetic(1.5, 0.1, 2.25, 3.0, 1.1, 7.0);
+    arithmetic(-2.0, 3.0e200, -1.0e30, 1.0e-30, -5.0e4000, 3.0e-4000);
+    arithmetic(0.1, 0.1, 0.1, 0.1, 0.1, 0.1);
+    $var: float64 not_a_number <- zero / zero;
+    arithmetic(not_a_number, 1.0, not_a_number as float32, 1.0, not_a_number, 1.0);
+    arithmetic(1.0, not_a_number, 1.0, not_a_number as float32, 1.0, not_a_number);
+    from_integers(0 - 9223372036854775807, 0xFFFFFFFFFFFFFFFF, -7, 4294967295);
+    from_integers(9007199254740993, 0x8000000000000401, 2147483647, 0);
+    from_integers(0, 0x7FFFFFFFFFFFFFFF, -2147483648, 3000000000);
+    to_integers(-3.75, 100.5, -2.5, 1.8e19, 18446744073709549568.0);
+    to_integers(2147483000.9, -200.25, 1234567890.75, 9223372036854775808.0, 9223372036854775808.0);
+    to_integers(-0.5, 0.5, -0.0, 0.25, 1.5);
+    $var: float64 here <- v_mixed(1, 1.5, -2, 2.25, 3.125, 4, 4.5, 5, 6, 7, 8, 5.5, 6.5, 7.5, 8.5, 9.5, 10.5, 11.5, 12.25, -3);
+    $var: float64 there;
+    $var: float64 back;
+    $var: int8 narrow;
+    $unsafe {
+        there <- c_mixed(1, 1.5, -2, 2.25, 3.125, 4, 4.5, 5, 6, 7, 8, 5.5, 6.5, 7.5, 8.5, 9.5, 10.5, 11.5, 12.25, -3);
+        back <- c_calls_back();
+        narrow <- c_narrow(100, 100);
+    }
+    $if (here != there) { say("mixed call differs\n"); failures += 1; }
+    $var: float64 expected <- here + (v_wide(10.5, 0.25) as float64) * 1000.0 + (v_single(2.5, 4) as float64) * 1000000.0 + (v_narrow(-100, 60000) as float64) * 100000000.0;
+    $if (back != expected) { say("call back differs\n"); failures += 1; }
+    $if (narrow != -56) { say("narrow result differs\n"); failures += 1; }
+    $if (failures == 0) { say("floating agrees\n"); }
+    $ret failures;
+}

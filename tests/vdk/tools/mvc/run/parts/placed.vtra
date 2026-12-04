@@ -1,0 +1,17 @@
+$lang: 6;
+# the smallest firmware image, for the code model and position independence switches: data that holds an address, and code that reads it
+@used
+$var: int64 counter <- 5;
+@used
+$var: *int64 holder <- &counter;
+@used
+$var: Arr[uint8:4096] stack;
+$fn: work() -> void { *holder <- *holder + counter; }
+@naked @section(".text")
+$fn: start() -> void {
+    $asm: ($target <- "x86_64") {
+        lea rsp, [rip + stack + 4096]
+        call work
+        ud2
+    }
+}

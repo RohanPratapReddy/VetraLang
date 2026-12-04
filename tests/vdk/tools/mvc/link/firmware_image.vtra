@@ -1,0 +1,38 @@
+$lang: 6;
+# a firmware image over the core library: reset sets up the interrupt table and the timer, then drains a ring the handler fills
+$import: core;
+@align(4096)
+$var: Arr[uint8:4096] boot_stack;
+$var: Arr[uint8:32] pending;
+$var: Ring input;
+$var: Timer clock;
+@interrupt
+$fn: on_tick(ptr frame) -> void {
+    timer_tick(&clock);
+    ring_put(&input, port_read_byte(0x60));
+    port_write_byte(0x20, 0x20);
+}
+$fn: reset_main() -> void {
+    ring_init(&input, &pending[0], 32);
+    timer_init(&clock, 100);
+    interrupt_set(32, on_tick as uint64, 8);
+    interrupt_load();
+    timer_start(100);
+    interrupts_enable();
+    $var: uint32 at <- 0;
+    $loop {
+        $var: uint8 v <- 0;
+        $if (ring_take(&input, &v)) {
+            register_write((0xB8000 + (at % 2000) * 2) as *uint32, 0x0700 | v as uint32);
+            at += 1;
+        } $else { processor_halt(); }
+    }
+}
+@naked @section(".boot")
+$fn: reset() -> void {
+    $asm: ($target <- "x86_64") {
+        lea rsp, [rip + boot_stack + 4096]
+        call reset_main
+        ud2
+    }
+}

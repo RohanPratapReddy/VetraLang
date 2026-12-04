@@ -1,0 +1,115 @@
+$lang: 6;
+# flags: --float=scalar
+# the calling convention and the layouts against clang, in both directions
+$struct: Mixed { uint8 a; int64 b; int16 c; float64 d; Arr[uint8:3] e; uint32 f; float32 g; float80 h; uint8 i; }
+@repr(packed)
+$struct: Tight { uint8 a; uint64 b; uint16 c; uint32 d; }
+$union: Both { uint64 whole; Arr[uint8:8] bytes; Arr[float32:2] pair; }
+$enum: Kind: int32 { First, Second <- 7, Third }
+$extern: "C" {
+    $fn: c_i8(int8 a, int8 b) -> int8;
+    $fn: c_u8(uint8 a, uint8 b) -> uint8;
+    $fn: c_i16(int16 a) -> int16;
+    $fn: c_u16(uint16 a) -> uint16;
+    $fn: c_not(bool a) -> bool;
+    $fn: c_u32(uint32 a) -> uint32;
+    $fn: c_twelve(int8 a, uint8 b, int16 c, uint16 d, int32 e, uint32 f, int64 g, uint64 h, int8 i, uint16 j, bool k, char8 l) -> int64;
+    $fn: c_interleaved(int32 a, float64 b, int32 c, float32 d, int32 e, float64 f, int32 g, float64 h, int32 i, float64 j, int32 k, float64 l, int32 m, float80 n, float64 o, float32 p, float64 q, float64 r, int32 s, float64 t) -> float64;
+    $fn: c_long_mix(float80 a, int32 b, float80 c, float64 d, float80 e, int32 f, int32 g, int32 h, int32 i, int32 j, int32 k, float80 l) -> float80;
+    $fn: c_sizes(int32 which) -> usize;
+    $fn: c_fill(*Mixed m, *Tight t, *Both u) -> void;
+    $fn: c_sum(*Mixed m) -> int64;
+    $fn: c_fold(*int64 v, int64 n, $fn(int64, int64) -> int64 f) -> int64;
+    $fn: c_folder() -> $fn(int64, int64) -> int64;
+    $fn: c_calls_mvc() -> int32;
+}
+$extern: "C" $var: int64 c_global;
+@used
+$var: int64 v_global <- 1234567;
+@used
+$var: Mixed v_record;
+
+$extern: "C" $fn: v_twelve(int8 a, uint8 b, int16 c, uint16 d, int32 e, uint32 f, int64 g, uint64 h, int8 i, uint16 j, bool k, char8 l) -> int64 {
+    $var: int64 r <- a as int64;
+    r <- r +% 3 *% (b as int64) +% 5 *% (c as int64) +% 7 *% (d as int64) +% 11 *% (e as int64) +% 13 *% (f as int64);
+    r <- r +% 17 *% g +% 19 *% (h as int64) +% 23 *% (i as int64) +% 29 *% (j as int64) +% 31 *% (k as int64) +% 37 *% (l as int64);
+    $ret r;
+}
+$extern: "C" $fn: v_interleaved(int32 a, float64 b, int32 c, float32 d, int32 e, float64 f, int32 g, float64 h, int32 i, float64 j, int32 k, float64 l, int32 m, float80 n, float64 o, float32 p, float64 q, float64 r, int32 s, float64 t) -> float64 {
+    $ret (a as float64) + 2.0 * b + 3.0 * (c as float64) + 4.0 * (d as float64) + 5.0 * (e as float64) + 6.0 * f + 7.0 * (g as float64) + 8.0 * h + 9.0 * (i as float64) + 10.0 * j + 11.0 * (k as float64) + 12.0 * l + 13.0 * (m as float64) + 14.0 * (n as float64) + 15.0 * o + 16.0 * (p as float64) + 17.0 * q + 18.0 * r + 19.0 * (s as float64) + 20.0 * t;
+}
+$extern: "C" $fn: v_long_mix(float80 a, int32 b, float80 c, float64 d, float80 e, int32 f, int32 g, int32 h, int32 i, int32 j, int32 k, float80 l) -> float80 {
+    $ret a * 2.0 + (b as float80) + c * 3.0 + (d as float80) + e * 5.0 + (f as float80) + (g as float80) + (h as float80) + (i as float80) + (j as float80) + (k as float80) + l * 7.0;
+}
+$extern: "C" $fn: v_i8(int8 a, int8 b) -> int8 { $ret a -% b; }
+$extern: "C" $fn: v_u16(uint16 a) -> uint16 { $ret ~a; }
+$extern: "C" $fn: v_not(bool a) -> bool { $ret !a; }
+$fn: minus(int64 a, int64 b) -> int64 { $ret a - b; }
+$extern: "C" $fn: v_fold(*int64 v, int64 n, $fn(int64, int64) -> int64 f) -> int64 {
+    $var: int64 r <- 0;
+    $var: int64 k <- 0;
+    $while (k < n) { r <- f(r, v[k]); k += 1; }
+    $ret r;
+}
+$extern: "C" $fn: v_folder() -> $fn(int64, int64) -> int64 { $ret minus; }
+
+$var: Mixed record;
+$var: Tight packed_record;
+$var: Both either;
+$var: int64 wrong;
+$fn: check(bool good, int64 which) -> void {
+    $if (good) { $ret; }
+    $var: Arr[uint8:4] t <- [(48 + which // 100 % 10) as uint8, (48 + which // 10 % 10) as uint8, (48 + which % 10) as uint8, 10];
+    $sys_write(1, "differs at ", 11);
+    $sys_write(1, &t[0], 4);
+    wrong += 1;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $unsafe {
+        $var: int64 one <- argc;
+        check(c_i8((-100 * one) as int8, (100 * one) as int8) == 56, 1);
+        check(c_u8((200 * one) as uint8, 100) == 44, 2);
+        check(c_i16((30000 * one) as int16) == 24464, 3);
+        check(c_u16(one as uint16) == 65534, 4);
+        check(c_not(one == 0) && !c_not(one == 1), 5);
+        check(c_u32((3 * one) as uint32) == 3 as uint32 *% 2654435761, 6);
+        check(c_twelve(-1, 250, -30000, 60000, -2000000000, 4000000000, -123456789012345, 9000000000000000000, -128, 65535, true, 122)
+              == v_twelve(-1, 250, -30000, 60000, -2000000000, 4000000000, -123456789012345, 9000000000000000000, -128, 65535, true, 122), 7);
+        check(c_interleaved(1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5, 8.5, 9.5, 10.5, 11.5, 12, 13.5)
+              == v_interleaved(1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5, 8.5, 9.5, 10.5, 11.5, 12, 13.5), 8);
+        check(c_long_mix(1.25, 2, 3.5, 4.5, 5.75, 6, 7, 8, 9, 10, 11, 12.125) == v_long_mix(1.25, 2, 3.5, 4.5, 5.75, 6, 7, 8, 9, 10, 11, 12.125), 9);
+        check(c_sizes(0) == $sizeof(Mixed), 10);
+        check(c_sizes(1) == offset_of(Mixed, b), 11);
+        check(c_sizes(2) == offset_of(Mixed, c), 12);
+        check(c_sizes(3) == offset_of(Mixed, d), 13);
+        check(c_sizes(4) == offset_of(Mixed, e), 14);
+        check(c_sizes(5) == offset_of(Mixed, f), 15);
+        check(c_sizes(6) == offset_of(Mixed, g), 16);
+        check(c_sizes(7) == offset_of(Mixed, h), 17);
+        check(c_sizes(8) == offset_of(Mixed, i), 18);
+        check(c_sizes(9) == $sizeof(Tight) && c_sizes(9) == 15, 19);
+        check(c_sizes(10) == offset_of(Tight, d), 20);
+        check(c_sizes(11) == $sizeof(Both), 21);
+        check(c_sizes(12) == $alignof(Mixed), 22);
+        check(c_sizes(13) == $sizeof(Kind), 23);
+        c_fill(&record, &packed_record, &either);
+        check(record.a == 200 && record.b == -5000000000 && record.c == -300 && record.d == 2.5 && record.e[2] == 3, 24);
+        check(record.f == 4000000000 && record.g == -1.25 && record.h == 9.5 && record.i == 77, 25);
+        check(packed_record.a == 9 && packed_record.b == 0x1122334455667788 && packed_record.c == 0xBEEF && packed_record.d == 0xCAFEBABE, 26);
+        check(either.whole == 0xC00000003F800000 && either.bytes[7] == 0xC0, 27);
+        check(c_sum(&record) == 200 - 5000000000 - 300 + 10 + 321 + 4000000000 - 5 + 19 + 77, 28);
+        $var: Arr[int64:4] values <- [10, 20, 30, 40];
+        check(c_fold(&values[0], 4, minus) == -100, 29);
+        $var: $fn(int64, int64) -> int64 f <- c_folder();
+        check(f(50, 8) == 42, 30);
+        check(c_global == 41, 31);
+        c_global += 1;
+        check(c_global == 42, 32);
+        v_record.b <- -7;
+        v_record.d <- 0.5;
+        v_record.i <- 3;
+        check(c_calls_mvc() == 0, 33);
+    }
+    $if (wrong == 0) { $sys_write(1, "calls agree\n", 12); }
+    $ret wrong;
+}

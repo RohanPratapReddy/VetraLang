@@ -1,0 +1,38 @@
+$lang: 6;
+# status: 0
+# flags: --float=scalar
+# floating literals: the bit patterns mvc computes, written here as clang computes them (round to nearest, ties to even)
+$const: Arr[float64:19] doubles <- [0.1, 1.0, 3.141592653589793, 1e300, 1.7976931348623157e308, 4.9e-324, 5e-324, 2.2250738585072014e-308, 2.2250738585072011e-308, 1e23, 9007199254740993.0, 9007199254740995.0, 0.3, 123456789.123456789, 2.5, 1e-400, 6.02214076e23, 100.0, 7.2057594037927933e16];
+$const: Arr[uint64:19] double_bits <- [0x3fb999999999999a, 0x3ff0000000000000, 0x400921fb54442d18, 0x7e37e43c8800759c, 0x7fefffffffffffff, 0x0000000000000001, 0x0000000000000001, 0x0010000000000000, 0x000fffffffffffff, 0x44b52d02c7e14af6, 0x4340000000000000, 0x4340000000000002, 0x3fd3333333333333, 0x419d6f34547e6b75, 0x4004000000000000, 0x0000000000000000, 0x44dfe185ca57c517, 0x4059000000000000, 0x4370000000000000];
+$const: Arr[float32:11] singles <- [0.1, 1.0, 3.4028235e38, 1e-45, 1.17549435e-38, 16777217.0, 16777219.0, 0.3, 2.5, 1e-50, 33554432.5];
+$const: Arr[uint32:11] single_bits <- [0x3dcccccd, 0x3f800000, 0x7f7fffff, 0x00000001, 0x00800000, 0x4b800000, 0x4b800002, 0x3e99999a, 0x40200000, 0x00000000, 0x4c000000];
+$const: Arr[float80:12] extended <- [0.1, 1.0, 3.14159265358979323846, 1e4000, 1e-4940, 3.6451995318824746e-4951, 18446744073709551616.0, 18446744073709551617.0, 1.18973149535723176502e4932, 3.3621031431120935063e-4932, 1e-30, 2.5];
+$const: Arr[uint64:12] extended_low <- [0xcccccccccccccccd, 0x8000000000000000, 0xc90fdaa22168c235, 0xd1ba8323fe558c61, 0x0000000663278e62, 0x0000000000000001, 0x8000000000000000, 0x8000000000000000, 0xffffffffffffffff, 0x8000000000000000, 0xa2425ff75e14fc32, 0xa000000000000000];
+$const: Arr[uint16:12] extended_high <- [0x3ffb, 0x3fff, 0x4000, 0x73e6, 0x0000, 0x0000, 0x403f, 0x403f, 0x7ffe, 0x0001, 0x3f9b, 0x4000];
+$var: int64 failures;
+$fn: report(int64 group, int64 k) -> void {
+    $var: Arr[uint8:5] t <- [(65 + group) as uint8, (48 + k // 10) as uint8, (48 + k % 10) as uint8, 10, 0];
+    $sys_write(1, &t[0], 4);
+    failures += 1;
+}
+$fn: main() -> int64 {
+    $var: int64 k <- 0;
+    $while (k < 19) {
+        $var: float64 x <- doubles[k];
+        $if (load_u64(&x as ptr) != double_bits[k]) { report(0, k); }
+        k += 1;
+    }
+    k <- 0;
+    $while (k < 11) {
+        $var: float32 x <- singles[k];
+        $if (load_u32(&x as ptr) != single_bits[k]) { report(1, k); }
+        k += 1;
+    }
+    k <- 0;
+    $while (k < 12) {
+        $var: float80 x <- extended[k];
+        $if (load_u64(&x as ptr) != extended_low[k] || load_u16(&x as ptr + 8) != extended_high[k]) { report(2, k); }
+        k += 1;
+    }
+    $ret failures;
+}

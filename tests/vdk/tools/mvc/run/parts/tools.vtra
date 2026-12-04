@@ -1,0 +1,106 @@
+$lang: 6;
+# what the tests that drive other programs share: settings of the environment, joined text, running a program and reading a file
+$import: user;
+
+$const: int64 WORD_SPACE <- 262144;
+$const: int64 FILE_SPACE <- 4194304;
+$const: int64 MOST_WORDS <- 32;
+$var: Arr[uint8:WORD_SPACE] word_space;
+$var: int64 word_used;
+$var: Arr[uint8:FILE_SPACE] file_space;
+$var: Arr[uint64:MOST_WORDS] command_words;
+$var: int64 command_count;
+$var: uint64 command_environment;
+$var: int64 test_failures;
+
+$fn: check(bool good, ptr what, ptr detail) -> void {
+    $if (good) { $ret; }
+    print("wrong: ");
+    print(what);
+    print(" ");
+    print_line(detail);
+    test_failures += 1;
+}
+# the value of an environment setting, or null; the environment follows the arguments
+$fn: setting(int64 argc, ptr argv, ptr name) -> ptr {
+    $var: ptr at <- argv + (argc + 1) * 8;
+    command_environment <- at as uint64;
+    $var: int64 n <- text_length(name);
+    $while (load_u64(at) != 0) {
+        $var: ptr entry <- load_u64(at) as ptr;
+        $if (text_length(entry) > n && bytes_equal(entry, name, n) && load_u8(entry + n) == 61) { $ret entry + n + 1; }
+        at <- at + 8;
+    }
+    $ret 0 as ptr;
+}
+# a new zero ended text: a followed by b
+$fn: joined(ptr a, ptr b) -> ptr {
+    $var: int64 n <- text_length(a);
+    $var: int64 m <- text_length(b);
+    $if (word_used + n + m + 1 > WORD_SPACE) { print_line("the tests ran out of text space"); process_leave(3); }
+    $var: ptr r <- &word_space[word_used] as ptr;
+    bytes_copy(r, a, n);
+    bytes_copy(r + n, b, m);
+    store_u8(r + n + m, 0);
+    word_used += n + m + 1;
+    $ret r;
+}
+$fn: command_start(ptr program) -> void {
+    command_words[0] <- program as uint64;
+    command_count <- 1;
+}
+$fn: command_word(ptr word) -> void {
+    $if (command_count + 1 >= MOST_WORDS) { print_line("a test command has too many words"); process_leave(3); }
+    command_words[command_count] <- word as uint64;
+    command_count += 1;
+}
+# runs the command; its standard and error output go to the file when one is named. The exit status, or 128 and the signal.
+$fn: command_run(ptr into) -> int64 {
+    command_words[command_count] <- 0;
+    $var: int64 child <- process_fork();
+    $if (child == 0) {
+        $if (into as int64 != 0) {
+            $var: int64 file <- handle_open(into, OPEN_WRITE);
+            $if (file >= 0) {
+                $sys_call(33, file, 1);
+                $sys_call(33, file, 2);
+            }
+        }
+        process_execute(command_words[0] as ptr, &command_words[0] as ptr, command_environment as ptr);
+        process_leave(127);
+    }
+    $if (child < 0) { $ret 126; }
+    $ret process_wait(child);
+}
+# the bytes of a file, followed by a zero, in a buffer that the next call reuses; the count, or below zero
+$fn: file_read(ptr path) -> int64 {
+    $var: int64 file <- handle_open(path, OPEN_READ);
+    $if (file < 0) { $ret file; }
+    $var: int64 used <- 0;
+    $while (used < FILE_SPACE - 1) {
+        $var: int64 got <- handle_read(file, &file_space[used] as ptr, FILE_SPACE - 1 - used);
+        $if (got <= 0) { $break; }
+        used += got;
+    }
+    handle_close(file);
+    file_space[used] <- 0;
+    $ret used;
+}
+$fn: file_bytes() -> ptr { $ret &file_space[0] as ptr; }
+$fn: file_write(ptr path, ptr bytes, int64 n) -> bool {
+    $var: int64 file <- handle_open(path, OPEN_WRITE);
+    $if (file < 0) { $ret false; }
+    $var: int64 done <- handle_write(file, bytes, n);
+    handle_close(file);
+    $ret done == n;
+}
+# whether the zero ended text occurs in the first n bytes
+$fn: holds(ptr bytes, int64 n, ptr piece) -> bool {
+    $var: int64 m <- text_length(piece);
+    $var: int64 i <- 0;
+    $while (i + m <= n) {
+        $if (bytes_equal(bytes + i, piece, m)) { $ret true; }
+        i += 1;
+    }
+    $ret false;
+}

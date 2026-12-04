@@ -1,0 +1,139 @@
+$lang: 6;
+# status: 0
+# every part of the user library, run on this host
+$import: user;
+$var: Mutex guard;
+$var: int64 shared_total;
+$struct: Job { int64 rounds; }
+$fn: worker(ptr argument) -> void {
+    $var: *Job j <- argument as *Job;
+    $var: int64 i <- 0;
+    $while (i < j.rounds) {
+        mutex_lock(&guard);
+        shared_total += 1;
+        mutex_unlock(&guard);
+        $var: ptr block <- memory_allocate(i % 200 + 1);
+        store_u8(block, 7);
+        memory_release(block);
+        i += 1;
+    }
+}
+$var: int64 failures;
+$fn: expect(bool good, ptr what) -> void { $if (!good) { print("wrong: "); print_line(what); failures += 1; } }
+$fn: threads() -> void {
+    mutex_init(&guard);
+    $var: Arr[Thread:4] all;
+    $var: Job job;
+    job.rounds <- 20000;
+    $var: int64 i <- 0;
+    $while (i < 4) { expect(thread_start(&all[i], worker, &job as ptr) == 0, "thread start"); i += 1; }
+    i <- 0;
+    $while (i < 4) { thread_join(&all[i]); i += 1; }
+    expect(shared_total == 80000, "mutex total");
+}
+$fn: containers() -> void {
+    $var: Array a;
+    array_init(&a, 8);
+    $var: int64 i <- 0;
+    $while (i < 100000) { expect(array_push(&a, &i), "push"); i += 1; }
+    expect(a.length == 100000 && load_i64(array_at(&a, 77777)) == 77777, "array");
+    $var: int64 out <- 0;
+    expect(array_pop(&a, &out) && out == 99999, "pop");
+    expect(array_at(&a, 99999) as int64 == 0, "array end");
+    array_free(&a);
+    $var: Queue q;
+    queue_init(&q, 8);
+    i <- 0;
+    $var: int64 next <- 0;
+    $while (i < 5000) {
+        queue_put(&q, &i);
+        $if (i % 3 == 0) { expect(queue_take(&q, &out) && out == next, "queue order"); next += 1; }
+        i += 1;
+    }
+    $while (queue_take(&q, &out)) { expect(out == next, "queue drain"); next += 1; }
+    expect(next == 5000, "queue count");
+    queue_free(&q);
+    $var: Table t;
+    table_init(&t, 8, 8);
+    i <- 0;
+    $while (i < 20000) { $var: int64 v <- i * 3; table_put(&t, &i, &v); i += 1; }
+    i <- 0;
+    $while (i < 20000) { expect(table_remove(&t, &i), "table remove"); i += 2; }
+    expect(t.length == 10000, "table length");
+    $var: int64 key <- 12345;
+    expect(load_i64(table_get(&t, &key)) == 37035, "table get");
+    key <- 12344;
+    expect(table_get(&t, &key) as int64 == 0, "table gone");
+    table_free(&t);
+    $var: Tree tree;
+    tree_init(&tree, 8);
+    i <- 0;
+    $while (i < 10000) { $var: uint64 k <- ((i * 7919) % 10007) as uint64; tree_put(&tree, k, &i); i += 1; }
+    expect(tree.length == 10000, "tree length");
+    expect(branch_height(tree.root) <= 18, "tree balance");
+    $var: uint64 k <- 0;
+    while_removing(&tree);
+    expect(tree.length == 5000, "tree after removal");
+    $var: uint64 from <- 0;
+    $var: int64 seen <- 0;
+    $var: bool ordered <- true;
+    $while (tree_next(&tree, from, &k)) { $if (k < from) { ordered <- false; } from <- k + 1; seen += 1; }
+    expect(ordered && seen == 5000, "tree walk");
+    tree_free(&tree);
+}
+$fn: while_removing(*Tree tree) -> void {
+    $var: int64 i <- 0;
+    $while (i < 10000) { tree_remove(tree, ((i * 7919) % 10007) as uint64); i += 2; }
+}
+$fn: processes() -> void {
+    $var: Pipe p;
+    expect(pipe_open(&p) == 0, "pipe");
+    $var: *int64 cell <- shared_map(4096) as *int64;
+    $var: int64 child <- process_fork();
+    $if (child == 0) {
+        *cell <- 4242;
+        handle_write(p.writing, "from the child", 14);
+        process_leave(9);
+    }
+    $var: Arr[uint8:32] got <- [0; 32];
+    expect(process_wait(child) == 9, "child status");
+    $var: int64 set <- ready_open();
+    expect(ready_unblocked(p.reading) >= 0 && ready_add(set, p.reading, READY_READ) == 0, "watch");
+    $var: Arr[Event:4] events;
+    expect(ready_wait(set, &events[0], 4, 1000) == 1 && events[0].data == p.reading as uint64, "ready");
+    expect(handle_read(p.reading, &got[0], 31) == 14 && text_equal(&got[0], "from the child"), "pipe text");
+    expect(handle_read(p.reading, &got[0], 31) == -ERROR_AGAIN, "would block");
+    expect(ready_drop(set, p.reading) == 0 && ready_wait(set, &events[0], 4, 0) == 0, "dropped");
+    expect(*cell == 4242, "shared memory");
+    handle_close(set);
+    handle_close(p.reading);
+    handle_close(p.writing);
+}
+$fn: files() -> void {
+    $var: int64 h <- handle_open("/nonexistent/file", OPEN_READ);
+    expect(failed(h) && error_code(h) == ERROR_NOT_FOUND, "error code");
+    expect(text_equal(error_name(error_code(h)), "not found"), "error name");
+}
+$fn: memory() -> void {
+    $var: ptr a <- memory_allocate(100);
+    bytes_fill(a, 3, 100);
+    a <- memory_resize(a, 100000);
+    expect(load_u8(a + 99) == 3, "resize");
+    a <- memory_resize(a, 200000);
+    expect(load_u8(a + 99) == 3 && (a as int64) % 16 == 0, "large resize");
+    memory_release(a);
+    expect(memory_allocate(-1) as int64 == 0, "negative size");
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    files();
+    memory();
+    containers();
+    threads();
+    processes();
+    print_integer(-9223372036854775807 - 1);
+    print(" ");
+    print_hex(0xdeadbeef);
+    print_line("");
+    $if (failures == 0) { print_line("user library good"); }
+    $ret failures;
+}

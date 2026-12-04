@@ -1,0 +1,319 @@
+$lang: 6;
+# flags: --profile=kernel --link
+# status: 0
+# the logic of the core and kernel libraries that needs no privilege, run as an ordinary process through a start of its own
+$import: core;
+$import: kernel;
+@naked
+$fn: _start() -> void {
+    $asm: ($target <- "x86_64") {
+        and rsp, -16
+        call main
+        mov edi, eax
+        mov eax, 231
+        syscall
+    }
+}
+$fn: say(ptr text, int64 n) -> void {
+    $unsafe { $asm: ($target <- "x86_64", $in <- (text, n), $clobber <- ("rcx", "r11")) {
+        mov rdx, rsi
+        mov rsi, rdi
+        mov edi, 1
+        mov eax, 1
+        syscall
+    } }
+}
+$fn: leave(int64 status) -> void {
+    $unsafe { $asm: ($target <- "x86_64", $in <- (status)) {
+        mov eax, 231
+        syscall
+    } }
+}
+$fn: expect(bool good, int64 which) -> void {
+    $if (good) { $ret; }
+    $var: Arr[uint8:4] t <- [(48 + which // 100 % 10) as uint8, (48 + which // 10 % 10) as uint8, (48 + which % 10) as uint8, 10];
+    say("wrong: ", 7);
+    say(&t[0], 4);
+    leave(1);
+}
+$var: uint64 state <- 0x9E3779B97F4A7C15;
+$fn: random(int64 below) -> int64 {
+    state <- state ^ (state <&s 13);
+    state <- state ^ (state >&s 7);
+    state <- state ^ (state <&s 17);
+    $ret (state % (below as uint64)) as int64;
+}
+
+# ---- core ----
+$var: Arr[uint8:64] ring_store;
+$var: uint32 device;
+$var: Arr[uint64:8] map_words;
+$var: Timer clock;
+$fn: core_parts() -> void {
+    $var: Ring r;
+    expect(!ring_init(&r, &ring_store[0], 1) && ring_init(&r, &ring_store[0], 8), 1);
+    $var: int64 put <- 0;
+    $var: int64 taken <- 0;
+    $var: int64 i <- 0;
+    $while (i < 5000) {
+        $if (random(2) == 0) {
+            $var: bool ok <- ring_put(&r, (put % 251) as uint8);
+            expect(ok == (put - taken < 7), 2);
+            $if (ok) { put += 1; }
+        } $else {
+            $var: uint8 v <- 0;
+            $var: bool ok <- ring_take(&r, &v);
+            expect(ok == (put > taken), 3);
+            $if (ok) { expect(v == (taken % 251) as uint8, 4); taken += 1; }
+        }
+        expect(ring_count(&r) as int64 == put - taken, 5);
+        i += 1;
+    }
+    $var: Bitmap m;
+    bitmap_init(&m, &map_words[0], 200);
+    expect(bitmap_find_clear(&m, 0, 200) == 0 && bitmap_find_clear(&m, 0, 201) == -1, 6);
+    expect(!bitmap_set(&m, 200) && !bitmap_set(&m, -1) && !bitmap_test(&m, 200), 7);
+    i <- 0;
+    $while (i < 70) { expect(bitmap_set(&m, i), 8); i += 1; }
+    expect(bitmap_find_clear(&m, 0, 3) == 70 && bitmap_set(&m, 72) && bitmap_find_clear(&m, 0, 3) == 73, 9);
+    expect(bitmap_clear(&m, 10) && bitmap_find_clear(&m, 0, 1) == 10, 10);
+    register_write(&device, 0xF0F0);
+    register_set(&device, 1);
+    register_clear(&device, 0x10);
+    register_field(&device, 0xFF00, 0x1200);
+    expect(register_read(&device) == 0x12E1, 11);
+    expect(register_wait(&device, 0xFF, 0xE1, 3) && !register_wait(&device, 0xFF, 0, 3), 12);
+    expect($sizeof(Gate) == 16 && $sizeof(TablePointer) == 10, 13);
+    expect(interrupt_set(14, 0x1122334455667788, 8) && !interrupt_set(256, 0, 8), 14);
+    expect(gate_handler(&gate_table[14]) == 0x1122334455667788 && gate_table[14].kind == 0x8E && gate_table[14].selector == 8, 15);
+    timer_init(&clock, 100);
+    expect(timer_ticks_of(&clock, 25) == 3 && timer_divisor(100) == 11931 && timer_divisor(0) == 65535 && timer_divisor(1) == 65535, 16);
+    timer_tick(&clock);
+    timer_tick(&clock);
+    expect(timer_now(&clock) == 2 && timer_passed(&clock, 0, 2) && !timer_passed(&clock, 0, 3), 17);
+    $var: Arr[uint8:16] secret <- [7; 16];
+    bytes_wipe(&secret[0], 16);
+    expect(secret[0] == 0 && secret[15] == 0, 18);
+}
+
+# ---- list, tree, hash table ----
+$const: int64 ITEMS <- 600;
+$struct: Item { Link link; Node node; Hashed hashed; int64 value; bool listed; bool indexed; }
+$var: Arr[Item:ITEMS] items;
+$var: Arr[*Hashed:64] buckets;
+# black height below n, or -1 when a rule of the tree is broken
+$fn: checked(*Node n) -> int64 {
+    $if (n == no_node()) { $ret 1; }
+    $if (n.left != no_node() && (n.left.parent != n || n.left.key >= n.key)) { $ret -1; }
+    $if (n.right != no_node() && (n.right.parent != n || n.right.key <= n.key)) { $ret -1; }
+    $if (n.red && (is_red(n.left) || is_red(n.right))) { $ret -1; }
+    $var: int64 a <- checked(n.left);
+    $var: int64 b <- checked(n.right);
+    $if (a < 0 || a != b) { $ret -1; }
+    $if (n.red) { $ret a; }
+    $ret a + 1;
+}
+$fn: containers() -> void {
+    $var: RedBlack tree;
+    redblack_init(&tree);
+    $var: HashTable table;
+    expect(!hashed_init(&table, &buckets[0], 63) && hashed_init(&table, &buckets[0], 64), 20);
+    $var: Link head;
+    list_init(&head);
+    $var: int64 count <- 0;
+    $var: int64 listed <- 0;
+    $var: int64 r <- 0;
+    $while (r < 40000) {
+        $var: int64 k <- random(ITEMS);
+        $var: *Item it <- &items[k];
+        $var: uint64 key <- (k * 3 + 1) as uint64;
+        $if (!it.indexed) {
+            expect(redblack_find(&tree, key) == no_node() && hashed_find(&table, key) == 0 as *Hashed, 21);
+            expect(redblack_insert(&tree, &it.node, key) && hashed_insert(&table, &it.hashed, key), 22);
+            it.indexed <- true;
+            count += 1;
+        } $else $if (random(2) == 0) {
+            expect(redblack_find(&tree, key) == &it.node && hashed_find(&table, key) == &it.hashed, 23);
+            redblack_remove(&tree, &it.node);
+            expect(hashed_remove(&table, key) == &it.hashed, 24);
+            it.indexed <- false;
+            count -= 1;
+        } $else {
+            $var: *Node n <- redblack_at_least(&tree, key + 1);
+            $var: int64 j <- k + 1;
+            $while (j < ITEMS && !items[j].indexed) { j += 1; }
+            $if (j == ITEMS) { expect(n == no_node(), 25); }
+            $else { expect(n == &items[j].node, 26); }
+        }
+        $if (!it.listed) { list_insert_last(&head, &it.link); it.listed <- true; it.value <- r; listed += 1; }
+        $else $if (random(3) == 0) { list_remove(&it.link); list_remove(&it.link); it.listed <- false; listed -= 1; }
+        expect(tree.length == count && table.length == count, 27);
+        $if (r % 211 == 0) {
+            expect(checked(tree.root) > 0 && !is_red(tree.root), 28);
+            $var: int64 seen <- 0;
+            $var: *Link l <- head.next;
+            $var: int64 last <- -1;
+            $while (l != &head) {
+                $var: *Item at <- l as ptr as *Item;
+                expect(at.listed && at.value > last && l.next.previous == l, 29);
+                last <- at.value;
+                seen += 1;
+                l <- l.next;
+            }
+            expect(seen == listed, 30);
+        }
+        r += 1;
+    }
+    $while (!list_empty(&head)) { list_take_first(&head); listed -= 1; }
+    expect(listed == 0 && list_take_first(&head) == 0 as *Link, 31);
+}
+
+# ---- frames, page tables, heap ----
+@align(4096)
+$var: Arr[uint8:262144] physical;
+$var: Arr[uint64:1] frame_words;
+$fn: memory_parts() -> void {
+    $var: Frames f;
+    $var: uint64 base <- &physical[0] as uint64;
+    frames_init(&f, base, 64, &frame_words[0]);
+    expect(frames_reserve(&f, base, 2) && !frames_reserve(&f, base + 4096, 1) && !frames_reserve(&f, base + 1, 1) && f.available == 62, 40);
+    $var: uint64 a <- frames_allocate(&f, 3);
+    expect(a == base + 8192 && frames_allocate(&f, 60) == NO_FRAME, 41);
+    expect(!frames_release(&f, a, 4) && f.available == 59 && frames_release(&f, a, 3) && !frames_release(&f, a, 3) && f.available == 62, 42);
+    $var: Space s;
+    expect(space_init(&s, &f, 0), 43);
+    expect(space_map(&s, 0x400000, 0x12345000, PAGE_WRITE), 44);
+    expect(!space_map(&s, 0x400000, 0x1000, 0) && !space_map(&s, 0x400001, 0x1000, 0) && !space_map(&s, 0x800000000000, 0x1000, 0), 45);
+    expect(space_translate(&s, 0x400123) == 0x12345123 && space_translate(&s, 0x401000) == NO_FRAME, 46);
+    expect(space_map(&s, 0xFFFF800000000000, 0x2000, PAGE_USER) && space_translate(&s, 0xFFFF800000000FFF) == 0x2FFF, 47);
+    expect(f.available == 62 - 7, 48);
+    expect(space_unmap(&s, 0x400000) && !space_unmap(&s, 0x400000) && space_translate(&s, 0x400000) == NO_FRAME, 49);
+    $var: uint64 v <- 0x40000000;
+    $var: int64 mapped <- 0;
+    $while (space_map(&s, v, 0x5000, 0)) { v += 0x40000000; mapped += 1; }
+    expect(f.available == 0 && mapped > 10, 50);
+}
+$const: int64 PIECES <- 64;
+$var: Arr[uint8:65536] arena;
+$var: Arr[ptr:PIECES] piece;
+$var: Arr[int64:PIECES] piece_size;
+$fn: heap_parts() -> void {
+    $var: Heap h;
+    expect(!heap_init(&h, &arena[0], 16) && heap_init(&h, &arena[1], 65535), 60);
+    $var: int64 whole <- h.available;
+    $var: int64 r <- 0;
+    $while (r < 30000) {
+        $var: int64 i <- random(PIECES);
+        $if (piece[i] == 0 as ptr) {
+            $var: int64 n <- random(3000);
+            piece[i] <- heap_allocate(&h, n);
+            $if (piece[i] != 0 as ptr) {
+                expect((piece[i] as int64) % 16 == 0, 61);
+                piece_size[i] <- n;
+                bytes_fill(piece[i], i as uint8, n);
+            }
+        } $else {
+            $var: int64 j <- 0;
+            $while (j < piece_size[i]) { expect(load_u8(piece[i] + j) == i as uint8, 62); j += 1; }
+            expect(heap_release(&h, piece[i]) && !heap_release(&h, piece[i]), 63);
+            piece[i] <- 0 as ptr;
+        }
+        r += 1;
+    }
+    $var: int64 i <- 0;
+    $while (i < PIECES) { $if (piece[i] != 0 as ptr) { expect(heap_release(&h, piece[i]), 64); } i += 1; }
+    expect(h.available == whole && h.first.after == 0 as *Block, 65);
+    expect(heap_allocate(&h, whole + 1) == 0 as ptr && heap_allocate(&h, -1) == 0 as ptr && heap_allocate(&h, whole) != 0 as ptr, 66);
+}
+
+# ---- locks, switching, scheduling ----
+$var: Spinlock lock;
+$var: Scheduler scheduler;
+$var: Arr[Task:5] tasks;
+$var: Arr[uint8:81920] stacks;
+$var: Semaphore full;
+$var: Semaphore empty;
+$var: TaskMutex guard;
+$var: Arr[int64:4] slots;
+$var: int64 write_at;
+$var: int64 read_at;
+$var: int64 sum;
+$var: Arr[uint8:64] trace;
+$var: int64 traced;
+$fn: producer(ptr argument) -> void {
+    $var: int64 i <- argument as int64;
+    $var: int64 end <- i + 100;
+    $while (i < end) {
+        semaphore_wait(&empty);
+        task_mutex_lock(&guard);
+        scheduler_yield();
+        slots[write_at % 4] <- i;
+        write_at += 1;
+        expect(task_mutex_unlock(&guard), 70);
+        semaphore_signal(&full);
+        i += 1;
+    }
+}
+$fn: consumer(ptr argument) -> void {
+    $var: int64 i <- 0;
+    $while (i < 100) {
+        semaphore_wait(&full);
+        task_mutex_lock(&guard);
+        sum += slots[read_at % 4];
+        read_at += 1;
+        scheduler_yield();
+        expect(task_mutex_unlock(&guard), 71);
+        semaphore_signal(&empty);
+        i += 1;
+    }
+}
+$fn: marker(ptr argument) -> void {
+    $var: int64 i <- 0;
+    $while (i < 3) { trace[traced] <- (argument as int64) as uint8; traced += 1; scheduler_yield(); i += 1; }
+}
+$fn: switching() -> void {
+    spinlock_init(&lock);
+    spinlock_lock(&lock);
+    expect(!spinlock_try(&lock), 72);
+    spinlock_unlock(&lock);
+    expect(spinlock_try(&lock) && !spinlock_try(&lock), 73);
+    spinlock_unlock(&lock);
+    scheduler_init(&scheduler);
+    semaphore_init(&full, 0);
+    semaphore_init(&empty, 4);
+    task_mutex_init(&guard);
+    expect(scheduler_add(&scheduler, &tasks[0], &stacks[0], 16384, 1, producer, 0 as ptr), 74);
+    expect(scheduler_add(&scheduler, &tasks[1], &stacks[16384], 16384, 1, producer, 1000 as ptr), 75);
+    expect(scheduler_add(&scheduler, &tasks[2], &stacks[32768], 16384, 1, consumer, 0 as ptr), 76);
+    expect(scheduler_add(&scheduler, &tasks[3], &stacks[49152], 16384, 1, consumer, 0 as ptr), 77);
+    expect(!scheduler_add(&scheduler, &tasks[4], &stacks[65536], 16384, 4, consumer, 0 as ptr), 78);
+    expect(scheduler_run(&scheduler) == 0, 79);
+    expect(sum == 4950 + 104950 && write_at == 200 && read_at == 200, 80);
+    # priorities: the higher one runs to its end first, equals take turns
+    expect(scheduler_add(&scheduler, &tasks[0], &stacks[0], 16384, 2, marker, 3 as ptr), 81);
+    expect(scheduler_add(&scheduler, &tasks[1], &stacks[16384], 16384, 0, marker, 1 as ptr), 82);
+    expect(scheduler_add(&scheduler, &tasks[2], &stacks[32768], 16384, 2, marker, 4 as ptr), 83);
+    expect(scheduler_run(&scheduler) == 0 && traced == 9, 84);
+    $var: Arr[uint8:9] wanted <- [1, 1, 1, 3, 4, 3, 4, 3, 4];
+    expect(bytes_equal(&trace[0], &wanted[0], 9), 85);
+    # a task that waits for ever is reported
+    expect(scheduler_add(&scheduler, &tasks[0], &stacks[0], 16384, 0, consumer, 0 as ptr), 86);
+    expect(scheduler_run(&scheduler) == 1, 87);
+}
+$fn: handled(int64 vector, uint64 code, ptr frame) -> bool { $ret vector == FAULT_PAGE && code == 6; }
+$fn: fault_parts() -> void {
+    expect(!fault_dispatch(FAULT_PAGE, 6, 0 as ptr) && fault_register(FAULT_PAGE, handled) && !fault_register(32, handled), 90);
+    expect(fault_dispatch(FAULT_PAGE, 6, 0 as ptr) && !fault_dispatch(FAULT_PAGE, 7, 0 as ptr) && !fault_dispatch(-1, 0, 0 as ptr), 91);
+    expect(page_fault_was_write(6) && page_fault_was_user(6) && !page_fault_was_present(6) && !page_fault_was_fetch(6), 92);
+    expect(fault_has_code(FAULT_PAGE) && fault_has_code(8) && !fault_has_code(FAULT_DIVIDE), 93);
+}
+$fn: main() -> int32 {
+    core_parts();
+    containers();
+    memory_parts();
+    heap_parts();
+    switching();
+    fault_parts();
+    say("kernel parts good\n", 18);
+    $ret 0;
+}

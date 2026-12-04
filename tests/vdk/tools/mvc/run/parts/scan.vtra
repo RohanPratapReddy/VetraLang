@@ -1,0 +1,105 @@
+$lang: 6;
+# reading the output of a tool line by line, whatever its size, and looking for vector and floating registers in a disassembly
+$import: user;
+$import: tools;
+
+$const: int64 LINE_SPACE <- 4096;
+$var: Arr[uint8:65536] piece;
+$var: Arr[uint8:LINE_SPACE] line;
+
+# lines with an operand in a vector, MMX or x87 register
+$var: int64 vector_lines;
+# of those, lines that are not one of the scalar floating instructions mvc generates with --float=scalar
+$var: int64 wide_lines;
+# lines with a memory operand below the stack pointer
+$var: int64 below_stack_lines;
+# lines read
+$var: int64 lines_read;
+
+$fn: scalar_name(int64 k) -> ptr {
+    $if (k == 0) { $ret "movss"; }
+    $if (k == 1) { $ret "movsd"; }
+    $if (k == 2) { $ret "movd"; }
+    $if (k == 3) { $ret "movq"; }
+    $if (k == 4) { $ret "addss"; }
+    $if (k == 5) { $ret "addsd"; }
+    $if (k == 6) { $ret "subss"; }
+    $if (k == 7) { $ret "subsd"; }
+    $if (k == 8) { $ret "mulss"; }
+    $if (k == 9) { $ret "mulsd"; }
+    $if (k == 10) { $ret "divss"; }
+    $if (k == 11) { $ret "divsd"; }
+    $if (k == 12) { $ret "ucomiss"; }
+    $if (k == 13) { $ret "ucomisd"; }
+    $if (k == 14) { $ret "comisd"; }
+    $if (k == 15) { $ret "cvtsi2ss"; }
+    $if (k == 16) { $ret "cvtsi2sd"; }
+    $if (k == 17) { $ret "cvttsd2si"; }
+    $if (k == 18) { $ret "cvtss2sd"; }
+    $ret "cvtsd2ss";
+}
+# whether the instruction of a disassembly line (after the tab) is one of the scalar names
+$fn: scalar_line(int64 n) -> bool {
+    $var: int64 start <- 0;
+    $while (start < n && line[start] != 9) { start += 1; }
+    start += 1;
+    $var: int64 end <- start;
+    $while (end < n && line[end] != 32) { end += 1; }
+    $var: int64 k <- 0;
+    $while (k < 20) {
+        $if (end - start == text_length(scalar_name(k)) && bytes_equal(&line[start] as ptr, scalar_name(k), end - start)) { $ret true; }
+        k += 1;
+    }
+    $ret false;
+}
+$fn: judge(int64 n) -> void {
+    lines_read += 1;
+    $var: ptr at <- &line[0] as ptr;
+    $if (holds(at, n, "%xmm") || holds(at, n, "%ymm") || holds(at, n, "%zmm") || holds(at, n, "%mm") || holds(at, n, "%st")) {
+        vector_lines += 1;
+        $if (holds(at, n, "%ymm") || holds(at, n, "%zmm") || holds(at, n, "%mm") || (holds(at, n, "%xmm") && !scalar_line(n))) { wide_lines += 1; }
+    }
+    # "-0x8(%rsp)"
+    $var: int64 i <- 0;
+    $while (i + 6 <= n) {
+        $if (bytes_equal(&line[i] as ptr, "(%rsp", 5)) {
+            $var: int64 k <- i - 1;
+            $while (k >= 0 && line[k] != 32 && line[k] != 44) {
+                $if (line[k] == 45) { below_stack_lines += 1; $break; }
+                k -= 1;
+            }
+        }
+        i += 1;
+    }
+}
+# counts over the whole file; false when it cannot be read
+$fn: scan_file(ptr path) -> bool {
+    vector_lines <- 0;
+    wide_lines <- 0;
+    below_stack_lines <- 0;
+    lines_read <- 0;
+    $var: int64 file <- handle_open(path, OPEN_READ);
+    $if (file < 0) { $ret false; }
+    $var: int64 used <- 0;
+    $loop {
+        $var: int64 got <- handle_read(file, &piece[0] as ptr, 65536);
+        $if (got <= 0) { $break; }
+        $var: int64 i <- 0;
+        $while (i < got) {
+            $if (piece[i] == 10) { judge(used); used <- 0; }
+            $elif (used < LINE_SPACE - 1) { line[used] <- piece[i]; used += 1; }
+            i += 1;
+        }
+    }
+    handle_close(file);
+    $ret true;
+}
+# disassembles an ELF file into disassembly.txt and scans it
+$fn: scan_binary(ptr path) -> bool {
+    command_start("/usr/bin/objdump");
+    command_word("-d");
+    command_word("--no-show-raw-insn");
+    command_word(path);
+    $if (command_run("disassembly.txt") != 0) { $ret false; }
+    $ret scan_file("disassembly.txt") && lines_read > 5;
+}

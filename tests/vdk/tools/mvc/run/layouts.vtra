@@ -1,0 +1,133 @@
+$lang: 6;
+# structures, unions, arrays, packing, alignment, global data, function pointers, enums and $match
+$import: parts/shapes;
+$import: parts/shapes;
+$struct: Pair { uint8 tag; uint64 value; uint16 tail; }
+@repr(packed)
+$struct: Tight { uint8 tag; uint64 value; uint16 tail; }
+@repr(C, align(64))
+$struct: Line { uint32 head; }
+$union: Number { uint64 whole; uint8 first; uint32 half; }
+$struct: Node { int64 value; *Node next; }
+$const: int64 COUNT <- 5;
+$const: Arr[int32:COUNT] PRIMES <- [2, 3, 5, 7, 11];
+$var: Arr[Arr[int16:3]:2] grid <- [[1, 2, 3], [4, 5, 6]];
+$var: Arr[uint64:1000] zeros;
+$var: ptr greeting <- "global text\n";
+$var: Arr[ptr:2] words <- ["one\n", "two\n"];
+$var: Pair stored;
+$fn: add(int64 a, int64 b) -> int64 { $ret a + b; }
+$fn: mul(int64 a, int64 b) -> int64 { $ret a * b; }
+$var: Arr[$fn(int64, int64) -> int64:2] operations <- [add, mul];
+$var: *int32 third <- 0 as *int32;
+$fn: put(ptr s) -> void {
+    $var: int64 n <- 0;
+    $while (load_u8(s + n) != 0) { n <- n + 1; }
+    $sys_write(1, s, n);
+}
+$fn: number(int64 v) -> void {
+    $var: Arr[uint8:32] text <- [0; 32];
+    $var: int64 k <- 30;
+    $var: int64 x <- v;
+    $if (x > 0) { x <- 0 - x; }
+    $loop {
+        $var: int64 r <- x % 10;
+        $if (r > 0) { r <- r - 10; }
+        text[k] <- (48 - r) as uint8;
+        x <- (x - r) // 10;
+        k <- k - 1;
+        $if (x == 0) { $break; }
+    }
+    $if (v < 0) { text[k] <- 45; k <- k - 1; }
+    put(&text[0] + (k + 1));
+    put(" ");
+}
+$fn: name_of(Color c) -> ptr {
+    $match c {
+        Color::Red => { $ret "red\n"; }
+        Color::Green => { $ret "green\n"; }
+        Color::Blue => { $ret "blue\n"; }
+    }
+}
+$fn: bucket(int64 v) -> int64 {
+    $match v {
+        0 => { $ret 100; }
+        1 | 2 | 3 => { $ret 200; }
+        COUNT => { $ret 300; }
+        _ => { $ret 400; }
+    }
+}
+$fn: fill(*Point p, int32 x) -> void { p.x <- x; p.y <- x * 2; }
+$fn: sum(*Node n) -> int64 {
+    $var: int64 total <- 0;
+    $while (n as int64 != 0) { total += n.value; n <- n.next; }
+    $ret total;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    number($sizeof(Pair) as int64);
+    number($sizeof(Tight) as int64);
+    number($sizeof(Line) as int64);
+    number($alignof(Line) as int64);
+    number($sizeof(Number) as int64);
+    number(offset_of(Pair, tail) as int64);
+    number(offset_of(Tight, tail) as int64);
+    put("\n");
+    $var: Point p;
+    fill(&p, 21);
+    number(p.x as int64);
+    number(p.y as int64);
+    $var: Arr[Point:4] many;
+    $var: int64 i <- 0;
+    $while (i < 4) { fill(&many[i], i as int32); i <- i + 1; }
+    number(many[3].y as int64);
+    put("\n");
+    $var: int32 total <- 0;
+    i <- 0;
+    $while (i < COUNT) { total += PRIMES[i]; i <- i + 1; }
+    number(total as int64);
+    number(grid[1][2] as int64);
+    grid[0][1] <- 40;
+    number(grid[0][1] as int64);
+    zeros[999] <- 7;
+    number((zeros[999] + zeros[998]) as int64);
+    stored.value <- 9;
+    number(stored.value as int64);
+    put("\n");
+    put(greeting);
+    put(words[1]);
+    $var: $fn(int64, int64) -> int64 f <- operations[1];
+    number(f(6, 7));
+    number(operations[0](6, 7));
+    put("\n");
+    $var: Number n;
+    n.whole <- 0x1122334455667788;
+    $unsafe {
+        number(n.first as int64);
+        number(n.half as int64);
+    }
+    put("\n");
+    $var: Color c <- Color::Green;
+    put(name_of(c));
+    number(bucket(0));
+    number(bucket(3));
+    number(bucket(5));
+    number(bucket(77));
+    number(c as int64);
+    put("\n");
+    $var: Node last;
+    last.value <- 5;
+    last.next <- 0 as *Node;
+    $var: Node first;
+    first.value <- 37;
+    first.next <- &last;
+    number(sum(&first));
+    $var: *int32 q <- &PRIMES[0] as *int32;
+    q <- q + 2;
+    number(*q as int64);
+    number(q[1] as int64);
+    number(q - (&PRIMES[0] as *int32));
+    $var: Arr[uint16:300] wide <- [513; 300];
+    number(wide[299] as int64);
+    put("\n");
+    $ret 0;
+}

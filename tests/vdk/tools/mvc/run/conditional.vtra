@@ -1,0 +1,56 @@
+$lang: 6;
+# status: 0
+# Conditional compilation with @cfg: declarations, imports and members of an $extern block are kept or removed by the target and the
+# profile. A removed item is not looked at further: its names, its types and its import need not exist.
+@cfg(target_arch = "x86_64")
+$const: int64 MACHINE <- 1;
+@cfg(target_arch = "aarch64")
+$const: int64 MACHINE <- 2;
+@cfg(target_arch = "riscv64")
+$const: int64 MACHINE <- 3;
+
+@cfg(target_arch = "x86_64")
+$import: parts/chosen;
+@cfg(any(target_arch = "nvptx64", target_os = "windows", target_os = "macos"))
+$import: no_such_module;
+
+@cfg(target_os = "linux")
+$fn: hosted() -> bool { $ret true; }
+@cfg(not(target_os = "linux"))
+$fn: hosted() -> bool { $ret false; }
+
+@cfg(any())
+$fn: never(float64 a, Missing b) -> nothing { c <- d; $if (e) { } }
+@cfg(not(all()))
+@repr(packed)
+$struct: Gone { Missing a; Arr[uint8:UNKNOWN] b; }
+@cfg(any())
+$var: Arr[int64:3] table <- [1, 2, 3];
+@cfg(any())
+$const: int64 LOST <- unknown + 1;
+@cfg(any())
+$enum: Absent { A, B }
+@cfg(any())
+$extern: "C" {
+    $fn: first() -> void;
+    $var: int64 second;
+}
+$extern: "C" {
+    @cfg(target_arch = "nvptx64")
+    $fn: device_only() -> void;
+    @cfg(all(target_arch = "nvptx64"))
+    $var: Missing device_word;
+}
+@cfg(all(not(target_arch = "nvptx64"), any(target_os = "linux", target_os = "none")))
+@cfg(all())
+$const: int64 BOTH <- 5;
+
+@cfg(target_arch = "x86_64")
+$fn: number() -> int64 { $ret chosen_number(); }
+@cfg(not(target_arch = "x86_64"))
+$fn: number() -> int64 { $ret 17; }
+
+$fn: main() -> int32 {
+    $if (number() != 17 || BOTH != 5 || !hosted() || MACHINE < 1) { $ret 1; }
+    $ret 0;
+}

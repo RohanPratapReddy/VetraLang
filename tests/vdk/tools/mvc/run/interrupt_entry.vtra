@@ -1,0 +1,119 @@
+$lang: 6;
+# flags: --profile=kernel --link
+# status: 0
+# @interrupt handlers entered through frames built by hand and left with iretq, which needs no privilege when the level stays the same:
+# the frame pointer, the error code, the alignment and the preservation of the registers
+$var: uint64 plain_hits;
+$var: uint64 coded_hits;
+$var: uint64 seen_code;
+$var: uint64 seen_selector;
+$var: uint64 seen_target;
+$fn: busy(uint64 a, uint64 b, uint64 c, uint64 d, uint64 e, uint64 f, uint64 g) -> uint64 { $ret a + b + c + d + e + f + g; }
+@interrupt
+$fn: on_plain(ptr frame) -> void {
+    plain_hits += busy(1, 0, 0, 0, 0, 0, 0);
+    seen_selector <- load_u64(frame + 8);
+    seen_target <- load_u64(frame);
+}
+@interrupt
+$fn: on_coded(ptr frame, uint64 code) -> void {
+    coded_hits += busy(0, 0, 0, 0, 0, 0, 1);
+    seen_code <- code;
+}
+# fills the registers the handler could change, enters it and answers how many of them differ afterwards
+@naked
+$fn: raise_plain() -> void {
+    $asm: ($target <- "x86_64") {
+        mov rax, 101
+        mov rcx, 102
+        mov rdx, 103
+        mov rsi, 104
+        mov rdi, 105
+        mov r8, 106
+        mov r9, 107
+        mov r10, 108
+        mov r11, 109
+        push rax
+        mov rax, rsp
+        and rsp, -16
+        push 0x2b
+        push rax
+        pushfq
+        push 0x33
+        lea rax, [rip + raise_plain_back]
+        push rax
+        mov rax, 101
+        jmp on_plain
+    raise_plain_back:
+        sub rax, 101
+        sub rcx, 102
+        sub rdx, 103
+        sub rsi, 104
+        sub rdi, 105
+        sub r8, 106
+        sub r9, 107
+        sub r10, 108
+        sub r11, 109
+        or rax, rcx
+        or rax, rdx
+        or rax, rsi
+        or rax, rdi
+        or rax, r8
+        or rax, r9
+        or rax, r10
+        or rax, r11
+        add rsp, 8
+        ret
+    }
+}
+@naked
+$fn: raise_coded() -> void {
+    $asm: ($target <- "x86_64") {
+        mov rax, rsp
+        and rsp, -16
+        push 0x2b
+        push rax
+        pushfq
+        push 0x33
+        lea rax, [rip + raise_coded_back]
+        push rax
+        push 0x77
+        mov rax, 55
+        jmp on_coded
+    raise_coded_back:
+        sub rax, 55
+        ret
+    }
+}
+$extern: "C" $fn: abort_here() -> void;
+@naked
+$fn: _start() -> void {
+    $asm: ($target <- "x86_64") {
+        call main
+        mov edi, eax
+        mov eax, 231
+        syscall
+    }
+}
+$var: $fn() -> uint64 plain;
+$var: $fn() -> uint64 coded;
+$fn: enter_plain() -> uint64 {
+    $var: uint64 r <- 0;
+    $unsafe { $asm: ($target <- "x86_64", $out <- r) { call raise_plain } }
+    $ret r;
+}
+$fn: enter_coded() -> uint64 {
+    $var: uint64 r <- 0;
+    $unsafe { $asm: ($target <- "x86_64", $out <- r) { call raise_coded } }
+    $ret r;
+}
+$fn: main() -> int32 {
+    $if (enter_plain() != 0) { $ret 1; }
+    $if (enter_plain() != 0) { $ret 2; }
+    $if (plain_hits != 2) { $ret 3; }
+    $if (seen_selector != 0x33) { $ret 4; }
+    $if (seen_target == 0) { $ret 5; }
+    $if (enter_coded() != 0) { $ret 6; }
+    $if (coded_hits != 1 || seen_code != 0x77) { $ret 7; }
+    $ret 0;
+}

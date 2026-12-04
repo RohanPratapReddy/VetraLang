@@ -1,0 +1,43 @@
+$lang: 6;
+# targets: x86_64 arm64 riscv64
+# Functions with frames larger than the guard page of a stack, entered near its end: the prologue reads every page on the way down, so the
+# process faults in the guard and nothing below it is written. The C half (../run/fixtures/frame_guard.c) lays the memory out.
+$extern: "C" $fn: c_guarded($fn() -> void entry, ptr name) -> int32;
+
+# a frame that jumps over the whole stack and its guard
+$fn: far_below() -> void {
+    $var: Arr[uint8:65536] big;
+    big[0] <- 1;
+}
+# a frame just larger than what is left
+$fn: just_below() -> void {
+    $var: Arr[uint8:24576] big;
+    big[0] <- 1;
+}
+# a frame of many pages with a remainder, reached through a caller with a large frame of its own
+$fn: inner() -> void {
+    $var: Arr[uint8:40016] big;
+    big[0] <- 1;
+}
+$fn: outer() -> void {
+    $var: Arr[uint8:8192] some;
+    some[0] <- 1;
+    inner();
+}
+# frames below the probing limit, one after another, until the stack ends
+$fn: descend(int64 k) -> void {
+    $var: Arr[uint8:3984] near;
+    near[0] <- (k & 255) as uint8;
+    descend(k + 1);
+}
+$fn: recursion() -> void { descend(0); }
+$fn: main() -> int32 {
+    $var: int32 failures <- 0;
+    $unsafe {
+        failures <- failures + c_guarded(far_below, "a frame far larger than the stack");
+        failures <- failures + c_guarded(just_below, "a frame a little larger than the stack");
+        failures <- failures + c_guarded(outer, "a large frame below a large frame");
+        failures <- failures + c_guarded(recursion, "recursion with frames under the probing limit");
+    }
+    $ret failures;
+}

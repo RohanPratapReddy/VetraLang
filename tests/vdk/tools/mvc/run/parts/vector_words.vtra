@@ -1,0 +1,36 @@
+$lang: 6;
+# freestanding code whose instruction blocks use vector instructions: the programmer's own text may, on every target, without
+# --float=scalar. The code around the blocks is ordinary.
+$var: Arr[uint64:4] lanes;
+
+$fn: wide_by_hand(ptr at) -> void {
+    $unsafe {
+        $asm: ($target <- "x86_64", $in <- (at)) {
+            movups xmm0, [rdi]
+            addps xmm0, xmm0
+            vaddps ymm1, ymm1, ymm1
+            movups [rdi], xmm0
+        }
+        $asm: ($target <- "arm64", $in <- (at)) {
+            ldr q0, [x0]
+            add v0.4s, v0.4s, v0.4s
+            fadd d1, d1, d1
+            str q0, [x0]
+        }
+        $asm: ($target <- "riscv64", $in <- (at)) {
+            vsetvli t0, zero, e8, m1, ta, ma
+            vle8.v v1, (a0)
+            vadd.vv v1, v1, v1
+            fadd.d ft0, ft0, ft0
+            vse8.v v1, (a0)
+        }
+    }
+}
+$fn: ordinary(int64 n) -> uint64 {
+    $var: Arr[uint64:64] local;
+    $var: int64 k <- 0;
+    $while (k < 64) { local[k] <- (k * n) as uint64; k <- k + 1; }
+    wide_by_hand(&lanes[0] as ptr);
+    $fence(MemoryOrder::SeqCst);
+    $ret local[n & 63] + lanes[0];
+}

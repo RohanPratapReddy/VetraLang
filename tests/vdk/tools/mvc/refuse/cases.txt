@@ -1,0 +1,2054 @@
+=== alias_int | unsupported_type |
+$fn: main() -> int32 { $var: int x <- 0; $ret x; }
+=== alias_long | unsupported_type |
+$fn: main() -> int32 { $var: long x <- 0; $ret 0; }
+=== alias_uint | unsupported_type |
+$var: uint x;
+=== alias_ulong | unsupported_type |
+$var: ulong x;
+=== alias_float | unsupported_type |
+$var: float x;
+=== alias_double | unsupported_type |
+$var: double x;
+=== c_char | unsupported_type |
+$var: char x;
+=== c_short | unsupported_type |
+$var: short x;
+=== c_unsigned | unsupported_type |
+$var: unsigned x;
+=== c_signed | unsupported_type |
+$var: signed x;
+=== c_long_double | unsupported_type |
+$var: long_double x;
+=== short_extended | unsupported_type |
+$var: f80 x;
+=== quad_sized | unsupported_type |
+$var: float128 x;
+=== quad_short | unsupported_type |
+$var: f128 x;
+=== half_float | unsupported_type |
+$var: float16 x;
+=== half_short | unsupported_type |
+$var: f16 x;
+=== wide_integer | unsupported_type |
+$var: int128 x;
+=== wide_short | unsupported_type |
+$var: i128 x;
+=== text_type | unsupported_type |
+$var: str x;
+=== wide_character | unsupported_type |
+$var: char32 x;
+=== complex_type | unsupported_type |
+$var: cmplx x;
+=== class | unsupported_construct |
+$cls: Thing { }
+=== asynchronous | unsupported_construct |
+$async $fn: work() -> void { }
+=== list_type | unsupported_construct |
+$var: $list[int64] items;
+=== generic_type | unsupported_construct |
+$var: Box[int64] item;
+=== formatted_text | unsupported_construct |
+$fn: main() -> int64 { $var: ptr s <- f"x"; $ret 0; }
+=== narrowing | implicit_narrowing |
+$fn: low(int64 x) -> int32 { $ret x; }
+=== mixed_sign | implicit_narrowing |
+$fn: both(int64 x, uint64 y) -> int64 { $ret x + y; }
+=== true_division | unsupported_construct |
+$fn: half(int64 x) -> int64 { $ret x / 2; }
+=== float_to_integer | type_mismatch | --float=scalar
+$fn: whole(float64 x) -> int64 { $ret x; }
+=== float_narrowing | implicit_narrowing | --float=scalar
+$fn: less(float64 x) -> float32 { $ret x; }
+=== integer_to_float | implicit_narrowing | --float=scalar
+$fn: more(int64 x) -> float64 { $ret x; }
+=== float_remainder | bad_operand | --float=scalar
+$fn: rest(float64 x) -> float64 { $ret x % 2.0; }
+=== float_bits | bad_operand | --float=scalar
+$fn: mask(float64 x, float64 y) -> float64 { $ret x & y; }
+=== float_overflow | constant_out_of_range | --float=scalar
+$const: float32 BIG <- 1e60;
+=== undefined_function | unknown_name |
+$fn: main() -> int64 { $ret missing(); }
+=== unknown_name | unknown_name |
+$fn: main() -> int64 { $ret missing; }
+=== missing_return | missing_return |
+$fn: pick(bool b) -> int64 { $if (b) { $ret 1; } }
+=== open_match | non_exhaustive_match |
+$enum: Side { Left, Right }
+$fn: pick(Side s) -> int64 { $match s { Side::Left => { $ret 1; } } $ret 0; }
+=== integer_match | non_exhaustive_match |
+$fn: pick(int64 s) -> int64 { $match s { 1 => { $ret 1; } } $ret 0; }
+=== double_pattern | duplicate_pattern |
+$fn: pick(int64 s) -> int64 { $match s { 1 => { $ret 1; } 1 => { $ret 2; } _ => { $ret 0; } } }
+=== constant_range | constant_out_of_range |
+$var: uint8 x <- 256;
+=== constant_assign | assign_to_constant |
+$const: int64 N <- 1;
+$fn: change() -> void { N <- 2; }
+=== constant_element | assign_to_constant |
+$const: Arr[int64:2] T <- [1, 2];
+$fn: change() -> void { T[0] <- 2; }
+=== constant_index | index_out_of_range |
+$fn: read() -> int64 { $var: Arr[int64:2] a; $ret a[2]; }
+=== union_read | unsafe_required |
+$union: Both { uint64 a; uint32 b; }
+$fn: read(*Both v) -> uint64 { $ret v.a; }
+=== foreign_call | unsafe_required |
+$extern: "C" $fn: other() -> void;
+$fn: go() -> void { other(); }
+=== assembly_safe | unsafe_required | --profile=kernel
+$fn: go() -> void { $asm: ($target <- "x86_64") { nop } }
+=== assembly_hosted | profile_refused |
+$fn: go() -> void { $unsafe { $asm: ($target <- "x86_64") { nop } } }
+=== volatile_hosted | profile_refused |
+$fn: go(*uint32 p) -> uint32 { $ret read_volatile(p); }
+=== section_hosted | profile_refused |
+@section(".fast")
+$fn: go() -> void { }
+=== atomic_firmware | profile_refused | --profile=firmware
+$fn: go(*uint32 p) -> uint32 { $ret atomic_load(p, MemoryOrder::SeqCst); }
+=== fence_firmware | profile_refused | --profile=firmware
+$fn: go() -> void { $fence(MemoryOrder::SeqCst); }
+=== system_kernel | profile_refused | --profile=kernel
+$fn: go() -> void { $sys_write(1, 0 as ptr, 0); }
+=== load_release | bad_memory_order | --profile=kernel
+$fn: go(*uint32 p) -> uint32 { $ret atomic_load(p, MemoryOrder::Release); }
+=== struct_value | aggregate_value |
+$struct: Pair { int64 a; int64 b; }
+$fn: go(Pair p) -> void { }
+=== recursive_struct | recursive_type |
+$struct: Loop { Loop inner; }
+=== constant_cycle | constant_cycle |
+$const: int64 A <- B;
+$const: int64 B <- A;
+=== twice | duplicate_definition |
+$fn: go() -> void { }
+$fn: go() -> void { }
+=== stray_break | outside_loop |
+$fn: go() -> void { $break; }
+=== interrupt_call | not_callable | --profile=kernel
+@interrupt
+$fn: tick() -> void { }
+$fn: go() -> void { tick(); }
+=== naked_statement | bad_naked | --profile=kernel
+@naked
+$fn: go() -> void { $ret; }
+=== bypass_gate | E1-2409 | --profile=kernel
+$fn: go() -> void {
+    # <BYPASS::$checks:$bounds>
+    # </BYPASS::$checks:$bounds>
+}
+=== bypass_unclosed | E1-2403 | --bypass=permit
+$fn: go() -> void {
+    # <BYPASS::$checks:$bounds>
+}
+=== sync_gate | E1-2450 | --sync=refuse
+$fn: go() -> void {
+    # <SYNC::$order:$program>
+    # </SYNC::$order:$program>
+}
+=== unsafe_variable | expected_token |
+$unsafe $var: int64 x;
+=== binding_arrow | expected_token |
+$fn: go() -> void { $var: int64 x = 1; }
+=== open_block | expected_token |
+$fn: go() -> void {
+=== repeat_two | expected_token |
+$fn: go() -> void { $var: Arr[int64:4] a <- [1, 2; 4]; }
+=== open_match_block | expected_token |
+$fn: go(int64 x) -> void { $match x { _ => { }
+=== no_name | expected_name |
+$fn: () -> void { }
+=== no_attribute_name | expected_name |
+@
+$fn: go() -> void { }
+=== no_declaration | expected_declaration |
++
+=== no_expression | expected_expression |
+$fn: go() -> int64 { $ret ; + }
+=== no_type | expected_type |
+$var: 5 x;
+=== missing_type_binding | missing_type | 
+$fn: go() -> void { $var: x; }
+=== constant_without_value | missing_value |
+$const: int64 N;
+=== return_nothing | missing_value |
+$fn: go() -> int64 { $ret; }
+=== return_value_void | type_mismatch |
+$fn: go() -> void { $ret 1; }
+=== opaque_arithmetic | bad_operand | 
+$fn: go($fn() -> void f) -> void { $var: int64 x <- f + 1; }
+=== pointer_to_integer | type_mismatch |
+$fn: go(ptr p) -> int64 { $ret p; }
+=== integer_to_pointer | type_mismatch |
+$fn: go(int64 p) -> ptr { $ret p; }
+=== bool_to_integer | type_mismatch |
+$fn: go(bool b) -> int64 { $ret b; }
+=== integer_condition | type_mismatch |
+$fn: go(int64 b) -> void { $if (b) { } }
+=== void_value | no_value |
+$fn: nothing() -> void { }
+$fn: go() -> int64 { $ret nothing(); }
+=== too_few | argument_count |
+$fn: one(int64 x) -> void { }
+$fn: go() -> void { one(); }
+=== too_many | argument_count |
+$fn: one(int64 x) -> void { }
+$fn: go() -> void { one(1, 2); }
+=== system_many | argument_count |
+$fn: go() -> void { $sys_call(1, 2, 3, 4, 5, 6, 7, 8); }
+=== rvalue_address | not_addressable |
+$fn: go(int64 a) -> ptr { $ret &(a + 1); }
+=== literal_assign | not_assignable |
+$fn: go() -> void { 1 <- 2; }
+=== call_assign | not_assignable |
+$fn: one() -> int64 { $ret 1; }
+$fn: go() -> void { one() <- 2; }
+=== struct_copy | aggregate_value |
+$struct: Pair { int64 a; int64 b; }
+$fn: go(*Pair p, *Pair q) -> void { *p <- *q; }
+=== struct_return | aggregate_value |
+$struct: Pair { int64 a; int64 b; }
+$fn: go(*Pair p) -> Pair { $ret *p; }
+=== array_return | aggregate_value |
+$fn: go() -> Arr[int64:2] { $var: Arr[int64:2] a; $ret a; }
+=== array_scalar | aggregate_value |
+$fn: go() -> void { $var: Arr[int64:2] a <- 5; }
+=== list_short | bad_initialiser |
+$var: Arr[int64:3] a <- [1, 2];
+=== list_repeat | bad_initialiser |
+$var: Arr[int64:3] a <- [1; 4];
+=== local_list_long | bad_initialiser |
+$fn: go() -> void { $var: Arr[int64:1] a <- [1, 2]; }
+=== not_constant | constant_required |
+$fn: one() -> int64 { $ret 1; }
+$var: int64 x <- one();
+=== variable_count | constant_required |
+$var: int64 n <- 4;
+$var: Arr[int64:n] a;
+=== zero_array | bad_array |
+$var: Arr[int64:0] a;
+=== negative_array | bad_array |
+$var: Arr[int64:-1] a;
+=== huge_array | bad_array |
+$var: Arr[int64:1000000000] a;
+=== void_array | bad_array |
+$var: Arr[void:3] a;
+=== void_variable | bad_variable |
+$var: void v;
+=== void_parameter | bad_variable |
+$fn: go(void v) -> void { }
+=== extern_initialised | bad_variable | --profile=kernel
+$extern: "C" $var: int64 x <- 1;
+=== void_field | bad_field |
+$struct: S { void v; }
+=== empty_enumeration | empty_enum |
+$enum: E { }
+=== enum_twice | duplicate_definition | 
+$enum: E { A, A }
+=== enum_range | constant_out_of_range | 
+$enum: E: uint8 { A <- 256 }
+=== byte_overflow | constant_out_of_range |
+$const: uint8 X <- 200;
+$const: uint8 Y <- X + X;
+=== signed_overflow | constant_out_of_range |
+$const: int64 X <- 9223372036854775807 + 1;
+=== unsigned_negative | constant_out_of_range |
+$const: uint64 X <- 1;
+$const: uint64 Y <- X - 2;
+=== wide_shift | constant_out_of_range |
+$const: int64 X <- 1 <&s 64;
+=== back_shift | constant_out_of_range |
+$const: int64 X <- 1 <&s (0 - 1);
+=== huge_literal | literal_out_of_range |
+$const: uint64 X <- 18446744073709551616;
+=== digits_letters | malformed_number |
+$const: int64 X <- 12ab;
+=== empty_hex | malformed_number |
+$const: int64 X <- 0x;
+=== exponent_empty | malformed_number |
+$const: float64 X <- 1.0e;
+=== divide_zero | division_by_zero |
+$const: int64 X <- 1 // 0;
+=== remainder_zero | division_by_zero | 
+$const: int64 R <- 1 % 0;
+=== bad_escape | invalid_escape |
+$const: ptr X <- "\q";
+=== open_string | unterminated_string |
+$const: ptr X <- "abc
+=== open_comment | unterminated_comment | 
+/? abc
+=== empty_character | bad_character_literal |
+$const: int64 X <- '';
+=== long_character | bad_character_literal |
+$const: int64 X <- 'ab';
+=== strange_character | unknown_character |
+$const: int64 X <- 1 ` 2;
+=== missing_module | cannot_read_module |
+$import: nowhere_at_all;
+=== foreign_abi | unsupported_abi | --profile=kernel
+$extern: "stdcall" $fn: go() -> void;
+=== bodiless | expected_token | 
+$fn: go() -> void;
+=== statement_without_effect | no_effect |
+$fn: go(int64 a) -> void { a + 1; }
+=== main_shape | bad_main |
+$fn: main(int64 a) -> int64 { $ret a; }
+=== main_result | bad_main |
+$fn: main() -> ptr { $ret 0 as ptr; }
+=== dead_arm | unreachable_arm |
+$fn: go(int64 s) -> void { $match s { _ => { } 1 => { } } }
+=== unknown_attr | unsupported_construct | 
+@inline
+$fn: go() -> void { }
+=== empty_section | bad_attribute | --profile=kernel
+@section("")
+$fn: go() -> void { }
+=== strange_section | bad_attribute | --profile=kernel
+@section("a b")
+$fn: go() -> void { }
+=== number_section | bad_attribute | --profile=kernel
+@section(5)
+$fn: go() -> void { }
+=== odd_alignment | bad_alignment |
+@align(3)
+$var: int64 x;
+=== local_alignment | bad_alignment | 
+@repr(align(64))
+$struct: Wide { int64 a; }
+$fn: go() -> void { $var: Wide w; }
+=== interrupt_result | bad_interrupt | --profile=kernel
+@interrupt
+$fn: tick() -> int64 { $ret 1; }
+=== interrupt_arguments | bad_interrupt | --profile=kernel
+@interrupt
+$fn: tick(ptr a, uint64 b, uint64 c) -> void { }
+=== assembly_key | bad_assembly | --profile=kernel
+$fn: go() -> void { $unsafe { $asm: ($frob <- "x") { nop } } }
+=== assembly_target | bad_assembly | --profile=kernel
+$fn: go() -> void { $unsafe { $asm: ($target <- "z80") { nop } } }
+=== assembly_inputs | bad_assembly | --profile=kernel
+$fn: go() -> void { $unsafe { $asm: ($target <- "x86_64", $in <- (1,2,3,4,5,6,7)) { nop } } }
+=== assembly_stack | bad_assembly | --profile=kernel
+$fn: go() -> void { $unsafe { $asm: ($target <- "x86_64", $clobber <- ("rsp")) { nop } } }
+=== assembly_output | not_assignable | --profile=kernel
+$fn: go() -> void { $unsafe { $asm: ($target <- "x86_64", $out <- 5) { nop } } }
+=== assembly_open | unterminated_assembly | --profile=kernel
+$fn: go() -> void { $unsafe { $asm: ($target <- "x86_64") { nop
+=== interrupt_float | unsupported_construct | --profile=kernel --float=scalar
+@interrupt
+$fn: tick() -> void { $var: float64 x <- 1.0; x <- x * x; }
+=== assembly_user | profile_refused |
+$fn: go() -> void { $unsafe { $asm: ($target <- "x86_64") { nop } } }
+=== volatile_user | profile_refused |
+$fn: go(*uint32 p) -> void { write_volatile(p, 1); }
+=== interrupt_user | profile_refused |
+@interrupt
+$fn: tick() -> void { }
+=== naked_user | profile_refused |
+@naked
+$fn: tick() -> void { }
+=== tag_firmware | profile_refused | --profile=firmware --bypass=permit
+$fn: go() -> void {
+    # <BYPASS::$checks:$bounds>
+    # </BYPASS::$checks:$bounds>
+}
+=== tag_space | E1-2400 | --bypass=permit
+$fn: go() -> void {
+    #  <BYPASS::$checks:$bounds>
+}
+=== tag_lower | E1-2400 | --bypass=permit
+$fn: go() -> void {
+    # <bypass::$checks:$bounds>
+}
+=== tag_selector | E1-2406 | --bypass=permit
+$fn: go() -> void {
+    # <BYPASS::$checks:$nothing>
+    # </BYPASS::$checks:$nothing>
+}
+=== range_loop | unsupported_construct |
+$fn: go() -> void { $for i $in 0..3 { } }
+=== lambda | unsupported_construct |
+$fn: go() -> void { $var: int64 f <- $lambda; }
+=== exception | unsupported_construct |
+$fn: go() -> void { $try { } }
+=== implementation | unsupported_construct |
+$impl: Thing { }
+=== trait | unsupported_construct |
+$trait: Thing { }
+=== question | unknown_character | 
+$fn: go(int64 a) -> int64 { $ret a?; }
+=== power | unsupported_construct |
+$fn: go(int64 a) -> int64 { $ret a ** 2; }
+=== float_in_switch | type_mismatch | --float=scalar
+$fn: go(float64 a) -> void { $match a { 1.0 => { } } }
+=== bad_cast | invalid_cast |
+$fn: go(int64 a) -> bool { $ret a as bool; }
+=== enum_float | bad_enum | --float=scalar
+$enum: E: float64 { A }
+=== floating_off_type | floating_disabled |
+$fn: go(float64 a) -> void { }
+=== floating_off_short_type | floating_disabled | --profile=kernel
+$var: f32 level;
+=== floating_off_extended | floating_disabled | --profile=firmware
+$var: float80 level;
+=== floating_off_literal | floating_disabled |
+$fn: go() -> int64 { $ret (2.5 * 4.0) as int64; }
+=== floating_off_size | floating_disabled |
+$const: usize WIDE <- $sizeof(float64);
+=== floating_off_field | floating_disabled |
+$struct: S { float32 a; }
+$var: S s;
+=== floating_off_arm | floating_disabled | --target=arm64
+$fn: go(int64 a) -> int64 { $var: float32 x <- a as float32; $ret x as int64; }
+=== floating_off_riscv | floating_disabled | --target=riscv64 --float=off
+$extern: "C" $fn: c_root(float64 x) -> float64;
+$fn: go() -> void { }
+=== vector_type | unsupported_type | --float=scalar
+$var: simd lanes;
+=== vector_intrinsic | unknown_name | --float=scalar
+$fn: go() -> int64 { $ret __simd_add8__(1, 2); }
+=== class_declaration | unsupported_construct |
+$cls: Thing { }
+=== object_declaration | unsupported_construct |
+$obj: Thing { }
+=== run_time_type | unsupported_construct |
+$fn: go(int64 a) -> int64 { $ret $typeof(a); }
+=== exception_throw | unsupported_construct |
+$fn: go() -> void { $raise; }
+=== cfg_misspelt_value | unknown_cfg |
+@cfg(target_os = "linxu")
+$fn: go() -> void { }
+=== cfg_unknown_key | unknown_cfg |
+@cfg(profile = "dev")
+$fn: go() -> void { }
+=== cfg_misspelt_beside_false | unknown_cfg |
+@cfg(all(target_os = "none", target_arch = "x86"))
+$fn: go() -> void { }
+=== cfg_removed_name | unknown_name |
+@cfg(target_arch = "riscv64")
+$fn: only_there() -> int64 { $ret 1; }
+$fn: go() -> int64 { $ret only_there(); }
+=== cfg_twice | duplicate_definition |
+@cfg(target_arch = "x86_64")
+$const: int64 K <- 1;
+@cfg(target_os = "linux")
+$const: int64 K <- 2;
+=== cfg_late | unsupported_construct | --profile=kernel
+@used @cfg(target_arch = "x86_64")
+$var: int64 K;
+=== cfg_without_item | expected_token |
+@cfg(target_arch = "riscv64")
+$fn: go() -> void {
+=== repr_unknown | unknown_attribute |
+@repr(int32)
+$struct: S { int64 a; }
+=== extern_body_var | bad_variable | --profile=kernel
+$extern: "C" { $var: int64 y <- 2; }
+=== intrinsic_relaxed | unknown_name | --seed-dialect
+$fn: go() -> int64 { $ret __simd_add8__(1, 2); }
+=== assert_relaxed | unknown_name | --seed-dialect
+$fn: go() -> void { assert(1 == 1); }
+=== borrow_two_exclusive | E2001 |
+$fn: go() -> int64 { $var: int64 x <- 0; $var: &mut int64 a <- &mut x; $var: &mut int64 b <- &mut x; $ret *a + *b; }
+=== borrow_same_twice_in_call | E2001 |
+$fn: two(&mut int64 a, &mut int64 b) -> void { *a <- *b; }
+$fn: go() -> void { $var: int64 x <- 0; two(&mut x, &mut x); }
+=== borrow_reference_twice_in_call | E2001 |
+$fn: two(&mut int64 a, &mut int64 b) -> void { *a <- *b; }
+$fn: go(&mut int64 r) -> void { two(r, r); }
+=== borrow_shared_and_exclusive_in_call | E0502 |
+$fn: two(&int64 a, &mut int64 b) -> void { *b <- *a; }
+$fn: go() -> void { $var: int64 x <- 0; two(&x, &mut x); }
+=== borrow_exclusive_and_value_in_call | E0502 |
+$fn: two(&mut int64 a, int64 b) -> void { *a <- b; }
+$fn: go() -> void { $var: int64 x <- 0; two(&mut x, x); }
+=== borrow_read_while_exclusive | E0502 |
+$fn: go() -> int64 { $var: int64 x <- 0; $var: &mut int64 r <- &mut x; $var: int64 y <- x; $ret *r + y; }
+=== borrow_exclusive_while_shared | E0502 |
+$fn: go() -> int64 { $var: int64 x <- 0; $var: &int64 r <- &x; $var: &mut int64 w <- &mut x; *w <- 1; $ret *r; }
+=== borrow_write_while_shared | E2002 |
+$fn: go() -> int64 { $var: int64 x <- 0; $var: &int64 r <- &x; x <- 1; $ret *r; }
+=== borrow_element_then_array_write | E2002 |
+$fn: go() -> int64 { $var: Arr[int64:4] a <- [0; 4]; $var: &int64 r <- &a[0]; a[1] <- 5; $ret *r; }
+=== borrow_write_through_shared | E0502 |
+$fn: go(&int64 r) -> void { *r <- 1; }
+=== borrow_exclusive_from_shared | E0502 |
+$fn: take(&mut int64 r) -> void { *r <- 1; }
+$fn: go(&int64 r) -> void { take(r); }
+=== borrow_exclusive_without_mut | E0502 |
+$fn: take(&mut int64 r) -> void { *r <- 1; }
+$fn: go() -> void { $var: int64 x <- 0; take(&x); }
+=== borrow_parent_while_reborrowed | E0502 |
+$fn: go(&mut int64 r) -> int64 { $var: &mut int64 s <- &mut *r; $var: int64 y <- *r; $ret *s + y; }
+=== borrow_write_parent_while_reborrowed | E2002 |
+$fn: go(&mut int64 r) -> int64 { $var: &int64 s <- &*r; *r <- 2; $ret *s; }
+=== borrow_moved_exclusive_reference | E0382 |
+$fn: go() -> void { $var: int64 x <- 0; $var: &mut int64 r <- &mut x; $var: &mut int64 s <- r; *s <- 1; *r <- 2; }
+=== borrow_use_after_move | E0382 |
+$fn: go() -> int64 { $var: int64 x <- 0; $var: int64 y <- $move x; $ret x + y; }
+=== borrow_move_in_one_branch | E0382 |
+$fn: go(int64 n) -> int64 { $var: int64 x <- 0; $if (n > 0) { $var: int64 y <- $move x; n <- y; } $ret x + n; }
+=== borrow_move_in_loop | E0382 |
+$fn: go(int64 n) -> int64 { $var: int64 x <- 0; $var: int64 s <- 0; $while (n > 0) { s <- s + $move x; n <- n - 1; } $ret s; }
+=== borrow_move_before_continue | E0382 |
+$fn: go(int64 n) -> int64 { $var: int64 x <- 0; $var: int64 s <- 0; $while (n > 0) { n <- n - 1; $if (n > 2) { s <- $move x; $continue; } s <- s + x; } $ret s; }
+=== borrow_part_of_moved | E0382 |
+$struct: P { int64 a; }
+$fn: go(&mut P r) -> void { $var: &mut P s <- r; r.a <- 1; s.a <- 2; }
+=== borrow_move_of_borrowed | E2003 |
+$fn: go() -> int64 { $var: int64 x <- 0; $var: &int64 r <- &x; $var: int64 y <- $move x; $ret *r + y; }
+=== borrow_move_borrowed_into_call | E2003 |
+$fn: two(&int64 a, int64 b) -> int64 { $ret *a + b; }
+$fn: go() -> int64 { $var: int64 x <- 0; $ret two(&x, $move x); }
+=== borrow_outlives_inner_block | E2004 |
+$fn: go() -> int64 { $var: int64 y <- 0; $var: &int64 r <- &y; { $var: int64 x <- 1; r <- &x; } $ret *r; }
+=== borrow_returns_local | E2004 |
+$fn: go(&int64 p) -> &int64 { $var: int64 x <- 1; $ret &x; }
+=== borrow_returns_value_parameter | E2004 |
+$fn: go(&int64 p, int64 v) -> &int64 { $ret &v; }
+=== borrow_returns_local_through_helper | E2004 |
+$fn: same(&int64 r) -> &int64 { $ret r; }
+$fn: go(&int64 p) -> &int64 { $var: int64 x <- 1; $ret same(&x); }
+=== borrow_helper_result_outlives | E2004 |
+$fn: same(&int64 r) -> &int64 { $ret r; }
+$fn: go() -> int64 { $var: int64 y <- 0; $var: &int64 r <- &y; $var: int64 i <- 0; $while (i < 2) { $var: int64 x <- i; r <- same(&x); i <- i + 1; } $ret *r; }
+=== borrow_through_result_still_held | E2002 |
+$fn: same(&int64 r) -> &int64 { $ret r; }
+$fn: go() -> int64 { $var: int64 x <- 0; $var: &int64 r <- same(&x); x <- 1; $ret *r; }
+=== borrow_loop_keeps_loan | E2002 |
+$fn: go(int64 n) -> int64 { $var: int64 x <- 0; $var: int64 z <- 0; $var: &int64 r <- &z; $while (n > 0) { x <- n; r <- &x; n <- n - 1; } $ret *r; }
+=== borrow_branch_keeps_loan | E2002 |
+$fn: go(int64 n) -> int64 { $var: int64 x <- 0; $var: int64 z <- 0; $var: &int64 r <- &z; $if (n > 0) { r <- &x; } x <- 1; $ret *r; }
+=== borrow_two_references_returned | E2005 |
+$fn: go(&int64 a, &int64 b) -> &int64 { $ret a; }
+=== borrow_no_source_returned | E2005 |
+$var: int64 g;
+$fn: go() -> &int64 { $ret &g; }
+=== borrow_unassigned | borrow_unassigned |
+$fn: go() -> void { $var: &int64 r; }
+=== borrow_in_field | borrow_stored |
+$struct: S { &int64 r; }
+=== borrow_in_union | borrow_stored |
+$union: U { &int64 r; int64 v; }
+=== borrow_in_array | borrow_stored |
+$fn: go() -> void { $var: Arr[&int64:2] a; }
+=== borrow_pointer_to_reference | borrow_stored |
+$fn: go(*&int64 p) -> void { }
+=== borrow_double_reference | borrow_stored |
+$fn: go(& &int64 p) -> void { }
+=== borrow_cast_to_reference | borrow_stored |
+$fn: go(ptr p) -> void { $var: int64 x <- *(p as &int64); }
+=== borrow_in_function_type | borrow_stored |
+$var: $fn(&int64) -> void f;
+=== borrow_global | borrow_stored |
+$var: &int64 g;
+=== borrow_reference_of_reference | borrow_stored |
+$fn: go(&int64 r) -> void { $var: &*int64 s <- &r; }
+=== borrow_from_number | borrow_pointer |
+$fn: go() -> int64 { $var: &int64 r <- 4096 as *int64; $ret *r; }
+=== borrow_from_pointer | borrow_pointer |
+$fn: go(*int64 p) -> int64 { $var: &int64 r <- p; $ret *r; }
+=== borrow_through_pointer | borrow_pointer |
+$fn: go(*int64 p) -> int64 { $var: &int64 r <- &*p; $ret *r; }
+=== borrow_pointer_argument | borrow_pointer |
+$fn: take(&int64 r) -> int64 { $ret *r; }
+$fn: go(*int64 p) -> int64 { $ret take(p); }
+=== borrow_global_variable | borrow_static |
+$var: int64 g;
+$fn: go() -> int64 { $var: &mut int64 r <- &mut g; $ret *r; }
+=== borrow_function_as_value | borrow_function_value |
+$fn: take(&int64 r) -> void { }
+$fn: go() -> void { $var: ptr p <- take as ptr; }
+=== borrow_move_of_global | borrow_move |
+$var: int64 g;
+$fn: go() -> int64 { $ret $move g; }
+=== borrow_in_unsafe_function_still_checked | E2001 |
+$unsafe $fn: go() -> int64 { $var: int64 x <- 0; $var: &mut int64 a <- &mut x; $var: &mut int64 b <- &mut x; $ret *a + *b; }
+=== borrow_many_temporaries | borrow_limit |
+$fn: take(&int64 pa, &int64 pb, &int64 pc, &int64 pd, &int64 pe, &int64 pf, &int64 pg, &int64 ph, &int64 pi, &int64 pj, &int64 pba, &int64 pbb, &int64 pbc, &int64 pbd, &int64 pbe, &int64 pbf, &int64 pbg, &int64 pbh, &int64 pbi, &int64 pbj, &int64 pca, &int64 pcb, &int64 pcc, &int64 pcd, &int64 pce, &int64 pcf, &int64 pcg, &int64 pch, &int64 pci, &int64 pcj, &int64 pda, &int64 pdb, &int64 pdc, &int64 pdd, &int64 pde, &int64 pdf, &int64 pdg, &int64 pdh, &int64 pdi, &int64 pdj, &int64 pea, &int64 peb, &int64 pec, &int64 ped, &int64 pee, &int64 pef, &int64 peg, &int64 peh, &int64 pei, &int64 pej, &int64 pfa, &int64 pfb, &int64 pfc, &int64 pfd, &int64 pfe, &int64 pff, &int64 pfg, &int64 pfh, &int64 pfi, &int64 pfj, &int64 pga, &int64 pgb, &int64 pgc, &int64 pgd, &int64 pge) -> void { }
+$fn: go() -> void { $var: int64 x <- 0; take(&x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x, &x); }
+=== borrow_many_variables | borrow_limit |
+$fn: go(&int64 r) -> void {
+$var: int64 va;
+$var: int64 vb;
+$var: int64 vc;
+$var: int64 vd;
+$var: int64 ve;
+$var: int64 vf;
+$var: int64 vg;
+$var: int64 vh;
+$var: int64 vi;
+$var: int64 vj;
+$var: int64 vba;
+$var: int64 vbb;
+$var: int64 vbc;
+$var: int64 vbd;
+$var: int64 vbe;
+$var: int64 vbf;
+$var: int64 vbg;
+$var: int64 vbh;
+$var: int64 vbi;
+$var: int64 vbj;
+$var: int64 vca;
+$var: int64 vcb;
+$var: int64 vcc;
+$var: int64 vcd;
+$var: int64 vce;
+$var: int64 vcf;
+$var: int64 vcg;
+$var: int64 vch;
+$var: int64 vci;
+$var: int64 vcj;
+$var: int64 vda;
+$var: int64 vdb;
+$var: int64 vdc;
+$var: int64 vdd;
+$var: int64 vde;
+$var: int64 vdf;
+$var: int64 vdg;
+$var: int64 vdh;
+$var: int64 vdi;
+$var: int64 vdj;
+$var: int64 vea;
+$var: int64 veb;
+$var: int64 vec;
+$var: int64 ved;
+$var: int64 vee;
+$var: int64 vef;
+$var: int64 veg;
+$var: int64 veh;
+$var: int64 vei;
+$var: int64 vej;
+$var: int64 vfa;
+$var: int64 vfb;
+$var: int64 vfc;
+$var: int64 vfd;
+$var: int64 vfe;
+$var: int64 vff;
+$var: int64 vfg;
+$var: int64 vfh;
+$var: int64 vfi;
+$var: int64 vfj;
+$var: int64 vga;
+$var: int64 vgb;
+$var: int64 vgc;
+$var: int64 vgd;
+$var: int64 vge;
+$var: int64 vgf;
+$var: int64 vgg;
+$var: int64 vgh;
+$var: int64 vgi;
+$var: int64 vgj;
+$var: int64 vha;
+$var: int64 vhb;
+$var: int64 vhc;
+$var: int64 vhd;
+$var: int64 vhe;
+$var: int64 vhf;
+$var: int64 vhg;
+$var: int64 vhh;
+$var: int64 vhi;
+$var: int64 vhj;
+$var: int64 via;
+$var: int64 vib;
+$var: int64 vic;
+$var: int64 vid;
+$var: int64 vie;
+$var: int64 vif;
+$var: int64 vig;
+$var: int64 vih;
+$var: int64 vii;
+$var: int64 vij;
+$var: int64 vja;
+$var: int64 vjb;
+$var: int64 vjc;
+$var: int64 vjd;
+$var: int64 vje;
+$var: int64 vjf;
+$var: int64 vjg;
+$var: int64 vjh;
+$var: int64 vji;
+$var: int64 vjj;
+$var: int64 vbaa;
+$var: int64 vbab;
+$var: int64 vbac;
+$var: int64 vbad;
+$var: int64 vbae;
+$var: int64 vbaf;
+$var: int64 vbag;
+$var: int64 vbah;
+$var: int64 vbai;
+$var: int64 vbaj;
+$var: int64 vbba;
+$var: int64 vbbb;
+$var: int64 vbbc;
+$var: int64 vbbd;
+$var: int64 vbbe;
+$var: int64 vbbf;
+$var: int64 vbbg;
+$var: int64 vbbh;
+$var: int64 vbbi;
+$var: int64 vbbj;
+$var: int64 vbca;
+$var: int64 vbcb;
+$var: int64 vbcc;
+$var: int64 vbcd;
+$var: int64 vbce;
+$var: int64 vbcf;
+$var: int64 vbcg;
+$var: int64 vbch;
+$var: int64 vbci;
+$var: int64 vbcj;
+$var: int64 vbda;
+$var: int64 vbdb;
+$var: int64 vbdc;
+$var: int64 vbdd;
+$var: int64 vbde;
+$var: int64 vbdf;
+$var: int64 vbdg;
+$var: int64 vbdh;
+$var: int64 vbdi;
+$var: int64 vbdj;
+$var: int64 vbea;
+$var: int64 vbeb;
+$var: int64 vbec;
+$var: int64 vbed;
+$var: int64 vbee;
+$var: int64 vbef;
+$var: int64 vbeg;
+$var: int64 vbeh;
+$var: int64 vbei;
+$var: int64 vbej;
+$var: int64 vbfa;
+$var: int64 vbfb;
+$var: int64 vbfc;
+$var: int64 vbfd;
+$var: int64 vbfe;
+$var: int64 vbff;
+$var: int64 vbfg;
+$var: int64 vbfh;
+$var: int64 vbfi;
+$var: int64 vbfj;
+$var: int64 vbga;
+$var: int64 vbgb;
+$var: int64 vbgc;
+$var: int64 vbgd;
+$var: int64 vbge;
+$var: int64 vbgf;
+$var: int64 vbgg;
+$var: int64 vbgh;
+$var: int64 vbgi;
+$var: int64 vbgj;
+$var: int64 vbha;
+$var: int64 vbhb;
+$var: int64 vbhc;
+$var: int64 vbhd;
+$var: int64 vbhe;
+$var: int64 vbhf;
+$var: int64 vbhg;
+$var: int64 vbhh;
+$var: int64 vbhi;
+$var: int64 vbhj;
+$var: int64 vbia;
+$var: int64 vbib;
+$var: int64 vbic;
+$var: int64 vbid;
+$var: int64 vbie;
+$var: int64 vbif;
+$var: int64 vbig;
+$var: int64 vbih;
+$var: int64 vbii;
+$var: int64 vbij;
+$var: int64 vbja;
+$var: int64 vbjb;
+$var: int64 vbjc;
+$var: int64 vbjd;
+$var: int64 vbje;
+$var: int64 vbjf;
+$var: int64 vbjg;
+$var: int64 vbjh;
+$var: int64 vbji;
+$var: int64 vbjj;
+$var: int64 vcaa;
+$var: int64 vcab;
+$var: int64 vcac;
+$var: int64 vcad;
+$var: int64 vcae;
+$var: int64 vcaf;
+$var: int64 vcag;
+$var: int64 vcah;
+$var: int64 vcai;
+$var: int64 vcaj;
+$var: int64 vcba;
+$var: int64 vcbb;
+$var: int64 vcbc;
+$var: int64 vcbd;
+$var: int64 vcbe;
+$var: int64 vcbf;
+$var: int64 vcbg;
+$var: int64 vcbh;
+$var: int64 vcbi;
+$var: int64 vcbj;
+$var: int64 vcca;
+$var: int64 vccb;
+$var: int64 vccc;
+$var: int64 vccd;
+$var: int64 vcce;
+$var: int64 vccf;
+$var: int64 vccg;
+$var: int64 vcch;
+$var: int64 vcci;
+$var: int64 vccj;
+$var: int64 vcda;
+$var: int64 vcdb;
+$var: int64 vcdc;
+$var: int64 vcdd;
+$var: int64 vcde;
+$var: int64 vcdf;
+$var: int64 vcdg;
+$var: int64 vcdh;
+$var: int64 vcdi;
+$var: int64 vcdj;
+$var: int64 vcea;
+$var: int64 vceb;
+$var: int64 vcec;
+$var: int64 vced;
+$var: int64 vcee;
+$var: int64 vcef;
+$var: int64 vceg;
+$var: int64 vceh;
+$var: int64 vcei;
+$var: int64 vcej;
+$var: int64 vcfa;
+$var: int64 vcfb;
+$var: int64 vcfc;
+$var: int64 vcfd;
+$var: int64 vcfe;
+$var: int64 vcff;
+$var: int64 vcfg;
+$var: int64 vcfh;
+$var: int64 vcfi;
+$var: int64 vcfj;
+$var: int64 vcga;
+$var: int64 vcgb;
+$var: int64 vcgc;
+$var: int64 vcgd;
+$var: int64 vcge;
+$var: int64 vcgf;
+$var: int64 vcgg;
+$var: int64 vcgh;
+$var: int64 vcgi;
+$var: int64 vcgj;
+$var: int64 vcha;
+$var: int64 vchb;
+$var: int64 vchc;
+$var: int64 vchd;
+$var: int64 vche;
+$var: int64 vchf;
+$var: int64 vchg;
+$var: int64 vchh;
+$var: int64 vchi;
+$var: int64 vchj;
+$var: int64 vcia;
+$var: int64 vcib;
+$var: int64 vcic;
+$var: int64 vcid;
+$var: int64 vcie;
+$var: int64 vcif;
+$var: int64 vcig;
+$var: int64 vcih;
+$var: int64 vcii;
+$var: int64 vcij;
+$var: int64 vcja;
+$var: int64 vcjb;
+$var: int64 vcjc;
+$var: int64 vcjd;
+$var: int64 vcje;
+$var: int64 vcjf;
+$var: int64 vcjg;
+$var: int64 vcjh;
+$var: int64 vcji;
+$var: int64 vcjj;
+$var: int64 vdaa;
+$var: int64 vdab;
+$var: int64 vdac;
+$var: int64 vdad;
+$var: int64 vdae;
+$var: int64 vdaf;
+$var: int64 vdag;
+$var: int64 vdah;
+$var: int64 vdai;
+$var: int64 vdaj;
+$var: int64 vdba;
+$var: int64 vdbb;
+$var: int64 vdbc;
+$var: int64 vdbd;
+$var: int64 vdbe;
+$var: int64 vdbf;
+$var: int64 vdbg;
+$var: int64 vdbh;
+$var: int64 vdbi;
+$var: int64 vdbj;
+$var: int64 vdca;
+$var: int64 vdcb;
+$var: int64 vdcc;
+$var: int64 vdcd;
+$var: int64 vdce;
+$var: int64 vdcf;
+$var: int64 vdcg;
+$var: int64 vdch;
+$var: int64 vdci;
+$var: int64 vdcj;
+$var: int64 vdda;
+$var: int64 vddb;
+$var: int64 vddc;
+$var: int64 vddd;
+$var: int64 vdde;
+$var: int64 vddf;
+$var: int64 vddg;
+$var: int64 vddh;
+$var: int64 vddi;
+$var: int64 vddj;
+$var: int64 vdea;
+$var: int64 vdeb;
+$var: int64 vdec;
+$var: int64 vded;
+$var: int64 vdee;
+$var: int64 vdef;
+$var: int64 vdeg;
+$var: int64 vdeh;
+$var: int64 vdei;
+$var: int64 vdej;
+$var: int64 vdfa;
+$var: int64 vdfb;
+$var: int64 vdfc;
+$var: int64 vdfd;
+$var: int64 vdfe;
+$var: int64 vdff;
+$var: int64 vdfg;
+$var: int64 vdfh;
+$var: int64 vdfi;
+$var: int64 vdfj;
+$var: int64 vdga;
+$var: int64 vdgb;
+$var: int64 vdgc;
+$var: int64 vdgd;
+$var: int64 vdge;
+$var: int64 vdgf;
+$var: int64 vdgg;
+$var: int64 vdgh;
+$var: int64 vdgi;
+$var: int64 vdgj;
+$var: int64 vdha;
+$var: int64 vdhb;
+$var: int64 vdhc;
+$var: int64 vdhd;
+$var: int64 vdhe;
+$var: int64 vdhf;
+$var: int64 vdhg;
+$var: int64 vdhh;
+$var: int64 vdhi;
+$var: int64 vdhj;
+$var: int64 vdia;
+$var: int64 vdib;
+$var: int64 vdic;
+$var: int64 vdid;
+$var: int64 vdie;
+$var: int64 vdif;
+$var: int64 vdig;
+$var: int64 vdih;
+$var: int64 vdii;
+$var: int64 vdij;
+$var: int64 vdja;
+$var: int64 vdjb;
+$var: int64 vdjc;
+$var: int64 vdjd;
+$var: int64 vdje;
+$var: int64 vdjf;
+$var: int64 vdjg;
+$var: int64 vdjh;
+$var: int64 vdji;
+$var: int64 vdjj;
+$var: int64 veaa;
+$var: int64 veab;
+$var: int64 veac;
+$var: int64 vead;
+$var: int64 veae;
+$var: int64 veaf;
+$var: int64 veag;
+$var: int64 veah;
+$var: int64 veai;
+$var: int64 veaj;
+$var: int64 veba;
+$var: int64 vebb;
+$var: int64 vebc;
+$var: int64 vebd;
+$var: int64 vebe;
+$var: int64 vebf;
+$var: int64 vebg;
+$var: int64 vebh;
+$var: int64 vebi;
+$var: int64 vebj;
+$var: int64 veca;
+$var: int64 vecb;
+$var: int64 vecc;
+$var: int64 vecd;
+$var: int64 vece;
+$var: int64 vecf;
+$var: int64 vecg;
+$var: int64 vech;
+$var: int64 veci;
+$var: int64 vecj;
+$var: int64 veda;
+$var: int64 vedb;
+$var: int64 vedc;
+$var: int64 vedd;
+$var: int64 vede;
+$var: int64 vedf;
+$var: int64 vedg;
+$var: int64 vedh;
+$var: int64 vedi;
+$var: int64 vedj;
+$var: int64 veea;
+$var: int64 veeb;
+$var: int64 veec;
+$var: int64 veed;
+$var: int64 veee;
+$var: int64 veef;
+$var: int64 veeg;
+$var: int64 veeh;
+$var: int64 veei;
+$var: int64 veej;
+$var: int64 vefa;
+$var: int64 vefb;
+$var: int64 vefc;
+$var: int64 vefd;
+$var: int64 vefe;
+$var: int64 veff;
+$var: int64 vefg;
+$var: int64 vefh;
+$var: int64 vefi;
+$var: int64 vefj;
+$var: int64 vega;
+$var: int64 vegb;
+$var: int64 vegc;
+$var: int64 vegd;
+$var: int64 vege;
+$var: int64 vegf;
+$var: int64 vegg;
+$var: int64 vegh;
+$var: int64 vegi;
+$var: int64 vegj;
+$var: int64 veha;
+$var: int64 vehb;
+$var: int64 vehc;
+$var: int64 vehd;
+$var: int64 vehe;
+$var: int64 vehf;
+$var: int64 vehg;
+$var: int64 vehh;
+$var: int64 vehi;
+$var: int64 vehj;
+$var: int64 veia;
+$var: int64 veib;
+$var: int64 veic;
+$var: int64 veid;
+$var: int64 veie;
+$var: int64 veif;
+$var: int64 veig;
+$var: int64 veih;
+$var: int64 veii;
+$var: int64 veij;
+$var: int64 veja;
+$var: int64 vejb;
+$var: int64 vejc;
+$var: int64 vejd;
+$var: int64 veje;
+$var: int64 vejf;
+$var: int64 vejg;
+$var: int64 vejh;
+$var: int64 veji;
+$var: int64 vejj;
+$var: int64 vfaa;
+$var: int64 vfab;
+$var: int64 vfac;
+$var: int64 vfad;
+$var: int64 vfae;
+$var: int64 vfaf;
+$var: int64 vfag;
+$var: int64 vfah;
+$var: int64 vfai;
+$var: int64 vfaj;
+$var: int64 vfba;
+$var: int64 vfbb;
+$var: int64 vfbc;
+$var: int64 vfbd;
+$var: int64 vfbe;
+$var: int64 vfbf;
+$var: int64 vfbg;
+$var: int64 vfbh;
+$var: int64 vfbi;
+$var: int64 vfbj;
+$var: int64 vfca;
+$var: int64 vfcb;
+$var: int64 vfcc;
+$var: int64 vfcd;
+$var: int64 vfce;
+$var: int64 vfcf;
+$var: int64 vfcg;
+$var: int64 vfch;
+$var: int64 vfci;
+$var: int64 vfcj;
+$var: int64 vfda;
+$var: int64 vfdb;
+$var: int64 vfdc;
+$var: int64 vfdd;
+$var: int64 vfde;
+$var: int64 vfdf;
+$var: int64 vfdg;
+$var: int64 vfdh;
+$var: int64 vfdi;
+$var: int64 vfdj;
+$var: int64 vfea;
+$var: int64 vfeb;
+$var: int64 vfec;
+$var: int64 vfed;
+$var: int64 vfee;
+$var: int64 vfef;
+$var: int64 vfeg;
+$var: int64 vfeh;
+$var: int64 vfei;
+$var: int64 vfej;
+$var: int64 vffa;
+$var: int64 vffb;
+$var: int64 vffc;
+$var: int64 vffd;
+$var: int64 vffe;
+$var: int64 vfff;
+$var: int64 vffg;
+$var: int64 vffh;
+$var: int64 vffi;
+$var: int64 vffj;
+$var: int64 vfga;
+$var: int64 vfgb;
+$var: int64 vfgc;
+$var: int64 vfgd;
+$var: int64 vfge;
+$var: int64 vfgf;
+$var: int64 vfgg;
+$var: int64 vfgh;
+$var: int64 vfgi;
+$var: int64 vfgj;
+$var: int64 vfha;
+$var: int64 vfhb;
+$var: int64 vfhc;
+$var: int64 vfhd;
+$var: int64 vfhe;
+$var: int64 vfhf;
+$var: int64 vfhg;
+$var: int64 vfhh;
+$var: int64 vfhi;
+$var: int64 vfhj;
+$var: int64 vfia;
+$var: int64 vfib;
+$var: int64 vfic;
+$var: int64 vfid;
+$var: int64 vfie;
+$var: int64 vfif;
+$var: int64 vfig;
+$var: int64 vfih;
+$var: int64 vfii;
+$var: int64 vfij;
+$var: int64 vfja;
+$var: int64 vfjb;
+$var: int64 vfjc;
+$var: int64 vfjd;
+$var: int64 vfje;
+$var: int64 vfjf;
+$var: int64 vfjg;
+$var: int64 vfjh;
+$var: int64 vfji;
+$var: int64 vfjj;
+$var: int64 vgaa;
+$var: int64 vgab;
+$var: int64 vgac;
+$var: int64 vgad;
+$var: int64 vgae;
+$var: int64 vgaf;
+$var: int64 vgag;
+$var: int64 vgah;
+$var: int64 vgai;
+$var: int64 vgaj;
+$var: int64 vgba;
+$var: int64 vgbb;
+$var: int64 vgbc;
+$var: int64 vgbd;
+$var: int64 vgbe;
+$var: int64 vgbf;
+$var: int64 vgbg;
+$var: int64 vgbh;
+$var: int64 vgbi;
+$var: int64 vgbj;
+$var: int64 vgca;
+$var: int64 vgcb;
+$var: int64 vgcc;
+$var: int64 vgcd;
+$var: int64 vgce;
+$var: int64 vgcf;
+$var: int64 vgcg;
+$var: int64 vgch;
+$var: int64 vgci;
+$var: int64 vgcj;
+$var: int64 vgda;
+$var: int64 vgdb;
+$var: int64 vgdc;
+$var: int64 vgdd;
+$var: int64 vgde;
+$var: int64 vgdf;
+$var: int64 vgdg;
+$var: int64 vgdh;
+$var: int64 vgdi;
+$var: int64 vgdj;
+$var: int64 vgea;
+$var: int64 vgeb;
+$var: int64 vgec;
+$var: int64 vged;
+$var: int64 vgee;
+$var: int64 vgef;
+$var: int64 vgeg;
+$var: int64 vgeh;
+$var: int64 vgei;
+$var: int64 vgej;
+$var: int64 vgfa;
+$var: int64 vgfb;
+$var: int64 vgfc;
+$var: int64 vgfd;
+$var: int64 vgfe;
+$var: int64 vgff;
+$var: int64 vgfg;
+$var: int64 vgfh;
+$var: int64 vgfi;
+$var: int64 vgfj;
+$var: int64 vgga;
+$var: int64 vggb;
+$var: int64 vggc;
+$var: int64 vggd;
+$var: int64 vgge;
+$var: int64 vggf;
+$var: int64 vggg;
+$var: int64 vggh;
+$var: int64 vggi;
+$var: int64 vggj;
+$var: int64 vgha;
+$var: int64 vghb;
+$var: int64 vghc;
+$var: int64 vghd;
+$var: int64 vghe;
+$var: int64 vghf;
+$var: int64 vghg;
+$var: int64 vghh;
+$var: int64 vghi;
+$var: int64 vghj;
+$var: int64 vgia;
+$var: int64 vgib;
+$var: int64 vgic;
+$var: int64 vgid;
+$var: int64 vgie;
+$var: int64 vgif;
+$var: int64 vgig;
+$var: int64 vgih;
+$var: int64 vgii;
+$var: int64 vgij;
+$var: int64 vgja;
+$var: int64 vgjb;
+$var: int64 vgjc;
+$var: int64 vgjd;
+$var: int64 vgje;
+$var: int64 vgjf;
+$var: int64 vgjg;
+$var: int64 vgjh;
+$var: int64 vgji;
+$var: int64 vgjj;
+$var: int64 vhaa;
+$var: int64 vhab;
+$var: int64 vhac;
+$var: int64 vhad;
+$var: int64 vhae;
+$var: int64 vhaf;
+$var: int64 vhag;
+$var: int64 vhah;
+$var: int64 vhai;
+$var: int64 vhaj;
+$var: int64 vhba;
+$var: int64 vhbb;
+$var: int64 vhbc;
+$var: int64 vhbd;
+$var: int64 vhbe;
+$var: int64 vhbf;
+$var: int64 vhbg;
+$var: int64 vhbh;
+$var: int64 vhbi;
+$var: int64 vhbj;
+$var: int64 vhca;
+$var: int64 vhcb;
+$var: int64 vhcc;
+$var: int64 vhcd;
+$var: int64 vhce;
+$var: int64 vhcf;
+$var: int64 vhcg;
+$var: int64 vhch;
+$var: int64 vhci;
+$var: int64 vhcj;
+$var: int64 vhda;
+$var: int64 vhdb;
+$var: int64 vhdc;
+$var: int64 vhdd;
+$var: int64 vhde;
+$var: int64 vhdf;
+$var: int64 vhdg;
+$var: int64 vhdh;
+$var: int64 vhdi;
+$var: int64 vhdj;
+$var: int64 vhea;
+$var: int64 vheb;
+$var: int64 vhec;
+$var: int64 vhed;
+$var: int64 vhee;
+$var: int64 vhef;
+$var: int64 vheg;
+$var: int64 vheh;
+$var: int64 vhei;
+$var: int64 vhej;
+$var: int64 vhfa;
+$var: int64 vhfb;
+$var: int64 vhfc;
+$var: int64 vhfd;
+$var: int64 vhfe;
+$var: int64 vhff;
+$var: int64 vhfg;
+$var: int64 vhfh;
+$var: int64 vhfi;
+$var: int64 vhfj;
+$var: int64 vhga;
+$var: int64 vhgb;
+$var: int64 vhgc;
+$var: int64 vhgd;
+$var: int64 vhge;
+$var: int64 vhgf;
+$var: int64 vhgg;
+$var: int64 vhgh;
+$var: int64 vhgi;
+$var: int64 vhgj;
+$var: int64 vhha;
+$var: int64 vhhb;
+$var: int64 vhhc;
+$var: int64 vhhd;
+$var: int64 vhhe;
+$var: int64 vhhf;
+$var: int64 vhhg;
+$var: int64 vhhh;
+$var: int64 vhhi;
+$var: int64 vhhj;
+$var: int64 vhia;
+$var: int64 vhib;
+$var: int64 vhic;
+$var: int64 vhid;
+$var: int64 vhie;
+$var: int64 vhif;
+$var: int64 vhig;
+$var: int64 vhih;
+$var: int64 vhii;
+$var: int64 vhij;
+$var: int64 vhja;
+$var: int64 vhjb;
+$var: int64 vhjc;
+$var: int64 vhjd;
+$var: int64 vhje;
+$var: int64 vhjf;
+$var: int64 vhjg;
+$var: int64 vhjh;
+$var: int64 vhji;
+$var: int64 vhjj;
+$var: int64 viaa;
+$var: int64 viab;
+$var: int64 viac;
+$var: int64 viad;
+$var: int64 viae;
+$var: int64 viaf;
+$var: int64 viag;
+$var: int64 viah;
+$var: int64 viai;
+$var: int64 viaj;
+$var: int64 viba;
+$var: int64 vibb;
+$var: int64 vibc;
+$var: int64 vibd;
+$var: int64 vibe;
+$var: int64 vibf;
+$var: int64 vibg;
+$var: int64 vibh;
+$var: int64 vibi;
+$var: int64 vibj;
+$var: int64 vica;
+$var: int64 vicb;
+$var: int64 vicc;
+$var: int64 vicd;
+$var: int64 vice;
+$var: int64 vicf;
+$var: int64 vicg;
+$var: int64 vich;
+$var: int64 vici;
+$var: int64 vicj;
+$var: int64 vida;
+$var: int64 vidb;
+$var: int64 vidc;
+$var: int64 vidd;
+$var: int64 vide;
+$var: int64 vidf;
+$var: int64 vidg;
+$var: int64 vidh;
+$var: int64 vidi;
+$var: int64 vidj;
+$var: int64 viea;
+$var: int64 vieb;
+$var: int64 viec;
+$var: int64 vied;
+$var: int64 viee;
+$var: int64 vief;
+$var: int64 vieg;
+$var: int64 vieh;
+$var: int64 viei;
+$var: int64 viej;
+$var: int64 vifa;
+$var: int64 vifb;
+$var: int64 vifc;
+$var: int64 vifd;
+$var: int64 vife;
+$var: int64 viff;
+$var: int64 vifg;
+$var: int64 vifh;
+$var: int64 vifi;
+$var: int64 vifj;
+$var: int64 viga;
+$var: int64 vigb;
+$var: int64 vigc;
+$var: int64 vigd;
+$var: int64 vige;
+$var: int64 vigf;
+$var: int64 vigg;
+$var: int64 vigh;
+$var: int64 vigi;
+$var: int64 vigj;
+$var: int64 viha;
+$var: int64 vihb;
+$var: int64 vihc;
+$var: int64 vihd;
+$var: int64 vihe;
+$var: int64 vihf;
+$var: int64 vihg;
+$var: int64 vihh;
+$var: int64 vihi;
+$var: int64 vihj;
+$var: int64 viia;
+$var: int64 viib;
+$var: int64 viic;
+$var: int64 viid;
+$var: int64 viie;
+$var: int64 viif;
+$var: int64 viig;
+$var: int64 viih;
+$var: int64 viii;
+$var: int64 viij;
+$var: int64 vija;
+$var: int64 vijb;
+$var: int64 vijc;
+$var: int64 vijd;
+$var: int64 vije;
+$var: int64 vijf;
+$var: int64 vijg;
+$var: int64 vijh;
+$var: int64 viji;
+$var: int64 vijj;
+$var: int64 vjaa;
+$var: int64 vjab;
+$var: int64 vjac;
+$var: int64 vjad;
+$var: int64 vjae;
+$var: int64 vjaf;
+$var: int64 vjag;
+$var: int64 vjah;
+$var: int64 vjai;
+$var: int64 vjaj;
+$var: int64 vjba;
+$var: int64 vjbb;
+$var: int64 vjbc;
+$var: int64 vjbd;
+$var: int64 vjbe;
+$var: int64 vjbf;
+$var: int64 vjbg;
+$var: int64 vjbh;
+$var: int64 vjbi;
+$var: int64 vjbj;
+$var: int64 vjca;
+$var: int64 vjcb;
+$var: int64 vjcc;
+$var: int64 vjcd;
+$var: int64 vjce;
+$var: int64 vjcf;
+$var: int64 vjcg;
+$var: int64 vjch;
+$var: int64 vjci;
+$var: int64 vjcj;
+$var: int64 vjda;
+$var: int64 vjdb;
+$var: int64 vjdc;
+$var: int64 vjdd;
+$var: int64 vjde;
+$var: int64 vjdf;
+$var: int64 vjdg;
+$var: int64 vjdh;
+$var: int64 vjdi;
+$var: int64 vjdj;
+$var: int64 vjea;
+$var: int64 vjeb;
+$var: int64 vjec;
+$var: int64 vjed;
+$var: int64 vjee;
+$var: int64 vjef;
+$var: int64 vjeg;
+$var: int64 vjeh;
+$var: int64 vjei;
+$var: int64 vjej;
+$var: int64 vjfa;
+$var: int64 vjfb;
+$var: int64 vjfc;
+$var: int64 vjfd;
+$var: int64 vjfe;
+$var: int64 vjff;
+$var: int64 vjfg;
+$var: int64 vjfh;
+$var: int64 vjfi;
+$var: int64 vjfj;
+$var: int64 vjga;
+$var: int64 vjgb;
+$var: int64 vjgc;
+$var: int64 vjgd;
+$var: int64 vjge;
+$var: int64 vjgf;
+$var: int64 vjgg;
+$var: int64 vjgh;
+$var: int64 vjgi;
+$var: int64 vjgj;
+$var: int64 vjha;
+$var: int64 vjhb;
+$var: int64 vjhc;
+$var: int64 vjhd;
+$var: int64 vjhe;
+$var: int64 vjhf;
+$var: int64 vjhg;
+$var: int64 vjhh;
+$var: int64 vjhi;
+$var: int64 vjhj;
+$var: int64 vjia;
+$var: int64 vjib;
+$var: int64 vjic;
+$var: int64 vjid;
+$var: int64 vjie;
+$var: int64 vjif;
+$var: int64 vjig;
+$var: int64 vjih;
+$var: int64 vjii;
+$var: int64 vjij;
+$var: int64 vjja;
+$var: int64 vjjb;
+$var: int64 vjjc;
+$var: int64 vjjd;
+$var: int64 vjje;
+$var: int64 vjjf;
+$var: int64 vjjg;
+$var: int64 vjjh;
+$var: int64 vjji;
+$var: int64 vjjj;
+$var: int64 vbaaa;
+$var: int64 vbaab;
+$var: int64 vbaac;
+$var: int64 vbaad;
+$var: int64 vbaae;
+$var: int64 vbaaf;
+$var: int64 vbaag;
+$var: int64 vbaah;
+$var: int64 vbaai;
+$var: int64 vbaaj;
+$var: int64 vbaba;
+$var: int64 vbabb;
+$var: int64 vbabc;
+$var: int64 vbabd;
+$var: int64 vbabe;
+$var: int64 vbabf;
+$var: int64 vbabg;
+$var: int64 vbabh;
+$var: int64 vbabi;
+$var: int64 vbabj;
+$var: int64 vbaca;
+$var: int64 vbacb;
+$var: int64 vbacc;
+$var: int64 vbacd;
+$var: int64 vbace;
+$var: int64 vbacf;
+$var: int64 vbacg;
+$var: int64 vbach;
+$var: int64 vbaci;
+$var: int64 vbacj;
+}
+=== borrow_beyond_first_word | E0382 |
+$fn: go(&int64 r) -> int64 {
+$var: int64 va <- 0;
+$var: int64 vb <- 0;
+$var: int64 vc <- 0;
+$var: int64 vd <- 0;
+$var: int64 ve <- 0;
+$var: int64 vf <- 0;
+$var: int64 vg <- 0;
+$var: int64 vh <- 0;
+$var: int64 vi <- 0;
+$var: int64 vj <- 0;
+$var: int64 vba <- 0;
+$var: int64 vbb <- 0;
+$var: int64 vbc <- 0;
+$var: int64 vbd <- 0;
+$var: int64 vbe <- 0;
+$var: int64 vbf <- 0;
+$var: int64 vbg <- 0;
+$var: int64 vbh <- 0;
+$var: int64 vbi <- 0;
+$var: int64 vbj <- 0;
+$var: int64 vca <- 0;
+$var: int64 vcb <- 0;
+$var: int64 vcc <- 0;
+$var: int64 vcd <- 0;
+$var: int64 vce <- 0;
+$var: int64 vcf <- 0;
+$var: int64 vcg <- 0;
+$var: int64 vch <- 0;
+$var: int64 vci <- 0;
+$var: int64 vcj <- 0;
+$var: int64 vda <- 0;
+$var: int64 vdb <- 0;
+$var: int64 vdc <- 0;
+$var: int64 vdd <- 0;
+$var: int64 vde <- 0;
+$var: int64 vdf <- 0;
+$var: int64 vdg <- 0;
+$var: int64 vdh <- 0;
+$var: int64 vdi <- 0;
+$var: int64 vdj <- 0;
+$var: int64 vea <- 0;
+$var: int64 veb <- 0;
+$var: int64 vec <- 0;
+$var: int64 ved <- 0;
+$var: int64 vee <- 0;
+$var: int64 vef <- 0;
+$var: int64 veg <- 0;
+$var: int64 veh <- 0;
+$var: int64 vei <- 0;
+$var: int64 vej <- 0;
+$var: int64 vfa <- 0;
+$var: int64 vfb <- 0;
+$var: int64 vfc <- 0;
+$var: int64 vfd <- 0;
+$var: int64 vfe <- 0;
+$var: int64 vff <- 0;
+$var: int64 vfg <- 0;
+$var: int64 vfh <- 0;
+$var: int64 vfi <- 0;
+$var: int64 vfj <- 0;
+$var: int64 vga <- 0;
+$var: int64 vgb <- 0;
+$var: int64 vgc <- 0;
+$var: int64 vgd <- 0;
+$var: int64 vge <- 0;
+$var: int64 vgf <- 0;
+$var: int64 vgg <- 0;
+$var: int64 vgh <- 0;
+$var: int64 vgi <- 0;
+$var: int64 vgj <- 0;
+$var: int64 vha <- 0;
+$var: int64 vhb <- 0;
+$var: int64 vhc <- 0;
+$var: int64 vhd <- 0;
+$var: int64 vhe <- 0;
+$var: int64 vhf <- 0;
+$var: int64 vhg <- 0;
+$var: int64 vhh <- 0;
+$var: int64 vhi <- 0;
+$var: int64 vhj <- 0;
+$var: int64 via <- 0;
+$var: int64 vib <- 0;
+$var: int64 vic <- 0;
+$var: int64 vid <- 0;
+$var: int64 vie <- 0;
+$var: int64 vif <- 0;
+$var: int64 vig <- 0;
+$var: int64 vih <- 0;
+$var: int64 vii <- 0;
+$var: int64 vij <- 0;
+$var: int64 vja <- 0;
+$var: int64 vjb <- 0;
+$var: int64 vjc <- 0;
+$var: int64 vjd <- 0;
+$var: int64 vje <- 0;
+$var: int64 vjf <- 0;
+$var: int64 vjg <- 0;
+$var: int64 vjh <- 0;
+$var: int64 vji <- 0;
+$var: int64 vjj <- 0;
+$var: int64 vbaa <- 0;
+$var: int64 vbab <- 0;
+$var: int64 vbac <- 0;
+$var: int64 vbad <- 0;
+$var: int64 vbae <- 0;
+$var: int64 vbaf <- 0;
+$var: int64 vbag <- 0;
+$var: int64 vbah <- 0;
+$var: int64 vbai <- 0;
+$var: int64 vbaj <- 0;
+$var: int64 vbba <- 0;
+$var: int64 vbbb <- 0;
+$var: int64 vbbc <- 0;
+$var: int64 vbbd <- 0;
+$var: int64 vbbe <- 0;
+$var: int64 vbbf <- 0;
+$var: int64 vbbg <- 0;
+$var: int64 vbbh <- 0;
+$var: int64 vbbi <- 0;
+$var: int64 vbbj <- 0;
+$var: int64 vbca <- 0;
+$var: int64 vbcb <- 0;
+$var: int64 vbcc <- 0;
+$var: int64 vbcd <- 0;
+$var: int64 vbce <- 0;
+$var: int64 vbcf <- 0;
+$var: int64 vbcg <- 0;
+$var: int64 vbch <- 0;
+$var: int64 vbci <- 0;
+$var: int64 vbcj <- 0;
+$var: int64 vbda <- 0;
+$var: int64 vbdb <- 0;
+$var: int64 vbdc <- 0;
+$var: int64 vbdd <- 0;
+$var: int64 vbde <- 0;
+$var: int64 vbdf <- 0;
+$var: int64 vbdg <- 0;
+$var: int64 vbdh <- 0;
+$var: int64 vbdi <- 0;
+$var: int64 vbdj <- 0;
+$var: int64 vbea <- 0;
+$var: int64 vbeb <- 0;
+$var: int64 vbec <- 0;
+$var: int64 vbed <- 0;
+$var: int64 vbee <- 0;
+$var: int64 vbef <- 0;
+$var: int64 vbeg <- 0;
+$var: int64 vbeh <- 0;
+$var: int64 vbei <- 0;
+$var: int64 vbej <- 0;
+$var: int64 vbfa <- 0;
+$var: int64 vbfb <- 0;
+$var: int64 vbfc <- 0;
+$var: int64 vbfd <- 0;
+$var: int64 vbfe <- 0;
+$var: int64 vbff <- 0;
+$var: int64 vbfg <- 0;
+$var: int64 vbfh <- 0;
+$var: int64 vbfi <- 0;
+$var: int64 vbfj <- 0;
+$var: int64 vbga <- 0;
+$var: int64 vbgb <- 0;
+$var: int64 vbgc <- 0;
+$var: int64 vbgd <- 0;
+$var: int64 vbge <- 0;
+$var: int64 vbgf <- 0;
+$var: int64 vbgg <- 0;
+$var: int64 vbgh <- 0;
+$var: int64 vbgi <- 0;
+$var: int64 vbgj <- 0;
+$var: int64 vbha <- 0;
+$var: int64 vbhb <- 0;
+$var: int64 vbhc <- 0;
+$var: int64 vbhd <- 0;
+$var: int64 vbhe <- 0;
+$var: int64 vbhf <- 0;
+$var: int64 vbhg <- 0;
+$var: int64 vbhh <- 0;
+$var: int64 vbhi <- 0;
+$var: int64 vbhj <- 0;
+$var: int64 vbia <- 0;
+$var: int64 vbib <- 0;
+$var: int64 vbic <- 0;
+$var: int64 vbid <- 0;
+$var: int64 vbie <- 0;
+$var: int64 vbif <- 0;
+$var: int64 vbig <- 0;
+$var: int64 vbih <- 0;
+$var: int64 vbii <- 0;
+$var: int64 vbij <- 0;
+$var: int64 vbja <- 0;
+$var: int64 vbjb <- 0;
+$var: int64 vbjc <- 0;
+$var: int64 vbjd <- 0;
+$var: int64 vbje <- 0;
+$var: int64 vbjf <- 0;
+$var: int64 vbjg <- 0;
+$var: int64 vbjh <- 0;
+$var: int64 vbji <- 0;
+$var: int64 vbjj <- 0;
+$var: int64 y <- $move vbjj;
+$ret vbjj + y;
+}
+=== borrow_loan_beyond_first_word | E2002 |
+$fn: go() -> int64 {
+$var: int64 va <- 0;
+$var: int64 vb <- 0;
+$var: int64 vc <- 0;
+$var: int64 vd <- 0;
+$var: int64 ve <- 0;
+$var: int64 vf <- 0;
+$var: int64 vg <- 0;
+$var: int64 vh <- 0;
+$var: int64 vi <- 0;
+$var: int64 vj <- 0;
+$var: int64 vba <- 0;
+$var: int64 vbb <- 0;
+$var: int64 vbc <- 0;
+$var: int64 vbd <- 0;
+$var: int64 vbe <- 0;
+$var: int64 vbf <- 0;
+$var: int64 vbg <- 0;
+$var: int64 vbh <- 0;
+$var: int64 vbi <- 0;
+$var: int64 vbj <- 0;
+$var: int64 vca <- 0;
+$var: int64 vcb <- 0;
+$var: int64 vcc <- 0;
+$var: int64 vcd <- 0;
+$var: int64 vce <- 0;
+$var: int64 vcf <- 0;
+$var: int64 vcg <- 0;
+$var: int64 vch <- 0;
+$var: int64 vci <- 0;
+$var: int64 vcj <- 0;
+$var: int64 vda <- 0;
+$var: int64 vdb <- 0;
+$var: int64 vdc <- 0;
+$var: int64 vdd <- 0;
+$var: int64 vde <- 0;
+$var: int64 vdf <- 0;
+$var: int64 vdg <- 0;
+$var: int64 vdh <- 0;
+$var: int64 vdi <- 0;
+$var: int64 vdj <- 0;
+$var: int64 vea <- 0;
+$var: int64 veb <- 0;
+$var: int64 vec <- 0;
+$var: int64 ved <- 0;
+$var: int64 vee <- 0;
+$var: int64 vef <- 0;
+$var: int64 veg <- 0;
+$var: int64 veh <- 0;
+$var: int64 vei <- 0;
+$var: int64 vej <- 0;
+$var: int64 vfa <- 0;
+$var: int64 vfb <- 0;
+$var: int64 vfc <- 0;
+$var: int64 vfd <- 0;
+$var: int64 vfe <- 0;
+$var: int64 vff <- 0;
+$var: int64 vfg <- 0;
+$var: int64 vfh <- 0;
+$var: int64 vfi <- 0;
+$var: int64 vfj <- 0;
+$var: int64 vga <- 0;
+$var: int64 vgb <- 0;
+$var: int64 vgc <- 0;
+$var: int64 vgd <- 0;
+$var: int64 vge <- 0;
+$var: int64 vgf <- 0;
+$var: int64 vgg <- 0;
+$var: int64 vgh <- 0;
+$var: int64 vgi <- 0;
+$var: int64 vgj <- 0;
+$var: int64 vha <- 0;
+$var: int64 vhb <- 0;
+$var: int64 vhc <- 0;
+$var: int64 vhd <- 0;
+$var: int64 vhe <- 0;
+$var: int64 vhf <- 0;
+$var: int64 vhg <- 0;
+$var: int64 vhh <- 0;
+$var: int64 vhi <- 0;
+$var: int64 vhj <- 0;
+$var: int64 via <- 0;
+$var: int64 vib <- 0;
+$var: int64 vic <- 0;
+$var: int64 vid <- 0;
+$var: int64 vie <- 0;
+$var: int64 vif <- 0;
+$var: int64 vig <- 0;
+$var: int64 vih <- 0;
+$var: int64 vii <- 0;
+$var: int64 vij <- 0;
+$var: int64 vja <- 0;
+$var: int64 vjb <- 0;
+$var: int64 vjc <- 0;
+$var: int64 vjd <- 0;
+$var: int64 vje <- 0;
+$var: int64 vjf <- 0;
+$var: int64 vjg <- 0;
+$var: int64 vjh <- 0;
+$var: int64 vji <- 0;
+$var: int64 vjj <- 0;
+$var: int64 vbaa <- 0;
+$var: int64 vbab <- 0;
+$var: int64 vbac <- 0;
+$var: int64 vbad <- 0;
+$var: int64 vbae <- 0;
+$var: int64 vbaf <- 0;
+$var: int64 vbag <- 0;
+$var: int64 vbah <- 0;
+$var: int64 vbai <- 0;
+$var: int64 vbaj <- 0;
+$var: int64 vbba <- 0;
+$var: int64 vbbb <- 0;
+$var: int64 vbbc <- 0;
+$var: int64 vbbd <- 0;
+$var: int64 vbbe <- 0;
+$var: int64 vbbf <- 0;
+$var: int64 vbbg <- 0;
+$var: int64 vbbh <- 0;
+$var: int64 vbbi <- 0;
+$var: int64 vbbj <- 0;
+$var: int64 vbca <- 0;
+$var: int64 vbcb <- 0;
+$var: int64 vbcc <- 0;
+$var: int64 vbcd <- 0;
+$var: int64 vbce <- 0;
+$var: int64 vbcf <- 0;
+$var: int64 vbcg <- 0;
+$var: int64 vbch <- 0;
+$var: int64 vbci <- 0;
+$var: int64 vbcj <- 0;
+$var: int64 vbda <- 0;
+$var: int64 vbdb <- 0;
+$var: int64 vbdc <- 0;
+$var: int64 vbdd <- 0;
+$var: int64 vbde <- 0;
+$var: int64 vbdf <- 0;
+$var: int64 vbdg <- 0;
+$var: int64 vbdh <- 0;
+$var: int64 vbdi <- 0;
+$var: int64 vbdj <- 0;
+$var: int64 vbea <- 0;
+$var: int64 vbeb <- 0;
+$var: int64 vbec <- 0;
+$var: int64 vbed <- 0;
+$var: int64 vbee <- 0;
+$var: int64 vbef <- 0;
+$var: int64 vbeg <- 0;
+$var: int64 vbeh <- 0;
+$var: int64 vbei <- 0;
+$var: int64 vbej <- 0;
+$var: int64 vbfa <- 0;
+$var: int64 vbfb <- 0;
+$var: int64 vbfc <- 0;
+$var: int64 vbfd <- 0;
+$var: int64 vbfe <- 0;
+$var: int64 vbff <- 0;
+$var: int64 vbfg <- 0;
+$var: int64 vbfh <- 0;
+$var: int64 vbfi <- 0;
+$var: int64 vbfj <- 0;
+$var: int64 vbga <- 0;
+$var: int64 vbgb <- 0;
+$var: int64 vbgc <- 0;
+$var: int64 vbgd <- 0;
+$var: int64 vbge <- 0;
+$var: int64 vbgf <- 0;
+$var: int64 vbgg <- 0;
+$var: int64 vbgh <- 0;
+$var: int64 vbgi <- 0;
+$var: int64 vbgj <- 0;
+$var: int64 vbha <- 0;
+$var: int64 vbhb <- 0;
+$var: int64 vbhc <- 0;
+$var: int64 vbhd <- 0;
+$var: int64 vbhe <- 0;
+$var: int64 vbhf <- 0;
+$var: int64 vbhg <- 0;
+$var: int64 vbhh <- 0;
+$var: int64 vbhi <- 0;
+$var: int64 vbhj <- 0;
+$var: int64 vbia <- 0;
+$var: int64 vbib <- 0;
+$var: int64 vbic <- 0;
+$var: int64 vbid <- 0;
+$var: int64 vbie <- 0;
+$var: int64 vbif <- 0;
+$var: int64 vbig <- 0;
+$var: int64 vbih <- 0;
+$var: int64 vbii <- 0;
+$var: int64 vbij <- 0;
+$var: int64 vbja <- 0;
+$var: int64 vbjb <- 0;
+$var: int64 vbjc <- 0;
+$var: int64 vbjd <- 0;
+$var: int64 vbje <- 0;
+$var: int64 vbjf <- 0;
+$var: int64 vbjg <- 0;
+$var: int64 vbjh <- 0;
+$var: int64 vbji <- 0;
+$var: int64 vbjj <- 0;
+$var: &int64 r <- &vbjj;
+vbjj <- 1;
+$ret *r;
+}
+=== borrow_function_in_table | borrow_function_value |
+$fn: take(&int64 r) -> void { }
+$var: Arr[$fn(*int64) -> void:1] table <- [take];
+=== borrow_index_reference | borrow_pointer |
+$fn: go(&int64 r) -> int64 { $ret r[4]; }
+=== borrow_loan_survives_break | E2002 |
+$fn: go() -> int64 { $var: int64 x <- 0; $var: int64 z <- 0; $var: &int64 r <- &z; $loop { r <- &x; $break; } x <- 1; $ret *r; }
+=== arm_extended_format | unsupported_type | --target=arm64
+$var: float80 x;
+=== riscv_extended_format | unsupported_type | --target=riscv64
+$var: float80 x;
+=== naked_without_instructions | unsupported_target | --profile=kernel
+@naked
+$fn: go() -> void { $asm: ($target <- "arm64") { ret } }
+=== arm_naked_without_instructions | unsupported_target | --profile=kernel --target=arm64
+@naked
+$fn: go() -> void { $asm: ($target <- "x86_64") { ret } }
+=== riscv_naked_without_instructions | unsupported_target | --profile=firmware --target=riscv64
+@naked
+$fn: go() -> void { $asm: ($target <- "x86_64") { ret } }
+=== arm_error_code | bad_interrupt | --profile=kernel --target=arm64
+@interrupt
+$fn: fault(ptr frame, uint64 code) -> void { }
+=== arm_clobber_preserved | bad_assembly | --profile=kernel --target=arm64
+$fn: go() -> void { $unsafe { $asm: ($target <- "arm64", $clobber <- ("x19")) { nop } } }
+=== arm_time_word | unsupported_target | --target=arm64
+$fn: go() -> int64 { $ret $sys_time(0); }
+=== riscv_time_word | unsupported_target | --target=riscv64
+$fn: go() -> int64 { $ret $sys_time(0); }
+=== arm_user_library | unsupported_target | --target=arm64
+$import: user;
+$fn: go() -> void { print("x"); }
+=== riscv_port_library | unsupported_target | --profile=kernel --target=riscv64
+$import: core;
+$fn: go() -> void { port_write_byte(1, 2); }
+=== arm_scheduler_library | unsupported_target | --profile=kernel --target=arm64
+$import: core;
+$import: kernel;
+$fn: go() -> void { scheduler_yield(); }

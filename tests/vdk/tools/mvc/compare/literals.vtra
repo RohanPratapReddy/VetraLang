@@ -1,0 +1,64 @@
+$lang: 6;
+# flags: --float=scalar
+# floating literals: the bit patterns mvc computes must be the ones clang computes
+$extern: "C" $fn: c_wide(int64 k) -> float80;
+$extern: "C" $fn: c_double(int64 k) -> float64;
+$extern: "C" $fn: c_single(int64 k) -> float32;
+$var: int64 failures <- 0;
+$fn: say(ptr s, int64 n) -> void { $sys_write(1, s, n); }
+$fn: bits(ptr p, int64 n) -> uint64 { $if (n == 4) { $ret load_u32(p) as uint64; } $if (n == 2) { $ret load_u16(p) as uint64; } $ret load_u64(p); }
+$fn: report(int64 group, int64 k) -> void {
+    $var: Arr[uint8:5] t;
+    t[0] <- (65 + group) as uint8;
+    t[1] <- (48 + k // 10) as uint8;
+    t[2] <- (48 + k % 10) as uint8;
+    t[3] <- 10;
+    say(&t[0], 4);
+    failures += 1;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    { $var: float64 a <- 0.1; $var: float64 b; $unsafe { b <- c_double(0); } $if (bits(&a, 8) != bits(&b, 8)) { report(0, 0); } }
+    { $var: float64 a <- 1.0; $var: float64 b; $unsafe { b <- c_double(1); } $if (bits(&a, 8) != bits(&b, 8)) { report(0, 1); } }
+    { $var: float64 a <- 3.141592653589793; $var: float64 b; $unsafe { b <- c_double(2); } $if (bits(&a, 8) != bits(&b, 8)) { report(0, 2); } }
+    { $var: float64 a <- 1e300; $var: float64 b; $unsafe { b <- c_double(3); } $if (bits(&a, 8) != bits(&b, 8)) { report(0, 3); } }
+    { $var: float64 a <- 1.7976931348623157e308; $var: float64 b; $unsafe { b <- c_double(4); } $if (bits(&a, 8) != bits(&b, 8)) { report(0, 4); } }
+    { $var: float64 a <- 4.9e-324; $var: float64 b; $unsafe { b <- c_double(5); } $if (bits(&a, 8) != bits(&b, 8)) { report(0, 5); } }
+    { $var: float64 a <- 5e-324; $var: float64 b; $unsafe { b <- c_double(6); } $if (bits(&a, 8) != bits(&b, 8)) { report(0, 6); } }
+    { $var: float64 a <- 2.2250738585072014e-308; $var: float64 b; $unsafe { b <- c_double(7); } $if (bits(&a, 8) != bits(&b, 8)) { report(0, 7); } }
+    { $var: float64 a <- 2.2250738585072011e-308; $var: float64 b; $unsafe { b <- c_double(8); } $if (bits(&a, 8) != bits(&b, 8)) { report(0, 8); } }
+    { $var: float64 a <- 1e23; $var: float64 b; $unsafe { b <- c_double(9); } $if (bits(&a, 8) != bits(&b, 8)) { report(0, 9); } }
+    { $var: float64 a <- 9007199254740993.0; $var: float64 b; $unsafe { b <- c_double(10); } $if (bits(&a, 8) != bits(&b, 8)) { report(0, 10); } }
+    { $var: float64 a <- 9007199254740995.0; $var: float64 b; $unsafe { b <- c_double(11); } $if (bits(&a, 8) != bits(&b, 8)) { report(0, 11); } }
+    { $var: float64 a <- 0.3; $var: float64 b; $unsafe { b <- c_double(12); } $if (bits(&a, 8) != bits(&b, 8)) { report(0, 12); } }
+    { $var: float64 a <- 123456789.123456789; $var: float64 b; $unsafe { b <- c_double(13); } $if (bits(&a, 8) != bits(&b, 8)) { report(0, 13); } }
+    { $var: float64 a <- 2.5; $var: float64 b; $unsafe { b <- c_double(14); } $if (bits(&a, 8) != bits(&b, 8)) { report(0, 14); } }
+    { $var: float64 a <- 1e-400; $var: float64 b; $unsafe { b <- c_double(15); } $if (bits(&a, 8) != bits(&b, 8)) { report(0, 15); } }
+    { $var: float64 a <- 6.02214076e23; $var: float64 b; $unsafe { b <- c_double(16); } $if (bits(&a, 8) != bits(&b, 8)) { report(0, 16); } }
+    { $var: float64 a <- 100.0; $var: float64 b; $unsafe { b <- c_double(17); } $if (bits(&a, 8) != bits(&b, 8)) { report(0, 17); } }
+    { $var: float64 a <- 7.2057594037927933e16; $var: float64 b; $unsafe { b <- c_double(18); } $if (bits(&a, 8) != bits(&b, 8)) { report(0, 18); } }
+    { $var: float32 a <- 0.1; $var: float32 b; $unsafe { b <- c_single(0); } $if (bits(&a, 4) != bits(&b, 4)) { report(1, 0); } }
+    { $var: float32 a <- 1.0; $var: float32 b; $unsafe { b <- c_single(1); } $if (bits(&a, 4) != bits(&b, 4)) { report(1, 1); } }
+    { $var: float32 a <- 3.4028235e38; $var: float32 b; $unsafe { b <- c_single(2); } $if (bits(&a, 4) != bits(&b, 4)) { report(1, 2); } }
+    { $var: float32 a <- 1e-45; $var: float32 b; $unsafe { b <- c_single(3); } $if (bits(&a, 4) != bits(&b, 4)) { report(1, 3); } }
+    { $var: float32 a <- 1.17549435e-38; $var: float32 b; $unsafe { b <- c_single(4); } $if (bits(&a, 4) != bits(&b, 4)) { report(1, 4); } }
+    { $var: float32 a <- 16777217.0; $var: float32 b; $unsafe { b <- c_single(5); } $if (bits(&a, 4) != bits(&b, 4)) { report(1, 5); } }
+    { $var: float32 a <- 16777219.0; $var: float32 b; $unsafe { b <- c_single(6); } $if (bits(&a, 4) != bits(&b, 4)) { report(1, 6); } }
+    { $var: float32 a <- 0.3; $var: float32 b; $unsafe { b <- c_single(7); } $if (bits(&a, 4) != bits(&b, 4)) { report(1, 7); } }
+    { $var: float32 a <- 2.5; $var: float32 b; $unsafe { b <- c_single(8); } $if (bits(&a, 4) != bits(&b, 4)) { report(1, 8); } }
+    { $var: float32 a <- 1e-50; $var: float32 b; $unsafe { b <- c_single(9); } $if (bits(&a, 4) != bits(&b, 4)) { report(1, 9); } }
+    { $var: float32 a <- 33554432.5; $var: float32 b; $unsafe { b <- c_single(10); } $if (bits(&a, 4) != bits(&b, 4)) { report(1, 10); } }
+    { $var: float80 a <- 0.1; $var: float80 b; $unsafe { b <- c_wide(0); } $if (bits(&a, 8) != bits(&b, 8) || bits((&a as ptr) + 8, 2) != bits((&b as ptr) + 8, 2)) { report(2, 0); } }
+    { $var: float80 a <- 1.0; $var: float80 b; $unsafe { b <- c_wide(1); } $if (bits(&a, 8) != bits(&b, 8) || bits((&a as ptr) + 8, 2) != bits((&b as ptr) + 8, 2)) { report(2, 1); } }
+    { $var: float80 a <- 3.14159265358979323846; $var: float80 b; $unsafe { b <- c_wide(2); } $if (bits(&a, 8) != bits(&b, 8) || bits((&a as ptr) + 8, 2) != bits((&b as ptr) + 8, 2)) { report(2, 2); } }
+    { $var: float80 a <- 1e4000; $var: float80 b; $unsafe { b <- c_wide(3); } $if (bits(&a, 8) != bits(&b, 8) || bits((&a as ptr) + 8, 2) != bits((&b as ptr) + 8, 2)) { report(2, 3); } }
+    { $var: float80 a <- 1e-4940; $var: float80 b; $unsafe { b <- c_wide(4); } $if (bits(&a, 8) != bits(&b, 8) || bits((&a as ptr) + 8, 2) != bits((&b as ptr) + 8, 2)) { report(2, 4); } }
+    { $var: float80 a <- 3.6451995318824746e-4951; $var: float80 b; $unsafe { b <- c_wide(5); } $if (bits(&a, 8) != bits(&b, 8) || bits((&a as ptr) + 8, 2) != bits((&b as ptr) + 8, 2)) { report(2, 5); } }
+    { $var: float80 a <- 18446744073709551616.0; $var: float80 b; $unsafe { b <- c_wide(6); } $if (bits(&a, 8) != bits(&b, 8) || bits((&a as ptr) + 8, 2) != bits((&b as ptr) + 8, 2)) { report(2, 6); } }
+    { $var: float80 a <- 18446744073709551617.0; $var: float80 b; $unsafe { b <- c_wide(7); } $if (bits(&a, 8) != bits(&b, 8) || bits((&a as ptr) + 8, 2) != bits((&b as ptr) + 8, 2)) { report(2, 7); } }
+    { $var: float80 a <- 1.18973149535723176502e4932; $var: float80 b; $unsafe { b <- c_wide(8); } $if (bits(&a, 8) != bits(&b, 8) || bits((&a as ptr) + 8, 2) != bits((&b as ptr) + 8, 2)) { report(2, 8); } }
+    { $var: float80 a <- 3.3621031431120935063e-4932; $var: float80 b; $unsafe { b <- c_wide(9); } $if (bits(&a, 8) != bits(&b, 8) || bits((&a as ptr) + 8, 2) != bits((&b as ptr) + 8, 2)) { report(2, 9); } }
+    { $var: float80 a <- 1e-30; $var: float80 b; $unsafe { b <- c_wide(10); } $if (bits(&a, 8) != bits(&b, 8) || bits((&a as ptr) + 8, 2) != bits((&b as ptr) + 8, 2)) { report(2, 10); } }
+    { $var: float80 a <- 2.5; $var: float80 b; $unsafe { b <- c_wide(11); } $if (bits(&a, 8) != bits(&b, 8) || bits((&a as ptr) + 8, 2) != bits((&b as ptr) + 8, 2)) { report(2, 11); } }
+    $if (failures == 0) { say("literals agree\n", 15); }
+    $ret failures;
+}

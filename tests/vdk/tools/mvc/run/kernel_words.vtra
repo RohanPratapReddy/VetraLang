@@ -1,0 +1,66 @@
+$lang: 6;
+# flags: --profile=kernel --link
+# status: 0
+# atomics, volatile access, barriers, inline assembly and a naked entry, run as an ordinary process through a start of its own
+$var: uint64 counter;
+$var: uint32 word <- 5;
+$var: uint8 small <- 250;
+$var: int16 mid <- -2;
+$var: Arr[uint32:4] device;
+@naked
+$fn: _start() -> void {
+    $asm: ($target <- "x86_64") {
+        call main
+        mov edi, eax
+        mov eax, 231
+        syscall
+    }
+}
+$fn: system_write(ptr s, int64 n) -> int64 {
+    $var: int64 r <- 0;
+    $unsafe {
+        $asm: ($target <- "x86_64", $in <- (s, n), $out <- r, $clobber <- ("rcx", "r11", "rbx", "r15")) {
+            mov rbx, rdi
+            mov r15, rsi
+            mov rsi, rbx
+            mov rdx, r15
+            mov edi, 1
+            mov eax, 1
+            syscall
+        }
+    }
+    $ret r;
+}
+$fn: atomics() -> int64 {
+    atomic_store(&counter, 10, MemoryOrder::Release);
+    $if (atomic_fetch_add(&counter, 5, MemoryOrder::SeqCst) != 10) { $ret 1; }
+    $if (atomic_load(&counter, MemoryOrder::Acquire) != 15) { $ret 2; }
+    $if (atomic_compare_exchange(&counter, 14, 99, MemoryOrder::SeqCst) != 15) { $ret 3; }
+    $if (atomic_load(&counter, MemoryOrder::Relaxed) != 15) { $ret 4; }
+    $if (atomic_compare_exchange(&counter, 15, 99, MemoryOrder::AcqRel) != 15) { $ret 5; }
+    $if (atomic_load(&counter, MemoryOrder::SeqCst) != 99) { $ret 6; }
+    atomic_store(&word, 7, MemoryOrder::SeqCst);
+    $if (atomic_load(&word, MemoryOrder::SeqCst) != 7) { $ret 7; }
+    $if (atomic_fetch_add(&small, 10, MemoryOrder::Relaxed) != 250 || small != 4) { $ret 8; }
+    $if (atomic_fetch_add(&mid, 3, MemoryOrder::Relaxed) != -2 || mid != 1) { $ret 9; }
+    $if (atomic_compare_exchange(&mid, 1, -7, MemoryOrder::SeqCst) != 1 || mid != -7) { $ret 10; }
+    $fence(MemoryOrder::SeqCst);
+    $fence(MemoryOrder::Acquire);
+    $compiler_fence(MemoryOrder::SeqCst);
+    $ret 0;
+}
+$fn: volatiles() -> int64 {
+    $var: *uint32 r <- &device[1] as *uint32;
+    write_volatile(r, 0x1234);
+    write_volatile(r, read_volatile(r) | 0x8000);
+    $if (device[1] != 0x9234) { $ret 20; }
+    $ret 0;
+}
+$fn: main() -> int32 {
+    $var: int64 a <- atomics();
+    $if (a != 0) { $ret a as int32; }
+    a <- volatiles();
+    $if (a != 0) { $ret a as int32; }
+    $if (system_write("kernel words\n", 13) != 13) { $ret 30; }
+    $ret 0;
+}

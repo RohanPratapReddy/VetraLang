@@ -1,0 +1,152 @@
+$lang: 6;
+# status: 0
+# programs the borrow check accepts: references end after their last use, branches and loops, reborrows, moves followed by new values,
+# references through fields and elements, results that borrow from the one reference parameter
+$struct: Pair { int64 left; int64 right; }
+$var: int64 shared_total;
+$fn: read(&int64 r) -> int64 { $ret *r; }
+$fn: bump(&mut int64 r) -> void { *r <- *r + 1; }
+$fn: twice(&mut int64 r) -> void { bump(r); bump(r); bump(&mut *r); }
+$fn: same(&int64 a, &int64 b) -> int64 { $ret *a + *b; }
+$fn: pick(&mut Pair p) -> &mut int64 { $ret &mut p.right; }
+$fn: onward(&mut int64 r) -> &mut int64 { $ret r; }
+$fn: view(&Pair p) -> &int64 { $if (p.left > 0) { $ret &p.left; } $ret &p.right; }
+$fn: both(&mut int64 a, &mut int64 b) -> void { *a <- *a + *b; *b <- 0; }
+$fn: total(&Arr[int64:4] a) -> int64 {
+    $var: int64 s <- 0;
+    $var: int64 i <- 0;
+    $while (i < 4) { s <- s + (*a)[i]; i <- i + 1; }
+    $ret s;
+}
+$fn: last_use() -> int64 {
+    $var: int64 x <- 1;
+    $var: &mut int64 r <- &mut x;
+    bump(r);
+    x <- x + 10;
+    $var: &int64 s <- &x;
+    $var: &int64 t <- &x;
+    $var: int64 sum <- same(s, t) + same(&x, &x) + x;
+    bump(&mut x);
+    $ret sum + x;
+}
+$fn: reborrows() -> int64 {
+    $var: int64 x <- 0;
+    $var: &mut int64 r <- &mut x;
+    $var: &mut int64 inner <- &mut *r;
+    bump(inner);
+    bump(r);
+    $var: &int64 look <- &*r;
+    $var: int64 seen <- *look + read(r);
+    twice(r);
+    $ret seen * 100 + x;
+}
+$fn: moves() -> int64 {
+    $var: int64 x <- 5;
+    $var: int64 y <- $move x;
+    x <- 7;
+    $var: &mut int64 r <- &mut y;
+    $var: &mut int64 s <- r;
+    bump(s);
+    r <- &mut x;
+    bump(r);
+    $ret y * 10 + x;
+}
+$fn: branches(int64 n) -> int64 {
+    $var: int64 a <- 1;
+    $var: int64 b <- 2;
+    $var: &mut int64 r <- &mut a;
+    $if (n > 0) { r <- &mut b; }
+    bump(r);
+    a <- a + 100;
+    $var: int64 v <- $move a;
+    $if (n > 1) { a <- 0; $ret v; } $else { a <- 3; }
+    $ret a + b + v;
+}
+$fn: loops() -> int64 {
+    $var: int64 x <- 0;
+    $var: int64 i <- 0;
+    $while (i < 10) {
+        $var: &mut int64 r <- &mut x;
+        bump(r);
+        x <- x + 1;
+        $var: int64 gone <- $move i;
+        i <- gone + 1;
+    }
+    $loop {
+        $var: &int64 s <- &x;
+        $if (*s > 25) { $break; }
+        x <- x + 2;
+    }
+    $ret x;
+}
+$fn: fields() -> int64 {
+    $var: Pair p;
+    p.left <- 4;
+    p.right <- 5;
+    $var: &mut int64 r <- pick(&mut p);
+    bump(r);
+    $var: &int64 v <- view(&p);
+    $var: int64 got <- *v;
+    p.left <- 0;
+    got <- got * 100 + *view(&p);
+    $var: int64 k <- 3;
+    $var: &mut int64 o <- onward(&mut k);
+    bump(o);
+    $var: Arr[int64:4] a <- [1, 2, 3, 4];
+    $var: &mut int64 e <- &mut a[1];
+    bump(e);
+    $var: int64 c <- 1;
+    $var: int64 d <- 2;
+    both(&mut c, &mut d);
+    $ret got * 1000 + k * 100 + total(&a) + c * 10000000 + d;
+}
+$fn: matched(int64 n) -> int64 {
+    $var: int64 x <- 1;
+    $var: int64 y <- 2;
+    $var: &mut int64 r <- &mut x;
+    $match n { 0 => { r <- &mut y; } _ => { bump(r); } }
+    bump(r);
+    $ret x * 10 + y;
+}
+$fn: through_pointer() -> int64 {
+    $var: Pair p;
+    p.left <- 8;
+    $var: *Pair raw <- &p;
+    $var: int64 got <- 0;
+    $unsafe {
+        $var: &mut Pair r <- raw;
+        r.left <- r.left + 1;
+        got <- r.left;
+        $var: &mut int64 g <- &mut shared_total;
+        bump(g);
+    }
+    $ret got * 10 + shared_total;
+}
+$fn: leaving() -> int64 {
+    $var: int64 x <- 0;
+    $while (x < 100) {
+        x <- x + 1;
+        $var: &int64 r <- &x;
+        $if (*r < 5) { $continue; }
+        $if (*r > 7) { $break; }
+    }
+    x <- x + 1;
+    $loop {
+        $var: &mut int64 w <- &mut x;
+        $if (*w > 3) { $break; }
+    }
+    x <- x * 2;
+    $ret x;
+}
+$fn: main() -> int64 {
+    $if (last_use() != 24 + 24 + 12 + 13) { $ret 1; }
+    $if (reborrows() != 405) { $ret 2; }
+    $if (moves() != 68) { $ret 3; }
+    $if (branches(0) != 107 || branches(1) != 107) { $ret 4; }
+    $if (loops() != 26) { $ret 5; }
+    $if (fields() != 30000000 + 406 * 1000 + 4 * 100 + 11) { $ret 6; }
+    $if (matched(0) != 13 || matched(1) != 32) { $ret 7; }
+    $if (through_pointer() != 91) { $ret 8; }
+    $if (leaving() != 18) { $ret 9; }
+    $ret 0;
+}

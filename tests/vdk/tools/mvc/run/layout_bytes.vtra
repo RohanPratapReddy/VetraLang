@@ -1,0 +1,44 @@
+$lang: 6;
+# status: 0
+# targets: x86_64 arm64 riscv64
+# $sizeof, $alignof and offsetof are compile time constants, and any structure or region can be read and written as bytes or as another type.
+$struct: Record { uint8 tag; uint32 count; uint16 small; uint64 wide; Arr[uint8:3] rest; }
+@repr(packed)
+$struct: Wire { uint8 tag; uint32 count; uint16 small; }
+$const: usize RECORD <- $sizeof(Record);
+$const: usize ALIGNED <- $alignof(Record);
+$const: usize COUNT_AT <- offsetof(Record, count);
+$const: usize WIDE_AT <- offset_of(Record, wide);
+$var: Arr[uint8:$sizeof(Record)] image;
+$var: Arr[uint8:offsetof(Record, wide)] head;
+$var: Record record;
+$var: Arr[uint64:4] words;
+
+$fn: main() -> int32 {
+    $if (RECORD != 32 || ALIGNED != 8 || COUNT_AT != 4 || WIDE_AT != 16) { $ret 1; }
+    $if ($sizeof(Wire) != 7 || offsetof(Wire, small) != 5) { $ret 2; }
+    $if ($sizeof(Arr[uint8:$sizeof(Record)]) != 32 || offsetof(Record, rest) != 24) { $ret 3; }
+    record.tag <- 0x11;
+    record.count <- 0x44332211;
+    record.small <- 0x6655;
+    record.wide <- 0x8877665544332211;
+    # the structure as bytes
+    $var: *uint8 bytes <- &record as ptr as *uint8;
+    $var: ptr at <- bytes as ptr;
+    $if (load_u8(at) != 0x11 || load_u8(at + 4) != 0x11 || load_u8(at + 7) != 0x44 || load_u8(at + 23) != 0x88) { $ret 4; }
+    $var: int64 k <- 0;
+    $while (k < $sizeof(Record) as int64) { image[k] <- load_u8(at + k); k <- k + 1; }
+    # the bytes back as a structure
+    $var: *Record again <- &image[0] as ptr as *Record;
+    $if (again.count != 0x44332211 || again.small != 0x6655 || again.wide != 0x8877665544332211) { $ret 5; }
+    # a region of words as a packed structure, written through it
+    $var: *Wire wire <- &words[0] as ptr as *Wire;
+    wire.tag <- 1;
+    wire.count <- 0x05040302;
+    wire.small <- 0x0706;
+    $if (words[0] != 0x0007060504030201) { $ret 6; }
+    # a value reinterpreted as another type of the same size
+    $var: int64 negative <- -2;
+    $if (*(&negative as ptr as *uint64) != 0xFFFFFFFFFFFFFFFE) { $ret 7; }
+    $ret 0;
+}

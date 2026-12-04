@@ -336,10 +336,26 @@ The differential, trap and fuzz scripts were not run again for x86-64 because it
 
 The job `cross` of `.github/workflows/testing.yml` installs `qemu-user`, `clang` and `lld` on the runner, builds those programs for both targets
 and runs them. It has never run: this host has neither the emulator nor `ld.lld`, so no ARM64 or RISC-V program has been linked or executed, and
-the workflow starts only for `main`, a pull request into it, or by hand. The job fails when the tests are not in the checkout; they are not
-committed yet. Neither target has a user library: the programs end with a status, write through named `$sys_` calls or the C halves' own system
+the workflow starts only for `main`, a pull request into it, or by hand. The Vetra tests under `tests/vdk/tools/mvc/` are committed (2026-12-04);
+the shell and Python scripts there are not. Neither target has a user library: the programs end with a status, write through named `$sys_` calls or the C halves' own system
 calls, and nothing that needs the x86-64 user library (threads, files, the scheduler) is run there. Interrupt entry, `$asm`, firmware and kernel
 images are not part of the job.
+
+### Requirements of the owner
+
+2026-12-04, commit `33d23c827`.
+
+| Check | Result |
+| :--- | :--- |
+| chain from the assembly seed on a `git archive` of the commit, and chain through a published compl | identical binaries; the disassembly of that mvc has no vector or floating point register |
+| mvc builds the compl core, which builds full compl and rebuilds itself | byte identical, also to the seed route of the same commit; compl's own test layer was not run again |
+| `run_tests.sh` | 301 passed, 0 failed |
+| the test step of `testing.yml` restricted to `tests/vdk/tools/mvc/` | 293 passed, 0 failed, 9 helper files, 9 files under `compare` and `link` left to their own tests |
+| the script of the emulator job with `TARGETS=x86_64`, no emulator | 19 of 19 |
+| the same programs for ARM64 and RISC-V 64, C halves built to the calling convention in use | 38 of 38 assemble and `llvm-jitlink --noexec` resolves them |
+
+Not run: anything for ARM64 or RISC-V, any freestanding image (so `processor_units_off` has never executed), `differential.py`, `traps.py` and
+`fuzz.py`.
 
 ## Not tested on this host
 
@@ -350,7 +366,7 @@ images are not part of the job.
 
 ## Resume list
 
-1. Commit the Vetra tests, let the workflow's emulator job run and fix what it finds; interrupt entry still needs a system emulator or a
+1. Let the workflow's emulator job run and fix what it finds; interrupt entry and the unit switch off still need a system emulator or a
    machine.
 2. A user library for ARM64 and RISC-V 64, if the owner wants hosted programs there.
 3. A `$bypass` manifest; structures by value, if the owner wants them.

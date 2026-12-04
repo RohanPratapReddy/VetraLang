@@ -1,0 +1,79 @@
+$lang: 6;
+# integer arithmetic, narrow types, floored division, shifts, bit operators, comparisons of signed and unsigned values
+$fn: put(ptr s) -> void {
+    $var: int64 n <- 0;
+    $while (load_u8(s + n) != 0) { n <- n + 1; }
+    $sys_write(1, s, n);
+}
+$fn: number(int64 v) -> void {
+    $var: Arr[uint8:32] text;
+    $var: int64 k <- 31;
+    $var: int64 x <- v;
+    $if (x > 0) { x <- 0 - x; }
+    $loop {
+        $var: int64 r <- x % 10;
+        $if (r > 0) { r <- r - 10; }
+        text[k] <- (48 - r) as uint8;
+        x <- (x - r) // 10;
+        k <- k - 1;
+        $if (x == 0) { $break; }
+    }
+    $if (v < 0) { text[k] <- 45; k <- k - 1; }
+    $sys_write(1, &text[0] + (k + 1), 31 - k);
+    put("\n");
+}
+$const: int64 LIMIT <- (1 <&s 20) - 1;
+$const: uint64 TOP <- 0xFFFFFFFFFFFFFFFF;
+$fn: narrow(int8 a, uint8 b, int16 c, uint16 d, int32 e, uint32 f) -> int64 {
+    $ret (a as int64) + (b as int64) + (c as int64) + (d as int64) + (e as int64) + (f as int64);
+}
+$fn: many(int64 a, int64 b, int64 c, int64 d, int64 e, int64 f, int64 g, int64 h, int8 i) -> int64 {
+    $ret a + b * 10 + c * 100 + d * 1000 + e * 10000 + f * 100000 + g * 1000000 + h * 10000000 + (i as int64) * 100000000;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 a <- 0 - 17;
+    $var: int64 b <- 5;
+    number(a // b);
+    number(a % b);
+    number(a // (0 - b));
+    number(a % (0 - b));
+    number((0 - a) // b);
+    $var: uint64 u <- TOP;
+    number((u // 3) as int64);
+    number((u % 10) as int64);
+    number((u >&s 60) as int64);
+    number(a >&s 1);
+    number(1 <&s 40);
+    number(LIMIT);
+    $var: uint8 x <- 200;
+    $var: uint8 y <- 100;
+    number((x +% y) as int64);
+    number((y -% x) as int64);
+    $var: int8 s <- 100;
+    number((s +% s) as int64);
+    $var: int32 m <- 100000;
+    number((m *% m) as int64);
+    number(narrow(0 - 1, 255, 0 - 2, 65535, 0 - 3, 4294967295));
+    number(many(1, 2, 3, 4, 5, 6, 7, 8, 0 - 9));
+    $var: uint32 w <- 0x80000000;
+    $if (w > 5) { put("unsigned above\n"); }
+    $var: int32 n <- 0 - 5;
+    $if (n < 5) { put("signed below\n"); }
+    number((6 & 3) | (8 ^ 1));
+    number(~a);
+    number(-a);
+    $var: int64 total <- 0;
+    $var: int64 i <- 0;
+    $while (i < 100) {
+        i <- i + 1;
+        $if (i % 2 == 0) { $continue; }
+        $if (i > 50) { $break; }
+        total += i;
+    }
+    number(total);
+    $var: usize big <- 40;
+    big *= 3;
+    big <&s= 2;
+    number(big as int64);
+    $ret 0;
+}

@@ -1,0 +1,49 @@
+/* the reference side of literals.vtra */
+long double c_wide(long k) { switch (k) {
+    case 0: return 0.1L;
+    case 1: return 1.0L;
+    case 2: return 3.14159265358979323846L;
+    case 3: return 1e4000L;
+    case 4: return 1e-4940L;
+    case 5: return 3.6451995318824746e-4951L;
+    case 6: return 18446744073709551616.0L;
+    case 7: return 18446744073709551617.0L;
+    case 8: return 1.18973149535723176502e4932L;
+    case 9: return 3.3621031431120935063e-4932L;
+    case 10: return 1e-30L;
+    case 11: return 2.5L;
+    } return 0; }
+double c_double(long k) { switch (k) {
+    case 0: return 0.1;
+    case 1: return 1.0;
+    case 2: return 3.141592653589793;
+    case 3: return 1e300;
+    case 4: return 1.7976931348623157e308;
+    case 5: return 4.9e-324;
+    case 6: return 5e-324;
+    case 7: return 2.2250738585072014e-308;
+    case 8: return 2.2250738585072011e-308;
+    case 9: return 1e23;
+    case 10: return 9007199254740993.0;
+    case 11: return 9007199254740995.0;
+    case 12: return 0.3;
+    case 13: return 123456789.123456789;
+    case 14: return 2.5;
+    case 15: return 1e-400;
+    case 16: return 6.02214076e23;
+    case 17: return 100.0;
+    case 18: return 7.2057594037927933e16;
+    } return 0; }
+float c_single(long k) { switch (k) {
+    case 0: return 0.1f;
+    case 1: return 1.0f;
+    case 2: return 3.4028235e38f;
+    case 3: return 1e-45f;
+    case 4: return 1.17549435e-38f;
+    case 5: return 16777217.0f;
+    case 6: return 16777219.0f;
+    case 7: return 0.3f;
+    case 8: return 2.5f;
+    case 9: return 1e-50f;
+    case 10: return 33554432.5f;
+    } return 0; }

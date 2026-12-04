@@ -1,0 +1,47 @@
+$lang: 6;
+# a kernel image over the kernel library: memory, tables, tasks, faults and the system call entry are all referred to
+$import: core;
+$import: kernel;
+@align(4096)
+$var: Arr[uint8:65536] boot_stack;
+@align(4096)
+$var: Arr[uint8:262144] pool;
+$var: Arr[uint64:1] pool_words;
+$var: Frames frames;
+$var: Space space;
+$var: Heap heap;
+$var: Scheduler scheduler;
+$var: Task first;
+$var: Arr[uint8:16384] first_stack;
+$var: Arr[uint8:16384] system_stack;
+$fn: on_system(uint64 number, uint64 a, uint64 b, uint64 c, uint64 d, uint64 e) -> int64 { $ret number as int64; }
+$fn: on_page(int64 vector, uint64 code, ptr frame) -> bool { $ret page_fault_address() == 0 && page_fault_was_present(code); }
+@interrupt
+$fn: page_fault(ptr frame, uint64 code) -> void { $if (!fault_dispatch(FAULT_PAGE, code, frame)) { processor_halt(); } }
+$fn: user_program() -> void { $loop { } }
+$fn: idle(ptr argument) -> void { enter_user(user_program as uint64, argument as uint64, 0x23, 0x1B); }
+$fn: kernel_main() -> void {
+    frames_init(&frames, &pool[0] as uint64, 64, &pool_words[0]);
+    space_init(&space, &frames, 0);
+    space_map(&space, 0x200000, 0x200000, PAGE_WRITE);
+    space_activate(&space);
+    page_forget(0x200000);
+    heap_init(&heap, heap_region(), 4096);
+    fault_register(FAULT_PAGE, on_page);
+    interrupt_set(14, page_fault as uint64, 8);
+    interrupt_load();
+    system_install(on_system, &system_stack[0] as uint64 + 16384, 8, 0x13);
+    scheduler_init(&scheduler);
+    scheduler_add(&scheduler, &first, &first_stack[0], 16384, 0, idle, heap_allocate(&heap, 64));
+    scheduler_run(&scheduler);
+    $loop { processor_halt(); }
+}
+$fn: heap_region() -> ptr { $ret frames_allocate(&frames, 1) as ptr; }
+@naked @section(".boot")
+$fn: start() -> void {
+    $asm: ($target <- "x86_64") {
+        lea rsp, [rip + boot_stack + 65536]
+        call kernel_main
+        ud2
+    }
+}

@@ -1,0 +1,203 @@
+$lang: 6;
+# flags: --float=scalar
+# targets: x86_64 arm64 riscv64
+# Every checked integer operation and conversion of every integer type, one function per type. The C half (../run/fixtures/traps.c) calls
+# them with the edge values, compares with exact arithmetic and expects the trap, with its message, where the exact answer does not fit.
+$extern: "C" $fn: c_edges() -> int32;
+
+$extern: "C" $fn: do_int8(int64 op, uint64 x, uint64 y) -> uint64 {
+    $var: int8 a <- x as int8;
+    $var: int8 b <- y as int8;
+    $var: int8 r <- 0;
+    $match op {
+        0 => { r <- a + b; }
+        1 => { r <- a - b; }
+        2 => { r <- a * b; }
+        3 => { r <- a // b; }
+        4 => { r <- a % b; }
+        5 => { r <- a <&s b; }
+        6 => { r <- a >&s b; }
+        7 => { r <- -a; }
+        8 => { r <- a +% b; }
+        9 => { r <- a -% b; }
+        10 => { r <- a *% b; }
+        11 => { r <- (a < b) as int8; }
+        12 => { $var: float64 f <- a as float64; $ret load_u64(&f as ptr); }
+        13 => { $var: float32 f <- a as float32; $ret load_u32(&f as ptr) as uint64; }
+        14 => { $var: uint64 w <- x; r <- (*(&w as ptr as *float64)) as int8; }
+        _ => { $var: uint64 w <- x; r <- (*(&w as ptr as *float32)) as int8; }
+    }
+    $ret r as uint64;
+}
+$extern: "C" $fn: do_int16(int64 op, uint64 x, uint64 y) -> uint64 {
+    $var: int16 a <- x as int16;
+    $var: int16 b <- y as int16;
+    $var: int16 r <- 0;
+    $match op {
+        0 => { r <- a + b; }
+        1 => { r <- a - b; }
+        2 => { r <- a * b; }
+        3 => { r <- a // b; }
+        4 => { r <- a % b; }
+        5 => { r <- a <&s b; }
+        6 => { r <- a >&s b; }
+        7 => { r <- -a; }
+        8 => { r <- a +% b; }
+        9 => { r <- a -% b; }
+        10 => { r <- a *% b; }
+        11 => { r <- (a < b) as int16; }
+        12 => { $var: float64 f <- a as float64; $ret load_u64(&f as ptr); }
+        13 => { $var: float32 f <- a as float32; $ret load_u32(&f as ptr) as uint64; }
+        14 => { $var: uint64 w <- x; r <- (*(&w as ptr as *float64)) as int16; }
+        _ => { $var: uint64 w <- x; r <- (*(&w as ptr as *float32)) as int16; }
+    }
+    $ret r as uint64;
+}
+$extern: "C" $fn: do_int32(int64 op, uint64 x, uint64 y) -> uint64 {
+    $var: int32 a <- x as int32;
+    $var: int32 b <- y as int32;
+    $var: int32 r <- 0;
+    $match op {
+        0 => { r <- a + b; }
+        1 => { r <- a - b; }
+        2 => { r <- a * b; }
+        3 => { r <- a // b; }
+        4 => { r <- a % b; }
+        5 => { r <- a <&s b; }
+        6 => { r <- a >&s b; }
+        7 => { r <- -a; }
+        8 => { r <- a +% b; }
+        9 => { r <- a -% b; }
+        10 => { r <- a *% b; }
+        11 => { r <- (a < b) as int32; }
+        12 => { $var: float64 f <- a as float64; $ret load_u64(&f as ptr); }
+        13 => { $var: float32 f <- a as float32; $ret load_u32(&f as ptr) as uint64; }
+        14 => { $var: uint64 w <- x; r <- (*(&w as ptr as *float64)) as int32; }
+        _ => { $var: uint64 w <- x; r <- (*(&w as ptr as *float32)) as int32; }
+    }
+    $ret r as uint64;
+}
+$extern: "C" $fn: do_int64(int64 op, uint64 x, uint64 y) -> uint64 {
+    $var: int64 a <- x as int64;
+    $var: int64 b <- y as int64;
+    $var: int64 r <- 0;
+    $match op {
+        0 => { r <- a + b; }
+        1 => { r <- a - b; }
+        2 => { r <- a * b; }
+        3 => { r <- a // b; }
+        4 => { r <- a % b; }
+        5 => { r <- a <&s b; }
+        6 => { r <- a >&s b; }
+        7 => { r <- -a; }
+        8 => { r <- a +% b; }
+        9 => { r <- a -% b; }
+        10 => { r <- a *% b; }
+        11 => { r <- (a < b) as int64; }
+        12 => { $var: float64 f <- a as float64; $ret load_u64(&f as ptr); }
+        13 => { $var: float32 f <- a as float32; $ret load_u32(&f as ptr) as uint64; }
+        14 => { $var: uint64 w <- x; r <- (*(&w as ptr as *float64)) as int64; }
+        _ => { $var: uint64 w <- x; r <- (*(&w as ptr as *float32)) as int64; }
+    }
+    $ret r as uint64;
+}
+$extern: "C" $fn: do_uint8(int64 op, uint64 x, uint64 y) -> uint64 {
+    $var: uint8 a <- x as uint8;
+    $var: uint8 b <- y as uint8;
+    $var: uint8 r <- 0;
+    $match op {
+        0 => { r <- a + b; }
+        1 => { r <- a - b; }
+        2 => { r <- a * b; }
+        3 => { r <- a // b; }
+        4 => { r <- a % b; }
+        5 => { r <- a <&s b; }
+        6 => { r <- a >&s b; }
+        7 => { r <- ~a; }
+        8 => { r <- a +% b; }
+        9 => { r <- a -% b; }
+        10 => { r <- a *% b; }
+        11 => { r <- (a < b) as uint8; }
+        12 => { $var: float64 f <- a as float64; $ret load_u64(&f as ptr); }
+        13 => { $var: float32 f <- a as float32; $ret load_u32(&f as ptr) as uint64; }
+        14 => { $var: uint64 w <- x; r <- (*(&w as ptr as *float64)) as uint8; }
+        _ => { $var: uint64 w <- x; r <- (*(&w as ptr as *float32)) as uint8; }
+    }
+    $ret r as uint64;
+}
+$extern: "C" $fn: do_uint16(int64 op, uint64 x, uint64 y) -> uint64 {
+    $var: uint16 a <- x as uint16;
+    $var: uint16 b <- y as uint16;
+    $var: uint16 r <- 0;
+    $match op {
+        0 => { r <- a + b; }
+        1 => { r <- a - b; }
+        2 => { r <- a * b; }
+        3 => { r <- a // b; }
+        4 => { r <- a % b; }
+        5 => { r <- a <&s b; }
+        6 => { r <- a >&s b; }
+        7 => { r <- ~a; }
+        8 => { r <- a +% b; }
+        9 => { r <- a -% b; }
+        10 => { r <- a *% b; }
+        11 => { r <- (a < b) as uint16; }
+        12 => { $var: float64 f <- a as float64; $ret load_u64(&f as ptr); }
+        13 => { $var: float32 f <- a as float32; $ret load_u32(&f as ptr) as uint64; }
+        14 => { $var: uint64 w <- x; r <- (*(&w as ptr as *float64)) as uint16; }
+        _ => { $var: uint64 w <- x; r <- (*(&w as ptr as *float32)) as uint16; }
+    }
+    $ret r as uint64;
+}
+$extern: "C" $fn: do_uint32(int64 op, uint64 x, uint64 y) -> uint64 {
+    $var: uint32 a <- x as uint32;
+    $var: uint32 b <- y as uint32;
+    $var: uint32 r <- 0;
+    $match op {
+        0 => { r <- a + b; }
+        1 => { r <- a - b; }
+        2 => { r <- a * b; }
+        3 => { r <- a // b; }
+        4 => { r <- a % b; }
+        5 => { r <- a <&s b; }
+        6 => { r <- a >&s b; }
+        7 => { r <- ~a; }
+        8 => { r <- a +% b; }
+        9 => { r <- a -% b; }
+        10 => { r <- a *% b; }
+        11 => { r <- (a < b) as uint32; }
+        12 => { $var: float64 f <- a as float64; $ret load_u64(&f as ptr); }
+        13 => { $var: float32 f <- a as float32; $ret load_u32(&f as ptr) as uint64; }
+        14 => { $var: uint64 w <- x; r <- (*(&w as ptr as *float64)) as uint32; }
+        _ => { $var: uint64 w <- x; r <- (*(&w as ptr as *float32)) as uint32; }
+    }
+    $ret r as uint64;
+}
+$extern: "C" $fn: do_uint64(int64 op, uint64 x, uint64 y) -> uint64 {
+    $var: uint64 a <- x;
+    $var: uint64 b <- y;
+    $var: uint64 r <- 0;
+    $match op {
+        0 => { r <- a + b; }
+        1 => { r <- a - b; }
+        2 => { r <- a * b; }
+        3 => { r <- a // b; }
+        4 => { r <- a % b; }
+        5 => { r <- a <&s b; }
+        6 => { r <- a >&s b; }
+        7 => { r <- ~a; }
+        8 => { r <- a +% b; }
+        9 => { r <- a -% b; }
+        10 => { r <- a *% b; }
+        11 => { r <- (a < b) as uint64; }
+        12 => { $var: float64 f <- a as float64; $ret load_u64(&f as ptr); }
+        13 => { $var: float32 f <- a as float32; $ret load_u32(&f as ptr) as uint64; }
+        14 => { $var: uint64 w <- x; r <- (*(&w as ptr as *float64)) as uint64; }
+        _ => { $var: uint64 w <- x; r <- (*(&w as ptr as *float32)) as uint64; }
+    }
+    $ret r;
+}
+$fn: main() -> int32 {
+    $unsafe { $ret c_edges(); }
+    $ret 1;
+}

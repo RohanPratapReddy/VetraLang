@@ -1,0 +1,20 @@
+$lang: 6;
+# a user program with its own memcpy, a routine and data from assembly, a function the assembly calls, and a main without parameters
+$extern: "C" $fn: asm_twice(int64 n) -> int64;
+$extern: "C" $fn: asm_calls_back() -> int64;
+$extern: "C" $var: Arr[int64:2] asm_table;
+$extern: "C" $fn: mvc_answer() -> int64 { $ret 42; }
+$extern: "C" $fn: memcpy(ptr target, ptr source, usize n) -> ptr {
+    $var: usize k <- 0;
+    $while (k < n) { store_u8(target + k, load_u8(source + k)); k <- k + 1; }
+    $ret target;
+}
+$fn: main() -> int32 {
+    $var: Arr[int64:2] copy;
+    $unsafe {
+        memcpy(&copy[0] as ptr, &asm_table[0] as ptr, 16);
+        $if (asm_twice(copy[0]) != 22 || copy[1] != 31) { $ret 1; }
+        $if (asm_calls_back() != 42) { $ret 2; }
+    }
+    $ret 0;
+}

@@ -1,0 +1,100 @@
+$lang: 6;
+# freestanding code that reaches the parts of the ARM64 and RISC-V back ends a hosted program does not: instruction blocks of each target,
+# naked and interrupt functions, atomics of every size and order, fences, volatile access, floating conversions, many arguments and symbols
+# spelled like registers. Compiled only: this build has nothing that runs it.
+$var: uint8 narrow_byte;
+$var: uint16 narrow_half;
+$var: uint32 narrow_word;
+$var: uint64 whole;
+$var: int8 signed_byte;
+$var: int64 a0 <- 5;
+$var: int64 x0 <- 6;
+$var: int64 sp <- 7;
+$var: Arr[uint8:70000] far_data;
+$var: uint32 device;
+
+$fn: ra(int64 t0) -> int64 { $ret t0 + a0 + x0 + sp; }
+$fn: instructions(int64 x) -> int64 {
+    $var: int64 r <- 0;
+    $unsafe {
+        $asm: ($target <- "arm64", $in <- (x), $out <- r) {
+            add x0, x0, #1
+        }
+        $asm: ($target <- "riscv64", $in <- (x), $out <- r) {
+            addi a0, a0, 1
+        }
+        $asm: ($target <- "x86_64", $in <- (x), $out <- r) {
+            lea rax, [rdi + 1]
+        }
+    }
+    $ret ra(r);
+}
+@naked
+$fn: bare_return() -> void {
+    $asm: ($target <- "arm64") {
+        ret
+    }
+    $asm: ($target <- "riscv64") {
+        ret
+    }
+    $asm: ($target <- "x86_64") {
+        ret
+    }
+}
+@interrupt
+$fn: on_interrupt(ptr frame) -> void {
+    write_volatile(&device, read_volatile(&device) +% 1);
+    $var: int64 seen <- instructions(load_i64(frame));
+    whole <- seen as uint64;
+}
+$fn: atomics() -> uint64 {
+    atomic_store(&narrow_byte, 1, MemoryOrder::Relaxed);
+    atomic_store(&narrow_half, 2, MemoryOrder::Release);
+    atomic_store(&narrow_word, 3, MemoryOrder::SeqCst);
+    atomic_store(&whole, 4, MemoryOrder::SeqCst);
+    $var: uint64 s <- atomic_load(&narrow_byte, MemoryOrder::Relaxed) as uint64;
+    s <- s +% atomic_load(&narrow_half, MemoryOrder::Acquire) as uint64;
+    s <- s +% atomic_load(&narrow_word, MemoryOrder::SeqCst) as uint64;
+    s <- s +% atomic_load(&signed_byte, MemoryOrder::SeqCst) as uint64;
+    s <- s +% atomic_fetch_add(&narrow_byte, 1, MemoryOrder::SeqCst) as uint64;
+    s <- s +% atomic_fetch_add(&narrow_half, 1, MemoryOrder::SeqCst) as uint64;
+    s <- s +% atomic_fetch_add(&narrow_word, 1, MemoryOrder::SeqCst) as uint64;
+    s <- s +% atomic_fetch_add(&whole, 1, MemoryOrder::SeqCst);
+    s <- s +% atomic_compare_exchange(&narrow_byte, 1, 2, MemoryOrder::SeqCst) as uint64;
+    s <- s +% atomic_compare_exchange(&narrow_half, 1, 2, MemoryOrder::SeqCst) as uint64;
+    s <- s +% atomic_compare_exchange(&narrow_word, 1, 2, MemoryOrder::SeqCst) as uint64;
+    s <- s +% atomic_compare_exchange(&whole, 1, 2, MemoryOrder::SeqCst);
+    $fence(MemoryOrder::Relaxed);
+    $fence(MemoryOrder::Acquire);
+    $fence(MemoryOrder::Release);
+    $fence(MemoryOrder::AcqRel);
+    $fence(MemoryOrder::SeqCst);
+    $compiler_fence(MemoryOrder::SeqCst);
+    $ret s;
+}
+$fn: floating(float64 d, float32 f, uint64 u, int64 i, int8 b) -> int64 {
+    $var: float64 x <- d * 2.0 + f as float64 - u as float64 / 3.0;
+    $var: float32 y <- f + i as float32 + b as float32;
+    $var: bool order <- x < 1.0 || x <= 2.0 || x > 3.0 || x >= 4.0 || x == 5.0 || x != 6.0 || y < f;
+    $var: int64 n <- x as int64 + y as int32 as int64 + (x as uint64) as int64 + (y as uint8) as int64 + (-x) as int64 + (-y) as int64;
+    $if (order) { n <- n +% 1; }
+    $ret n;
+}
+$fn: many(int8 a, uint8 b, int16 c, uint16 d, int32 e, uint32 f, int64 g, uint64 h, int32 i, uint32 j, float32 k, float64 l, float64 m, float64 n, float64 o, float64 p, float64 q, float64 r, float64 s, float32 t, int8 u) -> int64 {
+    $var: float64 sum <- k as float64 + l + m + n + o + p + q + r + s + t as float64;
+    $ret a as int64 + b as int64 + c as int64 + d as int64 + e as int64 + f as int64 + g + h as int64 + i as int64 + j as int64 + u as int64 + sum as int64;
+}
+$fn: far_frame(int64 k) -> uint8 {
+    $var: Arr[uint8:70000] near;
+    near[k] <- 1;
+    far_data[k] <- near[k];
+    $ret far_data[69999];
+}
+$fn: unsigned_result() -> uint32 { $ret 0xFFFFFFFF; }
+$fn: entry() -> int64 {
+    $var: $fn(int64) -> int64 through <- ra;
+    $var: int64 n <- many(-1, 2, -3, 4, -5, 0xFFFFFFFF, 7, 8, -9, 0xFFFFFFFE, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, -11);
+    n <- n +% through(n) + floating(1.5, 2.5, 3, -4, -5) + far_frame(3) as int64 + atomics() as int64 + unsigned_result() as int64;
+    bare_return();
+    $ret n;
+}

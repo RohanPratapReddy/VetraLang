@@ -1,0 +1,56 @@
+$lang: 6;
+# status: 0
+# flags: --float=scalar
+# targets: x86_64 arm64 riscv64
+# Frames around the probing limit and far beyond it: the arguments arrive unchanged through a probing prologue, and the whole frame is usable.
+$fn: small(int64 a) -> int64 {
+    $var: Arr[uint8:3968] t;
+    t[0] <- 1;
+    t[3967] <- 2;
+    $ret a + t[0] as int64 + t[3967] as int64;
+}
+$fn: at_limit(int64 a) -> int64 {
+    $var: Arr[uint8:4032] t;
+    t[0] <- 3;
+    t[4031] <- 4;
+    $ret a + t[0] as int64 + t[4031] as int64;
+}
+$fn: one_page(int64 a) -> int64 {
+    $var: Arr[uint8:4096] t;
+    t[0] <- 5;
+    t[4095] <- 6;
+    $ret a + t[0] as int64 + t[4095] as int64;
+}
+$fn: three_pages(int64 a) -> int64 {
+    $var: Arr[uint8:12288] t;
+    t[0] <- 7;
+    t[12287] <- 8;
+    $ret a + t[0] as int64 + t[12287] as int64;
+}
+$fn: many(int64 a, int64 b, int64 c, int64 d, int64 e, int64 f, int64 g, int64 h, int64 i, int64 j, float64 x, float32 y) -> int64 {
+    $var: Arr[uint8:262144] t;
+    t[0] <- 9;
+    t[262143] <- 10;
+    $ret a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 9 * i + 10 * j + (x * 4.0) as int64 + (y * 2.0) as int64 + t[0] as int64 + t[262143] as int64;
+}
+$fn: deep(int64 k) -> int64 {
+    $var: Arr[uint64:2048] t;
+    t[0] <- k as uint64;
+    t[2047] <- (k * 3) as uint64;
+    $if (k == 0) { $ret 0; }
+    $var: int64 below <- deep(k - 1);
+    $ret below + t[0] as int64 + t[2047] as int64;
+}
+$fn: main() -> int32 {
+    $if (small(10) != 13) { $ret 1; }
+    $if (at_limit(10) != 17) { $ret 2; }
+    $if (one_page(10) != 21) { $ret 3; }
+    $if (three_pages(10) != 25) { $ret 4; }
+    $if (many(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.5, 2.5) != 55 + 6 + 5 + 19) { $ret 5; }
+    # 100 frames of four pages
+    $if (deep(100) != 4 * 5050) { $ret 6; }
+    # the same through a function value
+    $var: $fn(int64) -> int64 through <- three_pages;
+    $if (through(0) != 15) { $ret 7; }
+    $ret 0;
+}

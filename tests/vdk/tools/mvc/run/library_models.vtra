@@ -1,0 +1,172 @@
+$lang: 6;
+# status: 0
+# random operations on the containers and the allocator of the user library, each compared with a plain model
+$import: user;
+$const: int64 KEYS <- 512;
+$var: uint64 state <- 0x2545F4914F6CDD1D;
+$fn: random(int64 below) -> int64 {
+    state <- state ^ (state <&s 13);
+    state <- state ^ (state >&s 7);
+    state <- state ^ (state <&s 17);
+    $ret (state % (below as uint64)) as int64;
+}
+$fn: expect(bool good, ptr what, int64 round) -> void {
+    $if (good) { $ret; }
+    print("wrong: ");
+    print(what);
+    print(" in round ");
+    print_integer(round);
+    print_line("");
+    process_leave(1);
+}
+$var: Arr[bool:KEYS] has;
+$var: Arr[int64:KEYS] held;
+$var: int64 count;
+
+$fn: tables(int64 rounds) -> void {
+    $var: Table t;
+    table_init(&t, 8, 8);
+    $var: Tree tree;
+    tree_init(&tree, 8);
+    $var: int64 r <- 0;
+    $while (r < rounds) {
+        $var: int64 k <- random(KEYS);
+        $var: int64 key <- k * 1000003;
+        $var: int64 op <- random(8);
+        $if (op < 4) {
+            $var: int64 v <- random(1000000);
+            expect(table_put(&t, &key, &v), "table put", r);
+            expect(tree_put(&tree, key as uint64, &v), "tree put", r);
+            $if (!has[k]) { has[k] <- true; count += 1; }
+            held[k] <- v;
+        } $else $if (op < 6) {
+            expect(table_remove(&t, &key) == has[k], "table remove", r);
+            tree_remove(&tree, key as uint64);
+            $if (has[k]) { has[k] <- false; count -= 1; }
+        } $else $if (op == 6) {
+            $var: ptr a <- table_get(&t, &key);
+            $var: ptr b <- tree_get(&tree, key as uint64);
+            expect((a as int64 != 0) == has[k] && (b as int64 != 0) == has[k], "presence", r);
+            $if (has[k]) { expect(load_i64(a) == held[k] && load_i64(b) == held[k], "value", r); }
+        } $else {
+            $var: uint64 found <- 0;
+            $var: bool any <- tree_next(&tree, key as uint64, &found);
+            $var: int64 j <- k;
+            $while (j < KEYS && !has[j]) { j += 1; }
+            expect(any == (j < KEYS), "next presence", r);
+            $if (any) { expect(found == (j * 1000003) as uint64, "next key", r); }
+        }
+        expect(t.length == count && tree.length == count, "length", r);
+        $if (r % 97 == 0) {
+            expect(balanced(tree.root) >= 0, "balance", r);
+        }
+        r += 1;
+    }
+    table_free(&t);
+    tree_free(&tree);
+}
+# the height below b, or -1 when a height or the order of the keys is wrong
+$fn: balanced(*Branch b) -> int64 {
+    $if (b as int64 == 0) { $ret 0; }
+    $var: int64 l <- balanced(b.left);
+    $var: int64 r <- balanced(b.right);
+    $if (l < 0 || r < 0 || l - r > 1 || r - l > 1) { $ret -1; }
+    $if (b.left as int64 != 0 && b.left.key >= b.key) { $ret -1; }
+    $if (b.right as int64 != 0 && b.right.key <= b.key) { $ret -1; }
+    $var: int64 h <- l;
+    $if (r > h) { h <- r; }
+    $if (h + 1 != b.height) { $ret -1; }
+    $ret h + 1;
+}
+$const: int64 MODEL <- 65536;
+$var: Arr[int64:MODEL] line;
+$fn: sequences(int64 rounds) -> void {
+    # the array as a stack and the queue as a pipe, both against a ring in the static array
+    $var: Array a;
+    array_init(&a, 8);
+    $var: int64 depth <- 0;
+    $var: int64 r <- 0;
+    $while (r < rounds) {
+        $if (random(5) < 3 && depth < MODEL) {
+            $var: int64 v <- random(1000000000);
+            expect(array_push(&a, &v), "push", r);
+            line[depth] <- v;
+            depth += 1;
+        } $else {
+            $var: int64 v <- 0;
+            expect(array_pop(&a, &v) == (depth > 0), "pop presence", r);
+            $if (depth > 0) { depth -= 1; expect(v == line[depth], "pop value", r); }
+        }
+        expect(a.length == depth, "array length", r);
+        $if (depth > 0) { $var: int64 i <- random(depth); expect(load_i64(array_at(&a, i)) == line[i], "element", r); }
+        r += 1;
+    }
+    array_free(&a);
+    $var: Queue q;
+    queue_init(&q, 8);
+    $var: int64 head <- 0;
+    $var: int64 tail <- 0;
+    r <- 0;
+    $while (r < rounds) {
+        $if (random(9) < 5 && tail - head < MODEL) {
+            line[tail % MODEL] <- r;
+            expect(queue_put(&q, &r), "put", r);
+            tail += 1;
+        } $else {
+            $var: int64 v <- 0;
+            expect(queue_take(&q, &v) == (tail > head), "take presence", r);
+            $if (tail > head) { expect(v == line[head % MODEL], "take value", r); head += 1; }
+        }
+        expect(q.length == tail - head, "queue length", r);
+        r += 1;
+    }
+    queue_free(&q);
+}
+$const: int64 BLOCKS <- 256;
+$var: Arr[ptr:BLOCKS] block;
+$var: Arr[int64:BLOCKS] size;
+$var: Arr[uint8:BLOCKS] mark;
+$fn: intact(int64 i, int64 n) -> bool {
+    $var: int64 j <- 0;
+    $while (j < n) { $if (load_u8(block[i] + j) != mark[i]) { $ret false; } j += 1; }
+    $ret true;
+}
+$fn: allocations(int64 rounds) -> void {
+    $var: int64 r <- 0;
+    $while (r < rounds) {
+        $var: int64 i <- random(BLOCKS);
+        $var: int64 n <- random(200);
+        $if (random(20) == 0) { n <- random(100000); }
+        $if (block[i] as int64 == 0) {
+            block[i] <- memory_allocate(n);
+            expect(block[i] as int64 != 0 && (block[i] as int64) % 16 == 0, "allocate", r);
+            size[i] <- n;
+            mark[i] <- random(256) as uint8;
+            bytes_fill(block[i], mark[i], n);
+        } $else $if (random(2) == 0) {
+            expect(intact(i, size[i]), "contents", r);
+            memory_release(block[i]);
+            block[i] <- 0 as ptr;
+        } $else {
+            block[i] <- memory_resize(block[i], n);
+            $var: int64 keep <- size[i];
+            $if (n < keep) { keep <- n; }
+            expect(block[i] as int64 != 0 && intact(i, keep), "resize", r);
+            size[i] <- n;
+            bytes_fill(block[i], mark[i], n);
+        }
+        r += 1;
+    }
+    $var: int64 i <- 0;
+    $while (i < BLOCKS) {
+        $if (block[i] as int64 != 0) { expect(intact(i, size[i]), "final contents", i); memory_release(block[i]); }
+        i += 1;
+    }
+}
+$fn: main() -> int64 {
+    tables(200000);
+    sequences(200000);
+    allocations(60000);
+    print_line("models agree");
+    $ret 0;
+}

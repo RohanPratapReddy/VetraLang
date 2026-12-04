@@ -1,0 +1,67 @@
+$lang: 6;
+# freestanding code that supplies memcpy, memset and memcmp itself, uses a routine written in assembly and addresses set by the linker
+# script, and switches the processor units off first. Linked only, never booted.
+$import: core;
+
+$extern: "C" $fn: asm_twice(int64 n) -> int64;
+$extern: "C" $var: Arr[int64:2] asm_table;
+$extern: "C" $var: uint8 image_end;
+$extern: "C" $var: uint8 device_base;
+
+# the assembly routines call it by this name
+$extern: "C" $fn: mvc_answer() -> int64 { $ret 42; }
+$extern: "C" $fn: memcpy(ptr target, ptr source, usize n) -> ptr {
+    $var: usize k <- 0;
+    $while (k < n) { store_u8(target + k, load_u8(source + k)); k <- k + 1; }
+    $ret target;
+}
+$extern: "C" $fn: memset(ptr target, int32 value, usize n) -> ptr {
+    $var: usize k <- 0;
+    $while (k < n) { store_u8(target + k, value as uint8); k <- k + 1; }
+    $ret target;
+}
+$extern: "C" $fn: memcmp(ptr a, ptr b, usize n) -> int32 {
+    $var: usize k <- 0;
+    $while (k < n) {
+        $if (load_u8(a + k) != load_u8(b + k)) { $ret load_u8(a + k) as int32 - load_u8(b + k) as int32; }
+        k <- k + 1;
+    }
+    $ret 0;
+}
+$struct: Block { Arr[uint8:5000] bytes; uint64 tail; }
+$var: Block first_block;
+$var: Block second_block;
+@used
+$var: uint64 result;
+@used
+$var: Arr[uint8:65536] boot_stack;
+
+$fn: boot_work() -> void {
+    processor_units_off(false);
+    # large locals, repeated initialisers and whole blocks: nothing here may become a call into a library
+    $var: Block local;
+    $var: Arr[uint64:600] zeroed <- [0; 600];
+    $unsafe {
+        memset(&first_block as ptr, 7, $sizeof(Block));
+        memcpy(&second_block as ptr, &first_block as ptr, $sizeof(Block));
+        memcpy(&local as ptr, &second_block as ptr, $sizeof(Block));
+        result <- memcmp(&local as ptr, &first_block as ptr, $sizeof(Block)) as uint64 + zeroed[599];
+        result <- result + asm_twice(asm_table[1]) as uint64 + &image_end as uint64 + &device_base as uint64;
+    }
+}
+@naked @section(".boot")
+$fn: start() -> void {
+    $asm: ($target <- "x86_64") {
+        lea rsp, [rip + boot_stack + 65536]
+        call boot_work
+        ud2
+    }
+    $asm: ($target <- "arm64") {
+        bl boot_work
+        brk #0
+    }
+    $asm: ($target <- "riscv64") {
+        call boot_work
+        unimp
+    }
+}

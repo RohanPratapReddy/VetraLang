@@ -1,0 +1,202 @@
+$lang: 6;
+# flags: --float=scalar
+# targets: x86_64 arm64 riscv64
+# Calls to and from C, layouts, globals and atomics of every size, alone and between processes that share memory. The C half is
+# ../run/fixtures/portable.c. Nothing of the user library is needed.
+$struct: Mixed { uint8 a; int64 b; int16 c; float64 d; Arr[uint8:3] e; uint32 f; float32 g; uint8 i; }
+@repr(packed)
+$struct: Tight { uint8 a; uint64 b; uint16 c; uint32 d; }
+$extern: "C" {
+    $fn: c_i8(int8 a, int8 b) -> int8;
+    $fn: c_u8(uint8 a, uint8 b) -> uint8;
+    $fn: c_i16(int16 a) -> int16;
+    $fn: c_u16(uint16 a) -> uint16;
+    $fn: c_not(bool a) -> bool;
+    $fn: c_u32(uint32 a) -> uint32;
+    $fn: c_i32(int32 a) -> int32;
+    $fn: c_single(float32 a, float32 b) -> float32;
+    $fn: c_twelve(int8 a, uint8 b, int16 c, uint16 d, int32 e, uint32 f, int64 g, uint64 h, int8 i, uint16 j, bool k, char8 l) -> int64;
+    $fn: c_mixed(float64 a, float64 b, float64 c, float64 d, float64 e, float64 f, float64 g, float64 h, float64 i, int64 j, float32 k, int64 l, int64 m, int64 n, int64 o, int64 p, int64 q, int64 r, uint32 s, float32 t, int32 u, float64 v) -> float64;
+    $fn: c_singles(float32 a, float32 b, float32 c, float32 d, float32 e, float32 f, float32 g, float32 h, float32 i, float32 j) -> float32;
+    $fn: c_sizes(int32 which) -> usize;
+    $fn: c_fill(*Mixed m) -> void;
+    $fn: c_sum(*Mixed m) -> float64;
+    $fn: c_folder() -> $fn(int64, int64) -> int64;
+    $fn: c_fold(*int64 v, int64 n, $fn(int64, int64) -> int64 f) -> int64;
+    $fn: c_calls_mvc() -> int32;
+    $fn: c_shared(int64 bytes) -> ptr;
+    $fn: c_start() -> int64;
+    $fn: c_leave(int64 status) -> void;
+    $fn: c_wait(int64 child) -> int64;
+    $fn: c_add(*uint32 word, *uint64 wide, int64 times) -> void;
+    $fn: c_report(ptr what, int64 number) -> void;
+}
+$extern: "C" $var: int64 c_global;
+@used
+$var: int64 v_global <- 1234567;
+
+$extern: "C" $fn: v_twelve(int8 a, uint8 b, int16 c, uint16 d, int32 e, uint32 f, int64 g, uint64 h, int8 i, uint16 j, bool k, char8 l) -> int64 {
+    $var: int64 r <- a as int64;
+    r <- r +% 3 *% (b as int64) +% 5 *% (c as int64) +% 7 *% (d as int64) +% 11 *% (e as int64) +% 13 *% (f as int64);
+    r <- r +% 17 *% g +% 19 *% (h as int64) +% 23 *% (i as int64) +% 29 *% (j as int64) +% 31 *% (k as int64) +% 37 *% (l as int64);
+    $ret r;
+}
+$extern: "C" $fn: v_mixed(float64 a, float64 b, float64 c, float64 d, float64 e, float64 f, float64 g, float64 h, float64 i, int64 j, float32 k, int64 l, int64 m, int64 n, int64 o, int64 p, int64 q, int64 r, uint32 s, float32 t, int32 u, float64 v) -> float64 {
+    $ret a + 2.0 * b + 3.0 * c + 4.0 * d + 5.0 * e + 6.0 * f + 7.0 * g + 8.0 * h + 9.0 * i + 10.0 * (j as float64) + 11.0 * (k as float64) + 12.0 * (l as float64) + 13.0 * (m as float64) + 14.0 * (n as float64) + 15.0 * (o as float64) + 16.0 * (p as float64) + 17.0 * (q as float64) + 18.0 * (r as float64) + 19.0 * (s as float64) + 20.0 * (t as float64) + 21.0 * (u as float64) + 22.0 * v;
+}
+$extern: "C" $fn: v_i8(int8 a) -> int8 { $ret -a - 1; }
+$extern: "C" $fn: v_u8(uint8 a) -> uint8 { $ret a +% 1; }
+$extern: "C" $fn: v_u16(uint16 a) -> uint16 { $ret a +% 1; }
+$extern: "C" $fn: v_u32(uint32 a) -> uint32 { $ret a + 7; }
+$extern: "C" $fn: v_i32(int32 a) -> int32 { $ret -a; }
+$extern: "C" $fn: v_odd(int32 a) -> bool { $ret (a & 1) != 0; }
+$extern: "C" $fn: v_single(float32 a) -> float32 { $ret a / 2.0; }
+
+$var: int32 failures;
+$fn: expect(bool good, ptr what, int64 number) -> void {
+    $if (good) { $ret; }
+    $unsafe { c_report(what, number); }
+    failures <- failures + 1;
+}
+$fn: times_ten(int64 a, int64 b) -> int64 { $ret a * 10 + b; }
+
+$fn: calls() -> void {
+    $unsafe {
+        expect(c_i8(-100, 27) == -127, "c_i8", 0);
+        expect(c_u8(200, 100) == 44, "c_u8", 0);
+        expect(c_i16(-10000) == -30000, "c_i16", 0);
+        expect(c_u16(1) == 65534, "c_u16", 0);
+        expect(c_not(false) && !c_not(true), "c_not", 0);
+        expect(c_u32(3) == (3 as uint32) *% 2654435761, "c_u32", 0);
+        expect(c_i32(2000000000) == -2000000000, "c_i32", 0);
+        expect(c_single(1.5, 0.25) == 3.25, "c_single", 0);
+        $var: int64 here <- v_twelve(-1, 200, -300, 60000, -100000, 4000000000, -5000000000, 7000000000, -8, 9, true, 250);
+        expect(c_twelve(-1, 200, -300, 60000, -100000, 4000000000, -5000000000, 7000000000, -8, 9, true, 250) == here, "c_twelve", here);
+        $var: float64 wide <- v_mixed(1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.25, -10, 11.5, 12, 13, 14, 15, 16, 17, -18, 4000000000, 20.5, -21, 22.75);
+        expect(c_mixed(1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.25, -10, 11.5, 12, 13, 14, 15, 16, 17, -18, 4000000000, 20.5, -21, 22.75) == wide, "c_mixed", wide as int64);
+        expect(c_singles(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.5) == 390.0, "c_singles", 0);
+        $var: int32 back <- c_calls_mvc();
+        expect(back == 0, "calls from C, failed groups", back as int64);
+        expect(c_global == 4242, "c_global", c_global);
+    }
+}
+$fn: layouts() -> void {
+    $var: Mixed m;
+    $unsafe {
+        expect(c_sizes(0) == $sizeof(Mixed) as usize, "size of Mixed", c_sizes(0) as int64);
+        expect(c_sizes(1) == offset_of(Mixed, b) as usize, "offset b", 0);
+        expect(c_sizes(2) == offset_of(Mixed, d) as usize, "offset d", 0);
+        expect(c_sizes(3) == offset_of(Mixed, f) as usize, "offset f", 0);
+        expect(c_sizes(4) == offset_of(Mixed, i) as usize, "offset i", 0);
+        expect(c_sizes(5) == $sizeof(Tight) as usize, "size of Tight", c_sizes(5) as int64);
+        expect(c_sizes(6) == offset_of(Tight, d) as usize, "packed offset d", 0);
+        c_fill(&m);
+        expect(m.a == 1 && m.b == -2 && m.c == -3 && m.d == 4.5 && m.e[2] == 6 && m.f == 7 && m.g == 8.5 && m.i == 9, "fields filled by C", 0);
+        expect(c_sum(&m) == 1.0 - 4.0 - 9.0 + 18.0 + 30.0 + 42.0 + 59.5 + 72.0, "sum by C", 0);
+        $var: Arr[int64:3] v <- [2, 3, 4];
+        expect(c_fold(&v[0], 3, times_ten) == 1234, "C calls through a function value", 0);
+        $var: $fn(int64, int64) -> int64 folder <- c_folder();
+        expect(folder(1, 5) == 16, "a function value from C", 0);
+    }
+}
+
+$var: uint8 one_byte;
+$var: uint16 two_bytes;
+$var: uint32 four_bytes;
+$var: uint64 eight_bytes;
+$var: int8 signed_byte;
+$var: int16 signed_half;
+$var: int32 signed_word;
+# neighbours of a narrow atomic keep their bytes
+$var: Arr[uint8:8] row;
+
+$fn: alone() -> void {
+    atomic_store(&one_byte, 250, MemoryOrder::SeqCst);
+    expect(atomic_fetch_add(&one_byte, 10, MemoryOrder::SeqCst) == 250 && atomic_load(&one_byte, MemoryOrder::SeqCst) == 4, "one byte add", 0);
+    atomic_store(&two_bytes, 65530, MemoryOrder::Release);
+    expect(atomic_fetch_add(&two_bytes, 10, MemoryOrder::AcqRel) == 65530 && atomic_load(&two_bytes, MemoryOrder::Acquire) == 4, "two byte add", 0);
+    atomic_store(&four_bytes, 0xFFFFFFFE, MemoryOrder::Relaxed);
+    expect(atomic_fetch_add(&four_bytes, 5, MemoryOrder::Relaxed) == 0xFFFFFFFE && atomic_load(&four_bytes, MemoryOrder::Relaxed) == 3, "four byte add", 0);
+    atomic_store(&eight_bytes, 0xFFFFFFFFFFFFFFFE, MemoryOrder::SeqCst);
+    expect(atomic_fetch_add(&eight_bytes, 5, MemoryOrder::SeqCst) == 0xFFFFFFFFFFFFFFFE && atomic_load(&eight_bytes, MemoryOrder::SeqCst) == 3, "eight byte add", 0);
+    atomic_store(&signed_byte, -100, MemoryOrder::SeqCst);
+    expect(atomic_fetch_add(&signed_byte, -1, MemoryOrder::SeqCst) == -100 && atomic_load(&signed_byte, MemoryOrder::SeqCst) == -101, "signed byte", 0);
+    expect(atomic_compare_exchange(&signed_byte, -101, -5, MemoryOrder::SeqCst) == -101, "signed byte exchange", 0);
+    expect(atomic_compare_exchange(&signed_byte, -101, 7, MemoryOrder::SeqCst) == -5 && signed_byte == -5, "signed byte refused exchange", signed_byte as int64);
+    atomic_store(&signed_half, -2, MemoryOrder::SeqCst);
+    expect(atomic_compare_exchange(&signed_half, -2, -30000, MemoryOrder::SeqCst) == -2 && atomic_load(&signed_half, MemoryOrder::SeqCst) == -30000, "signed half exchange", 0);
+    atomic_store(&signed_word, -3, MemoryOrder::SeqCst);
+    expect(atomic_compare_exchange(&signed_word, -3, -2000000000, MemoryOrder::SeqCst) == -3 && atomic_load(&signed_word, MemoryOrder::SeqCst) == -2000000000, "signed word exchange", 0);
+    expect(atomic_compare_exchange(&eight_bytes, 3, 0x8000000000000001, MemoryOrder::SeqCst) == 3 && eight_bytes == 0x8000000000000001, "eight byte exchange", 0);
+    $var: int64 k <- 0;
+    $while (k < 8) { row[k] <- (k + 1) as uint8; k <- k + 1; }
+    atomic_fetch_add(&row[5], 255, MemoryOrder::SeqCst);
+    atomic_compare_exchange(&row[2], 3, 200, MemoryOrder::SeqCst);
+    expect(row[0] == 1 && row[1] == 2 && row[2] == 200 && row[3] == 4 && row[4] == 5 && row[5] == 5 && row[6] == 7 && row[7] == 8, "neighbours of narrow atomics", 0);
+    $fence(MemoryOrder::SeqCst);
+    $fence(MemoryOrder::Acquire);
+    $fence(MemoryOrder::Release);
+    $fence(MemoryOrder::AcqRel);
+}
+
+$const: int64 WORKERS <- 4;
+$const: int64 ROUNDS <- 20000;
+$struct: Shared { uint8 byte; uint8 byte_other; uint16 half; uint32 word; uint64 wide; uint32 gate; uint32 spare; uint64 guarded; uint8 lock_byte; }
+# every process adds to counters of every size, and to a plain counter behind locks made of a word and of a byte
+$fn: work(*Shared s) -> void {
+    $var: int64 i <- 0;
+    $while (i < ROUNDS) {
+        atomic_fetch_add(&s.byte, 1, MemoryOrder::SeqCst);
+        atomic_fetch_add(&s.byte_other, 3, MemoryOrder::SeqCst);
+        atomic_fetch_add(&s.half, 1, MemoryOrder::SeqCst);
+        $while (atomic_compare_exchange(&s.gate, 0, 1, MemoryOrder::SeqCst) != 0) { }
+        $while (atomic_compare_exchange(&s.lock_byte, 0, 1, MemoryOrder::SeqCst) != 0) { }
+        s.guarded <- s.guarded + 1;
+        atomic_store(&s.lock_byte, 0, MemoryOrder::Release);
+        atomic_store(&s.gate, 0, MemoryOrder::Release);
+        i <- i + 1;
+    }
+    $unsafe { c_add(&s.word, &s.wide, ROUNDS); }
+    $var: int64 j <- 0;
+    $while (j < ROUNDS) {
+        atomic_fetch_add(&s.word, 1, MemoryOrder::SeqCst);
+        atomic_fetch_add(&s.wide, 1, MemoryOrder::SeqCst);
+        j <- j + 1;
+    }
+}
+$fn: between_processes() -> void {
+    $var: ptr memory <- 0 as ptr;
+    $unsafe { memory <- c_shared(4096); }
+    $var: *Shared s <- memory as *Shared;
+    $var: Arr[int64:WORKERS] children;
+    $var: int64 k <- 0;
+    $while (k < WORKERS) {
+        $unsafe {
+            children[k] <- c_start();
+            $if (children[k] == 0) { work(s); c_leave(0); }
+        }
+        expect(children[k] > 0, "start of a process", children[k]);
+        k <- k + 1;
+    }
+    k <- 0;
+    $while (k < WORKERS) {
+        $var: int64 status <- 0;
+        $unsafe { status <- c_wait(children[k]); }
+        expect(status == 0, "end of a process", status);
+        k <- k + 1;
+    }
+    $var: int64 all <- WORKERS * ROUNDS;
+    expect(s.byte as int64 == all % 256, "shared byte", s.byte as int64);
+    expect(s.byte_other as int64 == (3 * all) % 256, "shared neighbour byte", s.byte_other as int64);
+    expect(s.half as int64 == all % 65536, "shared half", s.half as int64);
+    expect(s.word as int64 == 2 * all, "shared word", s.word as int64);
+    expect(s.wide as int64 == 2 * all, "shared wide word", s.wide as int64);
+    expect(s.guarded as int64 == all, "counter behind the locks", s.guarded as int64);
+}
+$fn: main() -> int32 {
+    calls();
+    layouts();
+    alone();
+    between_processes();
+    $ret failures;
+}

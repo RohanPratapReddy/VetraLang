@@ -1,0 +1,151 @@
+$lang: 6;
+# status: 0
+# Firmware and kernel images linked with scripts: entry address, section placement, symbols, no undefined symbol, nothing hosted, no vector
+# instruction, and the privileged instructions of the libraries. The images are read and disassembled (/usr/bin/objdump), never booted.
+$import: user;
+$import: parts/tools;
+
+$var: Arr[uint8:4194304] image;
+$var: int64 image_bytes;
+
+$fn: word16(int64 at) -> int64 { $ret load_u16(&image[at] as ptr) as int64; }
+$fn: word32(int64 at) -> int64 { $ret load_u32(&image[at] as ptr) as int64; }
+$fn: word64(int64 at) -> int64 { $ret load_i64(&image[at] as ptr); }
+$fn: take_image(ptr path) -> bool {
+    image_bytes <- file_read(path);
+    $if (image_bytes < 64) { $ret false; }
+    bytes_copy(&image[0] as ptr, file_bytes(), image_bytes);
+    $ret bytes_equal(&image[1] as ptr, "ELF", 3);
+}
+$fn: section_header(int64 k) -> int64 { $ret word64(40) + k * word16(58); }
+$fn: section_count() -> int64 { $ret word16(60); }
+$fn: section_name(int64 k) -> ptr {
+    $var: int64 names <- word64(section_header(word16(62)) + 24);
+    $ret &image[names + word32(section_header(k))] as ptr;
+}
+# whether a section of the name holds program bytes at the address
+$fn: section_at(ptr name, int64 address) -> bool {
+    $var: int64 k <- 0;
+    $while (k < section_count()) {
+        $if (text_equal(section_name(k), name)) { $ret word32(section_header(k) + 4) == 1 && word64(section_header(k) + 16) == address; }
+        k += 1;
+    }
+    $ret false;
+}
+# the file offset of the symbol of the name, or 0
+$fn: symbol(ptr name) -> int64 {
+    $var: int64 k <- 0;
+    $while (k < section_count()) {
+        $var: int64 h <- section_header(k);
+        $if (word32(h + 4) == 2) {
+            $var: int64 names <- word64(section_header(word32(h + 40)) + 24);
+            $var: int64 at <- word64(h + 24);
+            $var: int64 end <- at + word64(h + 32);
+            $while (at < end) {
+                $if (text_equal(&image[names + word32(at)] as ptr, name)) { $ret at; }
+                at += 24;
+            }
+        }
+        k += 1;
+    }
+    $ret 0;
+}
+# type of a symbol: 1 object, 2 function; binding: 2 weak. -1 when it is missing
+$fn: symbol_type(ptr name) -> int64 { $var: int64 at <- symbol(name); $if (at == 0) { $ret -1; } $ret image[at + 4] as int64 % 16; }
+$fn: symbol_binding(ptr name) -> int64 { $var: int64 at <- symbol(name); $if (at == 0) { $ret -1; } $ret image[at + 4] as int64 // 16; }
+$fn: undefined_symbols() -> int64 {
+    $var: int64 found <- 0;
+    $var: int64 k <- 0;
+    $while (k < section_count()) {
+        $var: int64 h <- section_header(k);
+        $if (word32(h + 4) == 2) {
+            $var: int64 at <- word64(h + 24) + 24;
+            $var: int64 end <- word64(h + 24) + word64(h + 32);
+            $while (at < end) {
+                $if (word16(at + 6) == 0 && word32(at) != 0) { found += 1; }
+                at += 24;
+            }
+        }
+        k += 1;
+    }
+    $ret found;
+}
+$fn: disassemble(ptr path) -> int64 {
+    command_start("/usr/bin/objdump");
+    command_word("-d");
+    command_word(path);
+    check(command_run("listing.txt") == 0, "objdump failed on", path);
+    $ret file_read("listing.txt");
+}
+$fn: listed(int64 n, ptr piece) -> bool { $ret holds(file_bytes(), n, piece); }
+$fn: link_with(ptr mvc, ptr profile, ptr script, ptr entry, ptr source, ptr output) -> bool {
+    command_start(mvc);
+    command_word("build");
+    command_word(profile);
+    command_word("-T");
+    command_word(script);
+    $if (entry as int64 != 0) { command_word(entry); }
+    command_word(source);
+    command_word("-o");
+    command_word(output);
+    $var: int64 status <- command_run("build.log");
+    $if (status == 0) { $ret true; }
+    $var: int64 n <- file_read("build.log");
+    $if (n > 0) { print(file_bytes()); }
+    check(false, "does not link:", source);
+    $ret false;
+}
+$fn: placed(ptr mvc, ptr links, ptr profile, ptr output) -> void {
+    $if (!link_with(mvc, profile, joined(links, "image.ld"), 0 as ptr, joined(links, "image.vtra"), output)) { $ret; }
+    $if (!take_image(output)) { check(false, "not an ELF file:", output); $ret; }
+    check(word16(16) == 2 && word64(24) >= 0x100000 && word64(24) < 0x101000, "entry address of", output);
+    check(section_at(".vectors", 0x100000), "the vector section of", output);
+    check(symbol_binding("spare") == 2, "weak symbol spare of", output);
+    check(symbol_type("reset") == 2, "function reset of", output);
+    check(symbol_type("marker") == 1, "object marker of", output);
+    check(symbol("_start") == 0 && symbol("main") == 0, "a hosted entry appeared in", output);
+    check(undefined_symbols() == 0, "undefined symbols in", output);
+    $var: int64 n <- disassemble(output);
+    check(!listed(n, "syscall") && !listed(n, "%xmm"), "a system call or vector instruction in", output);
+}
+$fn: booted(ptr mvc, ptr links, ptr profile, ptr entry, ptr name, ptr output, bool kernel) -> void {
+    $if (!link_with(mvc, profile, joined(links, "boot.ld"), entry, joined(links, name), output)) { $ret; }
+    $if (!take_image(output)) { check(false, "not an ELF file:", output); $ret; }
+    check(word64(24) == 0x100000, "entry address of", output);
+    check(undefined_symbols() == 0, "undefined symbols in", output);
+    $var: int64 n <- disassemble(output);
+    check(!listed(n, "%xmm") && !listed(n, "%ymm") && !listed(n, "%zmm"), "vector instructions in", output);
+    check(listed(n, "iretq") && listed(n, "lidt"), "interrupt instructions missing in", output);
+    check(!listed(n, "\tsyscall"), "a system call instruction in", output);
+    $if (kernel) { check(listed(n, "sysretq") && listed(n, "wrmsr"), "the system call entry is missing in", output); }
+}
+$fn: object_of(ptr mvc, ptr links, ptr output) -> int64 {
+    command_start(mvc);
+    command_word("build");
+    command_word("--profile=firmware");
+    command_word("-c");
+    command_word(joined(links, "image.vtra"));
+    command_word("-o");
+    command_word(output);
+    check(command_run("build.log") == 0, "object build", output);
+    $ret file_read(output);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr root <- setting(argc, argv, "VETRA_ROOT");
+    $var: ptr folder <- setting(argc, argv, "VETRA_TEST_DIR");
+    $if (root as int64 == 0 || folder as int64 == 0) { print_line("VETRA_ROOT and VETRA_TEST_DIR are needed"); $ret 2; }
+    $var: ptr mvc <- joined(root, "/bin/mvc");
+    $var: ptr links <- joined(folder, "/../link/");
+    placed(mvc, links, "--profile=firmware", "image.firmware");
+    placed(mvc, links, "--profile=kernel", "image.kernel");
+    booted(mvc, links, "--profile=firmware", "--entry=reset", "firmware_image.vtra", "firmware.elf", false);
+    booted(mvc, links, "--profile=kernel", "--entry=start", "kernel_image.vtra", "kernel.elf", true);
+    $var: int64 n <- object_of(mvc, links, "first.o");
+    $if (n > 0) {
+        bytes_copy(&image[0] as ptr, file_bytes(), n);
+        check(word16(16) == 1, "not a relocatable object:", "first.o");
+        check(object_of(mvc, links, "second.o") == n && bytes_equal(&image[0] as ptr, file_bytes(), n), "two builds differ:", "image.vtra");
+    }
+    $if (test_failures != 0) { $ret 1; }
+    $ret 0;
+}
