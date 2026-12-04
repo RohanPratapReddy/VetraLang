@@ -1,0 +1,208 @@
+$lang: 6;
+# mvc toolkit, network: the internet protocol with long addresses (IPv6, RFC 8200): its header read from bytes that are not trusted and
+# written into bytes of the caller, the walk over the extension headers to the data of the layer above, the pseudo header of its checksums
+# and the messages of its control protocol (RFC 4443, types as in linux/icmpv6.h). A routing header with segments left, an unknown option
+# that asks for more than being stepped over, an encapsulated payload and a jumbogram are answered as unsupported. Neighbour discovery is
+# not read. Plain logic for every profile.
+$import: ../core/span;
+$import: checksums;
+
+$const: uint64 WIDE_HEADER <- 40;
+$const: uint64 WIDE_HOP_OPTIONS <- 0;
+$const: uint64 WIDE_ROUTING <- 43;
+$const: uint64 WIDE_FRAGMENT <- 44;
+$const: uint64 WIDE_ENCAPSULATED <- 50;
+$const: uint64 WIDE_AUTHENTICATION <- 51;
+$const: uint64 WIDE_CONTROL <- 58;
+$const: uint64 WIDE_NOTHING <- 59;
+$const: uint64 WIDE_DESTINATION_OPTIONS <- 60;
+$const: uint64 WIDE_FRAGMENT_HEADER <- 8;
+# the smallest packet every link carries
+$const: uint64 WIDE_LEAST_LINK <- 1280;
+# the most extension headers a packet is walked over
+$const: uint64 WIDE_EXTENSIONS_MOST <- 8;
+
+$const: uint64 WIDE_CONTROL_UNREACHABLE <- 1;
+$const: uint64 WIDE_CONTROL_TOO_BIG <- 2;
+$const: uint64 WIDE_CONTROL_TIME_EXCEEDED <- 3;
+$const: uint64 WIDE_CONTROL_BAD_PARAMETER <- 4;
+$const: uint64 WIDE_CONTROL_ECHO <- 128;
+$const: uint64 WIDE_CONTROL_ECHO_REPLY <- 129;
+
+# the sixteen bytes as two numbers, the first byte on the wire highest
+$struct: WideAddress { uint64 high; uint64 low; }
+$struct: WideHeader { uint64 traffic; uint64 flow; uint64 payload; uint64 next; uint64 hops; WideAddress source; WideAddress destination; }
+# what the walk found: protocol is that of the data at offset (from the start of the packet), length bytes of it. For a fragment,
+# identification, place (in bytes) and more describe it; unfragmented is where the fragment header begins
+$struct: WideUpper { uint64 protocol; uint64 offset; uint64 length; bool fragment; uint64 identification; uint64 place; bool more; uint64 unfragmented; }
+$struct: WideControl { uint64 type; uint64 code; uint32 word; uint64 payload; uint64 length; }
+
+$fn: wide_same(&WideAddress a, &WideAddress b) -> bool { $ret a.high == b.high && a.low == b.low; }
+$fn: wide_group(&WideAddress a) -> bool { $ret (a.high >&s 56) == 0xFF; }
+$fn: wide_link_local(&WideAddress a) -> bool { $ret (a.high >&s 54) == 0x3FA; }
+$fn: wide_unspecified(&WideAddress a) -> bool { $ret a.high == 0 && a.low == 0; }
+$fn: wide_loop(&WideAddress a) -> bool { $ret a.high == 0 && a.low == 1; }
+# whether the first bits bits agree; none match a prefix longer than 128
+$fn: wide_prefix_matches(&WideAddress a, &WideAddress network, uint64 bits) -> bool {
+    $if (bits > 128) { $ret false; }
+    $if (bits == 0) { $ret true; }
+    $if (bits <= 64) { $ret ((a.high ^ network.high) >&s (64 - bits)) == 0; }
+    $ret a.high == network.high && ((a.low ^ network.low) >&s (128 - bits)) == 0;
+}
+
+# bytes after the payload length are padding of the link
+$fn: wide_read(&mut Span s, &mut WideHeader h) -> int64 {
+    $if (span_length(&*s) < WIDE_HEADER) { $ret NETWORK_SHORT; }
+    $var: uint64 first <- span_be32(&mut *s, 0) as uint64;
+    $if ((first >&s 28) != 6) { $ret NETWORK_UNSUPPORTED; }
+    h.traffic <- (first >&s 20) & 255;
+    h.flow <- first & 0xFFFFF;
+    h.payload <- span_be16(&mut *s, 4) as uint64;
+    h.next <- span_u8(&mut *s, 6) as uint64;
+    h.hops <- span_u8(&mut *s, 7) as uint64;
+    h.source.high <- span_be64(&mut *s, 8);
+    h.source.low <- span_be64(&mut *s, 16);
+    h.destination.high <- span_be64(&mut *s, 24);
+    h.destination.low <- span_be64(&mut *s, 32);
+    $if (WIDE_HEADER + h.payload > span_length(&*s)) { $ret NETWORK_SHORT; }
+    # a group never sends
+    $if ((h.source.high >&s 56) == 0xFF) { $ret NETWORK_BAD; }
+    $ret NETWORK_GOOD;
+}
+# writes the fixed header and answers 40; 0 when it does not fit or a field is out of range
+$fn: wide_write(&mut Span out, &WideHeader h) -> uint64 {
+    $if (h.traffic > 255 || h.flow > 0xFFFFF || h.payload > 65535 || h.next > 255 || h.hops > 255) { $ret 0; }
+    $if (!span_fits(&mut *out, 0, WIDE_HEADER)) { $ret 0; }
+    span_put_big(&mut *out, 0, 4, 0x60000000 | (h.traffic <&s 20) | h.flow);
+    span_put_big(&mut *out, 4, 2, h.payload);
+    span_put_big(&mut *out, 6, 1, h.next);
+    span_put_big(&mut *out, 7, 1, h.hops);
+    span_put_big(&mut *out, 8, 8, h.source.high);
+    span_put_big(&mut *out, 16, 8, h.source.low);
+    span_put_big(&mut *out, 24, 8, h.destination.high);
+    span_put_big(&mut *out, 32, 8, h.destination.low);
+    $ret WIDE_HEADER;
+}
+# the options of a hop by hop or destination header, from at to end
+$fn: wide_options(&mut Span s, uint64 at, uint64 end) -> int64 {
+    $var: uint64 i <- at;
+    $while (i < end) {
+        $var: uint64 type <- span_u8(&mut *s, i) as uint64;
+        $if (type == 0) { i += 1; $continue; }
+        $if (i + 1 >= end) { $ret NETWORK_BAD; }
+        $var: uint64 length <- span_u8(&mut *s, i + 1) as uint64;
+        $if (length > end - i - 2) { $ret NETWORK_BAD; }
+        # padding and options whose two highest bits are 0 may be stepped over
+        $if (type != 1 && (type >&s 6) != 0) { $ret NETWORK_UNSUPPORTED; }
+        i += 2 + length;
+    }
+    $ret NETWORK_GOOD;
+}
+# walks the extension headers of a packet that wide_read answered good for. A fragment with a place above 0 ends the walk at its fragment
+# header: protocol then is what the first fragment's data begins with
+$fn: wide_walk(&mut Span s, &WideHeader h, &mut WideUpper u) -> int64 {
+    $var: uint64 end <- WIDE_HEADER + h.payload;
+    $var: uint64 at <- WIDE_HEADER;
+    $var: uint64 next <- h.next;
+    $var: uint64 seen <- 0;
+    u.fragment <- false;
+    u.identification <- 0;
+    u.place <- 0;
+    u.more <- false;
+    u.unfragmented <- 0;
+    $if (end > span_length(&*s)) { $ret NETWORK_SHORT; }
+    $while (next == WIDE_HOP_OPTIONS || next == WIDE_ROUTING || next == WIDE_FRAGMENT || next == WIDE_DESTINATION_OPTIONS || next == WIDE_AUTHENTICATION) {
+        # hop by hop options come first or not at all
+        $if (next == WIDE_HOP_OPTIONS && at != WIDE_HEADER) { $ret NETWORK_BAD; }
+        seen += 1;
+        $if (seen > WIDE_EXTENSIONS_MOST) { $ret NETWORK_UNSUPPORTED; }
+        $if (end - at < 8) { $ret NETWORK_BAD; }
+        $var: uint64 following <- span_u8(&mut *s, at) as uint64;
+        $var: uint64 length <- ((span_u8(&mut *s, at + 1) as uint64) + 1) * 8;
+        $if (next == WIDE_FRAGMENT) { length <- WIDE_FRAGMENT_HEADER; }
+        $if (next == WIDE_AUTHENTICATION) { length <- ((span_u8(&mut *s, at + 1) as uint64) + 2) * 4; }
+        $if (length > end - at) { $ret NETWORK_BAD; }
+        $if (next == WIDE_HOP_OPTIONS || next == WIDE_DESTINATION_OPTIONS) {
+            $var: int64 answer <- wide_options(&mut *s, at + 2, at + length);
+            $if (answer != NETWORK_GOOD) { $ret answer; }
+        } $else $if (next == WIDE_ROUTING) {
+            $if (span_u8(&mut *s, at + 3) != 0) { $ret NETWORK_UNSUPPORTED; }
+        } $else $if (next == WIDE_FRAGMENT) {
+            $if (u.fragment) { $ret NETWORK_BAD; }
+            $var: uint64 field <- span_be16(&mut *s, at + 2) as uint64;
+            u.fragment <- true;
+            u.unfragmented <- at;
+            u.place <- field & 0xFFF8;
+            u.more <- (field & 1) != 0;
+            u.identification <- span_be32(&mut *s, at + 4) as uint64;
+            $var: uint64 body <- end - at - length;
+            $if ((u.more && (body % 8 != 0 || body == 0)) || u.place + body > 65535) { $ret NETWORK_BAD; }
+            $if (u.place != 0) {
+                u.protocol <- following;
+                u.offset <- at + length;
+                u.length <- body;
+                $ret NETWORK_GOOD;
+            }
+        }
+        next <- following;
+        at += length;
+    }
+    $if (next == WIDE_ENCAPSULATED) { $ret NETWORK_UNSUPPORTED; }
+    u.protocol <- next;
+    u.offset <- at;
+    u.length <- end - at;
+    $ret NETWORK_GOOD;
+}
+$fn: wide_fragment_write(&mut Span out, uint64 offset, uint64 next, uint64 place, bool more, uint64 identification) -> bool {
+    $if (next > 255 || (place & 7) != 0 || place > 0xFFF8 || identification > 0xFFFFFFFF) { $ret false; }
+    $if (!span_fits(&mut *out, offset, WIDE_FRAGMENT_HEADER)) { $ret false; }
+    $var: uint64 field <- place;
+    $if (more) { field <- field | 1; }
+    span_put_big(&mut *out, offset, 1, next);
+    span_put_big(&mut *out, offset + 1, 1, 0);
+    span_put_big(&mut *out, offset + 2, 2, field);
+    span_put_big(&mut *out, offset + 4, 4, identification);
+    $ret true;
+}
+
+# the sum of the pseudo header that the checksums of the layers above begin with
+$fn: wide_checksum_pseudo(&WideAddress source, &WideAddress destination, uint64 protocol, uint64 length) -> uint64 {
+    $var: uint64 sum <- 0;
+    $var: uint64 shift <- 0;
+    $while (shift < 64) {
+        sum <- checksum_word(sum, source.high >&s shift);
+        sum <- checksum_word(sum, source.low >&s shift);
+        sum <- checksum_word(sum, destination.high >&s shift);
+        sum <- checksum_word(sum, destination.low >&s shift);
+        shift += 16;
+    }
+    sum <- checksum_word(sum, length >&s 16);
+    sum <- checksum_word(sum, length);
+    $ret checksum_word(sum, protocol);
+}
+# a message of the control protocol; the span is the data the walk found, whole
+$fn: wide_control_read(&mut Span s, &WideAddress source, &WideAddress destination, &mut WideControl m) -> int64 {
+    $var: uint64 whole <- span_length(&*s);
+    $if (whole < 8) { $ret NETWORK_SHORT; }
+    $if (whole > 65535) { $ret NETWORK_BAD; }
+    $if (checksum_finish(checksum_add(wide_checksum_pseudo(source, destination, WIDE_CONTROL, whole), &mut *s, 0, whole)) != 0) { $ret NETWORK_BAD_SUM; }
+    m.type <- span_u8(&mut *s, 0) as uint64;
+    m.code <- span_u8(&mut *s, 1) as uint64;
+    m.word <- span_be32(&mut *s, 4);
+    m.payload <- 8;
+    m.length <- whole - 8;
+    $ret NETWORK_GOOD;
+}
+# out holds payload bytes from offset 8 on: writes the header and the checksum, and answers the whole length or 0
+$fn: wide_control_write(&mut Span out, &WideAddress source, &WideAddress destination, uint64 type, uint64 code, uint32 word, uint64 payload) -> uint64 {
+    $if (type > 255 || code > 255 || payload > 65527) { $ret 0; }
+    $var: uint64 whole <- 8 + payload;
+    $if (!span_fits(&mut *out, 0, whole)) { $ret 0; }
+    span_put_big(&mut *out, 0, 1, type);
+    span_put_big(&mut *out, 1, 1, code);
+    span_put_big(&mut *out, 2, 2, 0);
+    span_put_big(&mut *out, 4, 4, word as uint64);
+    $var: uint16 sum <- checksum_finish(checksum_add(wide_checksum_pseudo(source, destination, WIDE_CONTROL, whole), &mut *out, 0, whole));
+    span_put_big(&mut *out, 2, 2, sum as uint64);
+    $ret whole;
+}

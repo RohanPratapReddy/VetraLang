@@ -1,7 +1,8 @@
 $lang: 6;
-# mvc toolkit, network: the segment of TCP over IPv4, read from bytes that are not trusted and written into bytes of the caller, its
-# checksum, the options a connection is opened with (kinds as in the kernel's net/tcp.h), and the arithmetic of sequence numbers with the
-# test of RFC 9293 for whether a segment falls into the window. This is not a connection: states, timers and congestion are not here.
+# mvc toolkit, network: the segment of TCP, read from bytes that are not trusted and written into bytes of the caller, its checksum (over
+# IPv4, or over a pseudo header of the caller), the options a connection is opened with (kinds as in the kernel's net/tcp.h), and the
+# arithmetic of sequence numbers with the test of RFC 9293 for whether a segment falls into the window. The states of a connection are in
+# connections; congestion control is not here.
 # Plain logic for every profile.
 $import: ../core/span;
 $import: checksums;
@@ -29,12 +30,17 @@ $struct: SegmentOptions { uint64 largest; uint64 scale; bool has_scale; bool sel
 
 $fn: segment_read(&mut Span s, uint32 source, uint32 destination, &mut Segment g) -> int64 {
     $var: uint64 whole <- span_length(&*s);
+    $ret segment_read_over(s, checksum_pseudo(source, destination, 6, whole), g);
+}
+# the same under a pseudo header of the caller: pseudo is its sum, with the length of the span in it
+$fn: segment_read_over(&mut Span s, uint64 pseudo, &mut Segment g) -> int64 {
+    $var: uint64 whole <- span_length(&*s);
     $if (whole < SEGMENT_HEADER) { $ret NETWORK_SHORT; }
     $if (whole > 65535) { $ret NETWORK_BAD; }
     $var: uint64 header <- ((span_u8(&mut *s, 12) as uint64) >&s 4) * 4;
     $if (header < SEGMENT_HEADER) { $ret NETWORK_BAD; }
     $if (header > whole) { $ret NETWORK_SHORT; }
-    $if (checksum_finish(checksum_add(checksum_pseudo(source, destination, 6, whole), &mut *s, 0, whole)) != 0) { $ret NETWORK_BAD_SUM; }
+    $if (checksum_finish(checksum_add(pseudo, &mut *s, 0, whole)) != 0) { $ret NETWORK_BAD_SUM; }
     g.source_port <- span_be16(&mut *s, 0) as uint64;
     g.destination_port <- span_be16(&mut *s, 2) as uint64;
     g.sequence <- span_be32(&mut *s, 4);

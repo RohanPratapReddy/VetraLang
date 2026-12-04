@@ -1,0 +1,83 @@
+$lang: 6;
+# mvc toolkit, network: putting the fragments of one datagram together, for either internet protocol, into storage of the caller. As RFC
+# 8200 demands of IPv6, and as a strict choice for IPv4, fragments that overlap give the whole datagram up; one that repeats another exactly
+# is dropped. Which datagram a fragment belongs to (addresses, protocol, identification), how many are under way at once and when one is
+# given up for being late (the caller's clock; RFC 8200 allows 60 seconds) are the program's. Plain logic for every profile.
+$import: ../core/span;
+
+$const: int64 FRAGMENT_KEPT <- 0;
+$const: int64 FRAGMENT_COMPLETE <- 1;
+$const: int64 FRAGMENT_REPEATED <- 2;
+# the datagram is given up: pieces overlap or disagree about its end
+$const: int64 FRAGMENT_ABANDONED <- 3;
+# it does not fit the storage; given up too
+$const: int64 FRAGMENT_NO_ROOM <- 4;
+# not a fragment any sender may make; nothing changes
+$const: int64 FRAGMENT_BAD <- 5;
+
+$struct: FragmentPiece { uint64 start; uint64 end; }
+$struct: Reassembly {
+    *uint8 bytes;
+    uint64 capacity;
+    *FragmentPiece pieces;
+    uint64 most;
+    uint64 count;
+    # how many bytes are there, and the length once the last fragment has said it
+    uint64 held;
+    uint64 total;
+    bool ended;
+    bool given_up;
+}
+
+$fn: reassembly_reset(&mut Reassembly r) -> void {
+    r.count <- 0;
+    r.held <- 0;
+    r.total <- 0;
+    r.ended <- false;
+    r.given_up <- false;
+}
+$fn: reassembly_start(&mut Reassembly r, *uint8 bytes, uint64 capacity, *FragmentPiece pieces, uint64 most) -> bool {
+    r.bytes <- bytes;
+    r.capacity <- 0;
+    r.pieces <- pieces;
+    r.most <- 0;
+    reassembly_reset(&mut *r);
+    $if (bytes as ptr as uint64 == 0 || pieces as ptr as uint64 == 0 || capacity == 0 || most == 0) { $ret false; }
+    r.capacity <- capacity;
+    r.most <- most;
+    $ret true;
+}
+$fn: reassembly_give_up(&mut Reassembly r, int64 why) -> int64 {
+    r.given_up <- true;
+    $ret why;
+}
+$fn: reassembly_complete(&Reassembly r) -> bool { $ret !r.given_up && r.ended && r.held == r.total; }
+# the count bytes of the span from offset on belong at place of the datagram; more tells whether further fragments follow
+$fn: reassembly_add(&mut Reassembly r, uint64 place, &mut Span s, uint64 offset, uint64 count, bool more) -> int64 {
+    $if (r.given_up) { $ret FRAGMENT_ABANDONED; }
+    $if (count == 0 || (place & 7) != 0 || (more && (count & 7) != 0) || place > 65535 || count > 65535 - place || !span_fits(&mut *s, offset, count)) { $ret FRAGMENT_BAD; }
+    $var: uint64 end <- place + count;
+    $var: uint64 i <- 0;
+    $while (i < r.count) {
+        $if (r.pieces[i].start == place && r.pieces[i].end == end && (more || (r.ended && r.total == end))) { $ret FRAGMENT_REPEATED; }
+        $if (place < r.pieces[i].end && r.pieces[i].start < end) { $ret reassembly_give_up(&mut *r, FRAGMENT_ABANDONED); }
+        # nothing lies beyond the last fragment
+        $if (!more && r.pieces[i].end > end) { $ret reassembly_give_up(&mut *r, FRAGMENT_ABANDONED); }
+        i += 1;
+    }
+    $if (r.ended && (!more || end > r.total)) { $ret reassembly_give_up(&mut *r, FRAGMENT_ABANDONED); }
+    $if (end > r.capacity || r.count >= r.most) { $ret reassembly_give_up(&mut *r, FRAGMENT_NO_ROOM); }
+    $var: uint64 n <- 0;
+    $while (n < count) {
+        r.bytes[place + n] <- span_u8(&mut *s, offset + n);
+        n += 1;
+    }
+    $var: uint64 slot <- r.count;
+    r.pieces[slot].start <- place;
+    r.pieces[slot].end <- end;
+    r.count <- slot + 1;
+    r.held <- r.held + count;
+    $if (!more) { r.ended <- true; r.total <- end; }
+    $if (reassembly_complete(&*r)) { $ret FRAGMENT_COMPLETE; }
+    $ret FRAGMENT_KEPT;
+}

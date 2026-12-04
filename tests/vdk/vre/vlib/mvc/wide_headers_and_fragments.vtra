@@ -1,0 +1,137 @@
+$lang: 6;
+# status: 0
+# toolkit network helpers: the header of IPv6 with its extension headers, the checksums of its control messages and of TCP over it, and
+# putting fragments together, over bytes built here.
+$import: user;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/core/span;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/network/checksums;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/network/segments;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/network/wide_internet_headers;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/network/fragments;
+
+$var: int32 wrong;
+$var: Arr[uint8:256] packet;
+$fn: expect(bool holds, int32 number) -> void { $if (!holds && wrong == 0) { wrong <- number; } }
+$fn: put(uint64 at, uint64 value) -> void { packet[at] <- value as uint8; }
+$fn: clear() -> void { $var: uint64 i <- 0; $while (i < 256) { packet[i] <- 0; i += 1; } }
+$fn: view(&mut Span s, uint64 from, uint64 count) -> void { $unsafe { span_start(s, (&packet[0] as *uint8 as ptr as uint64 + from) as ptr, count); } }
+
+$fn: addresses(&mut WideHeader h) -> void {
+    h.source.high <- 0xFE80000000000000;
+    h.source.low <- 0x1;
+    h.destination.high <- 0x20010DB800000000;
+    h.destination.low <- 0xABCD;
+}
+
+$fn: headers() -> void {
+    $var: WideHeader h;
+    $var: WideHeader g;
+    $var: WideUpper u;
+    $var: Span s;
+    clear();
+    h.traffic <- 0xB8; h.flow <- 0x12345; h.payload <- 24; h.next <- WIDE_HOP_OPTIONS; h.hops <- 64;
+    addresses(&mut h);
+    view(&mut s, 0, 64);
+    expect(wide_write(&mut s, &h) == 40 && packet[0] == 0x6B && packet[1] == 0x81 && packet[2] == 0x23, 1);
+    # hop by hop options with a router alert and padding, then destination options, then 8 bytes of UDP
+    put(40, 60); put(41, 0); put(42, 5); put(43, 2); put(46, 1); put(47, 0);
+    put(48, 17); put(49, 0); put(50, 1); put(51, 4);
+    expect(wide_read(&mut s, &mut g) == NETWORK_GOOD && g.traffic == 0xB8 && g.flow == 0x12345 && g.payload == 24 && wide_same(&g.source, &h.source) && wide_same(&g.destination, &h.destination), 2);
+    expect(wide_walk(&mut s, &g, &mut u) == NETWORK_GOOD && u.protocol == 17 && u.offset == 56 && u.length == 8 && !u.fragment, 3);
+    put(50, 0xC2);
+    expect(wide_walk(&mut s, &g, &mut u) == NETWORK_UNSUPPORTED, 4);
+    put(50, 1); put(51, 9);
+    expect(wide_walk(&mut s, &g, &mut u) == NETWORK_BAD, 5);
+    put(51, 4); put(48, 0);
+    expect(wide_walk(&mut s, &g, &mut u) == NETWORK_BAD, 6);
+    # a routing header with segments left
+    view(&mut s, 0, 64);
+    g.next <- WIDE_ROUTING;
+    put(40, 17); put(41, 0); put(43, 1);
+    expect(wide_walk(&mut s, &g, &mut u) == NETWORK_UNSUPPORTED, 7);
+    view(&mut s, 0, 39);
+    expect(wide_read(&mut s, &mut g) == NETWORK_SHORT, 8);
+    view(&mut s, 0, 63);
+    expect(wide_read(&mut s, &mut g) == NETWORK_SHORT, 9);
+
+    # a first and a later fragment
+    clear();
+    h.payload <- 24; h.next <- WIDE_FRAGMENT;
+    view(&mut s, 0, 64);
+    wide_write(&mut s, &h);
+    expect(wide_fragment_write(&mut s, 40, 17, 0, true, 0x01020304) && !wide_fragment_write(&mut s, 40, 17, 4, true, 1), 10);
+    expect(wide_read(&mut s, &mut g) == NETWORK_GOOD && wide_walk(&mut s, &g, &mut u) == NETWORK_GOOD && u.fragment && u.more && u.place == 0 && u.protocol == 17 && u.offset == 48 && u.length == 16 && u.identification == 0x01020304 && u.unfragmented == 40, 11);
+    wide_fragment_write(&mut s, 40, 17, 16, false, 0x01020304);
+    expect(wide_walk(&mut s, &g, &mut u) == NETWORK_GOOD && !u.more && u.place == 16 && u.length == 16, 12);
+    g.payload <- 23;
+    wide_fragment_write(&mut s, 40, 17, 16, true, 1);
+    expect(wide_walk(&mut s, &g, &mut u) == NETWORK_BAD, 13);
+
+    $var: WideAddress a;
+    a.high <- 0x20010DB800000000; a.low <- 0x00FF000000000000;
+    expect(wide_prefix_matches(&h.destination, &a, 32) && wide_prefix_matches(&h.destination, &a, 64) && !wide_prefix_matches(&h.destination, &a, 80) && !wide_prefix_matches(&h.destination, &a, 129) && wide_link_local(&h.source) && !wide_group(&h.source), 14);
+}
+
+$fn: upper_layers() -> void {
+    $var: WideHeader h;
+    $var: Span s;
+    $var: WideControl m;
+    $var: Segment g;
+    $var: Segment back;
+    clear();
+    addresses(&mut h);
+    put(8, 'p' as uint64); put(9, 'i' as uint64); put(10, 'n' as uint64);
+    view(&mut s, 0, 11);
+    expect(wide_control_write(&mut s, &h.source, &h.destination, WIDE_CONTROL_ECHO, 0, 0x00070001, 3) == 11, 20);
+    # computed apart: the sum of both addresses, the length 11, the next header 58 and the message
+    expect(packet[2] == 0xC9 && packet[3] == 0x3F, 21);
+    expect(wide_control_read(&mut s, &h.source, &h.destination, &mut m) == NETWORK_GOOD && m.type == WIDE_CONTROL_ECHO && m.word == 0x00070001 && m.length == 3, 22);
+    put(9, 'o' as uint64);
+    expect(wide_control_read(&mut s, &h.source, &h.destination, &mut m) == NETWORK_BAD_SUM, 23);
+
+    clear();
+    g.source_port <- 80; g.destination_port <- 5000; g.sequence <- 7; g.acknowledgement <- 9; g.flags <- SEGMENT_ACKNOWLEDGE; g.window <- 100;
+    view(&mut s, 0, 20);
+    # segment_write is for IPv4; over IPv6 the field is filled from the other pseudo header
+    expect(segment_write(&mut s, 1, 2, &g, 20, 0) == 20, 24);
+    span_put_big(&mut s, 16, 2, 0);
+    $var: uint64 pseudo <- wide_checksum_pseudo(&h.source, &h.destination, 6, 20);
+    $var: uint16 sum <- checksum_finish(checksum_add(pseudo, &mut s, 0, 20));
+    span_put_big(&mut s, 16, 2, sum as uint64);
+    expect(segment_read_over(&mut s, pseudo, &mut back) == NETWORK_GOOD && back.source_port == 80 && back.sequence == 7 && segment_read(&mut s, 1, 2, &mut back) == NETWORK_BAD_SUM, 25);
+}
+
+$var: Arr[uint8:64] whole;
+$var: Arr[FragmentPiece:4] pieces;
+$fn: joining() -> void {
+    $var: Reassembly r;
+    $var: Span s;
+    clear();
+    $var: uint64 i <- 0;
+    $while (i < 64) { put(i, i + 1); i += 1; }
+    view(&mut s, 0, 64);
+    $unsafe { expect(reassembly_start(&mut r, &mut whole[0], 40, &mut pieces[0], 4), 30); }
+    # out of order
+    expect(reassembly_add(&mut r, 16, &mut s, 16, 5, false) == FRAGMENT_KEPT && reassembly_add(&mut r, 0, &mut s, 0, 8, true) == FRAGMENT_KEPT, 31);
+    expect(reassembly_add(&mut r, 0, &mut s, 0, 8, true) == FRAGMENT_REPEATED && reassembly_add(&mut r, 16, &mut s, 16, 5, false) == FRAGMENT_REPEATED, 32);
+    expect(reassembly_add(&mut r, 8, &mut s, 8, 7, true) == FRAGMENT_BAD && reassembly_add(&mut r, 4, &mut s, 8, 8, true) == FRAGMENT_BAD, 33);
+    expect(reassembly_add(&mut r, 8, &mut s, 8, 8, true) == FRAGMENT_COMPLETE && r.total == 21 && whole[0] == 1 && whole[8] == 9 && whole[20] == 21, 34);
+    reassembly_reset(&mut r);
+    reassembly_add(&mut r, 0, &mut s, 0, 16, true);
+    expect(reassembly_add(&mut r, 8, &mut s, 8, 16, true) == FRAGMENT_ABANDONED && reassembly_add(&mut r, 16, &mut s, 16, 8, false) == FRAGMENT_ABANDONED && !reassembly_complete(&r), 35);
+    reassembly_reset(&mut r);
+    reassembly_add(&mut r, 24, &mut s, 0, 8, true);
+    expect(reassembly_add(&mut r, 8, &mut s, 0, 8, false) == FRAGMENT_ABANDONED, 36);
+    reassembly_reset(&mut r);
+    reassembly_add(&mut r, 8, &mut s, 0, 8, false);
+    expect(reassembly_add(&mut r, 24, &mut s, 0, 8, true) == FRAGMENT_ABANDONED, 37);
+    reassembly_reset(&mut r);
+    expect(reassembly_add(&mut r, 40, &mut s, 0, 8, false) == FRAGMENT_NO_ROOM, 38);
+}
+
+$fn: main() -> int32 {
+    headers();
+    upper_layers();
+    joining();
+    $ret wrong;
+}
