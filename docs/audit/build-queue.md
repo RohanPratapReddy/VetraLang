@@ -8,7 +8,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| cli | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` |
+| virtualization | virtualization | `docs/non-std/virt` | `vetra/others/virt` |
 | mvc | `mvc`: VF-46 virtqueue barriers | `docs/audit/vulnerability-fixes.md` | `vlib/mvc` |
 | engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
 
@@ -19,15 +19,15 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 4 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 5 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | `mem`, `os`, `sys`, `diag` rewrite; `container/byte`; imports |
-| 6 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (regroup done, VP-VRE-09 fixed) |
-| 7 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | all 1334 `stdlib` files accepted; L list unbuilt items; integer `/` migration |
-| 8 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (seventh pass 3dc0de15f: program source and integer `/` done; the 66 ownership errors and the providers copy item are fixed) |
-| 9 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (`container/byte` and integer `/` done, a7723c6a3) |
-| 10 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (integer `/` done, 5f1030c5a) |
-| 11 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (seventh pass 8447ce499; VF-46 with `mvc`) |
+| 3 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 4 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | `mem`, `os`, `sys`, `diag` rewrite; `container/byte`; imports |
+| 5 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (regroup done, VP-VRE-09 fixed) |
+| 6 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | all 1334 `stdlib` files accepted; L list unbuilt items; integer `/` migration |
+| 7 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (seventh pass 3dc0de15f: program source and integer `/` done; the 66 ownership errors and the providers copy item are fixed) |
+| 8 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (`container/byte` and integer `/` done, a7723c6a3) |
+| 9 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (integer `/` done, 5f1030c5a) |
+| 10 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (seventh pass 8447ce499; VF-46 with `mvc`) |
+| 11 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (sixth pass 5034cba4d); `vcmd` unit tests wait for the owner; `tool_support/host_io.vtra:429` integer `/` (development tools) |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -168,7 +168,7 @@ Scope rule applied to what was built (second pass): `kernel/shutdown` and the su
 
 ### Open after the system libraries pass (2026-12-04)
 
-- Recompile `vetra/others/virt/enclave/chains.vtra` against the stricter certificate checks of VF-42 (virtualization pass).
+- `vetra/others/virt/enclave/chains.vtra` has not been recompiled against the stricter certificate checks of VF-42. The check was part of a command the permission check refused: no pass runs it without the owner's approval.
 - `_base`: `mem`, `os`, `sys`, `diag` pointer style rewrite; `container/byte`; `uda`, `pipe`, `re` imports. System libraries goes to the end of the queue.
 
 ### `mvc` stopped (2026-12-04)
