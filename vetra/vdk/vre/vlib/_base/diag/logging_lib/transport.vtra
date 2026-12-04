@@ -21,8 +21,8 @@ $fn:"log_sockaddr_inet"(&[uint8] a, uint64 ipv4, uint64 port) {
     $var: uint64 i <- 0;
     $while (i < 16) { a[i] <- 0; i += 1; }
     a[0] <- 2;
-    a[2] <- (port // 256) % 256; a[3] <- port % 256;
-    a[4] <- (ipv4 // 16777216) % 256; a[5] <- (ipv4 // 65536) % 256; a[6] <- (ipv4 // 256) % 256; a[7] <- ipv4 % 256;
+    a[2] <- ((port // 256) % 256) as uint8; a[3] <- (port % 256) as uint8;
+    a[4] <- ((ipv4 // 16777216) % 256) as uint8; a[5] <- ((ipv4 // 65536) % 256) as uint8; a[6] <- ((ipv4 // 256) % 256) as uint8; a[7] <- (ipv4 % 256) as uint8;
     $ret;
 }
 
@@ -73,7 +73,7 @@ $fn:"log_send_all"(int64 fd, &[uint8] data) -> int64 {
 $fn:"log_socket_send"(int64 fd, &[uint8] payload) -> int64 {
     $var: Arr[uint8:4] h;
     $var: int64 st <- 0;
-    h[0] <- (payload.len // 16777216) % 256; h[1] <- (payload.len // 65536) % 256; h[2] <- (payload.len // 256) % 256; h[3] <- payload.len % 256;
+    h[0] <- ((payload.len // 16777216) % 256) as uint8; h[1] <- ((payload.len // 65536) % 256) as uint8; h[2] <- ((payload.len // 256) % 256) as uint8; h[3] <- (payload.len % 256) as uint8;
     st <- log_send_all(fd, h[0:4]);
     $if (st != 0) { $ret st; }
     $ret log_send_all(fd, payload);

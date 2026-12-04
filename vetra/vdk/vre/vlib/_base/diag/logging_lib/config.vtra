@@ -59,21 +59,27 @@ $fn:"log_cfg_init"(&LogCfg c, &[LogCfgFormatter] fs, &[LogCfgHandler] hs, &[LogC
     $ret;
 }
 
-$fn:"log_cfg_put"(&LogCfg c, &[uint8] s, &str out) -> bool {
+# whether the pool still holds n more bytes
+$fn:"log_cfg_room"(&LogCfg c, uint64 n) -> bool { $ret n <= c.pool.len - c.pool_used; }
+
+# a copy of s kept in the pool; the caller has asked log_cfg_room for the bytes
+$fn:"log_cfg_put"(&LogCfg c, &[uint8] s) -> &[uint8] {
     $var: uint64 i <- 0;
-    $if (c.pool_used + s.len > c.pool.len) { $ret false; }
-    $while (i < s.len) { c.pool[c.pool_used + i] <- s[i]; i += 1; }
-    *out <- c.pool[c.pool_used:c.pool_used + s.len];
+    $var: uint64 at <- c.pool_used;
+    $while (i < s.len) { c.pool[at + i] <- s[i]; i += 1; }
     c.pool_used += s.len;
-    $ret true;
+    $ret c.pool[at:at + s.len];
 }
 
 # the class name without a "logging." or "logging.handlers." prefix, its kind (LOG_H_OTHER for the classes of other modules), or 0 - 1 when unknown
-$fn:"log_cfg_class"(&[uint8] cls, &str base, &uint64 kind) -> bool {
-    $var: &[uint8] n <- cls;
-    $if (n.len > 17 && log_cfg_starts(n, "logging.handlers.")) { n <- n[17:n.len]; }
-    $else { $if (n.len > 8 && log_cfg_starts(n, "logging.")) { n <- n[8:n.len]; } }
-    *base <- n;
+$fn:"log_cfg_class_base"(&[uint8] cls) -> &[uint8] {
+    $if (cls.len > 17 && log_cfg_starts(cls, "logging.handlers.")) { $ret cls[17:cls.len]; }
+    $if (cls.len > 8 && log_cfg_starts(cls, "logging.")) { $ret cls[8:cls.len]; }
+    $ret cls;
+}
+
+$fn:"log_cfg_class"(&[uint8] cls, &uint64 kind) -> bool {
+    $var: &[uint8] n <- log_cfg_class_base(cls);
     $if (log_eq(n, "StreamHandler")) { *kind <- LOG_H_STREAM; $ret true; }
     $if (log_eq(n, "NullHandler")) { *kind <- LOG_H_NULL; $ret true; }
     $if (log_eq(n, "MemoryHandler")) { *kind <- LOG_H_MEMORY; $ret true; }
@@ -116,39 +122,38 @@ $fn:"log_cfg_handlers_ok"(&LogCfg c, &[uint8] list) -> bool {
 }
 
 $fn:"log_cfg_add_formatter"(&LogCfg c, &[uint8] name, &[uint8] format, &[uint8] datefmt) -> int64 {
-    $var: &[uint8] n <- name;
-    $var: &[uint8] f <- format;
-    $var: &[uint8] d <- datefmt;
     $if (c.nf >= c.formatters.len) { $ret LOG_E_CONFIG_BAD_VALUE; }
     $if (format.len > 0 && log_format_validate(format) != 0) { $ret LOG_E_CONFIG_BAD_VALUE; }
-    $if (!log_cfg_put(c, name, &n) || !log_cfg_put(c, format, &f) || !log_cfg_put(c, datefmt, &d)) { $ret LOG_E_CONFIG_BAD_VALUE; }
-    c.formatters[c.nf].name <- n; c.formatters[c.nf].format <- f; c.formatters[c.nf].datefmt <- d;
+    $if (!log_cfg_room(c, name.len + format.len + datefmt.len)) { $ret LOG_E_CONFIG_BAD_VALUE; }
+    c.formatters[c.nf].name <- log_cfg_put(c, name);
+    c.formatters[c.nf].format <- log_cfg_put(c, format);
+    c.formatters[c.nf].datefmt <- log_cfg_put(c, datefmt);
     c.nf += 1;
     $ret 0;
 }
 
 $fn:"log_cfg_add_handler"(&LogCfg c, &[uint8] name, &[uint8] cls, uint64 level, &[uint8] formatter) -> int64 {
-    $var: &[uint8] base <- cls;
+    $var: &[uint8] base <- log_cfg_class_base(cls);
     $var: uint64 kind <- 0;
-    $var: &[uint8] n <- name;
-    $var: &[uint8] cn <- cls;
     $var: int64 fi <- 0 - 1;
     $if (c.nh >= c.handlers.len) { $ret LOG_E_CONFIG_BAD_VALUE; }
-    $if (!log_cfg_class(cls, &base, &kind)) { $ret LOG_E_CONFIG_BAD_VALUE; }
+    $if (!log_cfg_class(cls, &kind)) { $ret LOG_E_CONFIG_BAD_VALUE; }
     $if (formatter.len > 0) { fi <- log_cfg_find_formatter(c, formatter); $if (fi < 0) { $ret LOG_E_CONFIG_BAD_VALUE; } }
-    $if (!log_cfg_put(c, name, &n) || !log_cfg_put(c, base, &cn)) { $ret LOG_E_CONFIG_BAD_VALUE; }
-    c.handlers[c.nh].name <- n; c.handlers[c.nh].class_name <- cn; c.handlers[c.nh].kind <- kind; c.handlers[c.nh].level <- level; c.handlers[c.nh].formatter <- fi;
+    $if (!log_cfg_room(c, name.len + base.len)) { $ret LOG_E_CONFIG_BAD_VALUE; }
+    c.handlers[c.nh].name <- log_cfg_put(c, name);
+    c.handlers[c.nh].class_name <- log_cfg_put(c, base);
+    c.handlers[c.nh].kind <- kind; c.handlers[c.nh].level <- level; c.handlers[c.nh].formatter <- fi;
     c.nh += 1;
     $ret 0;
 }
 
 $fn:"log_cfg_add_logger"(&LogCfg c, &[uint8] name, uint64 level, bool propagate, &[uint8] handlers) -> int64 {
-    $var: &[uint8] n <- name;
-    $var: &[uint8] h <- handlers;
     $if (c.nl >= c.loggers.len) { $ret LOG_E_CONFIG_BAD_VALUE; }
     $if (!log_cfg_handlers_ok(c, handlers)) { $ret LOG_E_CONFIG_BAD_VALUE; }
-    $if (!log_cfg_put(c, name, &n) || !log_cfg_put(c, handlers, &h)) { $ret LOG_E_CONFIG_BAD_VALUE; }
-    c.loggers[c.nl].name <- n; c.loggers[c.nl].level <- level; c.loggers[c.nl].propagate <- propagate; c.loggers[c.nl].handlers <- h;
+    $if (!log_cfg_room(c, name.len + handlers.len)) { $ret LOG_E_CONFIG_BAD_VALUE; }
+    c.loggers[c.nl].name <- log_cfg_put(c, name);
+    c.loggers[c.nl].level <- level; c.loggers[c.nl].propagate <- propagate;
+    c.loggers[c.nl].handlers <- log_cfg_put(c, handlers);
     c.nl += 1;
     $ret 0;
 }
@@ -287,8 +292,11 @@ $fn:"ser_text_or_empty"(&SerDoc d, uint64 node) -> &[uint8] {
 
 # ---------- fileConfig ----------
 
-# the value of key in [section]; false when the section or key is absent. Comments start at the beginning of a line with # or ;
-$fn:"log_ini_get"(&[uint8] text, &[uint8] section, &[uint8] key, &str out) -> bool {
+# a view into the ini text (a reference cannot point at a slice variable, so the view travels in a record)
+$struct:LogText { &[uint8] s; }
+
+# the value of key in [section]; false, with out unchanged, when the section or key is absent. Comments start at the beginning of a line with # or ;
+$fn:"log_ini_get"(&[uint8] text, &[uint8] section, &[uint8] key, &LogText out) -> bool {
     $var: uint64 i <- 0;
     $var: uint64 s <- 0;
     $var: uint64 e <- 0;
@@ -318,7 +326,7 @@ $fn:"log_ini_get"(&[uint8] text, &[uint8] section, &[uint8] key, &str out) -> bo
             $var: uint64 ve <- e;
             $while (vs < ve && (text[vs] == ' ' || text[vs] == '\t')) { vs += 1; }
             $while (ve > vs && (text[ve - 1] == ' ' || text[ve - 1] == '\t')) { ve -= 1; }
-            *out <- text[vs:ve];
+            out.s <- text[vs:ve];
             $ret true;
         }
     }
@@ -344,28 +352,29 @@ $fn:"log_ini_trim_name"(&[uint8] s) -> &[uint8] {
 
 $fn:"log_file_config"(&[uint8] ini, bool disable_existing, &LogCfg c) -> int64 {
     $var: Arr[uint8:128] sec;
-    $var: &[uint8] keys <- ini[0:0];
-    $var: &[uint8] v <- ini[0:0];
-    $var: &[uint8] v2 <- ini[0:0];
-    $var: &[uint8] v3 <- ini[0:0];
+    $var: LogText keys;
+    $var: LogText v;
+    $var: LogText v2;
+    $var: LogText v3;
     $var: uint64 s <- 0;
     $var: uint64 i <- 0;
     $var: int64 st <- 0;
     $var: int64 lv <- 0;
     $var: bool prop <- true;
     c.nf <- 0; c.nh <- 0; c.nl <- 0; c.pool_used <- 0; c.deferred <- 0; c.disable_existing <- disable_existing;
+    keys.s <- ini[0:0]; v.s <- ini[0:0];
     $if (!log_ini_get(ini, "loggers", "keys", &keys)) { $ret LOG_E_CONFIG_PARSE; }
     # formatters first, then handlers, then loggers
     $if (log_ini_get(ini, "formatters", "keys", &v)) {
         s <- 0; i <- 0;
-        $while (i <= v.len) {
-            $if (i == v.len || v[i] == ',') {
-                $var: &[uint8] nm <- log_ini_trim_name(v[s:i]);
+        $while (i <= v.s.len) {
+            $if (i == v.s.len || v.s[i] == ',') {
+                $var: &[uint8] nm <- log_ini_trim_name(v.s[s:i]);
                 $if (nm.len > 0) {
-                    v2 <- ini[0:0]; v3 <- ini[0:0];
+                    v2.s <- ini[0:0]; v3.s <- ini[0:0];
                     log_ini_get(ini, log_ini_section_name("formatter_", nm, sec[0:128]), "format", &v2);
                     log_ini_get(ini, log_ini_section_name("formatter_", nm, sec[0:128]), "datefmt", &v3);
-                    st <- log_cfg_add_formatter(c, nm, v2, v3);
+                    st <- log_cfg_add_formatter(c, nm, v2.s, v3.s);
                     $if (st != 0) { $ret st; }
                 }
                 s <- i + 1;
@@ -375,19 +384,20 @@ $fn:"log_file_config"(&[uint8] ini, bool disable_existing, &LogCfg c) -> int64 {
     }
     $if (log_ini_get(ini, "handlers", "keys", &v)) {
         s <- 0; i <- 0;
-        $while (i <= v.len) {
-            $if (i == v.len || v[i] == ',') {
-                $var: &[uint8] hn <- log_ini_trim_name(v[s:i]);
+        $while (i <= v.s.len) {
+            $if (i == v.s.len || v.s[i] == ',') {
+                $var: &[uint8] hn <- log_ini_trim_name(v.s[s:i]);
                 $if (hn.len > 0) {
                     $var: &[uint8] sn <- log_ini_section_name("handler_", hn, sec[0:128]);
-                    v2 <- ini[0:0]; v3 <- ini[0:0];
-                    $var: &[uint8] cls <- ini[0:0];
-                    $var: &[uint8] lvt <- ini[0:0];
+                    v3.s <- ini[0:0];
+                    $var: LogText cls;
+                    $var: LogText lvt;
+                    cls.s <- ini[0:0]; lvt.s <- ini[0:0];
                     $if (!log_ini_get(ini, sn, "class", &cls)) { $ret LOG_E_CONFIG_BAD_VALUE; }
                     lv <- 0;
-                    $if (log_ini_get(ini, sn, "level", &lvt)) { lv <- log_level_value(lvt); $if (lv < 0) { $ret LOG_E_CONFIG_BAD_VALUE; } }
+                    $if (log_ini_get(ini, sn, "level", &lvt)) { lv <- log_level_value(lvt.s); $if (lv < 0) { $ret LOG_E_CONFIG_BAD_VALUE; } }
                     log_ini_get(ini, sn, "formatter", &v3);
-                    st <- log_cfg_add_handler(c, hn, cls, lv as uint64, v3);
+                    st <- log_cfg_add_handler(c, hn, cls.s, lv as uint64, v3.s);
                     $if (st != 0) { $ret st; }
                 }
                 s <- i + 1;
@@ -396,22 +406,23 @@ $fn:"log_file_config"(&[uint8] ini, bool disable_existing, &LogCfg c) -> int64 {
         }
     }
     s <- 0; i <- 0;
-    $while (i <= keys.len) {
-        $if (i == keys.len || keys[i] == ',') {
-            $var: &[uint8] ln <- log_ini_trim_name(keys[s:i]);
+    $while (i <= keys.s.len) {
+        $if (i == keys.s.len || keys.s[i] == ',') {
+            $var: &[uint8] ln <- log_ini_trim_name(keys.s[s:i]);
             $if (ln.len > 0) {
                 $var: &[uint8] sl <- log_ini_section_name("logger_", ln, sec[0:128]);
-                $var: &[uint8] qual <- ln;
-                $var: &[uint8] hl <- ini[0:0];
-                $var: &[uint8] pt <- ini[0:0];
-                $var: &[uint8] lt <- ini[0:0];
+                $var: LogText qual;
+                $var: LogText hl;
+                $var: LogText pt;
+                $var: LogText lt;
+                qual.s <- ln; hl.s <- ini[0:0]; pt.s <- ini[0:0]; lt.s <- ini[0:0];
                 $if (!log_same(ln, "root")) { $if (!log_ini_get(ini, sl, "qualname", &qual)) { $ret LOG_E_CONFIG_BAD_VALUE; } }
                 lv <- 0;
-                $if (log_ini_get(ini, sl, "level", &lt)) { lv <- log_level_value(lt); $if (lv < 0) { $ret LOG_E_CONFIG_BAD_VALUE; } }
+                $if (log_ini_get(ini, sl, "level", &lt)) { lv <- log_level_value(lt.s); $if (lv < 0) { $ret LOG_E_CONFIG_BAD_VALUE; } }
                 prop <- true;
-                $if (log_ini_get(ini, sl, "propagate", &pt)) { $if (log_same(pt, "0")) { prop <- false; } }
+                $if (log_ini_get(ini, sl, "propagate", &pt)) { $if (log_same(pt.s, "0")) { prop <- false; } }
                 log_ini_get(ini, sl, "handlers", &hl);
-                st <- log_cfg_add_logger(c, qual, lv as uint64, prop, log_ini_clean_list(hl, sec[0:128]));
+                st <- log_cfg_add_logger(c, qual.s, lv as uint64, prop, log_ini_clean_list(hl.s, sec[0:128]));
                 $if (st != 0) { $ret st; }
             }
             s <- i + 1;
@@ -500,8 +511,8 @@ $fn:"log_listen_config"(uint64 ipv4, uint64 port, &int64 fd) -> int64 {
     $if (s < 0) { $ret LOG_E_TRANSPORT; }
     $while (i < 16) { a[i] <- 0; i += 1; }
     a[0] <- 2;
-    a[2] <- (port // 256) % 256; a[3] <- port % 256;
-    a[4] <- (ipv4 // 16777216) % 256; a[5] <- (ipv4 // 65536) % 256; a[6] <- (ipv4 // 256) % 256; a[7] <- ipv4 % 256;
+    a[2] <- ((port // 256) % 256) as uint8; a[3] <- (port % 256) as uint8;
+    a[4] <- ((ipv4 // 16777216) % 256) as uint8; a[5] <- ((ipv4 // 65536) % 256) as uint8; a[6] <- ((ipv4 // 256) % 256) as uint8; a[7] <- (ipv4 % 256) as uint8;
     $var: Arr[uint32:1] one;
     one[0] <- 1;
     $sys_call(54, s, 1, 2, &one[0], 4);
