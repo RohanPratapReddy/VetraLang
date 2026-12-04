@@ -3,10 +3,13 @@ $lang: 6;
 # vtest: runs the $test blocks of sources (docs/platform/vdk/8), each test in a program of its own: the compiler's --test build of a copy of
 # the source in which the other tests and main are blanked, line numbers unchanged, relative imports made absolute.
 #   vtest --compiler=<path> [--list] [--exact] [--skip=<text>] [--timeout=<seconds>] [--ignored] [--fail-fast] [--fail-if-empty] [--nocapture]
-#         [--scratch=<folder>] [--profile=dev|release] [-O0..-O3] <file or folder>... [filter]       profile and level go to the compiler
+#         [--scratch=<folder>] [--profile=dev|release] [-O0..-O3] [--doc] <file or folder>... [filter]  profile and level go to the compiler
+# --doc runs the ```vetra fences of docstrings instead of the $test blocks, named doc::<item> (a second fence of an item: doc::<item>#2).
+# Each fence is added to a copy of its source without tests and main: a fence that begins with $fn:, $struct:, $import: or $test: stands at
+# the top level, any other becomes the body of a test.
 # Exit: 0, 1 a source that does not compile or cannot be read, 2 usage, 4 a failed or timed out test.
 # Attributes before a block: @ignore("why") (run with --ignored), @timeout(5s), @should_panic or @should_panic(expected: "text"); others are refused.
-# Benchmarks, fuzzing, doctests, coverage and sanitizers are not built.
+# Benchmarks, fuzzing, coverage and sanitizers are not built.
 # ============================================================================
 
 $import: ../tool_support/host_io::*;
@@ -32,6 +35,16 @@ $struct: Run {
     uint64 ignored;
     # --profile=dev|release and -O0..-O3, given to the compiler with --test
     $list[str] compile_words;
+    # --doc, and the body of the fence at hand
+    uint64 doc;
+    str fence;
+}
+
+# one ```vetra fence of a docstring
+$struct: Fence {
+    str name;
+    str body;
+    str refused;
 }
 
 # first and last unit of the block; lead is the first unit of the attributes before it
@@ -254,10 +267,113 @@ $fn: show_log(path: str) -> void {
     }
 }
 
+# ---- doctests ------------------------------------------------------------------------------------------------
+# the name of the item whose block opens at the unit, or "module"
+$fn: doc_item(f: &mut VfFmt, open: int64) -> str {
+    $var: int64 j <- su_previous(f, open);
+    $while (j >= 0) {
+        $if (su_is(f, j, ";") || su_is(f, j, "}") || su_is(f, j, "{")) {
+            $break;
+        }
+        $if (su_kind(f, j) == VF_K_CLOSE) {
+            j <- su_previous(f, su_mate(f, j));
+            $continue;
+        }
+        $if (su_text(f, j).starts_with("$") && su_is(f, su_next(f, j), ":")) {
+            $ret su_bare(f, su_next(f, su_next(f, j)));
+        }
+        j <- su_previous(f, j);
+    }
+    $ret "module";
+}
+
+# the fences of one docstring, appended with the item's name; the indentation of the opening line is taken off the body
+$fn: doc_split(item: str, text: str, found: &mut $list[Fence]) -> void {
+    $var: $list[str] lines <- h_split(text, 10);
+    $var: uint64 count <- 0;
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: str line <- lines[i];
+        i <- i + 1;
+        $var: uint64 indent <- 0;
+        $while (indent < line.length && line.byte_at(indent) == 32) {
+            indent <- indent + 1;
+        }
+        $if (!(line.slice(indent, line.length) == "```vetra")) {
+            $continue;
+        }
+        count <- count + 1;
+        $var: str name <- "doc::" + item;
+        $if (count > 1) {
+            name <- name + "#" + str_from_u64(count);
+        }
+        $var: str body <- "";
+        $var: bool closed <- false;
+        $while (i < lines.len() && !closed) {
+            $var: str next <- lines[i];
+            i <- i + 1;
+            $var: uint64 k <- 0;
+            $while (k < next.length && next.byte_at(k) == 32) {
+                k <- k + 1;
+            }
+            $if (next.slice(k, next.length) == "```") {
+                closed <- true;
+            } $else {
+                $if (k > indent) {
+                    k <- indent;
+                }
+                body <- body + next.slice(k, next.length) + "\n";
+            }
+        }
+        $var: str refused <- "";
+        $if (!closed) {
+            refused <- "the fence is not closed";
+        }
+        found.push(Fence { name: name, body: body, refused: refused });
+    }
+}
+
+# a docstring is a text in three quotes that is the first statement of a block
+$fn: find_fences(f: &mut VfFmt, found: &mut $list[Fence]) -> void {
+    $var: int64 i <- 0;
+    $while (i < su_count(f)) {
+        $var: str t <- su_text(f, i);
+        $if (t.length >= 6 && (t.starts_with("\"\"\"") || t.starts_with("'''"))) {
+            $var: int64 open <- su_previous(f, i);
+            $if (open >= 0 && su_is(f, open, "{")) {
+                doc_split(doc_item(f, open), t.slice(3, t.length - 3), found);
+            }
+        }
+        i <- i + 1;
+    }
+}
+
+# the program of a fence behind the text of its source
+$fn: doc_program(text: &mut $list[uint8], body: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < body.length && (body.byte_at(i) == 32 || body.byte_at(i) == 10)) {
+        i <- i + 1;
+    }
+    $var: str head <- body.slice(i, body.length);
+    $if (head.starts_with("$fn:") || head.starts_with("$struct:") || head.starts_with("$import:") || head.starts_with("$test:")) {
+        h_push_str(text, "\n" + body);
+        $ret;
+    }
+    h_push_str(text, "\n$test: \"doc\" {\n" + body + "}\n");
+}
+
 # builds and runs one test; the counts of r are updated
 $fn: run_case(r: &mut Run, f: &mut VfFmt, path: str, name: str, serial: uint64, keep: uint64, cases: &$list[Case], mains: &$list[Case]) -> void {
     $var: str stem <- h_join(r.scratch, "case_" + str_from_i64(h_pid()) + "_" + str_from_u64(serial) + "_" + str_from_u64(keep));
-    $var: $list[uint8] text <- variant(f, h_parent(absolute(path)), cases, mains, keep);
+    $var: uint64 shown <- keep;
+    $if (r.doc == 1) {
+        # no test of the source is kept
+        shown <- cases.len();
+    }
+    $var: $list[uint8] text <- variant(f, h_parent(absolute(path)), cases, mains, shown);
+    $if (r.doc == 1) {
+        doc_program(&mut text, r.fence);
+    }
     h_unlink(stem + ".vtra");
     h_unlink(stem + ".bin");
     $if (!h_write_new(stem + ".vtra", text.data, text.len(), 420)) {
@@ -282,7 +398,10 @@ $fn: run_case(r: &mut Run, f: &mut VfFmt, path: str, name: str, serial: uint64, 
     } $else {
         h_unlink(stem + ".log");
         $var: $list[str] program <- [stem + ".bin"];
-        $var: Case this <- cases[keep];
+        $var: Case this <- Case { name: name, lead: 0, first: 0, last: 0, seconds: 0, ignored: 0, panics: 0, note: "", expected: "", refused: "" };
+        $if (r.doc == 0) {
+            this <- cases[keep];
+        }
         $var: int64 seconds <- r.seconds;
         $if (this.seconds > 0) {
             seconds <- this.seconds;
@@ -338,6 +457,37 @@ $fn: run_apart(r: &mut Run, f: &mut VfFmt, path: str, name: str, serial: uint64,
     r.broken <- load_i64(page + 16) as uint64;
 }
 
+$fn: run_fences(r: &mut Run, f: &mut VfFmt, path: str, serial: uint64, cases: &$list[Case], mains: &$list[Case], page: ptr) -> void {
+    $var: $list[Fence] found <- [];
+    find_fences(f, &mut found);
+    $var: uint64 i <- 0;
+    $while (i < found.len()) {
+        $var: Fence one <- found[i];
+        $var: uint64 keep <- i;
+        i <- i + 1;
+        $if (!selected(r, one.name)) {
+            r.left_out <- r.left_out + 1;
+            $continue;
+        }
+        r.found <- r.found + 1;
+        $if (r.list == 1) {
+            h_out(path + ": " + one.name + "\n");
+            $continue;
+        }
+        $if (one.refused.length > 0) {
+            h_out("error " + path + ": " + one.name + " (" + one.refused + "; the test was not run)\n");
+            r.broken <- r.broken + 1;
+            $continue;
+        }
+        r.fence <- one.body;
+        $var: uint64 failed <- r.failed;
+        run_apart(r, f, path, one.name, serial, keep, cases, mains, page);
+        $if (r.fail_fast == 1 && r.failed > failed) {
+            $ret;
+        }
+    }
+}
+
 $fn: run_file(r: &mut Run, path: str, serial: uint64, page: ptr) -> void {
     $var: VfFmt f <- vf_new([], 0);
     $var: $list[int64] a <- [];
@@ -352,6 +502,10 @@ $fn: run_file(r: &mut Run, path: str, serial: uint64, page: ptr) -> void {
     $var: $list[Case] cases <- [];
     $var: $list[Case] mains <- [];
     find_cases(&mut f, &mut cases, &mut mains);
+    $if (r.doc == 1) {
+        run_fences(r, &mut f, path, serial, &cases, &mains, page);
+        $ret;
+    }
     $var: uint64 i <- 0;
     $while (i < cases.len()) {
         $var: str name <- cases[i].name;
@@ -389,7 +543,7 @@ $fn: usage(why: str) -> int64 {
     $if (why.length > 0) {
         h_err("vtest: " + why + "\n");
     }
-    h_err("usage: vtest --compiler=<path> [--profile=dev|release] [-O0..-O3] [--list] [--exact] [--skip=<text>] [--timeout=<s>] [--ignored] [--fail-fast] [--fail-if-empty] [--nocapture] [--scratch=<folder>] <file or folder>... [filter]\n");
+    h_err("usage: vtest --compiler=<path> [--profile=dev|release] [-O0..-O3] [--list] [--exact] [--skip=<text>] [--timeout=<s>] [--ignored] [--fail-fast] [--fail-if-empty] [--nocapture] [--scratch=<folder>] [--doc] <file or folder>... [filter]\n");
     $ret 2;
 }
 
@@ -397,7 +551,7 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] args <- h_args(argc, argv);
     $var: $list[str] skips <- [];
     $var: $list[str] compile_words <- [];
-    $var: Run r <- Run { compiler: h_env(argc, argv, "VETRA_COMPILER"), scratch: "target/test", filter: "", skips: skips, seconds: 60, list: 0, exact: 0, fail_fast: 0, show: 0, found: 0, passed: 0, failed: 0, broken: 0, left_out: 0, with_ignored: 0, ignored: 0, compile_words: compile_words };
+    $var: Run r <- Run { compiler: h_env(argc, argv, "VETRA_COMPILER"), scratch: "target/test", filter: "", skips: skips, seconds: 60, list: 0, exact: 0, fail_fast: 0, show: 0, found: 0, passed: 0, failed: 0, broken: 0, left_out: 0, with_ignored: 0, ignored: 0, compile_words: compile_words, doc: 0, fence: "" };
     $var: bool need_one <- false;
     $var: $list[str] inputs <- [];
     $var: uint64 i <- 1;
@@ -417,6 +571,8 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
             }
         } $elif (a == "--profile=dev" || a == "--profile=release" || a == "-O0" || a == "-O1" || a == "-O2" || a == "-O3") {
             r.compile_words.push(a);
+        } $elif (a == "--doc") {
+            r.doc <- 1;
         } $elif (a == "--list") {
             r.list <- 1;
         } $elif (a == "--exact") {

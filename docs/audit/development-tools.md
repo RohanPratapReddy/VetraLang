@@ -23,7 +23,7 @@ Build all tools: `sh vetra/vdk/tools/tool_support/build_tools.sh <compiler> <out
 | `vetradoc` | Markdown or JSON of declarations with their comments and doc strings | `tests/vdk/tools/source/documentation.vtra` |
 | `vmake` | build files: Phase-0 controls (jobs, arch, prof, hash `sha256`, default target, artifact folder, strict only as false), `$mk_var`, `$mk_env`, `$mk_allow_env`, `$mk_include`, `$mk_phony`, `$mk_target`, `$mk_pattern`, `$mk_toolchain`, `$mk_clean`; parallel rules; `$mk_pre` and `$mk_post`; staleness by content; no shell; outputs renamed only when all exist; cycles and leaving paths refused | `tests/vdk/tools/vmake/build.vtra`, `no_shell.vtra`, `sandbox.vtra`, `workers.vtra` |
 | `vdigest` | SHA-256 and CRC-32C of files, `<artifact>.sha256` record and check, byte comparison (exit seven) | `tests/vdk/tools/vdigest/commands.vtra` |
-| `vtest` | runs each `$test` block in a program of its own with a time limit; filter, list, fail fast; `@ignore` (`--ignored`), `@timeout(Ns)`, `@should_panic`; other attributes are refused | `tests/vdk/tools/source/runner.vtra` |
+| `vtest` | runs each `$test` block in a program of its own with a time limit; filter, list, fail fast; `@ignore` (`--ignored`), `@timeout(Ns)`, `@should_panic`; other attributes are refused; `--doc` runs the `vetra` fences of docstrings as `doc::<item>`, each added to a copy of its source (a fence beginning with `$fn:`, `$struct:`, `$import:` or `$test:` at the top level, any other as the body of a test; a relative import inside a fence is not rewritten) | `tests/vdk/tools/source/runner.vtra` |
 | `vfmt` | existing formatter; fixed: paths of `$import` and `$module` pulled apart; `===`, `<==`, wrapping operators split; `$asm` bodies reformatted; `case` and `else:` labels, `do while`, decorator hooks and `$comptime` or `$unsafe` blocks mangled; a statement that begins with `//` or `/*` is now refused | `tests/vetrac/vfmt`: command line, the vectors read from the specification, idempotence on the language tests and the compiler sources, identical executables for a sample of thirty two language tests, file paths of imports. An earlier pass also compared a formatted copy of the compiler and the tools (identical programs, or only function layout where `$import` runs are sorted) and formatted a copy of `vre` |
 
 `vlint`, `vetradoc` and `vtest` work through each source or test in a child process, because the memory of a list is not returned before a process ends.
@@ -54,8 +54,8 @@ The tests of these tools are Vetra code (`tests/vdk/tools/{support,source,var,vd
 - Page four: assembler, disassembler, linker, image canon, rehash, verify, fuzz. The `.vasm` and image tools belong to the held virtual machine set; the `.vobj` layout is pending in the design and the compiler writes no objects. Sealing and signing belong to the seal item.
 - Page five: the strict sandbox, `$vetrac_version`, `$linker` and `$assembler` of a toolchain, `$mk_verify`, `$mk_var_lazy`, pools, depfiles, restat, remote cache, watch, touch, `compile_commands`, timings, Phase-0 controls other than those listed. All are refused.
 - Page six: `--breaking` for record form dependencies and workspaces, audit, login, owner, network registries, features, workspaces; `add` takes registry dependencies only (a path dependency is written by hand).
-- Page eight: benchmarks, fuzzing, doctests, coverage, other test attributes, fixtures, parallel runs, machine readable reports.
-- Page nine: HTML documentation and doctests; lints that need types; fixes of other rules; `fixits` in JSON diagnostics. `vetra lint --fix` is still not forwarded by the command line.
+- Page eight: benchmarks, fuzzing, coverage, other test attributes, fixtures, parallel runs, machine readable reports.
+- Page nine: HTML documentation and `vetra doc --test` (doctests run under `vtest --doc` only, with its exit statuses); lints that need types; fixes of other rules; `fixits` in JSON diagnostics. `vetra lint --fix` is still not forwarded by the command line.
 - Page two: the single `vetra` front that dispatches to these tools (command line item).
 - `vetrap`: nothing; it needs the held profiler and disassembler.
 
@@ -69,5 +69,5 @@ The earlier eight failures are fixed. Sources that put `//` or `/*` comments whe
 1. Package: `vetra pkg` forwards add, remove, update (with `--dry-run`, `--precise`, `--aggressive`, `--breaking`), sync, search, info, yank and unyank; `snapshot` has no word in `docs/cli` and none was added. Keep network commands refused.
 2. Verify the library YAML unit; then accept block YAML manifests.
 3. `vmake`: `$mk_verify`, pools, depfiles, restat; `$vetrac_version` once a compiler reports a version.
-4. HTML output and doctests (`vetradoc`, `vtest`), benchmarks and fuzzing.
+4. HTML output and `--test` (`vetradoc`), benchmarks and fuzzing.
 5. Image tools, linker, `vetrap` and the debugger after the compiler is complete and the object layout is fixed.
