@@ -266,6 +266,8 @@ Owner: a thin wrapper in the compiler so code can be written in a Python style (
 | 4 | dynamic, python like values | compiler |
 | 5 | command line options for the switches | command line, after 2 |
 
+Owner scope (same day): non type safe, python like behaviour only through the python style wrapper run by the interpreter, not elsewhere. A source using it is refused by native compilation; typed code, libraries and kernels are unchanged; values crossing into typed code are checked. Step 4 therefore needs the interpreter (`vvm`, held, does not compile today).
+
 Defaults chosen by the coordinating session: the python switches are off by default and refused under the kernel profile; borrow checking and memory safety cannot be switched off.
 
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
