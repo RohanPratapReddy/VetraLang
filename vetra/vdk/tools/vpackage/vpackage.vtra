@@ -8,6 +8,9 @@ $lang: 6;
 #   vpackage sync|update --member=<folder> ...                 one lock at --project for the members of a workspace, each a folder below it;
 #                                                      the manifest of the root itself is not read
 #   vpackage add|remove ... --member=<folder> ... --edit=<folder>    the same, editing the manifest of the member named by --edit
+#   vpackage add <name>[@<requirement>] --workspace-dep    writes into $workspace_dependencies of the workspace root at --project; no member
+#                                                      uses the entry yet, so nothing is resolved and the lock stays
+# A member manifest may take values from its workspace (manifest.vtra); a package that does is not published.
 #   vpackage tree
 #   vpackage verify
 #   vpackage publish [--key=<hex> --signature=<hex>]    into the folder registry; without a signature it prints the text to sign and writes nothing
@@ -63,6 +66,7 @@ $struct: Options {
     str edit;
     uint64 aggressive;
     uint64 breaking;
+    uint64 shared;
 }
 
 $fn: vp_fail(fault: str) -> int64 {
@@ -76,7 +80,7 @@ $fn: vp_usage(why: str) -> int64 {
     $if (why.length > 0) {
         h_err("vpackage: " + why + "\n");
     }
-    h_err("usage: vpackage new|init|check|add|remove|update|sync|tree|verify|publish|snapshot|yank|unyank|search|info [--project=F] [--registry=[N=]F] [--trust=F] [--cache=F] [--locked|--frozen] [--dev] [--name=N] [--lib] [--publish] [--until=SECONDS] [--key=HEX --signature=HEX] [--member=FOLDER ...] [--edit=FOLDER] [--precise=VERSION] [--aggressive] [--breaking]\n");
+    h_err("usage: vpackage new|init|check|add|remove|update|sync|tree|verify|publish|snapshot|yank|unyank|search|info [--project=F] [--registry=[N=]F] [--trust=F] [--cache=F] [--locked|--frozen] [--dev] [--name=N] [--lib] [--publish] [--until=SECONDS] [--key=HEX --signature=HEX] [--member=FOLDER ...] [--edit=FOLDER] [--precise=VERSION] [--aggressive] [--breaking] [--workspace-dep]\n");
     $ret 2;
 }
 
@@ -119,6 +123,8 @@ $fn: vp_options(args: &$list[str], o: &mut Options) -> str {
             o.aggressive <- 1;
         } $elif (a == "--breaking") {
             o.breaking <- 1;
+        } $elif (a == "--workspace-dep") {
+            o.shared <- 1;
         } $elif (vp_value(a, "--precise=", &mut v)) {
             $if (v.length == 0 || o.precise.length > 0) {
                 $ret "--precise takes one version, once";
@@ -207,6 +213,9 @@ $fn: vp_scaffold(folder: str, name: str, library: uint64) -> str {
 $fn: vp_publish_rules(m: &Manifest) -> str {
     $if (m.publishable == 0) {
         $ret "ERR_PKG_016: $publish is false";
+    }
+    $if (m.inherits == 1) {
+        $ret "ERR_PKG_016: publishing a manifest that takes values from its workspace is not built: the archive would not hold them";
     }
     $if (m.description.length == 0 || m.description.length > 300 || m.license.length == 0) {
         $ret "ERR_PKG_016: publishing needs $description (1 to 300 bytes) and $license";
@@ -391,6 +400,76 @@ $fn: vp_declared(m: &Manifest, alias: str) -> uint64 {
     $ret n;
 }
 
+# add --workspace-dep: one entry of $workspace_dependencies in the manifest of the workspace root; the whole root is checked before and after
+$fn: vp_add_shared(o: &Options, spec: str) -> str {
+    $if (o.locked == 1) {
+        $ret "ERR_PKG_007: add changes a manifest and --locked forbids that";
+    }
+    $var: str name <- spec;
+    $var: str requirement <- "";
+    $var: int64 mark <- spec.find("@");
+    $if (mark >= 0) {
+        name <- spec.slice(0, mark as uint64);
+        requirement <- spec.slice(mark as uint64 + 1, spec.length);
+        $if (requirement.length == 0) {
+            $ret "ERR_PKG_004: add takes <name> or <name>@<requirement>";
+        }
+    }
+    $if (!mf_name_ok(name) || mf_reserved(name)) {
+        $ret "ERR_PKG_003: bad or reserved package name " + name;
+    }
+    $var: str path <- h_join(o.project, "registrar.pkg.yml");
+    $var: $list[uint8] old <- [];
+    $if (h_stat(path).kind != H_FILE || h_read_file(path, MF_MAX_BYTES, &mut old) != H_READ_OK) {
+        $ret "ERR_PKG_001: cannot read " + path;
+    }
+    $var: Shared before <- mf_shared_none();
+    $var: $list[Dependency] declared <- [];
+    $var: str fault <- mf_workspace(&old, &mut before, &mut declared);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: uint64 i <- 0;
+    $while (i < declared.len()) {
+        $if (declared[i].alias == name) {
+            $ret "ERR_PKG_001: " + name + " is in $workspace_dependencies already";
+        }
+        i <- i + 1;
+    }
+    $if (requirement.length == 0) {
+        fault <- vp_newest(o, name, &mut requirement);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+    }
+    $var: $list[uint8] text <- [];
+    $if (!ed_add_shared(&old, "$workspace_dependencies", name, requirement, &mut text)) {
+        $ret "ERR_PKG_001: the manifest could not be edited safely; nothing was changed";
+    }
+    $var: Shared after <- mf_shared_none();
+    $var: $list[Dependency] now <- [];
+    fault <- mf_workspace(&text, &mut after, &mut now);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: uint64 found <- 0;
+    i <- 0;
+    $while (i < now.len()) {
+        $if (now[i].alias == name) {
+            found <- found + 1;
+        }
+        i <- i + 1;
+    }
+    $if (found != 1 || now.len() != declared.len() + 1) {
+        $ret "ERR_PKG_001: the manifest could not be edited safely; nothing was changed";
+    }
+    $if (!h_write_atomic(path, &text, 420)) {
+        $ret "cannot write " + path;
+    }
+    h_out(name + " " + requirement + " added to $workspace_dependencies; a member takes it with {\"workspace\": true}\n");
+    $ret "";
+}
+
 # add and remove: the manifest is edited in place and synchronised; when that fails the old manifest comes back
 $fn: vp_change(o: &Options, command: str, spec: str) -> str {
     $if (o.locked == 1) {
@@ -436,7 +515,7 @@ $fn: vp_change(o: &Options, command: str, spec: str) -> str {
         $ret "ERR_PKG_001: cannot read " + path;
     }
     $var: Manifest before <- mf_empty();
-    $var: str fault <- mf_parse(&old, &mut before);
+    $var: str fault <- mf_parse_at(folder, &old, &mut before);
     $if (fault.length > 0) {
         $ret fault;
     }
@@ -465,7 +544,7 @@ $fn: vp_change(o: &Options, command: str, spec: str) -> str {
         expected <- expected - 1;
     }
     $var: Manifest after <- mf_empty();
-    fault <- mf_parse(&text, &mut after);
+    fault <- mf_parse_at(folder, &text, &mut after);
     $if (fault.length > 0) {
         $ret fault;
     }
@@ -506,7 +585,7 @@ $fn: vp_breaking(o: &Options) -> str {
         $ret "ERR_PKG_001: cannot read " + path;
     }
     $var: Manifest m <- mf_empty();
-    $var: str fault <- mf_parse(&old, &mut m);
+    $var: str fault <- mf_parse_at(o.project, &old, &mut m);
     $if (fault.length > 0) {
         $ret fault;
     }
@@ -573,7 +652,7 @@ $fn: vp_breaking(o: &Options) -> str {
         $ret "";
     }
     $var: Manifest checked <- mf_empty();
-    fault <- mf_parse(&text, &mut checked);
+    fault <- mf_parse_at(o.project, &text, &mut checked);
     $if (fault.length > 0 || checked.dependencies.len() != m.dependencies.len()) {
         $ret "ERR_PKG_001: the manifest could not be edited safely; nothing was changed";
     }
@@ -918,7 +997,7 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] registries <- [];
     $var: $list[str] words <- [];
     $var: $list[str] members <- [];
-    $var: Options o <- Options { project: ".", cache: "", trust: "", name: "", key: "", signature: "", until: "", registries: registries, words: words, locked: 0, library: 0, publishing: 0, development: 0, updating: 0, dry: 0, members: members, precise: "", edit: "", aggressive: 0, breaking: 0 };
+    $var: Options o <- Options { project: ".", cache: "", trust: "", name: "", key: "", signature: "", until: "", registries: registries, words: words, locked: 0, library: 0, publishing: 0, development: 0, updating: 0, dry: 0, members: members, precise: "", edit: "", aggressive: 0, breaking: 0, shared: 0 };
     $var: str fault <- vp_options(&args, &mut o);
     $if (fault.length > 0) {
         $ret vp_usage(fault);
@@ -951,6 +1030,9 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
         $if (!ver_parse(o.precise, &mut exact)) {
             $ret vp_usage("--precise needs an exact version");
         }
+    }
+    $if (o.shared == 1 && (!(command == "add") || o.development == 1 || o.members.len() > 0 || o.edit.length > 0)) {
+        $ret vp_usage("--workspace-dep belongs to add at a workspace root, without --dev, --member or --edit");
     }
     $if ((o.aggressive == 1 || o.breaking == 1) && !(command == "update")) {
         $ret vp_usage("--aggressive and --breaking belong to update");
@@ -1019,7 +1101,11 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
         $if (o.words.len() != 2) {
             $ret vp_usage(command + " takes one dependency");
         }
-        fault <- vp_change(&o, command, o.words[1]);
+        $if (o.shared == 1) {
+            fault <- vp_add_shared(&o, o.words[1]);
+        } $else {
+            fault <- vp_change(&o, command, o.words[1]);
+        }
         $if (fault.length > 0) {
             $ret vp_fail(fault);
         }

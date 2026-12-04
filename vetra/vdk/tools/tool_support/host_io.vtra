@@ -183,6 +183,21 @@ $fn: h_parent(path: str) -> str {
     }
     $ret ".";
 }
+# the absolute path of the working folder; "" when the system does not give it
+$fn: h_working_folder() -> str {
+    $var: Arr[uint8:4096] path;
+    $var: int64 got <- $sys_call(79, &path[0], 4096);
+    $if (got < 2) {
+        $ret "";
+    }
+    $var: $list[uint8] bytes <- [];
+    $var: uint64 i <- 0;
+    $while (i + 1 < got as uint64) {
+        bytes.push(path[i]);
+        i <- i + 1;
+    }
+    $ret h_str_range(&bytes, 0, bytes.len());
+}
 
 # ---- files ---------------------------------------------------------------------------------------------------
 # what is at a path, without following a symbolic link

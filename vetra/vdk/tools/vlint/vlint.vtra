@@ -92,10 +92,22 @@ $fn: report(l: &mut Lint, s: &Source, unit: int64, rule: uint64, message: str) -
     }
 }
 
-# a unit starts a statement when a block opens, closes or a statement ended just before it
+# a docstring is a text in three quotes that is the first thing of a block or of the file
+$fn: docstring_unit(f: &mut VfFmt, i: int64) -> bool {
+    $if (su_kind(f, i) != VF_K_STR) {
+        $ret false;
+    }
+    $var: str t <- su_text(f, i);
+    $if (t.length < 6 || !(t.starts_with("\"\"\"") || t.starts_with("'''"))) {
+        $ret false;
+    }
+    $var: int64 p <- su_previous(f, i);
+    $ret p < 0 || su_is(f, p, "{");
+}
+# a unit starts a statement when a block opens, closes, a statement ended or a docstring stands just before it
 $fn: starts_statement(f: &mut VfFmt, i: int64) -> bool {
     $var: int64 p <- su_previous(f, i);
-    $ret p < 0 || su_is(f, p, "{") || su_is(f, p, "}") || su_is(f, p, ";");
+    $ret p < 0 || su_is(f, p, "{") || su_is(f, p, "}") || su_is(f, p, ";") || docstring_unit(f, p);
 }
 
 # a legacy spelling is reported, or noted for rewriting when --fix is given and the rewrite cannot change what the text means.

@@ -85,10 +85,10 @@ $fn: ed_members(src: &$list[uint8], open: uint64) -> $list[Member] {
     }
     $ret found;
 }
-# where the object of a section of the top map opens, or -1 (a key written with escapes is not found and the edit is then refused)
-$fn: ed_section(src: &$list[uint8], section: str) -> int64 {
-    $var: uint64 top <- ed_skip(src, 0);
-    $var: $list[Member] members <- ed_members(src, top);
+# where the value of a key of the object that opens at "open" begins, or -1 (a key written with escapes is not found and the edit is then
+# refused)
+$fn: ed_value_of(src: &$list[uint8], open: uint64, section: str) -> int64 {
+    $var: $list[Member] members <- ed_members(src, open);
     $var: str wanted <- "\"" + section + "\"";
     $var: uint64 i <- 0;
     $while (i < members.len()) {
@@ -98,6 +98,10 @@ $fn: ed_section(src: &$list[uint8], section: str) -> int64 {
         i <- i + 1;
     }
     $ret 0 - 1;
+}
+# where the object of a section of the top map opens, or -1
+$fn: ed_section(src: &$list[uint8], section: str) -> int64 {
+    $ret ed_value_of(src, ed_skip(src, 0), section);
 }
 $fn: ed_copy(out: &mut $list[uint8], src: &$list[uint8], from: uint64, to: uint64) -> void {
     $var: uint64 i <- from;
@@ -109,11 +113,24 @@ $fn: ed_copy(out: &mut $list[uint8], src: &$list[uint8], from: uint64, to: uint6
 
 # the manifest text with the dependency name = requirement added to the section; the layout of the neighbours is repeated
 $fn: ed_add(src: &$list[uint8], section: str, name: str, requirement: str) -> $list[uint8] {
+    $ret ed_add_in(src, ed_skip(src, 0), section, name, requirement);
+}
+# the same for a section of $workspace in the manifest of a workspace root, which holds at least $members
+$fn: ed_add_shared(src: &$list[uint8], section: str, name: str, requirement: str, out: &mut $list[uint8]) -> bool {
+    $var: int64 at <- ed_section(src, "$workspace");
+    $if (at < 0 || ed_members(src, at as uint64).len() == 0) {
+        $ret false;
+    }
+    *out <- ed_add_in(src, at as uint64, section, name, requirement);
+    $ret true;
+}
+# name = requirement added to the section of the object that opens at "outer"
+$fn: ed_add_in(src: &$list[uint8], outer: uint64, section: str, name: str, requirement: str) -> $list[uint8] {
     $var: str entry <- json_quoted(name) + ": " + json_quoted(requirement);
     $var: $list[uint8] out <- [];
-    $var: int64 at <- ed_section(src, section);
+    $var: int64 at <- ed_value_of(src, outer, section);
     $if (at < 0) {
-        $var: uint64 top <- ed_skip(src, 0);
+        $var: uint64 top <- outer;
         $var: uint64 first <- ed_skip(src, top + 1);
         ed_copy(&mut out, src, 0, first);
         h_push_str(&mut out, json_quoted(section) + ": {" + entry + "},");

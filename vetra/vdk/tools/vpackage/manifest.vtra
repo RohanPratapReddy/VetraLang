@@ -3,6 +3,11 @@ $lang: 6;
 # manifest: registrar.pkg.yml in its JSON form. The manifest is a YAML 1.2 document and every JSON text is one; the block form is refused
 # until the YAML reader of the standard library builds. The scanner is the strict JSON scanner of the library.
 # Unknown keys are refused (ERR_PKG_002); keys of the convention that this tool cannot honour yet are refused rather than ignored.
+#
+# Workspace inheritance: a root states $workspace_dependencies, $workspace_package and $workspace_lints under $workspace. A member takes a
+# dependency with {"workspace": true}, a $package value ($version, $edition, $license, $repository, $authors) or $lints the same way. The
+# values come from the nearest folder above whose $workspace lists the member; a manifest read without its folder (the one inside an
+# archive) may not take anything from a workspace. Features and $min_vetra are refused.
 # ============================================================================
 
 $import: ../../vre/vlib/_base/encoding/codec/failures::*;
@@ -154,6 +159,19 @@ $struct: Manifest {
     str license;
     uint64 publishable;
     $list[Dependency] dependencies;
+    # the default lint levels of $lints: rule i has level i (allow, warn, deny or forbid)
+    $list[str] lint_rules;
+    $list[str] lint_levels;
+    # 1 when something was taken from a workspace
+    uint64 inherits;
+}
+
+# the root a member takes values from: its parsed manifest, the node of $workspace in it, and the way from the member up to its folder
+$struct: Shared {
+    uint64 found;
+    str up;
+    Tree tree;
+    uint64 workspace;
 }
 
 # [a-z][a-z0-9_-]{1,63}, optionally scope/name
@@ -298,7 +316,7 @@ $fn: mf_dependency(tree: &Tree, alias: str, node: uint64, kind: str, out: &mut D
     $ret "";
 }
 
-$fn: mf_section(tree: &Tree, key: str, kind: str, m: &mut Manifest) -> str {
+$fn: mf_section(tree: &Tree, key: str, kind: str, shared: &Shared, m: &mut Manifest) -> str {
     $var: int64 node <- tree_get(tree, 0, key);
     $if (node < 0) {
         $ret "";
@@ -310,7 +328,13 @@ $fn: mf_section(tree: &Tree, key: str, kind: str, m: &mut Manifest) -> str {
     $var: uint64 i <- 0;
     $while (i < tree.nodes[n].keys.len()) {
         $var: Dependency d <- Dependency { alias: "", name: "", requirement: "", path: "", registry: "", kind: "" };
-        $var: str fault <- mf_dependency(tree, tree.nodes[n].keys[i], tree.nodes[n].items[i], kind, &mut d);
+        $var: str fault <- "";
+        $if (mf_taken(tree, tree.nodes[n].items[i])) {
+            fault <- mf_shared_dependency(tree, tree.nodes[n].keys[i], tree.nodes[n].items[i], kind, shared, &mut d);
+            m.inherits <- 1;
+        } $else {
+            fault <- mf_dependency(tree, tree.nodes[n].keys[i], tree.nodes[n].items[i], kind, &mut d);
+        }
         $if (fault.length > 0) {
             $ret fault;
         }
@@ -400,12 +424,428 @@ $fn: mf_profiles(tree: &Tree) -> str {
     $ret "";
 }
 
-$fn: mf_empty() -> Manifest {
-    $var: $list[Dependency] none <- [];
-    $ret Manifest { name: "", version: "", description: "", license: "", publishable: 1, dependencies: none };
+# ---- lint levels ----------------------------------------------------------------------------------------------
+# a map of rule names to allow, warn, deny or forbid; the levels are appended to m
+$fn: mf_levels(tree: &Tree, node: uint64, where: str, m: &mut Manifest) -> str {
+    $if (tree.nodes[node].kind != JSON_BEGIN_OBJECT || tree.nodes[node].keys.len() > 256) {
+        $ret "ERR_PKG_001: " + where + " is not a map of at most 256 rules";
+    }
+    $var: uint64 i <- 0;
+    $while (i < tree.nodes[node].keys.len()) {
+        $var: str rule <- mf_word(tree.nodes[node].keys[i]);
+        $var: uint64 value <- tree.nodes[node].items[i];
+        $var: str level <- tree.nodes[value].text;
+        $if (rule.length == 0 || mf_word_twice(tree, node, i)) {
+            $ret "ERR_PKG_001: " + where + " has a bad or repeated rule name: " + tree.nodes[node].keys[i];
+        }
+        $if (tree.nodes[value].kind != JSON_STRING || !(level == "allow" || level == "warn" || level == "deny" || level == "forbid")) {
+            $ret "ERR_PKG_001: the level of " + rule + " in " + where + " is not allow, warn, deny or forbid";
+        }
+        m.lint_rules.push(rule);
+        m.lint_levels.push(level);
+        i <- i + 1;
+    }
+    $ret "";
 }
 
-$fn: mf_parse(src: &$list[uint8], m: &mut Manifest) -> str {
+# ---- workspaces -----------------------------------------------------------------------------------------------
+$fn: mf_shared_none() -> Shared {
+    $var: $list[TreeNode] nodes <- [];
+    $ret Shared { found: 0, up: "", tree: Tree { nodes: nodes }, workspace: 0 };
+}
+# whether a value says that it is taken from the workspace: a record with the key "workspace"
+$fn: mf_taken(tree: &Tree, node: uint64) -> bool {
+    $ret tree.nodes[node].kind == JSON_BEGIN_OBJECT && tree_get(tree, node, "workspace") >= 0;
+}
+# "workspace" is true, and only the given keys stand beside it
+$fn: mf_taken_form(tree: &Tree, node: uint64, allowed: &$list[str], where: str) -> str {
+    $var: str fault <- mf_only(tree, node, allowed, where);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: int64 flag <- tree_get(tree, node, "workspace");
+    $if (flag < 0 || tree.nodes[flag as uint64].kind != JSON_TRUE) {
+        $ret "ERR_PKG_001: workspace in " + where + " can only be true";
+    }
+    $ret "";
+}
+# the node of one table of $workspace, or -1
+$fn: mf_shared_table(shared: &Shared, table: str) -> int64 {
+    $if (shared.found == 0) {
+        $ret 0 - 1;
+    }
+    $ret tree_get(&shared.tree, shared.workspace, table);
+}
+$fn: mf_no_workspace(where: str) -> str {
+    $ret "ERR_PKG_001: " + where + " is taken from a workspace, and no workspace above this folder lists it";
+}
+
+# a dependency of a member that takes its source and requirement from $workspace_dependencies
+$fn: mf_shared_dependency(tree: &Tree, alias: str, node: uint64, kind: str, shared: &Shared, out: &mut Dependency) -> str {
+    $var: $list[str] allowed <- ["workspace", "public"];
+    $var: str fault <- mf_taken_form(tree, node, &allowed, "the dependency " + alias);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $if (shared.found == 0) {
+        $ret mf_no_workspace("the dependency " + alias);
+    }
+    $var: int64 table <- mf_shared_table(shared, "$workspace_dependencies");
+    $var: int64 entry <- 0 - 1;
+    $if (table >= 0) {
+        entry <- tree_get(&shared.tree, table as uint64, alias);
+    }
+    $if (entry < 0) {
+        $ret "ERR_PKG_005: $workspace_dependencies of the workspace holds no " + alias;
+    }
+    fault <- mf_dependency(&shared.tree, alias, entry as uint64, kind, out);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    # a path of the table is relative to the root
+    $if (out.path.length > 0) {
+        out.path <- h_join(shared.up, out.path);
+        $if (!mf_path_ok(out.path)) {
+            $ret "ERR_PKG_014: the path of " + alias + " is too long seen from the member";
+        }
+    }
+    $ret "";
+}
+
+# a copy of a value of one document at the end of another; its place there
+$fn: tree_copy(from: &Tree, node: uint64, into: &mut Tree) -> uint64 {
+    $var: $list[str] keys <- [];
+    $var: $list[uint64] items <- [];
+    $var: uint64 i <- 0;
+    $while (i < from.nodes[node].keys.len()) {
+        keys.push(from.nodes[node].keys[i]);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < from.nodes[node].items.len()) {
+        items.push(tree_copy(from, from.nodes[node].items[i], into));
+        i <- i + 1;
+    }
+    into.nodes.push(TreeNode { kind: from.nodes[node].kind, text: from.nodes[node].text, keys: keys, items: items });
+    $ret into.nodes.len() - 1;
+}
+
+# replaces the member values {"workspace": true} of $package and $lints by those of the workspace
+$fn: mf_inherit(tree: &mut Tree, shared: &Shared, m: &mut Manifest) -> str {
+    $var: $list[str] flag <- ["workspace"];
+    $var: int64 pkg <- tree_get(tree, 0, "$package");
+    $if (pkg >= 0 && tree.nodes[pkg as uint64].kind == JSON_BEGIN_OBJECT) {
+        $var: uint64 p <- pkg as uint64;
+        $var: $list[str] shareable <- ["$version", "$edition", "$license", "$repository", "$authors"];
+        $var: uint64 i <- 0;
+        $while (i < tree.nodes[p].keys.len()) {
+            $var: str key <- tree.nodes[p].keys[i];
+            $var: uint64 value <- tree.nodes[p].items[i];
+            $if (mf_taken(tree, value)) {
+                $var: str fault <- mf_taken_form(tree, value, &flag, key);
+                $if (fault.length > 0) {
+                    $ret fault;
+                }
+                $var: bool may <- false;
+                $var: uint64 k <- 0;
+                $while (k < shareable.len()) {
+                    may <- may || shareable[k] == key;
+                    k <- k + 1;
+                }
+                $if (!may) {
+                    $ret "ERR_PKG_002: " + key + " cannot be taken from a workspace";
+                }
+                $if (shared.found == 0) {
+                    $ret mf_no_workspace(key);
+                }
+                $var: int64 table <- mf_shared_table(shared, "$workspace_package");
+                $var: int64 stated <- 0 - 1;
+                $if (table >= 0) {
+                    stated <- tree_get(&shared.tree, table as uint64, key);
+                }
+                $if (stated < 0) {
+                    $ret "ERR_PKG_001: $workspace_package of the workspace states no " + key;
+                }
+                $var: uint64 copy <- tree_copy(&shared.tree, stated as uint64, tree);
+                tree.nodes[p].items[i] <- copy;
+                m.inherits <- 1;
+            }
+            i <- i + 1;
+        }
+    }
+    $var: int64 lints <- tree_get(tree, 0, "$lints");
+    $if (lints < 0) {
+        $ret "";
+    }
+    $if (!mf_taken(tree, lints as uint64)) {
+        $ret mf_levels(tree, lints as uint64, "$lints", m);
+    }
+    $var: str fault <- mf_taken_form(tree, lints as uint64, &flag, "$lints");
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $if (shared.found == 0) {
+        $ret mf_no_workspace("$lints");
+    }
+    $var: int64 table <- mf_shared_table(shared, "$workspace_lints");
+    $if (table < 0) {
+        $ret "ERR_PKG_001: the workspace states no $workspace_lints";
+    }
+    m.inherits <- 1;
+    $ret mf_levels(&shared.tree, table as uint64, "$workspace_lints", m);
+}
+
+# $workspace_package: the values that members may take
+$fn: mf_shared_package(tree: &Tree, node: uint64) -> str {
+    $if (tree.nodes[node].kind != JSON_BEGIN_OBJECT) {
+        $ret "ERR_PKG_001: $workspace_package is not a map";
+    }
+    $var: $list[str] keys <- ["$version", "$edition", "$license", "$repository", "$authors"];
+    $var: str fault <- mf_only(tree, node, &keys, "$workspace_package");
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: uint64 i <- 0;
+    $while (i < tree.nodes[node].keys.len()) {
+        $var: str key <- tree.nodes[node].keys[i];
+        $var: uint64 value <- tree.nodes[node].items[i];
+        i <- i + 1;
+        $if (key == "$authors") {
+            $if (tree.nodes[value].kind != JSON_BEGIN_ARRAY) {
+                $ret "ERR_PKG_001: $authors of $workspace_package is not a list";
+            }
+            $var: uint64 k <- 0;
+            $while (k < tree.nodes[value].items.len()) {
+                $if (tree.nodes[tree.nodes[value].items[k]].kind != JSON_STRING) {
+                    $ret "ERR_PKG_001: $authors of $workspace_package holds something that is no text";
+                }
+                k <- k + 1;
+            }
+            $continue;
+        }
+        $if (tree.nodes[value].kind != JSON_STRING) {
+            $ret "ERR_PKG_001: " + key + " of $workspace_package is not a text";
+        }
+        $var: Version v <- ver_zero();
+        $if (key == "$version" && !ver_parse(tree.nodes[value].text, &mut v)) {
+            $ret "ERR_PKG_004: $version of $workspace_package is no version";
+        }
+        $if (key == "$edition" && !(tree.nodes[value].text == "2026")) {
+            $ret "ERR_PKG_019: unsupported edition " + tree.nodes[value].text;
+        }
+    }
+    $ret "";
+}
+
+# reads the manifest of a workspace root and checks its three tables; the dependencies of $workspace_dependencies are appended to declared.
+# The folders of $members are not looked at here.
+$fn: mf_workspace(src: &$list[uint8], shared: &mut Shared, declared: &mut $list[Dependency]) -> str {
+    $var: str fault <- tree_read(src, &mut shared.tree);
+    $if (fault.length > 0) {
+        $ret "ERR_PKG_001: " + fault;
+    }
+    $if (shared.tree.nodes[0].kind != JSON_BEGIN_OBJECT) {
+        $ret "ERR_PKG_001: the manifest is not a map";
+    }
+    $var: int64 node <- tree_get(&shared.tree, 0, "$workspace");
+    $if (node < 0 || shared.tree.nodes[node as uint64].kind != JSON_BEGIN_OBJECT) {
+        $ret "ERR_PKG_001: $workspace is missing or not a map";
+    }
+    $var: $list[str] top <- ["$workspace", "$package", "$profiles"];
+    fault <- mf_only(&shared.tree, 0, &top, "a workspace root");
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: uint64 n <- node as uint64;
+    $var: $list[str] keys <- ["$members", "$exclude", "$default_members", "$workspace_dependencies", "$workspace_package", "$workspace_lints"];
+    fault <- mf_only(&shared.tree, n, &keys, "$workspace");
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    shared.workspace <- n;
+    shared.found <- 1;
+    $var: int64 table <- tree_get(&shared.tree, n, "$workspace_dependencies");
+    $if (table >= 0) {
+        $var: uint64 t <- table as uint64;
+        $if (shared.tree.nodes[t].kind != JSON_BEGIN_OBJECT || shared.tree.nodes[t].keys.len() > MF_MAX_DEPENDENCIES) {
+            $ret "ERR_PKG_001: $workspace_dependencies is not a map of at most 256 dependencies";
+        }
+        $var: uint64 i <- 0;
+        $while (i < shared.tree.nodes[t].keys.len()) {
+            $var: Dependency d <- Dependency { alias: "", name: "", requirement: "", path: "", registry: "", kind: "" };
+            fault <- mf_dependency(&shared.tree, shared.tree.nodes[t].keys[i], shared.tree.nodes[t].items[i], "shared", &mut d);
+            $if (fault.length > 0) {
+                $ret fault;
+            }
+            declared.push(d);
+            i <- i + 1;
+        }
+    }
+    table <- tree_get(&shared.tree, n, "$workspace_package");
+    $if (table >= 0) {
+        fault <- mf_shared_package(&shared.tree, table as uint64);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+    }
+    table <- tree_get(&shared.tree, n, "$workspace_lints");
+    $if (table >= 0) {
+        $var: Manifest scratch <- mf_empty();
+        $ret mf_levels(&shared.tree, table as uint64, "$workspace_lints", &mut scratch);
+    }
+    $ret "";
+}
+
+# a pattern of $members or $exclude without "./" in front and "/" behind
+$fn: mf_pattern(text: str) -> str {
+    $var: str s <- text;
+    $while (s.starts_with("./")) {
+        s <- s.slice(2, s.length);
+    }
+    $while (s.ends_with("/")) {
+        s <- s.slice(0, s.length - 1);
+    }
+    $ret s;
+}
+# whether one of the patterns of the key names the folder: the folder itself, or its parent followed by /* (or * for the folders of the root)
+$fn: mf_names_folder(shared: &Shared, key: str, folder: str) -> bool {
+    $var: int64 list <- tree_get(&shared.tree, shared.workspace, key);
+    $if (list < 0 || shared.tree.nodes[list as uint64].kind != JSON_BEGIN_ARRAY) {
+        $ret false;
+    }
+    $var: uint64 l <- list as uint64;
+    $var: str above <- h_parent(folder);
+    $var: uint64 i <- 0;
+    $while (i < shared.tree.nodes[l].items.len()) {
+        $var: uint64 item <- shared.tree.nodes[l].items[i];
+        i <- i + 1;
+        $if (shared.tree.nodes[item].kind != JSON_STRING) {
+            $continue;
+        }
+        $var: str pattern <- mf_pattern(shared.tree.nodes[item].text);
+        $if (pattern == folder || (pattern == "*" && above == ".")) {
+            $ret true;
+        }
+        $if (pattern.ends_with("/*") && pattern.slice(0, pattern.length - 2) == above) {
+            $ret true;
+        }
+    }
+    $ret false;
+}
+
+# the folder as an absolute path with "." and "x/.." folded; "" when the working folder is not known
+$fn: mf_absolute(folder: str) -> str {
+    $var: str whole <- folder;
+    $if (!folder.starts_with("/")) {
+        $var: str here <- h_working_folder();
+        $if (here.length == 0) {
+            $ret "";
+        }
+        whole <- h_join(here, folder);
+    }
+    $var: $list[str] parts <- h_split(whole, 47);
+    $var: $list[str] kept <- [];
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $var: str q <- parts[i];
+        i <- i + 1;
+        $if (q == "..") {
+            $if (kept.len() > 0) {
+                kept.pop();
+            }
+        } $elif (q.length > 0 && !(q == ".")) {
+            kept.push(q);
+        }
+    }
+    $var: str r <- "";
+    i <- 0;
+    $while (i < kept.len()) {
+        r <- r + "/" + kept[i];
+        i <- i + 1;
+    }
+    $if (r.length == 0) {
+        r <- "/";
+    }
+    $ret r;
+}
+
+# the nearest folder above whose $workspace lists this member. shared.found stays 0 when there is none; "" or why a workspace above cannot
+# be taken
+$fn: mf_find_workspace(folder: str, shared: &mut Shared) -> str {
+    $var: str member <- mf_absolute(folder);
+    $var: str at <- member;
+    $var: str up <- "";
+    $var: uint64 steps <- 0;
+    $while (at.length > 1 && steps < 64) {
+        at <- h_parent(at);
+        up <- h_join(up, "..");
+        steps <- steps + 1;
+        $var: str path <- h_join(at, "registrar.pkg.yml");
+        $if (h_stat(path).kind != H_FILE) {
+            $continue;
+        }
+        $var: $list[uint8] src <- [];
+        $if (h_read_file(path, MF_MAX_BYTES, &mut src) != H_READ_OK) {
+            $ret "ERR_PKG_001: cannot read " + path;
+        }
+        $var: str text <- h_str_range(&src, 0, src.len());
+        $if (!text.contains("$workspace")) {
+            $continue;
+        }
+        $var: Shared candidate <- mf_shared_none();
+        $var: $list[Dependency] declared <- [];
+        $var: str fault <- mf_workspace(&src, &mut candidate, &mut declared);
+        $if (fault.length > 0) {
+            $ret "the workspace at " + at + ": " + fault;
+        }
+        $var: uint64 skip <- at.length + 1;
+        $if (at == "/") {
+            skip <- 1;
+        }
+        $var: str below <- member.slice(skip, member.length);
+        $if (mf_names_folder(&candidate, "$members", below) && !mf_names_folder(&candidate, "$exclude", below)) {
+            candidate.up <- up;
+            *shared <- candidate;
+            $ret "";
+        }
+    }
+    $ret "";
+}
+
+# whether a member manifest takes anything from a workspace
+$fn: mf_inheriting(tree: &Tree) -> bool {
+    $var: int64 lints <- tree_get(tree, 0, "$lints");
+    $if (lints >= 0 && mf_taken(tree, lints as uint64)) {
+        $ret true;
+    }
+    $var: $list[str] sections <- ["$package", "$dependencies", "$dev_dependencies", "$build_dependencies"];
+    $var: uint64 s <- 0;
+    $while (s < sections.len()) {
+        $var: int64 node <- tree_get(tree, 0, sections[s]);
+        s <- s + 1;
+        $if (node < 0) {
+            $continue;
+        }
+        $var: uint64 i <- 0;
+        $while (i < tree.nodes[node as uint64].items.len()) {
+            $if (mf_taken(tree, tree.nodes[node as uint64].items[i])) {
+                $ret true;
+            }
+            i <- i + 1;
+        }
+    }
+    $ret false;
+}
+
+$fn: mf_empty() -> Manifest {
+    $var: $list[Dependency] none <- [];
+    $var: $list[str] rules <- [];
+    $var: $list[str] levels <- [];
+    $ret Manifest { name: "", version: "", description: "", license: "", publishable: 1, dependencies: none, lint_rules: rules, lint_levels: levels, inherits: 0 };
+}
+
+# the manifest in src. folder is where it lies, from which a workspace above it is looked for; "" when it has no place (inside an archive)
+$fn: mf_parse_at(folder: str, src: &$list[uint8], m: &mut Manifest) -> str {
     $var: $list[TreeNode] nodes <- [];
     $var: Tree tree <- Tree { nodes: nodes };
     $var: str fault <- tree_read(src, &mut tree);
@@ -415,8 +855,19 @@ $fn: mf_parse(src: &$list[uint8], m: &mut Manifest) -> str {
     $if (tree.nodes[0].kind != JSON_BEGIN_OBJECT) {
         $ret "ERR_PKG_001: the manifest is not a map";
     }
-    $var: $list[str] top <- ["$package", "$dependencies", "$dev_dependencies", "$build_dependencies", "$profiles"];
+    $var: $list[str] top <- ["$package", "$dependencies", "$dev_dependencies", "$build_dependencies", "$profiles", "$lints"];
     fault <- mf_only(&tree, 0, &top, "the manifest");
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: Shared shared <- mf_shared_none();
+    $if (folder.length > 0 && mf_inheriting(&tree)) {
+        fault <- mf_find_workspace(folder, &mut shared);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+    }
+    fault <- mf_inherit(&mut tree, &shared, m);
     $if (fault.length > 0) {
         $ret fault;
     }
@@ -454,15 +905,19 @@ $fn: mf_parse(src: &$list[uint8], m: &mut Manifest) -> str {
     $if (publish >= 0 && tree.nodes[publish as uint64].kind == JSON_FALSE) {
         m.publishable <- 0;
     }
-    fault <- mf_section(&tree, "$dependencies", "normal", m);
+    fault <- mf_section(&tree, "$dependencies", "normal", &shared, m);
     $if (fault.length > 0) {
         $ret fault;
     }
-    fault <- mf_section(&tree, "$build_dependencies", "build", m);
+    fault <- mf_section(&tree, "$build_dependencies", "build", &shared, m);
     $if (fault.length > 0) {
         $ret fault;
     }
-    $ret mf_section(&tree, "$dev_dependencies", "dev", m);
+    $ret mf_section(&tree, "$dev_dependencies", "dev", &shared, m);
+}
+# a manifest that has no folder of its own: nothing in it may come from a workspace
+$fn: mf_parse(src: &$list[uint8], m: &mut Manifest) -> str {
+    $ret mf_parse_at("", src, m);
 }
 # reads the manifest of a project folder
 $fn: mf_load(folder: str, m: &mut Manifest) -> str {
@@ -471,7 +926,11 @@ $fn: mf_load(folder: str, m: &mut Manifest) -> str {
     $if (h_read_file(path, MF_MAX_BYTES, &mut src) != H_READ_OK) {
         $ret "ERR_PKG_001: cannot read " + path;
     }
-    $ret mf_parse(&src, m);
+    $var: str at <- folder;
+    $if (at.length == 0) {
+        at <- ".";
+    }
+    $ret mf_parse_at(at, &src, m);
 }
 
 # a text as a JSON string with its quotes
