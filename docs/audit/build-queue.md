@@ -24,7 +24,7 @@ Items with new owner decisions come first.
 | 5 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list; secret attribute names are a fixed list |
 | 6 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
 | 7 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 8 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | record VF-41 and VF-43 as fixed (74d42aaaa), then P list |
+| 8 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list |
 | 9 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
 | 10 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
 | 11 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
@@ -297,6 +297,7 @@ Narrow pass (74d42aaaa): B8 built (initial files are a cpio "newc" archive under
 - Ledger: revert the weak `vetra_module` rewrites (family folder evidence that defines none of the old names, `docs-and-data.md`), keeping a copy of the edited files outside the repository first (done 2026-12-04: 56,333 rows; copies in `/root/vetra_backups/ledger-2026-12-04/`).
 
 ## For the owner
+- `mvc`: the user profile accepts `-T` (the profile table refuses it, the boot user program needs it) and a user program can import port and interrupt instructions. Recommended: allow `-T` and say so in the table; refuse port and interrupt instructions in the user profile.
 - `__boot__` priority kernel (15447d962) was added to the closed dunder set (add only paragraph in the dunder conventions). No design exists: it only boots `__pipeline__` then `__vctrl__` and answers status; firmware, image verification, memory maps, interrupts and devices are neither specified nor built. Say what it should do. The owner described booting on 2026-12-04 (reset vector, firmware, bootloader, kernel, userspace); a design page for that chain, with recommendations and the role of `__boot__`, is with the running `mvc` pass.
 - Installation key (owner choice 2026-12-03: made at install time): built (`vetra_key`, `release-key.yml`, wired into `release.yml` and `bootstrap.yml`). Open, see `installation-key.md` section 7; an exact clone with identical marks cannot be detected (`strip` or `renew`); the workflows have not run on GitHub.
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).
