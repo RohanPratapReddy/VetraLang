@@ -1040,6 +1040,26 @@ $fn: find_in_mod(ptr cx, int64 kind, ptr name, int64 len, int64 mod) -> int64 {
     $if (kind == 2) { $ret const_find_mod(cx, name, len, mod); }
     $ret ty_find_trait_mod(cx, name, len, mod);
 }
+# Name lookups walk the imports of one module and the constants of one name; both tables only grow, so each keeps chains that a lookup brings up to
+# date: [0] records indexed, then the chain heads and tails (record + 1) and the next link (record + 1) of every record.
+$const: int64 C_IMPIDX <- 1472;
+$const: int64 C_CONSTIDX <- 1480;
+$const: int64 CONST_BUCKETS <- 65536;
+$fn: chain_add(ptr x, int64 buckets, int64 b, int64 i) -> void {
+    $var: ptr tail <- x + 8 + buckets * 8 + b * 8;
+    $var: int64 last <- load_i64(tail);
+    $if (last == 0) { store_i64(x + 8 + b * 8, i + 1); } $else { store_i64(x + 8 + buckets * 16 + (last - 1) * 8, i + 1); }
+    store_i64(tail, i + 1);
+}
+# the first import record of module mod, and the one after record i: in record order, -1 at the end
+$fn: imp_first(ptr cx, int64 mod) -> int64 {
+    $var: ptr x <- rd(cx, C_IMPIDX) as ptr;
+    $var: int64 i <- load_i64(x);
+    $while (i < rd(cx, M_NIMPORTS)) { chain_add(x, MAX_MODULES, rd(imp_rec(cx, i), 0), i); i <- i + 1; }
+    store_i64(x, i);
+    $ret load_i64(x + 8 + mod * 8) - 1;
+}
+$fn: imp_next(ptr cx, int64 i) -> int64 { $ret load_i64(rd(cx, C_IMPIDX) as ptr + 8 + MAX_MODULES * 16 + i * 8) - 1; }
 # the modules already searched in one lookup: (lookup number * 8 + depth) for each module
 $fn: reexport_seen(ptr cx, int64 mod, int64 depth) -> bool {
     $if (rd(cx, C_SEEN) == 0) { wr(cx, C_SEEN, perm_alloc(cx, MAX_MODULES * 8) as int64); }
@@ -1052,11 +1072,10 @@ $fn: reexport_seen(ptr cx, int64 mod, int64 depth) -> bool {
 $fn: find_reexported(ptr cx, int64 kind, ptr name, int64 len, int64 mod, int64 depth) -> int64 {
     $if (depth >= 4) { $ret 0 - 1; }
     $if (depth == 0) { wr(cx, C_LOOKUP, rd(cx, C_LOOKUP) + 1); }
-    $var: int64 n <- rd(cx, M_NIMPORTS);
-    $var: int64 i <- 0;
-    $while (i < n) {
+    $var: int64 i <- imp_first(cx, mod);
+    $while (i >= 0) {
         $var: ptr e <- imp_rec(cx, i);
-        $if (rd(e, 0) == mod && (rd(e, 32) == 1 || (rd(e, 16) == len && mem_eq(rd(e, 8) as ptr, name, len)))) {
+        $if (rd(e, 32) == 1 || (rd(e, 16) == len && mem_eq(rd(e, 8) as ptr, name, len))) {
             $var: int64 to <- rd(e, 24);
             $if (!reexport_seen(cx, to, depth)) {
                 $var: int64 f <- find_in_mod(cx, kind, name, len, to);
@@ -1065,7 +1084,7 @@ $fn: find_reexported(ptr cx, int64 kind, ptr name, int64 len, int64 mod, int64 d
                 $if (f >= 0) { $ret f; }
             }
         }
-        i <- i + 1;
+        i <- imp_next(cx, i);
     }
     $ret 0 - 1;
 }
@@ -1073,17 +1092,16 @@ $fn: ty_find_named(ptr cx, ptr name, int64 len) -> int64 {
     $var: int64 m <- rd(cx, P_MOD);
     $var: int64 f <- ty_find_mod(cx, name, len, m);
     $if (f >= 0) { $ret f; }
-    $var: int64 n <- rd(cx, M_NIMPORTS);
-    $var: int64 i <- 0;
-    $while (i < n) {
+    $var: int64 i <- imp_first(cx, m);
+    $while (i >= 0) {
         $var: ptr e <- imp_rec(cx, i);
-        $if (rd(e, 0) == m && (rd(e, 32) == 1 || (rd(e, 16) == len && mem_eq(rd(e, 8) as ptr, name, len)))) {
+        $if (rd(e, 32) == 1 || (rd(e, 16) == len && mem_eq(rd(e, 8) as ptr, name, len))) {
             f <- ty_find_mod(cx, name, len, rd(e, 24));
             $if (f >= 0) { $ret f; }
             f <- find_reexported(cx, 1, name, len, rd(e, 24), 0);
             $if (f >= 0) { $ret f; }
         }
-        i <- i + 1;
+        i <- imp_next(cx, i);
     }
     $var: int64 pm <- rd(cx, P_PRELUDE);
     $if (pm >= 0 && pm != m) { $ret ty_find_mod(cx, name, len, pm); }
@@ -1313,17 +1331,16 @@ $fn: ty_find_trait(ptr cx, ptr name, int64 len) -> int64 {
     $var: int64 m <- rd(cx, P_MOD);
     $var: int64 f <- ty_find_trait_mod(cx, name, len, m);
     $if (f >= 0) { $ret f; }
-    $var: int64 n <- rd(cx, M_NIMPORTS);
-    $var: int64 i <- 0;
-    $while (i < n) {
+    $var: int64 i <- imp_first(cx, m);
+    $while (i >= 0) {
         $var: ptr e <- imp_rec(cx, i);
-        $if (rd(e, 0) == m && (rd(e, 32) == 1 || (rd(e, 16) == len && mem_eq(rd(e, 8) as ptr, name, len)))) {
+        $if (rd(e, 32) == 1 || (rd(e, 16) == len && mem_eq(rd(e, 8) as ptr, name, len))) {
             f <- ty_find_trait_mod(cx, name, len, rd(e, 24));
             $if (f >= 0) { $ret f; }
             f <- find_reexported(cx, 3, name, len, rd(e, 24), 0);
             $if (f >= 0) { $ret f; }
         }
-        i <- i + 1;
+        i <- imp_next(cx, i);
     }
     $var: int64 pm <- rd(cx, P_PRELUDE);
     $if (pm >= 0 && pm != m) { $ret ty_find_trait_mod(cx, name, len, pm); }
@@ -1396,6 +1413,7 @@ $const: int64 LOC_SHSLICE <- 56;
 $fn: sym_init(ptr cx) -> void {
     wr(cx, Y_FN_TABLE, arena_alloc(cx, MAX_FNS * FN_REC) as int64);
     wr(cx, Y_CONST_TABLE, arena_alloc(cx, MAX_CONSTS * CONST_REC) as int64);
+    wr(cx, C_CONSTIDX, arena_alloc(cx, 8 + CONST_BUCKETS * 16 + MAX_CONSTS * 8) as int64);
     wr(cx, Y_LOC_TABLE, arena_alloc(cx, MAX_LOCALS * LOC_REC) as int64);
     wr(cx, Y_STR_CAP, 268435456);
     wr(cx, Y_STR_BASE, arena_alloc(cx, rd(cx, Y_STR_CAP)) as int64);
@@ -1438,17 +1456,16 @@ $fn: fn_find(ptr cx, ptr name, int64 len) -> int64 {
     $var: int64 m <- rd(cx, P_MOD);
     $var: int64 f <- fn_find_mod(cx, name, len, m);
     $if (f >= 0) { $ret f; }
-    $var: int64 n <- rd(cx, M_NIMPORTS);
-    $var: int64 i <- 0;
-    $while (i < n) {
+    $var: int64 i <- imp_first(cx, m);
+    $while (i >= 0) {
         $var: ptr e <- imp_rec(cx, i);
-        $if (rd(e, 0) == m && (rd(e, 32) == 1 || (rd(e, 16) == len && mem_eq(rd(e, 8) as ptr, name, len)))) {
+        $if (rd(e, 32) == 1 || (rd(e, 16) == len && mem_eq(rd(e, 8) as ptr, name, len))) {
             f <- fn_find_mod(cx, name, len, rd(e, 24));
             $if (f >= 0) { $ret f; }
             f <- find_reexported(cx, 0, name, len, rd(e, 24), 0);
             $if (f >= 0) { $ret f; }
         }
-        i <- i + 1;
+        i <- imp_next(cx, i);
     }
     $var: int64 pm <- rd(cx, P_PRELUDE);
     $if (pm >= 0 && pm != m) { $ret fn_find_mod(cx, name, len, pm); }
@@ -1468,35 +1485,47 @@ $fn: fn_add(ptr cx, ptr name, int64 len, int64 off) -> int64 {
 }
 
 $fn: const_rec(ptr cx, int64 i) -> ptr { $ret (rd(cx, Y_CONST_TABLE) + i * CONST_REC) as ptr; }
+# the constant records whose name has the hash h (among others of its bucket): in record order, -1 at the end
+$fn: const_first(ptr cx, int64 h) -> int64 {
+    $var: ptr x <- rd(cx, C_CONSTIDX) as ptr;
+    $var: int64 i <- load_i64(x);
+    $while (i < rd(cx, Y_CONST_COUNT)) { chain_add(x, CONST_BUCKETS, load_i64(const_rec(cx, i) + 32) & (CONST_BUCKETS - 1), i); i <- i + 1; }
+    store_i64(x, i);
+    $ret load_i64(x + 8 + (h & (CONST_BUCKETS - 1)) * 8) - 1;
+}
+$fn: const_next(ptr cx, int64 i) -> int64 { $ret load_i64(rd(cx, C_CONSTIDX) as ptr + 8 + CONST_BUCKETS * 16 + i * 8) - 1; }
+# no constant of any module has a name with the hash h: no import needs to be looked at
+$fn: const_unnamed(ptr cx, int64 h) -> bool {
+    $var: int64 i <- const_first(cx, h);
+    $while (i >= 0) { $if (load_i64(const_rec(cx, i) + 32) == h) { $ret false; } i <- const_next(cx, i); }
+    $ret true;
+}
 # constant record: 0 name ptr, 8 len, 16 type, 24 value, 32 hash, 40 big flag
 $fn: const_find_mod(ptr cx, ptr name, int64 len, int64 mod) -> int64 {
-    # walked by stride: the hash decides before anything else is read
     $var: int64 h <- hash_bytes(name, len);
-    $var: int64 n <- rd(cx, Y_CONST_COUNT);
-    $var: ptr r <- rd(cx, Y_CONST_TABLE) as ptr;
-    $var: int64 i <- 0;
-    $while (i < n) {
+    $var: int64 i <- const_first(cx, h);
+    $while (i >= 0) {
+        $var: ptr r <- const_rec(cx, i);
         $if (load_i64(r + 32) == h) { $if (load_i64(r + 48) == mod && load_i64(r + 8) == len && mem_eq(load_i64(r) as ptr, name, len)) { $ret i; } }
-        r <- r + CONST_REC;
-        i <- i + 1;
+        i <- const_next(cx, i);
     }
     $ret -1;
 }
 $fn: const_find(ptr cx, ptr name, int64 len) -> int64 {
+    $if (const_unnamed(cx, hash_bytes(name, len))) { $ret -1; }
     $var: int64 m <- rd(cx, P_MOD);
     $var: int64 f <- const_find_mod(cx, name, len, m);
     $if (f >= 0) { $ret f; }
-    $var: int64 n <- rd(cx, M_NIMPORTS);
-    $var: int64 i <- 0;
-    $while (i < n) {
+    $var: int64 i <- imp_first(cx, m);
+    $while (i >= 0) {
         $var: ptr e <- imp_rec(cx, i);
-        $if (rd(e, 0) == m && (rd(e, 32) == 1 || (rd(e, 16) == len && mem_eq(rd(e, 8) as ptr, name, len)))) {
+        $if (rd(e, 32) == 1 || (rd(e, 16) == len && mem_eq(rd(e, 8) as ptr, name, len))) {
             f <- const_find_mod(cx, name, len, rd(e, 24));
             $if (f >= 0) { $ret f; }
             f <- find_reexported(cx, 2, name, len, rd(e, 24), 0);
             $if (f >= 0) { $ret f; }
         }
-        i <- i + 1;
+        i <- imp_next(cx, i);
     }
     $var: int64 pm <- rd(cx, P_PRELUDE);
     $if (pm >= 0 && pm != m) { $ret const_find_mod(cx, name, len, pm); }
@@ -1738,6 +1767,7 @@ $fn: mod_rec(ptr cx, int64 i) -> ptr { $ret (rd(cx, M_TABLE) + i * 64) as ptr; }
 $fn: mod_init(ptr cx) -> void {
     wr(cx, M_TABLE, arena_alloc(cx, MAX_MODULES * 64) as int64);
     wr(cx, M_IMPORTS, arena_alloc(cx, MAX_IMPORTS * 40) as int64);
+    wr(cx, C_IMPIDX, arena_alloc(cx, 8 + MAX_MODULES * 16 + MAX_IMPORTS * 8) as int64);
     wr(cx, M_ORDER, arena_alloc(cx, MAX_MODULES * 8) as int64);
     wr(cx, M_COUNT, 0); wr(cx, M_NIMPORTS, 0); wr(cx, M_NORDER, 0);
 }
@@ -2846,6 +2876,8 @@ $const: int64 CLOS_MAX <- 4096;
 $const: int64 C_OWNFULL <- 3800;
 $const: int64 OWN_STATE_MAX <- 4194304;
 $const: int64 C_ARGBOR <- 3816;
+$const: int64 C_ARGBORS <- 1456;
+$const: int64 C_ARGNBOR <- 1464;
 $const: int64 DFR_MAX <- 64;
 $const: int64 FEAT_ATOMIC <- 512;
 $const: int64 FEAT_EH <- 4;
@@ -5705,7 +5737,12 @@ $fn: parse_member(ptr cx) -> void {
         $var: int64 mfi <- find_method(cx, t, np, nl);
         $if (mfi < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "method"); skip_group(cx); p_err(cx); $ret; }
         $if (rd(ty_rec(cx, t), 136) == 2) { wr(cx, P_VSLOT, cls_vindex(cx, t, np, nl) + 1); }
-        parse_call_recv(cx, mfi, at, addr); $ret;
+        parse_call_recv(cx, mfi, at, addr);
+        # a reference a method gives back may point at an element held by its receiver
+        $if (recv > 0 && rd(cx, P_T) >= T_USER && ty_is_ref(cx, rd(cx, P_T)) && own_strict(cx) && own_slot_holds_element(cx, recv - 1, ty_pointee(cx, rd(cx, P_T)))) {
+            wr(cx, P_BSLOT, recv); wr(cx, P_BMUT, BOR_SHAPE);
+        }
+        $ret;
     }
     $if (!ty_is_struct(cx, t)) { diag_emit(cx, E_UNKNOWN_FIELD, at, "this type has no fields"); p_err(cx); $ret; }
     $var: int64 fi <- ty_field_find(cx, t, np, nl);
@@ -6041,6 +6078,9 @@ $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
     wr(cx, C_ARGBOR, 0);
     $var: ptr bors <- arena_alloc(cx, 64 * 16);
     $var: int64 nbor <- 0;
+    # the variables an argument borrows something from: a reference the call gives back may point at an element they hold
+    $var: ptr lent <- arena_alloc(cx, 64 * 8);
+    $var: int64 nlent <- 0;
     # arguments taken by reference: slot, first and end instruction, ownership events at their end, place in the text
     $var: ptr refs <- arena_alloc(cx, 24 * 40);
     $var: int64 nref <- 0;
@@ -6094,9 +6134,12 @@ $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
             $if (afr as int64 == 0 && slot < n && ((vmut >&s slot) & 1) != 0) { own_mut_slice_check(cx); slw_mark(cx, slw_place(cx, false)); }
             $var: bool placed <- own_place(cx);
             $var: int64 gone_at <- rd(cx, L_START);
+            $var: int64 behind <- own_field_argument(cx);
             $if (slot < n) { parse_expr_want(cx, rd(types, slot * 8)); } $else { parse_expr(cx); }
             $if (slot < n) { own_place_check(cx, placed, rd(types, slot * 8), gone_at); }
             $var: int64 abs <- rd(cx, P_BSLOT) - 1;
+            $if (abs >= 0) { behind <- abs; }
+            $if (behind >= 0 && nlent < 64) { wr(lent, nlent * 8, behind); nlent <- nlent + 1; }
             $if (abs >= 0 && own_strict(cx) && rd(cx, P_T) != T_ERR && rd(cx, P_BMUT) != BOR_SHAPE && nbor < 64) {
                 $var: int64 abm <- rd(cx, P_BMUT);
                 $var: int64 q <- 0;
@@ -6131,6 +6174,7 @@ $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
     }
     wr(cx, C_ARGBOR, 0);
     $if (nbor > 0) { wr(cx, C_ARGBOR, rd(bors, (nbor - 1) * 16) + 1); }
+    wr(cx, C_ARGBORS, lent as int64); wr(cx, C_ARGNBOR, nlent);
     $if (i > n) { diag_emit(cx, E_ARG_COUNT, rd(cx, L_START), 0); $ret 0 - 1; }
     $if (vi >= 0 && (mask & (1 <&s vi)) == 0) { wr(out, vi * 8, variadic_pack(cx, rd(types, vi * 8), vals, nv)); mask <- mask | (1 <&s vi); }
     $var: int64 miss <- 0;
@@ -6531,6 +6575,16 @@ $fn: parse_call_recv(ptr cx, int64 fidx, int64 at, int64 recv) -> void {
     $var: int64 sf <- fidx;
     $if (vslot >= 0) { sf <- 0 - 1; }
     sy_after_call(cx, sf, at);
+    # a returned reference may point at an element held by a variable that was borrowed for the call
+    $if (sret == 0 && rty >= T_USER && ty_is_ref(cx, rty) && own_strict(cx)) {
+        $var: ptr held <- rd(cx, C_ARGBORS) as ptr;
+        $var: int64 q <- 0;
+        $while (q < rd(cx, C_ARGNBOR)) {
+            $if (own_slot_holds_element(cx, rd(held, q * 8), ty_pointee(cx, rty))) { wr(cx, P_BSLOT, rd(held, q * 8) + 1); wr(cx, P_BMUT, BOR_SHAPE); }
+            q <- q + 1;
+        }
+    }
+    wr(cx, C_ARGNBOR, 0);
 }
 
 # ---- primaries ---------------------------------------------------------------------------------------

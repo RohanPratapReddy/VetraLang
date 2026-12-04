@@ -103,6 +103,56 @@ $fn: own_payload_holds(ptr cx, int64 t, int64 depth) -> bool {
     }
     $ret false;
 }
+# "&a.b" or "&mut a.b" starts here: the slot of the variable a, else -1
+$fn: own_field_argument(ptr cx) -> int64 {
+    $if (!tok_is_op(cx, op1(38)) || !own_strict(cx)) { $ret -1; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $if (at_word(cx, "$mut") || (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "mut"))) { lex_next(cx); }
+    $var: int64 r <- -1;
+    $if (rd(cx, L_KIND) == K_IDENT || at_word(cx, "$cslf")) {
+        $var: int64 li <- loc_find(cx, tok_ptr(cx), tok_len(cx));
+        lex_next(cx);
+        $if (li >= 0 && tok_is_op(cx, op1(46))) { r <- rd(loc_rec(cx, li), 24); }
+    }
+    lex_restore(cx, sv);
+    $ret r;
+}
+# can a value of type u be an element (or a part of one) of a container reached from a value of type t
+$fn: own_reaches_element(ptr cx, int64 t, int64 u, bool inside, int64 depth) -> bool {
+    $if (t >= T_USER && ty_is_ref(cx, t) && depth == 0) { t <- ty_pointee(cx, t); }
+    $if (inside && t == u) { $ret true; }
+    $if (t < T_USER || depth > 12 || ty_is_ref(cx, t)) { $ret false; }
+    $if (ty_instance_of(cx, t, "$list") || ty_instance_of(cx, t, "$dict") || ty_instance_of(cx, t, "$set")) {
+        $var: ptr args <- rd(ty_rec(cx, t), 112) as ptr;
+        $var: int64 a <- 0;
+        $while (a < rd(ty_rec(cx, t), 120)) {
+            $if (own_reaches_element(cx, rd(args, a * 8), u, true, depth + 1)) { $ret true; }
+            a <- a + 1;
+        }
+        $ret false;
+    }
+    $var: int64 k <- ty_kind(cx, t);
+    $if (k == TK_ARRAY) { $ret own_reaches_element(cx, ty_pointee(cx, t), u, inside, depth + 1); }
+    $if (k != TK_STRUCT || rd(ty_rec(cx, t), 72) != 2) { $ret false; }
+    $var: ptr f <- rd(ty_rec(cx, t), 40) as ptr;
+    $var: int64 i <- 0;
+    $while (i < rd(ty_rec(cx, t), 48)) {
+        $if (own_reaches_element(cx, rd(f, i * 48 + 16), u, inside, depth + 1)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# the same question for the variable in a slot
+$fn: own_slot_holds_element(ptr cx, int64 slot, int64 u) -> bool {
+    $var: int64 i <- rd(cx, Y_LOC_COUNT) - 1;
+    $while (i >= rd(cx, Y_LOC_BASE)) {
+        $if (rd(loc_rec(cx, i), 24) == slot) { $ret own_reaches_element(cx, rd(loc_rec(cx, i), 16), u, false, 0); }
+        i <- i - 1;
+    }
+    $ret false;
+}
 # "c.clone()" of a list, dictionary or set copies one level: elements that own storage themselves would be shared by both
 $fn: own_clone_check(ptr cx, int64 t, ptr np, int64 nl, int64 at) -> void {
     $if (!own_strict(cx) || !name_is(np, nl, "clone")) { $ret; }
