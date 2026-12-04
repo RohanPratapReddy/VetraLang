@@ -8,26 +8,26 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| sealing | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` |
 | naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
 | mvc | `mvc`: run the ARM64 and RISC-V output, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` job |
+| runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
 
 ## Queued, in order
 Items with new owner decisions come first.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 2 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 3 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 4 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 5 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 6 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 7 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 8 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 9 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 10 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 11 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 1 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 2 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 3 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 4 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 5 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 6 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 7 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 8 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 9 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 10 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 11 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -129,7 +129,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - TOML, YAML, zstd and Ed25519 library units unverified here, so those work-arounds remain.
 - Pass 2 (5ff4dc20b): VF-14 fixed in `vpackage`; VF-13 scopes and opt-in signed index added. Open: unchecked without an index key, no snapshot expiry, `vetra pkg` does not forward `snapshot/yank/unyank/search/info`; old Python checks under `tests/` need porting to Vetra.
 
-### R: runtime environment (`runtime-environment.md`)
+### R: runtime environment (running; `runtime-environment.md`)
 - Pass of 2026-12-03: distribution units compiled, tested and committed (the older bullet asking for it is done), signer finding closed, registry updated for the compiler move rules; 18 runtime tests reported passing. Open: items waiting on the virtual machine and on sealing; error registry assembly (duplicate names and codes); `vulnerability-fixes.md` VF-18 remark and VF-01 row are stale (vulnerability item).
 - Waits on the virtual machine: run and dry run, image and `.vlib` verification, boot image, instances, agent interface, conformance levels, non-Vetra hosting and value marshalling.
 - Waits on sealing: rematerialisation, sealed input, `.vsig` signatures, revocation feed lists, seal policy floor and ceiling.
@@ -151,7 +151,8 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Refused for lack of a facility: ldaps, StartTLS, authenticated binds, password modify, remote writes, referrals, encrypted mounts, runtime configuration.
 - Ed25519 and SHA-512 pass known answers; no independent review or constant time claim. Stored version numbers are outside the signed statement, so a writer can alter a version undetected.
 
-### S: sealing (running; `seal-and-cli.md`)
+### S: sealing (`seal-and-cli.md`)
+- Pass of 2026-12-04 (edc19d7ae): library review written, most of suite 1 ported to `vetrac/encrypt/typed` (not yet used by `vetra`). Open: port of the trust file, `seal`/`keys` commands and a program; front end change in `vcmd`; suite 2 after a review of `lattice_sign`. For system libraries: SHA-256 and SHA-512 finish and `hkdf_expand` do not wipe their state.
 - Certificate chains and the trust file are tested and connected to `vetra seal verify`; lists that widen those of a higher authority are refused. Last run: 58 library, 103 certificate and trust file, 79 command checks passed.
 - Move to the full language (decided 2026-12-04): library review done; parser, envelope, pinned trust, revocation lists, certificate chains, verification, opening and assembly ported in `vetrac/encrypt/typed` (58 and 47 checks). Open: trust file, commands and program, then the front end switch (needs `vcmd`), then suite 2 after an ML-DSA review.
 - Key store, signing, decryption, rewrap, `keys init` also wait on a key store the design accepts. Library: `argon2_gb` traps in development builds; SHA-2 finish and `hkdf_expand` leave keyed state.
@@ -190,6 +191,8 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Tests: clean up `tests/` and commit the Vetra tests once the running passes stop writing there.
 
 ## For the owner
+- `/opt/vetra` holds a throwaway installation key that a seal test run created by accident on 2026-12-04 01:33 UTC (three files, nothing else): remove it?
+- VF-34: until `vetra keys` passes the installation root, key words without `--root` use `/opt/vetra`.
 - Engines: may the generator `gen_adv_math.py` emit the row kernels in `vlib/_base/math` in the new list free form (beside the old form until importers move)? Without it no engine can solve a request under `mvc`. Fixed capacities of the rewritten units (4096 elements) acceptable?
 - VF-31: may guest randomness in WASI be deterministic by default?
 - VF-35: where should the installation seal policy live?
