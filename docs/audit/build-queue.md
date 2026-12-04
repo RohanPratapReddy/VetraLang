@@ -17,16 +17,17 @@ Items with new owner decisions come first.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
-| 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (recount 2036 of 2053 accepted, 88774186b); codec and crypto forms for `mvc`; `uda` conversions |
-| 4 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (eighth pass 075d4e76f: workspace tables, lint levels); `vcmd` unit tests wait for the owner; from development tools (1a4f111b0): drop the lint name translation, root `$lints`, block manifests through `mf_tree`, `doc --format=html` |
-| 5 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (ninth resume 1a4f111b0: lint names, HTML documents, `$mk_verify`, block manifests) |
-| 6 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (eighth resume 0d601c729: first Go front end, fixed point multiply) |
-| 7 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (multiple values, reference types, console ports and network offloads, fe668a1da); `enclave` facade checks wait for the owner |
-| 8 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 8 5971e1f74: `pipe`, `re`, numeric routes; rest of `math/core`, router, `calculus/grad`; `compression` and `security` wait) |
-| 9 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (f86a74786: block scalars fixed, document and property list dates); compressing Brotli, address translation, edge ingress |
-| 10 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (ninth round 44c7d7b63: directory protocol faults fixed, loopback pairs); removals behind the library in searches and watches |
+| 1 | `mvc`: user profile (owner, 2026-12-04) | `docs/audit/minimal-systems-compiler.md` | `vdk/tools/vetrac/mvc` | allow `-T` and say so in the profile table; refuse port and interrupt instructions in the user profile |
+| 2 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
+| 3 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 4 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (recount 2036 of 2053 accepted, 88774186b); codec and crypto forms for `mvc`; `uda` conversions |
+| 5 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (eighth pass 075d4e76f: workspace tables, lint levels); `vcmd` unit tests wait for the owner; from development tools (1a4f111b0): drop the lint name translation, root `$lints`, block manifests through `mf_tree`, `doc --format=html` |
+| 6 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (ninth resume 1a4f111b0: lint names, HTML documents, `$mk_verify`, block manifests) |
+| 7 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (eighth resume 0d601c729: first Go front end, fixed point multiply) |
+| 8 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (multiple values, reference types, console ports and network offloads, fe668a1da); `enclave` facade checks wait for the owner |
+| 9 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 8 5971e1f74: `pipe`, `re`, numeric routes; rest of `math/core`, router, `calculus/grad`; `compression` and `security` wait) |
+| 10 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (f86a74786: block scalars fixed, document and property list dates); compressing Brotli, address translation, edge ingress |
+| 11 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (ninth round 44c7d7b63: directory protocol faults fixed, loopback pairs); removals behind the library in searches and watches |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -195,6 +196,12 @@ The standard library YAML reader treats a `|` or `>` that is a sequence item, or
 ### Derivative catalog finding (engines pass 8)
 
 The expression index gave no answer for `normal_cdf_wrt_mu(x)` (rule 111) and for none of the 4726 inputs of `grad_placeholder_rows.csv`, old and new search alike; head and name searches work. Cause not found; the table contents have no generator.
+
+### Owner decisions on `mvc` and `as` (2026-12-04, "follow recommendation")
+
+- `mvc` keeps refusing `$secret` and `$const_time` until it checks them; the `security` engine stays blocked on that.
+- `mvc` user profile: `-T` allowed and documented; port and interrupt instructions refused.
+- Precedence of `as`: `compl` first refuses a unary operator before `as` without parentheses, the tree is migrated, then the conventions table is adopted (sent to the compiler pass).
 
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
