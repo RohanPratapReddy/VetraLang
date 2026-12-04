@@ -139,6 +139,8 @@ Narrow pass (74d42aaaa): B8 built (initial files are a cpio "newc" archive under
 
 "build mvc dev toolkit to build all kernels, firmware, OS, bootloader, kernels, drivers, ... in this folder `vetra/vdk/vre/vlib/mvc/` (use only all that can be used since only mvc will compile this library)". Only `mvc` compiles this folder; compl library passes, sweeps and workflows leave it out. Continues over several passes.
 
+Added by the owner the same day: "also build OS APIs, interrupts, I/O, syscalls and sigterms": operating system API layer, interrupt handling, input and output, system calls, signals (SIGTERM and the standard set, with termination and shutdown).
+
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
 - Scale on 2026-12-03: engines 342 files, 43,987 lines; lookups 531 files, 560,596 lines. In engines 175 files use lists, 230 strings, 98 `Result` or `Option`, 161 `$impl`: none of these exist in `mvc`, so they are rewritten with its types, structures, arrays and library.
