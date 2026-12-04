@@ -1,0 +1,30 @@
+$lang: 6;
+# messages.vtra : the text of each control group error and which of them may succeed when tried again.
+$import: ./errors;
+
+$fn: cgroup_error_message(e: CgroupError) -> str {
+    $if (e == CgroupError::ERR_CGROUP_V2_NOT_MOUNTED) { $ret "control groups version two not mounted"; }
+    $if (e == CgroupError::ERR_CGROUP_PERMISSION_DENIED) { $ret "permission denied"; }
+    $if (e == CgroupError::ERR_CGROUP_CONTROLLER_UNAVAILABLE) { $ret "controller not available"; }
+    $if (e == CgroupError::ERR_CGROUP_INVALID_LIMIT) { $ret "invalid limit"; }
+    $if (e == CgroupError::ERR_CGROUP_PROCESS_NOT_FOUND) { $ret "process not found"; }
+    $if (e == CgroupError::ERR_CGROUP_NOT_EMPTY) { $ret "group not empty"; }
+    $if (e == CgroupError::ERR_CGROUP_ALREADY_EXISTS) { $ret "group already exists"; }
+    $if (e == CgroupError::ERR_CGROUP_NOT_FOUND) { $ret "group or file not found"; }
+    $if (e == CgroupError::ERR_CGROUP_NO_INTERNAL_PROCESS_VIOLATION) { $ret "a group with controllers for its children holds no processes"; }
+    $if (e == CgroupError::ERR_CGROUP_DEPTH_LIMIT) { $ret "depth limit reached"; }
+    $if (e == CgroupError::ERR_CGROUP_THREADED_MODE_VIOLATION) { $ret "threaded mode violation"; }
+    $if (e == CgroupError::ERR_CGROUP_INVALID_CPUSET) { $ret "invalid processor set"; }
+    $if (e == CgroupError::ERR_CGROUP_OOM_KILLED) { $ret "killed for lack of memory"; }
+    $if (e == CgroupError::ERR_CGROUP_FREEZE_TIMEOUT) { $ret "freezing timed out"; }
+    $if (e == CgroupError::ERR_CGROUP_IO_DEVICE_UNKNOWN) { $ret "unknown block device"; }
+    $if (e == CgroupError::ERR_CGROUP_PSI_UNAVAILABLE) { $ret "pressure information not available"; }
+    $if (e == CgroupError::ERR_CGROUP_SYSTEMD_DELEGATION_FAILED) { $ret "delegation failed"; }
+    $if (e == CgroupError::ERR_CGROUP_NOT_SUPPORTED) { $ret "not supported"; }
+    $if (e == CgroupError::ERR_CGROUP_TIMEOUT) { $ret "timed out"; }
+    $ret "cancelled";
+}
+
+$fn: cgroup_error_is_retryable(e: CgroupError) -> bool {
+    $ret e == CgroupError::ERR_CGROUP_NOT_EMPTY || e == CgroupError::ERR_CGROUP_FREEZE_TIMEOUT || e == CgroupError::ERR_CGROUP_TIMEOUT;
+}

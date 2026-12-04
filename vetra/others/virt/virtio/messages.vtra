@@ -1,0 +1,32 @@
+$lang: 6;
+# messages.vtra : the text of each virtio error and which of them are violations of the guest protocol that put the device into the needs reset state.
+$import: ./errors;
+
+$fn: virtio_error_message(e: VirtioError) -> str {
+    $if (e == VirtioError::ERR_VIRTIO_QUEUE_FULL) { $ret "queue full"; }
+    $if (e == VirtioError::ERR_VIRTIO_DESCRIPTOR_OUT_OF_BOUNDS) { $ret "descriptor out of bounds"; }
+    $if (e == VirtioError::ERR_VIRTIO_DESCRIPTOR_CHAIN_LOOP) { $ret "descriptor chain loop"; }
+    $if (e == VirtioError::ERR_VIRTIO_INVALID_QUEUE_SIZE) { $ret "invalid queue size"; }
+    $if (e == VirtioError::ERR_VIRTIO_FEATURE_NEGOTIATION_FAILED) { $ret "feature negotiation failed"; }
+    $if (e == VirtioError::ERR_VIRTIO_GUEST_ADDRESS_TRANSLATION_FAILED) { $ret "guest address not translated"; }
+    $if (e == VirtioError::ERR_VIRTIO_SECTOR_OUT_OF_RANGE) { $ret "sector out of range"; }
+    $if (e == VirtioError::ERR_VIRTIO_UNALIGNED_BLOCK_BUFFER) { $ret "unaligned block buffer"; }
+    $if (e == VirtioError::ERR_VIRTIO_VHOST_USER_SOCKET_CLOSED) { $ret "vhost-user socket closed"; }
+    $if (e == VirtioError::ERR_VIRTIO_DEVICE_RESET_REQUIRED) { $ret "device reset required"; }
+    $if (e == VirtioError::ERR_VIRTIO_INVALID_STATUS_TRANSITION) { $ret "invalid status transition"; }
+    $if (e == VirtioError::ERR_VIRTIO_UNSUPPORTED_REQUEST) { $ret "unsupported request"; }
+    $if (e == VirtioError::ERR_VIRTIO_MALFORMED_REQUEST) { $ret "malformed request"; }
+    $if (e == VirtioError::ERR_VIRTIO_INDIRECT_TABLE_INVALID) { $ret "invalid indirect table"; }
+    $if (e == VirtioError::ERR_VIRTIO_BACKEND_IO_ERROR) { $ret "backend input or output failed"; }
+    $if (e == VirtioError::ERR_VIRTIO_VHOST_USER_PROTOCOL_ERROR) { $ret "vhost-user protocol error"; }
+    $if (e == VirtioError::ERR_VIRTIO_MEMORY_TABLE_INVALID) { $ret "invalid memory table"; }
+    $if (e == VirtioError::ERR_VIRTIO_TRANSPORT_ERROR) { $ret "invalid transport access"; }
+    $if (e == VirtioError::ERR_VIRTIO_CAPABILITY_DENIED) { $ret "capability denied"; }
+    $ret "internal error";
+}
+
+$fn: virtio_error_needs_device_reset(e: VirtioError) -> bool {
+    $ret e == VirtioError::ERR_VIRTIO_DESCRIPTOR_CHAIN_LOOP || e == VirtioError::ERR_VIRTIO_DESCRIPTOR_OUT_OF_BOUNDS
+        || e == VirtioError::ERR_VIRTIO_MALFORMED_REQUEST || e == VirtioError::ERR_VIRTIO_INDIRECT_TABLE_INVALID
+        || e == VirtioError::ERR_VIRTIO_INVALID_STATUS_TRANSITION;
+}

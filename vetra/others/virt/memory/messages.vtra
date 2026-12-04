@@ -1,0 +1,32 @@
+$lang: 6;
+# messages.vtra : the text of each virtualization memory error and which of them end the machine.
+$import: ./errors;
+
+$fn: virt_memory_error_message(e: VirtMemoryError) -> str {
+    $if (e == VirtMemoryError::ERR_VIRT_MEMORY_UNALIGNED_ADDRESS) { $ret "unaligned address"; }
+    $if (e == VirtMemoryError::ERR_VIRT_MEMORY_GUEST_PHYSICAL_OUT_OF_RANGE) { $ret "guest physical address out of range"; }
+    $if (e == VirtMemoryError::ERR_VIRT_MEMORY_PAGE_ALREADY_MAPPED) { $ret "page already mapped"; }
+    $if (e == VirtMemoryError::ERR_VIRT_MEMORY_PAGE_NOT_MAPPED) { $ret "page not mapped"; }
+    $if (e == VirtMemoryError::ERR_VIRT_MEMORY_IOMMU_GROUP_BUSY) { $ret "device group busy"; }
+    $if (e == VirtMemoryError::ERR_VIRT_MEMORY_INVALID_PCI_BDF) { $ret "invalid device address"; }
+    $if (e == VirtMemoryError::ERR_VIRT_MEMORY_HUGEPAGE_POOL_EXHAUSTED) { $ret "huge page pool exhausted"; }
+    $if (e == VirtMemoryError::ERR_VIRT_MEMORY_BALLOON_TARGET_INVALID) { $ret "invalid balloon target"; }
+    $if (e == VirtMemoryError::ERR_VIRT_MEMORY_INVALID_DIRTY_BITMAP_RANGE) { $ret "invalid dirty bitmap range"; }
+    $if (e == VirtMemoryError::ERR_VIRT_MEMORY_TLB_SHOOTDOWN_TIMEOUT) { $ret "translation shootdown timed out"; }
+    $if (e == VirtMemoryError::ERR_VIRT_MEMORY_EPT_MISCONFIGURATION) { $ret "second level table misconfigured"; }
+    $if (e == VirtMemoryError::ERR_VIRT_MEMORY_PERMISSION_FAULT) { $ret "permission fault"; }
+    $if (e == VirtMemoryError::ERR_VIRT_MEMORY_OUT_OF_HOST_MEMORY) { $ret "out of host memory"; }
+    $if (e == VirtMemoryError::ERR_VIRT_MEMORY_PIN_LIMIT_EXCEEDED) { $ret "pinned memory limit exceeded"; }
+    $if (e == VirtMemoryError::ERR_VIRT_MEMORY_IOMMU_NOT_AVAILABLE) { $ret "no input output memory unit"; }
+    $if (e == VirtMemoryError::ERR_VIRT_MEMORY_DMA_MAPPING_CONFLICT) { $ret "conflicting device mapping"; }
+    $if (e == VirtMemoryError::ERR_VIRT_MEMORY_MEMSLOT_OVERLAP) { $ret "memory slot overlap"; }
+    $if (e == VirtMemoryError::ERR_VIRT_MEMORY_NOT_SUPPORTED) { $ret "not supported"; }
+    $if (e == VirtMemoryError::ERR_VIRT_MEMORY_INVALID_CONFIG) { $ret "invalid configuration"; }
+    $ret "cancelled";
+}
+
+# an address outside the guest ends the machine unless it belongs to an emulated device, which only the monitor knows
+$fn: virt_memory_error_is_fatal_for_vm(e: VirtMemoryError) -> bool {
+    $ret e == VirtMemoryError::ERR_VIRT_MEMORY_EPT_MISCONFIGURATION || e == VirtMemoryError::ERR_VIRT_MEMORY_PERMISSION_FAULT
+        || e == VirtMemoryError::ERR_VIRT_MEMORY_GUEST_PHYSICAL_OUT_OF_RANGE || e == VirtMemoryError::ERR_VIRT_MEMORY_TLB_SHOOTDOWN_TIMEOUT;
+}

@@ -1,0 +1,30 @@
+$lang: 6;
+# messages.vtra : the text of each sandbox error and which of them are security events. The document also names an observed filter kill, which has no code.
+$import: ./errors;
+
+$fn: virt_sandbox_error_message(e: VirtSandboxError) -> str {
+    $if (e == VirtSandboxError::ERR_VIRT_SANDBOX_NO_NEW_PRIVS_FAILED) { $ret "no new privileges could not be set"; }
+    $if (e == VirtSandboxError::ERR_VIRT_SANDBOX_SECCOMP_COMPILE_FAILED) { $ret "filter compilation failed"; }
+    $if (e == VirtSandboxError::ERR_VIRT_SANDBOX_SECCOMP_LOAD_REJECTED) { $ret "filter rejected by the kernel"; }
+    $if (e == VirtSandboxError::ERR_VIRT_SANDBOX_CAPABILITY_DROP_FAILED) { $ret "capability drop failed"; }
+    $if (e == VirtSandboxError::ERR_VIRT_SANDBOX_LANDLOCK_UNSUPPORTED_KERNEL) { $ret "Landlock not supported by the kernel"; }
+    $if (e == VirtSandboxError::ERR_VIRT_SANDBOX_LANDLOCK_PATH_OPEN_FAILED) { $ret "path of a rule could not be opened"; }
+    $if (e == VirtSandboxError::ERR_VIRT_SANDBOX_PIVOT_ROOT_FAILED) { $ret "root change failed"; }
+    $if (e == VirtSandboxError::ERR_VIRT_SANDBOX_MOUNT_NAMESPACE_DENIED) { $ret "mount namespace denied"; }
+    $if (e == VirtSandboxError::ERR_VIRT_SANDBOX_FILTER_TOO_LARGE) { $ret "filter too large"; }
+    $if (e == VirtSandboxError::ERR_VIRT_SANDBOX_INVALID_SYSCALL_NUMBER) { $ret "invalid system call number"; }
+    $if (e == VirtSandboxError::ERR_VIRT_SANDBOX_SECCOMP_NOTIFY_FAILED) { $ret "filter notification failed"; }
+    $if (e == VirtSandboxError::ERR_VIRT_SANDBOX_LANDLOCK_RULE_REJECTED) { $ret "Landlock rule rejected"; }
+    $if (e == VirtSandboxError::ERR_VIRT_SANDBOX_NAMESPACE_SETUP_FAILED) { $ret "namespace setup failed"; }
+    $if (e == VirtSandboxError::ERR_VIRT_SANDBOX_MOUNT_FAILED) { $ret "mount failed"; }
+    $if (e == VirtSandboxError::ERR_VIRT_SANDBOX_PROFILE_INVALID) { $ret "invalid profile"; }
+    $if (e == VirtSandboxError::ERR_VIRT_SANDBOX_UNSUPPORTED_ARCH) { $ret "unsupported architecture"; }
+    $if (e == VirtSandboxError::ERR_VIRT_SANDBOX_ALREADY_ENFORCED) { $ret "already enforced"; }
+    $if (e == VirtSandboxError::ERR_VIRT_SANDBOX_NOT_SUPPORTED) { $ret "not supported"; }
+    $if (e == VirtSandboxError::ERR_VIRT_SANDBOX_TIMEOUT) { $ret "timed out"; }
+    $ret "cancelled";
+}
+
+$fn: virt_sandbox_error_is_security_event(e: VirtSandboxError) -> bool {
+    $ret e == VirtSandboxError::ERR_VIRT_SANDBOX_SECCOMP_NOTIFY_FAILED;
+}

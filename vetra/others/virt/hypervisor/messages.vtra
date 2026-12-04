@@ -1,0 +1,31 @@
+$lang: 6;
+# messages.vtra : the text of each hypervisor error and which of them end the machine (an unhandled exit does under the strict policy of the document).
+$import: ./errors;
+
+$fn: hypervisor_error_message(e: HypervisorError) -> str {
+    $if (e == HypervisorError::ERR_HYPERVISOR_VMX_NOT_SUPPORTED) { $ret "VMX not supported"; }
+    $if (e == HypervisorError::ERR_HYPERVISOR_VMXON_FAILED) { $ret "entering VMX operation failed"; }
+    $if (e == HypervisorError::ERR_HYPERVISOR_VMCS_INVALID_POINTER) { $ret "invalid control structure pointer"; }
+    $if (e == HypervisorError::ERR_HYPERVISOR_VM_ENTRY_INVALID_STATE) { $ret "machine entry refused the guest state"; }
+    $if (e == HypervisorError::ERR_HYPERVISOR_EPT_VIOLATION) { $ret "second level translation violation"; }
+    $if (e == HypervisorError::ERR_HYPERVISOR_TRIPLE_FAULT) { $ret "triple fault"; }
+    $if (e == HypervisorError::ERR_HYPERVISOR_UNHANDLED_VM_EXIT) { $ret "unhandled machine exit"; }
+    $if (e == HypervisorError::ERR_HYPERVISOR_SVM_NOT_SUPPORTED) { $ret "SVM not supported"; }
+    $if (e == HypervisorError::ERR_HYPERVISOR_VMCB_INVALID) { $ret "invalid control block"; }
+    $if (e == HypervisorError::ERR_HYPERVISOR_MEMORY_REGION_OVERLAP) { $ret "memory region overlap"; }
+    $if (e == HypervisorError::ERR_HYPERVISOR_INVALID_GPA) { $ret "invalid guest physical address"; }
+    $if (e == HypervisorError::ERR_HYPERVISOR_INVALID_VCPU_STATE) { $ret "invalid processor state"; }
+    $if (e == HypervisorError::ERR_HYPERVISOR_MSR_ACCESS_DENIED) { $ret "model specific register access denied"; }
+    $if (e == HypervisorError::ERR_HYPERVISOR_DEVICE_CONFLICT) { $ret "device address conflict"; }
+    $if (e == HypervisorError::ERR_HYPERVISOR_BACKEND_UNAVAILABLE) { $ret "no hypervisor backend"; }
+    $if (e == HypervisorError::ERR_HYPERVISOR_MIGRATION_FAILED) { $ret "migration failed"; }
+    $if (e == HypervisorError::ERR_HYPERVISOR_NESTED_UNSUPPORTED) { $ret "nested virtualization not supported"; }
+    $if (e == HypervisorError::ERR_HYPERVISOR_EMULATION_FAILED) { $ret "emulation failed"; }
+    $if (e == HypervisorError::ERR_HYPERVISOR_CAPABILITY_DENIED) { $ret "capability denied"; }
+    $ret "internal error";
+}
+
+$fn: hypervisor_error_is_fatal_for_vm(e: HypervisorError) -> bool {
+    $ret e == HypervisorError::ERR_HYPERVISOR_TRIPLE_FAULT || e == HypervisorError::ERR_HYPERVISOR_VM_ENTRY_INVALID_STATE
+        || e == HypervisorError::ERR_HYPERVISOR_VMCB_INVALID || e == HypervisorError::ERR_HYPERVISOR_UNHANDLED_VM_EXIT;
+}

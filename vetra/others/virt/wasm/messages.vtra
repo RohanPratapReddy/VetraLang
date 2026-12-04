@@ -1,0 +1,34 @@
+$lang: 6;
+# messages.vtra : the text of each WebAssembly error and which of them are traps of a running guest (specification traps and metering stops).
+$import: ./errors;
+
+$fn: virt_wasm_error_message(e: VirtWasmError) -> str {
+    $if (e == VirtWasmError::ERR_VIRT_WASM_INVALID_MAGIC_OR_VERSION) { $ret "not a WebAssembly module of version 1"; }
+    $if (e == VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED) { $ret "type check failed"; }
+    $if (e == VirtWasmError::ERR_VIRT_WASM_FUEL_EXHAUSTED) { $ret "fuel exhausted"; }
+    $if (e == VirtWasmError::ERR_VIRT_WASM_EPOCH_DEADLINE_EXCEEDED) { $ret "epoch deadline exceeded"; }
+    $if (e == VirtWasmError::ERR_VIRT_WASM_LINEAR_MEMORY_OUT_OF_BOUNDS) { $ret "out of bounds memory access"; }
+    $if (e == VirtWasmError::ERR_VIRT_WASM_CALL_STACK_OVERFLOW) { $ret "call stack exhausted"; }
+    $if (e == VirtWasmError::ERR_VIRT_WASM_UNREACHABLE_EXECUTED) { $ret "unreachable executed"; }
+    $if (e == VirtWasmError::ERR_VIRT_WASM_EXPORT_NOT_FOUND) { $ret "export not found"; }
+    $if (e == VirtWasmError::ERR_VIRT_WASM_WASI_CAPABILITY_DENIED) { $ret "wasi capability denied"; }
+    $if (e == VirtWasmError::ERR_VIRT_WASM_TABLE_ACCESS_FAULT) { $ret "invalid table access"; }
+    $if (e == VirtWasmError::ERR_VIRT_WASM_INTEGER_DIVIDE_BY_ZERO) { $ret "integer divide by zero"; }
+    $if (e == VirtWasmError::ERR_VIRT_WASM_INTEGER_OVERFLOW) { $ret "integer overflow or invalid conversion"; }
+    $if (e == VirtWasmError::ERR_VIRT_WASM_IMPORT_UNRESOLVED) { $ret "import not resolved"; }
+    $if (e == VirtWasmError::ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED) { $ret "resource limit exceeded"; }
+    $if (e == VirtWasmError::ERR_VIRT_WASM_MALFORMED_MODULE) { $ret "malformed module"; }
+    $if (e == VirtWasmError::ERR_VIRT_WASM_HOST_FUNCTION_TRAP) { $ret "host function trapped"; }
+    $if (e == VirtWasmError::ERR_VIRT_WASM_UNSUPPORTED_PROPOSAL) { $ret "unsupported proposal"; }
+    $if (e == VirtWasmError::ERR_VIRT_WASM_COMPILE_FAILED) { $ret "compilation failed"; }
+    $if (e == VirtWasmError::ERR_VIRT_WASM_PROC_EXIT) { $ret "guest exited"; }
+    $ret "internal error";
+}
+
+$fn: virt_wasm_error_is_trap(e: VirtWasmError) -> bool {
+    $ret e == VirtWasmError::ERR_VIRT_WASM_FUEL_EXHAUSTED || e == VirtWasmError::ERR_VIRT_WASM_EPOCH_DEADLINE_EXCEEDED
+        || e == VirtWasmError::ERR_VIRT_WASM_LINEAR_MEMORY_OUT_OF_BOUNDS || e == VirtWasmError::ERR_VIRT_WASM_CALL_STACK_OVERFLOW
+        || e == VirtWasmError::ERR_VIRT_WASM_UNREACHABLE_EXECUTED || e == VirtWasmError::ERR_VIRT_WASM_TABLE_ACCESS_FAULT
+        || e == VirtWasmError::ERR_VIRT_WASM_INTEGER_DIVIDE_BY_ZERO || e == VirtWasmError::ERR_VIRT_WASM_INTEGER_OVERFLOW
+        || e == VirtWasmError::ERR_VIRT_WASM_HOST_FUNCTION_TRAP;
+}

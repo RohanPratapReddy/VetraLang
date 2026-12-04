@@ -1,0 +1,31 @@
+$lang: 6;
+# messages.vtra : the text of each container error and which of them may succeed when tried again. The document names two conditions behind the retryable codes
+# (no space for a namespace after cleanup, a busy interface); the code alone cannot tell them apart, so the caller looks at the cause as well.
+$import: ./errors;
+
+$fn: container_error_message(e: ContainerError) -> str {
+    $if (e == ContainerError::ERR_CONTAINER_UNSHARE_FAILED) { $ret "new namespaces could not be made"; }
+    $if (e == ContainerError::ERR_CONTAINER_USER_MAP_DENIED) { $ret "identity map denied"; }
+    $if (e == ContainerError::ERR_CONTAINER_OVERLAY_MOUNT_FAILED) { $ret "overlay mount failed"; }
+    $if (e == ContainerError::ERR_CONTAINER_PIVOT_ROOT_FAILED) { $ret "root change failed"; }
+    $if (e == ContainerError::ERR_CONTAINER_ROOTFS_NOT_FOUND) { $ret "root file system not found"; }
+    $if (e == ContainerError::ERR_CONTAINER_ALREADY_RUNNING) { $ret "already running"; }
+    $if (e == ContainerError::ERR_CONTAINER_VETH_SETUP_FAILED) { $ret "network pair setup failed"; }
+    $if (e == ContainerError::ERR_CONTAINER_CAPABILITY_DENIED) { $ret "capability denied"; }
+    $if (e == ContainerError::ERR_CONTAINER_INVALID_CONFIG) { $ret "invalid configuration"; }
+    $if (e == ContainerError::ERR_CONTAINER_NOT_FOUND) { $ret "container not found"; }
+    $if (e == ContainerError::ERR_CONTAINER_INVALID_STATE) { $ret "invalid state"; }
+    $if (e == ContainerError::ERR_CONTAINER_EXEC_FAILED) { $ret "program could not be started"; }
+    $if (e == ContainerError::ERR_CONTAINER_MOUNT_DENIED) { $ret "mount denied"; }
+    $if (e == ContainerError::ERR_CONTAINER_SETNS_FAILED) { $ret "namespace could not be entered"; }
+    $if (e == ContainerError::ERR_CONTAINER_IMAGE_INVALID) { $ret "invalid image"; }
+    $if (e == ContainerError::ERR_CONTAINER_DEVICE_SETUP_FAILED) { $ret "device setup failed"; }
+    $if (e == ContainerError::ERR_CONTAINER_HOOK_FAILED) { $ret "hook failed"; }
+    $if (e == ContainerError::ERR_CONTAINER_STOP_TIMEOUT) { $ret "stopping timed out"; }
+    $if (e == ContainerError::ERR_CONTAINER_UNSUPPORTED) { $ret "not supported"; }
+    $ret "internal error";
+}
+
+$fn: container_error_is_retryable(e: ContainerError) -> bool {
+    $ret e == ContainerError::ERR_CONTAINER_UNSHARE_FAILED || e == ContainerError::ERR_CONTAINER_VETH_SETUP_FAILED;
+}

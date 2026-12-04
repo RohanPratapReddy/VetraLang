@@ -1,0 +1,30 @@
+$lang: 6;
+# messages.vtra : the text of each enclave error and which of them may succeed when tried again after a pause.
+$import: ./errors;
+
+$fn: enclave_error_message(e: EnclaveError) -> str {
+    $if (e == EnclaveError::ERR_ENCLAVE_TEE_NOT_SUPPORTED) { $ret "trusted execution not supported"; }
+    $if (e == EnclaveError::ERR_ENCLAVE_MEASUREMENT_ALREADY_LOCKED) { $ret "measurement already final"; }
+    $if (e == EnclaveError::ERR_ENCLAVE_QUOTE_GENERATION_FAILED) { $ret "quote generation failed"; }
+    $if (e == EnclaveError::ERR_ENCLAVE_QUOTE_SIGNATURE_INVALID) { $ret "invalid quote"; }
+    $if (e == EnclaveError::ERR_ENCLAVE_MEASUREMENT_MISMATCH) { $ret "measurement not allowed"; }
+    $if (e == EnclaveError::ERR_ENCLAVE_SEAL_AUTH_TAG_INVALID) { $ret "sealed data failed authentication"; }
+    $if (e == EnclaveError::ERR_ENCLAVE_EPC_OUT_OF_MEMORY) { $ret "enclave page cache exhausted"; }
+    $if (e == EnclaveError::ERR_ENCLAVE_CAPABILITY_DENIED) { $ret "capability denied"; }
+    $if (e == EnclaveError::ERR_ENCLAVE_INVALID_STATE) { $ret "invalid state"; }
+    $if (e == EnclaveError::ERR_ENCLAVE_COLLATERAL_UNAVAILABLE) { $ret "verification collateral not available"; }
+    $if (e == EnclaveError::ERR_ENCLAVE_COLLATERAL_REVOKED) { $ret "certificate revoked"; }
+    $if (e == EnclaveError::ERR_ENCLAVE_TCB_OUT_OF_DATE) { $ret "platform security version out of date"; }
+    $if (e == EnclaveError::ERR_ENCLAVE_REPORT_DATA_MISMATCH) { $ret "report data does not match the challenge"; }
+    $if (e == EnclaveError::ERR_ENCLAVE_DEBUG_ENCLAVE_REJECTED) { $ret "debug enclave rejected"; }
+    $if (e == EnclaveError::ERR_ENCLAVE_PAGE_ERROR) { $ret "invalid enclave page"; }
+    $if (e == EnclaveError::ERR_ENCLAVE_ENTRY_FAILED) { $ret "enclave entry failed"; }
+    $if (e == EnclaveError::ERR_ENCLAVE_POLICY_VIOLATION) { $ret "policy violation"; }
+    $if (e == EnclaveError::ERR_ENCLAVE_ROLLBACK_DETECTED) { $ret "rollback detected"; }
+    $if (e == EnclaveError::ERR_ENCLAVE_DEVICE_UNAVAILABLE) { $ret "enclave device not available"; }
+    $ret "internal error";
+}
+
+$fn: enclave_error_is_retryable(e: EnclaveError) -> bool {
+    $ret e == EnclaveError::ERR_ENCLAVE_COLLATERAL_UNAVAILABLE || e == EnclaveError::ERR_ENCLAVE_DEVICE_UNAVAILABLE || e == EnclaveError::ERR_ENCLAVE_QUOTE_GENERATION_FAILED;
+}
