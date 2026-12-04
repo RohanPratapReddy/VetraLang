@@ -349,14 +349,36 @@ $fn: check_numeric(k: &mut Checker, m: &WasmModule, c: &mut WasmCursor, op: uint
     $ret Result[bool, WasmFault]::Ok(true);
 }
 
-# the instructions behind the 0xFC prefix: saturating truncation (0 to 7), memory.copy (10) and memory.fill (11). They are kept as 0xFC00 plus the number.
-# Passive segments and tables (the other numbers) are refused.
+# memory.init (8) and data.drop (9) name a data segment, which the data count section must have announced
+$fn: check_data_index(k: &Checker, m: &WasmModule, c: &mut WasmCursor) -> Result[uint64, WasmFault] {
+    $var: uint64 count <- 0;
+    $match: m.data_count {
+        Option::Some(n) => { count <- n; }
+        Option::None => { }
+    }
+    $if (count == 0) { $ret Result[uint64, WasmFault]::Err(wasm_type_error(k.at)); }
+    $var: uint64 index <- wasm_u32(&m.image, c)?;
+    $if (index >= count) { $ret Result[uint64, WasmFault]::Err(wasm_type_error(k.at)); }
+    $ret Result[uint64, WasmFault]::Ok(index);
+}
+
+$fn: check_element_index(k: &Checker, m: &WasmModule, c: &mut WasmCursor) -> Result[uint64, WasmFault] {
+    $var: uint64 index <- wasm_u32(&m.image, c)?;
+    $if (index >= m.elements.len()) { $ret Result[uint64, WasmFault]::Err(wasm_type_error(k.at)); }
+    $ret Result[uint64, WasmFault]::Ok(index);
+}
+
+# the instructions behind the 0xFC prefix: saturating truncation (0 to 7), the bulk memory instructions (memory.init 8, data.drop 9, memory.copy 10,
+# memory.fill 11, table.init 12, elem.drop 13, table.copy 14). They are kept as 0xFC00 plus the number, a segment index in `a`. table.grow, table.size and
+# table.fill (15 to 17) belong to reference types and are refused with the other numbers.
 $fn: check_prefixed(k: &mut Checker, m: &WasmModule, c: &mut WasmCursor) -> Result[bool, WasmFault] {
     $var: uint64 sub <- wasm_u32(&m.image, c)?;
+    $var: uint64 segment <- 0;
     $if (sub <= 7) {
         $var: uint64 plain <- wasm_truncation_opcode(sub);
         check_op(k, wasm_conversion_source(plain), 1, wasm_conversion_result(plain))?;
-    } $else if (sub == 10 || sub == 11) {
+    } $else if (sub == 8 || sub == 10 || sub == 11) {
+        $if (sub == 8) { segment <- check_data_index(k, m, c)?; }
         # each names memory zero, memory.copy twice
         $var: uint64 zero <- wasm_u8(&m.image, c)?;
         $if (sub == 10) { zero <- zero | wasm_u8(&m.image, c)?; }
@@ -364,10 +386,23 @@ $fn: check_prefixed(k: &mut Checker, m: &WasmModule, c: &mut WasmCursor) -> Resu
         check_pop(k, WASM_I32)?;
         check_pop(k, WASM_I32)?;
         check_pop(k, WASM_I32)?;
+    } $else if (sub == 9) {
+        segment <- check_data_index(k, m, c)?;
+    } $else if (sub == 12 || sub == 14) {
+        $if (sub == 12) { segment <- check_element_index(k, m, c)?; }
+        # table zero, named twice by table.copy
+        $var: uint64 table <- wasm_u32(&m.image, c)?;
+        $if (sub == 14) { table <- table | wasm_u32(&m.image, c)?; }
+        $if (!m.table.present || table != 0) { $ret Result[bool, WasmFault]::Err(wasm_type_error(k.at)); }
+        check_pop(k, WASM_I32)?;
+        check_pop(k, WASM_I32)?;
+        check_pop(k, WASM_I32)?;
+    } $else if (sub == 13) {
+        segment <- check_element_index(k, m, c)?;
     } $else {
         $ret Result[bool, WasmFault]::Err(wasm_unsupported(k.at));
     }
-    check_emit(k, 0xFC00 + sub, 0, 0, 0);
+    check_emit(k, 0xFC00 + sub, segment, 0, 0);
     $ret Result[bool, WasmFault]::Ok(true);
 }
 

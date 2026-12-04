@@ -1,5 +1,5 @@
 $lang: 6;
-# balloon_device.vtra : the inflate, deflate and statistics queues of virtio-balloon over the accounting of $lib::virt::memory. A chain lists page frame numbers of 4 KiB
+# balloon_device.vtra : the inflate, deflate, statistics and free page reporting queues of virtio-balloon over $lib::virt::memory. A chain lists page frame numbers of 4 KiB
 # units as 32 bit words. The whole list is judged before any page is accounted. Giving the host pages back to the system needs the monitor and is not done.
 $import: ./errors;
 $import: ./split;
@@ -86,6 +86,36 @@ $fn: VirtioBalloonDevice_statistics(chain: &DescriptorChain, mem: &GuestMemoryMa
     $var: uint64 i <- 0;
     $while (i < n) { out.push(VirtioBalloonStat { tag: virt_get_le(&data, i, 2), value: virt_get_le(&data, i + 2, 8) }); i <- i + VIRTIO_BALLOON_STAT_SIZE; }
     $ret Result[$list[VirtioBalloonStat], VirtioFault]::Ok(out);
+}
+
+$const: uint64 VIRTIO_BALLOON_F_REPORTING <- 5;
+# bytes one reporting request may name
+$const: uint64 VIRTIO_BALLOON_MAX_REPORT <- 1073741824;
+
+# guest memory the guest says it does not use; the monitor may discard its content until the chain is returned
+$struct: VirtioFreeRange {
+    uint64 gpa;
+    uint64 length;
+}
+
+# one chain of the free page reporting queue: writable buffers, each whole 4 KiB pages of writable guest memory. All are judged before any is answered; nothing
+# is written to them and the used length is 0.
+$fn: VirtioBalloonDevice_report(chain: &DescriptorChain, mem: &GuestMemoryMap) -> Result[$list[VirtioFreeRange], VirtioFault] {
+    $if (chain.total_readable != 0 || chain.total_writable == 0 || chain.total_writable > VIRTIO_BALLOON_MAX_REPORT) {
+        $ret Result[$list[VirtioFreeRange], VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, chain.head as uint64));
+    }
+    $var: $list[VirtioFreeRange] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < chain.writable.len()) {
+        $var: uint64 gpa <- chain.writable[i].gpa;
+        $var: uint64 n <- chain.writable[i].len as uint64;
+        $if (n == 0 || n % 4096 != 0 || gpa % 4096 != 0 || GuestMemoryMap_span(mem, gpa, n, true).is_err()) {
+            $ret Result[$list[VirtioFreeRange], VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, gpa));
+        }
+        out.push(VirtioFreeRange { gpa: gpa, length: n });
+        i <- i + 1;
+    }
+    $ret Result[$list[VirtioFreeRange], VirtioFault]::Ok(out);
 }
 
 # the configuration space: the wanted balloon size and the size reached, in pages

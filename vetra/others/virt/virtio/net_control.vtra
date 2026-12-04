@@ -1,0 +1,180 @@
+$lang: 6;
+# net_control.vtra : the control queue of virtio-net (virtio 1.2 section 5.1.6.5): receive modes, the address filter table, the device address, VLAN filters,
+# the announcement acknowledgement and the number of queue pairs. A chain holds class, command and data, and one writable byte for the answer. A command that
+# is unknown, malformed or belongs to a feature that was not negotiated is answered with the error byte and changes nothing. The filter state is applied to
+# frames by VirtioNetControl_accepts, which the caller asks before it gives a frame to the receive queue.
+$import: ./errors;
+$import: ./split;
+$import: ./block;
+$import: ./net;
+$import: ../memory/guest;
+$import: ../common/bytes;
+
+$const: uint64 VIRTIO_NET_F_CTRL_VQ <- 17;
+$const: uint64 VIRTIO_NET_F_CTRL_RX <- 18;
+$const: uint64 VIRTIO_NET_F_CTRL_VLAN <- 19;
+$const: uint64 VIRTIO_NET_F_GUEST_ANNOUNCE <- 21;
+$const: uint64 VIRTIO_NET_F_MQ <- 22;
+$const: uint64 VIRTIO_NET_F_CTRL_MAC_ADDR <- 23;
+$const: uint8 VIRTIO_NET_CTRL_OK <- 0;
+$const: uint8 VIRTIO_NET_CTRL_ERR <- 1;
+# addresses of each of the two tables
+$const: uint64 VIRTIO_NET_MAX_FILTERS <- 64;
+$const: uint64 VIRTIO_NET_MAX_VLANS <- 4096;
+# class, command and the two largest tables
+$const: uint64 VIRTIO_NET_MAX_COMMAND <- 778;
+
+$struct: VirtioNetControl {
+    uint64 features;
+    bool promiscuous;
+    bool all_multicast;
+    bool all_unicast;
+    bool no_multicast;
+    bool no_unicast;
+    bool no_broadcast;
+    # six bytes each
+    $list[uint8] unicast;
+    $list[uint8] multicast;
+    $list[uint64] vlans;
+    uint64 pairs;
+    uint64 max_pairs;
+    bool announce_pending;
+}
+
+# `features` is the negotiated feature word
+$fn: VirtioNetControl_new(features: uint64, max_pairs: uint64) -> Result[VirtioNetControl, VirtioFault] {
+    $if (max_pairs == 0 || max_pairs > 32768 || ((features >&s VIRTIO_NET_F_CTRL_VQ) & 1) == 0) {
+        $ret Result[VirtioNetControl, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_UNSUPPORTED_REQUEST, features));
+    }
+    $ret Result[VirtioNetControl, VirtioFault]::Ok(VirtioNetControl {
+        features: features, promiscuous: false, all_multicast: false, all_unicast: false, no_multicast: false, no_unicast: false, no_broadcast: false,
+        unicast: [], multicast: [], vlans: [], pairs: 1, max_pairs: max_pairs, announce_pending: false
+    });
+}
+
+$fn: net_control_has(c: &VirtioNetControl, feature: uint64) -> bool {
+    $ret ((c.features >&s feature) & 1) != 0;
+}
+
+# a receive mode: commands 0 to 5, one byte that is 0 or 1
+$fn: net_control_mode(c: &mut VirtioNetControl, command: uint64, data: &$list[uint8]) -> bool {
+    $if (!net_control_has(c, VIRTIO_NET_F_CTRL_RX) || data.len() != 3 || data[2] > 1 || command > 5) { $ret false; }
+    $var: bool on <- data[2] == 1;
+    $if (command == 0) { c.promiscuous <- on; }
+    $else if (command == 1) { c.all_multicast <- on; }
+    $else if (command == 2) { c.all_unicast <- on; }
+    $else if (command == 3) { c.no_multicast <- on; }
+    $else if (command == 4) { c.no_unicast <- on; }
+    $else { c.no_broadcast <- on; }
+    $ret true;
+}
+
+# the length in bytes of the table at `at` (a count and that many addresses), 0 when it does not fit or holds too many
+$fn: net_control_table(data: &$list[uint8], at: uint64) -> uint64 {
+    $if (!virt_fits(data.len(), at, 4)) { $ret 0; }
+    $var: uint64 n <- virt_get_le(data, at, 4);
+    $if (n > VIRTIO_NET_MAX_FILTERS || !virt_fits(data.len(), at + 4, n * 6)) { $ret 0; }
+    $ret 4 + n * 6;
+}
+
+# command 0 replaces both tables (unicast, then multicast), command 1 the device address
+$fn: net_control_address(c: &mut VirtioNetControl, d: &mut VirtioNetDevice, command: uint64, data: &$list[uint8]) -> bool {
+    $if (command == 1) {
+        $if (!net_control_has(c, VIRTIO_NET_F_CTRL_MAC_ADDR) || data.len() != 8 || (data[2] & 1) != 0) { $ret false; }
+        d.mac <- virt_slice_copy(data, 2, 6);
+        $ret true;
+    }
+    $if (command != 0 || !net_control_has(c, VIRTIO_NET_F_CTRL_RX)) { $ret false; }
+    $var: uint64 first <- net_control_table(data, 2);
+    $if (first == 0) { $ret false; }
+    $var: uint64 second <- net_control_table(data, 2 + first);
+    $if (second == 0 || 2 + first + second != data.len()) { $ret false; }
+    c.unicast <- virt_slice_copy(data, 6, first - 4);
+    c.multicast <- virt_slice_copy(data, 6 + first, second - 4);
+    $ret true;
+}
+
+$fn: net_control_vlan_at(c: &VirtioNetControl, id: uint64) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < c.vlans.len() && c.vlans[i] != id) { i <- i + 1; }
+    $ret i;
+}
+
+# command 0 adds a VLAN identifier to the filter, command 1 takes it out
+$fn: net_control_vlan(c: &mut VirtioNetControl, command: uint64, data: &$list[uint8]) -> bool {
+    $if (!net_control_has(c, VIRTIO_NET_F_CTRL_VLAN) || data.len() != 4 || command > 1) { $ret false; }
+    $var: uint64 id <- virt_get_le(data, 2, 2);
+    $if (id >= VIRTIO_NET_MAX_VLANS) { $ret false; }
+    $var: uint64 at <- net_control_vlan_at(c, id);
+    $if (command == 0) {
+        $if (at == c.vlans.len()) { c.vlans.push(id); }
+        $ret true;
+    }
+    $if (at == c.vlans.len()) { $ret false; }
+    $var: uint64 last <- c.vlans[c.vlans.len() - 1];
+    c.vlans[at] <- last;
+    c.vlans.pop();
+    $ret true;
+}
+
+$fn: net_control_apply(c: &mut VirtioNetControl, d: &mut VirtioNetDevice, data: &$list[uint8]) -> bool {
+    $var: uint64 class <- data[0] as uint64;
+    $var: uint64 command <- data[1] as uint64;
+    $if (class == 0) { $ret net_control_mode(c, command, data); }
+    $if (class == 1) { $ret net_control_address(c, d, command, data); }
+    $if (class == 2) { $ret net_control_vlan(c, command, data); }
+    $if (class == 3) {
+        $if (!net_control_has(c, VIRTIO_NET_F_GUEST_ANNOUNCE) || command != 0 || data.len() != 2 || !c.announce_pending) { $ret false; }
+        c.announce_pending <- false;
+        $ret true;
+    }
+    $if (class == 4) {
+        $if (!net_control_has(c, VIRTIO_NET_F_MQ) || command != 0 || data.len() != 4) { $ret false; }
+        $var: uint64 pairs <- virt_get_le(data, 2, 2);
+        $if (pairs == 0 || pairs > c.max_pairs) { $ret false; }
+        c.pairs <- pairs;
+        $ret true;
+    }
+    $ret false;
+}
+
+# one chain of the control queue; the used length is that of the answer byte. A chain without class, command and room for the answer is an error.
+$fn: VirtioNetControl_handle(c: &mut VirtioNetControl, d: &mut VirtioNetDevice, chain: &DescriptorChain, mem: &mut GuestMemoryMap) -> Result[uint32, VirtioFault] {
+    $if (chain.total_readable < 2 || chain.total_writable < 1) { $ret Result[uint32, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, chain.head as uint64)); }
+    $var: uint8 answer <- VIRTIO_NET_CTRL_ERR;
+    $if (chain.total_readable <= VIRTIO_NET_MAX_COMMAND) {
+        $var: $list[uint8] data <- virtio_gather(mem, &chain.readable, 0, chain.total_readable)?;
+        $if (net_control_apply(c, d, &data)) { answer <- VIRTIO_NET_CTRL_OK; }
+    }
+    $var: $list[uint8] out <- [answer];
+    virtio_scatter(mem, &chain.writable, 0, &out)?;
+    $ret Result[uint32, VirtioFault]::Ok(1);
+}
+
+$fn: net_control_listed(table: &$list[uint8], frame: &$list[uint8]) -> bool {
+    $var: uint64 at <- 0;
+    $while (at + 6 <= table.len()) {
+        $var: uint64 i <- 0;
+        $while (i < 6 && table[at + i] == frame[i]) { i <- i + 1; }
+        $if (i == 6) { $ret true; }
+        at <- at + 6;
+    }
+    $ret false;
+}
+
+# whether a frame passes the filters the guest set. Without the receive control feature every destination passes; without the VLAN feature every tag.
+$fn: VirtioNetControl_accepts(c: &VirtioNetControl, d: &VirtioNetDevice, frame: &$list[uint8]) -> bool {
+    $if (frame.len() < VIRTIO_NET_MIN_FRAME) { $ret false; }
+    $if (c.promiscuous) { $ret true; }
+    $if (net_control_has(c, VIRTIO_NET_F_CTRL_VLAN) && frame[12] == 0x81 && frame[13] == 0) {
+        $if (frame.len() < VIRTIO_NET_MIN_FRAME + 4) { $ret false; }
+        $var: uint64 id <- ((frame[14] as uint64 & 15) <&s 8) | (frame[15] as uint64);
+        $if (net_control_vlan_at(c, id) == c.vlans.len()) { $ret false; }
+    }
+    $if (!net_control_has(c, VIRTIO_NET_F_CTRL_RX)) { $ret true; }
+    $var: uint64 ones <- 0;
+    $while (ones < 6 && frame[ones] == 255) { ones <- ones + 1; }
+    $if (ones == 6) { $ret !c.no_broadcast; }
+    $if ((frame[0] & 1) != 0) { $ret !c.no_multicast && (c.all_multicast || net_control_listed(&c.multicast, frame)); }
+    $ret !c.no_unicast && (c.all_unicast || net_control_listed(&d.mac, frame) || net_control_listed(&c.unicast, frame));
+}

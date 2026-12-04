@@ -1,0 +1,321 @@
+$lang: 6;
+# merge.vtra : the layers of an image applied in order into one new directory, lowest first, with the meaning of whiteouts and opaque markers: they remove what
+# lower layers left, before the layer's own entries are written, and an entry replaces what a lower layer left under its name (a directory over a directory keeps
+# the content). This is the merged form; the marks an overlay mount reads (a 0/0 character device, the opaque attribute) are not made. Names are walked from the
+# directory's descriptor without following symbolic links, so neither writing nor removal leaves it; a layer that needs a lower link or file to serve as a
+# directory is refused. The directory is made by container_merge_begin and removed again, with what it holds, when a layer or the final check refuses.
+# container_merge_finish checks that no symbolic link of the merged tree resolves outside it (links of different layers can combine to do that).
+$import: ./errors;
+$import: ./image;
+$import: ./layer;
+$import: ./listing;
+$import: ./extraction;
+$import: ../common/text;
+$import: ../common/bytes;
+$import: ../../../vdk/vre/vlib/vndi/foundation;
+
+$const: uint64 CONTAINER_MAX_MERGE_LAYERS <- 500;
+$const: int64 CONTAINER_REMOVE_DIRECTORY <- 512;
+# no mount crossing, no magic links, nothing resolved above the starting directory
+$const: uint64 CONTAINER_RESOLVE_BENEATH <- 11;
+$const: uint64 CONTAINER_ENTRY_UNKNOWN <- 0;
+$const: uint64 CONTAINER_ENTRY_DIRECTORY <- 4;
+$const: uint64 CONTAINER_ENTRY_REGULAR <- 8;
+
+$struct: LayerMerge {
+    int64 parent;
+    int64 root;
+    str name;
+    bool open;
+    uint64 layers;
+}
+
+$struct: MergeNames {
+    $list[str] names;
+    $list[uint8] kinds;
+}
+
+$fn: merge_refusal(detail: str) -> Result[uint64, ContainerFault] {
+    $ret Result[uint64, ContainerFault]::Err(image_fault(detail));
+}
+
+# the entries of the directory behind a freshly opened descriptor, without "." and ".."
+$fn: merge_names(d: int64, out: &mut MergeNames) -> bool {
+    $var: Arr[uint8:4096] buffer;
+    $loop {
+        $var: int64 got <- vndi_os_call(vndi_os_getdents, d, (&buffer) as ptr as int64, 4096, 0, 0);
+        $if (got < 0) { $ret false; }
+        $if (got == 0) { $ret true; }
+        $var: uint64 end <- got as uint64;
+        $var: uint64 at <- 0;
+        $while (at + 19 < end) {
+            $var: uint64 length <- buffer[at + 16] as uint64 + (buffer[at + 17] as uint64) * 256;
+            $if (length < 20 || length > end - at) { $ret false; }
+            $var: $list[uint8] raw <- [];
+            $var: uint64 k <- at + 19;
+            $while (k < at + length && buffer[k] != 0) { raw.push(buffer[k]); k <- k + 1; }
+            $if (!(raw.len() == 1 && raw[0] == 46) && !(raw.len() == 2 && raw[0] == 46 && raw[1] == 46)) {
+                out.names.push(vndi_list_str(&raw));
+                out.kinds.push(buffer[at + 18]);
+            }
+            at <- at + length;
+        }
+    }
+    $ret true;
+}
+
+$fn: merge_unlink(d: int64, name: str, how: int64) -> int64 {
+    $var: ptr c <- vndi_c_text(name);
+    $if (c as uint64 == 0) { $ret vndi_errno_inval; }
+    $var: int64 r <- vndi_os_call(vndi_os_unlinkat, d, c as int64, how, 0, 0);
+    vndi_c_release(c, name.len());
+    $ret r;
+}
+
+# removes `name` of the directory d with everything below it; a symbolic link is removed itself. True also when there is no such name.
+$fn: merge_remove(d: int64, name: str) -> bool {
+    $var: int64 r <- merge_unlink(d, name, 0);
+    $if (r == 0 || r == vndi_errno_noent) { $ret true; }
+    $if (r != vndi_errno_isdir) { $ret false; }
+    $var: int64 child <- vndi_open_at(d, name, vndi_open_directory | vndi_open_nofollow, 0);
+    $if (child < 0) { $ret false; }
+    $var: bool emptied <- merge_empty(child);
+    vndi_close_descriptor(child);
+    $ret emptied && merge_unlink(d, name, CONTAINER_REMOVE_DIRECTORY) == 0;
+}
+
+# removes everything below the directory behind d, which is read from its start
+$fn: merge_empty(d: int64) -> bool {
+    $var: int64 again <- vndi_open_at(d, ".", vndi_open_directory | vndi_open_nofollow, 0);
+    $if (again < 0) { $ret false; }
+    $var: MergeNames found <- MergeNames { names: [], kinds: [] };
+    $var: bool ok <- merge_names(again, &mut found);
+    vndi_close_descriptor(again);
+    $var: uint64 i <- 0;
+    $while (ok && i < found.names.len()) {
+        ok <- merge_remove(d, found.names[i]);
+        i <- i + 1;
+    }
+    $ret ok;
+}
+
+# the descriptor of the directory that holds the last component of `path`, nothing made; negative with the reason otherwise
+$fn: merge_existing_holder(root: int64, path: str, leaf: &mut str) -> int64 {
+    $var: $list[str] parts <- virt_split(path, 47);
+    $var: int64 d <- vndi_open_at(root, ".", vndi_open_directory | vndi_open_nofollow, 0);
+    $var: uint64 i <- 0;
+    $while (i + 1 < parts.len() && d >= 0) {
+        $var: int64 next <- vndi_open_at(d, parts[i], vndi_open_directory | vndi_open_nofollow, 0);
+        vndi_close_descriptor(d);
+        d <- next;
+        i <- i + 1;
+    }
+    *leaf <- parts[parts.len() - 1];
+    $ret d;
+}
+
+# nothing lies under a name that is missing or passes through something that is not a directory
+$fn: merge_nothing_there(code: int64) -> bool {
+    $ret code == vndi_errno_noent || code == vndi_errno_notdir || code == vndi_errno_loop;
+}
+
+$fn: merge_whiteout(root: int64, path: str) -> bool {
+    $var: str leaf <- "";
+    $var: int64 d <- merge_existing_holder(root, path, &mut leaf);
+    $if (d < 0) { $ret merge_nothing_there(d); }
+    $var: bool ok <- merge_remove(d, leaf);
+    vndi_close_descriptor(d);
+    $ret ok;
+}
+
+# removes the lower content of the directory `path` ("" is the merged directory itself)
+$fn: merge_opaque(root: int64, path: str) -> bool {
+    $var: int64 d <- vndi_errno_inval;
+    $if (path.len() == 0) {
+        d <- vndi_open_at(root, ".", vndi_open_directory | vndi_open_nofollow, 0);
+    } $else {
+        $var: str leaf <- "";
+        $var: int64 holder <- merge_existing_holder(root, path, &mut leaf);
+        $if (holder < 0) { $ret merge_nothing_there(holder); }
+        d <- vndi_open_at(holder, leaf, vndi_open_directory | vndi_open_nofollow, 0);
+        vndi_close_descriptor(holder);
+    }
+    $if (d < 0) { $ret merge_nothing_there(d); }
+    $var: bool ok <- merge_empty(d);
+    vndi_close_descriptor(d);
+    $ret ok;
+}
+
+# clears the name `path` for a new entry; with keep_directory a directory already there stays. Missing parents are made.
+$fn: merge_make_room(root: int64, path: str, keep_directory: bool) -> bool {
+    $var: str leaf <- "";
+    $var: int64 d <- extraction_holder(root, path, &mut leaf);
+    $if (d < 0) { $ret false; }
+    $var: bool ok <- false;
+    $var: int64 there <- vndi_errno_inval;
+    $if (keep_directory) { there <- vndi_open_at(d, leaf, vndi_open_directory | vndi_open_nofollow, 0); }
+    $if (there >= 0) {
+        vndi_close_descriptor(there);
+        ok <- true;
+    } $else {
+        ok <- merge_remove(d, leaf);
+    }
+    vndi_close_descriptor(d);
+    $ret ok;
+}
+
+$fn: merge_write(root: int64, listing: &LayerListing, data: &$list[uint8]) -> Result[uint64, ContainerFault] {
+    # what lower layers lose, before anything of this layer exists
+    $var: uint64 i <- 0;
+    $while (i < listing.entries.len()) {
+        $var: str path <- listing.entries[i].path;
+        $if (listing.entries[i].kind == LayerEntryKind::Whiteout && !merge_whiteout(root, path)) { $ret merge_refusal("merge whiteout: " + path); }
+        $if (listing.entries[i].kind == LayerEntryKind::Opaque && !merge_opaque(root, path)) { $ret merge_refusal("merge opaque: " + path); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < listing.entries.len()) {
+        $var: LayerContent c <- listing.contents[i];
+        $if (listing.entries[i].kind == LayerEntryKind::Plain && c.kind == LAYER_CONTENT_DIRECTORY) {
+            $var: str path <- listing.entries[i].path;
+            $if (!merge_make_room(root, path, true) || !extraction_directory(root, path)) { $ret merge_refusal("merge directory: " + path); }
+        } $else $if (listing.entries[i].kind == LayerEntryKind::Plain && c.kind == LAYER_CONTENT_FILE) {
+            $var: str path <- listing.entries[i].path;
+            $var: $list[uint8] bytes <- virt_slice_copy(data, c.offset, c.size);
+            $var: int64 mode <- CONTAINER_FILE_MODE;
+            $if (c.executable) { mode <- CONTAINER_EXECUTABLE_MODE; }
+            $if (!merge_make_room(root, path, false) || !extraction_file(root, path, &bytes, mode)) { $ret merge_refusal("merge file: " + path); }
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < listing.links.len()) {
+        $if (listing.links[i].hard) {
+            $var: str path <- listing.links[i].path;
+            $if (!merge_make_room(root, path, false) || !extraction_hard_link(root, path, listing.links[i].target)) { $ret merge_refusal("merge link: " + path); }
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < listing.links.len()) {
+        $if (!listing.links[i].hard) {
+            $var: str path <- listing.links[i].path;
+            $if (!merge_make_room(root, path, false) || !extraction_symbolic_link(root, path, listing.links[i].target)) { $ret merge_refusal("merge link: " + path); }
+        }
+        i <- i + 1;
+    }
+    $ret Result[uint64, ContainerFault]::Ok(listing.entries.len());
+}
+
+# true when following the name from the merged directory never leaves it; a link that leads nowhere or in a circle leaves nothing
+$fn: merge_resolves_beneath(root: int64, path: str) -> bool {
+    $var: ptr c <- vndi_c_text(path);
+    $if (c as uint64 == 0) { $ret false; }
+    $var: Arr[uint64:3] how;
+    how[0] <- (vndi_open_path_only | vndi_open_close_on_exec) as uint64;
+    how[1] <- 0;
+    how[2] <- CONTAINER_RESOLVE_BENEATH;
+    $var: int64 r <- vndi_os_call(vndi_os_openat_resolved, root, c as int64, (&how) as ptr as int64, 24, 0);
+    vndi_c_release(c, path.len());
+    $if (r >= 0) { vndi_close_descriptor(r); $ret true; }
+    $ret merge_nothing_there(r);
+}
+
+# checks every symbolic link below d, whose path from the merged directory is in `prefix`
+$fn: merge_links_stay(root: int64, d: int64, prefix: &mut $list[uint8]) -> bool {
+    $var: MergeNames found <- MergeNames { names: [], kinds: [] };
+    $if (!merge_names(d, &mut found)) { $ret false; }
+    $var: bool ok <- true;
+    $var: uint64 i <- 0;
+    $while (ok && i < found.names.len()) {
+        $var: str name <- found.names[i];
+        $var: uint64 kind <- found.kinds[i] as uint64;
+        $var: uint64 mark <- prefix.len();
+        $if (mark != 0) { prefix.push(47); }
+        $var: uint64 k <- 0;
+        $while (k < name.len()) { prefix.push(name.byte_at(k)); k <- k + 1; }
+        $var: int64 child <- vndi_errno_notdir;
+        $if (kind == CONTAINER_ENTRY_DIRECTORY || kind == CONTAINER_ENTRY_UNKNOWN) { child <- vndi_open_at(d, name, vndi_open_directory | vndi_open_nofollow, 0); }
+        $if (child >= 0) {
+            ok <- merge_links_stay(root, child, prefix);
+            vndi_close_descriptor(child);
+        } $else $if (kind == CONTAINER_ENTRY_DIRECTORY) {
+            ok <- false;
+        } $else $if (kind != CONTAINER_ENTRY_REGULAR) {
+            ok <- merge_resolves_beneath(root, vndi_list_str(prefix));
+        }
+        $while (prefix.len() > mark) { prefix.pop(); }
+        i <- i + 1;
+    }
+    $ret ok;
+}
+
+# makes the directory `name` (one component, not yet there) in the directory `parent`, which is not itself a symbolic link
+$fn: container_merge_begin(parent: str, name: str) -> Result[LayerMerge, ContainerFault] {
+    $var: Result[LayerMerge, ContainerFault] bad <- Result[LayerMerge, ContainerFault]::Err(image_fault("merge directory: " + name));
+    $if (parent.len() == 0 || virt_has_nul(parent) || name.len() == 0 || name.len() > 255 || virt_has_nul(name) || name.contains("/") || name == "." || name == "..") { $ret bad; }
+    $var: int64 p <- vndi_open_at(vndi_at_working_directory, parent, vndi_open_directory | vndi_open_nofollow, 0);
+    $if (p < 0) { $ret bad; }
+    $var: ptr c <- vndi_c_text(name);
+    $var: int64 made <- vndi_errno_inval;
+    $if (c as uint64 != 0) { made <- vndi_os_call(vndi_os_mkdirat, p, c as int64, CONTAINER_EXECUTABLE_MODE, 0, 0); }
+    vndi_c_release(c, name.len());
+    $if (made != 0) { vndi_close_descriptor(p); $ret bad; }
+    $var: int64 root <- vndi_open_at(p, name, vndi_open_directory | vndi_open_nofollow, 0);
+    $if (root < 0) {
+        merge_unlink(p, name, CONTAINER_REMOVE_DIRECTORY);
+        vndi_close_descriptor(p);
+        $ret bad;
+    }
+    $ret Result[LayerMerge, ContainerFault]::Ok(LayerMerge { parent: p, root: root, name: name.slice(0, name.length), open: true, layers: 0 });
+}
+
+# removes the merged directory with its content; false when something of it is left or the merge was closed already
+$fn: container_merge_abandon(m: &mut LayerMerge) -> bool {
+    $if (!m.open) { $ret false; }
+    $var: bool gone <- merge_empty(m.root) && merge_unlink(m.parent, m.name, CONTAINER_REMOVE_DIRECTORY) == 0;
+    vndi_close_descriptor(m.root);
+    vndi_close_descriptor(m.parent);
+    m.open <- false;
+    $ret gone;
+}
+
+$fn: merge_give_up(m: &mut LayerMerge, fault: ContainerFault) -> Result[uint64, ContainerFault] {
+    $var: ContainerFault told <- fault;
+    $if (!container_merge_abandon(m)) { told.detail <- told.detail + " (the merged directory could not be removed)"; }
+    $ret Result[uint64, ContainerFault]::Err(told);
+}
+
+# applies the next layer above those applied before; the answer is its number of entries. After a refusal the merged directory is gone and the merge closed.
+$fn: container_merge_apply(m: &mut LayerMerge, layer: &ImageLayer, data: &$list[uint8], max_entries: uint64) -> Result[uint64, ContainerFault] {
+    $if (!m.open) { $ret merge_refusal("merge closed"); }
+    $if (m.layers >= CONTAINER_MAX_MERGE_LAYERS) { $ret merge_give_up(m, image_fault("merge layer limit")); }
+    $match (container_list_layer(layer, data, max_entries)) {
+        Ok(listing) => {
+            $match (merge_write(m.root, &listing, data)) {
+                Ok(n) => { m.layers <- m.layers + 1; $ret Result[uint64, ContainerFault]::Ok(n); }
+                Err(e) => { $ret merge_give_up(m, e); }
+            }
+        }
+        Err(e) => { $ret merge_give_up(m, e); }
+    }
+}
+
+# checks the symbolic links of the merged tree and closes the merge; the answer is the number of layers. A merge without a layer, or with a link that resolves
+# outside the directory, is removed and refused.
+$fn: container_merge_finish(m: &mut LayerMerge) -> Result[uint64, ContainerFault] {
+    $if (!m.open) { $ret merge_refusal("merge closed"); }
+    $if (m.layers == 0) { $ret merge_give_up(m, image_fault("merge without layers")); }
+    $var: $list[uint8] prefix <- [];
+    $var: int64 top <- vndi_open_at(m.root, ".", vndi_open_directory | vndi_open_nofollow, 0);
+    $var: bool stays <- false;
+    $if (top >= 0) {
+        stays <- merge_links_stay(m.root, top, &mut prefix);
+        vndi_close_descriptor(top);
+    }
+    $if (!stays) { $ret merge_give_up(m, image_fault("merged link leaves the directory")); }
+    vndi_close_descriptor(m.root);
+    vndi_close_descriptor(m.parent);
+    m.open <- false;
+    $ret Result[uint64, ContainerFault]::Ok(m.layers);
+}

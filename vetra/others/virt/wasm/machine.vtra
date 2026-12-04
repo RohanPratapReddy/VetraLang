@@ -36,6 +36,9 @@ $struct: WasmInstance {
     $list[uint8] memory;
     $list[uint64] globals;
     $list[uint64] table;
+    # 1 for each data and element segment that was dropped, which then has no content
+    $list[uint8] dropped_data;
+    $list[uint8] dropped_elements;
     $list[uint64] stack;
     ResourceLimits limits;
     uint64 fuel;
@@ -252,10 +255,52 @@ $fn: wasm_memory_op(inst: &mut WasmInstance, op: uint64, offset: uint64, width: 
     $ret Result[bool, WasmFault]::Ok(true);
 }
 
-# the instructions kept as 0xFC00 plus their number: saturating truncation, memory.copy and memory.fill. A range outside the memory traps before anything is
-# written; the bytes moved cost fuel.
-$fn: wasm_prefixed(inst: &mut WasmInstance, op: uint64, at: uint64) -> Result[bool, WasmFault] {
+# memory.init: bytes of data segment `segment` into the memory. A range outside either traps before anything is written.
+$fn: wasm_memory_init(inst: &mut WasmInstance, segment: uint64, at: uint64) -> Result[bool, WasmFault] {
+    $var: uint64 n <- wasm_pop(inst);
+    $var: uint64 from <- wasm_pop(inst);
+    $var: uint64 to <- wasm_pop(inst);
+    $var: uint64 size <- 0;
+    $if (inst.dropped_data[segment] == 0) { size <- inst.module.data[segment].bytes.len(); }
+    $if (!virt_fits(size, from, n) || !virt_fits(inst.memory.len(), to, n)) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_LINEAR_MEMORY_OUT_OF_BOUNDS, to); }
+    wasm_charge(inst, n // 64, at)?;
+    $var: uint64 i <- 0;
+    $while (i < n) { $var: uint8 b <- inst.module.data[segment].bytes[from + i]; inst.memory[to + i] <- b; i <- i + 1; }
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
+# table.init (12) takes functions of element segment `segment`, table.copy (14) slots of the table itself. A table slot holds the function index plus one.
+$fn: wasm_table_move(inst: &mut WasmInstance, sub: uint64, segment: uint64, at: uint64) -> Result[bool, WasmFault] {
+    $var: uint64 n <- wasm_pop(inst);
+    $var: uint64 from <- wasm_pop(inst);
+    $var: uint64 to <- wasm_pop(inst);
+    $var: uint64 size <- inst.table.len();
+    $if (sub == 12) {
+        size <- 0;
+        $if (inst.dropped_elements[segment] == 0) { size <- inst.module.elements[segment].functions.len(); }
+    }
+    $if (!virt_fits(size, from, n) || !virt_fits(inst.table.len(), to, n)) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_TABLE_ACCESS_FAULT, to); }
+    wasm_charge(inst, n // 64, at)?;
+    $var: uint64 i <- 0;
+    $if (sub == 12) {
+        $while (i < n) { $var: uint64 f <- inst.module.elements[segment].functions[from + i]; inst.table[to + i] <- f + 1; i <- i + 1; }
+    } $else if (to <= from) {
+        $while (i < n) { $var: uint64 v <- inst.table[from + i]; inst.table[to + i] <- v; i <- i + 1; }
+    } $else {
+        i <- n;
+        $while (i > 0) { i <- i - 1; $var: uint64 v <- inst.table[from + i]; inst.table[to + i] <- v; }
+    }
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
+# the instructions kept as 0xFC00 plus their number: saturating truncation and the bulk memory instructions. A range outside the memory, the table or a
+# segment traps before anything is written; what is moved costs fuel.
+$fn: wasm_prefixed(inst: &mut WasmInstance, op: uint64, segment: uint64, at: uint64) -> Result[bool, WasmFault] {
     $var: uint64 sub <- op - 0xFC00;
+    $if (sub == 8) { $ret wasm_memory_init(inst, segment, at); }
+    $if (sub == 9) { inst.dropped_data[segment] <- 1; $ret Result[bool, WasmFault]::Ok(true); }
+    $if (sub == 12 || sub == 14) { $ret wasm_table_move(inst, sub, segment, at); }
+    $if (sub == 13) { inst.dropped_elements[segment] <- 1; $ret Result[bool, WasmFault]::Ok(true); }
     $if (sub <= 7) {
         $var: uint64 a <- wasm_pop(inst);
         $var: uint64 width <- 32;
@@ -413,7 +458,7 @@ $fn: wasm_resume(inst: &mut WasmInstance) -> Result[uint64, WasmFault] {
         $else if (op >= 0x20 && op <= 0x24) { wasm_variable_op(inst, op, ins.a, base); }
         $else if (op >= 0x28 && op <= 0x40) { wasm_memory_op(inst, op, ins.a, ins.b)?; }
         $else if (op >= 0x41 && op <= 0x44) { inst.stack.push(ins.a); }
-        $else if (op >= 0xFC00) { wasm_prefixed(inst, op, index)?; }
+        $else if (op >= 0xFC00) { wasm_prefixed(inst, op, ins.a, index)?; }
         $else { wasm_numeric(inst, op, index)?; }
     }
     $ret Result[uint64, WasmFault]::Ok(0);
@@ -460,32 +505,39 @@ $fn: WasmModule_validate(image: $list[uint8]) -> Result[bool, WasmFault] {
     $ret Result[bool, WasmFault]::Ok(true);
 }
 
-# copies the element and data segments; all are range checked before any of them is written
+# copies the active element and data segments; all are range checked before any of them is written. Active and declarative segments are dropped afterwards,
+# passive ones wait for table.init and memory.init.
 $fn: wasm_place_segments(inst: &mut WasmInstance) -> Result[bool, WasmFault] {
     $var: uint64 i <- 0;
     $while (i < inst.module.elements.len()) {
         $var: WasmSegment s <- inst.module.elements[i];
-        $if (!virt_fits(inst.table.len(), s.offset, s.functions.len())) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_TABLE_ACCESS_FAULT, i); }
+        $if (s.mode == WASM_SEGMENT_ACTIVE && !virt_fits(inst.table.len(), s.offset, s.functions.len())) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_TABLE_ACCESS_FAULT, i); }
         i <- i + 1;
     }
     i <- 0;
     $while (i < inst.module.data.len()) {
         $var: WasmSegment s <- inst.module.data[i];
-        $if (!virt_fits(inst.memory.len(), s.offset, s.bytes.len())) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_LINEAR_MEMORY_OUT_OF_BOUNDS, i); }
+        $if (s.mode == WASM_SEGMENT_ACTIVE && !virt_fits(inst.memory.len(), s.offset, s.bytes.len())) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_LINEAR_MEMORY_OUT_OF_BOUNDS, i); }
         i <- i + 1;
     }
     i <- 0;
     $while (i < inst.module.elements.len()) {
         $var: WasmSegment s <- inst.module.elements[i];
         $var: uint64 k <- 0;
-        $while (k < s.functions.len()) { inst.table[s.offset + k] <- s.functions[k] + 1; k <- k + 1; }
+        $while (s.mode == WASM_SEGMENT_ACTIVE && k < s.functions.len()) { inst.table[s.offset + k] <- s.functions[k] + 1; k <- k + 1; }
+        $var: uint8 gone <- 0;
+        $if (s.mode != WASM_SEGMENT_PASSIVE) { gone <- 1; }
+        inst.dropped_elements.push(gone);
         i <- i + 1;
     }
     i <- 0;
     $while (i < inst.module.data.len()) {
         $var: WasmSegment s <- inst.module.data[i];
         $var: uint64 k <- 0;
-        $while (k < s.bytes.len()) { inst.memory[s.offset + k] <- s.bytes[k]; k <- k + 1; }
+        $while (s.mode == WASM_SEGMENT_ACTIVE && k < s.bytes.len()) { inst.memory[s.offset + k] <- s.bytes[k]; k <- k + 1; }
+        $var: uint8 gone <- 0;
+        $if (s.mode != WASM_SEGMENT_PASSIVE) { gone <- 1; }
+        inst.dropped_data.push(gone);
         i <- i + 1;
     }
     $ret Result[bool, WasmFault]::Ok(true);
@@ -537,7 +589,7 @@ $fn: WasmInstance_link(image: $list[uint8], limits: ResourceLimits, linker: &Lin
         fixed_unix_ns: linker.config.fixed_unix_ns, random_seed: linker.config.random_seed, max_output: linker.config.max_output
     };
     $var: WasmInstance inst <- WasmInstance {
-        module: m, functions: functions, memory: [], globals: [], table: [], stack: [], limits: limits, fuel: 0, frames: [],
+        module: m, functions: functions, memory: [], globals: [], table: [], dropped_data: [], dropped_elements: [], stack: [], limits: limits, fuel: 0, frames: [],
         bound_wasi: [], bound_host: [], hosts: [], wasi: WasiState_new(config)
     };
     wasm_bind_imports(&mut inst, linker)?;
