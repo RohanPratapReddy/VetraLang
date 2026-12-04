@@ -99,7 +99,9 @@ The kernel copies what it keeps before it reuses loader memory.
 | BIOS stage 2 | `--format=binary`, `@naked`, `@section`, linker scripts | the 16 bit assembly (outside `mvc`, by design) |
 | kernel | `kernel` profile, `@interrupt`, `--code-model`, `--pic`, kernel library | interrupt controller, timer calibration, secondary processors, drivers, a loader for user programs |
 | freestanding startup | none: the program writes its entry as a `@naked` function | **REC B9**: no automatic startup code in the compiler. The entry (stack, zeroed memory, switching units off with `processor_units_off`, relative relocations of a `--pic` image) is a small source file of the kernel or loader |
-| linker control | `-T`, `--entry`, `@section`, `@used`, `@weak`, objects beside the unit (ELF) | none known |
+| linker control | `-T`, `--entry` (any symbol; no `main` is asked for; an absent entry is an error), `@section`, `@used`, `@weak`, objects beside the unit (ELF), `--gc-sections` for ELF, `.efi` and (x86-64) flat images | none known |
+| nothing hidden | no stack protector, no call into a support library; stack probes only by `--stack-probe` (inline) | stack overflow detection is the program's: guard pages in the kernel's own tables, a separate stack for the fault, sizes chosen to fit |
+| debugging | `-g`: line table and functions (DWARF) in ELF objects and images and in `.efi`; the code does not change. A flat image has none: its ELF twin from the same script with `-g` has the same bytes and the symbols, which a debugger loads at the load address. An `.efi` is loaded where the firmware chooses: the loader prints its base so that the symbols can be moved | variable and type descriptions, call frame tables; nothing has been tried with a debugger |
 | image formats | ELF object, ELF image, PE32+ `.efi` (x86-64), flat binary | PE for other processors; device specific flash formats (made by outside tools from the ELF) |
 | processors | x86-64; ARM64 and RISC-V 64 objects (never executed); kernel library for x86-64 only | 16 and 32 bit x86 (not planned); the privileged parts of the library for ARM64 and RISC-V |
 
@@ -161,6 +163,7 @@ The build host allows no emulator and no virtual machine. Nothing below starts a
 | :--- | :--- | :--- |
 | `.efi` structure | read the PE headers, section table, entry, subsystem, relocations; disassemble; two builds equal | BUILT (`tests/vdk/tools/mvc/run/boot_formats.vtra`) |
 | flat image | compare with `objcopy` of the ELF twin, first bytes, addresses in data | BUILT (same test) |
+| freestanding tool chain | no undefined symbols, no probe unless asked, dropped sections, debug sections beside unchanged code | BUILT (`tests/vdk/tools/mvc/run/toolchain.vtra`) |
 | calling convention | hosted programs calling between `win64` and the system convention, with C on the other side | BUILT (`compare/win64.vtra`) |
 | firmware calls of the loader | **REC B15**: the loader's logic takes the system table as an argument; a hosted test program builds a table of `@abi("win64")` functions that imitate the services over ordinary files and memory, and runs the loader code against it. The final jump is behind a function pointer the test replaces |
 | loader parsing (ELF, memory map, manifest, signature) | hosted tests with good and damaged inputs, known answers for hash and signature | design |

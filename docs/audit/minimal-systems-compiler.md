@@ -50,7 +50,7 @@ Choices for the owner: `char8` unsigned (chosen); `float80` on x86-64 only (chos
 
 `@naked` and `@interrupt` (accepted by the owner with the plan; `docs/conventions` was not edited). `offsetof(T, field)` beside `offset_of`.
 `@cfg` is the conventions' attribute, in the part given under "Requirements of the owner". Options without a counterpart in the conventions:
-`--float`, `--red-zone`, `--code-model`, `--pic`.
+`--float`, `--red-zone`, `--code-model`, `--pic`, `--format`, `--gc-sections`, `--stack-probe`, `-g`.
 
 ## Behaviour worth knowing
 
@@ -146,9 +146,21 @@ No new language features for a bootloader: calling convention and link output on
 
 Not run: no firmware, no BIOS, no emulator has loaded any of these images.
 
+## Tool chain requirements of the owner (2026-12-04)
+
+| Requirement | State | Test (`tests/vdk/tools/mvc/`) |
+| :--- | :--- | :--- |
+| No stack protector and no stack probe by default in freestanding output | A protector never existed: `mvc` reads no thread local storage and calls no handler. The large frame probe (VF-27) is now made for the user profile only; `--stack-probe` adds the same inline loop to firmware and kernel code (it calls nothing). Unprotected by default there: a frame or an argument block of any size can step over a guard page, and no stack overflow is detected at all; the program chooses its stack sizes and guards. With the switch, `@naked` functions and `$asm` blocks stay unprobed, and a probe only helps where an unmapped guard lies below the stack and the fault has a stack of its own | `run/toolchain` (three targets) |
+| No hidden call into `libgcc` or `compiler-rt` | existed: every operation `mvc` offers on its three targets is emitted inline, and an operation a target cannot do is refused by name. `memcpy`, `memset`, `memcmp` are never called by the compiler | `run/toolchain` (no undefined symbol in firmware and kernel objects of three targets, with divisions, a large frame, copy loops and, in the kernel profile, narrow atomics) |
+| Any entry symbol, no forced `main` | `--entry=NAME` (or `ENTRY` in a script) existed and freestanding code needs no `main`. New: an `--entry` that is defined nowhere ends the build (`ld` alone only warns and picks an address). `--format=efi` defaults to `efi_main` | `run/toolchain`, `run/boot_formats` |
+| Unused functions and data can be dropped | `--gc-sections`: one section for each function, variable and string, and the link drops the unreferenced ones. `@used` names and what a script keeps stay (vector tables belong there). `ld` cannot do this while writing PE or raw bytes, so for `--format=efi` a relocatable ELF link drops first (a script is not involved there), and for `--format=binary` the ELF image is linked and `/usr/bin/objcopy` takes the bytes (x86-64 only; refused for the other targets). With `-c` the object only has the sections. Without the switch the output is as before | `run/toolchain` |
+| Debug information by switch, code unchanged | `-g`: line table (the assembler's `.loc`) and one DWARF 4 compilation unit with each function's name, line and address range; symbols with sizes exist without it. No types, variables, parameters or call frame tables: a debugger can break at functions and lines and name the frame it is in (frames are chained through the frame pointer), but shows no variables. `$asm` blocks carry the line of their statement. With `--gc-sections` dropped functions remain as entries at address 0, which `llvm-dwarfdump --verify` reports. `.efi` images carry the debug sections; a flat binary carries none (build the ELF image from the same script with `-g`: same bytes) | `run/toolchain` (same code with and without `-g` on three targets and `.efi`, lines and functions read by `objdump`) |
+
+No debugger was attached to anything: none is installed here; the sections were read with `readelf`, `objdump` and `llvm-dwarfdump`.
+
 ## Large frames (VF-27)
 
-On all three targets a block of more than 4080 bytes taken from the stack (a function's frame, or the area for the arguments of a call that go on
+In the user profile, and elsewhere with `--stack-probe`, on all three targets a block of more than 4080 bytes taken from the stack (a function's frame, or the area for the arguments of a call that go on
 the stack) is taken 4096 bytes at a time and each step is read, then the remainder. The frame record above it is the write that keeps the distance
 between two touched words under a page. The counter is `r11`, `x16`, or `t6` with `t5`: no argument travels in them and interrupt entries have
 saved them before. `@naked` functions and the text of `$asm` blocks are not probed.
