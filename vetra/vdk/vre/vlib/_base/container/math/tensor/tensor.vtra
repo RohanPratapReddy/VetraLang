@@ -297,6 +297,7 @@ $cls: ($name <- "TensorF64") {
             $ret Result[TensorF64, AlgebraFailure]::Err(algebra_err_ext(ContainerAlgebraError::ERR_TENSOR_AXIS_OUT_OF_RANGE, "flip axis out of range"));
         }
         $var: TensorF64 out <- *$cslf;
+        out.desc.strides <- $cslf.desc.strides.clone();
         $if (out.desc.shape[axis] > 0) {
             $var: int64 shift <- ((out.desc.shape[axis] - 1) as int64) * out.desc.strides[axis];
             out.desc.offset <- ((out.desc.offset as int64) + shift) as uint64;
@@ -375,6 +376,7 @@ $cls: ($name <- "TensorF64") {
 
     $mtd: scale(alpha: float64) -> TensorF64 {
         $var: TensorF64 out <- *$cslf;
+        out.storage <- $cslf.storage.clone();
         $var: uint64 i <- 0;
         $while (i < out.storage.len()) { out.storage[i] <- out.storage[i] * alpha; i <- i + 1; }
         $ret out;
@@ -382,6 +384,7 @@ $cls: ($name <- "TensorF64") {
 
     $mtd: exp_elem() -> TensorF64 {
         $var: TensorF64 out <- *$cslf;
+        out.storage <- $cslf.storage.clone();
         $var: uint64 i <- 0;
         $while (i < out.storage.len()) { out.storage[i] <- _ten_exp(out.storage[i]); i <- i + 1; }
         $ret out;

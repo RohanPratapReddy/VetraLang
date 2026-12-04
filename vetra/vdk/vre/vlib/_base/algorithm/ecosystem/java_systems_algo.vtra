@@ -899,8 +899,8 @@ $fn: lucene_zigzag_encode(v: int64) -> uint64 {
     $if (v >= 0) {
         $ret (v as uint64) <&s 1;
     }
-    $var: uint64 mag <- (0 as uint64) - (v as uint64);
-    $ret (mag <&s 1) - 1;
+    $var: uint64 mag <- (0 as uint64) -% (v as uint64);
+    $ret (mag <&s 1) -% 1;
 }
 
 $fn: lucene_zigzag_decode(v: uint64) -> int64 {
@@ -2212,7 +2212,7 @@ $fn: cassandra_jump_consistent_hash(key: uint64, num_buckets: uint64) -> Result[
     $var: int64 nb <- num_buckets as int64;
     $while (j < nb) {
         b <- j;
-        k <- k * 2862933555777941757 + 1;
+        k <- k *% 2862933555777941757 +% 1;
         $var: float64 denom <- ((k >&s 33) + 1) as float64;
         $var: float64 num <- ((b + 1) as float64) * 2147483648.0;
         j <- (num / denom) as int64;

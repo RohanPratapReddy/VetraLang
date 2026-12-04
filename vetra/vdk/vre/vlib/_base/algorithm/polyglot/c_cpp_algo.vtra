@@ -141,7 +141,11 @@ $fn: div_quot_rem(numer: int32, denom: int32) -> Result[CCppDiv32, AlgoError] {
     $if (denom == 0 || (numer == min_i32 && denom == -1)) {
         $ret Result[CCppDiv32, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
-    $ret Result[CCppDiv32, AlgoError]::Ok(CCppDiv32 { quot: numer / denom, rem: numer % denom });
+    # C rounds the quotient toward zero, while `//` and `%` here round it down
+    $var: int32 q <- numer // denom;
+    $var: int32 r <- numer % denom;
+    $if (r != 0 && ((numer < 0) != (denom < 0))) { q <- q + 1; r <- r - denom; }
+    $ret Result[CCppDiv32, AlgoError]::Ok(CCppDiv32 { quot: q, rem: r });
 }
 
 $fn: ldiv_quot_rem(numer: int64, denom: int64) -> Result[CCppDiv64, AlgoError] {
@@ -149,7 +153,10 @@ $fn: ldiv_quot_rem(numer: int64, denom: int64) -> Result[CCppDiv64, AlgoError] {
     $if (denom == 0 || (numer == min_i64 && denom == -1)) {
         $ret Result[CCppDiv64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
-    $ret Result[CCppDiv64, AlgoError]::Ok(CCppDiv64 { quot: numer / denom, rem: numer % denom });
+    $var: int64 q <- numer // denom;
+    $var: int64 r <- numer % denom;
+    $if (r != 0 && ((numer < 0) != (denom < 0))) { q <- q + 1; r <- r - denom; }
+    $ret Result[CCppDiv64, AlgoError]::Ok(CCppDiv64 { quot: q, rem: r });
 }
 
 $fn: abs_safe_i64(x: int64) -> Result[int64, IterError] {

@@ -1850,8 +1850,10 @@ $impl: PyPVector[T] {
         $while (i < pool[cur].children.len()) { nch.push(pool[cur].children[i]); i <- i + 1; }
         $var: uint64 slot <- (idx >&s lvl) & 3;
         nch[slot] <- $cslf._set_path(pool, nch[slot], lvl - 2, idx, val);
+        # the recursion has appended the child, so the id of this node is read only now
+        $var: uint64 own <- pool.len();
         pool.push(_PyEcoPvNode[T] { children: nch, items: [], is_leaf: false });
-        $ret nid;
+        $ret own;
     }
 
     $mtd: set(idx: uint64, val: T) -> Result[PyPVector[T], ContainerUsageError] {

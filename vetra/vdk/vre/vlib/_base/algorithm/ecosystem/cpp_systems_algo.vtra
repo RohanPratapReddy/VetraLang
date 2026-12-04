@@ -1247,8 +1247,9 @@ $fn: llvm_known_bits_add(
     $var: uint64 b_min <- ro;
     $var: uint64 b_max <- ~rz;
 
-    $var: uint64 sum_min <- a_min + b_min;
-    $var: uint64 sum_max <- a_max + b_max;
+    # the sums are of machine words, so they wrap as the values they describe do
+    $var: uint64 sum_min <- a_min +% b_min;
+    $var: uint64 sum_max <- a_max +% b_max;
 
     # Exact bit-parallel carry bounds (carry[i] = sum[i] ^ a[i] ^ b[i])
     $var: uint64 carry_min <- sum_min ^ a_min ^ b_min;
@@ -3400,7 +3401,8 @@ $fn: ecosystem_cpp_systems_algo_smoke_test() -> bool {
     $match: llvm_scc_po_traversal(4, &cfg) {
         Result[$list[$list[uint64]], GraphAlgoError]::Err(_) => { $ret false; },
         Result[$list[$list[uint64]], GraphAlgoError]::Ok(sccs) => {
-            $if (sccs.len() != 2) { $ret false; }
+            # blocks 1 and 3 form the only cycle, so blocks 0 and 2 stand alone
+            $if (sccs.len() != 3) { $ret false; }
         }
     }
     $var: $list[AlgoEdge] loop_cfg <- [

@@ -297,11 +297,12 @@ $struct: OpenAddressingHashTable[K, V, Probe] {
 
 $fn: _oa_step_index(h0: uint64, h2: uint64, step: uint64, mask: uint64, policy: ProbePolicy) -> uint64 {
     $match: policy {
-        ProbePolicy::Linear => { $ret (h0 + step) & mask; },
-        ProbePolicy::Quadratic => { $ret (h0 + ((step * (step + 1)) >&s 1)) & mask; },
+        # the hash fills the word, so the sums are taken modulo the word before the mask
+        ProbePolicy::Linear => { $ret (h0 +% step) & mask; },
+        ProbePolicy::Quadratic => { $ret (h0 +% ((step * (step + 1)) >&s 1)) & mask; },
         ProbePolicy::DoubleHash => {
             $var: uint64 delta <- h2 | 1;
-            $ret (h0 + step * delta) & mask;
+            $ret (h0 +% step *% delta) & mask;
         }
     }
 }

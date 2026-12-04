@@ -128,7 +128,8 @@ $fn: levenshtein_distance(s1: str, s2: str) -> uint64 {
             $if ((i % ALGO_YIELD_QUANTUM) == 0 && i > 0) { $yield; }
             $var: uint64 eq <- peq[b.byte_at(i) as uint64];
             $var: uint64 xv <- eq | mv;
-            $var: uint64 xh <- (((eq & pv) + pv) ^ pv) | eq;
+            # the carry out of the word is dropped by the bit parallel method
+            $var: uint64 xh <- (((eq & pv) +% pv) ^ pv) | eq;
             $var: uint64 ph <- mv | (~(xh | pv));
             $var: uint64 mh <- pv & xh;
             $if ((ph & hi_bit) != 0) {

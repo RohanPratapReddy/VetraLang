@@ -826,7 +826,8 @@ $fn: sliding_window_median_f64(s: &$list[float64], window_size: uint64) -> Resul
     i <- 0;
     $while (i < n) {
         $var: _SelHeapItem cur <- _SelHeapItem { val: s[i], idx: i };
-        $if (lo_cnt == 0 || !_sel_heap_cmp(lo_heap[0], cur, true)) {
+        # the lower half takes what orders below its top (value, then position)
+        $if (lo_cnt == 0 || _sel_heap_cmp(lo_heap[0], cur, true)) {
             _sel_heap_push(&mut lo_heap, cur, true);
             lo_cnt <- lo_cnt + 1;
         } $else {
@@ -862,7 +863,7 @@ $fn: sliding_window_median_f64(s: &$list[float64], window_size: uint64) -> Resul
             $var: uint64 out_idx <- (i + 1) - window_size;
             dead[out_idx] <- true;
             $var: _SelHeapItem leaving <- _SelHeapItem { val: s[out_idx], idx: out_idx };
-            $if (lo_heap.len() > 0 && !_sel_heap_cmp(lo_heap[0], leaving, true)) {
+            $if (lo_heap.len() > 0 && !_sel_heap_cmp(leaving, lo_heap[0], true)) {
                 lo_cnt <- lo_cnt - 1;
             } $else {
                 hi_cnt <- hi_cnt - 1;
@@ -978,7 +979,8 @@ $fn: search_selection_smoke_test() -> bool {
     $var: $list[int64] sb <- [2, 3, 9, 15, 20];
     $var: bool two_ok <- false;
     $match: kth_smallest_two_sorted(&sa, &sb, 5) {
-        Result[int64, AlgoError]::Ok(val) => { two_ok <- val == 12; },
+        # ranks count from zero: merged, the two runs are 1 2 3 4 8 9 12 15 20
+        Result[int64, AlgoError]::Ok(val) => { two_ok <- val == 9; },
         Result[int64, AlgoError]::Err(_) => {}
     }
 

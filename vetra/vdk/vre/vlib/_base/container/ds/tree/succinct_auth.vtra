@@ -541,7 +541,8 @@ $fn: tree_succinct_auth_smoke_test() -> bool {
     $var: WaveletTree[uint64] wt <- WaveletTree[uint64]::new();
     $var: $list[uint64] seq <- [3, 1, 4, 1, 5, 9, 2, 6, 5, 3];
     wt.build(&seq, 10);
-    $var: bool wt_ok <- (wt.len() == 10) && (wt.rank_at(5, 9) == 2) && (wt.range_freq(1, 8, 2, 5) == 4);
+    # positions 1 to 7 hold 1 4 1 5 9 2 6, of which three lie between 2 and 5
+    $var: bool wt_ok <- (wt.len() == 10) && (wt.rank_at(5, 9) == 2) && (wt.range_freq(1, 8, 2, 5) == 3);
     $match: wt.quantile(1, 7, 2) {
         Option[uint64]::Some(q) => { wt_ok <- wt_ok && (q == 2); },
         Option[uint64]::None => { $ret false; }

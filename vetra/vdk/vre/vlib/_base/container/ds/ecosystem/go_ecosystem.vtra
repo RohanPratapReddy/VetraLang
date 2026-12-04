@@ -2703,7 +2703,7 @@ $impl: GoGammazeroDeque[T] {
     $mtd: push_front(v: T) -> void {
         $cslf._grow_if_full();
         $var: uint64 mask <- $cslf.buf.len() - 1;
-        $cslf.head <- ($cslf.head - 1) & mask;
+        $cslf.head <- ($cslf.head -% 1) & mask;
         $cslf.buf[$cslf.head] <- Option[T]::Some(v);
         $cslf.count_len <- $cslf.count_len + 1;
     }
@@ -2722,7 +2722,7 @@ $impl: GoGammazeroDeque[T] {
     $mtd: pop_back() -> Option[T] {
         $if ($cslf.count_len == 0) { $ret Option[T]::None; }
         $var: uint64 mask <- $cslf.buf.len() - 1;
-        $cslf.tail <- ($cslf.tail - 1) & mask;
+        $cslf.tail <- ($cslf.tail -% 1) & mask;
         $var: Option[T] out <- $cslf.buf[$cslf.tail];
         $cslf.buf[$cslf.tail] <- Option[T]::None;
         $cslf.count_len <- $cslf.count_len - 1;
@@ -2737,7 +2737,7 @@ $impl: GoGammazeroDeque[T] {
 
     $mtd: back() -> Option[T] {
         $if ($cslf.count_len == 0) { $ret Option[T]::None; }
-        $ret $cslf.buf[($cslf.tail - 1) & ($cslf.buf.len() - 1)];
+        $ret $cslf.buf[($cslf.tail -% 1) & ($cslf.buf.len() - 1)];
     }
 
     $mtd: at(idx: uint64) -> Option[T] {

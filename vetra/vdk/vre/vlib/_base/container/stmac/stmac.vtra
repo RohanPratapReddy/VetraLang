@@ -1726,7 +1726,11 @@ $fn: dfa_matches(d: &DfaGraph, input: &$list[uint32]) -> bool {
 
 # Complete DFA by adding dead sink state if any transition is missing (§2.6)
 $fn: dfa_complete(d: &DfaGraph) -> DfaGraph {
+    # a copy of the graph struct shares its lists, and the callers write into the result
     $var: DfaGraph out <- *d;
+    out.states <- d.states.clone();
+    out.table <- d.table.clone();
+    out.mealy_outputs <- d.mealy_outputs.clone();
     $var: bool needs_sink <- false;
     $var: uint64 i <- 0;
     $while (i < out.table.len()) {
@@ -1964,6 +1968,7 @@ $fn: dfa_minimize_hopcroft(d: &DfaGraph) -> DfaGraph {
 # Moore -> Mealy conversion: transition output = target state's moore_out (§2.6)
 $fn: moore_to_mealy(moore: &DfaGraph) -> DfaGraph {
     $var: DfaGraph out <- *moore;
+    out.mealy_outputs <- moore.mealy_outputs.clone();
     $var: uint64 i <- 0;
     $while (i < out.table.len()) {
         $var: uint32 dst <- out.table[i];
