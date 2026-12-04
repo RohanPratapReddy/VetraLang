@@ -8,7 +8,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| tools | development tools | `docs/platform/vdk` tool pages | `vdk/tools` |
+| vulnerability | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns |
 | structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
 | engines | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` |
 
@@ -19,14 +19,14 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-55 open: a session can be copied past revocation, engines and compiler) |
-| 4 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (69b897826) |
-| 5 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (links and removals, fb84b7687) |
-| 6 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (tenth pass 54504a731); feature switch options after the compiler defines them; `vcmd` unit tests wait for the owner |
-| 7 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (`current` link, da56d5314); `PATH` links and own executable path open |
-| 8 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (eight files committed, embedding 30fcee6c5); vendor roots blocked on design, compiler tiers and module linking open; `wasm_test.vtra` waits for the owner |
-| 9 | system libraries | [library-plan.md](library-plan.md), `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (library plan A and B done: flush at exit 5c901e9e2, signing memory 503f2d2b8); 67 records with one reference field, 44 filled through init |
-| 10 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (Rust arrays 72b21c1e8); Go slices and heap, wider C++, Java, Rust, LLVM `fma` and wide integers |
+| 3 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (69b897826) |
+| 4 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (links and removals, fb84b7687) |
+| 5 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (tenth pass 54504a731); feature switch options after the compiler defines them; `vcmd` unit tests wait for the owner; forward `vtest --shared-folder` and rerun the matrix |
+| 6 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (`current` link, da56d5314); `PATH` links and own executable path open |
+| 7 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (eight files committed, embedding 30fcee6c5); vendor roots blocked on design, compiler tiers and module linking open; `wasm_test.vtra` waits for the owner |
+| 8 | system libraries | [library-plan.md](library-plan.md), `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (library plan A and B done: flush at exit 5c901e9e2, signing memory 503f2d2b8); 67 records with one reference field, 44 filled through init |
+| 9 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (Rust arrays 72b21c1e8); Go slices and heap, wider C++, Java, Rust, LLVM `fma` and wide integers |
+| 10 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (vmake limits 1e03c8e42, test folders 1ccde55b0); `vtest` default `auto` after folders are proven; `$vetrac_version`, `$bench`, coverage wait for the compiler |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
