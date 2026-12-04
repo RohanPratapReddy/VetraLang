@@ -60,10 +60,13 @@ $fn: space_translate(*Space s, uint64 virtual) -> uint64 {
     $if (e == 0 as *uint64 || (*e & PAGE_PRESENT) == 0) { $ret NO_FRAME; }
     $ret (*e & PAGE_ADDRESS) | (virtual & 4095);
 }
-$fn: space_unmap(*Space s, uint64 virtual) -> bool {
+# removes one mapping and has forget drop the cached translation of that page: page_forget on one processor, or a function of the program
+# that also tells the other processors. A removal cannot be written without naming one. Nothing is called when nothing was removed
+$fn: space_unmap(*Space s, uint64 virtual, $fn(uint64) forget) -> bool {
     $var: *uint64 e <- space_entry(s, virtual, false, 0);
     $if (e == 0 as *uint64 || (*e & PAGE_PRESENT) == 0) { $ret false; }
     *e <- 0;
+    forget(virtual & ~(4095 as uint64));
     $ret true;
 }
 # loads the root and drops stale translations; needs privilege, not run on the build host

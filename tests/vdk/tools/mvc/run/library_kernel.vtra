@@ -172,6 +172,10 @@ $fn: containers() -> void {
 @align(4096)
 $var: Arr[uint8:262144] physical;
 $var: Arr[uint64:1] frame_words;
+# stands for the instruction that forgets a translation: this program is not privileged
+$var: int64 forgotten;
+$var: uint64 forgotten_page;
+$fn: note_forgotten(uint64 virtual) -> void { forgotten += 1; forgotten_page <- virtual; }
 $fn: memory_parts() -> void {
     $var: Frames f;
     $var: uint64 base <- &physical[0] as uint64;
@@ -187,7 +191,8 @@ $fn: memory_parts() -> void {
     expect(space_translate(&s, 0x400123) == 0x12345123 && space_translate(&s, 0x401000) == NO_FRAME, 46);
     expect(space_map(&s, 0xFFFF800000000000, 0x2000, PAGE_USER) && space_translate(&s, 0xFFFF800000000FFF) == 0x2FFF, 47);
     expect(f.available == 62 - 7, 48);
-    expect(space_unmap(&s, 0x400000) && !space_unmap(&s, 0x400000) && space_translate(&s, 0x400000) == NO_FRAME, 49);
+    expect(space_unmap(&s, 0x400000, note_forgotten) && !space_unmap(&s, 0x400000, note_forgotten) && space_translate(&s, 0x400000) == NO_FRAME, 49);
+    expect(forgotten == 1 && forgotten_page == 0x400000, 51);
     $var: uint64 v <- 0x40000000;
     $var: int64 mapped <- 0;
     $while (space_map(&s, v, 0x5000, 0)) { v += 0x40000000; mapped += 1; }
