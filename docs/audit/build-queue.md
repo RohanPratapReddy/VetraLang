@@ -141,6 +141,8 @@ Narrow pass (74d42aaaa): B8 built (initial files are a cpio "newc" archive under
 
 Added by the owner the same day: "also build OS APIs, interrupts, I/O, syscalls and sigterms": operating system API layer, interrupt handling, input and output, system calls, signals (SIGTERM and the standard set, with termination and shutdown).
 
+Owner checklist for the toolkit (tracked in its plan, one row each): bootloader, processes, threads, system calls, virtual memory, interrupts, privilege rings, I/O, index nodes, comms, IPC (sockets, message queues, ...), file system, daemons, kernels, drivers, translation lookaside buffer, PIDs (parent and child processes), scheduler, SIGTERM and SIGKILL.
+
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
 - Scale on 2026-12-03: engines 342 files, 43,987 lines; lookups 531 files, 560,596 lines. In engines 175 files use lists, 230 strings, 98 `Result` or `Option`, 161 `$impl`: none of these exist in `mvc`, so they are rewritten with its types, structures, arrays and library.
