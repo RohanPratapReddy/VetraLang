@@ -1,0 +1,64 @@
+$lang: 6;
+# status: 0
+# user library: clocks and sleeping, and reading a directory this test makes in the place it runs in, with renaming and removing.
+$import: user;
+
+$var: int32 wrong;
+$fn: expect(bool holds, int32 number) -> void { $if (!holds && wrong == 0) { wrong <- number; } }
+
+$fn: clocks() -> void {
+    $var: uint64 first <- clock_monotonic();
+    expect(first != 0 && clock_sleep(20000000) == 0, 1);
+    $var: uint64 second <- clock_monotonic();
+    expect(second >= first + 20000000, 2);
+    expect(clock_sleep_until(first) == 0 && clock_sleep(0) == 0 && clock_sleep(0xFFFFFFFFFFFFFFFF) == -ERROR_INVALID, 3);
+    # after the start of 2025, and a clock that does not exist
+    expect(clock_wall_seconds() > 1735689600, 4);
+    $var: uint64 t <- 7;
+    expect(clock_read(1000, &mut t) == -ERROR_INVALID && t == 0, 5);
+}
+$fn: make(ptr path, ptr text) -> void {
+    $var: int64 h <- handle_open(path, OPEN_WRITE);
+    expect(h >= 0 && handle_write(h, text, text_length(text)) == text_length(text) && handle_save(h) == 0 && handle_close(h) == 0, 10);
+}
+$var: FolderReader reader;
+$var: Arr[uint8:64] name;
+$fn: directories() -> void { $unsafe {
+    # left over from a run that was broken off
+    file_remove("folder_under_test/one");
+    file_remove("folder_under_test/two");
+    file_remove("folder_under_test/longer_name_than_the_room_given");
+    folder_remove("folder_under_test/inner");
+    folder_remove("folder_under_test");
+    expect(folder_open(&mut reader, "folder_under_test") == -ERROR_NOT_FOUND, 11);
+    expect(folder_create("folder_under_test") == 0 && folder_create("folder_under_test/inner") == 0, 12);
+    make("folder_under_test/one", "1");
+    make("folder_under_test/longer_name_than_the_room_given", "2");
+    expect(folder_open(&mut reader, "folder_under_test/one") == -ERROR_NOT_DIRECTORY, 13);
+    expect(folder_rename("folder_under_test/one", "folder_under_test/two") == 0 && folder_rename("folder_under_test/one", "folder_under_test/two") == -ERROR_NOT_FOUND, 14);
+    expect(folder_open(&mut reader, "folder_under_test") == 0, 15);
+    $var: int64 files <- 0;
+    $var: int64 folders <- 0;
+    $var: int64 too_long <- 0;
+    $var: int64 rounds <- 0;
+    $loop {
+        $var: uint8 kind <- 0;
+        $var: int64 r <- folder_next(&mut reader, &name[0] as ptr, 16, &mut kind);
+        $if (r == -ERROR_RANGE) { too_long += 1; $continue; }
+        $if (r != 1) { expect(r == 0, 16); $break; }
+        $if (kind == FOLDER_ENTRY_FILE) { files += 1; expect(text_equal(&name[0] as ptr, "two"), 17); }
+        $if (kind == FOLDER_ENTRY_FOLDER) { folders += 1; expect(text_equal(&name[0] as ptr, "inner"), 18); }
+        rounds += 1;
+        $if (rounds > 10) { $break; }
+    }
+    expect(files == 1 && folders == 1 && too_long == 1, 19);
+    $var: uint8 kind <- 0;
+    expect(folder_next(&mut reader, &name[0] as ptr, 0, &mut kind) == -ERROR_INVALID, 20);
+    expect(folder_close(&mut reader) == 0 && folder_close(&mut reader) == -ERROR_BAD_HANDLE && folder_next(&mut reader, &name[0] as ptr, 16, &mut kind) == -ERROR_BAD_HANDLE, 21);
+    expect(file_remove("folder_under_test/two") == 0 && file_remove("folder_under_test/longer_name_than_the_room_given") == 0 && folder_remove("folder_under_test/inner") == 0 && folder_remove("folder_under_test") == 0, 22);
+} }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    clocks();
+    directories();
+    $ret wrong as int64;
+}

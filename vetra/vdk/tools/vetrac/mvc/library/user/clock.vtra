@@ -1,0 +1,47 @@
+$lang: 6;
+# mvc user library: clocks and sleeping, on Linux x86_64. Times are nanoseconds in a uint64 (584 years); the monotonic clock never goes
+# back and is the one to measure with, the wall clock says the date and may be set. Call numbers compared with asm/unistd_64.h, clock
+# numbers with linux/time.h.
+$import: system;
+
+$const: int64 CLOCK_OF_THE_WALL <- 0;
+$const: int64 CLOCK_THAT_ONLY_RISES <- 1;
+$const: uint64 NANOSECONDS_PER_SECOND <- 1000000000;
+$struct: ClockPair { int64 seconds; int64 nanoseconds; }
+
+# the time of the clock into out; 0 or the negated error code, with out 0 then
+$fn: clock_read(int64 which, &mut uint64 out) -> int64 {
+    *out <- 0;
+    $var: ClockPair pair;
+    $var: int64 r <- $sys_call(228, which, &pair);
+    $if (r < 0) { $ret r; }
+    $if (pair.seconds < 0 || pair.nanoseconds < 0) { $ret -ERROR_RANGE; }
+    *out <- (pair.seconds as uint64) *% NANOSECONDS_PER_SECOND +% (pair.nanoseconds as uint64);
+    $ret 0;
+}
+# nanoseconds on the clock that only rises; 0 only if the system refused to say
+$fn: clock_monotonic() -> uint64 {
+    $var: uint64 now <- 0;
+    clock_read(CLOCK_THAT_ONLY_RISES, &mut now);
+    $ret now;
+}
+$fn: clock_wall_seconds() -> uint64 {
+    $var: uint64 now <- 0;
+    clock_read(CLOCK_OF_THE_WALL, &mut now);
+    $ret now // NANOSECONDS_PER_SECOND;
+}
+# until the clock that only rises shows the deadline: a signal that interrupts the sleep does not shorten it. 0, or the negated error code
+$fn: clock_sleep_until(uint64 deadline) -> int64 {
+    $var: ClockPair pair;
+    pair.seconds <- (deadline // NANOSECONDS_PER_SECOND) as int64;
+    pair.nanoseconds <- (deadline % NANOSECONDS_PER_SECOND) as int64;
+    $loop {
+        $var: int64 r <- $sys_call(230, CLOCK_THAT_ONLY_RISES, 1, &pair, 0);
+        $if (r != -ERROR_INTERRUPTED) { $ret r; }
+    }
+}
+$fn: clock_sleep(uint64 nanoseconds) -> int64 {
+    $var: uint64 now <- clock_monotonic();
+    $if (nanoseconds > 0x7FFFFFFFFFFFFFFF - now) { $ret -ERROR_INVALID; }
+    $ret clock_sleep_until(now + nanoseconds);
+}

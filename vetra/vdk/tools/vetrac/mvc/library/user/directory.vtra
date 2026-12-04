@@ -1,0 +1,68 @@
+$lang: 6;
+# mvc user library: reading directories, renaming and making data last, on Linux x86_64. The records the system returns are checked before
+# a byte of them is used. Call numbers compared with asm/unistd_64.h, the record with linux/dirent.h.
+$import: bytes;
+$import: handle;
+$import: system;
+
+$const: uint8 FOLDER_ENTRY_FOLDER <- 4;
+$const: uint8 FOLDER_ENTRY_FILE <- 8;
+$const: int64 FOLDER_ROOM <- 4096;
+$struct: FolderReader {
+    int64 handle;
+    int64 filled;
+    int64 at;
+    Arr[uint8:4096] room;
+}
+
+# starts reading the directory at path: 0, or the negated error code with nothing open
+$fn: folder_open(&mut FolderReader r, ptr path) -> int64 {
+    r.filled <- 0;
+    r.at <- 0;
+    # read only, a directory, closed when another program is started
+    r.handle <- $sys_open(path, 0x90000, 0);
+    $if (r.handle < 0) { $ret r.handle; }
+    $ret 0;
+}
+$fn: folder_close(&mut FolderReader r) -> int64 {
+    $if (r.handle < 0) { $ret -ERROR_BAD_HANDLE; }
+    $var: int64 status <- handle_close(r.handle);
+    r.handle <- -1;
+    $ret status;
+}
+# the next entry, with "." and ".." left out: its name, zero terminated, into name and its kind into kind. 1 for an entry, 0 at the end,
+# the negated error code otherwise; -ERROR_RANGE for a name that does not fit, which is skipped
+$fn: folder_next(&mut FolderReader r, ptr name, int64 capacity, &mut uint8 kind) -> int64 {
+    $if (r.handle < 0) { $ret -ERROR_BAD_HANDLE; }
+    $if (capacity <= 0) { $ret -ERROR_INVALID; }
+    store_u8(name, 0);
+    $loop {
+        $if (r.at >= r.filled) {
+            $var: int64 got <- $sys_call(217, r.handle, &r.room[0], FOLDER_ROOM);
+            $if (got <= 0) { $ret got; }
+            $if (got > FOLDER_ROOM) { $ret -ERROR_INPUT_OUTPUT; }
+            r.filled <- got;
+            r.at <- 0;
+        }
+        # eight bytes of number, eight of position, two of length, one of kind, then the name
+        $var: int64 at <- r.at;
+        $if (r.filled - at < 20) { $ret -ERROR_INPUT_OUTPUT; }
+        $var: int64 length <- (r.room[at + 16] as int64) | ((r.room[at + 17] as int64) <&s 8);
+        $if (length < 20 || length > r.filled - at) { $ret -ERROR_INPUT_OUTPUT; }
+        r.at <- at + length;
+        $var: int64 n <- 0;
+        $while (19 + n < length && r.room[at + 19 + n] != 0) { n += 1; }
+        $if (19 + n >= length) { $ret -ERROR_INPUT_OUTPUT; }
+        $if (r.room[at + 19] == 46 && (n == 1 || (n == 2 && r.room[at + 20] == 46))) { $continue; }
+        $if (n >= capacity) { $ret -ERROR_RANGE; }
+        $var: int64 i <- 0;
+        $while (i < n) { store_u8(name + i, r.room[at + 19 + i]); i += 1; }
+        store_u8(name + n, 0);
+        *kind <- r.room[at + 18];
+        $ret 1;
+    }
+}
+# gives a file or directory another name on the same file system, replacing what had it, in one step
+$fn: folder_rename(ptr from, ptr to) -> int64 { $ret $sys_call(82, from, to); }
+# returns when what was written to the handle has reached the device
+$fn: handle_save(int64 handle) -> int64 { $ret $sys_call(74, handle); }
