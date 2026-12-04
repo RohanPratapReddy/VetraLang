@@ -8,26 +8,26 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| mvc | `mvc`: no AVX/SIMD, systems feature checklist (owner, 2026-12-04), commit tests, run the `cross` job, fix findings | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` |
 | virtualization | virtualization | `docs/non-std/virt` | `vetra/others/virt` |
 | tools | development tools | `docs/platform/vdk` tool pages | `vdk/tools` |
+| structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
 
 ## Queued, in order
 Items with new owner decisions come first. Installation key limits is passed over while its open points wait on the owner and GitHub.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | VF-38 seeded hashing first (owner), then M list |
-| 2 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 3 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 4 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
-| 5 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 6 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 7 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 8 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 9 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 10 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-36, VF-38, VF-29 residual open) |
-| 11 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 1 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list; `plain_kernels.vtra` needs `# flags: --float=scalar` |
+| 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 3 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
+| 4 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 5 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 6 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 7 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 8 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 9 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-36, VF-38, VF-29 residual open) |
+| 10 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 11 | `mvc`: run the `cross` job, open items | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` | `minimal-systems-compiler.md` |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -53,7 +53,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - One system call number with two argument lists (`E1-1302 $throw`); derived `==` error location; `fabric.vtra` `PipelineKernel`.
 - Needed by lowering: importable VBF writer, foreign records, `META` language byte, external imports, saturating float to int and truncating signed remainder, data relocations, compare and branch fusion fault, word form writer; registry rows listed in `translational-lowering.md`.
 
-### M: structures and mathematics (pass ended 2026-12-04, partly open; `structures.vcf`, `.dmp/.audit/build-base-algorithms-progress.md`)
+### M: structures and mathematics (running; pass ended 2026-12-04, partly open; `structures.vcf`, `.dmp/.audit/build-base-algorithms-progress.md`)
 - Second pass of 2026-12-04 (38fd27dad): of the 200 files under `_base/{algorithm,container}` and the `_base/math` facade, 197 pass `--lib --check` (full run, then the fixed units re-checked). The 3 failures are `container/byte` and the 2 facades above it. `byte.vtra` is written in a dialect the compiler does not accept: besides 120 `$let` lines, a scratch copy with those rewritten still shows unknown `&$cslf` return types and faults in its impl blocks, so the unit needs a rewrite.
 - `adaptor/stack_queue`: the stack mode is now chosen at construction (`Stack[T]::new_mode`, `with_capacity_mode`, `with_tier_mode`), because the language takes no enum value as a generic argument.
 - Unit self checks: each of the 108 `*smoke_test` functions was built and run alone in the development profile. After the fixes 85 pass, `byte` does not build and 22 fail. Assertion false: `algorithm/ecosystem/{cpp_systems_algo,java_algo_ecosystem,rust_algo_ecosystem}`, `graph/traversal_scc`, `paradigm/greedy_backtrack`, `polyglot/c_cpp_algo`, `search/selection`, `stl_algo/modifying`, `container/ds/ecosystem/python_ecosystem`, `ds/tree/succinct_auth`, `container/stmac`. Trap: `algorithm/ecosystem/{go_systems_algo,java_systems_algo}`, `math_nt/{number_theory,randomized_offline}`, `paradigm/dp_optimizations`, `stl_algo/numeric_exec`, `string_algo/alignment_compress`, `container/ds/ecosystem/{go_ecosystem,java_ecosystem_ext,rust_systems_containers}`, `ds/hash/hash_tables`. None of the 22 is diagnosed.
@@ -71,7 +71,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 ### `mvc`
 - VF-27 (medium): function prologues do not probe large frames while thread stacks have one guard page.
 
-### `mvc`: owner requirements of 2026-12-04 (running)
+### `mvc`: owner requirements of 2026-12-04 (done, 33d23c827, 011988bed)
 
 Check every line against `mvc` as built, add what is missing, remove or keep disabled what must be absent, and cover each with a Vetra test. Add the requirements to `minimal-systems-compiler.md`.
 
@@ -232,9 +232,10 @@ Must be absent:
 - VF-31: WASI random is not predictable by default; the deterministic mode is switched on explicitly (virtualization).
 - VF-13: a missing or replayed package index is refused by default, with an explicit opt out line in the trust file (development tools).
 - Engines: `gen_adv_math.py` may emit the row kernels in `vlib/_base/math` in the list free form beside the old form; the fixed capacities are accepted (engines and lookups, after structures and mathematics).
-- VF-38 (library part): `_base/container` hash tables take a per process seed from the operating system random source; order and timing may differ between runs (structures and mathematics).
 
 ## For the owner
+- `mvc`: restrict `--float=scalar` to the user profile? (recommended: yes)
+- VF-38: may `_base/container` hash tables take a per process seed from the operating system random source? (recommended: yes)
 - `__boot__` priority kernel (15447d962) was added to the closed dunder set (add only paragraph in the dunder conventions). No design exists: it only boots `__pipeline__` then `__vctrl__` and answers status; firmware, image verification, memory maps, interrupts and devices are neither specified nor built. Say what it should do.
 - Installation key (owner choice 2026-12-03: made at install time): built (`vetra_key`, `release-key.yml`, wired into `release.yml` and `bootstrap.yml`). Open, see `installation-key.md` section 7; an exact clone with identical marks cannot be detected (`strip` or `renew`); the workflows have not run on GitHub.
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).
