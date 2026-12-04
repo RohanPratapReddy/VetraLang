@@ -10,24 +10,24 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | sealing | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` |
 | naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
-| engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
+| mvc | `mvc`: run the ARM64 and RISC-V output, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` job |
 
 ## Queued, in order
 Items with new owner decisions come first.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | `mvc`: run the ARM64 and RISC-V output, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
-| 2 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 3 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 4 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 5 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 6 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 7 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 8 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 9 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 10 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 11 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 1 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 2 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 3 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 4 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 5 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 6 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 7 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 8 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 9 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 10 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 11 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -69,6 +69,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - VF-27 (medium): function prologues do not probe large frames while thread stacks have one guard page.
 
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
+- Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
 - Scale on 2026-12-03: engines 342 files, 43,987 lines; lookups 531 files, 560,596 lines. In engines 175 files use lists, 230 strings, 98 `Result` or `Option`, 161 `$impl`: none of these exist in `mvc`, so they are rewritten with its types, structures, arrays and library.
 - Lookups: change the generators under `tools/` and regenerate where a file is generated; never modify `derivatives.xlsx`, add no workbooks or sheets.
 - Importers: only 5 tracked files outside these folders import them by path (`engines-importers.md`; an earlier count of 128 was wrong): `_base/pipe` (2), `_base/re` (2), the math self test. Keep each working under `compl`: write engine code in the part of Vetra both compilers accept, adapt these 5 where interfaces change, and say what breaks.
@@ -189,6 +190,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Tests: clean up `tests/` and commit the Vetra tests once the running passes stop writing there.
 
 ## For the owner
+- Engines: may the generator `gen_adv_math.py` emit the row kernels in `vlib/_base/math` in the new list free form (beside the old form until importers move)? Without it no engine can solve a request under `mvc`. Fixed capacities of the rewritten units (4096 elements) acceptable?
 - VF-31: may guest randomness in WASI be deterministic by default?
 - VF-35: where should the installation seal policy live?
 - `__boot__` priority kernel (15447d962) was added to the closed dunder set (add only paragraph in the dunder conventions). No design exists: it only boots `__pipeline__` then `__vctrl__` and answers status; firmware, image verification, memory maps, interrupts and devices are neither specified nor built. Say what it should do.
