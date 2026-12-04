@@ -138,6 +138,30 @@ $fn: ed_add(src: &$list[uint8], section: str, name: str, requirement: str) -> $l
     $ret out;
 }
 
+# the manifest text with the requirement of a dependency replaced; false when the section does not hold it as a plain text value
+$fn: ed_replace(src: &$list[uint8], section: str, name: str, requirement: str, out: &mut $list[uint8]) -> bool {
+    $var: int64 at <- ed_section(src, section);
+    $if (at < 0) {
+        $ret false;
+    }
+    $var: $list[Member] members <- ed_members(src, at as uint64);
+    $var: str wanted <- json_quoted(name);
+    $var: uint64 i <- 0;
+    $while (i < members.len()) {
+        $if (h_str_range(src, members[i].key_at, members[i].key_end) == wanted) {
+            $if (members[i].value_at >= src.len() || src[members[i].value_at] != 34) {
+                $ret false;
+            }
+            ed_copy(out, src, 0, members[i].value_at);
+            h_push_str(out, json_quoted(requirement));
+            ed_copy(out, src, members[i].value_end, src.len());
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
 # the manifest text without the dependency; false when the section does not hold it
 $fn: ed_remove(src: &$list[uint8], section: str, name: str, out: &mut $list[uint8]) -> bool {
     $var: int64 at <- ed_section(src, section);

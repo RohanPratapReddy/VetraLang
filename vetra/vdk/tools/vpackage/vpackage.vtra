@@ -14,6 +14,9 @@ $lang: 6;
 #   vpackage add <name>[@<requirement>] [--dev]    remove <name> [--dev]    edits one dependency and synchronises; undone when that fails
 #   vpackage update [<name> ...] [--dry-run]    raises the locked registry versions (all, or the named ones) to the greatest release of the
 #                                                      compatibility class that each requirement admits, and synchronises
+#   vpackage update [<name> ...] --aggressive    also raises what the raised packages require
+#   vpackage update [<name> ...] --breaking [--dry-run]    rewrites the requirements (all direct ones, or the named) that have a release in a
+#                                                      later compatibility class, and synchronises; the old manifest is put back when that fails
 #   vpackage update <name> --precise=<version>    pins the one name to that version, also below the locked one, when every requirement of its
 #                                                      compatibility class admits it and it is not withdrawn
 #   vpackage snapshot <name> [--until=<seconds>] [--key=<hex> --signature=<hex>]   signs the index of a package (printed first, written when
@@ -57,6 +60,8 @@ $struct: Options {
     $list[str] members;
     str precise;
     str edit;
+    uint64 aggressive;
+    uint64 breaking;
 }
 
 $fn: vp_fail(fault: str) -> int64 {
@@ -70,7 +75,7 @@ $fn: vp_usage(why: str) -> int64 {
     $if (why.length > 0) {
         h_err("vpackage: " + why + "\n");
     }
-    h_err("usage: vpackage new|init|check|add|remove|update|sync|tree|verify|publish|snapshot|yank|unyank|search|info [--project=F] [--registry=[N=]F] [--trust=F] [--cache=F] [--locked|--frozen] [--dev] [--name=N] [--lib] [--publish] [--until=SECONDS] [--key=HEX --signature=HEX] [--member=FOLDER ...] [--edit=FOLDER] [--precise=VERSION]\n");
+    h_err("usage: vpackage new|init|check|add|remove|update|sync|tree|verify|publish|snapshot|yank|unyank|search|info [--project=F] [--registry=[N=]F] [--trust=F] [--cache=F] [--locked|--frozen] [--dev] [--name=N] [--lib] [--publish] [--until=SECONDS] [--key=HEX --signature=HEX] [--member=FOLDER ...] [--edit=FOLDER] [--precise=VERSION] [--aggressive] [--breaking]\n");
     $ret 2;
 }
 
@@ -109,6 +114,10 @@ $fn: vp_options(args: &$list[str], o: &mut Options) -> str {
             o.development <- 1;
         } $elif (a == "--dry-run") {
             o.dry <- 1;
+        } $elif (a == "--aggressive") {
+            o.aggressive <- 1;
+        } $elif (a == "--breaking") {
+            o.breaking <- 1;
         } $elif (vp_value(a, "--precise=", &mut v)) {
             $if (v.length == 0 || o.precise.length > 0) {
                 $ret "--precise takes one version, once";
@@ -476,6 +485,114 @@ $fn: vp_change(o: &Options, command: str, spec: str) -> str {
 }
 
 # the manifests of the --member folders: each a folder below the project, each with its own package name
+$fn: vp_named(o: &Options, alias: str) -> bool {
+    $var: uint64 w <- 1;
+    $while (w < o.words.len()) {
+        $if (o.words[w] == alias) {
+            $ret true;
+        }
+        w <- w + 1;
+    }
+    $ret false;
+}
+
+# update --breaking: the requirements of the direct registry dependencies (all, or the named ones) whose newest release lies in a later
+# compatibility class are rewritten to that release, and the project is synchronised; the old manifest is put back when that fails
+$fn: vp_breaking(o: &Options) -> str {
+    $var: str path <- h_join(o.project, "registrar.pkg.yml");
+    $var: $list[uint8] old <- [];
+    $if (h_stat(path).kind != H_FILE || h_read_file(path, MF_MAX_BYTES, &mut old) != H_READ_OK) {
+        $ret "ERR_PKG_001: cannot read " + path;
+    }
+    $var: Manifest m <- mf_empty();
+    $var: str fault <- mf_parse(&old, &mut m);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: uint64 w <- 1;
+    $while (w < o.words.len()) {
+        $if (vp_declared(&m, o.words[w]) == 0) {
+            $ret "ERR_PKG_005: " + o.words[w] + " is no dependency of the manifest";
+        }
+        w <- w + 1;
+    }
+    $var: $list[uint8] text <- [];
+    ed_copy(&mut text, &old, 0, old.len());
+    $var: uint64 changed <- 0;
+    $var: uint64 i <- 0;
+    $while (i < m.dependencies.len()) {
+        $var: Dependency d <- m.dependencies[i];
+        i <- i + 1;
+        $var: bool named <- vp_named(o, d.alias);
+        $if (o.words.len() > 1 && !named) {
+            $continue;
+        }
+        $if (d.path.length > 0 || d.registry.length > 0 || !(d.name == d.alias)) {
+            $if (named) {
+                $ret "ERR_PKG_004: --breaking rewrites a requirement of the default registry written as one text; edit " + d.alias + " by hand";
+            }
+            $continue;
+        }
+        $var: str wanted <- "";
+        fault <- vp_newest(o, d.name, &mut wanted);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+        $var: $list[Clause] none <- [];
+        $var: Requirement before <- Requirement { clauses: none, text: "" };
+        $var: $list[Clause] empty <- [];
+        $var: Requirement after <- Requirement { clauses: empty, text: "" };
+        $var: Version low <- ver_zero();
+        $var: Version high <- ver_zero();
+        $if (!req_parse(d.requirement, &mut before) || !req_lower(&before, &mut low) || !req_parse(wanted, &mut after) || !req_lower(&after, &mut high)) {
+            $ret "ERR_PKG_004: the requirement of " + d.alias + " states no lower bound: " + d.requirement;
+        }
+        $if (ver_class(low) == ver_class(high) || ver_compare(high, low) < 0) {
+            $continue;
+        }
+        $var: str section <- "$dependencies";
+        $if (d.kind == "dev") {
+            section <- "$dev_dependencies";
+        } $elif (d.kind == "build") {
+            section <- "$build_dependencies";
+        }
+        $var: $list[uint8] next <- [];
+        $if (!ed_replace(&text, section, d.alias, wanted, &mut next)) {
+            $if (named) {
+                $ret "ERR_PKG_004: --breaking rewrites a requirement written as one text; edit " + d.alias + " by hand";
+            }
+            $continue;
+        }
+        text <- next;
+        h_out(d.alias + " " + d.requirement + " -> " + wanted + "\n");
+        changed <- changed + 1;
+    }
+    $if (changed == 0) {
+        h_out("no requirement has a release in a later compatibility class\n");
+        $ret "";
+    }
+    $var: Manifest checked <- mf_empty();
+    fault <- mf_parse(&text, &mut checked);
+    $if (fault.length > 0 || checked.dependencies.len() != m.dependencies.len()) {
+        $ret "ERR_PKG_001: the manifest could not be edited safely; nothing was changed";
+    }
+    $if (o.dry == 1) {
+        h_out("dry run: nothing is written, and the new requirements were not resolved or verified\n");
+        $ret "";
+    }
+    $if (!h_write_atomic(path, &text, 420)) {
+        $ret "cannot write " + path;
+    }
+    fault <- vp_sync(o);
+    $if (fault.length > 0) {
+        $if (!h_write_atomic(path, &old, 420)) {
+            $ret fault + "; and the old manifest could not be put back";
+        }
+        $ret fault + "; the manifest was not changed";
+    }
+    $ret "";
+}
+
 $fn: vp_members(o: &Options, out: &mut $list[Manifest]) -> str {
     $if (o.members.len() > 128) {
         $ret "ERR_PKG_014: more than 128 members";
@@ -555,6 +672,7 @@ $fn: vp_sync(o: &Options) -> str {
         res.precise_name <- o.words[1];
         res.precise_version <- o.precise;
     } $elif (o.updating == 1) {
+        res.aggressive <- o.aggressive;
         $var: uint64 w <- 1;
         $while (w < o.words.len()) {
             res.raise.push(o.words[w]);
@@ -797,7 +915,7 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] registries <- [];
     $var: $list[str] words <- [];
     $var: $list[str] members <- [];
-    $var: Options o <- Options { project: ".", cache: "", trust: "", name: "", key: "", signature: "", until: "", registries: registries, words: words, locked: 0, library: 0, publishing: 0, development: 0, updating: 0, dry: 0, members: members, precise: "", edit: "" };
+    $var: Options o <- Options { project: ".", cache: "", trust: "", name: "", key: "", signature: "", until: "", registries: registries, words: words, locked: 0, library: 0, publishing: 0, development: 0, updating: 0, dry: 0, members: members, precise: "", edit: "", aggressive: 0, breaking: 0 };
     $var: str fault <- vp_options(&args, &mut o);
     $if (fault.length > 0) {
         $ret vp_usage(fault);
@@ -831,12 +949,28 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
             $ret vp_usage("--precise needs an exact version");
         }
     }
+    $if ((o.aggressive == 1 || o.breaking == 1) && !(command == "update")) {
+        $ret vp_usage("--aggressive and --breaking belong to update");
+    }
+    $if ((o.aggressive == 1 || o.breaking == 1) && o.precise.length > 0) {
+        $ret vp_usage("--precise stands alone");
+    }
+    $if (o.breaking == 1 && (o.aggressive == 1 || o.members.len() > 0)) {
+        $ret vp_usage("--breaking is not built with --aggressive or --member");
+    }
     $if (command == "update") {
         $if (o.locked == 1 && o.dry == 0) {
             $ret vp_fail("ERR_PKG_007: update changes the lock and --locked forbids that");
         }
         # a dry run may compare under --locked: it writes no lock
         o.locked <- 0;
+        $if (o.breaking == 1) {
+            fault <- vp_breaking(&o);
+            $if (fault.length > 0) {
+                $ret vp_fail(fault);
+            }
+            $ret 0;
+        }
         o.updating <- 1;
         fault <- vp_sync(&o);
         $if (fault.length > 0) {

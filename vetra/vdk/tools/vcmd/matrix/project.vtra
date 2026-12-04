@@ -313,6 +313,8 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $var: bool development <- false;
     $var: str requirement <- "";
     $var: str precise <- "";
+    $var: bool aggressive <- false;
+    $var: bool breaking <- false;
     $var: $list[str] pass <- [];
     $var: $list[str] words <- [];
     $var: uint64 i <- 0;
@@ -357,6 +359,10 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         }
         $if (a == "--dry-run") {
             dry <- true;
+        } $elif (a == "--aggressive") {
+            aggressive <- true;
+        } $elif (a == "--breaking") {
+            breaking <- true;
         } $elif (a == "--dev") {
             development <- true;
         } $elif (a == "--undo") {
@@ -405,6 +411,9 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     }
     $if (precise.length > 0 && !(sub == "update" && words.len() == 1)) {
         $ret bad_flag(c, "--precise belongs to pkg update with one name");
+    }
+    $if ((aggressive || breaking) && sub != "update") {
+        $ret bad_flag(c, "--aggressive and --breaking belong to pkg update");
     }
     $if ((development || requirement.length > 0) && !(sub == "add" || (sub == "remove" && requirement.length == 0))) {
         $ret bad_flag(c, "--dev belongs to pkg add and pkg remove, --version to pkg add");
@@ -495,6 +504,12 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         }
         $if (precise.length > 0) {
             full.push("--precise=" + precise);
+        }
+        $if (aggressive) {
+            full.push("--aggressive");
+        }
+        $if (breaking) {
+            full.push("--breaking");
         }
     }
     # vpackage refuses add, remove and update under --locked, as the lock would change

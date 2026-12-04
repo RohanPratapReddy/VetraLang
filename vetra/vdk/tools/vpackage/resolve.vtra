@@ -56,6 +56,8 @@ $struct: Resolution {
     # pkg update --precise: the one name, and the version that the requirements of its compatibility class must take ("" none)
     str precise_name;
     str precise_version;
+    # 1 : pkg update --aggressive: what a raised package requires is raised too
+    uint64 aggressive;
 }
 
 $fn: rs_no_record() -> Record {
@@ -69,7 +71,7 @@ $fn: rs_new() -> Resolution {
     $var: $list[Locked] l <- [];
     $var: $list[str] s <- [];
     $var: $list[str] up <- [];
-    $ret Resolution { packages: p, visited: v, registries: r, locked: l, trust: rg_trust_new(), seen: s, raise: up, raise_all: 0, precise_name: "", precise_version: "" };
+    $ret Resolution { packages: p, visited: v, registries: r, locked: l, trust: rg_trust_new(), seen: s, raise: up, raise_all: 0, precise_name: "", precise_version: "", aggressive: 0 };
 }
 $fn: rs_raised(res: &Resolution, name: str) -> bool {
     $var: uint64 i <- 0;
@@ -80,6 +82,19 @@ $fn: rs_raised(res: &Resolution, name: str) -> bool {
         i <- i + 1;
     }
     $ret res.raise_all == 1;
+}
+# adds the names of the dependencies to the raised ones; whether any of them was new
+$fn: rs_spread(res: &mut Resolution, deps: &$list[Dependency]) -> bool {
+    $var: bool grown <- false;
+    $var: uint64 i <- 0;
+    $while (i < deps.len()) {
+        $if (deps[i].path.length == 0 && !rs_raised(res, deps[i].name)) {
+            res.raise.push(deps[i].name);
+            grown <- true;
+        }
+        i <- i + 1;
+    }
+    $ret grown;
 }
 $fn: rs_registry_folder(res: &Resolution, name: str) -> str {
     $var: uint64 i <- 0;
@@ -348,8 +363,15 @@ $fn: rs_select(res: &mut Resolution, queue: &mut $list[Pending], root: str) -> s
                     res.packages[h].record <- r;
                 }
             }
+            # names that join the raised ones are asked for again, also when this record was read before
+            $var: bool grown <- false;
+            $if (res.aggressive == 1 && rs_raised(res, r.name)) {
+                grown <- rs_spread(res, &r.dependencies);
+            }
             $if (!rs_visited(res, r.name, r.version.text)) {
                 res.visited.push(r);
+                rs_queue(queue, &r.dependencies, "", r.name, 0, false);
+            } $elif (grown) {
                 rs_queue(queue, &r.dependencies, "", r.name, 0, false);
             }
         }
