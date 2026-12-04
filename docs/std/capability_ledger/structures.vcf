@@ -2,13 +2,14 @@
 # One row per function. The list is not exhaustive: rows were curated by function and matched against docs/std/ledger by name pattern.
 # Present rows: the start of the named body, or for a type a sample method, was read and found real; whole units were not audited
 # line by line. Written rows are new; their dispositions were not revised after compiling.
-# Compile state 2026-12-04, `compl --lib --check` one file at a time: of the 200 files under _base/{algorithm,container} and the
-# _base/math facade, 197 pass and 3 fail (container/byte and the 2 facades above it). A pass does not cover a generic body that
-# the file never instantiates. Of the 108 unit self checks (development profile, each alone) 107 pass and byte does not build.
-# A self check exercises a sample of its unit, so a pass does not show that every row marked present is right.
+# Compile state 2026-12-04, `compl --lib --check --integer-slash --library-copies` one file at a time: the 200 files under
+# _base/{algorithm,container} and the _base/math facade pass (full run). A pass does not cover a generic body that the file
+# never instantiates. The 107 `$fn: *smoke_test` unit self checks pass (development profile, each alone); the byte self check
+# passes inside structures_bytes. A self check exercises a sample of its unit, so a pass does not show that every row marked
+# present is right.
 # Generic keys hash through the KeyHash trait in container/ds/core; the hash tables take a per process seed from the operating
 # system random source.
-# Tests, uncommitted: tests/vdk/vre/structures_{arithmetic,containers,catalogs,collections,copies,hash_seed,text_keys}.vtra
+# Tests, uncommitted: tests/vdk/vre/structures_{arithmetic,containers,catalogs,collections,copies,hash_seed,text_keys,bytes}.vtra
 # pass in the development profile; structures_arithmetic also passed in release on 2026-12-03.
 # [classification] sorts every ledger row of these areas by script, on names and units only. name_candidate and type_name_found say
 # that something of the same name exists, not that the function is covered; unreviewed and type_unreviewed are still open.
@@ -165,12 +166,12 @@ ledger_rows_not_matched = 76381
 @row: bounded_c_strings | _base/encoding/string/methods | sm_strlcpy | $fn:"sm_strlcpy"(&[uint8] dst, str src) -> uint64 | c:string.h.strlcpy, cpp:cstring.std::strncpy, rust:libc::fuchsia.strncpy | present | vetra/vdk/vre/vlib/_base/encoding/string/methods/cstring.vtra | 
 @row: matching_blocks | _base/encoding/string/methods | sm_diff_blocks | $fn:"sm_diff_blocks"(str a, str b, &[uint64] work, &[uint64] out, &uint64 n) -> int64 | python:difflib.SequenceMatcher | present | vetra/vdk/vre/vlib/_base/encoding/string/methods/difflib.vtra | 
 @row: template_expansion_regex | _base/re | re_expand_template | $fn: re_expand_template(m: &Match, template: str) -> Result[str, RegexError] | go:regexp.Regexp.ExpandString, python:re.Match.expand | present | vetra/vdk/vre/vlib/_base/re/re.vtra | 
-@row: base_sixty_four | _base/container/byte | bytes_to_base64 | $pub $fn: bytes_to_base64(data: $list[uint8]) -> $list[uint8] | go:encoding/base64.CorruptInputError, java:java.util.Base64, javascript:Buffer.prototype.base64Slice, python:base64.MAXBINSIZE, rust:ron::parse::ParsedByteStr.try_from_base64 | present | vetra/vdk/vre/vlib/_base/container/byte/byte.vtra | 
+@row: base_sixty_four | _base/container/byte | bytes_to_base64 | $pub $fn: bytes_to_base64(data: &$list[uint8]) -> $list[uint8] | go:encoding/base64.CorruptInputError, java:java.util.Base64, javascript:Buffer.prototype.base64Slice, python:base64.MAXBINSIZE, rust:ron::parse::ParsedByteStr.try_from_base64 | present | vetra/vdk/vre/vlib/_base/container/byte/byte.vtra | 
 @row: hex_text | _base/encoding/string/methods | sm_bytes_hex | $fn:"sm_bytes_hex"(str data, str sep, int64 bytes_per_sep, &[uint8] out) -> int64 | go:encoding/base32.Encoding.EncodeToString, java:java.security.PEMEncoder.encodeToString, python:binascii.hexlify | present | vetra/vdk/vre/vlib/_base/encoding/string/methods/byte_methods.vtra | 
 @row: hash_siphash | _base/crypto | SipHash13 | $struct: SipHash13 | go:hash/maphash.Bytes, javascript:process.config.variables.v8_use_siphash, rust:core::hash.SipHasher | present | vetra/vdk/vre/vlib/_base/crypto/non_crypto_hash.vtra | 
 @row: hash_murmur | _base/crypto/hash/checksum | hash_murmur_hash32 | $fn:"hash_murmur_hash32"(&[uint8] data, uint64 seed) -> uint64 | go:github.com/segmentio/kafka-go.Murmur2Balancer | present | vetra/vdk/vre/vlib/_base/crypto/hash/checksum/murmur.vtra | 
 @row: hash_adler | _base/crypto/hash/checksum | hash_adler32 | $fn:"hash_adler32"(&[uint8] d) -> uint64 | go:hash/adler32.Checksum, java:java.util.zip.Adler32, python:zlib.adler32 | present | vetra/vdk/vre/vlib/_base/crypto/hash/checksum/crc.vtra | 
-@row: hash_xx | _base/container/byte | xxhash64 | $mtd: xxhash64(seed: uint64) -> uint64 { $ret byte_xxhash64($cslf.data, seed); } |  | present | vetra/vdk/vre/vlib/_base/container/byte/byte.vtra | 
+@row: hash_xx | _base/container/byte | xxhash64 | $mtd: xxhash64(seed: uint64) -> uint64 { $ret byte_xxhash64(&$cslf.data, seed); } |  | present | vetra/vdk/vre/vlib/_base/container/byte/byte.vtra | 
 @row: casing_and_justification | _base/container/string | text_equal_fold | $fn: text_equal_fold(a: &VetraStr, b: &VetraStr) -> bool | r:base.casefold, c:fnmatch.h.FNM_CASEFOLD, go:bytes.EqualFold, java:java.util.Locale.caseFoldLanguageTag, python:builtins.bytearray.swapcase, rust:alloc::string::String.to_casefold_unnormalized | present | vetra/vdk/vre/vlib/_base/container/string/text_methods.vtra | 
 @row: string_fields_and_cuts | _base/container/string | text_cut | $fn: text_cut(s: &VetraStr, separator: &VetraStr) -> TextCut | r:base.strsplit, go:strings.Cut, python:builtins.bytearray.partition, rust:core::iter::Iterator.partition | present | vetra/vdk/vre/vlib/_base/container/string/text_methods.vtra | 
 @row: lazy_iterator_adapters | _base/algorithm/iterator | iter_map_ok | $fn: iter_map_ok[T, U, E](src: $iter[Result[T, E]], f: Fn(T) -> U) -> $iter[Result[U, E]] | cpp:bits/stl_iterator.h.std::back_insert_iterator, go:github.com/redis/go-redis/v9.ScanIterator.Err, java:java.awt.geom.FlatteningPathIterator.<init>, javascript:Iterator.from, python:itertools.accumulate | present | vetra/vdk/vre/vlib/_base/algorithm/iterator/extras.vtra | 
