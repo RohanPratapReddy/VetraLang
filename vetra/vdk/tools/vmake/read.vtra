@@ -43,6 +43,10 @@ $struct: Rule {
     str pool;
     # $mk_depfile: the dependency file the commands write ("" none)
     str depfile;
+    # $mk_dyndeps: the output that names further dependencies of the rules that depend on this one ("" none)
+    str dyndeps;
+    # $mk_timeout: the seconds the steps of the rule may take (0 no limit)
+    uint64 timeout;
 }
 
 $const: uint64 MK_FORMAT <- 1;
@@ -440,6 +444,17 @@ $fn: mk_rule_body(c: &mut Cursor, f: &mut VfFmt, r: &mut Rule) -> str {
             fault <- mk_plain_text(c, f, &mut r.pool);
         } $elif (key == "$mk_depfile") {
             fault <- mk_name_text(c, f, &mut r.depfile);
+        } $elif (key == "$mk_dyndeps") {
+            fault <- mk_name_text(c, f, &mut r.dyndeps);
+        } $elif (key == "$mk_timeout") {
+            $var: Value v <- mk_text_value("", "");
+            fault <- mk_value(c, f, &mut v);
+            $if (fault.length == 0 && !(v.kind == "number" && h_parse_count(v.text) > 0 && h_parse_count(v.text) <= 31536000)) {
+                fault <- "ERR_MK_004: " + mk_where(c, f) + ": $mk_timeout is a positive count of seconds, at most a year";
+            }
+            $if (fault.length == 0) {
+                r.timeout <- h_parse_count(v.text) as uint64;
+            }
         } $elif (key == "$mk_inputs_sha256" || key == "$mk_parallel_safe" || key == "$mk_restat") {
             # inputs are always compared by content, so either value of $mk_inputs_sha256 is accepted; for the same reason a rule that
             # writes the outputs it wrote before never rebuilds what depends on them, which is all that $mk_restat asks
@@ -483,7 +498,7 @@ $fn: mk_empty_rule(name: str, pattern: uint64, source: str) -> Rule {
     $var: $list[uint64] before_forms <- [];
     $var: $list[str] after <- [];
     $var: $list[uint64] after_forms <- [];
-    $ret Rule { name: name, pattern: pattern, source: source, depends: depends, order_only: order_only, outputs: outputs, commands: commands, formatted: formatted, before: before, before_forms: before_forms, after: after, after_forms: after_forms, together: 0, pool: "", depfile: "" };
+    $ret Rule { name: name, pattern: pattern, source: source, depends: depends, order_only: order_only, outputs: outputs, commands: commands, formatted: formatted, before: before, before_forms: before_forms, after: after, after_forms: after_forms, together: 0, pool: "", depfile: "", dyndeps: "", timeout: 0 };
 }
 
 # the pools that every build has: console (one rule), link (a quarter of the jobs) and cpu (the jobs)

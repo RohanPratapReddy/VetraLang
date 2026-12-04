@@ -1,0 +1,110 @@
+$lang: 6;
+# ============================================================================
+# bounded: a command of a rule with $mk_timeout. It runs as the leader of a process group of its own; when the time of the rule is over the
+# group gets SIGTERM and, five seconds later, SIGKILL. The leader is also ended when the process that waits for it dies. A group of its own
+# receives no interrupt from the terminal and cannot read from it, and a process that leaves the group is out of reach.
+# ============================================================================
+
+$import: ../tool_support/host_io::*;
+$import: ./sandbox::*;
+
+# the status of a command that ran out of time
+$const: int64 BD_LATE <- 0 - 2;
+$const: uint64 BD_GRACE <- 5000;
+
+# milliseconds of a clock that only runs forward
+$fn: bd_now() -> uint64 {
+    $var: int64 buf <- $sys_mmap(4096);
+    $sys_call(228, 1, buf as ptr);
+    $var: uint64 now <- load_i64(buf as ptr) as uint64 * 1000 + load_i64((buf as ptr) + 8) as uint64 // 1000000;
+    $sys_munmap(buf as ptr, 4096);
+    $ret now;
+}
+$fn: bd_pause() -> void {
+    $var: int64 buf <- $sys_mmap(4096);
+    store_i64(buf as ptr, 0);
+    store_i64((buf as ptr) + 8, 5000000);
+    $sys_call(35, buf as ptr, 0);
+    $sys_munmap(buf as ptr, 4096);
+}
+# whether the child has ended; its exit status, or 128 + the signal, in code
+$fn: bd_ended(child: int64, code: &mut int64) -> bool {
+    $var: int64 word <- $sys_mmap(4096);
+    # WNOHANG
+    $var: int64 got <- $sys_call(61, child, word as ptr, 1, 0);
+    $var: int64 status <- load_u32(word as ptr) as int64;
+    $sys_munmap(word as ptr, 4096);
+    $if (got == 0) {
+        $ret false;
+    }
+    $if (got != child) {
+        *code <- 0 - 1;
+    } $elif ((status & 127) != 0) {
+        *code <- 128 + (status & 127);
+    } $else {
+        *code <- (status >&s 8) & 255;
+    }
+    $ret true;
+}
+
+# as h_run_env, or sb_run with confine, until the deadline of bd_now: the status, or BD_LATE after the group was ended
+$fn: bd_run(args: &$list[str], env: &$list[str], confine: bool, deadline: uint64) -> int64 {
+    $if (bd_now() >= deadline) {
+        $ret BD_LATE;
+    }
+    $var: int64 block <- $sys_mmap(((args.len() + env.len() + 2) * 8) as int64);
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        store_i64((block as ptr) + i * 8, h_cstr(args[i]) as int64);
+        i <- i + 1;
+    }
+    store_i64((block as ptr) + args.len() * 8, 0);
+    $var: ptr environment <- (block as ptr) + (args.len() + 1) * 8;
+    i <- 0;
+    $while (i < env.len()) {
+        store_i64(environment + i * 8, h_cstr(env[i]) as int64);
+        i <- i + 1;
+    }
+    store_i64(environment + env.len() * 8, 0);
+    $var: ptr program <- h_cstr(args[0]);
+    $var: int64 child <- h_fork();
+    $if (child == 0) {
+        # its own group, and SIGKILL when the waiting process dies
+        $sys_call(109, 0, 0);
+        $sys_call(157, 1, 9, 0, 0, 0);
+        $if (confine && !sb_enter()) {
+            $sys_exit(126);
+        }
+        $sys_call(59, program, block as ptr, environment);
+        $sys_exit(127);
+    }
+    $if (child < 0) {
+        $ret 0 - 1;
+    }
+    # set here too, so that the group exists whichever of the two runs first
+    $sys_call(109, child, child);
+    $var: int64 code <- 0;
+    $while (bd_now() < deadline) {
+        $if (bd_ended(child, &mut code)) {
+            $ret code;
+        }
+        bd_pause();
+    }
+    $sys_call(62, 0 - child, 15);
+    $var: uint64 last <- bd_now() + BD_GRACE;
+    $var: bool reaped <- false;
+    $while (bd_now() < last) {
+        reaped <- reaped || bd_ended(child, &mut code);
+        $if (reaped && $sys_call(62, 0 - child, 0) != 0) {
+            $break;
+        }
+        bd_pause();
+    }
+    $sys_call(62, 0 - child, 9);
+    $if (!reaped) {
+        h_wait(child);
+    }
+    $ret BD_LATE;
+}
+
+$export: $all;

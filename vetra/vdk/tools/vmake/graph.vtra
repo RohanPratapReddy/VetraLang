@@ -11,6 +11,7 @@ $import: ../tool_support/host_io::*;
 $import: ../tool_support/digest::*;
 $import: ./read::*;
 $import: ./sandbox::*;
+$import: ./bounded::*;
 
 $const: uint64 MK_MAX_NODES <- 20000;
 $const: uint64 MK_MAX_INPUT <- 67108864;
@@ -31,6 +32,13 @@ $struct: Node {
     uint64 state;
     uint64 changed;
     uint64 failed;
+    # when a rule with a dependency file started, by the clock of the file system
+    uint64 began;
+}
+
+$struct: Limit {
+    uint64 deadline;
+    uint64 seconds;
 }
 
 $struct: Graph {
@@ -472,7 +480,7 @@ $fn: gr_add(g: &mut Graph, name: str, kind: uint64) -> uint64 {
     $var: $list[uint64] first <- [];
     $var: $list[str] globbed <- [];
     $var: $list[str] outputs <- [];
-    g.nodes.push(Node { name: name, kind: kind, phony: 0, rule: 0 - 1, stem: "", needs: needs, first: first, globbed: globbed, outputs: outputs, state: 1, changed: 0, failed: 0 });
+    g.nodes.push(Node { name: name, kind: kind, phony: 0, rule: 0 - 1, stem: "", needs: needs, first: first, globbed: globbed, outputs: outputs, state: 1, changed: 0, failed: 0, began: 0 });
     $ret g.nodes.len() - 1;
 }
 
@@ -541,6 +549,9 @@ $fn: gr_need(b: &Build, g: &mut Graph, name: str, out: &mut uint64) -> str {
     }
     $if (!phony && outputs.len() == 0) {
         outputs.push(name);
+    }
+    $if (rule >= 0 && b.rules[rule as uint64].dyndeps.length > 0 && (phony || !mk_has(&outputs, mk_substitute(b.rules[rule as uint64].dyndeps, stem)))) {
+        $ret "ERR_MK_025: " + name + ": $mk_dyndeps names none of the outputs of the rule";
     }
     $var: Node n <- g.nodes[at];
     n.rule <- rule;
@@ -646,8 +657,10 @@ $fn: gr_file_digest(path: str, out: &mut str) -> bool {
 # ---- discovered dependencies -------------------------------------------------------------------------------
 # A dependency file is read in the form compilers write: "target ...: dependency ...", a backslash at the end of a line joins the next one,
 # "\ " and "\#" stand for the character and "$$" for "$". Anything else is ERR_MK_025. What it lists is recorded in the journal after the
-# rule ran, with the contents it then had; a later change or loss of one of them makes the rule run again. A change made to a listed file
-# while the rule itself runs is not noticed. A listed file is a regular file and no link, of at most 64 MiB.
+# rule ran, with the contents it then had; a later change or loss of one of them makes the rule run again. A listed file that was changed
+# while the rule ran (its change time is not before the start of the rule, taken from the same file system clock) may not be what the rule
+# read: it is recorded as changed, so that the rule runs again, and said so. A declared input is hashed before the rule starts, which
+# notices the same. A listed file is a regular file and no link, of at most 64 MiB.
 $const: uint64 MK_MAX_DEPFILE <- 1048576;
 $const: uint64 MK_MAX_FOUND <- 10000;
 
@@ -660,33 +673,43 @@ $fn: gr_depfile(b: &Build, n: &Node) -> str {
     $ret mk_substitute(r.depfile, n.stem);
 }
 
-# the words of one logical line are taken up: the targets end with the word that ends in ":", what follows is listed
-$fn: gr_depline(words: &$list[str], found: &mut $list[str]) -> bool {
+# one logical line "target ...: dependency ...": the targets end with the word that ends in ":"
+$struct: DepLine {
+    $list[str] targets;
+    $list[str] listed;
+}
+$fn: gr_depline(words: &$list[str], lines: &mut $list[DepLine]) -> bool {
     $if (words.len() == 0) {
         $ret true;
     }
+    $var: $list[str] targets <- [];
+    $var: $list[str] listed <- [];
     $var: uint64 i <- 0;
     $while (i < words.len() && !words[i].ends_with(":")) {
+        targets.push(words[i]);
         i <- i + 1;
     }
     $if (i >= words.len() || (i == 0 && words[0].length == 1)) {
         $ret false;
     }
+    $if (words[i].length > 1) {
+        targets.push(words[i].slice(0, words[i].length - 1));
+    }
     i <- i + 1;
     $while (i < words.len()) {
-        found.push(words[i]);
+        listed.push(words[i]);
         i <- i + 1;
     }
+    lines.push(DepLine { targets: targets, listed: listed });
     $ret true;
 }
 
-# the dependencies of the text, sorted and each once; "" or ERR_MK_025
-$fn: gr_depparse(path: str, bytes: &$list[uint8], found: &mut $list[str]) -> str {
-    $var: $list[str] all <- [];
+# the logical lines of a dependency file; "" or ERR_MK_025
+$fn: gr_deplines(path: str, bytes: &$list[uint8], lines: &mut $list[DepLine]) -> str {
+    $var: uint64 total <- 0;
     $var: $list[str] words <- [];
     $var: $list[uint8] word <- [];
     $var: uint64 line <- 1;
-    $var: uint64 rules <- 0;
     $var: uint64 i <- 0;
     $while (i <= bytes.len()) {
         $var: uint8 c <- 10;
@@ -727,13 +750,11 @@ $fn: gr_depparse(path: str, bytes: &$list[uint8], found: &mut $list[str]) -> str
             $continue;
         }
         $if (c == 10) {
-            $if (words.len() > 0) {
-                rules <- rules + 1;
-            }
-            $if (!gr_depline(&words, &mut all)) {
+            total <- total + words.len();
+            $if (!gr_depline(&words, lines)) {
                 $ret "ERR_MK_025: the dependency file " + path + ":" + str_from_u64(line) + " is not 'target: dependency ...'";
             }
-            $if (all.len() > MK_MAX_FOUND) {
+            $if (total > MK_MAX_FOUND) {
                 $ret "ERR_MK_025: the dependency file " + path + " lists too much";
             }
             words <- [];
@@ -741,8 +762,28 @@ $fn: gr_depparse(path: str, bytes: &$list[uint8], found: &mut $list[str]) -> str
         }
         i <- i + 1;
     }
-    $if (rules == 0) {
+    $ret "";
+}
+
+# the dependencies of the text, sorted and each once; "" or ERR_MK_025
+$fn: gr_depparse(path: str, bytes: &$list[uint8], found: &mut $list[str]) -> str {
+    $var: $list[DepLine] lines <- [];
+    $var: str fault <- gr_deplines(path, bytes, &mut lines);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $if (lines.len() == 0) {
         $ret "ERR_MK_025: the dependency file " + path + " holds no rule";
+    }
+    $var: $list[str] all <- [];
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: uint64 k <- 0;
+        $while (k < lines[i].listed.len()) {
+            all.push(lines[i].listed[k]);
+            k <- k + 1;
+        }
+        i <- i + 1;
     }
     h_sort(&mut all);
     i <- 0;
@@ -753,6 +794,52 @@ $fn: gr_depparse(path: str, bytes: &$list[uint8], found: &mut $list[str]) -> str
         i <- i + 1;
     }
     $ret "";
+}
+
+# ---- the clock of the file system ------------------------------------------------------------------------
+# the time of the last change of the file (or link) itself, in nanoseconds since 1970; 0 when it cannot be asked
+$fn: gr_changed(path: str) -> uint64 {
+    $var: int64 buf <- $sys_mmap(4096);
+    # lstat: st_ctime at byte 104, its nanoseconds at 112
+    $var: uint64 when <- 0;
+    $if ($sys_call(6, h_cstr(path), buf as ptr) == 0) {
+        when <- load_i64((buf as ptr) + 104) as uint64 * 1000000000 + load_i64((buf as ptr) + 112) as uint64;
+    }
+    $sys_munmap(buf as ptr, 4096);
+    $ret when;
+}
+$fn: gr_stamp(path: str) -> uint64 {
+    $var: str empty <- "";
+    h_unlink(path);
+    $if (!h_write_new(path, empty.data, 0, 384)) {
+        $ret 0;
+    }
+    $ret gr_changed(path);
+}
+$fn: gr_pause(nanoseconds: int64) -> void {
+    $var: int64 buf <- $sys_mmap(4096);
+    store_i64(buf as ptr, 0);
+    store_i64((buf as ptr) + 8, nanoseconds);
+    $sys_call(35, buf as ptr, 0);
+    $sys_munmap(buf as ptr, 4096);
+}
+# a time that is later than every change made before this call: stamps are taken until the clock of the file system has moved on, so
+# that a file changed before has an earlier time and one changed afterwards has this time or a later one. 0 when no stamp can be taken
+$fn: gr_start_time(b: &Build) -> uint64 {
+    $if (!h_mkdir_all(gr_artifacts(b) + "/.vtramk")) {
+        $ret 0;
+    }
+    $var: str path <- gr_artifacts(b) + "/.vtramk/stamp." + str_from_i64(h_pid());
+    $var: uint64 first <- gr_stamp(path);
+    $var: uint64 last <- first;
+    $var: uint64 tries <- 0;
+    $while (first > 0 && last <= first && tries < 3000) {
+        gr_pause(1000000);
+        last <- gr_stamp(path);
+        tries <- tries + 1;
+    }
+    h_unlink(path);
+    $ret last;
 }
 
 # one digest over the listed files from position at of the list as they are now; "" when one of them cannot be read
@@ -789,8 +876,18 @@ $fn: gr_discovered(b: &Build, n: &Node, fields: &mut str) -> str {
     $if (digest.length == 0) {
         $ret "ERR_MK_025: the dependency file " + path + " of " + n.name + " lists a file that cannot be read";
     }
-    $var: str all <- "\t" + digest;
+    # a change during the run: asked after the contents were read, so that a change made in between is seen too
     $var: uint64 i <- 0;
+    $while (i < found.len()) {
+        $if (!mk_has(&n.outputs, found[i]) && (n.began == 0 || gr_changed(found[i]) >= n.began)) {
+            h_err("vmake: " + n.name + ": " + found[i] + " changed while the rule ran; the rule runs again next time\n");
+            digest <- "changed";
+            $break;
+        }
+        i <- i + 1;
+    }
+    $var: str all <- "\t" + digest;
+    i <- 0;
     $while (i < found.len()) {
         all <- all + "\t" + found[i];
         i <- i + 1;
@@ -1058,7 +1155,7 @@ $fn: gr_show(words: &$list[str]) -> void {
 }
 
 # runs one command of a node; "" or why the node failed
-$fn: gr_command(b: &Build, o: &Options, name: str, words: &mut $list[str], env: &$list[str]) -> str {
+$fn: gr_command(b: &Build, o: &Options, name: str, words: &mut $list[str], env: &$list[str], limit: &Limit) -> str {
     $if (words.len() == 0) {
         $ret "ERR_MK_021: " + name + ": an empty command";
     }
@@ -1078,10 +1175,15 @@ $fn: gr_command(b: &Build, o: &Options, name: str, words: &mut $list[str], env: 
     }
     words[0] <- program;
     $var: int64 status <- 0;
-    $if (o.sandbox == 1) {
+    $if (limit.seconds > 0) {
+        status <- bd_run(words, env, o.sandbox == 1, limit.deadline);
+    } $elif (o.sandbox == 1) {
         status <- sb_run(words, env);
     } $else {
         status <- h_run_env(words, env, "", 0);
+    }
+    $if (limit.seconds > 0 && status == BD_LATE) {
+        $ret "ERR_MK_028: " + name + " ran longer than its $mk_timeout of " + str_from_u64(limit.seconds) + " seconds: " + h_join_words(words);
     }
     $if (status >= 128) {
         $ret "ERR_CLI_RULE_SIGNALED: " + name + ": " + h_join_words(words) + " ended by signal " + str_from_i64(status - 128);
@@ -1107,7 +1209,7 @@ $fn: gr_replaced(text: str, part: str, other: str) -> str {
 }
 
 # runs or prints the steps of $mk_pre or $mk_post. digest is the content hash of the first output, which only $mk_post has ("" before).
-$fn: gr_steps(b: &Build, o: &Options, n: &Node, inputs: &$list[str], steps: &$list[str], forms: &$list[uint64], digest: str, env: &$list[str]) -> str {
+$fn: gr_steps(b: &Build, o: &Options, n: &Node, inputs: &$list[str], steps: &$list[str], forms: &$list[uint64], digest: str, env: &$list[str], limit: &Limit) -> str {
     $var: str fault <- "";
     $var: uint64 i <- 0;
     $while (fault.length == 0 && i < steps.len()) {
@@ -1128,7 +1230,7 @@ $fn: gr_steps(b: &Build, o: &Options, n: &Node, inputs: &$list[str], steps: &$li
             $var: $list[str] words <- [];
             fault <- mk_words(b, o, text, formatted, inputs, &n.outputs, n.stem, &mut words);
             $if (fault.length == 0) {
-                fault <- gr_command(b, o, n.name, &mut words, env);
+                fault <- gr_command(b, o, n.name, &mut words, env, limit);
             }
         }
         i <- i + 1;
@@ -1161,12 +1263,17 @@ $fn: gr_execute(b: &Build, o: &Options, n: &Node, inputs: &$list[str]) -> str {
     $if (fault.length > 0) {
         $ret fault;
     }
-    fault <- gr_steps(b, o, n, inputs, &r.before, &r.before_forms, "", &env);
+    # the time of $mk_timeout covers every step of the rule
+    $var: Limit limit <- Limit { deadline: 0, seconds: r.timeout };
+    $if (r.timeout > 0) {
+        limit.deadline <- bd_now() + r.timeout * 1000;
+    }
+    fault <- gr_steps(b, o, n, inputs, &r.before, &r.before_forms, "", &env, &limit);
     i <- 0;
     $while (fault.length == 0 && i < lines.len()) {
         $var: $list[str] words <- lines[i];
         i <- i + 1;
-        fault <- gr_command(b, o, n.name, &mut words, &env);
+        fault <- gr_command(b, o, n.name, &mut words, &env, &limit);
     }
     $if (fault.length == 0 && n.phony == 0 && lines.len() > 0) {
         i <- 0;
@@ -1194,7 +1301,7 @@ $fn: gr_execute(b: &Build, o: &Options, n: &Node, inputs: &$list[str]) -> str {
         $if (n.phony == 0 && n.outputs.len() > 0 && !gr_file_digest(n.outputs[0], &mut digest)) {
             $ret "ERR_MK_018: " + n.name + ": the output " + n.outputs[0] + " cannot be read for $mk_post";
         }
-        fault <- gr_steps(b, o, n, inputs, &r.after, &r.after_forms, digest, &env);
+        fault <- gr_steps(b, o, n, inputs, &r.after, &r.after_forms, digest, &env, &limit);
     }
     $ret fault;
 }
@@ -1305,6 +1412,9 @@ $fn: gr_prepare(b: &Build, o: &Options, g: &mut Graph, at: uint64, journal: &$li
     $if (n.phony == 0 && (gr_hooked(b, &n) || gr_depfile(b, &n).length > 0) && !gr_record(b, n.name + "\tunfinished")) {
         $ret "ERR_CLI_OUTPUT_PATH_INVALID: cannot record " + n.name;
     }
+    $if (gr_depfile(b, &n).length > 0) {
+        g.nodes[at].began <- gr_start_time(b);
+    }
     plan.run <- 1;
     plan.key <- key;
     plan.inputs <- inputs;
@@ -1353,6 +1463,149 @@ $fn: gr_node(b: &Build, o: &Options, g: &mut Graph, at: uint64, journal: &$list[
     $var: Node n <- g.nodes[at];
     fault <- gr_execute(b, o, &n, &plan.inputs);
     $ret gr_finish(b, o, g, at, plan.key, fault, t);
+}
+
+# ---- dependencies that a rule writes ----------------------------------------------------------------------
+# $mk_dyndeps names an output of a rule, written in the form of a dependency file: "target ...: dependency ...". When the rule is done,
+# whether it ran or was up to date, every line adds its dependencies to the named targets before they are looked at. A target of the build
+# that is named has to depend on the rule, so that it cannot have been looked at already; targets that are not part of this build are passed
+# over. The dependencies are paths inside the build folder, without patterns, and may be made by rules. An empty file adds nothing. A run
+# that writes nothing (-n, -q) uses the file that is there. --dump-dag does not show these edges.
+$fn: gr_node_of(g: &Graph, name: str) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < g.nodes.len()) {
+        $var: Node n <- g.nodes[i];
+        $if (n.name == name || mk_has(&n.outputs, name)) {
+            $ret i as int64;
+        }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+$fn: gr_waits_for(list: &$list[uint64], at: uint64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < list.len()) {
+        $if (list[i] == at) {
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+# the edges of one line are added to the target with the node number to
+$fn: gr_add_edges(b: &Build, g: &mut Graph, path: str, to: uint64, listed: &$list[str]) -> str {
+    $var: uint64 i <- 0;
+    $while (i < listed.len()) {
+        $var: str dep <- mk_trim(listed[i]);
+        i <- i + 1;
+        $if (!mk_path_ok(dep) || dep.find("*") >= 0) {
+            $ret "ERR_MK_022: " + path + ": the dependency " + dep + " leaves the build folder or is a pattern";
+        }
+        $var: uint64 child <- 0;
+        $var: str fault <- gr_need(b, g, dep, &mut child);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+        $if (!gr_waits_for(&g.nodes[to].needs, child)) {
+            g.nodes[to].needs.push(child);
+        }
+    }
+    $ret "";
+}
+
+# after the node at is done without failure: the edges its $mk_dyndeps file names
+$fn: gr_apply_dyndeps(b: &Build, o: &Options, g: &mut Graph, at: uint64) -> str {
+    $var: Node n <- g.nodes[at];
+    $if (n.rule < 0 || n.failed == 1 || b.rules[n.rule as uint64].dyndeps.length == 0) {
+        $ret "";
+    }
+    $var: str path <- mk_substitute(b.rules[n.rule as uint64].dyndeps, n.stem);
+    $if ((o.dry == 1 || o.question == 1) && h_stat(path).kind == H_MISSING) {
+        $ret "";
+    }
+    $var: $list[uint8] bytes <- [];
+    $if (!gr_reached_directly(path) || h_read_file(path, MK_MAX_DEPFILE, &mut bytes) != H_READ_OK) {
+        $ret "ERR_MK_025: the dependency file " + path + " of " + n.name + " cannot be read (no regular file or over 1 MiB)";
+    }
+    $var: $list[DepLine] lines <- [];
+    $var: str fault <- gr_deplines(path, &bytes, &mut lines);
+    $var: uint64 i <- 0;
+    $while (fault.length == 0 && i < lines.len()) {
+        $var: DepLine line <- lines[i];
+        i <- i + 1;
+        $var: uint64 k <- 0;
+        $while (fault.length == 0 && k < line.targets.len()) {
+            $var: str target <- mk_trim(line.targets[k]);
+            k <- k + 1;
+            $var: int64 to <- gr_node_of(g, target);
+            $if (to < 0) {
+                $continue;
+            }
+            $if (!gr_waits_for(&g.nodes[to as uint64].needs, at) && !gr_waits_for(&g.nodes[to as uint64].first, at)) {
+                $ret "ERR_MK_025: the dependency file " + path + " names " + target + ", which does not depend on " + n.name;
+            }
+            fault <- gr_add_edges(b, g, path, to as uint64, &line.listed);
+        }
+    }
+    $ret fault;
+}
+
+# the states of nodes that were added since: sources are done, rules wait
+$fn: gr_states(g: &Graph, state: &mut $list[uint64]) -> void {
+    $while (state.len() < g.nodes.len()) {
+        $if (g.nodes[state.len()].kind == ND_SOURCE) {
+            state.push(2);
+        } $else {
+            state.push(0);
+        }
+    }
+}
+# the name of a rule node that is not done, or ""
+$fn: gr_waiting(g: &Graph, state: &$list[uint64]) -> str {
+    $var: uint64 i <- 0;
+    $while (i < g.order.len()) {
+        $if (state[g.order[i]] != 2) {
+            $ret g.nodes[g.order[i]].name;
+        }
+        i <- i + 1;
+    }
+    $ret "";
+}
+
+# decides and runs the nodes one at a time, each after all it needs; edges that appear on the way are followed
+$fn: gr_run_in_turn(b: &Build, o: &Options, g: &mut Graph, journal: &$list[str], t: &mut Tally) -> str {
+    $var: $list[uint64] state <- [];
+    gr_states(g, &mut state);
+    # every node of the order before this position is done
+    $var: uint64 from <- 0;
+    $loop {
+        $while (from < g.order.len() && state[g.order[from]] == 2) {
+            from <- from + 1;
+        }
+        $var: uint64 i <- from;
+        $while (i < g.order.len() && (state[g.order[i]] == 2 || !gr_ready(g, g.order[i], &state))) {
+            i <- i + 1;
+        }
+        $if (i >= g.order.len()) {
+            $var: str left <- gr_waiting(g, &state);
+            $if (left.length > 0) {
+                $ret "ERR_CLI_DEPENDS_CYCLE: the dependencies that were added make a cycle at " + left;
+            }
+            $ret "";
+        }
+        $var: uint64 at <- g.order[i];
+        $var: str fault <- gr_node(b, o, g, at, journal, t);
+        $if (fault.length == 0) {
+            fault <- gr_apply_dyndeps(b, o, g, at);
+        }
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+        state[at] <- 2;
+        gr_states(g, &mut state);
+    }
+    $ret "";
 }
 
 # ---- workers ---------------------------------------------------------------------------------------------
@@ -1426,21 +1679,16 @@ $fn: gr_pool_full(b: &Build, o: &Options, g: &Graph, running: &$list[Worker], ru
 # runs the graph with up to o.jobs workers. After a fault that stops the run no further node is started; the running ones are awaited.
 $fn: gr_run_workers(b: &Build, o: &Options, g: &mut Graph, journal: &$list[str], t: &mut Tally) -> str {
     $var: $list[uint64] state <- [];
+    gr_states(g, &mut state);
     $var: uint64 i <- 0;
-    $while (i < g.nodes.len()) {
-        $if (g.nodes[i].kind == ND_SOURCE) {
-            state.push(2);
-        } $else {
-            state.push(0);
-        }
-        i <- i + 1;
-    }
     $if (!h_mkdir_all(gr_artifacts(b) + "/.vtramk")) {
         $ret "ERR_CLI_OUTPUT_PATH_INVALID: cannot make the journal folder";
     }
     $var: $list[Worker] running <- [];
     $var: str stop <- "";
     $loop {
+        # whether a node was found up to date in this pass, which may let an earlier one start
+        $var: bool moved <- false;
         i <- 0;
         $while (stop.length == 0 && i < g.order.len()) {
             $var: uint64 at <- g.order[i];
@@ -1470,7 +1718,10 @@ $fn: gr_run_workers(b: &Build, o: &Options, g: &mut Graph, journal: &$list[str],
                 $break;
             }
             $if (plan.run == 0) {
+                stop <- gr_apply_dyndeps(b, o, g, at);
                 state[at] <- 2;
+                gr_states(g, &mut state);
+                moved <- true;
                 $continue;
             }
             $var: Node ready <- g.nodes[at];
@@ -1483,7 +1734,13 @@ $fn: gr_run_workers(b: &Build, o: &Options, g: &mut Graph, journal: &$list[str],
             running.push(Worker { pid: child, node: at, alone: alone, key: plan.key });
         }
         $if (running.len() == 0) {
-            $break;
+            $if (stop.length > 0 || gr_waiting(g, &state).length == 0) {
+                $break;
+            }
+            $if (moved) {
+                $continue;
+            }
+            $ret "ERR_CLI_DEPENDS_CYCLE: the dependencies that were added make a cycle at " + gr_waiting(g, &state);
         }
         $var: int64 code <- 0;
         $var: int64 ended <- h_wait_any(&mut code);
@@ -1511,10 +1768,14 @@ $fn: gr_run_workers(b: &Build, o: &Options, g: &mut Graph, journal: &$list[str],
                 h_unlink(path);
             }
             $var: str halt <- gr_finish(b, o, g, w.node, w.key, fault, t);
+            $if (halt.length == 0 && stop.length == 0) {
+                halt <- gr_apply_dyndeps(b, o, g, w.node);
+            }
             $if (halt.length > 0 && stop.length == 0) {
                 stop <- halt;
             }
             state[w.node] <- 2;
+            gr_states(g, &mut state);
         }
         running <- left;
     }
@@ -1534,15 +1795,7 @@ $fn: gr_run(b: &Build, o: &Options, g: &mut Graph, t: &mut Tally) -> str {
     $if (o.jobs > 1 && o.dry == 0 && o.question == 0) {
         $ret gr_run_workers(b, o, g, &journal, t);
     }
-    $var: uint64 i <- 0;
-    $while (i < g.order.len()) {
-        $var: str fault <- gr_node(b, o, g, g.order[i], &journal, t);
-        $if (fault.length > 0) {
-            $ret fault;
-        }
-        i <- i + 1;
-    }
-    $ret "";
+    $ret gr_run_in_turn(b, o, g, &journal, t);
 }
 
 $export: $all;
