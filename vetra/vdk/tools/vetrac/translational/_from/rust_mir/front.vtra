@@ -6,6 +6,14 @@ $fn: ru_constant_item(ptr f) -> void {
     $var: ptr len <- arena_alloc(cx, 8);
     $var: ptr p <- ru_word(f, len);
     $var: int64 n <- rd(len, 0);
+    # the dump also lists the lengths of array types as constants of the function; the types carry the numbers themselves
+    $if (n != 0 && ru_eat(f, "::{constant#")) {
+        ru_digits(f);
+        ru_expect(f, "}: usize = const ");
+        ru_digits(f);
+        ru_expect(f, "_usize;"); ru_done(f);
+        $ret;
+    }
     $if (n == 0 || !ru_eat(f, ": ")) { ru_unknown(f, RE_CONSTRUCT, "a constant item of this form is not lowered:"); }
     $var: int64 t <- ru_type(f, 0 as ptr);
     $if (!ru_eat(f, " = const ")) { ru_unknown(f, RE_CONSTRUCT, "a constant with a body is not lowered:"); }
@@ -35,6 +43,7 @@ $fn: ru_header(ptr f) -> void {
             ru_expect(f, ": ");
             $var: int64 t <- ru_type(f, 0 as ptr);
             $if (t == T_VOID || t == RT_NEVER) { ru_fail(f, RE_TYPE, "a parameter of the unit or never type"); }
+            $if (ru_kind(t) == RT_LENGTH) { ru_fail(f, RE_TYPE, "a reference parameter is not lowered"); }
             wr(types, np * 8, t); np <- np + 1;
             $if (ru_eat(f, ")")) { $break; }
             ru_expect(f, ", ");
@@ -43,6 +52,7 @@ $fn: ru_header(ptr f) -> void {
     ru_expect(f, " -> ");
     $var: int64 rt <- ru_type(f, 0 as ptr);
     ru_expect(f, " {"); ru_done(f);
+    $if (rt > RT_TUPLE) { ru_fail(f, RE_TYPE, "an array or reference result is not lowered"); }
     $var: int64 i <- rd(f, RF_NFNS);
     $if (i >= RU_MAX_FUNCTIONS) { ru_fail(f, TE_COUNT, "too many functions"); }
     $var: ptr r <- ru_function(f, i);
@@ -93,7 +103,7 @@ $fn: ru_lower(ptr tl, ptr vis_out) -> int64 {
         wr(r, 24, fi);
         store_u8(vis + fi, (!is_main) as uint8);
         $var: int64 k <- 0;
-        $while (k < rd(r, 40)) { trl_param(tl, fi, k, rd(rd(r, 48) as ptr, k * 8)); k <- k + 1; }
+        $while (k < rd(r, 40)) { trl_param(tl, fi, k, ru_machine(rd(rd(r, 48) as ptr, k * 8))); k <- k + 1; }
         i <- i + 1;
     }
     i <- 0;

@@ -1,0 +1,177 @@
+# ============================================================================
+# arrays of machine values: local objects, indexed with a local, filled by a list or a repeated value, copied as a whole and passed by value.
+# A reference to an array is kept only for its length (`len` of the source is printed through one); every other use of a reference is refused.
+# The dump checks every index before it is used; each use is checked again here and traps, so an altered dump cannot reach outside a frame.
+# ============================================================================
+# a type word of an array or of a length reference: the kind, the element type above 16 bits and the count above 32 bits (0 unknown)
+$const: int64 RU_MAX_ELEMENTS <- 32768;
+$const: int64 RU_MAX_LISTED <- 1024;
+$fn: ru_kind(int64 t) -> int64 { $if (t > RT_TUPLE) { $ret t & 0xFFFF; } $ret t; }
+$fn: ru_element(int64 t) -> int64 { $ret (t >&s 16) & 0xFFFF; }
+$fn: ru_count(int64 t) -> int64 { $ret t >&s 32; }
+$fn: ru_composed(int64 kind, int64 elem, int64 count) -> int64 { $ret kind | (elem <&s 16) | (count <&s 32); }
+$fn: ru_size(int64 t) -> int64 {
+    $if (t == T_I8 || t == T_U8 || t == T_BOOL) { $ret 1; }
+    $if (t == T_I16 || t == T_U16) { $ret 2; }
+    $if (t == T_I32 || t == T_U32 || t == T_F32) { $ret 4; }
+    $ret 8;
+}
+$fn: ru_bytes(int64 t) -> int64 { $ret ru_count(t) * ru_size(ru_element(t)); }
+$fn: ru_words(int64 t) -> int64 { $ret (ru_bytes(t) + 7) // 8; }
+# the machine type that passes a value of the type t
+$fn: ru_machine(int64 t) -> int64 { $if (ru_kind(t) == RT_ARRAY) { $ret T_PTR; } $ret t; }
+$fn: ru_region(ptr f, int64 t) -> int64 {
+    $var: int64 first <- vir_new_region(em_cx(f), ru_words(t));
+    $if (first < 0) { ru_fail(f, TE_COUNT, "the function needs too many stack slots"); }
+    $ret first;
+}
+$fn: ru_address(ptr f, ptr r) -> int64 { $ret em_def(f, VO_LEASLOT, T_PTR, 0, ru_words(rd(r, 0)), rd(r, 8)); }
+$fn: ru_element_address(ptr f, ptr r, int64 index) -> int64 {
+    $var: int64 size <- em_const(f, T_U64, ru_size(ru_element(rd(r, 0))));
+    $var: int64 at <- em_def(f, VO_MUL, T_U64, index, size, 0);
+    $ret em_offset(f, ru_address(f, r), em_cast(f, T_I64, T_U64, at));
+}
+$fn: ru_element_load(ptr f, ptr r, ptr index) -> int64 {
+    $var: int64 t <- ru_element(rd(r, 0));
+    $var: int64 at <- ru_element_address(f, r, em_load_slot(f, T_U64, rd(index, 8)));
+    $if (t != T_BOOL) { $ret em_def(f, VO_LOAD, t, at, 0, 0); }
+    $var: int64 byte <- em_def(f, VO_LOAD, T_U8, at, 0, 0);
+    $var: int64 zero <- em_const(f, T_U8, 0);
+    $ret em_cmp(f, VO_NE, T_U8, byte, zero);
+}
+$fn: ru_element_write(ptr f, int64 t, int64 at, int64 v) -> void {
+    $if (t == T_BOOL) { v <- em_cast(f, T_U8, T_BOOL, v); t <- T_U8; }
+    em_emit(f, VO_STORE, t, at, v, 0);
+}
+# a local number at the position i of the current line: its digits are read, i is moved past them; -1 when there is none
+$fn: ru_scanned(ptr f, ptr i) -> int64 {
+    $var: int64 at <- rd(i, 0);
+    $var: int64 n <- 0 - 1;
+    $while (at < rd(f, RF_END) && trl_isdigit(load_u8(at as ptr) as int64)) {
+        $if (n < 0) { n <- 0; }
+        $if (n < RU_MAX_LOCALS) { n <- n * 10 + load_u8(at as ptr) as int64 - 48; }
+        at <- at + 1;
+    }
+    wr(i, 0, at);
+    $ret n;
+}
+# before anything of a line is evaluated: every `_a[_i]` it names is checked against the length of the array
+$fn: ru_checks(ptr f) -> void {
+    $var: ptr i <- arena_alloc(em_cx(f), 8);
+    $var: int64 at <- rd(f, RF_AT);
+    $while (at < rd(f, RF_END)) {
+        $if (load_u8(at as ptr) != 95) { at <- at + 1; $continue; }
+        wr(i, 0, at + 1);
+        $var: int64 a <- ru_scanned(f, i);
+        $var: int64 next <- rd(i, 0);
+        at <- next;
+        $if (a < 0 || rd(f, RF_END) - next < 4 || !mem_eq(next as ptr, "[_", 2)) { $continue; }
+        wr(i, 0, next + 2);
+        $var: int64 b <- ru_scanned(f, i);
+        $var: int64 close <- rd(i, 0);
+        $if (b < 0 || close >= rd(f, RF_END) || load_u8(close as ptr) != 93) { $continue; }
+        $var: ptr r <- ru_local(f, a);
+        $var: ptr x <- ru_local(f, b);
+        $if (rd(r, 88) == 0 || rd(x, 88) == 0 || ru_kind(rd(r, 0)) != RT_ARRAY || rd(x, 0) != T_U64) { ru_fail(f, RE_CONSTRUCT, "an index into something that is not a local array"); }
+        $var: int64 inside <- em_label(f);
+        $var: int64 index <- em_load_slot(f, T_U64, rd(x, 8));
+        $var: int64 count <- em_const(f, T_U64, ru_count(rd(r, 0)));
+        em_branch(f, VO_BRNZ, em_cmp(f, VO_LT, T_U64, index, count), inside);
+        em_emit(f, VO_TRAP, 0, 0, 0, 4);
+        em_place(f, inside);
+        at <- close + 1;
+    }
+}
+# `[a, b, c]` or `[a; n]` into a whole array local; the opening bracket is read
+$fn: ru_array_value(ptr f, ptr place) -> void {
+    $var: ptr r <- rd(place, 0) as ptr;
+    $if (rd(place, 8) != 0 - 1 || ru_kind(rd(r, 0)) != RT_ARRAY) { ru_fail(f, RE_CONSTRUCT, "an array value for something that is not an array local"); }
+    $var: int64 t <- ru_element(rd(r, 0));
+    $var: int64 count <- ru_count(rd(r, 0));
+    $var: ptr type <- arena_alloc(em_cx(f), 8);
+    $var: int64 first <- ru_operand(f, type);
+    $if (rd(type, 0) != t) { ru_fail(f, RE_FORMAT, "an array member of another type"); }
+    $if (ru_eat(f, "; ")) {
+        $if (ru_digits(f) != count) { ru_fail(f, RE_FORMAT, "a repeated value with another count than the array"); }
+        ru_expect(f, "]");
+        $var: int64 value <- em_slot(f, t);
+        $var: int64 index <- em_slot(f, T_U64);
+        em_store_slot(f, t, value, first);
+        em_store_slot(f, T_U64, index, em_const(f, T_U64, 0));
+        $var: int64 head <- em_label(f);
+        em_jump(f, head);
+        em_place(f, head);
+        $var: int64 at <- ru_element_address(f, r, em_load_slot(f, T_U64, index));
+        ru_element_write(f, t, at, em_load_slot(f, t, value));
+        $var: int64 one <- em_const(f, T_U64, 1);
+        $var: int64 next <- em_def(f, VO_ADD, T_U64, em_load_slot(f, T_U64, index), one, 0);
+        em_store_slot(f, T_U64, index, next);
+        $var: int64 done <- em_label(f);
+        $var: int64 limit <- em_const(f, T_U64, count);
+        em_branch(f, VO_BRZ, em_cmp(f, VO_LT, T_U64, em_load_slot(f, T_U64, index), limit), done);
+        em_jump(f, head);
+        em_place(f, done);
+        $ret;
+    }
+    $if (count > RU_MAX_LISTED) { ru_fail(f, TE_COUNT, "an array list with too many members"); }
+    # every member is evaluated before the first one is written
+    $var: ptr vals <- arena_alloc(em_cx(f), count * 8);
+    wr(vals, 0, first);
+    $var: int64 k <- 1;
+    $while (k < count) {
+        ru_expect(f, ", ");
+        wr(vals, k * 8, ru_operand(f, type));
+        $if (rd(type, 0) != t) { ru_fail(f, RE_FORMAT, "an array member of another type"); }
+        k <- k + 1;
+    }
+    ru_expect(f, "]");
+    k <- 0;
+    $while (k < count) {
+        $var: int64 offset <- em_const(f, T_I64, k * ru_size(t));
+        $var: int64 at <- em_offset(f, ru_address(f, r), offset);
+        ru_element_write(f, t, at, rd(vals, k * 8));
+        k <- k + 1;
+    }
+}
+# the local named by `copy _n` or `move _n`
+$fn: ru_taken_local(ptr f) -> ptr {
+    $if (!ru_eat(f, "copy _") && !ru_eat(f, "move _")) { ru_unknown(f, RE_CONSTRUCT, "a value of this form is not lowered:"); }
+    $var: ptr s <- ru_local(f, ru_digits(f));
+    $if (rd(s, 88) == 0) { ru_fail(f, RE_FORMAT, "a local that is not declared"); }
+    $ret s;
+}
+# a whole array copied from another local
+$fn: ru_array_copy(ptr f, ptr r) -> void {
+    $var: ptr s <- ru_taken_local(f);
+    ru_expect(f, ";");
+    $if (rd(s, 0) != rd(r, 0)) { ru_fail(f, RE_CONSTRUCT, "an array of another shape"); }
+    $if (s as int64 == r as int64) { $ret; }
+    $var: int64 to <- ru_address(f, r);
+    $var: int64 from <- ru_address(f, s);
+    em_emit(f, VO_MEMCPY, 0, to, from, ru_bytes(rd(r, 0)));
+}
+# `&_n` of an array, or such a reference made into one of a slice: the destination keeps the length
+$fn: ru_length_reference(ptr f, ptr r) -> void {
+    $if (ru_eat(f, "&")) {
+        ru_expect(f, "_");
+        $var: ptr s <- ru_local(f, ru_digits(f));
+        $if (rd(s, 88) == 0 || ru_kind(rd(s, 0)) != RT_ARRAY || rd(r, 0) != ru_composed(RT_LENGTH, ru_element(rd(s, 0)), ru_count(rd(s, 0)))) { ru_fail(f, RE_CONSTRUCT, "a reference that is not to an array local"); }
+        ru_expect(f, ";");
+        em_store_slot(f, T_U64, rd(r, 8), em_const(f, T_U64, ru_count(rd(s, 0))));
+        $ret;
+    }
+    $var: ptr s <- ru_taken_local(f);
+    $if (ru_kind(rd(s, 0)) != RT_LENGTH || ru_element(rd(s, 0)) != ru_element(rd(r, 0))) { ru_fail(f, RE_CONSTRUCT, "a reference of another shape"); }
+    $if (ru_eat(f, " as &[")) {
+        $if (ru_count(rd(r, 0)) != 0 || ru_type(f, 0 as ptr) != ru_element(rd(r, 0))) { ru_fail(f, RE_CONSTRUCT, "a reference of another shape"); }
+        ru_expect(f, "] (PointerCoercion(Unsize, Implicit))");
+    } $else $if (rd(s, 0) != rd(r, 0)) { ru_fail(f, RE_CONSTRUCT, "a reference of another shape"); }
+    ru_expect(f, ";");
+    em_store_slot(f, T_U64, rd(r, 8), em_load_slot(f, T_U64, rd(s, 8)));
+}
+# `PtrMetadata(..)` of a length reference; the name and the opening parenthesis are read
+$fn: ru_length_of(ptr f, ptr place) -> void {
+    $var: ptr s <- ru_taken_local(f);
+    $if (ru_kind(rd(s, 0)) != RT_LENGTH || ru_count(rd(s, 0)) != 0) { ru_fail(f, RE_CONSTRUCT, "the metadata of something that is not a slice reference"); }
+    ru_store(f, place, T_U64, em_load_slot(f, T_U64, rd(s, 8)));
+}

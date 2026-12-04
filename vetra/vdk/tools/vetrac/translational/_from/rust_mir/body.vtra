@@ -91,7 +91,7 @@ $fn: ru_arguments(ptr f, ptr vals, ptr types) -> int64 {
     $if (ru_eat(f, ")")) { $ret 0; }
     $loop {
         $if (n >= MAX_PARAMS) { ru_fail(f, TE_COUNT, "a call with too many arguments"); }
-        wr(vals, n * 8, ru_operand(f, types + n * 8));
+        wr(vals, n * 8, ru_value(f, types + n * 8));
         n <- n + 1;
         $if (ru_eat(f, ")")) { $ret n; }
         ru_expect(f, ", ");
@@ -152,7 +152,7 @@ $fn: ru_call(ptr f, ptr place) -> void {
     $var: int64 i <- 0;
     $while (i < na) { $if (rd(types, i * 8) != rd(rd(fnr, 48) as ptr, i * 8)) { ru_fail(f, RE_FORMAT, "an argument of another type"); } i <- i + 1; }
     i <- 0;
-    $while (i < na) { em_emit(f, VO_ARG, rd(types, i * 8), rd(vals, i * 8), 0, i); i <- i + 1; }
+    $while (i < na) { em_emit(f, VO_ARG, ru_machine(rd(types, i * 8)), rd(vals, i * 8), 0, i); i <- i + 1; }
     $var: int64 rt <- rd(fnr, 32);
     $if (rt == RT_NEVER) { em_def(f, VO_CALL, T_VOID, 0, na, rd(fnr, 24)); ru_call_targets(f, false); $ret; }
     $var: int64 v <- em_def(f, VO_CALL, rt, 0, na, rd(fnr, 24));
@@ -179,7 +179,7 @@ $fn: ru_tuple_value(ptr f, ptr place) -> void {
 # `place = value;` and the calls
 $fn: ru_assignment(ptr f, bool call) -> bool {
     $var: ptr cx <- em_cx(f);
-    $var: ptr place <- arena_alloc(cx, 16);
+    $var: ptr place <- arena_alloc(cx, 24);
     ru_place(f, place);
     ru_expect(f, " = ");
     $if (call) { ru_call(f, place); $ret true; }
@@ -187,6 +187,9 @@ $fn: ru_assignment(ptr f, bool call) -> bool {
     $var: ptr other <- arena_alloc(cx, 8);
     $var: ptr r <- rd(place, 0) as ptr;
     $var: int64 c <- ru_peek(f);
+    $if (rd(place, 8) == 0 - 1 && ru_kind(rd(r, 0)) == RT_LENGTH) { ru_length_reference(f, r); $ret false; }
+    $if (c == 91) { ru_expect(f, "["); ru_array_value(f, place); ru_expect(f, ";"); $ret false; }
+    $if (rd(place, 8) == 0 - 1 && ru_kind(rd(r, 0)) == RT_ARRAY) { ru_array_copy(f, r); $ret false; }
     $if (c == 99 || c == 109) {
         # a whole tuple is copied member by member
         $if (rd(place, 8) < 0 && rd(r, 0) == RT_TUPLE) {
@@ -212,6 +215,7 @@ $fn: ru_assignment(ptr f, bool call) -> bool {
     $var: ptr p <- ru_word(f, len);
     $var: int64 n <- rd(len, 0);
     $if (n == 0 || !ru_eat(f, "(")) { wr(f, RF_AT, p as int64); ru_unknown(f, RE_CONSTRUCT, "a value of this form is not lowered:"); }
+    $if (name_is(p, n, "PtrMetadata")) { ru_length_of(f, place); ru_expect(f, ");"); $ret false; }
     $var: int64 a <- ru_operand(f, type);
     $if (name_is(p, n, "Neg") || name_is(p, n, "Not")) { ru_unary(f, place, name_is(p, n, "Neg"), rd(type, 0), a); }
     $else {
@@ -257,7 +261,13 @@ $fn: ru_declare_local(ptr f) -> void {
     $var: int64 t <- ru_type(f, fields);
     ru_expect(f, ";"); ru_done(f);
     wr(r, 0, t);
-    $if (t == RT_TUPLE) {
+    $if (ru_kind(t) == RT_ARRAY) {
+        wr(r, 8, ru_region(f, t));
+        em_emit(f, VO_MEMZERO, 0, ru_address(f, r), 0, ru_bytes(t));
+    } $else $if (ru_kind(t) == RT_LENGTH) {
+        wr(r, 8, em_slot(f, T_U64));
+        em_store_slot(f, T_U64, rd(r, 8), em_const(f, T_U64, 0));
+    } $else $if (t == RT_TUPLE) {
         wr(r, 16, rd(fields, 0));
         $var: int64 k <- 0;
         $while (k < rd(fields, 0)) {
@@ -285,6 +295,17 @@ $fn: ru_body(ptr f, ptr fnr) -> void {
         wr(r, 0, rd(rd(fnr, 48) as ptr, i * 8));
         wr(r, 8, i);
         wr(r, 88, 1);
+        i <- i + 1;
+    }
+    # an array parameter is passed as the address of the array of the caller; the function works on its own copy
+    i <- 0;
+    $while (i < rd(fnr, 40)) {
+        $var: ptr r <- ru_local(f, i + 1);
+        $if (ru_kind(rd(r, 0)) == RT_ARRAY) {
+            $var: int64 given <- em_load_slot(f, T_PTR, i);
+            wr(r, 8, ru_region(f, rd(r, 0)));
+            em_emit(f, VO_MEMCPY, 0, ru_address(f, r), given, ru_bytes(rd(r, 0)));
+        }
         i <- i + 1;
     }
     ru_line(f, rd(fnr, 16));
@@ -317,6 +338,7 @@ $fn: ru_body(ptr f, ptr fnr) -> void {
         wr(c, 8, 1);
         ru_next(f);
         $loop {
+            ru_checks(f);
             $var: bool done <- ru_statement(f, result);
             ru_next(f);
             $if (done) { $break; }

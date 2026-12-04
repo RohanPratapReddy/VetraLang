@@ -16,6 +16,9 @@ $const: int64 RU_MAX_FIELDS <- 4;
 # types beside the machine types of the container
 $const: int64 RT_NEVER <- 1000;
 $const: int64 RT_TUPLE <- 1001;
+# composed with an element type and a count (arrays.vtra)
+$const: int64 RT_ARRAY <- 1002;
+$const: int64 RT_LENGTH <- 1003;
 
 # state: 8 text, 16 lines (16 bytes: start, end), 24 line count, 32 current line, 40 cursor, 48 end of line, 56 function names,
 #   64 functions, 72 function count, 80 constant names, 88 constants, 96 constant count, 104 locals, 120 blocks
@@ -108,10 +111,32 @@ $fn: ru_scalar_type(ptr p, int64 n) -> int64 {
     $if (name_is(p, n, "bool")) { $ret T_BOOL; } $if (name_is(p, n, "f32")) { $ret T_F32; } $if (name_is(p, n, "f64")) { $ret T_F64; }
     $ret 0 - 1;
 }
-# a type: a machine type, the unit type, the never type, or a tuple of machine types (fields receives them: count, then types)
+# the element type of an array or slice type
+$fn: ru_element_type(ptr f) -> int64 {
+    $var: ptr len <- arena_alloc(em_cx(f), 8);
+    $var: ptr p <- ru_word(f, len);
+    $var: int64 t <- ru_scalar_type(p, rd(len, 0));
+    $if (t < 0) { wr(f, RF_AT, p as int64); ru_unknown(f, RE_TYPE, "an array of this type is not lowered:"); }
+    $ret t;
+}
+# a type: a machine type, the unit type, the never type, a tuple of machine types (fields receives them: count, then types), an array of
+# machine values or a reference to an array or to a slice
 $fn: ru_type(ptr f, ptr fields) -> int64 {
     $if (ru_eat(f, "()")) { $ret T_VOID; }
     $if (ru_eat(f, "!")) { $ret RT_NEVER; }
+    $var: bool reference <- ru_eat(f, "&");
+    $if (ru_eat(f, "[")) {
+        $var: int64 elem <- ru_element_type(f);
+        $var: int64 count <- 0;
+        $if (ru_eat(f, "; ")) {
+            count <- ru_digits(f);
+            $if (count < 1 || count > RU_MAX_ELEMENTS) { ru_fail(f, TE_COUNT, "an array without members or with too many"); }
+        } $else $if (!reference) { ru_unknown(f, RE_TYPE, "a type that is not lowered:"); }
+        ru_expect(f, "]");
+        $if (reference) { $ret ru_composed(RT_LENGTH, elem, count); }
+        $ret ru_composed(RT_ARRAY, elem, count);
+    }
+    $if (reference) { ru_unknown(f, RE_TYPE, "a reference to this type is not lowered:"); }
     $var: ptr len <- arena_alloc(em_cx(f), 8);
     $if (ru_eat(f, "(")) {
         $var: int64 k <- 0;

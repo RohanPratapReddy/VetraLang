@@ -9,13 +9,20 @@ $fn: ru_local(ptr f, int64 n) -> ptr {
 }
 $fn: ru_field_type(ptr r, int64 k) -> int64 { $ret rd(r, 24 + k * 8); }
 $fn: ru_field_slot(ptr r, int64 k) -> int64 { $ret rd(r, 56 + k * 8); }
-# a place: `_n` or `(_n.k: T)`; out receives the local record and the field (-1 the whole local)
+# a place: `_n`, `(_n.k: T)` or `_n[_i]`; out receives the local record, the field (-1 the whole local, -2 an element) and the local
+# record of the index
 $fn: ru_place(ptr f, ptr out) -> void {
     $var: bool field <- ru_eat(f, "(");
     ru_expect(f, "_");
     $var: ptr r <- ru_local(f, ru_digits(f));
     $if (rd(r, 88) == 0) { ru_fail(f, RE_FORMAT, "a local that is not declared"); }
-    wr(out, 0, r as int64); wr(out, 8, 0 - 1);
+    wr(out, 0, r as int64); wr(out, 8, 0 - 1); wr(out, 16, 0);
+    $if (!field && ru_eat(f, "[_")) {
+        $var: ptr x <- ru_local(f, ru_digits(f));
+        ru_expect(f, "]");
+        $if (rd(x, 88) == 0 || ru_kind(rd(r, 0)) != RT_ARRAY || rd(x, 0) != T_U64) { ru_fail(f, RE_CONSTRUCT, "an index into something that is not a local array"); }
+        wr(out, 8, 0 - 2); wr(out, 16, x as int64);
+    }
     $if (field) {
         ru_expect(f, ".");
         $var: int64 k <- ru_digits(f);
@@ -30,6 +37,7 @@ $fn: ru_place(ptr f, ptr out) -> void {
 $fn: ru_place_type(ptr f, ptr place) -> int64 {
     $var: ptr r <- rd(place, 0) as ptr;
     $if (rd(place, 8) >= 0) { $ret ru_field_type(r, rd(place, 8)); }
+    $if (rd(place, 8) == 0 - 2) { $ret ru_element(rd(r, 0)); }
     $if (rd(r, 0) == RT_TUPLE || rd(r, 0) == RT_NEVER) { ru_fail(f, RE_CONSTRUCT, "a whole tuple or never value in this position"); }
     $ret rd(r, 0);
 }
@@ -37,25 +45,40 @@ $fn: ru_store(ptr f, ptr place, int64 t, int64 v) -> void {
     $var: int64 want <- ru_place_type(f, place);
     $if (want != t) { ru_fail(f, RE_FORMAT, "a value of another type than its destination"); }
     $if (t == T_VOID) { $ret; }
+    $if (t > RT_TUPLE) { ru_fail(f, RE_CONSTRUCT, "an array or a reference in this position"); }
     $var: ptr r <- rd(place, 0) as ptr;
+    $if (rd(place, 8) == 0 - 2) {
+        $var: ptr x <- rd(place, 16) as ptr;
+        ru_element_write(f, t, ru_element_address(f, r, em_load_slot(f, T_U64, rd(x, 8))), v);
+        $ret;
+    }
     $var: int64 s <- rd(r, 8);
     $if (rd(place, 8) >= 0) { s <- ru_field_slot(r, rd(place, 8)); }
     em_store_slot(f, t, s, v);
 }
 # an operand with one machine value (or unit); type receives its type
 $fn: ru_operand(ptr f, ptr type) -> int64 {
+    $var: int64 v <- ru_value(f, type);
+    $if (rd(type, 0) > RT_TUPLE) { ru_fail(f, RE_CONSTRUCT, "an array or a reference in this position"); }
+    $ret v;
+}
+# an operand, which may also be a whole array: its value is then its address
+$fn: ru_value(ptr f, ptr type) -> int64 {
     $if (ru_eat(f, "const ")) {
         $var: int64 v <- ru_literal(f, type);
         $if (rd(type, 0) == T_VOID) { $ret 0; }
         $ret em_const(f, rd(type, 0), v);
     }
     $if (!ru_eat(f, "copy ") && !ru_eat(f, "move ")) { ru_unknown(f, RE_CONSTRUCT, "an operand of this form is not lowered:"); }
-    $var: ptr place <- arena_alloc(em_cx(f), 16);
+    $var: ptr place <- arena_alloc(em_cx(f), 24);
     ru_place(f, place);
     $var: int64 t <- ru_place_type(f, place);
     wr(type, 0, t);
     $if (t == T_VOID) { $ret 0; }
     $var: ptr r <- rd(place, 0) as ptr;
+    $if (rd(place, 8) == 0 - 2) { $ret ru_element_load(f, r, rd(place, 16) as ptr); }
+    $if (ru_kind(t) == RT_ARRAY) { $ret ru_address(f, r); }
+    $if (t > RT_TUPLE) { $ret 0; }
     $var: int64 s <- rd(r, 8);
     $if (rd(place, 8) >= 0) { s <- ru_field_slot(r, rd(place, 8)); }
     $ret em_load_slot(f, t, s);
