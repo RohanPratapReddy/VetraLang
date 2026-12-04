@@ -1,10 +1,10 @@
 $lang: 6;
 # status: 0
 # toolkit kernel: the signal state of a process (posting, masking, order of delivery, handlers and what they run under, copies and new
-# programs) and the order of a shutdown. Run as a user program; no process is signalled.
+# programs), and deadlines. Run as a user program; no process is signalled.
 $import: user;
 $import: ../../../../../vetra/vdk/vre/vlib/mvc/kernel/signals;
-$import: ../../../../../vetra/vdk/vre/vlib/mvc/kernel/shutdown;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/core/deadline;
 
 $var: int32 wrong;
 $fn: expect(bool holds, int32 number) -> void { $if (!holds && wrong == 0) { wrong <- number; } }
@@ -115,18 +115,13 @@ $fn: copies() -> void {
     ksignal_replaced(&mut other);
     expect(other.actions[SIGNAL_TERMINATE].handler == KSIGNAL_DEFAULT && other.actions[SIGNAL_HANGUP].handler == KSIGNAL_IGNORE && state.actions[SIGNAL_TERMINATE].handler == 0x3000, 51);
 }
-$fn: shutting_down() -> void {
-    $var: Shutdown s;
-    shutdown_start(&mut s, 100, 50);
-    expect(shutdown_step(&mut s, 3, 0) == SHUTDOWN_NOTHING, 60);
-    expect(shutdown_request(&mut s, 1000) == SHUTDOWN_ASK && shutdown_request(&mut s, 1090) == SHUTDOWN_NOTHING, 61);
-    expect(shutdown_step(&mut s, 3, 1099) == SHUTDOWN_NOTHING && shutdown_step(&mut s, 3, 1100) == SHUTDOWN_KILL, 62);
-    expect(shutdown_step(&mut s, 1, 1149) == SHUTDOWN_NOTHING && shutdown_step(&mut s, 1, 1150) == SHUTDOWN_WRITE_OUT && s.abandoned == 1, 63);
-    expect(shutdown_step(&mut s, 1, 1150) == SHUTDOWN_STOP_DEVICES && shutdown_step(&mut s, 1, 1150) == SHUTDOWN_SWITCH_OFF && shutdown_step(&mut s, 1, 1150) == SHUTDOWN_NOTHING, 64);
-    # all gone at once, and a clock that wraps
-    shutdown_start(&mut s, 100, 50);
-    shutdown_request(&mut s, 0xFFFFFFFFFFFFFFF0);
-    expect(shutdown_step(&mut s, 2, 5) == SHUTDOWN_NOTHING && shutdown_step(&mut s, 0, 6) == SHUTDOWN_WRITE_OUT && s.abandoned == 0, 65);
+$fn: deadlines() -> void {
+    $var: Deadline d;
+    deadline_set(&mut d, 1000, 100);
+    expect(!deadline_passed(&d, 1099) && deadline_left(&d, 1040) == 60 && deadline_passed(&d, 1100) && deadline_left(&d, 5000) == 0, 60);
+    # a clock that wraps
+    deadline_set(&mut d, 0xFFFFFFFFFFFFFFF0, 32);
+    expect(!deadline_passed(&d, 15) && deadline_left(&d, 6) == 10 && deadline_passed(&d, 16), 61);
 }
 $fn: main(int64 argc, ptr argv) -> int64 {
     defaults();
@@ -134,6 +129,6 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     handlers();
     stopping();
     copies();
-    shutting_down();
+    deadlines();
     $ret wrong as int64;
 }

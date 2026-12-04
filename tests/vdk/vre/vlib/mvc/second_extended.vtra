@@ -1,0 +1,215 @@
+$lang: 6;
+# status: 0
+# toolkit second extended file system: an image built here byte by byte, read with the toolkit's parsers and checks as a program would use
+# them, every wrong field with its refusal, and thousands of randomly damaged copies walked with bounded loops. Nothing is mounted and no
+# file system of the host is read.
+$import: user;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/filesystem/second_extended;
+
+$var: int32 wrong;
+$fn: expect(bool holds, int32 number) -> void { $if (!holds && wrong == 0) { wrong <- number; } }
+
+$const: uint64 SIZE <- 65536;
+$var: Arr[uint8:65536] image;
+$var: Arr[uint8:65536] pristine;
+
+$fn: put(uint64 at, uint64 count, uint64 value) -> void { $unsafe {
+    $var: uint64 i <- 0;
+    $while (i < count) { image[at + i] <- ((value >&s (8 * i)) & 255) as uint8; i += 1; }
+} }
+$fn: text_at(uint64 at, ptr text, uint64 count) -> void { $unsafe { region_move(&image[0] as ptr + at as int64, text, count); } }
+# one directory record; answers where the next begins
+$fn: record(uint64 at, uint64 inode, uint64 length, ptr name, uint64 count) -> uint64 {
+    put(at, 4, inode);
+    put(at + 4, 2, length);
+    put(at + 6, 1, count);
+    put(at + 7, 1, 1);
+    text_at(at + 8, name, count);
+    $ret at + length;
+}
+# inode table at block 5: 32 inodes of 128 bytes
+$fn: inode(uint64 number, uint64 mode, uint64 size, uint64 sectors, uint64 first) -> uint64 {
+    $var: uint64 at <- 5 * 1024 + (number - 1) * 128;
+    put(at, 2, mode);
+    put(at + 4, 4, size);
+    put(at + 26, 2, 1);
+    put(at + 28, 4, sectors);
+    put(at + 40, 4, first);
+    $ret at;
+}
+# blocks of 1024: 1 superblock, 2 group descriptors, 5 to 8 inodes, 9 the root directory, 11 the text of "hello", 12 the first block of
+# "big", 13 its block of numbers, 14 one of its blocks beyond, 15 and 16 the two levels above its block 268, 17 that block
+$fn: build() -> void {
+    put(1024, 4, 32);
+    put(1024 + 4, 4, 64);
+    put(1024 + 20, 4, 1);
+    put(1024 + 24, 4, 0);
+    put(1024 + 32, 4, 8192);
+    put(1024 + 40, 4, 32);
+    put(1024 + 56, 2, 0xEF53);
+    put(1024 + 76, 4, 1);
+    put(1024 + 84, 4, 11);
+    put(1024 + 88, 2, 128);
+    put(1024 + 96, 4, 2);
+    put(2048 + 8, 4, 5);
+    inode(2, 0x41ED, 1024, 2, 9);
+    inode(11, 0x81A4, 5, 2, 11);
+    $var: uint64 big <- inode(12, 0x81A4, 268 * 1024 + 3, 12, 12);
+    put(big + 40 + 12 * 4, 4, 13);
+    put(big + 40 + 13 * 4, 4, 15);
+    put(13 * 1024, 4, 14);
+    put(15 * 1024, 4, 16);
+    put(16 * 1024, 4, 17);
+    $var: uint64 fast <- inode(14, 0xA1FF, 5, 0, 0);
+    text_at(fast + 40, "hello", 5);
+    $var: uint64 at <- record(9 * 1024, 2, 12, ".", 1);
+    at <- record(at, 2, 12, "..", 2);
+    at <- record(at, 11, 16, "hello", 5);
+    at <- record(at, 0, 12, "", 0);
+    at <- record(at, 12, 12, "big", 3);
+    at <- record(at, 14, 960, "fast", 4);
+    text_at(11 * 1024, "world", 5);
+    text_at(12 * 1024, "first", 5);
+    text_at(14 * 1024, "second", 6);
+    text_at(17 * 1024, "far", 3);
+}
+
+# ---- what a program composes from the pieces -------------------------------------------------------------------------------------------
+$var: ExtendedLayout layout;
+$fn: bytes_at(uint64 offset) -> ptr { $unsafe { $ret &image[0] as ptr + offset as int64; } }
+$fn: open_image() -> int64 { $unsafe { $ret extended_parse_superblock(bytes_at(1024), SIZE, &mut layout); } }
+$fn: read_inode(uint64 number, *ExtendedInode out) -> int64 { $unsafe {
+    $var: uint64 group <- extended_group_at(&layout, number);
+    $if (group == 0 || group > SIZE - 32) { $ret NODES_DAMAGED; }
+    $var: uint64 at <- extended_inode_at(&layout, bytes_at(group), number);
+    $if (at == 0 || at > SIZE - 128) { $ret NODES_DAMAGED; }
+    $ret extended_parse_inode(&layout, bytes_at(at), &mut *out);
+} }
+$fn: block_of(*ExtendedInode n, uint64 index) -> int64 { $unsafe {
+    $var: ExtendedPath path;
+    $if (!extended_path(&layout, index, &mut path)) { $ret NODES_DAMAGED; }
+    $var: int64 number <- extended_pointer(&layout, &n.map[0] as ptr, path.top);
+    $var: uint64 level <- 0;
+    $while (level < path.depth && number > 0) {
+        number <- extended_pointer(&layout, bytes_at(number as uint64 * layout.block), path.slots[level]);
+        level += 1;
+    }
+    $ret number;
+} }
+# the inode a name of the directory in block leads to, or an error; every record is parsed
+$fn: find(uint64 block, ptr name, uint64 count) -> int64 { $unsafe {
+    $var: uint64 at <- 0;
+    $var: ExtendedRecord r;
+    $var: int64 answer <- NODES_MISSING;
+    $while (at < layout.block) {
+        $var: int64 status <- extended_parse_record(&layout, bytes_at(block * layout.block), at, &mut r);
+        $if (status != 0) { $ret status; }
+        $if (r.inode != 0 && r.name_length == count) {
+            $if (region_equal(bytes_at(block * layout.block + r.name_at), name, count)) { answer <- r.inode as int64; }
+        }
+        at += r.length;
+    }
+    $ret answer;
+} }
+$var: ExtendedInode node;
+$fn: reading() -> void { $unsafe {
+    expect(open_image() == 0 && layout.block == 1024 && layout.blocks == 64 && layout.groups == 1 && layout.inode_size == 128 && layout.file_types, 1);
+    expect(read_inode(2, &node) == 0 && (node.mode & NODE_TYPE) == NODE_DIRECTORY && block_of(&node, 0) == 9, 2);
+    expect(find(9, "hello", 5) == 11 && find(9, "big", 3) == 12 && find(9, ".", 1) == 2 && find(9, "hell", 4) == NODES_MISSING && find(9, "fast", 4) == 14, 3);
+    expect(read_inode(11, &node) == 0 && node.size == 5 && block_of(&node, 0) == 11 && region_equal(bytes_at(11 * 1024), "world", 5), 4);
+    expect(read_inode(12, &node) == 0 && block_of(&node, 0) == 12 && block_of(&node, 1) == 0 && block_of(&node, 12) == 14 && block_of(&node, 13) == 0 && block_of(&node, 268) == 17 && block_of(&node, 269) == 0, 5);
+    expect(read_inode(14, &node) == 0 && extended_short_link(&layout, &node) && region_equal(&node.map[0] as ptr, "hello", 5), 6);
+    $var: ExtendedPath p;
+    expect(extended_path(&layout, 11, &mut p) && p.depth == 0 && p.top == 11 && extended_path(&layout, 12 + 255, &mut p) && p.depth == 1 && p.slots[0] == 255 && extended_path(&layout, 268, &mut p) && p.depth == 2 && p.top == 13 && p.slots[0] == 0 && p.slots[1] == 0, 7);
+    expect(extended_path(&layout, 12 + 256 + 65536 + 257, &mut p) && p.depth == 3 && p.top == 14 && p.slots[0] == 0 && p.slots[1] == 1 && p.slots[2] == 1, 8);
+    expect(extended_path(&layout, 12 + 256 + 65536 + 16777215, &mut p) && !extended_path(&layout, 12 + 256 + 65536 + 16777216, &mut p), 9);
+    expect(read_inode(0, &node) == NODES_DAMAGED && read_inode(33, &node) == NODES_DAMAGED && read_inode(13, &node) == NODES_DAMAGED, 10);
+} }
+$fn: restore() -> void { $unsafe { region_move(&image[0] as ptr, &pristine[0] as ptr, SIZE); } }
+# changes one field and answers what opening says
+$fn: opened_with(uint64 at, uint64 count, uint64 value) -> int64 {
+    restore();
+    put(at, count, value);
+    $ret open_image();
+}
+$fn: record_with(uint64 at, uint64 count, uint64 value) -> int64 {
+    restore();
+    put(9 * 1024 + at, count, value);
+    open_image();
+    $ret find(9, "fast", 4);
+}
+$fn: refusals() -> void { $unsafe {
+    expect(opened_with(1080, 2, 0xEF52) == NODES_DAMAGED && opened_with(1048, 4, 7) == NODES_DAMAGED && opened_with(1048, 4, 0xFFFFFFFF) == NODES_DAMAGED, 20);
+    expect(opened_with(1028, 4, 65) == NODES_DAMAGED && opened_with(1028, 4, 2) == NODES_DAMAGED && opened_with(1044, 4, 0) == NODES_DAMAGED, 21);
+    expect(opened_with(1056, 4, 0) == NODES_DAMAGED && opened_with(1056, 4, 8193) == NODES_DAMAGED && opened_with(1064, 4, 0) == NODES_DAMAGED && opened_with(1064, 4, 8193) == NODES_DAMAGED, 22);
+    expect(opened_with(1112, 2, 64) == NODES_DAMAGED && opened_with(1112, 2, 200) == NODES_DAMAGED && opened_with(1112, 2, 2048) == NODES_DAMAGED, 23);
+    expect(opened_with(1100, 4, 2) == NODES_REFUSED && opened_with(1120, 4, 0x42) == NODES_REFUSED && opened_with(1120, 4, 0x80) == NODES_REFUSED, 24);
+    expect(opened_with(1024, 4, 33) == NODES_DAMAGED && opened_with(1024, 4, 1) == NODES_DAMAGED, 25);
+    # the descriptor's inode table
+    expect(opened_with(2056, 4, 0) == 0 && read_inode(2, &node) == NODES_DAMAGED && opened_with(2056, 4, 61) == 0 && read_inode(2, &node) == NODES_DAMAGED, 26);
+    # inodes: type, size, block numbers
+    expect(opened_with(5 * 1024 + 128, 2, 0x31ED) == 0 && read_inode(2, &node) == NODES_DAMAGED && opened_with(5 * 1024 + 128 + 4, 4, 1000) == 0 && read_inode(2, &node) == NODES_DAMAGED, 27);
+    expect(opened_with(5 * 1024 + 128 + 4, 4, 65 * 1024) == 0 && read_inode(2, &node) == NODES_DAMAGED, 28);
+    # the upper half of a size: four terabytes and more exceed what three levels reach, less does not
+    expect(opened_with(5 * 1024 + 11 * 128 + 108, 4, 1) == 0 && read_inode(12, &node) == 0 && node.size == 0x100000000 + 268 * 1024 + 3 && opened_with(5 * 1024 + 11 * 128 + 108, 4, 5) == 0 && read_inode(12, &node) == NODES_DAMAGED, 29);
+    expect(opened_with(5 * 1024 + 11 * 128 + 40, 4, 64) == 0 && read_inode(12, &node) == 0 && block_of(&node, 0) == NODES_DAMAGED && opened_with(13 * 1024, 4, 1) == 0 && read_inode(12, &node) == 0 && block_of(&node, 12) == NODES_DAMAGED, 30);
+    # records: zero length, not a multiple of four, past the block, a name longer than its record, no name, "/", an inode beyond the count
+    expect(record_with(4, 2, 0) == NODES_DAMAGED && record_with(4, 2, 10) == NODES_DAMAGED && record_with(4, 2, 1028) == NODES_DAMAGED && record_with(30, 1, 9) == NODES_DAMAGED, 31);
+    expect(record_with(30, 1, 0) == NODES_DAMAGED && record_with(32, 1, 47) == NODES_DAMAGED && record_with(32, 1, 0) == NODES_DAMAGED && record_with(24, 4, 33) == NODES_DAMAGED, 32);
+} }
+$var: uint64 chance;
+$fn: random() -> uint64 {
+    chance <- chance ^ (chance <&s 13);
+    chance <- chance ^ (chance >&s 7);
+    chance <- chance ^ (chance <&s 17);
+    $ret chance;
+}
+# whatever the parsers accept keeps its promises
+$fn: walk() -> void { $unsafe {
+    $if (open_image() != 0) { $ret; }
+    expect(layout.blocks * layout.block <= SIZE && layout.inode_size <= layout.block, 40);
+    $var: uint64 number <- 1;
+    $while (number <= layout.inodes && number <= 40) {
+        $if (read_inode(number, &node) == 0) {
+            $var: Arr[uint64:6] indexes <- [0, 1, 12, 268, 70000, 16000000];
+            $var: int64 i <- 0;
+            $while (i < 6) {
+                $var: int64 b <- block_of(&node, indexes[i]);
+                expect(b < 0 || b as uint64 * layout.block < SIZE, 41);
+                i += 1;
+            }
+            $if ((node.mode & NODE_TYPE) == NODE_DIRECTORY) {
+                $var: int64 b <- block_of(&node, 0);
+                $if (b > 0) { find(b as uint64, "fast", 4); }
+            }
+        }
+        number += 1;
+    }
+} }
+$fn: damaged() -> void { $unsafe {
+    chance <- 0x2545F4914F6CDD1D;
+    $var: uint64 round <- 0;
+    $while (round < 4000) {
+        restore();
+        $var: uint64 changes <- 1 + random() % 8;
+        $var: uint64 i <- 0;
+        $while (i < changes) {
+            # the superblock, the descriptors, the inodes, the directory and the blocks of numbers
+            $var: Arr[uint64:6] areas <- [1024, 2048, 5120, 9216, 13312, 15360];
+            $var: Arr[uint64:6] widths <- [128, 32, 2048, 128, 16, 1040];
+            $var: uint64 which <- random() % 6;
+            put(areas[which] + random() % widths[which], 1, random() & 255);
+            i += 1;
+        }
+        walk();
+        round += 1;
+    }
+} }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    build();
+    $unsafe { region_move(&pristine[0] as ptr, &image[0] as ptr, SIZE); }
+    reading();
+    refusals();
+    damaged();
+    $ret wrong as int64;
+}

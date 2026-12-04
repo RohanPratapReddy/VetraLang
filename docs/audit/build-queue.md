@@ -151,6 +151,8 @@ Next passes, in the plan's order: file system (index nodes, virtual file system,
 
 First toolkit pass (last a55d5517a): core, memory, hardware, several kernel blocks, serial and PCI, supervision logic; 364 tests reported passing; hardware unproven. `mvc` resumed on the file system, virtual memory, synchronisation and sockets.
 
+Scope rule applied to what was built (second pass): `kernel/shutdown` and the supervisor removed; processes, descriptor table, pipes, driver matching, serial port and panic reduced to types and helpers over caller storage; `filesystem/` added as helpers (block cache, index node types and permissions, paths, second extended layouts and checks, hostile image tests, two `mke2fs` images in scratch read correctly). The list is "Scope rule" in the toolkit's plan.
+
 ### `vre` regroup, owner approved (2026-12-04): "regroup"
 
 - Groups: `foundation/` (layout, files, module_catalog, modules), `settings/` (config, policy, profiles), `delivery/` (install, distribution, integrity), `operation/` (launcher, hosting, diagnostics, conformance, registry). `vlib/`, `vvm/` and `vpi.vtra` stay.

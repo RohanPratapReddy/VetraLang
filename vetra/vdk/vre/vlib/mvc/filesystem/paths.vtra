@@ -1,0 +1,45 @@
+$lang: 6;
+# mvc toolkit, file system: pieces for walking paths. A path is bytes with a length; names are separated by "/". Walking, mounting and
+# following links are the program's: these find the names and put the text of a symbolic link in front of what is left. Plain logic for
+# every profile.
+$import: ../core/region;
+
+$const: uint64 PATH_MOST <- 4095;
+$const: uint64 PATH_LINKS_MOST <- 40;
+
+$struct: PathName { uint64 start; uint64 length; }
+
+$fn: path_is_absolute(ptr path, uint64 length) -> bool { $ret length != 0 && load_u8(path) == 47; }
+# the next name from position at on, which is moved behind it; false at the end
+$fn: path_next(ptr path, uint64 length, &mut uint64 at, &mut PathName name) -> bool {
+    $var: uint64 i <- *at;
+    $while (i < length && load_u8(path + i as int64) == 47) { i += 1; }
+    name.start <- i;
+    $while (i < length && load_u8(path + i as int64) != 47) { i += 1; }
+    name.length <- i - name.start;
+    *at <- i;
+    $ret name.length != 0;
+}
+# the last name, with trailing "/" left out; the bytes before name.start are the directory part. False for a path with no name
+$fn: path_last(ptr path, uint64 length, &mut PathName name) -> bool {
+    $var: uint64 end <- length;
+    $while (end > 0 && load_u8(path + (end - 1) as int64) == 47) { end -= 1; }
+    $var: uint64 start <- end;
+    $while (start > 0 && load_u8(path + (start - 1) as int64) != 47) { start -= 1; }
+    name.start <- start;
+    name.length <- end - start;
+    $ret end != start;
+}
+# the text of a symbolic link followed by what is left of the path (which begins with "/" or is empty), into room of capacity bytes that
+# overlaps neither: the new length, or -1 for an empty text, a text with a zero in it, or a result that does not fit or exceeds PATH_MOST
+$fn: path_splice(ptr text, uint64 text_length, ptr rest, uint64 rest_length, ptr into, uint64 capacity) -> int64 {
+    $if (text_length == 0 || text_length > PATH_MOST || rest_length > PATH_MOST - text_length || text_length + rest_length > capacity) { $ret -1; }
+    $var: uint64 i <- 0;
+    $while (i < text_length) {
+        $if (load_u8(text + i as int64) == 0) { $ret -1; }
+        i += 1;
+    }
+    region_move(into, text, text_length);
+    region_move(into + text_length as int64, rest, rest_length);
+    $ret (text_length + rest_length) as int64;
+}

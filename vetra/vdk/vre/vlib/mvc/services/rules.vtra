@@ -1,0 +1,75 @@
+$lang: 6;
+# mvc toolkit, services: pieces for a program that starts, watches and stops long running programs: whether a rule asks for a new start,
+# a limit of starts within a window, which services are free to start or stop given the ones each needs, and the next step of stopping one
+# that was asked to end. Nothing is started or signalled here and no order is imposed. Times are the caller's, rising, in any unit; they may
+# wrap. Plain logic for every profile.
+
+$const: int32 SERVICE_NEVER_AGAIN <- 0;
+$const: int32 SERVICE_AGAIN_AFTER_FAILURE <- 1;
+$const: int32 SERVICE_ALWAYS_AGAIN <- 2;
+
+$const: int32 STOP_WAIT <- 0;
+# send SIGTERM
+$const: int32 STOP_TERMINATE <- 1;
+# send SIGKILL
+$const: int32 STOP_KILL <- 2;
+# it did not end even when killed
+$const: int32 STOP_GIVE_UP <- 3;
+
+$fn: service_wants_start(int32 rule, bool failed) -> bool { $ret rule == SERVICE_ALWAYS_AGAIN || (rule == SERVICE_AGAIN_AFTER_FAILURE && failed); }
+
+$struct: StartLimit { uint64 from; uint64 starts; uint64 most; uint64 window; }
+$fn: start_limit_set(&mut StartLimit l, uint64 most, uint64 window) -> void {
+    l.from <- 0;
+    l.starts <- 0;
+    l.most <- most;
+    l.window <- window;
+}
+# counts a start at now and answers whether it is within the limit; a refused one is not counted
+$fn: start_limit_admits(&mut StartLimit l, uint64 now) -> bool {
+    $if (l.starts == 0 || now -% l.from >= l.window) { l.from <- now; l.starts <- 0; }
+    $if (l.starts >= l.most) { $ret false; }
+    l.starts += 1;
+    $ret true;
+}
+
+# services are numbers 0 to 63 and sets of them are bits of a word. needs[i]: what service i needs
+$fn: service_may_start(uint64 needs, uint64 up) -> bool { $ret (needs & ~up) == 0; }
+# whether a service that still runs (a bit in running) needs service number
+$fn: service_still_needed(*uint64 needs, uint64 count, uint64 number, uint64 running) -> bool {
+    $if (number >= 64 || count > 64) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $if (i != number && ((running >&s i) & 1) != 0 && ((needs[i] >&s number) & 1) != 0) { $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+# whether the needs can be met at all: no service needs itself through others, and none needs one beyond count
+$fn: service_needs_orderly(*uint64 needs, uint64 count) -> bool {
+    $if (count > 64) { $ret false; }
+    $var: uint64 all <- 0;
+    $if (count == 64) { all <- 0xFFFFFFFFFFFFFFFF; } $else { all <- (1 as uint64 <&s count) - 1; }
+    $var: uint64 up <- 0;
+    $var: uint64 round <- 0;
+    $while (round < count) {
+        $var: uint64 i <- 0;
+        $while (i < count) {
+            $if (service_may_start(needs[i], up)) { up <- up | (1 as uint64 <&s i); }
+            i += 1;
+        }
+        round += 1;
+    }
+    $ret up == all;
+}
+
+# the next step for a service being stopped. sent: the strongest signal sent so far (STOP_WAIT none, STOP_TERMINATE, STOP_KILL), at since
+$fn: stop_step(int32 sent, uint64 since, uint64 now, uint64 grace, uint64 kill_grace) -> int32 {
+    $if (sent == STOP_WAIT) { $ret STOP_TERMINATE; }
+    $if (sent == STOP_TERMINATE) {
+        $if (now -% since >= grace) { $ret STOP_KILL; }
+        $ret STOP_WAIT;
+    }
+    $if (sent == STOP_KILL && now -% since < kill_grace) { $ret STOP_WAIT; }
+    $ret STOP_GIVE_UP;
+}

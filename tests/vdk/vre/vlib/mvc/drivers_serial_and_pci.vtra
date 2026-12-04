@@ -1,8 +1,8 @@
 $lang: 6;
 # status: 0
 # toolkit drivers over imitations: a serial port that keeps its registers and divisor, a configuration window of a few functions with their
-# address registers and capability lists (good and hostile), and the table that binds drivers to devices. Run as a user program; no port and
-# no bus is touched.
+# address registers and capability lists (good and hostile), and matching drivers to devices. Run as a user program; no port and no bus is
+# touched.
 $import: user;
 $import: ../../../../../vetra/vdk/vre/vlib/mvc/drivers/vpi;
 
@@ -35,32 +35,26 @@ $fn: port_write(ptr context, uint64 offset, int64 width, uint64 value) -> void {
 }
 $fn: serial_checks() -> void {
     $var: RegisterBus b;
-    $var: SerialPort p;
+    $var: SerialRegisters p;
     bus_start(&mut b, port_read, port_write, 0 as ptr, 32);
-    expect(serial_port_start(&mut p, &b, 3, 1843200, 9600, 10) == SERIAL_REFUSED && serial_port_start(&mut p, &b, 8, 1843200, 9600, 10) == SERIAL_REFUSED, 1);
-    expect(serial_port_start(&mut p, &b, 4, 1843200, 0, 10) == SERIAL_REFUSED && serial_port_start(&mut p, &b, 4, 1843200, 1, 10) == SERIAL_REFUSED && serial_port_start(&mut p, &b, 4, 1843200, 4000000, 10) == SERIAL_REFUSED, 2);
-    expect(serial_port_try_put(&mut p, 1) == SERIAL_NO_DEVICE, 3);
-    expect(serial_port_start(&mut p, &b, 4, 1843200, 9600, 10) == SERIAL_GOOD && divisor[0] == 12 && divisor[1] == 0 && registers[3] == 3 && registers[1] == 0 && registers[2] == 7 && registers[4] == 11, 4);
-    expect(serial_port_start(&mut p, &b, 4, 1843200, 2, 10) == SERIAL_GOOD && divisor[0] == 0 && divisor[1] == 225, 5);
-    expect(serial_port_send(&mut p, "hello", 5) == 5 && sent_count == 5 && sent[0] == 104 && sent[4] == 111, 6);
+    expect(!serial_registers_set(&mut p, &b, 3) && !serial_registers_set(&mut p, &b, 8) && serial_registers_set(&mut p, &b, 4), 1);
+    expect(serial_divisor(1843200, 9600) == 12 && serial_divisor(1843200, 2) == 57600 && serial_divisor(1843200, 0) == 0 && serial_divisor(1843200, 1) == 0 && serial_divisor(1843200, 4000000) == 0, 2);
+    serial_load_divisor(&mut p, 57600, SERIAL_LINE_EIGHT_BITS | SERIAL_LINE_DIVISOR);
+    expect(divisor[0] == 0 && divisor[1] == 225 && registers[3] == 3, 3);
+    expect(serial_answers(&mut p), 4);
+    expect(serial_try_put(&mut p, 104) == SERIAL_GOOD && sent_count == 1 && sent[0] == 104, 5);
     busy_for <- 1;
-    expect(serial_port_try_put(&mut p, 33) == SERIAL_NOTHING && sent_count == 5, 7);
-    busy_for <- 10;
-    expect(serial_port_put(&mut p, 33) == SERIAL_GOOD && sent_count == 6, 8);
-    busy_for <- 1000;
-    expect(serial_port_put(&mut p, 34) == SERIAL_NOTHING && sent_count == 6 && serial_port_send(&mut p, "xy", 2) == 0, 9);
-    busy_for <- 0;
+    expect(serial_try_put(&mut p, 33) == SERIAL_NOTHING && sent_count == 1 && serial_try_put(&mut p, 33) == SERIAL_GOOD, 6);
     $var: uint8 got <- 7;
-    expect(serial_port_try_get(&mut p, &mut got) == SERIAL_NOTHING && got == 7, 10);
+    expect(serial_try_get(&mut p, &mut got) == SERIAL_NOTHING && got == 7, 7);
     status_extra <- 1;
     registers[0] <- 65;
-    expect(serial_port_try_get(&mut p, &mut got) == SERIAL_BYTE && got == 65, 11);
+    expect(serial_try_get(&mut p, &mut got) == SERIAL_BYTE && got == 65, 8);
     status_extra <- 9;
     registers[0] <- 66;
-    expect(serial_port_try_get(&mut p, &mut got) == SERIAL_LINE_ERROR && got == 65 && p.line_errors == 1, 12);
+    expect(serial_try_get(&mut p, &mut got) == SERIAL_LINE_ERROR && got == 65, 9);
     absent <- true;
-    expect(serial_port_try_get(&mut p, &mut got) == SERIAL_NO_DEVICE && serial_port_put(&mut p, 1) == SERIAL_NO_DEVICE, 13);
-    expect(serial_port_start(&mut p, &b, 4, 1843200, 9600, 10) == SERIAL_NO_DEVICE && serial_port_try_put(&mut p, 1) == SERIAL_NO_DEVICE, 14);
+    expect(serial_try_get(&mut p, &mut got) == SERIAL_NO_DEVICE && serial_try_put(&mut p, 1) == SERIAL_NO_DEVICE && !serial_answers(&mut p), 10);
 }
 
 # ---- the configuration window -----------------------------------------------------------------------------------------------------------
@@ -167,42 +161,19 @@ $fn: pci_checks() -> void {
 }
 
 # ---- binding ----------------------------------------------------------------------------------------------------------------------------
-$var: Arr[uint64:8] trace;
-$var: uint64 traced;
-$var: bool refuse_first;
-$fn: probe_one(ptr context, ptr handle) -> bool { $ret !refuse_first; }
-$fn: probe_any(ptr context, ptr handle) -> bool { $ret true; }
-$fn: stop_note(ptr context, ptr handle) -> void { trace[traced] <- handle as uint64; traced += 1; }
-$var: Driver special;
-$var: Driver general;
-$var: Arr[*Driver:2] slots;
-$var: Arr[Device:3] devices;
+$var: Arr[DriverMatch:2] matches;
 $fn: binding_checks() -> void { $unsafe {
-    $var: Drivers d;
-    expect(!drivers_start(&mut d, 0 as * *Driver, 2) && drivers_register(&mut d, &special) == BINDING_FULL && drivers_start(&mut d, &slots[0], 2), 40);
-    special.wanted.kind <- 1;
-    special.wanted.vendor <- 0x1AF4;
-    special.wanted.device <- 0x1000;
-    special.class_mask <- 0;
-    special.probe <- probe_one;
-    special.stop <- stop_note;
-    general.wanted.kind <- 1;
-    general.wanted.vendor <- BINDING_ANY;
-    general.wanted.device <- BINDING_ANY;
-    general.wanted.class_value <- 0x020000;
-    general.class_mask <- 0xFF0000;
-    general.probe <- probe_any;
-    general.stop <- stop_note;
-    expect(drivers_register(&mut d, &special) == 0 && drivers_register(&mut d, &special) == BINDING_BUSY && drivers_register(&mut d, &general) == 0 && drivers_register(&mut d, 0 as ptr as *Driver) == BINDING_REFUSED, 41);
-    device_start(&devices[0], 1, 0x1AF4, 0x1000, 0x020000, 100 as ptr);
-    device_start(&devices[1], 1, 7, 8, 0x020123, 200 as ptr);
-    device_start(&devices[2], 2, 0x1AF4, 0x1000, 0x020000, 300 as ptr);
-    expect(drivers_attach(&mut d, &devices[0]) == 0 && devices[0].driver as ptr as uint64 == &special as ptr as uint64 && drivers_attach(&mut d, &devices[0]) == BINDING_BUSY, 42);
-    expect(drivers_attach(&mut d, &devices[1]) == 0 && devices[1].driver as ptr as uint64 == &general as ptr as uint64 && drivers_attach(&mut d, &devices[2]) == BINDING_NO_DRIVER, 43);
-    expect(drivers_stop_all(&devices[0], 3) == 2 && trace[0] == 200 && trace[1] == 100 && drivers_detach(&devices[0]) == BINDING_REFUSED, 44);
-    # the first driver that matches turns the device down: the next one that matches takes it
-    refuse_first <- true;
-    expect(drivers_attach(&mut d, &devices[0]) == 0 && devices[0].driver as ptr as uint64 == &general as ptr as uint64, 45);
+    device_identity_set(&mut matches[0].wanted, 1, 0x1AF4, 0x1000, 0);
+    matches[0].class_mask <- 0;
+    device_identity_set(&mut matches[1].wanted, 1, BINDING_ANY, BINDING_ANY, 0x020000);
+    matches[1].class_mask <- 0xFF0000;
+    $var: DeviceIdentity d;
+    device_identity_set(&mut d, 1, 0x1AF4, 0x1000, 0x020000);
+    expect(driver_next_match(&matches[0], 2, 0, &d) == 0 && driver_next_match(&matches[0], 2, 1, &d) == 1 && driver_next_match(&matches[0], 2, 2, &d) == -1, 40);
+    device_identity_set(&mut d, 1, 7, 8, 0x020123);
+    expect(driver_next_match(&matches[0], 2, 0, &d) == 1, 41);
+    device_identity_set(&mut d, 2, 0x1AF4, 0x1000, 0x020000);
+    expect(driver_next_match(&matches[0], 2, 0, &d) == -1, 42);
 } }
 $fn: main(int64 argc, ptr argv) -> int64 {
     serial_checks();

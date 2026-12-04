@@ -1,0 +1,119 @@
+$lang: 6;
+# status: 0
+# toolkit file system pieces: the block cache over an imitation device that can fail, permission checks on index nodes, and the names of a
+# path. Run as a user program; nothing of the host's file systems is used.
+$import: user;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/filesystem/block;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/filesystem/nodes;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/filesystem/paths;
+
+$var: int32 wrong;
+$fn: expect(bool holds, int32 number) -> void { $if (!holds && wrong == 0) { wrong <- number; } }
+
+$var: Arr[uint8:4096] disk;
+$var: uint64 reads;
+$var: uint64 writes;
+$var: bool broken;
+$fn: disk_read(ptr context, uint64 number, ptr into) -> int64 {
+    $if (broken) { $ret 1; }
+    reads += 1;
+    $unsafe { region_move(into, &disk[0] as ptr + (number * 512) as int64, 512); }
+    $ret 0;
+}
+$fn: disk_write(ptr context, uint64 number, ptr from) -> int64 {
+    $if (broken) { $ret 1; }
+    writes += 1;
+    $unsafe { region_move(&disk[0] as ptr + (number * 512) as int64, from, 512); }
+    $ret 0;
+}
+$var: Arr[CacheSlot:2] cache_slots;
+$var: Arr[uint8:1024] cache_blocks;
+$var: BlockDevice device;
+$fn: cache_checks() -> void { $unsafe {
+    $var: BlockCache c;
+    device.read <- disk_read;
+    device.write <- disk_write;
+    device.context <- 0 as ptr;
+    device.size <- 513;
+    device.count <- 8;
+    device.writable <- true;
+    expect(!block_cache_start(&c, &device, &cache_slots[0], &cache_blocks[0] as ptr, 2), 1);
+    device.size <- 512;
+    expect(block_cache_start(&c, &device, &cache_slots[0], &cache_blocks[0] as ptr, 2), 2);
+    $var: uint64 i <- 0;
+    $while (i < 4096) { disk[i] <- (i // 512) as uint8; i += 1; }
+    expect(block_cache_take(&c, 8) == BLOCK_REFUSED && block_cache_release(&c, 0, false) == BLOCK_REFUSED, 3);
+    $var: int64 a <- block_cache_take(&c, 3);
+    $var: int64 b <- block_cache_take(&c, 4);
+    expect(a >= 0 && b >= 0 && a != b && load_u8(block_cache_data(&c, a as uint64)) == 3 && block_cache_take(&c, 5) == BLOCK_BUSY, 4);
+    $var: int64 again <- block_cache_take(&c, 3);
+    expect(again == a && reads == 2 && block_cache_release(&c, a, false) == 0, 5);
+    store_u8(block_cache_data(&c, a as uint64), 99);
+    expect(block_cache_release(&c, a, true) == 0 && block_cache_release(&c, a, false) == BLOCK_REFUSED && writes == 0, 6);
+    # the changed block is written before its place goes to another; a device that fails keeps it
+    broken <- true;
+    expect(block_cache_take(&c, 5) == BLOCK_DEVICE_FAILED && block_cache_flush(&c) == BLOCK_DEVICE_FAILED, 7);
+    broken <- false;
+    $var: int64 d <- block_cache_take(&c, 5);
+    expect(d == a && writes == 1 && disk[3 * 512] == 99 && block_cache_release(&c, d, false) == 0 && block_cache_release(&c, b, true) == 0, 8);
+    expect(block_cache_flush(&c) == 0 && writes == 2 && block_cache_flush(&c) == 0 && writes == 2, 9);
+    device.writable <- false;
+    d <- block_cache_take(&c, 6);
+    expect(block_cache_release(&c, d, true) == BLOCK_READ_ONLY && block_device_write(&device, 0, &cache_blocks[0] as ptr) == BLOCK_READ_ONLY, 10);
+    $var: Arr[uint8:512] room;
+    $var: Arr[uint8:8] got;
+    device.writable <- true;
+    expect(block_device_bytes(&device, &room[0] as ptr, 1020, 8, &got[0] as ptr) == 0 && got[3] == 1 && got[4] == 2, 11);
+    expect(block_device_bytes(&device, &room[0] as ptr, 4090, 7, &got[0] as ptr) == BLOCK_REFUSED && block_device_bytes(&device, &room[0] as ptr, 0xFFFFFFFFFFFFFFFF, 2, &got[0] as ptr) == BLOCK_REFUSED, 12);
+} }
+
+$fn: permissions() -> void {
+    $var: NodeInfo n;
+    n.mode <- NODE_FILE | 0x1A0;
+    n.owner <- 100;
+    n.group <- 50;
+    $var: Credentials who;
+    who.user <- 100;
+    who.group <- 9;
+    expect(node_may(&n, &who, MAY_READ | MAY_WRITE) && !node_may(&n, &who, MAY_EXECUTE) && !node_may(&n, &who, 8), 20);
+    who.user <- 101;
+    who.group <- 50;
+    expect(node_may(&n, &who, MAY_READ) && !node_may(&n, &who, MAY_WRITE), 21);
+    who.group <- 51;
+    expect(!node_may(&n, &who, MAY_READ) && node_may(&n, &who, 0), 22);
+    who.user <- 0;
+    expect(node_may(&n, &who, MAY_READ | MAY_WRITE) && !node_may(&n, &who, MAY_EXECUTE), 23);
+    n.mode <- NODE_FILE | 1;
+    expect(node_may(&n, &who, MAY_EXECUTE), 24);
+    $var: NodeInfo d;
+    d.mode <- NODE_DIRECTORY | NODE_STICKY | NODE_SET_GROUP | 0x1FF;
+    d.owner <- 0;
+    d.group <- 77;
+    expect(node_may(&d, &who, MAY_EXECUTE), 25);
+    who.user <- 101;
+    who.group <- 50;
+    expect(!node_may_remove(&d, &n, &who), 26);
+    who.user <- 100;
+    expect(node_may_remove(&d, &n, &who), 27);
+    expect(node_made_group(&d, &who) == 77 && node_made_mode(&d, NODE_DIRECTORY | 0x1ED) == (NODE_DIRECTORY | NODE_SET_GROUP | 0x1ED) && node_made_mode(&d, NODE_FILE) == NODE_FILE, 28);
+    expect(node_may_change(&n, &who, 100, 50) && !node_may_change(&n, &who, 101, 50) && !node_may_change(&n, &who, 100, 7), 29);
+    expect(node_name_good("a", 1) && !node_name_good(".", 1) && !node_name_good("..", 2) && node_name_good("...", 3) && !node_name_good("a/b", 3) && !node_name_good("", 0), 30);
+}
+$var: Arr[uint8:64] room;
+$fn: paths() -> void { $unsafe {
+    $var: ptr path <- "//one/two/./x//";
+    $var: uint64 at <- 0;
+    $var: PathName name;
+    expect(path_is_absolute(path, 15) && !path_is_absolute(path, 0) && !path_is_absolute("a", 1), 40);
+    expect(path_next(path, 15, &mut at, &mut name) && name.start == 2 && name.length == 3 && path_next(path, 15, &mut at, &mut name) && name.start == 6, 41);
+    expect(path_next(path, 15, &mut at, &mut name) && name.length == 1 && path_next(path, 15, &mut at, &mut name) && name.start == 12 && !path_next(path, 15, &mut at, &mut name) && at == 15, 42);
+    expect(path_last(path, 15, &mut name) && name.start == 12 && name.length == 1 && !path_last("///", 3, &mut name) && !path_last("", 0, &mut name) && path_last("ab", 2, &mut name) && name.start == 0, 43);
+    expect(path_splice("to", 2, "/rest", 5, &room[0] as ptr, 64) == 7 && room[0] == 116 && room[2] == 47 && room[6] == 116, 44);
+    expect(path_splice("", 0, "/x", 2, &room[0] as ptr, 64) == -1 && path_splice("to", 2, "/rest", 5, &room[0] as ptr, 6) == -1 && path_splice("t\x00", 2, "", 0, &room[0] as ptr, 64) == -1 && path_splice("t", 4096, "", 0, &room[0] as ptr, 64) == -1 && path_splice("t", 1, "r", 0xFFFFFFFFFFFFFFFF, &room[0] as ptr, 64) == -1, 45);
+} }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    cache_checks();
+    permissions();
+    paths();
+    $ret wrong as int64;
+}

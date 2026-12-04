@@ -1,0 +1,97 @@
+$lang: 6;
+# mvc toolkit, file system: types of index nodes and the checks of who may do what with one, for a file system and a name space that the
+# program writes. Mode bits and error values are those of Linux. Plain logic for every profile.
+
+$const: uint32 NODE_TYPE <- 0xF000;
+$const: uint32 NODE_SOCKET <- 0xC000;
+$const: uint32 NODE_LINK <- 0xA000;
+$const: uint32 NODE_FILE <- 0x8000;
+$const: uint32 NODE_BLOCK_DEVICE <- 0x6000;
+$const: uint32 NODE_DIRECTORY <- 0x4000;
+$const: uint32 NODE_CHARACTER_DEVICE <- 0x2000;
+$const: uint32 NODE_FIFO <- 0x1000;
+$const: uint32 NODE_SET_USER <- 0x800;
+$const: uint32 NODE_SET_GROUP <- 0x400;
+# in a directory with this bit, only the owner of a name (or of the directory) may take it away
+$const: uint32 NODE_STICKY <- 0x200;
+$const: uint32 NODE_PERMISSIONS <- 0xFFF;
+
+$const: uint32 MAY_EXECUTE <- 1;
+$const: uint32 MAY_WRITE <- 2;
+$const: uint32 MAY_READ <- 4;
+
+$const: int64 NODES_NOT_PERMITTED <- -1;
+$const: int64 NODES_MISSING <- -2;
+$const: int64 NODES_DAMAGED <- -5;
+$const: int64 NODES_NO_ACCESS <- -13;
+$const: int64 NODES_BUSY <- -16;
+$const: int64 NODES_EXISTS <- -17;
+$const: int64 NODES_OTHER_SYSTEM <- -18;
+$const: int64 NODES_NOT_DIRECTORY <- -20;
+$const: int64 NODES_IS_DIRECTORY <- -21;
+$const: int64 NODES_REFUSED <- -22;
+$const: int64 NODES_TOO_LARGE <- -27;
+$const: int64 NODES_FULL <- -28;
+$const: int64 NODES_READ_ONLY <- -30;
+$const: int64 NODES_TOO_MANY_LINKS <- -31;
+$const: int64 NODES_NAME_TOO_LONG <- -36;
+$const: int64 NODES_NOT_EMPTY <- -39;
+$const: int64 NODES_LINK_CIRCLE <- -40;
+
+$const: uint64 NODE_NAME_MOST <- 255;
+
+$struct: NodeInfo {
+    uint64 number;
+    uint32 mode;
+    uint32 owner;
+    uint32 group;
+    uint32 links;
+    uint64 size;
+}
+$struct: Credentials { uint32 user; uint32 group; }
+
+# whether who may do all of wanted (MAY_ bits) with the node. User 0 may read and write everything, search every directory, and run a file
+# that anybody may run. Otherwise one set of three bits applies: the owner's, else the group's, else everybody's. No extra groups here
+$fn: node_may(&NodeInfo n, &Credentials who, uint32 wanted) -> bool {
+    $if (wanted > 7) { $ret false; }
+    $if (who.user == 0) {
+        $if ((wanted & MAY_EXECUTE) == 0 || (n.mode & NODE_TYPE) == NODE_DIRECTORY) { $ret true; }
+        $ret (n.mode & 0x49) != 0;
+    }
+    $var: uint32 bits <- n.mode & 7;
+    $if (who.user == n.owner) { bits <- (n.mode >&s 6) & 7; }
+    $else $if (who.group == n.group) { bits <- (n.mode >&s 3) & 7; }
+    $ret (bits & wanted) == wanted;
+}
+# whether who may take away the name of the node from the directory
+$fn: node_may_remove(&NodeInfo directory, &NodeInfo n, &Credentials who) -> bool {
+    $if (!node_may(directory, who, MAY_WRITE | MAY_EXECUTE)) { $ret false; }
+    $if ((directory.mode & NODE_STICKY) == 0 || who.user == 0) { $ret true; }
+    $ret who.user == n.owner || who.user == directory.owner;
+}
+# the group a node made in the directory gets, and its mode: a directory with NODE_SET_GROUP hands on its group, and the bit to directories
+$fn: node_made_group(&NodeInfo directory, &Credentials who) -> uint32 {
+    $if ((directory.mode & NODE_SET_GROUP) != 0) { $ret directory.group; }
+    $ret who.group;
+}
+$fn: node_made_mode(&NodeInfo directory, uint32 mode) -> uint32 {
+    $if ((directory.mode & NODE_SET_GROUP) != 0 && (mode & NODE_TYPE) == NODE_DIRECTORY) { $ret mode | NODE_SET_GROUP; }
+    $ret mode;
+}
+# whether who may change the node to these permissions, owner and group: the owner may change permissions and give the node to its own
+# group, user 0 anything
+$fn: node_may_change(&NodeInfo n, &Credentials who, uint32 owner, uint32 group) -> bool {
+    $if (who.user == 0) { $ret true; }
+    $ret who.user == n.owner && owner == n.owner && (group == n.group || group == who.group);
+}
+$fn: node_name_good(ptr name, uint64 length) -> bool {
+    $if (length == 0 || length > NODE_NAME_MOST) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < length) {
+        $var: uint8 c <- load_u8(name + i as int64);
+        $if (c == 0 || c == 47) { $ret false; }
+        i += 1;
+    }
+    $if (load_u8(name) == 46 && (length == 1 || (length == 2 && load_u8(name + 1) == 46))) { $ret false; }
+    $ret true;
+}

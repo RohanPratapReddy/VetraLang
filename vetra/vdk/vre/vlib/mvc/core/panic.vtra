@@ -1,16 +1,19 @@
 $lang: 6;
-# mvc toolkit, core: what happens when a program must not go on. The program registers a function that reports the message (a serial port,
-# the frame buffer); panic calls it once and stands still. A panic while one is being reported goes straight to the standstill. The
-# standstill is assembly, so this module is for the firmware and kernel profiles. It has never run on a machine; a hosted test registers a
-# sink that ends the process.
+# mvc toolkit, core: helpers for a program that must not go on. The program keeps the record - its report function (a serial port, the frame
+# buffer) and that function's context - and passes it in; the toolkit holds no state of its own. panic calls the report once and stands
+# still; a panic from inside the report goes straight to the standstill. The standstill is assembly, so this module is for the firmware and
+# kernel profiles. It has never run on a machine; a hosted test gives a report that ends the process.
 
-$var: $fn(ptr) panic_sink;
-$var: bool panic_has_sink;
-$var: bool panic_reporting;
+$struct: PanicReport {
+    $fn(ptr, ptr) -> void say;
+    ptr context;
+    bool saying;
+}
 
-$fn: panic_register($fn(ptr) sink) -> void {
-    panic_sink <- sink;
-    panic_has_sink <- true;
+$fn: panic_report_set(&mut PanicReport r, $fn(ptr, ptr) -> void say, ptr context) -> void {
+    r.say <- say;
+    r.context <- context;
+    r.saying <- false;
 }
 
 @cfg(target_arch = "x86_64")
@@ -34,12 +37,12 @@ $fn: panic_stand() -> void {
     } } }
 }
 
-$fn: panic(ptr message) -> void {
-    $if (panic_has_sink && !panic_reporting) {
-        panic_reporting <- true;
-        panic_sink(message);
+$fn: panic(&mut PanicReport r, ptr message) -> void {
+    $if (!r.saying) {
+        r.saying <- true;
+        r.say(r.context, message);
     }
     panic_stand();
 }
-# panic with the message unless the condition holds; the toolkit's own checks of the caller use it
-$fn: panic_unless(bool holds, ptr message) -> void { $if (!holds) { panic(message); } }
+# panic with the message unless the condition holds
+$fn: panic_unless(&mut PanicReport r, bool holds, ptr message) -> void { $if (!holds) { panic(r, message); } }

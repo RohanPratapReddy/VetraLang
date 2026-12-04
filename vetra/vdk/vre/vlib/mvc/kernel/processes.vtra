@@ -1,10 +1,8 @@
 $lang: 6;
-# mvc toolkit, kernel: processes and their numbers. Making a process out of another, replacing its program, ending, waiting for a child,
-# what happens to the children of one that ends (the first process takes them) and to one nobody has waited for yet (it stays, with its
-# status), process groups, and sending signals by number or group. Rules, error values and the form of a status are those of Linux. This is
-# the bookkeeping: address spaces, files and registers are the caller's, who makes them when this succeeds. Not here: users and who may
-# signal whom, sessions and terminals, waiting for stops. One place uses a table at a time. For the kernel and firmware profiles (and hosted
-# tests).
+# mvc toolkit, kernel: types and rules of process numbers, parents, groups and statuses, with the forms and error values of Linux. These are
+# the pieces a program's own process management composes: choosing a number, forming and reading a status, selecting which children a wait
+# asks for and which processes a signal reaches, checking a change of group, handing the children of an ended process on. No process is made,
+# ended or signalled here. Plain logic for every profile.
 $import: signals;
 
 $const: int32 PROCESS_FREE <- 0;
@@ -16,7 +14,6 @@ $const: int64 PROCESS_GOOD <- 0;
 $const: int64 PROCESS_NOT_ALLOWED <- -1;
 $const: int64 PROCESS_NONE <- -3;
 $const: int64 PROCESS_NO_CHILD <- -10;
-$const: int64 PROCESS_FULL <- -11;
 $const: int64 PROCESS_HAS_EXECUTED <- -13;
 $const: int64 PROCESS_REFUSED <- -22;
 
@@ -24,225 +21,87 @@ $const: int64 PROCESS_FIRST <- 1;
 # PID_MAX_LIMIT of linux/threads.h on 64 bits
 $const: int64 PROCESS_NUMBER_MOST <- 4194304;
 
-$struct: Kprocess {
+$struct: ProcessRecord {
     int32 state;
     bool executed;
     int64 id;
     int64 parent;
     int64 group;
     int64 status;
-    KsignalState signals;
-}
-$struct: KprocessTable {
-    *Kprocess slots;
-    uint64 count;
-    int64 last;
-    int64 most;
 }
 
-# slots is storage of the caller; most is the highest number given out, above count so that numbers are not used again at once. The first
-# process, number 1, in its own group, is made here
-$fn: kprocesses_start(&mut KprocessTable t, *Kprocess slots, uint64 count, int64 most) -> bool {
-    t.slots <- slots;
-    t.count <- 0;
-    t.last <- PROCESS_FIRST;
-    t.most <- 0;
-    $if (slots as ptr as uint64 == 0 || count == 0 || count > 65536) { $ret false; }
-    $if (most <= count as int64 || most > PROCESS_NUMBER_MOST) { $ret false; }
-    t.count <- count;
-    t.most <- most;
+# whether a record of the array uses the number, as a process or as a group
+$fn: process_number_taken(*ProcessRecord records, uint64 count, int64 number) -> bool {
     $var: uint64 i <- 0;
-    $while (i < count) { slots[i].state <- PROCESS_FREE; i += 1; }
-    $var: *Kprocess p <- &slots[0];
-    p.state <- PROCESS_LIVE;
-    p.executed <- true;
-    p.id <- PROCESS_FIRST;
-    p.parent <- 0;
-    p.group <- PROCESS_FIRST;
-    p.status <- 0;
-    $unsafe { ksignal_start(&mut p.signals); }
-    $ret true;
-}
-# the record of the process with this number, live or ended, or the null pointer
-$fn: kprocess_find(&KprocessTable t, int64 id) -> *Kprocess {
-    $var: uint64 i <- 0;
-    $while (i < t.count) {
-        $if (t.slots[i].state != PROCESS_FREE && t.slots[i].id == id) { $ret &t.slots[i]; }
-        i += 1;
-    }
-    $ret 0 as ptr as *Kprocess;
-}
-$fn: kprocess_live(&KprocessTable t, int64 id) -> *Kprocess {
-    $var: *Kprocess p <- kprocess_find(t, id);
-    $if (p as ptr as uint64 != 0 && p.state != PROCESS_LIVE) { $ret 0 as ptr as *Kprocess; }
-    $ret p;
-}
-# a number in use as a process or as a group is not given out again
-$fn: kprocess_number_taken(&KprocessTable t, int64 number) -> bool {
-    $var: uint64 i <- 0;
-    $while (i < t.count) {
-        $if (t.slots[i].state != PROCESS_FREE && (t.slots[i].id == number || t.slots[i].group == number)) { $ret true; }
+    $while (i < count) {
+        $if (records[i].state != PROCESS_FREE && (records[i].id == number || records[i].group == number)) { $ret true; }
         i += 1;
     }
     $ret false;
 }
-# a copy of the parent: same group, same actions and mask, nothing waiting. The child's number, or an error
-$fn: kprocess_fork(&mut KprocessTable t, int64 parent) -> int64 {
-    $var: *Kprocess from <- kprocess_live(&*t, parent);
-    $if (from as ptr as uint64 == 0) { $ret PROCESS_NONE; }
-    $var: uint64 i <- 0;
-    $while (i < t.count && t.slots[i].state != PROCESS_FREE) { i += 1; }
-    $if (i >= t.count) { $ret PROCESS_FULL; }
-    # at most two numbers per record are taken, so this ends
-    $var: int64 number <- t.last;
+# the next free number after last, going round from most to PROCESS_FIRST + 1; 0 when there is none or the range makes no sense
+$fn: process_number_next(*ProcessRecord records, uint64 count, int64 last, int64 most) -> int64 {
+    $if (most <= PROCESS_FIRST || most > PROCESS_NUMBER_MOST || last < PROCESS_FIRST || count > 0x100000) { $ret 0; }
+    $var: int64 number <- last;
+    # at most two numbers per record are taken
     $var: uint64 tries <- 0;
-    $loop {
+    $while (tries <= 2 * count) {
         number += 1;
-        $if (number > t.most) { number <- PROCESS_FIRST + 1; }
-        $if (!kprocess_number_taken(&*t, number)) { $break; }
+        $if (number > most) { number <- PROCESS_FIRST + 1; }
+        $if (!process_number_taken(records, count, number)) { $ret number; }
         tries += 1;
-        $if (tries > 2 * t.count) { $ret PROCESS_FULL; }
     }
-    t.last <- number;
-    $var: *Kprocess p <- &t.slots[i];
-    p.state <- PROCESS_LIVE;
-    p.executed <- false;
-    p.id <- number;
-    p.parent <- parent;
-    p.group <- from.group;
-    p.status <- 0;
-    $unsafe { ksignal_inherit(&mut p.signals, &from.signals); }
-    $ret number;
+    $ret 0;
 }
-# the process runs another program: handlers go back to their defaults, what was ignored stays ignored, the mask and what waits stay
-$fn: kprocess_execute(&mut KprocessTable t, int64 id) -> int64 {
-    $var: *Kprocess p <- kprocess_live(&*t, id);
-    $if (p as ptr as uint64 == 0) { $ret PROCESS_NONE; }
-    p.executed <- true;
-    $unsafe { ksignal_replaced(&mut p.signals); }
-    $ret PROCESS_GOOD;
-}
-$fn: kprocess_status_of_exit(int64 code) -> int64 { $ret (code & 255) * 256; }
-$fn: kprocess_status_of_signal(int64 number, bool image) -> int64 {
+$fn: process_status_of_exit(int64 code) -> int64 { $ret (code & 255) * 256; }
+$fn: process_status_of_signal(int64 number, bool image) -> int64 {
     $if (image) { $ret (number & 127) | 128; }
     $ret number & 127;
 }
-# tells the parent that a child has ended; a parent that set the signal to be ignored wants no status, and the record is freed at once
-$fn: kprocess_tell_parent(&mut KprocessTable t, *Kprocess child) -> void {
-    $var: *Kprocess p <- kprocess_live(&*t, child.parent);
-    $if (p as ptr as uint64 == 0) { $ret; }
-    $if (p.signals.actions[SIGNAL_CHILD].handler == KSIGNAL_IGNORE) { child.state <- PROCESS_FREE; $ret; }
-    $unsafe { ksignal_post(&mut p.signals, SIGNAL_CHILD); }
-}
-# status: made by kprocess_status_of_exit or _of_signal. The first process cannot end: that is the end of the system and the kernel's affair
-$fn: kprocess_exit(&mut KprocessTable t, int64 id, int64 status) -> int64 {
-    $var: *Kprocess p <- kprocess_live(&*t, id);
-    $if (p as ptr as uint64 == 0) { $ret PROCESS_NONE; }
-    $if (id == PROCESS_FIRST) { $ret PROCESS_NOT_ALLOWED; }
-    p.state <- PROCESS_ENDED;
-    p.status <- status;
-    $var: uint64 i <- 0;
-    $while (i < t.count) {
-        $var: *Kprocess c <- &t.slots[i];
-        $if (c.state != PROCESS_FREE && c.parent == id) {
-            c.parent <- PROCESS_FIRST;
-            $if (c.state == PROCESS_ENDED) { kprocess_tell_parent(&mut *t, c); }
-        }
-        i += 1;
-    }
-    kprocess_tell_parent(t, p);
-    $ret PROCESS_GOOD;
-}
-# whether the child is one the number asks for: above 0 that process, -1 any, 0 one of the caller's group, below -1 one of that group
-$fn: kprocess_asked(*Kprocess c, int64 which, int64 own_group) -> bool {
-    $if (which > 0) { $ret c.id == which; }
+$fn: process_status_exited(int64 status) -> bool { $ret (status & 127) == 0; }
+$fn: process_status_code(int64 status) -> int64 { $ret (status >&s 8) & 255; }
+$fn: process_status_signal(int64 status) -> int64 { $ret status & 127; }
+# whether a wait for which asks for this child: above 0 that process, -1 any, 0 one of the caller's group, below -1 one of that group
+$fn: process_wait_asks(*ProcessRecord child, int64 parent, int64 which, int64 own_group) -> bool {
+    $if (child.state == PROCESS_FREE || child.parent != parent || which < -PROCESS_NUMBER_MOST) { $ret false; }
+    $if (which > 0) { $ret child.id == which; }
     $if (which == -1) { $ret true; }
-    $if (which == 0) { $ret c.group == own_group; }
-    $ret c.group == -which;
+    $if (which == 0) { $ret child.group == own_group; }
+    $ret child.group == -which;
 }
-# takes one ended child: its number, with its status in status and its record freed; 0 while the children asked for all still run (the
-# kernel then sleeps or, asked not to wait, answers 0); PROCESS_NO_CHILD when there is none
-$fn: kprocess_wait(&mut KprocessTable t, int64 parent, int64 which, &mut int64 status) -> int64 {
-    *status <- 0;
-    $var: *Kprocess p <- kprocess_live(&*t, parent);
-    $if (p as ptr as uint64 == 0) { $ret PROCESS_NONE; }
-    $if (which < -PROCESS_NUMBER_MOST) { $ret PROCESS_NO_CHILD; }
-    $var: bool some <- false;
-    $var: uint64 i <- 0;
-    $while (i < t.count) {
-        $var: *Kprocess c <- &t.slots[i];
-        $if (c.state != PROCESS_FREE && c.parent == parent && kprocess_asked(c, which, p.group)) {
-            some <- true;
-            $if (c.state == PROCESS_ENDED) {
-                *status <- c.status;
-                c.state <- PROCESS_FREE;
-                $ret c.id;
-            }
-        }
-        i += 1;
-    }
-    $if (some) { $ret 0; }
-    $ret PROCESS_NO_CHILD;
+# whether a signal sent to which reaches the process: above 0 that one, 0 the caller's group, -1 every one but the first and the caller,
+# below -1 that group
+$fn: process_signal_reaches(*ProcessRecord p, int64 caller, int64 which, int64 own_group) -> bool {
+    $if (p.state == PROCESS_FREE || which < -PROCESS_NUMBER_MOST) { $ret false; }
+    $if (which > 0) { $ret p.id == which; }
+    $if (which == -1) { $ret p.id != PROCESS_FIRST && p.id != caller; }
+    $if (which == 0) { $ret p.group == own_group; }
+    $ret p.group == -which;
 }
-# moves the process id (0: the caller) into group (0: a group of its own number). Only the caller itself or a child that has not yet run
-# another program can be moved, and only into a group of its own number or one that exists
-$fn: kprocess_set_group(&mut KprocessTable t, int64 caller, int64 id, int64 group) -> int64 {
-    $var: *Kprocess c <- kprocess_live(&*t, caller);
-    $if (c as ptr as uint64 == 0) { $ret PROCESS_NONE; }
-    $var: int64 target <- id;
-    $if (target == 0) { target <- caller; }
-    $var: int64 wanted <- group;
-    $if (wanted == 0) { wanted <- target; }
-    $if (wanted < 0) { $ret PROCESS_REFUSED; }
-    $var: *Kprocess p <- kprocess_live(&*t, target);
-    $if (p as ptr as uint64 == 0) { $ret PROCESS_NONE; }
-    $if (target != caller) {
-        $if (p.parent != caller) { $ret PROCESS_NONE; }
-        $if (p.executed) { $ret PROCESS_HAS_EXECUTED; }
+# whether a signal with this action is delivered to the process at all: the first one only gets what it has a handler for
+$fn: process_takes_signal(int64 id, uint64 handler) -> bool { $ret id != PROCESS_FIRST || (handler != KSIGNAL_DEFAULT && handler != KSIGNAL_IGNORE); }
+# a change of group asked by caller: process id into group wanted. target is the record of id; exists says whether wanted is a group in use.
+# 0 when allowed, or the error to answer
+$fn: process_group_check(int64 caller, *ProcessRecord target, int64 wanted, bool exists) -> int64 {
+    $if (wanted <= 0) { $ret PROCESS_REFUSED; }
+    $if (target.state != PROCESS_LIVE) { $ret PROCESS_NONE; }
+    $if (target.id != caller) {
+        $if (target.parent != caller) { $ret PROCESS_NONE; }
+        $if (target.executed) { $ret PROCESS_HAS_EXECUTED; }
     }
-    $if (wanted != target) {
-        $var: bool exists <- false;
-        $var: uint64 i <- 0;
-        $while (i < t.count) {
-            $if (t.slots[i].state != PROCESS_FREE && t.slots[i].group == wanted) { exists <- true; }
-            i += 1;
-        }
-        $if (!exists) { $ret PROCESS_NOT_ALLOWED; }
-    }
-    p.group <- wanted;
+    $if (wanted != target.id && !exists) { $ret PROCESS_NOT_ALLOWED; }
     $ret PROCESS_GOOD;
 }
-# the first process only gets what it has a handler for: not even a kill reaches it otherwise
-$fn: kprocess_post(*Kprocess p, int64 number) -> void {
-    $if (p.state != PROCESS_LIVE || number == 0) { $ret; }
-    $if (p.id == PROCESS_FIRST) {
-        $var: uint64 handler <- p.signals.actions[number].handler;
-        $if (handler == KSIGNAL_DEFAULT || handler == KSIGNAL_IGNORE) { $ret; }
-    }
-    $unsafe { ksignal_post(&mut p.signals, number); }
-}
-# which above 0: that process; 0: the caller's group; -1: every process but the first and the caller; below -1: that group. Signal 0 only
-# asks whether anything would be reached. A process that has ended counts as there and is not changed
-$fn: kprocess_kill(&mut KprocessTable t, int64 caller, int64 which, int64 number) -> int64 {
-    $var: *Kprocess c <- kprocess_live(&*t, caller);
-    $if (c as ptr as uint64 == 0) { $ret PROCESS_NONE; }
-    $if (number != 0 && !signal_standard(number)) { $ret PROCESS_REFUSED; }
-    $if (which < -PROCESS_NUMBER_MOST) { $ret PROCESS_NONE; }
-    $var: int64 own <- c.group;
-    $var: bool reached <- false;
+# gives the children of ended to heir; the number of those among them that had ended themselves, which the heir is to be told of
+$fn: process_hand_on(*ProcessRecord records, uint64 count, int64 ended, int64 heir) -> uint64 {
+    $var: uint64 waiting <- 0;
     $var: uint64 i <- 0;
-    $while (i < t.count) {
-        $var: *Kprocess p <- &t.slots[i];
-        $if (p.state != PROCESS_FREE) {
-            $var: bool asked <- false;
-            $if (which > 0) { asked <- p.id == which; }
-            $else $if (which == -1) { asked <- p.id != PROCESS_FIRST && p.id != caller; }
-            $else $if (which == 0) { asked <- p.group == own; }
-            $else { asked <- p.group == -which; }
-            $if (asked) { reached <- true; kprocess_post(p, number); }
+    $while (i < count) {
+        $if (records[i].state != PROCESS_FREE && records[i].parent == ended) {
+            records[i].parent <- heir;
+            $if (records[i].state == PROCESS_ENDED) { waiting += 1; }
         }
         i += 1;
     }
-    $if (reached) { $ret PROCESS_GOOD; }
-    $ret PROCESS_NONE;
+    $ret waiting;
 }

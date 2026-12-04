@@ -50,7 +50,7 @@ $fn: imitation_checks() -> void {
     expect(bus_wait(&mut c, 0, 1, 0x80, 0x80, 3) && seen[2] == 3 && !bus_wait(&mut c, 0, 1, 0xFF, 0, 5) && seen[2] == 8 && bus_good(&c), 24);
     expect(!bus_wait(&mut c, 8, 1, 0, 0, 5) && !bus_good(&c) && seen[2] == 8, 25);
 }
-$fn: reported(ptr message) -> void {
+$fn: reported(ptr context, ptr message) -> void {
     expect(host_same(message, "the end"), 40);
     # a second panic from inside the report goes to the standstill without calling the report again
     host_leave(host_wrong);
@@ -58,8 +58,9 @@ $fn: reported(ptr message) -> void {
 $fn: main() -> int32 {
     mapped_checks();
     imitation_checks();
-    panic_register(reported);
-    panic_unless(true, "not this one");
-    panic_unless(false, "the end");
+    $var: PanicReport report;
+    panic_report_set(&mut report, reported, 0 as ptr);
+    panic_unless(&mut report, true, "not this one");
+    panic_unless(&mut report, false, "the end");
     $ret 99;
 }

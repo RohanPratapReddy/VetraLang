@@ -1,7 +1,8 @@
 $lang: 6;
-# mvc toolkit, drivers: the serial port of the 16550 family over a register bus (ports on a PC, memory mapped elsewhere), with a path that
-# never waits and one that waits a bounded number of looks. Registers and bits compared with linux/serial_reg.h. Interrupts of the device
-# stay off: this driver asks. Tested against an imitation; no device has been driven.
+# mvc toolkit, drivers: registers and single operations of serial ports of the 16550 family over a register bus (ports on a PC, memory
+# mapped elsewhere): the divisor, the sequence that loads it, a check that something answers, and one attempt to send or receive. Registers
+# and bits compared with linux/serial_reg.h. Initialising a port, waiting, buffering and interrupts are the program's. Tested against an
+# imitation; no device has been driven.
 $import: ../hardware/bus;
 
 $const: uint64 SERIAL_DATA <- 0;
@@ -30,90 +31,64 @@ $const: int64 SERIAL_NOTHING <- -11;
 $const: int64 SERIAL_NO_DEVICE <- -19;
 $const: int64 SERIAL_REFUSED <- -22;
 
-$struct: SerialPort {
+# a port as its registers: stride is the distance between two of them (1, 2, 4 or 8)
+$struct: SerialRegisters {
     RegisterBus bus;
     uint64 stride;
-    uint64 attempts;
-    bool ready;
-    uint64 line_errors;
 }
 
-$fn: serial_port_set(&mut SerialPort p, uint64 which, uint64 value) -> void {
+$fn: serial_registers_set(&mut SerialRegisters p, &RegisterBus bus, uint64 stride) -> bool {
+    bus_copy(&mut p.bus, bus);
+    p.stride <- stride;
+    $if (stride != 1 && stride != 2 && stride != 4 && stride != 8) { p.stride <- 1; p.bus.length <- 0; $ret false; }
+    $ret p.bus.length >= SERIAL_SCRATCH * stride + 1;
+}
+$fn: serial_write(&mut SerialRegisters p, uint64 which, uint64 value) -> void {
     $var: uint64 offset <- which * p.stride;
     bus_write8(&mut p.bus, offset, value as uint8);
 }
-$fn: serial_port_get(&mut SerialPort p, uint64 which) -> uint64 {
+$fn: serial_read(&mut SerialRegisters p, uint64 which) -> uint64 {
     $var: uint64 offset <- which * p.stride;
     $ret bus_read8(&mut p.bus, offset) as uint64;
 }
-
-# bus: the registers of the port; stride: the distance between two registers (1, 2, 4 or 8); clock: the input clock in hertz (1843200 on a
-# PC); baud: bits per second; attempts: how often the waiting calls look before they give up. Eight data bits, no parity, one stop bit
-$fn: serial_port_start(&mut SerialPort p, &RegisterBus bus, uint64 stride, uint64 clock, uint64 baud, uint64 attempts) -> int64 {
-    bus_copy(&mut p.bus, bus);
-    p.stride <- stride;
-    p.attempts <- attempts;
-    p.ready <- false;
-    p.line_errors <- 0;
-    $if (stride != 1 && stride != 2 && stride != 4 && stride != 8) { $ret SERIAL_REFUSED; }
-    $if (p.bus.length < SERIAL_SCRATCH * stride + 1) { $ret SERIAL_REFUSED; }
-    $if (baud == 0 || baud > 0x10000000 || clock > 0x10000000000) { $ret SERIAL_REFUSED; }
+# the divisor for baud bits per second from an input clock in hertz (1843200 on a PC), or 0 when there is none
+$fn: serial_divisor(uint64 clock, uint64 baud) -> uint64 {
+    $if (baud == 0 || baud > 0x10000000 || clock > 0x10000000000) { $ret 0; }
     $var: uint64 divisor <- (clock + 8 * baud) // (16 * baud);
-    $if (divisor == 0 || divisor > 0xFFFF) { $ret SERIAL_REFUSED; }
-    serial_port_set(&mut *p, SERIAL_INTERRUPTS, 0);
-    serial_port_set(&mut *p, SERIAL_LINE, SERIAL_LINE_DIVISOR);
-    serial_port_set(&mut *p, SERIAL_DATA, divisor & 255);
-    serial_port_set(&mut *p, SERIAL_INTERRUPTS, divisor >&s 8);
-    serial_port_set(&mut *p, SERIAL_LINE, SERIAL_LINE_EIGHT_BITS);
-    serial_port_set(&mut *p, SERIAL_FIFO, SERIAL_FIFO_FRESH);
-    serial_port_set(&mut *p, SERIAL_MODEM, SERIAL_MODEM_READY);
-    # a device that is there keeps what is written to its scratch register
-    serial_port_set(&mut *p, SERIAL_SCRATCH, 0x5A);
-    $var: uint64 first <- serial_port_get(&mut *p, SERIAL_SCRATCH);
-    serial_port_set(&mut *p, SERIAL_SCRATCH, 0xA5);
-    $var: uint64 second <- serial_port_get(&mut *p, SERIAL_SCRATCH);
-    $if (!bus_good(&p.bus)) { $ret SERIAL_REFUSED; }
-    $if (first != 0x5A || second != 0xA5) { $ret SERIAL_NO_DEVICE; }
-    p.ready <- true;
-    $ret SERIAL_GOOD;
+    $if (divisor > 0xFFFF) { $ret 0; }
+    $ret divisor;
 }
-# never waits: SERIAL_GOOD when the byte was taken, SERIAL_NOTHING when the port is still busy
-$fn: serial_port_try_put(&mut SerialPort p, uint8 value) -> int64 {
-    $if (!p.ready) { $ret SERIAL_NO_DEVICE; }
-    $var: uint64 status <- serial_port_get(&mut *p, SERIAL_STATUS);
-    # all ones is what an absent device answers
+# loads the divisor and leaves the line control register as line (the divisor latch bit cleared)
+$fn: serial_load_divisor(&mut SerialRegisters p, uint64 divisor, uint64 line) -> void {
+    serial_write(&mut *p, SERIAL_LINE, SERIAL_LINE_DIVISOR);
+    serial_write(&mut *p, SERIAL_DATA, divisor & 255);
+    serial_write(&mut *p, SERIAL_INTERRUPTS, (divisor >&s 8) & 255);
+    serial_write(p, SERIAL_LINE, line & ~SERIAL_LINE_DIVISOR);
+}
+# whether something keeps what is written to its scratch register; the register's content is lost
+$fn: serial_answers(&mut SerialRegisters p) -> bool {
+    serial_write(&mut *p, SERIAL_SCRATCH, 0x5A);
+    $var: uint64 first <- serial_read(&mut *p, SERIAL_SCRATCH);
+    serial_write(&mut *p, SERIAL_SCRATCH, 0xA5);
+    $var: uint64 second <- serial_read(p, SERIAL_SCRATCH);
+    $ret first == 0x5A && second == 0xA5;
+}
+# one attempt: SERIAL_GOOD when the byte was written, SERIAL_NOTHING when the port is busy, SERIAL_NO_DEVICE for the all ones of an absent one
+$fn: serial_try_put(&mut SerialRegisters p, uint8 value) -> int64 {
+    $var: uint64 status <- serial_read(&mut *p, SERIAL_STATUS);
     $if (status == 0xFF) { $ret SERIAL_NO_DEVICE; }
     $if ((status & SERIAL_STATUS_CAN_SEND) == 0) { $ret SERIAL_NOTHING; }
-    serial_port_set(&mut *p, SERIAL_DATA, value as uint64);
+    serial_write(p, SERIAL_DATA, value as uint64);
     $ret SERIAL_GOOD;
 }
-# waits while the port is busy, no longer than the port's attempts
-$fn: serial_port_put(&mut SerialPort p, uint8 value) -> int64 {
-    $var: uint64 n <- 0;
-    $loop {
-        $var: int64 r <- serial_port_try_put(&mut *p, value);
-        $if (r != SERIAL_NOTHING || n >= p.attempts) { $ret r; }
-        n += 1;
-    }
-}
-# the bytes that were sent before the port stayed busy
-$fn: serial_port_send(&mut SerialPort p, ptr bytes, uint64 count) -> uint64 {
-    $var: uint64 sent <- 0;
-    $while (sent < count) {
-        $if (serial_port_put(&mut *p, load_u8(bytes + sent as int64)) != SERIAL_GOOD) { $break; }
-        sent += 1;
-    }
-    $ret sent;
-}
-# never waits: SERIAL_BYTE with the byte in into, SERIAL_NOTHING, or SERIAL_LINE_ERROR for a byte that arrived damaged (it is taken and
-# dropped, and counted)
-$fn: serial_port_try_get(&mut SerialPort p, &mut uint8 into) -> int64 {
-    $if (!p.ready) { $ret SERIAL_NO_DEVICE; }
-    $var: uint64 status <- serial_port_get(&mut *p, SERIAL_STATUS);
+# one attempt: SERIAL_BYTE with the byte in into, SERIAL_NOTHING, or SERIAL_LINE_ERROR for a byte that arrived damaged (it is taken and
+# dropped)
+$fn: serial_try_get(&mut SerialRegisters p, &mut uint8 into) -> int64 {
+    $var: uint64 status <- serial_read(&mut *p, SERIAL_STATUS);
     $if (status == 0xFF) { $ret SERIAL_NO_DEVICE; }
     $if ((status & SERIAL_STATUS_RECEIVED) == 0) { $ret SERIAL_NOTHING; }
-    $var: uint8 value <- serial_port_get(&mut *p, SERIAL_DATA) as uint8;
-    $if ((status & SERIAL_STATUS_ERRORS) != 0) { p.line_errors <- p.line_errors +% 1; $ret SERIAL_LINE_ERROR; }
+    $var: uint8 value <- serial_read(p, SERIAL_DATA) as uint8;
+    $if ((status & SERIAL_STATUS_ERRORS) != 0) { $ret SERIAL_LINE_ERROR; }
     *into <- value;
     $ret SERIAL_BYTE;
 }

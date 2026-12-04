@@ -1,0 +1,16 @@
+$lang: 6;
+# mvc toolkit, core: a length of time that began at a reading of the caller's clock, whatever its unit. The clock may wrap. Plain logic.
+
+$struct: Deadline { uint64 since; uint64 length; }
+
+$fn: deadline_set(&mut Deadline d, uint64 now, uint64 length) -> void {
+    d.since <- now;
+    d.length <- length;
+}
+$fn: deadline_passed(&Deadline d, uint64 now) -> bool { $ret now -% d.since >= d.length; }
+# what is left of it, 0 once it has passed
+$fn: deadline_left(&Deadline d, uint64 now) -> uint64 {
+    $var: uint64 gone <- now -% d.since;
+    $if (gone >= d.length) { $ret 0; }
+    $ret d.length - gone;
+}

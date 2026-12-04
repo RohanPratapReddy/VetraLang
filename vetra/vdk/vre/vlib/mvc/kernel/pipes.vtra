@@ -1,0 +1,38 @@
+$lang: 6;
+# mvc toolkit, kernel: the state of a pipe - a ring of bytes and its numbers of readers and writers - and what one attempt to read or write
+# answers. Nothing waits, wakes or signals here: the program's kernel does that with the answer. One place uses a pipe at a time. Plain
+# logic for the kernel, firmware and user profiles.
+$import: byte_ring;
+
+# no byte now, but there can be later
+$const: int64 PIPE_NOT_NOW <- -11;
+# nobody can ever read what would be written
+$const: int64 PIPE_BROKEN <- -32;
+
+$struct: PipeState {
+    ByteRing ring;
+    uint64 readers;
+    uint64 writers;
+}
+
+$fn: pipe_state_start(&mut PipeState p, ptr storage, uint64 capacity) -> bool {
+    p.readers <- 0;
+    p.writers <- 0;
+    $ret byte_ring_start(&mut p.ring, storage, capacity);
+}
+# one attempt: the bytes taken, 0 at the end (nothing there and no writer), or PIPE_NOT_NOW
+$fn: pipe_state_take(&mut PipeState p, ptr into, uint64 count) -> int64 {
+    $if (count == 0) { $ret 0; }
+    $var: uint64 n <- byte_ring_take(&mut p.ring, into, count);
+    $if (n != 0) { $ret n as int64; }
+    $if (p.writers == 0) { $ret 0; }
+    $ret PIPE_NOT_NOW;
+}
+# one attempt: the bytes accepted, PIPE_BROKEN without a reader, or PIPE_NOT_NOW when there is no room
+$fn: pipe_state_give(&mut PipeState p, ptr from, uint64 count) -> int64 {
+    $if (p.readers == 0) { $ret PIPE_BROKEN; }
+    $if (count == 0) { $ret 0; }
+    $var: uint64 n <- byte_ring_put(&mut p.ring, from, count);
+    $if (n != 0) { $ret n as int64; }
+    $ret PIPE_NOT_NOW;
+}

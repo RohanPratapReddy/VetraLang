@@ -1,0 +1,208 @@
+$lang: 6;
+# mvc toolkit, file system: the layouts of the second extended file system and the checks of everything read from an image of it. The
+# program reads blocks as it likes and passes the bytes in; these parse and validate them and say where to read next. An image is hostile
+# until shown otherwise. Supported: block sizes 1 to 64 KiB, both revisions, the file type feature; an image that needs any other
+# incompatible feature (extents, 64 bit numbers, a journal to replay, ...) is refused. The format has no header on the build host: the
+# layout follows its published description; images made by mke2fs with 1 and 4 KiB blocks were read with these once and their files agreed
+# with the originals. Plain logic for every profile.
+$import: ../core/bits;
+$import: ../core/region;
+$import: nodes;
+
+$const: uint64 EXTENDED_SUPERBLOCK_AT <- 1024;
+$const: uint64 EXTENDED_SUPERBLOCK_BYTES <- 256;
+$const: uint64 EXTENDED_GROUP_BYTES <- 32;
+$const: uint64 EXTENDED_INODE_BYTES <- 128;
+$const: uint64 EXTENDED_MAGIC <- 0xEF53;
+$const: uint64 EXTENDED_ROOT <- 2;
+$const: uint64 EXTENDED_FEATURE_FILE_TYPE <- 0x2;
+$const: uint64 EXTENDED_DIRECT <- 12;
+
+$struct: ExtendedLayout {
+    uint64 block;
+    uint64 blocks;
+    uint64 first_block;
+    uint64 blocks_per_group;
+    uint64 inodes;
+    uint64 inodes_per_group;
+    uint64 inode_size;
+    uint64 first_inode;
+    uint64 groups;
+    bool file_types;
+}
+$struct: ExtendedInode {
+    uint32 mode;
+    uint32 owner;
+    uint32 group;
+    uint32 links;
+    uint64 size;
+    uint64 sectors;
+    uint64 attributes;
+    # the sixty bytes of block numbers, or of a short link's text
+    Arr[uint8:60] map;
+}
+# where the number of a file's block is found: slot top of the inode's map, then depth times a slot in the block that number names
+$struct: ExtendedPath { uint64 top; uint64 depth; Arr[uint64:3] slots; }
+$struct: ExtendedRecord { uint64 inode; uint64 length; uint64 name_at; uint64 name_length; uint64 kind; }
+
+$fn: little_at(ptr bytes, uint64 offset, uint64 count) -> uint64 {
+    $var: uint64 value <- 0;
+    $var: uint64 i <- count;
+    $while (i > 0) { i -= 1; value <- (value <&s 8) | (load_u8(bytes + (offset + i) as int64) as uint64); }
+    $ret value;
+}
+# bytes: the EXTENDED_SUPERBLOCK_BYTES at EXTENDED_SUPERBLOCK_AT of the image; space: the length of the image or device in bytes. 0, or
+# NODES_DAMAGED for an image that is none, makes no sense or does not fit, and NODES_REFUSED for one that needs a feature not read here
+$fn: extended_parse_superblock(ptr bytes, uint64 space, &mut ExtendedLayout out) -> int64 {
+    out.block <- 0;
+    out.blocks <- 0;
+    out.inodes <- 0;
+    $if (little_at(bytes, 56, 2) != EXTENDED_MAGIC) { $ret NODES_DAMAGED; }
+    $var: uint64 inodes <- little_at(bytes, 0, 4);
+    $var: uint64 blocks <- little_at(bytes, 4, 4);
+    $var: uint64 first <- little_at(bytes, 20, 4);
+    $var: uint64 shift <- little_at(bytes, 24, 4);
+    $var: uint64 per_group <- little_at(bytes, 32, 4);
+    $var: uint64 inodes_per_group <- little_at(bytes, 40, 4);
+    $var: uint64 revision <- little_at(bytes, 76, 4);
+    $if (shift > 6) { $ret NODES_DAMAGED; }
+    $var: uint64 block <- 1024 <&s shift;
+    $var: uint64 inode_size <- 128;
+    $var: uint64 first_inode <- 11;
+    $var: uint64 incompatible <- 0;
+    $if (revision > 1) { $ret NODES_REFUSED; }
+    $if (revision == 1) {
+        first_inode <- little_at(bytes, 84, 4);
+        inode_size <- little_at(bytes, 88, 2);
+        incompatible <- little_at(bytes, 96, 4);
+    }
+    $if ((incompatible & ~EXTENDED_FEATURE_FILE_TYPE) != 0) { $ret NODES_REFUSED; }
+    $var: uint64 wanted_first <- 0;
+    $if (block == 1024) { wanted_first <- 1; }
+    $if (first != wanted_first || blocks <= first + 1 || blocks > space // block) { $ret NODES_DAMAGED; }
+    $if (per_group == 0 || per_group > 8 * block || inodes_per_group == 0 || inodes_per_group > 8 * block) { $ret NODES_DAMAGED; }
+    $if (inode_size < 128 || inode_size > block || !bits_power_of_two(inode_size)) { $ret NODES_DAMAGED; }
+    $var: uint64 groups <- (blocks - first + per_group - 1) // per_group;
+    $if (inodes < EXTENDED_ROOT || inodes > groups * inodes_per_group) { $ret NODES_DAMAGED; }
+    # the group descriptors lie behind the superblock's block
+    $if (first + 1 + (groups * EXTENDED_GROUP_BYTES + block - 1) // block > blocks) { $ret NODES_DAMAGED; }
+    out.block <- block;
+    out.blocks <- blocks;
+    out.first_block <- first;
+    out.blocks_per_group <- per_group;
+    out.inodes_per_group <- inodes_per_group;
+    out.inode_size <- inode_size;
+    out.first_inode <- first_inode;
+    out.groups <- groups;
+    out.file_types <- (incompatible & EXTENDED_FEATURE_FILE_TYPE) != 0;
+    out.inodes <- inodes;
+    $ret 0;
+}
+$fn: extended_block_good(&ExtendedLayout s, uint64 number) -> bool { $ret number > s.first_block && number < s.blocks; }
+# the byte offset in the image of the descriptor of the group that holds the inode, or 0 for a number that does not exist
+$fn: extended_group_at(&ExtendedLayout s, uint64 inode) -> uint64 {
+    $if (inode == 0 || inode > s.inodes) { $ret 0; }
+    $ret (s.first_block + 1) * s.block + ((inode - 1) // s.inodes_per_group) * EXTENDED_GROUP_BYTES;
+}
+# descriptor: those EXTENDED_GROUP_BYTES. The byte offset of the inode's first EXTENDED_INODE_BYTES, or 0 when the descriptor is wrong
+$fn: extended_inode_at(&ExtendedLayout s, ptr descriptor, uint64 inode) -> uint64 {
+    $if (inode == 0 || inode > s.inodes) { $ret 0; }
+    $var: uint64 table <- little_at(descriptor, 8, 4);
+    $var: uint64 table_blocks <- (s.inodes_per_group * s.inode_size + s.block - 1) // s.block;
+    $if (!extended_block_good(s, table) || table_blocks > s.blocks - table) { $ret 0; }
+    $ret table * s.block + ((inode - 1) % s.inodes_per_group) * s.inode_size;
+}
+# bytes: the first EXTENDED_INODE_BYTES of an inode that is in use. 0 or NODES_DAMAGED
+$fn: extended_parse_inode(&ExtendedLayout s, ptr bytes, &mut ExtendedInode out) -> int64 {
+    out.mode <- little_at(bytes, 0, 2) as uint32;
+    out.owner <- (little_at(bytes, 2, 2) | (little_at(bytes, 120, 2) <&s 16)) as uint32;
+    out.group <- (little_at(bytes, 24, 2) | (little_at(bytes, 122, 2) <&s 16)) as uint32;
+    out.links <- little_at(bytes, 26, 2) as uint32;
+    out.size <- little_at(bytes, 4, 4);
+    out.sectors <- little_at(bytes, 28, 4);
+    out.attributes <- little_at(bytes, 104, 4);
+    region_move(&out.map[0] as ptr, bytes + 40, 60);
+    # an inode without a name or a type is not a file
+    $if (out.links == 0) { $ret NODES_DAMAGED; }
+    $var: uint32 type <- out.mode & NODE_TYPE;
+    $if (type != NODE_FILE && type != NODE_DIRECTORY && type != NODE_LINK && type != NODE_FIFO && type != NODE_SOCKET && type != NODE_BLOCK_DEVICE && type != NODE_CHARACTER_DEVICE) { $ret NODES_DAMAGED; }
+    # large files keep the upper half of their size where directories keep a list of rights
+    $if (type == NODE_FILE) { out.size <- out.size | (little_at(bytes, 108, 4) <&s 32); }
+    $var: uint64 per <- s.block // 4;
+    $var: uint64 most <- (EXTENDED_DIRECT + per + per * per + per * per * per) * s.block;
+    $if (out.size > most) { $ret NODES_DAMAGED; }
+    $if (type == NODE_DIRECTORY && (out.size % s.block != 0 || out.size // s.block > s.blocks)) { $ret NODES_DAMAGED; }
+    $ret 0;
+}
+# where the number of block index of a file is found; false beyond what three levels reach
+$fn: extended_path(&ExtendedLayout s, uint64 index, &mut ExtendedPath out) -> bool {
+    out.top <- index;
+    out.depth <- 0;
+    out.slots[0] <- 0;
+    out.slots[1] <- 0;
+    out.slots[2] <- 0;
+    $if (index < EXTENDED_DIRECT) { $ret true; }
+    $var: uint64 per <- s.block // 4;
+    $var: uint64 rest <- index - EXTENDED_DIRECT;
+    $var: uint64 span <- per;
+    $var: uint64 depth <- 1;
+    $while (rest >= span) {
+        rest -= span;
+        span <- span * per;
+        depth += 1;
+        $if (depth > 3) { $ret false; }
+    }
+    out.top <- EXTENDED_DIRECT + depth - 1;
+    out.depth <- depth;
+    $var: uint64 level <- 0;
+    $while (level < depth) {
+        span <- span // per;
+        out.slots[level] <- rest // span;
+        rest <- rest % span;
+        level += 1;
+    }
+    $ret true;
+}
+# the block number in slot of words, which is the inode's map or a block of numbers: above 0, 0 for a hole, or NODES_DAMAGED
+$fn: extended_pointer(&ExtendedLayout s, ptr words, uint64 slot) -> int64 {
+    $var: uint64 number <- little_at(words, slot * 4, 4);
+    $if (number != 0 && !extended_block_good(s, number)) { $ret NODES_DAMAGED; }
+    $ret number as int64;
+}
+# a symbolic link short enough lies in the inode where the block numbers would be
+$fn: extended_short_link(&ExtendedLayout s, &ExtendedInode n) -> bool {
+    $var: uint64 own <- 0;
+    $if (n.attributes != 0) { own <- s.block // 512; }
+    $ret (n.mode & NODE_TYPE) == NODE_LINK && n.size < 60 && n.sectors == own;
+}
+# the directory record at offset at of a block of a directory. A record lies inside the block and has a length that moves forward, so a
+# walk by at + length ends. An unused record has inode 0. 0 or NODES_DAMAGED
+$fn: extended_parse_record(&ExtendedLayout s, ptr block, uint64 at, &mut ExtendedRecord out) -> int64 {
+    $if (at >= s.block || at % 4 != 0 || s.block - at < 8) { $ret NODES_DAMAGED; }
+    $var: uint64 left <- s.block - at;
+    $var: uint64 inode <- little_at(block, at, 4);
+    $var: uint64 length <- little_at(block, at + 4, 2);
+    $var: uint64 name_length <- little_at(block, at + 6, 1);
+    $var: uint64 kind <- little_at(block, at + 7, 1);
+    # without the file type feature the two bytes are the length of the name
+    $if (!s.file_types) { name_length <- little_at(block, at + 6, 2); kind <- 0; }
+    # 65535 stands for the whole of a block of 64 KiB
+    $if (length == 65535 && s.block == 65536) { length <- 65536; }
+    $if (length < 8 || length % 4 != 0 || length > left) { $ret NODES_DAMAGED; }
+    $if (inode > s.inodes) { $ret NODES_DAMAGED; }
+    $if (inode != 0) {
+        $if (name_length == 0 || name_length > NODE_NAME_MOST || name_length > length - 8) { $ret NODES_DAMAGED; }
+        $var: uint64 i <- 0;
+        $while (i < name_length) {
+            $var: uint8 c <- load_u8(block + (at + 8 + i) as int64);
+            $if (c == 0 || c == 47) { $ret NODES_DAMAGED; }
+            i += 1;
+        }
+    } $else { name_length <- 0; }
+    out.inode <- inode;
+    out.length <- length;
+    out.name_at <- at + 8;
+    out.name_length <- name_length;
+    out.kind <- kind;
+    $ret 0;
+}

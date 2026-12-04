@@ -1,42 +1,31 @@
 $lang: 6;
-# mvc toolkit, kernel: the device file model. Whatever can be read or written - a device, a pipe, a file of a file system - is a kind of
-# three functions; an open file is one of a kind with its context, and a program holds numbers (descriptors) that point at open files.
-# Duplicates share one open file, which is closed when the last number goes. A function of a kind never waits: it answers FILE_NOT_NOW, and
-# the caller's wait decides whether to sleep and ask again, so that blocking and non blocking use are one path and a signal can end a wait.
-# Error values are those of Linux. One place uses a table at a time. Plain logic for the kernel, firmware and user profiles.
-$import: byte_ring;
+# mvc toolkit, kernel: types and table helpers for a device file model. Whatever can be read or written is a kind of three functions that
+# the program writes; an open file is one of a kind with its context, and descriptors are numbers that point at open files, which duplicates
+# share. These helpers keep that table: they call no function of a kind, wait for nothing and close nothing - the answer of files_close says
+# when the program has to. Error values are those of Linux. One place uses a table at a time. Plain logic for every profile.
 
 $const: uint64 FILE_READS <- 1;
 $const: uint64 FILE_WRITES <- 2;
 # O_NONBLOCK of asm-generic/fcntl.h
 $const: uint64 FILE_DOES_NOT_WAIT <- 0x800;
 
-$const: int64 FILE_INTERRUPTED <- -4;
 $const: int64 FILE_DRIVER_WRONG <- -5;
 $const: int64 FILE_NO_DESCRIPTOR <- -9;
-$const: int64 FILE_NOT_NOW <- -11;
 $const: int64 FILE_REFUSED <- -22;
 $const: int64 FILE_TOO_MANY <- -24;
-$const: int64 FILE_BROKEN <- -32;
 $const: uint64 FILE_TABLE_MOST <- 65536;
 
-# read and write get the context, the bytes and their number, and answer a count no larger than it, 0 at the end, or an error. close is
-# called once
+# read and write get the context, the bytes and their number, and answer a count no larger than it, 0 at the end, or an error
 $struct: FileKind {
     $fn(ptr, ptr, uint64) -> int64 read;
     $fn(ptr, ptr, uint64) -> int64 write;
     $fn(ptr) -> void close;
 }
 $struct: OpenFile {
-    FileKind kind;
+    *FileKind kind;
     ptr context;
     uint64 flags;
     uint64 references;
-}
-# pause is called when a call that may wait could not go on: true to ask again, false to give up (a signal is waiting, or time ran out)
-$struct: FileWait {
-    $fn(ptr) -> bool pause;
-    ptr context;
 }
 $struct: DescriptorTable {
     *OpenFile files;
@@ -69,18 +58,16 @@ $fn: files_free_slot(&DescriptorTable t) -> int64 {
     }
     $ret FILE_TOO_MANY;
 }
-# the lowest free number for a new open file of the kind, or FILE_TOO_MANY; flags say what it may be used for
-$fn: files_open(&mut DescriptorTable t, &FileKind kind, ptr context, uint64 flags) -> int64 {
-    $if ((flags & ~(FILE_READS | FILE_WRITES | FILE_DOES_NOT_WAIT)) != 0) { $ret FILE_REFUSED; }
+# the lowest free number for a new open file, or FILE_TOO_MANY; flags say what it may be used for
+$fn: files_open(&mut DescriptorTable t, *FileKind kind, ptr context, uint64 flags) -> int64 {
+    $if (kind as ptr as uint64 == 0 || (flags & ~(FILE_READS | FILE_WRITES | FILE_DOES_NOT_WAIT)) != 0) { $ret FILE_REFUSED; }
     $var: int64 slot <- files_free_slot(&*t);
     $if (slot < 0) { $ret slot; }
     $var: uint64 i <- 0;
     $while (i < t.file_count) {
         $if (t.files[i].references == 0) {
             $var: *OpenFile f <- &t.files[i];
-            f.kind.read <- kind.read;
-            f.kind.write <- kind.write;
-            f.kind.close <- kind.close;
+            f.kind <- kind;
             f.context <- context;
             f.flags <- flags;
             f.references <- 1;
@@ -98,6 +85,12 @@ $fn: files_find(&DescriptorTable t, int64 descriptor) -> *OpenFile {
     $if (which < 0) { $ret 0 as ptr as *OpenFile; }
     $ret &t.files[which];
 }
+# the open file behind a number if it may be used so, or the null pointer
+$fn: files_usable(&DescriptorTable t, int64 descriptor, uint64 needed) -> *OpenFile {
+    $var: *OpenFile f <- files_find(t, descriptor);
+    $if (f as ptr as uint64 != 0 && (f.flags & needed) != needed) { $ret 0 as ptr as *OpenFile; }
+    $ret f;
+}
 $fn: files_duplicate(&mut DescriptorTable t, int64 descriptor) -> int64 {
     $if (files_find(&*t, descriptor) as ptr as uint64 == 0) { $ret FILE_NO_DESCRIPTOR; }
     $var: int64 slot <- files_free_slot(&*t);
@@ -107,99 +100,20 @@ $fn: files_duplicate(&mut DescriptorTable t, int64 descriptor) -> int64 {
     t.slots[slot] <- which;
     $ret slot;
 }
-$fn: files_close(&mut DescriptorTable t, int64 descriptor) -> int64 {
+# takes the number away: FILE_NO_DESCRIPTOR, 0 while other numbers still point at the open file, or 1 when that was the last, with the open
+# file in last, whose kind the program now closes (its record is free for the next files_open)
+$fn: files_close(&mut DescriptorTable t, int64 descriptor, &mut *OpenFile last) -> int64 {
+    *last <- 0 as ptr as *OpenFile;
     $var: *OpenFile f <- files_find(&*t, descriptor);
     $if (f as ptr as uint64 == 0) { $ret FILE_NO_DESCRIPTOR; }
     t.slots[descriptor] <- -1;
     f.references -= 1;
-    $if (f.references == 0) { f.kind.close(f.context); }
-    $ret 0;
+    $if (f.references != 0) { $ret 0; }
+    *last <- f;
+    $ret 1;
 }
-$fn: files_transfer(&mut DescriptorTable t, int64 descriptor, ptr bytes, uint64 count, &FileWait wait, bool writing) -> int64 {
-    $var: *OpenFile f <- files_find(&*t, descriptor);
-    $if (f as ptr as uint64 == 0) { $ret FILE_NO_DESCRIPTOR; }
-    $var: uint64 needed <- FILE_READS;
-    $if (writing) { needed <- FILE_WRITES; }
-    $if ((f.flags & needed) == 0) { $ret FILE_NO_DESCRIPTOR; }
-    $if (count > 0x7FFFFFFF) { $ret FILE_REFUSED; }
-    $if (count == 0) { $ret 0; }
-    # the file stays open while this call is inside it, even if its number is closed from the wait
-    f.references += 1;
-    $var: int64 result <- 0;
-    $loop {
-        $if (writing) { result <- f.kind.write(f.context, bytes, count); }
-        $else { result <- f.kind.read(f.context, bytes, count); }
-        $if (result > count as int64) { result <- FILE_DRIVER_WRONG; }
-        $if (result != FILE_NOT_NOW || (f.flags & FILE_DOES_NOT_WAIT) != 0) { $break; }
-        $if (!wait.pause(wait.context)) { result <- FILE_INTERRUPTED; $break; }
-    }
-    f.references -= 1;
-    $if (f.references == 0) { f.kind.close(f.context); }
+# what a function of a kind answered for count bytes, with an impossible count turned into FILE_DRIVER_WRONG
+$fn: files_answer(int64 result, uint64 count) -> int64 {
+    $if (result > 0 && result as uint64 > count) { $ret FILE_DRIVER_WRONG; }
     $ret result;
-}
-$fn: files_read(&mut DescriptorTable t, int64 descriptor, ptr into, uint64 count, &FileWait wait) -> int64 { $ret files_transfer(t, descriptor, into, count, wait, false); }
-$fn: files_write(&mut DescriptorTable t, int64 descriptor, ptr from, uint64 count, &FileWait wait) -> int64 { $ret files_transfer(t, descriptor, from, count, wait, true); }
-
-# ---- the pipe ---------------------------------------------------------------------------------------------------------------------------
-# a ring with a reading and a writing end. Reading an empty pipe is the end once the writing end is closed and "not now" before that;
-# writing into a pipe nobody can read is "broken" (a kernel posts SIGNAL_PIPE then)
-$struct: KernelPipe {
-    ByteRing ring;
-    bool reading;
-    bool writing;
-}
-$fn: kpipe_end_read(ptr context, ptr into, uint64 count) -> int64 {
-    $var: *KernelPipe p <- context as *KernelPipe;
-    $var: uint64 n <- 0;
-    # the context of this kind is the pipe, as kpipe_open sets it
-    $unsafe { n <- byte_ring_take(&mut p.ring, into, count); }
-    $if (n != 0) { $ret n as int64; }
-    $if (!p.writing) { $ret 0; }
-    $ret FILE_NOT_NOW;
-}
-$fn: kpipe_end_write(ptr context, ptr from, uint64 count) -> int64 {
-    $var: *KernelPipe p <- context as *KernelPipe;
-    $if (!p.reading) { $ret FILE_BROKEN; }
-    $var: uint64 n <- 0;
-    $unsafe { n <- byte_ring_put(&mut p.ring, from, count); }
-    $if (n != 0) { $ret n as int64; }
-    $ret FILE_NOT_NOW;
-}
-$fn: kpipe_end_nothing(ptr context, ptr bytes, uint64 count) -> int64 { $ret FILE_NO_DESCRIPTOR; }
-$fn: kpipe_close_reading(ptr context) -> void {
-    $var: *KernelPipe p <- context as *KernelPipe;
-    p.reading <- false;
-}
-$fn: kpipe_close_writing(ptr context) -> void {
-    $var: *KernelPipe p <- context as *KernelPipe;
-    p.writing <- false;
-}
-# a pipe over storage of the caller and its two numbers, for reading and for writing: 0, or an error with nothing opened. extra are flags for
-# both ends (FILE_DOES_NOT_WAIT)
-$fn: kpipe_open(&mut DescriptorTable t, *KernelPipe p, ptr storage, uint64 capacity, uint64 extra, &mut int64 reading, &mut int64 writing) -> int64 {
-    *reading <- -1;
-    *writing <- -1;
-    $if (p as ptr as uint64 == 0 || (extra & ~FILE_DOES_NOT_WAIT) != 0) { $ret FILE_REFUSED; }
-    $var: bool ringed <- false;
-    $unsafe { ringed <- byte_ring_start(&mut p.ring, storage, capacity); }
-    $if (!ringed) { $ret FILE_REFUSED; }
-    p.reading <- true;
-    p.writing <- true;
-    $var: FileKind kind;
-    kind.read <- kpipe_end_read;
-    kind.write <- kpipe_end_nothing;
-    kind.close <- kpipe_close_reading;
-    $var: int64 first <- files_open(&mut *t, &kind, p as ptr, FILE_READS | extra);
-    $if (first < 0) { $ret first; }
-    kind.read <- kpipe_end_nothing;
-    kind.write <- kpipe_end_write;
-    kind.close <- kpipe_close_writing;
-    $var: int64 second <- files_open(&mut *t, &kind, p as ptr, FILE_WRITES | extra);
-    $if (second < 0) {
-        files_close(t, first);
-        $ret second;
-    }
-    *reading <- first;
-    *writing <- second;
-    $ret 0;
 }

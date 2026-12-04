@@ -63,8 +63,12 @@ $fn: line_checks() -> void { $unsafe {
     expect(!lines_dispatch(&mut table, 5) && open[5] == 0 && lines[5].dead && lines_enable(&mut table, 5) == LINES_REFUSED, 10);
     # a claimed line that its device never raised is given up after the limit
     claimed_by_device <- false;
+    # without a limit nothing is given up; the earlier turns down count once it is set
+    lines_dispatch(&mut table, 3);
+    expect(!lines[3].dead, 17);
+    lines_stray_limit(&mut table, 101);
     $var: uint64 n <- 0;
-    $while (n < LINES_STRAY_LIMIT - 1) { lines_dispatch(&mut table, 3); n += 1; }
+    $while (n < 99) { lines_dispatch(&mut table, 3); n += 1; }
     expect(open[3] == 1 && !lines[3].dead, 11);
     lines_dispatch(&mut table, 3);
     expect(open[3] == 0 && lines[3].dead && lines_enable(&mut table, 3) == LINES_REFUSED, 12);

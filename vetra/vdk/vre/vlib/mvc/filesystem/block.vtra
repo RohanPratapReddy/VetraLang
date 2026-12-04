@@ -1,0 +1,154 @@
+$lang: 6;
+# mvc toolkit, file system: block devices and a cache of their blocks. A device is two functions that move one whole block; the numbers are
+# checked here and not by every driver. The cache holds blocks in storage of the caller, writes a changed block back before its place is
+# used for another, and keeps what could not be written. One place uses a device or cache at a time. Error values are those of Linux. Plain
+# logic for the kernel, firmware and user profiles.
+$import: ../core/bits;
+$import: ../core/region;
+
+$const: int64 BLOCK_GOOD <- 0;
+$const: int64 BLOCK_DEVICE_FAILED <- -5;
+$const: int64 BLOCK_BUSY <- -16;
+$const: int64 BLOCK_REFUSED <- -22;
+$const: int64 BLOCK_READ_ONLY <- -30;
+$const: uint64 BLOCK_SIZE_LEAST <- 512;
+$const: uint64 BLOCK_SIZE_MOST <- 65536;
+
+# read and write get the context, the block number and size bytes; 0 for done, anything else for failed. A device that cannot be written has
+# writable false
+$struct: BlockDevice {
+    $fn(ptr, uint64, ptr) -> int64 read;
+    $fn(ptr, uint64, ptr) -> int64 write;
+    ptr context;
+    uint64 size;
+    uint64 count;
+    bool writable;
+}
+
+$fn: block_device_good(*BlockDevice d) -> bool {
+    $ret d.size >= BLOCK_SIZE_LEAST && d.size <= BLOCK_SIZE_MOST && bits_power_of_two(d.size) && d.count <= 0xFFFFFFFFFFFFFFFF // d.size;
+}
+$fn: block_device_read(*BlockDevice d, uint64 number, ptr into) -> int64 {
+    $if (number >= d.count) { $ret BLOCK_REFUSED; }
+    $if (d.read(d.context, number, into) != 0) { $ret BLOCK_DEVICE_FAILED; }
+    $ret BLOCK_GOOD;
+}
+$fn: block_device_write(*BlockDevice d, uint64 number, ptr from) -> int64 {
+    $if (!d.writable) { $ret BLOCK_READ_ONLY; }
+    $if (number >= d.count) { $ret BLOCK_REFUSED; }
+    $if (d.write(d.context, number, from) != 0) { $ret BLOCK_DEVICE_FAILED; }
+    $ret BLOCK_GOOD;
+}
+# length bytes from byte offset on, through room, which holds one block of the device
+$fn: block_device_bytes(*BlockDevice d, ptr room, uint64 offset, uint64 length, ptr into) -> int64 {
+    $var: uint64 whole <- d.count * d.size;
+    $if (offset > whole || length > whole - offset) { $ret BLOCK_REFUSED; }
+    $var: uint64 done <- 0;
+    $while (done < length) {
+        $var: uint64 at <- offset + done;
+        $var: uint64 inside <- at % d.size;
+        $var: uint64 piece <- d.size - inside;
+        $if (piece > length - done) { piece <- length - done; }
+        $var: int64 r <- block_device_read(d, at // d.size, room);
+        $if (r != 0) { $ret r; }
+        region_move(into + done as int64, room + inside as int64, piece);
+        done += piece;
+    }
+    $ret BLOCK_GOOD;
+}
+
+$struct: CacheSlot {
+    uint64 number;
+    uint64 used;
+    uint64 pins;
+    bool full;
+    bool changed;
+}
+$struct: BlockCache {
+    *BlockDevice device;
+    *CacheSlot slots;
+    ptr blocks;
+    uint64 count;
+    uint64 clock;
+}
+
+# slots: count records; blocks: count blocks of the device's size, both storage of the caller
+$fn: block_cache_start(*BlockCache c, *BlockDevice device, *CacheSlot slots, ptr blocks, uint64 count) -> bool {
+    c.device <- device;
+    c.slots <- slots;
+    c.blocks <- blocks;
+    c.count <- 0;
+    c.clock <- 0;
+    $if (device as ptr as uint64 == 0 || slots as ptr as uint64 == 0 || blocks as uint64 == 0 || count == 0 || count > 65536) { $ret false; }
+    $if (!block_device_good(device)) { $ret false; }
+    c.count <- count;
+    $var: uint64 i <- 0;
+    $while (i < count) { slots[i].full <- false; slots[i].pins <- 0; slots[i].changed <- false; i += 1; }
+    $ret true;
+}
+$fn: block_cache_data(*BlockCache c, uint64 slot) -> ptr { $ret c.blocks + (slot * c.device.size) as int64; }
+$fn: block_cache_save(*BlockCache c, uint64 slot) -> int64 {
+    $var: *CacheSlot s <- &c.slots[slot];
+    $if (!s.full || !s.changed) { $ret BLOCK_GOOD; }
+    $var: int64 r <- block_device_write(c.device, s.number, block_cache_data(c, slot));
+    $if (r == 0) { s.changed <- false; }
+    $ret r;
+}
+# the slot holding the block, pinned until released: its number (0 and up), or an error. BLOCK_BUSY when every slot is pinned
+$fn: block_cache_take(*BlockCache c, uint64 number) -> int64 {
+    $if (number >= c.device.count) { $ret BLOCK_REFUSED; }
+    c.clock <- c.clock +% 1;
+    $var: uint64 i <- 0;
+    $var: int64 victim <- -1;
+    $var: uint64 oldest <- 0xFFFFFFFFFFFFFFFF;
+    $while (i < c.count) {
+        $var: *CacheSlot s <- &c.slots[i];
+        $if (s.full && s.number == number) {
+            s.pins += 1;
+            s.used <- c.clock;
+            $ret i as int64;
+        }
+        $if (s.pins == 0) {
+            $var: uint64 age <- 0;
+            $if (s.full) { age <- s.used; }
+            $if (age < oldest) { oldest <- age; victim <- i as int64; }
+        }
+        i += 1;
+    }
+    $if (victim < 0) { $ret BLOCK_BUSY; }
+    $var: int64 r <- block_cache_save(c, victim as uint64);
+    $if (r != 0) { $ret r; }
+    $var: *CacheSlot v <- &c.slots[victim];
+    v.full <- false;
+    r <- block_device_read(c.device, number, block_cache_data(c, victim as uint64));
+    $if (r != 0) { $ret r; }
+    v.number <- number;
+    v.used <- c.clock;
+    v.pins <- 1;
+    v.changed <- false;
+    v.full <- true;
+    $ret victim;
+}
+# changed: the data of the slot was written to
+$fn: block_cache_release(*BlockCache c, int64 slot, bool changed) -> int64 {
+    $if (slot < 0 || slot as uint64 >= c.count) { $ret BLOCK_REFUSED; }
+    $var: *CacheSlot s <- &c.slots[slot];
+    $if (!s.full || s.pins == 0) { $ret BLOCK_REFUSED; }
+    $if (changed) {
+        $if (!c.device.writable) { s.pins -= 1; s.full <- false; $ret BLOCK_READ_ONLY; }
+        s.changed <- true;
+    }
+    s.pins -= 1;
+    $ret BLOCK_GOOD;
+}
+# writes every changed block; the first error is answered after all have been tried
+$fn: block_cache_flush(*BlockCache c) -> int64 {
+    $var: int64 first <- BLOCK_GOOD;
+    $var: uint64 i <- 0;
+    $while (i < c.count) {
+        $var: int64 r <- block_cache_save(c, i);
+        $if (first == 0) { first <- r; }
+        i += 1;
+    }
+    $ret first;
+}

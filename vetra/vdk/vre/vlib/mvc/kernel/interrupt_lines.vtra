@@ -4,13 +4,13 @@ $lang: 6;
 # Rules: dispatch runs with the processor's interrupts off or at a higher priority, as the entry of the architecture leaves them. A line that
 # comes again while its handler runs is not entered twice: it is counted and left masked until the running handler has finished. Handlers of
 # different lines may nest up to the depth the table was started with; deeper arrivals are refused and the line stays masked until the
-# nesting is over. A line nobody claims LINES_STRAY_LIMIT times in a row is masked for good, so a stuck line cannot take the processor.
-# One processor per table. For the kernel profile (and hosted tests); no controller has been reached.
+# nesting is over. A line nobody has claimed is masked at once; a claimed line whose handler turns it down as many times in a row as the
+# limit the program sets is masked for good (0, the start, sets no limit). A table is a helper the program's own interrupt entry calls: it
+# installs nothing. One processor per table. For the kernel profile (and hosted tests); no controller has been reached.
 
 $const: int64 LINES_GOOD <- 0;
 $const: int64 LINES_REFUSED <- -22;
 $const: int64 LINES_BUSY <- -16;
-$const: uint64 LINES_STRAY_LIMIT <- 100;
 
 # the handler answers whether the interrupt was its device's
 $struct: InterruptLine {
@@ -36,6 +36,7 @@ $struct: InterruptTable {
     int64 depth;
     int64 deepest;
     uint64 refused;
+    uint64 stray_limit;
     InterruptController controller;
 }
 
@@ -46,6 +47,7 @@ $fn: lines_start(&mut InterruptTable t, *InterruptLine lines, int64 count, &Inte
     t.depth <- 0;
     t.deepest <- deepest;
     t.refused <- 0;
+    t.stray_limit <- 0;
     t.controller.mask <- controller.mask;
     t.controller.unmask <- controller.unmask;
     t.controller.finished <- controller.finished;
@@ -68,6 +70,7 @@ $fn: lines_start(&mut InterruptTable t, *InterruptLine lines, int64 count, &Inte
     $ret LINES_GOOD;
 }
 $fn: lines_known(&InterruptTable t, int64 line) -> bool { $ret line >= 0 && line < t.count; }
+$fn: lines_stray_limit(&mut InterruptTable t, uint64 limit) -> void { t.stray_limit <- limit; }
 # the line stays masked until lines_enable
 $fn: lines_claim(&mut InterruptTable t, int64 line, $fn(ptr, int64) -> bool handler, ptr context) -> int64 {
     $if (!lines_known(&*t, line)) { $ret LINES_REFUSED; }
@@ -133,7 +136,7 @@ $fn: lines_dispatch(&mut InterruptTable t, int64 line) -> bool {
     $if (mine) { l.stray <- 0; }
     $else {
         l.stray += 1;
-        $if (l.stray >= LINES_STRAY_LIMIT || !l.taken) {
+        $if ((t.stray_limit != 0 && l.stray >= t.stray_limit) || !l.taken) {
             l.dead <- true;
             t.controller.mask(t.controller.context, line);
         }

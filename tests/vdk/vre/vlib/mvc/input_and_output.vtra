@@ -1,9 +1,10 @@
 $lang: 6;
 # status: 0
-# toolkit input and output: the ring of bytes, the device file model with its pipe (blocking and non blocking, waits that are ended, numbers
-# that run out, a driver that answers too much) and the lists and rings given to devices. Run as a user program; no device.
+# toolkit input and output pieces: the ring of bytes, what one attempt on a pipe answers, the descriptor table (duplicates, the last number
+# that closes, numbers that run out, rights, a function that answers too much) and the lists and rings given to devices. Run as a user
+# program; no device.
 $import: user;
-$import: ../../../../../vetra/vdk/vre/vlib/mvc/kernel/byte_ring;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/kernel/pipes;
 $import: ../../../../../vetra/vdk/vre/vlib/mvc/kernel/files;
 $import: ../../../../../vetra/vdk/vre/vlib/mvc/hardware/transfer;
 
@@ -36,86 +37,42 @@ $fn: rings() -> void { $unsafe {
         round += 1;
     }
 } }
+$fn: pipes() -> void { $unsafe {
+    $var: PipeState p;
+    expect(!pipe_state_start(&mut p, &storage[0] as ptr, 0) && pipe_state_start(&mut p, &storage[0] as ptr, 8), 6);
+    expect(pipe_state_give(&mut p, "x", 1) == PIPE_BROKEN && pipe_state_take(&mut p, &b[0] as ptr, 1) == 0, 7);
+    p.readers <- 1;
+    p.writers <- 1;
+    expect(pipe_state_take(&mut p, &b[0] as ptr, 1) == PIPE_NOT_NOW && pipe_state_take(&mut p, &b[0] as ptr, 0) == 0, 8);
+    expect(pipe_state_give(&mut p, "abcdefghij", 10) == 8 && pipe_state_give(&mut p, "k", 1) == PIPE_NOT_NOW && pipe_state_give(&mut p, "k", 0) == 0, 9);
+    p.writers <- 0;
+    expect(pipe_state_take(&mut p, &b[0] as ptr, 64) == 8 && b[0] == 97 && b[7] == 104 && pipe_state_take(&mut p, &b[0] as ptr, 64) == 0, 10);
+} }
 
-$var: Arr[OpenFile:3] open_files;
+$var: Arr[OpenFile:2] open_files;
 $var: Arr[int64:5] slots;
 $var: DescriptorTable table;
-$var: KernelPipe pipe;
-$var: uint64 pauses;
-$var: uint64 pauses_allowed;
-$var: bool feed;
-$var: int64 feed_into;
-$var: uint64 closed;
-$fn: no_wait(ptr context) -> bool { $ret false; }
-# while the reader sleeps: the writer writes, or closes
-$fn: pause(ptr context) -> bool { $unsafe {
-    pauses += 1;
-    $if (feed) {
-        $var: FileWait none;
-        none.pause <- no_wait;
-        none.context <- 0 as ptr;
-        feed <- false;
-        files_write(&mut table, feed_into, "ok", 2, &none);
-    }
-    $ret pauses <= pauses_allowed;
-} }
-$fn: too_much(ptr context, ptr bytes, uint64 count) -> int64 { $ret count as int64 + 1; }
-$fn: count_close(ptr context) -> void { closed += 1; }
-$fn: file_model() -> void { $unsafe {
-    $var: FileWait wait;
-    wait.pause <- pause;
-    wait.context <- 0 as ptr;
-    expect(!files_start(&mut table, 0 as ptr as *OpenFile, 3, &slots[0], 5) && !files_start(&mut table, &open_files[0], 0, &slots[0], 5), 10);
-    expect(files_start(&mut table, &open_files[0], 3, &slots[0], 5), 11);
-    $var: int64 r <- 0;
-    $var: int64 w <- 0;
-    expect(kpipe_open(&mut table, &pipe, &storage[0] as ptr, 8, 1, &mut r, &mut w) == FILE_REFUSED && r == -1, 12);
-    expect(kpipe_open(&mut table, &pipe, &storage[0] as ptr, 8, 0, &mut r, &mut w) == 0 && r == 0 && w == 1, 13);
-    expect(files_read(&mut table, w, &b[0] as ptr, 1, &wait) == FILE_NO_DESCRIPTOR && files_write(&mut table, r, "x", 1, &wait) == FILE_NO_DESCRIPTOR, 14);
-    expect(files_read(&mut table, -1, &b[0] as ptr, 1, &wait) == FILE_NO_DESCRIPTOR && files_read(&mut table, 5, &b[0] as ptr, 1, &wait) == FILE_NO_DESCRIPTOR && files_read(&mut table, 4, &b[0] as ptr, 1, &wait) == FILE_NO_DESCRIPTOR, 15);
-    expect(files_read(&mut table, r, &b[0] as ptr, 0, &wait) == 0 && files_read(&mut table, r, &b[0] as ptr, 0x80000000, &wait) == FILE_REFUSED && pauses == 0, 16);
-    # a reader that sleeps once and finds data
-    feed <- true;
-    feed_into <- w;
-    pauses_allowed <- 5;
-    expect(files_read(&mut table, r, &b[0] as ptr, 8, &wait) == 2 && b[0] == 111 && b[1] == 107 && pauses == 1, 17);
-    # a sleep that is ended
-    pauses <- 0;
-    pauses_allowed <- 2;
-    expect(files_read(&mut table, r, &b[0] as ptr, 8, &wait) == FILE_INTERRUPTED && pauses == 3, 18);
-    expect(files_write(&mut table, w, "abcdefghij", 10, &wait) == 8, 19);
-    pauses <- 0;
-    pauses_allowed <- 0;
-    expect(files_write(&mut table, w, "k", 1, &wait) == FILE_INTERRUPTED && pauses == 1, 20);
-    # duplicates keep the end open until the last number goes
-    $var: int64 d <- files_duplicate(&mut table, w);
-    expect(d == 2 && files_close(&mut table, w) == 0 && files_close(&mut table, w) == FILE_NO_DESCRIPTOR && files_duplicate(&mut table, w) == FILE_NO_DESCRIPTOR && pipe.writing, 21);
-    expect(files_close(&mut table, d) == 0 && !pipe.writing, 22);
-    expect(files_read(&mut table, r, &b[0] as ptr, 64, &wait) == 8 && b[0] == 97 && b[7] == 104 && files_read(&mut table, r, &b[0] as ptr, 64, &wait) == 0, 23);
-    expect(files_close(&mut table, r) == 0 && !pipe.reading, 24);
-    # non blocking ends, and writing where nobody reads
-    expect(kpipe_open(&mut table, &pipe, &storage[0] as ptr, 8, FILE_DOES_NOT_WAIT, &mut r, &mut w) == 0, 25);
-    pauses <- 0;
-    expect(files_read(&mut table, r, &b[0] as ptr, 8, &wait) == FILE_NOT_NOW && pauses == 0, 26);
-    expect(files_close(&mut table, r) == 0 && files_write(&mut table, w, "x", 1, &wait) == FILE_BROKEN, 27);
-    # one open file left: a second pipe does not fit and leaves nothing open
-    $var: KernelPipe second;
-    $var: int64 r2 <- 0;
-    $var: int64 w2 <- 0;
+$fn: nothing(ptr context, ptr bytes, uint64 count) -> int64 { $ret 0; }
+$fn: closing(ptr context) -> void {}
+$fn: descriptors() -> void { $unsafe {
     $var: FileKind kind;
-    kind.read <- too_much;
-    kind.write <- too_much;
-    kind.close <- count_close;
-    $var: int64 other <- files_open(&mut table, &kind, 0 as ptr, FILE_READS | FILE_WRITES);
-    expect(other >= 0 && kpipe_open(&mut table, &second, &a[0] as ptr, 8, 0, &mut r2, &mut w2) == FILE_TOO_MANY && !second.reading && r2 == -1, 28);
-    expect(files_read(&mut table, other, &b[0] as ptr, 4, &wait) == FILE_DRIVER_WRONG && files_open(&mut table, &kind, 0 as ptr, 4) == FILE_REFUSED, 29);
-    # numbers run out before open files do
+    kind.read <- nothing;
+    kind.write <- nothing;
+    kind.close <- closing;
+    expect(!files_start(&mut table, 0 as ptr as *OpenFile, 2, &slots[0], 5) && !files_start(&mut table, &open_files[0], 0, &slots[0], 5) && files_start(&mut table, &open_files[0], 2, &slots[0], 5), 20);
+    expect(files_open(&mut table, 0 as ptr as *FileKind, 0 as ptr, FILE_READS) == FILE_REFUSED && files_open(&mut table, &kind, 0 as ptr, 4) == FILE_REFUSED, 21);
+    $var: int64 r <- files_open(&mut table, &kind, 5 as ptr, FILE_READS);
+    $var: int64 w <- files_open(&mut table, &kind, 6 as ptr, FILE_WRITES | FILE_DOES_NOT_WAIT);
+    expect(r == 0 && w == 1 && files_open(&mut table, &kind, 0 as ptr, FILE_READS) == FILE_TOO_MANY, 22);
+    expect(files_usable(&table, r, FILE_READS) as ptr as uint64 != 0 && files_usable(&table, r, FILE_WRITES) as ptr as uint64 == 0 && files_find(&table, -1) as ptr as uint64 == 0 && files_find(&table, 5) as ptr as uint64 == 0 && files_find(&table, 4) as ptr as uint64 == 0, 23);
+    $var: int64 d <- files_duplicate(&mut table, w);
+    $var: *OpenFile last <- 0 as ptr as *OpenFile;
+    expect(d == 2 && files_close(&mut table, w, &mut last) == 0 && last as ptr as uint64 == 0 && files_close(&mut table, w, &mut last) == FILE_NO_DESCRIPTOR && files_duplicate(&mut table, w) == FILE_NO_DESCRIPTOR, 24);
+    expect(files_close(&mut table, d, &mut last) == 1 && last.context as uint64 == 6, 25);
     $var: int64 n <- 0;
-    $while (files_duplicate(&mut table, other) >= 0) { n += 1; }
-    expect(n == 3 && files_duplicate(&mut table, other) == FILE_TOO_MANY && closed == 0, 30);
-    $var: int64 i <- 0;
-    $while (i < 5) { files_close(&mut table, i); i += 1; }
-    expect(closed == 1 && !pipe.writing, 31);
+    $while (files_duplicate(&mut table, r) >= 0) { n += 1; }
+    expect(n == 4 && files_duplicate(&mut table, r) == FILE_TOO_MANY, 26);
+    expect(files_answer(4, 4) == 4 && files_answer(5, 4) == FILE_DRIVER_WRONG && files_answer(-11, 4) == -11 && files_answer(0, 0) == 0, 27);
 } }
 
 $var: Arr[TransferSegment:4] segments;
@@ -145,7 +102,8 @@ $fn: transfers() -> void { $unsafe {
 } }
 $fn: main(int64 argc, ptr argv) -> int64 {
     rings();
-    file_model();
+    pipes();
+    descriptors();
     transfers();
     $ret wrong as int64;
 }
