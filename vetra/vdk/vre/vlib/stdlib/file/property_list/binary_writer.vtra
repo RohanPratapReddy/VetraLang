@@ -1,0 +1,239 @@
+$lang: 6;
+# binary_writer.vtra : writes the binary form of a property list (version 00) into a caller buffer, bottom up: every
+# object is added once and answers its number, and an array or a dictionary names objects added before it, so no cycle
+# can be written. Values: dictionary, array, string (given as UTF-8; written plain when ASCII, else as UTF-16),
+# integer, real, boolean, date, data. Object numbers are two bytes wide (at most 65536 objects) and table entries four.
+# The caller gives offsets, one word an object. Keys must be strings; that they differ is the caller's business
+# (plist_binary_lookup refuses a repeated key). The first failure stays: every later call answers it.
+# Status XML_OK, ERR_PLIST_BINARY (text that is not UTF-8, a reference to an object that does not exist, a key that is
+# not a string, unequal counts of keys and values, nesting past 64) or ERR_XML_HTML_SIZE_LIMIT (out, offsets or the
+# object count is exhausted).
+#   plist_binary_write_begin(&mut PlistBinaryWriter w, &mut [uint8] out) -> int64
+#   plist_binary_write_boolean(w, out, offsets, bool value, &mut uint64 object) -> int64
+#   plist_binary_write_integer(w, out, offsets, int64 value, object)     plist_binary_write_real(w, out, offsets, float64, object)
+#   plist_binary_write_date(w, out, offsets, float64 seconds_since_1970, object)
+#   plist_binary_write_data(w, out, offsets, bytes, object)              plist_binary_write_string(w, out, offsets, text, object)
+#   plist_binary_write_array(w, out, offsets, &[uint64] items, object)
+#   plist_binary_write_dictionary(w, out, offsets, &[uint64] keys, &[uint64] values, object)
+#   plist_binary_write_end(w, out, offsets, uint64 top, &mut uint64 length) -> int64     the table and the trailer; once
+
+$import: ../xml_html/common;
+$import: ./binary_reader;
+$import: ../../../_base/encoding/codec/unicode::{enc_utf8_next};
+
+$const: uint64 PLIST_BINARY_MOST_OBJECTS <- 65536;
+# an entry of offsets holds the position in the low part and the levels of the object above it
+$const: uint64 PLIST_BINARY_LEVEL <- 0x100000000000000;
+
+$struct: PlistBinaryWriter {
+    uint64 at;
+    uint64 objects;
+    bool ended;
+    int64 failed;
+}
+
+$fn: _plbw_fail(w: &mut PlistBinaryWriter, status: int64) -> int64 {
+    $if (w.failed == XML_OK) { w.failed <- status; }
+    $ret w.failed;
+}
+
+$fn: _plbw_put(w: &mut PlistBinaryWriter, out: &mut [uint8], c: uint64) {
+    $if (w.failed != XML_OK) { $ret; }
+    $if (w.at >= out.len() || w.at >= 0xFFFFFFFF) { w.failed <- ERR_XML_HTML_SIZE_LIMIT; $ret; }
+    out[w.at] <- (c % 256) as uint8;
+    w.at <- w.at + 1;
+    $ret;
+}
+
+# size bytes of v, most significant first
+$fn: _plbw_number(w: &mut PlistBinaryWriter, out: &mut [uint8], v: uint64, size: uint64) {
+    $var: uint64 i <- size;
+    $while (i > 0) {
+        i -= 1;
+        _plbw_put(w, out, v >&s (i * 8));
+    }
+    $ret;
+}
+
+# an integer object of the shortest width for a value that is not negative
+$fn: _plbw_unsigned(w: &mut PlistBinaryWriter, out: &mut [uint8], v: uint64) {
+    $if (v < 256) { _plbw_put(w, out, 0x10); _plbw_number(w, out, v, 1); }
+    $elif (v < 65536) { _plbw_put(w, out, 0x11); _plbw_number(w, out, v, 2); }
+    $elif (v < 0x100000000) { _plbw_put(w, out, 0x12); _plbw_number(w, out, v, 4); }
+    $else { _plbw_put(w, out, 0x13); _plbw_number(w, out, v, 8); }
+    $ret;
+}
+
+$fn: _plbw_marker(w: &mut PlistBinaryWriter, out: &mut [uint8], high: uint64, count: uint64) {
+    $if (count < 15) { _plbw_put(w, out, high * 16 + count); $ret; }
+    _plbw_put(w, out, high * 16 + 15);
+    _plbw_unsigned(w, out, count);
+    $ret;
+}
+
+# claims the next object number for an object that starts here
+$fn: _plbw_object(w: &mut PlistBinaryWriter, offsets: &mut [uint64], levels: uint64, object: &mut uint64) -> bool {
+    *object <- 0;
+    $if (w.failed != XML_OK) { $ret false; }
+    $if (w.ended || w.at < 8) { _plbw_fail(w, ERR_PLIST_BINARY); $ret false; }
+    $if (w.objects >= offsets.len() || w.objects >= PLIST_BINARY_MOST_OBJECTS) { _plbw_fail(w, ERR_XML_HTML_SIZE_LIMIT); $ret false; }
+    offsets[w.objects] <- levels * PLIST_BINARY_LEVEL + w.at;
+    *object <- w.objects;
+    w.objects <- w.objects + 1;
+    $ret true;
+}
+
+$pub $fn: plist_binary_write_begin(w: &mut PlistBinaryWriter, out: &mut [uint8]) -> int64 {
+    w.at <- 0;
+    w.objects <- 0;
+    w.ended <- false;
+    w.failed <- XML_OK;
+    $var: str magic <- "bplist00";
+    $var: uint64 i <- 0;
+    $while (i < 8) { _plbw_put(w, out, magic[i] as uint64); i += 1; }
+    $ret w.failed;
+}
+
+$pub $fn: plist_binary_write_boolean(w: &mut PlistBinaryWriter, out: &mut [uint8], offsets: &mut [uint64], value: bool, object: &mut uint64) -> int64 {
+    $if (!_plbw_object(w, offsets, 1, object)) { $ret w.failed; }
+    $if (value) { _plbw_put(w, out, 9); } $else { _plbw_put(w, out, 8); }
+    $ret w.failed;
+}
+
+$pub $fn: plist_binary_write_integer(w: &mut PlistBinaryWriter, out: &mut [uint8], offsets: &mut [uint64], value: int64, object: &mut uint64) -> int64 {
+    $if (!_plbw_object(w, offsets, 1, object)) { $ret w.failed; }
+    $var: int64 held <- value;
+    $var: &uint64 bits <- (&held) as &uint64;
+    $if (value < 0) { _plbw_put(w, out, 0x13); _plbw_number(w, out, *bits, 8); }
+    $else { _plbw_unsigned(w, out, *bits); }
+    $ret w.failed;
+}
+
+$fn: _plbw_float(w: &mut PlistBinaryWriter, out: &mut [uint8], marker: uint64, value: float64) {
+    $var: float64 held <- value;
+    $var: &uint64 bits <- (&held) as &uint64;
+    _plbw_put(w, out, marker);
+    _plbw_number(w, out, *bits, 8);
+    $ret;
+}
+
+$pub $fn: plist_binary_write_real(w: &mut PlistBinaryWriter, out: &mut [uint8], offsets: &mut [uint64], value: float64, object: &mut uint64) -> int64 {
+    $if (!_plbw_object(w, offsets, 1, object)) { $ret w.failed; }
+    _plbw_float(w, out, 0x23, value);
+    $ret w.failed;
+}
+
+$pub $fn: plist_binary_write_date(w: &mut PlistBinaryWriter, out: &mut [uint8], offsets: &mut [uint64], seconds: float64, object: &mut uint64) -> int64 {
+    $if (!_plbw_object(w, offsets, 1, object)) { $ret w.failed; }
+    # stored as seconds from the start of 2001
+    _plbw_float(w, out, 0x33, seconds - 978307200.0);
+    $ret w.failed;
+}
+
+$pub $fn: plist_binary_write_data(w: &mut PlistBinaryWriter, out: &mut [uint8], offsets: &mut [uint64], bytes: &[uint8], object: &mut uint64) -> int64 {
+    $if (!_plbw_object(w, offsets, 1, object)) { $ret w.failed; }
+    _plbw_marker(w, out, 4, bytes.len());
+    $var: uint64 i <- 0;
+    $while (i < bytes.len() && w.failed == XML_OK) { _plbw_put(w, out, bytes[i] as uint64); i += 1; }
+    $ret w.failed;
+}
+
+$pub $fn: plist_binary_write_string(w: &mut PlistBinaryWriter, out: &mut [uint8], offsets: &mut [uint64], text: &[uint8], object: &mut uint64) -> int64 {
+    # first pass: the form is valid, and how many units it takes
+    $var: uint64 at <- 0;
+    $var: uint64 units <- 0;
+    $var: uint64 code <- 0;
+    $var: uint64 size <- 0;
+    $var: bool plain <- true;
+    $while (at < text.len()) {
+        $if (enc_utf8_next(text, at, &mut code, &mut size) != 0) { $ret _plbw_fail(w, ERR_PLIST_BINARY); }
+        $if (code > 127) { plain <- false; }
+        units += 1;
+        $if (code >= 0x10000) { units += 1; }
+        at += size;
+    }
+    $if (!_plbw_object(w, offsets, 1, object)) { $ret w.failed; }
+    $if (plain) { _plbw_marker(w, out, 5, units); } $else { _plbw_marker(w, out, 6, units); }
+    at <- 0;
+    $while (at < text.len() && w.failed == XML_OK) {
+        enc_utf8_next(text, at, &mut code, &mut size);
+        $if (plain) { _plbw_put(w, out, code); }
+        $elif (code < 0x10000) { _plbw_number(w, out, code, 2); }
+        $else {
+            _plbw_number(w, out, 0xD800 + (code - 0x10000) // 1024, 2);
+            _plbw_number(w, out, 0xDC00 + (code - 0x10000) % 1024, 2);
+        }
+        at += size;
+    }
+    $ret w.failed;
+}
+
+# the greatest number of levels among the named objects, or false when one does not exist
+$fn: _plbw_levels(w: &PlistBinaryWriter, offsets: &mut [uint64], named: &[uint64], most: &mut uint64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < named.len()) {
+        $if (named[i] >= w.objects) { $ret false; }
+        $var: uint64 levels <- offsets[named[i]] // PLIST_BINARY_LEVEL;
+        $if (levels > *most) { *most <- levels; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn: _plbw_references(w: &mut PlistBinaryWriter, out: &mut [uint8], named: &[uint64]) {
+    $var: uint64 i <- 0;
+    $while (i < named.len() && w.failed == XML_OK) { _plbw_number(w, out, named[i], 2); i += 1; }
+    $ret;
+}
+
+$pub $fn: plist_binary_write_array(w: &mut PlistBinaryWriter, out: &mut [uint8], offsets: &mut [uint64], items: &[uint64], object: &mut uint64) -> int64 {
+    *object <- 0;
+    $if (w.failed != XML_OK) { $ret w.failed; }
+    $var: uint64 below <- 0;
+    $if (!_plbw_levels(w, offsets, items, &mut below) || below >= PLIST_BINARY_DEPTH) { $ret _plbw_fail(w, ERR_PLIST_BINARY); }
+    $if (!_plbw_object(w, offsets, below + 1, object)) { $ret w.failed; }
+    _plbw_marker(w, out, 10, items.len());
+    _plbw_references(w, out, items);
+    $ret w.failed;
+}
+
+$pub $fn: plist_binary_write_dictionary(w: &mut PlistBinaryWriter, out: &mut [uint8], offsets: &mut [uint64], keys: &[uint64], values: &[uint64], object: &mut uint64) -> int64 {
+    *object <- 0;
+    $if (w.failed != XML_OK) { $ret w.failed; }
+    $var: uint64 below <- 0;
+    $if (keys.len() != values.len() || !_plbw_levels(w, offsets, keys, &mut below) || !_plbw_levels(w, offsets, values, &mut below) || below >= PLIST_BINARY_DEPTH) {
+        $ret _plbw_fail(w, ERR_PLIST_BINARY);
+    }
+    $var: uint64 i <- 0;
+    $while (i < keys.len()) {
+        $var: uint64 kind <- (out[offsets[keys[i]] % PLIST_BINARY_LEVEL] // 16) as uint64;
+        $if (kind != 5 && kind != 6) { $ret _plbw_fail(w, ERR_PLIST_BINARY); }
+        i += 1;
+    }
+    $if (!_plbw_object(w, offsets, below + 1, object)) { $ret w.failed; }
+    _plbw_marker(w, out, 13, keys.len());
+    _plbw_references(w, out, keys);
+    _plbw_references(w, out, values);
+    $ret w.failed;
+}
+
+$pub $fn: plist_binary_write_end(w: &mut PlistBinaryWriter, out: &mut [uint8], offsets: &mut [uint64], top: uint64, length: &mut uint64) -> int64 {
+    *length <- 0;
+    $if (w.failed != XML_OK) { $ret w.failed; }
+    $if (w.ended || top >= w.objects) { $ret _plbw_fail(w, ERR_PLIST_BINARY); }
+    $var: uint64 table <- w.at;
+    $var: uint64 i <- 0;
+    $while (i < w.objects) { _plbw_number(w, out, offsets[i] % PLIST_BINARY_LEVEL, 4); i += 1; }
+    _plbw_number(w, out, 0, 6);
+    _plbw_put(w, out, 4);
+    _plbw_put(w, out, 2);
+    _plbw_number(w, out, w.objects, 8);
+    _plbw_number(w, out, top, 8);
+    _plbw_number(w, out, table, 8);
+    $if (w.failed != XML_OK) { $ret w.failed; }
+    w.ended <- true;
+    *length <- w.at;
+    $ret XML_OK;
+}
+
+$export: $all;
