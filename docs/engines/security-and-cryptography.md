@@ -386,6 +386,8 @@ Enclaves do not protect against: controlled-channel (page-fault) and cache attac
 Cryptographic authentication sessions and TLS handshakes are orchestrated through state machines:
 - **Strict Invariant**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct`.
 
+**Built form (`vdk/engines/security`).** A session and a key exchange are handles to states held in tables of the package (64 sessions, 32 exchanges; a full table refuses, after taking over revoked sessions or wiped exchanges). A copy of a handle is the same state: revocation, rotation, the invocation limit and the single hand over of the session key bind every copy, and a slot that is set up again refuses the old handles. One gate serialises the operations. The guarantee is that of the public functions; code that reaches the tables or raw memory inside `$unsafe` is outside it.
+
 ```vetra
 # Definition of individual state structs
 $struct: $state_uninitialized {
