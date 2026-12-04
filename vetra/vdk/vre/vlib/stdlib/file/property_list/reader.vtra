@@ -1,8 +1,9 @@
 $lang: 6;
 # reader.vtra : the XML text form of a property list, over a tree the caller parsed with xml_parse in strict mode
 # (no entity of a document type is ever read there). plist_check validates the whole shape once; the accessors are
-# for a tree that passed it. Values: dictionary, array, string, integer, real, boolean, date, data. Real and date
-# are given as their text only. No binary form; writer.vtra writes the text form.
+# for a tree that passed it. Values: dictionary, array, string, integer, real, boolean, date, data. Real is given as
+# its text only. No binary form; writer.vtra writes the text form.
+#   plist_date(&XDoc d, uint64 node, &mut int64 seconds) -> bool                     universal time since 1970
 #   plist_data(&XDoc d, uint64 node, &mut [uint8] out, &mut uint64 length) -> bool   the bytes of a data value
 #   plist_check(&XDoc d, &uint64 value) -> int64        0 and the node of the top value, else ERR_PLIST_SHAPE
 #   plist_kind(&XDoc d, uint64 node) -> uint64          PLIST_*; PLIST_NONE for anything else
@@ -14,6 +15,7 @@ $lang: 6;
 
 $import: ../xml_html/common;
 $import: ../xml_html/write;
+$import: ../../../_base/vetra_util/utilities/chrono::{util_days_from_civil, util_days_in_month};
 
 $const: int64 ERR_PLIST_SHAPE <- 8654;
 $const: uint64 PLIST_NONE <- 0;
@@ -272,6 +274,47 @@ $pub $fn: plist_data(d: &XDoc, node: uint64, out: &mut [uint8], length: &mut uin
     }
     $if (held != 0) { $ret false; }
     *length <- n;
+    $ret true;
+}
+
+$const: int64 PLIST_FIRST_SECOND <- -62167219200;
+$const: int64 PLIST_LAST_SECOND <- 253402300799;
+
+# the number written in count digits at at, or 100000 when one of them is not a digit
+$fn: _plist_number(text: &[uint8], at: uint64, count: uint64) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $if (text[at + i] < '0' || text[at + i] > '9') { $ret 100000; }
+        v <- v * 10 + (text[at + i] - '0') as uint64;
+        i += 1;
+    }
+    $ret v;
+}
+
+# The seconds from the start of 1970 of a date value written as YYYY-MM-DDTHH:MM:SSZ, white space around it allowed.
+# False for any other form and for a day or time that does not exist (leap seconds are not read).
+$pub $fn: plist_date(d: &XDoc, node: uint64, seconds: &mut int64) -> bool {
+    *seconds <- 0;
+    $if (plist_kind(d, node) != PLIST_DATE) { $ret false; }
+    $var: Arr[uint8:64] text;
+    $var: int64 length <- xml_text_content(d, node, text[0:64]);
+    $if (length < 0) { $ret false; }
+    $var: uint64 i <- 0;
+    $var: uint64 end <- length as uint64;
+    $while (i < end && (text[i] == ' ' || text[i] == '\n' || text[i] == '\t' || text[i] == '\r')) { i += 1; }
+    $while (end > i && (text[end - 1] == ' ' || text[end - 1] == '\n' || text[end - 1] == '\t' || text[end - 1] == '\r')) { end -= 1; }
+    $if (end - i != 20) { $ret false; }
+    $if (text[i + 4] != '-' || text[i + 7] != '-' || text[i + 10] != 'T' || text[i + 13] != ':' || text[i + 16] != ':' || text[i + 19] != 'Z') { $ret false; }
+    $var: uint64 year <- _plist_number(text[0:64], i, 4);
+    $var: uint64 month <- _plist_number(text[0:64], i + 5, 2);
+    $var: uint64 day <- _plist_number(text[0:64], i + 8, 2);
+    $var: uint64 hour <- _plist_number(text[0:64], i + 11, 2);
+    $var: uint64 minute <- _plist_number(text[0:64], i + 14, 2);
+    $var: uint64 second <- _plist_number(text[0:64], i + 17, 2);
+    $if (year > 9999 || month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) { $ret false; }
+    $if (day < 1 || day > util_days_in_month(year as int64, month)) { $ret false; }
+    *seconds <- util_days_from_civil(year as int64, month, day) * 86400 + (hour * 3600 + minute * 60 + second) as int64;
     $ret true;
 }
 

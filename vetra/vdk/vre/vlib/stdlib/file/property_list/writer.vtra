@@ -1,16 +1,17 @@
 $lang: 6;
 # writer.vtra : writes the XML text form of a property list into a caller buffer, one value after another. Values:
-# dictionary, array, string, integer, boolean, data (written as base 64). No real, date or binary form. The first
+# dictionary, array, string, integer, boolean, date, data (written as base 64). No real or binary form. The first
 # failure stays: every later call answers it and plist_write_end reports it, so a partial text is never accepted.
 # Status XML_OK, ERR_PLIST_SHAPE (a key or value where none may stand, nesting past 64, a control character) or
 # ERR_XML_HTML_SIZE_LIMIT (the buffer is full). Text is not checked for being UTF-8.
 #   plist_write_begin(&mut PlistWriter w, &mut [uint8] out)
 #   plist_write_open(w, out, bool as_dictionary)    plist_write_close(w, out)
 #   plist_write_key(w, out, key)    plist_write_string(w, out, text)    plist_write_integer(w, out, int64)
-#   plist_write_boolean(w, out, bool)    plist_write_data(w, out, bytes)
+#   plist_write_boolean(w, out, bool)    plist_write_data(w, out, bytes)    plist_write_date(w, out, int64 seconds)
 #   plist_write_end(w, out, &mut uint64 length)     one complete value must have been written
 
 $import: ../xml_html/common;
+$import: ../../../_base/vetra_util/utilities/chrono::{util_civil_from_days};
 $import: ./reader;
 
 $const: uint64 PLIST_WRITE_DEPTH <- 64;
@@ -135,6 +136,34 @@ $pub $fn: plist_write_integer(w: &mut PlistWriter, out: &mut [uint8], value: int
 $pub $fn: plist_write_boolean(w: &mut PlistWriter, out: &mut [uint8], value: bool) -> int64 {
     $if (!_plw_value(w)) { $ret w.failed; }
     $if (value) { _plw_raw(w, out, "<true/>\n"); } $else { _plw_raw(w, out, "<false/>\n"); }
+    $ret w.failed;
+}
+
+$fn: _plw_two(w: &mut PlistWriter, out: &mut [uint8], value: uint64) {
+    _plw_put(w, out, (48 + (value // 10) % 10) as uint8);
+    _plw_put(w, out, (48 + value % 10) as uint8);
+    $ret;
+}
+
+# seconds from the start of 1970 in universal time, for the years 0 to 9999
+$pub $fn: plist_write_date(w: &mut PlistWriter, out: &mut [uint8], seconds: int64) -> int64 {
+    $if (!_plw_value(w)) { $ret w.failed; }
+    $if (seconds < PLIST_FIRST_SECOND || seconds > PLIST_LAST_SECOND) { w.failed <- ERR_PLIST_SHAPE; $ret w.failed; }
+    $var: int64 days <- seconds // 86400;
+    $var: uint64 rest <- (seconds - days * 86400) as uint64;
+    $var: int64 year <- 0;
+    $var: uint64 month <- 0;
+    $var: uint64 day <- 0;
+    util_civil_from_days(days, &year, &month, &day);
+    _plw_raw(w, out, "<date>");
+    _plw_two(w, out, (year as uint64) // 100);
+    _plw_two(w, out, (year as uint64) % 100);
+    _plw_put(w, out, '-'); _plw_two(w, out, month);
+    _plw_put(w, out, '-'); _plw_two(w, out, day);
+    _plw_put(w, out, 'T'); _plw_two(w, out, rest // 3600);
+    _plw_put(w, out, ':'); _plw_two(w, out, (rest // 60) % 60);
+    _plw_put(w, out, ':'); _plw_two(w, out, rest % 60);
+    _plw_raw(w, out, "Z</date>\n");
     $ret w.failed;
 }
 
