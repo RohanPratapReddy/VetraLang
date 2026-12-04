@@ -1,0 +1,297 @@
+$lang: 6;
+# rsa.vtra : RSA signature verification (RFC 8017): RSASSA-PKCS1-v1_5 and RSASSA-PSS over SHA-256, SHA-384 and SHA-512, for moduli of 2048 to 4096
+# bits. Verification only: there is no signing, no decryption and no key generation here. Every input is public, so the arithmetic is variable time;
+# never give these functions a secret.
+#   rsa_pkcs1v15_verify(&[uint8] modulus, &[uint8] exponent, HashAlg alg, &[uint8] digest, &[uint8] signature) -> status
+#   rsa_pss_verify(&[uint8] modulus, &[uint8] exponent, HashAlg alg, &[uint8] digest, &[uint8] signature, uint64 salt_len) -> status
+#       modulus     big endian without leading zero bytes, 256 to 512 bytes, odd
+#       exponent    big endian, an odd number from 3 that fits in 64 bits
+#       digest      the message digest made with alg
+#       signature   exactly as long as the modulus, and below it as a number
+#       salt_len    the exact length of the PSS salt; the mask generation function is MGF1 over alg
+# Statuses: 0 only for a valid signature; ERR_RSA_INPUT (a length or an unsupported hash), ERR_RSA_PUBLIC_KEY (modulus or exponent not accepted),
+# ERR_RSA_VERIFY (the signature does not match).
+# Numbers are held as 32 bit limbs, least significant first, so that every product with carries fits in 64 bits; products are Montgomery products.
+
+$import: ../hash/alg;
+$import: ../hash/errors;
+
+$const: int64 ERR_RSA_INPUT <- 7970;
+$const: int64 ERR_RSA_PUBLIC_KEY <- 7971;
+$const: int64 ERR_RSA_VERIFY <- 7972;
+$const: uint64 RSA_MIN_BYTES <- 256;
+$const: uint64 RSA_MAX_BYTES <- 512;
+
+$struct: RsaModulus {
+    Arr[uint64:128] m;
+    uint64 inv;
+    uint64 len;
+}
+
+$fn:"rsa_load"(&mut [uint64] out, &[uint8] be) {
+    $var: uint64 i <- 0;
+    $while (i < out.len()) { out[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < be.len()) {
+        out[i // 4] <- out[i // 4] | ((be[be.len() - 1 - i] as uint64) <&s ((i % 4) * 8));
+        i += 1;
+    }
+    $ret;
+}
+
+# a < b
+$fn:"rsa_below"(&[uint64] a, &[uint64] b) -> bool {
+    $var: uint64 i <- a.len();
+    $while (i > 0) {
+        i -= 1;
+        $if (a[i] != b[i]) { $ret a[i] < b[i]; }
+    }
+    $ret false;
+}
+
+# a <- a - m modulo 2^(32 len)
+$fn:"rsa_reduce_once"(&mut [uint64] a, &[uint64] m) {
+    $var: uint64 i <- 0;
+    $var: uint64 borrow <- 0;
+    $var: uint64 d <- 0;
+    $while (i < m.len()) {
+        d <- (a[i] + 0x100000000) - m[i] - borrow;
+        a[i] <- d & 0xFFFFFFFF;
+        borrow <- 1 - (d >&s 32);
+        i += 1;
+    }
+    $ret;
+}
+
+# r <- 2 r modulo the modulus, for r below it
+$fn:"rsa_double"(&mut [uint64] r, &RsaModulus n) {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 carry <- 0;
+    $while (i < n.len) {
+        s <- (r[i] <&s 1) | carry;
+        r[i] <- s & 0xFFFFFFFF;
+        carry <- s >&s 32;
+        i += 1;
+    }
+    $if (carry != 0 || !rsa_below(r[0:n.len], n.m[0:n.len])) { rsa_reduce_once(r[0:n.len], n.m[0:n.len]); }
+    $ret;
+}
+
+# out <- a b / 2^(32 len) modulo the modulus, for a, b below it (coarsely integrated operand scanning); out may be a or b
+$fn:"rsa_mul"(&mut [uint64] out, &[uint64] a, &[uint64] b, &RsaModulus n) {
+    $var: Arr[uint64:130] t;
+    $var: uint64 len <- n.len;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 carry <- 0;
+    $var: uint64 u <- 0;
+    $var: uint64 w <- 0;
+    $while (j < len + 2) { t[j] <- 0; j += 1; }
+    $while (i < len) {
+        w <- b[i];
+        carry <- 0;
+        j <- 0;
+        $while (j < len) {
+            s <- t[j] + a[j] * w + carry;
+            t[j] <- s & 0xFFFFFFFF;
+            carry <- s >&s 32;
+            j += 1;
+        }
+        s <- t[len] + carry;
+        t[len] <- s & 0xFFFFFFFF;
+        t[len + 1] <- s >&s 32;
+        u <- (t[0] * n.inv) & 0xFFFFFFFF;
+        s <- t[0] + u * n.m[0];
+        carry <- s >&s 32;
+        j <- 1;
+        $while (j < len) {
+            s <- t[j] + u * n.m[j] + carry;
+            t[j - 1] <- s & 0xFFFFFFFF;
+            carry <- s >&s 32;
+            j += 1;
+        }
+        s <- t[len] + carry;
+        t[len - 1] <- s & 0xFFFFFFFF;
+        t[len] <- t[len + 1] + (s >&s 32);
+        i += 1;
+    }
+    $if (t[len] != 0 || !rsa_below(t[0:len], n.m[0:len])) { rsa_reduce_once(t[0:len], n.m[0:len]); }
+    j <- 0;
+    $while (j < len) { out[j] <- t[j]; j += 1; }
+    $ret;
+}
+
+# em <- signature ^ exponent modulo the modulus; em is as long as the modulus
+$fn:"rsa_public"(&[uint8] modulus, &[uint8] exponent, &[uint8] signature, &mut [uint8] em) -> int64 {
+    $var: RsaModulus n;
+    $var: Arr[uint64:128] s;
+    $var: Arr[uint64:128] r2;
+    $var: Arr[uint64:128] x;
+    $var: Arr[uint64:128] acc;
+    $var: Arr[uint64:128] unit;
+    $var: uint64 k <- modulus.len();
+    $var: uint64 e <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 inv <- 0;
+    $var: uint64 bit <- 64;
+    $if (k < RSA_MIN_BYTES || k > RSA_MAX_BYTES || modulus[0] == 0 || (modulus[k - 1] & 1) == 0) { $ret ERR_RSA_PUBLIC_KEY; }
+    $if (exponent.len() == 0 || exponent.len() > 8) { $ret ERR_RSA_PUBLIC_KEY; }
+    $while (i < exponent.len()) { e <- (e <&s 8) | (exponent[i] as uint64); i += 1; }
+    $if (e < 3 || (e & 1) == 0) { $ret ERR_RSA_PUBLIC_KEY; }
+    $if (signature.len() != k || em.len() != k) { $ret ERR_RSA_INPUT; }
+    len <- (k + 3) // 4;
+    n.len <- len;
+    rsa_load(n.m[0:len], modulus);
+    rsa_load(s[0:len], signature);
+    $if (!rsa_below(s[0:len], n.m[0:len])) { $ret ERR_RSA_VERIFY; }
+    # minus the inverse of the lowest limb modulo 2^32, by Newton iteration
+    inv <- n.m[0];
+    i <- 0;
+    $while (i < 5) { inv <- (inv *% (2 -% (n.m[0] *% inv))) & 0xFFFFFFFF; i += 1; }
+    n.inv <- (0x100000000 - inv) & 0xFFFFFFFF;
+    # 2^(64 len) modulo the modulus
+    i <- 0;
+    $while (i < len) { r2[i] <- 0; unit[i] <- 0; i += 1; }
+    r2[0] <- 1;
+    unit[0] <- 1;
+    i <- 0;
+    $while (i < 64 * len) { rsa_double(r2[0:len], &n); i += 1; }
+    rsa_mul(x[0:len], s[0:len], r2[0:len], &n);
+    $while (((e >&s (bit - 1)) & 1) == 0) { bit -= 1; }
+    i <- 0;
+    $while (i < len) { acc[i] <- x[i]; i += 1; }
+    bit -= 1;
+    $while (bit > 0) {
+        bit -= 1;
+        rsa_mul(acc[0:len], acc[0:len], acc[0:len], &n);
+        $if (((e >&s bit) & 1) == 1) { rsa_mul(acc[0:len], acc[0:len], x[0:len], &n); }
+    }
+    rsa_mul(acc[0:len], acc[0:len], unit[0:len], &n);
+    i <- 0;
+    $while (i < k) { em[k - 1 - i] <- ((acc[i // 4] >&s ((i % 4) * 8)) & 0xFF) as uint8; i += 1; }
+    $ret 0;
+}
+
+# the last byte of the DigestInfo hash identifier (2.16.840.1.101.3.4.2.x), 0 for a hash that is not accepted
+$fn:"rsa_hash_id"(HashAlg a) -> uint64 {
+    $if (a == HashAlg::Sha256) { $ret 1; }
+    $if (a == HashAlg::Sha384) { $ret 2; }
+    $if (a == HashAlg::Sha512) { $ret 3; }
+    $ret 0;
+}
+
+$fn:"rsa_nibble"(uint8 c) -> uint64 {
+    $if (c >= 97) { $ret (c - 87) as uint64; }
+    $ret (c - 48) as uint64;
+}
+
+$fn:"rsa_pkcs1v15_verify"(&[uint8] modulus, &[uint8] exponent, HashAlg a, &[uint8] digest, &[uint8] signature) -> int64 {
+    # DigestInfo up to the digest, in hexadecimal; byte 14 is the hash identifier, bytes 1 and 18 are lengths that follow the digest length
+    $var: str info <- "3031300d060960864801650304020105000420";
+    $var: Arr[uint8:19] prefix;
+    $var: Arr[uint8:512] em;
+    $var: uint64 k <- modulus.len();
+    $var: uint64 h <- 0;
+    $var: uint64 pad <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $if (rsa_hash_id(a) == 0) { $ret ERR_RSA_INPUT; }
+    h <- hash_alg_digest_len(a);
+    $if (digest.len() != h) { $ret ERR_RSA_INPUT; }
+    $if (k < RSA_MIN_BYTES || k > RSA_MAX_BYTES) { $ret ERR_RSA_PUBLIC_KEY; }
+    st <- rsa_public(modulus, exponent, signature, em[0:k]);
+    $if (st != 0) { $ret st; }
+    $while (i < 19) { prefix[i] <- ((rsa_nibble(info[2 * i]) <&s 4) | rsa_nibble(info[2 * i + 1])) as uint8; i += 1; }
+    prefix[1] <- (17 + h) as uint8;
+    prefix[14] <- rsa_hash_id(a) as uint8;
+    prefix[18] <- h as uint8;
+    # the whole encoded message is compared with the one expected: 00 01 FF .. FF 00 DigestInfo digest
+    pad <- k - 3 - 19 - h;
+    $if (em[0] != 0 || em[1] != 1 || em[2 + pad] != 0) { $ret ERR_RSA_VERIFY; }
+    i <- 0;
+    $while (i < pad) { $if (em[2 + i] != 0xFF) { $ret ERR_RSA_VERIFY; } i += 1; }
+    i <- 0;
+    $while (i < 19) { $if (em[3 + pad + i] != prefix[i]) { $ret ERR_RSA_VERIFY; } i += 1; }
+    i <- 0;
+    $while (i < h) { $if (em[3 + pad + 19 + i] != digest[i]) { $ret ERR_RSA_VERIFY; } i += 1; }
+    $ret 0;
+}
+
+# db <- db xor MGF1(seed)
+$fn:"rsa_mgf1_xor"(HashAlg a, &[uint8] seed, &mut [uint8] db) -> int64 {
+    $var: HashCtx c;
+    $var: Arr[uint8:64] block;
+    $var: Arr[uint8:4] counter;
+    $var: uint64 h <- hash_alg_digest_len(a);
+    $var: uint64 n <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 i <- 0;
+    $while (at < db.len()) {
+        counter[0] <- ((n >&s 24) & 0xFF) as uint8;
+        counter[1] <- ((n >&s 16) & 0xFF) as uint8;
+        counter[2] <- ((n >&s 8) & 0xFF) as uint8;
+        counter[3] <- (n & 0xFF) as uint8;
+        $if (hash_ctx_init(&mut c, a) != 0) { $ret ERR_RSA_INPUT; }
+        hash_ctx_update(&mut c, seed);
+        hash_ctx_update(&mut c, counter[0:4]);
+        hash_ctx_final(&mut c, block[0:64]);
+        i <- 0;
+        $while (i < h && at < db.len()) { db[at] <- db[at] ^ block[i]; at += 1; i += 1; }
+        n += 1;
+    }
+    $ret 0;
+}
+
+$fn:"rsa_pss_verify"(&[uint8] modulus, &[uint8] exponent, HashAlg a, &[uint8] digest, &[uint8] signature, uint64 salt_len) -> int64 {
+    $var: HashCtx c;
+    $var: Arr[uint8:512] em;
+    $var: Arr[uint8:64] check;
+    $var: Arr[uint8:8] zeros;
+    $var: uint64 k <- modulus.len();
+    $var: uint64 h <- 0;
+    $var: uint64 bits <- 0;
+    $var: uint64 em_bits <- 0;
+    $var: uint64 em_len <- 0;
+    $var: uint64 skip <- 0;
+    $var: uint64 db_len <- 0;
+    $var: uint64 top <- 0;
+    $var: uint64 mask <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $if (rsa_hash_id(a) == 0) { $ret ERR_RSA_INPUT; }
+    h <- hash_alg_digest_len(a);
+    $if (digest.len() != h || salt_len > RSA_MAX_BYTES) { $ret ERR_RSA_INPUT; }
+    $if (k < RSA_MIN_BYTES || k > RSA_MAX_BYTES || modulus[0] == 0) { $ret ERR_RSA_PUBLIC_KEY; }
+    st <- rsa_public(modulus, exponent, signature, em[0:k]);
+    $if (st != 0) { $ret st; }
+    bits <- (k - 1) * 8;
+    top <- modulus[0] as uint64;
+    $while (top != 0) { bits += 1; top <- top >&s 1; }
+    em_bits <- bits - 1;
+    em_len <- (em_bits + 7) // 8;
+    skip <- k - em_len;
+    $if (skip == 1 && em[0] != 0) { $ret ERR_RSA_VERIFY; }
+    $if (em_len < h + salt_len + 2 || em[k - 1] != 0xBC) { $ret ERR_RSA_VERIFY; }
+    db_len <- em_len - h - 1;
+    # the bits above em_bits are zero in the masked block
+    mask <- 0xFF >&s (8 * em_len - em_bits);
+    $if ((em[skip] as uint64) > mask) { $ret ERR_RSA_VERIFY; }
+    st <- rsa_mgf1_xor(a, em[skip + db_len:skip + db_len + h], em[skip:skip + db_len]);
+    $if (st != 0) { $ret st; }
+    em[skip] <- ((em[skip] as uint64) & mask) as uint8;
+    $while (i < db_len - salt_len - 1) { $if (em[skip + i] != 0) { $ret ERR_RSA_VERIFY; } i += 1; }
+    $if (em[skip + db_len - salt_len - 1] != 1) { $ret ERR_RSA_VERIFY; }
+    i <- 0;
+    $while (i < 8) { zeros[i] <- 0; i += 1; }
+    $if (hash_ctx_init(&mut c, a) != 0) { $ret ERR_RSA_INPUT; }
+    hash_ctx_update(&mut c, zeros[0:8]);
+    hash_ctx_update(&mut c, digest);
+    hash_ctx_update(&mut c, em[skip + db_len - salt_len:skip + db_len]);
+    hash_ctx_final(&mut c, check[0:64]);
+    i <- 0;
+    $while (i < h) { $if (check[i] != em[skip + db_len + i]) { $ret ERR_RSA_VERIFY; } i += 1; }
+    $ret 0;
+}

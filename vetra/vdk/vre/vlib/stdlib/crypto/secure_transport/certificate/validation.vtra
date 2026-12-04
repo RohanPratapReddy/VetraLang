@@ -1,24 +1,45 @@
 $lang: 6;
-# x509.vtra : X.509 certificates and CRLs (RFC 5280), SPKI and PKCS#8 key encodings (RFC 8410), and chain validation, for the signature algorithm this library implements: Ed25519.
+# x509.vtra : X.509 certificates and CRLs (RFC 5280), SPKI and PKCS#8 key encodings (RFC 8410), and chain validation. Signatures: Ed25519, ECDSA over
+# P-256 and P-384 with SHA-256 or SHA-384, and RSA of 2048 to 4096 bits (PKCS#1 v1.5 or PSS with a salt as long as the digest, SHA-256, 384 or 512).
 #   $struct:X509Cert (offsets into the caller's DER buffer; the buffer must outlive the record)
 #   x509_parse(&[uint8] der, &X509Cert c) -> status                 one certificate, no trailing bytes, strict DER, version 1..3, extensions only in version 3
 #   x509_cert_pubkey(&[uint8] der, &X509Cert c, &[uint8] out32) -> status      Ed25519 or X25519 subject key (X509_E_UNSUPPORTED_SIGNATURE_ALGORITHM otherwise)
 #   x509_verify_signature(&[uint8] der, &X509Cert c, &[uint8] issuer_pk32) -> status       X509_E_BAD_SIGNATURE, or ..UNSUPPORTED.. when the certificate is not signed with Ed25519
+#   x509_verify_issued(&[uint8] der, &X509Cert c, &[uint8] issuer_der, &X509Cert issuer) -> status    the signature of c under the key of the issuer certificate,
+#       any algorithm above; X509_E_BAD_SIGNATURE, X509_E_WEAK_KEY_OR_SIGNATURE (RSA below 2048 bits), X509_E_UNSUPPORTED_SIGNATURE_ALGORITHM. Names, time
+#       and constraints are not looked at.
 #   x509_is_self_issued(der, c) -> bool        issuer and subject Name encodings are byte equal
 #   x509_chain_verify(&[uint8] chain, &[uint8] anchors, uint64 now, &uint64 depth) -> status     chain: concatenated DER certificates, leaf first, then intermediates; anchors: concatenated trusted certificates
-#   $struct:X509Crl   x509_crl_parse(&[uint8] der, &X509Crl) -> status   x509_crl_verify(der, crl, issuer_pk32) -> status   x509_crl_revoked(crl_der, &X509Crl, cert_der, &X509Cert) -> bool
+#   $struct:X509Crl   x509_crl_parse(&[uint8] der, &X509Crl) -> status   x509_crl_verify(der, crl, issuer_pk32) -> status (Ed25519)
+#   x509_crl_verify_issued(der, &X509Crl, issuer_der, &X509Cert issuer) -> status (any algorithm above)   x509_crl_revoked(crl_der, &X509Crl, cert_der, &X509Cert) -> bool
 #   spki_encode_ed25519(pk32, out44) spki_encode_x25519 pkcs8_encode_ed25519(seed32, out48) pkcs8_encode_x25519 -> status;  spki_decode(der, &uint64 alg, out32) pkcs8_decode(der, &uint64 alg, out32) -> status (alg: X509_KEY_ED25519 or X509_KEY_X25519)
 # Validation (RFC 5280 section 6, simplified to the subset stated in docs/.vetra/std/crypto/secure_transport/GAPS.md): validity period of every certificate at time now (seconds since the epoch), issuer Name equals the next
 # subject (byte equality of the DER encoding, not the case folding matching rules), the issuer is a CA (basicConstraints cA true when the extension is present, keyUsage keyCertSign when
-# present, v3 only), pathLenConstraint, the Ed25519 signature, termination in a trust anchor (identical certificate, or the issuer found in the anchors), unknown critical extensions
+# present, v3 only), pathLenConstraint, the signature, termination in a trust anchor (identical certificate, or the issuer found in the anchors), unknown critical extensions
 # are refused. No name constraints, policies, EKU matching, revocation (use x509_crl_revoked), key identifiers or other signature algorithms.
 $import: ../../core/errors;
 $import: ../../primitives/curve/edwards;
+$import: ../../primitives/curve/nist;
+$import: ../../primitives/number/rsa;
+$import: ../../primitives/hash/alg;
 $import: ./errors;
 $import: ./der_codec;
 
 $const: uint64 X509_KEY_ED25519 <- 1;
 $const: uint64 X509_KEY_X25519 <- 2;
+$const: uint64 X509_KEY_EC_P256 <- 3;
+$const: uint64 X509_KEY_EC_P384 <- 4;
+$const: uint64 X509_KEY_RSA <- 5;
+# signature algorithm codes of X509Cert.sig_alg and X509Crl.sig_alg
+$const: uint64 X509_SIG_ED25519 <- 1;
+$const: uint64 X509_SIG_ECDSA_SHA256 <- 6;
+$const: uint64 X509_SIG_ECDSA_SHA384 <- 7;
+$const: uint64 X509_SIG_RSA_SHA256 <- 8;
+$const: uint64 X509_SIG_RSA_SHA384 <- 9;
+$const: uint64 X509_SIG_RSA_SHA512 <- 10;
+$const: uint64 X509_SIG_PSS_SHA256 <- 11;
+$const: uint64 X509_SIG_PSS_SHA384 <- 12;
+$const: uint64 X509_SIG_PSS_SHA512 <- 13;
 $const: uint64 X509_KU_DIGITAL_SIGNATURE <- 0x80;
 $const: uint64 X509_KU_KEY_CERT_SIGN <- 0x04;
 $const: uint64 X509_KU_CRL_SIGN <- 0x02;
@@ -54,21 +75,100 @@ $struct: X509Cert {
     uint64 ext_count;
 }
 
-# AlgorithmIdentifier at pos: returns the code (1 Ed25519, 2 X25519, 0 other) and the next position
+# the hash AlgorithmIdentifier at pos, which ends at end: 1 SHA-256, 2 SHA-384, 3 SHA-512, 0 anything else
+$fn:"x509_hash_alg"(&[uint8] d, uint64 pos, uint64 end) -> uint64 {
+    $var: uint64 ao <- 0;
+    $var: uint64 al <- 0;
+    $var: uint64 an <- 0;
+    $var: uint64 oo <- 0;
+    $var: uint64 ol <- 0;
+    $var: uint64 on <- 0;
+    $if (der_child(d, pos, DER_SEQUENCE, &ao, &al, &an) != 0 || an != end) { $ret 0; }
+    $if (der_child(d, ao, DER_OID, &oo, &ol, &on) != 0) { $ret 0; }
+    $if (on != an && (on + 2 != an || d[on] != 5 || d[on + 1] != 0)) { $ret 0; }
+    $if (der_oid_eq(d, oo, ol, "608648016503040201")) { $ret 1; }
+    $if (der_oid_eq(d, oo, ol, "608648016503040202")) { $ret 2; }
+    $if (der_oid_eq(d, oo, ol, "608648016503040203")) { $ret 3; }
+    $ret 0;
+}
+
+# RSASSA-PSS parameters at pos, which end at end: the signature code, or 0 unless the hash, the hash of MGF1 and the salt length belong together
+$fn:"x509_pss_params"(&[uint8] d, uint64 pos, uint64 end) -> uint64 {
+    $var: uint64 so <- 0;
+    $var: uint64 sl <- 0;
+    $var: uint64 sn <- 0;
+    $var: uint64 co <- 0;
+    $var: uint64 cl <- 0;
+    $var: uint64 hn <- 0;
+    $var: uint64 mn <- 0;
+    $var: uint64 ln <- 0;
+    $var: uint64 mo <- 0;
+    $var: uint64 ml <- 0;
+    $var: uint64 men <- 0;
+    $var: uint64 oo <- 0;
+    $var: uint64 ol <- 0;
+    $var: uint64 on <- 0;
+    $var: uint64 io <- 0;
+    $var: uint64 il <- 0;
+    $var: uint64 inx <- 0;
+    $var: uint64 h <- 0;
+    $if (der_child(d, pos, DER_SEQUENCE, &so, &sl, &sn) != 0 || sn != end) { $ret 0; }
+    $if (der_child(d, so, 0xA0, &co, &cl, &hn) != 0 || hn > end) { $ret 0; }
+    h <- x509_hash_alg(d, co, hn);
+    $if (h == 0) { $ret 0; }
+    $if (der_child(d, hn, 0xA1, &co, &cl, &mn) != 0 || mn > end) { $ret 0; }
+    $if (der_child(d, co, DER_SEQUENCE, &mo, &ml, &men) != 0 || men != mn) { $ret 0; }
+    $if (der_child(d, mo, DER_OID, &oo, &ol, &on) != 0 || !der_oid_eq(d, oo, ol, "2a864886f70d010108")) { $ret 0; }
+    $if (x509_hash_alg(d, on, men) != h) { $ret 0; }
+    $if (der_child(d, mn, 0xA2, &co, &cl, &ln) != 0 || ln > end) { $ret 0; }
+    $if (der_child(d, co, DER_INTEGER, &io, &il, &inx) != 0 || inx != ln || il != 1) { $ret 0; }
+    $if (d[io] as uint64 != 16 + 16 * h) { $ret 0; }
+    # the trailer field, which is 1 when written
+    $if (ln != end) {
+        $if (der_child(d, ln, 0xA3, &co, &cl, &mn) != 0 || mn != end) { $ret 0; }
+        $if (der_child(d, co, DER_INTEGER, &io, &il, &inx) != 0 || inx != mn || il != 1 || d[io] != 1) { $ret 0; }
+    }
+    $ret X509_SIG_PSS_SHA256 + h - 1;
+}
+
+# AlgorithmIdentifier at pos: returns the code (an X509_KEY_ or X509_SIG_ constant, 0 other) and the next position
 $fn:"x509_alg"(&[uint8] d, uint64 pos, &mut uint64 code, &mut uint64 next) -> int64 {
     $var: uint64 ao <- 0;
     $var: uint64 al <- 0;
     $var: uint64 oo <- 0;
     $var: uint64 ol <- 0;
     $var: uint64 on <- 0;
+    $var: uint64 co <- 0;
+    $var: uint64 cl <- 0;
+    $var: uint64 cn <- 0;
+    $var: uint64 end <- 0;
+    $var: bool bare <- false;
+    $var: bool null <- false;
     $var: int64 st <- der_child(d, pos, DER_SEQUENCE, &ao, &al, next);
     $if (st != 0) { $ret st; }
     st <- der_child(d, ao, DER_OID, &oo, &ol, &on);
     $if (st != 0) { $ret st; }
     *code <- 0;
-    $if (on == ao + al) {
-        $if (der_oid_eq(d, oo, ol, "2b6570")) { *code <- 1; }
-        $if (der_oid_eq(d, oo, ol, "2b656e")) { *code <- 2; }
+    end <- ao + al;
+    $if (on > end) { $ret X509_E_DER_PARSE; }
+    bare <- on == end;
+    $if (on + 2 == end) { null <- d[on] == 5 && d[on + 1] == 0; }
+    $if (bare) {
+        $if (der_oid_eq(d, oo, ol, "2b6570")) { *code <- X509_KEY_ED25519; }
+        $if (der_oid_eq(d, oo, ol, "2b656e")) { *code <- X509_KEY_X25519; }
+        $if (der_oid_eq(d, oo, ol, "2a8648ce3d040302")) { *code <- X509_SIG_ECDSA_SHA256; }
+        $if (der_oid_eq(d, oo, ol, "2a8648ce3d040303")) { *code <- X509_SIG_ECDSA_SHA384; }
+    }
+    $if (null && der_oid_eq(d, oo, ol, "2a864886f70d010101")) { *code <- X509_KEY_RSA; }
+    $if (bare || null) {
+        $if (der_oid_eq(d, oo, ol, "2a864886f70d01010b")) { *code <- X509_SIG_RSA_SHA256; }
+        $if (der_oid_eq(d, oo, ol, "2a864886f70d01010c")) { *code <- X509_SIG_RSA_SHA384; }
+        $if (der_oid_eq(d, oo, ol, "2a864886f70d01010d")) { *code <- X509_SIG_RSA_SHA512; }
+    }
+    $if (!bare && der_oid_eq(d, oo, ol, "2a864886f70d01010a")) { *code <- x509_pss_params(d, on, end); }
+    $if (!bare && der_oid_eq(d, oo, ol, "2a8648ce3d0201") && der_child(d, on, DER_OID, &co, &cl, &cn) == 0 && cn == end) {
+        $if (der_oid_eq(d, co, cl, "2a8648ce3d030107")) { *code <- X509_KEY_EC_P256; }
+        $if (der_oid_eq(d, co, cl, "2b81040022")) { *code <- X509_KEY_EC_P384; }
     }
     $ret 0;
 }
@@ -204,11 +304,10 @@ $fn:"x509_parse"(&[uint8] d, &mut X509Cert c) -> int64 {
     c.serial_off <- o;
     c.serial_len <- l;
     p <- nx;
-    # the signature field of the TBS must repeat the outer algorithm
+    # the signature field of the TBS must repeat the outer algorithm, byte for byte
     st <- der_next(d, p, &nx);
     $if (st != 0) { $ret st; }
-    st <- x509_alg(d, p, &code, &q);
-    $if (st != 0 || code != c.sig_alg) { $ret X509_E_DER_PARSE; }
+    $if (nx - p != an - tn || !der_bytes_eq(d, p, d, tn, an - tn)) { $ret X509_E_DER_PARSE; }
     p <- nx;
     st <- der_child(d, p, DER_SEQUENCE, &o, &l, &nx);
     $if (st != 0) { $ret st; }
@@ -281,6 +380,76 @@ $fn:"x509_verify_signature"(&[uint8] d, &X509Cert c, &[uint8] issuer_pk) -> int6
     $ret 0;
 }
 
+# an RSA signature under RSAPublicKey ::= SEQUENCE { modulus INTEGER, publicExponent INTEGER }
+$fn:"x509_verify_rsa"(&[uint8] key, uint64 alg, &[uint8] digest, HashAlg h, &[uint8] sig) -> int64 {
+    $var: uint64 so <- 0;
+    $var: uint64 sl <- 0;
+    $var: uint64 sn <- 0;
+    $var: uint64 mo <- 0;
+    $var: uint64 ml <- 0;
+    $var: uint64 mn <- 0;
+    $var: uint64 eo <- 0;
+    $var: uint64 el <- 0;
+    $var: uint64 en <- 0;
+    $var: int64 st <- der_child(key, 0, DER_SEQUENCE, &so, &sl, &sn);
+    $if (st != 0 || sn != key.len()) { $ret X509_E_DER_PARSE; }
+    st <- der_child(key, so, DER_INTEGER, &mo, &ml, &mn);
+    $if (st != 0 || mn > sn || !der_uint_valid(key, mo, ml) || (key[mo] & 0x80) != 0) { $ret X509_E_DER_PARSE; }
+    st <- der_child(key, mn, DER_INTEGER, &eo, &el, &en);
+    $if (st != 0 || en != sn || !der_uint_valid(key, eo, el) || (key[eo] & 0x80) != 0) { $ret X509_E_DER_PARSE; }
+    $if (ml > 1 && key[mo] == 0) { mo <- mo + 1; ml <- ml - 1; }
+    $if (el > 1 && key[eo] == 0) { eo <- eo + 1; el <- el - 1; }
+    $if (ml < RSA_MIN_BYTES) { $ret X509_E_WEAK_KEY_OR_SIGNATURE; }
+    $if (ml > RSA_MAX_BYTES || el > 8) { $ret X509_E_UNSUPPORTED_SIGNATURE_ALGORITHM; }
+    $if (alg >= X509_SIG_PSS_SHA256) {
+        st <- rsa_pss_verify(key[mo:mo + ml], key[eo:eo + el], h, digest, sig, hash_alg_digest_len(h));
+    } $else {
+        st <- rsa_pkcs1v15_verify(key[mo:mo + ml], key[eo:eo + el], h, digest, sig);
+    }
+    $if (st != 0) { $ret X509_E_BAD_SIGNATURE; }
+    $ret 0;
+}
+
+# the signature sig over tbs with algorithm alg, under the key of the issuer certificate
+$fn:"x509_verify_with"(&[uint8] tbs, uint64 alg, &[uint8] sig, &[uint8] idr, &X509Cert issuer) -> int64 {
+    $var: Arr[uint8:64] digest;
+    $var: Arr[uint8:96] raw;
+    $var: HashAlg h <- HashAlg::Sha256;
+    $var: uint64 dl <- 32;
+    $var: uint64 rl <- 64;
+    $var: int64 st <- 0;
+    $if (alg == X509_SIG_ED25519) {
+        $if (issuer.key_alg != X509_KEY_ED25519 || issuer.key_len != 32 || sig.len() != 64) { $ret X509_E_UNSUPPORTED_SIGNATURE_ALGORITHM; }
+        $if (ed25519_verify(idr[issuer.key_off:issuer.key_off + 32], tbs, sig) != 0) { $ret X509_E_BAD_SIGNATURE; }
+        $ret 0;
+    }
+    $if (alg < X509_SIG_ECDSA_SHA256 || alg > X509_SIG_PSS_SHA512) { $ret X509_E_UNSUPPORTED_SIGNATURE_ALGORITHM; }
+    $if (alg == X509_SIG_ECDSA_SHA384 || alg == X509_SIG_RSA_SHA384 || alg == X509_SIG_PSS_SHA384) { h <- HashAlg::Sha384; }
+    $if (alg == X509_SIG_RSA_SHA512 || alg == X509_SIG_PSS_SHA512) { h <- HashAlg::Sha512; }
+    dl <- hash_alg_digest_len(h);
+    $if (hash_oneshot(h, tbs, digest[0:64]) != 0) { $ret X509_E_UNSUPPORTED_SIGNATURE_ALGORITHM; }
+    $if (alg >= X509_SIG_RSA_SHA256) {
+        $if (issuer.key_alg != X509_KEY_RSA) { $ret X509_E_UNSUPPORTED_SIGNATURE_ALGORITHM; }
+        $ret x509_verify_rsa(idr[issuer.key_off:issuer.key_off + issuer.key_len], alg, digest[0:dl], h, sig);
+    }
+    $if (issuer.key_alg != X509_KEY_EC_P256 && issuer.key_alg != X509_KEY_EC_P384) { $ret X509_E_UNSUPPORTED_SIGNATURE_ALGORITHM; }
+    $if (issuer.key_alg == X509_KEY_EC_P384) { rl <- 96; }
+    # the key of a certificate is the uncompressed point with its leading byte
+    $if (issuer.key_len != rl + 1) { $ret X509_E_UNSUPPORTED_SIGNATURE_ALGORITHM; }
+    $if (ecdsa_signature_from_der(sig, raw[0:rl]) != 0) { $ret X509_E_BAD_SIGNATURE; }
+    $if (rl == 64) {
+        st <- ecdsa_p256_verify(idr[issuer.key_off:issuer.key_off + issuer.key_len], digest[0:dl], raw[0:rl]);
+    } $else {
+        st <- ecdsa_p384_verify(idr[issuer.key_off:issuer.key_off + issuer.key_len], digest[0:dl], raw[0:rl]);
+    }
+    $if (st != 0) { $ret X509_E_BAD_SIGNATURE; }
+    $ret 0;
+}
+
+$fn:"x509_verify_issued"(&[uint8] d, &X509Cert c, &[uint8] issuer_der, &X509Cert issuer) -> int64 {
+    $ret x509_verify_with(d[c.tbs_off:c.tbs_off + c.tbs_len], c.sig_alg, d[c.sig_off:c.sig_off + c.sig_len], issuer_der, issuer);
+}
+
 $fn:"x509_is_self_issued"(&[uint8] d, &X509Cert c) -> bool {
     $if (c.issuer_len != c.subject_len) { $ret false; }
     $ret der_bytes_eq(d, c.issuer_off, d, c.subject_off, c.issuer_len);
@@ -314,7 +483,6 @@ $fn:"x509_chain_verify"(&[uint8] chain, &[uint8] anchors, uint64 now, &uint64 de
     $var: X509Cert cur;
     $var: X509Cert nxt;
     $var: X509Cert an;
-    $var: Arr[uint8:32] pk;
     $var: uint64 pos <- 0;
     $var: uint64 cend <- 0;
     $var: uint64 nend <- 0;
@@ -355,9 +523,7 @@ $fn:"x509_chain_verify"(&[uint8] chain, &[uint8] anchors, uint64 now, &uint64 de
                 $if (st != 0) { $ret st; }
                 st <- x509_check_ca(&an, below, true);
                 $if (st != 0) { $ret st; }
-                st <- x509_cert_pubkey(anchors[apos:aend], &an, pk[0:32]);
-                $if (st != 0) { $ret st; }
-                st <- x509_verify_signature(chain[pos:cend], &cur, pk[0:32]);
+                st <- x509_verify_issued(chain[pos:cend], &cur, anchors[apos:aend], &an);
                 $if (st != 0) { $ret st; }
                 *depth <- steps + 1;
                 $ret 0;
@@ -375,9 +541,7 @@ $fn:"x509_chain_verify"(&[uint8] chain, &[uint8] anchors, uint64 now, &uint64 de
         $if (st != 0) { $ret st; }
         st <- x509_check_ca(&nxt, below, false);
         $if (st != 0) { $ret st; }
-        st <- x509_cert_pubkey(chain[cend:nend], &nxt, pk[0:32]);
-        $if (st != 0) { $ret st; }
-        st <- x509_verify_signature(chain[pos:cend], &cur, pk[0:32]);
+        st <- x509_verify_issued(chain[pos:cend], &cur, chain[cend:nend], &nxt);
         $if (st != 0) { $ret st; }
         pos <- cend;
         cend <- nend;
@@ -444,8 +608,9 @@ $fn:"x509_crl_parse"(&[uint8] d, &X509Crl r) -> int64 {
         $if (l != 1 || d[p + 2] != 1) { $ret X509_E_DER_PARSE; }
         p <- p + h + l;
     }
-    st <- x509_alg(d, p, &code, &nx);
-    $if (st != 0 || code != r.sig_alg) { $ret X509_E_DER_PARSE; }
+    st <- der_next(d, p, &nx);
+    $if (st != 0) { $ret st; }
+    $if (nx - p != an - tn || !der_bytes_eq(d, p, d, tn, an - tn)) { $ret X509_E_DER_PARSE; }
     p <- nx;
     st <- der_child(d, p, DER_SEQUENCE, &o, &l, &nx);
     $if (st != 0) { $ret st; }
@@ -488,6 +653,11 @@ $fn:"x509_crl_verify"(&[uint8] d, &X509Crl r, &[uint8] issuer_pk) -> int64 {
     $if (r.sig_alg != 1 || r.sig_len != 64 || issuer_pk.len() != 32) { $ret X509_E_UNSUPPORTED_SIGNATURE_ALGORITHM; }
     $if (ed25519_verify(issuer_pk, d[r.tbs_off:r.tbs_off + r.tbs_len], d[r.sig_off:r.sig_off + 64]) != 0) { $ret X509_E_BAD_SIGNATURE; }
     $ret 0;
+}
+
+$fn:"x509_crl_verify_issued"(&[uint8] d, &X509Crl r, &[uint8] issuer_der, &X509Cert issuer) -> int64 {
+    $if (issuer.ku_present == 1 && (issuer.ku_bits & X509_KU_CRL_SIGN) == 0) { $ret X509_E_KEY_USAGE_MISMATCH; }
+    $ret x509_verify_with(d[r.tbs_off:r.tbs_off + r.tbs_len], r.sig_alg, d[r.sig_off:r.sig_off + r.sig_len], issuer_der, issuer);
 }
 
 # true when the CRL names the certificate (same issuer Name, same serial number)
@@ -579,7 +749,7 @@ $fn:"spki_decode"(&[uint8] d, &uint64 alg, &[uint8] out) -> int64 {
     $if (st != 0) { $ret st; }
     st <- der_child(d, an, DER_BIT_STRING, &bo, &bl, &bn);
     $if (st != 0 || bn != cn || bl != 33 || d[bo] != 0) { $ret X509_E_DER_PARSE; }
-    $if (*alg == 0) { $ret X509_E_UNSUPPORTED_SIGNATURE_ALGORITHM; }
+    $if (*alg != X509_KEY_ED25519 && *alg != X509_KEY_X25519) { *alg <- 0; $ret X509_E_UNSUPPORTED_SIGNATURE_ALGORITHM; }
     $while (i < 32) { out[i] <- d[bo + 1 + i]; i += 1; }
     $ret 0;
 }
@@ -612,7 +782,7 @@ $fn:"pkcs8_decode"(&[uint8] d, &uint64 alg, &[uint8] out) -> int64 {
     $if (st != 0 || bn != cn) { $ret X509_E_DER_PARSE; }
     st <- der_child(d, bo, DER_OCTET_STRING, &io, &il, &inn);
     $if (st != 0 || il != 32 || inn != bo + bl) { $ret X509_E_DER_PARSE; }
-    $if (*alg == 0) { $ret X509_E_UNSUPPORTED_SIGNATURE_ALGORITHM; }
+    $if (*alg != X509_KEY_ED25519 && *alg != X509_KEY_X25519) { *alg <- 0; $ret X509_E_UNSUPPORTED_SIGNATURE_ALGORITHM; }
     $while (i < 32) { out[i] <- d[io + i]; i += 1; }
     $ret 0;
 }
