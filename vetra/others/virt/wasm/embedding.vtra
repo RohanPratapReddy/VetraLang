@@ -1,0 +1,76 @@
+$lang: 6;
+# embedding.vtra : what the embedder reaches between calls, by export name: global variables, linear memory and the fuel the last run left. Values are raw
+# words with their type byte; memory is reached by copies, so nothing outside holds a view into an instance.
+$import: ./errors;
+$import: ./module;
+$import: ./machine;
+$import: ../common/bytes;
+
+$struct: WasmGlobalValue {
+    uint8 kind;
+    bool writable;
+    uint64 word;
+}
+
+# the index an export of `kind` names (2 memory, 3 global)
+$fn: wasm_exported_item(inst: &WasmInstance, name: str, kind: uint64) -> Result[uint64, WasmFault] {
+    $var: uint64 i <- 0;
+    $while (i < inst.module.exports.len()) {
+        $if (inst.module.exports[i].kind == kind && inst.module.exports[i].name == name) {
+            $var: uint64 index <- inst.module.exports[i].index;
+            $ret Result[uint64, WasmFault]::Ok(index);
+        }
+        i <- i + 1;
+    }
+    $ret Result[uint64, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_EXPORT_NOT_FOUND, 0));
+}
+
+# the fuel left over by the last run; every call starts again with the whole limit
+$fn: WasmInstance_fuel_remaining(inst: &WasmInstance) -> uint64 {
+    $ret inst.fuel;
+}
+
+$fn: WasmInstance_global(inst: &WasmInstance, name: str) -> Result[WasmGlobalValue, WasmFault] {
+    $var: uint64 index <- wasm_exported_item(inst, name, 3)?;
+    $ret Result[WasmGlobalValue, WasmFault]::Ok(WasmGlobalValue {
+        kind: inst.module.globals[index].kind, writable: inst.module.globals[index].writable, word: inst.globals[index]
+    });
+}
+
+# only a mutable global, only with its own type; a 32 bit value is taken modulo 2^32, a function reference must be null or name a function of the module
+$fn: WasmInstance_set_global(inst: &mut WasmInstance, name: str, kind: uint8, word: uint64) -> Result[bool, WasmFault] {
+    $var: uint64 index <- wasm_exported_item(inst, name, 3)?;
+    $var: uint64 v <- word;
+    $if (kind as uint64 == WASM_I32 || kind as uint64 == WASM_F32) { v <- v & 0xFFFFFFFF; }
+    $if (!inst.module.globals[index].writable || inst.module.globals[index].kind != kind || !wasm_word_valid(inst, kind as uint64, v)) {
+        $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED, index);
+    }
+    inst.globals[index] <- v;
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
+# the size in bytes of an exported memory
+$fn: WasmInstance_memory_bytes(inst: &WasmInstance, name: str) -> Result[uint64, WasmFault] {
+    wasm_exported_item(inst, name, 2)?;
+    $ret Result[uint64, WasmFault]::Ok(inst.memory.len());
+}
+
+# a copy of `length` bytes of an exported memory; the whole range must lie inside it
+$fn: WasmInstance_read_memory(inst: &WasmInstance, name: str, address: uint64, length: uint64) -> Result[$list[uint8], WasmFault] {
+    wasm_exported_item(inst, name, 2)?;
+    $if (address > inst.memory.len() || length > inst.memory.len() - address) {
+        $ret Result[$list[uint8], WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_LINEAR_MEMORY_OUT_OF_BOUNDS, address));
+    }
+    $ret Result[$list[uint8], WasmFault]::Ok(virt_slice_copy(&inst.memory, address, length));
+}
+
+# writes all of `bytes` or nothing
+$fn: WasmInstance_write_memory(inst: &mut WasmInstance, name: str, address: uint64, bytes: &$list[uint8]) -> Result[bool, WasmFault] {
+    wasm_exported_item(inst, name, 2)?;
+    $if (address > inst.memory.len() || bytes.len() > inst.memory.len() - address) {
+        $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_LINEAR_MEMORY_OUT_OF_BOUNDS, address);
+    }
+    $var: uint64 i <- 0;
+    $while (i < bytes.len()) { inst.memory[address + i] <- bytes[i]; i <- i + 1; }
+    $ret Result[bool, WasmFault]::Ok(true);
+}
