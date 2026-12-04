@@ -89,15 +89,15 @@ $impl: VetraGotKernel {
                 $if (r != E_NONE) { $ret Result[VetraGotKernel, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION); }
                 $var: uint64 s <- ring0_enter(g, got_credential(g));
                 got_tier_init(g, s, TIER_DRAM, pages);
-                got_tier_init(g, s, TIER_ZRAM, pages / 2);
-                got_tier_init(g, s, TIER_STORAGE, pages / 2);
-                got_tier_init(g, s, TIER_VRAM, pages / 2);
+                got_tier_init(g, s, TIER_ZRAM, pages // 2);
+                got_tier_init(g, s, TIER_STORAGE, pages // 2);
+                got_tier_init(g, s, TIER_VRAM, pages // 2);
                 r <- got_budget_keys(g, s, 0, 20, 262144, 0, 80, 10, 262144, 262144);
                 $if (r == E_NONE) { r <- got_budget_apply(g, s); }
                 $if (r != E_NONE) { $ret Result[VetraGotKernel, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION); }
                 host_attach(g, 1);
                 # the first tenant (index 0) is the process of the kernel itself; others attach through tenant_attach with their own quota
-                tenant_attach(g, 1, 0, 0, 1, budget_max_pages(g) / 2, 100000, padd(g, G_SCR_MISC + 700));
+                tenant_attach(g, 1, 0, 0, 1, budget_max_pages(g) // 2, 100000, padd(g, G_SCR_MISC + 700));
                 $ret Result[VetraGotKernel, DunderError]::Ok(VetraGotKernel {
                     bound:                    true,
                     hardware_prot_none_pkru0: true,

@@ -171,7 +171,7 @@ $fn: plane_pump_internal(ptr g, uint64 budget) -> uint64 {
     }
     # shedding ends when the ring is below half; an empty ring that grew gives its memory back
     $if (gl64(g, G_SHED) == 1 && rq_len(g) * 2 < rq_cap(g)) { gs64(g, G_SHED, 0); $if (gl64(g, G_FB_LEVEL) == 1) { gs64(g, G_FB_LEVEL, 0); } }
-    $if (rq_len(g) == 0 && rq_cap(g) > RQ_MIN) { rq_resize(g, rq_cap(g) / 2); }
+    $if (rq_len(g) == 0 && rq_cap(g) > RQ_MIN) { rq_resize(g, rq_cap(g) // 2); }
     $ret n;
 }
 $fn: plane_pump(ptr g, uint64 session, uint64 budget) -> uint64 {
@@ -282,7 +282,7 @@ $fn: clone_count(ptr g) -> uint64 { $ret gl64(g, G_CLONE + CL_COUNT); }
 $fn: clone_init(ptr g, uint64 session, uint64 cores) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
     $if (cores == 0) { $ret E_POLICY_INVALID; }
-    $var: uint64 bound <- cores / 2;
+    $var: uint64 bound <- cores // 2;
     $if (bound < 1) { bound <- 1; }
     $if (bound > 16) { bound <- 16; }
     gs64(g, G_CLONE + CL_BOUND, bound);
@@ -338,7 +338,7 @@ $fn: clone_tick(ptr g, uint64 session, uint64 fill, uint64 now) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
     $if (gl64(g, G_CLONE + CL_BOUND) == 0) { $ret E_POLICY_INVALID; }
     $var: uint64 f <- gl64(g, G_CLONE + CL_AVG);
-    $var: uint64 nf <- (19661 * fill + (65536 - 19661) * f) / 65536;
+    $var: uint64 nf <- (19661 * fill + (65536 - 19661) * f) // 65536;
     gs64(g, G_CLONE + CL_AVG, nf);
     $var: uint64 prev <- gl64(g, G_CLONE + CL_PREV);
     $var: uint64 t0 <- gl64(g, G_CLONE + CL_TIME);
@@ -363,7 +363,7 @@ $fn: clone_tick(ptr g, uint64 session, uint64 fill, uint64 now) -> uint64 {
     $if (nf < 16384) {
         $if (gl64(g, G_CLONE + CL_LOW) == 0) { gs64(g, G_CLONE + CL_LOW, now); }
         $if (n > 1 && now >= gl64(g, G_CLONE + CL_LOW) + 500000) {
-            $var: uint64 drop <- n / 2;
+            $var: uint64 drop <- n // 2;
             $if (drop == 0) { drop <- 1; }
             $if (n - drop < 1) { drop <- n - 1; }
             $var: uint64 gone <- clone_despawn(g, drop);
@@ -530,11 +530,11 @@ $const: uint64 CK_MAGIC    <- 0x4B435447;
 $const: uint64 CK_MAX_PLAIN <- 67108864;
 $const: uint64 G_HT_TMP    <- 13696;
 $fn: stage_alloc(uint64 n) -> ptr {
-    $var: uint64 sz <- ((n + 4095) / 4096) * 4096 + 4096;
+    $var: uint64 sz <- ((n + 4095) // 4096) * 4096 + 4096;
     $ret $sys_mmap(sz as int64) as ptr;
 }
 $fn: stage_free(ptr p, uint64 n) -> void {
-    $var: uint64 sz <- ((n + 4095) / 4096) * 4096 + 4096;
+    $var: uint64 sz <- ((n + 4095) // 4096) * 4096 + 4096;
     $sys_munmap(p, sz as int64);
 }
 $fn: ck_key_install(ptr g, uint64 session, ptr key) -> uint64 {
@@ -586,14 +586,14 @@ $fn: aead_open(ptr g, ptr key, ptr nonce, ptr aad, uint64 aadlen, ptr ct, uint64
 
 # the transform before the run length coding: word i becomes word i xor word i-1, then bytes are split into 8 planes per block of 4096 bytes
 $fn: img_transform(ptr src, ptr dst, uint64 n) -> void {
-    $var: uint64 words <- n / 8;
+    $var: uint64 words <- n // 8;
     $var: uint64 prev <- 0;
     $var: uint64 i <- 0;
     $while (i < words) {
         $var: uint64 w <- load_u64(src + i * 8);
         $var: uint64 x <- w ^ prev;
         prev <- w;
-        $var: uint64 blk <- i / 512;
+        $var: uint64 blk <- i // 512;
         $var: uint64 j <- i % 512;
         $var: uint64 b <- 0;
         $while (b < 8) { store_u8(dst + blk * 4096 + b * 512 + j, ((x >&s (b * 8)) & 255) as uint8); b <- b + 1; }
@@ -601,11 +601,11 @@ $fn: img_transform(ptr src, ptr dst, uint64 n) -> void {
     }
 }
 $fn: img_untransform(ptr src, ptr dst, uint64 n) -> void {
-    $var: uint64 words <- n / 8;
+    $var: uint64 words <- n // 8;
     $var: uint64 prev <- 0;
     $var: uint64 i <- 0;
     $while (i < words) {
-        $var: uint64 blk <- i / 512;
+        $var: uint64 blk <- i // 512;
         $var: uint64 j <- i % 512;
         $var: uint64 x <- 0;
         $var: uint64 b <- 0;
@@ -851,7 +851,7 @@ $fn: img_estimate(ptr g, uint64 filter) -> uint64 {
 $const: uint64 CKH_SIZE <- 48;
 # plain image -> sealed blob in out (cap bytes); returns the length or 0 with the error at err
 $fn: ck_seal_image(ptr g, ptr img, uint64 n, ptr out, uint64 cap, ptr err) -> uint64 {
-    $var: uint64 padn <- ((n + 4095) / 4096) * 4096;
+    $var: uint64 padn <- ((n + 4095) // 4096) * 4096;
     $var: ptr tr <- stage_alloc(padn);
     $var: ptr rl <- stage_alloc(padn * 2 + 64);
     g_zero(tr, padn);
@@ -906,7 +906,7 @@ $fn: img_valid(ptr img, uint64 n) -> bool {
     $var: uint64 nt <- gl64(img, 24);
     $var: uint64 nh <- gl64(img, 32);
     $var: uint64 no <- gl64(img, 40);
-    $if (nt > TEN_MAX || nh > n / IMG_SLOT || no > n / IMG_ORG) { $ret false; }
+    $if (nt > TEN_MAX || nh > n // IMG_SLOT || no > n // IMG_ORG) { $ret false; }
     $var: uint64 pos <- IMG_HDR + nt * IMG_TEN;
     $if (pos > n) { $ret false; }
     $var: uint64 i <- 0;
@@ -923,7 +923,7 @@ $fn: img_valid(ptr img, uint64 n) -> bool {
         $if (pos + IMG_SLOT > n) { $ret false; }
         $var: uint64 np <- gl64(img, pos + 72);
         $var: uint64 len <- gl64(img, pos + 32);
-        $if (np == 0 || np > n / IMG_PAGE || len == 0 || pages_of(len) != np || gl64(img, pos + 40) > 5 || gl64(img, pos + 16) >= TEN_MAX) { $ret false; }
+        $if (np == 0 || np > n // IMG_PAGE || len == 0 || pages_of(len) != np || gl64(img, pos + 40) > 5 || gl64(img, pos + 16) >= TEN_MAX) { $ret false; }
         pos <- pos + IMG_SLOT;
         $var: uint64 j <- 0;
         $while (j < np) {
@@ -1125,7 +1125,7 @@ $fn: got_ckpt_restore(ptr g, uint64 session, ptr blob, uint64 len, ptr err) -> u
     $var: uint64 cl <- gl64(blob, 16);
     $if (plain < IMG_HDR || plain > CK_MAX_PLAIN || cl > len || CKH_SIZE + cl + 16 != len) { gs64(err, 0, E_CKPT_RESTORE); $ret 0; }
     ck_key_ensure(g);
-    $var: uint64 padn <- ((plain + 4095) / 4096) * 4096;
+    $var: uint64 padn <- ((plain + 4095) // 4096) * 4096;
     $var: ptr rl <- stage_alloc(cl + 64);
     $var: bool ok <- aead_open(g, padd(g, G_CKKEY), blob + 24, blob, CKH_SIZE, blob + CKH_SIZE, cl, blob + CKH_SIZE + cl, rl);
     $if (!ok) { stage_free(rl, cl + 64); gs64(err, 0, E_CKPT_RESTORE); $ret 0; }
@@ -1289,7 +1289,7 @@ $fn: got_ckpt_save(ptr g, uint64 session, uint64 filter, ptr err) -> uint64 {
     $var: uint64 attempt <- 0;
     $while (attempt < 2) {
         $var: uint64 est <- img_estimate(g, filter);
-        $var: uint64 cap <- est + est / 2 + 4096;
+        $var: uint64 cap <- est + est // 2 + 4096;
         $var: ptr blob <- stage_alloc(cap);
         $var: uint64 n <- got_ckpt_encode(g, session, filter, blob, cap, err);
         $if (n != 0) {
@@ -1326,12 +1326,12 @@ $fn: got_ckpt_finish(ptr g, uint64 session) -> uint64 {
 $fn: got_powerfail(ptr g, uint64 session, uint64 window_us, ptr err) -> uint64 {
     $if (!ring0_ok(g, session)) { gs64(err, 0, trap(g, E_FORBIDDEN_GOT)); $ret 0; }
     $var: uint64 est <- img_estimate(g, NO_ROW);
-    $if (est / 1024 > window_us) { gs64(err, 0, E_SHUTDOWN_CKPT); $ret 0; }
-    $var: uint64 cap <- est + est / 2 + 4096;
+    $if (est // 1024 > window_us) { gs64(err, 0, E_SHUTDOWN_CKPT); $ret 0; }
+    $var: uint64 cap <- est + est // 2 + 4096;
     $var: ptr blob <- stage_alloc(cap);
     $var: uint64 n <- got_ckpt_encode(g, session, NO_ROW, blob, cap, err);
     $if (n == 0) { stage_free(blob, cap); $ret 0; }
-    clock_advance(g, n / 1024);
+    clock_advance(g, n // 1024);
     $var: uint64 zr <- zone_store(g, G_WALZ, blob, n);
     stage_free(blob, cap);
     $if (zr != E_NONE) { gs64(err, 0, E_SHUTDOWN_CKPT); $ret 0; }
