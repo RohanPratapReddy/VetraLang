@@ -8,43 +8,17 @@ $lang: 6;
 $import: ./core;
 $import: ./os_entropy;
 $import: ./crypto_hash_mac_kdf;
+$import: ./fixed/wipe_compare;
+$import: ./fixed/aead;
+$import: ./fixed/curve;
 
-$fn: _crycip_chacha_qr(s: &mut $list[uint32], a: uint64, b: uint64, c: uint64, d: uint64) -> void {
-    s[a] <- wrapping_add(s[a], s[b]); s[d] <- crypto_rotl32(s[d] ^ s[a], 16);
-    s[c] <- wrapping_add(s[c], s[d]); s[b] <- crypto_rotl32(s[b] ^ s[c], 12);
-    s[a] <- wrapping_add(s[a], s[b]); s[d] <- crypto_rotl32(s[d] ^ s[a], 8);
-    s[c] <- wrapping_add(s[c], s[d]); s[b] <- crypto_rotl32(s[b] ^ s[c], 7);
-}
-
-$fn: _crycip_chacha_state(key32: &$list[uint8], ctr: uint32, n0: uint32, n1: uint32, n2: uint32) -> $list[uint32] {
-    $var: $list[uint32] s <- [
-        0x61707865, 0x3320646E, 0x79622D32, 0x6B206574,
-        crypto_load32_le(key32, 0),  crypto_load32_le(key32, 4),
-        crypto_load32_le(key32, 8),  crypto_load32_le(key32, 12),
-        crypto_load32_le(key32, 16), crypto_load32_le(key32, 20),
-        crypto_load32_le(key32, 24), crypto_load32_le(key32, 28),
-        ctr, n0, n1, n2
-    ];
-    $var: $list[uint32] init <- [];
-    $var: uint64 i <- 0;
-    $while (i < 16) { init.push(s[i]); i <- i + 1; }
-    $var: uint64 r <- 0;
-    $while (r < 10) {
-        _crycip_chacha_qr(&mut s, 0, 4, 8,  12);
-        _crycip_chacha_qr(&mut s, 1, 5, 9,  13);
-        _crycip_chacha_qr(&mut s, 2, 6, 10, 14);
-        _crycip_chacha_qr(&mut s, 3, 7, 11, 15);
-        _crycip_chacha_qr(&mut s, 0, 5, 10, 15);
-        _crycip_chacha_qr(&mut s, 1, 6, 11, 12);
-        _crycip_chacha_qr(&mut s, 2, 7, 8,  13);
-        _crycip_chacha_qr(&mut s, 3, 4, 9,  14);
-        r <- r + 1;
-    }
-    i <- 0;
-    $while (i < 16) { s[i] <- wrapping_add(s[i], init[i]); i <- i + 1; }
-    # the starting state holds the key
-    crypto_wipe_words32(&mut init);
-    $ret s;
+# the ChaCha20, Poly1305 and X25519 classes below are the list forms of crypto/fixed
+$fn: _crycip_chacha_status(st: int64) -> CipherError {
+    $if (st == CRYPTO_FIXED_BAD_KEY) { $ret CipherError::ERR_CIPHER_BAD_KEY_LENGTH; }
+    $if (st == CRYPTO_FIXED_BAD_NONCE) { $ret CipherError::ERR_CIPHER_BAD_NONCE_LENGTH; }
+    $if (st == CRYPTO_FIXED_TAG_MISMATCH) { $ret CipherError::ERR_CIPHER_TAG_MISMATCH; }
+    $if (st == CRYPTO_FIXED_TOO_LONG) { $ret CipherError::ERR_CIPHER_COUNTER_EXHAUSTED; }
+    $ret CipherError::ERR_CIPHER_INPUT_TOO_LONG;
 }
 
 $struct: ChaCha20Cipher {
@@ -61,93 +35,23 @@ $impl: ChaCha20Cipher {
     $fn: hchacha20(key32: &$list[uint8], nonce16: &$list[uint8]) -> Result[$list[uint8], CipherError] {
         $if (key32.len() != 32) { $ret Result[$list[uint8], CipherError]::Err(CipherError::ERR_CIPHER_BAD_KEY_LENGTH); }
         $if (nonce16.len() != 16) { $ret Result[$list[uint8], CipherError]::Err(CipherError::ERR_CIPHER_BAD_NONCE_LENGTH); }
-        $var: $list[uint32] s <- [
-            0x61707865, 0x3320646E, 0x79622D32, 0x6B206574,
-            crypto_load32_le(key32, 0),  crypto_load32_le(key32, 4),
-            crypto_load32_le(key32, 8),  crypto_load32_le(key32, 12),
-            crypto_load32_le(key32, 16), crypto_load32_le(key32, 20),
-            crypto_load32_le(key32, 24), crypto_load32_le(key32, 28),
-            crypto_load32_le(nonce16, 0), crypto_load32_le(nonce16, 4),
-            crypto_load32_le(nonce16, 8), crypto_load32_le(nonce16, 12)
-        ];
-        $var: uint64 r <- 0;
-        $while (r < 10) {
-            _crycip_chacha_qr(&mut s, 0, 4, 8,  12);
-            _crycip_chacha_qr(&mut s, 1, 5, 9,  13);
-            _crycip_chacha_qr(&mut s, 2, 6, 10, 14);
-            _crycip_chacha_qr(&mut s, 3, 7, 11, 15);
-            _crycip_chacha_qr(&mut s, 0, 5, 10, 15);
-            _crycip_chacha_qr(&mut s, 1, 6, 11, 12);
-            _crycip_chacha_qr(&mut s, 2, 7, 8,  13);
-            _crycip_chacha_qr(&mut s, 3, 4, 9,  14);
-            r <- r + 1;
-        }
-        $var: $list[uint8] subkey <- [];
-        crypto_push32_le(&mut subkey, s[0]);  crypto_push32_le(&mut subkey, s[1]);
-        crypto_push32_le(&mut subkey, s[2]);  crypto_push32_le(&mut subkey, s[3]);
-        crypto_push32_le(&mut subkey, s[12]); crypto_push32_le(&mut subkey, s[13]);
-        crypto_push32_le(&mut subkey, s[14]); crypto_push32_le(&mut subkey, s[15]);
-        crypto_wipe_words32(&mut s);
+        $var: $list[uint8] subkey <- _cryhk_zeros(32);
+        $var: int64 st <- crypto_hchacha20(key32[0:32], nonce16[0:16], &mut subkey[0:32]);
+        $if (st != 0) { $ret Result[$list[uint8], CipherError]::Err(_crycip_chacha_status(st)); }
         $ret Result[$list[uint8], CipherError]::Ok(subkey);
     }
     $mtd: block(nonce12: &$list[uint8], counter: uint32) -> Result[$list[uint8], CipherError] {
-        $if (nonce12.len() != 12) {
-            $ret Result[$list[uint8], CipherError]::Err(CipherError::ERR_CIPHER_BAD_NONCE_LENGTH);
-        }
-        $var: $list[uint32] ws <- _crycip_chacha_state(
-            &$cslf.key,
-            counter,
-            crypto_load32_le(nonce12, 0),
-            crypto_load32_le(nonce12, 4),
-            crypto_load32_le(nonce12, 8)
-        );
-        $var: $list[uint8] out <- [];
-        $var: uint64 i <- 0;
-        $while (i < 16) { crypto_push32_le(&mut out, ws[i]); i <- i + 1; }
-        crypto_wipe_words32(&mut ws);
+        $var: $list[uint8] out <- _cryhk_zeros(64);
+        $var: int64 st <- crypto_chacha20_block($cslf.key[0:$cslf.key.len()], counter as uint64, nonce12[0:nonce12.len()], &mut out[0:64]);
+        $if (st != 0) { $ret Result[$list[uint8], CipherError]::Err(_crycip_chacha_status(st)); }
         $ret Result[$list[uint8], CipherError]::Ok(out);
     }
     $mtd: xor_stream(nonce12: &$list[uint8], init_counter: uint32, input: &$list[uint8]) -> Result[$list[uint8], CipherError] {
-        $if (nonce12.len() != 12) {
-            $ret Result[$list[uint8], CipherError]::Err(CipherError::ERR_CIPHER_BAD_NONCE_LENGTH);
-        }
-        $var: $list[uint8] out <- [];
-        $var: uint64 pos <- 0;
-        $var: uint32 ctr <- init_counter;
-        $while (pos < input.len()) {
-            $match: $cslf.block(nonce12, ctr) {
-                Result[$list[uint8], CipherError]::Ok(ks) => {
-                    $var: uint64 j <- 0;
-                    $while (j < 64 && pos < input.len()) {
-                        out.push(input[pos] ^ ks[j]);
-                        pos <- pos + 1;
-                        j <- j + 1;
-                    }
-                    zeroize_bytes(&mut ks);
-                    ctr <- ctr + 1;
-                },
-                Result[$list[uint8], CipherError]::Err(e) => {
-                    $ret Result[$list[uint8], CipherError]::Err(e);
-                }
-            }
-        }
+        $var: $list[uint8] out <- _cryhk_zeros(input.len());
+        $var: int64 st <- crypto_chacha20_xor($cslf.key[0:$cslf.key.len()], nonce12[0:nonce12.len()], init_counter as uint64,
+                                              input[0:input.len()], &mut out[0:out.len()]);
+        $if (st != 0) { $ret Result[$list[uint8], CipherError]::Err(_crycip_chacha_status(st)); }
         $ret Result[$list[uint8], CipherError]::Ok(out);
-    }
-}
-
-$fn: _crycip_poly_mac_aad_ct(otk32: &$list[uint8], aad: &$list[uint8], ct: &$list[uint8]) -> $list[uint8] {
-    $var: $list[uint8] mac_data <- [];
-    $var: uint64 i <- 0;
-    $while (i < aad.len()) { mac_data.push(aad[i]); i <- i + 1; }
-    $while ((mac_data.len() % 16) != 0) { mac_data.push(0); }
-    i <- 0;
-    $while (i < ct.len()) { mac_data.push(ct[i]); i <- i + 1; }
-    $while ((mac_data.len() % 16) != 0) { mac_data.push(0); }
-    crypto_push64_le(&mut mac_data, aad.len());
-    crypto_push64_le(&mut mac_data, ct.len());
-    $match: Poly1305Mac::oneshot(otk32, &mac_data) {
-        Result[$list[uint8], HashKdfError]::Ok(t)  => { $ret t; },
-        Result[$list[uint8], HashKdfError]::Err(_) => { $ret []; }
     }
 }
 
@@ -163,51 +67,20 @@ $impl: ChaCha20Poly1305Aead {
         }
     }
     $mtd: seal(nonce12: &$list[uint8], plaintext: &$list[uint8], aad: &$list[uint8]) -> Result[$list[uint8], CipherError] {
-        $var: $list[uint8] otk <- [];
-        $match: $cslf.cipher.block(nonce12, 0) {
-            Result[$list[uint8], CipherError]::Ok(b0) => {
-                $var: uint64 i <- 0;
-                $while (i < 32) { otk.push(b0[i]); i <- i + 1; }
-            },
-            Result[$list[uint8], CipherError]::Err(e) => { $ret Result[$list[uint8], CipherError]::Err(e); }
-        }
-        $match: $cslf.cipher.xor_stream(nonce12, 1, plaintext) {
-            Result[$list[uint8], CipherError]::Ok(ct) => {
-                $var: $list[uint8] tag <- _crycip_poly_mac_aad_ct(&otk, aad, &ct);
-                $var: $list[uint8] out <- ct;
-                $var: uint64 i <- 0;
-                $while (i < 16) { out.push(tag[i]); i <- i + 1; }
-                $ret Result[$list[uint8], CipherError]::Ok(out);
-            },
-            Result[$list[uint8], CipherError]::Err(e) => { $ret Result[$list[uint8], CipherError]::Err(e); }
-        }
+        $var: $list[uint8] out <- _cryhk_zeros(plaintext.len() + 16);
+        $var: int64 st <- crypto_chacha20_poly1305_seal($cslf.cipher.key[0:$cslf.cipher.key.len()], nonce12[0:nonce12.len()],
+                                                        aad[0:aad.len()], plaintext[0:plaintext.len()], &mut out[0:out.len()]);
+        $if (st != 0) { $ret Result[$list[uint8], CipherError]::Err(_crycip_chacha_status(st)); }
+        $ret Result[$list[uint8], CipherError]::Ok(out);
     }
     $mtd: open(nonce12: &$list[uint8], ct_with_tag: &$list[uint8], aad: &$list[uint8]) -> Result[$list[uint8], CipherError] {
-        $if (nonce12.len() != 12) {
-            $ret Result[$list[uint8], CipherError]::Err(CipherError::ERR_CIPHER_BAD_NONCE_LENGTH);
-        }
-        $if (ct_with_tag.len() < 16) {
-            $ret Result[$list[uint8], CipherError]::Err(CipherError::ERR_CIPHER_TAG_MISMATCH);
-        }
-        $var: uint64 ct_len <- ct_with_tag.len() - 16;
-        $var: $list[uint8] ct <- [];
-        $var: $list[uint8] tag <- [];
-        $var: uint64 i <- 0;
-        $while (i < ct_len) { ct.push(ct_with_tag[i]); i <- i + 1; }
-        $while (i < ct_with_tag.len()) { tag.push(ct_with_tag[i]); i <- i + 1; }
-        $var: $list[uint8] otk <- [];
-        $match: $cslf.cipher.block(nonce12, 0) {
-            Result[$list[uint8], CipherError]::Ok(b0) => {
-                i <- 0;
-                $while (i < 32) { otk.push(b0[i]); i <- i + 1; }
-            },
-            Result[$list[uint8], CipherError]::Err(e) => { $ret Result[$list[uint8], CipherError]::Err(e); }
-        }
-        $var: $list[uint8] expected_tag <- _crycip_poly_mac_aad_ct(&otk, aad, &ct);
-        $if (!ct_bytes_eq(&expected_tag, &tag)) {
-            $ret Result[$list[uint8], CipherError]::Err(CipherError::ERR_CIPHER_TAG_MISMATCH);
-        }
-        $ret $cslf.cipher.xor_stream(nonce12, 1, &ct);
+        $var: uint64 n <- 0;
+        $if (ct_with_tag.len() >= 16) { n <- ct_with_tag.len() - 16; }
+        $var: $list[uint8] out <- _cryhk_zeros(n);
+        $var: int64 st <- crypto_chacha20_poly1305_open($cslf.cipher.key[0:$cslf.cipher.key.len()], nonce12[0:nonce12.len()],
+                                                        aad[0:aad.len()], ct_with_tag[0:ct_with_tag.len()], &mut out[0:n]);
+        $if (st != 0) { $ret Result[$list[uint8], CipherError]::Err(_crycip_chacha_status(st)); }
+        $ret Result[$list[uint8], CipherError]::Ok(out);
     }
 }
 
@@ -222,42 +95,21 @@ $impl: XChaCha20Poly1305Aead {
         }
         $ret Result[XChaCha20Poly1305Aead, CipherError]::Ok(XChaCha20Poly1305Aead { key: crypto_list_copy(key32) });
     }
-    $mtd: _derive_inner(nonce24: &$list[uint8]) -> Result[$list[uint8], CipherError] {
-        $if (nonce24.len() != 24) {
-            $ret Result[$list[uint8], CipherError]::Err(CipherError::ERR_CIPHER_BAD_NONCE_LENGTH);
-        }
-        $var: $list[uint8] n16 <- [];
-        $var: uint64 i <- 0;
-        $while (i < 16) { n16.push(nonce24[i]); i <- i + 1; }
-        $ret ChaCha20Cipher::hchacha20(&$cslf.key, &n16);
-    }
     $mtd: seal(nonce24: &$list[uint8], plaintext: &$list[uint8], aad: &$list[uint8]) -> Result[$list[uint8], CipherError] {
-        $match: $cslf._derive_inner(nonce24) {
-            Result[$list[uint8], CipherError]::Ok(subk) => {
-                $var: $list[uint8] n12 <- [0, 0, 0, 0];
-                $var: uint64 i <- 16;
-                $while (i < 24) { n12.push(nonce24[i]); i <- i + 1; }
-                $match: ChaCha20Poly1305Aead::new(&subk) {
-                    Result[ChaCha20Poly1305Aead, CipherError]::Ok(aead) => { $ret aead.seal(&n12, plaintext, aad); },
-                    Result[ChaCha20Poly1305Aead, CipherError]::Err(e)    => { $ret Result[$list[uint8], CipherError]::Err(e); }
-                }
-            },
-            Result[$list[uint8], CipherError]::Err(e) => { $ret Result[$list[uint8], CipherError]::Err(e); }
-        }
+        $var: $list[uint8] out <- _cryhk_zeros(plaintext.len() + 16);
+        $var: int64 st <- crypto_xchacha20_poly1305_seal($cslf.key[0:$cslf.key.len()], nonce24[0:nonce24.len()],
+                                                         aad[0:aad.len()], plaintext[0:plaintext.len()], &mut out[0:out.len()]);
+        $if (st != 0) { $ret Result[$list[uint8], CipherError]::Err(_crycip_chacha_status(st)); }
+        $ret Result[$list[uint8], CipherError]::Ok(out);
     }
     $mtd: open(nonce24: &$list[uint8], ct_with_tag: &$list[uint8], aad: &$list[uint8]) -> Result[$list[uint8], CipherError] {
-        $match: $cslf._derive_inner(nonce24) {
-            Result[$list[uint8], CipherError]::Ok(subk) => {
-                $var: $list[uint8] n12 <- [0, 0, 0, 0];
-                $var: uint64 i <- 16;
-                $while (i < 24) { n12.push(nonce24[i]); i <- i + 1; }
-                $match: ChaCha20Poly1305Aead::new(&subk) {
-                    Result[ChaCha20Poly1305Aead, CipherError]::Ok(aead) => { $ret aead.open(&n12, ct_with_tag, aad); },
-                    Result[ChaCha20Poly1305Aead, CipherError]::Err(e)    => { $ret Result[$list[uint8], CipherError]::Err(e); }
-                }
-            },
-            Result[$list[uint8], CipherError]::Err(e) => { $ret Result[$list[uint8], CipherError]::Err(e); }
-        }
+        $var: uint64 n <- 0;
+        $if (ct_with_tag.len() >= 16) { n <- ct_with_tag.len() - 16; }
+        $var: $list[uint8] out <- _cryhk_zeros(n);
+        $var: int64 st <- crypto_xchacha20_poly1305_open($cslf.key[0:$cslf.key.len()], nonce24[0:nonce24.len()],
+                                                         aad[0:aad.len()], ct_with_tag[0:ct_with_tag.len()], &mut out[0:n]);
+        $if (st != 0) { $ret Result[$list[uint8], CipherError]::Err(_crycip_chacha_status(st)); }
+        $ret Result[$list[uint8], CipherError]::Ok(out);
     }
 }
 
@@ -728,63 +580,26 @@ $fn: _crycip_gf_copy(a: &$list[uint64]) -> $list[uint64] {
     $ret o;
 }
 
+# the list forms of the field arithmetic of crypto/fixed/curve (used by Ed25519 below)
 $fn: _crycip_gf_carry(o: &mut $list[uint64]) -> void {
-    $var: uint64 i <- 0;
-    $while (i < 16) {
-        $var: uint64 c <- o[i] >&s 16;
-        o[i] <- o[i] & 0xFFFF;
-        $if (i < 15) { o[i + 1] <- o[i + 1] + c; }
-        $else { o[0] <- o[0] + (38 * c); }
-        i <- i + 1;
-    }
+    crypto_gf_carry(&mut o[0:16]);
 }
 
 $fn: _crycip_gf_add(a: &$list[uint64], b: &$list[uint64]) -> $list[uint64] {
     $var: $list[uint64] o <- _crycip_gf_zero();
-    $var: uint64 i <- 0;
-    $while (i < 16) { o[i] <- a[i] + b[i]; i <- i + 1; }
-    _crycip_gf_carry(&mut o);
+    crypto_gf_add(&mut o[0:16], a[0:16], b[0:16]);
     $ret o;
 }
 
 $fn: _crycip_gf_sub(a: &$list[uint64], b: &$list[uint64]) -> $list[uint64] {
-    # Add 4 * (2*p) = 4 * (2^256 - 38) so all limbs remain strictly non-negative
     $var: $list[uint64] o <- _crycip_gf_zero();
-    o[0] <- (a[0] + 261992) - b[0];
-    $var: uint64 i <- 1;
-    $while (i < 16) {
-        o[i] <- (a[i] + 262140) - b[i];
-        i <- i + 1;
-    }
-    _crycip_gf_carry(&mut o);
-    _crycip_gf_carry(&mut o);
+    crypto_gf_sub(&mut o[0:16], a[0:16], b[0:16]);
     $ret o;
 }
 
 $fn: _crycip_gf_mul(a: &$list[uint64], b: &$list[uint64]) -> $list[uint64] {
-    $var: $list[uint64] t <- [];
-    $var: uint64 i <- 0;
-    $while (i < 31) { t.push(0); i <- i + 1; }
-    i <- 0;
-    $while (i < 16) {
-        $var: uint64 j <- 0;
-        $while (j < 16) {
-            t[i + j] <- t[i + j] + (a[i] * b[j]);
-            j <- j + 1;
-        }
-        i <- i + 1;
-    }
-    i <- 0;
-    $while (i < 15) {
-        t[i] <- t[i] + (38 * t[i + 16]);
-        i <- i + 1;
-    }
     $var: $list[uint64] o <- _crycip_gf_zero();
-    i <- 0;
-    $while (i < 16) { o[i] <- t[i]; i <- i + 1; }
-    _crycip_gf_carry(&mut o);
-    _crycip_gf_carry(&mut o);
-    _crycip_gf_carry(&mut o);
+    crypto_gf_mul(&mut o[0:16], a[0:16], b[0:16]);
     $ret o;
 }
 
@@ -793,78 +608,26 @@ $fn: _crycip_gf_sq(a: &$list[uint64]) -> $list[uint64] {
 }
 
 $fn: _crycip_gf_inv(z: &$list[uint64]) -> $list[uint64] {
-    $var: $list[uint64] c <- _crycip_gf_copy(z);
-    $var: uint64 i <- 253;
-    $while (i > 0) {
-        c <- _crycip_gf_sq(&c);
-        $if (i != 2 && i != 4) { c <- _crycip_gf_mul(&c, z); }
-        i <- i - 1;
-    }
-    c <- _crycip_gf_sq(&c);
-    $ret _crycip_gf_mul(&c, z);
+    $var: $list[uint64] o <- _crycip_gf_zero();
+    crypto_gf_invert(&mut o[0:16], z[0:16]);
+    $ret o;
 }
 
 $fn: _crycip_gf_unpack(b32: &$list[uint8]) -> $list[uint64] {
-    $var: $list[uint64] o <- [];
-    $var: uint64 i <- 0;
-    $while (i < 16) {
-        o.push((b32[i * 2] as uint64) + ((b32[i * 2 + 1] as uint64) <&s 8));
-        i <- i + 1;
-    }
+    $var: $list[uint64] o <- _crycip_gf_zero();
+    crypto_gf_unpack(&mut o[0:16], b32[0:32]);
     $ret o;
 }
 
 $fn: _crycip_gf_pack(n: &$list[uint64]) -> $list[uint8] {
-    $var: $list[uint64] t <- [];
-    $var: uint64 i <- 0;
-    $while (i < 16) { t.push(n[i]); i <- i + 1; }
-    _crycip_gf_carry(&mut t);
-    _crycip_gf_carry(&mut t);
-    _crycip_gf_carry(&mut t);
-    # the carried value is below 2 to the 256, which is 2p + 38: subtract p twice, keeping each difference only when it did not borrow.
-    # The choice is made with a mask, never with a branch.
-    $var: $list[uint64] m <- _crycip_gf_zero();
-    $var: uint64 round <- 0;
-    $while (round < 2) {
-        $var: uint64 borrow <- 0;
-        i <- 0;
-        $while (i < 16) {
-            $var: uint64 limb <- 0xFFFF;
-            $if (i == 0) { limb <- 0xFFED; }
-            $if (i == 15) { limb <- 0x7FFF; }
-            $var: uint64 v <- wrapping_sub(wrapping_sub(t[i], limb), borrow);
-            borrow <- v >&s 63;
-            m[i] <- v & 0xFFFF;
-            i <- i + 1;
-        }
-        $var: uint64 keep <- wrapping_sub(borrow, 1);
-        i <- 0;
-        $while (i < 16) {
-            t[i] <- t[i] ^ (keep & (t[i] ^ m[i]));
-            i <- i + 1;
-        }
-        round <- round + 1;
-    }
-    $var: $list[uint8] out <- [];
-    i <- 0;
-    $while (i < 16) {
-        out.push((t[i] & 0xFF) as uint8);
-        out.push(((t[i] >&s 8) & 0xFF) as uint8);
-        i <- i + 1;
-    }
+    $var: $list[uint8] out <- _cryhk_zeros(32);
+    crypto_gf_pack(&mut out[0:32], n[0:16]);
     $ret out;
 }
 
 $const_time $fn: _crycip_gf_cswap(p: &mut $list[uint64], q: &mut $list[uint64], $secret uint64 bit) -> void {
     # bit is 0 or 1
-    $var: uint64 mask <- wrapping_sub(0, bit & 1);
-    $var: uint64 i <- 0;
-    $while (i < 16) {
-        $var: uint64 t <- mask & (p[i] ^ q[i]);
-        p[i] <- p[i] ^ t;
-        q[i] <- q[i] ^ t;
-        i <- i + 1;
-    }
+    crypto_gf_cswap(&mut p[0:16], &mut q[0:16], bit);
 }
 
 $struct: X25519KeyExchange {
@@ -882,57 +645,13 @@ $impl: X25519KeyExchange {
         $if (scalar32.len() != 32 || point32.len() != 32) {
             $ret Result[$list[uint8], DhEccError]::Err(DhEccError::ERR_DHECC_INVALID_KEY);
         }
-        $var: $list[uint8] z <- [];
-        $var: uint64 i <- 0;
-        $while (i < 32) { z.push(scalar32[i]); i <- i + 1; }
-        z[0] <- z[0] & 248;
-        z[31] <- (z[31] & 127) | 64;
-
-        $var: $list[uint8] u_bytes <- [];
-        i <- 0;
-        $while (i < 32) { u_bytes.push(point32[i]); i <- i + 1; }
-        u_bytes[31] <- u_bytes[31] & 127;
-
-        $var: $list[uint64] x1 <- _crycip_gf_unpack(&u_bytes);
-        $var: $list[uint64] x2 <- _crycip_gf_one();
-        $var: $list[uint64] z2 <- _crycip_gf_zero();
-        $var: $list[uint64] x3 <- _crycip_gf_copy(&x1);
-        $var: $list[uint64] z3 <- _crycip_gf_one();
-        $var: $list[uint64] a24 <- _crycip_gf_zero();
-        a24[0] <- 0xDB41;
-        a24[1] <- 1;
-
-        $var: uint64 pos <- 255;
-        $while (pos > 0) {
-            pos <- pos - 1;
-            # the compiler refuses a branch or an index on this bit: it may only reach the constant time swap
-            $var: $secret uint64 r <- ((z[pos >&s 3] >&s ((pos & 7) as uint32)) & 1) as uint64;
-            _crycip_gf_cswap(&mut x2, &mut x3, r);
-            _crycip_gf_cswap(&mut z2, &mut z3, r);
-            $var: $list[uint64] a <- _crycip_gf_add(&x2, &z2);
-            $var: $list[uint64] aa <- _crycip_gf_sq(&a);
-            $var: $list[uint64] b <- _crycip_gf_sub(&x2, &z2);
-            $var: $list[uint64] bb <- _crycip_gf_sq(&b);
-            $var: $list[uint64] e <- _crycip_gf_sub(&aa, &bb);
-            $var: $list[uint64] c <- _crycip_gf_add(&x3, &z3);
-            $var: $list[uint64] d <- _crycip_gf_sub(&x3, &z3);
-            $var: $list[uint64] da <- _crycip_gf_mul(&d, &a);
-            $var: $list[uint64] cb <- _crycip_gf_mul(&c, &b);
-            $var: $list[uint64] dapcb <- _crycip_gf_add(&da, &cb);
-            $var: $list[uint64] damcb <- _crycip_gf_sub(&da, &cb);
-            x3 <- _crycip_gf_sq(&dapcb);
-            z3 <- _crycip_gf_mul(&x1, &_crycip_gf_sq(&damcb));
-            x2 <- _crycip_gf_mul(&aa, &bb);
-            z2 <- _crycip_gf_mul(&e, &_crycip_gf_add(&aa, &_crycip_gf_mul(&a24, &e)));
-            _crycip_gf_cswap(&mut x2, &mut x3, r);
-            _crycip_gf_cswap(&mut z2, &mut z3, r);
-        }
-        $var: $list[uint8] out <- _crycip_gf_pack(&_crycip_gf_mul(&x2, &_crycip_gf_inv(&z2)));
-        $var: uint8 any_nonzero <- 0;
-        i <- 0;
-        $while (i < 32) { any_nonzero <- any_nonzero | out[i]; i <- i + 1; }
-        $if (any_nonzero == 0) {
+        $var: $list[uint8] out <- _cryhk_zeros(32);
+        $var: int64 st <- crypto_x25519(scalar32[0:32], point32[0:32], &mut out[0:32]);
+        $if (st == CRYPTO_FIXED_WEAK_POINT) {
             $ret Result[$list[uint8], DhEccError]::Err(DhEccError::ERR_DHECC_SMALL_SUBGROUP);
+        }
+        $if (st != 0) {
+            $ret Result[$list[uint8], DhEccError]::Err(DhEccError::ERR_DHECC_INVALID_KEY);
         }
         $ret Result[$list[uint8], DhEccError]::Ok(out);
     }

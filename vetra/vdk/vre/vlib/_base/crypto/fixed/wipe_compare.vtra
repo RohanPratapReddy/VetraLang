@@ -1,0 +1,33 @@
+$lang: 6;
+# crypto/fixed/wipe_compare : comparison without early exit and wiping, over caller slices; the status words of the fixed form primitives.
+# The files of this folder take caller buffers, allocate nothing and are imported directly (not through the facade of crypto); the classes
+# of the library wrap them, so that there is one copy of each algorithm in _base.
+#
+#   crypto_bytes_equal(&[uint8] a, &[uint8] b) -> bool     false at once when the lengths differ (public), otherwise the OR of all byte
+#                                                          differences decides
+#   crypto_bytes_wipe(&mut [uint8] d)                      zeroes d through secure_zero, which no pass of the compiler removes
+
+$const: int64 CRYPTO_FIXED_BAD_KEY <- 0 - 1;
+$const: int64 CRYPTO_FIXED_BAD_NONCE <- 0 - 2;
+$const: int64 CRYPTO_FIXED_TAG_MISMATCH <- 0 - 3;
+$const: int64 CRYPTO_FIXED_NO_ROOM <- 0 - 4;
+$const: int64 CRYPTO_FIXED_TOO_LONG <- 0 - 5;
+$const: int64 CRYPTO_FIXED_WEAK_POINT <- 0 - 6;
+
+$const_time $fn:"crypto_bytes_equal"($secret &[uint8] a, $secret &[uint8] b) -> bool {
+    $var: uint64 acc <- 0;
+    $var: uint64 i <- 0;
+    $if (a.len() != b.len()) { $ret false; }
+    $while (i < a.len()) {
+        acc <- acc | ((a[i] ^ b[i]) as uint64);
+        i += 1;
+    }
+    $ret $declassify(acc) == 0;
+}
+
+$fn:"crypto_bytes_wipe"(&mut [uint8] d) {
+    $if (d.len() > 0) { secure_zero(d.ptr, d.len()); }
+    $ret;
+}
+
+$export: $all;

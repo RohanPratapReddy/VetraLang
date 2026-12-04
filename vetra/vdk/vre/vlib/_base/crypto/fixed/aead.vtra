@@ -1,0 +1,415 @@
+$lang: 6;
+# crypto/fixed/aead : ChaCha20, HChaCha20, Poly1305 and the AEAD constructions ChaCha20-Poly1305 (RFC 8439) and XChaCha20-Poly1305 over
+# caller buffers. The status is 0 or a CRYPTO_FIXED_ word of wipe_compare; source and destination are separate buffers.
+#
+#   crypto_chacha20_block(&[uint8] key32, uint64 counter, &[uint8] nonce12, &mut [uint8] out64) -> int64
+#   crypto_hchacha20(&[uint8] key32, &[uint8] nonce16, &mut [uint8] out32) -> int64
+#   crypto_chacha20_xor(&[uint8] key32, &[uint8] nonce12, uint64 counter, &[uint8] src, &mut [uint8] dst) -> int64
+#         dst needs src.len() bytes; CRYPTO_FIXED_TOO_LONG when the 32 bit block counter would wrap
+#   $struct:CryptoPoly1305
+#   crypto_poly1305_init(&mut CryptoPoly1305 p, &[uint8] key32) -> int64
+#   crypto_poly1305_message(&mut CryptoPoly1305 p, &[uint8] msg)       the last piece of a message; a short final block gets the end mark
+#   crypto_poly1305_padded(&mut CryptoPoly1305 p, &[uint8] data)       data followed by zeros up to a whole block
+#   crypto_poly1305_finish(&mut CryptoPoly1305 p, &mut [uint8] tag16)  wipes p
+#   crypto_poly1305(&[uint8] key32, &[uint8] msg, &mut [uint8] tag16) -> int64
+#   crypto_chacha20_poly1305_seal(&[uint8] key32, &[uint8] nonce12, &[uint8] aad, &[uint8] plain, &mut [uint8] sealed) -> int64
+#         sealed receives the ciphertext and the 16 byte tag (plain.len() + 16 bytes)
+#   crypto_chacha20_poly1305_open(&[uint8] key32, &[uint8] nonce12, &[uint8] aad, &[uint8] sealed, &mut [uint8] plain) -> int64
+#         the tag is checked before anything is written to plain
+#   crypto_xchacha20_poly1305_seal / _open     the same with a 24 byte nonce
+
+$import: ./wipe_compare;
+
+$fn:"crypto_aead_load32"(&[uint8] d, uint64 at) -> uint64 {
+    $ret (d[at] as uint64) | ((d[at + 1] as uint64) <&s 8) | ((d[at + 2] as uint64) <&s 16) | ((d[at + 3] as uint64) <&s 24);
+}
+
+$fn:"crypto_aead_store32"(&mut [uint8] d, uint64 at, uint64 v) {
+    d[at] <- (v & 255) as uint8;
+    d[at + 1] <- ((v >&s 8) & 255) as uint8;
+    d[at + 2] <- ((v >&s 16) & 255) as uint8;
+    d[at + 3] <- ((v >&s 24) & 255) as uint8;
+    $ret;
+}
+
+$fn:"crypto_chacha_rotate"(uint64 x, uint64 n) -> uint64 {
+    $ret ((x <&s n) | (x >&s (32 - n))) & 0xFFFFFFFF;
+}
+
+# the quarter round over four of the sixteen words; the words are kept below 2 to the 32
+$fn:"crypto_chacha_quarter"(&mut [uint64] s, uint64 a, uint64 b, uint64 c, uint64 d) {
+    $var: uint64 wa <- s[a];
+    $var: uint64 wb <- s[b];
+    $var: uint64 wc <- s[c];
+    $var: uint64 wd <- s[d];
+    wa <- (wa + wb) & 0xFFFFFFFF; wd <- crypto_chacha_rotate(wd ^ wa, 16);
+    wc <- (wc + wd) & 0xFFFFFFFF; wb <- crypto_chacha_rotate(wb ^ wc, 12);
+    wa <- (wa + wb) & 0xFFFFFFFF; wd <- crypto_chacha_rotate(wd ^ wa, 8);
+    wc <- (wc + wd) & 0xFFFFFFFF; wb <- crypto_chacha_rotate(wb ^ wc, 7);
+    s[a] <- wa;
+    s[b] <- wb;
+    s[c] <- wc;
+    s[d] <- wd;
+    $ret;
+}
+
+$fn:"crypto_chacha_rounds"(&mut [uint64] s) {
+    $var: uint64 r <- 0;
+    $while (r < 10) {
+        crypto_chacha_quarter(s, 0, 4, 8, 12);
+        crypto_chacha_quarter(s, 1, 5, 9, 13);
+        crypto_chacha_quarter(s, 2, 6, 10, 14);
+        crypto_chacha_quarter(s, 3, 7, 11, 15);
+        crypto_chacha_quarter(s, 0, 5, 10, 15);
+        crypto_chacha_quarter(s, 1, 6, 11, 12);
+        crypto_chacha_quarter(s, 2, 7, 8, 13);
+        crypto_chacha_quarter(s, 3, 4, 9, 14);
+        r += 1;
+    }
+    $ret;
+}
+
+# the constants and the key in words 0 to 11
+$fn:"crypto_chacha_start"(&mut [uint64] s, &[uint8] key) {
+    $var: uint64 i <- 0;
+    s[0] <- 0x61707865;
+    s[1] <- 0x3320646E;
+    s[2] <- 0x79622D32;
+    s[3] <- 0x6B206574;
+    $while (i < 8) { s[4 + i] <- crypto_aead_load32(key, i * 4); i += 1; }
+    $ret;
+}
+
+$fn:"crypto_chacha20_block"(&[uint8] key, uint64 counter, &[uint8] nonce, &mut [uint8] out) -> int64 {
+    $var: Arr[uint64:16] s;
+    $var: Arr[uint64:16] w;
+    $var: uint64 i <- 0;
+    $if (key.len() != 32) { $ret CRYPTO_FIXED_BAD_KEY; }
+    $if (nonce.len() != 12) { $ret CRYPTO_FIXED_BAD_NONCE; }
+    $if (counter > 0xFFFFFFFF) { $ret CRYPTO_FIXED_TOO_LONG; }
+    $if (out.len() < 64) { $ret CRYPTO_FIXED_NO_ROOM; }
+    crypto_chacha_start(&mut s[0:16], key);
+    s[12] <- counter;
+    s[13] <- crypto_aead_load32(nonce, 0);
+    s[14] <- crypto_aead_load32(nonce, 4);
+    s[15] <- crypto_aead_load32(nonce, 8);
+    $while (i < 16) { w[i] <- s[i]; i += 1; }
+    crypto_chacha_rounds(&mut w[0:16]);
+    i <- 0;
+    $while (i < 16) { crypto_aead_store32(out, i * 4, (w[i] + s[i]) & 0xFFFFFFFF); i += 1; }
+    # the starting state holds the key
+    secure_zero(s[0:16].ptr, 128);
+    secure_zero(w[0:16].ptr, 128);
+    $ret 0;
+}
+
+$fn:"crypto_hchacha20"(&[uint8] key, &[uint8] nonce, &mut [uint8] out) -> int64 {
+    $var: Arr[uint64:16] s;
+    $var: uint64 i <- 0;
+    $if (key.len() != 32) { $ret CRYPTO_FIXED_BAD_KEY; }
+    $if (nonce.len() != 16) { $ret CRYPTO_FIXED_BAD_NONCE; }
+    $if (out.len() < 32) { $ret CRYPTO_FIXED_NO_ROOM; }
+    crypto_chacha_start(&mut s[0:16], key);
+    $while (i < 4) { s[12 + i] <- crypto_aead_load32(nonce, i * 4); i += 1; }
+    crypto_chacha_rounds(&mut s[0:16]);
+    i <- 0;
+    $while (i < 4) {
+        crypto_aead_store32(out, i * 4, s[i]);
+        crypto_aead_store32(out, 16 + i * 4, s[12 + i]);
+        i += 1;
+    }
+    secure_zero(s[0:16].ptr, 128);
+    $ret 0;
+}
+
+$fn:"crypto_chacha20_xor"(&[uint8] key, &[uint8] nonce, uint64 counter, &[uint8] src, &mut [uint8] dst) -> int64 {
+    $var: Arr[uint8:64] stream;
+    $var: uint64 pos <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 block <- counter;
+    $var: int64 st <- 0;
+    $if (key.len() != 32) { $ret CRYPTO_FIXED_BAD_KEY; }
+    $if (nonce.len() != 12) { $ret CRYPTO_FIXED_BAD_NONCE; }
+    $if (dst.len() < src.len()) { $ret CRYPTO_FIXED_NO_ROOM; }
+    $if (counter > 0xFFFFFFFF || src.len() > (0x100000000 - counter) * 64) { $ret CRYPTO_FIXED_TOO_LONG; }
+    $while (pos < src.len()) {
+        st <- crypto_chacha20_block(key, block, nonce, &mut stream[0:64]);
+        $if (st != 0) { $break; }
+        j <- 0;
+        $while (j < 64 && pos < src.len()) {
+            dst[pos] <- src[pos] ^ stream[j];
+            pos += 1;
+            j += 1;
+        }
+        block += 1;
+    }
+    crypto_bytes_wipe(&mut stream[0:64]);
+    $ret st;
+}
+
+$struct:CryptoPoly1305 {
+    Arr[uint64:5] r;
+    Arr[uint64:5] h;
+    Arr[uint64:4] pad;
+}
+
+$fn:"crypto_poly1305_init"(&mut CryptoPoly1305 p, &[uint8] key) -> int64 {
+    $var: uint64 t0 <- 0;
+    $var: uint64 t1 <- 0;
+    $var: uint64 t2 <- 0;
+    $var: uint64 t3 <- 0;
+    $var: uint64 i <- 0;
+    $if (key.len() != 32) { $ret CRYPTO_FIXED_BAD_KEY; }
+    t0 <- crypto_aead_load32(key, 0);
+    t1 <- crypto_aead_load32(key, 4);
+    t2 <- crypto_aead_load32(key, 8);
+    t3 <- crypto_aead_load32(key, 12);
+    p.r[0] <- t0 & 0x03FFFFFF;
+    p.r[1] <- ((t0 >&s 26) | (t1 <&s 6)) & 0x03FFFF03;
+    p.r[2] <- ((t1 >&s 20) | (t2 <&s 12)) & 0x03FFC0FF;
+    p.r[3] <- ((t2 >&s 14) | (t3 <&s 18)) & 0x03F03FFF;
+    p.r[4] <- (t3 >&s 8) & 0x000FFFFF;
+    $while (i < 5) { p.h[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < 4) { p.pad[i] <- crypto_aead_load32(key, 16 + i * 4); i += 1; }
+    $ret 0;
+}
+
+# one block of 17 bytes (16 of the message or of the end mark, and the top byte)
+$fn:"crypto_poly1305_absorb"(&mut CryptoPoly1305 p, &[uint8] blk) {
+    $var: uint64 b0 <- crypto_aead_load32(blk, 0);
+    $var: uint64 b1 <- crypto_aead_load32(blk, 4);
+    $var: uint64 b2 <- crypto_aead_load32(blk, 8);
+    $var: uint64 b3 <- crypto_aead_load32(blk, 12);
+    $var: uint64 r0 <- p.r[0];
+    $var: uint64 r1 <- p.r[1];
+    $var: uint64 r2 <- p.r[2];
+    $var: uint64 r3 <- p.r[3];
+    $var: uint64 r4 <- p.r[4];
+    $var: uint64 s1 <- r1 * 5;
+    $var: uint64 s2 <- r2 * 5;
+    $var: uint64 s3 <- r3 * 5;
+    $var: uint64 s4 <- r4 * 5;
+    $var: uint64 h0 <- p.h[0] + (b0 & 0x03FFFFFF);
+    $var: uint64 h1 <- p.h[1] + (((b0 >&s 26) | (b1 <&s 6)) & 0x03FFFFFF);
+    $var: uint64 h2 <- p.h[2] + (((b1 >&s 20) | (b2 <&s 12)) & 0x03FFFFFF);
+    $var: uint64 h3 <- p.h[3] + (((b2 >&s 14) | (b3 <&s 18)) & 0x03FFFFFF);
+    $var: uint64 h4 <- p.h[4] + ((b3 >&s 8) | ((blk[16] as uint64) <&s 24));
+    $var: uint64 d0 <- (h0 * r0) + (h1 * s4) + (h2 * s3) + (h3 * s2) + (h4 * s1);
+    $var: uint64 d1 <- (h0 * r1) + (h1 * r0) + (h2 * s4) + (h3 * s3) + (h4 * s2);
+    $var: uint64 d2 <- (h0 * r2) + (h1 * r1) + (h2 * r0) + (h3 * s4) + (h4 * s3);
+    $var: uint64 d3 <- (h0 * r3) + (h1 * r2) + (h2 * r1) + (h3 * r0) + (h4 * s4);
+    $var: uint64 d4 <- (h0 * r4) + (h1 * r3) + (h2 * r2) + (h3 * r1) + (h4 * r0);
+    $var: uint64 c <- d0 >&s 26;
+    h0 <- d0 & 0x03FFFFFF;
+    d1 <- d1 + c;
+    c <- d1 >&s 26;
+    h1 <- d1 & 0x03FFFFFF;
+    d2 <- d2 + c;
+    c <- d2 >&s 26;
+    h2 <- d2 & 0x03FFFFFF;
+    d3 <- d3 + c;
+    c <- d3 >&s 26;
+    h3 <- d3 & 0x03FFFFFF;
+    d4 <- d4 + c;
+    c <- d4 >&s 26;
+    h4 <- d4 & 0x03FFFFFF;
+    h0 <- h0 + (c * 5);
+    c <- h0 >&s 26;
+    h0 <- h0 & 0x03FFFFFF;
+    h1 <- h1 + c;
+    p.h[0] <- h0;
+    p.h[1] <- h1;
+    p.h[2] <- h2;
+    p.h[3] <- h3;
+    p.h[4] <- h4;
+    $ret;
+}
+
+$fn:"crypto_poly1305_feed"(&mut CryptoPoly1305 p, &[uint8] data, bool padded) {
+    $var: Arr[uint8:17] blk;
+    $var: uint64 off <- 0;
+    $var: uint64 take <- 0;
+    $var: uint64 i <- 0;
+    $while (off < data.len()) {
+        take <- data.len() - off;
+        $if (take > 16) { take <- 16; }
+        i <- 0;
+        $while (i < 17) { blk[i] <- 0; i += 1; }
+        i <- 0;
+        $while (i < take) { blk[i] <- data[off + i]; i += 1; }
+        $if (padded) { blk[16] <- 1; } $else { blk[take] <- 1; }
+        crypto_poly1305_absorb(p, blk[0:17]);
+        off += take;
+    }
+    crypto_bytes_wipe(&mut blk[0:17]);
+    $ret;
+}
+
+$fn:"crypto_poly1305_message"(&mut CryptoPoly1305 p, &[uint8] msg) {
+    crypto_poly1305_feed(p, msg, false);
+    $ret;
+}
+
+$fn:"crypto_poly1305_padded"(&mut CryptoPoly1305 p, &[uint8] data) {
+    crypto_poly1305_feed(p, data, true);
+    $ret;
+}
+
+$fn:"crypto_poly1305_finish"(&mut CryptoPoly1305 p, &mut [uint8] tag) {
+    $var: uint64 h0 <- p.h[0];
+    $var: uint64 h1 <- p.h[1];
+    $var: uint64 h2 <- p.h[2];
+    $var: uint64 h3 <- p.h[3];
+    $var: uint64 h4 <- p.h[4];
+    $var: uint64 c <- h1 >&s 26;
+    h1 <- h1 & 0x03FFFFFF;
+    h2 <- h2 + c;
+    c <- h2 >&s 26;
+    h2 <- h2 & 0x03FFFFFF;
+    h3 <- h3 + c;
+    c <- h3 >&s 26;
+    h3 <- h3 & 0x03FFFFFF;
+    h4 <- h4 + c;
+    c <- h4 >&s 26;
+    h4 <- h4 & 0x03FFFFFF;
+    h0 <- h0 + (c * 5);
+    c <- h0 >&s 26;
+    h0 <- h0 & 0x03FFFFFF;
+    h1 <- h1 + c;
+    # g = h + 5: when it reaches 2 to the 130 the value is not below the prime and g (without that bit) is the result; chosen by mask
+    $var: uint64 g0 <- h0 + 5;
+    c <- g0 >&s 26;
+    g0 <- g0 & 0x03FFFFFF;
+    $var: uint64 g1 <- h1 + c;
+    c <- g1 >&s 26;
+    g1 <- g1 & 0x03FFFFFF;
+    $var: uint64 g2 <- h2 + c;
+    c <- g2 >&s 26;
+    g2 <- g2 & 0x03FFFFFF;
+    $var: uint64 g3 <- h3 + c;
+    c <- g3 >&s 26;
+    g3 <- g3 & 0x03FFFFFF;
+    $var: uint64 g4 <- h4 + c;
+    $var: uint64 mask <- wrapping_sub(0, (g4 >&s 26) & 1);
+    h0 <- h0 ^ (mask & (h0 ^ g0));
+    h1 <- h1 ^ (mask & (h1 ^ g1));
+    h2 <- h2 ^ (mask & (h2 ^ g2));
+    h3 <- h3 ^ (mask & (h3 ^ g3));
+    h4 <- h4 ^ (mask & (h4 ^ (g4 & 0x03FFFFFF)));
+    $var: uint64 f0 <- ((h0 | (h1 <&s 26)) & 0xFFFFFFFF) + p.pad[0];
+    $var: uint64 f1 <- (((h1 >&s 6) | (h2 <&s 20)) & 0xFFFFFFFF) + p.pad[1] + (f0 >&s 32);
+    $var: uint64 f2 <- (((h2 >&s 12) | (h3 <&s 14)) & 0xFFFFFFFF) + p.pad[2] + (f1 >&s 32);
+    $var: uint64 f3 <- (((h3 >&s 18) | (h4 <&s 8)) & 0xFFFFFFFF) + p.pad[3] + (f2 >&s 32);
+    crypto_aead_store32(tag, 0, f0 & 0xFFFFFFFF);
+    crypto_aead_store32(tag, 4, f1 & 0xFFFFFFFF);
+    crypto_aead_store32(tag, 8, f2 & 0xFFFFFFFF);
+    crypto_aead_store32(tag, 12, f3 & 0xFFFFFFFF);
+    crypto_poly1305_wipe(p);
+    $ret;
+}
+
+$fn:"crypto_poly1305_wipe"(&mut CryptoPoly1305 p) {
+    secure_zero(p.r[0:5].ptr, 40);
+    secure_zero(p.h[0:5].ptr, 40);
+    secure_zero(p.pad[0:4].ptr, 32);
+    $ret;
+}
+
+$fn:"crypto_poly1305"(&[uint8] key, &[uint8] msg, &mut [uint8] tag) -> int64 {
+    $var: CryptoPoly1305 p;
+    $if (tag.len() < 16) { $ret CRYPTO_FIXED_NO_ROOM; }
+    $var: int64 st <- crypto_poly1305_init(&mut p, key);
+    $if (st != 0) { $ret st; }
+    crypto_poly1305_message(&mut p, msg);
+    crypto_poly1305_finish(&mut p, tag);
+    $ret 0;
+}
+
+# the tag of RFC 8439 section 2.8 with the one time key of block 0
+$fn:"crypto_aead_tag"(&[uint8] key, &[uint8] nonce, &[uint8] aad, &[uint8] cipher, &mut [uint8] tag) -> int64 {
+    $var: Arr[uint8:64] first;
+    $var: Arr[uint8:16] lengths;
+    $var: CryptoPoly1305 p;
+    $var: uint64 n <- aad.len();
+    $var: uint64 m <- cipher.len();
+    $var: int64 st <- crypto_chacha20_block(key, 0, nonce, &mut first[0:64]);
+    $if (st != 0) { $ret st; }
+    st <- crypto_poly1305_init(&mut p, first[0:32]);
+    crypto_bytes_wipe(&mut first[0:64]);
+    $if (st != 0) { $ret st; }
+    crypto_poly1305_padded(&mut p, aad);
+    crypto_poly1305_padded(&mut p, cipher);
+    crypto_aead_store32(&mut lengths[0:16], 0, n & 0xFFFFFFFF);
+    crypto_aead_store32(&mut lengths[0:16], 4, n >&s 32);
+    crypto_aead_store32(&mut lengths[0:16], 8, m & 0xFFFFFFFF);
+    crypto_aead_store32(&mut lengths[0:16], 12, m >&s 32);
+    crypto_poly1305_padded(&mut p, lengths[0:16]);
+    crypto_poly1305_finish(&mut p, tag);
+    $ret 0;
+}
+
+$fn:"crypto_chacha20_poly1305_seal"(&[uint8] key, &[uint8] nonce, &[uint8] aad, &[uint8] plain, &mut [uint8] sealed) -> int64 {
+    $var: Arr[uint8:16] tag;
+    $var: uint64 n <- plain.len();
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $if (key.len() != 32) { $ret CRYPTO_FIXED_BAD_KEY; }
+    $if (nonce.len() != 12) { $ret CRYPTO_FIXED_BAD_NONCE; }
+    $if (sealed.len() < 16 || sealed.len() - 16 < n) { $ret CRYPTO_FIXED_NO_ROOM; }
+    st <- crypto_chacha20_xor(key, nonce, 1, plain, &mut sealed[0:n]);
+    $if (st != 0) { $ret st; }
+    st <- crypto_aead_tag(key, nonce, aad, sealed[0:n], &mut tag[0:16]);
+    $if (st != 0) { $ret st; }
+    $while (i < 16) { sealed[n + i] <- tag[i]; i += 1; }
+    $ret 0;
+}
+
+$fn:"crypto_chacha20_poly1305_open"(&[uint8] key, &[uint8] nonce, &[uint8] aad, &[uint8] sealed, &mut [uint8] plain) -> int64 {
+    $var: Arr[uint8:16] want;
+    $var: uint64 n <- 0;
+    $var: int64 st <- 0;
+    $if (key.len() != 32) { $ret CRYPTO_FIXED_BAD_KEY; }
+    $if (nonce.len() != 12) { $ret CRYPTO_FIXED_BAD_NONCE; }
+    $if (sealed.len() < 16) { $ret CRYPTO_FIXED_TAG_MISMATCH; }
+    n <- sealed.len() - 16;
+    $if (plain.len() < n) { $ret CRYPTO_FIXED_NO_ROOM; }
+    st <- crypto_aead_tag(key, nonce, aad, sealed[0:n], &mut want[0:16]);
+    $if (st != 0) { $ret st; }
+    $var: bool same <- crypto_bytes_equal(want[0:16], sealed[n:n + 16]);
+    crypto_bytes_wipe(&mut want[0:16]);
+    $if (!same) { $ret CRYPTO_FIXED_TAG_MISMATCH; }
+    $ret crypto_chacha20_xor(key, nonce, 1, sealed[0:n], plain);
+}
+
+# the key of the inner construction and its 12 byte nonce from a 24 byte nonce
+$fn:"crypto_xchacha_derive"(&[uint8] key, &[uint8] nonce, &mut [uint8] sub, &mut [uint8] inner) -> int64 {
+    $var: uint64 i <- 0;
+    $if (key.len() != 32) { $ret CRYPTO_FIXED_BAD_KEY; }
+    $if (nonce.len() != 24) { $ret CRYPTO_FIXED_BAD_NONCE; }
+    $var: int64 st <- crypto_hchacha20(key, nonce[0:16], sub);
+    $while (i < 4) { inner[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < 8) { inner[4 + i] <- nonce[16 + i]; i += 1; }
+    $ret st;
+}
+
+$fn:"crypto_xchacha20_poly1305_seal"(&[uint8] key, &[uint8] nonce, &[uint8] aad, &[uint8] plain, &mut [uint8] sealed) -> int64 {
+    $var: Arr[uint8:32] sub;
+    $var: Arr[uint8:12] inner;
+    $var: int64 st <- crypto_xchacha_derive(key, nonce, &mut sub[0:32], &mut inner[0:12]);
+    $if (st == 0) { st <- crypto_chacha20_poly1305_seal(sub[0:32], inner[0:12], aad, plain, sealed); }
+    crypto_bytes_wipe(&mut sub[0:32]);
+    $ret st;
+}
+
+$fn:"crypto_xchacha20_poly1305_open"(&[uint8] key, &[uint8] nonce, &[uint8] aad, &[uint8] sealed, &mut [uint8] plain) -> int64 {
+    $var: Arr[uint8:32] sub;
+    $var: Arr[uint8:12] inner;
+    $var: int64 st <- crypto_xchacha_derive(key, nonce, &mut sub[0:32], &mut inner[0:12]);
+    $if (st == 0) { st <- crypto_chacha20_poly1305_open(sub[0:32], inner[0:12], aad, sealed, plain); }
+    crypto_bytes_wipe(&mut sub[0:32]);
+    $ret st;
+}
+
+$export: $all;

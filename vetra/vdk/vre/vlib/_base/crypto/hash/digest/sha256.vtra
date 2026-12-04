@@ -3,10 +3,10 @@ $lang: 6;
 # tests use (the cryptographic library owns the full digest family). No allocation.
 #
 #   $struct:Sha256 { state buffer buflen total }
-#   hash_sha256_init(&Sha256 s)
-#   hash_sha256_update(&Sha256 s, &[uint8] data)
-#   hash_sha256_finish(&Sha256 s, &[uint8] out)      writes the 32 digest bytes (big endian words) to out[0..32]
-#   hash_sha256_digest(&[uint8] data, &[uint8] out)  one shot
+#   hash_sha256_init(&mut Sha256 s)
+#   hash_sha256_update(&mut Sha256 s, &[uint8] data)
+#   hash_sha256_finish(&mut Sha256 s, &mut [uint8] out)      writes the 32 digest bytes (big endian words) to out[0..32]
+#   hash_sha256_digest(&[uint8] data, &mut [uint8] out)  one shot
 # The round constants are the first 32 bits of the fractional parts of the cube roots of the first 64 primes and the initial state is the
 # same for the square roots of the first 8 primes; tests/stdlib/hash/constants_check.sh recomputes both with bc and compares.
 
@@ -107,7 +107,7 @@ $const_time $fn:"hash_sha256_rounds"(&mut Sha256 s, $secret &[uint8] block, uint
 # hash_sha256_compress(s, block, at): one 64 byte block of block[at ..]
 $const_time $fn:"hash_sha256_compress"(&mut Sha256 s, $secret &[uint8] block, uint64 at) {
     $var: $secret Arr[uint32:64] w;
-    hash_sha256_rounds(s, block, at, w[0:64]);
+    hash_sha256_rounds(s, block, at, &mut w[0:64]);
     secure_zero(w[0:64].ptr, 256);
     $ret;
 }
@@ -116,7 +116,7 @@ $const_time $fn:"hash_sha256_update"(&mut Sha256 s, $secret &[uint8] data) {
     $var: $secret Arr[uint32:64] w;
     $var: bool used <- false;
     $var: uint64 i <- 0;
-    $var: uint64 n <- data.len;
+    $var: uint64 n <- data.len();
     s.total <- s.total + n;
     $if (s.buflen > 0) {
         $while (i < n && s.buflen < 64) {
@@ -125,13 +125,17 @@ $const_time $fn:"hash_sha256_update"(&mut Sha256 s, $secret &[uint8] data) {
             i += 1;
         }
         $if (s.buflen == 64) {
-            hash_sha256_rounds(s, s.buffer[0:64], 0, w[0:64]);
+            $var: $secret Arr[uint8:64] held;
+            $var: uint64 j <- 0;
+            $while (j < 64) { held[j] <- s.buffer[j]; j += 1; }
+            hash_sha256_rounds(s, held[0:64], 0, &mut w[0:64]);
+            secure_zero(held[0:64].ptr, 64);
             used <- true;
             s.buflen <- 0;
         }
     }
     $while (n - i >= 64) {
-        hash_sha256_rounds(s, data, i, w[0:64]);
+        hash_sha256_rounds(s, data, i, &mut w[0:64]);
         used <- true;
         i += 64;
     }
@@ -145,14 +149,14 @@ $const_time $fn:"hash_sha256_update"(&mut Sha256 s, $secret &[uint8] data) {
 }
 
 # writes the digest and wipes the stream state: another message needs hash_sha256_init
-$const_time $fn:"hash_sha256_finish"(&mut Sha256 s, &[uint8] out) {
+$const_time $fn:"hash_sha256_finish"(&mut Sha256 s, &mut [uint8] out) {
     $var: uint64 bits <- s.total * 8;
     $var: uint64 i <- 0;
     $var: Arr[uint8:72] pad;
     $var: uint64 padlen <- 0;
     pad[0] <- 0x80;
     padlen <- ((119 - s.buflen) % 64) + 1;
-    hash_store_be64(pad[0:72], padlen, bits);
+    hash_store_be64(&mut pad[0:72], padlen, bits);
     hash_sha256_update(s, pad[0:padlen + 8]);
     $while (i < 8) {
         hash_store_be32(out, i * 4, s.state[i] as uint64);
@@ -165,10 +169,10 @@ $const_time $fn:"hash_sha256_finish"(&mut Sha256 s, &[uint8] out) {
     $ret;
 }
 
-$const_time $fn:"hash_sha256_digest"($secret &[uint8] data, &[uint8] out) {
+$const_time $fn:"hash_sha256_digest"($secret &[uint8] data, &mut [uint8] out) {
     $var: Sha256 s;
-    hash_sha256_init(&s);
-    hash_sha256_update(&s, data);
-    hash_sha256_finish(&s, out);
+    hash_sha256_init(&mut s);
+    hash_sha256_update(&mut s, data);
+    hash_sha256_finish(&mut s, out);
     $ret;
 }

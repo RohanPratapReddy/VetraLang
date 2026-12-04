@@ -5,6 +5,8 @@ $lang: 6;
 # Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all;
 # ============================================================================
 
+$import: ./fixed/wipe_compare;
+
 $const: uint32 CRYPTO_SHA256_DIGEST_BYTES   <- 32;
 $const: uint32 CRYPTO_SHA384_DIGEST_BYTES   <- 48;
 $const: uint32 CRYPTO_SHA512_DIGEST_BYTES   <- 64;
@@ -154,14 +156,7 @@ $enum: MathRngError : uint16 {
 }
 
 $fn: ct_bytes_eq(a: &$list[uint8], b: &$list[uint8]) -> bool {
-    $if (a.len() != b.len()) { $ret false; }
-    $var: uint32 diff <- 0;
-    $var: uint64 i <- 0;
-    $while (i < a.len()) {
-        diff <- diff | ((a[i] ^ b[i]) as uint32);
-        i <- i + 1;
-    }
-    $ret diff == 0;
+    $ret crypto_bytes_equal(a[0:a.len()], b[0:b.len()]);
 }
 
 # if_one when mask is not zero, if_zero when it is; no branch on any argument
@@ -179,7 +174,7 @@ $fn: crypto_list_copy(src: &$list[uint8]) -> $list[uint8] {
 
 # the wipes go through secure_zero, which no pass of the compiler removes
 $fn: zeroize_bytes(buf: &mut $list[uint8]) -> void {
-    $if (buf.len() != 0) { secure_zero(buf.ptr, buf.len()); }
+    $if (buf.len() != 0) { crypto_bytes_wipe(&mut buf[0:buf.len()]); }
 }
 
 $fn: crypto_wipe_words32(buf: &mut $list[uint32]) -> void {

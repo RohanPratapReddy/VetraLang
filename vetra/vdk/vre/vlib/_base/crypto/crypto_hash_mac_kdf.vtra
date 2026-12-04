@@ -6,6 +6,16 @@ $lang: 6;
 # ============================================================================
 
 $import: ./core;
+$import: ./hash/digest/sha256;
+$import: ./fixed/mac_derive;
+$import: ./fixed/aead;
+
+$fn: _cryhk_zeros(n: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(0); i <- i + 1; }
+    $ret out;
+}
 
 $fn: _cryhk_sha256_k(idx: uint64) -> uint32 {
     $var: $list[uint32] k <- [
@@ -766,49 +776,29 @@ $impl: Blake3Hasher {
     }
 }
 
+# the class form of crypto/fixed/mac_derive
 $struct: HmacSha256 {
-    $list[uint8] ipad_key;
-    $list[uint8] opad_key;
+    CryptoHmac256 key;
 }
 
 $impl: HmacSha256 {
     $fn: new(key: &$list[uint8]) -> HmacSha256 {
-        $var: $list[uint8] k0 <- [];
-        $if (key.len() > 64) {
-            k0 <- Sha256Hasher::oneshot(key);
-        } $else {
-            $var: uint64 i <- 0;
-            $while (i < key.len()) { k0.push(key[i]); i <- i + 1; }
-        }
-        $while (k0.len() < 64) { k0.push(0); }
-        $var: $list[uint8] ik <- [];
-        $var: $list[uint8] ok <- [];
-        $var: uint64 i <- 0;
-        $while (i < 64) {
-            ik.push(k0[i] ^ 0x36);
-            ok.push(k0[i] ^ 0x5C);
-            i <- i + 1;
-        }
-        zeroize_bytes(&mut k0);
-        $ret HmacSha256 { ipad_key: ik, opad_key: ok };
+        $var: CryptoHmac256 keyed;
+        crypto_hmac_sha256_key(&mut keyed, key[0:key.len()]);
+        $var: HmacSha256 hm <- HmacSha256 { key: keyed };
+        crypto_hmac_sha256_wipe(&mut keyed);
+        $ret hm;
     }
-    # clears both padded keys; the value is unusable afterwards
+    # clears the keyed state; the value is unusable afterwards
     $mtd: wipe() -> void {
-        zeroize_bytes(&mut $cslf.ipad_key);
-        zeroize_bytes(&mut $cslf.opad_key);
+        crypto_hmac_sha256_wipe(&mut $cslf.key);
     }
     $mtd: mac(msg: &$list[uint8]) -> $list[uint8] {
-        $var: Sha256Hasher inner <- Sha256Hasher::new();
-        inner.update(&$cslf.ipad_key);
-        inner.update(msg);
-        $var: $list[uint8] inner_dig <- inner.finalize();
-        $var: Sha256Hasher outer <- Sha256Hasher::new();
-        outer.update(&$cslf.opad_key);
-        outer.update(&inner_dig);
-        $var: $list[uint8] tag <- outer.finalize();
-        zeroize_bytes(&mut inner_dig);
-        inner.wipe();
-        outer.wipe();
+        $var: Sha256 work;
+        $var: $list[uint8] tag <- _cryhk_zeros(32);
+        crypto_hmac_sha256_start(&$cslf.key, &mut work);
+        hash_sha256_update(&mut work, msg[0:msg.len()]);
+        crypto_hmac_sha256_finish(&$cslf.key, &mut work, &mut tag[0:32]);
         $ret tag;
     }
     $fn: compute(key: &$list[uint8], msg: &$list[uint8]) -> $list[uint8] {
@@ -899,9 +889,9 @@ $impl: Kmac256 {
     }
 }
 
+# the class form of the Poly1305 of crypto/fixed/aead
 $struct: Poly1305Mac {
-    uint64 r0; uint64 r1; uint64 r2; uint64 r3; uint64 r4;
-    $list[uint8] pad_s;
+    $list[uint8] key;
 }
 
 $impl: Poly1305Mac {
@@ -909,87 +899,13 @@ $impl: Poly1305Mac {
         $if (otk32.len() != 32) {
             $ret Result[Poly1305Mac, HashKdfError]::Err(HashKdfError::ERR_HKDF_KEY_LENGTH_INVALID);
         }
-        $var: uint64 t0 <- crypto_load32_le(otk32, 0) as uint64;
-        $var: uint64 t1 <- crypto_load32_le(otk32, 4) as uint64;
-        $var: uint64 t2 <- crypto_load32_le(otk32, 8) as uint64;
-        $var: uint64 t3 <- crypto_load32_le(otk32, 12) as uint64;
-        $var: uint64 r0 <- t0 & 0x03FFFFFF;
-        $var: uint64 r1 <- ((t0 >&s 26) | (t1 <&s 6)) & 0x03FFFF03;
-        $var: uint64 r2 <- ((t1 >&s 20) | (t2 <&s 12)) & 0x03FFC0FF;
-        $var: uint64 r3 <- ((t2 >&s 14) | (t3 <&s 18)) & 0x03F03FFF;
-        $var: uint64 r4 <- (t3 >&s 8) & 0x000FFFFF;
-        $var: $list[uint8] s <- [];
-        $var: uint64 i <- 16;
-        $while (i < 32) { s.push(otk32[i]); i <- i + 1; }
-        $ret Result[Poly1305Mac, HashKdfError]::Ok(Poly1305Mac {
-            r0: r0, r1: r1, r2: r2, r3: r3, r4: r4, pad_s: s
-        });
+        $ret Result[Poly1305Mac, HashKdfError]::Ok(Poly1305Mac { key: crypto_list_copy(otk32) });
     }
     $mtd: compute(msg: &$list[uint8]) -> $list[uint8] {
-        $var: uint64 h0 <- 0; $var: uint64 h1 <- 0; $var: uint64 h2 <- 0; $var: uint64 h3 <- 0; $var: uint64 h4 <- 0;
-        $var: uint64 s1 <- $cslf.r1 * 5;
-        $var: uint64 s2 <- $cslf.r2 * 5;
-        $var: uint64 s3 <- $cslf.r3 * 5;
-        $var: uint64 s4 <- $cslf.r4 * 5;
-        $var: uint64 off <- 0;
-        $while (off < msg.len()) {
-            $var: $list[uint8] blk <- [];
-            $var: uint64 rem <- msg.len() - off;
-            $var: uint64 take <- rem;
-            $if (take > 16) { take <- 16; }
-            $var: uint64 i <- 0;
-            $while (i < take) { blk.push(msg[off + i]); i <- i + 1; }
-            blk.push(1);
-            $while (blk.len() < 17) { blk.push(0); }
-            $var: uint64 b0 <- crypto_load32_le(&blk, 0) as uint64;
-            $var: uint64 b1 <- crypto_load32_le(&blk, 4) as uint64;
-            $var: uint64 b2 <- crypto_load32_le(&blk, 8) as uint64;
-            $var: uint64 b3 <- crypto_load32_le(&blk, 12) as uint64;
-            $var: uint64 b4 <- blk[16] as uint64;
-            h0 <- h0 + (b0 & 0x03FFFFFF);
-            h1 <- h1 + (((b0 >&s 26) | (b1 <&s 6)) & 0x03FFFFFF);
-            h2 <- h2 + (((b1 >&s 20) | (b2 <&s 12)) & 0x03FFFFFF);
-            h3 <- h3 + (((b2 >&s 14) | (b3 <&s 18)) & 0x03FFFFFF);
-            h4 <- h4 + ((b3 >&s 8) | (b4 <&s 24));
-
-            $var: uint64 d0 <- (h0 * $cslf.r0) + (h1 * s4) + (h2 * s3) + (h3 * s2) + (h4 * s1);
-            $var: uint64 d1 <- (h0 * $cslf.r1) + (h1 * $cslf.r0) + (h2 * s4) + (h3 * s3) + (h4 * s2);
-            $var: uint64 d2 <- (h0 * $cslf.r2) + (h1 * $cslf.r1) + (h2 * $cslf.r0) + (h3 * s4) + (h4 * s3);
-            $var: uint64 d3 <- (h0 * $cslf.r3) + (h1 * $cslf.r2) + (h2 * $cslf.r1) + (h3 * $cslf.r0) + (h4 * s4);
-            $var: uint64 d4 <- (h0 * $cslf.r4) + (h1 * $cslf.r3) + (h2 * $cslf.r2) + (h3 * $cslf.r1) + (h4 * $cslf.r0);
-
-            $var: uint64 c <- d0 >&s 26; h0 <- d0 & 0x03FFFFFF; d1 <- d1 + c;
-            c <- d1 >&s 26; h1 <- d1 & 0x03FFFFFF; d2 <- d2 + c;
-            c <- d2 >&s 26; h2 <- d2 & 0x03FFFFFF; d3 <- d3 + c;
-            c <- d3 >&s 26; h3 <- d3 & 0x03FFFFFF; d4 <- d4 + c;
-            c <- d4 >&s 26; h4 <- d4 & 0x03FFFFFF; h0 <- h0 + (c * 5);
-            c <- h0 >&s 26; h0 <- h0 & 0x03FFFFFF; h1 <- h1 + c;
-            off <- off + 16;
-        }
-        $var: uint64 c <- h1 >&s 26; h1 <- h1 & 0x03FFFFFF; h2 <- h2 + c;
-        c <- h2 >&s 26; h2 <- h2 & 0x03FFFFFF; h3 <- h3 + c;
-        c <- h3 >&s 26; h3 <- h3 & 0x03FFFFFF; h4 <- h4 + c;
-        c <- h4 >&s 26; h4 <- h4 & 0x03FFFFFF; h0 <- h0 + (c * 5);
-        c <- h0 >&s 26; h0 <- h0 & 0x03FFFFFF; h1 <- h1 + c;
-
-        $var: uint64 g0 <- h0 + 5; c <- g0 >&s 26; g0 <- g0 & 0x03FFFFFF;
-        $var: uint64 g1 <- h1 + c; c <- g1 >&s 26; g1 <- g1 & 0x03FFFFFF;
-        $var: uint64 g2 <- h2 + c; c <- g2 >&s 26; g2 <- g2 & 0x03FFFFFF;
-        $var: uint64 g3 <- h3 + c; c <- g3 >&s 26; g3 <- g3 & 0x03FFFFFF;
-        $var: uint64 g4 <- h4 + c;
-        $var: bool use_g <- g4 >= 0x04000000;
-        $if (use_g) {
-            h0 <- g0; h1 <- g1; h2 <- g2; h3 <- g3; h4 <- g4 & 0x03FFFFFF;
-        }
-        $var: uint64 f0 <- ((h0 | (h1 <&s 26)) & 0xFFFFFFFF) + (crypto_load32_le(&$cslf.pad_s, 0) as uint64);
-        $var: uint64 f1 <- (((h1 >&s 6) | (h2 <&s 20)) & 0xFFFFFFFF) + (crypto_load32_le(&$cslf.pad_s, 4) as uint64) + (f0 >&s 32);
-        $var: uint64 f2 <- (((h2 >&s 12) | (h3 <&s 14)) & 0xFFFFFFFF) + (crypto_load32_le(&$cslf.pad_s, 8) as uint64) + (f1 >&s 32);
-        $var: uint64 f3 <- (((h3 >&s 18) | (h4 <&s 8)) & 0xFFFFFFFF) + (crypto_load32_le(&$cslf.pad_s, 12) as uint64) + (f2 >&s 32);
-        $var: $list[uint8] tag <- [];
-        crypto_push32_le(&mut tag, (f0 & 0xFFFFFFFF) as uint32);
-        crypto_push32_le(&mut tag, (f1 & 0xFFFFFFFF) as uint32);
-        crypto_push32_le(&mut tag, (f2 & 0xFFFFFFFF) as uint32);
-        crypto_push32_le(&mut tag, (f3 & 0xFFFFFFFF) as uint32);
+        $var: $list[uint8] tag <- _cryhk_zeros(16);
+        # the key length was checked by new
+        $var: int64 st <- crypto_poly1305($cslf.key[0:$cslf.key.len()], msg[0:msg.len()], &mut tag[0:16]);
+        assert(st == 0);
         $ret tag;
     }
     $fn: oneshot(otk32: &$list[uint8], msg: &$list[uint8]) -> Result[$list[uint8], HashKdfError] {
@@ -1023,31 +939,10 @@ $impl: HkdfSha256 {
         $if (out_len > 255 * 32) {
             $ret Result[$list[uint8], HashKdfError]::Err(HashKdfError::ERR_HKDF_OUTPUT_TOO_LONG);
         }
-        $var: $list[uint8] okm <- [];
-        $var: $list[uint8] t_prev <- [];
-        $var: uint32 counter <- 1;
-        $var: HmacSha256 hm <- HmacSha256::new(&$cslf.prk);
-        $while (okm.len() < out_len) {
-            $var: $list[uint8] inp <- [];
-            $var: uint64 i <- 0;
-            $while (i < t_prev.len()) { inp.push(t_prev[i]); i <- i + 1; }
-            i <- 0;
-            $while (i < info.len()) { inp.push(info[i]); i <- i + 1; }
-            inp.push(counter as uint8);
-            $var: $list[uint8] t_next <- hm.mac(&inp);
-            zeroize_bytes(&mut inp);
-            zeroize_bytes(&mut t_prev);
-            t_prev <- crypto_list_copy(&t_next);
-            zeroize_bytes(&mut t_next);
-            i <- 0;
-            $while (i < t_prev.len() && okm.len() < out_len) {
-                okm.push(t_prev[i]);
-                i <- i + 1;
-            }
-            counter <- counter + 1;
+        $var: $list[uint8] okm <- _cryhk_zeros(out_len);
+        $if (crypto_hkdf_sha256_expand($cslf.prk[0:$cslf.prk.len()], info[0:info.len()], &mut okm[0:out_len]) != 0) {
+            $ret Result[$list[uint8], HashKdfError]::Err(HashKdfError::ERR_HKDF_OUTPUT_TOO_LONG);
         }
-        zeroize_bytes(&mut t_prev);
-        hm.wipe();
         $ret Result[$list[uint8], HashKdfError]::Ok(okm);
     }
     $fn: derive(salt: &$list[uint8], ikm: &$list[uint8], info: &$list[uint8], out_len: uint64) -> Result[$list[uint8], HashKdfError] {

@@ -1,0 +1,280 @@
+$lang: 6;
+# crypto/fixed/curve : arithmetic modulo 2 to the 255 minus 19 over sixteen limbs of sixteen bits in caller arrays, and X25519 (RFC 7748
+# section 5) over caller buffers. A result array is never one of the operand arrays.
+#
+#   crypto_gf_carry(&mut [uint64] o)
+#   crypto_gf_add / _sub / _mul(&mut [uint64] o, &[uint64] a, &[uint64] b)
+#   crypto_gf_invert(&mut [uint64] o, &[uint64] z)
+#   crypto_gf_unpack(&mut [uint64] o, &[uint8] b32)       32 little endian bytes
+#   crypto_gf_pack(&mut [uint8] out32, &[uint64] n)       the canonical bytes; the reduction is chosen with a mask, never with a branch
+#   crypto_gf_cswap(&mut [uint64] p, &mut [uint64] q, bit)    exchanges p and q when bit is 1
+#   crypto_x25519(&[uint8] scalar32, &[uint8] point32, &mut [uint8] out32) -> int64
+#         the scalar is clamped in a private copy, bit 255 of the point is cleared; CRYPTO_FIXED_WEAK_POINT when the result is all zero
+#   crypto_x25519_public(&[uint8] scalar32, &mut [uint8] out32) -> int64             the scalar times the base point 9
+
+$import: ./wipe_compare;
+
+$fn:"crypto_gf_set"(&mut [uint64] o, uint64 low) {
+    $var: uint64 i <- 1;
+    o[0] <- low;
+    $while (i < 16) { o[i] <- 0; i += 1; }
+    $ret;
+}
+
+$fn:"crypto_gf_copy"(&mut [uint64] o, &[uint64] a) {
+    $var: uint64 i <- 0;
+    $while (i < 16) { o[i] <- a[i]; i += 1; }
+    $ret;
+}
+
+$fn:"crypto_gf_carry"(&mut [uint64] o) {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $while (i < 16) {
+        c <- o[i] >&s 16;
+        o[i] <- o[i] & 0xFFFF;
+        $if (i < 15) { o[i + 1] <- o[i + 1] + c; }
+        $else { o[0] <- o[0] + (38 * c); }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"crypto_gf_add"(&mut [uint64] o, &[uint64] a, &[uint64] b) {
+    $var: uint64 i <- 0;
+    $while (i < 16) { o[i] <- a[i] + b[i]; i += 1; }
+    crypto_gf_carry(o);
+    $ret;
+}
+
+# 4 times 2p = 4 times (2 to the 256 minus 38) is added limb by limb, so that no limb goes below zero
+$fn:"crypto_gf_sub"(&mut [uint64] o, &[uint64] a, &[uint64] b) {
+    $var: uint64 i <- 1;
+    o[0] <- (a[0] + 261992) - b[0];
+    $while (i < 16) {
+        o[i] <- (a[i] + 262140) - b[i];
+        i += 1;
+    }
+    crypto_gf_carry(o);
+    crypto_gf_carry(o);
+    $ret;
+}
+
+$fn:"crypto_gf_mul"(&mut [uint64] o, &[uint64] a, &[uint64] b) {
+    $var: Arr[uint64:31] t;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $while (i < 31) { t[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < 16) {
+        j <- 0;
+        $while (j < 16) {
+            t[i + j] <- t[i + j] + (a[i] * b[j]);
+            j += 1;
+        }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < 15) {
+        t[i] <- t[i] + (38 * t[i + 16]);
+        i += 1;
+    }
+    i <- 0;
+    $while (i < 16) { o[i] <- t[i]; i += 1; }
+    crypto_gf_carry(o);
+    crypto_gf_carry(o);
+    crypto_gf_carry(o);
+    secure_zero(t[0:31].ptr, 248);
+    $ret;
+}
+
+# z to the p minus 2; the exponent is public
+$fn:"crypto_gf_invert"(&mut [uint64] o, &[uint64] z) {
+    $var: Arr[uint64:16] square;
+    $var: uint64 i <- 254;
+    crypto_gf_copy(o, z);
+    $while (i > 0) {
+        i -= 1;
+        crypto_gf_mul(&mut square[0:16], o, o);
+        $if (i != 2 && i != 4) { crypto_gf_mul(o, square[0:16], z); }
+        $else { crypto_gf_copy(o, square[0:16]); }
+    }
+    secure_zero(square[0:16].ptr, 128);
+    $ret;
+}
+
+$fn:"crypto_gf_unpack"(&mut [uint64] o, &[uint8] b) {
+    $var: uint64 i <- 0;
+    $while (i < 16) {
+        o[i] <- (b[i * 2] as uint64) + ((b[i * 2 + 1] as uint64) <&s 8);
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"crypto_gf_pack"(&mut [uint8] out, &[uint64] n) {
+    $var: Arr[uint64:16] t;
+    $var: Arr[uint64:16] m;
+    $var: uint64 i <- 0;
+    $var: uint64 round <- 0;
+    $var: uint64 borrow <- 0;
+    $var: uint64 limb <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 keep <- 0;
+    crypto_gf_copy(&mut t[0:16], n);
+    crypto_gf_carry(&mut t[0:16]);
+    crypto_gf_carry(&mut t[0:16]);
+    crypto_gf_carry(&mut t[0:16]);
+    # the carried value is below 2 to the 256, which is 2p + 38: subtract p twice, keeping each difference only when it did not borrow
+    $while (round < 2) {
+        borrow <- 0;
+        i <- 0;
+        $while (i < 16) {
+            limb <- 0xFFFF;
+            $if (i == 0) { limb <- 0xFFED; }
+            $if (i == 15) { limb <- 0x7FFF; }
+            v <- wrapping_sub(wrapping_sub(t[i], limb), borrow);
+            borrow <- v >&s 63;
+            m[i] <- v & 0xFFFF;
+            i += 1;
+        }
+        keep <- wrapping_sub(borrow, 1);
+        i <- 0;
+        $while (i < 16) {
+            t[i] <- t[i] ^ (keep & (t[i] ^ m[i]));
+            i += 1;
+        }
+        round += 1;
+    }
+    i <- 0;
+    $while (i < 16) {
+        out[i * 2] <- (t[i] & 0xFF) as uint8;
+        out[i * 2 + 1] <- ((t[i] >&s 8) & 0xFF) as uint8;
+        i += 1;
+    }
+    secure_zero(t[0:16].ptr, 128);
+    secure_zero(m[0:16].ptr, 128);
+    $ret;
+}
+
+$const_time $fn:"crypto_gf_cswap"(&mut [uint64] p, &mut [uint64] q, $secret uint64 bit) {
+    # bit is 0 or 1
+    $var: uint64 mask <- wrapping_sub(0, bit & 1);
+    $var: uint64 i <- 0;
+    $var: uint64 t <- 0;
+    $while (i < 16) {
+        t <- mask & (p[i] ^ q[i]);
+        p[i] <- p[i] ^ t;
+        q[i] <- q[i] ^ t;
+        i += 1;
+    }
+    $ret;
+}
+
+# one step of the Montgomery ladder: x1 is the point, (x2, z2) and (x3, z3) are the two running values
+$fn:"crypto_x25519_step"(&[uint64] x1, &mut [uint64] x2, &mut [uint64] z2, &mut [uint64] x3, &mut [uint64] z3) {
+    $var: Arr[uint64:16] a;
+    $var: Arr[uint64:16] aa;
+    $var: Arr[uint64:16] b;
+    $var: Arr[uint64:16] bb;
+    $var: Arr[uint64:16] e;
+    $var: Arr[uint64:16] c;
+    $var: Arr[uint64:16] d;
+    $var: Arr[uint64:16] da;
+    $var: Arr[uint64:16] cb;
+    $var: Arr[uint64:16] s;
+    $var: Arr[uint64:16] t;
+    $var: Arr[uint64:16] a24;
+    crypto_gf_set(&mut a24[0:16], 0xDB41);
+    a24[1] <- 1;
+    crypto_gf_add(&mut a[0:16], x2, z2);
+    crypto_gf_mul(&mut aa[0:16], a[0:16], a[0:16]);
+    crypto_gf_sub(&mut b[0:16], x2, z2);
+    crypto_gf_mul(&mut bb[0:16], b[0:16], b[0:16]);
+    crypto_gf_sub(&mut e[0:16], aa[0:16], bb[0:16]);
+    crypto_gf_add(&mut c[0:16], x3, z3);
+    crypto_gf_sub(&mut d[0:16], x3, z3);
+    crypto_gf_mul(&mut da[0:16], d[0:16], a[0:16]);
+    crypto_gf_mul(&mut cb[0:16], c[0:16], b[0:16]);
+    crypto_gf_add(&mut s[0:16], da[0:16], cb[0:16]);
+    crypto_gf_mul(x3, s[0:16], s[0:16]);
+    crypto_gf_sub(&mut s[0:16], da[0:16], cb[0:16]);
+    crypto_gf_mul(&mut t[0:16], s[0:16], s[0:16]);
+    crypto_gf_mul(z3, x1, t[0:16]);
+    crypto_gf_mul(x2, aa[0:16], bb[0:16]);
+    crypto_gf_mul(&mut t[0:16], a24[0:16], e[0:16]);
+    crypto_gf_add(&mut s[0:16], aa[0:16], t[0:16]);
+    crypto_gf_mul(z2, e[0:16], s[0:16]);
+    secure_zero(a[0:16].ptr, 128);
+    secure_zero(aa[0:16].ptr, 128);
+    secure_zero(b[0:16].ptr, 128);
+    secure_zero(bb[0:16].ptr, 128);
+    secure_zero(e[0:16].ptr, 128);
+    secure_zero(c[0:16].ptr, 128);
+    secure_zero(d[0:16].ptr, 128);
+    secure_zero(da[0:16].ptr, 128);
+    secure_zero(cb[0:16].ptr, 128);
+    secure_zero(s[0:16].ptr, 128);
+    secure_zero(t[0:16].ptr, 128);
+    $ret;
+}
+
+$fn:"crypto_x25519"(&[uint8] scalar, &[uint8] point, &mut [uint8] out) -> int64 {
+    $var: Arr[uint8:32] k;
+    $var: Arr[uint8:32] u;
+    $var: Arr[uint64:16] x1;
+    $var: Arr[uint64:16] x2;
+    $var: Arr[uint64:16] z2;
+    $var: Arr[uint64:16] x3;
+    $var: Arr[uint64:16] z3;
+    $var: Arr[uint64:16] inverse;
+    $var: Arr[uint64:16] result;
+    $var: uint64 i <- 0;
+    $var: uint64 pos <- 255;
+    $var: uint8 any <- 0;
+    $if (scalar.len() != 32 || point.len() != 32) { $ret CRYPTO_FIXED_BAD_KEY; }
+    $if (out.len() < 32) { $ret CRYPTO_FIXED_NO_ROOM; }
+    $while (i < 32) { k[i] <- scalar[i]; u[i] <- point[i]; i += 1; }
+    k[0] <- k[0] & 248;
+    k[31] <- (k[31] & 127) | 64;
+    u[31] <- u[31] & 127;
+    crypto_gf_unpack(&mut x1[0:16], u[0:32]);
+    crypto_gf_set(&mut x2[0:16], 1);
+    crypto_gf_set(&mut z2[0:16], 0);
+    crypto_gf_copy(&mut x3[0:16], x1[0:16]);
+    crypto_gf_set(&mut z3[0:16], 1);
+    $while (pos > 0) {
+        pos -= 1;
+        # the compiler refuses a branch or an index on this bit: it may only reach the constant time swap
+        $var: $secret uint64 r <- ((k[pos >&s 3] >&s ((pos & 7) as uint32)) & 1) as uint64;
+        crypto_gf_cswap(&mut x2[0:16], &mut x3[0:16], r);
+        crypto_gf_cswap(&mut z2[0:16], &mut z3[0:16], r);
+        crypto_x25519_step(x1[0:16], &mut x2[0:16], &mut z2[0:16], &mut x3[0:16], &mut z3[0:16]);
+        crypto_gf_cswap(&mut x2[0:16], &mut x3[0:16], r);
+        crypto_gf_cswap(&mut z2[0:16], &mut z3[0:16], r);
+    }
+    crypto_gf_invert(&mut inverse[0:16], z2[0:16]);
+    crypto_gf_mul(&mut result[0:16], x2[0:16], inverse[0:16]);
+    crypto_gf_pack(out, result[0:16]);
+    i <- 0;
+    $while (i < 32) { any <- any | out[i]; i += 1; }
+    secure_zero(k[0:32].ptr, 32);
+    secure_zero(x2[0:16].ptr, 128);
+    secure_zero(z2[0:16].ptr, 128);
+    secure_zero(x3[0:16].ptr, 128);
+    secure_zero(z3[0:16].ptr, 128);
+    secure_zero(inverse[0:16].ptr, 128);
+    secure_zero(result[0:16].ptr, 128);
+    $if (any == 0) { $ret CRYPTO_FIXED_WEAK_POINT; }
+    $ret 0;
+}
+
+$fn:"crypto_x25519_public"(&[uint8] scalar, &mut [uint8] out) -> int64 {
+    $var: Arr[uint8:32] base;
+    $var: uint64 i <- 1;
+    base[0] <- 9;
+    $while (i < 32) { base[i] <- 0; i += 1; }
+    $ret crypto_x25519(scalar, base[0:32], out);
+}
+
+$export: $all;

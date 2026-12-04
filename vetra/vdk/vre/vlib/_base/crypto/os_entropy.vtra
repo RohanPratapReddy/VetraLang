@@ -2,15 +2,19 @@ $lang: 6;
 # crypto/os_entropy : random bytes from the kernel (getrandom, call 318). The call blocks until the pool is seeded; interruptions are repeated and short reads continue.
 # Every function answers 0 on success and the negated errno on failure; the destination is wiped when a failure follows a partial fill.
 
-$fn:"crypto_os_random"(&[uint8] dst) -> int64 {
+$import: ./fixed/wipe_compare;
+
+$fn:"crypto_os_random"(&mut [uint8] dst) -> int64 {
     $var: uint64 got <- 0;
-    $while (got < dst.len) {
-        $var: uint64 want <- dst.len - got;
+    $var: uint64 want <- 0;
+    $var: int64 n <- 0;
+    $var: uint64 i <- 0;
+    $while (got < dst.len()) {
+        want <- dst.len() - got;
         $if (want > 0x1000000) { want <- 0x1000000; }
-        $var: int64 n <- $sys_call(318, (dst.ptr + got) as uint64, want, 0);
+        n <- $sys_call(318, (&mut dst[got]) as ptr, want, 0);
         $if (n == 0 - 4) { $continue; }
         $if (n <= 0) {
-            $var: uint64 i <- 0;
             $while (i < got) { dst[i] <- 0; i += 1; }
             $if (n == 0) { $ret 0 - 5; }
             $ret n;
@@ -23,13 +27,13 @@ $fn:"crypto_os_random"(&[uint8] dst) -> int64 {
 # crypto_os_random_u64(&value)
 $fn:"crypto_os_random_u64"(&mut uint64 value) -> int64 {
     $var: Arr[uint8:8] raw;
-    $var: int64 st <- crypto_os_random(raw[0:8]);
+    $var: int64 st <- crypto_os_random(&mut raw[0:8]);
     *value <- 0;
     $if (st != 0) { $ret st; }
     $var: uint64 i <- 0;
     $var: uint64 v <- 0;
     $while (i < 8) { v <- v | ((raw[i] as uint64) <&s (i * 8)); i += 1; }
-    secure_zero(raw.ptr, 8);
+    crypto_bytes_wipe(&mut raw[0:8]);
     *value <- v;
     $ret 0;
 }
@@ -41,7 +45,7 @@ $fn:"crypto_os_random_below"(uint64 bound, &mut uint64 value) -> int64 {
     $var: uint64 threshold <- wrapping_sub(0, bound) % bound;
     $var: uint64 raw <- 0;
     $loop {
-        $var: int64 st <- crypto_os_random_u64(&raw);
+        $var: int64 st <- crypto_os_random_u64(&mut raw);
         $if (st != 0) { $ret st; }
         $if (raw >= threshold) { *value <- raw % bound; $ret 0; }
     }

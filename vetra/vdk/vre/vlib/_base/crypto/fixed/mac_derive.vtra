@@ -1,0 +1,141 @@
+$lang: 6;
+# crypto/fixed/mac_derive : HMAC-SHA-256 (RFC 2104) and HKDF-SHA-256 (RFC 5869) over caller buffers.
+#
+#   $struct:CryptoHmac256   a keyed state: the SHA-256 states after the inner and the outer padded key; one key serves many messages
+#   crypto_hmac_sha256_key(&mut CryptoHmac256 h, &[uint8] key)
+#   crypto_hmac_sha256_start(&CryptoHmac256 h, &mut Sha256 s)            then hash_sha256_update(s, ...) for the message
+#   crypto_hmac_sha256_finish(&CryptoHmac256 h, &mut Sha256 s, &mut [uint8] tag32)       wipes s
+#   crypto_hmac_sha256_wipe(&mut CryptoHmac256 h)
+#   crypto_hmac_sha256(&[uint8] key, &[uint8] msg, &mut [uint8] tag32)    one shot
+#   crypto_hmac_sha256_verify(&[uint8] key, &[uint8] msg, &[uint8] tag) -> bool
+#   crypto_hkdf_sha256_extract(&[uint8] salt, &[uint8] ikm, &mut [uint8] prk32)           an empty salt stands for 32 zero bytes
+#   crypto_hkdf_sha256_expand(&[uint8] prk, &[uint8] info, &mut [uint8] okm) -> int64     0, or CRYPTO_FIXED_TOO_LONG above 255 * 32 bytes
+
+$import: ../hash/digest/sha256;
+$import: ./wipe_compare;
+
+$struct:CryptoHmac256 {
+    Sha256 inner;
+    Sha256 outer;
+}
+
+$const_time $fn:"crypto_hmac_sha256_key"(&mut CryptoHmac256 h, $secret &[uint8] key) {
+    $var: $secret Arr[uint8:64] block;
+    $var: $secret Arr[uint8:64] pad;
+    $var: Sha256 s;
+    $var: uint64 i <- 0;
+    $while (i < 64) { block[i] <- 0; i += 1; }
+    $if (key.len() > 64) {
+        hash_sha256_init(&mut s);
+        hash_sha256_update(&mut s, key);
+        hash_sha256_finish(&mut s, &mut block[0:32]);
+    } $else {
+        i <- 0;
+        $while (i < key.len()) { block[i] <- key[i]; i += 1; }
+    }
+    i <- 0;
+    $while (i < 64) { pad[i] <- block[i] ^ 0x36; i += 1; }
+    hash_sha256_init(&mut h.inner);
+    hash_sha256_update(&mut h.inner, pad[0:64]);
+    i <- 0;
+    $while (i < 64) { pad[i] <- block[i] ^ 0x5C; i += 1; }
+    hash_sha256_init(&mut h.outer);
+    hash_sha256_update(&mut h.outer, pad[0:64]);
+    secure_zero(block[0:64].ptr, 64);
+    secure_zero(pad[0:64].ptr, 64);
+    $ret;
+}
+
+$fn:"crypto_hmac_sha256_copy"(&Sha256 from, &mut Sha256 to) {
+    $var: uint64 i <- 0;
+    $while (i < 8) { to.state[i] <- from.state[i]; i += 1; }
+    i <- 0;
+    $while (i < 64) { to.buffer[i] <- from.buffer[i]; i += 1; }
+    to.buflen <- from.buflen;
+    to.total <- from.total;
+    $ret;
+}
+
+$fn:"crypto_hmac_sha256_start"(&CryptoHmac256 h, &mut Sha256 s) {
+    crypto_hmac_sha256_copy(&h.inner, s);
+    $ret;
+}
+
+$fn:"crypto_hmac_sha256_finish"(&CryptoHmac256 h, &mut Sha256 s, &mut [uint8] tag) {
+    $var: Arr[uint8:32] digest;
+    hash_sha256_finish(s, &mut digest[0:32]);
+    crypto_hmac_sha256_copy(&h.outer, s);
+    hash_sha256_update(s, digest[0:32]);
+    hash_sha256_finish(s, tag);
+    crypto_bytes_wipe(&mut digest[0:32]);
+    $ret;
+}
+
+$fn:"crypto_hmac_sha256_wipe"(&mut CryptoHmac256 h) {
+    secure_zero(h.inner.state[0:8].ptr, 32);
+    secure_zero(h.inner.buffer[0:64].ptr, 64);
+    secure_zero(h.outer.state[0:8].ptr, 32);
+    secure_zero(h.outer.buffer[0:64].ptr, 64);
+    h.inner.buflen <- 0;
+    h.inner.total <- 0;
+    h.outer.buflen <- 0;
+    h.outer.total <- 0;
+    $ret;
+}
+
+$fn:"crypto_hmac_sha256"(&[uint8] key, &[uint8] msg, &mut [uint8] tag) {
+    $var: CryptoHmac256 h;
+    $var: Sha256 s;
+    crypto_hmac_sha256_key(&mut h, key);
+    crypto_hmac_sha256_start(&h, &mut s);
+    hash_sha256_update(&mut s, msg);
+    crypto_hmac_sha256_finish(&h, &mut s, tag);
+    crypto_hmac_sha256_wipe(&mut h);
+    $ret;
+}
+
+$fn:"crypto_hmac_sha256_verify"(&[uint8] key, &[uint8] msg, &[uint8] tag) -> bool {
+    $var: Arr[uint8:32] want;
+    crypto_hmac_sha256(key, msg, &mut want[0:32]);
+    $var: bool same <- crypto_bytes_equal(want[0:32], tag);
+    crypto_bytes_wipe(&mut want[0:32]);
+    $ret same;
+}
+
+$fn:"crypto_hkdf_sha256_extract"(&[uint8] salt, &[uint8] ikm, &mut [uint8] prk) {
+    crypto_hmac_sha256(salt, ikm, prk);
+    $ret;
+}
+
+$fn:"crypto_hkdf_sha256_expand"(&[uint8] prk, &[uint8] info, &mut [uint8] okm) -> int64 {
+    $var: CryptoHmac256 h;
+    $var: Sha256 s;
+    $var: Arr[uint8:32] t;
+    $var: Arr[uint8:1] counter;
+    $var: uint64 done <- 0;
+    $var: uint64 have <- 0;
+    $var: uint64 n <- 1;
+    $var: uint64 i <- 0;
+    $if (okm.len() > 255 * 32) {
+        crypto_bytes_wipe(okm);
+        $ret CRYPTO_FIXED_TOO_LONG;
+    }
+    crypto_hmac_sha256_key(&mut h, prk);
+    $while (done < okm.len()) {
+        crypto_hmac_sha256_start(&h, &mut s);
+        hash_sha256_update(&mut s, t[0:have]);
+        hash_sha256_update(&mut s, info);
+        counter[0] <- n as uint8;
+        hash_sha256_update(&mut s, counter[0:1]);
+        crypto_hmac_sha256_finish(&h, &mut s, &mut t[0:32]);
+        have <- 32;
+        i <- 0;
+        $while (i < 32 && done < okm.len()) { okm[done] <- t[i]; done += 1; i += 1; }
+        n += 1;
+    }
+    crypto_bytes_wipe(&mut t[0:32]);
+    crypto_hmac_sha256_wipe(&mut h);
+    $ret 0;
+}
+
+$export: $all;
