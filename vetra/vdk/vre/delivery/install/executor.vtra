@@ -49,9 +49,9 @@ $fn: vre_first_text(str s) -> str {
     $ret vndi_sub(s, 0, at as uint64);
 }
 
-# the default version of the scope, "" when none is linked
+# the default version of the scope, "" when none is named
 $fn: vre_scope_current(int64 scope) -> str {
-    $var: str version <- vre_link_version(scope);
+    $var: str version <- vre_current_version(scope);
     $if (!vre_version_name_ok(version)) { $ret ""; }
     $ret version;
 }
@@ -148,8 +148,9 @@ $fn: vre_scope_end(int64 scope, str scope_path, int64 status) -> int64 {
 
 $fn: vre_scope_default(int64 scope, str version) -> bool {
     $var: str current <- vre_scope_current(scope);
-    $if (current == version) { $ret true; }
-    $if (current.len() > 0 && !vre_scope_write(scope, "previous", current)) { $ret false; }
+    # the file of an earlier scope is replaced by a link even when it already names the version
+    $if (current == version && vre_at_kind(scope, "current") != VRE_KIND_FILE) { $ret true; }
+    $if (current.len() > 0 && current != version && !vre_scope_write(scope, "previous", current)) { $ret false; }
     # a link is not replaced in place: a fresh one is renamed over it, so current always names one home
     vre_at_unlink(scope, "current.pending", false);
     $if (vndi_link_make(scope, "current.pending", version) != 0) { $ret false; }
@@ -321,7 +322,9 @@ $fn: vre_remove_from(int64 scope, str scope_path, str version, bool purge, bool 
     *left <- 0;
     $if (!vre_scope_recover(scope, scope_path)) { $ret VRE_E_INTERNAL; }
     $if (!vre_version_name_ok(version) || !vre_installed_has(vre_scope_installed(scope), version)) { $ret VRE_E_INSTALL_CONFLICT; }
-    $if (vre_scope_current(scope) == version) { $ret VRE_E_INSTALL_CONFLICT; }
+    $var: str current <- vre_scope_current(scope);
+    # a current that names no version (a link made by hand, an unreadable file) may stand for any home: nothing is removed until a default is set
+    $if (current == version || (current.len() == 0 && vre_at_kind(scope, "current") != VRE_KIND_ABSENT)) { $ret VRE_E_INSTALL_CONFLICT; }
     $var: $list[uint8] sums;
     $var: VreSumsList list;
     $if (!vre_at_load(scope, vre_text_join(version, "/release.sums"), VRE_SUMS_CEILING, &mut sums) || !vre_sums_parse(&sums, &mut list)) { $ret VRE_E_VERIFY_REJECT; }

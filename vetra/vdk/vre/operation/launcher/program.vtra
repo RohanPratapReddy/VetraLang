@@ -13,11 +13,6 @@ $fn: vre_without_first(str lines) -> str {
     $if (at < 0) { $ret ""; }
     $ret vndi_sub(lines, at as uint64 + 1, lines.len());
 }
-$fn: vre_first_line(str lines) -> str {
-    $var: int64 at <- lines.find("\n");
-    $if (at < 0) { $ret lines; }
-    $ret vndi_sub(lines, 0, at as uint64);
-}
 
 $fn: main(int64 argc, ptr argv) -> int64 {
     $var: str command <- "";
@@ -28,7 +23,8 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $var: VreHost host;
     host.environment <- environment;
     host.arguments <- vre_without_first(command);
-    host.binary <- vre_first_line(command);
+    # not argv[0], which the caller chooses: the parent of the real executable is a candidate home
+    host.binary <- vre_own_executable();
     host.system_home <- "/opt/vetra/vre/current";
     # the project layer is read only through a workspace (docs/platform/vre/2 section 6.2); this program takes no workspace yet
     host.directory <- "";

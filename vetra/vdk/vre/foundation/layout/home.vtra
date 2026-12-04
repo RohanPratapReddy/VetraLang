@@ -28,10 +28,18 @@ $fn: vre_home_release(str path, &mut str out) -> bool {
     $ret true;
 }
 
-# the version that the link current in the folder names, "" when there is no such link or its target is no version beside it
-$fn: vre_link_version(int64 folder) -> str {
+# the version that current in the folder names, "" when it names no version beside it. current is a link; a regular file holding the version, as
+# scopes were written before, names it too, until the next change of the default replaces it
+$fn: vre_current_version(int64 folder) -> str {
     $var: str version <- "";
-    $if (vndi_link_read(folder, "current", &mut version) != 0) { $ret ""; }
+    $if (vre_at_kind(folder, "current") == VRE_KIND_FILE) {
+        $var: $list[uint8] source;
+        $if (!vre_at_load(folder, "current", 256, &mut source)) { $ret ""; }
+        $var: str text <- vndi_list_str(&source);
+        $var: int64 end <- text.find("\n");
+        $if (end >= 0) { text <- vndi_sub(text, 0, end as uint64); }
+        version <- vndi_trim(text);
+    } $else $if (vndi_link_read(folder, "current", &mut version) != 0) { $ret ""; }
     $var: VreVer v;
     $if (!vre_rel_ok(version) || version.contains("/") || !vre_ver_parse(version, &v)) { $ret ""; }
     $ret version;
@@ -42,7 +50,7 @@ $fn: vre_home_current(str toolchain) -> str {
     $var: str runtimes <- vre_text_join(toolchain, "/runtimes");
     $var: int64 d <- vre_dir_open(runtimes);
     $if (d < 0) { $ret ""; }
-    $var: str version <- vre_link_version(d);
+    $var: str version <- vre_current_version(d);
     vre_dir_close(d);
     $if (version.len() == 0) { $ret ""; }
     $ret vre_text_join(vre_text_join(runtimes, "/"), version);
@@ -54,7 +62,7 @@ $fn: vre_follow_current(str path) -> str {
     $var: str scope <- vndi_sub(path, 0, path.len() - 8);
     $var: int64 d <- vre_dir_open(scope);
     $if (d < 0) { $ret path; }
-    $var: str version <- vre_link_version(d);
+    $var: str version <- vre_current_version(d);
     vre_dir_close(d);
     $if (version.len() == 0) { $ret path; }
     $ret vre_text_join(vre_text_join(scope, "/"), version);

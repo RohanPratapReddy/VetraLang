@@ -1,6 +1,6 @@
 $lang: 6;
 # process.vtra : what the launcher reads about its own process through the host call gate of the library: the command line, the environment, the user,
-# the working directory facts, and the two output streams.
+# its executable file, and the two output streams.
 $import: ../../foundation/files/confined;
 $import: ../../settings/config/documents;
 $import: ../../vlib/vndi/foundation;
@@ -35,6 +35,93 @@ $fn: vre_process_lines(str path, &mut str out, &uint64 dropped) -> bool {
     }
     *out <- vndi_list_str(&lines);
     $ret true;
+}
+
+$fn: vre_aux_word(&$list[uint8] auxv, uint64 at) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 8;
+    $while (i > 0) { i <- i - 1; v <- v * 256 + auxv[at + i] as uint64; }
+    $ret v;
+}
+
+# the entry address of the auxiliary vector (type 9), 0 when it names none
+$fn: vre_aux_entry(&$list[uint8] auxv) -> uint64 {
+    $var: uint64 at <- 0;
+    $while (at + 16 <= auxv.len()) {
+        $var: uint64 kind <- vre_aux_word(auxv, at);
+        $if (kind == 0) { $break; }
+        $if (kind == 9) { $ret vre_aux_word(auxv, at + 8); }
+        at <- at + 16;
+    }
+    $ret 0;
+}
+
+# the hexadecimal number at *at, which is left on the first byte that is no digit
+$fn: vre_maps_hex(&$list[uint8] line, &mut uint64 at) -> uint64 {
+    $var: uint64 v <- 0;
+    $while (*at < line.len()) {
+        $var: uint8 c <- line[*at];
+        $if (c >= '0' && c <= '9') { v <- v *% 16 +% (c - '0') as uint64; }
+        $else $if (c >= 'a' && c <= 'f') { v <- v *% 16 +% (c - 'a') as uint64 +% 10; }
+        $else { $break; }
+        *at <- *at + 1;
+    }
+    $ret v;
+}
+
+# the path of one line of the memory map when its mapping is executable and holds address, "" otherwise. A path that is not absolute, was removed
+# or is written with escapes is none
+$fn: vre_maps_line_path(&$list[uint8] line, uint64 address) -> str {
+    $var: uint64 at <- 0;
+    $var: uint64 first <- vre_maps_hex(line, &mut at);
+    $if (at >= line.len() || line[at] != '-') { $ret ""; }
+    at <- at + 1;
+    $var: uint64 past <- vre_maps_hex(line, &mut at);
+    $if (address < first || address >= past || at + 5 > line.len() || line[at + 3] != 'x') { $ret ""; }
+    # four fields behind the range: permissions, offset, device, inode
+    $var: uint64 field <- 0;
+    $while (field < 4) {
+        $while (at < line.len() && line[at] == ' ') { at <- at + 1; }
+        $while (at < line.len() && line[at] != ' ') { at <- at + 1; }
+        field <- field + 1;
+    }
+    $while (at < line.len() && line[at] == ' ') { at <- at + 1; }
+    $if (at >= line.len() || line[at] != '/') { $ret ""; }
+    $var: $list[uint8] path;
+    $while (at < line.len()) {
+        $if (line[at] == 92) { $ret ""; }
+        path.push(line[at]);
+        at <- at + 1;
+    }
+    $var: str text <- vndi_list_str(&path);
+    $if (text.len() > 10 && vndi_sub(text, text.len() - 10, text.len()) == " (deleted)") { $ret ""; }
+    $ret text;
+}
+
+# the file mapped executable at the entry address of this program, "" when the two texts do not name one
+$fn: vre_executable_of(&$list[uint8] auxv, &$list[uint8] maps) -> str {
+    $var: uint64 entry <- vre_aux_entry(auxv);
+    $if (entry == 0) { $ret ""; }
+    $var: $list[uint8] line;
+    $var: uint64 i <- 0;
+    $while (i < maps.len()) {
+        $if (maps[i] == 10) {
+            $var: str path <- vre_maps_line_path(&line, entry);
+            $if (path.len() > 0) { $ret path; }
+            $var: $list[uint8] fresh;
+            line <- fresh;
+        } $else { line.push(maps[i]); }
+        i <- i + 1;
+    }
+    $ret "";
+}
+
+# the executable of this process as the kernel maps it, links resolved. The name a caller gave the program is not used.
+$fn: vre_own_executable() -> str {
+    $var: $list[uint8] auxv;
+    $var: $list[uint8] maps;
+    $if (!vre_file_load("/proc/self/auxv", 4096, &mut auxv) || !vre_file_load("/proc/self/maps", 1048576, &mut maps)) { $ret ""; }
+    $ret vre_executable_of(&auxv, &maps);
 }
 
 $fn: vre_emit(int64 descriptor, str text) -> void {

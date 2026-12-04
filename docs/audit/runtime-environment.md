@@ -8,7 +8,7 @@ Regrouped on 2026-12-04 (approved by the owner): `foundation` (layout, files, mo
 
 ## Launcher locations (VP-VRE-09)
 
-The launcher read `.vetra/config.yml` from the current directory although the design honors the project layer only through a workspace, and a relative `argv[0]`, `VETRA_RUNTIME_HOME` or `VETRA_HOME` was searched below the current directory. `program.vtra` now passes no workspace (the launcher has no `--workspace` flag yet), only absolute program names and environment locations are used (relative ones are ignored with a warning), and a relative runtime home in `VETRA_RUNTIME_OPTIONS` is refused; `--runtime-home` on the command line may stay relative. Open: the executable's own path cannot be read through the library host call gate (it hands out no absolute link target), so home rank 3 trusts an absolute `argv[0]` and does not resolve links; module path entries have no consumer yet. Test: `launcher_locations` (7 checks, uncommitted); the built program was also run from a directory holding a broken `.vetra/config.yml` and a `release` file.
+The launcher read `.vetra/config.yml` from the current directory although the design honors the project layer only through a workspace, and a relative `argv[0]`, `VETRA_RUNTIME_HOME` or `VETRA_HOME` was searched below the current directory. `program.vtra` now passes no workspace (the launcher has no `--workspace` flag yet), only absolute program names and environment locations are used (relative ones are ignored with a warning), and a relative runtime home in `VETRA_RUNTIME_OPTIONS` is refused; `--runtime-home` on the command line may stay relative. Home rank 3 now takes the program's own file from the kernel (`vre_own_executable`: the mapping of `/proc/self/maps` that is executable and holds the entry address of `/proc/self/auxv`), with links resolved, and no longer reads `argv[0]`; a removed file or a path written with escapes gives no candidate. Open: module path entries have no consumer yet. Test: `launcher_locations` (uncommitted); the built program was also run from a directory holding a broken `.vetra/config.yml` and a `release` file.
 
 ## Packaging forms
 
@@ -20,10 +20,12 @@ Integer `/`: the compiler's `--integer-slash` report over every runtime module n
 
 ## The current link
 
-- `<scope>/current` is now a link whose target is the default version, made with `vndi_link_make` and changed by renaming a fresh `current.pending` over it; `previous` stays a file. A link whose target goes up or is absolute, a target that is no version name, and a plain file at that name all mean no default; the next switch replaces them. Removing a scope removes the link.
+- `<scope>/current` is now a link whose target is the default version, made with `vndi_link_make` and changed by renaming a fresh `current.pending` over it; `previous` stays a file. A link whose target goes up or is absolute and a target that is no version name mean no default; while `current` exists and names none, no runtime of the scope is removed, and the next switch replaces it. Removing a scope removes it.
+- Fixed: scopes written before the link hold `current` as a file with the version, and after the change the removal of that default was no longer refused (and its configuration was not carried to an upgrade). The file is read again, as scope default and as toolchain default, and the next switch, to the same version included, replaces it with the link.
 - Home discovery reads `runtimes/current` of a toolchain home through the link, and any location whose last component is `current` (the system location, a flag, the parent of a binary) is followed once, so the home found stays the same tree when the default changes later.
-- Not possible through the gate: the `PATH` links of page seven section 2 (see Not built). The executable's own path still cannot be read, since `/proc/self/exe` names an absolute target.
-- With the compiler of 2026-12-04 21:12 (parentheses before `as`, no clone of owning elements) the runtime modules check, and the runtime tests pass (`install_cycle` 52 checks, `launcher_locations` 13; both uncommitted). `large_archive` was checked, not run again.
+- The `PATH` links of page seven section 2 cannot be made through the gate (see Not built). A link made by a package manager or the operator does work: the built launcher, started through such a link into `<scope>/current/bin/vre` with an empty environment, found `<scope>/<version>` as home rank 3 (checked in scratch), and the `/usr/bin/vre` alternative of the Debian package resolves the same way.
+- Flush at exit: the runtime programs write with unbuffered host calls, end by returning from `main`, and neither exit through a raw call nor fork, so nothing changed.
+- With the compiler of 2026-12-04 21:12 (parentheses before `as`, no clone of owning elements) the runtime modules check, and the runtime tests pass (`install_cycle` 57 checks, `launcher_locations` 22; both uncommitted). `large_archive` was checked, not run again.
 
 ## Archive streaming
 
@@ -110,14 +112,14 @@ Reused: the library registry byte access and builder, SHA-256, ustar and zstanda
 
 - the package manager forms `.rpm`, `.pkg` and `.msi`
 - signing and installing the add-on and bundle archives (their signed form is not settled)
-- the `PATH` link of the user scope (`~/.vetra/bin/vre` -> `runtimes/current/bin/vre`) and the `/usr/bin` links: the host gate refuses a target that goes up or is absolute, and a link target through `current`
+- making the `PATH` link of the user scope (`~/.vetra/bin/vre` -> `runtimes/current/bin/vre`) and the `/usr/bin` links: seen from `bin/` the target has to go up or be absolute and passes through `current`, all of which the host gate refuses. Making it with a raw system call would go around the gate (VP-VRE-08), so the installer does not
 - the executable memory probe (the host call gate offers none)
 - fetching a registry index
 - streaming of the `.zip` form and of Debian packages (both are built in memory), and of the compressed archive itself (the packed bytes are held as one list)
 
 ## Faults elsewhere still recorded
 
-- library Ed25519 signing keeps far more memory since the crypto changes between commits 842ba36c8 and 145b08a1e: ten signatures through `Ed25519Signer` leave about 780 MB resident (170 MB before, same compiler). The runtime tests that build signed fixture trees now peak at 0.46 to 1.9 GB (about 0.2 to 0.7 GB before); the runtime itself only verifies (system libraries)
+- library Ed25519 signing kept far more memory for a while (ten signatures about 780 MB resident); fixed in 503f2d2b8. All 25 runtime tests but `large_archive` passed afterwards under a 4 GB address space cap, with peaks of 0.69 GB for `release_trust` (1.86 GB before the fix) and at most 0.43 GB for the others
 - the `vndi` Ed25519 and SHA-512 are recorded by their own audit as not independently reviewed
 - `_base/ucf/ucf.vtra` compiles again (checked on the export above)
 
