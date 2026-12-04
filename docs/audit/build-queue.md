@@ -8,26 +8,26 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| translation | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
 | system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
 | services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
+| virtualization | virtualization | `docs/non-std/virt` | `vetra/others/virt` |
 
 ## Queued, in order
-Items with new owner decisions come first.
+Items with new owner decisions come first. Installation key limits is passed over while its open points wait on the owner and GitHub.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 2 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 3 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 4 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 5 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 6 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 7 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
-| 8 | `mvc`: commit tests, run the `cross` job, fix findings | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` | `minimal-systems-compiler.md` |
-| 9 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 10 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 11 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 2 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 3 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 4 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 5 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 6 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
+| 7 | `mvc`: commit tests, run the `cross` job, fix findings | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` | `minimal-systems-compiler.md` |
+| 8 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 9 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 10 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 11 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -85,7 +85,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Pass 3 (2026-12-04, measurement for the owner's rewrite decision): number theory and recurrence kernels, FFT family, guarded derivatives and quadrature (`math/plain`) and the number theory catalog searches (`math/discrete/math/number-theory/plain.vtra`) built by `mvc` and `compl`; answers match the old kernels bit for bit. Old code stays until importers move. Effort and the generator question: `minimal-systems-compiler.md`, "Math in the new form". For the owner: row kernels in `vlib/_base/math` take lists, so no engine solves under `mvc` until the generator emits them in the new form (changes `vlib`). The math self test shows only case 10; `catalog_reciprocal.vtra` passes since 3fb7b17a8.
 - For the owner: non-math engines depend on `vlib` units using `str`, lists, `Result` and generics, which `mvc` cannot read; `mvc` needs about 2.6 GB for grad plus one small package.
 
-### V: virtualization (`virtualization.md`)
+### V: virtualization (running; `virtualization.md`)
 - VF-30 (WebAssembly interpreter recursion exhausts the host stack: execute iteratively; routine stacks hold about 32 guest levels), VF-31 (WASI random deterministic with seed 0 by default; owner question), VF-32 (deep layer paths expensive).
 - Pass of 2026-12-04: WebAssembly floating point, imports and host free WASI, virtio PCI and devices, error predicates, container layer formats; 74 files compile. Open: development build stack exhaustion in `wasm_test.vtra` (release passes); layer extraction; quote verification can now use `curve/nist.vtra`; for the owner: WASI random uses SHA-256 not ChaCha20, host functions are plain pointers, absolute symlink targets in layers are refused, no MSI-X vectors.
 - Pass of 2026-12-03 (c68b8c805): cgroup faults follow the new quota statuses, enclave encoding recorded in the design page (the older bullet below asking for it is done), 57 files compile, tests pass except `wasm_test.vtra`, which was not run (waits for the owner). Quote verification blocked: no ECDSA P-256 or P-384 verification under `vlib` (system libraries).
@@ -114,7 +114,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - `ucf_frame_wrap` and `ucf_frame_unwrap` refuse: the frame reader they imported does not exist.
 - Unwritten: proc sandbox section 4; the `docs/non-std/sys` observability and security, distributed storage, streaming and cluster libraries; unmatched names; partial rows. `sys/ipc` and `sys/process_sandbox` have no runtime test; ticket logic unreviewed. The hybrid ML-KEM exchange has a round trip test only (its parts match openssl); FROST has no RFC 9591 vector run.
 
-### X: translation (running; `translational-lowering.md`)
+### X: translation (`translational-lowering.md`)
 - Not started: Go, JavaScript, TypeScript, Python, Ruby (the last four also need a runtime model; `ruby` and `tsc` absent on this host), VBF back to source.
 - C++, Java, Rust (textual MIR of rustc 1.98.1 only) are small subsets; C and LLVM IR still partial; source maps, rest of the C diagnostics, word form decoder.
 - Compiler: pool blob writer fault, foreign records, external imports, word form writer, recovery records for binary inputs.
