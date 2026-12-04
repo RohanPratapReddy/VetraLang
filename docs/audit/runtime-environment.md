@@ -10,6 +10,14 @@ Regrouped on 2026-12-04 (approved by the owner): `foundation` (layout, files, mo
 
 The launcher read `.vetra/config.yml` from the current directory although the design honors the project layer only through a workspace, and a relative `argv[0]`, `VETRA_RUNTIME_HOME` or `VETRA_HOME` was searched below the current directory. `program.vtra` now passes no workspace (the launcher has no `--workspace` flag yet), only absolute program names and environment locations are used (relative ones are ignored with a warning), and a relative runtime home in `VETRA_RUNTIME_OPTIONS` is refused; `--runtime-home` on the command line may stay relative. Open: the executable's own path cannot be read through the library host call gate (no link reading), so home rank 3 trusts an absolute `argv[0]` and does not resolve links; module path entries have no consumer yet. Test: `launcher_locations` (7 checks, uncommitted); the built program was also run from a directory holding a broken `.vetra/config.yml` and a `release` file.
 
+## Packaging forms
+
+`delivery/distribution` now also writes and reads the Windows `.zip` form of the runtime archive (deterministic, size and CRC checked per entry, the same name and link rules as the tar form; unpacking tells the forms apart by their first bytes, so installation takes either), and builds the Debian family package `vetra-vre-<major>` and the `vetra-vre` meta package (`debian.vtra`). Only a tree that verifies as an installation source is packaged, signed unless the request says otherwise; only listed files go in, each compared with its digest as read; the signature is checked on the bytes packaged. The package places the tree below `/usr/lib/vetra/<version>/`, lists `conf/` files as conffiles and registers `/usr/bin/vre` through `update-alternatives`; its maintainer scripts do not rebuild a boot image (not built). The caller gives the `Maintainer` field. Test: `packaging_forms` (22 checks, uncommitted). The two packages it writes were read with the host `dpkg-deb` and the zip with `unzip -t`; nothing was installed, so the maintainer scripts have not run. Not built: `.rpm`, `.pkg`, `.msi`; per-platform placement of the zip's contents.
+
+Design question (page seven): the package name carries only the major version, so a package manager upgrade within a major replaces the older version's files, while sections 5 and 6.1 want versions side by side until `--purge-old`.
+
+Integer `/`: the compiler's `--integer-slash` report over every runtime module names no place in this area; the three it names are in `vlib/_base/errors/errors.vtra` (system libraries).
+
 ## State on 2026-12-04
 
 Checked with a private copy of the stable compiler (build of 02:25, which releases some lists itself) on a scratch export of commit 2b78ea919 with the change to `integrity/digest.vtra` laid over it: `launcher/program.vtra` and `registry/program.vtra` compile, and the eighteen runtime tests below pass. `integrity/digest.vtra` now passes the hash state as `&mut`, as the library requires since 213db27c5. Release signatures still agree with the nine signatures of another implementation under the strict verification.
@@ -56,7 +64,7 @@ Vetra only, in the layout of the header of `.github/workflows/testing.yml`, not 
 | settings/profiles | membership, closure, add-on sets, profile defaults, trimming |
 | delivery/integrity | `release.sums`, build id, labelled Ed25519 release signature, tree verification, release counter read from the signed release |
 | delivery/install | step lists; install, default selection, rollback, removal, removal of a scope and recovery below a scope directory |
-| delivery/distribution | deterministic `.tar.zst` runtime archive with checksummed frames, unpacking, installation from an archive; module bundle, native and device add-on archives |
+| delivery/distribution | deterministic `.tar.zst` runtime archive with checksummed frames and its `.zip` form, unpacking, installation from an archive; module bundle, native and device add-on archives; Debian packages |
 | operation/launcher | options, environment, launch sequence, `help version info list-modules config verify check-policy` |
 | operation/hosting | runtime handle, build id, info, host service table, frozen capability set, live reload |
 | operation/diagnostics | log records with redaction, crash dump directories, read only host probes |
@@ -75,7 +83,7 @@ Reused: the library registry byte access and builder, SHA-256, ustar and zstanda
 
 ## Not built
 
-- package manager forms (`.deb`, `.rpm`, `.pkg`, `.msi`) and the Windows `.zip`
+- the package manager forms `.rpm`, `.pkg` and `.msi`
 - signing and installing the add-on and bundle archives (their signed form is not settled)
 - a `current` link and the executable memory probe (the host call gate offers neither)
 - use of registry index anchors; archives over 64 MiB unpacked

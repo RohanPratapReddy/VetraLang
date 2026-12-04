@@ -1,0 +1,335 @@
+$lang: 6;
+# debian.vtra : the Debian family runtime package (docs/platform/vre/7 sections 1 and 4.4): vetra-vre-<major> with the tree below
+# /usr/lib/vetra/<version>/, update-alternatives for /usr/bin/vre, and the vetra-vre meta package. The file is an ar archive of debian-binary,
+# control.tar.zst and data.tar.zst, packed deterministically. Nothing here installs a package or changes the host; the package signature is the
+# one of the repository that carries it (section 10).
+# Only a tree that verifies as an installation source is packed, and only the files of its release list, each compared with its digest as it is read.
+# The maintainer scripts do not rebuild a boot image: no boot image is built yet.
+$import: ../../foundation/layout/status;
+$import: ../../foundation/layout/text;
+$import: ../../foundation/layout/release;
+$import: ../../foundation/files/confined;
+$import: ../../foundation/files/remove;
+$import: ../integrity/sums;
+$import: ../integrity/signature;
+$import: ../integrity/release_check;
+$import: ./archive;
+$import: ../../vlib/stdlib/file/archive_bundle/common;
+$import: ../../vlib/stdlib/file/archive_bundle/tar;
+$import: ../../vlib/_base/encoding/compression/zstd/encoder;
+$import: ../../vlib/vndi/foundation;
+
+$struct: VrePackageRequest {
+    str trust;
+    bool allow_unsigned;
+    uint64 now;
+    # the Maintainer field of the control file, given by whoever publishes the package
+    str maintainer;
+}
+
+# what a verified tree gives the package: the bytes of its list and signature and the release facts
+$struct: VrePackageSource {
+    $list[uint8] sums;
+    $list[uint8] signature;
+    VreSumsList list;
+    VreRelease release;
+}
+
+$fn: vre_debian_arch(str triple) -> str {
+    $if (triple == "x86_64-unknown-linux-gnu") { $ret "amd64"; }
+    $if (triple == "aarch64-unknown-linux-gnu") { $ret "arm64"; }
+    $ret "";
+}
+
+# a version of digits and single dots between them: it goes into file names, the control file and the maintainer scripts
+$fn: vre_debian_version_ok(str version) -> bool {
+    $var: uint64 i <- 0;
+    $var: bool digit <- false;
+    $if (version.len() == 0 || version.len() > 64) { $ret false; }
+    $while (i < version.len()) {
+        $var: uint8 c <- version.byte_at(i);
+        $if (c >= '0' && c <= '9') { digit <- true; }
+        $else $if (c == '.' && digit) { digit <- false; }
+        $else { $ret false; }
+        i <- i + 1;
+    }
+    $ret digit;
+}
+
+$fn: vre_debian_maintainer_ok(str s) -> bool {
+    $var: uint64 i <- 0;
+    $if (s.len() == 0 || s.len() > 200) { $ret false; }
+    $while (i < s.len()) {
+        $if (s.byte_at(i) < 32 || s.byte_at(i) == 127) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: vre_decimal(uint64 v) -> str {
+    $var: $list[uint8] reversed;
+    $var: uint64 rest <- v;
+    reversed.push((48 + rest % 10) as uint8);
+    rest <- rest // 10;
+    $while (rest > 0) { reversed.push((48 + rest % 10) as uint8); rest <- rest // 10; }
+    $var: $list[uint8] out;
+    $var: uint64 i <- reversed.len();
+    $while (i > 0) { i <- i - 1; out.push(reversed[i]); }
+    $ret vndi_list_str(&out);
+}
+
+# a higher version wins in the automatic mode of update-alternatives
+$fn: vre_debian_priority(str version) -> uint64 {
+    $var: uint64 total <- 0;
+    $var: uint64 k <- 0;
+    $while (k < 3) {
+        $var: uint64 part <- 0;
+        $if (k < vre_count_fields(version, 46)) { vre_u64(vre_field(version, k, 46), &part); }
+        $if (part > 999) { part <- 999; }
+        total <- total * 1000 + part;
+        k <- k + 1;
+    }
+    $ret total;
+}
+
+$fn: vre_debian_name(str version, str arch) -> str {
+    $var: str s <- vre_text_join(vre_text_join("vetra-vre-", vndi_str_copy(vre_field(version, 0, 46))), "_");
+    s <- vre_text_join(vre_text_join(s, version), "_");
+    $ret vre_text_join(vre_text_join(s, arch), ".deb");
+}
+
+$fn: vre_ar_put(&mut $list[uint8] out, str s) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len()) { out.push(s.byte_at(i)); i <- i + 1; }
+}
+
+$fn: vre_ar_field(&mut $list[uint8] out, str s, uint64 width) -> void {
+    vre_ar_put(out, s);
+    $var: uint64 i <- s.len();
+    $while (i < width) { out.push(32); i <- i + 1; }
+}
+
+# one member of an ar archive: owner, group and time zero, padded to an even length
+$fn: vre_ar_member(&mut $list[uint8] out, str name, &$list[uint8] content) -> void {
+    vre_ar_field(out, name, 16);
+    vre_ar_field(out, "0", 12);
+    vre_ar_field(out, "0", 6);
+    vre_ar_field(out, "0", 6);
+    vre_ar_field(out, "100644", 8);
+    vre_ar_field(out, vre_decimal(content.len()), 10);
+    out.push(96);
+    out.push(10);
+    vndi_bytes_append(out, content);
+    $if (content.len() % 2 == 1) { out.push(10); }
+}
+
+# one tar entry; the content goes through the scratch buffer
+$fn: vre_debian_entry(&TarWriter w, str name, &$list[uint8] content, &[uint8] scratch, uint64 kind, uint64 mode) -> bool {
+    $var: Arr[uint8:512] namebuf;
+    $var: uint64 k <- 0;
+    $if (name.len() > 255 || content.len() > scratch.len()) { $ret false; }
+    $while (k < name.len()) { namebuf[k] <- name.byte_at(k); k <- k + 1; }
+    k <- 0;
+    $while (k < content.len()) { scratch[k] <- content[k]; k <- k + 1; }
+    $ret arc_tar_add(w, namebuf[0:name.len()], scratch[0:content.len()], kind, mode, 0) == ARC_OK;
+}
+
+$fn: vre_debian_text(&TarWriter w, str name, str text, &[uint8] scratch, uint64 mode) -> bool {
+    $var: $list[uint8] content <- vndi_bytes_of(text);
+    $ret vre_debian_entry(w, name, &content, scratch, ARC_FILE, mode);
+}
+
+# the zstandard frame of the tar bytes plain[0:size]
+$fn: vre_debian_frame(&[uint8] plain, uint64 size, &[uint8] frame, &mut $list[uint8] out) -> bool {
+    $var: uint64 packed <- 0;
+    $if (compress_zstd_compress(plain[0:size], frame, VRE_ARCHIVE_LEVEL, true, &packed) != 0) { $ret false; }
+    $var: $list[uint8] bytes;
+    $var: uint64 k <- 0;
+    $while (k < packed) { bytes.push(frame[k]); k <- k + 1; }
+    *out <- bytes;
+    $ret true;
+}
+
+$fn: vre_debian_assemble(&$list[uint8] control, &$list[uint8] data, &mut $list[uint8] out) -> void {
+    $var: $list[uint8] file;
+    vre_ar_put(&mut file, "!<arch>\n");
+    $var: $list[uint8] format <- vndi_bytes_of("2.0\n");
+    vre_ar_member(&mut file, "debian-binary", &format);
+    vre_ar_member(&mut file, "control.tar.zst", control);
+    vre_ar_member(&mut file, "data.tar.zst", data);
+    *out <- file;
+}
+
+$fn: vre_debian_control(str name, str version, str arch, str maintainer, uint64 kibibytes, str depends, str summary) -> str {
+    $var: str s <- vre_text_join(vre_text_join("Package: ", name), vre_text_join("\nVersion: ", version));
+    s <- vre_text_join(s, vre_text_join("\nArchitecture: ", arch));
+    s <- vre_text_join(s, vre_text_join("\nMaintainer: ", maintainer));
+    s <- vre_text_join(s, vre_text_join("\nInstalled-Size: ", vre_decimal(kibibytes)));
+    $if (depends.len() > 0) { s <- vre_text_join(s, vre_text_join("\nDepends: ", depends)); }
+    s <- vre_text_join(s, "\nSection: devel\nPriority: optional\nDescription: ");
+    $ret vre_text_join(vre_text_join(s, summary), "\n");
+}
+
+$fn: vre_debian_postinst(str version) -> str {
+    $var: str path <- vre_text_join(vre_text_join("/usr/lib/vetra/", version), "/bin/vre");
+    $var: str s <- vre_text_join("#!/bin/sh\nset -e\nif [ \"$1\" = configure ]; then\n    update-alternatives --install /usr/bin/vre vre ", path);
+    s <- vre_text_join(s, vre_text_join(" ", vre_decimal(vre_debian_priority(version))));
+    $ret vre_text_join(s, "\nfi\n");
+}
+
+$fn: vre_debian_prerm(str version) -> str {
+    $var: str path <- vre_text_join(vre_text_join("/usr/lib/vetra/", version), "/bin/vre");
+    $var: str s <- vre_text_join("#!/bin/sh\nset -e\nif [ \"$1\" = remove ] || [ \"$1\" = upgrade ]; then\n    update-alternatives --remove vre ", path);
+    $ret vre_text_join(s, "\nfi\n");
+}
+
+# reads a tree that verifies as an installation source: signed unless the request allows otherwise, configuration equal to the list
+$fn: vre_package_source(int64 tree, &VrePackageRequest q, &mut VrePackageSource out) -> int64 {
+    $var: VreCheck check;
+    $var: int64 st <- vre_release_verify(tree, q.trust, !q.allow_unsigned, q.now, &mut check);
+    $if (st != VRE_OK) { $ret st; }
+    $if (check.tree.conf_modified != 0) { $ret VRE_E_VERIFY_REJECT; }
+    $var: $list[uint8] sums;
+    $var: VreSumsList list;
+    $if (!vre_at_load(tree, "release.sums", VRE_SUMS_CEILING, &mut sums) || !vre_sums_parse(&sums, &mut list)) { $ret VRE_E_VERIFY_REJECT; }
+    $if (vre_build_id(&list) != check.build_id) { $ret VRE_E_VERIFY_REJECT; }
+    $var: $list[uint8] release;
+    $if (!vre_at_load(tree, "release", 65536, &mut release)) { $ret VRE_E_RELEASE_INVALID; }
+    $var: Option[uint64] listed <- vre_sums_find(&list, "release");
+    $if (listed.is_none() || list.digests[listed.unwrap()] != vre_digest_hex(&release)) { $ret VRE_E_VERIFY_REJECT; }
+    $var: VreRelease r;
+    $if (vre_release_parse(vndi_list_str(&release), &r) != VRE_OK) { $ret VRE_E_RELEASE_INVALID; }
+    $var: $list[uint8] signature;
+    $if (vre_at_kind(tree, "release.sums.sig") != VRE_KIND_ABSENT) {
+        $if (!vre_at_load(tree, "release.sums.sig", 64, &mut signature)) { $ret VRE_E_TRUST; }
+    }
+    # the signature is checked against the very bytes that go into the package
+    $if (!q.allow_unsigned) {
+        $var: str signer <- "";
+        $if (vre_release_signature_check(q.trust, &sums, &signature, q.now, r.release_counter, &mut signer) != VRE_OK) { $ret VRE_E_TRUST; }
+    }
+    out.sums <- sums;
+    out.signature <- signature;
+    out.list <- list;
+    out.release <- r;
+    $ret VRE_OK;
+}
+
+# the parent folders of name that the data archive does not hold yet, outermost first
+$fn: vre_debian_parents(&TarWriter w, str name, &mut $list[str] made, &[uint8] scratch) -> bool {
+    $var: uint64 i <- 2;
+    $var: $list[uint8] nothing;
+    $while (i < name.len()) {
+        $if (name.byte_at(i) == 47) {
+            $var: str folder <- vndi_sub(name, 0, i);
+            $var: bool known <- false;
+            $var: uint64 k <- 0;
+            $while (k < made.len()) {
+                $if (made[k] == folder) { known <- true; $break; }
+                k <- k + 1;
+            }
+            $if (!known) {
+                $if (!vre_debian_entry(w, folder, &nothing, scratch, ARC_DIR, 493)) { $ret false; }
+                made.push(folder);
+            }
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: vre_debian_build(int64 tree, &VrePackageSource source, &VrePackageRequest q, str arch, &[uint8] plain, &[uint8] frame, &[uint8] scratch,
+        &mut $list[uint8] out) -> int64 {
+    $var: str version <- source.release.version;
+    $var: str below <- vre_text_join(vre_text_join("usr/lib/vetra/", version), "/");
+    $var: $list[str] names;
+    $var: uint64 i <- 0;
+    $while (i < source.list.paths.len()) { names.push(source.list.paths[i]); i <- i + 1; }
+    names.push("release.sums");
+    $if (source.signature.len() > 0) { names.push("release.sums.sig"); }
+    $var: $list[str] sorted <- vre_text_sorted(&names);
+    $var: TarWriter w;
+    arc_tar_writer(&w, plain);
+    $var: $list[str] made;
+    $var: $list[uint8] conffiles;
+    $var: uint64 total <- 0;
+    i <- 0;
+    $while (i < sorted.len()) {
+        $var: str rel <- sorted[i];
+        $var: $list[uint8] content;
+        $if (rel == "release.sums") { vndi_bytes_append(&mut content, &source.sums); }
+        $else $if (rel == "release.sums.sig") { vndi_bytes_append(&mut content, &source.signature); }
+        $else {
+            $if (!vre_rel_ok(rel) || !vre_at_load(tree, rel, VRE_ARCHIVE_UNPACKED, &mut content)) { $ret VRE_E_IMAGE_UNREADABLE; }
+            $var: Option[uint64] at <- vre_sums_find(&source.list, rel);
+            $if (at.is_none() || source.list.digests[at.unwrap()] != vre_digest_hex(&content)) { $ret VRE_E_VERIFY_REJECT; }
+        }
+        total <- total + content.len();
+        $if (total > VRE_ARCHIVE_UNPACKED) { $ret VRE_E_VERIFY_REJECT; }
+        $var: str name <- vre_text_join(vre_text_join("./", below), rel);
+        $if (!vre_debian_parents(&w, name, &mut made, scratch)) { $ret VRE_E_VERIFY_REJECT; }
+        $if (!vre_debian_entry(&w, name, &content, scratch, ARC_FILE, vre_file_mode(rel) as uint64)) { $ret VRE_E_VERIFY_REJECT; }
+        $if (rel.starts_with("conf/")) {
+            vre_ar_put(&mut conffiles, vre_text_join(vre_text_join("/", below), rel));
+            conffiles.push(10);
+        }
+        i <- i + 1;
+    }
+    $if (arc_tar_finish(&w) != ARC_OK) { $ret VRE_E_VERIFY_REJECT; }
+    $var: $list[uint8] data;
+    $if (!vre_debian_frame(plain, w.pos, frame, &mut data)) { $ret VRE_E_INTERNAL; }
+    $var: str major <- vndi_str_copy(vre_field(version, 0, 46));
+    $var: str control <- vre_debian_control(vre_text_join("vetra-vre-", major), version, arch, q.maintainer, (total + 1023) // 1024, "",
+        vre_text_join("Vetra runtime environment ", version));
+    $var: TarWriter c;
+    arc_tar_writer(&c, plain);
+    $if (!vre_debian_text(&c, "./control", control, scratch, 420)) { $ret VRE_E_INTERNAL; }
+    $if (conffiles.len() > 0 && !vre_debian_entry(&c, "./conffiles", &conffiles, scratch, ARC_FILE, 420)) { $ret VRE_E_INTERNAL; }
+    $if (!vre_debian_text(&c, "./postinst", vre_debian_postinst(version), scratch, 493)) { $ret VRE_E_INTERNAL; }
+    $if (!vre_debian_text(&c, "./prerm", vre_debian_prerm(version), scratch, 493)) { $ret VRE_E_INTERNAL; }
+    $if (arc_tar_finish(&c) != ARC_OK) { $ret VRE_E_INTERNAL; }
+    $var: $list[uint8] head;
+    $if (!vre_debian_frame(plain, c.pos, frame, &mut head)) { $ret VRE_E_INTERNAL; }
+    vre_debian_assemble(&head, &data, out);
+    $ret VRE_OK;
+}
+
+# the package of the runtime tree: name receives the file name, out the file
+$fn: vre_debian_package(int64 tree, &VrePackageRequest q, &mut str name, &mut $list[uint8] out) -> int64 {
+    $if (!vre_debian_maintainer_ok(q.maintainer)) { $ret VRE_E_BAD_FLAG; }
+    $var: VrePackageSource source;
+    $var: int64 st <- vre_package_source(tree, q, &mut source);
+    $if (st != VRE_OK) { $ret st; }
+    $var: str arch <- vre_debian_arch(source.release.host_triple);
+    $if (arch.len() == 0 || !vre_debian_version_ok(source.release.version)) { $ret VRE_E_RELEASE_INVALID; }
+    $var: str plain <- vre_archive_room(VRE_ARCHIVE_UNPACKED);
+    $var: str frame <- vre_archive_room(VRE_ARCHIVE_PACKED);
+    $var: str scratch <- vre_archive_room(VRE_ARCHIVE_UNPACKED);
+    st <- vre_debian_build(tree, &source, q, arch, plain, frame, scratch, out);
+    $if (st == VRE_OK) { *name <- vre_debian_name(source.release.version, arch); }
+    $ret st;
+}
+
+# the meta package vetra-vre that depends on the package of one major version and holds no file
+$fn: vre_debian_meta(str version, str arch, str maintainer, &mut $list[uint8] out) -> int64 {
+    $if (!vre_debian_maintainer_ok(maintainer)) { $ret VRE_E_BAD_FLAG; }
+    $if (!vre_debian_version_ok(version) || (arch != "amd64" && arch != "arm64")) { $ret VRE_E_RELEASE_INVALID; }
+    $var: str plain <- vre_archive_room(65536);
+    $var: str frame <- vre_archive_room(131072);
+    $var: str scratch <- vre_archive_room(4096);
+    $var: TarWriter w;
+    arc_tar_writer(&w, plain);
+    $if (arc_tar_finish(&w) != ARC_OK) { $ret VRE_E_INTERNAL; }
+    $var: $list[uint8] data;
+    $if (!vre_debian_frame(plain, w.pos, frame, &mut data)) { $ret VRE_E_INTERNAL; }
+    $var: str major <- vndi_str_copy(vre_field(version, 0, 46));
+    $var: str control <- vre_debian_control("vetra-vre", version, arch, maintainer, 0, vre_text_join("vetra-vre-", major),
+        "Vetra runtime environment, latest major version");
+    $var: TarWriter c;
+    arc_tar_writer(&c, plain);
+    $if (!vre_debian_text(&c, "./control", control, scratch, 420) || arc_tar_finish(&c) != ARC_OK) { $ret VRE_E_INTERNAL; }
+    $var: $list[uint8] head;
+    $if (!vre_debian_frame(plain, c.pos, frame, &mut head)) { $ret VRE_E_INTERNAL; }
+    vre_debian_assemble(&head, &data, out);
+    $ret VRE_OK;
+}

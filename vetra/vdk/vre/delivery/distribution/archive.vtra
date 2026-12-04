@@ -1,11 +1,14 @@
 $lang: 6;
-# archive.vtra : the runtime archive vre-<version>-<triple>-<profile>.tar.zst (docs/platform/vre/7 sections 1 and 4.1) with the library's ustar and
-# zstandard parts. Packing is deterministic: entries in byte order of their paths, modification time zero, normalized modes, one fixed level.
+# archive.vtra : the runtime archive vre-<version>-<triple>-<profile>.tar.zst, .zip for Windows (docs/platform/vre/7 sections 1 and 4.1), with the
+# library's ustar, zstandard and zip parts. Packing is deterministic: entries in byte order of their paths, modification time fixed, normalized modes, one
+# fixed level. Unpacking takes either form and tells them apart by the first bytes.
 # Unpacking goes into a fresh folder below the installation scope and the ordinary installation verifies that folder before anything is kept.
 # Frames are written with the zstandard content checksum; every checksum a frame carries is compared by the decoder, and the signed release list
 # covers the content whether a frame carries one or not.
 $import: ../../vlib/stdlib/file/archive_bundle/common;
 $import: ../../vlib/stdlib/file/archive_bundle/tar;
+$import: ../../vlib/stdlib/file/archive_bundle/zip;
+$import: ../../vlib/_base/encoding/compression/flate/deflate;
 $import: ../../vlib/_base/encoding/compression/zstd/encoder;
 $import: ../../vlib/_base/encoding/compression/zstd/decoder;
 $import: ../../vlib/vndi/foundation;
@@ -23,6 +26,7 @@ $const: int64 VRE_ARCHIVE_LEVEL <- 9;
 $const: uint64 VRE_ARCHIVE_ENTRIES <- 65536;
 
 $static: CompZstd vre_archive_decoder;
+$static: CompDeflate vre_archive_deflater;
 
 # pages obtained for one operation; only those written become resident
 $fn: vre_archive_room(uint64 n) -> str {
@@ -34,6 +38,7 @@ $fn: vre_archive_room(uint64 n) -> str {
 $fn: vre_archive_name(str version, str triple, str profile) -> str {
     $var: str s <- vre_text_join(vre_text_join("vre-", version), "-");
     s <- vre_text_join(vre_text_join(s, triple), "-");
+    $if (triple.contains("-windows-")) { $ret vre_text_join(vre_text_join(s, profile), ".zip"); }
     $ret vre_text_join(vre_text_join(s, profile), ".tar.zst");
 }
 
@@ -87,10 +92,100 @@ $fn: vre_archive_pack(int64 tree, &mut $list[uint8] out) -> int64 {
     $ret vre_archive_pack_paths(tree, &paths, out);
 }
 
+# the zip archive of the named files below the directory tree, in the order given; the unpacked size is limited like the one of a tar archive
+$fn: vre_zip_pack_into(int64 tree, &$list[str] paths, &[uint8] plain, &[uint8] frame, &mut $list[uint8] out) -> int64 {
+    $if (paths.len() == 0 || paths.len() >= 65535) { $ret VRE_E_VERIFY_REJECT; }
+    $var: ZipWriter w;
+    arc_zip_writer(&w, frame);
+    $var: uint64 total <- 0;
+    $var: uint64 i <- 0;
+    $while (i < paths.len()) {
+        $var: $list[uint8] content;
+        $if (!vre_at_load(tree, paths[i], VRE_ARCHIVE_UNPACKED, &mut content)) { $ret VRE_E_IMAGE_UNREADABLE; }
+        total <- total + content.len();
+        $if (total > VRE_ARCHIVE_UNPACKED) { $ret VRE_E_VERIFY_REJECT; }
+        $var: uint64 k <- 0;
+        $while (k < content.len()) { plain[k] <- content[k]; k <- k + 1; }
+        $var: $list[uint8] name <- vndi_bytes_of(paths[i]);
+        $var: Arr[uint8:512] namebuf;
+        $if (name.len() > 255) { $ret VRE_E_VERIFY_REJECT; }
+        k <- 0;
+        $while (k < name.len()) { namebuf[k] <- name[k]; k <- k + 1; }
+        $if (arc_zip_add(&w, &vre_archive_deflater, namebuf[0:name.len()], plain[0:content.len()], ARC_FILE, VRE_ARCHIVE_LEVEL) != ARC_OK) { $ret VRE_E_VERIFY_REJECT; }
+        i <- i + 1;
+    }
+    $if (arc_zip_finish(&w) != ARC_OK) { $ret VRE_E_VERIFY_REJECT; }
+    $var: $list[uint8] bytes;
+    $var: uint64 k <- 0;
+    $while (k < w.pos) { bytes.push(frame[k]); k <- k + 1; }
+    *out <- bytes;
+    $ret VRE_OK;
+}
+
+$fn: vre_zip_pack_paths(int64 tree, &$list[str] paths, &mut $list[uint8] out) -> int64 {
+    $var: str plain <- vre_archive_room(VRE_ARCHIVE_UNPACKED);
+    $var: str frame <- vre_archive_room(VRE_ARCHIVE_PACKED);
+    $ret vre_zip_pack_into(tree, paths, plain, frame, out);
+}
+
+# the zip archive of a whole tree; links and other entries are refused
+$fn: vre_zip_pack(int64 tree, &mut $list[uint8] out) -> int64 {
+    $var: $list[str] paths;
+    $if (!vre_tree_files(tree, &mut paths)) { $ret VRE_E_VERIFY_REJECT; }
+    $ret vre_zip_pack_paths(tree, &paths, out);
+}
+
+# the name of an archive entry as a path below the target: no leading "./", no trailing slash
+$fn: vre_entry_name(&[uint8] bytes, uint64 n) -> str {
+    $var: str name <- vndi_str_copy(vre_view(bytes, n));
+    $if (name.starts_with("./")) { name <- vndi_sub(name, 2, name.len()); }
+    $if (name.len() > 0 && name.byte_at(name.len() - 1) == 47) { name <- vndi_sub(name, 0, name.len() - 1); }
+    $ret name;
+}
+
+# every entry of a zip archive below the existing empty directory target, under the rules of vre_unpack_into; each file is compared with its size and CRC
+$fn: vre_zip_unpack_into(&$list[uint8] packed, &[uint8] plain, &[uint8] frame, int64 target, &mut uint64 files) -> int64 {
+    *files <- 0;
+    $if (packed.len() == 0 || packed.len() > VRE_ARCHIVE_PACKED) { $ret VRE_E_IMAGE_UNREADABLE; }
+    $var: uint64 k <- 0;
+    $while (k < packed.len()) { frame[k] <- packed[k]; k <- k + 1; }
+    $var: ZipReader z;
+    $if (arc_zip_open(&z, frame[0:packed.len()], VRE_ARCHIVE_ENTRIES, VRE_ARCHIVE_UNPACKED, 0) != ARC_OK) { $ret VRE_E_VERIFY_REJECT; }
+    $var: Arr[uint8:4096] namebuf;
+    $while (true) {
+        $var: ArcEntry e;
+        $var: int64 st <- arc_zip_next(&z, namebuf[0:4096], &e);
+        $if (st == 1) { $break; }
+        $if (st != ARC_OK) { $ret VRE_E_VERIFY_REJECT; }
+        $var: str name <- vre_entry_name(namebuf[0:4096], e.name_len);
+        $if (e.kind == ARC_DIR) {
+            $if (name.len() == 0 || name == ".") { $continue; }
+            $if (!vre_rel_ok(name) || !vre_at_mkdirs(target, name)) { $ret VRE_E_VERIFY_REJECT; }
+            $continue;
+        }
+        $if (!vre_rel_ok(name) || vre_at_kind(target, name) != VRE_KIND_ABSENT) { $ret VRE_E_VERIFY_REJECT; }
+        $var: uint64 size <- 0;
+        $if (arc_zip_extract(&z, &e, plain, &size) != ARC_OK) { $ret VRE_E_VERIFY_REJECT; }
+        $var: $list[uint8] content;
+        k <- 0;
+        $while (k < size) { content.push(plain[k]); k <- k + 1; }
+        $if (!vre_at_store_deep(target, name, &content, vre_file_mode(name))) { $ret VRE_E_INTERNAL; }
+        *files <- *files + 1;
+    }
+    $if (*files == 0) { $ret VRE_E_VERIFY_REJECT; }
+    $ret VRE_OK;
+}
+
+# the local file header signature "PK" 3 4
+$fn: vre_is_zip(&$list[uint8] packed) -> bool {
+    $ret packed.len() >= 4 && packed[0] == 'P' && packed[1] == 'K' && packed[2] == 3 && packed[3] == 4;
+}
+
 # every entry of an archive below the existing empty directory target; unsafe names, links, devices and repeated names are refused
 $fn: vre_unpack_into(&$list[uint8] packed, &[uint8] plain, &[uint8] frame, int64 target, &mut uint64 files) -> int64 {
     *files <- 0;
     $if (packed.len() == 0 || packed.len() > VRE_ARCHIVE_PACKED) { $ret VRE_E_IMAGE_UNREADABLE; }
+    $if (vre_is_zip(packed)) { $ret vre_zip_unpack_into(packed, plain, frame, target, files); }
     $var: uint64 k <- 0;
     $while (k < packed.len()) { frame[k] <- packed[k]; k <- k + 1; }
     $var: uint64 size <- 0;
@@ -103,9 +198,7 @@ $fn: vre_unpack_into(&$list[uint8] packed, &[uint8] plain, &[uint8] frame, int64
         $var: int64 st <- arc_tar_next(&r, namebuf[0:4096], &e);
         $if (st == 1) { $break; }
         $if (st != ARC_OK) { $ret VRE_E_VERIFY_REJECT; }
-        $var: str name <- vndi_str_copy(vre_view(namebuf[0:4096], e.name_len));
-        $if (name.starts_with("./")) { name <- vndi_sub(name, 2, name.len()); }
-        $if (name.len() > 0 && name.byte_at(name.len() - 1) == 47) { name <- vndi_sub(name, 0, name.len() - 1); }
+        $var: str name <- vre_entry_name(namebuf[0:4096], e.name_len);
         $if (e.kind == ARC_DIR) {
             $if (name.len() == 0 || name == ".") { $continue; }
             $if (!vre_rel_ok(name) || !vre_at_mkdirs(target, name)) { $ret VRE_E_VERIFY_REJECT; }
