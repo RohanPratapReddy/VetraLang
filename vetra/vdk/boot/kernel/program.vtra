@@ -1,0 +1,76 @@
+$lang: 6;
+# the first kernel: making the memory of the first program from its file, a 64 bit ELF executable linked into the user region (user/user.ld).
+# The loader has checked the file's signature together with the other boot files; the reader checks every field all the same. Plain memory
+# work, run by a hosted test.
+$import: ../loader/executable;
+$import: ../loader/tables;
+$import: space;
+
+$const: int64 PROGRAM_GOOD <- 0;
+$const: int64 PROGRAM_BAD_FILE <- 1;
+$const: int64 PROGRAM_OUTSIDE_USER_SPACE <- 2;
+$const: int64 PROGRAM_NO_MEMORY <- 3;
+$const: int64 PROGRAM_SPACE_IN_USE <- 4;
+# what is left free above the stack pointer a program starts with: no arguments, no settings and an empty auxiliary list, all zero
+$const: uint64 PROGRAM_STACK_HEAD <- 64;
+
+$struct: UserProgram {
+    uint64 root;
+    uint64 entry;
+    uint64 stack;
+    # the code of the reader when the file is bad
+    int64 file_error;
+}
+
+$fn: program_error_name(*UserProgram p, int64 code) -> ptr {
+    $if (code == PROGRAM_GOOD) { $ret "PROGRAM_OK"; }
+    $if (code == PROGRAM_BAD_FILE) { $ret image_error_name(p.file_error); }
+    $if (code == PROGRAM_OUTSIDE_USER_SPACE) { $ret "ERR_PROGRAM_OUTSIDE_USER_SPACE"; }
+    $if (code == PROGRAM_NO_MEMORY) { $ret "ERR_PROGRAM_NO_MEMORY"; }
+    $ret "ERR_PROGRAM_SPACE_IN_USE";
+}
+$fn: program_segment(*TablePool pool, uint64 root, *uint8 file, *Segment s) -> bool {
+    $var: uint64 rights <- 0;
+    $if ((s.permissions & SEGMENT_WRITES) != 0) { rights <- rights | TABLE_WRITE; }
+    $if ((s.permissions & SEGMENT_RUNS) == 0) { rights <- rights | TABLE_NO_EXECUTE; }
+    $var: uint64 done <- 0;
+    $while (done < s.length) {
+        $var: uint64 page <- table_page(pool);
+        $if (page == 0) { $ret false; }
+        $var: *uint8 to <- page as *uint8;
+        $var: uint64 i <- 0;
+        $while (i < 4096 && done + i < s.file_length) { to[i] <- file[s.file_offset + done + i]; i += 1; }
+        $if (!space_map_user(pool, root, s.address + done, page, rights)) { $ret false; }
+        done <- done + 4096;
+    }
+    $ret true;
+}
+# builds a root table with the program's segments, each with the rights of the file, and a stack that cannot be run, from pages of the pool
+$fn: program_load(*TablePool pool, uint64 kernel_root, *uint8 file, uint64 n, *UserProgram p) -> int64 {
+    p.root <- 0;
+    p.entry <- 0;
+    p.stack <- 0;
+    $var: Executable image;
+    p.file_error <- image_parse(file, n, USER_LOW, USER_PROGRAM_LIMIT - USER_LOW, &image);
+    $if (p.file_error != IMAGE_GOOD) { $ret PROGRAM_BAD_FILE; }
+    $if (image.high > USER_PROGRAM_LIMIT) { $ret PROGRAM_OUTSIDE_USER_SPACE; }
+    $var: *uint64 words <- kernel_root as *uint64;
+    $if (words[USER_SLOT] != 0) { $ret PROGRAM_SPACE_IN_USE; }
+    $var: uint64 root <- space_create(pool, kernel_root);
+    $if (root == 0) { $ret PROGRAM_NO_MEMORY; }
+    $var: uint64 i <- 0;
+    $while (i < image.count) {
+        $if (!program_segment(pool, root, file, &image.segments[i])) { $ret PROGRAM_NO_MEMORY; }
+        i += 1;
+    }
+    i <- 1;
+    $while (i <= USER_STACK_PAGES) {
+        $var: uint64 page <- table_page(pool);
+        $if (page == 0 || !space_map_user(pool, root, USER_HIGH - i * 4096, page, TABLE_WRITE | TABLE_NO_EXECUTE)) { $ret PROGRAM_NO_MEMORY; }
+        i += 1;
+    }
+    p.root <- root;
+    p.entry <- image.entry;
+    p.stack <- USER_HIGH - PROGRAM_STACK_HEAD;
+    $ret PROGRAM_GOOD;
+}

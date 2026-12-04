@@ -1,0 +1,41 @@
+$lang: 6;
+# the first kernel: the pages it takes for itself, from the largest free range of the hand over record between 1 MiB and 4 GiB, where
+# everything is mapped one to one. Pages are handed out zeroed, one after the other, and never taken back: with one program that runs to its
+# end there is nothing to take back. Memory the record calls anything but free is left alone.
+$import: ../shared/handover;
+$import: ../loader/tables;
+
+$const: uint64 MEMORY_FLOOR <- 0x100000;
+$const: uint64 MEMORY_LEAST_PAGES <- 64;
+# 64 MiB: more than the largest program with its stack and tables needs
+$const: uint64 MEMORY_MOST_PAGES <- 16384;
+
+# fills the pool from the record, which has passed handover_check; false when no free range there is large enough
+$fn: memory_pool(*Handover h, *TablePool pool) -> bool {
+    $var: *MemoryRange ranges <- h.memory_ranges as *MemoryRange;
+    $var: uint64 base <- 0;
+    $var: uint64 pages <- 0;
+    $var: uint64 i <- 0;
+    $while (i < h.memory_count) {
+        $if (ranges[i].kind == RANGE_FREE) {
+            $var: uint64 from <- ranges[i].base;
+            $var: uint64 end <- ranges[i].base + ranges[i].length;
+            $if (from < MEMORY_FLOOR) { from <- MEMORY_FLOOR; }
+            $if (end > FOUR_GIGABYTES) { end <- FOUR_GIGABYTES; }
+            $if (from < end) {
+                from <- (from + 4095) & ~(4095 as uint64);
+                $if (from < end && (end - from) // 4096 > pages) {
+                    base <- from;
+                    pages <- (end - from) // 4096;
+                }
+            }
+        }
+        i += 1;
+    }
+    $if (pages < MEMORY_LEAST_PAGES) { $ret false; }
+    $if (pages > MEMORY_MOST_PAGES) { pages <- MEMORY_MOST_PAGES; }
+    pool.base <- base;
+    pool.pages <- pages;
+    pool.used <- 0;
+    $ret true;
+}

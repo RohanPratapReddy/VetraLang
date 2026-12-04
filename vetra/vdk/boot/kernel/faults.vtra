@@ -12,8 +12,8 @@ $fn: fault_stop(uint64 vector, ptr frame, bool coded, uint64 code) -> void {
     $var: uint64 address <- 0;
     $if (vector == 14) { $unsafe { $asm: ($target <- "x86_64", $out <- address) { mov rax, cr2 } } }
     $if (fault_port != 0) {
-        # the first word of the frame is the address of the faulting instruction
-        fault_describe(&fault_report, vector, coded, code, load_u64(frame), address);
+        # the frame begins with the address of the faulting instruction and its code segment, whose low bits are the level it ran at
+        fault_describe(&fault_report, vector, coded, code, load_u64(frame), address, (load_u64(frame + 8) & 3) == 3);
         serial_write(fault_port, &fault_report.text[0] as ptr);
     }
     $while (true) {

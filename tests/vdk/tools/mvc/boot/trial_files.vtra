@@ -1,7 +1,8 @@
 $lang: 6;
 # status: 0
 # Makes the files of a trial boot, signed with a key that exists only while this program runs: its seed comes from the system's random
-# source and is written nowhere. With VETRA_BOOT_TRIAL naming a folder that holds a built kernel.elf, it writes there the public key as
+# source and is written nowhere. With VETRA_BOOT_TRIAL naming a folder that holds a built kernel.elf and first.elf (the first user
+# program, signed as the initial files), it writes there the public key as
 # trusted_key.vtra (to be built into a throwaway copy of the loader) and three sets of boot files: good, changed (a kernel altered after
 # signing) and fault (signed, with a command line that asks the kernel for one breakpoint). The trial workflow uses it that way. Without
 # the setting it does the same in a folder of its own with a made up kernel and checks every set with the loader's own verification. Exit
@@ -15,14 +16,15 @@ $var: TestSigner signer;
 $var: Arr[uint8:32] seed;
 $var: Arr[uint8:1048576] kernel;
 $var: uint64 kernel_length;
-$var: Arr[uint8:512] initial;
+$var: Arr[uint8:524288] initial;
+$var: uint64 initial_length;
 $var: Arr[uint8:64] command;
 $var: Arr[uint8:4096] container;
 $var: Arr[uint8:1024] key_text;
 $var: uint64 key_length;
 $var: Arr[uint8:1048576] back;
 $var: Arr[uint8:4096] back_signature;
-$var: Arr[uint8:512] back_initial;
+$var: Arr[uint8:524288] back_initial;
 $var: Arr[uint8:64] back_command;
 
 $fn: folder_make(ptr path) -> void { $sys_call(83, path, 493); }
@@ -61,7 +63,7 @@ $fn: set_write(ptr folder, ptr line, bool changed) -> bool {
     $var: SealSpec spec;
     seal_usual(&spec);
     spec.files <- &initial[0];
-    spec.files_length <- 512;
+    spec.files_length <- initial_length;
     spec.command <- &command[0];
     spec.command_length <- words;
     $var: uint64 length <- seal_make(&spec, &signer, &kernel[0], kernel_length, &container[0]);
@@ -70,15 +72,14 @@ $fn: set_write(ptr folder, ptr line, bool changed) -> bool {
     $var: bool good <- file_write(joined(folder, "/kernel.elf"), &kernel[0] as ptr, kernel_length as int64);
     $if (changed) { kernel[4096] <- kernel[4096] ^ 1; }
     good <- good && file_write(joined(folder, "/kernel.elf.vsig"), &container[0] as ptr, length as int64);
-    good <- good && file_write(joined(folder, "/initial.bin"), &initial[0] as ptr, 512);
+    good <- good && file_write(joined(folder, "/initial.bin"), &initial[0] as ptr, initial_length as int64);
     $ret good && file_write(joined(folder, "/command.txt"), &command[0] as ptr, words as int64);
 }
 $fn: produce(ptr folder) -> int64 {
     $if (kernel_length <= 4096) { $ret 2; }
     $if ($sys_getrandom(&seed[0] as ptr, 32, 0) != 32) { $ret 3; }
     signer_from_seed(&signer, &seed[0]);
-    $var: uint64 i <- 0;
-    $while (i < 512) { initial[i] <- ((i * 29 + 1) & 255) as uint8; i += 1; }
+    $if (initial_length == 0) { $ret 8; }
     $if (!key_file(joined(folder, "/trusted_key.vtra"))) { $ret 4; }
     $if (!set_write(joined(folder, "/good"), "serial=0x3f8\n", false)) { $ret 5; }
     $if (!set_write(joined(folder, "/changed"), "serial=0x3f8\n", true)) { $ret 6; }
@@ -99,7 +100,7 @@ $fn: set_check(ptr folder) -> int64 {
     $var: SealRequest q;
     q.parts[SEAL_PART_KERNEL].length <- take(joined(folder, "/kernel.elf"), &back[0], 1048576);
     q.parts[SEAL_PART_KERNEL].data <- &back[0] as ptr;
-    q.parts[SEAL_PART_FILES].length <- take(joined(folder, "/initial.bin"), &back_initial[0], 512);
+    q.parts[SEAL_PART_FILES].length <- take(joined(folder, "/initial.bin"), &back_initial[0], 524288);
     q.parts[SEAL_PART_FILES].data <- &back_initial[0] as ptr;
     q.parts[SEAL_PART_COMMAND].length <- take(joined(folder, "/command.txt"), &back_command[0], 64);
     q.parts[SEAL_PART_COMMAND].data <- &back_command[0] as ptr;
@@ -108,7 +109,7 @@ $fn: set_check(ptr folder) -> int64 {
     q.trusted_key <- &signer.public[0];
     q.product <- "vetra.boot.kernel";
     q.minimum_counter <- 0;
-    $if (q.parts[SEAL_PART_KERNEL].length != kernel_length || q.parts[SEAL_PART_FILES].length != 512 || q.parts[SEAL_PART_COMMAND].length == 0 || q.container_length == 0) { $ret 0 - 100; }
+    $if (q.parts[SEAL_PART_KERNEL].length != kernel_length || q.parts[SEAL_PART_FILES].length != initial_length || q.parts[SEAL_PART_COMMAND].length == 0 || q.container_length == 0) { $ret 0 - 100; }
     $var: SealFacts facts;
     $ret seal_check_detached(&q, &facts);
 }
@@ -118,6 +119,10 @@ $fn: self_check() -> int64 {
     kernel_length <- 8192;
     $var: uint64 i <- IMAGE_LENGTH;
     $while (i < kernel_length) { kernel[i] <- ((i * 3 + 7) & 255) as uint8; i += 1; }
+    # a made up first program
+    initial_length <- 512;
+    i <- 0;
+    $while (i < initial_length) { initial[i] <- ((i * 29 + 1) & 255) as uint8; i += 1; }
     folder_make("trial_self");
     $var: int64 r <- produce("trial_self");
     $if (r != 0) { $ret r; }
@@ -139,6 +144,10 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $if (n <= 0 || n > 1048576) { print_line("no kernel.elf in the trial folder"); $ret 2; }
     bytes_copy(&kernel[0] as ptr, file_bytes(), n);
     kernel_length <- n as uint64;
+    n <- file_read(joined(folder, "/first.elf"));
+    $if (n <= 0 || n > 524288) { print_line("no first.elf in the trial folder"); $ret 2; }
+    bytes_copy(&initial[0] as ptr, file_bytes(), n);
+    initial_length <- n as uint64;
     $var: int64 r <- produce(folder);
     $if (r != 0) { print_line("the trial files were not written"); }
     $ret r;

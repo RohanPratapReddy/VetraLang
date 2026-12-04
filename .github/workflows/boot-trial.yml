@@ -1,11 +1,14 @@
 # Boots the loader and the first kernel in an emulator on the runner (decision B16 of docs/platform/boot/1-machine-boot.md). Started by
 # hand only: nothing triggers it. Every run makes a signing key that exists in one process and is written nowhere, builds the public half
 # into a throwaway copy of the loader, and boots three sets of files:
-#   good     the kernel must report on the serial port that it set up its tables and system call entry
+#   good     the kernel must report on the serial port that it set up its tables and system call entry and that timer interrupts arrive,
+#            and the first user program must run to its end there with status 0
 #   changed  a kernel altered after signing: the loader must refuse it and nothing of the kernel may run
 #   fault    a signed command line asks for one breakpoint: the kernel's own fault handler must report it
 # It installs qemu and OVMF on the runner. It has never been run. The firmware has no platform Secure Boot keys enrolled, so this says
 # nothing about the platform's chain, and it says nothing about real hardware.
+# What it may touch: it reads the repository (the token is not kept in the checkout), uses no secret and no input, publishes nothing and
+# uploads only the serial logs. The private seed never leaves the memory of the signing process.
 name: boot trial
 
 on:
@@ -28,6 +31,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Prepare the install root
         run: |
@@ -41,12 +46,15 @@ jobs:
           export TMPDIR="$RUNNER_TEMP/mvc"; mkdir -p "$TMPDIR"
           sh "$VETRA_ROOT/vetra/vdk/tools/vetrac/mvc/build_mvc.sh" "$VETRA_ROOT/bin/mvc"
 
-      - name: Build the kernel, sign the trial files and build a loader that trusts this run's key
+      - name: Build the kernel and the first program, sign the trial files and build a loader that trusts this run's key
         run: |
+          # no core file may hold the signing process's memory
+          ulimit -c 0
           export TMPDIR="$RUNNER_TEMP/build"; mkdir -p "$TMPDIR"
           trial="$RUNNER_TEMP/trial"; mkdir -p "$trial"
           mvc="$VETRA_ROOT/bin/mvc"
           (cd "$VETRA_ROOT/vetra/vdk/boot/kernel" && "$mvc" build --profile=kernel --entry=kernel_start entry.vtra -o "$trial/kernel.elf" -T kernel.ld)
+          (cd "$VETRA_ROOT/vetra/vdk/boot/user" && "$mvc" build first.vtra -o "$trial/first.elf" -T user.ld)
           (cd "$VETRA_ROOT/tests/vdk/tools/mvc/boot" && "$mvc" build trial_files.vtra -o "$RUNNER_TEMP/trial_files")
           VETRA_BOOT_TRIAL="$trial" "$RUNNER_TEMP/trial_files"
           cp -a "$VETRA_ROOT/vetra/vdk/boot" "$RUNNER_TEMP/boot"
@@ -97,15 +105,25 @@ jobs:
           forbid() {
             if grep -aqF -- "$2" "$logs/$1.log"; then echo "::error title=boot trial::$1: must not appear: $2"; failed=1; fi
           }
-          boot good "vetra kernel: system call entry set"
+          boot good "kernel: the program ended"
           expect good "boot files verified"
           expect good "vetra kernel: hand over record accepted"
           expect good "vetra kernel: descriptor tables loaded"
           expect good "vetra kernel: system call entry set"
-          forbid good "kernel fault"
+          expect good "kernel: timer interrupts arrive"
+          expect good "kernel: entering the first program"
+          expect good "hello from the first user program"
+          expect good "program: the kernel's addresses are refused"
+          expect good "program: memory below the program is refused"
+          expect good "program: an unknown call is refused"
+          expect good "program: data, zeroed memory and stack hold"
+          expect good "kernel: the program ended with status 0"
+          forbid good " fault: "
+          forbid good "WRONG"
           boot changed "boot refused: "
           expect changed "boot refused: ERR_SEAL_MANIFEST_MISMATCH"
           forbid changed "vetra kernel:"
+          forbid changed "hello from the first user program"
           boot fault "kernel fault: "
           expect fault "kernel fault: breakpoint"
           exit "$failed"

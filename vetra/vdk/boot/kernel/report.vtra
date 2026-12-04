@@ -54,10 +54,11 @@ $fn: fault_name(uint64 vector) -> ptr {
     $if (vector == 30) { $ret "security"; }
     $ret "reserved or unexpected vector";
 }
-# one line: the fault, its error code when the processor pushes one, where it happened and, for a page fault, the address touched
-$fn: fault_describe(*Report r, uint64 vector, bool coded, uint64 code, uint64 at, uint64 address) -> void {
+# one line: the fault, whether it was the program's, its error code when the processor pushes one, where it happened and, for a page fault,
+# the address touched
+$fn: fault_describe(*Report r, uint64 vector, bool coded, uint64 code, uint64 at, uint64 address, bool in_program) -> void {
     report_start(r);
-    report_text(r, "kernel fault: ");
+    $if (in_program) { report_text(r, "program fault: "); } $else { report_text(r, "kernel fault: "); }
     report_text(r, fault_name(vector));
     $if (coded) { report_text(r, ", code "); report_number(r, code); }
     report_text(r, ", at ");

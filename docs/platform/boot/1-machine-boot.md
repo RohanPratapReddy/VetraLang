@@ -111,7 +111,7 @@ Memory above 4 GiB (B8): beside the first 4 GiB and the kernel, the page tables 
 | :--- | :--- | :--- |
 | UEFI loader | `@abi("win64")`, `--format=efi`, structures, pointers, volatile, `$asm`, `@cfg`; BUILT with them (section 14) | none known for the loader as designed |
 | BIOS stage 2 | `--format=binary`, `@naked`, `@section`, linker scripts | the 16 bit assembly (outside `mvc`, by design) |
-| kernel | `kernel` profile, `@interrupt`, `--code-model`, `--pic`, kernel library; BUILT: the entry, descriptor and interrupt tables with fault reports, the first system calls | interrupt controller, timer calibration, secondary processors, drivers, memory management at start, a loader for user programs (without one no system call has a caller) |
+| kernel | `kernel` profile, `@interrupt`, `--code-model`, `--pic`, kernel library; BUILT: the entry, descriptor and interrupt tables with fault reports, the first system calls, memory for one user program with checks on its addresses, setup of the old interrupt controller pair and the interval timer | the local and input output interrupt controllers, timer calibration, secondary processors, drivers, memory management beyond handing out pages, a second program and scheduling |
 | freestanding startup | none: the program writes its entry as a `@naked` function | **REC B9**: no automatic startup code in the compiler. The entry (stack, zeroed memory, switching units off with `processor_units_off`, relative relocations of a `--pic` image) is a small source file of the kernel or loader |
 | linker control | `-T`, `--entry` (any symbol; no `main` is asked for; an absent entry is an error), `@section`, `@used`, `@weak`, objects beside the unit (ELF), `--gc-sections` for ELF, `.efi` and (x86-64) flat images | none known |
 | nothing hidden | no stack protector, no call into a support library; stack probes only by `--stack-probe` (inline) | stack overflow detection is the program's: guard pages in the kernel's own tables, a separate stack for the fault, sizes chosen to fit |
@@ -190,8 +190,10 @@ The build host allows no emulator and no virtual machine. Nothing below starts a
 | freestanding tool chain | no undefined symbols, no probe unless asked, dropped sections, debug sections beside unchanged code | BUILT (`tests/vdk/tools/mvc/run/toolchain.vtra`) |
 | calling convention | hosted programs calling between `win64` and the system convention, with C on the other side | BUILT (`compare/win64.vtra`) |
 | firmware calls of the loader | **REC B15**: the loader's logic takes the system table as an argument; a hosted test program builds a table of `@abi("win64")` functions that imitate the services over memory, and runs the loader code against it. The final jump is behind a function pointer the test replaces | BUILT (`tests/vdk/tools/mvc/boot/loader.vtra`): good boot with record, copied kernel and page tables read back, ranges above 4 GiB included; initial files, command line and frame buffer; refusals; every allocation and every read failing; the development check |
-| kernel tables, fault report, command line words | encodings built in memory and compared with the values the processor manuals give | BUILT (`mvc/boot/kernel_tables.vtra`); nothing is loaded into a processor and no handler entered |
-| system calls | the dispatch logic called directly | BUILT (`mvc/boot/system_calls.vtra`); the entry instruction path takes no part |
+| kernel tables, fault report, command line words, interrupt controller and timer writes | encodings and port write lists built in memory and compared with the values the processor manuals and device data sheets give, as the writer knows them | BUILT (`mvc/boot/kernel_tables.vtra`); nothing is loaded into a processor, written to a port or entered |
+| user memory and address checks | tables built in a block of the test: hostile addresses and lengths, each level without the present, user or write right, large pages, holes, 20000 random ranges against a plain list; pages taken from made up records | BUILT (`mvc/boot/user_memory.vtra`); the processor never sees the tables |
+| system calls | the dispatch logic called directly against such tables, hostile pointers included | BUILT (`mvc/boot/system_calls.vtra`); the entry instruction path takes no part |
+| the first user program | built, run on the build host (same call numbers), then taken into tables by the kernel's program loader and read back page by page; bad files, a region in use and every too small pool refused; once more in the tables the loader built for the real kernel | BUILT (`mvc/boot/user_program.vtra`, `mvc/boot/images.vtra`); never run under the first kernel |
 | hash and signature | FIPS 180-4 examples, RFC 8032 tests 1 to 3, encodings strict verification refuses; the same pseudo random inputs hashed and signed by the standard library built by `compl` | BUILT (`mvc/boot/vectors.vtra`, `tests/vdk/tools/boot/library_agreement.vtra`) |
 | kernel file and detached signature readers | good file, every wrong field, every shortened file, random changes; input copied against an unmapped page; one changed bit in any byte of a signature file refused | BUILT (`mvc/boot/kernel_file.vtra`, `mvc/boot/sealed_file.vtra`) |
 | the boot programs | both loaders and the kernel built, PE headers and disassembly read (the release loader holds nothing of the development one); the kernel file the linker wrote is signed with a published test key and taken by the loader's logic up to the jump | BUILT (`mvc/boot/images.vtra`) |
@@ -207,12 +209,12 @@ All accepted on 2026-12-04 under the standing instruction to follow the recommen
 | :--- | :--- | :--- |
 | B1 | start at UEFI; keep vendor firmware | followed |
 | B2 | own UEFI application as the loader | built, never run on firmware |
-| B3 | first kernel answers the Linux system call numbers the user library uses | partly: `write` (to the console), `exit` and `exit_group`; every other number is answered as not implemented. The entry is set up; there is no user program or user memory yet, so no address is accepted |
+| B3 | first kernel answers the Linux system call numbers the user library uses | partly: `write` (to the console), `exit` and `exit_group`; every other number is answered as not implemented. The one address a call takes, the buffer of `write`, is checked against the program's tables and copied |
 | B4 | kernel is an ELF file loaded by the loader | built |
 | B5 | sector 0 and every 16 bit step in raw assembly | nothing to build before B7 changes |
 | B6 | the BIOS assembly loads the whole kernel while it fits | nothing to build before B7 changes |
 | B7 | BIOS path only on need | followed: no BIOS path |
-| B8 | one versioned hand over record | built; memory the map names above 4 GiB is mapped (section 6) |
+| B8 | one versioned hand over record | built; memory the map names above 4 GiB is mapped (section 6). The initial files are not yet an archive: the first kernel reads them as one ELF program |
 | B9 | no automatic startup code in the compiler | followed: `kernel/entry.vtra` |
 | B10 | `__boot__` stays "start the priority kernels" | followed: not edited |
 | B11 | secure boot signing is a deployment step | the loader reports secure boot on, off or unknown |
@@ -224,7 +226,7 @@ All accepted on 2026-12-04 under the standing instruction to follow the recommen
 
 # 14. What Is Built
 
-All of it is compiled by `mvc`. The folder is `vetra/vdk/boot/`, beside `engines`, `lookups` and `tools`, and outside the compiler's `kernels`. Only the kernel's units import from the `mvc` libraries (`core/interrupts`, `core/ports`, `core/units`, `kernel/privilege`).
+All of it is compiled by `mvc`. The folder is `vetra/vdk/boot/`, beside `engines`, `lookups` and `tools`, and outside the compiler's `kernels`. Only the kernel's units import from the `mvc` libraries (`core/interrupts`, `core/ports`, `core/timer`, `core/units`, `kernel/privilege`); the user program imports the `mvc` user library.
 
 | File | Content |
 | :--- | :--- |
@@ -237,10 +239,17 @@ All of it is compiled by `mvc`. The folder is `vetra/vdk/boot/`, beside `engines
 | `loader/enter.vtra` | the real jump in assembly (interrupts off, `EFER.NXE`, `CR3`, `CR0.WP`, record in `RDI`), refusal of a firmware that runs with 5 level paging (`ERR_LOADER_FIVE_LEVEL_PAGING`); after any refusal the application waits for ever |
 | `loader/main.vtra`, `loader/trusted_key.vtra` | `efi_main` of the release loader and its key |
 | `development/main.vtra`, `development/accept.vtra` | the loader that verifies nothing (section 9) |
-| `kernel/entry.vtra`, `kernel/kernel.ld` | `kernel_start` at `0xFFFFFFFF80000000`: stack, `processor_units_off`, check of the record, serial port from it, own tables, system call entry, a report line after each step, halt. The word `fault=breakpoint` on the command line raises one breakpoint before the halt |
+| `kernel/entry.vtra`, `kernel/kernel.ld` | `kernel_start` at `0xFFFFFFFF80000000`: stack, `processor_units_off`, check of the record, serial port from it, own tables, system call entry, interrupt controller and timer, three ticks looked for, then the first program or a halt; a report line after each step. The word `fault=breakpoint` on the command line raises one breakpoint after the system call entry is set |
 | `kernel/descriptors.vtra` | segments (kernel code and data at `0x08` and `0x10`, user data and code at `0x18` and `0x20`, task state segment at `0x28`), the task state segment with own stacks for double fault, non maskable interrupt and machine check, one interrupt gate for each of 256 vectors, loading |
 | `kernel/faults.vtra`, `kernel/report.vtra`, `kernel/serial.vtra` | a handler for every vector that writes the fault, error code, address of the instruction and, for a page fault, the address touched to the serial port and halts |
 | `kernel/calls.vtra` | the system call dispatch (B3) |
+| `kernel/space.vtra` | the user region, root table slot 255 (`0x00007F8000000000` up to `0x00007FFFFFFFF000`): a program's root table is the kernel's with the region empty and no entry open to the user; mapping of 4 KiB pages into it; the check of an address range against all four levels; copying in through the one to one mapping. The last page of the lower half is never mapped, so no return address of a system call can be one the processor faults on in the kernel |
+| `kernel/memory.vtra` | zeroed pages from the largest free range of the record between 1 MiB and 4 GiB, at most 64 MiB, never taken back |
+| `kernel/program.vtra` | the first program from the initial files: one ELF executable within the first 64 MiB of the region, segments with the rights of the file, 64 KiB of stack that cannot be run, no arguments. Refusals by name (`ERR_IMAGE_...`, `ERR_PROGRAM_...`), after which the kernel halts |
+| `kernel/controller.vtra`, `kernel/lines.vtra` | the pair of 8259 controllers moved to vectors 32 to 47 with only the timer's line open, channel 0 of the interval timer at 100 a second, the tick handler, the two lines that can be raised falsely |
+| `user/first.vtra`, `user/user.ld` | the first user program: says hello, has two addresses that are not its own refused, an unknown call refused, checks its data, zeroed memory and stack, ends with status 0. The same program runs on a Linux system |
+
+A program runs with interrupts on; the kernel runs with them off except while it looks for the first ticks. Interrupts and faults from the program use the stack of the system calls, which cannot be interrupted by them. A fault of the program is reported as `program fault: ...` and halts the machine, as does the end of the program (`kernel: the program ended with status N`): there is nothing else to run.
 
 Build (from the folder of the source named):
 
@@ -249,8 +258,9 @@ Build (from the folder of the source named):
 | `loader.efi` | `mvc build --profile=firmware --format=efi main.vtra -o loader.efi` (in `loader/`) |
 | `loader_unverified.efi` | `mvc build --profile=firmware --format=efi main.vtra -o loader_unverified.efi` (in `development/`) |
 | `kernel.elf` | `mvc build --profile=kernel --entry=kernel_start entry.vtra -o kernel.elf -T kernel.ld` (in `kernel/`) |
+| `first.elf`, put on the volume as `\vetra\initial.bin` | `mvc build first.vtra -o first.elf -T user.ld` (in `user/`) |
 
-**The trial workflow** (B16, `.github/workflows/boot-trial.yml`) starts by hand only. On a runner it builds `mvc` and the kernel, has `tests/vdk/tools/mvc/boot/trial_files.vtra` sign three sets of boot files with a key that exists only in that process, builds the public half into a throwaway copy of the loader, installs QEMU and OVMF, and boots each set on a machine with 5 GiB: good files (the kernel has to report all three steps), a kernel changed after signing (`ERR_SEAL_MANIFEST_MISMATCH`, no kernel line) and a signed request for a breakpoint (the fault report). It keeps the serial logs. **It has never been run**; its firmware paths, device options and expected lines are untried. The steps before the emulator were repeated on the build host with scratch folders and succeeded. A manually started workflow is offered by the hosting site only once the file is on the default branch.
+**The trial workflow** (B16, `.github/workflows/boot-trial.yml`) starts by hand only. On a runner it builds `mvc`, the kernel and the first program, has `tests/vdk/tools/mvc/boot/trial_files.vtra` sign three sets of boot files with a key that exists only in that process, builds the public half into a throwaway copy of the loader, installs QEMU and OVMF, and boots each set on a machine with 5 GiB: good files (the kernel has to report its steps and timer interrupts, and the program has to say its lines and end with status 0), a kernel changed after signing (`ERR_SEAL_MANIFEST_MISMATCH`, no kernel line) and a signed request for a breakpoint (the fault report). It has read access to the repository only and does not keep the token in the checkout, takes no input, uses no secret and uploads only the serial logs; the private seed is never written (core files are switched off for that step). The actions it uses are named by version tag, as in the other workflows, not by commit. **It has never been run**; its firmware paths, device options and expected lines are untried. The build steps before the emulator were repeated on the build host with scratch folders and succeeded. A manually started workflow is offered by the hosting site only once the file is on the default branch.
 
 **Compared with published sources** (2026-12-04): the headers of the EDK II reference implementation (`MdePkg`) for the order of the members and the offsets the loader uses in the system, boot services, runtime services, loaded image, file system, file, text output, random number and graphics output structures; the function signatures; the identifiers of the loaded image, file system, graphics output and random number protocols, of the global variables and of the ACPI table; the status values, memory types, allocation type, variable attributes, file mode and pixel formats. All agreed. The UEFI 2.10 overview chapter says that firmware applies the relocation fix-ups an image needs, and the EDK II image loader treats an image without base relocations whose relocations are not marked stripped as relocatable with nothing to apply: `loader.efi` is such an image and holds no absolute address, so **no base relocation directory is added**.
 
@@ -258,13 +268,14 @@ Build (from the folder of the source named):
 
 | Item | Why |
 | :--- | :--- |
-| `efi_main`, `loader_enter`, `kernel_start`, `kernel_main`, the fault handlers, the table loading and the system call entry ever running | read and disassembled only |
+| `efi_main`, `loader_enter`, `kernel_start`, `kernel_main`, the fault and interrupt handlers, the table loading and the system call entry ever running | read and disassembled only |
 | the UEFI structures against the text of the specification and against a firmware | compared with the reference headers and one overview chapter only; the protocol chapters were not read |
 | firmware accepting the `.efi` | including the absence of a base relocation directory |
 | processor facts: segment and task state encodings, the 5 level paging bit, `CR0.WP`, serial port registers | from the writer's knowledge of the processor and device manuals, not compared with their text |
 | the page tables on a processor | caching of device ranges relies on the range registers |
 | the kernel after the switch | the firmware's descriptor tables stay in use until the kernel has loaded its own; any exception before that is undefined for this design. `kernel_main` clearing the units, installing tables and the system call entry has never executed |
-| system calls from a program | there is no user program, user memory or loader for one; the entry has never been taken |
+| the first program under the first kernel: the switch to its tables, the entry at user level, its system calls and the way back | never executed; on the build host the same program ran under Linux, and the tables were only read |
+| interrupt controller and timer | the port writes are from the writer's knowledge of the data sheets, not compared with their text. It relies on a machine that still has the old pair connected to the first processor; whether firmware leaves its local controller passing those lines, or leaves a source of its own running there, is not known. The handlers never ran |
 | console output after a refused exit from the firmware | not guaranteed by the specification |
 | the signature check against files of a sealing tool | no such tool writes them |
 

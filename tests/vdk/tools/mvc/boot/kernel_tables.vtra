@@ -1,12 +1,16 @@
 $lang: 6;
 # flags: --profile=kernel --link
 # status: 0
-# The descriptor tables, the fault report and the command line reader of the first kernel, built and read back as plain memory: the segment
-# words against the values the processor manuals give for flat 64 bit segments, the task state segment and its descriptor, a gate for
-# every vector with its handler and stack, the text a fault would print, and the words of a command line. Nothing is loaded into the
-# processor and no handler is entered: that needs privilege. Exit status 0, or the number of the first wrong answer.
+# The descriptor tables, the fault report, the command line reader and the interrupt and timer setup of the first kernel, built and read
+# back as plain memory: the segment words against the values the processor manuals give for flat 64 bit segments, the task state segment
+# and its descriptor, a gate for every vector with its handler and stack, the text a fault would print, the words of a command line, and
+# the port writes for the interrupt controller pair and the interval timer against the values their data sheets give, as the writer knows
+# them. Nothing is loaded into the processor, written to a port or entered: that needs privilege. Exit status 0, or the number of the first
+# wrong answer.
 $import: ../../../../../vetra/vdk/boot/kernel/descriptors;
 $import: ../../../../../vetra/vdk/boot/kernel/faults;
+$import: ../../../../../vetra/vdk/boot/kernel/controller;
+$import: ../../../../../vetra/vdk/boot/kernel/lines;
 $import: ../../../../../vetra/vdk/boot/shared/command;
 $import: ../../../../../vetra/vdk/boot/shared/handover;
 
@@ -78,11 +82,13 @@ $fn: gate_checks() -> int64 {
     $ret 0;
 }
 $fn: report_checks() -> int64 {
-    fault_describe(&report, 14, true, 2, 0xFFFFFFFF80000010, 0xDEAD);
+    fault_describe(&report, 14, true, 2, 0xFFFFFFFF80000010, 0xDEAD, false);
     $if (!same(&report.text[0] as ptr, "kernel fault: page fault, code 0x0000000000000002, at 0xffffffff80000010, address 0x000000000000dead\x0D\x0A")) { $ret 30; }
-    fault_describe(&report, 3, false, 9, 0x123456789ABCDEF0, 9);
+    fault_describe(&report, 3, false, 9, 0x123456789ABCDEF0, 9, false);
     $if (!same(&report.text[0] as ptr, "kernel fault: breakpoint, at 0x123456789abcdef0\x0D\x0A")) { $ret 31; }
-    fault_describe(&report, VECTOR_UNNAMED, false, 0, 0, 0);
+    fault_describe(&report, 13, true, 0, 0x7F8000000010, 0, true);
+    $if (!same(&report.text[0] as ptr, "program fault: general protection, code 0x0000000000000000, at 0x00007f8000000010\x0D\x0A")) { $ret 34; }
+    fault_describe(&report, VECTOR_UNNAMED, false, 0, 0, 0, false);
     $if (!same(&report.text[0] as ptr, "kernel fault: reserved or unexpected vector, at 0x0000000000000000\x0D\x0A")) { $ret 32; }
     # a report never grows past its room
     report_start(&report);
@@ -109,6 +115,47 @@ $fn: command_checks() -> int64 {
     $if (!command_valid("a b\x09c\x0D\x0A~!" as *uint8, 9) || command_valid("a\x00b" as *uint8, 3) || command_valid("a\x7F" as *uint8, 2) || command_valid("\x80" as *uint8, 1) || command_valid("\x1B" as *uint8, 1)) { $ret 47; }
     $ret 0;
 }
+$var: PortList list;
+$fn: wrote(uint64 n, uint16 to, uint8 value) -> bool { $ret n < list.count && list.writes[n].port == to && list.writes[n].value == value; }
+$fn: controller_checks() -> int64 {
+    controller_setup(&list, controller_mask());
+    $if (list.count != 10 || controller_mask() != 0xFFFE) { $ret 50; }
+    $if (!wrote(0, 0x20, 0x11) || !wrote(1, 0xA0, 0x11) || !wrote(2, 0x21, 32) || !wrote(3, 0xA1, 40)) { $ret 51; }
+    $if (!wrote(4, 0x21, 4) || !wrote(5, 0xA1, 2) || !wrote(6, 0x21, 1) || !wrote(7, 0xA1, 1) || !wrote(8, 0x21, 0xFE) || !wrote(9, 0xA1, 0xFF)) { $ret 52; }
+    controller_setup(&list, 0x1234);
+    $if (!wrote(8, 0x21, 0x34) || !wrote(9, 0xA1, 0x12)) { $ret 53; }
+    # a hundred a second: 1193182 divided by 100 is 11931, 0x2E9B
+    timer_setup(&list, TICK_HERTZ);
+    $if (list.count != 3 || !wrote(0, 0x43, 0x34) || !wrote(1, 0x40, 0x9B) || !wrote(2, 0x40, 0x2E)) { $ret 54; }
+    # rates the counter cannot hold are held at its ends
+    timer_setup(&list, 1);
+    $if (!wrote(1, 0x40, 0xFF) || !wrote(2, 0x40, 0xFF)) { $ret 55; }
+    timer_setup(&list, 10000000);
+    $if (!wrote(1, 0x40, 1) || !wrote(2, 0x40, 0)) { $ret 56; }
+    # false interrupts: only lines seven and fifteen, only when not in service
+    $var: uint64 line <- 0;
+    $while (line < 16) {
+        $if (line_spurious(line, 0x80) || line_spurious(line, 0) != (line == 7 || line == 15)) { $ret 57; }
+        line += 1;
+    }
+    line_end(&list, 0, false);
+    $if (list.count != 1 || !wrote(0, 0x20, 0x20)) { $ret 58; }
+    line_end(&list, 7, true);
+    $if (list.count != 0) { $ret 59; }
+    line_end(&list, 12, false);
+    $if (list.count != 2 || !wrote(0, 0xA0, 0x20) || !wrote(1, 0x20, 0x20)) { $ret 60; }
+    line_end(&list, 15, true);
+    $if (list.count != 1 || !wrote(0, 0x20, 0x20)) { $ret 61; }
+    # handlers of their own for the timer's vector and the two that can be raised falsely, for no other
+    $var: uint64 vector <- 0;
+    $while (vector < 256) {
+        $var: bool one <- vector == 32 || vector == 39 || vector == 47;
+        $if ((line_handler(vector) != 0) != one) { $ret 62; }
+        vector += 1;
+    }
+    $if (line_handler(32) == line_handler(39) || line_handler(39) == line_handler(47) || CONTROLLER_VECTOR != 32) { $ret 63; }
+    $ret 0;
+}
 @naked
 $fn: _start() -> void {
     $asm: ($target <- "x86_64") {
@@ -124,5 +171,6 @@ $fn: main() -> int32 {
     $if (r == 0) { r <- gate_checks(); }
     $if (r == 0) { r <- report_checks(); }
     $if (r == 0) { r <- command_checks(); }
+    $if (r == 0) { r <- controller_checks(); }
     $ret r as int32;
 }

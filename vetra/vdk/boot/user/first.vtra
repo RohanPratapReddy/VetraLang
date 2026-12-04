@@ -1,0 +1,34 @@
+$lang: 6;
+# the first user program of the first kernel (user profile, linked with user.ld, put on the boot volume as \vetra\initial.bin). It uses only
+# what that kernel answers, and the same program runs on a Linux system, which answers the same numbers the same way (B3): it says hello,
+# tries to have the kernel read memory that is not the program's, asks for a call that does not exist and checks its own memory. Exit status
+# 0 when everything answered as it should.
+$import: user;
+
+$var: uint64 initialised <- 41;
+$var: Arr[uint8:16384] zeroed;
+$var: int64 wrong;
+
+$fn: expect(bool good, ptr yes, ptr no) -> void {
+    $if (good) { print_line(yes); }
+    $else { print_line(no); wrong += 1; }
+}
+$fn: depth(int64 n) -> int64 {
+    $var: Arr[uint8:512] here <- [0; 512];
+    here[n & 511] <- 1;
+    $if (n == 0) { $ret here[0] as int64; }
+    $ret depth(n - 1) + here[n & 511] as int64;
+}
+$fn: main() -> int32 {
+    print_line("hello from the first user program");
+    expect($sys_call(1, 1, 0xFFFFFFFF80000000 as uint64, 16) == -14, "program: the kernel's addresses are refused", "program: WRONG: an address of the kernel was accepted");
+    expect($sys_call(1, 1, 0x100000, 16) == -14, "program: memory below the program is refused", "program: WRONG: memory below the program was accepted");
+    expect($sys_call(1000) == -38, "program: an unknown call is refused", "program: WRONG: an unknown call was answered");
+    $var: uint64 i <- 0;
+    $var: uint64 sum <- 0;
+    $while (i < 16384) { sum <- sum + zeroed[i] as uint64; zeroed[i] <- 1; i += 1; }
+    initialised <- initialised + 1;
+    # about 20 KiB of stack
+    expect(initialised == 42 && sum == 0 && depth(32) == 33, "program: data, zeroed memory and stack hold", "program: WRONG: the program's own memory");
+    $ret wrong as int32;
+}

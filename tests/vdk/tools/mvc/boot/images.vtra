@@ -1,14 +1,16 @@
 $lang: 6;
 # status: 0
-# The two boot programs as mvc builds them: the UEFI application (vetra/vdk/boot/loader/main.vtra) and the first kernel
-# (vetra/vdk/boot/kernel/entry.vtra with kernel.ld). Both are only read and disassembled, never started. The real kernel file is then signed
-# with the published test key and taken by the loader's logic against the imitation firmware, up to the jump. Needs /usr/bin/as, ld and
-# objdump. Exit status 0 when every check holds.
+# The boot programs as mvc builds them: the UEFI applications (vetra/vdk/boot/loader/main.vtra and development/main.vtra), the first kernel
+# (kernel/entry.vtra with kernel.ld) and the first user program (user/first.vtra with user.ld). They are only read and disassembled, never
+# started here. The real kernel file is then signed with the published test key and taken by the loader's logic against the imitation
+# firmware, up to the jump, and the first program's memory is made in the tables the loader built. Needs /usr/bin/as, ld and objdump. Exit
+# status 0 when every check holds.
 $import: user;
 $import: ../run/parts/tools;
 $import: ../run/parts/scan;
 $import: parts/imitation;
 $import: parts/sealed;
+$import: ../../../../../vetra/vdk/boot/kernel/program;
 
 $var: Arr[uint8:131072] kernel;
 $var: Arr[uint8:4096] container;
@@ -17,6 +19,7 @@ $var: TestSigner signer;
 $var: SealSpec spec;
 $var: LoaderPlan plan;
 $var: Executable parsed;
+$var: uint64 parsed_length;
 
 $fn: show_log() -> void { $var: int64 n <- file_read("log.txt"); $if (n > 0) { print(file_bytes()); } }
 $fn: succeeds(ptr what) -> bool {
@@ -122,9 +125,12 @@ $fn: first_kernel(ptr mvc, ptr source, ptr script) -> bool {
     check(disassembly_holds("kernel.elf", "descriptors_activate", "ltr    %eax", "lretq"), "the task and the code segment in", "descriptors_activate");
     check(disassembly_holds("kernel.elf", "on_page", "iretq", "<fault_stop>"), "the shape of", "on_page");
     check(contains_anywhere("kernel.elf", "sysretq") && contains_anywhere("kernel.elf", "wrmsr") && contains_anywhere("kernel.elf", "int3"), "the system call entry and the asked fault in", "kernel.elf");
+    check(disassembly_holds("kernel.elf", "on_tick", "iretq", "<line_finish>"), "the shape of", "on_tick");
+    check(contains_anywhere("kernel.elf", "<enter_user>") && contains_anywhere("kernel.elf", "mov    %rdi,%cr3") && contains_anywhere("kernel.elf", "out    %al,(%dx)") && contains_anywhere("kernel.elf", "sti"), "the way into the first program in", "kernel.elf");
     $var: int64 n <- file_read("kernel.elf");
     $if (n <= 0 || n > 131072) { check(false, "the size of", "kernel.elf"); $ret false; }
     bytes_copy(&kernel[0] as ptr, file_bytes(), n);
+    parsed_length <- n as uint64;
     # the file the linker wrote, read by the loader's reader
     $var: int64 r <- image_parse(&kernel[0], n as uint64, KERNEL_LOWEST, KERNEL_SPAN_LIMIT, &parsed);
     $if (r != IMAGE_GOOD) { check(false, "the reader refuses the kernel:", image_error_name(r)); $ret false; }
@@ -153,13 +159,53 @@ $fn: first_kernel(ptr mvc, ptr source, ptr script) -> bool {
     check(load_u8(h.kernel_physical as ptr) == 0xFA, "the first loaded byte is not cli:", "kernel.elf");
     $ret true;
 }
+$var: Arr[uint8:524288] program_file;
+$var: Arr[uint8:300000] program_pages;
+$var: UserProgram made;
+# the kernel with the first user program as its initial files, through the loader's logic, and the program's memory then made in the very
+# tables the loader built, as the kernel would make it from them
+$fn: first_program(ptr mvc, ptr source, ptr script, uint64 kernel_length) -> void {
+    command_start(mvc);
+    command_word("build");
+    command_word(source);
+    command_word("-o");
+    command_word("first.elf");
+    command_word("-T");
+    command_word(script);
+    $if (!succeeds("the first program")) { $ret; }
+    check(scan_binary("first.elf") && vector_lines == 0, "vector registers in", "first.elf");
+    $var: int64 n <- file_read("first.elf");
+    $if (n <= 0 || n > 524288) { check(false, "the size of", "first.elf"); $ret; }
+    bytes_copy(&program_file[0] as ptr, file_bytes(), n);
+    seal_usual(&spec);
+    spec.files <- &program_file[0];
+    spec.files_length <- n as uint64;
+    $var: uint64 length <- seal_make(&spec, &signer, &kernel[0], kernel_length, &container[0]);
+    imitation_start(&kernel[0], kernel_length, &container[0], length);
+    fake.initial <- &program_file[0];
+    fake.initial_length <- n as uint64;
+    $var: uint64 status <- loader_run(IMAGE_TOKEN as ptr, &system_table, &plan);
+    $if (status != EFI_GOOD || fake.jumps != 1) { check(false, "the loader does not take", "first.elf as the initial files"); $ret; }
+    $var: *Handover h <- fake.jump_record as *Handover;
+    check(h.files_length == n as uint64, "the length of the initial files", "");
+    $var: TablePool pool;
+    pool.base <- (&program_pages[0] as uint64 + 4095) & ~(4095 as uint64);
+    pool.pages <- 72;
+    pool.used <- 0;
+    $var: int64 result <- program_load(&pool, fake.jump_table, h.files_base as *uint8, h.files_length, &made);
+    $if (result != PROGRAM_GOOD) { check(false, "the kernel refuses the program:", program_error_name(&made, result)); $ret; }
+    $var: uint64 physical <- 0;
+    check(space_user_page(made.root, made.entry, false, &physical) && !space_user_page(made.root, KERNEL_LOWEST, false, &physical) && !space_user_page(made.root, 0x100000, false, &physical), "what the program may reach", "");
+}
 $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr root <- setting(argc, argv, "VETRA_ROOT");
     $if (root as int64 == 0) { print_line("VETRA_ROOT is needed"); $ret 2; }
     $var: ptr mvc <- joined(root, "/bin/mvc");
     loader_application(mvc, joined(root, "/vetra/vdk/boot/loader/main.vtra"));
     development_application(mvc, joined(root, "/vetra/vdk/boot/development/main.vtra"));
-    first_kernel(mvc, joined(root, "/vetra/vdk/boot/kernel/entry.vtra"), joined(root, "/vetra/vdk/boot/kernel/kernel.ld"));
+    $if (first_kernel(mvc, joined(root, "/vetra/vdk/boot/kernel/entry.vtra"), joined(root, "/vetra/vdk/boot/kernel/kernel.ld"))) {
+        first_program(mvc, joined(root, "/vetra/vdk/boot/user/first.vtra"), joined(root, "/vetra/vdk/boot/user/user.ld"), parsed_length);
+    }
     $if (test_failures != 0) { $ret 1; }
     $ret 0;
 }

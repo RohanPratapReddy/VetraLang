@@ -1,25 +1,36 @@
 $lang: 6;
-# the first kernel, only as far as its start (built with --profile=kernel and kernel.ld). The loader enters kernel_start with interrupts
-# off, in 64 bit mode, under its page tables, with the address of the hand over record in rdi. There is no startup code (B9): the entry sets
-# its own stack, the loader has already zeroed what the file does not hold, and the image is linked at fixed addresses, so nothing is
-# relocated. It switches the vector and floating units off, checks the record, loads its own descriptor tables with a handler for every
-# vector, prepares the system call entry, says how far it came on the serial port when the command line configures one, and halts. It has no
-# memory manager, interrupt controller or user program: no address is open to a system call yet. It has never been run.
+# the first kernel (built with --profile=kernel and kernel.ld). The loader enters kernel_start with interrupts off, in 64 bit mode, under
+# its page tables, with the address of the hand over record in rdi. There is no startup code (B9): the entry sets its own stack, the loader
+# has already zeroed what the file does not hold, and the image is linked at fixed addresses, so nothing is relocated. It switches the
+# vector and floating units off, checks the record, loads its own descriptor tables with a handler for every vector, prepares the system
+# call entry, sets up the interrupt pair and the timer, and, when the boot files hold a first program, gives it memory of its own and enters
+# it at user level; the program's end is the end. It says how far it came on the serial port when the command line configures one. There is
+# no second program, scheduler or driver. None of it has ever run.
 $import: core/units;
+$import: core/ports;
+$import: core/timer;
 $import: core/interrupts;
 $import: kernel/privilege;
 $import: ../shared/handover;
 $import: ../shared/command;
+$import: ../loader/tables;
 $import: descriptors;
 $import: faults;
 $import: serial;
 $import: calls;
+$import: memory;
+$import: program;
+$import: controller;
+$import: lines;
 
 $const: int64 STACK_BYTES <- 65536;
 $const: int64 FAULT_STACK_BYTES <- 16384;
+# how long the kernel looks for the first ticks before it says there are none; a count of looks, not a time
+$const: uint64 TICK_PATIENCE <- 0x10000000;
 
 @align(16)
 $var: Arr[uint8:STACK_BYTES] kernel_stack;
+# used by system calls and by interrupts that arrive while the program runs; neither can interrupt the other
 @align(16)
 $var: Arr[uint8:STACK_BYTES] call_stack;
 @align(16)
@@ -34,6 +45,9 @@ $var: TaskState task_state;
 $var: TablePointer segment_pointer;
 $var: TablePointer gate_pointer;
 $var: Calls kernel_calls;
+$var: TablePool kernel_pool;
+$var: UserProgram first_program;
+$var: Report kernel_report;
 
 $fn: kernel_halt() -> void {
     $while (true) {
@@ -51,7 +65,9 @@ $fn: kernel_tables() -> void {
     segments_build(&segment_table[0], &task_state as uint64);
     $var: int64 vector <- 0;
     $while (vector < VECTORS) {
-        vector_gate(&gate_table[vector], vector as uint64, fault_handler(vector as uint64));
+        $var: uint64 handler <- line_handler(vector as uint64);
+        $if (handler == 0) { handler <- fault_handler(vector as uint64); }
+        vector_gate(&gate_table[vector], vector as uint64, handler);
         vector += 1;
     }
     segment_pointer.limit <- (SEGMENTS * 8 - 1) as uint16;
@@ -64,10 +80,47 @@ $fn: kernel_system_call(uint64 number, uint64 first, uint64 second, uint64 third
     $var: int64 result <- call_dispatch(&kernel_calls, number, first, second, third);
     # with one program and nothing to switch to, its end is the end
     $if (kernel_calls.ended) {
-        kernel_say("kernel: the program ended\x0D\x0A");
+        report_start(&kernel_report);
+        report_text(&kernel_report, "kernel: the program ended with status ");
+        report_number(&kernel_report, kernel_calls.exit_status);
+        report_text(&kernel_report, "\x0D\x0A");
+        kernel_say(&kernel_report.text[0] as ptr);
         kernel_halt();
     }
     $ret result;
+}
+# switches interrupts on and waits for three ticks of the timer
+$fn: kernel_ticks() -> void {
+    lines_start();
+    interrupts_enable();
+    $var: uint64 looks <- 0;
+    $while (looks < TICK_PATIENCE && timer_now(&kernel_timer) < 3) { looks += 1; }
+    interrupts_disable();
+    $if (timer_now(&kernel_timer) >= 3) { kernel_say("kernel: timer interrupts arrive\x0D\x0A"); }
+    $else { kernel_say("kernel: no timer interrupt\x0D\x0A"); }
+}
+$fn: kernel_root() -> uint64 {
+    $var: uint64 root <- 0;
+    $unsafe { $asm: ($target <- "x86_64", $out <- root) { mov rax, cr3 } }
+    $ret root & TABLE_ADDRESS;
+}
+# gives the first program of the boot files its memory and enters it; comes back only when there is none or it cannot be made
+$fn: kernel_first_program(*Handover h) -> void {
+    $if (h.files_length == 0) { kernel_say("kernel: no first program\x0D\x0A"); $ret; }
+    $if (!memory_pool(h, &kernel_pool)) { kernel_say("kernel: ERR_PROGRAM_NO_MEMORY\x0D\x0A"); $ret; }
+    $var: int64 result <- program_load(&kernel_pool, kernel_root(), h.files_base as *uint8, h.files_length, &first_program);
+    $if (result != PROGRAM_GOOD) {
+        kernel_say("kernel: ");
+        kernel_say(program_error_name(&first_program, result));
+        kernel_say("\x0D\x0A");
+        $ret;
+    }
+    kernel_calls.root <- first_program.root;
+    kernel_say("kernel: entering the first program\x0D\x0A");
+    $var: uint64 root <- first_program.root;
+    $unsafe { $asm: ($target <- "x86_64", $in <- (root)) { mov cr3, rdi } }
+    # interrupts are on in the program, off again in the kernel
+    enter_user(first_program.entry, first_program.stack, SELECTOR_USER_CODE as uint64, SELECTOR_USER_DATA as uint64);
 }
 @used
 $fn: kernel_main(uint64 record) -> void {
@@ -83,8 +136,7 @@ $fn: kernel_main(uint64 record) -> void {
     kernel_tables();
     kernel_say("vetra kernel: descriptor tables loaded\x0D\x0A");
     kernel_calls.output <- kernel_output;
-    kernel_calls.user_low <- 0;
-    kernel_calls.user_high <- 0;
+    kernel_calls.root <- 0;
     system_install(kernel_system_call, &call_stack[0] as uint64 + STACK_BYTES as uint64, SELECTOR_KERNEL_CODE, SELECTOR_USER_BASE);
     kernel_say("vetra kernel: system call entry set\x0D\x0A");
     # asked for on the signed command line: raise one fault, to see a report come out
@@ -93,6 +145,8 @@ $fn: kernel_main(uint64 record) -> void {
             int3
         } }
     }
+    kernel_ticks();
+    kernel_first_program(h);
     kernel_halt();
 }
 @naked @section(".entry")
