@@ -1,6 +1,10 @@
 # Runtime Environment: Resume List
 
-Code: `vetra/vdk/vre/<folder>` with a `vpi.vtra` facade each and `vetra/vdk/vre/vpi.vtra` above them (design: `docs/platform/vre` pages one to ten). `vlib`, `vvm` and the compiler are not edited from this item.
+Code: `vetra/vdk/vre/<group>/<folder>` with a `vpi.vtra` facade in every folder and group and `vetra/vdk/vre/vpi.vtra` above them (design: `docs/platform/vre` pages one to ten). `vlib`, `vvm` and the compiler are not edited from this item.
+
+## Folder groups
+
+Regrouped on 2026-12-04 (approved by the owner): `foundation` (layout, files, module_catalog, modules), `settings` (config, policy, profiles), `delivery` (install, distribution, integrity), `operation` (launcher, hosting, diagnostics, conformance, registry). Modules stay nested (`$vre::settings::config`). The file moves entered the history inside commit b9498dea9 of another pass, which committed the shared index; the import lines, facades and paths followed in the next runtime commit, so the commits between the two do not compile for the runtime. Older paths in the notes below name the folder without its group.
 
 ## State on 2026-12-04
 
@@ -39,21 +43,21 @@ Vetra only, in the layout of the header of `.github/workflows/testing.yml`, not 
 
 | Folder | Content |
 | :--- | :--- |
-| layout | release descriptor, directory table, `runtime.yml`, home discovery, status ids and exit codes |
-| library | shipped module table (generated from page four), spellings, loading modes, closure, availability by host target |
-| modules | resolution order, versions, packages |
-| config | catalog, units, layers, validation, YAML documents, reload classes |
-| policy | limits, capability classes, trust file with anchors, grant and native documents, grant evaluation, strict revocation of the seal policy (every signer refused, since no list can be read), control group values |
-| diagnostics | log records with redaction, crash dump directories, read only host probes |
-| files | file access confined below a directory; links refused |
-| integrity | `release.sums`, build id, labelled Ed25519 release signature, tree verification, release counter read from the signed release |
-| launcher | options, environment, launch sequence, `help version info list-modules config verify check-policy` |
-| install | step lists; install, default selection, rollback, removal, removal of a scope and recovery below a scope directory |
-| distribution | deterministic `.tar.zst` runtime archive with checksummed frames, unpacking, installation from an archive; module bundle, native and device add-on archives |
-| profiles | membership, closure, add-on sets, profile defaults, trimming |
-| hosting | runtime handle, build id, info, host service table, frozen capability set, live reload |
-| conformance | compatibility rules, change classification, report (never claims a level) |
-| registry | complete check, lookups, writer, text view, document tables, extraction, assignment, tree check; `program.vtra` is the registry tool |
+| foundation/layout | release descriptor, directory table, `runtime.yml`, home discovery, status ids and exit codes |
+| foundation/files | file access confined below a directory; links refused |
+| foundation/module_catalog | shipped module table (generated from page four), spellings, loading modes, closure, availability by host target |
+| foundation/modules | resolution order, versions, packages |
+| settings/config | catalog, units, layers, validation, YAML documents, reload classes |
+| settings/policy | limits, capability classes, trust file with anchors, grant and native documents, grant evaluation, strict revocation of the seal policy (every signer refused, since no list can be read), control group values |
+| settings/profiles | membership, closure, add-on sets, profile defaults, trimming |
+| delivery/integrity | `release.sums`, build id, labelled Ed25519 release signature, tree verification, release counter read from the signed release |
+| delivery/install | step lists; install, default selection, rollback, removal, removal of a scope and recovery below a scope directory |
+| delivery/distribution | deterministic `.tar.zst` runtime archive with checksummed frames, unpacking, installation from an archive; module bundle, native and device add-on archives |
+| operation/launcher | options, environment, launch sequence, `help version info list-modules config verify check-policy` |
+| operation/hosting | runtime handle, build id, info, host service table, frozen capability set, live reload |
+| operation/diagnostics | log records with redaction, crash dump directories, read only host probes |
+| operation/conformance | compatibility rules, change classification, report (never claims a level) |
+| operation/registry | complete check, lookups, writer, text view, document tables, extraction, assignment, tree check; `program.vtra` is the registry tool |
 
 Reused: the library registry byte access and builder, SHA-256, ustar and zstandard, the `vndi` foundation (YAML, Ed25519, host calls), the tables and rules of the earlier `platform/vre` tree.
 
