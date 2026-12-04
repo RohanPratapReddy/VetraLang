@@ -2567,7 +2567,7 @@ $fn: rust_fxhash_u64(data: &$list[uint8]) -> uint64 {
             | ((data[i + 5] as uint64) <&s 40)
             | ((data[i + 6] as uint64) <&s 48)
             | ((data[i + 7] as uint64) <&s 56);
-        h <- (_rse_rotl64(h, 5) ^ w) * k;
+        h <- (_rse_rotl64(h, 5) ^ w) *% k;
         i <- i + 8;
     }
     $if (i + 4 <= n) {
@@ -2575,28 +2575,28 @@ $fn: rust_fxhash_u64(data: &$list[uint8]) -> uint64 {
             | ((data[i + 1] as uint64) <&s 8)
             | ((data[i + 2] as uint64) <&s 16)
             | ((data[i + 3] as uint64) <&s 24);
-        h <- (_rse_rotl64(h, 5) ^ w4) * k;
+        h <- (_rse_rotl64(h, 5) ^ w4) *% k;
         i <- i + 4;
     }
     $while (i < n) {
-        h <- (_rse_rotl64(h, 5) ^ (data[i] as uint64)) * k;
+        h <- (_rse_rotl64(h, 5) ^ (data[i] as uint64)) *% k;
         i <- i + 1;
     }
     $ret h;
 }
 
 $fn: _rse_sipround(v0: &mut uint64, v1: &mut uint64, v2: &mut uint64, v3: &mut uint64) -> void {
-    *v0 <- *v0 + *v1;
+    *v0 <- *v0 +% *v1;
     *v1 <- _rse_rotl64(*v1, 13);
     *v1 <- *v1 ^ *v0;
     *v0 <- _rse_rotl64(*v0, 32);
-    *v2 <- *v2 + *v3;
+    *v2 <- *v2 +% *v3;
     *v3 <- _rse_rotl64(*v3, 16);
     *v3 <- *v3 ^ *v2;
-    *v0 <- *v0 + *v3;
+    *v0 <- *v0 +% *v3;
     *v3 <- _rse_rotl64(*v3, 21);
     *v3 <- *v3 ^ *v0;
-    *v2 <- *v2 + *v1;
+    *v2 <- *v2 +% *v1;
     *v1 <- _rse_rotl64(*v1, 17);
     *v1 <- *v1 ^ *v2;
     *v2 <- _rse_rotl64(*v2, 32);

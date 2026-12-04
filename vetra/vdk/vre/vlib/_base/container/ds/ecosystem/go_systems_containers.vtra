@@ -21,9 +21,9 @@ $const: uint32  _SGO_CF_KICKS      <- 500;
 $const: uint64  _SGO_SEED          <- 0x9E3779B97F4A7C15;
 
 $fn: _sgo_mix64(x: uint64, seed: uint64) -> uint64 {
-    $var: uint64 z <- x + seed + 0x9E3779B97F4A7C15;
-    z <- (z ^ (z >&s 30)) * 0xBF58476D1CE4E5B9;
-    z <- (z ^ (z >&s 27)) * 0x94D049BB133111EB;
+    $var: uint64 z <- x +% seed +% 0x9E3779B97F4A7C15;
+    z <- (z ^ (z >&s 30)) *% 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >&s 27)) *% 0x94D049BB133111EB;
     $ret z ^ (z >&s 31);
 }
 
@@ -32,7 +32,7 @@ $fn: _sgo_hash_str(s: str, seed: uint64) -> uint64 {
     $var: uint64 i <- 0;
     $while (i < s.len()) {
         h <- h ^ (s.byte_at(i) as uint64);
-        h <- h * 0x100000001B3;
+        h <- h *% 0x100000001B3;
         i <- i + 1;
     }
     $ret _sgo_mix64(h, seed);
@@ -2203,7 +2203,7 @@ $impl: GoTinyLfu {
         $if (!seen) { $ret; }
         $var: uint64 r <- 0;
         $while (r < 4) {
-            $var: uint64 col <- _sgo_mix64(k, (r + 1) * 0x517CC1B727220A95) % $cslf.sketch_w;
+            $var: uint64 col <- _sgo_mix64(k, (r + 1) *% 0x517CC1B727220A95) % $cslf.sketch_w;
             $var: uint64 idx <- (r * $cslf.sketch_w) + col;
             $if ($cslf.sketch[idx] < 15) { $cslf.sketch[idx] <- $cslf.sketch[idx] + 1; }
             r <- r + 1;
@@ -2214,7 +2214,7 @@ $impl: GoTinyLfu {
         $var: uint8 best <- 15;
         $var: uint64 r <- 0;
         $while (r < 4) {
-            $var: uint64 col <- _sgo_mix64(k, (r + 1) * 0x517CC1B727220A95) % $cslf.sketch_w;
+            $var: uint64 col <- _sgo_mix64(k, (r + 1) *% 0x517CC1B727220A95) % $cslf.sketch_w;
             $var: uint8 v <- $cslf.sketch[(r * $cslf.sketch_w) + col];
             $if (v < best) { best <- v; }
             r <- r + 1;

@@ -18,9 +18,9 @@ $const: uint32  _SPY_CF_KICKS  <- 500;
 $const: uint64  _SPY_SEED      <- 0x9E3779B97F4A7C15;
 
 $fn: _spy_mix64(x: uint64, seed: uint64) -> uint64 {
-    $var: uint64 z <- x + seed + 0x9E3779B97F4A7C15;
-    z <- (z ^ (z >&s 30)) * 0xBF58476D1CE4E5B9;
-    z <- (z ^ (z >&s 27)) * 0x94D049BB133111EB;
+    $var: uint64 z <- x +% seed +% 0x9E3779B97F4A7C15;
+    z <- (z ^ (z >&s 30)) *% 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >&s 27)) *% 0x94D049BB133111EB;
     $ret z ^ (z >&s 31);
 }
 
@@ -29,7 +29,7 @@ $fn: _spy_hash_str(s: str, seed: uint64) -> uint64 {
     $var: uint64 i <- 0;
     $while (i < s.len()) {
         h <- h ^ (s.byte_at(i) as uint64);
-        h <- h * 0x100000001B3;
+        h <- h *% 0x100000001B3;
         i <- i + 1;
     }
     $ret _spy_mix64(h, seed);

@@ -100,11 +100,11 @@ $fn: _scp_hash_bytes(b: &$list[uint8], seed: uint64) -> uint64 {
     $var: uint64 i <- 0;
     $while (i < b.len()) {
         h <- h ^ (b[i] as uint64);
-        h <- h * 0x100000001B3;
+        h <- h *% 0x100000001B3;
         i <- i + 1;
     }
-    h <- (h ^ (h >&s 30)) * 0xBF58476D1CE4E5B9;
-    h <- (h ^ (h >&s 27)) * 0x94D049BB133111EB;
+    h <- (h ^ (h >&s 30)) *% 0xBF58476D1CE4E5B9;
+    h <- (h ^ (h >&s 27)) *% 0x94D049BB133111EB;
     $ret h ^ (h >&s 31);
 }
 
@@ -593,7 +593,7 @@ $impl: LlvmSmallPtrSet {
 
     $mtd: _hash_ptr(p: uint64) -> uint64 {
         $var: uint64 x <- (p >&s 4) ^ (p >&s 9);
-        x <- (x ^ (x >&s 30)) * 0xBF58476D1CE4E5B9;
+        x <- (x ^ (x >&s 30)) *% 0xBF58476D1CE4E5B9;
         $ret x ^ (x >&s 31);
     }
 
@@ -1258,7 +1258,7 @@ $impl: LlvmBitVector {
         }
     }
 
-    $mtd: any() -> bool { $ret $cslf.find_first() != Option::None; }
+    $mtd: any() -> bool { $ret $cslf.find_first() != Option[uint64]::None; }
     $mtd: none() -> bool { $ret !$cslf.any(); }
     $mtd: size() -> uint64 { $ret $cslf.num_bits; }
 }
@@ -1330,7 +1330,7 @@ $impl: LlvmSparseBitVector {
             $cslf.elems[pos].hi_word <- $cslf.elems[pos].hi_word & ~mask;
         }
         $if ($cslf.elems[pos].lo_word == 0 && $cslf.elems[pos].hi_word == 0) {
-            _scp_del_at(&$cslf.elems, pos);
+            _scp_del_at[_ScpSbvElem](&$cslf.elems, pos);
         }
         $ret changed;
     }
@@ -2022,9 +2022,13 @@ $impl: LlvmMapVector[K, V] {
 
     $mtd: pop_back() -> Option[V] {
         $if ($cslf.vec.len() == 0) { $ret Option[V]::None; }
-        $var: _ScpMvEntry[K, V] last <- $cslf.vec.pop();
-        $cslf.idx_map.erase(last.key);
-        $ret Option[V]::Some(last.val);
+        $match: $cslf.vec.pop() {
+            Option[_ScpMvEntry[K, V]]::Some(last) => {
+                $cslf.idx_map.erase(last.key);
+                $ret Option[V]::Some(last.val);
+            }
+            Option[_ScpMvEntry[K, V]]::None => { $ret Option[V]::None; }
+        }
     }
 
     $mtd: at_index(idx: uint64) -> Option[V] {
@@ -2082,9 +2086,13 @@ $impl: LlvmSetVector[T] {
 
     $mtd: pop_back() -> Option[T] {
         $if ($cslf.vec.len() == 0) { $ret Option[T]::None; }
-        $var: T out <- $cslf.vec.pop();
-        $cslf.set.erase(out);
-        $ret Option[T]::Some(out);
+        $match: $cslf.vec.pop() {
+            Option[T]::Some(out) => {
+                $cslf.set.erase(out);
+                $ret Option[T]::Some(out);
+            }
+            Option[T]::None => { $ret Option[T]::None; }
+        }
     }
 
     $mtd: front() -> Option[T] {
@@ -2187,7 +2195,8 @@ $impl: LlvmPriorityWorklist[T] {
 
     $mtd: pop_back_val() -> Option[T] {
         $while ($cslf.vec.len() > 0) {
-            $var: Option[T] top <- $cslf.vec.pop();
+            $var: Option[T] top <- $cslf.vec[$cslf.vec.len() - 1];
+            $cslf.vec.pop();
             $match: top {
                 Option::Some(v) => {
                     $cslf.pos_map.erase(v);
@@ -2259,7 +2268,8 @@ $impl: LlvmScopedHashTable[K, V] {
 
     $mtd: exit_scope() -> bool {
         $if ($cslf.scope_heads.len() <= 1) { $ret false; }
-        $var: uint64 cur <- $cslf.scope_heads.pop();
+        $var: uint64 cur <- $cslf.scope_heads[$cslf.scope_heads.len() - 1];
+        $cslf.scope_heads.pop();
         $while (cur != DSA_NIL_U64) {
             $var: uint64 nxt_in_scope <- $cslf.entries[cur].prev_in_scope;
             $var: uint64 prev_key_entry <- $cslf.entries[cur].prev_for_key;
@@ -3831,8 +3841,10 @@ $impl: RocksWriteBatch {
 
     $mtd: rollback_to_save_point() -> bool {
         $if ($cslf.save_points.len() < 2) { $ret false; }
-        $var: uint64 target_rep <- $cslf.save_points.pop();
-        $var: uint64 target_ops <- $cslf.save_points.pop();
+        $var: uint64 target_rep <- $cslf.save_points[$cslf.save_points.len() - 1];
+        $cslf.save_points.pop();
+        $var: uint64 target_ops <- $cslf.save_points[$cslf.save_points.len() - 1];
+        $cslf.save_points.pop();
         $while ($cslf.ops.len() > target_ops) { $cslf.ops.pop(); }
         $while ($cslf.rep.len() > target_rep) { $cslf.rep.pop(); }
         $cslf.count_ops <- target_ops as uint32;
@@ -5431,16 +5443,16 @@ $fn: ecosystem_cpp_systems_containers_smoke_test() -> bool {
 
     $var: LlvmDenseMap[uint64, uint64] dm <- LlvmDenseMap[uint64, uint64]::new(16);
     dm.insert(7, 700);
-    $if (!dm.contains(7) || dm.lookup(7) != Option::Some(700 as uint64)) { $ret false; }
+    $if (!dm.contains(7) || dm.lookup(7) != Option[uint64]::Some(700 as uint64)) { $ret false; }
 
     $var: LlvmStringMap[uint64] sm <- LlvmStringMap[uint64]::new(16);
     sm.insert("llvm.ir", 42);
-    $if (sm.lookup("llvm.ir") != Option::Some(42 as uint64)) { $ret false; }
+    $if (sm.lookup("llvm.ir") != Option[uint64]::Some(42 as uint64)) { $ret false; }
 
     $var: LlvmIntervalMap[uint64] ivm <- LlvmIntervalMap[uint64]::new();
     ivm.insert(1, 5, 99);
     ivm.insert(6, 10, 99);
-    $if (ivm.segment_count() != 1 || ivm.lookup(7) != Option::Some(99 as uint64)) { $ret false; }
+    $if (ivm.segment_count() != 1 || ivm.lookup(7) != Option[uint64]::Some(99 as uint64)) { $ret false; }
 
     $var: LlvmSparseBitVector sbv <- LlvmSparseBitVector::new();
     sbv.set(5000); sbv.set(5001);
@@ -5452,33 +5464,33 @@ $fn: ecosystem_cpp_systems_containers_smoke_test() -> bool {
 
     $var: LlvmImmutableMap[uint64, uint64] im0 <- LlvmImmutableMap[uint64, uint64]::empty();
     $var: LlvmImmutableMap[uint64, uint64] im1 <- im0.add(10, 100);
-    $if (im0.len() != 0 || im1.len() != 1 || im1.lookup(10) != Option::Some(100 as uint64)) { $ret false; }
+    $if (im0.len() != 0 || im1.len() != 1 || im1.lookup(10) != Option[uint64]::Some(100 as uint64)) { $ret false; }
 
     $var: LlvmPriorityWorklist[uint64] pw <- LlvmPriorityWorklist[uint64]::new(16);
     pw.insert(1); pw.insert(2); pw.insert(1);
-    $if (pw.pop_back_val() != Option::Some(1 as uint64)) { $ret false; }
+    $if (pw.pop_back_val() != Option[uint64]::Some(1 as uint64)) { $ret false; }
 
     $var: LlvmScopedHashTable[uint64, uint64] sht <- LlvmScopedHashTable[uint64, uint64]::new(16);
     sht.insert(5, 50);
     sht.enter_scope();
     sht.insert(5, 99);
-    $if (sht.lookup(5) != Option::Some(99 as uint64)) { $ret false; }
+    $if (sht.lookup(5) != Option[uint64]::Some(99 as uint64)) { $ret false; }
     sht.exit_scope();
-    $if (sht.lookup(5) != Option::Some(50 as uint64)) { $ret false; }
+    $if (sht.lookup(5) != Option[uint64]::Some(50 as uint64)) { $ret false; }
 
     # 2. Linux Kernel
     $var: LinuxKfifo[uint64] kf <- LinuxKfifo[uint64]::alloc(8);
     kf.put(11); kf.put(22);
-    $if (kf.len() != 2 || kf.get() != Option::Some(11 as uint64)) { $ret false; }
+    $if (kf.len() != 2 || kf.get() != Option[uint64]::Some(11 as uint64)) { $ret false; }
 
     $var: LinuxRbtree[uint64, uint64] rbt <- LinuxRbtree[uint64, uint64]::new();
     rbt.insert(30, 3); rbt.insert(10, 1); rbt.insert(20, 2);
-    $if (rbt.rb_first() != Option::Some(10 as uint64) || rbt.erase(10) != Option::Some(1 as uint64)) { $ret false; }
+    $if (rbt.rb_first() != Option[uint64]::Some(10 as uint64) || rbt.erase(10) != Option[uint64]::Some(1 as uint64)) { $ret false; }
 
     $var: LinuxXArray[uint64] xa <- LinuxXArray[uint64]::new();
     xa.xa_store(1000, 777);
     xa.xa_set_mark(1000, 1);
-    $if (xa.xa_load(1000) != Option::Some(777 as uint64) || !xa.xa_get_mark(1000, 1)) { $ret false; }
+    $if (xa.xa_load(1000) != Option[uint64]::Some(777 as uint64) || !xa.xa_get_mark(1000, 1)) { $ret false; }
 
     $var: LinuxIda ida <- LinuxIda::new();
     $var: uint64 id0 <- ida.ida_alloc_min(0);
@@ -5488,28 +5500,29 @@ $fn: ecosystem_cpp_systems_containers_smoke_test() -> bool {
     $var: LinuxMapleTree[uint64] mt <- LinuxMapleTree[uint64]::new();
     mt.mtree_store_range(100, 199, 1);
     $var: Option[uint64] alloc_addr <- mt.mas_alloc_range(50, 100, 500, 2);
-    $if (alloc_addr != Option::Some(200 as uint64) || mt.mtree_load(225) != Option::Some(2 as uint64)) { $ret false; }
+    $if (alloc_addr != Option[uint64]::Some(200 as uint64) || mt.mtree_load(225) != Option[uint64]::Some(2 as uint64)) { $ret false; }
 
     $var: LinuxPlist[uint64] pl <- LinuxPlist[uint64]::new();
     pl.plist_add(50, 5); pl.plist_add(10, 1);
-    $if (pl.plist_pop_first() != Option::Some(1 as uint64)) { $ret false; }
+    $if (pl.plist_pop_first() != Option[uint64]::Some(1 as uint64)) { $ret false; }
 
     $var: LinuxBitmap lbm <- LinuxBitmap::new(128);
     lbm.bitmap_set(10, 4);
-    $if (lbm.bitmap_weight() != 4 || lbm.find_first_bit() != Option::Some(10 as uint64)) { $ret false; }
+    $if (lbm.bitmap_weight() != 4 || lbm.find_first_bit() != Option[uint64]::Some(10 as uint64)) { $ret false; }
 
     # 3. RocksDB / LevelDB / SDSL / ClickHouse / DuckDB
     $var: $list[uint8] k1 <- [107, 49];
     $var: $list[uint8] v1 <- [118, 49];
     $var: RocksSkipList rsl <- RocksSkipList::new(17);
     rsl.insert(&k1, 55);
-    $if (!rsl.contains(&k1) || rsl.get(&k1) != Option::Some(55 as uint64)) { $ret false; }
+    $if (!rsl.contains(&k1) || rsl.get(&k1) != Option[uint64]::Some(55 as uint64)) { $ret false; }
 
     $var: RocksMemTable rmt <- RocksMemTable::new(17);
     $var: $list[uint8] empty_b <- [];
     rmt.add(1, 1, &k1, &v1);
     rmt.add(2, 2, &k1, &empty_b);
-    $if (rmt.get(&k1, 1) == Option::None || rmt.get(&k1, 2) != Option::None) { $ret false; }
+    $match: rmt.get(&k1, 1) { Option[$list[uint8]]::Some(_) => {} Option[$list[uint8]]::None => { $ret false; } }
+    $match: rmt.get(&k1, 2) { Option[$list[uint8]]::Some(_) => { $ret false; } Option[$list[uint8]]::None => {} }
 
     $var: LevelDbLruCache[uint64, uint64] lru <- LevelDbLruCache[uint64, uint64]::new(4, 1);
     lru.insert(1, 10, 2); lru.insert(2, 20, 2); lru.insert(3, 30, 2);
@@ -5519,11 +5532,11 @@ $fn: ecosystem_cpp_systems_containers_smoke_test() -> bool {
     sbv_d.set(2, true); sbv_d.set(7, true); sbv_d.set(13, true);
     $var: SdslRankSupportV rnk <- SdslRankSupportV::build(&sbv_d);
     $var: SdslSelectSupportMcl sel <- SdslSelectSupportMcl::build(&sbv_d);
-    $if (rnk.rank(8) != 2 || sel.select(2) != Option::Some(7 as uint64)) { $ret false; }
+    $if (rnk.rank(8) != 2 || sel.select(2) != Option[uint64]::Some(7 as uint64)) { $ret false; }
 
     $var: $list[uint64] wm_in <- [5, 1, 7, 3, 5, 2];
     $var: SdslWaveletMatrix wm <- SdslWaveletMatrix::build(&wm_in, 4);
-    $if (wm.access(0) != Option::Some(5 as uint64) || wm.rank(5, 6) != 2 || wm.quantile(0, 6, 2) != Option::Some(3 as uint64)) {
+    $if (wm.access(0) != Option[uint64]::Some(5 as uint64) || wm.rank(5, 6) != 2 || wm.quantile(0, 6, 2) != Option[uint64]::Some(3 as uint64)) {
         $ret false;
     }
 
@@ -5534,11 +5547,11 @@ $fn: ecosystem_cpp_systems_containers_smoke_test() -> bool {
 
     $var: $list[uint64] dac_in <- [3, 255, 19, 0, 1024];
     $var: SdslLcpDac dac <- SdslLcpDac::build(&dac_in);
-    $if (dac.get(1) != Option::Some(255 as uint64) || dac.get(4) != Option::Some(1024 as uint64)) { $ret false; }
+    $if (dac.get(1) != Option[uint64]::Some(255 as uint64) || dac.get(4) != Option[uint64]::Some(1024 as uint64)) { $ret false; }
 
     $var: $list[int64] rmq_in <- [9, 4, 7, 1, 8, 3];
     $var: SdslRmqSparse rmq <- SdslRmqSparse::build(&rmq_in);
-    $if (rmq.rmq(0, 5) != Option::Some(3 as uint64) || rmq.rmq(0, 2) != Option::Some(1 as uint64)) { $ret false; }
+    $if (rmq.rmq(0, 5) != Option[uint64]::Some(3 as uint64) || rmq.rmq(0, 2) != Option[uint64]::Some(1 as uint64)) { $ret false; }
 
     $var: ClickHouseArena arena <- ClickHouseArena::new(256);
     $var: uint64 h_buf <- arena.alloc_aligned(16, 8);

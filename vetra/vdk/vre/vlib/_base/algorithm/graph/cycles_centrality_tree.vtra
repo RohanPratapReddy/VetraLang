@@ -5351,11 +5351,11 @@ $fn: _cc_ahu_tree_hash(u: uint64, p: uint64, adj: &$list[$list[uint64]]) -> uint
     $var: uint64 h <- 0x9E3779B97F4A7C15 ^ ((ch.len() as uint64) + 1);
     j <- 0;
     $while (j < ch.len()) {
-        h <- h ^ (ch[j] + 0x517CC1B727220A95 + (h <&s 6) + (h >&s 2));
+        h <- h ^ (ch[j] +% 0x517CC1B727220A95 +% (h <&s 6) +% (h >&s 2));
         j <- j + 1;
     }
-    h <- (h ^ (h >&s 30)) * 0xBF58476D1CE4E5B9;
-    h <- (h ^ (h >&s 27)) * 0x94D049BB133111EB;
+    h <- (h ^ (h >&s 30)) *% 0xBF58476D1CE4E5B9;
+    h <- (h ^ (h >&s 27)) *% 0x94D049BB133111EB;
     $ret h ^ (h >&s 31);
 }
 
@@ -5416,8 +5416,8 @@ $fn: tree_isomorphism(n1: uint64, e1: &$list[AlgoEdge], n2: uint64, e2: &$list[A
 }
 
 $fn: _cc_mix64(x_in: uint64) -> uint64 {
-    $var: uint64 x <- (x_in ^ (x_in >&s 30)) * 0xBF58476D1CE4E5B9;
-    x <- (x ^ (x >&s 27)) * 0x94D049BB133111EB;
+    $var: uint64 x <- (x_in ^ (x_in >&s 30)) *% 0xBF58476D1CE4E5B9;
+    x <- (x ^ (x >&s 27)) *% 0x94D049BB133111EB;
     $ret x ^ (x >&s 31);
 }
 
@@ -5443,7 +5443,7 @@ $fn: weisfeiler_lehman_subgraph_hashes(n: uint64, edges: &$list[AlgoEdge], itera
             $var: uint64 h <- _cc_mix64(cur[u] ^ 0x9E3779B97F4A7C15);
             j <- 0;
             $while (j < nb_h.len()) {
-                h <- _cc_mix64(h ^ (nb_h[j] + (j * 0x517CC1B727220A95)));
+                h <- _cc_mix64(h ^ (nb_h[j] +% (j *% 0x517CC1B727220A95)));
                 j <- j + 1;
             }
             nxt.push(h);
@@ -5472,7 +5472,7 @@ $fn: weisfeiler_lehman_graph_hash(n: uint64, edges: &$list[AlgoEdge], iterations
     u <- 0;
     $while (u < n) {
         h1 <- _cc_mix64(h1 ^ final_h[u]);
-        h2 <- _cc_mix64(h2 ^ (final_h[u] + u * 0x9E3779B97F4A7C15));
+        h2 <- _cc_mix64(h2 ^ (final_h[u] +% u *% 0x9E3779B97F4A7C15));
         u <- u + 1;
     }
     $ret (h1, h2);
@@ -5614,7 +5614,7 @@ $fn: bliss_canonical_labeling(n: uint64, edges: &$list[AlgoEdge]) -> ($list[uint
     i <- 0;
     $while (i < best_code.len()) {
         h1 <- _cc_mix64(h1 ^ ((best_code[i] as uint64) + i * 31));
-        h2 <- _cc_mix64(h2 + ((best_code[i] as uint64) + 1) * 131);
+        h2 <- _cc_mix64(h2 +% ((best_code[i] as uint64) + 1) * 131);
         i <- i + 1;
     }
     $ret (best_perm, (h1, h2));

@@ -1548,10 +1548,10 @@ $fn: go_siphash_2_4(data: &$list[uint8], k0: uint64, k1: uint64) -> uint64 {
         v3 <- v3 ^ m;
         $var: uint64 r <- 0;
         $while (r < 2) {
-            v0 <- v0 + v1; v1 <- _goext_rotl64(v1, 13); v1 <- v1 ^ v0; v0 <- _goext_rotl64(v0, 32);
-            v2 <- v2 + v3; v3 <- _goext_rotl64(v3, 16); v3 <- v3 ^ v2;
-            v0 <- v0 + v3; v3 <- _goext_rotl64(v3, 21); v3 <- v3 ^ v0;
-            v2 <- v2 + v1; v1 <- _goext_rotl64(v1, 17); v1 <- v1 ^ v2; v2 <- _goext_rotl64(v2, 32);
+            v0 <- v0 +% v1; v1 <- _goext_rotl64(v1, 13); v1 <- v1 ^ v0; v0 <- _goext_rotl64(v0, 32);
+            v2 <- v2 +% v3; v3 <- _goext_rotl64(v3, 16); v3 <- v3 ^ v2;
+            v0 <- v0 +% v3; v3 <- _goext_rotl64(v3, 21); v3 <- v3 ^ v0;
+            v2 <- v2 +% v1; v1 <- _goext_rotl64(v1, 17); v1 <- v1 ^ v2; v2 <- _goext_rotl64(v2, 32);
             r <- r + 1;
         }
         v0 <- v0 ^ m;
@@ -1568,20 +1568,20 @@ $fn: go_siphash_2_4(data: &$list[uint8], k0: uint64, k1: uint64) -> uint64 {
     v3 <- v3 ^ last;
     $var: uint64 r1 <- 0;
     $while (r1 < 2) {
-        v0 <- v0 + v1; v1 <- _goext_rotl64(v1, 13); v1 <- v1 ^ v0; v0 <- _goext_rotl64(v0, 32);
-        v2 <- v2 + v3; v3 <- _goext_rotl64(v3, 16); v3 <- v3 ^ v2;
-        v0 <- v0 + v3; v3 <- _goext_rotl64(v3, 21); v3 <- v3 ^ v0;
-        v2 <- v2 + v1; v1 <- _goext_rotl64(v1, 17); v1 <- v1 ^ v2; v2 <- _goext_rotl64(v2, 32);
+        v0 <- v0 +% v1; v1 <- _goext_rotl64(v1, 13); v1 <- v1 ^ v0; v0 <- _goext_rotl64(v0, 32);
+        v2 <- v2 +% v3; v3 <- _goext_rotl64(v3, 16); v3 <- v3 ^ v2;
+        v0 <- v0 +% v3; v3 <- _goext_rotl64(v3, 21); v3 <- v3 ^ v0;
+        v2 <- v2 +% v1; v1 <- _goext_rotl64(v1, 17); v1 <- v1 ^ v2; v2 <- _goext_rotl64(v2, 32);
         r1 <- r1 + 1;
     }
     v0 <- v0 ^ last;
     v2 <- v2 ^ 0xFF;
     $var: uint64 r2 <- 0;
     $while (r2 < 4) {
-        v0 <- v0 + v1; v1 <- _goext_rotl64(v1, 13); v1 <- v1 ^ v0; v0 <- _goext_rotl64(v0, 32);
-        v2 <- v2 + v3; v3 <- _goext_rotl64(v3, 16); v3 <- v3 ^ v2;
-        v0 <- v0 + v3; v3 <- _goext_rotl64(v3, 21); v3 <- v3 ^ v0;
-        v2 <- v2 + v1; v1 <- _goext_rotl64(v1, 17); v1 <- v1 ^ v2; v2 <- _goext_rotl64(v2, 32);
+        v0 <- v0 +% v1; v1 <- _goext_rotl64(v1, 13); v1 <- v1 ^ v0; v0 <- _goext_rotl64(v0, 32);
+        v2 <- v2 +% v3; v3 <- _goext_rotl64(v3, 16); v3 <- v3 ^ v2;
+        v0 <- v0 +% v3; v3 <- _goext_rotl64(v3, 21); v3 <- v3 ^ v0;
+        v2 <- v2 +% v1; v1 <- _goext_rotl64(v1, 17); v1 <- v1 ^ v2; v2 <- _goext_rotl64(v2, 32);
         r2 <- r2 + 1;
     }
     $ret v0 ^ v1 ^ v2 ^ v3;
@@ -1592,7 +1592,7 @@ $fn: go_cityhash_64(data: &$list[uint8]) -> uint64 {
     $var: uint64 k1 <- 0xb492b66fbe98f273;
     $var: uint64 k2 <- 0x9ae16a3b2f90404f;
     $var: uint64 n <- data.len();
-    $var: uint64 h <- k2 ^ (n * k1);
+    $var: uint64 h <- k2 ^ (n *% k1);
     $var: uint64 i <- 0;
     $while (i + 8 <= n) {
         $var: uint64 w <- (data[i] as uint64)
@@ -1603,16 +1603,16 @@ $fn: go_cityhash_64(data: &$list[uint8]) -> uint64 {
             | ((data[i + 5] as uint64) <&s 40)
             | ((data[i + 6] as uint64) <&s 48)
             | ((data[i + 7] as uint64) <&s 56);
-        w <- _goext_rotl64(w * k1, 31) * k0;
-        h <- _goext_rotl64(h ^ w, 27) * 5 + 0x52dce729;
+        w <- _goext_rotl64(w *% k1, 31) *% k0;
+        h <- _goext_rotl64(h ^ w, 27) *% 5 +% 0x52dce729;
         i <- i + 8;
     }
     $while (i < n) {
-        h <- (h ^ ((data[i] as uint64) * k2)) * k1;
+        h <- (h ^ ((data[i] as uint64) *% k2)) *% k1;
         h <- h ^ (h >&s 47);
         i <- i + 1;
     }
-    h <- (h ^ (h >&s 47)) * k2;
+    h <- (h ^ (h >&s 47)) *% k2;
     $ret h ^ (h >&s 47);
 }
 
@@ -1632,16 +1632,16 @@ $fn: go_wyhash_64(data: &$list[uint8], seed: uint64) -> uint64 {
             | ((data[i + 5] as uint64) <&s 40)
             | ((data[i + 6] as uint64) <&s 48)
             | ((data[i + 7] as uint64) <&s 56);
-        $var: uint64 m <- (h ^ lane ^ s1) * (lane ^ s2);
+        $var: uint64 m <- (h ^ lane ^ s1) *% (lane ^ s2);
         h <- m ^ (m >&s 32) ^ _goext_rotl64(m, 17);
         i <- i + 8;
     }
     $while (i < n) {
-        h <- ((h ^ (data[i] as uint64)) * s1) ^ s2;
+        h <- ((h ^ (data[i] as uint64)) *% s1) ^ s2;
         h <- h ^ (h >&s 31);
         i <- i + 1;
     }
-    $var: uint64 fin <- (h ^ n ^ s0) * (h ^ s1);
+    $var: uint64 fin <- (h ^ n ^ s0) *% (h ^ s1);
     $ret fin ^ (fin >&s 32);
 }
 

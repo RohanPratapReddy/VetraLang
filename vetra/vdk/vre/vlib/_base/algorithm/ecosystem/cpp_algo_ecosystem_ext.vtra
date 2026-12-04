@@ -2016,9 +2016,9 @@ $fn: folly_f14_hash_mix(h_in: uint64) -> uint64 {
     # Folly F14 avalanching 64-bit mixer (twang / murmur-derived finalizer)
     $var: uint64 h <- h_in;
     h <- h ^ (h >&s 33);
-    h <- h * 18397679294719823053; # 0xff51afd7ed558ccd
+    h <- h *% 18397679294719823053; # 0xff51afd7ed558ccd
     h <- h ^ (h >&s 33);
-    h <- h * 14181476777654086739; # 0xc4ceb9fe1a85ec53
+    h <- h *% 14181476777654086739; # 0xc4ceb9fe1a85ec53
     h <- h ^ (h >&s 33);
     $ret h;
 }
@@ -2073,7 +2073,7 @@ $fn: xxh3_64bits(data: &$list[uint8], seed: uint64 = 0) -> uint64 {
     $const: uint64 P4 <- 9650029242287828579;  # 0x85EBCA77C2B2AE63
     $const: uint64 P5 <- 2870177450012600261;  # 0x27D4EB2F165667C5
     $var: uint64 n <- data.len();
-    $var: uint64 acc <- seed ^ P5 ^ (n * P1);
+    $var: uint64 acc <- seed ^ P5 ^ (n *% P1);
     $var: uint64 i <- 0;
     $while (i + 8 <= n) {
         $var: uint64 lane <- (data[i] as uint64)
@@ -2084,19 +2084,19 @@ $fn: xxh3_64bits(data: &$list[uint8], seed: uint64 = 0) -> uint64 {
             | ((data[i + 5] as uint64) <&s 40)
             | ((data[i + 6] as uint64) <&s 48)
             | ((data[i + 7] as uint64) <&s 56);
-        $var: uint64 mixed <- (lane ^ P3) * P2;
+        $var: uint64 mixed <- (lane ^ P3) *% P2;
         acc <- acc ^ mixed;
-        acc <- ((acc <&s 27) | (acc >&s 37)) * P1 + P4;
+        acc <- ((acc <&s 27) | (acc >&s 37)) *% P1 +% P4;
         i <- i + 8;
     }
     $while (i < n) {
-        acc <- acc ^ ((data[i] as uint64) * P5);
-        acc <- ((acc <&s 11) | (acc >&s 53)) * P1;
+        acc <- acc ^ ((data[i] as uint64) *% P5);
+        acc <- ((acc <&s 11) | (acc >&s 53)) *% P1;
         i <- i + 1;
     }
     # XXH3 avalanche
     acc <- acc ^ (acc >&s 37);
-    acc <- acc * P3;
+    acc <- acc *% P3;
     acc <- acc ^ (acc >&s 32);
     $ret acc;
 }

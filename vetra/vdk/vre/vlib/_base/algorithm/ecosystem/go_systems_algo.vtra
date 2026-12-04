@@ -169,8 +169,8 @@ $fn: _sgoa_fnv1a_str(s: str, seed: uint64) -> uint64 {
 
 $fn: _sgoa_mix64(x: uint64) -> uint64 {
     $var: uint64 z <- x;
-    z <- (z ^ (z >&s 30)) * 0xBF58476D1CE4E5B9;
-    z <- (z ^ (z >&s 27)) * 0x94D049BB133111EB;
+    z <- (z ^ (z >&s 30)) *% 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >&s 27)) *% 0x94D049BB133111EB;
     $ret z ^ (z >&s 31);
 }
 
@@ -600,7 +600,7 @@ $fn: go_rendezvous_highest_random_weight(key: str, nodes: &$list[str]) -> Result
     $var: uint64 i <- 0;
     $while (i < nodes.len()) {
         $var: uint64 nh <- _sgoa_fnv1a_str(nodes[i], 0x9E3779B97F4A7C15);
-        $var: uint64 score <- _sgoa_mix64(kh ^ (nh * 0xBF58476D1CE4E5B9));
+        $var: uint64 score <- _sgoa_mix64(kh ^ (nh *% 0xBF58476D1CE4E5B9));
         $if ((i == 0) || (score > best_score)) {
             best_score <- score;
             best_idx <- i;

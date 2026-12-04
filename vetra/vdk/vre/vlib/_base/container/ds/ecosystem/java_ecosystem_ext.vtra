@@ -870,7 +870,7 @@ $impl: JdkIdentityHashMap[V] {
 
     $mtd: put(obj_id: uint64, val: V) -> Option[V] {
         $var: uint64 mask <- $cslf.id_keys.len() - 1;
-        $var: uint64 idx <- ((obj_id * 0x9E3779B97F4A7C15) >&s 32) & mask;
+        $var: uint64 idx <- ((obj_id *% 0x9E3779B97F4A7C15) >&s 32) & mask;
         $var: uint64 step <- 0;
         $while (step < $cslf.id_keys.len()) {
             $if ($cslf.id_keys[idx] == DSA_NIL_U64) {
@@ -892,7 +892,7 @@ $impl: JdkIdentityHashMap[V] {
 
     $mtd: get(obj_id: uint64) -> Option[V] {
         $var: uint64 mask <- $cslf.id_keys.len() - 1;
-        $var: uint64 idx <- ((obj_id * 0x9E3779B97F4A7C15) >&s 32) & mask;
+        $var: uint64 idx <- ((obj_id *% 0x9E3779B97F4A7C15) >&s 32) & mask;
         $var: uint64 step <- 0;
         $while (step < $cslf.id_keys.len()) {
             $if ($cslf.id_keys[idx] == DSA_NIL_U64) { $ret Option[V]::None; }
@@ -1277,7 +1277,7 @@ $impl: HppcIntObjectHashMap[V] {
             $ret old;
         }
         $var: uint64 mask <- $cslf.keys.len() - 1;
-        $var: uint64 slot <- ((k as uint64) * 0x9E3779B9) & mask;
+        $var: uint64 slot <- ((k as uint64) *% 0x9E3779B9) & mask;
         $var: uint64 step <- 0;
         $while (step < $cslf.keys.len()) {
             $if (!$cslf.used[slot]) {
@@ -1301,7 +1301,7 @@ $impl: HppcIntObjectHashMap[V] {
     $mtd: get(k: int32) -> Option[V] {
         $if (k == 0) { $ret $cslf.zero_val; }
         $var: uint64 mask <- $cslf.keys.len() - 1;
-        $var: uint64 slot <- ((k as uint64) * 0x9E3779B9) & mask;
+        $var: uint64 slot <- ((k as uint64) *% 0x9E3779B9) & mask;
         $var: uint64 step <- 0;
         $while (step < $cslf.keys.len()) {
             $if (!$cslf.used[slot]) { $ret Option[V]::None; }

@@ -1877,11 +1877,11 @@ $fn: rust_ahash_u64(data: &$list[uint8], k0: uint64, k1: uint64) -> uint64 {
 }
 
 $fn: _rsext_seahash_diffuse(x: uint64) -> uint64 {
-    $var: uint64 v <- x * 0x6eed0e9da4d94a4f;
+    $var: uint64 v <- x *% 0x6eed0e9da4d94a4f;
     $var: uint64 a <- v >&s 32;
     $var: uint64 b <- v >&s 60;
     v <- v ^ (a >&s b);
-    $ret v * 0x6eed0e9da4d94a4f;
+    $ret v *% 0x6eed0e9da4d94a4f;
 }
 
 $fn: rust_seahash_u64(data: &$list[uint8]) -> uint64 {
@@ -1935,16 +1935,16 @@ $fn: rust_wyhash_u64(data: &$list[uint8], seed: uint64) -> uint64 {
             | ((data[i + 5] as uint64) <&s 40)
             | ((data[i + 6] as uint64) <&s 48)
             | ((data[i + 7] as uint64) <&s 56);
-        $var: uint64 m <- (h ^ lane ^ s1) * (lane ^ s2);
+        $var: uint64 m <- (h ^ lane ^ s1) *% (lane ^ s2);
         h <- m ^ (m >&s 32) ^ _rsext_rotl64(m, 19);
         i <- i + 8;
     }
     $while (i < data.len()) {
-        h <- ((h ^ (data[i] as uint64)) * s1) ^ s2;
+        h <- ((h ^ (data[i] as uint64)) *% s1) ^ s2;
         h <- h ^ (h >&s 29);
         i <- i + 1;
     }
-    $var: uint64 fin <- (h ^ (data.len() as uint64) ^ s0) * (h ^ s1);
+    $var: uint64 fin <- (h ^ (data.len() as uint64) ^ s0) *% (h ^ s1);
     $ret fin ^ (fin >&s 32);
 }
 
@@ -1952,7 +1952,7 @@ $fn: rust_xxh3_64(data: &$list[uint8], seed: uint64) -> uint64 {
     $var: uint64 p1 <- 0x9E3779B185EBCA87;
     $var: uint64 p2 <- 0xC2B2AE3D27D4EB4F;
     $var: uint64 p3 <- 0x165667B19E3779F9;
-    $var: uint64 acc <- seed ^ ((data.len() as uint64) * p1);
+    $var: uint64 acc <- seed ^ ((data.len() as uint64) *% p1);
     $var: uint64 i <- 0;
     $while (i + 8 <= data.len()) {
         $var: uint64 lane <- (data[i] as uint64)
@@ -1963,15 +1963,15 @@ $fn: rust_xxh3_64(data: &$list[uint8], seed: uint64) -> uint64 {
             | ((data[i + 5] as uint64) <&s 40)
             | ((data[i + 6] as uint64) <&s 48)
             | ((data[i + 7] as uint64) <&s 56);
-        $var: uint64 mix <- (lane ^ p2) * p1;
-        acc <- _rsext_rotl64(acc ^ mix, 27) * p3 + p2;
+        $var: uint64 mix <- (lane ^ p2) *% p1;
+        acc <- _rsext_rotl64(acc ^ mix, 27) *% p3 +% p2;
         i <- i + 8;
     }
     $while (i < data.len()) {
-        acc <- _rsext_rotl64(acc ^ ((data[i] as uint64) * p3), 11) * p1;
+        acc <- _rsext_rotl64(acc ^ ((data[i] as uint64) *% p3), 11) *% p1;
         i <- i + 1;
     }
-    acc <- (acc ^ (acc >&s 37)) * 0x165667919E3779F9;
+    acc <- (acc ^ (acc >&s 37)) *% 0x165667919E3779F9;
     $ret acc ^ (acc >&s 32);
 }
 

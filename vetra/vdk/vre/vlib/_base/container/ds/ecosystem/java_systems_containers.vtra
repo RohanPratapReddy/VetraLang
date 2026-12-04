@@ -105,11 +105,11 @@ $fn: _sjv_hash_bytes(b: &$list[uint8], seed: uint64) -> uint64 {
     $var: uint64 i <- 0;
     $while (i < b.len()) {
         h <- h ^ (b[i] as uint64);
-        h <- h * 0x100000001B3;
+        h <- h *% 0x100000001B3;
         i <- i + 1;
     }
-    h <- (h ^ (h >&s 30)) * 0xBF58476D1CE4E5B9;
-    h <- (h ^ (h >&s 27)) * 0x94D049BB133111EB;
+    h <- (h ^ (h >&s 30)) *% 0xBF58476D1CE4E5B9;
+    h <- (h ^ (h >&s 27)) *% 0x94D049BB133111EB;
     $ret h ^ (h >&s 31);
 }
 
@@ -871,7 +871,7 @@ $impl: TroveTIntIntHashMap {
     }
 
     $mtd: _hash(k: int32) -> uint64 {
-        $var: uint64 x <- ((k as int64) as uint64) * 0x9E3779B97F4A7C15;
+        $var: uint64 x <- ((k as int64) as uint64) *% 0x9E3779B97F4A7C15;
         $ret x ^ (x >&s 32);
     }
 
@@ -1021,8 +1021,8 @@ $impl: TroveTLongIntHashMap {
     }
 
     $mtd: _hash(k: int64) -> uint64 {
-        $var: uint64 z <- (k as uint64) + 0x9E3779B97F4A7C15;
-        z <- (z ^ (z >&s 30)) * 0xBF58476D1CE4E5B9;
+        $var: uint64 z <- (k as uint64) +% 0x9E3779B97F4A7C15;
+        z <- (z ^ (z >&s 30)) *% 0xBF58476D1CE4E5B9;
         $ret z ^ (z >&s 31);
     }
 
@@ -1192,7 +1192,7 @@ $impl: TroveTIntObjectHashMap[V] {
     }
 
     $mtd: _hash(k: int32) -> uint64 {
-        $var: uint64 x <- ((k as int64) as uint64) * 0xBF58476D1CE4E5B9;
+        $var: uint64 x <- ((k as int64) as uint64) *% 0xBF58476D1CE4E5B9;
         $ret x ^ (x >&s 31);
     }
 
@@ -1356,7 +1356,7 @@ $impl: KolobokeIntIntMap {
     }
 
     $mtd: _hash(k: int32) -> uint64 {
-        $var: uint64 h <- ((k as int64) as uint64) * 0x9E3779B9;
+        $var: uint64 h <- ((k as int64) as uint64) *% 0x9E3779B9;
         $ret h ^ (h >&s 16);
     }
 
@@ -1510,7 +1510,7 @@ $impl: KolobokeLongLongMap {
     }
 
     $mtd: _hash(k: int64) -> uint64 {
-        $var: uint64 z <- (k as uint64) * 0x9E3779B97F4A7C15;
+        $var: uint64 z <- (k as uint64) *% 0x9E3779B97F4A7C15;
         $ret z ^ (z >&s 32);
     }
 
@@ -1917,7 +1917,7 @@ $impl: NettyIntObjectHashMap[V] {
     }
 
     $mtd: _hash_idx(k: int32, mask: uint64) -> uint64 {
-        $ret (((k as int64) as uint64) * 0x9E3779B9) & mask;
+        $ret (((k as int64) as uint64) *% 0x9E3779B9) & mask;
     }
 
     $mtd: _grow() -> void {
@@ -2041,7 +2041,7 @@ $impl: NettyLongObjectHashMap[V] {
 
     $mtd: _hash_idx(k: int64, mask: uint64) -> uint64 {
         $var: uint64 u <- k as uint64;
-        $ret ((u ^ (u >&s 32)) * 0x9E3779B97F4A7C15) & mask;
+        $ret ((u ^ (u >&s 32)) *% 0x9E3779B97F4A7C15) & mask;
     }
 
     $mtd: _grow() -> void {
@@ -3399,7 +3399,7 @@ $impl: AirliftSlice {
         $var: uint64 h <- 0xCBF29CE484222325;
         $var: uint64 i <- 0;
         $while (i < $cslf.slice_len) {
-            h <- (h ^ ($cslf.data[$cslf.base_offset + i] as uint64)) * 0x100000001B3;
+            h <- (h ^ ($cslf.data[$cslf.base_offset + i] as uint64)) *% 0x100000001B3;
             i <- i + 1;
         }
         $ret h ^ (h >&s 32);
@@ -4026,23 +4026,24 @@ $fn: ecosystem_java_systems_containers_smoke_test() -> bool {
     $var: ChronicleBytesBuffer cb <- ChronicleBytesBuffer::allocate(64);
     cb.write_stop_bit(300);
     cb.write_int64_le(987654321);
-    $if (cb.read_stop_bit() != Option::Some(300 as uint64) || cb.read_int64_le() != Option::Some(987654321 as int64)) {
+    $if (cb.read_stop_bit() != Option[uint64]::Some(300 as uint64) || cb.read_int64_le() != Option[int64]::Some(987654321 as int64)) {
         $ret false;
     }
 
     $var: ChronicleOffHeapMap[uint64, uint64] com <- ChronicleOffHeapMap[uint64, uint64]::new(32, 4);
     com.put(11, 111); com.put_if_absent(11, 222);
-    $if (com.get(11) != Option::Some(111 as uint64) || com.size() != 1) { $ret false; }
+    $if (com.get(11) != Option[uint64]::Some(111 as uint64) || com.size() != 1) { $ret false; }
 
     $var: ChronicleRingQueue crq <- ChronicleRingQueue::new(16);
     $var: $list[uint8] doc <- [65, 66, 67];
     $var: uint64 cidx <- crq.append_document(&doc);
-    $if (crq.read_document(cidx) == Option::None || crq.tail_read_next() == Option::None) { $ret false; }
+    $match: crq.read_document(cidx) { Option[$list[uint8]]::Some(_) => {} Option[$list[uint8]]::None => { $ret false; } }
+    $match: crq.tail_read_next() { Option[$list[uint8]]::Some(_) => {} Option[$list[uint8]]::None => { $ret false; } }
 
     $var: ChronicleWireRecord cwr <- ChronicleWireRecord::new();
     cwr.write_i64("id", 77);
     cwr.write_text("tag", "chronicle");
-    $if (cwr.read_i64("id") != Option::Some(77 as int64) || cwr.field_count() != 2) { $ret false; }
+    $if (cwr.read_i64("id") != Option[int64]::Some(77 as int64) || cwr.field_count() != 2) { $ret false; }
 
     # 2. GNU Trove & Koloboke
     $var: TroveTIntArrayList til <- TroveTIntArrayList::new(-1);
@@ -4071,16 +4072,16 @@ $fn: ecosystem_java_systems_containers_smoke_test() -> bool {
     $var: NettyByteBuf nbb <- NettyByteBuf::buffer(32, 1024);
     nbb.write_int_be(0x12345678);
     nbb.mark_reader_index();
-    $if (nbb.read_int_be() != Option::Some(0x12345678 as int32)) { $ret false; }
+    $if (nbb.read_int_be() != Option[int32]::Some(0x12345678 as int32)) { $ret false; }
     nbb.reset_reader_index();
 
     $var: NettyCompositeByteBuf ncb <- NettyCompositeByteBuf::new();
     ncb.add_component(nbb);
-    $if (ncb.readable_bytes() != 4 || ncb.get_byte(0) != Option::Some(0x12 as uint8)) { $ret false; }
+    $if (ncb.readable_bytes() != 4 || ncb.get_byte(0) != Option[uint8]::Some(0x12 as uint8)) { $ret false; }
 
     $var: NettyIntObjectHashMap[uint64] nio <- NettyIntObjectHashMap[uint64]::new(8);
     nio.put(10, 1000); nio.put(20, 2000); nio.remove(10);
-    $if (nio.contains_key(10) || nio.get(20) != Option::Some(2000 as uint64)) { $ret false; }
+    $if (nio.contains_key(10) || nio.get(20) != Option[uint64]::Some(2000 as uint64)) { $ret false; }
 
     $var: NettyHashedWheelTimerBucket hwt <- NettyHashedWheelTimerBucket::new(8);
     $var: uint64 h_cancel <- hwt.schedule_timeout(1, 901);
@@ -4101,7 +4102,7 @@ $fn: ecosystem_java_systems_containers_smoke_test() -> bool {
 
     $var: LuceneFixedBitSet lfbs <- LuceneFixedBitSet::new(128);
     lfbs.set(5); lfbs.set(100);
-    $if (lfbs.cardinality() != 2 || lfbs.next_set_bit(6) != Option::Some(100 as uint64)) { $ret false; }
+    $if (lfbs.cardinality() != 2 || lfbs.next_set_bit(6) != Option[uint64]::Some(100 as uint64)) { $ret false; }
 
     $var: LuceneSparseFixedBitSet lsfb <- LuceneSparseFixedBitSet::new(16384);
     lsfb.set(100); lsfb.set(9000);
@@ -4109,13 +4110,13 @@ $fn: ecosystem_java_systems_containers_smoke_test() -> bool {
 
     $var: LuceneRoaringDocIdSet lrds <- LuceneRoaringDocIdSet::new();
     lrds.add(10); lrds.add(70000);
-    $if (lrds.cardinality() != 2 || lrds.advance(11) != Option::Some(70000 as uint32)) { $ret false; }
+    $if (lrds.cardinality() != 2 || lrds.advance(11) != Option[uint32]::Some(70000 as uint32)) { $ret false; }
 
     $var: LucenePriorityQueue[uint64] lpq <- LucenePriorityQueue[uint64]::new(2);
     lpq.insert_with_overflow(10);
     lpq.insert_with_overflow(30);
     $var: Option[uint64] ovf <- lpq.insert_with_overflow(20);
-    $if (ovf != Option::Some(10 as uint64) || lpq.top() != Option::Some(20 as uint64)) { $ret false; }
+    $if (ovf != Option[uint64]::Some(10 as uint64) || lpq.top() != Option[uint64]::Some(20 as uint64)) { $ret false; }
 
     $var: LuceneFstBuilder fst <- LuceneFstBuilder::new();
     $var: $list[uint8] fk1 <- [99, 97];
@@ -4123,7 +4124,7 @@ $fn: ecosystem_java_systems_containers_smoke_test() -> bool {
     fst.add(&fk1, 10);
     fst.add(&fk2, 4);
     fst.finish();
-    $if (fst.get(&fk1) != Option::Some(10 as uint64) || fst.get(&fk2) != Option::Some(4 as uint64)) { $ret false; }
+    $if (fst.get(&fk1) != Option[uint64]::Some(10 as uint64) || fst.get(&fk2) != Option[uint64]::Some(4 as uint64)) { $ret false; }
 
     $var: LucenePackedInts lpi <- LucenePackedInts::new(8, 13);
     lpi.set(3, 5555);
@@ -4139,7 +4140,8 @@ $fn: ecosystem_java_systems_containers_smoke_test() -> bool {
     $var: CassandraMemtableSkipList cmem <- CassandraMemtableSkipList::new(11);
     cmem.put(&fk1, &doc, 10);
     cmem.delete_key(&fk1, 20);
-    $if (cmem.get(&fk1) != Option::None || cmem.tombstone_count() != 1) { $ret false; }
+    $match: cmem.get(&fk1) { Option[$list[uint8]]::Some(_) => { $ret false; } Option[$list[uint8]]::None => {} }
+    $if (cmem.tombstone_count() != 1) { $ret false; }
 
     $var: CassandraBloomFilter cbf <- CassandraBloomFilter::with_fp_chance(100, 0.01);
     cbf.add(&fk2);
@@ -4149,19 +4151,19 @@ $fn: ecosystem_java_systems_containers_smoke_test() -> bool {
     slice.set_int_le(4, 123456);
     $match: slice.slice(4, 8) {
         Option::Some(sub) => {
-            $if (sub.get_int_le(0) != Option::Some(123456 as int32)) { $ret false; }
+            $if (sub.get_int_le(0) != Option[int32]::Some(123456 as int32)) { $ret false; }
         },
         Option::None => { $ret false; }
     }
 
     $var: EhcacheTieredStore[uint64, uint64] eh <- EhcacheTieredStore[uint64, uint64]::new(2, 4);
     eh.put(1, 10); eh.put(2, 20); eh.put(3, 30);
-    $if (eh.onheap_size() != 2 || eh.offheap_size() != 1 || eh.get(1) != Option::Some(10 as uint64)) { $ret false; }
+    $if (eh.onheap_size() != 2 || eh.offheap_size() != 1 || eh.get(1) != Option[uint64]::Some(10 as uint64)) { $ret false; }
 
     $var: DataSketchesKllFloats kll <- DataSketchesKllFloats::new(16);
     $var: uint64 ki <- 1;
     $while (ki <= 40) { kll.update(ki as float64); ki <- ki + 1; }
-    $if (kll.get_n() != 40 || kll.get_min() != Option::Some(1.0) || kll.get_max() != Option::Some(40.0)) {
+    $if (kll.get_n() != 40 || kll.get_min() != Option[float64]::Some(1.0) || kll.get_max() != Option[float64]::Some(40.0)) {
         $ret false;
     }
 
