@@ -26,6 +26,16 @@ $struct:SlabAllocator {
     AllocStats st;
 }
 
+# the 64 bit header word at byte offset off of a slab
+$fn:"SlabAllocator_word"(&uint8 slab, uint64 off) -> uint64 {
+    $ret memi_load64(memi_at(slab, off));
+}
+
+$fn:"SlabAllocator_set_word"(&uint8 slab, uint64 off, uint64 v) {
+    memi_store64(memi_at(slab, off), v);
+    $ret;
+}
+
 # SlabAllocator_new(s, object_size, object_align, initial_slabs) -> status
 $fn:"SlabAllocator_new"(&SlabAllocator s, uint64 object_size, uint64 object_align, uint64 initial_slabs) -> int64 {
     $var: uint64 size <- object_size;
@@ -35,7 +45,7 @@ $fn:"SlabAllocator_new"(&SlabAllocator s, uint64 object_size, uint64 object_alig
     $var: uint64 first <- 0;
     $var: uint64 i <- 0;
     $var: uint64 prev <- 0;
-    $var: &uint8 slab <- 0;
+    $var: &uint8 slab <- memi_null();
     $if (object_size == 0 || !memi_is_pow2(object_align) || object_align > 4096) {
         $ret MEM_E_ALIGN;
     }
@@ -61,8 +71,8 @@ $fn:"SlabAllocator_new"(&SlabAllocator s, uint64 object_size, uint64 object_alig
     s.header <- first;
     s.per_slab <- per;
     s.slack <- (SLAB_BYTES - first) - per * stride;
-    s.slabs <- 0;
-    s.reserve <- 0;
+    s.slabs <- memi_null();
+    s.reserve <- memi_null();
     s.slab_count <- 0;
     s.colour_next <- 0;
     s.live <- 0;
@@ -92,17 +102,17 @@ $fn:"SlabAllocator_with_policy"(&SlabAllocator s, uint64 object_size, uint64 obj
 }
 
 # take a slab from the reserve or map a new one, set up its header and put it at the head of the slab list
-$fn:"SlabAllocator_add_slab"(&SlabAllocator s, &&uint8 out) -> int64 {
+$fn:"SlabAllocator_add_slab"(&SlabAllocator s, & &uint8 out) -> int64 {
     $var: &uint8 slab <- s.reserve;
     $var: uint64 step <- 64;
     $var: uint64 colour <- 0;
     $var: uint64 bitmap <- 0;
-    $if (slab != 0) {
-        s.reserve <- memi_load64(slab) as &uint8;
+    $if (!memi_is_null(slab)) {
+        s.reserve <- memi_ref(memi_load64(slab));
         memi_zero(slab, s.header);
     } $else {
         slab <- memi_map(SLAB_BYTES);
-        $if (slab == 0) {
+        $if (memi_is_null(slab)) {
             $ret MEM_E_OOM;
         }
         s.st.bytes_reserved += SLAB_BYTES;
@@ -115,13 +125,13 @@ $fn:"SlabAllocator_add_slab"(&SlabAllocator s, &&uint8 out) -> int64 {
     }
     s.colour_next += 1;
     memi_store64(slab, s.slabs as uint64);
-    memi_store64(slab + 8, 0);
-    memi_store64(slab + 16, 0);
-    memi_store64(slab + 24, (slab as uint64) + s.header + colour);
-    memi_store64(slab + 32, s.per_slab);
-    memi_store64(slab + 40, colour);
+    SlabAllocator_set_word(slab, 8, 0);
+    SlabAllocator_set_word(slab, 16, 0);
+    SlabAllocator_set_word(slab, 24, (slab as uint64) + s.header + colour);
+    SlabAllocator_set_word(slab, 32, s.per_slab);
+    SlabAllocator_set_word(slab, 40, colour);
     bitmap <- (s.per_slab + 7) // 8;
-    memi_zero(slab + 64, bitmap);
+    memi_zero(memi_at(slab, 64), bitmap);
     s.slabs <- slab;
     s.slab_count += 1;
     *out <- slab;
@@ -129,55 +139,55 @@ $fn:"SlabAllocator_add_slab"(&SlabAllocator s, &&uint8 out) -> int64 {
 }
 
 $fn:"SlabAllocator_bit"(&uint8 slab, uint64 idx) -> bool {
-    $ret ((*(slab + (64 + idx // 8)) >&s (idx % 8)) & 1) == 1;
+    $ret (((*memi_at(slab, 64 + idx // 8)) >&s (idx % 8)) & 1) == 1;
 }
 
 $fn:"SlabAllocator_set_bit"(&uint8 slab, uint64 idx, bool on) {
     $var: uint8 mask <- (1 <&s (idx % 8)) as uint8;
-    $var: uint8 cur <- *(slab + (64 + idx // 8));
+    $var: uint8 cur <- *memi_at(slab, 64 + idx // 8);
     $if (on) {
-        *(slab + (64 + idx // 8)) <- cur | mask;
+        *memi_at(slab, 64 + idx // 8) <- cur | mask;
     } $else {
-        *(slab + (64 + idx // 8)) <- cur & ~mask;
+        *memi_at(slab, 64 + idx // 8) <- cur & ~mask;
     }
     $ret;
 }
 
 # take one object out of a slab that has room: from its free list, else a never used one
-$fn:"SlabAllocator_take"(&SlabAllocator s, &uint8 slab, &&uint8 out) -> bool {
-    $var: uint64 head <- memi_load64(slab + 8);
-    $var: uint64 fresh <- memi_load64(slab + 32);
-    $var: uint64 first <- memi_load64(slab + 24);
+$fn:"SlabAllocator_take"(&SlabAllocator s, &uint8 slab, & &uint8 out) -> bool {
+    $var: uint64 head <- SlabAllocator_word(slab, 8);
+    $var: uint64 fresh <- SlabAllocator_word(slab, 32);
+    $var: uint64 first <- SlabAllocator_word(slab, 24);
     $var: uint64 obj <- 0;
     $var: uint64 idx <- 0;
     $if (head != 0) {
         obj <- head;
-        memi_store64(slab + 8, memi_load64(obj as &uint8));
+        SlabAllocator_set_word(slab, 8, memi_load64(memi_ref(obj)));
     } $else {
         $if (fresh == 0) {
             $ret false;
         }
         idx <- s.per_slab - fresh;
         obj <- first + idx * s.stride;
-        memi_store64(slab + 32, fresh - 1);
+        SlabAllocator_set_word(slab, 32, fresh - 1);
     }
     idx <- (obj - first) // s.stride;
     SlabAllocator_set_bit(slab, idx, true);
-    memi_store64(slab + 16, memi_load64(slab + 16) + 1);
-    *out <- obj as &uint8;
+    SlabAllocator_set_word(slab, 16, SlabAllocator_word(slab, 16) + 1);
+    *out <- memi_ref(obj);
     $ret true;
 }
 
-$fn:"SlabAllocator_allocate"(&SlabAllocator s, &&uint8 out) -> int64 {
+$fn:"SlabAllocator_allocate"(&SlabAllocator s, & &uint8 out) -> int64 {
     $var: &uint8 slab <- s.slabs;
     $var: int64 st <- 0;
-    $while (slab != 0) {
+    $while (!memi_is_null(slab)) {
         $if (SlabAllocator_take(s, slab, out)) {
             s.live += 1;
             AllocStats_note_alloc(&s.st, s.stride);
             $ret MEM_OK;
         }
-        slab <- memi_load64(slab) as &uint8;
+        slab <- memi_ref(memi_load64(slab));
     }
     st <- SlabAllocator_add_slab(s, &slab);
     $if (st != 0) {
@@ -199,9 +209,9 @@ $fn:"SlabAllocator_deallocate"(&SlabAllocator s, &uint8 ptr) -> int64 {
     $var: uint64 first <- 0;
     $var: uint64 idx <- 0;
     $var: uint64 a <- ptr as uint64;
-    $while (slab != 0) {
+    $while (!memi_is_null(slab)) {
         $if (a >= (slab as uint64) && a - (slab as uint64) < SLAB_BYTES) {
-            first <- memi_load64(slab + 24);
+            first <- SlabAllocator_word(slab, 24);
             $if (a < first || (a - first) % s.stride != 0) {
                 $ret MEM_E_FOREIGN;
             }
@@ -210,14 +220,14 @@ $fn:"SlabAllocator_deallocate"(&SlabAllocator s, &uint8 ptr) -> int64 {
                 $ret MEM_E_FOREIGN;
             }
             SlabAllocator_set_bit(slab, idx, false);
-            memi_store64(ptr, memi_load64(slab + 8));
-            memi_store64(slab + 8, a);
-            memi_store64(slab + 16, memi_load64(slab + 16) - 1);
+            memi_store64(ptr, SlabAllocator_word(slab, 8));
+            SlabAllocator_set_word(slab, 8, a);
+            SlabAllocator_set_word(slab, 16, SlabAllocator_word(slab, 16) - 1);
             s.live -= 1;
             AllocStats_note_free(&s.st, s.stride);
             $ret MEM_OK;
         }
-        slab <- memi_load64(slab) as &uint8;
+        slab <- memi_ref(memi_load64(slab));
     }
     $ret MEM_E_FOREIGN;
 }
@@ -237,16 +247,16 @@ $fn:"SlabAllocator_capacity_per_slab"(&SlabAllocator s) -> uint64 {
 # SlabAllocator_shrink(s) -> number of empty slabs moved to the reserve; one empty slab always stays as the hysteresis reserve
 $fn:"SlabAllocator_shrink"(&SlabAllocator s) -> uint64 {
     $var: &uint8 slab <- s.slabs;
-    $var: &uint8 prev <- 0;
-    $var: &uint8 next <- 0;
+    $var: &uint8 prev <- memi_null();
+    $var: &uint8 next <- memi_null();
     $var: uint64 empty_seen <- 0;
     $var: uint64 moved <- 0;
-    $while (slab != 0) {
-        next <- memi_load64(slab) as &uint8;
-        $if (memi_load64(slab + 16) == 0) {
+    $while (!memi_is_null(slab)) {
+        next <- memi_ref(memi_load64(slab));
+        $if (SlabAllocator_word(slab, 16) == 0) {
             empty_seen += 1;
             $if (empty_seen > 1) {
-                $if (prev == 0) {
+                $if (memi_is_null(prev)) {
                     s.slabs <- next;
                 } $else {
                     memi_store64(prev, next as uint64);
@@ -267,11 +277,11 @@ $fn:"SlabAllocator_shrink"(&SlabAllocator s) -> uint64 {
 
 $fn:"SlabAllocator_owns"(&SlabAllocator s, &uint8 ptr) -> bool {
     $var: &uint8 slab <- s.slabs;
-    $while (slab != 0) {
+    $while (!memi_is_null(slab)) {
         $if (memi_in_range(slab, SLAB_BYTES, ptr)) {
             $ret true;
         }
-        slab <- memi_load64(slab) as &uint8;
+        slab <- memi_ref(memi_load64(slab));
     }
     $ret false;
 }
@@ -281,13 +291,13 @@ $fn:"SlabAllocator_stats"(&SlabAllocator s, &AllocStats out) {
     $ret;
 }
 
-$fn:"slab_vt_allocate"(&uint8 state, uint64 size, uint64 align, &&uint8 out) -> int64 {
+$fn:"slab_vt_allocate"(&uint8 state, uint64 size, uint64 align, & &uint8 out) -> int64 {
     $var: &SlabAllocator s <- state as &SlabAllocator;
     $if (!memi_is_pow2(align)) {
         $ret MEM_E_ALIGN;
     }
     $if (size == 0) {
-        *out <- align as &uint8;
+        *out <- memi_ref(align);
         $ret MEM_OK;
     }
     $if (size > s.object_size || align > s.object_align) {

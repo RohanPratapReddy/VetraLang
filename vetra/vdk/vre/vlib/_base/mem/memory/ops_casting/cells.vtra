@@ -67,19 +67,25 @@ $fn:"RefCell_borrow_mut"(&RefCell c, &RefMut out) {
     $ret;
 }
 
+# the cell reference of a released guard
+$fn:"RefCell_none"() -> &RefCell {
+    $var: uint64 zero <- 0;
+    $ret zero as ptr as &RefCell;
+}
+
 $fn:"Ref_drop"(&Ref r) {
-    $if (r.cell != 0 && r.cell.readers > 0) {
+    $if ((r.cell as uint64) != 0 && r.cell.readers > 0) {
         r.cell.readers -= 1;
     }
-    r.cell <- 0;
+    r.cell <- RefCell_none();
     $ret;
 }
 
 $fn:"RefMut_drop"(&RefMut r) {
-    $if (r.cell != 0) {
+    $if ((r.cell as uint64) != 0) {
         r.cell.writer <- false;
     }
-    r.cell <- 0;
+    r.cell <- RefCell_none();
     $ret;
 }
 
@@ -119,7 +125,7 @@ $fn:"OnceCell_get"(&OnceCell c) -> &uint8 {
     $if (c.state == 2) {
         $ret c.data;
     }
-    $ret 0;
+    $ret opsi_null();
 }
 
 # OnceCell_set(c, val) -> true when the value was stored; false when the cell was already set (val is untouched, the caller keeps it)
@@ -134,7 +140,7 @@ $fn:"OnceCell_set"(&OnceCell c, &uint8 val) -> bool {
 
 # OnceCell_get_or_try_init(c, init, out) -> status. init(slot) -> int64 fills the storage and returns 0, or a status that is passed on
 # and leaves the cell empty. A re-entrant call from inside init is ERR_MEM_ONCE_REENTRANT.
-$fn:"OnceCell_get_or_try_init"(&OnceCell c, $fn(&uint8) -> int64 init, &&uint8 out) -> int64 {
+$fn:"OnceCell_get_or_try_init"(&OnceCell c, $fn(&uint8) -> int64 init, & &uint8 out) -> int64 {
     $var: int64 st <- 0;
     $if (c.state == 2) {
         *out <- c.data;
@@ -156,7 +162,7 @@ $fn:"OnceCell_get_or_try_init"(&OnceCell c, $fn(&uint8) -> int64 init, &&uint8 o
 
 # OnceCell_get_or_init(c, init) -> the value pointer; a re-entrant call panics
 $fn:"OnceCell_get_or_init"(&OnceCell c, $fn(&uint8) -> int64 init) -> &uint8 {
-    $var: &uint8 p <- 0;
+    $var: &uint8 p <- opsi_null();
     $if (OnceCell_get_or_try_init(c, init, &p) != 0) {
         $panic("OnceCell: initialiser failed or re-entered");
     }
@@ -187,7 +193,7 @@ $fn:"LazyCell_new"(&LazyCell l, &uint8 data, uint64 size, $fn(&uint8) -> int64 i
 
 # LazyCell_force(l) -> the value pointer; an initialiser that failed poisons the cell and later forces panic
 $fn:"LazyCell_force"(&LazyCell l) -> &uint8 {
-    $var: &uint8 p <- 0;
+    $var: &uint8 p <- opsi_null();
     $if (l.failed) {
         $panic("LazyCell: poisoned by a failed initialiser");
     }
@@ -218,22 +224,22 @@ $fn:"split_at_mut"(&uint8 base, uint64 len, uint64 mid, &SplitPair out) -> int64
     }
     out.a_ptr <- base;
     out.a_len <- mid;
-    out.b_ptr <- base + mid;
+    out.b_ptr <- opsi_at(base, mid);
     out.b_len <- len - mid;
     $ret OPS_OK;
 }
 
 # split_disjoint_mut(base, count, elem_size, idx_a, idx_b, pa, pb) -> status: ERR_MEM_INVALID_ARGUMENT for equal indices,
 # ERR_MEM_OUT_OF_RANGE for an index at or above count; *pa and *pb are the element addresses
-$fn:"split_disjoint_mut"(&uint8 base, uint64 count, uint64 elem_size, uint64 idx_a, uint64 idx_b, &&uint8 pa, &&uint8 pb) -> int64 {
+$fn:"split_disjoint_mut"(&uint8 base, uint64 count, uint64 elem_size, uint64 idx_a, uint64 idx_b, & &uint8 pa, & &uint8 pb) -> int64 {
     $if (idx_a == idx_b) {
         $ret OPS_E_ARGUMENT;
     }
     $if (idx_a >= count || idx_b >= count) {
         $ret OPS_E_RANGE;
     }
-    *pa <- base + idx_a * elem_size;
-    *pb <- base + idx_b * elem_size;
+    *pa <- opsi_at(base, idx_a * elem_size);
+    *pb <- opsi_at(base, idx_b * elem_size);
     $ret OPS_OK;
 }
 

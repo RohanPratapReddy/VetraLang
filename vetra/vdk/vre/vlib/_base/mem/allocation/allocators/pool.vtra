@@ -40,7 +40,7 @@ $fn:"PoolAllocator_over"(&PoolAllocator p, &uint8 region, uint64 chunk_bytes, ui
     }
     p.meta_bytes <- bitmap + next_bytes;
     p.meta <- memi_map(p.meta_bytes + 8);
-    $if (p.meta == 0) {
+    $if (memi_is_null(p.meta)) {
         $ret MEM_E_OOM;
     }
     p.base <- region;
@@ -48,7 +48,7 @@ $fn:"PoolAllocator_over"(&PoolAllocator p, &uint8 region, uint64 chunk_bytes, ui
     p.total_chunks <- chunk_count;
     p.fresh <- 0;
     p.free_count <- chunk_count;
-    p.free_head <- 0;
+    p.free_head <- memi_null();
     p.free_index <- POOL_NIL_INDEX;
     p.mapped <- 0;
     p.st.allocations <- 0;
@@ -65,13 +65,13 @@ $fn:"PoolAllocator_over"(&PoolAllocator p, &uint8 region, uint64 chunk_bytes, ui
 # PoolAllocator_new(p, chunk_bytes, chunk_count) -> status: the chunks come from the operating system
 $fn:"PoolAllocator_new"(&PoolAllocator p, uint64 chunk_bytes, uint64 chunk_count) -> int64 {
     $var: uint64 bytes <- 0;
-    $var: &uint8 region <- 0;
+    $var: &uint8 region <- memi_null();
     $var: int64 st <- 0;
     $if (chunk_bytes == 0 || chunk_count == 0 || !memi_mul(chunk_bytes, chunk_count, &bytes)) {
         $ret MEM_E_OOM;
     }
     region <- memi_map(bytes);
-    $if (region == 0) {
+    $if (memi_is_null(region)) {
         $ret MEM_E_OOM;
     }
     st <- PoolAllocator_over(p, region, chunk_bytes, chunk_count);
@@ -82,29 +82,29 @@ $fn:"PoolAllocator_new"(&PoolAllocator p, uint64 chunk_bytes, uint64 chunk_count
 }
 
 $fn:"PoolAllocator_bit"(&PoolAllocator p, uint64 idx) -> bool {
-    $ret ((*(p.meta + (idx // 8)) >&s (idx % 8)) & 1) == 1;
+    $ret (((*memi_at(p.meta, idx // 8)) >&s (idx % 8)) & 1) == 1;
 }
 
 $fn:"PoolAllocator_set_bit"(&PoolAllocator p, uint64 idx, bool on) {
     $var: uint8 mask <- (1 <&s (idx % 8)) as uint8;
-    $var: uint8 cur <- *(p.meta + (idx // 8));
+    $var: uint8 cur <- *memi_at(p.meta, idx // 8);
     $if (on) {
-        *(p.meta + (idx // 8)) <- cur | mask;
+        *memi_at(p.meta, idx // 8) <- cur | mask;
     } $else {
-        *(p.meta + (idx // 8)) <- cur & ~mask;
+        *memi_at(p.meta, idx // 8) <- cur & ~mask;
     }
     $ret;
 }
 
 $fn:"PoolAllocator_next_slot"(&PoolAllocator p, uint64 idx) -> &uint8 {
     $var: uint64 bitmap <- (p.total_chunks + 7) // 8;
-    $ret p.meta + (bitmap + idx * 4);
+    $ret memi_at(p.meta, bitmap + idx * 4);
 }
 
 # PoolAllocator_alloc_chunk(p, out) -> status
-$fn:"PoolAllocator_alloc_chunk"(&PoolAllocator p, &&uint8 out) -> int64 {
+$fn:"PoolAllocator_alloc_chunk"(&PoolAllocator p, & &uint8 out) -> int64 {
     $var: uint64 idx <- 0;
-    $var: &uint8 chunk <- 0;
+    $var: &uint8 chunk <- memi_null();
     $if (p.free_count == 0) {
         AllocStats_note_failure(&p.st);
         $ret MEM_E_OOM;
@@ -112,18 +112,18 @@ $fn:"PoolAllocator_alloc_chunk"(&PoolAllocator p, &&uint8 out) -> int64 {
     $if (p.small == 1) {
         $if (p.free_index != POOL_NIL_INDEX) {
             idx <- p.free_index;
-            p.free_index <- *(PoolAllocator_next_slot(p, idx) as &uint32) as uint64;
+            p.free_index <- (*(PoolAllocator_next_slot(p, idx) as &uint32)) as uint64;
         } $else {
             idx <- p.fresh;
             p.fresh += 1;
         }
-        chunk <- p.base + idx * p.chunk_size;
+        chunk <- memi_at(p.base, idx * p.chunk_size);
     } $else {
-        $if (p.free_head != 0) {
+        $if (!memi_is_null(p.free_head)) {
             chunk <- p.free_head;
-            p.free_head <- memi_load64(chunk) as &uint8;
+            p.free_head <- memi_ref(memi_load64(chunk));
         } $else {
-            chunk <- p.base + p.fresh * p.chunk_size;
+            chunk <- memi_at(p.base, p.fresh * p.chunk_size);
             p.fresh += 1;
         }
         idx <- ((chunk as uint64) - (p.base as uint64)) // p.chunk_size;
@@ -188,15 +188,15 @@ $fn:"PoolAllocator_check"(&PoolAllocator p) -> int64 {
                 $ret MEM_E_POOL;
             }
             seen += 1;
-            cur <- *(PoolAllocator_next_slot(p, cur) as &uint32) as uint64;
+            cur <- (*(PoolAllocator_next_slot(p, cur) as &uint32)) as uint64;
         }
     } $else {
-        $while (node != 0) {
+        $while (!memi_is_null(node)) {
             $if (!PoolAllocator_index_of(p, node, &idx) || idx >= p.fresh || PoolAllocator_bit(p, idx) || seen > p.total_chunks) {
                 $ret MEM_E_POOL;
             }
             seen += 1;
-            node <- memi_load64(node) as &uint8;
+            node <- memi_ref(memi_load64(node));
         }
     }
     $if (seen + listed != p.free_count) {
@@ -215,13 +215,13 @@ $fn:"PoolAllocator_stats"(&PoolAllocator p, &AllocStats out) {
 }
 
 # interface: one chunk per request; a request larger than a chunk or with an alignment the chunk boundary cannot give is refused
-$fn:"pool_vt_allocate"(&uint8 state, uint64 size, uint64 align, &&uint8 out) -> int64 {
+$fn:"pool_vt_allocate"(&uint8 state, uint64 size, uint64 align, & &uint8 out) -> int64 {
     $var: &PoolAllocator p <- state as &PoolAllocator;
     $if (!memi_is_pow2(align)) {
         $ret MEM_E_ALIGN;
     }
     $if (size == 0) {
-        *out <- align as &uint8;
+        *out <- memi_ref(align);
         $ret MEM_OK;
     }
     $if (size > p.chunk_size) {

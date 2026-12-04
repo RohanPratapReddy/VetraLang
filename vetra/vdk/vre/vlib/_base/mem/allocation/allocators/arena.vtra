@@ -25,7 +25,7 @@ $fn:"ArenaAllocator_over"(&ArenaAllocator a, &uint8 region, uint64 cap) {
     a.off <- 0;
     a.gen <- 0;
     a.mapped <- 0;
-    a.drops <- 0;
+    a.drops <- memi_null();
     a.st.allocations <- 0;
     a.st.deallocations <- 0;
     a.st.failed_allocations <- 0;
@@ -39,13 +39,13 @@ $fn:"ArenaAllocator_over"(&ArenaAllocator a, &uint8 region, uint64 cap) {
 
 # ArenaAllocator_new(a, capacity) -> status: capacity bytes of zero-filled memory from the operating system (committed lazily by the kernel)
 $fn:"ArenaAllocator_new"(&ArenaAllocator a, uint64 capacity) -> int64 {
-    $var: &uint8 p <- 0;
+    $var: &uint8 p <- memi_null();
     $if (capacity == 0) {
-        ArenaAllocator_over(a, 0, 0);
+        ArenaAllocator_over(a, memi_null(), 0);
         $ret MEM_OK;
     }
     p <- memi_map(capacity);
-    $if (p == 0) {
+    $if (memi_is_null(p)) {
         $ret MEM_E_OOM;
     }
     ArenaAllocator_over(a, p, capacity);
@@ -63,7 +63,7 @@ $fn:"ArenaAllocator_with_policy"(&ArenaAllocator a, uint64 capacity, &TierPolicy
 }
 
 # ArenaAllocator_alloc(a, size, align, out) -> status. Zero-sized requests give the dangling align-aligned address and consume nothing.
-$fn:"ArenaAllocator_alloc"(&ArenaAllocator a, uint64 size, uint64 align, &&uint8 out) -> int64 {
+$fn:"ArenaAllocator_alloc"(&ArenaAllocator a, uint64 size, uint64 align, & &uint8 out) -> int64 {
     $var: uint64 addr <- 0;
     $var: uint64 pad <- 0;
     $var: uint64 room <- 0;
@@ -73,7 +73,7 @@ $fn:"ArenaAllocator_alloc"(&ArenaAllocator a, uint64 size, uint64 align, &&uint8
         $ret MEM_E_ALIGN;
     }
     $if (size == 0) {
-        *out <- align as &uint8;
+        *out <- memi_ref(align);
         $ret MEM_OK;
     }
     $if (size > a.cap) {
@@ -93,7 +93,7 @@ $fn:"ArenaAllocator_alloc"(&ArenaAllocator a, uint64 size, uint64 align, &&uint8
         $ret MEM_E_OOM;
     }
     start <- a.off + pad;
-    *out <- a.base + start;
+    *out <- memi_at(a.base, start);
     a.off <- start + size;
     AllocStats_note_alloc(&a.st, 0);
     a.st.bytes_in_use <- a.off;
@@ -103,7 +103,7 @@ $fn:"ArenaAllocator_alloc"(&ArenaAllocator a, uint64 size, uint64 align, &&uint8
     $ret MEM_OK;
 }
 
-$fn:"ArenaAllocator_alloc_zeroed"(&ArenaAllocator a, uint64 size, uint64 align, &&uint8 out) -> int64 {
+$fn:"ArenaAllocator_alloc_zeroed"(&ArenaAllocator a, uint64 size, uint64 align, & &uint8 out) -> int64 {
     $var: int64 st <- ArenaAllocator_alloc(a, size, align, out);
     $if (st == 0 && size != 0) {
         memi_zero(*out, size);
@@ -112,7 +112,7 @@ $fn:"ArenaAllocator_alloc_zeroed"(&ArenaAllocator a, uint64 size, uint64 align, 
 }
 
 # ArenaAllocator_alloc_array(a, count, elem_size, align, out): checked count * elem_size
-$fn:"ArenaAllocator_alloc_array"(&ArenaAllocator a, uint64 count, uint64 elem_size, uint64 align, &&uint8 out) -> int64 {
+$fn:"ArenaAllocator_alloc_array"(&ArenaAllocator a, uint64 count, uint64 elem_size, uint64 align, & &uint8 out) -> int64 {
     $var: uint64 total <- 0;
     $if (!memi_mul(count, elem_size, &total)) {
         AllocStats_note_failure(&a.st);
@@ -122,10 +122,10 @@ $fn:"ArenaAllocator_alloc_array"(&ArenaAllocator a, uint64 count, uint64 elem_si
 }
 
 # ArenaAllocator_alloc_str(a, s, out): copies the bytes of s into the arena (no terminator); the copy starts at *out
-$fn:"ArenaAllocator_alloc_str"(&ArenaAllocator a, str s, &&uint8 out) -> int64 {
+$fn:"ArenaAllocator_alloc_str"(&ArenaAllocator a, str s, & &uint8 out) -> int64 {
     $var: int64 st <- ArenaAllocator_alloc(a, s.len, 1, out);
     $if (st == 0 && s.len != 0) {
-        memi_copy(*out, s.ptr, s.len);
+        memi_copy(*out, memi_ref(s.ptr as uint64), s.len);
     }
     $ret st;
 }
@@ -133,9 +133,9 @@ $fn:"ArenaAllocator_alloc_str"(&ArenaAllocator a, str s, &&uint8 out) -> int64 {
 # ArenaAllocator_place(a, size, align, drop, out): reserves a drop-list node (16 bytes) and then the object; reset() and rewind() call
 # drop(object) for the objects they release, newest first. The node holds the previous node (its low 4 bits are log2 of the object
 # alignment, so the object alignment is limited to 32768) and the drop function.
-$fn:"ArenaAllocator_place"(&ArenaAllocator a, uint64 size, uint64 align, $fn(&uint8) drop, &&uint8 out) -> int64 {
-    $var: &uint8 node <- 0;
-    $var: &uint8 obj <- 0;
+$fn:"ArenaAllocator_place"(&ArenaAllocator a, uint64 size, uint64 align, $fn(&uint8) drop, & &uint8 out) -> int64 {
+    $var: &uint8 node <- memi_null();
+    $var: &uint8 obj <- memi_null();
     $var: uint64 log <- 0;
     $var: uint64 mark <- a.off;
     $var: uint64 gen <- a.gen;
@@ -158,7 +158,7 @@ $fn:"ArenaAllocator_place"(&ArenaAllocator a, uint64 size, uint64 align, $fn(&ui
         log += 1;
     }
     memi_store64(node, (a.drops as uint64) | log);
-    *((node + 8) as &$fn(&uint8)) <- drop;
+    *(((node as uint64) + 8) as ptr as &$fn(&uint8)) <- drop;
     a.drops <- node;
     *out <- obj;
     $ret MEM_OK;
@@ -171,16 +171,16 @@ $fn:"ArenaAllocator_run_drops"(&ArenaAllocator a, uint64 down_to) {
     $var: uint64 log <- 0;
     $var: uint64 align <- 0;
     $var: uint64 objaddr <- 0;
-    $while (node != 0 && (node as uint64) - (a.base as uint64) >= down_to) {
+    $while (!memi_is_null(node) && (node as uint64) - (a.base as uint64) >= down_to) {
         raw <- memi_load64(node);
         log <- raw & 15;
         align <- 1 <&s log;
-        $var: $fn(&uint8) drop <- *((node + 8) as &$fn(&uint8));
+        $var: $fn(&uint8) drop <- *(((node as uint64) + 8) as ptr as &$fn(&uint8));
         objaddr <- (node as uint64) + 16;
         objaddr <- objaddr + memi_pad(objaddr, align);
-        a.drops <- (raw & 0xFFFFFFFFFFFFFFF0) as &uint8;
+        a.drops <- memi_ref(raw & 0xFFFFFFFFFFFFFFF0);
         node <- a.drops;
-        drop(objaddr as &uint8);
+        drop(memi_ref(objaddr));
     }
     $ret;
 }
@@ -231,7 +231,7 @@ $fn:"ArenaAllocator_stats"(&ArenaAllocator a, &AllocStats out) {
 }
 
 # interface adapters: the function pointer table of an arena
-$fn:"arena_vt_allocate"(&uint8 state, uint64 size, uint64 align, &&uint8 out) -> int64 {
+$fn:"arena_vt_allocate"(&uint8 state, uint64 size, uint64 align, & &uint8 out) -> int64 {
     $ret ArenaAllocator_alloc(state as &ArenaAllocator, size, align, out);
 }
 
@@ -280,8 +280,8 @@ $fn:"GrowingArena_new"(&GrowingArena g, uint64 chunk_bytes, &Allocator upstream)
     $if (chunk_bytes == 0) {
         g.chunk_bytes <- 65536;
     }
-    g.head <- 0;
-    g.cur <- 0;
+    g.head <- memi_null();
+    g.cur <- memi_null();
     g.cur_size <- 0;
     g.cur_off <- 0;
     g.chunks <- 0;
@@ -292,7 +292,7 @@ $fn:"GrowingArena_add_chunk"(&GrowingArena g, uint64 need, uint64 align) -> int6
     $var: uint64 size <- g.chunk_bytes;
     $var: uint64 want <- 0;
     $var: uint64 calign <- 16;
-    $var: &uint8 chunk <- 0;
+    $var: &uint8 chunk <- memi_null();
     $var: int64 st <- 0;
     $if (align > calign) {
         calign <- align;
@@ -309,7 +309,7 @@ $fn:"GrowingArena_add_chunk"(&GrowingArena g, uint64 need, uint64 align) -> int6
         $ret st;
     }
     memi_store64(chunk, g.head as uint64);
-    memi_store64(chunk + 8, size);
+    memi_store64(memi_at(chunk, 8), size);
     g.head <- chunk;
     g.cur <- chunk;
     g.cur_size <- size;
@@ -318,11 +318,11 @@ $fn:"GrowingArena_add_chunk"(&GrowingArena g, uint64 need, uint64 align) -> int6
     $ret MEM_OK;
 }
 
-$fn:"GrowingArena_try_cur"(&GrowingArena g, uint64 size, uint64 align, &&uint8 out) -> bool {
+$fn:"GrowingArena_try_cur"(&GrowingArena g, uint64 size, uint64 align, & &uint8 out) -> bool {
     $var: uint64 addr <- 0;
     $var: uint64 pad <- 0;
     $var: uint64 room <- 0;
-    $if (g.cur == 0) {
+    $if (memi_is_null(g.cur)) {
         $ret false;
     }
     addr <- (g.cur as uint64) + g.cur_off;
@@ -331,18 +331,18 @@ $fn:"GrowingArena_try_cur"(&GrowingArena g, uint64 size, uint64 align, &&uint8 o
     $if (pad > room || size > room - pad) {
         $ret false;
     }
-    *out <- g.cur + (g.cur_off + pad);
+    *out <- memi_at(g.cur, g.cur_off + pad);
     g.cur_off <- g.cur_off + pad + size;
     $ret true;
 }
 
-$fn:"GrowingArena_alloc"(&GrowingArena g, uint64 size, uint64 align, &&uint8 out) -> int64 {
+$fn:"GrowingArena_alloc"(&GrowingArena g, uint64 size, uint64 align, & &uint8 out) -> int64 {
     $var: int64 st <- 0;
     $if (!memi_is_pow2(align)) {
         $ret MEM_E_ALIGN;
     }
     $if (size == 0) {
-        *out <- align as &uint8;
+        *out <- memi_ref(align);
         $ret MEM_OK;
     }
     $if (GrowingArena_try_cur(g, size, align, out)) {
@@ -365,23 +365,23 @@ $fn:"GrowingArena_chunk_count"(&GrowingArena g) -> uint64 {
 # GrowingArena_reset(g): keeps the largest chunk (emptied), returns every other chunk to the upstream allocator
 $fn:"GrowingArena_reset"(&GrowingArena g) {
     $var: &uint8 node <- g.head;
-    $var: &uint8 best <- 0;
+    $var: &uint8 best <- memi_null();
     $var: uint64 best_size <- 0;
-    $var: &uint8 next <- 0;
+    $var: &uint8 next <- memi_null();
     $var: uint64 size <- 0;
-    $while (node != 0) {
-        size <- memi_load64(node + 8);
+    $while (!memi_is_null(node)) {
+        size <- memi_load64(memi_at(node, 8));
         $if (size > best_size) {
             best_size <- size;
             best <- node;
         }
-        node <- memi_load64(node) as &uint8;
+        node <- memi_ref(memi_load64(node));
     }
     node <- g.head;
-    $while (node != 0) {
-        next <- memi_load64(node) as &uint8;
-        size <- memi_load64(node + 8);
-        $if (node != best) {
+    $while (!memi_is_null(node)) {
+        next <- memi_ref(memi_load64(node));
+        size <- memi_load64(memi_at(node, 8));
+        $if ((node as uint64) != (best as uint64)) {
             Allocator_deallocate(&g.upstream, node, size, 16);
         }
         node <- next;
@@ -391,7 +391,7 @@ $fn:"GrowingArena_reset"(&GrowingArena g) {
     g.cur_size <- best_size;
     g.cur_off <- GROW_HEADER;
     g.chunks <- 0;
-    $if (best != 0) {
+    $if (!memi_is_null(best)) {
         memi_store64(best, 0);
         g.chunks <- 1;
     }

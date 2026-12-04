@@ -30,7 +30,7 @@ $fn:"LeakTracker_attach"(&LeakTracker t, &Allocator inner, uint64 max_live) -> i
     t.live <- 0;
     t.overflow <- 0;
     t.site <- "";
-    t.table <- 0;
+    t.table <- memi_null();
     $if (max_live == 0) {
         $ret MEM_OK;
     }
@@ -38,7 +38,7 @@ $fn:"LeakTracker_attach"(&LeakTracker t, &Allocator inner, uint64 max_live) -> i
         $ret MEM_E_OOM;
     }
     t.table <- memi_map(bytes);
-    $if (t.table == 0) {
+    $if (memi_is_null(t.table)) {
         $ret MEM_E_OOM;
     }
     $ret MEM_OK;
@@ -50,15 +50,15 @@ $fn:"LeakTracker_set_site"(&LeakTracker t, str site) {
 }
 
 $fn:"LeakTracker_slot"(&LeakTracker t, uint64 i) -> &uint8 {
-    $ret t.table + i * 48;
+    $ret memi_at(t.table, i * 48);
 }
 
-$fn:"leak_vt_allocate"(&uint8 state, uint64 size, uint64 align, &&uint8 out) -> int64 {
+$fn:"leak_vt_allocate"(&uint8 state, uint64 size, uint64 align, & &uint8 out) -> int64 {
     $var: &LeakTracker t <- state as &LeakTracker;
     $var: int64 st <- Allocator_allocate(t.inner, size, align, out);
     $var: uint64 i <- 0;
     $var: bool placed <- false;
-    $var: &uint8 r <- 0;
+    $var: &uint8 r <- memi_null();
     $if (st != 0 || size == 0) {
         $ret st;
     }
@@ -66,10 +66,10 @@ $fn:"leak_vt_allocate"(&uint8 state, uint64 size, uint64 align, &&uint8 out) -> 
         r <- LeakTracker_slot(t, i);
         $if (memi_load64(r) == 0) {
             memi_store64(r, (*out) as uint64);
-            memi_store64(r + 8, size);
-            memi_store64(r + 16, align);
-            memi_store64(r + 24, t.site.ptr as uint64);
-            memi_store64(r + 32, t.site.len);
+            memi_store64(memi_at(r, 8), size);
+            memi_store64(memi_at(r, 16), align);
+            memi_store64(memi_at(r, 24), t.site.ptr as uint64);
+            memi_store64(memi_at(r, 32), t.site.len);
             placed <- true;
         }
         i += 1;
@@ -135,14 +135,14 @@ $fn:"LeakTracker_live_count"(&LeakTracker t) -> uint64 {
 $fn:"LeakTracker_live_blocks"(&LeakTracker t, &[LeakRecord] out) -> uint64 {
     $var: uint64 i <- 0;
     $var: uint64 k <- 0;
-    $var: &uint8 r <- 0;
+    $var: &uint8 r <- memi_null();
     $while (i < t.capacity && k < out.len) {
         r <- LeakTracker_slot(t, i);
         $if (memi_load64(r) != 0) {
             out[k].address <- memi_load64(r);
-            out[k].size <- memi_load64(r + 8);
-            out[k].align <- memi_load64(r + 16);
-            out[k].alloc_site <- $slice(memi_load64(r + 24) as &uint8, memi_load64(r + 32));
+            out[k].size <- memi_load64(memi_at(r, 8));
+            out[k].align <- memi_load64(memi_at(r, 16));
+            out[k].alloc_site <- $slice(memi_ref(memi_load64(memi_at(r, 24))), memi_load64(memi_at(r, 32)));
             out[k].age_ms <- 0;
             k += 1;
         }

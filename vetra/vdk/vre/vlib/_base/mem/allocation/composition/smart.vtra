@@ -22,7 +22,7 @@ $fn:"Unique_nop_drop"(&uint8 p) {
 
 # Unique_new(u, alloc, size, align, drop) -> status: allocates the box; the value bytes are uninitialised (write through Unique_get)
 $fn:"Unique_new"(&Unique u, &Allocator alloc, uint64 size, uint64 align, $fn(&uint8) drop) -> int64 {
-    $var: &uint8 p <- 0;
+    $var: &uint8 p <- memi_null();
     $var: int64 st <- Allocator_allocate(alloc, size, align, &p);
     $if (st != 0) {
         $ret st;
@@ -44,13 +44,13 @@ $fn:"Unique_get_mut"(&Unique u) -> &uint8 {
 }
 
 $fn:"Unique_is_live"(&Unique u) -> bool {
-    $ret u.raw_ptr != 0;
+    $ret !memi_is_null(u.raw_ptr);
 }
 
 # Unique_into_raw(u) -> the pointer; u no longer owns it
 $fn:"Unique_into_raw"(&Unique u) -> &uint8 {
     $var: &uint8 p <- u.raw_ptr;
-    u.raw_ptr <- 0;
+    u.raw_ptr <- memi_null();
     $ret p;
 }
 
@@ -72,21 +72,21 @@ $fn:"Unique_from_raw"(&Unique u, &uint8 raw, &Allocator alloc, uint64 size, uint
 # Unique_into_inner(u, dst): moves the value bytes to dst (size bytes) and frees the box without running the drop function
 $fn:"Unique_into_inner"(&Unique u, &uint8 dst) -> int64 {
     $var: &uint8 p <- u.raw_ptr;
-    $if (p == 0) {
+    $if (memi_is_null(p)) {
         $ret MEM_E_FOREIGN;
     }
     memi_copy(dst, p, u.size);
-    u.raw_ptr <- 0;
+    u.raw_ptr <- memi_null();
     $ret Allocator_deallocate(u.alloc, p, u.size, u.align);
 }
 
 # Unique_drop(u) -> status: runs the drop function once, then frees; a second call is a no-op
 $fn:"Unique_drop"(&Unique u) -> int64 {
     $var: &uint8 p <- u.raw_ptr;
-    $if (p == 0) {
+    $if (memi_is_null(p)) {
         $ret MEM_OK;
     }
-    u.raw_ptr <- 0;
+    u.raw_ptr <- memi_null();
     u.drop(p);
     $ret Allocator_deallocate(u.alloc, p, u.size, u.align);
 }
@@ -94,10 +94,10 @@ $fn:"Unique_drop"(&Unique u) -> int64 {
 # Unique_drop_secret(u) -> status: drop, then a wipe of the bytes before they are released (the block is zeroed, then freed)
 $fn:"Unique_drop_secret"(&Unique u) -> int64 {
     $var: &uint8 p <- u.raw_ptr;
-    $if (p == 0) {
+    $if (memi_is_null(p)) {
         $ret MEM_OK;
     }
-    u.raw_ptr <- 0;
+    u.raw_ptr <- memi_null();
     u.drop(p);
     memi_zero(p, u.size);
     $ret Allocator_deallocate(u.alloc, p, u.size, u.align);
@@ -152,7 +152,7 @@ $fn:"Shared_block_align"(uint64 align) -> uint64 {
 $fn:"Shared_new"(&Shared s, &Allocator alloc, uint64 size, uint64 align, $fn(&uint8) drop) -> int64 {
     $var: uint64 off <- 0;
     $var: uint64 total <- 0;
-    $var: &uint8 blk <- 0;
+    $var: &uint8 blk <- memi_null();
     $var: int64 st <- 0;
     $if (!memi_is_pow2(align) || !Shared_block_bytes(size, align, &off, &total)) {
         $ret MEM_E_ALIGN;
@@ -162,7 +162,7 @@ $fn:"Shared_new"(&Shared s, &Allocator alloc, uint64 size, uint64 align, $fn(&ui
         $ret st;
     }
     memi_store64(blk, 1);
-    memi_store64(blk + 8, 1);
+    memi_store64(memi_at(blk, 8), 1);
     s.block <- blk;
     s.offset <- off;
     s.size <- size;
@@ -173,11 +173,11 @@ $fn:"Shared_new"(&Shared s, &Allocator alloc, uint64 size, uint64 align, $fn(&ui
 }
 
 $fn:"Shared_value"(&Shared s) -> &uint8 {
-    $ret s.block + s.offset;
+    $ret memi_at(s.block, s.offset);
 }
 
 $fn:"Weak_value"(&Weak w) -> &uint8 {
-    $ret w.block + w.offset;
+    $ret memi_at(w.block, w.offset);
 }
 
 $fn:"Shared_strong_count"(&Shared s) -> uint64 {
@@ -186,7 +186,7 @@ $fn:"Shared_strong_count"(&Shared s) -> uint64 {
 
 # weak_count excludes the implicit weak
 $fn:"Shared_weak_count"(&Shared s) -> uint64 {
-    $ret memi_load64(s.block + 8) - 1;
+    $ret memi_load64(memi_at(s.block, 8)) - 1;
 }
 
 # Shared_clone(s, out) -> status: ERR_MEM_SHARED_REFCOUNT_OVERFLOW above 2^63 - 1 references; out is a second handle on the same block
@@ -201,12 +201,12 @@ $fn:"Shared_clone"(&Shared s, &Shared out) -> int64 {
 }
 
 $fn:"Shared_ptr_eq"(&Shared a, &Shared b) -> bool {
-    $ret a.block == b.block;
+    $ret (a.block as uint64) == (b.block as uint64);
 }
 
 # Shared_downgrade(s, out): a weak handle; the weak count grows by one
 $fn:"Shared_downgrade"(&Shared s, &Weak out) {
-    memi_store64(s.block + 8, memi_load64(s.block + 8) + 1);
+    memi_store64(memi_at(s.block, 8), memi_load64(memi_at(s.block, 8)) + 1);
     out.block <- s.block;
     out.offset <- s.offset;
     out.size <- s.size;
@@ -218,8 +218,8 @@ $fn:"Shared_downgrade"(&Shared s, &Weak out) {
 
 # release one reference to the block (an explicit weak, or the implicit weak after the last strong dropped): the block is freed at zero
 $fn:"Shared_release_weak"(&uint8 block, &Allocator alloc, uint64 total, uint64 align) -> int64 {
-    $var: uint64 w <- memi_load64(block + 8) - 1;
-    memi_store64(block + 8, w);
+    $var: uint64 w <- memi_load64(memi_at(block, 8)) - 1;
+    memi_store64(memi_at(block, 8), w);
     $if (w == 0) {
         $ret Allocator_deallocate(alloc, block, total, Shared_block_align(align));
     }
@@ -236,14 +236,14 @@ $fn:"Shared_drop"(&Shared s) -> int64 {
     }
     memi_store64(blk, n - 1);
     $if (n == 1) {
-        s.drop(blk + s.offset);
+        s.drop(memi_at(blk, s.offset));
         $ret Shared_release_weak(blk, s.alloc, total, s.align);
     }
     $ret MEM_OK;
 }
 
 $fn:"Weak_clone"(&Weak w, &Weak out) {
-    memi_store64(w.block + 8, memi_load64(w.block + 8) + 1);
+    memi_store64(memi_at(w.block, 8), memi_load64(memi_at(w.block, 8)) + 1);
     *out <- *w;
     $ret;
 }
@@ -274,10 +274,10 @@ $fn:"Weak_drop"(&Weak w) -> int64 {
 
 # Shared_get_mut(s) -> the value pointer only when this is the sole reference (strong 1 and no weak), else 0
 $fn:"Shared_get_mut"(&Shared s) -> &uint8 {
-    $if (memi_load64(s.block) == 1 && memi_load64(s.block + 8) == 1) {
-        $ret s.block + s.offset;
+    $if (memi_load64(s.block) == 1 && memi_load64(memi_at(s.block, 8)) == 1) {
+        $ret memi_at(s.block, s.offset);
     }
-    $ret 0;
+    $ret memi_null();
 }
 
 # Shared_try_unwrap(s, dst) -> true when s was the sole strong reference: the value bytes moved to dst, the strong count is 0 and the
@@ -287,7 +287,7 @@ $fn:"Shared_try_unwrap"(&Shared s, &uint8 dst) -> bool {
     $if (memi_load64(blk) != 1) {
         $ret false;
     }
-    memi_copy(dst, blk + s.offset, s.size);
+    memi_copy(dst, memi_at(blk, s.offset), s.size);
     memi_store64(blk, 0);
     Shared_release_weak(blk, s.alloc, s.offset + s.size, s.align);
     $ret true;
@@ -298,7 +298,7 @@ $fn:"Shared_try_unwrap"(&Shared s, &uint8 dst) -> bool {
 $fn:"Shared_make_mut"(&Shared s) -> int64 {
     $var: Shared fresh;
     $var: int64 st <- 0;
-    $if (memi_load64(s.block) == 1 && memi_load64(s.block + 8) == 1) {
+    $if (memi_load64(s.block) == 1 && memi_load64(memi_at(s.block, 8)) == 1) {
         $ret MEM_OK;
     }
     st <- Shared_new(&fresh, s.alloc, s.size, s.align, s.drop);
@@ -327,7 +327,7 @@ $fn:"Shared_new_cyclic"(&Shared s, &Allocator alloc, uint64 size, uint64 align, 
     Shared_downgrade(s, &w);
     build(&w, Shared_value(s));
     memi_store64(s.block, 1);
-    memi_store64(s.block + 8, memi_load64(s.block + 8) - 1);
+    memi_store64(memi_at(s.block, 8), memi_load64(memi_at(s.block, 8)) - 1);
     $ret MEM_OK;
 }
 

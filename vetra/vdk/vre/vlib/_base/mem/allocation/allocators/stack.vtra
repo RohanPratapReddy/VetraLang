@@ -36,13 +36,13 @@ $fn:"StackAllocator_over"(&StackAllocator s, &uint8 region, uint64 cap) {
 }
 
 $fn:"StackAllocator_new"(&StackAllocator s, uint64 capacity_bytes) -> int64 {
-    $var: &uint8 p <- 0;
+    $var: &uint8 p <- memi_null();
     $if (capacity_bytes == 0) {
-        StackAllocator_over(s, 0, 0);
+        StackAllocator_over(s, memi_null(), 0);
         $ret MEM_OK;
     }
     p <- memi_map(capacity_bytes);
-    $if (p == 0) {
+    $if (memi_is_null(p)) {
         $ret MEM_E_OOM;
     }
     StackAllocator_over(s, p, capacity_bytes);
@@ -51,7 +51,7 @@ $fn:"StackAllocator_new"(&StackAllocator s, uint64 capacity_bytes) -> int64 {
 }
 
 # StackAllocator_push_alloc(s, bytes, align, out) -> status; align must be a power of two
-$fn:"StackAllocator_push_alloc"(&StackAllocator s, uint64 bytes, uint64 align, &&uint8 out) -> int64 {
+$fn:"StackAllocator_push_alloc"(&StackAllocator s, uint64 bytes, uint64 align, & &uint8 out) -> int64 {
     $var: uint64 pad <- 0;
     $var: uint64 room <- 0;
     $var: uint64 start <- 0;
@@ -60,7 +60,7 @@ $fn:"StackAllocator_push_alloc"(&StackAllocator s, uint64 bytes, uint64 align, &
         $ret MEM_E_ALIGN;
     }
     $if (bytes == 0) {
-        *out <- align as &uint8;
+        *out <- memi_ref(align);
         $ret MEM_OK;
     }
     pad <- memi_pad((s.base as uint64) + s.off, align);
@@ -70,7 +70,7 @@ $fn:"StackAllocator_push_alloc"(&StackAllocator s, uint64 bytes, uint64 align, &
         $ret MEM_E_OOM;
     }
     start <- s.off + pad;
-    *out <- s.base + start;
+    *out <- memi_at(s.base, start);
     s.off <- start + bytes;
     AllocStats_note_alloc(&s.st, 0);
     s.st.bytes_in_use <- s.off;
@@ -133,7 +133,7 @@ $fn:"StackAllocator_stats"(&StackAllocator s, &AllocStats out) {
     $ret;
 }
 
-$fn:"stack_vt_allocate"(&uint8 state, uint64 size, uint64 align, &&uint8 out) -> int64 {
+$fn:"stack_vt_allocate"(&uint8 state, uint64 size, uint64 align, & &uint8 out) -> int64 {
     $ret StackAllocator_push_alloc(state as &StackAllocator, size, align, out);
 }
 

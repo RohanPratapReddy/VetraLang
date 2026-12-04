@@ -79,7 +79,7 @@ $fn:"prof_alloc_new"(&AllocProf p, &Allocator inner, &[AllocSite] sites, &[LiveB
     $ret;
 }
 
-$fn:"prof_alloc_vt_allocate"(&uint8 state, uint64 size, uint64 align, &&uint8 out) -> int64 {
+$fn:"prof_alloc_vt_allocate"(&uint8 state, uint64 size, uint64 align, & &uint8 out) -> int64 {
     $var: &AllocProf p <- state as &AllocProf;
     $var: int64 st <- Allocator_allocate(p.inner, size, align, out);
     $if (st != 0) { p.failed += 1; $ret st; }
@@ -106,7 +106,7 @@ $fn:"prof_alloc_vt_deallocate"(&uint8 state, &uint8 ptr, uint64 size, uint64 ali
     $if (st != 0) { $ret st; }
     p.frees += 1;
     $while (i < p.nlive) {
-        $if (p.live[i].ptr == ptr) {
+        $if ((p.live[i].ptr as uint64) == (ptr as uint64)) {
             p.bytes_live -= p.live[i].size;
             p.sites[p.live[i].site].frees += 1;
             p.sites[p.live[i].site].live_bytes -= p.live[i].size;

@@ -46,16 +46,16 @@ $fn:"BuddyAllocator_over"(&BuddyAllocator b, &uint8 region, uint64 region_bytes,
     }
     b.tag_bytes <- max_size // min_size;
     b.tags <- memi_map(b.tag_bytes);
-    $if (b.tags == 0) {
+    $if (memi_is_null(b.tags)) {
         $ret MEM_E_OOM;
     }
-    b.pool_base <- base as &uint8;
+    b.pool_base <- memi_ref(base);
     b.min_block_size <- min_size;
     b.max_block_size <- max_size;
     b.top_order <- BuddyAllocator_log2(max_size) - BuddyAllocator_log2(min_size);
     b.free_bytes <- 0;
     $while (i < BUDDY_MAX_ORDERS) {
-        b.heads[i] <- 0;
+        b.heads[i] <- memi_null();
         i += 1;
     }
     b.st.allocations <- 0;
@@ -72,7 +72,7 @@ $fn:"BuddyAllocator_over"(&BuddyAllocator b, &uint8 region, uint64 region_bytes,
 
 # BuddyAllocator_new(b, min_size, max_size) -> status: both sizes powers of two, min_size >= 64
 $fn:"BuddyAllocator_new"(&BuddyAllocator b, uint64 min_size, uint64 max_size) -> int64 {
-    $var: &uint8 region <- 0;
+    $var: &uint8 region <- memi_null();
     $var: uint64 bytes <- 0;
     $if (!memi_is_pow2(min_size) || !memi_is_pow2(max_size) || min_size < 64 || min_size > max_size) {
         $ret MEM_E_BUDDY_BOUNDS;
@@ -85,7 +85,7 @@ $fn:"BuddyAllocator_new"(&BuddyAllocator b, uint64 min_size, uint64 max_size) ->
         bytes <- max_size * 2;
     }
     region <- memi_map(bytes);
-    $if (region == 0) {
+    $if (memi_is_null(region)) {
         $ret MEM_E_OOM;
     }
     $ret BuddyAllocator_over(b, region, bytes, min_size, max_size);
@@ -96,48 +96,48 @@ $fn:"BuddyAllocator_index"(&BuddyAllocator b, &uint8 p) -> uint64 {
 }
 
 $fn:"BuddyAllocator_block"(&BuddyAllocator b, uint64 idx) -> &uint8 {
-    $ret b.pool_base + idx * b.min_block_size;
+    $ret memi_at(b.pool_base, idx * b.min_block_size);
 }
 
 # push a free block of `order` on the list of that order and tag it
 $fn:"BuddyAllocator_push"(&BuddyAllocator b, &uint8 block, uint64 order) {
     $var: &uint8 head <- b.heads[order];
     memi_store64(block, head as uint64);
-    memi_store64(block + 8, 0);
-    $if (head != 0) {
-        memi_store64(head + 8, block as uint64);
+    memi_store64(memi_at(block, 8), 0);
+    $if (!memi_is_null(head)) {
+        memi_store64(memi_at(head, 8), block as uint64);
     }
     b.heads[order] <- block;
-    *(b.tags + BuddyAllocator_index(b, block)) <- BUDDY_FREE | (order as uint8);
+    *memi_at(b.tags, BuddyAllocator_index(b, block)) <- BUDDY_FREE | (order as uint8);
     b.free_bytes += b.min_block_size <&s order;
     $ret;
 }
 
 # unlink a free block of `order` (from the middle of its list) and clear its tag
 $fn:"BuddyAllocator_unlink"(&BuddyAllocator b, &uint8 block, uint64 order) {
-    $var: &uint8 next <- memi_load64(block) as &uint8;
-    $var: &uint8 prev <- memi_load64(block + 8) as &uint8;
-    $if (prev != 0) {
+    $var: &uint8 next <- memi_ref(memi_load64(block));
+    $var: &uint8 prev <- memi_ref(memi_load64(memi_at(block, 8)));
+    $if (!memi_is_null(prev)) {
         memi_store64(prev, next as uint64);
     } $else {
         b.heads[order] <- next;
     }
-    $if (next != 0) {
-        memi_store64(next + 8, prev as uint64);
+    $if (!memi_is_null(next)) {
+        memi_store64(memi_at(next, 8), prev as uint64);
     }
-    *(b.tags + BuddyAllocator_index(b, block)) <- 0;
+    *memi_at(b.tags, BuddyAllocator_index(b, block)) <- 0;
     b.free_bytes -= b.min_block_size <&s order;
     $ret;
 }
 
 # BuddyAllocator_allocate(b, size, out) -> status; the block is 2^k aligned for its order k; a zero size gives a dangling address
-$fn:"BuddyAllocator_allocate"(&BuddyAllocator b, uint64 size, &&uint8 out) -> int64 {
+$fn:"BuddyAllocator_allocate"(&BuddyAllocator b, uint64 size, & &uint8 out) -> int64 {
     $var: uint64 want <- 0;
     $var: uint64 j <- 0;
-    $var: &uint8 block <- 0;
-    $var: &uint8 buddy <- 0;
+    $var: &uint8 block <- memi_null();
+    $var: &uint8 buddy <- memi_null();
     $if (size == 0) {
-        *out <- b.min_block_size as &uint8;
+        *out <- memi_ref(b.min_block_size);
         $ret MEM_OK;
     }
     $if (size > b.max_block_size) {
@@ -148,7 +148,7 @@ $fn:"BuddyAllocator_allocate"(&BuddyAllocator b, uint64 size, &&uint8 out) -> in
         want += 1;
     }
     j <- want;
-    $while (j <= b.top_order && b.heads[j] == 0) {
+    $while (j <= b.top_order && memi_is_null(b.heads[j])) {
         j += 1;
     }
     $if (j > b.top_order) {
@@ -159,10 +159,10 @@ $fn:"BuddyAllocator_allocate"(&BuddyAllocator b, uint64 size, &&uint8 out) -> in
     BuddyAllocator_unlink(b, block, j);
     $while (j > want) {
         j -= 1;
-        buddy <- block + (b.min_block_size <&s j);
+        buddy <- memi_at(block, b.min_block_size <&s j);
         BuddyAllocator_push(b, buddy, j);
     }
-    *(b.tags + BuddyAllocator_index(b, block)) <- BUDDY_USED | (want as uint8);
+    *memi_at(b.tags, BuddyAllocator_index(b, block)) <- BUDDY_USED | (want as uint8);
     AllocStats_note_alloc(&b.st, b.min_block_size <&s want);
     *out <- block;
     $ret MEM_OK;
@@ -179,7 +179,7 @@ $fn:"BuddyAllocator_block_size_of"(&BuddyAllocator b, &uint8 ptr) -> uint64 {
     $if (off % b.min_block_size != 0) {
         $ret 0;
     }
-    tag <- *(b.tags + off // b.min_block_size);
+    tag <- *memi_at(b.tags, off // b.min_block_size);
     $if ((tag & 0xC0) != BUDDY_USED) {
         $ret 0;
     }
@@ -198,10 +198,10 @@ $fn:"BuddyAllocator_deallocate"(&BuddyAllocator b, &uint8 ptr) -> int64 {
     order <- BuddyAllocator_log2(size) - BuddyAllocator_log2(b.min_block_size);
     idx <- BuddyAllocator_index(b, ptr);
     AllocStats_note_free(&b.st, size);
-    *(b.tags + idx) <- 0;
+    *memi_at(b.tags, idx) <- 0;
     $while (order < b.top_order) {
         bud <- idx ^ (1 <&s order);
-        $if (*(b.tags + bud) != (BUDDY_FREE | (order as uint8))) {
+        $if (*memi_at(b.tags, bud) != (BUDDY_FREE | (order as uint8))) {
             $break;
         }
         BuddyAllocator_unlink(b, BuddyAllocator_block(b, bud), order);
@@ -222,7 +222,7 @@ $fn:"BuddyAllocator_largest_free_block"(&BuddyAllocator b) -> uint64 {
     $var: uint64 j <- b.top_order + 1;
     $while (j > 0) {
         j -= 1;
-        $if (b.heads[j] != 0) {
+        $if (!memi_is_null(b.heads[j])) {
             $ret b.min_block_size <&s j;
         }
     }
@@ -238,15 +238,15 @@ $fn:"BuddyAllocator_fragmentation_index"(&BuddyAllocator b) -> uint64 {
 $fn:"BuddyAllocator_free_list_lengths"(&BuddyAllocator b, &uint64 out, uint64 n) -> uint64 {
     $var: uint64 j <- 0;
     $var: uint64 count <- 0;
-    $var: &uint8 node <- 0;
+    $var: &uint8 node <- memi_null();
     $while (j <= b.top_order && j < n) {
         count <- 0;
         node <- b.heads[j];
-        $while (node != 0) {
+        $while (!memi_is_null(node)) {
             count += 1;
-            node <- memi_load64(node) as &uint8;
+            node <- memi_ref(memi_load64(node));
         }
-        *(out + j) <- count;
+        *(((out as uint64) + j * 8) as ptr as &uint64) <- count;
         j += 1;
     }
     $ret j;
@@ -264,7 +264,7 @@ $fn:"BuddyAllocator_stats"(&BuddyAllocator b, &AllocStats out) {
 }
 
 # interface: a request is served by a block of at least size bytes aligned to its own size, so any align up to the block size holds
-$fn:"buddy_vt_allocate"(&uint8 state, uint64 size, uint64 align, &&uint8 out) -> int64 {
+$fn:"buddy_vt_allocate"(&uint8 state, uint64 size, uint64 align, & &uint8 out) -> int64 {
     $var: &BuddyAllocator b <- state as &BuddyAllocator;
     $var: uint64 need <- size;
     $if (!memi_is_pow2(align)) {
@@ -323,7 +323,7 @@ $fn:"BuddyAllocator_node_at"(&BuddyAllocator b, &uint8 ptr, &BuddyNode out) -> b
     $if (off % b.min_block_size != 0) {
         $ret false;
     }
-    tag <- *(b.tags + off // b.min_block_size);
+    tag <- *memi_at(b.tags, off // b.min_block_size);
     $if ((tag & 0xC0) == 0) {
         $ret false;
     }

@@ -17,7 +17,7 @@ $fn:"FallbackAllocator_new"(&FallbackAllocator f, &Allocator primary, &Allocator
     $ret;
 }
 
-$fn:"fallback_vt_allocate"(&uint8 state, uint64 size, uint64 align, &&uint8 out) -> int64 {
+$fn:"fallback_vt_allocate"(&uint8 state, uint64 size, uint64 align, & &uint8 out) -> int64 {
     $var: &FallbackAllocator f <- state as &FallbackAllocator;
     $var: int64 st <- Allocator_allocate(f.primary, size, align, out);
     $if (st == MEM_E_OOM) {
@@ -96,7 +96,7 @@ $fn:"StatsAllocator_new"(&StatsAllocator s, &Allocator inner) {
     $ret;
 }
 
-$fn:"stats_vt_allocate"(&uint8 state, uint64 size, uint64 align, &&uint8 out) -> int64 {
+$fn:"stats_vt_allocate"(&uint8 state, uint64 size, uint64 align, & &uint8 out) -> int64 {
     $var: &StatsAllocator s <- state as &StatsAllocator;
     $var: int64 st <- Allocator_allocate(s.inner, size, align, out);
     $if (st == 0) {
@@ -175,7 +175,7 @@ $fn:"GuardedAllocator_new"(&GuardedAllocator g, &Allocator inner, uint64 canary_
     g.canary_bytes <- (g.canary_bytes + 7) & 0xFFFFFFFFFFFFFFF8;
     g.capacity <- max_live;
     g.live <- 0;
-    g.table <- 0;
+    g.table <- memi_null();
     $if (max_live == 0) {
         $ret MEM_OK;
     }
@@ -183,7 +183,7 @@ $fn:"GuardedAllocator_new"(&GuardedAllocator g, &Allocator inner, uint64 canary_
         $ret MEM_E_OOM;
     }
     g.table <- memi_map(bytes);
-    $if (g.table == 0) {
+    $if (memi_is_null(g.table)) {
         $ret MEM_E_OOM;
     }
     $ret MEM_OK;
@@ -191,16 +191,16 @@ $fn:"GuardedAllocator_new"(&GuardedAllocator g, &Allocator inner, uint64 canary_
 
 # table entry i: user pointer, size, front (all uint64); free slots hold user pointer 0
 $fn:"Guarded_entry"(&GuardedAllocator g, uint64 i) -> &uint8 {
-    $ret g.table + i * 24;
+    $ret memi_at(g.table, i * 24);
 }
 
 $fn:"Guarded_canary_ok"(&uint8 user, uint64 size, uint64 canary_bytes) -> bool {
     $var: uint64 i <- 0;
-    $if (memi_load64(user - 8) != GUARD_CANARY) {
+    $if (memi_load64(memi_ref((user as uint64) - 8)) != GUARD_CANARY) {
         $ret false;
     }
     $while (i < canary_bytes) {
-        $if (*(user + (size + i)) != (GUARD_CANARY >&s ((i % 8) * 8)) as uint8) {
+        $if (*memi_at(user, size + i) != (GUARD_CANARY >&s ((i % 8) * 8)) as uint8) {
             $ret false;
         }
         i += 1;
@@ -208,12 +208,12 @@ $fn:"Guarded_canary_ok"(&uint8 user, uint64 size, uint64 canary_bytes) -> bool {
     $ret true;
 }
 
-$fn:"guarded_vt_allocate"(&uint8 state, uint64 size, uint64 align, &&uint8 out) -> int64 {
+$fn:"guarded_vt_allocate"(&uint8 state, uint64 size, uint64 align, & &uint8 out) -> int64 {
     $var: &GuardedAllocator g <- state as &GuardedAllocator;
     $var: uint64 front <- 16;
     $var: uint64 total <- 0;
-    $var: &uint8 base <- 0;
-    $var: &uint8 user <- 0;
+    $var: &uint8 base <- memi_null();
+    $var: &uint8 user <- memi_null();
     $var: int64 st <- 0;
     $var: uint64 i <- 0;
     $var: uint64 slot <- 0;
@@ -222,7 +222,7 @@ $fn:"guarded_vt_allocate"(&uint8 state, uint64 size, uint64 align, &&uint8 out) 
         $ret MEM_E_ALIGN;
     }
     $if (size == 0) {
-        *out <- align as &uint8;
+        *out <- memi_ref(align);
         $ret MEM_OK;
     }
     $if (align > front) {
@@ -246,17 +246,17 @@ $fn:"guarded_vt_allocate"(&uint8 state, uint64 size, uint64 align, &&uint8 out) 
     $if (st != 0) {
         $ret st;
     }
-    user <- base + front;
-    memi_store64(user - 16, size);
-    memi_store64(user - 8, GUARD_CANARY);
+    user <- memi_at(base, front);
+    memi_store64(memi_ref((user as uint64) - 16), size);
+    memi_store64(memi_ref((user as uint64) - 8), GUARD_CANARY);
     i <- 0;
     $while (i < g.canary_bytes) {
-        *(user + (size + i)) <- (GUARD_CANARY >&s ((i % 8) * 8)) as uint8;
+        *memi_at(user, size + i) <- (GUARD_CANARY >&s ((i % 8) * 8)) as uint8;
         i += 1;
     }
     memi_store64(Guarded_entry(g, slot), user as uint64);
-    memi_store64(Guarded_entry(g, slot) + 8, size);
-    memi_store64(Guarded_entry(g, slot) + 16, front);
+    memi_store64(memi_at(Guarded_entry(g, slot), 8), size);
+    memi_store64(memi_at(Guarded_entry(g, slot), 16), front);
     g.live += 1;
     *out <- user;
     $ret MEM_OK;
@@ -273,13 +273,13 @@ $fn:"guarded_vt_deallocate"(&uint8 state, &uint8 ptr, uint64 size, uint64 align)
     }
     $while (i < g.capacity) {
         $if (memi_load64(Guarded_entry(g, i)) == (ptr as uint64)) {
-            usize <- memi_load64(Guarded_entry(g, i) + 8);
-            front <- memi_load64(Guarded_entry(g, i) + 16);
+            usize <- memi_load64(memi_at(Guarded_entry(g, i), 8));
+            front <- memi_load64(memi_at(Guarded_entry(g, i), 16));
             ok <- Guarded_canary_ok(ptr, usize, g.canary_bytes);
             memi_store64(Guarded_entry(g, i), 0);
             g.live -= 1;
             memi_fill(ptr, usize, GUARD_POISON);
-            Allocator_deallocate(g.inner, ptr - front, front + usize + g.canary_bytes, front);
+            Allocator_deallocate(g.inner, memi_ref((ptr as uint64) - front), front + usize + g.canary_bytes, front);
             $if (!ok) {
                 $ret MEM_E_CORRUPT;
             }
@@ -313,10 +313,10 @@ $fn:"guarded_vt_stats"(&uint8 state, &AllocStats out) {
 # GuardedAllocator_verify_all(g) -> status: ERR_MEM_HEAP_CORRUPTION when a canary of a live block is damaged
 $fn:"GuardedAllocator_verify_all"(&GuardedAllocator g) -> int64 {
     $var: uint64 i <- 0;
-    $var: &uint8 user <- 0;
+    $var: &uint8 user <- memi_null();
     $while (i < g.capacity) {
-        user <- memi_load64(Guarded_entry(g, i)) as &uint8;
-        $if (user != 0 && !Guarded_canary_ok(user, memi_load64(Guarded_entry(g, i) + 8), g.canary_bytes)) {
+        user <- memi_ref(memi_load64(Guarded_entry(g, i)));
+        $if (!memi_is_null(user) && !Guarded_canary_ok(user, memi_load64(memi_at(Guarded_entry(g, i), 8)), g.canary_bytes)) {
             $ret MEM_E_CORRUPT;
         }
         i += 1;
