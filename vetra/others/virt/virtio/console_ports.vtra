@@ -118,9 +118,9 @@ $fn: VirtioConsolePorts_remove(d: &mut VirtioConsolePorts, id: uint64) -> Result
     $var: uint64 at <- console_port_at(d, id)?;
     $if (d.driver_ready) { console_room(d, 1)?; console_send(d, id, VIRTIO_CONSOLE_DEVICE_REMOVE, 1); }
     $var: $list[VirtioConsolePort] rest <- [];
-    $while (d.ports.len() > at + 1) { $var: VirtioConsolePort p <- d.ports[d.ports.len() - 1]; d.ports.pop(); rest.push(p); }
+    $while (d.ports.len() > at + 1) { rest.push(d.ports.pop().unwrap()); }
     d.ports.pop();
-    $while (rest.len() > 0) { $var: VirtioConsolePort p <- rest[rest.len() - 1]; rest.pop(); d.ports.push(p); }
+    $while (rest.len() > 0) { d.ports.push(rest.pop().unwrap()); }
     $ret Result[bool, VirtioFault]::Ok(true);
 }
 
