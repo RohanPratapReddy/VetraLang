@@ -148,7 +148,9 @@ $const: int64 LX_POS <- 8;
 $const: int64 LX_TOKENS <- 16;
 $const: int64 LX_COUNT <- 24;
 $const: int64 LX_LINE_HAS_TOKEN <- 32;
-$const: int64 LX_BYTES <- 40;
+# whether the file holds hidden characters: 0 not looked yet, 1 none, 2 some
+$const: int64 LX_HIDDEN <- 40;
+$const: int64 LX_BYTES <- 48;
 
 $fn: lex_add(ptr lx, int64 kind, int64 off, int64 len, int64 val, int64 flags) -> void {
     $var: ptr t <- rdp(lx, LX_TOKENS) + rd(lx, LX_COUNT) * TK_BYTES;
@@ -391,6 +393,8 @@ $fn: lex_file(ptr cx, ptr file) -> ptr {
             $var: int64 q <- p + 2;
             $while (q + 1 < n && !(byte_at(s, q) == 63 && byte_at(s, q + 1) == 47)) { q <- q + 1; }
             $if (q + 1 >= n) { lex_fail(cx, lx, p, "unterminated_comment", "unterminated block comment"); }
+            # a tag after the end of a comment on the same line is not alone there
+            wr(lx, LX_LINE_HAS_TOKEN, 1);
             wr(lx, LX_POS, q + 2);
             $continue;
         }

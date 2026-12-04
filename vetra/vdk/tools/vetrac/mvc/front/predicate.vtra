@@ -69,6 +69,11 @@ $fn: skip_item(ptr cx, ptr ps) -> void {
     $var: int64 depth <- 0;
     $loop {
         $if (tok_kind(ps) == T_EOF) { fail(cx, first, "expected_token", "the item after a false @cfg does not end"); }
+        # tags in a removed item pass the gate like any other; the line form would reach beyond the item and is not dropped with it
+        $if (tok_kind(ps) == T_TAG) {
+            tag_gate(cx, ps);
+            $if (rd(tok_val(ps) as ptr, TG_FORM) == FORM_LINE) { tag_misplaced(cx, ps); }
+        }
         $if (at_punct(ps, 40) || at_punct(ps, 91) || at_punct(ps, 123)) { depth <- depth + 1; }
         $if (at_punct(ps, 41) || at_punct(ps, 93) || at_punct(ps, 125)) {
             depth <- depth - 1;

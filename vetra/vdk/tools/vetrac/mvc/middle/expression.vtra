@@ -21,6 +21,8 @@ $const: int64 X_DROPS <- 344;
 $const: int64 X_UNSAFE <- 352;
 $const: int64 X_RETURN <- 360;
 $const: int64 X_LOOPS <- 368;
+$const: int64 X_DEEP <- 504;
+$const: int64 DEEP_LIMIT <- 6000;
 
 # local name: name, type, frame offset, kind (1: constant), value, literal flag
 $const: int64 LC_SYM <- 0;
@@ -576,7 +578,20 @@ $fn: lower_index(ptr cx, ptr n) -> ptr {
     $ret v;
 }
 
+# Expressions and the declarations they name are lowered by recursion on the stack of the compiler: a chain of constants, enums or structures
+# that each need the next is as deep as it is long. The depth is counted and bounded.
+$fn: descend(ptr cx, ptr at) -> void {
+    wr(cx, X_DEEP, rd(cx, X_DEEP) + 1);
+    $if (rd(cx, X_DEEP) > DEEP_LIMIT) { fail(cx, at, "nesting_too_deep", "expressions and the declarations they depend on nest too deeply"); }
+}
+$fn: ascend(ptr cx) -> void { wr(cx, X_DEEP, rd(cx, X_DEEP) - 1); }
 $fn: lower(ptr cx, ptr n, ptr want) -> ptr {
+    descend(cx, rdp(n, N_TOK));
+    $var: ptr v <- lower_expression(cx, n, want);
+    ascend(cx);
+    $ret v;
+}
+$fn: lower_expression(ptr cx, ptr n, ptr want) -> ptr {
     $var: int64 k <- rd(n, N_KIND);
     $var: ptr at <- rdp(n, N_TOK);
     $if (k == NE_INT) { $ret constant(cx, t_literal(cx), rd(n, N_A), rd(n, N_B)); }

@@ -112,6 +112,12 @@ $fn: selector_fits(ptr cx, ptr tok, int64 family, ptr axis, int64 an, ptr val, i
     $ret 1;
 }
 
+$const: int64 SELECTOR_LIMIT <- 64;
+$fn: too_many_selectors(ptr cx, ptr tok, int64 family) -> void {
+    $if (family == FAMILY_BYPASS) { fail(cx, tok, "E1-2407", "duplicate, redundant or contradictory selectors"); }
+    fail(cx, tok, "E1-2447", "duplicate or contradictory sync selectors");
+}
+
 # parses "selectors>" at p; returns the position of ">" or -1 when the grammar does not match. The mask of dropped checks goes to out.
 $fn: tag_selectors(ptr cx, ptr tok, int64 family, ptr s, int64 p, int64 e, ptr out) -> int64 {
     $var: int64 mask <- 0;
@@ -121,6 +127,8 @@ $fn: tag_selectors(ptr cx, ptr tok, int64 family, ptr s, int64 p, int64 e, ptr o
     $var: bool contradiction <- false;
     $var: int64 target_seen <- 0;
     $var: int64 target_ok <- 0;
+    $var: bool nothing <- false;
+    $var: bool guarded_axis <- false;
     $loop {
         $if (p >= e || byte_at(s, p) != 36) { $ret 0 - 1; }
         $var: int64 a <- p + 1;
@@ -140,7 +148,11 @@ $fn: tag_selectors(ptr cx, ptr tok, int64 family, ptr s, int64 p, int64 e, ptr o
             $if (m == an && mem_eq(s + off, axis, an)) { duplicate <- true; }
             k <- k + 1;
         }
+        # no tag has this many axes or values without repeating one; the searches below stay short
+        $if (list_len(seen) >= SELECTOR_LIMIT) { too_many_selectors(cx, tok, family); }
         list_push(cx, seen, a);
+        $if (!word_in(axis, an, "kernels target host")) { guarded_axis <- true; }
+        $var: int64 order_values <- 0;
         $if (family == FAMILY_SYNC && word_in(axis, an, "timeout") && p < e && byte_at(s, p) != 36) {
             $var: int64 d <- p;
             $while (p < e && is_name_char(byte_at(s, p))) { p <- p + 1; }
@@ -172,7 +184,11 @@ $fn: tag_selectors(ptr cx, ptr tok, int64 family, ptr s, int64 p, int64 e, ptr o
                     $if (byte_at(s, q) == 36 && mem_eq(s + q + 1, s + v, vn) && !is_name_char(byte_at(s, q + 1 + vn))) { duplicate <- true; }
                     q <- q + 1;
                 }
+                $if (word_in(axis, an, "kernels") && word_in(s + v, vn, "none")) { nothing <- true; }
+                $if (word_in(axis, an, "order") && word_in(s + v, vn, "program relaxed")) { order_values <- order_values + 1; }
+                $if (family == FAMILY_BYPASS && order_values == 2) { contradiction <- true; }
                 count <- count + 1;
+                $if (count > SELECTOR_LIMIT) { too_many_selectors(cx, tok, family); }
                 $if (!list) { $break; }
                 $if (p < e && byte_at(s, p) == 44) { p <- p + 1; $if (p < e && byte_at(s, p) == 32) { p <- p + 1; } $continue; }
                 $if (p < e && byte_at(s, p) == 93) { p <- p + 1; $break; }
@@ -189,6 +205,8 @@ $fn: tag_selectors(ptr cx, ptr tok, int64 family, ptr s, int64 p, int64 e, ptr o
         $if (family == FAMILY_BYPASS) { fail(cx, tok, "E1-2406", "unknown axis or value"); }
         fail(cx, tok, "E1-2446", "unknown sync axis, value or duration");
     }
+    # "$kernels:$none" with no more than a target and a level bypasses nothing
+    $if (family == FAMILY_BYPASS && nothing && !guarded_axis) { contradiction <- true; }
     $if (duplicate || contradiction) {
         $if (family == FAMILY_BYPASS) { fail(cx, tok, "E1-2407", "duplicate, redundant or contradictory selectors"); }
         fail(cx, tok, "E1-2447", "duplicate or contradictory sync selectors");
@@ -221,7 +239,7 @@ $fn: text_contains(ptr s, int64 n, ptr w) -> bool {
     $while (i + m <= n) { $if (mem_eq(s + i, w, m)) { $ret true; } i <- i + 1; }
     $ret false;
 }
-# bidirectional and zero width control characters in UTF-8
+# bidirectional and zero width control characters in UTF-8, and a byte order mark anywhere but at the start
 $fn: has_control_characters(ptr file) -> bool {
     $var: ptr s <- rdp(file, F_DATA);
     $var: int64 n <- rd(file, F_LEN);
@@ -231,11 +249,23 @@ $fn: has_control_characters(ptr file) -> bool {
             $var: int64 b <- byte_at(s, i + 1);
             $var: int64 c <- byte_at(s, i + 2);
             $if (b == 0x80 && ((c >= 0x8B && c <= 0x8F) || (c >= 0xAA && c <= 0xAE))) { $ret true; }
-            $if (b == 0x81 && c >= 0xA6 && c <= 0xA9) { $ret true; }
+            $if (b == 0x81 && (c == 0xA0 || (c >= 0xA6 && c <= 0xA9))) { $ret true; }
         }
+        $if (i > 0 && byte_at(s, i) == 0xEF && byte_at(s, i + 1) == 0xBB && byte_at(s, i + 2) == 0xBF) { $ret true; }
         i <- i + 1;
     }
     $ret false;
+}
+# the answer for the file being read is found once, however many tags it holds
+$fn: file_hides(ptr lx) -> bool {
+    $if (rd(lx, LX_HIDDEN) == 0) {
+        $if (has_control_characters(rdp(lx, LX_FILE))) { wr(lx, LX_HIDDEN, 2); } $else { wr(lx, LX_HIDDEN, 1); }
+    }
+    $ret rd(lx, LX_HIDDEN) == 2;
+}
+$fn: refuse_lookalike(ptr cx, ptr tok, bool sync) -> void {
+    $if (sync) { fail(cx, tok, "E1-2441", "non-ASCII, confusable or bidirectional characters in or around a sync tag"); }
+    fail(cx, tok, "E1-2401", "non-ASCII, confusable or bidirectional characters in or around a tag");
 }
 
 # one "#" comment from p to e. A tag becomes a token; a near miss is refused.
@@ -266,6 +296,7 @@ $fn: tag_classify(ptr cx, ptr lx, ptr s, int64 p, int64 e) -> void {
         $var: ptr out <- alloc(cx, 8);
         $var: int64 end <- tag_selectors(cx, tok, family, s, sel, e, out);
         $if (end >= 0) {
+            $if (file_hides(lx)) { refuse_lookalike(cx, tok, family == FAMILY_SYNC); }
             $if (rd(lx, LX_LINE_HAS_TOKEN) != 0) {
                 $if (family == FAMILY_BYPASS) { fail(cx, tok, "E1-2402", "a bypass tag is alone on its line"); }
                 fail(cx, tok, "E1-2442", "a sync tag is alone on its line between statements");
@@ -298,11 +329,10 @@ $fn: tag_classify(ptr cx, ptr lx, ptr s, int64 p, int64 e) -> void {
     $var: bool arrows <- text_contains(rest, rn, "::$");
     $var: bool sync <- (n == 4 && mem_eq(w, "sync", 4)) || (arrows && (text_contains(w, n, "sync") || one_edit(w, n, "sync", 4)));
     $var: bool bypass <- text_contains(w, n, "bypass") || one_edit(w, n, "bypass", 6) || (!sync && text_contains(rest, rn, "$kernels"));
+    # a bracket word with any other than ASCII bytes could be either family written with look-alike letters: it is never prose
+    $if (foreign) { refuse_lookalike(cx, tok, sync || (!bypass && n >= 2 && byte_at(w, 0) == 115 && byte_at(w, 1) == 121)); }
     $if (!sync && !bypass) { $ret; }
-    $if (foreign || has_control_characters(rdp(lx, LX_FILE))) {
-        $if (bypass) { fail(cx, tok, "E1-2401", "non-ASCII, confusable or bidirectional characters in or around a tag"); }
-        fail(cx, tok, "E1-2441", "non-ASCII, confusable or bidirectional characters in or around a sync tag");
-    }
+    $if (file_hides(lx)) { refuse_lookalike(cx, tok, !bypass); }
     $if (bypass) { fail(cx, tok, "E1-2400", "a comment looks like a bypass tag and does not match the grammar"); }
     fail(cx, tok, "E1-2440", "a comment looks like a sync tag and does not match its grammar");
 }

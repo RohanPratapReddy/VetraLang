@@ -1,0 +1,91 @@
+$lang: 6;
+# status: 0
+# very deep and very long sources end in a diagnostic, never in a stopped compiler; depths well inside the bounds still build
+$import: user;
+$import: parts/tools;
+$import: parts/builds;
+
+$fn: in_main(ptr before, ptr piece, int64 times, ptr after) -> void {
+    source_start();
+    add("$fn: go(int64 n) -> void {\n    ");
+    add(before);
+    add_times(piece, times);
+    add(after);
+    add("\n}\n");
+}
+# a chain of declarations, each needing the next: head A tail, A one more than the number of the line
+$fn: chain_of(ptr head, ptr middle, ptr tail, int64 length) -> void {
+    $var: int64 k <- 0;
+    $while (k < length) {
+        add(head);
+        add_number(k);
+        add(middle);
+        add_number(k + 1);
+        add(tail);
+        k += 1;
+    }
+}
+$fn: constant_chain(int64 length) -> void {
+    source_start();
+    chain_of("$const: int64 c", " <- c", " + 1;\n", length);
+    add("$const: int64 c");
+    add_number(length);
+    add(" <- 0;\n$fn: go() -> int64 { $ret c0; }\n");
+}
+$fn: structure_chain(int64 length) -> void {
+    source_start();
+    chain_of("$struct: S", " { S", " a; }\n", length);
+    add("$struct: S");
+    add_number(length);
+    add(" { int8 a; }\n$fn: go() -> void { $var: S0 x; }\n");
+}
+$fn: size_chain(int64 length) -> void {
+    source_start();
+    chain_of("$struct: S", " { Arr[int8:$sizeof(S", ")] a; }\n", length);
+    add("$struct: S");
+    add_number(length);
+    add(" { int8 a; }\n$fn: go() -> void { $var: S0 x; }\n");
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (!builds_ready(argc, argv)) { $ret 2; }
+    # chains that grow an expression tree without any bracket
+    in_main("$var: int64 a <- n", " as int64", 100000, ";");
+    refused("casts", 0 as ptr, "nesting_too_deep");
+    in_main("$var: ptr p; $var: int64 a <- p", "[0]", 100000, ";");
+    refused("indexes", 0 as ptr, "nesting_too_deep");
+    in_main("$var: int64 a <- go", "()", 100000, ";");
+    refused("calls", 0 as ptr, "nesting_too_deep");
+    in_main("$var: int64 a <- n", ".b", 100000, ";");
+    refused("fields", 0 as ptr, "nesting_too_deep");
+    in_main("n", ".b", 100000, " <- 1;");
+    refused("fields assigned to", 0 as ptr, "nesting_too_deep");
+    in_main("", "$match n { 1 => ", 100000, "{}");
+    refused("matches in arms", 0 as ptr, "nesting_too_deep");
+    # nesting of every bracketed kind was bounded before
+    in_main("$var: int64 a <- ", "(", 100000, "1;");
+    refused("parentheses", 0 as ptr, "nesting_too_deep");
+    in_main("", "{", 100000, "");
+    refused("blocks", 0 as ptr, "nesting_too_deep");
+    # declarations that each need the next are lowered by recursion
+    constant_chain(30000);
+    refused("constant chain", 0 as ptr, "nesting_too_deep");
+    structure_chain(30000);
+    refused("structure chain", 0 as ptr, "nesting_too_deep");
+    size_chain(30000);
+    refused("size chain", 0 as ptr, "nesting_too_deep");
+    # inside the bounds, for the three targets
+    in_main("$var: int64 a <- n", " as int64", 3900, ";");
+    built("casts inside the bound", 0 as ptr);
+    built_with("casts, arm64", "--target=arm64", "--profile=kernel");
+    built_with("casts, riscv64", "--target=riscv64", "--profile=kernel");
+    in_main("$var: int64 x <- 1; $var: &int64 r <- &x; $var: int64 a <- *r", " as int64", 3900, ";");
+    built("casts under the borrow check", 0 as ptr);
+    constant_chain(2900);
+    built("constant chain inside the bound", 0 as ptr);
+    structure_chain(5900);
+    built("structure chain inside the bound", 0 as ptr);
+    size_chain(2900);
+    built("size chain inside the bound", 0 as ptr);
+    $if (test_failures != 0) { $ret 1; }
+    $ret 0;
+}

@@ -12,7 +12,10 @@ $const: int64 N_NEXT <- 48;
 $const: int64 N_FLAGS <- 56;
 $const: int64 N_ATTR <- 64;
 $const: int64 N_DROPS <- 72;
-$const: int64 N_BYTES <- 80;
+# the height of an expression tree, bounded because the later passes walk it by recursion
+$const: int64 N_HIGH <- 80;
+$const: int64 N_BYTES <- 88;
+$const: int64 TREE_LIMIT <- 4000;
 
 # declarations
 $const: int64 ND_FN <- 1;
@@ -180,14 +183,26 @@ $fn: region_fail(ptr cx, ptr at, int64 family, ptr bcode, ptr scode, ptr detail)
     $if (family == FAMILY_BYPASS) { fail(cx, at, bcode, detail); }
     fail(cx, at, scode, detail);
 }
+# whether the profile and the gate of the build admit the tag at the cursor. Every valid tag of every file read goes through this, also one
+# in tokens that are passed over (a directive, an item removed by @cfg).
+$fn: tag_gate(ptr cx, ptr ps) -> void {
+    $var: ptr at <- tok(ps);
+    $var: int64 family <- rd(rd(at, TK_VAL) as ptr, TG_FAMILY);
+    $if (rd(cx, X_PROFILE) == PROFILE_FIRMWARE) { fail(cx, at, "profile_refused", "bypass and sync tags are not part of the firmware profile"); }
+    $if (family == FAMILY_BYPASS && rd(cx, X_BYPASS_GATE) == 0) { fail(cx, at, "E1-2409", "a valid tag while the bypass gate refuses (permit it with --bypass=permit)"); }
+    $if (family == FAMILY_SYNC && rd(cx, X_SYNC_GATE) == 0) { fail(cx, at, "E1-2450", "a sync tag while the sync gate refuses"); }
+}
+# passes one token of a directive: a tag may not stand inside one
+$fn: advance_directive(ptr cx, ptr ps) -> ptr {
+    $if (tok_kind(ps) == T_TAG) { tag_gate(cx, ps); tag_misplaced(cx, ps); }
+    $ret advance(ps);
+}
 $fn: parse_tag(ptr cx, ptr ps) -> void {
+    tag_gate(cx, ps);
     $var: ptr at <- advance(ps);
     $var: ptr g <- rd(at, TK_VAL) as ptr;
     $var: int64 family <- rd(g, TG_FAMILY);
     $var: int64 form <- rd(g, TG_FORM);
-    $if (rd(cx, X_PROFILE) == PROFILE_FIRMWARE) { fail(cx, at, "profile_refused", "bypass and sync tags are not part of the firmware profile"); }
-    $if (family == FAMILY_BYPASS && rd(cx, X_BYPASS_GATE) == 0) { fail(cx, at, "E1-2409", "a valid tag while the bypass gate refuses (permit it with --bypass=permit)"); }
-    $if (family == FAMILY_SYNC && rd(cx, X_SYNC_GATE) == 0) { fail(cx, at, "E1-2450", "a sync tag while the sync gate refuses"); }
     $var: int64 n <- rd(ps, PS_COUNT);
     $if (form == FORM_LINE) {
         $if (rd(ps, PS_DEPTH) != 0) { region_fail(cx, at, family, "E1-2402", "E1-2442", "the line form stands between declarations of a module only"); }
@@ -319,6 +334,12 @@ $fn: precedence(int64 op) -> int64 {
     $ret 0;
 }
 $fn: parse_expr(ptr cx, ptr ps) -> ptr { $ret parse_binary(cx, ps, 1); }
+# node n stands above the expression child
+$fn: taller(ptr cx, ptr n, ptr child) -> void {
+    $var: int64 high <- rd(child, N_HIGH) + 1;
+    $if (high > TREE_LIMIT) { fail(cx, rdp(n, N_TOK), "nesting_too_deep", "expression too deep"); }
+    $if (high > rd(n, N_HIGH)) { wr(n, N_HIGH, high); }
+}
 $fn: parse_binary(ptr cx, ptr ps, int64 least) -> ptr {
     enter(cx, ps);
     $var: ptr left <- parse_cast(cx, ps);
@@ -333,6 +354,8 @@ $fn: parse_binary(ptr cx, ptr ps, int64 least) -> ptr {
         wrp(n, N_A, left);
         wrp(n, N_B, parse_binary(cx, ps, p + 1));
         wr(n, N_C, op);
+        taller(cx, n, left);
+        taller(cx, n, rdp(n, N_B));
         left <- n;
         # a long chain of one level builds a deep left spine
         chained <- chained + 1;
@@ -349,6 +372,7 @@ $fn: parse_cast(ptr cx, ptr ps) -> ptr {
         $var: ptr n <- node(cx, ps, NE_CAST, at);
         wrp(n, N_A, v);
         wrp(n, N_B, parse_type(cx, ps));
+        taller(cx, n, v);
         v <- n;
     }
     $ret v;
@@ -363,6 +387,7 @@ $fn: parse_unary(ptr cx, ptr ps) -> ptr {
             wr(n, N_C, op);
             $if (op == 38 && at_word(cx, ps, "mut")) { advance(ps); wr(n, N_FLAGS, 1); wr(cx, X_REFERENCES, 1); }
             wrp(n, N_A, parse_unary(cx, ps));
+            taller(cx, n, rdp(n, N_A));
             leave(ps);
             $ret n;
         }
@@ -372,6 +397,7 @@ $fn: parse_unary(ptr cx, ptr ps) -> ptr {
         $var: ptr at <- advance(ps);
         $var: ptr n <- node(cx, ps, NE_MOVE, at);
         wrp(n, N_A, parse_unary(cx, ps));
+        taller(cx, n, rdp(n, N_A));
         wr(cx, X_REFERENCES, 1);
         leave(ps);
         $ret n;
@@ -398,17 +424,23 @@ $fn: parse_postfix(ptr cx, ptr ps) -> ptr {
             $var: ptr n <- node(cx, ps, NE_CALL, at);
             wrp(n, N_A, v);
             wrp(n, N_B, parse_arguments(cx, ps));
+            taller(cx, n, v);
+            $var: ptr item <- rdp(n, N_B);
+            $while (item as int64 != 0) { taller(cx, n, rdp(item, N_A)); item <- rdp(item, N_NEXT); }
             v <- n;
         } $else $if (accept(ps, 91)) {
             $var: ptr n <- node(cx, ps, NE_INDEX, at);
             wrp(n, N_A, v);
             wrp(n, N_B, parse_expr(cx, ps));
             expect(cx, ps, 93, "] after the index");
+            taller(cx, n, v);
+            taller(cx, n, rdp(n, N_B));
             v <- n;
         } $else $if (accept(ps, 46)) {
             $var: ptr n <- node(cx, ps, NE_FIELD, at);
             wrp(n, N_A, v);
             wr(n, N_B, expect_name(cx, ps));
+            taller(cx, n, v);
             v <- n;
         } $else { $break; }
     }
@@ -580,6 +612,8 @@ $fn: parse_if(ptr cx, ptr ps, ptr at) -> ptr {
 }
 $fn: parse_match(ptr cx, ptr ps, ptr at) -> ptr {
     $var: ptr n <- node(cx, ps, NS_MATCH, at);
+    # an arm may be a $match itself, without a block between them
+    enter(cx, ps);
     accept(ps, 58);
     wrp(n, N_A, parse_expr(cx, ps));
     expect(cx, ps, 123, "{ of $match");
@@ -610,6 +644,7 @@ $fn: parse_match(ptr cx, ptr ps, ptr at) -> ptr {
     wr(ps, PS_DEPTH, rd(ps, PS_DEPTH) - 1);
     advance(ps);
     wr(n, N_B, rd(cell, 0));
+    leave(ps);
     $ret n;
 }
 # whether the token lies in a file of the mvc library, which may hold the few instructions its hosted parts cannot do without
@@ -974,7 +1009,7 @@ $fn: module_text(ptr cx, ptr ps, int64 import_form) -> ptr {
     $var: ptr first <- tok(ps);
     $while (!at_punct(ps, 59)) {
         $if (tok_kind(ps) == T_EOF) { fail(cx, first, "expected_token", "; after the module path"); }
-        advance(ps);
+        advance_directive(cx, ps);
     }
     $var: ptr last <- advance(ps);
     $var: ptr data <- rdp(rdp(first, TK_FILE), F_DATA);
@@ -1045,8 +1080,18 @@ $fn: normal_path(ptr cx, ptr path) -> ptr {
     buf_byte(cx, b, 0);
     $ret buf_data(b);
 }
+# the library layers a profile has: the kernel library (heap, frames, scheduler) is not for firmware, and the user library, which stands on
+# Linux, is for user programs only
+$fn: layer_admitted(ptr cx, ptr at, ptr path) -> void {
+    $var: ptr root <- join_text(cx, normal_path(cx, rdp(cx, X_LIBRARY)), "/");
+    $var: int64 profile <- rd(cx, X_PROFILE);
+    $if (profile == PROFILE_FIRMWARE && starts_with(path, join_text(cx, root, "kernel/"))) { fail(cx, at, "profile_refused", "the kernel library is not part of the firmware profile"); }
+    $if (profile != PROFILE_USER && starts_with(path, join_text(cx, root, "user/"))) { fail(cx, at, "profile_refused", "the user library is part of the user profile only"); }
+}
 $fn: load_module(ptr cx, ptr at, ptr path) -> void {
     $var: ptr p <- normal_path(cx, path);
+    # the file named on the command line has no token: it is built as what it is
+    $if (at as int64 != 0) { layer_admitted(cx, at, p); }
     $var: ptr loaded <- rdp(cx, X_LOADED);
     $var: int64 i <- 0;
     $while (i < list_len(loaded)) {
@@ -1072,7 +1117,7 @@ $fn: parse_file(ptr cx, ptr file) -> void {
         $if (tok_kind(ps) == T_TAG) { parse_tag(cx, ps); $continue; }
         $if (accept(ps, 59)) { $continue; }
         $if (accept_word(cx, ps, "$lang")) {
-            $while (tok_kind(ps) != T_EOF && !accept(ps, 59)) { advance(ps); }
+            $while (tok_kind(ps) != T_EOF && !accept(ps, 59)) { advance_directive(cx, ps); }
             $continue;
         }
         $if (cfg_removed(cx, ps)) { $continue; }

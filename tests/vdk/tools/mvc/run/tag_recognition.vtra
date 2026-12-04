@@ -1,0 +1,76 @@
+$lang: 6;
+# status: 0
+# comments that look like tags with letters or characters a reader cannot tell apart or cannot see are refused, never read as prose; the
+# gate refuses by default and holds wherever the tag stands
+$import: user;
+$import: parts/tools;
+$import: parts/builds;
+
+# one comment line inside a function
+$fn: line_source(ptr line) -> void {
+    source_start();
+    add("$fn: go() -> void {\n    ");
+    add(line);
+    add("\n}\n");
+}
+$fn: lookalike(ptr line, ptr diagnostic) -> void {
+    line_source(line);
+    refused(line, "--bypass=permit", diagnostic);
+    refused(line, 0 as ptr, diagnostic);
+}
+$fn: prose(ptr line) -> void {
+    line_source(line);
+    built(line, 0 as ptr);
+}
+$fn: pair_with(ptr extra) -> void {
+    source_start();
+    add("$fn: go() -> void {\n    # <BYPASS::$checks:$bounds>\n    # </BYPASS::$checks:$bounds>\n}\n");
+    add(extra);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (!builds_ready(argc, argv)) { $ret 2; }
+    # Cyrillic and Greek letters in place of Latin ones, full width letters, a zero width space inside the word
+    lookalike("# <\xd0\x92YPASS::$checks:$bounds>", "E1-2401");
+    lookalike("# <BYP\xd0\x90SS::$checks:$bounds>", "E1-2401");
+    lookalike("# <\xef\xbc\xa2YPASS>", "E1-2401");
+    lookalike("# <BY\xe2\x80\x8bPASS>", "E1-2401");
+    lookalike("# <\xd0\xb2\xd1\x83\xd1\x80\xd0\xb0\xd1\x95\xd1\x95::$kernels:$all>", "E1-2401");
+    lookalike("# <caf\xc3\xa9>", "E1-2401");
+    lookalike("# <SY\xce\x9dC::$wait:$task>", "E1-2441");
+    lookalike("# <sy\xd0\xbfc::$wait:$task>", "E1-2441");
+    # an exact tag with a character that changes how its line is shown
+    lookalike("# <BYPASS::$checks:$bounds> \xe2\x80\xae", "E1-2401");
+    lookalike("# <SYNC::$order:$program> \xe2\x80\xae", "E1-2441");
+    # the same anywhere else in a file that holds a tag: a word joiner, a byte order mark that is not at the start
+    pair_with("$fn: other() -> ptr { $ret \"a\xe2\x81\xa0b\"; }\n");
+    refused("word joiner in a file with a tag", "--bypass=permit", "E1-2401");
+    pair_with("# note \xef\xbb\xbf\n");
+    refused("byte order mark in a file with a tag", "--bypass=permit", "E1-2401");
+    pair_with("# an accented note: caf\xc3\xa9, and a < b\n");
+    built("plain other letters elsewhere", "--bypass=permit");
+    refused("the same without the gate opened", 0 as ptr, "E1-2409");
+    # without a tag in the file, hidden characters in strings are the program's business
+    source_start();
+    add("$fn: other() -> ptr { $ret \"a\xe2\x81\xa0b\"; }\n");
+    built("hidden character without a tag", 0 as ptr);
+    prose("# <name> and <value> are words of a form");
+    prose("# the caf\xc3\xa9 <menu> follows");
+    # the gate and the profile hold in items removed by @cfg; a permitted pair there changes nothing
+    source_start();
+    add("@cfg(target_os = \"none\")\n$fn: gone() -> void {\n    # <BYPASS::$checks:$bounds>\n    # </BYPASS::$checks:$bounds>\n}\n$fn: go() -> void { }\n");
+    refused("removed item, closed gate", 0 as ptr, "E1-2409");
+    built("removed item, open gate", "--bypass=permit");
+    # a line holding very many selectors or values is refused at once
+    source_start();
+    add("# <BYPASS::");
+    add_times("$checks:$bounds::", 100000);
+    add("$checks:$bounds>\n");
+    refused("many selectors", "--bypass=permit", "E1-2407");
+    source_start();
+    add("# <BYPASS::$checks:[");
+    add_times("$bounds, ", 100000);
+    add("$bounds]>\n");
+    refused("many values", "--bypass=permit", "E1-2407");
+    $if (test_failures != 0) { $ret 1; }
+    $ret 0;
+}

@@ -1,0 +1,69 @@
+$lang: 6;
+# generated sources for the tests that watch what mvc refuses: text is appended to one buffer, written out, built, and the report examined
+$import: tools;
+
+$const: int64 SOURCE_SPACE <- 16777216;
+$var: Arr[uint8:SOURCE_SPACE] source_text;
+$var: int64 source_length;
+$var: ptr compiler;
+
+$fn: source_start() -> void { source_length <- 0; add("$lang: 6;\n"); }
+$fn: add(ptr text) -> void {
+    $var: int64 n <- text_length(text);
+    $if (source_length + n > SOURCE_SPACE) { print_line("a generated source is too long"); process_leave(3); }
+    bytes_copy(&source_text[source_length] as ptr, text, n);
+    source_length += n;
+}
+$fn: add_times(ptr text, int64 times) -> void {
+    $var: int64 k <- 0;
+    $while (k < times) { add(text); k += 1; }
+}
+$var: Arr[uint8:24] digits;
+$fn: add_number(int64 value) -> void {
+    $var: int64 at <- 22;
+    digits[23] <- 0;
+    $var: int64 rest <- value;
+    $loop {
+        digits[at] <- (48 + rest % 10) as uint8;
+        rest <- rest // 10;
+        $if (rest == 0) { $break; }
+        at -= 1;
+    }
+    add(&digits[at] as ptr);
+}
+# builds the source with up to two further words; 0 an object was made, 1 refused with the named diagnostic, 2 anything else (reported)
+$fn: build_outcome(ptr first, ptr second, ptr diagnostic) -> int64 {
+    $if (!file_write("generated.vtra", &source_text[0] as ptr, source_length)) { print_line("cannot write a generated source"); process_leave(3); }
+    file_remove("generated.o");
+    command_start("/usr/bin/timeout");
+    command_word("120");
+    command_word(compiler);
+    command_word("build");
+    command_word("-c");
+    $if (first as int64 != 0) { command_word(first); }
+    $if (second as int64 != 0) { command_word(second); }
+    command_word("generated.vtra");
+    command_word("-o");
+    command_word("generated.o");
+    $var: int64 status <- command_run("generated.log");
+    $var: int64 n <- file_read("generated.log");
+    $if (n < 0) { n <- 0; }
+    $if (status == 0) { $ret 0; }
+    $if (status == 1 && diagnostic as int64 != 0 && holds(file_bytes(), n, diagnostic)) { $ret 1; }
+    $if (n > 400) { store_u8(file_bytes() + 400, 0); }
+    print("mvc ended with status ");
+    print_integer(status);
+    print_line("");
+    print_line(file_bytes());
+    $ret 2;
+}
+$fn: refused(ptr what, ptr first, ptr diagnostic) -> void { check(build_outcome(first, 0 as ptr, diagnostic) == 1, "not refused as expected:", what); }
+$fn: refused_with(ptr what, ptr first, ptr second, ptr diagnostic) -> void { check(build_outcome(first, second, diagnostic) == 1, "not refused as expected:", what); }
+$fn: built(ptr what, ptr first) -> void { check(build_outcome(first, 0 as ptr, 0 as ptr) == 0, "not built:", what); }
+$fn: built_with(ptr what, ptr first, ptr second) -> void { check(build_outcome(first, second, 0 as ptr) == 0, "not built:", what); }
+$fn: builds_ready(int64 argc, ptr argv) -> bool {
+    $var: ptr root <- setting(argc, argv, "VETRA_ROOT");
+    $if (root as int64 == 0) { print_line("VETRA_ROOT is needed"); $ret false; }
+    compiler <- joined(root, "/bin/mvc");
+    $ret true;
+}

@@ -352,6 +352,7 @@ $fn: layout(ptr cx, ptr at, ptr t) -> void {
     $if (rd(t, TY_STATE) == 2) { $ret; }
     $if (rd(t, TY_STATE) == 1) { fail_name(cx, at, "recursive_type", "a type cannot contain itself", rd(t, TY_NAME)); }
     wr(t, TY_STATE, 1);
+    descend(cx, at);
     $var: ptr decl <- rdp(t, TY_DECL);
     $var: ptr attrs <- rdp(decl, N_ATTR);
     $var: bool packed <- attrs as int64 != 0 && (rd(attrs, AT_BITS) & ATTR_PACKED) != 0;
@@ -394,6 +395,7 @@ $fn: layout(ptr cx, ptr at, ptr t) -> void {
     wr(t, TY_ALIGN, align);
     wr(t, TY_SIZE, round_up(size, align));
     wr(t, TY_STATE, 2);
+    ascend(cx);
 }
 $fn: find_field(ptr t, int64 sym) -> ptr {
     $var: ptr fields <- rdp(t, TY_FIELDS);
