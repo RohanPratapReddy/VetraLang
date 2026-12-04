@@ -47,7 +47,7 @@ $fn:"un_unit_find"(&[uint8] s, uint64 a, uint64 n, &[int64] rec) -> int64 {
     $var: int64 i <- un_reg_count - 1; $var: int64 k <- 0;
     $while (i >= 0) {
         $if (un_reg_match(i, s, a, n)) {
-            k <- 0; $while (k < 24) { rec[k] <- un_reg_rec[i * 24 + k]; k <- k + 1; }
+            k <- 0; $while (k < 24) { rec[k as uint64] <- un_reg_rec[i * 24 + k]; k <- k + 1; }
             $ret UN_OK;
         }
         i <- i - 1;
@@ -76,7 +76,7 @@ $fn:"un_register_record"(&[uint8] s, uint64 a, uint64 n, &[int64] rec) -> int64 
     i <- un_reg_count;
     k <- 0; $while (k < n as int64) { un_reg_name[i * 24 + k] <- s[a + k as uint64]; k <- k + 1; }
     un_reg_len[i] <- n as int64; un_reg_scope[i] <- un_scope_depth;
-    k <- 0; $while (k < 24) { un_reg_rec[i * 24 + k] <- rec[k]; k <- k + 1; }
+    k <- 0; $while (k < 24) { un_reg_rec[i * 24 + k] <- rec[k as uint64]; k <- k + 1; }
     un_reg_count <- un_reg_count + 1;
     $ret UN_OK;
 }
@@ -87,7 +87,7 @@ $fn:"un_register"(&[uint8] s, uint64 a, uint64 n, &[int64] dim, int64 num, int64
     $var: int64 st <- 0; $var: int64 k <- 4;
     $if (den == 0 || num == 0) { $ret ERR_UNIT_BAD_ARGUMENT; }
     un_q_zero(un_ureg[0:24]);
-    $while (k <= 12) { un_ureg[k] <- dim[k]; k <- k + 1; }
+    $while (k <= 12) { un_ureg[k] <- dim[k as uint64]; k <- k + 1; }
     un_ureg[0] <- num; un_ureg[1] <- den; un_ureg[2] <- e10;
     st <- un_q_norm(un_ureg[0:24]); $if (st != 0) { $ret st; }
     $if (off_n != 0) {

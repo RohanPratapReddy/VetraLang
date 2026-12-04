@@ -15,7 +15,7 @@ $const: int64 UN_DS_NATURAL <- 3;
 
 # out = the dimension of a in the set (FULL, MECHANICS, CHARGE); NATURAL is rejected here (use un_dimset_natural)
 $fn:"un_dimset_project"(&[int64] a, int64 set, &[int64] out) -> int64 {
-    $var: int64 i <- 0; $var: int64 t <- 0;
+    $var: uint64 i <- 0; $var: int64 t <- 0;
     $if (set != UN_DS_FULL && set != UN_DS_MECHANICS && set != UN_DS_CHARGE) { $ret ERR_UNIT_DIMSET_UNKNOWN; }
     $if (set == UN_DS_MECHANICS) {
         i <- 3; $while (i < 8) { $if (a[4 + i] != 0) { $ret ERR_UNIT_DIMSET_UNREPRESENTABLE; } i <- i + 1; }
@@ -30,7 +30,7 @@ $fn:"un_dimset_project"(&[int64] a, int64 set, &[int64] out) -> int64 {
 
 # inverse of the charge map: T exponent t' + i
 $fn:"un_dimset_from_charge"(&[int64] a, &[int64] out) -> int64 {
-    $var: int64 i <- 4; $var: int64 t <- 0;
+    $var: uint64 i <- 4; $var: int64 t <- 0;
     $while (i <= 12) { out[i] <- a[i]; i <- i + 1; }
     $if (un_add(a[6], a[7], &t) != 0) { $ret ERR_UNIT_OVERFLOW; }
     out[6] <- t;

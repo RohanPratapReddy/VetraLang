@@ -253,7 +253,7 @@ $fn:"un_base_symbol"(int64 i, &[uint8] out) -> uint64 {
 }
 
 $fn:"un_w_exponent"(&[int64] q, int64 i, &[uint8] buf, uint64 cap, &uint64 pos) -> int64 {
-    $var: int64 e <- un_abs(q[4 + i]); $var: int64 dd <- q[12];
+    $var: int64 e <- un_abs(q[(4 + i) as uint64]); $var: int64 dd <- q[12];
     $if (e == dd) { $ret UN_OK; }
     $if (dd == 1) { un_w_byte(buf, cap, pos, 94); $ret un_w_i64(buf, cap, pos, e); }
     un_w_str(buf, cap, pos, "^("); un_w_i64(buf, cap, pos, e); un_w_byte(buf, cap, pos, 47); un_w_i64(buf, cap, pos, dd); $ret un_w_byte(buf, cap, pos, 41);
@@ -264,11 +264,11 @@ $fn:"un_format_unit"(&[int64] q, &[uint8] buf, uint64 cap, &uint64 pos) -> int64
     $var: int64 dp <- un_dim_pack(q); $var: uint64 nl <- 0; $var: int64 i <- 0; $var: int64 npos <- 0; $var: int64 nneg <- 0; $var: uint64 sl <- 0; $var: int64 first <- 1;
     $if (un_dim_is_zero(q)) { $ret UN_OK; }
     $if (dp >= 0) { nl <- un_named_for(dp as uint64, un_nm[0:32]); $if (nl > 0) { $ret un_w_text(buf, cap, pos, un_nm[0:32], 0, nl); } }
-    i <- 0; $while (i < 8) { $if (q[4 + i] > 0) { npos <- npos + 1; } $if (q[4 + i] < 0) { nneg <- nneg + 1; } i <- i + 1; }
+    i <- 0; $while (i < 8) { $if (q[(4 + i) as uint64] > 0) { npos <- npos + 1; } $if (q[(4 + i) as uint64] < 0) { nneg <- nneg + 1; } i <- i + 1; }
     $if (npos == 0) { un_w_byte(buf, cap, pos, 49); }
     i <- 0;
     $while (i < 8) {
-        $if (q[4 + i] > 0) {
+        $if (q[(4 + i) as uint64] > 0) {
             $if (first == 0) { un_w_byte(buf, cap, pos, 32); }
             first <- 0;
             sl <- un_base_symbol(i, un_nm[0:32]); un_w_text(buf, cap, pos, un_nm[0:32], 0, sl); un_w_exponent(q, i, buf, cap, pos);
@@ -277,7 +277,7 @@ $fn:"un_format_unit"(&[int64] q, &[uint8] buf, uint64 cap, &uint64 pos) -> int64
     }
     i <- 0;
     $while (i < 8) {
-        $if (q[4 + i] < 0) {
+        $if (q[(4 + i) as uint64] < 0) {
             un_w_byte(buf, cap, pos, 47);
             sl <- un_base_symbol(i, un_nm[0:32]); un_w_text(buf, cap, pos, un_nm[0:32], 0, sl); un_w_exponent(q, i, buf, cap, pos);
         }

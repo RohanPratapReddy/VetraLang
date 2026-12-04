@@ -15,20 +15,20 @@ $buf[int64:24] un_k2;
 $buf[int64:24] un_k3;
 
 $fn:"un_c_load"(&[int64] buf, int64 i, &[int64] out) {
-    $var: int64 k <- 0; $var: int64 base <- 24 + 24 * i;
+    $var: uint64 k <- 0; $var: uint64 base <- (24 + 24 * i) as uint64;
     $while (k < 24) { out[k] <- buf[base + k]; k <- k + 1; }
     $ret;
 }
 
 $fn:"un_c_store"(&[int64] buf, int64 i, &[int64] q) {
-    $var: int64 k <- 0; $var: int64 base <- 24 + 24 * i;
+    $var: uint64 k <- 0; $var: uint64 base <- (24 + 24 * i) as uint64;
     $while (k < 24) { buf[base + k] <- q[k]; k <- k + 1; }
     $ret;
 }
 
 # a container of count elements (all zero) of the dimension of dimq; rows * cols must equal count for a Mat (rows = cols = 0 for a Vec or Tn)
 $fn:"un_c_init"(&[int64] buf, int64 count, int64 rows, int64 cols, &[int64] dimq) -> int64 {
-    $var: int64 k <- 0; $var: int64 i <- 0;
+    $var: uint64 k <- 0; $var: int64 i <- 0;
     $if (count < 0 || (24 + 24 * count) > buf.len() as int64) { $ret ERR_UNIT_BUFFER_TOO_SMALL; }
     $if (rows != 0 || cols != 0) { $if (rows < 1 || cols < 1 || rows * cols != count) { $ret ERR_UNIT_CONTAINER_SHAPE; } }
     $while (k < 24) { buf[k] <- 0; k <- k + 1; }
@@ -71,7 +71,7 @@ $fn:"un_c_zip"(&[int64] a, &[int64] b, &[int64] out, int64 op) -> int64 {
     $if ((24 + 24 * a[0]) > out.len() as int64) { $ret ERR_UNIT_BUFFER_TOO_SMALL; }
     $if (op < 2) { un_q_copy(a, un_k3[0:24]); un_k3[0] <- 0; }
     $else { un_q_zero(un_k3[0:24]); st <- un_dim_combine(a, b, 1, un_k3[0:24]); $if (st != 0) { $ret st; } }
-    $var: int64 k <- 0;
+    $var: uint64 k <- 0;
     $while (k < 24) { out[k] <- a[k]; k <- k + 1; }
     $if (op >= 2) { k <- 4; $while (k <= 12) { out[k] <- un_k3[k]; k <- k + 1; } }
     $while (i < a[0]) {
@@ -93,7 +93,7 @@ $fn:"un_c_hadamard"(&[int64] a, &[int64] b, &[int64] out) -> int64 { $ret un_c_z
 
 # scale every element by the quantity s (dimension: container + s)
 $fn:"un_c_scale"(&[int64] a, &[int64] s, &[int64] out) -> int64 {
-    $var: int64 i <- 0; $var: int64 st <- 0; $var: int64 k <- 0;
+    $var: int64 i <- 0; $var: int64 st <- 0; $var: uint64 k <- 0;
     $if ((24 + 24 * a[0]) > out.len() as int64) { $ret ERR_UNIT_BUFFER_TOO_SMALL; }
     $if (a[13] != 0 || s[13] != 0) { $ret ERR_UNIT_NEEDS_EXPLICIT_CONVERSION; }
     un_q_zero(un_k3[0:24]);
@@ -110,7 +110,7 @@ $fn:"un_c_scale"(&[int64] a, &[int64] s, &[int64] out) -> int64 {
 }
 
 $fn:"un_c_sum"(&[int64] a, &[int64] out) -> int64 {
-    $var: int64 i <- 0; $var: int64 st <- 0; $var: int64 k <- 4;
+    $var: int64 i <- 0; $var: int64 st <- 0; $var: uint64 k <- 4;
     un_q_zero(un_k3[0:24]);
     $while (k <= 12) { un_k3[k] <- a[k]; k <- k + 1; }
     un_k3[13] <- 0;
@@ -140,7 +140,7 @@ $fn:"un_c_dot"(&[int64] a, &[int64] b, &[int64] out) -> int64 {
 
 # out = m * v : (rows x cols) times (cols); out is a Vec of rows elements
 $fn:"un_c_matvec"(&[int64] m, &[int64] v, &[int64] out) -> int64 {
-    $var: int64 r <- 0; $var: int64 c <- 0; $var: int64 st <- 0; $var: int64 k <- 0;
+    $var: int64 r <- 0; $var: int64 c <- 0; $var: int64 st <- 0; $var: uint64 k <- 0;
     $if (m[1] < 1 || m[2] != v[0]) { $ret ERR_UNIT_CONTAINER_SHAPE; }
     $if ((24 + 24 * m[1]) > out.len() as int64) { $ret ERR_UNIT_BUFFER_TOO_SMALL; }
     $if (m[13] != 0 || v[13] != 0) { $ret ERR_UNIT_NEEDS_EXPLICIT_CONVERSION; }
@@ -164,8 +164,8 @@ $fn:"un_c_matvec"(&[int64] m, &[int64] v, &[int64] out) -> int64 {
 }
 
 # tuples: one dimension per element; a tuple is a plain run of records (no header): record i at slot 24 * i
-$fn:"un_tuple_put"(&[int64] buf, int64 i, &[int64] q) { $var: int64 k <- 0; $while (k < 24) { buf[24 * i + k] <- q[k]; k <- k + 1; } $ret; }
-$fn:"un_tuple_get"(&[int64] buf, int64 i, &[int64] out) { $var: int64 k <- 0; $while (k < 24) { out[k] <- buf[24 * i + k]; k <- k + 1; } $ret; }
+$fn:"un_tuple_put"(&[int64] buf, int64 i, &[int64] q) { $var: uint64 k <- 0; $while (k < 24) { buf[(24 * i) as uint64 + k] <- q[k]; k <- k + 1; } $ret; }
+$fn:"un_tuple_get"(&[int64] buf, int64 i, &[int64] out) { $var: uint64 k <- 0; $while (k < 24) { out[k] <- buf[(24 * i) as uint64 + k]; k <- k + 1; } $ret; }
 
 $fn:"un_tuple_same_dimensions"(&[int64] a, &[int64] b, int64 count) -> int64 {
     $var: int64 i <- 0;
