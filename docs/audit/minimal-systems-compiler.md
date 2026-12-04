@@ -428,6 +428,18 @@ Written beside the old code, built by `mvc` and `compl`, which keeps the old eng
 * Linear kernels (`plain/linear.vtra`, from `core/numeric_algebra`): Aberth roots, dense solve, conjugate gradient, Jacobi eigenvalues,
   series acceleration; matrices to side 64. Bit for bit under `compl` (`plain_linear_matches_core.vtra`), known answers under `mvc`
   (`mvc/plain_linear.vtra`).
+* Numeric routes (pass 8, later than the shells above): `plain/limit.vtra` (guarded limit) and `plain/route.vtra` (gradient,
+  integral, limit, series, the two rational inverses, from `router/handoff`). The five shells with a route gained
+  `<slug>_plain_solve_numeric`, which takes it when no row matches; `<slug>_plain_solve` answers as before. A series is refused from
+  4096 terms and a packed rational above 32 values. `calculus/grad/plain.vtra` (hand written) holds the derivative catalog searches
+  and the gradient route; its row kernels and texts are not emitted. Built by both compilers (`mvc/plain_routes.vtra`,
+  `mvc/grad_plain_catalog.vtra`; the catalog one takes `mvc` 35 s and 2.7 GB).
+* Not in this form: the rest of `core` (complex functions and complex step, Romberg and Filon quadrature, differential equations,
+  boundary value and heat solvers, residues, divergence and curl, bracketing root solvers, the numeric inverse Laplace and inverse z,
+  Filon Fourier) and the pipelines of `router/handoff` over them.
+* The expression index of the derivative catalog does not answer for the input text of rule 111, `normal_cdf_wrt_mu(x)`, and none of
+  the 4726 inputs listed in `tools/adv_math_gen/grad_placeholder_rows.csv` was found in it by a script that hashes as `grad/hs` does.
+  Head and canonical name searches answer. Cause not determined: the grad tables have no generator for their contents.
 
 ### mvc forms compl rejects
 
