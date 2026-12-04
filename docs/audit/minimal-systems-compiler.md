@@ -132,6 +132,20 @@ What switching floating point off breaks: nothing in `mvc` itself or in the `com
 user programs: the plain math packages (`mvc/plain_kernels.vtra` and `plain_linear.vtra` carry the flag and pass; `plain_catalog.vtra` needs
 none) and the generated row kernels of `tools/adv_math_gen/gen_plain.py`. Nothing found needs floating point in firmware or kernel code.
 
+## Bootloader requirements of the owner (2026-12-04)
+
+No new language features for a bootloader: calling convention and link output only. Design of the boot chain: `docs/platform/boot/`.
+
+| Requirement | State | Test (`tests/vdk/tools/mvc/`) |
+| :--- | :--- | :--- |
+| Microsoft x64 convention (`ms_abi`) on function pointers, declarations and the entry | Spelled as in the conventions: `@abi("win64")` before a function, a function pointer type or a function pointer field, and `$extern: "win64"`; `"C"` and `"sysv64"` name the default. The convention is part of the type: pointers of the two do not convert. A function with a body keeps `rdi` and `rsi` (`rbx`, `r12` to `r15` are kept as elsewhere). x86-64 only; no floating values; a win64 body is not built with `--float=scalar` (`xmm6` to `xmm15` would have to be kept); not for `@interrupt` or the `main` of a user program; no variadic calls and no structures by value, as elsewhere | `compare/win64` through `run/compare_c` (C on the other side, both directions, the caller's 32 bytes, `rdi` and `rsi`), `refuse/cases.txt` (`abi_*`) |
+| PE32+ `.efi` output | `--format=efi` with `--profile=firmware` or `kernel`: the PE emulation of GNU `ld` (`-m i386pep --subsystem 10`, no time stamp) links the ELF object and writes `.reloc` for addresses held in data. The entry is `efi_main` or `--entry=NAME` and must be a `@abi("win64")` function of the program. Other objects, linker scripts, `--pic` and `--code-model` are refused: that emulation resolves some ELF relocation kinds wrongly (a `GOTPCREL` load was seen to read the value in place of the address); the kinds mvc emits resolve correctly | `run/boot_formats` (headers, entry, relocation, same bytes twice, entry disassembly) |
+| Flat binary at a fixed address | `--format=binary -T SCRIPT`: `ld --oformat=binary`. The script fixes the address, puts the entry section first and should assert it; the zeroed memory at the end is not in the file and the program clears it; no headers or symbols (build the ELF image from the same script for them: the bytes are the same) | `run/boot_formats` (equal to `objcopy -O binary` of the ELF image, first instruction, a pointer at its fixed address), `refuse/cases.txt` (`binary_*`) |
+| 16 bit code | not generated: the 512 byte first stage of a legacy BIOS boot is written in assembly outside mvc. mvc compiles 64 bit code only on x86, so that assembly has to reach 64 bit mode before it jumps into the second stage | none |
+| Pointers, structures, volatile, `$asm`, linker scripts, freestanding mode | as present; no change | the earlier tests |
+
+Not run: no firmware, no BIOS, no emulator has loaded any of these images.
+
 ## Large frames (VF-27)
 
 On all three targets a block of more than 4080 bytes taken from the stack (a function's frame, or the area for the arguments of a call that go on

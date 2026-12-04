@@ -57,8 +57,10 @@ $fn: call_of(ptr cx, ptr n, ptr fnt, ptr name, int64 target, bool extend) -> ptr
     }
     emit_arguments_as(cx, at, temps, widths);
     $var: ptr r <- rdp(fnt, TY_RETURN);
+    $var: int64 convention <- 0;
+    $if (rd(fnt, TY_ABI) != 0) { convention <- W_WIN64; }
     $if (ty_kind(r) == K_VOID) {
-        ir_emit(cx, at, IR_CALL, 0 - 1, name as int64, target, list_len(params), 8);
+        ir_emit(cx, at, IR_CALL, 0 - 1, name as int64, target, list_len(params), 8 | convention);
         $ret value(cx, V_NONE, r, 0);
     }
     $var: int64 d <- 0;
@@ -66,7 +68,7 @@ $fn: call_of(ptr cx, ptr n, ptr fnt, ptr name, int64 target, bool extend) -> ptr
     $else { d <- ir_temp(cx, at); }
     $var: int64 w <- 8;
     $if (ty_is_float(r)) { w <- width_of(r); }
-    ir_emit(cx, at, IR_CALL, d, name as int64, target, list_len(params), w);
+    ir_emit(cx, at, IR_CALL, d, name as int64, target, list_len(params), w | convention);
     # a function compiled elsewhere may leave the upper bits of a narrow result undefined; the RISC-V convention returns every 32 bit value
     # sign extended, so there each narrow result is extended again as its type says
     $if ((extend || rd(cx, X_TARGET) == TARGET_RISCV64) && !ty_is_float(r) && ty_size(r) < 8) { d <- ir_value(cx, at, IR_EXTEND, d, 0, 0, width_of(r)); }

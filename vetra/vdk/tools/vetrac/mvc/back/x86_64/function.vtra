@@ -64,9 +64,15 @@ $fn: x_function(ptr cx, ptr f, int64 index) -> void {
         wrp(xf, XF_FN, f);
         wr(xf, XF_INDEX, index);
         wr(xf, XF_LOCALS, round_up(rd(f, IF_LOCALS), 16));
-        wr(xf, XF_FRAME, round_up(rd(xf, XF_LOCALS) + 8 * rd(f, IF_TEMPS) + 40, 16));
+        # in the Microsoft x64 convention rdi and rsi belong to the caller: two more slots below the five of the preserved registers
+        $var: bool win <- (bits & ATTR_WIN64) != 0;
+        $var: int64 kept <- 40;
+        $if (win) { kept <- 56; }
+        wr(xf, XF_FRAME, round_up(rd(xf, XF_LOCALS) + 8 * rd(f, IF_TEMPS) + kept, 16));
+        $var: int64 below <- rd(xf, XF_LOCALS) + 8 * rd(f, IF_TEMPS);
         $var: ptr out <- alloc(cx, 8);
-        wrp(xf, XF_PARAMS, x_locations(cx, parameter_widths(cx, f), out));
+        $if (win) { wrp(xf, XF_PARAMS, x_win64_locations(cx, parameter_widths(cx, f), out)); }
+        $else { wrp(xf, XF_PARAMS, x_locations(cx, parameter_widths(cx, f), out)); }
         wrp(xf, XF_ARGUMENTS, list_new(cx));
         $var: bool interrupt <- (bits & ATTR_INTERRUPT) != 0;
         # an interrupt entry saves every register the code can change; the count keeps the stack aligned with and without an error code
@@ -86,6 +92,12 @@ $fn: x_function(ptr cx, ptr f, int64 index) -> void {
         out_line(cx, "    movq %rsp, %rbp");
         x_reserve(cx, rd(xf, XF_FRAME));
         x_saved(cx, xf, rd(f, IF_SAVED), false);
+        $if (win) {
+            out_with(cx, "    movq %rdi, -", below + 48, "(%rbp)");
+            out_with(cx, "    movq %rsi, -", below + 56, "(%rbp)");
+            # firmware may have left the direction flag in any state the convention allows
+            out_line(cx, "    cld");
+        }
         $if (interrupt) { out_line(cx, "    cld"); }
         $var: int64 off <- 0;
         $while (off < buf_len(code)) {
@@ -95,6 +107,14 @@ $fn: x_function(ptr cx, ptr f, int64 index) -> void {
         x_local_label(cx, xf, "r", 0);
         out_line(cx, ":");
         x_saved(cx, xf, rd(f, IF_SAVED), true);
+        $if (win) {
+            out_text(cx, "    movq -");
+            out_number(cx, below + 48);
+            out_line(cx, "(%rbp), %rdi");
+            out_text(cx, "    movq -");
+            out_number(cx, below + 56);
+            out_line(cx, "(%rbp), %rsi");
+        }
         out_line(cx, "    movq %rbp, %rsp");
         out_line(cx, "    popq %rbp");
         $if (interrupt) {

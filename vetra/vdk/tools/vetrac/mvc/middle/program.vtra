@@ -230,9 +230,18 @@ $fn: resolve_signature(ptr cx, ptr g) -> void {
         $if (ty_is_aggregate(r)) { fail(cx, rdp(decl, N_TOK), "aggregate_value", "a structure, union or array is returned through a pointer"); }
         wrp(t, TY_RETURN, r);
     }
+    $var: ptr attrs <- rdp(decl, N_ATTR);
+    $if (attrs as int64 != 0 && (rd(attrs, AT_BITS) & ATTR_WIN64) != 0) { win64_signature(cx, rdp(decl, N_TOK), t); }
     wrp(g, G_TYPE, t);
     leave_module(cx, held);
     wr(g, G_STATE, 2);
+}
+# a function with a body in the Microsoft x64 convention keeps rdi and rsi for its caller; with floating point it would have to keep xmm6
+# to xmm15 as well, which mvc does not do
+$fn: check_win64(ptr cx, ptr at, ptr name, int64 bits) -> void {
+    $if ((bits & ATTR_INTERRUPT) != 0) { fail(cx, at, "bad_interrupt", "an interrupt handler is entered by the processor and has no calling convention"); }
+    $if (rd(cx, X_FLOAT) != 0) { fail(cx, at, "unsupported_construct", "a function in the win64 convention is not built with --float=scalar"); }
+    $if (str_eq(name, "main") && rd(cx, X_PROFILE) == PROFILE_USER) { fail(cx, at, "bad_main", "main of a user program is called in the convention of the target"); }
 }
 $fn: check_main(ptr cx, ptr at, ptr t) -> void {
     $var: ptr params <- rdp(t, TY_PARAMS);
@@ -260,6 +269,7 @@ $fn: lower_function(ptr cx, ptr g) -> void {
     $var: ptr name <- sym_text(cx, rd(decl, N_A));
     $if (foreign_file(cx, at)) { foreign_add(cx, name); $ret; }
     $if (str_eq(name, "main") && rd(cx, X_PROFILE) == PROFILE_USER) { check_main(cx, at, t); }
+    $if (rd(t, TY_ABI) != 0) { check_win64(cx, at, name, bits); }
     $var: ptr f <- alloc(cx, IF_BYTES);
     wrp(f, IF_NAME, name);
     $if (in_library(cx, at)) { wr(f, IF_LIBRARY, 1); }

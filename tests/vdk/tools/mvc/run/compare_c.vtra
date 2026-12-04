@@ -11,10 +11,11 @@ $fn: name_of(int64 k) -> ptr {
     $if (k == 2) { $ret "literals"; }
     $if (k == 3) { $ret "portable"; }
     $if (k == 4) { $ret "frame_guard"; }
+    $if (k == 5) { $ret "win64"; }
     $ret "traps";
 }
 $fn: show_log() -> void { $var: int64 n <- file_read("log.txt"); $if (n > 0) { print(file_bytes()); } }
-# the frame guard needs no floating point: both halves are built with general registers alone
+# the frame guard and the calling convention need no floating point: both halves are built with general registers alone
 $fn: one(ptr mvc, ptr folder, ptr name, bool floating) -> void {
     $var: ptr object <- joined(name, ".c.o");
     command_start("/usr/bin/clang");
@@ -49,8 +50,8 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr folder <- setting(argc, argv, "VETRA_TEST_DIR");
     $if (root as int64 == 0 || folder as int64 == 0) { print_line("VETRA_ROOT and VETRA_TEST_DIR are needed"); $ret 2; }
     $var: int64 k <- 0;
-    $while (k < 6) {
-        one(joined(root, "/bin/mvc"), folder, name_of(k), k != 4);
+    $while (k < 7) {
+        one(joined(root, "/bin/mvc"), folder, name_of(k), k != 4 && k != 5);
         k += 1;
     }
     $if (test_failures != 0) { $ret 1; }

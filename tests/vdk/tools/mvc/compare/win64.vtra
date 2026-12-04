@@ -1,0 +1,58 @@
+$lang: 6;
+# targets: x86_64
+# Calls between the Microsoft x64 convention and the System V one, with C on the other side (../run/fixtures/win64.c): direct, through
+# pointers and through a table, in both directions, with stack arguments, the 32 bytes of the caller, and rdi and rsi kept.
+$extern: "win64" {
+    $fn: c_ms_mix(int8 a, uint8 b, int16 c, uint16 d, int32 e, uint32 f, int64 g, uint64 h, int32 i) -> int64;
+    $fn: c_ms_none() -> int64;
+    $fn: c_ms_narrow(int64 a) -> int8;
+    $fn: c_ms_frame() -> int64;
+    $fn: c_ms_scribble() -> void;
+    $fn: c_ms_calls_plain($fn(int64, int64, int64, int64, int64, int64, int64, int64) -> int64 f, int64 base) -> int64;
+}
+$extern: "C" {
+    $fn: c_calls_ms(@abi("win64") $fn(int8, uint8, int16, uint16, int32, uint32, int64, uint64, int32) -> int64 f) -> int64;
+    $fn: c_keeps(@abi("win64") $fn(int8, uint8, int16, uint16, int32, uint32, int64, uint64, int32) -> int64 f) -> int64;
+}
+$struct: Services {
+    uint64 header;
+    @abi("win64") $fn() -> int64 none;
+    @abi("win64") $fn(int8, uint8, int16, uint16, int32, uint32, int64, uint64, int32) -> int64 mix;
+}
+$var: Services services;
+# six arguments in System V registers: rdi and rsi are changed by every call of it
+$fn: spread(int64 a, int64 b, int64 c, int64 d, int64 e, int64 f) -> int64 { $ret a + b + c + d + e + f; }
+$fn: weighted(int8 a, uint8 b, int16 c, uint16 d, int32 e, uint32 f, int64 g, uint64 h, int32 i) -> int64 {
+    $ret a as int64 + 3 * b as int64 + 5 * c as int64 + 7 * d as int64 + 11 * e as int64 + 13 * f as int64 + 17 * g + 19 * h as int64 + 23 * i as int64;
+}
+@abi("win64")
+$fn: ms_weighted(int8 a, uint8 b, int16 c, uint16 d, int32 e, uint32 f, int64 g, uint64 h, int32 i) -> int64 {
+    $var: Arr[uint8:9000] space;
+    space[8999] <- 1;
+    $if (spread(1, 2, 3, 4, 5, 6) != 21) { $ret 0; }
+    $ret weighted(a, b, c, d, e, f, g, h, i) + space[8999] as int64 - 1;
+}
+$fn: eight(int64 a, int64 b, int64 c, int64 d, int64 e, int64 f, int64 g, int64 h) -> int64 { $ret a * 100 + b + c + d + e + f + g + h * 1000; }
+$fn: main() -> int32 {
+    $var: int64 want <- weighted(-1, 200, -300, 40000, -5, 4000000000, -7, 8, -9);
+    $unsafe {
+        $if (c_ms_mix(-1, 200, -300, 40000, -5, 4000000000, -7, 8, -9) != want) { $ret 1; }
+        $if (c_ms_none() != 77 || c_ms_narrow(0x1234567F) != 127 || c_ms_narrow(255) != -1) { $ret 2; }
+        $if (c_ms_frame() != 0) { $ret 3; }
+        $var: int64 first <- 111;
+        $var: int64 second <- 222;
+        c_ms_scribble();
+        $if (first != 111 || second != 222) { $ret 4; }
+        $if (c_ms_calls_plain(eight, 9) != 8927) { $ret 5; }
+        $if (c_calls_ms(ms_weighted) != want) { $ret 6; }
+        $if (c_keeps(ms_weighted) != weighted(1, 2, 3, 4, 5, 6, 7, 8, 9)) { $ret 7; }
+    }
+    services.none <- c_ms_none;
+    services.mix <- ms_weighted;
+    $var: *Services table <- &services;
+    $if (table.none() != 77 || table.mix(-1, 200, -300, 40000, -5, 4000000000, -7, 8, -9) != want) { $ret 8; }
+    $var: @abi("win64") $fn(int8, uint8, int16, uint16, int32, uint32, int64, uint64, int32) -> int64 through <- ms_weighted;
+    $if (through(-1, 200, -300, 40000, -5, 4000000000, -7, 8, -9) != want) { $ret 9; }
+    $if (ms_weighted(1, 2, 3, 4, 5, 6, 7, 8, 9) != weighted(1, 2, 3, 4, 5, 6, 7, 8, 9)) { $ret 10; }
+    $ret 0;
+}

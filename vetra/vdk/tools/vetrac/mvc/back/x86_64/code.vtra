@@ -491,6 +491,10 @@ $fn: general_register(int64 k) -> ptr {
     $if (k == 2) { $ret "%rdx"; }
     $if (k == 3) { $ret "%rcx"; }
     $if (k == 4) { $ret "%r8"; }
+    # from 10 on: the four argument registers of the Microsoft x64 convention
+    $if (k == 10) { $ret "%rcx"; }
+    $if (k == 11) { $ret "%rdx"; }
+    $if (k == 12) { $ret "%r8"; }
     $ret "%r9";
 }
 $fn: system_register(int64 k) -> ptr {
@@ -540,6 +544,22 @@ $fn: x_locations(ptr cx, ptr widths, ptr out) -> ptr {
     wr(out, 0, round_up(stack, 16));
     $ret r;
 }
+# the Microsoft x64 places: argument k of the first four in a register, the others on the stack above the 32 bytes that the caller always
+# leaves for the called function. There are no floating or wide values.
+$fn: x_win64_locations(ptr cx, ptr widths, ptr out) -> ptr {
+    $var: ptr r <- list_new(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(widths)) {
+        $var: int64 place <- LOC_GENERAL * LOC_UNIT + 10 + i;
+        $if (i >= 4) { place <- LOC_STACK * LOC_UNIT + 32 + 8 * (i - 4); }
+        list_push(cx, r, place);
+        i <- i + 1;
+    }
+    $var: int64 stack <- 32;
+    $if (list_len(widths) > 4) { stack <- 32 + 8 * (list_len(widths) - 4); }
+    wr(out, 0, round_up(stack, 16));
+    $ret r;
+}
 # collected arguments are pairs (temporary, width word)
 # moves the stack pointer down; r11 counts the pages of a large block (it carries no argument)
 $fn: x_reserve(ptr cx, int64 bytes) -> void {
@@ -560,7 +580,9 @@ $fn: x_call(ptr cx, ptr xf, int64 d, ptr name, int64 target, int64 w) -> void {
     $var: int64 i <- 0;
     $while (i < list_len(args)) { list_push(cx, widths, list_get(args, i + 1)); i <- i + 2; }
     $var: ptr out <- alloc(cx, 8);
-    $var: ptr places <- x_locations(cx, widths, out);
+    $var: ptr places <- 0 as ptr;
+    $if ((w & W_WIN64) != 0) { places <- x_win64_locations(cx, widths, out); }
+    $else { places <- x_locations(cx, widths, out); }
     $var: int64 stack <- rd(out, 0);
     x_reserve(cx, stack);
     i <- 0;

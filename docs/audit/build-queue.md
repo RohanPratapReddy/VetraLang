@@ -109,6 +109,8 @@ No new language features; backend and link output only.
 - Raw flat binary output at a fixed address, headers stripped (`objcopy` acceptable).
 - Pointers, structures, volatile, inline assembly, linker scripts and freestanding mode: as present; verify.
 
+Done: `@abi("win64")`, `--format=efi`, `--format=binary` (`minimal-systems-compiler.md`, "Bootloader requirements of the owner"). No image has been started.
+
 ### `mvc`: toolchain requirements of the owner (2026-12-04, with the running `mvc` pass)
 
 - Freestanding output: no stack protectors and no stack probes by default (no thread local storage, no host handlers). Hosted large frame probing (VF-27) stays.

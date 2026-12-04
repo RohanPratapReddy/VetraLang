@@ -8,6 +8,8 @@ $const: int64 TY_ALIGN <- 16;
 $const: int64 TY_SIGNED <- 24;
 $const: int64 TY_ELEM <- 32;
 $const: int64 TY_COUNT <- 40;
+# a function type keeps its calling convention in the count word: 1 is the Microsoft x64 convention
+$const: int64 TY_ABI <- 40;
 $const: int64 TY_FIELDS <- 48;
 $const: int64 TY_NAME <- 56;
 $const: int64 TY_PARAMS <- 64;
@@ -136,6 +138,7 @@ $fn: ty_equal(ptr a, ptr b) -> bool {
     $if (ty_kind(a) == K_FN) {
         $var: ptr pa <- rdp(a, TY_PARAMS);
         $var: ptr pb <- rdp(b, TY_PARAMS);
+        $if (rd(a, TY_ABI) != rd(b, TY_ABI)) { $ret false; }
         $if (list_len(pa) != list_len(pb) || !ty_equal(rdp(a, TY_RETURN), rdp(b, TY_RETURN))) { $ret false; }
         $var: int64 i <- 0;
         $while (i < list_len(pa)) { $if (!ty_equal(list_get(pa, i) as ptr, list_get(pb, i) as ptr)) { $ret false; } i <- i + 1; }
@@ -153,7 +156,7 @@ $fn: ty_describe(ptr cx, ptr b, ptr t) -> void {
     $else $if (k == K_FLOAT) { $if (ty_size(t) == 4) { buf_str(cx, b, "float32"); } $else $if (ty_size(t) == 8) { buf_str(cx, b, "float64"); } $else { buf_str(cx, b, "float80"); } }
     $else $if (k == K_PTR) { $if (rd(t, TY_ELEM) == 0) { buf_str(cx, b, "ptr"); } $else { buf_str(cx, b, "*"); ty_describe(cx, b, ty_elem(t)); } }
     $else $if (k == K_ARRAY) { buf_str(cx, b, "Arr["); ty_describe(cx, b, ty_elem(t)); buf_str(cx, b, ":"); buf_dec(cx, b, rd(t, TY_COUNT)); buf_str(cx, b, "]"); }
-    $else $if (k == K_FN) { buf_str(cx, b, "function pointer"); }
+    $else $if (k == K_FN) { $if (rd(t, TY_ABI) != 0) { buf_str(cx, b, "win64 "); } buf_str(cx, b, "function pointer"); }
     $else { buf_str(cx, b, sym_text(cx, rd(t, TY_NAME))); }
 }
 $fn: fail_types(ptr cx, ptr at, ptr name, ptr detail, ptr have, ptr want) -> void {
@@ -233,6 +236,19 @@ $fn: types_init(ptr cx) -> void {
     basic_type(cx, "void", t_void(cx));
 }
 
+# marks a function type as Microsoft x64; floating values have their own places there, which mvc does not generate
+$fn: win64_signature(ptr cx, ptr at, ptr t) -> void {
+    $var: ptr params <- rdp(t, TY_PARAMS);
+    $var: int64 i <- 0;
+    $var: bool floating <- ty_is_float(rdp(t, TY_RETURN));
+    $while (i < list_len(params)) {
+        $if (ty_is_float(list_get(params, i) as ptr)) { floating <- true; }
+        i <- i + 1;
+    }
+    $if (floating) { fail(cx, at, "unsupported_construct", "floating values are not passed in the win64 convention of mvc"); }
+    wr(t, TY_ABI, 1);
+}
+
 # ---- type expressions and layout ------------------------------------------------------------------------------------------------------
 $fn: resolve_type(ptr cx, ptr n) -> ptr {
     $var: int64 k <- rd(n, N_KIND);
@@ -260,6 +276,7 @@ $fn: resolve_type(ptr cx, ptr n) -> ptr {
         wrp(t, TY_PARAMS, params);
         wrp(t, TY_RETURN, t_void(cx));
         $if (rd(n, N_C) != 0) { wrp(t, TY_RETURN, resolve_type_shallow(cx, rdp(n, N_C))); }
+        $if (rd(n, N_A) != 0) { win64_signature(cx, at, t); }
         $ret t;
     }
     $var: ptr t <- resolve_type_shallow(cx, n);

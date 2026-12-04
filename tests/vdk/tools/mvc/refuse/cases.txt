@@ -423,6 +423,48 @@ $obj: Thing { }
 $fn: go(int64 a) -> int64 { $ret $typeof(a); }
 === exception_throw | unsupported_construct |
 $fn: go() -> void { $raise; }
+=== abi_unknown | unsupported_abi |
+@abi("fastcall")
+$fn: go() -> void { }
+=== abi_other_target | unsupported_target | --profile=kernel --target=arm64
+@abi("win64")
+$fn: go() -> void { }
+=== abi_mismatch | type_mismatch |
+$fn: plain() -> void { }
+$fn: go() -> void { $var: @abi("win64") $fn() -> void f <- plain; }
+=== abi_mismatch_back | type_mismatch |
+@abi("win64")
+$fn: foreign() -> void { }
+$fn: go() -> void { $var: $fn() -> void f <- foreign; }
+=== abi_interrupt | bad_interrupt | --profile=kernel
+@abi("win64") @interrupt
+$fn: tick() -> void { }
+=== abi_floating_value | unsupported_construct | --float=scalar
+$var: @abi("win64") $fn(float64) -> void f;
+=== abi_floating_build | unsupported_construct | --float=scalar
+@abi("win64")
+$fn: go() -> void { }
+=== abi_main | bad_main |
+@abi("win64")
+$fn: main() -> int32 { $ret 0; }
+=== abi_on_variable | bad_attribute |
+@abi("win64")
+$var: int64 x;
+=== abi_on_extern_variable | bad_attribute |
+$extern: "win64" $var: int64 x;
+=== abi_on_field | bad_attribute |
+$struct: S { @abi("win64") int64 x; }
+$var: S s;
+=== abi_on_type | expected_token |
+$var: @abi("win64") int64 x;
+=== efi_user | profile_refused | --format=efi
+$fn: go() -> void { }
+=== binary_user | profile_refused | --format=binary
+$fn: go() -> void { }
+=== efi_object | output_format | --profile=firmware --format=efi
+$fn: go() -> void { }
+=== binary_object | output_format | --profile=kernel --format=binary
+$fn: go() -> void { }
 === cfg_misspelt_value | unknown_cfg |
 @cfg(target_os = "linxu")
 $fn: go() -> void { }

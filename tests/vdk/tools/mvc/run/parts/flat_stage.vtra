@@ -1,0 +1,22 @@
+$lang: 6;
+# a second stage loader as flat bytes: raw assembly before it has entered 64 bit mode and jumps to its first byte. Built and read, never run.
+$var: Arr[uint8:16384] stage_stack;
+$var: uint64 zeroed_word;
+@used
+$var: uint64 marker <- 0x1122334455667788;
+@used
+$var: *uint64 points <- &marker;
+
+$fn: stage_main() -> void {
+    zeroed_word <- *points;
+    write_volatile(0xB8000 as *uint16, 0x0756);
+}
+@naked @section(".entry")
+$fn: stage_start() -> void {
+    $asm: ($target <- "x86_64") {
+        cli
+        lea rsp, [rip + stage_stack + 16384]
+        call stage_main
+        hlt
+    }
+}

@@ -14,7 +14,11 @@ $const: int64 CF_OBJECTS <- 64;
 $const: int64 CF_ARGUMENTS <- 72;
 $const: int64 CF_PIC <- 80;
 $const: int64 CF_MODEL <- 88;
-$const: int64 CF_BYTES <- 96;
+$const: int64 CF_FORMAT <- 96;
+$const: int64 CF_BYTES <- 104;
+# what a linked image is: ELF (0), a PE32+ UEFI application, or the bytes alone for a loader that knows the address
+$const: int64 FORMAT_EFI <- 1;
+$const: int64 FORMAT_BINARY <- 2;
 $const: int64 OUTPUT_ASSEMBLY <- 1;
 $const: int64 OUTPUT_OBJECT <- 2;
 $const: int64 OUTPUT_PROGRAM <- 3;
@@ -89,6 +93,23 @@ $fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
 $fn: link_program(ptr cx, ptr cf, ptr object, ptr output) -> bool {
     $if (rd(cf, CF_LINKER) == 0) { die("there is no linker for this target on this host; give one with --ld=PATH or build an object with -c"); }
     $var: ptr l <- command_list(cx, rdp(cf, CF_LINKER));
+    $if (rd(cf, CF_FORMAT) == FORMAT_EFI) {
+        # the PE emulation of the GNU linker reads the ELF object, writes PE32+ and lists the addresses held in data in .reloc, so that
+        # the firmware can load the image anywhere; no time stamp, so that the same source gives the same bytes
+        add_word(cx, l, "-m");
+        add_word(cx, l, "i386pep");
+        add_word(cx, l, "--subsystem");
+        add_word(cx, l, "10");
+        add_word(cx, l, "--no-insert-timestamp");
+        add_word(cx, l, "-e");
+        add_word(cx, l, rdp(cf, CF_ENTRY));
+        add_word(cx, l, "-o");
+        add_word(cx, l, output);
+        add_word(cx, l, object);
+        $ret run_tool(cx, l, "linking");
+    }
+    # the loaded bytes of the image alone, from the lowest address of the script on: no headers, no symbols, no zeroed memory at the end
+    $if (rd(cf, CF_FORMAT) == FORMAT_BINARY) { add_word(cx, l, "--oformat=binary"); }
     $if (rd(cf, CF_PIC) != 0) {
         # an image that can be placed anywhere: no relocation in the code; addresses held in data stay as relative relocations
         add_word(cx, l, "-pie");

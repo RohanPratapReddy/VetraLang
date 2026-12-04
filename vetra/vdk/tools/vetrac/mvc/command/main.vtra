@@ -16,6 +16,7 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "  --red-zone=off          the x86_64 red zone is never used, so no other value exists\n");
     put_str(fd, "  --code-model=low|high   firmware and kernel images linked without a script: at 1 MiB or in the highest 2 GiB\n");
     put_str(fd, "  --pic                   link a position independent image\n");
+    put_str(fd, "  --format=elf|efi|binary firmware and kernel images: ELF, a PE32+ UEFI application, or the bytes alone (needs -T)\n");
     put_str(fd, "  --bypass=refuse|permit  bypass tags (default refuse)\n");
     put_str(fd, "  --sync=honor|refuse     sync tags (default honor)\n");
     put_str(fd, "  -T SCRIPT  --entry=SYM  linker script and entry symbol\n");
@@ -74,6 +75,9 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (str_eq(w, "--code-model=low")) { wr(cf, CF_MODEL, MODEL_LOW); }
         $else $if (str_eq(w, "--code-model=high")) { wr(cf, CF_MODEL, MODEL_HIGH); }
         $else $if (str_eq(w, "--pic")) { wr(cf, CF_PIC, 1); }
+        $else $if (str_eq(w, "--format=elf")) { wr(cf, CF_FORMAT, 0); }
+        $else $if (str_eq(w, "--format=efi")) { wr(cf, CF_FORMAT, FORMAT_EFI); }
+        $else $if (str_eq(w, "--format=binary")) { wr(cf, CF_FORMAT, FORMAT_BINARY); }
         $else $if (str_eq(w, "--checks=on")) { wr(cx, X_CHECKS, 1); }
         $else $if (str_eq(w, "--checks=off")) { wr(cx, X_CHECKS, 0); }
         $else $if (str_eq(w, "--bypass=refuse")) { wr(cx, X_BYPASS_GATE, 0); }
@@ -96,6 +100,32 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
     $if (rd(cx, X_FLOAT) != 0 && rd(cx, X_PROFILE) != PROFILE_USER) { die("error[profile_refused]: --float=scalar is accepted in the user profile only; firmware and kernel programs have no floating point"); }
     $if (rd(cf, CF_MODEL) != 0 && rd(cx, X_PROFILE) == PROFILE_USER) { command_error("a code model places firmware and kernel images; a user program has none to choose", "--code-model"); }
     $if (rd(cf, CF_MODEL) != 0 && rd(cf, CF_PIC) != 0) { command_error("a position independent image has no fixed place", "--code-model with --pic"); }
+    check_format(cx, cf);
+}
+# --format=efi and --format=binary make linked firmware or kernel images; what each cannot take is refused
+$fn: check_format(ptr cx, ptr cf) -> void {
+    $var: int64 format <- rd(cf, CF_FORMAT);
+    $if (format == 0) { $ret; }
+    $if (rd(cx, X_PROFILE) == PROFILE_USER) { die("error[profile_refused]: --format=efi and --format=binary make firmware and kernel images, not user programs"); }
+    $if (rd(cf, CF_KIND) == OUTPUT_ASSEMBLY || rd(cf, CF_KIND) == OUTPUT_OBJECT) { die("error[output_format]: --format names a linked image; it cannot go with -S or -c"); }
+    $if (rd(cf, CF_PIC) != 0 || rd(cf, CF_MODEL) != 0) { die("error[output_format]: --pic and --code-model belong to ELF images"); }
+    wr(cf, CF_KIND, OUTPUT_PROGRAM);
+    $if (format == FORMAT_BINARY) {
+        $if (rd(cf, CF_SCRIPT) == 0) { die("error[output_format]: a flat binary is placed by a linker script (-T), which also puts the entry first"); }
+        $ret;
+    }
+    $if (rd(cx, X_TARGET) != TARGET_X86_64) { die("error[output_format]: .efi images are written for x86_64 only"); }
+    $if (rd(cf, CF_SCRIPT) != 0) { die("error[output_format]: an .efi image takes no linker script; the PE layout is the linker's"); }
+    # objects built by other compilers may use relocations that the PE emulation resolves wrongly
+    $if (list_len(rdp(cf, CF_OBJECTS)) != 0) { die("error[output_format]: an .efi image is linked from the mvc unit alone"); }
+    $if (rd(cf, CF_ENTRY) == 0) { wrp(cf, CF_ENTRY, "efi_main"); }
+}
+# the firmware calls the entry in the Microsoft x64 convention
+$fn: check_efi_entry(ptr cx, ptr cf) -> void {
+    $var: ptr g <- global_find(cx, sym_of(cx, rdp(cf, CF_ENTRY)));
+    $if (g as int64 == 0 || rd(g, G_KIND) != GK_FN || rd(rdp(g, G_DECL), N_D) == 0 || rd(rdp(g, G_TYPE), TY_ABI) == 0) {
+        die("error[bad_entry]: the entry of an .efi image (efi_main, or --entry=NAME) is a function of the program marked @abi(\"win64\")");
+    }
 }
 $fn: initialise(ptr cx, ptr cf) -> void {
     wr(cx, X_PROFILE, PROFILE_USER);
@@ -142,6 +172,7 @@ $fn: build_command(ptr cx, ptr cf) -> int64 {
     $if (rd(cf, CF_OUTPUT) == 0) { wrp(cf, CF_OUTPUT, default_output(cx, cf)); }
     $if (str_eq(rdp(cf, CF_OUTPUT), rdp(cf, CF_INPUT))) { command_error("the output would overwrite the source", rdp(cf, CF_INPUT)); }
     $var: ptr text <- compile(cx, cf);
+    $if (rd(cf, CF_FORMAT) == FORMAT_EFI) { check_efi_entry(cx, cf); }
     $if (!produce(cx, cf, text)) { $ret 1; }
     $ret 0;
 }

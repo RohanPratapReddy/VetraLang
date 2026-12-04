@@ -87,6 +87,8 @@ $const: int64 ATTR_NAKED <- 16;
 $const: int64 ATTR_INTERRUPT <- 32;
 $const: int64 ATTR_USED <- 64;
 $const: int64 ATTR_WEAK <- 128;
+# @abi("win64"): the Microsoft x64 calling convention (UEFI)
+$const: int64 ATTR_WIN64 <- 256;
 
 # assembly block: input list, output expression, body text, length; flags: the block is for the build target; clobbered saved registers
 $const: int64 MAX_REGIONS <- 8;
@@ -223,11 +225,32 @@ $fn: regions_closed(ptr cx, ptr ps) -> void {
 }
 
 # ---- types ------------------------------------------------------------------------------------------------------------------------------
+# the text after $extern: or inside @abi( ): whether it names the Microsoft x64 convention. "C" is the convention of the target.
+$fn: parse_abi_name(ptr cx, ptr ps) -> bool {
+    $var: ptr at <- tok(ps);
+    $if (tok_kind(ps) != T_STR) { fail(cx, at, "unsupported_abi", "a calling convention is \"C\", \"sysv64\" or \"win64\""); }
+    $var: ptr w <- tok_val(ps) as ptr;
+    advance(ps);
+    $if (str_eq(w, "C")) { $ret false; }
+    $if (!str_eq(w, "sysv64") && !str_eq(w, "win64")) { fail(cx, at, "unsupported_abi", "a calling convention is \"C\", \"sysv64\" or \"win64\""); }
+    $if (rd(cx, X_TARGET) != TARGET_X86_64) { fail(cx, at, "unsupported_target", "sysv64 and win64 are conventions of x86_64; other targets have \"C\" only"); }
+    $ret str_eq(w, "win64");
+}
 $fn: parse_type(ptr cx, ptr ps) -> ptr {
     $var: ptr at <- tok(ps);
     enter(cx, ps);
     $var: ptr n <- 0 as ptr;
-    $if (accept(ps, 42)) {
+    $if (accept(ps, 64)) {
+        # @abi("win64") $fn(...): a function pointer type with its calling convention
+        $if (tok_kind(ps) != T_IDENT || !str_eq(sym_text(cx, tok_val(ps)), "abi")) { fail(cx, tok(ps), "unsupported_construct", "the only attribute of a type is @abi"); }
+        advance(ps);
+        expect(cx, ps, 40, "(");
+        $var: bool win <- parse_abi_name(cx, ps);
+        expect(cx, ps, 41, ")");
+        $if (!at_word(cx, ps, "$fn")) { fail(cx, tok(ps), "expected_token", "$fn after @abi in a type"); }
+        n <- parse_type(cx, ps);
+        $if (win) { wr(n, N_A, 1); }
+    } $else $if (accept(ps, 42)) {
         $if (at_word(cx, ps, "mut") || at_word(cx, ps, "const")) { advance(ps); }
         n <- node(cx, ps, NT_PTR, at);
         wrp(n, N_A, parse_type(cx, ps));
@@ -768,6 +791,10 @@ $fn: parse_attributes(ptr cx, ptr ps) -> ptr {
                 wrp(a, AT_SECTION, sn);
                 advance(ps);
                 expect(cx, ps, 41, ")");
+            } $else $if (str_eq(w, "abi")) {
+                expect(cx, ps, 40, "(");
+                $if (parse_abi_name(cx, ps)) { wr(a, AT_BITS, rd(a, AT_BITS) | ATTR_WIN64); }
+                expect(cx, ps, 41, ")");
             } $else $if (str_eq(w, "naked")) { wr(a, AT_BITS, rd(a, AT_BITS) | ATTR_NAKED); }
             $else $if (str_eq(w, "interrupt")) { wr(a, AT_BITS, rd(a, AT_BITS) | ATTR_INTERRUPT); }
             $else $if (str_eq(w, "used")) { wr(a, AT_BITS, rd(a, AT_BITS) | ATTR_USED); }
@@ -840,6 +867,11 @@ $fn: parse_aggregate(ptr cx, ptr ps, int64 kind, ptr attrs, ptr at) -> void {
         $var: ptr f <- node(cx, ps, ND_PARAM, tok(ps));
         wrp(f, N_ATTR, fa);
         wrp(f, N_B, parse_type(cx, ps));
+        # written before a field, @abi belongs to its function pointer type (a table of firmware services)
+        $if (fa as int64 != 0 && (rd(fa, AT_BITS) & ATTR_WIN64) != 0) {
+            $if (rd(rdp(f, N_B), N_KIND) != NT_FN) { fail(cx, rdp(fa, AT_TOKEN), "bad_attribute", "@abi stands before a function pointer"); }
+            wr(rdp(f, N_B), N_A, 1);
+        }
         wrp(f, N_TOK, tok(ps));
         wr(f, N_A, expect_name(cx, ps));
         expect(cx, ps, 59, "; after the field");
@@ -873,10 +905,18 @@ $fn: parse_enum(ptr cx, ptr ps, ptr at) -> void {
     add_declaration(cx, n);
 }
 # what follows $extern: "C": a function (with a body it is exported under its name) or a variable defined elsewhere
-$fn: parse_foreign(ptr cx, ptr ps, ptr attrs) -> void {
+$fn: parse_foreign(ptr cx, ptr ps, ptr attrs, bool win) -> void {
     $var: ptr at <- tok(ps);
-    $if (accept_word(cx, ps, "$fn")) { parse_function(cx, ps, attrs, FL_EXTERN, at); $ret; }
+    $if (accept_word(cx, ps, "$fn")) {
+        $if (win) {
+            $if (attrs as int64 == 0) { attrs <- alloc(cx, AT_BYTES); wrp(attrs, AT_TOKEN, at); }
+            wr(attrs, AT_BITS, rd(attrs, AT_BITS) | ATTR_WIN64);
+        }
+        parse_function(cx, ps, attrs, FL_EXTERN, at);
+        $ret;
+    }
     $if (!accept_word(cx, ps, "$var")) { fail(cx, at, "unsupported_construct", "$extern is followed by a function or a variable"); }
+    $if (win || (attrs as int64 != 0 && (rd(attrs, AT_BITS) & ATTR_WIN64) != 0)) { fail(cx, at, "bad_attribute", "a calling convention belongs to a function"); }
     $var: ptr n <- parse_binding(cx, ps, ND_VAR, at);
     wr(n, N_FLAGS, FL_EXTERN);
     wrp(n, N_ATTR, attrs);
@@ -892,20 +932,20 @@ $fn: parse_declaration(ptr cx, ptr ps) -> void {
     $if (flags != 0) { fail(cx, at, "expected_token", "$unsafe at module level is followed by $fn"); }
     $if (accept_word(cx, ps, "$extern")) {
         accept(ps, 58);
-        $if (tok_kind(ps) != T_STR || !str_eq(tok_val(ps) as ptr, "C")) { fail(cx, tok(ps), "unsupported_abi", "the only foreign calling convention is \"C\""); }
-        advance(ps);
+        $var: bool win <- parse_abi_name(cx, ps);
         $if (accept(ps, 123)) {
             $while (!at_punct(ps, 125)) {
                 $if (cfg_removed(cx, ps)) { $continue; }
                 $var: ptr a <- parse_attributes(cx, ps);
-                parse_foreign(cx, ps, a);
+                parse_foreign(cx, ps, a, win);
             }
             advance(ps);
         } $else {
-            parse_foreign(cx, ps, attrs);
+            parse_foreign(cx, ps, attrs, win);
         }
         $ret;
     }
+    $if (attrs as int64 != 0 && (rd(attrs, AT_BITS) & ATTR_WIN64) != 0) { fail(cx, rdp(attrs, AT_TOKEN), "bad_attribute", "@abi stands before a $fn, an $extern or a function pointer type"); }
     $if (accept_word(cx, ps, "$var")) {
         $var: ptr n <- parse_binding(cx, ps, ND_VAR, at);
         wrp(n, N_ATTR, attrs);
