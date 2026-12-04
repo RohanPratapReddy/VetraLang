@@ -14,9 +14,23 @@ $lang: 6;
 #   c_strtok_r(&uint8 s, &uint8 delim, &uint64 saveptr) -> &uint8   reentrant tokenizer: skips leading delimiters, writes a NUL over the delimiter that ends
 #                                                                the token; saveptr holds the address of the rest; 0 when no token is left
 
+# a reference has no arithmetic: places in a byte string are computed through these. clib_at checks no bound; clib_null is the null pointer
+$fn:"clib_at"(&uint8 p, uint64 i) -> &uint8 {
+    $ret ((p as uint64) + i) as ptr as &uint8;
+}
+
+$fn:"clib_ref"(uint64 a) -> &uint8 {
+    $ret a as ptr as &uint8;
+}
+
+$fn:"clib_null"() -> &uint8 {
+    $var: uint64 zero <- 0;
+    $ret zero as ptr as &uint8;
+}
+
 $fn:"c_strlen"(&uint8 s) -> uint64 {
     $var: uint64 i <- 0;
-    $while (*(s + i) != 0) {
+    $while (*clib_at(s, i) != 0) {
         i += 1;
     }
     $ret i;
@@ -24,7 +38,7 @@ $fn:"c_strlen"(&uint8 s) -> uint64 {
 
 $fn:"c_strnlen"(&uint8 s, uint64 maxlen) -> uint64 {
     $var: uint64 i <- 0;
-    $while (i < maxlen && *(s + i) != 0) {
+    $while (i < maxlen && *clib_at(s, i) != 0) {
         i += 1;
     }
     $ret i;
@@ -32,13 +46,13 @@ $fn:"c_strnlen"(&uint8 s, uint64 maxlen) -> uint64 {
 
 $fn:"c_strcmp"(&uint8 a, &uint8 b) -> int32 {
     $var: uint64 i <- 0;
-    $while (*(a + i) != 0 && *(a + i) == *(b + i)) {
+    $while (*clib_at(a, i) != 0 && *clib_at(a, i) == *clib_at(b, i)) {
         i += 1;
     }
-    $if (*(a + i) == *(b + i)) {
+    $if (*clib_at(a, i) == *clib_at(b, i)) {
         $ret 0;
     }
-    $if (*(a + i) < *(b + i)) {
+    $if (*clib_at(a, i) < *clib_at(b, i)) {
         $ret 0 - 1;
     }
     $ret 1;
@@ -47,13 +61,13 @@ $fn:"c_strcmp"(&uint8 a, &uint8 b) -> int32 {
 $fn:"c_strncmp"(&uint8 a, &uint8 b, uint64 n) -> int32 {
     $var: uint64 i <- 0;
     $while (i < n) {
-        $if (*(a + i) != *(b + i)) {
-            $if (*(a + i) < *(b + i)) {
+        $if (*clib_at(a, i) != *clib_at(b, i)) {
+            $if (*clib_at(a, i) < *clib_at(b, i)) {
                 $ret 0 - 1;
             }
             $ret 1;
         }
-        $if (*(a + i) == 0) {
+        $if (*clib_at(a, i) == 0) {
             $ret 0;
         }
         i += 1;
@@ -65,15 +79,15 @@ $fn:"c_strchr"(&uint8 s, int32 ch) -> &uint8 {
     $var: uint64 i <- 0;
     $var: uint64 want <- (ch as int64) as uint64 & 0xFF;
     $loop {
-        $if ((*(s + i) as uint64) == want) {
-            $ret s + i;
+        $if (((*clib_at(s, i)) as uint64) == want) {
+            $ret clib_at(s, i);
         }
-        $if (*(s + i) == 0) {
-            $ret 0;
+        $if (*clib_at(s, i) == 0) {
+            $ret clib_null();
         }
         i += 1;
     }
-    $ret 0;
+    $ret clib_null();
 }
 
 $fn:"c_strrchr"(&uint8 s, int32 ch) -> &uint8 {
@@ -82,48 +96,48 @@ $fn:"c_strrchr"(&uint8 s, int32 ch) -> &uint8 {
     $var: uint64 last <- 0;
     $var: bool found <- false;
     $loop {
-        $if ((*(s + i) as uint64) == want) {
+        $if (((*clib_at(s, i)) as uint64) == want) {
             last <- i;
             found <- true;
         }
-        $if (*(s + i) == 0) {
+        $if (*clib_at(s, i) == 0) {
             $if (found) {
-                $ret s + last;
+                $ret clib_at(s, last);
             }
-            $ret 0;
+            $ret clib_null();
         }
         i += 1;
     }
-    $ret 0;
+    $ret clib_null();
 }
 
-$fn:"c_strstr"(&uint8 hay, &uint8 needle) -> &uint8 {
+$fn:"c_strstr"['a](&'a uint8 hay, &uint8 needle) -> &'a uint8 {
     $var: uint64 i <- 0;
     $var: uint64 j <- 0;
     $if (*needle == 0) {
         $ret hay;
     }
-    $while (*(hay + i) != 0) {
+    $while (*clib_at(hay, i) != 0) {
         j <- 0;
-        $while (*(needle + j) != 0 && *(hay + i + j) == *(needle + j)) {
+        $while (*clib_at(needle, j) != 0 && *clib_at(hay, i + j) == *clib_at(needle, j)) {
             j += 1;
         }
-        $if (*(needle + j) == 0) {
-            $ret hay + i;
+        $if (*clib_at(needle, j) == 0) {
+            $ret clib_at(hay, i);
         }
-        $if (*(hay + i + j) == 0) {
-            $ret 0;
+        $if (*clib_at(hay, i + j) == 0) {
+            $ret clib_null();
         }
         i += 1;
     }
-    $ret 0;
+    $ret clib_null();
 }
 
 # clib_in_set(set, byte) -> is byte one of the bytes of the NUL terminated set (byte 0 is never a member)
 $fn:"clib_in_set"(&uint8 set, uint64 byte) -> bool {
     $var: uint64 i <- 0;
-    $while (*(set + i) != 0) {
-        $if ((*(set + i) as uint64) == byte) {
+    $while (*clib_at(set, i) != 0) {
+        $if (((*clib_at(set, i)) as uint64) == byte) {
             $ret true;
         }
         i += 1;
@@ -133,7 +147,7 @@ $fn:"clib_in_set"(&uint8 set, uint64 byte) -> bool {
 
 $fn:"c_strspn"(&uint8 s, &uint8 accept) -> uint64 {
     $var: uint64 i <- 0;
-    $while (*(s + i) != 0 && clib_in_set(accept, *(s + i) as uint64)) {
+    $while (*clib_at(s, i) != 0 && clib_in_set(accept, (*clib_at(s, i)) as uint64)) {
         i += 1;
     }
     $ret i;
@@ -141,87 +155,87 @@ $fn:"c_strspn"(&uint8 s, &uint8 accept) -> uint64 {
 
 $fn:"c_strcspn"(&uint8 s, &uint8 reject) -> uint64 {
     $var: uint64 i <- 0;
-    $while (*(s + i) != 0 && !clib_in_set(reject, *(s + i) as uint64)) {
+    $while (*clib_at(s, i) != 0 && !clib_in_set(reject, (*clib_at(s, i)) as uint64)) {
         i += 1;
     }
     $ret i;
 }
 
-$fn:"c_strpbrk"(&uint8 s, &uint8 accept) -> &uint8 {
+$fn:"c_strpbrk"['a](&'a uint8 s, &uint8 accept) -> &'a uint8 {
     $var: uint64 i <- c_strcspn(s, accept);
-    $if (*(s + i) == 0) {
-        $ret 0;
+    $if (*clib_at(s, i) == 0) {
+        $ret clib_null();
     }
-    $ret s + i;
+    $ret clib_at(s, i);
 }
 
-$fn:"c_strcpy"(&uint8 dst, &uint8 src) -> &uint8 {
+$fn:"c_strcpy"['a](&'a uint8 dst, &uint8 src) -> &'a uint8 {
     $var: uint64 i <- 0;
-    $while (*(src + i) != 0) {
-        *(dst + i) <- *(src + i);
+    $while (*clib_at(src, i) != 0) {
+        *clib_at(dst, i) <- *clib_at(src, i);
         i += 1;
     }
-    *(dst + i) <- 0;
+    *clib_at(dst, i) <- 0;
     $ret dst;
 }
 
-$fn:"c_strncpy"(&uint8 dst, &uint8 src, uint64 n) -> &uint8 {
+$fn:"c_strncpy"['a](&'a uint8 dst, &uint8 src, uint64 n) -> &'a uint8 {
     $var: uint64 i <- 0;
-    $while (i < n && *(src + i) != 0) {
-        *(dst + i) <- *(src + i);
+    $while (i < n && *clib_at(src, i) != 0) {
+        *clib_at(dst, i) <- *clib_at(src, i);
         i += 1;
     }
     $while (i < n) {
-        *(dst + i) <- 0;
+        *clib_at(dst, i) <- 0;
         i += 1;
     }
     $ret dst;
 }
 
-$fn:"c_strcat"(&uint8 dst, &uint8 src) -> &uint8 {
-    c_strcpy(dst + c_strlen(dst), src);
+$fn:"c_strcat"['a](&'a uint8 dst, &uint8 src) -> &'a uint8 {
+    c_strcpy(clib_at(dst, c_strlen(dst)), src);
     $ret dst;
 }
 
-$fn:"c_strncat"(&uint8 dst, &uint8 src, uint64 n) -> &uint8 {
+$fn:"c_strncat"['a](&'a uint8 dst, &uint8 src, uint64 n) -> &'a uint8 {
     $var: uint64 at <- c_strlen(dst);
     $var: uint64 i <- 0;
-    $while (i < n && *(src + i) != 0) {
-        *(dst + at + i) <- *(src + i);
+    $while (i < n && *clib_at(src, i) != 0) {
+        *clib_at(dst, at + i) <- *clib_at(src, i);
         i += 1;
     }
-    *(dst + at + i) <- 0;
+    *clib_at(dst, at + i) <- 0;
     $ret dst;
 }
 
-$fn:"c_strtok_r"(&uint8 s, &uint8 delim, &uint64 saveptr) -> &uint8 {
+$fn:"c_strtok_r"['a](&'a uint8 s, &uint8 delim, &uint64 saveptr) -> &'a uint8 {
     $var: &uint8 p <- s;
     $var: uint64 end <- 0;
-    $if (p == 0) {
-        p <- *saveptr as &uint8;
-        $if (p == 0) {
-            $ret 0;
+    $if ((p as uint64) == 0) {
+        p <- clib_ref(*saveptr);
+        $if ((p as uint64) == 0) {
+            $ret clib_null();
         }
     }
-    p <- p + c_strspn(p, delim);
+    p <- clib_at(p, c_strspn(p, delim));
     $if (*p == 0) {
         *saveptr <- p as uint64;
-        $ret 0;
+        $ret clib_null();
     }
     end <- c_strcspn(p, delim);
-    $if (*(p + end) == 0) {
-        *saveptr <- (p + end) as uint64;
+    $if (*clib_at(p, end) == 0) {
+        *saveptr <- (p as uint64) + end;
         $ret p;
     }
-    *(p + end) <- 0;
-    *saveptr <- (p + end + 1) as uint64;
+    *clib_at(p, end) <- 0;
+    *saveptr <- (p as uint64) + end + 1;
     $ret p;
 }
 
 # wide strings over wchar_t (uint32 elements, 4 bytes each; the pointers are byte addresses of &uint32 objects)
 #   c_wcslen(&uint32 s) -> uint64, c_wcscmp(&uint32 a, &uint32 b) -> int32 (-1, 0, 1 by unsigned element), c_wmemcpy(&uint32 d, &uint32 s, uint64 n) -> &uint32
 $fn:"clib_wide_at"(&uint32 p, uint64 i) -> uint64 {
-    $ret *((p as uint64 + i * 4) as &uint32) as uint64;
+    $ret (*(((p as uint64) + i * 4) as ptr as &uint32)) as uint64;
 }
 
 $fn:"c_wcslen"(&uint32 s) -> uint64 {
@@ -246,10 +260,10 @@ $fn:"c_wcscmp"(&uint32 a, &uint32 b) -> int32 {
     $ret 1;
 }
 
-$fn:"c_wmemcpy"(&uint32 d, &uint32 s, uint64 n) -> &uint32 {
+$fn:"c_wmemcpy"['a](&'a uint32 d, &uint32 s, uint64 n) -> &'a uint32 {
     $var: uint64 i <- 0;
     $while (i < n) {
-        *((d as uint64 + i * 4) as &uint32) <- *((s as uint64 + i * 4) as &uint32);
+        *(((d as uint64) + i * 4) as ptr as &uint32) <- *(((s as uint64) + i * 4) as ptr as &uint32);
         i += 1;
     }
     $ret d;

@@ -12,28 +12,21 @@ $lang: 6;
 #       is taken as a path; otherwise the candidates lib<name>.so.6 (c, m and the other well known sonames of find_library_name), lib<name>.so; the length written, or ERR_FFI_LIBRARY_NOT_FOUND
 $import: ./errors;
 
-$fn:"ffi_arg"(&uint64 args, uint64 k) -> uint64 { $ret load_i64((args as uint64) + k * 8) as uint64; }
+$fn:"ffi_arg"(&uint64 args, uint64 k) -> uint64 { $ret load_i64(((args as uint64) + k * 8) as ptr) as uint64; }
 
 $fn:"ffi_function_call"(uint64 addr, &uint64 args, uint64 argc, &uint64 result) -> int64 {
-    $var: $fn() -> uint64 f0 <- 0;
-    $var: $fn(uint64) -> uint64 f1 <- 0;
-    $var: $fn(uint64, uint64) -> uint64 f2 <- 0;
-    $var: $fn(uint64, uint64, uint64) -> uint64 f3 <- 0;
-    $var: $fn(uint64, uint64, uint64, uint64) -> uint64 f4 <- 0;
-    $var: $fn(uint64, uint64, uint64, uint64, uint64) -> uint64 f5 <- 0;
-    $var: $fn(uint64, uint64, uint64, uint64, uint64, uint64) -> uint64 f6 <- 0;
     *result <- 0;
     $if (addr == 0) { $ret 0 - 14706; }
     $if (argc > 6) { $ret 0 - 14703; }
-    $if (argc > 0 && args == 0) { $ret 0 - 14704; }
+    $if (argc > 0 && (args as uint64) == 0) { $ret 0 - 14704; }
     $switch (argc) {
-        $case 0: { f0 <- addr as $fn() -> uint64; *result <- f0(); }
-        $case 1: { f1 <- addr as $fn(uint64) -> uint64; *result <- f1(ffi_arg(args, 0)); }
-        $case 2: { f2 <- addr as $fn(uint64, uint64) -> uint64; *result <- f2(ffi_arg(args, 0), ffi_arg(args, 1)); }
-        $case 3: { f3 <- addr as $fn(uint64, uint64, uint64) -> uint64; *result <- f3(ffi_arg(args, 0), ffi_arg(args, 1), ffi_arg(args, 2)); }
-        $case 4: { f4 <- addr as $fn(uint64, uint64, uint64, uint64) -> uint64; *result <- f4(ffi_arg(args, 0), ffi_arg(args, 1), ffi_arg(args, 2), ffi_arg(args, 3)); }
-        $case 5: { f5 <- addr as $fn(uint64, uint64, uint64, uint64, uint64) -> uint64; *result <- f5(ffi_arg(args, 0), ffi_arg(args, 1), ffi_arg(args, 2), ffi_arg(args, 3), ffi_arg(args, 4)); }
-        else: { f6 <- addr as $fn(uint64, uint64, uint64, uint64, uint64, uint64) -> uint64; *result <- f6(ffi_arg(args, 0), ffi_arg(args, 1), ffi_arg(args, 2), ffi_arg(args, 3), ffi_arg(args, 4), ffi_arg(args, 5)); }
+        $case 0: { $var: $fn() -> uint64 f0 <- (addr as ptr) as $fn() -> uint64; *result <- f0(); }
+        $case 1: { $var: $fn(uint64) -> uint64 f1 <- (addr as ptr) as $fn(uint64) -> uint64; *result <- f1(ffi_arg(args, 0)); }
+        $case 2: { $var: $fn(uint64, uint64) -> uint64 f2 <- (addr as ptr) as $fn(uint64, uint64) -> uint64; *result <- f2(ffi_arg(args, 0), ffi_arg(args, 1)); }
+        $case 3: { $var: $fn(uint64, uint64, uint64) -> uint64 f3 <- (addr as ptr) as $fn(uint64, uint64, uint64) -> uint64; *result <- f3(ffi_arg(args, 0), ffi_arg(args, 1), ffi_arg(args, 2)); }
+        $case 4: { $var: $fn(uint64, uint64, uint64, uint64) -> uint64 f4 <- (addr as ptr) as $fn(uint64, uint64, uint64, uint64) -> uint64; *result <- f4(ffi_arg(args, 0), ffi_arg(args, 1), ffi_arg(args, 2), ffi_arg(args, 3)); }
+        $case 5: { $var: $fn(uint64, uint64, uint64, uint64, uint64) -> uint64 f5 <- (addr as ptr) as $fn(uint64, uint64, uint64, uint64, uint64) -> uint64; *result <- f5(ffi_arg(args, 0), ffi_arg(args, 1), ffi_arg(args, 2), ffi_arg(args, 3), ffi_arg(args, 4)); }
+        else: { $var: $fn(uint64, uint64, uint64, uint64, uint64, uint64) -> uint64 f6 <- (addr as ptr) as $fn(uint64, uint64, uint64, uint64, uint64, uint64) -> uint64; *result <- f6(ffi_arg(args, 0), ffi_arg(args, 1), ffi_arg(args, 2), ffi_arg(args, 3), ffi_arg(args, 4), ffi_arg(args, 5)); }
     }
     $ret 0;
 }
@@ -64,7 +57,7 @@ $fn:"ffi_read_file"(str path, &uint64 mem, &uint64 len) -> int64 {
     fd <- $sys_call(2, &ffi_path_buf[0], 0, 0);
     $if (fd < 0) { $ret 0 - 14700; }
     $if ($sys_call(5, fd, &ffi_stat_buf[0]) < 0) { $sys_call(3, fd); $ret 0 - 14700; }
-    size <- load_i64((&ffi_stat_buf[0]) as uint64 + 48);
+    size <- load_i64((((&ffi_stat_buf[0]) as uint64) + 48) as ptr);
     $if (size <= 0 || size > 0x10000000) { $sys_call(3, fd); $ret 0 - 14701; }
     m <- $sys_call(9, 0, ((size as uint64) + 4095) // 4096 * 4096, 3, 0x22, -1, 0);
     $if (m < 0 && m > -4096) { $sys_call(3, fd); $ret 0 - 14701; }

@@ -209,12 +209,12 @@ $fn:"c_fread"(&uint8 ptr, uint64 size, uint64 count, &CStream s) -> uint64 {
     $while (got < want) {
         $if (s.unget_valid == 1) {
             c <- c_fgetc(s);
-            *(ptr + got) <- c as uint8;
+            *(((ptr as uint64) + got) as ptr as &uint8) <- c as uint8;
             got += 1;
             $continue;
         }
         $if (s.fd == 0 - 1) { $break; }
-        n <- $sys_read(s.fd as int64, ptr + got, want - got);
+        n <- $sys_read(s.fd as int64, ((ptr as uint64) + got) as ptr, want - got);
         $if (n == 0 - 4) { $continue; }
         $if (n == 0) { s.eof <- 1; $break; }
         $if (n < 0) { s.err <- 1; c_set_errno((0 - n) as int32); $break; }
@@ -230,7 +230,7 @@ $fn:"c_fwrite"(&uint8 ptr, uint64 size, uint64 count, &CStream s) -> uint64 {
     $var: int64 n <- 0;
     $if (size == 0 || count == 0) { $ret 0; }
     $while (done < want) {
-        n <- $sys_write(s.fd as int64, ptr + done, want - done);
+        n <- $sys_write(s.fd as int64, ((ptr as uint64) + done) as ptr, want - done);
         $if (n == 0 - 4) { $continue; }
         $if (n <= 0) {
             s.err <- 1;
@@ -243,7 +243,7 @@ $fn:"c_fwrite"(&uint8 ptr, uint64 size, uint64 count, &CStream s) -> uint64 {
 }
 
 $fn:"read_into"(&CStream s, &[uint8] dst, &uint64 n) -> int64 {
-    $var: uint64 got <- c_fread(dst.ptr, 1, dst.len, s);
+    $var: uint64 got <- c_fread((dst.ptr as uint64) as ptr as &uint8, 1, dst.len, s);
     *n <- got;
     $if (got < dst.len && s.err == 1) { $ret 0 - (c_errno() as int64); }
     $ret 0;
@@ -251,7 +251,7 @@ $fn:"read_into"(&CStream s, &[uint8] dst, &uint64 n) -> int64 {
 
 $fn:"write_from"(&CStream s, str src, &uint64 n) -> int64 {
     $var: uint64 done <- 0;
-    $if (src.len > 0) { done <- c_fwrite(src.ptr, 1, src.len, s); }
+    $if (src.len > 0) { done <- c_fwrite((src.ptr as uint64) as ptr as &uint8, 1, src.len, s); }
     *n <- done;
     $if (done < src.len) { $ret 0 - 14421; }
     $ret 0;
