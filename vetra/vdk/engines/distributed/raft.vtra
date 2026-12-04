@@ -4,7 +4,8 @@ $lang: 6;
 # ============================================================================
 # Raft elections, log replication and commit as message handlers over a fixed peer set. The caller owns transport,
 # timers, applying committed entries, and persisting current_term, voted_for and the log before it sends a reply.
-# Snapshots and membership changes are not implemented.
+# A node and a message live in storage of the caller. Snapshots and membership changes are not implemented, so a node
+# whose log is full takes no further entry.
 $import: ./types;
 
 $const: int64 RAFT_NO_VOTE <- -1;
@@ -17,182 +18,228 @@ $struct: RaftPeer {
 }
 
 $struct: RaftNode {
-    uint32              node_id;
-    RaftRole            role;
-    uint64              current_term;
-    int64               voted_for;
-    uint64              commit_index;
-    $list[RaftLogEntry] log;
-    $list[RaftPeer]     peers;
+    uint32                 node_id;
+    RaftRole               role;
+    uint64                 current_term;
+    int64                  voted_for;
+    uint64                 commit_index;
+    uint64                 log_length;
+    uint64                 peer_count;
+    Arr[RaftPeer:16]       peers;
+    Arr[RaftLogEntry:1024] log;
 }
 
-$impl: RaftNode {
-    $fn: new(id: uint32, peer_ids: &$list[uint32]) -> RaftNode {
-        $var: $list[RaftPeer] ps <- [];
-        $var: uint64 i <- 0;
-        $while (i < peer_ids.len()) {
-            $if (peer_ids[i] != id) { ps.push(RaftPeer { id: peer_ids[i], next_index: 1, match_index: 0, voted_for_us: false }); }
-            i <- i + 1;
-        }
-        $ret RaftNode { node_id: id, role: RaftRole::Follower, current_term: 0, voted_for: RAFT_NO_VOTE, commit_index: 0, log: [], peers: ps };
+$fn: raft_init(n: &mut RaftNode, id: uint32) -> void {
+    n.node_id <- id;
+    n.role <- RaftRole::Follower;
+    n.current_term <- 0;
+    n.voted_for <- RAFT_NO_VOTE;
+    n.commit_index <- 0;
+    n.log_length <- 0;
+    n.peer_count <- 0;
+}
+
+# 0 for position 0 and for positions past the end
+$fn: raft_term_at(n: &RaftNode, index: uint64) -> uint64 {
+    $if (index == 0 || index > n.log_length) { $ret 0; }
+    $ret n.log[index - 1].term;
+}
+
+$fn: raft_is_majority(n: &RaftNode, count: uint64) -> bool { $ret count >= (n.peer_count + 1) // 2 + 1; }
+
+# peer_count when no peer has this id
+$fn: raft_peer_slot(n: &RaftNode, id: uint32) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < n.peer_count) {
+        $if (n.peers[i].id == id) { $ret i; }
+        i <- i + 1;
     }
+    $ret n.peer_count;
+}
 
-    $mtd: last_index() -> uint64 { $ret $cslf.log.len(); }
+# The node itself and a peer already known are ignored.
+$fn: raft_add_peer(n: &mut RaftNode, id: uint32) -> DistError {
+    $if (id == n.node_id || raft_peer_slot(n, id) < n.peer_count) { $ret DistError::Ok; }
+    $if (n.peer_count >= RAFT_PEER_CAPACITY) { $ret DistError::CapacityReached; }
+    $var: uint64 s <- n.peer_count;
+    n.peers[s].id <- id;
+    n.peers[s].next_index <- 1;
+    n.peers[s].match_index <- 0;
+    n.peers[s].voted_for_us <- false;
+    n.peer_count <- s + 1;
+    $ret DistError::Ok;
+}
 
-    # 0 for position 0 and for positions past the end
-    $mtd: term_at(index: uint64) -> uint64 {
-        $if (index == 0 || index > $cslf.log.len()) { $ret 0; }
-        $ret $cslf.log[index - 1].term;
-    }
-
-    $mtd: is_majority(count: uint64) -> bool { $ret count >= ($cslf.peers.len() + 1) / 2 + 1; }
-
-    $mtd: peer_slot(id: uint32) -> uint64 {
-        $var: uint64 i <- 0;
-        $while (i < $cslf.peers.len()) {
-            $if ($cslf.peers[i].id == id) { $ret i; }
-            i <- i + 1;
-        }
-        $ret $cslf.peers.len();
-    }
-
-    $mtd: observe_term(term: uint64) -> void {
-        $if (term > $cslf.current_term) {
-            $cslf.current_term <- term;
-            $cslf.role <- RaftRole::Follower;
-            $cslf.voted_for <- RAFT_NO_VOTE;
-        }
-    }
-
-    $mtd: become_leader() -> void {
-        $cslf.role <- RaftRole::Leader;
-        $var: uint64 i <- 0;
-        $while (i < $cslf.peers.len()) {
-            $cslf.peers[i].next_index <- $cslf.last_index() + 1;
-            $cslf.peers[i].match_index <- 0;
-            i <- i + 1;
-        }
-    }
-
-    # Election timeout: new term, vote for itself. A single node cluster wins at once.
-    $mtd: start_election() -> VoteRequest {
-        $cslf.current_term <- $cslf.current_term + 1;
-        $cslf.role <- RaftRole::Candidate;
-        $cslf.voted_for <- $cslf.node_id as int64;
-        $var: uint64 i <- 0;
-        $while (i < $cslf.peers.len()) { $cslf.peers[i].voted_for_us <- false; i <- i + 1; }
-        $var: VoteRequest req <- VoteRequest { term: $cslf.current_term, candidate: $cslf.node_id, last_index: $cslf.last_index(), last_term: $cslf.term_at($cslf.last_index()) };
-        $if ($cslf.is_majority(1)) { $cslf.become_leader(); }
-        $ret req;
-    }
-
-    # A vote is granted once per term and only to a candidate whose log is at least as up to date.
-    $mtd: on_vote_request(r: VoteRequest) -> VoteReply {
-        $cslf.observe_term(r.term);
-        $var: bool grant <- false;
-        $if (r.term == $cslf.current_term && $cslf.peer_slot(r.candidate) < $cslf.peers.len()) {
-            $var: uint64 mine <- $cslf.term_at($cslf.last_index());
-            $var: bool up_to_date <- r.last_term > mine || (r.last_term == mine && r.last_index >= $cslf.last_index());
-            $if (up_to_date && ($cslf.voted_for == RAFT_NO_VOTE || $cslf.voted_for == (r.candidate as int64))) {
-                $cslf.voted_for <- r.candidate as int64;
-                grant <- true;
-            }
-        }
-        $ret VoteReply { term: $cslf.current_term, from: $cslf.node_id, granted: grant };
-    }
-
-    $mtd: on_vote_reply(r: VoteReply) -> DistError {
-        $var: uint64 s <- $cslf.peer_slot(r.from);
-        $if (s == $cslf.peers.len()) { $ret DistError::UnknownPeer; }
-        $cslf.observe_term(r.term);
-        $if ($cslf.role != RaftRole::Candidate || r.term != $cslf.current_term) { $ret DistError::StaleTerm; }
-        $if (r.granted) { $cslf.peers[s].voted_for_us <- true; }
-        $var: uint64 votes <- 1;
-        $var: uint64 i <- 0;
-        $while (i < $cslf.peers.len()) {
-            $if ($cslf.peers[i].voted_for_us) { votes <- votes + 1; }
-            i <- i + 1;
-        }
-        $if ($cslf.is_majority(votes)) { $cslf.become_leader(); }
-        $ret DistError::Ok;
-    }
-
-    $mtd: propose(cmd: int64) -> Result[uint64, DistError] {
-        $if ($cslf.role != RaftRole::Leader) { $ret Result[uint64, DistError]::Err(DistError::NotLeader); }
-        $var: uint64 idx <- $cslf.last_index() + 1;
-        $cslf.log.push(RaftLogEntry { term: $cslf.current_term, index: idx, cmd: cmd });
-        $cslf.advance_commit();
-        $ret Result[uint64, DistError]::Ok(idx);
-    }
-
-    # The next append (or heartbeat) for a peer, with at most max_entries entries.
-    $mtd: append_for(peer: uint32, max_entries: uint64) -> Result[AppendRequest, DistError] {
-        $if ($cslf.role != RaftRole::Leader) { $ret Result[AppendRequest, DistError]::Err(DistError::NotLeader); }
-        $var: uint64 s <- $cslf.peer_slot(peer);
-        $if (s == $cslf.peers.len()) { $ret Result[AppendRequest, DistError]::Err(DistError::UnknownPeer); }
-        $var: uint64 next <- $cslf.peers[s].next_index;
-        $var: $list[RaftLogEntry] es <- [];
-        $var: uint64 i <- next;
-        $while (i <= $cslf.last_index() && es.len() < max_entries) { es.push($cslf.log[i - 1]); i <- i + 1; }
-        $ret Result[AppendRequest, DistError]::Ok(AppendRequest { term: $cslf.current_term, leader: $cslf.node_id, prev_index: next - 1,
-            prev_term: $cslf.term_at(next - 1), entries: es, leader_commit: $cslf.commit_index });
-    }
-
-    $mtd: on_append(r: AppendRequest) -> AppendReply {
-        $cslf.observe_term(r.term);
-        $var: AppendReply no <- AppendReply { term: $cslf.current_term, from: $cslf.node_id, success: false, match_index: 0 };
-        $if (r.term < $cslf.current_term || $cslf.peer_slot(r.leader) == $cslf.peers.len()) { $ret no; }
-        $cslf.role <- RaftRole::Follower;
-        $if (r.prev_index > $cslf.last_index() || $cslf.term_at(r.prev_index) != r.prev_term) { $ret no; }
-        $var: uint64 i <- 0;
-        $while (i < r.entries.len()) {
-            $var: uint64 idx <- r.prev_index + 1 + i;
-            $if (r.entries[i].index != idx) { $ret no; }
-            $if (idx <= $cslf.last_index() && $cslf.term_at(idx) != r.entries[i].term) {
-                # a conflicting entry and everything after it is removed; committed entries never conflict
-                $if (idx <= $cslf.commit_index) { $ret no; }
-                $while ($cslf.log.len() >= idx) { $cslf.log.pop(); }
-            }
-            $if (idx > $cslf.last_index()) { $cslf.log.push(r.entries[i]); }
-            i <- i + 1;
-        }
-        $var: uint64 matched <- r.prev_index + r.entries.len();
-        $var: uint64 target <- r.leader_commit;
-        $if (target > matched) { target <- matched; }
-        $if (target > $cslf.commit_index) { $cslf.commit_index <- target; }
-        $ret AppendReply { term: $cslf.current_term, from: $cslf.node_id, success: true, match_index: matched };
-    }
-
-    $mtd: on_append_reply(r: AppendReply) -> DistError {
-        $var: uint64 s <- $cslf.peer_slot(r.from);
-        $if (s == $cslf.peers.len()) { $ret DistError::UnknownPeer; }
-        $cslf.observe_term(r.term);
-        $if ($cslf.role != RaftRole::Leader || r.term != $cslf.current_term) { $ret DistError::StaleTerm; }
-        $if (r.success) {
-            $if (r.match_index > $cslf.last_index()) { $ret DistError::SizeMismatch; }
-            $if (r.match_index > $cslf.peers[s].match_index) { $cslf.peers[s].match_index <- r.match_index; }
-            $cslf.peers[s].next_index <- $cslf.peers[s].match_index + 1;
-            $cslf.advance_commit();
-        } $else {
-            $if ($cslf.peers[s].next_index > $cslf.peers[s].match_index + 1) { $cslf.peers[s].next_index <- $cslf.peers[s].next_index - 1; }
-        }
-        $ret DistError::Ok;
-    }
-
-    # The highest entry of the current term that a majority holds; earlier entries commit with it.
-    $mtd: advance_commit() -> void {
-        $var: uint64 n <- $cslf.last_index();
-        $while (n > $cslf.commit_index && $cslf.term_at(n) == $cslf.current_term) {
-            $var: uint64 holders <- 1;
-            $var: uint64 i <- 0;
-            $while (i < $cslf.peers.len()) {
-                $if ($cslf.peers[i].match_index >= n) { holders <- holders + 1; }
-                i <- i + 1;
-            }
-            $if ($cslf.is_majority(holders)) { $cslf.commit_index <- n; $ret; }
-            n <- n - 1;
-        }
+$fn: raft_observe_term(n: &mut RaftNode, term: uint64) -> void {
+    $if (term > n.current_term) {
+        n.current_term <- term;
+        n.role <- RaftRole::Follower;
+        n.voted_for <- RAFT_NO_VOTE;
     }
 }
 
-$export: $all;
+$fn: raft_become_leader(n: &mut RaftNode) -> void {
+    n.role <- RaftRole::Leader;
+    $var: uint64 after <- n.log_length + 1;
+    $var: uint64 i <- 0;
+    $while (i < n.peer_count) {
+        n.peers[i].next_index <- after;
+        n.peers[i].match_index <- 0;
+        i <- i + 1;
+    }
+}
+
+# Election timeout: new term, vote for itself. A single node cluster wins at once.
+$fn: raft_start_election(n: &mut RaftNode, out: &mut VoteRequest) -> void {
+    n.current_term <- n.current_term + 1;
+    n.role <- RaftRole::Candidate;
+    n.voted_for <- n.node_id as int64;
+    $var: uint64 i <- 0;
+    $while (i < n.peer_count) { n.peers[i].voted_for_us <- false; i <- i + 1; }
+    out.term <- n.current_term;
+    out.candidate <- n.node_id;
+    out.last_index <- n.log_length;
+    out.last_term <- raft_term_at(n, n.log_length);
+    $if (raft_is_majority(n, 1)) { raft_become_leader(n); }
+}
+
+# A vote is granted once per term and only to a candidate whose log is at least as up to date.
+$fn: raft_on_vote_request(n: &mut RaftNode, r: &VoteRequest, out: &mut VoteReply) -> void {
+    raft_observe_term(n, r.term);
+    $var: bool grant <- false;
+    $if (r.term == n.current_term && raft_peer_slot(n, r.candidate) < n.peer_count) {
+        $var: uint64 mine <- raft_term_at(n, n.log_length);
+        $var: bool up_to_date <- r.last_term > mine || (r.last_term == mine && r.last_index >= n.log_length);
+        $if (up_to_date && (n.voted_for == RAFT_NO_VOTE || n.voted_for == (r.candidate as int64))) {
+            n.voted_for <- r.candidate as int64;
+            grant <- true;
+        }
+    }
+    out.term <- n.current_term;
+    out.from <- n.node_id;
+    out.granted <- grant;
+}
+
+$fn: raft_on_vote_reply(n: &mut RaftNode, r: &VoteReply) -> DistError {
+    $var: uint64 s <- raft_peer_slot(n, r.from);
+    $if (s == n.peer_count) { $ret DistError::UnknownPeer; }
+    raft_observe_term(n, r.term);
+    $if (n.role != RaftRole::Candidate || r.term != n.current_term) { $ret DistError::StaleTerm; }
+    $if (r.granted) { n.peers[s].voted_for_us <- true; }
+    $var: uint64 votes <- 1;
+    $var: uint64 i <- 0;
+    $while (i < n.peer_count) {
+        $if (n.peers[i].voted_for_us) { votes <- votes + 1; }
+        i <- i + 1;
+    }
+    $if (raft_is_majority(n, votes)) { raft_become_leader(n); }
+    $ret DistError::Ok;
+}
+
+# The highest entry of the current term that a majority holds; earlier entries commit with it.
+$fn: raft_advance_commit(n: &mut RaftNode) -> void {
+    $var: uint64 at <- n.log_length;
+    $while (at > n.commit_index && raft_term_at(n, at) == n.current_term) {
+        $var: uint64 holders <- 1;
+        $var: uint64 i <- 0;
+        $while (i < n.peer_count) {
+            $if (n.peers[i].match_index >= at) { holders <- holders + 1; }
+            i <- i + 1;
+        }
+        $if (raft_is_majority(n, holders)) { n.commit_index <- at; $ret; }
+        at <- at - 1;
+    }
+}
+
+$fn: raft_log_put(n: &mut RaftNode, term: uint64, index: uint64, cmd: int64) -> void {
+    n.log[index - 1].term <- term;
+    n.log[index - 1].index <- index;
+    n.log[index - 1].cmd <- cmd;
+    n.log_length <- index;
+}
+
+# index receives the position of the new entry; it is untouched on a refusal.
+$fn: raft_propose(n: &mut RaftNode, cmd: int64, index: &mut uint64) -> DistError {
+    $if (n.role != RaftRole::Leader) { $ret DistError::NotLeader; }
+    $if (n.log_length >= RAFT_LOG_CAPACITY) { $ret DistError::CapacityReached; }
+    $var: uint64 at <- n.log_length + 1;
+    $var: uint64 term <- n.current_term;
+    raft_log_put(n, term, at, cmd);
+    raft_advance_commit(n);
+    *index <- at;
+    $ret DistError::Ok;
+}
+
+# The next append (or heartbeat) for a peer, with at most max_entries entries and never more than a message holds.
+$fn: raft_append_for(n: &RaftNode, peer: uint32, max_entries: uint64, out: &mut AppendRequest) -> DistError {
+    $if (n.role != RaftRole::Leader) { $ret DistError::NotLeader; }
+    $var: uint64 s <- raft_peer_slot(n, peer);
+    $if (s == n.peer_count) { $ret DistError::UnknownPeer; }
+    $var: uint64 next <- n.peers[s].next_index;
+    out.term <- n.current_term;
+    out.leader <- n.node_id;
+    out.prev_index <- next - 1;
+    out.prev_term <- raft_term_at(n, next - 1);
+    out.leader_commit <- n.commit_index;
+    $var: uint64 held <- 0;
+    $var: uint64 i <- next;
+    $while (i <= n.log_length && held < max_entries && held < RAFT_BATCH_CAPACITY) {
+        out.entries[held].term <- n.log[i - 1].term;
+        out.entries[held].index <- n.log[i - 1].index;
+        out.entries[held].cmd <- n.log[i - 1].cmd;
+        held <- held + 1;
+        i <- i + 1;
+    }
+    out.count <- held;
+    $ret DistError::Ok;
+}
+
+$fn: raft_answer(n: &RaftNode, out: &mut AppendReply, success: bool, matched: uint64) -> void {
+    out.term <- n.current_term;
+    out.from <- n.node_id;
+    out.success <- success;
+    out.match_index <- matched;
+}
+
+# A message is untrusted: a count past its array or entries past the end of the log are refused.
+$fn: raft_on_append(n: &mut RaftNode, r: &AppendRequest, out: &mut AppendReply) -> void {
+    raft_observe_term(n, r.term);
+    raft_answer(n, out, false, 0);
+    $if (r.term < n.current_term || raft_peer_slot(n, r.leader) == n.peer_count) { $ret; }
+    n.role <- RaftRole::Follower;
+    $if (r.prev_index > n.log_length || raft_term_at(n, r.prev_index) != r.prev_term) { $ret; }
+    $if (r.count > RAFT_BATCH_CAPACITY || r.count > RAFT_LOG_CAPACITY - r.prev_index) { $ret; }
+    $var: uint64 i <- 0;
+    $while (i < r.count) {
+        $var: uint64 at <- r.prev_index + 1 + i;
+        $if (r.entries[i].index != at) { $ret; }
+        $if (at <= n.log_length && raft_term_at(n, at) != r.entries[i].term) {
+            # a conflicting entry and everything after it is removed; committed entries never conflict
+            $if (at <= n.commit_index) { $ret; }
+            n.log_length <- at - 1;
+        }
+        $if (at > n.log_length) { raft_log_put(n, r.entries[i].term, at, r.entries[i].cmd); }
+        i <- i + 1;
+    }
+    $var: uint64 matched <- r.prev_index + r.count;
+    $var: uint64 target <- r.leader_commit;
+    $if (target > matched) { target <- matched; }
+    $if (target > n.commit_index) { n.commit_index <- target; }
+    raft_answer(n, out, true, matched);
+}
+
+$fn: raft_on_append_reply(n: &mut RaftNode, r: &AppendReply) -> DistError {
+    $var: uint64 s <- raft_peer_slot(n, r.from);
+    $if (s == n.peer_count) { $ret DistError::UnknownPeer; }
+    raft_observe_term(n, r.term);
+    $if (n.role != RaftRole::Leader || r.term != n.current_term) { $ret DistError::StaleTerm; }
+    $if (r.success) {
+        $if (r.match_index > n.log_length) { $ret DistError::SizeMismatch; }
+        $if (r.match_index > n.peers[s].match_index) { n.peers[s].match_index <- r.match_index; }
+        n.peers[s].next_index <- n.peers[s].match_index + 1;
+        raft_advance_commit(n);
+    } $else {
+        $if (n.peers[s].next_index > n.peers[s].match_index + 1) { n.peers[s].next_index <- n.peers[s].next_index - 1; }
+    }
+    $ret DistError::Ok;
+}

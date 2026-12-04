@@ -2,7 +2,7 @@ $lang: 6;
 # ============================================================================
 # engines/distributed/types
 # ============================================================================
-# Error bands E7300..E7329, E9740..E9769
+# Error bands E7300..E7329, E9740..E9769. Fixed capacities: a message or a log that would pass one is refused.
 
 $enum: DistError : uint16 {
     Ok <- 0,
@@ -10,7 +10,8 @@ $enum: DistError : uint16 {
     StaleTerm <- 7301,
     NotLeader <- 7302,
     UnknownPeer <- 7303,
-    SizeMismatch <- 7304
+    SizeMismatch <- 7304,
+    CapacityReached <- 7305
 }
 
 $enum: RaftRole : uint8 {
@@ -19,7 +20,12 @@ $enum: RaftRole : uint8 {
     Leader <- 2
 }
 
-# Log positions start at 1; the entry of index n is at list position n - 1.
+$const: uint64 RAFT_PEER_CAPACITY <- 16;
+$const: uint64 RAFT_LOG_CAPACITY <- 1024;
+$const: uint64 RAFT_BATCH_CAPACITY <- 64;
+$const: uint64 PN_NODE_CAPACITY <- 64;
+
+# Log positions start at 1; the entry of index n is at array position n - 1.
 $struct: RaftLogEntry {
     uint64 term;
     uint64 index;
@@ -39,13 +45,15 @@ $struct: VoteReply {
     bool   granted;
 }
 
+# count entries of the array are used
 $struct: AppendRequest {
-    uint64              term;
-    uint32              leader;
-    uint64              prev_index;
-    uint64              prev_term;
-    $list[RaftLogEntry] entries;
-    uint64              leader_commit;
+    uint64                term;
+    uint32                leader;
+    uint64                prev_index;
+    uint64                prev_term;
+    uint64                leader_commit;
+    uint64                count;
+    Arr[RaftLogEntry:64]  entries;
 }
 
 $struct: AppendReply {
@@ -54,5 +62,3 @@ $struct: AppendReply {
     bool   success;
     uint64 match_index;
 }
-
-$export: $all;

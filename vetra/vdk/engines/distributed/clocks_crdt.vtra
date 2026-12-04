@@ -9,63 +9,64 @@ $struct: LamportClock {
     uint64 counter;
 }
 
-$impl: LamportClock {
-    $fn: new() -> LamportClock { $ret LamportClock { counter: 0 }; }
-    $mtd: tick() -> uint64 { $cslf.counter <- $cslf.counter + 1; $ret $cslf.counter; }
-    $mtd: recv(remote: uint64) -> uint64 {
-        $if (remote > $cslf.counter) { $cslf.counter <- remote; }
-        $cslf.counter <- $cslf.counter + 1;
-        $ret $cslf.counter;
-    }
+$fn: lamport_init(c: &mut LamportClock) -> void { c.counter <- 0; }
+
+$fn: lamport_tick(c: &mut LamportClock) -> uint64 {
+    c.counter <- c.counter + 1;
+    $ret c.counter;
+}
+
+$fn: lamport_receive(c: &mut LamportClock, remote: uint64) -> uint64 {
+    $if (remote > c.counter) { c.counter <- remote; }
+    c.counter <- c.counter + 1;
+    $ret c.counter;
 }
 
 $struct: PNCounter {
-    $list[uint64] pos;
-    $list[uint64] neg;
+    uint64         nodes;
+    Arr[uint64:64] pos;
+    Arr[uint64:64] neg;
 }
 
-$impl: PNCounter {
-    $fn: new(n_nodes: uint64) -> PNCounter {
-        $var: $list[uint64] p <- [];
-        $var: $list[uint64] ng <- [];
-        $var: uint64 i <- 0;
-        $while (i < n_nodes) { p.push(0); ng.push(0); i <- i + 1; }
-        $ret PNCounter { pos: p, neg: ng };
-    }
-
-    $mtd: inc(node: uint64, delta: uint64) -> DistError {
-        $if (node >= $cslf.pos.len()) { $ret DistError::UnknownPeer; }
-        $cslf.pos[node] <- $cslf.pos[node] + delta;
-        $ret DistError::Ok;
-    }
-
-    $mtd: dec(node: uint64, delta: uint64) -> DistError {
-        $if (node >= $cslf.neg.len()) { $ret DistError::UnknownPeer; }
-        $cslf.neg[node] <- $cslf.neg[node] + delta;
-        $ret DistError::Ok;
-    }
-
-    # Join of two replicas: the larger count per node. Merging is commutative, associative and idempotent.
-    $mtd: merge(other: &PNCounter) -> DistError {
-        $if (other.pos.len() != $cslf.pos.len() || other.neg.len() != $cslf.neg.len()) { $ret DistError::SizeMismatch; }
-        $var: uint64 i <- 0;
-        $while (i < $cslf.pos.len()) {
-            $if (other.pos[i] > $cslf.pos[i]) { $cslf.pos[i] <- other.pos[i]; }
-            $if (other.neg[i] > $cslf.neg[i]) { $cslf.neg[i] <- other.neg[i]; }
-            i <- i + 1;
-        }
-        $ret DistError::Ok;
-    }
-
-    $mtd: value() -> int64 {
-        $var: int64 s <- 0;
-        $var: uint64 i <- 0;
-        $while (i < $cslf.pos.len()) {
-            s <- s + ($cslf.pos[i] as int64) - ($cslf.neg[i] as int64);
-            i <- i + 1;
-        }
-        $ret s;
-    }
+$fn: pn_init(c: &mut PNCounter, nodes: uint64) -> DistError {
+    c.nodes <- 0;
+    $if (nodes > PN_NODE_CAPACITY) { $ret DistError::CapacityReached; }
+    $var: uint64 i <- 0;
+    $while (i < nodes) { c.pos[i] <- 0; c.neg[i] <- 0; i <- i + 1; }
+    c.nodes <- nodes;
+    $ret DistError::Ok;
 }
 
-$export: $all;
+$fn: pn_increment(c: &mut PNCounter, node: uint64, delta: uint64) -> DistError {
+    $if (node >= c.nodes) { $ret DistError::UnknownPeer; }
+    c.pos[node] <- c.pos[node] + delta;
+    $ret DistError::Ok;
+}
+
+$fn: pn_decrement(c: &mut PNCounter, node: uint64, delta: uint64) -> DistError {
+    $if (node >= c.nodes) { $ret DistError::UnknownPeer; }
+    c.neg[node] <- c.neg[node] + delta;
+    $ret DistError::Ok;
+}
+
+# Join of two replicas: the larger count per node. Merging is commutative, associative and idempotent.
+$fn: pn_merge(c: &mut PNCounter, other: &PNCounter) -> DistError {
+    $if (other.nodes != c.nodes) { $ret DistError::SizeMismatch; }
+    $var: uint64 i <- 0;
+    $while (i < c.nodes) {
+        $if (other.pos[i] > c.pos[i]) { c.pos[i] <- other.pos[i]; }
+        $if (other.neg[i] > c.neg[i]) { c.neg[i] <- other.neg[i]; }
+        i <- i + 1;
+    }
+    $ret DistError::Ok;
+}
+
+$fn: pn_value(c: &PNCounter) -> int64 {
+    $var: int64 s <- 0;
+    $var: uint64 i <- 0;
+    $while (i < c.nodes) {
+        s <- s + (c.pos[i] as int64) - (c.neg[i] as int64);
+        i <- i + 1;
+    }
+    $ret s;
+}
