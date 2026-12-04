@@ -9,25 +9,25 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | virtualization | virtualization | `docs/non-std/virt` | `vetra/others/virt` |
-| key | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` |
 | structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
+| cli | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` |
 
 ## Queued, in order
-Sealing is passed over while it waits on the owner; `vetra` command line was passed over once for structures and mathematics, which blocks engines.
+Sealing is passed over while it waits on the owner; `vetra` command line was passed over once for structures and mathematics.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
-| 2 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 3 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 4 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 5 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 6 | `mvc`: run the ARM64 and RISC-V output, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
-| 7 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 8 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 9 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 10 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 11 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 2 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 3 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 4 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 5 | `mvc`: run the ARM64 and RISC-V output, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
+| 6 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 7 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 8 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 9 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 10 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 11 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` | K list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -153,7 +153,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - `--org-anchor`, `--may-certify`, `--chain` are not flags in `docs/cli`.
 - Compiler: `vc_narrowing` does not hold a child authority's `name_permit` or `product_prefixes` to its issuer's (VF-11, still open for the compiler's certificate commands).
 
-### C: `vetra` command line (resume list in `command-line.md`) (`docs/cli`, owner 2026-12-03)
+### C: `vetra` command line (running; resume list in `command-line.md`) (`docs/cli`, owner 2026-12-03)
 - Pass of 2026-12-03 (862a1e2b2): VF-21 fixed (`VETRAC_FLAGS` restricted, E9230; `docs/cli` still calls it extra flags; the finding row still reads open, for the vulnerability item), `pkg search/info/yank`. Open: installation not relocatable; manifest profiles need `vpackage` `$profiles`; policy floor file, workspaces, build sandbox; `run_matrix_tests.sh` has no Vetra replacement (a Vetra test cannot yet build an installation).
 - Build the whole documented command matrix of `vetra` on the front end in `vcmd/front` (today: `compile`, `seal verify`, `seal inspect`, `keys fingerprint`; every other command refuses).
 - Dispatch to the real tools instead of writing second copies: `compl`, `vfmt`, `vlint`, `vetradoc`, `vtest`, `var`, `vpackage`, `vmake`, `vdigest`, translation, the runtime launcher.
