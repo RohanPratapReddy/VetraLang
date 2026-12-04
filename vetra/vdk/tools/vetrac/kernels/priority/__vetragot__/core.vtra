@@ -452,7 +452,7 @@ $fn: rng_u64(ptr g) -> uint64 {
 # a draw below n without modulo bias
 $fn: rng_below(ptr g, uint64 n) -> uint64 {
     $if (n <= 1) { $ret 0; }
-    $var: uint64 lim <- (0xFFFFFFFFFFFFFFFF / n) * n;
+    $var: uint64 lim <- (0xFFFFFFFFFFFFFFFF // n) * n;
     $var: uint64 v <- rng_u64(g);
     $while (v >= lim) { v <- rng_u64(g); }
     $ret v % n;
@@ -605,9 +605,9 @@ $fn: pb_init(ptr g, uint64 tier, uint64 pages) -> uint64 {
     gs64(t, 0, ptr_u(mem));
     gs64(t, 8, pages);
     # the check bytes and the bitmaps belong to the simulated hardware (mapped lazily, not part of the budget of the kernel metadata)
-    gs64(t, 16, ptr_u($sys_mmap((pages / 8 + 16) as int64) as ptr));
-    gs64(t, 24, ptr_u($sys_mmap((pages / 8 + 16) as int64) as ptr));
-    gs64(t, 32, ptr_u($sys_mmap((pages / 8 + 16) as int64) as ptr));
+    gs64(t, 16, ptr_u($sys_mmap((pages // 8 + 16) as int64) as ptr));
+    gs64(t, 24, ptr_u($sys_mmap((pages // 8 + 16) as int64) as ptr));
+    gs64(t, 32, ptr_u($sys_mmap((pages // 8 + 16) as int64) as ptr));
     gs64(t, 40, ptr_u($sys_mmap((pages * 512 + 16) as int64) as ptr));
     gs64(t, 48, 0);
     gs64(t, 56, 1);
@@ -625,14 +625,14 @@ $fn: pb_init(ptr g, uint64 tier, uint64 pages) -> uint64 {
 # default budget of a tier: one percent of the free pages (at least 16), at most half of them, a quarter of the free pages stay
 # for other processes; steps of 64 pages
 $fn: pb_budget_defaults(ptr g, ptr t, uint64 free_pages) -> void {
-    $var: uint64 init <- free_pages / 100;
+    $var: uint64 init <- free_pages // 100;
     $if (init < 16) { init <- 16; }
-    $if (init > free_pages / 2) { init <- free_pages / 2; }
+    $if (init > free_pages // 2) { init <- free_pages // 2; }
     $if (init < 2) { init <- 2; }
     gs64(t, 72, init);
-    gs64(t, 88, free_pages / 4);
+    gs64(t, 88, free_pages // 4);
     gs64(t, 96, init);
-    gs64(t, 104, free_pages / 2 + 1);
+    gs64(t, 104, free_pages // 2 + 1);
     gs64(t, 112, 64);
     gs64(t, 120, 64);
 }
@@ -735,7 +735,7 @@ $fn: pb_check_word(ptr g, ptr t, uint64 wd) -> uint64 {
         gs8(u_ptr(gl64(t, 40)), wd, ecc_encode(g, gl64(wout, 0)));
         gs64(g, G_PB_CE, gl64(g, G_PB_CE) + 1);
         $var: ptr cem <- u_ptr(gl64(t, 64));
-        $var: uint64 pgi <- (wd * 8) / PAGE_SIZE;
+        $var: uint64 pgi <- (wd * 8) // PAGE_SIZE;
         $if (gl8(cem, pgi) < 255) { gs8(cem, pgi, gl8(cem, pgi) + 1); }
     }
     $ret E_NONE;
@@ -915,7 +915,7 @@ $fn: ebr_collect(ptr g) -> uint64 {
     gs64(g, G_EBR + 8, head);
     gs64(g, G_EBR + 32, gl64(g, G_EBR + 32) + freed);
     # a ring that has emptied out gives memory back
-    $if (head == tail && cap > EBR_RING_MIN) { ebr_resize(g, cap / 2); }
+    $if (head == tail && cap > EBR_RING_MIN) { ebr_resize(g, cap // 2); }
     $ret freed;
 }
 $fn: ebr_pending(ptr g) -> uint64 { $ret gl64(g, G_EBR + 16) - gl64(g, G_EBR + 8); }

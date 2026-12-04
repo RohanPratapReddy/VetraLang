@@ -375,14 +375,14 @@ $fn: abs_i(a: int64) -> int64 { $if (a < 0) { $ret 0 - a; } $ret a; }
 # a times b over c without overflow for the ranges of this controller (a, b below 2^40 after scaling)
 $fn: muldiv(a: int64, b: int64, c: int64) -> int64 {
     $if (c <= 0) { $ret 0; }
-    $var: int64 q <- a / c;
+    $var: int64 q <- a // c;
     $var: int64 r <- a % c;
-    $ret q * b + (r * b) / c;
+    $ret q * b + (r * b) // c;
 }
 # a ceiling division of positive numbers
 $fn: ceil_div(a: int64, b: int64) -> int64 {
     $if (b <= 0) { $ret 0; }
-    $ret (a + b - 1) / b;
+    $ret (a + b - 1) // b;
 }
 # wrap-safe order of two 32-bit versions: positive when a is newer than b
 $fn: version_newer(a: uint32, b: uint32) -> bool {
@@ -2379,12 +2379,12 @@ $impl: Ctl {
         $var: int64 par <- 1;
         $if ($cslf.dev[d].caps.klass == CLASS_CPU_POOL) { par <- max_i(1, $cslf.dev[d].caps.compute_units); }
         $else { par <- max_i(1, $cslf.dev[d].streams); }
-        $ret $cslf.dev[d].queue_ns / par;
+        $ret $cslf.dev[d].queue_ns // par;
     }
     $fn: total_ns($cslf, n: &WorkNode, d: int64) -> int64 {
         $var: int64 launch <- $cslf.dev[d].caps.launch_overhead_ns;
         $var: int64 comp <- $cslf.compute_ns(n, d);
-        $if (n.req_caps != 0 && (n.req_caps & ~$cslf.dev[d].caps.flags & (CAP_BF16 | CAP_FP16 | CAP_FP8)) != 0) { comp <- comp + comp / 2; }
+        $if (n.req_caps != 0 && (n.req_caps & ~$cslf.dev[d].caps.flags & (CAP_BF16 | CAP_FP16 | CAP_FP8)) != 0) { comp <- comp + comp // 2; }
         $var: int64 mv <- $cslf.move_ns(n, d);
         $var: int64 t <- launch + comp + mv + $cslf.queue_wait_ns(d);
         # the growth term: the budget has to grow for what does not fit in it now
@@ -2669,9 +2669,9 @@ $impl: Ctl {
     $fn: victim_score($cslf, e: int64, k: int64) -> int64 {
         $var: int64 dv <- $cslf.ext[e].repl_dev[k];
         $var: int64 refetch <- 1000;
-        $if (dv >= 0 && dv < $cslf.ndev && $cslf.dev[dv].caps.link_bw_mbps > 0) { refetch <- $cslf.link_ns(dv, $cslf.ext[e].bytes) / 1000 + 1; }
+        $if (dv >= 0 && dv < $cslf.ndev && $cslf.dev[dv].caps.link_bw_mbps > 0) { refetch <- $cslf.link_ns(dv, $cslf.ext[e].bytes) // 1000 + 1; }
         $var: int64 recency <- $cslf.tick - $cslf.ext[e].last_use + 1;
-        $ret muldiv($cslf.ext[e].bytes / 1024 + 1, refetch, recency);
+        $ret muldiv($cslf.ext[e].bytes // 1024 + 1,refetch, recency);
     }
     $fn: push_cmd($cslf, op: int64, w: int64, e: int64, dev: int64, dst: int64, tier: int64, bytes: int64, kind: int64, flag: int64, weight: int64) -> int64 {
         $if ($cslf.ncmd >= CMD_CAP) { $ret ERR_UC_QUEUE_FULL; }
@@ -2762,7 +2762,7 @@ $impl: Ctl {
                 $cslf.discharge(bi, bytes);
                 $cslf.charge(BUDGET_HOST_BASE + TIER_STORAGE, bytes);
             } $else {
-                $var: int64 zb <- bytes / 2 + 1;
+                $var: int64 zb <- bytes // 2 + 1;
                 $var: int64 zi <- BUDGET_HOST_BASE + TIER_ZRAM;
                 $if ($cslf.bud[zi].valid == 1 && $cslf.bud[zi].used + zb <= $cslf.bud[zi].current) {
                     $cslf.push_cmd(OP_HINT, 0, id, dv, 0 - 1, TIER_ZRAM, bytes, RH_COMPRESS, 0, 1);
@@ -3179,7 +3179,7 @@ $impl: Ctl {
             out.device <- pick;
             out.status <- ERR_UC_BACKPRESSURE;
             out.flags <- DF_BACKPRESSURE;
-            out.retry_after_us <- max_i(1, $cslf.queue_wait_ns(pick) / 1000);
+            out.retry_after_us <- max_i(1, $cslf.queue_wait_ns(pick) // 1000);
             $cslf.n.backpressure <- $cslf.n.backpressure + 1;
             $cslf.emit(5, pick, ERR_UC_BACKPRESSURE, out.retry_after_us);
             $ret ERR_UC_BACKPRESSURE;
@@ -3731,7 +3731,7 @@ $impl: Ctl {
         $var: int64 grid <- 1;
         $var: int64 block <- 1;
         $if ($cslf.dev[dv].caps.klass == CLASS_CPU_POOL) {
-            grid <- max_i(1, min_i($cslf.dev[dv].caps.compute_units, max_i(1, $cslf.work[w].elems / 1024)));
+            grid <- max_i(1, min_i($cslf.dev[dv].caps.compute_units, max_i(1, $cslf.work[w].elems // 1024)));
         } $else {
             block <- max_i(32, $cslf.dev[dv].caps.lanes_per_unit * 4);
             grid <- max_i(1, ceil_div($cslf.work[w].elems, block));
@@ -3747,7 +3747,7 @@ $impl: Ctl {
         $if ($cslf.det_mode != DET_FAST) { fl <- fl | PF_STRICT_DET; }
         $if ($cslf.work[w].lane == LANE_P2) { fl <- fl | PF_LOW_PRIORITY; }
         fl <- fl | PF_SIGNAL | PF_CANCELABLE;
-        $cslf.header(pkt, OP_LAUNCH, fl, len, $cslf.work[w].work_id, 0, d.queue, dv, d.lane, ndeps, $cslf.work[w].task_cap, $cslf.work[w].deadline_ns / 1000000);
+        $cslf.header(pkt, OP_LAUNCH, fl, len, $cslf.work[w].work_id, 0, d.queue, dv, d.lane, ndeps, $cslf.work[w].task_cap, $cslf.work[w].deadline_ns // 1000000);
         $var: int64 at <- PACKET_HEADER;
         $for (i in 0..ndeps) { pkt.put64(at, $cslf.work[w].deps[i]); at <- at + 8; }
         pkt.put64(at, $cslf.work[w].fn_hash); at <- at + 8;
@@ -3918,8 +3918,8 @@ $impl: Ctl {
         $var: int64 p <- $cslf.profile_slot($cslf.work[w].fn_hash, d, $cslf.work[w].shape_bucket);
         $if (p < 0) { $ret; }
         $cslf.prof[p].count <- $cslf.prof[p].count + 1;
-        $if ($cslf.prof[p].count == 1) { $cslf.prof[p].mean_ns <- observed; } $else { $cslf.prof[p].mean_ns <- $cslf.prof[p].mean_ns + (observed - $cslf.prof[p].mean_ns) / 4; }
-        $cslf.prof[p].max_ns <- max_i(observed, $cslf.prof[p].max_ns - $cslf.prof[p].max_ns / 16);
+        $if ($cslf.prof[p].count == 1) { $cslf.prof[p].mean_ns <- observed; } $else { $cslf.prof[p].mean_ns <- $cslf.prof[p].mean_ns + div_trunc(observed - $cslf.prof[p].mean_ns, 4); }
+        $cslf.prof[p].max_ns <- max_i(observed, $cslf.prof[p].max_ns - $cslf.prof[p].max_ns // 16);
         $cslf.prof[p].bytes_moved <- $cslf.prof[p].bytes_moved + c.bytes_moved;
         $cslf.prof[p].occupancy_pm <- c.occupancy_pm;
         $cslf.prof[p].queue_wait_ns <- c.queue_wait_ns;
@@ -3927,12 +3927,12 @@ $impl: Ctl {
         $cslf.prof[p].estimate_ns <- est;
         $var: int64 old <- $cslf.prof[p].eff_corr_pm;
         $var: int64 target <- clamp_i(muldiv(old, est, observed), 250, 4000);
-        $var: int64 nv <- (old * 3 + target) / 4;
+        $var: int64 nv <- div_trunc(old * 3 + target, 4);
         $cslf.prof[p].eff_corr_pm <- nv;
         $if (abs_i(nv - old) * 10 > old) { $cslf.invalidate_cache(); }
-        $cslf.dev[d].avg_kernel_ns <- max_i(1000, $cslf.dev[d].avg_kernel_ns + (observed - $cslf.dev[d].avg_kernel_ns) / 4);
-        $if ($cslf.dev[d].caps.klass == CLASS_CPU_POOL) { $cslf.tput_cpu_pm <- $cslf.tput_cpu_pm + (PRIME_ONE * 1000 / max_i(observed / 1000, 1) - $cslf.tput_cpu_pm) / 4; }
-        $else { $cslf.tput_gpu_pm <- $cslf.tput_gpu_pm + (PRIME_ONE * 1000 / max_i(observed / 1000, 1) - $cslf.tput_gpu_pm) / 4; }
+        $cslf.dev[d].avg_kernel_ns <- max_i(1000, $cslf.dev[d].avg_kernel_ns + div_trunc(observed - $cslf.dev[d].avg_kernel_ns, 4));
+        $if ($cslf.dev[d].caps.klass == CLASS_CPU_POOL) { $cslf.tput_cpu_pm <- $cslf.tput_cpu_pm + div_trunc(PRIME_ONE * 1000 // max_i(observed // 1000, 1) - $cslf.tput_cpu_pm, 4); }
+        $else { $cslf.tput_gpu_pm <- $cslf.tput_gpu_pm + div_trunc(PRIME_ONE * 1000 // max_i(observed // 1000, 1) - $cslf.tput_gpu_pm, 4); }
     }
     # the data of a finished item: new versions of what it wrote (one atomic directory commit each), its read replicas become shared, its pins are released
     $fn: commit_effects($cslf, w: int64) -> void {
@@ -4151,7 +4151,7 @@ $impl: Ctl {
                 $if ($cslf.dev[d].thermal_pm < THERMAL_STOP_PM && $cslf.dev[d].status == DEV_THROTTLED) {
                     # below the stop level: no new work, drain, warn, and the queue depth is reduced
                     r <- $cslf.dev_event(d, EV_DRAIN);
-                    $cslf.dev[d].streams <- max_i(1, $cslf.dev[d].streams / 2);
+                    $cslf.dev[d].streams <- max_i(1, $cslf.dev[d].streams // 2);
                     $cslf.emit(11, d, ERR_UC_THERMAL_THROTTLE, $cslf.dev[d].thermal_pm);
                 } $else $if ($cslf.dev[d].thermal_pm < THERMAL_DERATE_PM) { $cslf.emit(11, d, ERR_UC_THERMAL_THROTTLE, $cslf.dev[d].thermal_pm); }
             }
@@ -4772,7 +4772,7 @@ $impl: Ctl {
             $if ($cslf.party[i].used == 1 && i != PARTY_VCTRL) {
                 $var: int64 s <- $cslf.party[i].state;
                 $if (s == PS_RUNNING || s == PS_DEGRADED || s == PS_SUSPECT) {
-                    $var: int64 late <- (now - $cslf.party[i].hb_last) / $cslf.party[i].hb_period;
+                    $var: int64 late <- div_trunc(now - $cslf.party[i].hb_last, $cslf.party[i].hb_period);
                     $if (late >= 4) {
                         $cslf.fault(i, FK_HANG, ERR_UC_TIMEOUT, now);
                         acted <- acted + 1;
@@ -5225,7 +5225,7 @@ $impl: Ctl {
                 wn.kind <- KIND_KERNEL;
                 wn.klass <- a2;
                 wn.elems <- a1;
-                wn.mflops <- a1 / 1000;
+                wn.mflops <- div_trunc(a1, 1000);
                 wn.bytes_in <- a1 * 4;
                 wn.bytes_out <- a1 * 4;
                 wn.nacc <- 0;
@@ -5570,7 +5570,7 @@ $impl: Ctl {
                     } $else $if ($cslf.bud[bi].used * PRIME_ONE <= cur * $cslf.cfg.shrink_idle_pm && fc == 0) {
                         $cslf.bud[bi].idle_ticks <- $cslf.bud[bi].idle_ticks + 1;
                         $if ($cslf.bud[bi].idle_ticks >= $cslf.cfg.shrink_idle_ticks && $cslf.tick >= $cslf.bud[bi].cooldown_until) {
-                            $var: int64 floor_b <- max_i($cslf.cfg.min_floor, $cslf.bud[bi].used + $cslf.bud[bi].used / 2);
+                            $var: int64 floor_b <- max_i($cslf.cfg.min_floor, $cslf.bud[bi].used + $cslf.bud[bi].used // 2);
                             $var: int64 step <- max_i(muldiv(cur, $cslf.cfg.shrink_step_pm, PRIME_ONE), MIB);
                             $var: int64 to <- max_i(floor_b, cur - step);
                             $if (to < cur && $cslf.apply_scale(bi, SK_SHRINK, to, SR_IDLE, 0) >= 0) { orders <- orders + 1; }
@@ -5997,7 +5997,7 @@ $impl Ctl {
     $fn: rate_term_ns($cslf, n: &WorkNode, d: int64, base: int64) -> int64 {
         $var: int64 c <- $cslf.rate_class_of(n, d);
         $if ($cslf.x.rv[c].limited == 0) { $ret 0; }
-        $var: int64 pen <- base / 2;
+        $var: int64 pen <- div_trunc(base, 2);
         $if ($cslf.x.rv[c].tokens <= 0) {
             $var: int64 per <- max_i(1, muldiv($cslf.x.rv[c].rate, $cslf.x.rv[c].factor_pm, PRIME_ONE));
             pen <- pen + muldiv(TICK_NS, 1, per);
@@ -6153,7 +6153,7 @@ $impl Ctl {
             $if (kind != COLL_ALLREDUCE && kind != COLL_ALLGATHER && kind != COLL_REDUCE_SCATTER) { $ret ERR_UC_COLL_BAD; }
             $var: Arr[int64:8] ord;
             $cslf.coll_ring_order(c, &mut ord);
-            $var: int64 chunk <- max_i(1, b / p);
+            $var: int64 chunk <- max_i(1, b // p);
             $if (kind == COLL_ALLGATHER) { chunk <- b; }
             $var: int64 rounds <- p - 1;
             $if (kind == COLL_ALLREDUCE) { rounds <- 2 * (p - 1); }
@@ -6201,7 +6201,7 @@ $impl Ctl {
                             $var: int64 by <- b;
                             $if (kind == COLL_SCATTER) { by <- b * min_i(half, p - rr - half); }
                             $if (kind == COLL_ALLGATHER) { by <- b * p; }
-                            $if (kind == COLL_REDUCE_SCATTER) { by <- max_i(1, b / p) * min_i(half, p - rr - half); }
+                            $if (kind == COLL_REDUCE_SCATTER) { by <- max_i(1, b // p) * min_i(half, p - rr - half); }
                             r <- $cslf.coll_add_step(c, round, $cslf.x.coll[c].rank_dev[src], $cslf.x.coll[c].rank_dev[dst], by, 0);
                             $if (r != 0) { $ret r; }
                         }
@@ -6230,7 +6230,7 @@ $impl Ctl {
                 $if (i != rr0) {
                     $var: int64 by <- b;
                     $if (kind == COLL_ALLGATHER) { by <- b * p; }
-                    $if (kind == COLL_REDUCE_SCATTER) { by <- max_i(1, b / p); }
+                    $if (kind == COLL_REDUCE_SCATTER) { by <- max_i(1, b // p); }
                     r <- $cslf.coll_add_step(c, round, $cslf.x.coll[c].root, $cslf.x.coll[c].rank_dev[i], by, 0);
                     $if (r != 0) { $ret r; }
                     round <- round + 1;
@@ -6260,7 +6260,7 @@ $impl Ctl {
         $var: int64 b <- $cslf.x.coll[c].bytes;
         $var: int64 kind <- $cslf.x.coll[c].kind;
         $var: int64 s <- b;
-        $if (algo == COLA_RING) { s <- max_i(1, b / p); }
+        $if (algo == COLA_RING) { s <- max_i(1, b // p); }
         $if (kind == COLL_ALLGATHER || kind == COLL_GATHER || kind == COLL_SCATTER) { s <- b * p; }
         $ret s;
     }

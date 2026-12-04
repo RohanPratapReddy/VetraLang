@@ -947,7 +947,7 @@ $fn: fa_largest_run(ptr m, int64 tier) -> int64 {
 $fn: fa_frag_pct(ptr m, int64 tier) -> int64 {
     $var: int64 fr <- tier_free(m, tier);
     $if (fr <= 0) { $ret 0; }
-    $ret ((fr - fa_largest_run(m, tier)) * 100) / fr;
+    $ret ((fr - fa_largest_run(m, tier)) * 100) // fr;
 }
 $fn: fa_used_frames(ptr m, int64 tier) -> int64 { $ret tier_claimed(m, tier) - tier_free(m, tier); }
 
@@ -1383,7 +1383,7 @@ $fn: dun_close_root(ptr m, int64 tok) -> int64 {
 $fn: mm_mul_ok(int64 a, int64 b) -> bool {
     $if (a < 0 || b < 0) { $ret false; }
     $if (a == 0 || b == 0) { $ret true; }
-    $ret a <= 9223372036854775807 / b;
+    $ret a <= div_trunc(9223372036854775807, b);
 }
 $fn: dun_part_row(ptr m, int64 i) -> ptr { $ret dcfg(m) + (D_PART_FIRST + i * D_PART_WORDS) * 8; }
 # a partition [base, base+size) must lie page aligned inside the logical window and must not overlap another partition
@@ -1426,10 +1426,10 @@ $fn: dun_apply(ptr m, int64 tok, int64 id, int64 a0, int64 a1, bool at_root, boo
         $if (a1 < 0) { $ret fail(m, E_BUDGET_INVALID); }
         $var: int64 mn <- bud(m, bt, BUD_MIN);
         $var: int64 mx <- bud(m, bt, BUD_MAX);
-        $if (bk == 1) { $var: int64 f <- mm_max(1, a1 / PAGE_BYTES); $if ((mx > 0 && f > mx) || f < mn) { $ret fail(m, E_BUDGET_INVALID); } bud_set(m, bt, BUD_INIT, f); budget_apply_initial(m, bt, f); }
-        $if (bk == 2) { $if (a1 < 1 || a1 > 100) { $ret fail(m, E_BUDGET_INVALID); } $var: int64 f2 <- (tier_hostfree(m, bt) * a1) / 100; $if ((mx > 0 && f2 > mx) || f2 < mn) { $ret fail(m, E_BUDGET_INVALID); } bud_set(m, bt, BUD_INIT, f2); budget_apply_initial(m, bt, f2); }
-        $if (bk == 3) { $var: int64 f3 <- a1 / PAGE_BYTES; $if (mx > 0 && f3 > mx) { $ret fail(m, E_BUDGET_INVALID); } bud_set(m, bt, BUD_MIN, f3); }
-        $if (bk == 4) { $var: int64 f4 <- a1 / PAGE_BYTES; $if (f4 > 0 && (f4 < mn || f4 < tier_claimed(m, bt))) { $ret fail(m, E_BUDGET_INVALID); } bud_set(m, bt, BUD_MAX, f4); }
+        $if (bk == 1) { $var: int64 f <- mm_max(1, div_trunc(a1, PAGE_BYTES)); $if ((mx > 0 && f > mx) || f < mn) { $ret fail(m, E_BUDGET_INVALID); } bud_set(m, bt, BUD_INIT, f); budget_apply_initial(m, bt, f); }
+        $if (bk == 2) { $if (a1 < 1 || a1 > 100) { $ret fail(m, E_BUDGET_INVALID); } $var: int64 f2 <- (tier_hostfree(m, bt) * a1) // 100; $if ((mx > 0 && f2 > mx) || f2 < mn) { $ret fail(m, E_BUDGET_INVALID); } bud_set(m, bt, BUD_INIT, f2); budget_apply_initial(m, bt, f2); }
+        $if (bk == 3) { $var: int64 f3 <- div_trunc(a1, PAGE_BYTES); $if (mx > 0 && f3 > mx) { $ret fail(m, E_BUDGET_INVALID); } bud_set(m, bt, BUD_MIN, f3); }
+        $if (bk == 4) { $var: int64 f4 <- div_trunc(a1, PAGE_BYTES); $if (f4 > 0 && (f4 < mn || f4 < tier_claimed(m, bt))) { $ret fail(m, E_BUDGET_INVALID); } bud_set(m, bt, BUD_MAX, f4); }
         $if (bk == 5) { $if (a1 > 90) { $ret fail(m, E_BUDGET_INVALID); } bud_set(m, bt, BUD_HEADROOM, a1); }
         $if (bk == 6) { $if (a1 < 1) { $ret fail(m, E_BUDGET_INVALID); } bud_set(m, bt, BUD_GROW_STEP, a1); }
         $if (bk == 7) { $if (a1 < 1) { $ret fail(m, E_BUDGET_INVALID); } bud_set(m, bt, BUD_SHRINK_STEP, a1); }
@@ -1678,7 +1678,7 @@ $fn: host_give(ptr m, int64 tier, int64 n) -> int64 {
 }
 
 # ---- the frame pool of a tier: claim, give back ---------------------------------------------------------------------------------
-$fn: pool_reserve_frames(ptr m, int64 tier) -> int64 { $ret (tier_frames(m, tier) * bud(m, tier, BUD_HEADROOM)) / 100; }
+$fn: pool_reserve_frames(ptr m, int64 tier) -> int64 { $ret (tier_frames(m, tier) * bud(m, tier, BUD_HEADROOM)) // 100; }
 # the largest number of frames that the pool of the tier may still claim: bounded by the maximum, by the host free frames above the headroom reserve
 $fn: pool_room(ptr m, int64 tier) -> int64 {
     $var: int64 room <- tier_hostfree(m, tier) - pool_reserve_frames(m, tier);
@@ -1739,7 +1739,7 @@ $fn: pool_shrink(ptr m, int64 tier, int64 n) -> int64 {
 # policy of the shrink: idle frames are given back in steps when the idle part of the pool exceeds the used part by the hysteresis band
 $fn: pool_idle_excess(ptr m, int64 tier) -> int64 {
     $var: int64 used <- fa_used_frames(m, tier) - bud(m, tier, BUD_FOREIGN) * 0;
-    $var: int64 keep <- used + (used * bud(m, tier, BUD_HYST)) / 100 + pool_reserve_frames(m, tier);
+    $var: int64 keep <- used + (used * bud(m, tier, BUD_HYST)) // 100 + pool_reserve_frames(m, tier);
     $var: int64 excess <- tier_claimed(m, tier) - keep;
     $if (excess < 0) { $ret 0; }
     $ret excess;
@@ -1748,7 +1748,7 @@ $fn: pool_maybe_shrink(ptr m, int64 tier) -> int64 {
     $var: int64 step <- bud(m, tier, BUD_SHRINK_STEP);
     $var: int64 excess <- pool_idle_excess(m, tier);
     $if (step < 1 || excess < step) { $ret 0; }
-    $ret pool_shrink(m, tier, (excess / step) * step);
+    $ret pool_shrink(m, tier, div_trunc(excess, step) * step);
 }
 # a frame request that grows the pool when it does not fit (the only way the pool ever grows)
 $fn: fa_alloc_budget(ptr m, int64 tier, int64 n, int64 align, int64 owner) -> int64 {
@@ -1779,10 +1779,10 @@ $fn: vmmu_default_config(ptr cfg, int64 arch, int64 cpus, int64 host_free_frames
     mm_zero(cfg, CFG_WORDS * 8);
     store_i64(cfg + CFG_ARCH * 8, arch);
     store_i64(cfg + CFG_CPUS * 8, mm_max(1, mm_min(cpus, MAX_CPUS)));
-    store_i64(cfg + (CFG_FRAMES + TIER_VRAM) * 8, host_free_frames / 2);
+    store_i64(cfg + (CFG_FRAMES + TIER_VRAM) * 8, host_free_frames // 2);
     store_i64(cfg + (CFG_FRAMES + TIER_DRAM) * 8, host_free_frames);
-    store_i64(cfg + (CFG_FRAMES + TIER_CXL) * 8, host_free_frames / 2);
-    store_i64(cfg + (CFG_FRAMES + TIER_ZRAM) * 8, host_free_frames / 2);
+    store_i64(cfg + (CFG_FRAMES + TIER_CXL) * 8, host_free_frames // 2);
+    store_i64(cfg + (CFG_FRAMES + TIER_ZRAM) * 8, host_free_frames // 2);
     store_i64(cfg + (CFG_FRAMES + TIER_STORAGE) * 8, host_free_frames);
     store_i64(cfg + CFG_TRANS * 8, 64);
     store_i64(cfg + CFG_REFS * 8, 64);
@@ -1794,7 +1794,7 @@ $fn: vmmu_default_config(ptr cfg, int64 arch, int64 cpus, int64 host_free_frames
     store_i64(cfg + CFG_SEED * 8, seed);
     store_i64(cfg + CFG_LOG * 8, 512);
     store_i64(cfg + CFG_EBR_RING * 8, 256);
-    store_i64(cfg + CFG_PIN_QUOTA * 8, (host_free_frames / 8) * PAGE_BYTES);
+    store_i64(cfg + CFG_PIN_QUOTA * 8, (host_free_frames // 8) * PAGE_BYTES);
     store_i64(cfg + CFG_UNIFIED * 8, 0);
     store_i64(cfg + CFG_DETERMINISTIC * 8, 1);
     store_i64(cfg + CFG_CLONES * 8, 16);
@@ -1858,11 +1858,11 @@ $fn: vmmu_check_config(ptr cfg) -> int64 {
 # the initial claim of a tier: bytes or percent of the free frames, clamped to [min, max], never into the headroom reserve
 $fn: bud_initial_frames(ptr m, ptr cfg, int64 t) -> int64 {
     $var: int64 host <- tier_hostfree(m, t);
-    $var: int64 want <- cfg_bud(cfg, t, CFGB_INIT_BYTES) / PAGE_BYTES;
+    $var: int64 want <- div_trunc(cfg_bud(cfg, t, CFGB_INIT_BYTES), PAGE_BYTES);
     $if (cfg_bud(cfg, t, CFGB_INIT_BYTES) > 0 && want < 1) { want <- 1; }
-    $if (cfg_bud(cfg, t, CFGB_INIT_BYTES) == 0) { want <- (host * cfg_bud(cfg, t, CFGB_INIT_PCT)) / 100; }
-    $var: int64 mn <- cfg_bud(cfg, t, CFGB_MIN_BYTES) / PAGE_BYTES;
-    $var: int64 mx <- cfg_bud(cfg, t, CFGB_MAX_BYTES) / PAGE_BYTES;
+    $if (cfg_bud(cfg, t, CFGB_INIT_BYTES) == 0) { want <- div_trunc(host * cfg_bud(cfg, t, CFGB_INIT_PCT), 100); }
+    $var: int64 mn <- div_trunc(cfg_bud(cfg, t, CFGB_MIN_BYTES), PAGE_BYTES);
+    $var: int64 mx <- div_trunc(cfg_bud(cfg, t, CFGB_MAX_BYTES), PAGE_BYTES);
     $if (want < mn) { want <- mn; }
     $if (mx > 0 && want > mx) { want <- mx; }
     $var: int64 cap <- host - pool_reserve_frames(m, t);
@@ -1969,7 +1969,7 @@ $fn: vmmu_create(ptr cfg, ptr err) -> ptr {
     hs(m, H_CKPT_ACTIVE, 0);
     hs(m, H_ROOT_OPEN, 1);
     hs(m, H_CKPT_INTERVAL_MS, 250); hs(m, H_CKPT_RETAIN_MS, 1800000);
-    hs(m, H_SNAP_LIMIT, (hd(m, H_META_PAGES) * PAGE_BYTES) / 4); hs(m, H_CONT_DEADLINE, 50); hs(m, H_CONT_MAXPARK, 3); hs(m, H_CONT_QUIET, 200);
+    hs(m, H_SNAP_LIMIT, (hd(m, H_META_PAGES) * PAGE_BYTES) // 4); hs(m, H_CONT_DEADLINE, 50); hs(m, H_CONT_MAXPARK, 3); hs(m, H_CONT_QUIET, 200);
     hs(m, H_POL_HOT_HITS, 1000); hs(m, H_POL_COOLDOWN_MS, 250); hs(m, H_POL_COLD_MS, 2000); hs(m, H_POL_ARCHIVE_S, 300); hs(m, H_POL_PRESSURE_PCT, 85); hs(m, H_POL_MOVES, 8); hs(m, H_POL_LOW_PCT, 40);
     dun_init_defaults(m);
     hs(m, H_LOGICAL_NEXT, dget(m, D_VADDR_BASE));
@@ -1995,8 +1995,8 @@ $fn: vmmu_create(ptr cfg, ptr err) -> ptr {
         bud_set(m, t, BUD_GROW_STEP, cfg_bud(cfg, t, CFGB_GROW));
         bud_set(m, t, BUD_SHRINK_STEP, cfg_bud(cfg, t, CFGB_SHRINK));
         bud_set(m, t, BUD_HYST, cfg_bud(cfg, t, CFGB_HYST));
-        bud_set(m, t, BUD_MIN, cfg_bud(cfg, t, CFGB_MIN_BYTES) / PAGE_BYTES);
-        bud_set(m, t, BUD_MAX, cfg_bud(cfg, t, CFGB_MAX_BYTES) / PAGE_BYTES);
+        bud_set(m, t, BUD_MIN, div_trunc(cfg_bud(cfg, t, CFGB_MIN_BYTES), PAGE_BYTES));
+        bud_set(m, t, BUD_MAX, div_trunc(cfg_bud(cfg, t, CFGB_MAX_BYTES), PAGE_BYTES));
         first <- first + tf[t];
         t <- t + 1;
     }
@@ -2165,7 +2165,7 @@ $fn: tr_make_room(ptr m) -> int64 {
 $fn: tr_maybe_shrink(ptr m) -> int64 {
     $var: int64 cap <- hd(m, H_TRANS_CAP);
     $if (cap <= hd(m, H_MIN_TRANS_CAP) || ctl_get(m, C_TRANS_COUNT) * 5 >= cap) { $ret E_NONE; }
-    $ret tr_resize(m, cap / 2);
+    $ret tr_resize(m, cap // 2);
 }
 $fn: tr_write_begin(ptr row) -> bool { $ret sq_begin(row, W_SEQ); }
 $fn: tr_write_end(ptr m, ptr row) -> void { sq_end(m, row, W_SEQ, TWORDS); sh_sync_ptr(m, row); }
@@ -2238,7 +2238,7 @@ $fn: lx_find(ptr m, int64 addr) -> int64 {
     $var: int64 hi <- lx_count(m) - 1;
     $var: int64 best <- 0 - 1;
     $while (lo <= hi) {
-        $var: int64 mid <- (lo + hi) / 2;
+        $var: int64 mid <- (lo + hi) // 2;
         $var: ptr e <- lx_ent(m, mid);
         $if (load_i64(e) <= addr) { best <- mid; lo <- mid + 1; } $else { hi <- mid - 1; }
     }
@@ -2279,7 +2279,7 @@ $fn: lx_remove_handle(ptr m, int64 handle) -> int64 {
             removed <- removed + 1;
         } $else { i <- i + 1; }
     }
-    $if (hd(m, H_LIDX_CAP) > hd(m, H_MIN_TRANS_CAP) && lx_count(m) * 5 < hd(m, H_LIDX_CAP)) { lx_resize(m, hd(m, H_LIDX_CAP) / 2); }
+    $if (hd(m, H_LIDX_CAP) > hd(m, H_MIN_TRANS_CAP) && lx_count(m) * 5 < hd(m, H_LIDX_CAP)) { lx_resize(m, hd(m, H_LIDX_CAP) // 2); }
     $ret removed;
 }
 
@@ -2309,7 +2309,7 @@ $fn: rf_make_room(ptr m) -> int64 {
 $fn: rf_maybe_shrink(ptr m) -> int64 {
     $var: int64 cap <- hd(m, H_REF_CAP);
     $if (cap <= hd(m, H_MIN_REF_CAP) || ctl_get(m, C_REF_COUNT) * 5 >= cap) { $ret E_NONE; }
-    $ret rf_resize(m, cap / 2);
+    $ret rf_resize(m, cap // 2);
 }
 
 # ---- the extent table (the live extents of the arenas, ordered by frame number when the stack pointer compacts) ---------------------
@@ -2335,7 +2335,7 @@ $fn: ex_make_room(ptr m) -> int64 {
 $fn: ex_maybe_shrink(ptr m) -> int64 {
     $var: int64 cap <- hd(m, H_EXT_CAP);
     $if (cap <= hd(m, H_MIN_EXT_CAP) || ctl_get(m, C_EXT_COUNT) * 5 >= cap) { $ret E_NONE; }
-    $ret ex_resize(m, cap / 2);
+    $ret ex_resize(m, cap // 2);
 }
 $fn: ex_set(ptr m, ptr row, int64 handle, int64 tier, int64 pfn, int64 frames, int64 state, int64 pins, int64 last) -> void {
     store_i64(row, handle); store_i64(row + 8, tier); store_i64(row + 16, pfn); store_i64(row + 24, frames);
@@ -3526,7 +3526,7 @@ $fn: ecc_due(ptr m, int64 paddr) -> int64 {
 }
 # the bank of 64 frames around pfn: free frames are quarantined, a mapping that lives in it is marked and queued for evacuation
 $fn: ecc_quarantine_bank(ptr m, int64 pfn) -> int64 {
-    $var: int64 bank <- pfn / BANK_FRAMES;
+    $var: int64 bank <- div_trunc(pfn, BANK_FRAMES);
     $var: int64 f0 <- bank * BANK_FRAMES;
     $var: int64 tier <- tier_of_pfn(m, pfn);
     $var: int64 n <- 0;
@@ -3646,7 +3646,7 @@ $fn: tier_bw_mbps(int64 t) -> int64 {
 $fn: mig_cost_ns(int64 src, int64 dst, int64 bytes) -> int64 {
     $var: int64 bw <- mm_min(tier_bw_mbps(src), tier_bw_mbps(dst));
     $var: int64 lat <- mm_max(tier_latency_ns(src), tier_latency_ns(dst));
-    $ret lat + (bytes * 1000) / bw;
+    $ret lat + div_trunc(bytes * 1000, bw);
 }
 $fn: mig_dirty_mark(ptr m, int64 handle, int64 off, int64 len) -> void {
     $var: int64 j <- mig_find_job(m, handle);
@@ -4217,7 +4217,7 @@ $fn: clones_spawn(ptr m) -> int64 {
 $fn: clones_drain(ptr m) -> int64 {
     $var: int64 c <- hd(m, H_CLONES);
     $if (c <= 1) { $ret 1; }
-    hs(m, H_CLONES, c / 2);
+    hs(m, H_CLONES, c // 2);
     $ret hd(m, H_CLONES);
 }
 # one full pass of the machine for a reason (a pressure signal, the rekey timer, ...); returns the number of transitions taken or minus the error
@@ -4831,7 +4831,7 @@ $fn: sh_sync_idx(ptr m, int64 idx) -> void {
 }
 $fn: sh_sync_ptr(ptr m, ptr row) -> void {
     $if (!sh_enabled(m)) { $ret; }
-    $var: int64 idx <- ((row as int64) - hd(m, H_TRANS_BASE)) / TROW;
+    $var: int64 idx <- div_trunc((row as int64) - hd(m, H_TRANS_BASE), TROW);
     $if (idx >= 0 && idx < hd(m, H_TRANS_CAP)) { sh_sync_idx(m, idx); }
 }
 $fn: sh_rebuild_all(ptr m) -> int64 {
@@ -5954,7 +5954,7 @@ $fn: vmmu_tier_stats(ptr m, int64 tier, ptr out) -> void {
     store_i64(out + 16, hd(m, H_PIN_BYTES)); store_i64(out + 24, quar * PAGE_BYTES); store_i64(out + 32, runs); store_i64(out + 40, fa_largest_run(m, tier));
     store_i64(out + 48, hd(m, H_STAT_HINT_MISS)); store_i64(out + 56, bud(m, tier, BUD_GROWS)); store_i64(out + 64, bud(m, tier, BUD_SHRINKS));
     $var: int64 cl <- tier_claimed(m, tier);
-    $if (cl > 0) { store_i64(out + 72, (fa_used_frames(m, tier) * 100) / cl); } $else { store_i64(out + 72, 0); }
+    $if (cl > 0) { store_i64(out + 72, (fa_used_frames(m, tier) * 100) // cl); } $else { store_i64(out + 72, 0); }
 }
 
 # ---- capability record of the architecture (Section 19.2) ----------------------------------------------------------------------------------------------------
@@ -6145,7 +6145,7 @@ $fn: vmmu_tlb_resize(ptr m, int64 tok, int64 sets, int64 ways) -> int64 {
 # policy: under pressure the caches halve down to the minimum; with no pressure and a miss ratio above three in four they double
 $fn: vmmu_tlb_tune(ptr m, int64 tok, bool pressure) -> int64 {
     $var: int64 sets <- hd(m, H_TLB_SETS);
-    $if (pressure && sets > TLB_MIN_SETS) { $ret vmmu_tlb_resize(m, tok, sets / 2, hd(m, H_TLB_WAYS)); }
+    $if (pressure && sets > TLB_MIN_SETS) { $ret vmmu_tlb_resize(m, tok, sets // 2, hd(m, H_TLB_WAYS)); }
     $var: int64 hit <- hd(m, H_STAT_TLB_HIT);
     $var: int64 miss <- hd(m, H_STAT_TLB_MISS);
     $if (!pressure && sets < TLB_MAX_SETS && miss > 3 * hit && miss > 256) { $ret vmmu_tlb_resize(m, tok, sets * 2, hd(m, H_TLB_WAYS)); }
@@ -6203,7 +6203,7 @@ $fn: vmmu_pressure_order(ptr m, int64 tok, int64 seq, ptr out) -> int64 {
 # the share of the free memory of a tier that a client may budget (percent of what the pool could still claim plus what it holds idle)
 $fn: vmmu_client_budget(ptr m, int64 tier, int64 pct) -> int64 {
     $if (tier < 0 || tier >= TIER_COUNT || tier_absent(m, tier) || pct < 0 || pct > 100) { $ret 0 - 1; }
-    $ret ((pool_room(m, tier) + tier_free(m, tier)) * PAGE_BYTES / 100) * pct;
+    $ret ((pool_room(m, tier) + tier_free(m, tier)) * PAGE_BYTES // 100) * pct;
 }
 # the event feed: copies up to `max` events newer than `after` (kinds of retirement, migration, quarantine, rekey, restore) to out as 32 byte records
 # (sequence, kind, a, b); returns the count; the newest sequence is read with vmmu_event_head
@@ -6237,7 +6237,7 @@ $fn: vmmu_frame_of(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
     $var: int64 e <- tr_read(m, i, b);
     $if (e != 0) { $ret neg(e); }
     $if (meta_tenant(ro(b, W_META)) != tenant) { $ret neg(fail(m, E_NOT_OWNER)); }
-    $ret row_paddr(m, b) / PAGE_BYTES;
+    $ret div_trunc(row_paddr(m, b), PAGE_BYTES);
 }
 
 # ============================================================================
@@ -6316,7 +6316,7 @@ $fn: heat_ensure(ptr m) -> bool {
     $ret true;
 }
 $fn: heat_ent(ptr m, int64 handle) -> ptr { $ret (hd(m, H_HEAT_BASE) + (handle & (hd(m, H_HEAT_CAP) - 1)) * HEAT_ENT) as ptr; }
-$fn: heat_win(ptr m) -> int64 { $ret (hd(m, H_CLOCK_MS) / WIN_MS) & 0xFFFF; }
+$fn: heat_win(ptr m) -> int64 { $ret (hd(m, H_CLOCK_MS) // WIN_MS) & 0xFFFF; }
 # brings an entry to the current window: the previous window keeps its hits only when it is the immediately preceding one
 $fn: heat_roll(ptr m, ptr e) -> void {
     $var: int64 st <- load_i64(e + 8);
@@ -6402,7 +6402,7 @@ $fn: vmmu_policy_set(ptr m, int64 tok, int64 key, int64 value) -> int64 {
 $fn: policy_pressure(ptr m, int64 tier) -> int64 {
     $var: int64 cl <- tier_claimed(m, tier);
     $if (cl <= 0) { $ret 100; }
-    $ret (fa_used_frames(m, tier) * 100) / cl;
+    $ret (fa_used_frames(m, tier) * 100) // cl;
 }
 # moves one mapping when the policy allows it; returns 1 when it moved
 $fn: policy_move(ptr m, int64 tok, int64 tenant, int64 handle, int64 dst) -> int64 {
@@ -6424,9 +6424,9 @@ $fn: vmmu_policy_tick(ptr m, int64 tok, int64 now_ms) -> int64 {
     $var: int64 budget <- hd(m, H_POL_MOVES);
     $var: int64 cap <- tr_cap(m);
     $var: int64 hot <- hd(m, H_POL_HOT_HITS);
-    $var: int64 cool_w <- (hd(m, H_POL_COOLDOWN_MS) + WIN_MS - 1) / WIN_MS;
-    $var: int64 cold_w <- hd(m, H_POL_COLD_MS) / WIN_MS;
-    $var: int64 arch_w <- hd(m, H_POL_ARCHIVE_S) * 1000 / WIN_MS;
+    $var: int64 cool_w <- div_trunc(hd(m, H_POL_COOLDOWN_MS) + WIN_MS - 1, WIN_MS);
+    $var: int64 cold_w <- div_trunc(hd(m, H_POL_COLD_MS), WIN_MS);
+    $var: int64 arch_w <- div_trunc(hd(m, H_POL_ARCHIVE_S) * 1000, WIN_MS);
     $var: int64 i <- 0;
     $while (i < cap && moved < budget) {
         $var: ptr row <- tr_row(m, i);
@@ -6572,7 +6572,7 @@ $fn: vmmu_clone_signal(ptr m, int64 tok, int64 fill_pm, int64 now_ms) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     $if (fill_pm < 0 || fill_pm > 1000) { $ret neg(fail(m, E_POLICY_INVALID)); }
-    $var: int64 f <- (3 * fill_pm + 7 * hd(m, H_CL_EWMA)) / 10;
+    $var: int64 f <- (3 * fill_pm + 7 * hd(m, H_CL_EWMA)) // 10;
     hs(m, H_CL_EWMA, f);
     $var: int64 d <- 0;
     $if (now_ms - hd(m, H_CL_TS) >= CL_WINDOW_MS) { d <- f - hd(m, H_CL_PREV); hs(m, H_CL_PREV, f); hs(m, H_CL_TS, now_ms); }
@@ -6905,7 +6905,7 @@ $fn: vmmu_snapshot_rollback(ptr m, int64 tok) -> int64 {
         $if (k2 != 0 && k2 != TOMB && (load_i64(row2 + W_FLAGS * 8) & (FL_DEAD | FL_LAZY)) == 0) {
             $var: Arr[int64:16] buf;
             $var: ptr b <- (&buf) as ptr;
-            $if (tr_read(m, i, b) == 0) { pt_retarget_handle(m, k2, row_paddr(m, b) / PAGE_BYTES); }
+            $if (tr_read(m, i, b) == 0) { pt_retarget_handle(m, k2, div_trunc(row_paddr(m, b), PAGE_BYTES)); }
         }
         i <- i + 1;
     }

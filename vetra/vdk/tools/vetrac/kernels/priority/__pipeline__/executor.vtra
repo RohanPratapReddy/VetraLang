@@ -616,7 +616,7 @@ $fn: sched_steal(w: uint64) -> uint64 {
             $if (v != w && (w_state[v] == WS_RUNNING || w_state[v] == WS_IDLE || w_state[v] == WS_SPINNING ) && topo_distance(w, v) == dist) {
                 $var: uint64 n <- dq_len(v);
                 $if (n > 0) {
-                    $var: uint64 want <- (n + 1) / 2;
+                    $var: uint64 want <- (n + 1) // 2;
                     $var: uint64 first <- NIL;
                     $var: uint64 k <- 0;
                     $while (k < want) {
@@ -1463,14 +1463,14 @@ $fn: epool_tick(now: uint64) -> uint64 {
     $while (w < WORKERS_MAX) { $if (w_state[w] != WS_ABSENT && w_state[w] != WS_STOPPED) { depth <- depth + worker_load(w); } w <- w + 1; }
     $var: uint64 cap <- workers_active * ep_theta;
     $var: uint64 fill <- 1000;
-    $if (cap > 0) { fill <- depth * 1000 / cap; }
+    $if (cap > 0) { fill <- depth * 1000 // cap; }
     $if (fill > 1000) { fill <- 1000; }
     $var: uint64 changed <- 0;
     $if (fill >= cfg[CFG_HIGH_WM]) { ep_high_ticks <- ep_high_ticks + 1; ep_low_ticks <- 0; }
     $else $if (fill <= cfg[CFG_LOW_WM]) { ep_low_ticks <- ep_low_ticks + 1; ep_high_ticks <- 0; }
     $else { ep_high_ticks <- 0; ep_low_ticks <- 0; }
     $if (ep_high_ticks >= 3 && bud_pressure < 2) {
-        $var: uint64 tgt <- ep_base * (1 <&s ceil_log2((depth + ep_theta - 1) / ep_theta));
+        $var: uint64 tgt <- ep_base * (1 <&s ceil_log2((depth + ep_theta - 1) // ep_theta));
         $if (tgt > ep_max) { tgt <- ep_max; }
         ep_target <- tgt;
         $while (workers_active < ep_target) {
@@ -1623,7 +1623,7 @@ $fn: flow_pick() -> uint64 {
     }
     $ret best;
 }
-$fn: flow_account(f: uint64) -> void { fl_pass[f] <- fl_pass[f] + STRIDE_UNIT / fl_weight[f]; fl_served[f] <- fl_served[f] + 1; }
+$fn: flow_account(f: uint64) -> void { fl_pass[f] <- fl_pass[f] + STRIDE_UNIT // fl_weight[f]; fl_served[f] <- fl_served[f] + 1; }
 
 # ---- 7. wrapping arithmetic and the keyed hash of the signed orders -------------------------------------------------------------------------------------------
 # The development profile traps an unsigned overflow; the hash needs addition modulo 2^64, done with the atomic add of a local cell (wraps by definition).
@@ -2218,7 +2218,7 @@ $fn: telemetry_tick(now: uint64) -> void {
     $if (done >= tel_last_completed) { delta <- done - tel_last_completed; }
     tel_last_completed <- done;
     # EWMA: new = 0.2 * sample + 0.8 * old, in milli units
-    tel_throughput <- (2 * (delta * 1000) + 8 * tel_throughput) / 10;
+    tel_throughput <- (2 * (delta * 1000) + 8 * tel_throughput) // 10;
     $var: uint64 adm <- 0;
     $var: uint64 drp <- 0;
     $var: uint64 c <- 0;
@@ -2228,7 +2228,7 @@ $fn: telemetry_tick(now: uint64) -> void {
     $if (adm >= tel_last_admitted) { da <- adm - tel_last_admitted; }
     $if (drp >= tel_last_dropped) { dd <- drp - tel_last_dropped; }
     tel_last_admitted <- adm; tel_last_dropped <- drp;
-    $if (da + dd > 0) { tel_drop_permille <- dd * 1000 / (da + dd); } $else { tel_drop_permille <- 0; }
+    $if (da + dd > 0) { tel_drop_permille <- dd * 1000 // (da + dd); } $else { tel_drop_permille <- 0; }
     tel_samples <- tel_samples + 1;
 }
 $fn: telemetry_set_os_pressure(v: uint64) -> void { tel_os_pressure <- v & 255; }
@@ -2236,7 +2236,7 @@ $fn: telemetry_read() -> Telemetry {
     $var: Telemetry t;
     t.throughput_milli <- tel_throughput; t.drop_permille <- tel_drop_permille;
     $var: uint64 worst <- 0;
-    $if (bud_limit > 0) { worst <- bud_used * 1000 / bud_limit; }
+    $if (bud_limit > 0) { worst <- bud_used * 1000 // bud_limit; }
     t.memory_permille <- worst;
     t.fill0 <- pipe_fill_permille(0); t.fill1 <- pipe_fill_permille(1); t.fill2 <- pipe_fill_permille(2);
     t.steals <- steals_ok; t.os_pressure <- tel_os_pressure;

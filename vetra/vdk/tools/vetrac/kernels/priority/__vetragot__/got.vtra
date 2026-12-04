@@ -369,18 +369,18 @@ $fn: got_budget_apply(ptr g, uint64 session) -> uint64 {
         $var: ptr t <- tr_rec(g, tier);
         $if (gl64(t, 0) != 0) {
             $var: uint64 freep <- gl64(t, 8) - 1;
-            $var: uint64 init <- gl64(g, K_INIT_BYTES) / PAGE_SIZE;
-            $if (gl64(g, K_INIT_BYTES) == 0) { init <- (freep * gl64(g, K_INIT_PCT)) / 100; }
-            $var: uint64 minp <- gl64(g, K_MIN_BYTES) / PAGE_SIZE;
-            $var: uint64 maxp <- (freep * gl64(g, K_MAX_PCT)) / 100;
-            $if (gl64(g, K_MAX_BYTES) != 0 && gl64(g, K_MAX_BYTES) / PAGE_SIZE < maxp) { maxp <- gl64(g, K_MAX_BYTES) / PAGE_SIZE; }
+            $var: uint64 init <- gl64(g, K_INIT_BYTES) // PAGE_SIZE;
+            $if (gl64(g, K_INIT_BYTES) == 0) { init <- (freep * gl64(g, K_INIT_PCT)) // 100; }
+            $var: uint64 minp <- gl64(g, K_MIN_BYTES) // PAGE_SIZE;
+            $var: uint64 maxp <- (freep * gl64(g, K_MAX_PCT)) // 100;
+            $if (gl64(g, K_MAX_BYTES) != 0 && gl64(g, K_MAX_BYTES) // PAGE_SIZE < maxp) { maxp <- gl64(g, K_MAX_BYTES) // PAGE_SIZE; }
             $if (init < minp) { init <- minp; }
             $if (init > maxp) { init <- maxp; }
             $if (init < 2) { init <- 2; }
             $if (maxp < init) { maxp <- init; }
             gs64(t, 96, minp); gs64(t, 104, maxp); gs64(t, 72, init);
-            gs64(t, 88, (freep * gl64(g, K_HEADROOM_PCT)) / 100);
-            gs64(t, 112, gl64(g, K_GROW_STEP) / PAGE_SIZE); gs64(t, 120, gl64(g, K_SHRINK_STEP) / PAGE_SIZE);
+            gs64(t, 88, (freep * gl64(g, K_HEADROOM_PCT)) // 100);
+            gs64(t, 112, gl64(g, K_GROW_STEP) // PAGE_SIZE); gs64(t, 120, gl64(g, K_SHRINK_STEP) // PAGE_SIZE);
             gs64(t, 80, freep - init);
         }
         tier <- tier + 1;
@@ -388,9 +388,9 @@ $fn: got_budget_apply(ptr g, uint64 session) -> uint64 {
     # the metadata lives in host memory: it starts with the same share of the free dram
     $var: ptr t2 <- tr_rec(g, TIER_DRAM);
     $if (gl64(t2, 0) != 0) {
-        $var: uint64 mb <- (gl64(t2, 8) * PAGE_SIZE * gl64(g, K_META_PCT)) / 100;
+        $var: uint64 mb <- (gl64(t2, 8) * PAGE_SIZE * gl64(g, K_META_PCT)) // 100;
         $if (mb < gl64(g, K_MIN_BYTES)) { mb <- gl64(g, K_MIN_BYTES); }
-        $var: uint64 mmax <- (gl64(t2, 8) * PAGE_SIZE * gl64(g, K_MAX_PCT)) / 100;
+        $var: uint64 mmax <- (gl64(t2, 8) * PAGE_SIZE * gl64(g, K_MAX_PCT)) // 100;
         $if (gl64(g, K_MAX_BYTES) != 0 && gl64(g, K_MAX_BYTES) < mmax) { mmax <- gl64(g, K_MAX_BYTES); }
         $if (mb > mmax) { mb <- mmax; }
         $if (mb < gl64(g, G_HEAP_LIVE)) { mb <- gl64(g, G_HEAP_LIVE) + 65536; }
@@ -406,14 +406,14 @@ $fn: meta_can_grow(ptr g, uint64 bytes) -> bool {
     $if (cur + bytes > gl64(g, G_META_BUDGET_MAX) && gl64(g, G_META_BUDGET_MAX) != 0) { $ret false; }
     $var: ptr t2 <- tr_rec(g, TIER_DRAM);
     $if (gl64(t2, 0) == 0) { $ret true; }
-    $var: uint64 pages <- (bytes + PAGE_SIZE - 1) / PAGE_SIZE;
+    $var: uint64 pages <- (bytes + PAGE_SIZE - 1) // PAGE_SIZE;
     $ret pb_can_grow(g, TIER_DRAM, pages);
 }
 $fn: meta_grow(ptr g, uint64 bytes) -> uint64 {
     $if (!meta_can_grow(g, bytes)) { gs64(g, G_GROW_REFUSED, gl64(g, G_GROW_REFUSED) + 1); $ret E_BUDGET_EXCEEDED; }
     $var: ptr t2 <- tr_rec(g, TIER_DRAM);
     $if (gl64(t2, 0) != 0) {
-        $var: uint64 pages <- (bytes + PAGE_SIZE - 1) / PAGE_SIZE;
+        $var: uint64 pages <- (bytes + PAGE_SIZE - 1) // PAGE_SIZE;
         $var: uint64 r <- pb_grow_budget(g, TIER_DRAM, pages);
         $if (r != E_NONE) { $ret r; }
     }
@@ -441,11 +441,11 @@ $fn: meta_shrink(ptr g) -> uint64 {
     $if (cur <= floor) { $ret 0; }
     $var: uint64 give <- step;
     $if (give > cur - floor) { give <- cur - floor; }
-    give <- (give / PAGE_SIZE) * PAGE_SIZE;
+    give <- (give // PAGE_SIZE) * PAGE_SIZE;
     $if (give == 0) { $ret 0; }
     gs64(g, G_HEAP_BUDGET, cur - give);
     $var: ptr t2 <- tr_rec(g, TIER_DRAM);
-    $if (gl64(t2, 0) != 0) { gs64(t2, 72, gl64(t2, 72) - give / PAGE_SIZE); gs64(t2, 80, gl64(t2, 80) + give / PAGE_SIZE); }
+    $if (gl64(t2, 0) != 0) { gs64(t2, 72, gl64(t2, 72) - give // PAGE_SIZE); gs64(t2, 80, gl64(t2, 80) + give // PAGE_SIZE); }
     gs64(g, G_SHRINKS, gl64(g, G_SHRINKS) + 1);
     $ret give;
 }
@@ -655,7 +655,7 @@ $fn: set_shrink(ptr g, uint64 d) -> uint64 {
     $var: uint64 cap <- set_cap(g, d);
     $if (cap <= SET_MIN_CAP) { $ret E_NONE; }
     $if (set_count(g, d) * 10 >= cap * 2) { $ret E_NONE; }
-    $var: uint64 nc <- cap / 2;
+    $var: uint64 nc <- cap // 2;
     $if (set_count(g, d) * 10 > nc * 5) { $ret E_NONE; }
     $ret set_rebuild(g, d, nc);
 }
@@ -725,7 +725,7 @@ $fn: li_del(ptr g, uint64 tenant, uint64 logical) -> void {
     gs64(tb, i * 32, 2); gs64(g, G_LIDX + 24, gl64(g, G_LIDX + 24) + 1);
     gs64(g, G_LIDX + 16, gl64(g, G_LIDX + 16) - 1);
     $var: uint64 cap <- gl64(g, G_LIDX + 8);
-    $if (cap > 32 && gl64(g, G_LIDX + 16) * 10 < cap * 2) { li_rebuild(g, cap / 2); }
+    $if (cap > 32 && gl64(g, G_LIDX + 16) * 10 < cap * 2) { li_rebuild(g, cap // 2); }
 }
 $fn: li_lookup(ptr g, uint64 tenant, uint64 logical) -> uint64 {
     $var: uint64 i <- li_find(g, tenant, logical);
@@ -790,7 +790,7 @@ $fn: got_touch(ptr g, uint64 kind, uint64 id) -> void {
 # ---- keys of the sets, handles, pages ---------------------------------------------------------------
 $fn: set_key(ptr g, uint64 which) -> ptr { $if (which == SET_A) { $ret padd(g, G_PRF_KEY); } $ret padd(g, G_PRF_KEY_SHADOW); }
 $fn: cur_key(ptr g) -> ptr { $ret set_key(g, active_set(g)); }
-$fn: pages_of(uint64 len) -> uint64 { $ret (len + PAGE_SIZE - 1) / PAGE_SIZE; }
+$fn: pages_of(uint64 len) -> uint64 { $ret (len + PAGE_SIZE - 1) // PAGE_SIZE; }
 $fn: pe_at(ptr pt, uint64 i) -> ptr { $ret pt + i * PE_SIZE; }
 $fn: pe_get_phys(ptr g, ptr e, ptr key, uint64 handle, uint64 page, uint64 epoch) -> uint64 {
     $ret gl64(e, P_PHYS_A) ^ page_mask(g, key, handle, page, epoch);
@@ -1128,7 +1128,7 @@ $fn: ref_release(ptr g, uint64 id) -> void {
     gs64(g, G_REFS + 16, gl64(g, G_REFS + 16) - 1);
     gs64(g, G_REFS + 32, gl64(g, G_REFS + 32) + 1);
     $var: uint64 cap <- gl64(g, G_REFS + 8);
-    $if (cap > RF_MIN && gl64(g, G_REFS + 16) * 10 < cap * 2) { ref_rebuild(g, cap / 2); }
+    $if (cap > RF_MIN && gl64(g, G_REFS + 16) * 10 < cap * 2) { ref_rebuild(g, cap // 2); }
 }
 # the check on use: E8301 for a reference whose referent was flushed, E8302 for one that was relocated and not re-validated
 $fn: ref_validate(ptr g, uint64 id) -> uint64 {
@@ -1255,8 +1255,8 @@ $fn: pow2_ceil(uint64 n) -> uint64 {
 $fn: shadow_prepare(ptr g) -> uint64 {
     $var: uint64 sh <- shadow_set(g);
     $var: uint64 ac <- active_set(g);
-    $var: uint64 scap <- pow2_ceil((set_count(g, set_base(ac)) * 10) / 4 + 1);
-    $var: uint64 ocap <- pow2_ceil((set_count(g, org_base(ac)) * 10) / 4 + 1);
+    $var: uint64 scap <- pow2_ceil((set_count(g, set_base(ac)) * 10) // 4 + 1);
+    $var: uint64 ocap <- pow2_ceil((set_count(g, org_base(ac)) * 10) // 4 + 1);
     $var: ptr rows <- heap_alloc_grow(g, scap * ROW_SIZE);
     $if (ptr_u(rows) == 0) { $ret E_BUDGET_EXCEEDED; }
     $var: ptr orows <- heap_alloc_grow(g, ocap * OR_SIZE);
@@ -1606,7 +1606,7 @@ $fn: ht_delete_idx(ptr g, uint64 d, uint64 idx) -> void {
 }
 $fn: ht_maybe_shrink(ptr g, uint64 d) -> void {
     $var: uint64 cap <- gl64(g, d + 8);
-    $if (cap > HT_MIN && gl64(g, d + 16) * 10 < cap * 2) { ht_rebuild(g, d, cap / 2); }
+    $if (cap > HT_MIN && gl64(g, d + 16) * 10 < cap * 2) { ht_rebuild(g, d, cap // 2); }
     $if (gl64(g, d + 16) == 0 && cap > 0) {
         heap_free(g, u_ptr(gl64(g, d)), cap * 32);
         gs64(g, d, 0); gs64(g, d + 8, 0); gs64(g, d + 16, 0); gs64(g, d + 24, 0);
@@ -1630,7 +1630,7 @@ $fn: dedup_trim(ptr g) -> void {
 # ---- deltas ---------------------------------------------------------------------------------------------------
 # A delta turns the origin page into the page that holds it: header (0 total bytes, 4 mode, 5 element width, 6 count) then
 # numeric entries (index u16, signed difference of width w) or sparse runs (start u16, length u16, bytes).
-$fn: delta_threshold(ptr g) -> uint64 { $ret (PAGE_SIZE * gl64(g, G_RATIO_MILLI)) / 1000; }
+$fn: delta_threshold(ptr g) -> uint64 { $ret (PAGE_SIZE * gl64(g, G_RATIO_MILLI)) // 1000; }
 $fn: sext_w(uint64 v, uint64 w) -> uint64 {
     $if (w == 8) { $ret v; }
     $var: uint64 sh <- 64 - w * 8;
@@ -1654,7 +1654,7 @@ $fn: st_w(ptr p, uint64 i, uint64 w, uint64 v) -> void {
 }
 # size of the numeric delta of width w (only elements that differ), 0xFFFFFFFF when it cannot be expressed
 $fn: delta_size_numeric(ptr o, ptr n, uint64 w) -> uint64 {
-    $var: uint64 cnt <- PAGE_SIZE / w;
+    $var: uint64 cnt <- PAGE_SIZE // w;
     $var: uint64 i <- 0;
     $var: uint64 diff <- 0;
     $while (i < cnt) { $if (ld_w(o, i, w) != ld_w(n, i, w)) { diff <- diff + 1; } i <- i + 1; }
@@ -1684,7 +1684,7 @@ $fn: delta_make(ptr g, ptr o, ptr n, uint64 limit, ptr mode_out) -> ptr {
     $while (w >= 2) {
         $var: uint64 s <- delta_size_numeric(o, n, w);
         $if (s < best) { best <- s; bw <- w; bm <- DM_NUMERIC; }
-        w <- w / 2;
+        w <- w // 2;
     }
     $var: uint64 ss <- delta_size_sparse(o, n);
     $if (ss < best) { best <- ss; bw <- 0; bm <- DM_SPARSE; }
@@ -1695,7 +1695,7 @@ $fn: delta_make(ptr g, ptr o, ptr n, uint64 limit, ptr mode_out) -> ptr {
     $var: uint64 pos <- 8;
     $var: uint64 cnt <- 0;
     $if (bm == DM_NUMERIC) {
-        $var: uint64 ec <- PAGE_SIZE / bw;
+        $var: uint64 ec <- PAGE_SIZE // bw;
         $var: uint64 i <- 0;
         $while (i < ec) {
             $var: uint64 ov <- ld_w(o, i, bw);
@@ -2325,7 +2325,7 @@ $fn: got_read(ptr g, uint64 tenant, uint64 handle, uint64 off, ptr dst, uint64 n
     $if (ptr_u(tmp) == 0) { $ret E_BUDGET_EXCEEDED; }
     $while (done < n) {
         $var: uint64 pos <- off + done;
-        $var: uint64 pi <- pos / PAGE_SIZE;
+        $var: uint64 pi <- pos // PAGE_SIZE;
         $var: uint64 po <- pos % PAGE_SIZE;
         $var: uint64 m <- PAGE_SIZE - po;
         $if (m > n - done) { m <- n - done; }
@@ -2470,7 +2470,7 @@ $fn: got_write(ptr g, uint64 tenant, uint64 handle, uint64 off, ptr src, uint64 
     $var: uint64 done <- 0;
     $while (done < n) {
         $var: uint64 pos <- off + done;
-        $var: uint64 pi <- pos / PAGE_SIZE;
+        $var: uint64 pi <- pos // PAGE_SIZE;
         $var: uint64 po <- pos % PAGE_SIZE;
         $var: uint64 m <- PAGE_SIZE - po;
         $if (m > n - done) { m <- n - done; }
@@ -2553,9 +2553,9 @@ $const: uint64 G_SCRUB_LOST  <- 11832;
 $const: uint64 G_SCRUB_RETIRED <- 11840;
 $fn: frame_scrub(ptr g, uint64 phys) -> uint64 {
     $var: ptr t <- tr_rec(g, pb_tier_of(phys));
-    $var: uint64 base <- pb_page_of(phys) * (PAGE_SIZE / 8);
+    $var: uint64 base <- pb_page_of(phys) * (PAGE_SIZE // 8);
     $var: uint64 w <- 0;
-    $while (w < PAGE_SIZE / 8) {
+    $while (w < PAGE_SIZE // 8) {
         $var: uint64 r <- pb_check_word(g, t, base + w);
         $if (r != E_NONE) { $ret r; }
         w <- w + 1;
@@ -2702,7 +2702,7 @@ $fn: got_ecc_event(ptr g, uint64 session, uint64 phys, uint64 kind) -> uint64 {
 # storage tiers, the tables are rebuilt smaller (a rotation builds a right sized shadow), the pre-staged pool and the scratch pages are returned.
 $fn: got_can_grow(ptr g, uint64 tier, uint64 bytes) -> bool {
     $if (tier == 255) { $ret meta_can_grow(g, bytes); }
-    $ret pb_can_grow(g, tier, (bytes + PAGE_SIZE - 1) / PAGE_SIZE);
+    $ret pb_can_grow(g, tier, (bytes + PAGE_SIZE - 1) // PAGE_SIZE);
 }
 $fn: got_pressure_level(ptr g) -> uint64 { $ret gl64(g, G_PRESSURE); }
 # move one origin page to another tier (a cold origin goes to the compressed or storage tier; its mirror stays in dram)
@@ -2765,7 +2765,7 @@ $fn: got_release_slots(ptr g, uint64 session, uint64 steps) -> uint64 {
     $if (!rotating(g)) {
         set_shrink(g, slot_d(g)); set_shrink(g, origin_d(g));
         $var: uint64 li_cap <- gl64(g, G_LIDX + 8);
-        $if (li_cap > 32 && gl64(g, G_LIDX + 16) * 10 < li_cap * 2) { li_rebuild(g, li_cap / 2); }
+        $if (li_cap > 32 && gl64(g, G_LIDX + 16) * 10 < li_cap * 2) { li_rebuild(g, li_cap // 2); }
     }
     cow_pool_trim(g, 0);
     dedup_trim(g);

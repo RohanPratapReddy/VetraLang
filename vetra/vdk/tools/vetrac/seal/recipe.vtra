@@ -61,7 +61,7 @@ $fn:"seal_record_number"(&SealRecord r, &[uint8] out, uint64 value, uint64 width
     $var: uint64 n <- 0;
     $loop {
         digits[n] <- (48 + v % 10) as uint8;
-        v <- v / 10;
+        v <- v // 10;
         n += 1;
         $if (v == 0 && n >= width) { $break; }
     }
@@ -91,7 +91,7 @@ $fn:"seal_record_hex"(&SealRecord r, &[uint8] out, &[uint8] bytes) {
 
 # every field of one instant: epoch nanoseconds seen at an offset of minutes east of Greenwich (given as sign and size)
 $fn:"seal_record_time"(&SealRecord r, &[uint8] out, uint64 epoch_ns, bool west, uint64 offset_minutes, bool summer, str zone) -> int64 {
-    $var: uint64 seconds <- epoch_ns / 1000000000;
+    $var: uint64 seconds <- epoch_ns // 1000000000;
     $var: uint64 nanos <- epoch_ns % 1000000000;
     $var: uint64 shift <- offset_minutes * 60;
     $if (offset_minutes > 1080) { $ret SEAL_RECIPE_INPUT; }
@@ -101,17 +101,17 @@ $fn:"seal_record_time"(&SealRecord r, &[uint8] out, uint64 epoch_ns, bool west, 
     } $else {
         seconds <- seconds + shift;
     }
-    $var: uint64 days <- seconds / 86400;
+    $var: uint64 days <- seconds // 86400;
     $var: uint64 rest <- seconds % 86400;
     # civil date from a day count, years starting on the first of March
     $var: uint64 z <- days + 719468;
-    $var: uint64 era <- z / 146097;
+    $var: uint64 era <- z // 146097;
     $var: uint64 doe <- z - era * 146097;
-    $var: uint64 yoe <- (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    $var: uint64 yoe <- (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365;
     $var: uint64 year <- yoe + era * 400;
-    $var: uint64 doy <- doe - (365 * yoe + yoe / 4 - yoe / 100);
-    $var: uint64 mp <- (5 * doy + 2) / 153;
-    $var: uint64 day <- doy - (153 * mp + 2) / 5 + 1;
+    $var: uint64 doy <- doe - (365 * yoe + yoe // 4 - yoe // 100);
+    $var: uint64 mp <- (5 * doy + 2) // 153;
+    $var: uint64 day <- doy - (153 * mp + 2) // 5 + 1;
     $var: uint64 month <- mp + 3;
     $var: uint64 yearday <- 0;
     $if (mp >= 10) { month <- mp - 9; year <- year + 1; }
@@ -126,22 +126,22 @@ $fn:"seal_record_time"(&SealRecord r, &[uint8] out, uint64 epoch_ns, bool west, 
     seal_record_text(r, out, ":");
     seal_record_number(r, out, year, 4);
     seal_record_text(r, out, "\ntime=");
-    seal_record_number(r, out, rest / 3600, 2);
+    seal_record_number(r, out, rest // 3600, 2);
     seal_record_text(r, out, ":");
-    seal_record_number(r, out, (rest % 3600) / 60, 2);
+    seal_record_number(r, out, (rest % 3600) // 60, 2);
     seal_record_text(r, out, ":");
     seal_record_number(r, out, rest % 60, 2);
     seal_record_text(r, out, "\nsubsecond=");
-    seal_record_number(r, out, nanos / 1000000, 3);
+    seal_record_number(r, out, nanos // 1000000, 3);
     seal_record_text(r, out, ":");
-    seal_record_number(r, out, (nanos / 1000) % 1000, 3);
+    seal_record_number(r, out, (nanos // 1000) % 1000, 3);
     seal_record_text(r, out, ":");
     seal_record_number(r, out, nanos % 1000, 3);
     seal_record_text(r, out, "\nzone=");
     $if (!seal_record_value(r, out, zone)) { $ret SEAL_RECIPE_INPUT; }
     seal_record_text(r, out, "\noffset=");
     $if (west) { seal_record_text(r, out, "-"); } $else { seal_record_text(r, out, "+"); }
-    seal_record_number(r, out, offset_minutes / 60, 2);
+    seal_record_number(r, out, offset_minutes // 60, 2);
     seal_record_text(r, out, ":");
     seal_record_number(r, out, offset_minutes % 60, 2);
     seal_record_text(r, out, "\nsummer_time=");

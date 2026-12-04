@@ -345,7 +345,7 @@ $fn: cfg_default() -> void {
 $fn: pl_config_set(key: uint64, value: uint64) -> int64 {
     $if (key >= CFG_COUNT) { last_error <- E_EXEC_BAD_CONFIG as uint64; $ret R_BAD_ARG; }
     $var: bool ok <- true;
-    $if (key == CFG_INITIAL_SEGMENTS && (value < 1 || value > SEG_TABLE / 2)) { ok <- false; }
+    $if (key == CFG_INITIAL_SEGMENTS && (value < 1 || value > SEG_TABLE // 2)) { ok <- false; }
     $if (key == CFG_MAX_SLOTS_LANE && (value < SEG_CAP * 2 || value > SEG_CAP * SEG_TABLE || value % SEG_CAP != 0)) { ok <- false; }
     $if (key == CFG_HEADROOM_SEGMENTS && value > 16) { ok <- false; }
     $if ((key == CFG_GROW_STEP || key == CFG_SHRINK_STEP) && (value < 1 || value > 16)) { ok <- false; }
@@ -369,7 +369,7 @@ $fn: pl_config_set(key: uint64, value: uint64) -> int64 {
 $fn: pl_can_grow(bytes: uint64) -> bool {
     $if (bud_pressure >= 2) { $ret false; }
     $var: uint64 lim <- bud_limit;
-    $var: uint64 keep <- lim * cfg[CFG_HEADROOM_PERMILLE] / 1000;
+    $var: uint64 keep <- lim * cfg[CFG_HEADROOM_PERMILLE] // 1000;
     $if (bytes + __atomic_load64__((&bud_used) as ptr) + keep > lim) { $ret false; }
     $ret true;
 }
@@ -379,7 +379,7 @@ $fn: bud_grant(bytes: uint64, forced: bool) -> bool {
     $while (tries < 64) {
         $var: uint64 u <- __atomic_load64__((&bud_used) as ptr);
         $if (!forced) {
-            $if (bud_pressure >= 2 || bytes + u + bud_limit * cfg[CFG_HEADROOM_PERMILLE] / 1000 > bud_limit) {
+            $if (bud_pressure >= 2 || bytes + u + bud_limit * cfg[CFG_HEADROOM_PERMILLE] // 1000 > bud_limit) {
                 __atomic_add64__((&bud_denied) as ptr, 1);
                 bud_denied_tick <- bud_denied_tick + 1;
                 $ret false;
@@ -435,7 +435,7 @@ $var: Arr[uint64:2048] pool_state;      # [pool * 256 + chunk]
 $var: Arr[uint64:2048] pool_live;
 $var: Arr[uint64:32768] pool_bits;      # [(pool * 256 + chunk) * 16 + word]
 
-$fn: pool_words(p: uint64) -> uint64 { $ret (pool_rows[p] + 63) / 64; }
+$fn: pool_words(p: uint64) -> uint64 { $ret (pool_rows[p] + 63) // 64; }
 
 # COMPUTE (boot): installs the base chunks (forced against the budget: the base is the fixed cost)
 $fn: pool_boot(p: uint64, rows: uint64, chunk_bytes: uint64, base: uint64, max: uint64) -> void {
@@ -527,10 +527,10 @@ $fn: pool_alloc(p: uint64, may_grow: bool) -> uint64 {
 }
 $fn: pool_free(p: uint64, row: uint64) -> void {
     $if (p >= POOL_COUNT || pool_rows[p] == 0 || row == NIL || row >= pool_rows[p] * 256) { $ret; }
-    $var: uint64 c <- row / pool_rows[p];
+    $var: uint64 c <- row // pool_rows[p];
     $if (c < pool_hint[p]) { pool_hint[p] <- c; }
     $var: uint64 key <- p * 256 + c;
-    $var: uint64 w <- (row % pool_rows[p]) / 64;
+    $var: uint64 w <- (row % pool_rows[p]) // 64;
     $var: uint64 b <- row % 64;
     $var: uint64 tries <- 0;
     $while (tries < 64) {
@@ -901,7 +901,7 @@ $fn: rc_alloc() -> uint64 {
     $ret NIL;
 }
 $fn: rc_free(id: uint64) -> void {
-    $var: uint64 w <- id / 64;
+    $var: uint64 w <- id // 64;
     $var: uint64 b <- id % 64;
     $var: uint64 tries <- 0;
     $while (tries < 64) {
@@ -922,7 +922,7 @@ $fn: seg_slot(lane: uint64, pos: uint64) -> uint64 {
 $fn: seg_install(lane: uint64, k: uint64) -> int64 {
     $var: uint64 dk <- __atomic_load64__((&wdeq[lane]) as ptr) >&s SEG_SHIFT;
     $if (k < dk) { $ret R_BAD_STATE; }
-    $if (k >= dk + cfg[CFG_MAX_SLOTS_LANE] / SEG_CAP) { $ret R_CAPACITY; }
+    $if (k >= dk + cfg[CFG_MAX_SLOTS_LANE] // SEG_CAP) { $ret R_CAPACITY; }
     $var: uint64 slot <- lane * SEG_TABLE + (k & (SEG_TABLE - 1));
     $var: uint64 cur <- __atomic_load64__((&rseg[slot]) as ptr);
     $if (cur != 0) {
@@ -1215,7 +1215,7 @@ $fn: heap_push(lane: uint64, key: uint64, task: uint64) -> void {
     $var: uint64 i <- hp_n[lane];
     hp_n[lane] <- i + 1;
     $while (i > 0) {
-        $var: uint64 par <- (i - 1) / 2;
+        $var: uint64 par <- (i - 1) // 2;
         $if (hp_key[base + par] <= key) { $break; }
         hp_key[base + i] <- hp_key[base + par];
         hp_task[base + i] <- hp_task[base + par];
@@ -2160,7 +2160,7 @@ $fn: rl_factor() -> uint64 {
 }
 $fn: rl_refill_value(milli: uint64, last: uint64, now: uint64, c: uint64) -> uint64 {
     $if (now <= last) { $ret milli; }
-    $var: uint64 add <- (now - last) * rl_rate[c] * rl_factor() / rl_throttle_div[c];
+    $var: uint64 add <- (now - last) * rl_rate[c] * rl_factor() // rl_throttle_div[c];
     $var: uint64 top <- rl_cap[c] * 1000;
     $if (milli + add > top) { $ret top; }
     $ret milli + add;
@@ -2214,7 +2214,7 @@ $fn: rl_refill_tick(now: uint64) -> void {
         c <- c + 1;
     }
 }
-$fn: rl_tokens(c: uint64) -> uint64 { $ret (__atomic_load64__((&rl_word[c]) as ptr) >&s 32) / 1000; }
+$fn: rl_tokens(c: uint64) -> uint64 { $ret (__atomic_load64__((&rl_word[c]) as ptr) >&s 32) // 1000; }
 $fn: rl_halve(c: uint64) -> void { rl_throttle_div[c] <- 2; }
 $fn: rl_restore(c: uint64) -> void { rl_throttle_div[c] <- 1; }
 
@@ -2286,7 +2286,7 @@ $fn: pipe_snapshot() -> PipeSnapshot {
 # mean wait in logical ticks of the served tasks of a lane, times 1000 (integer)
 $fn: pipe_wait_mean_milli(lane: uint64) -> uint64 {
     $if (served_per_lane[lane] == 0) { $ret 0; }
-    $ret wait_sum_ticks[lane] * 1000 / served_per_lane[lane];
+    $ret wait_sum_ticks[lane] * 1000 // served_per_lane[lane];
 }
 
 # ---- 12. dynamic sizing: growth and shrink, backpressure from the budget, the hooks of the $vmem controller ----------------------------------------------------
@@ -2323,7 +2323,7 @@ $fn: th_detach(w: uint64) -> int64 {
 $fn: pipe_fill_permille(lane: uint64) -> uint64 {
     $var: uint64 cap <- seg_installed[lane] * SEG_CAP;
     $if (cap == 0) { $ret 1000; }
-    $var: uint64 f <- pipe_depth_lane(lane) * 1000 / cap;
+    $var: uint64 f <- pipe_depth_lane(lane) * 1000 // cap;
     $if (f > 1000) { $ret 1000; }
     $ret f;
 }
@@ -2337,7 +2337,7 @@ $fn: pipe_grow_tick() -> uint64 {
     $while (lane < LANE_COUNT) {
         $var: uint64 pos <- slot_pos(lane);
         $var: uint64 k <- pos >&s SEG_SHIFT;
-        $var: bool need <- growth_wanted[lane] == 1 || (pos & SEG_MASK) >= SEG_CAP / 2 || pipe_fill_permille(lane) >= cfg[CFG_HIGH_WM];
+        $var: bool need <- growth_wanted[lane] == 1 || (pos & SEG_MASK) >= SEG_CAP // 2 || pipe_fill_permille(lane) >= cfg[CFG_HIGH_WM];
         $if (need) {
             $var: uint64 j <- 0;
             $var: uint64 steps <- 0;
@@ -2429,7 +2429,7 @@ $fn: pl_footprint_report() -> FootprintReport {
     r.committed <- __atomic_load64__((&bud_used) as ptr);
     r.limit <- bud_limit;
     r.peak <- bud_peak;
-    r.reserved <- 4 * 262144 * 64 / 4 + 16 * 65536 * 8 + 4 * 262144 * 8 + 262144 * 8 + 65536 * 24 + 32768 * 72;
+    r.reserved <- 4 * 262144 * 64 // 4 +16 * 65536 * 8 + 4 * 262144 * 8 + 262144 * 8 + 65536 * 24 + 32768 * 72;
     r.ring_segments <- seg_installed[0] + seg_installed[1] + seg_installed[2] + seg_installed[3];
     r.ring_bytes <- r.ring_segments * SEG_BYTES;
     r.task_chunks <- pool_committed[POOL_TASK];
