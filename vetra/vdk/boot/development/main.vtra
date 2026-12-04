@@ -1,0 +1,18 @@
+$lang: 6;
+# the development loader: a UEFI application of its own (built with --format=efi as loader_unverified.efi) that starts a kernel without any
+# signature and says so on the screen. For work on a kernel on a machine that holds nothing of value; never part of a release.
+$import: ../loader/load;
+$import: ../loader/enter;
+$import: accept;
+
+$var: Arr[uint8:32] no_key <- [0; 32];
+
+@abi("win64")
+$fn: efi_main(ptr image, *SystemTable system) -> uint64 {
+    $var: LoaderPlan plan;
+    plan.trusted_key <- &no_key[0];
+    plan.check <- development_accept;
+    plan.notice <- development_notice();
+    loader_start(image, system, &plan);
+    $ret EFI_LOAD_ERROR;
+}

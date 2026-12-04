@@ -380,6 +380,35 @@ The **stub is cleartext** (a `HOST_STUB` section hashed in the manifest) and can
 
 An ELF or PE header must begin the file for the OS loader. Encrypted machine code cannot be mapped by the OS. So the sealed native file is a wrapper whose first bytes are the host header; the "top of the code" in the owner's sense is the top of the **Vetra payload region** (the section start), and the trailer provides uniform discovery. Files that are Vetra formats from byte 0 (`.vmar`, `.vseal`) have the metadata block at offset 0.
 
+## 8.4 Detached Signature of a Boot (`vetra.boot.kernel`)
+
+The sections above do not say how a `.vsig` is laid out when it covers the files a boot loader reads. This profile does. It is the reading of the loader in `vetra/vdk/boot/verify/detached.vtra`, **accepted as recommendation on 2026-12-04** under the standing instruction to follow the recommendation ([`../boot/1-machine-boot.md`](../boot/1-machine-boot.md) Section 9). The sealing tools do not write such a file yet; what they have to build is listed below the table.
+
+| Item | Rule of the profile |
+| :--- | :--- |
+| file | the metadata block followed directly by the trailer, nothing else; `container_off` 0; `container_len` = `meta_len`; metadata at most 1 MiB. Name: `kernel.elf.vsig` beside the kernel |
+| header | `format_major` 1, suite 1, flags `DETACHED`, with or without `DETERMINISTIC`; `sig_count` 1, `sig_len` 112, `wrap_count`, `wrap_len` and `rwrap_count` 0; `section_count` 1 to 3 and equal to the count in the manifest |
+| manifest | tags `0001` to `000B`, `000F` and `0010` are required; `000D` and `000E` are accepted; `0011` to `0015` and `0017` are refused (`ERR_SEAL_REBUILD_FAILED`: a loader cannot meet them); unknown ignorable tags are accepted; `000C` is absent (nothing is encrypted) |
+| product and trust | `product_id` is `vetra.boot.kernel`; the one signature record is the publisher's (role 1, Ed25519, `cert_len` 0), and its key equals the key built into the loader. Countersignatures and certificates are refused |
+| target | at least one entry with `os_id` 6, `arch_id` 1, `container_kind` 2, `abi_id` 1, `cpu_features` 0; `isa_level` is not looked at |
+| sections | `section_id` 1 the kernel (required), 2 the initial files, 3 the command line; listed in rising order, in the manifest and in the table. `kind` 8 `EXTERNAL_REF`, flags exactly `CLEARTEXT` and `EXTERNAL`, `target_idx` `0xFFFF` or the target above; `pt_len` = `ct_len` = length of the file; `pt_sha256` = `ct_sha256` = SHA-256 of the file; `nonce_prefix` zero. Table entry: `offset`, `seg_count` and reserved 0, `stored_len` = `ct_len` |
+| files and sections | every section needs its file and every file the loader finds needs its section (`ERR_SEAL_MANIFEST_MISMATCH` otherwise). An empty file is not signed: the loader refuses to read one |
+| release counter | compared with the highest one the loader stored; a lower one is `ERR_SEAL_ROLLBACK` |
+| time | `not_after` is 0 (`ERR_SEAL_EXPIRED` otherwise): a loader has no trusted clock |
+| not checked | revocation, the trust store, scope policy (`intended_scopes` only has to name defined scopes), `signed_at` |
+| coverage | as Section 10: the minor format number and the header checksum are not signed |
+
+What the sealing item has to build to write one:
+
+| Need | Detail |
+| :--- | :--- |
+| a detached `sign` output | flags `DETACHED`, no content key, no key wraps, no payload sections: metadata block and trailer only |
+| external sections | `EXTERNAL_REF` entries computed from files that stay outside, with the section ids above chosen by the role of each file (kernel, initial files, command line), not by their order on a command line |
+| the bare metal target | `os_id` 6 with `container_kind` 2 and a triple string of at most 128 bytes |
+| the product and the counter | `--product=vetra.boot.kernel` or an equivalent, and a release counter the signer raises with each release |
+| publisher key export | the 32 byte public key in a form that replaces `vetra/vdk/boot/loader/trusted_key.vtra` when the loader is built |
+| a test vector | one `.vsig` with its three files and public key, so that the loader's reader and the tool are checked against each other; until then the reader has only read files its own test wrote |
+
 ---
 
 # 9. Trailer

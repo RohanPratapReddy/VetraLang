@@ -1,35 +1,48 @@
 $lang: 6;
-# boot loader: its logic. Everything it knows of the machine comes through the system table it is given, and the final jump is a function
-# pointer of the caller, so a hosted program can run all of it against an imitation of the firmware. It fails closed: after any failed step
-# it names the error on the console and returns without starting anything.
+# boot loader: its logic. Everything it knows of the machine comes through the system table it is given, and what differs between a release
+# and a development loader (the check of the files, a notice) and the final jump are function pointers and values of the caller, so a hosted
+# program can run all of it against an imitation of the firmware. It fails closed: after any failed step it names the error on the console
+# and returns without starting anything.
 $import: firmware;
 $import: executable;
 $import: tables;
 $import: ../verify/detached;
 $import: ../shared/handover;
+$import: ../shared/command;
 
 $const: uint64 KERNEL_LOWEST <- 0xFFFFFFFF80000000;
 $const: uint64 KERNEL_SPAN_LIMIT <- 0x4000000;
 $const: uint64 KERNEL_FILE_LIMIT <- 0x4000000;
+$const: uint64 INITIAL_FILES_LIMIT <- 0x4000000;
 $const: uint64 LOW_LIMIT <- 0x100000000;
-$const: uint64 TABLE_PAGES <- 48;
+# the tables for the first 4 GiB and a kernel; more is added for memory above
+$const: uint64 TABLE_PAGES <- 56;
+$const: uint64 TABLE_PAGES_LIMIT <- 4096;
 $const: uint64 MAP_PAGES <- 16;
 $const: uint64 RANGE_PAGES <- 8;
+$const: int64 FILE_READ <- 0;
+$const: int64 FILE_ABSENT <- 1;
+$const: int64 FILE_FAILED <- 2;
 
 $struct: LoaderPlan {
-    # the 32 byte public key that has to have signed the kernel
+    # the 32 byte public key that has to have signed the boot files
     *uint8 trusted_key;
+    # the check of the boot files; a release loader gives seal_check_detached and nothing else
+    $fn(*SealRequest, *SealFacts) -> int64 check;
+    # shown at the start and again before leaving, or 0: a loader that does less than a release says so here
+    ptr notice;
     # called with the root page table, the kernel entry and the address of the hand over record; a real one does not come back
     $fn(uint64, uint64, uint64) -> void jump;
-    # the serial port the kernel may report on, as the builder of the loader knows its machine; 0 for none
-    uint64 serial_port;
 }
 $struct: Loader {
     ptr image;
     *SystemTable system;
     *LoaderPlan plan;
-    File root;
 }
+# one file of the boot volume in memory: address 0 when absent
+$struct: LoadedFile { uint64 address; uint64 length; }
+# the frame buffer the firmware set up: base 0 when there is none a kernel could write to
+$struct: FoundScreen { uint64 base; uint64 size; uint32 width; uint32 height; uint32 pitch; uint32 format; }
 
 $var: Arr[uint16:128] loader_wide;
 # the zero ended text as 16 bit characters, cut at 125
@@ -63,10 +76,15 @@ $fn: loader_pages(*SystemTable system, uint64 pages) -> uint64 {
     $while (i < pages * 512) { words[i] <- 0; i += 1; }
     $ret address;
 }
-# the whole of a file of the boot volume into fresh pages; length and address come back through the pointers
-$fn: loader_read(*SystemTable system, *File root, ptr name, uint64 limit, *uint64 address, *uint64 length) -> bool {
+# the whole of a file of the boot volume into fresh pages. Only a file the volume says it does not have counts as absent; an empty one, one
+# beyond the limit and every failing service make it unreadable.
+$fn: loader_read(*SystemTable system, *File root, ptr name, uint64 limit, *LoadedFile out) -> int64 {
+    out.address <- 0;
+    out.length <- 0;
     $var: ptr handle <- 0 as ptr;
-    $if (root.open(root as ptr, &handle, loader_widen(name), 1, 0) != EFI_GOOD) { $ret false; }
+    $var: uint64 opened <- root.open(root as ptr, &handle, loader_widen(name), 1, 0);
+    $if (opened == EFI_NOT_FOUND) { $ret FILE_ABSENT; }
+    $if (opened != EFI_GOOD) { $ret FILE_FAILED; }
     $var: *File file <- handle as *File;
     $var: uint64 size <- 0;
     $var: bool good <- file.set_position(handle, 0xFFFFFFFFFFFFFFFF) == EFI_GOOD && file.get_position(handle, &size) == EFI_GOOD;
@@ -80,9 +98,10 @@ $fn: loader_read(*SystemTable system, *File root, ptr name, uint64 limit, *uint6
         $if (good) { done <- done + step; }
     }
     file.close(handle);
-    *address <- at;
-    *length <- size;
-    $ret good;
+    $if (!good) { $ret FILE_FAILED; }
+    out.address <- at;
+    out.length <- size;
+    $ret FILE_READ;
 }
 $fn: loader_volume(*Loader l) -> *File {
     $var: *BootServices boot <- l.system.boot;
@@ -104,7 +123,7 @@ $fn: loader_secure_state(*SystemTable system) -> void {
     $else $if (state == 1) { loader_say(system, "platform secure boot: on"); }
     $else { loader_say(system, "platform secure boot: off"); }
 }
-# the highest release counter seen: storage is 1 when it was read or is empty, 0 when there is none; false for a damaged value
+# the highest release counter seen: storage says whether the platform keeps such a value; false for a damaged one
 $fn: loader_counter(*SystemTable system, *uint64 counter, *bool storage) -> bool {
     $var: uint64 value <- 0;
     $var: uint64 size <- 8;
@@ -120,6 +139,35 @@ $fn: loader_store_counter(*SystemTable system, uint64 value) -> void {
     # kept across restarts, reachable before the kernel starts only
     $if (system.runtime.set_variable(loader_widen("VetraReleaseCounter"), &guid_loader as ptr, 3, 8, &value as ptr) != EFI_GOOD) { loader_say(system, "rollback: the release counter could not be stored"); }
 }
+# the frame buffer of the current graphics mode. None, and a mode without a buffer of 32 bit pixels in a known order, leave found empty;
+# false when the firmware describes a buffer that cannot be right.
+$fn: loader_screen(*SystemTable system, *FoundScreen found) -> bool {
+    found.base <- 0;
+    found.size <- 0;
+    found.width <- 0;
+    found.height <- 0;
+    found.pitch <- 0;
+    found.format <- 0;
+    $var: ptr protocol <- 0 as ptr;
+    $if (system.boot.locate_protocol(&guid_screen as ptr, 0 as ptr, &protocol) != EFI_GOOD) { loader_say(system, "no frame buffer"); $ret true; }
+    $var: *ScreenProtocol screen <- protocol as *ScreenProtocol;
+    $var: *ScreenMode mode <- screen.mode;
+    $if (mode as uint64 == 0 || mode.information as uint64 == 0 || mode.information_size < 36) { $ret false; }
+    $var: *ScreenInformation info <- mode.information;
+    # 0 red first, 1 blue first; the others are a mask of their own and no buffer at all
+    $if (info.format > 1) { loader_say(system, "the frame buffer has a form the kernel is not told about"); $ret true; }
+    $if (info.width == 0 || info.height == 0 || info.width > 65535 || info.height > 65535 || info.per_line < info.width || info.per_line > 65535) { $ret false; }
+    $var: uint64 pitch <- info.per_line as uint64 * 4;
+    $var: uint64 needed <- pitch * info.height as uint64;
+    $if (mode.base == 0 || (mode.base & 3) != 0 || mode.base >= IDENTITY_LIMIT || mode.size > IDENTITY_LIMIT - mode.base || needed > mode.size) { $ret false; }
+    found.base <- mode.base;
+    found.size <- mode.size;
+    found.width <- info.width;
+    found.height <- info.height;
+    found.pitch <- pitch as uint32;
+    $if (info.format == 0) { found.format <- SCREEN_RED_FIRST; } $else { found.format <- SCREEN_BLUE_FIRST; }
+    $ret true;
+}
 $fn: loader_range_kind(uint32 kind) -> uint32 {
     $if (kind == 7) { $ret RANGE_FREE; }
     $if (kind == 3 || kind == 4 || kind == 9) { $ret RANGE_RECLAIMABLE; }
@@ -127,6 +175,33 @@ $fn: loader_range_kind(uint32 kind) -> uint32 {
     $if (kind == 11 || kind == 12) { $ret RANGE_DEVICE; }
     # runtime services, ACPI storage, unusable, persistent and every unknown kind stay untouched
     $ret RANGE_FIRMWARE;
+}
+# whether a descriptor describes memory that can exist
+$fn: loader_descriptor_good(*MemoryDescriptor d) -> bool {
+    $ret d.pages <= 0x10000000000 && (d.physical & 4095) == 0 && d.pages * 4096 <= 0xFFFFFFFFFFFFFFFF - d.physical;
+}
+# the pages the table pool needs for everything above 4 GiB in the map and for the frame buffer; the name of the failure, or 0
+$fn: loader_table_need(*SystemTable system, uint64 map, *FoundScreen screen, *uint64 pages) -> ptr {
+    $var: uint64 size <- MAP_PAGES * 4096;
+    $var: uint64 key <- 0;
+    $var: uint64 each <- 0;
+    $var: uint32 version <- 0;
+    $if (system.boot.memory_map(&size, map as ptr, &key, &each, &version) != EFI_GOOD || size > MAP_PAGES * 4096 || each < 40 || size % each != 0) { $ret "ERR_LOADER_NO_MEMORY_MAP"; }
+    $var: uint64 need <- TABLE_PAGES;
+    $var: uint64 at <- 0;
+    $while (at < size) {
+        $var: *MemoryDescriptor d <- (map + at) as *MemoryDescriptor;
+        $if (!loader_descriptor_good(d)) { $ret "ERR_LOADER_NO_MEMORY_MAP"; }
+        $var: uint64 end <- d.physical + d.pages * 4096;
+        $if (d.pages != 0 && end > IDENTITY_LIMIT) { $ret "ERR_LOADER_MEMORY_TOO_HIGH"; }
+        $if (d.pages != 0) { need <- need + tables_cover_pages(d.physical, end); }
+        $if (need > TABLE_PAGES_LIMIT) { $ret "ERR_LOADER_MEMORY_TOO_LARGE"; }
+        at <- at + each;
+    }
+    $if (screen.base != 0) { need <- need + tables_cover_pages(screen.base, screen.base + screen.size); }
+    $if (need > TABLE_PAGES_LIMIT) { $ret "ERR_LOADER_MEMORY_TOO_LARGE"; }
+    *pages <- need;
+    $ret 0 as ptr;
 }
 # puts a range at its place by base; false when there is no room
 $fn: loader_insert(*MemoryRange ranges, *uint64 count, uint64 base, uint64 length, uint32 kind) -> bool {
@@ -146,16 +221,16 @@ $fn: loader_insert(*MemoryRange ranges, *uint64 count, uint64 base, uint64 lengt
     $ret true;
 }
 # the firmware's memory map as the sorted ranges of the record, with the kernel's pages cut out of the range that holds them
-$fn: loader_ranges(ptr map, uint64 size, uint64 each, *Handover h) -> bool {
+$fn: loader_ranges(uint64 map, uint64 size, uint64 each, *Handover h) -> bool {
     $if (each < 40 || size % each != 0) { $ret false; }
     $var: *MemoryRange ranges <- h.memory_ranges as *MemoryRange;
     $var: uint64 count <- 0;
     $var: bool placed <- false;
     $var: uint64 at <- 0;
     $while (at < size) {
-        $var: *MemoryDescriptor d <- (map + at as int64) as *MemoryDescriptor;
+        $var: *MemoryDescriptor d <- (map + at) as *MemoryDescriptor;
+        $if (!loader_descriptor_good(d)) { $ret false; }
         $var: uint64 base <- d.physical;
-        $if (d.pages > 0x10000000000 || (base & 4095) != 0 || d.pages * 4096 > 0xFFFFFFFFFFFFFFFF - base) { $ret false; }
         $var: uint64 length <- d.pages * 4096;
         $var: uint32 kind <- loader_range_kind(d.kind);
         $if (length != 0 && h.kernel_physical >= base && h.kernel_physical - base < length) {
@@ -172,8 +247,19 @@ $fn: loader_ranges(ptr map, uint64 size, uint64 each, *Handover h) -> bool {
     h.memory_count <- count;
     $ret placed && handover_check(h);
 }
-# takes the map and ends the firmware services; the map may change between the two, so a refusal is tried once more
-$fn: loader_leave(*Loader l, uint64 map, *Handover h) -> bool {
+# adds what the record names above 4 GiB to the tables
+$fn: loader_cover(*TablePool pool, uint64 root, *Handover h, *FoundScreen screen) -> bool {
+    $var: *MemoryRange ranges <- h.memory_ranges as *MemoryRange;
+    $var: uint64 i <- 0;
+    $while (i < h.memory_count) {
+        $if (!tables_cover(pool, root, ranges[i].base, ranges[i].base + ranges[i].length)) { $ret false; }
+        i += 1;
+    }
+    $ret screen.base == 0 || tables_cover(pool, root, screen.base, screen.base + screen.size);
+}
+# takes the map, completes the record and the tables from it and ends the firmware services; the map may change between the two, so a
+# refusal is tried once more. The name of the failure, or 0.
+$fn: loader_leave(*Loader l, uint64 map, *Handover h, *TablePool pool, uint64 root, *FoundScreen screen) -> ptr {
     $var: *BootServices boot <- l.system.boot;
     $var: int64 attempt <- 0;
     $while (attempt < 2) {
@@ -181,12 +267,13 @@ $fn: loader_leave(*Loader l, uint64 map, *Handover h) -> bool {
         $var: uint64 key <- 0;
         $var: uint64 each <- 0;
         $var: uint32 version <- 0;
-        $if (boot.memory_map(&size, map as ptr, &key, &each, &version) != EFI_GOOD || size > MAP_PAGES * 4096) { $ret false; }
-        $if (!loader_ranges(map as ptr, size, each, h)) { $ret false; }
-        $if (boot.exit_boot_services(l.image, key) == EFI_GOOD) { $ret true; }
+        $if (boot.memory_map(&size, map as ptr, &key, &each, &version) != EFI_GOOD || size > MAP_PAGES * 4096) { $ret "ERR_LOADER_NO_MEMORY_MAP"; }
+        $if (!loader_ranges(map, size, each, h)) { $ret "ERR_LOADER_NO_MEMORY_MAP"; }
+        $if (!loader_cover(pool, root, h, screen)) { $ret "ERR_LOADER_NO_TABLES"; }
+        $if (boot.exit_boot_services(l.image, key) == EFI_GOOD) { $ret 0 as ptr; }
         attempt += 1;
     }
-    $ret false;
+    $ret "ERR_LOADER_CANNOT_LEAVE";
 }
 $fn: loader_entropy(*SystemTable system, *Handover h) -> void {
     $var: ptr found <- 0 as ptr;
@@ -204,61 +291,81 @@ $fn: loader_acpi(*SystemTable system) -> uint64 {
     }
     $ret 0;
 }
-# Reads \vetra\kernel.elf and its signature file, checks the signature before anything else looks into the kernel, loads it, builds the
-# record and the page tables, leaves the firmware and calls the jump. The status of the firmware convention; EFI_GOOD only when the jump
-# came back, which a real one never does.
+# Reads the boot files of \vetra (kernel.elf, and when present initial.bin and command.txt) and the signature file kernel.elf.vsig, has them
+# checked before anything looks into them, loads the kernel, builds the record and the page tables, leaves the firmware and calls the jump.
+# The status of the firmware convention; EFI_GOOD only when the jump came back, which a real one never does.
 $fn: loader_run(ptr image, *SystemTable system, *LoaderPlan plan) -> uint64 {
     $var: Loader l;
     l.image <- image;
     l.system <- system;
     l.plan <- plan;
     loader_say(system, "vetra boot loader");
+    $if (plan.notice as uint64 != 0) { loader_say(system, plan.notice); }
     loader_secure_state(system);
     # the code that switches the page tables has to be inside the one to one mapping
     $if (plan.jump as uint64 >= LOW_LIMIT) { $ret loader_stop(system, "ERR_LOADER_PLACED_TOO_HIGH", EFI_LOAD_ERROR); }
     $var: *File root <- loader_volume(&l);
     $if (root == 0 as *File) { $ret loader_stop(system, "ERR_LOADER_NO_VOLUME", EFI_LOAD_ERROR); }
-    $var: uint64 file <- 0;
-    $var: uint64 file_length <- 0;
-    $var: uint64 container <- 0;
-    $var: uint64 container_length <- 0;
-    $if (!loader_read(system, root, "\\vetra\\kernel.elf", KERNEL_FILE_LIMIT, &file, &file_length)) { $ret loader_stop(system, "ERR_LOADER_NO_KERNEL", EFI_LOAD_ERROR); }
-    $if (!loader_read(system, root, "\\vetra\\kernel.elf.vsig", SEAL_FILE_LIMIT, &container, &container_length)) { $ret loader_stop(system, "ERR_SEAL_CONTAINER_INVALID", EFI_SECURITY_VIOLATION); }
+    $var: LoadedFile kernel_file;
+    $var: LoadedFile signature;
+    $var: LoadedFile initial;
+    $var: LoadedFile command;
+    $if (loader_read(system, root, "\\vetra\\kernel.elf", KERNEL_FILE_LIMIT, &kernel_file) != FILE_READ) { $ret loader_stop(system, "ERR_LOADER_NO_KERNEL", EFI_LOAD_ERROR); }
+    $if (loader_read(system, root, "\\vetra\\kernel.elf.vsig", SEAL_FILE_LIMIT, &signature) == FILE_FAILED) { $ret loader_stop(system, "ERR_LOADER_UNREADABLE_SIGNATURE", EFI_SECURITY_VIOLATION); }
+    $if (loader_read(system, root, "\\vetra\\initial.bin", INITIAL_FILES_LIMIT, &initial) == FILE_FAILED) { $ret loader_stop(system, "ERR_LOADER_UNREADABLE_INITIAL_FILES", EFI_LOAD_ERROR); }
+    $if (loader_read(system, root, "\\vetra\\command.txt", COMMAND_LIMIT, &command) == FILE_FAILED) { $ret loader_stop(system, "ERR_LOADER_UNREADABLE_COMMAND_LINE", EFI_LOAD_ERROR); }
     $var: uint64 minimum <- 0;
     $var: bool storage <- false;
     $if (!loader_counter(system, &minimum, &storage)) { $ret loader_stop(system, "ERR_SEAL_ROLLBACK", EFI_SECURITY_VIOLATION); }
     $if (!storage) { loader_say(system, "rollback: no storage, not checked"); }
     $var: SealRequest request;
-    request.file <- file as ptr;
-    request.file_length <- file_length;
-    request.container <- container as *uint8;
-    request.container_length <- container_length;
+    request.parts[SEAL_PART_KERNEL].data <- kernel_file.address as ptr;
+    request.parts[SEAL_PART_KERNEL].length <- kernel_file.length;
+    request.parts[SEAL_PART_FILES].data <- initial.address as ptr;
+    request.parts[SEAL_PART_FILES].length <- initial.length;
+    request.parts[SEAL_PART_COMMAND].data <- command.address as ptr;
+    request.parts[SEAL_PART_COMMAND].length <- command.length;
+    request.container <- signature.address as *uint8;
+    request.container_length <- signature.length;
     request.trusted_key <- plan.trusted_key;
     request.product <- "vetra.boot.kernel";
     request.minimum_counter <- minimum;
     $var: SealFacts facts;
-    $var: int64 sealed <- seal_check_detached(&request, &facts);
+    facts.verified <- false;
+    facts.release_counter <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 32) { facts.kernel_digest[i] <- 0; i += 1; }
+    $var: $fn(*SealRequest, *SealFacts) -> int64 check <- plan.check;
+    $var: int64 sealed <- check(&request, &facts);
     $if (sealed != SEAL_GOOD) { $ret loader_stop(system, seal_error_name(sealed), EFI_SECURITY_VIOLATION); }
-    loader_say(system, "kernel signature verified");
+    $if (facts.verified) { loader_say(system, "boot files verified"); } $else { loader_say(system, "boot files NOT verified"); }
+    $var: uint64 port <- 0;
+    $if (command.address != 0) {
+        $if (!command_valid(command.address as *uint8, command.length) || !command_serial_port(command.address as *uint8, command.length, &port)) { $ret loader_stop(system, "ERR_LOADER_BAD_COMMAND_LINE", EFI_LOAD_ERROR); }
+    }
     $var: Executable kernel;
-    $var: int64 read <- image_parse(file as *uint8, file_length, KERNEL_LOWEST, KERNEL_SPAN_LIMIT, &kernel);
+    $var: int64 read <- image_parse(kernel_file.address as *uint8, kernel_file.length, KERNEL_LOWEST, KERNEL_SPAN_LIMIT, &kernel);
     $if (read != IMAGE_GOOD) { $ret loader_stop(system, image_error_name(read), EFI_LOAD_ERROR); }
+    $var: FoundScreen screen;
+    $if (!loader_screen(system, &screen)) { $ret loader_stop(system, "ERR_LOADER_BAD_FRAME_BUFFER", EFI_LOAD_ERROR); }
     $var: uint64 span <- kernel.high - kernel.low;
     $var: uint64 physical <- loader_pages(system, span // 4096);
     $var: uint64 record <- loader_pages(system, 1);
     $var: uint64 ranges <- loader_pages(system, RANGE_PAGES);
     $var: uint64 map <- loader_pages(system, MAP_PAGES);
+    $if (physical == 0 || record == 0 || ranges == 0 || map == 0) { $ret loader_stop(system, "ERR_LOADER_NO_MEMORY", EFI_OUT_OF_RESOURCES); }
     $var: TablePool pool;
-    pool.base <- loader_pages(system, TABLE_PAGES);
-    pool.pages <- TABLE_PAGES;
     pool.used <- 0;
-    $if (physical == 0 || record == 0 || ranges == 0 || map == 0 || pool.base == 0) { $ret loader_stop(system, "ERR_LOADER_NO_MEMORY", EFI_OUT_OF_RESOURCES); }
+    $var: ptr failure <- loader_table_need(system, map, &screen, &pool.pages);
+    $if (failure as uint64 != 0) { $ret loader_stop(system, failure, EFI_LOAD_ERROR); }
+    pool.base <- loader_pages(system, pool.pages);
+    $if (pool.base == 0) { $ret loader_stop(system, "ERR_LOADER_NO_MEMORY", EFI_OUT_OF_RESOURCES); }
     # the pages are zeroed, so what a segment holds beyond its bytes in the file is already zero
-    $var: uint64 i <- 0;
+    i <- 0;
     $while (i < kernel.count) {
         $var: *Segment s <- &kernel.segments[i];
         $var: *uint8 to <- (physical + (s.address - kernel.low)) as *uint8;
-        $var: *uint8 from <- (file + s.file_offset) as *uint8;
+        $var: *uint8 from <- (kernel_file.address + s.file_offset) as *uint8;
         $var: uint64 k <- 0;
         $while (k < s.file_length) { to[k] <- from[k]; k += 1; }
         i += 1;
@@ -273,18 +380,31 @@ $fn: loader_run(ptr image, *SystemTable system, *LoaderPlan plan) -> uint64 {
     h.kernel_physical <- physical;
     h.kernel_virtual <- kernel.low;
     h.kernel_length <- span;
-    h.serial_port <- plan.serial_port;
+    h.files_base <- initial.address;
+    h.files_length <- initial.length;
+    h.command_base <- command.address;
+    h.command_length <- command.length;
+    h.screen_base <- screen.base;
+    h.screen_width <- screen.width;
+    h.screen_height <- screen.height;
+    h.screen_pitch <- screen.pitch;
+    h.screen_format <- screen.format;
+    h.serial_port <- port;
     h.acpi_root <- loader_acpi(system);
-    h.verification <- HANDOVER_VERIFIED;
-    h.release_counter <- facts.release_counter;
-    i <- 0;
-    $while (i < 32) { h.signer[i] <- plan.trusted_key[i]; h.kernel_digest[i] <- facts.file_digest[i]; i += 1; }
+    $if (facts.verified) {
+        h.verification <- HANDOVER_VERIFIED;
+        h.release_counter <- facts.release_counter;
+        i <- 0;
+        $while (i < 32) { h.signer[i] <- plan.trusted_key[i]; h.kernel_digest[i] <- facts.kernel_digest[i]; i += 1; }
+    }
     loader_entropy(system, h);
     $if (h.entropy_present == 0) { loader_say(system, "no entropy from the firmware"); }
-    $if (storage && facts.release_counter > minimum) { loader_store_counter(system, facts.release_counter); }
+    $if (storage && facts.verified && facts.release_counter > minimum) { loader_store_counter(system, facts.release_counter); }
     root.close(root as ptr);
+    $if (plan.notice as uint64 != 0) { loader_say(system, plan.notice); }
     loader_say(system, "leaving the firmware");
-    $if (!loader_leave(&l, map, h)) { $ret loader_stop(system, "ERR_LOADER_CANNOT_LEAVE", EFI_LOAD_ERROR); }
+    failure <- loader_leave(&l, map, h, &pool, table, &screen);
+    $if (failure as uint64 != 0) { $ret loader_stop(system, failure, EFI_LOAD_ERROR); }
     $var: $fn(uint64, uint64, uint64) -> void jump <- plan.jump;
     jump(table, kernel.entry, record);
     $ret EFI_GOOD;

@@ -121,11 +121,13 @@ Done: `@abi("win64")`, `--format=efi`, `--format=binary` (`minimal-systems-compi
 
 Done: probes in firmware and kernel code only by `--stack-probe`, `--gc-sections`, `-g` (lines and functions; no types or variables), an absent `--entry` is refused; protectors and library calls never existed (`minimal-systems-compiler.md`, "Tool chain requirements of the owner"). No debugger attached, no image started.
 
-### `mvc`: boot build (running, 2026-12-04)
+### `mvc`: boot build (two passes ended 2026-12-04, partly open)
 
 `docs/platform/boot/1-machine-boot.md`, recommendations B1 to B16 accepted under the standing instruction: loader pieces (SHA-256, Ed25519 verification, ELF reader, detached signature check), hand over record, UEFI loader tested against an imitation system table, first kernel entry. Emulator and hardware runs (B16) are started by the owner only.
 
-Built in `vetra/vdk/boot/` (the page, sections 9 and 14): verification, ELF reader, record, loader and kernel entry; tests under `tests/vdk/tools/mvc/boot/` and `tests/vdk/tools/boot/`. Nothing was booted. For the owner: confirm the readings of the detached signature format (no tool writes one yet), choose the loader's public key (it ships with zeros and refuses every kernel). Open: initial files, command line, frame buffer, system calls (B3), the kernel's own tables, B16.
+Built in `vetra/vdk/boot/` (the page, sections 6, 9 and 14): verification, ELF reader, record, loader and kernel; second pass: memory above 4 GiB mapped, initial files, command line and frame buffer, serial port from the signed command line, kernel descriptor tables with fault reports, first system calls, a separate loader without verification kept out of releases, and a manually started emulator workflow (`boot-trial.yml`, never run). Tests under `tests/vdk/tools/mvc/boot/` and `tests/vdk/tools/boot/`. Nothing was booted. The readings of the detached signature are accepted as recommendations (`docs/platform/seal/3-container-format.md`, section 8.4).
+
+Open: for the sealing item, writing a `.vsig` (the needs are listed in section 8.4). For the owner: the loader's public key (it ships with zeros and refuses every kernel); starting `boot trial`, which the hosting site offers only once it is on the default branch; then hardware. For a later pass: user programs and their memory, interrupt controller, timers, drivers.
 
 ### E: engines and lookups on `mvc` (running; `engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).

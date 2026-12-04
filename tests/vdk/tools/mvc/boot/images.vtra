@@ -42,6 +42,10 @@ $fn: contains_anywhere(ptr path, ptr piece) -> bool {
     $var: int64 n <- file_read("whole.txt");
     $ret holds(file_bytes(), n, piece);
 }
+$fn: file_holds(ptr path, ptr piece) -> bool {
+    $var: int64 n <- file_read(path);
+    $ret n > 0 && holds(file_bytes(), n, piece);
+}
 $fn: loader_application(ptr mvc, ptr source) -> void {
     command_start(mvc);
     command_word("build");
@@ -51,6 +55,10 @@ $fn: loader_application(ptr mvc, ptr source) -> void {
     command_word("-o");
     command_word("loader.efi");
     $if (!succeeds("the UEFI loader")) { $ret; }
+    # nothing of the development loader is in the loader of a release
+    check(!file_holds("loader.efi", "DEVELOPMENT LOADER") && file_holds("loader.efi", "ERR_SEAL_SIGNATURE_INVALID"), "the contents of", "loader.efi");
+    check(!contains_anywhere("loader.efi", "<development_accept>"), "the development check in", "loader.efi");
+    check(contains_anywhere("loader.efi", "%cr4") && contains_anywhere("loader.efi", "mov    %rax,%cr0"), "the processor settings in", "loader.efi");
     $var: int64 n <- file_read("loader.efi");
     $var: ptr b <- file_bytes();
     $if (n < 1024 || !bytes_equal(b, "MZ", 2)) { check(false, "no PE file:", "loader.efi"); $ret; }
@@ -60,6 +68,15 @@ $fn: loader_application(ptr mvc, ptr source) -> void {
     check(load_u16(b + header + 24) == 0x20B && load_u16(b + header + 24 + 68) == 10, "not a PE32+ EFI application:", "loader.efi");
     # an executable whose relocations are not stripped; the loader holds no absolute address, so firmware may place it anywhere
     check((load_u16(b + header + 22) as int64 & 3) == 2, "the characteristics of", "loader.efi");
+    # after the headers no eight bytes anywhere read as an address inside the image where it was linked, so there is nothing to relocate
+    $var: int64 at <- 1024;
+    $var: int64 absolute <- 0;
+    $while (at + 8 <= n) {
+        $var: uint64 value <- load_u64(b + at);
+        $if (value >= 0x140000000 && value < 0x140100000) { absolute += 1; }
+        at += 1;
+    }
+    check(absolute == 0, "absolute addresses in", "loader.efi");
     check(scan_binary("loader.efi") && vector_lines == 0 && below_stack_lines == 0 && lines_read > 1000, "vector registers or memory below the stack in", "loader.efi");
     check(!contains_anywhere("loader.efi", "syscall"), "a system call in", "loader.efi");
     # the one step that nothing here can run: long mode stays, tables may forbid execution, then the switch and the jump
@@ -67,6 +84,23 @@ $fn: loader_application(ptr mvc, ptr source) -> void {
     check(disassembly_holds("loader.efi", "loader_enter", "mov    %rdi,%cr3", "jmp    *%rsi"), "the switch in", "loader_enter");
     check(disassembly_holds("loader.efi", "loader_enter", "mov    %rdx,%r8", "mov    %r8,%rdi"), "the record in", "loader_enter");
 }
+# the loader that verifies nothing is a program of its own and says what it is
+$fn: development_application(ptr mvc, ptr source) -> void {
+    command_start(mvc);
+    command_word("build");
+    command_word("--profile=firmware");
+    command_word("--format=efi");
+    command_word(source);
+    command_word("-o");
+    command_word("loader_unverified.efi");
+    $if (!succeeds("the development loader")) { $ret; }
+    check(file_holds("loader_unverified.efi", "DEVELOPMENT LOADER: NOTHING IS VERIFIED"), "the notice in", "loader_unverified.efi");
+    check(scan_binary("loader_unverified.efi") && vector_lines == 0 && below_stack_lines == 0, "vector registers or memory below the stack in", "loader_unverified.efi");
+    check(contains_anywhere("loader_unverified.efi", "<development_accept>"), "the development check in", "loader_unverified.efi");
+    # no key is built into it
+    check(!contains_anywhere("loader_unverified.efi", "<loader_trusted_key"), "a trusted key in", "loader_unverified.efi");
+}
+$var: Arr[uint8:16] asked_line <-[115, 101, 114, 105, 97, 108, 61, 48, 120, 51, 102, 56, 0, 0, 0, 0];
 $fn: first_kernel(ptr mvc, ptr source, ptr script) -> bool {
     command_start(mvc);
     command_word("build");
@@ -80,9 +114,14 @@ $fn: first_kernel(ptr mvc, ptr source, ptr script) -> bool {
     $if (!succeeds("the first kernel")) { $ret false; }
     check(scan_binary("kernel.elf") && vector_lines == 0 && below_stack_lines == 0, "vector registers or memory below the stack in", "kernel.elf");
     check(!contains_anywhere("kernel.elf", "syscall"), "a system call in", "kernel.elf");
-    check(disassembly_holds("kernel.elf", "kernel_start", "cli", "<kernel_stack+0x10000>"), "the stack of", "kernel_start");
+    # the end of the kernel stack, which the disassembler names after what follows it
+    check(disassembly_holds("kernel.elf", "kernel_start", "cli", "<call_stack>"), "the stack of", "kernel_start");
     check(disassembly_holds("kernel.elf", "kernel_start", "<kernel_main>", "ud2"), "the call in", "kernel_start");
     check(disassembly_holds("kernel.elf", "kernel_main", "<processor_units_off>", "<handover_check>"), "the checks of", "kernel_main");
+    check(disassembly_holds("kernel.elf", "descriptors_activate", "lgdt   (%rdi)", "lidt   (%rsi)"), "the tables loaded in", "descriptors_activate");
+    check(disassembly_holds("kernel.elf", "descriptors_activate", "ltr    %eax", "lretq"), "the task and the code segment in", "descriptors_activate");
+    check(disassembly_holds("kernel.elf", "on_page", "iretq", "<fault_stop>"), "the shape of", "on_page");
+    check(contains_anywhere("kernel.elf", "sysretq") && contains_anywhere("kernel.elf", "wrmsr") && contains_anywhere("kernel.elf", "int3"), "the system call entry and the asked fault in", "kernel.elf");
     $var: int64 n <- file_read("kernel.elf");
     $if (n <= 0 || n > 131072) { check(false, "the size of", "kernel.elf"); $ret false; }
     bytes_copy(&kernel[0] as ptr, file_bytes(), n);
@@ -95,16 +134,21 @@ $fn: first_kernel(ptr mvc, ptr source, ptr script) -> bool {
     # signed with the test key and loaded
     signer_published(&signer);
     seal_usual(&spec);
+    spec.command <- &asked_line[0];
+    spec.command_length <- 12;
     $var: uint64 length <- seal_make(&spec, &signer, &kernel[0], n as uint64, &container[0]);
     $var: int64 i <- 0;
     $while (i < 32) { key[i] <- signer.public[i]; i += 1; }
     imitation_start(&kernel[0], n as uint64, &container[0], length);
+    fake.command <- &asked_line[0];
+    fake.command_length <- 12;
     plan.trusted_key <- &key[0];
+    plan.check <- seal_check_detached;
+    plan.notice <- 0 as ptr;
     plan.jump <- fake_jump;
-    plan.serial_port <- 0x3F8;
     $var: uint64 status <- loader_run(IMAGE_TOKEN as ptr, &system_table, &plan);
     $if (status != EFI_GOOD || fake.jumps != 1) { check(false, "the loader does not take", "kernel.elf"); $ret false; }
-    check(fake.jump_entry == KERNEL_LOWEST && handover_check(fake.jump_record as *Handover), "the record for", "kernel.elf");
+    check(fake.jump_entry == KERNEL_LOWEST && handover_check(fake.jump_record as *Handover) && (fake.jump_record as *Handover).serial_port == 0x3F8, "the record for", "kernel.elf");
     $var: *Handover h <- fake.jump_record as *Handover;
     check(load_u8(h.kernel_physical as ptr) == 0xFA, "the first loaded byte is not cli:", "kernel.elf");
     $ret true;
@@ -114,6 +158,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $if (root as int64 == 0) { print_line("VETRA_ROOT is needed"); $ret 2; }
     $var: ptr mvc <- joined(root, "/bin/mvc");
     loader_application(mvc, joined(root, "/vetra/vdk/boot/loader/main.vtra"));
+    development_application(mvc, joined(root, "/vetra/vdk/boot/development/main.vtra"));
     first_kernel(mvc, joined(root, "/vetra/vdk/boot/kernel/entry.vtra"), joined(root, "/vetra/vdk/boot/kernel/kernel.ld"));
     $if (test_failures != 0) { $ret 1; }
     $ret 0;

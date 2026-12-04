@@ -160,7 +160,7 @@ No debugger was attached to anything: none is installed here; the sections were 
 
 ## Boot code written with `mvc`
 
-`vetra/vdk/boot/` (UEFI loader, verification, first kernel entry; `docs/platform/boot/1-machine-boot.md`, section 14) is `mvc` code. No change of the compiler was needed. Met while writing it: `a[i] as int64 < b` is read as the start of a generic type and needs parentheses; a `@naked` function takes `$asm` without `$unsafe` around it; the UEFI application is large for its source (about 130 KiB of code), as expected from checked arithmetic without optimisation. Tests: `tests/vdk/tools/mvc/boot/` (5), `tests/vdk/tools/boot/library_agreement.vtra` (`compl`, both profiles).
+`vetra/vdk/boot/` (UEFI loaders, verification, first kernel; `docs/platform/boot/1-machine-boot.md`, section 14) is `mvc` code. No change of the compiler was needed. Met while writing it: `a[i] as int64 < b` is read as the start of a generic type and needs parentheses; a `@naked` function takes `$asm` without `$unsafe` around it; a `$const` cannot hold a `ptr` to a text; a hosted test in the `kernel` profile linked with `--link` has to supply its own `_start`; the UEFI application is large for its source (about 150 KiB of code), as expected from checked arithmetic without optimisation. Tests: `tests/vdk/tools/mvc/boot/` (8), `tests/vdk/tools/boot/library_agreement.vtra` (`compl`, both profiles).
 
 ## Large frames (VF-27)
 

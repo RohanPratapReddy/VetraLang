@@ -1,6 +1,7 @@
 $lang: 6;
 # boot loader: the part of the UEFI interface the loader uses, laid out as the UEFI specification lays it out. Services the loader does not
-# call are plain pointers that keep the places.
+# call are plain pointers that keep the places. Member order, identifiers, status values and type numbers were compared with the headers of
+# the EDK II reference implementation (MdePkg); docs/platform/boot/1-machine-boot.md lists what stays unchecked.
 
 $const: uint64 EFI_GOOD <- 0;
 $const: uint64 EFI_LOAD_ERROR <- 0x8000000000000001;
@@ -93,6 +94,10 @@ $struct: RandomSource {
     @abi("win64") $fn(ptr, ptr, uint64, ptr) -> uint64 random;
 }
 $struct: MemoryDescriptor { uint32 kind; uint64 physical; uint64 virtual; uint64 pages; uint64 attribute; }
+# the graphics output protocol, for the frame buffer the firmware has set up
+$struct: ScreenInformation { uint32 version; uint32 width; uint32 height; uint32 format; Arr[uint32:4] masks; uint32 per_line; }
+$struct: ScreenMode { uint32 most; uint32 mode; *ScreenInformation information; uint64 information_size; uint64 base; uint64 size; }
+$struct: ScreenProtocol { ptr query_mode; ptr set_mode; ptr blit; *ScreenMode mode; }
 
 # identifiers in their stored byte order
 $var: Arr[uint8:16] guid_loaded_image <- [0xA1, 0x31, 0x1B, 0x5B, 0x62, 0x95, 0xD2, 0x11, 0x8E, 0x3F, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B];
@@ -100,5 +105,6 @@ $var: Arr[uint8:16] guid_file_system <- [0x22, 0x5B, 0x4E, 0x96, 0x59, 0x64, 0xD
 $var: Arr[uint8:16] guid_random_source <- [0xA5, 0xBC, 0x52, 0x31, 0xDE, 0xEA, 0x3D, 0x43, 0x86, 0x2E, 0xC0, 0x1C, 0xDC, 0x29, 0x1F, 0x44];
 $var: Arr[uint8:16] guid_global <- [0x61, 0xDF, 0xE4, 0x8B, 0xCA, 0x93, 0xD2, 0x11, 0xAA, 0x0D, 0x00, 0xE0, 0x98, 0x03, 0x2B, 0x8C];
 $var: Arr[uint8:16] guid_acpi <- [0x71, 0xE8, 0x68, 0x88, 0xF1, 0xE4, 0xD3, 0x11, 0xBC, 0x22, 0x00, 0x80, 0xC7, 0x3C, 0x88, 0x81];
+$var: Arr[uint8:16] guid_screen <- [0xDE, 0xA9, 0x42, 0x90, 0xDC, 0x23, 0x38, 0x4A, 0x96, 0xFB, 0x7A, 0xDE, 0xD0, 0x80, 0x51, 0x6A];
 # the variables of the loader itself; the identifier is a choice of this loader (not registered anywhere)
 $var: Arr[uint8:16] guid_loader <- [0x3C, 0x91, 0x7A, 0x5E, 0x42, 0x0B, 0x4F, 0x6D, 0x9A, 0x17, 0xB4, 0x2E, 0x68, 0xD5, 0x0C, 0xA9];

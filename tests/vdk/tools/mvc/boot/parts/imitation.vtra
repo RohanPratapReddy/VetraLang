@@ -1,6 +1,7 @@
 $lang: 6;
 # an imitation of the firmware, as far as the boot loader asks it: the services lie in the program, the "memory" is a block of the program,
-# the boot volume holds two files. Every service can be made to fail. Nothing here is a real firmware.
+# the boot volume holds up to four files and a graphics mode is described. Every service can be made to fail. Nothing here is a real
+# firmware.
 $import: ../../../../../../vetra/vdk/boot/loader/load;
 
 $const: uint64 ARENA_PAGES <- 256;
@@ -25,7 +26,20 @@ $struct: Imitation {
     uint64 kernel_length;
     *uint8 container;
     uint64 container_length;
+    # the initial files and the command line: absent when the pointer is 0
+    *uint8 initial;
+    uint64 initial_length;
+    *uint8 command;
+    uint64 command_length;
+    # opening the file of this number (kernel, signature, initial files, command line) fails; 4 for none
+    uint64 open_failure;
+    # a further range of free memory: in every map, or only in those after the first
+    uint64 extra_base;
+    uint64 extra_pages;
+    bool extra_late;
+    bool screen_present;
     # what happened
+    uint64 maps;
     uint64 pages_used;
     uint64 map_key;
     uint64 exit_calls;
@@ -44,9 +58,12 @@ $struct: Imitation {
 }
 $var: Imitation fake;
 $var: Arr[uint8:4096] screen;
-$var: Arr[uint64:2] positions;
+$var: Arr[uint64:4] positions;
 $var: File root_file;
-$var: Arr[File:2] opened;
+$var: Arr[File:4] opened;
+$var: ScreenProtocol graphics;
+$var: ScreenMode graphics_mode;
+$var: ScreenInformation graphics_information;
 $var: FileSystem file_system;
 $var: LoadedImage loaded;
 $var: RandomSource random_source;
@@ -55,7 +72,7 @@ $var: BootServices boot_services;
 $var: RuntimeServices runtime_services;
 $var: Arr[ConfigurationTable:2] tables_listed;
 $var: SystemTable system_table;
-$var: Arr[uint64:64] firmware_map;
+$var: Arr[uint64:96] firmware_map;
 
 $fn: late() -> void { $if (fake.left != 0) { fake.calls_after_leaving <- fake.calls_after_leaving + 1; } }
 $fn: wide_is(*uint16 a, ptr b) -> bool {
@@ -107,11 +124,17 @@ $fn: fake_map(*uint64 size, ptr into, *uint64 key, *uint64 each, *uint32 version
     describe(4, 4, 0x100000, 16);
     describe(5, 11, 0xF0000000, 1);
     describe(6, 7, 0x50000000, 0);
-    $if (*size < 7 * 48) { $ret EFI_BUFFER_TOO_SMALL; }
+    # above 4 GiB: a GiB of memory and a window of devices far above it
+    describe(7, 7, 0x100000000, 0x40000);
+    describe(8, 11, 0x8000000000, 4);
+    fake.maps <- fake.maps + 1;
+    $var: uint64 count <- 9;
+    $if (fake.extra_pages != 0 && (!fake.extra_late || fake.maps > 1)) { describe(9, 7, fake.extra_base, fake.extra_pages); count <- 10; }
+    $if (*size < count * 48) { $ret EFI_BUFFER_TOO_SMALL; }
     $var: *uint64 to <- into as *uint64;
-    $var: int64 i <- 0;
-    $while (i < 7 * 6) { to[i] <- firmware_map[i]; i += 1; }
-    *size <- 7 * 48;
+    $var: uint64 i <- 0;
+    $while (i < count * 6) { to[i] <- firmware_map[i]; i += 1; }
+    *size <- count * 48;
     *each <- 48;
     *version <- 1;
     fake.map_key <- fake.map_key + 1;
@@ -137,6 +160,7 @@ $fn: fake_handle(ptr handle, ptr guid, *ptr found) -> uint64 {
 @abi("win64")
 $fn: fake_locate(ptr guid, ptr registration, *ptr found) -> uint64 {
     late();
+    $if (fake.screen_present && guid_is(guid, &guid_screen as ptr)) { *found <- &graphics as ptr; $ret EFI_GOOD; }
     $if (!fake.random_present || !guid_is(guid, &guid_random_source as ptr)) { $ret EFI_NOT_FOUND; }
     *found <- &random_source as ptr;
     $ret EFI_GOOD;
@@ -156,14 +180,29 @@ $fn: fake_open(ptr self, *ptr handle, *uint16 name, uint64 mode, uint64 attribut
     $var: int64 n <- 0 - 1;
     $if (wide_is(name, "\\vetra\\kernel.elf") && fake.kernel_length != 0) { n <- 0; }
     $if (wide_is(name, "\\vetra\\kernel.elf.vsig") && fake.container_length != 0) { n <- 1; }
+    $if (wide_is(name, "\\vetra\\initial.bin") && fake.initial as uint64 != 0) { n <- 2; }
+    $if (wide_is(name, "\\vetra\\command.txt") && fake.command as uint64 != 0) { n <- 3; }
+    $if (wide_is(name, "\\vetra\\kernel.elf") && fake.open_failure == 0) { $ret EFI_LOAD_ERROR; }
+    $if (wide_is(name, "\\vetra\\kernel.elf.vsig") && fake.open_failure == 1) { $ret EFI_LOAD_ERROR; }
+    $if (wide_is(name, "\\vetra\\initial.bin") && fake.open_failure == 2) { $ret EFI_LOAD_ERROR; }
+    $if (wide_is(name, "\\vetra\\command.txt") && fake.open_failure == 3) { $ret EFI_LOAD_ERROR; }
     $if (n < 0 || mode != 1) { $ret EFI_NOT_FOUND; }
     positions[n] <- 0;
     fake.open_files <- fake.open_files + 1;
     *handle <- &opened[n] as ptr;
     $ret EFI_GOOD;
 }
-$fn: file_number(ptr self) -> uint64 { $if (self == &opened[1] as ptr) { $ret 1; } $ret 0; }
-$fn: file_size(uint64 n) -> uint64 { $if (n == 1) { $ret fake.container_length; } $ret fake.kernel_length; }
+$fn: file_number(ptr self) -> uint64 {
+    $var: uint64 n <- 1;
+    $while (n < 4) { $if (self == &opened[n] as ptr) { $ret n; } n += 1; }
+    $ret 0;
+}
+$fn: file_size(uint64 n) -> uint64 {
+    $if (n == 1) { $ret fake.container_length; }
+    $if (n == 2) { $ret fake.initial_length; }
+    $if (n == 3) { $ret fake.command_length; }
+    $ret fake.kernel_length;
+}
 @abi("win64")
 $fn: fake_close(ptr self) -> uint64 {
     late();
@@ -179,6 +218,8 @@ $fn: fake_read(ptr self, *uint64 size, ptr into) -> uint64 {
     $var: uint64 n <- file_number(self);
     $var: *uint8 from <- fake.kernel;
     $if (n == 1) { from <- fake.container; }
+    $if (n == 2) { from <- fake.initial; }
+    $if (n == 3) { from <- fake.command; }
     $var: uint64 take <- file_size(n) - positions[n];
     $if (take > *size) { take <- *size; }
     $if (take > 100) { take <- 100; }
@@ -229,7 +270,7 @@ $fn: fake_jump(uint64 table, uint64 entry, uint64 record) -> void {
     fake.jump_record <- record;
 }
 
-# a fresh firmware with the two files in place and everything working
+# a fresh firmware with the kernel and its signature in place, neither initial files nor a command line, and everything working
 $fn: imitation_start(*uint8 kernel, uint64 kernel_length, *uint8 container, uint64 container_length) -> void {
     fake.allocations_allowed <- 1000;
     fake.exit_failures <- 0;
@@ -243,6 +284,25 @@ $fn: imitation_start(*uint8 kernel, uint64 kernel_length, *uint8 container, uint
     fake.kernel_length <- kernel_length;
     fake.container <- container;
     fake.container_length <- container_length;
+    fake.initial <- 0 as *uint8;
+    fake.initial_length <- 0;
+    fake.command <- 0 as *uint8;
+    fake.command_length <- 0;
+    fake.open_failure <- 4;
+    fake.extra_base <- 0;
+    fake.extra_pages <- 0;
+    fake.extra_late <- false;
+    fake.screen_present <- true;
+    fake.maps <- 0;
+    graphics.mode <- &graphics_mode;
+    graphics_mode.information <- &graphics_information;
+    graphics_mode.information_size <- 36;
+    graphics_mode.base <- 0xC0000000;
+    graphics_mode.size <- 0x300000;
+    graphics_information.width <- 1024;
+    graphics_information.height <- 768;
+    graphics_information.format <- 1;
+    graphics_information.per_line <- 1024;
     fake.pages_used <- 0;
     fake.map_key <- 40;
     fake.exit_calls <- 0;
@@ -269,7 +329,7 @@ $fn: imitation_start(*uint8 kernel, uint64 kernel_length, *uint8 container, uint
     root_file.open <- fake_open;
     root_file.close <- fake_close;
     i <- 0;
-    $while (i < 2) {
+    $while (i < 4) {
         opened[i].close <- fake_close;
         opened[i].read <- fake_read;
         opened[i].get_position <- fake_position;

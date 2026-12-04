@@ -1,0 +1,28 @@
+$lang: 6;
+# the first kernel: its serial port (a 16550 style port of a PC). Port instructions need privilege.
+$import: core/ports;
+
+# 115200 bits per second, eight bits, no parity, no interrupts
+$fn: serial_start(uint16 port) -> void {
+    port_write_byte(port + 1, 0);
+    port_write_byte(port + 3, 0x80);
+    port_write_byte(port, 1);
+    port_write_byte(port + 1, 0);
+    port_write_byte(port + 3, 0x03);
+    port_write_byte(port + 2, 0xC7);
+    port_write_byte(port + 4, 0x03);
+}
+# gives up on a port that never takes the byte
+$fn: serial_byte(uint16 port, uint8 value) -> void {
+    $var: int64 tries <- 0;
+    $while (tries < 100000 && (port_read_byte(port + 5) & 0x20) == 0) { tries += 1; }
+    port_write_byte(port, value);
+}
+$fn: serial_bytes(uint16 port, *uint8 bytes, uint64 n) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) { serial_byte(port, bytes[i]); i += 1; }
+}
+$fn: serial_write(uint16 port, ptr text) -> void {
+    $var: int64 i <- 0;
+    $while (load_u8(text + i) != 0) { serial_byte(port, load_u8(text + i)); i += 1; }
+}

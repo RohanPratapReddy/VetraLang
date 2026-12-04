@@ -1,0 +1,106 @@
+$lang: 6;
+# the first kernel: a handler for every vector. Each reports on the serial port, when there is one, and halts the processor: this kernel has
+# nothing it could recover. The handlers need privilege and a loaded table; they have never run.
+$import: report;
+$import: serial;
+
+# the port reports go to, 0 for none; set before the table is loaded
+$var: uint16 fault_port;
+$var: Report fault_report;
+
+$fn: fault_stop(uint64 vector, ptr frame, bool coded, uint64 code) -> void {
+    $var: uint64 address <- 0;
+    $if (vector == 14) { $unsafe { $asm: ($target <- "x86_64", $out <- address) { mov rax, cr2 } } }
+    $if (fault_port != 0) {
+        # the first word of the frame is the address of the faulting instruction
+        fault_describe(&fault_report, vector, coded, code, load_u64(frame), address);
+        serial_write(fault_port, &fault_report.text[0] as ptr);
+    }
+    $while (true) {
+        $unsafe { $asm: ($target <- "x86_64") {
+            cli
+            hlt
+        } }
+    }
+}
+
+@interrupt
+$fn: on_divide(ptr frame) -> void { fault_stop(0, frame, false, 0); }
+@interrupt
+$fn: on_debug(ptr frame) -> void { fault_stop(1, frame, false, 0); }
+@interrupt
+$fn: on_unmaskable(ptr frame) -> void { fault_stop(2, frame, false, 0); }
+@interrupt
+$fn: on_breakpoint(ptr frame) -> void { fault_stop(3, frame, false, 0); }
+@interrupt
+$fn: on_overflow(ptr frame) -> void { fault_stop(4, frame, false, 0); }
+@interrupt
+$fn: on_bound(ptr frame) -> void { fault_stop(5, frame, false, 0); }
+@interrupt
+$fn: on_opcode(ptr frame) -> void { fault_stop(6, frame, false, 0); }
+@interrupt
+$fn: on_device(ptr frame) -> void { fault_stop(7, frame, false, 0); }
+@interrupt
+$fn: on_double(ptr frame, uint64 code) -> void { fault_stop(8, frame, true, code); }
+@interrupt
+$fn: on_overrun(ptr frame) -> void { fault_stop(9, frame, false, 0); }
+@interrupt
+$fn: on_task(ptr frame, uint64 code) -> void { fault_stop(10, frame, true, code); }
+@interrupt
+$fn: on_not_present(ptr frame, uint64 code) -> void { fault_stop(11, frame, true, code); }
+@interrupt
+$fn: on_stack(ptr frame, uint64 code) -> void { fault_stop(12, frame, true, code); }
+@interrupt
+$fn: on_protection(ptr frame, uint64 code) -> void { fault_stop(13, frame, true, code); }
+@interrupt
+$fn: on_page(ptr frame, uint64 code) -> void { fault_stop(14, frame, true, code); }
+@interrupt
+$fn: on_floating(ptr frame) -> void { fault_stop(16, frame, false, 0); }
+@interrupt
+$fn: on_alignment(ptr frame, uint64 code) -> void { fault_stop(17, frame, true, code); }
+@interrupt
+$fn: on_machine(ptr frame) -> void { fault_stop(18, frame, false, 0); }
+@interrupt
+$fn: on_vector_floating(ptr frame) -> void { fault_stop(19, frame, false, 0); }
+@interrupt
+$fn: on_virtualization(ptr frame) -> void { fault_stop(20, frame, false, 0); }
+@interrupt
+$fn: on_control(ptr frame, uint64 code) -> void { fault_stop(21, frame, true, code); }
+@interrupt
+$fn: on_injection(ptr frame) -> void { fault_stop(28, frame, false, 0); }
+@interrupt
+$fn: on_communication(ptr frame, uint64 code) -> void { fault_stop(29, frame, true, code); }
+@interrupt
+$fn: on_security(ptr frame, uint64 code) -> void { fault_stop(30, frame, true, code); }
+# reserved vectors and everything from 32 on: none of them pushes an error code
+@interrupt
+$fn: on_unnamed(ptr frame) -> void { fault_stop(VECTOR_UNNAMED, frame, false, 0); }
+
+# the address of the handler of a vector
+$fn: fault_handler(uint64 vector) -> uint64 {
+    $if (vector == 0) { $ret on_divide as uint64; }
+    $if (vector == 1) { $ret on_debug as uint64; }
+    $if (vector == 2) { $ret on_unmaskable as uint64; }
+    $if (vector == 3) { $ret on_breakpoint as uint64; }
+    $if (vector == 4) { $ret on_overflow as uint64; }
+    $if (vector == 5) { $ret on_bound as uint64; }
+    $if (vector == 6) { $ret on_opcode as uint64; }
+    $if (vector == 7) { $ret on_device as uint64; }
+    $if (vector == 8) { $ret on_double as uint64; }
+    $if (vector == 9) { $ret on_overrun as uint64; }
+    $if (vector == 10) { $ret on_task as uint64; }
+    $if (vector == 11) { $ret on_not_present as uint64; }
+    $if (vector == 12) { $ret on_stack as uint64; }
+    $if (vector == 13) { $ret on_protection as uint64; }
+    $if (vector == 14) { $ret on_page as uint64; }
+    $if (vector == 16) { $ret on_floating as uint64; }
+    $if (vector == 17) { $ret on_alignment as uint64; }
+    $if (vector == 18) { $ret on_machine as uint64; }
+    $if (vector == 19) { $ret on_vector_floating as uint64; }
+    $if (vector == 20) { $ret on_virtualization as uint64; }
+    $if (vector == 21) { $ret on_control as uint64; }
+    $if (vector == 28) { $ret on_injection as uint64; }
+    $if (vector == 29) { $ret on_communication as uint64; }
+    $if (vector == 30) { $ret on_security as uint64; }
+    $ret on_unnamed as uint64;
+}

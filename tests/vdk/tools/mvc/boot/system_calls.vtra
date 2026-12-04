@@ -1,0 +1,75 @@
+$lang: 6;
+# status: 0
+# The system call logic of the first kernel (vetra/vdk/boot/kernel/calls.vtra), called directly: write with its checks on handle and buffer,
+# exit and exit_group, and every other number. The entry through the system call instruction needs privilege and takes no part. Exit status
+# 0, or the number of the first wrong answer.
+$import: user;
+$import: ../../../../../vetra/vdk/boot/kernel/calls;
+
+$var: Arr[uint8:70000] memory;
+$var: Arr[uint8:70000] written;
+$var: uint64 written_length;
+$var: uint64 outputs;
+$var: Calls calls;
+
+$fn: take(*uint8 bytes, uint64 n) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) { written[i] <- bytes[i]; i += 1; }
+    written_length <- n;
+    outputs += 1;
+}
+# the user memory is bytes 100 up to 69900 of the block
+$fn: fresh() -> void {
+    calls.user_low <- &memory[100] as uint64;
+    calls.user_high <- &memory[69900] as uint64;
+    calls.output <- take;
+    calls.ended <- false;
+    calls.exit_status <- 0;
+    written_length <- 0;
+    outputs <- 0;
+}
+$fn: write(uint64 handle, uint64 address, uint64 length) -> int64 { $ret call_dispatch(&calls, CALL_WRITE, handle, address, length); }
+$fn: refused(uint64 handle, uint64 address, uint64 length, int64 answer) -> bool { fresh(); $ret write(handle, address, length) == answer && outputs == 0 && !calls.ended; }
+$fn: writes() -> int64 {
+    fresh();
+    $if (write(1, &memory[100] as uint64, 12) != 12 || outputs != 1 || written_length != 12 || written[0] != memory[100] || written[11] != memory[111]) { $ret 1; }
+    fresh();
+    $if (write(2, &memory[69899] as uint64, 1) != 1 || written[0] != memory[69899]) { $ret 2; }
+    fresh();
+    $if (write(1, 0, 0) != 0 || outputs != 0) { $ret 3; }
+    $if (!refused(0, &memory[100] as uint64, 1, CALL_BAD_HANDLE) || !refused(3, &memory[100] as uint64, 1, CALL_BAD_HANDLE) || !refused(0xFFFFFFFFFFFFFFFF, &memory[100] as uint64, 1, CALL_BAD_HANDLE)) { $ret 4; }
+    # before the range, at its end, over its end, and lengths that would wrap a sum
+    $if (!refused(1, &memory[99] as uint64, 1, CALL_BAD_ADDRESS) || !refused(1, &memory[69900] as uint64, 1, CALL_BAD_ADDRESS)) { $ret 5; }
+    $if (!refused(1, &memory[69899] as uint64, 2, CALL_BAD_ADDRESS) || !refused(1, 0, 1, CALL_BAD_ADDRESS)) { $ret 6; }
+    $if (!refused(1, &memory[101] as uint64, 0xFFFFFFFFFFFFFFFF, CALL_BAD_ADDRESS) || !refused(1, 0xFFFFFFFFFFFFFFFF, 2, CALL_BAD_ADDRESS)) { $ret 7; }
+    # a long write is cut, and the caller is told how much was taken
+    fresh();
+    $if (write(1, &memory[100] as uint64, 69800) != 65536 || written_length != 65536) { $ret 8; }
+    # without user memory, as the first kernel has it, nothing can be written
+    fresh(); calls.user_low <- 0; calls.user_high <- 0;
+    $if (write(1, 0, 1) != CALL_BAD_ADDRESS || write(1, &memory[100] as uint64, 1) != CALL_BAD_ADDRESS || outputs != 0) { $ret 9; }
+    $ret 0;
+}
+$fn: others() -> int64 {
+    fresh();
+    $if (call_dispatch(&calls, CALL_EXIT, 0x1234, 0, 0) != 0 || !calls.ended || calls.exit_status != 0x34) { $ret 20; }
+    fresh();
+    $if (call_dispatch(&calls, CALL_EXIT_GROUP, 7, 0, 0) != 0 || !calls.ended || calls.exit_status != 7) { $ret 21; }
+    fresh();
+    $var: uint64 number <- 0;
+    $while (number < 600) {
+        $if (number != 1 && number != 60 && number != 231) {
+            $if (call_dispatch(&calls, number, 1, &memory[100] as uint64, 8) != CALL_NOT_IMPLEMENTED) { $ret 22; }
+        }
+        number += 1;
+    }
+    $if (call_dispatch(&calls, 0xFFFFFFFFFFFFFFFF, 1, 2, 3) != CALL_NOT_IMPLEMENTED || calls.ended || outputs != 0) { $ret 23; }
+    $ret 0;
+}
+$fn: main() -> int32 {
+    $var: uint64 i <- 0;
+    $while (i < 70000) { memory[i] <- ((i * 13 + 5) & 255) as uint8; i += 1; }
+    $var: int64 r <- writes();
+    $if (r == 0) { r <- others(); }
+    $ret r as int32;
+}

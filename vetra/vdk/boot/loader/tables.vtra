@@ -1,7 +1,8 @@
 $lang: 6;
 # boot loader: the page tables the kernel is entered with. The first 4 GiB are mapped one to one in 2 MiB pages (so that the loader, the
-# hand over record and these tables stay where they are), the kernel at its linked addresses in 4 KiB pages with the rights of its segments.
-# Tables are taken from a pool of zeroed pages the caller allocated below 4 GiB; nothing here is activated.
+# hand over record and these tables stay where they are), the kernel at its linked addresses in 4 KiB pages with the rights of its segments,
+# and whatever lies above 4 GiB and the hand over record names is added one to one, not to be run. Tables are taken from a pool of zeroed
+# pages the caller allocated below 4 GiB; nothing here is activated.
 $import: executable;
 
 $const: uint64 TABLE_PRESENT <- 1;
@@ -9,6 +10,9 @@ $const: uint64 TABLE_WRITE <- 2;
 $const: uint64 TABLE_LARGE <- 0x80;
 $const: uint64 TABLE_NO_EXECUTE <- 0x8000000000000000;
 $const: uint64 TABLE_ADDRESS <- 0x000FFFFFFFFFF000;
+$const: uint64 FOUR_GIGABYTES <- 0x100000000;
+# the lower half of the address space of 4 level tables: nothing above it can be mapped one to one
+$const: uint64 IDENTITY_LIMIT <- 0x0000800000000000;
 
 $struct: TablePool { uint64 base; uint64 pages; uint64 used; }
 
@@ -42,7 +46,8 @@ $fn: table_map(*TablePool pool, uint64 root, uint64 virtual, uint64 physical, ui
     $var: *uint64 words <- second as *uint64;
     $var: uint64 index <- (virtual >&s 21) & 511;
     $if (large) {
-        $if ((words[index] & TABLE_PRESENT) != 0) { $ret false; }
+        # the same mapping again changes nothing
+        $if ((words[index] & TABLE_PRESENT) != 0) { $ret words[index] == (physical | rights | TABLE_LARGE); }
         words[index] <- physical | rights | TABLE_LARGE;
         $ret true;
     }
@@ -54,12 +59,30 @@ $fn: table_map(*TablePool pool, uint64 root, uint64 virtual, uint64 physical, ui
     words[index] <- physical | rights;
     $ret true;
 }
+# how many pages of the pool mapping the part of base to end above 4 GiB can take at most
+$fn: tables_cover_pages(uint64 base, uint64 end) -> uint64 {
+    $if (end <= FOUR_GIGABYTES) { $ret 0; }
+    $if (base < FOUR_GIGABYTES) { base <- FOUR_GIGABYTES; }
+    $ret ((end - 1) >&s 30) - (base >&s 30) + ((end - 1) >&s 39) - (base >&s 39) + 2;
+}
+# maps the part of base to end above 4 GiB one to one, in 2 MiB pages, writable and not to be run; mapping a page twice is allowed
+$fn: tables_cover(*TablePool pool, uint64 root, uint64 base, uint64 end) -> bool {
+    $if (end > IDENTITY_LIMIT || base > end) { $ret false; }
+    $if (end <= FOUR_GIGABYTES) { $ret true; }
+    $var: uint64 at <- base & ~(0x1FFFFF as uint64);
+    $if (at < FOUR_GIGABYTES) { at <- FOUR_GIGABYTES; }
+    $while (at < end) {
+        $if (!table_map(pool, root, at, at, TABLE_PRESENT | TABLE_WRITE | TABLE_NO_EXECUTE, true)) { $ret false; }
+        at <- at + 0x200000;
+    }
+    $ret true;
+}
 # the root table for a kernel whose loaded span lies at physical, or 0
 $fn: tables_build(*TablePool pool, *Executable image, uint64 physical) -> uint64 {
     $var: uint64 root <- table_page(pool);
     $if (root == 0) { $ret 0; }
     $var: uint64 at <- 0;
-    $while (at < 0x100000000) {
+    $while (at < FOUR_GIGABYTES) {
         $if (!table_map(pool, root, at, at, TABLE_PRESENT | TABLE_WRITE, true)) { $ret 0; }
         at <- at + 0x200000;
     }

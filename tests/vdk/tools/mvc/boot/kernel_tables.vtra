@@ -1,0 +1,128 @@
+$lang: 6;
+# flags: --profile=kernel --link
+# status: 0
+# The descriptor tables, the fault report and the command line reader of the first kernel, built and read back as plain memory: the segment
+# words against the values the processor manuals give for flat 64 bit segments, the task state segment and its descriptor, a gate for
+# every vector with its handler and stack, the text a fault would print, and the words of a command line. Nothing is loaded into the
+# processor and no handler is entered: that needs privilege. Exit status 0, or the number of the first wrong answer.
+$import: ../../../../../vetra/vdk/boot/kernel/descriptors;
+$import: ../../../../../vetra/vdk/boot/kernel/faults;
+$import: ../../../../../vetra/vdk/boot/shared/command;
+$import: ../../../../../vetra/vdk/boot/shared/handover;
+
+$var: Arr[uint64:SEGMENTS] segments;
+$var: TaskState task;
+$var: Report report;
+
+$fn: same(ptr a, ptr b) -> bool {
+    $var: int64 i <- 0;
+    $while (load_u8(a + i) == load_u8(b + i)) { $if (load_u8(a + i) == 0) { $ret true; } i += 1; }
+    $ret false;
+}
+$fn: length_of(ptr text) -> uint64 {
+    $var: uint64 n <- 0;
+    $while (load_u8(text + n as int64) != 0) { n += 1; }
+    $ret n;
+}
+$fn: segment_checks() -> int64 {
+    segments_build(&segments[0], 0xFFFFFFFF80123456);
+    $if (segments[0] != 0 || segments[1] != 0x00AF9A000000FFFF || segments[2] != 0x00CF92000000FFFF) { $ret 1; }
+    $if (segments[3] != 0x00CFF2000000FFFF || segments[4] != 0x00AFFA000000FFFF) { $ret 2; }
+    $if (segments[5] != 0x8000891234560067 || segments[6] != 0xFFFFFFFF) { $ret 3; }
+    # every byte of the base and the limit has its place
+    $if (segment_encode(0x78563412, 0xABCDE, 0x89, 0) != 0x780A89563412BCDE) { $ret 4; }
+    # the selectors: place in the table times eight, with the level of the user ones, and where the system call instructions look for them
+    $if (SELECTOR_KERNEL_CODE != 8 || SELECTOR_KERNEL_DATA != SELECTOR_KERNEL_CODE + 8 || SELECTOR_TASK != 5 * 8) { $ret 5; }
+    $if (SELECTOR_USER_DATA != ((SELECTOR_USER_BASE + 8) | 3) || SELECTOR_USER_CODE != ((SELECTOR_USER_BASE + 16) | 3)) { $ret 6; }
+    $ret 0;
+}
+$fn: task_checks() -> int64 {
+    $if ($sizeof(TaskState) != 104 || offsetof(TaskState, level_stacks) != 4 || offsetof(TaskState, interrupt_stacks) != 36 || offsetof(TaskState, port_map_base) != 102) { $ret 10; }
+    $var: *uint8 bytes <- &task as *uint8;
+    $var: uint64 i <- 0;
+    $while (i < 104) { bytes[i] <- 0xA5; i += 1; }
+    task_build(&task, 0x1000, 0x2000, 0x3000, 0x4000);
+    $if (task.level_stacks[0] != 0x1000 || task.level_stacks[1] != 0 || task.level_stacks[2] != 0) { $ret 11; }
+    $if (task.interrupt_stacks[0] != 0x2000 || task.interrupt_stacks[1] != 0x3000 || task.interrupt_stacks[2] != 0x4000 || task.interrupt_stacks[3] != 0 || task.interrupt_stacks[6] != 0) { $ret 12; }
+    $if (task.reserved_first != 0 || task.reserved_second != 0 || task.reserved_third != 0 || task.reserved_fourth != 0 || task.port_map_base != 104) { $ret 13; }
+    $ret 0;
+}
+$fn: gate_checks() -> int64 {
+    $if ($sizeof(Gate) != 16 || $sizeof(TablePointer) != 10) { $ret 20; }
+    vector_gate(&gate_table[0], 8, 0xFFFFFFFF80001234);
+    $var: *uint64 words <- &gate_table[0] as *uint64;
+    $if (words[0] != 0x80008E0100081234 || words[1] != 0x00000000FFFFFFFF) { $ret 21; }
+    $var: uint64 vector <- 0;
+    $while (vector < 256) {
+        $var: uint64 handler <- fault_handler(vector);
+        vector_gate(&gate_table[vector], vector, handler);
+        $var: *Gate g <- &gate_table[vector];
+        $if (handler == 0 || gate_handler(g) != handler || g.selector != SELECTOR_KERNEL_CODE || g.kind != 0x8E || g.zero != 0) { $ret 22; }
+        $var: uint8 stack <- 0;
+        $if (vector == 8) { stack <- 1; }
+        $if (vector == 2) { stack <- 2; }
+        $if (vector == 18) { stack <- 3; }
+        $if (g.stack != stack) { $ret 23; }
+        vector += 1;
+    }
+    # one handler for each fault of the processor, one shared by the reserved and the higher vectors
+    $var: uint64 unnamed <- fault_handler(255);
+    vector <- 0;
+    $while (vector < 256) {
+        $var: bool reserved <- vector == 15 || (vector >= 22 && vector <= 27) || vector == 31 || vector >= 32;
+        $if (reserved != (fault_handler(vector) == unnamed)) { $ret 24; }
+        $var: uint64 other <- vector + 1;
+        $while (!reserved && other < 32) { $if (fault_handler(other) == fault_handler(vector)) { $ret 25; } other += 1; }
+        vector += 1;
+    }
+    $ret 0;
+}
+$fn: report_checks() -> int64 {
+    fault_describe(&report, 14, true, 2, 0xFFFFFFFF80000010, 0xDEAD);
+    $if (!same(&report.text[0] as ptr, "kernel fault: page fault, code 0x0000000000000002, at 0xffffffff80000010, address 0x000000000000dead\x0D\x0A")) { $ret 30; }
+    fault_describe(&report, 3, false, 9, 0x123456789ABCDEF0, 9);
+    $if (!same(&report.text[0] as ptr, "kernel fault: breakpoint, at 0x123456789abcdef0\x0D\x0A")) { $ret 31; }
+    fault_describe(&report, VECTOR_UNNAMED, false, 0, 0, 0);
+    $if (!same(&report.text[0] as ptr, "kernel fault: reserved or unexpected vector, at 0x0000000000000000\x0D\x0A")) { $ret 32; }
+    # a report never grows past its room
+    report_start(&report);
+    $var: uint64 i <- 0;
+    $while (i < 40) { report_text(&report, "0123456789"); i += 1; }
+    $if (report.used != 191 || report.text[191] != 0 || length_of(&report.text[0] as ptr) != 191) { $ret 33; }
+    $ret 0;
+}
+$var: uint64 port;
+# the port a line configures, or the value of nothing asked: 0x10000 when the line is refused
+$fn: asked(ptr line) -> uint64 {
+    $if (!command_serial_port(line as *uint8, length_of(line), &port)) { $ret 0x10000; }
+    $ret port;
+}
+$fn: command_checks() -> int64 {
+    $if (asked("") != 0 || asked("quiet") != 0 || asked("serial=0x3f8") != 0x3F8 || asked("  a\x09serial=0x2F8\x0D\x0A") != 0x2F8) { $ret 40; }
+    $if (asked("serial=0x1") != 1 || asked("serial=0xfff8") != 0xFFF8 || asked("serial=0x0000000000000300") != 0x300) { $ret 41; }
+    $if (asked("serial=") != 0x10000 || asked("serial=0x") != 0x10000 || asked("serial=1016") != 0x10000 || asked("serial=0x3g8") != 0x10000) { $ret 42; }
+    $if (asked("serial=0x0") != 0x10000 || asked("serial=0xfff9") != 0x10000 || asked("serial=0x100000000000003f8") != 0x10000) { $ret 43; }
+    $if (asked("serial=0x3f8 serial=0x3f8") != 0x10000 || asked("xserial=0x3f8") != 0 || asked("serial 0x3f8") != 0) { $ret 44; }
+    $if (!command_has("a fault=breakpoint b" as *uint8, 20, "fault=breakpoint") || command_has("fault=breakpoints" as *uint8, 17, "fault=breakpoint") || command_has("fault=break" as *uint8, 11, "fault=breakpoint")) { $ret 45; }
+    # the line ends where its length says
+    $if (command_has("fault=breakpoint" as *uint8, 15, "fault=breakpoint") || command_has("" as *uint8, 0, "a")) { $ret 46; }
+    $if (!command_valid("a b\x09c\x0D\x0A~!" as *uint8, 9) || command_valid("a\x00b" as *uint8, 3) || command_valid("a\x7F" as *uint8, 2) || command_valid("\x80" as *uint8, 1) || command_valid("\x1B" as *uint8, 1)) { $ret 47; }
+    $ret 0;
+}
+@naked
+$fn: _start() -> void {
+    $asm: ($target <- "x86_64") {
+        call main
+        mov edi, eax
+        mov eax, 231
+        syscall
+    }
+}
+$fn: main() -> int32 {
+    $var: int64 r <- segment_checks();
+    $if (r == 0) { r <- task_checks(); }
+    $if (r == 0) { r <- gate_checks(); }
+    $if (r == 0) { r <- report_checks(); }
+    $if (r == 0) { r <- command_checks(); }
+    $ret r as int32;
+}

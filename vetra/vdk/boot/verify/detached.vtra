@@ -1,11 +1,14 @@
 $lang: 6;
-# boot verification: the check of a detached signature file (.vsig) beside a boot file: a sealed container of mode sign with one external
-# reference, as docs/platform/seal/3-container-format.md and 6-verification-pipeline-and-error-codes.md describe it (suite 1). It fails
-# closed: whatever this reader does not implement is refused, and the first failing check decides the error. Verification only.
+# boot verification: the check of the detached signature file (.vsig) of a boot: a sealed container of mode sign whose sections are external
+# references to the boot files, as docs/platform/seal/3-container-format.md and 6-verification-pipeline-and-error-codes.md describe it
+# (suite 1). It fails closed: whatever this reader does not implement is refused, and the first failing check decides the error.
+# Verification only.
 #
-# Where the sealing set says nothing about a detached file, this reader fixes (docs/platform/boot/1-machine-boot.md, section 9): the file is
-# the metadata block followed by the trailer; one signature record, the publisher's, without certificates; the table entry of the external
-# section has offset 0, no segments and the stored length of the manifest; not_after must be 0 because a loader has no trusted clock.
+# Where the container format says nothing about such a file, this reader follows the boot profile of 3-container-format.md (detached
+# signature of a boot): the file is the metadata block followed by the trailer; one signature record, the publisher's, without certificates;
+# section id 1 is the kernel (required), 2 the initial files, 3 the command line, in rising order; a table entry has offset 0, no segments
+# and the stored length of the manifest; not_after must be 0 because a loader has no trusted clock. Every section needs its file and every
+# file its section.
 $import: signature;
 
 $const: int64 SEAL_GOOD <- 0;
@@ -34,10 +37,17 @@ $fn: seal_error_name(int64 code) -> ptr {
     $ret "ERR_SEAL_MANIFEST_MISMATCH";
 }
 
-# what the caller expects of the signed file
+# the boot files a signature may name: the section id is the place here plus one
+$const: uint64 SEAL_PARTS <- 3;
+$const: uint64 SEAL_PART_KERNEL <- 0;
+$const: uint64 SEAL_PART_FILES <- 1;
+$const: uint64 SEAL_PART_COMMAND <- 2;
+# a file that is absent has data 0
+$struct: SealPart { ptr data; uint64 length; }
+
+# what the caller expects of the signed files
 $struct: SealRequest {
-    ptr file;
-    uint64 file_length;
+    Arr[SealPart:3] parts;
     *uint8 container;
     uint64 container_length;
     # the 32 byte public key built into the caller
@@ -47,10 +57,11 @@ $struct: SealRequest {
     # the highest release counter seen before, or 0
     uint64 minimum_counter;
 }
-# what a good check established
+# what a check established; verified says that signatures and digests were looked at (a good result of this module always does)
 $struct: SealFacts {
+    bool verified;
     uint64 release_counter;
-    Arr[uint8:32] file_digest;
+    Arr[uint8:32] kernel_digest;
 }
 # where the manifest values lie while the container is being checked
 $struct: SealView {
@@ -67,6 +78,9 @@ $struct: SealView {
     uint64 targets_length;
     uint64 sections_at;
     uint64 sections_length;
+    uint64 section_count;
+    # where the manifest entry of each boot file lies, 0 when the signature does not name it
+    Arr[uint64:3] entry_at;
     uint64 target_index;
 }
 
@@ -150,13 +164,16 @@ $fn: seal_frame(*SealView v, uint64 n) -> int64 {
     $var: uint64 wrap_at <- seal_read(c, 36, 4);
     v.section_at <- seal_read(c, 44, 4);
     $if (meta != trailer || seal_read(c, 20, 4) != 64) { $ret SEAL_CONTAINER_INVALID; }
-    # one publisher record, no key or recovery wraps, one section
-    $if (seal_read(c, 32, 4) != 112 || seal_read(c, 40, 4) != 0 || seal_read(c, 48, 4) != 32) { $ret SEAL_CONTAINER_INVALID; }
-    $if (seal_read(c, 52, 2) != 1 || seal_read(c, 54, 2) != 0 || seal_read(c, 56, 2) != 1 || seal_read(c, 58, 2) != 0) { $ret SEAL_CONTAINER_INVALID; }
+    # one publisher record, no key or recovery wraps, a section for each of up to three boot files
+    v.section_count <- seal_read(c, 56, 2);
+    $if (v.section_count < 1 || v.section_count > SEAL_PARTS) { $ret SEAL_CONTAINER_INVALID; }
+    $if (seal_read(c, 32, 4) != 112 || seal_read(c, 40, 4) != 0 || seal_read(c, 48, 4) != v.section_count * 32) { $ret SEAL_CONTAINER_INVALID; }
+    $if (seal_read(c, 52, 2) != 1 || seal_read(c, 54, 2) != 0 || seal_read(c, 58, 2) != 0) { $ret SEAL_CONTAINER_INVALID; }
     $if (v.manifest_length > meta || v.signature_at > meta || wrap_at > meta || v.section_at > meta) { $ret SEAL_CONTAINER_INVALID; }
     $if (((v.signature_at | wrap_at | v.section_at) & 63) != 0) { $ret SEAL_CONTAINER_INVALID; }
-    $if (64 + v.manifest_length > v.signature_at || v.signature_at + 112 > wrap_at || wrap_at > v.section_at || v.section_at + 32 > meta) { $ret SEAL_CONTAINER_INVALID; }
-    $if (!seal_zeros(c, 64 + v.manifest_length, v.signature_at) || !seal_zeros(c, v.signature_at + 112, v.section_at) || !seal_zeros(c, v.section_at + 32, meta)) { $ret SEAL_CONTAINER_INVALID; }
+    $var: uint64 table_end <- v.section_at + v.section_count * 32;
+    $if (64 + v.manifest_length > v.signature_at || v.signature_at + 112 > wrap_at || wrap_at > v.section_at || table_end > meta) { $ret SEAL_CONTAINER_INVALID; }
+    $if (!seal_zeros(c, 64 + v.manifest_length, v.signature_at) || !seal_zeros(c, v.signature_at + 112, v.section_at) || !seal_zeros(c, table_end, meta)) { $ret SEAL_CONTAINER_INVALID; }
     $ret SEAL_GOOD;
 }
 # one manifest entry
@@ -225,26 +242,64 @@ $fn: seal_targets(*SealView v) -> int64 {
     $if (at != end) { $ret SEAL_CONTAINER_INVALID; }
     $ret SEAL_GOOD;
 }
-# the one section: an external reference, the same in the manifest and in the table
-$fn: seal_section(*SealView v) -> int64 {
+# one section: an external reference, the same in the manifest (at) and in the table (t); last is the id before it
+$fn: seal_section(*SealView v, uint64 at, uint64 t, uint64 last) -> int64 {
     $var: *uint8 c <- v.c;
-    $var: uint64 at <- v.sections_at;
-    $if (v.sections_length != 106 || seal_read(c, at, 2) != 1) { $ret SEAL_CONTAINER_INVALID; }
-    at <- at + 2;
     $var: uint64 id <- seal_read(c, at, 2);
     $var: uint64 kind <- seal_read(c, at + 2, 2);
     $var: uint64 target <- seal_read(c, at + 4, 2);
     $var: uint64 flags <- seal_read(c, at + 6, 2);
     $var: uint64 plain <- seal_read(c, at + 8, 8);
     $var: uint64 stored <- seal_read(c, at + 16, 8);
-    $if (id == 0 || kind != 8 || (flags | 1) != 3 || stored != plain || !seal_zeros(c, at + 88, at + 104)) { $ret SEAL_CONTAINER_INVALID; }
+    $if (id <= last || id > SEAL_PARTS || kind != 8 || flags != 3 || stored != plain || !seal_zeros(c, at + 88, at + 104)) { $ret SEAL_CONTAINER_INVALID; }
     $var: uint64 i <- 0;
     $while (i < 32) { $if (c[at + 24 + i] != c[at + 56 + i]) { $ret SEAL_CONTAINER_INVALID; } i += 1; }
-    $var: uint64 t <- v.section_at;
     $if (seal_read(c, t, 2) != id || seal_read(c, t + 2, 2) != kind || seal_read(c, t + 4, 2) != target || seal_read(c, t + 6, 2) != flags) { $ret SEAL_CONTAINER_INVALID; }
     $if (seal_read(c, t + 8, 8) != 0 || seal_read(c, t + 16, 8) != stored || seal_read(c, t + 24, 8) != 0) { $ret SEAL_CONTAINER_INVALID; }
     # a section for another target is nothing this loader can take
     $if (target != 0xFFFF && target != v.target_index) { $ret SEAL_REBUILD_FAILED; }
+    $ret SEAL_GOOD;
+}
+# the sections: as many in the manifest as the header counts; notes where each one lies
+$fn: seal_sections(*SealView v) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < SEAL_PARTS) { v.entry_at[i] <- 0; i += 1; }
+    $if (v.sections_length != 2 + v.section_count * 104 || seal_read(v.c, v.sections_at, 2) != v.section_count) { $ret SEAL_CONTAINER_INVALID; }
+    $var: int64 result <- SEAL_GOOD;
+    $var: uint64 last <- 0;
+    i <- 0;
+    $while (i < v.section_count) {
+        $var: uint64 at <- v.sections_at + 2 + i * 104;
+        $var: int64 r <- seal_section(v, at, v.section_at + i * 32, last);
+        $if (r == SEAL_CONTAINER_INVALID) { $ret r; }
+        $if (r != SEAL_GOOD) { result <- r; }
+        last <- seal_read(v.c, at, 2);
+        v.entry_at[last - 1] <- at;
+        i += 1;
+    }
+    $ret result;
+}
+# every section has its file and every file its section, the kernel is among them, and lengths and digests agree
+$fn: seal_files(*SealView v, *SealRequest q, *SealFacts facts) -> int64 {
+    $var: *uint8 c <- v.c;
+    $if (v.entry_at[SEAL_PART_KERNEL] == 0) { $ret SEAL_MANIFEST_MISMATCH; }
+    $var: uint64 p <- 0;
+    $while (p < SEAL_PARTS) {
+        $var: uint64 at <- v.entry_at[p];
+        $var: ptr data <- q.parts[p].data;
+        $if ((at != 0) != (data as uint64 != 0)) { $ret SEAL_MANIFEST_MISMATCH; }
+        $if (at != 0) {
+            $if (seal_read(c, at + 8, 8) != q.parts[p].length) { $ret SEAL_MANIFEST_MISMATCH; }
+            $var: Arr[uint8:32] digest;
+            digest_of(data, q.parts[p].length, false, &digest[0] as ptr);
+            $if (!same_bytes_of(&digest[0], &c[at + 24], 32)) { $ret SEAL_MANIFEST_MISMATCH; }
+            $if (p == SEAL_PART_KERNEL) {
+                $var: uint64 k <- 0;
+                $while (k < 32) { facts.kernel_digest[k] <- digest[k]; k += 1; }
+            }
+        }
+        p += 1;
+    }
     $ret SEAL_GOOD;
 }
 $fn: seal_same_product(*SealView v, ptr product) -> bool {
@@ -255,7 +310,7 @@ $fn: seal_same_product(*SealView v, ptr product) -> bool {
     }
     $ret load_u8(product + i as int64) == 0;
 }
-# SEAL_GOOD only when the container is well formed, signed by the trusted key, not older than the minimum and names exactly the file given.
+# SEAL_GOOD only when the container is well formed, signed by the trusted key, not older than the minimum and names exactly the files given.
 # Revocation data does not exist for a loader and is not checked.
 $fn: seal_check_detached(*SealRequest q, *SealFacts facts) -> int64 {
     $var: SealView v;
@@ -266,7 +321,7 @@ $fn: seal_check_detached(*SealRequest q, *SealFacts facts) -> int64 {
     $if (r == SEAL_GOOD) { r <- seal_manifest(&v); }
     $if (r == SEAL_GOOD) { r <- seal_targets(&v); }
     $if (r != SEAL_GOOD) { $ret r; }
-    $var: int64 section <- seal_section(&v);
+    $var: int64 section <- seal_sections(&v);
     $if (section == SEAL_CONTAINER_INVALID) { $ret section; }
     # V5: the publisher record and its signature over the domain tag and the manifest
     $var: uint64 s <- v.signature_at;
@@ -280,11 +335,10 @@ $fn: seal_check_detached(*SealRequest q, *SealFacts facts) -> int64 {
     $if (v.not_after != 0) { $ret SEAL_EXPIRED; }
     # V9
     $if (v.target_index == 0x10000 || section != SEAL_GOOD) { $ret SEAL_REBUILD_FAILED; }
-    # the file itself: its length and digest are what the signed manifest says
-    $var: uint64 at <- v.sections_at + 2;
-    $if (seal_read(c, at + 8, 8) != q.file_length) { $ret SEAL_MANIFEST_MISMATCH; }
-    digest_of(q.file, q.file_length, false, &facts.file_digest[0] as ptr);
-    $if (!same_bytes_of(&facts.file_digest[0], &c[at + 24], 32)) { $ret SEAL_MANIFEST_MISMATCH; }
+    # the files themselves: their lengths and digests are what the signed manifest says
+    r <- seal_files(&v, q, facts);
+    $if (r != SEAL_GOOD) { $ret r; }
+    facts.verified <- true;
     facts.release_counter <- v.counter;
     $ret SEAL_GOOD;
 }

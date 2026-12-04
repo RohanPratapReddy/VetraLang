@@ -1,40 +1,15 @@
 $lang: 6;
-# boot loader: the UEFI application (built with --format=efi). The logic is in load.vtra; here are the entry, the key and the one step that
-# cannot be run on a hosted system: switching to the loader's page tables and entering the kernel.
+# boot loader: the UEFI application of a release (built with --format=efi). Every boot file has to be signed with the built in key.
 $import: load;
+$import: enter;
 $import: trusted_key;
-
-# Entered with the root table in rdi, the kernel entry in rsi and the record in rdx. Interrupts go off, the bit that lets entries forbid
-# execution (EFER.NXE) is set before a table uses it, the tables are switched, and the record becomes the first argument.
-@naked
-$fn: loader_enter(uint64 table, uint64 entry, uint64 record) -> void {
-    $asm: ($target <- "x86_64") {
-        cli
-        mov r8, rdx
-        mov ecx, 0xC0000080
-        rdmsr
-        or eax, 0x800
-        wrmsr
-        mov cr3, rdi
-        mov rdi, r8
-        cld
-        jmp rsi
-    }
-}
 
 @abi("win64")
 $fn: efi_main(ptr image, *SystemTable system) -> uint64 {
     $var: LoaderPlan plan;
     plan.trusted_key <- &loader_trusted_key[0];
-    plan.jump <- loader_enter;
-    # the first serial port of a PC; on a machine without one the kernel's writes go nowhere
-    plan.serial_port <- 0x3F8;
-    $var: uint64 status <- loader_run(image, system, &plan);
-    # fail closed: the error stays on the screen and nothing else is started
-    $while (true) {
-        $unsafe { $asm: ($target <- "x86_64") {
-            pause
-        } }
-    }
-    $ret status;
+    plan.check <- seal_check_detached;
+    plan.notice <- 0 as ptr;
+    loader_start(image, system, &plan);
+    $ret EFI_LOAD_ERROR;
 }

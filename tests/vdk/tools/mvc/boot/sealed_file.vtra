@@ -17,9 +17,16 @@ $var: SealSpec spec;
 $var: uint64 minimum;
 $var: Arr[uint8:32] trusted;
 $var: SealFacts facts;
+$var: Arr[uint8:120] extra_files;
+$var: Arr[uint8:40] line;
+# which of the two further files the caller hands to the check
+$var: bool give_files;
+$var: bool give_command;
 
 $fn: fresh() -> void {
     seal_usual(&spec);
+    give_files <- false;
+    give_command <- false;
     minimum <- 0;
     $var: int64 i <- 0;
     $while (i < 32) { trusted[i] <- signer.public[i]; i += 1; }
@@ -27,8 +34,13 @@ $fn: fresh() -> void {
 $fn: make() -> void { container_length <- seal_make(&spec, &signer, &body[0], 300, &container[0]); }
 $fn: ask(*uint8 given, uint64 n) -> int64 {
     $var: SealRequest q;
-    q.file <- &body[0] as ptr;
-    q.file_length <- 300;
+    $var: uint64 p <- 0;
+    $while (p < SEAL_PARTS) { q.parts[p].data <- 0 as ptr; q.parts[p].length <- 0; p += 1; }
+    q.parts[SEAL_PART_KERNEL].data <- &body[0] as ptr;
+    q.parts[SEAL_PART_KERNEL].length <- 300;
+    $if (give_files) { q.parts[SEAL_PART_FILES].data <- &extra_files[0] as ptr; q.parts[SEAL_PART_FILES].length <- 120; }
+    $if (give_command) { q.parts[SEAL_PART_COMMAND].data <- &line[0] as ptr; q.parts[SEAL_PART_COMMAND].length <- 40; }
+    facts.verified <- false;
     q.container <- guarded_copy(given, n);
     q.container_length <- n;
     q.trusted_key <- &trusted[0];
@@ -43,7 +55,7 @@ $fn: good_file() -> int64 {
     $if (answer() != SEAL_GOOD || facts.release_counter != 7) { $ret 1; }
     $var: Arr[uint8:32] digest;
     digest_of(&body[0] as ptr, 300, false, &digest[0] as ptr);
-    $if (!same_bytes_of(&digest[0], &facts.file_digest[0], 32)) { $ret 2; }
+    $if (!same_bytes_of(&digest[0], &facts.kernel_digest[0], 32) || !facts.verified) { $ret 2; }
     # an unknown entry that is not critical, and the determinism flag, are allowed
     spec.extra <- 0x8001;
     $if (answer() != SEAL_GOOD) { $ret 3; }
@@ -51,6 +63,40 @@ $fn: good_file() -> int64 {
     $if (answer() != SEAL_GOOD) { $ret 4; }
     fresh(); minimum <- 7;
     $if (answer() != SEAL_GOOD) { $ret 5; }
+    $ret 0;
+}
+$fn: all_three() -> void {
+    fresh();
+    spec.files <- &extra_files[0];
+    spec.files_length <- 120;
+    spec.command <- &line[0];
+    spec.command_length <- 40;
+    give_files <- true;
+    give_command <- true;
+}
+$fn: further_files() -> int64 {
+    all_three(); $if (answer() != SEAL_GOOD || !facts.verified) { $ret 50; }
+    # a file the signature does not name, a name without its file
+    all_three(); spec.files_length <- 0; $if (answer() != SEAL_MANIFEST_MISMATCH || facts.verified) { $ret 51; }
+    all_three(); spec.command_length <- 0; $if (answer() != SEAL_MANIFEST_MISMATCH) { $ret 52; }
+    all_three(); give_files <- false; $if (answer() != SEAL_MANIFEST_MISMATCH) { $ret 53; }
+    all_three(); give_command <- false; $if (answer() != SEAL_MANIFEST_MISMATCH) { $ret 54; }
+    # either one changed after signing
+    all_three(); make(); extra_files[119] <- extra_files[119] ^ 1;
+    $var: int64 r <- ask(&container[0], container_length);
+    extra_files[119] <- extra_files[119] ^ 1;
+    $if (r != SEAL_MANIFEST_MISMATCH) { $ret 55; }
+    all_three(); make(); line[0] <- line[0] ^ 1;
+    r <- ask(&container[0], container_length);
+    line[0] <- line[0] ^ 1;
+    $if (r != SEAL_MANIFEST_MISMATCH) { $ret 56; }
+    # ids: unknown, twice, falling, no kernel
+    all_three(); spec.command_id <- 4; $if (answer() != SEAL_CONTAINER_INVALID) { $ret 57; }
+    all_three(); spec.files_id <- 1; $if (answer() != SEAL_CONTAINER_INVALID) { $ret 58; }
+    all_three(); spec.files_id <- 3; spec.command_id <- 2; $if (answer() != SEAL_CONTAINER_INVALID) { $ret 59; }
+    fresh(); spec.kernel_id <- 2; give_files <- false; $if (answer() != SEAL_MANIFEST_MISMATCH) { $ret 60; }
+    # the command line alone beside the kernel
+    all_three(); spec.files_length <- 0; give_files <- false; $if (answer() != SEAL_GOOD) { $ret 61; }
     $ret 0;
 }
 $fn: refusals() -> int64 {
@@ -74,6 +120,8 @@ $fn: refusals() -> int64 {
     fresh(); spec.arch <- 2; $if (answer() != SEAL_REBUILD_FAILED) { $ret 26; }
     fresh(); spec.kind <- 1; $if (answer() != SEAL_CONTAINER_INVALID) { $ret 27; }
     fresh(); spec.section_flags <- 1; $if (answer() != SEAL_CONTAINER_INVALID) { $ret 28; }
+    fresh(); spec.section_flags <- 2; $if (answer() != SEAL_CONTAINER_INVALID) { $ret 35; }
+    fresh(); spec.section_flags <- 7; $if (answer() != SEAL_CONTAINER_INVALID) { $ret 36; }
     fresh(); spec.longer <- 1; $if (answer() != SEAL_MANIFEST_MISMATCH) { $ret 29; }
     fresh(); spec.records <- 2; $if (answer() != SEAL_CONTAINER_INVALID) { $ret 30; }
     # another key trusted, and the thirty two zero bytes a loader without a key carries
@@ -99,8 +147,8 @@ $fn: copy_work(uint64 n) -> void {
     $var: uint64 i <- 0;
     $while (i < n) { work[i] <- container[i]; i += 1; }
 }
-$fn: damaged() -> int64 {
-    fresh();
+$fn: damaged(bool three) -> int64 {
+    $if (three) { all_three(); } $else { fresh(); }
     make();
     # every byte of the file is covered by a check: one changed bit anywhere is refused
     $var: uint64 i <- 0;
@@ -118,7 +166,7 @@ $fn: damaged() -> int64 {
     # several random bytes at once, with the two checksums put right so that the readers behind them are reached
     $var: uint64 meta <- container_length - 32;
     $var: int64 round <- 0;
-    $while (round < 800) {
+    $while (round < 400) {
         copy_work(container_length);
         $var: uint64 changes <- 1 + chance(3);
         $while (changes != 0) {
@@ -140,8 +188,14 @@ $fn: main() -> int32 {
     signer_published(&signer);
     $var: int64 i <- 0;
     $while (i < 300) { body[i] <- ((i * 5 + 1) & 255) as uint8; i += 1; }
+    i <- 0;
+    $while (i < 120) { extra_files[i] <- ((i * 3 + 2) & 255) as uint8; i += 1; }
+    i <- 0;
+    $while (i < 40) { line[i] <- (97 + i % 26) as uint8; i += 1; }
     $var: int64 r <- good_file();
     $if (r == 0) { r <- refusals(); }
-    $if (r == 0) { r <- damaged(); }
+    $if (r == 0) { r <- further_files(); }
+    $if (r == 0) { r <- damaged(false); }
+    $if (r == 0) { r <- damaged(true); }
     $ret r as int32;
 }

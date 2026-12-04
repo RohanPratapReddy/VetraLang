@@ -1,0 +1,91 @@
+$lang: 6;
+# the first kernel: the encodings of its descriptor tables for x86_64. Building them is plain memory work, which a hosted test reads back;
+# loading them needs privilege.
+# The segments stand where the system call instructions expect them: kernel code and data, then user data and user code.
+$import: core/interrupts;
+
+$const: uint16 SELECTOR_KERNEL_CODE <- 0x08;
+$const: uint16 SELECTOR_KERNEL_DATA <- 0x10;
+$const: uint16 SELECTOR_USER_DATA <- 0x1B;
+$const: uint16 SELECTOR_USER_CODE <- 0x23;
+$const: uint16 SELECTOR_TASK <- 0x28;
+# what the system call entry derives the user segments from
+$const: uint16 SELECTOR_USER_BASE <- 0x10;
+$const: int64 SEGMENTS <- 7;
+
+@repr(packed)
+$struct: TaskState {
+    uint32 reserved_first;
+    Arr[uint64:3] level_stacks;
+    uint64 reserved_second;
+    Arr[uint64:7] interrupt_stacks;
+    uint64 reserved_third;
+    uint16 reserved_fourth;
+    uint16 port_map_base;
+}
+
+# the eight bytes of a segment descriptor: access is the access byte, flags the upper half of the limit byte
+$fn: segment_encode(uint64 base, uint64 limit, uint64 access, uint64 flags) -> uint64 {
+    $var: uint64 low <- (limit & 0xFFFF) | ((base & 0xFFFFFF) <&s 16) | ((access & 0xFF) <&s 40);
+    $ret low | (((limit >&s 16) & 0xF) <&s 48) | ((flags & 0xF) <&s 52) | (((base >&s 24) & 0xFF) <&s 56);
+}
+# table holds SEGMENTS words: nothing, kernel code and data, user data and code, and the two words of the task state segment at task
+$fn: segments_build(*uint64 table, uint64 task) -> void {
+    table[0] <- 0;
+    table[1] <- segment_encode(0, 0xFFFFF, 0x9A, 0xA);
+    table[2] <- segment_encode(0, 0xFFFFF, 0x92, 0xC);
+    table[3] <- segment_encode(0, 0xFFFFF, 0xF2, 0xC);
+    table[4] <- segment_encode(0, 0xFFFFF, 0xFA, 0xA);
+    table[5] <- segment_encode(task, $sizeof(TaskState) as uint64 - 1, 0x89, 0);
+    table[6] <- task >&s 32;
+}
+# the stack used on a fault from user level, and stacks of their own for the double fault, the non maskable interrupt and the machine
+# check, which must not depend on the stack that was in use
+$fn: task_build(*TaskState t, uint64 kernel_top, uint64 double_top, uint64 interrupt_top, uint64 machine_top) -> void {
+    t.reserved_first <- 0;
+    t.reserved_second <- 0;
+    t.reserved_third <- 0;
+    t.reserved_fourth <- 0;
+    $var: int64 i <- 0;
+    $while (i < 3) { t.level_stacks[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < 7) { t.interrupt_stacks[i] <- 0; i += 1; }
+    t.level_stacks[0] <- kernel_top;
+    t.interrupt_stacks[0] <- double_top;
+    t.interrupt_stacks[1] <- interrupt_top;
+    t.interrupt_stacks[2] <- machine_top;
+    # no map of permitted ports: it would begin beyond the segment
+    t.port_map_base <- $sizeof(TaskState) as uint16;
+}
+# the number of the interrupt stack a vector uses, 0 for the stack in use
+$fn: vector_stack(uint64 vector) -> uint8 {
+    $if (vector == 8) { $ret 1; }
+    $if (vector == 2) { $ret 2; }
+    $if (vector == 18) { $ret 3; }
+    $ret 0;
+}
+# an interrupt gate (interrupts stay off) that only the kernel may raise by instruction
+$fn: vector_gate(*Gate g, uint64 vector, uint64 handler) -> void { gate_set(g, handler, SELECTOR_KERNEL_CODE, vector_stack(vector), GATE_INTERRUPT); }
+
+# segments and gates point at the ten byte descriptions of the two tables. Loads both, the data segments and the task, and reloads the code
+# segment by returning far.
+@naked
+$fn: descriptors_activate(ptr segments, ptr gates) -> void {
+    $asm: ($target <- "x86_64") {
+        lgdt [rdi]
+        lidt [rsi]
+        mov ax, 0x10
+        mov ds, ax
+        mov es, ax
+        mov ss, ax
+        xor eax, eax
+        mov fs, ax
+        mov gs, ax
+        mov ax, 0x28
+        ltr ax
+        pop rdx
+        push 0x08
+        push rdx
+        retfq
+    }
+}
