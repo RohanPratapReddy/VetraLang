@@ -8,7 +8,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
+| mvc | `mvc`: read the codec and crypto units | `docs/audit/minimal-systems-compiler.md` | `vdk/tools/vetrac/mvc` |
 | system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
 | runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
 
@@ -27,6 +27,7 @@ Items with new owner decisions come first.
 | 8 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (6d25d8e10) |
 | 9 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (workspace manifests, docstring lint, 24db7b6ec) |
 | 10 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (whiteouts, bulk memory, network control queue, e1024825d); `enclave` facade checks wait for the owner |
+| 11 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 7: findings fixed, five more packages; `compression`, `security`, `pipe`, `re`, `math` rest) |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -178,14 +179,6 @@ After the fourth toolkit pass (804ad3f2d) the pass recommended stopping: what re
 ### `mvc` stopped again (2026-12-04)
 
 VF-46 and the device tree bound are fixed (191e4a654); the pass sees nothing else unblocked that is worth a pass.
-
-### Open for the engines pass (vulnerability pass eight, read only)
-
-All three closed by engines pass 7 (7e96b54a9).
-
-- `lease_vote(l, voter, candidate, epoch)`: a vote for another candidate is `WrongCandidate`.
-- Range tops are refused: the Raft term `RAFT_TERM_RESERVED` is taken from nobody and no election steps into it; `lamport_tick`, `lamport_receive` and `pn_value` return a status and write through a reference; counter increments refuse past the range; `mvcc_begin` returns a status; recovery calls a reserved transaction id or timestamp `WalCorrupt`.
-- Agent graph restore: under a requirement made after the checkpoint the vertex asks for approval again, with or without messages.
 
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
