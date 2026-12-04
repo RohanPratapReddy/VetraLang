@@ -12,6 +12,10 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "  --target=NAME           x86_64 (default), arm64 or aarch64, riscv64\n");
     put_str(fd, "  --seed-dialect          the relaxed conversions of the first stage dialect; checks off\n");
     put_str(fd, "  --checks=on|off         overflow, shift and index checks (default on)\n");
+    put_str(fd, "  --float=off|scalar      floating point (default off); scalar operations only, never vector instructions\n");
+    put_str(fd, "  --red-zone=off          the x86_64 red zone is never used, so no other value exists\n");
+    put_str(fd, "  --code-model=low|high   firmware and kernel images linked without a script: at 1 MiB or in the highest 2 GiB\n");
+    put_str(fd, "  --pic                   link a position independent image\n");
     put_str(fd, "  --bypass=refuse|permit  bypass tags (default refuse)\n");
     put_str(fd, "  --sync=honor|refuse     sync tags (default honor)\n");
     put_str(fd, "  -T SCRIPT  --entry=SYM  linker script and entry symbol\n");
@@ -63,6 +67,13 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (str_eq(w, "--target=x86_64")) { wr(cx, X_TARGET, TARGET_X86_64); }
         $else $if (str_eq(w, "--target=arm64") || str_eq(w, "--target=aarch64")) { wr(cx, X_TARGET, TARGET_ARM64); }
         $else $if (str_eq(w, "--target=riscv64")) { wr(cx, X_TARGET, TARGET_RISCV64); }
+        $else $if (str_eq(w, "--float=scalar")) { wr(cx, X_FLOAT, 1); }
+        $else $if (str_eq(w, "--float=off")) { wr(cx, X_FLOAT, 0); }
+        $else $if (str_eq(w, "--red-zone=off")) { }
+        $else $if (str_eq(w, "--red-zone=on")) { command_error("mvc has no code that uses the red zone", w); }
+        $else $if (str_eq(w, "--code-model=low")) { wr(cf, CF_MODEL, MODEL_LOW); }
+        $else $if (str_eq(w, "--code-model=high")) { wr(cf, CF_MODEL, MODEL_HIGH); }
+        $else $if (str_eq(w, "--pic")) { wr(cf, CF_PIC, 1); }
         $else $if (str_eq(w, "--checks=on")) { wr(cx, X_CHECKS, 1); }
         $else $if (str_eq(w, "--checks=off")) { wr(cx, X_CHECKS, 0); }
         $else $if (str_eq(w, "--bypass=refuse")) { wr(cx, X_BYPASS_GATE, 0); }
@@ -82,6 +93,8 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         }
     }
     wr(cf, CF_KIND, kind);
+    $if (rd(cf, CF_MODEL) != 0 && rd(cx, X_PROFILE) == PROFILE_USER) { command_error("a code model places firmware and kernel images; a user program has none to choose", "--code-model"); }
+    $if (rd(cf, CF_MODEL) != 0 && rd(cf, CF_PIC) != 0) { command_error("a position independent image has no fixed place", "--code-model with --pic"); }
 }
 $fn: initialise(ptr cx, ptr cf) -> void {
     wr(cx, X_PROFILE, PROFILE_USER);

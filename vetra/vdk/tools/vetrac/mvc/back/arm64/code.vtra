@@ -467,8 +467,16 @@ $fn: arm_parameter(ptr cx, ptr af, int64 offset, int64 k, int64 w) -> void {
 
 # ---- inline assembly --------------------------------------------------------------------------------------------------------------------
 $fn: arm_assembly_block(ptr cx, ptr record) -> void {
+    # the programmer's own text may use floating and Advanced SIMD instructions; further extensions it names itself
+    out_line(cx, "    .arch armv8-a+fp+simd");
     buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
     out_byte(cx, 10);
+    arm_instruction_set(cx);
+}
+# tells the assembler what generated code may use: the general registers, and the floating ones with --float=scalar; never Advanced SIMD
+$fn: arm_instruction_set(ptr cx) -> void {
+    $if (rd(cx, X_FLOAT) == 0) { out_line(cx, "    .arch armv8-a+nofp+nosimd"); }
+    $else { out_line(cx, "    .arch armv8-a+nosimd"); }
 }
 # inputs arrive in x0 to x5, the output is taken from x0
 $fn: arm_assembly(ptr cx, ptr af, ptr record) -> void {

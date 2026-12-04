@@ -12,10 +12,16 @@ $const: int64 CF_LINKER <- 48;
 $const: int64 CF_CLANG <- 56;
 $const: int64 CF_OBJECTS <- 64;
 $const: int64 CF_ARGUMENTS <- 72;
-$const: int64 CF_BYTES <- 80;
+$const: int64 CF_PIC <- 80;
+$const: int64 CF_MODEL <- 88;
+$const: int64 CF_BYTES <- 96;
 $const: int64 OUTPUT_ASSEMBLY <- 1;
 $const: int64 OUTPUT_OBJECT <- 2;
 $const: int64 OUTPUT_PROGRAM <- 3;
+# the code model: where an image linked without a script is placed. mvc addresses code and data relative to the program counter, so the
+# generated instructions are the same for both.
+$const: int64 MODEL_LOW <- 1;
+$const: int64 MODEL_HIGH <- 2;
 
 $fn: emit_assembly(ptr cx) -> ptr {
     wrp(cx, X_OUT, buf_new(cx, 1048576));
@@ -63,8 +69,14 @@ $fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
     $if (target == TARGET_ARM64) { add_word(cx, l, "--target=aarch64-unknown-none-elf"); }
     $else {
         add_word(cx, l, "--target=riscv64-unknown-elf");
-        add_word(cx, l, "-march=rv64gc");
-        add_word(cx, l, "-mabi=lp64d");
+        # without --float=scalar: no floating registers, and the integer calling convention
+        $if (rd(cx, X_FLOAT) == 0) {
+            add_word(cx, l, "-march=rv64imac_zicsr_zifencei");
+            add_word(cx, l, "-mabi=lp64");
+        } $else {
+            add_word(cx, l, "-march=rv64gc");
+            add_word(cx, l, "-mabi=lp64d");
+        }
         # no relaxation marks: the object is linked as it is written
         add_word(cx, l, "-mno-relax");
     }
@@ -77,8 +89,19 @@ $fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
 $fn: link_program(ptr cx, ptr cf, ptr object, ptr output) -> bool {
     $if (rd(cf, CF_LINKER) == 0) { die("there is no linker for this target on this host; give one with --ld=PATH or build an object with -c"); }
     $var: ptr l <- command_list(cx, rdp(cf, CF_LINKER));
-    add_word(cx, l, "-static");
+    $if (rd(cf, CF_PIC) != 0) {
+        # an image that can be placed anywhere: no relocation in the code; addresses held in data stay as relative relocations
+        add_word(cx, l, "-pie");
+        add_word(cx, l, "--no-dynamic-linker");
+        add_word(cx, l, "-z");
+        add_word(cx, l, "text");
+    } $else { add_word(cx, l, "-static"); }
     add_word(cx, l, "--build-id=none");
+    $if (rd(cf, CF_MODEL) != 0 && rd(cf, CF_SCRIPT) == 0) {
+        $if (rd(cx, X_TARGET) != TARGET_X86_64) { die("error[code_model]: an image for this target is placed by a linker script (-T)"); }
+        $if (rd(cf, CF_MODEL) == MODEL_HIGH) { add_word(cx, l, "-Ttext-segment=0xffffffff80000000"); }
+        $else { add_word(cx, l, "-Ttext-segment=0x100000"); }
+    }
     $if (rd(cf, CF_SCRIPT) != 0) {
         add_word(cx, l, "-T");
         add_word(cx, l, rdp(cf, CF_SCRIPT));
@@ -95,6 +118,15 @@ $fn: link_program(ptr cx, ptr cf, ptr object, ptr output) -> bool {
     $while (i < list_len(more)) { add_word(cx, l, list_get(more, i) as ptr); i <- i + 1; }
     $ret run_tool(cx, l, "linking");
 }
+$fn: data_holds_addresses(ptr cx) -> bool {
+    $var: ptr list <- rdp(cx, X_DATA);
+    $var: int64 i <- 0;
+    $while (i < list_len(list)) {
+        $if (list_len(rdp(list_get(list, i) as ptr, DT_ADDRESSES)) != 0) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
 # writes the requested file; intermediate files lie next to it and are removed
 $fn: produce(ptr cx, ptr cf, ptr text) -> bool {
     $var: ptr output <- rdp(cf, CF_OUTPUT);
@@ -102,6 +134,10 @@ $fn: produce(ptr cx, ptr cf, ptr text) -> bool {
     $if (kind == OUTPUT_ASSEMBLY) {
         $if (!write_file(output, buf_data(text), buf_len(text))) { die("cannot write the output file"); }
         $ret true;
+    }
+    # a hosted program has nothing that would relocate its data when it is loaded elsewhere
+    $if (kind == OUTPUT_PROGRAM && rd(cf, CF_PIC) != 0 && rd(cx, X_PROFILE) == PROFILE_USER && data_holds_addresses(cx)) {
+        die("error[position_dependent_data]: --pic cannot link this user program: initialised data holds addresses and nothing relocates them at load time");
     }
     $var: ptr source <- join_text(cx, output, ".mvc.s");
     $if (!write_file(source, buf_data(text), buf_len(text))) { die("cannot write next to the output file"); }

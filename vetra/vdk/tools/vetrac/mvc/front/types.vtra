@@ -69,6 +69,13 @@ $const: int64 X_TF64 <- 392;
 $const: int64 X_TLONGDOUBLE <- 400;
 $const: int64 X_TFLIT <- 408;
 $const: int64 X_TCHAR <- 416;
+# whether --float=scalar was given
+$const: int64 X_FLOAT <- 448;
+
+# floating point is off unless it is asked for: the generated code uses the general registers alone
+$fn: floating_allowed(ptr cx, ptr at) -> void {
+    $if (rd(cx, X_FLOAT) == 0) { fail(cx, at, "floating_disabled", "floating point is off; --float=scalar allows scalar floating point (mvc never generates vector instructions)"); }
+}
 
 $fn: ty_new(ptr cx, int64 kind, int64 size, int64 align) -> ptr {
     $var: ptr t <- alloc(cx, TY_BYTES);
@@ -313,6 +320,7 @@ $fn: resolve_type_shallow(ptr cx, ptr n) -> ptr {
     $if (g as int64 == 0) { refuse_type_name(cx, rdp(n, N_TOK), sym); }
     $if (rd(g, G_KIND) != GK_TYPE) { fail_name(cx, rdp(n, N_TOK), "unknown_type", "this name is not a type", sym); }
     $if (rd(g, G_STATE) != 2 && rd(rdp(g, G_DECL), N_KIND) == ND_ENUM) { resolve_enum(cx, g); }
+    $if (ty_is_float(rdp(g, G_TYPE))) { floating_allowed(cx, rdp(n, N_TOK)); }
     $ret rdp(g, G_TYPE);
 }
 $fn: round_up(int64 v, int64 a) -> int64 { $ret (v + a - 1) & (0 - a); }

@@ -285,13 +285,13 @@ jobs:
 
           for target in $TARGETS; do
             case "$target" in
-              arm64) emulator=(qemu-aarch64); triple=aarch64-unknown-linux-gnu; cflags=(-mno-outline-atomics); linker=$(command -v ld.lld) ;;
-              riscv64) emulator=(qemu-riscv64); triple=riscv64-unknown-linux-gnu; cflags=(-march=rv64gc -mabi=lp64d -mno-relax -mcmodel=medany); linker=$(command -v ld.lld) ;;
-              x86_64) emulator=(env); triple=x86_64-unknown-linux-gnu; cflags=(); linker=/usr/bin/ld ;;
+              arm64) emulator=(qemu-aarch64); triple=aarch64-unknown-linux-gnu; cflags=(-mno-outline-atomics); general=(-mgeneral-regs-only); scalar=(); linker=$(command -v ld.lld) ;;
+              riscv64) emulator=(qemu-riscv64); triple=riscv64-unknown-linux-gnu; cflags=(-mno-relax -mcmodel=medany); general=(-march=rv64imac -mabi=lp64); scalar=(-march=rv64gc -mabi=lp64d); linker=$(command -v ld.lld) ;;
+              x86_64) emulator=(env); triple=x86_64-unknown-linux-gnu; cflags=(); general=(-mgeneral-regs-only); scalar=(); linker=/usr/bin/ld ;;
               *) fail "unknown target $target"; continue ;;
             esac
 
-            for name in borrow_valid bypass integers large_frames layouts local_alignment synchronous trap_conversion trap_divide trap_forged trap_index trap_overflow trap_shift unchecked wrapping_constants; do
+            for name in borrow_valid bypass integers large_frames layout_bytes layouts local_alignment synchronous trap_conversion trap_divide trap_forged trap_index trap_overflow trap_shift unchecked wrapping_constants; do
               src="$tests/run/$name.vtra"
               [ -f "$src" ] || { fail "$target $name: the test is missing"; continue; }
               read -r -a extra <<< "$(header flags "$src")"
@@ -304,10 +304,13 @@ jobs:
             for name in portable frame_guard traps; do
               src="$tests/compare/$name.vtra"
               [ -f "$src" ] || { fail "$target $name: the test is missing"; continue; }
-              if ! clang "--target=$triple" "${cflags[@]}" -O1 -ffp-contract=off -ffreestanding -fno-pic -fno-stack-protector -Wall -c "$tests/run/fixtures/$name.c" -o "$work/$target.$name.c.o" > "$work/log" 2>&1; then
+              read -r -a extra <<< "$(header flags "$src")"
+              # the C half matches the mvc half: general registers alone, unless the test asks for scalar floating point
+              case " ${extra[*]} " in *" --float=scalar "*) units=("${scalar[@]}") ;; *) units=("${general[@]}") ;; esac
+              if ! clang "--target=$triple" "${cflags[@]}" "${units[@]}" -O1 -ffp-contract=off -ffreestanding -fno-pic -fno-stack-protector -Wall -c "$tests/run/fixtures/$name.c" -o "$work/$target.$name.c.o" > "$work/log" 2>&1; then
                 fail "$target $name: clang failed"; head -10 "$work/log"; continue
               fi
-              if ! timeout 300 "$mvc" build "--target=$target" "--ld=$linker" "$src" "$work/$target.$name.c.o" -o "$work/$target.$name" > "$work/log" 2>&1; then
+              if ! timeout 300 "$mvc" build "--target=$target" "--ld=$linker" "${extra[@]}" "$src" "$work/$target.$name.c.o" -o "$work/$target.$name" > "$work/log" 2>&1; then
                 fail "$target $name: does not build"; head -10 "$work/log"; continue
               fi
               execute "$target $name" "$work/$target.$name" "$src"

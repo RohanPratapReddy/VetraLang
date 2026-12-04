@@ -77,7 +77,7 @@ Check every line against `mvc` as built, add what is missing, remove or keep dis
 
 - Actively disable all AVX and SIMD: no vector instruction in compiler output, run time, startup code or assembly seed on any target; verify by scanning the output. Freestanding startup leaves vector units disabled in the control registers.
 - Hardware floating point and SIMD are off by default and need an explicit switch. At present x86-64 floating operations use SSE (`float80` uses x87), so floating code is refused without the switch; the switch allows scalar floating point only. ARM64 uses general registers only and RISC-V an integer ABI by default.
-- Owner guidance (later the same day): no vector lowering, vector types or auto vectorization at all; general registers by default; scalar lowering only. Floating point is not needed by kernels and firmware; no software floating point library is built now. SIMD written by hand in `$asm` stays possible (the program saves and restores the state), so the output scan covers what `mvc` generates and ships, not user assembly.
+- Owner guidance (later the same day): no vector lowering, vector types or auto vectorization at all; general registers by default; scalar lowering only. Floating point is not needed by kernels and firmware; no software floating point library is built now. SIMD written by hand in `$asm` stays possible (the program saves and restores the state), so the output scan covers what `mvc` generates and ships, not user assembly. The explicit floating switch exists for hosted code such as the math engines. How each line was met: `minimal-systems-compiler.md`, "Requirements of the owner".
 
 Must be present:
 - `$sizeof`, `$alignof` and `offsetof` at compile time.

@@ -395,6 +395,7 @@ $fn: parse_primary(ptr cx, ptr ps) -> ptr {
     $var: ptr at <- tok(ps);
     $var: int64 k <- tok_kind(ps);
     $if (k == T_FLOAT) {
+        floating_allowed(cx, at);
         $var: ptr n <- node(cx, ps, NE_FLOAT, at);
         wr(n, N_A, tok_val(ps));
         wr(n, N_B, rd(at, TK_FLAGS));
@@ -466,7 +467,7 @@ $fn: parse_primary(ptr cx, ptr ps) -> ptr {
             advance(ps);
             $ret n;
         }
-        $if (at_word(cx, ps, "offset_of")) {
+        $if (at_word(cx, ps, "offset_of") || at_word(cx, ps, "offsetof")) {
             advance(ps);
             $var: ptr n <- node(cx, ps, NE_OFFSETOF, at);
             expect(cx, ps, 40, "(");
@@ -771,6 +772,7 @@ $fn: parse_attributes(ptr cx, ptr ps) -> ptr {
             $else $if (str_eq(w, "interrupt")) { wr(a, AT_BITS, rd(a, AT_BITS) | ATTR_INTERRUPT); }
             $else $if (str_eq(w, "used")) { wr(a, AT_BITS, rd(a, AT_BITS) | ATTR_USED); }
             $else $if (str_eq(w, "weak")) { wr(a, AT_BITS, rd(a, AT_BITS) | ATTR_WEAK); }
+            $else $if (str_eq(w, "cfg")) { fail(cx, name, "unsupported_construct", "@cfg stands before a declaration, an $import or a $module, ahead of the other attributes"); }
             $else { fail(cx, name, "unsupported_construct", "this attribute is not part of mvc"); }
         } $else { $break; }
     }
@@ -894,6 +896,7 @@ $fn: parse_declaration(ptr cx, ptr ps) -> void {
         advance(ps);
         $if (accept(ps, 123)) {
             $while (!at_punct(ps, 125)) {
+                $if (cfg_removed(cx, ps)) { $continue; }
                 $var: ptr a <- parse_attributes(cx, ps);
                 parse_foreign(cx, ps, a);
             }
@@ -1032,6 +1035,7 @@ $fn: parse_file(ptr cx, ptr file) -> void {
             $while (tok_kind(ps) != T_EOF && !accept(ps, 59)) { advance(ps); }
             $continue;
         }
+        $if (cfg_removed(cx, ps)) { $continue; }
         $var: ptr at <- tok(ps);
         $if (accept_word(cx, ps, "$module")) {
             $var: ptr name <- module_text(cx, ps, 0);

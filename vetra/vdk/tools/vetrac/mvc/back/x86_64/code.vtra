@@ -644,10 +644,25 @@ $fn: x_parameter(ptr cx, ptr xf, int64 offset, int64 k, int64 w) -> void {
 
 # ---- inline assembly --------------------------------------------------------------------------------------------------------------------
 $fn: x_assembly_block(ptr cx, ptr record) -> void {
+    # the programmer's own text may use every instruction the assembler knows, vector ones included
+    out_line(cx, "    .arch default");
     out_line(cx, "    .intel_syntax noprefix");
     buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
     out_byte(cx, 10);
     out_line(cx, "    .att_syntax prefix");
+    x_instruction_set(cx);
+}
+# tells the assembler what generated code may use, so that it refuses anything else: no vector, MMX or (without --float=scalar) floating
+# instruction
+$fn: x_instruction_set(ptr cx) -> void {
+    out_line(cx, "    .arch .nommx");
+    $if (rd(cx, X_FLOAT) == 0) {
+        out_line(cx, "    .arch .no87");
+        out_line(cx, "    .arch .nosse");
+    } $else {
+        out_line(cx, "    .arch .noavx");
+        out_line(cx, "    .arch .nosse3");
+    }
 }
 $fn: x_assembly(ptr cx, ptr xf, ptr record) -> void {
     $var: ptr inputs <- rdp(record, AS_INPUTS);
@@ -800,7 +815,8 @@ $fn: x_instruction(ptr cx, ptr xf, ptr i) -> void {
         x_extend(cx, w, false);
         x_put(cx, xf, "%rax", d);
     } $else $if (op == IR_FENCE) {
-        $if (c == MO_SEQCST) { out_line(cx, "    mfence"); }
+        # a locked operation orders everything mfence does for ordinary memory, and belongs to the general instructions
+        $if (c == MO_SEQCST) { out_line(cx, "    lock orq $0, (%rsp)"); }
     } $else $if (op == IR_BOUNDS) {
         x_get(cx, xf, a, "%rax");
         x_constant(cx, c, "%rcx");

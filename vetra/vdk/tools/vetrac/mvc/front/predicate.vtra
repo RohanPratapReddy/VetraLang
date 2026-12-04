@@ -1,0 +1,98 @@
+$lang: 6;
+# mvc: conditional compilation, the @cfg attribute of the conventions. It stands before a declaration (also inside an $extern block), an
+# $import or a $module, before the other attributes; a false predicate removes the item, whose tokens must read but are not parsed further.
+#   @cfg(target_arch = "x86_64" | "aarch64" | "riscv64")      the build target
+#   @cfg(target_os = "linux" | "none")                         linux for the user profile, none for firmware and kernel
+#   @cfg(all(p, ...))  @cfg(any(p, ...))  @cfg(not(p))
+# Other keys and unknown values are errors: a misspelt predicate never silently removes code.
+
+$fn: cfg_fail(ptr cx, ptr at, ptr detail) -> void { fail(cx, at, "unknown_cfg", detail); }
+# whether the text is the value of the predicate for this build; a value another toolchain knows is false
+$fn: cfg_value(ptr cx, ptr at, ptr key, ptr value) -> bool {
+    $if (str_eq(key, "target_arch")) {
+        $var: int64 t <- rd(cx, X_TARGET);
+        $if (str_eq(value, "x86_64")) { $ret t == TARGET_X86_64; }
+        $if (str_eq(value, "aarch64")) { $ret t == TARGET_ARM64; }
+        $if (str_eq(value, "riscv64")) { $ret t == TARGET_RISCV64; }
+        $if (str_eq(value, "nvptx64") || str_eq(value, "wasm32")) { $ret false; }
+        cfg_fail(cx, at, "target_arch is \"x86_64\", \"aarch64\" or \"riscv64\" (\"nvptx64\" and \"wasm32\" are never true)");
+    }
+    $if (str_eq(key, "target_os")) {
+        $var: bool hosted <- rd(cx, X_PROFILE) == PROFILE_USER;
+        $if (str_eq(value, "linux")) { $ret hosted; }
+        $if (str_eq(value, "none")) { $ret !hosted; }
+        $if (str_eq(value, "windows") || str_eq(value, "macos")) { $ret false; }
+        cfg_fail(cx, at, "target_os is \"linux\" or \"none\" (\"windows\" and \"macos\" are never true)");
+    }
+    cfg_fail(cx, at, "the predicates are target_arch, target_os, all, any and not");
+    $ret false;
+}
+# one predicate; every part is read and checked, also after the answer is known
+$fn: cfg_predicate(ptr cx, ptr ps) -> bool {
+    enter(cx, ps);
+    $var: ptr at <- tok(ps);
+    $var: bool answer <- false;
+    $if (accept_word(cx, ps, "not")) {
+        expect(cx, ps, 40, "( after not");
+        answer <- !cfg_predicate(cx, ps);
+        expect(cx, ps, 41, ") after the predicate of not");
+    } $else $if (at_word(cx, ps, "all") || at_word(cx, ps, "any")) {
+        $var: bool every <- at_word(cx, ps, "all");
+        advance(ps);
+        answer <- every;
+        expect(cx, ps, 40, "( after all or any");
+        $while (!at_punct(ps, 41)) {
+            $var: bool one <- cfg_predicate(cx, ps);
+            $if (every) { answer <- answer && one; } $else { answer <- answer || one; }
+            $if (!accept(ps, 44)) { $break; }
+        }
+        expect(cx, ps, 41, ") after the predicates");
+    } $else {
+        $var: int64 key <- expect_name(cx, ps);
+        expect(cx, ps, 61, "= after the predicate key");
+        $if (tok_kind(ps) != T_STR) { cfg_fail(cx, tok(ps), "a predicate value is a text"); }
+        answer <- cfg_value(cx, at, sym_text(cx, key), tok_val(ps) as ptr);
+        advance(ps);
+    }
+    leave(ps);
+    $ret answer;
+}
+# whether the next tokens open an @cfg attribute
+$fn: at_cfg(ptr cx, ptr ps) -> bool {
+    $if (!at_punct(ps, 64) && !at_word(cx, ps, "$@")) { $ret false; }
+    $var: ptr next <- tok(ps) + TK_BYTES;
+    $ret rd(next, TK_KIND) == T_IDENT && str_eq(sym_text(cx, rd(next, TK_VAL)), "cfg");
+}
+# passes over one item: to the ";" that ends it, or to the brace that closes its first block
+$fn: skip_item(ptr cx, ptr ps) -> void {
+    $var: ptr first <- tok(ps);
+    $var: int64 depth <- 0;
+    $loop {
+        $if (tok_kind(ps) == T_EOF) { fail(cx, first, "expected_token", "the item after a false @cfg does not end"); }
+        $if (at_punct(ps, 40) || at_punct(ps, 91) || at_punct(ps, 123)) { depth <- depth + 1; }
+        $if (at_punct(ps, 41) || at_punct(ps, 93) || at_punct(ps, 125)) {
+            depth <- depth - 1;
+            $if (depth < 0) { fail(cx, tok(ps), "expected_declaration", "@cfg stands before a declaration"); }
+            $if (depth == 0 && at_punct(ps, 125)) { advance(ps); accept(ps, 59); $ret; }
+        }
+        $if (depth == 0 && at_punct(ps, 59)) { advance(ps); $ret; }
+        advance(ps);
+    }
+}
+# reads the @cfg attributes in front of an item; when one is false the item is passed over and the answer is true
+$fn: cfg_removed(ptr cx, ptr ps) -> bool {
+    $var: bool keep <- true;
+    $var: bool seen <- false;
+    $while (at_cfg(cx, ps)) {
+        advance(ps);
+        advance(ps);
+        expect(cx, ps, 40, "( after @cfg");
+        $var: bool one <- cfg_predicate(cx, ps);
+        expect(cx, ps, 41, ") after the predicate");
+        keep <- keep && one;
+        seen <- true;
+    }
+    $if (!seen || keep) { $ret false; }
+    skip_item(cx, ps);
+    $ret true;
+}

@@ -461,8 +461,12 @@ $fn: rv_parameter(ptr cx, ptr rf, int64 offset, int64 k, int64 w) -> void {
 
 # ---- inline assembly --------------------------------------------------------------------------------------------------------------------
 $fn: rv_assembly_block(ptr cx, ptr record) -> void {
+    # the programmer's own text may use floating and vector instructions; generated code has the instructions the assembler was started with
+    out_line(cx, "    .option push");
+    out_line(cx, "    .option arch, +f, +d, +v");
     buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
     out_byte(cx, 10);
+    out_line(cx, "    .option pop");
 }
 # inputs arrive in a0 to a5, the output is taken from a0
 $fn: rv_assembly(ptr cx, ptr rf, ptr record) -> void {

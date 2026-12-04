@@ -1,0 +1,57 @@
+$lang: 6;
+# mvc core library: switching the vector and floating units of the processor off in the control registers, so that a stray instruction of
+# that kind faults instead of using state that nobody saves. mvc has no startup code of its own in the firmware and kernel profiles: the
+# program's startup calls this first. Everything here needs privilege (not run on the build host).
+#   x86_64      CR4.OSXSAVE cleared (AVX faults); without scalar: CR0.EM set and CR4.OSFXSR, CR4.OSXMMEXCPT cleared (x87 and SSE fault)
+#   ARM64       CPACR_EL1: ZEN cleared (SVE traps); without scalar: FPEN cleared (floating and Advanced SIMD trap, they share the field).
+#               With scalar floating point Advanced SIMD therefore stays enabled. EL2 and EL3 have registers of their own.
+#   RISC-V 64   the VS field cleared (vector off), without scalar also the FS field; in sstatus by processor_units_off, in mstatus by processor_units_off_machine
+# keep_scalar leaves what scalar floating point needs (for a program built with --float=scalar).
+
+@cfg(target_arch = "x86_64")
+$fn: processor_units_off(bool keep_scalar) -> void {
+    $var: uint64 set_zero <- 0x4;
+    $var: uint64 keep_four <- 0xFFFFFFFFFFFBF9FF;
+    $if (keep_scalar) {
+        set_zero <- 0;
+        keep_four <- 0xFFFFFFFFFFFBFFFF;
+    }
+    $unsafe { $asm: ($target <- "x86_64", $in <- (set_zero, keep_four)) {
+        mov rax, cr0
+        or rax, rdi
+        mov cr0, rax
+        mov rax, cr4
+        and rax, rsi
+        mov cr4, rax
+    } }
+}
+@cfg(target_arch = "x86_64")
+$fn: processor_units_off_machine(bool keep_scalar) -> void { processor_units_off(keep_scalar); }
+
+@cfg(target_arch = "aarch64")
+$fn: processor_units_off(bool keep_scalar) -> void {
+    $var: uint64 clear <- 0x330000;
+    $if (keep_scalar) { clear <- 0x30000; }
+    $unsafe { $asm: ($target <- "arm64", $in <- (clear)) {
+        mrs x9, cpacr_el1
+        bic x9, x9, x0
+        msr cpacr_el1, x9
+        isb
+    } }
+}
+@cfg(target_arch = "aarch64")
+$fn: processor_units_off_machine(bool keep_scalar) -> void { processor_units_off(keep_scalar); }
+
+# the status fields of RISC-V: vector 0x600, floating 0x6000
+@cfg(target_arch = "riscv64")
+$fn: processor_units_off(bool keep_scalar) -> void {
+    $var: uint64 clear <- 0x6600;
+    $if (keep_scalar) { clear <- 0x600; }
+    $unsafe { $asm: ($target <- "riscv64", $in <- (clear)) { csrc sstatus, a0 } }
+}
+@cfg(target_arch = "riscv64")
+$fn: processor_units_off_machine(bool keep_scalar) -> void {
+    $var: uint64 clear <- 0x6600;
+    $if (keep_scalar) { clear <- 0x600; }
+    $unsafe { $asm: ($target <- "riscv64", $in <- (clear)) { csrc mstatus, a0 } }
+}

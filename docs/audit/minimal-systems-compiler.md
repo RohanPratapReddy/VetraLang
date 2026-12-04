@@ -33,8 +33,9 @@ that names the replacement. Layouts are those of the x86-64 System V ABI and are
 | `void *` | `ptr` (typed: `*T`) | 8 / 8 | the same |
 | `void` | `void` | no size | the same |
 
-`float128` and `f128` are refused on every target. mvc computes nothing in floating point at compile time except the conversion of a literal to its
-IEEE bits (with big integers); runtime operations use SSE and, for `float80`, x87.
+Floating types and literals need `--float=scalar` (see "Requirements of the owner"); without it they are refused. `float128` and `f128` are
+refused on every target. mvc computes nothing in floating point at compile time except the conversion of a literal to its IEEE bits (with big
+integers); runtime operations use scalar SSE instructions and, for `float80`, x87.
 
 Where the dtype references (`.dmp/.fmt`, `.dmp/.si`) and the rest differ:
 
@@ -47,7 +48,9 @@ Choices for the owner: `char8` unsigned (chosen); `float80` on x86-64 only (chos
 
 ## Spellings added
 
-`@naked` and `@interrupt` (accepted by the owner with the plan; `docs/conventions` was not edited).
+`@naked` and `@interrupt` (accepted by the owner with the plan; `docs/conventions` was not edited). `offsetof(T, field)` beside `offset_of`.
+`@cfg` is the conventions' attribute, in the part given under "Requirements of the owner". Options without a counterpart in the conventions:
+`--float`, `--red-zone`, `--code-model`, `--pic`.
 
 ## Behaviour worth knowing
 
@@ -78,14 +81,15 @@ statement; 1 MiB of locals per function; arrays of at most 268,435,456 bytes of 
 
 ## ARM64 and RISC-V 64
 
-`--target=arm64` (or `aarch64`) and `--target=riscv64` (RV64GC, `lp64d`). mvc writes assembly; `/usr/bin/clang` assembles it (`--clang=PATH`).
+`--target=arm64` (or `aarch64`) and `--target=riscv64` (RV64IMAC, `lp64`; with `--float=scalar` RV64GC, `lp64d`). mvc writes assembly;
+`/usr/bin/clang` assembles it (`--clang=PATH`).
 There is no default linker for these targets: `-S` and `-c` work, a linked program needs `--ld=PATH`, and `mvc run` refuses. Nothing produced for
 either target has been executed: this host has no emulator. Treat both back ends as untested code until a machine or emulator has run them.
 
 * Back ends: `back/arm64/`, `back/riscv64/`, of the same simple kind as x86-64 (temporaries in the frame). Traps, shifts, division, conversions
   and wrapping follow x86-64 when the guards are on. With a guard removed by a bypass tag or `--checks=off`, a division by zero does not fault
   (ARM64 answers 0, RISC-V -1) and an out of range conversion from floating saturates.
-* Calls follow AAPCS64 and the RISC-V `lp64d` convention (floating values beyond `fa7` take integer registers; 32 bit values are sign
+* Calls follow AAPCS64 and the RISC-V `lp64` or `lp64d` convention (floating values beyond `fa7` take integer registers; 32 bit values are sign
   extended, and narrow results are extended again after every call on RISC-V).
 * `@interrupt` saves the caller saved integer registers and ends with `eret`, or with `mret` (firmware) or `sret` (kernel). The error code
   parameter and floating operations are refused. Where the vector table points and how a cause is read is left to `$asm`.
@@ -98,6 +102,35 @@ either target has been executed: this host has no emulator. Treat both back ends
   out, a library function that needs one (the scheduler, `timer_start`) is left out with it, and a program that reaches one is refused by name.
   Global data of those files is still emitted.
 * `float80` and `float128` are refused.
+
+## Requirements of the owner (2026-12-04)
+
+The lists of `build-queue.md`, with the later guidance: a compiler for firmware, kernels and basic system software has no vector support at all
+(no vector types, no vectorisation, no wide operations); generated code uses the general registers; floating point stays off unless asked for,
+for hosted code such as the math engines, and is then scalar only; no software floating point library; a programmer may still write vector
+instructions in `$asm` and saves and restores that state.
+
+| Requirement | State | Test (`tests/vdk/tools/mvc/`) |
+| :--- | :--- | :--- |
+| No vector instruction in compiler output, run time, startup or seed | Met on x86-64 by scanning disassembly: `mvc` itself, user programs with the user library and `_start`, the kernel library, scalar floating programs, and the assembly seed (which assembles with `-march=generic64+no87+nommx+nosse`, so it needed no change). The generated text tells the assembler to refuse them (`.arch .nosse` and the like; `.arch armv8-a+nofp+nosimd`; RISC-V by `-march`); a `$asm` block lifts that for its own text only. On ARM64 and RISC-V the evidence is that assembler check, not a scan. The one change in generated code: the sequentially consistent fence is `lock orq $0, (%rsp)`, because `mfence` belongs to SSE2 | `run/vectors_absent` |
+| Floating point and SIMD off by default; explicit switch; scalar only | `--float=scalar`. Without it a floating type or literal is `floating_disabled`; x86-64 and ARM64 use general registers, RISC-V the integer calling convention, so C objects linked there must be built to match. Allowed in every profile | `refuse/cases.txt` (`floating_off_*`, `vector_*`), `run/vectors_absent` |
+| Startup leaves vector units disabled | `mvc` emits no startup in the firmware and kernel profiles, so this is a library call the program's startup makes first: `core` `processor_units_off(keep_scalar)` (`processor_units_off_machine` for RISC-V machine mode). x86-64: `CR4.OSXSAVE`, and without scalar `CR0.EM`, `CR4.OSFXSR`, `CR4.OSXMMEXCPT`. ARM64: `CPACR_EL1` `ZEN` and `FPEN`; scalar floating point and Advanced SIMD share `FPEN`, so keeping one keeps the other; EL2 and EL3 are not touched. RISC-V: the `VS` and `FS` fields. Never executed | `run/systems_requirements` (the instructions are in the image or assembly) |
+| `$sizeof`, `$alignof`, `offsetof` at compile time | `$sizeof` and `$alignof` existed; `offsetof` added beside `offset_of` | `run/layout_bytes` |
+| Unmangled `$extern` symbols | existed | `run/systems_requirements` (assembly routines both ways, a linker script address) |
+| Byte level reinterpretation | existed: casts between pointer types (there is no by value `bitcast` word) | `run/layout_bytes` |
+| No red zone | `mvc` never addresses memory below the stack pointer; `--red-zone=off` is accepted, `on` refused. C objects linked into a kernel need `-mno-red-zone` of their own | `run/systems_requirements` |
+| `memcpy`, `memset`, `memcmp` supplied by the program, never calls to themselves | existed: `mvc` turns nothing into a call | `run/systems_requirements` |
+| Conditional compilation | added: `@cfg` before a declaration (also inside `$extern`), `$import` or `$module`; `target_arch`, `target_os` (`linux` for the user profile, `none` otherwise), `all`, `any`, `not`. Unknown keys and values are errors (the conventions warn). The conventions' `profile` and `feature` predicates and statement level use are not there; `$asm` keeps its `$target` | `run/conditional`, `run/systems_requirements`, `refuse/cases.txt` (`cfg_*`) |
+| Code model and position independence | Generated code addresses everything relative to the program counter, so one code serves low and higher half images. `--code-model=low` or `high` places an x86-64 image linked without a script at 1 MiB or in the highest 2 GiB (other targets need a script). `--pic` links `-pie`; addresses held in data become relative relocations that a freestanding program must apply itself; a user program with such data is refused (`position_dependent_data`). Boot code that runs before paging must not use addresses held in data of a higher half image | `run/systems_requirements` |
+| Absent: garbage collection, reference counting, exceptions, unwinding tables, implicit allocation, forced startup, C library, `main(argc, argv)`, classes, inheritance, run time type information | held already: an image has no undefined symbol, no `.eh_frame`, no interpreter, no library; `main` may take nothing; the words are refused | `run/systems_requirements`, `refuse/cases.txt` |
+
+Limits: the text of a `$asm` block is not inspected, and `.byte` can encode anything; linked C objects and libraries are the programmer's;
+`-S` text for RISC-V carries no restriction of its own (the assembler's `-march` does). The compilers built on the way to mvc by the seed chain
+before mvc builds itself are compl's output and are not covered.
+
+What switching floating point off breaks: nothing in `mvc` itself or in the `compl` core. Programs with floating code now need the switch:
+`tests/vdk/engines/math/mvc/plain_kernels.vtra` (package `engines/math/plain`) fails without a `# flags: --float=scalar` line, which the
+engines work has to add; `plain_catalog.vtra` builds without it.
 
 ## Large frames (VF-27)
 
