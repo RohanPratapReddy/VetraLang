@@ -9,7 +9,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | virtualization | virtualization | `docs/non-std/virt` | `vetra/others/virt` |
-| tools | development tools | `docs/platform/vdk` tool pages | `vdk/tools` |
+| system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
 | engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
 
 ## Queued, in order
@@ -19,14 +19,14 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | `mem`, `os`, `sys`, `diag` rewrite; `container/byte`; imports |
-| 4 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (regroup done, VP-VRE-09 fixed) |
-| 5 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | all 1334 `stdlib` files accepted; L list unbuilt items; integer `/` migration |
-| 6 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (seventh pass 3dc0de15f: program source and integer `/` done; the 66 ownership errors and the providers copy item are fixed) |
-| 7 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (`container/byte` and integer `/` done, a7723c6a3) |
-| 8 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (integer `/` done, 5f1030c5a) |
-| 9 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (seventh pass 8447ce499; VF-46 with `mvc`) |
-| 10 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (sixth pass 5034cba4d); `vcmd` unit tests wait for the owner; `tool_support/host_io.vtra:429` integer `/` (development tools) |
+| 3 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (regroup done, VP-VRE-09 fixed) |
+| 4 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | all 1334 `stdlib` files accepted; L list unbuilt items; integer `/` migration |
+| 5 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (seventh pass 3dc0de15f: program source and integer `/` done; the 66 ownership errors and the providers copy item are fixed) |
+| 6 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (`container/byte` and integer `/` done, a7723c6a3) |
+| 7 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (integer `/` done, 5f1030c5a) |
+| 8 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (seventh pass 8447ce499; VF-46 with `mvc`) |
+| 9 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (sixth pass 5034cba4d); `vcmd` unit tests wait for the owner; `tool_support/host_io.vtra:429` integer `/` (development tools) |
+| 10 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (integer `/` done, `lint --fix`, `test --doc` in the tools; d739d4dc8) |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
