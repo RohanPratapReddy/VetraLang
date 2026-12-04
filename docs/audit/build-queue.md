@@ -97,6 +97,14 @@ Must be absent:
 - Classes, inheritance and run time type information.
 
 
+### `mvc`: bootloader requirements of the owner (2026-12-04, with the running `mvc` pass)
+
+No new language features; backend and link output only.
+- UEFI (64 bit): Microsoft x64 calling convention (`ms_abi`) on function pointers, `$extern` declarations and the entry point; PE32+ `.efi` output.
+- Legacy BIOS and embedded stage 1: no 16 bit code generation. The 512 byte stage 1 is raw assembly that enters 32 or 64 bit mode and jumps to stage 2 built by `mvc`.
+- Raw flat binary output at a fixed address, headers stripped (`objcopy` acceptable).
+- Pointers, structures, volatile, inline assembly, linker scripts and freestanding mode: as present; verify.
+
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
 - Scale on 2026-12-03: engines 342 files, 43,987 lines; lookups 531 files, 560,596 lines. In engines 175 files use lists, 230 strings, 98 `Result` or `Option`, 161 `$impl`: none of these exist in `mvc`, so they are rewritten with its types, structures, arrays and library.
