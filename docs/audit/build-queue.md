@@ -8,7 +8,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
+| vulnerability | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns |
 | services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
 | naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
 
@@ -19,14 +19,14 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (tenth pass 2df40f80e: VF-54, shallow clone accepted in library sources) |
-| 4 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (filter designs, 365baa39e); remaining signal library items |
-| 5 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (streaming, 842ba36c8); `current` link waits on `vndi` host calls; `.rpm`, `.pkg`, `.msi`, add-on installation |
-| 6 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (ninth pass 6d7eb4b20); `vcmd` unit tests wait for the owner; from development tools (b3a6c1b4c): rerun the matrix after the lint level and test changes, forward `--trust` for `pkg search` and `info`, and the new `vtest` options; forward the new `vtest` options and rerun the matrix (key lines changed, 8f4ceab12) |
-| 7 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list; stopped by the owner mid pass: 8 files under `vetra/others/virt` hold uncommitted, unverified edits to finish first |
-| 8 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (Go strings and structures, LLVM atomics and fixed point division, 3b294e724); Go slices wait on a heap |
-| 9 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (codec and crypto forms done, 5490ae4fb); `_conversions` own faults; zlib, gzip, bzip2, Zstandard users |
-| 10 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (trust patterns ed02ebac8, build pools, test reports, 8f4ceab12) |
+| 3 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (filter designs, 365baa39e); remaining signal library items |
+| 4 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (streaming, 842ba36c8); `current` link waits on `vndi` host calls; `.rpm`, `.pkg`, `.msi`, add-on installation |
+| 5 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (ninth pass 6d7eb4b20); `vcmd` unit tests wait for the owner; from development tools (b3a6c1b4c): rerun the matrix after the lint level and test changes, forward `--trust` for `pkg search` and `info`, and the new `vtest` options; forward the new `vtest` options and rerun the matrix (key lines changed, 8f4ceab12) |
+| 6 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list; stopped by the owner mid pass: 8 files under `vetra/others/virt` hold uncommitted, unverified edits to finish first |
+| 7 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (Go strings and structures, LLVM atomics and fixed point division, 3b294e724); Go slices wait on a heap |
+| 8 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (codec and crypto forms done, 5490ae4fb); `_conversions` own faults; zlib, gzip, bzip2, Zstandard users |
+| 9 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (trust patterns ed02ebac8, build pools, test reports, 8f4ceab12) |
+| 10 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (security fixed form 73efd326d, math solvers cb002aeda); complex math, router, `grad` rows and index, `gst`, `ag`; security on `mvc` waits for the owner |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -440,6 +440,7 @@ Done by the coordinating session: `syscall-common-operations.md` (74 jobs on all
 - Ledger: revert the weak `vetra_module` rewrites (family folder evidence that defines none of the old names, `docs-and-data.md`), keeping a copy of the edited files outside the repository first (done 2026-12-04: 56,333 rows; copies in `/root/vetra_backups/ledger-2026-12-04/`).
 
 ## For the owner
+- Security engine on `mvc`: blocked only by `$secret`, `$const_time`, `$declassify` and `secure_zero` in `_base/crypto`. Recommended: keep `mvc` refusing the markings (it cannot enforce constant time) and let `compl` build the security engine; adding the markings with enforcement would be its own compiler item.
 - `$shared_settings` in workspace manifests stays refused: the design gives no order between it and the profiles (development tools, 1a4f111b0).
 - Compiler regression programs and the security pass: not run by it (ninth pass); an approval passed on by the coordinating session does not clear a refusal made to that pass. Needs the owner's own word ("run the regression programs"). The compiler and `mvc` passes run these programs in their own checks.
 - Integer `/`, stage two: after the compiler's stage one (c88184eeb), `vlib`, engines, lookups, translational, `mvc` sources, `vcmd`, development tools, runtime programs and `others/virt` still need migrating (`compl --lib --check --integer-slash` lists places) before `/` can give a float.
