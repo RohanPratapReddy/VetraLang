@@ -2464,19 +2464,29 @@ $fn: ct_wipe_bytes(ptr p, uint64 n) -> void {
 
 # ---- work at the end of a process -----------------------------------------------------------------------------------------------------------
 # at_exit(hook) registers work that runs once, the last registered first, when the entry function returns or process_exit(code) is called.
-# Nothing runs after a panic, a trap, a signal or a bare $sys_exit. A program that uses neither pays nothing. The first word of the page is
-# the number of hooks held; the addresses follow.
+# Nothing runs after a panic, a trap, a signal or a bare $sys_exit. A program that uses neither pays nothing.
+# A hook belongs to the process that registered it: a forked child does not run what it inherited, and holds only what it registers itself.
+# The page: the number of hooks held, the process that owns them, the thread that is ending the process (0: none), then the hooks. A place
+# is claimed through the count and filled or emptied by an exchange, so a registration and the end of the process on other threads lose no
+# hook and run none twice. Only one thread runs the hooks: another one that ends the process waits for it.
 $fn: at_exit[](hook: $fn() -> void) -> bool {
     $var: ptr cell <- __exit_cell__();
-    $if (__atomic_load64__(cell) == 0) {
-        $var: uint64 seen <- __atomic_cas64__(cell, 0, task_alloc(4096) as uint64);
+    $var: uint64 me <- $sys_call(39) as uint64;
+    $var: ptr page <- 0 as ptr;
+    $while (true) {
+        $var: uint64 held <- __atomic_load64__(cell);
+        $if (held != 0 && __atomic_load64__((held as ptr) + 8) == me) { page <- held as ptr; $break; }
+        # no table yet, or the one of the process this one was forked from
+        $var: ptr fresh <- task_alloc(4096);
+        store_i64(fresh + 8, me as int64);
+        $if (__atomic_cas64__(cell, held, fresh as uint64) == held) { page <- fresh; $break; }
     }
-    $var: ptr page <- __atomic_load64__(cell) as ptr;
     $while (true) {
         $var: uint64 n <- __atomic_load64__(page);
-        $if (n >= 511) { $break; }
+        $if (n >= 509) { $break; }
         $if (__atomic_cas64__(page, n, n + 1) == n) {
-            store_i64(page + 8 + n * 8, (hook as uint64) as int64);
+            # the place may still hold the hook that is being taken out of it
+            $while (__atomic_cas64__(page + 24 + n * 8, 0, hook as uint64) != 0) { $var: int64 y <- $sys_call(24); }
             $ret true;
         }
     }
@@ -2486,16 +2496,26 @@ $fn: exit_hooks_run[]() -> void {
     $var: ptr cell <- __exit_cell__();
     $if (__atomic_load64__(cell) == 0) { $ret; }
     $var: ptr page <- __atomic_load64__(cell) as ptr;
+    $if (__atomic_load64__(page + 8) != $sys_call(39) as uint64) { $ret; }
+    $var: uint64 thread <- $sys_call(186) as uint64;
+    $while (true) {
+        $var: uint64 runner <- __atomic_cas64__(page + 16, 0, thread);
+        $if (runner == 0 || runner == thread) { $break; }
+        $var: int64 y <- $sys_call(24);
+    }
     $while (true) {
         $var: uint64 n <- __atomic_load64__(page);
         $if (n == 0) { $break; }
         # the hook is taken off before it runs: it runs once, also when it calls process_exit itself
         $if (__atomic_cas64__(page, n, n - 1) == n) {
-            $var: ptr word <- load_i64(page + n * 8) as ptr;
-            $if (word as int64 != 0) {
-                $var: $fn() -> void hook <- word as $fn() -> void;
-                hook();
+            $var: uint64 got <- 0;
+            $while (got == 0) {
+                got <- __atomic_xchg64__(page + 24 + (n - 1) * 8, 0);
+                $if (got == 0) { $var: int64 y <- $sys_call(24); }
             }
+            $var: ptr word <- got as ptr;
+            $var: $fn() -> void hook <- word as $fn() -> void;
+            hook();
         }
     }
 }

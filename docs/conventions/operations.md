@@ -552,7 +552,8 @@ w <- bitcast<uint64>(d);  # the same as an expression; "$bitcast" and "bitcast[T
 | Rule | Detail |
 | :--- | :--- |
 | A copy | the target has its own storage afterwards; nothing is aliased, so the borrow rules are those of an ordinary assignment (the target is borrowed exclusively for the statement) |
-| Types | integers, floats, and structures and fixed arrays made of them without unused bytes, on both sides; a `bool` may be read but not made. References, pointers, enumerations, text and containers are refused |
+| Order | the value is evaluated and copied first, then the target is located: a value that grows or replaces the container of the target is safe |
+| Types | integers, floats, and structures and fixed arrays made of them without unused bytes, on both sides; a `bool` may be read but not made. References, pointers, enumerations, text, containers and every type whose destruction runs code (a method `drop` or `$drop`, also in a field or element) are refused |
 | Size | the two types have the same size, otherwise the program is refused; a literal has no size and is refused |
 | Where | statements and `$var` declarations (`<*&>`); `bitcast` in any expression; not in constants |
 | Secrets | a value that depends on a secret stays secret |

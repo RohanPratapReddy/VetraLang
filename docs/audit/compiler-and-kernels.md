@@ -80,7 +80,14 @@
 | Unary operators before `as` (owner, 2026-12-04, in stages) | all three stages built | `compl` first refused the unparenthesised forms (57cf10aa9); no tracked source wrote one (one untracked compiler test was given parentheses; 904 units checked, no new refusal); `compl` now reads `-x as T`, `~x as T`, `!x as T`, `*r as T`, `&x as T` as the conventions table does, the operator first (`lang/unary_before_cast`, `lang/unary_with_parentheses`) |
 | Large tables in `vlib/_base`: `E::name()` for a function of `$impl: E`, `$match` on a reference to a plain enum, more than 1024 variants, function names in constant arrays, more than 65536 functions or distinct strings | fixed | 16384 variants, 1048576 functions; the string table of the writer was fixed at 65536 entries without a check. `calculus/grad/ft1` checks in about 300 s and 2.8 GB. `lang/enum_associated_function`, `lang/enum_many_variants`, `lang/const_function_table`. Open: the list push costs about 80 ns |
 | `uint128` and `int128` | fixed | two prelude structures of two words; `+ - * // %` (checked, with the wrapping forms `+% -% *%`), comparisons, `& \| ^ ~ <&s >&s`, unary `-`, `as` to and from integers and floats, integer literals up to 64 bits. Compiled into a program only when used. No 128 bit constants or literals above 64 bits. `lang/wide_integers`, `lang/wide_overflow_trap` |
-| Bit reinterpretation (owner): `bitcast<T>(x)`, `a <*&> b`, `a <&*> b` | built | a copy between plain data of equal size ([operations](../conventions/operations.md), "Reinterpretation of bits"; the meaning of the two operators was proposed here, the owner gave none). Refused: unequal sizes, references, pointers, enumerations, containers, making a `bool`, constants; secrets stay secret. Rows `0x20000000000100F6`/`F7` in the operation table, the word registry and the workbook. `lang/bits_reinterpret` (the fast inverse square root, bit for bit) and `lang/err_bits_*`. Found while testing: a `$const` local can still be changed through a field store or `&mut` (open) |
+| Bit reinterpretation (owner): `bitcast<T>(x)`, `a <*&> b`, `a <&*> b` | built | a copy between plain data of equal size ([operations](../conventions/operations.md), "Reinterpretation of bits"; the meaning of the two operators was proposed here, the owner gave none). Refused: unequal sizes, references, pointers, enumerations, containers, making a `bool`, constants; secrets stay secret. Rows `0x20000000000100F6`/`F7` in the operation table, the word registry and the workbook. `lang/bits_reinterpret` (the fast inverse square root, bit for bit) and `lang/err_bits_*` |
+| `<*&>` took the target address before the value (VF-56) | fixed | the value is evaluated and copied first; `lang/bits_value_first` |
+| `bitcast` into a type with a destructor (VF-57) | fixed | any method `drop` or `$drop`, nested included, makes a type not plain data; `lang/err_bits_destructor*` |
+| `<*&>`, `<&*>` into a declared scalar dropped the secret mark (VF-58) | fixed | a scalar local named alone is written as a variable; `lang/err_bits_secret_assign`, `_mirror`. A write through `&mut` still loses the mark (the documented limit) |
+| A sliced local list was never released (VF-59) | fixed where the views are provably local | views are followed through the function: element access, `len`, sub-slices, copies into other variables, and functions that keep the slice (or `&$list`) parameter private; facts now hold across modules (dependencies are compiled first), so lists returned by library functions are released too: 20,000 `Sha256Hasher::oneshot` and `HmacSha256::compute` pairs peak at 0.4 MB (160 MB before). A list stays (leaks, safely) when a view is stored outside the frame, returned, captured, passed to a function judged later or not private, walked by `$for`, or when the list is filled more than once or a view variable is declared before the list. `lang/list_sliced_released`, `lang/list_view_escapes_kept`. **Found:** the borrow checker accepts a slice of a local list that is stored in a static, returned or boxed (the program is only safe because such a list is not released); refusing these is open |
+| A constant changed through a field, element or `&mut`; an element of a constant array assigned (faulted at run time) | fixed | refused (E11207); what lies behind a pointer, reference or slice held by a constant is not part of it; `lang/err_const_*`, `lang/const_holds_pointer`. Methods that change their receiver are not judged against constants (open) |
+| `at_exit` races and forked children | fixed | places are claimed and filled by compare and exchange; one thread runs the hooks and another one ending the process waits; a hook belongs to the process that registered it; `lang/at_exit_fork` |
+| Feature switches (owner, 2026-12-04) | built; the kernel preset is applied to the tree's kernels once their containers are gone | below; `lang/err_switch_*`, `lang/switch_kernel_allowed` |
 | Work at the end of a process (library plan, phase B, layer 0): buffered output was lost | built | `at_exit(hook)` and `process_exit(code)` in the prelude; use below. `lang/at_exit_order`, `lang/at_exit_process_exit`, `lang/at_exit_not_after_panic`, `lang/err_at_exit_capturing_closure`. A program using neither is byte for byte unchanged in size |
 
 Library causes fixed: float members `to_bits()`, `is_nan()`, `is_infinite()`, `is_finite()`, `abs()`; text and byte slices convert both ways (one type in the level one B rules); `$await call()?` waits before it tries; `&function`; `$slice(pointer, count)`; `$buf[T:n]` types; `$fence(...)`; the wrapping operators `+% -% *%` and their compound forms; arguments of the numbered system call builtins take any integer.
@@ -99,12 +106,39 @@ $if (!registered) { registered <- at_exit(flush_at_end); }   # for example on th
 
 | Point | Rule |
 | :--- | :--- |
-| `at_exit(hook) -> bool` | registers `hook`; false when 511 hooks are already held. A closure that captures variables is refused; a library that needs data keeps it in its own variables |
+| `at_exit(hook) -> bool` | registers `hook`; false when 509 hooks are already held. A closure that captures variables is refused; a library that needs data keeps it in its own variables |
+| Forked processes | a hook belongs to the process that registered it: a forked child runs none of the inherited hooks and holds only what it registers itself. A library that remembers "registered" in a variable must remember the process (`$sys_call(39)`) with it, or its child registers nothing |
 | When hooks run | once each, the last registered first, when the entry function (`main` or `$main`) returns, or in `process_exit(code)`. A hook registered while they run runs next; `process_exit` inside a hook runs the remaining ones and ends with its code |
 | When they do not run | after `panic`, a failed check or trap, a signal, or `$sys_exit` (the raw system call, as `_exit` in C). Nothing is known to be safe after a crash, so nothing runs then |
 | Explicit exit in libraries | an `exit` function of a library must call `process_exit`, not `$sys_exit` |
-| Threads | registration may come from any thread; the hooks run on the thread that ends the program |
+| Threads | registration may come from any thread; the hooks run on the thread that ends the program, and another thread that ends the process meanwhile waits |
 | Cost | none for a program that registers nothing and calls neither |
+
+## Feature switches
+
+Options of `compl` (for the command line pass to expose): `--disable=name,name`, `--enable=name`, `--preset=kernel`. They apply to the file named on the command
+line and to every file outside the toolchain tree; the prelude is never restricted. A refusal names the switch (E11302). Borrow checking and memory safety are not
+switches.
+
+| Switch | Refuses | Default | Kernel preset |
+| :--- | :--- | :--- | :--- |
+| `exceptions` | `$try`, `$throw` | on | off |
+| `classes` | `$cls`, `$class` | on | off |
+| `inheritance` | a class with a parent | on | off |
+| `dynamic_dispatch` | `&dyn Trait`, classes with overridden methods | on | off |
+| `containers` | the types `$list`, `$dict`, `$set` | on | off |
+| `generics` | generic declarations | on | only declarations with a size parameter (`const N: uint64`): vector, matrix and tensor code |
+| `state_machines` | `$stmac` | on | on |
+| `async` | `$async`, `$spawn`, `$await`, routines, `$chan` | on | on |
+| `floats` | float types and literals | on | on |
+| `simd` | vector types and `__simd_*__` | on | on |
+| `tensors` | `$tensor` | on | on |
+| `gpu` | nothing yet: `compl` has no GPU call construct | on | on |
+| `python_layout` | the python style layout (not built) | off | off |
+| `dynamic_values` | values without static type: interpreter only, refused by native compilation | off | off |
+
+The kernel preset is meant to apply by itself to `vdk/tools/vetrac/kernels`; this is switched on in the commit that removes the `$list` tables of the priority
+kernels. Limits: a container reached only through an inferred or imported result type is not refused.
 
 ## Bypass and sync tags in `vetrac/kernels` (outside `vmem`)
 

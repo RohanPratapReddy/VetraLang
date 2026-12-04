@@ -332,6 +332,52 @@ $fn: lex_init(ptr cx) -> void {
 $fn: lex_save(ptr cx, ptr buf) -> void { mem_copy(buf, cx + L_POS, LEX_SAVE_BYTES); }
 $fn: lex_restore(ptr cx, ptr buf) -> void { mem_copy(cx + L_POS, buf, LEX_SAVE_BYTES); }
 
+# ---- feature switches ------------------------------------------------------------------------------------------------------------------------
+# a language feature may be switched off for the program ("--disable=name,name") or, with the kernel preset, for kernels. The kernels of the
+# tree ("vdk/tools/vetrac/kernels") are always under the kernel preset. Borrow checking and memory safety are not switches.
+$const: int64 SW_EXCEPTIONS <- 1;
+$const: int64 SW_CLASSES <- 2;
+$const: int64 SW_INHERITANCE <- 4;
+$const: int64 SW_DISPATCH <- 8;
+$const: int64 SW_CONTAINERS <- 16;
+$const: int64 SW_GENERICS <- 32;
+$const: int64 SW_STATE_MACHINES <- 64;
+$const: int64 SW_ASYNC <- 128;
+$const: int64 SW_FLOATS <- 256;
+$const: int64 SW_SIMD <- 512;
+$const: int64 SW_TENSORS <- 1024;
+$const: int64 SW_GPU <- 2048;
+$const: int64 SW_PYTHON_LAYOUT <- 4096;
+$const: int64 SW_DYNAMIC_VALUES <- 8192;
+# not a name of its own: generics are refused except for declarations with a constant (size) parameter
+$const: int64 SW_SHAPED_ONLY <- 16384;
+# what the kernel preset switches off: exceptions, classes, inheritance, dynamic dispatch, higher order containers, the two python switches,
+# and every generic declaration without a size parameter
+$const: int64 SW_KERNEL <- 28703;
+$const: int64 SW_COUNT <- 14;
+# the preset applies to the kernels of the tree by itself once their higher order containers are gone (0 until then)
+$const: int64 SW_KERNEL_TREE <- 0;
+$const: int64 C_SWOFF <- 1576;
+$const: int64 C_ROOTM <- 1584;
+$const: int64 C_SWTOLD <- 1592;
+$const: int64 C_SWNTOLD <- 3824;
+$fn: switch_name(int64 k) -> ptr {
+    $if (k == 0) { $ret "exceptions"; }
+    $if (k == 1) { $ret "classes"; }
+    $if (k == 2) { $ret "inheritance"; }
+    $if (k == 3) { $ret "dynamic_dispatch"; }
+    $if (k == 4) { $ret "containers"; }
+    $if (k == 5) { $ret "generics"; }
+    $if (k == 6) { $ret "state_machines"; }
+    $if (k == 7) { $ret "async"; }
+    $if (k == 8) { $ret "floats"; }
+    $if (k == 9) { $ret "simd"; }
+    $if (k == 10) { $ret "tensors"; }
+    $if (k == 11) { $ret "gpu"; }
+    $if (k == 12) { $ret "python_layout"; }
+    $ret "dynamic_values";
+}
+
 # "a <*&> b" puts the bits of b into a, "a <&*> b" the bits of a into b
 $fn: op_bits_in() -> int64 { $ret op3(60, 42, 38) | (62 <&s 24); }
 $fn: op_bits_out() -> int64 { $ret op3(60, 38, 42) | (62 <&s 24); }
@@ -1858,7 +1904,8 @@ $fn: trust_root_set(ptr cx, ptr prelude) -> void {
     store_u8(r + keep, 0);
     wr(cx, C_TRUSTROOT, r as int64);
 }
-# what is known of each module's path, so that it is compared once: 1 the trust answer is known, 2 trusted, 4 the crypto answer is known, 8 crypto
+# what is known of each module's path, so that it is compared once: 1 the trust answer is known, 2 trusted, 4 the crypto answer is known, 8 crypto,
+# 16 the kernel answer is known, 32 a kernel of the tree
 $const: int64 C_MFLAGS <- 1496;
 $fn: mod_flags(ptr cx) -> ptr {
     $if (rd(cx, C_MFLAGS) == 0) { wr(cx, C_MFLAGS, perm_alloc(cx, MAX_MODULES * 8) as int64); }
@@ -1877,6 +1924,96 @@ $fn: mod_trusted(ptr cx, int64 m) -> bool {
     $if (t) { known <- known | 2; }
     wr(mod_flags(cx), m * 8, known);
     $ret t;
+}
+# is the module a kernel of the tree that holds the prelude
+$fn: mod_kernel(ptr cx, int64 m) -> bool {
+    $if (!mod_trusted(cx, m)) { $ret false; }
+    $var: int64 known <- rd(mod_flags(cx), m * 8);
+    $if ((known & 16) != 0) { $ret (known & 32) != 0; }
+    $var: ptr p <- rd(rd(cx, C_MCAN) as ptr, m * 8) as ptr;
+    $var: int64 at <- str_len(rd(cx, C_TRUSTROOT) as ptr);
+    $var: bool k <- str_len(p) > at + 25 && mem_eq(p + at, "vdk/tools/vetrac/kernels/", 25);
+    known <- known | 16;
+    $if (k) { known <- known | 32; }
+    wr(mod_flags(cx), m * 8, known);
+    $ret k;
+}
+# what is switched off in module m: the preset of the tree's kernels, and the switches of the command line in the program's own files (the file
+# named on the command line and everything that is not part of the toolchain tree). The prelude is never restricted
+$fn: switches_off(ptr cx, int64 m) -> int64 {
+    $if (m < 0 || m >= rd(cx, M_COUNT) || m == rd(cx, P_PRELUDE)) { $ret 0; }
+    $var: int64 off <- 0;
+    $if (SW_KERNEL_TREE == 1 && mod_kernel(cx, m)) { off <- SW_KERNEL; }
+    $if (rd(cx, C_SWOFF) != 0 && (m + 1 == rd(cx, C_ROOTM) || !mod_trusted(cx, m))) { off <- off | rd(cx, C_SWOFF); }
+    $ret off;
+}
+# was a switch refusal already reported at this place (a declaration is read by more than one pass)
+$fn: switch_told(ptr cx, int64 at) -> bool {
+    # a quiet pass says nothing, so it records nothing either
+    $if (rd(cx, C_QUIET) == 1) { $ret true; }
+    $if (rd(cx, C_SWTOLD) == 0) { wr(cx, C_SWTOLD, perm_alloc(cx, 128 * 8) as int64); }
+    $var: ptr seen <- rd(cx, C_SWTOLD) as ptr;
+    $var: int64 key <- ((rd(cx, P_MOD) + 1) <&s 40) | at;
+    $var: int64 n <- rd(cx, C_SWNTOLD);
+    $var: int64 i <- 0;
+    $while (i < n && i < 128) { $if (rd(seen, i * 8) == key) { $ret true; } i <- i + 1; }
+    wr(seen, (n & 127) * 8, key);
+    wr(cx, C_SWNTOLD, n + 1);
+    $ret false;
+}
+# refuses a use of a switched off feature in the current module; true when refused
+$fn: switch_refuse(ptr cx, int64 bit, int64 at) -> bool {
+    $var: int64 off <- switches_off(cx, rd(cx, P_MOD));
+    $if ((off & bit) == 0) { $ret false; }
+    $if (switch_told(cx, at)) { $ret true; }
+    $var: int64 k <- 0;
+    $while (k < SW_COUNT && (bit & ((1 as int64) <&s k)) == 0) { k <- k + 1; }
+    $var: ptr name <- switch_name(k);
+    $var: ptr why <- " (feature switch of the command line)";
+    $if (mod_kernel(cx, rd(cx, P_MOD)) && (SW_KERNEL & bit) != 0) { why <- " (kernel rule: kernels hold the basic language, floats, SIMD, vectors, matrices, tensors and GPU calls)"; }
+    $var: ptr head <- "the feature is switched off: ";
+    $var: int64 hn <- str_len(head);
+    $var: int64 nn <- str_len(name);
+    $var: int64 wn <- str_len(why);
+    $var: ptr msg <- perm_alloc(cx, hn + nn + wn + 8);
+    mem_copy(msg, head, hn); mem_copy(msg + hn, name, nn); mem_copy(msg + hn + nn, why, wn);
+    store_u8(msg + hn + nn + wn, 0);
+    diag_emit(cx, E_UNSUPPORTED, at, msg);
+    $ret true;
+}
+# a generic declaration: refused with the generics switch; under the kernel preset only one with a size parameter ("const N: ...") passes
+$fn: switch_generic_decl(ptr cx, bool sized, int64 at) -> void {
+    $if (sized && (switches_off(cx, rd(cx, P_MOD)) & SW_GENERICS) == 0) { $ret; }
+    $if (sized) { switch_refuse(cx, SW_GENERICS, at); $ret; }
+    $if ((switches_off(cx, rd(cx, P_MOD)) & SW_GENERICS) != 0) { switch_refuse(cx, SW_GENERICS, at); $ret; }
+    $if ((switches_off(cx, rd(cx, P_MOD)) & SW_SHAPED_ONLY) != 0 && !switch_told(cx, at)) { diag_emit(cx, E_UNSUPPORTED, at,"a kernel declares generics only for fixed size vector, matrix and tensor code: one parameter has to be a size, written \"const N: uint64\""); }
+}
+# the names of "--disable=a,b": the bits, or -1 after saying which name is unknown
+$fn: switch_list(ptr s) -> int64 {
+    $var: int64 bits <- 0;
+    $var: int64 i <- 0;
+    $var: int64 n <- str_len(s);
+    $while (i < n) {
+        $var: int64 j <- i;
+        $while (j < n && load_u8(s + j) != 44) { j <- j + 1; }
+        $var: int64 found <- 0 - 1;
+        $var: int64 k <- 0;
+        $while (k < SW_COUNT) {
+            $if (str_len(switch_name(k)) == j - i && mem_eq(switch_name(k), s + i, j - i)) { found <- k; }
+            k <- k + 1;
+        }
+        $if (found < 0) {
+            $sys_write(2, "compl: unknown feature switch '", 31); $sys_write(2, s + i, j - i);
+            $sys_write(2, "'; the switches are:", 20);
+            k <- 0;
+            $while (k < SW_COUNT) { $sys_write(2, " ", 1); $sys_write(2, switch_name(k), str_len(switch_name(k))); k <- k + 1; }
+            $sys_write(2, "\n", 1);
+            $ret 0 - 1;
+        }
+        bits <- bits | ((1 as int64) <&s found);
+        i <- j + 1;
+    }
+    $ret bits;
 }
 $fn: path_find(ptr cx, ptr path) -> int64 {
     $var: int64 n <- rd(cx, M_COUNT);
@@ -3711,6 +3848,7 @@ $fn: parse_type_raw(ptr cx) -> int64 {
             $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a trait name"); $ret T_ERR; }
             $var: int64 dtr <- ty_find_trait(cx, tok_ptr(cx), tok_len(cx));
             $if (dtr < 0) { diag_emit(cx, E_UNKNOWN_TYPE, rd(cx, L_START), "trait"); lex_next(cx); $ret T_ERR; }
+            switch_refuse(cx, SW_DISPATCH, rd(cx, L_START));
             lex_next(cx);
             $var: int64 dty <- ty_dyn(cx, dtr);
             wr(cx, C_SLKIND, 1 + m);
@@ -3742,7 +3880,7 @@ $fn: parse_type_raw(ptr cx) -> int64 {
     $if (rd(cx, L_KIND) != K_IDENT && rd(cx, L_KIND) != K_DOLLAR) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a type"); $ret T_ERR; }
     $if (at_word(cx, "$chan")) { $ret parse_chan_type(cx); }
     $if (at_dtype_word(cx)) { $ret parse_dtype_type(cx); }
-    $if (at_vec_type(cx)) { $ret parse_vec_type(cx); }
+    $if (at_vec_type(cx)) { switch_refuse(cx, SW_SIMD, rd(cx, L_START)); $ret parse_vec_type(cx); }
     # "fn(T) -> U" is the same type written without the sigil
     $if (at_word(cx, "$fn") || (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "fn") && peek_is_paren(cx))) { $ret parse_fn_type(cx); }
     $if (rd(cx, L_KIND) == K_IDENT && (name_is(tok_ptr(cx), tok_len(cx), "Fn") || name_is(tok_ptr(cx), tok_len(cx), "FnMut") || name_is(tok_ptr(cx), tok_len(cx), "FnOnce")) && bind_lookup(cx, tok_ptr(cx), tok_len(cx)) < 0) {
@@ -3799,6 +3937,7 @@ $fn: parse_type_raw(ptr cx) -> int64 {
     $if (t < 0 && (name_is(np, nl, "string") || name_is(np, nl, "String"))) { t <- ty_find_named(cx, "str", 3); }
     $if (t < 0) { diag_emit(cx, E_UNKNOWN_TYPE, at, 0); lex_next(cx); $ret T_ERR; }
     lex_next(cx);
+    $if (switches_off(cx, rd(cx, P_MOD)) != 0) { switch_type(cx, np, nl, t, at); }
     $if (t >= T_USER && rd(ty_rec(cx, t), 96) == 1) {
         # a generic type used with arguments
         $var: ptr targs <- arena_alloc(cx, 64);
@@ -3809,6 +3948,14 @@ $fn: parse_type_raw(ptr cx) -> int64 {
     $ret t;
 }
 
+# a named type that belongs to a switched off feature
+$fn: switch_type(ptr cx, ptr np, int64 nl, int64 t, int64 at) -> void {
+    $if (ty_is_float(t)) { switch_refuse(cx, SW_FLOATS, at); }
+    $if (name_is(np, nl, "$list") || name_is(np, nl, "$dict") || name_is(np, nl, "$set")) { switch_refuse(cx, SW_CONTAINERS, at); }
+    $if (name_is(np, nl, "$tensor")) { switch_refuse(cx, SW_TENSORS, at); }
+    $if (name_is(np, nl, "$simd")) { switch_refuse(cx, SW_SIMD, at); }
+    $if (name_is(np, nl, "$chan")) { switch_refuse(cx, SW_ASYNC, at); }
+}
 # the size of a struct is needed: complete its layout now (a reference to it does not need that)
 $fn: ty_need(ptr cx, int64 t, int64 at) -> bool {
     $if (t < T_USER) { $ret true; }
@@ -3855,6 +4002,7 @@ $fn: complete_struct(ptr cx, int64 t) -> void {
     $var: int64 has_def <- 0;
     $var: ptr tmp <- arena_alloc(cx, 32);
     $if (rd(rec, 136) >= 1 && rd(rec, 144) > 0) {
+        switch_refuse(cx, SW_INHERITANCE, rd(cx, L_START));
         $var: int64 pid <- ty_find_named(cx, rd(rec, 152) as ptr, rd(rec, 144));
         $if (pid < T_USER || pid == t || !ty_is_struct(cx, pid)) { diag_emit(cx, E_UNKNOWN_TYPE, rd(cx, L_START), "parent class"); }
         $else {
@@ -3872,6 +4020,7 @@ $fn: complete_struct(ptr cx, int64 t) -> void {
     }
     # a class of a hierarchy in which some method is overridden carries a pointer to its method table at offset 0 (the root adds it)
     $if (rd(rec, 136) >= 1 && cls_is_poly(cx, t)) {
+        switch_refuse(cx, SW_DISPATCH, rd(cx, L_START));
         wr(rec, 136, 2);
         has_def <- 1;
         $if (rd(rec, 128) == 0) {
@@ -4803,7 +4952,8 @@ $fn: bits_plain(ptr cx, int64 t, int64 depth) -> bool {
     $if (ty_is_int(t) || ty_is_float(t)) { $ret true; }
     $if (t < T_USER || depth > 16) { $ret false; }
     $if (ty_is_array(cx, t)) { $ret bits_plain(cx, ty_pointee(cx, t), depth + 1) && ty_size_of(cx, t) == rd(ty_rec(cx, t), 48) * ty_size_of(cx, ty_pointee(cx, t)); }
-    $if (!ty_is_struct(cx, t) || !ty_need(cx, t, rd(cx, L_START)) || find_method(cx, t, "$drop", 5) >= 0) { $ret false; }
+    # a type whose destruction runs code is not plain data: a method "drop" (run by itself at the end of a scope) or "$drop"
+    $if (!ty_is_struct(cx, t) || !ty_need(cx, t, rd(cx, L_START)) || find_method(cx, t, "$drop", 5) >= 0 || find_method(cx, t, "drop", 4) >= 0) { $ret false; }
     $var: ptr f <- rd(ty_rec(cx, t), 40) as ptr;
     $var: int64 n <- rd(ty_rec(cx, t), 48);
     $var: int64 sum <- 0;
@@ -4891,28 +5041,83 @@ $fn: stmt_bits_kind(ptr cx) -> int64 {
 }
 # the place that starts here, as an exclusive borrow: leaves its address as the current value, of a mutable reference type
 $fn: bits_place(ptr cx) -> bool {
-    $if (rd(cx, L_KIND) == K_IDENT) {
-        $var: int64 li <- loc_find(cx, tok_ptr(cx), tok_len(cx));
-        $if (li >= 0 && rd(loc_rec(cx, li), 32) == 1 && !ty_is_ref(cx, rd(loc_rec(cx, li), 16))) { diag_emit(cx, E_CONST_ASSIGN, rd(cx, L_START), 0); }
-    }
     parse_borrow(cx, 1, rd(cx, L_START));
     $if (rd(cx, P_T) == T_ERR) { $ret false; }
     $if (!ty_is_ref(cx, rd(cx, P_T))) { p_fail(cx, E_NOT_LVALUE, "the bits need a variable, field or element to go into"); $ret false; }
     $ret true;
 }
 # "place <*&> value;" (kind 1) and "value <&*> place;" (kind 2)
+# moves to the operator "op" of the statement, outside any bracket
+$fn: bits_skip(ptr cx, int64 op) -> void {
+    $var: int64 depth <- 0;
+    $while (rd(cx, L_KIND) != K_EOF) {
+        $if (depth == 0 && (rd(cx, L_KIND) == K_SEMI || tok_is_op(cx, op))) { $break; }
+        $if (tok_is_op(cx, op1(40)) || tok_is_op(cx, op1(91)) || tok_is_op(cx, op1(123))) { depth <- depth + 1; }
+        $if (tok_is_op(cx, op1(41)) || tok_is_op(cx, op1(93)) || tok_is_op(cx, op1(125))) { depth <- depth - 1; }
+        lex_next(cx);
+    }
+}
+# a copy of the value just evaluated that nothing evaluated later can change
+$fn: bits_hold(ptr cx) -> void {
+    $var: int64 t <- rd(cx, P_T);
+    $if (t == T_ERR || t == T_ILIT || t == T_FLIT || t == T_VOID || t == T_NEVER) { $ret; }
+    $if (ty_is_aggr(cx, t)) {
+        $var: int64 addr <- new_region_addr(cx, t);
+        vir_emit(cx, VO_MEMCPY, 0, addr, mat(cx), ty_size_of(cx, t));
+        p_set(cx, 1, t, addr);
+    } $else {
+        p_set(cx, 1, t, mat(cx));
+    }
+}
+# the slot of a target that is a scalar local variable named alone (followed by "op", or by the end of the statement when op is 0), else -1.
+# Such a target is written as a variable, not through its address, so what is known of the value (a secret mark) goes with it
+$fn: bits_local(ptr cx, int64 op) -> int64 {
+    $if (rd(cx, L_KIND) != K_IDENT) { $ret 0 - 1; }
+    $var: int64 li <- loc_find(cx, tok_ptr(cx), tok_len(cx));
+    $if (li < 0) { $ret 0 - 1; }
+    $var: ptr r <- loc_rec(cx, li);
+    $var: int64 t <- rd(r, 16);
+    $if (ty_is_aggr(cx, t) || ty_is_ref(cx, t) || rd(r, 24) < 0) { $ret 0 - 1; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: bool alone <- false;
+    $if (op != 0) { alone <- tok_is_op(cx, op); } $else { alone <- rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF || tok_is_op(cx, op1(125)); }
+    lex_restore(cx, sv);
+    $if (!alone) { $ret 0 - 1; }
+    $ret rd(r, 24);
+}
 $fn: stmt_bits(ptr cx, int64 kind) -> void {
     $var: int64 at <- rd(cx, L_START);
     $var: int64 addr <- 0;
     $var: int64 to <- T_ERR;
+    $var: int64 slot <- 0 - 1;
     $if (kind == 1) {
+        # the value is evaluated and copied first, then the target: evaluating the value may move or release what holds the target
+        $var: ptr target <- arena_alloc(cx, LEX_SAVE_BYTES);
+        lex_save(cx, target);
+        bits_skip(cx, op_bits_in());
+        $if (!accept_op(cx, op_bits_in())) { sync_stmt(cx); end_stmt(cx); $ret; }
+        $var: int64 vat <- rd(cx, L_START);
+        parse_expr(cx);
+        bits_hold(cx);
+        $var: ptr after <- arena_alloc(cx, LEX_SAVE_BYTES);
+        lex_save(cx, after);
+        lex_restore(cx, target);
+        ps_push(cx);
+        slot <- bits_local(cx, op_bits_in());
         $if (bits_place(cx)) { to <- ty_pointee(cx, rd(cx, P_T)); addr <- mat(cx); }
-        $if (to == T_ERR || !accept_op(cx, op_bits_in())) { sync_stmt(cx); end_stmt(cx); $ret; }
-        parse_bits_value(cx, to);
+        $if (to != T_ERR && !tok_is_op(cx, op_bits_in())) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "<*&> after the target"); to <- T_ERR; }
+        ps_pop_left(cx);
+        swap_lp(cx);
+        lex_restore(cx, after);
+        $if (to == T_ERR) { sync_stmt(cx); end_stmt(cx); $ret; }
+        bits_reinterpret(cx, to, vat);
     } $else {
         parse_expr(cx);
         $if (rd(cx, P_T) == T_ERR || !accept_op(cx, op_bits_out())) { sync_stmt(cx); end_stmt(cx); $ret; }
         ps_push(cx);
+        slot <- bits_local(cx, 0);
         $if (bits_place(cx)) { to <- ty_pointee(cx, rd(cx, P_T)); addr <- mat(cx); }
         ps_pop_left(cx);
         swap_lp(cx);
@@ -4922,7 +5127,11 @@ $fn: stmt_bits(ptr cx, int64 kind) -> void {
     $if (rd(cx, P_T) != T_ERR) {
         wr(cx, V_SRCOFF, at);
         $if (ty_is_aggr(cx, to)) { vir_emit(cx, VO_MEMCPY, 0, addr, mat(cx), ty_size_of(cx, to)); }
-        $else { $var: int64 v <- mat(cx); vir_emit(cx, VO_STORE | (ty_mach(cx, to) <&s 8), 0, addr, v, 0); }
+        $else {
+            $var: int64 v <- mat(cx);
+            $if (slot >= 0) { vir_emit(cx, VO_STLOC | (ty_mach(cx, to) <&s 8), 0, v, 0, slot); }
+            $else { vir_emit(cx, VO_STORE | (ty_mach(cx, to) <&s 8), 0, addr, v, 0); }
+        }
     }
     end_stmt(cx);
 }
@@ -5730,9 +5939,9 @@ $fn: at_cast(ptr cx) -> bool { $ret (rd(cx, L_KIND) == K_IDENT && name_is(tok_pt
 $fn: parse_unary(ptr cx) -> void {
     $if (at_word(cx, "$move")) { parse_move(cx, rd(cx, P_WANT)); $ret; }
     $var: int64 at <- rd(cx, L_START);
-    $if (at_await(cx)) { parse_await(cx); $ret; }
-    $if (at_word(cx, "$spawn") || tok_is_op(cx, op2(126, 62))) { lex_next(cx); spawn_expr(cx); $ret; }
-    $if (at_word(cx, "$routine") || at_word(cx, "$micro_routine") || at_word(cx, "$nano_routine")) { spawn_expr(cx); $ret; }
+    $if (at_await(cx)) { switch_refuse(cx, SW_ASYNC, at); parse_await(cx); $ret; }
+    $if (at_word(cx, "$spawn") || tok_is_op(cx, op2(126, 62))) { switch_refuse(cx, SW_ASYNC, at); lex_next(cx); spawn_expr(cx); $ret; }
+    $if (at_word(cx, "$routine") || at_word(cx, "$micro_routine") || at_word(cx, "$nano_routine")) { switch_refuse(cx, SW_ASYNC, at); spawn_expr(cx); $ret; }
     $if (!at_prefix_operator(cx)) { parse_postfix(cx); $ret; }
     $var: int64 outer <- rd(cx, C_NOCAST);
     $var: int64 stop <- rd(cx, C_NOTRY);
@@ -5802,7 +6011,7 @@ $fn: parse_prefix(ptr cx, int64 at) -> void {
 $fn: parse_borrow(ptr cx, int64 m, int64 at) -> void {
         $var: int64 outer_want <- rd(cx, P_WANT);
         $if (tok_is_op(cx, op1(91)) && rd(cx, P_WANT) >= T_USER && ty_is_ref(cx, rd(cx, P_WANT))) { wr(cx, P_WANT, ty_pointee(cx, rd(cx, P_WANT))); }
-        $if (m == 1) { $if (own_shared_root(cx, true)) { own_shared_diag(cx, at); } own_self_write(cx); slw_mark(cx, slw_place(cx, false)); }
+        $if (m == 1) { $if (const_place(cx) != 0) { diag_emit(cx, E_CONST_ASSIGN, rd(cx, L_START), 0); } $if (own_shared_root(cx, true)) { own_shared_diag(cx, at); } own_self_write(cx); slw_mark(cx, slw_place(cx, false)); }
         $var: int64 elem <- own_element_of(cx);
         $var: int64 inner <- own_path_element(cx);
         # the whole variable taken as "&mut" while a reference to an element behind its fields is held
@@ -6679,6 +6888,7 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
         $ret;
     }
     $if ((kind >= 700 && kind < 1000) || (kind >= 100000 && kind < 200000)) {
+        switch_refuse(cx, SW_SIMD, at);
         $var: int64 oc <- kind - 700;
         $if (kind >= 100000) { oc <- kind - 100000; }
         $var: int64 sn <- simd_arity(oc);
@@ -7334,6 +7544,7 @@ $fn: parse_primary(ptr cx) -> void {
     }
     $if (k == K_CHAR) { $var: int64 cv <- rd(cx, L_VAL); lex_next(cx); p_set(cx, 0, T_ILIT, cv); $ret; }
     $if (k == K_FLOAT) {
+        switch_refuse(cx, SW_FLOATS, rd(cx, L_START));
         $var: int64 fb64 <- rd(cx, L_VAL);
         $var: int64 fb32 <- rd(cx, L_VAL2);
         $var: int64 fsx <- rd(cx, L_SFX);
@@ -8538,12 +8749,14 @@ $fn: bind_lookup(ptr cx, ptr name, int64 len) -> int64 {
 # "[ T, U: Bound, ... ]" at the current token; fills names (16 bytes each) and returns the count (-1 after a diagnostic). Bounds are skipped.
 $fn: parse_generic_params(ptr cx, ptr names) -> int64 {
     $var: int64 n <- 0;
+    $var: int64 gat <- rd(cx, L_START);
+    $var: bool sized <- false;
     $if (!expect_op(cx, op1(91), "[")) { $ret 0 - 1; }
     $loop {
         $if (at_lifetime(cx)) { skip_lifetime_entry(cx); $if (!accept_op(cx, op1(44))) { $break; } $continue; }
         $if (tok_is_op(cx, op1(93))) { $break; }
         # "const N: Type" declares a constant parameter
-        $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "const")) { lex_next(cx); }
+        $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "const")) { sized <- true; lex_next(cx); }
         $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a type parameter name"); $ret 0 - 1; }
         $if (n >= 8) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "more than 8 type parameters"); $ret 0 - 1; }
         wr(names, n * 16, tok_ptr(cx) as int64); wr(names, n * 16 + 8, tok_len(cx));
@@ -8563,6 +8776,7 @@ $fn: parse_generic_params(ptr cx, ptr names) -> int64 {
         $if (!accept_op(cx, op1(44))) { $break; }
     }
     $if (!expect_op(cx, op1(93), "]")) { $ret 0 - 1; }
+    $if (n > 0) { switch_generic_decl(cx, sized, gat); }
     $ret n;
 }
 
@@ -9649,6 +9863,7 @@ $fn: stmt_error(ptr cx) -> void {
     end_stmt(cx);
 }
 $fn: stmt_try(ptr cx) -> void {
+    switch_refuse(cx, SW_EXCEPTIONS, rd(cx, L_START));
     lex_next(cx);
     wr(cx, C_EXC, 1);
     $var: int64 pay <- exc_payload(cx);
@@ -9765,6 +9980,7 @@ $fn: stmt_try(ptr cx) -> void {
     $if (any == 1) { wr(cx, P_REACH, 1); } $else { wr(cx, P_REACH, 0); }
 }
 $fn: stmt_throw(ptr cx) -> void {
+    switch_refuse(cx, SW_EXCEPTIONS, rd(cx, L_START));
     lex_next(cx);
     wr(cx, C_EXC, 1);
     $var: int64 pay <- exc_payload(cx);
@@ -10413,7 +10629,7 @@ $fn: parse_stmt(ptr cx) -> void {
         $if (name_is(p, n, "$todo")) { stmt_panic(cx, 0, "not yet implemented", 19); $ret; }
         $if (name_is(p, n, "$unimplemented")) { stmt_panic(cx, 0, "not implemented", 15); $ret; }
         $if (name_is(p, n, "$spawn") || name_is(p, n, "$await") || name_is(p, n, "$routine") || name_is(p, n, "$micro_routine") || name_is(p, n, "$nano_routine")) { parse_expr(cx); end_stmt(cx); $ret; }
-        $if (name_is(p, n, "$async")) { stmt_async(cx); $ret; }
+        $if (name_is(p, n, "$async")) { switch_refuse(cx, SW_ASYNC, at); stmt_async(cx); $ret; }
         $if (name_is(p, n, "$yield") && cur_level(cx) != 2) { lex_next(cx); $if (yield_point(cx, at)) { end_stmt(cx); $ret; } $var: int64 sy <- sys_sched_yield(cx); end_stmt(cx); $ret; }
         $if (name_is(p, n, "$unsafe")) { stmt_unsafe(cx); $ret; }
         $if (name_is(p, n, "$asm")) { stmt_asm(cx); $ret; }
@@ -10490,8 +10706,9 @@ $fn: parse_stmt(ptr cx) -> void {
     $var: bool selfw <- own_self_place(cx, true);
     $var: int64 s0 <- rd(cx, V_COUNT);
     $var: int64 viewed <- slw_place(cx, true);
+    $var: int64 fixed <- const_place(cx);
     parse_expr(cx);
-    $if (tok_is_op(cx, op2(60, 45)) || compound_op(cx) != 0) { $if (shw) { own_shared_diag(cx, at); } $if (selfw) { recv_mark(cx, rd(cx, P_FN)); } slw_mark(cx, viewed); }
+    $if (tok_is_op(cx, op2(60, 45)) || compound_op(cx) != 0) { $if (shw) { own_shared_diag(cx, at); } $if (selfw) { recv_mark(cx, rd(cx, P_FN)); } slw_mark(cx, viewed); $if (fixed == 2) { diag_emit(cx, E_CONST_ASSIGN, at, 0); } }
     $if (tok_is_op(cx, op2(60, 45))) {
         stmt_store(cx, s0);
         $ret;
@@ -10522,6 +10739,51 @@ $fn: compound_op(ptr cx) -> int64 {
     $ret 0;
 }
 
+# the place that starts here, seen from its root: 0 it is not part of a constant, 1 a constant named alone, 2 a field or element inside the
+# value of a constant. What lies behind a reference, a pointer or a slice that a constant holds is not part of its value
+$fn: const_place(ptr cx) -> int64 {
+    $if (rd(cx, L_KIND) != K_IDENT) { $ret 0; }
+    $var: int64 t <- 0;
+    $var: int64 li <- loc_find(cx, tok_ptr(cx), tok_len(cx));
+    $if (li >= 0) {
+        $if (rd(loc_rec(cx, li), 32) != 1) { $ret 0; }
+        t <- rd(loc_rec(cx, li), 16);
+    } $else {
+        $var: int64 gi <- const_find(cx, tok_ptr(cx), tok_len(cx));
+        $if (gi < 0 || rd(const_rec(cx, gi), 56) == 1) { $ret 0; }
+        t <- rd(const_rec(cx, gi), 16);
+    }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: int64 r <- 1;
+    $while (tok_is_op(cx, op1(46)) || tok_is_op(cx, op1(91))) {
+        $if (t < T_USER || ty_is_ref(cx, t) || ty_is_slice(cx, t) || ty_is_dyn(cx, t)) { r <- 0; $break; }
+        $if (tok_is_op(cx, op1(46))) {
+            lex_next(cx);
+            $var: int64 i <- 0 - 1;
+            $if (ty_is_struct(cx, t) && rd(cx, L_KIND) == K_IDENT && ty_need(cx, t, rd(cx, L_START))) { i <- ty_field_find(cx, t, tok_ptr(cx), tok_len(cx)); }
+            $if (i < 0) { r <- 0; $break; }
+            t <- rd(rd(ty_rec(cx, t), 40) as ptr, i * 48 + 16);
+            lex_next(cx);
+        } $else {
+            $var: int64 depth <- 0;
+            $loop {
+                $if (rd(cx, L_KIND) == K_EOF) { $break; }
+                $if (tok_is_op(cx, op1(91))) { depth <- depth + 1; }
+                $if (tok_is_op(cx, op1(93))) { depth <- depth - 1; $if (depth == 0) { lex_next(cx); $break; } }
+                lex_next(cx);
+            }
+            $if (ty_is_array(cx, t)) { t <- ty_pointee(cx, t); }
+            $else $if (ty_instance_of(cx, t, "$list")) { r <- 2; $break; }
+            $else { r <- 0; $break; }
+        }
+        r <- 2;
+    }
+    $if (tok_is_op(cx, op1(40))) { r <- 0; }
+    lex_restore(cx, sv);
+    $ret r;
+}
 $fn: stmt_compound_local(ptr cx, int64 op, int64 li, int64 at) -> void {
     $var: ptr lr <- loc_rec(cx, li);
     $if (rd(lr, 32) == 1) { diag_emit(cx, E_CONST_ASSIGN, at, 0); }
@@ -11892,6 +12154,7 @@ $fn: parse_top_level(ptr cx) -> void {
         $if (!at_word(cx, "$privilege") && !at_word(cx, "$lang")) { wr(cx, P_SEEN_DECL, 1); }
         $if (at_word(cx, "$@") && skip_derive(cx)) { $continue; }
         $if (at_word(cx, "$@")) { decorated_function(cx, 0); $continue; }
+        $if (at_routine_decl(cx)) { switch_refuse(cx, SW_ASYNC, rd(cx, L_START)); }
         $if (at_word(cx, "$fn") || at_routine_decl(cx)) { lex_next(cx); accept_op(cx, op1(58)); parse_function(cx); $continue; }
         $if (at_word(cx, "$extern")) { decl_extern(cx, 0); $continue; }
         $if (at_word(cx, "$atomic")) { top_atomic(cx); $continue; }
@@ -11909,7 +12172,8 @@ $fn: parse_top_level(ptr cx) -> void {
             $continue;
         }
         $if (at_word(cx, "$enum")) { top_type_decl(cx); $continue; }
-        $if (at_word(cx, "$cls")) { cls_top(cx); $continue; }
+        $if (at_word(cx, "$cls")) { switch_refuse(cx, SW_CLASSES, rd(cx, L_START)); cls_top(cx); $continue; }
+        $if (at_word(cx, "$pcls") || at_word(cx, "$chcls")) { switch_refuse(cx, SW_CLASSES, rd(cx, L_START)); }
         $if (at_word(cx, "$privilege")) {
             $var: int64 pat <- rd(cx, L_START);
             lex_next(cx); accept_op(cx, op1(58));
@@ -11920,10 +12184,11 @@ $fn: parse_top_level(ptr cx) -> void {
             end_stmt(cx);
             $continue;
         }
+        $if (at_word(cx, "$async")) { switch_refuse(cx, SW_ASYNC, rd(cx, L_START)); }
         $if (at_word(cx, "$async") || at_word(cx, "$comptime") || at_word(cx, "$const_time")) { async_mark(cx); $continue; }
         $if (at_word(cx, "$dec")) { decl_decorator(cx); $continue; }
         $if (at_word(cx, "$module")) { $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); } $continue; }
-        $if (at_word(cx, "$stmac")) { decl_stmac(cx); $continue; }
+        $if (at_word(cx, "$stmac")) { switch_refuse(cx, SW_STATE_MACHINES, rd(cx, L_START)); decl_stmac(cx); $continue; }
         $if (at_word(cx, "$impl")) { parse_impl(cx, 0); $continue; }
         $if (at_word(cx, "$trait")) { skip_to_brace(cx); skip_body(cx); $continue; }
         $if (at_global(cx)) {
@@ -11938,7 +12203,7 @@ $fn: parse_top_level(ptr cx) -> void {
         $if (rd(cx, L_KIND) == K_ATTR) { skip_attrs(cx); $continue; }
         $if (at_word(cx, "$import") || at_word(cx, "$use")) { skip_import(cx); $continue; }
         $if (at_word(cx, "$mod")) { $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); } $continue; }
-        $if (at_word(cx, "$class")) { skip_to_brace(cx); skip_body(cx); $continue; }
+        $if (at_word(cx, "$class")) { switch_refuse(cx, SW_CLASSES, rd(cx, L_START)); skip_to_brace(cx); skip_body(cx); $continue; }
         $if (at_word(cx, "$namespace") || at_word(cx, "$package") || at_word(cx, "$pkg")) { $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); } $continue; }
         diag_emit(cx, E_UNEXPECTED, rd(cx, L_START), tok_cstr(cx));
         lex_next(cx);
@@ -11956,8 +12221,15 @@ $fn: top_type_decl(ptr cx) -> void {
     $var: ptr rec <- ty_rec(cx, tid);
     $if (rd(rec, 96) == 1) {
         # a generic template: its body is read when it is instantiated
+        $var: int64 gat <- rd(cx, L_START);
+        $var: bool sized <- false;
         lex_next(cx);
-        $loop { $if (tok_is_op(cx, op1(123)) || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); }
+        $loop {
+            $if (tok_is_op(cx, op1(123)) || rd(cx, L_KIND) == K_EOF) { $break; }
+            $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "const")) { sized <- true; }
+            lex_next(cx);
+        }
+        switch_generic_decl(cx, sized, gat);
         $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
         $ret;
     }
